@@ -54,6 +54,10 @@ the code, a rule in the code has no `checked` row, a rule has no negative test, 
 | PIPE-EQ-03 | MAC | FS/LF are written only when a new value is captured or the rate changes; LocalFS/LF are written by the PHY before the first PhyStatus of a rate change | §7.1.17, §8.29.2 p.159 | extracted |
 | PIPE-BLK-01 | PHY | At 8/16/32 GT/s TxDataValid/RxDataValid deassert for one PCLK exactly every N blocks (N=4/8/16 for 8/16/32 bit) | §8.27 p.156 | extracted |
 | PIPE-BLK-02 | MAC | TxStartBlock marks byte 0 of a block; TxSyncHeader is read at TxStartBlock | Tables 6-19, 6-21 pp.72-74 | extracted |
+| PIPE-BLK-02a | MAC / PHY | (word level, `specphy::pipeblk::WordChecker`) StartBlock never inside an open block (a block is 16 symbols, a SKP OS 8..24) | Tables 6-19, 6-21 | derived |
+| PIPE-BLK-02b | MAC / PHY | no data word without StartBlock at the first word of a stream | Tables 6-19, 6-21 | derived |
+| PIPE-BLK-02c | MAC / PHY | the sync header with StartBlock is 01b or 10b | Tables 6-21, 6-22 | derived |
+| PIPE-BLK-02d | MAC / PHY | an idle word (TxElecIdle / RxElecIdle) carries no StartBlock | Fig 8-35 | derived |
 | PIPE-LPB-01 | PHY | Loopback: PHY stops transmitting parallel data, loops received symbols; at least three bytes of the EIOS are transmitted before idle | §8.16 p.141 | extracted |
 | PIPE-POL-01 | PHY | Inverted data appears within 20 PCLKs of RxPolarity | §8.17 p.142 | extracted |
 | PIPE-EB-01 | PHY | Nominal-empty mode: all SKP symbols removed, RxDataValid deasserted on empty, RxStatus 0 on empty | §8.14 p.135 | extracted |

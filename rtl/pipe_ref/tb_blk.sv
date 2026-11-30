@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//
+// End-to-end test of the block-mode PIPE MAC: pipe_blkmac (SystemVerilog) <-> pipe_phy (the foreign module: PHY model + a spec-mode training
+// node as the Upstream Port + the lane checkers and the PIPE checker, +PIPE_SPEC=1). The MAC trains the link to L0 at 2.5 GT/s, speed-changes to
+// 8.0 GT/s through Recovery with equalization phases 1..3 and reaches L0 in 128b/130b blocks; every PCLK of every signal is checked.
+// Plusargs: +BLK_FAULT=<n> (a MAC-side violation of a new rule, see pipe_blkmac.sv), +HOLD=<n> (stay in L0 n PCLK).
+`timescale 1ps/1ps
+module tb;
+  wire        pclk;
+  wire        reset_n;
+  wire [31:0] tx_data, rx_data;
+  wire [3:0]  tx_data_k, rx_data_k, power_down, rate, tx_sync_header, rx_sync_header;
+  wire        tx_data_valid, tx_elec_idle, tx_detect_rx, tx_compliance, rx_standby, rx_termination, pclk_change_ack, tx_start_block, rx_start_block;
+  wire [2:0]  width, rx_status;
+  wire [4:0]  pclk_rate;
+  wire [7:0]  m2p, p2m;
+  wire        rx_valid, rx_data_valid, rx_elec_idle, phy_status, rx_standby_status, pclk_change_ok;
+  wire [31:0] viol, edges;
+  wire        done, l0_seen;
+  wire [7:0]  final_rate;
+  reg  [7:0]  fault;
+  integer     f, n_done, finished, hold;
+
+  pipe_phy phy (
+    .pclk(pclk), .reset_n(reset_n),
+    .tx_data_0(tx_data), .tx_data_k_0(tx_data_k), .tx_data_valid_0(tx_data_valid), .tx_elec_idle_0(tx_elec_idle),
+    .tx_detect_rx_0(tx_detect_rx), .tx_compliance_0(tx_compliance), .power_down_0(power_down), .rate_0(rate), .width_0(width),
+    .pclk_rate_0(pclk_rate), .rx_standby_0(rx_standby), .rx_termination_0(rx_termination), .m2p_message_bus_0(m2p),
+    .pclk_change_ack_0(pclk_change_ack), .async_power_change_ack_0(1'b0), .tx_start_block_0(tx_start_block), .tx_sync_header_0(tx_sync_header),
+    .rx_data_0(rx_data), .rx_data_k_0(rx_data_k), .rx_valid_0(rx_valid), .rx_data_valid_0(rx_data_valid), .rx_status_0(rx_status),
+    .rx_elec_idle_0(rx_elec_idle), .phy_status_0(phy_status), .rx_standby_status_0(rx_standby_status), .p2m_message_bus_0(p2m),
+    .pclk_change_ok_0(pclk_change_ok), .rx_start_block_0(rx_start_block), .rx_sync_header_0(rx_sync_header),
+    .chk_violations(viol), .chk_edges(edges));
+
+  pipe_blkmac mac (
+    .pclk(pclk), .reset_n(reset_n), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_data_valid(tx_data_valid), .tx_elec_idle(tx_elec_idle),
+    .tx_detect_rx(tx_detect_rx), .tx_compliance(tx_compliance), .power_down(power_down), .rate(rate), .width(width), .pclk_rate(pclk_rate),
+    .rx_standby(rx_standby), .rx_termination(rx_termination), .m2p_message_bus(m2p), .pclk_change_ack(pclk_change_ack),
+    .tx_start_block(tx_start_block), .tx_sync_header(tx_sync_header),
+    .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_valid(rx_valid), .rx_data_valid(rx_data_valid), .rx_status(rx_status),
+    .rx_elec_idle(rx_elec_idle), .phy_status(phy_status), .rx_start_block(rx_start_block), .rx_sync_header(rx_sync_header),
+    .fault(fault), .done(done), .l0_seen(l0_seen), .final_rate(final_rate));
+
+  initial begin
+    fault = 8'd0; n_done = 0; finished = 0; hold = 0;
+    if ($value$plusargs("BLK_FAULT=%d", f)) fault = f[7:0];
+    if ($value$plusargs("HOLD=%d", f)) hold = f;
+  end
+
+  always @(posedge pclk) begin
+    if (done) n_done = n_done + 1;
+    if (!finished && n_done > 200 + hold) begin
+      finished = 1;
+      if (viol == 0 && final_rate == 8'd2)
+        $display("BLK E2E PASS: L0 at rate %0d (8.0 GT/s, 128b/130b) after equalization, %0d PCLK, checkers clean", final_rate, edges);
+      else
+        $display("BLK E2E FAIL: viol=%0d final_rate=%0d l0_seen=%0d", viol, final_rate, l0_seen);
+      $finish;
+    end
+  end
+
+  integer dbg_n;
+  initial dbg_n = 0;
+  always @(posedge pclk) begin
+    dbg_n = dbg_n + 1;
+    if ($test$plusargs("BLK_DEBUG") && (dbg_n % 4000 == 0) && dbg_n < 120000)
+      $display("dbg %0d: ps=%0d ls=%0d rate=%0d run=%0d run2=%0d first_rx=%0d sent_after=%0d e_link=%h e_lane=%h e_ts2=%0d s_ts=%0d units=%0d", dbg_n, mac.ps, mac.ls, mac.cur_rate, mac.run, mac.run2, mac.first_rx, mac.sent_after, mac.e_link, mac.e_lane, mac.e_ts2, mac.s_ts, mac.units);
+  end
+
+  integer dbg_p;
+  initial dbg_p = 0;
+  always @(negedge pclk) begin
+    if ($test$plusargs("BLK_DEBUG2") && mac.ps == 5 && mac.ls == 1 && mac.strobe && mac.u_w == 3 && dbg_p < 60) begin
+      dbg_p = dbg_p + 1;
+      $display("unit %0d: ev_ts=%0d ev_ts2=%0d link=%h lane=%h run=%0d first_rx=%0d sent_after=%0d s_ts=%0d c_ts=%0d rx_valid=%0d rxk=%h rxd=%h", mac.units, mac.ev_ts, mac.ev_ts2, mac.e_link, mac.e_lane, mac.run, mac.first_rx, mac.sent_after, mac.s_ts, mac.c_ts, rx_valid, rx_data_k, rx_data);
+    end
+  end
+
+  integer dbg_q;
+  initial dbg_q = 0;
+  always @(negedge pclk) begin
+    if ($test$plusargs("BLK_DEBUG3") && mac.ps == 5 && mac.cur_rate == 2 && mac.strobe && mac.u_w == 3 && (mac.units < 45) && dbg_q < 80) begin
+      dbg_q = dbg_q + 1;
+      $display("eq units=%0d ls=%0d ev_ts=%0d ec_rx=%0d b6=%h b7=%h b8=%h b9=%h key_run=%0d refl_valid=%0d refl_use=%0d refl_preset=%0d refl_rej=%0d tx_preset=%0d req_since=%0d req_preset=%0d run=%0d run2=%0d", mac.units, mac.ls, mac.ev_ts, mac.ec_rx, mac.e_b6, mac.e_b7, mac.e_b8, mac.e_b9, mac.key_run, mac.refl_valid, mac.refl_use, mac.refl_preset, mac.refl_rej, mac.tx_preset, mac.req_since, mac.req_preset, mac.run, mac.run2);
+    end
+  end
+
+  initial begin
+    #400000000;
+    $display("BLK E2E TIMEOUT: l0_seen=%0d done=%0d viol=%0d edges=%0d ps=%0d ls=%0d cur_rate=%0d units=%0d", l0_seen, done, viol, edges, mac.ps, mac.ls, mac.cur_rate, mac.units);
+    $finish;
+  end
+endmodule

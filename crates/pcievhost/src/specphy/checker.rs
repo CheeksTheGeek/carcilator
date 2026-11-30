@@ -5,12 +5,14 @@
 //! tests pin to the specification), and reports every rule it sees broken with a stable id.
 //!
 //! The rules, their citations and a negative test each are listed in `docs/ref/pcie-phy/rules.md`; [`RULES`] is the table.
+#![allow(clippy::collapsible_if, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
 
 use super::flit::{infer_os, os_interval_flits, sds_1b, Os1b};
 use super::flitio::{parse_flit, Dlp, FlitError, LaneDecoder, USAGE_NOP, USAGE_PAYLOAD};
 use super::os::{self, Rate};
 use super::pins;
 use super::scrambler::Lfsr;
+use super::tsx::{TsKind, TsMsg};
 use super::tokens::{self, Token, TokenError};
 
 /// One rule of the checker.
@@ -32,7 +34,7 @@ rules![
     ("PHY-SYNC-01", "4.2.2.1 p.319", "A block starts with sync header 10b (Data) or 01b (Ordered Set); 00b / 11b are undefined"),
     ("PHY-SYNC-02", "4.2.2.1 p.320", "All lanes carry the same sync header in the same block time"),
     ("PHY-BLK-01", "4.2.2.1 p.320-321", "A data stream starts with an EIEOS block (alignment)"),
-    ("PHY-BLK-02", "4.2.2.3 p.439", "SDS follows an EIEOS or TS block, never a Data Block"),
+    ("PHY-BLK-02", "4.2.2.3 p.439", "SDS follows an EIEOS, a TS or (16.0 GT/s and above) a Control SKP block, never a Data Block"),
     ("PHY-BLK-03", "4.2.2.1 p.321", "No Data Block before the SDS"),
     ("PHY-EDS-01", "4.2.2.3.2 p.327", "An Ordered Set block after a Data Block needs an EDS token in the last DW of that Data Block"),
     ("PHY-EDS-02", "4.2.2.3.2 p.329", "No Data Block directly after an EDS"),
@@ -52,6 +54,12 @@ rules![
     ("PHY-SKP-05", "Table 4-53 p.534", "A Control SKP OS carries a valid Margin CRC and Margin Parity"),
     ("PHY-TS-01", "Table 4-25 p.415", "TS1 symbols 6, 7, 8, 9[6:0] have even parity with symbol 9 bit 7"),
     ("PHY-TS-02", "Tables 4-25, 4-26 pp.412-420", "TS1/TS2 identifier symbols and DC Balance Symbols are well formed"),
+    ("PHY-TS-03", "Table 4-25 p.416", "A TS1 with Equalization Control 01b has Reject Coefficient Values clear (it is only set in the phases that answer a request)"),
+    ("PHY-TS-04", "Table 4-25 p.415, 4.2.2.5 p.337", "Transmitter Precoding On (TS1 symbol 7 bit 6) is clear below 32.0 GT/s"),
+    ("PHY-TS-05", "Table 4-25 p.415", "Retimer Equalization Extend (TS1 symbol 7 bit 7) is clear at 8.0 GT/s"),
+    ("PHY-EQ-01", "4.2.7.4.2 pp.490-502", "Equalization Control steps 00b, 01b, 10b, 11b, 00b: a TS1 stream never skips a phase or goes back"),
+    ("PHY-SDS-02", "4.2.7.4.5 p.512", "At 16.0 GT/s and above (non-flit) the SDS directly follows a Control SKP OS"),
+    ("PHY-EI-01", "4.2.5.3 p.433, 4.2.7.4.3 p.502", "A Data Stream or training sequence ends with an EIOS before the lane goes to electrical idle"),
     ("PHY6-OS-01", "Table 4-38 p.432", "An EIEOS at 64 GT/s is 8 x 00h then 8 x FFh"),
     ("PHY6-OS-02", "Table 4-43 p.439-440", "The SDS at 64 GT/s is B1h C6h C6h C6h repeated, sent twice back to back"),
     ("PHY6-SKP-01", "4.2.3.4.5 p.391", "A Control SKP OS follows the SDS sequence"),
@@ -63,6 +71,15 @@ rules![
     ("PHY6-DLP-02", "Table 4-16 p.360", "A Payload flit with Replay Command 00b has a non-zero Flit Sequence Number"),
     ("PHY6-DLP-03", "Table 4-17 p.360", "Flit Usage 10b / 11b is reserved"),
     ("PHY6-DLP-04", "Table 4-16 p.360", "No IDLE flit after the first valid non-IDLE flit"),
+    ("PHY6-SKP-04", "Table 4-55 p.539, Fig 4-57 p.537", "The PHY Payload of a Control SKP OS repeats its header bits (type, port, retimer parities) in all four 16-bit groups and carries the 24-bit payload twice"),
+    ("PHY6-SKP-05", "Table 4-55 p.539, Fig 4-58 p.538", "A LFSR PHY Payload carries the lane's LFSR[22:0] and its even parity"),
+    ("PHY6-SKP-06", "Table 4-55 p.539", "The Port Parity bit is the even parity of the data bits sent on the lane since the previous SKP OS (the retimer parity bits copy it when no retimer is present)"),
+    ("PHY6-TS-01", "4.2.5.1 p.426", "A 1b/1b TS0 / TS1 / TS2 repeats symbols 0..6 in symbols 8..14"),
+    ("PHY6-TS-02", "Tables 4-28, 4-29 pp.425-426", "TS symbol 7 (15) is the byte-level even parity of symbols 0..6 (8..14) unless it is a DC Balance Symbol"),
+    ("PHY6-TS-03", "4.2.3.1.2 p.343", "The scrambled symbols of a TS0 use only the NRZ levels 0 and 3 (units 00b and 10b)"),
+    ("PHY6-EQ-01", "Table 4-51 p.489", "At 64.0 GT/s Equalization Control 01b is carried by TS0, not TS1 (phases 0 and 1 use TS0)"),
+    ("PHY6-EQ-02", "4.2.7.4.2 pp.490-502", "Equalization Control steps 00b, 01b, 10b, 11b, 00b across the TS0 / TS1 of one lane at 64.0 GT/s"),
+    ("PHY6-EI-01", "4.2.5.3 p.433", "The 1b/1b stream ends with an EIOS before electrical idle"),
 ];
 
 /// Is `id` a rule of [`RULES`]?
@@ -104,6 +121,61 @@ enum Prev {
     Data { eds: bool },
 }
 
+/// What a checker decoded (so that a silent checker can be told from a checker that saw nothing).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OsStats {
+    /// TS1 (128b/130b) or TS1 / TS0 (1b/1b) by Equalization Control value.
+    pub ts1_ec: [u64; 4],
+    pub ts0_ec: [u64; 4],
+    pub ts2: u64,
+    /// EQ TS2 (symbol 7 bit 7 / 1b/1b EQ byte).
+    pub eq_ts2: u64,
+    pub eieos: u64,
+    pub sds: u64,
+    pub skp_std: u64,
+    pub skp_ctl: u64,
+    pub eios: u64,
+    /// TS1 with Transmitter Precoding On, TS1 with Reject Coefficient Values set, TS2 with speed_change.
+    pub precode_on: u64,
+    pub reject: u64,
+    pub ts2_sc: u64,
+}
+
+impl OsStats {
+    pub fn add(&mut self, o: &OsStats) {
+        for i in 0..4 {
+            self.ts1_ec[i] += o.ts1_ec[i];
+            self.ts0_ec[i] += o.ts0_ec[i];
+        }
+        self.ts2 += o.ts2;
+        self.eq_ts2 += o.eq_ts2;
+        self.eieos += o.eieos;
+        self.sds += o.sds;
+        self.skp_std += o.skp_std;
+        self.skp_ctl += o.skp_ctl;
+        self.eios += o.eios;
+        self.precode_on += o.precode_on;
+        self.reject += o.reject;
+        self.ts2_sc += o.ts2_sc;
+    }
+
+    fn ts(&mut self, t: &TsMsg) {
+        match t.kind {
+            TsKind::Ts1 => {
+                self.ts1_ec[(t.ec & 3) as usize] += 1;
+                self.precode_on += u64::from(t.precode_on);
+                self.reject += u64::from(t.reject);
+            }
+            TsKind::Ts0 => self.ts0_ec[(t.ec & 3) as usize] += 1,
+            TsKind::Ts2 => {
+                self.ts2 += 1;
+                self.eq_ts2 += u64::from(t.eq_ts);
+                self.ts2_sc += u64::from(t.rate_id & 0x80 != 0);
+            }
+        }
+    }
+}
+
 /// The 128b/130b checker.
 pub struct Checker128 {
     w: usize,
@@ -119,8 +191,14 @@ pub struct Checker128 {
     tok: Tok,
     blocks_since_skp: u32,
     sds_seen: bool,
+    last_ec: Option<u8>,
+    flit: bool,
+    flbuf: Vec<Vec<u8>>,
+    saw_non_idle: bool,
+    pub flits: u64,
     pub violations: Vec<Violation>,
     pub blocks: u64,
+    pub stats: OsStats,
 }
 
 impl Checker128 {
@@ -140,9 +218,21 @@ impl Checker128 {
             tok: Tok::Start(vec![]),
             blocks_since_skp: 0,
             sds_seen: false,
+            last_ec: None,
+            flit: false,
+            flbuf: vec![vec![]; w],
+            saw_non_idle: false,
+            flits: 0,
             violations: vec![],
             blocks: 0,
+            stats: OsStats::default(),
         }
+    }
+
+    /// Flit Mode negotiated: the Data Stream starts with the SDS and a Control SKP OS follows it (4.2.7.4.5).
+    pub fn with_flit(mut self, flit: bool) -> Self {
+        self.flit = flit;
+        self
     }
 
     fn v(&mut self, id: &'static str, detail: String) {
@@ -158,8 +248,19 @@ impl Checker128 {
         v
     }
 
-    /// A stream ended (electrical idle): the next block must start a new stream.
+    /// The lane went to electrical idle: a stream that is still open did not end with an EIOS (PHY-EI-01); the next block must start a
+    /// new stream.
     pub fn idle(&mut self) {
+        if self.active {
+            self.v("PHY-EI-01", "electrical idle without an EIOS".into());
+        }
+        self.reset_stream();
+    }
+
+    fn reset_stream(&mut self) {
+        self.last_ec = None;
+        self.flbuf = vec![vec![]; self.w];
+        self.saw_non_idle = false;
         self.active = false;
         self.cur = vec![None; self.w];
         self.done = vec![None; self.w];
@@ -255,6 +356,25 @@ impl Checker128 {
                 flat[t * self.w + l] = self.lfsr[l].scramble(x[t]);
             }
         }
+        if self.flit {
+            // Flit Mode: the Data Blocks carry the flit bytes striped over the lanes, no tokens
+            for l in 0..self.w {
+                for t in 0..16 {
+                    self.flbuf[l].push(flat[t * self.w + l]);
+                }
+            }
+            if self.flbuf.iter().all(|v| v.len() == 256 / self.w) {
+                let lanes = std::mem::replace(&mut self.flbuf, vec![vec![]; self.w]);
+                self.flit_check(&super::flit::unstripe(&lanes));
+            }
+            self.prev = Prev::Data { eds: false };
+            self.blocks_since_skp += 1;
+            if self.blocks_since_skp > 375 {
+                self.v("PHY-SKP-04", format!("{} blocks without a SKP OS", self.blocks_since_skp));
+                self.blocks_since_skp = 0;
+            }
+            return;
+        }
         let eds = self.tokens(&flat);
         self.prev = Prev::Data { eds };
         self.blocks_since_skp += 1;
@@ -335,7 +455,7 @@ impl Checker128 {
         } else {
             '?'
         };
-        let needs_eds = !matches!(prev, Prev::None | Prev::Eieos | Prev::Ts | Prev::Sds | Prev::Skp | Prev::OtherOs);
+        let needs_eds = !self.flit && !matches!(prev, Prev::None | Prev::Eieos | Prev::Ts | Prev::Sds | Prev::Skp | Prev::OtherOs);
         if needs_eds && !matches!(prev, Prev::Data { eds: true }) {
             self.v("PHY-EDS-01", "Ordered Set block after a Data Block without an EDS".into());
         }
@@ -344,6 +464,7 @@ impl Checker128 {
         }
         match kind {
             'E' => {
+                self.stats.eieos += 1;
                 self.active = true;
                 if b.iter().any(|x| x.1[..] != os::eieos(rate)[..]) {
                     self.v("PHY-OS-01", "EIEOS pattern".into());
@@ -357,19 +478,26 @@ impl Checker128 {
                 self.tok = Tok::Start(vec![]);
             }
             'I' => {
+                self.stats.eios += 1;
                 if b.iter().any(|x| x.1.iter().any(|&s| s != 0x66)) {
                     self.v("PHY-OS-03", "EIOS body".into());
                 }
                 self.advance16();
-                self.idle();
+                self.reset_stream();
             }
             'F' => {
                 self.advance16();
                 self.prev = Prev::OtherOs;
             }
             'S' => {
-                if !matches!(prev, Prev::Eieos | Prev::Ts) {
+                self.stats.sds += 1;
+                self.flbuf = vec![vec![]; self.w];
+                // 16.0 GT/s and above (non-flit): the Control SKP OS comes first and the SDS follows it (4.2.7.4.5)
+                if !matches!(prev, Prev::Eieos | Prev::Ts) && !(matches!(prev, Prev::Skp) && rate >= Rate::G4) {
                     self.v("PHY-BLK-02", "SDS not after EIEOS / TS".into());
+                }
+                if rate >= Rate::G4 && !self.flit && !matches!(prev, Prev::Skp) {
+                    self.v("PHY-SDS-02", "SDS not directly after a Control SKP OS".into());
                 }
                 if b.iter().any(|x| x.1[..] != os::sds(rate)[..]) {
                     self.v("PHY-SDS-01", "SDS body".into());
@@ -387,6 +515,61 @@ impl Checker128 {
                 self.advance16();
                 self.prev = Prev::OtherOs;
             }
+        }
+    }
+
+    /// One flit of the Flit Mode data stream: CRC / FEC (PHY6-FLT-*) and the DLP rules (PHY6-DLP-*, Table 4-16).
+    fn flit_check(&mut self, f: &[u8; 256]) {
+        self.flits += 1;
+        match parse_flit(f) {
+            Err(FlitError::Ecc) => self.v("PHY6-FLT-02", "uncorrectable ECC group".into()),
+            Err(FlitError::Crc) => self.v("PHY6-FLT-01", "CRC".into()),
+            Ok(p) => {
+                let d = p.dlp;
+                match d.usage {
+                    USAGE_PAYLOAD => {
+                        self.saw_non_idle = true;
+                        if d.replay == 0 && d.seq == 0 {
+                            self.v("PHY6-DLP-02", "payload flit with sequence number 0".into());
+                        }
+                    }
+                    USAGE_NOP => {
+                        let idle = d.seq == 0 && d.replay == 0;
+                        if idle && (d.prior_payload || d.optimized) {
+                            self.v("PHY6-DLP-01", "IDLE flit with DLP bits set".into());
+                        } else if idle && self.saw_non_idle {
+                            self.v("PHY6-DLP-04", "IDLE flit after a non-IDLE flit".into());
+                        } else if !idle {
+                            self.saw_non_idle = true;
+                        }
+                    }
+                    _ => self.v("PHY6-DLP-03", format!("usage {}", d.usage)),
+                }
+            }
+        }
+    }
+
+    /// Field rules of Table 4-25 on one lane's TS (and the Equalization Control sequence on lane 0).
+    fn ts_fields(&mut self, l: usize, t: &TsMsg) {
+        if t.kind != TsKind::Ts1 {
+            return;
+        }
+        if t.ec == 1 && t.reject {
+            self.v("PHY-TS-03", format!("lane {l}"));
+        }
+        if t.precode_on && self.rate < Rate::G5 {
+            self.v("PHY-TS-04", format!("lane {l}"));
+        }
+        if t.retimer_ext && self.rate == Rate::G3 {
+            self.v("PHY-TS-05", format!("lane {l}"));
+        }
+        if l == 0 {
+            if let Some(p) = self.last_ec {
+                if t.ec != p && t.ec != (p + 1) & 3 {
+                    self.v("PHY-EQ-01", format!("EC {p} -> {}", t.ec));
+                }
+            }
+            self.last_ec = Some(t.ec);
         }
     }
 
@@ -410,6 +593,13 @@ impl Checker128 {
                 self.v("PHY-SKP-01", format!("lane {l}: {len} symbols, {g} SKP symbols, end {end:02x?}"));
                 continue;
             }
+            if l == 0 {
+                if end == Some(os::SKP_END) {
+                    self.stats.skp_std += 1;
+                } else {
+                    self.stats.skp_ctl += 1;
+                }
+            }
             if end == Some(os::SKP_END) {
                 let hi = s[g + 1];
                 let carried = ((hi as u32 & 0x7F) << 16) | ((s[g + 2] as u32) << 8) | s[g + 3] as u32;
@@ -419,7 +609,7 @@ impl Checker128 {
                 if carried != st || bit7_bad {
                     self.v("PHY-SKP-02", format!("lane {l}: carries {carried:06x}, scrambler {st:06x}"));
                 }
-                if self.rate == Rate::G3 && matches!(prev, Prev::Data { .. }) && (hi >> 7) != self.parity[l] {
+                if self.rate == Rate::G3 && !self.flit && matches!(prev, Prev::Data { .. }) && (hi >> 7) != self.parity[l] {
                     self.v("PHY-SKP-03", format!("lane {l}: parity bit {} computed {}", hi >> 7, self.parity[l]));
                 }
                 if self.rate == Rate::G3 {
@@ -469,7 +659,14 @@ impl Checker128 {
                 self.lfsr[l].step();
             }
             match os::parse_ts(&s) {
-                Ok(_) => {}
+                Ok(_) => {
+                    if let Ok(t) = TsMsg::from_syms_128(&s) {
+                        if l == 0 {
+                            self.stats.ts(&t);
+                        }
+                        self.ts_fields(l, &t);
+                    }
+                }
                 Err(os::TsError::Parity) => self.v("PHY-TS-01", format!("lane {l}")),
                 Err(_) => self.v("PHY-TS-02", format!("lane {l}")),
             }
@@ -504,14 +701,19 @@ pub struct Checker64 {
     state: S6,
     flits_since_os: u32,
     saw_non_idle: bool,
+    last_ec: Option<u8>,
+    active: bool,
     pub violations: Vec<Violation>,
     pub flits: u64,
+    pub stats: OsStats,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum S6 {
     Hunt,
     Sds,
+    /// Training sets, EIEOS, SKP and SDS before the Data Stream.
+    Train,
     AfterSds,
     Flits,
 }
@@ -528,8 +730,11 @@ impl Checker64 {
             state: S6::Hunt,
             flits_since_os: 0,
             saw_non_idle: false,
+            last_ec: None,
+            active: false,
             violations: vec![],
             flits: 0,
+            stats: OsStats::default(),
         }
     }
 
@@ -545,7 +750,17 @@ impl Checker64 {
         v
     }
 
+    /// The lane went to electrical idle: an open stream did not end with an EIOS (PHY6-EI-01).
     pub fn idle(&mut self) {
+        if self.active {
+            self.v("PHY6-EI-01", "electrical idle without an EIOS".into());
+        }
+        self.reset();
+    }
+
+    fn reset(&mut self) {
+        self.active = false;
+        self.last_ec = None;
         for q in &mut self.q {
             q.clear();
         }
@@ -587,6 +802,8 @@ impl Checker64 {
                 if h == super::flit::eieos_1b() {
                     self.eat(16, true);
                     self.dec.reset_lfsr();
+                    self.active = true;
+                    self.stats.eieos += 1;
                     self.state = S6::Sds;
                 } else {
                     for q in &mut self.q {
@@ -595,10 +812,43 @@ impl Checker64 {
                 }
                 true
             }
-            S6::Sds => {
+            S6::Sds | S6::Train => {
+                let Some(h16) = self.head(16) else { return false };
+                if h16 == super::flit::eieos_1b() {
+                    // a burst of EIEOS (4.2.5.3), or the periodic one inside the training sets
+                    self.eat(16, true);
+                    self.dec.reset_lfsr();
+                    self.stats.eieos += 1;
+                    return true;
+                }
+                if matches!(h16[0], 0x1B | 0x39 | 0x33) {
+                    self.state = S6::Train;
+                    let Some(w) = self.head_lanes(16) else { return false };
+                    self.train_set(&w);
+                    return true;
+                }
+                if self.state == S6::Train {
+                    let first8: [u8; 8] = h16[..8].try_into().unwrap();
+                    match infer_os(&first8) {
+                        Os1b::Skp => {
+                            let Some(h) = self.head(40) else { return false };
+                            self.control_skp(&h);
+                            self.eat(40, false);
+                            return true;
+                        }
+                        Os1b::Eios => {
+                            self.eat(16, true);
+                            self.stats.eios += 1;
+                            self.reset();
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
                 let Some(h) = self.head(32) else { return false };
                 if h[..16] == sds_1b() && h[16..] == sds_1b() {
                     self.eat(32, true);
+                    self.stats.sds += 1;
                     self.state = S6::AfterSds;
                 } else if h[0] == 0xB1 {
                     self.v("PHY6-OS-02", format!("SDS {:02x?}", &h[..8]));
@@ -638,7 +888,8 @@ impl Checker64 {
                             return false;
                         }
                         self.eat(16, true);
-                        self.idle();
+                        self.stats.eios += 1;
+                        self.reset();
                         true
                     }
                     Os1b::Eieos => {
@@ -649,6 +900,8 @@ impl Checker64 {
                         self.eat(16, true);
                         self.dec.reset_lfsr();
                         self.flits_since_os = 0;
+                        // training sets follow an EIEOS that ends a Data Stream
+                        self.state = S6::Train;
                         true
                     }
                     Os1b::Other => {
@@ -666,11 +919,90 @@ impl Checker64 {
         }
     }
 
+    /// The first `n` symbols of every lane (None until they are all there).
+    fn head_lanes(&self, n: usize) -> Option<Vec<Vec<u8>>> {
+        (0..self.w).all(|l| self.q[l].len() >= n).then(|| (0..self.w).map(|l| self.q[l].iter().take(n).copied().collect()).collect())
+    }
+
+    /// One TS0 / TS1 / TS2 (16 symbols per lane): descramble, then the field and sequence rules of 4.2.3.1.2 and 4.2.5.1.
+    fn train_set(&mut self, w: &[Vec<u8>]) {
+        let ts0 = w[0][0] == 0x33;
+        for l in 0..self.w {
+            let mut d = [0u8; 16];
+            for i in 0..16 {
+                let b = self.q[l].pop_front().unwrap();
+                d[i] = if i % 8 == 0 { self.dec.os_symbol(l, b, true) } else { self.dec.scr_symbol(l, b, ts0) };
+                if ts0 && i % 8 != 0 && !(i % 8 == 7 && (b == 0x00 || b == 0xFF)) && b & 0x55 != 0 {
+                    self.v("PHY6-TS-03", format!("lane {l} symbol {i}: pin byte {b:#04x}"));
+                }
+            }
+            let dc = [w[l][7] == 0x00 || w[l][7] == 0xFF, w[l][15] == 0x00 || w[l][15] == 0xFF];
+            let cmp = |a: u8, b: u8| if ts0 { super::tsx::nib_of(a) == super::tsx::nib_of(b) } else { a == b };
+            if (0..7).any(|i| !cmp(d[i], d[8 + i])) {
+                self.v("PHY6-TS-01", format!("lane {l}: the second half differs from the first"));
+            }
+            for h in 0..2 {
+                if dc[h] {
+                    continue;
+                }
+                let p = d[8 * h..8 * h + 7].iter().fold(0u8, |a, b| a ^ b);
+                if !cmp(p, d[8 * h + 7]) {
+                    self.v("PHY6-TS-02", format!("lane {l} half {h}: parity {:#04x} carried {:#04x}", p, d[8 * h + 7]));
+                }
+            }
+            if l != 0 {
+                continue;
+            }
+            let half = if !dc[0] { &d[..8] } else { &d[8..] };
+            let Some(t) = TsMsg::from_half_1b(half.try_into().unwrap()) else { continue };
+            self.stats.ts(&t);
+            if t.kind != TsKind::Ts2 {
+                if t.kind == TsKind::Ts1 && t.ec == 1 {
+                    self.v("PHY6-EQ-01", "TS1 with Equalization Control 01b".into());
+                }
+                if let Some(p) = self.last_ec {
+                    if t.ec != p && t.ec != (p + 1) & 3 {
+                        self.v("PHY6-EQ-02", format!("EC {p} -> {}", t.ec));
+                    }
+                }
+                self.last_ec = Some(t.ec);
+            }
+        }
+    }
+
+    /// A Control SKP OS (`h`: lane 0's 40 bytes; the payload of every lane is read from the queues): pattern of Table 4-54, then the PHY
+    /// Payload of Table 4-55 per lane against this lane's scrambler and data parity.
     fn control_skp(&mut self, h: &[u8]) {
         let want = super::flit::skp_1b([0; 8]);
         if h[..32] != want[..32] {
             self.v("PHY6-SKP-03", format!("{:02x?}", &h[..32]));
         }
+        self.stats.skp_ctl += 1;
+        for l in 0..self.w {
+            let pb: Vec<u8> = self.q[l].iter().skip(32).take(8).copied().collect();
+            if pb.len() < 8 {
+                continue;
+            }
+            let pins: [u8; 8] = pb.try_into().unwrap();
+            // the payload bytes are unscrambled symbols: the pin byte is the symbol
+            match super::flit::SkpPayload::from_bytes(&pins) {
+                Err(e) => self.v("PHY6-SKP-04", format!("lane {l}: {e}")),
+                Ok(p) => {
+                    if p.lfsr_type {
+                        let st = self.dec.lfsr_state(l) & 0x7F_FFFF;
+                        let want = st | ((st.count_ones() & 1) << 23);
+                        if p.payload != want {
+                            self.v("PHY6-SKP-05", format!("lane {l}: carries {:06x}, scrambler {st:06x}", p.payload));
+                        }
+                    }
+                    let par = self.dec.data_parity(l);
+                    if p.port_parity != par || p.r1_parity != par || p.r2_parity != par {
+                        self.v("PHY6-SKP-06", format!("lane {l}: parity bits {}/{}/{} computed {par}", p.port_parity, p.r1_parity, p.r2_parity));
+                    }
+                }
+            }
+        }
+        self.dec.restart_parity();
     }
 
     fn flit(&mut self, f: &[u8; 256]) {
@@ -715,7 +1047,7 @@ impl Checker64 {
 #[cfg(test)]
 mod tests {
     use super::super::block::{LaneCfg, LaneTx, SYNC_DATA, SYNC_OS};
-    use super::super::flit::{eieos_1b, eios_1b, sds_1b, skp_1b};
+    use super::super::flit::{eieos_1b, eios_1b, sds_1b};
     use super::super::flitio::{build_flit, Dlp, LaneEncoder};
     use super::super::link::{Row, SpecLink};
     use super::super::link6::Flit6Link;
@@ -779,7 +1111,15 @@ mod tests {
 
         fn start(&mut self) {
             self.os(&os::eieos(self.rate));
+            if self.rate >= Rate::G4 {
+                self.ctl_skp();
+            }
             self.os(&os::sds(self.rate));
+        }
+
+        fn ctl_skp(&mut self) {
+            let b = (0..self.w).map(|l| self.lanes[l].skp_ctl(3, 0)).collect();
+            self.put(SYNC_OS, b);
         }
 
         /// A correct Standard SKP after a Data Block (the stream is in the state the checker expects).
@@ -1113,6 +1453,112 @@ mod tests {
     }
 
     // ----------------------------------------------------------------------------------------------------------
+    // training rules (TS fields, Equalization Control sequence, SDS order, electrical idle)
+    // ----------------------------------------------------------------------------------------------------------
+
+    fn ts1(ec: u8) -> TsMsg {
+        let mut t = TsMsg::new(TsKind::Ts1);
+        t.link = 0;
+        t.lane = 0;
+        t.rate_id = 0x1E;
+        t.ec = ec;
+        t
+    }
+
+    fn train_wire(rate: Rate, ts: &[TsMsg]) -> Checker128 {
+        let mut b = B::new(4, rate);
+        b.os(&os::eieos(rate));
+        for t in ts {
+            b.os(&t.syms_128());
+        }
+        b.run(false)
+    }
+
+    #[test]
+    fn a_clean_training_stream_decodes_every_phase() {
+        let mut p = ts1(2);
+        p.use_preset = true;
+        p.preset = 7;
+        let mut r = ts1(3);
+        r.reject = true;
+        let c = train_wire(Rate::G3, &[ts1(0), ts1(1), p, r, ts1(0)]);
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        assert_eq!(c.stats.ts1_ec, [2, 1, 1, 1]);
+        assert_eq!(c.stats.reject, 1);
+    }
+
+    #[test]
+    fn neg_phy_ts_03_reject_in_phase_1() {
+        let mut t = ts1(1);
+        t.reject = true;
+        only(&train_wire(Rate::G3, &[t]), "PHY-TS-03");
+    }
+
+    #[test]
+    fn neg_phy_ts_04_precoding_on_below_32_gts() {
+        let mut t = ts1(0);
+        t.precode_on = true;
+        only(&train_wire(Rate::G4, &[t]), "PHY-TS-04");
+        // at 32.0 GT/s the bit is defined
+        assert!(train_wire(Rate::G5, &[t]).violations.is_empty());
+    }
+
+    #[test]
+    fn neg_phy_ts_05_retimer_extend_at_8_gts() {
+        let mut t = ts1(2);
+        t.retimer_ext = true;
+        only(&train_wire(Rate::G3, &[t]), "PHY-TS-05");
+        assert!(train_wire(Rate::G4, &[t]).violations.is_empty());
+    }
+
+    #[test]
+    fn neg_phy_eq_01_phase_skipped() {
+        only(&train_wire(Rate::G3, &[ts1(0), ts1(1), ts1(3)]), "PHY-EQ-01");
+        only(&train_wire(Rate::G3, &[ts1(2), ts1(1)]), "PHY-EQ-01");
+    }
+
+    #[test]
+    fn neg_phy_sds_02_no_control_skp_before_the_sds_at_16_gts() {
+        let mut b = B::new(4, Rate::G4);
+        b.os(&os::eieos(Rate::G4));
+        b.os(&os::sds(Rate::G4));
+        b.idl();
+        only(&b.run(false), "PHY-SDS-02");
+        // flit mode has the other order (SDS, then the Control SKP OS)
+        let mut b = B::new(4, Rate::G4);
+        b.os(&os::eieos(Rate::G4));
+        b.os(&os::sds(Rate::G4));
+        b.ctl_skp();
+        b.idl();
+        let mut c = Checker128::new(4, Rate::G4, false).with_flit(true);
+        for r in &b.rows {
+            c.clock(r);
+        }
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+    }
+
+    #[test]
+    fn neg_phy_ei_01_idle_without_eios() {
+        let mut b = B::new(4, Rate::G3);
+        b.start();
+        b.idl();
+        b.eds();
+        let mut c = b.run(false);
+        assert!(c.violations.is_empty());
+        c.idle();
+        only(&c, "PHY-EI-01");
+        // with the EIOS first the same idle is fine
+        let mut b = B::new(4, Rate::G3);
+        b.start();
+        b.idl();
+        b.eds();
+        b.os(&os::EIOS);
+        let mut c = b.run(false);
+        c.idle();
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+    }
+
+    // ----------------------------------------------------------------------------------------------------------
     // 64 GT/s
     // ----------------------------------------------------------------------------------------------------------
 
@@ -1149,12 +1595,32 @@ mod tests {
             }
         }
 
+        /// A Control SKP OS with the real PHY Payload of every lane (its LFSR, the Port Parity since the last SKP); `f` may put a defect into
+        /// the 40 bytes of lane `l` before they go out.
+        fn ctl_skp_with(&mut self, f: &dyn Fn(usize, &mut [u8; 40])) {
+            let mut per: Vec<[u8; 40]> = (0..self.w).map(|l| self.enc.control_skp(l)).collect();
+            for (l, s) in per.iter_mut().enumerate() {
+                f(l, s);
+            }
+            for i in 0..40 {
+                let mut r = [0u16; 16];
+                for (l, p) in r.iter_mut().enumerate().take(self.w) {
+                    *p = self.enc.os_symbol(l, per[l][i], false) as u16;
+                }
+                self.rows.push(r);
+            }
+        }
+
+        fn ctl_skp(&mut self) {
+            self.ctl_skp_with(&|_, _| {});
+        }
+
         fn start(&mut self) {
             self.os(&eieos_1b(), true);
             self.enc.reset_lfsr();
             self.os(&sds_1b(), true);
             self.os(&sds_1b(), true);
-            self.os(&skp_1b([0; 8]), false);
+            self.ctl_skp();
         }
 
         fn run(&self) -> Checker64 {
@@ -1214,7 +1680,7 @@ mod tests {
         b.enc.reset_lfsr();
         b.os(&sds_1b(), true);
         b.os(&sds_1b(), true);
-        b.os(&skp_1b([0; 8]), false);
+        b.ctl_skp();
         b.flit(&payload(1));
         let mut bad = eieos_1b();
         bad[15] = 0xFE;
@@ -1233,7 +1699,7 @@ mod tests {
         let mut bad = sds_1b();
         bad[5] = 0x00;
         b.os(&bad, true);
-        b.os(&skp_1b([0; 8]), false);
+        b.ctl_skp();
         b.flit(&payload(1));
         only64(&b.run(), "PHY6-OS-02");
     }
@@ -1266,11 +1732,75 @@ mod tests {
         b.enc.reset_lfsr();
         b.os(&sds_1b(), true);
         b.os(&sds_1b(), true);
-        let mut s = skp_1b([0; 8]);
-        s[10] = 0x00;
-        b.os(&s, false);
+        b.ctl_skp_with(&|_, s| s[10] = 0x00);
         b.flit(&payload(1));
         only64(&b.run(), "PHY6-SKP-03");
+    }
+
+    #[test]
+    fn neg_phy6_skp_04_payload_not_replicated() {
+        let mut b = B6::new(4);
+        b.start();
+        b.flit(&payload(1));
+        // header bits of the third 16-bit group differ from the first
+        b.ctl_skp_with(&|l, s| {
+            if l == 1 {
+                s[32 + 5] ^= 0x10;
+            }
+        });
+        b.flit(&payload(2));
+        only64(&b.run(), "PHY6-SKP-04");
+    }
+
+    #[test]
+    fn neg_phy6_skp_05_lfsr_payload_is_not_the_lfsr() {
+        let mut b = B6::new(4);
+        b.start();
+        b.flit(&payload(1));
+        // flip bit 2 of the LFSR in both copies and keep the even parity bit consistent (payload bit 23 flips with it)
+        b.ctl_skp_with(&|l, s| {
+            if l == 2 {
+                let mut p: [u8; 8] = s[32..].try_into().unwrap();
+                let mut d = super::super::flit::SkpPayload::from_bytes(&p).unwrap();
+                d.payload ^= 0x80_0004;
+                p = d.to_bytes();
+                s[32..].copy_from_slice(&p);
+            }
+        });
+        b.flit(&payload(2));
+        only64(&b.run(), "PHY6-SKP-05");
+    }
+
+    #[test]
+    fn neg_phy6_skp_06_port_parity() {
+        let mut b = B6::new(4);
+        b.start();
+        b.flit(&payload(1));
+        b.flit(&payload(2));
+        b.ctl_skp_with(&|l, s| {
+            if l == 0 {
+                let mut d = super::super::flit::SkpPayload::from_bytes(&s[32..].try_into().unwrap()).unwrap();
+                d.port_parity ^= 1;
+                d.r1_parity ^= 1;
+                d.r2_parity ^= 1;
+                s[32..].copy_from_slice(&d.to_bytes());
+            }
+        });
+        b.flit(&payload(3));
+        only64(&b.run(), "PHY6-SKP-06");
+    }
+
+    #[test]
+    fn a_control_skp_payload_round_trips_and_follows_table_4_55() {
+        use super::super::flit::SkpPayload;
+        let p = SkpPayload::lfsr(0x5A_5A5A, 1);
+        let b = p.to_bytes();
+        assert_eq!(SkpPayload::from_bytes(&b), Ok(p));
+        // bit 0 = Phy Payload Type, replicated at bit 20, 40, 60; the payload sits at bits 19:4 and 31:24
+        let v = u64::from_le_bytes(b);
+        assert_eq!((v & 1, (v >> 20) & 1, (v >> 40) & 1, (v >> 60) & 1), (1, 1, 1, 1));
+        assert_eq!((v >> 4) & 0xFFFF, u64::from(p.payload & 0xFFFF));
+        assert_eq!((v >> 24) & 0xFF, u64::from(p.payload >> 16));
     }
 
     #[test]
@@ -1312,5 +1842,121 @@ mod tests {
             }
             only64(&b.run(), id);
         }
+    }
+
+    // ---- 64 GT/s training sets
+
+    impl B6 {
+        /// A TS from its logical bytes (`TsMsg::bytes_1b`, possibly with a defect put in): symbols 0 and 8 plain, the others scrambled
+        /// (half scrambled for a TS0).
+        fn ts_bytes(&mut self, b: &[u8; 16]) {
+            let ts0 = b[0] == 0x33;
+            for i in 0..16 {
+                let mut r = [0u16; 16];
+                for (l, p) in r.iter_mut().enumerate().take(self.w) {
+                    *p = if i % 8 == 0 { self.enc.os_symbol(l, b[i], true) } else { self.enc.scr_symbol(l, b[i], ts0) } as u16;
+                }
+                self.rows.push(r);
+            }
+        }
+
+        fn ts(&mut self, t: &TsMsg) {
+            self.ts_bytes(&t.bytes_1b());
+        }
+
+        fn eieos(&mut self) {
+            self.os(&eieos_1b(), true);
+            self.enc.reset_lfsr();
+        }
+    }
+
+    fn ts64(kind: TsKind, ec: u8) -> TsMsg {
+        let mut t = TsMsg::new(kind);
+        t.ec = ec;
+        t.preset = 4;
+        t
+    }
+
+    fn run64(b: &B6) -> Checker64 {
+        b.run()
+    }
+
+    #[test]
+    fn a_clean_64_gts_training_stream_is_decoded() {
+        let mut b = B6::new(4);
+        b.eieos();
+        for (k, ec) in [(TsKind::Ts0, 0), (TsKind::Ts0, 1), (TsKind::Ts0, 2), (TsKind::Ts1, 2), (TsKind::Ts0, 3), (TsKind::Ts1, 3), (TsKind::Ts1, 0)] {
+            b.ts(&ts64(k, ec));
+        }
+        b.ts(&ts64(TsKind::Ts2, 0));
+        b.os(&eios_1b(), true);
+        let c = run64(&b);
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        assert_eq!((c.stats.ts0_ec, c.stats.ts1_ec, c.stats.ts2, c.stats.eios), ([1, 1, 1, 1], [1, 0, 1, 1], 1, 1));
+    }
+
+    #[test]
+    fn neg_phy6_ts_01_second_half_differs() {
+        let mut b = B6::new(4);
+        b.eieos();
+        let mut x = ts64(TsKind::Ts1, 0).bytes_1b();
+        x[10] ^= 0x04;
+        x[15] = x[8..15].iter().fold(0, |a, v| a ^ v);
+        b.ts_bytes(&x);
+        only64(&run64(&b), "PHY6-TS-01");
+    }
+
+    #[test]
+    fn neg_phy6_ts_02_parity() {
+        let mut b = B6::new(4);
+        b.eieos();
+        let mut x = ts64(TsKind::Ts1, 0).bytes_1b();
+        x[7] ^= 0x10;
+        b.ts_bytes(&x);
+        only64(&run64(&b), "PHY6-TS-02");
+    }
+
+    #[test]
+    fn neg_phy6_ts_03_ts0_symbol_off_the_nrz_levels() {
+        let mut b = B6::new(4);
+        b.eieos();
+        // symbol 3 of a TS0 sent like a TS1 symbol (full Gray coding): the odd bits are right, the units 01b / 11b appear
+        let x = ts64(TsKind::Ts0, 0).bytes_1b();
+        for i in 0..16 {
+            let mut r = [0u16; 16];
+            for (l, p) in r.iter_mut().enumerate().take(4) {
+                *p = if i % 8 == 0 { b.enc.os_symbol(l, x[i], true) } else { b.enc.scr_symbol(l, x[i], i != 3) } as u16;
+            }
+            b.rows.push(r);
+        }
+        only64(&run64(&b), "PHY6-TS-03");
+    }
+
+    #[test]
+    fn neg_phy6_eq_01_ts1_with_ec_01() {
+        let mut b = B6::new(4);
+        b.eieos();
+        b.ts(&ts64(TsKind::Ts1, 1));
+        only64(&run64(&b), "PHY6-EQ-01");
+    }
+
+    #[test]
+    fn neg_phy6_eq_02_phase_skipped() {
+        let mut b = B6::new(4);
+        b.eieos();
+        b.ts(&ts64(TsKind::Ts0, 0));
+        b.ts(&ts64(TsKind::Ts0, 2));
+        only64(&run64(&b), "PHY6-EQ-02");
+    }
+
+    #[test]
+    fn neg_phy6_ei_01_idle_without_eios() {
+        let mut b = B6::new(4);
+        b.eieos();
+        b.ts(&ts64(TsKind::Ts1, 0));
+        let mut c = run64(&b);
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        c.idle();
+        only64(&c, "PHY6-EI-01");
     }
 }

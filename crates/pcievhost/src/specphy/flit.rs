@@ -146,6 +146,56 @@ pub fn skp_1b(payload: [u8; 8]) -> [u8; 40] {
     s
 }
 
+/// The PHY Payload of a 1b/1b Control SKP OS (Table 4-55, Figures 4-57, 4-58): 64 bits as 8 bytes (bit i = byte i / 8, bit i % 8). Bits
+/// 3:0 are {Retimer 2 Parity, Retimer 1 Parity, Port Parity, Phy Payload Type}, repeated at bits 23:20, 43:40 and 63:60; the 24-bit Payload
+/// sits at bits {31:24, 19:4} and again at {59:44, 39:32} (Payload[23:16] / Payload[15:0], then Payload[23:8] / Payload[7:0]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkpPayload {
+    /// Phy Payload Type: false = Margin Payload, true = LFSR.
+    pub lfsr_type: bool,
+    pub port_parity: u8,
+    pub r1_parity: u8,
+    pub r2_parity: u8,
+    /// The 24-bit Payload (LFSR payload type: bit 23 = even parity of LFSR[22:0], bits 22:0 = LFSR[22:0]).
+    pub payload: u32,
+}
+
+fn bit(p: u64, i: u32) -> u64 {
+    (p >> i) & 1
+}
+
+impl SkpPayload {
+    /// A LFSR payload (the type of every SKP outside lane margining and Polling.Compliance, 4.2.8.4).
+    pub fn lfsr(lfsr: u32, port_parity: u8) -> SkpPayload {
+        let l = lfsr & 0x7F_FFFF;
+        SkpPayload { lfsr_type: true, port_parity: port_parity & 1, r1_parity: port_parity & 1, r2_parity: port_parity & 1, payload: l | ((l.count_ones() & 1) << 23) }
+    }
+
+    pub fn to_bytes(&self) -> [u8; 8] {
+        let hdr = u64::from(self.lfsr_type) | u64::from(self.port_parity) << 1 | u64::from(self.r1_parity) << 2 | u64::from(self.r2_parity) << 3;
+        let p = u64::from(self.payload & 0xFF_FFFF);
+        let mut v = hdr | hdr << 20 | hdr << 40 | hdr << 60;
+        v |= (p & 0xFFFF) << 4 | (p >> 16) << 24 | (p & 0xFF) << 32 | (p >> 8) << 44;
+        v.to_le_bytes()
+    }
+
+    /// Decode; `Err` carries what disagreed (the replicated header groups, or the two copies of the Payload).
+    pub fn from_bytes(b: &[u8; 8]) -> Result<SkpPayload, &'static str> {
+        let v = u64::from_le_bytes(*b);
+        let hdr = (v & 0xF) as u8;
+        if [20, 40, 60].iter().any(|&s| ((v >> s) & 0xF) as u8 != hdr) {
+            return Err("header bits not replicated");
+        }
+        let a = ((v >> 4) & 0xFFFF) | ((v >> 24) & 0xFF) << 16;
+        let c = ((v >> 32) & 0xFF) | ((v >> 44) & 0xFFFF) << 8;
+        if a != c {
+            return Err("the two copies of the payload differ");
+        }
+        let _ = bit;
+        Ok(SkpPayload { lfsr_type: hdr & 1 != 0, port_parity: (hdr >> 1) & 1, r1_parity: (hdr >> 2) & 1, r2_parity: (hdr >> 3) & 1, payload: a as u32 })
+    }
+}
+
 /// What a 1b/1b ordered set position holds (the first-8-byte inference of 4.2.3.2 p.349: 5 of the 8 aligned bytes must match).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os1b {

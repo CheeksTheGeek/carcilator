@@ -9,7 +9,7 @@
 //! Control SKP / EIOS as 1b/1b Ordered Sets, and IDLE / NOP flits when there is no traffic. A wire symbol (the pin value) is the byte
 //! of the four PAM4 levels of one symbol time ([`super::flitio::pack_levels`]).
 
-use super::flit::{eieos_1b, eios_1b, infer_os, sds_1b, skp_1b, Os1b};
+use super::flit::{eieos_1b, eios_1b, infer_os, sds_1b, Os1b};
 use super::flitio::{build_flit, parse_flit, Dlp, FlitError, LaneDecoder, LaneEncoder, TL_BYTES, USAGE_NOP, USAGE_PAYLOAD};
 use super::stream::legacy;
 use super::PhyMode;
@@ -322,7 +322,12 @@ impl Flit6Link {
 
     fn skp(&mut self) {
         self.stats.skp_tx += 1;
-        self.push_os(&skp_1b([0; 8]), false);
+        for l in 0..self.w {
+            for b in self.enc.control_skp(l) {
+                let p = self.enc.os_symbol(l, b, false);
+                self.fifo[l].push_back(p as u16);
+            }
+        }
     }
 
     fn emit_flit(&mut self) {

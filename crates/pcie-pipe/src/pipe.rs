@@ -102,11 +102,15 @@ pub fn width_bytes(width: u8) -> Option<u32> {
     }
 }
 
-/// Symbol rate in Msym/s of an 8b/10b rate (0 = 2.5 GT/s, 1 = 5.0 GT/s).
+/// Symbol rate in Msym/s (0 = 2.5 GT/s, 1 = 5.0 GT/s 8b/10b; 2 = 8.0, 3 = 16.0, 4 = 32.0 GT/s 128b/130b, where the PIPE data path moves
+/// 8 bits per symbol time of the 128 payload bits and the PHY makes up the 2 header bits with the periodic TxDataValid / RxDataValid gap).
 pub fn sym_rate_msps(rate: u8) -> Option<u32> {
     match rate {
         0 => Some(250),
         1 => Some(500),
+        2 => Some(1000),
+        3 => Some(2000),
+        4 => Some(4000),
         _ => None,
     }
 }

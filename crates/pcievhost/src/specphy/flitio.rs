@@ -125,12 +125,14 @@ pub struct LaneEncoder {
     pub width: usize,
     lfsr: Vec<Lfsr>,
     pam: Vec<Pam4Tx>,
+    /// Even parity of the scrambled data bits sent on each lane since the last SKP OS (the Port Parity of the Control SKP OS).
+    par: Vec<u8>,
 }
 
 impl LaneEncoder {
     pub fn new(width: usize, precode: bool) -> Self {
         assert!(width > 0 && FLIT_BYTES.is_multiple_of(width));
-        LaneEncoder { width, lfsr: (0..width).map(Lfsr::new).collect(), pam: vec![Pam4Tx::new(precode); width] }
+        LaneEncoder { width, lfsr: (0..width).map(Lfsr::new).collect(), pam: vec![Pam4Tx::new(precode); width], par: vec![0; width] }
     }
 
     pub fn set_precode(&mut self, on: bool) {
@@ -145,8 +147,25 @@ impl LaneEncoder {
         lanes
             .iter()
             .enumerate()
-            .map(|(l, bytes)| bytes.iter().map(|&b| pack_levels(self.pam[l].symbol(self.lfsr[l].scramble(b), true))).collect())
+            .map(|(l, bytes)| {
+                bytes
+                    .iter()
+                    .map(|&b| {
+                        let s = self.lfsr[l].scramble(b);
+                        self.par[l] ^= (s.count_ones() & 1) as u8;
+                        pack_levels(self.pam[l].symbol(s, true))
+                    })
+                    .collect()
+            })
             .collect()
+    }
+
+    /// The 40 unscrambled symbols of a Control SKP OS for lane `l` with the LFSR PHY Payload (4.2.8.3, Table 4-55): the lane's current LFSR
+    /// and the Port Parity since the last SKP, which restarts here. Send them with `os_symbol(l, b, false)` (a SKP OS does not advance the LFSR).
+    pub fn control_skp(&mut self, l: usize) -> [u8; 40] {
+        let p = super::flit::SkpPayload::lfsr(self.lfsr[l].state, self.par[l]);
+        self.par[l] = 0;
+        super::flit::skp_1b(p.to_bytes())
     }
 
     /// An unscrambled ordered-set symbol on lane `l` (levels = the 2-bit groups; the precoder memory is cleared). `advance`:
@@ -156,6 +175,27 @@ impl LaneEncoder {
             self.lfsr[l].step();
         }
         pack_levels(self.pam[l].symbol(b, false))
+    }
+
+    /// A scrambled ordered-set symbol (TS1 / TS2 symbols 1..6, 9..14 and the parity symbols 7, 15; 4.2.3.1.2): scrambled, Gray coded and
+    /// precoded. `half`: a TS0 symbol, NRZ based: only the odd bits carry data, each even bit repeats the odd bit above it, and
+    /// precoding is bypassed.
+    pub fn scr_symbol(&mut self, l: usize, b: u8, half: bool) -> u8 {
+        let ks = self.lfsr[l].step();
+        if half {
+            let s = b ^ ks;
+            let mut f = 0u8;
+            for k in 0..4 {
+                if s >> (2 * k + 1) & 1 != 0 {
+                    f |= 3 << (2 * k);
+                }
+            }
+            let o = pack_levels(Pam4Tx::new(false).symbol(f, true));
+            self.pam[l].symbol(0, false);
+            o
+        } else {
+            pack_levels(self.pam[l].symbol(b ^ ks, true))
+        }
     }
 
     /// Re-initialise every lane's LFSR (after an EIEOS).
@@ -172,12 +212,13 @@ pub struct LaneDecoder {
     pub width: usize,
     lfsr: Vec<Lfsr>,
     pam: Vec<Pam4Rx>,
+    par: Vec<u8>,
 }
 
 impl LaneDecoder {
     pub fn new(width: usize, precode: bool) -> Self {
         assert!(width > 0 && FLIT_BYTES.is_multiple_of(width));
-        LaneDecoder { width, lfsr: (0..width).map(Lfsr::new).collect(), pam: vec![Pam4Rx::new(precode); width] }
+        LaneDecoder { width, lfsr: (0..width).map(Lfsr::new).collect(), pam: vec![Pam4Rx::new(precode); width], par: vec![0; width] }
     }
 
     pub fn set_precode(&mut self, on: bool) {
@@ -191,9 +232,30 @@ impl LaneDecoder {
         let dec: Vec<Vec<u8>> = lanes
             .iter()
             .enumerate()
-            .map(|(l, v)| v.iter().map(|&w| self.lfsr[l].scramble(self.pam[l].symbol(unpack_levels(w), true))).collect())
+            .map(|(l, v)| {
+                v.iter()
+                    .map(|&w| {
+                        let s = self.pam[l].symbol(unpack_levels(w), true);
+                        self.par[l] ^= (s.count_ones() & 1) as u8;
+                        self.lfsr[l].scramble(s)
+                    })
+                    .collect()
+            })
             .collect();
         unstripe(&dec)
+    }
+
+    /// The lane's LFSR register (what a LFSR PHY Payload carries) and the data parity since the last SKP OS; `restart_parity` after a SKP.
+    pub fn lfsr_state(&self, l: usize) -> u32 {
+        self.lfsr[l].state
+    }
+
+    pub fn data_parity(&self, l: usize) -> u8 {
+        self.par[l]
+    }
+
+    pub fn restart_parity(&mut self) {
+        self.par.iter_mut().for_each(|p| *p = 0);
     }
 
     /// An unscrambled OS symbol (see [`LaneEncoder::os_symbol`]).
@@ -202,6 +264,18 @@ impl LaneDecoder {
             self.lfsr[l].step();
         }
         self.pam[l].symbol(unpack_levels(w), false)
+    }
+
+    /// The inverse of [`LaneEncoder::scr_symbol`] (for `half` the even bits of the result are not meaningful).
+    pub fn scr_symbol(&mut self, l: usize, w: u8, half: bool) -> u8 {
+        let ks = self.lfsr[l].step();
+        if half {
+            let g = Pam4Rx::new(false).symbol(unpack_levels(w), true);
+            self.pam[l].symbol([0; 4], false);
+            g ^ ks
+        } else {
+            self.pam[l].symbol(unpack_levels(w), true) ^ ks
+        }
     }
 
     pub fn reset_lfsr(&mut self) {

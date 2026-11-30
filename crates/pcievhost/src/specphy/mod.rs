@@ -8,6 +8,7 @@
 
 pub mod block;
 pub mod checker;
+pub mod enc8;
 pub mod flit;
 pub mod flitio;
 pub mod link;
@@ -19,6 +20,9 @@ pub mod scrambler;
 pub mod stream;
 pub mod shell;
 pub mod tokens;
+pub mod train;
+pub mod trainnode;
+pub mod tsx;
 
 /// Pin encoding of the spec-mode lane interface (10 bits per lane and symbol time, like the legacy `LinkIn`/`LinkOut`): bits 7:0
 /// the byte, bits 9:8 the sync header on the first byte of a block (`10b` Data, `01b` Ordered Set, `00b` = not a block start).

@@ -16,6 +16,8 @@ use pcie_pipe::partner;
 use pcie_pipe::phy::{Phy, PhyCfg, PhyFaults};
 use pcie_pipe::pipe::{MacSigs, PhySigs};
 use pcie_pipe::rules::{CheckCfg, Checker, LinkChecker};
+use pcievhost::specphy::train::{Cfg as TrainCfg, Role};
+use pcievhost::specphy::trainnode::TrainNode;
 
 struct LanePorts {
     tx_data: usize,
@@ -44,6 +46,11 @@ struct LanePorts {
     rx_standby_status: usize,
     p2m: usize,
     pclk_change_ok: usize,
+    /// 128b/130b block mode ports (present when the shell was generated with `--blocks`).
+    tx_start_block: Option<usize>,
+    tx_sync_header: Option<usize>,
+    rx_start_block: Option<usize>,
+    rx_sync_header: Option<usize>,
 }
 
 pub struct PipePhyCore {
@@ -64,6 +71,9 @@ pub struct PipePhyCore {
     x_reports: u64,
     stop_at: Option<u64>,
     pub violations: Vec<String>,
+    /// A spec-mode training node is the partner (`+PIPE_SPEC=1`): its transmit checker and the checkers on the MAC's block-mode words.
+    spec: bool,
+    spec_cursor: (usize, usize),
 }
 
 // SAFETY: see crates/pcievhost-carc/src/lib.rs: the model owns its whole Rc graph (the partner's Runner) and a simulation runs on
@@ -72,6 +82,10 @@ unsafe impl Send for PipePhyCore {}
 
 fn parse_num(v: &str) -> u64 {
     v.strip_prefix("0x").map_or_else(|| v.parse().expect("number"), |h| u64::from_str_radix(h, 16).expect("hex number"))
+}
+
+fn idx_opt(init: &Init<'_>, out: bool, name: &str) -> Option<usize> {
+    if out { init.output_index(name) } else { init.input_index(name) }
 }
 
 fn idx(init: &Init<'_>, out: bool, name: &str) -> usize {
@@ -179,13 +193,28 @@ impl Foreign for PipePhyCore {
                     rx_standby_status: o("rx_standby_status"),
                     p2m: o("p2m_message_bus"),
                     pclk_change_ok: o("pclk_change_ok"),
+                    tx_start_block: idx_opt(init, false, &format!("tx_start_block_{l}")),
+                    tx_sync_header: idx_opt(init, false, &format!("tx_sync_header_{l}")),
+                    rx_start_block: idx_opt(init, true, &format!("rx_start_block_{l}")),
+                    rx_sync_header: idx_opt(init, true, &format!("rx_sync_header_{l}")),
                 }
             })
             .collect();
         let cfg_async = cfg.async_power;
-        let partner = partner::endpoint(1, lanes as u32, max_rate >= 1);
+        let spec = init.plusarg("PIPE_SPEC=") == Some("1");
+        let phy = if spec {
+            let mut node = TrainNode::new(TrainCfg::new(Role::Usp, lanes, max_rate));
+            node.enable_check();
+            let mut p = Phy::with_node(cfg, node);
+            p.enable_mac_check();
+            p
+        } else {
+            Phy::new(cfg, partner::endpoint(1, lanes as u32, max_rate >= 1))
+        };
         PipePhyCore {
-            phy: Phy::new(cfg, partner),
+            phy,
+            spec,
+            spec_cursor: (0, 0),
             chk: (0..lanes).map(|l| Checker::new(CheckCfg { async_power: cfg_async, ..CheckCfg::new(pclk_mhz, max_rate, l) })).collect(),
             link: LinkChecker::new(),
             check: init.plusarg("PIPE_CHECK=") != Some("0"),
@@ -251,8 +280,8 @@ impl Foreign for PipePhyCore {
                 tx_compliance: b(p.tx_compliance),
                 rx_standby: b(p.rx_standby),
                 rx_termination: b(p.rx_termination),
-                tx_start_block: false,
-                tx_sync_header: 0,
+                tx_start_block: p.tx_start_block.is_some_and(|i| io.input_u64(i) & 1 != 0),
+                tx_sync_header: p.tx_sync_header.map_or(0, |i| (io.input_u64(i) & 3) as u8),
                 m2p: (io.input_u64(p.m2p) & 0xff) as u8,
                 pclk_change_ack: b(p.pclk_change_ack),
                 async_power_change_ack: b(p.async_power_change_ack),
@@ -296,6 +325,43 @@ impl Foreign for PipePhyCore {
             }
         }
         self.last = self.phy.tick(&mac);
+        if self.spec && self.edges % 20000 == 0 {
+            if let Some(n) = self.phy.node() {
+                io.print(&format!("pcie-pipe: spec partner at PCLK {}: {:?} rate {} stats {:?} node {:?}\n", self.edges, n.core.state(), n.core.rate(), n.core.stats, n.stats));
+            }
+        }
+        if self.spec && self.check {
+            // the lane checker on the partner's transmit pins and the checkers on the MAC's block-mode words / line pins
+            let mut fresh: Vec<String> = vec![];
+            if let Some(n) = self.phy.node() {
+                let v = n.violations();
+                for x in v.iter().skip(self.spec_cursor.0) {
+                    fresh.push(format!("PIPE VIOLATION: lane checker (PHY transmit) {} at row {}: {}", x.id, x.clock, x.detail));
+                }
+                self.spec_cursor.0 = v.len();
+            }
+            let (ids, v) = self.phy.mac_check_ids();
+            for x in v.iter().skip(self.spec_cursor.1) {
+                fresh.push(format!("PIPE VIOLATION: lane checker (MAC transmit) {} at row {}: {}", x.id, x.clock, x.detail));
+            }
+            self.spec_cursor.1 = v.len();
+            for id in ids.iter().filter(|i| i.starts_with("PIPE-")) {
+                let m = format!("PIPE VIOLATION: {id} (block-mode words of the MAC)");
+                if !self.violations.contains(&m) {
+                    self.violations.push(m.clone());
+                    fresh.push(m);
+                }
+            }
+            for m in &fresh {
+                io.print(&format!("{m}\n"));
+            }
+            if !fresh.is_empty() {
+                self.reported += fresh.len();
+                if self.stop_on_violation && self.stop_at.is_none() {
+                    self.stop_at = Some(self.edges + 200);
+                }
+            }
+        }
         for (l, p) in self.lanes.iter().enumerate() {
             Self::drive(io, p, &self.last[l]);
         }
@@ -319,6 +385,12 @@ impl PipePhyCore {
         io.set_output(p.rx_standby_status, u64::from(s.rx_standby_status));
         io.set_output(p.p2m, u64::from(s.p2m));
         io.set_output(p.pclk_change_ok, u64::from(s.pclk_change_ok));
+        if let Some(i) = p.rx_start_block {
+            io.set_output(i, u64::from(s.rx_start_block));
+        }
+        if let Some(i) = p.rx_sync_header {
+            io.set_output(i, u64::from(s.rx_sync_header));
+        }
     }
 }
 

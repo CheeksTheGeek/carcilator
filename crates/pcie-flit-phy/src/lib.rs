@@ -5,6 +5,8 @@
 //! pushes it through the 64 GT/s lane encoder (byte striping, scrambler, Gray, precoding, PAM4 levels), and whose `recv` decodes the
 //! lanes, runs the FEC correction and the CRC check with `flitio::parse_flit` and reports an uncorrectable flit as invalid.
 
+pub mod port;
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;

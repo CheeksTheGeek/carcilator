@@ -2,7 +2,7 @@
 //! PIPE block mode (128b/130b, Rev 7.1 `TxStartBlock` / `TxSyncHeader` / `RxStartBlock` / `RxSyncHeader`, 32-bit original-PIPE data
 //! path) on a live link: two spec-mode pcieVhost nodes train to Gen3 / Gen4 / Gen5 and run the closed-loop scenario with every
 //! lane of both directions carried as PIPE words ([`pcievhost::specphy::pipeblk`]) and checked by the block-framing rules
-//! `PIPE-BLK-01..04` and the lane checker of the spec layer (`PHY-*`). The nodes stand in for the MAC here: the reference MAC of this
+//! `PIPE-BLK-02a..d` and the lane checker of the spec layer (`PHY-*`). The nodes stand in for the MAC here: the reference MAC of this
 //! crate (`mac.rs`) has no Gen3 LTSSM yet (docs/ref/pcie-phy/README.md, gaps).
 
 use pcievhost::bus::{Control, Params, PinsIn, PinsOut};

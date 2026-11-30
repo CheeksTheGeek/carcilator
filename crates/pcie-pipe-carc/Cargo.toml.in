@@ -15,3 +15,4 @@ publish = false
 [dependencies]
 carcilator-rt = { path = "@CARC_RT@" }
 pcie-pipe = { path = "../pcie-pipe" }
+pcievhost = { path = "../pcievhost" }

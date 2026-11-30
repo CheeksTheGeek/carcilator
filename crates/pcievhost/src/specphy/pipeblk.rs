@@ -140,23 +140,23 @@ impl PipeToWire {
 /// Rule violations of a stream of PIPE words (`TxStartBlock` / `RxStartBlock` side).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WordRule {
-    /// `PIPE-BLK-01`: StartBlock asserted while a block is still open (not on a block boundary).
+    /// `PIPE-BLK-02a`: StartBlock asserted while a block is still open (not on a block boundary).
     StartInsideBlock,
-    /// `PIPE-BLK-02`: no StartBlock at the first word of a stream, or data words while idle.
+    /// `PIPE-BLK-02b`: no StartBlock at the first word of a stream, or data words while idle.
     DataWithoutStart,
-    /// `PIPE-BLK-03`: SyncHeader is neither 01b nor 10b with StartBlock.
+    /// `PIPE-BLK-02c`: SyncHeader is neither 01b nor 10b with StartBlock.
     BadSyncHeader,
-    /// `PIPE-BLK-04`: ElecIdle asserted together with StartBlock.
+    /// `PIPE-BLK-02d`: ElecIdle asserted together with StartBlock.
     IdleWithStart,
 }
 
 impl WordRule {
     pub fn id(self) -> &'static str {
         match self {
-            WordRule::StartInsideBlock => "PIPE-BLK-01",
-            WordRule::DataWithoutStart => "PIPE-BLK-02",
-            WordRule::BadSyncHeader => "PIPE-BLK-03",
-            WordRule::IdleWithStart => "PIPE-BLK-04",
+            WordRule::StartInsideBlock => "PIPE-BLK-02a",
+            WordRule::DataWithoutStart => "PIPE-BLK-02b",
+            WordRule::BadSyncHeader => "PIPE-BLK-02c",
+            WordRule::IdleWithStart => "PIPE-BLK-02d",
         }
     }
 }
@@ -293,21 +293,21 @@ mod tests {
 
     #[test]
     fn neg_pipe_blk_01_start_inside_a_block() {
-        assert_eq!(run(&[start(2, 0), plain(), start(2, 0), plain(), plain(), plain()]), vec!["PIPE-BLK-01"]);
+        assert_eq!(run(&[start(2, 0), plain(), start(2, 0), plain(), plain(), plain()]), vec!["PIPE-BLK-02a"]);
     }
 
     #[test]
     fn neg_pipe_blk_02_data_without_start() {
-        assert_eq!(run(&[plain()]), vec!["PIPE-BLK-02"]);
+        assert_eq!(run(&[plain()]), vec!["PIPE-BLK-02b"]);
     }
 
     #[test]
     fn neg_pipe_blk_03_bad_sync_header() {
-        assert_eq!(run(&[start(3, 0), plain(), plain(), plain()]), vec!["PIPE-BLK-03"]);
+        assert_eq!(run(&[start(3, 0), plain(), plain(), plain()]), vec!["PIPE-BLK-02c"]);
     }
 
     #[test]
     fn neg_pipe_blk_04_idle_with_start() {
-        assert_eq!(run(&[PipeWord { elec_idle: true, start_block: true, sync_header: 2, ..Default::default() }]), vec!["PIPE-BLK-04"]);
+        assert_eq!(run(&[PipeWord { elec_idle: true, start_block: true, sync_header: 2, ..Default::default() }]), vec!["PIPE-BLK-02d"]);
     }
 }

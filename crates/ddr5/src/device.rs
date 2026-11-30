@@ -354,6 +354,11 @@ impl Device {
         self.rl() - 2
     }
     /// Resolved limit in nCK of a named timing row (the value the checker enforces).
+    /// Whether `name` has a numeric minimum (symbolic rows such as tRDPDEN are resolved by the device, not tabulated).
+    pub fn has_nck(&self, name: &str) -> bool {
+        self.tm.has_min(name)
+    }
+
     pub fn nck(&self, name: &str) -> i64 {
         self.tm.min(name).nck
     }

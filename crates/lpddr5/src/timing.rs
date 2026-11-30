@@ -3,7 +3,6 @@
 //! configured clock. `RU(x)` is round up (the specification prints RU() without a tolerance: exact ceil in integer ps, defined here).
 
 use crate::generated::{self, Lim};
-use crate::mutation;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,7 +85,7 @@ pub struct Config {
     pub kind: Kind,
     pub width: Width,
     pub density_gb: u32,
-    /// Clock period in ps (must be a multiple of 8 so that the WCK half period is an integer ps at both CKR).
+    /// Clock period in ps (any integer; the device times WCK from the edges it observes, not from a derived period).
     pub tck_ps: u64,
     /// Speed grade: the highest data rate the device is allowed to run at (Tables 12/13): 5500/6400 (LPDDR5), 7500/8533 (LPDDR5X).
     pub grade_mbps: u32,
@@ -105,7 +104,7 @@ impl Config {
         if ![2, 3, 4, 6, 8, 12, 16, 24, 32].contains(&density_gb) {
             return Err(ConfigError::Density(density_gb));
         }
-        if tck_ps % 8 != 0 || !(900..=200_000).contains(&tck_ps) {
+        if !(900..=200_000).contains(&tck_ps) {
             return Err(ConfigError::Tck(tck_ps));
         }
         let ok = match kind {
@@ -241,7 +240,7 @@ impl Timings {
 
     /// The resolved min limit in nCK (0 when the row does not apply to this configuration). Applies the mutation hook.
     pub fn nck(&self, name: &str) -> u64 {
-        let v = self.map.get(name).copied().unwrap_or(0) as i64 + mutation::param_delta(name);
+        let v = self.map.get(name).copied().unwrap_or(0) as i64 + param_delta(name);
         v.max(0) as u64
     }
     /// The pristine value (the test oracle).
@@ -275,4 +274,14 @@ pub fn bl_n(org: Org, ckr: u8, bl32: bool, same_bg: bool) -> (u64, u64, u64) {
             (true, false) => (2, 6, 8),
         },
     }
+}
+
+#[cfg(feature = "mutation")]
+fn param_delta(name: &str) -> i64 {
+    crate::mutation::param_delta(name)
+}
+#[cfg(not(feature = "mutation"))]
+#[inline(always)]
+fn param_delta(_name: &str) -> i64 {
+    0
 }

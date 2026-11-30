@@ -33,13 +33,12 @@ pub struct ModeRegisters {
     fsp: [[u8; 128]; 3],
     /// CBT mode 1 / 2 active: the FSP in use during training (MR16 OP[5:4]).
     pub cbt_fsp: Option<usize>,
-    kind: Kind,
 }
 
 impl ModeRegisters {
     /// Power-up defaults (Table 18); other registers reset to 0 (defined here).
     pub fn new(cfg: &Config) -> ModeRegisters {
-        let mut m = ModeRegisters { common: [0; 128], fsp: [[0; 128]; 3], cbt_fsp: None, kind: cfg.kind };
+        let mut m = ModeRegisters { common: [0; 128], fsp: [[0; 128]; 3], cbt_fsp: None };
         for f in 0..3 {
             m.fsp[f][3] = 0b0001_0110; // BK/BG ORG 16B, PDDS RZQ/6
             m.fsp[f][12] = 0x50;
@@ -232,7 +231,7 @@ pub fn latency(mr: &ModeRegisters, cfg: &Config, mode: &Mode) -> Result<Latency,
         .map(|r| r.4[col])
         .filter(|v| *v >= 0)
         .ok_or_else(|| format!("MR2 OP[7:4]={wr_code:04b} (nWR) is reserved / not available in this mode at WCK:CK {ckr}:1"))?;
-    Ok(Latency { wl: wl as u32, rl: rl as u32, nrbtp: row.6 as u32, nwr: nwr as u32 })
+    Ok(Latency { wl, rl: rl as u32, nrbtp: row.6 as u32, nwr: nwr as u32 })
 }
 
 /// Does the (kind, DVFSC mode, CKR, organization, data rate) combination exist (Tables 12/13)? `Err(reason)` otherwise.
@@ -255,7 +254,7 @@ pub fn combination_ok(cfg: &Config, mode: &Mode, rate: u32) -> Result<(), String
     let c = COMBO.iter().find(|c| c.0 == grade && c.1 == dv && c.2 == mode.ckr && c.3 == org);
     match c {
         None => Err(format!("{org} mode with WCK:CK {}:1 and DVFSC {dv} is not supported (Tables 12/13)", mode.ckr)),
-        Some(c) if rate > c.4 => Err(format!("data rate {rate} Mbps exceeds {} Mbps for {org} / {}:1 / DVFSC {dv} (Tables 12/13)", c.4, mode.ckr)),
+        Some(c) if rate as u64 * 1000 > c.4 as u64 * 1001 => Err(format!("data rate {rate} Mbps exceeds {} Mbps for {org} / {}:1 / DVFSC {dv} (Tables 12/13)", c.4, mode.ckr)),
         Some(_) => Ok(()),
     }
 }

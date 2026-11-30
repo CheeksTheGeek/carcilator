@@ -94,15 +94,15 @@ fn b(v: Ca, i: u32) -> bool {
 
 /// Flat bank number from F1 for the bank architecture (BG: bank = BG x 4 + BA; 16B: BA3..0; 8B: BA2..0).
 pub fn bank_of(org: Org, f1: Ca) -> u8 {
-    let ba = (f1 & 3) as u8;
+    let ba = f1 & 3;
     match org {
         Org::Bg => (b(f1, 3) as u8) << 3 | (b(f1, 2) as u8) << 2 | ba,
-        Org::B16 => (f1 & 0xf) as u8,
-        Org::B8 => (f1 & 7) as u8,
+        Org::B16 => f1 & 0xf,
+        Org::B8 => f1 & 7,
     }
 }
 
-/// Decode a command from `cs` at R1 and the CA values at R1 / F1. `cs_r2` is CS at the following rising edge (PDE).
+/// Decode a command from `cs` at R1 and the CA values at R1 / F1. PDE's CS-low-at-R2 half is tracked by the device.
 pub fn decode(cs: bool, r1: Ca, f1: Ca, org: Org) -> Result<Cmd, DecodeError> {
     if !cs {
         return Ok(Cmd::Des);
@@ -179,7 +179,7 @@ fn cas_ok(o: &CasOps) -> Result<(), DecodeError> {
         (true, false, false) => (!o.wrx && !o.wxsa && !o.wxsb_b3) || (o.wrx && !dc),
         (false, true, false) => !dc && !o.wrx && !o.wxsa,
         (false, false, true) | (true, true, true) | (true, false, true) => !dc && !o.wrx && !o.wxsa && !o.wxsb_b3,
-        (false, false, false) => (dc && !o.wrx && !o.wxsa && !o.wxsb_b3) || (!dc && o.wrx) || (!dc && !o.wrx && !o.wxsa && o.wxsb_b3),
+        (false, false, false) => (!o.wrx && !o.wxsa && !o.wxsb_b3) || (!dc && o.wrx) || (!dc && !o.wrx && !o.wxsa && o.wxsb_b3),
         _ => false,
     };
     if ok { Ok(()) } else { Err(DecodeError::CasOperands) }
@@ -227,11 +227,8 @@ fn misc(r1: Ca, f1: Ca, org: Org, bank: u8) -> Result<Cmd, DecodeError> {
     }
 }
 
-/// Bank of REF / RFM: BA0, BA1 and BG0 (BG mode) / BA2 (16B, 8B); CA3 at F1 is the REF / RFM select, not a bank bit.
-fn bank_ref(org: Org, f1: Ca) -> u8 {
-    match org {
-        Org::Bg => (f1 & 7) as u8,
-        Org::B16 => (f1 & 7) as u8,
-        Org::B8 => (f1 & 7) as u8,
-    }
+/// Bank selector of REF / RFM: BA0, BA1 and BG0 (BG mode) / BA2 (16B, 8B); CA3 at F1 is the REF / RFM select. In BG and 16B mode this is the
+/// 3-bit pair index n of Tables 235/236: the command refreshes banks n and n + 8 (BG1 / BA3 is X); in 8B mode it is the bank.
+fn bank_ref(_org: Org, f1: Ca) -> u8 {
+    f1 & 7
 }

@@ -20,6 +20,15 @@ pub const STRUCTURAL: &[(Rule, &str)] = &[
     (Rule::tREFSBPDE, "REFSB to PDE >= 1 nCK: the same bus slot"),
 ];
 
+/// Rules whose limit is strictly inside the combination of other cited limits (JESD235D Table 67: a WDQS falling edge sits 0.45..0.55 tCK after its
+/// rising edge, which is within +-0.2 tCK of a CK edge, so it is at least 0.25 tCK from every CK rising edge while tDSS / tDSH only ask 0.2 tCK):
+/// their limit cannot be reached without also violating the dominating rules. The negative must report the rule (plus the declared shadows), the
+/// positive (strobe edge exactly at the limit) must not report the rule and only shadows.
+pub const DOMINATED: &[(Rule, &str)] = &[
+    (Rule::tDSS, "dominated by tDQSS + tDQSL: a falling WDQS edge cannot come within 0.25 tCK of a CK rising edge unless a pulse width is violated"),
+    (Rule::tDSH, "dominated by tDQSS + tDQSH: the same, after the CK rising edge"),
+];
+
 fn all_cases() -> Vec<Case> {
     let mut v = Vec::new();
     v.extend(chk_cases::timing_cases());
@@ -40,7 +49,12 @@ fn run_chk() {
                 continue;
             }
         };
-        if !pos.rules().is_empty() {
+        if DOMINATED.iter().any(|(r, _)| r == rule) {
+            let got = pos.rules();
+            if got.contains(rule) || !got.iter().all(|g| shadow.contains(g)) {
+                failures.push(format!("#{i} {} positive (dominated limit) reported:\n{}", rule.id(), pos.fmt_viol()));
+            }
+        } else if !pos.rules().is_empty() {
             failures.push(format!("#{i} {} positive (at the limit) reported:\n{}", rule.id(), pos.fmt_viol()));
         }
         if STRUCTURAL.iter().any(|(r, _)| r == rule) {

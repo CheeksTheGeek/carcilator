@@ -248,7 +248,7 @@ impl Channel {
                     }
                 } else if b.dbi_en && k >= pre_start && k < 2 {
                     // preconditioning with the last driven values (LOW after a DBI reset), odd bytes two clocks and even bytes one clock early
-                    out.dq.val |= (self.last_out.dq.val & (0xffu128 << sh)) as u128;
+                    out.dq.val |= self.last_out.dq.val & (0xffu128 << sh);
                     out.dq.unk |= self.last_out.dq.unk & (0xffu128 << sh);
                     out.dq_oe |= 0xffu128 << sh;
                     out.dbi.val |= ((self.last_out.dbi >> g & 1) as u128) << g;
@@ -294,7 +294,7 @@ impl Channel {
         self.last_out = next_last;
         rd.retain(|b| (h as i64 - b.k0 as i64) <= 3 + (b.bl + 2 * b.pl) as i64);
         self.rd = rd;
-        out.h_even = h % 2 == 0;
+        out.h_even = h.is_multiple_of(2);
         self.rd_out = out;
     }
 
@@ -303,9 +303,9 @@ impl Channel {
         let o = &self.rd_out;
         let mut out = PinsOut::default();
         for g in 0..16usize {
-            let lval = ((o.dm.val >> g & 1) as u128) | ((o.dq.val >> (8 * g) & 0xff) << 1) | ((o.dbi.val >> g & 1) as u128) << 9;
-            let lu = ((o.dm.unk >> g & 1) as u128) | ((o.dq.unk >> (8 * g) & 0xff) << 1) | ((o.dbi.unk >> g & 1) as u128) << 9;
-            let loe = ((o.dm_oe >> g & 1) as u128) | ((o.dq_oe >> (8 * g) & 0xff) << 1) | ((o.dbi_oe >> g & 1) as u128) << 9;
+            let lval = (o.dm.val >> g & 1) | ((o.dq.val >> (8 * g) & 0xff) << 1) | (o.dbi.val >> g & 1) << 9;
+            let lu = (o.dm.unk >> g & 1) | ((o.dq.unk >> (8 * g) & 0xff) << 1) | (o.dbi.unk >> g & 1) << 9;
+            let loe = (o.dm_oe >> g & 1) | ((o.dq_oe >> (8 * g) & 0xff) << 1) | (o.dbi_oe >> g & 1) << 9;
             if loe == 0 {
                 continue;
             }
@@ -532,7 +532,7 @@ impl Channel {
                         unknown |= beat.dm.unk >> byte & 1 == 1;
                     }
                 }
-                if unknown || ones % 2 == 0 {
+                if unknown || ones.is_multiple_of(2) {
                     continue;
                 }
                 // the cycle of the PAR beat: WL + j/2 + PL after the command

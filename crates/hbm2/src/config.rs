@@ -73,34 +73,36 @@ impl Org {
     }
 }
 
-const fn org(
-    name: &'static str,
-    ch_gb: u32,
-    die_gb: u32,
-    row_bits: u32,
-    sid_bits: u32,
-    ba_bits: u32,
-    code: u8,
-    legacy: bool,
-    pc: bool,
-    stack_height: u32,
-) -> Org {
-    Org { name, ch_gb, die_gb, row_bits, sid_bits, ba_bits, code, legacy, pc, stack_height }
+macro_rules! org {
+    ($name:expr, $ch_gb:expr, $die_gb:expr, $row_bits:expr, $sid_bits:expr, $ba_bits:expr, $code:expr, $legacy:expr, $pc:expr, $stack_height:expr) => {
+        Org {
+            name: $name,
+            ch_gb: $ch_gb,
+            die_gb: $die_gb,
+            row_bits: $row_bits,
+            sid_bits: $sid_bits,
+            ba_bits: $ba_bits,
+            code: $code,
+            legacy: $legacy,
+            pc: $pc,
+            stack_height: $stack_height,
+        }
+    };
 }
 
 /// JESD235D Table 4 (legacy and pseudo channel parts) and the stacked configurations.
 pub static ORGS: &[Org] = &[
-    org("1Gb", 1, 1, 13, 0, 3, 0b0001, true, false, 4),
-    org("2Gb", 2, 2, 14, 0, 3, 0b0010, true, true, 4),
-    org("4Gb", 4, 4, 14, 0, 4, 0b0011, true, true, 4),
-    org("6Gb", 6, 6, 15, 0, 4, 0b0101, false, true, 4),
-    org("8Gb", 8, 8, 15, 0, 4, 0b0110, false, true, 4),
-    org("8H-8Gb", 8, 8, 14, 1, 4, 0b0100, false, true, 8),
-    org("12H-8Gb", 12, 8, 14, 2, 4, 0b1001, false, true, 12),
-    org("8H-12Gb", 12, 12, 15, 1, 4, 0b1000, false, true, 8),
-    org("12H-12Gb", 18, 12, 15, 2, 4, 0b1011, false, true, 12),
-    org("8H-16Gb", 16, 16, 15, 1, 4, 0b1010, false, true, 8),
-    org("12H-16Gb", 24, 16, 15, 2, 4, 0b1100, false, true, 12),
+    org!("1Gb", 1, 1, 13, 0, 3, 0b0001, true, false, 4),
+    org!("2Gb", 2, 2, 14, 0, 3, 0b0010, true, true, 4),
+    org!("4Gb", 4, 4, 14, 0, 4, 0b0011, true, true, 4),
+    org!("6Gb", 6, 6, 15, 0, 4, 0b0101, false, true, 4),
+    org!("8Gb", 8, 8, 15, 0, 4, 0b0110, false, true, 4),
+    org!("8H-8Gb", 8, 8, 14, 1, 4, 0b0100, false, true, 8),
+    org!("12H-8Gb", 12, 8, 14, 2, 4, 0b1001, false, true, 12),
+    org!("8H-12Gb", 12, 12, 15, 1, 4, 0b1000, false, true, 8),
+    org!("12H-12Gb", 18, 12, 15, 2, 4, 0b1011, false, true, 12),
+    org!("8H-16Gb", 16, 16, 15, 1, 4, 0b1010, false, true, 8),
+    org!("12H-16Gb", 24, 16, 15, 2, 4, 0b1100, false, true, 12),
 ];
 
 /// Checking behaviour.

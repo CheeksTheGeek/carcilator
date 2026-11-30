@@ -3,7 +3,7 @@
 //! dispatcher (CKE transitions, parity, X checks, command decode) and the output assembly.
 
 use crate::command::{self, ColCmd, RowCmd};
-use crate::config::{Config, Mode, Variant};
+use crate::config::{Mode, Variant};
 use crate::device::{Channel, Life, Pwr};
 use crate::pins::{Bits, PinsIn, PinsOut};
 use crate::rules::Rule;
@@ -222,6 +222,12 @@ impl Channel {
                 if low < lo || low > hi {
                     self.viol(Rule::tCL, format!("CK low pulse {low} ps outside {lo}..{hi} ps"));
                 }
+                let high = self.t_fall as i64 - pt as i64;
+                let hlo = self.need(Rule::tCH, crate::timing::frac_min(470_000, per));
+                let hhi = crate::timing::frac_max(530_000, per);
+                if high < hlo || high > hhi {
+                    self.viol(Rule::tCH, format!("CK high pulse {high} ps outside {hlo}..{hhi} ps"));
+                }
             }
             let ok = self.period as i64 >= self.c.tck_min && self.period as i64 <= self.c.tck_max;
             self.good_edges = if ok { self.good_edges + 1 } else { 1 };
@@ -273,16 +279,6 @@ impl Channel {
 
     fn falling(&mut self, p: &PinsIn) {
         let now = self.now;
-        // CK high pulse against tCH
-        if self.life == Life::Run && self.pwr == Pwr::Active && self.cke_prev && self.period > 0 {
-            let high = now as i64 - self.t_rise as i64;
-            let per = self.period as i64;
-            let lo = self.need(Rule::tCH, crate::timing::frac_min(470_000, per));
-            let hi = crate::timing::frac_max(530_000, per);
-            if high < lo || high > hi {
-                self.viol(Rule::tCH, format!("CK high pulse {high} ps outside {lo}..{hi} ps"));
-            }
-        }
         self.t_fall = now;
         self.last_ck_edge_t = now as i64;
         self.h = 2 * self.cyc + 1;
@@ -489,9 +485,5 @@ impl Channel {
         o.wso = self.wsp.wso();
         self.out_cache = o;
         o
-    }
-
-    pub(crate) fn config_ref(&self) -> &Config {
-        &self.cfg
     }
 }

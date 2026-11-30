@@ -4,7 +4,7 @@
 
 use crate::command::{ColCmd, RowCmd, Target, act_row};
 use crate::config::{Mode, Variant};
-use crate::device::{ActPend, Channel, ColHist, Life, Pwr};
+use crate::device::{ActPend, Channel, ColHist};
 use crate::mr;
 use crate::pins::Bits;
 use crate::rules::Rule;
@@ -252,19 +252,19 @@ impl Channel {
         let pc_mode = self.cfg.mode == Mode::PseudoChannel;
         let imprp = self.mr.impre_trp() as u64;
         let mut impre = false;
-        if let Some(tr) = self.trr {
-            if !(tr.pc == pc && tr.bank == a.t.bank) {
-                self.trr_other("ACT", a.t);
-            }
+        if let Some(tr) = self.trr
+            && !(tr.pc == pc && tr.bank == a.t.bank)
+        {
+            self.trr_other("ACT", a.t);
         }
-        if bk.row.is_some() {
+        if let Some(open_row) = bk.row {
             if pc_mode && self.trr.is_none_or(|tr| !(tr.pc == pc && tr.bank == a.t.bank)) {
                 impre = true;
                 self.precharge_checks(pc, b, "imPRE");
             } else if pc_mode {
                 self.viol(Rule::trr_seq, "implicit precharge is not supported in TRR mode");
             } else {
-                self.viol(Rule::act_open, format!("ACT to bank {b} with row {:#x} open (legacy mode has no implicit precharge)", bk.row.unwrap()));
+                self.viol(Rule::act_open, format!("ACT to bank {b} with row {:#x} open (legacy mode has no implicit precharge)", open_row));
             }
         } else if (n as i64) < self.need(bk.idle_rule, bk.idle_ready as i64) {
             let (r, ready) = (bk.idle_rule, bk.idle_ready);
@@ -471,7 +471,7 @@ impl Channel {
             let sid_diff = self.cfg.org.sid_bits > 0 && prev.bank >> 4 != t.bank >> 4;
             match (prev.rd, is_rd) {
                 (true, true) | (false, false) => {
-                    let (rule, base) = if same_bg { (if is_rd { Rule::tCCDL } else { Rule::tCCDL }, self.c.tccdl[bi]) } else { (Rule::tCCDS, self.c.tccds[bi]) };
+                    let (rule, base) = if same_bg { (Rule::tCCDL, self.c.tccdl[bi]) } else { (Rule::tCCDS, self.c.tccds[bi]) };
                     if is_rd && sid_diff && self.cfg.variant == Variant::Hbm2 && self.cfg.org.stack_height >= 8 {
                         self.gap(Rule::tCCDR, prev.cyc, self.c.tccdr.max(base), "READ to READ, different SID");
                     } else {
@@ -684,9 +684,6 @@ impl Channel {
         }
     }
 
-    pub(crate) fn life_is_run(&self) -> bool {
-        self.life == Life::Run && self.pwr == Pwr::Active
-    }
 }
 
 impl crate::device::PcState {

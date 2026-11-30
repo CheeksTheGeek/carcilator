@@ -84,7 +84,6 @@ pub struct Wsp {
     pub hbm_reset_bit: bool,
     pub hbm_reset_ps: u64,
     has_r6: bool,
-    hbm1: bool,
     pub tracing: bool,
 }
 
@@ -112,7 +111,6 @@ impl Wsp {
             hbm_reset_bit: false,
             hbm_reset_ps: 0,
             has_r6: cfg.org.has_r6() && cfg.variant == Variant::Hbm2,
-            hbm1: cfg.variant == Variant::Hbm1,
             tracing: false,
         }
     }
@@ -225,7 +223,7 @@ impl Channel {
             }
             if let Some(f) = self.wsp.last_wrck_fall {
                 let low = now as i64 - f as i64;
-                let lim = crate::timing::frac_min(450_000, per);
+                let lim = crate::timing::frac_min(450_000, tcktp);
                 if low < self.need(Rule::tCKTPL, lim) {
                     self.viol(Rule::tCKTPL, format!("WRCK low {low} ps < {lim} ps"));
                 }
@@ -268,11 +266,10 @@ impl Channel {
     }
 
     fn wrck_fall(&mut self, p: &PinsIn, now: u64) {
-        if let Some(r) = self.wsp.last_wrck_rise
-            && let Some(pr) = self.wsp.period
-        {
+        if let Some(r) = self.wsp.last_wrck_rise {
+            // the unit of the pulse width is the parameter tCKTP (Table 105), not the instantaneous period
             let high = now as i64 - r as i64;
-            let lim = crate::timing::frac_min(450_000, pr as i64);
+            let lim = crate::timing::frac_min(450_000, self.t.ps("tCKTP"));
             if high < self.need(Rule::tCKTPH, lim) {
                 self.viol(Rule::tCKTPH, format!("WRCK high {high} ps < {lim} ps"));
             }
@@ -311,10 +308,8 @@ impl Channel {
         if instr != op::EXTEST_RX && instr != op::EXTEST_TX && self.wsp.selected() {
             self.wsp.extest_on = false;
         }
-        if instr == op::EXTEST_TX || instr == op::EXTEST_RX {
-            if self.wsp.selected() {
-                self.wsp.extest_on = true;
-            }
+        if (instr == op::EXTEST_TX || instr == op::EXTEST_RX) && self.wsp.selected() {
+            self.wsp.extest_on = true;
         }
         if instr != op::CHANNEL_ID {
             self.wsp.channel_id_on = false;
@@ -349,7 +344,9 @@ impl Channel {
         let mut v = 0u128;
         let mut sh = 0u32;
         let mut put = |b: &Bits, n: u32| {
-            v |= (b.val & ((1u128 << n) - 1)) << sh;
+            if sh < 128 {
+                v |= (b.val & ((1u128 << n) - 1)) << sh;
+            }
             sh += n;
         };
         put(&p.r, 7);
@@ -358,7 +355,7 @@ impl Channel {
         put(&p.rr, 1);
         put(&p.rc, 1);
         // the chain is longer than 128 bits: the first 128 bits (control pins first) are modelled
-        v & ((1u128 << 128.min(sh + 0)) - 1)
+        v
     }
 
     fn mr_dump_value(&mut self) -> u128 {

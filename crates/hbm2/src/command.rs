@@ -51,7 +51,7 @@ fn bit(x: &Bits, i: u32) -> u32 {
 /// the bus (R: 7 or 6, C: 9 or 8). Returns Some(true) = parity OK.
 pub fn parity_ok(rise: &Bits, fall: &Bits, n: u32) -> bool {
     let m = (1u128 << n) - 1;
-    ((rise.val & m).count_ones() + (fall.val & m).count_ones()) % 2 == 0
+    ((rise.val & m).count_ones() + (fall.val & m).count_ones()).is_multiple_of(2)
 }
 
 /// The parity bit that makes (rise, fall) even over `n` bits with the PAR position (fall bit 2) cleared first.
@@ -294,7 +294,8 @@ pub fn enc_row(cfg: &Config, c: &RowCmd) -> RowBits {
 
 /// Encode a column command.
 pub fn enc_col(cfg: &Config, c: &ColCmd) -> RowBits {
-    let (mut r, mut f) = (0u128, 0u128);
+    let mut r: u128;
+    let mut f = 0u128;
     let pc_mode = cfg.mode == Mode::PseudoChannel;
     match *c {
         ColCmd::Cnop => r = 0b111,

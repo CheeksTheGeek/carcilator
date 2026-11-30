@@ -269,7 +269,7 @@ pub fn protocol_cases() -> Vec<Case> {
     }));
 
     // ---- Target Row Refresh (§6.6)
-    v.push(case(Rule::trr_seq, |bad| trr_scenario(bad)));
+    v.push(case(Rule::trr_seq, trr_scenario));
     v.push(case(Rule::trr_ref, |bad| {
         let mut h = pc(&[]);
         let m = row_at(&mut h, 40, |h| h.mrs(5, 0x83));

@@ -43,6 +43,16 @@ pub struct WOpts {
     pub dq_late_beat: Option<(usize, i64)>,
 }
 
+/// The IEEE 1500 control inputs of one WRCK cycle.
+#[derive(Clone, Copy, Default)]
+pub struct WspCtl {
+    pub sel: bool,
+    pub cap: bool,
+    pub shift: bool,
+    pub upd: bool,
+    pub wsi: bool,
+}
+
 pub struct Harness {
     pub ch: Channel,
     pub cfg: Config,
@@ -59,6 +69,8 @@ pub struct Harness {
     pub bad_row_par: bool,
     pub bad_col_par: bool,
     pub setup_ps: Option<u64>,
+    /// A glitch on R3 in every cycle: (offset after the rising edge, pulse width), both in ps.
+    pub glitch: Option<(u64, u64)>,
     /// Hold of the command bits after the sampling edge (default tCK / 4).
     pub hold_ps: Option<u64>,
     pub clock_on: bool,
@@ -98,6 +110,7 @@ impl Harness {
             bad_row_par: false,
             bad_col_par: false,
             setup_ps: None,
+            glitch: None,
             hold_ps: None,
             clock_on: true,
             rise_ps: tck,
@@ -172,8 +185,16 @@ impl Harness {
             p.cke = Bits::bit(cke);
         });
         let (fr, fc) = (row.1, col.1);
+        let glitch = self.glitch;
+        if let Some((off, w)) = glitch {
+            let (r3, f3) = ((rr.val >> 3) & 1, (fr.val >> 3) & 1);
+            assert_eq!(r3, f3, "the glitch pin must have equal rising and falling samples");
+            self.schedule(rise + off, move |p| p.r.val = (p.r.val & !8) | (!r3 & 1) << 3);
+            self.schedule(rise + off + w, move |p| p.r.val = (p.r.val & !8) | f3 << 3);
+        }
         self.schedule(rise + hold, move |p| {
-            p.r = fr;
+            let keep = if glitch.is_some() { p.r.val & 8 } else { fr.val & 8 };
+            p.r = Bits { val: (fr.val & !8) | keep, unk: fr.unk };
             p.c = fc;
         });
         if self.clock_on {
@@ -519,7 +540,7 @@ impl Harness {
         let tck = self.tck;
         // reset LOW, CKE LOW, clock running from the start
         self.pins.wrst_n = Bits::known(0);
-        let reset_low_cycles = 3000_000 / tck + 10;
+        let reset_low_cycles = 3_000_000 / tck + 10;
         for _ in 0..reset_low_cycles {
             self.nop_cke(false);
         }
@@ -619,7 +640,8 @@ impl Harness {
 
     // ---------------------------------------------------------------- IEEE 1500 port
     /// One WRCK cycle starting at `t0`: inputs applied a quarter period before the rising edge, UpdateWR before the falling edge.
-    pub fn wsp_cycle(&mut self, t0: u64, per: u64, sel: bool, cap: bool, shift: bool, upd: bool, wsi: bool) -> bool {
+    pub fn wsp_cycle(&mut self, t0: u64, per: u64, c: WspCtl) -> bool {
+        let WspCtl { sel, cap, shift, upd, wsi } = c;
         let rise = t0 + per / 4;
         self.schedule(t0, move |p| {
             p.select_wir = Bits::bit(sel);
@@ -639,10 +661,10 @@ impl Harness {
     pub fn wsp_wir(&mut self, per: u64, wir: u16) {
         let mut t = self.wsp_t.max(self.next_rise());
         for i in 0..12 {
-            self.wsp_cycle(t, per, true, false, true, false, wir >> i & 1 == 1);
+            self.wsp_cycle(t, per, WspCtl { sel: true, shift: true, wsi: wir >> i & 1 == 1, ..Default::default() });
             t += per;
         }
-        self.wsp_cycle(t, per, true, false, false, true, false);
+        self.wsp_cycle(t, per, WspCtl { sel: true, upd: true, ..Default::default() });
         t += per;
         self.wsp_t = t;
     }
@@ -652,7 +674,7 @@ impl Harness {
     pub fn wsp_dr(&mut self, per: u64, capture: bool, data: Option<u128>, len: usize, update: bool) -> Vec<bool> {
         let mut t = self.wsp_t.max(self.next_rise());
         if capture {
-            self.wsp_cycle(t, per, false, true, false, false, false);
+            self.wsp_cycle(t, per, WspCtl { cap: true, ..Default::default() });
             t += per;
         }
         let mut out = Vec::new();
@@ -660,11 +682,11 @@ impl Harness {
             let wsi = data.is_some_and(|d| i < 128 && d >> i & 1 == 1);
             // WSO shows the LSB of the shift stage before this shift
             out.push(self.last_out.wso.level() == Some(true));
-            self.wsp_cycle(t, per, false, false, true, false, wsi);
+            self.wsp_cycle(t, per, WspCtl { shift: true, wsi, ..Default::default() });
             t += per;
         }
         if update {
-            self.wsp_cycle(t, per, false, false, false, true, false);
+            self.wsp_cycle(t, per, WspCtl { upd: true, ..Default::default() });
             t += per;
         }
         self.wsp_t = t;

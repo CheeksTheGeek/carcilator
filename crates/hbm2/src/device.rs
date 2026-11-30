@@ -3,8 +3,8 @@
 //! file holds the state, the clock / pin-change watchers and the cycle machinery; commands are in `cmd.rs`, power and refresh in `power.rs`, the
 //! data path in `data.rs`, the IEEE 1500 port in `port1500.rs`.
 
-use crate::command::{self, Target};
-use crate::config::{CheckMode, Config, Mode, Variant};
+use crate::command::Target;
+use crate::config::{CheckMode, Config, Variant};
 use crate::memory::Memory;
 use crate::mr::ModeRegisters;
 use crate::pins::{Bits, PinsIn, PinsOut};
@@ -54,6 +54,12 @@ pub struct Bank {
     /// Auto precharge pending: the bank is closing.
     pub closing: bool,
     pub taint: bool,
+}
+
+impl Default for Bank {
+    fn default() -> Bank {
+        Bank::new()
+    }
 }
 
 impl Bank {
@@ -316,8 +322,6 @@ pub struct Channel {
     pub(crate) gate_mod: u64,
     pub(crate) gate_init: u64,
     pub(crate) gate_upd: u64,
-    pub(crate) last_mrs: Option<u64>,
-    pub(crate) mr_param_cyc: u64,
     pub(crate) pd_entry_cyc: u64,
     pub(crate) pd_entry_ps: u64,
     pub(crate) pd_clock_edges: u64,
@@ -363,7 +367,6 @@ pub struct Channel {
     pub(crate) lane_hard: LaneRepair,
     pub(crate) wsp: Wsp,
     pub(crate) out_cache: PinsOut,
-    pub(crate) mrs_pending_par: Option<(u64, bool)>,
     /// A violation was reported since the start of the current command (its data becomes X).
     pub(crate) cur_taint: bool,
     pub(crate) overdue: Vec<bool>,
@@ -427,8 +430,6 @@ impl Channel {
             gate_mod: 0,
             gate_init: 0,
             gate_upd: 0,
-            last_mrs: None,
-            mr_param_cyc: 0,
             pd_entry_cyc: 0,
             pd_entry_ps: 0,
             pd_clock_edges: 0,
@@ -470,7 +471,6 @@ impl Channel {
             lane_hard: LaneRepair::default(),
             wsp,
             out_cache: PinsOut::default(),
-            mrs_pending_par: None,
             cur_taint: false,
             overdue: Vec::new(),
             ext_reset_prev: None,

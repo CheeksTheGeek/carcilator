@@ -140,12 +140,13 @@ pub fn pin_cases() -> Vec<Case> {
     }));
     v.push(case(Rule::tIPW, |bad| {
         let mut h = pc(&[]);
-        let tipw = h.ch.cks().tipw as u64;
-        // the previous change is at +tCK/4; the next at rise - setup: pulse = tCK - setup - tCK/4
-        let setup = h.tck - h.tck / 4 - tipw + bad as u64;
-        h.setup_ps = Some(setup);
+        let c = h.ch.cks().clone();
+        // a pulse on a pin whose rising and falling samples agree: it starts tIH after the rising edge and lasts tIPW (one ps less when bad); it
+        // ends at least tIS before the falling edge
+        assert!(c.tih + c.tipw + c.tis <= (h.tck / 2) as i64);
+        h.glitch = Some((c.tih as u64, (c.tipw - bad as i64) as u64));
         h.nops(3);
-        h.setup_ps = None;
+        h.glitch = None;
         h.nops(3);
         h
     }));
@@ -170,10 +171,11 @@ pub fn pin_cases() -> Vec<Case> {
     v.push(wr_case(Rule::tDQSS, &[], |o, c, _q, bad| o.shift_all = c.tdqss_min - bad as i64));
     v.push(wr_case(Rule::tDS, &[], |o, c, q, bad| o.shift_dqs = -(q - c.tds + bad as i64)));
     v.push(wr_case(Rule::tDH, &[], |o, c, q, bad| o.shift_dqs = q - c.tdh + bad as i64));
-    v.push(wr_case(Rule::tDQSH, &[Rule::tDSH], |o, c, _q, bad| o.fall_shift = -(500 - c.tdqsh) + 0 * c.tdqsh - bad as i64 * 0 - 50 + 50 - bad as i64 - 0 * 0 + 0));
-    v.push(wr_case(Rule::tDQSL, &[Rule::tDSS], |o, c, _q, bad| o.fall_shift = (500 - c.tdqsl) + bad as i64 + 0 * c.tdqsl));
-    v.push(wr_case(Rule::tDSH, &[Rule::tDQSH], |o, c, _q, bad| o.fall_shift = -(500 - c.tdsh) - bad as i64 * 0 - if bad { 1 } else { 0 } + if bad { 0 } else { 100 }));
-    v.push(wr_case(Rule::tDSS, &[Rule::tDQSL], |o, c, _q, bad| o.fall_shift = (500 - c.tdss) + if bad { 1 } else { 0 } - if bad { 0 } else { 100 }));
+    v.push(wr_case(Rule::tDQSH, &[Rule::tDSH], |o, c, _q, bad| o.fall_shift = -(500 - c.tdqsh) - bad as i64));
+    v.push(wr_case(Rule::tDQSL, &[Rule::tDSS], |o, c, _q, bad| o.fall_shift = (500 - c.tdqsl) + bad as i64));
+    // tDSS / tDSH: the falling WDQS edge at exactly tDSS before / tDSH after a CK rising edge (dominated, see chk.rs DOMINATED)
+    v.push(wr_case(Rule::tDSH, &[Rule::tDQSH, Rule::wdqs_missing], |o, c, _q, bad| o.fall_shift = -(500 - c.tdsh) - bad as i64));
+    v.push(wr_case(Rule::tDSS, &[Rule::tDQSL, Rule::wdqs_missing], |o, c, _q, bad| o.fall_shift = (500 - c.tdss) + bad as i64));
     v.push(wr_case(Rule::tDPW, &[], |o, c, _q, bad| o.dq_late_beat = Some((1, 500 - c.tdpw + bad as i64))));
     v.push(wr_case(Rule::wdqs_missing, &[], |o, _c, _q, bad| o.no_strobe = bad));
     v.push(wr_case(Rule::wdqs_missing, &[], |o, _c, _q, bad| o.no_preamble = bad));
@@ -219,7 +221,7 @@ pub fn pin_cases() -> Vec<Case> {
         let per = 40_000u64;
         let t = h.wsp_t;
         h.wrck_pulse(t, per / 2);
-        h.wrck_pulse(t + per, 18_000 - bad as u64);
+        h.wrck_pulse(t + per, 9_000 - bad as u64);
         h.wrck_pulse(t + 2 * per, per / 2);
         h
     }));
@@ -229,7 +231,7 @@ pub fn pin_cases() -> Vec<Case> {
         let per = 40_000u64;
         let t = h.wsp_t;
         h.wrck_pulse(t, per / 2);
-        h.wrck_pulse(t + per, 22_000 + bad as u64);
+        h.wrck_pulse(t + per, 31_000 + bad as u64);
         h.wrck_pulse(t + 2 * per, per / 2);
         h
     }));
@@ -254,11 +256,9 @@ pub fn pin_cases() -> Vec<Case> {
         let per = 40_000;
         h.wsp_wir(per, op_wir(hbm2::port1500::op::HBM_RESET));
         h.wsp_dr(per, false, Some(1), 1, true);
-        // hold the reset for 1 us (or just under)
-        let t = h.wsp_t + 1_000_000 - bad as u64 * 20_000 - 6 * per;
-        h.wsp_t = t.max(h.wsp_t);
-        let t = h.wsp_t;
-        let _ = t;
+        // the first update (falling edge of the last cycle) starts the reset; the second one, 2 cycles after `wsp_t` below, ends it
+        let lim = h.ch.timings().ps("tPW_RESET") as u64;
+        h.wsp_t += lim - bad as u64 - 2 * per;
         h.wsp_dr(per, false, Some(0), 1, true);
         h
     }));
@@ -289,7 +289,8 @@ pub fn pin_cases() -> Vec<Case> {
         let n0 = h.ch.cycle();
         let lim = hbm2::timing::nck_ru(h.ch.timings().ps("tUPDMRS"), h.tck as i64) as u64;
         // CK is stopped during the port operation: the first command is allowed `tUPDMRS` clocks after the update
-        h.until(h.cyc.max(n0 + 1) + lim - bad as u64 - 1 + 1);
+        h.until(n0 + lim - bad as u64);
+        assert!(h.cyc <= n0 + lim - bad as u64, "the limit is below the idle time of the port");
         h.act(0, 0, 1);
         settle(&mut h, 4);
         h

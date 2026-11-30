@@ -75,10 +75,10 @@ pub fn shifted(j: usize, broken: Option<usize>) -> usize {
 /// logical lane list to pin bit positions of the bus register. Returns the logical bus as a register whose bit i is the pin R_i / C_i.
 fn gather(pins: u128, n_logical: usize, broken: Option<usize>, logical_to_pin: &[u32], physical_to_pin: &[u32]) -> u128 {
     let mut out = 0u128;
-    for j in 0..n_logical {
+    for (j, &lp) in logical_to_pin.iter().enumerate().take(n_logical) {
         let ph = shifted(j, broken);
         let pin_bit = physical_to_pin[ph];
-        out |= (pins >> pin_bit & 1) << logical_to_pin[j];
+        out |= (pins >> pin_bit & 1) << lp;
     }
     out
 }

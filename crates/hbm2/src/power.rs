@@ -84,10 +84,8 @@ impl Channel {
                     self.enter_reset();
                 }
             }
-            (Some(false), true) | (None, true) => {
-                if !self.hbm_reset && self.life == Life::Reset {
-                    self.release_reset(prev.is_some());
-                }
+            (Some(false), true) | (None, true) if !self.hbm_reset && self.life == Life::Reset => {
+                self.release_reset(prev.is_some());
             }
             _ => {}
         }

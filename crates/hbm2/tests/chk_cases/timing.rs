@@ -26,6 +26,14 @@ pub fn timing_cases() -> Vec<Case> {
         settle(&mut h, 4);
         h
     }));
+    v.push(case(Rule::tRAS_max, |bad| {
+        let mut h = pc(&[]);
+        let lim = (9 * h.ch.cks().trefi_ps) as u64 / h.tck;
+        let a = act_at(&mut h, 40, 0, 0, 1);
+        row_at(&mut h, a + lim + bad as u64, |h| h.pre(0, 0));
+        settle(&mut h, 4);
+        h
+    }));
     v.push(case(Rule::tRP, |bad| {
         let mut h = pc(&[]);
         let (tras, trp) = (h.ch.cks().tras as u64, h.ch.cks().trp);

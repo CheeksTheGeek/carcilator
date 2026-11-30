@@ -87,6 +87,9 @@ pub struct Bus {
     clk_count: u32,
     not_reset_last: bool,
     control: Control,
+    /// `specphy`: the spec-mode physical layer is on (set by the shell), and the mode the engine last published.
+    pub spec_en: bool,
+    pub spec_mode: u32,
 }
 
 impl Bus {
@@ -106,6 +109,8 @@ impl Bus {
             clk_count: 0,
             not_reset_last: false,
             control: Control::Run,
+            spec_en: false,
+            spec_mode: 0,
         }
     }
 
@@ -191,6 +196,13 @@ impl Bus {
                     self.elec_idle_out = ((u32::from(self.elec_idle_out) & !mask) | (data & mask)) as u16;
                 }
                 (u32::from(self.pins_in.rx_detect) << 16) | u32::from(self.pins_in.elec_idle_in)
+            }
+            crate::specphy::REG_EN => u32::from(self.spec_en),
+            crate::specphy::REG_MODE => {
+                if we {
+                    self.spec_mode = data;
+                }
+                self.spec_mode
             }
             crate::link_opts::LANE_REVERSE => {
                 if we {

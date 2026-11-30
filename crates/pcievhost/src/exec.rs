@@ -167,6 +167,16 @@ impl Runner {
         self.shared.borrow_mut().bus.end_clock()
     }
 
+    /// Turn the spec-mode physical layer on for this node (the engine then publishes its coding mode, see `specphy`).
+    pub fn enable_spec(&mut self) {
+        self.shared.borrow_mut().bus.spec_en = true;
+    }
+
+    /// The coding mode the engine last published (`specphy::PhyMode::to_reg`).
+    pub fn spec_mode(&self) -> u32 {
+        self.shared.borrow().bus.spec_mode
+    }
+
     /// Has the program returned?
     pub fn finished(&self) -> bool {
         self.program.is_none()

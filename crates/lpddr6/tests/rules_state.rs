@@ -792,17 +792,17 @@ fn act_pair() {
 }
 #[test]
 fn t_ras_max() {
+    // the longest legal open time is the largest even number of clocks <= tmax (commands sit on even offsets); one slot more is a violation
     let go = |t: &mut Tb, b: u64, late: bool| {
         let m = t.tm();
         let tmax = (t.dev.config().ps_to_nck(9 * 3_906_000) - m.lat.nacu) as u64;
-        let g = if late { (tmax + 2) & !1 } else { (tmax - 1) & !1 };
+        let g = (tmax & !1) + if late { 2 } else { 0 };
         t.act(b, 0, 3);
         t.pre(b + 2 + g, 0, false);
         b + 2 + g
     };
     state(Rule::tRAS_max, true, move |t, b| go(t, b, true), move |t, b| go(t, b, false));
 }
-
 #[test]
 fn t_xsr_applies_to_cas_too() {
     check(Rule::tXSR, |t| ns(t, t.dev.config().trfc_ab_ns().unwrap() as f64) + ns(t, 7.5).max(4), |t, b, g| {
@@ -811,5 +811,86 @@ fn t_xsr_applies_to_cas_too() {
         t.cmd(x, Cmd::Srx);
         t.cmd(x + g, Cmd::Cas { ws: true, ws_off: false });
         x + g + 4
+    });
+}
+
+#[test]
+fn t_cksnoff_odd_gap() {
+    // the sync NOP after MPC CK-sync-off may start on any edge: a gap of 3 nCK is reachable and illegal, 4 is legal
+    for (tck, band) in RATES {
+        for (g, neg) in [(3u64, true), (4, false)] {
+            let mut t = Tb::boot(tck, band, 16, Tb::opt());
+            let b = (t.cur + 4) & !1;
+            t.cmd(b, Cmd::Mpc { op: 0x90 });
+            t.cmd(b + g, Cmd::Nop);
+            t.run_to(b + 40);
+            assert_eq!(t.rules().contains(&Rule::tCKSNOFF), neg, "{tck} gap {g}: {:?}", t.viol);
+        }
+    }
+}
+#[test]
+fn t_init5_boundary() {
+    for (tck, _) in RATES {
+        let n = 2_000_000u64.div_ceil(tck as u64); // limit in nCK; the MRW-1 R2 is m + 1 clocks after the NOP R1, m even
+        let m_pos = (n - 1 + 1) & !1;
+        for (m, neg) in [(m_pos - 2, true), (m_pos, false)] {
+            let mut t = Tb::raw(tck, 16, Tb::opt());
+            let c = (60_000 / t.tck + 2) & !1;
+            t.cmd(c, Cmd::Nop);
+            t.mrw(c + m, 1, 1);
+            t.run_to(c + m + 60);
+            assert_eq!(t.rules().contains(&Rule::tINIT5), neg, "{tck} m {m}: {:?}", t.viol);
+        }
+    }
+}
+#[test]
+fn t_refi_burst_refdb_weight() {
+    // 16 REFab (weight 8 each) fill the window; one REFdb (weight 1) more is a violation
+    let go = |t: &mut Tb, b: u64, extra: bool| {
+        let step = (ns(t, t.dev.config().trfc_ab_ns().unwrap() as f64) as u64 + 8) & !1;
+        for i in 0..16 {
+            t.refab(b + i * step);
+        }
+        let at = b + 16 * step;
+        if extra {
+            t.refdb(at, 0, 4);
+        }
+        at
+    };
+    state(Rule::tREFI_burst, true, move |t, b| go(t, b, true), move |t, b| go(t, b, false));
+}
+#[test]
+fn t_rfmab_and_rfmpb_boundaries() {
+    check_min(Rule::tRFMab, 4, |t| ns(t, 400.0), |t, b, g| {
+        t.cmd(b, Cmd::Ref { ab: true, rfm: true, bank: 0, other: 0, sc: 0 });
+        t.act(b + g, 1, 3);
+        b + g + 4
+    });
+    check_min(Rule::tRFMpb, 4, |t| ns(t, 350.0), |t, b, g| {
+        t.cmd(b, Cmd::Ref { ab: false, rfm: true, bank: 0, other: 4, sc: 0 });
+        t.act(b - 2 + g, 0, 3);
+        b + g + 4
+    });
+}
+#[test]
+fn t_rppb_before_refresh() {
+    check(Rule::tRPpb, |t| t.tm().trppb, |t, b, g| {
+        let r = t.open_banks(b, &[1]);
+        t.pre(r, 1, false);
+        t.refab(r + g);
+        r + g + 4
+    });
+}
+#[test]
+fn t_wtr_l_after_bl48_write() {
+    check(Rule::tWTR_L, |t| {
+        let m = t.tm();
+        let (_, _, _, mx) = lpddr6::config::bl_n(t.band as usize, true);
+        m.lat.wl + mx + m.twtr_l
+    }, |t, b, g| {
+        let r = t.open_banks(b, &[0, 1]);
+        t.wr_long(r, 0, 4);
+        t.rd(r + g, 1, 1, false, false);
+        r + g
     });
 }

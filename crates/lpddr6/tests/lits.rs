@@ -104,6 +104,11 @@ fn t_init3_and_init4_boundaries() {
 
 /// PDE at `b`; CS rises `k` cycles after PDE's R2 minus `lead` ps, stays high `width` ps; the NOP is on the first CK edge at or after the rise.
 fn pd_pulse(tck: u32, band: u8, k: u64, lead: u64, width: u64, restart: Option<u64>) -> Tb {
+    pd_pulse_act(tck, band, k, lead, width, restart, None)
+}
+
+/// As `pd_pulse`, with an ACT at cycle `act_at` (absolute) after the exit.
+fn pd_pulse_act(tck: u32, band: u8, k: u64, lead: u64, width: u64, restart: Option<u64>, act_at: Option<u64>) -> Tb {
     let mut t = Tb::boot(tck, band, 16, Tb::opt());
     let b = (t.cur + 4) & !1;
     t.cmd(b, Cmd::Pde);
@@ -114,7 +119,10 @@ fn pd_pulse(tck: u32, band: u8, k: u64, lead: u64, width: u64, restart: Option<u
     }
     t.force_cs(rise, rise + width, true);
     t.cmd(n, Cmd::Nop);
-    t.run_to(n + 80);
+    if let Some(c) = act_at {
+        t.act(c, 0, 1);
+    }
+    t.run_to(act_at.unwrap_or(n) + 80);
     t
 }
 
@@ -126,7 +134,7 @@ fn power_down_exit_literal_boundaries() {
         // tCSPD: 10 ns + tCK after the R2 of PDE; the sweep covers every UI offset around the limit
         let lim = 10_000 + tk;
         let k = lim.div_ceil(tk);
-        for lead in (ui..tk).step_by(ui as usize) {
+        for (k, lead) in (ui..tk).step_by(ui as usize).flat_map(|l| [(k, l), (k + 1, l)]) {
             let since = k * tk - lead;
             let t = pd_pulse(tck, band, k, lead, 3_500, None);
             assert_eq!(t.rules().contains(&Rule::tCSPD), since < lim, "tCSPD {tck} since {since}: {:?}", t.viol);
@@ -213,10 +221,33 @@ fn t_xp_exact_boundary() {
                 continue; // the sync NOP window already exceeds tXP at this rate
             }
             let el = (c - n) * tk + ui;
-            let mut t = pd_pulse(tck, band, k, ui, 3_500, None);
-            t.act(c, 0, 1);
-            t.run_to(c + 60);
+            let t = pd_pulse_act(tck, band, k, ui, 3_500, None, Some(c));
             assert_eq!(t.rules().contains(&Rule::tXP), el < lim * tk, "tXP {tck} el {el}: {:?}", t.viol);
+        }
+    }
+}
+
+#[test]
+fn t_abo_act_boundary() {
+    // the activation window after an alert ends 180 ns after the R2 of the ACT that reached the threshold; ACT-1 and ACT-2 are judged at their F2 edges (the last one decides). The cycle
+    // spacings below put that edge within 1 ns below / above the window end (rates where the clock period allows it)
+    for (tck, d_in, d_out) in [(628u32, 284u64, 286u64), (1252, 140, 142)] {
+        for (d, flagged) in [(d_in, false), (d_out, true)] {
+            let opt = lpddr6::Options { prac_threshold: 3, ..Tb::opt() };
+            let band = if tck == 628 { 9 } else { 4 };
+            let mut t = Tb::boot(tck, band, 16, opt);
+            let b = (t.cur + 4) & !1;
+            let m = t.tm();
+            let step = ((m.tras + m.trppb + 8) as u64) & !1;
+            for i in 0..3 {
+                t.act(b + i * step, 0, 7);
+                t.pre(b + i * step + 2 + m.tras as u64, 0, false);
+            }
+            let a2 = b + 2 * step + 2; // R1 cycle of the ACT-2 that crossed the threshold
+            t.act(a2 + d, 1, 3);
+            t.run_to(a2 + d + 100);
+            let w = (d + 2) * tck as u64 + tck as u64 / 2;
+            assert_eq!(t.rules().contains(&Rule::tABO_ACT), flagged, "{tck} d {d} edge-window {}: {:?}", w as i64 - 180_000, t.viol);
         }
     }
 }

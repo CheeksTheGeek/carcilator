@@ -271,6 +271,17 @@ impl Tb {
         self.rise.insert(c + 1, (f.cs2, f.r2));
         self.fall.insert(c + 1, f.f2);
     }
+    /// BL48 write (columns col and col + 1) with its WCK window.
+    pub fn wr_long(&mut self, c: u64, bank: u8, col: u8) {
+        let tm = self.tm();
+        let ws = !self.aon;
+        self.cmd(c, Cmd::Wr { long: true, ws, ap: false, col, bank, sc: 0, target: true });
+        let d = c + 1 + tm.lat.wl as u64;
+        self.wck_window(d - 2, d + 14);
+        for k in 0..48u64 {
+            self.dq_beat(d * self.tck + k * self.ui, Bits::known(((k as u32) * 77 + 5) & 0xfff));
+        }
+    }
     pub fn pre(&mut self, c: u64, bank: u8, ab: bool) {
         self.cmd(c, Cmd::Pre { ab, bank, sc: 0 });
     }

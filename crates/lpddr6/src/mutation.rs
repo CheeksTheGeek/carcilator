@@ -49,6 +49,10 @@ pub fn hit() {
 /// (commands sit on a lattice: relative limits between two command R2 cycles are even, absolute limits compared against an odd R2 cycle are odd); the
 /// mutant is applied (marker written) only when the offset moves the limit past a reachable value.
 pub fn rule_limit(rule: &str, limit: i64, parity: Option<i64>) -> i64 {
+    // a comparison against "never happened" (a sentinel reference) or an unset limit cannot be mutated observably
+    if limit <= -(1 << 60) || limit >= (1 << 60) {
+        return limit;
+    }
     match spec() {
         Some(s) if s.kind == "rule" && s.name == rule => {
             let m = limit + s.delta;

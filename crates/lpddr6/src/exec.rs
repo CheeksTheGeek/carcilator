@@ -78,9 +78,11 @@ impl Device {
         self.need(rule, since, limit, now, true, what);
     }
     /// Limit relative to a picosecond reference (clock may have been stopped): elapsed whole nCK >= limit.
-    fn chk_t(&mut self, rule: Rule, since_t: u64, limit: i64, now_t: u64, what: &str) {
+    fn chk_t(&mut self, rule: Rule, since_t: u64, limit: i64, now_t: u64, parity: Option<i64>, what: &str) {
         #[cfg(feature = "mutation")]
-        let limit = crate::mutation::rule_limit(rule.name(), limit, None);
+        let limit = crate::mutation::rule_limit(rule.name(), limit, parity);
+        #[cfg(not(feature = "mutation"))]
+        let _ = parity;
         let need_ps = limit.max(0) as u64 * self.cfg.tck_ps as u64;
         let el = now_t.saturating_sub(since_t);
         if el < need_ps {
@@ -117,7 +119,7 @@ impl Device {
         }
         if cmd != Cmd::Nop {
             let (before, until) = (self.viol.len(), self.fe[p].cksnc_until);
-            self.need(Rule::tCKSNC, 0, until, r1_edge, false, "command after the sync NOP (only DES is allowed)");
+            self.need(Rule::tCKSNC, 0, until, r1_edge, true, "command after the sync NOP (only DES is allowed)");
             if self.viol.len() > before {
                 return;
             }
@@ -233,7 +235,7 @@ impl Device {
         if pdx != 0 && !self.lg[lg].pdx_checked {
             self.lg[lg].pdx_checked = true;
             let tx = self.cfg.max_ns_nck(7.0, 4);
-            self.chk_t(Rule::tXP, pdx, tx, r1_t, "PDX to the first command");
+            self.chk_t(Rule::tXP, pdx, tx, r1_t, Some(0), "PDX to the first command");
         }
         let (zq, vr, fsp, mrw, mrr, rfm) = (self.lg[lg].zqlat_until, self.lg[lg].vrcg_until, self.lg[lg].fsp_busy_until, self.lg[lg].mrw_done_c, self.lg[lg].mrr_c, self.lg[lg].rfm_until);
         if !matches!(cmd, Cmd::Pde) {
@@ -908,7 +910,7 @@ impl Device {
         if !self.lg[lg].first_mr_done {
             if let Some(f) = self.lg[lg].first_cmd_t {
                 let n = self.cfg.ns_to_nck(2000.0);
-                self.chk_t(Rule::tINIT5, f, n, r2_t, "first MRW/MRR after the first command");
+                self.chk_t(Rule::tINIT5, f, n, r2_t, Some(1), "first MRW/MRR after the first command");
             }
             self.lg[lg].first_mr_done = true;
         }

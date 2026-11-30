@@ -433,7 +433,7 @@ impl Device {
     /// Require `now - since >= limit` (cycles). `lattice` = the limit sits on the even command grid (see mutation.rs).
     pub(crate) fn need(&mut self, rule: Rule, since: i64, limit: i64, now: i64, lattice: bool, what: &str) {
         #[cfg(feature = "mutation")]
-        let limit = crate::mutation::rule_limit(rule.name(), limit, if lattice { Some((now - since) & 1) } else { None });
+        let limit = if since <= -(1 << 60) { limit } else { crate::mutation::rule_limit(rule.name(), limit, if lattice { Some((now - since) & 1) } else { None }) };
         #[cfg(not(feature = "mutation"))]
         let _ = lattice;
         if now - since < limit {

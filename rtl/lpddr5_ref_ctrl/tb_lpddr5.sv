@@ -955,7 +955,7 @@ module tb;
     // the new clock
     tck = P2_TCK_PS; ckr = P2_CKR;
     ck_hi = P2_TCK_PS - P2_TCK_PS / 2; ck_lo = P2_TCK_PS / 2;
-    idle(P_TFC + 20);
+    idle(((P_TFC > P2_TFC) ? P_TFC : P2_TFC) + 20);
     wck_run = 1;
     idle(4);
     gate_cy = cyc + 1;
@@ -977,7 +977,7 @@ module tb;
     idle(4);
     tck = P_TCK_PS; ckr = P_CKR;
     ck_hi = P_TCK_PS - P_TCK_PS / 2; ck_lo = P_TCK_PS / 2;
-    idle(P_TFC + 20);
+    idle(((P_TFC > P2_TFC) ? P_TFC : P2_TFC) + 20);
     wck_run = 1;
     idle(4);
     gate_cy = cyc + 1;

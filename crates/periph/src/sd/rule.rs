@@ -60,7 +60,7 @@ crate::rule_enum! {
         SpiCmdEnd => ("SDP-C2", "SD-PM 5.2.1", "the end bit (bit 0) of the CRC byte of an SPI command is 1"),
         SpiCmdCrc => ("SDP-C3", "SD-PM 5.1.1, 5.1.2", "the CRC7 of an SPI command is correct for CMD0 (always) and whenever CRC protection is on (CMD59)"),
         SpiRejectsBadCrc => ("SDP-C4", "SD-PM 5.1.9.1", "with CRC protection on, a command with a bad CRC is rejected: its R1 has the communication CRC error bit set"),
-        SpiEntry => ("SDP-C5", "SD-PM 5.1.1", "CMD0 sent with chip select low switches the card to SPI mode and is answered with the R1 response 01h"),
+        SpiEntry => ("SDP-C5", "SD-PM 5.1.1", "CMD0 sent with chip select low switches the card to SPI mode: it answers with an R1 within NCR"),
         SpiIdleCommands => ("SDP-C6", "SD-PM 5.1.7", "while the card is in the idle state only CMD0, CMD1, ACMD41 (with CMD55), CMD58 and CMD59 are sent"),
         SpiCmdWhileRead => ("SDP-C7", "SD-PM 5.1.9.1", "no command other than CMD12 is sent while a read operation is in progress"),
         SpiCmdWhileBusy => ("SDP-C8", "SD-PM 5.1.9.1, 5.1.4", "no command is sent while the card holds DO low (busy)"),

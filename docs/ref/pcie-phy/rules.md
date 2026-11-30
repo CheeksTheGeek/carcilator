@@ -86,6 +86,9 @@ and assert zero violations.
 | PHY6-L0P-04 | 4.2.6.7 p.446, Table 8-7 | A lane that goes to electrical idle for L0p stays idle for at least TTX-IDLE-MIN (20 ns) |
 | PHY6-L0P-05 | 4.2.6.7 p.447 | A lane being activated sends an EIEOS, then TS1, then TS2 (never TS1 after TS2), then the SDS, with its SKP OS in step with the active lanes |
 | PHY6-L0P-06 | 4.2.6.7 p.447, 4.2.3.4.5 p.391 | The SDS of the lanes being activated is immediately followed by the SKP OS across the wider Link; the wider Link is x2, x4, x8 or x16 |
+| PHY6-L0P-07 | 4.2.6.7 p.447 | Both directions (`l0plink.rs`, from the two lane checkers' activation logs): the Port that did not request the L0p up-size starts a lane being activated only after the requester's lane left electrical idle |
+| PHY6-L0P-08 | 4.2.6.7 p.447 | Both directions: a lane being activated sends TS2 only after eight consecutive TS1 or TS2 were received on it |
+| PHY6-L0P-09 | 4.2.6.7 p.447 | Both directions: a lane being activated sends the SDS only after eight consecutive TS2 were received on it and sixteen TS2 were sent after the first TS2 was received |
 | PHY6-TS-04 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding |
 | PHY6-TS-05 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear |
 | PHY6-TS-06 | Table 4-28 pp.423-424, 4.2.7.4.4 p.503 | Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear |

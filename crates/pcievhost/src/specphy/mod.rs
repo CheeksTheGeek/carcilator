@@ -14,6 +14,7 @@ pub mod enc8;
 pub mod flit;
 pub mod flitio;
 pub mod link;
+pub mod l0plink;
 pub mod link6;
 pub mod os;
 pub mod pipeblk;

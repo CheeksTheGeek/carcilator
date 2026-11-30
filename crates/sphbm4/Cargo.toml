@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "sphbm4"
+description = "JESD330-4 SPHBM4 (standard-package HBM4) quad-channel device model at the pins: WCK/CA/DQ lane interface with RS(11,9) FEC, four HBM4 channels, IEEE 1500 port, timing checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/sphbm4/mutate.sh): offsets one named limit by +-1 UI/CK when SPHBM4_MUTATE names it.
+mutation = []

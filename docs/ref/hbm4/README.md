@@ -48,5 +48,5 @@ so each is a **defined-here** value of the profile `ref` (timing.toml `[[profile
 9. **tRTW** is "not a DRAM device limit but determined by the system bus turnaround" (note 18); the model checks the note 18 expression as the rule `tRTW` (a bus-contention rule), and a violation is reported as a system rule.
 10. **Optional features**: MR7 OP6 (programmable tRPST), MR8 OP1 (RxOffC), MR8 OP5:4 (ARFM levels), MR10 (RDQS DCA), MR14/MR18 (per-PC VREFD), MR16-19: advertised through DEVICE_ID bits; the model enables each by `Options` and treats an MRS that selects an unadvertised option as `MR(reserved)`.
 11. **Out of model**: IEEE1500 port (instructions are backdoor APIs), lane and self repair (§6.7, §6.13), loopback test modes (§6.8), WOSC (§6.10), boundary scan (§13.8), electrical chapters.
-12. **SPHBM4**: the external quad-channel interface (WCK/RCK, RS(11,9) FEC CA bus, 16 DQ per channel) is not modeled; see sphbm4.md.
+12. **SPHBM4**: this crate models the HBI channel only; the external quad-channel interface (WCK/RCK, RS(11,9) FEC CA bus, 18 lanes per channel) is modelled by `crates/sphbm4` (docs/ref/sphbm4/, docs/design/sphbm4.md); see sphbm4.md here for the HBI variant.
 13. Table 107 note numbering skips 44 and Table 108 notes 30 and 31 are not printed.

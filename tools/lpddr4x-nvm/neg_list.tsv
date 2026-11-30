@@ -1,0 +1,43 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# id <TAB> rule id the device must report (and no other) <TAB> what the reference controller does (rtl/lpddr4x_nvm_ref_ctrl, task `negative`)
+# Run against the Modified read protocol (the first-edge rules need an activated row). Ids 40-42 are power-up violations.
+1	tRCD	RD-1 one clock before tRCD after ACT-1
+2	tRC	second ACT-1 to the same bank one clock before tRC
+3	tCCD	second RD-1 one clock before BL/2
+4	tMRW	second MRW one clock before tMRW
+5	tMRD	MRR one clock before tMRD after an MRW
+6	tMRR	second MRR one clock before tMRR
+7	tZQCAL	ZQCal Latch one clock before tZQCAL after ZQCal Start
+8	tZQLAT	a command one clock before tZQLAT after ZQCal Latch
+9	tZQRESET	a command one clock before tZQRESET after MR10 ZQ-Reset
+10	STATE_row	RD-1 with no activated row
+11	CMD_seq	ACT-1 not followed by ACT-2
+12	MR_reserved	MRW of a reserved MR3 bit
+13	tXP	a command two clocks before tXP after CKE high
+14	tCKE	CKE low for one clock less than tCKE
+15	tVRCG_ENABLE	a command one clock before tVRCG_ENABLE after MR13 OP3 = 1
+16	tCAENT	first DQS edge before tCAENT in command bus training
+17	tDStrain	DQ[6:0] set up 1 ps short of tDStrain before the DQS edge
+18	tDHtrain	DQ[6:0] changed 1 ps before tDHtrain after the DQS edge
+19	tVREFCA_LONG	CA capture less than tVREFCA_LONG after the VREFCA setting
+20	tCACD	second CA capture one clock before tCACD
+21	tXCBT_Short	MRW less than tXCBT after command bus training exit
+22	tSDO	RD DQ CAL one clock before tSDO after the read preamble training MRW
+23	tCMDCKE	CKE low one and a half clocks after a command
+25	tCSHI_2	SPI_CS_n low 95 ns after a Write Enable
+26	tISU	SPI_DQ0 changes 1999 ps before the SPI_CK rising edge
+27	tCSLCKH	SPI_CK rises 7999 ps after SPI_CS_n falls
+28	SPI_wel	SPI program without Write Enable
+29	SPI_busy	Write Enable while a program runs
+30	SPI_opcode	SPI opcode 0xFF
+31	tRTRRD	RD DQ CAL one clock before tRTRRD after a read
+32	RD_to_MRW	MRW one clock before the read to MRW spacing
+33	CBT_seq	CA capture before any VREFCA setting
+34	RL_band	MRR with a read latency of another frequency band
+35	BL_unsupported	MRW of BL32 on a BL16-only part
+36	ZQ_seq	ZQCal Latch without ZQCal Start
+37	tMRWCKEL	CKE low before tMRWCKEL after an MRW
+38	tDQSCKE	CKE low with the DQS idle for less than tDQSCKE (command bus training entry)
+40	tINIT1	DEVRST_n low for 1 ps less than tINIT1
+41	tINIT3	SPI port used 1 ps before tINIT3 after DEVRST_n high
+42	tINIT5	first MRW 2.5 clocks before tINIT5 after CKE high

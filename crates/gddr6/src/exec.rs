@@ -59,6 +59,7 @@ impl Device {
         if !matches!(cmd, Cmd::Nop) {
             self.tr(format!("ch{c} {} ({:?})", cmd.abbr(), cmd));
         }
+        self.ch[c].raw = Some((r, f));
         self.dispatch(c, cmd, r.t, rca, fca);
     }
 
@@ -845,9 +846,9 @@ impl Device {
         }
         // WCK2CK trained and within the drift window
         self.wck_ready_check(c, if is_read { "READ" } else { "WRITE" });
-        if self.ch[c].fifo.dirty > 0 {
+        if self.ch[c].fifo.wptr != self.ch[c].fifo.rptr {
             self.viol(c, Rule::train_fifo, "READ/WRITE between LDFF/WRTR and the RDTR that reads the FIFO");
-            self.ch[c].fifo.dirty = 0;
+            self.ch[c].fifo.rptr = self.ch[c].fifo.wptr;
         }
         tainted
     }

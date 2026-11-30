@@ -77,6 +77,7 @@ pub struct WrBurst {
 #[derive(Clone, Debug, Default)]
 pub struct LaneWr {
     pub active: bool,
+    pub origin: u64,
     pub taken: u8,
     pub samples: Vec<(u64, u8)>,
     pub resolved: u8,
@@ -138,6 +139,14 @@ pub struct Lane {
     pub pd_bit: Option<bool>,
     pub div_phase: u64,
     pub drive_until_ps: u64,
+    pub reset_div: bool,
+    pub restart_ps: Option<u64>,
+    pub eps: Option<i64>,
+    pub sync_eps: i64,
+    pub post_until: u64,
+    pub info_dq: Option<u8>,
+    pub grid: Option<u64>,
+    pub stopped_ok: bool,
 }
 
 /// Read FIFO of one channel (training, depth 6, JESD250D §5.4).
@@ -243,6 +252,10 @@ pub struct Channel {
     pub vref_edc_undef_until_ps: u64,
     pub mrs_mod_until: u64,
     pub temp_readout_ok_ps: u64,
+    pub rd_bus_end: u64,
+    pub raw: Option<(Frame, Frame)>,
+    pub last_wrtr: Option<u64>,
+    pub last_rdtr: Option<u64>,
 }
 
 impl Channel {
@@ -310,6 +323,10 @@ impl Channel {
             vref_edc_undef_until_ps: 0,
             mrs_mod_until: 0,
             temp_readout_ok_ps: 0,
+            rd_bus_end: 0,
+            raw: None,
+            last_wrtr: None,
+            last_rdtr: None,
         }
     }
 }
@@ -481,6 +498,7 @@ impl Device {
         for c in 0..2 {
             for b in 0..2 {
                 self.lanes[c][b].enabled = !x8 || b == c;
+                self.lanes[c][b].div_phase = ((self.cfg.options.wck_div_init >> (2 * (2 * c + b))) & 3) as u64;
             }
         }
     }
@@ -670,7 +688,7 @@ impl Device {
             self.rst.straps_checked_ath = true;
         }
         for c in 0..2 {
-            let (a, b) = (&p.ch[c], &self.last_in.ch[c]);
+            let (a, b) = (&p.ch[c], &self.last_in.ch[c].clone());
             let changed = a.ca.diff(&b.ca, 0x7FF) != 0 || a.cabi_n != b.cabi_n || a.cke_n != b.cke_n;
             if changed {
                 if t < self.ch[c].hold_until_ps && self.ch[c].r_frame.is_some() {

@@ -83,6 +83,7 @@ impl Timings {
         let mut rows = HashMap::new();
         for (name, (_, p)) in best {
             let conv = |v: Option<f64>, is_max: bool| v.map(|v| {
+                #[allow(unused_mut)]
                 let mut ps = to_ps(v, p.unit, tck);
                 #[cfg(feature = "mutation")]
                 if _mutate && let Some(s) = crate::mutation::spec() && s.kind == "param" && s.name == name && s.max == is_max {

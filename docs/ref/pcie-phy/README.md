@@ -309,12 +309,21 @@ scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp
 ## 7. Not extracted / gaps
 
 * The behavioural engine still runs its own 8b/10b equalization TS exchange and commits 128b/130b afterwards (default and `--spec` engine path);
-  the spec LTSSM / `TrainNode` path is separate and is what the PIPE and flit tests use. The engine's single precode flag does not
+  the spec LTSSM / `TrainNode` path is separate and is what the PIPE, flit, Loopback, Compliance, L0p and Retimer tests use. The engine's single precode flag does not
   distinguish the TS2 request from the TS1 "Transmitter Precoding On" bit.
 * `usercodeFlit` under `--spec` (engine path): the engine's legacy TLP / FEC bytes do not fit the spec framing; native flit carriage is provided
   through `TrainNode` + `pcie-flit` instead.
-* 8b/10b training sets are not lane-checked; per-lane independent EQ, retimer rules (4.3.6), L0p, Loopback, compliance patterns, x12 links.
-* The shim's SKP in flit mode on the engine path is Standard-only.
-* A SKP OS waits for the packet in flight (no "delay by at most one max TLP" bound).
+* 8b/10b training sets are lane-checked only for Loopback Entry (`PHY-LBK`), Polling.Compliance (`PHY-CMP-07/08`) and the Retimer Present bits (`PHY-RT-03/04`) by `Checker8`;
+  its TS fields, SKP, framing and the 8b/10b equalization TS are not checked.
+* The shim's SKP in flit mode on the engine path is Standard-only. A SKP OS waits for the packet in flight (no "delay by at most one max TLP" bound).
+* Loopback: entry only from Configuration.Linkwidth.Start with LinkUp = 0; no Recovery entry (LinkUp = 1) and no Recovery.Equalization "Lane under test" procedure
+  for 32.0 / 64.0 GT/s, no per-lane SKP add / delete in the Follower (the model's clocks are one clock), no polarity inversion.
+* Compliance: no SRIS Modified patterns, no Compliance TS1 (Setting Number in symbol 6), no inverted-polarity lock, no receiver error count at 1b/1b; the per-lane 1b/1b
+  blocks are raw PAM4 levels (defined here).
+* L0p: 128b/130b Flit Mode only (not 1b/1b at 64.0 GT/s), no Retimer L0p, the up-size handshake is checked on the transmit side only (see the L0p paragraph of section 6).
+* Retimers: Execution-mode pseudo-port pairs only (no Forwarding mode with its OS rewriting, no Retimer's own equalization between its Pseudo Ports, no Force Timeout /
+  CompLoadBoard / Follower Loopback in Execution mode, no Retimer Control SKP parity); two Retimers are two chained pairs.
+* x12: non-flit up to 32.0 GT/s on a uniform x12 link; negotiating a x12 Link between a wider and a narrower Port (lane count mismatch) is not modelled.
+* Per-lane equalization: the phases are the Link's (they move when every lane is done), the Lane's evaluation function is the model's `train::score`.
 * PIPE: LocalFS / LF / GetLocalPresetCoefficients message-bus flow (7.1) is not modelled; the SV MAC and the PHY use the preset table instead. The
-  SV MAC is x1, 32-bit, DSP role, 5.0 GT/s is skipped like the Rust MAC (2.5 -> 8.0 -> 16.0 -> 32.0 GT/s).
+  SV MAC is x1, 32-bit, DSP role, 5.0 GT/s is skipped like the Rust MAC (2.5 -> 8.0 -> 16.0 -> 32.0 GT/s), no SKP OS in L0 (the runs stay below 370 blocks), no flit mode.

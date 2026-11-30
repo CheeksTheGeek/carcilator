@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Configuration matrix: every speed bin x every density / page option runs initialization and a write / read round trip at the extreme
 //! row, column and bank addresses of the configuration with no violation; plus DLL-off clocks and 4-bank behaviour.
-#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 mod common;
 use common::*;
 use gddr4::{Addr, Bits, Density, Geometry, Page, Rule};
@@ -78,11 +77,11 @@ fn matrix_init_and_roundtrip() {
                 b.report()
             );
             for (rd, data, bank, r, cl) in cases {
-                for k in 0..8usize {
+                for (k, dk) in data.iter().enumerate() {
                     let o = b.out_edge(rd, 2 * b.cl as i64 + k as i64);
                     assert_eq!(
                         o.dq,
-                        Bits::known(data[k]),
+                        Bits::known(*dk),
                         "{bin} {density:?} {page:?} bank {bank} row {r:#x} col {cl:#x} beat {k}"
                     );
                     assert_eq!(

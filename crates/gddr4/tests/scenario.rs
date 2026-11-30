@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Pin-level scenarios: read bursts (data, RDQS preamble / postamble, back-to-back, DLL off), write data with DM and write DBI, read DBI (AC and
 //! DC), refresh, power-down and self refresh with data retention, auto precharge, vendor ID, parity, termination state, mirror function.
-#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 mod common;
 use common::*;
 use gddr4::{Addr, Bits, CaFrame, Cmd, Rule};
@@ -313,10 +312,10 @@ fn write_dbi_restores_true_data() {
     b.rd(r, 0, 0, false);
     b.run_cycles(r + 50);
     assert!(b.viol.is_empty(), "{}", b.report());
-    for k in 0..8usize {
+    for (k, dk) in DATA.iter().enumerate() {
         assert_eq!(
             b.out_edge(r, 2 * b.cl as i64 + k as i64).dq,
-            Bits::known(DATA[k]),
+            Bits::known(*dk),
             "beat {k}"
         );
     }
@@ -338,10 +337,10 @@ fn write_auto_precharge_and_read_auto_precharge_cycle() {
     b.act(a3, 0, 10);
     b.run_cycles(a3 + 10);
     assert!(b.viol.is_empty(), "{}", b.report());
-    for k in 0..8usize {
+    for (k, dk) in DATA.iter().enumerate() {
         assert_eq!(
             b.out_edge(r, 2 * b.cl as i64 + k as i64).dq,
-            Bits::known(DATA[k]),
+            Bits::known(*dk),
             "beat {k}"
         );
     }

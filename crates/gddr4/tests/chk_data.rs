@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! CHK-GDDR4 (part 2): write data path rules (tDQSS, tWPRE, tWPST, tDQSH, tDQSL, tDSS, tDSH, tDS, tDH, X(write data)), mode register rules,
 //! clock rules and command / address pin timing, each with a negative and an at-limit positive test.
-#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 mod common;
 use common::*;
 use gddr4::{Bits, Rule};

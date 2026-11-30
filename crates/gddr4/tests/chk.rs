@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! CHK-GDDR4 (part 1): for every command-sequencing rule a negative test (violate the limit by one clock: exactly that rule is reported)
 //! and a positive test at exactly the limit (nothing is reported). The boundary is taken from `Device::timings()` (the pristine limits).
-#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 mod common;
 use common::*;
 use gddr4::{Bits, CaFrame, Cmd, Rule};

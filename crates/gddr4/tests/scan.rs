@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Boundary scan (3.11.5.8 s12.3): the 61-bit chain of Table 33 resolved through the ballout (Figure 50) independently of the model's table,
 //! the scan timing rules of Table 36 (tSCK, tSES, tSEH, tSCS, tSCH, tSDS, tSDH) with negative and at-limit tests, and "no command in scan mode".
-#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 use gddr4::{Bits, Config, Density, Device, Page, PinsIn, Rule, Violation};
 
 struct S {

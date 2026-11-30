@@ -2,7 +2,6 @@
 //! KAT-GDDR4: every table of docs/ref/gddr4 is checked by a test (the generated tables against the TOML sources, timing resolution per speed
 //! bin with section 6.6 rounding, mode register encode / decode, command decode from the truth table, geometry), and the catalogue gate: every
 //! timing parameter is classified and every rule has a test.
-#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 use gddr4::command::{Cmd, decode};
 use gddr4::generated::*;
 use gddr4::mr::{self, CL_CODES, ModeRegisters, WR_CODES};

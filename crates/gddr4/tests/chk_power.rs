@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! CHK-GDDR4 (part 3): CKE# rules (power-down, self refresh), initialization rules, DLL (tDL) and bus snooping state.
-#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 mod common;
 use common::*;
 use gddr4::{Bits, CaFrame, Cmd, Rule};

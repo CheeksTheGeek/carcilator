@@ -12,7 +12,6 @@ enum Ev {
     Reset(bool),
     Cs(bool),
     Ca(u16),
-    CaX,
     Dq(Bits),
     Dm(Bits),
     Dqs(Option<bool>),
@@ -41,8 +40,8 @@ impl Bench {
     }
 
     pub fn with_options(cfg: Config, opt: Options) -> Bench {
-        let mut pins = PinsIn::default();
-        pins.cs_n = Bits::known(0); // CS_n is low before RESET_n rises (tINIT2)
+        // CS_n is low before RESET_n rises (tINIT2)
+        let pins = PinsIn { cs_n: Bits::known(0), ..PinsIn::default() };
         let tck = cfg.tck_ps;
         Bench { dev: Device::with_options(cfg, opt), tck, pins, log: vec![], cyc: 0, t: -1, ev: vec![], seq: 0, ck_hi: false, keep_log: true, last_ca: 0x3ff, rise_k: 0, opt_div: opt.init_div }
     }
@@ -100,7 +99,6 @@ impl Bench {
             Ev::Reset(v) => self.pins.reset_n = Bits::bit(v),
             Ev::Cs(v) => self.pins.cs_n = Bits::bit(!v),
             Ev::Ca(f) => self.pins.ca = Bits::known(f as u32),
-            Ev::CaX => self.pins.ca = Bits::x(14),
             Ev::Dq(b) => self.pins.dq = b,
             Ev::Dm(b) => self.pins.dm_n = b,
             Ev::Dqs(Some(l)) => {
@@ -217,6 +215,7 @@ impl Bench {
 
     /// Issue a write and drive its data: `uis` are the DQ words (UI0..), `dm` the DM_n words (None = all high), with the
     /// preamble of MR8 and `dqs_off_ps` added to the strobe/data timing.
+    #[allow(clippy::too_many_arguments)]
     pub fn wr(&mut self, bank: BankAddr, col: u32, ap: bool, alt: bool, partial: bool, uis: &[u16], dm: Option<&[u8]>) -> i64 {
         let f = c::enc_wr(bank, col, ap, alt, partial);
         let t = self.cmd2(f);

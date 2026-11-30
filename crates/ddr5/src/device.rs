@@ -70,8 +70,6 @@ struct ColCmd {
     t: i64,
     bg: u8,
     bl32: bool,
-    /// Write needing read-modify-write (BC8 or partial) / not.
-    rmw: bool,
     /// Last data UI end time (writes: data end; reads unused).
     data_end: i64,
 }
@@ -94,7 +92,6 @@ struct WrExpect {
     col: u32,
     bl: u32,
     bc8: bool,
-    ap: bool,
     wrp: bool,
     bad: bool,
     t_cmd: i64,
@@ -201,10 +198,7 @@ pub struct Device {
     t_pdx: i64,
     t_srx: i64,
     srx_count: u32,
-    t_mrw_pde: i64,
     last_rd_cmd: i64,
-    last_wr_cmd_end: i64,
-    last_wra_end: i64,
     // data
     rd: Vec<RdBurst>,
     wr_q: VecDeque<WrExpect>,
@@ -218,7 +212,6 @@ pub struct Device {
     cstm_out: Bits,
     catm_out: Bits,
     train_t0: i64,
-    t_exit_train: i64,
     pda_enum_mode: bool,
     pda_enum_id: u8,
     pda_select: u8,
@@ -227,7 +220,6 @@ pub struct Device {
     vref_cs_shadow: u8,
     pub vref_ca: u8,
     pub vref_cs: u8,
-    ui2n_run: u32,
     last_cs_low_edge: u64,
 }
 
@@ -313,10 +305,7 @@ impl Device {
             t_pdx: NONE,
             t_srx: NONE,
             srx_count: 0,
-            t_mrw_pde: NONE,
             last_rd_cmd: NONE,
-            last_wr_cmd_end: NONE,
-            last_wra_end: NONE,
             rd: vec![],
             wr_q: VecDeque::new(),
             wr: None,
@@ -328,7 +317,6 @@ impl Device {
             cstm_out: Bits::known(0),
             catm_out: Bits::known(0),
             train_t0: NONE,
-            t_exit_train: NONE,
             pda_enum_mode: false,
             pda_enum_id: 0xf,
             pda_select: 0xf,
@@ -337,7 +325,6 @@ impl Device {
             vref_cs_shadow: 0x2d,
             vref_ca: 0x2d,
             vref_cs: 0x2d,
-            ui2n_run: 0,
             last_cs_low_edge: 0,
         }
     }
@@ -500,7 +487,7 @@ impl Device {
         // Array contents survive a reset in practice only if the host re-initialises; the model keeps them (DRAM cells are not cleared by RESET_n).
         self.mem = keep_mem;
         let (cfg, opt, powered, viol, nviol) = (self.cfg, self.opt, self.powered, std::mem::take(&mut self.viol), self.nviol);
-        let mem = std::mem::replace(&mut self.mem, Memory::default());
+        let mem = std::mem::take(&mut self.mem);
         *self = Device::with_options(cfg, opt);
         self.powered = powered;
         self.viol = viol;
@@ -563,8 +550,8 @@ impl Device {
             }
             self.finish_mc(false);
             self.mc_hold_check(frame, ca_known);
-            if let Some(pd) = self.pend {
-                if self.edge_n >= pd.due {
+            if let Some(pd) = self.pend
+                && self.edge_n >= pd.due {
                     self.pend = None;
                     if ca_known {
                         self.exec2(pd.first, pd.t0, Second { raw: frame });
@@ -572,7 +559,6 @@ impl Device {
                         self.v(Rule::x_cmd, "CA is X/Z in the second cycle of a two-cycle command".to_string());
                     }
                 }
-            }
             self.ca_hist_push(if ca_known { Some(frame) } else { None });
             return;
         }
@@ -580,12 +566,11 @@ impl Device {
         self.low_run += 1;
         let consecutive = self.last_cs_low_edge + 1 == self.edge_n;
         self.last_cs_low_edge = self.edge_n;
-        if let Some(pd) = self.pend {
-            if self.edge_n >= pd.due {
+        if let Some(pd) = self.pend
+            && self.edge_n >= pd.due {
                 self.pend = None;
                 self.v(Rule::cs_second, format!("CS_n low in the second cycle of {:?}", pd.first));
             }
-        }
         if !ca_known {
             self.v(Rule::x_cmd, format!("CA[13:0] has X/Z bits at a CS_n-low edge (CA = {:#x}, unknown {:#x})", ca.val, ca.unk & 0x3fff));
             self.ca_hist_push(None);
@@ -681,11 +666,10 @@ impl Device {
                 }
             }
             RankState::Idle => {
-                if self.mr.write_leveling() && !matches!(first, First::Mrw { .. } | First::Nop | First::Mpc { .. }) {
-                    if matches!(first, First::Mrr { .. }) {
+                if self.mr.write_leveling() && !matches!(first, First::Mrw { .. } | First::Nop | First::Mpc { .. })
+                    && matches!(first, First::Mrr { .. }) {
                         self.v(Rule::wl_mode, "MRR during write leveling".to_string());
                     }
-                }
                 self.execute_first(t, frame, first)
             }
         }
@@ -1095,7 +1079,7 @@ impl Device {
         if self.mr.read_preamble_training() {
             self.v(Rule::rd_train_mode, "RD while read preamble training is enabled (MRR only)".to_string());
         }
-        self.last_rd = Some(ColCmd { t, bg, bl32: n_ui == 32, rmw: false, data_end: NONE });
+        self.last_rd = Some(ColCmd { t, bg, bl32: n_ui == 32,  data_end: NONE });
         if n_ui == 32 {
             self.last_col_bl32 = Some(t);
         }
@@ -1194,7 +1178,7 @@ impl Device {
         };
         let data_clocks_n = (n_ui as i64 + if crc_on { 2 } else { 0 } + 1) / 2;
         let data_end = t + (wl + data_clocks_n) * self.tck;
-        self.last_wr = Some(ColCmd { t, bg, bl32: n_ui == 32, rmw, data_end: t + (wl + (n_ui as i64 + 1).max(16) / 2 * 0 + wbl2(n_ui, bc8)) * self.tck });
+        self.last_wr = Some(ColCmd { t, bg, bl32: n_ui == 32, data_end: t + (wl + wbl2(n_ui, bc8)) * self.tck });
         if n_ui == 32 {
             self.last_col_bl32 = Some(t);
         }
@@ -1213,7 +1197,6 @@ impl Device {
             col,
             bl: n_ui,
             bc8,
-            ap: s.ap(),
             wrp,
             bad: self.banks[i].bad,
             t_cmd: t,
@@ -1544,7 +1527,7 @@ impl Device {
         self.ref_common(t);
         // a refresh restarts the activity: first-time starts counting here
         for b in &mut self.banks {
-            b.t_pre = t - 0;
+            b.t_pre = t;
         }
         // tRP is not owed after a refresh, tRFC is: avoid double counting
         for b in &mut self.banks {
@@ -1614,7 +1597,7 @@ impl Device {
         let n = self.nck("tREFPDEN");
         let lr = self.last_ref_any;
         self.need(Rule::tREFPDEN, lr, n, "REF to PDE");
-        let bl = |p: Option<ColCmd>| p.map_or(false, |c| c.bl32);
+        let bl = |p: Option<ColCmd>| p.is_some_and(|c| c.bl32);
         let rbl2 = if bl(self.last_rd) { 16 } else { 8 };
         let n = self.rl() + rbl2 + 1;
         let lrd = self.last_rd_cmd;
@@ -1766,15 +1749,15 @@ impl Device {
             let l = lv(Bits::known(p.dqs_t.get(pair).map_or(0, |b| b as u32)).with_unk(p.dqs_t.unk >> pair & 1),
                        Bits::known(p.dqs_c.get(pair).map_or(0, |b| b as u32)).with_unk(p.dqs_c.unk >> pair & 1));
             let prev = self.dqs_lv[pair as usize];
-            if l.is_some() && l != prev {
+            if let (Some(lvl), true) = (l, l != prev) {
                 self.dqs_lv[pair as usize] = l;
                 let h = &mut self.dqs_hist[pair as usize];
-                h.push_back((t, l.unwrap()));
+                h.push_back((t, lvl));
                 if h.len() > 16 {
                     h.pop_front();
                 }
                 if pair == 0 {
-                    self.dqs_edge(t, p, l.unwrap());
+                    self.dqs_edge(t, p, lvl);
                 }
                 if self.mr.write_leveling() && l == Some(true) && prev == Some(false) {
                     // write leveling: DQS_t rising samples CK_t
@@ -1874,7 +1857,7 @@ impl Device {
                 let tj = t - (pat.len() - j) as i64 * ui + ui / 2;
                 if self.dqs_level_at(0, tj) != Some(bit) {
                     // the first low bit may precede any history (DQS was Hi-Z/low)
-                    if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(bit == false && self.dqs_level_at(0, tj).is_none()) {
+                    if !(j == 0 && self.dqs_level_at(0, tj).is_none()) && !(!bit && self.dqs_level_at(0, tj).is_none()) {
                         badpre = true;
                     }
                 }

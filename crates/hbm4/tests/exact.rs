@@ -16,8 +16,7 @@ use hbm4::*;
 const TCK: u64 = 700_000;
 
 fn xcfg(tck: u64, f: impl FnOnce(&mut Options)) -> Config {
-    let mut o = Options::default();
-    o.fast_init = Some((200_000_000, 2_000_000_000));
+    let mut o = Options { fast_init: Some((200_000_000, 2_000_000_000)), ..Options::default() };
     f(&mut o);
     Config::with_options(Stack::G24H8, 6400, tck, Variant::Hbm4, o).unwrap()
 }

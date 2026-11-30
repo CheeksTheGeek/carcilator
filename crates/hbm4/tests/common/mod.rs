@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Test harness: drives a `hbm4::Device` like a controller + PHY would (reset / clock / command slots / strobes / data), at exact fs times.
-#![allow(dead_code, clippy::field_reassign_with_default, clippy::while_let_loop)]
+#![allow(dead_code)]
 
 pub mod ctx;
 pub mod extra;
@@ -111,8 +111,7 @@ pub fn cfg(stack: Stack, rate: u32) -> Config {
 }
 
 pub fn cfg_with(stack: Stack, rate: u32, v: Variant, f: impl FnOnce(&mut Options)) -> Config {
-    let mut o = Options::default();
-    o.fast_init = Some((200_000_000, 2_000_000_000));
+    let mut o = Options { fast_init: Some((200_000_000, 2_000_000_000)), ..Options::default() };
     f(&mut o);
     Config::with_options(stack, rate, Config::tck_of_rate(rate), v, o).unwrap()
 }
@@ -223,8 +222,7 @@ impl H {
 
     /// Process every event with time <= `t` in time order.
     pub fn advance_to(&mut self, t: u64) {
-        loop {
-            let Some((&et, _)) = self.q.iter().next() else { break };
+        while let Some((&et, _)) = self.q.iter().next() {
             if et > t {
                 break;
             }

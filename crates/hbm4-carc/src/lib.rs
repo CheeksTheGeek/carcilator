@@ -318,8 +318,8 @@ impl Drop for Hbm4Device {
             println!("HBM4 RULE-COUNT [{}] {}: {}", self.name, rule, n);
         }
         TOTAL_VIOLATIONS.fetch_add(self.violations, Ordering::SeqCst);
-        for k in 0..4 {
-            TOTAL_DET[k].fetch_add(self.det[k], Ordering::SeqCst);
+        for (total, n) in TOTAL_DET.iter().zip(self.det) {
+            total.fetch_add(n, Ordering::SeqCst);
         }
         TOTAL_EVALS.fetch_add(self.evals, Ordering::SeqCst);
         if self.stats {

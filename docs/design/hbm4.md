@@ -46,7 +46,11 @@ profile, optional features, fast-init waits.
 
 ## Gates
 * KAT-HBM4: every table in docs/ref/hbm4 is checked by a test (timing resolution per data rate and rounding; MR encode/decode; command decode from the truth tables; DBI rule; parity; addressing).
-* CHK-HBM4: for every rule a negative test (violate it by one half-clock / one ps) that the checker reports with that rule, and a positive test at exactly the limit that it does not. Catalogue gate: every `Rule` has both.
-* E2E-HBM4: an SV reference controller (rtl/hbm4_ref_ctrl: reset/init, MRS, training, traffic with per-bank refresh and REFab, RFM, parity, ECC, power-down, self refresh) drives the model under Carcilator with
-  a scoreboard at several data rates: `HBM4: PASS`, `HBM4 VIOLATIONS: 0`; one-step negative runs, each caught by exactly its own rule.
-* MUT-HBM4: mutation of every limit of the checker (tools/hbm4/mutate.sh) to 0 unexplained survivors.
+* CHK-HBM4 (`tests/chk.rs`, `tests/chk/`): for every one of the 102 core rules (106 in the catalogue, 4 of them errors the device is supposed to detect) a negative test (violate it by one
+  half-clock / one ps) that the checker reports with exactly that rule (plus the listed shadows), and a positive test at exactly the limit that it does not; the rules whose limit lies below the
+  smallest spacing the command bus allows have the at-limit case only (`unreachable`). Catalogue gate: every `Rule` has both. The same cases run at the other eight data rates
+  (`rule_cases_at_other_rates`). `tests/exact.rs`: picosecond-exact boundary scenarios (a sampling edge placed exactly on the limit and 1 ps inside it) for every limit given in time.
+* E2E-HBM4: an SV reference controller (rtl/hbm4_ref_ctrl: reset/init, MRS, per-bank refresh and REFab, RFM, parity, DBI, metadata, power-down, self refresh) drives the model under Carcilator with
+  a scoreboard at all nine data rates (24 Gb die 8-high), at 32 Gb 16-high (64 banks per pseudo channel), 24 Gb 4-high (16 banks), with CA / data parity + DBIac + metadata and as the SPHBM4 channel:
+  `HBM4: PASS`, `HBM4 VIOLATIONS: 0`; 26 one-step negative runs (`+NEG=<id>`, one clock short on exactly one controller rule), each caught by exactly its own rule with the shift applied, and a bogus id rejected.
+* MUT-HBM4: mutation of every limit of the checker (tools/hbm4/mutate.sh) to 0 unexplained survivors (docs/ref/hbm4/mutation-report.md).

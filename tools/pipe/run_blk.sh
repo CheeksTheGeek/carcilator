@@ -1,39 +1,52 @@
 #!/bin/bash
-# The block-mode SystemVerilog MAC (rtl/pipe_ref/pipe_blkmac.sv) under Carcilator against the Rust spec-mode partner: the positive run (reset, detect,
+# The block-mode SystemVerilog MAC (rtl/pipe_ref/pipe_blkmac.sv) under Carcilator against the Rust spec-mode partner: the positive runs (reset, detect,
 # power-up, Polling / Configuration / L0 at 2.5 GT/s, speed change to 8.0 GT/s, Recovery.Equalization phases 1..3, Recovery.Idle, L0 in 128b/130b
-# blocks, every checker silent) and one negative run per new rule: the MAC commits one defect (+BLK_FAULT=n) and the run counts only if the rule's
-# own id is reported (never a timeout).
+# blocks, every checker silent; then on to 16.0 GT/s and 32.0 GT/s with an equalization at each rate) and one negative run per rule: the MAC commits
+# one defect (+BLK_FAULT=n) and the run counts only if the rule's own id is reported (never a timeout); the matches of the id are printed.
+# Three builds: <root>/r2 (8.0 GT/s, PCLK 500 MHz), <root>/r3 (16.0 GT/s, 500 MHz), <root>/r4 (32.0 GT/s, 1000 MHz: Table 3-1 on the 32-bit path).
 # Usage: tools/pipe/run_blk.sh [out root]     (default /mnt/bulk/carc-scratch-models/pipe/blk)
-# Env: CPUS (default 2-3), CARC, CARC_SRC, TMPDIR as in build_blk.sh; RUN_TIMEOUT (per run, default 600 s); SKIP_BUILD=1 reuses <root>/build.
+# Env: CPUS (default 2-3), CARC, CARC_SRC, TMPDIR, PIPE_TARGET_ROOT as in build_blk.sh; RUN_TIMEOUT (per run, default 600 s); SKIP_BUILD=1 reuses
+#      the builds; RATES (default "2 3 4") picks the builds.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 ROOT=${1:-/mnt/bulk/carc-scratch-models/pipe/blk}
 CPUS=${CPUS:-2-3}
 RUN_TIMEOUT=${RUN_TIMEOUT:-600}
+RATES=${RATES:-2 3 4}
 mkdir -p "$ROOT"
 fail=0
-if [ -z "${SKIP_BUILD:-}" ]; then
-  CPUS=$CPUS "$HERE/tools/pipe/build_blk.sh" "$ROOT/build" > "$ROOT/build.log" 2>&1 || { echo "FAIL  build (see $ROOT/build.log)"; exit 1; }
-fi
-V="$ROOT/build/obj/Vtb"
-log="$ROOT/positive.log"
-taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$V" +PIPE_SPEC=1 > "$log" 2>&1
-if grep -q "^BLK E2E PASS" "$log" && ! grep -q "PIPE VIOLATION" "$log"; then
-  echo "PASS  positive: $(grep -m1 '^BLK E2E PASS' "$log")"
-else
-  echo "FAIL  positive: $(grep -m1 'BLK E2E' "$log")"; fail=$((fail + 1))
-fi
-# fault number -> the rule id that must appear
-for pair in "1 PHY-EQ-01" "2 PHY-TS-03" "3 PHY-TS-04" "4 PHY-TS-05" "5 PHY-EI-01" "6 PIPE-BLK-02a" "7 PIPE-BLK-01"; do
-  set -- $pair
-  n=$1; id=$2
-  log="$ROOT/fault$n.log"
-  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$V" +PIPE_SPEC=1 +BLK_FAULT="$n" > "$log" 2>&1
-  if grep -q "PIPE VIOLATION.* $id\b\|PIPE VIOLATION: $id" "$log" && ! grep -q "E2E TIMEOUT" "$log"; then
-    echo "PASS  fault $n -> $id: $(grep -m1 "$id" "$log" | cut -c1-120)"
-  else
-    echo "FAIL  fault $n -> $id (not reported): $(grep -m1 'PIPE VIOLATION\|E2E' "$log" | cut -c1-120)"; fail=$((fail + 1))
+# fault -> rule id, per build (a fault is a no-op below the rate it acts at, so each build lists the faults that act there)
+faults_for() {
+  case "$1" in
+    2) echo "1:PHY-EQ-01 2:PHY-TS-03 3:PHY-TS-04 4:PHY-TS-05 5:PHY-EI-01 6:PIPE-BLK-02a 7:PIPE-BLK-01" ;;
+    3) echo "8:PHY-SDS-02 10:PHY-OS-01 11:PHY-SKP-05" ;;
+    4) echo "8:PHY-SDS-02 9:PHY-SDS-01 10:PHY-OS-01 11:PHY-SKP-05" ;;
+  esac
+}
+for R in $RATES; do
+  B="$ROOT/r$R"
+  if [ -z "${SKIP_BUILD:-}" ]; then
+    BLK_MAXR=$R CPUS=$CPUS "$HERE/tools/pipe/build_blk.sh" "$B" > "$ROOT/r$R.build.log" 2>&1 || { echo "FAIL  build r$R (see $ROOT/r$R.build.log)"; exit 1; }
   fi
+  V="$B/obj/Vtb"
+  log="$ROOT/r$R.positive.log"
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$V" +PIPE_SPEC=1 > "$log" 2>&1
+  if grep -q "^BLK E2E PASS" "$log" && ! grep -q "PIPE VIOLATION" "$log"; then
+    echo "PASS  positive r$R: $(grep -m1 '^BLK E2E PASS' "$log")"
+  else
+    echo "FAIL  positive r$R: $(grep -m1 'BLK E2E' "$log")"; fail=$((fail + 1))
+  fi
+  for pair in $(faults_for "$R"); do
+    n=${pair%%:*}; id=${pair#*:}
+    log="$ROOT/r$R.fault$n.log"
+    taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$V" +PIPE_SPEC=1 +BLK_FAULT="$n" > "$log" 2>&1
+    m=$(grep -c "PIPE VIOLATION.* $id\b\|PIPE VIOLATION: $id" "$log")
+    if [ "$m" -gt 0 ] && ! grep -q "E2E TIMEOUT" "$log"; then
+      echo "PASS  r$R fault $n -> $id ($m matches): $(grep -m1 "$id" "$log" | cut -c1-120)"
+    else
+      echo "FAIL  r$R fault $n -> $id (0 matches or timeout): $(grep -m1 'PIPE VIOLATION\|E2E' "$log" | cut -c1-120)"; fail=$((fail + 1))
+    fi
+  done
 done
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "$fail FAILURE(S)"
 exit "$fail"

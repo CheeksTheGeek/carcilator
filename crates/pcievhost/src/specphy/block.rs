@@ -190,11 +190,14 @@ pub struct LaneRx {
     pub lfsr: Lfsr,
     pub parity: u8,
     prev_after_data: bool,
+    /// Polling.Compliance: the SKP OS of the Modified Compliance Pattern carries an error status where the LFSR would be (Table 4-52), so the receiver
+    /// does not reload its scrambler from it.
+    pub compliance: bool,
 }
 
 impl LaneRx {
     pub fn new(lane: usize, cfg: LaneCfg) -> Self {
-        LaneRx { cfg, lfsr: Lfsr::new(lane), parity: 0, prev_after_data: false }
+        LaneRx { cfg, lfsr: Lfsr::new(lane), parity: 0, prev_after_data: false, compliance: false }
     }
 
     /// Recovery.Speed.
@@ -234,8 +237,10 @@ impl LaneRx {
                         let have = self.lfsr.state;
                         // bit 22 is not transmitted after a Data Block; the receiver keeps its own and reloads bits [21:0]
                         let rel = (have & 0x40_0000) | ((info.lfsr_hi7 as u32 & 0x3F) << 16) | info.lfsr_low as u32;
-                        out.lfsr_reloaded = rel != have;
-                        self.lfsr.state = rel;
+                        if !self.compliance {
+                            out.lfsr_reloaded = rel != have;
+                            self.lfsr.state = rel;
+                        }
                     }
                 }
             }

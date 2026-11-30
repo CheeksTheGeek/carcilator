@@ -132,6 +132,11 @@ Rate map used by the model: Gen3 = 8.0 GT/s, Gen4 = 16.0, Gen5 = 32.0 (all 128b/
   repeated and sent twice back to back, 16 B aligned (Table 4-43, p.439-440); TS1/TS2 (Table 4-28 pp.423-426): sym 0 and 8 = `1Bh` /
   `39h`, sym 1..6 and 9..14 = the Gen3 TS fields (link#, lane#, eq bytes 0..3, data rate id, training control) replicated in both halves,
   sym 7 / 15 = DC balance symbol (`00h` if balance > +47, `FFh` if < -47) or the scrambled byte-wise even parity of symbols 0-6 / 8-14.
+  Symbol 5 is the Data Rate Identifier (bit 0 reserved) and symbol 6 the Training Control (bits 3:0: 0001b Hot Reset, 0010b Disable, 0100b
+  Loopback, 1000b Compliance Receive, 1100b both; Table 4-28 p.425); `TsMsg::bytes_1b` carries them (`ctl_to_1b`). Symbol 1 of a TS2 is
+  listed both as Link Number in Recovery.RcvrCfg and as Equalization Byte 0 (Tables 4-28 pp.423-424, text of 4.2.7.4.4 p.503: Flit Mode
+  TS2 carries the Link number or PAD for a Lane that leaves the Link); the page images show two bullets of one cell, so the byte is decoded
+  by value (defined here, `tsx::LINK_PAD_1B`): F7h = PAD, otherwise EQ Byte 0 (bits 2:0 clear) and Link 0 (rules PHY6-TS-04..06).
   Control SKP (Table 4-54 p.536): 24 bytes `F0 0F F0 0F ...`, 8 bytes SKP_END `FF F0 00 F0 FF F0 00 F0`, 8 bytes PHY payload
   (type/parity replicated four times, payload twice; Fig 4-57..4-59 are not recoverable from text extraction, see gaps).
 * Scrambling 64 GT/s: see section 1. Then per lane: Gray coding on aligned 2-bit groups of scrambled symbols (`P1 = G1, P0 = G1 xor G0`,
@@ -197,7 +202,7 @@ DLP fields and lets `LaneEncoder` / `LaneDecoder` (or the stripe / scrambler of 
 
 ### Lane checker and PIPE
 
-`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 34 rules in [`rules.md`](rules.md), each with a citation and
+`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 62 rules in [`rules.md`](rules.md), each with a citation and
 a negative test that must raise exactly its own id; `SpecNode::enable_check()` runs them on a node's transmit pins (`b2b --spec --check`).
 `pipeblk.rs`: PIPE Rev 7.1 block mode on the 32-bit original-PIPE data path (`StartBlock`, `SyncHeader`, words of four symbols, idle words as
 `ElecIdle`), `WordChecker` with `PIPE-BLK-02a..d`; `crates/pcie-pipe/tests/block.rs` runs Gen3 / Gen4 / Gen5 links over PIPE words
@@ -215,12 +220,88 @@ nodes train from Detect through Gen1 L0 to Gen3 / 4 / 5 / 6 L0 with the lane che
 flit layer (`crates/pcie-flit-phy::NodePort`, over `pcie-flit`) carry real flits on a trained link: in 128b/130b Flit Mode (Data Blocks, SDS
 then Control SKP order) and in 64 GT/s 1b/1b with the Control SKP PHY payload of Table 4-55 (`flit::SkpPayload`).
 
+x12 (Base 5.0 4.2.4.11 p.310): Base 6.0 4.2.5.11 p.441 lists "1, 2, 4, 8, or 16 Lanes" and no longer x12 / x32 (it is gone from the 6.0 Link Width
+encodings too), so x12 is a pre-6.0 width: `Cfg::x12` lets `TrainNode` take 12 lanes (non-flit, up to 32.0 GT/s; the flit tables, `stripe` and the
+64.0 GT/s checker stay at 1, 2, 4, 8, 16) and the lane checker flags a x12 wire with `PHY-WID-01` unless it was told it checks a pre-6.0 Link
+(`Checker128::allow_x12`, which `TrainNode` sets for its own x12 nodes). Two x12 nodes train through every non-flit rate (test
+`x12_links_train_through_every_non_flit_rate`).
+
+Loopback (4.2.7.10, `train.rs` `LbCfg`, `Ltssm::request_loop_exit`): a Port directed as Lead (`Cfg::loop_lead`) leaves Polling.Configuration straight for
+Loopback.Entry (4.2.7.3.1 "if directed") and sends TS1 with the Loopback bit (symbol 5 bit 2; 1b/1b symbol 6 code 0100b) advertising no more than its
+target rate; a Follower that receives two consecutive such TS1 in Configuration.Linkwidth.Start follows. Highest common rate: 16 TS1, an EIOSQ and 1 ms
+of idle for the Lead, an EIOSQ and 2 ms for the Follower, the rate changes inside the idle (real time at the rate being left, defined here:
+the model counts the minimum idle times of the text in picoseconds, not in scaled model milliseconds). Compliance Receive in the Lead's TS1 sends
+the Follower straight to Loopback.Active and the Lead after 2 ms. Active: the Lead sends valid data (a resynchronising TS1 / EIEOS, then idle data /
+IDLE flits; a `FlitPort` supplies payload flits), the Follower retransmits the received pins unmodified (`TrainNode` echo, per lane, polarity not
+modelled, SKP add / delete not needed since both clocks are the model's); four consecutive EIOS on any Follower lane or "directed" ends it; Exit:
+eight EIOS (one for a 2.5 GT/s-only Port) from the Lead, 2 ms of idle on both, then Detect. Entry from Recovery (LinkUp = 1) and from
+Recovery.Equalization (the 32.0 / 64.0 GT/s "Lane under test" procedures) are not modelled. Lane checker: `Checker128::with_loopback` /
+`Checker64::with_loopback` (SDS / EDS / token rules dropped for the Lead, 4.2.2.6 p.340; PHY-LBK-01..04); 8b/10b Loopback at 2.5 / 5.0 GT/s is lane-checked by `Checker8`
+(its Entry TS1 / EIOS rules only: no 8b/10b framing rules).
+
+Compliance (4.2.7.2.1 / 4.2.7.2.2, `compl.rs`, `ComplCfg`): `Polling.Compliance` is entered (a) by the Enter Compliance bit of Link Control 2 at once
+and without a TS1 (`ComplCfg::enter`, Target Link Speed, Compliance Preset, Enter Modified Compliance), (b) after the 24 ms timeout of Polling.Active when
+a Lane saw eight consecutive TS1 with the Compliance Receive bit set and the Loopback bit clear (a test apparatus: `send_compliance_receive`), the pattern
+being the Modified Compliance Pattern at the highest common rate, (c) by the compliance setting sequence of Table 4-49 (`compl::sequence`, #1 2.5 GT/s,
+#2 / #3 5.0 GT/s, presets 0..10 at each higher rate, Jitter Measurement settings, 64.0 GT/s toggle settings) when no Receiver activity is seen. The rate changes
+inside 1.5 ms of electrical idle after one EIOS (two at 5.0 GT/s); exits: Enter Compliance cleared, an EIOS at an Upstream Port, the electrical idle exit of
+a load board (sequence entry), "if directed" (Ts1Bits entry), through eight EIOS and idle back to Polling.Active at 2.5 GT/s. Patterns, all pure functions of
+(lane, position): 8b/10b Compliance (K28.5 D21.5 K28.5 D10.2, every eighth Lane delayed four symbols in 8-symbol slots) and Modified (error status pair, delay
+of eight K28.5 / K28.7 symbols in 16-symbol slots, Table 4-59), 128b/130b Compliance (36 blocks, 37 at 32.0 GT/s, the two lane / preset tables with {P, ~P}),
+Modified (65792 blocks: EIEOSQ, 256 Data Blocks, 255 x SKP OS carrying AAh, Error_Status, ~Error_Status) and Jitter Measurement, 1b/1b Compliance (137 blocks, the
+per-lane blocks 5 / 6 as raw PAM4 levels: defined here, the text gives them in hex with Symbol 15 first), Modified, Jitter (52 UI) and High / Low Swing Toggle
+Patterns. The Modified Compliance receiver locks (8b/10b: K28.5 D21.5 K28.5 D10.2; 128b/130b and 1b/1b: the EIEOS) and counts receiver errors (decode errors /
+non-idle Data Block symbols; 1b/1b counts no errors), and reports Pattern Lock and the count in the error status of its own transmitted pattern. SRIS Modified
+patterns, the Compliance TS1 (Setting Number in symbol 6) and the polarity-inverted lock are not modelled. Lane checkers: `Checker8` (new, `checker8.rs`: 8b/10b
+Compliance / Modified Compliance, Loopback Entry TS1 / EIOS), `Checker128::with_compliance`, `Checker64::with_compliance` (PHY-CMP-01..08, PHY6-CMP-01, 02).
+
+Per-lane independent equalization (4.2.7.4.2, `train.rs`): the phases are the Link's, but each Lane has its own `EqState`: its own requests (`Cfg::lane_cands`
+lists the presets Lane `l`'s requester evaluates), the partner's reflections and Reject per lane, its own FS / LF, and its own final setting (`Ltssm::eq_result`);
+the TS of every lane carry that lane's EC / preset / coefficient fields (`Ltssm::lane_in` swaps one lane's state in, so the single-lane code is unchanged and
+a link whose lanes share one list behaves exactly as before). The phase moves on when every lane's search is done; the model's `stats` / `eq_log` stay Lane 0's.
+
+Retimers (4.3, `Cfg::pseudo_port`, `retimer_detect`, `two_retimers_detect`): the model is the Execution-mode view of a Retimer: each Retimer is a pair of
+Pseudo Ports (an Upstream Pseudo Port facing the Downstream Port, a Downstream Pseudo Port facing the Upstream Port), each a spec-mode `TrainNode`, and every
+segment trains on its own (`retimer_chain` test: DSP - 1 or 2 Retimers - USP through 2.5 / 8.0 / 16.0 / 32.0 GT/s). At 2.5 GT/s a Pseudo Port's TS2 carry Retimer
+Present (TS2 symbol 5 bit 4) and Two Retimers Present (bit 5) when the other Pseudo Port of its Retimer received a TS2 with Retimer Present (4.3.6.7 p.578; the
+coupling is `Ltssm::rt_other_side`); a Port with Retimer Presence Detect Supported records them from the eight consecutive TS2 of Configuration.Complete (4.2.7.3.5.1:
+`retimer_present_detected` / `two_retimers_detected`, Link Status 2). At 16.0 / 32.0 GT/s the Upstream Pseudo Port sets Retimer Equalization Extend (TS1 symbol 7 bit 7)
+in Phase 2 Active (4.3.7.2.1.2) and a Port moves on from Phase 2 / 3 only after two consecutive TS1 with the bit clear (4.2.7.4.2); a Pseudo Port's equalization
+timeouts are the Retimer's (Phase 2 32 ms, Phase 3 2.5 ms at 8.0 GT/s and 22 ms above, 4.3.7.2). Not modelled: Forwarding mode (the rewritten OS of 4.3.6.7:
+FS / LF / coefficient / parity overwrite, SKP length adjust, DC balance), the Retimer's own Link Equalization phases between its pseudo ports, Force Timeout, CompLoadBoard,
+Follower Loopback in Execution mode, Retimer Control SKP parity (PHY6-SKP-06 retimer bits are copies of the Port parity), Hot Reset / Disable rules, RT_LinkUp.
+Lane checker: PHY-RT-01..04 (Port versus Pseudo Port pins: `Checker128::with_retimer_port`, `Checker8::with_retimer_port`).
+
+L0p (4.2.6.7 pp.445-450, `trainnode.rs` `l0p_resize`, `train.rs` `l0p_capable`, `pcie-flit-phy` `NodePort`): L0p is negotiated in Configuration.Complete (the
+Link Upconfigure / L0p Capability bit, TS2 Data Rate Identifier bit 6, `Cfg::l0p`, Flit Mode only: `Ltssm::l0p_capable`). The width itself is negotiated by the
+Data Link Layer with the L0p Request / Ack / Nak DLLPs (`pcie_flit::l0p::L0pEngine`, which owns the 1 us / 2 us timers, the arbitration and the spacing rules);
+`FlitPort::l0p_width` hands the agreed width (and whether this Port requested it) to the node once per flit and `NodePort` takes it from the engine's
+`L0pEvent::WidthChange`. The node then carries it out on the lanes at the next SKP OS, in Flit Mode over 128b/130b (8.0 / 16.0 / 32.0 GT/s): down-size: the lanes
+above the new width send an EIOS in place of the SKP OS and go to electrical idle (the pins' per-lane electrical idle mask, `PinsOut::elec_idle_out`, now carries
+per-lane idle), the flit is striped over the remaining lanes, the SKP schedule follows the new flit time, the receiver takes the EIOS lanes as the new width;
+up-size: the requester starts the lanes to activate with an EIEOS and TS1 (an EIEOS every 32 sets), they move to TS2 after eight TS1 / TS2 received and send the
+SDS in the last block time before the SKP OS once all of them have received eight TS2 and sent sixteen after the first (4.2.6.7 p.447), the SKP OS then runs over the
+wider Link and flits follow on it; the Port that did not request waits for the electrical idle exit of those lanes (the per-lane idle mask) before it starts; 24 ms
+(scaled, `L0P_ACTIVATION_TIMEOUT_SLOTS`, defined here) without the lanes joining directs the LTSSM to Recovery, which, like any entry to Recovery, takes the Link back to
+its configured width. Lane checker (`Checker128::clock_masked`, `PHY6-L0P-01..06`): it finds the active width from the pins (the EIOS lanes of a SKP block time,
+the joining lanes' SKP OS), checks the down-size (contiguous top lanes, legal width, idle not silent, 20 ns minimum idle, TTX-IDLE-MIN) and the activating lanes'
+sequence (EIEOS, TS1, TS2, SDS, SKP), and learns a joining lane's scrambler from its SKP OS. Tests: `trainnode::tests::l0p_resizes_the_link_over_the_pins` (x8 ->
+x4 -> x8 -> x2 -> x8 at 8.0 / 16.0 / 32.0 GT/s with flits of a sequence port) and `crates/pcie-flit-phy/tests/l0p.rs` (the engines negotiate, TLPs cross the Link all
+the time, every TLP arrives once and in order). Not modelled: L0p at 64.0 GT/s (1b/1b), the Retimer side of L0p (mandatory for Retimers in Flit Mode), the
+receiver-side checks of the up-size handshake in the lane checker (it sees one direction), electrical idle exit detection other than the pins' mask, lanes that the
+Configuration state turned off, and the Hardware Autonomous Width Disable logic beyond the engine's.
+
 PIPE: `crates/pcie-pipe/src/phy.rs` has a block-mode PHY (`Partner::Spec`, `Phy::with_node`; TxStartBlock / SyncHeader, RxStartBlock /
 SyncHeader, the 8.27 TxDataValid / RxDataValid gap), `blockmac.rs` is the Rust reference MAC (reaches L0 at Gen3 / 4 / 5 against the
 spec-mode partner, `PIPE-BLK-01` gap checker), `phy::enable_mac_check` runs the lane checker and word / gap checkers on the MAC's output.
-`rtl/pipe_ref/pipe_blkmac.sv` is an x1 32-bit SystemVerilog MAC (Gen1 training, speed change, Equalization phases 1-3, 128b/130b blocks);
-`tools/pipe/run_blk.sh` runs it under Carcilator against the Rust partner to Gen3 L0 and runs one negative run per new rule
-(PHY-EQ-01, PHY-TS-03/04/05, PHY-EI-01, PIPE-BLK-02a, PIPE-BLK-01).
+`rtl/pipe_ref/pipe_blkmac.sv` is an x1 32-bit SystemVerilog MAC (Gen1 training, speed change, Equalization phases 1-3, 128b/130b blocks) with
+parameters `MAX_RATE` (2 / 3 / 4 = 8.0 / 16.0 / 32.0 GT/s) and `PCLK_MHZ` (500; 1000 at 32.0 GT/s, Table 3-1 on the 32-bit path): after L0 at 8.0 GT/s it
+directs the next speed change from a 128b/130b rate (RcvrLock with EIEOS and speed_change TS1, RcvrCfg with the 128b/130b EQ TS2, an EIOS block,
+the PIPE rate change), equalizes at every new rate, and uses the EIEOS pattern, SKP symbol (99h) and SDS body (87h) of the rate, an EIEOSQ of two
+EIEOS at 32.0 GT/s, and a Control SKP OS before the SDS (16.0 GT/s and above). Its receiver ignores blocks until an EIEOS shows the alignment
+(4.2.2.1.1). `tools/pipe/run_blk.sh` builds the three rates and runs each under Carcilator against the Rust partner to L0, then one negative run per
+rule: PHY-EQ-01, PHY-TS-03/04/05, PHY-EI-01, PIPE-BLK-02a, PIPE-BLK-01 (8.0 GT/s build), PHY-SDS-02, PHY-OS-01, PHY-SKP-05 (16.0 and 32.0 GT/s), PHY-SDS-01
+(32.0 GT/s); a fault run counts only if its own rule id is printed with a non-zero match count.
 
 `--skp 4` timeouts: root cause is idle-row dropping in `SpecLink` (queue backlog over 32 rows) compressing the idle time the engine and
 scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp 8` / `--skp 4` pass and only run longer.
@@ -228,12 +309,21 @@ scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp
 ## 7. Not extracted / gaps
 
 * The behavioural engine still runs its own 8b/10b equalization TS exchange and commits 128b/130b afterwards (default and `--spec` engine path);
-  the spec LTSSM / `TrainNode` path is separate and is what the PIPE and flit tests use. The engine's single precode flag does not
+  the spec LTSSM / `TrainNode` path is separate and is what the PIPE, flit, Loopback, Compliance, L0p and Retimer tests use. The engine's single precode flag does not
   distinguish the TS2 request from the TS1 "Transmitter Precoding On" bit.
 * `usercodeFlit` under `--spec` (engine path): the engine's legacy TLP / FEC bytes do not fit the spec framing; native flit carriage is provided
   through `TrainNode` + `pcie-flit` instead.
-* 8b/10b training sets are not lane-checked; per-lane independent EQ, retimer rules (4.3.6), L0p, Loopback, compliance patterns, x12 links.
-* The shim's SKP in flit mode on the engine path is Standard-only; 1b/1b TS2 link-number encoding is unresolved from the text extract.
-* A SKP OS waits for the packet in flight (no "delay by at most one max TLP" bound).
+* 8b/10b training sets are lane-checked only for Loopback Entry (`PHY-LBK`), Polling.Compliance (`PHY-CMP-07/08`) and the Retimer Present bits (`PHY-RT-03/04`) by `Checker8`;
+  its TS fields, SKP, framing and the 8b/10b equalization TS are not checked.
+* The shim's SKP in flit mode on the engine path is Standard-only. A SKP OS waits for the packet in flight (no "delay by at most one max TLP" bound).
+* Loopback: entry only from Configuration.Linkwidth.Start with LinkUp = 0; no Recovery entry (LinkUp = 1) and no Recovery.Equalization "Lane under test" procedure
+  for 32.0 / 64.0 GT/s, no per-lane SKP add / delete in the Follower (the model's clocks are one clock), no polarity inversion.
+* Compliance: no SRIS Modified patterns, no Compliance TS1 (Setting Number in symbol 6), no inverted-polarity lock, no receiver error count at 1b/1b; the per-lane 1b/1b
+  blocks are raw PAM4 levels (defined here).
+* L0p: 128b/130b Flit Mode only (not 1b/1b at 64.0 GT/s), no Retimer L0p, the up-size handshake is checked on the transmit side only (see the L0p paragraph of section 6).
+* Retimers: Execution-mode pseudo-port pairs only (no Forwarding mode with its OS rewriting, no Retimer's own equalization between its Pseudo Ports, no Force Timeout /
+  CompLoadBoard / Follower Loopback in Execution mode, no Retimer Control SKP parity); two Retimers are two chained pairs.
+* x12: non-flit up to 32.0 GT/s on a uniform x12 link; negotiating a x12 Link between a wider and a narrower Port (lane count mismatch) is not modelled.
+* Per-lane equalization: the phases are the Link's (they move when every lane is done), the Lane's evaluation function is the model's `train::score`.
 * PIPE: LocalFS / LF / GetLocalPresetCoefficients message-bus flow (7.1) is not modelled; the SV MAC and the PHY use the preset table instead. The
-  SV MAC is x1, 32-bit, DSP role, EQ phases 1-3 to Gen3 only (the Rust MAC reaches Gen4 / Gen5).
+  SV MAC is x1, 32-bit, DSP role, 5.0 GT/s is skipped like the Rust MAC (2.5 -> 8.0 -> 16.0 -> 32.0 GT/s), no SKP OS in L0 (the runs stay below 370 blocks), no flit mode.

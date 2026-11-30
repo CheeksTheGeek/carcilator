@@ -279,7 +279,18 @@ fn sleep(ds: i64, dsl: i64, dp: i64) -> Vec<Rule> {
     rules(&mut b)
 }
 
+/// tCPDED with a large CAPAR2ERR: MAX(10, CAPAR2ERR + 2) (Table 150 note 68).
+fn tcpded_capar(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(15, 1 | 15 << 8)]);
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sre { tr: false });
+    b.row(t0 + 1 + 17 + delta, RowCmd::PdxSrx);
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
 pub fn power(cov: &mut Cover) {
+    pair(cov, Rule::tCPDED, -1, &tcpded_capar);
     pair(cov, Rule::tXP, -1, &txp);
     pair(cov, Rule::tPD_max, 1, &tpd_max);
     pair(cov, Rule::tSR, -1, &tsr);
@@ -426,7 +437,20 @@ fn crc_case(corrupt: bool) -> (Vec<Rule>, bool) {
     (rules(&mut b), err)
 }
 
+/// tCAPAR_UNLOCK with DRFM on: RU(tDRFM / tCK4) + RU(tRP / tCK4), tDRFM = 2 x BRC x tRRF (Table 150 / MR8).
+fn capar_unlock_drfm(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(15, 1 | 1 << 1 | 3 << 8), (8, 1 << 2)]);
+    let t0 = b.cyc + 4;
+    b.idle_to(t0);
+    let c = bad_parity(&mut b, &RowCmd::Preab, &ColCmd::Cnop { two: true });
+    let tm = b.dev.timings().clone();
+    b.row(c + tm.tdrfm_per_brc + tm.trp + delta, RowCmd::Cate);
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
 pub fn parity_crc(cov: &mut Cover) {
+    pair(cov, Rule::tCAPAR_UNLOCK, -1, &capar_unlock_drfm);
     pair(cov, Rule::capar_error, 1, &capar_error);
     pair(cov, Rule::capar_blocked, 1, &capar_blocked);
     pair(cov, Rule::tCAPAR_UNLOCK, -1, &capar_unlock);

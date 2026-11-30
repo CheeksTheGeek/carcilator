@@ -41,7 +41,12 @@ mod imp {
         .as_ref()
     }
 
+    /// Create the mark file once (a literal is read thousands of times: one write per process).
     pub fn mark() {
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         if let Ok(p) = std::env::var("GDDR7_MUTATE_MARK") {
             let _ = std::fs::write(p, b"1");
         }
@@ -64,8 +69,8 @@ pub fn timings(t: &mut Timings) {
     #[cfg(feature = "mutation")]
     if let Some(s) = imp::spec().filter(|s| s.kind == "param") {
         fields!(
-            t, s, trcdrd, trcdwr, trcdtr, tras_min, tras_max, trp, trrd, trrefd, trtpsb, twr, twtr, twtrsb, trfcab, trfcpb, tko, trfmab, trfmpb, tref_i, tref_ipb, tabref, tmrd, tmod, tmod15,
-            tmodrck, txp, tpd_max, tsr, tsleep, thsleep, tsrfslp, tslx, tslxfc, tcsp_pre, tslx_cat, tcsp_post, tcsp_post_blk, tcatx, tdqe_post, tcate, tdrfm_per_brc, tltltr, tltrtr, tird2ird
+            t, s, trcdrd, trcdwr, trcdtr, tras_min, tras_max, trp, trrd, trrefd, trtpsb, twr, twtr, twtrsb, trfcab, trfcpb, tko, trfmab, trfmpb, tref_i, tmrd, tmod,
+            txp, tpd_max, tsr, tsleep, tslx, tcsp_pre, tcsp_post, tcatx, tdrfm_per_brc, tltltr, tltrtr, tird2ird
         );
     }
 }

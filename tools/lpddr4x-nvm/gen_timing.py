@@ -152,7 +152,6 @@ P("VREF_set_tol", "vref", "mV", v(-11), v(11), table=69, notes=[3, 4, 6], desc="
 P("VREF_val_tol", "vref", "%VDDQ", v(-0.10), v(0.10), table=69, notes=[10], desc="analog: not simulated")
 
 # ---- command bus training (Table 72) -----------------------------------------------------------------------------------------------
-P("tCKELCK", "cbt", "ns", mx(5, 5), table=72, src=f"{S} Table 72 (p.84), Table 95 (p.112)", desc="valid clock after CKE low")
 P("tDStrain", "cbt", "ns", v(2), table=72, desc="DQ[6:0] setup to the DQS edge in VREF training")
 P("tDHtrain", "cbt", "ns", v(2), table=72, desc="DQ[6:0] hold from the DQS edge in VREF training")
 P("tADR", "cbt", "ns", mxv=v(20), table=72, desc="asynchronous data read: DQ[13:8] follow CA after at most tADR (device output)")
@@ -191,7 +190,7 @@ P("tODTUP", "odt", "ns", ex("RU(20ns/tCK)"), table=94, desc="CA ODT value update
 # ---- power-down (Table 95) ---------------------------------------------------------------------------------------------------------
 P("tCKE", "pd", "ns", mx(4, 7.5), table=95, desc="CKE minimum pulse width (high and low)")
 P("tCMDCKE", "pd", "ns", mx(3, 1.75), table=95, notes=[1], desc="valid command to CKE low")
-P("tCKELCK", "pd", "ns", mx(5, 5), table=95, notes=[1], desc="valid clock after CKE low")
+P("tCKELCK", "pd", "ns", mx(5, 5), table=95, notes=[1], src=f"{S} Table 72 (p.84), Table 95 (p.112)", desc="valid clock after CKE low")
 P("tCSCKE", "pd", "ns", v(1.75), table=95, desc="valid CS before CKE low")
 P("tCKELCS", "pd", "ns", mx(5, 5), table=95, desc="valid CS after CKE low")
 P("tCSCKEH", "pd", "ns", v(1.75), table=95, desc="valid CS before CKE high")

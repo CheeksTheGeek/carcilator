@@ -4555,78 +4555,6 @@ notes = [10]
 src = "JESD326-4A Table 69 (p.77)"
 
 [[param]]
-name = "tCKELCK"
-desc = "valid clock after CKE low"
-group = "cbt"
-rate = 533
-min = { rule = "max", nck = 5, ns = 5 }
-unit = "ns"
-src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
-
-[[param]]
-name = "tCKELCK"
-desc = "valid clock after CKE low"
-group = "cbt"
-rate = 1066
-min = { rule = "max", nck = 5, ns = 5 }
-unit = "ns"
-src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
-
-[[param]]
-name = "tCKELCK"
-desc = "valid clock after CKE low"
-group = "cbt"
-rate = 1600
-min = { rule = "max", nck = 5, ns = 5 }
-unit = "ns"
-src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
-
-[[param]]
-name = "tCKELCK"
-desc = "valid clock after CKE low"
-group = "cbt"
-rate = 2133
-min = { rule = "max", nck = 5, ns = 5 }
-unit = "ns"
-src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
-
-[[param]]
-name = "tCKELCK"
-desc = "valid clock after CKE low"
-group = "cbt"
-rate = 2667
-min = { rule = "max", nck = 5, ns = 5 }
-unit = "ns"
-src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
-
-[[param]]
-name = "tCKELCK"
-desc = "valid clock after CKE low"
-group = "cbt"
-rate = 3200
-min = { rule = "max", nck = 5, ns = 5 }
-unit = "ns"
-src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
-
-[[param]]
-name = "tCKELCK"
-desc = "valid clock after CKE low"
-group = "cbt"
-rate = 3733
-min = { rule = "max", nck = 5, ns = 5 }
-unit = "ns"
-src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
-
-[[param]]
-name = "tCKELCK"
-desc = "valid clock after CKE low"
-group = "cbt"
-rate = 4266
-min = { rule = "max", nck = 5, ns = 5 }
-unit = "ns"
-src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
-
-[[param]]
 name = "tDStrain"
 desc = "DQ[6:0] setup to the DQS edge in VREF training"
 group = "cbt"
@@ -6850,7 +6778,7 @@ rate = 533
 min = { rule = "max", nck = 5, ns = 5 }
 unit = "ns"
 notes = [1]
-src = "JESD326-4A Table 95 (p.112)"
+src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
 
 [[param]]
 name = "tCKELCK"
@@ -6860,7 +6788,7 @@ rate = 1066
 min = { rule = "max", nck = 5, ns = 5 }
 unit = "ns"
 notes = [1]
-src = "JESD326-4A Table 95 (p.112)"
+src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
 
 [[param]]
 name = "tCKELCK"
@@ -6870,7 +6798,7 @@ rate = 1600
 min = { rule = "max", nck = 5, ns = 5 }
 unit = "ns"
 notes = [1]
-src = "JESD326-4A Table 95 (p.112)"
+src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
 
 [[param]]
 name = "tCKELCK"
@@ -6880,7 +6808,7 @@ rate = 2133
 min = { rule = "max", nck = 5, ns = 5 }
 unit = "ns"
 notes = [1]
-src = "JESD326-4A Table 95 (p.112)"
+src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
 
 [[param]]
 name = "tCKELCK"
@@ -6890,7 +6818,7 @@ rate = 2667
 min = { rule = "max", nck = 5, ns = 5 }
 unit = "ns"
 notes = [1]
-src = "JESD326-4A Table 95 (p.112)"
+src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
 
 [[param]]
 name = "tCKELCK"
@@ -6900,7 +6828,7 @@ rate = 3200
 min = { rule = "max", nck = 5, ns = 5 }
 unit = "ns"
 notes = [1]
-src = "JESD326-4A Table 95 (p.112)"
+src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
 
 [[param]]
 name = "tCKELCK"
@@ -6910,7 +6838,7 @@ rate = 3733
 min = { rule = "max", nck = 5, ns = 5 }
 unit = "ns"
 notes = [1]
-src = "JESD326-4A Table 95 (p.112)"
+src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
 
 [[param]]
 name = "tCKELCK"
@@ -6920,7 +6848,7 @@ rate = 4266
 min = { rule = "max", nck = 5, ns = 5 }
 unit = "ns"
 notes = [1]
-src = "JESD326-4A Table 95 (p.112)"
+src = "JESD326-4A Table 72 (p.84), Table 95 (p.112)"
 
 [[param]]
 name = "tCSCKE"

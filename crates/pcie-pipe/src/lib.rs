@@ -19,6 +19,7 @@
     clippy::wrong_self_convention
 )]
 
+pub mod blockmac;
 pub mod enc;
 pub mod harness;
 pub mod mac;

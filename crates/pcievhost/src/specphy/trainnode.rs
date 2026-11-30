@@ -269,6 +269,10 @@ pub struct TrainNode {
     rx_ei_prev: bool,
     pub stats: NodeStats,
     chk: Option<Chk>,
+    /// A rate change the owner of the PIPE interface must carry out (TxElecIdle high, Rate, PhyStatus) before the first slot of the new rate
+    /// goes out ([`TrainNode::gate_rate_changes`]).
+    gate: bool,
+    held: Option<(Vec<TxOs>, RateIx)>,
 }
 
 /// The lane checkers on the node's transmit pins (rebuilt at every rate change, findings kept).
@@ -323,6 +327,8 @@ impl TrainNode {
             rx_ei_prev: true,
             stats: NodeStats::default(),
             chk: None,
+            gate: false,
+            held: None,
         };
         n.tx_init(0);
         n.rx_init(0);
@@ -474,7 +480,12 @@ impl TrainNode {
     }
 
     fn skp128(&mut self) {
+        if self.last_data {
+            // a SKP OS ends the Data Block run: EDS in the last DW of the block before it (4.2.2.3.2)
+            self.idle_block(true);
+        }
         let after = self.last_data;
+        self.last_data = false;
         let blocks: Vec<Vec<u8>> = (0..self.w).map(|l| self.ltx[l].skp_std(3, after)).collect();
         let cols = self.block_cols(blocks, SYNC_OS);
         self.push_rows(cols, false);
@@ -542,6 +553,27 @@ impl TrainNode {
         self.stats.tx_skp += 1;
     }
 
+    /// Hold every rate change of the core until [`TrainNode::rate_ack`]: the node drives electrical idle meanwhile and
+    /// [`TrainNode::rate_pending`] names the new rate (a PIPE MAC changes Rate and waits for PhyStatus in between).
+    pub fn gate_rate_changes(&mut self) {
+        self.gate = true;
+    }
+
+    pub fn rate_pending(&self) -> Option<RateIx> {
+        self.held.as_ref().map(|h| h.1)
+    }
+
+    /// The owner changed the rate: the first slot of the new rate goes out now.
+    pub fn rate_ack(&mut self) {
+        if let Some((tx, r)) = self.held.take() {
+            self.txq.clear();
+            self.gate = false;
+            self.tx_init(r);
+            self.emit(tx);
+            self.gate = true;
+        }
+    }
+
     fn gen_slot(&mut self) {
         // what each lane received in the last slot
         // one OS per lane and slot; a SKP OS the partner inserted takes no slot of its own (4.2.8.4: it is not part of the TS count)
@@ -555,6 +587,16 @@ impl TrainNode {
             })
             .collect();
         let tx = self.core.step(&rx, self.clock > 4);
+        if self.gate && self.core.rate() != self.rate {
+            // the lanes stay in electrical idle until the owner has changed the rate of the PHY (Recovery.Speed, PIPE Rate)
+            self.held = Some((tx, self.core.rate()));
+            for _ in 0..4 {
+                self.txq.push_back(([0; 16], true));
+            }
+            self.last_quiet = true;
+            self.last_data = false;
+            return;
+        }
         if std::env::var("T_DBG2").is_ok() && self.core.state() == super::train::St::Speed && self.core.stats.slots < 1400 {
             eprintln!("{:?} slot {} Speed rx {:?} tx {:?} pend {}", self.core.cfg.role, self.core.stats.slots, rx[0], tx[0], self.pending[0].len());
         }
@@ -569,10 +611,15 @@ impl TrainNode {
             };
             eprintln!("{:?} rx {} tx {}", self.core.cfg.role, f(&rx[0]), g(&tx[0]));
         }
-        let o = tx[0].clone();
         if self.core.rate() != self.rate {
             self.tx_init(self.core.rate());
         }
+        self.emit(tx);
+    }
+
+    /// The rows of one slot of the core's output.
+    fn emit(&mut self, tx: Vec<TxOs>) {
+        let o = tx[0].clone();
         let c = coding(self.rate);
         let quiet = matches!(o, TxOs::Quiet);
         if quiet {
@@ -613,7 +660,7 @@ impl TrainNode {
         }
         self.stats.tx_slots += 1;
         self.since_skp += 1;
-        if self.since_skp > skp_interval(c) && !matches!(o, TxOs::Eios) {
+        if self.since_skp > skp_interval(c) && !matches!(o, TxOs::Eios | TxOs::Sds) {
             self.since_skp = 0;
             match c {
                 Coding::B8b10b => self.skp8(),
@@ -999,7 +1046,7 @@ impl TrainNode {
     pub fn clock(&mut self, pins: PinsIn) -> PinsOut {
         self.clock += 1;
         self.rx_clock(&pins.link_in, pins.elec_idle_in & 1 != 0);
-        if self.txq.is_empty() {
+        if self.txq.is_empty() && self.held.is_none() {
             self.gen_slot();
         }
         let (row, ei) = self.txq.pop_front().unwrap_or(([0; 16], true));

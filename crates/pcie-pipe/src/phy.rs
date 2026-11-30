@@ -9,7 +9,8 @@
 //!
 //! Implemented: reset, power states P0/P0s/P1/P2, rate/width change with PhyStatus, receiver detect, electrical idle both ways,
 //! TxCompliance, RxPolarity (message bus), elastic buffer SKP add/remove (forced by a knob), TxDataValid/RxDataValid strobing,
-//! message bus slave. 8b/10b rates only (2.5 and 5.0 GT/s): see the gap list in the crate README.
+//! message bus slave. 8.0, 16.0 and 32.0 GT/s run in block mode (128b/130b, `TxStartBlock` / `TxSyncHeader` / `RxStartBlock` /
+//! `RxSyncHeader`, 32-bit data path, [`Phy::slot_block`]) against a spec-mode partner ([`Phy::with_node`]).
 
 use crate::enc::{k, Decoder, Encoder, Rx};
 use crate::mbus::{self, Dec, Msg};
@@ -17,7 +18,24 @@ use crate::partner::Make;
 use crate::pipe::*;
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::exec::Runner;
+use pcievhost::specphy::pipeblk::{PipeToWire, PipeWord, WireToPipe};
+use pcievhost::specphy::trainnode::TrainNode;
 use std::collections::{HashMap, VecDeque};
+
+/// The link partner behind the PHY: the pcieVhost engine (8b/10b rates) or a spec-mode training node (all coding of the spec layer).
+pub enum Partner {
+    Engine(Box<Runner>),
+    Spec(Box<TrainNode>),
+}
+
+impl Partner {
+    fn clock(&mut self, pins: PinsIn) -> PinsOut {
+        match self {
+            Partner::Engine(r) => r.clock(pins),
+            Partner::Spec(n) => n.clock(pins),
+        }
+    }
+}
 
 /// Faults a PHY can be told to commit, for the checker's fault matrix (each is one rule's violation).
 #[derive(Clone, Debug, Default)]
@@ -164,6 +182,9 @@ struct TxWord {
     compliance: Vec<bool>,
     /// Lane in loopback (P0, TxDetectRx/Loopback=1, TxElecIdle=0) at the word's TxDataValid.
     loopback: Vec<bool>,
+    /// Block mode: TxStartBlock and TxSyncHeader of each lane at the word's TxDataValid.
+    start: Vec<bool>,
+    sync: Vec<u8>,
 }
 
 #[derive(Default, Clone)]
@@ -269,7 +290,7 @@ impl LaneCtl {
 
 pub struct Phy {
     pub cfg: PhyCfg,
-    runner: Runner,
+    runner: Partner,
     last_out: PinsOut,
     cycle: u64,
     // shared state (Rate, Width, Reset#)
@@ -331,13 +352,46 @@ pub struct Phy {
     pub beacon_tx_cycles: Vec<u64>,
     /// Cycles lane l reported a beacon (P2 with RxElecIdle deasserted, section 8.11).
     pub beacon_rx_cycles: Vec<u64>,
+    // ---- block mode (8.0 / 16.0 / 32.0 GT/s)
+    p2w: Vec<PipeToWire>,
+    w2p: Vec<WireToPipe>,
+    rxq: Vec<VecDeque<PipeWord>>,
+    /// RxStartBlock / RxSyncHeader of the word delivered by the last slot, per lane.
+    rx_blk: Vec<(bool, u8)>,
+    /// Blocks delivered since the last RxDataValid gap (the PHY deasserts RxDataValid for one clock every N blocks, section 8.27).
+    rx_blocks: u32,
+    rx_gap: bool,
+    /// The slot just run was a gap (RxDataValid low).
+    rx_dv_low: bool,
+    /// The last word the MAC sent was part of a stream (a TxDataValid gap then stalls the line instead of idling it).
+    blk_active: bool,
+    /// Words / blocks seen, for the tests.
+    pub blk_words_tx: u64,
+    pub blk_words_rx: u64,
 }
 
 impl Phy {
     pub fn new(cfg: PhyCfg, partner: Make) -> Self {
+        let params = pcievhost::bus::Params { node: 1, link_width: cfg.lanes as u32, endpoint: 1, disable_scrambling: 0, disable_8b10b: 0 };
+        let runner = Partner::Engine(Box::new(Runner::new(params, partner)));
+        Phy::build(cfg, runner)
+    }
+
+    /// A PHY whose line side is a spec-mode training node (it trains from Detect, equalizes and changes rate on its own).
+    pub fn with_node(cfg: PhyCfg, node: TrainNode) -> Self {
+        Phy::build(cfg, Partner::Spec(Box::new(node)))
+    }
+
+    /// The spec-mode partner, when there is one.
+    pub fn node(&self) -> Option<&TrainNode> {
+        match &self.runner {
+            Partner::Spec(n) => Some(n),
+            Partner::Engine(_) => None,
+        }
+    }
+
+    fn build(cfg: PhyCfg, runner: Partner) -> Self {
         let lanes = cfg.lanes;
-        let params = pcievhost::bus::Params { node: 1, link_width: lanes as u32, endpoint: 1, disable_scrambling: 0, disable_8b10b: 0 };
-        let runner = Runner::new(params, partner);
         let mut last_out = PinsOut::default();
         last_out.elec_idle_out = 0xffff;
         Phy {
@@ -384,6 +438,16 @@ impl Phy {
             drift_less: 0,
             beacon_tx_cycles: vec![0; lanes],
             beacon_rx_cycles: vec![0; lanes],
+            p2w: (0..lanes).map(|_| PipeToWire::new()).collect(),
+            w2p: (0..lanes).map(|_| WireToPipe::new(0xAA)).collect(),
+            rxq: vec![VecDeque::new(); lanes],
+            rx_blk: vec![(false, 0); lanes],
+            rx_blocks: 0,
+            rx_gap: false,
+            rx_dv_low: false,
+            blk_active: false,
+            blk_words_tx: 0,
+            blk_words_rx: 0,
             cfg,
         }
     }
@@ -418,6 +482,18 @@ impl Phy {
         }
         self.pclk_ok = false;
         self.rxdv_phase = 0;
+        self.block_reset();
+    }
+
+    fn block_reset(&mut self) {
+        let skp = if self.rate >= 4 { 0x99 } else { 0xAA };
+        self.p2w.iter_mut().for_each(|p| *p = PipeToWire::new());
+        self.w2p.iter_mut().for_each(|w| *w = WireToPipe::new(skp));
+        self.rxq.iter_mut().for_each(|q| q.clear());
+        self.rx_blocks = 0;
+        self.rx_gap = false;
+        self.rx_dv_low = false;
+        self.blk_active = false;
     }
 
     /// PowerDown state of lane `l` (tests).
@@ -516,6 +592,7 @@ impl Phy {
                         self.phase = 0;
                         self.tx_q.clear();
                         self.rxdv_phase = 0;
+                        self.block_reset();
                         // the rate change completes on every lane: one PhyStatus pulse each
                         if !self.cfg.faults.no_phystatus_rate {
                             pulse.iter_mut().for_each(|p| *p = true);
@@ -610,6 +687,8 @@ impl Phy {
                 idle: mac.iter().map(|m| m.tx_elec_idle).collect(),
                 compliance: mac.iter().map(|m| m.tx_compliance).collect(),
                 loopback,
+                start: mac.iter().map(|m| m.tx_start_block).collect(),
+                sync: mac.iter().map(|m| m.tx_sync_header).collect(),
             });
         }
 
@@ -657,7 +736,13 @@ impl Phy {
                         o.rx_status = rxs::SKP_ADDED;
                     }
                 }
-                o.rx_data_valid = if n == 1 {
+                if self.rate >= 2 {
+                    o.rx_start_block = o.rx_valid && self.rx_blk[l].0;
+                    o.rx_sync_header = if o.rx_start_block { self.rx_blk[l].1 } else { 0 };
+                }
+                o.rx_data_valid = if self.rate >= 2 {
+                    !self.rx_dv_low
+                } else if n == 1 {
                     true
                 } else {
                     // strobe exactly while the word is fresh; not while RxValid is low
@@ -667,6 +752,10 @@ impl Phy {
             } else {
                 o.rx_data_valid = n == 1;
                 if n > 1 {
+                    o.rx_data_valid = false;
+                }
+                if self.rate >= 2 {
+                    o.rx_start_block = false;
                     o.rx_data_valid = false;
                 }
                 o.rx_status = if f.skp_status_two_cycles && hit && (1..=2).contains(&o.rx_status) { o.rx_status } else { 0 };
@@ -702,6 +791,9 @@ impl Phy {
 
     /// One symbol-time word: pop the transmit queue, run the partner, deliver per lane (data, k, status, valid).
     fn slot(&mut self, m0: &MacSigs, f: &PhyFaults) -> Vec<(u32, u8, u8, bool)> {
+        if self.rate >= 2 {
+            return self.slot_block(m0);
+        }
         let lanes = self.cfg.lanes;
         let w = width_bytes(self.width).unwrap_or(1) as usize;
         let word = self.tx_q.pop_front();
@@ -989,6 +1081,111 @@ impl Phy {
             }
         }
         let _ = f;
+        res
+    }
+
+    /// Block mode (8.0 / 16.0 / 32.0 GT/s, 32-bit data path): one PIPE word per lane in, one out per symbol-time group. The words are
+    /// serialised to the lane pins of [`pcievhost::specphy::pins`] (sync header on the first symbol of a block), the partner is
+    /// stepped once per symbol, and its lane pins are cut back into words with `RxStartBlock` / `RxSyncHeader` (the same conversion
+    /// as `pipeblk`). The PHY deasserts RxDataValid for one slot after every 16 blocks (section 8.27: the 2 sync-header bits per
+    /// block are the PHY's backlog); electrical idle is a word with no block.
+    fn slot_block(&mut self, m0: &MacSigs) -> Vec<(u32, u8, u8, bool)> {
+        let lanes = self.cfg.lanes;
+        let word = self.tx_q.pop_front();
+        if word.is_none() {
+            self.underruns += 1;
+            if self.blk_active {
+                // a TxDataValid gap inside a stream (section 8.27): the line stalls for one word time, nothing goes out or comes in
+                self.rx_dv_low = true;
+                self.rx_blk.iter_mut().for_each(|b| *b = (false, 0));
+                return (0..lanes).map(|_| (0, 0, 0, false)).collect();
+            }
+        } else {
+            self.words_sent += 1;
+            self.blk_words_tx += 1;
+        }
+        self.blk_active = word.as_ref().is_some_and(|w| !w.idle[0]);
+        for l in 0..lanes {
+            let pw = match &word {
+                Some(wd) if !wd.idle[l] => {
+                    let s = &wd.sym[l];
+                    PipeWord { data: [s[0].0, s[1].0, s[2].0, s[3].0], start_block: wd.start[l], sync_header: if wd.start[l] { wd.sync[l] } else { 0 }, elec_idle: false }
+                }
+                _ => PipeWord { elec_idle: true, ..Default::default() },
+            };
+            self.p2w[l].push_word(&pw);
+        }
+        for _ in 0..4 {
+            let mut pins = PinsIn { not_reset: m0.reset_n, ..Default::default() };
+            let mut eidle = 0u16;
+            for l in 0..lanes {
+                let p = self.p2w[l].pop();
+                pins.link_in[l] = p;
+                let idle = word.as_ref().is_none_or(|wd| wd.idle[l]);
+                if idle {
+                    eidle |= 1 << l;
+                }
+                self.link_tx[l] = (p, idle);
+            }
+            pins.elec_idle_in = eidle;
+            let po = self.runner.clock(pins);
+            self.last_out = po;
+            for l in 0..lanes {
+                let ei = po.elec_idle_out >> l & 1 != 0;
+                let pin = if ei { 0 } else { po.link_out[l] };
+                if let Some(w) = self.w2p[l].push(pin) {
+                    self.rxq[l].push_back(w);
+                }
+            }
+        }
+        // one word per lane per slot; a gap slot after every 16 blocks
+        self.rx_dv_low = false;
+        let mut res = Vec::with_capacity(lanes);
+        let gap_due = self.rx_gap && self.rxq.iter().all(|q| q.front().is_some_and(|w| w.start_block));
+        if gap_due {
+            self.rx_gap = false;
+            self.rx_dv_low = true;
+            self.rx_blocks = 0;
+            for l in 0..lanes {
+                self.rx_blk[l] = (false, 0);
+                res.push((0, 0, 0, false));
+            }
+            return res;
+        }
+        for l in 0..lanes {
+            match self.rxq[l].pop_front() {
+                Some(w) if !w.elec_idle => {
+                    self.rx[l].idle = false;
+                    let d = u32::from_le_bytes(w.data);
+                    self.rx_blk[l] = (w.start_block, w.sync_header);
+                    if l == 0 && w.start_block {
+                        self.rx_blocks += 1;
+                        if self.rx_blocks >= 16 {
+                            self.rx_gap = true;
+                        }
+                    }
+                    self.blk_words_rx += u64::from(l == 0);
+                    for i in 0..4 {
+                        self.rx_sym[i] += 1;
+                    }
+                    res.push((d, 0, 0, true));
+                }
+                Some(_) => {
+                    // electrical idle: the block counter restarts with the next stream
+                    self.rx[l].idle = true;
+                    if l == 0 {
+                        self.rx_blocks = 0;
+                        self.rx_gap = false;
+                    }
+                    self.rx_blk[l] = (false, 0);
+                    res.push((0, 0, 0, false));
+                }
+                None => {
+                    self.rx_blk[l] = (false, 0);
+                    res.push((0, 0, 0, false));
+                }
+            }
+        }
         res
     }
 

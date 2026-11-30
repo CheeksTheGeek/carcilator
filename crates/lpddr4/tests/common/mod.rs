@@ -151,6 +151,13 @@ pub fn prea() -> Seq {
 pub fn refpb(bank: u32) -> Seq {
     vec![(true, ca([0, 0, 0, 1, 0, 0])), (false, ca([bit(bank, 0), bit(bank, 1), bit(bank, 2), 0, 0, 0]))]
 }
+/// REFab / REFpb with the RFM bit (CA3 of the second cycle, Table 175): an RFMab / RFMpb on a device that requires RFM.
+pub fn refab_rfm() -> Seq {
+    vec![(true, ca([0, 0, 0, 1, 0, 1])), (false, 1 << 3)]
+}
+pub fn refpb_rfm(bank: u32) -> Seq {
+    vec![(true, ca([0, 0, 0, 1, 0, 0])), (false, ca([bit(bank, 0), bit(bank, 1), bit(bank, 2), 1, 0, 0]))]
+}
 pub fn refab() -> Seq {
     vec![(true, ca([0, 0, 0, 1, 0, 1])), (false, 0)]
 }
@@ -280,11 +287,13 @@ pub struct WOpts {
     /// Release DQ/DMI/DQS after the burst (false when another burst follows directly).
     pub release: bool,
     pub n_beats: Option<usize>,
+    /// DQS_c does not follow the DQS_t edge of beat `i` (it keeps its level).
+    pub dqsc_skip: Option<usize>,
 }
 
 impl Default for WOpts {
     fn default() -> Self {
-        WOpts { pre: None, xbeat: None, shift_from: None, shift_one: None, dq_delay: None, release: true, n_beats: None }
+        WOpts { pre: None, xbeat: None, shift_from: None, shift_one: None, dq_delay: None, release: true, n_beats: None, dqsc_skip: None }
     }
 }
 
@@ -793,7 +802,9 @@ impl Bench {
             let (d, m) = beats[i.min(beats.len() - 1)];
             let lvl = if i % 2 == 0 { 3 } else { 0 };
             self.put(te(i) as u64, ch, Pin::DqsT, Bits::known(lvl), 3);
-            self.put(te(i) as u64, ch, Pin::DqsC, Bits::known(3 - lvl), 3);
+            if o.dqsc_skip != Some(i) {
+                self.put(te(i) as u64, ch, Pin::DqsC, Bits::known(3 - lvl), 3);
+            }
             let mut tq = te(i) - tck / 4;
             if let Some((f, dd)) = o.dq_delay
                 && f == i {

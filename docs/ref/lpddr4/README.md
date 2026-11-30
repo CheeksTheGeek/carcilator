@@ -14,7 +14,7 @@ specification, no vendor model. Citation convention `JESD209-4E §x Table n (p.N
 | mode_registers.toml | Tables 13-87: MR0-MR40 fields, FSP (two-copy) registers, defaults (Table 7) |
 | features.md | the rules and features the model implements, with citations |
 | pinout.md | die/channel structure, pins, addressing (Tables 3-6) |
-| mutation-report.md | the mutation run of the checker (tools/lpddr4/mutate.sh) |
+| mutation-report.md | the mutation run of the checker (tools/lpddr4/mutate.sh): every survivor killed or explained |
 
 LPDDR4X: see features.md (JESD209-4E has no digital 4X difference; JESD209-4-1 is not available).
 
@@ -37,7 +37,8 @@ LPDDR4X: see features.md (JESD209-4E has no digital 4X difference; JESD209-4-1 i
 * The AC tables give few values per data rate; tDQSCK is a single range (1.5-3.5 ns, Table 95), temperature derating (Table 219) applies at 85-105 C.
 * x8 (byte mode) command bus training mode 2 and byte mode VREF selection (MR31) are described but not modelled.
 * RD DQ calibration with DBI enabled on the DMI lanes (Table 148 vendor behaviour) is modelled as "DMI carries the pattern un-inverted" per MR15 note 2.
-* Self refresh abort (MR4 OP3) and RFM (§4.47) are implemented from the prose and the Tables 24/71/176 only.
+* Self refresh abort (MR4 OP3) is implemented from the prose only. RFM (§4.47) is implemented from the prose and Tables 24/70/71/82/83/176: ACT counting, RAAMMT, the RAA
+  decrement of REF and RFM, and the cycle times tRFMab / tRFMpb (TBD in the specification for densities other than 8, 12, 16 Gb: the REF cycle time applies there).
 * The ODT_CA pad is a testbench input; CA ODT only affects the reported termination, not command capture.
 
 ## Model decisions of the pin-level device (defined here: the specification is silent)

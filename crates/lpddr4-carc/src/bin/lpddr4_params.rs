@@ -92,6 +92,11 @@ fn main() {
         println!("localparam int P_{sv} = {};", nck(ps));
         println!("localparam longint P_{sv}_PS = {ps};");
     }
+    // RFM cycle times (Table 176); where the table says TBD (densities other than 8, 12, 16 Gb) the REF cycle time applies (docs/ref/lpddr4/features.md)
+    for (sv, row, fallback) in [("TRFMAB", "tRFMab", "tRFCab"), ("TRFMPB", "tRFMpb", "tRFCpb")] {
+        let ps = if tm.row(row, false).is_some() { tm.ps(row, false, tck) } else { tm.ps(fallback, false, tck) };
+        println!("localparam int P_{sv} = {};", nck(ps));
+    }
     let tdqsck = nck(tm.ps("tDQSCK", true, tck));
     let wtr = nck(tm.ps("tWTR", false, tck));
     let wr = nck(tm.ps("tWR", false, tck));

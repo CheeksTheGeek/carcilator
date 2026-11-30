@@ -216,6 +216,20 @@ impl Device {
         if !self.powered_up_pub() {
             return;
         }
+        // DQS_c must be the complement of DQS_t at a write strobe edge. The pins of one instant may be applied one at a time, so the level DQS_c has when
+        // the instant ends (the last evaluation at that time) is the one that counts.
+        for l in 0..self.lanes() {
+            if let Some((te, exp, seen)) = self.ch[c].dqs_c_pend[l] {
+                if t == te {
+                    self.ch[c].dqs_c_pend[l] = Some((te, exp, now.dqs_c.get(l as u32)));
+                } else if t > te {
+                    self.ch[c].dqs_c_pend[l] = None;
+                    if seen != Some(exp) {
+                        self.v(c, Rule::dqs_diff, te, Some("WR"), None, format!("DQS_t[{l}] {} at {te} ps but DQS_c[{l}] was not {} at the end of that instant", if exp { "fell" } else { "rose" }, if exp { "high" } else { "low" }));
+                    }
+                }
+            }
+        }
         if prev.dqs_t != now.dqs_t || prev.dqs_c != now.dqs_c {
             self.ch[c].dqs_chg_t = t;
         }
@@ -256,6 +270,8 @@ impl Device {
 
     fn wr_edge(&mut self, c: usize, t: i64, l: usize, rising: bool) {
         let tck = self.ch[c].tck;
+        let seen = self.ch[c].cur.dqs_c.get(l as u32);
+        self.ch[c].dqs_c_pend[l] = Some((t, !rising, seen));
         let k = self.ch[c].wr_q.iter().position(|b| b.lane[l].n < b.bl);
         let Some(k) = k else {
             self.v(c, Rule::wr_strobe, t, None, None, format!("DQS_t[{l}] edge with no write burst pending"));

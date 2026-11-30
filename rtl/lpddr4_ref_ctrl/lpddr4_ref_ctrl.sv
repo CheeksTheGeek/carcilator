@@ -19,7 +19,8 @@ module lpddr4_ref_ctrl #(
   parameter int FSP_AT = 200,       // transaction after which the frequency set point is switched (0 = never)
   parameter int T1_PS = 100000,     // RESET_n low time (the shell's T_INIT1_PS)
   parameter int T3_PS = 200000,     // CKE low time after RESET_n (the shell's T_INIT3_PS)
-  parameter int TRAIN = 1
+  parameter int TRAIN = 1,
+  parameter int RFM = 0             // RAAIMT of the die (0 = the die does not require refresh management); RAAMMT = 2 x RAAIMT, RAADEC = x1.5
 ) (
   input  logic        ck,
   output logic        reset_n,
@@ -131,17 +132,25 @@ module lpddr4_ref_ctrl #(
   initial for (int i = 0; i < 4; i++) act_hist[i] = -1000;
   int stamp = 0;
 
+  // refresh management (JESD209-4E §4.47): a mirror of the die's rolling accumulated ACT counters. An RFM is issued when a bank reaches RAAIMT.
+  localparam int RAADEC = RFM * 3 / 2;
+  int raa [0:NB-1], rfmpb_c [0:NB-1];
+  int last_rfm = -1000, rfm_n = 0;
+  bit dqsc_stuck = 0;                       // +NEG=30: DQS_c does not follow DQS_t at beat 3 of a write
+  initial for (int b = 0; b < NB; b++) begin raa[b] = 0; rfmpb_c[b] = -1000; end
+
   // ------------------------------------------------------------------ command tasks (each returns its stamp in `stamp`)
   task automatic c_act(input int b, input int row, input int at);
     int e;
-    e = mx(at, mx(act_c[b] + P_TRAS + P_TRPPB, mx(pre_c[b] + P_TRPPB, mx(last_act + P_TRRD, mx(act_hist[0] + P_TFAW, mx(last_refab + P_TRFCAB, refpb_c[b] + P_TRFCPB))))));
+    e = mx(at, mx(act_c[b] + P_TRAS + P_TRPPB, mx(pre_c[b] + P_TRPPB, mx(last_act + P_TRRD, mx(act_hist[0] + P_TFAW, mx(last_refab + P_TRFCAB, mx(refpb_c[b] + P_TRFCPB,
+        mx(last_rfm + P_TRFMAB, rfmpb_c[b] + P_TRFMPB))))))));
     go(4, e);
     put(1, cv(1, 0, row[12], row[13], row[14], row[15]));
     put(0, cv(b[0], b[1], b[2], row[16], row[10], row[11]));
     put(1, cv(1, 1, row[6], row[7], row[8], row[9]));
     put(0, cv(row[0], row[1], row[2], row[3], row[4], row[5]));
     stamp = cyc();
-    act_c[b] = stamp; last_act = stamp; open_b[b] = 1;
+    act_c[b] = stamp; last_act = stamp; open_b[b] = 1; raa[b]++;
     act_hist[0] = act_hist[1]; act_hist[1] = act_hist[2]; act_hist[2] = act_hist[3]; act_hist[3] = stamp;
     say($sformatf("ACT b%0d row %0d", b, row));
   endtask
@@ -219,6 +228,17 @@ module lpddr4_ref_ctrl #(
     put(1, cv(0, 0, 0, 1, 0, all));
     put(0, cv(b[0], b[1], b[2], 0, 0, 0));
     stamp = cyc();
+    if (all) for (int i = 0; i < NB; i++) raa[i] = mx(raa[i] - RFM, 0);
+    else raa[b] = mx(raa[b] - RFM, 0);
+  endtask
+
+  // REFab / REFpb with the RFM bit (CA3 of the second cycle): an RFMab / RFMpb on a die that requires refresh management
+  task automatic c_rfm(input int b, input bit all);
+    put(1, cv(0, 0, 0, 1, 0, all));
+    put(0, cv(b[0], b[1], b[2], 1, 0, 0));
+    stamp = cyc();
+    if (all) for (int i = 0; i < NB; i++) raa[i] = mx(raa[i] - RAADEC, 0);
+    else raa[b] = mx(raa[b] - RAADEC, 0);
   endtask
 
   // ------------------------------------------------------------------ data
@@ -234,7 +254,8 @@ module lpddr4_ref_ctrl #(
     for (int i = 0; i < n; i++) begin
       dq_en = 16'hffff; dq_r = wrb[i];
       #(Q);
-      dqs_t_r = (i % 2 == 0) ? 2'b11 : 2'b00; dqs_c_r = ~dqs_t_r;
+      dqs_t_r = (i % 2 == 0) ? 2'b11 : 2'b00;
+      if (!(dqsc_stuck && i == 3)) dqs_c_r = ~dqs_t_r;
       #(TCK / 2 - Q);
     end
     dq_en = 0; dmi_en = 0;
@@ -453,6 +474,31 @@ module lpddr4_ref_ctrl #(
     end
   endtask
 
+  // an RFMab (after a precharge of all banks) or, alternately, an RFMpb of the busiest bank, when a bank reached RAAIMT
+  task automatic rfm_if_needed();
+    int hi = 0;
+    if (RFM == 0) return;
+    for (int b = 1; b < NB; b++) if (raa[b] > raa[hi]) hi = b;
+    if (raa[hi] >= RFM) begin
+      if (rfm_n % 2 == 0) begin
+        c_prea(cyc() + 2);
+        go(2, mx(stamp + P_TRPAB, mx(last_refab + P_TRFCAB, mx(last_refpb + P_TRFCPB, last_rfm + P_TRFMAB))));
+        c_rfm(0, 1);
+        last_rfm = stamp;
+        wait_to(stamp + P_TRFMAB + 1);
+      end else begin
+        int e = mx(pre_c[hi] + P_TRPPB, mx(last_refpb + P_TPBR2PBR, mx(refpb_c[hi] + P_TRFCPB, mx(rfmpb_c[hi] + P_TRFMPB,
+                mx(last_refab + P_TRFCAB, mx(last_rfm + P_TRFMAB, last_act + P_TRRD))))));
+        go(2, e);
+        c_rfm(hi, 0);
+        rfmpb_c[hi] = stamp; last_refpb = stamp; last_act = stamp;
+        act_hist[0] = act_hist[1]; act_hist[1] = act_hist[2]; act_hist[2] = act_hist[3]; act_hist[3] = stamp;
+        wait_to(stamp + P_TRFMPB + 1);
+      end
+      rfm_n++;
+    end
+  endtask
+
   task automatic txn(input bit pair);
     int b1 = rnd(NB), b2 = (b1 + 1 + rnd(NB - 1)) % NB;
     int row1 = rnd(16), row2 = rnd(16), col1 = 16 * rnd(8), col2 = 16 * rnd(8);
@@ -574,6 +620,13 @@ module lpddr4_ref_ctrl #(
       end
       27: begin raw_act(0, 1); go(4, stamp + P_TRAS); raw_col(0, 0, 0); go(2, stamp + P_RD2PRE - 1); raw_pre(0, 0); end
       28: begin raw_act(0, 1); go(2, stamp + P_TRAS + 6); raw_pre(0, 1); go(4, stamp + P_TRPAB - 1); raw_act(0, 2); end
+      30: begin raw_act(0, 1); go(4, stamp + P_TRCD); fill(0, 1, 0); dqsc_stuck = 1; raw_col(1, 0, 0); wr_data(16); dqsc_stuck = 0; end
+      31: begin c_rfm(0, 1); go(4, stamp + P_TRFMAB - 1); raw_act(0, 1); end
+      32: begin c_rfm(0, 0); go(4, stamp + P_TRFMPB - 1); raw_act(0, 1); end
+      33: begin
+        for (int i = 0; i < 2 * RFM; i++) begin c_act(0, 1 + i, cyc() + 4); c_pre(0, cyc() + 4); end
+        go(4, mx(stamp + P_TRPPB, act_c[0] + P_TRAS + P_TRPPB)); raw_act(0, 99);
+      end
       29: begin raw_act(0, 1); go(4, stamp + P_TRCD); raw_col(0, 0, 0); go(4, last_rd + P_RD2WR - 1); fill(0, 1, 0); raw_col(1, 0, 16); wr_data(16); end
       default: $display("LPDDR4 NEG-UNKNOWN %0d: no such deliberate violation", n);
     endcase
@@ -606,6 +659,7 @@ module lpddr4_ref_ctrl #(
       next_ref_t = $time + P_TREFI_PS;
       for (int i = 0; i < ntxn; i++) begin
         refresh_if_due();
+        rfm_if_needed();
         txn(rnd(3) == 0);
         if (PD_EVERY != 0 && i % PD_EVERY == PD_EVERY - 1) power_down(40);
         if (SR_EVERY != 0 && i % SR_EVERY == SR_EVERY - 1) self_refresh();

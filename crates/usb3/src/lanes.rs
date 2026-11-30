@@ -31,7 +31,7 @@ pub struct LaneScr {
 
 impl LaneScr {
     pub fn new(lane: usize) -> LaneScr {
-        LaneScr { s: Scr1 { lfsr: SEED[lane] }, seed: SEED[lane] }
+        LaneScr { s: Scr1 { lfsr: SEED[lane], off: false }, seed: SEED[lane] }
     }
     /// One symbol; `apply` = scramble / descramble a D code.
     pub fn step(&mut self, d: u8, k: bool, apply: bool) -> u8 {
@@ -64,6 +64,14 @@ pub struct LaneTx {
 }
 
 impl LaneTx {
+    /// Gen 1: data scrambling disabled / enabled on both lanes (Disable Scrambling).
+    pub fn set_scr_off(&mut self, off: bool) {
+        if let Some(s) = self.scr.as_mut() {
+            for l in s {
+                l.s.off = off;
+            }
+        }
+    }
     pub fn new() -> LaneTx {
         LaneTx { b: SymTx::default(), q: VecDeque::new(), scr: Some([LaneScr::new(0), LaneScr::new(1)]), ticks: 0, skp_lane1: None, idle_flip: None, skp_syms: 0, idle_ticks: 0, skew_os: 0 }
     }
@@ -126,7 +134,7 @@ impl LaneTx {
     /// Replace the lane scrambler of `lane` (fault injection: a wrong seed).
     pub fn set_seed(&mut self, lane: usize, seed: u16) {
         if let Some(s) = self.scr.as_mut() {
-            s[lane] = LaneScr { s: Scr1 { lfsr: seed }, seed };
+            s[lane] = LaneScr { s: Scr1 { lfsr: seed, off: false }, seed };
         }
     }
     /// The two lane symbols of the next lane tick: one duplicated symbol, or two striped ones (an idle symbol pads a single striped symbol that has no partner before an ordered
@@ -236,12 +244,19 @@ fn os_start(s: Sym) -> bool {
 impl LaneRx {
     /// Forget the alignment and the descramblers (link down, Recovery).
     pub fn reset(&mut self) {
-        let (div, ssp) = (self.div, self.rx.ssp);
+        let (div, ssp, off) = (self.div, self.rx.ssp, self.scr[0].s.off);
         *self = LaneRx { div, ..LaneRx::default() };
         self.rx.ssp = ssp;
+        self.set_scr_off(off);
     }
     pub fn aligned(&self) -> bool {
         self.aligned
+    }
+    /// Gen 1: data scrambling disabled / enabled on both lanes (Disable Scrambling).
+    pub fn set_scr_off(&mut self, off: bool) {
+        for l in &mut self.scr {
+            l.s.off = off;
+        }
     }
     /// One symbol of `lane` arriving at `t_ps` (the lane's own time base; the skew is the difference of the arrival times of the two lanes' COM).
     pub fn push(&mut self, lane: usize, s: Sym, t_ps: u64) {

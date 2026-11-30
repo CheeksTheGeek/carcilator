@@ -541,6 +541,23 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             iso_out_interval(&mut w, (0, 1), false);
             w.end()
         }
+        Rule::IsoBurst => {
+            // an ACK TP for one packet, the device answers with two
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            let s = w.hp(0, tp(SUB_PING, 3, true));
+            w.ack(0, s);
+            let s = w.hp(1, tp(SUB_PINGRESP, 3, true));
+            w.ack(1, s);
+            let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 3, dir_in: true, nump: 1, seq: 0, ..Default::default() }));
+            w.ack(0, s);
+            let s = w.dp(1, Dph { addr: 1, ep: 3, dir_in: true, seq: 0, eob: false, len: 64, ..Default::default() }, &[7; 64]);
+            w.ack(1, s);
+            let s = w.dp(1, Dph { addr: 1, ep: 3, dir_in: true, seq: 1, eob: true, len: 40, ..Default::default() }, &[8; 40]);
+            w.ack(1, s);
+            w.flush();
+            w.end()
+        }
         Rule::IsoOutNoHandshake => {
             // a clean interval, then an ACK TP of the device for the isochronous OUT endpoint
             iso_stream_cfg(&mut w);

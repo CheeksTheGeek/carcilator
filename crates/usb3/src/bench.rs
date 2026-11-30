@@ -33,8 +33,8 @@ impl Bench {
         let (dterm, hterm) = (self.dev.mac.term_on, self.host.mac.term_on);
         let hin = if self.next[0] == t { Some(self.d2h.sample(t)) } else { None };
         let din = if self.next[1] == t { Some(self.h2d.sample(t)) } else { None };
-        let hin = hin.map(|rx| self.shim[0].pass(rx, self.swapped[0], self.host.mac.rx_pol));
-        let din = din.map(|rx| self.shim[1].pass(rx, self.swapped[1], self.dev.mac.rx_pol));
+        let hin = hin.map(|rx| self.shim[0].pass(rx, self.swapped[0], self.host.mac.rx_pol, self.host.mac.cfg.gen2));
+        let din = din.map(|rx| self.shim[1].pass(rx, self.swapped[1], self.dev.mac.rx_pol, self.dev.mac.cfg.gen2));
         if let Some(rx) = hin {
             let to_dev = self.host.tick(rx, dterm);
             let hp = self.host.mac.cfg.tick_ps;

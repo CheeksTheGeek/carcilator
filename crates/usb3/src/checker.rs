@@ -441,6 +441,8 @@ pub struct Checker {
     so_q: [Vec<(u8, bool)>; 16],
     so_last_seq: [u8; 16],
     iso_open: [Option<u8>; 16],
+    /// Isochronous IN: the ACK TP being served per endpoint: (Seq + NumP, NumP, data packets delivered for it).
+    iso_ack: [Option<(u8, u8, u8)>; 16],
     /// Isochronous OUT endpoints: next expected sequence number of an open service interval.
     iso_out_open: [Option<u8>; 16],
     iso_pinged: [bool; 16],
@@ -481,6 +483,8 @@ struct CompSt {
     cp0: Cp0,
     cp0_locked: bool,
     cp9: Cp9,
+    /// Gen 2x2: lane 1 sends CP9 with its own scrambler seed (6.13.9, 6.13.5).
+    cp9_1: Cp9,
     rd: Rd,
     rd_free: bool,
     /// Current run of all-ones / all-zeros groups (CP7, CP8): (ones, length in groups, first run of the pattern).
@@ -500,7 +504,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default(), lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
+        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -591,7 +595,10 @@ impl Checker {
             LineItem::Sym22One(0, s) if !self.cfg.x2 => LineItem::Sym2(s),
             other => other,
         };
-        let it = if it == LineItem::LfpsBoth {
+        let it = if it == LineItem::LfpsBoth && self.cfg.compliance && self.cfg.x2 && dir == 1 {
+            // CP4 is transmitted on all lanes (6.13.9)
+            LineItem::Lfps
+        } else if it == LineItem::LfpsBoth {
             self.flag(Rule::ConfigLane, t, format!("LFPS on lane 1 of the {} port: the Configuration Lane is lane 0", ["downstream", "upstream"][dir]));
             LineItem::Lfps
         } else {
@@ -767,6 +774,15 @@ impl Checker {
                     self.on_ev(dir, e);
                 }
                 self.lane_events(dir, t);
+            }
+            LineItem::Sym22(a, b) if self.cfg.compliance && dir == 1 && self.comp.entered => {
+                self.symbols[dir] += 1;
+                self.poll_done[dir] = self.poll0[dir].take();
+                if self.d[dir].lfps_start.is_some() {
+                    self.end_burst(dir, t);
+                }
+                self.d[dir].prev_code = true;
+                self.comp_sym22(t, a, b);
             }
             LineItem::Sym22(a, b) => {
                 self.d[dir].lone = 0;
@@ -1408,6 +1424,7 @@ impl Checker {
             self.comp.rd_free = true;
             self.comp.pings = 0;
             self.comp.cp9.restart();
+            self.comp.cp9_1.restart();
             let tp = self.tick_ps();
             let ok = self.poll_done[1].is_some_and(|t0| (t + self.k(us(2))) * tp >= t0 + self.cfg.poll_timeout * tp);
             if !ok {
@@ -1479,6 +1496,25 @@ impl Checker {
     /// Compliance Mode at 10 GT/s: one symbol of the upstream port. Only CP9 is 128b/132b encoded (SYNC ordered set, then scrambled 00h, Table 6-15); its symbols must be exactly the
     /// pattern's (U3-Q1: a SKP ordered set, a data symbol of another value, a SYNC out of place), and a 128b/132b symbol while another pattern is due is U3-Q2.
     fn comp_sym2(&mut self, t: u64, sym: Sym) {
+        self.comp_sym2_lane(t, sym, 0);
+    }
+
+    /// Gen 2x2 Compliance Mode (6.13.9): every lane sends the same pattern, CP9 with the lane's own scrambler seed (6.13.5), the unencoded patterns identically (one `Pat` / `PatBits` item
+    /// stands for both lanes); a Ping.LFPS on the Configuration Lane advances all lanes.
+    fn comp_sym22(&mut self, t: u64, a: Sym, b: Sym) {
+        self.comp_sym2_lane(t, a, 0);
+        self.comp_sym2_lane(t, b, 1);
+    }
+
+    /// Start (or continue) Compliance Mode at a Gen 2 line, the first patterns having been judged on the Gen 1 line before: `pings` Ping.LFPS were received.
+    pub fn comp_attach(&mut self, pings: u32) {
+        self.comp.entered = true;
+        self.comp.pings = pings;
+        self.comp.cp9.restart();
+        self.comp.cp9_1.restart();
+    }
+
+    fn comp_sym2_lane(&mut self, t: u64, sym: Sym, lane: usize) {
         let n = self.comp_n();
         let idx = (self.comp.pings % n as u32) as usize;
         let prev = (idx + n - 1) % n;
@@ -1490,10 +1526,11 @@ impl Checker {
             self.comp_flag(Rule::CompSequence, t, format!("a 128b/132b symbol (compliance pattern CP9) while CP{idx} is due after {} Ping.LFPS", self.comp.pings));
             return;
         }
-        let pos = self.comp.cp9.pos();
-        let (d, k) = self.comp.cp9.next_sym();
+        let g = if lane == 0 { &mut self.comp.cp9 } else { &mut self.comp.cp9_1 };
+        let pos = g.pos();
+        let (d, k) = g.next_sym();
         if sym.d != d || sym.k != k {
-            self.comp_flag(Rule::CompPattern, t, format!("CP9 symbol {pos} is {:02x}h ({}), the pattern has {d:02x}h ({})", sym.d, if sym.k { "control" } else { "data" }, if k { "control" } else { "data" }));
+            self.comp_flag(Rule::CompPattern, t, format!("lane {lane}: CP9 symbol {pos} is {:02x}h ({}), the pattern has {d:02x}h ({})", sym.d, if sym.k { "control" } else { "data" }, if k { "control" } else { "data" }));
         } else {
             self.comp.seen |= 1 << 9;
         }
@@ -1548,6 +1585,7 @@ impl Checker {
                 self.comp.ping_end = s + len;
                 self.comp.cp0_locked = false;
                 self.comp.cp9.restart();
+                self.comp.cp9_1.restart();
                 self.comp.run = None;
                 return true;
             }
@@ -1745,6 +1783,17 @@ impl Checker {
                     let off = self.pm2.scr_bit[0] || self.pm2.scr_bit[1];
                     self.d[0].rx.want_scr_off(off);
                     self.d[1].rx.want_scr_off(off);
+                } else if two {
+                    // Gen 1: the idle symbols after the TS2 are plain 00h when either port's TS2 has the Disable Scrambling bit (7.5.4.10.1; training sets are not scrambled, so the
+                    // receive mode follows the bits at once)
+                    self.pm2.scr_bit[dir] = linkfn & 8 != 0;
+                    let off = self.pm2.scr_bit[0] || self.pm2.scr_bit[1];
+                    if off != self.pm2.scr_off1 {
+                        // only a change of the bits moves the receivers: one that has followed a transmitter in the other mode (and reported it once) is not moved back by the next TS2
+                        self.pm2.scr_off1 = off;
+                        self.d[0].rx.set_scr_off1(off);
+                        self.d[1].rx.set_scr_off1(off);
+                    }
                 }
                 self.on_training(dir, t0);
                 // U3-T6: the TS1 train of one attempt (Polling.Active, Recovery.Active) ends with the first TS2 within 1.5 x the 12 ms timer
@@ -1847,7 +1896,7 @@ impl Checker {
                 RxErr::Data => {
                     self.flag(Rule::IdleScramble, t0, "data symbol that is not scrambled idle outside a packet".into());
                 }
-                RxErr::ScrMode => self.flag(Rule::ScramblingMode, t0, "the data blocks after the SDS are idle (5Ah) in the other scrambling mode than the Disable Scrambling bits of the TS2 ordered sets say".into()),
+                RxErr::ScrMode => self.flag(Rule::ScramblingMode, t0, "the idle symbols after the TS2 / SDS are in the other scrambling mode than the Disable Scrambling bits of the TS2 ordered sets say".into()),
                 RxErr::SkpSingle | RxErr::SkpInPacket => self.flag(Rule::SkpInPacket, t0, format!("{er:?}")),
                 RxErr::SkpMalformed => self.flag(Rule::SkpBlock, t0, "SKP ordered set is not 4N SKP symbols, SKPEND and the LFSR seed".into()),
                 RxErr::BlockAlign => self.flag(Rule::BlockAlign, t0, "ordered set inside a data block / data symbol inside a control block".into()),
@@ -1924,6 +1973,7 @@ impl Checker {
                 self.so = [Spo::Disabled; 16];
                 self.so_q = Default::default();
                 self.iso_open = [None; 16];
+                self.iso_ack = [None; 16];
                 self.iso_pinged = [false; 16];
                 self.ping_pend = None;
                 d.seen_ok = [false; 16];
@@ -2466,16 +2516,28 @@ impl Checker {
             }
         }
         if dir == 0 && t.sub == SUB_ACK && t.dir_in && is_iso && t.nump > 0 {
-            if !self.iso_pinged[e] {
-                self.flag(Rule::PingBeforeIso, t0, format!("isochronous ACK TP to ep {e} without a PING and PING_RESPONSE before it"));
+            // a further ACK TP of the service interval in progress (the previous burst was delivered in full, no data packet had LPF and no PING started a new interval): Seq = Seq + NumP
+            let cont = match (self.iso_open[e], self.iso_ack[e]) {
+                (Some(_), Some((nx, n, got))) if got == n && !self.iso_pinged[e] => Some(nx),
+                _ => None,
+            };
+            if let Some(nx) = cont {
+                if t.seq != nx {
+                    self.flag(Rule::IsoSeq, t0, format!("further isochronous ACK TP of ep {e} with sequence number {}, Seq + NumP of the previous one is {nx}", t.seq));
+                }
+            } else {
+                if !self.iso_pinged[e] {
+                    self.flag(Rule::PingBeforeIso, t0, format!("isochronous ACK TP to ep {e} without a PING and PING_RESPONSE before it"));
+                }
+                self.iso_pinged[e] = false;
+                if self.iso_open[e].take().is_some() {
+                    self.flag(Rule::IsoLpf, t0, format!("the previous service interval of ep {e} was not closed by a data packet with LPF 1"));
+                }
+                if t.seq != 0 {
+                    self.flag(Rule::IsoSeq, t0, format!("isochronous ACK TP with sequence number {}", t.seq));
+                }
             }
-            self.iso_pinged[e] = false;
-            if self.iso_open[e].take().is_some() {
-                self.flag(Rule::IsoLpf, t0, format!("the previous service interval of ep {e} was not closed by a data packet with LPF 1"));
-            }
-            if t.seq != 0 {
-                self.flag(Rule::IsoSeq, t0, format!("isochronous ACK TP with sequence number {}", t.seq));
-            }
+            self.iso_ack[e] = Some(((t.seq + t.nump) & 31, t.nump, 0));
         }
         if dir == 1 && !t.dir_in && self.cfg.stream_out_eps >> e & 1 == 1 && matches!(t.sub, SUB_ACK | SUB_NRDY | SUB_ERDY) {
             return self.stream_out_tp(t0, t);
@@ -2752,6 +2814,19 @@ impl Checker {
                 self.flag(Rule::IsoLpf, t0, format!("isochronous data packet of {} bytes with LPF {} (MaxPacketSize {mps})", d.len, d.eob));
             }
             self.iso_open[e] = if d.eob { None } else { Some((d.seq + 1) & 31) };
+            if let Some((_, n, got)) = self.iso_ack[e].as_mut() {
+                *got += 1;
+                if *got > *n {
+                    let (g, n) = (*got, *n);
+                    self.flag(Rule::IsoBurst, t0, format!("data packet {g} of ep {e} for an ACK TP with NumP {n}"));
+                    if let Some(a) = self.iso_ack[e].as_mut() {
+                        a.2 = a.1;
+                    }
+                }
+            }
+            if d.eob {
+                self.iso_ack[e] = None;
+            }
             return;
         }
         if self.cfg.stream_eps >> e & 1 == 1 {
@@ -2919,9 +2994,11 @@ impl Checker {
         self.exit_t10 = None;
         self.pm2.u0(true);
         self.pm2.scr_bit = [false; 2];
+        self.pm2.scr_off1 = false;
         self.ping_pend = None;
         self.sp = [Sps::Disabled; 16];
         self.iso_open = [None; 16];
+        self.iso_ack = [None; 16];
         self.iso_out_open = [None; 16];
         self.iso_pinged = [false; 16];
         self.in_fc = [false; 16];

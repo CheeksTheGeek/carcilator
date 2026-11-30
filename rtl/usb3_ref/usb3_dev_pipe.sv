@@ -59,7 +59,7 @@
 //  24 the first Gen 2 bulk IN payload ends in DPPABORT although its CRC-32 is good        U3-G7   (Gen 2)
 //  26 two SKP ordered sets within 128 TSEQ in Polling.RxEQ                                U3-G9   (Gen 2)
 //  78 after answering a host-initiated Ux exit the device sends nothing in Recovery          U3-P13  (host: +USB3_NOUXTIMER +USB3_UXEXIT=us)
-//  79 the device keeps scrambling its data blocks although the host's TS2 had Disable Scrambling  U3-G10 (Gen 2, host: +USB3_NOSCR)
+//  79 the device keeps scrambling its data although the host's TS2 had Disable Scrambling      U3-G10 (Gen 1 and Gen 2, host: +USB3_NOSCR)
 //  80 the device (LAU sender) answers an exit LFPS before its PM_ENTRY_TIMER ran out         U3-P14  (host: +USB3_NOLPMA)
 //  27 an extra TxStartBlock in the middle of a data block                                  U3-PIPE-9 (Gen 2)
 //  28 TxElecIdle is deasserted before the PhyStatus of the rate change                    U3-PIPE-10
@@ -738,7 +738,7 @@ module usb3_dev_pipe #(
       if (s[9] && s[7:0] == K_COM) t_lfsr = 16'hffff;
       else if (s[9] && s[7:0] == K_SKP) begin end
       else begin
-        if (!s[9] && s[8]) o = s[7:0] ^ lfsr_mask(t_lfsr);
+        if (!s[9] && s[8] && !(ts_last_lf[3] && fault != 7'd79)) o = s[7:0] ^ lfsr_mask(t_lfsr);   // Gen 1 Disable Scrambling: the host's TS2 had bit 3 (7.5.4.10.1)
         t_lfsr = lfsr_adv(t_lfsr);
       end
       tx_data <= o;
@@ -861,14 +861,14 @@ module usb3_dev_pipe #(
       if (s[9] && s[7:0] == K_COM) t_lfsr = 16'hffff;
       else if (s[9] && s[7:0] == K_SKP) begin end
       else begin
-        if (!s[9] && s[8]) o = s[7:0] ^ lfsr_mask(t_lfsr);
+        if (!s[9] && s[8] && !(ts_last_lf[3] && fault != 7'd79)) o = s[7:0] ^ lfsr_mask(t_lfsr);
         t_lfsr = lfsr_adv(t_lfsr);
       end
       o1 = s1[7:0];
       if (s1[9] && s1[7:0] == K_COM) t_lfsr1 = 16'h8000;
       else if (s1[9] && s1[7:0] == K_SKP) begin end
       else begin
-        if (!s1[9] && s1[8]) o1 = s1[7:0] ^ lfsr_mask(t_lfsr1);
+        if (!s1[9] && s1[8] && !(ts_last_lf[3] && fault != 7'd79)) o1 = s1[7:0] ^ lfsr_mask(t_lfsr1);
         t_lfsr1 = lfsr_adv(t_lfsr1);
       end
       if (u_type == U_IDLE && fault == 6'd60) begin
@@ -1874,7 +1874,7 @@ module usb3_dev_pipe #(
       if (k && d == K_COM) r_lfsr = 16'hffff;
       else if (k && d == K_SKP) begin end
       else begin
-        if (!k) dv = d ^ lfsr_mask(r_lfsr);
+        if (!k && !ts_last_lf[3]) dv = d ^ lfsr_mask(r_lfsr);
         r_lfsr = lfsr_adv(r_lfsr);
       end
       rx_core(k, d, dv);
@@ -1963,13 +1963,13 @@ module usb3_dev_pipe #(
       if (lane == 0) begin
         if (k && d == K_COM) r_lfsr0 = 16'hffff;
         else if (k && d == K_SKP) begin end
-        else begin if (!k) dv = d ^ lfsr_mask(r_lfsr0); r_lfsr0 = lfsr_adv(r_lfsr0); end
+        else begin if (!k && !ts_last_lf[3]) dv = d ^ lfsr_mask(r_lfsr0); r_lfsr0 = lfsr_adv(r_lfsr0); end
         if (rf0_n >= 16) begin rf0_r = (rf0_r + 1) % 16; rf0_n = rf0_n - 1; end
         rf0[rf0_w] = {k, d, dv}; rf0_w = (rf0_w + 1) % 16; rf0_n = rf0_n + 1;
       end else begin
         if (k && d == K_COM) r_lfsr1 = 16'h8000;
         else if (k && d == K_SKP) begin end
-        else begin if (!k) dv = d ^ lfsr_mask(r_lfsr1); r_lfsr1 = lfsr_adv(r_lfsr1); end
+        else begin if (!k && !ts_last_lf[3]) dv = d ^ lfsr_mask(r_lfsr1); r_lfsr1 = lfsr_adv(r_lfsr1); end
         if (rf1_n >= 16) begin rf1_r = (rf1_r + 1) % 16; rf1_n = rf1_n - 1; end
         rf1[rf1_w] = {k, d, dv}; rf1_w = (rf1_w + 1) % 16; rf1_n = rf1_n + 1;
       end

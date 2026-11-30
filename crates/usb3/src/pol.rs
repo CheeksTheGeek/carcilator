@@ -59,8 +59,19 @@ pub struct PolShim {
 
 impl PolShim {
     /// What the port's MAC sees: `swapped[l]` the board swap of lane `l`, `rx_pol[l]` the `RxPolarity` the MAC drives for it.
-    pub fn pass(&mut self, it: Item, swapped: [bool; 2], rx_pol: [bool; 2]) -> Item {
+    /// Gen 2 (`gen2`, 6.4.2.2): a swapped pair complements every bit of a 128b/132b block, the block header included: a control block (1100b) arrives as 0011b, a data block, and
+    /// every symbol is complemented (the SYNC identifier 00h arrives as FFh); there is no code group state.
+    pub fn pass(&mut self, it: Item, swapped: [bool; 2], rx_pol: [bool; 2], gen2: bool) -> Item {
         let inv = [swapped[0] ^ rx_pol[0], swapped[1] ^ rx_pol[1]];
+        if gen2 {
+            let f = |s: Sym, i: bool| if i { Sym { d: !s.d, k: !s.k } } else { s };
+            return match it {
+                Item::Sym(s) => Item::Sym(f(s, inv[0])),
+                Item::Sym2(a, b) => Item::Sym2(f(a, inv[0]), f(b, inv[1])),
+                Item::Sym2One(l, s) => Item::Sym2One(l, f(s, inv[usize::from(l != 0)])),
+                other => other,
+            };
+        }
         match it {
             Item::Sym(s) => Item::Sym(self.lane[0].pass(s, inv[0])),
             Item::Sym2(a, b) => Item::Sym2(self.lane[0].pass(a, inv[0]), self.lane[1].pass(b, inv[1])),

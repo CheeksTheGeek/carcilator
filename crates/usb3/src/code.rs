@@ -132,11 +132,13 @@ pub const EPF: u8 = 0xf7; // K23.7
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Scr1 {
     pub lfsr: u16,
+    /// Scrambling disabled (Disable Scrambling, 6.3.1.3, Table 6-6 bit 3): D codes pass unchanged, the LFSR still advances.
+    pub off: bool,
 }
 
 impl Default for Scr1 {
     fn default() -> Self {
-        Scr1 { lfsr: 0xffff }
+        Scr1 { lfsr: 0xffff, off: false }
     }
 }
 
@@ -153,7 +155,7 @@ impl Scr1 {
         }
         let b = |i: u32| ((self.lfsr >> i) & 1) as u16;
         let mut out = d;
-        if !k && apply {
+        if !k && apply && !self.off {
             // D0 ^ D15 .. D7 ^ D8 : the serial data is the reversed upper byte of the LFSR
             let mut m = 0u8;
             for i in 0..8 {

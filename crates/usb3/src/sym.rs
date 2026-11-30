@@ -38,6 +38,10 @@ pub struct SymTx {
 }
 
 impl SymTx {
+    /// Gen 1: data scrambling disabled / enabled (Disable Scrambling, 6.3.1.3; the LFSR keeps running, a COM still reloads it).
+    pub fn set_scr_off(&mut self, off: bool) {
+        self.scr.off = off;
+    }
     pub fn len(&self) -> usize {
         self.q.len()
     }
@@ -216,6 +220,10 @@ enum St {
 /// The receive parser.
 pub struct SymRx {
     scr: Scr1,
+    /// Gen 1: the data symbols after a TS2 are logical idle in the other scrambling mode than expected (checked on the first 16 data symbols, rule `U3-G10`).
+    chk: u8,
+    /// The value the current data symbol has in the other scrambling mode.
+    alt: u8,
     st: St,
     pub out: VecDeque<Ev>,
     /// SuperSpeedPlus link layer on a Gen 1 line (Gen 1x2, USB 3.2 7.1.1): the Link Control Word carries a 4-bit header sequence number (7.2.2.1).
@@ -224,15 +232,27 @@ pub struct SymRx {
 
 impl Default for SymRx {
     fn default() -> Self {
-        SymRx { scr: Scr1::default(), st: St::Hunt, out: VecDeque::new(), ssp: false }
+        SymRx { scr: Scr1::default(), chk: 0, alt: 0, st: St::Hunt, out: VecDeque::new(), ssp: false }
     }
 }
 
 impl SymRx {
     /// Reset the descrambler and the parser (used when the link goes idle).
     pub fn reset(&mut self) {
-        self.scr = Scr1::default();
+        // the Disable Scrambling mode is decided by the TS2 bits, not by the line going idle
+        self.scr = Scr1 { off: self.scr.off, ..Scr1::default() };
         self.st = St::Hunt;
+        self.chk = 0;
+    }
+
+    /// Gen 1: the current data scrambling mode of the parser.
+    pub fn scr_off(&self) -> bool {
+        self.scr.off
+    }
+
+    /// Gen 1: data scrambling expected off / on from now on (the training sets are not scrambled, so the switch can be made while TS2 are on the line).
+    pub fn set_scr_off(&mut self, off: bool) {
+        self.scr.off = off;
     }
 
     fn emit(&mut self, t0: u64, t1: u64, ev: RxEv) {
@@ -251,6 +271,9 @@ impl SymRx {
 
     /// Feed one received symbol at time `now`.
     pub fn push(&mut self, s: Sym, now: u64) {
+        let mut other = self.scr;
+        other.off = !other.off;
+        self.alt = other.step(s.d, s.k, true);
         let dv = self.scr.step(s.d, s.k, true);
         self.step(s, dv, now);
     }
@@ -287,6 +310,9 @@ impl SymRx {
                     let two = buf[6].d == D5_2;
                     let id = if two { D5_2 } else { D10_2 };
                     let ok = buf[..4].iter().all(|x| x.k && x.d == COM) && !buf[4].k && buf[4].d == 0 && !buf[5].k && buf[6..].iter().all(|x| !x.k && x.d == id);
+                    if two {
+                        self.chk = 16;
+                    }
                     self.emit(t0, now, RxEv::Ts { two, linkfn: buf[5].d, ok });
                 } else {
                     let ok = buf[0].k
@@ -404,8 +430,17 @@ impl SymRx {
                 _ => self.emit(now, now, RxEv::Err(RxErr::UnknownK)),
             }
         } else if dv == 0 {
+            self.chk = 0;
+            self.emit(now, now, RxEv::Idle);
+        } else if self.chk > 0 && self.alt == 0 && !self.ssp {
+            // the first idle symbols after the TS2 are scrambled zero in one mode and plain zero in the other: the line is in the other mode than the TS2 bits say
+            // (the receiver follows the line, as at Gen 2)
+            self.chk = 0;
+            self.scr.off = !self.scr.off;
+            self.emit(now, now, RxEv::Err(RxErr::ScrMode));
             self.emit(now, now, RxEv::Idle);
         } else {
+            self.chk = self.chk.saturating_sub(1);
             self.emit(now, now, RxEv::Err(RxErr::Data));
         }
     }

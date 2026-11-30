@@ -28,6 +28,8 @@ pub(crate) struct Pm2 {
     stray_lau: Option<(usize, u64)>,
     /// The Disable Scrambling bit of the last TS2 of each direction (rule `U3-G10` lives in the Gen 2 receiver; the checker only tells it what to expect).
     pub(crate) scr_bit: [bool; 2],
+    /// Gen 1: the scrambling mode the checker's receivers were last told (the bits of both directions OR-ed).
+    pub(crate) scr_off1: bool,
 }
 
 impl Pm2 {

@@ -2716,6 +2716,110 @@ mod tests {
         }
     }
 
+    /// L0p through a Retimer in Forwarding mode (4.3.6.5, 4.2.6.7): the Link DSP - FwdLanes - USP (every lane's symbols and electrical idle forwarded after 24 symbol
+    /// times in each direction) trains to L0 in Flit Mode over 128b/130b and resizes x8 -> x4 -> x8 -> x2 -> x8; the L0p slots (EIOS on the lanes being
+    /// turned off, the SKP OS on the others) come out of the forwarder on the lanes they went in on (`PHY-RTF-12`, `retfwd::check_eios`), the lane checkers of both Ports are
+    /// silent and every flit arrives once, in order. A forwarder that sends the EIOS of an L0p slot on every lane (`fault`) is caught by `PHY-RTF-12`.
+    #[test]
+    fn l0p_through_a_forwarding_retimer_on_the_pins() {
+        use super::super::retfwd::{check_eios, eios_slots, FwdLanes};
+        for fault in [false, true] {
+            let target = 3u8;
+            let (mut d, mut u, rd, ru, bad) = flit_pair(target);
+            let (mut down, mut up) = (FwdLanes::new(8, 24), FwdLanes::new(8, 24));
+            down.fault = fault;
+            let (mut dp, mut up_pins) = (PinsOut { elec_idle_out: 0xffff, ..Default::default() }, PinsOut { elec_idle_out: 0xffff, ..Default::default() });
+            let (mut in_rows, mut out_rows): (Vec<(Row, u16)>, Vec<(Row, u16)>) = (vec![], vec![]);
+            let mut step = |d: &mut TrainNode, u: &mut TrainNode, record: bool, down: &mut FwdLanes| {
+                let a = d.clock(PinsIn { link_in: up_pins.link_out, elec_idle_in: up_pins.elec_idle_out, rx_detect: 0, not_reset: true });
+                let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out, rx_detect: 0, not_reset: true });
+                // the Retimer: what the DSP sent goes to the USP and the other way
+                let (r1, m1) = down.clock(&a.link_out, a.elec_idle_out);
+                let (r2, m2) = up.clock(&b.link_out, b.elec_idle_out);
+                if record {
+                    in_rows.push((a.link_out, a.elec_idle_out));
+                    out_rows.push((r1, m1));
+                }
+                dp = PinsOut { link_out: r1, elec_idle_out: m1, ..Default::default() };
+                up_pins = PinsOut { link_out: r2, elec_idle_out: m2, ..Default::default() };
+            };
+            let mut l0 = false;
+            for _ in 0..6_000_000u64 {
+                step(&mut d, &mut u, false, &mut down);
+                if d.core.is_l0() && u.core.is_l0() && d.core.rate() == target && u.core.rate() == target && d.core.stats.slots > 100 {
+                    l0 = true;
+                    break;
+                }
+            }
+            assert!(l0, "fault {fault}: {:?} {:?}", d.core.state(), u.core.state());
+            for _ in 0..20_000 {
+                step(&mut d, &mut u, true, &mut down);
+            }
+            for (to, lead) in [(4usize, true), (8, false), (2, false), (8, true)] {
+                let (a, b) = if lead { (&mut d, &mut u) } else { (&mut u, &mut d) };
+                a.l0p_resize(to, true).unwrap_or_else(|e| panic!("resize {to}: {e}"));
+                b.l0p_resize(to, false).unwrap_or_else(|e| panic!("resize {to}: {e}"));
+                let mut done = false;
+                for _ in 0..400_000u64 {
+                    step(&mut d, &mut u, true, &mut down);
+                    if d.l0p_width() == (to, to) && u.l0p_width() == (to, to) {
+                        done = true;
+                        break;
+                    }
+                    if fault && down.l0p_slots > 0 {
+                        // the first L0p slot went through the faulty forwarder: enough
+                        for _ in 0..200 {
+                            step(&mut d, &mut u, true, &mut down);
+                        }
+                        break;
+                    }
+                }
+                if fault {
+                    break;
+                }
+                assert!(done, "resize to {to}: {:?} {:?} {:?} {:?}", d.l0p_width(), u.l0p_width(), d.l0p_log, u.l0p_log);
+                for _ in 0..30_000 {
+                    step(&mut d, &mut u, true, &mut down);
+                }
+            }
+            // PHY-RTF-12 on the forwarder's pins: every L0p slot of the input comes out on the same lanes
+            let (si, so) = (eios_slots(&in_rows, 8), eios_slots(&out_rows, 8));
+            let mut found: Vec<&'static str> = vec![];
+            let mut slots = 0;
+            for (row, eios_in, skp_in) in &si {
+                let l0p_slot = skp_in.iter().any(|&k| k) && eios_in.iter().any(|&e| e);
+                if !l0p_slot {
+                    continue;
+                }
+                slots += 1;
+                let active: Vec<bool> = (0..8).map(|l| eios_in[l] || skp_in[l]).collect();
+                let sent: Vec<bool> = so.iter().find(|(r, ..)| *r == row + 24).map(|x| x.1.clone()).unwrap_or(vec![false; 8]);
+                found.extend(check_eios(eios_in, &active, false, true, &sent).iter().map(|x| x.0));
+            }
+            assert!(slots >= 1, "fault {fault}: no L0p slot went through the forwarder");
+            if fault {
+                assert!(found.contains(&"PHY-RTF-12"), "a forwarder that sends the EIOS on every lane: {found:?}");
+                continue;
+            }
+            assert!(found.is_empty(), "clean forwarder: {found:?}");
+            assert!(slots >= 2, "{slots} L0p down-size slots");
+            for (n, log) in [("DSP", &rd), ("USP", &ru)] {
+                let v = log.borrow();
+                assert!(v.len() > 200, "{n} received only {} flits", v.len());
+                for w2 in v.windows(2) {
+                    let next = if w2[0] == 1021 { 1 } else { w2[0] + 2 };
+                    assert!(w2[1] == next, "{n}: flit {} then {}", w2[0], w2[1]);
+                }
+            }
+            assert_eq!(*bad.borrow(), 0, "bad flits");
+            for n in [&d, &u] {
+                let v = n.violations();
+                assert!(v.is_empty(), "{} violations {:?} {:?}", v.len(), v.iter().take(4).collect::<Vec<_>>(), n.l0p_log);
+                assert_eq!(n.core.stats.timeouts, 0);
+            }
+        }
+    }
+
     #[test]
     fn gen6_pins_train_to_l0() {
         let (d, u, ok) = bench_p(5, 4, 5, 3_000_000, true, true);

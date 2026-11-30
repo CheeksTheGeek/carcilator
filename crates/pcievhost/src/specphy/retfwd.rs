@@ -314,6 +314,88 @@ pub fn check_skp(before: &[usize], after: &[usize], coding: Coding) -> Found {
     f
 }
 
+/// One direction of a Retimer in Forwarding mode on the lane pins of a 128b/130b Flit Mode Link (4.3.6): every lane's symbols go to the other side after
+/// `delay` symbol times, together with the lane's electrical idle. An EIOS received on a lane is forwarded on that lane (4.3.6.5: in an L0p slot only the
+/// lanes that received it, 4.2.6.7 p.447); the lanes that received the SKP OS keep forwarding the flit stream. Training sets go through unmodified at this
+/// level (defined here: their field rewriting is [`forward_ts`] at the Ordered Set level and Retimer Present needs the 8b/10b rewriting of the 2.5 GT/s
+/// sets, which is not done on the pins). `fault`: a Retimer that does not know L0p, it forwards the EIOS of an L0p slot on every lane (`PHY-RTF-12`).
+pub struct FwdLanes {
+    delay: usize,
+    q: std::collections::VecDeque<([u16; 16], u16)>,
+    pub fault: bool,
+    w: usize,
+    /// The EIOS a fault sends on a lane: symbols still to send, and the lane is idle when they are done.
+    ovr: [u8; 16],
+    dead: u16,
+    /// L0p slots forwarded.
+    pub l0p_slots: u64,
+}
+
+impl FwdLanes {
+    pub fn new(w: usize, delay: usize) -> FwdLanes {
+        FwdLanes { delay, q: std::collections::VecDeque::new(), fault: false, w, ovr: [0; 16], dead: 0, l0p_slots: 0 }
+    }
+
+    /// One symbol time in, one out (electrical idle until the delay line is full).
+    pub fn clock(&mut self, row: &[u16; 16], mask: u16) -> ([u16; 16], u16) {
+        let (mut r, mut m) = (*row, mask);
+        // an L0p slot starts in this row: an Ordered Set block (sync 01b) on the lanes, EIOS (66h) on some and a SKP OS (not 66h) on the others
+        let hdr = |l: usize| (row[l] >> 8) & 3;
+        let live: Vec<usize> = (0..self.w).filter(|&l| (mask >> l) & 1 == 0).collect();
+        if live.len() > 1 && live.iter().all(|&l| hdr(l) == 1) {
+            let eios: Vec<bool> = live.iter().map(|&l| row[l] as u8 == 0x66).collect();
+            let n = eios.iter().filter(|&&e| e).count();
+            if n > 0 && n < live.len() {
+                self.l0p_slots += 1;
+                if self.fault {
+                    for (k, &l) in live.iter().enumerate() {
+                        if !eios[k] {
+                            self.ovr[l] = 16;
+                        }
+                    }
+                }
+            }
+        }
+        for l in 0..self.w {
+            if self.ovr[l] > 0 {
+                r[l] = if self.ovr[l] == 16 { super::pins::pack(1, 0x66) } else { 0x66 };
+                self.ovr[l] -= 1;
+                if self.ovr[l] == 0 {
+                    self.dead |= 1 << l;
+                }
+            } else if self.dead >> l & 1 != 0 {
+                r[l] = 0;
+                m |= 1 << l;
+            }
+        }
+        self.q.push_back((r, m));
+        if self.q.len() > self.delay {
+            self.q.pop_front().unwrap()
+        } else {
+            ([0; 16], 0xffff)
+        }
+    }
+}
+
+/// The lanes that carry an EIOS and the lanes that carry a SKP OS in every Ordered Set block time of one direction's pins (128b/130b): the observation
+/// `PHY-RTF-12` is checked on, in and out of a forwarder. Returns `(row, eios per lane, skp per lane)` for each block time with at least one EIOS lane.
+pub fn eios_slots(rows: &[([u16; 16], u16)], w: usize) -> Vec<(usize, Vec<bool>, Vec<bool>)> {
+    let mut v = vec![];
+    for (i, (r, m)) in rows.iter().enumerate() {
+        let hdr = |l: usize| (r[l] >> 8) & 3;
+        let live: Vec<usize> = (0..w).filter(|&l| (m >> l) & 1 == 0 && hdr(l) == 1).collect();
+        if live.is_empty() {
+            continue;
+        }
+        let eios: Vec<bool> = (0..w).map(|l| live.contains(&l) && r[l] as u8 == 0x66).collect();
+        let skp: Vec<bool> = (0..w).map(|l| live.contains(&l) && matches!(r[l] as u8, 0x99 | 0xAA)).collect();
+        if eios.iter().any(|&e| e) {
+            v.push((i, eios, skp));
+        }
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

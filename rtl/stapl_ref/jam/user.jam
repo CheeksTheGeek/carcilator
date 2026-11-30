@@ -1,0 +1,54 @@
+' Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+' Write four words to the 32-bit USER register of the reference TAP and read each back with the next scan; sample the boundary register.
+INTEGER words[4] = 305419896, 1431655765, -1431655766, 2023406814;   ' 12345678h 55555555h AAAAAAAAh 789ABCDEh
+BOOLEAN i_user[4] = BIN 1100;            ' USER = 0011
+BOOLEAN i_extest[4] = BIN 0000;          ' EXTEST = 0000: the 8-bit boundary register captures bsr_in = A6h
+BOOLEAN pat[32];
+BOOLEAN rd[32];
+BOOLEAN bsr[8];
+BOOLEAN ones[32] = HEX FFFFFFFF;
+INTEGER i;
+INTEGER w;
+INTEGER v;
+INTEGER back;
+INTEGER prev;
+INTEGER errors;
+
+STATE RESET;
+IRSCAN 4, i_user;
+FOR w = 0 TO 3;
+    LET v = words[w];
+    FOR i = 0 TO 31;
+        LET pat[i] = ((v >> i) & 1) == 1;
+    NEXT i;
+    DRSCAN 32, pat, CAPTURE rd;
+    LET back = 0;
+    FOR i = 0 TO 31;
+        IF rd[i] THEN LET back = back | (1 << i);
+    NEXT i;
+    IF w > 0 THEN CALL check;
+    LET prev = v;
+    EXPORT "PERCENT_DONE", ((w + 1) * 100) / 5;
+NEXT w;
+' read the last word back
+DRSCAN 32, ones, CAPTURE rd;
+LET back = 0;
+FOR i = 0 TO 31;
+    IF rd[i] THEN LET back = back | (1 << i);
+NEXT i;
+CALL check;
+EXPORT "PERCENT_DONE", 80;
+
+IRSCAN 4, i_extest;
+DRSCAN 8, ones[0..7], CAPTURE bsr;
+LET back = 0;
+FOR i = 0 TO 7;
+    IF bsr[i] THEN LET back = back | (1 << i);
+NEXT i;
+IF back != 166 THEN LET errors = errors + 1;   ' A6h
+PRINT "boundary register ", back, ", errors ", errors;
+EXPORT "PERCENT_DONE", 100;
+EXIT errors;
+
+check: IF back != prev THEN LET errors = errors + 1;
+RETURN;

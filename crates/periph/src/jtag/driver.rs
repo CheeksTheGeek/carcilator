@@ -158,6 +158,18 @@ impl Driver {
         self.jobs.push_back((c, true));
     }
 
+    /// Queue raw TCK clocks, one per `(tms, tdi)` pair, as one job: the TAP state the driver believes in follows TMS and the TDO level at
+    /// every rising edge is recorded in the next entry of [`Driver::scans`] (`bits[i]` belongs to clock `i`). A Jam STAPL player drives
+    /// the TAP with this (it tracks the TAP state itself).
+    pub fn clocks(&mut self, seq: &[(bool, bool)]) {
+        let mut c = Vec::with_capacity(seq.len());
+        for &(tms, tdi) in seq {
+            c.push(Cycle { tms, tdi, sample: true });
+            self.state = self.state.next(tms);
+        }
+        self.jobs.push_back((c, true));
+    }
+
     /// Shift `bits` (first = least significant of the last device) through the instruction registers.
     pub fn ir_scan(&mut self, bits: &[bool]) {
         self.scan(State::ShiftIr, bits);

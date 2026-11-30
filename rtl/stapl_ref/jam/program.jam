@@ -1,0 +1,42 @@
+' Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+' A device-programming style program: RLC compressed data shifted into the USER register in 32-bit words, verified by reading back,
+' with the DO_PROGRAM / DO_VERIFY initialisation list conventions of the language specification.
+NOTE DEVICE "jtag_tap";
+NOTE ALG_VERSION "1";
+INTEGER DO_PROGRAM = 1;
+INTEGER DO_VERIFY = 1;
+BOOLEAN data[256] = RLC J2gR1My@x_Vl@NpvTs@h2;   ' 170 ones then 86 random bits
+BOOLEAN i_user[4] = BIN 1100;
+BOOLEAN mask[32] = HEX FFFFFFFF;
+BOOLEAN zeros[32] = HEX 00000000;
+BOOLEAN ok;
+INTEGER w;
+INTEGER errors;
+INTEGER words = 8;
+INTEGER prev;
+
+STATE RESET;
+IRSTOP IDLE;
+IRSCAN 4, i_user;
+IF DO_PROGRAM == 1 THEN CALL program;
+IF DO_VERIFY == 1 THEN CALL verify;
+PRINT "errors: ", errors;
+EXIT errors;
+
+program:
+FOR w = 0 TO words - 1;
+    DRSCAN 32, data[w * 32 .. w * 32 + 31];
+    WAIT 1 USEC, 2 CYCLES;
+    EXPORT "PERCENT_DONE", ((w + 1) * 50) / words;
+NEXT w;
+RETURN;
+
+verify:
+' the register holds the last word loaded; each scan returns the previous contents
+FOR w = 0 TO words - 1;
+    LET prev = (w + words - 1) % words;
+    DRSCAN 32, data[w * 32 .. w * 32 + 31], COMPARE data[prev * 32 .. prev * 32 + 31], mask, ok;
+    IF !ok THEN LET errors = errors + 1;
+    EXPORT "PERCENT_DONE", 50 + ((w + 1) * 50) / words;
+NEXT w;
+RETURN;

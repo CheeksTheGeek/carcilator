@@ -144,9 +144,10 @@ impl World {
         }
     }
 
+    #[track_caller]
     fn report(inner: &mut Inner, rule: PipeRule, who: &str, msg: String) -> ApiError {
         let t = inner.t_ps;
-        inner.viol.push(rule, t, who, msg.clone());
+        inner.viol.push(rule, t, who, msg.clone()); // wrapper: the site is the caller of `report`
         ApiError { rule, msg }
     }
 
@@ -425,11 +426,11 @@ impl World {
             (e.path.clone(), e.pipe.payload_max_elements(), e.pipe.clocked())
         };
         let mut ok = true;
-        if n > pmax {
+        if crate::mutation::off("hdl_payload", n as i64) > pmax as i64 {
             World::report(&mut g, PipeRule::HdlPayload, &path, format!("num_elements {n} > PAYLOAD_MAX_ELEMENTS {pmax}"));
             ok = false;
         }
-        if n == 0 {
+        if crate::mutation::off("hdl_zero", n as i64) == 0 {
             World::report(&mut g, PipeRule::ArgCount, &path, "HDL-side call with num_elements 0".into());
             ok = false;
         }

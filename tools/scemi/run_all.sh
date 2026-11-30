@@ -32,6 +32,7 @@ CONFIGS=(
   "macro_ratio|macro|-G BAD=3"
   "macro_bind|macro|-G BAD=4"
   "macro_edge|macro|-G MIDEDGE=1"
+  "func|func|"
 )
 
 # config | expect | expected PASS lines | plusargs
@@ -69,6 +70,7 @@ RUNS=(
   "macro|SIG:ctime|1|+SCEMI_SLOWSTALL=40"
   "macro|SIG:ctime|1|+SCEMI_HOST_DELAY=11 +SCEMI_SLOWSTALL=77"
   "macro|SIG:ctime2|1|+SCEMI_SEED=9 +SCEMI_N=40"
+  "macro|SIG:ctime|1|+SCEMI_XFAULT=5"
   "macro|SIG:ctime2|1|+SCEMI_SEED=9 +SCEMI_N=40 +SCEMI_XFAULT=4 +SCEMI_NOREADY=1 +SCEMI_HOST_DELAY=5 +SCEMI_SLOWSTALL=9"
   # ... software misuse
   "macro|PASSV:SCEMI-M-IN-READY|1|+SCEMI_MISUSE=inready"
@@ -93,12 +95,19 @@ RUNS=(
   "macro|FAILV:SCEMI-M-CLK-ENABLE,SCEMI-M-CLK-STOP,SCEMI-M-STAMP|0|+SCEMI_MI_FAULT=partialstop +SCEMI_SLOWSTALL=40"
   "macro|PASSV:SCEMI-M-CLK-DONTCARE|1|+SCEMI_MI_FAULT=careflags"
   "macro|FAILV:SCEMI-M-STAMP|0|+SCEMI_MI_FAULT=stampplus1"
+  "macro|FAILV:SCEMI-M-CLK-FORCED|0|+SCEMI_XFAULT=5 +SCEMI_MI_FAULT=readyinreset"
   # ... elaboration errors of the infrastructure linker
   "macro_num|PASSV:SCEMI-M-CLK-NUM|1|"
   "macro_phase|PASSV:SCEMI-M-CLK-PHASE|1|"
   "macro_ratio|FAILV:SCEMI-M-CLK-RATIO|0|"
   "macro_bind|PASSV:SCEMI-M-CLK-BINDING|1|"
   "macro_edge|PASSV:SCEMI-M-CLK-ALIGN|1|"
+  # function-based interface: clean runs and the run-time rules (the declaration rules are tools/scemi/lint_all.sh, called at the end)
+  "func|PASS|1|"
+  "func|PASS|1|+SCEMI_N=60 +SCEMI_SEED=3"
+  "func|PASSV:SCEMI-F-SCOPE-EARLY|1|+SCEMI_FUNC_FAULT=scope_early"
+  "func|PASSV:SCEMI-F-TASK-CTX|1|+SCEMI_FUNC_FAULT=task_ctx"
+  "func|PASSV:SCEMI-F-NEST|1|+SCEMI_DEEP=1"
 )
 
 want() { [ $# -eq 0 ] && return 0; for w in "$@"; do case "$w" in "$CFG"|"$CFG:"*|"$RUNNAME") return 0 ;; esac; done; return 1; }
@@ -152,5 +161,10 @@ for r in "${RUNS[@]}"; do
   if [ $ok -eq 1 ]; then st=OK; else st=BAD; fail=1; fi
   echo "[$RUNNAME] $st expect=$EXPECT rc=$rc pass=$pass efail=$efail viol=$viol ids=[$ids] bad=$bad sig=${sig:-} :: $PLUS" | tee -a "$SUMMARY"
 done
+# the declaration rules of the function-based interface (no simulation)
+if [ $# -eq 0 ]; then
+  CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/scemi2} CPUS=$CPUS "$HERE/tools/scemi/lint_all.sh" | tee -a "$SUMMARY"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || fail=1
+fi
 if [ $fail -eq 0 ]; then echo "ALL OK" | tee -a "$SUMMARY"; else echo "FAILURES (see $SUMMARY)" | tee -a "$SUMMARY"; fi
 exit $fail

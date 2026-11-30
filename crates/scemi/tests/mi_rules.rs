@@ -155,7 +155,7 @@ fn clean_ports_without_ready_callback_and_tied_ready() {
     let infra = build(vec![clk1()], &[1], MiFault::None);
     let mut echo = Echo::new();
     echo.rr_always = true;
-    let mut h = host(&infra, 0, false);
+    let h = host(&infra, 0, false);
     let mut hw = Hw::new(&infra, PERIOD);
     let mut sent = 0;
     for e in 0..120 {
@@ -297,10 +297,10 @@ fn clk_ratio() {
     let infra = clock_run("none", |s| s[1].ratio_den = 0, |_, _| (true, true));
     assert!(ids(&infra).contains(&"SCEMI-M-CLK-RATIO"), "{:?}", infra.violations());
     let infra = clock_run("none", |s| (s[1].ratio_num, s[1].ratio_den) = (1, 2), |_, _| (true, true));
-    assert!(ids(&infra).contains(&"SCEMI-M-CLK-RATIO"));
+    only(&infra, "SCEMI-M-CLK-RATIO");
     // both edges specified needs at least 2/1
     let infra = clock_run("none", |s| (s[1].ratio_num, s[1].ratio_den) = (3, 2), |_, _| (true, true));
-    assert!(ids(&infra).contains(&"SCEMI-M-CLK-RATIO"));
+    only(&infra, "SCEMI-M-CLK-RATIO");
 }
 
 #[test]
@@ -407,7 +407,7 @@ fn rdy_hold_on_both_sides() {
             &mut || {},
         );
     }
-    assert!(ids(&infra).contains(&"SCEMI-M-RDY-HOLD"));
+    only(&infra, "SCEMI-M-RDY-HOLD");
 }
 
 #[test]
@@ -468,7 +468,7 @@ fn out_order_swapped_delivery() {
     let mut echo = Echo::new();
     echo.rr_always = true;
     // software does not service while the messages pile up, then drains
-    let mut h = host(&infra, 0, false);
+    let h = host(&infra, 0, false);
     let mut hw = Hw::new(&infra, PERIOD);
     let mut n = 0u32;
     for e in 0..140u64 {

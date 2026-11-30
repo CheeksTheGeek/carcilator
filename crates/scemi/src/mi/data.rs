@@ -57,6 +57,7 @@ pub struct SceMiIc {
 }
 
 /// Record `ec` as a violation in `sink` (if any) and return it.
+#[track_caller]
 pub(crate) fn fail(sink: &Option<Sink>, t_ps: u64, who: &str, rule: MacroRule, culprit: &str, msg: String) -> SceMiEc {
     if let Some(s) = sink {
         s.lock().unwrap_or_else(|e| e.into_inner()).push(rule, t_ps, who, msg.clone());
@@ -131,15 +132,13 @@ impl MessageData {
     pub fn words(&self) -> &[u32] {
         &self.words
     }
-    pub(crate) fn port(&self) -> &str {
-        &self.port
-    }
+    #[track_caller]
     fn index_err(&self, what: &str, msg: String) -> SceMiEc {
-        fail(&self.sink, 0, &self.port, MacroRule::MsgIndex, what, msg)
+        fail(&self.sink, 0, &self.port, MacroRule::MsgIndex, what, msg) // wrapper: the site is the caller of `index_err`
     }
     /// `Set(i, word)`.
     pub fn set(&mut self, i: u32, word: u32) -> Result<(), SceMiEc> {
-        if i >= self.width_in_words() {
+        if crate::mutation::off("msg_set_word", i64::from(i)) >= i64::from(self.width_in_words()) {
             return Err(self.index_err("SceMiMessageData::Set", format!("word index {i} outside {} words", self.width_in_words())));
         }
         self.words[i as usize] = word;
@@ -148,7 +147,7 @@ impl MessageData {
     }
     /// `SetBit(i, bit)`.
     pub fn set_bit(&mut self, i: u32, bit: bool) -> Result<(), SceMiEc> {
-        if i >= self.width {
+        if crate::mutation::off("msg_set_bit", i64::from(i)) >= i64::from(self.width) {
             return Err(self.index_err("SceMiMessageData::SetBit", format!("bit index {i} outside {} bits", self.width)));
         }
         let (w, b) = ((i / 32) as usize, i % 32);
@@ -161,7 +160,7 @@ impl MessageData {
     }
     /// `SetBitRange(i, range, bits)`: `range` bits starting at bit `i` (1 to 32); the lowest bit of `bits` goes to bit `i`.
     pub fn set_bit_range(&mut self, i: u32, range: u32, bits: u32) -> Result<(), SceMiEc> {
-        if range == 0 || range > 32 || i.saturating_add(range) > self.width {
+        if range == 0 || crate::mutation::off("msg_range_set", i64::from(range)) > 32 || i64::from(i.saturating_add(range)) > crate::mutation::off("msg_range_end_set", i64::from(self.width)) {
             return Err(self.index_err("SceMiMessageData::SetBitRange", format!("bits {i}+{range} outside {} bits (range 1..=32)", self.width)));
         }
         for k in 0..range {
@@ -178,7 +177,7 @@ impl MessageData {
     }
     /// `GetBit(i)`.
     pub fn get_bit(&self, i: u32) -> Result<bool, SceMiEc> {
-        if i >= self.width {
+        if crate::mutation::off("msg_get_bit", i64::from(i)) >= i64::from(self.width) {
             return Err(self.index_err("SceMiMessageData::GetBit", format!("bit index {i} outside {} bits", self.width)));
         }
         Ok((self.words[(i / 32) as usize] >> (i % 32)) & 1 == 1)

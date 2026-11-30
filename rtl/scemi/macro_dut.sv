@@ -12,7 +12,8 @@
 //
 // XFAULT (+SCEMI_XFAULT=<n>): 1 drops ReceiveReady of the input port before a message moved (SCEMI-M-RDY-HOLD); 4 asserts
 // ReceiveReady three cycles late, so a message waits with TransmitReady up (a clean run by itself; with the
-// infrastructure faults droptr / changedata it shows SCEMI-M-RDY-HOLD / SCEMI-M-RDY-DATA). +SCEMI_SLOWSTALL=<cycles>: the slow clock's control lowers its
+// infrastructure faults droptr / changedata it shows SCEMI-M-RDY-HOLD / SCEMI-M-RDY-DATA); 5 holds ReadyForCclock low while
+// Creset is high (a clean run by itself: the edges are forced; with the engine fault readyinreset, SCEMI-M-CLK-FORCED). +SCEMI_SLOWSTALL=<cycles>: the slow clock's control lowers its
 // ReadyForCclock for that many uclock cycles at the start of every message, while the DUT runs (controlled time stops just in time for the slow edge).
 
 `timescale 1ps/1ps
@@ -74,7 +75,7 @@ module macro_xactor #(parameter int SLOWNUM = 2) (
   state_t st;
   // ReadyForCclock is a function of the state, so it gates the very next edge: controlled time runs while the DUT works (RUN), for
   // exactly one more edge after `done` was captured (FLUSH clears `done`), and stops whenever the transactor waits for software
-  assign rdy_f = ureset || (st == RUN) || (st == FLUSH && !cen_f);
+  assign rdy_f = ureset ? (xfault != 5) : ((st == RUN) || (st == FLUSH && !cen_f));
   int xfault = 0;
   int slowstall = 0;
   int stall_left = 0;

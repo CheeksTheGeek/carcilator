@@ -198,23 +198,24 @@ impl PipeCfg {
         use crate::rules::PipeRule as R;
         let mut v = Vec::new();
         if self.visibility_mode != 1 && self.visibility_mode != 2 {
-            v.push((R::CfgVis, format!("VISIBILITY_MODE = {}", self.visibility_mode)));
+            crate::rules::note(&mut v, R::CfgVis, format!("VISIBILITY_MODE = {}", self.visibility_mode));
         }
         if self.bytes_per_element == 0 || self.payload_max_elements == 0 {
-            v.push((
+            crate::rules::note(
+                &mut v,
                 R::CfgGeom,
                 format!("BYTES_PER_ELEMENT = {}, PAYLOAD_MAX_ELEMENTS = {}", self.bytes_per_element, self.payload_max_elements),
-            ));
+            );
         }
         let cap = self.buffer_max();
-        if cap <= self.payload_max_elements {
-            v.push((R::CfgBuf, format!("BUFFER_MAX_ELEMENTS = {cap} <= PAYLOAD_MAX_ELEMENTS = {}", self.payload_max_elements)));
+        if crate::mutation::off("cfg_buf", cap as i64) <= self.payload_max_elements as i64 {
+            crate::rules::note(&mut v, R::CfgBuf, format!("BUFFER_MAX_ELEMENTS = {cap} <= PAYLOAD_MAX_ELEMENTS = {}", self.payload_max_elements));
         }
         if let Some(t) = self.notification_threshold
-            && t != 1
-            && t != cap
+            && crate::mutation::off("cfg_thr_one", t as i64) != 1
+            && crate::mutation::off("cfg_thr_cap", t as i64) != cap as i64
         {
-            v.push((R::CfgThr, format!("NOTIFICATION_THRESHOLD = {t} (BUFFER_MAX_ELEMENTS = {cap})")));
+            crate::rules::note(&mut v, R::CfgThr, format!("NOTIFICATION_THRESHOLD = {t} (BUFFER_MAX_ELEMENTS = {cap})"));
         }
         v
     }

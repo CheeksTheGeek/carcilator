@@ -92,19 +92,21 @@ impl ClockSpec {
     }
     /// The elaboration checks on the parameters (rules ClkPhase and ClkRatio).
     pub fn validate(&self) -> Vec<(MacroRule, String)> {
+        use crate::mutation::off;
         let mut v = Vec::new();
-        if u64::from(self.phase) >= u64::from(self.duty_hi) + u64::from(self.duty_lo) {
-            v.push((MacroRule::ClkPhase, format!("clock {}: Phase {} >= DutyHi {} + DutyLo {}", self.name, self.phase, self.duty_hi, self.duty_lo)));
+        if off("clk_phase", i64::from(self.phase)) >= i64::from(self.duty_hi) + i64::from(self.duty_lo) {
+            crate::rules::note(&mut v, MacroRule::ClkPhase, format!("clock {}: Phase {} >= DutyHi {} + DutyLo {}", self.name, self.phase, self.duty_hi, self.duty_lo));
         }
         if self.ratio_num == 0 || self.ratio_den == 0 {
-            v.push((MacroRule::ClkRatio, format!("clock {}: ratio {}/{} has a zero term", self.name, self.ratio_num, self.ratio_den)));
-        } else if self.ratio_num < self.ratio_den {
-            v.push((MacroRule::ClkRatio, format!("clock {}: ratio {}/{} is faster than the 1/1 clock", self.name, self.ratio_num, self.ratio_den)));
-        } else if self.care() == Care::Both && self.ratio_num < 2 * self.ratio_den {
-            v.push((
+            crate::rules::note(&mut v, MacroRule::ClkRatio, format!("clock {}: ratio {}/{} has a zero term", self.name, self.ratio_num, self.ratio_den));
+        } else if off("clk_ratio_fast", i64::from(self.ratio_num)) < i64::from(self.ratio_den) {
+            crate::rules::note(&mut v, MacroRule::ClkRatio, format!("clock {}: ratio {}/{} is faster than the 1/1 clock", self.name, self.ratio_num, self.ratio_den));
+        } else if self.care() == Care::Both && off("clk_ratio_half", i64::from(self.ratio_num)) < 2 * i64::from(self.ratio_den) {
+            crate::rules::note(
+                &mut v,
                 MacroRule::ClkRatio,
                 format!("clock {}: a clock with both edges specified is at most half the uclock frequency (ratio {}/{} < 2/1)", self.name, self.ratio_num, self.ratio_den),
-            ));
+            );
         }
         v
     }
@@ -113,7 +115,8 @@ impl ClockSpec {
 /// The smallest Creset length (uclock edges) in which every clock gets its `ResetCycles` active edges.
 pub fn min_reset_len(specs: &[ClockSpec]) -> u64 {
     let mut len = 1;
-    while specs.iter().any(|s| s.active_edges_before(len) < u64::from(s.reset_cycles)) {
+    // (bounded: a clock with a rejected ratio or phase may never get its edges; the linker error is the diagnosis)
+    while len < 1 << 10 && specs.iter().any(|s| s.active_edges_before(len) < u64::from(s.reset_cycles)) {
         len += 1;
     }
     len
@@ -123,7 +126,7 @@ pub fn min_reset_len(specs: &[ClockSpec]) -> u64 {
 pub fn reset_len(specs: &[ClockSpec]) -> u64 {
     let mut len = min_reset_len(specs);
     // the last edge of Creset leaves a clock that specifies both edges low (see `ClockEngine::plan`): it must not be a rising edge
-    while specs.iter().any(|s| s.care() == Care::Both && s.rise_due(len - 1)) {
+    while len < 1 << 10 && specs.iter().any(|s| s.care() == Care::Both && s.rise_due(len - 1)) {
         len += 1;
     }
     len
@@ -241,13 +244,13 @@ impl ClockEngine {
         let tau = self.ticks;
         let mut stall = false;
         let mut gated = vec![false; n];
-        for i in 0..n {
+        for (i, g) in gated.iter_mut().enumerate() {
             // the readies sampled while Creset was asserted do not gate the point of alignment (5.2.4.4)
             let (gp, gn) = if p.alignment { (true, true) } else { gate(i) };
             let s = &self.specs[i];
             let early = self.fault == ClockFault::StallEarly && ((s.rise_due(tau + 1) && !gp) || (s.fall_due(tau + 1) && !gn));
             if (s.rise_due(tau) && !gp) || (s.fall_due(tau) && !gn) || early {
-                gated[i] = true;
+                *g = true;
                 stall = true;
             }
         }
@@ -255,9 +258,9 @@ impl ClockEngine {
             stall = false;
         }
         p.stalled = stall;
-        for i in 0..n {
+        for (i, g) in gated.iter().enumerate() {
             let s = &self.specs[i];
-            let blocked = if self.fault == ClockFault::PartialStop { gated[i] } else { stall };
+            let blocked = if self.fault == ClockFault::PartialStop { *g } else { stall };
             p.en_pos[i] = s.rise_due(tau) && !blocked;
             p.en_neg[i] = s.fall_due(tau) && !blocked;
         }
@@ -319,8 +322,6 @@ pub struct ClockMon {
     forced_missed: Vec<bool>,
     ticks: u64,
     prev_ready: Option<Vec<(bool, bool)>>,
-    align_seen: bool,
-    last_ureset: bool,
     fired_stamp: u64,
     /// Ticks after each observed edge (for the stamp check).
     stamps: Vec<u64>,
@@ -338,8 +339,6 @@ impl ClockMon {
             forced_missed: Vec::new(),
             ticks: 0,
             prev_ready: None,
-            align_seen: false,
-            last_ureset: true,
             fired_stamp: 0,
             stamps: Vec::new(),
             ignored: Vec::new(),
@@ -409,7 +408,7 @@ impl ClockMon {
             } else {
                 // first edge with Creset low: the point of alignment
                 for i in (0..n).filter(|i| !skip[*i]) {
-                    if self.reset_edges[i] < u64::from(self.specs[i].reset_cycles) && !self.forced_missed[i] {
+                    if (self.reset_edges[i] as i64) < crate::mutation::off("reset_cycles", i64::from(self.specs[i].reset_cycles)) && !self.forced_missed[i] {
                         v.push(
                             MacroRule::ClkReset,
                             t_ps,
@@ -421,13 +420,6 @@ impl ClockMon {
                 self.state = ResetState::Post;
             }
         }
-        if self.state == ResetState::Post && !self.align_seen {
-            self.align_seen = true;
-            if !o.ureset && self.last_ureset == false {
-                v.push(MacroRule::ClkReset, t_ps, "ureset", "Ureset fell before the point of alignment (5.2.5.2)".into());
-            }
-        }
-        self.last_ureset = o.ureset;
         // --- aligned operation
         if self.state == ResetState::Post && !o.creset {
             let first = self.ticks == 0 && self.prev_ready.is_none();

@@ -10,3 +10,11 @@ version.workspace = true
 [[bin]]
 name = "scemi-lint"
 path = "src/bin/scemi_lint.rs"
+
+[features]
+# mutation hooks of the checkers (tools/scemi/mutate.sh); without it they are constants
+mutation = []
+
+[[bin]]
+name = "scemi-sites"
+path = "src/bin/scemi_sites.rs"

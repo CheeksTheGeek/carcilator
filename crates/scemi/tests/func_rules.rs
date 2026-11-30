@@ -58,6 +58,10 @@ fn type_rule() {
     assert_eq!(ids(r#"import "DPI-C" function chandle f(input int a);"#), ["SCEMI-F-TYPE"]);
     // an unpacked array argument is not in Table 5.3 (the 5.6.1.4 example declares one: the text of the table governs)
     assert_eq!(ids(r#"import "DPI-C" function void f(output bit [15:0] a [1:10]);"#), ["SCEMI-F-TYPE"]);
+    // an argument without a name is a type, not an implicit scalar
+    assert_eq!(ids(r#"import "DPI-C" function void f(input real);"#), ["SCEMI-F-TYPE"]);
+    assert_eq!(ids(r#"import "DPI-C" function void f(input chandle);"#), ["SCEMI-F-TYPE"]);
+    assert_eq!(ids(r#"import "DPI-C" function void f(real);"#), ["SCEMI-F-TYPE"]);
     // clean twins
     assert!(ids(r#"import "DPI-C" function void f(input bit [15:0] a, output logic [31:0] b, input byte unsigned c, input longint d);"#).is_empty());
 }

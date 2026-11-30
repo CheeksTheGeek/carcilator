@@ -88,12 +88,12 @@ impl Hw {
             infra.sample_ctl(c, self.io.ready[c], (ep, en), ureset);
         }
         let specs = infra.clock_specs();
-        for k in 0..nc {
+        for (k, spec) in specs.iter().enumerate().take(nc) {
             let d = infra.drive_clock(k);
             self.io.creset = d.creset;
             infra.sample_clock(k, d.creset);
             if self.report_edges {
-                let care = specs[k].care();
+                let care = spec.care();
                 if d.en_pos && care != Care::NegOnly {
                     infra.clock_edge(k, t + self.edge_skew_ps, true);
                 }

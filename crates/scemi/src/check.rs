@@ -95,10 +95,10 @@ impl PipeChecker {
         for (i, el) in s.payload.chunks(self.bpe).enumerate() {
             self.shadow.push_back((el.to_vec(), s.eoms.get(i).copied().unwrap_or(false)));
         }
-        if s.count_after > self.cap {
+        if crate::mutation::off("capacity", s.count_after as i64) > self.cap as i64 {
             out.push(PipeRule::Capacity, t, &self.who, format!("{} elements in a pipe of capacity {}", s.count_after, self.cap));
         }
-        if s.count_before >= self.cap && s.done > 0 {
+        if crate::mutation::off("full_zero", s.count_before as i64) >= self.cap as i64 && s.done > 0 {
             out.push(PipeRule::FullZero, t, &self.who, format!("try_send on a full pipe ({} elements) accepted {}", s.count_before, s.done));
         }
         let derived = if s.done < s.req {

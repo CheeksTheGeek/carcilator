@@ -116,13 +116,13 @@ pub fn check_signature(sig: &Signature) -> Vec<(FuncRule, String)> {
     let mut v = Vec::new();
     let mut ty_check = |what: &str, ty: &DpiType, dir: Option<ArgDir>| {
         if !ty.in_subset() {
-            v.push((FuncRule::Type, format!("{}: {what} has type {ty:?}, outside Table 5.3", sig.name)));
+            crate::rules::note(&mut v, FuncRule::Type, format!("{}: {what} has type {ty:?}, outside Table 5.3", sig.name));
         }
         if *ty == DpiType::Str {
             if sig.side == Side::Export {
-                v.push((FuncRule::StrDir, format!("{}: a string {what} on an export", sig.name)));
+                crate::rules::note(&mut v, FuncRule::StrDir, format!("{}: a string {what} on an export", sig.name));
             } else if matches!(dir, Some(ArgDir::Output | ArgDir::InOut | ArgDir::Ref)) || dir.is_none() {
-                v.push((FuncRule::StrDir, format!("{}: a string {what} on an import must be a constant input", sig.name)));
+                crate::rules::note(&mut v, FuncRule::StrDir, format!("{}: a string {what} on an import must be a constant input", sig.name));
             }
         }
     };
@@ -138,19 +138,19 @@ pub fn check_signature(sig: &Signature) -> Vec<(FuncRule, String)> {
 pub fn check_pair(hdl: &Signature, hvl: &Signature, prefix: &str) -> Vec<(FuncRule, String)> {
     let mut v = Vec::new();
     if hdl.kind == Kind::Task || hvl.kind == Kind::Task {
-        v.push((FuncRule::FuncOnly, format!("{} / {}: SV-Connect pairs are functions only", hdl.name, hvl.name)));
+        crate::rules::note(&mut v, FuncRule::FuncOnly, format!("{} / {}: SV-Connect pairs are functions only", hdl.name, hvl.name));
     }
     if hvl.name != format!("{prefix}{}", hdl.name) {
-        v.push((FuncRule::PairName, format!("HVL-side `{}` should be `{prefix}{}`", hvl.name, hdl.name)));
+        crate::rules::note(&mut v, FuncRule::PairName, format!("HVL-side `{}` should be `{prefix}{}`", hvl.name, hdl.name));
     }
     if hvl.ret != hdl.ret {
-        v.push((FuncRule::PairRet, format!("{}: return types differ ({:?} / {:?})", hdl.name, hdl.ret, hvl.ret)));
+        crate::rules::note(&mut v, FuncRule::PairRet, format!("{}: return types differ ({:?} / {:?})", hdl.name, hdl.ret, hvl.ret));
     }
     let lead_ok = hvl.args.first().is_some_and(|a| a.ty == DpiType::Chandle && a.dir == ArgDir::Input);
     let rest: Vec<(&DpiType, ArgDir)> = hvl.args.iter().skip(1).map(|a| (&a.ty, a.dir)).collect();
     let want: Vec<(&DpiType, ArgDir)> = hdl.args.iter().map(|a| (&a.ty, a.dir)).collect();
     if !lead_ok || rest != want {
-        v.push((FuncRule::PairArgs, format!("{}: the HVL side must have the HDL arguments, in order, behind a leading input chandle", hdl.name)));
+        crate::rules::note(&mut v, FuncRule::PairArgs, format!("{}: the HVL side must have the HDL arguments, in order, behind a leading input chandle", hdl.name));
     }
     v
 }
@@ -439,7 +439,11 @@ fn parse_args(toks: &[String], structs: &HashMap<String, (u32, bool)>) -> Vec<Ar
             continue;
         }
         // a bare name has an implicit type (`input enableParity;` in the standard's own 5.6.1.3.3 example): read as a scalar `bit`
-        let (mut ty, used) = if p.len() == 1 { (DpiType::Bit, 0) } else { parse_type(p, structs) };
+        let is_type_word = |t: &str| {
+            matches!(t, "byte" | "shortint" | "int" | "longint" | "integer" | "bit" | "logic" | "reg" | "string" | "real" | "shortreal" | "chandle" | "void")
+                || structs.contains_key(t)
+        };
+        let (mut ty, used) = if p.len() == 1 && !is_type_word(&p[0]) { (DpiType::Bit, 0) } else { parse_type(p, structs) };
         let rest = &p[used..];
         // `name` then maybe unpacked dimensions `[1:10]`
         let name = rest.first().cloned().unwrap_or_default();
@@ -629,7 +633,7 @@ impl CallTracker {
         let who = f.name.clone();
         self.stack.push(f);
         self.max_depth = self.max_depth.max(self.stack.len());
-        if self.stack.len() > 2 {
+        if self.stack.len() as i64 > crate::mutation::off("nest_depth", 2) {
             let chain: Vec<&str> = self.stack.iter().map(|x| x.name.as_str()).collect();
             self.viol.push(FuncRule::Nest, t, &who, format!("call chain of {} levels ({}): SCE-MI 2 supports two", self.stack.len(), chain.join(" -> ")));
         }
@@ -642,10 +646,11 @@ impl CallTracker {
 
     /// The imported call returns at `t_ps`: an imported task chain must take no simulation time (5.6.2.1).
     pub fn exit_import(&mut self, t_ps: u64) {
-        if let Some(f) = self.stack.pop() {
-            if f.kind == Kind::Task && t_ps != f.t_ps {
-                self.viol.push(FuncRule::TaskTime, t_ps, &f.name, format!("imported task entered at {} ps returned at {t_ps} ps", f.t_ps));
-            }
+        if let Some(f) = self.stack.pop()
+            && f.kind == Kind::Task
+            && t_ps != f.t_ps
+        {
+            self.viol.push(FuncRule::TaskTime, t_ps, &f.name, format!("imported task entered at {} ps returned at {t_ps} ps", f.t_ps));
         }
     }
 

@@ -20,6 +20,7 @@ pub mod func;
 pub mod funcbus;
 pub mod host;
 pub mod mi;
+pub mod mutation;
 pub mod pipe;
 pub mod rules;
 pub mod world;

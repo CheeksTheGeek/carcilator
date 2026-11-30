@@ -70,10 +70,12 @@ pub struct InBinding {
 /// `SceMiMessageOutPortBinding`.
 #[derive(Default)]
 pub struct OutBinding {
-    pub receive: Option<Box<dyn FnMut(&MessageData) + Send>>,
+    pub receive: Option<ReceiveFn>,
     pub close: Option<Box<dyn FnMut() + Send>>,
 }
 
+/// The receive callback of an output port binding.
+pub type ReceiveFn = Box<dyn FnMut(&MessageData) + Send>;
 pub(crate) type Cb = Arc<Mutex<Box<dyn FnMut() + Send>>>;
 pub(crate) type RecvCb = Arc<Mutex<Box<dyn FnMut(&MessageData) + Send>>>;
 
@@ -175,8 +177,6 @@ struct Inner {
     delivered_edge: u64,
     delivered_seq: Vec<u64>,
     reorder_done: bool,
-    version_ok: bool,
-    cycles_since_reset: u64,
     /// Physical cclock edges per uclock cycle (cycle of an edge: the uclock edge at or before it).
     edge_map: std::collections::HashMap<u64, Vec<(bool, bool)>>,
     /// Observations of the cycles the monitor has not seen yet (it runs one edge behind, once every edge of a cycle is in).
@@ -222,8 +222,6 @@ impl Infra {
                 delivered_edge: 0,
                 delivered_seq: Vec::new(),
                 reorder_done: false,
-                version_ok: true,
-                cycles_since_reset: 0,
                 edge_map: std::collections::HashMap::new(),
                 pending_obs: VecDeque::new(),
                 stamp_checks: Vec::new(),
@@ -243,6 +241,7 @@ impl Infra {
     pub(crate) fn sink(&self) -> Sink {
         Arc::clone(&self.sink)
     }
+    #[track_caller]
     fn viol(&self, rule: MacroRule, t: u64, who: &str, msg: String) {
         self.sink.lock().unwrap_or_else(|e| e.into_inner()).push(rule, t, who, msg);
     }
@@ -480,7 +479,7 @@ impl Infra {
         self.finalize(&mut g);
         let plan = g.plan.clone();
         let creset = plan.as_ref().is_some_and(|p| p.creset);
-        let ureset_plan = plan.as_ref().map_or(true, |p| p.ureset);
+        let ureset_plan = plan.as_ref().is_none_or(|p| p.ureset);
         // ---- clock monitor
         let nclk = g.clocks.len();
         let mut ready = vec![(true, true); nclk];
@@ -668,7 +667,7 @@ impl Infra {
     /// Decide what the hardware shows at edge `e + 1` (call after the host side ran for edge `e`).
     pub fn plan_next(&self, e: u64) {
         let mut g = self.lock();
-        if g.last_planned.is_some_and(|l| l >= e + 1) {
+        if g.last_planned.is_some_and(|l| l > e) {
             return;
         }
         self.finalize(&mut g);
@@ -777,9 +776,6 @@ impl Infra {
     pub(crate) fn set_initialised(&self, v: bool) {
         self.lock().initialised = v;
     }
-    pub(crate) fn initialised(&self) -> bool {
-        self.lock().initialised
-    }
     pub(crate) fn set_out_depth(&self, d: usize) {
         self.lock().out_depth = d.max(1);
     }
@@ -832,9 +828,6 @@ impl Infra {
         p.close = b.close.map(|f| Arc::new(Mutex::new(f)));
         p.bound = true;
     }
-    pub(crate) fn in_has_ready_cb(&self, i: usize) -> bool {
-        self.lock().in_ports[i].is_ready.is_some()
-    }
     /// `SceMiMessageInPortProxy::Send`: queue the message (it reaches the port at the next edge the glue plans).
     pub(crate) fn send(&self, i: usize, data: &MessageData) -> Result<(), SceMiEc> {
         let mut g = self.lock();
@@ -845,7 +838,7 @@ impl Infra {
         if data.is_receive_object() {
             return Err(fail(&sink, t, &who, MacroRule::SendOutput, "SceMiMessageInPortProxy::Send", "the message object of a receive callback was passed to Send (5.4.7.1)".into()));
         }
-        if data.width_in_bits() != p.width {
+        if crate::mutation::off("msg_width", i64::from(data.width_in_bits())) != i64::from(p.width) {
             return Err(fail(&sink, t, &who, MacroRule::MsgWidth, "SceMiMessageInPortProxy::Send", format!("message of {} bits sent on a port of {} bits", data.width_in_bits(), p.width)));
         }
         if p.is_ready.is_some() && !p.outstanding {
@@ -854,12 +847,6 @@ impl Infra {
         p.outstanding = false;
         p.queue.push_back(data.words().to_vec());
         Ok(())
-    }
-    pub(crate) fn pending_events(&self) -> bool {
-        !self.lock().events.is_empty()
-    }
-    pub(crate) fn pending_in_queue(&self) -> bool {
-        self.lock().in_ports.iter().any(|p| !p.queue.is_empty())
     }
     /// Dispatch the next service request: returns false when none is pending. Callbacks run with the lock released.
     pub(crate) fn dispatch_one(&self) -> bool {
@@ -925,12 +912,5 @@ impl Infra {
         for cb in cbs {
             (cb.lock().unwrap_or_else(|e| e.into_inner()))();
         }
-    }
-    pub(crate) fn mark_version(&self, ok: bool) {
-        self.lock().version_ok = ok;
-    }
-    pub(crate) fn record(&self, rule: MacroRule, who: &str, msg: String) {
-        let t = self.time_ps();
-        self.viol(rule, t, who, msg);
     }
 }

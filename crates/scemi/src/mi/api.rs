@@ -110,8 +110,9 @@ impl SceMiParameters {
             infra: Arc::clone(infra),
         }
     }
+    #[track_caller]
     fn err(&self, culprit: &str, rule: MacroRule, msg: String) -> SceMiEc {
-        fail(&Some(Arc::clone(&self.sink)), self.infra.time_ps(), "params", rule, culprit, msg)
+        fail(&Some(Arc::clone(&self.sink)), self.infra.time_ps(), "params", rule, culprit, msg) // wrapper: the site is the caller of `err`
     }
     fn attr(&self, culprit: &str, kind: &str, index: u32, name: &str) -> Result<&Attr, SceMiEc> {
         let Some((_, objs)) = self.objs.iter().find(|(k, _)| *k == kind) else {
@@ -194,7 +195,7 @@ impl SceMi {
     pub fn version(version_string: &str) -> i32 {
         let mut it = version_string.split('.').map(|x| x.parse::<i32>());
         match (it.next(), it.next(), it.next(), it.next()) {
-            (Some(Ok(2)), Some(Ok(m)), Some(Ok(p)), None) if (0..=4).contains(&m) && (0..100).contains(&p) => 200_000 + m * 100 + p,
+            (Some(Ok(2)), Some(Ok(m)), Some(Ok(p)), None) if (0..=crate::mutation::off("version_minor", 4)).contains(&i64::from(m)) && (0..100).contains(&p) => 200_000 + m * 100 + p,
             _ => -1,
         }
     }
@@ -244,8 +245,9 @@ impl SceMi {
     pub fn infra(&self) -> &Arc<Infra> {
         &self.infra
     }
+    #[track_caller]
     fn bind_err(&self, culprit: &str, transactor: &str, port: &str) -> SceMiEc {
-        let ec = fail(&Some(self.infra.sink()), self.infra.time_ps(), &format!("{transactor}.{port}"), MacroRule::Binding, culprit, format!("no port `{port}` in transactor `{transactor}`"));
+        let ec = fail(&Some(self.infra.sink()), self.infra.time_ps(), &format!("{transactor}.{port}"), MacroRule::Binding, culprit, format!("no port `{port}` in transactor `{transactor}`")); // wrapper: the site is the caller of `bind_err`
         call_error_handler(&ec);
         ec
     }

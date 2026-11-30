@@ -176,7 +176,11 @@ pub struct Violations {
 }
 
 impl Violations {
+    #[track_caller]
     pub fn push(&mut self, rule: impl Into<Rule>, t: u64, who: &str, msg: String) {
+        if crate::mutation::skip(std::panic::Location::caller()) {
+            return;
+        }
         self.list.push(Violation { rule: rule.into(), t, who: who.to_string(), msg });
     }
     pub fn all(&self) -> &[Violation] {
@@ -205,4 +209,13 @@ impl Violations {
     pub fn take(&mut self) -> Vec<Violation> {
         std::mem::take(&mut self.list)
     }
+}
+
+/// Add a finding of a pure check (a `(rule, message)` list) to `list`. Like [`Violations::push`] it is a mutation site.
+#[track_caller]
+pub fn note<R>(list: &mut Vec<(R, String)>, rule: R, msg: String) {
+    if crate::mutation::skip(std::panic::Location::caller()) {
+        return;
+    }
+    list.push((rule, msg));
 }

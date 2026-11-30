@@ -841,7 +841,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_hdr_par_o",
@@ -849,7 +849,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_prefix_par_o",
@@ -857,7 +857,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_data_par_i",
@@ -865,7 +865,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_hdr_par_i",
@@ -873,7 +873,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_prefix_par_i",
@@ -881,7 +881,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p0_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p0_pm_state_o",
@@ -1987,7 +2019,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_data_par_o",
@@ -1995,7 +2027,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_hdr_par_o",
@@ -2003,7 +2035,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_hdr_par_o",
@@ -2011,7 +2043,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_prefix_par_o",
@@ -2019,7 +2051,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_prefix_par_o",
@@ -2027,7 +2059,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_data_par_i",
@@ -2035,7 +2067,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_data_par_i",
@@ -2043,7 +2075,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_hdr_par_i",
@@ -2051,7 +2083,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_hdr_par_i",
@@ -2059,7 +2091,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_prefix_par_i",
@@ -2067,7 +2099,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_prefix_par_i",
@@ -2075,7 +2107,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p0_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p0_pm_state_o",
@@ -3509,7 +3573,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_data_par_o",
@@ -3517,7 +3581,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st2_data_par_o",
@@ -3525,7 +3589,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st3_data_par_o",
@@ -3533,7 +3597,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_hdr_par_o",
@@ -3541,7 +3605,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_hdr_par_o",
@@ -3549,7 +3613,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st2_hdr_par_o",
@@ -3557,7 +3621,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st3_hdr_par_o",
@@ -3565,7 +3629,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_prefix_par_o",
@@ -3573,7 +3637,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_prefix_par_o",
@@ -3581,7 +3645,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st2_prefix_par_o",
@@ -3589,7 +3653,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st3_prefix_par_o",
@@ -3597,7 +3661,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_data_par_i",
@@ -3605,7 +3669,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_data_par_i",
@@ -3613,7 +3677,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st2_data_par_i",
@@ -3621,7 +3685,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st3_data_par_i",
@@ -3629,7 +3693,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_hdr_par_i",
@@ -3637,7 +3701,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_hdr_par_i",
@@ -3645,7 +3709,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st2_hdr_par_i",
@@ -3653,7 +3717,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st3_hdr_par_i",
@@ -3661,7 +3725,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_prefix_par_i",
@@ -3669,7 +3733,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_prefix_par_i",
@@ -3677,7 +3741,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st2_prefix_par_i",
@@ -3685,7 +3749,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st3_prefix_par_i",
@@ -3693,7 +3757,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p0_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p0_pm_state_o",
@@ -4639,7 +4735,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_hdr_par_o",
@@ -4647,7 +4743,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_prefix_par_o",
@@ -4655,7 +4751,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_data_par_i",
@@ -4663,7 +4759,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_hdr_par_i",
@@ -4671,7 +4767,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_prefix_par_i",
@@ -4679,7 +4775,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p0_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p0_pm_state_o",
@@ -5503,7 +5631,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st0_hdr_par_o",
@@ -5511,7 +5639,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st0_prefix_par_o",
@@ -5519,7 +5647,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_data_par_i",
@@ -5527,7 +5655,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_hdr_par_i",
@@ -5535,7 +5663,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_prefix_par_i",
@@ -5543,7 +5671,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p1_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p1_pm_state_o",
@@ -6438,10 +6598,10 @@
    {
     "name": "p0_rx_st0_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_hdr_par_o",
@@ -6449,7 +6609,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_prefix_par_o",
@@ -6457,15 +6617,15 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_hdr_par_i",
@@ -6473,7 +6633,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_prefix_par_i",
@@ -6481,7 +6641,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p0_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p0_pm_state_o",
@@ -7302,10 +7494,10 @@
    {
     "name": "p1_rx_st0_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st0_hdr_par_o",
@@ -7313,7 +7505,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st0_prefix_par_o",
@@ -7321,15 +7513,15 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_hdr_par_i",
@@ -7337,7 +7529,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_prefix_par_i",
@@ -7345,7 +7537,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p1_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p1_pm_state_o",
@@ -8118,10 +8342,10 @@
    {
     "name": "p2_rx_st0_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_rx_st0_hdr_par_o",
@@ -8129,7 +8353,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_rx_st0_prefix_par_o",
@@ -8137,15 +8361,15 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_tx_st0_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_tx_st0_hdr_par_i",
@@ -8153,7 +8377,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_tx_st0_prefix_par_i",
@@ -8161,7 +8385,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p2_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p2_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p2_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p2_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p2_pm_state_o",
@@ -8934,10 +9190,10 @@
    {
     "name": "p3_rx_st0_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_rx_st0_hdr_par_o",
@@ -8945,7 +9201,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_rx_st0_prefix_par_o",
@@ -8953,15 +9209,15 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_tx_st0_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_tx_st0_hdr_par_i",
@@ -8969,7 +9225,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_tx_st0_prefix_par_i",
@@ -8977,7 +9233,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p3_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p3_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p3_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p3_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p3_pm_state_o",
@@ -10043,7 +10331,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_data_par_o",
@@ -10051,7 +10339,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_hdr_par_o",
@@ -10059,7 +10347,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_hdr_par_o",
@@ -10067,7 +10355,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_prefix_par_o",
@@ -10075,7 +10363,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_prefix_par_o",
@@ -10083,7 +10371,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_data_par_i",
@@ -10091,7 +10379,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_data_par_i",
@@ -10099,7 +10387,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_hdr_par_i",
@@ -10107,7 +10395,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_hdr_par_i",
@@ -10115,7 +10403,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_prefix_par_i",
@@ -10123,7 +10411,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_prefix_par_i",
@@ -10131,7 +10419,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p0_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p0_pm_state_o",
@@ -11123,7 +11443,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st1_data_par_o",
@@ -11131,7 +11451,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st0_hdr_par_o",
@@ -11139,7 +11459,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st1_hdr_par_o",
@@ -11147,7 +11467,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st0_prefix_par_o",
@@ -11155,7 +11475,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st1_prefix_par_o",
@@ -11163,7 +11483,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_data_par_i",
@@ -11171,7 +11491,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st1_data_par_i",
@@ -11179,7 +11499,7 @@
     "width": 8,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_hdr_par_i",
@@ -11187,7 +11507,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st1_hdr_par_i",
@@ -11195,7 +11515,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_prefix_par_i",
@@ -11203,7 +11523,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st1_prefix_par_i",
@@ -11211,7 +11531,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p1_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p1_pm_state_o",
@@ -12274,18 +12626,18 @@
    {
     "name": "p0_rx_st0_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_hdr_par_o",
@@ -12293,7 +12645,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_hdr_par_o",
@@ -12301,7 +12653,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st0_prefix_par_o",
@@ -12309,7 +12661,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_rx_st1_prefix_par_o",
@@ -12317,23 +12669,23 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_hdr_par_i",
@@ -12341,7 +12693,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_hdr_par_i",
@@ -12349,7 +12701,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st0_prefix_par_i",
@@ -12357,7 +12709,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p0_tx_st1_prefix_par_i",
@@ -12365,7 +12717,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p0_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p0_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p0_pm_state_o",
@@ -13354,18 +13738,18 @@
    {
     "name": "p1_rx_st0_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st1_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st0_hdr_par_o",
@@ -13373,7 +13757,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st1_hdr_par_o",
@@ -13381,7 +13765,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st0_prefix_par_o",
@@ -13389,7 +13773,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_rx_st1_prefix_par_o",
@@ -13397,23 +13781,23 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st1_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_hdr_par_i",
@@ -13421,7 +13805,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st1_hdr_par_i",
@@ -13429,7 +13813,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st0_prefix_par_i",
@@ -13437,7 +13821,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p1_tx_st1_prefix_par_i",
@@ -13445,7 +13829,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p1_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p1_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p1_pm_state_o",
@@ -14386,18 +14802,18 @@
    {
     "name": "p2_rx_st0_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_rx_st1_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_rx_st0_hdr_par_o",
@@ -14405,7 +14821,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_rx_st1_hdr_par_o",
@@ -14413,7 +14829,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_rx_st0_prefix_par_o",
@@ -14421,7 +14837,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_rx_st1_prefix_par_o",
@@ -14429,23 +14845,23 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_tx_st0_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_tx_st1_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_tx_st0_hdr_par_i",
@@ -14453,7 +14869,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_tx_st1_hdr_par_i",
@@ -14461,7 +14877,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_tx_st0_prefix_par_i",
@@ -14469,7 +14885,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p2_tx_st1_prefix_par_i",
@@ -14477,7 +14893,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p2_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p2_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p2_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p2_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p2_pm_state_o",
@@ -15418,18 +15866,18 @@
    {
     "name": "p3_rx_st0_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_rx_st1_data_par_o",
     "dir": "output",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_rx_st0_hdr_par_o",
@@ -15437,7 +15885,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_rx_st1_hdr_par_o",
@@ -15445,7 +15893,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_rx_st0_prefix_par_o",
@@ -15453,7 +15901,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_rx_st1_prefix_par_o",
@@ -15461,23 +15909,23 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_tx_st0_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_tx_st1_data_par_i",
     "dir": "input",
-    "width": 8,
+    "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_tx_st0_hdr_par_i",
@@ -15485,7 +15933,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_tx_st1_hdr_par_i",
@@ -15493,7 +15941,7 @@
     "width": 4,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_tx_st0_prefix_par_i",
@@ -15501,7 +15949,7 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
    },
    {
     "name": "p3_tx_st1_prefix_par_i",
@@ -15509,7 +15957,39 @@
     "width": 1,
     "group": "parity",
     "src": "683501 v26.1.1 4.3.1.3 / 4.3.1.4",
-    "flag": "opt"
+    "flag": "par"
+   },
+   {
+    "name": "p3_ptm_context_valid_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p3_clk_updated_o",
+    "dir": "output",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p3_ptm_local_clock_o",
+    "dir": "output",
+    "width": 64,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
+   },
+   {
+    "name": "p3_ptm_manual_update_i",
+    "dir": "input",
+    "width": 1,
+    "group": "ptm",
+    "src": "683501 v26.1.1 4.3.2 Tbl 63",
+    "flag": "ptm"
    },
    {
     "name": "p3_pm_state_o",

@@ -43,6 +43,10 @@ CII_OUT = ['p0_cii_req_o', 'p0_cii_hdr_poisoned_o', 'p0_cii_hdr_first_be_o', 'p0
 CORE_IN_RP = [n for n in CORE_IN_T if n not in P.EP_ONLY] + ['p0_hip_reconfig_write_i', 'p0_hip_reconfig_writedata_i']
 CORE_OUT_RP = [n for n in CORE_OUT_T if n not in P.EP_ONLY] + ['p0_irq_status_o']
 HP_IN = ['p0_sys_atten_button_pressed_i', 'p0_sys_pwr_fault_det_i', 'p0_sys_cmd_cpled_int_i', 'p0_sys_pre_det_state_i', 'p0_sys_mrl_sensor_state_i', 'p0_sys_eml_interlock_engaged_i']
+PAR_IN = [f'p0_tx_st<N>_{s}_par_i' for s in ('data', 'hdr', 'prefix')]
+PAR_OUT = [f'p0_rx_st<N>_{s}_par_o' for s in ('data', 'hdr', 'prefix')]
+PTM_IN = ['p0_ptm_manual_update_i']
+PTM_OUT = ['p0_ptm_context_valid_o', 'p0_clk_updated_o', 'p0_ptm_local_clock_o']
 SV_OUT = {'coreclkout_hip': 'free-running at coreclkout_mhz', 'slow_clk': 'coreclkout_hip / 2', 'pin_perst_n_o': 'the pin_perst_n input, passed through'}
 TIED = {
     'tx_p_out': 'the link is inside the core (two engines exchanging lanes in Rust)', 'tx_n_out': 'the link is inside the core',
@@ -101,6 +105,15 @@ def params(c, port=0):
         p['RP'] = 1
         if GP.truthy(c.get('hot_plug_enabled', 'false')):
             p['HOT_PLUG'] = 1
+    if GP.truthy(c.get('parity_enabled', 'false')):
+        p['PARITY'] = 1
+    if GP.truthy(c.get('ptm_enabled', 'false')):
+        if is_rp(c):
+            raise SystemExit('gen_shell: ptm_enabled: PTM is Endpoint only (guide 4.3.2)')
+        if port >= P.PTM_PORTS or mode not in ('x8', 'x16', 'x16w', '2x8', '2x8w'):
+            raise SystemExit(f'gen_shell: ptm_enabled: PTM is on Ports 0 and 1 in Configuration Mode 0 (1x16) or 1 (2x8) only (guide 4.3.2), not port {port} of {mode}')
+        p['PTM'] = 1
+        p['CLK_PS'] = 2 * half
         if is_sriov(p) or is_cii(p) or p.get('FUNCS', 1) > 1:
             raise SystemExit('gen_shell: rtile_port_mode root_port: a Root Port has one PF, no SR-IOV and no CII (guide 3.2.1, Tbl 15, Tbl 72)')
     if is_sriov(p) and port >= 2:
@@ -131,7 +144,9 @@ def generate(cfg_path, out_path):
     cii = any(is_cii(p) for p in plist)
     rp = is_rp(c)
     hp = rp and plist[0].get('HOT_PLUG', 0) != 0
-    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp)]
+    par = plist[0].get('PARITY', 0) != 0
+    ptm = plist[0].get('PTM', 0) != 0
+    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par, ptm)]
     width = {n: w for n, _, w in rows}
     dirs = {n: d for n, d, _ in rows}
     tied, unread = (dict(TIED_RP), dict(UNREAD_RP)) if rp else (dict(TIED), dict(UNREAD))
@@ -140,8 +155,8 @@ def generate(cfg_path, out_path):
             (tied if r['dir'] == 'output' else unread)[r['name']] = 'VF error flag interface: not modelled'
     core_in_k, core_out_k = [], []
     for k, cls in enumerate(P.BIF[mode]):
-        ins = [pk(n, k) for t in (CORE_IN_RP if rp else CORE_IN_T) + (CII_IN if cii else []) + (HP_IN if hp else []) for n in P.seg_names(t, cls)]
-        outs = [pk(n, k) for t in (CORE_OUT_RP if rp else CORE_OUT_T) + (CII_OUT if cii else []) for n in P.seg_names(t, cls)]
+        ins = [pk(n, k) for t in (CORE_IN_RP if rp else CORE_IN_T) + (CII_IN if cii else []) + (HP_IN if hp else []) + (PAR_IN if par else []) + (PTM_IN if ptm else []) for n in P.seg_names(t, cls)]
+        outs = [pk(n, k) for t in (CORE_OUT_RP if rp else CORE_OUT_T) + (CII_OUT if cii else []) + (PAR_OUT if par else []) + (PTM_OUT if ptm else []) for n in P.seg_names(t, cls)]
         core_in_k.append(ins)
         core_out_k.append(outs)
     # the foreign modules of all ports share one signature: Ports 2 and 3 drive the MSI pending ready output the guide has on Ports 0 and 1 only into a wire of their own

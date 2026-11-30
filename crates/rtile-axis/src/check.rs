@@ -29,7 +29,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("RT-CI-01", "M"), ("RT-CI-02", "M"), ("RT-CI-03", "M"), ("RT-CI-04", "A"), ("RT-CI-05", "A"), ("RT-CI-06", "M"),
     ("RT-RP-01", "A"), ("RT-RP-02", "A"), ("RT-RP-03", "A"), ("RT-RC-04", "A"),
     ("RT-FR-11", "A"),
-    ("RT-HP-01", "A"), ("RT-AE-01", "A"),
+    ("RT-HP-01", "A"), ("RT-AE-01", "A"), ("RT-PA-01", "A"), ("RT-PT-01", "A"),
 ];
 
 /// The RT-TL rule of a PCIe Base Specification finding (`pcie4_axis::tlprules`).
@@ -117,6 +117,10 @@ pub struct Sample {
     pub app_int_ready: u8,
     /// Root Port mode: the causes of `irq_status_o` this cycle (bit 0 hot plug event, bit 1 AER root error, bit 2 legacy interrupt of the device).
     pub irq_src: u8,
+    /// A TX parity bit the application drove (parity ports enabled) differs from the XOR of its 32 bits: RT-PA-01.
+    pub tx_par_bad: bool,
+    /// `ptm_manual_update_i`: RT-PT-01.
+    pub ptm_manual: bool,
     pub rc_read: bool,
     /// `hip_reconfig_write_i` (Root Port mode: the application programs its own configuration space through it).
     pub rc_write: bool,
@@ -172,6 +176,8 @@ impl Sample {
             app_int: 0,
             app_int_ready: 0xff,
             irq_src: 0,
+            tx_par_bad: false,
+            ptm_manual: false,
             rc_read: false,
             rc_write: false,
             rc_wait: false,
@@ -289,6 +295,7 @@ pub struct Checker {
     /// Cycles `irq_status_o` has been high for a hot plug / an AER cause since the application last wrote a register through `hip_reconfig`.
     irq_hp_cnt: u64,
     irq_aer_cnt: u64,
+    ptm_prev: bool,
     // reconfig
     rc_busy: bool,
     rc_read_prev: bool,
@@ -365,6 +372,7 @@ impl Checker {
             int_pending: [false; 8],
             irq_hp_cnt: 0,
             irq_aer_cnt: 0,
+            ptm_prev: false,
             rc_busy: false,
             rc_read_prev: false,
             rc_wait_prev: false,
@@ -427,6 +435,15 @@ impl Checker {
         self.rx_credits(s);
         self.tx_credits(s);
         self.irq(s);
+        // RT-PA-01: the TX parity the application supplies is the XOR of every 32 bits (guide 4.3.1.4 Tbl 58)
+        if s.tx_par_bad {
+            self.v("RT-PA-01", "tx_stN_{data,hdr,prefix}_par_i differs from the 32:1 XOR of the bits it covers".to_string());
+        }
+        // RT-PT-01: ptm_manual_update_i is asserted for one coreclkout_hip clock (guide 4.3.2 Tbl 63)
+        if s.ptm_manual && self.ptm_prev {
+            self.v("RT-PT-01", "ptm_manual_update_i held for more than one coreclkout_hip cycle".to_string());
+        }
+        self.ptm_prev = s.ptm_manual;
         self.rp_irq(s);
         self.reconfig(s);
         self.flr(s);

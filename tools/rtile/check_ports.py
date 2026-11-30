@@ -36,7 +36,9 @@ def check(path, mode):
     cii = 'p0_cii_req_o' in text
     rp = 'p0_irq_status_o' in text
     hp = 'p0_sys_atten_button_pressed_i' in text
-    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp)]
+    par = 'p0_rx_st0_data_par_o' in text
+    ptm = 'p0_ptm_manual_update_i' in text
+    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par, ptm)]
     mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])]
     if len(mods) != 1:
         return [f'expected one shell module, found {[m[0] for m in mods]}']
@@ -111,7 +113,7 @@ def main():
     if errs:
         raise SystemExit(1)
     t = open(sys.argv[1]).read()
-    n = len(P.ports(sys.argv[2], 'p0_vf_err_poisonedwrreq_s0_o' in t, False, 'p0_cii_req_o' in t, 'p0_irq_status_o' in t, 'p0_sys_atten_button_pressed_i' in t))
+    n = len(P.ports(sys.argv[2], 'p0_vf_err_poisonedwrreq_s0_o' in t, False, 'p0_cii_req_o' in t, 'p0_irq_status_o' in t, 'p0_sys_atten_button_pressed_i' in t, 'p0_rx_st0_data_par_o' in t, 'p0_ptm_manual_update_i' in t))
     print(f'check_ports: {sys.argv[1]}: {n} ports match the table ({sys.argv[2]}); tie-offs and unread inputs agree')
 
 

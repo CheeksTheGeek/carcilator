@@ -185,6 +185,11 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             }
             s[150].tx.0[1] = tlp_slots(&mwr(0x4000, 1)).remove(0);
         }),
+        ("RT-PA-01", |s, _| s[150].tx_par_bad = true),
+        ("RT-PT-01", |s, _| {
+            s[150].ptm_manual = true;
+            s[151].ptm_manual = true;
+        }),
         ("RT-HP-01", |s, c| {
             c.rp = true;
             c.irq_limit = 100;

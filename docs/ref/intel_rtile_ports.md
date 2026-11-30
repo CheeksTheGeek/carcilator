@@ -179,12 +179,16 @@ The Configuration Intercept Interface (`cii_enabled`) is generated; the others a
 | `p0_cii_override_en_i` | input | 1 | 683501 v26.1.1 4.3.8 Tbl 72 | with `cii_enabled` |
 | `p0_cii_override_din_i` | input | 32 | 683501 v26.1.1 4.3.8 Tbl 72 | with `cii_enabled` |
 | `p0_cii_halt_i` | input | 1 | 683501 v26.1.1 4.3.8 Tbl 72 | with `cii_enabled` |
-| `p0_rx_st<N>_data_par_o` | output | 8 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | no |
-| `p0_rx_st<N>_hdr_par_o` | output | 4 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | no |
-| `p0_rx_st<N>_prefix_par_o` | output | 1 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | no |
-| `p0_tx_st<N>_data_par_i` | input | 8 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | no |
-| `p0_tx_st<N>_hdr_par_i` | input | 4 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | no |
-| `p0_tx_st<N>_prefix_par_i` | input | 1 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | no |
+| `p0_rx_st<N>_data_par_o` | output | 8 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | with `parity_enabled` |
+| `p0_rx_st<N>_hdr_par_o` | output | 4 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | with `parity_enabled` |
+| `p0_rx_st<N>_prefix_par_o` | output | 1 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | with `parity_enabled` |
+| `p0_tx_st<N>_data_par_i` | input | 8 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | with `parity_enabled` |
+| `p0_tx_st<N>_hdr_par_i` | input | 4 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | with `parity_enabled` |
+| `p0_tx_st<N>_prefix_par_i` | input | 1 | 683501 v26.1.1 4.3.1.3 / 4.3.1.4 | with `parity_enabled` |
+| `p0_ptm_context_valid_o` | output | 1 | 683501 v26.1.1 4.3.2 Tbl 63 | with `ptm_enabled` (EP, Ports 0 and 1) |
+| `p0_clk_updated_o` | output | 1 | 683501 v26.1.1 4.3.2 Tbl 63 | with `ptm_enabled` (EP, Ports 0 and 1) |
+| `p0_ptm_local_clock_o` | output | 64 | 683501 v26.1.1 4.3.2 Tbl 63 | with `ptm_enabled` (EP, Ports 0 and 1) |
+| `p0_ptm_manual_update_i` | input | 1 | 683501 v26.1.1 4.3.2 Tbl 63 | with `ptm_enabled` (EP, Ports 0 and 1) |
 | `p0_pm_state_o` | output | 3 | 683501 v26.1.1 4.3.6 / 4.3.9 | no |
 | `p0_pm_dstate_o` | output | 32 | 683501 v26.1.1 4.3.6 / 4.3.9 | no |
 | `p0_apps_pm_xmt_pme_i` | input | 8 | 683501 v26.1.1 4.3.6 / 4.3.9 | no |

@@ -22,6 +22,9 @@ use rtile_axis::{Cycle, Mode, RxPacker, Unpacker};
 pub const RC_LATENCY: u32 = 4;
 /// Cycles `hip_reconfig_waitrequest_o` is high after a read was accepted `[I]`.
 pub const RC_WAIT: u32 = 2;
+/// Cycles after link-up until the first PTM context is valid, and the length of a PTM dialogue (`[I]`: the guide gives no numbers).
+const PTM_FIRST: u32 = 200;
+const PTM_DIALOGUE: u32 = 96;
 /// Cycles `app_int_ready_o` stays low after a change of `app_int_i` `[I]`.
 pub const INT_BUSY: u32 = 4;
 /// Cycles `flr_rcvd_pf_o` is high (one `slow_clk` cycle).
@@ -50,6 +53,9 @@ pub struct RtileCfg {
     pub rp: bool,
     /// Root Port mode: the hot plug interface (guide 4.3.3, `Enable hot plug`) is generated and the Slot registers of the Root Port are implemented.
     pub hot_plug: bool,
+    /// Precision Time Measurement ports (Endpoint, Ports 0 and 1) and the clock period in ps for the local clock.
+    pub ptm: bool,
+    pub clk_ps: u64,
 }
 
 impl RtileCfg {
@@ -64,7 +70,7 @@ impl RtileCfg {
         core.straddle = 0;
         core.client_tag = true;
         core.tag10_req = true; // RT-ID-04: 10-bit tags are requested with Device Control 2 bit 12
-        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false }
+        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false, ptm: false, clk_ps: 2500 }
     }
 }
 
@@ -96,6 +102,9 @@ pub struct RtileIn {
     pub cii_override_din: u32,
     /// Root Port hot plug inputs `sys_*` (R-tile Tbl 64).
     pub hp: ptile_carc::rp::HotIn,
+    /// A TX parity bit differs from the XOR of its 32 bits; `ptm_manual_update_i`.
+    pub tx_par_bad: bool,
+    pub ptm_manual: bool,
 }
 
 impl RtileIn {
@@ -122,6 +131,8 @@ impl RtileIn {
             cii_override_en: false,
             cii_override_din: 0,
             hp: Default::default(),
+            tx_par_bad: false,
+            ptm_manual: false,
         }
     }
 }
@@ -153,6 +164,10 @@ pub struct RtileOut {
     /// `irq_status_o` (Root Port mode) and its causes (bit 0 hot plug, bit 1 AER, bit 2 legacy interrupt).
     pub irq_status: bool,
     pub irq_src: u8,
+    /// PTM: `ptm_context_valid_o`, the `clk_updated_o` pulse and `ptm_local_clock_o` (ns).
+    pub ptm_valid: bool,
+    pub ptm_updated: bool,
+    pub ptm_clock: u64,
     pub log: Vec<String>,
     pub done: Option<bool>,
     pub fatal: Option<String>,
@@ -182,6 +197,9 @@ impl RtileOut {
             cii: CiiOut::default(),
             irq_status: false,
             irq_src: 0,
+            ptm_valid: false,
+            ptm_updated: false,
+            ptm_clock: 0,
             log: Vec::new(),
             done: None,
             fatal: None,
@@ -206,6 +224,13 @@ pub struct RtileCore {
     // legacy interrupt
     int_prev: u8,
     int_busy: u32,
+    // PTM: cycles left of the dialogue in progress, the context valid flag, the manual update input of the last edge, the clock of the last update, updates done
+    ptm_busy: u32,
+    ptm_valid: bool,
+    ptm_updated: bool,
+    ptm_prev: bool,
+    ptm_clock: u64,
+    ptm_n: u64,
     // FLR pulses: the inner core's per-PF levels (bit = PF), notifications waiting for the link, the remaining cycles of each PF's pulse
     flr_prev: u8,
     flr_pulse: [u64; 8],
@@ -263,6 +288,12 @@ impl RtileCore {
             rc_wait_left: 0,
             int_prev: 0,
             int_busy: 0,
+            ptm_busy: 0,
+            ptm_valid: false,
+            ptm_updated: false,
+            ptm_prev: false,
+            ptm_clock: 0,
+            ptm_n: 0,
             flr_prev: 0,
             flr_pulse: [0; 8],
             flr_pending: 0,
@@ -419,6 +450,8 @@ impl RtileCore {
                 cii_dout: l.cii.dout,
                 cii_halt: i.cii_halt,
                 cii_override_en: i.cii_override_en,
+                tx_par_bad: i.tx_par_bad && l.link_up,
+                ptm_manual: i.ptm_manual,
                 rp_sec_bus: 0,
                 rp_mem_base: 0,
                 rp_mem_limit: 0,
@@ -454,6 +487,29 @@ impl RtileCore {
             self.int_busy = INT_BUSY;
         }
         self.int_prev = i.app_int;
+        // ---- PTM (guide 4.3.2): the first context becomes valid PTM_FIRST cycles after the link came up; a manual update request makes it invalid for PTM_DIALOGUE cycles (a dialogue
+        // with the upstream port `[I]`), then `clk_updated_o` pulses for one cycle with the local clock (ns) valid again
+        if self.cfg.ptm {
+            self.ptm_updated = false;
+            let now_ns = self.cyc * self.cfg.clk_ps / 1000;
+            if self.last.link_up && !self.ptm_valid && self.ptm_busy == 0 && self.ptm_n == 0 {
+                self.ptm_busy = PTM_FIRST;
+            }
+            if i.ptm_manual && !self.ptm_prev && self.ptm_valid {
+                self.ptm_valid = false;
+                self.ptm_busy = PTM_DIALOGUE;
+            }
+            self.ptm_prev = i.ptm_manual;
+            if self.ptm_busy > 0 {
+                self.ptm_busy -= 1;
+                if self.ptm_busy == 0 {
+                    self.ptm_valid = true;
+                    self.ptm_updated = true;
+                    self.ptm_clock = now_ns;
+                    self.ptm_n += 1;
+                }
+            }
+        }
         let app_int_ready = if self.int_busy > 0 { 0 } else { 0xff };
         self.int_busy = self.int_busy.saturating_sub(1);
         // ---- the inner core: handshakes, FLR, one edge
@@ -576,6 +632,9 @@ impl RtileCore {
             app_int_ready,
             irq_status: false,
             irq_src: 0,
+            ptm_valid: self.ptm_valid,
+            ptm_updated: self.ptm_updated,
+            ptm_clock: self.ptm_clock,
             rc_wait,
             rc_valid,
             rc_data,

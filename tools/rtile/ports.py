@@ -31,7 +31,9 @@ LANES = {'x8': 8, 'x16': 16, 'x16w': 16, '2x8': 16, '4x4': 16, '2x8w': 16, '4x4w
 # double-width bifurcated classes (guide Tbl 50/51: two segments per port; Tbl 60: a TLP may start in segment 1)
 DOUBLE_BIF = ('x8w', 'x4w')
 # widths of the x4 class that differ from the x8 class (one 128-bit data segment; the empty field has 2 bits [I])
-X4_W = {'data_o': 128, 'data_i': 128, 'empty_o': 2}
+X4_W = {'data_o': 128, 'data_i': 128, 'empty_o': 2, 'data_par_o': 4, 'data_par_i': 4}
+# PTM exists on Ports 0 and 1 only (guide 4.3.2)
+PTM_PORTS = 2
 
 # rows that exist in Endpoint mode only (the "EP" / "EP/BP" column of Tbl 65 `app_int_*`, Tbl 66 `msi_pnd_*`, Tbl 78 `flr_*`; the CII Tbl 72 and the VF error flags Tbl 16 are
 # flagged `cii` / `sr`): absent in Root Port mode. Rows flagged `rp` (`irq_status_o` Tbl 65: RP; `apps_pm_xmt_turnoff_i` Tbl 75: RP; `app_init_rst_i` Tbl 75: RP/BP) exist in it only.
@@ -149,7 +151,13 @@ for n, d, w in (('cii_req_o', 'output', 1), ('cii_hdr_poisoned_o', 'output', 1),
     row('p0_' + n, d, w, 'cii', S, 'cii', 'Configuration Intercept Interface (EP), optional; the guide names the ports pX_cii_* and cii_halt_p0/1 `I`')
 for n, d, w in (('rx_st<N>_data_par_o', 'output', 8), ('rx_st<N>_hdr_par_o', 'output', 4), ('rx_st<N>_prefix_par_o', 'output', 1),
                 ('tx_st<N>_data_par_i', 'input', 8), ('tx_st<N>_hdr_par_i', 'input', 4), ('tx_st<N>_prefix_par_i', 'input', 1)):
-    row('p0_' + n, d, w, 'parity', f'{G} 4.3.1.3 / 4.3.1.4', 'opt', 'parity option (one bit per DW)')
+    row('p0_' + n, d, w, 'parity', f'{G} 4.3.1.3 / 4.3.1.4', 'par', 'Enable Parity Ports on Avalon-ST Interface (`parity_enabled`): one XOR bit per 32 bits (4.3.1.1 Tbl 56 / 58)')
+S = f'{G} 4.3.2 Tbl 63'
+for n, d, w, note in (('ptm_context_valid_o', 'output', 1, 'the value on ptm_local_clock_o is valid (low while a PTM dialogue is in progress)'),
+                      ('clk_updated_o', 'output', 1, 'one-cycle pulse: the dialogue completed and the result is on ptm_local_clock_o'),
+                      ('ptm_local_clock_o', 'output', 64, 'the master time at t1\' plus the latency to compute and drive it'),
+                      ('ptm_manual_update_i', 'input', 1, 'one coreclkout_hip cycle: request a PTM handshake (a snapshot of the latest time)')):
+    row('p0_' + n, d, w, 'ptm', S, 'ptm', 'PTM (EP, Ports 0 and 1; Configuration Mode 0 or 1 only), optional (`ptm_enabled`): ' + note)
 for n, d, w in (('pm_state_o', 'output', 3), ('pm_dstate_o', 'output', 32), ('apps_pm_xmt_pme_i', 'input', 8), ('app_err_valid_i', 'input', 1),
                 ('app_err_info_i', 'input', 13), ('app_err_hdr_i', 'input', 32), ('app_err_func_num_i', 'input', 3)):
     row('p0_' + n, d, w, 'misc', f'{G} 4.3.6 / 4.3.9', 'opt', 'power management / error interface: not modelled')
@@ -191,7 +199,7 @@ def _width(r, name, cls, mode):
     return r['w']
 
 
-def ports(mode, sriov=False, include_opt=False, cii=False, rp=False, hp=False):
+def ports(mode, sriov=False, include_opt=False, cii=False, rp=False, hp=False, par=False, ptm=False):
     """[(name, dir, width, row)] for `mode`: the shared ports (clocks, reference clocks, PERST, serial lanes, VF error `user_*` inputs) first, then every port's own
     group `p<k>_...` (segment numbers expanded). The VF error flag interface (flag `sr`) only with `sriov` (its `p0_` set on Port 0 only), the CII (flag `cii`)
     with `cii`; optional-interface rows only with include_opt. `rp`: Root Port mode: the EP-only rows, the CII and the VF error flags are absent, the `rp` rows present."""
@@ -199,7 +207,7 @@ def ports(mode, sriov=False, include_opt=False, cii=False, rp=False, hp=False):
 
     def keep(r, k):
         f = r['flag']
-        if rp and (r['name'] in EP_ONLY or f in ('cii', 'sr')):
+        if rp and (r['name'] in EP_ONLY or f in ('cii', 'sr', 'ptm')):
             return include_opt
         if f == 'rp':
             return rp or include_opt
@@ -211,6 +219,10 @@ def ports(mode, sriov=False, include_opt=False, cii=False, rp=False, hp=False):
             return cii or include_opt
         if f == 'hp':
             return (rp and hp) or include_opt
+        if f == 'par':
+            return par or include_opt
+        if f == 'ptm':
+            return (ptm and not rp and k < PTM_PORTS) or include_opt
         if f == 'sr':
             return (sriov or include_opt) and (k == 0 or not r['name'].startswith('p0_'))
         return True
@@ -250,7 +262,7 @@ def gen_ports_md():
          '| port | dir | x8 | x16 | x16w | group | source | note |', '|---|---|---|---|---|---|---|---|']
     single = ('x8', 'x16', 'x16w')
     for r in R:
-        if r['flag'] in ('opt', 'cii', 'sr', 'rp', 'hp'):
+        if r['flag'] in ('opt', 'cii', 'sr', 'rp', 'hp', 'par', 'ptm'):
             continue
         w = [r['w'] if r['w'] != 'lanes' else LANES[m] for m in single]
         cnt = [len(seg_names(r['name'], m)) for m in single]
@@ -288,8 +300,8 @@ def gen_ports_md():
     L += ['', '## Optional interfaces', '', 'The Configuration Intercept Interface (`cii_enabled`) is generated; the others are documented only (not generated).', '',
           '| port | dir | width | source | generated |', '|---|---|---|---|---|']
     for r in R:
-        if r['flag'] in ('opt', 'cii', 'hp'):
-            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {'with `cii_enabled`' if r['flag'] == 'cii' else 'with `hot_plug_enabled` (Root Port)' if r['flag'] == 'hp' else 'no'} |")
+        if r['flag'] in ('opt', 'cii', 'hp', 'par', 'ptm'):
+            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {'with `cii_enabled`' if r['flag'] == 'cii' else 'with `hot_plug_enabled` (Root Port)' if r['flag'] == 'hp' else 'with `parity_enabled`' if r['flag'] == 'par' else 'with `ptm_enabled` (EP, Ports 0 and 1)' if r['flag'] == 'ptm' else 'no'} |")
     L += ['', ' '.join(f'{len(ports(m))} default ports in {m} mode,' for m in MODES).rstrip(',') + f'; SR-IOV adds {len(ports("x8", True)) - len(ports("x8"))}, the CII {len(ports("x8", False, False, True)) - len(ports("x8"))} per port.', '',
           '## Formats and handshakes (guide 4.3.1)', '',
           '* Per segment: header 128 bits (**DW0 in bits [127:96]** `I`: the guide\'s "PCIe Header format" option, Fig. 27/28, is a bitmap; this is the P-tile layout),',

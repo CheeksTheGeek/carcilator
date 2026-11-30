@@ -133,6 +133,8 @@ root port (their completions come back with the tag). The IP translates the zero
 | RT-RP-03 | A | `[I]` a memory request goes downstream only inside the Root Port's Memory Base / Limit window (Type 1 header 0x20 / 0x22, bits 31:20) | Root Port Enumeration (appendix B) |
 | RT-HP-01 | A | `[I]` Root Port: a hot plug event (Slot Status bit set, Slot Control enable and Hot-Plug Interrupt Enable set) that raises `irq_status_o` is serviced: the application writes the Slot Status register through `hip_reconfig` within 5000 cycles of the line rising (the guide: "monitor the pX_irq_status_o signal", 4.3.3) | 4.3.3, 4.3.4.1 Tbl 65 |
 | RT-AE-01 | A | `[I]` Root Port: an AER root error (an error message received with its Root Error Command enable set) that raises `irq_status_o` is serviced: the application writes the Root Error Status register within 5000 cycles | 4.3.4.1 Tbl 65, 4.10 AER |
+| RT-PA-01 | A | with the parity ports enabled (`parity_enabled`) the parity the application drives on `tx_stN_data_par_i` / `_hdr_par_i` / `_prefix_par_i` is the XOR of the 32 bits it covers (data with `dvalid`, header with `hvalid`, prefix with `pvalid`; `[I]`: every DW of the data bus is covered) | 4.3.1.4 Tbl 58 |
+| RT-PT-01 | A | `ptm_manual_update_i` is asserted for one `coreclkout_hip` clock (EP, Ports 0 and 1, PTM enabled) | 4.3.2 Tbl 63 |
 
 ## Open points of the R-tile guide the model resolves (`[I]`)
 

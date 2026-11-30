@@ -64,6 +64,10 @@ expect_rp_irq() {  # label: the Root Port received the device's three error mess
   local log=$S/$1.run.log
   grep -aq 'RTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 1 ERR_FATAL 1, hot plug interface on' "$log" || { echo "    (expected the error messages ERR_COR / NONFATAL / FATAL and the hot plug interface: NOT seen)"; fail=1; }
 }
+expect_ptm() {  # label n: n ports ran the testbench's PTM test (three manual updates, one clk_updated_o pulse each, the local clock advancing)
+  local log=$S/$1.run.log
+  [ "$(grep -aEc '^RTILE: PTM port [0-9]+: 3 manual update' "$log")" = "$2" ] || { echo "    (expected the PTM test on $2 port(s): NOT seen)"; fail=1; }
+}
 expect_st1() {  # label ports: every port of a double-width bifurcated IP started TLPs in segment 1 (Tbl 60: the combinations the application is allowed to use)
   local log=$S/$1.run.log
   [ "$(grep -aEc '^RTILE: double-width bifurcated port [0-9]+: [1-9][0-9]* TLP' "$log")" = "$2" ] || { echo "    (expected $2 port(s) with TLPs started in segment 1: NOT seen)"; fail=1; }
@@ -152,6 +156,16 @@ if [[ " $MODES " == *" bif "* ]]; then
   build rphp8 "$HERE/tools/rtile/samples/rtile_x8_rp_hp.json" && for path in composed fast; do
     l="rphp8-$path"; run "$l" rphp8 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_irq "$l"
     l="rphp8-$path-stall"; run "$l" rphp8 rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
+  done
+  # PTM (Ports 0 and 1, EP) and the parity ports: the testbench drives the application's TX parity and checks the IP's RX parity, and runs the PTM manual-update test
+  build ptm16 "$HERE/tools/rtile/samples/rtile_x16_ptm.json" && for path in composed fast; do
+    l="ptm16-$path"; run "$l" ptm16 dma_e2e +PCIE4_PATH=$path; expect_pass "$l"; expect_ptm "$l" 1
+  done
+  build ptm2x8w "$HERE/tools/rtile/samples/rtile_2x8w_ptm.json" && for path in composed fast; do
+    l="ptm2x8w-$path"; run "$l" ptm2x8w pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_ptm "$l" 2
+  done
+  build par4x4 "$HERE/tools/rtile/samples/rtile_4x4_par.json" && for path in composed fast; do
+    l="par4x4-$path"; run "$l" par4x4 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=msix_pba +PORT3_PCIE4_HOST=ptile_intx +PCIE4_PATH=$path; expect_pass_n "$l" 4
   done
   build mprp4x4 "$HERE/tools/rtile/samples/rtile_4x4_rp.json" && for path in composed fast; do
     l="mprp4x4-$path"; run "$l" mprp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4

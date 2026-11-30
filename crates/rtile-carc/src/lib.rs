@@ -50,6 +50,8 @@ struct SegIn {
     dvalid: usize,
     hvalid: usize,
     pvalid: usize,
+    /// Parity ports (data, header, prefix) when `Enable Parity Ports` is on.
+    par: Option<[usize; 3]>,
 }
 
 #[derive(Default)]
@@ -67,6 +69,7 @@ struct SegOut {
     pfnum: usize,
     vfnum: usize,
     vfactive: usize,
+    par: Option<[usize; 3]>,
 }
 
 struct Ports {
@@ -93,6 +96,8 @@ struct Ports {
     /// Root Port: `irq_status_o`, and the hot plug inputs (atten button, power fault, command completed, presence, MRL, interlock) when the interface is generated.
     irq_status: Option<usize>,
     hp: Option<[usize; 6]>,
+    /// PTM: manual update input; context valid, clk updated and local clock outputs.
+    ptm: Option<(usize, usize, usize, usize)>,
     rc_data: usize,
     rc_valid: usize,
     rc_wait: usize,
@@ -160,6 +165,11 @@ fn planes(io: &Io<'_>, i: usize) -> Vec<u64> {
     b.val_plane().iter().zip(b.unk_plane()).map(|(v, u)| v & !u).collect()
 }
 
+/// The 32:1 XOR parity bit of a DW (guide 4.3.1.3 / 4.3.1.4).
+fn par32(v: u32) -> u64 {
+    u64::from(v.count_ones() & 1)
+}
+
 fn bits_of(v: u64, n: usize) -> [bool; 6] {
     let mut a = [false; 6];
     for (k, x) in a.iter_mut().enumerate().take(n) {
@@ -169,9 +179,10 @@ fn bits_of(v: u64, n: usize) -> [bool; 6] {
 }
 
 impl RtileCore {
-    fn read_tx(&self, io: &mut Io<'_>) -> (Cycle, bool) {
+    fn read_tx(&self, io: &mut Io<'_>) -> (Cycle, bool, bool) {
         let mut c = Cycle::idle(self.mode);
         let mut xflag = false;
+        let mut par_bad = false;
         for (s, g) in c.0.iter_mut().enumerate() {
             let sp = &self.p.tx[s];
             g.hvalid = io.input_u64(sp.hvalid) & 1 != 0;
@@ -198,12 +209,25 @@ impl RtileCore {
                 g.hdr[k] = get_bits(&h, 32 * k, 32) as u32;
             }
             g.prfx = io.input_u64(sp.prefix) as u32;
+            if let Some([pd, ph, pp]) = sp.par {
+                // the application's parity: data with dvalid (every DW of the bus), header with hvalid, prefix with pvalid
+                let (vd, vh, vp) = (io.input_u64(pd), io.input_u64(ph), io.input_u64(pp));
+                if g.dvalid && (0..self.mode.seg_dws()).any(|k| vd >> k & 1 != par32(g.data[k])) {
+                    par_bad = true;
+                }
+                if g.hvalid && (0..4).any(|k| vh >> k & 1 != par32(g.hdr[k])) {
+                    par_bad = true;
+                }
+                if g.pvalid && vp & 1 != par32(g.prfx) {
+                    par_bad = true;
+                }
+            }
             if g.sop && io.input_has_x(sp.hdr) {
                 let un = io.input(sp.hdr).unk_plane().to_vec();
                 xflag |= (0..4).any(|k| get_bits(&un, 32 * k, 32) != 0);
             }
         }
-        (c, xflag)
+        (c, xflag, par_bad)
     }
 
     fn drive(&self, io: &mut Io<'_>, o: &RtileOut) {
@@ -234,6 +258,17 @@ impl RtileCore {
             io.set_output(sp.pfnum, u64::from(g.func & 7));
             io.set_output(sp.vfnum, u64::from(g.vf_num & 0x7ff));
             io.set_output(sp.vfactive, u64::from(g.vf_active));
+            if let Some([pd, ph, pp]) = sp.par {
+                let dws = self.mode.seg_dws();
+                io.set_output(pd, (0..dws).fold(0u64, |a, k| a | par32(if g.valid() { g.data[k] } else { 0 }) << k));
+                io.set_output(ph, (0..4).fold(0u64, |a, k| a | par32(if g.valid() && g.sop { g.hdr[k] } else { 0 }) << k));
+                io.set_output(pp, par32(if g.sop && g.pvalid { g.prfx } else { 0 }));
+            }
+        }
+        if let Some((_, cv, cu, lc)) = p.ptm {
+            io.set_output(cv, u64::from(o.ptm_valid));
+            io.set_output(cu, u64::from(o.ptm_updated));
+            io.set_output(lc, o.ptm_clock);
         }
         let pack = |v: &[bool; 6], base: usize| (0..3).fold(0u64, |a, k| a | u64::from(v[base + k]) << k);
         io.set_output(p.rx_ack[0], pack(&o.rx_ack, 0));
@@ -309,6 +344,10 @@ impl Foreign for RtileCore {
         let cfg_cii = init.param_int("CII").unwrap_or(0) != 0;
         cfg.cii = cfg_cii;
         let cfg_hp = rp && init.param_int("HOT_PLUG").unwrap_or(0) != 0;
+        let cfg_par = init.param_int("PARITY").unwrap_or(0) != 0;
+        let cfg_ptm = !rp && init.param_int("PTM").unwrap_or(0) != 0;
+        cfg.ptm = cfg_ptm;
+        cfg.clk_ps = init.param_int("CLK_PS").unwrap_or(2500) as u64;
         cfg.hot_plug = cfg_hp;
         if let Some(v) = pa("RTILE_TX_STALL=") {
             let (a, b) = v.split_once(',').unwrap_or_else(|| panic!("rtile: {}: +RTILE_TX_STALL={v}: want <period>,<low>", init.instance));
@@ -339,6 +378,7 @@ impl Foreign for RtileCore {
                 dvalid: ip(&format!("tx_st{s}_dvalid_i")),
                 hvalid: ip(&format!("tx_st{s}_hvalid_i")),
                 pvalid: ip(&format!("tx_st{s}_pvalid_i")),
+                par: cfg_par.then(|| [ip(&format!("tx_st{s}_data_par_i")), ip(&format!("tx_st{s}_hdr_par_i")), ip(&format!("tx_st{s}_prefix_par_i"))]),
             })
             .collect();
         let rx = (0..nseg)
@@ -356,6 +396,7 @@ impl Foreign for RtileCore {
                 pfnum: o(&format!("rx_st{s}_pfnum_o")),
                 vfnum: o(&format!("rx_st{s}_vfnum_o")),
                 vfactive: o(&format!("rx_st{s}_vfactive_o")),
+                par: cfg_par.then(|| [o(&format!("rx_st{s}_data_par_o")), o(&format!("rx_st{s}_hdr_par_o")), o(&format!("rx_st{s}_prefix_par_o"))]),
             })
             .collect();
         let p = Ports {
@@ -392,6 +433,7 @@ impl Foreign for RtileCore {
             rc_valid: o("hip_reconfig_readdatavalid_o"),
             rc_wait: o("hip_reconfig_waitrequest_o"),
             irq_status: rp.then(|| o("irq_status_o")),
+            ptm: cfg_ptm.then(|| (ip("ptm_manual_update_i"), o("ptm_context_valid_o"), o("clk_updated_o"), o("ptm_local_clock_o"))),
             hp: cfg_hp.then(|| {
                 [ip("sys_atten_button_pressed_i"), ip("sys_pwr_fault_det_i"), ip("sys_cmd_cpled_int_i"), ip("sys_pre_det_state_i"), ip("sys_mrl_sensor_state_i"), ip("sys_eml_interlock_engaged_i")]
             }),
@@ -429,7 +471,7 @@ impl Foreign for RtileCore {
             return;
         }
         let p = &self.p;
-        let (tx, x_tx_ctl) = self.read_tx(io);
+        let (tx, x_tx_ctl, tx_par_bad) = self.read_tx(io);
         let cnt_h = io.input_u64(p.rx_cnt[0]);
         let cnt_d = io.input_u64(p.rx_cnt[1]);
         let mut rx_cnt = [0u32; 6];
@@ -469,6 +511,8 @@ impl Foreign for RtileCore {
                 ptile_carc::rp::HotIn { atten: b(0), pwr_fault: b(1), cmd_cpled: b(2), pre_det: b(3), mrl: b(4), emi: b(5) }
             }),
             x_tx_ctl,
+            tx_par_bad,
+            ptm_manual: p.ptm.is_some_and(|(m, ..)| io.input_u64(m) & 1 != 0),
         };
         let out = self.shell.tick(&inp);
         self.drive(io, &out);

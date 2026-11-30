@@ -50,3 +50,5 @@ tools/avalon/__pycache__/
 crates/tilelink-carc/Cargo.toml
 crates/tilelink-carc/Cargo.lock
 tools/tilelink/__pycache__/
+crates/hbm3-carc/Cargo.toml
+crates/hbm3-carc/Cargo.lock

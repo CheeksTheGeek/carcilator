@@ -115,7 +115,7 @@ chk!(t_rp, Rule::tRP, [], |bad| {
     let a = b.cur;
     let bk = k(0, 0, 0);
     b.act(a, bk, 1);
-    let p = a + 2 + 107; // a falling edge: the ACT lands on a rising edge for an odd gap
+    let p = a + 2 + 127; // a falling edge: the ACT lands on a rising edge for an odd gap
     b.pre(p, bk);
     let g = pick(lim(&b, Rule::tRP), bad, 1);
     b.act(p + g - 2, bk, 2);

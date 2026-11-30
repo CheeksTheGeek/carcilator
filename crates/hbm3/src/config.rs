@@ -55,7 +55,7 @@ impl Default for Vendor {
         Vendor {
             tras_ps: 30_000,
             trp_ps: 14_000,
-            trc_ps: 44_000,
+            trc_ps: 48_000,
             trcdrd_ps: 14_000,
             trcdwr_ps: 10_000,
             trrdl_ps: 4_000,

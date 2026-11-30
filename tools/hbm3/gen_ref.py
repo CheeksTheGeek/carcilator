@@ -234,7 +234,7 @@ with open(f"{ROOT}/docs/ref/hbm3/timing.toml", "w") as f:
 # NOT any vendor's. A user configuring a real part overrides them (`hbm3::Config::vendor`).
 VP = [  # name, value, unit, relation / why
     ("tRAS", 30.0, "ns", "min; must fit MR4 RAS (4..63 nCK) at every data rate (63 x 0.5 ns = 31.5 ns at 8 Gb/s)"),
-    ("tRP", 14.0, "ns", ""), ("tRC", 44.0, "ns", "= tRAS + tRP"), ("tRCDRD", 14.0, "ns", ""), ("tRCDWR", 10.0, "ns", ""),
+    ("tRP", 14.0, "ns", ""), ("tRC", 48.0, "ns", "> tRAS + tRP so that tRC binds on its own"), ("tRCDRD", 14.0, "ns", ""), ("tRCDWR", 10.0, "ns", ""),
     ("tRRDL", 4.0, "ns", ""), ("tRRDS", 2.0, "ns", ""), ("tFAW", 16.0, "ns", "no more than 4 ACT/REFpb in tFAW (note 10)"),
     ("tRTP", 4, "nCK", "MR5 range 2..15"), ("tWR", 14.0, "ns", "MR3 WR >= RU(tWR/tCK)"),
     ("tCCDR", 3, "nCK", "note 17: tCCDS+1 to 2 nCK supported range; vendor datasheet; 3 = tCCDS+1"),

@@ -237,7 +237,7 @@ fn rounding_rules_per_data_rate() {
         assert_eq!(ch.limit_hc(Rule::tRRDL).unwrap(), 2 * ceil(4000));
         assert_eq!(ch.limit_hc(Rule::tRRDS).unwrap(), 2 * ceil(2000));
         assert_eq!(ch.limit_hc(Rule::tFAW).unwrap(), 2 * ceil(16000));
-        assert_eq!(ch.limit_hc(Rule::tRC).unwrap(), 2 * ceil(44000));
+        assert_eq!(ch.limit_hc(Rule::tRC).unwrap(), 2 * ceil(48000));
         // tRAS / tRP: N = 0.5 x RU(2 t / tCK) in half cycles
         assert_eq!(ch.limit_hc(Rule::tRAS).unwrap(), (2 * 30000u64).div_ceil(t));
         assert_eq!(ch.limit_hc(Rule::tRP).unwrap(), (2 * 14000u64).div_ceil(t));

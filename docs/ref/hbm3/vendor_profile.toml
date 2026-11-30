@@ -17,10 +17,10 @@ why = ""
 
 [[vendor_default]]
 name = "tRC"
-value = 44.0
+value = 48.0
 unit = "ns"
 defined_here = true
-why = "= tRAS + tRP"
+why = "> tRAS + tRP so that tRC binds on its own"
 
 [[vendor_default]]
 name = "tRCDRD"

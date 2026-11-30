@@ -135,7 +135,22 @@ impl CheckCfg {
     /// A Gen 1x2 line: the Gen 1 limits with the SKP interval counted per lane (2 x 354 symbols plus half a maximum data packet, 1258 lane ticks, defined here; the
     /// specification states only the transmitter algorithm Y / 354 per lane, README 8).
     pub fn gen1x2() -> CheckCfg {
-        CheckCfg { x2: true, skp_limit: 1258, ..CheckCfg::default() }
+        let mut c = CheckCfg { x2: true, skp_limit: 1258, ..CheckCfg::default() };
+        c.scale_ticks(2, 1);
+        c
+    }
+
+    /// The limits counted in ticks, times `num / den`: a Gen 1x2 checker ticks once per striped symbol (1000 ps, half a lane tick), so a limit of the x1 line (2000 ps ticks)
+    /// doubles when the width is two lanes and halves again when it falls back; Gen 2x2 keeps its 825 ps tick (README 7.14).
+    pub fn scale_ticks(&mut self, num: u64, den: u64) {
+        let f = |v: u64| v * num / den;
+        self.portcap_timeout = f(self.portcap_timeout);
+        self.warm_class = f(self.warm_class);
+        self.treset = (f(self.treset.0), f(self.treset.1));
+        self.treset_delay = (f(self.treset_delay.0), f(self.treset_delay.1));
+        self.treset_end_slack = f(self.treset_end_slack);
+        self.poll_timeout = f(self.poll_timeout);
+        self.act_timeout = f(self.act_timeout);
     }
 
     /// A Gen 2x2 line: the Gen 2 limits counted in 825 ps lane ticks (one tick carries one symbol of each lane). The SKP limit stays 2352 lane ticks (2 x 40 blocks plus one maximum
@@ -2656,6 +2671,7 @@ impl Checker {
         self.cfg.x2 = x2;
         if !self.cfg.gen2 {
             self.cfg.skp_limit = if x2 { 1258 } else { 1808 };
+            if x2 { self.cfg.scale_ticks(2, 1) } else { self.cfg.scale_ticks(1, 2) }
         }
         let g = self.cfg.gen2;
         self.restart(g, t_ps);

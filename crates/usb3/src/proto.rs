@@ -1472,6 +1472,11 @@ impl Host {
         if self.stats.done {
             return;
         }
+        if self.mac.stats.lb_exits > 0 {
+            // a loopback run (the Loopback bit of the host's TS2, `Mac::set_loopback_master`) ends when the Loopback LFPS exit handshake is done
+            self.stats.done = true;
+            return;
+        }
         if self.cur.is_none() {
             if !(self.mac.in_u0() || self.mac.ux_state().is_some()) || self.addr_pending_wait() {
                 return;

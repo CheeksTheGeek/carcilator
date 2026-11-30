@@ -286,6 +286,10 @@ pub struct Timing {
     pub polling_repeat: u64,
     pub u1_exit_burst: u64,
     pub u2_exit_burst: u64,
+    /// Loopback master: send BRST probes until the slave's echo comes back before the program starts (the entry handshake, README 7.16); off = the program starts at once.
+    pub lb_wait_slave: bool,
+    /// Loopback slave: stay in Polling.Idle this many ticks longer before entering Loopback (a slave that is late: the race the entry handshake covers).
+    pub lb_slave_late: u64,
     pub skp_interval: u32,
     /// SuperSpeedPlus Gen 2x1 operation (128b/132b, 4-bit sequence numbers, Type 1 / Type 2 credits).
     pub gen2: bool,
@@ -347,6 +351,8 @@ impl Timing {
             polling_repeat: us2(10),
             u1_exit_burst: us2(1),
             u2_exit_burst: us2(81),
+            lb_wait_slave: true,
+            lb_slave_late: 0,
             skp_interval: 640,
             gen2: true,
             tick_ps: G2_TICK_PS,
@@ -405,6 +411,8 @@ impl Default for Timing {
             polling_repeat: 5000,
             u1_exit_burst: 480,
             u2_exit_burst: 40_500,
+            lb_wait_slave: true,
+            lb_slave_late: 0,
             skp_interval: 354,
             gen2: false,
             tick_ps: TICK_PS,
@@ -2145,6 +2153,9 @@ impl Mac {
                     return true;
                 }
                 if lf & 4 != 0 {
+                    if self.now - self.t_st < self.cfg.lb_slave_late {
+                        return false;
+                    }
                     self.lb_enter(false);
                     return true;
                 }

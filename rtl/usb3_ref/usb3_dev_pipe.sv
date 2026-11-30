@@ -80,6 +80,7 @@ module usb3_dev_pipe #(
   parameter integer NOTIFY_BURST = 0,      // after SET_CONFIGURATION send this many Device Notification (BUS_INTERVAL_ADJUSTMENT) header packets back to back: that many header packets are outstanding, bounded by the host's credits
   parameter integer CAP2     = 1,          // with NEG: highest PHY capability is Gen 2x1 (0: Gen 1x1, falls back to Gen 1)
   parameter integer X2       = 0,          // with NEG: the highest PHY capability is dual-lane (Table 7-13 b6): with CAP2 0 Gen 1x2
+  parameter integer LOOP_LATE = 0,        // a loopback slave stays in Polling.Idle this many cycles longer before Loopback.Active (the race of README 7.16)
   parameter integer FB       = 0           // with NEG: a Polling.Active / Configuration / Idle timeout of a Gen 2x2 port goes to Polling.PortMatch with the next capability of Table 7-15 (Gen 2x1)
 ) (
   input  logic        pclk,
@@ -126,13 +127,13 @@ module usb3_dev_pipe #(
   input  logic        rx_start_block,
   input  logic [3:0]  rx_sync_header,
   input  logic        rx_data_valid,
-  input  logic [5:0]  fault
+  input  logic [6:0]  fault
 );
   // ---- constants ----
   localparam [7:0] K_COM = 8'hBC, K_SKP = 8'h3C, K_SDP = 8'h5C, K_EDB = 8'h7C, K_SHP = 8'hFB, K_END = 8'hFD, K_SLC = 8'hFE, K_EPF = 8'hF7;
   localparam integer S_RST = 0, S_RXD_Q = 1, S_RXD_A = 2, S_POLL_LFPS = 4, S_POLL_EQ = 5, S_POLL_ACT = 6, S_POLL_CFG = 7, S_POLL_IDLE = 8, S_U0 = 9,
                      S_UX = 10, S_REC_ACT = 11, S_REC_CFG = 12, S_REC_IDLE = 13, S_INACT = 14, S_UX_ENTER = 15, S_UX_EXIT = 17,
-                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20, S_PNEG = 21, S_TO = 22, S_COMP = 23;
+                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20, S_PNEG = 21, S_TO = 22, S_COMP = 23, S_LOOP = 24, S_LOOP_X = 25;
   localparam integer U_NONE = 0, U_IDLE = 1, U_TS1 = 2, U_TS2 = 3, U_TSEQ = 4, U_SKP = 5, U_LC = 6, U_HP = 7, U_DPP = 8,
                      U_SYNC = 9, U_SDS = 10, U_PAD = 11, U_DPH = 12;   // Gen 2 units
   // Gen 2 symbol modes (scrambler handling of one symbol): scrambled, bypass, bypass + advance, TS symbol 14 / 15, last SYNC symbol (reseed), SKP seed symbols
@@ -163,6 +164,13 @@ module usb3_dev_pipe #(
   logic [8:0] tsr [0:15];
   integer ts_consec, after_first, idle_consec;
   logic [7:0] ts_last_lf;
+  logic       pol0, pol1;   // lane polarity inversion found in Polling.RxEQ (6.4.2.1, 6.13.7: per lane): RxPolarity of lane 0 / lane 1
+  // Loopback slave (7.5.11, 6.8.4.1; Gen 1x1, loopback in the 8b domain, defined here as in crates/usb3/src/mac/loopback.rs)
+  logic [7:0] l_ec, l_berc_ec, l_out_d;
+  logic       l_out_k, l_bert, l_pend_com, l_lock, l_exit_peer;
+  logic [1:0] l_berc_i;
+  logic [15:0] l_lfsr;
+  integer     l_bdat, l_bcnt, l_brst, l_exits;
   logic       ts_last_two, ts_seen_any, first_seen;
   logic [15:0] r_lfsr;
   // ---- dual lane (Gen 1x2, USB 3.2 6.13): lane 1 has its own scrambler (seed 8000h), ordered sets go out on both lanes, packets are striped one symbol per lane, the receiver
@@ -1438,6 +1446,45 @@ module usb3_dev_pipe #(
     end
   endtask
 
+  // Loopback.Active, slave: one received symbol (K code, value) is retransmitted unchanged one clock later, except the BERT commands of 6.8.4.1: BRST (COM K28.7) clears EC and
+  // sets the LFSR to FFFFh, BDAT (scrambled zero from FFh) is compared with the sequence (a difference counts in EC, held at FFh), BERC (four K28.3) is replaced by BCNT (K28.3
+  // K28.3 EC EC, EC not scrambled). The LFSR advances with every symbol but SKP (the K28.7 of a BRST included: it does not, defined here). The slave starts at its first COM.
+  // Faults 64: the BERC is looped back as received (U3-B1), 65: the BCNT carries EC + 1 (U3-B3), 66: the 200th BDAT symbol is sent back corrupted and counted (U3-B4).
+  task automatic loop_sym(input k, input [7:0] d);
+    logic [7:0] want;
+    begin
+      l_out_d = d; l_out_k = k;
+      if (k && d == K_COM) begin
+        l_lfsr = 16'hffff; l_pend_com = 1; l_lock = 1;
+      end else if (!l_lock) begin
+        l_out_d = 8'h00; l_out_k = 1'b0;
+      end else if (k && d == 8'hFC && l_pend_com) begin
+        l_pend_com = 0; l_bert = 1; l_ec = 0; l_berc_i = 0; l_brst = l_brst + 1;
+      end else if (k && d == K_SKP) begin
+      end else if (k && d == 8'h7C && l_bert) begin
+        l_pend_com = 0; l_lfsr = lfsr_adv(l_lfsr);
+        if (l_berc_i == 0) l_berc_ec = l_ec;
+        if (fault != 7'd64) begin
+          if (l_berc_i < 2) begin l_out_d = 8'h7C; l_out_k = 1'b1; end
+          else begin l_out_d = (fault == 7'd65) ? l_berc_ec + 8'd1 : l_berc_ec; l_out_k = 1'b0; end
+        end
+        l_berc_i = l_berc_i + 2'd1;
+        if (l_berc_i == 0) l_bcnt = l_bcnt + 1;
+      end else if (!k && l_bert) begin
+        l_pend_com = 0;
+        want = lfsr_mask(l_lfsr); l_lfsr = lfsr_adv(l_lfsr);
+        l_bdat = l_bdat + 1;
+        if (d != want && l_ec != 8'hff) l_ec = l_ec + 8'd1;
+        if (fault == 7'd66 && l_bdat == 200) begin
+          if (l_ec != 8'hff) l_ec = l_ec + 8'd1;
+          l_out_d = d ^ 8'h01;
+        end
+      end else begin
+        l_pend_com = 0; l_lfsr = lfsr_adv(l_lfsr);
+      end
+    end
+  endtask
+
   task automatic on_hp();
     logic [15:0] c, w;
     integer k;
@@ -2398,7 +2445,7 @@ module usb3_dev_pipe #(
     scd1c = 0; scd2c = 0; scd_tx_units = 0; scd_tx_after_rx = 0; scd2_tx_after_rx = 0; lb_n = 0; lb_acc = 0; lb_synced = 0; pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0;
     remote_credit1 = 0; local_free1 = 4; tx_cred_idx1 = 0; rx_cred_idx1 = 0; got_cred1 = 0;
     t_scr1 = G2_SEED1; r_scr1 = G2_SEED1; tx_dc1 = 0; tx_bal1 = 0; rg_ctl1 = 0; rg_idx1 = 0; rg_kind1 = 0; hb_n = 0; hdr_left = 0; x_sb1 = 0; x_sh1 = 4'b0011;
-    fb_pend = 0; x2_on = 0; x2_pwr = 0; rx_aligned = 0; rx_in_os = 0; w2_unit = 0; o_txdet_prev = 0; t_lfsr1 = 16'h8000; skp_nth = 0; idle_nth = 0; lf1_n = 0; x_d1 = 0; x_k1 = 0; o_pd1 = 4'd2; o_txei1 = 1; o_txdet1 = 0;
+    fb_pend = 0; pol0 = 0; pol1 = 0; x2_on = 0; x2_pwr = 0; rx_aligned = 0; rx_in_os = 0; w2_unit = 0; o_txdet_prev = 0; t_lfsr1 = 16'h8000; skp_nth = 0; idle_nth = 0; lf1_n = 0; x_d1 = 0; x_k1 = 0; o_pd1 = 4'd2; o_txei1 = 1; o_txdet1 = 0;
     x2_rx_reset();
     for (k_i = 0; k_i < 8; k_i = k_i + 1) dl1[k_i] = 15'h0200;
     fault25_done = 0; fault26_done = 0; fault27_done = 0; fault30_done = 0; fault31_done = 0; fault33_done = 0; fault34_done = 0; fault35_done = 0; fault20_done = 0; fault23_done = 0; fault24_done = 0; fault28_done = 0;
@@ -2412,6 +2459,12 @@ module usb3_dev_pipe #(
     if (dbg && st == S_PNEG && ng != ng_prev) begin $display("DBG cyc=%0d neg ng %0d -> %0d scd=%0d/%0d units=%0d", cyc, ng_prev, ng, scd1c, scd2c, scd_tx_units); ng_prev = ng; end
     ev_hp = 0; ev_lc = 0; ev_dpp = 0;
     lfps_now = !rx_elec_idle && !rx_valid;
+    // Gen 1 lane polarity (6.4.2.1): in Polling.RxEQ the D10.2 symbols of the TSEQ ordered set arrive as D21.5 (B5h) on an inverted lane; the receiver inverts that lane (per lane in Gen 1x2,
+    // 7.5.4.7.1 / 6.13.7), before TSEQ symbols 1..15 are used. Fault 67: the RTL does not (the training never completes).
+    if (st == S_POLL_EQ && !g2 && fault != 7'd67) begin
+      if (rx_valid && !rx_data_k && rx_data == 8'hB5) pol0 = 1;
+      if (x2_on && rx_valid1 && !rx_data_k1 && rx_data1 == 8'hB5) pol1 = 1;
+    end
     if (lfps_now) begin
       if (!lf_rx_prev) lf_rx_start = cyc;
       lf_rx_len = lf_rx_len + 1;
@@ -2430,6 +2483,7 @@ module usb3_dev_pipe #(
     lf_rx_prev = lfps_now;
     if (x2_on && g2) x2g2_rx_cycle();
     else if (x2_on) x2_rx_cycle();
+    else if (st == S_LOOP) rp_st = 0;
     else if (rx_valid) begin
       if (g2) rx_symbol2(rx_data, rx_start_block, rx_sync_header);
       else rx_symbol(rx_data_k, rx_data);
@@ -2479,7 +2533,7 @@ module usb3_dev_pipe #(
         if (cyc == 40) begin st = S_RXD_A; t_st = cyc; det_state = 0; end
       end
       S_RXD_Q: begin
-        x2_on = 0; x2_pwr = 0;
+        x2_on = 0; x2_pwr = 0; pol0 = 0; pol1 = 0;
         o_txei = 1; o_txdet = 0;
         if (cyc - t_st >= QUIET) begin st = S_RXD_A; t_st = cyc; det_state = 0; end
       end
@@ -2609,11 +2663,16 @@ module usb3_dev_pipe #(
       end
       S_POLL_IDLE, S_REC_IDLE, S_HOT_EXIT: begin
         o_txei = 0;
-        if (u_idx >= u_len && idle_consec >= 8 && after_first >= 16) begin
+        if (u_idx >= u_len && idle_consec >= 8 && after_first >= 16 && !(st == S_POLL_IDLE && ts_last_lf[2] && !ts_last_lf[0] && !g2 && !x2_on && cyc - t_st < LOOP_LATE)) begin
           if (st == S_HOT_EXIT) begin
             reset_function();
             enter_u0(0);
             emit_u0();
+          end else if (st == S_POLL_IDLE && ts_last_lf[2] && !ts_last_lf[0] && !g2 && !x2_on) begin
+            // the TS2 ordered sets of the Configuration substate carried the Loopback bit: this port is the loopback slave (7.5.4.10.2, 7.5.11)
+            st = S_LOOP; t_st = cyc; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
+            o_txei = 1;   // no symbol this clock (the data is ignored): electrical idle until the first symbol to retransmit
+            l_ec = 0; l_berc_ec = 0; l_bert = 0; l_pend_com = 0; l_lock = 0; l_berc_i = 0; l_lfsr = 16'hffff; l_bdat = 0; l_bcnt = 0; l_brst = 0;
           end else if (ts_last_lf[0] && ever_u0) begin
             // the TS2 ordered sets of the Configuration substate carried the Reset bit: Hot Reset (7.5.12)
             hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0;
@@ -2768,6 +2827,30 @@ module usb3_dev_pipe #(
           end
         end
       end
+      S_LOOP: begin
+        // Loopback.Active, slave (7.5.11.3): retransmit one clock later (electrical idle while nothing arrives); the master's Loopback LFPS exit handshake (an LFPS burst) ends it
+        o_txdet = 0;
+        o_txei = !rx_valid;
+        if (rx_valid) begin
+          loop_sym(rx_data_k, rx_data);
+          if (l_lock) begin tx_data <= l_out_d; tx_data_k <= l_out_k; end else o_txei = 1;
+        end
+        if (lfps_now && lf_rx_len >= 150) begin
+          st = S_LOOP_X; t_st = cyc; l_exit_peer = 0; o_txei = 1; o_txdet = 1;
+        end
+      end
+      S_LOOP_X: begin
+        // Loopback.Exit (7.5.11.4): answer with an LFPS burst of the U2 length (6.9.2: 80 us .. 2 ms, defined here 81 us) and leave when the master's burst has ended; Rx.Detect then
+        o_txei = 1; o_txdet = !pd_wait;
+        if (lfps_now) l_exit_peer = 1;
+        if (!pd_wait && cyc - t_st >= 40500 && !lfps_now && (l_exit_peer || cyc - t_st >= 1000000)) begin
+          o_txdet = 0; l_exits = l_exits + 1;
+          o_pd = 4'd2; pd_wait = 1;
+        end else if (pd_wait && phy_status) begin
+          pd_wait = 0;
+          st = S_RXD_Q; t_st = cyc;
+        end
+      end
       S_UX_EXIT: begin
         o_txei = 1; o_txdet = 1;
         if (lfps_now) exit_peer_seen = 1;
@@ -2790,7 +2873,7 @@ module usb3_dev_pipe #(
     tx_ones_zeros <= o_toz;
     tx_detect_rx <= o_txdet;
     rx_termination <= o_term;
-    rx_polarity <= 1'b0;
+    rx_polarity <= pol0;
     rate <= o_rate;
     // lane 1 (PIPE Table 10-1 per-lane pins): it follows lane 0's power state once the port is two-lane (x2_pwr: from the end of Polling.PortMatch), P2 and electrical idle before; LFPS is
     // lane 0's (TxDetectRx/Loopback is per lane here), fault 61 lets lane 1 send the first three LFPS bursts of Polling too (U3-W4)
@@ -2806,6 +2889,6 @@ module usb3_dev_pipe #(
     dl1[0] = {x_sh1, x_sb1, o_txei1, x_k1, x_d1};
     dsel = (fault == 6'd58) ? 4 : (fault == 6'd62) ? 3 : 0;
     dl_use = dl1[dsel];
-    power_down1 <= o_pd1; tx_data1 <= dl_use[7:0]; tx_data_k1 <= dl_use[8]; tx_elec_idle1 <= dl_use[9]; tx_start_block1 <= dl_use[10]; tx_sync_header1 <= dl_use[14:11]; tx_detect_rx1 <= o_txdet1; rx_termination1 <= o_term; rx_polarity1 <= 1'b0;
+    power_down1 <= o_pd1; tx_data1 <= dl_use[7:0]; tx_data_k1 <= dl_use[8]; tx_elec_idle1 <= dl_use[9]; tx_start_block1 <= dl_use[10]; tx_sync_header1 <= dl_use[14:11]; tx_detect_rx1 <= o_txdet1; rx_termination1 <= o_term; rx_polarity1 <= pol1;
   end
 endmodule

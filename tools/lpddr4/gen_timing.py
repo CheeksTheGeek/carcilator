@@ -138,9 +138,12 @@ p("tWLMRD", "min", T144, "tWLMRD", nck=40, combine="nck")
 p("tWLO", "max", T144, "tWLO", ns=ns(20), combine="ns")
 p("tCKPRDQS", "min", T144, "max(7.5ns,4nCK)", ns=ns(7.5), nck=4)
 p("tCKPSTDQS", "min", T144, "max(7.5ns,4nCK)", ns=ns(7.5), nck=4)
-for r, h in [(1600, 150), (2400, 100), (3200, 75), (4267, 50)]:
-    p("tWLH", "min", "Table 145 (p.215)", "Writelevelingholdtime", ns=h, combine="ns", rates=[r] if r != 2400 else [2133, 2667])
-    p("tWLS", "min", "Table 145 (p.215)", "Writelevelingsetuptime", ns=h, combine="ns", rates=[r] if r != 2400 else [2133, 2667])
+# Table 145 has the columns 1600 | 2400 | 3200 | 4266. A data rate with no column of its own takes the next lower column (defined here:
+# 533/1066 -> 1600, 2133/2667 -> 2400 as before, 3733 -> 3200); the lower column is the stricter of the neighbours.
+for cols, h in [([533, 1066, 1600], 150), ([2133, 2667], 100), ([3200, 3733], 75), ([4267], 50)]:
+    nt = "rates without their own column of Table 145 take the next lower column (defined here)" if len(cols) > 1 else ""
+    p("tWLH", "min", "Table 145 (p.215)", "Writelevelingholdtime", ns=h, combine="ns", rates=cols, note=nt)
+    p("tWLS", "min", "Table 145 (p.215)", "Writelevelingsetuptime", ns=h, combine="ns", rates=cols, note=nt)
 # ---- training commands
 p("tMPCWR_add", "min", "Table 151 (p.229)", "tRCD+3nCK", nck=3, combine="nck", note="tMPCWR = tRCD + 3 nCK after tXP")
 p("tOSCO", "min", "Table 153 (p.234)", "Max(40ns,8nCK)", ns=ns(40), nck=8)

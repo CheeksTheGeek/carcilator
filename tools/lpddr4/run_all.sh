@@ -50,12 +50,24 @@ if [ -z "${SKIP_NEG:-}" ]; then
     timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG="$n" > "$d.neg$n.log" 2>&1
     got=$(grep '^LPDDR4 RULE-COUNT' "$d.neg$n.log" | sed 's/^LPDDR4 RULE-COUNT \[[^]]*\] //; s/: [0-9]*$//' | sort -u | paste -sd, -)
     want_s=$(echo "$want" | tr ',' '\n' | sort -u | paste -sd, -)
-    if [ "$got" = "$want_s" ]; then
+    if grep -q '^LPDDR4 NEG-UNKNOWN' "$d.neg$n.log"; then
+      echo "NEG $n: FAILED: the controller has no such deliberate violation (see $d.neg$n.log)"; fail=1
+    elif [ "$got" = "$want_s" ]; then
       echo "NEG $n: reports exactly $got"
     else
       echo "NEG $n: FAILED: reported '$got', expected '$want_s' (see $d.neg$n.log)"; fail=1
     fi
   done
+fi
+if [ -z "${SKIP_NEG:-}" ]; then
+  # gate self-test: a bogus NEG id must be rejected by the controller, report no rule, and so fail an expectation naming a rule
+  NEG_BOGUS=${NEG_BOGUS:-99}
+  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG="$NEG_BOGUS" > "$d.neg$NEG_BOGUS.log" 2>&1
+  if grep -q '^LPDDR4 NEG-UNKNOWN' "$d.neg$NEG_BOGUS.log" && ! grep -q '^LPDDR4 RULE-COUNT' "$d.neg$NEG_BOGUS.log"; then
+    echo "NEG $NEG_BOGUS (bogus id): rejected as expected"
+  else
+    echo "NEG $NEG_BOGUS (bogus id): FAILED: the gate accepted an id that does not exist (see $d.neg$NEG_BOGUS.log)"; fail=1
+  fi
 fi
 [ $fail = 0 ] && echo "E2E-LPDDR4: ALL PASS" || echo "E2E-LPDDR4: FAILURES"
 exit $fail

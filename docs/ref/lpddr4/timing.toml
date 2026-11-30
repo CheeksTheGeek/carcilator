@@ -946,8 +946,9 @@ name = "tWLH"
 bound = "min"
 ns = 150
 combine = "ns"
-rates = [1600]
+rates = [533, 1066, 1600]
 src = "JESD209-4E Table 145 (p.215)"
+note = "rates without their own column of Table 145 take the next lower column (defined here)"
 verified = true
 
 [[param]]
@@ -955,8 +956,9 @@ name = "tWLS"
 bound = "min"
 ns = 150
 combine = "ns"
-rates = [1600]
+rates = [533, 1066, 1600]
 src = "JESD209-4E Table 145 (p.215)"
+note = "rates without their own column of Table 145 take the next lower column (defined here)"
 verified = true
 
 [[param]]
@@ -966,6 +968,7 @@ ns = 100
 combine = "ns"
 rates = [2133, 2667]
 src = "JESD209-4E Table 145 (p.215)"
+note = "rates without their own column of Table 145 take the next lower column (defined here)"
 verified = true
 
 [[param]]
@@ -975,6 +978,7 @@ ns = 100
 combine = "ns"
 rates = [2133, 2667]
 src = "JESD209-4E Table 145 (p.215)"
+note = "rates without their own column of Table 145 take the next lower column (defined here)"
 verified = true
 
 [[param]]
@@ -982,8 +986,9 @@ name = "tWLH"
 bound = "min"
 ns = 75
 combine = "ns"
-rates = [3200]
+rates = [3200, 3733]
 src = "JESD209-4E Table 145 (p.215)"
+note = "rates without their own column of Table 145 take the next lower column (defined here)"
 verified = true
 
 [[param]]
@@ -991,8 +996,9 @@ name = "tWLS"
 bound = "min"
 ns = 75
 combine = "ns"
-rates = [3200]
+rates = [3200, 3733]
 src = "JESD209-4E Table 145 (p.215)"
+note = "rates without their own column of Table 145 take the next lower column (defined here)"
 verified = true
 
 [[param]]

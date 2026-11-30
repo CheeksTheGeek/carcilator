@@ -93,10 +93,7 @@ impl Timings {
     /// The limit `name` at clock period `tck_ps` (ps; panics for an unknown name: the registry test pins every name).
     pub fn ps(&self, name: &str, max: bool, tck_ps: i64) -> i64 {
         let p = self.row(name, max).unwrap_or_else(|| panic!("lpddr4: no timing row {name} (max = {max}) for {self:?}"));
-        let v = p.ps(tck_ps);
-        #[cfg(feature = "mutation")]
-        let v = crate::mutation::apply(name, v, tck_ps);
-        v
+        p.ps(tck_ps)
     }
 
     pub fn min_ps(&self, name: &str, tck_ps: i64) -> i64 {

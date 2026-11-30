@@ -2,8 +2,9 @@
 //! Test-only mutation hook (cargo feature `mutation`; see `tools/lpddr4/mutate.sh`).
 //!
 //! `LPDDR4_MUTATE=<limit name>:<ps|ck>:<+1|-1>` offsets ONE named limit of the checker by one picosecond or one clock period (the
-//! clock period of the evaluation) after it was resolved. Every limit goes through [`apply`] (the timing rows through
-//! `Timings::ps`, derived limits and literals through `Device::lim`). `LPDDR4_MUTATE_MARK=<file>` is written when the named limit
+//! clock period of the evaluation) after it was resolved. The only call site of [`apply`] is `Device::lim` (the
+//! checker passes every limit it enforces through it, directly or through `Device::need`); `Timings::ps` stays unmutated, so the tests'
+//! expected boundaries are never shifted and no limit is offset twice. `LPDDR4_MUTATE_MARK=<file>` is written when the named limit
 //! was used at least once (the runner tells a no-op mutation from a survivor with it).
 
 use std::sync::OnceLock;

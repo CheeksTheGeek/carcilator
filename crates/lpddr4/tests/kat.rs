@@ -154,3 +154,38 @@ fn mode_register_reset_values_follow_table_7() {
     assert_eq!(m.shared[15], 0x55);
     assert_eq!(m.shared[20], 0x55);
 }
+
+/// Every timing row the checker looks up by a literal name exists for every data rate, width and density (a missing row panics the model
+/// at run time: tWLH had no row for 533, 1066 and 3733).
+#[test]
+fn every_looked_up_timing_row_exists_for_every_configuration() {
+    let dir = format!("{}/src", env!("CARGO_MANIFEST_DIR"));
+    let mut looked: BTreeSet<(String, bool)> = BTreeSet::new();
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_none_or(|x| x != "rs") || p.ends_with("generated.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&p).unwrap();
+        for (pat, max) in [("min_ps(", false), ("max_ps(", true)] {
+            for (i, _) in text.match_indices(pat) {
+                let rest = &text[i + pat.len()..];
+                let arg = rest.split(')').next().unwrap();
+                if let Some(q) = arg.split('"').nth(1).filter(|q| q.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') && arg.matches('"').count() == 2) {
+                    looked.insert((q.to_string(), max));
+                }
+            }
+        }
+    }
+    assert!(looked.len() > 40, "the scan found only {} names", looked.len());
+    for (name, max) in &looked {
+        for rate in [533, 1066, 1600, 2133, 2667, 3200, 3733, 4267] {
+            for width in [16, 8] {
+                for density in [1, 2, 3, 4, 6, 8, 12, 16] {
+                    let t = lpddr4::spec::Timings::new(rate, width, density);
+                    assert!(t.row(name, *max).is_some(), "no timing row {name} (max = {max}) for rate {rate} x{width} {density} Gb");
+                }
+            }
+        }
+    }
+}

@@ -575,7 +575,7 @@ module lpddr4_ref_ctrl #(
       27: begin raw_act(0, 1); go(4, stamp + P_TRAS); raw_col(0, 0, 0); go(2, stamp + P_RD2PRE - 1); raw_pre(0, 0); end
       28: begin raw_act(0, 1); go(2, stamp + P_TRAS + 6); raw_pre(0, 1); go(4, stamp + P_TRPAB - 1); raw_act(0, 2); end
       29: begin raw_act(0, 1); go(4, stamp + P_TRCD); raw_col(0, 0, 0); go(4, last_rd + P_RD2WR - 1); fill(0, 1, 0); raw_col(1, 0, 16); wr_data(16); end
-      default: begin end
+      default: $display("LPDDR4 NEG-UNKNOWN %0d: no such deliberate violation", n);
     endcase
     idle(300);
   endtask

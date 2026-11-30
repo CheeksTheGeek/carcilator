@@ -8,6 +8,7 @@
 # the device report exactly that rule and no other.
 # Usage: tools/hbm3/run_all.sh <scratch dir>
 # Env: HEIGHTS (stack height:die Gb list of the extra configurations, default "4:8 12:16 16:32"), RATES (default "48 52 56 60 64 68 72 76 80"), NTXN (default 1500), NEG_RULES, NEG_NTXN (600), SKIP_NEG=1, SKIP_EXTRA=1, NEG_ONLY=1, RUN_TIMEOUT (s, 900).
+#      LONG=1: also a soak run of every data rate (+SEED=7 +NTXN=${LONG_NTXN:-100000}, LONG_TIMEOUT s default 14400) that must PASS with VIOLATIONS: 0.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1
@@ -30,7 +31,7 @@ build() {
 
 run_pass() {
   local label=$1 d=$2 pass viol det exp
-  timeout "$RUN_TIMEOUT" taskset -c "$CPUS" "$d/obj/Vtb" > "$d.run.log" 2>&1
+  timeout "$RUN_TIMEOUT" taskset -c "$CPUS" "$d/obj/Vtb" ${3:-} > "$d.run.log" 2>&1
   pass=$(grep -m1 '^HBM3: PASS' "$d.run.log")
   viol=$(grep -m1 '^HBM3 VIOLATIONS:' "$d.run.log")
   det=$(grep -m1 '^HBM3 DEVICE-DETECTED:' "$d.run.log" | sed 's/^HBM3 DEVICE-DETECTED: //')
@@ -58,6 +59,7 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     d=$S/r$r
     if ! build "$d" "$r"; then echo "rate $r: BUILD FAILED (see $d.build.log)"; fail=1; continue; fi
     run_pass "rate $(echo "$r" | sed 's/\(.\)$/.\1/') Gb/s" "$d"
+    if [ "${LONG:-0}" = 1 ]; then RUN_TIMEOUT=${LONG_TIMEOUT:-14400} run_pass "rate $(echo "$r" | sed 's/\(.\)$/.\1/') Gb/s long" "$d" "+SEED=7 +NTXN=${LONG_NTXN:-100000}"; fi
   done
   if [ "${SKIP_EXTRA:-0}" != 1 ]; then
     # DBI, write and read data parity (PL 2), CA parity, on-die ECC pins and severity reporting

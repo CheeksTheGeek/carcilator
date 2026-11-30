@@ -44,3 +44,13 @@ boundary scan. Electrical clauses are recorded, not simulated.
 
 ## Order
 1 docs/ref/gddr4; 2 crate + checker + tests; 3 carc module + shell + reference controller E2E; 4 mutation test.
+
+## Status (phases 1-4 done)
+
+* Phase 2: 73 rules (39 spec, 2 formula, 32 defined here), each with a negative and an at-limit case (`tests/chk*.rs`, `scan.rs`, `scenario.rs`), rounding-exact boundaries per bin at clock
+  periods that leave remainders (`tests/exact.rs`), the catalogue / negative-case gate (`tests/kat.rs`).
+* Phase 3: `gddr4-carc`, `tools/gddr4/{build,run_all}.sh`, `rtl/gddr4_ref_ctrl/tb_gddr4.sv`. E2E under Carcilator: nine configurations (five density / page options at 3200, four bins, one
+  non-dividing clock), modes (DBI AC / DC read / write, preamble 2-5, WL, CL, DQ and command/address termination, mirror function), control runs, init limit runs, and one-step negative runs
+  each caught by exactly its rule; an unknown NEG id fails loudly and the checker is self-tested against a wrong expected rule.
+* Phase 4: `tools/gddr4/mutate.sh` offsets every hooked limit (47 targets, +-1): 92 killed, 2 explained equivalent (`tools/gddr4/classify_survivors.py`).
+* Not modelled / not in E2E: DLL-off operation, the frequency-change sequence (unit-tested only), boundary scan (unit-tested), tIPW / X(clock), EDC / CRC (not in this standard).

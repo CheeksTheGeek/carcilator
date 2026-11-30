@@ -427,9 +427,12 @@ fn parity_perr_and_perr_info() {
     }
     assert!(!lows.is_empty());
     let e5 = d0 + 5 * b.tck / 2;
+    // tPD clocks after the beat 5 edge (the beat is captured at the clock edge it coincides with, +- half a clock)
+    let want = e5 + t.tpd as u64 * b.tck;
     assert!(
-        lows.iter().all(|x| *x > e5 && *x <= e5 + 3 * b.tck),
-        "{lows:?} vs {e5}"
+        lows.iter().all(|x| x.abs_diff(want) <= b.tck / 2),
+        "{lows:?} vs {want} (tPD = {} clocks)",
+        t.tpd
     );
     assert_eq!(b.dev.perr_info() >> 8 & 0xff, 0x01);
 }

@@ -196,6 +196,23 @@ fn chk_tdal_write_ap() {
 }
 
 #[test]
+fn chk_aref_after_write_ap() {
+    // the auto precharge of a WRITE starts WL + BL/2 + WR after the command (tWR from the last data) and the bank is idle tRP later: an AUTO
+    // REFRESH one clock before that is reported by tRP
+    bnd(Rule::tRP, |d| {
+        let (mut b, c) = ready();
+        let t = tm(&b);
+        b.act(c, 0, 5);
+        let w = c + 30;
+        b.write(w, 0, 0, true, &DATA);
+        let n = (b.wl + 4 + b.wr + t.trp) as u64;
+        b.aref(cy(w + n, d));
+        b.run_cycles(w + n + t.trfc as u64 + 6);
+        b
+    });
+}
+
+#[test]
 fn chk_trp_read_ap() {
     bnd(Rule::tRP, |d| {
         let (mut b, c) = ready();

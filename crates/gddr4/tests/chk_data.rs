@@ -290,6 +290,16 @@ fn chk_twl_small() {
 }
 
 #[test]
+fn chk_twl_small_odd_clock() {
+    // WL 1 at tCK 1999 ps is 1999 ps < 2 ns (WL x tCK >= 2 ns for WL 1 and 2): the limit is exact in ps, 2000 ps is clean
+    bnd(Rule::tWL, |d| {
+        let tck = (2000 + d) as u32;
+        let cl = gddr4::timing::cl_min(13000, tck as u64);
+        mrs_case("GDDR4-2000", tck, 0, gddr4::mr::mr_opcode(cl, 1, 6, false))
+    });
+}
+
+#[test]
 fn chk_twl_big() {
     // WL 6 needs 5 ns: 6 x 834 = 5004 passes, 6 x 833 = 4998 does not
     bnd(Rule::tWL, |d| {

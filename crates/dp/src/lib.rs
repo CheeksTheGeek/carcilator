@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Simulator-independent DisplayPort models (VESA DisplayPort Standard 2.0; `docs/ref/dp/README.md`).
+
+pub mod aux;
+pub mod c128;
+pub mod c8b10b;
+pub mod chk;
+pub mod dpcd_table;
+pub mod link;
+pub mod lt;
+pub mod ml;
+pub mod mutation;
+pub mod mst;
+pub mod rules;
+pub mod rx;
+pub mod sdp;
+pub mod sink;
+pub mod sym;
+
+pub use chk::Checker;
+pub use rules::Rule;

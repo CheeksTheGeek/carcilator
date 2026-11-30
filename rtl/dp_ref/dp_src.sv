@@ -1,0 +1,1089 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//
+// A DisplayPort source (DPTX) for the E2E runs: an AUX_CH master (Manchester-II line coding, native transactions, retry on a missing reply, defer handling), the 8b/10b link
+// training of DP2 3.5.1.2 (clock recovery with TPS1, channel equalization with TPS2 / TPS3 / TPS4, adjust requests, rate fallback) and the SST video stream of a test pattern at
+// the logical-symbol level (BE, pixel data in transfer units with FS / FE stuffing, BS sequence, VB-ID / Mvid / Maud, the MSA packet in the vertical blanking period, per-lane
+// scrambler, two-symbol lane skew, Idle Pattern). The test pattern, the video timing (32 x 6 active, 48 x 9 total) and the framing are those of crates/dp/src/ml.rs.
+// With CODING = 1 it runs the 128b/132b flow of DP2 3.5.2.16 instead (128b/132b_TPS1, 128b/132b_TPS2, then the 128b/132b idle stream), see the second half of this file.
+//
+// +fault codes (input `fault`), each one defect that exactly one rule of crates/dp must report:
+//   1 TRAINING_PATTERN_SET written without the lane settings (DP-L1)    2 training starts at voltage swing 1 (DP-L3)     3 status read 10 us after TPS1 (DP-L4)
+//   4 status read 10 us after TPS2/3/4 (DP-L5)   5 wrong SCRAMBLING_DISABLE bit (DP-L12)   6 TRAINING_PATTERN_SET not cleared (DP-L13)   7 no ENHANCED_FRAME_EN (DP-D5)
+//   8 TPS2 used although TPS4 is supported (DP-L11)   9 capability field not read (DP-H3)   10 LINK_BW_SET 0Bh (DP-D4)   11 MAX_SWING_REACHED set at swing 2 (DP-L7)
+//   16 BS sequence BS BF BS BS (DP-M2)   17 VB-ID reserved bit (DP-M5)   18 no SR at the first BS sequence (DP-M6)   19 dummy symbol 5Ah (DP-M7)   21 BE in a blank line (DP-M9)
+//   22 MSA packet one row short (DP-M11)   23 idle BS spacing 4096 (DP-M12)   24 SS without SE (DP-M13)   25 SR every 100th BS (DP-M6)   26 reserved K28.4 (DP-M1)
+//   27 BE of lane 1 missing in line 1 (DP-M3)
+//   32 AUX request with a 20 zero preamble (DP-A2)   33 AUX request without STOP (DP-A4)   34 AUX request at 1.4 us per bit (DP-A1)
+`timescale 1ps/1ps
+
+module dp_src #(
+  parameter integer LANES   = 4,
+  parameter integer CODING  = 0,
+  parameter integer MAXRATE = 30,        // highest LINK_BW_SET the source drives (0x06 / 0x0a / 0x14 / 0x1e; 128b/132b: 1, 2, 4)
+  parameter integer SYM_PS  = 3704,      // period of lclk in ps
+  parameter integer IDLE_LEN = 8192      // Idle Pattern BS interval
+) (
+  input  wire        lclk,
+  input  wire [7:0]  fault,
+  input  wire        hpd,
+  output wire        ml_on,
+  output reg  [31:0] ml_d,
+  output reg  [3:0]  ml_k,
+  output reg  [31:0] ml_w0, ml_w1, ml_w2, ml_w3,
+  output reg  [15:0] ml_cdi,
+  output reg  [3:0]  ml_cdiv,
+  output reg  [15:0] tx_vs,                 // four bits per lane (8b/10b: the voltage swing level in bits 1:0; 128b/132b: the TX FFE preset)
+  output reg  [15:0] tx_pe,
+  output reg         aux_o,
+  output reg         aux_oe,
+  input  wire        aux_i,
+  input  wire        aux_ie,
+  output reg         failed
+);
+  reg         ml_on8, ml_on128;
+  assign ml_on = ml_on8 | ml_on128;
+  localparam integer US   = (1000000 + SYM_PS - 1) / SYM_PS;   // cycles per us (rounded up: waits are never short)
+  localparam integer HALF = (500000 + SYM_PS / 2) / SYM_PS;    // cycles per Manchester half bit (0.5 us)
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // AUX_CH master
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  reg         op_go;
+  reg  [3:0]  op_cmd;
+  reg  [19:0] op_addr;
+  reg  [4:0]  op_n;               // bytes 1..16
+  reg  [7:0]  op_wd [0:15];
+  reg         op_done;
+  reg         op_ack;
+  reg  [7:0]  op_rd [0:15];
+  reg  [4:0]  op_rn;
+  reg  [3:0]  op_first;           // 1: the first request after the hot plug (reply timeout 3.2 ms)
+
+  localparam [3:0] AX_IDLE = 0, AX_TX = 1, AX_WAIT = 2, AX_RX = 3, AX_DEFER = 4, AX_RETRY = 5;
+  reg  [3:0]  ax;
+  reg  [7:0]  tb [0:20];
+  integer     nbody;
+  integer     nh;                 // halves of the request
+  integer     h;
+  integer     hc;
+  integer     zeros;
+  integer     halfc;
+  integer     wt;
+  integer     retries;
+  reg         afault_done;
+  reg         lv;
+  integer     rn;
+  reg         rl;
+  reg [1023:0] rh;
+  integer     rp;
+  integer     i, j, p, bi, nbits, nb2, k;
+  reg [7:0]   rb [0:20];
+  reg         sync_ok;
+  reg  [7:0]  bbits [0:167];
+
+  localparam integer GAP = (100000 + SYM_PS - 1) / SYM_PS;   // at least 100 ns between the end of one transaction and the next request (the bus park is 10 ns)
+  integer     gapc;
+  reg         op_pend;
+  initial begin gapc = 0; op_pend = 0; end
+
+  always @(posedge lclk) begin
+    op_done <= 1'b0;
+    if (op_go) op_pend <= 1'b1;
+    if (ax != AX_IDLE) gapc <= 0; else if (gapc < GAP) gapc <= gapc + 1;
+    case (ax)
+      AX_IDLE: begin
+        aux_oe <= 1'b0;
+        if (op_pend && gapc >= GAP) begin
+          op_pend <= 1'b0;
+          tb[0] <= {op_cmd, op_addr[19:16]};
+          tb[1] <= op_addr[15:8];
+          tb[2] <= op_addr[7:0];
+          tb[3] <= {3'd0, op_n - 5'd1};
+          for (i = 0; i < 16; i = i + 1) tb[4 + i] <= op_wd[i];
+          nbody <= op_cmd[0] ? 4 : 4 + op_n;     // a read has no data
+          retries <= 0;
+          ax <= AX_RETRY;
+        end
+      end
+      AX_RETRY: begin
+        // arm the transmitter (the one-shot AUX faults strike the first request only)
+        zeros <= 28;
+        halfc <= HALF;
+        if (!afault_done && fault == 8'd32) zeros <= 20;
+        if (!afault_done && fault == 8'd34) halfc <= HALF * 14 / 10;
+        nh <= 2 * ((!afault_done && fault == 8'd32) ? 20 : 28) + 8 + 16 * nbody + ((!afault_done && fault == 8'd33) ? 0 : 8);
+        h <= 0;
+        hc <= 0;
+        ax <= AX_TX;
+      end
+      AX_TX: begin
+        aux_oe <= 1'b1;
+        if (h < nh) begin
+          // level of half bit h
+          if (h < 2 * zeros)              aux_o <= h[0];
+          else if (h < 2 * zeros + 4)     aux_o <= 1'b1;
+          else if (h < 2 * zeros + 8)     aux_o <= 1'b0;
+          else if (h < 2 * zeros + 8 + 16 * nbody) begin
+            bi = (h - 2 * zeros - 8) / 2;
+            aux_o <= (((h - 2 * zeros - 8) % 2) == 0) ? tb[bi / 8][7 - (bi % 8)] : ~tb[bi / 8][7 - (bi % 8)];
+          end else aux_o <= ((h - (2 * zeros + 8 + 16 * nbody)) < 4);
+          if (hc + 1 >= halfc) begin
+            hc <= 0;
+            h <= h + 1;
+          end else hc <= hc + 1;
+        end else begin
+          aux_oe <= 1'b0;
+          if (!afault_done && (fault == 8'd32 || fault == 8'd33 || fault == 8'd34)) afault_done <= 1'b1;
+          wt <= 0;
+          rn <= 0;
+          rp <= 0;
+          ax <= AX_WAIT;
+        end
+      end
+      AX_WAIT: begin
+        // the reply starts within 300 us of the STOP; a missing reply is retried after at least 400 us (3.2 ms after the hot plug)
+        wt <= wt + 1;
+        if (aux_ie) begin
+          rl <= aux_i;
+          rn <= 1;
+          rp <= 0;
+          ax <= AX_RX;
+        end else if (wt > ((op_first != 0) ? 3300 : 450) * US) begin
+          if (retries >= 3) begin
+            failed <= 1'b1;
+            op_done <= 1'b1;
+            op_ack <= 1'b0;
+            op_rn <= 0;
+            ax <= AX_IDLE;
+          end else begin
+            retries <= retries + 1;
+            op_first <= 0;
+            ax <= AX_RETRY;
+          end
+        end
+      end
+      AX_RX: begin
+        if (aux_ie) begin
+          if (aux_i == rl) rn = rn + 1;
+          else begin
+            k = (rn + HALF / 2) / HALF;
+            if (k < 1) k = 1;
+            for (i = 0; i < k; i = i + 1) rh[rp + i] = rl;
+            rp = rp + k;
+            rl = aux_i;
+            rn = 1;
+          end
+        end else begin
+          // the reply is over: push the last run and decode (DP2 3.4.1)
+          k = (rn + HALF / 2) / HALF;
+          if (k < 1) k = 1;
+          for (i = 0; i < k; i = i + 1) rh[rp + i] = rl;
+          rp = rp + k;
+          p = 0;
+          while (p + 1 < rp && !rh[p] && rh[p + 1]) p = p + 2;
+          p = p + 8;                              // the sync end (four high, four low halves)
+          nbits = 0;
+          while (p + 1 < rp && rh[p] != rh[p + 1] && nbits < 168) begin
+            bbits[nbits] = {7'd0, rh[p]};
+            nbits = nbits + 1;
+            p = p + 2;
+          end
+          nb2 = nbits / 8;
+          for (i = 0; i < 21; i = i + 1) begin
+            rb[i] = 8'd0;
+            for (j = 0; j < 8; j = j + 1) if (i * 8 + j < nbits) rb[i] = {rb[i][6:0], bbits[i * 8 + j][0]};
+          end
+          if (rb[0][1:0] == 2'd2) begin
+            wt <= 0;
+            ax <= AX_DEFER;                       // AUX_DEFER: try again after 500 us
+          end else begin
+            op_ack <= (rb[0][1:0] == 2'd0);
+            op_rn <= (nb2 > 0) ? nb2 - 1 : 0;
+            for (i = 0; i < 16; i = i + 1) op_rd[i] <= rb[i + 1];
+            op_done <= 1'b1;
+            op_first <= 0;
+            ax <= AX_IDLE;
+          end
+        end
+      end
+      AX_DEFER: begin
+        wt <= wt + 1;
+        if (wt > 500 * US) ax <= AX_RETRY;
+      end
+      default: ax <= AX_IDLE;
+    endcase
+  end
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // Link training (DP2 3.5.1.2) and the main program
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  localparam [5:0] S_RST = 0, S_HPD = 1, S_CAPS = 2, S_CAPS2 = 3, S_CFG = 4, S_CFG2 = 5, S_CFG3 = 6, S_CR0 = 7, S_CR_WAIT = 8, S_CR_RD = 9, S_CR_EVAL = 10, S_CR_FAIL = 11,
+                   S_EQ0 = 12, S_EQ_WAIT = 13, S_EQ_RD = 14, S_EQ_EVAL = 15, S_EQ_DONE = 16, S_VIDEO = 17, S_OP = 18, S_FAIL = 19, S_IRQ_RD = 20, S_IRQ_W = 21,
+                   S_G_RATES = 40, S_G_SEL = 41, S_G_CFGA = 42, S_G_CFGB = 43, S_G_T1 = 44, S_G_CRW = 45, S_G_CRR = 46, S_G_CRE = 47, S_G_W103 = 48, S_G_T2 = 49, S_G_EQW = 50, S_G_EQR = 51, S_G_EQE = 52, S_G_DONE = 53, S_G_FAIL = 54, S_G_NEXT = 55,
+                   S_C0 = 24, S_C1 = 25, S_C2 = 26, S_C3 = 27, S_C4 = 28, S_C5 = 29, S_C6 = 30, S_C7 = 31, S_C8 = 32, S_C9 = 33, S_C10 = 34, S_C11 = 35, S_C12 = 36, S_C13 = 37, S_C14 = 38;
+  reg  [5:0]  st, ret;
+  reg  [7:0]  caps [0:15];
+  reg  [7:0]  bw;
+  integer     nl;
+  reg         enh, tps3, tps4;
+  reg  [6:0]  rdi;
+  reg  [7:0]  vs, pe;               // per lane 2 bits
+  reg  [7:0]  lastadj0, lastadj1;
+  integer     reads, same, wcnt, wlen;
+  reg  [7:0]  s202 [0:5];
+  reg  [7:0]  pat;
+  reg         lock;
+  reg         eqok;
+  integer     l;
+  integer     hpd_cnt;
+  reg         hpd_d;
+  reg         irq_pend;
+  reg  [3:0]  m_mode;                // requested main-link mode: 0 off, 1..3 TPS1..3, 4 TPS4, 5 idle, 6 video, 7 128b/132b_TPS1, 8 128b/132b_TPS2, 9 128b idle
+  reg         lt_fault_one;
+  reg  [7:0]  lanebyte [0:3];
+  reg         first_cfg;
+  reg         fall_lanes;
+  integer     nlock;
+  reg         maxvs;
+  reg         adj_same;
+  reg  [7:0]  a0, a1;
+  reg  [7:0]  g_rates, gbw;
+  reg         cr_seen;
+  reg  [5:0]  gret;
+  reg  [15:0] pre;
+
+  function [7:0] lane_byte(input [1:0] v, input [1:0] pp);
+    lane_byte = {2'd0, (pp == 2'd3), pp, (v == 2'd3), v};
+  endfunction
+
+  function [7:0] next_rate(input [7:0] b);
+    next_rate = (b == 8'h1e) ? 8'h14 : (b == 8'h14) ? 8'h0a : (b == 8'h0a) ? 8'h06 : 8'h00;
+  endfunction
+
+  // the lane settings of the lanes 0..nl-1 as bytes
+  task automatic set_lanes;
+    integer q;
+    begin
+      for (q = 0; q < 4; q = q + 1) begin
+        lanebyte[q] = lane_byte(vs[2 * q +: 2], pe[2 * q +: 2]);
+        if (fault == 8'd11) lanebyte[q] = lanebyte[q] | 8'h04;
+      end
+    end
+  endtask
+
+  initial begin
+    ml_on8 = 0; st = S_RST; ret = S_RST; ax = AX_IDLE; op_go = 0; op_done = 0; failed = 0; m_mode = 0; vs = 0; pe = 0; tx_vs = 0; tx_pe = 0; aux_o = 0; aux_oe = 0;
+    afault_done = 0; op_first = 0; hpd_cnt = 0; hpd_d = 0; irq_pend = 0; wt = 0; first_cfg = 1; retries = 0;
+  end
+
+  always @(posedge lclk) begin
+    op_go <= 1'b0;
+    hpd_d <= hpd;
+    if (hpd) hpd_cnt <= hpd_cnt + 1; else hpd_cnt <= 0;
+    if (st == S_VIDEO && hpd_d && !hpd) irq_pend <= 1'b1;
+    case (st)
+      S_RST: begin
+        st <= S_HPD;
+        first_cfg <= 1'b1;
+      end
+      S_HPD: begin
+        // HPD must be high (the 100 ms connect de-bounce of an implementation is scaled to 100 us here, defined here)
+        if (hpd && hpd_cnt > 100 * US) begin
+          op_first <= 4'd1;
+          st <= (fault == 8'd9) ? S_CAPS2 : S_CAPS;
+        end
+      end
+      S_CAPS: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h00000; op_n <= 5'd16; op_go <= 1'b1;
+        st <= S_OP; ret <= S_CAPS2;
+      end
+      S_CAPS2: begin
+        if (fault == 8'd9) begin
+          // the capabilities are assumed (no read): DP-H3
+          caps[0] <= 8'h14; caps[1] <= 8'h1e; caps[2] <= 8'h84; caps[3] <= 8'h80; caps[14] <= 8'h00;
+          bw <= (8'h1e < MAXRATE) ? 8'h1e : MAXRATE;
+          nl <= (4 < LANES) ? 4 : LANES;
+          enh <= 1'b1; tps3 <= 1'b0; tps4 <= 1'b1; rdi <= 7'd0;
+        end else begin
+          bw <= (caps[1] < MAXRATE) ? caps[1] : MAXRATE;
+          nl <= (caps[2][4:0] < LANES) ? caps[2][4:0] : LANES;
+          enh <= caps[2][7];
+          tps3 <= caps[2][6];
+          tps4 <= caps[3][7];
+          rdi <= caps[14][6:0];
+        end
+        st <= (CODING != 0) ? S_G_RATES : S_CFG;
+      end
+      // ---- the configuration
+      S_CFG: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h00100; op_n <= 5'd2;
+        op_wd[0] <= (fault == 8'd10 && first_cfg) ? 8'h0b : bw;
+        op_wd[1] <= {(enh && fault != 8'd7), 2'd0, nl[4:0]};
+        op_go <= 1'b1; st <= S_OP; ret <= S_CFG2;
+        first_cfg <= 1'b0;
+      end
+      S_CFG2: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h00108; op_n <= 5'd1; op_wd[0] <= 8'h01; op_go <= 1'b1; st <= S_OP; ret <= S_CR0;
+      end
+      // ---- clock recovery
+      S_CR0: begin
+        vs <= (fault == 8'd2) ? 8'h55 : 8'h00;
+        pe <= 8'h00;
+        tx_vs <= (fault == 8'd2) ? 16'h1111 : 16'h0000;
+        tx_pe <= 16'h0000;
+        m_mode <= 4'd1;
+        reads <= 0; same <= 0; lastadj0 <= 8'hff; lastadj1 <= 8'hff;
+        // the TRAINING_PATTERN_SET write follows the change of the transmitted pattern
+        wcnt <= 0;
+        st <= S_C14;
+      end
+      S_C14: begin
+        // two cycles of the new pattern on the link before the write
+        wcnt <= wcnt + 1;
+        if (wcnt == 3) begin
+          set_lanes;
+          op_cmd <= 4'b1000; op_addr <= 20'h00102;
+          op_n <= (fault == 8'd1) ? 5'd1 : 5'd1 + nl[4:0];
+          op_wd[0] <= 8'h21;
+          for (l = 0; l < 4; l = l + 1) op_wd[1 + l] <= lanebyte[l];
+          op_go <= 1'b1; st <= S_OP; ret <= S_CR_WAIT; wcnt <= 0;
+        end
+      end
+      S_CR_WAIT: begin
+        wcnt <= wcnt + 1;
+        if (wcnt > ((fault == 8'd3) ? 10 : 120) * US) begin
+          wcnt <= 0;
+          st <= S_CR_RD;
+        end
+      end
+      S_CR_RD: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h00202; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_CR_EVAL;
+      end
+      S_CR_EVAL: begin
+        for (l = 0; l < 6; l = l + 1) s202[l] = op_rd[l];
+        lock = 1'b1;
+        nlock = 0;
+        for (l = 0; l < 4; l = l + 1) if (l < nl && !s202[l / 2][4 * (l % 2)]) lock = 1'b0;
+        if (lock) begin
+          st <= S_EQ0;
+        end else begin
+          reads <= reads + 1;
+          adj_same = (reads != 0) && lastadj0 == s202[4] && lastadj1 == s202[5];
+          lastadj0 <= s202[4]; lastadj1 <= s202[5];
+          same <= adj_same ? same + 1 : 1;
+          maxvs = 1'b0;
+          for (l = 0; l < 4; l = l + 1) if (l < nl && vs[2 * l +: 2] == 2'd3) maxvs = 1'b1;
+          if ((adj_same ? same + 1 : 1) >= 5 || maxvs || reads + 1 >= 10) begin
+            st <= S_CR_FAIL;
+          end else begin
+            for (l = 0; l < 4; l = l + 1) if (l < nl) begin
+              a0 = s202[4 + l / 2] >> (4 * (l % 2));
+              vs[2 * l +: 2] <= a0[1:0];
+              pe[2 * l +: 2] <= a0[3:2];
+              if (a0[1:0] + a0[3:2] > 3) vs[2 * l +: 2] <= 2'd3 - a0[3:2];
+              tx_vs[4 * l +: 2] <= (a0[1:0] + a0[3:2] > 3) ? 2'd3 - a0[3:2] : a0[1:0];
+              tx_pe[4 * l +: 2] <= a0[3:2];
+            end
+            st <= S_C13;
+            wcnt <= 0;
+          end
+        end
+      end
+      S_C13: begin
+        // lane settings written (after the registers above settled)
+        wcnt <= wcnt + 1;
+        if (wcnt == 1) begin
+          set_lanes;
+          op_cmd <= 4'b1000; op_addr <= 20'h00103; op_n <= nl[4:0];
+          for (l = 0; l < 4; l = l + 1) op_wd[l] <= lanebyte[l];
+          op_go <= 1'b1; st <= S_OP; ret <= S_CR_WAIT; wcnt <= 0;
+        end
+      end
+      S_CR_FAIL: begin
+        // clock recovery failed: clear the pattern and fall back to a lower rate
+        op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= S_C12;
+        m_mode <= 4'd5;
+      end
+      S_C12: begin
+        if (next_rate(bw) == 8'h00) st <= S_FAIL;
+        else begin bw <= next_rate(bw); st <= S_CFG; end
+      end
+      // ---- channel equalization
+      S_EQ0: begin
+        pat <= (fault == 8'd8) ? 8'd2 : tps4 ? 8'd7 : tps3 ? 8'd3 : 8'd2;
+        m_mode <= (fault == 8'd8) ? 4'd2 : tps4 ? 4'd4 : tps3 ? 4'd3 : 4'd2;
+        wcnt <= 0;
+        st <= S_C11;
+      end
+      S_C11: begin
+        wcnt <= wcnt + 1;
+        if (wcnt == 3) begin
+          set_lanes;
+          op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1 + nl[4:0];
+          // SCRAMBLING_DISABLE set for TPS1..3, clear for TPS4
+          op_wd[0] <= (pat == 8'd7) ? ((fault == 8'd5) ? (8'd7 | 8'h20) : 8'd7) : ((fault == 8'd5) ? pat : (pat | 8'h20));
+          for (l = 0; l < 4; l = l + 1) op_wd[1 + l] <= lanebyte[l];
+          op_go <= 1'b1; st <= S_OP; ret <= S_EQ_WAIT; wcnt <= 0; reads <= 0;
+        end
+      end
+      S_EQ_WAIT: begin
+        wcnt <= wcnt + 1;
+        wlen = (fault == 8'd4) ? 10 : (rdi == 0) ? 500 : rdi * 4000 + 100;
+        if (wcnt > wlen * US) begin wcnt <= 0; st <= S_EQ_RD; end
+      end
+      S_EQ_RD: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h00202; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_EQ_EVAL;
+      end
+      S_EQ_EVAL: begin
+        for (l = 0; l < 6; l = l + 1) s202[l] = op_rd[l];
+        eqok = s202[2][0];
+        for (l = 0; l < 4; l = l + 1) if (l < nl && s202[l / 2][4 * (l % 2) +: 3] != 3'd7) eqok = 1'b0;
+        if (eqok) begin
+          m_mode <= 4'd5;
+          if (fault == 8'd6) st <= S_EQ_DONE; else begin
+            op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= S_EQ_DONE;
+          end
+        end else if (reads + 1 >= 6) begin
+          reads <= 0;
+          st <= S_CR_FAIL;
+        end else begin
+          reads <= reads + 1;
+          for (l = 0; l < 4; l = l + 1) if (l < nl) begin
+            a0 = s202[4 + l / 2] >> (4 * (l % 2));
+            vs[2 * l +: 2] <= a0[1:0]; pe[2 * l +: 2] <= a0[3:2];
+            tx_vs[4 * l +: 2] <= a0[1:0]; tx_pe[4 * l +: 2] <= a0[3:2];
+          end
+          wcnt <= 0;
+          st <= S_C10;
+        end
+      end
+      S_C10: begin
+        wcnt <= wcnt + 1;
+        if (wcnt == 1) begin
+          set_lanes;
+          op_cmd <= 4'b1000; op_addr <= 20'h00103; op_n <= nl[4:0];
+          for (l = 0; l < 4; l = l + 1) op_wd[l] <= lanebyte[l];
+          op_go <= 1'b1; st <= S_OP; ret <= S_EQ_WAIT; wcnt <= 0;
+        end
+      end
+      S_EQ_DONE: begin
+        m_mode <= 4'd5;
+        wcnt <= wcnt + 1;
+        if (wcnt > 20 * US) begin
+          m_mode <= 4'd6;
+          st <= S_VIDEO;
+          wcnt <= 0;
+        end
+      end
+      S_VIDEO: begin
+        // an IRQ_HPD: read the link / sink status (DP2 2.12.4.4) once HPD is back
+        if (irq_pend && hpd && hpd_cnt > 10 * US) begin
+          irq_pend <= 1'b0;
+          op_cmd <= 4'b1001; op_addr <= 20'h00200; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO;
+        end
+      end
+      // ---- 128b/132b link training (DP2 3.5.2.16): the coding is selected first, then rate and lane count; 128b/132b_TPS1 / TPS2, TX FFE presets in TRAINING_LANEx_SET
+      S_G_RATES: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h02215; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_G_SEL;
+      end
+      S_G_SEL: begin
+        g_rates <= op_rd[0];
+        gbw <= g_pick(MAXRATE, op_rd[0]);
+        first_cfg <= 1'b1;
+        cr_seen <= 1'b0;
+        st <= (g_pick(MAXRATE, op_rd[0]) == 8'd0) ? S_FAIL : S_G_CFGA;
+      end
+      S_G_CFGA: begin
+        // normal: MAIN_LINK_CHANNEL_CODING_SET first; fault 51 writes the rate and lane count first (DP-G8)
+        if (fault == 8'd51) begin
+          op_cmd <= 4'b1000; op_addr <= 20'h00100; op_n <= 5'd2; op_wd[0] <= gbw; op_wd[1] <= {1'b1, 2'd0, nl[4:0]};
+        end else begin
+          op_cmd <= 4'b1000; op_addr <= 20'h00108; op_n <= 5'd1; op_wd[0] <= 8'h02;
+        end
+        op_go <= 1'b1; st <= S_OP; ret <= S_G_CFGB;
+      end
+      S_G_CFGB: begin
+        if (fault == 8'd51) begin
+          op_cmd <= 4'b1000; op_addr <= 20'h00108; op_n <= 5'd1; op_wd[0] <= 8'h02;
+        end else begin
+          op_cmd <= 4'b1000; op_addr <= 20'h00100; op_n <= 5'd2; op_wd[0] <= gbw; op_wd[1] <= {1'b1, 2'd0, nl[4:0]};
+        end
+        op_go <= 1'b1; st <= S_OP; ret <= S_G_T1;
+        for (l = 0; l < 4; l = l + 1) pre[4 * l +: 4] <= 4'd0;
+        tx_vs <= 16'd0;
+        m_mode <= 4'd7;
+        wcnt <= 0;
+        reads <= 0;
+      end
+      S_G_T1: begin
+        wcnt <= wcnt + 1;
+        if (wcnt == 3) begin
+          op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1 + nl[4:0];
+          op_wd[0] <= 8'h01;
+          for (l = 0; l < 4; l = l + 1) op_wd[1 + l] <= {4'd0, pre[4 * l +: 4]};
+          op_go <= 1'b1; st <= S_OP; ret <= S_G_CRW; wcnt <= 0;
+        end
+      end
+      S_G_CRW: begin
+        wcnt <= wcnt + 1;
+        if (wcnt > 150 * US) begin wcnt <= 0; st <= S_G_CRR; end
+      end
+      S_G_CRR: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h00202; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_G_CRE;
+      end
+      S_G_CRE: begin
+        for (l = 0; l < 6; l = l + 1) s202[l] = op_rd[l];
+        lock = 1'b1;
+        for (l = 0; l < 4; l = l + 1) if (l < nl && !s202[l / 2][4 * (l % 2)]) lock = 1'b0;
+        if (lock) begin
+          cr_seen <= 1'b1;
+          m_mode <= 4'd8;
+          wcnt <= 0;
+          reads <= 0;
+          st <= S_G_T2;
+        end else if (reads + 1 >= 10) begin
+          cr_seen <= 1'b0;
+          st <= S_G_FAIL;
+        end else begin
+          reads <= reads + 1;
+          for (l = 0; l < 4; l = l + 1) if (l < nl) begin
+            pre[4 * l +: 4] <= s202[4 + l / 2] >> (4 * (l % 2));
+            tx_vs[4 * l +: 4] <= s202[4 + l / 2] >> (4 * (l % 2));
+          end
+          wcnt <= 0;
+          st <= S_G_W103;
+          gret <= S_G_CRW;
+        end
+      end
+      S_G_W103: begin
+        wcnt <= wcnt + 1;
+        if (wcnt == 1) begin
+          op_cmd <= 4'b1000; op_addr <= 20'h00103; op_n <= nl[4:0];
+          for (l = 0; l < 4; l = l + 1) op_wd[l] <= {4'd0, pre[4 * l +: 4]};
+          op_go <= 1'b1; st <= S_OP; ret <= gret; wcnt <= 0;
+        end
+      end
+      S_G_T2: begin
+        wcnt <= wcnt + 1;
+        if (wcnt == 3) begin
+          op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1 + nl[4:0];
+          op_wd[0] <= 8'h02;
+          for (l = 0; l < 4; l = l + 1) op_wd[1 + l] <= {4'd0, pre[4 * l +: 4]};
+          op_go <= 1'b1; st <= S_OP; ret <= S_G_EQW; wcnt <= 0;
+        end
+      end
+      S_G_EQW: begin
+        wcnt <= wcnt + 1;
+        if (wcnt > 500 * US) begin wcnt <= 0; st <= S_G_EQR; end
+      end
+      S_G_EQR: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h00202; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_G_EQE;
+      end
+      S_G_EQE: begin
+        for (l = 0; l < 6; l = l + 1) s202[l] = op_rd[l];
+        eqok = s202[2][0];
+        for (l = 0; l < 4; l = l + 1) if (l < nl && s202[l / 2][4 * (l % 2) +: 3] != 3'd7) eqok = 1'b0;
+        if (eqok) begin
+          m_mode <= 4'd9;
+          wcnt <= 0;
+          st <= S_G_DONE;
+        end else if (reads + 1 >= 6) begin
+          st <= S_G_FAIL;
+        end else begin
+          reads <= reads + 1;
+          for (l = 0; l < 4; l = l + 1) if (l < nl) begin
+            pre[4 * l +: 4] <= s202[4 + l / 2] >> (4 * (l % 2));
+            tx_vs[4 * l +: 4] <= s202[4 + l / 2] >> (4 * (l % 2));
+          end
+          wcnt <= 0;
+          st <= S_G_W103;
+          gret <= S_G_EQW;
+        end
+      end
+      S_G_DONE: begin
+        // the idle stream runs for 100 us, then TRAINING_PATTERN_SET is cleared
+        wcnt <= wcnt + 1;
+        if (wcnt > 100 * US) begin
+          op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO;
+        end
+      end
+      S_G_FAIL: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= S_G_NEXT;
+        if (m_mode == 4'd8) m_mode <= 4'd9;
+      end
+      S_G_NEXT: begin
+        if (nl > 1 && cr_seen) begin
+          nl <= nl / 2;
+          st <= S_G_CFGA;
+        end else begin
+          gbw <= g_next(gbw, g_rates);
+          cr_seen <= 1'b0;
+          st <= (g_next(gbw, g_rates) == 8'd0) ? S_FAIL : S_G_CFGA;
+        end
+      end
+      S_FAIL: begin
+        failed <= 1'b1;
+      end
+      S_OP: begin
+        if (op_done) begin
+          if (ret == S_CAPS2) begin
+            for (l = 0; l < 16; l = l + 1) caps[l] <= op_rd[l];
+          end
+          st <= ret;
+        end
+      end
+      default: if (CODING == 0) st <= S_RST;
+    endcase
+  end
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // The 8b/10b main link at the logical-symbol level (crates/dp/src/ml.rs SstEnc)
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  localparam integer HW = 32, VH = 6, VT = 9, VALID = 20, HBLANK = 40;
+  localparam integer NPX = (HW + LANES - 1) / LANES;
+  localparam integer NDATA = NPX * 3;
+  localparam integer NGRP = (NDATA - 1) / VALID;
+  localparam integer AP_LEN = 1 + NDATA + NGRP * 12;
+  localparam integer REPV = 4 / LANES;
+  localparam integer T_VB = AP_LEN + 4;
+  localparam integer T_MSA = T_VB + 3 * REPV;
+  localparam integer LP = AP_LEN + 4 + 3 * REPV + HBLANK;
+  localparam integer MSA_LEN = (LANES == 4) ? 12 : (LANES == 2) ? 21 : 40;
+  localparam [7:0] K_BE = 8'hfb, K_FS = 8'hfe, K_FE = 8'hf7, K_BS = 8'hbc, K_SR = 8'h1c, K_BF = 8'h7c, K_SS = 8'h5c, K_SE = 8'hfd, K_RES = 8'h9c;
+
+  reg  [3:0]  g_mode;
+  integer     ti, lc, y, bsn, ic, vbn;
+  reg         vbid_done;
+  reg  [15:0] lfsr [0:3];
+  reg  [2:0]  hist [0:3];                       // is-SR flags of the last three symbols per lane
+  reg  [8:0]  dly [0:3][0:7];                   // skew delay lines (two symbols per lane)
+  reg  [8:0]  sym [0:3];                        // the logical symbol of this cycle per lane (bit 8 = K)
+  reg  [8:0]  outs [0:3];
+  reg         fdone;
+  integer     frames;
+  integer     q, r2, di, px, cc, xx, rowi, per;
+  reg  [7:0]  pv;
+  reg         scr_on;
+  reg  [15:0] lf;
+  reg  [7:0]  mk;
+  reg         srsym;
+  reg  [7:0]  vbb;
+  reg  [7:0]  data;
+
+  function [15:0] scr_next(input [15:0] b);
+    reg [15:0] o;
+    begin
+      o[0] = b[8]; o[1] = b[9]; o[2] = b[10]; o[3] = b[11] ^ b[8]; o[4] = b[12] ^ b[9] ^ b[8]; o[5] = b[13] ^ b[10] ^ b[9] ^ b[8];
+      o[6] = b[14] ^ b[11] ^ b[10] ^ b[9]; o[7] = b[15] ^ b[12] ^ b[11] ^ b[10]; o[8] = b[0] ^ b[13] ^ b[12] ^ b[11]; o[9] = b[1] ^ b[14] ^ b[13] ^ b[12];
+      o[10] = b[2] ^ b[15] ^ b[14] ^ b[13]; o[11] = b[3] ^ b[15] ^ b[14]; o[12] = b[4] ^ b[15]; o[13] = b[5]; o[14] = b[6]; o[15] = b[7];
+      scr_next = o;
+    end
+  endfunction
+
+  function [7:0] scr_mask(input [15:0] b);
+    integer n;
+    begin
+      for (n = 0; n < 8; n = n + 1) scr_mask[n] = b[15 - n];
+    end
+  endfunction
+
+  // the pixel (x, y) component c of the test pattern (crates/dp/src/ml.rs pixel)
+  function [7:0] pixel(input integer x, input integer yy, input integer c);
+    integer t;
+    begin
+      if (c == 0) pixel = (x * 16 + yy) & 255;
+      else if (c == 1) pixel = (yy * 32 + x) & 255;
+      else begin t = (x / 2 + yy); pixel = (t % 2 == 0) ? 8'hc3 : 8'h3c; end
+    end
+  endfunction
+
+  // MSA packet of Figure 2-18 for the default video (Video::default()): symbol (bit 8 = K) of lane `ln` at row `rw`
+  function [8:0] msa_sym(input integer ln, input integer rw);
+    reg [7:0] m2, m1, m0, n2, n1, n0, ht0, ht1, hs0, hs1, hw0, hw1, vt0, vt1, vs0, vs1, vh0, vh1, hsp, vsp, hswl, vswl, mi0, mi1;
+    reg [8:0] ss, se;
+    reg [8:0] g [0:5];
+    integer gi;
+    begin
+      m2 = 8'h01; m1 = 8'h23; m0 = 8'h45; n2 = 8'h08; n1 = 8'h00; n0 = 8'h00;
+      ht0 = 8'h00; ht1 = 8'h30; hs0 = 8'h00; hs1 = 8'h06; hw0 = 8'h00; hw1 = 8'h20; vt0 = 8'h00; vt1 = 8'h09; vs0 = 8'h00; vs1 = 8'h02; vh0 = 8'h00; vh1 = 8'h06;
+      hsp = 8'h80; vsp = 8'h80; hswl = 8'h02; vswl = 8'h01; mi0 = 8'h21; mi1 = 8'h00;
+      ss = {1'b1, K_SS}; se = {1'b1, K_SE};
+      msa_sym = 9'd0;
+      if (LANES == 4) begin
+        case (rw)
+          0, 1: msa_sym = ss;
+          2: msa_sym = {1'b0, m2};
+          3: msa_sym = {1'b0, m1};
+          4: msa_sym = {1'b0, m0};
+          5: msa_sym = (ln == 0) ? {1'b0, ht0} : (ln == 1) ? {1'b0, hs0} : (ln == 2) ? {1'b0, hw0} : {1'b0, n2};
+          6: msa_sym = (ln == 0) ? {1'b0, ht1} : (ln == 1) ? {1'b0, hs1} : (ln == 2) ? {1'b0, hw1} : {1'b0, n1};
+          7: msa_sym = (ln == 0) ? {1'b0, vt0} : (ln == 1) ? {1'b0, vs0} : (ln == 2) ? {1'b0, vh0} : {1'b0, n0};
+          8: msa_sym = (ln == 0) ? {1'b0, vt1} : (ln == 1) ? {1'b0, vs1} : (ln == 2) ? {1'b0, vh1} : {1'b0, mi0};
+          9: msa_sym = (ln == 0) ? {1'b0, hsp} : (ln == 1) ? {1'b0, vsp} : (ln == 2) ? 9'd0 : {1'b0, mi1};
+          10: msa_sym = (ln == 0) ? {1'b0, hswl} : (ln == 1) ? {1'b0, vswl} : 9'd0;
+          11: msa_sym = se;
+          default: msa_sym = 9'd0;
+        endcase
+      end else if (LANES == 2) begin
+        case (rw)
+          0, 1: msa_sym = ss;
+          2, 11: msa_sym = {1'b0, m2};
+          3, 12: msa_sym = {1'b0, m1};
+          4, 13: msa_sym = {1'b0, m0};
+          5: msa_sym = (ln == 0) ? {1'b0, ht0} : {1'b0, hs0};
+          6: msa_sym = (ln == 0) ? {1'b0, ht1} : {1'b0, hs1};
+          7: msa_sym = (ln == 0) ? {1'b0, vt0} : {1'b0, vs0};
+          8: msa_sym = (ln == 0) ? {1'b0, vt1} : {1'b0, vs1};
+          9: msa_sym = (ln == 0) ? {1'b0, hsp} : {1'b0, vsp};
+          10: msa_sym = (ln == 0) ? {1'b0, hswl} : {1'b0, vswl};
+          14: msa_sym = (ln == 0) ? {1'b0, hw0} : {1'b0, n2};
+          15: msa_sym = (ln == 0) ? {1'b0, hw1} : {1'b0, n1};
+          16: msa_sym = (ln == 0) ? {1'b0, vh0} : {1'b0, n0};
+          17: msa_sym = (ln == 0) ? {1'b0, vh1} : {1'b0, mi0};
+          18: msa_sym = (ln == 0) ? 9'd0 : {1'b0, mi1};
+          19: msa_sym = 9'd0;
+          20: msa_sym = se;
+          default: msa_sym = 9'd0;
+        endcase
+      end else begin
+        // one lane: SS SS, three groups of (m2 m1 m0, six bytes), m2 m1 m0 n2 n1 n0 mi0 mi1 z SE
+        if (rw < 2) msa_sym = ss;
+        else if (rw < 2 + 27) begin
+          gi = (rw - 2) / 9;
+          cc = (rw - 2) % 9;
+          if (cc == 0) msa_sym = {1'b0, m2};
+          else if (cc == 1) msa_sym = {1'b0, m1};
+          else if (cc == 2) msa_sym = {1'b0, m0};
+          else begin
+            if (gi == 0) begin g[0] = {1'b0, ht0}; g[1] = {1'b0, ht1}; g[2] = {1'b0, vt0}; g[3] = {1'b0, vt1}; g[4] = {1'b0, hsp}; g[5] = {1'b0, hswl}; end
+            else if (gi == 1) begin g[0] = {1'b0, hs0}; g[1] = {1'b0, hs1}; g[2] = {1'b0, vs0}; g[3] = {1'b0, vs1}; g[4] = {1'b0, vsp}; g[5] = {1'b0, vswl}; end
+            else begin g[0] = {1'b0, hw0}; g[1] = {1'b0, hw1}; g[2] = {1'b0, vh0}; g[3] = {1'b0, vh1}; g[4] = 9'd0; g[5] = 9'd0; end
+            msa_sym = g[cc - 3];
+          end
+        end else begin
+          case (rw - 29)
+            0: msa_sym = {1'b0, m2};
+            1: msa_sym = {1'b0, m1};
+            2: msa_sym = {1'b0, m0};
+            3: msa_sym = {1'b0, n2};
+            4: msa_sym = {1'b0, n1};
+            5: msa_sym = {1'b0, n0};
+            6: msa_sym = {1'b0, mi0};
+            7: msa_sym = {1'b0, mi1};
+            8: msa_sym = 9'd0;
+            9: msa_sym = se;
+            default: msa_sym = 9'd0;
+          endcase
+        end
+      end
+    end
+  endfunction
+
+  // one BS sequence symbol (position 0..3), `sr` selects SR
+  function [8:0] bs_sym(input integer pos, input sr);
+    begin
+      bs_sym = (pos == 0 || pos == 3) ? {1'b1, sr ? K_SR : K_BS} : {1'b1, K_BF};
+    end
+  endfunction
+
+  initial begin
+    g_mode = 0; ti = 0; lc = 0; y = VH; bsn = 0; ic = 0; frames = 0; fdone = 0; ml_d = 0; ml_k = 0; vbid_done = 0;
+    for (q = 0; q < 4; q = q + 1) begin
+      lfsr[q] = 16'hffff; hist[q] = 3'd0;
+      for (r2 = 0; r2 < 8; r2 = r2 + 1) dly[q][r2] = 9'd0;
+    end
+  end
+
+  always @(posedge lclk) begin
+    // ---- mode changes (crates/dp/src/ml.rs set_mode / apply_mode)
+    if (CODING == 0 && m_mode != g_mode) begin
+      if (m_mode == 4'd6 && g_mode == 4'd5 && ic != 0) begin
+        // video waits for the end of the idle period (no overlap of BS sequences)
+      end else begin
+        if (g_mode == 4'd0 || (g_mode >= 4'd1 && g_mode <= 4'd4) || (m_mode >= 4'd1 && m_mode <= 4'd4)) bsn = 0;
+        g_mode = m_mode;
+        ti = 0; lc = 0; ic = 0; y = VH; fdone = 0;
+      end
+    end
+    if (CODING == 0) begin
+      // ---- the logical symbol of each lane for this cycle
+      for (q = 0; q < 4; q = q + 1) sym[q] = 9'd0;
+      case (g_mode)
+        4'd1: for (q = 0; q < 4; q = q + 1) sym[q] = 9'h04a;
+        4'd2: begin
+          for (q = 0; q < 4; q = q + 1)
+            sym[q] = (ti == 0 || ti == 2) ? {1'b1, K_BS} : (ti == 1 || ti == 3) ? 9'h0cb : 9'h04a;
+          ti = (ti + 1) % 10;
+        end
+        4'd3: begin
+          for (q = 0; q < 4; q = q + 1)
+            sym[q] = (ti < 4) ? {1'b1, K_BS} : (ti < 12) ? 9'h04a : (ti < 14) ? {1'b1, K_BS} : 9'h07e;
+          ti = (ti + 1) % 30;
+        end
+        4'd4: begin
+          for (q = 0; q < 4; q = q + 1)
+            sym[q] = (ti == 0 || ti == 3) ? {1'b1, K_SR} : (ti == 1 || ti == 2) ? {1'b1, K_BS} : 9'd0;
+          ti = (ti + 1) % 252;
+        end
+        4'd5: begin
+          // Idle Pattern: BS sequence, VB-ID, Mvid, Maud, zeros up to the period
+          for (q = 0; q < 4; q = q + 1) sym[q] = 9'd0;
+          if (ic < 4) begin
+            if (ic == 0) bsn = bsn + 1;
+            if (ic == 0 && $test$plusargs("DP_DBGIDLE")) $display("IDLE BS %0d at %0t", bsn, $time);
+            for (q = 0; q < 4; q = q + 1) sym[q] = bs_sym(ic, ((fault == 8'd18) ? (bsn > 1 && ((bsn - 1) % 512) == 0) : (fault == 8'd25) ? (((bsn - 1) % 10) == 0) : (((bsn - 1) % 512) == 0)));
+          end else if (ic < 4 + 3 * REPV) begin
+            vbb = 8'h09;
+            for (q = 0; q < 4; q = q + 1) sym[q] = ((ic - 4) % 3 == 0) ? {1'b0, vbb} : 9'd0;
+          end
+          ic = ic + 1;
+          if (ic >= ((fault == 8'd23) ? 4096 : IDLE_LEN)) ic = 0;
+        end
+        4'd6: begin
+          // ---- video line y at cycle lc
+          if (lc == AP_LEN) bsn = bsn + 1;
+          for (q = 0; q < 4; q = q + 1) begin
+            sym[q] = 9'd0;
+            if (lc < AP_LEN) begin
+              if (y < VH) begin
+                if (lc == 0) sym[q] = {1'b1, K_BE};
+                else begin
+                  cc = lc - 1;
+                  if (cc % 32 < VALID) begin
+                    di = (cc / 32) * VALID + (cc % 32);
+                    px = di / 3;
+                    xx = px * LANES + q;
+                    sym[q] = (xx < HW) ? {1'b0, pixel(xx, y, di % 3)} : 9'd0;
+                  end else if (cc % 32 == VALID) sym[q] = {1'b1, K_FS};
+                  else if (cc % 32 == 31) sym[q] = {1'b1, K_FE};
+                  else sym[q] = 9'd0;
+                end
+              end else begin
+                sym[q] = 9'd0;
+                if (fault == 8'd21 && y == VH + 1 && lc == 0) sym[q] = {1'b1, K_BE};
+                if (fault == 8'd19 && y == VH + 1 && lc == 2) sym[q] = 9'h05a;
+                if (fault == 8'd26 && y == VH + 1 && lc == 1) sym[q] = {1'b1, K_RES};
+              end
+              if (fault == 8'd27 && y == 1 && lc == 0 && q == 1) sym[q] = 9'h011;
+            end else if (lc < T_VB) begin
+              sym[q] = bs_sym(lc - AP_LEN, ((fault == 8'd18) ? (bsn > 1 && ((bsn - 1) % 512) == 0) : (fault == 8'd25) ? (((bsn - 1) % 10) == 0) : (((bsn - 1) % 512) == 0)));
+              if (lc - AP_LEN == 2 && fault == 8'd16 && !fdone && y == VH + 1) sym[q] = {1'b1, K_BS};
+            end else if (lc < T_MSA) begin
+              cc = (lc - T_VB) % 3;
+              vbb = (y + 1 >= VH) ? 8'h01 : 8'h00;
+              if (fault == 8'd17 && !fdone) vbb = vbb | 8'h80;
+              sym[q] = (cc == 0) ? {1'b0, vbb} : (cc == 1) ? 9'h045 : 9'd0;
+            end else if (y == VH && lc - T_MSA < MSA_LEN && fault != 8'd22) begin
+              sym[q] = msa_sym(q, lc - T_MSA);
+            end else if (y == VH && fault == 8'd22 && lc - T_MSA < MSA_LEN - 1) begin
+              sym[q] = (lc - T_MSA == MSA_LEN - 2) ? {1'b1, K_SE} : msa_sym(q, lc - T_MSA);
+            end else if (fault == 8'd24 && y == VH + 1 && lc == T_MSA) begin
+              sym[q] = {1'b1, K_SS};
+            end
+          end
+          if (lc == AP_LEN + 3 && fault == 8'd16 && y == VH + 1) fdone = 1;
+          if (lc == T_MSA - 1 && fault == 8'd17) fdone = 1;
+          lc = lc + 1;
+          if (lc >= LP) begin
+            lc = 0;
+            y = y + 1;
+            if (y >= VT) begin y = 0; frames = frames + 1; end
+          end
+        end
+        default: ;
+      endcase
+      // ---- scrambler, skew and the outputs
+      scr_on = (g_mode >= 4'd4 && g_mode <= 4'd6);
+      for (q = 0; q < 4; q = q + 1) begin
+        mk = scr_mask(lfsr[q]);
+        outs[q] = sym[q];
+        if (scr_on && !sym[q][8]) outs[q] = {1'b0, sym[q][7:0] ^ mk};
+        srsym = sym[q][8] && sym[q][7:0] == K_SR;
+        if (scr_on) lfsr[q] = scr_next(lfsr[q]);
+        if (scr_on && srsym && hist[q][2]) lfsr[q] = 16'hffff;
+        hist[q] = {hist[q][1:0], srsym};
+      end
+      // lane q is delayed by 2 q cycles
+      for (q = 0; q < 4; q = q + 1) begin
+        dly[q][0] = outs[q];
+        // shift: dly[q][n] is the symbol n cycles ago
+      end
+      for (q = 0; q < 4; q = q + 1) begin
+        ml_d[8 * q +: 8] <= (q == 0) ? outs[q][7:0] : dly[q][2 * q][7:0];
+        ml_k[q] <= (q == 0) ? outs[q][8] : dly[q][2 * q][8];
+        for (r2 = 7; r2 > 0; r2 = r2 - 1) dly[q][r2] = dly[q][r2 - 1];
+      end
+      ml_on8 <= (g_mode != 4'd0) && (st != S_RST);
+    end
+  end
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // The 128b/132b main link at the 32-bit link symbol level (crates/dp/src/c128.rs Enc128): PHY sync symbols, CDI, per-lane scrambler,
+  // 128b/132b_TPS1, 128b/132b_TPS2 and the idle stream after link training
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  localparam [31:0] LT_RESET = 32'h33cccccc, POST_LT_RESET = 32'h33f0f0f0, SYNC_LT = 32'h333c3c3c;
+  reg  [3:0]  g_gmode;                        // 0 off, 7 TPS1, 8 TPS2, 9 idle
+  integer     gpos, gsync_k, gss_n;
+  reg         gending, gpost, gfired, gfault_done;
+  reg  [22:0] glfsr [0:3];
+  reg  [31:0] gq [0:3][0:3];                  // the super symbol being sent: [symbol][lane]
+  reg  [3:0]  gqcdi;
+  reg  [31:0] gdly;                           // lane 1 delay (fault 56)
+  reg         gsync_now, gctl_now;
+  reg  [31:0] graw, gval, gmask;
+  reg  [7:0]  gxy;
+  reg         gbadxy;
+  integer     gi, gl, gb;
+
+  function [22:0] g_seed(input integer lane);
+    g_seed = 23'h1dbfbc + lane[22:0];
+  endfunction
+
+  function [31:0] ctl_sym(input [3:0] value, input [3:0] vector);
+    reg [7:0] b0;
+    begin
+      b0 = {vector, value};
+      ctl_sym = {~b0, b0, ~b0, b0};
+    end
+  endfunction
+
+  function [7:0] g_sup(input [7:0] code, input [7:0] rates);
+    g_sup = (code == 8'd2) ? {7'd0, rates[1]} : (code == 8'd4) ? {7'd0, rates[2]} : (code == 8'd1) ? {7'd0, rates[0]} : 8'd0;
+  endfunction
+
+  function integer g_pos(input [7:0] c);
+    g_pos = (c == 8'd2) ? 0 : (c == 8'd4) ? 1 : (c == 8'd1) ? 2 : 3;
+  endfunction
+
+  function [7:0] g_pick(input [7:0] maxr, input [7:0] rates);
+    integer p;
+    reg [7:0] c;
+    begin
+      g_pick = 8'd0;
+      for (p = 0; p < 3; p = p + 1) begin
+        c = (p == 0) ? 8'd2 : (p == 1) ? 8'd4 : 8'd1;
+        if (p >= g_pos(maxr) && g_pick == 8'd0 && g_sup(c, rates) != 8'd0) g_pick = c;
+      end
+    end
+  endfunction
+
+  function [7:0] g_next(input [7:0] cur, input [7:0] rates);
+    integer p;
+    reg [7:0] c;
+    begin
+      g_next = 8'd0;
+      for (p = 0; p < 3; p = p + 1) begin
+        c = (p == 0) ? 8'd2 : (p == 1) ? 8'd4 : 8'd1;
+        if (p > g_pos(cur) && g_next == 8'd0 && g_sup(c, rates) != 8'd0) g_next = c;
+      end
+    end
+  endfunction
+
+  // the 32 mask bits of the next link symbol of lane `ln` (bit 0 is the first LFSR output bit); advances the LFSR
+  task automatic g_scr_mask(input integer ln);
+    integer n2;
+    reg o;
+    begin
+      gmask = 32'd0;
+      for (n2 = 0; n2 < 32; n2 = n2 + 1) begin
+        o = glfsr[ln][22];
+        glfsr[ln] = {glfsr[ln][21:0], 1'b0};
+        if (o) glfsr[ln] = glfsr[ln] ^ 23'h210125;
+        gmask[n2] = o;
+      end
+    end
+  endtask
+
+  initial begin
+    g_gmode = 0; gpos = 0; gsync_k = 0; gss_n = 0; gending = 0; gpost = 0; gfired = 0; gfault_done = 0; gdly = 0; ml_on128 = 0;
+    ml_w0 = 0; ml_w1 = 0; ml_w2 = 0; ml_w3 = 0; ml_cdi = 0; ml_cdiv = 0;
+    for (gl = 0; gl < 4; gl = gl + 1) glfsr[gl] = g_seed(gl);
+  end
+
+  always @(posedge lclk) begin
+    if (CODING != 0) begin
+      // ---- mode changes (Enc128::set_mode / apply)
+      if (m_mode != g_gmode) begin
+        if (g_gmode == 4'd8 && m_mode == 4'd9) gending = 1'b1;
+        else begin
+          g_gmode = m_mode;
+          gending = 1'b0; gpos = 0; gsync_k = 0; gfault_done = 0; gq[0][0] = 32'd0;
+          if (m_mode == 4'd8) gpost = 1'b0;
+        end
+      end
+      ml_on128 <= (g_gmode != 4'd0);
+      if (g_gmode == 4'd7) begin
+        ml_w0 <= (fault == 8'd57) ? 32'h55555557 : 32'h55555555;
+        ml_w1 <= (fault == 8'd57) ? 32'h55555557 : 32'h55555555;
+        ml_w2 <= (fault == 8'd57) ? 32'h55555557 : 32'h55555555;
+        ml_w3 <= (fault == 8'd57) ? 32'h55555557 : 32'h55555555;
+        ml_cdiv <= 4'd0;
+        gqcdi = 4'd15;                            // no super symbol under way
+      end else if (g_gmode >= 4'd8) begin
+        // ---- build the super symbol at its first cycle
+        if (gpos % 4 == 0) begin
+          gsync_now = (fault == 8'd53 && gpos >= 384) ? ((gpos - 384) % 380 == 0) : (gpos % 384 == 0);
+          gctl_now = 1'b0;
+          if (g_gmode == 4'd9 && !gsync_now && gpos > 0) begin
+            gss_n = gss_n + 1;
+            gctl_now = (gss_n % 8 == 0);
+          end
+          gbadxy = (fault == 8'd55 && !gfired && gsync_k > 0 && gsync_now && g_gmode == 4'd9);
+          for (gi = 0; gi < 4; gi = gi + 1) begin
+            for (gl = 0; gl < 4; gl = gl + 1) begin
+              if (gl < LANES) begin
+                if (gi == 0 && gsync_now) begin
+                  if (g_gmode == 4'd8) begin
+                    if (gending) graw = POST_LT_RESET;
+                    else if (gsync_k == 0 || gsync_k % 16 == 0 || (fault == 8'd48 && gsync_k == 1)) graw = LT_RESET;
+                    else if (fault == 8'd52 && gsync_k == 2) graw = 32'h33cccccd;
+                    else graw = SYNC_LT;
+                  end else if (gsync_k == 0) graw = POST_LT_RESET;
+                  else begin
+                    gxy = gbadxy ? 8'h5e : 8'h54;
+                    graw = (gsync_k % 64 == 0) ? {gxy, 24'h111111} : {gxy, 24'h444444};
+                  end
+                  if (graw == LT_RESET || graw == POST_LT_RESET || graw[23:0] == 24'h111111) glfsr[gl] = g_seed(gl);
+                  else begin g_scr_mask(gl); end
+                  gval = graw;
+                end else if (gctl_now) begin
+                  gval = ctl_sym(4'b0111, (gi == 0) ? 4'b1111 : 4'd0);
+                  if (fault == 8'd54 && !gfired && gi == 0) gval = gval ^ 32'h00000100;
+                  g_scr_mask(gl);
+                  gval = gval ^ gmask;
+                end else begin
+                  gval = (fault == 8'd50 && g_gmode == 4'd8 && gpos == 40 + gi) ? 32'h5a5a5a5a : 32'd0;
+                  g_scr_mask(gl);
+                  gval = gval ^ gmask;
+                end
+                gq[gi][gl] = gval;
+              end else gq[gi][gl] = 32'd0;
+            end
+          end
+          if (gbadxy || (fault == 8'd54 && gctl_now)) gfired = 1'b1;
+          // CDI of the first symbol: 4 bits during training (0011b / 1100b), 1 bit afterwards
+          if (g_gmode == 4'd8) gqcdi = (gsync_now || gctl_now) ? 4'hc : 4'h3;
+          else gqcdi = {3'd0, (gsync_now || gctl_now)};
+          if (fault == 8'd49 && g_gmode == 4'd8 && gpos == 8) gqcdi = 4'hc;
+          if (gsync_now) begin
+            gsync_k = gsync_k + 1;
+          end
+        end
+        gi = gpos % 4;
+        ml_w0 <= gq[gi][0];
+        // fault 56: lane 1 one symbol late
+        ml_w1 <= (fault == 8'd56) ? gdly : gq[gi][1];
+        gdly = gq[gi][1];
+        ml_w2 <= gq[gi][2];
+        ml_w3 <= gq[gi][3];
+        ml_cdiv <= (gi == 0) ? ((LANES == 4) ? 4'hf : (LANES == 2) ? 4'h3 : 4'h1) : 4'd0;
+        ml_cdi <= {4{gqcdi}};
+        gpos = gpos + 1;
+        // the training pattern ends at the next sync position with POST_LT_SCRAMBLER_RESET
+        if (gpos % 4 == 0 && gsync_now && g_gmode == 4'd8 && gending) begin
+          gpost = 1'b1; gsync_k = 1; g_gmode = 4'd9; gending = 1'b0; gpos = 4;
+        end
+      end
+    end
+  end
+endmodule

@@ -100,3 +100,5 @@ tools/spd/__pycache__/
 crates/hdmi-carc/Cargo.toml
 crates/hdmi-carc/Cargo.lock
 tools/hdmi/__pycache__/
+crates/dp-carc/Cargo.toml
+crates/dp-carc/Cargo.lock

@@ -1,0 +1,385 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The `dp` sink (DPCD, AUX replier, link-training status logic, main-link receiver) and the DisplayPort rule checker as a Carcilator foreign module.
+//!
+//! `DpSink` is CLOCKED (`carc_clock = "lclk"`): on each rising edge of the link symbol clock it takes the DPTX's AUX pin (drive + enable), HPD handling, the main link at the
+//! logical-symbol level (8b/10b: a data byte and a K flag per lane; 128b/132b: a 32-bit link symbol per lane and the CDI of the first symbol of a super symbol), assembles AUX
+//! bursts from the sampled line, answers them with the sink model after `REPLY_US` and feeds every burst, the HPD edges and the main link to the checker (`dp::Checker`).
+//! The user's DPTX RTL talks to it exactly as it would to a sink: HPD, AUX, the main link and the drive levels it sets (`tx_vs` / `tx_pe`, four bits per lane: the swing / pre-emphasis level, or the TX FFE preset in `tx_vs` for 128b/132b).
+//!
+//! Parameters: `LANES` (lanes of the DPTX), `CODING` (0: 8b/10b, 1: 128b/132b), `SINK_RATE` / `SINK_LANES` (receiver capability field), `CR_MAX_RATE`, `EQ_MAX_RATE`,
+//! `EQ_MAX_LANES`, `NEED_VS`, `NEED_PE` (the channel of README section 10), `RD_INTERVAL`, `TPS3`, `TPS4`, `FRAMES` (video frames compared bit-exactly before PASS; 8b/10b),
+//! `HPD_US` (HPD rises after this many us), `REPLY_US` (reply delay), `IDLE_SYNCS` (PHY sync symbols after training before PASS; 128b/132b), `RATES128`.
+//! Plusargs: `+DP_SINKFAULT=n` (a `dp::sink::SinkFault`, 1-based), `+DP_SETTLE=n` (us to run after the first violation, default 1500), `+DP_QUIET`, `+DP_IRQ=us`
+//! (an IRQ_HPD pulse of 600 us once the first frame has been received, after `us`), `+DP_IRQW=us` (its width), `+DP_SLOWREPLY` (the reply starts 400 us late),
+//! `+DP_HPDGLITCH` (a 300 us HPD low pulse).
+//!
+//! Output lines: `DP VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` per violation (at most 40), at the end `DP E2E PASS [<instance>] <counters>` or
+//! `DP E2E FAIL [<instance>]: <reason>`, then `DP RULES [<instance>] <sorted ids>`, then `$finish`.
+
+use carcilator_rt::foreign::{Foreign, Init, Io};
+use dp::Checker;
+use dp::aux::{self, Burst, Req, Rx, Side, Tx, UI_PS};
+use dp::c128::W;
+use dp::ml::{Video, pixel};
+use dp::sink::{LaneObs, Pat, Sink, SinkCfg, SinkFault};
+use dp::sym::Sym;
+
+const PRINT_LIMIT: usize = 40;
+const US: u64 = 1_000_000;
+
+fn idx_in(init: &Init<'_>, n: &str) -> usize {
+    init.input_index(n).unwrap_or_else(|| panic!("dp-carc: instance {} has no input port `{n}`", init.instance))
+}
+
+fn idx_out(init: &Init<'_>, n: &str) -> usize {
+    init.output_index(n).unwrap_or_else(|| panic!("dp-carc: instance {} has no output port `{n}`", init.instance))
+}
+
+struct Ports {
+    ml_on: usize,
+    ml_d: usize,
+    ml_k: usize,
+    ml_w: [usize; 4],
+    ml_cdi: usize,
+    ml_cdiv: usize,
+    tx_vs: usize,
+    tx_pe: usize,
+    aux_tx: usize,
+    aux_tx_oe: usize,
+    aux_rx: usize,
+    aux_rx_oe: usize,
+    hpd: usize,
+}
+
+pub struct DpSink {
+    p: Ports,
+    name: String,
+    lanes: usize,
+    c128: bool,
+    frames_want: usize,
+    idle_syncs: u64,
+    chk: Checker,
+    sink: Sink,
+    rx: Rx,
+    reply: Option<(Tx, Burst)>,
+    reply_us: u64,
+    slow_reply: bool,
+    hpd_at: u64,
+    hpd_level: bool,
+    hpd_started: bool,
+    irq_after: Option<u64>,
+    irq_w: u64,
+    irq_at: Option<u64>,
+    glitch: bool,
+    glitched: bool,
+    frames_ok: usize,
+    frames_checked: usize,
+    frames_bad: Vec<String>,
+    first_frame_t: Option<u64>,
+    n128_syncs0: Option<u64>,
+    printed: usize,
+    first_violation: Option<u64>,
+    first_violation_t: u64,
+    settle_ps: u64,
+    quiet: bool,
+    trace: bool,
+    cyc: u64,
+    reported: bool,
+    aux_bursts: u64,
+    expect: Video,
+    last_t: u64,
+}
+
+fn fault_of(n: u32) -> SinkFault {
+    use SinkFault::*;
+    [None, WriteRo, NackUnsupportedRead, EqWithoutCr, ReservedStatusBit, BadAdjustRequest, CrDoneEarly, DeferTooMuch, BadLaneCap, WriteAckData, ReservedReply, LongReadReply, I2cDeferData, ReplyToMalformed]
+        .get(n as usize)
+        .copied()
+        .unwrap_or(None)
+}
+
+impl Foreign for DpSink {
+    const CLOCKED: bool = true;
+
+    fn new(init: &Init<'_>) -> Self {
+        let g = |n: &str, d: i64| init.param_int(n).unwrap_or(d);
+        let lanes = g("LANES", 4) as usize;
+        let c128 = g("CODING", 0) != 0;
+        let mut cfg = SinkCfg { max_rate: g("SINK_RATE", 0x1e) as u8, max_lanes: g("SINK_LANES", 4) as u8, tps3: g("TPS3", 1) != 0, tps4: g("TPS4", 1) != 0, rd_interval: g("RD_INTERVAL", 0) as u8, rates128: g("RATES128", 7) as u8, ..Default::default() };
+        cfg.ch = dp::sink::Channel {
+            lanes: cfg.max_lanes,
+            cr_max_rate: g("CR_MAX_RATE", 0x1e) as u8,
+            eq_max_rate: g("EQ_MAX_RATE", 0x1e) as u8,
+            eq_max_lanes: g("EQ_MAX_LANES", 4) as u8,
+            need_vs: g("NEED_VS", 1) as u8,
+            need_pe: g("NEED_PE", 1) as u8,
+        };
+        let mut sink = Sink::new(cfg);
+        sink.fault = fault_of(init.plusarg("DP_SINKFAULT=").and_then(|v| v.parse().ok()).unwrap_or(0));
+        sink.init_caps();
+        let p = Ports {
+            ml_on: idx_in(init, "ml_on"),
+            ml_d: idx_in(init, "ml_d"),
+            ml_k: idx_in(init, "ml_k"),
+            ml_w: [idx_in(init, "ml_w0"), idx_in(init, "ml_w1"), idx_in(init, "ml_w2"), idx_in(init, "ml_w3")],
+            ml_cdi: idx_in(init, "ml_cdi"),
+            ml_cdiv: idx_in(init, "ml_cdiv"),
+            tx_vs: idx_in(init, "tx_vs"),
+            tx_pe: idx_in(init, "tx_pe"),
+            aux_tx: idx_in(init, "aux_tx"),
+            aux_tx_oe: idx_in(init, "aux_tx_oe"),
+            aux_rx: idx_out(init, "aux_rx"),
+            aux_rx_oe: idx_out(init, "aux_rx_oe"),
+            hpd: idx_out(init, "hpd"),
+        };
+        let mut chk = Checker::new(lanes);
+        chk.hpd(0, false);
+        DpSink {
+            p,
+            name: init.instance.to_string(),
+            lanes,
+            c128,
+            frames_want: g("FRAMES", 3) as usize,
+            idle_syncs: g("IDLE_SYNCS", 1000) as u64,
+            chk,
+            sink,
+            rx: Rx::default(),
+            reply: None,
+            reply_us: g("REPLY_US", 60) as u64,
+            slow_reply: init.test_plusarg("DP_SLOWREPLY"),
+            hpd_at: g("HPD_US", 200) as u64 * US,
+            hpd_level: false,
+            hpd_started: false,
+            irq_after: init.plusarg("DP_IRQ=").and_then(|v| v.parse::<u64>().ok()),
+            irq_w: init.plusarg("DP_IRQW=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(600),
+            irq_at: None,
+            glitch: init.test_plusarg("DP_HPDGLITCH"),
+            glitched: false,
+            frames_ok: 0,
+            frames_checked: 0,
+            frames_bad: vec![],
+            first_frame_t: None,
+            n128_syncs0: None,
+            printed: 0,
+            first_violation: None,
+            first_violation_t: 0,
+            settle_ps: init.plusarg("DP_SETTLE=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(1500) * US,
+            quiet: init.test_plusarg("DP_QUIET"),
+            trace: init.test_plusarg("DP_TRACE"),
+            cyc: 0,
+            reported: false,
+            aux_bursts: 0,
+            expect: Video::default(),
+            last_t: 0,
+        }
+    }
+
+    fn reset(&mut self, io: &mut Io<'_>) {
+        self.drive(io, 0);
+    }
+
+    fn eval(&mut self, io: &mut Io<'_>) {
+        let t = io.time();
+        self.cyc += 1;
+        self.last_t = t;
+        self.hpd_step(t);
+        // AUX: the DPTX's drive
+        let oe = !io.input_has_x(self.p.aux_tx_oe) && io.input_u64(self.p.aux_tx_oe) & 1 != 0;
+        let lv = !io.input_has_x(self.p.aux_tx) && io.input_u64(self.p.aux_tx) & 1 != 0;
+        if let Some(b) = self.rx.sample(t, oe, lv, Side::Source) {
+            self.on_burst(b, io);
+        }
+        if let Some((_, rb)) = &self.reply
+            && t >= rb.end
+        {
+            let (_, rb) = self.reply.take().unwrap();
+            self.chk.burst(&rb);
+        }
+        self.main_link(t, io);
+        self.drive(io, t);
+        self.report(t, io);
+    }
+}
+
+impl DpSink {
+    fn drive(&mut self, io: &mut Io<'_>, t: u64) {
+        let r = self.reply.as_ref().and_then(|(tx, _)| tx.at(t));
+        io.set_output(self.p.aux_rx_oe, u64::from(r.is_some()));
+        io.set_output(self.p.aux_rx, u64::from(r.unwrap_or(false)));
+        io.set_output(self.p.hpd, u64::from(self.hpd_level));
+    }
+
+    /// The HPD level the sink drives: low until `HPD_US`, high after (an IRQ_HPD pulse after the first frame when asked for).
+    fn hpd_step(&mut self, t: u64) {
+        let mut want = t >= self.hpd_at;
+        if self.glitch && !self.glitched && t >= self.hpd_at + 300 * US && t < self.hpd_at + 600 * US {
+            want = false;
+        }
+        if self.glitch && t >= self.hpd_at + 600 * US {
+            self.glitched = true;
+        }
+        if let (Some(after), Some(ft)) = (self.irq_after, self.first_frame_t)
+            && self.irq_at.is_none()
+        {
+            self.irq_at = Some(ft.max(t) + after * US);
+        }
+        if let Some(a) = self.irq_at
+            && t >= a
+            && t < a + self.irq_w * US
+        {
+            want = false;
+        }
+        if !self.hpd_started || want != self.hpd_level {
+            if self.hpd_started {
+                self.chk.hpd(t, want);
+            } else if want {
+                self.chk.hpd(t, true);
+            }
+            self.hpd_started = true;
+            self.hpd_level = want;
+        }
+    }
+
+    fn on_burst(&mut self, b: Burst, io: &mut Io<'_>) {
+        self.aux_bursts += 1;
+        self.chk.burst(&b);
+        let d = aux::decode(&b);
+        let malformed = !(d.sync_end && d.stop && d.bits.is_multiple_of(8));
+        let Some(req) = Req::parse(&d.body) else { return };
+        let (vs, pe) = (io.input_u64(self.p.tx_vs), io.input_u64(self.p.tx_pe));
+        let aligned;
+        if self.c128 {
+            for l in 0..4 {
+                self.sink.obs.lanes[l] = LaneObs { pat: self.chk.rx128.pat, vs: ((vs >> (4 * l)) & 15) as u8, pe: ((pe >> (4 * l)) & 15) as u8 };
+            }
+            aligned = self.chk.rx128.aligned;
+        } else {
+            for l in 0..4 {
+                self.sink.obs.lanes[l] = LaneObs { pat: self.chk.rx.pattern(l), vs: ((vs >> (4 * l)) & 15) as u8, pe: ((pe >> (4 * l)) & 15) as u8 };
+            }
+            aligned = self.chk.rx.aligned && self.chk.rx.align_ok;
+        }
+        self.sink.obs.aligned = aligned;
+        let Some(rep) = self.sink.aux(&req, malformed) else {
+            if self.trace {
+                io.print(&format!("DP TRACE t={} {:?} -> no reply\n", b.end, req));
+            }
+            return;
+        };
+        if self.trace {
+            io.print(&format!("DP TRACE t={} {:?} -> {:?}\n", b.end, req, rep));
+        }
+        let delay = if self.slow_reply { 400 * US } else { self.reply_us * US };
+        let start = b.end + delay;
+        let body = rep.to_bytes();
+        let rb = Burst::new(Side::Sink, start, &body, 28, UI_PS);
+        self.reply = Some((Tx::new(start, &body, 28, UI_PS), rb));
+    }
+
+    fn main_link(&mut self, t: u64, io: &mut Io<'_>) {
+        if io.input_has_x(self.p.ml_on) || io.input_u64(self.p.ml_on) & 1 == 0 {
+            return;
+        }
+        if self.c128 {
+            let cdiv = io.input_u64(self.p.ml_cdiv);
+            let cdi = io.input_u64(self.p.ml_cdi);
+            let mut c = [W::default(); 4];
+            for (l, w) in c.iter_mut().enumerate().take(self.lanes) {
+                w.v = io.input_u64(self.p.ml_w[l]) as u32;
+                if (cdiv >> l) & 1 != 0 {
+                    w.cdi = Some(((cdi >> (4 * l)) & 15) as u8);
+                }
+            }
+            self.chk.ml128(t, c);
+            if self.chk.rx128.pat == Pat::N128 && self.n128_syncs0.is_none() {
+                self.n128_syncs0 = Some(self.chk.rx128.syncs);
+            }
+        } else {
+            let d = io.input_u64(self.p.ml_d);
+            let k = io.input_u64(self.p.ml_k);
+            let mut c = [Sym::default(); 4];
+            for (l, s) in c.iter_mut().enumerate().take(self.lanes) {
+                *s = Sym { d: ((d >> (8 * l)) & 0xff) as u8, k: (k >> l) & 1 != 0 };
+            }
+            self.chk.ml(t, c);
+            self.check_frames(t);
+        }
+    }
+
+    fn check_frames(&mut self, t: u64) {
+        while self.frames_checked < self.chk.rx.frames.len() {
+            let f = &self.chk.rx.frames[self.frames_checked];
+            self.frames_checked += 1;
+            let v = self.expect;
+            let mut bad = None;
+            if f.msa != v {
+                bad = Some(format!("MSA {:?} differs from the expected video {:?}", f.msa, v));
+            } else if f.rows.len() != usize::from(v.vh) {
+                bad = Some(format!("frame has {} lines, {} expected", f.rows.len(), v.vh));
+            } else {
+                'o: for (y, row) in f.rows.iter().enumerate() {
+                    if row.len() != usize::from(v.hw) {
+                        bad = Some(format!("line {y} has {} pixels, {} expected", row.len(), v.hw));
+                        break;
+                    }
+                    for (x, px) in row.iter().enumerate() {
+                        if *px != pixel(x, y) {
+                            bad = Some(format!("pixel ({x},{y}) is {px:02x?}, {:02x?} expected", pixel(x, y)));
+                            break 'o;
+                        }
+                    }
+                }
+            }
+            match bad {
+                None => {
+                    self.frames_ok += 1;
+                    self.first_frame_t.get_or_insert(t);
+                }
+                Some(m) => self.frames_bad.push(m),
+            }
+        }
+    }
+
+    fn report(&mut self, t: u64, io: &mut Io<'_>) {
+        if (!self.chk.viol.is_empty() || !self.frames_bad.is_empty()) && self.first_violation.is_none() {
+            self.first_violation = Some(self.cyc);
+            self.first_violation_t = t;
+        }
+        while self.printed < self.chk.viol.len() {
+            if !self.quiet && self.printed < PRINT_LIMIT {
+                io.print(&format!("DP VIOLATION [{}] {}\n", self.name, self.chk.viol[self.printed]));
+            }
+            self.printed += 1;
+        }
+        if self.reported {
+            return;
+        }
+        let done = if self.c128 { self.n128_syncs0.is_some_and(|s0| self.chk.rx128.syncs >= s0 + self.idle_syncs) } else { self.frames_ok >= self.frames_want };
+        let settled = self.first_violation.is_some() && t > self.first_violation_t + self.settle_ps;
+        if !(done || settled) {
+            return;
+        }
+        self.reported = true;
+        self.chk.end(t);
+        let nl = self.chk.viol.len();
+        for v in &self.chk.viol[self.printed.min(nl)..] {
+            io.print(&format!("DP VIOLATION [{}] {v}\n", self.name));
+        }
+        let mut ids: Vec<&str> = self.chk.viol.iter().map(|v| v.rule.id()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if nl > 0 || !self.frames_bad.is_empty() {
+            let why = if let Some(m) = self.frames_bad.first() { format!("{m}; link violations {nl}") } else { format!("link violations {nl}") };
+            io.print(&format!("DP E2E FAIL [{}]: {why}\n", self.name));
+        } else {
+            let rx = &self.chk.rx;
+            let r128 = &self.chk.rx128;
+            io.print(&format!(
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.cyc
+            ));
+        }
+        io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));
+        io.finish();
+    }
+}

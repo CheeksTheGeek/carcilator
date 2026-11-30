@@ -1,0 +1,182 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# HBM4 row and column command truth tables, transcribed (symbols only) from JESD270-4A §6.3.1 Tables 33, 34, 35 (pp.43-45).
+# R = rising CK edge, F = falling CK edge. H/L = level, V = valid (H or L, never X), names = address / mode-register bit carried on that pin.
+# APAR and ARFU are driven with every cycle (Table 33 note 2). bus = "row" (pins R0..R9) or "col" (pins C0..C7).
+
+[[command]]
+name = "RNOP"
+bus = "row"
+phases = "R or F"
+R = ["H", "H", "H", "H", "V", "V", "V", "V", "V", "V"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43), §6.3.2.1"
+notes = "half cycle; latched on either or both edges"
+
+[[command]]
+name = "ACT"
+bus = "row"
+cycles = 1.5
+R1 = ["L", "H", "H", "PC", "SID0", "SID1", "BA0", "BA1", "BA2", "BA3"]
+F1 = ["H", "H", "RA8", "RA9", "RA10", "RA11", "RA12", "RA13", "RA14", "DRFM"]
+R2 = ["H", "H", "RA0", "RA1", "RA2", "RA3", "RA4", "RA5", "RA6", "RA7"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43), §6.3.2.2 Fig 18"
+notes = "phases R,F,R; the bank activates at the SECOND rising edge (Fig 19 note 4). The table prints RA14 on R8 of the falling phase while Table 4 defines RA[13:0] (README UNRESOLVED 3): RA14 is accepted at any valid level and ignored. After the F phase only RNOP, PREpb to a different bank, or PREab to the other PC (note 9)"
+
+[[command]]
+name = "PREpb"
+bus = "row"
+phases = "R or F"
+R = ["H", "L", "L", "PC", "SID0", "SID1", "BA0", "BA1", "BA2", "BA3"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43), §6.3.2.3 Fig 21"
+
+[[command]]
+name = "PREab"
+bus = "row"
+phases = "R or F"
+R = ["H", "L", "H", "PC", "V", "V", "V", "V", "V", "V"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43), §6.3.2.3 Fig 22"
+
+[[command]]
+name = "REFpb"
+bus = "row"
+phases = "R"
+R = ["L", "L", "L", "PC", "SID0", "SID1", "BA0", "BA1", "BA2", "BA3"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43), §6.3.2.5.2 Fig 26"
+
+[[command]]
+name = "REFab"
+bus = "row"
+phases = "R"
+R = ["H", "H", "L", "PC", "ECS", "V", "V", "V", "L", "V"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43), §6.3.2.5.1 Fig 23"
+notes = "R4 = ECS flag (L = ECS operation requested, Table 66); R8 = L distinguishes REFab from RFMab"
+
+[[command]]
+name = "RFMpb"
+alias = "DRFMpb"
+bus = "row"
+phases = "R"
+R = ["L", "L", "H", "PC", "SID0", "SID1", "BA0", "BA1", "BA2", "BA3"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43), §6.3.2.5.3 Fig 29, note 11"
+
+[[command]]
+name = "RFMab"
+bus = "row"
+phases = "R"
+R = ["H", "H", "L", "PC", "V", "V", "V", "V", "H", "V"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43), §6.3.2.5.3 Fig 29"
+
+[[command]]
+name = "PDE"
+bus = "row"
+phases = "R and F"
+R = ["L", "H", "L", "H", "V", "V", "V", "V", "V", "V"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43), §6.3.4.1 Fig 51"
+notes = "one cycle (both phases). Table 33 lists R0..R3 = L,H,L,H, which the initialization text (§4.1 step 4) writes MSB first as R[3:0] = H,L,H,L: the same state"
+
+[[command]]
+name = "SRE"
+bus = "row"
+phases = "R and F"
+R = ["L", "H", "L", "L", "ECS", "V", "V", "V", "V", "V"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43), §6.3.4.2 Fig 59"
+
+[[command]]
+name = "PDX/SRX"
+bus = "row"
+phases = "R"
+R = ["H", "H", "H", "H", "V", "V", "V", "V", "V", "V"]
+cite = "JESD270-4A §6.3.1 Table 33 (p.43)"
+notes = "R0 registered HIGH exits power-down / self refresh (R0 must stay LOW to remain in either)"
+
+[[command]]
+name = "CNOP"
+bus = "col"
+R = ["H", "H", "H", "V", "V", "V", "V", "V"]
+F = ["V", "V", "V", "V", "V", "V", "V", "V"]
+cite = "JESD270-4A §6.3.1 Table 34 (p.44), §6.3.3.1"
+
+[[command]]
+name = "RD"
+bus = "col"
+R = ["H", "L", "H", "L", "PC", "SID0", "SID1", "BA0"]
+F = ["BA1", "BA2", "BA3", "CA0", "CA1", "CA2", "CA3", "CA4"]
+cite = "JESD270-4A §6.3.1 Table 34 (p.44), §6.3.3.2 Fig 34"
+
+[[command]]
+name = "RDA"
+bus = "col"
+R = ["H", "L", "H", "H", "PC", "SID0", "SID1", "BA0"]
+F = ["BA1", "BA2", "BA3", "CA0", "CA1", "CA2", "CA3", "CA4"]
+cite = "JESD270-4A §6.3.1 Table 34 (p.44)"
+
+[[command]]
+name = "WR"
+bus = "col"
+R = ["H", "L", "L", "L", "PC", "SID0", "SID1", "BA0"]
+F = ["BA1", "BA2", "BA3", "CA0", "CA1", "CA2", "CA3", "CA4"]
+cite = "JESD270-4A §6.3.1 Table 34 (p.44), §6.3.3.3 Fig 42"
+
+[[command]]
+name = "WRA"
+bus = "col"
+R = ["H", "L", "L", "H", "PC", "SID0", "SID1", "BA0"]
+F = ["BA1", "BA2", "BA3", "CA0", "CA1", "CA2", "CA3", "CA4"]
+cite = "JESD270-4A §6.3.1 Table 34 (p.44)"
+
+[[command]]
+name = "MRS"
+bus = "col"
+R = ["L", "L", "L", "MA4", "OP5", "OP6", "OP7", "MA0"]
+F = ["MA1", "MA2", "MA3", "OP0", "OP1", "OP2", "OP3", "OP4"]
+cite = "JESD270-4A §6.3.1 Table 34 (p.44), §6.3.3.4 Fig 49"
+notes = "requires RNOP on the row bus and all banks idle (§6.3.3.4)"
+
+# Table 35 (p.45): PRE commands allowed on the FALLING edge of the cycle whose rising edge carries the listed command.
+[[pre_pairing]]
+rising = "RNOP"
+same_pc_same_bank = "PREab, PREpb"
+same_pc_other_bank = "PREab, PREpb"
+other_pc = "PREab, PREpb"
+cite = "JESD270-4A §6.3.1 Table 35 (p.45)"
+
+[[pre_pairing]]
+rising = "ACT"
+same_pc_same_bank = "-"
+same_pc_other_bank = "PREpb"
+other_pc = "PREab, PREpb"
+cite = "JESD270-4A §6.3.1 Table 35 (p.45)"
+
+[[pre_pairing]]
+rising = "PREab"
+same_pc_same_bank = "-"
+same_pc_other_bank = "-"
+other_pc = "PREab, PREpb"
+cite = "JESD270-4A §6.3.1 Table 35 (p.45)"
+
+[[pre_pairing]]
+rising = "PREpb"
+same_pc_same_bank = "-"
+same_pc_other_bank = "PREpb"
+other_pc = "PREab, PREpb"
+cite = "JESD270-4A §6.3.1 Table 35 (p.45)"
+
+[[pre_pairing]]
+rising = "REFab, RFMab"
+same_pc_same_bank = "-"
+same_pc_other_bank = "-"
+other_pc = "PREab, PREpb"
+cite = "JESD270-4A §6.3.1 Table 35 (p.45)"
+
+[[pre_pairing]]
+rising = "REFpb, RFMpb"
+same_pc_same_bank = "-"
+same_pc_other_bank = "PREpb"
+other_pc = "PREab, PREpb"
+cite = "JESD270-4A §6.3.1 Table 35 (p.45)"
+
+[[pre_pairing]]
+rising = "PDE, SRE, PDX, SRX"
+same_pc_same_bank = "-"
+same_pc_other_bank = "-"
+other_pc = "-"
+cite = "JESD270-4A §6.3.1 Table 35 (p.45)"

@@ -34,12 +34,13 @@ module tb;
   parameter int MAXCYC = 40000000;
 
   int neg;
-  int ntxn;
+  int ntxn, seedv;
   int x8m = 0, pcm = 0, qdrm = 0, sx8 = 0, spc = 0, mqdr = 0;
   function automatic void parse_args();
     int v;
     if ($value$plusargs("NEG=%d", v)) neg = v; else neg = NEG;
     if ($value$plusargs("NTXN=%d", v)) ntxn = v; else ntxn = NTXN;
+    if ($value$plusargs("SEED=%d", v)) seedv = v; else seedv = SEED;   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
     if ($value$plusargs("X8=%d", v)) x8m = v;
     if ($value$plusargs("PC=%d", v)) pcm = v;
     if ($value$plusargs("QDR=%d", v)) qdrm = v;
@@ -911,7 +912,7 @@ module tb;
   int nd = 0;
   initial begin
     parse_args();
-    rng = 32'h9e3779b9 ^ SEED;
+    rng = 32'h9e3779b9 ^ seedv;
     // straps (CA6 LOW = pseudo-channel, EDC LOW = x8), stable from the start: tATS before RESET_n rising
     if (spc != 0) begin ca_a = 11'h030; ca_b = 11'h030; end
     // power-up (3.1): straps stable, RESET_n low >= tINIT1, release, CKE_n low after tATH, CK after tINIT2

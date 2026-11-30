@@ -14,6 +14,7 @@
 #     tRC is also before the end of tRP).
 # Usage: tools/gddr6/run_all.sh <scratch dir>
 # Env: GRADES (default "G12 G14 G16 G18 G20"), DENS (default 16), NTXN (default 400), NEG_RULES, MODES, CONTROLS, RUN_TIMEOUT (s, default 900)
+#      LONG=1: also a soak run of every grade (+SEED=7 +NTXN=${LONG_NTXN:-50000}, LONG_TIMEOUT s default 14400) that must PASS with VIOLATIONS: 0.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1
@@ -46,6 +47,11 @@ for g in $GRADES; do
   pass=$(grep -m1 '^GDDR6: PASS' "$d.run.log")
   viol=$(grep -m1 '^GDDR6 VIOLATIONS:' "$d.run.log")
   if [ -n "$pass" ] && [ "$viol" = "GDDR6 VIOLATIONS: 0" ]; then echo "$g: $pass; $viol"; else echo "$g: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fail=1; fi
+  if [ "${LONG:-0}" = 1 ]; then
+    RUN_TIMEOUT=${LONG_TIMEOUT:-14400} run "$d.long.log" "+SEED=7,+NTXN=${LONG_NTXN:-50000}"
+    pass=$(grep -m1 '^GDDR6: PASS' "$d.long.log"); viol=$(grep -m1 '^GDDR6 VIOLATIONS:' "$d.long.log")
+    if [ -n "$pass" ] && [ "$viol" = "GDDR6 VIOLATIONS: 0" ]; then echo "$g long: $pass; $viol"; else echo "$g long: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.long.log)"; fail=1; fi
+  fi
 done
 g1=$MODE_GRADE
 d="$S/$g1"

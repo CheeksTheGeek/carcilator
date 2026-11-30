@@ -116,3 +116,28 @@ fn fat32_file_read_all_modes() {
     fat_run(fat::Kind::Fat32, 69632, false, true);
     fat_run(fat::Kind::Fat32, 69632, true, true);
 }
+
+/// The Carcilator foreign modules evaluate the models on every input change and at least every wake edge (1 ns): the same scenarios on a
+/// bench that evaluates only at multiples of 1 ns end with the same outcomes and a clean checker (the time contract of `periph-carc`).
+#[test]
+fn cadence_independence_and_scenarios() {
+    use periph::sd::fault::Fault;
+    use periph::sd::scenario::{Sc, build};
+    let mut cases = Vec::new();
+    for (spi, bus4, hc, fat) in [(false, false, false, 0), (false, true, false, 0), (true, false, false, 0), (false, true, true, 0), (true, false, true, 0), (false, true, false, 16), (true, false, true, 32)] {
+        cases.push(Sc { spi, bus4, hc, crc_on: spi, fat, ..Sc::new() });
+    }
+    for sc in cases {
+        let mut ends = Vec::new();
+        for q in [0u64, 1000] {
+            let mut r = build(&sc, Fault::None);
+            r.quantum = q;
+            assert!(r.run_to_end(4_000_000_000_000), "no end: spi {} bus4 {} hc {} fat {} q {q}", sc.spi, sc.bus4, sc.hc, sc.fat);
+            assert!(r.violations.is_empty(), "violations {:?}", r.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
+            assert!(r.host.problems().is_empty(), "{:?}", r.host.problems());
+            ends.push((r.host.outcomes.len(), r.t));
+            eprintln!("spi {} bus4 {} hc {} fat {} q {q}: outcomes {} t {} ps", sc.spi, sc.bus4, sc.hc, sc.fat, r.host.outcomes.len(), r.t);
+        }
+        assert_eq!(ends[0].0, ends[1].0);
+    }
+}

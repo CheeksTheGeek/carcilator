@@ -23,6 +23,7 @@ pub mod host;
 pub mod mutation;
 pub mod regs;
 pub mod rule;
+pub mod scenario;
 pub mod scripts;
 
 pub use bench::Rig;

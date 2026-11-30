@@ -89,3 +89,19 @@ does not model the card's memory: payload content is not checked, only framing, 
 * SD-S1 needs a synchronised tracker; the tracker is synchronised by CMD0 (idle) and by every R1 that reports a CURRENT_STATE (it adopts the reported state
   when the previous command left it unknown, never silently overwrites a known one).
 * The SD-T rules measure against the rising clock edge: the line change is attributed to the side that drives the line at that time (the output-enable inputs).
+
+## Carcilator end-to-end runs
+
+`crates/periph-carc/src/sd.rs` (`SdHost`, `SdCard`, `SdMonitor`), `rtl/periph_ref/tb_sd.sv` and `rtl/periph_ref/sd_host_ref.sv`, built by
+`tools/periph/build.sh sd <name> <dir>` and gated by `tools/periph/run_all.sh` (the `sd_*` configurations).
+
+* **Scripted host against the card model** (`HOST = 0`): the Rust host driver runs the initialisation and then the read / write / erase scoreboard
+  (`+SD_BUS4=1`, `+SD_SPI=1 [+SD_CRC=1]`, `+SD_HC=1`) or reads `DATA.BIN` from a generated FAT16 (`+SD_FAT=16`) or FAT32 (`+SD_FAT=32`) image through the card
+  (`fat::build`, the file's content is compared with the generated pattern). The monitor must report 0 violations.
+* **SystemVerilog reference host** (`HOST = 1`, `sd_host_ref.sv`): initialisation and CMD25 + CMD12, CMD18 + CMD12, CMD24, CMD17 with a data compare, in SD bus
+  mode (1 bit, 4 bit, SDSC and SDHC) and SPI mode (SDSC, SDHC with CRC protection). It is a behavioural bit-banging host written from the same manual; its
+  twelve faults (`+FAULT=n`, header of the file) are each caught by exactly one rule.
+* **Negatives**: `+SD_FAULT=<name>` selects one of the 72 one-step faults of `periph::sd::Fault` with the scenario it is defined in; `run_all.sh` expects
+  `ONLY:<rule>` (the rule of the fault appears, no other rule does, except the cascades listed in `tools/periph/sd_negs.txt`), never a time-out. The table is
+  generated from the Rust fault list by `crates/periph/tests/sd_rules.rs`.
+* **Time contract**: the models are exact at multiples of 1 ns; the testbench's `wake` clock has edges every 1 ns (see `crates/periph-carc/README.md`).

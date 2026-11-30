@@ -16,12 +16,14 @@
 pub mod common;
 pub mod i2c;
 pub mod jtag;
+pub mod sd;
 pub mod spi;
 pub mod u16550;
 pub mod uart;
 
 pub use i2c::{I2cController, I2cMonitor, I2cTarget};
 pub use jtag::{JtagDriver, JtagMonitor, JtagTap};
+pub use sd::{SdCard, SdHost, SdMonitor};
 pub use spi::{SpiController, SpiFlash, SpiMonitor};
 pub use u16550::U16550Host;
 pub use uart::{UartLink, UartMonitor};

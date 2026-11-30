@@ -118,7 +118,7 @@ impl Outcome {
 }
 
 /// A script produces the steps, one at a time, looking at the outcome of the previous one.
-pub trait Script {
+pub trait Script: Send {
     fn next(&mut self, last: Option<&Outcome>) -> Option<Step>;
     /// What the script found wrong (mismatches against its expectations).
     fn problems(&self) -> Vec<String> {

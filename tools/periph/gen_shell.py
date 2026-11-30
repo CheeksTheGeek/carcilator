@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate the SV declarations of the periph foreign modules (crates/periph-carc) from one table.
 
-Usage: gen_shell.py --out FILE [--proto i2c|spi|uart|jtag ...]      (default: all protocols)
+Usage: gen_shell.py --out FILE [--proto i2c|spi|uart|u16550|jtag|sd ...]      (default: all protocols)
 
 Every module is combinational (no carc_clock): evaluated on every input change, time from the simulation. `wake` is a free-running
 clock the testbench connects so that timer-driven models run at least every WAKE_PS (docs: crates/periph-carc/src/lib.rs).
@@ -55,6 +55,20 @@ MODULES = {
             {'MODE': 0, 'FLASH': 0, 'MIN_PERIOD_PS': 7519, 'SRP': 0},
             [('input', 'wake', 1), ('input', 'sclk', 1), ('input', 'cs_n', 1), ('input', 'io', 4), ('input', 'c_oe', 4),
              ('input', 't_oe', 4), ('output', 'viol', 32)]),
+    },
+    'sd': {
+        'periph_sd_host': ('SdHost',
+            {'SPI': 0, 'BUS4': 0, 'HC': 0, 'CRC': 0, 'FAT': 0},
+            [('input', 'wake', 1), ('input', 'cmd', 1), ('input', 'dat', 4), ('output', 'clk', 1), ('output', 'cmd_o', 1), ('output', 'cmd_oe', 1),
+             ('output', 'dat_o', 4), ('output', 'dat_oe', 4), ('output', 'done', 1), ('output', 'fail', 1)]),
+        'periph_sd_card': ('SdCard',
+            {'SPI': 0, 'BUS4': 0, 'HC': 0, 'CRC': 0, 'FAT': 0},
+            [('input', 'wake', 1), ('input', 'clk', 1), ('input', 'cmd', 1), ('input', 'dat', 4), ('output', 'cmd_o', 1), ('output', 'cmd_oe', 1),
+             ('output', 'dat_o', 4), ('output', 'dat_oe', 4)]),
+        'periph_sd_mon': ('SdMonitor',
+            {'SPI': 0, 'BUS4': 0, 'HC': 0, 'CRC': 0, 'FAT': 0},
+            [('input', 'wake', 1), ('input', 'clk', 1), ('input', 'cmd', 1), ('input', 'dat', 4), ('input', 'h_cmd_oe', 1), ('input', 'h_dat_oe', 4),
+             ('input', 'c_cmd_oe', 1), ('input', 'c_dat_oe', 4), ('output', 'viol', 32)]),
     },
     'i2c': {
         'periph_i2c_ctrl': ('I2cController',

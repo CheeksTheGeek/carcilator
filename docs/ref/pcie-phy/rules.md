@@ -86,6 +86,9 @@ and assert zero violations.
 | PHY6-L0P-04 | 4.2.6.7 p.446, Table 8-7 | A lane that goes to electrical idle for L0p stays idle for at least TTX-IDLE-MIN (20 ns) |
 | PHY6-L0P-05 | 4.2.6.7 p.447 | A lane being activated sends an EIEOS, then TS1, then TS2 (never TS1 after TS2), then the SDS, with its SKP OS in step with the active lanes |
 | PHY6-L0P-06 | 4.2.6.7 p.447, 4.2.3.4.5 p.391 | The SDS of the lanes being activated is immediately followed by the SKP OS across the wider Link; the wider Link is x2, x4, x8 or x16 |
+| PHY6-L0P-10 | 4.2.3.2 pp.349-350, 4.2.6.7 p.447 | 1b/1b L0p down-size: the lanes that send an EIOS where the others send the 40-symbol Control SKP OS are a contiguous set at the top of the Link, the others all send the SKP OS (`Checker64`; negative `crates/pcievhost/tests/l0p64.rs`) |
+| PHY6-L0P-11 | 4.2.5.3 p.433, Table 4-33 | The EIOS a lane being turned off sends at 64.0 GT/s is the 16-symbol 1b/1b EIOS (symbols 0Fh F0h repeated) |
+| PHY6-L0P-12 | 4.2.6.7 p.447, Table 4-43 | 1b/1b: the SDS of a lane being activated is the pair of Table 4-43 (two back-to-back 16-symbol sets) and is followed by nothing but the Control SKP OS |
 | PHY6-L0P-07 | 4.2.6.7 p.447 | Both directions (`l0plink.rs`, from the two lane checkers' activation logs): the Port that did not request the L0p up-size starts a lane being activated only after the requester's lane left electrical idle |
 | PHY6-L0P-08 | 4.2.6.7 p.447 | Both directions: a lane being activated sends TS2 only after eight consecutive TS1 or TS2 were received on it |
 | PHY6-L0P-09 | 4.2.6.7 p.447 | Both directions: a lane being activated sends the SDS only after eight consecutive TS2 were received on it and sixteen TS2 were sent after the first TS2 was received |

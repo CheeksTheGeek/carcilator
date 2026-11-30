@@ -207,7 +207,7 @@ impl Channel {
         if let Some(pt) = prev {
             self.period = now - pt;
             let in_run = self.life == Life::Run && self.pwr == Pwr::Active && self.cke_prev;
-            let (tmin, tmax) = (self.need(Rule::tCK, self.c.tck_min), self.c.tck_max);
+            let (tmin, tmax) = (self.need(Rule::tCK, self.c.tck_min), self.need(Rule::tCK, self.c.tck_max));
             if in_run {
                 if (self.period as i64) < tmin {
                     self.viol(Rule::tCK, format!("clock period {} ps < tCK(min) {tmin} ps", self.period));
@@ -218,13 +218,13 @@ impl Channel {
                 let low = now as i64 - self.t_fall as i64;
                 let per = self.period as i64;
                 let lo = self.need(Rule::tCL, crate::timing::frac_min(470_000, per));
-                let hi = crate::timing::frac_max(530_000, per);
+                let hi = self.need(Rule::tCL, crate::timing::frac_max(530_000, per));
                 if low < lo || low > hi {
                     self.viol(Rule::tCL, format!("CK low pulse {low} ps outside {lo}..{hi} ps"));
                 }
                 let high = self.t_fall as i64 - pt as i64;
                 let hlo = self.need(Rule::tCH, crate::timing::frac_min(470_000, per));
-                let hhi = crate::timing::frac_max(530_000, per);
+                let hhi = self.need(Rule::tCH, crate::timing::frac_max(530_000, per));
                 if high < hlo || high > hhi {
                     self.viol(Rule::tCH, format!("CK high pulse {high} ps outside {hlo}..{hhi} ps"));
                 }

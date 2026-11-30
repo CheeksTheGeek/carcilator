@@ -23,7 +23,7 @@ ONLY = {
     'tRTPS': {'nobg'},                   # tRTPS applies with the bank groups disabled (<= 500 MHz)
     'tRTPL': {'pc', 'legacy'},           # tRTPL applies with the bank groups enabled
     'tFAW': {'faw'},                     # dominated by 4 x tRRDS with the defined-here defaults: needs the lowered tRRD build
-    'tRRDL': {'pc', 'legacy'}, 'tRRDS': {'pc', 'legacy'}, 'tCCDL': {'pc', 'legacy'}, 'tCCDS': {'pc', 'legacy'},
+    'tRRDL': {'pc', 'legacy'}, 'tRRDS': {'pc', 'legacy'}, 'tCCDL': {'pc', 'legacy'}, 'tCCDS': {'pc', 'nobg'},      # (legacy BL2: tCCDS = 1 nCK, one clock earlier would put two commands in one slot)
     'tWTRL': {'pc', 'legacy'}, 'tWTRS': {'pc', 'legacy'},
 }
 

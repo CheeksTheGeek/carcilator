@@ -404,7 +404,7 @@ impl Channel {
                 continue;
             }
             if rising {
-                let (lo, hi) = (self.need(Rule::tDQSS, self.c.tdqss_min), self.c.tdqss_max);
+                let (lo, hi) = (self.need(Rule::tDQSS, self.c.tdqss_min), self.need(Rule::tDQSS, self.c.tdqss_max));
                 let off = now - exp;
                 if off < lo || off > hi {
                     self.viol(Rule::tDQSS, format!("WDQS{d} rising edge {off} ps from the CK edge (allowed {lo}..{hi} ps)"));

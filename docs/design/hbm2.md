@@ -66,3 +66,19 @@ behavioural at a defined-here chain length. Electrical chapters (7-9, 11-13.3) a
 ## Order
 1. docs/ref/hbm2 (generated + hand-written, cited). 2. `hbm2` crate with KAT/CHK/feature tests. 3. `hbm2-carc`, `tools/hbm2`, `rtl/hbm2_ref_ctrl`, E2E.
 4. Mutation run and report.
+
+## E2E-HBM2 controller (phase 3, as built)
+
+`rtl/hbm2_ref_ctrl/hbm2_ref_ctrl.sv` plans the whole run in simulation time zero into per-cycle arrays (row / column words with parity, CKE, RESET_n) and
+per-edge arrays (WDQS toggles, write data / DM, read expectations) and a tCK/4 tick engine plays them: row and column bits change one UI before / after the
+sampling edge, write data is centred on its WDQS edge, reads are sampled one UI after their edge and checked byte by byte (DBI undone with the DBI pin)
+against a scoreboard of the bytes written (DM masks honoured, legacy BL4 covers a column and its neighbour). Every command is placed at the earliest cycle
+the controller's own scoreboard allows, from the clock counts of `hbm2_params.svh` (`Channel::cks()`), so the traffic runs exactly at the limits; an ACT is placed by
+its second cycle, and the command gates (tMOD, tXP, tXS) apply to its first cycle. Programs: one-bank, two-bank and five-bank (tFAW) accesses with RDA/WRA or
+PRE, REF per pseudo channel (+ a full REFSB set), mode register writes, power-down and self refresh (with the extra REF after the exit).
+`tc` overrides: all E2E builds set `tRC = 56 ns` (defined here) so that tRC is not equal to tRAS + tRP (the two limits could not be told apart otherwise); the
+tFAW negative uses a build with tRRDS / tRRDL lowered, because with the defaults tFAW = 4 x tRRDS (dominated). Temperature is 60 C (nominal refresh interval).
+
+Negative runs (`+NEG=<n>`, ids of `docs/ref/hbm2/rules.toml`, `tools/hbm2/negs.py`): after the random traffic a DIRECTED program starts from a quiet idle state and issues
+exactly one command one clock before the limit of the rule, all other spacings far inside theirs; the run must report exactly that rule (tCKE: together with tPD, the
+same event, because tPD = tCKE here). `tools/hbm2/run_all.sh` also runs a bogus id (rejected by `negs.py check`, and a run with an unknown id must fail the comparison).

@@ -6,6 +6,9 @@
 
 use crate::rules::Rule;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static MARKED: AtomicBool = AtomicBool::new(false);
 
 fn spec() -> &'static Option<(Rule, i64)> {
     static S: OnceLock<Option<(Rule, i64)>> = OnceLock::new();
@@ -22,7 +25,9 @@ fn spec() -> &'static Option<(Rule, i64)> {
 pub fn delta(rule: Rule) -> i64 {
     match spec() {
         Some((r, d)) if *r == rule => {
-            if let Ok(p) = std::env::var("HBM2_MUTATE_MARK") {
+            if !MARKED.swap(true, Ordering::Relaxed)
+                && let Ok(p) = std::env::var("HBM2_MUTATE_MARK")
+            {
                 let _ = std::fs::write(p, b"1");
             }
             *d

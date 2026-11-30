@@ -1,0 +1,221 @@
+# PCIe physical layer, spec-correct extraction (Gen3 .. Gen6)
+
+Source: PCI Express Base Specification Revision 6.0 (6.0-1.0-PUB), chapter 4.2 and appendices C, J, K; cross-checked against
+Revisions 3.0, 4.0 and 5.0 where the text was unchanged. Page numbers are the 6.0 page footers. Extracted text lives outside git
+(`/mnt/ssd/carc-models-specs/pcie-base/phy/pcie{3,4,5,6}.txt`, `pdftotext -layout`). This file holds constants, field layouts and
+short cited facts, never spec prose beyond a few words. The implementation is `crates/pcievhost/src/specphy/`; the lane checker
+rules are in `rules.md` next to this file; section 6 says how it is wired.
+
+Why this exists: the C-exact pcieVhost port (`codec_gen3.rs`, `framing_gen3.rs`) is self-consistent but not the specification at
+8 GT/s and above (arbitrary scrambler seed scheme, MSB-first keystream packing, no sync-header / block structure on the wire, no
+EIEOS/SDS/EDS, flit carried as a Memory Write). `specphy` is the opt-in spec-correct layer; the default path is untouched.
+
+Rate map used by the model: Gen3 = 8.0 GT/s, Gen4 = 16.0, Gen5 = 32.0 (all 128b/130b NRZ), Gen6 = 64.0 GT/s (1b/1b, PAM4, flit mode only).
+
+## 1. Scrambler (4.2.2.4 pp.332-333; Fig 4-18 p.334; App C.2 p.1546 (3.0: pp.811-813))
+
+* Polynomial G(X) = X^23 + X^21 + X^16 + X^8 + X^5 + X^2 + 1. One LFSR per lane, 23 bits, reset value = lane seed.
+* A byte is scrambled LSB first: keystream bit i (i = 0..7, bit 0 first on the wire) is the register's bit 22 before the i-th shift.
+  Galois form: `out = r[22]; r = (r << 1) & 0x7FFFFF; if out { r ^= 0x210125 }` (mask = taps 21,16,8,5,2,0).
+  App C.2 gives the same thing as closed forms (`calc_next_lfsr`, `scramble_data`); only its printed sequences are used here, as
+  the KATs of section 5.
+* Per-lane seed, lane number modulo 8 (p.332, identical in 3.0/4.0/5.0/6.0):
+  `0:1DBFBC 1:0607BB 2:1EC760 3:18C0DB 4:010F12 5:19CFC9 6:0277CE 7:1BB807`.
+  The seed uses the lane number the Lane had when the Link first entered Configuration.Idle with LinkUp=0 and does not change while
+  LinkUp=1 (p.333). Fig 4-19 note p.335: lane 0 = lane 1 xor lane 7, lane 2 = lane 1 xor lane 3, lane 4 = lane 3 xor lane 5,
+  lane 6 = lane 5 xor lane 7 (holds for the table above: 0607BB xor 1BB807 = 1DBFBC).
+* Which symbols are scrambled (same for 8/16/32 GT/s, p.332): the 2 sync header bits are not scrambled and do not advance the LFSR;
+  all 16 symbols of a Data Block are scrambled and advance it; TS1/TS2: symbol 0 bypasses, symbols 1..13 scrambled, symbols 14, 15
+  bypass only when they carry a DC Balance Symbol; FTS, SDS, EIOS: all 16 bypass; EIEOS: all 16 bypass and the LFSR is
+  re-initialised to the lane seed after the last symbol; SKP OS: every symbol bypasses and the LFSR does NOT advance.
+  Transmitters advance the LFSR for all symbols of every OS except SKP; a receiver decides from symbol 0 of the block (SKP => no
+  advance).
+* Scrambling cannot be disabled in Configuration.Complete with 128b/130b; a Loopback Follower neither scrambles nor descrambles.
+* 64 GT/s (4.2.3.1.2 pp.343-344): same LFSR; TS1/TS2: symbols 0 and 8 bypass, 1..6 and 9..14 scrambled, 7 and 15 bypass when they are
+  DC Balance Symbols else they are scrambled parity; TS0 uses NRZ-based scrambling (not modelled here, see gaps).
+
+## 2. 128b/130b block layer (4.2.2.1 .. 4.2.2.3 pp.318-331)
+
+* Block = 2-bit sync header + 128-bit payload (16 symbols per lane; the SKP OS is variable). Sync header `10b` = Data Block,
+  `01b` = Ordered Set Block, `00b`/`11b` undefined (framing error, may return the receiver to Unaligned). Bit order: header
+  `H1H0` goes out H0 first; a symbol `S7..S0` goes out S0 first (Fig 4-11 p.319). Every lane carries the same header at the same
+  time. The data stream is striped byte-wise over the lanes (symbol k of a block time on lane k mod N, Fig 4-12 p.320).
+* Receiver block alignment phases Unaligned -> Aligned (EIEOS pattern) -> Locked (after SDS) (p.320-321).
+
+### Framing tokens, non-flit mode (Table 4-4 p.322, Fig 4-13 p.323)
+
+| token | bytes | encoding (byte 0 first) |
+|---|---|---|
+| IDL | 1 | `00h` |
+| SDP | 2 | `F0h ACh` (`11110000b`, `10101100b`), followed by the 6-byte DLLP |
+| STP | 4 | b0 = `{Len[3:0], 1111b}`, b1 = `{FP, Len[10:4]}`, b2 = `{FCRC[3:0], Seq[11:8]}`, b3 = `Seq[7:0]` |
+| EDB | 4 | `C0h C0h C0h C0h` (`11000000b` x4); only legal immediately after a TLP |
+| EDS | 4 | `1Fh 80h 90h 00h` (the STP shape with TLP Length = 1, FP = 1, FCRC = `1001b`, Seq = 0); only in the last DW of a block |
+
+* TLP Length (DW) = 1 (token) + prefixes + header + payload + digest + LCRC (p.324). Length 1 is never an STP (it is the EDS). A
+  nullified TLP keeps its Length and is followed directly by the 4-byte EDB, which is not counted.
+* Frame CRC (C), Frame Parity (P) over L[10:0] (p.324): `C0 = L10^L7^L6^L4^L2^L1^L0`, `C1 = L10^L9^L7^L5^L4^L3^L2`,
+  `C2 = L9^L8^L6^L4^L3^L2^L1`, `C3 = L8^L7^L5^L3^L2^L1^L0`, `P = xor(L[10:0], C[3:0]) = L10^L9^L8^L6^L5^L2^L0`. Polynomial form:
+  (L0 X^14 + L1 X^13 + ... + L10 X^4) mod (X^4 + X + 1).
+* The 4 reserved bits ahead of the sequence number are not transmitted with 128b/130b (the LCRC assumes them 0000b).
+* Lengths > 1535 are PMUX packets; 1152..1535 reserved.
+* Transmit rules (p.327-328): STP at lane 0 or lane 4n of a wide link, at most one per symbol time; after IDL the next STP/SDP starts
+  on a future lane-0 (links x1..x4) or DW-aligned lane (x8/x16); IDL pads the rest of the DW-aligned lanes; a SKP OS or the end of
+  the data stream is preceded by an EDS in the last DW of the data block (x1: lane 0 symbol times 12..15, x16: lanes 12..15 of
+  symbol time 15), then the OS block, then (SKP only) a Data Block resumes. EDS then EIOS/EIEOS ends the stream.
+* Receive rules (pp.328-330): STP with FCRC/FP mismatch is a framing error; length 0, 2, 3, 4, 1152..1535 are optionally framing
+  errors; an OS block without a preceding EDS, a Data Block after an EDS, an undefined sync header, an OS block directly after SDS,
+  a SKP OS directly followed by another OS block are all framing errors. Any framing error forces Recovery (p.331).
+
+### Ordered sets (128b/130b)
+
+| OS | symbols |
+|---|---|
+| TS1 / TS2 | Table 4-25 / 4-26 (pp.412-420): sym0 = `1Eh` (TS1) / `2Dh` (TS2); sym1 link#, sym2 lane# (PAD = `F7h`); sym3 N_FTS; sym4 data rate identifier (bit0 Flit Mode Supported, bits5:1 supported speeds, bit6 autonomous change, bit7 speed_change); sym5 training control; sym6..9 EQ info (TS1) with sym9 bit7 even parity over sym6, 7, 8 and sym9[6:0]; TS2 standard: sym6 request-EQ bits, sym7..13 = `45h`; sym10..13 = `4Ah` (TS1) / `45h`; sym14, 15 = identifier or DC Balance Symbol. |
+| EIOS | 16 x `66h` (Table 4-32 p.431) |
+| EIEOS | 8 GT/s: even symbols `00h`, odd `FFh` (Table 4-35); 16 GT/s: `00 00 FF FF` repeating (4-36); 32 GT/s: `00 00 00 00 FF FF FF FF` repeating (4-37) (p.432) |
+| FTS | `55h 47h 4Eh C7h CCh C6h C9h 25h 6Eh ECh 88h 7Fh 80h 8Dh 8Bh 8Eh` (Table 4-40 p.438) |
+| SDS | 8, 16 GT/s: `E1h` + 15 x `55h` (Table 4-41); 32 GT/s: `E1h` + 15 x `87h` (Table 4-42) (p.439) |
+
+* SDS is sent only in Configuration.Idle, Recovery.Idle, Tx_L0s.FTS; the block after it is the first Data Block (non-flit), in
+  Flit Mode a Control SKP OS must follow SDS first (p.439).
+* DC Balance (p.411): per-lane running balance of the wire bits of TS1/TS2 only, cleared on exit from electrical idle and by an
+  EIEOS following a Data Block; saturating +/-511 counter. If > 31 after symbol 11: symbols 14, 15 become `DFh/F7h` (reduce 0s) or
+  `20h/08h` (reduce 1s); else if > 15: only symbol 15 (`F7h` / `08h`); else the normal identifiers. DC Balance Symbols bypass
+  scrambling. Sync header bits and symbol 0 of TS1/TS2 are balanced and do not count.
+* 1Eh/2Dh in symbol 0 of the TS also marks the TS type to the receiver; EIEOS receivers detect the 128-bit pattern for alignment.
+
+### SKP ordered sets (4.2.8.2 pp.531-534, Tables 4-52, 4-53)
+
+* Transmitted SKP OS is 16 symbols; received 8, 12, 16, 20 or 24. One to five groups of four SKP symbols (`AAh` at 8/16 GT/s, `99h`
+  at 32 GT/s and above) then the SKP_END group.
+* Standard SKP (Table 4-52): sym 4N = `E1h`; sym 4N+1 = `{DataParity, LFSR[22:16]}` after a Data Block, else `{~LFSR[22],
+  LFSR[22:16]}`; sym 4N+2 = `LFSR[15:8]`; sym 4N+3 = `LFSR[7:0]`. (Polling.Compliance replaces the three with `AAh`, Error_Status,
+  ~Error_Status.) The receiver reloads its LFSR from this value (p.333 note, p.533 note).
+* Control SKP (Table 4-53, 16/32 GT/s non-flit and all flit-mode rates): sym 4N = `78h`; sym 4N+1 = `{DataParity, Retimer1Parity,
+  Retimer2Parity, MarginCRC[4:0]}`; sym 4N+2 = `{MarginParity, margin[6:0]}`; sym 4N+3 = margin byte. Margin CRC (x^5 + x^2 + 1) over d[14:0]
+  = {sym4N+3, sym4N+2[6:0]}: `C0 = d0^d3^d5^d6^d9^d10^d11^d12^d13`, `C1 = d1^d4^d6^d7^d10^d11^d12^d13^d14`,
+  `C2 = d0^d2^d3^d6^d7^d8^d9^d10^d14`, `C3 = d1^d3^d4^d7^d8^d9^d10^d11`, `C4 = d2^d4^d5^d8^d9^d10^d11^d12`; Margin Parity = xor of
+  C[4:0] and d[14:0] (p.534).
+* Data Parity (p.531-532): even parity of the scrambled bits of all Data Block payload since the last init; init at SDS, at Recovery.Speed
+  and (control SKP) after a Control SKP; with precoding it is computed before precoding (p.339 note). At 8 GT/s non-flit only the standard
+  SKP exists and parity is reset by it.
+* Gen3 (8 GT/s) non-flit uses the Standard SKP only; Gen4/Gen5 non-flit add the Control SKP; flit mode at 8/16/32 GT/s uses both.
+
+## 3. Gen4 / Gen5 deltas (16.0 / 32.0 GT/s)
+
+* Same block, scrambler, token and OS structure. Differences: EIEOS pattern (Table 4-36/4-37), SDS body `87h` at 32 GT/s, SKP symbol `99h`
+  at 32 GT/s, Control SKP usable, Data Parity semantics of 4.2.8.2.
+* Precoding at 32 GT/s only (4.2.2.5 pp.336-339): only scrambled bits are precoded; `y[n] = x[n] xor y[n-1]`; the "previous bit" is set to
+  1b at every block boundary and then holds the last scrambled-and-precoded bit of the block (Fig 4-20); receivers de-precode (`x = y xor
+  y_prev`, prev = received bit) before the descrambler. Requested by the receiver via the Transmitter Precode Request bit of EQ TS2
+  (sym7 bit 0), announced by "Transmitter Precoding On" (TS1 sym7 bit 6); never below 32 GT/s. SKP parity is computed before precoding.
+
+## 4. Gen6 flit mode, 64.0 GT/s, 1b/1b, PAM4 (4.2.3, 4.2.5, 4.2.8.3)
+
+* No sync header, no framing tokens, no EDS (4.2.3.2 p.349). Data stream = 256-byte flits back to back; ordered sets are 16 bytes
+  (TS0/TS1/TS2/EIOS/EIEOS/SDS) and the SKP OS is 40 bytes (24, 32, 40, 48, 56 received) (4.2.3.1.5 p.347). The stream is symbol-per-lane
+  (8-bit symbol, `S1S0` first to the PAM4 level) (Fig 4-21 p.341).
+* Flit layout (4.2.3.3 pp.351-354, Tables 4-10..4-14): bytes 0..235 TLP, 236..241 DLP0..5, 242..249 CRC0..7, 250..255 `ECC1[0] ECC2[0]
+  ECC0[0] ECC1[1] ECC2[1] ECC0[1]`. Byte k is placed on lane `k mod N` at symbol time `k div N` (x16: 16 symbol times, x8: 32, x4: 64,
+  x2: 128, x1: 256). ECC group of byte b is `b mod 3`.
+* CRC (4.2.3.4.3 pp.384-385, App K): 8 bytes over bytes 0..241, generator g(x) = (x+a)(x+a^2)...(x+a^8) over GF(2^8) with a a root of
+  x^8+x^5+x^3+x+1 (0x12B); the normative form is the 1936x64 generator matrix of Appendix K (`pci_sig_8B_crc.sv`).
+* FEC (4.2.3.4.4 pp.385-387, App J): 3-way interleaved single-byte-correcting code over GF(2^8), a a root of x^8+x^4+x^3+x^2+1 (0x11D);
+  per group `P = xor B_i`, `C = xor B_i * a^(84-i)` for the 84 symbols of the group (i = 0..83; the 84th symbol of group 0 is byte 249,
+  groups 1 and 2 pad with zero). The sample RTL of Appendix J is normative.
+* DLP bytes and flit types: Tables 4-16..4-19 pp.360-362 (flit type bits, Ack/Nak, Optimized_Update_FC, Flit_Marker).
+* OS insertion (4.2.3.4.5 p.391, Table 4-21 p.392): after the data stream starts a Control SKP follows the SDS sequence, then an OS (SKP
+  normally) every 748 flits (x16), 374 (x8), 187 (x4), 93 (x2), 46 (x1) with 1b/1b common clock; 74/37/18/9/4 SRIS; the 128b/130b flit
+  mode halves those. The SKP is replaced by EIOS (low power) or EIEOS (recovery).
+* 1b/1b ordered sets: EIOS = `0Fh F0h` alternating (Table 4-33); EIEOS = 8 x `00h` then 8 x `FFh` (Table 4-38); SDS = `B1h C6h C6h C6h`
+  repeated and sent twice back to back, 16 B aligned (Table 4-43, p.439-440); TS1/TS2 (Table 4-28 pp.423-426): sym 0 and 8 = `1Bh` /
+  `39h`, sym 1..6 and 9..14 = the Gen3 TS fields (link#, lane#, eq bytes 0..3, data rate id, training control) replicated in both halves,
+  sym 7 / 15 = DC balance symbol (`00h` if balance > +47, `FFh` if < -47) or the scrambled byte-wise even parity of symbols 0-6 / 8-14.
+  Control SKP (Table 4-54 p.536): 24 bytes `F0 0F F0 0F ...`, 8 bytes SKP_END `FF F0 00 F0 FF F0 00 F0`, 8 bytes PHY payload
+  (type/parity replicated four times, payload twice; Fig 4-57..4-59 are not recoverable from text extraction, see gaps).
+* Scrambling 64 GT/s: see section 1. Then per lane: Gray coding on aligned 2-bit groups of scrambled symbols (`P1 = G1, P0 = G1 xor G0`,
+  4.2.3.1.3 p.343), then optional precoding on 2-bit groups, then PAM4 mapping (Gray `00,01,11,10` = level 0..3, DC values -3,-1,+1,+3
+  Fig 4-24 p.343).
+* Precoding at 64 GT/s (4.2.3.1.4 p.345): `T[n] = (P[n] - T[n-1]) mod 4` (2-bit numbers), `P'[n] = (R[n] + R[n-1]) mod 4`; `T[n-1]` is 00b when
+  the previous UI was unscrambled; TS0 bypasses precoding. Truth tables 4-7 / 4-8; worked example 4-9 (KAT below).
+
+## 5. Known answer tests (what the tests assert and where it comes from)
+
+| KAT | source | where |
+|---|---|---|
+| lane 0 LFSR sequence 1DBFBC, 498C2E, 1186E9, 0FC5AD, 7CB75D, 3D8DA2, 0ECC8F, 379717 (first 8 of 128) and last row 2833BF.. | App C.2 3.0 p.813 / 6.0 p.1547 | `specphy::scrambler` tests (full 128 compared when the extracted text is present) |
+| scrambled `00h` stream 6C BD 94 98 53 C6 D8 CE 50 6A 75 C1 04 4F C3 07 ... | same | same |
+| seeds, lane 0 = lane 1 ^ lane 7 etc. | p.332, Fig 4-19 | same |
+| STP/EDS tokens, FCRC/FP for L = 1 (EDS token `1F 80 90 00`) | Fig 4-13 p.323 | `specphy::tokens` tests; all 2048 lengths against the polynomial form |
+| SDS/EIOS/EIEOS/FTS byte tables | Tables 4-32, 4-35..4-37, 4-40..4-43 | `specphy::os` tests |
+| Standard SKP LFSR bytes, Control SKP margin CRC | Tables 4-52, 4-53 | `specphy::os` tests |
+| Gray + precode example (Gn 10 11 10 11 00 01 00 01 -> Tn 3 3 0 2 2 3 1 0 -> P'n 3 1 3 2 0 1 3 1 -> G'n) | Table 4-9 p.346-347 | `specphy::pam4` tests |
+| GF(2^8) 0x11D power table (alpha^8 = 1D, alpha^0x32 = 05, alpha^0xff = 01 ...) | Fig 4-35 p.386 | `specphy::flit` tests |
+| flit 8-byte CRC against the Appendix K reference module | App K.2 `pci_sig_8B_crc.sv` | `specphy::flit` tests (one vector computed from the appendix mask list, outside git) |
+
+## 6. The opt-in spec mode (what is wired where)
+
+The default engine path (C-exact, `oracle/g3.sh`) is untouched. Spec mode is selected by the shell, not by the scenario program:
+`specphy::shell::SpecNode::new(runner, width)` (`b2b --spec`) sets the wrapper register `specphy::REG_EN` (240). With it set, after every
+`configure_pcie` the engine (a) hands raw symbols to the shim in 128b/130b (`CodecState::spec_raw`: no engine scrambler / precoder) and
+(b) publishes its coding (`PhyMode`: 128b/130b on, rate generation, flit mode, TX precoding, RX de-precoding) in `REG_MODE` (241). The
+shim `specphy::link::SpecLink` sits on the lane pins of the Bus (`rx_clock` before the engine's clock, `tx_clock` after it):
+
+* until the engine publishes 128b/130b both directions pass through (the engine runs 8b/10b itself, Polling / Configuration / the
+  Recovery.Equalization TS exchange of the behavioural engine);
+* TX: the engine's packet rows become the spec Data Stream (STP / SDP / EDB / EDS tokens, `stream.rs`), blocks per lane with the
+  Appendix C.2 scrambler, Data Parity, 32 GT/s precoding; the stream opens with EIEOS, SDS and (16 / 32 GT/s) a Control SKP; the shim
+  schedules its own SKP OS (every 372 blocks, Standard SKP, Control SKP every other one at 16 / 32 GT/s, after an EDS, never inside a
+  packet) and drops the engine's legacy SKP rows; engine EIE / EIOS / TS rows become EIEOS / EIOS / TS blocks (TS fields mapped to
+  Table 4-25: link / lane / N_FTS / rate / control, EQ phase + preset + FS-LF-coefficients + precode into symbols 6..9, PAD = F7h);
+* RX: the receiver hunts for the EIEOS pattern (so the two ends need not switch on the same clock), descrambles per lane, parses tokens,
+  and hands the engine rows in its own framing back; framing errors are recorded (`SpecLink::errors`);
+* the pipeline is elastic: idle rows are dropped on transmit when the queue holds more than two blocks.
+
+64.0 GT/s (`link6.rs`): when the engine publishes rate 6 with Flit Mode the shim carries the engine's packets as a tunnel byte
+stream (`kind(1) len(2) data`, 2-byte count first) in the 236 TL bytes of 256-byte flits (the legacy engine keeps its own LCRC / sequence
+numbers, so its TLPs cannot be re-laid in the spec TLP formats). Everything below is the specification: DLP bytes (IDLE flit all
+zero, NOP flit with Flit Sequence Number = NEXT_TX - 1, Payload flit), 8-byte CRC, 3-way FEC, byte striping, per-lane scrambler, Gray
+coding, optional precoding, PAM4 level bytes on the pins (bits `2k+1:2k` = level of the k-th 2-bit unit), 1b/1b EIEOS / SDS (twice) /
+Control SKP / EIOS (receivers look at the first 8 bytes at every flit boundary, 5 of 8 matching, 4.2.3.2 p.349, instead of counting flits).
+
+### Public flit API (`specphy::flitio`, bytes in, bytes out)
+
+```
+Dlp { usage, prior_payload, optimized, replay, seq, payload:[u8;4] }  to_bytes() -> [u8;6]   Dlp::from_bytes(&[u8;6])
+build_flit(tl: &[u8] (<= 236, zero padded), &Dlp) -> [u8; 256]                  // CRC over 0..241, FEC over 0..249
+parse_flit(&[u8;256]) -> Result<Parsed{tl:[u8;236], dlp:Dlp, corrected:i32}, FlitError::{Ecc|Crc}>   // FEC first, then CRC (p.352)
+LaneEncoder::new(width, precode).flit(&[u8;256]) -> Vec<Vec<u8>>  // per lane wire bytes (PAM4 level bytes), width in 1,2,4,8,16
+LaneDecoder::new(width, precode).flit(&[Vec<u8>]) -> [u8;256]
+os_symbol(lane, byte, advance_lfsr)  reset_lfsr()  pack_levels / unpack_levels
+```
+
+Zero TL bytes are NOP TLPs. A DLP-layer / TL consumer (`crates/pcie-flit`) calls `build_flit` / `parse_flit` with its own TL bytes and
+DLP fields and lets `LaneEncoder` / `LaneDecoder` (or the stripe / scrambler of its own PHY) do the wire side; `flit::stripe` /
+`unstripe` are the byte striping of Tables 4-10..4-14.
+
+### Lane checker and PIPE
+
+`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 34 rules in [`rules.md`](rules.md), each with a citation and
+a negative test that must raise exactly its own id; `SpecNode::enable_check()` runs them on a node's transmit pins (`b2b --spec --check`).
+`pipeblk.rs`: PIPE Rev 7.1 block mode on the 32-bit original-PIPE data path (`StartBlock`, `SyncHeader`, words of four symbols, idle words as
+`ElecIdle`), `WordChecker` with `PIPE-BLK-01..04`; `crates/pcie-pipe/tests/block.rs` runs Gen3 / Gen4 / Gen5 links over PIPE words
+(`b2b --spec --pipe`).
+
+## 7. Not extracted / gaps
+
+* Recovery.Equalization content, the 8b/10b -> 128b/130b change: the behavioural engine runs the whole equalization TS exchange in 8b/10b
+  and commits 128b/130b afterwards, so spec mode starts at that commit (EIEOS, SDS); a real Recovery.Speed / EQ / RcvrLock / RcvrCfg in
+  blocks is not produced. The engine's single precode flag does not distinguish the TS2 request from the TS1 "Transmitter Precoding On" bit.
+* 1b/1b Control SKP PHY payload bit layout (Fig 4-57..4-59 only render as images; the payload is zero), TS0 NRZ scrambling, Flit Mode
+  at 8/16/32 GT/s (flits inside 128b/130b data blocks): `usercodeFlit` (flit mode at Gen3, engine FEC bytes appended to the TLP, not a DW
+  multiple) fails under `--spec`.
+* Flit mode TLP / DLLP formats of the spec (the tunnel carries the engine's legacy packets), flit replay / Ack / Nak in DLP bytes, TS at
+  64 GT/s from the engine (dropped and counted), SKP interval counted instead of derived from 1b/1b clocking modes.
+* A SKP OS is scheduled every 372 blocks but waits for the packet in flight (no spec "delay by at most one max TLP" bound); extreme SKP
+  rates (`--skp 4`) add enough latency to time the scenarios out (data is identical, `--tap`).
+* PIPE: the reference MAC of `crates/pcie-pipe` still has no Gen3 LTSSM (Recovery.Speed to 8 GT/s with 128b/130b TS blocks, equalization
+  phases) and the PHY model is 8b/10b only; block mode is covered by `pipeblk.rs` and the live-link test, with the engine as the MAC. The
+  SV MAC (`rtl/pipe_ref`) is Gen1/Gen2 only, so no Carcilator Gen3 run.
+* Retimer rules (4.3.6), L0p lane up/down-size, Loopback, compliance patterns, Modified TS1/TS2, x12 links (a flit does not stripe over 12).

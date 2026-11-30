@@ -77,3 +77,5 @@ pub mod gen8;
 pub mod link_opts;
 /// Transaction-layer pass-through for the PCIe transaction-level shell (TL4); no C counterpart.
 pub mod tl;
+/// Spec-correct 128b/130b and 1b/1b flit physical layer (opt-in; docs/ref/pcie-phy).
+pub mod specphy;

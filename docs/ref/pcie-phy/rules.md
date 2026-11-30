@@ -1,0 +1,51 @@
+# PCIe PHY lane checker rules (spec mode)
+
+Implemented by `crates/pcievhost/src/specphy/checker.rs` (`RULES`). The checker watches the pins of one direction and decodes them with
+its own receiver (its own block assembly, scrambler instances, token / flit state); the only code it shares with the shim are the
+primitive tables and codecs that the known-answer tests pin to the specification. Citations are to the PCI Express Base Specification
+Revision 6.0 (6.0-1.0-PUB), chapter 4.2 (section, table, page); the rule text is a paraphrase, not spec text.
+
+Every rule has a negative test in `checker.rs` named `neg_<id>` (lower case, `-` becomes `_`; the TS and DLP rules share one test
+each): it builds a wire from the specification primitives with exactly that one defect and asserts that the set of reported rule ids is
+exactly `{id}`. Positive tests run the shim's own output (every rate, several widths, with and without precoding) through the checker
+and assert zero violations.
+
+| id | citation | rule |
+|---|---|---|
+| PHY-SYNC-01 | 4.2.2.1 p.319 | A block starts with sync header 10b (Data) or 01b (Ordered Set); 00b / 11b are undefined |
+| PHY-SYNC-02 | 4.2.2.1 p.320 | All lanes carry the same sync header in the same block time |
+| PHY-BLK-01 | 4.2.2.1 p.320-321 | A data stream starts with an EIEOS block (alignment) |
+| PHY-BLK-02 | 4.2.2.3 p.439 | SDS follows an EIEOS or TS block, never a Data Block |
+| PHY-BLK-03 | 4.2.2.1 p.321 | No Data Block before the SDS |
+| PHY-EDS-01 | 4.2.2.3.2 p.327 | An Ordered Set block after a Data Block needs an EDS token in the last DW of that Data Block |
+| PHY-EDS-02 | 4.2.2.3.2 p.329 | No Data Block directly after an EDS |
+| PHY-EDS-03 | Table 4-4 p.322 | The EDS token is in the last DW of a Data Block |
+| PHY-TOK-01 | 4.2.2.3.1 p.324 | STP Frame CRC and Frame Parity match the TLP Length |
+| PHY-TOK-02 | Table 4-4 p.322 | Token symbols are IDL, SDP, STP, EDB or EDS |
+| PHY-TOK-03 | Table 4-4 p.322 | EDB only directly after a TLP |
+| PHY-TOK-04 | 4.2.2.3.2 p.329 | TLP Length is 5 DW or more and at most 1151 DW |
+| PHY-OS-01 | Tables 4-35..4-37 p.432 | An EIEOS block has the pattern of the data rate |
+| PHY-OS-02 | 4.2.2.2 p.325 | An Ordered Set block is a TS1, TS2, SKP, EIOS, EIEOS, FTS or SDS |
+| PHY-OS-03 | Table 4-32 p.431 | An EIOS block is 16 x 66h |
+| PHY-SDS-01 | Tables 4-41, 4-42 p.439 | An SDS block is E1h then fifteen 55h (87h at 32 GT/s) |
+| PHY-SKP-01 | Tables 4-52, 4-53 pp.533-534 | A SKP OS is 8..24 symbols: 1..5 groups of four SKP symbols, then the END group |
+| PHY-SKP-02 | 4.2.8.2 p.533 | A Standard SKP OS carries the LFSR of the lane's scrambler |
+| PHY-SKP-03 | 4.2.8.2 pp.531-532 | A Standard SKP OS after a Data Block carries the Data Parity (8 GT/s) |
+| PHY-SKP-04 | 4.2.8.4 pp.540-541 | SKP Ordered Sets are scheduled at most every 375 blocks |
+| PHY-SKP-05 | Table 4-53 p.534 | A Control SKP OS carries a valid Margin CRC and Margin Parity |
+| PHY-TS-01 | Table 4-25 p.415 | TS1 symbols 6, 7, 8, 9[6:0] have even parity with symbol 9 bit 7 |
+| PHY-TS-02 | Tables 4-25, 4-26 pp.412-420 | TS1/TS2 identifier symbols and DC Balance Symbols are well formed |
+| PHY6-OS-01 | Table 4-38 p.432 | An EIEOS at 64 GT/s is 8 x 00h then 8 x FFh |
+| PHY6-OS-02 | Table 4-43 p.439-440 | The SDS at 64 GT/s is B1h C6h C6h C6h repeated, sent twice back to back |
+| PHY6-SKP-01 | 4.2.3.4.5 p.391 | A Control SKP OS follows the SDS sequence |
+| PHY6-SKP-02 | 4.2.3.4.5 Table 4-21 p.392 | OS insertion interval of Table 4-21 is not exceeded |
+| PHY6-SKP-03 | Table 4-54 p.536 | A 1b/1b Control SKP OS: 24 B F0 0F pattern, SKP_END, 8 B payload |
+| PHY6-FLT-01 | 4.2.3.4.3 pp.384-385 | The flit 8-byte CRC is valid after FEC correction |
+| PHY6-FLT-02 | 4.2.3.4.4 pp.385-387 | No FEC group reports an uncorrectable pattern |
+| PHY6-DLP-01 | Table 4-16 p.360 | An IDLE flit has all-zero DLP0/DLP1 (usage 00b, sequence number 0, replay command 00b) |
+| PHY6-DLP-02 | Table 4-16 p.360 | A Payload flit with Replay Command 00b has a non-zero Flit Sequence Number |
+| PHY6-DLP-03 | Table 4-17 p.360 | Flit Usage 10b / 11b is reserved |
+| PHY6-DLP-04 | Table 4-16 p.360 | No IDLE flit after the first valid non-IDLE flit |
+
+Scope: 8.0 / 16.0 / 32.0 GT/s rules are `PHY-*`, 64.0 GT/s flit-mode rules are `PHY6-*`. Not covered (gaps): Recovery.Equalization
+content, TS0, Modified TS, retimer parity, Loopback / Compliance patterns, Flit Mode at 8/16/32 GT/s.

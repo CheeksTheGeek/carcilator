@@ -14,13 +14,13 @@ set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1
 mkdir -p "$S"
-CONFIGS=${CONFIGS:-"32:512:4:0 16:512:4:1 32:1024:3:0 16:2048:2:1 16:64:0:0 32:128:1:0 16:256:2:0 32:2048:4:1:6000:2:8 16:1024:3:1:5400:4:16 32:256:2:0:7500:3:2 16:512:4:0:::::1 32:512:3:0:::::0:1349"}
+CONFIGS=${CONFIGS:-"32:512:4:0 16:512:4:1 32:1024:3:0 16:2048:2:1 16:64:0:0 32:128:1:0 16:256:2:0 32:2048:4:1:6000:2:8 16:1024:3:1:5400:4:16 32:256:2:0:7500:3:2 16:512:4:0::::1 32:512:3:0::::0:1349"}
 NTXN=${NTXN:-300}
 NEG_CONFIG=${NEG_CONFIG:-32:512:4:0}
-NEG_1V2_CONFIG=${NEG_1V2_CONFIG:-16:512:4:0:::::1}
+NEG_1V2_CONFIG=${NEG_1V2_CONFIG:-16:512:4:0::::1}
 RUN_TIMEOUT=${RUN_TIMEOUT:-1500}
-# id:expected rules (comma separated, as printed by the component)
-NEG_RULES=${NEG_RULES:-"1:tRCD 2:tRP 3:tRAS 4:tRRD 5:tWR 6:tWTR 7:tRFC 8:tMRD 9:tXSR 10:tXP 11:tCKE 12:tREFI(max) 13:RD->WR 14:BST(use) 15:STATE 16:MR(reserved) 17:tMRD,tSRR 18:SR(entry) 19:PD(entry) 20:DPD(entry) 21:tDAL,tRP 23:AP(access) 24:MR(reserved) 30:tIS 31:tIH 32:tDQSS 33:tDQSS 34:tDS 35:tDH 36:tWPRE 37:tWPST 38:tDQSH 39:tDQSL 40:tDSS 41:tDSH"}
+# id:expected rules (comma separated, as printed by the component; `~` stands for a space)
+NEG_RULES=${NEG_RULES:-"1:tRCD 2:tRP 3:tRAS 4:tRRD 5:tWR 6:tWTR 7:tRFC 8:tMRD 9:tXSR 10:tXP 11:tCKE 12:tREFI(max) 13:RD->WR 14:BST(use) 15:STATE 16:MR(reserved) 17:tMRD,tSRR 18:SR(entry) 19:PD(entry) 20:DPD(entry) 21:tDAL,tRP 23:AP(access) 24:MR(reserved) 25:tSR(min) 26:SRR(sequence) 27:tSRC 28:CKE(exit~command) 29:TCSR(range) 43:tDPD(exit) 44:tRAS(max),tREFI(max) 45:CK(stop) 46:CK(restart) 30:tIS 31:tIH 32:tDQSS 33:tDQSS 34:tDS 35:tDH 36:tWPRE 37:tWPST 38:tDQSH 39:tDQSL 40:tDSS 41:tDSH"}
 fail=0
 
 # model directory name of a config; build it once
@@ -59,7 +59,7 @@ if [ -z "${SKIP_NEG:-}" ]; then
   d=$(dname "$NEG_CONFIG")
   build "$NEG_CONFIG"
   for e in $NEG_RULES; do
-    n=${e%%:*}; want=${e#*:}
+    n=${e%%:*}; want=${e#*:}; want=${want//\~/ }
     timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG="$n" > "$d.neg$n.log" 2>&1
     got=$(grep '^LPDDR1 RULE-COUNT' "$d.neg$n.log" | sed 's/^LPDDR1 RULE-COUNT \[[^]]*\] //; s/: [0-9]*$//' | sort -u | paste -sd, -)
     want_s=$(echo "$want" | tr ',' '\n' | sort -u | paste -sd, -)

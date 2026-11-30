@@ -532,6 +532,19 @@ module lpddr1_ref_ctrl #(
     skip_ps += $time - (t_last + TCK);
     et = $time;
   endtask
+  // a clock stop whose first rising edge after the restart samples an ACTIVE command (the pins are set while the clock is stopped)
+  task automatic clock_stop_act(input int ncyc);
+    longint t_last = et;
+    ck_stop = 1;
+    @(negedge ck);
+    #((ncyc + 100000 / TCK + 4) * TCK);
+    cs_n = 0; ras_n = 0; cas_n = 1; we_n = 1; ba = 0; a = 1;
+    #(10 * TCK);                                         // the command has been on the pins long before the clock restarts (tIS)
+    ck_stop = 0;
+    @(posedge ck);
+    skip_ps += $time - (t_last + TCK);
+    et = $time;
+  endtask
   task automatic do_cstop(input int ncyc);
     quiesce();
     put(0, 1, 1, 1, 0, 0);
@@ -829,6 +842,15 @@ module lpddr1_ref_ctrl #(
       23: begin raw_act(0, 1); go_t(et + P_TRCD_PS); raw_wr(0, 0, 1, 4); ts = et; raw_act(1, 1); go_t(mx(et + P_TRCD_PS, ts + ncl(3 + P_TWTR))); raw_rd(1, 0, 0); end   // AP(access)
       42: begin raw_act(0, 1); go_t(et + P_TRCD_PS); raw_wave_data(cur_bl); raw_wave(0, 0, 0, TCK / 2, TCK / 2, Q, Q, 0, 0, 0); end
       24: begin emr_ds = (IO_1V2 != 0) ? 0 : 5; do_emrs(); end                                                          // MR(reserved): drive strength 000 under 1.2 V I/O, 101 under 1.8 V I/O
+      25: begin n_cke = 0; put(0, 0, 0, 1, 0, 0); idle(P_TRFC - 2); n_cke = 1; put(0, 1, 1, 1, 0, 0); go_t(et + P_TXSR_PS + 2 * TCK); idle(2); end      // tSR(min): CKE rises before tRFC
+      26: begin put(0, 0, 0, 0, 1, 0); idle(P_TSRR); raw_act(0, 1); end                                                                              // SRR(sequence): a command between the SRR and its READ
+      27: begin put(0, 0, 0, 0, 1, 0); idle(P_TSRR); raw_rd(0, 0, 0); ts = et; go_t(ts + ncl(cur_cl)); raw_act(0, 1); end                         // tSRC: the next command one clock early
+      28: begin n_cke = 0; put(0, 1, 1, 1, 0, 0); idle(8); n_cke = 1; raw_act(0, 1); end                                                             // CKE(exit command): a power-down exit registered with ACTIVE
+      29: begin emr_tcsr = 2; do_emrs(); do_sr(50, 0); end                                                                                          // TCSR(range): maximum 15 degC, the part is at 25 degC
+      43: begin n_cke = 0; put(0, 1, 1, 0, 0, 0); idle(8); n_cke = 1; put(0, 1, 1, 1, 0, 0); idle(100); raw_pre(0, 1); end                           // tDPD(exit): a command 100 clocks after the deep power-down exit
+      44: begin raw_act(0, 1); go_t(et + P_TRASMAX_PS + TCK); raw_pre(0, 0); end                                                                      // tRAS(max) (with tREFI(max) on a part whose 8 x tREFI is below 70 us)
+      45: begin put(0, 0, 0, 1, 0, 0); put(0, 1, 1, 1, 0, 0); clock_stop_for(0); idle(4); end                                                                               // CK(stop): the clock stops while the refresh is pending
+      46: begin put(0, 1, 1, 1, 0, 0); clock_stop_act(0); put(0, 1, 1, 1, 0, 0); idle(8); end                                                         // CK(restart): the first edge after the restart carries an ACTIVE
       30: begin put(0, 1, 1, 1, 0, 0); #(TCK - P_TIS_PS + 1); ras_n = 0; n_ras = 0; @(posedge ck); et = $time; n_ras = 1; end    // tIS: RAS# falls tIS - 1 ps before the edge (an ACTIVE)
       31: begin put(0, 0, 1, 1, 0, 0); #(P_TIH_PS - 1); ras_n = 1; n_ras = 1; end                                                              // tIH: RAS# rises tIH - 1 ps after the edge
       32: begin raw_act(0, 1); go_t(et + P_TRCD_PS); raw_wave_data(cur_bl); raw_wave(0, 0, P_TDQSS_MAX_PS - TCK + 1, TCK / 2, TCK / 2, Q, Q, 0, 0, 0); end   // tDQSS (late)

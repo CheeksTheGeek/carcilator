@@ -353,3 +353,26 @@ fn mode_register_fields() {
     assert!(hbm3::mr::reserved_problems(1, 6, 0).is_empty());
     assert!(!hbm3::mr::reserved_problems(16, 0, 0).is_empty());
 }
+
+#[test]
+fn lattice_equivalent_limits_are_even_at_every_rate() {
+    // docs/ref/hbm3/mutation-report.md: a limit of 2k half cycles measured between two RISING-edge commands cannot be undershot by one half
+    // cycle (the gap is always even), so the -1 mutant of these limits is equivalent. This pins the premise at every data rate and several MR sets.
+    let even = [
+        Rule::tCCDL, Rule::tCCDR, Rule::tCCDS, Rule::tDAL, Rule::tFAW, Rule::tMOD, Rule::tMRD, Rule::tMRSPDE, Rule::tRC, Rule::tRCDRD, Rule::tRCDWR,
+        Rule::tRDMRS, Rule::tRDPDE, Rule::tRDSRE, Rule::tREFPBPDE, Rule::tREFPDE, Rule::tRFCab, Rule::tRFCpb, Rule::tRRDL, Rule::tRRDS, Rule::tRREFD,
+        Rule::tRTW, Rule::tWRAPDE, Rule::tWRMRS, Rule::tWRPDE, Rule::tWTRL, Rule::tWTRS, Rule::tACTPDE, Rule::tPRPDER,
+    ];
+    for r in RATES {
+        let tck = r.tck_min_ps.div_ceil(4) * 4;
+        for (wl, rl, pl) in [(6u8, 18u8, 0u8), (4, 10, 2), (9, 30, 4)] {
+            let mut ch = hbm3::Channel::new(Config::new(r.gbps_x10, tck, 16, 8).unwrap());
+            ch.set_mode_register(1, pl << 5 | wl);
+            ch.set_mode_register(2, rl);
+            ch.set_mode_register(3, 24);
+            for x in even {
+                assert_eq!(ch.limit_hc(x).unwrap() % 2, 0, "{} at {} Gb/s", x.name(), r.gbps_x10);
+            }
+        }
+    }
+}

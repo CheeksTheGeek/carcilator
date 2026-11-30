@@ -84,6 +84,8 @@ rules![
     ("PHY-LBK-01", "4.2.7.10.1 p.524, Table 4-25 p.414", "A TS1 sent in Loopback.Entry has the Loopback bit (symbol 5 bit 2) asserted"),
     ("PHY-LBK-02", "4.2.7.10.1 pp.522-523", "A Loopback Lead that is about to change the data rate sends 16 consecutive TS1 (Loopback bit asserted) before the EIOS that starts the electrical idle"),
     ("PHY-LBK-03", "4.2.7.10.2 p.527, 4.2.7.10.3 p.528", "A Loopback Lead sends no EIOS as data in Loopback.Active; at Loopback.Exit it sends eight consecutive EIOS (a Port that supports more than 2.5 GT/s)"),
+    ("PHY-LBK-05", "4.2.7.10.1 pp.522-524", "A Loopback Lead directed to the Lane under test procedure sends the 16 consecutive TS1 before the EIOSQ of its rate change to 32.0 / 64.0 GT/s with Enhanced Link Behavior Control 01b"),
+    ("PHY-LBK-06", "4.2.7.10.1 p.524", "The TS1 sent in a Loopback.Entry entered from Recovery.Equalization have the Equalization Control field 00b"),
     ("PHY-LBK-04", "4.2.7.10.1 pp.522-523, 4.2.7.10.3 p.528", "After the EIOS of a Loopback Lead's rate change the Lane stays in electrical idle for 1 ms, after the eight EIOS of Loopback.Exit for 2 ms"),
     ("PHY-CMP-01", "4.2.11 pp.545-546", "Blocks 1..3 of the 128b/130b Compliance Pattern (64 ones and 64 zeros; the two lane / preset tables by Lane number modulo 8) and their sync header 01b"),
     ("PHY-CMP-02", "4.2.11 p.545", "Symbol 7 of blocks 2 and 3 of the Compliance Pattern is {P, ~P} with the same preset 0..10 in both blocks"),
@@ -220,11 +222,16 @@ pub struct LbState {
     ei_min_ps: Option<u64>,
     ei_ps: u64,
     in_ei: bool,
+    /// The Lane under test procedure is part of this Loopback (4.2.7.10.1 pp.522-526): the TS1 before a rate change carry Enhanced Link Behavior Control 01b
+    /// (consecutive ones counted in `elbc_run`), and the TS1 of a Loopback.Entry entered from Recovery.Equalization have Equalization Control 00b.
+    lut: bool,
+    from_eq: bool,
+    elbc_run: u32,
 }
 
 impl LbState {
     pub fn new(lead: bool) -> LbState {
-        LbState { lead, data_seen: false, ts_run: 0, eios_run: 0, chain: false, ei_min_ps: None, ei_ps: 0, in_ei: false }
+        LbState { lead, data_seen: false, ts_run: 0, eios_run: 0, chain: false, ei_min_ps: None, ei_ps: 0, in_ei: false, lut: false, from_eq: false, elbc_run: 0 }
     }
 
     /// A block / set that is neither EIOS: ends a chain of EIOS.
@@ -249,6 +256,26 @@ impl LbState {
             }
             self.ei_ps = 0;
         }
+    }
+
+    /// The Lane under test procedure applies (`lut`) / Loopback.Entry was entered from Recovery.Equalization (`from_eq`).
+    pub fn set_lut(&mut self, lut: bool, from_eq: bool) {
+        self.lut = lut;
+        self.from_eq = from_eq;
+    }
+
+    /// A TS1 / TS2 with its Training Control byte (symbol 5) and Equalization Control: [`LbState::ts`] and the Lane under test rules `PHY-LBK-05`, `PHY-LBK-06`.
+    pub fn ts_t(&mut self, ts1: bool, ctl: u8, ec: u8) -> Vec<&'static str> {
+        let mut o = self.ts(ts1, ctl & 0x04 != 0);
+        if ts1 && ctl & 0x04 != 0 && ctl & 0xC0 == 0x40 {
+            self.elbc_run += 1;
+        } else if ts1 {
+            self.elbc_run = 0;
+        }
+        if self.from_eq && ts1 && ec != 0 {
+            o.push("PHY-LBK-06");
+        }
+        o
     }
 
     /// A TS1 / TS2 (`loopback`: its Loopback bit).
@@ -292,6 +319,9 @@ impl LbState {
         self.no_ei_yet(&mut o);
         if self.lead && !self.data_seen && !self.chain && self.ts_run < 16 {
             o.push("PHY-LBK-02");
+        }
+        if self.lead && self.lut && !self.data_seen && !self.chain && self.ts_run >= 16 && self.elbc_run < 16 {
+            o.push("PHY-LBK-05");
         }
         self.chain = true;
         self.eios_run += 1;
@@ -459,6 +489,13 @@ impl Checker128 {
     pub fn with_loopback(mut self, lead: bool) -> Self {
         self.lb = Some(LbState::new(lead));
         self
+    }
+
+    /// Tell the Loopback rules about the Lane under test procedure (see [`LbState::set_lut`]).
+    pub fn lb_flags(&mut self, lut: bool, from_eq: bool) {
+        if let Some(lb) = self.lb.as_mut() {
+            lb.set_lut(lut, from_eq);
+        }
     }
 
     /// The Port became a Loopback Lead / Follower in the middle of a stream (entered from Recovery with the Link up: no electrical idle, no rate change).
@@ -1286,7 +1323,7 @@ impl Checker128 {
                         if l == 0 {
                             self.stats.ts(&t);
                             if let Some(lb) = self.lb.as_mut() {
-                                let ids = lb.ts(t.kind == TsKind::Ts1, t.ctl & 0x04 != 0);
+                                let ids = lb.ts_t(t.kind == TsKind::Ts1, t.ctl, t.ec);
                                 self.lbv(ids);
                             }
                         }
@@ -1644,6 +1681,18 @@ impl Checker64 {
         self
     }
 
+    /// Tell the Loopback rules about the Lane under test procedure (see [`LbState::set_lut`]).
+    pub fn lb_flags(&mut self, lut: bool, from_eq: bool) {
+        if let Some(lb) = self.lb.as_mut() {
+            lb.set_lut(lut, from_eq);
+        }
+    }
+
+    /// The Port became a Loopback Lead / Follower in the middle of a stream (entered from Recovery with the Link up: no electrical idle, no rate change).
+    pub fn set_loopback(&mut self, lead: bool) {
+        self.lb = Some(LbState::new(lead));
+    }
+
     fn lbv(&mut self, ids: Vec<&'static str>) {
         for id in ids {
             self.v(id, "Loopback".into());
@@ -1980,7 +2029,7 @@ impl Checker64 {
             let Some(t) = TsMsg::from_half_1b(half.try_into().unwrap()) else { continue };
             self.stats.ts(&t);
             if let Some(lb) = self.lb.as_mut() {
-                let ids = lb.ts(t.kind == TsKind::Ts1, t.ctl & 0x04 != 0);
+                let ids = lb.ts_t(t.kind == TsKind::Ts1, t.ctl, t.ec);
                 self.lbv(ids);
             }
             if t.kind != TsKind::Ts2 {
@@ -3624,6 +3673,61 @@ mod tests {
             c.idle();
         }
         c
+    }
+
+    /// The Lane under test procedure (4.2.7.10.1 pp.522-526) on the Loopback rules: the Lead's 16 TS1 before the EIOSQ of its rate change carry Enhanced Link
+    /// Behavior Control 01b (`PHY-LBK-05`), the TS1 of a Loopback.Entry entered from Recovery.Equalization have Equalization Control 00b (`PHY-LBK-06`).
+    #[test]
+    fn neg_phy_lbk_05_and_06_lane_under_test() {
+        let run = |ctl: u8, n: usize| {
+            let mut lb = LbState::new(true);
+            lb.set_lut(true, false);
+            let mut ids = vec![];
+            for _ in 0..n {
+                ids.extend(lb.ts_t(true, ctl, 0));
+            }
+            ids.extend(lb.eios());
+            ids
+        };
+        // clean: 16 TS1 with the Loopback bit and ELBC 01b, then the EIOS
+        assert!(run(0x44, 16).is_empty());
+        // LBK-05: the TS1 do not carry ELBC 01b / only 15 of the 16 do
+        assert_eq!(run(0x04, 16), vec!["PHY-LBK-05"]);
+        assert_eq!(run(0xC4, 16), vec!["PHY-LBK-05"]);
+        let mut lb = LbState::new(true);
+        lb.set_lut(true, false);
+        let mut ids = lb.ts_t(true, 0x04, 0);
+        for _ in 0..16 {
+            ids.extend(lb.ts_t(true, 0x44, 0));
+        }
+        ids.extend(lb.eios());
+        assert!(ids.is_empty(), "16 TS1 with ELBC 01b after a TS1 without: {ids:?}");
+        let mut lb = LbState::new(true);
+        lb.set_lut(true, false);
+        let mut ids = vec![];
+        for _ in 0..15 {
+            ids.extend(lb.ts_t(true, 0x44, 0));
+        }
+        ids.extend(lb.ts_t(true, 0x04, 0));
+        ids.extend(lb.eios());
+        assert_eq!(ids, vec!["PHY-LBK-05"]);
+        // a Lead that was not directed to the procedure sends no ELBC and is not flagged
+        let mut lb = LbState::new(true);
+        let mut ids = vec![];
+        for _ in 0..16 {
+            ids.extend(lb.ts_t(true, 0x04, 0));
+        }
+        ids.extend(lb.eios());
+        assert!(ids.is_empty());
+        // LBK-06: Equalization Control 01b in the TS1 of a Loopback.Entry entered from Recovery.Equalization
+        let mut lb = LbState::new(true);
+        lb.set_lut(true, true);
+        assert!(lb.ts_t(true, 0x04, 0).is_empty());
+        assert_eq!(lb.ts_t(true, 0x04, 1), vec!["PHY-LBK-06"]);
+        // before the Entry it is the Equalization's own business
+        let mut lb = LbState::new(true);
+        lb.set_lut(true, false);
+        assert!(lb.ts_t(true, 0x04, 1).is_empty());
     }
 
     #[test]

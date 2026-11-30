@@ -66,6 +66,8 @@ and assert zero violations.
 | PHY-LBK-02 | 4.2.7.10.1 pp.522-523 | A Loopback Lead that is about to change the data rate sends 16 consecutive TS1 (Loopback bit asserted) before the EIOS that starts the electrical idle |
 | PHY-LBK-03 | 4.2.7.10.2 p.527, 4.2.7.10.3 p.528 | A Loopback Lead sends no EIOS as data in Loopback.Active; at Loopback.Exit it sends eight consecutive EIOS (a Port that supports more than 2.5 GT/s) |
 | PHY-LBK-04 | 4.2.7.10.1 pp.522-523, 4.2.7.10.3 p.528 | After the EIOS of a Loopback Lead's rate change the Lane stays in electrical idle for 1 ms, after the eight EIOS of Loopback.Exit for 2 ms |
+| PHY-LBK-05 | 4.2.7.10.1 pp.522-524 | A Loopback Lead directed to the Lane under test procedure sends the 16 consecutive TS1 before the EIOSQ of its rate change to 32.0 / 64.0 GT/s with Enhanced Link Behavior Control 01b (rule active when the Lane under test is lane 0: the lane checkers decode the training sets of lane 0) |
+| PHY-LBK-06 | 4.2.7.10.1 p.524 | The TS1 sent in a Loopback.Entry entered from Recovery.Equalization have the Equalization Control field 00b |
 | PHY-CMP-01 | 4.2.11 pp.545-546 | Blocks 1..3 of the 128b/130b Compliance Pattern (64 ones and 64 zeros; the two lane / preset tables by Lane number modulo 8) and their sync header 01b |
 | PHY-CMP-02 | 4.2.11 p.545 | Symbol 7 of blocks 2 and 3 of the Compliance Pattern is {P, ~P} with the same preset 0..10 in both blocks |
 | PHY-CMP-03 | 4.2.11 p.546, 4.2.12 p.547 | The block sequence of the 128b/130b Compliance Pattern (36 blocks, 37 at 32.0 GT/s: three blocks, an EIEOSQ, 32 Data Blocks) and Modified Compliance Pattern (EIEOSQ, 256 Data Blocks, 255 x SKP OS + 256 Data Blocks) |

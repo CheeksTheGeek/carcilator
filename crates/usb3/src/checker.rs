@@ -129,13 +129,16 @@ pub struct CheckCfg {
     pub bert_channel_errors: u32,
     /// Ux_EXIT_TIMER of Table 7-8 in ps (6000 us; scaled runs lower it): rule `U3-P13` allows 1.5 times (the timers run 0 to +50 %).
     pub ux_exit_ps: u64,
+    /// Extra time (ns) a device's response may take on this link because a hub sits between the tap and the device and forwards store-and-forward in both directions (10.7; the
+    /// latency is implementation specific, `bHubHdrDecLat`): **defined here**, added to the 400 ns of `U3-X6`.
+    pub resp_extra_ns: u64,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0 }
     }
 }
 
@@ -175,7 +178,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0 }
     }
 }
 
@@ -471,6 +474,9 @@ pub struct Checker {
     poll_flagged: [bool; 2],
     poll_done: [Option<u64>; 2],
     comp: CompSt,
+    /// LDM: the sequence number of the previous TS Request and the end time of the one that is unanswered.
+    ldm_prev: Option<u8>,
+    ldm_open: Option<(u8, u64)>,
 }
 
 /// Compliance Mode state of the checker (`CheckCfg::compliance`).
@@ -504,7 +510,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
+        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -2321,6 +2327,33 @@ impl Checker {
     fn on_pkt(&mut self, dir: usize, t0: u64, t1: u64, pkt: Pkt, dpp: Option<Vec<u8>>) {
         match pkt {
             Pkt::Lmp(l) => {
+                if l.sub == LMP_PTM {
+                    let (kind, seq, delay, rsv) = l.ldm_fields();
+                    if kind > 1 || !rsv || (kind == 0 && delay != 0) {
+                        self.flag(Rule::LdmFormat, t0, format!("LDM LMP type {kind}, sequence {seq}, response delay {delay}, reserved bits {}", if rsv { "zero" } else { "set" }));
+                    } else if kind == 0 {
+                        if dir != 1 {
+                            self.flag(Rule::LdmExchange, t0, "LDM TS Request from the downstream facing port".into());
+                        } else if matches!(self.ldm_prev, Some(p) if seq != (p + 1) & 3) {
+                            self.flag(Rule::LdmExchange, t0, format!("LDM TS Request sequence number {seq} after {}", self.ldm_prev.unwrap_or(0)));
+                        }
+                        self.ldm_prev = Some(seq);
+                        self.ldm_open = Some((seq, t1));
+                    } else if dir != 0 {
+                        self.flag(Rule::LdmExchange, t0, "LDM TS Response from the upstream facing port".into());
+                    } else {
+                        match self.ldm_open.take() {
+                            None => self.flag(Rule::LdmExchange, t0, "LDM TS Response without a TS Request".into()),
+                            Some((s, te)) => {
+                                if s != seq {
+                                    self.flag(Rule::LdmExchange, t0, format!("LDM TS Response sequence number {seq} answers request {s}"));
+                                } else if t0.saturating_sub(te) > self.k(us(3)) {
+                                    self.flag(Rule::LdmExchange, t0, format!("LDM TS Response {} ns after the request", t0.saturating_sub(te) * self.tick_ps() / 1000));
+                                }
+                            }
+                        }
+                    }
+                }
                 if l.sub == LMP_PORT_CAP {
                     self.d[dir].portcap = true;
                     // Gen 1x1: speed bit 0 and four buffers; otherwise both fields are reserved (zero) (Table 8-7)
@@ -2335,6 +2368,12 @@ impl Checker {
                 if dir == 1 {
                     self.flag(Rule::TpDirection, t0, "isochronous timestamp packet from a device".into());
                 } else {
+                    if let Pkt::Itp { ts, corr } = pkt {
+                        let delta = (ts >> 14) & 0x1fff;
+                        if delta >= 7500 || (corr != 0 && !self.cfg.hub) {
+                            self.flag(Rule::ItpFields, t0, format!("ITP delta {delta} correction {corr}"));
+                        }
+                    }
                     if let Some(p) = self.d[0].last_itp {
                         let dt = t0 - p;
                         if !(self.k(us(125) - 4000)..=self.k(us(125) + 4000)).contains(&dt) {
@@ -2854,7 +2893,7 @@ impl Checker {
             }
         }
         if let Some(r) = self.d[0].reqs.pop_front() {
-            if t0 > r.t1 && t0 - r.t1 > self.k(200) {
+            if t0 > r.t1 && t0 - r.t1 > self.k(200) + self.cfg.resp_extra_ns * 1000 / self.tick_ps() {
                 self.flag(Rule::ResponseTime, t0, format!("device response {} ns after the request (request ticks {}..{}, response at {}, kind {_kind})", (t0 - r.t1) * 2, r.start, r.t1, t0));
             }
         }

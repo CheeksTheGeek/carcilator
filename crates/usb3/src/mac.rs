@@ -676,6 +676,8 @@ pub struct Mac {
     skp_y: u32,
     // link layer
     tx_pending: VecDeque<(Pkt, Option<Vec<u8>>)>,
+    /// Route string of the downstream directed packets a downstream facing port (the host) sends: the device is behind hubs (8.9, README 7.31).
+    pub tx_route: u32,
     txbuf: VecDeque<Slot>,
     next_tx_idx: usize,
     tx_seq: u8,
@@ -824,6 +826,7 @@ impl Mac {
             poll_timeout_count: 0,
             skp_y: 0,
             tx_pending: VecDeque::new(),
+            tx_route: 0,
             txbuf: VecDeque::new(),
             next_tx_idx: 0,
             tx_seq: 0,
@@ -1009,6 +1012,13 @@ impl Mac {
             match &mut p {
                 Pkt::Dp(d) if d.tt == 0 => d.tt = if d.ep == 0 { TT_CONTROL } else { TT_BULK },
                 Pkt::Tp(t) if t.sub == SUB_ACK && t.tt == 0 => t.tt = if t.ep == 0 { TT_CONTROL } else { TT_BULK },
+                _ => {}
+            }
+        }
+        if self.role == Role::Down && self.tx_route != 0 {
+            match &mut p {
+                Pkt::Tp(t) if t.route == 0 => t.route = self.tx_route,
+                Pkt::Dp(d) if d.route == 0 => d.route = self.tx_route,
                 _ => {}
             }
         }

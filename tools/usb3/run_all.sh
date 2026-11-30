@@ -56,6 +56,9 @@ CONFIGS=(
   "x22iso|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2"
   "x22dpm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=1 -G DEV_PM_IDLE=20000 -G ECHO_DELAY=40000 -G DEV_WAKE=1 -G U3_WAKE=30000 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2"
   "x22rst|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=3 -G ECHO_DELAY=40000 -G WARM=400000 -G WARM_DET=250000 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2"
+  "iso5|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1 -G ISO_PKTS=5"
+  "hub|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUB=1"
+  "g2iso5|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1 -G NEG=1 -G ISO_PKTS=5"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -278,6 +281,17 @@ RUNS=(
   "x2rst|FAIL:U3-T4|+FAULT=12 +USB3_SIZES=64"
   "x2rst|FAIL:U3-P11|+FAULT=76 +USB3_SIZES=64"
   "x2rst|FAIL:U3-P10|+USB3_WARMSHORT +USB3_SIZES=64"
+  "hub|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,itps,hp_tx,hp_rx,hubfwd>=30"
+  "hub|FAIL:U3-K1|+FAULT=1 +USB3_SIZES=64"
+  "hub|FAIL:U3-L5|+FAULT=2 +USB3_SIZES=64"
+  "iso5|PASS|+USB3_ISOPKTS=5 +USB3_ISOBURST=3 +USB3_SIZES=64|controls,bulk_out,bulk_in,streams,iso_intervals,iso_out,streams_out,so_retries,so_bursts"
+  "iso5|PASS|+USB3_ISOPKTS=5 +USB3_ISOBURST=2 +USB3_SIZES=64|controls,streams,iso_intervals,iso_out"
+  "iso5|FAIL:U3-I3|+USB3_ISOPKTS=5 +USB3_ISOBURST=3 +USB3_ISOSEQFAULT +USB3_SIZES=64"
+  "iso5|FAIL:U3-I4|+FAULT=17 +USB3_ISOPKTS=5 +USB3_ISOBURST=3 +USB3_SIZES=64"
+  "g2iso5|PASS|+USB3_ISOPKTS=5 +USB3_ISOBURST=3 +USB3_SIZES=64|controls,bulk_out,bulk_in,streams,iso_intervals,iso_out,streams_out,so_retries,so_bursts,neg,gen2"
+  "g2iso5|PASS|+USB3_ISOPKTS=5 +USB3_ISOBURST=2 +USB3_SIZES=64|controls,streams,iso_intervals,iso_out,neg,gen2"
+  "g2iso5|FAIL:U3-I3|+USB3_ISOPKTS=5 +USB3_ISOBURST=3 +USB3_ISOSEQFAULT +USB3_SIZES=64"
+  "g2iso5|FAIL:U3-I4|+FAULT=17 +USB3_ISOPKTS=5 +USB3_ISOBURST=3 +USB3_SIZES=64"
   "x22iso|PASS|+USB3_SIZES=64|controls,bulk_out,bulk_in,streams,iso_intervals,iso_out,streams_out,so_retries,so_bursts,neg,gen2,x2"
   "x22iso|FAIL:U3-I1|+FAULT=15 +USB3_SIZES=64"
   "x22dpm|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,u1_entries,u2_entries,u3_entries,dev_ux_entries,dev_exits,notifs,neg,gen2,x2"

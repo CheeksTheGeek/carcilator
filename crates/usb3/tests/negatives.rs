@@ -541,6 +541,26 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             iso_out_interval(&mut w, (0, 1), false);
             w.end()
         }
+        Rule::LdmFormat => {
+            w.to_u0();
+            // a TS Request with a Response Delay
+            let s = w.hp(1, Pkt::Lmp(usb3::hdr::Lmp::ldm(0, 0, 7)));
+            w.ack(1, s);
+            w.end()
+        }
+        Rule::LdmExchange => {
+            w.to_u0();
+            // a TS Response without a TS Request
+            let s = w.hp(0, Pkt::Lmp(usb3::hdr::Lmp::ldm(1, 0, 3)));
+            w.ack(0, s);
+            w.end()
+        }
+        Rule::ItpFields => {
+            w.to_u0();
+            let s = w.hp(0, Pkt::Itp { ts: 7500 << 14 | 1, corr: 0 });
+            w.ack(0, s);
+            w.end()
+        }
         Rule::IsoBurst => {
             // an ACK TP for one packet, the device answers with two
             iso_stream_cfg(&mut w);

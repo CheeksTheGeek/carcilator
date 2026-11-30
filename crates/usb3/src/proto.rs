@@ -93,23 +93,38 @@ pub fn stream_data(sid: u16) -> Vec<u8> {
 
 /// Isochronous IN data of service interval `n`, packet `p` (0 = full packet, 1 = last packet).
 pub fn iso_data(n: u32, p: u8) -> Vec<u8> {
-    let len = if p == 0 { ISO_MPS } else { ISO_LAST };
+    iso_data_n(n, p, 2)
+}
+
+/// Isochronous IN data of service interval `n`, packet `p` of `total` (all but the last are MaxPacketSize bytes, 8.12.6.5 Table 8-33).
+pub fn iso_data_n(n: u32, p: u8, total: u8) -> Vec<u8> {
+    let len = if p + 1 == total { ISO_LAST } else { ISO_MPS };
     (0..len).map(|j| (n as u8).wrapping_mul(13).wrapping_add(j as u8).wrapping_add(p << 7)).collect()
 }
 
 /// Isochronous OUT data of service interval `n`, packet `p` (0 = full packet, 1 = last packet).
 pub fn iso_out_data(n: u32, p: u8) -> Vec<u8> {
-    let len = if p == 0 { ISO_MPS } else { ISO_LAST };
+    iso_out_data_n(n, p, 2)
+}
+
+/// Isochronous OUT data of service interval `n`, packet `p` of `total`.
+pub fn iso_out_data_n(n: u32, p: u8, total: u8) -> Vec<u8> {
+    let len = if p + 1 == total { ISO_LAST } else { ISO_MPS };
     (0..len).map(|j| (n as u8).wrapping_mul(29).wrapping_add(j as u8).wrapping_add(p << 6).wrapping_add(3)).collect()
 }
 
 /// What the device function reports for the isochronous OUT endpoint (vendor request C0h 52h, 8 bytes): packets accepted and the byte sum of their data, little endian.
 pub fn iso_out_report(intervals: u32) -> Vec<u8> {
+    iso_out_report_n(intervals, 2)
+}
+
+/// The same for `pkts` packets per service interval.
+pub fn iso_out_report_n(intervals: u32, pkts: u8) -> Vec<u8> {
     let (mut pk, mut sum) = (0u32, 0u32);
     for n in 0..intervals {
-        for p in 0..2u8 {
+        for p in 0..pkts {
             pk += 1;
-            sum = sum.wrapping_add(iso_out_data(n, p).iter().map(|&b| b as u32).sum::<u32>());
+            sum = sum.wrapping_add(iso_out_data_n(n, p, pkts).iter().map(|&b| b as u32).sum::<u32>());
         }
     }
     let mut v = pk.to_le_bytes().to_vec();
@@ -209,6 +224,17 @@ pub struct Device {
     sp_seq: u8,
     sp_erdy_due: bool,
     iso_n: u32,
+    /// Isochronous IN: data packets per service interval (default 2; more than two take several ACK TPs of at most bMaxBurst + 1 packets, 8.12.6.1) and the sequence number of
+    /// the next ACK TP of the interval in progress (0 when a new interval starts).
+    pub iso_pkts: u8,
+    iso_next: u8,
+    /// Link Delay Measurement (8.4.8, README 7.30): the device is the LDM Requester when `ldm` is set (`Device::enable_ldm`): `ldm_max` exchanges, `ldm_gap` ticks apart, from
+    /// the first tick in U0 after configuration; the result is `ldm.link_delay_ps`. A defect: `fault_ldm_seq` repeats the sequence number (rule U3-M2).
+    pub ldm: Option<crate::ptm::Requester>,
+    pub ldm_max: u32,
+    pub ldm_gap: u64,
+    ldm_next: u64,
+    pub fault_ldm_seq: bool,
     /// Isochronous OUT: next expected sequence number, discard the rest of the interval, packets accepted and their byte sum.
     iso_out_expect: u8,
     iso_out_skip: bool,
@@ -278,6 +304,13 @@ impl Device {
             sp_seq: 0,
             sp_erdy_due: false,
             iso_n: 0,
+            iso_pkts: 2,
+            iso_next: 0,
+            ldm: None,
+            ldm_max: 3,
+            ldm_gap: 10_000,
+            ldm_next: 0,
+            fault_ldm_seq: false,
             iso_out_expect: 0,
             iso_out_skip: false,
             iso_out_sum: (0, 0),
@@ -298,6 +331,24 @@ impl Device {
 
     pub fn tick(&mut self, rx: Item, far: bool) -> Item {
         let out = self.mac.tick(rx, far);
+        if self.ldm.is_some() {
+            let now_ps = self.mac.now * self.mac.cfg.tick_ps;
+            let ready = self.cfg != 0 && self.mac.in_u0() && self.mac.tx_backlog() == 0 && self.mac.now >= self.ldm_next;
+            let fault = self.fault_ldm_seq;
+            let max = self.ldm_max;
+            if let Some(rq) = self.ldm.as_mut() {
+                rq.tick(now_ps);
+                if ready && rq.exchanges < max {
+                    if fault {
+                        rq.seq = 0;
+                    }
+                    if let Some(l) = rq.trigger(now_ps) {
+                        self.ldm_next = self.mac.now + self.ldm_gap;
+                        self.mac.send(Pkt::Lmp(l), None);
+                    }
+                }
+            }
+        }
         if self.fault_so == 1 && self.so == So::Disabled && !self.so_ready.is_empty() && self.mac.in_u0() && self.mac.tx_backlog() == 0 {
             // defect: an ERDY proposing a stream in the Disabled state (U3-S4)
             self.fault_so = 0;
@@ -379,11 +430,24 @@ impl Device {
         self.mac.send(p, None);
     }
 
+    /// Make the device an LDM Requester (SET_FEATURE(LDM_ENABLE) on a PTM capable device).
+    pub fn enable_ldm(&mut self) {
+        let mut rq = crate::ptm::Requester::new(crate::ptm::lmp_tx_time_ps(self.mac.cfg.gen2, self.mac.x2_on()));
+        rq.enable();
+        self.ldm = Some(rq);
+    }
+
     fn handle(&mut self, p: RxPkt) {
         match p.pkt {
             Pkt::Lmp(l) => {
                 if l.sub == LMP_PORT_CFG {
                     self.send(Pkt::Lmp(Lmp::port_cfg_resp(true)));
+                }
+                if l.sub == LMP_PTM {
+                    let now = self.mac.now * self.mac.cfg.tick_ps;
+                    if let Some(rq) = self.ldm.as_mut() {
+                        rq.response(&l, p.dl, now);
+                    }
                 }
             }
             Pkt::Tp(t) => {
@@ -503,6 +567,7 @@ impl Device {
                 self.so_seq = 0;
                 self.so_sum = (0, 0);
                 self.iso_n = 0;
+                self.iso_next = 0;
                 self.iso_out_expect = 0;
                 self.iso_out_skip = false;
                 self.iso_out_sum = (0, 0);
@@ -694,19 +759,26 @@ impl Device {
 
     /// An isochronous IN ACK TP: the data packets of one service interval, sequence numbers 0..N-1, LPF on the last (8.12.6.1, Table 8-33).
     fn iso_request(&mut self, t: Tp) {
-        if self.cfg == 0 || t.nump == 0 || t.seq != 0 || t.rty {
+        // an ACK TP that is not the one expected (Seq Num[i+1] = Seq Num[i] + NumP[i] inside an interval, 0 at its start) is invalid: no response (Table 8-33)
+        if self.cfg == 0 || t.nump == 0 || t.seq != self.iso_next || t.rty {
             return;
         }
         let n = self.iso_n;
-        self.iso_n += 1;
-        let two = t.nump >= 2;
+        let total = self.iso_pkts;
+        let count = t.nump.min(total - t.seq);
         let tt = if self.mac.splus() { TT_ISO } else { 0 };
-        for p in 0..if two { 2u8 } else { 1 } {
-            let data = if two { iso_data(n, p) } else { iso_data(n, 0) };
-            let last = !two || p == 1;
+        for p in t.seq..t.seq + count {
+            let data = iso_data_n(n, p, total);
+            let last = p + 1 == total;
             let d = Dph { addr: self.addr, seq: p, ep: EP_ISO, dir_in: true, eob: last, len: data.len() as u16, tt, ..Default::default() };
             self.stats.iso_dps += 1;
             self.mac.send(Pkt::Dp(d), Some(data));
+        }
+        if t.seq + count == total {
+            self.iso_n += 1;
+            self.iso_next = 0;
+        } else {
+            self.iso_next = t.seq + count;
         }
     }
 
@@ -962,7 +1034,7 @@ enum Cur {
     WaitU0,
     WaitNotification(u8),
     Streams { n: u16, reject_first: bool, ph: StPh, done: Vec<u16>, rejected: Option<u16>, seq: u8 },
-    Iso { left: u32, n: u32, ph: IsoPh, itps: u32, got: Vec<Vec<u8>>, lpf: bool },
+    Iso { left: u32, n: u32, ph: IsoPh, itps: u32, got: Vec<Vec<u8>>, lpf: bool, req: u8 },
     IsoOut { left: u32, n: u32, itps: u32 },
     StreamsOut(SoJob),
 }
@@ -1014,6 +1086,16 @@ pub struct Host {
     pub fault_retry_nrdy: bool,
     /// Host defect for fault runs: the isochronous service interval starts with the ACK TP without a PING (rule U3-I2).
     pub fault_skip_ping: bool,
+    /// The host program does not start while this is set (the testbench releases it when the hub port behind which the device sits is enabled and reset).
+    pub hold: bool,
+    /// LDM Responder of the host (8.4.8.3.2): answers every TS Request; `ldm_resp_delay_ps` is the time it takes (t3 - t2, the Response Delay field).
+    pub ldm_resp: crate::ptm::Responder,
+    pub ldm_resp_delay_ps: u64,
+    /// Isochronous service intervals of `iso_pkts` data packets (IN and OUT, default 2); an IN interval is read with ACK TPs of at most `iso_burst` packets (default 2, bMaxBurst + 1).
+    pub iso_pkts: u8,
+    pub iso_burst: u8,
+    /// Host defect for fault runs: a further isochronous ACK TP of a service interval carries Seq + NumP + 1 (rule U3-I3).
+    pub fault_iso_seq: bool,
     /// Host defect for fault runs: 1 = the second isochronous OUT packet has sequence number 2 (rule U3-I5), 2 = the last one has LPF 0 (U3-I6).
     pub fault_iso_out: u8,
     /// Host defect for fault runs: ACK(Prime) with NumP 0 (rule U3-S3).
@@ -1045,6 +1127,12 @@ impl Host {
             send_itps: true,
             fault_retry_nrdy: false,
             fault_skip_ping: false,
+            hold: false,
+            ldm_resp: crate::ptm::Responder::new(),
+            ldm_resp_delay_ps: 0,
+            iso_pkts: 2,
+            iso_burst: 2,
+            fault_iso_seq: false,
             fault_iso_out: 0,
             fault_prime_nump0: false,
             job_timeout: ms(30) * 2000 / cfg_tick,
@@ -1086,7 +1174,7 @@ impl Host {
         self.jobs.push_back(Job::IsoOut { intervals });
         self.jobs.push_back(Job::Delay(self.mac.cfg.ns(20_000)));
         self.jobs.push_back(Job::Control { setup: [0xc0, 0x52, 0, 0, 0, 0, 8, 0], out: Vec::new() });
-        self.jobs.push_back(Job::ExpectIn(iso_out_report(intervals)));
+        self.jobs.push_back(Job::ExpectIn(iso_out_report_n(intervals, self.iso_pkts)));
     }
 
     /// The out-of-band vendor request that names the Active streams 1..=n (defined here), then the stream job.
@@ -1202,7 +1290,9 @@ impl Host {
         while let Some(p) = self.mac.poll_rx() {
             self.on_rx(p);
         }
-        self.step(now);
+        if !self.hold {
+            self.step(now);
+        }
         out
     }
 
@@ -1216,6 +1306,16 @@ impl Host {
     fn on_rx(&mut self, p: RxPkt) {
         match p.pkt {
             Pkt::Lmp(l) => {
+                if l.sub == LMP_PTM {
+                    let now = self.mac.now * self.mac.cfg.tick_ps;
+                    self.ldm_resp.enable(true);
+                    self.ldm_resp.request(&l, now);
+                    // the next opportunity to schedule a TS Response on the downstream link (8.4.8.3.2.3)
+                    let tx = self.mac.now * self.mac.cfg.tick_ps + self.ldm_resp_delay_ps;
+                    if let Some(r) = self.ldm_resp.trigger(tx) {
+                        self.mac.send(Pkt::Lmp(r), None);
+                    }
+                }
                 if l.sub == LMP_PORT_CAP && !self.peer_cap {
                     self.peer_cap = true;
                     self.mac.send(Pkt::Lmp(Lmp::port_cfg_gen(self.mac.splus())), None);
@@ -1328,10 +1428,12 @@ impl Host {
                 }
                 _ => {}
             },
-            Some(Cur::Iso { ph, .. }) if t.sub == SUB_PINGRESP && t.ep == EP_ISO && *ph == IsoPh::Ping => {
+            Some(Cur::Iso { ph, req, .. }) if t.sub == SUB_PINGRESP && t.ep == EP_ISO && *ph == IsoPh::Ping => {
                 *ph = IsoPh::Data;
                 let tt = if self.mac.splus() { TT_ISO } else { 0 };
-                self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_ISO, dir_in: true, seq: 0, nump: 2, tt, ..Default::default() }), None);
+                let nump = self.iso_burst.min(self.iso_pkts);
+                *req = nump;
+                self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_ISO, dir_in: true, seq: 0, nump, tt, ..Default::default() }), None);
             }
             Some(Cur::In { waiting_erdy, requested, ux_nrdy, reset_nrdy, seq, .. }) => match t.sub {
                 SUB_NRDY if t.ep == 1 && t.dir_in => {
@@ -1407,9 +1509,10 @@ impl Host {
                     *ph = StPh::Erdy;
                 }
             }
-            Some(Cur::Iso { ph: IsoPh::Data, n, got, lpf, .. }) if d.ep == EP_ISO && d.dir_in => {
+            Some(Cur::Iso { ph: IsoPh::Data, n, got, lpf, req, .. }) if d.ep == EP_ISO && d.dir_in => {
                 let p = got.len() as u8;
-                if bad || d.seq != p || data != iso_data(*n, p) || (d.eob != (p == 1)) {
+                let total = self.iso_pkts;
+                if bad || d.seq != p || data != iso_data_n(*n, p, total) || (d.eob != (p + 1 == total)) {
                     self.stats.mismatches += 1;
                     let msg = format!("isochronous interval {n}: bad data packet (seq {} lpf {} len {} bad {bad})", d.seq, d.eob, data.len());
                     self.fail(msg);
@@ -1418,6 +1521,15 @@ impl Host {
                 got.push(data);
                 *lpf = d.eob;
                 self.stats.bulk_in_bytes += d.len as u64;
+                if !d.eob && got.len() as u8 == *req {
+                    // the burst asked for is complete and the interval is not: the next ACK TP carries Seq + NumP (8.12.6.1), no PING before it
+                    let seq = got.len() as u8;
+                    let nump = self.iso_burst.min(total - seq);
+                    *req = seq + nump;
+                    let tt = if self.mac.splus() { TT_ISO } else { 0 };
+                    let wire_seq = if self.fault_iso_seq { seq + 1 } else { seq };
+                    self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_ISO, dir_in: true, seq: wire_seq, nump, tt, ..Default::default() }), None);
+                }
                 if d.eob {
                     // the interval is complete: wait for the next ITP
                     if let Some(Cur::Iso { left, n, ph, got, itps, .. }) = self.cur.as_mut() {
@@ -1538,7 +1650,7 @@ impl Host {
                     }
                 }
                 Job::IsoIn { intervals } => {
-                    self.cur = Some(Cur::Iso { left: intervals, n: 0, ph: IsoPh::Itp, itps: self.stats.itps, got: Vec::new(), lpf: false });
+                    self.cur = Some(Cur::Iso { left: intervals, n: 0, ph: IsoPh::Itp, itps: self.stats.itps, got: Vec::new(), lpf: false, req: 0 });
                 }
                 Job::WaitLink(l) => self.cur = Some(Cur::WaitLink(l)),
                 Job::WaitU0 => self.cur = Some(Cur::WaitU0),
@@ -1587,13 +1699,15 @@ impl Host {
                 let s = *seq;
                 self.mac.send(ack(addr, 1, true, s, 1), None);
             }
-            Cur::Iso { ph, itps, .. } => {
+            Cur::Iso { ph, itps, req, .. } => {
                 // the service interval starts with the ITP that opens the bus interval; the host pings the endpoint, waits for the PING_RESPONSE, then asks for the data
                 if *ph == IsoPh::Itp && self.stats.itps != *itps && self.mac.tx_backlog() == 0 {
                     if self.fault_skip_ping {
                         *ph = IsoPh::Data;
                         let tt = if self.mac.splus() { TT_ISO } else { 0 };
-                        self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_ISO, dir_in: true, seq: 0, nump: 2, tt, ..Default::default() }), None);
+                        let nump = self.iso_burst.min(self.iso_pkts);
+                        *req = nump;
+                        self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_ISO, dir_in: true, seq: 0, nump, tt, ..Default::default() }), None);
                     } else {
                         *ph = IsoPh::Ping;
                         self.mac.send(Pkt::Tp(Tp { sub: SUB_PING, addr, ep: EP_ISO, dir_in: true, ..Default::default() }), None);
@@ -1606,10 +1720,11 @@ impl Host {
                 if self.stats.itps != *itps && self.mac.tx_backlog() == 0 {
                     *itps = self.stats.itps;
                     let tt = if self.mac.splus() { TT_ISO } else { 0 };
-                    for p in 0..2u8 {
-                        let data = iso_out_data(*n, p);
+                    let total = self.iso_pkts;
+                    for p in 0..total {
+                        let data = iso_out_data_n(*n, p, total);
                         let seq = if self.fault_iso_out == 1 && p == 1 { 2 } else { p };
-                        let eob = if self.fault_iso_out == 2 { false } else { p == 1 };
+                        let eob = if self.fault_iso_out == 2 { false } else { p + 1 == total };
                         let d = Dph { addr, seq, ep: EP_ISO_OUT, dir_in: false, eob, len: data.len() as u16, tt, ..Default::default() };
                         self.mac.send(Pkt::Dp(d), Some(data));
                     }

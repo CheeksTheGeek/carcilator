@@ -482,11 +482,13 @@ impl Host {
         self.p1500.push_back(P1500 { t: t0 + lo + hi, wrck: false, upd, sample: false, ..base });
         self.p1500_t = t0 + lo + hi;
     }
+    /// One raw WRCK cycle with the given control levels (test stimulus for the Fig 99 sequencing rule).
+    pub fn ctl_cycle(&mut self, sel: bool, cap: bool, shift: bool, upd: bool) {
+        self.p_cycle(sel, cap, shift, upd, false, false);
+    }
+    /// One WRCK cycle with every control low: separates two sequences so that SelectWIR never changes with CaptureWR / ShiftWR (Fig 99).
     fn p_idle(&mut self) {
-        let h = self.t1500_half;
-        let t0 = self.p1500_t.max(self.t);
-        self.p1500.push_back(P1500 { t: t0, wrck: false, sel: false, cap: false, shift: false, upd: false, wsi: false, sample: false });
-        self.p1500_t = t0 + h;
+        self.p_cycle(false, false, false, false, false, false);
     }
     /// Drive WRST_n at the current 1500 time; the next 1500 event is `gap_after` fs later.
     pub fn wrst_set(&mut self, q: &mut Quad, high: bool, gap_after: u64) {
@@ -506,10 +508,13 @@ impl Host {
     /// Load the WIR: channel select `chsel` (WIR[13:8]) and instruction code.
     pub fn wir_load(&mut self, chsel: u8, instr: u8) {
         let wir: u16 = ((chsel as u16 & 0x3F) << 8) | instr as u16;
+        // SelectWIR rises one cycle before ShiftWR and falls one cycle after it
+        self.p_cycle(true, false, false, false, false, false);
         for i in 0..14 {
             let last = i == 13;
             self.p_cycle(true, false, true, last, (wir >> i) & 1 == 1, false);
         }
+        self.p_cycle(true, false, false, false, false, false);
         self.p_idle();
     }
     /// Capture the WDR, shift `n` bits out (and `bits` in, padded with 0) and optionally update. Returns the index of the first WSO sample.

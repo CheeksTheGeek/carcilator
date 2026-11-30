@@ -7,10 +7,26 @@
 
 use super::common::*;
 use sphbm4::host::{Host, R_PDE};
-use sphbm4::ieee1500::instr;
+use sphbm4::ieee1500::{Port, Wrapped, instr};
 use sphbm4::{Bits, Config, Die, Height, InitLimits, Options, Quad, Rule};
 
-pub type PinCase = (Rule, &'static str, Vec<Rule>, Box<dyn Fn(bool) -> Env>);
+/// What a case observed: the distinct rules reported in order, and their first texts.
+pub struct Outcome {
+    pub rules: Vec<Rule>,
+    pub texts: Vec<String>,
+}
+
+impl From<Env> for Outcome {
+    fn from(e: Env) -> Outcome {
+        Outcome { rules: e.rules(), texts: e.texts() }
+    }
+}
+
+pub type PinCase = (Rule, &'static str, Vec<Rule>, Box<dyn Fn(bool) -> Outcome>);
+
+fn pc(f: impl Fn(bool) -> Env + 'static) -> Box<dyn Fn(bool) -> Outcome> {
+    Box::new(move |at| f(at).into())
+}
 
 fn fresh(cfg: &Config, opts: &Options) -> (Quad, Host, InitLimits) {
     (Quad::new(cfg, opts), Host::new(cfg), InitLimits::new(cfg, opts))
@@ -146,35 +162,201 @@ fn pattern_cfg(per: u64) -> Config {
     wck_cfg(per, 2)
 }
 
+/// A wrapped device that only records what the port reports (the port's own timing rules, away from the CA path).
+#[derive(Default)]
+struct Mock {
+    rules: Vec<Rule>,
+    texts: Vec<String>,
+}
+
+impl Wrapped for Mock {
+    fn channels(&self) -> [u8; 4] {
+        [0, 1, 2, 3]
+    }
+    fn capture(&mut self, _instr: u8, _k: usize) -> Vec<bool> {
+        vec![false; 160]
+    }
+    fn update(&mut self, _instr: u8, _k: usize, _bits: &[bool]) {}
+    fn report(&mut self, rule: Rule, detail: String) {
+        if !self.rules.contains(&rule) {
+            self.rules.push(rule);
+        }
+        self.texts.push(format!("{rule:?}: {detail}"));
+    }
+}
+
+/// Port-level driver: cycles of 25 ns low + 25 ns high, as the host's defaults.
+struct PortDrv {
+    port: Port,
+    dev: Mock,
+    t: u64,
+}
+
+impl PortDrv {
+    const HALF: u64 = 25_000_000;
+    fn new() -> PortDrv {
+        let mut d = PortDrv { port: Port::new(), dev: Mock::default(), t: 1_000_000 };
+        d.eval(false, false, false, false, false, false);
+        d
+    }
+    fn eval(&mut self, wrck: bool, sel: bool, cap: bool, shift: bool, upd: bool, wsi: bool) {
+        let wrst = self.t >= 1_000_000_000;
+        let (t, dev) = (self.t, &mut self.dev);
+        self.port.eval(t, Some(wrck), Some(wrst), Some(wsi), Some(sel), Some(cap), Some(shift), Some(upd), dev);
+    }
+    fn cycle(&mut self, sel: bool, cap: bool, shift: bool, upd: bool, wsi: bool) {
+        self.eval(false, sel, cap, shift, false, wsi);
+        self.t += Self::HALF;
+        self.eval(true, sel, cap, shift, false, wsi);
+        self.t += Self::HALF;
+        self.eval(false, sel, cap, shift, upd, wsi);
+    }
+    fn wir(&mut self, instr: u8) {
+        let wir: u16 = (0x3F << 8) | instr as u16;
+        self.cycle(true, false, false, false, false);
+        for i in 0..14 {
+            self.cycle(true, false, true, i == 13, (wir >> i) & 1 == 1);
+        }
+        self.cycle(true, false, false, false, false);
+        self.cycle(false, false, false, false, false);
+    }
+    fn wdr_bit(&mut self, b: bool) {
+        self.cycle(false, false, true, true, b);
+        self.cycle(false, false, false, false, false);
+    }
+}
+
+/// HBM_RESET asserted for `dur_fs` between the two TAP updates.
+fn tres(dur_fs: u64) -> Outcome {
+    let mut d = PortDrv::new();
+    d.t = 2_000_000_000; // WRST_n HIGH from 1 us on
+    d.eval(false, false, false, false, false, false);
+    d.t += 200_000_000;
+    d.wir(instr::HBM_RESET);
+    d.wdr_bit(true);
+    // the update edges are the falling WRCK edges of the two shift cycles: 2 cycles (100 ns) apart without a pause
+    let u1 = d.t - 2 * 2 * PortDrv::HALF + 2 * PortDrv::HALF; // falling edge of the shift cycle: one cycle before the end of wdr_bit
+    let _ = u1;
+    d.t += dur_fs.saturating_sub(100_000_000);
+    d.wdr_bit(false);
+    Outcome { rules: d.dev.rules, texts: d.dev.texts }
+}
+
+/// Self refresh with WCK stopped and restarted; the exit frame is `exit_frames` frames after the restart: tCKSRX.
+fn wck_restart_exit(exit_frames: u64) -> Env {
+    let mut e = Env::new();
+    let l = e.lim();
+    let s = e.next + 4;
+    for ch in 0..4 {
+        e.sre(ch, s);
+    }
+    e.run_to(s + l.tcksr + 8);
+    let restart_tick = e.next;
+    e.q.drain_violations();
+    e.h.stop_wck(&mut e.q);
+    let t_new = e.h.t + 100_000_000;
+    e.h.start_wck(t_new);
+    e.h.tick0 = restart_tick;
+    let x = restart_tick + exit_frames;
+    for ch in 0..4 {
+        e.pdx(ch, x);
+    }
+    e.next = x + 8;
+    e.settle();
+    e
+}
+
+/// A device with WRST_n released (after tINIT3), ready for IEEE 1500 sequences.
+fn port_env() -> Env {
+    let mut e = Env::new();
+    e.q.drain_violations();
+    e.h.p1500_t = e.h.t + 5_000_000_000;
+    e.h.wrst_high(&mut e.q);
+    e
+}
+
+/// WRCK high / low phase of the cycles driven from now on.
+fn port_wave(hi: u64, lo: u64) -> Env {
+    let mut e = port_env();
+    e.h.t1500_hi = Some(hi);
+    e.h.t1500_lo = Some(lo);
+    e.h.wir_load(0x01, instr::DEVICE_ID);
+    e.h.finish_1500(&mut e.q);
+    e
+}
+
+fn hbm_reset_pulse_old(extra: u64) -> Env {
+    let cfg = default_cfg();
+    let (mut q, mut h, il) = fresh(&cfg, &fast_opts());
+    h.power_up(&mut q, il.tinit1_fs.max(il.tpw_reset_fs) + 1_000);
+    let mut e = env(q, h, &cfg);
+    e.h.p1500_t = e.h.t + 5_000_000_000;
+    e.h.wrst_high(&mut e.q);
+    e.h.wir_load(0x01, instr::HBM_RESET);
+    e.h.wdr_op(false, 1, Some(&[true]), true);
+    e.h.p1500_t += extra;
+    e.h.wdr_op(false, 1, Some(&[false]), true);
+    e.h.finish_1500(&mut e.q);
+    e
+}
+
+/// MODE_REGISTER_DUMP_SET captured `gap_fs` after the decode of an MRS.
+fn mrs_dump(gap_delta: i64) -> Env {
+    let mut e = port_env();
+    let ch0 = e.q.cfg().channels()[0];
+    e.h.wir_load(ch0, instr::MODE_REGISTER_DUMP_SET);
+    e.h.finish_1500(&mut e.q);
+    e.q.drain_violations();
+    // 4000 ticks (1 us) after the current time
+    let now_tick = (e.h.t - e.h.first_edge_t) / (8 * e.h.ui_fs) + e.h.tick0;
+    let t = r2(now_tick + 4000);
+    let lat = e.lat;
+    // find the decode time of the MRS in a throw-away copy
+    let mut probe = e.clone();
+    probe.mrs(0, t, 9, 0x01);
+    probe.run_to(t + 64);
+    let m = probe.q.channel(0).last_mrs_fs().expect("MRS decoded");
+    let tmod_fs = e.lim().tmod * e.q.cfg().tick_fs();
+    e.mrs(0, t, 9, 0x01);
+    let lo = e.h.t1500_lo.unwrap_or(e.h.t1500_half);
+    // the capture edge is the rising WRCK edge `lo` after the cycle starts
+    let start = (m + tmod_fs) as i64 + gap_delta - lo as i64;
+    e.h.p1500_t = start as u64;
+    e.h.wdr_op(true, 4, None, false);
+    e.h.finish_1500(&mut e.q);
+    let _ = lat;
+    e
+}
+
 pub fn pin_cases() -> Vec<PinCase> {
     let mut v: Vec<PinCase> = Vec::new();
     let il = InitLimits::new(&default_cfg(), &fast_opts());
     // ---------------------------------------------------------------- power-up
-    v.push((Rule::tINIT1, "RESET_n LOW at power-up", vec![], Box::new(move |at| power_up_for(il.tinit1_fs - if at { 0 } else { 1 }))));
-    v.push((Rule::tPW_RESET, "RESET_n LOW after power-up", vec![], Box::new(move |at| reset_again(il.tpw_reset_fs - if at { 0 } else { 1 }))));
-    v.push((Rule::tINIT2, "WCK static before RESET_n HIGH", vec![], Box::new(move |at| wck_static_before_reset(il.tinit2_fs - if at { 0 } else { 1 }))));
-    v.push((Rule::tINIT3, "WRST_n HIGH after RESET_n HIGH", vec![], Box::new(move |at| wrst_after_reset(il.tinit3_fs - if at { 0 } else { 1 }))));
+    v.push((Rule::tINIT1, "RESET_n LOW at power-up", vec![], pc(move |at| power_up_for(il.tinit1_fs - if at { 0 } else { 1 }))));
+    v.push((Rule::tPW_RESET, "RESET_n LOW after power-up", vec![], pc(move |at| reset_again(il.tpw_reset_fs - if at { 0 } else { 1 }))));
+    v.push((Rule::tINIT2, "WCK static before RESET_n HIGH", vec![], pc(move |at| wck_static_before_reset(il.tinit2_fs - if at { 0 } else { 1 }))));
+    v.push((Rule::tINIT3, "WRST_n HIGH after RESET_n HIGH", vec![], pc(move |at| wrst_after_reset(il.tinit3_fs - if at { 0 } else { 1 }))));
     // ---------------------------------------------------------------- WCK
-    v.push((Rule::tWCK, "WCK period (minimum)", vec![], Box::new(|at| {
+    v.push((Rule::tWCK, "WCK period (minimum)", vec![], pc(|at| {
         let cfg = wck_cfg(62_500, 2);
         let per = 62_500 - if at { 0 } else { 1 };
         wck_pattern(cfg, per / 2, per - per / 2)
     })));
-    v.push((Rule::X_clock, "WCK unknown", vec![], Box::new(x_on_wck)));
-    v.push((Rule::tINIT10, "CA frames before tINIT10 of WCK toggling", vec![], Box::new(|at| boot(if at { 0 } else { -2 }, 60, |_, _| {}))));
-    v.push((Rule::tINIT4, "R[3:0] HIGH before tINIT4", vec![], Box::new(|at| {
+    v.push((Rule::X_clock, "WCK unknown", vec![], pc(x_on_wck)));
+    v.push((Rule::tINIT10, "CA frames before tINIT10 of WCK toggling", vec![], pc(|at| boot(if at { 0 } else { -2 }, 60, |_, _| {}))));
+    v.push((Rule::tINIT4, "R[3:0] HIGH before tINIT4", vec![], pc(|at| {
         boot(0, 100, |h, arm| {
             let pdx = arm + if at { 20 } else { 18 };
             h.idle_from_all(pdx, sphbm4::cmd::R_RNOP);
         })
     })));
-    v.push((Rule::tINIT7, "first frames after arming carry PDE", vec![], Box::new(|at| {
+    v.push((Rule::tINIT7, "first frames after arming carry PDE", vec![], pc(|at| {
         boot(0, 60, |h, arm| {
             // a non-PDE frame on channel 0 at tick arm + 4 (at the limit) or arm + 3 (one tick short)
             h.raw(0, arm + if at { 4 } else { 3 }, 0, 0);
         })
     })));
-    v.push((Rule::tINIT5, "first MRS after power-down exit", vec![], Box::new(|at| {
+    v.push((Rule::tINIT5, "first MRS after power-down exit", vec![], pc(|at| {
         let lat = Host::default_lat(&default_cfg());
         boot(0, 20 + tinit5_ticks() + 40, move |h, arm| {
             let pdx = arm + 20;
@@ -184,27 +366,66 @@ pub fn pin_cases() -> Vec<PinCase> {
         })
     })));
     // tWCK maximum: the configured period is the maximum itself (250 ps, 4 GHz)
-    v.push((Rule::tWCK, "WCK period (maximum)", vec![], Box::new(|at| {
+    v.push((Rule::tWCK, "WCK period (maximum)", vec![], pc(|at| {
         let per = 250_000 + if at { 0 } else { 1 };
         wck_pattern(wck_cfg(250_000, 0), 125_000, per - 125_000)
     })));
     // tWCKH / tWCKL: high + low = period, so one pulse out of range is always the other pulse out of range on the opposite side: the
     // violation of a pulse is reported on both rules (note 42 gives the same limits to both).
-    v.push((Rule::tWCKH, "WCK high pulse (minimum)", vec![Rule::tWCKL], Box::new(|at| {
+    v.push((Rule::tWCKH, "WCK high pulse (minimum)", vec![Rule::tWCKL], pc(|at| {
         let hi = 29_375 - if at { 0 } else { 1 };
         wck_pattern(pattern_cfg(62_500), hi, 62_500 - hi)
     })));
-    v.push((Rule::tWCKH, "WCK high pulse (maximum)", vec![Rule::tWCKL], Box::new(|at| {
+    v.push((Rule::tWCKH, "WCK high pulse (maximum)", vec![Rule::tWCKL], pc(|at| {
         let hi = 33_125 + if at { 0 } else { 1 };
         wck_pattern(pattern_cfg(62_500), hi, 62_500 - hi)
     })));
-    v.push((Rule::tWCKL, "WCK low pulse (minimum)", vec![Rule::tWCKH], Box::new(|at| {
+    v.push((Rule::tWCKL, "WCK low pulse (minimum)", vec![Rule::tWCKH], pc(|at| {
         let lo = 29_375 - if at { 0 } else { 1 };
         wck_pattern(pattern_cfg(62_500), 62_500 - lo, lo)
     })));
-    v.push((Rule::tWCKL, "WCK low pulse (maximum)", vec![Rule::tWCKH], Box::new(|at| {
+    v.push((Rule::tWCKL, "WCK low pulse (maximum)", vec![Rule::tWCKH], pc(|at| {
         let lo = 33_125 + if at { 0 } else { 1 };
         wck_pattern(pattern_cfg(62_500), 62_500 - lo, lo)
+    })));
+    v.push((Rule::tCKSRX, "WCK stable before self-refresh exit", vec![], pc(|at| wck_restart_exit(if at { 10 } else { 8 }))));
+    // ---------------------------------------------------------------- IEEE 1500 test port
+    v.push((Rule::tCKTP, "WRCK period", vec![], pc(|at| port_wave(10_000_000, 10_000_000 - if at { 0 } else { 1 }))));
+    v.push((Rule::tCKTPH, "WRCK high pulse", vec![], pc(|at| port_wave(9_000_000 - if at { 0 } else { 1 }, 20_000_000))));
+    v.push((Rule::tCKTPL, "WRCK low pulse", vec![], pc(|at| port_wave(20_000_000, 9_000_000 - if at { 0 } else { 1 }))));
+    v.push((Rule::tWRSTL, "WRST_n LOW time", vec![], pc(|at| {
+        let mut e = port_env();
+        let low = (100_000_000u64) - if at { 0 } else { 1 };
+        e.h.wrst_set(&mut e.q, false, low);
+        e.h.wrst_set(&mut e.q, true, 8 * e.h.t1500_half);
+        e.h.finish_1500(&mut e.q);
+        e
+    })));
+    v.push((Rule::tWINIT1, "first WRCK edge after WRST_n HIGH", vec![], pc(|at| {
+        let mut e = Env::new();
+        e.q.drain_violations();
+        e.h.p1500_t = e.h.t + 5_000_000_000;
+        let lo = e.h.t1500_half;
+        let gap = 60_000_000 - lo - if at { 0 } else { 1 };
+        e.h.wrst_set(&mut e.q, true, gap);
+        e.h.wir_load(0x01, instr::DEVICE_ID);
+        e.h.finish_1500(&mut e.q);
+        e
+    })));
+    v.push((Rule::tRES, "HBM_RESET active time", vec![], Box::new(|at| tres(1_000_000_000 - if at { 0 } else { 1 }))));
+    v.push((Rule::tMRSS, "MODE_REGISTER_DUMP_SET capture after MRS", vec![], pc(|at| mrs_dump(if at { 0 } else { -1 }))));
+    v.push((Rule::ieee1500_seq, "SelectWIR changes with ShiftWR", vec![], pc(|at| {
+        let mut e = port_env();
+        if at {
+            e.h.ctl_cycle(true, false, false, false);
+            e.h.ctl_cycle(true, false, true, false);
+        } else {
+            e.h.ctl_cycle(true, false, true, false);
+        }
+        e.h.ctl_cycle(true, false, false, false);
+        e.h.ctl_cycle(false, false, false, false);
+        e.h.finish_1500(&mut e.q);
+        e
     })));
     let _ = (R_PDE, instr::BYPASS);
     v

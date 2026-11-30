@@ -942,17 +942,17 @@ fn chk_every_core_rule() {
     for (rule, name, also, f) in chk_pin::pin_cases() {
         seen.push(rule);
         let e = f(true);
-        if !e.rules().is_empty() {
-            fails.push(format!("{rule:?} [{name}] at the limit: unexpected {:?}: {:?}", e.rules(), e.texts().iter().take(3).map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
+        if !e.rules.is_empty() {
+            fails.push(format!("{rule:?} [{name}] at the limit: unexpected {:?}: {:?}", e.rules, e.texts.iter().take(3).map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
         }
         let e = f(false);
         let mut want = vec![rule];
         want.extend(also.iter().copied());
         want.sort();
-        let mut got = e.rules();
+        let mut got = e.rules.clone();
         got.sort();
         if got != want {
-            fails.push(format!("{rule:?} [{name}] one step short: got {:?}, want {:?}: {:?}", got, want, e.texts().iter().take(3).map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
+            fails.push(format!("{rule:?} [{name}] one step short: got {:?}, want {:?}: {:?}", got, want, e.texts.iter().take(3).map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
         }
     }
     for (rule, name, _why, f) in pos_cases() {
@@ -964,4 +964,61 @@ fn chk_every_core_rule() {
     }
     assert!(fails.is_empty(), "\n{}\n", fails.join("\n"));
     let _ = (Bits::known(0), R_PDE);
+}
+
+/// Rules without a negative / at-limit pair, each with the reason (the catalogue gate fails on any rule that is neither covered nor listed).
+const STRUCTURAL: &[(Rule, &str)] = &[
+    (Rule::tWRMRS, "WRITE to MRS = max(RU((tWR + tRP)/tCK), PL + .., 6) nCK counts from the WRITE command, but a write leaves its bank open and the MRS needs idle banks: tDAL (WL + 2 + WR + tRP after the WRITE) always binds first, so the limit cannot be undershot alone"),
+];
+
+/// Every rule is covered by a case or listed in STRUCTURAL with its reason, no rule is in both, and every `timing.toml` parameter is classified.
+fn gate(covered: &[Rule]) -> Result<(), String> {
+    let mut errs: Vec<String> = Vec::new();
+    for r in Rule::ALL {
+        let c = covered.contains(r);
+        let s = STRUCTURAL.iter().any(|(x, _)| x == r);
+        if !c && !s {
+            errs.push(format!("rule {} has no case and is not listed as structural", r.name()));
+        }
+        if c && s {
+            errs.push(format!("rule {} is covered but also listed as structural", r.name()));
+        }
+    }
+    for row in sphbm4::generated::TIMING_ROWS {
+        if sphbm4::classify_param(row.id).is_none() {
+            errs.push(format!("timing.toml parameter {} ({}) is not classified", row.id, row.bin));
+        }
+    }
+    if errs.is_empty() { Ok(()) } else { Err(errs.join("\n")) }
+}
+
+fn covered_rules() -> Vec<Rule> {
+    let mut v: Vec<Rule> = cases().iter().map(|c| c.0).collect();
+    v.extend(chk_pin::pin_cases().iter().map(|c| c.0));
+    v.extend(pos_cases().iter().map(|c| c.0));
+    v.sort();
+    v.dedup();
+    v
+}
+
+#[test]
+fn catalogue_gate() {
+    let c = covered_rules();
+    gate(&c).unwrap_or_else(|e| panic!("\n{e}\n"));
+    let params: std::collections::BTreeSet<&str> = sphbm4::generated::TIMING_ROWS.iter().map(|r| r.id).collect();
+    let n_cases = cases().len() + chk_pin::pin_cases().len() + pos_cases().len();
+    println!("catalogue: {} rules ({} covered by {} cases, {} structural), {} timing.toml parameters classified", Rule::ALL.len(), c.len(), n_cases, STRUCTURAL.len(), params.len());
+}
+
+#[test]
+fn catalogue_gate_rejects_a_missing_case() {
+    let c = covered_rules();
+    for victim in [Rule::tRCDRD, Rule::tINIT3, Rule::tCKTP, Rule::tCCDL] {
+        let without: Vec<Rule> = c.iter().copied().filter(|r| *r != victim).collect();
+        let e = gate(&without).expect_err("the gate must fail without a case");
+        assert!(e.contains(victim.name()), "{e}");
+    }
+    let mut both = c.clone();
+    both.push(Rule::tWRMRS);
+    assert!(gate(&both).is_err(), "a structural rule that gains a case must be removed from the list");
 }

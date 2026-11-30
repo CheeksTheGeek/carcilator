@@ -231,13 +231,15 @@ impl Port {
                     dev.report(Rule::tCKTP, format!("WRCK period {} fs, minimum {} fs", t_fs - p, self.tck_min_fs));
                 }
                 if let Some(f) = self.wrck_fall_fs {
+                    // Table 130 gives the pulse widths in units of tCKTP: relative to its minimum, because the test clock is gated
+                    // (idle low) between sequences and a measured-period duty would flag every pause (defined here)
                     let low = t_fs - f;
                     let per = t_fs - p;
-                    if (low as i64) < mutation::adjust(Rule::tCKTPL, (self.tckl_frac_min * per as f64).round() as i64) {
+                    if (low as i64) < mutation::adjust(Rule::tCKTPL, (self.tckl_frac_min * self.tck_min_fs as f64).round() as i64) {
                         dev.report(Rule::tCKTPL, format!("WRCK low {low} fs of period {per}"));
                     }
                     let high = f - p;
-                    if (high as i64) < mutation::adjust(Rule::tCKTPH, (self.tckh_frac_min * per as f64).round() as i64) && f > p {
+                    if (high as i64) < mutation::adjust(Rule::tCKTPH, (self.tckh_frac_min * self.tck_min_fs as f64).round() as i64) && f > p {
                         dev.report(Rule::tCKTPH, format!("WRCK high {high} fs of period {per}"));
                     }
                 }
@@ -257,8 +259,10 @@ impl Port {
             if !self.wrst_n {
                 return;
             }
-            if sel_v != self.prev_sel && (cap_v || shift_v || upd_v) {
-                dev.report(Rule::ieee1500_seq, "SelectWIR changed coincident with CaptureWR/ShiftWR/UpdateWR (Fig 99)".into());
+            // Fig 99: SelectWIR must not change coincident with CaptureWR / ShiftWR (sampled at the rising edge; UpdateWR is
+            // only sampled at the falling edge, defined here)
+            if sel_v != self.prev_sel && (cap_v != self.prev_cap || shift_v != self.prev_shift) {
+                dev.report(Rule::ieee1500_seq, "SelectWIR changed coincident with CaptureWR/ShiftWR (Fig 99)".into());
             }
             self.selected_wir = sel_v;
             if cap_v {

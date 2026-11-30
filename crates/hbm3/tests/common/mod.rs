@@ -155,6 +155,30 @@ impl Bench {
         self.gap_next += ps;
     }
 
+    /// Create CK edge `h` (it must be the next edge) at exactly time `t`.
+    pub fn align_edge(&mut self, h: u64, t: u64) {
+        assert_eq!(self.edges.len() as u64, h, "edge {h} is not the next one");
+        let nat = *self.edges.last().unwrap() + self.half;
+        assert!(t >= nat, "edge {h} cannot be moved earlier");
+        self.gap_next += t - nat;
+        self.edge(h);
+    }
+
+    /// Create the CK edges up to a RISING edge (odd hc, at least `min_h`) placed exactly at `target`; returns its hc.
+    pub fn align_rising(&mut self, target: u64, min_h: u64) -> u64 {
+        let last = self.edges.len() as u64 - 1;
+        let from = last.max(min_h.saturating_sub(1));
+        self.edge(from);
+        let t0 = self.edges[from as usize];
+        let mut hp = from + (target - self.half - t0) / self.half;
+        if hp % 2 == 1 {
+            hp -= 1;
+        }
+        self.edge(hp);
+        self.align_edge(hp + 1, target);
+        hp + 1
+    }
+
     pub fn set_anchor(&mut self, t: u64) {
         assert_eq!(self.edges.len(), 1);
         self.edges[0] = t;
@@ -308,7 +332,17 @@ impl Bench {
         }
         let t_e = self.edge(e);
         let mut h = e + 62;
-        if k.mrs_early {
+        if let Some(off) = k.mrs_align {
+            let target = (t_e + k.mrs_delay_ps) as i64 + off;
+            let last = e + 60;
+            let mut hp = last + ((target - self.half as i64 - self.edge(last) as i64).max(0) as u64) / self.half;
+            if hp % 2 == 1 {
+                hp -= 1; // the aligned edge hp + 1 must be a rising (odd) edge
+            }
+            self.edge(hp);
+            self.align_edge(hp + 1, target as u64);
+            h = hp + 1;
+        } else if k.mrs_early {
             while self.edge(h + 2) < t_e + k.mrs_delay_ps {
                 h += 2;
             }
@@ -379,7 +413,7 @@ impl Bench {
                 continue;
             }
             let pitch = w.pitch.unwrap_or(self.ui) as i64;
-            let t = (anchor + s as i64 * pitch + if s % 2 == 1 { w.fall_delay } else { 0 }) as u64;
+            let t = (anchor + s as i64 * pitch + if s % 2 == 1 { w.fall_delay } else { 0 } + if s % 4 == 0 { w.wiggle } else { 0 }) as u64;
             self.wdqs_toggle(pc, t, s % 2 == 0);
         }
         if let Some((k, pulse)) = w.glitch {
@@ -509,6 +543,8 @@ pub struct WData {
     pub pitch: Option<u64>,
     /// Delay of every falling WDQS edge (duty cycle error).
     pub fall_delay: i64,
+    /// Delay of the rising edges of slots 0 mod 4 (alternating periods).
+    pub wiggle: i64,
     /// (UI, pulse ps): a glitch on DQ0 after the edge of that UI.
     pub glitch: Option<(usize, u64)>,
 }
@@ -519,7 +555,7 @@ impl WData {
         for (k, d) in dq.iter_mut().enumerate() {
             *d = seed.wrapping_mul(0x9e37_79b9).rotate_left(k as u32 * 5) ^ (k as u32 * 0x0101_0101);
         }
-        WData { dq, dqx: [0; 8], dbi: [0; 8], ecc: [0; 8], off: 0, data_shift: 0, drop: vec![], extra: vec![], parity: None, wdbi: false, md: false, pitch: None, fall_delay: 0, glitch: None }
+        WData { dq, dqx: [0; 8], dbi: [0; 8], ecc: [0; 8], off: 0, data_shift: 0, drop: vec![], extra: vec![], parity: None, wdbi: false, md: false, pitch: None, fall_delay: 0, wiggle: 0, glitch: None }
     }
 }
 
@@ -552,13 +588,15 @@ pub struct InitKnobs {
     pub skip_mr: Vec<u8>,
     /// Place the first MRS on the last rising edge before the delay has elapsed.
     pub mrs_early: bool,
+    /// Place the first MRS exactly `delay + off` ps after R[3:0] HIGH (a rising edge aligned to that time).
+    pub mrs_align: Option<i64>,
     /// A second reset of a running device (stable power).
     pub again: bool,
 }
 
 impl Default for InitKnobs {
     fn default() -> Self {
-        InitKnobs { reset_low_ps: 200_001_000, ck_static_ps: 200_001_000, pattern_ps: 2 * 628, rises: 13, tinit3_ps: 4_000_000_000, mrs_delay_ps: 400_000, skip_mr: vec![], mrs_early: false, again: false }
+        InitKnobs { reset_low_ps: 200_001_000, ck_static_ps: 200_001_000, pattern_ps: 2 * 628, rises: 13, tinit3_ps: 4_000_000_000, mrs_delay_ps: 400_000, skip_mr: vec![], mrs_early: false, mrs_align: None, again: false }
     }
 }
 

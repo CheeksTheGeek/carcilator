@@ -134,7 +134,8 @@ impl Channel {
         let Some(q) = prev else {
             return;
         };
-        let (tis, tih, tcipw) = (self.cfg.rate.tis_ps as u64, self.cfg.rate.tih_ps as u64, self.cfg.rate.tcipw_ps as u64);
+        let (tis, tih) = (self.cfg.rate.tis_ps as u64, self.cfg.rate.tih_ps as u64);
+        let tcipw = self.lit("tcipw_ps", self.cfg.rate.tcipw_ps as u64);
         let _ = tis;
         // R[9:0] at index 0..10, C[7:0] at 10..18, APAR 18, ARFU 19
         let mut changed: Vec<usize> = Vec::new();
@@ -240,7 +241,7 @@ impl Channel {
                 self.rises_since_start = 0;
                 self.pow.stopped_since_entry = true;
             }
-            if !normal_stop && self.mode == Mode::Normal && t - le > 20_000 {
+            if !normal_stop && self.mode == Mode::Normal && t - le > self.lit("tck_max_ps", 20_000) {
                 self.report(Rule::tCK_max, None, None, format!("CK edge {} ps after the previous one with the device active (tCK max 20 ns)", t - le));
             }
             if normal_stop {
@@ -259,7 +260,7 @@ impl Channel {
                 let period = t - lr;
                 if period <= 2 * c {
                     self.pow.meas_tck = Some(period);
-                    let minp = self.cfg.rate.tck_min_ps as u64;
+                    let minp = self.lit("tck_min_ps", self.cfg.rate.tck_min_ps as u64);
                     if period < minp && period * 5 < minp * 5 {
                         self.report(Rule::tCK_min, None, None, format!("CK period {period} ps below tCK(min) {minp} ps"));
                     }
@@ -268,7 +269,7 @@ impl Channel {
             if let Some(lf) = self.last_fall_t {
                 let w = t - lf;
                 if w <= c * 2 {
-                    let lo = (45 * c).div_ceil(100);
+                    let lo = (self.lit("tcl_lo_pct", 45) * c).div_ceil(100);
                     if w < lo {
                         self.report(Rule::tCL_abs, None, None, format!("CK low pulse {w} ps, minimum {lo} ps (0.45 tCK)"));
                     }
@@ -282,8 +283,8 @@ impl Channel {
             if let Some(lr) = self.last_rise_t {
                 let w = t - lr;
                 if w <= c * 2 {
-                    let lo = (45 * c).div_ceil(100);
-                    let hi = 55 * c / 100;
+                    let lo = (self.lit("tch_lo_pct", 45) * c).div_ceil(100);
+                    let hi = self.lit("tch_hi_pct", 55) * c / 100;
                     if w < lo || w > hi {
                         self.report(Rule::tCH_abs, None, None, format!("CK high pulse {w} ps outside [{lo}, {hi}] ps (0.45..0.55 tCK)"));
                     }
@@ -297,7 +298,7 @@ impl Channel {
             && self.last_rise_t.is_some_and(|lr| lr == t)
         {
             let w = t - lf;
-            let hi = 55 * c / 100;
+            let hi = self.lit("tcl_hi_pct", 55) * c / 100;
             if w <= c * 2 && w > hi {
                 self.report(Rule::tCL_abs, None, None, format!("CK low pulse {w} ps, maximum {hi} ps (0.55 tCK)"));
             }
@@ -360,7 +361,7 @@ impl Channel {
                 if self.pow.init_rises.saturating_sub(1) < need4 {
                     self.report(Rule::tINIT4, None, None, format!("{} stable CK cycles before R[3:0] HIGH, minimum {need4}", self.pow.init_rises.saturating_sub(1)));
                 }
-                self.pow.ready_t = Some(t + 200_000);
+                self.pow.ready_t = Some(t + self.lit("tinit5_ps", 200_000));
                 self.mode = Mode::Normal;
                 self.fresh_refresh_epoch(t);
                 self.dbi_reset();
@@ -383,7 +384,7 @@ impl Channel {
                     }
                 }
                 if !sr {
-                    let max = 9 * self.cfg.trefi_ps() * self.rate_q / 4;
+                    let max = self.lit("tpd_max_ps", 9 * self.cfg.trefi_ps() * self.rate_q / 4);
                     if t.saturating_sub(self.pow.entry_t) > max {
                         self.report(Rule::tPD_max, None, None, format!("{} ps in power-down, maximum {max} ps", t - self.pow.entry_t));
                     }

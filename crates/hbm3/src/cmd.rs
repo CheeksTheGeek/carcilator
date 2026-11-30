@@ -67,7 +67,7 @@ impl Channel {
         if let Some(rt) = self.pow.ready_t
             && t < rt
         {
-            self.report(Rule::tINIT5, Some(name), None, format!("{name} {} ps after R[3:0] HIGH, minimum 200000 ps", t.saturating_sub(rt - 200_000)));
+            self.report(Rule::tINIT5, Some(name), None, format!("{name} {} ps after R[3:0] HIGH, minimum 200000 ps", t.saturating_sub(rt.saturating_sub(self.lit("tinit5_ps", 200_000)))));
             self.pow.ready_t = None;
         }
         if let Some(u) = self.pow.xp_until_hc
@@ -434,6 +434,7 @@ impl Channel {
         k.state = BankState::Active;
         k.row = row;
         k.act_hc = Some(hc);
+        k.act_t = t;
         k.ap_hc = None;
         k.dal_hc = None;
         k.rd_hc = None;
@@ -455,9 +456,9 @@ impl Channel {
             self.gap(Rule::tRTP, bk.rd_hc, hc, l, name, bid);
             let l = self.lim(Rule::tWR);
             self.gap(Rule::tWR, bk.wr_hc, hc, l, name, bid);
-            if let Some(ah) = bk.act_hc {
-                let max = 9 * self.cfg.trefi_ps() * self.rate_q / 4;
-                let el = (hc - ah) * self.cfg.tck_ps as u64 / 2;
+            if bk.act_hc.is_some() {
+                let max = self.lit("tras_max_ps", 9 * self.cfg.trefi_ps() * self.rate_q / 4);
+                let el = self.now.saturating_sub(bk.act_t);
                 if el > max {
                     self.report(Rule::tRAS_max, Some(name), bid, format!("row open {el} ps, maximum {max} ps"));
                 }
@@ -602,6 +603,7 @@ impl Channel {
         let refab = self.pcs[pcn].refab_hc;
         let l = self.lim(Rule::tRFCab);
         self.gap(Rule::tRFCab, refab, hc, l, name, None);
+        let burst_n = self.lit("refi_burst_n", 9);
         let dec = if rfm { self.rfm_level().raaimt } else { self.rfm_level().decrement_per_ref() };
         let rfm_counts = self.cfg.opts.rfm_required || self.cfg.opts.arfm;
         let p = &mut self.pcs[pcn];
@@ -623,7 +625,7 @@ impl Channel {
             while p.refab_t.front().is_some_and(|f| t - *f > win) {
                 p.refab_t.pop_front();
             }
-            if p.refab_t.len() > 9 {
+            if p.refab_t.len() as u64 > burst_n {
                 let n = p.refab_t.len();
                 self.report(Rule::tREFI_burst, Some(name), None, format!("{n} REFab commands within tREFI"));
             }

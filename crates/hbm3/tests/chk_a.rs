@@ -123,6 +123,20 @@ chk!(t_rp, Rule::tRP, [], |bad| {
     b
 });
 
+chk!(t_rp_rising, Rule::tRP, [], |bad| {
+    // the PRECHARGE on a rising edge: the ACT follows an even number of half cycles (0.5 nCK is added when tRP ends on a falling edge)
+    let mut b = rdy();
+    let a = b.cur;
+    let bk = k(0, 0, 0);
+    b.act(a, bk, 1);
+    let p = a + 2 + 126;
+    b.pre(p, bk);
+    let g = pick(lim(&b, Rule::tRP), bad, 0);
+    b.act(p + g - 2, bk, 2);
+    fin(&mut b, p + g + 20);
+    b
+});
+
 chk!(t_wr, Rule::tWR, [], |bad| {
     let mut b = rdy();
     let a = b.cur;

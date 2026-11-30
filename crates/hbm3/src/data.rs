@@ -418,7 +418,7 @@ impl Channel {
                     && lf > lr
                 {
                     let hw = lf - lr;
-                    let (lo, hi) = ((45 * period).div_ceil(100), 55 * period / 100);
+                    let (lo, hi) = ((self.lit("wqs_lo_pct", 45) * period).div_ceil(100), self.lit("wqs_hi_pct", 55) * period / 100);
                     if hw < lo || hw > hi {
                         self.report(Rule::tWQS_abs, None, None, format!("DWORD{d} WDQS high {hw} ps outside [{lo}, {hi}] ps (0.45..0.55 of {period} ps)"));
                     }

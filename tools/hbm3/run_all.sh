@@ -1,0 +1,85 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# E2E-HBM3 gate under Carcilator. For every data rate of the matrix one model is built (tools/hbm3/build.sh) and run with the random-traffic
+# controller (both pseudo channels, all-bank and per-bank refresh, power-down with and without clock stop, self refresh, mode register
+# writes). Every run must print `HBM3: PASS (...)`, `HBM3 VIOLATIONS: 0` and the errors the device detected (CA / data parity) must equal the
+# number the controller injected (0). Extra configurations: DBI + data/CA parity + on-die ECC pins + severity (PL 2), other stack heights.
+# Then the negative runs: one deliberate one-step (one clock) violation per controller rule (+NEG=<n> of one already built model) must make
+# the device report exactly that rule and no other.
+# Usage: tools/hbm3/run_all.sh <scratch dir>
+# Env: RATES (default "48 52 56 60 64 68 72 76 80"), NTXN (default 1500), NEG_RULES, NEG_NTXN (600), SKIP_NEG=1, SKIP_EXTRA=1, NEG_ONLY=1, RUN_TIMEOUT (s, 900).
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+S=$1
+mkdir -p "$S"
+RATES=${RATES:-"48 52 56 60 64 68 72 76 80"}
+NTXN=${NTXN:-1500}
+RUN_TIMEOUT=${RUN_TIMEOUT:-900}
+NEG_NTXN=${NEG_NTXN:-600}
+CPUS=${CPUS:-1-15,17-31}
+COMMON=(-G NTXN=$NTXN -G PD_EVERY=7 -G SR_EVERY=11 -G MRS_EVERY=9)
+# NEG id:rule (the rule name as the device prints it)
+NEG_RULES=${NEG_RULES:-"1:tRCDRD 2:tRCDWR 3:tRAS 4:tRTP 5:tWR 6:tRP 7:tRC 8:tDAL 9:tRRDL 10:tRRDS 11:tFAW 12:tCCDL 13:tCCDS 14:tCCDR 15:tWTRL 16:tWTRS 17:tRTW 18:tPPD 19:tRFCab 20:tRFCpb 21:tRREFD 22:tMRD 23:tMOD 24:tPD 25:tXP 26:tCKSR 27:tXS 28:tCKPDE 29:tCKPDX"}
+fail=0
+
+build() {
+  local d=$1; shift
+  if [ -x "$d/obj/Vtb" ]; then return 0; fi
+  CPUS=$CPUS timeout 3000 "$HERE/tools/hbm3/build.sh" "$1" "$d" "${COMMON[@]}" "${@:2}" > "$d.build.log" 2>&1
+}
+
+run_pass() {
+  local label=$1 d=$2 pass viol det exp
+  timeout "$RUN_TIMEOUT" taskset -c "$CPUS" "$d/obj/Vtb" > "$d.run.log" 2>&1
+  pass=$(grep -m1 '^HBM3: PASS' "$d.run.log")
+  viol=$(grep -m1 '^HBM3 VIOLATIONS:' "$d.run.log")
+  det=$(grep -m1 '^HBM3 DEVICE-DETECTED:' "$d.run.log" | sed 's/^HBM3 DEVICE-DETECTED: //')
+  exp=$(grep -m1 '^HBM3 BFM EXPECTED-DETECTIONS:' "$d.run.log" | sed 's/^HBM3 BFM EXPECTED-DETECTIONS: //')
+  if [ -n "$pass" ] && [ "$viol" = "HBM3 VIOLATIONS: 0" ] && [ "$det" = "$exp" ]; then
+    echo "$label: $pass; $viol; detected errors == injected ($det)"
+  else
+    echo "$label: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line}; detected '$det' injected '$exp' (see $d.run.log)"; fail=1
+  fi
+}
+
+run_neg() {
+  local label=$1 d=$2 n=$3 rule=$4 rules
+  timeout "$RUN_TIMEOUT" taskset -c "$CPUS" "$d/obj/Vtb" +NEG=$n +NTXN=$NEG_NTXN > "$d.neg$n.log" 2>&1
+  rules=$(grep -o 'HBM3 [^ ]* violated' "$d.neg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
+  if [ "$rules" = "$rule " ]; then
+    echo "negative $label NEG=$n $rule: reported exactly $rules(device): $(grep -m1 'HBM3 VIOLATION' "$d.neg$n.log" | cut -c1-200)"
+  else
+    echo "negative $label NEG=$n $rule: WRONG rule set: '$rules' (see $d.neg$n.log)"; fail=1
+  fi
+}
+
+if [ "${NEG_ONLY:-0}" != 1 ]; then
+  for r in $RATES; do
+    d=$S/r$r
+    if ! build "$d" "$r"; then echo "rate $r: BUILD FAILED (see $d.build.log)"; fail=1; continue; fi
+    run_pass "rate $(echo "$r" | sed 's/\(.\)$/.\1/') Gb/s" "$d"
+  done
+  if [ "${SKIP_EXTRA:-0}" != 1 ]; then
+    # DBI, write and read data parity (PL 2), CA parity, on-die ECC pins and severity reporting
+    d=$S/r64_feat
+    if build "$d" 64 -f "--wdbi --rdbi --wpar --rpar --pl 2 --capar --md --sevr"; then run_pass "6.4 Gb/s DBI + parity (PL 2) + CA parity + ECC pins + SEV" "$d"; else echo "feat: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    d=$S/r80_feat4
+    if build "$d" 80 -f "--wdbi --rdbi --wpar --rpar --pl 4 --capar --md --sevr"; then run_pass "8.0 Gb/s DBI + parity (PL 4) + CA parity + ECC pins + SEV" "$d"; else echo "feat4: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    # other stack heights: 4-high (one SID), 12-high (three SIDs), 16-high (four SIDs, 32 Gb dies)
+    for cfg in "4:8" "12:16" "16:32"; do
+      h=${cfg%%:*}; dg=${cfg##*:}
+      d=$S/r64_h$h
+      if build "$d" 64 -s "$h" -d "$dg"; then run_pass "6.4 Gb/s ${h}-high ${dg} Gb dies" "$d"; else echo "h$h: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    done
+    # parity latency 0 / 1 / 3 and a different write latency
+    d=$S/r72_pl
+    if build "$d" 72 -f "--wpar --rpar --pl 1 --wl 8 --rl 22"; then run_pass "7.2 Gb/s PL 1, WL 8, RL 22" "$d"; else echo "pl: BUILD FAILED (see $d.build.log)"; fail=1; fi
+  fi
+fi
+if [ "${SKIP_NEG:-0}" != 1 ]; then
+  d=$S/r64
+  if build "$d" 64; then
+    for r in $NEG_RULES; do n=${r%%:*}; rule=${r##*:}; run_neg "controller" "$d" "$n" "$rule"; done
+  else echo "negative controller runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
+fi
+exit $fail

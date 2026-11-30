@@ -167,6 +167,7 @@ module hbm3_ref_ctrl #(
   int  stop_tick = -1;
   logic burst_id [0:1];
   int  neg;
+  int  ntxn;
 
   initial begin
     ck_t = 0; ck_c = 1; reset_n = 0; r = 10'b0000001010; c = 8'b00000111; apar = 0; arfu = 0;
@@ -184,6 +185,8 @@ module hbm3_ref_ctrl #(
     rs = 64'h1234_5678_9abc_def1 ^ (64'(SEED) * 64'h9e37_79b9_7f4a_7c15);
     neg = NEG;
     if ($value$plusargs("NEG=%d", neg)) ;
+    ntxn = NTXN;
+    if ($value$plusargs("NTXN=%d", ntxn)) ;
   end
 
   function automatic int ri_of(input int t);
@@ -532,6 +535,7 @@ module hbm3_ref_ctrl #(
       if (wr && nk == 2) cmd = cmd - 2;
       if (!wr && nk == 4) cmd = ref_ + up2(HC_tRAS) - 2;      // a late READ so that tRTP binds
       if (wr && nk == 5) cmd = ref_ + up2(HC_tRAS) - 2;       // a late WRITE so that tWR binds
+      if (nk == 8) cmd = ref_ + up2(HC_tRAS);                 // a late auto-precharge access so that tDAL binds over tRC
       if (wr) new_wdata();
       v = wdat;
       if (!wr) v = '0;
@@ -543,7 +547,7 @@ module hbm3_ref_ctrl #(
         if (nk == 3) p = ref_ + up2(HC_tRAS) - 2;
         if (nk == 4 && !wr) p = cmd + up2(HC_tRTP) - 2;
         if (nk == 5 && wr) p = cmd + up2(HC_tWR) - 2;
-        if (nk == 6 && it == 0 && nit == 2) p = ref_ + up2(HC_tRAS) + 8;
+        if (nk == 6 && it == 0 && nit == 2) p = ref_ + up2(HC_tRC) - up2(HC_tRP) + 2;   // tRC already met: only tRP is short
         p_pre(p, pc, sid, ba);
         ref2 = p + up2(HC_tRP);
         if (ref2 < ref_ + up2(HC_tRC)) ref2 = ref_ + up2(HC_tRC);
@@ -604,6 +608,7 @@ module hbm3_ref_ctrl #(
     c1 = ref1 + g_rcd(w1);
     k = ref2 + g_rcd(w2) - gapc;
     if (k > c1) c1 = k;
+    c1 = c1 + 2;                   // a clock of slack on the second bank's tRCD: a short column gap then violates only the column rule
     c2 = c1 + gapc;
     if (nk == 12 && !w1 && !w2 && rel == 0) c2 = c2 - 2;
     if (nk == 13 && w1 == w2 && rel == 1 && !(!w1 && rel == 2)) c2 = c2 - 2;
@@ -623,10 +628,11 @@ module hbm3_ref_ctrl #(
     p2 = ref2 + up2(HC_tRAS);
     if (!w2 && c2 + up2(HC_tRTP) > p2) p2 = c2 + up2(HC_tRTP);
     if (w2 && c2 + up2(HC_tWR) > p2) p2 = c2 + up2(HC_tWR);
-    if (p2 < p1 + up2(HC_tPPD)) p2 = p1 + up2(HC_tPPD);
+    if (nk == 18) begin
+      // tPPD: the first PRECHARGE as late as possible so that the second follows one clock too soon
+      if (p2 - up2(HC_tPPD) + 2 > p1) p1 = p2 - up2(HC_tPPD) + 2;
+    end else if (p2 < p1 + up2(HC_tPPD)) p2 = p1 + up2(HC_tPPD);
     p_pre(p1, pc, sid1, ba1);
-    // tPPD: the second PRECHARGE one clock too close to the first (the first stays where it is)
-    if (nk == 18 && p2 - 2 >= p1 + 2 && p2 - 2 >= ref2 + up2(HC_tRAS) && (w2 ? c2 + up2(HC_tWR) : c2 + up2(HC_tRTP)) <= p2 - 2) p2 = p1 + up2(HC_tPPD) - 2;
     p_pre(p2, pc, sid2, ba2);
   endtask
 
@@ -878,7 +884,7 @@ module hbm3_ref_ctrl #(
     next_mrs = MRS_EVERY;
     slot_n = 0;
     // ------------------------------------------------------------ random traffic with refresh, power-down, self refresh, MRS
-    while (n_wr + n_rd < NTXN || slot_n < 3) begin
+    while ((n_wr + n_rd < ntxn && slot_n < ((neg == 26 || neg == 27) ? 25 : (neg >= 19) ? 150 : ntxn)) || slot_n < 3) begin
       @(negedge uck);
       base = ((n + 8 + 3) / 4) * 4;
       slot_hc = 0;

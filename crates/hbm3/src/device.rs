@@ -36,6 +36,8 @@ pub struct Bank {
     pub state: BankState,
     pub row: u32,
     pub act_hc: Option<u64>,
+    /// Time (ps) of the ACT's reference (third) beat.
+    pub act_t: u64,
     /// hc of the most recent PRECHARGE (explicit or internal).
     pub pre_hc: Option<u64>,
     /// The most recent precharge was an explicit PRE (tRP applies) or an auto precharge (tDAL applies).
@@ -57,6 +59,7 @@ impl Bank {
             state: BankState::Idle,
             row: 0,
             act_hc: None,
+            act_t: 0,
             pre_hc: None,
             pre_explicit: true,
             rd_hc: None,

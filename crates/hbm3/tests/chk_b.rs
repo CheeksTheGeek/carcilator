@@ -442,3 +442,97 @@ chk!(t_pw_reset, Rule::tPW_RESET, [], |bad| {
     fin(&mut b, a + 20);
     b
 });
+
+// ---------------------------------------------------------------------------------------------------- boundaries pinned from the other side
+// (added by the mutation run: tools/hbm3/mutate.sh, docs/ref/hbm3/mutation-report.md)
+
+/// The clock stops after a RISING edge (CK high): the restart edge is falling.
+fn clock_stop_high(sr: bool, x_off: u64) -> Bench {
+    let mut b = rdy();
+    let p = b.cur;
+    let x = p + x_off;
+    let s = x + 1;
+    let e = s + 11;
+    pd(&mut b, p, e, sr);
+    b.run_to(x);
+    b.skip(1_000_000);
+    fin(&mut b, e + 60);
+    b
+}
+chk!(t_ckpde_ck_high, Rule::tCKPDE, [], |bad| clock_stop_high(false, 26 - 2 * bad as u64));
+chk!(t_cksre_ck_high, Rule::tCKSRE, [], |bad| clock_stop_high(true, 26 - 2 * bad as u64));
+
+chk!(t_cpded_last_beat, Rule::tCPDED, [], |bad| {
+    // the hold covers the half cycles up to tCPDED - 1 after the entry beat
+    let mut b = rdy();
+    let p = b.cur;
+    pd(&mut b, p, p + 36, false);
+    if bad {
+        b.row_beat(p + lim(&b, Rule::tCPDED) - 1, 0b1110);
+    }
+    fin(&mut b, p + 80);
+    b
+});
+
+chk!(t_ch_abs_hi, Rule::tCH_abs, [Rule::tCL_abs], |bad| if bad { clock_widths(346, 282) } else { clock_widths(345, 283) });
+chk!(t_cl_abs_hi, Rule::tCL_abs, [Rule::tCH_abs], |bad| if bad { clock_widths(282, 346) } else { clock_widths(283, 345) });
+chk!(t_wqs_abs_lo, Rule::tWQS_abs, [], |bad| write_with(|d| d.fall_delay = -15 - bad as i64));
+chk!(t_wdqs_alternating_periods, Rule::tWDQS, [], |bad| write_with(|d| {
+    d.pitch = Some(156);
+    d.wiggle = bad as i64;
+}));
+
+/// A CK rising edge exactly `extra` ps after `epoch + limit`: the rule needs a strict excess.
+fn refresh_age_exact(extra: u64) -> Bench {
+    let mut b = rdy();
+    let epoch = b.edges[25];
+    let target = epoch + 9 * 3_900_000 + extra;
+    let h = b.align_rising(target, 30);
+    b.run_to(h);
+    b.flush();
+    b
+}
+chk!(refresh_age_to_the_ps, Rule::tREFI_postpone, [Rule::tCL_abs], |bad| refresh_age_exact(bad as u64));
+
+fn tras_max_exact(extra: u64) -> Bench {
+    let mut b = rdy();
+    let a = b.cur;
+    let bk = k(0, 0, 0);
+    b.act(a, bk, 1);
+    let ref_t = b.edge(a + 2);
+    let target = ref_t + 9 * 3_900_000 + extra;
+    let h = b.align_rising(target, a + 1000);
+    b.pre(h, bk);
+    b.run_to(h);
+    b.flush();
+    b
+}
+chk!(tras_max_to_the_ps, Rule::tRAS_max, [Rule::tREFI_postpone, Rule::tCL_abs], |bad| tras_max_exact(bad as u64));
+
+fn pd_max_exact(extra: u64) -> Bench {
+    let mut b = rdy();
+    let p = b.cur;
+    let (x, s) = (p + 27, p + 28);
+    let e = s + 10;
+    pd(&mut b, p, e, false);
+    let entry_t = b.edge(p);
+    b.run_to(x);
+    let target = entry_t + 9 * 3_900_000 + extra;
+    // the restart edge s so that the exit edge e = s + 10 sits exactly at `target`
+    b.align_edge(s, target - 10 * b.half);
+    b.run_to(e);
+    b.flush();
+    b
+}
+chk!(tpd_max_to_the_ps, Rule::tPD_max, [Rule::tREFI_postpone], |bad| pd_max_exact(bad as u64));
+
+chk!(t_init5_to_the_ps, Rule::tINIT5, [Rule::tCL_abs], |bad| {
+    let mut b = Bench::new(cfg_default());
+    let mut kn = InitKnobs::default();
+    kn.mrs_delay_ps = 200_000;
+    kn.mrs_align = Some(-(bad as i64));
+    b.init_with(&kn);
+    let a = b.cur;
+    fin(&mut b, a + 20);
+    b
+});

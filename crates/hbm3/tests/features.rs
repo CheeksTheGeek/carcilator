@@ -367,3 +367,38 @@ fn bits_are_four_state() {
     assert_eq!(x.level(), None);
     assert_eq!(Bits::bit(true).level(), Some(true));
 }
+
+#[test]
+fn seamless_writes_with_parity_sample_data_and_parity_of_both_bursts() {
+    // PL 2: the DPAR bits of the first burst share strobe edges with the data of the second one
+    let mut b = Bench::new(cfg_default());
+    b.mr.pl = 2;
+    b.mr.mr0 |= 0x20;
+    b.init();
+    let a = b.cur;
+    let (k0, k1) = (bank(0, 0, 3), bank(0, 0, 4));
+    b.act(a, k0, 5);
+    b.act(a + 8, k1, 5);
+    let h = a + 70;
+    let (w0, w1) = (WData::pattern(41), WData::pattern(42));
+    let mut w0p = w0.clone();
+    w0p.parity = Some(0);
+    let mut w1p = w1.clone();
+    w1p.parity = Some(0);
+    b.wr(h, k0, 1, false);
+    b.write_data(0, h, &w0p);
+    let g = lim(&b, hbm3::Rule::tCCDS);
+    b.wr(h + g, k1, 2, false);
+    b.write_data(0, h + g, &w1p);
+    let hr = h + 160;
+    b.rd(hr, k0, 1, false);
+    let an0 = b.read_strobe(0, hr, 0, false);
+    b.rd(hr + 20, k1, 2, false);
+    let an1 = b.read_strobe(0, hr + 20, 0, false);
+    fin(&mut b, hr + 140);
+    b.assert_clean();
+    for k in 0..8 {
+        assert_eq!(b.read_ui(0, an0, k).dq, w0.dq[k]);
+        assert_eq!(b.read_ui(0, an1, k).dq, w1.dq[k]);
+    }
+}

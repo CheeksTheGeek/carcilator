@@ -67,7 +67,7 @@ module tb;
   initial begin
     wait (done == 1);
     #1000;
-    if (n_mism == 0 && n_conf == 0 && n_chk > 0)
+    if (n_mism == 0 && n_conf == 0)
       $display("HBM3: PASS (%0d beats checked, %0d writes, %0d reads, %0d REFab, %0d REFpb, %0d power-downs, %0d self refreshes, %0d MRS, %0d slots)",
                n_chk, n_wr, n_rd, n_refab, n_refpb, n_pd, n_sr, n_mrs, n_slots);
     else

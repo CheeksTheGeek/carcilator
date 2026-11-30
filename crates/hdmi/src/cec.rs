@@ -117,6 +117,9 @@ pub struct CecNode {
     pub silent: bool,
     /// Reject broadcast messages (drive 0 in the ACK bit of a broadcast).
     pub reject_broadcast: bool,
+    /// How long the node holds the line low for an acknowledge and for an error notification (fault injection: the specified values by default).
+    pub ack_low: Ps,
+    pub error_low: Ps,
     q: VecDeque<Job>,
     tx: Option<Tx>,
     drive_tx: bool,
@@ -148,6 +151,8 @@ impl CecNode {
             addr,
             silent: false,
             reject_broadcast: false,
+            ack_low: ZERO_LOW,
+            error_low: ERROR_LOW,
             q: VecDeque::new(),
             tx: None,
             drive_tx: false,
@@ -382,7 +387,7 @@ impl CecNode {
                     }
                 } else if interval < 2_050 * US {
                     // a spurious pulse: notify with an error pulse and drop the frame
-                    self.drive_err_until = Some(t + ERROR_LOW);
+                    self.drive_err_until = Some(t + self.error_low);
                     self.errors_sent += 1;
                     self.reset_rx();
                     return;
@@ -437,7 +442,7 @@ impl CecNode {
         let direct = dest != 15 && dest == self.addr;
         let drive = if dest == 15 { self.reject_broadcast } else { direct };
         if drive {
-            self.drive_ack_until = Some(t + ZERO_LOW);
+            self.drive_ack_until = Some(t + self.ack_low);
         }
     }
 

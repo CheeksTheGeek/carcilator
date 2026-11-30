@@ -50,3 +50,6 @@ tools/avalon/__pycache__/
 crates/tilelink-carc/Cargo.toml
 crates/tilelink-carc/Cargo.lock
 tools/tilelink/__pycache__/
+crates/hdmi-carc/Cargo.toml
+crates/hdmi-carc/Cargo.lock
+tools/hdmi/__pycache__/

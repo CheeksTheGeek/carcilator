@@ -22,10 +22,10 @@ for v in dev.take_violations() { println!("{v}"); }                // named rule
 
 ## Rules
 
-126 named rules (`Rule::ALL`), each with a citation and the origin of its number (`Basis`: Spec / Formula / Defined here / Protocol). `tests/rules.rs`
-covers 75 of them with a negative scenario (one clock below the limit, reported with exactly that rule) and a positive one at the limit; the other 51 are
-declared with a reason in `declared_unchecked()` (not checkable at the pins, folded into another rule, or a gap: the checker implements them but no negative
-test exists yet).
+126 named rules (`Rule::ALL`), each with a citation and the origin of its number (`Basis`: Spec / Formula / Defined here / Protocol). `tests/rules.rs` and
+`tests/common/neg.rs` cover 101 of them with a negative scenario (one clock, or one picosecond for the pin-level and long-wait rules, past the limit, reported
+with exactly that rule) and a positive one at the limit; the other 25 have no checker code and are declared with a precise reason in `declared_unchecked()`
+(not observable at the pins, folded into another rule, or register state only). The catalogue gate fails when a rule is neither covered nor declared.
 
 ## Tests
 

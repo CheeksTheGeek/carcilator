@@ -756,7 +756,8 @@ fn limit_rules(cov: &mut Cov) {
                 if b.t < restart + tw {
                     assert!(x, "EDC known {} ps after the WCK restart, tWCK2TR = {tw} ps", b.t - restart);
                     x_seen = true;
-                } else if !x {
+                } else {
+                    assert!(!x, "EDC still X {} ps after the WCK restart, tWCK2TR = {tw} ps", b.t - restart);
                     known_seen = true;
                 }
             }

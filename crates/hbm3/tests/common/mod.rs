@@ -304,9 +304,8 @@ impl Bench {
             return;
         }
         let t_e = self.edge(e);
-        let mut h = e + 61;
+        let mut h = e + 62;
         if k.mrs_early {
-            h = e + 61;
             while self.edge(h + 2) < t_e + k.mrs_delay_ps {
                 h += 2;
             }

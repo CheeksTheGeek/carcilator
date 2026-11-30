@@ -58,10 +58,16 @@ impl Channel {
 
     /// Mode and sequencing checks common to every command (everything but RNOP/CNOP).
     pub(crate) fn gate(&mut self, name: &'static str, g: Gate, hc: u64) {
+        let t = self.now;
+        self.gate_t(name, g, hc, t);
+    }
+
+    /// `t` = time of the command's first beat.
+    pub(crate) fn gate_t(&mut self, name: &'static str, g: Gate, hc: u64, t: u64) {
         if let Some(rt) = self.pow.ready_t
-            && self.now < rt
+            && t < rt
         {
-            self.report(Rule::tINIT5, Some(name), None, format!("{name} {} ps after R[3:0] HIGH, minimum 200000 ps", self.now.saturating_sub(rt - 200_000)));
+            self.report(Rule::tINIT5, Some(name), None, format!("{name} {} ps after R[3:0] HIGH, minimum 200000 ps", t.saturating_sub(rt - 200_000)));
             self.pow.ready_t = None;
         }
         if let Some(u) = self.pow.xp_until_hc
@@ -670,7 +676,7 @@ impl Channel {
     // ------------------------------------------------------------------------------------------------------ MRS
     fn exec_mrs(&mut self, ma: u8, op: u8, hc: u64, t: u64) {
         let name = "MRS";
-        self.gate(name, Gate::Mrs, hc);
+        self.gate_t(name, Gate::Mrs, hc, t);
         self.settle_to(hc);
         for pc in 0..2usize {
             for bi in 0..self.pcs[pc].banks.len() {

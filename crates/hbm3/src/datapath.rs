@@ -50,6 +50,8 @@ pub struct Burst {
     pub reported_hole: bool,
     /// Slots whose edge has been matched (bit per slot).
     pub seen: u64,
+    /// Offset of the first matched strobe edge from the nominal grid (ps).
+    pub off: Option<i64>,
     /// Slots already judged by `expire_slots`.
     pub checked: u64,
     /// Parity error flags of the two clock halves of the burst.

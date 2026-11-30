@@ -18,8 +18,8 @@ fn bid(b: BankAddr) -> Option<(u8, u16)> {
 impl Channel {
     // ------------------------------------------------------------------------------------------------------ column checks
     /// Checks common to RD/RDA/WR/WRA; returns the open row.
-    fn col_checks(&mut self, b: BankAddr, hc: u64, write: bool, name: &'static str) -> Option<u32> {
-        self.gate(name, Gate::Col, hc);
+    fn col_checks(&mut self, b: BankAddr, hc: u64, t: u64, write: bool, name: &'static str) -> Option<u32> {
+        self.gate_t(name, Gate::Col, hc, t);
         let bi = bid(b);
         if (b.sid as u32) >= self.cfg.n_sid() {
             self.report(Rule::addr_range, Some(name), bi, format!("SID {} outside the stack", b.sid));
@@ -100,7 +100,7 @@ impl Channel {
 
     pub(crate) fn exec_rd(&mut self, b: BankAddr, col: u8, ap: bool, hc: u64, t: u64) {
         let name = if ap { "RDA" } else { "RD" };
-        let Some(row) = self.col_checks(b, hc, false, name) else {
+        let Some(row) = self.col_checks(b, hc, t, false, name) else {
             return;
         };
         let g = b.group();
@@ -185,6 +185,7 @@ impl Channel {
             pgot: 0,
             reported_hole: false,
             seen: 0,
+            off: None,
             checked: 0,
             perr: [false; 2],
             out,
@@ -208,7 +209,7 @@ impl Channel {
 
     pub(crate) fn exec_wr(&mut self, b: BankAddr, col: u8, ap: bool, hc: u64, t: u64) {
         let name = if ap { "WRA" } else { "WR" };
-        let Some(row) = self.col_checks(b, hc, true, name) else {
+        let Some(row) = self.col_checks(b, hc, t, true, name) else {
             return;
         };
         let g = b.group();
@@ -239,6 +240,7 @@ impl Channel {
             pgot: 0,
             reported_hole: false,
             seen: 0,
+            off: None,
             checked: 0,
             perr: [false; 2],
             out: [OutUi::default(); 8],
@@ -444,11 +446,20 @@ impl Channel {
         for bi in 0..nb {
             let b = &self.dp[d].bursts[bi];
             let rel = t as i64 - b.anchor as i64;
-            let s = (rel + ui * 1000 + ui / 2).div_euclid(ui) - 1000;
+            let (s, res) = match b.off {
+                None if rel.abs() < ui => (0, rel),
+                None => {
+                    let s = (rel + ui * 1000 + ui / 2).div_euclid(ui) - 1000;
+                    (s, rel - s * ui)
+                }
+                Some(o) => {
+                    let s = (rel - o + ui * 1000 + ui / 2).div_euclid(ui) - 1000;
+                    (s, rel - s * ui)
+                }
+            };
             if !b.covers(s) {
                 continue;
             }
-            let res = rel - s * ui;
             matched = true;
             let su = s as usize;
             if res.abs() > tol {
@@ -457,6 +468,7 @@ impl Channel {
                 self.report(Rule::tDQSS, None, None, format!("DWORD{d} WDQS edge of slot {su} off the grid by {res} ps, limit +-{tol} ps"));
             }
             let b = &mut self.dp[d].bursts[bi];
+            b.off.get_or_insert(res);
             b.seen |= 1u64 << su;
             if (su % 2 == 0) != rising {
                 self.report(Rule::wdqs_edge, None, None, format!("DWORD{d} WDQS slot {su} polarity wrong (expected {})", if su % 2 == 0 { "rising" } else { "falling" }));

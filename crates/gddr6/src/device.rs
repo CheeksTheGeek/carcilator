@@ -544,6 +544,8 @@ impl Device {
 
     /// Like `need` but the limit is a ps duration since a ps timestamp.
     pub(crate) fn need_ps(&mut self, ch: usize, rule: Rule, since_ps: Option<u64>, ps: u64, what: &str) {
+        #[cfg(feature = "mutation")]
+        let ps = ((ps as i64) + crate::mutation::rule_delta(rule.name()) * self.tck() as i64).max(0) as u64;
         if let Some(s) = since_ps
             && self.t_now < s + ps
         {

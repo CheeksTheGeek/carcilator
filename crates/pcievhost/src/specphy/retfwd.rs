@@ -371,7 +371,7 @@ impl RxParity {
 /// parity it received, everything else is as received. `None` when `skp` is not a Control SKP OS.
 pub fn forward_ctl_skp_128(skp: &[u8], rx_parity: u8, which: RtParity) -> Option<Vec<u8>> {
     let n = skp.len();
-    if n < 8 || (n - 4) % 4 != 0 || skp[n - 4] != 0x78 {
+    if n < 8 || !(n - 4).is_multiple_of(4) || skp[n - 4] != 0x78 {
         return None;
     }
     let mut v = skp.to_vec();
@@ -832,7 +832,7 @@ mod tests {
         let rx = ctl_skp(1, 1, 1);
         // the First Retimer rewrites bit 6 with the parity it received (0) and nothing else
         let ok = forward_ctl_skp_128(&rx, 0, RtParity::First).unwrap();
-        assert_eq!(ok[13], (1 << 7) | (0 << 6) | (1 << 5) | 0x0b);
+        assert_eq!(ok[13], (1 << 7) | (1 << 5) | 0x0b);
         assert!(check_ctl_skp(&rx, &ok, 0, RtParity::First).is_empty());
         let second = forward_ctl_skp_128(&rx, 0, RtParity::Second).unwrap();
         assert_eq!(second[13], (1 << 7) | (1 << 6) | 0x0b);

@@ -1,0 +1,421 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Device configuration, the DEFINED-HERE device profile and the resolution of every limit to nCK4 (docs/ref/gddr7/README.md).
+//!
+//! JESD239F Table 150 note 3 (p.304): blank values are vendor specific. The specification therefore gives no number for tRCD, tRP, tRAS,
+//! RL, WL, ... . [`Profile`] supplies ONE self-consistent set of such numbers (a "device datasheet" for the model), documented as
+//! defined here; the numbers that the specification does print (tREFI = 1.9 us, tRRF = 60 ns, tINIT*, ...) and every formula (tRC = tRAS +
+//! tRP, tCCD = BL/8, tRTW, ...) are used exactly as printed. A different device is a different `Profile`.
+
+use crate::generated::RATES;
+
+/// How violations are handled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CheckMode {
+    /// Record every violation (readable with `take_violations`).
+    #[default]
+    Report,
+    /// Record and make the first one available through `fatal()` (the Carcilator shell stops on it).
+    Strict,
+}
+
+/// Contents of never-written array locations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Uninit {
+    /// Unknown: a read returns unknown symbols (X) on the wire.
+    #[default]
+    X,
+    Zero,
+    Pattern(u32),
+}
+
+/// Channel density (Gb per channel, Table 2); rows per bank follow from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Density {
+    Gb4,
+    Gb6,
+    Gb8,
+    Gb12,
+    Gb16,
+    Gb24,
+    Gb32,
+}
+
+impl Density {
+    pub fn gb(self) -> u32 {
+        match self {
+            Density::Gb4 => 4,
+            Density::Gb6 => 6,
+            Density::Gb8 => 8,
+            Density::Gb12 => 12,
+            Density::Gb16 => 16,
+            Density::Gb24 => 24,
+            Density::Gb32 => 32,
+        }
+    }
+    /// Rows per bank (Table 2): 16384 x gb / 4 -> 16K, 24K, 32K, 48K, 64K, 96K, 128K.
+    pub fn rows(self) -> u32 {
+        self.gb() * 4096
+    }
+    /// Highest row address bit + 1.
+    pub fn row_bits(self) -> u32 {
+        32 - (self.rows() - 1).leading_zeros()
+    }
+    /// A row address range with the two top row bits both 1 does not exist at 6 / 12 / 24 Gb per channel (Table 2 notes 3, 4; §6.7.1).
+    pub fn row_exists(self, row: u32) -> bool {
+        if row >= 1 << self.row_bits() {
+            return false;
+        }
+        let top2 = row >> (self.row_bits() - 2);
+        !(matches!(self, Density::Gb6 | Density::Gb12 | Density::Gb24) && top2 == 3)
+    }
+}
+
+/// Simulation-friendly initialisation waits (0 = the specification's value of Table 16).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InitWaits {
+    pub tinit1_ps: u64,
+    pub tinit2_ps: u64,
+}
+
+/// Run-time options of the model (all "defined here" selections of what the specification leaves to the vendor).
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub check: CheckMode,
+    pub uninit: Uninit,
+    pub init: InitWaits,
+    /// Phase of the internal CK4 against the WCK rising edges after reset / CATX / sleep exit (0..=3), before the CSP command resolves it.
+    pub ck4_phase: u8,
+    /// IRA 43 DQ3 = 0: the extended WRCRC2ERR coding (OP[11:6]).
+    pub ext_wrcrc2err: bool,
+    /// IRA 43 DQ2 = 0: the extended RTPSB coding.
+    pub ext_rtpsb: bool,
+    /// IRA 43 DQ1: Sleep during Refresh supported.
+    pub sleep_during_refresh: bool,
+    /// IRA 3 DQ[3:2]: true = explicit CAPARBLK_LAT, false = implicit.
+    pub explicit_caparblk: bool,
+    /// Optional features supported (Info Read advertises them): SEV2ERR, DQE_HZ, CSP feedback, 32-bit scramble code.
+    pub opt_sev2err: bool,
+    pub opt_csp_fb: bool,
+    pub opt_scramble32: bool,
+    /// Initial junction temperature in degrees C (Info Read, temperature controlled self refresh).
+    pub temp_c: i32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            check: CheckMode::Report,
+            uninit: Uninit::X,
+            init: InitWaits::default(),
+            ck4_phase: 0,
+            ext_wrcrc2err: false,
+            ext_rtpsb: false,
+            sleep_during_refresh: false,
+            explicit_caparblk: false,
+            opt_sev2err: true,
+            opt_csp_fb: true,
+            opt_scramble32: true,
+            temp_c: 40,
+        }
+    }
+}
+
+/// The device profile: every value Table 150 / 151-154 leave blank. DEFINED HERE; none of these numbers is a JEDEC value.
+#[derive(Clone, Debug)]
+pub struct Profile {
+    pub name: &'static str,
+    // row access (ns)
+    pub trcdrd: f64,
+    pub trcdwr: f64,
+    pub trcdtr: f64,
+    pub tras: f64,
+    pub trp: f64,
+    pub trrd: f64,
+    pub trrefd: f64,
+    pub trtpsb: f64,
+    pub twr: f64,
+    pub twtr: f64,
+    pub twtrsb: f64,
+    // refresh (ns)
+    pub trfcab_base: f64,
+    pub trfcab_per_gb: f64,
+    pub trfcpb: f64,
+    pub tko: f64,
+    pub trfmab: f64,
+    pub trfmpb: f64,
+    pub traasrf: f64,
+    // modes (nCK4 unless ns)
+    pub tmrd: i64,
+    pub tmod: i64,
+    pub tmodrck: i64,
+    pub txp: i64,
+    pub tltltr: i64,
+    pub tltrtr: i64,
+    pub tird2ird: i64,
+    pub tsr: f64,
+    pub tsleep: f64,
+    pub thsleep: f64,
+    pub tsrfslp: f64,
+    pub tslx: f64,
+    pub tslxfc: f64,
+    pub tslx_ecs: f64,
+    pub tcsp_pre: f64,
+    pub tslx_cat: f64,
+    pub tcsp_post: f64,
+    pub tcsp_post_blk: f64,
+    pub tre2: f64,
+    pub tsre2tr: f64,
+    pub tvrefca: f64,
+    pub tvrefd: f64,
+    pub tvs: f64,
+    pub tcate: f64,
+    pub tadr_nck: i64,
+    pub tdcc: i64,
+    pub tref_ecs_pde: i64,
+    pub tprecsp_nop2: i64,
+    // latency centres (ns): the legal minimum of the programmed MR value at a rate is RU(ns / tCK4), clipped to the legal MR range
+    pub rl_ns: f64,
+    pub wl_ns: f64,
+    pub wrcrc2err_ns: f64,
+    pub capar2err_min: u32,
+    pub rcken_min: u32,
+    /// tRCK_HS(min) in nCK4 (the high-speed preamble length the RCK needs)
+    pub rck_hs_min: i64,
+}
+
+impl Profile {
+    /// The profile used by the tests and the shell unless another is given.
+    pub fn defined_here() -> Profile {
+        Profile {
+            name: "defined-here-v1",
+            trcdrd: 14.0,
+            trcdwr: 10.0,
+            trcdtr: 14.0,
+            tras: 28.0,
+            trp: 14.0,
+            trrd: 4.0,
+            trrefd: 8.0,
+            trtpsb: 6.0,
+            twr: 12.0,
+            twtr: 5.0,
+            twtrsb: 8.0,
+            trfcab_base: 120.0,
+            trfcab_per_gb: 6.0,
+            trfcpb: 70.0,
+            tko: 30.0,
+            trfmab: 200.0,
+            trfmpb: 100.0,
+            traasrf: 100.0,
+            tmrd: 4,
+            tmod: 8,
+            tmodrck: 12,
+            txp: 4,
+            tltltr: 4,
+            tltrtr: 6,
+            tird2ird: 4,
+            tsr: 100.0,
+            tsleep: 100.0,
+            thsleep: 10_000.0,
+            tsrfslp: 100.0,
+            tslx: 20.0,
+            tslxfc: 0.0,
+            tslx_ecs: 100.0,
+            tcsp_pre: 20.0,
+            tslx_cat: 40.0,
+            tcsp_post: 30.0,
+            tcsp_post_blk: 40.0,
+            tre2: 2.0,
+            tsre2tr: 100.0,
+            tvrefca: 100.0,
+            tvrefd: 100.0,
+            tvs: 10_000.0,
+            tcate: 20.0,
+            tadr_nck: 4,
+            tdcc: 20,
+            tref_ecs_pde: 8,
+            tprecsp_nop2: 4,
+            rl_ns: 16.0,
+            wl_ns: 8.0,
+            wrcrc2err_ns: 12.0,
+            capar2err_min: 2,
+            rcken_min: 6,
+            rck_hs_min: 2,
+        }
+    }
+}
+
+/// Chip configuration.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// WCK period in integer picoseconds (see docs/design/gddr7.md GD3 for the rounding of non-integer periods).
+    pub twck_ps: u32,
+    pub density: Density,
+    pub profile: Profile,
+    pub options: Options,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConfigError {
+    /// WCK frequency outside the 200 MHz .. 12 GHz range of Table 150 / Table 33.
+    Frequency(u32),
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConfigError::Frequency(p) => write!(f, "tWCK {p} ps is outside the supported fWCK range (200 MHz .. 12 GHz)"),
+        }
+    }
+}
+
+impl Config {
+    pub fn new(twck_ps: u32, density: Density) -> Result<Config, ConfigError> {
+        if !(83..=5000).contains(&twck_ps) {
+            return Err(ConfigError::Frequency(twck_ps));
+        }
+        Ok(Config { twck_ps, density, profile: Profile::defined_here(), options: Options::default() })
+    }
+    pub fn tck4_ps(&self) -> u64 {
+        4 * self.twck_ps as u64
+    }
+    /// MR12 OP[8:4] code of the configured fWCK (code n covers (n-1) x 0.5 GHz <= fWCK < n x 0.5 GHz; 0 = at or below fWCKNRZ is the
+    /// power-up default and is the code of any fWCK <= 2 GHz only before the host programs the real one).
+    pub fn mr12_code(&self) -> u8 {
+        let f_mhz = 1_000_000 / self.twck_ps as u64; // truncated
+        let code = (f_mhz / 500 + 1) as u8;
+        code.min(24)
+    }
+    /// fWCK in MHz.
+    pub fn fwck_mhz(&self) -> f64 {
+        1_000_000.0 / self.twck_ps as f64
+    }
+    /// The Table 151-154 row of the configured data rate (code, upper bound in MHz).
+    pub fn rate_row(&self) -> (u8, u32) {
+        let c = self.mr12_code();
+        *RATES.iter().find(|r| r.0 == c).unwrap()
+    }
+}
+
+/// Round up ns to nCK4 (RU, integer picoseconds so that exact multiples do not round up).
+pub fn ru_ns(ns: f64, tck4_ps: u64) -> i64 {
+    let ps = (ns * 1000.0).round() as u64;
+    ps.div_ceil(tck4_ps) as i64
+}
+
+/// Every limit of the checker in nCK4 for one configuration; MR-programmed values (RL, WL, RAS, WR, RTPSB, WRCRC2ERR, ...) are read from
+/// the mode registers at check time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Timings {
+    pub tck4_ps: u64,
+    pub trcdrd: i64,
+    pub trcdwr: i64,
+    pub trcdtr: i64,
+    pub tras_min: i64,
+    pub tras_max: i64,
+    pub trp: i64,
+    pub trrd: i64,
+    pub trrefd: i64,
+    pub trtpsb: i64,
+    pub twr: i64,
+    pub twtr: i64,
+    pub twtrsb: i64,
+    pub trfcab: i64,
+    pub trfcpb: i64,
+    pub tko: i64,
+    pub trfmab: i64,
+    pub trfmpb: i64,
+    pub tref_i: i64,
+    pub tref_ipb: i64,
+    pub tabref: i64,
+    pub tmrd: i64,
+    pub tmod: i64,
+    pub tmod15: i64,
+    pub tmodrck: i64,
+    pub txp: i64,
+    pub tpd_max: i64,
+    pub tsr: i64,
+    pub tsleep: i64,
+    pub thsleep: i64,
+    pub tsrfslp: i64,
+    pub tslx: i64,
+    pub tslxfc: i64,
+    pub tcsp_pre: i64,
+    pub tslx_cat: i64,
+    pub tcsp_post: i64,
+    pub tcsp_post_blk: i64,
+    pub tcatx: i64,
+    pub tdqe_post: i64,
+    pub tcate: i64,
+    pub tdrfm_per_brc: i64,
+    pub tltltr: i64,
+    pub tltrtr: i64,
+    pub tird2ird: i64,
+    pub rl_min: u32,
+    pub wl_min: u32,
+    pub wrcrc2err_min: u32,
+    pub tpgm_ns: u64,
+}
+
+impl Timings {
+    pub fn resolve(cfg: &Config) -> Timings {
+        let p = &cfg.profile;
+        let t = cfg.tck4_ps();
+        let r = |ns: f64| ru_ns(ns, t);
+        let gb = cfg.density.gb() as f64;
+        // tCATX = MAX(10 ns, 10 x tCK4) (Table 150): in nCK4 the larger of RU(10 ns) and 10
+        let tcatx = r(10.0).max(10);
+        let tdrfm_one = r(60.0); // tRRF = 60 ns (Table 150), per row; tDRFM = 2 x BRC x tRRF
+        Timings {
+            tck4_ps: t,
+            trcdrd: r(p.trcdrd),
+            trcdwr: r(p.trcdwr),
+            trcdtr: r(p.trcdtr),
+            tras_min: r(p.tras),
+            // tRAS max = 9 x tREFI(max) (Table 150)
+            tras_max: (9.0 * 1900.0 * 1000.0 / t as f64).floor() as i64,
+            trp: r(p.trp),
+            trrd: r(p.trrd),
+            trrefd: r(p.trrefd),
+            trtpsb: r(p.trtpsb),
+            twr: r(p.twr),
+            twtr: r(p.twtr),
+            twtrsb: r(p.twtrsb),
+            trfcab: r(p.trfcab_base + p.trfcab_per_gb * gb),
+            trfcpb: r(p.trfcpb),
+            tko: r(p.tko),
+            trfmab: r(p.trfmab),
+            trfmpb: r(p.trfmpb),
+            // tREFI max 1.9 us (Table 150); the checker works in nCK4 floor so an interval is never judged longer than allowed
+            tref_i: (1_900_000u64 / t) as i64,
+            tref_ipb: (1_900_000u64 / 16 / t) as i64,
+            tabref: (1_000_000_000u64 / t) as i64,
+            tmrd: p.tmrd,
+            tmod: p.tmod,
+            tmod15: 2 * p.tmod,
+            tmodrck: p.tmodrck,
+            txp: p.txp,
+            tpd_max: (9 * 1_900_000u64 / t) as i64,
+            tsr: r(p.tsr),
+            tsleep: r(p.tsleep),
+            thsleep: r(p.thsleep),
+            tsrfslp: r(p.tsrfslp),
+            tslx: r(p.tslx),
+            tslxfc: r(p.tslxfc),
+            tcsp_pre: r(p.tcsp_pre),
+            tslx_cat: r(p.tslx_cat),
+            tcsp_post: r(p.tcsp_post),
+            tcsp_post_blk: r(p.tcsp_post_blk),
+            tcatx,
+            tdqe_post: tcatx,
+            tcate: r(p.tcate),
+            tdrfm_per_brc: 2 * tdrfm_one,
+            tltltr: p.tltltr,
+            tltrtr: p.tltrtr,
+            tird2ird: p.tird2ird,
+            rl_min: (r(p.rl_ns).max(10)).min(47) as u32,
+            wl_min: (r(p.wl_ns).max(6)).min(31) as u32,
+            wrcrc2err_min: (r(p.wrcrc2err_ns).max(10)).min(31) as u32,
+            tpgm_ns: 2_000_000_000,
+        }
+    }
+}

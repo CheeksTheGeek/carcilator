@@ -3,6 +3,7 @@
 
 #[rustfmt::skip]
 pub mod generated;
+pub mod ca;
 pub mod level;
 pub mod pam3;
 

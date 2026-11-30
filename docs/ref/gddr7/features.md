@@ -19,7 +19,7 @@ reproduced beyond short names. "defined here" marks a choice the specification d
 - PAM3: 8 DQ + DQ8 + DQ9 + DQE carry 14 Gbaud (WCK 7 GHz example), 28 Gbps per 8 DQ; NRZ: 8 DQ + DQE at 2 x WCK (Table 1).
 - fWCK <= fWCKNRZ(max) 2 GHz during initialisation and in NRZ mode; MR12 OP[8:4] announces the WCK range (Table 33).
 - CABI (§2.6): when enabled (MR0 OP0 = 0) the DRAM inverts the 20 CA bits of a 4-cycle row+column frame when CABI (CA1 of cycle 0) sampled low;
-  the host sets CABI low when more than 10 of the 20 bits (18 CA + CABI + CAPAR) would be 1 (Figure 4 p.11).
+  the host sets CABI low (inverting all 20 bits) when more than 10 of the 20 bits (18 CA + CABI + CAPAR) would be low, leaving at most 9 low; Figure 4 prints only "count > 10", the counted quantity (low bits) is defined here from the statement of at most 9 low CA inputs (p.11).
 - CAPAR (§2.7, §7.4): even parity over the 20 bits including CAPAR (CA4, cycle 3 of each 4-cycle pair).
 
 ## 3. Commands (§6.2 Table 75 p.126-130; docs/ref/gddr7/commands.toml)

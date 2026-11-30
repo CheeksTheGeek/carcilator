@@ -14,7 +14,7 @@ pub struct MrRange { pub name: &'static str, pub min: u32, pub max: u32 }
 
 pub const SOURCE_HASHES: &[(&str, u64)] = &[
     ("timing.toml", 0xa88ada6bdf56ac3e),
-    ("commands.toml", 0xd9ce5da36cc09c37),
+    ("commands.toml", 0x386ddc9f480f3613),
     ("mode_registers.toml", 0x5e7ca9c4fa1de4bf),
     ("pam3.toml", 0x9b3a94e635db2fcc),
 ];

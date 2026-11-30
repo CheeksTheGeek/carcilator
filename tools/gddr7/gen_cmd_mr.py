@@ -76,7 +76,7 @@ o = ["# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary an
      "[meta]",
      'source = "JEDEC JESD239F section 6.1-6.4, Table 74 and Table 75 (p.125-131), rendered pages checked against the text extraction"',
      'cycle_unit = "WCK cycles (CA is sampled at every rising WCK edge); 4 WCK cycles = 1 CK4 cycle; a command spans 4 or 8 WCK cycles (1 or 2 CK4 cycles); the row bus is CA[2:0], the column bus CA[4:3]; CABI is CA1 of cycle 0 and again of cycle 4, CAPAR is CA4 of cycle 3 (and 7) (Table 74, p.125)"',
-     'cabi_parity_rule = "section 2.6-2.8 (p.10-11): CAPAR even parity over the 18 CA bits + CABI + CAPAR (20 bits per 4-cycle row+column pair); CABI inverts all 20 bits when more than 10 of them would be low (count > 10 ones => no inversion, per Figure 4)"',
+     'cabi_parity_rule = "section 2.6-2.8 (p.10-11): CAPAR even parity over the 18 CA bits + CABI + CAPAR (20 bits per 4-cycle row+column pair); the host inverts all 20 bits (CABI becomes low) when more than 10 of them would be low, so that at most 9 pins are low (Figure 4 prints only the question count > 10; the counted quantity is low bits by the statement of a maximum of 9 low CA inputs, p.11: defined here)"',
      'notes_ref = "see [notes]"', ""]
 for c in CMD:
     o.append("[[command]]")

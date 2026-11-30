@@ -3,6 +3,7 @@
 //! the main link. Time is in ps; the main-link symbol clock is scaled (`sym_ps`, 1 us by default: only ordering and counts matter, the AUX timing is real).
 
 use crate::aux::{Burst, Rep, Req, Side, UI_PS};
+use crate::c128::{Enc128, Mode128, Rx128};
 use crate::chk::Checker;
 use crate::lt::{Io, LtResult, SourceLt, SrcCfg};
 use crate::ml::{Mode, SstCfg, SstEnc};
@@ -28,6 +29,10 @@ pub struct Link {
     /// The sink does not answer the next request (the reply is dropped).
     pub drop_reply: bool,
     pub lanes: usize,
+    /// 128b/132b link: the encoder, the sink's receiver.
+    pub use128: bool,
+    pub enc128: Enc128,
+    pub sink_rx128: Rx128,
 }
 
 impl Link {
@@ -50,15 +55,32 @@ impl Link {
             bad_stop: false,
             drop_reply: false,
             lanes,
+            use128: false,
+            enc128: Enc128::new(lanes),
+            sink_rx128: Rx128::new(lanes),
         }
+    }
+
+    /// A 128b/132b link of `lanes` lanes.
+    pub fn new128(scfg: SinkCfg, lanes: usize) -> Link {
+        let mut l = Link::new(scfg, SstCfg { lanes, ..Default::default() });
+        l.use128 = true;
+        l.sym_ps = 100_000;
+        l
     }
 
     /// Run the main link up to time `t`.
     pub fn run_to(&mut self, t: u64) {
         while self.ml_t < t {
-            let c = self.enc.next();
-            self.chk.ml(self.ml_t, c);
-            self.sink_rx.push(c);
+            if self.use128 {
+                let c = self.enc128.next();
+                self.chk.ml128(self.ml_t, c);
+                self.sink_rx128.push(c);
+            } else {
+                let c = self.enc.next();
+                self.chk.ml(self.ml_t, c);
+                self.sink_rx.push(c);
+            }
             self.ml_t += self.sym_ps;
         }
         if self.now < t {
@@ -68,9 +90,10 @@ impl Link {
 
     fn sink_obs(&mut self) {
         for l in 0..4 {
-            self.sink.obs.lanes[l] = LaneObs { pat: self.sink_rx.pattern(l), vs: self.vs[l], pe: self.pe[l] };
+            let pat = if self.use128 { self.sink_rx128.pat } else { self.sink_rx.pattern(l) };
+            self.sink.obs.lanes[l] = LaneObs { pat, vs: self.vs[l], pe: self.pe[l] };
         }
-        self.sink.obs.aligned = self.sink_rx.aligned && self.sink_rx.align_ok;
+        self.sink.obs.aligned = if self.use128 { self.sink_rx128.aligned } else { self.sink_rx.aligned && self.sink_rx.align_ok };
     }
 
     /// HPD: low at time 0, high at `t` (a plug).
@@ -124,7 +147,7 @@ impl Link {
     /// Link training with the given source configuration.
     pub fn train(&mut self, cfg: SrcCfg) -> LtResult {
         let lt = SourceLt::new(cfg);
-        lt.run(self)
+        if self.use128 { lt.run128(self) } else { lt.run(self) }
     }
 
     pub fn finish(&mut self) {
@@ -148,6 +171,14 @@ impl Io for Link {
     }
 
     fn pattern(&mut self, p: Option<u8>) {
+        if self.use128 {
+            self.enc128.set_mode(match p {
+                Some(1) => Mode128::Tps1,
+                Some(_) => Mode128::Tps2,
+                None => Mode128::Idle,
+            });
+            return;
+        }
         self.enc.set_mode(match p {
             Some(p) => Mode::Tps(p),
             None => Mode::Idle,

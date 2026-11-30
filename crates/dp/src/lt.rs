@@ -308,3 +308,100 @@ impl SourceLt {
         }
     }
 }
+
+/// 128b/132b link training (DP2 3.5.2.16: the flow of 3.5.1.2 with the channel coding selected first, 128b/132b_TPS1 / TPS2 and TX FFE presets in TRAINING_LANEx_SET).
+impl SourceLt {
+    pub fn run128(&self, io: &mut dyn Io) -> LtResult {
+        let mut res = LtResult::default();
+        let f = self.cfg.fault;
+        let Some(c) = Self::read(io, 0, 16) else { return res };
+        let rates = Self::read(io, 0x2215, 1).map_or(0, |d| d[0]);
+        let sink_lanes = ((c[2] & 0x1f) as usize).min(self.cfg.max_lanes);
+        // UHBR20, UHBR13.5, UHBR10 as LINK_BW_SET codes
+        let list: Vec<u8> = [(1u8, 0x02u8), (2, 0x04), (0, 0x01)].iter().filter(|(b, _)| rates >> b & 1 != 0).map(|x| x.1).collect();
+        let mut lanes = sink_lanes;
+        let mut ri = 0usize;
+        let mut attempts = 0;
+        while ri < list.len() && lanes > 0 && attempts < 8 {
+            attempts += 1;
+            let bw = list[ri];
+            res.tried.push((bw, lanes));
+            io.config(bw, lanes);
+            if f != LtFault::None && f == LtFault::NoLaneSet {
+                // (the ordering fault of the 128b/132b flow is `ConfigDuring`: the rate before the coding)
+            }
+            if f == LtFault::ConfigDuring {
+                Self::write(io, 0x100, &[bw, lanes as u8]);
+                Self::write(io, 0x108, &[2]);
+            } else {
+                Self::write(io, 0x108, &[2]);
+                Self::write(io, 0x100, &[bw, lanes as u8]);
+            }
+            let mut preset = [0u8; 4];
+            io.drive(preset, [0; 4]);
+            io.pattern(Some(1));
+            let mut b = vec![0x01u8];
+            b.extend((0..lanes).map(|l| preset[l]));
+            Self::write(io, 0x102, &b);
+            let mut cr = false;
+            let mut reads = 0;
+            loop {
+                io.wait_us(150);
+                let Some(s) = Self::read(io, 0x202, 6) else { return res };
+                if (0..lanes).all(|l| (s[l / 2] >> (4 * (l % 2))) & 1 != 0) {
+                    cr = true;
+                    break;
+                }
+                reads += 1;
+                if reads >= 10 {
+                    break;
+                }
+                for l in 0..lanes {
+                    preset[l] = (s[4 + l / 2] >> (4 * (l % 2))) & 15;
+                }
+                io.drive(preset, [0; 4]);
+                let lb: Vec<u8> = (0..lanes).map(|l| preset[l]).collect();
+                Self::write(io, 0x103, &lb);
+            }
+            if cr {
+                io.pattern(Some(2));
+                let mut b = vec![if f == LtFault::Tps2Only { 0x03 } else { 0x02 }];
+                b.extend((0..lanes).map(|l| preset[l]));
+                Self::write(io, 0x102, &b);
+                let mut eq_reads = 0;
+                loop {
+                    io.wait_us(500);
+                    let Some(s) = Self::read(io, 0x202, 6) else { return res };
+                    if (0..lanes).all(|l| (s[l / 2] >> (4 * (l % 2))) & 7 == 7) && s[2] & 1 != 0 {
+                        io.pattern(None);
+                        io.wait_us(100);
+                        Self::write(io, 0x102, &[0]);
+                        res.ok = true;
+                        res.bw = bw;
+                        res.lanes = lanes;
+                        return res;
+                    }
+                    eq_reads += 1;
+                    if eq_reads >= 6 {
+                        break;
+                    }
+                    for l in 0..lanes {
+                        preset[l] = (s[4 + l / 2] >> (4 * (l % 2))) & 15;
+                    }
+                    io.drive(preset, [0; 4]);
+                    let lb: Vec<u8> = (0..lanes).map(|l| preset[l]).collect();
+                    Self::write(io, 0x103, &lb);
+                }
+            }
+            Self::write(io, 0x102, &[0]);
+            io.pattern(None);
+            res.log.push(format!("128b/132b training failed at {bw:02x} x{lanes}"));
+            if lanes > 1 && cr {
+                lanes /= 2;
+            } else {
+                ri += 1;
+            }
+        }
+        res
+    }
+}

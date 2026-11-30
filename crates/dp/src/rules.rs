@@ -79,5 +79,28 @@ rule_enum! {
         // ---- S: secondary data packets ----------------------------------------------------------------------------------
         EccHeader => ("DP-S1", "DP2 2.2.6, 2.2.6.1", "the four header bytes of a secondary data packet are protected by four RS(15,13) parity nibbles pairs that are correct"),
         EccPayload => ("DP-S2", "DP2 2.2.6, 2.2.6.1", "every 8 payload bytes of a secondary data packet are followed by 2 correct RS(15,13) parity bytes"),
+        // ---- G: 128b/132b -----------------------------------------------------------------------------------------------
+        SyncSymbol => ("DP-G1", "DP2 3.5.2.6, Tables 3-22", "a PHY sync symbol is 33CCCCCCh, 33F0F0F0h, 333C3C3Ch or XY111111h / XY444444h with XY one of 54h 5Eh AAh 22h ABh FFh 55h 89h"),
+        SyncInterval => ("DP-G2", "DP2 3.5.2.4, 3.5.2.13, 3.5.2.13.2", "the PHY sync symbol is the 45th symbol of every 48 during link training (the 129 / 4 symbol super symbol structure) and the first symbol of the PHY logical frame of 384 symbols afterwards, on all lanes at once"),
+        LtScramblerReset => ("DP-G3", "DP2 3.5.2.13, Table 3-26", "128b/132b_TPS2 starts with LT_SCRAMBLER_RESET, every 16th sync symbol is LT_SCRAMBLER_RESET, the others are PHY_SYNC_ONLY and POST_LT_SCRAMBLER_RESET ends the pattern"),
+        CdiField => ("DP-G4", "DP2 3.5.2.3", "the control data indicator of a super symbol is 0011b (four data link symbols) or 1100b (otherwise) during link training"),
+        ControlSymbolFormat => ("DP-G5", "DP2 3.5.2.5, Table 3-21", "a control link symbol is byte 0 = type, byte 1 = byte 0 inverted, byte 2 = byte 0, byte 3 = byte 1, the type value defined (BS, EOC, SE, SS, SF, BE, VCPF, LLCP_MARKER, Active Video Fill)"),
+        SymbolTypeVector => ("DP-G6", "DP2 3.5.2.6, Table 3-22", "XY of a PHY sync symbol matches the control / data types of the next three symbols"),
+        LtDataZero => ("DP-G7", "DP2 3.5.2.13, 3.5.2.4", "the data link symbols of 128b/132b_TPS2 are 00000000h before scrambling, scrambled with the lane's LFSR (seeds 1DBFBCh + lane)"),
+        CodingSelect => ("DP-G8", "DP2 3.5.2.16", "MAIN_LINK_CHANNEL_CODING_SET is written (02h) before the link rate and lane count of a 128b/132b training, a 128b/132b training uses the rates 01h, 02h or 04h and the patterns 1h (128b/132b_TPS1) and 2h (128b/132b_TPS2) only"),
+        NoSkew128 => ("DP-G9", "DP2 3.5.2.15", "a 128b/132b DPTX inserts no inter-lane link symbol skew: the PHY sync symbols of all lanes are in the same symbol cycle"),
+        Tps1Pattern => ("DP-G10", "DP2 Table 3-26", "128b/132b_TPS1 has a transition on every serial bit (1010 repeating, defined here: the 32-bit symbol 55555555h)"),
+        // ---- T: MST -----------------------------------------------------------------------------------------------------
+        MtpStructure => ("DP-T1", "DP2 2.6.3", "an MTP is 64 time slots of four symbols, slot 0 is the MTPH (SR, ACT or fill) and the other 63 carry VC payload or 00h fill"),
+        SrInterval => ("DP-T2", "DP2 3.1.6, 2.6.9.1", "the MTPH carries SR once every 1024 MTPs (65536 symbols)"),
+        ActSequence => ("DP-T3", "DP2 2.6.5, Table 2-143", "ACT is C0 C1 C1 C0 in four consecutive MTPH time slots"),
+        ActKeepout => ("DP-T4", "DP2 2.6.5", "ACT is not placed 36 to 5 MTPH slots before the SR, in the SR slot, nor 1 to 34 slots after it, and does not straddle them"),
+        ActAfterUpdate => ("DP-T5", "DP2 2.6.5", "the DPTX sends ACT only after the VC payload ID table was updated (002C0h bit 0 read as 1) and a new allocation applies only after ACT"),
+        PayloadCompact => ("DP-T6", "DP2 2.6.5, Figure 2-93", "VC payloads occupy contiguous time slots starting at slot 1 without gaps, at most 63 slots in total"),
+        UnallocatedFill => ("DP-T7", "DP2 2.6.3", "unallocated time slots carry data 00h before scrambling"),
+        SidebandCrc4 => ("DP-T8", "DP2 2.14.3.1.9", "the sideband message header CRC-4 (x^4 + x + 1) covers LCT through MSN and is correct"),
+        SidebandCrc8 => ("DP-T9", "DP2 2.14.3.2.2", "the sideband message body CRC-8 (x^8 + x^7 + x^6 + x^4 + x^2 + 1) covers the data bytes and is correct"),
+        SidebandFraming => ("DP-T10", "DP2 2.14.3.1, 2.14.3.1.4", "a sideband message has LCT <= 15, LCR <= LCT, a body length that is the data length plus one, at most 48 bytes in all, SMT on the first and EMT on the last message of a transaction"),
+        PbnSlots => ("DP-T11", "DP2 2.6.4.1, 2.6.4.2", "the time slot count of a VC payload is CEIL(PBN / PBN per slot) with one PBN = 54/64 MBps and one slot = link bandwidth / 64"),
     }
 }

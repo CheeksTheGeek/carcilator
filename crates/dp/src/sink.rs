@@ -17,6 +17,10 @@ pub enum Pat {
     Tps2,
     Tps3,
     Tps4,
+    /// 128b/132b_TPS1, 128b/132b_TPS2 and the 128b/132b stream after training.
+    T128_1,
+    T128_2,
+    N128,
     /// Idle pattern / video / anything else that is not a training pattern.
     Normal,
 }
@@ -45,6 +49,9 @@ pub struct SinkCfg {
     pub tps4: bool,
     pub enh_frame: bool,
     pub rd_interval: u8,
+    /// 128b/132b capable (MAIN_LINK_CHANNEL_CODING_CAP bit 1) and the supported rates (02215h: bit 0 UHBR10, 1 UHBR20, 2 UHBR13.5).
+    pub c128: bool,
+    pub rates128: u8,
     /// The channel the sink models (README section 10): lanes physically connected, the highest rate code at which clock recovery / equalization can work, the minimum voltage
     /// swing level for clock recovery and pre-emphasis level for equalization, the largest lane count at which equalization works.
     pub ch: Channel,
@@ -69,7 +76,7 @@ impl Default for Channel {
 
 impl Default for SinkCfg {
     fn default() -> Self {
-        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, ch: Channel::default(), edid: edid_block() }
+        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, c128: true, rates128: 7, ch: Channel::default(), edid: edid_block() }
     }
 }
 
@@ -137,6 +144,10 @@ pub struct Sink {
     pub writes: Vec<(u32, Vec<u8>)>,
 }
 
+fn normal(p: Pat) -> bool {
+    matches!(p, Pat::Normal | Pat::N128)
+}
+
 pub fn rate_idx(code: u8) -> u8 {
     match code {
         0x06 => 0,
@@ -163,6 +174,9 @@ impl Sink {
         self.mem[r::MAX_DOWNSPREAD as usize] = if c.tps4 { 0x80 } else { 0 } | 1;
         self.mem[r::R_8B_10B_TRAINING_AUX_RD_INTERVAL as usize] = c.rd_interval;
         self.mem[r::SINK_COUNT as usize] = 1;
+        self.mem[r::MAIN_LINK_CHANNEL_CODING_CAP as usize] = 1 | if c.c128 { 2 } else { 0 };
+        self.mem[0x02206] = self.mem[r::MAIN_LINK_CHANNEL_CODING_CAP as usize];
+        self.mem[0x02215] = if c.c128 { c.rates128 } else { 0 };
     }
 
     fn supported(addr: u32) -> bool {
@@ -183,6 +197,7 @@ impl Sink {
         let pat = self.mem[r::TRAINING_PATTERN_SET as usize] & 0xf;
         let rate = self.mem[r::LINK_BW_SET as usize];
         let ch = self.cfg.ch;
+        let c128 = self.mem[r::MAIN_LINK_CHANNEL_CODING_SET as usize] == 2;
         let trained_before = self.trained;
         let mut st = [0u8; 2];
         let mut adj = [0u8; 2];
@@ -193,7 +208,28 @@ impl Sink {
             let o = self.obs.lanes[lane];
             let mut bits = 0u8;
             let (mut avs, mut ape) = (o.vs, o.pe);
-            if en && pat != 0 {
+            if en && pat != 0 && c128 {
+                any = true;
+                let ri = |c: u8| match c {
+                    1 => 0,
+                    4 => 1,
+                    2 => 2,
+                    _ => 255,
+                };
+                let rate_ok = ri(rate) <= ri(ch.cr_max_rate);
+                let cr = matches!(o.pat, Pat::T128_1 | Pat::T128_2) && (lane as u8) < ch.lanes && rate_ok && o.vs >= ch.need_vs;
+                if cr {
+                    bits |= 1;
+                }
+                let eq = cr && o.pat == Pat::T128_2 && ri(rate) <= ri(ch.eq_max_rate) && n as u8 <= ch.eq_max_lanes && o.vs >= ch.need_vs + ch.need_pe && self.obs.aligned;
+                if eq {
+                    bits |= 6;
+                } else {
+                    all_eq = false;
+                }
+                avs = if !cr || (!eq && o.pat == Pat::T128_2) { (o.vs + 1).min(15) } else { o.vs };
+                ape = 0;
+            } else if en && pat != 0 {
                 any = true;
                 let rate_ok = rate_idx(rate) <= rate_idx(ch.cr_max_rate);
                 let cr = o.pat != Pat::None && o.pat != Pat::Normal && (lane as u8) < ch.lanes && rate_ok && o.vs >= ch.need_vs;
@@ -217,7 +253,7 @@ impl Sink {
                 } else if !eq && eq_pat {
                     ape = (o.pe + 1).min(3 - o.vs.min(3));
                 }
-            } else if en && matches!(o.pat, Pat::Normal) && self.trained {
+            } else if en && normal(o.pat) && self.trained {
                 bits = 7;
             } else if en {
                 all_eq = false;
@@ -236,17 +272,17 @@ impl Sink {
                 bits |= 8;
             }
             st[lane / 2] |= bits << (4 * (lane % 2));
-            adj[lane / 2] |= (avs & 3) << (4 * (lane % 2)) | (ape & 3) << (4 * (lane % 2) + 2);
+            adj[lane / 2] |= if c128 { (avs & 15) << (4 * (lane % 2)) } else { (avs & 3) << (4 * (lane % 2)) | (ape & 3) << (4 * (lane % 2) + 2) };
         }
-        let aligned = n > 0 && ((pat != 0 && any && all_eq) || (pat == 0 && self.trained && matches!(self.obs.lanes[0].pat, Pat::Normal) && self.obs.aligned));
+        let aligned = n > 0 && ((pat != 0 && any && all_eq) || (pat == 0 && self.trained && normal(self.obs.lanes[0].pat) && self.obs.aligned));
         if pat != 0 && aligned && !trained_before {
             self.trained = true;
         }
-        if pat == 0 && !matches!(self.obs.lanes[0].pat, Pat::Normal) && self.trained && self.obs.lanes[0].pat == Pat::None {
+        if pat == 0 && self.trained && self.obs.lanes[0].pat == Pat::None {
             // lost the link: clear the status
             self.trained = false;
         }
-        if pat == 0 && self.trained && matches!(self.obs.lanes[0].pat, Pat::Normal) {
+        if pat == 0 && self.trained && normal(self.obs.lanes[0].pat) {
             for lane in 0..n.min(4) {
                 st[lane / 2] |= 7 << (4 * (lane % 2));
             }

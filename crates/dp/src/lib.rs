@@ -2,6 +2,7 @@
 //! Simulator-independent DisplayPort models (VESA DisplayPort Standard 2.0; `docs/ref/dp/README.md`).
 
 pub mod aux;
+pub mod c128;
 pub mod c8b10b;
 pub mod chk;
 pub mod dpcd_table;

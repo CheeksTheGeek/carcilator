@@ -3,6 +3,7 @@
 //! It does not know the DUT: a rule is checked on what is on the wires. Events are delivered in time order, times in ps.
 
 use crate::aux::{self, Burst, Rep, Req, Side};
+use crate::c128::{Rx128, W};
 use crate::rx::LinkRx;
 use crate::rules::Rule;
 use crate::sink::Pat;
@@ -23,6 +24,7 @@ enum Phase {
 pub struct Checker {
     pub viol: Vec<Violation<Rule>>,
     pub rx: LinkRx,
+    pub rx128: Rx128,
     pub lanes: usize,
     /// The DUT is a DPRX tested with a reference source that injects illegal requests (CTS-LL 5.2.1.9): the DPTX line / syntax rules are not reported on the source's bursts.
     pub dut_is_sink: bool,
@@ -89,6 +91,7 @@ impl Checker {
         Checker {
             viol: vec![],
             rx: LinkRx::new(lanes),
+            rx128: Rx128::new(lanes),
             lanes,
             dut_is_sink: false,
             t: 0,
@@ -157,6 +160,15 @@ impl Checker {
                 self.post_rep = true;
                 self.v(Rule::EndOfTraining, "a training pattern is still on the link after TRAINING_PATTERN_SET was cleared");
             }
+        }
+    }
+
+    /// One 128b/132b symbol cycle (a 32-bit symbol per lane).
+    pub fn ml128(&mut self, t: u64, c: [W; 4]) {
+        self.t = t;
+        self.rx128.push(c);
+        for (rule, m) in self.rx128.take_viol() {
+            self.v(rule, m);
         }
     }
 
@@ -521,7 +533,8 @@ impl Checker {
             self.v(Rule::SinkCrDone, "CR_DONE reported before any training pattern was selected");
         }
         for l in 0..4 {
-            if let Some((vs, pe)) = Self::adj_lane(adj, l)
+            if self.coding != 2
+                && let Some((vs, pe)) = Self::adj_lane(adj, l)
                 && vs + pe > 3
             {
                 self.v(Rule::AdjustRequestLimits, format!("ADJUST_REQUEST lane {l}: VS {vs} PE {pe}"));
@@ -537,15 +550,18 @@ impl Checker {
             self.lane_mask = want;
         }
         // L14: the pattern on the main link
-        let exp = match self.tps {
-            1 => Pat::Tps1,
-            2 => Pat::Tps2,
-            3 => Pat::Tps3,
+        let exp = match (self.coding == 2, self.tps) {
+            (true, 1) => Pat::T128_1,
+            (true, _) => Pat::T128_2,
+            (_, 1) => Pat::Tps1,
+            (_, 2) => Pat::Tps2,
+            (_, 3) => Pat::Tps3,
             _ => Pat::Tps4,
         };
         for l in 0..n {
-            if self.rx.pattern(l) != exp {
-                self.v(Rule::MainLinkPattern, format!("lane {l} carries {:?} while TRAINING_PATTERN_SET selects {:?}", self.rx.pattern(l), exp));
+            let got = if self.coding == 2 { self.rx128.pat } else { self.rx.pattern(l) };
+            if got != exp {
+                self.v(Rule::MainLinkPattern, format!("lane {l} carries {got:?} while TRAINING_PATTERN_SET selects {exp:?}"));
                 break;
             }
         }
@@ -579,13 +595,13 @@ impl Checker {
                     self.same_cnt = 1;
                 }
                 self.last_adj = Some(a);
-                let max_vs = (0..n).any(|l| self.lane_set[l] & 3 == 3);
+                let max_vs = self.coding != 2 && (0..n).any(|l| self.lane_set[l] & 3 == 3);
                 if self.same_cnt >= 5 || max_vs || self.cr_reads >= 10 {
                     self.cr_must_exit = true;
                     let locked = (0..n).take_while(|&l| lane_bits(l).is_some_and(|b| b & 1 != 0)).count();
                     self.failed = Some((Phase::Cr, self.bw, self.nlanes, locked as u8));
                 }
-                self.pending_adj = Self::want_adj(adj, &cur);
+                self.pending_adj = if self.coding == 2 { None } else { Self::want_adj(adj, &cur) };
             }
             Phase::Eq => {
                 if all_ok {
@@ -600,7 +616,7 @@ impl Checker {
                     self.eq_must_exit = true;
                     self.failed = Some((Phase::Eq, self.bw, self.nlanes, 0));
                 }
-                self.pending_adj = Self::want_adj(adj, &cur);
+                self.pending_adj = if self.coding == 2 { None } else { Self::want_adj(adj, &cur) };
             }
             Phase::Idle => {}
         }
@@ -629,10 +645,12 @@ impl Checker {
                     if self.tps != 0 && b != self.bw {
                         self.v(Rule::ConfigBeforeTraining, "LINK_BW_SET changed while a training pattern is selected");
                     }
-                    let ok = if self.coding == 2 { matches!(b, 1 | 2 | 4) } else { matches!(b, 0x06 | 0x0a | 0x14 | 0x1e) };
+                    let (is8, is128) = (matches!(b, 0x06 | 0x0a | 0x14 | 0x1e), matches!(b, 1 | 2 | 4));
                     let max = self.caps[1];
-                    if !ok || (self.coding != 2 && self.caps_known && rate_idx(b) > rate_idx(max)) {
+                    if (!is8 && !is128) || (is8 && self.coding != 2 && self.caps_known && rate_idx(b) > rate_idx(max)) {
                         self.v(Rule::LinkConfigValues, format!("LINK_BW_SET {b:02x}"));
+                    } else if (is128 && self.coding != 2) || (is8 && self.coding == 2) {
+                        self.v(Rule::CodingSelect, format!("LINK_BW_SET {b:02x} written with MAIN_LINK_CHANNEL_CODING_SET {:02x}", self.coding));
                     }
                     self.bw = b;
                 }
@@ -644,7 +662,7 @@ impl Checker {
                     if !matches!(n, 1 | 2 | 4) || (self.caps_known && n > (self.caps[2] & 0x1f) as usize) {
                         self.v(Rule::LinkConfigValues, format!("LANE_COUNT_SET {n}"));
                     }
-                    if self.caps_known && self.caps[2] & 0x80 != 0 && b & 0x80 == 0 {
+                    if self.coding != 2 && self.caps_known && self.caps[2] & 0x80 != 0 && b & 0x80 == 0 {
                         self.v(Rule::EnhancedFraming, "ENHANCED_FRAME_EN not set");
                     }
                     self.nlanes = n;
@@ -697,6 +715,9 @@ impl Checker {
         if l >= self.nlanes.max(1) && l >= 4 {
             return;
         }
+        if self.coding == 2 {
+            return;
+        }
         let (vs, pe) = (b & 3, (b >> 3) & 3);
         let max_sw = b & 4 != 0;
         let max_pe = b & 0x20 != 0;
@@ -737,12 +758,16 @@ impl Checker {
             self.v(Rule::EndOfTraining, "training succeeded but TRAINING_PATTERN_SET was not cleared");
             self.train_ok = false;
         }
-        if matches!(p, 1..=3) && !scr_dis || p == 7 && scr_dis {
+        if self.coding == 2 {
+            if p > 2 {
+                self.v(Rule::CodingSelect, format!("TRAINING_PATTERN_SET {b:02x} during a 128b/132b training"));
+            }
+        } else if matches!(p, 1..=3) && !scr_dis || p == 7 && scr_dis {
             self.v(Rule::ScramblingBit, format!("TRAINING_PATTERN_SET {b:02x}"));
         }
         self.ever_tps += 1;
         let start = self.tps == 0;
-        if p != 1 {
+        if p != 1 && self.coding != 2 {
             let best = if self.caps[3] & 0x80 != 0 { 7 } else if self.caps[2] & 0x40 != 0 { 3 } else { 2 };
             if p != best && self.caps_known {
                 self.v(Rule::PatternSelect, format!("equalization with pattern {p}, {best} expected"));
@@ -777,6 +802,19 @@ impl Checker {
 
     fn check_fallback(&mut self, ph: Phase, bw: u8, n: usize, locked: u8) {
         let (nbw, nn) = (self.bw, self.nlanes);
+        let coding = self.coding;
+        let rate_idx = |b: u8| -> i32 {
+            if coding == 2 {
+                match b {
+                    1 => 0,
+                    4 => 1,
+                    2 => 2,
+                    _ => -1,
+                }
+            } else {
+                rate_idx(b)
+            }
+        };
         let ok = match ph {
             Phase::Cr => {
                 if rate_idx(bw) > 0 {

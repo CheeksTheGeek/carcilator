@@ -107,6 +107,9 @@ impl Timings {
     }
 }
 
+/// Number of rows of `timing.toml` (generated).
+pub const PARAMS_COUNT: usize = PARAMS.len();
+
 /// Names of every timing row (for the registry tests).
 pub fn param_names() -> Vec<&'static str> {
     let mut v: Vec<&str> = PARAMS.iter().map(|p| p.name).collect();

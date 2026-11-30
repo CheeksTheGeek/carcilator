@@ -2,6 +2,7 @@
 //! A minimal LPDDR4 controller at the pins, in Rust: drives `PinsIn` waveforms (CK at tCK, CS/CA centred on CK rising edges, write DQS/DQ
 //! at WL with a 2 tCK preamble) and records the beats the device drives. Used by every test of this crate.
 #![allow(dead_code)]
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::identity_op, clippy::manual_div_ceil, clippy::precedence, clippy::too_many_arguments, clippy::type_complexity)]
 
 use lpddr4::{Bits, ChanOut, Config, Device, Options, PinsIn, Rule, Violation};
 use std::collections::BTreeMap;

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Write strobe and data rules, clock pulse rules, and tRC (implied by tRAS + tRP).
 
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::identity_op, clippy::manual_div_ceil, clippy::precedence, clippy::too_many_arguments, clippy::type_complexity)]
 use crate::common::*;
 use lpddr4::Rule;
 use lpddr4::Rule::*;

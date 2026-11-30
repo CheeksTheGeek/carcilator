@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Bank, column, command-sequence and state rules (LPDDR4-3200, 8 Gb per channel).
 
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::identity_op, clippy::manual_div_ceil, clippy::precedence, clippy::too_many_arguments, clippy::type_complexity)]
 use crate::common::*;
 use lpddr4::Rule;
 use lpddr4::Rule::*;

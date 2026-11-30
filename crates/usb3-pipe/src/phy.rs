@@ -50,6 +50,8 @@ pub enum PhyFault {
     TxBlockMix,
     /// 10 GT/s: one symbol of a control block (the 55th control symbol transmitted: inside the TSEQ stream) is put on the line as a data symbol (rule U3-G8 of the link checker).
     TxBlockMixCtl,
+    /// 10 GT/s: one bit of an unencoded compliance pattern (the first bit of the 5001st symbol time of the pattern run) is inverted (rule U3-Q1).
+    TxPatBit,
 }
 
 pub struct Phy {
@@ -85,6 +87,9 @@ pub struct Phy {
     /// TxOnesZeros: groups sent in the current run and whether the run is ones.
     oz_n: usize,
     oz_ones: bool,
+    /// The unencoded pattern generator (CP10..CP16) and the symbol times sent since the pattern mode started.
+    pat: usb3::comp::PatGen,
+    pat_ticks: u64,
     /// The receive pair of this lane is swapped on the board (a physical property, set by the test bench): every bit that arrives is the complement of the bit sent, until the MAC
     /// asserts RxPolarity (PIPE 8.17: the PHY inverts the received data while RxPolarity is asserted). USB3 6.4.2, 6.13.7.
     pub pair_swapped: bool,
@@ -125,6 +130,8 @@ impl Phy {
             tx_ctl_syms: 0,
             oz_n: 0,
             oz_ones: true,
+            pat: Default::default(),
+            pat_ticks: 0,
             pair_swapped: false,
             bh_inject: None,
             bh_injected: 0,
@@ -288,13 +295,23 @@ impl Phy {
             self.detect_done = false;
         }
         // transmit
+        if !(self.pd == pd::P0 && m.tx_ones_zeros && !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 1) {
+            self.pat.stop();
+            self.pat_ticks = 0;
+        }
         let tx_item = match self.pd {
             // the transmitter is off while the signalling rate changes (PIPE 8.2): nothing goes on the line
             pd::P0 if self.rate_pending.is_some() && !m.tx_elec_idle => LineItem::Idle,
             pd::P0 if m.tx_ones_zeros && !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 1 => {
                 // 10 GT/s unencoded compliance patterns CP10..CP16 (USB3 Table 6-14, "not 128b132b encoded"); PIPE 7.1 has no register for them: defined here, TxOnesZeros at 10 GT/s
                 // selects the pattern whose number is on TxData[4:0] (usb3::comp)
-                LineItem::Pat(m.tx_data & 31)
+                let n = m.tx_data & 31;
+                let (mut bits, len) = self.pat.next(n);
+                if self.fault == PhyFault::TxPatBit && self.pat_ticks == 5000 {
+                    bits ^= 1;
+                }
+                self.pat_ticks += 1;
+                LineItem::PatBits(n, bits, len)
             }
             pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 1 => {
                 // 128b/132b: the byte goes on the line as a block symbol; the header type is read at TxStartBlock
@@ -382,7 +399,7 @@ impl Phy {
                     }
                 }
                 // the single-lane PHY sees lane 0 of a dual-lane line only through `Phy2`
-                LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth | LineItem::Sym22(..) | LineItem::Sym22One(..) | LineItem::Pat(_) => {}
+                LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth | LineItem::Sym22(..) | LineItem::Sym22One(..) | LineItem::Pat(_) | LineItem::PatBits(..) => {}
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;
                     r.rx_elec_idle = false;

@@ -34,6 +34,8 @@ pub enum LineItem {
     Sym22One(u8, Sym),
     /// Gen 2 compliance patterns CP10..CP16 ("not 128b132b encoded", Table 6-14): one symbol time of the unencoded pattern `n` (defined here, `comp.rs`).
     Pat(u8),
+    /// The bits of one symbol time of the unencoded pattern CP`n` (8 or 9 of them, the first on the line in bit 0): the content is checked against `comp::cp_bit` (rule `U3-Q1`).
+    PatBits(u8, u16, u8),
 }
 
 /// 8b/10b encoder with running disparity: turns the MAC-domain items into line items.
@@ -487,6 +489,8 @@ struct CompSt {
     flagged: [Option<u32>; 2],
     /// Patterns whose symbols (CP4: bursts) were seen as expected.
     seen: u32,
+    /// Unencoded pattern bits: the pattern, the bit position of the next bit and the tick of the last item (contiguous items continue the pattern).
+    bits: Option<(u8, u64, u64)>,
 }
 
 fn ps_of(t: u64, tick_ps: u64) -> u64 {
@@ -808,6 +812,17 @@ impl Checker {
                 self.d[dir].prev_code = true;
                 if self.cfg.compliance && dir == 1 && self.comp.entered {
                     self.comp_pat(t, n);
+                }
+            }
+            LineItem::PatBits(n, bits, len) => {
+                self.symbols[dir] += 1;
+                if self.d[dir].lfps_start.is_some() {
+                    self.end_burst(dir, t);
+                }
+                self.d[dir].prev_code = true;
+                if self.cfg.compliance && dir == 1 && self.comp.entered {
+                    self.comp_pat(t, n);
+                    self.comp_bits(t, n, bits, len);
                 }
             }
             LineItem::Lfps1 => {
@@ -1497,6 +1512,23 @@ impl Checker {
         } else {
             self.comp_flag(Rule::CompSequence, t, format!("compliance pattern CP{pat} while CP{idx} is due after {} Ping.LFPS", self.comp.pings));
         }
+    }
+
+    /// The content of an unencoded pattern (CP10..CP16): every bit is `comp::cp_bit` of the pattern at its position; a pattern starts at bit 0 when its number changes or the
+    /// stream is not contiguous.
+    fn comp_bits(&mut self, t: u64, n: u8, bits: u16, len: u8) {
+        let mut pos = match self.comp.bits {
+            Some((m, p, last)) if m == n && last + 1 == t => p,
+            _ => 0,
+        };
+        for j in 0..len {
+            if ((bits >> j) & 1 == 1) != comp::cp_bit(n, pos + u64::from(j)) {
+                self.comp_flag(Rule::CompPattern, t, format!("CP{n}: bit {} of the pattern is {}, the pattern has {}", pos + u64::from(j), (bits >> j) & 1, u8::from(comp::cp_bit(n, pos + u64::from(j)))));
+                break;
+            }
+        }
+        pos += u64::from(len);
+        self.comp.bits = Some((n, pos, t));
     }
 
     fn comp_flag(&mut self, r: Rule, t: u64, msg: String) {
@@ -2810,7 +2842,7 @@ impl Checker {
         if self.cfg.compliance && self.cfg.auto && dir == 1 && self.comp.entered {
             // Compliance Mode runs CP0..CP8 at 5 GT/s and CP9..CP16 at 10 GT/s (Table 6-14): the line rate follows the patterns
             match it {
-                LineItem::Sym2(_) | LineItem::Pat(_) if !self.cfg.gen2 => self.set_gen2(true, t_ps),
+                LineItem::Sym2(_) | LineItem::Pat(_) | LineItem::PatBits(..) if !self.cfg.gen2 => self.set_gen2(true, t_ps),
                 LineItem::Code(_) if self.cfg.gen2 => self.set_gen2(false, t_ps),
                 _ => {}
             }

@@ -16,6 +16,7 @@
 //! | 10..16 | AAh Nyquist, CCh Nyquist/2, LFSR15, 64 ones / 64 zeros with pre-shoot / de-emphasis (Table 6-14) | "not 128b132b encoded": PIPE 7.1 has no pin or register for them. **Defined here**: with `TxOnesZeros` set at 10 GT/s the PHY sends the unencoded pattern whose number (10..16) is on TxData[4:0], one line item `LineItem::Pat(n)` per symbol time; pre-shoot / de-emphasis (CP13..CP16) are TxDeemph settings of the PHY, not line differences |
 
 use crate::code::*;
+use std::sync::LazyLock;
 
 /// Number of Gen 1 compliance patterns (CP0..CP8).
 pub const NPAT: usize = 9;
@@ -31,6 +32,58 @@ pub const GROUP_ZEROS: u16 = 0x000;
 /// D10.2 and D24.3 as data byte values.
 pub const D10_2: u8 = 0x4a;
 pub const D24_3: u8 = 0x78;
+
+/// Bit `i` (in transmission order: the first bit on the line is bit 0) of the unencoded Gen 2 pattern CP`n`, `n` in 10..=16 (Table 6-14). **Defined here** where the table is silent:
+/// the bytes of CP10 (AAh) and CP11 (CCh) go out LSb first as every other symbol (6.3.2.2: bits go LSB first), so CP10 is 0101... and CP11 is 00110011...; CP12 is the PRBS
+/// `x^15 + x^14 + 1` of a 15-bit shift register that starts at all ones, the output being its most significant bit, 32,767 bits per period; CP13..CP16 are 64 ones and then 64
+/// zeros (ones first). Pre-shoot and de-emphasis (CP13..CP16) are transmitter settings, not line differences.
+pub fn cp_bit(n: u8, i: u64) -> bool {
+    match n {
+        10 => (0xaau8 >> (i % 8)) & 1 == 1,
+        11 => (0xccu8 >> (i % 8)) & 1 == 1,
+        12 => CP12[(i % 32_767) as usize],
+        13..=16 => (i / 64) % 2 == 0,
+        _ => false,
+    }
+}
+
+static CP12: LazyLock<Vec<bool>> = LazyLock::new(|| {
+    let mut s = 0x7fffu16;
+    (0..32_767)
+        .map(|_| {
+            let out = (s >> 14) & 1 == 1;
+            let fb = ((s >> 14) ^ (s >> 13)) & 1;
+            s = ((s << 1) | fb) & 0x7fff;
+            out
+        })
+        .collect()
+});
+
+/// The bits of an unencoded pattern per symbol time: a symbol time is 825 ps = 8.25 bits at 10 Gb/s, carried as 8, 8, 8 and 9 bits in turn (33 bits per four symbol times).
+#[derive(Clone, Debug, Default)]
+pub struct PatGen {
+    n: u8,
+    pos: u64,
+    tick: u64,
+}
+
+impl PatGen {
+    /// The bits of pattern `n` for the next symbol time: (bits, 8 or 9 of them, the first on the line in bit 0). A new pattern number starts the pattern afresh.
+    pub fn next(&mut self, n: u8) -> (u16, u8) {
+        if n != self.n {
+            *self = PatGen { n, pos: 0, tick: 0 };
+        }
+        let len = if self.tick % 4 == 3 { 9u8 } else { 8 };
+        let bits = (0..u64::from(len)).fold(0u16, |a, j| a | (u16::from(cp_bit(n, self.pos + j)) << j));
+        self.pos += u64::from(len);
+        self.tick += 1;
+        (bits, len)
+    }
+    /// The pattern is not being sent (a different item went on the line).
+    pub fn stop(&mut self) {
+        self.n = 0;
+    }
+}
 
 /// The compliance pattern a received item is consistent with (a bit mask over CP0..CP8; 0 = none).
 /// `g` is the raw 10-bit group, `dec` the decoded symbol when the group is a valid 8b/10b group.

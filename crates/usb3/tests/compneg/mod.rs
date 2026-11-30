@@ -24,18 +24,19 @@ pub struct Gen {
     /// ps per tick of the rate the stream is at (2000 at 5 GT/s, 825 at 10 GT/s).
     pub tick: u64,
     pub cp9: Cp9,
+    pub pg: PatGen,
 }
 
 impl Gen {
     pub fn new(compliance: bool) -> Gen {
-        Gen { c: checker(compliance), t: 100, enc: Encoder::default(), cp0: Cp0::default(), tick: 2000, cp9: Cp9::default() }
+        Gen { c: checker(compliance), t: 100, enc: Encoder::default(), cp0: Cp0::default(), tick: 2000, cp9: Cp9::default(), pg: PatGen::default() }
     }
 
     /// A Gen 2 capable port under test (CP0..CP16): the checker infers the line rate from the patterns.
     pub fn new_g2() -> Gen {
         let g1 = CheckCfg { tseq_sets: 3, poll_timeout: TO, compliance: true, comp_max: 16, ..Default::default() };
         let g2 = CheckCfg { tseq_sets: 3, poll_timeout: TO * 2000 / 825, compliance: true, comp_max: 16, ..CheckCfg::gen2() };
-        Gen { c: Checker::new(CheckCfg::auto(g1, g2)), t: 100, enc: Encoder::default(), cp0: Cp0::default(), tick: 2000, cp9: Cp9::default() }
+        Gen { c: Checker::new(CheckCfg::auto(g1, g2)), t: 100, enc: Encoder::default(), cp0: Cp0::default(), tick: 2000, cp9: Cp9::default(), pg: PatGen::default() }
     }
 
     /// The port changes its rate (CP8 -> CP9 or CP16 -> CP0): 100 ns of electrical idle, then symbols of the other rate.
@@ -58,10 +59,22 @@ impl Gen {
         }
     }
 
-    /// `n` symbol times of the unencoded pattern CP`pat`.
+    /// `n` symbol times of the unencoded pattern CP`pat`, its bits generated as the PHY does (8, 8, 8, 9 per symbol time).
     pub fn pat(&mut self, pat: u8, n: usize) {
         for _ in 0..n {
-            self.put(LineItem::Pat(pat));
+            let (bits, len) = self.pg.next(pat);
+            self.put(LineItem::PatBits(pat, bits, len));
+        }
+    }
+
+    /// As `pat`, with bit `bit` of the symbol time number `at` inverted (a defective transmitter).
+    pub fn pat_flip(&mut self, pat: u8, n: usize, at: usize, bit: u8) {
+        for i in 0..n {
+            let (mut bits, len) = self.pg.next(pat);
+            if i == at {
+                bits ^= 1 << bit;
+            }
+            self.put(LineItem::PatBits(pat, bits, len));
         }
     }
 

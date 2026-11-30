@@ -107,7 +107,7 @@ impl LineDec {
                 Item::Lfps
             }
             // an unencoded compliance pattern (CP10..CP16): the host is a compliance tester and never decodes it
-            LineItem::Pat(_) => Item::Idle,
+            LineItem::Pat(_) | LineItem::PatBits(..) => Item::Idle,
             LineItem::LfpsBoth => {
                 self.free = true;
                 self.free2 = [true; 2];
@@ -506,6 +506,7 @@ impl Foreign for Usb3PipeHost {
                     Some(2) => PhyFault::RxStartEveryByte,
                     Some(3) => PhyFault::TxBlockMix,
                     Some(4) => PhyFault::TxBlockMixCtl,
+                    Some(5) => PhyFault::TxPatBit,
                     _ => PhyFault::None,
                 };
                 p

@@ -3,6 +3,7 @@
 //! rule, and a positive test at exactly the limit that must report nothing. All through the pin-level host driver.
 //! `COVERED` lists the rules this suite exercises; tests/catalogue.rs requires every other rule to be in `STRUCTURAL` with its reason.
 
+mod chk_pin;
 mod common;
 use common::*;
 use sphbm4::cmd::*;
@@ -829,6 +830,46 @@ fn cases() -> Vec<Case> {
     v
 }
 
+/// Rules whose limit cannot be undershot through the pin protocol: the closest legal placement IS the limit, so only the at-limit
+/// (no violation) half is run. (Rule, name, reason, scenario). Every other covered rule has both halves.
+type PosCase = (Rule, &'static str, &'static str, fn() -> Env);
+
+fn pos_cases() -> Vec<PosCase> {
+    fn pde_after(off: u64, first: impl Fn(&mut Env, u64, &sphbm4::Limits)) -> Env {
+        let mut e = base();
+        let l = e.lim();
+        let t0 = e.next + 4;
+        first(&mut e, t0, &l);
+        let p = t0 + off;
+        e.pde(0, p);
+        e.pdx(0, p + l.tpd + 2);
+        finish(&mut e, p + l.tpd + 2)
+    }
+    vec![
+        (Rule::tACTPDE, "ACT to PDE", "ACT spans three slots (rising, falling, rising = the activation tick the limit counts from) and PDE is a rising-edge command: 2 ticks after the activation tick is the closest slot", || {
+            pde_after(4, |e, t0, _| e.act(0, t0, 0, 0, 7))
+        }),
+        (Rule::tPRPDER, "PRE (rising edge) to PDE", "PDE is a rising-edge command: the next rising slot after a rising-edge PRE is exactly 2 ticks later", || {
+            let mut e = base();
+            let l = e.lim();
+            let t0 = e.next + 4;
+            act_at(&mut e, 0, 0, 0, 7, t0);
+            let pre = t0 + l.tras + (l.tras & 1);
+            e.pre(0, pre, 0, 0);
+            let p = pre + 2;
+            e.pde(0, p);
+            e.pdx(0, p + l.tpd + 2);
+            finish(&mut e, p + l.tpd + 2)
+        }),
+        (Rule::tREFPDE, "REFab to PDE", "REFab is a one-edge rising command: the next rising slot is exactly 2 ticks later", || {
+            pde_after(2, |e, t0, _| e.refab(0, t0, 0))
+        }),
+        (Rule::tREFPBPDE, "REFpb to PDE", "REFpb is a one-edge rising command: the next rising slot is exactly 2 ticks later", || {
+            pde_after(2, |e, t0, _| e.refpb(0, t0, 0, 0))
+        }),
+    ]
+}
+
 fn bare(at: bool) -> Env {
     // bring-up without MRS: only the power-down exit
     let cfg = default_cfg();
@@ -890,12 +931,35 @@ fn chk_every_core_rule() {
         let e = f(true);
         let r = e.rules();
         if !r.is_empty() {
-            fails.push(format!("{rule:?} [{name}] at the limit: unexpected {:?}: {:?}", r, e.texts().iter().map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
+            fails.push(format!("{rule:?} [{name}] at the limit: unexpected {:?}: {:?}", r, e.texts().iter().take(3).map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
         }
         let e = f(false);
         let r = e.rules();
         if r != vec![rule] {
-            fails.push(format!("{rule:?} [{name}] one step short: got {:?}: {:?}", r, e.texts().iter().map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
+            fails.push(format!("{rule:?} [{name}] one step short: got {:?}: {:?}", r, e.texts().iter().take(3).map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
+        }
+    }
+    for (rule, name, also, f) in chk_pin::pin_cases() {
+        seen.push(rule);
+        let e = f(true);
+        if !e.rules().is_empty() {
+            fails.push(format!("{rule:?} [{name}] at the limit: unexpected {:?}: {:?}", e.rules(), e.texts().iter().take(3).map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
+        }
+        let e = f(false);
+        let mut want = vec![rule];
+        want.extend(also.iter().copied());
+        want.sort();
+        let mut got = e.rules();
+        got.sort();
+        if got != want {
+            fails.push(format!("{rule:?} [{name}] one step short: got {:?}, want {:?}: {:?}", got, want, e.texts().iter().take(3).map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
+        }
+    }
+    for (rule, name, _why, f) in pos_cases() {
+        seen.push(rule);
+        let e = f();
+        if !e.rules().is_empty() {
+            fails.push(format!("{rule:?} [{name}] at the limit: unexpected {:?}: {:?}", e.rules(), e.texts().iter().take(3).map(|t| t.chars().take(160).collect::<String>()).collect::<Vec<_>>()));
         }
     }
     assert!(fails.is_empty(), "\n{}\n", fails.join("\n"));

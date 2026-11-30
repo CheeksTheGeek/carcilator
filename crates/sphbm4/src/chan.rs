@@ -1325,9 +1325,7 @@ impl Channel {
             self.need(Rule::tRDMRS, tick, t, 2 * (rl + pl + 2), "MRS", None, "READ to MRS");
         }
         if let Some((t, _)) = self.last_wr_any {
-            let m = (lim.twr + lim.trp).div_ceil(2).max(pl).max(6);
             let wr_ck = (lim.twr_ck + lim.trp_ck) as u64;
-            let _ = m;
             self.need(Rule::tWRMRS, tick, t, 2 * wr_ck.max(pl).max(6), "MRS", None, "WRITE to MRS");
         }
         for p in 0..2usize {

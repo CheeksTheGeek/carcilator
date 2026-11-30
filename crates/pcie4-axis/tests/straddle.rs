@@ -889,3 +889,64 @@ fn per_tlp_payload_length_is_checked_across_straddled_beats() {
     let ko = feed(cfg_for(Interface::Cc, Width::W512, 2), Interface::Cc, &pack_cc(c, &[bad, tail]));
     assert_eq!(rules(&ko), [Rule::LengthMismatch].into(), "{:#?}", ko.violations());
 }
+
+// ------------------------------------------------------------------ straddle-path rules (mutation report docs/ref/pcie-tl/mutation-report.md)
+
+fn straddle_rq(item: RqItem, parity: bool) -> Vec<Beat> {
+    RqPacker::new(scfg(Width::W512, 2, parity)).unwrap().pack(&item).unwrap()
+}
+
+#[test]
+fn straddle_rq_addr_offset_must_be_zero() {
+    let item = RqItem { desc: req_desc(RequestType::MemRead, 0x2000, 4, 1), first_be: 0xf, last_be: 0xf, ..RqItem::default() };
+    let good = straddle_rq(item.clone(), false);
+    assert!(feed(cfg_for(Interface::Rq, Width::W512, 2), Interface::Rq, &good).violations().is_empty());
+    let mut b = good;
+    set_tf(&mut b[0], Interface::Rq, Width::W512, "addr_offset", 1);
+    let chk = feed(cfg_for(Interface::Rq, Width::W512, 2), Interface::Rq, &b);
+    assert!(rules(&chk).contains(&Rule::AddrOffsetRange), "{:#?}", chk.violations());
+}
+
+#[test]
+fn straddle_parity_bit_is_checked() {
+    let p = scfg(Width::W512, 2, true);
+    let cfg = CheckerConfig { cq: p, cc: p, rq: p, rc: p, client_tags: false };
+    let item = CqItem { desc: req_desc(RequestType::MemWrite, 0x1000, 4, 0), payload: vec![1, 2, 3, 4], first_be: 0xf, last_be: 0xf, ..CqItem::default() };
+    let good = CqPacker::new(p).unwrap().pack(&item).unwrap();
+    let chk = feed(cfg, Interface::Cq, &good);
+    assert!(chk.violations().is_empty(), "{:#?}", chk.violations());
+    let mut b = good;
+    let old = tf(&b[0], Interface::Cq, Width::W512, "parity");
+    set_tf(&mut b[0], Interface::Cq, Width::W512, "parity", old ^ 1);
+    let chk = feed(cfg, Interface::Cq, &b);
+    assert!(rules(&chk).contains(&Rule::ParityError), "{:#?}", chk.violations());
+}
+
+#[test]
+fn straddle_rq_discontinue_in_the_only_beat_is_flagged() {
+    let item = |disc: bool| RqItem {
+        desc: req_desc(RequestType::MemWrite, 0x2000, 4, 0),
+        payload: vec![1, 2, 3, 4],
+        first_be: 0xf,
+        last_be: 0xf,
+        discontinue: disc,
+        ..RqItem::default()
+    };
+    let chk = feed(cfg_for(Interface::Rq, Width::W512, 2), Interface::Rq, &straddle_rq(item(true), false));
+    assert!(rules(&chk).contains(&Rule::RqDiscontinueFirstBeat), "{:#?}", chk.violations());
+    let chk = feed(cfg_for(Interface::Rq, Width::W512, 2), Interface::Rq, &straddle_rq(item(false), false));
+    assert!(!rules(&chk).contains(&Rule::RqDiscontinueFirstBeat), "{:#?}", chk.violations());
+    // a CQ discontinue (the completer side) in a single beat is not this rule's business
+    let p = scfg(Width::W512, 2, false);
+    let cq = CqItem {
+        desc: req_desc(RequestType::MemWrite, 0x1000, 4, 0),
+        payload: vec![1, 2, 3, 4],
+        first_be: 0xf,
+        last_be: 0xf,
+        discontinue: true,
+        ..CqItem::default()
+    };
+    let b = CqPacker::new(p).unwrap().pack(&cq).unwrap();
+    let chk = feed(cfg_for(Interface::Cq, Width::W512, 2), Interface::Cq, &b);
+    assert!(!rules(&chk).contains(&Rule::RqDiscontinueFirstBeat), "{:#?}", chk.violations());
+}

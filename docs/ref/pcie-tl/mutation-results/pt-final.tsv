@@ -1,0 +1,580 @@
+crates/ptile-axis/src/check.rs:449:disable:disable PT-FR-12	disable	PT-FR-12	KILLED
+crates/ptile-axis/src/check.rs:448:invert:invert guard@448	invert	PT-FR-12	KILLED
+crates/ptile-axis/src/check.rs:448:logic:||->&&@448:22	logic	PT-FR-12	KILLED
+crates/ptile-axis/src/check.rs:446:lit:3->4@446:52	lit	PT-FR-12	KILLED
+crates/ptile-axis/src/check.rs:446:lit:3->2@446:52	lit	PT-FR-12	KILLED
+crates/ptile-axis/src/check.rs:463:disable:disable PT-RD-04	disable	PT-RD-04	KILLED
+crates/ptile-axis/src/check.rs:466:disable:disable PT-FR-07	disable	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:482:disable:disable PT-FR-01	disable	PT-FR-01	KILLED
+crates/ptile-axis/src/check.rs:481:logic:&&->||@481:25	logic	PT-FR-01	KILLED
+crates/ptile-axis/src/check.rs:481:invert:invert guard@481	invert	PT-FR-01	KILLED
+crates/ptile-axis/src/check.rs:485:disable:disable PT-RD-01	disable	PT-RD-01	KILLED
+crates/ptile-axis/src/check.rs:481:logic:||->&&@481:36	logic	PT-FR-01	KILLED
+crates/ptile-axis/src/check.rs:484:logic:&&->||@484:19	logic	PT-RD-01	KILLED
+crates/ptile-axis/src/check.rs:484:invert:invert guard@484	invert	PT-RD-01	KILLED
+crates/ptile-axis/src/check.rs:484:logic:&&->||@484:31	logic	PT-RD-01	KILLED
+crates/ptile-axis/src/check.rs:488:disable:disable PT-RD-03	disable	PT-RD-03	KILLED
+crates/ptile-axis/src/check.rs:487:invert:invert guard@487	invert	PT-RD-03	KILLED
+crates/ptile-axis/src/check.rs:487:logic:&&->||@487:18	logic	PT-RD-03	KILLED
+crates/ptile-axis/src/check.rs:487:logic:&&->||@487:30	logic	PT-RD-03	KILLED
+crates/ptile-axis/src/check.rs:494:disable:disable PT-RD-02	disable	PT-RD-02	KILLED
+crates/ptile-axis/src/check.rs:493:invert:invert guard@493	invert	PT-RD-02	KILLED
+crates/ptile-axis/src/check.rs:493:logic:&&->||@493:27	logic	PT-RD-02	KILLED
+crates/ptile-axis/src/check.rs:491:invert:invert guard@491	invert	PT-FR-05,PT-RD-02	KILLED
+crates/ptile-axis/src/check.rs:490:invert:invert guard@490	invert	PT-FR-05,PT-RD-02,PT-TE-01	KILLED
+crates/ptile-axis/src/check.rs:496:disable:disable PT-FR-05	disable	PT-FR-05	KILLED
+crates/ptile-axis/src/check.rs:495:invert:invert guard@495	invert	PT-FR-05	KILLED
+crates/ptile-axis/src/check.rs:495:logic:&&->||@495:33	logic	PT-FR-05	KILLED
+crates/ptile-axis/src/check.rs:500:disable:disable PT-TE-01	disable	PT-TE-01	KILLED
+crates/ptile-axis/src/check.rs:499:invert:invert guard@499	invert	PT-TE-01	KILLED
+crates/ptile-axis/src/check.rs:508:disable:disable PT-FR-04	disable	PT-FR-04	KILLED
+crates/ptile-axis/src/check.rs:499:logic:&&->||@499:23	logic	PT-TE-01	KILLED
+crates/ptile-axis/src/check.rs:507:invert:invert guard@507	invert	PT-FR-04	KILLED
+crates/ptile-axis/src/check.rs:507:lit:1->2@507:28	lit	PT-FR-04	KILLED
+crates/ptile-axis/src/check.rs:507:lit:1->0@507:28	lit	PT-FR-04	KILLED
+crates/ptile-axis/src/check.rs:507:lit:2->3@507:38	lit	PT-FR-04	KILLED
+crates/ptile-axis/src/check.rs:507:cmp:==->!=@507:25	cmp	PT-FR-04	KILLED
+crates/ptile-axis/src/check.rs:507:lit:2->1@507:38	lit	PT-FR-04	KILLED
+crates/ptile-axis/src/check.rs:507:cmp:==->!=@507:35	cmp	PT-FR-04	KILLED
+crates/ptile-axis/src/check.rs:507:logic:&&->||@507:30	logic	PT-FR-04	KILLED
+crates/ptile-axis/src/check.rs:505:invert:invert guard@505	invert	PT-FR-02,PT-FR-04	KILLED
+crates/ptile-axis/src/check.rs:510:disable:disable PT-FR-02	disable	PT-FR-02	KILLED
+crates/ptile-axis/src/check.rs:504:invert:invert guard@504	invert	PT-FR-02,PT-FR-04,PT-FR-08,PT-FR-10	KILLED
+crates/ptile-axis/src/check.rs:517:disable:disable PT-FR-10	disable	PT-FR-10	KILLED
+crates/ptile-axis/src/check.rs:516:invert:invert guard@516	invert	PT-FR-10	KILLED
+crates/ptile-axis/src/check.rs:519:invert:invert guard@519	invert	PT-FR-08	KILLED
+crates/ptile-axis/src/check.rs:520:disable:disable PT-FR-08	disable	PT-FR-08	KILLED
+crates/ptile-axis/src/check.rs:519:lit:0->1@519:30	lit	PT-FR-08	KILLED
+crates/ptile-axis/src/check.rs:519:lit:29->30@519:46	lit	PT-FR-08	KILLED
+crates/ptile-axis/src/check.rs:519:lit:29->28@519:46	lit	PT-FR-08	KILLED
+crates/ptile-axis/src/check.rs:519:cmp:!=->==@519:27	cmp	PT-FR-08	KILLED
+crates/ptile-axis/src/check.rs:519:cmp:!=->==@519:49	cmp	PT-FR-08	KILLED
+crates/ptile-axis/src/check.rs:519:logic:&&->||@519:32	logic	PT-FR-08	KILLED
+crates/ptile-axis/src/check.rs:530:invert:invert guard@530	invert	PT-FR-03	KILLED
+crates/ptile-axis/src/check.rs:531:disable:disable PT-FR-03	disable	PT-FR-03	KILLED
+crates/ptile-axis/src/check.rs:542:disable:disable PT-FR-07	disable	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:541:invert:invert guard@541	invert	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:541:cmp:==->!=@541:30	cmp	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:541:lit:0->1@541:33	lit	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:541:logic:&&->||@541:23	logic	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:541:logic:&&->||@541:35	logic	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:538:invert:invert guard@538	invert	PT-FR-06,PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:547:disable:disable PT-FR-06	disable	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:546:invert:invert guard@546	invert	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:546:lit:1->2@546:36	lit	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:546:cmp:!=->==@546:67	cmp	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:546:lit:1->0@546:36	lit	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:546:logic:&&->||@546:22	logic	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:546:logic:&&->||@546:32	logic	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:545:lit:7->6@545:74	lit	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:546:logic:&&->||@546:60	logic	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:545:lit:7->8@545:74	lit	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:545:lit:0->1@545:133	lit	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:545:logic:&&->||@545:33	logic	PT-FR-06	KILLED
+crates/ptile-axis/src/check.rs:551:disable:disable PT-FR-09	disable	PT-FR-09	KILLED
+crates/ptile-axis/src/check.rs:550:invert:invert guard@550	invert	PT-FR-09	KILLED
+crates/ptile-axis/src/check.rs:550:logic:&&->||@550:29	logic	PT-FR-09	KILLED
+crates/ptile-axis/src/check.rs:557:disable:disable PT-FR-07	disable	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:556:invert:invert guard@556	invert	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:556:cmp:!=->==@556:32	cmp	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:555:lit:0->1@555:82	lit	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:568:disable:disable PT-TE-01	disable	PT-TE-01	KILLED
+crates/ptile-axis/src/check.rs:553:invert:invert guard@553	invert	PT-FR-07	KILLED
+crates/ptile-axis/src/check.rs:567:invert:invert guard@567	invert	PT-TE-01	KILLED
+crates/ptile-axis/src/check.rs:567:logic:&&->||@567:19	logic	PT-TE-01	KILLED
+crates/ptile-axis/src/check.rs:567:logic:&&->||@567:29	logic	PT-TE-01	KILLED
+crates/ptile-axis/src/check.rs:567:logic:&&->||@567:41	logic	PT-TE-01	KILLED
+crates/ptile-axis/src/check.rs:578:disable:disable PT-RX-03	disable	PT-RX-03	KILLED
+crates/ptile-axis/src/check.rs:577:invert:invert guard@577	invert	PT-RX-03	KILLED
+crates/ptile-axis/src/check.rs:577:cmp:==->!=@577:14	cmp	PT-RX-03	KILLED
+crates/ptile-axis/src/check.rs:584:invert:invert guard@584	invert	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:585:disable:disable PT-RX-01	disable	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:584:logic:||->&&@584:19	logic	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:583:lit:1->2@583:51	lit	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:583:lit:0->1@583:56	lit	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:583:lit:1->0@583:51	lit	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:582:lit:6->7@582:38	lit	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:583:cmp:!=->==@583:53	cmp	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:582:lit:7->8@582:71	lit	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:582:lit:6->5@582:38	lit	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:582:lit:6->5@582:57	lit	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:582:lit:6->7@582:57	lit	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:582:cmp:<-><=@582:54	cmp	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:582:cmp:==->!=@582:68	cmp	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:582:cmp:==->!=@582:35	cmp	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:582:lit:7->6@582:71	lit	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:580:invert:invert guard@580	invert	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:580:cmp:==->!=@580:14	cmp	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:582:logic:||->&&@582:59	logic	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:580:cmp:==->!=@580:31	cmp	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:580:logic:||->&&@580:25	logic	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:580:cmp:==->!=@580:48	cmp	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:580:logic:||->&&@580:42	logic	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:580:logic:||->&&@580:59	logic	PT-RX-01	KILLED
+crates/ptile-axis/src/check.rs:588:lit:3->4@588:17	lit	PT-RX-02	KILLED
+crates/ptile-axis/src/check.rs:588:invert:invert guard@588	invert	PT-RX-02	KILLED
+crates/ptile-axis/src/check.rs:589:disable:disable PT-RX-02	disable	PT-RX-02	KILLED
+crates/ptile-axis/src/check.rs:588:lit:3->2@588:17	lit	PT-RX-02	KILLED
+crates/ptile-axis/src/check.rs:588:cmp:!=->==@588:19	cmp	PT-RX-02	KILLED
+crates/ptile-axis/src/check.rs:588:logic:&&->||@588:27	logic	PT-RX-02	KILLED
+crates/ptile-axis/src/check.rs:588:cmp:>=->>@588:38	cmp	PT-RX-02	KILLED
+crates/ptile-axis/src/check.rs:588:logic:||->&&@588:56	logic	PT-RX-02	KILLED
+crates/ptile-axis/src/check.rs:588:logic:&&->||@588:72	logic	PT-RX-02	KILLED
+crates/ptile-axis/src/check.rs:590:invert:invert guard@590	invert	PT-VF-03	KILLED
+crates/ptile-axis/src/check.rs:591:disable:disable PT-VF-03	disable	PT-VF-03	KILLED
+crates/ptile-axis/src/check.rs:590:lit:3->4@590:24	lit	PT-VF-03	KILLED
+crates/ptile-axis/src/check.rs:590:lit:3->2@590:24	lit	PT-VF-03	KILLED
+crates/ptile-axis/src/check.rs:590:cmp:>=->>@590:61	cmp	PT-VF-03	KILLED
+crates/ptile-axis/src/check.rs:590:cmp:!=->==@590:26	cmp	PT-VF-03	KILLED
+crates/ptile-axis/src/check.rs:590:logic:&&->||@590:34	logic	PT-VF-03	KILLED
+crates/ptile-axis/src/check.rs:590:logic:&&->||@590:49	logic	PT-VF-03	KILLED
+crates/ptile-axis/src/check.rs:598:disable:disable PT-FL-08	disable	PT-FL-08	KILLED
+crates/ptile-axis/src/check.rs:593:invert:invert guard@593	invert	PT-FL-08	KILLED
+crates/ptile-axis/src/check.rs:593:lit:3->2@593:41	lit	PT-FL-08	KILLED
+crates/ptile-axis/src/check.rs:593:lit:3->4@593:41	lit	PT-FL-08	KILLED
+crates/ptile-axis/src/check.rs:593:cmp:!=->==@593:43	cmp	PT-FL-08	KILLED
+crates/ptile-axis/src/check.rs:593:logic:&&->||@593:32	logic	PT-FL-08	KILLED
+crates/ptile-axis/src/check.rs:610:disable:disable PT-RX-04	disable	PT-RX-04	KILLED
+crates/ptile-axis/src/check.rs:618:disable:disable PT-ID-05	disable	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:617:invert:invert guard@617	invert	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:617:lit:0xff->256@617:92	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:617:lit:0xff->254@617:92	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:617:cmp:==->!=@617:97	cmp	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:617:logic:&&->||@617:52	logic	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:23->24@616:34	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:19->20@616:50	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:23->22@616:34	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:19->18@616:50	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:23->24@616:75	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:23->22@616:75	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:9->10@616:83	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:9->8@616:83	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:19->18@616:106	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:19->20@616:106	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:8->9@616:114	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:616:lit:8->7@616:114	lit	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:613:lit:3->4@613:59	lit	PT-ID-04,PT-ID-05,PT-VF-04	KILLED
+crates/ptile-axis/src/check.rs:613:invert:invert guard@613	invert	PT-ID-04,PT-ID-05,PT-VF-04	KILLED
+crates/ptile-axis/src/check.rs:616:logic:||->&&@616:38	logic	PT-ID-05	KILLED
+crates/ptile-axis/src/check.rs:613:lit:3->2@613:59	lit	PT-ID-04,PT-ID-05,PT-VF-04	EQUIVALENT
+crates/ptile-axis/src/check.rs:613:cmp:==->!=@613:30	cmp	PT-ID-04,PT-ID-05,PT-VF-04	KILLED
+crates/ptile-axis/src/check.rs:613:cmp:>=->>@613:56	cmp	PT-ID-04,PT-ID-05,PT-VF-04	KILLED
+crates/ptile-axis/src/check.rs:613:logic:&&->||@613:41	logic	PT-ID-04,PT-ID-05,PT-VF-04	KILLED
+crates/ptile-axis/src/check.rs:629:disable:disable PT-VF-04	disable	PT-VF-04	KILLED
+crates/ptile-axis/src/check.rs:628:invert:invert guard@628	invert	PT-VF-04	KILLED
+crates/ptile-axis/src/check.rs:628:cmp:!=->==@628:31	cmp	PT-VF-04	KILLED
+crates/ptile-axis/src/check.rs:626:lit:0->1@626:68	lit	PT-VF-04	KILLED
+crates/ptile-axis/src/check.rs:627:lit:0->1@627:91	lit	PT-VF-04	KILLED
+crates/ptile-axis/src/check.rs:665:disable:disable PT-RP-01	disable	PT-RP-01	KILLED
+crates/ptile-axis/src/check.rs:664:invert:invert guard@664	invert	PT-RP-01	KILLED
+crates/ptile-axis/src/check.rs:664:lit:0->1@664:32	lit	PT-RP-01	KILLED
+crates/ptile-axis/src/check.rs:664:cmp:!=->==@664:29	cmp	PT-RP-01	KILLED
+crates/ptile-axis/src/check.rs:664:logic:&&->||@664:23	logic	PT-RP-01	KILLED
+crates/ptile-axis/src/check.rs:663:lit:16->17@663:30	lit	PT-RP-01	KILLED
+crates/ptile-axis/src/check.rs:663:lit:16->15@663:30	lit	PT-RP-01	KILLED
+crates/ptile-axis/src/check.rs:668:invert:invert guard@668	invert	PT-ID-01	KILLED
+crates/ptile-axis/src/check.rs:669:disable:disable PT-ID-01	disable	PT-ID-01	KILLED
+crates/ptile-axis/src/check.rs:668:logic:||->&&@668:34	logic	PT-ID-01	KILLED
+crates/ptile-axis/src/check.rs:668:cmp:>=->>@668:16	cmp	PT-ID-01	KILLED
+crates/ptile-axis/src/check.rs:668:logic:&&->||@668:42	logic	PT-ID-01	KILLED
+crates/ptile-axis/src/check.rs:673:disable:disable PT-VF-01	disable	PT-VF-01	KILLED
+crates/ptile-axis/src/check.rs:672:invert:invert guard@672	invert	PT-VF-01	KILLED
+crates/ptile-axis/src/check.rs:672:cmp:>=->>@672:19	cmp	PT-VF-01	KILLED
+crates/ptile-axis/src/check.rs:670:invert:invert guard@670	invert	PT-VF-01,PT-VF-02	KILLED
+crates/ptile-axis/src/check.rs:675:disable:disable PT-VF-02	disable	PT-VF-02	KILLED
+crates/ptile-axis/src/check.rs:674:invert:invert guard@674	invert	PT-VF-02	KILLED
+crates/ptile-axis/src/check.rs:674:cmp:>=->>@674:26	cmp	PT-VF-02	KILLED
+crates/ptile-axis/src/check.rs:687:disable:disable PT-ID-03	disable	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:686:lit:4->5@686:62	lit	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:686:logic:&&->||@686:25	logic	PT-ID-03	CFAIL
+crates/ptile-axis/src/check.rs:686:logic:&&->||@686:53	logic	PT-ID-03	CFAIL
+crates/ptile-axis/src/check.rs:686:lit:4->3@686:62	lit	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:686:cmp:>->>=@686:63	cmp	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:690:disable:disable PT-ID-03	disable	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:689:lit:4->3@689:100	lit	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:689:lit:4->5@689:100	lit	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:689:cmp:==->!=@689:15	cmp	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:689:logic:&&->||@689:44	logic	PT-ID-03	CFAIL
+crates/ptile-axis/src/check.rs:689:logic:&&->||@689:62	logic	PT-ID-03	CFAIL
+crates/ptile-axis/src/check.rs:689:logic:&&->||@689:91	logic	PT-ID-03	CFAIL
+crates/ptile-axis/src/check.rs:689:cmp:==->!=@689:32	cmp	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:689:cmp:>->>=@689:101	cmp	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:689:logic:||->&&@689:26	logic	PT-ID-03	KILLED
+crates/ptile-axis/src/check.rs:701:disable:disable PT-CR-05	disable	PT-CR-05	KILLED
+crates/ptile-axis/src/check.rs:711:disable:disable PT-RP-02	disable	PT-RP-02	KILLED
+crates/ptile-axis/src/check.rs:710:lit:3->4@710:47	lit	PT-RP-02	KILLED
+crates/ptile-axis/src/check.rs:710:invert:invert guard@710	invert	PT-RP-02	KILLED
+crates/ptile-axis/src/check.rs:710:lit:3->2@710:47	lit	PT-RP-02	EQUIVALENT
+crates/ptile-axis/src/check.rs:710:lit:24->25@710:65	lit	PT-RP-02	KILLED
+crates/ptile-axis/src/check.rs:710:lit:24->23@710:65	lit	PT-RP-02	KILLED
+crates/ptile-axis/src/check.rs:710:cmp:==->!=@710:18	cmp	PT-RP-02	KILLED
+crates/ptile-axis/src/check.rs:710:cmp:>=->>@710:44	cmp	PT-RP-02	KILLED
+crates/ptile-axis/src/check.rs:710:logic:&&->||@710:29	logic	PT-RP-02	KILLED
+crates/ptile-axis/src/check.rs:710:cmp:!=->==@710:75	cmp	PT-RP-02	KILLED
+crates/ptile-axis/src/check.rs:710:logic:&&->||@710:49	logic	PT-RP-02	KILLED
+crates/ptile-axis/src/check.rs:708:invert:invert guard@708	invert	PT-RP-02,PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:716:invert:invert guard@716	invert	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:717:disable:disable PT-RP-03	disable	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:716:cmp:<-><=@716:23	cmp	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:716:logic:||->&&@716:31	logic	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:716:cmp:>->>=@716:38	cmp	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:715:lit:0xfff0->65521@715:63	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:715:lit:0xfff0->65519@715:63	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:715:lit:16->17@715:74	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:715:lit:16->15@715:74	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:715:lit:0xfff0->65521@715:104	lit	PT-RP-03	EQUIVALENT
+crates/ptile-axis/src/check.rs:715:lit:16->17@715:115	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:715:lit:0xfff0->65519@715:104	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:715:lit:16->15@715:115	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:715:lit:0xf_ffff->1048576@715:120	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:715:lit:0xf_ffff->1048574@715:120	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:714:lit:4->5@714:45	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:714:lit:4->3@714:45	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:714:lit:32->33@714:72	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:714:cmp:==->!=@714:42	cmp	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:714:lit:32->31@714:72	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:713:lit:3->4@713:47	lit	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:713:invert:invert guard@713	invert	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:713:cmp:==->!=@713:18	cmp	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:713:lit:3->2@713:47	lit	PT-RP-03	EQUIVALENT
+crates/ptile-axis/src/check.rs:713:cmp:>=->>@713:44	cmp	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:713:logic:&&->||@713:29	logic	PT-RP-03	KILLED
+crates/ptile-axis/src/check.rs:725:invert:invert guard@725	invert	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:726:disable:disable PT-MP-01	disable	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:725:lit:256->255@725:22	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:725:cmp:>=->>@725:19	cmp	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:725:lit:0->1@725:45	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:725:lit:256->257@725:22	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:725:cmp:>->>=@725:42	cmp	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:725:logic:&&->||@725:26	logic	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:23->22@724:34	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:23->24@724:34	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:19->20@724:50	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:23->22@724:75	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:9->10@724:83	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:19->18@724:50	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:23->24@724:75	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:9->8@724:83	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:19->20@724:106	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:19->18@724:106	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:8->9@724:114	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:lit:8->7@724:114	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:724:logic:||->&&@724:38	logic	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:723:lit:8->9@723:34	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:723:lit:0xff->256@723:38	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:723:lit:8->7@723:34	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:723:lit:0xff->254@723:38	lit	PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:722:invert:invert guard@722	invert	PT-CR-07,PT-ID-02,PT-ID-06,PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:722:cmp:!=->==@722:21	cmp	PT-CR-07,PT-ID-02,PT-ID-06,PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:722:logic:||->&&@722:32	logic	PT-CR-07,PT-ID-02,PT-ID-06,PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:722:logic:&&->||@722:14	logic	PT-CR-07,PT-ID-02,PT-ID-06,PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:721:lit:1->0@721:44	lit	PT-CR-07,PT-ID-02,PT-ID-06,PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:721:lit:1->2@721:44	lit	PT-CR-07,PT-ID-02,PT-ID-06,PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:721:cmp:==->!=@721:36	cmp	PT-CR-07,PT-ID-02,PT-ID-06,PT-MP-01	KILLED
+crates/ptile-axis/src/check.rs:728:disable:disable PT-ID-06	disable	PT-ID-06	KILLED
+crates/ptile-axis/src/check.rs:727:invert:invert guard@727	invert	PT-ID-06	KILLED
+crates/ptile-axis/src/check.rs:727:lit:256->255@727:29	lit	PT-ID-06	KILLED
+crates/ptile-axis/src/check.rs:727:lit:256->257@727:29	lit	PT-ID-06	KILLED
+crates/ptile-axis/src/check.rs:727:logic:&&->||@727:33	logic	PT-ID-06	KILLED
+crates/ptile-axis/src/check.rs:727:cmp:>=->>@727:26	cmp	PT-ID-06	KILLED
+crates/ptile-axis/src/check.rs:731:disable:disable PT-ID-02	disable	PT-ID-02	KILLED
+crates/ptile-axis/src/check.rs:730:invert:invert guard@730	invert	PT-ID-02	KILLED
+crates/ptile-axis/src/check.rs:730:lit:767->768@730:21	lit	PT-ID-02	KILLED
+crates/ptile-axis/src/check.rs:730:lit:767->766@730:21	lit	PT-ID-02	KILLED
+crates/ptile-axis/src/check.rs:730:cmp:>->>=@730:18	cmp	PT-ID-02	KILLED
+crates/ptile-axis/src/check.rs:737:disable:disable PT-ID-02	disable	PT-ID-02	KILLED
+crates/ptile-axis/src/check.rs:736:invert:invert guard@736	invert	PT-ID-02	KILLED
+crates/ptile-axis/src/check.rs:741:disable:disable PT-CR-07	disable	PT-CR-07	KILLED
+crates/ptile-axis/src/check.rs:740:cmp:>->>=@740:34	cmp	PT-CR-07	KILLED
+crates/ptile-axis/src/check.rs:740:invert:invert guard@740	invert	PT-CR-07	KILLED
+crates/ptile-axis/src/check.rs:766:disable:disable PT-IN-02	disable	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:765:invert:invert guard@765	invert	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:773:disable:disable PT-IN-04	disable	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:772:invert:invert guard@772	invert	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:772:lit:0xffff->65536@772:32	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:772:lit:0xffff->65534@772:32	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:772:cmp:!=->==@772:51	cmp	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:772:lit:0->1@772:54	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:771:lit:1->2@771:24	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:771:lit:1->0@771:24	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:771:lit:1->2@771:39	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:771:lit:1->0@771:39	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:770:lit:0->1@770:38	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:770:lit:0x0d->14@770:41	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:770:lit:0->1@770:57	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:770:lit:0x0d->12@770:41	lit	PT-IN-04	KILLED
+crates/ptile-axis/src/check.rs:776:disable:disable PT-IN-03	disable	PT-IN-03	KILLED
+crates/ptile-axis/src/check.rs:775:invert:invert guard@775	invert	PT-IN-03	KILLED
+crates/ptile-axis/src/check.rs:775:lit:0->1@775:18	lit	PT-IN-03	KILLED
+crates/ptile-axis/src/check.rs:775:lit:3->4@775:40	lit	PT-IN-03	KILLED
+crates/ptile-axis/src/check.rs:775:lit:3->2@775:40	lit	PT-IN-03	KILLED
+crates/ptile-axis/src/check.rs:775:cmp:!=->==@775:21	cmp	PT-IN-03	KILLED
+crates/ptile-axis/src/check.rs:775:cmp:==->!=@775:15	cmp	PT-IN-03	KILLED
+crates/ptile-axis/src/check.rs:775:cmp:==->!=@775:37	cmp	PT-IN-03	KILLED
+crates/ptile-axis/src/check.rs:783:disable:disable PT-RD-05	disable	PT-RD-05	KILLED
+crates/ptile-axis/src/check.rs:782:invert:invert guard@782	invert	PT-RD-05	KILLED
+crates/ptile-axis/src/check.rs:782:logic:&&->||@782:22	logic	PT-RD-05	KILLED
+crates/ptile-axis/src/check.rs:788:disable:disable PT-RD-06	disable	PT-RD-06	KILLED
+crates/ptile-axis/src/check.rs:782:logic:&&->||@782:37	logic	PT-RD-05	KILLED
+crates/ptile-axis/src/check.rs:787:invert:invert guard@787	invert	PT-RD-06	KILLED
+crates/ptile-axis/src/check.rs:787:logic:&&->||@787:35	logic	PT-RD-06	KILLED
+crates/ptile-axis/src/check.rs:787:logic:&&->||@787:20	logic	PT-RD-06	KILLED
+crates/ptile-axis/src/check.rs:786:lit:3->4@786:80	lit	PT-RD-06	KILLED
+crates/ptile-axis/src/check.rs:786:lit:3->2@786:80	lit	PT-RD-06	KILLED
+crates/ptile-axis/src/check.rs:790:invert:invert guard@790	invert	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:786:logic:&&->||@786:54	logic	PT-RD-06	KILLED
+crates/ptile-axis/src/check.rs:791:disable:disable PT-ST-01	disable	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:790:logic:&&->||@790:21	logic	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:794:disable:disable PT-ST-01	disable	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:793:invert:invert guard@793	invert	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:793:lit:0x0d->14@793:43	lit	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:793:lit:0x12->19@793:50	lit	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:793:lit:0x0d->12@793:43	lit	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:793:lit:0x12->17@793:50	lit	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:793:lit:0x20->33@793:57	lit	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:793:lit:0x20->31@793:57	lit	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:793:lit:0x23->36@793:64	lit	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:793:lit:0x23->34@793:64	lit	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:793:logic:&&->||@793:21	logic	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:796:invert:invert guard@796	invert	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:797:disable:disable PT-ST-01	disable	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:796:logic:&&->||@796:21	logic	PT-ST-01	KILLED
+crates/ptile-axis/src/check.rs:823:disable:disable PT-CR-01	disable	PT-CR-01	KILLED
+crates/ptile-axis/src/check.rs:822:invert:invert guard@822	invert	PT-CR-01	KILLED
+crates/ptile-axis/src/check.rs:822:lit:0->1@822:33	lit	PT-CR-01	KILLED
+crates/ptile-axis/src/check.rs:822:lit:2->3@822:51	lit	PT-CR-01	KILLED
+crates/ptile-axis/src/check.rs:822:lit:2->1@822:51	lit	PT-CR-01	KILLED
+crates/ptile-axis/src/check.rs:822:cmp:!=->==@822:30	cmp	PT-CR-01	KILLED
+crates/ptile-axis/src/check.rs:822:logic:&&->||@822:35	logic	PT-CR-01	KILLED
+crates/ptile-axis/src/check.rs:822:cmp:<-><=@822:44	cmp	PT-CR-01	KILLED
+crates/ptile-axis/src/check.rs:828:disable:disable PT-CR-03	disable	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:827:invert:invert guard@827	invert	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:827:cmp:==->!=@827:33	cmp	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:827:cmp:==->!=@827:54	cmp	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:827:logic:&&->||@827:27	logic	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:827:logic:||->&&@827:49	logic	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:827:logic:&&->||@827:71	logic	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:lit:0xfff->4096@826:59	lit	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:lit:0xfff->4094@826:59	lit	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:lit:0xffff->65536@826:98	lit	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:cmp:==->!=@826:33	cmp	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:lit:0xffff->65534@826:98	lit	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:cmp:!=->==@826:56	cmp	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:cmp:==->!=@826:72	cmp	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:cmp:!=->==@826:95	cmp	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:logic:&&->||@826:49	logic	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:logic:||->&&@826:66	logic	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:826:logic:&&->||@826:88	logic	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:825:invert:invert guard@825	invert	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:842:disable:disable PT-CR-04	disable	PT-CR-04	KILLED
+crates/ptile-axis/src/check.rs:825:logic:&&->||@825:48	logic	PT-CR-03	KILLED
+crates/ptile-axis/src/check.rs:838:logic:&&->||@838:21	logic	PT-CR-04	CFAIL
+crates/ptile-axis/src/check.rs:841:invert:invert guard@841	invert	PT-CR-04	KILLED
+crates/ptile-axis/src/check.rs:841:logic:&&->||@841:59	logic	PT-CR-04	KILLED
+crates/ptile-axis/src/check.rs:841:cmp:>->>=@841:36	cmp	PT-CR-04	KILLED
+crates/ptile-axis/src/check.rs:850:disable:disable PT-CR-06	disable	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:849:invert:invert guard@849	invert	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:849:lit:3->2@849:20	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:849:lit:3->4@849:20	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:849:cmp:==->!=@849:17	cmp	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:847:invert:invert guard@847	invert	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:856:disable:disable PT-CR-06	disable	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:855:invert:invert guard@855	invert	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:855:lit:2048->2049@855:47	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:855:lit:0->1@855:33	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:855:lit:2048->2047@855:47	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:855:cmp:!=->==@855:30	cmp	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:855:cmp:<-><=@855:44	cmp	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:855:logic:&&->||@855:35	logic	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:854:lit:4096->4097@854:51	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:854:lit:4096->4095@854:51	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:854:lit:4096->4097@854:77	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:854:lit:4096->4095@854:77	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:858:lit:2048->2049@858:32	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:859:disable:disable PT-CR-06	disable	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:858:invert:invert guard@858	invert	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:858:lit:2048->2047@858:32	lit	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:858:cmp:>->>=@858:29	cmp	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:858:logic:&&->||@858:37	logic	PT-CR-06	KILLED
+crates/ptile-axis/src/check.rs:870:disable:disable PT-CF-01	disable	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:869:invert:invert guard@869	invert	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:869:cmp:>=->>@869:21	cmp	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:879:disable:disable PT-CF-01	disable	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:878:invert:invert guard@878	invert	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:lit:1->2@877:110	lit	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:lit:1->0@877:110	lit	PT-CF-01	EQUIVALENT
+crates/ptile-axis/src/check.rs:877:lit:0->1@877:123	lit	PT-CF-01	EQUIVALENT
+crates/ptile-axis/src/check.rs:877:cmp:==->!=@877:25	cmp	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:lit:0->1@877:126	lit	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:cmp:==->!=@877:40	cmp	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:cmp:==->!=@877:78	cmp	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:cmp:==->!=@877:107	cmp	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:cmp:==->!=@877:119	cmp	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:logic:||->&&@877:33	logic	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:logic:&&->||@877:53	logic	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:logic:||->&&@877:62	logic	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:logic:&&->||@877:71	logic	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:logic:||->&&@877:92	logic	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:logic:&&->||@877:101	logic	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:877:logic:&&->||@877:112	logic	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:876:lit:1->2@876:32	lit	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:876:lit:1->0@876:32	lit	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:876:lit:0x1e->29@876:37	lit	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:876:lit:0x1e->31@876:37	lit	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:876:cmp:==->!=@876:34	cmp	PT-CF-01	KILLED
+crates/ptile-axis/src/check.rs:887:disable:disable PT-CF-02	disable	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:886:invert:invert guard@886	invert	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:886:lit:1->2@886:29	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:886:lit:1->0@886:29	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:886:lit:2->3@886:33	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:886:lit:4->5@886:37	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:886:lit:2->1@886:33	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:886:lit:8->9@886:41	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:886:lit:4->3@886:37	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:886:lit:8->7@886:41	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:885:lit:12->13@885:33	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:885:lit:12->11@885:33	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:884:invert:invert guard@884	invert	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:884:lit:0x05->6@884:23	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:884:cmp:==->!=@884:20	cmp	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:884:lit:0x05->4@884:23	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:893:disable:disable PT-MP-02	disable	PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:892:invert:invert guard@892	invert	PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:892:lit:0->1@892:33	lit	PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:892:cmp:!=->==@892:30	cmp	PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:892:cmp:>->>=@892:39	cmp	PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:892:logic:&&->||@892:35	logic	PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:891:lit:0x3f->64@891:31	lit	PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:890:invert:invert guard@890	invert	PT-CF-02,PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:891:lit:0x3f->62@891:31	lit	PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:890:lit:0x1c->29@890:23	lit	PT-CF-02,PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:890:lit:0x1c->27@890:23	lit	PT-CF-02,PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:890:cmp:==->!=@890:20	cmp	PT-CF-02,PT-MP-02	KILLED
+crates/ptile-axis/src/check.rs:896:disable:disable PT-CF-02	disable	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:invert:invert guard@895	invert	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:lit:1->2@895:28	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:lit:1->0@895:28	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:lit:2->3@895:32	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:lit:2->1@895:32	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:lit:4->5@895:36	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:lit:4->3@895:36	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:lit:8->9@895:40	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:lit:8->7@895:40	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:lit:16->17@895:44	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:895:lit:16->15@895:44	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:900:disable:disable PT-CF-02	disable	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:invert:invert guard@899	invert	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:lit:0->1@899:23	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:lit:7->6@899:40	lit	PT-CF-02	EQUIVALENT
+crates/ptile-axis/src/check.rs:899:lit:7->8@899:40	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:lit:5->6@899:44	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:lit:5->4@899:44	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:lit:3->4@899:62	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:lit:3->2@899:62	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:lit:7->8@899:67	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:lit:7->6@899:67	lit	PT-CF-02	EQUIVALENT
+crates/ptile-axis/src/check.rs:899:lit:5->6@899:71	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:lit:5->4@899:71	lit	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:cmp:==->!=@899:20	cmp	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:cmp:>->>=@899:41	cmp	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:cmp:>->>=@899:68	cmp	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:899:logic:&&->||@899:25	logic	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:923:disable:disable PT-ST-02	disable	PT-ST-02	KILLED
+crates/ptile-axis/src/check.rs:899:logic:||->&&@899:46	logic	PT-CF-02	KILLED
+crates/ptile-axis/src/check.rs:937:disable:disable PT-CI-06	disable	PT-CI-06	KILLED
+crates/ptile-axis/src/check.rs:936:invert:invert guard@936	invert	PT-CI-06	KILLED
+crates/ptile-axis/src/check.rs:936:cmp:<-><=@936:49	cmp	PT-CI-06	KILLED
+crates/ptile-axis/src/check.rs:936:logic:&&->||@936:33	logic	PT-CI-06	KILLED
+crates/ptile-axis/src/check.rs:935:invert:invert guard@935	invert	PT-CI-03,PT-CI-06	KILLED
+crates/ptile-axis/src/check.rs:934:invert:invert guard@934	invert	PT-CI-01,PT-CI-03,PT-CI-06	KILLED
+crates/ptile-axis/src/check.rs:944:disable:disable PT-CI-03	disable	PT-CI-03	KILLED
+crates/ptile-axis/src/check.rs:943:invert:invert guard@943	invert	PT-CI-03	KILLED
+crates/ptile-axis/src/check.rs:943:lit:7->8@943:145	lit	PT-CI-03	KILLED
+crates/ptile-axis/src/check.rs:943:lit:7->6@943:145	lit	PT-CI-03	KILLED
+crates/ptile-axis/src/check.rs:943:cmp:>=->>@943:104	cmp	PT-CI-03	KILLED
+crates/ptile-axis/src/check.rs:943:cmp:>=->>@943:30	cmp	PT-CI-03	KILLED
+crates/ptile-axis/src/check.rs:943:logic:||->&&@943:48	logic	PT-CI-03	KILLED
+crates/ptile-axis/src/check.rs:943:logic:&&->||@943:68	logic	PT-CI-03	KILLED
+crates/ptile-axis/src/check.rs:947:disable:disable PT-CI-01	disable	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:943:logic:||->&&@943:88	logic	PT-CI-03	KILLED
+crates/ptile-axis/src/check.rs:946:invert:invert guard@946	invert	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:946:cmp:!=->==@946:24	cmp	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:954:disable:disable PT-CI-02	disable	PT-CI-02	KILLED
+crates/ptile-axis/src/check.rs:953:invert:invert guard@953	invert	PT-CI-02	KILLED
+crates/ptile-axis/src/check.rs:953:cmp:<-><=@953:48	cmp	PT-CI-02	KILLED
+crates/ptile-axis/src/check.rs:953:cmp:<-><=@953:79	cmp	PT-CI-02	KILLED
+crates/ptile-axis/src/check.rs:953:logic:&&->||@953:32	logic	PT-CI-02	KILLED
+crates/ptile-axis/src/check.rs:953:logic:||->&&@953:59	logic	PT-CI-02	KILLED
+crates/ptile-axis/src/check.rs:957:disable:disable PT-CI-01	disable	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:956:invert:invert guard@956	invert	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:956:lit:0->1@956:21	lit	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:956:lit:0->1@956:24	lit	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:956:lit:0->1@956:34	lit	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:956:lit:0->1@956:44	lit	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:956:lit:0->1@956:47	lit	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:964:disable:disable PT-CI-05	disable	PT-CI-05	KILLED
+crates/ptile-axis/src/check.rs:956:cmp:!=->==@956:17	cmp	PT-CI-01	KILLED
+crates/ptile-axis/src/check.rs:963:invert:invert guard@963	invert	PT-CI-05	KILLED
+crates/ptile-axis/src/check.rs:963:lit:2->3@963:62	lit	PT-CI-05	KILLED
+crates/ptile-axis/src/check.rs:963:cmp:>->>=@963:59	cmp	PT-CI-05	KILLED
+crates/ptile-axis/src/check.rs:963:lit:2->1@963:62	lit	PT-CI-05	KILLED
+crates/ptile-axis/src/check.rs:963:logic:&&->||@963:29	logic	PT-CI-05	KILLED
+crates/ptile-axis/src/check.rs:963:logic:&&->||@963:43	logic	PT-CI-05	KILLED
+crates/ptile-axis/src/check.rs:967:invert:invert guard@967	invert	PT-CI-04	KILLED
+crates/ptile-axis/src/check.rs:968:disable:disable PT-CI-04	disable	PT-CI-04	KILLED
+crates/ptile-axis/src/check.rs:967:lit:1->2@967:58	lit	PT-CI-04	KILLED
+crates/ptile-axis/src/check.rs:967:lit:1->0@967:58	lit	PT-CI-04	KILLED
+crates/ptile-axis/src/check.rs:978:disable:disable PT-IN-01	disable	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:967:cmp:==->!=@967:29	cmp	PT-CI-04	KILLED
+crates/ptile-axis/src/check.rs:977:lit:0->1@977:49	lit	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:977:invert:invert guard@977	invert	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:977:lit:8->9@977:96	lit	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:977:lit:8->7@977:96	lit	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:977:lit:1->2@977:114	lit	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:977:lit:1->0@977:114	lit	PT-IN-01	EQUIVALENT
+crates/ptile-axis/src/check.rs:977:cmp:!=->==@977:46	cmp	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:977:cmp:<-><=@977:93	cmp	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:977:cmp:>->>=@977:111	cmp	PT-IN-01	EQUIVALENT
+crates/ptile-axis/src/check.rs:977:logic:&&->||@977:51	logic	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:976:invert:invert guard@976	invert	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:977:logic:&&->||@977:98	logic	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:976:cmp:!=->==@976:19	cmp	PT-IN-01	KILLED
+crates/ptile-axis/src/check.rs:982:invert:invert guard@982	invert	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:983:disable:disable PT-IN-02	disable	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:982:lit:0->1@982:31	lit	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:982:lit:0x0c->13@982:34	lit	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:982:lit:0x0c->11@982:34	lit	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:982:lit:1->0@982:60	lit	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:982:lit:1->2@982:60	lit	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:982:lit:0->1@982:65	lit	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:982:logic:&&->||@982:19	logic	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:982:cmp:!=->==@982:62	cmp	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:982:logic:&&->||@982:68	logic	PT-IN-02	KILLED
+crates/ptile-axis/src/check.rs:998:disable:disable PT-FL-02	disable	PT-FL-02	KILLED
+crates/ptile-axis/src/check.rs:997:invert:invert guard@997	invert	PT-FL-02	KILLED
+crates/ptile-axis/src/check.rs:995:invert:invert guard@995	invert	PT-FL-02	KILLED
+crates/ptile-axis/src/check.rs:995:logic:&&->||@995:21	logic	PT-FL-02	KILLED
+crates/ptile-axis/src/check.rs:995:logic:&&->||@995:28	logic	PT-FL-02	KILLED
+crates/ptile-axis/src/check.rs:995:logic:&&->||@995:37	logic	PT-FL-02	KILLED
+crates/ptile-axis/src/check.rs:1010:disable:disable PT-FL-03	disable	PT-FL-03	KILLED
+crates/ptile-axis/src/check.rs:1009:invert:invert guard@1009	invert	PT-FL-03	KILLED
+crates/ptile-axis/src/check.rs:1009:logic:&&->||@1009:20	logic	PT-FL-03	KILLED
+crates/ptile-axis/src/check.rs:1017:disable:disable PT-FL-04	disable	PT-FL-04	KILLED
+crates/ptile-axis/src/check.rs:1016:invert:invert guard@1016	invert	PT-FL-04	KILLED
+crates/ptile-axis/src/check.rs:1016:cmp:>->>=@1016:40	cmp	PT-FL-04	KILLED
+crates/ptile-axis/src/check.rs:1022:disable:disable PT-FL-01	disable	PT-FL-01	KILLED
+crates/ptile-axis/src/check.rs:1033:disable:disable PT-FL-05	disable	PT-FL-05	KILLED
+crates/ptile-axis/src/check.rs:1032:invert:invert guard@1032	invert	PT-FL-05	KILLED
+crates/ptile-axis/src/check.rs:1030:invert:invert guard@1030	invert	PT-FL-05	KILLED
+crates/ptile-axis/src/check.rs:1035:cmp:>=->>@1035:31	cmp	PT-FL-05	KILLED
+crates/ptile-axis/src/check.rs:1035:invert:invert guard@1035	invert	PT-FL-05	KILLED
+crates/ptile-axis/src/check.rs:1036:disable:disable PT-FL-05	disable	PT-FL-05	KILLED
+crates/ptile-axis/src/check.rs:1035:cmp:>=->>@1035:59	cmp	PT-FL-05	KILLED
+crates/ptile-axis/src/check.rs:1044:disable:disable PT-FL-07	disable	PT-FL-07	KILLED
+crates/ptile-axis/src/check.rs:1043:invert:invert guard@1043	invert	PT-FL-07	KILLED
+crates/ptile-axis/src/check.rs:1035:logic:||->&&@1035:53	logic	PT-FL-05	KILLED
+crates/ptile-axis/src/check.rs:1041:invert:invert guard@1041	invert	PT-FL-07	KILLED
+crates/ptile-axis/src/check.rs:1050:disable:disable PT-FL-06	disable	PT-FL-06	KILLED
+crates/ptile-axis/src/check.rs:1053:invert:invert guard@1053	invert	PT-ER-01	KILLED
+crates/ptile-axis/src/check.rs:1054:disable:disable PT-ER-01	disable	PT-ER-01	KILLED
+crates/ptile-axis/src/check.rs:1053:logic:&&->||@1053:19	logic	PT-ER-01	KILLED

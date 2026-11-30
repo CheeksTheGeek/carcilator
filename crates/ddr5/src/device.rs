@@ -1442,7 +1442,7 @@ impl Device {
         }
         let (nras, nrtp, nwr) = (self.nck("tRAS"), self.mr.rtp_nck().unwrap_or(self.nck("tRTP")).max(self.nck("tRTP")), self.mr.wr_nck().unwrap_or(self.nck("tWR")).max(self.nck("tWR")));
         self.need(Rule::tRAS, b.t_act, nras, "ACT to PRE");
-        let maxras = self.tm.trefi_ps(self.mr.fgr(), false) * self.tm.tras_max_refi;
+        let maxras = self.tm.trefi_ps(false, false) * self.tm.tras_max_refi; // 5 x tREFI1 also in FGR mode (Tables 467-475)
         let maxras = self.lit("tRAS_max_ps", maxras);
         if b.t_act != NONE && self.now - b.t_act > maxras {
             self.v(Rule::tRAS_max, format!("row open {} ps (max 5 x tREFI1 = {maxras} ps)", self.now - b.t_act));
@@ -1821,7 +1821,7 @@ impl Device {
         let off = t - e.exp;
         let pre = self.mr.wpre_tck().unwrap_or(2);
         // preamble pulses precede the data start by 2 UI (a '1' bit): a rising edge more than 1 UI before the window is a preamble pulse
-        if off < -half - ui {
+        if off <= -half - ui {
             return;
         }
         if off > half {
@@ -1831,7 +1831,7 @@ impl Device {
             self.finish_write_x(&e);
             return;
         }
-        if off < -half {
+        if off <= -half {
             // within one UI before the window start: could be the preamble pulse of a 2 tCK preamble; look for the data edge
             let past = self.dqs_level_at(0, t - 1);
             let _ = past;

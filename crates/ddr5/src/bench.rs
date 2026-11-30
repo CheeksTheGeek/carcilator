@@ -12,6 +12,7 @@ enum Ev {
     Reset(bool),
     Cs(bool),
     Ca(u16),
+    CaX,
     Dq(Bits),
     Dm(Bits),
     Dqs(Option<bool>),
@@ -32,6 +33,9 @@ pub struct Bench {
     last_ca: u16,
     rise_k: i64,
     opt_div: i64,
+    /// Test hooks: drive this write preamble length (tCK) instead of MR8's; make this write UI's DQ unknown.
+    pub wpre_override: Option<i64>,
+    pub x_ui: Option<usize>,
 }
 
 impl Bench {
@@ -43,7 +47,7 @@ impl Bench {
         // CS_n is low before RESET_n rises (tINIT2)
         let pins = PinsIn { cs_n: Bits::known(0), ..PinsIn::default() };
         let tck = cfg.tck_ps;
-        Bench { dev: Device::with_options(cfg, opt), tck, pins, log: vec![], cyc: 0, t: -1, ev: vec![], seq: 0, ck_hi: false, keep_log: true, last_ca: 0x3ff, rise_k: 0, opt_div: opt.init_div }
+        Bench { dev: Device::with_options(cfg, opt), tck, pins, log: vec![], cyc: 0, t: -1, ev: vec![], seq: 0, ck_hi: false, keep_log: true, last_ca: 0x3ff, rise_k: 0, opt_div: opt.init_div, wpre_override: None, x_ui: None }
     }
 
     pub fn rise(&self, cyc: i64) -> i64 {
@@ -99,6 +103,7 @@ impl Bench {
             Ev::Reset(v) => self.pins.reset_n = Bits::bit(v),
             Ev::Cs(v) => self.pins.cs_n = Bits::bit(!v),
             Ev::Ca(f) => self.pins.ca = Bits::known(f as u32),
+            Ev::CaX => self.pins.ca = Bits::x(14),
             Ev::Dq(b) => self.pins.dq = b,
             Ev::Dm(b) => self.pins.dm_n = b,
             Ev::Dqs(Some(l)) => {
@@ -133,6 +138,34 @@ impl Bench {
         self.last_ca = f;
         self.sched(t, Ev::Ca(f));
         self.cyc += 1;
+    }
+
+    /// One cycle with CS_n low and unknown CA.
+    pub fn cycle_ca_x(&mut self) {
+        let r = self.rise(self.cyc);
+        self.run_until(r - self.tck / 2 - 1);
+        let t = r - self.tck / 4;
+        self.sched(t, Ev::Cs(true));
+        self.sched(t, Ev::CaX);
+        self.cyc += 1;
+    }
+
+    /// A write with write CRC: `uis` (16 words) followed by the two CRC UIs computed per nibble (4.37.1); `corrupt` flips CRC bit 0.
+    pub fn wr_crc(&mut self, bank: BankAddr, col: u32, uis: &[u16], corrupt: bool) -> i64 {
+        let w = self.dev.config().width.bits();
+        let (mut c0, mut c1) = (0u16, 0u16);
+        for n in 0..w / 4 {
+            let c = crate::crc::crc8(crate::crc::nibble_data(uis, n, false)) as u16;
+            c0 |= (c & 0xf) << (4 * n);
+            c1 |= (c >> 4) << (4 * n);
+        }
+        if corrupt {
+            c0 ^= 1;
+        }
+        let mut all = uis.to_vec();
+        all.push(c0);
+        all.push(c1);
+        self.wr(bank, col, false, false, false, &all, None)
     }
 
     pub fn idle(&mut self, n: i64) {
@@ -238,7 +271,7 @@ impl Bench {
         let wl = self.dev.wl();
         let start = tcmd + wl * self.tck + dqs_off;
         let ui = self.tck / 2;
-        let pre = self.dev.mr.wpre_tck().unwrap_or(2);
+        let pre = self.wpre_override.unwrap_or(self.dev.mr.wpre_tck().unwrap_or(2));
         let pat: Vec<bool> = match pre {
             2 => vec![false, false, true, false],
             3 => vec![false, false, false, false, true, false],
@@ -253,7 +286,8 @@ impl Bench {
         let n = uis.len() as i64;
         for k in 0..n {
             self.sched(start + k * ui, Ev::Dqs(Some(k % 2 == 0)));
-            self.sched(start + k * ui - ui / 2, Ev::Dq(Bits::known(uis[k as usize] as u32)));
+            let dq = if self.x_ui == Some(k as usize) { Bits::x(16) } else { Bits::known(uis[k as usize] as u32) };
+            self.sched(start + k * ui - ui / 2, Ev::Dq(dq));
             let d = dm.map_or(0xf_u8, |d| d[k as usize]);
             self.sched(start + k * ui - ui / 2, Ev::Dm(Bits::known((d & 3) as u32)));
         }

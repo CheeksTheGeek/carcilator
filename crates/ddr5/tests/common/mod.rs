@@ -79,7 +79,7 @@ pub struct Case {
 }
 
 pub fn finish(mut b: Bench) -> Vec<Violation> {
-    b.idle(40);
+    b.idle(120);
     b.run_until(b.rise(b.cyc));
     b.dev.take_violations()
 }

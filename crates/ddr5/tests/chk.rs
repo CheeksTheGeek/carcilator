@@ -65,3 +65,13 @@ fn power() {
 fn init() {
     run_cases(chk_cases::init::cases());
 }
+
+#[test]
+fn protocol() {
+    run_cases(chk_cases::protocol::cases());
+}
+
+#[test]
+fn feat() {
+    run_cases(chk_cases::feat::cases());
+}

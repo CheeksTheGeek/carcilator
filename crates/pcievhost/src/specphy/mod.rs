@@ -8,10 +8,12 @@
 
 pub mod block;
 pub mod flit;
+pub mod link;
 pub mod os;
 pub mod pam4;
 pub mod scrambler;
 pub mod stream;
+pub mod shell;
 pub mod tokens;
 
 /// Pin encoding of the spec-mode lane interface (10 bits per lane and symbol time, like the legacy `LinkIn`/`LinkOut`): bits 7:0
@@ -26,4 +28,52 @@ pub mod pins {
     pub fn unpack(v: u16) -> (u8, u8) {
         (((v >> 8) & 3) as u8, v as u8)
     }
+}
+
+/// Wrapper register (outside the C map and outside `link_opts` 202..211): reads 1 when the shell turned the spec-mode physical layer
+/// on for this node.
+pub const REG_EN: u32 = 240;
+/// Wrapper register: the coding mode the engine last published ([`PhyMode::to_reg`]).
+pub const REG_MODE: u32 = 241;
+
+/// The coding the engine is in, as published to the shell (the shim reads it every clock).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhyMode {
+    /// 128b/130b (or flit) coding on.
+    pub block: bool,
+    /// Generation of the committed data rate (3 = 8.0, 4 = 16.0, 5 = 32.0, 6 = 64.0 GT/s).
+    pub rate_gen: u8,
+    /// Flit Mode enabled.
+    pub flit: bool,
+    /// Transmitter precoding on / receiver de-precoding on (32 GT/s).
+    pub tx_precode: bool,
+    pub rx_precode: bool,
+}
+
+impl PhyMode {
+    pub fn to_reg(self) -> u32 {
+        u32::from(self.block) | (u32::from(self.rate_gen) & 0xF) << 1 | u32::from(self.flit) << 5 | u32::from(self.tx_precode) << 6 | u32::from(self.rx_precode) << 7
+    }
+
+    pub fn from_reg(v: u32) -> PhyMode {
+        PhyMode { block: v & 1 != 0, rate_gen: ((v >> 1) & 0xF) as u8, flit: v & 0x20 != 0, tx_precode: v & 0x40 != 0, rx_precode: v & 0x80 != 0 }
+    }
+}
+
+/// Called by the engine after every `configure_pcie`: with the shell's spec-mode flag on, the engine hands raw symbols to the shim
+/// (no engine scrambler / precoder in 128b/130b) and publishes its coding mode.
+pub(crate) fn publish(e: &mut crate::node::Engine) {
+    let on = e.port.access_now(REG_EN, 0, false) != 0;
+    e.codec.spec_raw = on;
+    if !on {
+        return;
+    }
+    let m = PhyMode {
+        block: e.usrconf.use_128b130b != 0,
+        rate_gen: crate::ltssm_rate::ts_rate_to_gen(e.usrconf.data_rate) as u8,
+        flit: e.usrconf.flit_mode_enable != 0,
+        tx_precode: e.usrconf.tx_precode_on != 0,
+        rx_precode: e.usrconf.rx_deprecode_on != 0,
+    };
+    e.port.access_now(REG_MODE, m.to_reg(), true);
 }

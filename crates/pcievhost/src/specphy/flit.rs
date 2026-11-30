@@ -9,7 +9,7 @@ pub const FLIT_BYTES: usize = 256;
 /// Stripe one flit over `width` lanes: byte `k` goes to lane `k mod width` at symbol time `k div width`. `width` must divide 256
 /// (1, 2, 4, 8, 16).
 pub fn stripe(flit: &[u8; FLIT_BYTES], width: usize) -> Vec<Vec<u8>> {
-    assert!(width > 0 && FLIT_BYTES % width == 0, "flit does not stripe over {width} lanes");
+    assert!(width > 0 && FLIT_BYTES.is_multiple_of(width), "flit does not stripe over {width} lanes");
     let mut lanes = vec![Vec::with_capacity(FLIT_BYTES / width); width];
     for (k, &b) in flit.iter().enumerate() {
         lanes[k % width].push(b);

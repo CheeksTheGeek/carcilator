@@ -270,7 +270,7 @@ pub enum SkpError {
 
 /// Parse a received SKP OS (any of the 8..24 symbol lengths).
 pub fn parse_skp(s: &[u8], r: Rate) -> Result<SkpInfo, SkpError> {
-    if s.len() < 8 || s.len() > 24 || s.len() % 4 != 0 {
+    if s.len() < 8 || s.len() > 24 || !s.len().is_multiple_of(4) {
         return Err(SkpError::Length);
     }
     let n = s.len() / 4 - 1;

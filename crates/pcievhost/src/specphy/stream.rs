@@ -69,7 +69,7 @@ impl TxPacker {
 
     fn finish_tlp(&mut self, body: &[u8], nullified: bool) {
         // body = seq(2) + header + payload + LCRC
-        if body.len() < 2 + 4 || (body.len() - 2) % 4 != 0 {
+        if body.len() < 2 + 4 || !(body.len() - 2).is_multiple_of(4) {
             self.bad += 1;
             return;
         }
@@ -296,7 +296,7 @@ impl RxUnpacker {
                 self.st = Rx::Dllp { left: 6 };
             }
             Ok(tokens::Token::Stp { len_dw, seq }) => {
-                self.out.extend([legacy::STP, (seq >> 8) as u16 & 0xF, seq & 0xFF]);
+                self.out.extend([legacy::STP, (seq >> 8) & 0xF, seq & 0xFF]);
                 self.st = Rx::Tlp { left: len_dw as usize * 4 - 4 };
             }
             Ok(tokens::Token::Edb) => {
@@ -334,7 +334,7 @@ mod tests {
 
     /// A legacy TLP (STP seq body END) of `dw` DW of body incl. LCRC, as the engine drives it.
     fn tlp(seq: u16, dw: usize, fill: u8) -> Vec<u16> {
-        let mut v = vec![STP, (seq >> 8) as u16 & 0xF, seq & 0xFF];
+        let mut v = vec![STP, (seq >> 8) & 0xF, seq & 0xFF];
         v.extend((0..dw * 4).map(|i| (fill.wrapping_add(i as u8)) as u16));
         v.push(END);
         v
@@ -350,7 +350,7 @@ mod tests {
     /// Cut a symbol list into rows of `w`, padding with idle.
     fn rows(syms: &[u16], w: usize) -> Vec<Vec<u16>> {
         let mut s = syms.to_vec();
-        while s.len() % w != 0 {
+        while !s.len().is_multiple_of(w) {
             s.push(0);
         }
         s.chunks(w).map(|c| c.to_vec()).collect()
@@ -366,13 +366,11 @@ mod tests {
                     // DLLPs follow back to back or PAD-filled to the next DW boundary
                 }
                 legacy_stream.extend(dllp(k));
-                while legacy_stream.len() % w != 0 {
+                while !legacy_stream.len().is_multiple_of(w) {
                     legacy_stream.push(PAD);
                 }
             }
-            for _ in 0..(16 * w) {
-                legacy_stream.push(0);
-            }
+            legacy_stream.extend(std::iter::repeat_n(0, 16 * w));
             let mut tx = TxPacker::new(w);
             for r in rows(&legacy_stream, w) {
                 tx.push_row(&r, false);
@@ -409,7 +407,7 @@ mod tests {
         let mut s = vec![0u16; 16 * w - 8];
         s.extend(tlp(1, 1, 5)); // 3 + 4 + 1 = 8 symbols: the last two DW of the block
         let n = s.len();
-        s.resize(((n + w - 1) / w) * w + 16 * w, 0);
+        s.resize(n.div_ceil(w) * w + 16 * w, 0);
         for r in rows(&s, w) {
             tx.push_row(&r, false);
         }

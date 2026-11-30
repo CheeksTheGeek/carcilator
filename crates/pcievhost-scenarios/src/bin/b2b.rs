@@ -4,28 +4,55 @@
 //! partner's output of the previous edge), electrical idle wired straight through (node 1 sees node 0's write of the same
 //! edge, node 0 sees node 1's of the previous edge: the oracle's order). For fast debugging; the shipped path is Carcilator.
 //!
-//! Usage: b2b <scenario> [--edges N] [--reset-edge K] [--trace DIR]   (exits when a node finishes the simulation)
+//! Usage: b2b <scenario> [--edges N] [--reset-edge K] [--trace DIR] [--spec]   (exits when a node finishes the simulation)
 
 use pcievhost::bus::{Control, Params, PinsIn, PinsOut};
 use pcievhost::exec::Runner;
+use pcievhost::specphy::shell::SpecNode;
+
+enum N {
+    R(Runner),
+    S(Box<SpecNode>),
+}
+
+impl N {
+    fn clock(&mut self, p: PinsIn) -> PinsOut {
+        match self {
+            N::R(r) => r.clock(p),
+            N::S(s) => s.clock(p),
+        }
+    }
+}
+
 use std::io::Write as _;
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let scenario = args.next().unwrap_or_else(|| "usercode".into());
     let (mut edges, mut reset_edge, mut trace): (u64, u64, Option<String>) = (5_000_000, 3, None);
+    let mut spec = false;
+    let mut skp: Option<u32> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--edges" => edges = args.next().unwrap().parse().unwrap(),
             "--reset-edge" => reset_edge = args.next().unwrap().parse().unwrap(),
             "--trace" => trace = args.next(),
+            "--spec" => spec = true,
+            "--skp" => skp = args.next().and_then(|v| v.parse().ok()),
             _ => panic!("unknown argument {a}"),
         }
     }
     let mk = |node: u32| {
         let make = pcievhost_scenarios::program(&scenario, node).unwrap_or_else(|| panic!("no scenario {scenario}"));
         let params = Params { node, link_width: 16, endpoint: node, disable_scrambling: 0, disable_8b10b: 0 };
-        Runner::new(params, make)
+        let r = Runner::new(params, make);
+        if spec {
+            let mut sn = SpecNode::new(r, 16);
+            if let Some(k) = skp {
+                sn.link.skp_interval = k;
+            }
+            N::S(Box::new(sn))
+        } else { N::R(r) }
     };
     let mut n = [mk(0), mk(1)];
     let mut tr: Vec<Option<std::io::LineWriter<std::fs::File>>> = (0..2)
@@ -57,6 +84,11 @@ fn main() {
         for o in &last {
             if o.control != Control::Run {
                 println!("b2b: {:?} at edge {e}", o.control);
+                for (k, nn) in n.iter().enumerate() {
+                    if let N::S(sn) = nn {
+                        println!("spec node {k}: mode {:?} {:?} errors {:?}", sn.link.mode(), sn.link.stats, sn.link.errors);
+                    }
+                }
                 return;
             }
         }

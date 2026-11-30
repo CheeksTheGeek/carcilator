@@ -75,6 +75,8 @@ pub struct CodecState {
     pub gen3_tx: Gen3State,
     /// The node's receive Gen3 scrambler bank (C bank `GEN3_RX_BANK(node)`).
     pub gen3_rx: Gen3State,
+    /// Spec-mode physical layer on (`specphy`): in 128b/130b the engine hands raw symbols to the shim, which scrambles and precodes.
+    pub spec_raw: bool,
 }
 
 impl Default for CodecState {
@@ -90,6 +92,7 @@ impl Default for CodecState {
             lane0_only_ts_track: false,
             gen3_tx: Gen3State::default(),
             gen3_rx: Gen3State::default(),
+            spec_raw: false,
         }
     }
 }
@@ -208,7 +211,7 @@ pub fn encode(
     precode: i32,
 ) -> u32 {
     if use128b130b != 0 {
-        if in_packet != 0 && no_scramble == 0 && data <= 0xff {
+        if in_packet != 0 && no_scramble == 0 && data <= 0xff && !st.spec_raw {
             // Scramble first, then (Gen4/Gen5) precode the scrambled byte. When precoding is not negotiated this is
             // bit-identical to the plain Gen3 path.
             let mut s = gen3_scramble(data as u8, lane, &mut st.gen3_tx);
@@ -331,7 +334,7 @@ pub fn decode(
             st.last_lane0_sym = raw;
         }
 
-        if in_packet != 0 && !st.ts_active && no_scramble == 0 && raw <= 0xff {
+        if in_packet != 0 && !st.ts_active && no_scramble == 0 && raw <= 0xff && !st.spec_raw {
             // De-precode (Gen4/Gen5) before descrambling, the exact mirror of the TX scramble-then-precode order.
             // Pass-through when not negotiated.
             let mut r = raw as u8;

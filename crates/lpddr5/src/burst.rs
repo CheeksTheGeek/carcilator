@@ -38,15 +38,12 @@ impl Device {
             row,
             blk,
             mwr,
-            bl32,
             kind,
             dq: vec![(0, 0xffff); ui as usize],
             dmi: vec![(0, 3); ui as usize],
             par: vec![[(false, true); 2]; ui as usize],
             next: [0; 2],
-            lane_mask: self.lane_mask(),
             toggle_reported: false,
-            cy: self.cycle,
         };
         self.wr.push(w);
     }
@@ -62,12 +59,12 @@ impl Device {
             data.push((b.val as u16, b.unk as u16));
         }
         self.encode_read(&mut data, &mut dmi, lm);
-        self.rd.push(RdBurst { start_t, ui: n, data, dmi, lane_mask: lm, done_reported: false });
+        self.rd.push(RdBurst { start_t, ui: n, data, dmi, lane_mask: lm });
     }
 
     pub(crate) fn push_read(&mut self, start_t: u64, data: Vec<(u16, u16)>, dmi: Vec<u8>, lane_mask: u8) {
         let n = data.len() as u32;
-        self.rd.push(RdBurst { start_t, ui: n, data, dmi, lane_mask, done_reported: false });
+        self.rd.push(RdBurst { start_t, ui: n, data, dmi, lane_mask });
     }
 
     /// Read side DBI-DC (DMI high = byte inverted, at most four ones per byte, §7.4.10) and read link ECC parity on DMI (§7.7.8.4).
@@ -249,11 +246,11 @@ impl Device {
                     let d = ecc::decode_data(&mut beats, dc);
                     for b in 0..16 {
                         let e = &mut w.dq[chunk * 16 + b];
-                        e.0 = (e.0 & !0xff) | beats[b] as u16;
+                        e.0 = (e.0 & !(0xff << (8 * lane))) | (beats[b] as u16) << (8 * lane);
                     }
                     for b in 0..16 {
                         let e = &mut w.dmi[chunk * 16 + b];
-                        e.0 = (e.0 & !1) | ((dmv >> b) & 1) as u8;
+                        e.0 = (e.0 & !(1 << lane)) | (((dmv >> b) & 1) as u8) << lane;
                     }
                     match (d.status, st_m) {
                         (EccStatus::Ok, EccStatus::Ok) => {}
@@ -298,9 +295,6 @@ impl Device {
                 } else if dbi && dmi_unk {
                     unk |= 0xff << sh;
                 }
-            }
-            if (unk & 0xffff) != 0 && w.kind == WrKind::Mem {
-                // X data inside a write burst is a protocol error (the cells are stored X)
             }
             let mut lm = 0u8;
             for lane in 0..lanes {

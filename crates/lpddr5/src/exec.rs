@@ -448,13 +448,14 @@ impl Device {
                 }
             }
         }
-        // ---- data burst
+        // ---- data burst (the 8-bank architecture has BL32 only: RD / WR are the 32-beat commands there, Table 339)
+        let bl32 = bl32 || org == Org::B8;
         let wl = self.lat.wl as u64;
         let rl = self.lat.rl as u64;
         let (_, blmin, blmax) = self.bln(bl32, true);
         let t0 = self.t_rise.unwrap_or(self.now);
         let tck = self.tck_meas;
-        let col = ColCmd { cy, bank, wr: is_wr, mwr: is_mwr, bl32 };
+        let col = ColCmd { cy, bank, mwr: is_mwr, bl32 };
         let blk = self.block_of(c, bl32);
         let row = bk.row;
         if is_wr {

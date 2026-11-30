@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::int_plus_one, clippy::manual_is_multiple_of, clippy::too_many_arguments, clippy::collapsible_if, clippy::identity_op, clippy::assign_op_pattern, clippy::unnecessary_cast)]
 //! CHK-LPDDR5: for every rule of the registry a scenario builder `f(bad)`: with `bad = true` the scenario violates exactly that rule by one step,
 //! with `bad = false` it sits exactly at the limit and reports nothing. The gate at the bottom fails when a rule of `Rule::ALL` has no scenario and
 //! is not in the explicit gap list. Limits are taken from `Timings::pristine` (the unmutated values), so a mutated checker fails here.
@@ -408,14 +409,13 @@ fn s_x_data(bad: bool) -> Vec<Rule> {
     b.cas(true, false, false);
     let gc = b.gc;
     b.cmd(Cmd::Wr { bank: 1, c: 0, ap: false, bl32: false });
-    let mut d = pattern(3);
+    let d = pattern(3);
     if bad {
         // one UI with an undriven bit: schedule X by driving nothing at UI 5 (the bench's idle drive is X)
         b.sched_write(gc, &d);
         let n = 2 * b.ckr as u64;
         b.wdata.remove(&((gc + b.wl) * n + 5));
     } else {
-        d[0] = d[0];
         b.sched_write(gc, &d);
     }
     done(b)

@@ -163,3 +163,40 @@ fn cas_operand_table_202() {
     println!("kat_decode: {n} CAS operand combinations");
     assert!(n >= 11);
 }
+
+#[test]
+fn encode_is_the_inverse_of_decode() {
+    use lpddr5::encode::encode;
+    let mut n = 0;
+    for org in [Org::Bg, Org::B16, Org::B8] {
+        let cmds = [
+            Cmd::Pde,
+            Cmd::Act1 { bank: 5, row_hi: 0x5a },
+            Cmd::Act2 { row_lo: 0x6a5 },
+            Cmd::Pre { bank: Some(3) },
+            Cmd::Pre { bank: None },
+            Cmd::Ref { bank: Some(6) },
+            Cmd::Ref { bank: None },
+            Cmd::Rfm { bank: Some(2), sb0: true },
+            Cmd::Mwr { bank: 3, c: 0x2d, ap: true },
+            Cmd::Wr { bank: 3, c: 0x2d, ap: false, bl32: false },
+            Cmd::Rd { bank: 4, c: 0x15, ap: true, bl32: false, b4: false },
+            Cmd::Mpc(0x86),
+            Cmd::Sre { pd: false, dsm: true },
+            Cmd::Srx,
+            Cmd::Mrw1(0x45),
+            Cmd::Mrw2(0xa7),
+            Cmd::Mrr(0x21),
+            Cmd::Wff,
+            Cmd::Rff,
+            Cmd::Rdc,
+        ];
+        for c in cmds {
+            let (r1, f1) = encode(&c, org);
+            let d = decode(true, r1, f1, org).unwrap();
+            assert_eq!(d, c, "{org:?}");
+            n += 1;
+        }
+    }
+    println!("encode round trips: {n}");
+}

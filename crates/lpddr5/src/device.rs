@@ -84,7 +84,6 @@ pub enum Pm {
 pub(crate) struct ColCmd {
     pub cy: u64,
     pub bank: u8,
-    pub wr: bool,
     pub mwr: bool,
     pub bl32: bool,
 }
@@ -102,7 +101,6 @@ pub(crate) struct RdBurst {
     pub data: Vec<(u16, u16)>,
     pub dmi: Vec<u8>,
     pub lane_mask: u8,
-    pub done_reported: bool,
 }
 
 pub(crate) struct WrBurst {
@@ -112,15 +110,12 @@ pub(crate) struct WrBurst {
     pub row: u32,
     pub blk: u32,
     pub mwr: bool,
-    pub bl32: bool,
     pub kind: WrKind,
     pub dq: Vec<(u16, u16)>,
     pub dmi: Vec<(u8, u8)>,
     pub par: Vec<[(bool, bool); 2]>,
     pub next: [u32; 2],
-    pub lane_mask: u8,
     pub toggle_reported: bool,
-    pub cy: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -200,7 +195,6 @@ pub struct Device {
     pub(crate) ref_units: i64,
     pub(crate) ref_pb_cnt: u32,
     // power
-    pub(crate) pd_entry: u64,
     pub(crate) pd_entry_t: u64,
     pub(crate) pd_cs_hi_t: Option<u64>,
     pub(crate) pd_exit_t: Option<u64>,
@@ -232,7 +226,6 @@ pub struct Device {
     pub(crate) cbt: Option<crate::train::Cbt>,
     pub(crate) lvl_out: [Option<bool>; 2],
     pub(crate) lvl_entry_t: Option<u64>,
-    pub(crate) rdc_pending: bool,
     pub(crate) lvl: crate::train::Lvl,
     pub(crate) cbt_exit_cy: Option<u64>,
     pub(crate) prev_cmd_cy: Option<u64>,
@@ -326,7 +319,6 @@ impl Device {
             ref_start_t: 0,
             ref_units: 0,
             ref_pb_cnt: 0,
-            pd_entry: 0,
             pd_entry_t: 0,
             pd_cs_hi_t: None,
             pd_exit_t: None,
@@ -356,7 +348,6 @@ impl Device {
             cbt: None,
             lvl_out: [None; 2],
             lvl_entry_t: None,
-            rdc_pending: false,
             lvl: Default::default(),
             cbt_exit_cy: None,
             prev_cmd_cy: None,
@@ -506,10 +497,6 @@ impl Device {
 
     pub(crate) fn nck(&self, name: &str) -> u64 {
         self.tm.nck(name)
-    }
-
-    pub(crate) fn org(&self) -> Org {
-        self.mode.org
     }
 
     pub(crate) fn reset_state(&mut self) {

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::int_plus_one, clippy::manual_is_multiple_of, clippy::too_many_arguments, clippy::collapsible_if, clippy::identity_op, clippy::assign_op_pattern, clippy::unnecessary_cast)]
 //! CHK-LPDDR5 part B: initialization, clock, WCK2CK sync, power states, ZQ / FSP, training. Same contract as `chk.rs`: `f(true)` violates the rule by
 //! one step, `f(false)` sits exactly at the limit and reports nothing.
 
@@ -11,9 +12,6 @@ fn cfg() -> Config {
     cfg_for(Kind::L5, Width::X16, 1250)
 }
 
-fn hi(limit: u64, bad: bool) -> u64 {
-    limit + bad as u64
-}
 
 // ------------------------------------------------------------------ initialization
 struct Init {

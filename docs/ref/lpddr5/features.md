@@ -34,15 +34,17 @@ tRCD from ACT-2; tRAS; tRPab / tRPpb; tRRD (ACT-ACT different banks); tFAW (four
 primitive timing parameters (tRCD, tWR, ...), not table cells, so one violated limit reports one rule.
 
 ## Refresh and RFM (`§7.5`, `§7.7.5`)
-REFab / REFpb with the bank counter of Tables 235/236, tRFCab/tRFCpb/tpbR2pbR/tpbR2act, at most 8 postponed / pulled-in REFab and the burst rules of Table 239
-by MR4 multiplier. RFMab/RFMpb with tRFMab/tRFMpb; the model counts RAA per bank (RAAIMT/RAAMULT in MR27) and reports `RFM(required)` when RAAMULT x RAAIMT is
-exceeded without an RFM (defined here: the specification leaves the controller-side threshold check to the controller). DRFMpb is decoded and timed
-(tDRFMpb) but the adaptive/directed bounded-refresh configuration (Tables 325/326) is not modelled.
+REFab / REFpb with the bank counter of Tables 235/236 (REFpb addresses the pair n, n + 8 in BG / 16B mode), tRFCab/tRFCpb/tpbR2pbR/tpbR2act, at most 8
+postponed / pulled-in REFab (`tREFI_postpone`, counted in 1/8 REFab units; the ninth postponed one is the first violation). RFMab/RFMpb with
+tRFMab/tRFMpb when MR27 OP[0] = 1 (otherwise CA3 at F1 is ignored and the command is a REF); the model counts RAA per bank (RAAIMT/RAAMULT in MR27),
+REF and RFM decrement by RAAIMT (RAADEC = 1, defined here: MR57 is not modelled) and `RFM_RAAMMT` is reported for an ACT to a bank whose RAA counter has reached
+RAAMMT (`§7.7.5.1`). DRFMpb is decoded and treated as an RFMpb of one bank (tRFMpb, defined here); the adaptive / directed refresh configuration (Tables
+325/326) is not modelled.
 
 ## Self refresh, power down, deep sleep (`§7.5.4`, `§7.5.7`, `§7.5.8`)
-SRE (flags PD, DSM), tSR, tSRECK, tCKSSR, tXSR; SRX then the next SRE only after a refresh (`§7.5.3`); MRR/MRW/WFF/RFF/RDC/MPC allowed during tXSR
+SRE (flags PD, DSM), tSR (measured in time: the clock may be stopped), tXSR (tSRECK / tCKSSR are clock-stop windows, not simulated); SRX then the next SRE only after a refresh (`§7.5.3`); MRR/MRW/WFF/RFF/RDC/MPC allowed during tXSR
 (Table 243). PDE (CS low at R2) after tCMDPD of a valid command, tCSPD, tCSLCK, tCKCSH, exit by CS pulse (tCSH, tCSL, tCSCAL), tXP. Deep sleep entry tPDN, exit
-tXSR_DSM / tXDSM_XP, minimum duration tPDN_DSM (a shorter stay is `tPDN_DSM`, defined here as a reported violation).
+tXSR_DSM / tXDSM_XP, minimum duration tPDN_DSM (a shorter stay is reported as `tPDN_DSM`, defined here).
 
 ## Mode registers and FSP (`§6`, `§7.6`)
 MRW-1 (MA) + MRW-2 (OP), tMRW / tMRD; MRR returns the register on DQ[7:0] UI 0-7 after RL + tWCK2DQO (BL16). FSP-WR selects which of the three physical copies an MRW writes;
@@ -56,6 +58,8 @@ decoded (the entry command differs) but its exit/handshake timing is not modelle
 VREF(CA)/VREF(DQ) codes are recorded (MR12/14/15); no analog behaviour.
 
 ## Data, DBI, DMI, link ECC (`§7.4.9`, `§7.4.10`, `§7.7.8`)
-Masked write needs MWR; DMI = DM there (MR13 OP[5]=0). DBI-DC for writes (MR3 OP[7]) and reads (MR3 OP[6]); DMI is DBI. Link ECC (MR22 OP[5:4] write, OP[7:6]
-read) over the matrices of Tables 331/332 where extracted (UNRESOLVED: the matrix text is not transcribed here; the model implements single-bit-correct /
-double-detect over a [defined here] SEC-DED code and the DMI/RDQS parity bit, and reports `ECC(model)` as a note); write ECC error reporting through MR43-45.
+Masked write needs MWR; DMI = DM there (MR13 OP[5]=0, high = masked, defined here). DBI-DC for writes (MR3 OP[7]) and reads (MR3 OP[6]); DMI is DBI.
+Link ECC (MR22 OP[5:4] write, OP[7:6] read) over the matrices of Tables 331/332 (`crates/lpddr5/src/ecc_tables.rs` is generated from the specification
+numbers by `tools/lpddr5/gen_ecc.py`): the write parity stream on RDQS_t is decoded per BL16 and lane, a single-bit error is corrected, a double error is
+counted (`Device::ecc_errors()`); the read parity stream is driven on DMI. Write Data Copy / Write X / Read Data Copy (MR21 and the CAS operands) are accepted
+but have no data effect.

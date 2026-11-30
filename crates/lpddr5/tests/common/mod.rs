@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::int_plus_one, clippy::manual_is_multiple_of, clippy::too_many_arguments, clippy::collapsible_if, clippy::identity_op, clippy::assign_op_pattern, clippy::unnecessary_cast)]
 //! A minimal controller at the pins for the Rust tests: clock + WCK generation on the UI grid, every command through the Table 201 encoder, write data
 //! on the WCK crossings and read capture from the device's outputs. The reference for driving the model.
 #![allow(dead_code)]
@@ -39,6 +40,8 @@ pub struct Bench {
     pub skew_fall: i64,
     /// Keep CS high in the falling-edge slot (long CS pulses for the power-down exit).
     pub hold_cs: bool,
+    /// Shift (ps, |x| < 300) of the planned WCK edges against the UI grid (leveling tests).
+    pub wck_shift: i64,
 }
 
 pub fn cfg_for(kind: Kind, width: Width, tck: u64) -> Config {
@@ -77,6 +80,7 @@ impl Bench {
             wck_lvl: false,
             skew_fall: 0,
             hold_cs: false,
+            wck_shift: 0,
         };
         b.power_up();
         b.program(org, ckr);
@@ -113,6 +117,7 @@ impl Bench {
             wck_lvl: false,
             skew_fall: 0,
             hold_cs: false,
+            wck_shift: 0,
         }
     }
 
@@ -155,6 +160,8 @@ impl Bench {
                 t = (t as i64 + self.skew_fall) as u64;
             }
             let gui = self.gc * n + u;
+            let mut pending_wck = None;
+            let prev_pins = self.pins;
             if u == 0 {
                 self.pins.ck_t = Bits::known(1);
                 self.pins.ck_c = Bits::known(0);
@@ -172,8 +179,21 @@ impl Bench {
                 self.pins.wck_c = Bits::known(if hi { 0 } else { 3 });
             } else if self.wck_plan.iter().any(|&(f, c)| gui >= f && gui < f + c) {
                 self.wck_lvl = !self.wck_lvl;
-                self.pins.wck_t = Bits::known(if self.wck_lvl { 3 } else { 0 });
-                self.pins.wck_c = Bits::known(if self.wck_lvl { 0 } else { 3 });
+                let nt = Bits::known(if self.wck_lvl { 3 } else { 0 });
+                let nc = Bits::known(if self.wck_lvl { 0 } else { 3 });
+                if self.wck_shift == 0 {
+                    self.pins.wck_t = nt;
+                    self.pins.wck_c = nc;
+                } else if self.wck_shift < 0 {
+                    let mut early = prev_pins;
+                    early.wck_t = nt;
+                    early.wck_c = nc;
+                    self.dev.eval((t as i64 + self.wck_shift) as u64, &early);
+                    self.pins.wck_t = nt;
+                    self.pins.wck_c = nc;
+                } else {
+                    pending_wck = Some((nt, nc));
+                }
             }
             if let Some(&(dq, dmi, par, _)) = self.wdata.get(&gui) {
                 self.pins.dq = Bits::known(dq as u32);
@@ -191,6 +211,11 @@ impl Bench {
             if o.dq_oe != 0 || o.dmi_oe != 0 {
                 self.rlog.insert(gui, (o.dq, o.dmi, o.dq_oe, o.dmi_oe));
                 self.rdqs_log.insert(gui, (o.rdqs_t, o.rdqs_c));
+            }
+            if let Some((nt, nc)) = pending_wck {
+                self.pins.wck_t = nt;
+                self.pins.wck_c = nc;
+                self.dev.eval((t as i64 + self.wck_shift) as u64, &self.pins);
             }
         }
         self.t0 += self.tck;
@@ -376,6 +401,34 @@ impl Bench {
     pub fn open(&mut self, bank: u8, row: u32, settle: u64) {
         self.idle(settle);
         self.act(bank, row);
+    }
+
+    /// CAS(WS_WR) + WR / WR32 / MWR with explicit DQ, DMI and RDQS_t parity per UI (the burst goes out WL cycles after the command).
+    pub fn write_ex(&mut self, bank: u8, col: u8, bl32: bool, mwr: bool, data: &[u16], dmi: &[u8], par: &[u8]) {
+        self.cas(true, false, false);
+        let gc = self.gc;
+        if mwr {
+            self.cmd(Cmd::Mwr { bank, c: col, ap: false });
+        } else {
+            self.cmd(Cmd::Wr { bank, c: col, ap: false, bl32 });
+        }
+        let n = 2 * self.ckr as u64;
+        let base = (gc + self.wl) * n;
+        for (k, d) in data.iter().enumerate() {
+            self.wdata.insert(base + k as u64, (*d, dmi.get(k).copied().unwrap_or(0), par.get(k).copied().unwrap_or(0), 0));
+        }
+    }
+
+    /// CAS(WS_RD) + RD / RD32 and the captured (DQ, DMI) of every UI.
+    pub fn read_ex(&mut self, bank: u8, col: u8, bl32: bool) -> Vec<(Bits, Bits)> {
+        self.cas(false, true, false);
+        let gc = self.gc;
+        self.cmd(Cmd::Rd { bank, c: col, ap: false, bl32, b4: false });
+        let n = 2 * self.ckr as u64;
+        let base = (gc + self.rl) * n;
+        self.idle(self.rl + 12);
+        let ui = if bl32 || self.org == Org::B8 { 32 } else { 16 };
+        (0..ui).map(|k| self.rlog.get(&(base + k)).map(|e| (e.0, e.1)).unwrap_or((Bits::x(16), Bits::x(2)))).collect()
     }
 
     /// Run `n` cycles without commands.

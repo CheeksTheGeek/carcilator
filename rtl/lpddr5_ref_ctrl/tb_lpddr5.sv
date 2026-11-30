@@ -239,7 +239,8 @@ module tb;
   int pre_ok [0:15];
   int busy_cy [0:15];
   int raa [0:15];
-  int last_act = -1000, last_rd = -1000, last_wr = -1000, last_wr_n = 16, last_rd_n = 16;
+  int last_act = -1000, last_rd = -1000, last_wr = -1000, last_wr_n = 16, last_rd_n = 16, last_wr_bank = -1;
+  bit last_wr_mwr = 0, last_wr_bl32 = 0;
   int faw_h [0:3];
   int all_busy = 0;       // REFab / RFMab: no activate until this cycle
   int gate_cy = 0;        // no command before this cycle (MRW, ZQ, FSP switch, exits)
@@ -258,7 +259,7 @@ module tb;
     end
     for (int i = 0; i < 4; i++) faw_h[i] = -1000;
     all_busy = 0; gate_cy = 0; pbr_cy = -1000; pbr_n = -1; synced = 0; sync_until = -1; sync_wr = 0;
-    last_act = -1000; last_rd = -1000; last_wr = -1000;
+    last_act = -1000; last_rd = -1000; last_wr = -1000; last_wr_bank = -1;
   endtask
 
   function automatic int max2(input int a, input int b);
@@ -532,6 +533,10 @@ module tb;
     t = max2(gate_cy, act2_cy[b] + ((kind == 1) ? P_TRCD_WR : P_TRCD));
     if (!is_wr) t = max2(t, last_wr + wl + last_wr_n + e_twtr_l + e_twtr);
     else t = max2(t, last_rd + rl + last_rd_n + P_TWCK2DQO - wl + f_wecc + 1);
+    // tCCDMW (JESD209-5C 7.4.9 Table 231): a masked write, or a write after one, to the same bank waits 4 x BL/n_max (5/2 x after a BL32 plain write);
+    // other banks are covered by the 16-cycle command spacing below
+    if (is_wr && (kind == 2 || last_wr_mwr) && last_wr_bank == b)
+      t = max2(t, last_wr + ((last_wr_bl32 && !last_wr_mwr) ? (5 * last_wr_n + 1) / 2 : 4 * last_wr_n));
     t = max2(t, ((last_wr > last_rd) ? last_wr : last_rd) + 16);
     wait_to(t);
     if (!sync_alive(!is_wr)) begin
@@ -541,7 +546,7 @@ module tb;
     blm = bl_max(bl32);
     if (is_wr) begin
       c_col(kind == 2 ? 2 : (bl32 && !B8_MODE ? 3 : 1), b, c, ap);
-      last_wr = cyc; last_wr_n = blm;
+      last_wr = cyc; last_wr_n = blm; last_wr_bank = b; last_wr_mwr = (kind == 2); last_wr_bl32 = bl32;
       pre_ok[b] = max2(pre_ok[b], cyc + wl + (bl32 ? P_BLN32_SAME_MIN : P_BLN16_SAME_MIN) + 1 + e_twr);
       synced = 1; sync_wr = 1; sync_until = cyc + wl + blm + P_WCKPST;
       drive_burst(n, kind == 2, f_wecc != 0);
@@ -677,6 +682,7 @@ module tb;
       if (tests & 4) rdc_fifo_test();
       if (tests & 8) traffic(ntxn);
       if (tests & 128) refresh_soak();
+      if (tests & 256) mwr_spacing_test();
       if (tests & 16) power_states();
       if (tests & 32) fsp_switch_test();
     end
@@ -695,6 +701,24 @@ module tb;
     end
     n_tests = n_tests + 1;
     say($sformatf("refresh soak: %0d rounds, %0d refresh commands", rounds, n_refs - target));
+  endtask
+
+  // masked-write spacing (TESTS bit 8, 0x100): back-to-back writes to one bank where the first or the second is a MWR, after a BL32 write and
+  // after a BL16 one (tCCDMW, JESD209-5C 7.4.9 Table 231). The soak found the controller issuing MWR 16 clocks after a BL32 write, 4 short of 5/2 x BL/n.
+  task automatic mwr_spacing_test();
+    for (int rep = 0; rep < 6; rep++) begin
+      int b;
+      b = (rep * 5) % NBANK;
+      t_write(b, 0, 0, 0, 0);          // plain write (BL32 when the feature is on)
+      t_write(b, 0, 2, 1, 0);          // MWR right after it
+      t_write(b, 0, 0, 0, 0);          // write right after a MWR
+      t_write(b, 0, 2, 1, 0);
+      t_write(b, 0, 4, 1, 0);          // MWR after MWR
+      t_write(b, 0, 5, 0, 0);          // BL16 write, then MWR
+      t_write(b, 0, 7, 1, 0);
+    end
+    if (is_any_open()) do_prea();
+    n_tests = n_tests + 1;
   endtask
 
   task automatic finish_up();
@@ -838,7 +862,7 @@ module tb;
       wait_to(gate_cy);
       if (!sync_alive(0) || 1) c_cas(1, 0, 0, 0);
       cmd(7'h60, 0);
-      last_wr = cyc;
+      last_wr = cyc; last_wr_bank = -1;
       drive_burst(16, 0, 0);
       synced = 1; sync_wr = 1; sync_until = cyc + wl + P_BLN16_SAME_MAX + P_WCKPST;
       wait_to(cyc + wl + 24);

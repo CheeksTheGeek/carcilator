@@ -43,7 +43,7 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     d=$S/$label
     # shellcheck disable=SC2086
     if ! build "$d" "$kind" "$w" "$grade" "$tck" "$ckr" "$org" "$d" -d "$dens" $rest; then echo "$label: BUILD FAILED (see $d.build.log)"; continue; fi
-    timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN="$NTXN" +TESTS=7f +FEAT="$feat" > "$d.run.log" 2>&1
+    timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN="$NTXN" +TESTS=17f +FEAT="$feat" > "$d.run.log" 2>&1
     pass=$(grep -m1 '^LPDDR5: PASS' "$d.run.log")
     viol=$(grep -m1 '^LPDDR5 VIOLATIONS:' "$d.run.log")
     if [ -n "$pass" ] && [ "$viol" = "LPDDR5 VIOLATIONS: 0" ]; then echo "$label: $pass; $viol"; else echo "$label: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fi

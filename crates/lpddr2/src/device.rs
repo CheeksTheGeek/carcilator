@@ -600,7 +600,8 @@ impl Device {
                 let hi = self.t_fall - self.t_rise;
                 let lo = t - self.t_fall;
                 let tck = self.tm().tck_ps as u64;
-                let min_pulse = self.tm().tch_abs_min_ps;
+                // the boot clock (tCKb) is judged against its own period
+                let min_pulse = if (self.tm().tckb_min_ps..=self.tm().tckb_max_ps).contains(&period) { self.tm().tch_abs_min_ps.min(period * 43 / 100) } else { self.tm().tch_abs_min_ps };
                 if hi < min_pulse {
                     self.viol(Rule::tCH_abs, format!("high pulse {hi} ps < {min_pulse} ps"));
                 }

@@ -7,44 +7,12 @@
 mod chk_cases;
 mod common;
 
-use chk_cases::Case;
 use lpddr2::Rule;
 use std::collections::BTreeSet;
 
-/// Run the cases of `rules` (all when empty); returns (positive scenarios, negative scenarios) and panics on any mismatch.
-fn run(cases: &[Case]) -> (usize, usize) {
-    let mut failures = Vec::new();
-    let (mut npos, mut nneg) = (0, 0);
-    for c in cases {
-        let pos = (c.f)(false);
-        let neg = (c.f)(true);
-        if pos.is_empty() || neg.is_empty() {
-            failures.push(format!("{}: no {} scenario", c.rule.name(), if pos.is_empty() { "positive" } else { "negative" }));
-        }
-        npos += pos.len();
-        nneg += neg.len();
-        for tb in &pos {
-            if !tb.viols.is_empty() {
-                failures.push(format!("{} positive [{}] (at the limit) reported:\n{}", c.rule.name(), tb.label, tb.fmt_viol()));
-            }
-        }
-        for tb in &neg {
-            let mut want: BTreeSet<Rule> = BTreeSet::from([c.rule]);
-            want.extend(c.shadow.iter().copied());
-            want.extend(tb.shadow.iter().copied());
-            if tb.rules() != want {
-                failures.push(format!("{} negative [{}] (one step inside) reported {:?}, want {:?}:\n{}", c.rule.name(), tb.label, tb.rules(), want, tb.fmt_viol()));
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{} CHK failures:\n{}", failures.len(), failures.join("\n"));
-    (npos, nneg)
-}
-
 fn run_rules(names: &[Rule]) {
-    let all: Vec<Case> = chk_cases::all().into_iter().filter(|c| names.contains(&c.rule)).collect();
-    let (p, n) = run(&all);
-    eprintln!("CHK: {} rules, {p} positive + {n} negative scenarios", all.len());
+    let (n, p, q) = chk_cases::run_rules(names);
+    eprintln!("CHK: {n} rules, {p} positive + {q} negative scenarios");
 }
 
 macro_rules! group {

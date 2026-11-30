@@ -44,3 +44,41 @@ pub fn all() -> Vec<Case> {
     nvmcases::cases(&mut v);
     v
 }
+
+/// Run the cases (positive: nothing reported; negative: exactly the rule and its shadows); returns (positive, negative) scenario counts.
+pub fn run(cases: &[Case]) -> (usize, usize) {
+    use std::collections::BTreeSet;
+    let mut failures = Vec::new();
+    let (mut npos, mut nneg) = (0, 0);
+    for c in cases {
+        let pos = (c.f)(false);
+        let neg = (c.f)(true);
+        if pos.is_empty() || neg.is_empty() {
+            failures.push(format!("{}: no {} scenario", c.rule.name(), if pos.is_empty() { "positive" } else { "negative" }));
+        }
+        npos += pos.len();
+        nneg += neg.len();
+        for tb in &pos {
+            if !tb.viols.is_empty() {
+                failures.push(format!("{} positive [{}] (at the limit) reported:\n{}", c.rule.name(), tb.label, tb.fmt_viol()));
+            }
+        }
+        for tb in &neg {
+            let mut want: BTreeSet<Rule> = BTreeSet::from([c.rule]);
+            want.extend(c.shadow.iter().copied());
+            want.extend(tb.shadow.iter().copied());
+            if tb.rules() != want {
+                failures.push(format!("{} negative [{}] (one step inside) reported {:?}, want {:?}:\n{}", c.rule.name(), tb.label, tb.rules(), want, tb.fmt_viol()));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} CHK failures:\n{}", failures.len(), failures.join("\n"));
+    (npos, nneg)
+}
+
+/// The cases of `names`: (rules, positive scenarios, negative scenarios).
+pub fn run_rules(names: &[Rule]) -> (usize, usize, usize) {
+    let all: Vec<Case> = all().into_iter().filter(|c| names.contains(&c.rule)).collect();
+    let (p, n) = run(&all);
+    (all.len(), p, n)
+}

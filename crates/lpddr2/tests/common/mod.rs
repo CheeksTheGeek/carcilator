@@ -54,7 +54,15 @@ pub fn cfg(kind: Kind, width: Width, density: Density, rate: u32, tck: u32) -> C
 }
 
 /// The tCK(avg) minimum of a bin in ps.
+/// A floor for every clock period of the bench (0 = the bin's own minimum): the exact-clock suite (`tests/exact.rs`) runs the CHK cases on
+/// slower clocks at which a limit in ps sits one ps above a whole number of clocks.
+pub static TCK_FLOOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 pub fn tck_of(rate: u32) -> u32 {
+    tck_bin(rate).max(TCK_FLOOR.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn tck_bin(rate: u32) -> u32 {
     match rate {
         1066 => 1875,
         933 => 2150,
@@ -278,7 +286,7 @@ impl Tb {
         let tm = self.dev.timings().clone();
         // the boot part runs at a 20 ns clock (tCKb), then the clock changes to the configured tCK(avg) (5.16)
         let fast = self.tck;
-        let slow = 20_000u64;
+        let slow = 20_000u64.max(fast + 2_000);
         self.set_tck(slow);
         // CKE low for 8 clocks of the boot clock (160 ns >= tINIT1), then high
         let mut n: u64 = 8;

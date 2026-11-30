@@ -63,8 +63,9 @@ pub enum Cmd {
 }
 
 /// Decode a command from the command pins of the CK_t edge and the two (ABI-corrected) halves.
-/// `refpb`: MR8 A3 (PER-BANK REFRESH enabled). `adt`: address training mode (only the SDR command pins decide READ).
-pub fn decode(cs_n: bool, ras_n: bool, cas_n: bool, we_n: bool, f: Half, s: Half, refpb: bool, adt: bool) -> Cmd {
+/// `pins`: CS_n, RAS_n, CAS_n, WE_n. `refpb`: MR8 A3 (PER-BANK REFRESH enabled). `adt`: address training mode (only the SDR command pins decide READ).
+pub fn decode(pins: [bool; 4], f: Half, s: Half, refpb: bool, adt: bool) -> Cmd {
+    let [cs_n, ras_n, cas_n, we_n] = pins;
     if cs_n {
         return Cmd::Des;
     }
@@ -131,7 +132,7 @@ pub fn decode(cs_n: bool, ras_n: bool, cas_n: bool, we_n: bool, f: Half, s: Half
 /// Op-code A0..A11 of an MRS: A8..A11 from the first half, A0..A7 from the second (MR15 is SDR: only the first half counts, the
 /// caller masks it).
 pub fn mrs_opcode(f: Half, s: Half) -> u16 {
-    ((s.0 & 0xFF) as u16) | (f.pin(P_A8) as u16) << 8 | (f.pin(P_A9) as u16) << 9 | (f.pin(P_A10) as u16) << 10 | (f.pin(P_A11) as u16) << 11
+    (s.0 & 0xFF) | (f.pin(P_A8) as u16) << 8 | (f.pin(P_A9) as u16) << 9 | (f.pin(P_A10) as u16) << 10 | (f.pin(P_A11) as u16) << 11
 }
 
 /// Apply address bus inversion to a half: the nine pins are inverted when ABI is on and ABI_n was sampled low.

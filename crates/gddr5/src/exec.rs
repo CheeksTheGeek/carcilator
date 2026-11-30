@@ -200,12 +200,10 @@ impl Device {
                 }
             }
             15 => {
-                if ch(10) {
-                    if new & 0x400 != 0 {
-                        self.enter_adt();
-                    } else {
-                        self.exit_adt();
-                    }
+                if ch(10) && new & 0x400 != 0 {
+                    self.enter_adt();
+                } else if ch(10) {
+                    self.exit_adt();
                 }
             }
             _ => {}
@@ -214,18 +212,6 @@ impl Device {
     }
 
     // ------------------------------------------------------------------------------------------------ row commands
-    fn pre_checks_rw(&mut self, bank: usize, ap_kind_write: Option<bool>) -> bool {
-        let _ = ap_kind_write;
-        if bank >= self.banks.len() {
-            self.report(Rule::addr_range, format!("bank {bank} does not exist in this density"));
-            return false;
-        }
-        if !self.mr.written[0] {
-            self.report(Rule::mr_unset, "READ / WRITE before MR0 was programmed".into());
-        }
-        true
-    }
-
     fn do_act(&mut self, bank: usize, row: u32) {
         let t = self.t;
         if !self.check_geometry(bank, Some(row), None) {
@@ -243,8 +229,7 @@ impl Device {
         if let Some((pre_at, wr)) = ap {
             let trp = self.tp("tRP");
             let rule = if wr { Rule::tDAL } else { Rule::tRP };
-            let lim = if wr { trp } else { trp };
-            self.chk(rule, Some(pre_at), lim, "ACTIVE during auto precharge");
+            self.chk(rule, Some(pre_at), trp, "ACTIVE during auto precharge");
         } else if row_open {
             self.report(Rule::state_act_open, format!("ACTIVE to bank {bank} with row {:#x} still open", self.banks[bank].row.unwrap()));
         } else {
@@ -632,6 +617,14 @@ impl Device {
             Power::PowerDown { .. } => {
                 let tpd = self.tp("tPD");
                 self.chk(Rule::tPD, self.t_pde, tpd, "power-down duration");
+                let maxpd = self.tim.max_ps("tPDmax");
+                if let Some(e) = self.t_pde
+                    && (t as i64 - e as i64) > maxpd
+                    && !self.reported_pdmax
+                {
+                    self.reported_pdmax = true;
+                    self.report(Rule::tPD_max, format!("{} ps in power-down, tPD(max) = {maxpd} ps", t as i64 - e as i64));
+                }
                 self.t_pdx = Some(t);
             }
             Power::SelfRefresh => {

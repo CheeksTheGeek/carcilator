@@ -58,7 +58,6 @@ pub(crate) enum WKind {
 
 #[derive(Clone, Debug)]
 pub(crate) struct WrBurst {
-    pub cmd_t: u64,
     pub start: i64,
     pub kind: WKind,
     pub got: [u8; 2],
@@ -168,12 +167,12 @@ impl Device {
         }
         let lv = [crate::device::clk(p.wck01_t, p.wck01_c), crate::device::clk(p.wck23_t, p.wck23_c)];
         let _ = prev;
-        for pair in 0..2 {
+        for (pair, &now) in lv.iter().enumerate() {
             let old = self.wck.lvl[pair];
-            if lv[pair].is_some() {
-                self.wck.lvl[pair] = lv[pair];
+            if now.is_some() {
+                self.wck.lvl[pair] = now;
             }
-            if let (Some(a), Some(b)) = (old, lv[pair])
+            if let (Some(a), Some(b)) = (old, now)
                 && a != b
             {
                 self.crossing(pair, b, p);
@@ -238,7 +237,6 @@ impl Device {
             inhibit = [0; 8];
         }
         let w = WrBurst {
-            cmd_t: t,
             start: t as i64 + wl_ps,
             kind,
             got: [0; 2],
@@ -303,7 +301,7 @@ impl Device {
                     w.dq[uu].0 = (w.dq[uu].0 & !m) | v;
                     w.dq[uu].1 = (w.dq[uu].1 & !m) | unk;
                     let bit = 1u8 << lane;
-                    let dv = (p.dbi_n.val as u8 & bit) | 0;
+                    let dv = p.dbi_n.val as u8 & bit;
                     w.dbi[uu].0 = (w.dbi[uu].0 & !bit) | dv;
                     w.dbi[uu].1 = (w.dbi[uu].1 & !bit) | (p.dbi_n.unk as u8 & bit);
                     if (unk != 0 || (p.dbi_n.unk as u8 & bit != 0 && w.wdbi)) && !w.x_reported {
@@ -557,13 +555,13 @@ impl Device {
             let n = self.eng.fifo.len();
             let wp = self.eng.wp;
             let mut ent = [FifoLane::default(); 4];
-            for lane in 0..4 {
+            for e in ent.iter_mut() {
                 for u in 0..8 {
                     for pin in 0..8 {
-                        ent[lane].dq[pin] |= (self.eng.scratch[u].dq[pin] & 1) << u;
+                        e.dq[pin] |= (self.eng.scratch[u].dq[pin] & 1) << u;
                     }
-                    ent[lane].dbi |= (self.eng.scratch[u].dbi & 1) << u;
-                    ent[lane].edc |= (self.eng.scratch[u].edc & 1) << u;
+                    e.dbi |= (self.eng.scratch[u].dbi & 1) << u;
+                    e.edc |= (self.eng.scratch[u].edc & 1) << u;
                 }
             }
             self.eng.fifo[wp] = ent;
@@ -584,18 +582,18 @@ impl Device {
         let mut dq = [(0u32, 0u32); 8];
         let mut dbi = [(0u8, 0u8); 8];
         for u in 0..8 {
-            for lane in 0..4 {
+            for (lane, e) in ent.iter().enumerate() {
                 if (self.cfg.byte_mask() >> lane) & 1 == 0 {
                     continue;
                 }
                 for pin in 0..8 {
-                    let b = (ent[lane].dq[pin] >> u) & 1;
-                    let x = ((ent[lane].dq_unk[pin] >> u) & 1) | !set as u8;
+                    let b = (e.dq[pin] >> u) & 1;
+                    let x = ((e.dq_unk[pin] >> u) & 1) | !set as u8;
                     dq[u].0 |= (b as u32) << (8 * lane + pin);
                     dq[u].1 |= (x as u32) << (8 * lane + pin);
                 }
-                dbi[u].0 |= ((ent[lane].dbi >> u) & 1) << lane;
-                dbi[u].1 |= (((ent[lane].dbi_unk >> u) & 1) | !set as u8) << lane;
+                dbi[u].0 |= ((e.dbi >> u) & 1) << lane;
+                dbi[u].1 |= (((e.dbi_unk >> u) & 1) | !set as u8) << lane;
             }
         }
         let rdbi = self.mr.rdbi();

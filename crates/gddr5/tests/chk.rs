@@ -8,6 +8,7 @@ use common::*;
 use gddr5::{Bits, Config, Density, Mask, Rule, Width};
 use std::collections::BTreeSet;
 
+type CaseFn = Box<dyn Fn(&mut Ctl, bool)>;
 struct Case {
     rule: Rule,
     name: &'static str,
@@ -17,7 +18,7 @@ struct Case {
     raw: bool,
     /// The positive run may report other rules (only the case's own rule must be absent).
     lenient: bool,
-    f: Box<dyn Fn(&mut Ctl, bool)>,
+    f: CaseFn,
 }
 
 fn lim(c: &Ctl, n: &str) -> i64 {
@@ -196,7 +197,17 @@ fn cases() -> Vec<Case> {
     });
 
     // ------------------------------------------------------------------------------------------------ initialization (raw)
-    fn raw_up(c: &mut Ctl, rise_abs: Option<u64>, rise_adj: i64, cke_hi_adj: i64, cke_lo_edge_adj: i64, strap: Option<bool>, mf: Option<bool>, first_adj: i64, first: C) {
+    #[derive(Default)]
+    struct Up {
+        rise_abs: Option<u64>,
+        cke_hi_adj: i64,
+        strap: Option<bool>,
+        mf: Option<bool>,
+        first_adj: i64,
+    }
+    fn raw_up(c: &mut Ctl, up: Up, first: C) {
+        let Up { rise_abs, cke_hi_adj, strap, mf, first_adj } = up;
+        let (rise_adj, cke_lo_edge_adj) = (0i64, 0i64);
         let tck = c.tck;
         let ats = lim(c, "tATS");
         let ath = lim(c, "tATH");
@@ -210,7 +221,7 @@ fn cases() -> Vec<Case> {
         };
         let k = if rise_abs.is_some() { ((rise as i64 - ats + fast as i64) as u64).div_ceil(tck) * tck + 5 * tck } else { k0 };
         // CKE_n high (ODT select) tATS before RESET_n rising; low edge tATH after
-        c.push((rise as i64 - ats as i64 + cke_hi_adj) as u64, Ev::CkeN(true));
+        c.push((rise as i64 - ats + cke_hi_adj) as u64, Ev::CkeN(true));
         let edge = ((rise + ath as u64) / tck + 2) * tck; // a CK_t edge at least tATH after the rise
         let edge_adj = (edge as i64 + cke_lo_edge_adj) as u64;
         c.push(edge_adj - tck / 4, Ev::CkeN(false));
@@ -232,13 +243,13 @@ fn cases() -> Vec<Case> {
     case!(tINIT1, "RESET_n low time at power-up", raw, |c, neg| {
         assert!(fresh_raw(c));
         let fast = c.dev.config().opts.fast_init_ps.unwrap();
-        raw_up(c, Some(fast - neg as u64), 0, 0, 0, None, None, 0, C::PreAll);
+        raw_up(c, Up { rise_abs: Some(fast - neg as u64), ..Up::default() }, C::PreAll);
     });
     case!(tINIT2, "first command after power-up", raw, |c, neg| {
-        raw_up(c, None, 0, 0, 0, None, None, if neg { -1 } else { 0 }, C::PreAll);
+        raw_up(c, Up { first_adj: if neg { -1 } else { 0 }, ..Up::default() }, C::PreAll);
     });
     case!(tATS, "CKE_n setup before RESET_n", raw, |c, neg| {
-        raw_up(c, None, 0, if neg { 1 } else { 0 }, 0, None, None, 0, C::PreAll);
+        raw_up(c, Up { cke_hi_adj: neg as i64, ..Up::default() }, C::PreAll);
     });
     case!(tATH, "CKE_n hold after RESET_n", raw, |c, neg| {
         // CKE_n low at the first CK edge: tATH after the rise (positive), one ps earlier (negative: the rise moves 1 ps later)
@@ -256,22 +267,24 @@ fn cases() -> Vec<Case> {
         c.nop_until(edge + 20 * tck);
     });
     case!(init_cmd, "first command must be PRECHARGE ALL", raw, |c, neg| {
-        raw_up(c, None, 0, 0, 0, None, None, 0, if neg { C::Act { bank: 0, row: 0 } } else { C::PreAll });
+        raw_up(c, Up::default(), if neg { C::Act { bank: 0, row: 0 } } else { C::PreAll });
     });
     case!(cfg_strap, "x32 strap with an x16 configuration", raw, |c, neg| {
         // the configuration is x32: the strap pin low selects x16
-        raw_up(c, None, 0, 0, 0, if neg { Some(false) } else { None }, None, 0, C::PreAll);
+        raw_up(c, Up { strap: if neg { Some(false) } else { None }, ..Up::default() }, C::PreAll);
     });
     case!(cfg_strap, "MF strap", raw, |c, neg| {
-        raw_up(c, None, 0, 0, 0, None, if neg { Some(true) } else { None }, 0, C::PreAll);
+        raw_up(c, Up { mf: if neg { Some(true) } else { None }, ..Up::default() }, C::PreAll);
     });
     case!(tRES, "RESET_n low time with stable power", |c, neg| {
-        let t = c.slot + 2 * c.tck;
         let low = lim(c, "tRES") - neg as i64;
+        // the release falls in the middle of a clock cycle
+        let t = c.slot + 2 * c.tck + (c.tck / 2 + c.tck - low as u64 % c.tck) % c.tck;
         c.push(t, Ev::ResetN(false));
         c.push(t + 1000, Ev::CkeN(true));
         c.push(t + low as u64, Ev::ResetN(true));
-        c.push(t + low as u64 + 30_123, Ev::CkeN(false));
+        let edge = (t + low as u64).div_ceil(c.tck) * c.tck + 20 * c.tck;
+        c.push(edge - c.tck / 2, Ev::CkeN(false));
         c.nop_until((t + low as u64 + 200_000).div_ceil(c.tck) * c.tck);
     });
     case!(mr_unset, "ACTIVE before MR0", raw, |c, neg| {

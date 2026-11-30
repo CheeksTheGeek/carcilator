@@ -63,7 +63,6 @@ pub(crate) struct Pend {
     pub we_n: bool,
     pub first: Half,
     pub first_raw: u16,
-    pub cke_entry: bool,
 }
 
 /// Data-mask cycles still to be received after a masked WRITE.
@@ -119,7 +118,6 @@ pub struct Device {
     pub(crate) t_sre: Option<u64>,
     pub(crate) t_srx: Option<u64>,
     pub(crate) cpded_left: u8,
-    pub(crate) srx_clocks: u64,
     // ---- banks and sequencing
     pub(crate) banks: Vec<Bank>,
     pub(crate) act_hist: VecDeque<u64>,
@@ -150,8 +148,6 @@ pub struct Device {
     pub(crate) eng: crate::data::Engine,
     pub(crate) trained: bool,
     pub(crate) pll_reset_t: Option<u64>,
-    pub(crate) wck_stop_since: [Option<u64>; 2],
-    pub(crate) wck_reset_pending: [bool; 2],
     pub(crate) t_train_mrs: Option<u64>,
     pub(crate) out: PinsOut,
     pub(crate) adt_ad: Option<(u16, u16)>,
@@ -204,7 +200,6 @@ impl Device {
             t_sre: None,
             t_srx: None,
             cpded_left: 0,
-            srx_clocks: 0,
             banks: vec![Bank::default(); nb],
             act_hist: VecDeque::new(),
             t_last_act: None,
@@ -233,8 +228,6 @@ impl Device {
             eng: crate::data::Engine::new(&cfg),
             trained: false,
             pll_reset_t: None,
-            wck_stop_since: [None; 2],
-            wck_reset_pending: [false; 2],
             t_train_mrs: None,
             out: PinsOut::default(),
             adt_ad: None,
@@ -320,19 +313,6 @@ impl Device {
         }
     }
 
-    /// A literal of the checker (mutation hook).
-    pub(crate) fn lit(&self, key: &str, v: i64) -> i64 {
-        #[cfg(feature = "mutation")]
-        {
-            return v + crate::mutation::lit_delta(key);
-        }
-        #[cfg(not(feature = "mutation"))]
-        {
-            let _ = key;
-            v
-        }
-    }
-
     pub(crate) fn tp(&self, name: &str) -> i64 {
         self.tim.min_ps(name)
     }
@@ -383,11 +363,8 @@ impl Device {
                     self.enter_reset(t_ps);
                 }
             }
-            Some(true) => {
-                if self.phase != Phase::Run {
-                    self.release_reset(t_ps, p);
-                }
-            }
+            Some(true) if self.phase != Phase::Run => self.release_reset(t_ps, p),
+            Some(true) => {}
             None => {}
         }
         // ---- pin change times and hold checks
@@ -580,7 +557,7 @@ impl Device {
         let t = self.t;
         // clock period / pulse widths
         if let Some(prev) = self.t_rise {
-            let per = (t as i64 - prev as i64);
+            let per = t as i64 - prev as i64;
             let gap = per > 3 * self.tck();
             if gap {
                 self.edges_since_gap = 0;
@@ -595,8 +572,8 @@ impl Device {
                 }
             }
             if let Some(f) = self.t_fall.filter(|f| *f > prev) {
-                let tch = (f as i64 - prev as i64);
-                let tcl = (t as i64 - f as i64);
+                let tch = f as i64 - prev as i64;
+                let tcl = t as i64 - f as i64;
                 if !gap {
                     let lo_h = self.tim.min_ps("tCH") * self.cfg.tck_ps / self.cfg.tck_ps + self.mut_ps(Rule::tCH);
                     let lo_l = self.tim.min_ps("tCL") + self.mut_ps(Rule::tCL);
@@ -744,13 +721,13 @@ impl Device {
             if p.ad.unk & 0x1FF != 0 {
                 self.report(Rule::x_pin, "address pin X/Z in a data mask cycle".into());
             }
-            self.pend = Some(Pend { t, cs_n: true, ras_n: true, cas_n: true, we_n: true, first, first_raw: raw, cke_entry: false });
+            self.pend = Some(Pend { t, cs_n: true, ras_n: true, cas_n: true, we_n: true, first, first_raw: raw });
             return;
         }
         if !is_nop && p.ad.unk & 0x1FF != 0 {
             self.report(Rule::x_pin, "address pin X/Z at the CK_t rising edge".into());
         }
-        self.pend = Some(Pend { t, cs_n, ras_n, cas_n, we_n, first, first_raw: raw, cke_entry: false });
+        self.pend = Some(Pend { t, cs_n, ras_n, cas_n, we_n, first, first_raw: raw });
     }
 
     /// Refresh requirements checked on every CK edge.
@@ -840,7 +817,7 @@ impl Device {
                 return;
             }
         }
-        let cmd = command::decode(pd.cs_n, pd.ras_n, pd.cas_n, pd.we_n, pd.first, second, self.mr.refpb_enabled(), adt);
+        let cmd = command::decode([pd.cs_n, pd.ras_n, pd.cas_n, pd.we_n], pd.first, second, self.mr.refpb_enabled(), adt);
         self.settle();
         self.exec(pd.t, cmd, pd.first, second, pd.first_raw);
     }

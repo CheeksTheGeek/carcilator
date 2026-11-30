@@ -31,10 +31,6 @@ fn active_mask(c: &Ctl) -> u32 {
     (0..4).filter(|l| c.cfg.byte_mask() >> l & 1 == 1).fold(0, |a, l| a | 0xFF << (8 * l))
 }
 
-fn idle_for_row(c: &mut Ctl) {
-    c.nop(c.nck("tRC"));
-}
-
 /// ACT, WRITE, READ back, PRE: returns the data read.
 fn rt(c: &mut Ctl, bank: u32, row: u32, col: u32, w: &[u32; 8]) -> Vec<(u32, u32)> {
     c.cmd(C::Act { bank, row });

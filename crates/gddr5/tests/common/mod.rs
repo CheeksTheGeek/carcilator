@@ -81,10 +81,7 @@ impl Ctl {
     pub fn new(cfg: Config) -> Ctl {
         let tck = cfg.tck_ps as u64;
         let dev = Device::new(cfg.clone());
-        let mut pins = PinsIn::default();
-        pins.edc_strap = Bits::known((cfg.width == Width::X32) as u32);
-        pins.mf = Bits::known(cfg.mf as u32);
-        pins.cke_n = Bits::known(0);
+        let pins = PinsIn { edc_strap: Bits::known((cfg.width == Width::X32) as u32), mf: Bits::known(cfg.mf as u32), cke_n: Bits::known(0), ..PinsIn::default() };
         let mut c = Ctl {
             dev,
             pins,

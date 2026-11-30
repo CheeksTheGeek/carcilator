@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub mod ctx;
+pub mod extra;
 
 use hbm4::*;
 use std::collections::BTreeMap;
@@ -13,6 +14,9 @@ pub enum Chg {
     Reset(bool),
     Row(u64),
     RowX,
+    CkX,
+    ResetX,
+    WdqsX(usize),
     Col(u64),
     Apar(bool),
     Arfu(bool),
@@ -94,6 +98,8 @@ pub struct H {
     pub ck_off: Vec<(u64, u64)>,
     /// Half cycles at which R[9:0] is driven X.
     pub xrow: Vec<u64>,
+    /// How long before its CK edge the command / address pins change (fs); default a quarter clock.
+    pub ca_lead: Option<u64>,
 }
 
 pub fn cfg(stack: Stack, rate: u32) -> Config {
@@ -132,7 +138,16 @@ impl H {
             high_fs: None,
             ck_off: vec![],
             xrow: vec![],
+            ca_lead: None,
         }
+    }
+
+    /// Change the clock period from the next undelivered edge on.
+    pub fn retime_clock(&mut self, new_tck: u64) {
+        let e = self.edge(self.next_hc);
+        self.tck = new_tck;
+        self.ui = new_tck / 4;
+        self.t0 = e - self.next_hc * (new_tck / 2);
     }
 
     pub fn at(&mut self, t: u64, c: Chg) {
@@ -154,6 +169,16 @@ impl H {
             Chg::Reset(h) => self.p.reset_n = Bits::bit(h),
             Chg::Row(v) => self.p.r = Bits::known(v),
             Chg::RowX => self.p.r = Bits::x(10),
+            Chg::CkX => {
+                self.p.ck_t = Bits::x(1);
+                self.p.ck_c = Bits::x(1);
+            }
+            Chg::ResetX => self.p.reset_n = Bits::x(1),
+            Chg::WdqsX(pc) => {
+                let b = 1u64 << pc;
+                self.p.wdqs_t = Bits::new(self.p.wdqs_t.val, self.p.wdqs_t.unk | b);
+                self.p.wdqs_c = Bits::new(self.p.wdqs_c.val, self.p.wdqs_c.unk | b);
+            }
             Chg::Col(v) => self.p.c = Bits::known(v),
             Chg::Apar(v) => self.p.apar = Bits::bit(v),
             Chg::Arfu(v) => self.p.arfu = Bits::bit(v),
@@ -205,7 +230,7 @@ impl H {
             let (c0, c1) = self.col.remove(&hc).map(|x| (x.0, x.1)).unwrap_or((C_CNOP, 0));
             let cc = if hc % 2 == 0 { c0 } else { self.col_f(hc, c1) };
             // pins for the slot sampled by edge hc are set a quarter clock before it
-            let tp = et - half / 2;
+            let tp = et - self.ca_lead.unwrap_or(half / 2);
             if tp >= self.now {
                 if self.xrow.contains(&hc) {
                     self.at(tp, Chg::RowX);

@@ -121,13 +121,20 @@ impl Device {
         if dq | dbi | ecc | dpar != 0 {
             let snap = Snap { dq: p.dq, dbi: p.dbi, ecc: p.ecc, dpar: p.dpar };
             self.hist.push_back(crate::data::Change { t: self.now, dq, dbi, ecc, dpar, snap });
-            // tDIPW: a pulse narrower than 0.55 UI on a data pin inside a write window
+            // tDIPW: a pulse narrower than 0.55 UI on a data pin inside a write window (time since the previous change of any of the same pins)
             let w = self.t.tdipw_fs;
             if self.writes_pending() {
-                if let Some(prev) = self.hist.iter().rev().nth(1) {
-                    let hit = (prev.dq & dq != 0 || prev.dbi & dbi != 0 || prev.ecc & ecc != 0) && self.now - prev.t < w;
-                    if hit {
-                        self.report(Rule::tDIPW, None, format!("DQ/DBI/ECC pulse {} fs < tDIPW {w} fs", self.now - prev.t));
+                let cur = (dq, dbi, ecc);
+                let mut hit = None;
+                for prev in self.hist.iter().rev().skip(1) {
+                    if prev.dq & cur.0 != 0 || prev.dbi & cur.1 != 0 || prev.ecc & cur.2 != 0 {
+                        hit = Some(prev.t);
+                        break;
+                    }
+                }
+                if let Some(pt) = hit {
+                    if self.now - pt < w {
+                        self.report(Rule::tDIPW, None, format!("DQ/DBI/ECC pulse {} fs < tDIPW {w} fs", self.now - pt));
                     }
                 }
             }
@@ -162,7 +169,7 @@ impl Device {
         let dbim = 0xfu64 << (4 * pc);
         let eccm = 3u64 << (2 * pc);
         let pm = 1u64 << pc;
-        self.hist.iter().any(|c| c.t > from && c.t <= to && (c.dq & dqm != 0 || (wdbi && c.dbi & dbim != 0) || (md && c.ecc & eccm != 0) || (wpar && c.dpar & pm != 0)))
+        self.hist.iter().any(|c| c.t > from && c.t < to && (c.dq & dqm != 0 || (wdbi && c.dbi & dbim != 0) || (md && c.ecc & eccm != 0) || (wpar && c.dpar & pm != 0)))
     }
 
     // ---------------------------------------------------------------- WDQS
@@ -294,7 +301,8 @@ impl Device {
                 d.edges.pop_front();
             }
             let ui = self.t.ui_fs;
-            while d.rd.front().is_some_and(|b| now > b.t0 + b.pl_fs + 8 * ui + 2 * b.post_pulses as u64 * ui + 2 * ui) {
+            let keep_post = 2 * (self.t.twpst2 as u64).max(2 * 4) * ui;
+            while d.rd.front().is_some_and(|b| now > b.t0 + b.pl_fs + 8 * ui + keep_post + 4 * ui) {
                 d.rd.pop_front();
             }
         }

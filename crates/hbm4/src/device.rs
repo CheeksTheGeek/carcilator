@@ -553,6 +553,7 @@ impl Device {
             return;
         }
         self.on_edge(level.unwrap(), p);
+        self.first_edge_done = true;
         self.last_ck_change_t = self.now;
     }
 

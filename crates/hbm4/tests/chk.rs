@@ -13,6 +13,8 @@ use std::collections::BTreeSet;
 mod pd;
 #[path = "chk/ref.rs"]
 mod refr;
+#[path = "chk/pin.rs"]
+mod pin;
 
 pub type Case = (Rule, &'static [Rule], fn(&mut Ctx, bool));
 
@@ -179,6 +181,7 @@ fn cases() -> Vec<Case> {
     v.extend(pd::cases());
     v.extend(refr::cases());
     v.extend(refr::extra());
+    v.extend(pin::cases());
     v
 }
 
@@ -251,9 +254,7 @@ fn unreachable_limits_are_silent_at_the_earliest_legal_position() {
 
 #[test]
 fn catalogue() {
-    let (_, covered) = run(&[]);
-    let _ = covered;
     let have: BTreeSet<Rule> = cases().iter().map(|c| c.0).chain(pd::unreachable().iter().map(|c| c.0)).chain(refr::unreachable().iter().map(|c| c.0)).collect();
     let missing: Vec<&str> = Rule::ALL.iter().filter(|r| r.owner() == Owner::Core && !have.contains(r)).map(|r| r.name()).collect();
-    println!("rules without a case ({}): {:?}", missing.len(), missing);
+    assert!(missing.is_empty(), "rules without a case ({}): {:?}", missing.len(), missing);
 }

@@ -71,6 +71,9 @@ rules![
     ("PHY6-DLP-02", "Table 4-16 p.360", "A Payload flit with Replay Command 00b has a non-zero Flit Sequence Number"),
     ("PHY6-DLP-03", "Table 4-17 p.360", "Flit Usage 10b / 11b is reserved"),
     ("PHY6-DLP-04", "Table 4-16 p.360", "No IDLE flit after the first valid non-IDLE flit"),
+    ("PHY6-SKP-04", "Table 4-55 p.539, Fig 4-57 p.537", "The PHY Payload of a Control SKP OS repeats its header bits (type, port, retimer parities) in all four 16-bit groups and carries the 24-bit payload twice"),
+    ("PHY6-SKP-05", "Table 4-55 p.539, Fig 4-58 p.538", "A LFSR PHY Payload carries the lane's LFSR[22:0] and its even parity"),
+    ("PHY6-SKP-06", "Table 4-55 p.539", "The Port Parity bit is the even parity of the data bits sent on the lane since the previous SKP OS (the retimer parity bits copy it when no retimer is present)"),
     ("PHY6-TS-01", "4.2.5.1 p.426", "A 1b/1b TS0 / TS1 / TS2 repeats symbols 0..6 in symbols 8..14"),
     ("PHY6-TS-02", "Tables 4-28, 4-29 pp.425-426", "TS symbol 7 (15) is the byte-level even parity of symbols 0..6 (8..14) unless it is a DC Balance Symbol"),
     ("PHY6-TS-03", "4.2.3.1.2 p.343", "The scrambled symbols of a TS0 use only the NRZ levels 0 and 3 (units 00b and 10b)"),
@@ -967,11 +970,39 @@ impl Checker64 {
         }
     }
 
+    /// A Control SKP OS (`h`: lane 0's 40 bytes; the payload of every lane is read from the queues): pattern of Table 4-54, then the PHY
+    /// Payload of Table 4-55 per lane against this lane's scrambler and data parity.
     fn control_skp(&mut self, h: &[u8]) {
         let want = super::flit::skp_1b([0; 8]);
         if h[..32] != want[..32] {
             self.v("PHY6-SKP-03", format!("{:02x?}", &h[..32]));
         }
+        self.stats.skp_ctl += 1;
+        for l in 0..self.w {
+            let pb: Vec<u8> = self.q[l].iter().skip(32).take(8).copied().collect();
+            if pb.len() < 8 {
+                continue;
+            }
+            let pins: [u8; 8] = pb.try_into().unwrap();
+            // the payload bytes are unscrambled symbols: the pin byte is the symbol
+            match super::flit::SkpPayload::from_bytes(&pins) {
+                Err(e) => self.v("PHY6-SKP-04", format!("lane {l}: {e}")),
+                Ok(p) => {
+                    if p.lfsr_type {
+                        let st = self.dec.lfsr_state(l) & 0x7F_FFFF;
+                        let want = st | ((st.count_ones() & 1) << 23);
+                        if p.payload != want {
+                            self.v("PHY6-SKP-05", format!("lane {l}: carries {:06x}, scrambler {st:06x}", p.payload));
+                        }
+                    }
+                    let par = self.dec.data_parity(l);
+                    if p.port_parity != par || p.r1_parity != par || p.r2_parity != par {
+                        self.v("PHY6-SKP-06", format!("lane {l}: parity bits {}/{}/{} computed {par}", p.port_parity, p.r1_parity, p.r2_parity));
+                    }
+                }
+            }
+        }
+        self.dec.restart_parity();
     }
 
     fn flit(&mut self, f: &[u8; 256]) {
@@ -1016,7 +1047,7 @@ impl Checker64 {
 #[cfg(test)]
 mod tests {
     use super::super::block::{LaneCfg, LaneTx, SYNC_DATA, SYNC_OS};
-    use super::super::flit::{eieos_1b, eios_1b, sds_1b, skp_1b};
+    use super::super::flit::{eieos_1b, eios_1b, sds_1b};
     use super::super::flitio::{build_flit, Dlp, LaneEncoder};
     use super::super::link::{Row, SpecLink};
     use super::super::link6::Flit6Link;
@@ -1564,12 +1595,32 @@ mod tests {
             }
         }
 
+        /// A Control SKP OS with the real PHY Payload of every lane (its LFSR, the Port Parity since the last SKP); `f` may put a defect into
+        /// the 40 bytes of lane `l` before they go out.
+        fn ctl_skp_with(&mut self, f: &dyn Fn(usize, &mut [u8; 40])) {
+            let mut per: Vec<[u8; 40]> = (0..self.w).map(|l| self.enc.control_skp(l)).collect();
+            for (l, s) in per.iter_mut().enumerate() {
+                f(l, s);
+            }
+            for i in 0..40 {
+                let mut r = [0u16; 16];
+                for (l, p) in r.iter_mut().enumerate().take(self.w) {
+                    *p = self.enc.os_symbol(l, per[l][i], false) as u16;
+                }
+                self.rows.push(r);
+            }
+        }
+
+        fn ctl_skp(&mut self) {
+            self.ctl_skp_with(&|_, _| {});
+        }
+
         fn start(&mut self) {
             self.os(&eieos_1b(), true);
             self.enc.reset_lfsr();
             self.os(&sds_1b(), true);
             self.os(&sds_1b(), true);
-            self.os(&skp_1b([0; 8]), false);
+            self.ctl_skp();
         }
 
         fn run(&self) -> Checker64 {
@@ -1629,7 +1680,7 @@ mod tests {
         b.enc.reset_lfsr();
         b.os(&sds_1b(), true);
         b.os(&sds_1b(), true);
-        b.os(&skp_1b([0; 8]), false);
+        b.ctl_skp();
         b.flit(&payload(1));
         let mut bad = eieos_1b();
         bad[15] = 0xFE;
@@ -1648,7 +1699,7 @@ mod tests {
         let mut bad = sds_1b();
         bad[5] = 0x00;
         b.os(&bad, true);
-        b.os(&skp_1b([0; 8]), false);
+        b.ctl_skp();
         b.flit(&payload(1));
         only64(&b.run(), "PHY6-OS-02");
     }
@@ -1681,11 +1732,75 @@ mod tests {
         b.enc.reset_lfsr();
         b.os(&sds_1b(), true);
         b.os(&sds_1b(), true);
-        let mut s = skp_1b([0; 8]);
-        s[10] = 0x00;
-        b.os(&s, false);
+        b.ctl_skp_with(&|_, s| s[10] = 0x00);
         b.flit(&payload(1));
         only64(&b.run(), "PHY6-SKP-03");
+    }
+
+    #[test]
+    fn neg_phy6_skp_04_payload_not_replicated() {
+        let mut b = B6::new(4);
+        b.start();
+        b.flit(&payload(1));
+        // header bits of the third 16-bit group differ from the first
+        b.ctl_skp_with(&|l, s| {
+            if l == 1 {
+                s[32 + 5] ^= 0x10;
+            }
+        });
+        b.flit(&payload(2));
+        only64(&b.run(), "PHY6-SKP-04");
+    }
+
+    #[test]
+    fn neg_phy6_skp_05_lfsr_payload_is_not_the_lfsr() {
+        let mut b = B6::new(4);
+        b.start();
+        b.flit(&payload(1));
+        // flip bit 2 of the LFSR in both copies and keep the even parity bit consistent (payload bit 23 flips with it)
+        b.ctl_skp_with(&|l, s| {
+            if l == 2 {
+                let mut p: [u8; 8] = s[32..].try_into().unwrap();
+                let mut d = super::super::flit::SkpPayload::from_bytes(&p).unwrap();
+                d.payload ^= 0x80_0004;
+                p = d.to_bytes();
+                s[32..].copy_from_slice(&p);
+            }
+        });
+        b.flit(&payload(2));
+        only64(&b.run(), "PHY6-SKP-05");
+    }
+
+    #[test]
+    fn neg_phy6_skp_06_port_parity() {
+        let mut b = B6::new(4);
+        b.start();
+        b.flit(&payload(1));
+        b.flit(&payload(2));
+        b.ctl_skp_with(&|l, s| {
+            if l == 0 {
+                let mut d = super::super::flit::SkpPayload::from_bytes(&s[32..].try_into().unwrap()).unwrap();
+                d.port_parity ^= 1;
+                d.r1_parity ^= 1;
+                d.r2_parity ^= 1;
+                s[32..].copy_from_slice(&d.to_bytes());
+            }
+        });
+        b.flit(&payload(3));
+        only64(&b.run(), "PHY6-SKP-06");
+    }
+
+    #[test]
+    fn a_control_skp_payload_round_trips_and_follows_table_4_55() {
+        use super::super::flit::SkpPayload;
+        let p = SkpPayload::lfsr(0x5A_5A5A, 1);
+        let b = p.to_bytes();
+        assert_eq!(SkpPayload::from_bytes(&b), Ok(p));
+        // bit 0 = Phy Payload Type, replicated at bit 20, 40, 60; the payload sits at bits 19:4 and 31:24
+        let v = u64::from_le_bytes(b);
+        assert_eq!((v & 1, (v >> 20) & 1, (v >> 40) & 1, (v >> 60) & 1), (1, 1, 1, 1));
+        assert_eq!((v >> 4) & 0xFFFF, u64::from(p.payload & 0xFFFF));
+        assert_eq!((v >> 24) & 0xFF, u64::from(p.payload >> 16));
     }
 
     #[test]

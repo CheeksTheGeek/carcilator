@@ -52,6 +52,9 @@ and assert zero violations.
 | PHY6-DLP-02 | Table 4-16 p.360 | A Payload flit with Replay Command 00b has a non-zero Flit Sequence Number |
 | PHY6-DLP-03 | Table 4-17 p.360 | Flit Usage 10b / 11b is reserved |
 | PHY6-DLP-04 | Table 4-16 p.360 | No IDLE flit after the first valid non-IDLE flit |
+| PHY6-SKP-04 | Table 4-55 p.539, Fig 4-57 p.537 | The PHY Payload of a Control SKP OS repeats its header bits (type, port, retimer parities) in all four 16-bit groups and carries the 24-bit payload twice |
+| PHY6-SKP-05 | Table 4-55 p.539, Fig 4-58 p.538 | A LFSR PHY Payload carries the lane's LFSR[22:0] and its even parity |
+| PHY6-SKP-06 | Table 4-55 p.539 | The Port Parity bit is the even parity of the data bits sent on the lane since the previous SKP OS (the retimer parity bits copy it when no retimer is present) |
 | PHY6-TS-01 | 4.2.5.1 p.426 | A 1b/1b TS0 / TS1 / TS2 repeats symbols 0..6 in symbols 8..14 |
 | PHY6-TS-02 | Tables 4-28, 4-29 pp.425-426 | TS symbol 7 (15) is the byte-level even parity of symbols 0..6 (8..14) unless it is a DC Balance Symbol |
 | PHY6-TS-03 | 4.2.3.1.2 p.343 | The scrambled symbols of a TS0 use only the NRZ levels 0 and 3 (units 00b and 10b) |

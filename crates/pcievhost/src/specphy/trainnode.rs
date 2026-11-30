@@ -13,7 +13,7 @@
 use super::checker::{Checker128, Checker64, OsStats, Violation};
 use super::block::{LaneCfg, LaneRx, LaneTx, SYNC_DATA, SYNC_OS};
 use super::enc8::{k, Decoder, Encoder, Rx as Dx};
-use super::flit::{eieos_1b, eios_1b, infer_os, sds_1b, skp_1b, stripe, unstripe, Os1b};
+use super::flit::{eieos_1b, eios_1b, infer_os, sds_1b, skp_1b, stripe, unstripe, Os1b, SkpPayload};
 use super::flitio::{build_flit, pack_levels, parse_flit, unpack_levels, Dlp};
 use super::os::{self, OsKind, Rate};
 use super::pam4::{Pam4Rx, Pam4Tx};
@@ -76,6 +76,8 @@ struct Lane1 {
     tx: Pam4Tx,
     rx: Pam4Rx,
     dc: i32,
+    /// Even parity of the scrambled flit bits sent since the last SKP OS (Port Parity).
+    par: u8,
 }
 
 fn lvl(p: u8) -> i32 {
@@ -89,11 +91,21 @@ fn lvl(p: u8) -> i32 {
 
 impl Lane1 {
     fn new(l: usize) -> Lane1 {
-        Lane1 { lfsr: Lfsr::new(l), tx: Pam4Tx::new(false), rx: Pam4Rx::new(false), dc: 0 }
+        Lane1 { lfsr: Lfsr::new(l), tx: Pam4Tx::new(false), rx: Pam4Rx::new(false), dc: 0, par: 0 }
     }
 
     fn bal(pin: u8) -> i32 {
         (0..4).map(|k| 2 * lvl(pin >> (2 * k)) - 3).sum()
+    }
+
+    /// A flit symbol: scrambled, counted into the Port Parity, Gray coded, precoded.
+    fn tx_flit_sym(&mut self, b: u8) -> u8 {
+        let ks = self.lfsr.step();
+        let s = b ^ ks;
+        self.par ^= (s.count_ones() & 1) as u8;
+        let w = pack_levels(self.tx.symbol(s, true));
+        self.dc += Self::bal(w);
+        w
     }
 
     /// One transmitted symbol: the pin byte (four packed levels). The LFSR steps for every symbol of an OS.
@@ -578,7 +590,7 @@ impl TrainNode {
             TxOs::Idle => {
                 let f = self.flit_wire();
                 let lanes = stripe(&f, self.w);
-                let v: Vec<Vec<u8>> = lanes.iter().enumerate().map(|(l, bytes)| bytes.iter().map(|&b| self.l1tx[l].tx_sym(b, Sym1::Scrambled)).collect()).collect();
+                let v: Vec<Vec<u8>> = lanes.iter().enumerate().map(|(l, bytes)| bytes.iter().map(|&b| self.l1tx[l].tx_flit_sym(b)).collect()).collect();
                 // a flit steps the LFSR per symbol exactly like a scrambled data symbol
                 self.push_1b(v);
             }
@@ -587,9 +599,14 @@ impl TrainNode {
     }
 
     fn skp1(&mut self) {
-        let s = skp_1b([0; 8]);
-        // SKP: no LFSR advance, symbols not scrambled
-        let v: Vec<Vec<u8>> = (0..self.w).map(|l| s.iter().map(|&b| pack_levels(self.l1tx[l].tx.symbol(b, false))).collect()).collect();
+        // SKP: no LFSR advance, symbols not scrambled; the PHY Payload carries the lane's LFSR and the Port Parity (Table 4-55)
+        let v: Vec<Vec<u8>> = (0..self.w)
+            .map(|l| {
+                let p = SkpPayload::lfsr(self.l1tx[l].lfsr.state, self.l1tx[l].par);
+                self.l1tx[l].par = 0;
+                skp_1b(p.to_bytes()).iter().map(|&b| pack_levels(self.l1tx[l].tx.symbol(b, false))).collect()
+            })
+            .collect();
         self.push_1b(v);
         self.stats.tx_skp += 1;
     }

@@ -45,7 +45,7 @@ fn kat_crc_equals_the_polynomial_division() {
         assert_eq!(gddr5::crc::crc8_72(1u128 << i), crc_div(1u128 << i), "single bit {i}");
         assert_eq!(gddr5::crc::COLS[i], crc_div(1u128 << i));
     }
-    let (a, b) = (0x0123_4567_89AB_CDEF_01u128, 0xFEDC_BA98_7654_3210_FEu128);
+    let (a, b) = (0x0001_2345_6789_ABCD_EF01_u128, 0x00FE_DCBA_9876_5432_10FE_u128);
     assert_eq!(gddr5::crc::crc8_72(a ^ b), gddr5::crc::crc8_72(a) ^ gddr5::crc::crc8_72(b));
     // lane_crc packs D[8 pin + u] and D[64 + u]
     let mut dq = [0u8; 8];
@@ -157,7 +157,7 @@ fn kat_mode_register_fields() {
     let mut m = ModeRegisters::default();
     assert_eq!(m.reg[4] & 0xF, 0xF, "MR4 A3:A0 reset to 1111");
     // MR0: WLmrs A2:A0, CLmrs = 5 + A6:A3 (+16 with MR8 A0), WR = 4 + A11:A8 (+16 with MR8 A1)
-    m.reg[0] = 0b1001_0_0101_011;
+    m.reg[0] = 0b1001_0010_1011;
     assert_eq!(m.wlmrs(), 3);
     assert_eq!(m.clmrs(), 5 + 0b0101);
     assert_eq!(m.wr(), 4 + 0b1001);

@@ -524,7 +524,7 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
             }
         }
         Rule::PartNumberChars => {
-            for (i, v) in s.tail.mod_part.iter().enumerate().take(th(id, 0, 30) as usize) {
+            for (i, v) in s.tail.mod_part.iter().enumerate() {
                 let ranges: [(u8, u8); 9] = [(0x20, 0x20), (0x28, 0x28), (0x29, 0x29), (0x2D, 0x2D), (0x2E, 0x2E), (0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A)];
                 let ok = ranges.iter().enumerate().any(|(k, (lo, hi))| !sk(k as u32) && (*lo..=*hi).contains(v));
                 if !ok {

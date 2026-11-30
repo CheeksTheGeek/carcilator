@@ -4,7 +4,7 @@
 #   <ID>:off            the rule never reports            <ID>:on             the rule reports on every image
 #   <ID>:th:<i>:+1|-1   threshold i of the rule moved      <ID>:skip:<i>       sub-condition i of the rule deleted
 # `off` and `on` exist for every rule in the catalogue; th / skip targets are the hook call sites the test suites reach (list mode:
-# every `th` / `skip` call appends `<id> th|skip <i>` to SPD_MUTATE_LIST). For each mutant the fast test binaries (rules, part, hub, kats)
+# every `th` / `skip` call appends `<id> th|skip <i>` to SPD_MUTATE_LIST). For each mutant the fast test binaries (rules, part, hub, kats, devices)
 # run with SPD_MUTATE set: killed = some test fails, survived = all pass, n/a = the marker file shows the mutated spot was never reached.
 #
 #   tools/spd/mutate.sh <out.tsv> [worker core list, default "2 3 4 5"]
@@ -15,7 +15,7 @@ CORES=${2:-"2 3 4 5"}
 : "${CARGO_TARGET_DIR:?set CARGO_TARGET_DIR outside the repository}"
 export PATH=/root/.cargo/bin:$PATH
 cd "$(dirname "$0")/../.."
-SUITES="rules part hub kats"
+SUITES="rules part hub kats devices"
 declare -A BIN
 while read -r path; do
   n=$(basename "$path"); n=${n%%-*}; BIN[$n]=$path

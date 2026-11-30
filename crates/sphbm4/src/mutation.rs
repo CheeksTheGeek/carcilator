@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Test-only mutation hook (cargo feature `mutation`, off by default; see `tools/sphbm4/mutate.sh`).
 //!
-//! `SPHBM4_MUTATE=rule:<rule name>:<+1|-1>[:lo|:hi]` (`hi` = the upper limit of a two-sided rule) offsets the limit of ONE rule by +-1 unit (1 tick for the channel core's checks, 1 UI or
+//! `SPHBM4_MUTATE=rule:<rule name>:<+1|-1>[:lo|:hi] (or rule:<rule name>:hi:<+1|-1>)` (`hi` = the upper limit of a two-sided rule) offsets the limit of ONE rule by +-1 unit (1 tick for the channel core's checks, 1 UI or
 //! 1 fs-quantum for the PHY and the init timers; the unit is the one the check works in) at the moment the checker compares it.
 //! `SPHBM4_MUTATE_MARK=<file>` is touched the first time the mutated rule's limit is consulted, so the driver can tell a limit that no
 //! test configuration reaches (`n/a`) from a survivor. Without the feature or the variable nothing changes.
@@ -29,7 +29,7 @@ mod imp {
                     let rule = Rule::by_name(name).unwrap_or_else(|| panic!("SPHBM4_MUTATE: unknown rule {name}"));
                     Some(Spec { rule, delta: d.parse().unwrap_or_else(|_| panic!("bad delta {d}")), hi: false })
                 }
-                ["rule", name, d, "hi"] => {
+                ["rule", name, d, "hi"] | ["rule", name, "hi", d] => {
                     let rule = Rule::by_name(name).unwrap_or_else(|| panic!("SPHBM4_MUTATE: unknown rule {name}"));
                     Some(Spec { rule, delta: d.parse().unwrap_or_else(|_| panic!("bad delta {d}")), hi: true })
                 }

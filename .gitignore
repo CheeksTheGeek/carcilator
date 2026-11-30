@@ -73,3 +73,5 @@ tools/lpddr4/__pycache__/
 crates/hbm4-carc/Cargo.toml
 crates/hbm4-carc/Cargo.lock
 tools/hbm4/__pycache__/
+crates/sphbm4-carc/Cargo.toml
+crates/sphbm4-carc/Cargo.lock

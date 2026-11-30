@@ -41,6 +41,7 @@ fn all_cases() -> Vec<Case> {
 fn run_chk() {
     let cases = all_cases();
     let mut failures = Vec::new();
+    let mut clean_dominated: BTreeSet<Rule> = BTreeSet::new();
     for (i, (rule, shadow, f)) in cases.iter().enumerate() {
         let pos = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(false))) {
             Ok(h) => h,
@@ -53,6 +54,9 @@ fn run_chk() {
             let got = pos.rules();
             if got.contains(rule) || !got.iter().all(|g| shadow.contains(g)) {
                 failures.push(format!("#{i} {} positive (dominated limit) reported:\n{}", rule.id(), pos.fmt_viol()));
+            }
+            if got.is_empty() {
+                clean_dominated.insert(*rule);
             }
         } else if !pos.rules().is_empty() {
             failures.push(format!("#{i} {} positive (at the limit) reported:\n{}", rule.id(), pos.fmt_viol()));
@@ -73,6 +77,11 @@ fn run_chk() {
         let got = neg.rules();
         if !got.contains(rule) || !got.is_subset(&want) {
             failures.push(format!("#{i} {} negative (one step inside) reported {:?}, want {:?}:\n{}", rule.id(), got, want, neg.fmt_viol()));
+        }
+    }
+    for (r, _) in DOMINATED {
+        if !clean_dominated.contains(r) {
+            failures.push(format!("{}: no case reaches the limit with a clean (empty) positive", r.id()));
         }
     }
     assert!(failures.is_empty(), "{} CHK failures:\n{}", failures.len(), failures.join("\n"));

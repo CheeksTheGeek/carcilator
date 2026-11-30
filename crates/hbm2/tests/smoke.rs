@@ -52,14 +52,3 @@ fn write_read_pc() {
         }
     }
 }
-
-#[test]
-fn write_read_legacy() {
-    let mut h = ready(Variant::Hbm2, Mode::Legacy, "4Gb", "1.6G");
-    let n = h.act(0, 3, 0x55);
-    h.until(n + 20);
-    let data = WData { beats: (0..2).map(|i| (0..16).map(|l| (i * 32 + l + 1) as u8).collect()).collect(), ..Default::default() };
-    // BL4 is programmed in `ready` (bl4 true) with bank groups: legacy requires BL2 with bank groups enabled
-    let _ = data;
-    h.assert_clean();
-}

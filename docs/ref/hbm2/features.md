@@ -82,3 +82,12 @@ Unimplemented encodings behave as BYPASS (§13.2.3). WRST_n LOW: WIR = BYPASS, M
 ## Training (what HBM2 has)
 There is no write-leveling or MPR mechanism. Link training uses the loopback / MISR modes (§6.9): MR7 DWORD loopback (preset, LFSR read, register,
 MISR, LFSR compare) and the AWORD_MISR_CONFIG modes, read back through the functional read mux or the 1500 port.
+
+## Interpretations and dominated limits (checked by CHK-HBM2)
+- tCKTPH / tCKTPL are specified in units of tCKTP (Table 105), the parameter (20 ns MIN); the model applies 0.45 x tCKTP (9 ns), not 0.45 x the
+  instantaneous WRCK period, so that a gated or stretched WRCK is accepted (defined here: the table does not say which).
+- tCH / tCL (0.47-0.53 tCK) are measured against the period of the clock cycle that contains the pulse.
+- A WDQS edge is matched to the nearest strobe edge of its own polarity (tDQSS applies to rising and falling edges, Fig. 45); beyond +-0.5 tCK of the
+  nominal edge it counts as missing (`wdqs_missing`).
+- tDSS / tDSH (0.2 tCK) are dominated in HBM2 (tDQSS +-0.2 tCK with pulse widths >= 0.45 tCK keeps a falling edge >= 0.25 tCK from every CK rising
+  edge): the HBM2 negative cases name them next to the pulse width rule, and a clean at-the-limit positive exists only for HBM1 (tDQSS +-0.25 tCK).

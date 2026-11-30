@@ -2,7 +2,6 @@
 //! CHK cases: clock, input / data-in pin timing, power-up and reset, parity detection, IEEE 1500 port timing.
 
 use super::*;
-use hbm2::command::{ColCmd, RowCmd};
 use hbm2::{Bits, Mode, Options, Rule, Variant};
 
 /// A power-up sequence with controlled waits (all in ps / clocks). `edges`: stable clocks before CKE HIGH; `mrs_at`: cycles after the CKE HIGH cycle of
@@ -174,8 +173,35 @@ pub fn pin_cases() -> Vec<Case> {
     v.push(wr_case(Rule::tDQSH, &[Rule::tDSH], |o, c, _q, bad| o.fall_shift = -(500 - c.tdqsh) - bad as i64));
     v.push(wr_case(Rule::tDQSL, &[Rule::tDSS], |o, c, _q, bad| o.fall_shift = (500 - c.tdqsl) + bad as i64));
     // tDSS / tDSH: the falling WDQS edge at exactly tDSS before / tDSH after a CK rising edge (dominated, see chk.rs DOMINATED)
-    v.push(wr_case(Rule::tDSH, &[Rule::tDQSH, Rule::wdqs_missing], |o, c, _q, bad| o.fall_shift = -(500 - c.tdsh) - bad as i64));
-    v.push(wr_case(Rule::tDSS, &[Rule::tDQSL, Rule::wdqs_missing], |o, c, _q, bad| o.fall_shift = (500 - c.tdss) + bad as i64));
+    v.push(wr_case(Rule::tDSH, &[Rule::tDQSH, Rule::tDS, Rule::tDH, Rule::tDPW], |o, c, _q, bad| o.fall_shift = -(500 - c.tdsh) - bad as i64));
+    v.push(wr_case(Rule::tDSS, &[Rule::tDQSL, Rule::tDS, Rule::tDH, Rule::tDPW], |o, c, _q, bad| o.fall_shift = (500 - c.tdss) + bad as i64));
+    // HBM1 (tDQSS +-0.25 tCK): the strobe rising at the tDQSS limit with a 0.45 tCK pulse puts the falling edge exactly tDSH after / tDSS before a
+    // CK rising edge, so these two limits are reachable in isolation there (JESD235 Table 48)
+    let hbm1_wr = |rule: Rule, shadows: &'static [Rule], f: fn(&mut WOpts, &hbm2::device::Cks, i64, bool)| {
+        case_s(rule, shadows, move |bad| {
+            let mut h = mk(Variant::Hbm1, Mode::Legacy, "2Gb", "1.0G", &[("tRC", 20_000)], |s| {
+                s.bl4 = true;
+                s.bg = false;
+            });
+            let c = h.ch.cks().clone();
+            let a = act_at(&mut h, 40, 0, 0, 1);
+            h.until(a + 20);
+            let mut o = WOpts::default();
+            f(&mut o, &c, (h.tck / 2) as i64, bad);
+            let d = wdata(&h);
+            h.wr_opts(0, 0, 1, false, &d, &o);
+            settle(&mut h, 60);
+            h
+        })
+    };
+    v.push(hbm1_wr(Rule::tDSH, &[Rule::tDQSH, Rule::tDS, Rule::tDH, Rule::tDPW], |o, c, half, bad| {
+        o.shift_all = c.tdqss_min;
+        o.fall_shift = -(half + c.tdqss_min - c.tdsh) - bad as i64;
+    }));
+    v.push(hbm1_wr(Rule::tDSS, &[Rule::tDQSL, Rule::tDS, Rule::tDH, Rule::tDPW], |o, c, half, bad| {
+        o.shift_all = c.tdqss_max;
+        o.fall_shift = half - c.tdss - c.tdqss_max + bad as i64;
+    }));
     v.push(wr_case(Rule::tDPW, &[], |o, c, _q, bad| o.dq_late_beat = Some((1, 500 - c.tdpw + bad as i64))));
     v.push(wr_case(Rule::wdqs_missing, &[], |o, _c, _q, bad| o.no_strobe = bad));
     v.push(wr_case(Rule::wdqs_missing, &[], |o, _c, _q, bad| o.no_preamble = bad));
@@ -323,7 +349,3 @@ fn op_wir(op: u8) -> u16 {
     0x0f00 | op as u16
 }
 
-#[allow(dead_code)]
-fn unused() -> (RowCmd, ColCmd) {
-    (RowCmd::Rnop, ColCmd::Cnop)
-}

@@ -367,7 +367,13 @@ impl Harness {
         // data: beat i valid from edge(i) - q to edge(i) + q
         for i in 0..bl as usize {
             let late_beat = o.dq_late_beat.filter(|(b, _)| *b == i).map_or(0, |(_, l)| l);
-            let te = (edge(i as i64) as i64 - q as i64 + o.shift_all + o.shift_dq + o.dq_late + late_beat) as u64;
+            let mut te = (edge(i as i64) as i64 - q as i64 + o.shift_all + o.shift_dq + o.dq_late + late_beat) as u64;
+            if o.fall_shift != 0 {
+                // the strobe's falling edges are displaced: the data changes midway between the strobe edges around it so that setup and hold
+                // are equal on both sides
+                let strobe = |k: i64| edge(k) as i64 + o.shift_all + o.shift_dqs + if k.rem_euclid(2) == 1 { o.fall_shift } else { 0 };
+                te = ((strobe(i as i64 - 1) + strobe(i as i64)) / 2) as u64;
+            }
             let (bytes, dm, dbi, ecc) = (d.beats[i].clone(), d.dm.as_ref().map(|v| v[i].clone()), d.dbi.as_ref().map(|v| v[i].clone()), d.ecc.as_ref().map(|v| v[i].clone()));
             let xb = o.x_beat == Some(i);
             let par_bits: Vec<bool> = if self.pl == 0 {

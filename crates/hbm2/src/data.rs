@@ -391,9 +391,12 @@ impl Channel {
                 continue;
             }
             let half = b.tck / 2;
-            let i = ((now - b.t0) as f64 / half as f64).round() as i64;
+            // the nearest edge of the same polarity (WDQS rising edges are at even indices, falling edges at odd ones); a legal strobe edge is
+            // within tDQSS of its CK edge, and pulse widths of 0.45 tCK put a falling edge up to 0.3 tCK from nominal (HBM1: tDQSS +-0.25 tCK)
+            let x = (now - b.t0) as f64 / half as f64;
+            let i = if rising { 2.0 * (x / 2.0).round() } else { 2.0 * ((x - 1.0) / 2.0).round() + 1.0 } as i64;
             let exp = b.edge_t(i);
-            if (now - exp).abs() * 2 > half || rising != (i % 2 == 0) {
+            if (now - exp).abs() * 2 >= b.tck {
                 continue;
             }
             if i < -2 || i >= (b.bl + 2 * b.pl) as i64 {

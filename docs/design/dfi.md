@@ -62,8 +62,8 @@ order of s4.8.4 (up to `Rd` words per DFI clock, the first word on the word of t
 (`Handshakes`). Each has a Rust E2E (`crates/dfi-phy/tests/*_e2e.rs`): a clean run with both checkers silent and the data back, one-step faults caught by exactly their rule.
 
 **LPDDR6 and DFI 6.0.1.** DFI 6.0.1 does define LPDDR6: the CA bus mapping (s3.1.2.2, T16 / T17), the command timing reference (T54), the 1:1 / 1:2 and 1:2 / 1:4 diagrams
-(s4.3.5.2, F31 to F38), WCK control (F88, F89), CK synchronization (s4.20), ECC / EDC errors (T4, s3.10). It does NOT define a data packet: `dfi_wrdata` / `dfi_rddata` are
-"DFI Data Width" buses with side bands (T28, T31), the only "packet" in the text is the generic link CRC packet (F3), and no clause maps the 12 DQ x 24 beat packet of
+(s4.3.5.2, F31 to F38), WCK control (F88, F89), CK synchronization (s4.20), ECC / EDC errors (the feature list T3). It does NOT define a data packet: `dfi_wrdata` / `dfi_rddata` are
+"DFI Data Width" buses with side bands (T28, T31), the only "packet" in the text is the DDR5 data buffer link CRC packet (F3), and no clause maps the 12 DQ x 24 beat packet of
 JESD209-6 s2.4.2 onto them. Defined here: the controller forms the packet (`lpddr6::packet`) and a data phase carries two beats in pin order; the PHY does not
 interpret it. The 6.0.1 text says "CS is driven high for 2 DFI command cycles" for LPDDR6 (not the first clock only as for DDR5): rule DFI6-CA-1 follows it.
 

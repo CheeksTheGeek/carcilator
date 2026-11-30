@@ -1227,3 +1227,154 @@ fn reset_forgets_open_packets_and_credit() {
     tb.send(Interface::Cq, &cq_read4(c));
     tb.only(Rule::NpWithoutCredit);
 }
+
+// ------------------------------------------------------------------ limit pairs (mutation report docs/ref/pcie/mutation-report.md)
+
+fn has(tb: &Tb, r: Rule) -> bool {
+    tb.rules().contains(&r)
+}
+
+#[test]
+fn lim_io_address_below_4gb_up_to_the_top_bit() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::IoRead, 0x8000_0040, 1, &[], 0xf, 0));
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::IoRead, 0xffff_ffc0, 1, &[], 0xf, 0));
+    tb.clean();
+}
+
+#[test]
+fn lim_first_or_last_be_of_one_is_not_zero() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x1000, 2, &words(2, 1), 0x1, 0x1));
+    tb.clean();
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x1000, 2, &words(2, 1), 0x8, 0x8));
+    tb.clean();
+}
+
+#[test]
+fn lim_message_byte_enables_apply_to_data_messages_only() {
+    // a message without payload: its byte enables are not judged
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::Message, 0, 0, &[], 0, 0, 0x20 << 8));
+    assert!(!has(&tb, Rule::AtomicMsgBeNotOnes), "{:?}", tb.rules());
+    // one DWORD of message payload with the last BE clear is
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::Message, 0, 1, &words(1, 3), 0xf, 0, (0x50 << 8) | (4 << 24)));
+    assert!(has(&tb, Rule::AtomicMsgBeNotOnes), "{:?}", tb.rules());
+}
+
+#[test]
+fn lim_completion_lower_address_bit_zero_is_compared() {
+    // a 1-byte read of byte 1 (first_be 0010b): the first completion's Lower Address is 1, not 0
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemRead, 0x2000, 1, &[], 0x2, 0));
+    tb.send(Interface::Cc, &cc_pkt(c, 1, 1, 1, 0, 0, &words(1, 1)));
+    assert!(!has(&tb, Rule::CplFirstLowerAddr), "{:?}", tb.rules());
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemRead, 0x2000, 1, &[], 0x2, 0));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 1, 1, 0, 0, &words(1, 1)));
+    assert!(has(&tb, Rule::CplFirstLowerAddr), "{:?}", tb.rules());
+}
+
+#[test]
+fn lim_completion_without_data_has_lower_address_zero_in_bit_zero_too() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 0, 5, 0, &[]));
+    tb.clean();
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 1, 4, 0, 5, 0, &[]));
+    assert!(has(&tb, Rule::CplNoDataFields), "{:?}", tb.rules());
+}
+
+#[test]
+fn lim_descriptor_of_cc_and_rc_is_three_dwords() {
+    let c = cfg(Width::W64, Alignment::DwordAligned, false);
+    let mut tb = Tb::with(CheckerConfig::uniform(c));
+    let mut b = cc_pkt(c, 0, 4, 1, 5, 0, &words(1, 1));
+    b[0].tlast = true; // 2 of 3 descriptor DWs
+    tb.send(Interface::Cc, &b[..1]);
+    tb.only(Rule::DescriptorTruncated);
+    let mut tb = Tb::with(CheckerConfig::uniform(c));
+    let mut b = rc_pkt(c, 0, 4, 1, 5, true, 0, &words(1, 1));
+    b[0].tlast = true;
+    tb.send(Interface::Rc, &b[..1]);
+    tb.only(Rule::DescriptorTruncated);
+}
+
+#[test]
+fn lim_completion_dword_count_is_judged_from_the_byte_count_and_lower_address() {
+    // lower address 1, 4 bytes: bytes 1..=4 are in two DWORDs, so a count of 2 is right
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 1, 4, 2, 5, 0, &words(2, 1)));
+    assert!(!has(&tb, Rule::CplDwordCount), "{:?}", tb.rules());
+    // 40 bytes need 10 DWORDs: 11 is too many although 11 * 3 DWORDs < 40 bytes
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 40, 11, 5, 0, &words(11, 1)));
+    assert!(has(&tb, Rule::CplDwordCount), "{:?}", tb.rules());
+}
+
+#[test]
+fn lim_dword_count_field_is_eleven_bits_and_at_most_1024() {
+    for (count, bad) in [(1024usize, false), (1025, true), (2047, true)] {
+        let (mut tb, c) = w128();
+        tb.side.cfg_max_read_req = 5;
+        tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemRead, 0x1000_0000, count, &[], 0xf, 0xf, 1, 0));
+        assert_eq!(has(&tb, Rule::BadDwordCount), bad, "count {count}: {:?}", tb.rules());
+    }
+}
+
+#[test]
+fn lim_rq_4k_crossing_is_judged_on_the_dword_address_of_memory_requests() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemWrite, 0xff8, 2, &words(2, 1), 0xf, 0xf, 0, 0));
+    tb.clean();
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemWrite, 0xffc, 2, &words(2, 1), 0xf, 0xf, 0, 0));
+    tb.only(Rule::Rq4kCrossing);
+    // the address type bits of descriptor DW0 are not part of the address
+    let (mut tb, c) = w128();
+    let mut b = rq_pkt(c, RequestType::MemWrite, 0xff8, 2, &words(2, 1), 0xf, 0xf, 0, 0);
+    b[0].tdata[0] |= 1;
+    tb.send(Interface::Rq, &b);
+    assert!(!has(&tb, Rule::Rq4kCrossing), "{:?}", tb.rules());
+    // an I/O request or a zero-length one is not judged
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rq, &rq_pkt(c, RequestType::IoRead, 0xffc, 2, &[], 0xf, 0, 1, 0));
+    assert!(!has(&tb, Rule::Rq4kCrossing), "{:?}", tb.rules());
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rq, &rq_pkt(c, RequestType::MemRead, 0x1000, 0, &[], 0xf, 0xf, 1, 0));
+    assert!(!has(&tb, Rule::Rq4kCrossing), "{:?}", tb.rules());
+}
+
+#[test]
+fn lim_request_completed_is_judged_from_one_dword_up() {
+    // 4 bytes in one DWORD: the request is complete
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rc, &rc_pkt(c, 0, 4, 1, 3, false, 0, &words(1, 1)));
+    assert!(has(&tb, Rule::RcRequestCompleted), "{:?}", tb.rules());
+    // lower address 1, 4 bytes in one DWORD: 3 bytes delivered, not complete
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rc, &rc_pkt(c, 1, 4, 1, 3, false, 0, &words(1, 1)));
+    assert!(!has(&tb, Rule::RcRequestCompleted), "{:?}", tb.rules());
+    // 4096 bytes (Byte Count 0) in one completion of 1024 DWORDs: complete
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rc, &rc_pkt(c, 0, 0, 1024, 3, true, 0, &words(1024, 1)));
+    assert!(!has(&tb, Rule::RcRequestCompleted), "{:?}", tb.rules());
+}
+
+#[test]
+fn lim_sideband_limits_are_inclusive() {
+    let (mut tb, _) = w128();
+    tb.side.pcie_cq_np_req_count = 32;
+    tb.gap(1);
+    tb.clean();
+    let (mut tb, _) = w128();
+    tb.side.cfg_max_payload = 3;
+    tb.gap(1);
+    tb.clean();
+    let (mut tb, _) = w128();
+    tb.side.cfg_max_payload = 4;
+    tb.gap(1);
+    tb.only(Rule::CfgEncoding);
+}

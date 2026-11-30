@@ -23,7 +23,7 @@ RTL="$HERE/rtl/scemi"
 case "$KIND" in
   pipe)  FILES="$RTL/scemi_pipes.sv $RTL/crc_engine.sv $RTL/pipe_xactors.sv"; TB="$RTL/tb_pipe.sv"; DPI="$RTL/pipe_dpi.rs" ;;
   macro) FILES="$RTL/scemi_macros.sv $RTL/macro_dut.sv"; TB="$RTL/tb_macro.sv"; DPI="$RTL/macro_dpi.rs" ;;
-  func)  FILES="$RTL/scemi_func.sv $RTL/func_xactor.sv"; TB="$RTL/tb_func.sv"; DPI="$RTL/func_dpi.rs" ;;
+  func)  FILES="$RTL/scemi_func.sv $RTL/crc_engine.sv $RTL/func_xactor.sv"; TB="$RTL/tb_func.sv"; DPI="$RTL/func_dpi.rs" ;;
   *) echo "kind must be pipe|macro|func"; exit 1 ;;
 esac
 mkdir -p "$OUT"

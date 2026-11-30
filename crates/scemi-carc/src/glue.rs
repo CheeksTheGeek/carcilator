@@ -291,6 +291,19 @@ pub fn service(t: u64) {
     });
 }
 
+/// Account for and print violations found outside the pipe registry (the macro-based infrastructure).
+pub fn add_violations(vs: Vec<scemi::Violation>) {
+    with(|g| {
+        for v in vs {
+            g.total += 1;
+            if g.printed < PRINT_LIMIT {
+                g.printed += 1;
+                println!("SCEMI VIOLATION {v}");
+            }
+        }
+    });
+}
+
 /// `scemi_hdl_finish`: the end of the run: the final checks, the host threads are joined, the summary lines are printed.
 pub fn finish(t: u64) {
     let (world, cosim) = with(|g| {
@@ -303,6 +316,8 @@ pub fn finish(t: u64) {
     });
     let Some(world) = world else { return };
     world.finish();
+    scemi::mi::Infra::global().flush();
+    add_violations(scemi::mi::Infra::global().take_violations());
     if let Some(mut c) = cosim {
         let blocked = c.blocked();
         if !blocked.is_empty() {

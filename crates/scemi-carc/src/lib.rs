@@ -20,8 +20,14 @@
 //! (`scemi_pipe_hdl_notify_ok_to_receive` / `..._ok_to_send`) are made by the macro-generated wrappers, because Carcilator offers
 //! exports as methods of the context handle `cx` of the import that runs in the interface's scope.
 
+pub use scemi;
+
+pub mod func_glue;
+pub mod func_hosts;
 pub mod glue;
 pub mod hosts;
+pub mod mi_glue;
+pub mod mi_hosts;
 
 /// Bytes of one payload on the DPI wire (`SCEMI_PAYLOAD_MAX_BYTES`, default 512, in `rtl/scemi/scemi_pipes.sv`).
 pub const WIRE_BYTES: usize = 512;
@@ -157,6 +163,63 @@ macro_rules! scemi_dpi_out_pipe {
             if $crate::glue::sync(pid) {
                 cx.scemi_pipe_hdl_notify_ok_to_send();
             }
+        }
+    };
+}
+
+/// The DPI wrappers of the macro-based interface (`rtl/scemi/scemi_macros.sv`): registration, samples, the per edge step and the
+/// drives. Use together with `scemi_dpi_core!` (which supplies `scemi_hdl_init`, `scemi_hdl_finish`, `scemi_hdl_poll_done`).
+#[macro_export]
+macro_rules! scemi_dpi_mi {
+    () => {
+        pub fn scemi_mi_cfg(period_ps: u64) {
+            $crate::mi_glue::cfg(period_ps);
+        }
+        pub fn scemi_mi_reg_in(path: &str, width: i32) -> i32 {
+            $crate::mi_glue::reg_in(path, width)
+        }
+        pub fn scemi_mi_reg_out(path: &str, width: i32) -> i32 {
+            $crate::mi_glue::reg_out(path, width)
+        }
+        #[allow(clippy::too_many_arguments)]
+        pub fn scemi_mi_reg_clock(path: &str, num: i32, rn: i32, rd: i32, hi: i32, lo: i32, phase: i32, rc: i32) -> i32 {
+            $crate::mi_glue::reg_clock(path, num, rn, rd, hi, lo, phase, rc)
+        }
+        pub fn scemi_mi_reg_ctl(num: i32, path: &str) -> i32 {
+            $crate::mi_glue::reg_ctl(num, path)
+        }
+        pub fn scemi_mi_sample_in(id: i32, rr: bool, tr: bool, data: &carcilator_rt::native::bitvec::BitVec) {
+            $crate::mi_glue::sample_in(id, rr, tr, &$crate::mi_glue::words_of(data.val_plane(), 16));
+        }
+        pub fn scemi_mi_sample_out(id: i32, tr: bool, rr: bool, data: &carcilator_rt::native::bitvec::BitVec) {
+            $crate::mi_glue::sample_out(id, tr, rr, &$crate::mi_glue::words_of(data.val_plane(), 16));
+        }
+        pub fn scemi_mi_sample_ctl(id: i32, rdy: bool, rdyn: bool, en: bool, enn: bool, ureset: bool) {
+            $crate::mi_glue::sample_ctl(id, rdy, rdyn, en, enn, ureset);
+        }
+        pub fn scemi_mi_sample_clock(id: i32, creset: bool) {
+            $crate::mi_glue::sample_clock(id, creset);
+        }
+        pub fn scemi_mi_clock_edge(id: i32, t: u64, rising: bool) {
+            $crate::mi_glue::clock_edge(id, t, rising);
+        }
+        pub fn scemi_mi_step(e: u64, t: u64) {
+            $crate::mi_glue::step(e, t);
+        }
+        pub fn scemi_mi_drive_in(id: i32, tr: &mut bool, data: &mut carcilator_rt::native::bitvec::BitVec) {
+            let (t, words) = $crate::mi_glue::drive_in(id);
+            let plane = $crate::mi_glue::planes_of(&words, $crate::WIRE_BITS as usize / 64);
+            *tr = t;
+            *data = carcilator_rt::native::bitvec::BitVec::from_planes($crate::WIRE_BITS, &plane, &vec![0u64; plane.len()]);
+        }
+        pub fn scemi_mi_drive_out(id: i32) -> i32 {
+            $crate::mi_glue::drive_out(id)
+        }
+        pub fn scemi_mi_drive_ctl(id: i32, ureset: &mut bool, en_pos: &mut bool, en_neg: &mut bool) {
+            (*ureset, *en_pos, *en_neg) = $crate::mi_glue::drive_ctl(id);
+        }
+        pub fn scemi_mi_drive_clock(id: i32, creset: &mut bool, ureset: &mut bool, en_pos: &mut bool, en_neg: &mut bool, lvl_next: &mut bool) {
+            (*creset, *ureset, *en_pos, *en_neg, *lvl_next) = $crate::mi_glue::drive_clock(id);
         }
     };
 }

@@ -123,9 +123,6 @@ struct OutPort {
 struct ClockPortRt {
     spec: ClockSpec,
     creset_seen: Option<bool>,
-    edge_rise: bool,
-    edge_fall: bool,
-    last_rise_ps: u64,
 }
 
 struct Control {
@@ -180,6 +177,12 @@ struct Inner {
     reorder_done: bool,
     version_ok: bool,
     cycles_since_reset: u64,
+    /// Physical cclock edges per uclock cycle (cycle of an edge: the uclock edge at or before it).
+    edge_map: std::collections::HashMap<u64, Vec<(bool, bool)>>,
+    /// Observations of the cycles the monitor has not seen yet (it runs one edge behind, once every edge of a cycle is in).
+    pending_obs: VecDeque<(u64, u64, CycleObs)>,
+    /// Cycle stamps of delivered messages, to be checked once the monitor has seen their cycle: (move edge, stamp, port, time).
+    stamp_checks: Vec<(u64, u64, String, u64)>,
     host_wait: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -221,6 +224,9 @@ impl Infra {
                 reorder_done: false,
                 version_ok: true,
                 cycles_since_reset: 0,
+                edge_map: std::collections::HashMap::new(),
+                pending_obs: VecDeque::new(),
+                stamp_checks: Vec::new(),
                 host_wait: None,
             }),
             sink: Arc::new(Mutex::new(Violations::default())),
@@ -327,7 +333,7 @@ impl Infra {
     /// A `SceMiClockPort`. Returns the index of the clock.
     pub fn reg_clock_port(&self, spec: ClockSpec) -> usize {
         let mut g = self.lock();
-        g.clocks.push(ClockPortRt { spec, creset_seen: None, edge_rise: false, edge_fall: false, last_rise_ps: 0 });
+        g.clocks.push(ClockPortRt { spec, creset_seen: None });
         g.clocks.len() - 1
     }
     /// A `SceMiClockControl` instance of clock `clock_num` at `path`.
@@ -387,7 +393,15 @@ impl Infra {
         }
         let mon_specs_fixed: Vec<ClockSpec> = if broken { specs.iter().take(mon_specs.len()).cloned().collect() } else { mon_specs };
         g.engine = Some(ClockEngine::new(specs, cf));
-        g.mon = Some(ClockMon::new(mon_specs_fixed));
+        let mut mon = ClockMon::new(mon_specs_fixed);
+        // a later clock port with an already used ClockNum is a linker error: the monitor leaves it out
+        let nums: Vec<u32> = g.clocks.iter().map(|c| c.spec.num).collect();
+        for (i, n) in nums.iter().enumerate() {
+            if nums[..i].contains(n) {
+                mon.ignore(i);
+            }
+        }
+        g.mon = Some(mon);
         g.delivered_seq = vec![0; g.out_ports.len()];
     }
 
@@ -431,20 +445,21 @@ impl Infra {
             super::clock::Care::PosOnly => rising,
             super::clock::Care::NegOnly => !rising,
         };
-        if !aligned {
-            if active && t_ps > 0 {
-                let name = g.clocks[clock].spec.name.clone();
-                drop(g);
-                self.viol(MacroRule::ClkAlign, t_ps, &name, format!("{} edge of the cclock at {t_ps} ps is not on a uclock rising edge (5.2.4.5)", if rising { "rising" } else { "falling" }));
-            }
+        if !aligned && active && t_ps > 0 {
+            let name = g.clocks[clock].spec.name.clone();
+            self.viol(MacroRule::ClkAlign, t_ps, &name, format!("{} edge of the cclock at {t_ps} ps is not on a uclock rising edge (5.2.4.5)", if rising { "rising" } else { "falling" }));
+        }
+        if t_ps < first {
             return;
         }
-        let c = &mut g.clocks[clock];
+        let _ = aligned;
+        let nclk = g.clocks.len();
+        let cycle = (t_ps.saturating_sub(first)) / g.period_ps;
+        let e = g.edge_map.entry(cycle).or_insert_with(|| vec![(false, false); nclk]);
         if rising {
-            c.edge_rise = true;
-            c.last_rise_ps = t_ps;
+            e[clock].0 = true;
         } else {
-            c.edge_fall = true;
+            e[clock].1 = true;
         }
     }
 
@@ -478,21 +493,14 @@ impl Infra {
         }
         let creset_seen = g.clocks.iter().find_map(|c| c.creset_seen).unwrap_or(creset);
         let ureset_seen = g.controls.iter().find(|c| c.sampled).map_or(ureset_plan, |c| c.ureset);
-        let edges: Vec<(bool, bool)> = g.clocks.iter().map(|c| (c.edge_rise, c.edge_fall)).collect();
         for c in g.clocks.iter_mut() {
-            c.edge_rise = false;
-            c.edge_fall = false;
             c.creset_seen = None;
         }
-        let obs = CycleObs { creset: creset_seen, ureset: ureset_seen, ready, en, edge: edges };
-        {
-            let mut v = Violations::default();
-            if let Some(mon) = g.mon.as_mut() {
-                mon.observe(e, t_ps, &obs, &mut v);
-            }
-            for x in v.take() {
-                self.viol_rule(x);
-            }
+        let obs = CycleObs { creset: creset_seen, ureset: ureset_seen, ready, en, edge: Vec::new() };
+        g.pending_obs.push_back((e, t_ps, obs));
+        // the monitor sees cycle e - 1 now: every cclock edge reported at or after its uclock edge (also a late one) is in
+        if g.pending_obs.len() >= 2 {
+            self.monitor_one(&mut g);
         }
         if !ureset_seen {
             g.ureset_seen_low = true;
@@ -509,6 +517,40 @@ impl Infra {
             self.process_out(&mut g, i, e, t_ps, stamp);
         }
         true
+    }
+
+    fn monitor_one(&self, g: &mut Inner) {
+        let nclk = g.clocks.len();
+        let Some((pe, pt, mut pobs)) = g.pending_obs.pop_front() else { return };
+        pobs.edge = g.edge_map.remove(&pe).unwrap_or_else(|| vec![(false, false); nclk]);
+        let mut v = Violations::default();
+        if let Some(mon) = g.mon.as_mut() {
+            mon.observe(pe, pt, &pobs, &mut v);
+        }
+        for x in v.take() {
+            self.viol_rule(x);
+        }
+        let checks = std::mem::take(&mut g.stamp_checks);
+        for (me, stamp, who, t) in checks {
+            if me > pe {
+                g.stamp_checks.push((me, stamp, who, t));
+                continue;
+            }
+            let exp = g.mon.as_ref().map(|m| m.expected_stamp(me));
+            if let Some(exp) = exp
+                && exp != stamp
+            {
+                self.viol(MacroRule::Stamp, t, &who, format!("cycle stamp {stamp} but {exp} 1/1 cycles had passed (5.4.5.2)"));
+            }
+        }
+    }
+
+    /// End of the run: the monitor sees the cycles still waiting for their edges.
+    pub fn flush(&self) {
+        let mut g = self.lock();
+        while !g.pending_obs.is_empty() {
+            self.monitor_one(&mut g);
+        }
     }
 
     fn viol_rule(&self, v: Violation) {
@@ -843,13 +885,12 @@ impl Infra {
                 true
             }
             Some(Event::Message { port, data, move_edge, seq }) => {
-                let (cb, t, who, expect_stamp) = {
+                let (cb, t, who) = {
                     let mut g = self.lock();
                     let who = g.out_ports[port].path.clone();
                     g.out_ports[port].pending = g.out_ports[port].pending.saturating_sub(1);
                     g.out_ports[port].deliver_seq += 1;
                     let t = g.t_ps;
-                    let exp = g.mon.as_ref().map(|m| m.expected_stamp(move_edge));
                     // order checks (5.2.3.3)
                     let mut bad = Vec::new();
                     if g.delivered_seq.len() > port && g.delivered_seq[port] != seq {
@@ -865,13 +906,9 @@ impl Infra {
                     for b in bad {
                         self.viol(MacroRule::OutOrder, t, &who, b);
                     }
-                    (g.out_ports[port].receive.clone(), t, who, exp)
+                    (g.out_ports[port].receive.clone(), t, who)
                 };
-                if let Some(exp) = expect_stamp
-                    && exp != data.cycle_stamp()
-                {
-                    self.viol(MacroRule::Stamp, t, &who, format!("cycle stamp {} but {} 1/1 cycles had passed (5.4.5.2)", data.cycle_stamp(), exp));
-                }
+                self.lock().stamp_checks.push((move_edge, data.cycle_stamp(), who.clone(), t));
                 if let Some(cb) = cb {
                     (cb.lock().unwrap_or_else(|e| e.into_inner()))(&data);
                 }

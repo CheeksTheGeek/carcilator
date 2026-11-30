@@ -6,3 +6,7 @@ license = "LicenseRef-Proprietary"
 publish = false
 edition.workspace = true
 version.workspace = true
+
+[[bin]]
+name = "scemi-lint"
+path = "src/bin/scemi_lint.rs"

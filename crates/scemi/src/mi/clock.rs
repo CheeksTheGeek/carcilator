@@ -111,9 +111,19 @@ impl ClockSpec {
 }
 
 /// The smallest Creset length (uclock edges) in which every clock gets its `ResetCycles` active edges.
-pub fn reset_len(specs: &[ClockSpec]) -> u64 {
+pub fn min_reset_len(specs: &[ClockSpec]) -> u64 {
     let mut len = 1;
     while specs.iter().any(|s| s.active_edges_before(len) < u64::from(s.reset_cycles)) {
+        len += 1;
+    }
+    len
+}
+
+/// The Creset length used: `min_reset_len`, extended so that the last edge of Creset is no rising edge of a clock with both edges.
+pub fn reset_len(specs: &[ClockSpec]) -> u64 {
+    let mut len = min_reset_len(specs);
+    // the last edge of Creset leaves a clock that specifies both edges low (see `ClockEngine::plan`): it must not be a rising edge
+    while specs.iter().any(|s| s.care() == Care::Both && s.rise_due(len - 1)) {
         len += 1;
     }
     len
@@ -178,7 +188,7 @@ impl ClockEngine {
     }
     /// The Creset length the engine uses.
     pub fn creset_len(&self) -> u64 {
-        if self.fault == ClockFault::ShortReset { self.len.saturating_sub(1).max(1) } else { self.len }
+        if self.fault == ClockFault::ShortReset { min_reset_len(&self.specs).saturating_sub(1).max(1) } else { self.len }
     }
     /// The edge of the point of alignment.
     pub fn alignment_edge(&self) -> u64 {
@@ -215,6 +225,13 @@ impl ClockEngine {
                 p.en_neg[i] = dn && !hold;
             }
             self.apply_levels(&mut p);
+            if e + 1 == self.alignment_edge() {
+                // the last edge of Creset leaves every clock low, so the point of alignment is a rising edge (defined here)
+                for l in self.lvl.iter_mut() {
+                    *l = false;
+                }
+                p.lvl = self.lvl.clone();
+            }
             return p;
         }
         if self.fault == ClockFault::ResetAgain && e == align + 20 {
@@ -307,6 +324,8 @@ pub struct ClockMon {
     fired_stamp: u64,
     /// Ticks after each observed edge (for the stamp check).
     stamps: Vec<u64>,
+    /// Clocks the monitor does not check (a duplicate ClockNum is a linker error, its behaviour is not defined).
+    ignored: Vec<bool>,
 }
 
 impl ClockMon {
@@ -323,7 +342,18 @@ impl ClockMon {
             last_ureset: true,
             fired_stamp: 0,
             stamps: Vec::new(),
+            ignored: Vec::new(),
         }
+    }
+    /// Leave clock `i` out of the checks.
+    pub fn ignore(&mut self, i: usize) {
+        if self.ignored.len() <= i {
+            self.ignored.resize(i + 1, false);
+        }
+        self.ignored[i] = true;
+    }
+    fn skip(&self, i: usize) -> bool {
+        self.ignored.get(i).copied().unwrap_or(false)
     }
     /// The stamp a message that moved at edge `e` must carry.
     pub fn expected_stamp(&self, e: u64) -> u64 {
@@ -332,6 +362,7 @@ impl ClockMon {
     /// Check edge `e`.
     pub fn observe(&mut self, e: u64, t_ps: u64, o: &CycleObs, v: &mut Violations) {
         let n = self.specs.len();
+        let skip: Vec<bool> = (0..n).map(|i| self.skip(i)).collect();
         self.stamps.push(if o.creset { 0 } else { self.ticks });
         if self.reset_edges.is_empty() {
             self.reset_edges = vec![0; n];
@@ -361,7 +392,7 @@ impl ClockMon {
             }
             if o.creset {
                 let tau = e - self.reset_start;
-                for i in 0..n {
+                for i in (0..n).filter(|i| !skip[*i]) {
                     let s = &self.specs[i];
                     let (dp, dn) = (s.rise_due(tau), s.fall_due(tau));
                     let (rise, fall) = o.edge.get(i).copied().unwrap_or((false, false));
@@ -377,7 +408,7 @@ impl ClockMon {
                 }
             } else {
                 // first edge with Creset low: the point of alignment
-                for i in 0..n {
+                for i in (0..n).filter(|i| !skip[*i]) {
                     if self.reset_edges[i] < u64::from(self.specs[i].reset_cycles) && !self.forced_missed[i] {
                         v.push(
                             MacroRule::ClkReset,
@@ -405,7 +436,7 @@ impl ClockMon {
             let mut stall = false;
             let mut gated = vec![false; n];
             let mut due = vec![(false, false); n];
-            for i in 0..n {
+            for i in (0..n).filter(|i| !skip[*i]) {
                 let s = &self.specs[i];
                 due[i] = (s.rise_due(tau), s.fall_due(tau));
                 let g = gate.get(i).copied().unwrap_or((true, true));
@@ -430,7 +461,7 @@ impl ClockMon {
                     let (f, p) = seen(i);
                     gated[i] && !(f.0 || f.1 || p.0 || p.1)
                 });
-            for i in 0..n {
+            for i in (0..n).filter(|i| !skip[*i]) {
                 let s = &self.specs[i];
                 let care = s.care();
                 let en_raw = o.en.get(i).copied().unwrap_or((false, false));
@@ -466,7 +497,12 @@ impl ClockMon {
                 let (f, p) = seen(i);
                 f.0 || f.1 || p.0 || p.1
             });
-            if !stall || observed_any {
+            // an edge was due and nothing happened: the hardware stopped controlled time, whatever the readies said
+            let due_any = (0..n).any(|i| !skip[i] && {
+                let care = self.specs[i].care();
+                (due[i].0 && care != Care::NegOnly) || (due[i].1 && care != Care::PosOnly)
+            });
+            if if stall || due_any { observed_any } else { true } {
                 self.ticks += 1;
             }
             self.fired_stamp = self.ticks;

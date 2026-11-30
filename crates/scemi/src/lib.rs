@@ -17,6 +17,7 @@ pub mod capi;
 pub mod check;
 pub mod fig511;
 pub mod func;
+pub mod funcbus;
 pub mod host;
 pub mod mi;
 pub mod pipe;

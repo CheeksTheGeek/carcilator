@@ -12,8 +12,15 @@ DDR5_MUTATE=<kind>:<name>:<delta>. A mutant is `killed` when any test fails, `su
 import os, re, subprocess, sys, tempfile, concurrent.futures as cf
 
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/../..'
-LITS = ['tCATM_CS_Exit_max', 'tCSL_nck', 'tINIT1_ps', 'tINIT2_ps', 'tINIT3_ps', 'tINIT4_ps', 'tMC_MPC_Hold', 'tMC_MPC_Setup',
-        'tMPC_CS_max', 'tMPC_CS_min', 'tRAS_max_ps']
+LITS = ['tCATM_CS_Exit_max', 'tCATM_Entry_nck', 'tCATM_Entry_ps', 'tCSL_nck', 'tCSL_SRexit_nck', 'tCSTM_Entry_nck', 'tDQSS_half_ps',
+        'tECSc_nck', 'tINIT1_ps', 'tINIT2_ps', 'tINIT3_ps', 'tINIT4_ps', 'tMC_MPC_Hold', 'tMC_MPC_Setup', 'tMPC_CS_max', 'tMPC_CS_min',
+        'tRAS_max_ps', 'tREFI_burst_n', 'tREFI_mult']
+# Rules without a numeric limit passed to Device::need (event / value rules): no `rule:` mutant exists; rules whose numeric limit is a literal
+# are mutated through their `lit:` keys instead (LITS above).
+NO_NEED = {'cmd_rfu', 'crc_write', 'cs_2n', 'cs_second', 'mr_all_idle', 'mr_cl', 'mr_combination', 'mr_reserved', 'mr_rtp', 'mr_tccd_l',
+           'mr_wr', 'pda_select', 'rd_train_mode', 'refsb_mode', 'state', 'wl_mode', 'x_clock', 'x_cmd', 'x_data', 'zq_order', 'tWPRE',
+           'mpc_cs', 'tCATM_CS_Exit', 'tCATM_Entry', 'tCSL', 'tCSL_SRexit', 'tCSTM_Entry', 'tDQSS', 'tECSc', 'tINIT1', 'tINIT2', 'tINIT3',
+           'tINIT4', 'tMC_MPC_Hold', 'tMC_MPC_Setup', 'tPW_RESET', 'tRAS_max', 'tREFI_burst', 'tREFI_postpone'}
 
 
 def rules():
@@ -82,6 +89,8 @@ def main():
     bins = build()
     targets = []
     for ident, name in rules():
+        if ident in NO_NEED:
+            continue
         for d in (1, -1):
             targets.append((f'rule {ident}', f'rule:{name}:{d}'))
     for k in LITS:

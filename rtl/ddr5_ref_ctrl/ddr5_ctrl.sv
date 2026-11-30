@@ -545,7 +545,7 @@ module ddr5_ctrl #(
     drive_write(tcmd, nd, wslot, dmlow);
     wslot = (wslot + 1) % 8;
     n_writes++;
-    last_wr = ccmd; last_wr_bg = bg; last_wr_end = ccmd + P_WL + 10; b_wend[nb] = ccmd + P_WL + 10; last_data_end = ccmd + P_WL + 10;
+    last_wr = ccmd; last_wr_bg = bg; last_wr_end = ccmd + P_WL + (nd + 1) / 2; b_wend[nb] = ccmd + P_WL + (nd + 1) / 2; last_data_end = ccmd + P_WL + (nd + 1) / 2;
     idle(P_WL + 24);
   endtask
   task automatic blk_read(input int nb, input int nui, input bit alt);

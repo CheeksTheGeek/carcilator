@@ -34,10 +34,13 @@ impl Side {
     }
 }
 
+/// A flit in the elastic store and the width change (lanes, this Pseudo Port starts the activation) it carries to the transmitter.
+type Stored = ([u8; 242], Option<(u8, bool)>);
+
 /// State shared by the two Pseudo Ports of one Retimer.
 pub struct RetimerCore {
     /// `store[s]`: the flits the Pseudo Port `s` transmits (received by the other one).
-    store: [VecDeque<([u8; 242], Option<(u8, bool)>)>; 2],
+    store: [VecDeque<Stored>; 2],
     started: [bool; 2],
     /// Flits the store holds before it starts to send what it was given.
     pub fill: usize,

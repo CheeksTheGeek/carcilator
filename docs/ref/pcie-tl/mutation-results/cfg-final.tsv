@@ -6,4 +6,4 @@ crates/pcie4-carc/src/cfgrules.rs:204:invert:invert guard@204	invert	CS-MSIX-01	
 crates/pcie4-carc/src/cfgrules.rs:254:invert:invert guard@254	invert	CS-EXT-03	KILLED
 crates/pcie4-carc/src/cfgrules.rs:253:lit:0xe->15@253:19	lit	CS-EXT-03	KILLED
 crates/pcie4-carc/src/cfgrules.rs:253:lit:0xe->13@253:19	lit	CS-EXT-03	KILLED
-crates/pcie4-carc/src/cfgrules.rs:150:logic:&&->||@150:11	logic	CS-PM-01	SURVIVED
+crates/pcie4-carc/src/cfgrules.rs:150:logic:&&->||@150:11	logic	CS-PM-01	KILLED

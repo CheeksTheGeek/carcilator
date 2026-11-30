@@ -51,18 +51,19 @@ def ex(s): return {"expr": s}
 TBD = {"tbd": True}
 
 # core AC (Tables 414, 416-423): CK up to 2667 MHz only (the tables print one column "Up to 2667")
-CORE = {  # (dvfsl, link_prot, eff): dict
-}
+CORE_NUM = {}
 def core_tbl(dvfsl, lp, eff, tbl):
     if not dvfsl:
         base = dict(tRCDw=mxn(8, 2), tRCDr=mxn(18, 2), tACU=ns(22), tRPab=ex("nACU + Max(21ns, 4nCK)"), tRPpb=ex("nACU + Max(18ns, 4nCK)"), tRTP=ex("BL/n + 1.25ns"))
-        wtp = {(0, 0): (12, 6, 12.0), (0, 1): (14, 8.25, 14), (1, 0): (16, 10.25, 16), (1, 1): (18, 12.25, 18)}[(lp, eff)]
+        wtp = {(0, 0): (12, 6.25, 12.0), (0, 1): (14, 8.25, 14), (1, 0): (16, 10.25, 16), (1, 1): (18, 12.25, 18)}[(lp, eff)]
         wtr_s = wtp[1]; wtr_l = wtp[2]; wtpv = wtp[0]
     else:
         base = dict(tRCDw=mxn(9.2, 2), tRCDr=mxn(20.7, 2), tACU=ns(25.3), tRPab=ex("nACU + Max(24.2ns, 4nCK)"), tRPpb=ex("nACU + Max(20.7ns, 4nCK)"), tRTP=ex("BL/n + 1.5ns"))
         wtp = {(0, 0): (13.8, 7.2, 13.8), (0, 1): (16.1, 9.5, 16.1), (1, 0): (18.4, 11.8, 18.4), (1, 1): (20.7, 14.1, 20.7)}[(lp, eff)]
         wtpv, wtr_s, wtr_l = wtp
     var = {"dvfsl": bool(dvfsl), "link_prot": bool(lp), "eff": bool(eff)}
+    # ns values in the order tRCDw tRCDr tACU tRPab(non-nACU part) tRPpb(non-nACU part) tRTP(extra over BL/n) tWTP tWTR_S tWTR_L
+    CORE_NUM[(dvfsl, lp, eff)] = ([9.2, 20.7, 25.3, 24.2, 20.7, 1.5] if dvfsl else [8, 18, 22, 21, 18, 1.25]) + [wtpv, wtr_s, wtr_l]
     s = f"JESD209-6 Table {tbl} (CK up to 2667 MHz)"
     P("tRC", "core", s, mn=ex("tRAS + tRPab (all-bank precharge) | tRAS + tRPpb (per-bank precharge)"), unit="-", variant=var)
     P("tRCDw", "core", s, mn=base["tRCDw"], unit="-", variant=var)
@@ -472,6 +473,12 @@ for i in range(17):
 r("];")
 r("/// tCK(avg) minimum per CK upper limit point in ps (Tables 465-471) by band.")
 r("pub static TCK_MIN_PS: [f64; 17] = [" + ", ".join(repr(float(CLK[CK_HI[i]][0])) for i in range(17)) + "];")
+r("/// Core AC (Tables 414-423, CK up to 2667 MHz) in ns, index = dvfsl*4 + write_link_prot*2 + eff: [tRCDw, tRCDr, tACU, tRPab - nACU, tRPpb - nACU, tRTP - BL/n, tWTP, tWTR_S, tWTR_L].")
+r("pub static CORE_AC: [[f64; 9]; 8] = [")
+for k in range(8):
+    v = CORE_NUM[(k >> 2 & 1, k >> 1 & 1, k & 1)]
+    r("    [" + ", ".join(repr(float(x)) for x in v) + "],")
+r("];")
 r("/// Refresh: per density in Gb [4,6,8,12,16,24,32,48,64]: tRFCab, tRFCdb in ns (0 = TBD).")
 r("pub static TRFC_NS: [(u8, u16, u16); 9] = [" + ", ".join(f"({d}, {RFC_AB[str(d)+'Gb'] or 0}, {RFC_DB[str(d)+'Gb'] or 0})" for d in (4, 6, 8, 12, 16, 24, 32, 48, 64)) + "];")
 # H-matrix generated separately (link_ecc.rs)

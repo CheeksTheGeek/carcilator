@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Test-only mutation hook (cargo feature `mutation`; tools/lpddr6/mutate.sh). `LPDDR6_MUTATE` names ONE limit of the checker and offsets it:
+//!
+//! * `rule:<rule name>:<delta>`: the final nCK limit handed to `Device::need` for that rule (+ or - n clocks). Commands sit only on even
+//!   clocks, so for a limit on the command lattice a delta changes behaviour only when it moves the limit past an even slot: `hit()` is
+//!   written (the "applied" marker) only then, so an equivalent mutant is reported `na`, never `survived`.
+//! * `lit:<key>:<delta>`: a literal limit of the checker (initialisation waits, refresh counts).
+//!
+//! The device uses the mutated limit for its own checks; tests derive their boundary from the pristine `Timings`, so a wrong limit shows up as a failing test.
+
+use std::sync::OnceLock;
+
+#[derive(Clone, Debug)]
+pub struct Spec {
+    pub kind: String,
+    pub name: String,
+    pub delta: i64,
+}
+
+fn parse() -> Option<Spec> {
+    let full = std::env::var("LPDDR6_MUTATE").ok()?;
+    let f: Vec<&str> = full.split(':').collect();
+    match f.as_slice() {
+        [kind @ ("rule" | "lit"), name, delta] => Some(Spec {
+            kind: (*kind).into(),
+            name: (*name).into(),
+            delta: delta.parse().unwrap_or_else(|_| panic!("bad LPDDR6_MUTATE delta: {full}")),
+        }),
+        _ => panic!("bad LPDDR6_MUTATE: {full}"),
+    }
+}
+
+pub fn spec() -> Option<&'static Spec> {
+    static S: OnceLock<Option<Spec>> = OnceLock::new();
+    S.get_or_init(parse).as_ref()
+}
+
+/// Write the applied marker (file named by LPDDR6_MUTATE_MARK) once per process.
+pub fn hit() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Ok(p) = std::env::var("LPDDR6_MUTATE_MARK") {
+            let _ = std::fs::write(p, "applied\n");
+        }
+    });
+}
+
+/// Mutated nCK limit of `rule` given the pristine `limit`; `lattice` = the limit is on the even command grid.
+pub fn rule_limit(rule: &str, limit: i64, lattice: bool) -> i64 {
+    match spec() {
+        Some(s) if s.kind == "rule" && s.name == rule => {
+            let m = limit + s.delta;
+            let eff = |x: i64| if lattice { (x + 1) & !1 } else { x };
+            if eff(m) != eff(limit) {
+                hit();
+            }
+            m
+        }
+        _ => limit,
+    }
+}
+
+/// Offset to add to the literal limit `key`.
+pub fn lit_delta(key: &str) -> i64 {
+    spec().map_or(0, |s| {
+        if s.kind == "lit" && s.name == key {
+            hit();
+            s.delta
+        } else {
+            0
+        }
+    })
+}

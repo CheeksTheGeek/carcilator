@@ -5336,7 +5336,7 @@ name = "tWTR_S"
 group = "core"
 src = "JESD209-6 Table 414 (CK up to 2667 MHz)"
 variant = { dvfsl = false, link_prot = false, eff = false }
-min = { max_ns_nck = [6, 6] }
+min = { max_ns_nck = [6.25, 6] }
 unit = "-"
 kind = "core"
 

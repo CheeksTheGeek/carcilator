@@ -4,8 +4,18 @@
 //!
 //! * Transaction Layer: [`typetab`] (Table 2-5 Type decode), [`ohc`] (OHC-A..E), [`tlp`] (TLP grammar, Header Base formats,
 //!   ECRC), [`xlate`] (NFM <-> FM translation), [`stream`] (TLP placement in flits).
+//! * Data Link Layer: [`dlp`] (DLP bytes, flit-mode DLLPs), [`dll`] (sequence numbers, Ack/Nak, replay), [`fc`] (shared / dedicated
+//!   flow control), [`nego`] (Flit mode negotiation, DL_Feature, FC init), [`phy`] (the binding point to the physical layer).
 
+pub mod dll;
+pub mod dlp;
+pub mod fc;
+pub mod l0p;
+pub mod link;
+pub mod nego;
+pub mod node;
 pub mod ohc;
+pub mod phy;
 pub mod stream;
 pub mod tlp;
 pub mod typetab;

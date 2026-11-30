@@ -21,7 +21,7 @@ data phase `q` at `n*L + q*L/Rd` with `L = lcm(Rc, Rd)`; a data-clock parameter 
 LPDDR6 1:2 command / 1:4 data are all the same code path (`mixed_ratio_grid_uses_the_common_tick` runs a 1:3 / 1:4 grid).
 
 DDR5- and LPDDR-specific signals: `dfi_wck_cs`, `dfi_wck_en`, `dfi_wck_toggle` (rules DFI6-WCK-1..3); the two-clock CA of DDR5 (and the
-2- / 4-clock LPDDR6 commands) are command-length rules DFI6-CA-1..3 with `dfi_cs` active on the first clock only and the T54 reference point at the
+2- / 4-clock LPDDR6 commands) are command-length rules DFI6-CA-1..3 with `dfi_cs` active on the first clock only (DDR5) or on every clock of the command (LPDDR6, s4.3.5.2: corrected in the LPDDR6 PHY work, the first catalogue version applied the DDR5 form to LPDDR6) and the T54 reference point at the
 last word, so `tphy_wrlat` / `trddata_en` are measured from the clock of CMD2 (CMD4), not CMD1 (DFI6-WR-1, DFI6-RD-1). The low power interface is the
 5.1 / 5.2 pair (control and data independent, rules LPC-1..8 and LPD-1..8 from one state machine).
 

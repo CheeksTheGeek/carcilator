@@ -384,8 +384,15 @@ impl Checker {
                     if let Some(b) = self.building.as_mut() {
                         b.words.push(ph.cmdaddr);
                         let idx = b.words.len() - 1;
-                        if ph.cs != 0 {
-                            self.v("DFI6-CA-1", format!("dfi_cs asserted in clock {idx} of a {span}-clock command"));
+                        let started = b.cs;
+                        let bad = if matches!(mem, MemType::Lpddr6 { .. }) {
+                            // LPDDR6: "CS is driven high for the 2 (4) DFI command cycles" (s4.3.5.2, F31 to F38): every clock of the command carries the chip select
+                            (ph.cs != started).then(|| format!("dfi_cs {:#x} in clock {idx} of a {span}-clock command that started with {started:#x}", ph.cs))
+                        } else {
+                            (ph.cs != 0).then(|| format!("dfi_cs asserted in clock {idx} of a {span}-clock command"))
+                        };
+                        if let Some(d) = bad {
+                            self.v("DFI6-CA-1", d);
                         }
                     } else {
                         self.busy(mc, phy, true, "command");

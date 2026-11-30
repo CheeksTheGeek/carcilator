@@ -35,7 +35,7 @@ pub const RULES: &[RuleInfo] = &[
     r!("DFI6-INIT-6", P, "2.1.1-6.0.1*", "dfi_init_complete later than tinit_complete (tsleep_complete) after dfi_init_start de-asserted"),
     r!("DFI6-INIT-7", C, "4.0-6.0.1", "dfi_frequency, dfi_freq_fsp or a frequency ratio changed while dfi_init_start is asserted"),
     r!("DFI6-INIT-8", C, "5.2-6.0.1", "command or data enable while dfi_init_start is asserted with dfi_init_complete (the MC did not de-assert dfi_init_start)"),
-    r!("DFI6-CA-1", C, "6.0.1", "a command started inside the clocks of the previous command"),
+    r!("DFI6-CA-1", C, "6.0.1", "dfi_cs inside the clocks of a command: DDR5 asserts it in the first clock only, LPDDR6 in every clock of the command"),
     r!("DFI6-CA-2", C, "6.0.1", "DDR5 2N mode without RCD: command / address not held for the second clock"),
     r!("DFI6-CA-3", C, "6.0.1", "DDR5 2N mode with RCD: dfi_cmdaddr[13:7] is not a replica of dfi_cmdaddr[6:0]"),
     r!("DFI6-CMDEN-1", C, "6.0.1", "command clock without dfi_cmd_en tphy_cmd_en command clocks earlier"),

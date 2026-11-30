@@ -102,7 +102,8 @@ impl Tl {
             let kk = k + i as u64;
             let ph = &mut self.mc[(kk / rc) as usize].cmd[(kk % rc) as usize];
             ph.cmdaddr = *w;
-            if i == 0 {
+            // DDR5: `dfi_cs` in the first clock only; LPDDR6: in every clock of the command (s4.3.5.2)
+            if i == 0 || matches!(self.cfg.mem, MemType::Lpddr6 { .. }) {
                 ph.cs = cs;
             }
         }

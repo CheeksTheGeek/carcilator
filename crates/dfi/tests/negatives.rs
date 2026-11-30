@@ -58,6 +58,16 @@ fn cases() -> Vec<(&'static str, Tl)> {
     t.cmd(20, 1, OP_OTHER);
     t.mc[10].cmd[1].cs = 1;
     v.push(("DFI6-CA-1", t));
+    // LPDDR6: the chip select is driven in both clocks of a DDR command (F31 to F34); dropping it in the second one is the violation
+    let mut t = bare(cfg(MemType::Lpddr6 { sdr: false }, Ratio::R2, Ratio::R4, false));
+    t.cmd(20, 1, OP_OTHER);
+    t.mc[10].cmd[1].cs = 0;
+    v.push(("DFI6-CA-1", t));
+    // and in the SDR mode (F35 to F38) in the second to fourth clock of the four
+    let mut t = bare(cfg(MemType::Lpddr6 { sdr: true }, Ratio::R2, Ratio::R4, false));
+    t.cmd(20, 1, OP_OTHER);
+    t.mc[11].cmd[0].cs = 0;
+    v.push(("DFI6-CA-1", t));
     let mut t = bare(cfg(MemType::Ddr5 { rcd: false }, Ratio::R2, Ratio::R4, true));
     t.put_cmd(20, 1, &[OP_OTHER, 0x11, 0x12, 0x13]);
     v.push(("DFI6-CA-2", t));

@@ -82,8 +82,8 @@ p("tWPSTE", "min", T99, "1.5tCKWritepostamble", tck=1400000, combine="tck", note
 # ---- refresh (Tables 118/119, 121)
 T118 = "Table 118/119 (p.153)"
 p("tREFW", "max", T118, "32ms", ns=ns(32_000_000), combine="ns")
-p("tREFI", "max", T118, "3.904", ns=ns(3.904), combine="ns", note="1x; Table 118 prints 3.904 us, §4.47.1 prints 3.906 us (UNRESOLVED, 3.904 used)")
-p("tREFIpb", "max", T118, "488", ns=ns(0.488) , combine="ns")
+p("tREFI", "max", T118, "3.904", ns=ns(3904), combine="ns", note="1x; Table 118 prints 3.904 us, §4.47.1 prints 3.906 us (UNRESOLVED, 3.904 used)")
+p("tREFIpb", "max", T118, "488", ns=ns(488), combine="ns")
 for dens, rfc, pb, pbr in [(1, 130, 60, 60), (2, 130, 60, 60), (3, 180, 90, 90), (4, 180, 90, 90), (6, 280, 140, 90),
                            (8, 280, 140, 90), (12, 380, 190, 90), (16, 380, 190, 90)]:
     p("tRFCab", "min", T118, "RefreshCycleTime(AllBanks)", ns=ns(rfc), combine="ns", density=dens)

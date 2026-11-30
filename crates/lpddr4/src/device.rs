@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(dead_code)]
 //! The die: state, the `eval` contract, clock / CKE / RESET_n handling. Command execution is in `exec.rs`, the data path in
 //! `data.rs`, the training modes in `train.rs`.
 //!
@@ -181,6 +182,8 @@ pub(crate) struct Sample {
     pub ts: i64,
     pub lane: usize,
     pub idx: u32,
+    /// `t_cmd` of the write burst the sample belongs to.
+    pub bt: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -255,7 +258,7 @@ pub(crate) struct Chan {
     pub rd_q: VecDeque<RdBurst>,
     pub wr_q: VecDeque<WrBurst>,
     pub samples: VecDeque<Sample>,
-    pub dq_hist: VecDeque<(i64, u16, u16)>,
+    pub dq_hist: VecDeque<(i64, Bits, Bits)>,
     pub dqs_prev: [(Option<bool>, i64); 2],
     pub dqs_fall_t: [i64; 2],
     pub dqs_rise_t: [i64; 2],
@@ -275,6 +278,13 @@ pub(crate) struct Chan {
     pub tuf: bool,
     pub ppr_protect: bool,
     pub wl_dqs_low_t: i64,
+    pub cbt_cs_t: i64,
+    pub cbt_vref_t: i64,
+    pub cbt_vref_wait: i64,
+    pub cbt_hold_until: i64,
+    pub wl_dqs_t: i64,
+    /// DQS_t level seen last and when each strobe pin last changed.
+    pub dqs_chg_t: i64,
 }
 
 impl Chan {
@@ -362,6 +372,12 @@ impl Chan {
             tuf: false,
             ppr_protect: false,
             wl_dqs_low_t: NEVER,
+            cbt_cs_t: NEVER,
+            cbt_vref_t: NEVER,
+            cbt_vref_wait: 0,
+            cbt_hold_until: NEVER,
+            wl_dqs_t: NEVER,
+            dqs_chg_t: NEVER,
         }
     }
 }
@@ -381,7 +397,7 @@ pub struct Device {
     reset_prev: Option<bool>,
     reset_fall_t: i64,
     reset_rise_t: i64,
-    powered_up: bool,
+    pub(crate) powered_up: bool,
     pub(crate) temp_c: i32,
 }
 
@@ -480,7 +496,7 @@ impl Device {
 
     /// Backdoor: write a 16-bit word (`col` = 16-bit word address C9..C0).
     pub fn poke(&mut self, ch: usize, bank: usize, row: u32, col: u32, v: u16) {
-        let r = self.mem[ch].entry((bank as u8, row)).or_insert_with(|| vec![0xFFFF_0000; 1024]);
+        let r = self.row_mut(ch, bank as u8, row);
         r[(col & 1023) as usize] = v as u32;
     }
 
@@ -810,7 +826,7 @@ impl Device {
     }
 
     fn cke_rise(&mut self, c: usize, t: i64) {
-        let low = t - self.ch[c].cke_fall_t;
+        
         let first = self.ch[c].cke_rise_t <= NEVER / 2 && !self.ch[c].init_done;
         if first {
             // power-up / reset: tINIT2 is checked at RESET_n release, tINIT3 here, tINIT4 (clock) here

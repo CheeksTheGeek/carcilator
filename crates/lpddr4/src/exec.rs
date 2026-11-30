@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Command sampling, decode (JESD209-4E §4.46.1 Table 175) and execution with the timing checker.
 
-use crate::device::{ALL_K, Dec, Device, Ev, Half, K, NEVER, ONLY_DES};
+use crate::device::{Dec, Device, Ev, Half, K, NEVER, ONLY_DES};
 use crate::mr;
 use crate::pins::ChanIn;
 use crate::rules::Rule;
@@ -21,7 +21,7 @@ pub(crate) enum Cmd {
     Mwr { bank: u8, col: u32, ap: bool },
     Mrw { ma: u8, op: u8 },
     Mrr { ma: u8 },
-    Mpc { op: u8, col: u32 },
+    Mpc { op: u8 },
 }
 
 impl Cmd {
@@ -129,7 +129,7 @@ impl Device {
         let exp = self.ch[c].expect.take();
         let b = |x: u8, i: u8| ((x >> i) & 1) as u32;
         let bank = c2 & 7;
-        let mut bad_seq = |s: &mut Device, what: &str| {
+        let bad_seq = |s: &mut Device, what: &str| {
             s.v(c, Rule::cmd_seq, t, None, None, what.to_string());
         };
         match dec {
@@ -176,11 +176,11 @@ impl Device {
                 }
                 let op = (c2 & 0x3F) | (((c1 >> 5) & 1) << 6);
                 if op >> 6 == 0 {
-                    self.on_cmd(c, t, Cmd::Mpc { op, col: 0 });
+                    self.on_cmd(c, t, Cmd::Mpc { op });
                 } else if matches!(op, MPC_RD_FIFO | MPC_RD_CAL | MPC_WR_FIFO) {
                     self.ch[c].expect = Some(Half::Cas { kind: K::Mpc, bank: 0, bl: 0, ap: false, c9: 0, mpc: op, t });
                 } else if matches!(op, MPC_DQS_START | MPC_DQS_STOP | MPC_ZQ_START | MPC_ZQ_LATCH) {
-                    self.on_cmd(c, t, Cmd::Mpc { op, col: 0 });
+                    self.on_cmd(c, t, Cmd::Mpc { op });
                     self.ch[c].des_need = 2;
                 } else {
                     self.v(c, Rule::cmd_illegal, t, Some("MPC"), None, format!("MPC operand {op:07b} is reserved (Table 156)"));
@@ -214,7 +214,7 @@ impl Device {
                             if c8 != 0 || c27 != 0 {
                                 self.v(c, Rule::cmd_illegal, t, Some("MPC"), None, "CAS-2 operands after an MPC must be LOW (Table 156 note 6)".into());
                             }
-                            self.on_cmd(c, t, Cmd::Mpc { op: mpc, col: 0 })
+                            self.on_cmd(c, t, Cmd::Mpc { op: mpc })
                         }
                     }
                 }
@@ -309,7 +309,7 @@ impl Device {
         if wl && !matches!(cmd, Cmd::Des | Cmd::Mrw { .. }) {
             self.v(c, Rule::wl_mode, t, kn, None, "only an MRW clearing MR2 OP7 is allowed in write leveling mode".into());
         }
-        if rpt && !matches!(cmd, Cmd::Des | Cmd::Mrw { .. } | Cmd::Mpc { op: MPC_RD_CAL, .. }) {
+        if rpt && !matches!(cmd, Cmd::Des | Cmd::Mrw { .. } | Cmd::Mpc { op: MPC_RD_CAL }) {
             self.v(c, Rule::rpt_mode, t, kn, None, "only RD DQ calibration (and the MRW leaving the mode) in read preamble training".into());
         }
         if k != K::Des {
@@ -328,7 +328,7 @@ impl Device {
             Cmd::Mwr { bank, col, ap } => self.do_col(c, t, K::Mwr, bank as usize, col, 16, ap),
             Cmd::Mrw { ma, op } => self.do_mrw(c, t, ma as usize, op),
             Cmd::Mrr { ma } => self.do_mrr(c, t, ma as usize),
-            Cmd::Mpc { op, .. } => self.do_mpc(c, t, op),
+            Cmd::Mpc { op } => self.do_mpc(c, t, op),
         }
     }
 

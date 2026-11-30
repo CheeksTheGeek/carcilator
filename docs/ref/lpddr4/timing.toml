@@ -337,7 +337,7 @@ verified = true
 [[param]]
 name = "tREFI"
 bound = "max"
-ns = 3904
+ns = 3904000
 combine = "ns"
 src = "JESD209-4E Table 118/119 (p.153)"
 note = "1x; Table 118 prints 3.904 us, §4.47.1 prints 3.906 us (UNRESOLVED, 3.904 used)"
@@ -346,7 +346,7 @@ verified = true
 [[param]]
 name = "tREFIpb"
 bound = "max"
-ns = 488
+ns = 488000
 combine = "ns"
 src = "JESD209-4E Table 118/119 (p.153)"
 verified = true

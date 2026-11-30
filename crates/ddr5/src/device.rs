@@ -767,6 +767,10 @@ impl Device {
         self.state = RankState::Idle;
         self.srx_count = 0;
         self.t_srx = t;
+        // 4.13.6: the postponed-REFab count does not change in self refresh, so the time spent there does not age the last refresh
+        if self.last_ref_any != NONE && self.t_sre != NONE {
+            self.last_ref_any += t - self.t_sre;
+        }
         // tXS / tXS_DLL are checked by every following command.
     }
 

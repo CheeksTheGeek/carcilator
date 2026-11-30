@@ -223,3 +223,21 @@ fn self_refresh_keeps_data_and_exit_works() {
     assert_eq!(got, (0x55..0x65).collect::<Vec<u32>>());
     assert!(b.dev.take_violations().is_empty());
 }
+
+#[test]
+fn self_refresh_does_not_age_the_refresh_clock() {
+    let mut b = ready(x8());
+    b.cmd1(c::enc_refab(false, true));
+    b.idle(b.dev.nck("tRFC1") + 4);
+    b.multi(c::enc_sre(), b.dev.nck("tCSL"));
+    // 8 x tREFI1 in self refresh (4.13.6: the postpone count does not change there)
+    b.idle(8 * 3_900_000 / b.tck);
+    for _ in 0..3 {
+        b.cycle(true, Some(c::enc_nop()));
+    }
+    b.idle(b.dev.tdllk() + 10);
+    b.act(bank(0, 0), 5);
+    b.idle(20);
+    let v = b.dev.take_violations();
+    assert!(v.is_empty(), "{}", dump(&v));
+}

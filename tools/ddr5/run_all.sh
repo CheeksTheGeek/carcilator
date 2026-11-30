@@ -33,7 +33,6 @@ NEG_TABLE=${NEG_TABLE:-"
 7:tCCD_S::
 8:tWTR_L::
 9:tWTR_S::
-10:tFAW:tRRD_S:
 11:tWR::
 12:tRTP::
 13:tRFC1::

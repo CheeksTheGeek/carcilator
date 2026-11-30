@@ -6,10 +6,6 @@ use lpddr4::Rule;
 use lpddr4::Rule::*;
 use lpddr4::Bits;
 
-fn g(limit: u64, bad: bool) -> u64 {
-    limit - bad as u64
-}
-
 fn band(b: &Bench) -> u32 {
     lpddr4::spec::band_of_tck(b.tck as i64).unwrap() as u32
 }

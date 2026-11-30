@@ -6,10 +6,6 @@ use lpddr4::Rule;
 use lpddr4::Rule::*;
 use lpddr4::{Bits, Config};
 
-fn g(limit: u64, bad: bool) -> u64 {
-    limit - bad as u64
-}
-
 /// Clocks from a command stamp to a CKE edge such that the CKE edge (a quarter period before its clock edge) is `lim` ps after the stamp.
 fn to_cke(b: &Bench, lim: i64) -> u64 {
     b.nck(lim + b.tck as i64 / 4)

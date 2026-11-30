@@ -5,10 +5,6 @@ use crate::common::*;
 use lpddr4::Rule;
 use lpddr4::Rule::*;
 
-fn g(limit: u64, bad: bool) -> u64 {
-    limit - bad as u64
-}
-
 fn t_rfcab(bad: bool) -> Vec<Rule> {
     let mut b = ready();
     let r = b.cmd(0, &refab());

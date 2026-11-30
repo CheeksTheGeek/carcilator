@@ -10,6 +10,69 @@ use std::collections::BTreeMap;
 
 pub type Seq = Vec<(bool, u8)>;
 
+// ---- picosecond-exact mode (tests/exact.rs). The rule cases of tests/chk run unchanged, but on a clock period `tck` and with the limit under
+// test, L(tck), supplied: `g(n, bad)` (n = ceil(L / tck) clocks) then places the second event exactly L ps (legal) or L - 1 ps (bad) after the first
+// one by shortening the first n - 1 clock periods that follow by a few picoseconds in total (`PEND`, one entry per period; the last period is never
+// shortened, so the clock the device measures at the second event is `tck`). Without a usable L (a limit that is a whole number of clocks) the bad
+// variant shortens the first period by 1 ps.
+type LimFn = std::rc::Rc<dyn Fn(i64) -> i64>;
+thread_local! {
+    static EXACT: std::cell::RefCell<Option<(i64, LimFn)>> = const { std::cell::RefCell::new(None) };
+    static PEND: std::cell::RefCell<std::collections::VecDeque<i64>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// The clock period the exact mode runs at, if it is on.
+pub fn exact_tck() -> Option<i64> {
+    EXACT.with(|e| e.borrow().as_ref().map(|x| x.0))
+}
+
+/// Run `f` with the exact mode on at clock period `tck` (ps); `lim(tck)` is the limit (ps) the scenario places the events at (a whole number of
+/// clocks for a limit given in clocks).
+pub fn with_exact<R>(tck: i64, lim: impl Fn(i64) -> i64 + 'static, f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            EXACT.with(|e| *e.borrow_mut() = None);
+            PEND.with(|e| e.borrow_mut().clear());
+        }
+    }
+    let _r = Reset;
+    EXACT.with(|e| *e.borrow_mut() = Some((tck, std::rc::Rc::new(lim))));
+    PEND.with(|e| e.borrow_mut().clear());
+    f()
+}
+
+/// `n` clocks, or one clock fewer for the bad variant; in the exact mode always `n` clocks with the squeeze described above (the limit is the
+/// one `with_exact` was given).
+pub fn g(n: u64, bad: bool) -> u64 {
+    match EXACT.with(|e| e.borrow().clone()) {
+        None => n - bad as u64,
+        Some((tck, lim)) => gl(n, lim(tck), bad),
+    }
+}
+
+/// As `g` for an explicit limit `l` ps (exact mode only; `n` = ceil(l / tck) clocks, or a whole-clock limit when `l <= 0`).
+pub fn gl(n: u64, l: i64, bad: bool) -> u64 {
+    let Some(tck) = exact_tck() else { return n - bad as u64 };
+    let mut v = std::collections::VecDeque::new();
+    if n >= 2 && l > 0 && n as i64 == (l + tck - 1) / tck {
+        let s = n as i64 * tck - l + bad as i64;
+        let m = n as i64 - 1;
+        for i in 0..m {
+            v.push_back(s / m + (i < s % m) as i64);
+        }
+    } else if bad {
+        v.push_back(1);
+    }
+    PEND.with(|e| *e.borrow_mut() = v);
+    n
+}
+
+/// Shorten the next clock periods by the given picoseconds (exact mode helper for cases that place the offset themselves).
+pub fn squeeze_next(ps: &[i64]) {
+    PEND.with(|e| *e.borrow_mut() = ps.iter().copied().collect());
+}
+
 fn ca(b: [u32; 6]) -> u8 {
     (0..6).map(|i| (b[i] as u8 & 1) << i).sum()
 }
@@ -199,6 +262,8 @@ pub struct Bench {
     cke_hi_t: Option<u64>,
     /// CK_t high time of the next cycles (default half the period).
     pub hi_ps: Option<u64>,
+    /// Rising edge time of every cycle sent since `power_up` (index = cycle).
+    edge_log: Vec<u64>,
 }
 
 pub fn opts() -> Options {
@@ -207,13 +272,16 @@ pub fn opts() -> Options {
 
 impl Bench {
     pub fn new(rate: u32, density: u32, channels: usize) -> Bench {
-        let tck = lpddr4::spec::tck_min_ps(rate);
+        let tck = exact_tck().unwrap_or(lpddr4::spec::tck_min_ps(rate));
         let mut cfg = Config::new(rate, density, channels, tck).unwrap();
         cfg.opts = opts();
         Bench::from_cfg(cfg)
     }
 
-    pub fn from_cfg(cfg: Config) -> Bench {
+    pub fn from_cfg(mut cfg: Config) -> Bench {
+        if let Some(t) = exact_tck() {
+            cfg.tck_ps = t;
+        }
         let tck = cfg.tck_ps as u64;
         let mut b = Bench {
             dev: Device::new(cfg.clone()),
@@ -233,6 +301,7 @@ impl Bench {
             edge_now: false,
             cke_hi_t: None,
             hi_ps: None,
+            edge_log: Vec::new(),
         };
         b.pins.reset_n = Bits::known(0);
         for c in 0..2 {
@@ -381,6 +450,7 @@ impl Bench {
 
     /// Send one clock cycle: CS/CA of both channels (None = DES), centred on the rising edge.
     pub fn cycle(&mut self, s: [Option<(bool, u8)>; 2]) {
+        self.begin_cycle();
         let (t, tck) = (self.t, self.tck);
         let setup = t - tck / 4;
         for (c, sc) in s.iter().enumerate() {
@@ -400,6 +470,15 @@ impl Bench {
         self.step_to(t + tck - 1 - tck / 4);
         self.t += tck;
         self.cyc += 1;
+    }
+
+    /// Apply a pending shave and log the edge of the cycle about to be sent.
+    fn begin_cycle(&mut self) {
+        let sh = PEND.with(|e| e.borrow_mut().pop_front()).unwrap_or(0);
+        self.t -= sh as u64;
+        let i = self.cyc as usize;
+        self.edge_log.truncate(i);
+        self.edge_log.push(self.t);
     }
 
     /// Cycle index of the next cycle to send.
@@ -454,7 +533,10 @@ impl Bench {
 
     /// Time (ps) of the rising edge of cycle `cyc`.
     pub fn edge(&self, cyc: u64) -> u64 {
-        self.t - (self.cyc - cyc) * self.tck
+        match self.edge_log.get(cyc as usize) {
+            Some(&e) if cyc < self.cyc => e,
+            _ => self.t - (self.cyc - cyc) * self.tck,
+        }
     }
 
     /// Time (ps) at which CKE first went high (end of power-up).
@@ -485,6 +567,7 @@ impl Bench {
 
     /// One cycle with explicit (possibly unknown) CS and CA of channel `ch`.
     pub fn cycle_pins(&mut self, ch: usize, cs: Bits, ca: Bits) {
+        self.begin_cycle();
         let setup = self.t - self.tck / 4;
         self.put(setup, ch, Pin::Cs, cs, 0);
         self.put(setup, ch, Pin::Ca, ca, 0);
@@ -573,6 +656,7 @@ impl Bench {
         let start = first_cke + self.tck / 4 - k.clk_cycles * self.tck;
         self.t = start;
         self.cyc = 0;
+        self.edge_log.clear();
         self.t0 = start;
         self.idle(k.clk_cycles);
         self.cke_next = [true, true];

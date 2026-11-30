@@ -5,10 +5,6 @@ use crate::common::*;
 use lpddr4::Rule;
 use lpddr4::Rule::*;
 
-fn g(limit: u64, bad: bool) -> u64 {
-    limit - bad as u64
-}
-
 /// Open bank 0 and wait until `tRAS` is over (+`extra` clocks); returns (bench, ACT stamp, earliest legal cycle after tRAS).
 fn open_aged(extra: u64) -> (Bench, u64, u64) {
     let mut b = ready();

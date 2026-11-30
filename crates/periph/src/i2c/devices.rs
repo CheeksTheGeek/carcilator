@@ -141,6 +141,10 @@ impl Eeprom {
     pub fn pointer(&self) -> usize {
         self.ptr
     }
+    /// Move the address pointer (additive, for wrappers such as the HDMI E-DDC segment pointer).
+    pub fn set_pointer(&mut self, p: usize) {
+        self.ptr = p % self.mem.len();
+    }
     fn next_in_page(&self, p: usize) -> usize {
         (p & !(self.page - 1)) | ((p + 1) & (self.page - 1))
     }

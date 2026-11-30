@@ -33,6 +33,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hdmi"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "pcie-pipe"
 version = "0.1.0"
 dependencies = [

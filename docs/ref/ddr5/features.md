@@ -46,7 +46,7 @@ have (35 pages), so preview differences are visible as structural changes only.
   write CRC error -> ALERT_n low 12..20 nCK after tCRC_ALERT 3..13 ns, status MR50 OP[3]; BC8: chopped transfers read as all ones (4.37.10). Write CRC and DM exclusive.
 - DM_n (x8 MR5 OP[5], x16): a write UI with DM_n low is not stored (x4 has no DM).
 - Write Pattern (WRP/WRPA): burst source is MR48, no DQ traffic (4.34).
-- On-die ECC / ECS (4.35-4.36, MR14/15): single-error correcting code per 128 data bits, transparent to the host; manual ECS (MPC 0000 1100) takes tECSc.
+- ECS (4.36, MR14/15): manual ECS (MPC 0000 1100) takes tECSc and blocks commands for it. On-die ECC itself is not modelled (transparent to the host; gap).
 
 ## Initialization (3.3)
 - RESET_n low >= tINIT1, CS_n low >= tINIT2 before RESET_n high; CS_n low >= tINIT3 (4 ms) after; clock stable tINIT4; >= tINIT5 NOPs; first configuration command after tXPR.

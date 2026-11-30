@@ -72,7 +72,7 @@ pub fn cases() -> Cases {
         let c0 = b.cyc;
         b.rd(bank(0, 0), 0, false, false);
         // Table 252: CL - CWL + RBL/2 + 2 + (tRPST - 0.5 tCK) + tWPRE; defaults: 0.5 tCK postamble excess 0, 2 tCK write preamble
-        let k = (b.dev.rl() - b.dev.wl()) + 8 + 2 + 0 + 2;
+        let k = (b.dev.rl() - b.dev.wl()) + 8 + 2 + 2;
         gap(&mut b, c0, k - bad);
         b.wr(bank(1, 0), 0, false, false, false, &d16(), None);
         finish(b)
@@ -111,7 +111,7 @@ pub fn cases() -> Cases {
     // BL32 (MR0 OP[1:0] = 10): any command after it needs 16 nCK between column commands (4.7.4 Tables 253-257)
     case!(v, "tCCD(BL32)", [Rule::tCCD_BL32], |bad| {
         let mut b = ready(cfg(Width::X4, 4800, 'B'));
-        b.mrw(0, (b.dev.config().bin_cl() as u8 - 22) / 2 << 2 | 2);
+        b.mrw(0, (((b.dev.config().bin_cl() as u8 - 22) / 2) << 2) | 2);
         b.idle(50);
         two_open(&mut b, bank(1, 0));
         let c0 = b.cyc;

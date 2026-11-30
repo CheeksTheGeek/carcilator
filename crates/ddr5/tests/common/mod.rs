@@ -96,3 +96,22 @@ pub fn d16() -> Vec<u16> {
 pub fn gap(b: &mut Bench, c0: i64, n: i64) {
     b.idle_to(c0 + n);
 }
+
+/// Issue a read and return the DQ word of every UI (value, unknown mask, output-enable) after RL.
+pub fn read_uis(b: &mut Bench, bk: ddr5::BankAddr, col: u32, alt: bool, n: usize) -> Vec<(u32, u32, u32)> {
+    let t = b.rd(bk, col, false, alt);
+    b.idle(100);
+    uis_at(b, t, n)
+}
+
+pub fn uis_at(b: &Bench, tcmd: i64, n: usize) -> Vec<(u32, u32, u32)> {
+    let start = tcmd + b.dev.rl() * b.tck;
+    let ui = b.tck / 2;
+    (0..n as i64)
+        .map(|k| {
+            let t = start + (k / 2) * b.tck + (k % 2) * ui;
+            let (_, o) = b.log.iter().find(|(tt, _)| (*tt - t).abs() <= 1).expect("no eval at the UI time");
+            (o.dq.val, o.dq.unk, o.dq_oe)
+        })
+        .collect()
+}

@@ -122,6 +122,11 @@ impl Bench {
         self.sched(t, Ev::Reset(level));
     }
 
+    /// Schedule the DQS pair at an absolute time (ps): Some(level) drives DQS_t = level, None = unknown.
+    pub fn dqs_at(&mut self, t: i64, level: Option<bool>) {
+        self.sched(t, Ev::Dqs(level));
+    }
+
     /// Schedule CS_n at an absolute time (ps): `low` = asserted.
     pub fn cs_at(&mut self, t: i64, low: bool) {
         self.sched(t, Ev::Cs(low));

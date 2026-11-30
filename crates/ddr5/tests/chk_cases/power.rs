@@ -55,7 +55,8 @@ pub fn cases() -> Cases {
         let mut b = ready(x8());
         let c0 = b.cyc;
         b.act(bank(0, 0), 5);
-        gap(&mut b, c0, 2 - 0 * bad);
+        let _ = bad;
+        gap(&mut b, c0, 2);
         pde(&mut b);
         finish(b)
     });

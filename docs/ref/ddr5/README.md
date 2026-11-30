@@ -20,7 +20,7 @@ below and in features.md; a rule's revision is "2020" unless stated.
 | mutation-report.md | written in phase 4 |
 
 ## Rounding
-`13.2`: nCK = trunc((ps*1000/tCK_ps + 990)/1000) with tCK rounded DOWN to 1 ps (correction 0.01; the integer form is preferred when the two disagree).
+`13.2`: nCK = trunc((ps*1000/tCK_ps + 990)/1000) with tCK rounded DOWN to 1 ps (correction 0.01; the integer form is preferred when the two disagree). Defined here: the conversion uses the exact nominal clock 2e9/rate whenever the configured tCK is the grade minimum, because the 1 ps rounding contradicts the MR13 Table 53 / MR6 Table 38 codes (see timing.rs).
 Rows printed `max(a nCK, b ns)` resolve to max(a, round(b)); "5x tREFI1" style maxima are expressions the device evaluates.
 
 ## Resolved
@@ -28,6 +28,12 @@ Rows printed `max(a nCK, b ns)` resolve to max(a, round(b)); "5x tREFI1" style m
 - tWR is 30 ns for all bins (MR6 Table 38 note 1); the per-grade 29.970/29.964/... in Tables 520-521 are MR6 nCK options x tCK.
 - CRC equations (4.37.1) were transcribed programmatically into 8 masks of 64 bits and are checked in tests against the two published properties (single/double-bit detection of Table 364 and the x4 bit mapping of Figure 130).
 - tRC = tRAS + tRP in every bin (checked against all 27 printed tRC values).
+
+- Refresh postponement (4.13.6): normal mode at most 4 REFab postponed, max interval 5 x tREFI1, at most 5 REFab per tREFI1; FGR mode 8 postponed, 9 x tREFI2, 9 REFab per tREFI2 window. tRAS max is 5 x tREFI1 in both modes.
+- Initialization (3.3.1 Table 11 steps 5-6): tINIT4 after CS_n high (Te), NOPs for tINIT5 (Te..Tf), tXPR timer from Tf; the model checks first command >= Te + tINIT5 + tXPR (rules tINIT4, tINIT5, tXPR are cumulative: a command before Te reports all three).
+
+## Rules shadowed at the pins (documented, still checked)
+tRC = tRAS + tRP and tFAW_1K = 4 x tRRD_S in every bin, so a one-nCK miss of tRC / tFAW(1K) also misses tRP / tRRD_S; tACTPDEN (2 nCK) equals the ACT length, so its negative is unreachable (chk.rs, positive only); tMRWPDEN / tMPCPDEN equal tMRD / tMPC_Delay. A strobe more than 0.5 tCK early/late is indistinguishable from the 2 tCK preamble pulse: the window is (-0.5, +0.5] tCK (defined here), a miss is reported as tWPRE(pattern) / X(write data), and tDQSS reports a missing strobe.
 
 ## UNRESOLVED (spec silence, TBD cells, or low-confidence reading)
 - See the `unresolved` array at the top of timing.toml (tWR, units, 6800-8400 TBD, optional parenthesised speed-bin values, tVrefCA_time, tRAS max).
@@ -38,5 +44,5 @@ Rows printed `max(a nCK, b ns)` resolve to max(a, round(b)); "5x tREFI1" style m
 - MR defaults other than Table 9 are not stated; the model resets them to 0.
 - ODT (MR32-MR39) resistances/timings are state only: the NT-ODT latency formulas (4.x ODTL) are not modelled.
 - LFSR read training pattern: polynomial x^8+x^6+x^5+x^4+1 (Galois, 4.17.2) is stated but the exact seed-to-output bit order (Figure 77, Tables 307/308) lives in figures: the model implements serial and clock patterns exactly and the LFSR as a documented reading (see features.md), marked "defined here".
-- On-die ECC code (4.35.1) is not specified at the matrix level (vendor specific); the model uses a standard (136,128) single-error-correcting Hamming code, "defined here".
+- On-die ECC (4.35-4.36) is NOT modelled (gap): ECC is transparent to the host; only manual ECS timing (tECSc) and the MR14/MR15 registers are modelled.
 - Preview vs 2020: see features.md "Preview". The preview shows MR renumbering that this model does not adopt (it follows 2020 numbering).

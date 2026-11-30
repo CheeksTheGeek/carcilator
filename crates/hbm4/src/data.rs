@@ -496,6 +496,7 @@ impl Device {
         let hc = hc_r;
         let cmd: &'static str = if ap { "WRA" } else { "WR" };
         let b = Some((pc as u32, bank));
+        self.tr(|| format!("{cmd} pc{pc} bank{bank} col{col}"));
         self.last_wr_any = Some(hc);
         self.last_wr_ap = ap;
         if self.mr.wl() == 0 {
@@ -583,6 +584,7 @@ impl Device {
         let hc = hc_r;
         let cmd: &'static str = if ap { "RDA" } else { "RD" };
         let b = Some((pc as u32, bank));
+        self.tr(|| format!("{cmd} pc{pc} bank{bank} col{col}"));
         self.last_rd_any = Some(hc);
         if self.mr.rl() == 0 {
             self.report_cmd(Rule::mr_latency, Some(cmd), b, "READ before MR2 (RL) is programmed".into());
@@ -909,6 +911,11 @@ impl Device {
                 }
                 // data pins
                 let t0 = bst.t0;
+                // gapless bursts: the preconditioning of a burst never overrides the data of the burst before it (§6.2.1.2)
+                let pre_blocked = now < t0 && d.rd.iter().any(|o| o.t0 < t0 && now < o.t0 + 8 * ui);
+                if pre_blocked {
+                    continue;
+                }
                 for j in 0..4u32 {
                     let start = if j % 2 == 1 { t0 - 4 * ui } else { t0 - 2 * ui };
                     if start <= now && now < t0 + 8 * ui {

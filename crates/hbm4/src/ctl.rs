@@ -11,6 +11,7 @@ impl Device {
     pub(crate) fn exec_refab(&mut self, pc: usize, rfm: bool, ecs: bool) {
         let hc = self.hc;
         let cmd: &'static str = if rfm { "RFMab" } else { "REFab" };
+        self.tr(|| format!("{cmd} pc{pc}"));
         let b = Some((pc as u32, 0));
         if rfm && !self.rfm_active() {
             return; // RNOP (Table 40)
@@ -91,6 +92,7 @@ impl Device {
     pub(crate) fn exec_refpb(&mut self, pc: usize, bank: u32, rfm: bool) {
         let hc = self.hc;
         let cmd: &'static str = if rfm { "RFMpb" } else { "REFpb" };
+        self.tr(|| format!("{cmd} pc{pc} bank{bank}"));
         let b = Some((pc as u32, bank));
         if rfm && !self.rfm_active() {
             return;
@@ -200,6 +202,7 @@ impl Device {
     pub(crate) fn exec_mrs(&mut self, hc_r: u64, ma: u8, op: u8) {
         let hc = hc_r;
         let cmd: &'static str = "MRS";
+        self.tr(|| format!("MRS MR{ma} = {op:#04x}"));
         let b = None;
         if self.mode == Mode::InitPd {
             self.report_cmd(Rule::init_incomplete, Some(cmd), b, "MRS before the end of the initialization power-down".into());

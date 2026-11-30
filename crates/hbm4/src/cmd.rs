@@ -547,6 +547,7 @@ impl Device {
     // ---------------------------------------------------------------- ACT
     fn exec_act(&mut self, info: ActInfo, row: u32) {
         let (pc, bank) = (info.pc, info.bank);
+        self.tr(|| format!("ACT pc{pc} bank{bank} row{row} drfm{}", info.drfm));
         let hc = self.hc;
         let b = Some((pc as u32, bank));
         self.last_act_any_hc = Some(hc);
@@ -673,12 +674,14 @@ impl Device {
     // ---------------------------------------------------------------- PRE
     fn exec_prepb(&mut self, pc: usize, bank: u32, rising: bool) {
         let _ = rising;
+        self.tr(|| format!("PREpb pc{pc} bank{bank}"));
         let b = Some((pc as u32, bank));
         self.close_bank(pc, bank, false, b);
         self.pre_common(pc, rising);
     }
 
     fn exec_preab(&mut self, pc: usize) {
+        self.tr(|| format!("PREab pc{pc}"));
         let n = self.pcs[pc].banks.len() as u32;
         for bank in 0..n {
             if self.pcs[pc].banks[bank as usize].open || self.pcs[pc].banks[bank as usize].ap {

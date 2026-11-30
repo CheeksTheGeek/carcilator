@@ -192,6 +192,8 @@ pub struct Device {
     pub(crate) stats_evals: u64,
     pub(crate) hist: VecDeque<crate::data::Change>,
     pub(crate) strobe_chk: Vec<(usize, u64)>,
+    pub(crate) trace_on: bool,
+    pub(crate) trace: Vec<String>,
 }
 
 impl Device {
@@ -284,6 +286,8 @@ impl Device {
             stats_evals: 0,
             hist: VecDeque::new(),
             strobe_chk: vec![],
+            trace_on: false,
+            trace: vec![],
             cfg,
         }
     }
@@ -351,6 +355,20 @@ impl Device {
     pub fn retime(&mut self, tck_fs: u64) {
         self.cfg.tck_fs = tck_fs;
         self.t = Timings::resolve(&self.cfg, tck_fs);
+    }
+
+    /// Debug trace of the executed commands (printed by the foreign module under +HBM4_TRACE).
+    pub fn enable_trace(&mut self) {
+        self.trace_on = true;
+    }
+    pub fn take_trace(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.trace)
+    }
+    pub(crate) fn tr(&mut self, s: impl FnOnce() -> String) {
+        if self.trace_on {
+            let l = format!("{} ps hc {}: {}", self.now as f64 / 1000.0, self.hc, s());
+            self.trace.push(l);
+        }
     }
 
     // ---------------------------------------------------------------- reporting

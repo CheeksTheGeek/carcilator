@@ -233,6 +233,8 @@ pub struct Device {
     fatal: Option<Violation>,
     out: PinsOut,
     last_edge_out: u64,
+    /// The strobe pins carry the device's own (delayed) read output until this time: edges seen then are not write strobes.
+    echo_until: u64,
     pub trace: Vec<String>,
     trace_on: bool,
     pub ignored_array_writes: u64,
@@ -337,6 +339,7 @@ impl Device {
             fatal: None,
             out: PinsOut::default(),
             last_edge_out: u64::MAX,
+            echo_until: 0,
             trace: Vec::new(),
             trace_on: false,
             ignored_array_writes: 0,
@@ -604,7 +607,11 @@ impl Device {
                 if lo < min_pulse {
                     self.viol(Rule::tCL_abs, format!("low pulse {lo} ps < {min_pulse} ps"));
                 }
-                if self.mode == Mode::Normal && period < 4 * tck {
+                // the slow boot clock (tCKb) is not judged by the operating clock's duty cycle
+                let (bmin, bmax) = (self.tm().tckb_min_ps, self.tm().tckb_max_ps);
+                let slow = |p: u64| (bmin..=bmax).contains(&p) && p * 2 > tck * 3;
+                let boot_like = slow(period) || slow(self.prev_period);
+                if self.mode == Mode::Normal && period < 4 * tck && !boot_like {
                     let max = self.tm().tch_abs_max_ps * period / tck.max(1);
                     if hi > max {
                         self.viol(Rule::tCH_abs, format!("high pulse {hi} ps > {max} ps"));
@@ -1824,6 +1831,16 @@ impl Device {
     fn dqs(&mut self, p: &PinsIn) {
         let t = self.t;
         let lanes = self.cfg.width.lanes();
+        if t <= self.echo_until {
+            // our own read strobes on the bus: follow the levels, judge nothing
+            for l in 0..lanes {
+                self.lane[l].st = match (p.dqs_t.get(l as u32), p.dqs_c.get(l as u32)) {
+                    (Some(a), Some(b)) if a != b => Some(a),
+                    _ => None,
+                };
+            }
+            return;
+        }
         for l in 0..lanes {
             let st = match (p.dqs_t.get(l as u32), p.dqs_c.get(l as u32)) {
                 (Some(a), Some(b)) if a != b => Some(a),
@@ -2106,6 +2123,10 @@ impl Device {
         }
         for i in done.into_iter().rev() {
             self.rd.remove(i);
+        }
+        if out.dqs_oe != 0 {
+            // the board may delay the read strobes by tDQSCK (Table 103): the resolved DQS pins show them up to tDQSCKmax later
+            self.echo_until = self.echo_until.max(self.t + self.tm().tdqsck_max_ps + self.tm().tck_ps as u64);
         }
         self.out = out;
     }

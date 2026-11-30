@@ -54,6 +54,32 @@ fn back_to_back_reads_keep_the_strobe_toggling() {
     }
 }
 
+/// The device's own read strobes come back on the DQS pins after the board's tDQSCK delay: a write command registered while they are
+/// still on the bus (read to write at exactly the tRTW spacing) must not see them as its write strobe.
+#[test]
+fn own_read_strobes_are_not_write_strobes() {
+    let (mut tb, n) = ready(Kind::S4, Width::X32, Density::Gb1, 1066);
+    let tm = tb.tm();
+    let (rl, wl, tck) = (tb.rl(), tb.wl(), tb.tck);
+    tb.act(n, 0, 3);
+    let r = n + tm.trcd as u64;
+    tb.rd(r, 0, 0, false);
+    let w = r + rl + u64::from(tm.ru(tm.tdqsck_max_ps)) + 2 + 1 - wl;
+    tb.wr(w, 0, 8, false);
+    // the echo of the read burst: preamble low, four beats, postamble low, then released, all tDQSCK = 3500 ps late
+    let (t0, d) = (tb.t_of(r + rl), 3500u64);
+    for l in 0..tb.width.lanes() {
+        tb.at(t0 - tck + d, Ev::Dqs(l, Some(false)));
+        for k in 0..4u64 {
+            tb.at(t0 + k * (tck / 2) + d, Ev::Dqs(l, Some(k % 2 == 0)));
+        }
+        tb.at(t0 + 4 * (tck / 2) + d, Ev::Dqs(l, Some(false)));
+        tb.at(t0 + 5 * (tck / 2) + d, Ev::Dqs(l, None));
+    }
+    tb.finish(w + 30, 30);
+    assert!(tb.clean(), "{}", tb.fmt_viol());
+}
+
 /// A bank closed by auto precharge is idle once the precharge has begun (5.9.3): the Activate at the earliest legal clock is clean,
 /// one clock earlier is a tRC / tRPpb error but never "active bank".
 #[test]

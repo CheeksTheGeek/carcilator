@@ -115,9 +115,12 @@ impl Device {
         if cmd == Cmd::Des {
             return;
         }
-        if r1_edge < self.fe[p].cksnc_until && cmd != Cmd::Nop {
-            self.flag(Rule::tCKSNC, format!("{cmd:?} {} nCK after the sync NOP, only DES is allowed", self.fe[p].cksnc_until - r1_edge));
-            return;
+        if cmd != Cmd::Nop {
+            let (before, until) = (self.viol.len(), self.fe[p].cksnc_until);
+            self.need(Rule::tCKSNC, 0, until, r1_edge, false, "command after the sync NOP (only DES is allowed)");
+            if self.viol.len() > before {
+                return;
+            }
         }
         if self.lg[lg].first_cmd_t.is_none() {
             self.lg[lg].first_cmd_t = Some(r1_t);
@@ -233,17 +236,15 @@ impl Device {
             self.chk_t(Rule::tXP, pdx, tx, r1_t, "PDX to the first command");
         }
         let (zq, vr, fsp, mrw, mrr, rfm) = (self.lg[lg].zqlat_until, self.lg[lg].vrcg_until, self.lg[lg].fsp_busy_until, self.lg[lg].mrw_done_c, self.lg[lg].mrr_c, self.lg[lg].rfm_until);
-        if c2 < zq && !matches!(cmd, Cmd::Pde) {
-            self.flag(Rule::tZQLAT, format!("{cmd:?} {} nCK before the ZQ latch completes", zq - c2));
+        if !matches!(cmd, Cmd::Pde) {
+            self.chk(Rule::tZQLAT, 0, zq, c2, "command after the ZQ latch");
         }
-        if c2 < vr && !matches!(cmd, Cmd::Mrw1 { .. } | Cmd::Mrw2 { .. }) {
-            self.flag(Rule::tVRCG, format!("{cmd:?} {} nCK before the VRCG change completes", vr - c2));
+        if !matches!(cmd, Cmd::Mrw1 { .. } | Cmd::Mrw2 { .. }) {
+            self.chk(Rule::tVRCG, 0, vr, c2, "command after a VRCG change");
         }
-        if c2 < fsp {
-            self.flag(Rule::tFC, format!("{cmd:?} {} nCK before the FSP switch completes", fsp - c2));
-        }
-        if c2 < rfm && !matches!(cmd, Cmd::Pde | Cmd::Sre { .. }) {
-            self.flag(Rule::tRFMab, format!("{cmd:?} {} nCK before the RFM completes", rfm - c2));
+        self.chk(Rule::tFC, 0, fsp, c2, "command after an FSP switch");
+        if !matches!(cmd, Cmd::Pde | Cmd::Sre { .. }) {
+            self.chk(Rule::tRFMab, 0, rfm, c2, "command after an RFMab");
         }
         if !matches!(cmd, Cmd::Mrw2 { .. } | Cmd::Pde) && self.lg[lg].mrw_was_mrw {
             let t = self.cfg.max_ns_nck(10.0, 4);
@@ -263,7 +264,7 @@ impl Device {
         if self.lg[lg].abo.pending {
             let now_t = self.now;
             let ab = self.lg[lg].abo;
-            if matches!(cmd, Cmd::Act1 { .. } | Cmd::Act2 { .. }) && now_t > ab.act_deadline_t && !ab.recovery {
+            if matches!(cmd, Cmd::Act1 { .. } | Cmd::Act2 { .. }) && now_t as i64 > self.lit("tABO_ACT", ab.act_deadline_t as i64, 1000) && !ab.recovery {
                 self.flag(Rule::tABO_ACT, format!("{cmd:?} after the tABO_ACT window of the alert back-off"));
             }
         }
@@ -427,7 +428,7 @@ impl Device {
             self.chk(Rule::tRAS, b.act_c, tm.tras, c2, "ACT to PRE");
             self.chk(b.pre_rule, 0, b.pre_ok, c2, "column command to PRE");
             let tmax = self.tras_max(lg, tm);
-            if c2 - b.act_c > tmax {
+            if c2 - b.act_c > self.lit("tRAS_max", tmax, 1) {
                 self.flag(Rule::tRAS_max, format!("bank {i} open {} nCK, maximum {tmax} nCK", c2 - b.act_c));
             }
             let bk = &mut self.lg[lg].banks[i];
@@ -563,10 +564,10 @@ impl Device {
         if full {
             l.ref_full_t = t;
         }
-        if sum > 16 * 8 {
+        if sum as i64 > self.lit("tREFI_burst", 16 * 8, 1) {
             self.flag(Rule::tREFI_burst, format!("{} REFab-equivalents within 2 x tREFIe, at most 16", sum / 8));
         }
-        if last_full != 0 && full && t - last_full > 9 * tref {
+        if last_full != 0 && full && (t - last_full) as i64 > self.lit("tREFI_postpone", 9 * tref as i64, 1_000_000) {
             self.flag(Rule::tREFI_postpone, format!("{} ps between full refresh passes, at most 9 x tREFIe = {} ps", t - last_full, 9 * tref));
         }
     }

@@ -96,10 +96,10 @@ module lpddr6_ctrl #(
     longint e, tgt; bit hit; int k;
     T(99, NONE);
     // terms every command honours
-    if (srx_c != NONE) T(17, srx_c + P_TXSR);
-    if (mrw_c != NONE) T(21, mrw_c + P_TMRW);
-    if (mrr_c != NONE) T(22, mrr_c + P_TMRR);
-    if (zq_c != NONE) T(28, zq_c + P_TZQLAT);
+    if (srx_c != NONE) T(17, srx_c + P_TXSR + off);
+    if (mrw_c != NONE) T(21, mrw_c + P_TMRW + off);
+    if (mrr_c != NONE) T(22, mrr_c + P_TMRR + off);
+    if (zq_c != NONE) T(28, zq_c + P_TZQLAT + off);
     e = tvv[0]; for (k = 1; k < nt; k++) if (tvv[k] > e) e = tvv[k];
     tgt = e; hit = 0;
     if (negv != 0 && !neg_done) for (k = 0; k < nt; k++) if (tid[k] == negv && tvv[k] == e) hit = 1;

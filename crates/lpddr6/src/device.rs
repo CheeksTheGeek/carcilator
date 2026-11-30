@@ -410,6 +410,17 @@ impl Device {
         }
     }
 
+    /// A literal limit (mutation hook: tools/lpddr6/mutate.sh offsets it); `unit` = ps per unit of the mutation delta.
+    #[allow(unused_variables)]
+    pub(crate) fn lit(&self, key: &str, v: i64, unit: i64) -> i64 {
+        #[cfg(feature = "mutation")]
+        {
+            return v + crate::mutation::lit_delta(key) * unit;
+        }
+        #[cfg(not(feature = "mutation"))]
+        v
+    }
+
     /// Record a violation.
     pub(crate) fn flag(&mut self, rule: Rule, msg: String) {
         let v = Violation { rule, t_ps: self.now, msg };
@@ -511,7 +522,7 @@ impl Device {
             for p in 0..2 {
                 if let Some(c) = self.cs_low_since[p] {
                     let low = t.saturating_sub(c);
-                    if low < 10_000 {
+                    if (low as i64) < self.lit("tINIT2", 10_000, 1000) {
                         self.flag(Rule::tINIT2, format!("CS{p} low {low} ps before RESET_n high, need 10000 ps"));
                     }
                 } else if pins.sc[p].cs.level() == Some(true) {
@@ -689,12 +700,13 @@ impl Device {
         let tck = self.fe[p].tck.max(1);
         if let Some(r) = self.reset_rise_t {
             let need = self.cfg.opt.fast_init.map_or(4_000_000_000, |x| x.1);
+            let need = self.lit("tINIT3", need as i64, 1000) as u64;
             if t - r < need {
                 self.flag(Rule::tINIT3, format!("CS{p} high {} ps after RESET_n high, need {need} ps", t - r));
             }
         }
         let start = self.fe[p].ck_start_t;
-        let need = 5 * tck;
+        let need = self.lit("tINIT4", 5 * tck as i64, tck as i64) as u64;
         if t.saturating_sub(start) < need {
             self.flag(Rule::tINIT4, format!("first CS{p} {} ps after CK started, need {need} ps (5 tCK)", t.saturating_sub(start)));
         }
@@ -715,11 +727,11 @@ impl Device {
             self.flag(Rule::tCSPD, format!("CS high {since} ps after PDE, need {tcspd} ps"));
         }
         let low = t.saturating_sub(self.fe[p].cs_fall_t);
-        if low < 4_000 {
+        if (low as i64) < self.lit("tCSL", 4_000, 1000) {
             self.flag(Rule::tCSL, format!("CS low {low} ps before PDX, need 4000 ps"));
         }
         let ck_run = t.saturating_sub(self.fe[p].ck_start_t);
-        let need = self.cfg.max_ns_nck(1.75, 4) as u64 * self.cfg.tck_ps as u64;
+        let need = self.lit("tCKCSH", self.cfg.max_ns_nck(1.75, 4) * self.cfg.tck_ps as i64, 1000) as u64;
         if self.fe[p].ck_start_t > c_pde && ck_run < need {
             self.flag(Rule::tCKCSH, format!("CK valid {ck_run} ps before CS high, need {need} ps"));
         }
@@ -733,7 +745,7 @@ impl Device {
 
     fn on_cs_fall(&mut self, p: usize, t: u64) {
         let lg = p;
-        if self.lg[lg].pdx_t != 0 && t > self.lg[lg].pdx_t && t - self.lg[lg].pdx_t < 3_000 && self.fe[p].cs_prev == Some(true) {
+        if self.lg[lg].pdx_t != 0 && t > self.lg[lg].pdx_t && ((t - self.lg[lg].pdx_t) as i64) < self.lit("tCSH", 3_000, 1000) && self.fe[p].cs_prev == Some(true) {
             let w = t - self.lg[lg].pdx_t;
             self.flag(Rule::tCSH, format!("CS high pulse {w} ps at PDX, need 3000 ps"));
         }
@@ -776,7 +788,7 @@ impl Device {
     }
 
     fn start_sync(&mut self, p: usize, r1_t: u64, r1_edge: i64, r2_edge: i64) {
-        let pre = self.cfg.max_ns_nck(7.0, 4) as u64 * self.cfg.tck_ps as u64;
+        let pre = self.lit("tCKSNCPRE", self.cfg.max_ns_nck(7.0, 4) * self.cfg.tck_ps as i64, 1000) as u64;
         let run = r1_t.saturating_sub(self.fe[p].ck_start_t);
         if run < pre && self.fe[p].ck_start_t > 0 {
             self.flag(Rule::tCKSNCPRE, format!("CK toggled {run} ps before the sync NOP, need {pre} ps"));

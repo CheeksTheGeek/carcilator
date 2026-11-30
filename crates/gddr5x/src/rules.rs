@@ -123,6 +123,16 @@ rules! {
     pll_unlocked => ("PLL(unlocked)", "JESD232A.01 4.2 MR1 A7, 6.3 (the PLL/DLL must be locked, if enabled)"),
     // ---- data
     tDIVW => ("tDIVW", "JESD232A.01 8.8 Table 54 (pp.125-130) (tDIVW row empty); clause 7.7"),
+    // ---- QDR operating mode (MR8 A9 = 1) and training counts
+    qdr_pll => ("QDR(PLL/DLL off)", "JESD232A.01 3.3 (p.4) and 4.2 MR1 A7 (p.29): the use of the PLL/DLL is mandatory in QDR mode; 8.8 Table 54 (p.125) row tCK (QDR mode: PLL/DLL on only)"),
+    qdr_rdqs => ("QDR(RDQS mode)", "JESD232A.01 7.9.2 (p.95): RDQS mode also requires that the operating mode in MR8 bit A9 is set to DDR mode"),
+    preamble_ddr => ("DQ preamble(DDR)", "JESD232A.01 4.8 MR7 DQ Preamble (p.38) and 7.9.1 (p.94): DQ preamble is supported in QDR mode only; it must be disabled in DDR mode"),
+    dm_reserved => ("DM(LDM = UDM = 1)", "JESD232A.01 7.8 Table 24 (p.78), Tables 25 and 26 (pp.81-82): UDM = LDM = 1 is Reserved"),
+    wck_q_missing => ("WCK(quarter phase)", "JESD232A.01 3.3 (p.4): in QDR mode the PLL/DLL generates four equally spaced clock edges per WCK clock cycle (the pins wck01_q / wck23_q are the simulation device for them, docs/design/gddr5x.md GX2)"),
+    tWCKQ => ("tWCKQ", "JESD232A.01 3.3 (p.4) and Figure 1 (p.5): four equally spaced WCK edges per cycle in QDR mode; the tolerance on the quarter phase is defined here (UI / 4)"),
+    ldff_incomplete => ("LDFF(burst positions)", "JESD232A.01 6.4.1 (p.59): all burst addresses 0 to 15 must be loaded, LDFF15 must be the last of 16 consecutive LDFF commands (DDR mode: LDFF7, burst addresses 0 to 7)"),
+    ldff_rdtr_count => ("LDFF/RDTR(count)", "JESD232A.01 6.4.1 (p.59) and 6.4.2 (p.60): the total number of LDFF15 commands modulo 6 must equal the total number of RDTR commands modulo 6 when used in conjunction with RDTR (checkpoint defined here: the first READ / WRITE after the training commands)"),
+    wrtr_rdtr_count => ("WRTR/RDTR(count)", "JESD232A.01 6.4.2 (p.60) and 6.5.1 (p.62): the total number of WRTR commands modulo 6 must equal the total number of RDTR commands modulo 6 when used in conjunction with RDTR (checkpoint defined here: the first READ / WRITE after the training commands)"),
 }
 
 /// The checker's classification of a `timing.toml` parameter (its `rule` column).

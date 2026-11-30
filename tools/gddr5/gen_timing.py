@@ -190,6 +190,10 @@ P("tWCK2CKPIN", "ps", {g: 0 for g, _ in GR}, {g: 0 for g, _ in GR}, "defined", T
 P("tWCK2DQI", "ps", {g: 0 for g, _ in GR}, {g: 0 for g, _ in GR}, "defined", T54(rf - 2) + NOVAL, "info", "data", "WCK to DQ/DBI_n offset of write data; defined here: 0 (the DQ eye centre sits on the WCK crossing)")
 P("tWCK2DQO", "ps", {g: 0 for g, _ in GR}, {g: 0 for g, _ in GR}, "defined", T54(rf - 2) + NOVAL, "output", "data", "WCK to DQ/DBI_n/EDC offset of read data; defined here: 0 (outputs change at the WCK crossing)")
 P("tDIVW", "ps", {g: (t // UIDIV) // 2 for g, t in GR}, None, "defined", T54(rf - 2) + " (tDIVW row empty); clause 7.7", "tDIVW", "data", "data input valid window around the WCK crossing (defined here: UI / 2, setup = hold = UI / 4)")
+if X:
+    # QDR only: the quarter-phase WCK of the simulation pins wck01_q / wck23_q must sit one quarter of the WCK period (tCK / 8) after WCK_t / WCK_c (clause 3.3: four equally spaced edges per WCK cycle)
+    P("tWCKQ", "ps", None, {g: (t // UIDIV) // 4 for g, t in GR}, "defined", "JESD232A.01 3.3 (p.4) and Figure 1 (p.5)" + " (the standard gives no tolerance for the equal spacing of the four WCK edges)", "tWCKQ", "data",
+      "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance")
 P("tDIPW", "ps", None, None, "defined", T54(rf - 2) + " (design target)", "info", "data", "input pulse width")
 P("tDQDQI", "ps", None, None, "defined", T54(rf - 2) + " note 31", "info", "data", "DQ skew within a double byte (not modelled: per-pin skew is the board's)")
 P("tDQDQO", "ps", None, None, "defined", T54(rf - 2) + " note 32", "output", "data", "DQ skew within a double byte (the model drives with 0)")

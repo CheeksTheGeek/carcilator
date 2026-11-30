@@ -134,7 +134,14 @@ pub struct Device {
     pub(crate) last_wr_cmd: Option<u64>,
     pub(crate) last_wrtr: Option<u64>,
     pub(crate) last_ldff: Option<u64>,
+    /// Time of the last LDFF to the LAST burst position (LDFF15 in QDR mode, LDFF7 in DDR mode; the "LDFF15" of Table 20 note 2).
     pub(crate) last_ldff7: Option<u64>,
+    /// Burst positions loaded since the last LDFF to the last burst position (bit i = position i).
+    pub(crate) ldff_seen: u16,
+    /// READ FIFO write / read command counts since reset or WCK2CK training exit (LDFF15 + WRTR, RDTR) and the kind of the last loader.
+    pub(crate) fifo_loads: u64,
+    pub(crate) fifo_reads: u64,
+    pub(crate) last_loader_wrtr: bool,
     pub(crate) t_mrs: Option<u64>,
     pub(crate) t_ref: Option<u64>,
     pub(crate) t_refab: Option<u64>,
@@ -218,6 +225,10 @@ impl Device {
             last_wrtr: None,
             last_ldff: None,
             last_ldff7: None,
+            ldff_seen: 0,
+            fifo_loads: 0,
+            fifo_reads: 0,
+            last_loader_wrtr: false,
             t_mrs: None,
             t_ref: None,
             t_refab: None,
@@ -475,6 +486,9 @@ impl Device {
         self.last_wrtr = None;
         self.last_ldff = None;
         self.last_ldff7 = None;
+        self.ldff_seen = 0;
+        self.fifo_loads = 0;
+        self.fifo_reads = 0;
         self.t_last_act = None;
         self.t_last_pre = None;
         self.ck = clk(self.pins.ck_t, self.pins.ck_c);
@@ -628,7 +642,7 @@ impl Device {
             if p.abi_n.level().is_none() {
                 self.report(Rule::x_pin, "ABI_n is X/Z at the CK_c rising edge".into());
             }
-            if p.ad.unk & 0x3FF != 0 && !pd.cs_n && self.addr_matters(&pd) {
+            if p.ad.unk & 0x3FF & !(self.ignored_pins(&pd).1 as u32) != 0 && !pd.cs_n && self.addr_matters(&pd) {
                 self.report(Rule::x_pin, "address pin X/Z at the CK_c rising edge".into());
             }
             let second = command::abi((p.ad.val & 0x3FF) as u16, abi_on, abi_low);
@@ -640,6 +654,26 @@ impl Device {
 
     fn addr_matters(&self, pd: &Pend) -> bool {
         !(pd.ras_n && pd.cas_n && pd.we_n)
+    }
+
+    /// Address pins (first half, second half) a READ / WRITE command does not evaluate, which may therefore float: A[15:12, 9, 7] in address
+    /// compatibility mode (clause 3.4.1) and A6 in QDR mode (Figure 61: "CA, DDR mode only").
+    fn ignored_pins_of(&self, ras_n: bool, cas_n: bool, we_n: bool) -> (u16, u16) {
+        let column_cmd = ras_n && ((!cas_n && we_n) || (!cas_n && !we_n) || (cas_n && !we_n));
+        let (mut f, mut s) = (0u16, 0u16);
+        if column_cmd {
+            if self.mr.addr_compat() {
+                f |= 1 << command::P_A9 | 1 << command::P_A12 | 1 << command::P_A14;
+                s |= 1 << command::P_A13 | 1 << command::P_A15 | 1 << command::P_A7;
+            }
+            if self.mr.qdr() {
+                s |= 1 << 6;
+            }
+        }
+        (f, s)
+    }
+    fn ignored_pins(&self, pd: &Pend) -> (u16, u16) {
+        self.ignored_pins_of(pd.ras_n, pd.cas_n, pd.we_n)
     }
 
     fn cke_and_cmd(&mut self, p: &PinsIn) {
@@ -753,7 +787,7 @@ impl Device {
             self.pend = Some(Pend { t, cs_n: true, ras_n: true, cas_n: true, we_n: true, first, first_raw: raw });
             return;
         }
-        if !is_nop && p.ad.unk & 0x3FF != 0 {
+        if !is_nop && p.ad.unk & 0x3FF & !(self.ignored_pins_of(ras_n, cas_n, we_n).0 as u32) != 0 {
             self.report(Rule::x_pin, "address pin X/Z at the CK_t rising edge".into());
         }
         self.pend = Some(Pend { t, cs_n, ras_n, cas_n, we_n, first, first_raw: raw });

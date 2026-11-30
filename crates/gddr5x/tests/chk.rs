@@ -18,6 +18,8 @@ struct Case {
     raw: bool,
     /// The positive run may report other rules (only the case's own rule must be absent).
     lenient: bool,
+    /// Bring the device up in the QDR operating mode (MR8 A9 = 1, PLL/DLL on, quarter-phase WCK).
+    qdr: bool,
     f: CaseFn,
 }
 
@@ -68,6 +70,14 @@ fn gap_cmd(c: &mut Ctl, since: u64, limit: i64, neg: bool, cmd: C) -> u64 {
 fn act(c: &mut Ctl, bank: u32) -> u64 {
     c.cmd(C::Act { bank, row: 1 })
 }
+fn words16() -> [u32; 16] {
+    let w = words();
+    let mut v = [0u32; 16];
+    for k in 0..16 {
+        v[k] = w[k % 8] ^ if k >= 8 { 0x5555_AAAA } else { 0 };
+    }
+    v
+}
 fn words() -> [u32; 8] {
     [0x01234567, 0x89ABCDEF, 0xFEDCBA98, 0x76543210, 0x0F0F0F0F, 0xF0F0F0F0, 0x55555555, 0xAAAAAAAA]
 }
@@ -77,21 +87,39 @@ fn wl_ps(c: &Ctl) -> i64 {
 fn flush(c: &mut Ctl) {
     c.nop(30);
 }
+/// A complete LDFF burst (burst positions 0..n-1, tLTLTR apart); returns the time of the LDFF to the last position.
+fn ldff_all(c: &mut Ctl, n: u32) -> u64 {
+    let mut t = 0;
+    for p in 0..n {
+        t = c.cmd(C::Ldff { pos: p, dq: 1, dbi: false, edc: false });
+        if p + 1 < n {
+            c.nop(c.nck("tLTLTR") - 1);
+        }
+    }
+    t
+}
 
 fn cases() -> Vec<Case> {
     let mut v: Vec<Case> = Vec::new();
     macro_rules! case {
         ($rule:ident, $name:expr, |$c:ident, $neg:ident| $body:block) => {
-            v.push(Case { rule: Rule::$rule, name: $name, grade: 1, density: Density::Gb4, raw: false, lenient: false, f: Box::new(|$c: &mut Ctl, $neg: bool| $body) })
+            v.push(Case { rule: Rule::$rule, name: $name, grade: 1, density: Density::Gb4, raw: false, lenient: false, qdr: false, f: Box::new(|$c: &mut Ctl, $neg: bool| $body) })
         };
         ($rule:ident, $name:expr, lenient, |$c:ident, $neg:ident| $body:block) => {
-            v.push(Case { rule: Rule::$rule, name: $name, grade: 1, density: Density::Gb4, raw: false, lenient: true, f: Box::new(|$c: &mut Ctl, $neg: bool| $body) })
+            v.push(Case { rule: Rule::$rule, name: $name, grade: 1, density: Density::Gb4, raw: false, lenient: true, qdr: false, f: Box::new(|$c: &mut Ctl, $neg: bool| $body) })
         };
         ($rule:ident, $name:expr, raw, |$c:ident, $neg:ident| $body:block) => {
-            v.push(Case { rule: Rule::$rule, name: $name, grade: 1, density: Density::Gb4, raw: true, lenient: false, f: Box::new(|$c: &mut Ctl, $neg: bool| $body) })
+            v.push(Case { rule: Rule::$rule, name: $name, grade: 1, density: Density::Gb4, raw: true, lenient: false, qdr: false, f: Box::new(|$c: &mut Ctl, $neg: bool| $body) })
         };
         ($rule:ident, $name:expr, density $d:expr, |$c:ident, $neg:ident| $body:block) => {
-            v.push(Case { rule: Rule::$rule, name: $name, grade: 1, density: $d, raw: false, lenient: false, f: Box::new(|$c: &mut Ctl, $neg: bool| $body) })
+            v.push(Case { rule: Rule::$rule, name: $name, grade: 1, density: $d, raw: false, lenient: false, qdr: false, f: Box::new(|$c: &mut Ctl, $neg: bool| $body) })
+        };
+        // the same in the QDR operating mode (`qcase!(.., lenient, ..)`: the positive run may report other rules)
+        ($rule:ident, $name:expr, qdr, |$c:ident, $neg:ident| $body:block) => {
+            v.push(Case { rule: Rule::$rule, name: $name, grade: 1, density: Density::Gb4, raw: false, lenient: false, qdr: true, f: Box::new(|$c: &mut Ctl, $neg: bool| $body) })
+        };
+        ($rule:ident, $name:expr, qdr lenient, |$c:ident, $neg:ident| $body:block) => {
+            v.push(Case { rule: Rule::$rule, name: $name, grade: 1, density: Density::Gb4, raw: false, lenient: true, qdr: true, f: Box::new(|$c: &mut Ctl, $neg: bool| $body) })
         };
     }
 
@@ -830,18 +858,14 @@ fn cases() -> Vec<Case> {
     case!(tLTLFTR, "LDFF at burst position 7 to LDFF", |c, neg| {
         let t = act(c, 0);
         go(c, t, lim(c, "tRCDLTR"));
-        for p in 0..7 {
-            c.cmd(C::Ldff { pos: p, dq: 1, dbi: false, edc: false });
-            c.nop(c.nck("tLTLTR") - 1);
-        }
-        let t1 = c.cmd(C::Ldff { pos: 7, dq: 1, dbi: false, edc: false });
+        let t1 = ldff_all(c, 8);
         gap_cmd(c, t1, lim(c, "tLTLFTR"), neg, C::Ldff { pos: 0, dq: 1, dbi: false, edc: false });
         flush(c);
     });
     case!(tLTRTR, "LDFF at burst position 7 to RDTR", |c, neg| {
         let t = act(c, 0);
         go(c, t, lim(c, "tRCDLTR"));
-        let t1 = c.cmd(C::Ldff { pos: 7, dq: 1, dbi: false, edc: false });
+        let t1 = ldff_all(c, 8);
         gap_cmd(c, t1, lim(c, "tLTRTR"), neg, C::Rdtr);
         flush(c);
     });
@@ -899,7 +923,7 @@ fn cases() -> Vec<Case> {
     case!(train_seq, "READ between LDFF and RDTR", |c, neg| {
         let t = act(c, 0);
         go(c, t, lim(c, "tRCDLTR"));
-        let t1 = c.cmd(C::Ldff { pos: 7, dq: 1, dbi: false, edc: false });
+        let t1 = ldff_all(c, 8);
         go(c, t1, lim(c, "tLTRTR"));
         if neg {
             c.cmd(C::Rd { bank: 0, col: 0, ap: false });
@@ -1004,7 +1028,187 @@ fn cases() -> Vec<Case> {
         c.cmd(C::Wr { bank: 0, col: 0, ap: false, mask: Mask::None });
         flush(c);
     });
+
+    // ------------------------------------------------------------------------------------------------ QDR operating mode, training counts
+    case!(qdr_pll, "data command in QDR mode with the PLL/DLL off", qdr, |c, neg| {
+        if neg {
+            c.mrs(1, 0x300);
+            c.train_wck();
+        }
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDRD"));
+        c.cmd(C::Rd { bank: 0, col: 0, ap: false });
+        flush(c);
+    });
+    case!(qdr_rdqs, "RDQS mode enabled in QDR mode", qdr, |c, neg| {
+        if neg {
+            c.mrs(3, 0x20);
+        }
+        flush(c);
+    });
+    case!(qdr_rdqs, "QDR mode selected with RDQS mode enabled", |c, neg| {
+        c.mrs(3, 0x20);
+        if neg {
+            let (mr8, _) = c.mr0_ops();
+            c.mrs(8, mr8 | 0x200);
+        }
+        flush(c);
+    });
+    case!(preamble_ddr, "DQ preamble enabled in DDR mode", |c, neg| {
+        if neg {
+            c.mrs(7, 0x20);
+        }
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDRD"));
+        c.cmd(C::Rd { bank: 0, col: 0, ap: false });
+        flush(c);
+    });
+    case!(dm_reserved, "LDM = UDM = 1", qdr, |c, neg| {
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDWR"));
+        let t0 = c.slot;
+        c.write_data(t0 + c.dev.mode_registers().wlmrs() as u64 * c.tck, &words16(), &[0xF; 16]);
+        c.cmd(C::Wr { bank: 0, col: 0, ap: false, mask: Mask::Double });
+        // A12 = LDM (CK_t half pin 7), A13 = UDM (CK_c half pin 7)
+        c.dm_cycle(1 << 7, if neg { 1 << 7 } else { 0 });
+        flush(c);
+    });
+    case!(wck_q_missing, "no quarter-phase WCK crossing in QDR mode", qdr, |c, neg| {
+        if neg {
+            c.q_on = false;
+        }
+        c.nop(8);
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDRD"));
+        c.cmd(C::Rd { bank: 0, col: 0, ap: false });
+        flush(c);
+    });
+    case!(tWCKQ, "quarter-phase WCK late against tCK / 8", qdr, |c, neg| {
+        // a ONE picosecond step in both modes: a clock-sized step would move the edge past the next WCK_t edge
+        c.q_delay = c.tck as i64 / 8 + lmax(c, "tWCKQ") + neg as i64;
+        c.nop(8);
+        flush(c);
+    });
+    case!(tWCKQ, "quarter-phase WCK early against tCK / 8", qdr, |c, neg| {
+        c.q_delay = c.tck as i64 / 8 - lmax(c, "tWCKQ") - neg as i64;
+        c.nop(8);
+        flush(c);
+    });
+    case!(ldff_incomplete, "LDFF to burst position 7 with positions never loaded", |c, neg| {
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDLTR"));
+        if neg {
+            c.cmd(C::Ldff { pos: 7, dq: 1, dbi: false, edc: false });
+        } else {
+            ldff_all(c, 8);
+        }
+        flush(c);
+    });
+    case!(ldff_incomplete, "LDFF to burst position 15 with positions never loaded", qdr, |c, neg| {
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDLTR"));
+        if neg {
+            c.cmd(C::Ldff { pos: 15, dq: 1, dbi: false, edc: false });
+        } else {
+            ldff_all(c, 16);
+        }
+        flush(c);
+    });
+    fn count_case(c: &mut Ctl, neg: bool, n: u32) {
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDLTR"));
+        let t1 = ldff_all(c, n);
+        go(c, t1, lim(c, "tLTRTR"));
+        let t2 = c.cmd(C::Rdtr);
+        let mut last = t2;
+        if neg {
+            last = gap_cmd(c, t2, lim(c, "tCCDS"), false, C::Rdtr);
+        }
+        go(c, last, 2 * lim(c, "tCCDS"));
+        c.cmd(C::Rd { bank: 0, col: 0, ap: false });
+        flush(c);
+    }
+    case!(ldff_rdtr_count, "LDFF15 and RDTR counts differ modulo 6 (DDR: LDFF7)", |c, neg| { count_case(c, neg, 8) });
+    case!(ldff_rdtr_count, "LDFF15 and RDTR counts differ modulo 6", qdr, |c, neg| { count_case(c, neg, 16) });
+    fn wrtr_count_case(c: &mut Ctl, neg: bool) {
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDWTR"));
+        let t0 = c.slot;
+        let n = c.nui();
+        let w: Vec<u32> = words16()[..n].to_vec();
+        c.write_data(t0 + c.dev.mode_registers().wlmrs() as u64 * c.tck, &w, &vec![0xF; n]);
+        let t1 = c.cmd(C::Wrtr);
+        go(c, t1, lim(c, "tWTRTR"));
+        let t2 = c.cmd(C::Rdtr);
+        let mut last = t2;
+        if neg {
+            last = gap_cmd(c, t2, lim(c, "tCCDS"), false, C::Rdtr);
+        }
+        go(c, last, 2 * lim(c, "tCCDS"));
+        c.cmd(C::Rd { bank: 0, col: 0, ap: false });
+        flush(c);
+    }
+    case!(wrtr_rdtr_count, "WRTR and RDTR counts differ modulo 6", |c, neg| { wrtr_count_case(c, neg) });
+    case!(wrtr_rdtr_count, "WRTR and RDTR counts differ modulo 6 (QDR)", qdr, |c, neg| { wrtr_count_case(c, neg) });
+    // ---- the timings of the training and data paths at the QDR unit interval tCK / 8
+    case!(tLTLFTR, "LDFF at burst position 15 to LDFF", qdr, |c, neg| {
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDLTR"));
+        let t1 = ldff_all(c, 16);
+        gap_cmd(c, t1, lim(c, "tLTLFTR"), neg, C::Ldff { pos: 0, dq: 1, dbi: false, edc: false });
+        flush(c);
+    });
+    case!(tLTRTR, "LDFF at burst position 15 to RDTR", qdr, |c, neg| {
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDLTR"));
+        let t1 = ldff_all(c, 16);
+        gap_cmd(c, t1, lim(c, "tLTRTR"), neg, C::Rdtr);
+        flush(c);
+    });
+    case!(tDIVW, "QDR write data setup to the quarter-phase WCK crossing", qdr lenient, |c, neg| {
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDWR"));
+        let half = lim(c, "tDIVW") / 2;
+        let skew = c.dui() as i64 / 2 - half + neg as i64;
+        let t0 = c.slot;
+        let wl = c.dev.mode_registers().wlmrs() as u64;
+        c.write_data_skew(t0 + wl * c.tck, &words16(), skew);
+        c.cmd(C::Wr { bank: 0, col: 0, ap: false, mask: Mask::None });
+        flush(c);
+    });
+    case!(tDIVW, "QDR write data hold after the quarter-phase WCK crossing", qdr lenient, |c, neg| {
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDWR"));
+        let half = lim(c, "tDIVW") / 2;
+        // the eye of UI k begins ui - ui / 2 after the crossing of UI k - 1 (the unit interval 91 ps of some bins is odd)
+        let skew = -((c.dui() - c.dui() / 2) as i64 - half + neg as i64);
+        let t0 = c.slot;
+        let wl = c.dev.mode_registers().wlmrs() as u64;
+        c.write_data_skew(t0 + wl * c.tck, &words16(), skew);
+        c.cmd(C::Wr { bank: 0, col: 0, ap: false, mask: Mask::None });
+        flush(c);
+    });
+    case!(wck2ck_untrained, "READ after QDR / DDR mode change without retraining", |c, neg| {
+        let (mr8, _) = c.mr0_ops();
+        c.mrs(8, mr8 | 0x200);
+        c.qdr = true;
+        c.q_on = true;
+        if !neg {
+            c.mrs(1, 0x380);
+            c.nop(c.nck("tLK"));
+            c.train_wck();
+        }
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDRD"));
+        c.cmd(C::Rd { bank: 0, col: 0, ap: false });
+        flush(c);
+    });
     v
+}
+
+thread_local! {
+    /// Run the DDR cases of the catalogue with the device brought up in QDR mode (the QDR sweep).
+    static QDR_SWEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn build(c: &Case) -> Ctl {
@@ -1014,7 +1218,11 @@ fn build(c: &Case) -> Ctl {
     }
     let mut ctl = Ctl::new(cf);
     if !c.raw {
-        ctl.bring_up();
+        if c.qdr || QDR_SWEEP.with(|q| q.get()) {
+            ctl.bring_up_qdr();
+        } else {
+            ctl.bring_up();
+        }
         ctl.dev.take_violations();
     }
     ctl
@@ -1024,8 +1232,12 @@ fn run_all_cases(exact_mode: bool) {
     EXACT.with(|e| e.set(exact_mode));
     let mut failures = Vec::new();
     let mut covered = BTreeSet::new();
+    let sweep = QDR_SWEEP.with(|q| q.get());
     let all = cases();
     for case in &all {
+        if sweep && !qdr_sweep_applies(case) {
+            continue;
+        }
         covered.insert(case.rule);
         eprintln!("case {} / {}", case.rule.name(), case.name);
         // negative
@@ -1047,6 +1259,9 @@ fn run_all_cases(exact_mode: bool) {
     let missing: Vec<_> = Rule::ALL.iter().filter(|r| !covered.contains(r)).map(|r| r.name()).collect();
     println!("{} cases, {} of {} rules covered; missing: {:?}", all.len(), covered.len(), Rule::ALL.len(), missing);
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    if sweep {
+        return;
+    }
     assert!(missing.is_empty(), "rules without a case: {missing:?}");
     // every timing.toml row that names a rule is covered by a case of that rule
     let uncovered: Vec<_> = gddr5x::generated::PARAMS
@@ -1067,4 +1282,25 @@ fn every_rule_has_a_negative_and_an_at_limit_positive_test() {
 #[test]
 fn exact_one_picosecond_negatives() {
     run_all_cases(true);
+}
+
+/// The DDR cases that are meaningful with the device in QDR mode: everything except the cases that are about the mode itself, the power-up, the PLL/DLL
+/// enable / lock (QDR mode has the PLL/DLL on by construction) and the WCK stop / restart of WCK2CK training (the harness stops the quarter phase with
+/// WCK, but these cases move the WCK edge relative to CK, which moves the quarter phase with it: covered by the DDR run).
+fn qdr_sweep_applies(c: &Case) -> bool {
+    use Rule::*;
+    !c.raw
+        && !c.qdr
+        && !matches!(c.rule, tLK | pll_unlocked | tWCK2MRS | tMRSTWCK | tWCK2CKSYNC | tWCK2CK | wck2ck_untrained | qdr_rdqs | preamble_ddr | ldff_incomplete | ldff_rdtr_count | wrtr_rdtr_count
+                | tLTLFTR | tLTRTR | train_seq | tDIVW)
+}
+
+/// The catalogue of DDR cases (every timing and state rule) again with the device in QDR mode: the limits do not depend on the operating mode (both
+/// bursts last two tCK), and the QDR data path must not disturb any of them.
+#[test]
+fn qdr_mode_sweep_of_the_catalogue() {
+    QDR_SWEEP.with(|q| q.set(true));
+    run_all_cases(false);
+    run_all_cases(true);
+    QDR_SWEEP.with(|q| q.set(false));
 }

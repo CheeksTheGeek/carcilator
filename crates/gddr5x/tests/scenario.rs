@@ -423,8 +423,10 @@ fn bank_groups_tccdl() {
     assert!(c.violations().is_empty(), "{:?}", c.violations());
 }
 
+/// The DQ preamble exists in QDR mode only (clause 7.9.1: "it must be disabled in DDR mode", tests/qdr.rs has the QDR pattern): in DDR mode nothing is
+/// driven before the burst and the data command is reported.
 #[test]
-fn read_preamble() {
+fn dq_preamble_in_ddr_mode_is_reported_and_not_driven() {
     let mut c = up(Width::X32, 1);
     c.mrs(7, 0x20);
     c.cmd(C::Act { bank: 0, row: 1 });
@@ -436,16 +438,11 @@ fn read_preamble() {
     c.nop(30);
     let cl = c.dev.mode_registers().clmrs() as u64;
     let start = t0 + cl * c.tck;
-    // four UI before the burst: DQ7 0 1 0 1, DQ6 1 0 1 0
     for k in 0..4u64 {
         let o = c.out_at(start - (4 - k) * c.ui + c.ui / 2);
-        assert_eq!(o.dq_oe & 0xFF, 0xFF, "preamble UI {k}");
-        let dq7 = o.dq.val >> 7 & 1;
-        let dq6 = o.dq.val >> 6 & 1;
-        assert_eq!(dq7, (k % 2) as u32);
-        assert_eq!(dq6, ((k + 1) % 2) as u32);
+        assert_eq!(o.dq_oe & 0xFF, 0, "no preamble UI {k} in DDR mode");
     }
-    assert!(c.violations().is_empty(), "{:?}", c.violations());
+    assert!(c.rules().contains(&gddr5x::Rule::preamble_ddr), "{:?}", c.violations());
 }
 
 #[test]
@@ -518,10 +515,14 @@ fn woml_womu_and_the_two_column_addresses() {
 }
 
 #[test]
-fn qdr_mode_is_reported_as_unimplemented() {
+fn mr8_a9_selects_the_qdr_mode_and_is_no_longer_reserved() {
     let mut c = up(Width::X32, 1);
+    c.mrs(1, 0x380);
     c.mrs(8, 0x200);
-    assert_eq!(c.rules(), vec![gddr5x::Rule::mr_reserved]);
+    assert!(c.rules().is_empty(), "{:?}", c.violations());
+    assert!(c.dev.mode_registers().qdr());
+    // the change requires WCK2CK training
+    assert!(!c.dev.trained());
 }
 
 #[test]

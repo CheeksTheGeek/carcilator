@@ -176,6 +176,9 @@ impl Device {
                 if ch(2) || ch(3) {
                     self.wck_inversion_changed();
                 }
+                if ch(5) && new & 0x20 != 0 && self.mr.qdr() {
+                    self.report(Rule::qdr_rdqs, "RDQS mode enabled (MR3 A5) while the QDR operating mode (MR8 A9) is selected".into());
+                }
             }
             4 => {
                 if (old ^ new) & 0x1F0 != 0 {
@@ -195,6 +198,14 @@ impl Device {
                 }
             }
             8 => {
+                if ch(9) {
+                    // QDR <-> DDR: WCK2CK training is required (clause 6.3); the FIFO stages hold bursts of the other length
+                    self.trained = false;
+                    self.eng.fifo_set.fill(false);
+                    if new & 0x200 != 0 && self.mr.rdqs() {
+                        self.report(Rule::qdr_rdqs, "QDR operating mode selected (MR8 A9) while RDQS mode (MR3 A5) is enabled".into());
+                    }
+                }
                 if ch(0) || ch(1) {
                     // CLEHF / WREHF extend the MR0 fields: a latency change
                     if ch(0) {
@@ -337,6 +348,7 @@ impl Device {
         let lim = self.tp(name);
         self.chk(if is_wr { Rule::tRCDWR } else { Rule::tRCDRD }, self.banks[bank].t_act, lim, "column command after ACTIVE");
         self.data_prechecks();
+        self.fifo_balance_check();
         true
     }
 
@@ -354,6 +366,42 @@ impl Device {
             }
         }
         self.wck_drift_check();
+        // ---- the operating mode
+        if self.qdr() {
+            if !self.mr.pll_on() {
+                self.report(Rule::qdr_pll, "data command in QDR mode with the PLL/DLL off (MR1 A7 = 0)".into());
+            }
+            let mut idle = false;
+            for pair in 0..2 {
+                if !matches!(self.wck.q_cross[pair], Some(c) if (t as i64 - c as i64) <= self.tck()) {
+                    idle = true;
+                }
+            }
+            if idle {
+                self.report(Rule::wck_q_missing, "data command in QDR mode without a quarter-phase WCK crossing (wck01_q / wck23_q) in the last tCK".into());
+            }
+        } else if self.mr.dq_preamble() {
+            self.report(Rule::preamble_ddr, "data command with the DQ preamble enabled (MR7 A5) in DDR mode".into());
+        }
+    }
+
+    /// The column address as the array sees it: in address compatibility mode (MR8 A8) CAU is the CAL received on A[5:0] (clause 3.4.1; A6 is
+    /// shared in DDR mode anyway and ignored in QDR mode).
+    fn col_eff(&self, col: u32) -> u32 {
+        if self.mr.addr_compat() { (col & 0x7F) | (col & 0x3F) << 7 } else { col }
+    }
+
+    /// READ FIFO command counts (clauses 6.4.1, 6.4.2, 6.5.1): the number of LDFF15 / WRTR commands modulo 6 must equal the number of RDTR
+    /// commands modulo 6. DEFINED HERE: it is observed at the first READ / WRITE after the training commands.
+    fn fifo_balance_check(&mut self) {
+        if self.train_since_ld {
+            return; // a READ / WRITE between LDFF / WRTR and RDTR is `train_seq`
+        }
+        if (self.fifo_loads as i64 - self.fifo_reads as i64).rem_euclid(6) != 0 {
+            let rule = if self.last_loader_wrtr { Rule::wrtr_rdtr_count } else { Rule::ldff_rdtr_count };
+            self.report(rule, format!("{} FIFO loads (LDFF15 / WRTR) against {} RDTR commands: not equal modulo 6", self.fifo_loads, self.fifo_reads));
+            self.fifo_reads = self.fifo_loads;
+        }
     }
 
     fn ccd(&mut self, last: Option<(u64, Option<usize>)>, bank: Option<usize>, what: &str) {
@@ -378,6 +426,7 @@ impl Device {
             self.adt_read();
             return;
         }
+        let col = self.col_eff(col);
         if !self.rd_wr_common(bank, col, false) {
             return;
         }
@@ -406,6 +455,7 @@ impl Device {
 
     fn do_wr(&mut self, bank: usize, col: u32, ap: bool, mask: Mask, half: WHalf) {
         let t = self.t;
+        let col = self.col_eff(col);
         if !self.rd_wr_common(bank, col, true) {
             return;
         }
@@ -529,20 +579,31 @@ impl Device {
 
     fn do_ldff(&mut self, pos: u8, dq: u8, dbi: bool, edc: bool) {
         let t = self.t;
+        // burst positions 0..15 (A12, BA2-BA0) in QDR mode, 0..7 (BA2-BA0, A12 don't care) in DDR mode
+        let last = self.nui() as u8 - 1;
+        let pos = pos & last;
         self.train_common("tRCDLTR", Rule::tRCDLTR, true);
         let l = self.tp("tLTLTR");
         self.chk(Rule::tLTLTR, self.last_ldff, l, "LDFF after LDFF");
         let l7 = self.tp("tLTLFTR");
-        self.chk(Rule::tLTLFTR, self.last_ldff7, l7, "LDFF after LDFF to burst position 7");
+        self.chk(Rule::tLTLFTR, self.last_ldff7, l7, "LDFF after LDFF to the last burst position");
         let rdt = self.tp("tRDTLT");
         self.chk(Rule::tRDTLT, self.last_rdlike.map(|x| x.0), rdt, "LDFF after READ / RDTR");
         let wrt = self.tp("tWRTLT");
         self.chk(Rule::tWRTLT, self.last_wr_cmd, wrt, "LDFF after WRITE");
         self.last_ldff = Some(t);
-        if pos == 7 {
+        self.ldff_seen |= 1 << pos;
+        if pos == last {
+            let missing = ((1u32 << last) - 1) as u16 & !self.ldff_seen;
+            if missing != 0 {
+                self.report(Rule::ldff_incomplete, format!("LDFF to burst position {last} with the burst positions {missing:#06x} (bit mask) never loaded"));
+            }
+            self.ldff_seen = 0;
             self.last_ldff7 = Some(t);
+            self.fifo_loads += 1;
+            self.last_loader_wrtr = false;
+            self.train_since_ld = true;
         }
-        self.train_since_ld = pos == 7 || self.train_since_ld;
         self.ldff(pos, dq, dbi, edc);
     }
 
@@ -557,6 +618,7 @@ impl Device {
         self.last_rdlike = Some((t, None));
         self.last_rdtr = Some(t);
         self.train_since_ld = false;
+        self.fifo_reads += 1;
         self.start_rdtr();
     }
 
@@ -569,6 +631,8 @@ impl Device {
         self.last_wrlike = Some((t, None));
         self.last_wrtr = Some(t);
         self.train_since_ld = true;
+        self.fifo_loads += 1;
+        self.last_loader_wrtr = true;
         self.start_wrtr();
     }
 

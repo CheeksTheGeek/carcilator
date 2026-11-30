@@ -3,9 +3,12 @@
 //! drive, EDC CRC and hold pattern, WCK2CK training phase detector, the READ FIFO of read / write training, address training,
 //! Vendor ID / temperature readout, DBI, data masks.
 //!
-//! Timing model (docs/design/gddr5x.md GD3): the data unit interval is UI = tCK / 4 and every UI boundary is a WCK_t or WCK_c
-//! rising crossing (clause 2.4). A burst starts at `t_cmd + L * tCK` (WL / CL, ideal WCK2CK alignment, tWCK2DQI = tWCK2DQO = 0);
-//! UI k is sampled / driven at the WCK crossing in `[start + k UI - UI/2, start + k UI + UI/2)`.
+//! Timing model (docs/design/gddr5x.md GD3, GX2, GX4): in DDR mode the data unit interval is UI = tCK / 4 and every UI boundary is a
+//! WCK_t or WCK_c rising crossing (clause 3.3); in QDR mode it is UI = tCK / 8 and the boundaries are the four crossings of one WCK cycle
+//! (WCK_t rising, quarter phase rising, WCK_c rising = WCK_t falling, quarter phase falling), the quarter phase being the simulation pin
+//! `wck01_q` / `wck23_q`. A burst starts at `t_cmd + L * tCK` (WL / CL, ideal WCK2CK alignment, tWCK2DQI = tWCK2DQO = 0); UI k is
+//! sampled / driven at the crossing in `[start + k UI - UI/2, start + k UI + UI/2)`. A burst lasts two tCK in both modes (BL16 in QDR,
+//! BL8 in DDR); the EDC pin always runs at the DDR rate (8 UI of tCK / 4 per burst), so it is evaluated on WCK_t / WCK_c crossings only.
 
 use crate::command::{Half, Mask, WHalf};
 use crate::config::{Config, Width};
@@ -15,9 +18,19 @@ use crate::pins::{Bits, PinsIn, PinsOut};
 use crate::rules::Rule;
 
 /// WCK clock-pair state (two pairs: WCK01 and WCK23).
+/// The most data unit intervals of a burst (BL16 of the QDR mode).
+pub const MAX_UI: usize = 16;
+
 #[derive(Clone, Debug, Default)]
 pub struct WckState {
     pub lvl: [Option<bool>; 2],
+    /// Level of the quarter-phase pins (QDR mode, simulation devices).
+    pub qlvl: [Option<bool>; 2],
+    /// Time of the last quarter-phase crossing of each pair.
+    pub q_cross: [Option<u64>; 2],
+    /// Times of the last WCK_t rising / falling crossing of each pair (the reference of the quarter phase).
+    pub t_rise_x: [Option<u64>; 2],
+    pub t_fall_x: [Option<u64>; 2],
     pub raw: [bool; 2],
     pub seeded: [bool; 2],
     pub t_cross: [Option<u64>; 2],
@@ -31,14 +44,17 @@ pub struct WckState {
 impl WckState {
     pub fn init(&mut self, p: &PinsIn, _div_init: u8) {
         self.lvl = [crate::device::clk(p.wck01_t, p.wck01_c), crate::device::clk(p.wck23_t, p.wck23_c)];
+        self.qlvl = [p.wck01_q.level(), p.wck23_q.level()];
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RdBurst {
     pub start: i64,
-    pub dq: [(u32, u32); 8],
-    pub dbi: [(u8, u8); 8],
+    /// Number of DQ / DBI_n unit intervals: 16 (QDR) or 8 (DDR).
+    pub n: usize,
+    pub dq: [(u32, u32); MAX_UI],
+    pub dbi: [(u8, u8); MAX_UI],
     pub dbi_en: bool,
     pub preamble: bool,
 }
@@ -59,11 +75,14 @@ pub(crate) enum WKind {
 #[derive(Clone, Debug)]
 pub(crate) struct WrBurst {
     pub start: i64,
+    pub n: usize,
+    pub ui: i64,
+    pub qdr: bool,
     pub kind: WKind,
     pub got: [u8; 2],
-    pub dq: [(u32, u32); 8],
-    pub dbi: [(u8, u8); 8],
-    pub inhibit: [u32; 8],
+    pub dq: [(u32, u32); MAX_UI],
+    pub dbi: [(u8, u8); MAX_UI],
+    pub inhibit: [u32; MAX_UI],
     pub dm_left: u8,
     pub x_reported: bool,
     pub wdbi: bool,
@@ -73,10 +92,12 @@ pub(crate) struct WrBurst {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FifoLane {
-    pub dq: [u8; 8],
-    pub dq_unk: [u8; 8],
-    pub dbi: u8,
-    pub dbi_unk: u8,
+    /// Per DQ pin the up to 16 unit intervals of one FIFO stage (bit u = UI u).
+    pub dq: [u16; 8],
+    pub dq_unk: [u16; 8],
+    pub dbi: u16,
+    pub dbi_unk: u16,
+    /// The EDC pin: 8 unit intervals per stage in both modes (clause 6.4.1).
     pub edc: u8,
     pub edc_unk: u8,
 }
@@ -101,11 +122,16 @@ pub struct Engine {
     pub(crate) fifo_set: Vec<bool>,
     pub(crate) wp: usize,
     pub(crate) rp: usize,
-    pub(crate) scratch: [FifoLane; 8],
+    /// The LDFF scratch memory: per burst position the DQ byte, the DBI_n bit and the EDC bit (clause 6.4.1).
+    pub(crate) scratch_dq: [u8; MAX_UI],
+    pub(crate) scratch_dbi: [bool; MAX_UI],
+    pub(crate) scratch_edc: [bool; MAX_UI],
     pub(crate) drv: Drive,
     pub(crate) last_read_end: i64,
     pub last_read_cmd_t: Option<u64>,
     pub(crate) dm_target: Option<usize>,
+    /// LDM / UDM of the WDM / WSM being received (QDR mode, first mask cycle).
+    pub(crate) dm_ldm_udm: (bool, bool),
     pub(crate) wck_seen: bool,
 }
 
@@ -120,11 +146,14 @@ impl Engine {
             fifo_set: vec![false; n],
             wp: 0,
             rp: 0,
-            scratch: [FifoLane::default(); 8],
+            scratch_dq: [0; MAX_UI],
+            scratch_dbi: [false; MAX_UI],
+            scratch_edc: [false; MAX_UI],
             drv: Drive::default(),
             last_read_end: i64::MIN / 2,
             last_read_cmd_t: None,
             dm_target: None,
+            dm_ldm_udm: (false, false),
             wck_seen: false,
         }
     }
@@ -150,9 +179,22 @@ impl Device {
     fn active_dq_mask(&self) -> u32 {
         (0..4).filter(|l| self.lane_active(*l)).fold(0, |a, l| a | Self::byte_bits(l))
     }
+    /// QDR operating mode (MR8 A9, clause 3.3).
+    pub(crate) fn qdr(&self) -> bool {
+        self.mr.qdr()
+    }
+    /// Number of DQ / DBI_n unit intervals of a burst: BL16 (QDR) or BL8 (DDR).
+    pub(crate) fn nui(&self) -> usize {
+        if self.qdr() { 16 } else { 8 }
+    }
+    /// The DQ / DBI_n unit interval in ps: tCK / 8 (QDR) or tCK / 4 (DDR).
+    pub(crate) fn ui_dq(&self) -> i64 {
+        if self.qdr() { self.cfg.ui_q_ps() } else { self.cfg.ui_ps() }
+    }
 
     /// Any burst (read data, CRC, write capture) still in progress.
     pub(crate) fn busy(&self, now: u64) -> bool {
+        // a burst lasts two tCK in both modes; `ui` here is the EDC unit interval tCK / 4 (9 UI = 2.25 tCK)
         let ui = self.cfg.ui_ps();
         let n = now as i64;
         self.eng.reads.iter().any(|r| n < r.start + 9 * ui)
@@ -178,7 +220,42 @@ impl Device {
                 self.crossing(pair, b, p);
             }
         }
+        // the quarter-phase pins (QDR mode): the two additional unit interval boundaries of a WCK cycle
+        let qv = [p.wck01_q.level(), p.wck23_q.level()];
+        for (pair, &now) in qv.iter().enumerate() {
+            let old = self.wck.qlvl[pair];
+            if now.is_some() {
+                self.wck.qlvl[pair] = now;
+            }
+            if let (Some(a), Some(b)) = (old, now)
+                && a != b
+            {
+                self.crossing_q(pair, b, p);
+            }
+        }
         self.finish_dm_wait();
+    }
+
+    /// A crossing of the quarter-phase WCK (QDR mode only; ignored in DDR mode): the UI boundaries WCK_t + 1/4 and WCK_c + 1/4 of the cycle.
+    fn crossing_q(&mut self, pair: usize, q_rising: bool, p: &PinsIn) {
+        let c = self.t;
+        self.wck.q_cross[pair] = Some(c);
+        if !self.qdr() {
+            return;
+        }
+        self.eng.wck_seen = true;
+        // the quarter phase sits tCK / 8 (a quarter of the WCK period) after the same-direction WCK_t edge: clause 3.3, tolerance tWCKQ (defined here)
+        if let Some(t0) = if q_rising { self.wck.t_rise_x[pair] } else { self.wck.t_fall_x[pair] } {
+            let d = c as i64 - t0 as i64;
+            let err = d - self.cfg.ui_q_ps();
+            let lim = self.tim.max_ps("tWCKQ") + self.mut_ps(Rule::tWCKQ);
+            if err.abs() > lim && d < self.tck() {
+                self.report(Rule::tWCKQ, format!("quarter-phase WCK edge {d} ps after the WCK_t edge, expected {} ps with a tolerance of {lim} ps", self.cfg.ui_q_ps()));
+            }
+        }
+        self.sample_writes(pair, c, p);
+        self.drive_pair(pair, c, false);
+        self.expire(c);
     }
 
     fn crossing(&mut self, pair: usize, t_rising: bool, p: &PinsIn) {
@@ -191,6 +268,11 @@ impl Device {
         }
         self.wck.t_cross[pair] = Some(c);
         if t_rising {
+            self.wck.t_rise_x[pair] = Some(c);
+        } else {
+            self.wck.t_fall_x[pair] = Some(c);
+        }
+        if t_rising {
             if !self.wck.seeded[pair] {
                 self.wck.seeded[pair] = true;
                 self.wck.raw[pair] = (self.cfg.opts.div_init >> pair) & 1 == 1;
@@ -202,7 +284,7 @@ impl Device {
             }
         }
         self.sample_writes(pair, c, p);
-        self.drive_pair(pair, c);
+        self.drive_pair(pair, c, true);
         self.expire(c);
     }
 
@@ -232,16 +314,16 @@ impl Device {
         let tck = self.tck();
         let wr_crc = self.mr.wrcrc() && !self.mr.rdqs();
         let crc_lat = self.mr.crcwl() as i64 * tck;
-        let mut inhibit = [0u32; 8];
-        if dm_left > 0 {
-            inhibit = [0; 8];
-        }
+        let inhibit = [0u32; MAX_UI];
         let w = WrBurst {
             start: t as i64 + wl_ps,
+            n: self.nui(),
+            ui: self.ui_dq(),
+            qdr: self.qdr(),
             kind,
             got: [0; 2],
-            dq: [(0, u32::MAX); 8],
-            dbi: [(0, 0xF); 8],
+            dq: [(0, u32::MAX); MAX_UI],
+            dbi: [(0, 0xF); MAX_UI],
             inhibit,
             dm_left,
             x_reported: false,
@@ -256,19 +338,18 @@ impl Device {
     }
 
     fn sample_writes(&mut self, pair: usize, c: u64, p: &PinsIn) {
-        let ui = self.cfg.ui_ps();
         let setup = self.tim.min_ps("tDIVW") / 2;
         let mut x_rep = false;
         for wi in 0..self.eng.writes.len() {
-            let (start, got) = {
+            let (start, got, n, ui) = {
                 let w = &self.eng.writes[wi];
-                (w.start, w.got[pair])
+                (w.start, w.got[pair], w.n, w.ui)
             };
-            if got >= 8 {
+            if got as usize >= n {
                 continue;
             }
             let k = floor_div(c as i64 - start + ui / 2, ui);
-            if k < got as i64 || k >= 8 {
+            if k < got as i64 || k >= n as i64 {
                 continue;
             }
             // UIs skipped (no WCK crossing) are unknown
@@ -338,6 +419,10 @@ impl Device {
             _ => return,
         };
         let active = self.cfg.byte_mask();
+        if self.eng.writes[wi].qdr {
+            self.dm_cycle_qdr(wi, kind, cycle, first, second, active);
+            return;
+        }
         let g0: u8 = active & 0b0011;
         let g1: u8 = active & 0b1100;
         for (half, h) in [(0usize, first), (1usize, second)] {
@@ -362,6 +447,61 @@ impl Device {
                 };
                 for lane in 0..4 {
                     if (bytes >> lane) & 1 == 1 {
+                        self.eng.writes[wi].inhibit[ui] |= 0xFFu32 << (8 * lane);
+                    }
+                }
+            }
+        }
+    }
+
+    /// QDR mask cycle (clause 7.8 Tables 24 - 26): eight mask bits per address half, one per burst position of the 16 UI burst; the lanes they
+    /// apply to are selected by LDM (A12, CK_t half) and UDM (A13, CK_c half) of the FIRST mask cycle: the other half of the bus is inhibited
+    /// for the whole burst.
+    fn dm_cycle_qdr(&mut self, wi: usize, kind: Mask, cycle: usize, first: Half, second: Half, active: u8) {
+        if cycle == 0 {
+            let ldm = first.pin(crate::command::P_A12);
+            let udm = second.pin(crate::command::P_A13);
+            self.eng.dm_ldm_udm = (ldm, udm);
+            if ldm && udm {
+                self.report(Rule::dm_reserved, "LDM = UDM = 1 in the first data mask cycle (reserved, Table 24)".into());
+            }
+            // the half of the bus the mask is not applied to is write inhibit for the whole burst
+            let inh: u8 = match (ldm, udm) {
+                (false, true) => 0b1100,
+                (true, false) => 0b0011,
+                _ => 0,
+            };
+            for u in 0..16 {
+                for lane in 0..4 {
+                    if (inh >> lane) & 1 == 1 {
+                        self.eng.writes[wi].inhibit[u] |= 0xFFu32 << (8 * lane);
+                    }
+                }
+            }
+        }
+        let (ldm, udm) = self.eng.dm_ldm_udm;
+        // the bytes the DM bits of this cycle apply to (Table 25 for WDM, Table 26 for WSM)
+        let sel: u8 = match (kind, cycle, ldm, udm) {
+            (_, _, true, true) | (Mask::None, ..) => 0,
+            (Mask::Double, _, false, false) => 0b1111,
+            (Mask::Double, _, false, true) => 0b0011,
+            (Mask::Double, _, true, false) => 0b1100,
+            (Mask::Single, 0, false, false) => 0b1001,
+            (Mask::Single, 0, false, true) => 0b0001,
+            (Mask::Single, 0, true, false) => 0b1000,
+            (Mask::Single, _, false, false) => 0b0110,
+            (Mask::Single, _, false, true) => 0b0010,
+            (Mask::Single, _, true, false) => 0b0100,
+        } & active;
+        for (half, h) in [(0usize, first), (1usize, second)] {
+            // pins A10, A9, BA0, BA3 / A0 - A3 are the burst positions 0 - 3 / 4 - 7, pins BA2, BA1, A11, A8 / A4 - A7 the positions 8 - 11 / 12 - 15
+            for (i, pin) in [0u32, 1, 2, 3, 4, 5, 6, 9].into_iter().enumerate() {
+                if !h.pin(pin) {
+                    continue;
+                }
+                let ui = if i < 4 { 4 * half + i } else { 8 + 4 * half + i - 4 };
+                for lane in 0..4 {
+                    if (sel >> lane) & 1 == 1 {
                         self.eng.writes[wi].inhibit[ui] |= 0xFFu32 << (8 * lane);
                     }
                 }
@@ -397,9 +537,10 @@ impl Device {
 
     fn commit_write(&mut self, w: WrBurst) {
         let active = self.active_dq_mask();
-        let mut data = [(0u32, 0u32); 8];
-        let mut mask = [0u32; 8];
-        for u in 0..8 {
+        let n = w.n;
+        let mut data = [(0u32, 0u32); MAX_UI];
+        let mut mask = [0u32; MAX_UI];
+        for u in 0..n {
             let (mut v, mut unk) = w.dq[u];
             for lane in 0..4 {
                 if (self.cfg.byte_mask() >> lane) & 1 == 0 {
@@ -430,20 +571,30 @@ impl Device {
             if (self.cfg.byte_mask() >> lane) & 1 == 0 {
                 continue;
             }
-            let (c, u) = lane_crc_of(&w.dq, &w.dbi, lane, w.wdbi);
+            let (c, u) = lane_crc_of(&w.dq, &w.dbi, lane, w.wdbi, w.qdr);
             crcv[lane] = c;
             crcu[lane] = u;
         }
         match w.kind {
             WKind::Array { bank, row, col, .. } => {
-                // the two 16-bit halves are addressed separately (CAL for DQ[15:0], CAU for DQ[31:16]; Table 3 note 3)
-                let (kl, ku) = half_keys(col);
-                let (ml, mu) = (mask.map(|m| m & 0x0000_FFFF), mask.map(|m| m & 0xFFFF_0000));
-                if ml.iter().any(|m| *m != 0) {
-                    self.mem.write((bank as u8, row, kl), &data, &ml, self.cfg.opts.uninit);
-                }
-                if mu.iter().any(|m| *m != 0) {
-                    self.mem.write((bank as u8, row, ku), &data, &mu, self.cfg.opts.uninit);
+                // the two 16-bit halves are addressed separately (CAL for DQ[15:0], CAU for DQ[31:16]; Table 3 note 3). A BL16 access is the two
+                // BL8 granules of the same address with A6 = 0 (UI 0..7) and A6 = 1 (UI 8..15); A6 is not evaluated in QDR mode (clause 3.4)
+                for chunk in 0..n / 8 {
+                    let c = if w.qdr { (col & !0x40) | (chunk as u32) << 6 } else { col };
+                    let (kl, ku) = half_keys(c);
+                    let mut d8 = [(0u32, 0u32); 8];
+                    let (mut ml, mut mu) = ([0u32; 8], [0u32; 8]);
+                    for u in 0..8 {
+                        d8[u] = data[8 * chunk + u];
+                        ml[u] = mask[8 * chunk + u] & 0x0000_FFFF;
+                        mu[u] = mask[8 * chunk + u] & 0xFFFF_0000;
+                    }
+                    if ml.iter().any(|m| *m != 0) {
+                        self.mem.write((bank as u8, row, kl), &d8, &ml, self.cfg.opts.uninit);
+                    }
+                    if mu.iter().any(|m| *m != 0) {
+                        self.mem.write((bank as u8, row, ku), &d8, &mu, self.cfg.opts.uninit);
+                    }
                 }
                 if w.wrcrc {
                     self.eng.edcs.push(EdcBurst { start: w.crc_start, crc: crcv, unk: crcu });
@@ -451,23 +602,23 @@ impl Device {
             }
             WKind::Train => {
                 // WRTR: write the READ FIFO (no CRC returned; the CRC goes into the EDC FIFO when WRCRC is on)
-                let n = self.eng.fifo.len();
+                let nf = self.eng.fifo.len();
                 let wp = self.eng.wp;
                 let mut ent = [FifoLane::default(); 4];
                 for lane in 0..4 {
                     for pin in 0..8 {
-                        for u in 0..8 {
+                        for u in 0..n {
                             let b = (w.dq[u].0 >> (8 * lane + pin)) & 1;
                             let x = (w.dq[u].1 >> (8 * lane + pin)) & 1;
-                            ent[lane].dq[pin] |= (b as u8) << u;
-                            ent[lane].dq_unk[pin] |= (x as u8) << u;
+                            ent[lane].dq[pin] |= (b as u16) << u;
+                            ent[lane].dq_unk[pin] |= (x as u16) << u;
                         }
                     }
-                    for u in 0..8 {
+                    for u in 0..n {
                         let dbi = if w.wdbi { (w.dbi[u].0 >> lane) & 1 } else { 1 };
                         let dbiu = if w.wdbi { (w.dbi[u].1 >> lane) & 1 } else { 0 };
-                        ent[lane].dbi |= dbi << u;
-                        ent[lane].dbi_unk |= dbiu << u;
+                        ent[lane].dbi |= (dbi as u16) << u;
+                        ent[lane].dbi_unk |= (dbiu as u16) << u;
                     }
                     if w.wrcrc {
                         ent[lane].edc = crcv[lane];
@@ -478,7 +629,7 @@ impl Device {
                 }
                 self.eng.fifo[wp] = ent;
                 self.eng.fifo_set[wp] = true;
-                self.eng.wp = (wp + 1) % n;
+                self.eng.wp = (wp + 1) % nf;
             }
         }
     }
@@ -489,17 +640,23 @@ impl Device {
         let tck = self.tck();
         let cl = self.mr.clmrs() as i64;
         let row = self.banks[bank].row.unwrap_or(0);
-        let (kl, ku) = half_keys(col);
-        let (bl, bu) = (self.mem.read((bank as u8, row, kl), self.cfg.opts.uninit), self.mem.read((bank as u8, row, ku), self.cfg.opts.uninit));
-        let mut burst = [(0u32, 0u32); 8];
-        for u in 0..8 {
-            burst[u] = ((bl[u].0 & 0xFFFF) | (bu[u].0 & 0xFFFF_0000), (bl[u].1 & 0xFFFF) | (bu[u].1 & 0xFFFF_0000));
+        let n = self.nui();
+        let qdr = self.qdr();
+        let mut burst = [(0u32, 0u32); MAX_UI];
+        for chunk in 0..n / 8 {
+            // a BL16 access reads the two BL8 granules with A6 = 0 and A6 = 1 (clause 3.4)
+            let c = if qdr { (col & !0x40) | (chunk as u32) << 6 } else { col };
+            let (kl, ku) = half_keys(c);
+            let (bl, bu) = (self.mem.read((bank as u8, row, kl), self.cfg.opts.uninit), self.mem.read((bank as u8, row, ku), self.cfg.opts.uninit));
+            for u in 0..8 {
+                burst[8 * chunk + u] = ((bl[u].0 & 0xFFFF) | (bu[u].0 & 0xFFFF_0000), (bl[u].1 & 0xFFFF) | (bu[u].1 & 0xFFFF_0000));
+            }
         }
         let active = self.active_dq_mask();
-        let mut dq = [(0u32, 0u32); 8];
-        let mut dbi = [(0u8, 0u8); 8];
+        let mut dq = [(0u32, 0u32); MAX_UI];
+        let mut dbi = [(0u8, 0u8); MAX_UI];
         let rdbi = self.mr.rdbi();
-        for u in 0..8 {
+        for u in 0..n {
             let (mut v, mut unk) = burst[u];
             v &= active;
             unk &= active;
@@ -525,30 +682,27 @@ impl Device {
             dq[u] = (v, unk);
             dbi[u] = (dv, du);
         }
-        self.push_read(RdBurst { start: t as i64 + cl * tck, dq, dbi, dbi_en: rdbi, preamble: false }, cl);
+        self.push_read(RdBurst { start: t as i64 + cl * tck, n, dq, dbi, dbi_en: rdbi, preamble: false });
     }
 
-    fn push_read(&mut self, mut r: RdBurst, lat: i64) {
+    fn push_read(&mut self, mut r: RdBurst) {
         let tck = self.tck();
-        let ui = self.cfg.ui_ps();
         let t = self.t;
         self.eng.last_read_cmd_t = Some(t);
-        // DQ preamble (MR7 A5): only when the burst does not abut the previous one (clause 7.10)
-        if self.mr.dq_preamble() && r.start - self.eng.last_read_end >= 4 * ui {
+        // DQ preamble (MR7 A5, QDR mode only): one tCK, only when the burst does not abut the previous one (clauses 7.9.1)
+        if self.mr.dq_preamble() && self.qdr() && r.start - self.eng.last_read_end >= tck {
             r.preamble = true;
         }
-        self.eng.last_read_end = r.start + 8 * ui;
-        let _ = lat;
+        self.eng.last_read_end = r.start + 2 * tck;
         if self.mr.rdcrc() && !self.mr.rdqs() {
             let crcrl = self.mr.crcrl(&self.cfg.opts) as i64;
             let mut crcv = [0u8; 4];
             let mut crcu = [false; 4];
-            let words: [(u32, u32); 8] = r.dq;
             for lane in 0..4 {
                 if (self.cfg.byte_mask() >> lane) & 1 == 0 {
                     continue;
                 }
-                let (c, u) = lane_crc_of(&words, &r.dbi, lane, r.dbi_en);
+                let (c, u) = lane_crc_of(&r.dq, &r.dbi, lane, r.dbi_en, self.qdr());
                 crcv[lane] = c;
                 crcu[lane] = u;
             }
@@ -558,35 +712,31 @@ impl Device {
     }
 
     // ---------------------------------------------------------------------------------------------- training FIFO
+    /// LDFF (clause 6.4.1): burst position `pos` (0..15 in QDR mode, 0..7 in DDR mode: A12 is a don't care there) of the scratch memory; the
+    /// last position moves the whole burst into the READ FIFO. The EDC data of burst positions 8..15 are ignored.
     pub(crate) fn ldff(&mut self, pos: u8, dq: u8, dbi: bool, edc: bool) {
-        let p = pos as usize & 7;
-        // one burst position: the same value on all four bytes (clause 5.4 Figure 20)
-        for lane in 0..4 {
-            let l = &mut self.eng.scratch[p];
-            let _ = lane;
-            l.dq = [0; 8];
-            for pin in 0..8 {
-                l.dq[pin] = (dq >> pin) & 1;
-            }
-            l.dbi = dbi as u8;
-            l.edc = edc as u8;
-        }
-        if pos == 7 {
-            let n = self.eng.fifo.len();
+        let n = self.nui();
+        let p = pos as usize & (n - 1);
+        self.eng.scratch_dq[p] = dq;
+        self.eng.scratch_dbi[p] = dbi;
+        self.eng.scratch_edc[p] = edc;
+        if p == n - 1 {
+            let nf = self.eng.fifo.len();
             let wp = self.eng.wp;
-            let mut ent = [FifoLane::default(); 4];
-            for e in ent.iter_mut() {
-                for u in 0..8 {
-                    for pin in 0..8 {
-                        e.dq[pin] |= (self.eng.scratch[u].dq[pin] & 1) << u;
-                    }
-                    e.dbi |= (self.eng.scratch[u].dbi & 1) << u;
-                    e.edc |= (self.eng.scratch[u].edc & 1) << u;
+            // one burst position carries the same value on all four bytes (Figure 48)
+            let mut e = FifoLane::default();
+            for u in 0..n {
+                for pin in 0..8 {
+                    e.dq[pin] |= (((self.eng.scratch_dq[u] >> pin) & 1) as u16) << u;
+                }
+                e.dbi |= (self.eng.scratch_dbi[u] as u16) << u;
+                if u < 8 {
+                    e.edc |= (self.eng.scratch_edc[u] as u8) << u;
                 }
             }
-            self.eng.fifo[wp] = ent;
+            self.eng.fifo[wp] = [e; 4];
             self.eng.fifo_set[wp] = true;
-            self.eng.wp = (wp + 1) % n;
+            self.eng.wp = (wp + 1) % nf;
         }
     }
 
@@ -594,35 +744,36 @@ impl Device {
         let t = self.t;
         let tck = self.tck();
         let cl = self.mr.clmrs() as i64;
-        let n = self.eng.fifo.len();
+        let n = self.nui();
+        let nf = self.eng.fifo.len();
         let rp = self.eng.rp;
         let ent = self.eng.fifo[rp];
         let set = self.eng.fifo_set[rp];
-        self.eng.rp = (rp + 1) % n;
-        let mut dq = [(0u32, 0u32); 8];
-        let mut dbi = [(0u8, 0u8); 8];
-        for u in 0..8 {
+        self.eng.rp = (rp + 1) % nf;
+        let mut dq = [(0u32, 0u32); MAX_UI];
+        let mut dbi = [(0u8, 0u8); MAX_UI];
+        for u in 0..n {
             for (lane, e) in ent.iter().enumerate() {
                 if (self.cfg.byte_mask() >> lane) & 1 == 0 {
                     continue;
                 }
                 for pin in 0..8 {
                     let b = (e.dq[pin] >> u) & 1;
-                    let x = ((e.dq_unk[pin] >> u) & 1) | !set as u8;
+                    let x = ((e.dq_unk[pin] >> u) & 1) | !set as u16;
                     dq[u].0 |= (b as u32) << (8 * lane + pin);
                     dq[u].1 |= (x as u32) << (8 * lane + pin);
                 }
-                dbi[u].0 |= ((e.dbi >> u) & 1) << lane;
-                dbi[u].1 |= (((e.dbi_unk >> u) & 1) | !set as u8) << lane;
+                dbi[u].0 |= (((e.dbi >> u) & 1) as u8) << lane;
+                dbi[u].1 |= ((((e.dbi_unk >> u) & 1) as u8) | !set as u8) << lane;
             }
         }
         let rdbi = self.mr.rdbi();
-        let mut r = RdBurst { start: t as i64 + cl * tck, dq, dbi, dbi_en: rdbi, preamble: false };
-        let ui = self.cfg.ui_ps();
-        if self.mr.dq_preamble() && r.start - self.eng.last_read_end >= 4 * ui {
+        let r = RdBurst { start: t as i64 + cl * tck, n, dq, dbi, dbi_en: rdbi, preamble: false };
+        let mut r = r;
+        if self.mr.dq_preamble() && self.qdr() && r.start - self.eng.last_read_end >= tck {
             r.preamble = true;
         }
-        self.eng.last_read_end = r.start + 8 * ui;
+        self.eng.last_read_end = r.start + 2 * tck;
         self.eng.last_read_cmd_t = Some(t);
         if self.mr.rdcrc() && !self.mr.rdqs() {
             let crcrl = self.mr.crcrl(&self.cfg.opts) as i64;
@@ -692,6 +843,9 @@ impl Device {
         self.trained = true;
         self.eng.wp = 0;
         self.eng.rp = 0;
+        self.fifo_loads = 0;
+        self.fifo_reads = 0;
+        self.ldff_seen = 0;
         let _ = t;
     }
 
@@ -755,8 +909,11 @@ impl Device {
     pub(crate) fn info_changed(&mut self) {}
 
     // ---------------------------------------------------------------------------------------------- output drive
-    fn drive_pair(&mut self, pair: usize, c: u64) {
-        let ui = self.cfg.ui_ps();
+    /// Drive DQ / DBI_n (every WCK crossing of the data unit interval grid) and, when `with_edc`, the EDC pins (WCK_t / WCK_c crossings only: the
+    /// EDC runs at the DDR rate in both modes).
+    fn drive_pair(&mut self, pair: usize, c: u64, with_edc: bool) {
+        let ui = self.ui_dq();
+        let tck = self.tck();
         let lanes = self.pair_lanes(pair);
         let n = c as i64;
         for lane in lanes {
@@ -768,13 +925,15 @@ impl Device {
             // ---- DQ / DBI
             let mut sel: Option<(usize, i64)> = None;
             let mut post = false;
+            // the preamble lasts one tCK (8 UI in QDR mode, Figure 91)
+            let npre = tck / ui;
             for (i, r) in self.eng.reads.iter().enumerate() {
                 let k = floor_div(n - r.start + ui / 2, ui);
-                if (0..8).contains(&k) {
+                if (0..r.n as i64).contains(&k) {
                     sel = Some((i, k));
-                } else if k == 8 {
+                } else if k == r.n as i64 {
                     post = true;
-                } else if (-4..0).contains(&k) && r.preamble && sel.is_none() {
+                } else if (-npre..0).contains(&k) && r.preamble && sel.is_none() {
                     sel = Some((i, k));
                 }
             }
@@ -796,8 +955,8 @@ impl Device {
                         d.dbi_oe |= bit8;
                     }
                 } else {
-                    // preamble: DQ7, DQ5, DQ3, DQ1 and DBI_n carry 0 1 0 1, the others 1 0 1 0 (Figure 67)
-                    let odd = (k + 4) % 2 == 1;
+                    // preamble: DQ7, DQ5, DQ3, DQ1 and DBI_n carry 0 1 0 1 0 1 0 1, the others 1 0 1 0 1 0 1 0 (Figure 91)
+                    let odd = (k + npre) % 2 == 1;
                     let mut v = 0u32;
                     for pin in 0..8u32 {
                         let hi_pin = pin % 2 == 1;
@@ -808,9 +967,12 @@ impl Device {
                     d.dq = (d.dq & !bm) | ((v << (8 * lane)) & bm);
                     d.dq_unk &= !bm;
                     d.dq_oe |= bm;
-                    d.dbi = (d.dbi & !bit8) | if odd { bit8 } else { 0 };
-                    d.dbi_unk &= !bit8;
-                    d.dbi_oe |= bit8;
+                    // the DBI_n pin is a DQ during the preamble when RDBI is enabled; otherwise it does not toggle (ODT, clause 7.9.1)
+                    if r.dbi_en {
+                        d.dbi = (d.dbi & !bit8) | if odd { bit8 } else { 0 };
+                        d.dbi_unk &= !bit8;
+                        d.dbi_oe |= bit8;
+                    }
                 }
             } else if post {
                 let d = &mut self.eng.drv;
@@ -824,7 +986,9 @@ impl Device {
                 }
             }
             // ---- EDC
-            self.drive_edc(lane, n, ui);
+            if with_edc {
+                self.drive_edc(lane, n, self.cfg.ui_ps());
+            }
         }
     }
 
@@ -1010,34 +1174,34 @@ pub fn adt_map(first: u16, second: u16) -> (u32, u8, u8) {
 
 impl WrBurst {
     fn done_all(&self) -> bool {
-        self.got[0] >= 8 && self.got[1] >= 8 && self.dm_left == 0
+        self.got[0] as usize >= self.n && self.got[1] as usize >= self.n && self.dm_left == 0
     }
 }
 
-/// CRC of one lane from per-UI words (`dq[u]` = the 32 pin values at UI u). With `dbi_on` false the DBI_n input is assumed 1.
-/// Returns (crc, unknown).
-pub(crate) fn lane_crc_of(dq: &[(u32, u32); 8], dbi: &[(u8, u8); 8], lane: usize, dbi_on: bool) -> (u8, bool) {
-    let mut pins = [0u8; 8];
-    let mut dbits = 0u8;
+/// CRC of one lane from per-UI words (`dq[u]` = the 32 pin values at UI u; 16 UI in QDR mode, 8 in DDR mode). With `dbi_on` false the DBI_n input
+/// is assumed 1 on every UI (clause 3.8, applied to the 144 / 72 input bits before step 1). Returns (crc, unknown).
+pub(crate) fn lane_crc_of(dq: &[(u32, u32); MAX_UI], dbi: &[(u8, u8); MAX_UI], lane: usize, dbi_on: bool, qdr: bool) -> (u8, bool) {
+    let n = if qdr { 16 } else { 8 };
+    // pin 0..7 = DQ0..DQ7, pin 8 = DBI_n; bit u = UI u
+    let mut x = [0u16; 9];
     let mut unk = false;
-    for u in 0..8 {
+    for u in 0..n {
         let w = dq[u].0 >> (8 * lane);
-        let x = (dq[u].1 >> (8 * lane)) & 0xFF;
-        if x != 0 {
+        if (dq[u].1 >> (8 * lane)) & 0xFF != 0 {
             unk = true;
         }
-        for (pin, p) in pins.iter_mut().enumerate() {
-            *p |= (((w >> pin) & 1) as u8) << u;
+        for (pin, p) in x.iter_mut().take(8).enumerate() {
+            *p |= (((w >> pin) & 1) as u16) << u;
         }
         let (dv, du) = dbi[u];
         if dbi_on {
             if (du >> lane) & 1 == 1 {
                 unk = true;
             }
-            dbits |= ((dv >> lane) & 1) << u;
+            x[8] |= (((dv >> lane) & 1) as u16) << u;
         } else {
-            dbits |= 1 << u;
+            x[8] |= 1 << u;
         }
     }
-    (crc::lane_crc(&pins, dbits), unk)
+    (crc::lane_crc_burst(&x, qdr), unk)
 }

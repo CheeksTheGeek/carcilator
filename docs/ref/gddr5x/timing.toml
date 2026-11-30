@@ -1658,6 +1658,66 @@ rule = "tDIVW"
 note = "data input valid window around the WCK crossing (defined here: UI / 2, setup = hold = UI / 4)"
 
 [[param]]
+name = "tWCKQ"
+group = "data"
+unit = "ps"
+grade = "Q10"
+density = "*"
+max = 25
+src = "defined"
+cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
+rule = "tWCKQ"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance"
+
+[[param]]
+name = "tWCKQ"
+group = "data"
+unit = "ps"
+grade = "Q11"
+density = "*"
+max = 22
+src = "defined"
+cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
+rule = "tWCKQ"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance"
+
+[[param]]
+name = "tWCKQ"
+group = "data"
+unit = "ps"
+grade = "Q12"
+density = "*"
+max = 20
+src = "defined"
+cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
+rule = "tWCKQ"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance"
+
+[[param]]
+name = "tWCKQ"
+group = "data"
+unit = "ps"
+grade = "Q13"
+density = "*"
+max = 19
+src = "defined"
+cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
+rule = "tWCKQ"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance"
+
+[[param]]
+name = "tWCKQ"
+group = "data"
+unit = "ps"
+grade = "Q14"
+density = "*"
+max = 17
+src = "defined"
+cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
+rule = "tWCKQ"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance"
+
+[[param]]
 name = "tDIPW"
 group = "data"
 unit = "ps"

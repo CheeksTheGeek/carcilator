@@ -63,6 +63,10 @@ name = "gddr7"
 version = "0.1.0"
 
 [[package]]
+name = "hbm2"
+version = "0.1.0"
+
+[[package]]
 name = "hbm3"
 version = "0.1.0"
 

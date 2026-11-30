@@ -76,3 +76,5 @@ tools/dfi/__pycache__/
 crates/hbm4-carc/Cargo.toml
 crates/hbm4-carc/Cargo.lock
 tools/hbm4/__pycache__/
+crates/hbm2-carc/Cargo.toml
+crates/hbm2-carc/Cargo.lock

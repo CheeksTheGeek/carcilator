@@ -35,11 +35,27 @@ pub fn spec() -> Option<&'static Spec> {
     S.get_or_init(parse).as_ref()
 }
 
+/// Write the applied marker (file named by GDDR5_MUTATE_MARK) once per process: the runner tells a no-op mutation from a survivor by it.
+pub fn hit() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Ok(p) = std::env::var("GDDR5_MUTATE_MARK") {
+            let _ = std::fs::write(p, "applied\n");
+        }
+    });
+}
+
 /// Offset in ps to add to the limit of `rule` (0 when the variable names another rule).
 pub fn rule_delta(rule: &str, tck_ps: i64) -> i64 {
     match spec() {
-        Some(s) if s.name == rule && s.kind == "rule" => s.delta * tck_ps,
-        Some(s) if s.name == rule && s.kind == "ps" => s.delta,
+        Some(s) if s.name == rule && s.kind == "rule" => {
+            hit();
+            s.delta * tck_ps
+        }
+        Some(s) if s.name == rule && s.kind == "ps" => {
+            hit();
+            s.delta
+        }
         _ => 0,
     }
 }

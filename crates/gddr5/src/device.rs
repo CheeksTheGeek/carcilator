@@ -321,9 +321,8 @@ impl Device {
     }
 
     /// Settle auto precharges that have completed by `now`.
-    pub(crate) fn settle(&mut self) {
+    pub(crate) fn settle(&mut self, now: u64) {
         let trp = self.tp("tRP");
-        let now = self.t;
         for b in self.banks.iter_mut() {
             if let Some((pre_at, _)) = b.ap
                 && now as i64 >= pre_at as i64 + trp
@@ -730,6 +729,18 @@ impl Device {
         self.pend = Some(Pend { t, cs_n, ras_n, cas_n, we_n, first, first_raw: raw });
     }
 
+    /// tPD(max): the power-down duration (one evaluator, used on every CK edge in power-down and at the exit).
+    pub(crate) fn pd_max_check(&mut self, t: u64) {
+        let max = self.tim.max_ps("tPDmax") + self.mut_ps(Rule::tPD_max);
+        if let Some(e) = self.t_pde
+            && (t as i64 - e as i64) > max
+            && !self.reported_pdmax
+        {
+            self.reported_pdmax = true;
+            self.report(Rule::tPD_max, format!("{} ps in power-down, tPD(max) = {max} ps", t as i64 - e as i64));
+        }
+    }
+
     /// Refresh requirements checked on every CK edge.
     fn refresh_watch(&mut self) {
         let t = self.t;
@@ -752,7 +763,7 @@ impl Device {
             }
         }
         // tRAS(max) of open banks
-        let max = self.tim.max_ps("tRASmax");
+        let max = self.tim.max_ps("tRASmax") + self.mut_ps(Rule::tRAS_max);
         let now = t;
         let mut late = Vec::new();
         for (i, b) in self.banks.iter_mut().enumerate() {
@@ -769,14 +780,7 @@ impl Device {
             self.report(Rule::tRAS_max, format!("bank {i} open for {d} ps, tRAS(max) = {lim} ps"));
         }
         if let Power::PowerDown { .. } = self.power {
-            let max = self.tim.max_ps("tPDmax");
-            if let Some(e) = self.t_pde
-                && (t as i64 - e as i64) > max
-                && !self.reported_pdmax
-            {
-                self.reported_pdmax = true;
-                self.report(Rule::tPD_max, format!("{} ps in power-down, tPD(max) = {max} ps", t as i64 - e as i64));
-            }
+            self.pd_max_check(t);
         }
     }
 }
@@ -818,7 +822,7 @@ impl Device {
             }
         }
         let cmd = command::decode([pd.cs_n, pd.ras_n, pd.cas_n, pd.we_n], pd.first, second, self.mr.refpb_enabled(), adt);
-        self.settle();
+        self.settle(pd.t);
         self.exec(pd.t, cmd, pd.first, second, pd.first_raw);
     }
 }

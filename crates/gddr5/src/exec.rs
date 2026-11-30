@@ -303,7 +303,7 @@ impl Device {
             self.chk(rule, bk.t_rd, rtp, "PRECHARGE after READ");
             let twr = self.tp("tWR");
             self.chk(Rule::tWR, bk.t_wr_end, twr, "PRECHARGE after WRITE data");
-            let max = self.tim.max_ps("tRASmax");
+            let max = self.tim.max_ps("tRASmax") + self.mut_ps(Rule::tRAS_max);
             if let Some(a) = bk.t_act
                 && (t as i64 - a as i64) > max
                 && !bk.reported_ras_max
@@ -576,7 +576,7 @@ impl Device {
         self.power = Power::PowerDown { active };
         self.t_pde = Some(t);
         self.reported_pdmax = false;
-        self.cpded_left = ru(self.tp("tCPDED"), self.tck()) as u8;
+        self.cpded_left = (ru(self.tp("tCPDED"), self.tck()) + self.lit_ck(Rule::tCPDED)).max(0) as u8;
     }
 
     pub(crate) fn enter_sr(&mut self, t: u64) {
@@ -591,7 +591,7 @@ impl Device {
         self.power = Power::SelfRefresh;
         self.t_sre = Some(t);
         self.sre_edges = 0;
-        self.cpded_left = ru(self.tp("tCPDED"), self.tck()) as u8;
+        self.cpded_left = (ru(self.tp("tCPDED"), self.tck()) + self.lit_ck(Rule::tCPDED)).max(0) as u8;
         self.apply_pasr();
         self.t_ref = None;
     }
@@ -617,14 +617,7 @@ impl Device {
             Power::PowerDown { .. } => {
                 let tpd = self.tp("tPD");
                 self.chk(Rule::tPD, self.t_pde, tpd, "power-down duration");
-                let maxpd = self.tim.max_ps("tPDmax");
-                if let Some(e) = self.t_pde
-                    && (t as i64 - e as i64) > maxpd
-                    && !self.reported_pdmax
-                {
-                    self.reported_pdmax = true;
-                    self.report(Rule::tPD_max, format!("{} ps in power-down, tPD(max) = {maxpd} ps", t as i64 - e as i64));
-                }
+                self.pd_max_check(t);
                 self.t_pdx = Some(t);
             }
             Power::SelfRefresh => {

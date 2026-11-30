@@ -27,20 +27,37 @@ fn lim(c: &Ctl, n: &str) -> i64 {
 fn lmax(c: &Ctl, n: &str) -> i64 {
     c.dev.timings().max_ps(n)
 }
+thread_local! {
+    /// Picosecond-exact mode: a negative run separates the two events by the limit minus (a maximum: plus) ONE PICOSECOND instead of one clock,
+    /// by shortening (lengthening) the last clock period; the clock-granular run cannot tell a limit that is off by less than a clock.
+    static EXACT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn exact() -> bool {
+    EXACT.with(|e| e.get())
+}
 fn go(c: &mut Ctl, since: u64, gap: i64) {
     let t = (since as i64 + gap) as u64;
     assert!(t >= c.slot, "gap {gap} ps from {since} is in the past (slot {})", c.slot);
-    assert_eq!(t % c.tck, since % c.tck, "gap {gap} not a multiple of tCK");
-    c.nop_until(t);
+    let tck = c.tck as i64;
+    let n = (gap + tck / 2).div_euclid(tck);
+    let d = gap - n * tck;
+    if d == 0 {
+        c.nop_until(t);
+    } else {
+        // n whole clocks, the last period one picosecond (d) shorter / longer
+        c.nop_until((since as i64 + (n - 1) * tck) as u64);
+        c.nop(1);
+        c.slot = t;
+    }
     assert_eq!(c.slot, t);
 }
-/// Step of a negative run: one clock.
+/// Step of a negative run: one clock (one picosecond in exact mode).
 fn gp(c: &Ctl, limit: i64, neg: bool) -> i64 {
-    if neg { limit - c.tck as i64 } else { limit }
+    if neg { limit - if exact() { 1 } else { c.tck as i64 } } else { limit }
 }
-/// Step of a negative run for a MAXIMUM: one clock above it.
+/// Step of a negative run for a MAXIMUM: one clock (one picosecond) above it.
 fn gx(c: &Ctl, limit: i64, neg: bool) -> i64 {
-    if neg { limit + c.tck as i64 } else { limit }
+    if neg { limit + if exact() { 1 } else { c.tck as i64 } } else { limit }
 }
 fn gap_cmd(c: &mut Ctl, since: u64, limit: i64, neg: bool, cmd: C) -> u64 {
     let g = gp(c, limit, neg);
@@ -507,7 +524,8 @@ fn cases() -> Vec<Case> {
             if t < c.slot {
                 continue;
             }
-            c.nop_until(t);
+            let g = (t - c.slot) as i64;
+            go(c, c.slot, g);
             c.cmd(e);
         }
         flush(c);
@@ -950,8 +968,8 @@ fn build(c: &Case) -> Ctl {
     ctl
 }
 
-#[test]
-fn every_rule_has_a_negative_and_an_at_limit_positive_test() {
+fn run_all_cases(exact_mode: bool) {
+    EXACT.with(|e| e.set(exact_mode));
     let mut failures = Vec::new();
     let mut covered = BTreeSet::new();
     let all = cases();
@@ -986,4 +1004,15 @@ fn every_rule_has_a_negative_and_an_at_limit_positive_test() {
         .collect();
     assert!(uncovered.is_empty(), "timing rows whose rule has no case: {uncovered:?}");
     let _ = Bits::x(1);
+}
+
+#[test]
+fn every_rule_has_a_negative_and_an_at_limit_positive_test() {
+    run_all_cases(false);
+}
+
+/// The same cases with the negative run one picosecond away from the limit: kills a checker limit that is off by less than a clock.
+#[test]
+fn exact_one_picosecond_negatives() {
+    run_all_cases(true);
 }

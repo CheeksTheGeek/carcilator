@@ -148,6 +148,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "scemi"
+version = "0.1.0"
+
+[[package]]
+name = "scemi-carc"
+version = "0.1.0"
+dependencies = [
+ "scemi",
+]
+
+[[package]]
 name = "tilelink"
 version = "0.1.0"
 dependencies = [

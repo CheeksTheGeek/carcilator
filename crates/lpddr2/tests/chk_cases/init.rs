@@ -178,7 +178,7 @@ pub fn cases(v: &mut Vec<Case>) {
             // maximum: the longest legal high pulse for the resulting period
             let lo = tck / 2;
             let mut h = tck / 2;
-            while h + 1 <= tm.tch_abs_max_ps * (h + 1 + lo) / tck {
+            while h < tm.tch_abs_max_ps * (h + 1 + lo) / tck {
                 h += 1;
             }
             tb.run_to(n + 10);
@@ -199,7 +199,7 @@ pub fn cases(v: &mut Vec<Case>) {
             tb.odd_cycle(tck * 56 / 100, tm.tch_abs_min_ps - bad as u64);
             let hi = tck / 2;
             let mut l = tck / 2;
-            while l + 1 <= tm.tch_abs_max_ps * (l + 1 + hi) / tck {
+            while l < tm.tch_abs_max_ps * (l + 1 + hi) / tck {
                 l += 1;
             }
             tb.run_to(n + 10);

@@ -21,8 +21,7 @@ pub fn sets() -> Vec<(u32, Width, u32)> {
 }
 
 pub fn nvm_cfg(rate: u32, width: Width, trcd_ps: u32) -> Config {
-    let mut o = Options::default();
-    o.nvm = NvmOptions { trcd_ps, ..NvmOptions::default() };
+    let o = Options { nvm: NvmOptions { trcd_ps, ..NvmOptions::default() }, ..Options::default() };
     Config::with_options(Kind::Nvm, width, Density::Gb1, rate, tck_of(rate), SpeedGrade::Typ, o).unwrap()
 }
 

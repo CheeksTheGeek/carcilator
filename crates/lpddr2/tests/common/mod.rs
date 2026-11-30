@@ -7,6 +7,7 @@ use lpddr2::{Bits, Cmd, Config, Density, Device, Kind, Options, PinsIn, PinsOut,
 use std::collections::{BTreeMap, BTreeSet};
 
 mod ext;
+#[allow(unused_imports)]
 pub use ext::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -122,7 +123,7 @@ impl Tb {
                 let m = 1u32 << l;
                 match st {
                     Some(true) => {
-                        p.dqs_t = Bits::new((p.dqs_t.val | m) & !0, p.dqs_t.unk & !m);
+                        p.dqs_t = Bits::new(p.dqs_t.val | m, p.dqs_t.unk & !m);
                         p.dqs_c = Bits::new(p.dqs_c.val & !m, p.dqs_c.unk & !m);
                     }
                     Some(false) => {
@@ -312,7 +313,7 @@ impl Tb {
         self.cmd(next, Cmd::Mrw { ma: 2, op: code });
         next += tm.tmrw as u64;
         if c.kind.is_sdram() {
-            let nwr = tm.twr.max(3).min(8);
+            let nwr = tm.twr.clamp(3, 8);
             self.cmd(next, Cmd::Mrw { ma: 1, op: (((nwr - 2) as u8) << 5) | 0x02 });
             next += tm.tmrw as u64;
         }

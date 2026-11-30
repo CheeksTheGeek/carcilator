@@ -560,16 +560,16 @@ impl Device {
         }
         self.track(p);
         // CK crossing
-        if let Some(st) = ck_state(p) {
-            if self.ck != Some(st) {
-                let first = self.ck.is_none();
-                self.ck = Some(st);
-                if !first {
-                    if st { self.on_rise(p) } else { self.on_fall(p) }
-                } else if st {
-                    // power-on in the high phase: counted as a rising edge without sampling
-                    self.t_rise = t_ps;
-                }
+        if let Some(st) = ck_state(p)
+            && self.ck != Some(st)
+        {
+            let first = self.ck.is_none();
+            self.ck = Some(st);
+            if !first {
+                if st { self.on_rise(p) } else { self.on_fall(p) }
+            } else if st {
+                // power-on in the high phase: counted as a rising edge without sampling
+                self.t_rise = t_ps;
             }
         }
         self.dqs(p);
@@ -885,11 +885,7 @@ impl Device {
                 self.t_cke_hi0 = Some(t);
             }
         }
-        if self.pwr != Pwr::DeepPowerDown {
-            self.pwr = Pwr::On;
-        } else {
-            self.pwr = Pwr::On;
-        }
+        self.pwr = Pwr::On;
     }
 
     fn reinit(&mut self) {
@@ -1211,10 +1207,11 @@ impl Device {
         let kind = self.cfg.kind;
         let bk = self.banks[b].clone();
         if nvm {
-            if let Some(pc) = bk.preact_c {
-                if (c as i64) < pc as i64 + tm.trp_nvm as i64 && !bk.open {
-                    self.viol(Rule::tRP_NVM, "READ / WRITE after Preactive before tRP".into());
-                }
+            if let Some(pc) = bk.preact_c
+                && (c as i64) < pc as i64 + tm.trp_nvm as i64
+                && !bk.open
+            {
+                self.viol(Rule::tRP_NVM, "READ / WRITE after Preactive before tRP".into());
             }
             if !bk.open {
                 self.viol(Rule::nvm_state, format!("{} to the idle row buffer {b}", if is_read { "READ" } else { "WRITE" }));
@@ -1243,7 +1240,7 @@ impl Device {
                 if (c - rc) < (rbl as u64) / 2 {
                     // the previous read burst is still running: an interrupt (5.4.1)
                     let k = (c - rc) as u32;
-                    let ok = !rap && if kind == Kind::S2 { true } else { rbl >= 8 && k % 2 == 0 };
+                    let ok = !rap && if kind == Kind::S2 { true } else { rbl >= 8 && k.is_multiple_of(2) };
                     if !ok {
                         self.viol(Rule::burst_interrupt, format!("read interrupts the read of {rc} after {k} clocks (BL {rbl}, AP {rap})"));
                     } else {
@@ -1260,7 +1257,7 @@ impl Device {
                 self.need(Rule::tCCD, wc, tm.tccd, "write to write");
                 if (c - wc) < (wbl as u64) / 2 {
                     let k = (c - wc) as u32;
-                    let ok = !wap && if kind == Kind::S2 { true } else { wbl >= 8 && k % 2 == 0 };
+                    let ok = !wap && if kind == Kind::S2 { true } else { wbl >= 8 && k.is_multiple_of(2) };
                     if !ok {
                         self.viol(Rule::burst_interrupt, format!("write interrupts the write of {wc} after {k} clocks (BL {wbl}, AP {wap})"));
                     } else {
@@ -1342,10 +1339,10 @@ impl Device {
                 r.bl_eff = eff;
             }
         }
-        if let Some(l) = self.lrd.as_mut() {
-            if l.0 == rc {
-                l.1 = eff;
-            }
+        if let Some(l) = self.lrd.as_mut()
+            && l.0 == rc
+        {
+            l.1 = eff;
         }
         // recompute the read-to-precharge point of the first read's bank
         let bank = self.rd.iter().find(|r| r.c == rc).map(|r| r.bank);
@@ -1367,10 +1364,10 @@ impl Device {
                 w.bl_eff = eff;
             }
         }
-        if let Some(l) = self.lwr.as_mut() {
-            if l.0 == wc {
-                l.1 = eff;
-            }
+        if let Some(l) = self.lwr.as_mut()
+            && l.0 == wc
+        {
+            l.1 = eff;
         }
         let twr = self.tm().twr;
         let twra = self.tm().twra;
@@ -1403,7 +1400,7 @@ impl Device {
             self.viol(Rule::bst_state, format!("BST {k} clocks after the read / write: not inside the burst (BL {bl})"));
             return;
         }
-        if kind != Kind::S2 && k % 2 != 0 {
+        if kind != Kind::S2 && !k.is_multiple_of(2) {
             self.viol(Rule::bst_state, format!("BST {k} clocks after the read / write: S4 / NVM need an even clock count"));
             return;
         }
@@ -1965,6 +1962,7 @@ impl Device {
         self.n_violations != m
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn write_lane_byte(&mut self, l: usize, bank: usize, row: u32, col: u32, nbase: u64, v: u8, u: u8) {
         if self.cfg.kind == Kind::Nvm {
             let w = self.cfg.width.bytes() as u64;
@@ -2032,7 +2030,7 @@ impl Device {
         let mut done: Vec<usize> = Vec::new();
         for (ri, r) in self.rd.iter().enumerate() {
             let end = r.start + r.bl_eff as u64;
-            if n >= end + 1 {
+            if n > end {
                 done.push(ri);
                 continue;
             }
@@ -2050,7 +2048,7 @@ impl Device {
                 }
                 if n < end {
                     let beat = (n - r.start) as u32;
-                    let high = beat % 2 == 0;
+                    let high = beat.is_multiple_of(2);
                     for l in 0..lanes {
                         if high {
                             out.dqs_t.val |= 1 << l;

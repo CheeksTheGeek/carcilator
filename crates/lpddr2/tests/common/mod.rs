@@ -6,6 +6,9 @@
 use lpddr2::{Bits, Cmd, Config, Density, Device, Kind, Options, PinsIn, PinsOut, Rule, SpeedGrade, Violation, Width};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod ext;
+pub use ext::*;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Ev {
     Ck(bool),
@@ -32,6 +35,12 @@ pub struct Tb {
     pub now: u64,
     pub kind: Kind,
     pub width: Width,
+    /// A short description of the scenario (printed with a CHK failure).
+    pub label: String,
+    /// Extra rules this scenario inevitably reports in its negative form (besides the case's own).
+    pub shadow: Vec<Rule>,
+    /// The burst length programmed by the helpers (MR1 after `boot` = 4).
+    pub bl: u64,
 }
 
 pub fn cfg(kind: Kind, width: Width, density: Density, rate: u32, tck: u32) -> Config {
@@ -61,7 +70,7 @@ impl Tb {
         let (kind, width) = (c.kind, c.width);
         let mut dev = Device::new(c);
         let pins = PinsIn { cke: Bits::known(0), cs_n: Bits::known(1), ca: Bits::known(0x3FF), ..PinsIn::default() };
-        let mut tb = Tb { dev: Device::new(cfg(Kind::S4, Width::X16, Density::Gb1, 800, 2500)), tck, base: 0, sched: 0, pins, events: BTreeMap::new(), viols: vec![], outs: BTreeMap::new(), now: 0, kind, width };
+        let mut tb = Tb { dev: Device::new(cfg(Kind::S4, Width::X16, Density::Gb1, 800, 2500)), tck, base: 5000, sched: 0, pins, events: BTreeMap::new(), viols: vec![], outs: BTreeMap::new(), now: 0, kind, width, label: String::new(), shadow: vec![], bl: 4 };
         let out = dev.eval(0, &tb.pins);
         tb.outs.insert(0, out);
         tb.dev = dev;

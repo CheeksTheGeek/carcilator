@@ -154,10 +154,8 @@ impl Overlay {
                 let p0 = o.pbuf_offset as u32;
                 if off >= p0 && off < p0 + o.pbuf_size as u32 {
                     (self.pbuf[(off - p0) as usize], 0)
-                } else if off < 0x100 || off >= p0 + o.pbuf_size as u32 {
-                    (0, 0xFF) // reserved / vendor: indeterminate
                 } else {
-                    (0, 0xFF)
+                    (0, 0xFF) // reserved / vendor: indeterminate
                 }
             }
         }

@@ -46,6 +46,8 @@ struct OutPorts {
 
 pub struct Ddr5Device {
     dev: Device,
+    /// `+DDR5_DUMP=<file>`: the memory image written when the simulation ends.
+    dump: Option<String>,
     name: String,
     i: InPorts,
     o: OutPorts,
@@ -73,6 +75,11 @@ fn plane0(io: &Io<'_>, i: usize) -> Bits {
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
     init.input_index(n).unwrap_or_else(|| panic!("ddr5: instance {} has no input port `{n}`", init.instance))
+}
+
+/// `+DDR5_LOAD=` / `+DDR5_DUMP=` file name: `%m` is replaced by the instance name, otherwise the instance is appended (`<file>.<instance>`).
+fn image_path(arg: &str, inst: &str) -> String {
+    if arg.contains("%m") { arg.replace("%m", inst) } else { format!("{arg}.{inst}") }
 }
 
 fn idx_out(init: &Init<'_>, n: &str) -> usize {
@@ -104,8 +111,15 @@ impl Foreign for Ddr5Device {
         let opt = Options { init_div: init.param_int("INIT_DIV").unwrap_or(1).max(1), ..Options::default() };
         let tck_ps = cfg.tck_ps as u64;
         LIVE.fetch_add(1, Ordering::SeqCst);
+        let mut dev = Device::with_options(cfg, opt);
+        if let Some(a) = init.plusarg("DDR5_LOAD=") {
+            let p = image_path(a, &inst);
+            ddr5::image::load(&mut dev.mem, &p, width.bits()).unwrap_or_else(|e| panic!("ddr5: {inst}: +DDR5_LOAD {p}: {e}"));
+        }
+        let dump = init.plusarg("DDR5_DUMP=").map(|a| image_path(a, &inst));
         Ddr5Device {
-            dev: Device::with_options(cfg, opt),
+            dev,
+            dump,
             i: InPorts {
                 ck_t: idx_in(init, "ck_t"),
                 ck_c: idx_in(init, "ck_c"),
@@ -228,6 +242,11 @@ impl Drop for Ddr5Device {
             return;
         }
         self.finished = true;
+        if let Some(p) = &self.dump
+            && let Err(e) = ddr5::image::dump(&self.dev.mem, p, self.dev.config().width.bits())
+        {
+            eprintln!("DDR5 [{}] +DDR5_DUMP {p}: {e}", self.name);
+        }
         for (rule, (n, _)) in &self.by_rule {
             println!("DDR5 RULE-COUNT [{}] {}: {}", self.name, rule, n);
         }

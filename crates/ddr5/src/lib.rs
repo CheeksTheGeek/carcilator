@@ -8,6 +8,7 @@ pub mod crc;
 pub mod device;
 #[rustfmt::skip]
 pub mod generated;
+pub mod image;
 pub mod memory;
 pub mod mr;
 #[cfg(feature = "mutation")]

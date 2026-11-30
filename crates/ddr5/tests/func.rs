@@ -241,3 +241,46 @@ fn self_refresh_does_not_age_the_refresh_clock() {
     let v = b.dev.take_violations();
     assert!(v.is_empty(), "{}", dump(&v));
 }
+
+// ---------------------------------------------------------------------------------------------------------------- memory image
+#[test]
+fn memory_image_round_trips_through_a_new_device() {
+    let mut b = ready(x8());
+    open_bank(&mut b);
+    b.wr(bank(0, 0), 16, false, false, false, &pat(0x71), None);
+    b.idle(b.dev.wl() + 8 + b.dev.nck("tWR") + 4);
+    let img = ddr5::image::encode(&b.dev.mem, 8);
+    assert_eq!(&img[..8], ddr5::image::MAGIC);
+    let mut b2 = ready(x8());
+    ddr5::image::decode_into(&mut b2.dev.mem, &img, 8).unwrap();
+    open_bank(&mut b2);
+    let got: Vec<u32> = read_uis(&mut b2, bank(0, 0), 16, false, 16).iter().map(|x| x.0).collect();
+    assert_eq!(got, (0x71..0x81).collect::<Vec<u32>>());
+    assert_eq!(ddr5::image::encode(&b2.dev.mem, 8), img, "dump(load(dump)) is the identity");
+    assert!(b2.dev.take_violations().is_empty());
+}
+
+#[test]
+fn memory_image_rejects_wrong_width_and_truncation() {
+    let mut b = ready(x8());
+    open_bank(&mut b);
+    b.wr(bank(0, 0), 0, false, false, false, &pat(1), None);
+    b.idle(150);
+    let img = ddr5::image::encode(&b.dev.mem, 8);
+    let mut m4 = ddr5::memory::Memory::new(b.dev.mem.cols() as u32, 4);
+    assert!(ddr5::image::decode_into(&mut m4, &img, 4).unwrap_err().contains("x8"));
+    let mut m8 = ddr5::memory::Memory::new(b.dev.mem.cols() as u32, 8);
+    assert!(ddr5::image::decode_into(&mut m8, &img[..img.len() - 1], 8).unwrap_err().contains("truncated"));
+    assert!(ddr5::image::decode_into(&mut m8, b"notanimage-----", 8).is_err());
+}
+
+#[test]
+fn x_cells_survive_an_image() {
+    let mut mem = ddr5::memory::Memory::new(1024, 8);
+    mem.write(2, 7, 3, 0x5a, 0x0f);
+    let img = ddr5::image::encode(&mem, 8);
+    let mut m2 = ddr5::memory::Memory::new(1024, 8);
+    ddr5::image::decode_into(&mut m2, &img, 8).unwrap();
+    assert_eq!(m2.read(2, 7, 3), mem.read(2, 7, 3));
+    assert_eq!(m2.read(2, 7, 3).1, 0x0f);
+}

@@ -36,8 +36,28 @@ impl Memory {
         p.x[col as usize] = x & m;
     }
 
+    /// Backdoor write of one beat (no timing, no checks): used by image loads.
+    pub fn backdoor(&mut self, bank: u32, row: u32, col: u32, v: u16, x: u16) {
+        self.write(bank, row, col, v, x);
+    }
+
     /// Number of materialised pages.
     pub fn pages(&self) -> usize {
         self.pages.len()
+    }
+
+    /// Columns per row (beats).
+    pub fn cols(&self) -> usize {
+        self.cols
+    }
+
+    /// Every materialised page (sorted by bank, row): (bank, row, values, unknown planes).
+    pub fn rows(&self) -> Vec<(u32, u32, Vec<u16>, Vec<u16>)> {
+        let mut keys: Vec<_> = self.pages.keys().copied().collect();
+        keys.sort_unstable();
+        keys.into_iter().map(|k| {
+            let p = &self.pages[&k];
+            (k.0, k.1, p.v.clone(), p.x.clone())
+        }).collect()
     }
 }

@@ -50,8 +50,6 @@ version = "0.1.0"
 dependencies = [
  "ddr5",
  "dfi",
- "lpddr5",
- "lpddr6",
 ]
 
 [[package]]
@@ -63,15 +61,7 @@ name = "gddr7"
 version = "0.1.0"
 
 [[package]]
-name = "hbm2"
-version = "0.1.0"
-
-[[package]]
 name = "hbm3"
-version = "0.1.0"
-
-[[package]]
-name = "hbm4"
 version = "0.1.0"
 
 [[package]]

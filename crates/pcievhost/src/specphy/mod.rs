@@ -18,6 +18,7 @@ pub mod link6;
 pub mod os;
 pub mod pipeblk;
 pub mod pam4;
+pub mod retfwd;
 pub mod scrambler;
 pub mod stream;
 pub mod shell;

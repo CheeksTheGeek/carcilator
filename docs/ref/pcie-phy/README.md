@@ -267,8 +267,13 @@ Present (TS2 symbol 5 bit 4) and Two Retimers Present (bit 5) when the other Pse
 coupling is `Ltssm::rt_other_side`); a Port with Retimer Presence Detect Supported records them from the eight consecutive TS2 of Configuration.Complete (4.2.7.3.5.1:
 `retimer_present_detected` / `two_retimers_detected`, Link Status 2). At 16.0 / 32.0 GT/s the Upstream Pseudo Port sets Retimer Equalization Extend (TS1 symbol 7 bit 7)
 in Phase 2 Active (4.3.7.2.1.2) and a Port moves on from Phase 2 / 3 only after two consecutive TS1 with the bit clear (4.2.7.4.2); a Pseudo Port's equalization
-timeouts are the Retimer's (Phase 2 32 ms, Phase 3 2.5 ms at 8.0 GT/s and 22 ms above, 4.3.7.2). Not modelled: Forwarding mode (the rewritten OS of 4.3.6.7:
-FS / LF / coefficient / parity overwrite, SKP length adjust, DC balance), the Retimer's own Link Equalization phases between its pseudo ports, Force Timeout, CompLoadBoard,
+timeouts are the Retimer's (Phase 2 32 ms, Phase 3 2.5 ms at 8.0 GT/s and 22 ms above, 4.3.7.2). Forwarding mode (`specphy/retfwd.rs`, 4.3.6.7 pp.577-579, 4.3.6.5): `forward_ts` rewrites a forwarded training set (FS / LF in EC 01b, preset and coefficients in EC 00b,
+the Data Rate Identifier masked by the Retimer's maximum rate and Flit Mode support, Retimer Present / Two Retimers Present at 2.5 GT/s, Loopback bit cleared, Enhanced Link Behavior Control,
+the parity recomputed in the wire form `forward_wire_128`), `skp_len_after` the SKP OS length step (1 symbol, 4 symbols, 8 bytes), `forward_eios` the EIOS rules of Forwarding mode with the L0p
+down-size exception; the forwarding checker `PHY-RTF-01..12` compares what a Retimer received with what it sent. Test: DSP - 1 or 2 Forwarding Retimers - USP at the OS level trains to L0 at
+2.5 / 8.0 / 16.0 / 32.0 GT/s with every forwarded set checked and both Ports seeing Retimer Present (and, for two, Two Retimers Present). Equalization Control 10b / 11b sets (requests and reflections)
+are forwarded unmodified (defined here: Execution mode runs the equalization), TS0 is forwarded without the TS1 field rewrites, Control SKP parity is not rewritten. Not modelled: L0p through a Retimer
+(the width negotiation by the Retimer's Pseudo Ports and a width-aware forwarding datapath: only the EIOS rule is), the Retimer's own Link Equalization phases between its pseudo ports, Force Timeout, CompLoadBoard,
 Follower Loopback in Execution mode, Retimer Control SKP parity (PHY6-SKP-06 retimer bits are copies of the Port parity), Hot Reset / Disable rules, RT_LinkUp.
 Lane checker: PHY-RT-01..04 (Port versus Pseudo Port pins: `Checker128::with_retimer_port`, `Checker8::with_retimer_port`).
 

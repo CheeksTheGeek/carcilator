@@ -89,6 +89,18 @@ and assert zero violations.
 | PHY6-TS-04 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding |
 | PHY6-TS-05 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear |
 | PHY6-TS-06 | Table 4-28 pp.423-424, 4.2.7.4.4 p.503 | Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear |
+| PHY-RTF-01 | 4.3.6.7 p.577 | Retimer Forwarding mode: a forwarded training set differs from the received one only in the fields 4.3.6.7 lists (`retfwd.rs`, the forwarding checker: it compares what a Retimer received with what it sent) |
+| PHY-RTF-02 | 4.3.6.7 p.577 | FS and LF of a forwarded TS1 (EC 01b) are the Retimer's |
+| PHY-RTF-03 | 4.3.6.7 p.577 | Transmitter Preset and Pre-Cursor / Cursor / Post-Cursor of a forwarded TS1 (EC 00b) are the Retimer Transmitter's current setting |
+| PHY-RTF-04 | 4.3.6.7 p.578 | The Data Rate Identifier of a forwarded set names only rates that were received and the Retimer supports; Flit Mode only if supported |
+| PHY-RTF-05 | 4.3.6.7 p.578 | At 2.5 GT/s the Retimer sets Retimer Present in every forwarded TS2 |
+| PHY-RTF-06 | 4.3.6.7 p.578 | A Retimer that supports 16.0 GT/s sets Two Retimers Present when the received TS2 had Retimer Present set |
+| PHY-RTF-07 | 4.3.6.7 pp.578-579 | The Loopback bit of a forwarded training set is clear (Follower Loopback in Execution mode) |
+| PHY-RTF-08 | 4.3.6.7 p.579 | Enhanced Link Behavior Control of a forwarded set at 2.5 GT/s is what the Retimer supports and the set requested (32.0 GT/s and above) |
+| PHY-RTF-09 | 4.3.6.7 p.577, Table 4-25 | The Parity bit of a forwarded 128b/130b TS1 is the even parity of its own symbols 6..9 |
+| PHY-RTF-10 | 4.3.6.7 p.578 | A SKP Ordered Set is lengthened or shortened by one step of its coding (one SKP Symbol, four, eight bytes) and by the same on all Lanes |
+| PHY-RTF-12 | 4.3.6.5 pp.573-574, 4.2.6.7 p.447 | A Retimer forwards an EIOS on the lanes the rules name: its own lane while forwarding training sets and in the L0p down-size slot, every forwarding lane for other non-training sets (the L0p exception to "an EIOS on any Lane idles all Lanes") |
+| PHY-RTF-11 | 4.3.6.7 p.577 | The Transmitter Preset of an EQ TS2 is not modified in the Upstream direction |
 
 Scope: 8.0 / 16.0 / 32.0 GT/s rules are `PHY-*`, 64.0 GT/s flit-mode rules are `PHY6-*`. Not covered (gaps): the 8b/10b training sets, Modified TS at
 the lane level, retimer parity, Loopback / Compliance patterns.

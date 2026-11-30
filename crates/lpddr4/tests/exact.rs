@@ -43,6 +43,9 @@ fn all_cases() -> Vec<Case> {
 enum Lim {
     /// a timing.toml row (minimum side)
     Row(&'static str),
+    /// the sum of rows (minimum side) plus `q` quarter clock periods (the distance between a CKE / CS pin edge, which sits a quarter period before
+    /// its clock edge, and a clock edge)
+    Sum(&'static [&'static str], i64),
     /// a limit that is a whole number of clocks (nCK): the bad variant shortens the first period by 1 ps
     Whole,
     /// a limit composed of clocks and picoseconds
@@ -57,6 +60,7 @@ impl Lim {
     fn eval(self, t: i64) -> i64 {
         match self {
             Lim::Row(r) => tm().min_ps(r, t),
+            Lim::Sum(rs, q) => rs.iter().map(|r| tm().min_ps(r, t)).sum::<i64>() + q * (t / 4),
             Lim::Whole => 0,
             Lim::F(f) => f(t),
         }
@@ -74,10 +78,12 @@ struct Ex {
     rule: Rule,
     case: &'static str,
     lim: Lim,
+    /// the second event is a CKE edge placed to the picosecond (`gk`) instead of squeezed clock periods
+    skew: bool,
 }
 
 /// The clock periods (inside the latency band) the scenario may run at, least squeeze per clock period first.
-fn candidates(lim: Lim) -> Vec<i64> {
+fn candidates(lim: Lim, skew: bool) -> Vec<i64> {
     if matches!(lim, Lim::Whole) {
         return vec![650, 660, 700];
     }
@@ -88,8 +94,8 @@ fn candidates(lim: Lim) -> Vec<i64> {
         if n < 2 {
             continue;
         }
-        let per = ((n * t - l) + n - 2) / (n - 1);
-        if per <= 30 {
+        let per = if skew { n * t - l } else { ((n * t - l) + n - 2) / (n - 1) };
+        if per <= if skew { t * 4 / 5 } else { 30 } {
             v.push((per, t));
         }
     }
@@ -98,7 +104,11 @@ fn candidates(lim: Lim) -> Vec<i64> {
 }
 
 fn ex(limit: &'static str, rule: Rule, case: &'static str, lim: Lim) -> Ex {
-    Ex { limit, rule, case, lim }
+    Ex { limit, rule, case, lim, skew: false }
+}
+
+fn exk(limit: &'static str, rule: Rule, case: &'static str, lim: Lim) -> Ex {
+    Ex { limit, rule, case, lim, skew: true }
 }
 
 fn wtr(t: i64) -> i64 {
@@ -127,6 +137,27 @@ fn table() -> Vec<Ex> {
         ex("tRTW", tRTW, "RD to WR", Whole),
         ex("AP(precharge)", ap_precharge, "RDA to ACT", F(ap_rd)),
         ex("AP(precharge)", ap_precharge, "WRA to ACT", F(ap_wr)),
+        ex("tMRD", tMRD, "MRW to command", Row("tMRD")),
+        ex("tMRW", tMRW, "MRW to MRW", Row("tMRW")),
+        ex("tMRR", tMRR, "MRR to MRR", Row("tMRR")),
+        ex("tZQCAL", tZQCAL, "ZQCal Start to Latch", Row("tZQCAL")),
+        ex("tZQLAT", tZQLAT, "ZQCal Latch to command", Row("tZQLAT")),
+        ex("tZQRESET", tZQRESET, "ZQ reset to command", Row("tZQRESET")),
+        exk("tCMDCKE", tCMDCKE, "command to CKE low", Sum(&["tCMDCKE"], 1)),
+        ex("tCKE", tCKE, "CKE low pulse", Row("tCKE")),
+        ex("tCKELCK", tCKELCK, "clock stops after CKE low", Sum(&["tCKELCK"], -1)),
+        exk("tCKCKEH", tCKCKEH, "clock restarts before CKE high", Sum(&["tCKCKEH"], 1)),
+        ex("tCKELCS", tCKELCS, "CS changes after CKE low", Row("tCKELCS")),
+        exk("tCSCKE", tCSCKE, "CS fall before CKE low (only reachable inside a command: cmd_seq fires with it)", Row("tCSCKE")),
+        exk("tCSCKEH", tCSCKEH, "CS changes before CKE high", Row("tCSCKEH")),
+        ex("tCKEHCS", tCKEHCS, "CS changes after CKE high (self refresh exit)", Row("tCKEHCS")),
+        ex("tXP", tXP, "first command after power-down exit (tCKEHCS shadows the first command's CS)", Sum(&["tXP"], -1)),
+        ex("tMRWCKEL", tMRWCKEL, "MRW to CKE low", Sum(&["tMRWCKEL"], 1)),
+        exk("tZQCKE", tZQCKE, "ZQCal Start to CKE low", Sum(&["tZQCKE"], 1)),
+        exk("tESCKE", tESCKE, "SRE to CKE low (tCMDCKE has the same limit)", Sum(&["tESCKE"], 1)),
+        ex("tMRRI", tMRRI, "MRR after power-down exit", Sum(&["tXP", "tRCD", "tMRRI_add"], -1)),
+        ex("tMRRI", tMRRI, "MPC RD DQ calibration after power-down exit", Sum(&["tXP", "tRCD", "tMRRI_add"], -1)),
+        ex("tMPCWR", tMPCWR, "MPC WR FIFO after power-down exit", Sum(&["tXP", "tRCD", "tMPCWR_add"], -1)),
         ex("tRFCab", tRFCab, "REFab to ACT", Row("tRFCab")),
         ex("tRFCpb", tRFCpb, "REFpb to ACT of the bank", Row("tRFCpb")),
         ex("tpbR2pbR", tpbR2pbR, "REFpb to REFpb of another bank", Row("tpbR2pbR")),
@@ -154,9 +185,9 @@ fn run(c: &Case, lim: Lim, tck: i64) -> Vec<String> {
 }
 
 /// The first clock period at which the scenario is exact, or the mismatches of every candidate.
-fn first_exact(label: &str, c: &Case, lim: Lim) -> Result<i64, String> {
+fn first_exact(label: &str, c: &Case, lim: Lim, skew: bool) -> Result<i64, String> {
     let mut all = Vec::new();
-    for t in candidates(lim) {
+    for t in candidates(lim, skew) {
         let m = run(c, lim, t);
         if m.is_empty() {
             return Ok(t);
@@ -196,12 +227,12 @@ fn exact_scenarios() {
     let mut fail = Vec::new();
     for e in table() {
         let c = cases.iter().find(|c| c.rule == e.rule && c.name == e.case).unwrap_or_else(|| panic!("no case {:?} / {}", e.rule, e.case));
-        if let Err(m) = first_exact(e.limit, c, e.lim) {
+        if let Err(m) = first_exact(e.limit, c, e.lim, e.skew) {
             fail.push(m);
         }
     }
     for (label, lim, c) in own() {
-        if let Err(m) = first_exact(label, &c, lim) {
+        if let Err(m) = first_exact(label, &c, lim, false) {
             fail.push(m);
         }
     }

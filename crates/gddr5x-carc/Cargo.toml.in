@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The JESD232A.01 GDDR5X device model (crates/gddr5x) as a Carcilator foreign module (docs/design/gddr5x.md, GD1-GD3).
+# Cargo.toml is GENERATED from this template by tools/gddr5x/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the
+# Carcilator source tree the carcilator binary was built from. Not a member of the carc-models workspace.
+[package]
+name = "gddr5x-carc"
+description = "GDDR5X SGRAM component model as a Carcilator foreign module"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+gddr5x = { path = "../gddr5x" }
+
+[profile.release]
+debug = 1

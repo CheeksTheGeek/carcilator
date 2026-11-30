@@ -77,7 +77,7 @@ def params(c, port=0):
     p['LINK_WIDTH'] = P.CLS_LANES[cls]
     p['X16'] = 1 if cls in ('x16', 'x16w') else 0
     p['X4'] = 1 if cls == 'x4' else 0
-    p['AXI_WIDTH'] = {'x16': 512, 'x16w': 1024, 'x8': 256, 'x4': 128}[cls]
+    p['AXI_WIDTH'] = {'x16': 512, 'x16w': 512, 'x8': 256, 'x4': 128}[cls]   # (the inner core's width is set by RtileCfg::new from the mode)
     p['NSEG'] = P.NSEG[cls]
     p['RT_MODE'] = {'x8': 0, 'x16': 1, 'x16w': 2, 'x4': 3}[cls]
     if is_sriov(p) and port >= 2:

@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 
 pub mod ctl;
 pub mod ctl2;
+pub mod neg;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Slot {
@@ -127,7 +128,7 @@ impl Bench {
     /// Advance one UI.
     pub fn step(&mut self) {
         let ui = self.ui as i64;
-        let t_new = self.t + self.ui;
+        let t_new = (self.t / self.ui + 1) * self.ui;
         // WCK flips inside (t, t_new): evaluate at each instant (before the CK/CA/DQ update of the UI boundary)
         if self.wck_on {
             let mut inst: Vec<i64> = vec![];

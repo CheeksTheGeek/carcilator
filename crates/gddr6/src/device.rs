@@ -228,6 +228,10 @@ pub struct Channel {
     pub sre_ps: u64,
     pub exit_cycle: Option<(u64, bool)>,
     pub hib_exit_ps: Option<u64>,
+    /// Hibernate self refresh exit sequence: CKE_n has been pulled LOW (waiting for it to go HIGH again after tXHP).
+    pub hib_low: bool,
+    /// Time CKE_n went HIGH again after the hibernate exit pulse: the channel is in self refresh for at least tXSH from here.
+    pub hib_rehigh_ps: Option<u64>,
     // initialization
     pub n_refab_init: u32,
     pub mrs_since_reset: u32,
@@ -301,6 +305,8 @@ impl Channel {
             sre_ps: 0,
             exit_cycle: None,
             hib_exit_ps: None,
+            hib_low: false,
+            hib_rehigh_ps: None,
             n_refab_init: 0,
             mrs_since_reset: 0,
             first_cmd_cycle: None,
@@ -687,7 +693,7 @@ impl Device {
             let (a, b) = (&p.ch[c], &self.last_in.ch[c].clone());
             let changed = a.ca.diff(&b.ca, 0x7FF) != 0 || a.cabi_n != b.cabi_n || a.cke_n != b.cke_n;
             if changed {
-                if t < self.ch[c].hold_until_ps && self.ch[c].r_frame.is_some() {
+                if t < self.ch[c].hold_until_ps {
                     let tah = self.tim.ps("tAH");
                     self.viol(c, Rule::tAH, format!("CA/CABI_n/CKE_n changed {} ps after the CK edge, tAH = {tah} ps", t + tah - self.ch[c].hold_until_ps));
                 }
@@ -746,6 +752,14 @@ impl Device {
             let both_sr = self.ch.iter().all(|c| matches!(c.mode, Mode::SelfRefresh { .. }));
             if period > 4 * self.tck() {
                 // CK may only stop in self refresh (after tCKSRE, both channels)
+                for c in 0..2 {
+                    // CK must keep running tCKSRE clocks after SRE entry: the last edge before the stop is cycle `self.cycle`
+                    if let Mode::SelfRefresh { .. } = self.ch[c].mode {
+                        let sre = self.ch[c].sre_cycle;
+                        let n = self.tim.nck("tCKSRE");
+                        self.need(c, Rule::tCKSRE, sre, n, "SRE to CK stop");
+                    }
+                }
                 let ok = both_sr || self.ch.iter().any(|c| c.hib_exit_ps.is_some());
                 if !ok && self.cycle >= self.tim.nck("tINIT3") as u64 {
                     self.viol(0, Rule::init_no_clock, format!("CK stopped for {period} ps outside self refresh"));
@@ -936,6 +950,11 @@ impl Device {
 }
 
 impl Device {
+    /// Test hook: the time CKE_n went HIGH again after the hibernate self refresh exit pulse of channel `c`.
+    pub fn hib_rehigh_ps(&self, c: usize) -> Option<u64> {
+        self.ch[c].hib_rehigh_ps
+    }
+
     /// Test hook: time of the latest WCK crossing seen on lane `b` of channel `c`.
     pub fn lane_last_event_ps(&self, c: usize, b: usize) -> Option<u64> {
         self.lanes[c][b].last_event_ps

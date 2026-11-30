@@ -230,7 +230,7 @@ impl Device {
             if self.ch[c].mr.pll_on() {
                 let tlk = self.tim.nck("tLK");
                 match self.ch[c].train_pll_reset_cycle {
-                    Some(pc) => self.need(c, Rule::wck2ck_pll, Some(pc), tlk, "PLL/DLL reset to WCK2CK training exit (tLK)"),
+                    Some(pc) => self.need(c, Rule::tLK, Some(pc), tlk, "PLL/DLL reset to WCK2CK training exit (tLK)"),
                     None => self.viol(c, Rule::wck2ck_pll, "WCK2CK training exit without a PLL/DLL reset"),
                 }
             }

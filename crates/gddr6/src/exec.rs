@@ -742,6 +742,18 @@ impl Device {
                     self.viol(c, Rule::tCPDED, format!("not NOP(1) / CABI_n HIGH {} clocks after entry (tCPDED = {n})", cycle - entry));
                 }
             }
+            if self.ch[c].hib_low {
+                // CKE_n is HIGH again after the LOW pulse that started the hibernate exit: the channel is in plain self refresh from here
+                let (lo, hi) = (self.ch[c].cke_level_since[0], self.ch[c].cke_level_since[1]);
+                let xhp = self.tim.ps("tXHP");
+                if hi < lo + xhp {
+                    self.viol(c, Rule::tXHP, format!("CKE_n LOW for {} ps to exit hibernate self refresh, tXHP = {xhp} ps", hi.saturating_sub(lo)));
+                }
+                self.ch[c].hib_low = false;
+                self.ch[c].hib_rehigh_ps = Some(hi);
+                self.ch[c].hib_exit_ps = Some(self.t_now);
+                self.ch[c].mode = Mode::SelfRefresh { hib: false };
+            }
             return;
         }
         // CKE_n low: exit (the NOP command with it)
@@ -763,16 +775,27 @@ impl Device {
             }
             Mode::SelfRefresh { hib } => {
                 let sre = self.ch[c].sre_cycle.unwrap_or(0);
+                let sre_ps = self.ch[c].sre_ps;
+                if hib {
+                    // §7.20 Figure 100: the first CKE_n LOW starts the exit sequence (CKE_n HIGH again after tXHP, then at least tXSH in self refresh)
+                    if !self.ch[c].hib_low {
+                        let h = self.tim.ps("tHSRF");
+                        self.need_ps(c, Rule::tHSRF, Some(sre_ps), h, "hibernate self refresh entry to exit");
+                        self.ch[c].hib_low = true;
+                    }
+                    return;
+                }
                 let srx_min = self.tim.nck("tCKSRE") + self.tim.nck("tCKSRX");
                 self.need(c, Rule::tCKESR, Some(sre), srx_min, "SRE to SRX (tCKSRE + tCKSRX)");
-                let esr = self.tim.ps("tCKESR");
-                let sre_ps = self.ch[c].sre_ps;
-                if self.t_now < sre_ps + esr {
-                    self.viol(c, Rule::tCKESR, format!("self refresh lasted {} ps, tCKESR = {esr} ps", self.t_now - sre_ps));
-                }
-                if hib {
-                    let h = self.tim.ps("tHSRF");
-                    self.need_ps(c, Rule::tHSRF, Some(sre_ps), h, "hibernate self refresh entry to exit");
+                if let Some(rh) = self.ch[c].hib_rehigh_ps.take() {
+                    // after a hibernate exit tXSH supersedes tCKESR as the minimum time in self refresh
+                    let xsh = self.tim.ps("tXSH");
+                    self.need_ps(c, Rule::tXSH, Some(rh), xsh, "hibernate exit to self refresh exit");
+                } else {
+                    let esr = self.tim.ps("tCKESR");
+                    if self.t_now < sre_ps + esr {
+                        self.viol(c, Rule::tCKESR, format!("self refresh lasted {} ps, tCKESR = {esr} ps", self.t_now - sre_ps));
+                    }
                 }
                 if self.ck_run < self.tim.nck("tCKSRX") as u64 && self.ck_run != 0 {
                     self.viol(c, Rule::tCKSRX, format!("CK stable for {} clocks before SRX, tCKSRX = {}", self.ck_run, self.tim.nck("tCKSRX")));
@@ -785,9 +808,6 @@ impl Device {
                     b.last_ref_ps = Some(self.t_now);
                 }
                 self.ch[c].sre_cycle = None;
-                if hib {
-                    self.ch[c].hib_exit_ps = Some(self.t_now);
-                }
             }
             Mode::Normal => {}
         }

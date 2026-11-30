@@ -66,7 +66,7 @@ rules! {
     // ---- mode registers
     tMRD => ("tMRD", Defined, "JESD250D §8.9 Table 73 (p.163) note 44; §7.4 (p.79)"),
     tMOD => ("tMOD", Defined, "JESD250D §8.9 Table 73 (p.163) note 44; §7.4 (p.79)"),
-    tLK => ("tLK", Defined, "JESD250D §8.9 Table 73 (p.163); §5.3 (p.31)"),
+    tLK => ("tLK", Defined, "JESD250D §8.9 Table 73 (p.163); §5.3 (p.31): PLL/DLL reset to WCK2CK training exit"),
     tDCC => ("tDCC", Defined, "JESD250D §8.9 Table 73 (p.163) note 45; §7.27"),
     tVREF => ("tVREF", Defined, "JESD250D §8.9 Table 73 (p.163) notes 46-49; §6.7 Figure 41"),
     MR_reserved => ("MR(reserved)", Protocol, "JESD250D §6 Figures 29-50 (RFU bits, reserved codes, MR13/MR14)"),

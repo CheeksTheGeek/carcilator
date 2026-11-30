@@ -578,6 +578,7 @@ fn rule_matrix() {
     }
     // ---- initialization
     init_rules(c);
+    common::neg::extra_rules(c);
     let declared = declared_unchecked();
     let missing: Vec<&str> = Rule::ALL.iter().filter(|r| !cov.contains(r) && !declared.iter().any(|(n, _)| *n == r.name())).map(|r| r.name()).collect();
     assert!(missing.is_empty(), "rules neither covered nor declared: {missing:?}");
@@ -641,68 +642,37 @@ fn init_rules(c: &mut Cov) {
     assert!(b.rules().contains(&Rule::init_order));
 }
 
-/// Registered rules that the checker does not evaluate, with the reason (README "UNRESOLVED / gaps").
+/// Registered rules with no checker code and no scenario, each with the precise reason (README "UNRESOLVED / gaps"). Every other rule is covered by a
+/// negative and an at-limit scenario in `rule_matrix` / `common::neg`.
 fn declared_unchecked() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("MR(MRE)", "MR15 MRE blocking is modelled as a silent block, not a violation"),
-        ("MR(WL)", "all WLmrs codes are legal; no RFU code exists"),
-        ("MR(BG)", "covered through BG(required) and tCCDL3(fCKBG3)"),
-        ("WCK2CK(fWCKSTOP)", "WCK stop frequency limit: electrical, row recorded in timing.toml only"),
-        ("CA(mask cycle)", "mask cycles are consumed as data, never decoded"),
-        ("CRC(error)", "the device reports CRC through EDC only; the controller compares"),
-        ("INIT(REFab)", "folded into INIT(order)"),
-        ("NOP(CAT)", "NOP(2)/(3) outside CA training decode as MRS / illegal, reported as CMD(illegal)"),
-        ("tAPW", "CA pulse width: needs analog edge shapes"),
-        ("tCKEH", "CKE_n hold: folded into tCKE"),
-        ("tCKEPW", "CKE_n pulse width: folded into tCKE"),
-        ("tCKES", "CKE_n setup: folded into tAS"),
-        ("tCKSRE", "CK-stop timing after SRE is not observable at a static clock"),
-        ("tDCC", "DCC is register state only"),
-        ("tDIPW", "DQ pulse width: needs analog edge shapes"),
-        ("tHEX", "VDDQ-off hibernate exit is not modelled"),
-        ("tREFIPB", "per-bank interval is a controller obligation covered by tREFI(postpone)"),
-        ("tVALTEMP", "temperature-valid wait is not enforced"),
-        ("tVREF", "VREF settling is register state only"),
-        ("tWCK2CKPIN", "pin-to-CK offset is the device's own option, not a controller limit"),
-        ("tWCK2TR", "device output settling, EDC is X meanwhile"),
-        ("tWCKH", "WCK duty: needs analog edge shapes"),
-        ("tWCKL", "WCK duty: needs analog edge shapes"),
-        ("tWCK(ratio)", "ratio is a mode, not a limit"),
-        ("tWRTLT", "defined row recorded; WRTR to LDFF is not a legal sequence in the model"),
-        ("tXHP", "hibernate exit is not modelled"),
-        ("tXSH", "hibernate exit is not modelled"),
-        ("DBI(train)", "DBI training prerequisites are not enforced"),
-        ("tLK", "enforced through WCK2CK(PLL reset)"),
-        ("CAT(command)", "CAT outside CA training cannot be encoded: decode yields PDE/SRE"),
-        ("CAT(pass)", "exercised in func.rs (CA training)"),
-        ("X(command)", "GAP: checker implements it, no negative test yet"),
-        ("X(clock)", "GAP: checker implements it, no negative test yet"),
-        ("tCK(min)", "GAP: checker implements it, no negative test yet"),
-        ("tCH", "GAP: checker implements it, no negative test yet"),
-        ("tCL", "GAP: checker implements it, no negative test yet"),
-        ("tAS", "GAP: checker implements it, no negative test yet"),
-        ("tAH", "GAP: checker implements it, no negative test yet"),
-        ("tWCK2MRS", "GAP: checker implements it, no negative test yet"),
-        ("tMRSTWCK", "GAP: checker implements it, no negative test yet"),
-        ("WCK2CK(entry)", "GAP: checker implements it, no negative test yet"),
-        ("tPD(max)", "GAP: checker implements it, no negative test yet"),
-        ("tABREF", "needs 1 ms of simulated time; exercised in func.rs"),
-        ("tRDSRE", "GAP: checker implements it, no negative test yet"),
-        ("tWRSRE", "GAP: checker implements it, no negative test yet"),
-        ("tREFPDE", "GAP: checker implements it, no negative test yet"),
-        ("tREFTR", "GAP: checker implements it, no negative test yet"),
-        ("tCKSRX", "GAP: checker implements it, no negative test yet"),
-        ("tHSRF", "GAP: checker implements it, no negative test yet"),
-        ("tRREFD_x", "placeholder"),
-        ("CKE(access)", "GAP: checker implements it, no negative test yet"),
-        ("REFpb(MR8 change)", "GAP: checker implements it, no negative test yet"),
-        ("MR(CRCRL)", "every CRCRL code is legal"),
-        ("BG(required)", "GAP: checker implements it, no negative test yet"),
-        ("tDIVW_x", "placeholder"),
+        ("CA(mask cycle)", "the cycles after WDM / WSM carry mask bits on CA: a command put there is indistinguishable from mask data, so nothing can be detected; the one observable mistake (CKE_n HIGH there) is CKE(access)"),
+        ("CAT(command)", "unreachable: outside CA training the Table 30 encoding of CAT is PDE / SRE (decoded as such), and inside it the other commands are not decoded at all (the standard)"),
+        ("CRC(error)", "not a violation: the device reports a detected CRC error only through EDC, the controller compares (counted by the shell)"),
+        ("DBI(train)", "RDTR / WRTR / LDFF train the DQ and DBI_n lanes together and are legal with DBI disabled (DQ-only training); the model cannot tell which lane the controller intends to train"),
+        ("INIT(REFab)", "folded into INIT(order): ACT / RD / WR / PRE before the two initialization REFab are reported as INIT(order)"),
+        ("MR(BG)", "all MR3 bank-group codes decode; the observable limits are BG(required) and tCCDL3(fCKBG3)"),
+        ("MR(CRCRL)", "all four CRCRL codes are legal (MR4 Figure 35)"),
+        ("MR(MRE)", "MRE (MR15 OP0/OP1) blocks MRS to MR0-MR14 silently, as the standard describes; it is not a violation"),
+        ("MR(WL)", "every WLmrs code (MR0 OP[2:0]) is legal; no RFU code exists"),
+        ("NOP(CAT)", "outside CA training NOP(2) / NOP(3) decode as MRS / an illegal pattern and are reported as MR / CMD(illegal) (the rule name is the training-only form)"),
+        ("WCK2CK(fWCKSTOP)", "limit defined here as 1000 MHz of WCK frequency, below WCK = 4 x CK of every modelled grade (6 to 10 GHz): enforcing it would reject every WCK-stop training at every grade, so the row stays data"),
+        ("tAPW", "CA pulse width: a pulse is two changes of one pin closer than the limit; in an event-driven simulation a zero-time delta glitch of a driver is indistinguishable from a real pulse, so the width cannot be judged; tAS / tAH bound the CA movement around the edges"),
+        ("tCKEH", "CKE_n hold: CKE_n is tracked with the CA pins, a change within tAH of a CK edge is reported as tAH"),
+        ("tCKEPW", "CKE_n pulse width: the low pulse before power-down / self refresh entry is checked as tCKE; the high pulse before exit as tCKE"),
+        ("tCKES", "CKE_n setup: CKE_n is tracked with the CA pins, a change within tAS of a CK edge is reported as tAS"),
+        ("tDCC", "duty cycle correction is register state only (no observable output depends on it)"),
+        ("tDIPW", "DQ pulse width: as tAPW, delta glitches of a driver in an event-driven simulation are indistinguishable from pulses; the eye around the sample point is checked as tDIVW"),
+        ("tHEX", "hibernate self refresh with VDDQ off (§7.21) is not modelled: the device has no VDDQ pin"),
+        ("tREFIPB", "the per-bank average interval tREFI/16 (tREFI/8) is a rate, not a minimum spacing: every bank being refreshed within 9 x tREFI is checked as tREFI(postpone)"),
+        ("tVALTEMP", "the temperature readout is the constant Options::temp_c: there is no invalid window to read from"),
+        ("tVREF", "VREF settling is register state only (no observable output depends on it)"),
+        ("tWCK2CKPIN", "the pin-to-CK offset is the device's own characteristic (Options::wck2ckpin_ps), not a controller limit"),
+        ("tWCK2TR", "device output settling after a WCK restart: EDC is X meanwhile (observable), not a controller violation"),
+        ("tWCKH", "WCK duty cycle: the controller moves WCK edges to sweep the phase in WCK2CK training, which legally shortens one pulse by the step; a duty check would flag every training step"),
+        ("tWCKL", "WCK duty cycle: see tWCKH"),
+        ("tWRTLT", "row recorded for the WRTR-to-LDFF turnaround; the sequence is not a legal command pair in the model (LDFF follows the training FIFO state, not WRTR)"),
     ]
-    .into_iter()
-    .filter(|(n, _)| !n.ends_with("_x"))
-    .collect()
 }
 
 fn rd_ap(bank: u8) -> Cmd {
@@ -775,22 +745,4 @@ fn model_regressions() {
         r.dedup();
         assert_eq!(r, vec![want], "ACT {n} clocks after REFab: {:?}", names(&r));
     }
-    // (c) the WCK rate must match MR10 OP9: QDR-rate WCK with OP9 clear, and DDR-rate WCK with OP9 set
-    for qdr_mr in [false, true] {
-        let mut b = fresh_with_qdr(qdr_mr);
-        b.run_cycles(8);
-        assert!(b.rules().is_empty(), "matching WCK rate (QDR = {qdr_mr})");
-        b.qdr = !qdr_mr;
-        b.run_cycles(8);
-        let r = b.rules();
-        assert!(r.contains(&Rule::tWCK_ratio), "WCK rate against MR10 OP9 = {qdr_mr}: {:?}", names(&r));
-    }
-}
-
-fn fresh_with_qdr(qdr: bool) -> Bench {
-    let mut b = Bench::new(cfg("G16", Density::Gb16));
-    b.qdr = qdr;
-    b.bring_up(false);
-    b.violations();
-    b
 }

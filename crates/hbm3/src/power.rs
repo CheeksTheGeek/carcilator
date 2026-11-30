@@ -311,7 +311,7 @@ impl Channel {
             Mode::Reset => {}
         }
         self.derr_training(rising);
-        if rising && self.mode != Mode::SelfRefresh {
+        if rising && self.mode == Mode::Normal {
             self.check_refresh_due(t);
         }
         self.last_sample_t = Some(t);

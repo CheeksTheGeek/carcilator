@@ -202,7 +202,7 @@ DLP fields and lets `LaneEncoder` / `LaneDecoder` (or the stripe / scrambler of 
 
 ### Lane checker and PIPE
 
-`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 38 rules in [`rules.md`](rules.md), each with a citation and
+`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 42 rules in [`rules.md`](rules.md), each with a citation and
 a negative test that must raise exactly its own id; `SpecNode::enable_check()` runs them on a node's transmit pins (`b2b --spec --check`).
 `pipeblk.rs`: PIPE Rev 7.1 block mode on the 32-bit original-PIPE data path (`StartBlock`, `SyncHeader`, words of four symbols, idle words as
 `ElecIdle`), `WordChecker` with `PIPE-BLK-02a..d`; `crates/pcie-pipe/tests/block.rs` runs Gen3 / Gen4 / Gen5 links over PIPE words
@@ -225,6 +225,19 @@ encodings too), so x12 is a pre-6.0 width: `Cfg::x12` lets `TrainNode` take 12 l
 64.0 GT/s checker stay at 1, 2, 4, 8, 16) and the lane checker flags a x12 wire with `PHY-WID-01` unless it was told it checks a pre-6.0 Link
 (`Checker128::allow_x12`, which `TrainNode` sets for its own x12 nodes). Two x12 nodes train through every non-flit rate (test
 `x12_links_train_through_every_non_flit_rate`).
+
+Loopback (4.2.7.10, `train.rs` `LbCfg`, `Ltssm::request_loop_exit`): a Port directed as Lead (`Cfg::loop_lead`) leaves Polling.Configuration straight for
+Loopback.Entry (4.2.7.3.1 "if directed") and sends TS1 with the Loopback bit (symbol 5 bit 2; 1b/1b symbol 6 code 0100b) advertising no more than its
+target rate; a Follower that receives two consecutive such TS1 in Configuration.Linkwidth.Start follows. Highest common rate: 16 TS1, an EIOSQ and 1 ms
+of idle for the Lead, an EIOSQ and 2 ms for the Follower, the rate changes inside the idle (real time at the rate being left, defined here:
+the model counts the minimum idle times of the text in picoseconds, not in scaled model milliseconds). Compliance Receive in the Lead's TS1 sends
+the Follower straight to Loopback.Active and the Lead after 2 ms. Active: the Lead sends valid data (a resynchronising TS1 / EIEOS, then idle data /
+IDLE flits; a `FlitPort` supplies payload flits), the Follower retransmits the received pins unmodified (`TrainNode` echo, per lane, polarity not
+modelled, SKP add / delete not needed since both clocks are the model's); four consecutive EIOS on any Follower lane or "directed" ends it; Exit:
+eight EIOS (one for a 2.5 GT/s-only Port) from the Lead, 2 ms of idle on both, then Detect. Entry from Recovery (LinkUp = 1) and from
+Recovery.Equalization (the 32.0 / 64.0 GT/s "Lane under test" procedures) are not modelled. Lane checker: `Checker128::with_loopback` /
+`Checker64::with_loopback` (SDS / EDS / token rules dropped for the Lead, 4.2.2.6 p.340; PHY-LBK-01..04); 8b/10b Loopback (2.5 / 5.0 GT/s) is
+covered by the follower / lead tests but not lane-checked (no 8b/10b checker, see section 7).
 
 PIPE: `crates/pcie-pipe/src/phy.rs` has a block-mode PHY (`Partner::Spec`, `Phy::with_node`; TxStartBlock / SyncHeader, RxStartBlock /
 SyncHeader, the 8.27 TxDataValid / RxDataValid gap), `blockmac.rs` is the Rust reference MAC (reaches L0 at Gen3 / 4 / 5 against the

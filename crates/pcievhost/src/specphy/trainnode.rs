@@ -303,6 +303,9 @@ pub struct TrainNode {
     after_sds: bool,
     /// Flit Mode over 128b/130b: the lane bytes of the flit being received.
     flbuf: Vec<Vec<u8>>,
+    /// Loopback Follower: the node retransmits the received pins ([`Ltssm::lb_echo`]); `echo_n` counts the clocks to the next core step.
+    was_echo: bool,
+    echo_n: u32,
 }
 
 /// The lane checkers on the node's transmit pins (rebuilt at every rate change, findings kept).
@@ -310,6 +313,8 @@ pub struct TrainNode {
 struct Chk {
     c128: Option<(Rate, bool, Checker128)>,
     c64: Option<(bool, Checker64)>,
+    /// The Loopback mode of the live checkers (`Some(lead)` inside Loopback).
+    lbm: Option<bool>,
     viol: Vec<Violation>,
     stats: OsStats,
     blocks: u64,
@@ -364,6 +369,8 @@ impl TrainNode {
             was_l0: false,
             after_sds: false,
             flbuf: vec![vec![]; w],
+            was_echo: false,
+            echo_n: 0,
         };
         n.tx_init(0);
         n.rx_init(0);
@@ -596,7 +603,7 @@ impl TrainNode {
                 // a flit steps the LFSR per symbol exactly like a scrambled data symbol
                 self.push_1b(v);
             }
-            TxOs::Quiet => {}
+            TxOs::Quiet | TxOs::Loop => {}
         }
     }
 
@@ -620,7 +627,7 @@ impl TrainNode {
 
     /// The 256-byte flit of this flit time: the port's flit once in L0, an IDLE flit before.
     fn flit_wire(&mut self) -> [u8; 256] {
-        let body = match (&mut self.port, self.core.is_l0()) {
+        let body = match (&mut self.port, self.core.is_l0() || self.core.lb_lead_active()) {
             (Some(p), true) => p.tx(),
             _ => [0u8; 242],
         };
@@ -711,6 +718,9 @@ impl TrainNode {
     /// The rows of one slot of the core's output.
     fn emit(&mut self, tx: Vec<TxOs>) {
         let o = tx[0].clone();
+        if matches!(o, TxOs::Loop) {
+            return;
+        }
         let c = coding(self.rate);
         let quiet = matches!(o, TxOs::Quiet);
         if quiet {
@@ -853,6 +863,7 @@ impl TrainNode {
                     continue;
                 }
                 let idle = b.symbols.iter().all(|&x| x == 0);
+                self.stats.rx_idle += u64::from(idle);
                 self.pending[l].push_back(if idle { RxOs::Idle } else { RxOs::Data });
                 continue;
             }
@@ -894,6 +905,15 @@ impl TrainNode {
                 R1::Hunt => {
                     if self.q1[0].len() < 16 {
                         return;
+                    }
+                    let eios = (0..self.w).all(|l| self.q1[l].iter().take(16).copied().eq(eios_1b()));
+                    if eios {
+                        // consecutive EIOS (Loopback.Exit sends eight): each is an event
+                        for l in 0..self.w {
+                            self.q1[l].drain(..16);
+                            self.pending[l].push_back(RxOs::Eios);
+                        }
+                        continue;
                     }
                     let hit = (0..self.w).all(|l| self.q1[l].iter().take(16).copied().eq(eieos_1b()));
                     if hit {
@@ -1109,6 +1129,7 @@ impl TrainNode {
     fn check(&mut self, row: &Row, ei: bool) {
         let (rate, w, x12) = (self.rate, self.w, self.x12);
         let (pre, flit) = (self.core.tx_precode, self.core.flit());
+        let lbm = self.core.in_loopback().then(|| self.core.lb_is_lead());
         let Some(c) = &mut self.chk else { return };
         if ei {
             if let Some((_, _, k)) = &mut c.c128 {
@@ -1124,7 +1145,7 @@ impl TrainNode {
             Coding::B128 => {
                 let r = Rate::from_gen(u32::from(rate) + 1).unwrap();
                 let p = pre && rate == 4;
-                if c.c128.as_ref().is_none_or(|(rr, pp, _)| *rr != r || *pp != p) {
+                if c.c128.as_ref().is_none_or(|(rr, pp, _)| *rr != r || *pp != p) || c.lbm != lbm {
                     if let Some((_, _, old)) = c.c128.take() {
                         c.viol.extend(old.violations.iter().cloned());
                         c.stats.add(&old.stats);
@@ -1132,18 +1153,22 @@ impl TrainNode {
                         c.flits += old.flits;
                     }
                     let k = Checker128::new(w, r, p).with_flit(flit);
-                    c.c128 = Some((r, p, if x12 { k.allow_x12() } else { k }));
+                    let k = if x12 { k.allow_x12() } else { k };
+                    c.c128 = Some((r, p, if let Some(lead) = lbm { k.with_loopback(lead) } else { k }));
+                    c.lbm = lbm;
                 }
                 c.c128.as_mut().unwrap().2.clock(row);
             }
             Coding::B1b1b => {
-                if c.c64.as_ref().is_none_or(|(pp, _)| *pp != pre) {
+                if c.c64.as_ref().is_none_or(|(pp, _)| *pp != pre) || c.lbm != lbm {
                     if let Some((_, old)) = c.c64.take() {
                         c.viol.extend(old.violations.iter().cloned());
                         c.stats.add(&old.stats);
                         c.flits += old.flits;
                     }
-                    c.c64 = Some((pre, Checker64::new(w, pre, false)));
+                    let k = Checker64::new(w, pre, false);
+                    c.c64 = Some((pre, if let Some(lead) = lbm { k.with_loopback(lead) } else { k }));
+                    c.lbm = lbm;
                 }
                 c.c64.as_mut().unwrap().1.clock(row);
             }
@@ -1154,6 +1179,34 @@ impl TrainNode {
     pub fn clock(&mut self, pins: PinsIn) -> PinsOut {
         self.clock += 1;
         self.rx_clock(&pins.link_in, pins.elec_idle_in & 1 != 0);
+        if self.core.lb_echo() {
+            // Loopback Follower (4.2.7.10.2): the received bits go back unmodified, lane by lane; the core still steps once per slot to see the EIOS
+            if !self.was_echo {
+                self.was_echo = true;
+                self.txq.clear();
+                self.echo_n = 0;
+                if let Some(c) = &mut self.chk {
+                    if let Some((_, _, k)) = &mut c.c128 {
+                        k.restart();
+                    }
+                    if let Some((_, k)) = &mut c.c64 {
+                        k.restart();
+                    }
+                }
+            }
+            self.echo_n += 1;
+            if self.echo_n >= 16 {
+                self.echo_n = 0;
+                self.gen_slot();
+            }
+            let ei = pins.elec_idle_in & 1 != 0;
+            self.last_quiet = ei;
+            return PinsOut { link_out: pins.link_in, elec_idle_out: if ei { 0xffff } else { 0 }, ..Default::default() };
+        }
+        if self.was_echo {
+            self.was_echo = false;
+            self.last_quiet = true;
+        }
         if self.txq.is_empty() && self.held.is_none() {
             self.gen_slot();
         }
@@ -1184,7 +1237,7 @@ impl TrainNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::train::Role;
+    use super::super::train::{LbCfg, Role, St};
 
     pub fn bench(max_rate: RateIx, lanes: usize, target: RateIx, steps: u64) -> (TrainNode, TrainNode, bool) {
         bench_p(max_rate, lanes, target, steps, false, true)
@@ -1278,6 +1331,54 @@ mod tests {
     #[should_panic(expected = "x12 is a Base 5.0 width")]
     fn x12_needs_the_pre_6_0_opt_in() {
         let _ = TrainNode::new(Cfg::new(Role::Dsp, 12, 2));
+    }
+
+    /// A Loopback Lead (DSP) and Follower (USP) from Detect: Polling, Configuration.Linkwidth.Start, Loopback.Entry (the Lead directed to `target`),
+    /// `hold` clocks of Loopback.Active, then the Lead is directed out: Loopback.Exit and back to Detect. Returns the nodes and whether both reached
+    /// Active at `target` and both left through Loopback.Exit.
+    fn bench_lb(max_rate: RateIx, lanes: usize, target: RateIx, comp_rx: bool, hold: u64) -> (TrainNode, TrainNode, bool) {
+        let mut cd = Cfg::new(Role::Dsp, lanes, max_rate);
+        let cu = Cfg::new(Role::Usp, lanes, max_rate);
+        cd.loop_lead = Some(LbCfg { rate: target, compliance_receive: comp_rx, modified: false });
+        let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+        d.enable_check();
+        let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let mut up = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let (mut active_at, mut exited) = (None, false);
+        for clk in 0..40_000_000u64 {
+            let a = d.clock(PinsIn { link_in: up.link_out, elec_idle_in: up.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            dp = a;
+            up = b;
+            if active_at.is_none() && d.core.state() == St::LoopActive && u.core.state() == St::LoopActive && d.rate() == target && u.rate() == target {
+                active_at = Some(clk);
+            }
+            if let Some(t0) = active_at {
+                if clk == t0 + hold {
+                    d.core.request_loop_exit();
+                }
+                if d.core.stats.lb_exits >= 1 && u.core.stats.lb_exits >= 1 {
+                    exited = true;
+                    break;
+                }
+            }
+        }
+        (d, u, active_at.is_some() && exited)
+    }
+
+    /// Loopback at every rate (4.2.7.10): the Lead sends valid data, the Follower retransmits it unmodified, the Lead's receiver (its own descrambler)
+    /// sees idle data come back; the lane checker on the Lead's pins is clean.
+    #[test]
+    fn loopback_lead_and_follower_at_every_rate() {
+        for (max, target, comp) in [(4u8, 0u8, false), (4, 1, false), (4, 2, false), (4, 3, false), (4, 4, false), (5, 5, false), (4, 0, true), (4, 2, true), (5, 5, true)] {
+            let (d, u, ok) = bench_lb(max, 2, target, comp, 60_000);
+            assert!(ok, "loopback at {target} (compliance receive {comp}): {:?} {:?} {:?}\n{:?}\n{:?}", d.core.state(), u.core.state(), d.core.eq_log, d.core.stats, u.core.stats);
+            assert_eq!((d.core.stats.lb_entered, u.core.stats.lb_entered, d.core.stats.lb_active, u.core.stats.lb_active), (1, 1, 1, 1));
+            assert_eq!(d.core.stats.lb_rate_changes, u32::from(target > 0), "{target}");
+            assert!(d.stats.rx_idle > 20, "target {target} {comp}: the Lead saw {} idle slots come back", d.stats.rx_idle);
+            let v = d.violations();
+            assert!(v.is_empty(), "target {target} {comp}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+        }
     }
 
     #[test]

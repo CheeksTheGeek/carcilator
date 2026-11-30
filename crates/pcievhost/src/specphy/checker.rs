@@ -81,6 +81,10 @@ rules![
     ("PHY6-EQ-02", "4.2.7.4.2 pp.490-502", "Equalization Control steps 00b, 01b, 10b, 11b, 00b across the TS0 / TS1 of one lane at 64.0 GT/s"),
     ("PHY6-EI-01", "4.2.5.3 p.433", "The 1b/1b stream ends with an EIOS before electrical idle"),
     ("PHY-WID-01", "6.0 4.2.5.11 p.441; Base 5.0 4.2.4.11 p.310", "A Link is x1, x2, x4, x8 or x16 wide; x12 (and x32) exist only in Base 5.0 and earlier, so a x12 wire is flagged unless the checker was told it checks a pre-6.0 Link (`allow_x12`; the 64 GT/s checker takes widths 1, 2, 4, 8, 16 only)"),
+    ("PHY-LBK-01", "4.2.7.10.1 p.524, Table 4-25 p.414", "A TS1 sent in Loopback.Entry has the Loopback bit (symbol 5 bit 2) asserted"),
+    ("PHY-LBK-02", "4.2.7.10.1 pp.522-523", "A Loopback Lead that is about to change the data rate sends 16 consecutive TS1 (Loopback bit asserted) before the EIOS that starts the electrical idle"),
+    ("PHY-LBK-03", "4.2.7.10.2 p.527, 4.2.7.10.3 p.528", "A Loopback Lead sends no EIOS as data in Loopback.Active; at Loopback.Exit it sends eight consecutive EIOS (a Port that supports more than 2.5 GT/s)"),
+    ("PHY-LBK-04", "4.2.7.10.1 pp.522-523, 4.2.7.10.3 p.528", "After the EIOS of a Loopback Lead's rate change the Lane stays in electrical idle for 1 ms, after the eight EIOS of Loopback.Exit for 2 ms"),
     ("PHY6-TS-04", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding"),
     ("PHY6-TS-05", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear"),
     ("PHY6-TS-06", "Table 4-28 pp.423-424, 4.2.7.4.4 p.503", "Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear"),
@@ -180,6 +184,118 @@ impl OsStats {
     }
 }
 
+/// The Loopback rules of a Lead's transmit pins, shared by the 8b/10b, 128b/130b and 1b/1b checkers (4.2.7.10). In Loopback a Lead is exempt from
+/// the SDS / EDS / framing-token rules (4.2.2.6 p.340): the checkers drop those in loopback mode and call this instead.
+#[derive(Clone, Debug)]
+pub struct LbState {
+    pub lead: bool,
+    data_seen: bool,
+    ts_run: u32,
+    eios_run: u32,
+    chain: bool,
+    /// The electrical idle that follows: minimum picoseconds (None: no rule), and what has elapsed.
+    ei_min_ps: Option<u64>,
+    ei_ps: u64,
+    in_ei: bool,
+}
+
+impl LbState {
+    pub fn new(lead: bool) -> LbState {
+        LbState { lead, data_seen: false, ts_run: 0, eios_run: 0, chain: false, ei_min_ps: None, ei_ps: 0, in_ei: false }
+    }
+
+    /// A block / set that is neither EIOS: ends a chain of EIOS.
+    fn end_chain(&mut self, out: &mut Vec<&'static str>) {
+        if self.chain && self.lead && self.data_seen && self.eios_run < 8 {
+            out.push("PHY-LBK-03");
+        }
+        if self.chain {
+            self.ei_min_ps = None;
+        }
+        self.chain = false;
+        self.eios_run = 0;
+    }
+
+    fn no_ei_yet(&mut self, out: &mut Vec<&'static str>) {
+        if self.in_ei {
+            self.in_ei = false;
+            if let Some(m) = self.ei_min_ps.take() {
+                if self.ei_ps < m {
+                    out.push("PHY-LBK-04");
+                }
+            }
+            self.ei_ps = 0;
+        }
+    }
+
+    /// A TS1 / TS2 (`loopback`: its Loopback bit).
+    pub fn ts(&mut self, ts1: bool, loopback: bool) -> Vec<&'static str> {
+        let mut o = vec![];
+        self.no_ei_yet(&mut o);
+        self.end_chain(&mut o);
+        if ts1 {
+            if !loopback && !self.data_seen {
+                o.push("PHY-LBK-01");
+            }
+            self.ts_run += 1;
+        } else {
+            self.ts_run = 0;
+        }
+        o
+    }
+
+    /// Any other Ordered Set (SDS, SKP and EIEOS do not break a run of TS1: EIEOS and SKP are sent between them).
+    pub fn other_os(&mut self, breaks_run: bool) -> Vec<&'static str> {
+        let mut o = vec![];
+        self.no_ei_yet(&mut o);
+        self.end_chain(&mut o);
+        if breaks_run {
+            self.ts_run = 0;
+        }
+        o
+    }
+
+    pub fn data(&mut self) -> Vec<&'static str> {
+        let mut o = vec![];
+        self.no_ei_yet(&mut o);
+        self.end_chain(&mut o);
+        self.data_seen = true;
+        self.ts_run = 0;
+        o
+    }
+
+    pub fn eios(&mut self) -> Vec<&'static str> {
+        let mut o = vec![];
+        self.no_ei_yet(&mut o);
+        if self.lead && !self.data_seen && !self.chain && self.ts_run < 16 {
+            o.push("PHY-LBK-02");
+        }
+        self.chain = true;
+        self.eios_run += 1;
+        // the idle that follows: 2 ms after Loopback.Exit (data was sent), 1 ms after a rate change
+        self.ei_min_ps = if self.lead { Some(if self.data_seen { 2_000_000_000 } else { 1_000_000_000 }) } else { None };
+        self.ei_ps = 0;
+        o
+    }
+
+    /// One row of electrical idle of `sym_ps` picoseconds; the stream ended.
+    pub fn idle(&mut self, sym_ps: u64) -> Vec<&'static str> {
+        let mut o = vec![];
+        if !self.in_ei {
+            self.in_ei = true;
+            self.end_chain_keep_ei(&mut o);
+        }
+        self.ei_ps += sym_ps;
+        o
+    }
+
+    fn end_chain_keep_ei(&mut self, out: &mut Vec<&'static str>) {
+        let m = self.ei_min_ps;
+        self.end_chain(out);
+        self.ei_min_ps = m;
+    }
+}
+
 /// The 128b/130b checker.
 pub struct Checker128 {
     w: usize,
@@ -201,6 +317,7 @@ pub struct Checker128 {
     saw_non_idle: bool,
     x12_ok: bool,
     width_checked: bool,
+    lb: Option<LbState>,
     pub flits: u64,
     pub violations: Vec<Violation>,
     pub blocks: u64,
@@ -230,11 +347,30 @@ impl Checker128 {
             saw_non_idle: false,
             x12_ok: false,
             width_checked: false,
+            lb: None,
             flits: 0,
             violations: vec![],
             blocks: 0,
             stats: OsStats::default(),
         }
+    }
+
+    /// Check the transmit pins of a Loopback Lead (`lead`) or the Entry of a Follower: the SDS / EDS / token rules are dropped (4.2.2.6 p.340) and the
+    /// PHY-LBK rules apply.
+    pub fn with_loopback(mut self, lead: bool) -> Self {
+        self.lb = Some(LbState::new(lead));
+        self
+    }
+
+    fn lbv(&mut self, ids: Vec<&'static str>) {
+        for id in ids {
+            self.v(id, "Loopback".into());
+        }
+    }
+
+    /// A Loopback Follower retransmits what it receives and is not checked: forget the open stream without a violation.
+    pub fn restart(&mut self) {
+        self.reset_stream();
     }
 
     /// The Link is a pre-6.0 one: x12 is a legal width (Base 5.0 4.2.4.11 p.310; Base 6.0 4.2.5.11 p.441 lists x1, x2, x4, x8, x16 only).
@@ -265,6 +401,19 @@ impl Checker128 {
     /// The lane went to electrical idle: a stream that is still open did not end with an EIOS (PHY-EI-01); the next block must start a
     /// new stream.
     pub fn idle(&mut self) {
+        if self.lb.is_some() {
+            // symbol time at the rate (UI of 125 / 62.5 / 31.25 ps)
+            let sym_ps = match self.rate {
+                Rate::G3 => 1000,
+                Rate::G4 => 500,
+                _ => 250,
+            };
+            let ids = self.lb.as_mut().map(|l| l.idle(sym_ps)).unwrap_or_default();
+            self.lbv(ids);
+            // electrical idle after an EIOS (or a Follower's echo that was dropped): not an unterminated stream
+            self.reset_stream();
+            return;
+        }
         if self.active {
             self.v("PHY-EI-01", "electrical idle without an EIOS".into());
         }
@@ -361,6 +510,25 @@ impl Checker128 {
     }
 
     fn data_block(&mut self, b: &[(u8, Vec<u8>)]) {
+        if self.lb.is_some() {
+            // Loopback: Data Blocks carry whatever the Lead wants looped back (no SDS, no EDS, no tokens: 4.2.2.6)
+            let ids = self.lb.as_mut().map(|l| l.data()).unwrap_or_default();
+            self.lbv(ids);
+            for l in 0..self.w {
+                let x = self.deprecode(&b[l].1);
+                for t in 0..16 {
+                    self.parity[l] ^= (x[t].count_ones() & 1) as u8;
+                    self.lfsr[l].step();
+                }
+            }
+            self.prev = Prev::Data { eds: false };
+            self.blocks_since_skp += 1;
+            if self.blocks_since_skp > 375 {
+                self.v("PHY-SKP-04", format!("{} blocks without a SKP OS", self.blocks_since_skp));
+                self.blocks_since_skp = 0;
+            }
+            return;
+        }
         if !self.sds_seen {
             self.v("PHY-BLK-03", "Data Block before the SDS".into());
         }
@@ -456,7 +624,8 @@ impl Checker128 {
         let rate = self.rate;
         let first = b[0].1[0];
         let prev = self.prev;
-        if !self.active && first != 0x00 {
+        let eios_chain = self.lb.as_ref().is_some_and(|l| l.chain);
+        if !self.active && first != 0x00 && !(eios_chain && first == 0x66) {
             self.v("PHY-BLK-01", format!("a stream starts with symbol {first:#04x}, not EIEOS"));
         }
         self.active = true;
@@ -475,12 +644,21 @@ impl Checker128 {
         } else {
             '?'
         };
-        let needs_eds = !self.flit && !matches!(prev, Prev::None | Prev::Eieos | Prev::Ts | Prev::Sds | Prev::Skp | Prev::OtherOs);
+        let needs_eds = !self.flit && self.lb.is_none() && !matches!(prev, Prev::None | Prev::Eieos | Prev::Ts | Prev::Sds | Prev::Skp | Prev::OtherOs);
         if needs_eds && !matches!(prev, Prev::Data { eds: true }) {
             self.v("PHY-EDS-01", "Ordered Set block after a Data Block without an EDS".into());
         }
         if matches!(prev, Prev::Sds) && kind == 'K' {
             // the Control SKP after the SDS starts the data stream: no EDS needed
+        }
+        if self.lb.is_some() {
+            let ids = match kind {
+                'I' => self.lb.as_mut().map(|l| l.eios()).unwrap_or_default(),
+                'T' => vec![],
+                'E' | 'K' => self.lb.as_mut().map(|l| l.other_os(false)).unwrap_or_default(),
+                _ => self.lb.as_mut().map(|l| l.other_os(true)).unwrap_or_default(),
+            };
+            self.lbv(ids);
         }
         match kind {
             'E' => {
@@ -513,10 +691,10 @@ impl Checker128 {
                 self.stats.sds += 1;
                 self.flbuf = vec![vec![]; self.w];
                 // 16.0 GT/s and above (non-flit): the Control SKP OS comes first and the SDS follows it (4.2.7.4.5)
-                if !matches!(prev, Prev::Eieos | Prev::Ts) && !(matches!(prev, Prev::Skp) && rate >= Rate::G4) {
+                if self.lb.is_none() && !matches!(prev, Prev::Eieos | Prev::Ts) && !(matches!(prev, Prev::Skp) && rate >= Rate::G4) {
                     self.v("PHY-BLK-02", "SDS not after EIEOS / TS".into());
                 }
-                if rate >= Rate::G4 && !self.flit && !matches!(prev, Prev::Skp) {
+                if self.lb.is_none() && rate >= Rate::G4 && !self.flit && !matches!(prev, Prev::Skp) {
                     self.v("PHY-SDS-02", "SDS not directly after a Control SKP OS".into());
                 }
                 if b.iter().any(|x| x.1[..] != os::sds(rate)[..]) {
@@ -683,6 +861,10 @@ impl Checker128 {
                     if let Ok(t) = TsMsg::from_syms_128(&s) {
                         if l == 0 {
                             self.stats.ts(&t);
+                            if let Some(lb) = self.lb.as_mut() {
+                                let ids = lb.ts(t.kind == TsKind::Ts1, t.ctl & 0x04 != 0);
+                                self.lbv(ids);
+                            }
                         }
                         self.ts_fields(l, &t);
                     }
@@ -723,6 +905,7 @@ pub struct Checker64 {
     saw_non_idle: bool,
     last_ec: Option<u8>,
     active: bool,
+    lb: Option<LbState>,
     pub violations: Vec<Violation>,
     pub flits: u64,
     pub stats: OsStats,
@@ -752,9 +935,22 @@ impl Checker64 {
             saw_non_idle: false,
             last_ec: None,
             active: false,
+            lb: None,
             violations: vec![],
             flits: 0,
             stats: OsStats::default(),
+        }
+    }
+
+    /// Check the transmit pins of a Loopback Lead / the Entry of a Follower (the PHY-LBK rules; see [`Checker128::with_loopback`]).
+    pub fn with_loopback(mut self, lead: bool) -> Self {
+        self.lb = Some(LbState::new(lead));
+        self
+    }
+
+    fn lbv(&mut self, ids: Vec<&'static str>) {
+        for id in ids {
+            self.v(id, "Loopback".into());
         }
     }
 
@@ -770,8 +966,19 @@ impl Checker64 {
         v
     }
 
+    /// A Loopback Follower retransmits what it receives and is not checked: forget the open stream without a violation.
+    pub fn restart(&mut self) {
+        self.reset();
+    }
+
     /// The lane went to electrical idle: an open stream did not end with an EIOS (PHY6-EI-01).
     pub fn idle(&mut self) {
+        if let Some(lb) = self.lb.as_mut() {
+            let ids = lb.idle(125);
+            self.lbv(ids);
+            self.reset();
+            return;
+        }
         if self.active {
             self.v("PHY6-EI-01", "electrical idle without an EIOS".into());
         }
@@ -819,7 +1026,19 @@ impl Checker64 {
         match self.state {
             S6::Hunt => {
                 let Some(h) = self.head(16) else { return false };
+                if self.lb.as_ref().is_some_and(|l| l.chain) && h == super::flit::eios_1b() {
+                    // the next of the consecutive EIOS of Loopback.Exit
+                    self.eat(16, true);
+                    self.stats.eios += 1;
+                    let ids = self.lb.as_mut().map(|l| l.eios()).unwrap_or_default();
+                    self.lbv(ids);
+                    return true;
+                }
                 if h == super::flit::eieos_1b() {
+                    if let Some(lb) = self.lb.as_mut() {
+                        let ids = lb.other_os(false);
+                        self.lbv(ids);
+                    }
                     self.eat(16, true);
                     self.dec.reset_lfsr();
                     self.active = true;
@@ -836,6 +1055,10 @@ impl Checker64 {
                 let Some(h16) = self.head(16) else { return false };
                 if h16 == super::flit::eieos_1b() {
                     // a burst of EIEOS (4.2.5.3), or the periodic one inside the training sets
+                    if let Some(lb) = self.lb.as_mut() {
+                        let ids = lb.other_os(false);
+                        self.lbv(ids);
+                    }
                     self.eat(16, true);
                     self.dec.reset_lfsr();
                     self.stats.eieos += 1;
@@ -859,6 +1082,10 @@ impl Checker64 {
                         Os1b::Eios => {
                             self.eat(16, true);
                             self.stats.eios += 1;
+                            if let Some(lb) = self.lb.as_mut() {
+                                let ids = lb.eios();
+                                self.lbv(ids);
+                            }
                             self.reset();
                             return true;
                         }
@@ -909,6 +1136,10 @@ impl Checker64 {
                         }
                         self.eat(16, true);
                         self.stats.eios += 1;
+                        if let Some(lb) = self.lb.as_mut() {
+                            let ids = lb.eios();
+                            self.lbv(ids);
+                        }
                         self.reset();
                         true
                     }
@@ -988,6 +1219,10 @@ impl Checker64 {
             let half = if !dc[0] { &d[..8] } else { &d[8..] };
             let Some(t) = TsMsg::from_half_1b(half.try_into().unwrap()) else { continue };
             self.stats.ts(&t);
+            if let Some(lb) = self.lb.as_mut() {
+                let ids = lb.ts(t.kind == TsKind::Ts1, t.ctl & 0x04 != 0);
+                self.lbv(ids);
+            }
             if t.kind != TsKind::Ts2 {
                 if t.kind == TsKind::Ts1 && t.ec == 1 {
                     self.v("PHY6-EQ-01", "TS1 with Equalization Control 01b".into());
@@ -1040,6 +1275,10 @@ impl Checker64 {
     fn flit(&mut self, f: &[u8; 256]) {
         self.flits += 1;
         self.flits_since_os += 1;
+        if let Some(lb) = self.lb.as_mut() {
+            let ids = lb.data();
+            self.lbv(ids);
+        }
         let width = self.w;
         if let Some(lim) = os_interval_flits(width, true, self.sris)
             && self.flits_since_os > lim {
@@ -1228,6 +1467,78 @@ mod tests {
                 assert!(c.blocks > 50 && a.stats.tx_skp > 3);
             }
         }
+    }
+
+    fn lb128_run(b: &B, lead: bool, ei_rows: u32, then: Option<&B>) -> Checker128 {
+        let mut c = Checker128::new(b.w, b.rate, false).with_loopback(lead);
+        for r in &b.rows {
+            c.clock(r);
+        }
+        for _ in 0..ei_rows {
+            c.idle();
+        }
+        if let Some(t) = then {
+            for r in &t.rows {
+                c.clock(r);
+            }
+        }
+        c
+    }
+
+    fn lb_ts(loopback: bool) -> Vec<u8> {
+        let mut t = ts1(0);
+        t.ctl = if loopback { 0x04 } else { 0 };
+        t.rate_id = 0x0E;
+        t.syms_128().to_vec()
+    }
+
+    /// The Lead of Loopback (4.2.7.10) at 8.0 GT/s: clean runs, then one defect per rule.
+    #[test]
+    fn neg_phy_lbk_01_to_04() {
+        let rate = Rate::G3;
+        let ei_1ms = 1_000_000;
+        let restart = || {
+            let mut b = B::new(4, rate);
+            b.os(&os::eieos(rate));
+            b
+        };
+        let entry = |n: usize, lb: bool| {
+            let mut b = restart();
+            for _ in 0..n {
+                b.os(&lb_ts(lb));
+            }
+            b.os(&os::EIOS);
+            b
+        };
+        let exit_after_data = |eios: usize| {
+            let mut b = restart();
+            for _ in 0..3 {
+                b.idl();
+            }
+            for _ in 0..eios {
+                b.os(&os::EIOS);
+            }
+            b
+        };
+        // clean: the rate-change EIOSQ after 16 TS1 and 1 ms of idle, and Loopback.Exit (eight EIOS and 2 ms)
+        let c = lb128_run(&entry(16, true), true, ei_1ms, Some(&restart()));
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        let c = lb128_run(&exit_after_data(8), true, 2 * ei_1ms, Some(&restart()));
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        // the same stream checked as a Follower's: no 16 TS1 rule, no idle rule
+        let c = lb128_run(&entry(2, true), false, 10, Some(&restart()));
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        only(&lb128_run(&entry(16, false), true, ei_1ms, Some(&restart())), "PHY-LBK-01");
+        only(&lb128_run(&entry(15, true), true, ei_1ms, Some(&restart())), "PHY-LBK-02");
+        only(&lb128_run(&exit_after_data(1), true, 2 * ei_1ms, Some(&restart())), "PHY-LBK-03");
+        // an EIOS in the middle of the Active data stream
+        let mut b = restart();
+        b.idl();
+        b.os(&os::EIOS);
+        b.idl();
+        only(&lb128_run(&b, true, 0, None), "PHY-LBK-03");
+        only(&lb128_run(&entry(16, true), true, ei_1ms - 1000, Some(&restart())), "PHY-LBK-04");
+        only(&lb128_run(&exit_after_data(8), true, ei_1ms, Some(&restart())), "PHY-LBK-04");
     }
 
     #[test]
@@ -2010,6 +2321,83 @@ mod tests {
             let c = run64(&b);
             assert!(c.violations.is_empty(), "{pad} {req}: {:?}", c.violations);
         }
+    }
+
+    // ---- Loopback (4.2.7.10): the Lead's transmit pins
+
+    fn lb1(loopback: bool) -> TsMsg {
+        let mut t = ts64(TsKind::Ts1, 0);
+        t.ctl = if loopback { 0x04 } else { 0 };
+        t
+    }
+
+    fn lb64_run(b: &B6, lead: bool, ei_rows: u32) -> Checker64 {
+        let mut c = Checker64::new(b.w, false, false).with_loopback(lead);
+        for r in vec![[0u16; 16]; 20].iter().chain(b.rows.iter()) {
+            c.clock(r);
+        }
+        for _ in 0..ei_rows {
+            c.idle();
+        }
+        c
+    }
+
+    #[test]
+    fn neg_phy_lbk_01_to_04_at_64_gts() {
+        let ei_1ms = 8_000_000; // 125 ps per symbol time
+        // clean: EIEOS, 16 TS1 with the Loopback bit, EIOS, 1 ms of idle, then the stream restarts
+        let mut b = B6::new(4);
+        b.eieos();
+        for _ in 0..16 {
+            b.ts(&lb1(true));
+        }
+        b.os(&eios_1b(), true);
+        let mut c = lb64_run(&b, true, ei_1ms);
+        let mut b2 = B6::new(4);
+        b2.eieos();
+        for r in &b2.rows {
+            c.clock(r);
+        }
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        // LBK-01: a TS1 without the Loopback bit
+        let mut b = B6::new(4);
+        b.eieos();
+        b.ts(&lb1(false));
+        only64(&lb64_run(&b, true, 0), "PHY-LBK-01");
+        // LBK-02: only 15 TS1 before the EIOS
+        let mut b = B6::new(4);
+        b.eieos();
+        for _ in 0..15 {
+            b.ts(&lb1(true));
+        }
+        b.os(&eios_1b(), true);
+        only64(&lb64_run(&b, true, 0), "PHY-LBK-02");
+        // LBK-03: Active data, then one EIOS (Loopback.Exit needs eight)
+        let mut b = B6::new(4);
+        b.start();
+        b.flit(&build_flit(&[], &Dlp::default()));
+        b.os(&eios_1b(), true);
+        let mut c = lb64_run(&b, true, 16_000_000);
+        let mut b2 = B6::new(4);
+        b2.eieos();
+        for r in &b2.rows {
+            c.clock(r);
+        }
+        only64(&c, "PHY-LBK-03");
+        // LBK-04: 0.5 ms of idle after the rate-change EIOS
+        let mut b = B6::new(4);
+        b.eieos();
+        for _ in 0..16 {
+            b.ts(&lb1(true));
+        }
+        b.os(&eios_1b(), true);
+        let mut c = lb64_run(&b, true, ei_1ms / 2);
+        let mut b2 = B6::new(4);
+        b2.eieos();
+        for r in &b2.rows {
+            c.clock(r);
+        }
+        only64(&c, "PHY-LBK-04");
     }
 
     #[test]

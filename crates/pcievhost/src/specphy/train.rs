@@ -125,6 +125,8 @@ pub enum TxOs {
     /// Control SKP OS (before the SDS at 16 GT/s and above, after it in flit mode).
     CtlSkp,
     Idle,
+    /// Loopback Follower in Loopback.Active / Exit: retransmit the received bits unmodified (4.2.7.10.2). The lane codec does it, not this core.
+    Loop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +142,9 @@ pub enum St {
     CfgComplete,
     CfgIdle,
     L0,
+    LoopEntry,
+    LoopActive,
+    LoopExit,
     RcvrLock,
     Equalization,
     Speed,
@@ -223,6 +228,8 @@ pub struct Cfg {
     /// Modified TS training control (Table 4-27 symbol 5 bits 0, 1): Equalization Bypass to Highest NRZ Rate Support, No Equalization Needed.
     pub mod_bypass: bool,
     pub mod_noeq: bool,
+    /// Be the Loopback Lead once Configuration.Linkwidth.Start is reached (one shot: cleared when Loopback.Exit completes).
+    pub loop_lead: Option<LbCfg>,
     /// A x12 Link (Base 5.0 and earlier only: Base 6.0 4.2.5.11 p.441 lists x1, x2, x4, x8, x16; 5.0 4.2.4.11 p.310 adds x12 and x32). Non-flit,
     /// up to 32.0 GT/s; [`TrainNode`](super::trainnode::TrainNode) refuses 12 lanes without it.
     pub x12: bool,
@@ -247,10 +254,45 @@ impl Cfg {
             sris: false,
             mod_bypass: false,
             mod_noeq: false,
+            loop_lead: None,
             x12: false,
         }
     }
 }
+
+/// A Loopback Lead's directive (4.2.7.10.1, the Link has LinkUp = 0): the Port is "directed, in an implementation specific manner" to become the
+/// Loopback Lead when it reaches Configuration.Linkwidth.Start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LbCfg {
+    /// The highest rate the Lead takes the Link to (it advertises no more than this in its Loopback.Entry TS1s).
+    pub rate: RateIx,
+    /// Compliance Receive bit (symbol 5 bit 4) in the Loopback.Entry TS1s: the Follower goes straight to Loopback.Active, the Lead after 2 ms.
+    pub compliance_receive: bool,
+    /// Transmit Modified Compliance Pattern in Loopback (symbol 5 bit 5); only meaningful with 32.0 GT/s or higher support (carried, not acted on).
+    pub modified: bool,
+}
+
+/// Training Control bits of a Loopback.Entry TS1 (Table 4-25 symbol 5): Loopback bit 2, Compliance Receive bit 4, Transmit Modified Compliance
+/// Pattern in Loopback bit 5.
+pub const CTL_LOOPBACK: u8 = 0x04;
+pub const CTL_COMPLIANCE_RX: u8 = 0x10;
+pub const CTL_MODIFIED_LB: u8 = 0x20;
+
+/// 4.2.7.10.1: a Lead sends this many consecutive TS1 before the EIOSQ that precedes a data rate change.
+pub const LB_TS1_BEFORE_RATE_CHANGE: u32 = 16;
+/// 4.2.7.10.1 / 4.2.7.10.3: electrical idle of the Lead (rate change) 1 ms, of the Follower (rate change) 2 ms, of both after Loopback.Exit 2 ms;
+/// Compliance Receive: Loopback.Active after 2 ms. In picoseconds.
+pub const LB_LEAD_EI_PS: u64 = 1_000_000_000;
+pub const LB_FOLLOWER_EI_PS: u64 = 2_000_000_000;
+pub const LB_EXIT_EI_PS: u64 = 2_000_000_000;
+pub const LB_COMPLIANCE_RX_PS: u64 = 2_000_000_000;
+/// 4.2.7.10.2: the Follower leaves Loopback.Active after this many consecutive EIOS; 4.2.7.10.3: the Lead sends one EIOS (2.5 GT/s only Ports)
+/// or eight.
+pub const LB_EXIT_EIOS: u32 = 4;
+pub const LB_LEAD_EXIT_EIOS: u32 = 8;
+/// Loopback.Entry gives up after this many slots of TS1 exchange (4.2.7.10.1 says "an implementation specific timeout of less than 100 ms":
+/// 60 model milliseconds, defined here).
+pub const LB_ENTRY_TIMEOUT_MS: u32 = 60;
 
 /// Bookkeeping of the equalization of one Recovery.Equalization visit.
 #[derive(Clone, Debug, Default)]
@@ -294,6 +336,11 @@ pub struct Stats {
     pub timeouts: u32,
     pub eieos: u32,
     pub ts_tx: [u32; 3],
+    /// Loopback: entered, reached Active, rate changes made inside Loopback.Entry, Loopback.Exit completed.
+    pub lb_entered: u32,
+    pub lb_active: u32,
+    pub lb_rate_changes: u32,
+    pub lb_exits: u32,
 }
 
 const SPEED_EI_OK_PS: u64 = 800_000;
@@ -374,6 +421,20 @@ pub struct Ltssm {
     pub linkup: bool,
     /// Pre-recovery L0 flit state: Flit Mode is only known after Configuration.Complete.
     pub eq_log: Vec<String>,
+    // ---- Loopback (4.2.7.10)
+    lb_lead: bool,
+    /// 0 TS1 exchange, 1 EIOS, 2 electrical idle, 3 (Follower) TS1 exchange after a rate change
+    lb_stage: u8,
+    lb_common: RateIx,
+    lb_ts: u32,
+    lb_wait: u64,
+    lb_comp_tx: bool,
+    lb_rx_comp: bool,
+    lb_eios: u32,
+    lb_start: u32,
+    lb_exit_req: bool,
+    lb_rate_done: bool,
+    lb_quiet_seen: bool,
 }
 
 impl Ltssm {
@@ -441,6 +502,18 @@ impl Ltssm {
             req_eq_pending: false,
             linkup: false,
             eq_log: vec![],
+            lb_lead: false,
+            lb_stage: 0,
+            lb_common: 0,
+            lb_ts: 0,
+            lb_wait: 0,
+            lb_comp_tx: false,
+            lb_rx_comp: false,
+            lb_eios: 0,
+            lb_start: 0,
+            lb_exit_req: false,
+            lb_rate_done: false,
+            lb_quiet_seen: false,
             cfg,
         };
         s.adv_rate = s.cfg.max_rate;
@@ -484,6 +557,30 @@ impl Ltssm {
 
     pub fn flit(&self) -> bool {
         self.flit_neg
+    }
+
+    /// The Loopback Follower retransmits what it receives (Loopback.Active, and Loopback.Exit until its Receivers go idle).
+    pub fn lb_echo(&self) -> bool {
+        !self.lb_lead && (self.st == St::LoopActive || (self.st == St::LoopExit && !self.lb_quiet_seen))
+    }
+
+    /// The Loopback Lead is in Loopback.Active (it sends valid data and compares what comes back).
+    pub fn lb_lead_active(&self) -> bool {
+        self.lb_lead && self.st == St::LoopActive
+    }
+
+    /// This Port is the Loopback Lead (valid inside Loopback).
+    pub fn lb_is_lead(&self) -> bool {
+        self.lb_lead
+    }
+
+    pub fn in_loopback(&self) -> bool {
+        matches!(self.st, St::LoopEntry | St::LoopActive | St::LoopExit)
+    }
+
+    /// Direct the Loopback Lead to Loopback.Exit (4.2.7.10.2: "if directed").
+    pub fn request_loop_exit(&mut self) {
+        self.lb_exit_req = true;
     }
 
     /// Does this lane count, are all (or any) lanes at `n`?
@@ -668,6 +765,10 @@ impl Ltssm {
                 if self.all(&self.runs.clone(), 8) && self.ts2_after_rx >= 16 {
                     self.note_remote(rx);
                     self.goto(St::CfgLwStart);
+                    // a directed Loopback Lead leaves for Loopback.Entry before it sends a Configuration TS1 (4.2.7.3.1)
+                    if let Some(l) = self.cfg.loop_lead {
+                        return self.enter_loopback(true, Some(l), None);
+                    }
                     return self.cfg_tx();
                 }
                 if self.in_st > 48 * MS {
@@ -679,6 +780,9 @@ impl Ltssm {
             }
             St::CfgLwStart | St::CfgLwAccept | St::CfgLnWait | St::CfgLnAccept | St::CfgComplete | St::CfgIdle => self.configuration(rx),
             St::L0 => self.l0(rx),
+            St::LoopEntry => self.loop_entry(rx),
+            St::LoopActive => self.loop_active(rx),
+            St::LoopExit => self.loop_exit(rx),
             St::RcvrLock => self.rcvr_lock(rx),
             St::Equalization => self.equalization(rx),
             St::Speed => self.speed(rx),
@@ -805,6 +909,19 @@ impl Ltssm {
         let n = self.cfg.lanes;
         match self.st {
             St::CfgLwStart => {
+                // "Next state is Loopback if directed ..." / "if ... the Loopback bit asserted in two consecutive TS1 Ordered Sets" (4.2.7.3.1)
+                for l in 0..n {
+                    match Self::ts_of(rx, l) {
+                        Some(t) if t.kind == TsKind::Ts1 && t.ctl & CTL_LOOPBACK != 0 => self.runs2[l] += 1,
+                        Some(_) => self.runs2[l] = 0,
+                        None => {}
+                    }
+                }
+                if let Some(l) = (0..n).find(|&l| self.runs2[l] >= 2) {
+                    if let Some(t) = Self::ts_of(rx, l).copied() {
+                        return self.enter_loopback(false, None, Some(t));
+                    }
+                }
                 if dsp {
                     self.runs_from(rx, &|t, _| t.kind == TsKind::Ts1 && t.link == 0 && t.lane == PAD);
                 } else {
@@ -1023,6 +1140,272 @@ impl Ltssm {
         }
         self.goto(St::RcvrLock);
         self.eieos_first(false);
+    }
+}
+
+// ======================================================================================================================
+// Loopback (4.2.7.10)
+// ======================================================================================================================
+
+impl Ltssm {
+    /// Enter Loopback.Entry from Configuration.Linkwidth.Start with LinkUp = 0. The Lead takes the highest common rate of its target and the
+    /// partner's advertised rates; the Follower of its own and the Lead's TS1 (the rates received in the two consecutive TS1 that directed it).
+    fn enter_loopback(&mut self, lead: bool, l: Option<LbCfg>, t: Option<TsMsg>) -> Vec<TxOs> {
+        self.lb_lead = lead;
+        self.stats.lb_entered += 1;
+        self.lb_exit_req = false;
+        self.lb_rate_done = false;
+        self.lb_quiet_seen = false;
+        self.lb_comp_tx = false;
+        self.lb_rx_comp = false;
+        if let (true, Some(l)) = (lead, l) {
+            self.adv_rate = l.rate.min(self.cfg.max_rate);
+            self.lb_common = l.rate.min(self.cfg.max_rate).min(self.remote_adv);
+            self.lb_comp_tx = l.compliance_receive;
+            self.cfg.flit = self.cfg.flit && self.lb_common >= 5;
+        } else if let Some(t) = t {
+            self.lb_common = adv_max(t.rate_id).min(self.cfg.max_rate);
+            self.lb_rx_comp = t.ctl & CTL_COMPLIANCE_RX != 0;
+        }
+        self.goto(St::LoopEntry);
+        self.lb_ts = 0;
+        self.lb_stage = if !lead && self.lb_common != self.rate { 1 } else { 0 };
+        if !lead && self.lb_stage == 0 && self.lb_rx_comp {
+            return self.loop_to_active();
+        }
+        self.lb_stage_tx()
+    }
+
+    /// The Loopback.Entry TS1 of this port: Loopback bit (and the Lead's Compliance Receive / Modified Compliance bits), Link and Lane PAD.
+    fn lb_ts1(&self, l: usize) -> TsMsg {
+        let mut t = self.base_ts(TsKind::Ts1, l);
+        t.link = PAD;
+        t.lane = PAD;
+        t.ctl = CTL_LOOPBACK;
+        if self.lb_lead {
+            if self.lb_comp_tx {
+                t.ctl |= CTL_COMPLIANCE_RX;
+            }
+            if let Some(c) = self.cfg.loop_lead {
+                if c.modified {
+                    t.ctl |= CTL_MODIFIED_LB;
+                }
+            }
+        }
+        t
+    }
+
+    fn lb_stage_tx(&mut self) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        match self.lb_stage {
+            0 | 3 => {
+                let o = self.ts_slot(&|s, l| s.lb_ts1(l));
+                if matches!(o.first(), Some(TxOs::Ts(_))) {
+                    self.lb_ts += 1;
+                }
+                o
+            }
+            1 => vec![TxOs::Eios; n],
+            _ => self.quiet(),
+        }
+    }
+
+    fn lb_slots(&self, ps: u64) -> u64 {
+        ps.div_ceil(slot_ps(self.rate))
+    }
+
+    fn loop_to_active(&mut self) -> Vec<TxOs> {
+        self.stats.lb_active += 1;
+        self.lb_start = 0;
+        self.lb_eios = 0;
+        self.lb_quiet_seen = false;
+        self.goto(St::LoopActive);
+        self.loop_active_tx()
+    }
+
+    fn loop_entry(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        let lead = self.lb_lead;
+        // runs of TS1 with the Loopback bit (runs2) and of any TS1 (runs3), per lane
+        for l in 0..n {
+            match Self::ts_of(rx, l) {
+                Some(t) if t.kind == TsKind::Ts1 && t.ctl & CTL_LOOPBACK != 0 => self.runs2[l] += 1,
+                Some(_) => self.runs2[l] = 0,
+                None => {}
+            }
+            match Self::ts_of(rx, l) {
+                Some(t) if t.kind == TsKind::Ts1 => self.runs3[l] += 1,
+                Some(_) => self.runs3[l] = 0,
+                None => {}
+            }
+        }
+        match self.lb_stage {
+            0 | 3 => {
+                // a rate change is due: the Lead after 16 consecutive TS1, the Follower at once (stage 1)
+                if lead && self.lb_common != self.rate && !self.lb_rate_done && self.lb_ts >= LB_TS1_BEFORE_RATE_CHANGE {
+                    self.lb_stage = 1;
+                    return self.lb_stage_tx();
+                }
+                let rate_ok = self.lb_common == self.rate || self.lb_rate_done;
+                if rate_ok {
+                    if lead {
+                        if self.lb_comp_tx {
+                            if self.lb_wait >= self.lb_slots(LB_COMPLIANCE_RX_PS) {
+                                return self.loop_to_active();
+                            }
+                        } else if self.runs2.iter().all(|&x| x >= 2) {
+                            return self.loop_to_active();
+                        }
+                    } else {
+                        let ok = if self.rate < 2 { self.runs3.iter().all(|&x| x >= 1) } else { self.runs3.iter().all(|&x| x >= 2) };
+                        if ok {
+                            return self.loop_to_active();
+                        }
+                    }
+                }
+                self.lb_wait += 1;
+                if self.lb_wait > u64::from(LB_ENTRY_TIMEOUT_MS * MS) + self.lb_slots(LB_COMPLIANCE_RX_PS) && lead {
+                    self.stats.timeouts += 1;
+                    return self.loop_to_exit();
+                }
+                self.lb_stage_tx()
+            }
+            1 => {
+                // the EIOSQ (two EIOS at 5.0 GT/s) before the rate change
+                self.lb_wait += 1;
+                let need = if self.rate == 1 { 2 } else { 1 };
+                if self.lb_wait >= need {
+                    self.lb_stage = 2;
+                    self.lb_wait = 0;
+                    self.rx_rate = self.lb_common;
+                    return self.quiet();
+                }
+                self.lb_stage_tx()
+            }
+            _ => {
+                self.lb_wait += 1;
+                let ps = if lead { LB_LEAD_EI_PS } else { LB_FOLLOWER_EI_PS };
+                if self.lb_wait >= self.lb_slots(ps) {
+                    // the rate changes inside the electrical idle (4.2.7.10.1); a 64 GT/s hop starts with the EIEOS burst
+                    let from = self.rate;
+                    self.rate = self.lb_common;
+                    self.rx_rate = self.lb_common;
+                    self.lb_rate_done = true;
+                    self.stats.lb_rate_changes += 1;
+                    self.eq_log.push(format!("{:?} Loopback.Entry rate {} -> {}", self.cfg.role, from, self.rate));
+                    self.runs.iter_mut().for_each(|r| *r = 0);
+                    self.runs2.iter_mut().for_each(|r| *r = 0);
+                    self.runs3.iter_mut().for_each(|r| *r = 0);
+                    self.lb_wait = 0;
+                    self.lb_ts = 0;
+                    self.eieos_first(true);
+                    if !lead && self.lb_rx_comp {
+                        return self.loop_to_active();
+                    }
+                    self.lb_stage = if lead { 0 } else { 3 };
+                    return self.lb_stage_tx();
+                }
+                self.quiet()
+            }
+        }
+    }
+
+    /// The first slots of Loopback.Active of the Lead: an Ordered Set that resynchronises the descrambler of its own receiver on the looped-back
+    /// stream (a TS1 at 8b/10b, whose COM re-initialises the 16-bit LFSR; an EIEOS at 5.0 GT/s and above), at 64.0 GT/s followed by the SDS pair and
+    /// a Control SKP OS (the Lead is not required to send them, 4.2.2.6, but its receiver needs them to find the flit stream).
+    fn loop_active_tx(&mut self) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        if !self.lb_lead {
+            return vec![TxOs::Loop; n];
+        }
+        let i = self.lb_start;
+        self.lb_start += 1;
+        let r = self.rate;
+        match (coding(r), i) {
+            (Coding::B8b10b, 0 | 1) => self.ts_slot_plain_lb(),
+            (Coding::B8b10b, _) => vec![TxOs::Idle; n],
+            (Coding::B128, 0) => vec![TxOs::Eieos; n],
+            (Coding::B128, _) => vec![TxOs::Idle; n],
+            (Coding::B1b1b, 0) => vec![TxOs::Eieos; n],
+            (Coding::B1b1b, 1) => vec![TxOs::Sds; n],
+            (Coding::B1b1b, 2) => vec![TxOs::CtlSkp; n],
+            (Coding::B1b1b, _) => vec![TxOs::Idle; n],
+        }
+    }
+
+    fn ts_slot_plain_lb(&mut self) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        (0..n).map(|l| TxOs::Ts(self.lb_ts1(l))).collect()
+    }
+
+    fn loop_active(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        if self.lb_lead {
+            if self.lb_exit_req {
+                return self.loop_to_exit();
+            }
+            return self.loop_active_tx();
+        }
+        // Follower: four consecutive EIOS on any lane lead to Loopback.Exit (4.2.7.10.2)
+        for l in 0..self.cfg.lanes {
+            match &rx[l] {
+                Some(RxOs::Eios) => self.runs[l] += 1,
+                Some(RxOs::Skp) | None => {}
+                Some(_) => self.runs[l] = 0,
+            }
+        }
+        if self.runs.iter().any(|&x| x >= LB_EXIT_EIOS) || self.lb_exit_req {
+            return self.loop_to_exit();
+        }
+        vec![TxOs::Loop; self.cfg.lanes]
+    }
+
+    fn loop_to_exit(&mut self) -> Vec<TxOs> {
+        self.goto(St::LoopExit);
+        self.lb_eios = 0;
+        self.lb_wait = 0;
+        self.lb_quiet_seen = false;
+        self.loop_exit_tx(&vec![None; self.cfg.lanes])
+    }
+
+    fn loop_exit_tx(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        let n = self.cfg.lanes;
+        if self.lb_lead {
+            // eight consecutive EIOS (one for a Port that supports 2.5 GT/s only), then electrical idle for 2 ms
+            let want = if self.cfg.max_rate == 0 { 1 } else { LB_LEAD_EXIT_EIOS };
+            if self.lb_eios < want {
+                self.lb_eios += 1;
+                return vec![TxOs::Eios; n];
+            }
+            self.lb_wait += 1;
+            if self.lb_wait >= self.lb_slots(LB_EXIT_EI_PS) {
+                return self.loop_done();
+            }
+            return self.quiet();
+        }
+        // Follower: everything received before its Receivers go idle is looped back, then electrical idle for 2 ms
+        if !self.lb_quiet_seen && rx.iter().any(|r| matches!(r, Some(RxOs::Quiet))) {
+            self.lb_quiet_seen = true;
+            self.lb_wait = 0;
+        }
+        if self.lb_quiet_seen {
+            self.lb_wait += 1;
+            if self.lb_wait >= self.lb_slots(LB_EXIT_EI_PS) {
+                return self.loop_done();
+            }
+            return self.quiet();
+        }
+        vec![TxOs::Loop; n]
+    }
+
+    fn loop_exit(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
+        self.loop_exit_tx(rx)
+    }
+
+    fn loop_done(&mut self) -> Vec<TxOs> {
+        self.stats.lb_exits += 1;
+        self.cfg.loop_lead = None;
+        self.goto(St::DetectQuiet);
+        self.quiet()
     }
 }
 
@@ -1864,6 +2247,7 @@ pub(crate) mod tests {
             TxOs::Sds => RxOs::Sds,
             TxOs::CtlSkp => RxOs::Skp,
             TxOs::Idle => RxOs::Idle,
+            TxOs::Loop => RxOs::Data,
         }
     }
 

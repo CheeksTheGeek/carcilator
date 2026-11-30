@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "scemi"
+description = "Accellera SCE-MI 2.4 (Nov 2016) host side and protocol checkers: transaction pipes, function-based interface, macro-based message ports and clock control; simulator independent"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "scemi-lint"
+path = "src/bin/scemi_lint.rs"
+
+[features]
+# mutation hooks of the checkers (tools/scemi/mutate.sh); without it they are constants
+mutation = []
+
+[[bin]]
+name = "scemi-sites"
+path = "src/bin/scemi_sites.rs"

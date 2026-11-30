@@ -135,3 +135,6 @@ pll_unlocked|min|rule:pll_unlocked
 pll_unlocked.ps|min|ps:pll_unlocked
 tDIVW|min|rule:tDIVW
 tDIVW.ps|min|ps:tDIVW
+tWCKQ|min|rule:tWCKQ
+tWCKQ.ps|min|ps:tWCKQ
+fifo_mod|min|lit:fifo_mod

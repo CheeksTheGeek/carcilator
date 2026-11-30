@@ -392,7 +392,11 @@ impl Device {
         if self.train_since_ld {
             return; // a READ / WRITE between LDFF / WRTR and RDTR is `train_seq`
         }
-        if (self.fifo_loads as i64 - self.fifo_reads as i64).rem_euclid(6) != 0 {
+        #[cfg(feature = "mutation")]
+        let modulus = 6 + crate::mutation::lit_delta("fifo_mod");
+        #[cfg(not(feature = "mutation"))]
+        let modulus = 6;
+        if (self.fifo_loads as i64 - self.fifo_reads as i64).rem_euclid(modulus) != 0 {
             let rule = if self.last_loader_wrtr { Rule::wrtr_rdtr_count } else { Rule::ldff_rdtr_count };
             self.report(rule, format!("{} FIFO loads (LDFF15 / WRTR) against {} RDTR commands: not equal modulo 6", self.fifo_loads, self.fifo_reads));
             self.fifo_reads = self.fifo_loads;

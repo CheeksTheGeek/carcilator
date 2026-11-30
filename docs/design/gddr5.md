@@ -46,3 +46,15 @@ are implemented; analog quantities (impedance, VREF, PLL bandwidth) are register
 * E2E-GDDR5: a reference controller in SV (rtl/gddr5_ref_ctrl: power-up, address training, WCK2CK training, read / write training, traffic with refresh, power-down, self refresh) drives the
   model under Carcilator across widths and speed bins with a scoreboard and 0 violations; one-step negative runs per controller rule are caught by exactly that rule.
 * Mutation (tools/gddr5/mutate.sh): each limit of the checker is offset by one clock / ps; every mutant must be killed by a test or explained.
+
+## Results (final numbers, both families)
+
+| | GDDR5 (JESD212C.01) | GDDR5X (JESD232A.01) |
+|---|---|---|
+| rules (named, cited) | 85 | 97 (DDR + QDR operating modes, address compatibility, training counts) |
+| CHK catalogue | a negative, an at-limit positive and a picosecond-exact negative per rule | 112 cases (including QDR cases) x 3 runs, plus the QDR sweep: every DDR case again with the device in QDR mode |
+| mutation (`tools/<fam>/mutate.sh`) | 260 mutants, 254 killed, 6 equivalent survivors, 0 unexplained | 278 mutants, 271 killed, 7 equivalent survivors, 0 unexplained, 0 never applied |
+| E2E under Carcilator (`tools/<fam>/run_all.sh`) | as recorded in the GDDR5 report | 8 configurations (x32 Q10..Q14, x16 MF 0 / 1) x (DDR plain, DDR +DBI +BG, QDR plain, QDR +DBI +BG +PRE) = 32 positive runs with 0 violations, 7 mode runs (3 in QDR), 6 control runs (2 QDR / DDR mode controls with a data-mismatch signature), 82 one-step negatives each caught by exactly its rule (35 DDR, 35 the same in QDR, 8 QDR-only, 4 DDR-only), 4 gate self-tests |
+
+GDDR5X citations name the Table 54 row and the printed page of every parameter; the shared generator (`tools/gddr5/gen_timing.py`, `gen_tables.py`) changed only in its GDDR5X branches (the GDDR5 outputs regenerate byte-identical).
+Unmodelled: analog quantities (impedance, VREF, PLL bandwidth, boundary scan); the QDR / DDR mode switch inside one E2E run (covered by `crates/gddr5x/tests/qdr.rs`).

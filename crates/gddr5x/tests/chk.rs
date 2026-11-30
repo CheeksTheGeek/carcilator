@@ -1130,6 +1130,23 @@ fn cases() -> Vec<Case> {
     }
     case!(ldff_rdtr_count, "LDFF15 and RDTR counts differ modulo 6 (DDR: LDFF7)", |c, neg| { count_case(c, neg, 8) });
     case!(ldff_rdtr_count, "LDFF15 and RDTR counts differ modulo 6", qdr, |c, neg| { count_case(c, neg, 16) });
+    // seven stages loaded (the six stage FIFO loops) and one read: 7 = 1 modulo 6, balanced; two reads are not
+    case!(ldff_rdtr_count, "seven LDFF15 against one or two RDTR (modulo 6)", |c, neg| {
+        let t = act(c, 0);
+        go(c, t, lim(c, "tRCDLTR"));
+        for _ in 0..7 {
+            ldff_all(c, 8);
+            c.nop(c.nck("tLTLFTR").max(c.nck("tLTRTR")));
+        }
+        let t2 = c.cmd(C::Rdtr);
+        let mut last = t2;
+        if neg {
+            last = gap_cmd(c, t2, lim(c, "tCCDS"), false, C::Rdtr);
+        }
+        go(c, last, 2 * lim(c, "tCCDS"));
+        c.cmd(C::Rd { bank: 0, col: 0, ap: false });
+        flush(c);
+    });
     fn wrtr_count_case(c: &mut Ctl, neg: bool) {
         let t = act(c, 0);
         go(c, t, lim(c, "tRCDWTR"));

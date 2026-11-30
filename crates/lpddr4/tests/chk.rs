@@ -10,15 +10,19 @@ use std::collections::BTreeSet;
 
 mod chk {
     pub mod core_c;
+    pub mod data_c;
     pub mod power_c;
     pub mod refresh_c;
+    pub mod train_c;
 }
 
 fn all_cases() -> Vec<Case> {
     let mut v = Vec::new();
     v.extend(chk::core_c::cases());
+    v.extend(chk::data_c::cases());
     v.extend(chk::refresh_c::cases());
     v.extend(chk::power_c::cases());
+    v.extend(chk::train_c::cases());
     v
 }
 

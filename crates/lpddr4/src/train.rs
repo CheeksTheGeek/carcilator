@@ -58,12 +58,9 @@ impl Device {
         if s.cs.level() != Some(true) {
             return;
         }
-        let lim = self.max_ps(c, "tCAENT");
-        let lim = self.lim(c, "tCAENT", lim);
         let (en, tck) = (self.ch[c].cbt_enter_t, self.ch[c].tck);
         self.need(c, Rule::tCAENT, "tCAENT", en, self.min_ps(c, "tCAENT"), t, None, None, "first CS high after CKE low");
-        let _ = (lim, tck);
-        let pre = self.tm.min_ps("tCKPRECS_add", tck) + 2 * tck;
+        let pre = self.tm.min_ps("tCKPRECS_add", tck) + self.min_ps(c, "tXP");
         let pre = self.lim(c, "tCKPRECS", pre);
         let clk = self.ch[c].clk_start;
         if clk > NEVER / 2 && t - clk < pre {
@@ -84,12 +81,11 @@ impl Device {
 
     /// DQS_t[0] rising edge in CBT: DQ[6:0] set VREF(CA) (range = DQ6).
     pub(crate) fn cbt_dqs(&mut self, c: usize, t: i64) {
-        let (en, tck) = (self.ch[c].cbt_enter_t, self.ch[c].tck);
+        let en = self.ch[c].cbt_enter_t;
         self.need(c, Rule::tCAENT, "tCAENT", en, self.min_ps(c, "tCAENT"), t, None, None, "VREF(CA) update after CKE low");
         let cs = self.ch[c].cbt_cs_t;
         if cs > NEVER / 2 {
-            let lim = self.tm.min_ps("tCS_VREF", tck) * tck;
-            let lim = self.lim(c, "tCS_VREF", lim / tck.max(1));
+            let lim = self.min_ps(c, "tCS_VREF");
             self.need(c, Rule::tCS_VREF, "tCS_VREF", cs, lim, t, None, None, "DQS toggle after CS");
         }
         // setup: DQ[6:0] stable for tDStrain before the edge

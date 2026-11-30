@@ -180,7 +180,10 @@ pub fn band_of_tck(tck_ps: i64) -> Option<usize> {
     }
     // The band limits are the nominal frequencies of the speed bins (533 = 533.33 MHz, 1066 = 1066.67 MHz, 2133 = 2133.33 MHz): the
     // clock frequency is compared as an integer number of MHz rounded down (defined here).
-    let f = (1_000_000_f64 / tck_ps as f64 + 1e-6).floor() as u32;
+    let mut f = (1_000_000_f64 / tck_ps as f64 + 1e-6).floor() as u32;
+    if (2134..=2137).contains(&f) {
+        f = 2133; // tCK(avg)min of LPDDR4-4267 is printed as 468 ps (2136.8 MHz) for the 2133.33 MHz band (Table 218)
+    }
     LAT_X16.iter().position(|b| b.lower < f && f <= b.upper)
 }
 

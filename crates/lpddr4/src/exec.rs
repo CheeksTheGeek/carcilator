@@ -605,6 +605,7 @@ impl Device {
             self.v(c, Rule::mr_freq, t, Some(kname), None, format!("RL/WL/nWR codes of MR1/MR2 are not those of the {tk} ps clock band (Tables 100/101 note 1)"));
         }
         let is_wr = matches!(k, K::Wr | K::Mwr);
+        self.ch[c].fifo_dirty = true;
         if k == K::Mwr && self.ch[c].mr.dm_disabled() {
             self.v(c, Rule::mr_dm, t, Some("MWR"), Some(b as u32), "MWR with MR13 OP5 = 1 (data mask disabled)".into());
         }
@@ -848,6 +849,7 @@ impl Device {
         if t < self.lim(c, "tWTR", rd_ready) {
             self.v(c, Rule::tWTR, t, Some("MRR"), None, format!("MRR {} ps before WL + 1 + BL/2 + tWTR after a write", rd_ready - t));
         }
+        self.ch[c].fifo_dirty = true;
         let lat = self.lat(c);
         let half = self.ch[c].half;
         let tck = self.ch[c].tck;
@@ -902,8 +904,14 @@ impl Device {
                 if t < self.lim(c, "tCCD", ccd_ready) {
                     self.v(c, Rule::tCCD, t, Some("MPC"), None, format!("{k} {} ps before tCCD", ccd_ready - t));
                 }
-                if self.ch[c].last_wrfifo > NEVER / 2 && op == MPC_RD_CAL {
-                    // fine: RD DQ calibration does not use the FIFO
+                if op == MPC_RD_FIFO && self.ch[c].fifo_dirty && self.ch[c].last_wrfifo > NEVER / 2 {
+                    self.v(c, Rule::fifo_usage, t, Some("MPC"), None, "RD FIFO after a READ/WRITE/MRR since the MPC WR FIFO (Table 157: not allowed)".into());
+                }
+                if op == MPC_RD_CAL && self.ch[c].fifo_pending {
+                    self.v(c, Rule::fifo_usage, t, Some("MPC"), None, "RD DQ calibration between MPC WR FIFO and MPC RD FIFO (Table 157: not allowed)".into());
+                }
+                if op == MPC_RD_FIFO {
+                    self.ch[c].fifo_pending = false;
                 }
                 let rd_ready = self.ch[c].rd_ready;
                 let lim = self.lim(c, "tWRWTR", rd_ready);
@@ -942,6 +950,13 @@ impl Device {
                 }
                 self.ch[c].ccd_ready = t + 8 * tck;
                 self.ch[c].last_wrfifo = t;
+                {
+                    let tdqss = (self.tm.max_ps("tDQSS", tck) + tck - 1) / tck;
+                    let twtr = self.min_ps(c, "tWTR");
+                    self.ch[c].rd_ready = t + (lat.wl as i64 + tdqss + 8) * tck + twtr;
+                }
+                self.ch[c].fifo_dirty = false;
+                self.ch[c].fifo_pending = true;
                 self.ch[c].last_wr_cmd = NEVER; // the FIFO write is not an array write
                 self.sched_write(c, t, 0, 0, 16, false, false, true);
             }
@@ -990,15 +1005,6 @@ impl Device {
             self.need(c, Rule::tRTRRD, "tRTRRD", mr, lim, t, Some(K::Rd), None, "READ after MPC RD FIFO / RD DQ calibration");
         } else {
             self.need(c, Rule::tRTRRD, "tRTRRD", rd, lim, t, Some(K::Mpc), None, "MPC read training after a READ");
-            if self.ch[c].last_wrfifo > NEVER / 2 && what == "RD FIFO" && rd < self.ch[c].last_wrfifo && false {
-                self.v(c, Rule::fifo_usage, t, Some("MPC"), None, "unreachable".into());
-            }
-        }
-        if what == "RD" && self.ch[c].last_wrfifo > NEVER / 2 && self.ch[c].last_wrfifo > self.ch[c].last_mpc_rd {
-            // READ right after MPC WR FIFO is not allowed (Table 157)
-            if t - self.ch[c].last_wrfifo < 4 * tck * 1000 {
-                self.v(c, Rule::fifo_usage, t, Some("RD"), None, "RD between MPC WR FIFO and MPC RD FIFO (Table 157: not allowed)".into());
-            }
         }
     }
 }

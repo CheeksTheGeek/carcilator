@@ -294,6 +294,8 @@ pub(crate) struct Chan {
     pub fsp_clk_chk: bool,
     pub tck_prev: i64,
     pub hi_pulse: i64,
+    pub fifo_dirty: bool,
+    pub fifo_pending: bool,
 }
 
 impl Chan {
@@ -394,6 +396,8 @@ impl Chan {
             fsp_clk_chk: false,
             tck_prev: tck,
             hi_pulse: NEVER,
+            fifo_dirty: false,
+            fifo_pending: false,
         }
     }
 }
@@ -734,8 +738,17 @@ impl Device {
                     self.v(c, Rule::tCK_abs, t, None, None, format!("CK period {per} ps below {lim} ps (LPDDR4-{rate})"));
                 }
             }
+            // a period change of more than 25 % is a frequency change (tCKFSPE / tCKFSPX), not jitter
+            let freq_change = (per - self.ch[c].tck_prev).abs() * 4 > self.ch[c].tck_prev;
+            if let Some(cc) = self.row_ps(c, "tJIT(cc)", true) {
+                let pv = self.ch[c].tck_prev;
+                let lim = self.lim(c, "tCK(abs)", cc);
+                if pv > 0 && !freq_change && (per - pv).abs() > lim {
+                    self.v(c, Rule::tCK_abs, t, None, None, format!("cycle-to-cycle jitter {} ps above {lim} ps", (per - pv).abs()));
+                }
+            }
             // a frequency change: tCKFSPE after an FSP switch MRW, tCKFSPX before the next command
-            if (per - self.ch[c].tck_prev).abs() * 50 > self.ch[c].tck_prev && self.ch[c].tck_prev > 0 {
+            if freq_change && self.ch[c].tck_prev > 0 {
                 self.ch[c].freq_chg_t = t;
                 let m = self.ch[c].fsp_mrw_t;
                 if m > NEVER / 2 && self.ch[c].fsp_clk_chk {

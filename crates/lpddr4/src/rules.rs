@@ -212,11 +212,11 @@ pub fn for_param(name: &str) -> Option<Rule> {
         "tCK(avg)" | "tJIT(per)" | "tJIT(cc)" => Rule::tCK_abs,
         "tCH(abs)" => Rule::tCH_abs,
         "tCL(abs)" => Rule::tCL_abs,
-        "TdIVW_total" | "TdIPW" | "tDQS2DQ" | "tDQ2DQ" => Rule::TdIVW,
+        "TdIVW_total" => Rule::TdIVW,
         // Not checks: device outputs and statistics (tADR, tMRZ, tSDO, tWLO, tCKEHDQS, tODTon/off, tRPRE...), power-supply / boot
         // parameters outside the pin model (tINIT0, tCKb), controller-side detail the model does not observe (tWLWPRE, tCKPRDQS,
         // tCKPSTDQS, tCKELODTon/off) and post package repair (tPGM*, tCKPGM: not modelled, docs/ref/lpddr4/README.md gaps).
-        "tADR" | "tMRZ" | "tSDO" | "tWLO" | "tCKEHDQS" | "tCKELODTon" | "tCKELODToff" | "tODTon" | "tODToff" | "tINIT0" | "tCKb"
+        "TdIPW" | "tDQS2DQ" | "tDQ2DQ" | "tADR" | "tMRZ" | "tSDO" | "tWLO" | "tCKEHDQS" | "tCKELODTon" | "tCKELODToff" | "tODTon" | "tODToff" | "tINIT0" | "tCKb"
         | "tWLWPRE" | "tCKPRDQS" | "tCKPSTDQS" | "tPGM" | "tPGM_Exit" | "tPGMPST" | "tCKPGM" | "tCH(avg)" | "tCL(avg)" | "tRPRE" | "tRPST" | "tRPSTE" | "tDQSQ" | "tDQSCK" | "tDQSCK_rank2rank" | "tRCD_derate"
         | "tRC_derate" | "tRAS_derate" | "tRP_derate" | "tRRD_derate" => return None,
         _ => return None,

@@ -151,6 +151,28 @@ impl Default for InitKnobs {
     }
 }
 
+/// Knobs of the write waveform (all times in ps).
+#[derive(Clone, Debug)]
+pub struct WOpts {
+    /// Preamble length (DQS driven low this long before the first edge); default 2 tCK.
+    pub pre: Option<i64>,
+    pub xbeat: Option<usize>,
+    /// Every edge from beat `i` on moves by `d`.
+    pub shift_from: Option<(usize, i64)>,
+    pub shift_one: Option<(usize, i64)>,
+    /// The DQ change of beat `i` moves by `d`.
+    pub dq_delay: Option<(usize, i64)>,
+    /// Release DQ/DMI/DQS after the burst (false when another burst follows directly).
+    pub release: bool,
+    pub n_beats: Option<usize>,
+}
+
+impl Default for WOpts {
+    fn default() -> Self {
+        WOpts { pre: None, xbeat: None, shift_from: None, shift_one: None, dq_delay: None, release: true, n_beats: None }
+    }
+}
+
 pub struct Bench {
     pub dev: Device,
     pub tck: u64,
@@ -173,6 +195,8 @@ pub struct Bench {
     pub log_cmds: Vec<(u64, usize, &'static str)>,
     edge_now: bool,
     cke_hi_t: Option<u64>,
+    /// CK_t high time of the next cycles (default half the period).
+    pub hi_ps: Option<u64>,
 }
 
 pub fn opts() -> Options {
@@ -206,6 +230,7 @@ impl Bench {
             log_cmds: Vec::new(),
             edge_now: false,
             cke_hi_t: None,
+            hi_ps: None,
         };
         b.pins.reset_n = Bits::known(0);
         for c in 0..2 {
@@ -367,7 +392,7 @@ impl Bench {
             self.put(setup, c, Pin::Cke, Bits::known(ck as u32), 0);
             if self.clk_run {
                 self.put(t, c, Pin::Ck, Bits::known(1), 0);
-                self.put(t + tck / 2, c, Pin::Ck, Bits::known(0), 0);
+                self.put(t + self.hi_ps.unwrap_or(tck / 2), c, Pin::Ck, Bits::known(0), 0);
             }
         }
         self.step_to(t + tck - 1 - tck / 4);
@@ -476,7 +501,7 @@ impl Bench {
             self.put(setup, c, Pin::Cke, Bits::known(ck as u32), 0);
             if self.clk_run {
                 self.put(t, c, Pin::Ck, Bits::known(1), 0);
-                self.put(t + tck / 2, c, Pin::Ck, Bits::known(0), 0);
+                self.put(t + self.hi_ps.unwrap_or(tck / 2), c, Pin::Ck, Bits::known(0), 0);
             }
         }
         self.step_to(t + tck - 1 - tck / 4);
@@ -587,37 +612,70 @@ impl Bench {
     }
 
     pub fn drive_write_at(&mut self, ch: usize, first: i64, beats: &[(u16, u8)]) {
-        self.drive_write_x(ch, first, beats, None);
+        self.drive_write_o(ch, first, beats, &WOpts::default());
     }
 
     /// As `drive_write_at`; beat `xbeat` is driven unknown.
     pub fn drive_write_x(&mut self, ch: usize, first: i64, beats: &[(u16, u8)], xbeat: Option<usize>) {
+        self.drive_write_o(ch, first, beats, &WOpts { xbeat, ..WOpts::default() });
+    }
+
+    /// Write waveform with the knobs of `WOpts`.
+    pub fn drive_write_o(&mut self, ch: usize, first: i64, beats: &[(u16, u8)], o: &WOpts) {
         let tck = self.tck as i64;
         let half = tck / 2;
-        let pre = first - 2 * tck;
-        // static low preamble
+        let pre = first - o.pre.unwrap_or(2 * tck);
         self.put(pre as u64, ch, Pin::DqsT, Bits::known(0), 3);
         self.put(pre as u64, ch, Pin::DqsC, Bits::known(3), 3);
-        for (i, &(d, m)) in beats.iter().enumerate() {
-            let te = first + i as i64 * half;
+        let te = |i: usize| -> i64 {
+            let mut t = first + (i as i64 * tck) / 2;
+            if let Some((f, d)) = o.shift_from {
+                if i >= f {
+                    t += d;
+                }
+            }
+            if let Some((f, d)) = o.shift_one {
+                if i == f {
+                    t += d;
+                }
+            }
+            t
+        };
+        let n = o.n_beats.unwrap_or(beats.len());
+        for i in 0..n {
+            let (d, m) = beats[i.min(beats.len() - 1)];
             let lvl = if i % 2 == 0 { 3 } else { 0 };
-            self.put(te as u64, ch, Pin::DqsT, Bits::known(lvl), 3);
-            self.put(te as u64, ch, Pin::DqsC, Bits::known(3 - lvl), 3);
-            // DQ centred on the edge: changes a quarter period earlier
-            let tq = te - tck / 4;
-            self.put(tq as u64, ch, Pin::Dq, Bits::known(d as u32), 0xFFFF);
+            self.put(te(i) as u64, ch, Pin::DqsT, Bits::known(lvl), 3);
+            self.put(te(i) as u64, ch, Pin::DqsC, Bits::known(3 - lvl), 3);
+            let mut tq = te(i) - tck / 4;
+            if let Some((f, dd)) = o.dq_delay {
+                if f == i {
+                    tq += dd;
+                }
+            }
+            let v = if o.xbeat == Some(i) { Bits::x(16) } else { Bits::known(d as u32) };
+            self.put(tq as u64, ch, Pin::Dq, v, 0xFFFF);
             self.put(tq as u64, ch, Pin::Dmi, Bits::known((m & 3) as u32), 3);
         }
-        if let Some(i) = xbeat {
-            let tq = first + i as i64 * half - tck / 4;
-            self.put(tq as u64, ch, Pin::Dq, Bits::x(16), 0);
+        let last = te(n - 1);
+        if o.release {
+            self.put((last + tck / 4 + 1) as u64, ch, Pin::Dq, Bits::x(16), 0);
+            self.put((last + tck / 4 + 1) as u64, ch, Pin::Dmi, Bits::x(2), 0);
+            self.put((last + half + half) as u64, ch, Pin::DqsT, Bits::x(2), 0);
+            self.put((last + half + half) as u64, ch, Pin::DqsC, Bits::x(2), 0);
         }
-        let last = first + (beats.len() as i64 - 1) * half;
-        // the last eye ends a quarter period after its edge; DQ is released then, the strobe after the postamble
-        self.put((last + tck / 4 + 1) as u64, ch, Pin::Dq, Bits::x(16), 0);
-        self.put((last + tck / 4 + 1) as u64, ch, Pin::Dmi, Bits::x(2), 0);
-        self.put((last + half + half) as u64, ch, Pin::DqsT, Bits::x(2), 0);
-        self.put((last + half + half) as u64, ch, Pin::DqsC, Bits::x(2), 0);
+    }
+
+    /// Run on (DES) until the next rising edge is at or after `ps`.
+    pub fn idle_until_ps(&mut self, ps: u64) {
+        while self.t < ps {
+            self.idle(1);
+        }
+    }
+
+    /// Index of the first cycle whose rising edge is at or after `ps` (cycles are already scheduled up to `self.cyc`).
+    pub fn cycle_at_or_after(&self, ps: u64) -> u64 {
+        if ps <= self.t { self.cyc } else { self.cyc + (ps - self.t + self.tck - 1) / self.tck }
     }
 
     /// The read beats of channel `ch` since `from_t`.

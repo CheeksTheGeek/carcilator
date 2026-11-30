@@ -426,7 +426,7 @@ fn t_ckfspe(bad: bool) -> Vec<Rule> {
     let s = b.cmd(0, &mrw(13, 0x80));
     let n = b.lim_ck("tCKFSPE");
     b.idle_to(s + g(n, bad) - 1);
-    b.set_tck(750);
+    b.set_tck(938);
     b.idle(400);
     b.finish(10)
 }
@@ -434,10 +434,10 @@ fn t_ckfspe(bad: bool) -> Vec<Rule> {
 fn t_ckfspx(bad: bool) -> Vec<Rule> {
     let mut b = ready();
     b.idle(10);
-    b.set_tck(750);
+    b.set_tck(938);
     b.idle(1);
     let t_chg = b.t;
-    let n = b.nck(b.dev.timings().min_ps("tCKFSPX", 750));
+    let n = b.nck(b.dev.timings().min_ps("tCKFSPX", 938));
     // the command's last edge is `n` periods after the first edge of the new period
     let _ = t_chg;
     let at = b.now() + g(n, bad);

@@ -64,6 +64,7 @@ rules! {
     mr_rtp => ("MR(tRTP)", Core, "JESD79-5 (2020 Jul) 3.5.8 Table 38 (tRTP codes; tRTP = 7.5 ns, note 2)"),
     mr_tccd_l => ("MR(tCCD_L)", Core, "JESD79-5 (2020 Jul) 3.5.15 Table 53 (MR13 must cover the AC-table tCCD_L)"),
     mr_combination => ("MR(combination)", Core, "JESD79-5 (2020 Jul) 3.5.7 Table 36 (DM only x8/x16, TDQS x8), 4.37.1 (write CRC and DM exclusive)"),
+    tMPSMX => ("tMPSMX", Core, "JESD79-5 (2020 Jul) 4.12.4 Table 277 (tMPSMX = tMRD: MPSM exit to the first valid command)"),
     // ---- refresh
     tRFC1 => ("tRFC1", Core, "JESD79-5 (2020 Jul) 4.13.4 Table 282 (tRFC1); 4.13.3 Table 280"),
     tRFC2 => ("tRFC2", Core, "JESD79-5 (2020 Jul) 4.13.4 Table 282 (tRFC2); Table 280"),
@@ -211,7 +212,7 @@ pub fn classify_param(name: &str) -> Option<Class> {
         "tMRRPDEN" => Checked(R::tMRRPDEN),
         "tMRWPDEN" => Checked(R::tMRWPDEN),
         "tMPCPDEN" => Checked(R::tMPCPDEN),
-        "tMPSMX" => Unmodelled("MPSM (MR2 OP[3]) is stored but not modelled"),
+        "tMPSMX" => Checked(R::tMPSMX),
         "tRFC1" => Checked(R::tRFC1),
         "tRFC2" => Checked(R::tRFC2),
         "tRFCsb" => Checked(R::tRFCsb),

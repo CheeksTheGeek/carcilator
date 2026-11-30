@@ -62,6 +62,11 @@ fn rfm() {
 }
 
 #[test]
+fn mpsm() {
+    run_cases(chk_cases::mpsm::cases());
+}
+
+#[test]
 fn power() {
     run_cases(chk_cases::power::cases());
 }
@@ -88,6 +93,7 @@ fn all_cases() -> Vec<Case> {
     v.extend(chk_cases::mode::cases());
     v.extend(chk_cases::refresh::cases());
     v.extend(chk_cases::rfm::cases());
+    v.extend(chk_cases::mpsm::cases());
     v.extend(chk_cases::power::cases());
     v.extend(chk_cases::init::cases());
     v.extend(chk_cases::protocol::cases());

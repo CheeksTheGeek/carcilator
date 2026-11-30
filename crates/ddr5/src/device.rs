@@ -180,6 +180,10 @@ pub struct Device {
     /// Rolling accumulated ACT count per bank (4.41; the checker's shadow of the controller's RAA counter).
     raa: Vec<u32>,
     last_ref_any: i64,
+    /// Maximum power saving mode (4.12): MR2 OP[3] / (OP[5] with PDA Enumerate ID 15), Table 276.
+    mpsm: bool,
+    /// The last MRW was the MPSM exit (the first valid command owes tMPSMX = tMRD, Table 277).
+    mpsm_exit_mrw: bool,
     ref_times: VecDeque<i64>,
     ref_started: bool,
     ref_warned: bool,
@@ -295,6 +299,8 @@ impl Device {
             refsb_rfm: vec![false; geo.banks_per_group as usize],
             raa: vec![0; nb],
             last_ref_any: NONE,
+            mpsm: false,
+            mpsm_exit_mrw: false,
             ref_times: VecDeque::new(),
             ref_started: false,
             ref_warned: false,
@@ -698,6 +704,10 @@ impl Device {
     }
 
     fn execute_first(&mut self, t: i64, frame: u16, first: First) {
+        // 4.12.1: in MPSM Idle the DRAM ignores every command except MRW, ODT, PDE and SRE (it does not respond to them)
+        if self.mpsm && !matches!(first, First::Mrw { .. } | First::Pde { .. } | First::Sre | First::Sref | First::Nop) {
+            return;
+        }
         // multi-cycle MPC / VrefCA / VrefCS (MR2 OP[4] = 0)
         let mc_kind = match first {
             First::Mpc { .. } => Some(0u8),
@@ -804,7 +814,12 @@ impl Device {
         let (mrw, mrr, mpc, vref) = (self.last_mrw, self.last_mrr, self.last_mpc, self.last_vref);
         let nmrd = self.nck("tMRD");
         if !matches!(first, First::Mrw { .. }) {
-            self.need(Rule::tMRD, mrw, nmrd, "command after MRW");
+            if self.mpsm_exit_mrw {
+                // 4.12.4 Table 277: MPSM exit to the first valid command delay tMPSMX = tMRD
+                self.need(Rule::tMPSMX, mrw, nmrd, "command after the MPSM exit MRW");
+            } else {
+                self.need(Rule::tMRD, mrw, nmrd, "command after MRW");
+            }
         }
         let nmrr = self.nck("tMRR");
         self.need(Rule::tMRR, mrr, nmrr, "command after MRR");
@@ -1028,7 +1043,7 @@ impl Device {
     }
 
     fn check_refresh_overdue(&mut self) {
-        if !self.ref_started {
+        if !self.ref_started || self.mpsm {
             return;
         }
         let lim = self.tm.trefi_ps(self.mr.fgr(), false) * self.lit("tREFI_mult", if self.mr.fgr() { 9 } else { 5 }); // 4.13.6: 5 x tREFI1 normal, 9 x tREFI2 FGR (revision 2020)
@@ -1270,6 +1285,9 @@ impl Device {
         let m = self.last_mrw;
         self.need(Rule::tMRW, m, nw, "MRW to MRW");
         let nmrd = self.nck("tMRD");
+        if self.mpsm_exit_mrw {
+            self.need(Rule::tMPSMX, m, nmrd, "MRW after the MPSM exit MRW");
+        }
         let (mp, mv) = (self.last_mpc, self.last_vref);
         self.need(Rule::tMRD, mp, nmrd, "MRW after MPC");
         self.need(Rule::tMRD, mv, nmrd, "MRW after VrefCA/CS");
@@ -1279,11 +1297,43 @@ impl Device {
             self.need(Rule::tMRR, me, n, "MRW after MRR data (CL + BL/2 + 1)");
         }
         self.last_mrw = t;
+        self.mpsm_exit_mrw = false;
         if s.cw() {
             return; // CW = H: the DRAM ignores the MRW (Table 241 note 13)
         }
         let op = s.mrw_op();
+        let was = self.mpsm;
         self.write_mr(ma, op);
+        if ma == 2 || ma == 1 {
+            self.update_mpsm(was);
+        }
+    }
+
+    /// 4.12 Table 276: MPSM is entered by MR2 OP[3] = 1, or MR2 OP[5] = 1 on the device whose PDA Enumerate ID is 15; it is left
+    /// when neither holds. Data retention is not guaranteed in any MPSM state (4.12): the array becomes unknown on entry (defined here);
+    /// mode registers and the soft-PPR state are preserved.
+    fn update_mpsm(&mut self, was: bool) {
+        let r2 = self.mr.r[2];
+        let now = r2 & 0x08 != 0 || (r2 & 0x20 != 0 && self.pda_enum_id == 0xf);
+        self.mpsm = now;
+        if now && !was {
+            self.mem.clear();
+            self.ref_started = false;
+            self.last_ref_any = NONE;
+            self.ref_times.clear();
+        }
+        if was && !now {
+            self.mpsm_exit_mrw = true;
+            // the refresh obligation restarts at the exit (no REF is owed for the time spent in MPSM, 4.12.1)
+            self.ref_started = false;
+            self.last_ref_any = NONE;
+            self.ref_times.clear();
+        }
+    }
+
+    /// Whether the device is in a maximum power saving mode state (idle, power down or deep power down).
+    pub fn in_mpsm(&self) -> bool {
+        self.mpsm
     }
 
     fn write_mr(&mut self, ma: u8, op: u8) {

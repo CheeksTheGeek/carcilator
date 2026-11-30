@@ -36,6 +36,11 @@ impl Memory {
         p.x[col as usize] = x & m;
     }
 
+    /// Drop every page: all cells read unknown again.
+    pub fn clear(&mut self) {
+        self.pages.clear();
+    }
+
     /// Backdoor write of one beat (no timing, no checks): used by image loads.
     pub fn backdoor(&mut self, bank: u32, row: u32, col: u32, v: u16, x: u16) {
         self.write(bank, row, col, v, x);

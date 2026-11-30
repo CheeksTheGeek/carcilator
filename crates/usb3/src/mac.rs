@@ -931,10 +931,10 @@ impl Mac {
         if matches!(s, L::RxDetectQuiet | L::Inactive | L::Disabled) {
             self.rx_pol = [false; 2];
         }
-        if matches!(s, L::PollIdle | L::RecIdle) && self.cfg.gen2 {
-            // Gen 2: the Disable Scrambling bit of the TS2 sent or received decides the scrambling of the data blocks that follow the SDS (7.5.4.10.1, 7.5.10.5.1)
-            let off = self.disable_scrambling || self.rx_linkfn & 8 != 0;
-            self.tx.want_scr_off(off && self.fault != Fault::KeepScrambling);
+        if matches!(s, L::PollIdle | L::RecIdle | L::HotExit) && self.cfg.gen2 {
+            // Gen 2: the Disable Scrambling bit of the TS2 sent or received decides the scrambling of the data blocks that follow the SDS (7.5.4.10.1, 7.5.10.5.1; Hot Reset.Exit
+            // sends an SDS as well and takes the decision again from the last TS2, as the checker and the RTL do)
+            let off = self.disable_scrambling || self.rx_linkfn & 8 != 0;            self.tx.want_scr_off(off && self.fault != Fault::KeepScrambling);
             self.rx.want_scr_off(off);
             if off {
                 self.stats.scr_off += 1;
@@ -2198,7 +2198,8 @@ impl Mac {
             } else if self.reset_clean_seen > 0 || self.role == Role::Up {
                 self.after_first += (self.reset_clean_seen > 0) as u32;
             }
-            self.send_ts(true, if reset { 1 } else { 0 });
+            // a port directed to disable scrambling asserts the bit in every TS2 it sends, the Hot Reset ones included (Gen 2: Hot Reset.Exit decides again from the last TS2)
+            self.send_ts(true, u8::from(reset) | if self.disable_scrambling && self.cfg.gen2 { 8 } else { 0 });
             self.skp_after_unit(false);
         }
         self.tx_pop()

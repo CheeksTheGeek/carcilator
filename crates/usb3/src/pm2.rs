@@ -10,11 +10,15 @@ use crate::rules::Rule;
 pub const UX_EXIT_PS: u64 = 6_000_000_000;
 /// PM_ENTRY_TIMER of x1 operation in ps (16 us in x2 operation, Table 7-8).
 pub const PM_ENTRY_PS: u64 = 8_000_000;
+/// Silence of the exit initiator between two symbols that ends the exit attempt (defined here, see `pm2_symbol`).
+const EXIT_GAP_PS: u64 = 100_000_000;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Pm2 {
     /// A U1 / U2 exit in progress: the initiating direction and the start of its LFPS (ps).
     exit: Option<(usize, u64)>,
+    /// The latest symbol the exit initiator sent since the exit LFPS (a gap longer than `EXIT_GAP_PS` is a new training attempt, not the exit).
+    exit_last: Option<u64>,
     /// LAU sent and no LPMA yet: the direction of the LAU sender and the end of the LAU (ps).
     lau: Option<(usize, u64, UxK)>,
     /// LGO_U3 sent and the entry not completed (no LPMA yet), and the consecutive failed attempts before it.
@@ -30,9 +34,10 @@ impl Pm2 {
     /// The link is back in U0 (or restarts): exit and LAU bookkeeping end.
     pub(crate) fn u0(&mut self, fresh: bool) {
         self.exit = None;
+        self.exit_last = None;
         self.lau = None;
         if fresh {
-            self.scr_bit = [false; 2];
+            // `scr_bit` stays: the partner's SDS of the same idle state (Polling.Idle, Hot Reset.Exit) may still be on the line when the checker sees U0 (the next TS2 rewrites it)
             self.u3_open = false;
             self.u3_fails = 0;
         }
@@ -43,6 +48,7 @@ impl Checker {
     /// A U1 / U2 exit starts: `dir` is the initiating port (its first LFPS burst of the exit, 6.9.2).
     pub(crate) fn pm2_exit_start(&mut self, dir: usize, t_ps: u64, u3: bool) {
         self.pm2.exit = (!u3).then_some((dir, t_ps));
+        self.pm2.exit_last = None;
     }
 
     /// An LFPS burst of `dir` starts at `t_ps`: the port that sent LAU does not answer a Ux exit before its PM_ENTRY_TIMER ran out (7.2.4.2.3, `U3-P14`).
@@ -66,6 +72,16 @@ impl Checker {
     /// A symbol of `dir` at `t_ps`: the port that initiated a U1 / U2 exit is in eSS.Inactive when Ux_EXIT_TIMER (+50 %) ran out without U0 (`U3-P13`).
     pub(crate) fn pm2_symbol(&mut self, dir: usize, t_ps: u64) {
         if let Some((d, t0)) = self.pm2.exit {
+            if d == dir {
+                // A silence of the initiating direction after its symbols started ends the exit attempt: the port went to eSS.Inactive (the timer, 7.2.4.2.7, or a Recovery
+                // timeout) and what follows is a new training attempt from Rx.Detect, not the exit going on (**defined here**: 100 us; training and Recovery sets are contiguous).
+                if matches!(self.pm2.exit_last, Some(l) if t_ps > l + EXIT_GAP_PS) {
+                    self.pm2.exit = None;
+                    self.pm2.exit_last = None;
+                    return;
+                }
+                self.pm2.exit_last = Some(t_ps);
+            }
             if d == dir && t_ps > t0 + self.cfg.ux_exit_ps / 2 * 3 {
                 self.pm2.exit = None;
                 self.flag_ps(Rule::UxExitTimer, t_ps, format!("symbols {} us after the start of the U1 / U2 exit LFPS, link not in U0 (Ux_EXIT_TIMER {} us)", (t_ps - t0) / 1_000_000, self.cfg.ux_exit_ps / 1_000_000));

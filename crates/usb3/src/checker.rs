@@ -2918,6 +2918,7 @@ impl Checker {
         self.warm_echo_end = None;
         self.exit_t10 = None;
         self.pm2.u0(true);
+        self.pm2.scr_bit = [false; 2];
         self.ping_pend = None;
         self.sp = [Sps::Disabled; 16];
         self.iso_open = [None; 16];

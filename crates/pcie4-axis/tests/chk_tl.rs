@@ -1228,7 +1228,7 @@ fn reset_forgets_open_packets_and_credit() {
     tb.only(Rule::NpWithoutCredit);
 }
 
-// ------------------------------------------------------------------ limit pairs (mutation report docs/ref/pcie/mutation-report.md)
+// ------------------------------------------------------------------ limit pairs (mutation report docs/ref/pcie-tl/mutation-report.md)
 
 fn has(tb: &Tb, r: Rule) -> bool {
     tb.rules().contains(&r)
@@ -1377,4 +1377,17 @@ fn lim_sideband_limits_are_inclusive() {
     tb.side.cfg_max_payload = 4;
     tb.gap(1);
     tb.only(Rule::CfgEncoding);
+}
+
+#[test]
+fn lim_byte_count_zero_means_4096() {
+    // a 4096-byte read answered by completions that carry Byte Count 0 (= 4096) in the first one
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemRead, 0x0, 1024, &[], 0xf, 0xf));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 0, 16, 0, 0, &words(16, 1)));
+    tb.clean();
+    // and the same read at the RC side: one completion of 1024 DWORDs with Byte Count 0 is the whole request
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rc, &rc_pkt(c, 0, 0, 16, 4, false, 0, &words(16, 1)));
+    assert!(!has(&tb, Rule::RcRequestCompleted) && !has(&tb, Rule::CplDwordCount), "{:?}", tb.rules());
 }

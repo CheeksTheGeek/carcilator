@@ -20,6 +20,8 @@ pub(crate) struct Pm2 {
     /// LGO_U3 sent and the entry not completed (no LPMA yet), and the consecutive failed attempts before it.
     u3_open: bool,
     u3_fails: u8,
+    /// A LAU that answered no LGO_Ux (reported as `U3-P1`): only the keep-alive exemption applies to it.
+    stray_lau: Option<(usize, u64)>,
     /// The Disable Scrambling bit of the last TS2 of each direction (rule `U3-G10` lives in the Gen 2 receiver; the checker only tells it what to expect).
     pub(crate) scr_bit: [bool; 2],
 }
@@ -88,12 +90,16 @@ impl Checker {
 
     /// `dir` sent LAU and its PM_ENTRY_TIMER (+50 %) has not run out at `t_ps`: it sends nothing, so no keep-alive (`U3-L9`) is due from it.
     pub(crate) fn pm2_lau_wait(&self, dir: usize, t_ps: u64) -> bool {
-        matches!(self.pm2.lau, Some((d, t0, _)) if d == dir && t_ps <= t0 + PM_ENTRY_PS * if self.cfg.x2 { 2 } else { 1 } * 3 / 2)
+        let lim = PM_ENTRY_PS * if self.cfg.x2 { 2 } else { 1 } * 3 / 2;
+        matches!(self.pm2.lau, Some((d, t0, _)) if d == dir && t_ps <= t0 + lim) || matches!(self.pm2.stray_lau, Some((d, t0)) if d == dir && t_ps <= t0 + lim)
     }
 
     /// LAU of `dir` ended at `t_ps`.
-    pub(crate) fn pm2_lau(&mut self, dir: usize, t_ps: u64, k: UxK) {
-        self.pm2.lau = Some((dir, t_ps, k));
+    pub(crate) fn pm2_lau(&mut self, dir: usize, t_ps: u64, k: Option<UxK>) {
+        match k {
+            Some(k) => self.pm2.lau = Some((dir, t_ps, k)),
+            None => self.pm2.stray_lau = Some((dir, t_ps)),
+        }
     }
 
     /// LPMA seen: the LAU sender's PM_ENTRY_TIMER stops; a U3 entry is complete.

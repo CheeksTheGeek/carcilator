@@ -64,3 +64,15 @@ pub fn rule_limit(rule: &str, limit: i64, parity: Option<i64>) -> i64 {
         _ => limit,
     }
 }
+
+/// Offset to add to the literal limit `key` (the marker is written whenever the mutated literal is evaluated).
+pub fn lit_delta(key: &str) -> i64 {
+    spec().map_or(0, |s| {
+        if s.kind == "lit" && s.name == key {
+            hit();
+            s.delta
+        } else {
+            0
+        }
+    })
+}

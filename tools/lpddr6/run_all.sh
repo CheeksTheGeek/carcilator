@@ -11,11 +11,11 @@ mkdir -p "$S"
 CPUS=${CPUS:-1-15,17-31}
 RATES=${RATES:-"16:2500:1 16:1252:4 16:628:9"}
 NEG_RATE=${NEG_RATE:-16:2500:1}
-NEG_RATE2=${NEG_RATE2:-16:628:9}       # tRRD and tFAW can only be violated where they exceed the smallest command spacing (4 / 16 nCK)
-NEG_RULES2="5:tRRD 6:tFAW"
+NEG_RATE2=${NEG_RATE2:-16:628:9}       # tRRD and tFAW can only be violated where they exceed the smallest command spacing (4 / 16 / 4 nCK)
+NEG_RULES2="5:tRRD 6:tFAW 15:tdbR2act"
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 # NEG id : rule name printed by the device (the controller term that is shortened)
-NEG_RULES="1:tRCDr 2:tRCDw 3:tRAS 4:tRPpb 7:tCCD 8:tWTR_L 9:tWTR_S 10:tRTW 11:nRTP 12:nWTP 14:tRFCdb 15:tdbR2act 16:tSR 17:tXSR 18:tRPab 20:tPPD 21:tMRW 22:tMRR 23:RDA->ACT 24:WRA->ACT 29:tRFCab 31:tdbR2dbR_S 32:tdbR2dbR_L 33:tMRD"
+NEG_RULES="1:tRCDr 2:tRCDw 3:tRAS 4:tRPpb 7:tCCD 8:tWTR_L 9:tWTR_S 10:tRTW 11:nRTP 12:nWTP 14:tRFCdb 16:tSR 17:tXSR 18:tRPab 20:tPPD 21:tMRW 22:tMRR 23:RDA->ACT 24:WRA->ACT 29:tRFCab 31:tdbR2dbR_S 32:tdbR2dbR_L 33:tMRD"
 fail=0
 build() { # dir density tck band
   CPUS=$CPUS "$HERE/tools/lpddr6/build.sh" "$2" "$3" "$4" "$1" > "$1.build.log" 2>&1

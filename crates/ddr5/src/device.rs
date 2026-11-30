@@ -4,7 +4,7 @@
 use crate::command::{decode_first, BankAddr, BlSel, First, Second};
 use crate::config::{CheckMode, Config, Geometry, Width};
 use crate::crc;
-use crate::memory::Memory;
+use crate::memory::{EccEvent, Memory};
 use crate::mr::{ModeRegisters, MR13_TABLE, RTP_CODES, WR_CODES};
 use crate::pins::{Bits, PinsIn, PinsOut};
 use crate::rules::{Rule, Violation};
@@ -27,12 +27,46 @@ pub struct Options {
     pub mr58: u8,
     /// `defined here`: MR59 (read-only, 3.5.60 Tables 137/138): OP[7:6] = RAA decrement per REF (00 = RAAIMT, 01 = RAAIMT x 0.5).
     pub mr59: u8,
+    /// `defined here`: code words per full ECS pass (0 = Table 358: 2^23 x density in Gb). A pass is 2^26..2^29 operations, far beyond a
+    /// simulation, so tests and the E2E gate shrink the scanned window (the address counters wrap there; MR16-MR20 load at the wrap).
+    pub ecs_total_cw: u64,
+    /// `defined here`: the average periodic interval of the automatic ECS operations in ps (0 = tECSint of Table 359 = 24 h / passes).
+    pub ecs_interval_ps: i64,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { init_div: 1, crc_alert_delay_ps: 8000, crc_alert_pw_nck: 16, mr58: 0x69, mr59: 0x00 }
+        Options { init_div: 1, crc_alert_delay_ps: 8000, crc_alert_pw_nck: 16, mr58: 0x69, mr59: 0x00, ecs_total_cw: 0, ecs_interval_ps: 0 }
     }
+}
+
+/// An armed test fault: after the next write that completes the code word of `col` in (`bank`, `row`), data bit `bit` of that beat flips in
+/// the array (a cell upset; the check bits keep the written value, so the ECC sees a single-bit error).
+#[derive(Clone, Copy, Debug)]
+pub struct Fault {
+    pub bank: u32,
+    pub row: u32,
+    pub col: u32,
+    pub bit: u32,
+}
+
+/// Error check and scrub state (4.36).
+#[derive(Clone, Debug, Default)]
+struct Ecs {
+    /// Address counter: code word index within the pass (column, then row, bank, bank group).
+    idx: u64,
+    /// Error counter EC (rows or code words with errors, counted at the end of each row in row mode).
+    ec: u64,
+    /// Code words with errors on the current row, and the highest such count of the pass with its (flat bank, row).
+    row_errs: u64,
+    best: u64,
+    best_bank: u32,
+    best_row: u32,
+    /// An ECS operation happened since the last reset (the mode bits may not change then).
+    started: bool,
+    /// MR14 OP[7]/OP[5] or MR15 OP[3] changed after the first operation and no reset followed: the next operation is undefined (4.36.1).
+    dirty: bool,
+    last_auto: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,6 +213,10 @@ pub struct Device {
     refsb_rfm: Vec<bool>,
     /// Rolling accumulated ACT count per bank (4.41; the checker's shadow of the controller's RAA counter).
     raa: Vec<u32>,
+    ecs: Ecs,
+    faults: Vec<Fault>,
+    ecc_corrected: u64,
+    ecc_due: u64,
     last_ref_any: i64,
     /// Maximum power saving mode (4.12): MR2 OP[3] / (OP[5] with PDA Enumerate ID 15), Table 276.
     mpsm: bool,
@@ -234,6 +272,18 @@ pub struct Device {
     pub vref_ca: u8,
     pub vref_cs: u8,
     last_cs_low_edge: u64,
+}
+
+/// ECS address counter (4.36.2): the column (code word) counter increments first, then the row, the bank and the bank group
+/// (bank = flat index bank group x banks per group + bank, so the bank counter wraps into the bank group counter).
+pub fn ecs_address(idx: u64, cws_per_row: u64, rows: u64, banks: u64) -> (usize, u32, u32) {
+    ((idx % cws_per_row) as usize, ((idx / cws_per_row) % rows) as u32, ((idx / (cws_per_row * rows)) % banks) as u32)
+}
+
+/// MR16 (R[7:0]), MR17 (R[15:8]), MR18 (BG[2:0] on OP[6:4], BA[1:0] on OP[3:2], R[17:16] on OP[1:0]), Table 362.
+pub fn ecs_row_registers(flat_bank: u32, row: u32, banks_per_group: u32) -> [u8; 3] {
+    let (bg, ba) = (flat_bank / banks_per_group, flat_bank % banks_per_group);
+    [row as u8, (row >> 8) as u8, ((row >> 16) & 3) as u8 | (ba as u8) << 2 | (bg as u8) << 4]
 }
 
 fn lv(t: Bits, c: Bits) -> Option<bool> {
@@ -298,6 +348,10 @@ impl Device {
             refab_rfm: false,
             refsb_rfm: vec![false; geo.banks_per_group as usize],
             raa: vec![0; nb],
+            ecs: Ecs { last_auto: NONE, ..Ecs::default() },
+            faults: vec![],
+            ecc_corrected: 0,
+            ecc_due: 0,
             last_ref_any: NONE,
             mpsm: false,
             mpsm_exit_mrw: false,
@@ -512,7 +566,9 @@ impl Device {
         self.mem = keep_mem;
         let (cfg, opt, powered, viol, nviol, cs_low) = (self.cfg, self.opt, self.powered, std::mem::take(&mut self.viol), self.nviol, self.cs_low_since);
         let mem = std::mem::take(&mut self.mem);
+        let faults = std::mem::take(&mut self.faults);
         *self = Device::with_options(cfg, opt);
+        self.faults = faults;
         self.powered = powered;
         self.cs_low_since = cs_low; // a pin history, not device state: tINIT2 counts across a reset
         self.viol = viol;
@@ -793,6 +849,10 @@ impl Device {
         self.state = RankState::Idle;
         self.srx_count = 0;
         self.t_srx = t;
+        let t_sre = self.t_sre;
+        if t_sre != NONE {
+            self.auto_ecs_in_self_refresh(t_sre, t);
+        }
         // 4.13.6: the postponed-REFab count does not change in self refresh, so the time spent there does not age the last refresh
         if self.last_ref_any != NONE && self.t_sre != NONE {
             self.last_ref_any += t - self.t_sre;
@@ -1155,9 +1215,26 @@ impl Device {
         let beats = self.burst_beats(col, n_ui, bc8, true);
         let mut ui: Vec<Bits> = Vec::new();
         let w = self.cfg.width.bits();
+        let mut worst = EccEvent::None;
         for &b in &beats {
-            let (v, x) = if bad { (0, ((1u32 << w) - 1) as u16) } else { self.mem.read(i as u32, row, b) };
+            let (v, x) = if bad {
+                (0, ((1u32 << w) - 1) as u16)
+            } else {
+                // 4.35: the DRAM corrects any single-bit error before returning the data and does not write the correction back
+                let (v, x, ev) = self.mem.read_ecc(i as u32, row, b);
+                worst = match (worst, ev) {
+                    (EccEvent::Due, _) | (_, EccEvent::Due) => EccEvent::Due,
+                    (EccEvent::None, e) | (e, EccEvent::None) => e,
+                    (a, _) => a,
+                };
+                (v, x)
+            };
             ui.push(Bits::new(v as u32, x as u32));
+        }
+        match worst {
+            EccEvent::Corrected(_) => self.ecc_corrected += 1,
+            EccEvent::Due => self.ecc_due += 1,
+            EccEvent::None => {}
         }
         let mut data = ui.clone();
         if bc8 && self.mr.read_crc() {
@@ -1337,7 +1414,7 @@ impl Device {
     }
 
     fn write_mr(&mut self, ma: u8, op: u8) {
-        let ro = matches!(ma, 1 | 11 | 12 | 31 | 58 | 59);
+        let ro = matches!(ma, 1 | 11 | 12 | 16..=20 | 31 | 58 | 59);
         if ro {
             self.v(Rule::mr_reserved, format!("MRW to read-only register MR{ma}"));
             return;
@@ -1428,6 +1505,29 @@ impl Device {
                 let wc = op & 6 != 0;
                 if wc && self.mr.dm_enable() {
                     self.v(Rule::mr_combination, "write CRC with DM enabled".to_string());
+                }
+            }
+            14 => {
+                // 4.36.1 Table 356: OP[7] manual ECS, OP[6] reset the ECS counters (0 -> 1 edge), OP[5] code word mode; OP[3:0] CID (single die: ignored)
+                let old = self.mr.r[14];
+                if self.ecs.started && (op ^ old) & 0xa0 != 0 {
+                    self.ecs.dirty = true;
+                }
+                if op & 0x10 != 0 {
+                    self.v(Rule::mr_reserved, "MR14 OP[4] is RFU".to_string());
+                }
+                if op & 0x40 != 0 && old & 0x40 == 0 {
+                    self.ecs_reset();
+                }
+            }
+            15 => {
+                // Table 360: OP[2:0] threshold (110 / 111 RFU), OP[3] automatic ECS in self refresh, OP[7:4] RFU
+                if op & 7 > 5 || op & 0xf0 != 0 {
+                    self.v(Rule::mr_reserved, format!("MR15 {op:#04x}: reserved ETC code or RFU bits"));
+                    return;
+                }
+                if self.ecs.started && (op ^ self.mr.r[15]) & 0x08 != 0 {
+                    self.ecs.dirty = true;
                 }
             }
             4 => {
@@ -1630,6 +1730,9 @@ impl Device {
         self.refab_fgr = self.mr.fgr();
         self.refab_rfm = rfm;
         self.raa_decrement(None, rfm);
+        if !rfm {
+            self.auto_ecs(t);
+        }
         self.ref_common(t);
         // a refresh restarts the activity: first-time starts counting here
         for b in &mut self.banks {
@@ -1673,7 +1776,172 @@ impl Device {
         self.refsb_rfm[ba as usize] = rfm;
         self.refsb_any = t;
         self.raa_decrement(Some(ba), rfm);
+        if !rfm {
+            self.auto_ecs(t);
+        }
         self.ref_common(t);
+    }
+
+    // ------------------------------------------------------------------ on-die ECC, error check and scrub (4.35, 4.36)
+    /// Code words in one full ECS pass: Table 358 (2^26 at 8 Gb .. 2^29 at 64 Gb), or the `ecs_total_cw` window of the options.
+    pub fn ecs_total(&self) -> u64 {
+        if self.opt.ecs_total_cw != 0 { self.opt.ecs_total_cw } else { (1u64 << 23) * self.cfg.density_gb as u64 }
+    }
+
+    /// tECSint (Table 359) in ps: 86 400 s over the code words of a pass, or the option.
+    pub fn ecs_interval_ps(&self) -> i64 {
+        if self.opt.ecs_interval_ps != 0 {
+            return self.opt.ecs_interval_ps;
+        }
+        // Table 359 as printed (the 24 Gb entry, 0.483 ms, is not 24 h / the Table 358 count of 1.5 x 2^27: the table is used)
+        match self.cfg.density_gb {
+            8 => 1_287_000_000,
+            16 => 644_000_000,
+            24 => 483_000_000,
+            32 => 322_000_000,
+            _ => 161_000_000,
+        }
+    }
+
+    /// The ECS address counter (code word index within the pass).
+    pub fn ecs_index(&self) -> u64 {
+        self.ecs.idx
+    }
+
+    /// Single-bit errors corrected / DUEs seen by reads (not by ECS), for tests.
+    pub fn ecc_read_counts(&self) -> (u64, u64) {
+        (self.ecc_corrected, self.ecc_due)
+    }
+
+    /// Arm a test fault (see [`Fault`]); applied after the next write that completes the code word.
+    pub fn arm_fault(&mut self, f: Fault) {
+        self.faults.push(f);
+    }
+
+    fn apply_faults(&mut self, bank: u32, row: u32) {
+        if self.faults.is_empty() {
+            return;
+        }
+        let mut keep = Vec::with_capacity(self.faults.len());
+        for f in std::mem::take(&mut self.faults) {
+            if f.bank == bank && f.row == row && self.mem.inject_data_flip(bank, row, f.col, f.bit) {
+                continue;
+            }
+            keep.push(f);
+        }
+        self.faults = keep;
+    }
+
+    /// Reset the ECS counters and registers (RESET_n, or MR14 OP[6] = 1, 4.36.1).
+    fn ecs_reset(&mut self) {
+        self.ecs = Ecs { last_auto: NONE, ..Ecs::default() };
+        for ma in 16..=20 {
+            self.mr.r[ma] = 0;
+        }
+    }
+
+    /// One ECS operation: ACT, RD, WR (read-modify-write of the code word at the address counter) and PRE, self-timed (Figure 129).
+    fn ecs_op(&mut self) {
+        let total = self.ecs_total();
+        let cpr = self.mem.cws_per_row() as u64;
+        let rows = 1u64 << self.geo.row_bits;
+        let banks = self.geo.banks() as u64;
+        let idx = self.ecs.idx;
+        let (cw, row, bank) = ecs_address(idx, cpr, rows, banks);
+        let cw_mode = self.mr.r[14] & 0x20 != 0;
+        if self.ecs.dirty {
+            self.ecs.dirty = false;
+            self.v(Rule::ecs_config, "ECS operation after MR14 OP[7]/OP[5] or MR15 OP[3] changed without a reset".to_string());
+        }
+        let ev = self.mem.scrub(bank, row, cw);
+        self.ecs.started = true;
+        if ev != EccEvent::None {
+            self.ecs.row_errs += 1;
+            if cw_mode {
+                self.ecs.ec += 1;
+            }
+        }
+        self.ecs.idx = idx + 1;
+        let row_end = cw as u64 == cpr - 1 || self.ecs.idx >= total;
+        if row_end {
+            // 4.36.3: row mode counts the rows with at least one error; the row with the most code word errors is remembered (strictly greater replaces)
+            if !cw_mode && self.ecs.row_errs > 0 {
+                self.ecs.ec += 1;
+            }
+            if self.ecs.row_errs > self.ecs.best {
+                self.ecs.best = self.ecs.row_errs;
+                self.ecs.best_bank = bank;
+                self.ecs.best_row = row;
+            }
+            self.ecs.row_errs = 0;
+        }
+        if self.ecs.idx >= total {
+            self.ecs_latch();
+        }
+    }
+
+    /// The bank group counter wrapped: load MR20 (EC), MR16-MR19 (EpRC and its row address), reset the counters (4.36.3).
+    fn ecs_latch(&mut self) {
+        const ETC: [u64; 6] = [4, 16, 64, 256, 1024, 4096];
+        let etc = ETC.get((self.mr.r[15] & 7) as usize).copied().unwrap_or(256);
+        let min0 = self.lit("ECS_EC0_min", (etc * self.cfg.density_gb as u64) as i64) as u64;
+        let ec = self.ecs.ec;
+        let mut mr20 = 0u8;
+        for x in 0..8 {
+            let lo = min0 << x;
+            let hi = if x == 7 { u64::MAX } else { 2 * lo - 1 };
+            if ec >= lo && ec <= hi {
+                mr20 |= 1 << x;
+            }
+        }
+        self.mr.r[20] = mr20;
+        // "once the ETC has been exceeded" the EpRC information is loaded as well (4.36.2); below it the registers load 0
+        let (mut m16, mut m17, mut m18, mut m19) = (0u8, 0u8, 0u8, 0u8);
+        if ec >= min0 {
+            [m16, m17, m18] = ecs_row_registers(self.ecs.best_bank, self.ecs.best_row, self.geo.banks_per_group);
+            let retc = self.lit("ECS_RETC", 4) as u64; // Table 363
+            for x in 0..6 {
+                let lo = retc << x;
+                let hi = if x == 5 { u64::MAX } else { 2 * lo - 1 };
+                if self.ecs.best >= lo && self.ecs.best <= hi {
+                    m19 |= 1 << x;
+                }
+            }
+        }
+        self.mr.r[16] = m16;
+        self.mr.r[17] = m17;
+        self.mr.r[18] = m18;
+        self.mr.r[19] = m19;
+        let last = self.ecs.last_auto;
+        let dirty = self.ecs.dirty;
+        self.ecs = Ecs { last_auto: last, started: true, dirty, ..Ecs::default() };
+    }
+
+    /// Automatic ECS (MR14 OP[7] = 0): one operation per tECSint, taken at a REF (4.36.2).
+    fn auto_ecs(&mut self, t: i64) {
+        if self.mr.r[14] & 0x80 != 0 {
+            return;
+        }
+        let iv = self.ecs_interval_ps();
+        if self.ecs.last_auto == NONE || t - self.ecs.last_auto >= iv {
+            self.ecs.last_auto = t;
+            self.ecs_op();
+        }
+    }
+
+    /// Automatic ECS operations of the time in self refresh: MR14 OP[7] = 0 or MR15 OP[3] = 1 (4.36.2), one per tECSint.
+    fn auto_ecs_in_self_refresh(&mut self, t_enter: i64, t_exit: i64) {
+        if self.mr.r[14] & 0x80 != 0 && self.mr.r[15] & 0x08 == 0 {
+            return;
+        }
+        let iv = self.ecs_interval_ps();
+        let n = ((t_exit - t_enter) / iv).clamp(0, 1 << 16);
+        for _ in 0..n {
+            self.ecs_op();
+        }
+        if n > 0 {
+            self.ecs.last_auto = t_exit;
+        }
     }
 
     // ------------------------------------------------------------------ refresh management (4.41)
@@ -1828,8 +2096,9 @@ impl Device {
             m::ENTER_PDA_ENUM => self.pda_enum_mode = true,
             m::EXIT_PDA_ENUM => self.pda_enum_mode = false,
             m::MANUAL_ECS => {
-                if self.mr.r[14] & 0x80 == 0 {
-                    self.v(Rule::state, "manual ECS with MR14 OP[7] = 0".to_string());
+                let manual = self.mr.r[14] & 0x80 != 0;
+                if !manual {
+                    self.v(Rule::ecs_manual, "manual ECS with MR14 OP[7] = 0 (automatic ECS mode)".to_string());
                 }
                 if !state_ok {
                     self.v(Rule::state, "manual ECS with a bank open".to_string());
@@ -1841,6 +2110,9 @@ impl Device {
                     self.v(Rule::tECSc, "manual ECS inside tECSc".to_string());
                 }
                 self.manual_ecs_until = until;
+                if manual && state_ok {
+                    self.ecs_op();
+                }
             }
             m::START_OSC | m::STOP_OSC => {}
             m::ENTER_CATM => {
@@ -2123,12 +2395,13 @@ impl Device {
                 if keep == 0 {
                     continue;
                 }
-                let (ov, ox) = self.mem.read(e.bank, e.row, b);
+                let (ov, ox, _) = self.mem.read_ecc(e.bank, e.row, b);
                 self.mem.write(e.bank, e.row, b, (v & keep) | (ov & !keep), (x & keep) | (ox & !keep));
             } else {
                 self.mem.write(e.bank, e.row, b, v, x);
             }
         }
+        self.apply_faults(e.bank, e.row);
         if anyx {
             self.v(Rule::x_data, "X/Z on DQ or DM_n during a write burst; the cells are stored unknown".to_string());
         }

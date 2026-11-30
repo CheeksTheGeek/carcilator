@@ -106,6 +106,14 @@ pub fn gap(b: &mut Bench, c0: i64, n: i64) {
     b.idle_to(c0 + n);
 }
 
+/// MRR of register `ma`: the register byte from UI 8..15 of DQ0.
+pub fn mr_read(b: &mut Bench, ma: u8) -> u8 {
+    let t = b.mrr(ma);
+    b.idle(100);
+    let u = uis_at(b, t, 16);
+    (8..16).fold(0u8, |a, k| a | (((u[k].0 & 1) as u8) << (k - 8)))
+}
+
 /// `n` ACT / PRE cycles to one bank at the minimum spacing (tRAS, tRC).
 pub fn hammer(b: &mut Bench, bk: BankAddr, n: i64) {
     let (ras, rc) = (b.dev.nck("tRAS"), b.dev.nck("tRC"));

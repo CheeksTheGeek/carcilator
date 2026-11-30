@@ -16,13 +16,6 @@ fn pat(base: u16) -> Vec<u16> {
     (0..16).map(|i| base + i as u16).collect()
 }
 
-/// MRR of register `ma`: the register byte from UI 8..15 of DQ0.
-fn mr_read(b: &mut Bench, ma: u8) -> u8 {
-    let t = b.mrr(ma);
-    b.idle(100);
-    let u = uis_at(b, t, 16);
-    (8..16).fold(0u8, |a, k| a | (((u[k].0 & 1) as u8) << (k - 8)))
-}
 
 // ---------------------------------------------------------------------------------------------------------------- RFM (4.41)
 #[test]

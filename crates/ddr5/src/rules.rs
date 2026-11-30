@@ -127,6 +127,8 @@ rules! {
     tCATM_CS_Exit => ("tCATM_CS_Exit", Feature, "JESD79-5 (2020 Jul) 4.19 Table 312"),
     tCSTM_Entry => ("tCSTM_Entry", Feature, "JESD79-5 (2020 Jul) 4.20 Table 318"),
     tCSTM_Exit_Delay => ("tCSTM_Exit_Delay", Feature, "JESD79-5 (2020 Jul) 4.20 Table 318"),
+    ecs_manual => ("ECS(manual)", Feature, "JESD79-5 (2020 Jul) 4.36 / 4.36.1 (a manual ECS operation needs MR14 OP[7] = 1)"),
+    ecs_config => ("ECS(mode change)", Feature, "JESD79-5 (2020 Jul) 4.36.1 / 4.36.3 (MR14 OP[7], OP[5] and MR15 OP[3] may not change after the first ECS operation unless followed by a reset)"),
     tECSc => ("tECSc", Feature, "JESD79-5 (2020 Jul) 4.36.2 Table 357"),
     rd_train_mode => ("RDTRAIN(mode)", Feature, "JESD79-5 (2020 Jul) 4.17-4.18 (read training only through MRR; CRC disabled)"),
 }

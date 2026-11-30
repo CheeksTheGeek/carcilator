@@ -978,5 +978,12 @@ fn every_rule_has_a_negative_and_an_at_limit_positive_test() {
     println!("{} cases, {} of {} rules covered; missing: {:?}", all.len(), covered.len(), Rule::ALL.len(), missing);
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     assert!(missing.is_empty(), "rules without a case: {missing:?}");
+    // every timing.toml row that names a rule is covered by a case of that rule
+    let uncovered: Vec<_> = gddr5::generated::PARAMS
+        .iter()
+        .filter(|p| matches!(gddr5::rules::classify_param(p.rule), Some(gddr5::rules::Class::Rule(r)) if !covered.contains(&r)))
+        .map(|p| p.name)
+        .collect();
+    assert!(uncovered.is_empty(), "timing rows whose rule has no case: {uncovered:?}");
     let _ = Bits::x(1);
 }

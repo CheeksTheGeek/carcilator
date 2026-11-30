@@ -8,7 +8,7 @@
 # -G sets a testbench parameter at build time (NTXN, SEED, NEG, PD_EVERY, SR_EVERY, REF_MODE, CAPAR, DBI, WPAR, RPAR, MD, QDLY_FS ...).
 # Env: CARC (carcilator binary), CARC_SRC (the Carcilator source tree it was built from: its crates/carcilator-rt is the runtime the
 #      generated model links, and hbm4-carc must name the same one), CPUS (taskset list), CARCILATOR_TARGET_DIR,
-#      HBM4_CARGO_TARGET (cargo target dir of the params tool), TMPDIR, CARGO_JOBS (default 2).
+#      HBM4_CARGO_TARGET (cargo target dir of the params tool), HBM4_TARGET_PREFIX (prefix of the per-build Carcilator target dirs), TMPDIR, CARGO_JOBS (default 2).
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 DIE=$1; HT=$2; RATE=$3; OUT=$4; shift 4
@@ -43,7 +43,7 @@ SHELLARGS=()
 python3 -I "$HERE/tools/hbm4/gen_shell.py" "$DIE" "$HT" "$RATE" --tck "$TCK" --name hbm4_ch "${SHELLARGS[@]}" -o "$OUT/shell.sv"
 unset CARGO_TARGET_DIR
 export CARCILATOR_CODEGEN=native
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/hbm4-$(basename "$OUT")}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/${HBM4_TARGET_PREFIX:-hbm4}-$(basename "$OUT")}
 cd "$OUT"
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal -I"$OUT" -I"$HERE/rtl/hbm4_ref_ctrl" "${GARGS[@]}" "$@" \
   "$OUT/shell.sv" "$HERE/rtl/hbm4_ref_ctrl/hbm4_ref_ctrl.sv" "$HERE/rtl/hbm4_ref_ctrl/$TOP" \

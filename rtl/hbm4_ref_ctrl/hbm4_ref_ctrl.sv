@@ -129,6 +129,7 @@ module hbm4_ref_ctrl #(
   int last_col;                               // hc of the latest column command
   int b_act [0:NB-1];
   int b_idle [0:NB-1];
+  logic b_wra [0:NB-1];   // the bank was closed by a WRITE with auto precharge (its ACT limit is tDAL, not tRP)
   int b_lastrd [0:NB-1];
   int b_wrend [0:NB-1];
   int b_refend [0:NB-1];
@@ -158,6 +159,7 @@ module hbm4_ref_ctrl #(
   int neg;
   int ntxn;
   int trace;
+  int floor_mrs;
 
   function automatic int mx(input int a, input int b); return a > b ? a : b; endfunction
   function automatic int even(input int x); return (x + 1) & ~1; endfunction
@@ -256,7 +258,8 @@ module hbm4_ref_ctrl #(
     tm[8] = (p_last_refpb_b[pc] != b) ? p_last_refpb[pc] + T_TRREFD : 0;
     ntm = 9;
     t = tmax();
-    neg_apply(2, 1, t); neg_apply(4, 3, t); neg_apply(22, 4, t); neg_apply(8, 5, t); neg_apply(7, 6, t); neg_apply(11, 7, t); neg_apply(12, 8, t);
+    if (b_wra[bi(pc, b)]) neg_apply(25, 1, t); else neg_apply(2, 1, t);
+    neg_apply(4, 3, t); neg_apply(22, 4, t); neg_apply(8, 5, t); neg_apply(7, 6, t); neg_apply(11, 7, t); neg_apply(12, 8, t);
     t = even(t);
     row_alloc(t, 3);
     // R1 = [L,H,H,PC,SID0,SID1,BA0..BA3]: bit0 = L, bit1 = H, bit2 = H, bit3 = PC, bit4 = SID0, bit5 = SID1, bits 9:6 = BA
@@ -286,7 +289,7 @@ module hbm4_ref_ctrl #(
     if (trace) $display("C PRE  hc=%0d pc%0d b%0d", t, pc, b);
     put_row(t, {b[3:0], b[5], b[4], pc[0] ? 1'b1 : 1'b0, 3'b001});
     b_open[bi(pc, b)] = 0;
-    b_idle[bi(pc, b)] = even(t + T_TRP);
+    b_idle[bi(pc, b)] = even(t + T_TRP); b_wra[bi(pc, b)] = 0;
     p_last_pre[pc] = t; p_last_cmd[pc] = mx(p_last_cmd[pc], t);
   endtask
 
@@ -308,7 +311,7 @@ module hbm4_ref_ctrl #(
     put_row(t, {6'd0, pc[0] ? 1'b1 : 1'b0, 3'b101});
     any = 0;
     for (int b = 0; b < P_BANKS; b++) if (b_open[bi(pc, b)]) begin
-      b_open[bi(pc, b)] = 0; b_idle[bi(pc, b)] = even(t + T_TRP);
+      b_open[bi(pc, b)] = 0; b_idle[bi(pc, b)] = even(t + T_TRP); b_wra[bi(pc, b)] = 0;
     end
     p_last_pre[pc] = t; p_barrier[pc] = t; p_last_cmd[pc] = mx(p_last_cmd[pc], t);
   endtask
@@ -318,7 +321,7 @@ module hbm4_ref_ctrl #(
     pre = is_wr ? t + 2 * (P_WL + 2 + MR3) : t + 2 * MR5;
     pre = even(mx(pre, b_act[bi(pc, b)] + 2 * MR4));
     b_open[bi(pc, b)] = 0;
-    b_idle[bi(pc, b)] = even(pre + T_TRP);
+    b_idle[bi(pc, b)] = even(pre + T_TRP); b_wra[bi(pc, b)] = is_wr;
   endtask
 
   // one column command; returns t
@@ -436,7 +439,9 @@ module hbm4_ref_ctrl #(
   task automatic do_mrs(input int ma, input int op);
     int t;
     ntm = 0;
-    tm[0] = mx(mx(floor_hc, p_last_cmd[0] + 2), p_last_cmd[1] + 2); tm[1] = last_mrs + T_TMRD; ntm = 2;
+    tm[0] = mx(mx(floor_hc, p_last_cmd[0] + 2), p_last_cmd[1] + 2); tm[1] = 0; ntm = 2;   // tMRD is applied below, apart from the folded terms
+    // NEG 23: only tMRD separates two MRS (tMOD binds the other commands), so the previous MRS's tMOD floor is not part of this one
+    if (neg == 23 && floor_hc == floor_mrs) tm[0] = mx(p_last_cmd[0] + 2, p_last_cmd[1] + 2);
     for (int pc = 0; pc < 2; pc++) begin
       tm[ntm] = p_refab_end[pc]; ntm = ntm + 1;
       tm[ntm] = p_last_rd[pc] + T_RDLAT; ntm = ntm + 1;
@@ -448,7 +453,13 @@ module hbm4_ref_ctrl #(
       if (ntm > 12) begin t = tmax(); ntm = 1; tm[0] = t; end
     end
     t = tmax();
-    neg_apply(23, 1, t);
+    begin   // MRS to MRS: tMRD; NEG 23 makes it one clock short when it alone binds
+      int t_mrd, tn;
+      t_mrd = last_mrs + T_TMRD;
+      tn = mx(t, t_mrd - 2);
+      t = mx(t, t_mrd);
+      if (neg == 23 && even(tn) < even(t)) begin t = tn; n_neg = n_neg + 1; end
+    end
     t = even(t);
     col_alloc(t);
     // C: [L,L,L,MA4,OP5,OP6,OP7,MA0] / [MA1,MA2,MA3,OP0..OP4]
@@ -457,6 +468,7 @@ module hbm4_ref_ctrl #(
     last_mrs = t; last_col = t;
     for (int pc = 0; pc < 2; pc++) begin p_barrier[pc] = t; p_last_cmd[pc] = mx(p_last_cmd[pc], t); end
     floor_hc = mx(floor_hc, t + T_TMOD + ((neg == 18) ? -2 : 2));
+    floor_mrs = floor_hc;
     if (neg == 18) n_neg = n_neg + 1;
   endtask
 
@@ -604,7 +616,7 @@ module hbm4_ref_ctrl #(
       if (raa[i] >= RAAIMT && neg != 15) begin
         do_refpb(pc, b, 1'b1);
         n_rfm = n_rfm;
-      end
+      end else if (raa[i] >= RAAIMT) n_neg = n_neg + 1;   // NEG 15: the RFM is withheld, the next ACT exceeds RAAMMT
       do_act(pc, b, rowi);
     end
     if (is_wr) begin
@@ -670,6 +682,7 @@ module hbm4_ref_ctrl #(
     // hold PDE (R0 LOW) until the exit slot: PDX / SRX is the default RNOP (R0 HIGH) slot at x
     x = even(p + (sr ? T_TCKSR : T_TPD) + 2 + 2 * rnd(8));
     if (neg == 16 && !sr) begin x = even(p + T_TPD); n_neg = n_neg + 1; end
+    if (neg == 26 && sr) begin x = even(p + T_TCKSR); n_neg = n_neg + 1; end
     pd_lo = p + 2; pd_hi = x;
     floor_hc = x + (sr ? T_TXS : T_TXP) + 2;
     if (neg == 13 && !sr) begin floor_hc = x + T_TXP - 2; n_neg = n_neg + 1; end
@@ -684,15 +697,19 @@ module hbm4_ref_ctrl #(
   initial begin
     neg = NEG; ntxn = NTXN;
     if ($value$plusargs("NEG=%d", neg)) begin end
+    if (neg < 0 || neg > 26) begin
+      $display("HBM4: FAIL (unknown NEG id %0d: the controller defines negative runs 1..26)", neg);
+      $finish;
+    end
     if ($value$plusargs("NTXN=%d", ntxn)) begin end
     trace = $test$plusargs("HBM4_TRACE") ? 1 : 0;
     if ($test$plusargs("HBM4_TRACE2")) trace = 2;
     rs = SEED * 12345 + 1;
     n_reads = 0; n_writes = 0; n_refs = 0; n_rfm = 0; n_pd = 0; n_sr = 0; n_mism = 0; n_checks = 0; n_neg = 0; done = 0;
-    wq_i = 0; rq_i = 0; salt_ctr = 0; wl_n = 0; ref_round = 0; last_mrs = -1000000; last_col = 0; floor_hc = 0;
+    wq_i = 0; rq_i = 0; salt_ctr = 0; wl_n = 0; ref_round = 0; last_mrs = -1000000; last_col = 0; floor_hc = 0; floor_mrs = -1;
     for (int i = 0; i < NQ; i++) begin wq_v[i] = 0; rq_v[i] = 0; end
     for (int i = 0; i < 2 * 64 * NROWS * 32; i++) sbv[i] = 0;
-    for (int i = 0; i < NB; i++) begin b_act[i] = -1000000; b_idle[i] = 0; b_lastrd[i] = -1000000; b_wrend[i] = -1000000; b_refend[i] = 0; b_open[i] = 0; b_row[i] = 0; raa[i] = 0; end
+    for (int i = 0; i < NB; i++) begin b_act[i] = -1000000; b_idle[i] = 0; b_wra[i] = 0; b_lastrd[i] = -1000000; b_wrend[i] = -1000000; b_refend[i] = 0; b_open[i] = 0; b_row[i] = 0; raa[i] = 0; end
     for (int p = 0; p < 2; p++) begin
       for (int g = 0; g < 16; g++) p_last_bg[p][g] = -1000000;
       for (int g = 0; g < 4; g++) begin p_hist[p][g] = -1000000; p_set_cnt[p][g] = 0; end

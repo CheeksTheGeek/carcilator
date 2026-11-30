@@ -55,7 +55,10 @@ fn per_rate_ac_timings_match_toml() {
         assert_eq!(t.tih_fs, (param("tIH", &g, "min") * 1000.0) as u64, "tIH {rate}");
         assert_eq!(t.tcipw_fs, (param("tCIPW", &g, "min") * 1000.0) as u64, "tCIPW {rate}");
         assert_eq!(t.tck_min_fs, (param("tCK", &g, "min") * 1_000_000.0).round() as u64, "tCK {rate}");
-        assert_eq!(t.twdqs_min_fs, (param("tWDQS", &g, "min") * 1_000_000.0).round() as u64, "tWDQS {rate}");
+        // the printed tWDQS(min) is rounded to 3 decimals; the model never asks for more than the half period of the bin's nominal clock
+        let printed = (param("tWDQS", &g, "min") * 1_000_000.0).round() as u64;
+        assert_eq!(t.twdqs_min_fs, printed.min(Config::tck_of_rate(rate) / 2), "tWDQS {rate}");
+        assert!(printed - t.twdqs_min_fs <= 1000, "tWDQS {rate}: the printed value is at most 1 ps above the half period");
         assert!(c.tck_fs >= t.tck_min_fs, "nominal tCK at {rate} is below the minimum");
         // UI is a quarter clock; the tDIVW / tDIPW fractions of §10 Table 107
         assert_eq!(t.ui_fs, c.tck_fs / 4);
@@ -299,4 +302,35 @@ fn mode_register_legality_matrix() {
     assert_eq!(chk(8, 0xc0), Some(Rule::mr_reserved));
     assert_eq!(chk(16, 0), Some(Rule::mr_reserved));
     assert_eq!(chk(10, 0x08), Some(Rule::mr_reserved));
+}
+
+/// The lattice argument of docs/ref/hbm4/mutation-report.md: ACT, REF, RD, WR, MRS, PDE and PDX start only on RISING edges, so the distance
+/// between two of them is an even number of half clocks, and a limit of an even number of half clocks cannot be undershot by one half clock.
+/// Every spacing limit in that class is even at every data rate and stack (a limit that can be odd, those with PRE on a falling edge, is not
+/// in the list).
+#[test]
+fn lattice_limits_are_even_at_every_rate_and_stack() {
+    let mut odd_somewhere = [false; 4];
+    for stack in Stack::ALL {
+        for rate in [4800u32, 5200, 5600, 6000, 6400, 6800, 7200, 7600, 8000] {
+            let c = cfg_of(stack, rate);
+            let t = Timings::resolve(&c, c.tck_fs);
+            let even = [
+                ("trc", t.trc), ("tras_max", t.tras_max), ("trcdrd", t.trcdrd), ("trcdwr", t.trcdwr), ("trrdl", t.trrdl), ("trrds", t.trrds),
+                ("tfaw", t.tfaw), ("tppd", t.tppd), ("tccdl", t.tccdl), ("tccds", t.tccds), ("tccdr", t.tccdr), ("twtrl", t.twtrl),
+                ("twtrs", t.twtrs), ("trfcab", t.trfcab), ("trfcpb", t.trfcpb), ("trrefd", t.trrefd), ("tmod", t.tmod), ("tmrd", t.tmrd),
+                ("tcpded", t.tcpded), ("tckpde", t.tckpde), ("tckpdx", t.tckpdx), ("tcksre", t.tcksre), ("tcksrx", t.tcksrx), ("txp", t.txp),
+                ("txs", t.txs), ("txsmrs", t.txsmrs), ("txsmrsf", t.txsmrsf), ("tpd", t.tpd), ("tcksr", t.tcksr), ("tdrfm2pre", t.tdrfm2pre),
+                ("trraasrf", t.trraasrf), ("tparac", t.tparac), ("tpardq", t.tpardq), ("tdrfm_per_row", t.tdrfm_per_row),
+            ];
+            for (n, v) in even {
+                assert_eq!(v % 2, 0, "{n} = {v} half clocks at {stack:?} {rate}");
+            }
+            for (i, v) in [t.tras, t.trtp, t.trp, t.twr].into_iter().enumerate() {
+                odd_somewhere[i] |= v % 2 == 1;
+            }
+        }
+    }
+    // the limits that PRE (rising or falling) takes part in are odd somewhere: they are pinned from both sides, not by this argument
+    assert_eq!(odd_somewhere, [true; 4]);
 }

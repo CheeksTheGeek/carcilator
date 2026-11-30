@@ -150,7 +150,7 @@ impl Device {
             if self.mode == Mode::Normal {
                 // hold: a change within tIH after a sampling edge
                 let tih = self.t.tih_fs;
-                let tih = (tih as i64 + if cfg!(feature = "mutation") { 1000 * self.mut_fs("tIH") } else { 0 }).max(0) as u64;
+                let tih = (tih as i64 + 1000 * self.mut_fs("tIH")).max(0) as u64;
                 let bad = self.ca_samples.iter().any(|(s, _)| now > *s && now - *s < tih || now == *s && false);
                 if bad {
                     self.report(Rule::tIH, None, format!("command/address pin changed < tIH ({tih} fs) after a CK edge"));
@@ -187,12 +187,9 @@ impl Device {
         // clock restart after a stop inside power-down / self refresh: valid clocks needed (tCKPDE / tCKSRE checked at stop, tCKPDX / tCKSRX at exit)
         if self.mode == Mode::Normal || !shallow {
             // setup
-            if now - self.ca_change_t < self.t.tis_fs && self.ca_change_t != 0 {
-                let w = self.t.tis_fs;
-                let need = if cfg!(feature = "mutation") { (w as i64 + 1000 * self.mut_fs("tIS")).max(0) as u64 } else { w };
-                if now - self.ca_change_t < need {
-                    self.report(Rule::tIS, None, format!("command/address changed {} fs before the CK edge < tIS {need} fs", now - self.ca_change_t));
-                }
+            let need = (self.t.tis_fs as i64 + 1000 * self.mut_fs("tIS")).max(0) as u64;
+            if now - self.ca_change_t < need && self.ca_change_t != 0 {
+                self.report(Rule::tIS, None, format!("command/address changed {} fs before the CK edge < tIS {need} fs", now - self.ca_change_t));
             }
             self.ca_samples.push_back((now, self.hc));
         }
@@ -271,7 +268,7 @@ impl Device {
         }
         if p.r.get(0) == Some(true) && p.r.field(0, 4) == Bits::known(0b1111) {
             // PDX: the end of the initialization power-down
-            let (_, init3) = self.cfg.options.fast_init.unwrap_or((0, crate::generated::TINIT3_MS as u64 * 1_000_000_000_000));
+            let init3 = self.lit_fs("tINIT3", self.cfg.options.fast_init.map_or(crate::generated::TINIT3_MS as u64 * 1_000_000_000_000, |f| f.1));
             let since = now - self.init_t0_fs;
             if since < init3 {
                 self.report(Rule::tINIT3, None, format!("PDX {since} fs after RESET_n HIGH < tINIT3 {init3} fs"));
@@ -714,6 +711,12 @@ impl Device {
             self.need_hc_c(Rule::tWR, cmd, wr_end, twr, b, "write data end to PRE");
             if drfm_cap.is_some_and(|c| Some(c) != act_hc) {
                 self.need_hc_c(Rule::tDRFM2PRE, cmd, drfm_cap, d2p, b, "DRFM capture ACT to PRE");
+            }
+            // tRAS(max): the lazy scan on rising edges cannot see a PRE on the falling edge right after the limit
+            let tras_max = self.lit("tRAS_max", self.t.tras_max);
+            if act_hc.is_some_and(|a| hc > a + tras_max) && !self.pcs[pc].banks[bank as usize].open_reported {
+                self.pcs[pc].banks[bank as usize].open_reported = true;
+                self.report_cmd(Rule::tRAS_max, Some(cmd), b, "row open longer than 9 x tREFI".into());
             }
         } else if !self.pcs[pc].banks[bank as usize].ap && !all {
             // precharging an idle bank is allowed (Table 36 note 3)

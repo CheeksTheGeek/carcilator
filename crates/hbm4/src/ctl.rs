@@ -220,7 +220,7 @@ impl Device {
         if !self.init_first_mrs_done {
             if let Some(p) = self.init_pdx_t {
                 let need = crate::generated::TINIT5_NS as u64 * 1_000_000;
-                self.need_fs_c(Rule::tINIT5, cmd, Some(p), self.lit("tINIT5", need), "PDX to the first MRS");
+                self.need_fs_c(Rule::tINIT5, cmd, Some(p), self.lit_fs("tINIT5", need), "PDX to the first MRS");
             }
             self.init_first_mrs_done = true;
         }

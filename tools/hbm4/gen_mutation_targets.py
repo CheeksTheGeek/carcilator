@@ -17,9 +17,15 @@ L = []
 fields = re.findall(r'"(\w+)"', timing[timing.index("pub const MUTABLE"):])
 for f in fields:
     L.append(f"{f}|min|t:{f}")
-for m in re.finditer(r'^\s+\w+ => \("([^"]+)", Core,', rules, re.M):
-    L.append(f"{m.group(1)}|min|rule:{m.group(1)}")
-lits = sorted(set(re.findall(r'self\.lit\("([\w()]+)"', src)))
+# `rule:` targets exist only for the limits that pass through need_hc / need_fs / mut_fs (every other numeric limit is a Timings field or a
+# `lit:` key); the mutation run reports any `rule:` target whose marker never fires as `na`, which must stay at zero.
+HOOKED = """tACTPDE tCCDL tCCDR tCCDS tCKSR tDCMM tDRFM2PRE tFAW tIH tINIT5 tIS tMOD tMRD tMRSPDE tPD tPPD tPRPDEF tPRPDER tRAS tRC tRCDRD
+tRCDWR tRDMRS tRDPDE tRDSRE tREFPBPDE tREFPDE tRFCpb tRRDL tRRDS tRREFD tRTP tRTW tWR tWRAPDE tWRASRE tWRMRS tWRPDE tWRSRE tWTRL tWTRS""".split()
+names = {m.group(1) for m in re.finditer(r'^\s+\w+ => \("([^"]+)", Core,', rules, re.M)} | {"tIH", "tIS"}
+for r in HOOKED:
+    assert r in names, r
+    L.append(f"{r}|min|rule:{r}")
+lits = sorted(set(re.findall(r'self\.lit(?:_fs)?\("([\w()]+)"', src)))
 for k in lits:
     L.append(f"{k}|min|lit:{k}")
 open(f"{root}/tools/hbm4/mutation-targets.txt", "w").write("\n".join(L) + "\n")

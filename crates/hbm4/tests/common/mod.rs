@@ -102,6 +102,8 @@ pub struct H {
     pub ca_lead: Option<u64>,
     /// Half cycles whose APAR is inverted (a CA parity error).
     pub bad_par: Vec<u64>,
+    /// Phase steps of the clock grid: from half cycle `.0` on every edge is `.1` fs later than before (see [`H::phase_from`]).
+    pub offs: Vec<(u64, i64)>,
 }
 
 pub fn cfg(stack: Stack, rate: u32) -> Config {
@@ -142,7 +144,27 @@ impl H {
             xrow: vec![],
             ca_lead: None,
             bad_par: vec![],
+            offs: vec![],
         }
+    }
+
+    /// Move edge `x` (and every later edge) to exactly `t` fs by spreading the shift evenly over the half cycles `from + 1 ..= x`, so no single clock
+    /// period or pulse width changes by more than a few ps per half cycle. Must be called before the harness generates edge `from + 1`.
+    pub fn place_edge(&mut self, from: u64, x: u64, t: u64) {
+        assert!(x > from && from + 1 >= self.next_hc, "edges {from}..{x} already generated");
+        let total = t as i64 - self.edge(x) as i64;
+        let n = (x - from) as i64;
+        for k in 1..=n {
+            let step = total * k / n - total * (k - 1) / n;
+            self.offs.push((from + k as u64, step));
+        }
+    }
+
+    /// Move edge `hc` (and with it every later edge of the grid) to exactly `t` fs. Must be called before the harness generates edge `hc`.
+    pub fn phase_from(&mut self, hc: u64, t: u64) {
+        assert!(hc >= self.next_hc, "edge {hc} was already generated");
+        let cur = self.edge(hc);
+        self.offs.push((hc, t as i64 - cur as i64));
     }
 
     /// Change the clock period from the next undelivered edge on.
@@ -160,7 +182,8 @@ impl H {
 
     /// Time of CK edge `hc` (even = rising).
     pub fn edge(&self, hc: u64) -> u64 {
-        self.t0.wrapping_add(hc * (self.tck / 2))
+        let shift: i64 = self.offs.iter().filter(|(f, _)| *f <= hc).map(|(_, d)| *d).sum();
+        self.t0.wrapping_add(hc * (self.tck / 2)).wrapping_add_signed(shift)
     }
 
     fn apply(&mut self, c: Chg) {

@@ -43,6 +43,10 @@ one() {
   if [ -z "$k" ]; then run "$core" "$full" chk unreachable_limits_are_silent_at_the_earliest_legal_position; k=$(grep -v '^$' <<<"$RES"); fi
   if [ -n "$k" ]; then echo -e "$label\t$full\tkilled\t$(tr '\n' ' ' <<<"$k")"; return; fi
   RES=""
+  run "$core" "$full" chk rule_cases_at_other_rates
+  k=$(grep -v '^$' <<<"$RES")
+  if [ -n "$k" ]; then echo -e "$label\t$full\tkilled-stage2\t$(tr '\n' ' ' <<<"$k")"; return; fi
+  RES=""
   for b in "${!BIN[@]}"; do
     [ "$b" = chk ] && continue
     run "$core" "$full" "$b"

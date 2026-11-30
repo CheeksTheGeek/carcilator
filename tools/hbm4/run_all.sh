@@ -15,7 +15,7 @@ NTXN=${NTXN:-4000}
 NEG_NTXN=${NEG_NTXN:-4000}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 # +NEG id : rule name as the device prints it
-NEG_RULES=${NEG_RULES:-"1:tRCDRD 2:tRP 3:tRAS 4:tRRDL 5:tCCDL 6:tWTRL 7:tRFCab 8:tFAW 9:tWR 10:tRTP 11:tRFCpb 12:tRREFD 13:tXP 14:tRTW 15:RAAMMT 16:tPD 17:tXS 18:tMOD 19:tCCDS 20:tRCDWR 21:tCCDR 22:tRRDS 23:tMRD 24:tWTRS"}
+NEG_RULES=${NEG_RULES:-"1:tRCDRD 2:tRP 3:tRAS 4:tRRDL 5:tCCDL 6:tWTRL 7:tRFCab 8:tFAW 9:tWR 10:tRTP 11:tRFCpb 12:tRREFD 13:tXP 14:tRTW 15:RAAMMT 16:tPD 17:tXS 18:tMOD 19:tCCDS 20:tRCDWR 21:tCCDR 22:tRRDS 23:tMRD 24:tWTRS 25:tDAL 26:tCKSR"}
 fail=0
 COMMON=(-G PD_EVERY=3 -G SR_EVERY=4)
 
@@ -39,7 +39,7 @@ run_neg() {   # run_neg <dir> <neg id> <rule>
   timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN=$NEG_NTXN +NEG=$n > "$d.neg$n.log" 2>&1
   rules=$(grep -o 'HBM4 [A-Za-z_()0-9]* violated' "$d.neg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
   applied=$(grep -o 'neg-applied [0-9]*' "$d.neg$n.log" | head -1)
-  if [ "$rules" = "$rule " ]; then echo "negative NEG=$n $rule: reported exactly $rules(device), $applied: $(grep -m1 'HBM4 VIOLATION' "$d.neg$n.log" | cut -c1-190)"
+  if [ "$rules" = "$rule " ] && [ "${applied:-neg-applied 0}" != "neg-applied 0" ]; then echo "negative NEG=$n $rule: reported exactly $rules(device), $applied: $(grep -m1 'HBM4 VIOLATION' "$d.neg$n.log" | cut -c1-190)"
   else echo "negative NEG=$n $rule: WRONG rule set: '$rules' ($applied, see $d.neg$n.log)"; fail=1; fi
 }
 
@@ -63,6 +63,10 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
   d=$S/g24_h8_6400
   if build "$d" 24 8 6400 "${COMMON[@]}"; then
     for r in $NEG_RULES; do run_neg "$d" "${r%%:*}" "${r##*:}"; done
+    # the gate must reject an id the controller does not define: no PASS line, an explicit FAIL, never a silent clean run
+    timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN=50 +NEG=99 > "$d.neg99.log" 2>&1
+    if grep -q 'HBM4: FAIL (unknown NEG id 99' "$d.neg99.log" && ! grep -q '^HBM4: PASS' "$d.neg99.log"; then echo "negative NEG=99 (bogus id): rejected by the controller"
+    else echo "negative NEG=99 (bogus id): NOT rejected (see $d.neg99.log)"; fail=1; fi
   else echo "negative runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
 exit $fail

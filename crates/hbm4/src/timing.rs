@@ -164,7 +164,9 @@ impl Timings {
             tih_fs: g::TIS_PS[bin] as u64 * 1000,
             tcipw_fs: g::TCIPW_PS[bin] as u64 * 1000,
             tck_min_fs: g::TCK_MIN_PS[bin] as u64 * 1000,
-            twdqs_min_fs: g::TWDQS_MIN_FS[bin] as u64,
+            // the printed tWDQS(min) is the half of tCK(min) rounded to 3 decimals (0.385 ns for 5.2 Gbps, the half of 0.7692 ns): the nominal
+            // clock of the data rate must not violate it
+            twdqs_min_fs: (g::TWDQS_MIN_FS[bin] as u64).min(Config::tck_of_rate(cfg.rate_mbps) / 2),
             tdqss_fs: (200_000u64).min(tck * g::TDQSS_REL_X1000 as u64 / 1000),
             tdivw_fs: tck / 4 * g::TDIVW_X1000 as u64 / 1000,
             tdipw_fs: tck / 4 * g::TDIPW_X1000 as u64 / 1000,
@@ -224,7 +226,6 @@ impl Timings {
             "trfcab" => self.trfcab = add(self.trfcab, d),
             "trfcpb" => self.trfcpb = add(self.trfcpb, d),
             "trrefd" => self.trrefd = add(self.trrefd, d),
-            "trefi" => self.trefi = add(self.trefi, d),
             "tmod" => self.tmod = add(self.tmod, d),
             "tmrd" => self.tmrd = add(self.tmrd, d),
             "tcpded" => self.tcpded = add(self.tcpded, d),
@@ -237,7 +238,6 @@ impl Timings {
             "txsmrs" => self.txsmrs = add(self.txsmrs, d),
             "txsmrsf" => self.txsmrsf = add(self.txsmrsf, d),
             "tpd" => self.tpd = add(self.tpd, d),
-            "tpd_max" => self.tpd_max = add(self.tpd_max, d),
             "tcksr" => self.tcksr = add(self.tcksr, d),
             "tdrfm2pre" => self.tdrfm2pre = add(self.tdrfm2pre, d),
             "trraasrf" => self.trraasrf = add(self.trraasrf, d),
@@ -259,17 +259,16 @@ impl Timings {
             "twr_fs" => self.twr_fs = add(self.twr_fs, 1000 * d),
             "trtp_fs" => self.trtp_fs = add(self.trtp_fs, 1000 * d),
             "tras_fs" => self.tras_fs = add(self.tras_fs, 1000 * d),
-            "tosca_fs" => self.tosca_fs = add(self.tosca_fs, 1000 * d),
             "tdcmm_fs" => self.tdcmm_fs = add(self.tdcmm_fs, 1000 * d),
+            "trefi_fs" => self.trefi_fs = add(self.trefi_fs, 1000 * d),
             "twpre1" => self.twpre1 = add(self.twpre1 as u64, d) as u32,
             "twpre2" => self.twpre2 = add(self.twpre2 as u64, d) as u32,
             "twpst1" => self.twpst1 = add(self.twpst1 as u64, d) as u32,
             "twpst2" => self.twpst2 = add(self.twpst2 as u64, d) as u32,
-            "trpre" => self.trpre = add(self.trpre as u64, d) as u32,
             _ => return false,
         }
         true
     }
-    /// The names `mutate` accepts.
-    pub const MUTABLE: &'static [&'static str] = &["trc", "tras", "tras_max", "trcdrd", "trcdwr", "trrdl", "trrds", "tfaw", "trtp", "trp", "twr", "tppd", "tccdl", "tccds", "tccdr", "twtrl", "twtrs", "trfcab", "trfcpb", "trrefd", "trefi", "tmod", "tmrd", "tcpded", "tckpde", "tckpdx", "tcksre", "tcksrx", "txp", "txs", "txsmrs", "txsmrsf", "tpd", "tpd_max", "tcksr", "tdrfm2pre", "trraasrf", "tparac", "tpardq", "tdrfm_per_row", "tis_fs", "tih_fs", "tcipw_fs", "tck_min_fs", "twdqs_min_fs", "tdqss_fs", "tdivw_fs", "tdipw_fs", "wdqs2dq_i_fs", "wdqs2dq_o_max_fs", "wdqs2dq_i_min_fs", "trp_fs", "twr_fs", "trtp_fs", "tras_fs", "tosca_fs", "tdcmm_fs", "twpre1", "twpre2", "twpst1", "twpst2", "trpre", ];
+    /// The names `mutate` accepts: every limit the checker reads (fields only tests read, such as the half-clock `trefi` / `tpd_max` and the unchecked `tosca_fs` / `trpre`, are left out).
+    pub const MUTABLE: &'static [&'static str] = &["trc", "tras", "tras_max", "trcdrd", "trcdwr", "trrdl", "trrds", "tfaw", "trtp", "trp", "twr", "tppd", "tccdl", "tccds", "tccdr", "twtrl", "twtrs", "trfcab", "trfcpb", "trrefd", "tmod", "tmrd", "tcpded", "tckpde", "tckpdx", "tcksre", "tcksrx", "txp", "txs", "txsmrs", "txsmrsf", "tpd", "tcksr", "tdrfm2pre", "trraasrf", "tparac", "tpardq", "tdrfm_per_row", "tis_fs", "tih_fs", "tcipw_fs", "tck_min_fs", "twdqs_min_fs", "tdqss_fs", "tdivw_fs", "tdipw_fs", "wdqs2dq_i_fs", "wdqs2dq_o_max_fs", "wdqs2dq_i_min_fs", "trp_fs", "twr_fs", "trtp_fs", "tras_fs", "tdcmm_fs", "trefi_fs", "twpre1", "twpre2", "twpst1", "twpst2", ];
 }

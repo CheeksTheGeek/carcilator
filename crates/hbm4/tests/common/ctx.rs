@@ -5,6 +5,16 @@
 use super::*;
 use hbm4::*;
 
+thread_local! {
+    /// The data rate the scenario contexts are built at (6400 unless a test sweeps the rates).
+    pub static RATE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The data rate of the scenario contexts.
+pub fn rate() -> u32 {
+    RATE.with(|r| r.get()).unwrap_or(6400)
+}
+
 pub const WL: u64 = 6;
 pub const RL: u64 = 20;
 
@@ -23,7 +33,7 @@ pub fn ctx_with(stack: Stack, rate: u32) -> Ctx {
 }
 
 pub fn ctx_lat(wl: u64, rl: u64) -> Ctx {
-    ctx_full(Stack::G24H8, 6400, wl, rl, 0, 0)
+    ctx_full(Stack::G24H8, rate(), wl, rl, 0, 0)
 }
 
 pub fn ctx_full(stack: Stack, rate: u32, wl: u64, rl: u64, pl: u64, mr0: u64) -> Ctx {
@@ -32,7 +42,7 @@ pub fn ctx_full(stack: Stack, rate: u32, wl: u64, rl: u64, pl: u64, mr0: u64) ->
 
 /// A ready context with options changed by `f`.
 pub fn ctx_opt(f: impl FnOnce(&mut Options)) -> Ctx {
-    ctx_cfg(cfg_with(Stack::G24H8, 6400, Variant::Hbm4, f), WL, RL, 0, 0)
+    ctx_cfg(cfg_with(Stack::G24H8, rate(), Variant::Hbm4, f), WL, RL, 0, 0)
 }
 
 pub fn ctx_cfg(c: Config, wl: u64, rl: u64, pl: u64, mr0: u64) -> Ctx {
@@ -48,7 +58,7 @@ pub fn ctx_cfg(c: Config, wl: u64, rl: u64, pl: u64, mr0: u64) -> Ctx {
 }
 
 pub fn ctx() -> Ctx {
-    ctx_with(Stack::G24H8, 6400)
+    ctx_with(Stack::G24H8, rate())
 }
 
 impl Ctx {

@@ -76,7 +76,7 @@ module tb;
       $display("HBM4: PASS (%0d reads checked, %0d beats, %0d writes, %0d refreshes, %0d RFM, %0d power-downs, %0d self refreshes, neg-applied %0d)",
                n_reads, n_checks, n_writes, n_refs, n_rfm, n_pd, n_sr, n_neg);
     else
-      $display("HBM4: FAIL (%0d mismatches, %0d beats checked, %0d reads)", n_mism, n_checks, n_reads);
+      $display("HBM4: FAIL (%0d mismatches, %0d beats checked, %0d reads, neg-applied %0d)", n_mism, n_checks, n_reads, n_neg);
     $finish;
   end
 endmodule

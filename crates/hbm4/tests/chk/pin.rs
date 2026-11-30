@@ -13,11 +13,11 @@ fn c_tck(c: &mut Ctx, bad: bool) {
     c.finish(40);
 }
 fn c_tch(c: &mut Ctx, bad: bool) {
-    c.h.high_fs = Some(c.t.tck_fs * 45 / 100 - bad as u64);
+    c.h.high_fs = Some((c.t.tck_fs * 45).div_ceil(100) - bad as u64);
     c.finish(40);
 }
 fn c_tcl(c: &mut Ctx, bad: bool) {
-    c.h.high_fs = Some(c.t.tck_fs - (c.t.tck_fs * 45 / 100 - bad as u64));
+    c.h.high_fs = Some(c.t.tck_fs - ((c.t.tck_fs * 45).div_ceil(100) - bad as u64));
     c.finish(40);
 }
 fn c_tis(c: &mut Ctx, bad: bool) {
@@ -52,7 +52,7 @@ fn c_twdqs(c: &mut Ctx, bad: bool) {
 }
 fn c_twdqs_duty(c: &mut Ctx, bad: bool) {
     let p = c.t.tck_fs / 2;
-    wdqs_pulses(c, p, p * 45 / 100 - bad as u64, 5);
+    wdqs_pulses(c, p, (p * 45).div_ceil(100) - bad as u64, 5);
 }
 fn c_x_clock(c: &mut Ctx, bad: bool) {
     if bad {
@@ -71,7 +71,7 @@ fn c_x_reset(c: &mut Ctx, bad: bool) {
 
 // ------------------------------------------------------------------ power-up and reset
 fn init_ctx(opt: impl FnOnce(&mut hbm4::Options), f: impl FnOnce(&mut H, &mut InitP)) -> (Ctx, u64) {
-    let mut h = H::new(cfg_with(Stack::G24H8, 6400, Variant::Hbm4, opt));
+    let mut h = H::new(cfg_with(Stack::G24H8, rate(), Variant::Hbm4, opt));
     let mut p = h.default_init_p();
     f(&mut h, &mut p);
     let pdx = h.init_p(&p);
@@ -114,11 +114,13 @@ fn c_tinit5(c: &mut Ctx, bad: bool) {
 fn c_init_incomplete(c: &mut Ctx, bad: bool) {
     let (n, _) = init_ctx(|o| o.fast_init = Some((200_000_000, 1)), |_, p| p.pdx_edge = Some(12));
     *c = n;
+    // the first MRS comes tINIT5 (200 ns) after PDX, 20 clocks of margin; the ACT 70 clocks later
+    let m = 2 * (200_000_000 / c.t.tck_fs + 22);
     if !bad {
-        c.mrs(2 * 330, 15, 0);
+        c.mrs(m, 15, 0);
     }
-    c.act(2 * 400, 0, 3);
-    c.finish(2 * 400 + 100);
+    c.act(m + 140, 0, 3);
+    c.finish(m + 240);
 }
 fn c_tpw_reset(c: &mut Ctx, bad: bool) {
     c.finish(40);

@@ -16,12 +16,14 @@ pub struct InitP {
     pub rc_hold_fs: u64,
     /// PDX at this rising edge index (None: the first rising edge at or after RESET_n HIGH + tINIT3).
     pub pdx_edge: Option<u64>,
+    /// Place the PDX edge at exactly this time (fs); the edges before it are stretched or squeezed by a few ps each.
+    pub pdx_fs: Option<u64>,
 }
 
 impl H {
     pub fn default_init_p(&self) -> InitP {
         let (low, _) = self.dev.config().options.fast_init.unwrap();
-        InitP { low_fs: low + 10_000_000, ck_quiet_fs: None, rc_hold_fs: 2 * self.tck, pdx_edge: None }
+        InitP { low_fs: low + 10_000_000, ck_quiet_fs: None, rc_hold_fs: 2 * self.tck, pdx_edge: None, pdx_fs: None }
     }
 
     /// Power-up with the given parameters; returns the half-cycle of the PDX edge.
@@ -60,6 +62,9 @@ impl H {
                 hc
             }
         };
+        if let Some(t) = p.pdx_fs {
+            self.place_edge(0, pdx_hc, t);
+        }
         for hc in 0..pdx_hc {
             self.row.insert(hc, R_PDE);
             self.col.insert(hc, (C_CNOP, 0));

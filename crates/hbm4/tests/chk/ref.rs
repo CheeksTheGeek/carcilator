@@ -83,7 +83,7 @@ fn c_rfm_level(c: &mut Ctx, bad: bool) {
 }
 
 fn drfm_ctx() -> Ctx {
-    ctx_full(hbm4::Stack::G24H8, 6400, WL, RL, 0, 0x08)
+    ctx_full(hbm4::Stack::G24H8, rate(), WL, RL, 0, 0x08)
 }
 
 fn c_drfm_row(c: &mut Ctx, bad: bool) {
@@ -196,7 +196,7 @@ fn c_toscal(c: &mut Ctx, bad: bool) {
 
 fn c_tdcmm(c: &mut Ctx, bad: bool) {
     c.mrs(2, 6, 0x52);
-    let hold = (c.t.tdcmm_fs).div_ceil(c.t.tck_fs / 2);
+    let hold = even((c.t.tdcmm_fs).div_ceil(c.t.tck_fs / 2));
     c.mrs(2 + hold - 2 * bad as u64, 6, 0x12);
     c.finish(2 + hold + 100);
 }
@@ -211,7 +211,7 @@ fn c_ecs(c: &mut Ctx, bad: bool) {
 }
 
 fn c_sphbm4(c: &mut Ctx, bad: bool) {
-    *c = ctx_cfg(cfg_with(hbm4::Stack::G24H8, 6400, Variant::Sphbm4Hbi, |_| {}), WL, RL, 0, 0);
+    *c = ctx_cfg(cfg_with(hbm4::Stack::G24H8, rate(), Variant::Sphbm4Hbi, |_| {}), WL, RL, 0, 0);
     c.mrs(2, 0, if bad { 0x02 } else { 0x00 });
     c.finish(100);
 }

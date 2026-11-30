@@ -209,24 +209,38 @@ fn base_cases() -> Vec<Case> {
 }
 
 fn run(cs: &[Case]) -> (Vec<String>, BTreeSet<Rule>) {
+    run_with(cs, false, &[])
+}
+
+/// `sweep`: a shadow rule listed for a case MAY fire (at another rate it need not); `skip`: rules whose at-limit case is built on the 6.4 Gbps
+/// half-clock lattice and whose picosecond limit `tests/exact.rs` pins instead.
+fn run_with(cs: &[Case], sweep: bool, skip: &[Rule]) -> (Vec<String>, BTreeSet<Rule>) {
     let mut fails = vec![];
     let mut covered = BTreeSet::new();
     for (rule, shadows, f) in cs {
+        if skip.contains(rule) {
+            continue;
+        }
         let mut good = ctx();
-        f(&mut good, false);
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut good, false)));
+        let mut bad = ctx();
+        let ran_bad = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut bad, true)));
+        if ran.is_err() || ran_bad.is_err() {
+            fails.push(format!("{}: the scenario cannot be built at this rate (a limit is not on the lattice it assumes)", rule.name()));
+            continue;
+        }
         let g: Vec<String> = good.violations();
         if !g.is_empty() {
             fails.push(format!("{}: at-limit run reported {:?}", rule.name(), g));
         }
-        let mut bad = ctx();
-        f(&mut bad, true);
         let names: BTreeSet<Rule> = bad.h.viol.iter().map(|v| v.rule).collect();
         if !names.contains(rule) {
             fails.push(format!("{}: negative run did not report it; got {:?}", rule.name(), bad.violations()));
         }
         let mut want: BTreeSet<Rule> = shadows.iter().copied().collect();
         want.insert(*rule);
-        if names != want {
+        let ok = if sweep { names.is_subset(&want) } else { names == want };
+        if !ok {
             fails.push(format!("{}: negative run reported {:?}, expected exactly {:?}: {:?}", rule.name(), names.iter().map(|r| r.name()).collect::<Vec<_>>(), want.iter().map(|r| r.name()).collect::<Vec<_>>(), bad.violations()));
         }
         covered.insert(*rule);
@@ -238,6 +252,20 @@ fn run(cs: &[Case]) -> (Vec<String>, BTreeSet<Rule>) {
 fn rule_cases() {
     let (fails, _) = run(&cases());
     assert!(fails.is_empty(), "\n{}", fails.join("\n"));
+}
+
+/// The same cases at the other data rates: limits whose parity or rounding differs with the clock (odd tRP / tWR / tRTP, tRTW rounding) are
+/// tested where they differ, not only at 6.4 Gbps.
+#[test]
+fn rule_cases_at_other_rates() {
+    let mut all = vec![];
+    for rate in [4800u32, 5200, 5600, 6000, 6800, 7200, 7600, 8000] {
+        RATE.with(|r| r.set(Some(rate)));
+        let (fails, _) = run_with(&cases(), true, &[Rule::tINIT3, Rule::tINIT5, Rule::tPD_max, Rule::tREFI_post]);
+        all.extend(fails.into_iter().map(|f| format!("{rate}: {f}")));
+    }
+    RATE.with(|r| r.set(None));
+    assert!(all.is_empty(), "\n{}", all.join("\n"));
 }
 
 #[test]

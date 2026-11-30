@@ -440,6 +440,17 @@ impl Device {
         v
     }
 
+    /// A literal limit in fs: the mutation offsets it by whole picoseconds.
+    #[cfg(feature = "mutation")]
+    pub(crate) fn lit_fs(&self, key: &str, v: u64) -> u64 {
+        (v as i64 + 1000 * crate::mutation::lit_delta(key)).max(0) as u64
+    }
+
+    #[cfg(not(feature = "mutation"))]
+    pub(crate) fn lit_fs(&self, _key: &str, v: u64) -> u64 {
+        v
+    }
+
     pub(crate) fn tck(&self) -> u64 {
         self.t.tck_fs
     }
@@ -526,9 +537,9 @@ impl Device {
         }
         let first = !self.powered_once;
         let (need, rule) = if first {
-            (self.cfg.options.fast_init.map_or(crate::generated::TINIT1_US as u64 * 1_000_000_000, |f| f.0), Rule::tINIT1)
+            (self.lit_fs("tINIT1", self.cfg.options.fast_init.map_or(crate::generated::TINIT1_US as u64 * 1_000_000_000, |f| f.0)), Rule::tINIT1)
         } else {
-            (crate::generated::TPW_RESET_US as u64 * 1_000_000_000, Rule::tPW_RESET)
+            (self.lit_fs("tPW_RESET", crate::generated::TPW_RESET_US as u64 * 1_000_000_000), Rule::tPW_RESET)
         };
         if low < need {
             self.report(rule, None, format!("RESET_n was LOW {low} fs < {need} fs"));
@@ -536,7 +547,7 @@ impl Device {
         // CK must be static LOW / HIGH tINIT2 before RESET_n goes HIGH (§4.1 step 3)
         let static_ok = p.ck_t.level() == Some(false) && p.ck_c.level() == Some(true);
         let since = self.rst_ck_static_since.unwrap_or(self.now);
-        let t2 = crate::generated::TINIT2_NS as u64 * 1_000_000;
+        let t2 = self.lit_fs("tINIT2", crate::generated::TINIT2_NS as u64 * 1_000_000);
         if !static_ok || self.now - since < t2 {
             self.report(Rule::tINIT2, None, format!("CK static for {} fs (< {t2} fs) or not LOW/HIGH at RESET_n release", self.now - since));
         }

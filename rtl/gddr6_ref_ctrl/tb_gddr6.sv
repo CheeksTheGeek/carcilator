@@ -960,7 +960,7 @@ module tb;
     $finish;
   end
   initial begin
-    #(MAXCYC * TCK);
+    #(longint'(MAXCYC) * TCK);      // 64-bit: MAXCYC * TCK overflows an int and the watchdog then fired early on the faster grades
     $display("GDDR6: FAIL timeout");
     $finish;
   end

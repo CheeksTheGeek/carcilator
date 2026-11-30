@@ -53,6 +53,16 @@ for g in $GRADES; do
     if [ -n "$pass" ] && [ "$viol" = "GDDR6 VIOLATIONS: 0" ]; then echo "$g long: $pass; $viol"; else echo "$g long: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.long.log)"; fail=1; fi
   fi
 done
+# SEED_REGRESS=1: the watchdog of tb_gddr6.sv computed MAXCYC * TCK in 32 bits (overflow: it fired at 790 us on G12 although the run was healthy); a G12 run that
+# lasts past 790 us (+NTXN=15000, ~850 us) must PASS.
+if [ "${SEED_REGRESS:-0}" = 1 ]; then
+  d="$S/G12"
+  if [ -x "$d/obj/Vtb" ]; then
+    run "$d.regress.log" "+NTXN=15000"
+    pass=$(grep -m1 '^GDDR6: PASS' "$d.regress.log"); viol=$(grep -m1 '^GDDR6 VIOLATIONS:' "$d.regress.log")
+    if [ -n "$pass" ] && [ "$viol" = "GDDR6 VIOLATIONS: 0" ]; then echo "G12 watchdog regression (+NTXN=15000): $pass; $viol"; else echo "G12 watchdog regression: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.regress.log)"; fail=1; fi
+  fi
+fi
 g1=$MODE_GRADE
 d="$S/$g1"
 if [ ! -x "$d/obj/Vtb" ]; then

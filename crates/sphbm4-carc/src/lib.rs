@@ -8,7 +8,7 @@
 //!
 //! * Parameters: `BIN` (0..4 = Table 89 example bins), `WCK_PERIOD_FS`, `HEIGHT` (4/8/12/16), `DIE_GB` (24/32), `AW_L` (1/2), `QUAD` (0..7),
 //!   `INIT_SCALE_PPM` (power-up waits tINIT1 / tINIT3 / tPW_RESET as parts per million of the standard's values, defined here: 1000000 = Table 7),
-//!   `TIME_UNIT_FS` (1: the design is `timescale 1fs/1fs`).
+//!   `RFM` (1: the DEVICE_ID RFM bit, refresh management required), `RAAIMT_CODE` (4 = RAAIMT 64) and `RAAMMT_CODE` (0 = 3 x RAAIMT = 192), `TIME_UNIT_FS` (1: the design is `timescale 1fs/1fs`).
 //! * Plusargs: `+SPHBM4_STRICT` (the first violation is fatal), `+SPHBM4_QUIET`, `+SPHBM4_PRINT_PER_RULE=<n>`, `+SPHBM4_STATS`.
 //! * Outputs, packed: `po_dq<k>` = DQ lane value `[17:0]`, unknown `[35:18]`, output enable `[53:36]` of local channel k;
 //!   `po_m` = { rck_t @0, rck_c @1, rck_oe @2, er[2:0] @3, cattrip @6, wso[3:0] @7 }.
@@ -129,6 +129,9 @@ impl Foreign for Sphbm4Quad {
         if init.test_plusarg("SPHBM4_STRICT") {
             o.check = CheckMode::Strict;
         }
+        o.rfm = init.param_int("RFM").unwrap_or(1) != 0;
+        o.raaimt_code = init.param_int("RAAIMT_CODE").unwrap_or(4).clamp(0, 6) as u8;
+        o.raammt_code = init.param_int("RAAMMT_CODE").unwrap_or(0).clamp(0, 7) as u8;
         o.init_scale = init.param_int("INIT_SCALE_PPM").unwrap_or(1_000_000).max(1) as f64 / 1.0e6;
         let dev = Quad::new(&cfg, &o);
         LIVE.fetch_add(1, Ordering::SeqCst);

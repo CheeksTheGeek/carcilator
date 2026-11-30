@@ -66,7 +66,8 @@ module tb;
   sphbm4_phy phy (.ck(ck[0]), .ui(ui[0]), .r_all(r_all), .c_all(c_all), .wb_v_all(wb_v_all), .wb_d_all(wb_d_all), .wb_e_all(wb_e_all),
                   .wck_t(wck_t), .wck_c(wck_c), .ca(ca), .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(dq_i), .rd_d_all(rd_d), .rd_e_all(rd_e));
 
-  sphbm4_quad #(.INIT_SCALE_PPM(INIT_SCALE_PPM), .QDLY_FS(P_UI_S4_FS)) dut (
+  sphbm4_quad #(.BIN(P_BIN), .WCK_PERIOD_FS(P_WCK_FS), .HEIGHT(P_HEIGHT), .DIE_GB(P_DIE_GB), .AW_L(P_AW_L), .INIT_SCALE_PPM(INIT_SCALE_PPM),
+                 .QDLY_FS(P_UI_S4_FS)) dut (
     .wck_a_t(wck_t), .wck_a_c(wck_c), .rck_a_t(rck_t), .rck_a_c(rck_c), .ca_a(ca),
     .dq_a_0(dq0), .dq_a_1(dq1), .dq_a_2(dq2), .dq_a_3(dq3), .er_a(er),
     .RESET_n(reset_n[0]), .WRCK(1'b0), .WRST_n(1'b0), .WSI(1'b0), .SelectWIR(1'b0), .CaptureWR(1'b0), .ShiftWR(1'b0), .UpdateWR(1'b0),

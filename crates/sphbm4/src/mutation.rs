@@ -47,7 +47,11 @@ mod imp {
     fn adj(rule: Rule, v: i64, hi: bool) -> i64 {
         match spec() {
             Some(s) if s.rule == rule && s.hi == hi => {
-                if let Ok(p) = std::env::var("SPHBM4_MUTATE_MARK") {
+                // touch the marker once: a checker consults its limit on every WCK edge, a write per call would dominate the run
+                static MARKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !MARKED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                    && let Ok(p) = std::env::var("SPHBM4_MUTATE_MARK")
+                {
                     let _ = std::fs::write(p, b"1");
                 }
                 v + s.delta

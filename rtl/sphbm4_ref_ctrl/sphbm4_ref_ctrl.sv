@@ -167,7 +167,10 @@ module sphbm4_ref_ctrl #(
     int tn;
     if (neg == id) begin
       tn = mx(tmax_excl(k), tm[k] - 2);
-      if (even(tn) < even(t)) begin t = tn; n_neg = n_neg + 1; end
+      if (even(tn) < even(t)) begin
+        if (trace) $display("%m NEG %0d applied: term %0d, %0d -> %0d", id, k, t, tn);
+        t = tn; n_neg = n_neg + 1;
+      end
     end
   endtask
 
@@ -307,7 +310,7 @@ module sphbm4_ref_ctrl #(
     pre = is_wr ? t + 2 * (P_WL + 2 + MR3) : t + 2 * MR5;
     pre = even(mx(pre, b_act[bi(pc, b)] + 2 * MR4));
     b_open[bi(pc, b)] = 0;
-    b_idle[bi(pc, b)] = even(pre + T_TRP); b_wra[bi(pc, b)] = is_wr;
+    b_idle[bi(pc, b)] = even(pre + T_TRP); b_wra[bi(pc, b)] = 1'b1;   // the device names every auto-precharge limit tDAL (read or write)
   endtask
 
   // one column command; returns t
@@ -406,7 +409,7 @@ module sphbm4_ref_ctrl #(
     row_alloc(t, 1);
     put_row(t, {b[3:0], b[5], b[4], pc[0] ? 1'b1 : 1'b0, rfm ? 3'b100 : 3'b000});
     b_refend[bi(pc, b)] = t + T_TRFCPB;
-    p_last_bg[pc][bgof(b)] = t; p_last_any[pc] = t;
+    // tRRDS / tRRDL are ACT-to-ACT (and ACT-to-REFpb) spacings: a REFpb only enters the tFAW window and the tRREFD spacing
     p_hist[pc][0] = p_hist[pc][1]; p_hist[pc][1] = p_hist[pc][2]; p_hist[pc][2] = p_hist[pc][3]; p_hist[pc][3] = t;
     p_last_refpb[pc] = t; p_last_refpb_b[pc] = b; p_last_cmd[pc] = mx(p_last_cmd[pc], t);
     if (rfm) begin
@@ -609,8 +612,8 @@ module sphbm4_ref_ctrl #(
     put_row(p + 1, sr ? 10'h012 : 10'h00a);
     // hold PDE (R0 LOW) until the exit slot: PDX / SRX is the default RNOP (R0 HIGH) slot at x
     x = even(p + (sr ? T_TCKSR : T_TPD) + 2 + 2 * rnd(8));
-    if (neg == 16 && !sr) begin x = even(p + T_TPD); n_neg = n_neg + 1; end
-    if (neg == 26 && sr) begin x = even(p + T_TCKSR); n_neg = n_neg + 1; end
+    if (neg == 16 && !sr) begin x = even(p + T_TPD - 2); n_neg = n_neg + 1; end
+    if (neg == 26 && sr) begin x = even(p + T_TCKSR - 2); n_neg = n_neg + 1; end
     pd_lo = p + 2; pd_hi = x;
     floor_hc = x + (sr ? T_TXS : T_TXP) + 2;
     if (neg == 13 && !sr) begin floor_hc = x + T_TXP - 2; n_neg = n_neg + 1; end

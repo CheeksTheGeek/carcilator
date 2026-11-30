@@ -15,9 +15,14 @@ NEG_NTXN=${NEG_NTXN:-400}
 RUN_TIMEOUT=${RUN_TIMEOUT:-1200}
 CONFIGS=${CONFIGS:-"0:250000:8:32 1:200000:8:24 2:125000:8:32"}
 # +NEG id : rule name as the device prints it
-NEG_RULES=${NEG_RULES:-"1:tRCDRD 2:tRP 3:tRAS 4:tRRDL 5:tCCDL 6:tWTRL 7:tRFCab 8:tFAW 9:tWR 10:tRTP 11:tRFCpb 12:tRREFD 13:tXP 14:tRTW 15:RAA(max) 16:tPD 17:tXS 18:tMOD 19:tCCDS 20:tRCDWR 21:tCCDR 22:tRRDS 23:tMRD 24:tWTRS 25:tDAL 26:tCKSR"}
+# At the slow base configuration (tCK = 2 ns) tRRDS / tRRDL / tFAW (2 / 3 / 16 ns, defined here) are 2 / 4 / 16 ticks and an ACT occupies three row slots, so no command
+# sequence can start an ACT closer than the limit: the one-step-short placement does not exist at the pins. Those three are therefore run at a fast configuration
+# (NEG_FAST_CFG, tCK = 544 ps) where the limits are 8 / 12 / 62 ticks.
+NEG_FAST_CFG=${NEG_FAST_CFG:-"2:68000:8:32"}
+NEG_FAST_RULES=${NEG_FAST_RULES:-"4:tRRDL 8:tFAW 22:tRRDS"}
+NEG_RULES=${NEG_RULES:-"1:tRCDRD 2:tRP 3:tRAS 5:tCCDL 6:tWTRL 7:tRFCab 9:tWR 10:tRTP 11:tRFCpb 12:tRREFD 13:tXP 14:tRTW 15:RAA(max) 16:tPD 17:tXS 18:tMOD 19:tCCDS 20:tRCDWR 21:tCCDR 23:tMRD 24:tWTRS 25:tDAL 26:tCKSR"}
 fail=0
-COMMON=(-G PD_EVERY=3 -G SR_EVERY=4)
+COMMON=(-G PD_EVERY=2 -G SR_EVERY=3)
 
 build() {   # build <dir> <bin> <period> <height> <die> [args]
   local d=$1; shift
@@ -64,6 +69,12 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
   d=$S/b0_p250000_h8_g32
   if build "$d" 0 250000 8 32 "${COMMON[@]}"; then
     for r in $NEG_RULES; do run_neg "$d" "${r%%:*}" "${r#*:}"; done
+    IFS=: read -r fbin fper fht fdie <<<"$NEG_FAST_CFG"
+    fd=$S/fast_b${fbin}_p${fper}
+    if build "$fd" "$fbin" "$fper" "$fht" "$fdie" "${COMMON[@]}"; then
+      run_pass "bin $fbin, WCK period $fper fs, ${fdie}Gb ${fht}-High (fast configuration of the tRRD / tFAW negatives)" "$fd"
+      for r in $NEG_FAST_RULES; do run_neg "$fd" "${r%%:*}" "${r#*:}"; done
+    else echo "fast configuration: BUILD FAILED (see $fd.build.log)"; fail=1; fi
     # the gate must reject an id the controller does not define: no PASS line, an explicit FAIL, never a silent clean run
     timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN=50 +NEG=99 > "$d.neg99.log" 2>&1
     if grep -q 'SPHBM4: FAIL (unknown NEG id 99' "$d.neg99.log" && ! grep -q '^SPHBM4: PASS' "$d.neg99.log"; then echo "negative NEG=99 (bogus id): rejected by the controller"

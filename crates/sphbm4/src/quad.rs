@@ -156,6 +156,9 @@ pub struct Core {
     pub stats_evals: u64,
 }
 
+/// Most violations a quad keeps for `drain_violations` / `violations`; `rule_counts` keeps counting.
+pub const MAX_STORED_VIOLATIONS: usize = 100_000;
+
 #[derive(Clone)]
 pub struct Quad {
     pub core: Core,
@@ -229,7 +232,10 @@ impl Core {
         if self.opts.check == CheckMode::Strict {
             panic!("{v}");
         }
-        self.viol.push(v);
+        // a limit that is violated on every cycle (a mutated one) must not eat the memory: the counts stay exact, the stored list is capped (defined here)
+        if self.viol.len() < MAX_STORED_VIOLATIONS {
+            self.viol.push(v);
+        }
     }
 
     fn ui_fs(&self) -> u64 {
@@ -608,7 +614,9 @@ impl Core {
         let vs = self.ch[k].drain_violations();
         for v in vs {
             *self.counts.entry(v.rule.name()).or_insert(0) += 1;
-            self.viol.push(v);
+            if self.viol.len() < MAX_STORED_VIOLATIONS {
+                self.viol.push(v);
+            }
         }
         let aw = self.cfg.aw_l as u64;
         for o in self.ch[k].drain_out() {

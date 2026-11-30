@@ -70,7 +70,7 @@ impl Env {
         self.q.violations().to_vec()
     }
     pub fn texts(&self) -> Vec<String> {
-        self.q.violations().iter().map(|v| v.to_string()).collect()
+        self.q.violations().iter().take(5).map(|v| v.to_string()).collect()
     }
     /// Distinct violated rules in order of first appearance.
     pub fn rules(&self) -> Vec<Rule> {

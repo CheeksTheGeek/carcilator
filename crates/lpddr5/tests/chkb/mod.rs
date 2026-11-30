@@ -525,9 +525,10 @@ pub fn s_tcbtwckpre(bad: bool) -> Vec<Rule> {
     b.cmd(Cmd::Mrw1(16));
     b.cmd(Cmd::Mrw2(0x10));
     let c = b.last_cmd_gc;
-    let ticks = 16 - bad as u64;
-    b.wait_until(c + ticks);
+    b.wait_until(c + 16);
     let n = 2 * b.ckr as u64;
+    // the first WCK edge exactly 20 ns (tCBTWCKPRE_static) after the entry MRW-2 R1 edge, or 1 ps earlier
+    b.wck_shift = -(bad as i64);
     b.wck_plan = vec![(b.gc * n, 4)];
     b.idle(4);
     b.dq_extra = None;
@@ -538,9 +539,10 @@ pub fn s_tcaent(bad: bool) -> Vec<Rule> {
     let mut b = cbt_bench();
     b.mrw(16, 0x10);
     b.dq_extra = Some(0x80);
+    let t_dq7 = b.t0;
     b.tick(false, 0, 0);
-    // DQ7 was first seen at the previous tick's first slot
-    b.idle(199 - bad as u64);
+    // DQ7 is first seen at the first slot of that tick; the first CA pattern lands exactly tCAENT (250 ns) later, or 1 ps earlier
+    b.t0 = t_dq7 + 250_000 - bad as u64;
     b.tick(true, 0x2a, 0x15);
     b.tick(false, 0, 0);
     done(b)
@@ -696,5 +698,32 @@ pub fn s_ws_dup_edge(bad: bool) -> Vec<Rule> {
     let gc = b.gc;
     b.cmd(Cmd::Wr { bank: 5, c: 1, ap: false, bl32: false });
     b.sched_write(gc, &pattern(4));
+    done(b)
+}
+
+/// tFC_Long: an FSP switch that changes MR19 (DVFSQ) takes the long switching time.
+pub fn s_tfc_long(bad: bool) -> Vec<Rule> {
+    let mut b = base();
+    go(&mut b);
+    b.mrw(16, 0x01);
+    b.mrw(19, 0x04);
+    b.cmd(Cmd::Mrw1(16));
+    b.cmd(Cmd::Mrw2(0b0000_0101));
+    let need = l(&b, "tFC_Long");
+    b.act_after(lo(need, bad), 1, 5);
+    done(b)
+}
+
+/// tRTW in the WCK high frequency mode (MR18 OP[3]): the tWCK2DQO(max) term is the HF one.
+pub fn s_trtw_hf(bad: bool) -> Vec<Rule> {
+    let mut b = base();
+    go(&mut b);
+    b.mrw(18, 0x08);
+    open2(&mut b, 1, 5);
+    b.rd_after(2, 1, 0);
+    let rd = b.last_cmd_gc;
+    let (_, nmin, _) = bl_n(Org::Bg, 4, false, false);
+    let need = b.rl + nmin + l(&b, "tWCK2DQO_HF") - b.wl;
+    b.wr_nocas_after(lo(need, bad) + rd - b.last_cmd_gc, 5, 1);
     done(b)
 }

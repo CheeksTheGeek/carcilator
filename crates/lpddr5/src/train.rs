@@ -127,8 +127,7 @@ impl Device {
             if !c.first_wck_seen {
                 c.first_wck_seen = true;
                 let el = t.saturating_sub(c.entry_t);
-                let need = lim(Rule::tCBTWCKPRE_static, self.tm.pristine("tCBTWCKPRE_static")) * self.tck_meas;
-                let need = need.max(self.tm_ps("tCBTWCKPRE_static"));
+                let need = lim(Rule::tCBTWCKPRE_static, self.tm_ps("tCBTWCKPRE_static").max(self.nck("tCBTWCKPRE_static") * self.tck_meas));
                 if el < need {
                     self.v(Rule::tCBTWCKPRE_static, None, None, format!("WCK toggles {el} ps after CBT entry, static period {need} ps"));
                 }

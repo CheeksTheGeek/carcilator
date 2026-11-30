@@ -134,6 +134,7 @@ tWCK_INT|rule:tWCK_INT
 FIFO_seq|rule:FIFO_seq
 ACT2_WINDOW|lit:ACT2_WINDOW
 REF_postpone|lit:REF_postpone
+duty_pct|lit:duty_pct
 tCK_avg|lit:tCK_avg
 tINIT1|lit:tINIT1
 tINIT2|lit:tINIT2
@@ -142,6 +143,7 @@ tINIT4|lit:tINIT4
 tINIT5|lit:tINIT5
 tPDN_DSM|lit:tPDN_DSM
 tPW_RESET|lit:tPW_RESET
+tRAS_max|lit:tRAS_max
 tXDSM_XP|lit:tXDSM_XP
 tXSR_DSM|lit:tXSR_DSM
 wckpst|lit:wckpst

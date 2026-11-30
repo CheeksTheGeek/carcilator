@@ -703,7 +703,7 @@ impl Device {
     fn check_duty(&mut self, w: u64, which: &str, _t: u64) {
         let tck = self.min_tck_ps();
         // 0.43 tCK(avg) (Tables 453-457)
-        let lo = tck * 43 / 100;
+        let lo = tck * lit("duty_pct", 43) / 100;
         if w < lo {
             let r = if which == "tCH(abs)" { Rule::tCH_abs } else { Rule::tCL_abs };
             self.v(r, None, None, format!("{which} = {w} ps below 0.43 tCK = {lo} ps"));

@@ -373,7 +373,7 @@ impl Device {
     pub fn tras_max_nck(&self) -> u64 {
         let ps = 9 * self.tm_ps("tREFI").min(70_200_000 / 9);
         let ps = ps.min(70_200_000);
-        ru(ps as i64, self.tck_meas)
+        lit("tRAS_max", ru(ps as i64, self.tck_meas))
     }
 
     // ------------------------------------------------------------------ RD / WR / MWR

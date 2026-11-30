@@ -561,6 +561,8 @@ pub fn registry() -> Vec<Entry> {
         (Rule::WS_dup, s_ws_dup, n, n),
         (Rule::WCK_toggle, s_wck_toggle, n, n),
         (Rule::tWCKSTOP, s_twckstop, n, n),
+        (Rule::tFC, s_tfc_long, n, n),
+        (Rule::tRTW, s_trtw_hf, n, n),
         (Rule::WS_state, s_ws_state_edge, n, n),
         (Rule::WS_dup, s_ws_dup_edge, n, n),
         (Rule::tCMDPD, s_cmdpd, n, n),

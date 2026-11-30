@@ -6,6 +6,7 @@
 //! * [`spi`]: controller, target engine, NOR flash (Winbond W25Q128JV), checker.
 //! * [`uart`]: TX, oversampling RX, line checker, 16550 register model (TI TL16C550D).
 //! * [`jtag`]: TAP controller, scan driver, timing checker.
+//! * [`sd`]: SD memory card (SD bus and SPI mode), host driver, checker, FAT image generator (SanDisk SD Card Product Manual rev. 1.9).
 //!
 //! # Time contract
 //!
@@ -18,6 +19,7 @@
 pub mod i2c;
 pub mod jtag;
 pub mod rules;
+pub mod sd;
 pub mod spi;
 pub mod uart;
 

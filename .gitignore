@@ -50,3 +50,6 @@ tools/avalon/__pycache__/
 crates/tilelink-carc/Cargo.toml
 crates/tilelink-carc/Cargo.lock
 tools/tilelink/__pycache__/
+crates/riscv-debug-carc/Cargo.toml
+crates/riscv-debug-carc/Cargo.lock
+tools/riscv-debug/__pycache__/

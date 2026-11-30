@@ -477,12 +477,14 @@ pub enum Fault {
     LaneDead,
     /// A port that initiated a U1 / U2 exit ignores its Ux_EXIT_TIMER (7.2.4.2.1, 7.2.4.2.7): it stays in Recovery until the Recovery timers expire (rule `U3-P13`).
     NoUxExitTimer,
-    /// A port that requested a low power state ignores the LAU it receives (a receiver-side drop: the LAU is on the line, the requester times out and goes on, 7.2.4.2.4).
+    /// A downstream port that requested U3 ignores the LAU it receives (a receiver-side drop: the LAU is on the line, the requester times out and goes on, 7.2.4.2.4).
     IgnoreLau,
     /// A port in Recovery sends nothing (a stuck partner: the other port's Ux_EXIT_TIMER is the only bound on its exit, rule `U3-P13`).
     MuteRecovery,
     /// A requester that accepted the LAU enters Ux without sending LPMA (the LPMA is lost: the LAU sender enters Ux at PM_ENTRY_TIMER, 7.2.4.2.3).
     NoLpma,
+    /// Gen 1: the port does not correct a lane whose pair is swapped (it never drives `RxPolarity`: the link does not come up).
+    NoPolarity,
 }
 
 /// A packet received from the link partner.
@@ -500,6 +502,8 @@ pub struct RxPkt {
 /// Counters the testbenches print.
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
+    /// Lanes whose polarity this port found inverted and corrected (`rx_pol`).
+    pub polarity_fixes: u32,
     pub u0_entries: u32,
     pub recoveries: u32,
     pub hp_tx: u32,
@@ -672,6 +676,9 @@ pub struct Mac {
     pm_req: Option<Ux>,
     /// Ux_EXIT_TIMER (7.2.4.2.1): the tick a U1 / U2 exit this port initiated started (cleared when the port is no longer exiting: U0 or any other state).
     ux_exit_start: Option<u64>,
+    /// `RxPolarity` per lane (PIPE 8.17): the lane's pair arrives swapped, found from the D21.5 symbols a swapped TSEQ shows instead of D10.2 (6.4.2.1, 6.13.7); cleared in Rx.Detect.
+    pub rx_pol: [bool; 2],
+    pol_run: [u32; 2],
     /// Consecutive failed U3 entry attempts of a downstream port (7.2.4.2.4: the third failure is eSS.Inactive).
     u3_fails: u8,
     /// Defect (rule `U3-P15`): a downstream port that goes on trying U3 entry after three consecutive failed attempts instead of going to eSS.Inactive.
@@ -808,6 +815,8 @@ impl Mac {
             pm: Pm::Idle,
             pm_req: None,
             ux_exit_start: None,
+            rx_pol: [false; 2],
+            pol_run: [0; 2],
             u3_fails: 0,
             no_u3_limit: false,
             pm_pending_go: None,
@@ -897,6 +906,9 @@ impl Mac {
             self.log.push(format!("t={} {:?} {:?} -> {:?}", self.now, self.role, self.st, s));
         }
         self.st = s;
+        if matches!(s, L::RxDetectQuiet | L::Inactive | L::Disabled) {
+            self.rx_pol = [false; 2];
+        }
         if !matches!(s, L::U1 | L::U2 | L::RecActive | L::RecConfig | L::RecIdle) {
             self.ux_exit_start = None;
         }
@@ -1152,6 +1164,32 @@ impl Mac {
         self.poll_timeout_count = 0;
     }
 
+    /// Lane polarity (6.4.2.1, 6.13.7): in Polling.RxEQ the sixteen D10.2 symbols of a TSEQ arrive as D21.5 (B5h) when the lane's pair is swapped; a run of eight of them makes the
+    /// port drive `RxPolarity` for that lane (per lane at Gen 1x2). Gen 2 finds it from the SYNC ordered set in the PHY / RTL (README 7.17).
+    fn pol_note(&mut self, rx: Item) {
+        if self.st != L::PollRxEq || self.cfg.gen2 {
+            return;
+        }
+        let lanes = match rx {
+            Item::Sym(s) => [Some(s), None],
+            Item::Sym2(a, b) => [Some(a), Some(b)],
+            Item::Sym2One(l, s) => if l == 0 { [Some(s), None] } else { [None, Some(s)] },
+            _ => return,
+        };
+        for (l, s) in lanes.into_iter().enumerate() {
+            let Some(s) = s else { continue };
+            if !s.k && s.d == 0xb5 {
+                self.pol_run[l] += 1;
+                if self.pol_run[l] >= 8 && !self.rx_pol[l] && self.fault != Fault::NoPolarity {
+                    self.rx_pol[l] = true;
+                    self.stats.polarity_fixes += 1;
+                }
+            } else {
+                self.pol_run[l] = 0;
+            }
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------------------------------------
     /// One tick: consume the item received this tick, produce the item to transmit.
     pub fn tick(&mut self, rx: Item, far_term: bool) -> Item {
@@ -1160,6 +1198,7 @@ impl Mac {
             self.rx_hold = false;
             self.hold_until = 0;
         }
+        self.pol_note(rx);
         // receive side
         match rx {
             Item::Sym(s) if self.st == L::LoopActive => {
@@ -1594,7 +1633,7 @@ impl Mac {
                 }
             }
             Lc::Lau => {
-                if let (Pm::Requested(ux, _), true) = (self.pm, self.fault != Fault::IgnoreLau) {
+                if let (Pm::Requested(ux, _), true) = (self.pm, self.fault != Fault::IgnoreLau || !matches!(self.pm, Pm::Requested(Ux::U3, _))) {
                     self.lc_q.push_back(Lc::Lpma);
                     self.pm = Pm::Entering(ux);
                 }

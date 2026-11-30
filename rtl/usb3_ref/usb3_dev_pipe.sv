@@ -233,6 +233,7 @@ module usb3_dev_pipe #(
   integer rx_act_t, last_tx_t, pend_t;
   integer pm_state, pm_ux, pm_t;
   integer traffic_t, lb_ready_t, pend_go_ux;
+  logic   stuck_rec;   // fault 78: after answering a host-initiated Ux exit the device sends nothing in Recovery (a stuck partner, U3-P13)
   logic   pend_go, func_wake_en, wake_init, exit_peer_seen, wake_notif_pend, dev_pm_done, u1_en, u2_en;
   logic   fault6_done, fault7_done, fault8_done, fault9_done, fault10_done;
   integer hot_sent, hot_clean_seen, hot_clean_sent;
@@ -2144,7 +2145,8 @@ module usb3_dev_pipe #(
           st = S_UX_ENTER; t_st = cyc; pd_wait = 0; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
           nxt = U_IDLE;
         end else if (pm_state == 1) begin
-          if (cyc - pm_t > 4000) pm_state = 3;   // PM_ENTRY_TIMER: LPMA lost, enter anyway
+          // PM_ENTRY_TIMER (Table 7-8: 8 us, 16 us in x2 operation, started after the last symbol of the LAU, 7.2.4.2.1): LPMA lost, enter anyway
+          if (cyc - pm_t > (((g2 ? 9697 : 4000) * (x2_on ? 2 : 1)) + 40)) pm_state = 3;
         end else if (pm_state == 0 && (((DEV_PM_UX == 2) ? u2_en : u1_en) || fault == 6'd14) && !dev_pm_done && DEV_PM_IDLE != 0 && configured
                      && ((q_n == 0 && !out_valid && !tx_pend && lcq_n == 0 && cred_full(0) && got_adv && cyc - traffic_t >= DEV_PM_IDLE)
                          || (fault == 6'd10 && !fault10_done && out_valid && got_adv && lcq_n == 0))) begin
@@ -2488,7 +2490,7 @@ module usb3_dev_pipe #(
     ncred = 4; remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
     out_dw0 = 0; out_dw1 = 0; out_dw2 = 0; lc_lo = 0; lc_hi = 0; ts_last_lf = 0; ts_last_two = 0; rx_dpp_n = 0;
-    traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0;
+    traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0; stuck_rec = 0;
     fault6_done = 0; fault7_done = 0; fault8_done = 0; fault9_done = 0; fault10_done = 0;
     hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0; warm_armed = 1;
     g2 = 0; o_rate = 0; o_sb = 0; o_dv = 1; o_sh = 4'b0011; skp_int = 354; smask = 7; t_scr = G2_SEED; r_scr = G2_SEED; blk_pos = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
@@ -2821,9 +2823,10 @@ module usb3_dev_pipe #(
         end
       end
       S_REC_ACT: begin
-        o_txei = 0; o_txdet = 0;
+        o_txei = stuck_rec; o_txdet = 0;
         tx_linkfn = 0;
-        if (u_idx >= u_len && ts_consec >= 8) begin
+        if (stuck_rec) begin end
+        else if (u_idx >= u_len && ts_consec >= 8) begin
           go_state(S_REC_CFG);
           emit(U_TS2);
         end else if (u_idx >= u_len && skp_y >= skp_int) begin skp_y = skp_y - skp_int; emit(U_SKP); end
@@ -2975,6 +2978,7 @@ module usb3_dev_pipe #(
         if (lfps_now) exit_peer_seen = 1;
         if (cyc - t_st >= ux_exit_len && (!wake_init || exit_peer_seen)) begin
           o_txdet = 0; o_txei = 0;
+          stuck_rec = (fault == 7'd78 && !wake_init);
           wake_init = 0;
           skp_y = 0;
           go_state(S_REC_ACT);

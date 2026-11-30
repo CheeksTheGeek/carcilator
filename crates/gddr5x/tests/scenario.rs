@@ -225,7 +225,7 @@ fn write_masks_wdm_wsm() {
         c.cmd(C::Wr { bank: 1, col: 0, ap: false, mask: Mask::Double });
         // the DM cycle: first half pins 0 and 4, second half pin 1 and 7
         let dm_first: u16 = 1 << 0 | 1 << 4;
-        let dm_second: u16 = 1 << 1 | 1 << 7;
+        let dm_second: u16 = 1 << 1 | 1 << 9;
         c.dm_cycle(dm_first, dm_second);
         c.nop(c.nck("tWTRL") + 8);
         let (_, got) = c.rd(1, 0, false);
@@ -483,4 +483,59 @@ fn pasr_masks_lose_data() {
     c.nop(c.nck("tRCDRD"));
     let (_, got) = c.rd(0, 0, false);
     assert!(got.iter().all(|g| g.1 == u32::MAX), "masked bank loses its data: {got:?}");
+}
+
+#[test]
+fn woml_womu_and_the_two_column_addresses() {
+    let mut c = up(Width::X32, 1);
+    let (cal, cau) = (5u32, 6u32);
+    let (w1, w2) = (words(41), words(42));
+    c.cmd(C::Act { bank: 2, row: 7 });
+    c.nop(c.nck("tRCDWR"));
+    let wl = c.dev.mode_registers().wlmrs() as u64;
+    // WOML writes bytes 0 and 1 at CAL only, WOMU bytes 2 and 3 at CAU only
+    let t0 = c.slot;
+    c.write_data(t0 + wl * c.tck, &w1, &[0xF; 8]);
+    c.cmd(C::Woml { bank: 2, col: cal, ap: false });
+    c.nop(c.nck("tCCDS"));
+    let t0 = c.slot;
+    c.write_data(t0 + wl * c.tck, &w2, &[0xF; 8]);
+    c.cmd(C::Womu { bank: 2, col: cau << 7, ap: false });
+    c.nop(c.nck("tWTRL") + 8);
+    let (_, got) = c.rd(2, cal | cau << 7, false);
+    for k in 0..8 {
+        assert_eq!(got[k].0, (w1[k] & 0xFFFF) | (w2[k] & 0xFFFF_0000), "UI {k}");
+        assert_eq!(got[k].1, 0);
+    }
+    // the lower half of a different CAL was never written: it reads unknown, the upper half (CAU written) is known
+    c.nop(8);
+    let (_, got) = c.rd(2, 9 | cau << 7, false);
+    for k in 0..8 {
+        assert_eq!(got[k].1 & 0xFFFF, 0xFFFF, "unwritten CAL reads X");
+        assert_eq!(got[k].0 & 0xFFFF_0000, w2[k] & 0xFFFF_0000);
+    }
+    assert!(c.violations().is_empty(), "{:?}", c.violations());
+}
+
+#[test]
+fn qdr_mode_is_reported_as_unimplemented() {
+    let mut c = up(Width::X32, 1);
+    c.mrs(8, 0x200);
+    assert_eq!(c.rules(), vec![gddr5x::Rule::mr_reserved]);
+}
+
+#[test]
+fn six_and_twelve_gb_have_a_hole_in_the_row_range() {
+    for (d, ok, bad) in [(Density::Gb6, 0x2FFFu32, 0x3000u32), (Density::Gb12, 0x5FFF, 0x6000), (Density::Gb16, 0x7FFF, 0x7FFF)] {
+        let mut c = up_d(Width::X32, d, 1, false);
+        c.cmd(C::Act { bank: 0, row: ok });
+        c.nop(c.nck("tRAS"));
+        c.cmd(C::Pre { bank: 0 });
+        c.nop(c.nck("tRP"));
+        assert!(c.violations().is_empty(), "{d:?}: {:?}", c.violations());
+        c.cmd(C::Act { bank: 1, row: bad });
+        c.nop(4);
+        let hole = d != Density::Gb16;
+        assert_eq!(c.rules().contains(&gddr5x::Rule::addr_range), hole, "{d:?} row {bad:#x}");
+    }
 }

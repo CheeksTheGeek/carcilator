@@ -56,7 +56,7 @@ impl ModeRegisters {
     }
     /// Data termination in ohms (clause 6.2): A3:A2 = 00 disabled, 01 ZQ/2 = 60, 10 ZQ = 120, 11 RFU.
     pub fn data_term(&self) -> u16 {
-        [0, 60, 120, 0][bits(self.reg[1], 3, 2) as usize]
+        [0, 60, 120, 80][bits(self.reg[1], 3, 2) as usize]
     }
     /// ADD/CMD termination (A5:A4): 00 = from CKE_n at RESET_n (given), 01 ZQ/2, 10 ZQ, 11 disabled.
     pub fn cmd_term(&self, from_cke: u16) -> u16 {
@@ -107,7 +107,7 @@ impl ModeRegisters {
         bits(self.reg[3], 7, 6)
     }
     pub fn wck_term(&self) -> u16 {
-        [0, 60, 120, 0][bits(self.reg[3], 9, 8) as usize]
+        [0, 60, 120, 80][bits(self.reg[3], 9, 8) as usize]
     }
     // ---- MR4
     pub fn edc_hold(&self) -> u32 {
@@ -214,9 +214,7 @@ pub fn check_opcode(mr: usize, op: u16, o: &Options) -> Option<String> {
             }
             None
         }
-        1 if m(3, 2) == 3 => Some("MR1 data termination 11 is RFU".into()),
-        3 if m(9, 8) == 3 => Some("MR3 WCK termination 11 is RFU".into()),
-        8 if op >> 4 != 0 => Some("MR8 RFU bits A11..A4 must be 0".into()),
+        8 if op & 0x200 != 0 => Some("MR8 A9 = 1 selects the QDR operating mode, which this model version does not implement (docs/ref/gddr5x/README.md, gaps)".into()),
         _ => None,
     }
 }

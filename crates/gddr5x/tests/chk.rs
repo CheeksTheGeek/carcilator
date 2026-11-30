@@ -331,8 +331,10 @@ fn cases() -> Vec<Case> {
         c.cmd(C::Act { bank: 0, row: 1 });
         flush(c);
     });
-    case!(mr_reserved, "reserved MR1 data termination", |c, neg| {
-        c.mrs(1, 0x300 | if neg { 0xC } else { 0x8 });
+    case!(mr_reserved, "reserved MR0 write latency", |c, neg| {
+        // WLmrs = 0 is RFU (4.1)
+        let (_, mr0) = c.mr0_ops();
+        c.mrs(0, if neg { mr0 & !7 } else { mr0 });
         flush(c);
     });
 
@@ -687,10 +689,12 @@ fn cases() -> Vec<Case> {
         flush(c);
     });
     case!(tABREF, "no REFRESH for 1 ms", lenient, |c, neg| {
-        let ab = lmax(c, "tABREF") / c.tck as i64 * c.tck as i64;
+        let abx = lmax(c, "tABREF");
+        // at the limit: the last whole clock not beyond it; negative: one clock (one picosecond in exact mode) beyond the limit
+        let ab = abx / c.tck as i64 * c.tck as i64;
         let t0 = c.last_ref;
         let step = (lmax(c, "tREFI") * 4) / c.tck as i64 * c.tck as i64;
-        let target = (t0 as i64 + gx(c, ab, neg)) as u64;
+        let target = (t0 as i64 + if !neg { ab } else if exact() { abx + 1 } else { ab + c.tck as i64 }) as u64;
         let mut t = t0 as i64;
         // keep the array refreshed with per-bank refresh sets so only the all-bank interval is exceeded
         while (t + step) as u64 + 100 * c.tck < target {

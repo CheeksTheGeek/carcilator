@@ -341,11 +341,13 @@ impl Device {
         let g0: u8 = active & 0b0011;
         let g1: u8 = active & 0b1100;
         for (half, h) in [(0usize, first), (1usize, second)] {
-            for pin in 0..8u32 {
+            // Tables 27 / 28: A10, A9, BA0, BA3 mask the lower bytes at burst positions 0..3 (CK_t) and A0..A3 at 4..7 (CK_c);
+            // BA2, BA1, A11, A8 / A4, A5, A6, A7 the upper bytes
+            for pin in [0u32, 1, 2, 3, 4, 5, 6, 9] {
                 if !h.pin(pin) {
                     continue;
                 }
-                let (grp, ui) = (pin / 4, (pin % 4) as usize + 4 * half);
+                let (grp, ui) = (u32::from(pin >= 4), (if pin == 9 { 3 } else { pin % 4 }) as usize + 4 * half);
                 let bytes: u8 = match kind {
                     Mask::Double => {
                         if grp == 0 { g0 } else { g1 }

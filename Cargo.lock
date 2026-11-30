@@ -82,6 +82,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "spd"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "tilelink"
 version = "0.1.0"
 dependencies = [

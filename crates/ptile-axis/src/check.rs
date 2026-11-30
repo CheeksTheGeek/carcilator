@@ -5,7 +5,7 @@
 //! `tests/rules_gate.rs` ties [`RULES`], the document's tables and the negative tests together.
 
 use crate::credit::{self, AppCredits};
-use crate::{bus_to_hdr, has_data, tlp, Cycle, Mode, Seg, Tlp, SEG_DWS};
+use crate::{bus_to_hdr, has_data, tlp, Cycle, Mode, Seg, Tlp};
 use pcie4_axis::tlprules::{self, Class, CplTracker};
 use std::collections::{HashMap, HashSet, VecDeque};
 

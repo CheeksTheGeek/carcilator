@@ -66,3 +66,31 @@ pub fn has(v: &[Violation], r: Rule) -> bool {
 pub fn dump(v: &[Violation]) -> String {
     v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("\n")
 }
+
+/// A boundary case: `f(bad)` runs the scenario with `bad` = 0 (every limit exactly met) or 1 (the case's limit missed by one nCK)
+/// and returns the violations the device reported.
+pub struct Case {
+    pub label: &'static str,
+    /// The rules the negative must report (exactly this set).
+    pub rules: Vec<Rule>,
+    pub f: Box<dyn Fn(i64) -> Vec<Violation>>,
+}
+
+pub fn finish(mut b: Bench) -> Vec<Violation> {
+    b.idle(40);
+    b.run_until(b.rise(b.cyc));
+    b.dev.take_violations()
+}
+
+pub fn x8() -> Config {
+    cfg(Width::X8, 4800, 'B')
+}
+
+pub fn d16() -> Vec<u16> {
+    (0..16).map(|i| (i * 7 + 3) as u16 & 0xff).collect()
+}
+
+/// The next command's cycle is `n` clocks after `c0` (the cycle of the earlier command, i.e. `b.cyc` taken just before it).
+pub fn gap(b: &mut Bench, c0: i64, n: i64) {
+    b.idle_to(c0 + n);
+}

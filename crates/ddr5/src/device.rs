@@ -981,7 +981,7 @@ impl Device {
         if !self.ref_started {
             return;
         }
-        let lim = self.tm.trefi_ps(self.mr.fgr(), false) * 5;
+        let lim = self.tm.trefi_ps(self.mr.fgr(), false) * if self.mr.fgr() { 9 } else { 5 }; // 4.13.6: 5 x tREFI1 normal, 9 x tREFI2 FGR (revision 2020)
         if self.last_ref_any != NONE && self.now - self.last_ref_any > lim && !self.ref_warned {
             self.ref_warned = true;
             let m = format!("no refresh for {} ps (limit 5 x tREFI = {} ps)", self.now - self.last_ref_any, lim);
@@ -991,11 +991,10 @@ impl Device {
 
     fn burst_len(&self, bl: BlSel) -> (u32, bool) {
         // (data UIs, bc8)
+        // 3.5.1 MR0 OP[1:0]: 00 fixed BL16, 01 BC8 OTF (BL16 default), 10 fixed BL32, 11 BL32 OTF (BL16 default); CA5 = L selects the alternate
         match (self.mr.bl_code(), bl) {
-            (0, _) | (_, BlSel::Default) if self.mr.bl_code() == 0 || bl == BlSel::Default => (16, false),
             (1, BlSel::Alt) => (8, true),
-            (2, _) => (32, false),
-            (3, BlSel::Alt) => (32, false),
+            (2, _) | (3, BlSel::Alt) => (32, false),
             _ => (16, false),
         }
     }
@@ -1508,15 +1507,15 @@ impl Device {
         let rfc = if self.mr.fgr() { self.nck("tRFC2") } else { self.nck("tRFC1") };
         if !rfm {
             // burst: at most 5 REFab in one tREFI1
-            let win = self.tm.trefi_ps(false, false);
+            let (win, maxn) = (self.tm.trefi_ps(self.mr.fgr(), false), if self.mr.fgr() { 9 } else { 5 });
             while self.ref_times.front().is_some_and(|&x| t - x >= win) {
                 self.ref_times.pop_front();
             }
             self.ref_times.push_back(t);
-            if self.ref_times.len() > 5 {
+            if self.ref_times.len() > maxn {
                 self.v(Rule::tREFI_burst, format!("{} REFab inside one tREFI1", self.ref_times.len()));
             }
-            if self.ref_started && self.last_ref_any != NONE && t - self.last_ref_any > self.tm.trefi_ps(self.mr.fgr(), false) * 5 {
+            if self.ref_started && self.last_ref_any != NONE && t - self.last_ref_any > self.tm.trefi_ps(self.mr.fgr(), false) * if self.mr.fgr() { 9 } else { 5 } {
                 let m = format!("REFab {} ps after the previous refresh (limit 5 x tREFI)", t - self.last_ref_any);
                 self.v(Rule::tREFI_postpone, m);
             }

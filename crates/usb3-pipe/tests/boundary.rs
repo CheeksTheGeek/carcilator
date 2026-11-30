@@ -345,3 +345,199 @@ fn rate_changes_only_in_p0_or_p1_with_txelecidle_and_data_waits_for_phystatus() 
     d.step();
     assert!(!d.rules().contains(&RXB));
 }
+
+const HDR: &str = "U3-PIPE-13";
+const POL: &str = "U3-PIPE-12";
+
+/// Section 8.3.2: every ordered pair of PowerDown values, reached through legal moves only, is flagged exactly when it is not in the legal set.
+#[test]
+fn every_power_down_pair_is_classified() {
+    let legal = [(0, 1), (0, 2), (0, 3), (1, 0), (1, 2), (2, 0), (2, 3), (3, 0), (3, 2)];
+    for a in 0..4u8 {
+        for b in 0..4u8 {
+            if a == b {
+                continue;
+            }
+            let mut d = D::up();
+            // P2 -> a through legal moves
+            let path: &[u8] = match a {
+                0 => &[pd::P0],
+                1 => &[pd::P0, pd::P1],
+                2 => &[],
+                _ => &[pd::P3],
+            };
+            for &s in path {
+                d.m.power_down = s;
+                d.step();
+                d.status();
+            }
+            assert!(!d.rules().contains(&MOVE), "path to P{a}");
+            d.m.power_down = b;
+            d.step();
+            assert_eq!(d.rules().contains(&MOVE), !legal.contains(&(a, b)), "P{a} -> P{b}");
+        }
+    }
+}
+
+/// 10 GT/s, P0, transmitting, with a data block sent last.
+fn gen2_data() -> D {
+    let mut d = D::up();
+    d.m.power_down = pd::P0;
+    d.step();
+    d.status();
+    d.m.rate = 1;
+    d.step();
+    d.status();
+    d.m.tx_elec_idle = false;
+    d.m.tx_data_valid = true;
+    d.m.tx_sync_header = 0b0011;
+    d.m.tx_start_block = true;
+    d.step();
+    d.m.tx_start_block = false;
+    d
+}
+
+/// An uncorrectable header (two bits away from both) received.
+fn bad_header(d: &mut D) {
+    d.p.rx_valid = true;
+    d.p.rx_start_block = true;
+    d.p.rx_data_valid = true;
+    d.p.rx_sync_header = 0b0110;
+    d.step();
+    d.p.rx_valid = false;
+    d.p.rx_start_block = false;
+}
+
+/// One cycle that is a transmitted TS1 start (control block, data 1Eh) except for what `tweak` spoils, then back to plain data cycles.
+fn ts1_cycle(d: &mut D, tweak: &dyn Fn(&mut D)) {
+    d.m.tx_start_block = true;
+    d.m.tx_sync_header = 0b1100;
+    d.m.tx_data = 0x1e;
+    tweak(d);
+    d.step();
+    d.m.tx_start_block = false;
+    d.m.tx_sync_header = 0b0011;
+    d.m.tx_data = 0;
+    d.m.tx_elec_idle = false;
+    d.m.tx_detect_rx = false;
+    d.m.tx_data_valid = true;
+    d.m.power_down = pd::P0;
+}
+
+#[test]
+fn only_a_complete_transmitted_ts1_start_counts_as_recovery() {
+    // each variant defeats one condition of "a TS1 block start was transmitted": none of them may end the 1024-byte wait
+    let variants: Vec<(&str, Box<dyn Fn(&mut D)>)> = vec![
+        ("TxElecIdle", Box::new(|d: &mut D| d.m.tx_elec_idle = true)),
+        ("TxDataValid low", Box::new(|d: &mut D| d.m.tx_data_valid = false)),
+        ("no TxStartBlock", Box::new(|d: &mut D| d.m.tx_start_block = false)),
+        ("data block header", Box::new(|d: &mut D| d.m.tx_sync_header = 0b0011)),
+        ("header 1101", Box::new(|d: &mut D| d.m.tx_sync_header = 0b1101)),
+        ("other control byte", Box::new(|d: &mut D| d.m.tx_data = 0x2d)),
+    ];
+    for (what, tw) in &variants {
+        let mut d = gen2_data();
+        bad_header(&mut d);
+        ts1_cycle(&mut d, tw.as_ref());
+        d.run(1100);
+        assert!(d.rules().contains(&HDR), "{what}: not a TS1 start, the wait must run out");
+    }
+    // a TS1 start after a one-bit (corrected) header error is itself a violation: visible at once, so every spoiled variant can be told apart
+    let mut all: Vec<(&str, Box<dyn Fn(&mut D)>)> = variants;
+    all.push(("TxDetectRx", Box::new(|d: &mut D| d.m.tx_detect_rx = true)));
+    all.push(("genuine", Box::new(|_: &mut D| {})));
+    for (what, tw) in &all {
+        let mut d = gen2_data();
+        d.p.rx_valid = true;
+        d.p.rx_start_block = true;
+        d.p.rx_data_valid = true;
+        d.p.rx_sync_header = 0b0111;
+        d.step();
+        d.p.rx_valid = false;
+        d.p.rx_start_block = false;
+        ts1_cycle(&mut d, tw.as_ref());
+        assert_eq!(d.rules().contains(&HDR), *what == "genuine", "{what}");
+    }
+    // control: the genuine TS1 start (any control block with data 1Eh) ends the wait
+    let mut d = gen2_data();
+    bad_header(&mut d);
+    ts1_cycle(&mut d, &|_| {});
+    d.run(1100);
+    assert!(!d.rules().contains(&HDR), "{:?}", d.rules());
+}
+
+#[test]
+fn block_header_errors_are_not_judged_at_8b10b_or_during_a_rate_change() {
+    // Gen 1: a data block start, a bad header, 1100 bytes without TS1: no HeaderError
+    let mut d = D::up();
+    d.m.power_down = pd::P0;
+    d.step();
+    d.status();
+    d.m.tx_elec_idle = false;
+    d.m.tx_start_block = true;
+    d.m.tx_sync_header = 0b0011;
+    d.step();
+    d.m.tx_start_block = false;
+    bad_header(&mut d);
+    d.run(1100);
+    assert!(!d.rules().contains(&HDR), "{:?}", d.rules());
+    // 10 GT/s with a rate change open: a header received in the window is not looked at
+    let mut d = gen2_data();
+    d.m.tx_elec_idle = true;
+    d.step();
+    d.m.rate = 0;
+    d.step();
+    d.status();
+    d.m.rate = 1;
+    d.step();
+    bad_header(&mut d);
+    d.status();
+    d.m.tx_elec_idle = false;
+    d.run(1100);
+    assert!(!d.rules().contains(&HDR), "{:?}", d.rules());
+}
+
+#[test]
+fn leaving_p0_after_an_uncorrectable_header_is_flagged_from_64_bytes() {
+    for (n, flagged) in [(62u32, false), (63, false), (64, true), (65, true)] {
+        let mut d = gen2_data();
+        bad_header(&mut d);
+        d.run(u64::from(n));
+        d.m.tx_elec_idle = true;
+        d.m.power_down = pd::P1;
+        d.step();
+        assert_eq!(d.rules().contains(&HDR), flagged, "left after {n} bytes");
+    }
+    // a one-bit header error (corrected) is never an error when the link leaves
+    let mut d = gen2_data();
+    d.p.rx_valid = true;
+    d.p.rx_start_block = true;
+    d.p.rx_data_valid = true;
+    d.p.rx_sync_header = 0b0111;
+    d.step();
+    d.p.rx_valid = false;
+    d.p.rx_start_block = false;
+    d.run(200);
+    d.m.tx_elec_idle = true;
+    d.m.power_down = pd::P1;
+    d.step();
+    assert!(!d.rules().contains(&HDR));
+}
+
+#[test]
+fn polarity_is_flagged_once_at_the_65th_inverted_symbol() {
+    for (n, flagged) in [(63u32, false), (64, false), (65, true), (66, true)] {
+        let mut d = D::up();
+        d.p.rx_elec_idle = false;
+        d.p.rx_valid = true;
+        d.p.rx_inverted = true;
+        d.run(u64::from(n));
+        assert_eq!(d.rules().contains(&POL), flagged, "{n} inverted symbols");
+    }
+    let mut d = D::up();
+    d.p.rx_elec_idle = false;
+    d.p.rx_valid = true;
+    d.p.rx_inverted = true;
+    d.run(200);
+    assert_eq!(d.c.v.iter().filter(|v| v.rule.id() == POL).count(), 1);
+}

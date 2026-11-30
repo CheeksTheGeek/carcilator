@@ -246,7 +246,8 @@ async fn program(port: Port, node: u32, c: Cfg, log: Log) {
             Step::WidthAuto(n) => {
                 if node == 1 {
                     accepted = e.ltssm_autonomous_width(n).await;
-                } else if !c.hawd {
+                } else if !(c.hawd && n < i32::from(e.ltssm_x.obs.width.get())) {
+                    // (node 1 refuses a narrowing under Hardware Autonomous Width Disable, so its partner has no half to run; a widening runs)
                     e.ltssm_change_width(n, false).await;
                 }
             }

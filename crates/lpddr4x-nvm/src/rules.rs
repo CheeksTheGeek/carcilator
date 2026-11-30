@@ -37,7 +37,6 @@ macro_rules! rules {
     };
 }
 
-const T53: &str = "JESD326-4A §4.2 Table 53 (p.41)";
 const T65: &str = "JESD326-4A §4.10-4.11 Tables 65, 67 (pp.69-70)";
 const T72: &str = "JESD326-4A §4.14 Table 72 (p.84)";
 const T95: &str = "JESD326-4A §4.24 Table 95 (p.112)";

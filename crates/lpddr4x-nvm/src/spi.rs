@@ -105,6 +105,7 @@ pub struct Spi {
     t_cs_rise: Option<u64>,
     t_ck_rise: Option<u64>,
     t_ck_fall: Option<u64>,
+    t_first_rise: Option<u64>,
     t_dq_change: u64,
     last_write: bool,
     x: Option<Xact>,
@@ -132,6 +133,7 @@ impl Spi {
             t_cs_rise: None,
             t_ck_rise: None,
             t_ck_fall: None,
+            t_first_rise: None,
             t_dq_change: 0,
             last_write: false,
             x: None,
@@ -222,15 +224,13 @@ impl Spi {
         let mask = self.in_mask();
         let dq_changed = (dq.diff(&pdq, 0xF) & mask) != 0;
         if dq_changed {
-            if self.cs_low && self.x.as_ref().is_some_and(|x| x.sampled_last) {
-                if let Some(tr) = self.t_ck_rise {
-                    let l = lim(Rule::tIHD, tim.min("tIHD"));
-                    if (t - tr) as i64 <= l.ps - 1 && !pck {
-                        // changed while CK is low shortly after the rise? (hold is measured from the rising edge)
-                    }
-                    if ((t - tr) as i64) < l.ps {
-                        sink.report(Rule::tIHD, None, None, format!("SPI_DQ changed {} ps after the rising edge < tIHD {} ps", t - tr, l.ps));
-                    }
+            if self.cs_low
+                && self.x.as_ref().is_some_and(|x| x.sampled_last)
+                && let Some(tr) = self.t_ck_rise
+            {
+                let l = lim(Rule::tIHD, tim.min("tIHD"));
+                if ((t - tr) as i64) < l.ps {
+                    sink.report(Rule::tIHD, None, None, format!("SPI_DQ changed {} ps after the rising edge < tIHD {} ps", t - tr, l.ps));
                 }
             }
             self.t_dq_change = t;
@@ -272,6 +272,7 @@ impl Spi {
             sink.report(Rule::tCKLCSL, None, None, format!("SPI_CK low for {} ps < tCKLCSL {} ps before SPI_CS_n falls", t - tf, l.ps));
         }
         self.t_cs_fall = t;
+        self.t_first_rise = None;
         self.t_ck_rise = None;
         self.t_rise_prev_period = None;
         self.oe = 0;
@@ -330,6 +331,7 @@ impl Spi {
             }
         }
         self.t_ck_rise = Some(t);
+        self.t_first_rise.get_or_insert(t);
         let mask = self.in_mask();
         let Some(x) = self.x.as_mut() else { return };
         x.sampled_last = mask != 0;
@@ -417,7 +419,7 @@ impl Spi {
         // tSPI_CKL: the low pulse (fall to the next rise) against the period it starts (fall to fall)
         if let (Some(tf0), Some(tr)) = (prev_fall, self.t_ck_rise)
             && tr > tf0
-            && tf0 >= self.t_cs_fall
+            && self.t_first_rise.is_some_and(|f| tf0 > f)
         {
             let (low, period) = ((tr - tf0) as i64, (t - tf0) as i64);
             let lp = low * 100_000 / period;
@@ -441,7 +443,7 @@ impl Spi {
         nvm.tick(t);
         let b = rises - ds;
         let (byte_i, bit): (u32, u32) = if sp.data_lines == 4 { (b / 2, b % 2) } else { (b / 8, b % 8) };
-        let first = if sp.data_lines == 4 { bit == 0 } else { bit == 0 };
+        let first = bit == 0;
         if first || self.x.as_ref().is_some_and(|x| x.out_idx != byte_i) {
             let byte = self.fetch(sp, byte_i, nvm, &cfg, t, sink);
             let x = self.x.as_mut().expect("transaction");

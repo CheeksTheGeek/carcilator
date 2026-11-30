@@ -23,6 +23,7 @@ impl Bench {
 
     /// One SPI transaction. `addr` = (value, bytes), `lat` dummy clocks after the address, `wr` data bytes written (`quad` = on four lines),
     /// `rd` bytes read (`quad` = on four lines). Returns the bytes read (four-state).
+    #[allow(clippy::too_many_arguments)]
     pub fn spi_raw(&mut self, op: u8, addr: Option<(u64, u32)>, lat: u32, wr: &[u8], rd: usize, quad: bool, period: u64) -> Vec<B4> {
         let half = period / 2;
         // CS# high >= 100 ns (tCSHI) since the last transaction

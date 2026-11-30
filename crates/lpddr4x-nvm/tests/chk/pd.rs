@@ -32,7 +32,7 @@ fn a2r(e: &E, ps: u64, n: u64, ok: bool) -> (u64, u64) {
         assert!((n - 1) * tck + tck / 2 >= ps);
         (tck / 2, n)
     } else {
-        assert!(n >= 2 && (n - 2) * tck + tck - 1 >= ps, "inexpressible");
+        assert!(n >= 2 && (n - 2) * tck + tck > ps, "inexpressible");
         (tck - 1, n - 1)
     }
 }
@@ -233,7 +233,7 @@ fn t_ckelck(e: &E, ok: bool) -> Bench {
     } else if ok {
         (r0 + tck / 4, n)
     } else {
-        assert!((n - 2) * tck + tck - 1 >= ps);
+        assert!((n - 2) * tck + tck > ps);
         (r0 + 1, n - 1)
     };
     b.advance_to(f);

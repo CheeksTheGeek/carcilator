@@ -43,17 +43,3 @@ pub(crate) fn lim(rule: Rule, l: Limit) -> Limit {
         l
     }
 }
-
-/// Offset of a literal limit of the checker (0 unless mutated).
-#[inline(always)]
-pub(crate) fn lit(key: &str) -> i64 {
-    #[cfg(feature = "mutation")]
-    {
-        mutation::lit(key)
-    }
-    #[cfg(not(feature = "mutation"))]
-    {
-        let _ = key;
-        0
-    }
-}

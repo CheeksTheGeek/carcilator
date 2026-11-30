@@ -159,9 +159,7 @@ impl Geometry {
 pub fn burst_beat(bl: u32, start: u32, i: u32) -> u32 {
     let off = start % 16;
     let half = (start / 16) % 2;
-    if bl == 16 {
-        half * 16 + (off + i) % 16
-    } else if i < 16 {
+    if bl == 16 || i < 16 {
         half * 16 + (off + i) % 16
     } else {
         (1 - half) * 16 + (off + i - 16) % 16

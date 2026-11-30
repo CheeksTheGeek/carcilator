@@ -2,7 +2,7 @@
 //! The LPDDR4X-NVM device (docs/design/lpddr4x-nvm.md): the event-driven pin interface, reset and initialization, the clock and CKE
 //! checks, command sampling, and the glue to the SPI port. Command execution is in `exec.rs`, read data / output generation in `out.rs`.
 
-use crate::command::{self, Cycle, Fields};
+use crate::command::{Cycle, Fields};
 use crate::config::{CheckMode, Config};
 use crate::memory::{Beat, Geometry};
 use crate::mr::{self, ModeRegisters};
@@ -10,7 +10,7 @@ use crate::nvm::Nvm;
 use crate::pins::{Bits, OdtState, PinsIn, PinsOut};
 use crate::report::Sink;
 use crate::rules::{Rule, Violation};
-use crate::spec::{CmdRow, Proto};
+use crate::spec::CmdRow;
 use crate::spi::Spi;
 use crate::timing::{Ctx, Limit, Timings};
 
@@ -77,8 +77,6 @@ pub(crate) struct Burst {
     pub toggle: bool,
     pub post_halves: u64,
     pub ecco_on: bool,
-    /// MRR / calibration: ECCO is driven with the data pattern only when enabled; array reads likewise.
-    pub ecco_known_zero: bool,
 }
 
 /// Command bus training state (§4.14).
@@ -130,7 +128,6 @@ pub struct Device {
     pub(crate) stable_rises: u32,
     stable_since: Option<Mark>,
     ck_x_reported: bool,
-    ck_restart: Option<Mark>,
     // ---- CKE and CS pin history
     pub(crate) cke: bool,
     cke_known: bool,
@@ -172,11 +169,8 @@ pub struct Device {
     pub(crate) rpt_mark: Option<Mark>,
     pub(crate) cbt: Cbt,
     pub(crate) mrw1_ctx: Option<Fields>,
-    pub(crate) temp_noted: bool,
     pub(crate) odt: OdtState,
-    pub(crate) trace: bool,
     fatal: Option<Violation>,
-    pub(crate) lp4_events: u64,
     pub(crate) last_bl: i64,
     pub(crate) rpt_until: Option<u64>,
     pub(crate) pending_init5: Option<Limit>,
@@ -193,8 +187,7 @@ fn lim(rule: Rule, l: Limit) -> Limit {
 impl Device {
     pub fn new(cfg: Config) -> Device {
         let tim = Timings::resolve(&cfg);
-        let mut sink = Sink::default();
-        sink.trace_on = cfg.opt.trace;
+        let sink = Sink { trace_on: cfg.opt.trace, ..Sink::default() };
         let tck = cfg.tck_ps as i64;
         Device {
             mr: ModeRegisters::new(&cfg),
@@ -225,7 +218,6 @@ impl Device {
             stable_rises: 0,
             stable_since: None,
             ck_x_reported: false,
-            ck_restart: None,
             cke: false,
             cke_known: false,
             t_cke_rise: None,
@@ -265,11 +257,8 @@ impl Device {
             rpt_mark: None,
             cbt: Cbt::default(),
             mrw1_ctx: None,
-            temp_noted: false,
             odt: OdtState::default(),
-            trace: false,
             fatal: None,
-            lp4_events: 0,
             last_bl: 16,
             rpt_until: None,
             pending_init5: None,
@@ -346,6 +335,7 @@ impl Device {
     }
 
     /// Check that `limit` of `rule` has elapsed since `since` (ps measured to `t`, clocks to the edge index `k`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn need(&mut self, rule: Rule, since: Option<Mark>, limit: Limit, t: u64, k: u64, cmd: Option<&'static str>, bank: Option<u32>, what: &str) {
         let Some(s) = since else { return };
         let l = lim(rule, limit);

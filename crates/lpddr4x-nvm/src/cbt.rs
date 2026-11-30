@@ -12,13 +12,6 @@ fn lim(rule: Rule, l: Limit) -> Limit {
     crate::lim(rule, l)
 }
 
-impl Cbt {
-    /// A CA capture with CS high is legal while the training mode is active (the tCKELCS check does not apply to it).
-    pub(crate) fn active_capture_ok(&self, _t: u64, _fall: u64) -> bool {
-        false
-    }
-}
-
 impl Device {
     pub(crate) fn cbt_enter(&mut self, t: u64) {
         let busy = !self.windows.is_empty() && self.windows.iter().any(|w| {

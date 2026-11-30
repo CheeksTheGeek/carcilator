@@ -28,7 +28,7 @@ fn a2r(e: &E, ps: u64, n: u64, ok: bool) -> (u64, u64) {
         assert!((n - 1) * tck + tck / 2 >= ps);
         (tck / 2, n)
     } else {
-        assert!(n >= 2 && (n - 2) * tck + tck - 1 >= ps, "inexpressible");
+        assert!(n >= 2 && (n - 2) * tck + tck > ps, "inexpressible");
         (tck - 1, n - 1)
     }
 }

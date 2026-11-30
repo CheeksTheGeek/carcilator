@@ -4,7 +4,7 @@
 use crate::command::{self, Cycle, Fields, First};
 use crate::device::*;
 use crate::memory::{self, Beat};
-use crate::mr::{self, MR1, MR2, MR3, MR10, MR11, MR12, MR13, MR22, VrefClass};
+use crate::mr::{self, MR3, MR10, MR11, MR12, MR13, MR22, VrefClass};
 use crate::nvm::INT_BAR;
 use crate::pins::PinsIn;
 use crate::rules::Rule;
@@ -332,7 +332,7 @@ impl Device {
         }
         self.last_rd_end = Some(self.mark());
         self.last_rd_post15 = self.mr.rpst15();
-        self.bursts.push(Burst { first_half, beats, toggle: self.mr.rd_pre_toggle(), post_halves: post, ecco_on: ecco, ecco_known_zero: false });
+        self.bursts.push(Burst { first_half, beats, toggle: self.mr.rd_pre_toggle(), post_halves: post, ecco_on: ecco });
     }
 
     // ---------------------------------------------------------------------------------------------------------------- MRR / MRW
@@ -554,7 +554,7 @@ impl Device {
                 beats.push(Beat { dq: b as u16, dq_unk: unk as u16, ecco: 0, ecco_unk: 0 });
             }
         }
-        self.bursts.push(Burst { first_half, beats, toggle: self.mr.rd_pre_toggle(), post_halves: post, ecco_on: ecco, ecco_known_zero: !prior.dqcal });
+        self.bursts.push(Burst { first_half, beats, toggle: self.mr.rd_pre_toggle(), post_halves: post, ecco_on: ecco });
         let _ = Resolved::Frac(0);
     }
 }

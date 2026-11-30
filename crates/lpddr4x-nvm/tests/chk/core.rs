@@ -69,7 +69,8 @@ fn t_ccd_mpc(e: &E, ok: bool) -> Bench {
 
 fn rtrrd_req(e: &E) -> u64 {
     // RL + RU(tDQSCK(max)/tCK) + BL/2 + RD(tRPST) + max(RU(7.5 ns / tCK), 8)
-    e.rl() + ru(3500, e.tck()) + 8 + 0 + ru(7500, e.tck()).max(8)
+    let rd_rpst = 0; // RD(tRPST): 0.5 tCK postamble
+    e.rl() + ru(3500, e.tck()) + 8 + rd_rpst + ru(7500, e.tck()).max(8)
 }
 
 fn t_rtrrd_mrr_dq(e: &E, ok: bool) -> Bench {
@@ -121,7 +122,8 @@ fn mrr_to_mrw(e: &E, ok: bool) -> Bench {
 }
 
 fn rd_to_mrw_req(e: &E) -> u64 {
-    e.rl() + 8 + ru(3500, e.tck()) + 0 + ru(7500, e.tck()).max(8)
+    let rd_rpst = 0; // RD(tRPST): 0.5 tCK postamble
+    e.rl() + 8 + ru(3500, e.tck()) + rd_rpst + ru(7500, e.tck()).max(8)
 }
 
 fn rd_to_mrw(e: &E, ok: bool) -> Bench {

@@ -26,9 +26,8 @@ impl Device {
     }
 
     pub(crate) fn outputs(&mut self, t: u64) -> PinsOut {
-        let mut o = PinsOut::default();
         // ---- INT_n and SPI
-        o.int_oe = self.nvm.int_low(t);
+        let mut o = PinsOut { int_oe: self.nvm.int_low(t), ..PinsOut::default() };
         let (sd, soe) = self.spi.outputs();
         o.spi_dq = sd;
         o.spi_dq_oe = soe;
@@ -59,7 +58,7 @@ impl Device {
             let end = b.first_half + b.beats.len() as u64;
             if h >= b.first_half && h < end {
                 let k = (h - b.first_half) as usize;
-                dqs = Some(k % 2 == 0);
+                dqs = Some(k.is_multiple_of(2));
                 beat = Some((b, k));
                 break;
             }

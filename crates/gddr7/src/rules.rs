@@ -61,7 +61,6 @@ rules! {
     tLTRR => ("tLTRR", Core, "JESD239F §10 Table 150 (p.298); §5.4"),
     tLTLTR => ("tLTLTR", Core, "JESD239F §10 Table 150 (p.298)"),
     tLTRTR => ("tLTRTR", Core, "JESD239F §10 Table 150 (p.298) note 55"),
-    tRPD => ("tRPD", Core, "JESD239F §10 Table 150 (p.298); §6.11 Table 90"),
     tRTPSB => ("tRTPSB", Core, "JESD239F §10 Table 150 (p.298); §6.11 Table 90, MR4"),
     tPPD => ("tPPD", Core, "JESD239F §10 Table 150 (p.298); §6.11 Table 90"),
     tRP => ("tRP", Core, "JESD239F §10 Table 150 (p.298); §6.11"),
@@ -86,12 +85,10 @@ rules! {
     tRDREFab => ("tRDREFab", Core, "JESD239F §10 Table 150 (p.299) note 62"),
     // ---- refresh
     tREFI_postpone => ("tREFI(postpone)", Core, "JESD239F §6.12.1 (p.193-194), Table 150 (p.299): at most 8 REFab postponed, interval <= 9 x tREFI"),
-    tREFIPB => ("tREFIPB", Core, "JESD239F §10 Table 150 (p.299); §6.12.2: at most 9 x 16 REFpb per tREFI, 9 per bank"),
     tRFCab => ("tRFCab", Core, "JESD239F §10 Table 150 (p.299) note 63; §6.12.1"),
     tRFCpb => ("tRFCpb", Core, "JESD239F §10 Table 150 (p.299); §6.12.2 Table 93"),
     tRFMab => ("tRFMab", Core, "JESD239F §10 Table 150 (p.299) note 64; §6.13"),
     tRFMpb => ("tRFMpb", Core, "JESD239F §10 Table 150 (p.299) note 64; §6.13"),
-    tABREF => ("tABREF", Feature, "JESD239F §10 Table 150 (p.300) note 66; §6.12.1"),
     tREFMRS => ("tREFMRS", Core, "JESD239F §10 Table 150 (p.300) note 84; §6.12.1"),
     tREFLDFF => ("tREFLDFF", Core, "JESD239F §10 Table 150 (p.300) note 84; §6.12.1"),
     tKO => ("tKO", Core, "JESD239F §10 Table 150 (p.300) note 67; §6.12.1 (only RNOP2 / CNOP2 and, with TR = H, training commands after REFab)"),
@@ -109,38 +106,25 @@ rules! {
     tSR => ("tSR", Core, "JESD239F §10 Table 150 (p.300); §6.14"),
     tXS => ("tXS", Core, "JESD239F §10 Table 150 (p.300); §6.14"),
     tSLEEP => ("tSLEEP", Core, "JESD239F §10 Table 150 (p.301); §6.15"),
-    tSRFSLP => ("tSRFSLP", Core, "JESD239F §10 Table 150 (p.301); §6.15"),
     tSLX => ("tSLX", Core, "JESD239F §10 Table 150 (p.301); §6.15 (CA0 low pulse width)"),
     tCSP_PRE => ("tCSP_PRE", Core, "JESD239F §10 Table 150 (p.301); §6.4, §6.15"),
-    tSLX_CAT => ("tSLX_CAT", Core, "JESD239F §10 Table 150 (p.301), Table 154; §5.2"),
     tPRESLE => ("tPRESLE", Core, "JESD239F §10 Table 150 (p.301); §6.15"),
     tREFabSLE => ("tREFabSLE", Core, "JESD239F §10 Table 150 (p.301) note 88; §6.15"),
     tREFpbSLE => ("tREFpbSLE", Core, "JESD239F §10 Table 150 (p.301) note 88; §6.15"),
     tMRSSLE => ("tMRSSLE", Core, "JESD239F §10 Table 150 (p.301); §6.15"),
     tRDASLE => ("tRDASLE", Core, "JESD239F §10 Table 150 (p.301) note 47; §6.15"),
     tWRASLE => ("tWRASLE", Core, "JESD239F §10 Table 150 (p.301) note 47; §6.15"),
-    tXHP => ("tXHP", Core, "JESD239F §10 Table 150 (p.302); §6.15.1"),
-    tXSH => ("tXSH", Core, "JESD239F §10 Table 150 (p.302); §6.15.1"),
     // ---- mode register set
     tMRD => ("tMRD", Core, "JESD239F §10 Table 150 (p.302); §4, §6.5"),
     tMOD => ("tMOD", Core, "JESD239F §10 Table 150 (p.302) note 72; §4"),
-    tMOD15 => ("tMOD15", Core, "JESD239F §10 Table 150 (p.302) note 73; §7.4"),
-    tMODRCK => ("tMODRCK", Core, "JESD239F §10 Table 150 (p.302) note 74; §4.1.10"),
     tRDMRS => ("tRDMRS", Core, "JESD239F §10 Table 150 (p.302) note 47; §6.11 Table 90"),
     tWRMRS => ("tWRMRS", Core, "JESD239F §10 Table 150 (p.302) note 47; §6.11 Table 90"),
     tWRAMRS => ("tWRAMRS", Core, "JESD239F §10 Table 150 (p.302) note 47; §6.11 Table 90"),
     tACTMRS => ("tACTMRS", Core, "JESD239F §10 Table 150 (p.302) note 75; §4"),
-    tRCKSTRT2MRS => ("tRCKSTRT2MRS", Core, "JESD239F §10 Table 150 (p.302) note 85; §6.9"),
-    tRCKSTOP2MRS => ("tRCKSTOP2MRS", Core, "JESD239F §10 Table 150 (p.302) note 86; §6.9"),
-    tVREFCA => ("tVREFCA", Core, "JESD239F §10 Table 150 (p.302) note 76; §4.1.15"),
-    tVREFD => ("tVREFD", Core, "JESD239F §10 Table 150 (p.302) note 77; §4.1.17"),
     // ---- CA training, CSP, sleep exit
-    tCATE => ("tCATE", Core, "JESD239F §10 Table 150 (p.297); §5.2"),
     tCATX => ("tCATX", Core, "JESD239F §10 Table 150 (p.297) = MAX(10 ns, 10 x tCK4); §5.2, §6.4"),
-    tDQE_POST => ("tDQE_POST", Core, "JESD239F §10 Table 150 (p.297) = MAX(10 ns, 10 x tCK4); §5.2 Figure 26"),
     tCSP_POST => ("tCSP_POST", Core, "JESD239F §10 Table 150 (p.297) note 45; §6.4"),
     csp_phase => ("CSP(sequence)", Core, "JESD239F §6.4 (p.132): CSP exactly once after CATX / SLX, only NOP2 before it, CA bus all high around it"),
-    catx_form => ("CATX(form)", Core, "JESD239F §5.2 (p.78-79), Table 75 note 11: CATX = 16 WCK cycles of all-low CA after 4 cycles of all-high"),
     // ---- initialisation
     tINIT1 => ("tINIT1", Core, "JESD239F §3.1 Table 16 (p.36); step 3"),
     tINIT2 => ("tINIT2", Core, "JESD239F §3.1 Table 16 (p.36); step 6-7"),
@@ -150,33 +134,21 @@ rules! {
     tRES => ("tRES", Core, "JESD239F §3.2 Table 16 (p.36): RESET_n low >= 100 ns with stable power"),
     init_wck => ("INIT(WCK)", Core, "JESD239F §3.1 step 7 (p.34): WCK stable at or below fWCKNRZ(max) = 2 GHz during initialisation"),
     // ---- RCK
-    tRCK_ST => ("tRCK_ST", Feature, "JESD239F §10 Table 150 (p.296) note 23; §6.9"),
-    tRCKPST => ("tRCKPST", Feature, "JESD239F §10 Table 150 (p.296); §6.9"),
-    tRCKST2SP => ("tRCKST2SP", Feature, "JESD239F §10 Table 150 (p.296) note 25; §6.9.2"),
-    tRD2RCKSTOP => ("tRD2RCKSTOP", Feature, "JESD239F §10 Table 150 (p.296) note 26; §6.9.2"),
-    tRCKSTRT2RD => ("tRCKSTRT2RD", Feature, "JESD239F §10 Table 150 (p.296) note 27; §6.9.2"),
-    tRCKSP2ST => ("tRCKSP2ST", Feature, "JESD239F §10 Table 150 (p.296) note 28; §6.9.2"),
-    tRCKSTOP2MR9_12 => ("tRCKSTOP2MR9_12", Feature, "JESD239F §10 Table 150 (p.296) notes 29, 85; §6.9"),
-    tRCKSTOP2PDE => ("tRCKSTOP2PDE", Feature, "JESD239F §10 Table 150 (p.296); §6.9, §6.16"),
-    tRCKSTRT2PDE => ("tRCKSTRT2PDE", Feature, "JESD239F §10 Table 150 (p.296); §6.9, §6.16"),
     rck_mode => ("RCK(mode)", Feature, "JESD239F §6.9 (p.164-173): RCKSTRT / RCKSTOP only in their RCK modes, RCKEN / RCKSTOP_LAT programming"),
     // ---- info read and data training
     tIRD2IRD => ("tIRD2IRD", Feature, "JESD239F §10 Table 150 (p.298); §6.6"),
-    tIRD2IRDSA => ("tIRD2IRDSA", Feature, "JESD239F §10 Table 150 (p.298) notes 47, 48; §6.6"),
     train_seq => ("TRAIN(sequence)", Feature, "JESD239F §5.4 (p.87-118): LDFF / RDTR in FIFO mode, WRTR / RDTR / RDWTEC in LFSR mode, TR = H windows"),
     // ---- encodings, states, MRS legality
     state => ("STATE", Core, "JESD239F §2.12 Figure 11 (p.31); §6.7-§6.16 (command not legal in the bank / channel state)"),
     cmd_illegal => ("CMD(illegal)", Core, "JESD239F §6.2 Table 75 (p.126-130): encoding not in the truth table"),
     cmd_pair => ("CMD(pairing)", Core, "JESD239F §6.2 Table 75 (p.126-130): the column bus carries CNOP1 / CNOP2 with MRS, LDFF, PDE, SLE, SRE, SRSE, PDX, CATE; RNOP2 with CNOP2"),
     x_ca => ("X(CA)", Core, "JESD239F §6.2 Table 75 note 1: V = valid H or L, never floating; an unknown CA level"),
-    x_wck => ("X(WCK)", Core, "JESD239F §2.4: WCK_t / WCK_c must be complementary valid levels"),
     x_data => ("X(write data)", Core, "JESD239F §6.8 (p.149-163): write data symbols must be valid levels"),
     mr_reserved => ("MR(reserved)", Core, "JESD239F §4 Tables 21-54 (RFU bits and reserved codes), §4 (p.40: MR32-47 RFU)"),
     mr_latency => ("MR(latency)", Core, "JESD239F §10 Tables 151-153 and §4.1.2-§4.1.7 notes: programmed RL / WL / RAS / WR / RTPSB / WRCRC2ERR must lie in the range of the data rate"),
     mr_wck => ("MR(WCK frequency)", Core, "JESD239F §4.1.13 Table 33 note 3; Tables 151-154: MR12 OP[8:4] must name the range of the running WCK"),
     mr_state => ("MR(state)", Core, "JESD239F §4 (p.40): MRS needs all banks idle and tMOD except MR5-7, MR16-21, MR23-26; MR12 only changes with FD_FLAG = 0"),
     mr_combination => ("MR(combination)", Core, "JESD239F §4.1: SEV2ERR / DQE_HZ / CAPARBLK / POISON / SEVERITY / DPP combination rules"),
-    fd_pending => ("FDMR(pending)", Core, "JESD239F §4 (p.40-41): FD_FLAG may only go 0 -> 1 when no FDMR change is pending"),
     // ---- data path, ECC, CAPAR
     crc_error => ("CRC(error)", Feature, "JESD239F §7.1: write CRC mismatch (reported on ERR after WRCRC2ERR)"),
     capar_error => ("CAPAR(error)", Feature, "JESD239F §7.4: even parity of a frame with CAPAR enabled"),
@@ -184,9 +156,6 @@ rules! {
     capar_blocked => ("CAPARBLK(command)", Feature, "JESD239F §7.5 (p.244-249): commands after a parity error with blocking are blocked until CA training exit"),
     poison_mode => ("POISON(mode)", Feature, "JESD239F §7.2.4 and Table 21 note 6: SEVERITY must be on when POISON is on"),
     wr_data_enc => ("WR(data encoding)", Feature, "JESD239F §2.9.2: a write burst whose symbols are not 11b7S / 3b2S codewords; severity symbol on a write"),
-    tECSint => ("tECSint", Feature, "JESD239F §10 Table 150 (p.303) note 78; §7.2.6 (REFab TR = L at the density's average interval while ECS is on)"),
-    tPGM => ("tPGM", Feature, "JESD239F §10 Table 150 (p.303); §7.7 hPPR"),
-    ppr_seq => ("hPPR(sequence)", Feature, "JESD239F §7.7 (p.257-260), Table 54: guard key sequence, bank state, fWCKPGM"),
 }
 
 /// How a `timing.toml` parameter is used by the model.
@@ -194,60 +163,59 @@ rules! {
 pub enum ParamUse {
     /// Checked by this rule.
     Rule(Rule),
-    /// A latency or MR-programmed value used to schedule data / ERR (RL, WL, RAS, WR, ...), judged by `MR(latency)`.
-    Latency,
     /// A device output timing the model produces at its profile / nominal value (tWCK2DQO, tADR, tRCK2HZ, ...).
     DeviceOutput,
     /// A host-side analog quantity (CA / DQ input offsets and skews, pulse widths, VOLT / TEMP drifts, WCK / RCK duty): not simulated.
     Analog,
-    /// A definition or a frequency limit (tCK4, fWCK*, tCAPAR_UNKNOWN windows, ...) checked at configuration.
+    /// A definition or a frequency limit (tCK4, fWCK*, ...), a derived reference interval or a bound the model takes from the profile.
     Definition,
-    /// A reference interval of a host obligation that the model measures only when the feature is enabled.
-    HostRate,
+    /// A specification rule of an optional or analog feature that this model does NOT check (listed in docs/design/gddr7.md "Not checked").
+    NotChecked(&'static str),
 }
 
-/// Classify every timing.toml parameter name; `None` = unknown (the gate fails).
+const NC_RCK: &str = "RCK start / stop / high-speed preamble timing: RCK is a sketch (defined here), only the RCK mode legality is checked";
+const NC_SLEEP: &str = "hibernate / sleep-exit details (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT, tSRFSLP) are not checked";
+const NC_ECS: &str = "error check and scrub (ECS) scheduling, hPPR and the per-bank refresh budget are not modelled";
+const NC_VREF: &str = "VREFCA / VREFD settling is an analog quantity";
+const NC_TRAIN: &str = "CA-training entry time, DQE post time, CAOSC and DCC are not checked";
+
+/// Classify every timing.toml parameter name; `None` = unknown (the catalogue gate fails).
 pub fn classify_param(name: &str) -> Option<ParamUse> {
-    use ParamUse::*;
-    let rule = |r: Rule| Some(Rule(r));
-    if let Some(r) = crate::rules::Rule::by_name(name) {
-        return rule(r);
+    use ParamUse::{Analog, Definition, DeviceOutput, NotChecked};
+    if let Some(r) = Rule::by_name(name) {
+        return Some(ParamUse::Rule(r));
     }
     let base = name.split('(').next().unwrap_or(name);
+    let r = |x: Rule| Some(ParamUse::Rule(x));
     match base {
-        "tRAS" => rule(crate::rules::Rule::tRAS),
-        "tREFI" => rule(crate::rules::Rule::tREFI_postpone),
-        "tPD" => rule(crate::rules::Rule::tPD_max),
-        "tCPDED" => rule(crate::rules::Rule::tCPDED),
-        "tCSP_POST" => rule(crate::rules::Rule::tCSP_POST),
-        "tREFabSLE" => rule(crate::rules::Rule::tREFabSLE),
-        "tREFpbSLE" => rule(crate::rules::Rule::tREFpbSLE),
-        "tCAPAR_UNLOCK" => rule(crate::rules::Rule::tCAPAR_UNLOCK),
-        "tECSint" => Some(HostRate),
-        "tPGM_EXIT" | "tPGMPST" => rule(crate::rules::Rule::tPGM),
-        "tRTRPDE" => rule(crate::rules::Rule::tRDPDE),
-        "tDRFMPDE" | "tREF_ECS_PDE" => rule(crate::rules::Rule::tREFPDE),
-        "tRTRSLE" | "tWTRSLE" => rule(crate::rules::Rule::tRDASLE),
-        "tRDASRSE" => rule(crate::rules::Rule::tRDASLE),
-        "tWRASRSE" => rule(crate::rules::Rule::tWRASLE),
-        "tRTRMRS" => rule(crate::rules::Rule::tRDMRS),
-        "tVREFCA2" => rule(crate::rules::Rule::tVREFCA),
-        "tVREFD2" | "tVREFD_mode" => rule(crate::rules::Rule::tVREFD),
-        "tSLX_ECS" | "tSLXFC" | "tHSLEEP" | "tSLXCAT2RCK" | "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" | "tCSP2IRD_ECS" => rule(crate::rules::Rule::tSLX),
-        "tINIT0" | "tINIT4" | "tVALTEMP" | "tVS" | "tPRECSP_NOP2" | "tCAPAR2CSP" | "tCATE2RCK" | "tDCC" | "tCAOSCO" | "tCAOSCINT" | "tRAASRF" | "tECSC" => Some(Definition),
-        "tLTRR" => rule(crate::rules::Rule::tLTRR),
-        "tRRF" | "tDRFM" | "tBTT" => Some(Definition),
-        "tCK4" | "fWCK" | "tWCK" | "fWCKNRZ" | "fWCKSERCK" | "fWCKHRCK" | "fWCKPGM" | "tCAPAR_UNKNOWN" | "tCAPAR_UNKNOWN_WR" | "tRCK_HS" => Some(Definition),
-        "tWCKH" | "tWCKL" | "tWCK2CA" | "tCA2CA" | "tCAPW" | "tWCK2CA_VOLT" | "tWCK2CA_TEMP" | "tRCKHnD" | "tRCKLnD" | "tRCKH" | "tRCKL" | "tWCK2RCK" | "tWCK2RCK_VOLT"
-        | "tWCK2RCK_TEMP" | "tWCK2DQI" | "tDQ2DQI" | "tWCK2DQI_VOLT" | "tWCK2DQI_TEMP" => Some(Analog),
-        "tWCK2DQO" | "tDQ2DQO" | "tWCK2DQO_VOLT" | "tWCK2DQO_TEMP" | "tSEV2ERR" | "tWCK2ERRINT" | "tWCK2ERRO" | "tWCK2ERRO_VOLT" | "tWCK2ERRO_TEMP" | "tADR" | "tCAT_RCK2DQ"
-        | "tCAT_DQ2DQ" | "tRCK_AON_CATX" | "tCSP_ACK_PRE" | "tCSP_ACK_POST" | "tRCK2LZ" | "tRCK2HZ" | "tRCK_AON_SLX" | "tDQMAPON" | "tDQMAPOFF" | "tODT_off" | "tODT_on" => Some(DeviceOutput),
+        "tRAS" => r(Rule::tRAS),
+        "tREFI" => r(Rule::tREFI_postpone),
+        "tPD" => r(Rule::tPD_max),
+        "tCPDED" => r(Rule::tCPDED),
+        "tCSP_POST" => r(Rule::tCSP_POST),
+        "tREFabSLE" => r(Rule::tREFabSLE),
+        "tREFpbSLE" => r(Rule::tREFpbSLE),
+        "tCAPAR_UNLOCK" => r(Rule::tCAPAR_UNLOCK),
+        "tRTRPDE" => r(Rule::tRDPDE),
+        "tDRFMPDE" | "tREF_ECS_PDE" => r(Rule::tREFPDE),
+        "tRTRSLE" | "tWTRSLE" | "tRDASRSE" => r(Rule::tRDASLE),
+        "tWRASRSE" => r(Rule::tWRASLE),
+        "tRTRMRS" => r(Rule::tRDMRS),
+        "tCSP_PRE" => r(Rule::tCSP_PRE),
+        "tSLX_CAT" | "tSLXCAT2RCK" | "tSLXFC" | "tSLX_ECS" | "tHSLEEP" | "tSRFSLP" | "tXHP" | "tXSH" | "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" | "tRCK_AON_SLX" => Some(NotChecked(NC_SLEEP)),
+        "tECSint" | "tECSC" | "tCSP2IRD_ECS" | "tPGM" | "tPGM_EXIT" | "tPGMPST" | "tABREF" | "tREFIPB" => Some(NotChecked(NC_ECS)),
+        "tVREFCA" | "tVREFCA2" | "tVREFD" | "tVREFD2" | "tVREFD_mode" | "tVS" => Some(NotChecked(NC_VREF)),
+        "tCATE" | "tCATE2RCK" | "tDQE_POST" | "tCAOSCO" | "tCAOSCINT" | "tDCC" | "tCSP_ACK_PRE" | "tCSP_ACK_POST" | "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
+        "tRCK_ST" | "tRCK_HS" | "tRCKPST" | "tRCKST2SP" | "tRD2RCKSTOP" | "tRCKSTRT2RD" | "tRCKSP2ST" | "tRCKSTOP2MR9_12" | "tRCKSTOP2PDE" | "tRCKSTRT2PDE" | "tRCKSTRT2MRS" | "tRCKSTOP2MRS"
+        | "tMODRCK" | "tMOD15" | "tRPD" | "tIRD2IRDSA" | "tRCK_AON_CATX" => Some(NotChecked(NC_RCK)),
+        "tINIT0" | "tINIT4" | "tVALTEMP" | "tRRF" | "tDRFM" | "tBTT" | "tCAPAR_UNKNOWN" | "tCAPAR_UNKNOWN_WR" => Some(Definition),
+        "tCK4" | "tWCK" | "fWCK" | "fWCKNRZ" | "fWCKSERCK" | "fWCKHRCK" | "fWCKPGM" => Some(Definition),
+        "tWCKH" | "tWCKL" | "tWCK2CA" | "tCA2CA" | "tCAPW" | "tWCK2CA_VOLT" | "tWCK2CA_TEMP" | "tRCKHnD" | "tRCKLnD" | "tRCKH" | "tRCKL" | "tWCK2RCK" | "tWCK2RCK_VOLT" | "tWCK2RCK_TEMP"
+        | "tWCK2DQI" | "tDQ2DQI" | "tWCK2DQI_VOLT" | "tWCK2DQI_TEMP" => Some(Analog),
+        "tWCK2DQO" | "tDQ2DQO" | "tWCK2DQO_VOLT" | "tWCK2DQO_TEMP" | "tSEV2ERR" | "tWCK2ERRINT" | "tWCK2ERRO" | "tWCK2ERRO_VOLT" | "tWCK2ERRO_TEMP" | "tADR" | "tCAT_RCK2DQ" | "tCAT_DQ2DQ"
+        | "tRCK2LZ" | "tRCK2HZ" | "tDQMAPON" | "tDQMAPOFF" | "tODT_off" | "tODT_on" => Some(DeviceOutput),
         _ => None,
     }
-    .or_else(|| match name {
-        "tRCDRD" | "tRCDWR" => None,
-        _ => None,
-    })
 }
 
 /// How the limit of `name` is defined by the specification: from the first row of that name.

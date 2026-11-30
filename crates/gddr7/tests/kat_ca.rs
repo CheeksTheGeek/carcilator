@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! KAT-GDDR7 (CA bus): every command of Table 75 against docs/ref/gddr7/commands.toml, CABI and CAPAR (§2.6-§2.8), the decoder.
 
+#![allow(clippy::needless_range_loop, clippy::manual_strip)]
 use gddr7::ca::*;
 use gddr7::generated::COMMAND_ROWS;
 use gddr7::Level;

@@ -83,7 +83,7 @@ fn table6_7_severity_poison() {
     assert_eq!(dec2b1s(Level::Z0), Some(Md { sev: false, psn: true }));
     assert_eq!(dec2b1s(Level::X), None);
     // NRZ (Table 7): SEV -> S0 = L; PSN (no SEV) -> S0 = H, S1 = L; none -> H H
-    assert_eq!(enc_nrz_md(Md { sev: true, psn: false }).0, false);
+    assert!(!enc_nrz_md(Md { sev: true, psn: false }).0);
     assert_eq!(enc_nrz_md(Md { sev: false, psn: true }), (true, false));
     assert_eq!(enc_nrz_md(Md::default()), (true, true));
     for md in [Md::default(), Md { sev: true, psn: false }, Md { sev: false, psn: true }] {

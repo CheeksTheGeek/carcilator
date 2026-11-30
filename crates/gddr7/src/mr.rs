@@ -304,9 +304,9 @@ pub fn check_reserved(mr: u8, op: u16) -> Option<String> {
             }
         }
         30 => {
-            if m.field(30, 7, 7) != 0 {
-                return Some("MR30 ECC_PAR_SEL 1XXXXXB is reserved".into());
-            }
+            // ECC_PAR_SEL 1XXXXXB is reserved (MR30 OP7 is covered by the RFU table above only for MR30 OP[11:9])
+            // (an OP7 = 1 write is reserved per Table 53)
+            return (m.field(30, 7, 7) != 0).then(|| "MR30 ECC_PAR_SEL 1XXXXXB is reserved".to_string());
         }
         _ => {}
     }

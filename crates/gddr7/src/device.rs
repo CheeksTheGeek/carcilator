@@ -1,0 +1,1551 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! One GDDR7 channel at the pins (docs/design/gddr7.md). The model is event driven: `eval(t_ps, pins)` sees every input change with its
+//! time, detects WCK_t / WCK_c crossings itself, samples CA[4:0] at rising WCK edges (SDR, 4 per CK4 frame) and DQ[9:0] / DQE at every WCK
+//! edge (two symbols per WCK cycle: a 16-symbol PAM3 burst is 8 WCK cycles = 2 nCK4), and drives DQ / ERR / RCK at the same edges.
+//!
+//! Timeline conventions (defined here; the specification gives them as figures): rising WCK edge number `ridx` (0 at the first edge), the
+//! frame phase `off` (set by CSP, §6.4) so that CK4 cycle `c = (ridx + off) div 4`; a command completes at the last rising edge of its last
+//! CK4 cycle and every nCK4 rule counts from that cycle (Table 150 note 6); read data starts RL cycles and write data WL cycles after it, the
+//! first symbol on the rising WCK edge that opens that cycle; the DQE symbols follow DQERL cycles later on reads.
+
+use crate::ca::*;
+use crate::gap::*;
+use crate::generated::RATES;
+use crate::level::Level;
+use crate::memory::{Cell, Memory};
+use crate::mr::*;
+use crate::pam3::*;
+use crate::profile::*;
+use crate::rules::*;
+use std::collections::VecDeque;
+
+const NEG: i64 = i64::MIN / 4;
+const NK: usize = K::ALL.len();
+
+/// Input pins of one channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PinsIn {
+    /// RESET_n (None = unknown).
+    pub reset_n: Option<bool>,
+    pub wck_t: Option<bool>,
+    pub wck_c: Option<bool>,
+    pub ca: [Level; 5],
+    /// DQ0..DQ9 = 0..=9, DQE = 10.
+    pub dq: [Level; 11],
+}
+
+impl Default for PinsIn {
+    fn default() -> Self {
+        PinsIn { reset_n: None, wck_t: None, wck_c: None, ca: [Level::X; 5], dq: [Level::X; 11] }
+    }
+}
+
+/// Output pins of one channel (`*_oe` = driven, otherwise high impedance).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PinsOut {
+    pub dq: [Level; 11],
+    pub dq_oe: u16,
+    pub err: Level,
+    pub err_oe: bool,
+    pub rck_t: Level,
+    pub rck_c: Level,
+    pub rck_oe: bool,
+}
+
+impl Default for PinsOut {
+    fn default() -> Self {
+        PinsOut { dq: [Level::X; 11], dq_oe: 0, err: Level::X, err_oe: false, rck_t: Level::X, rck_c: Level::X, rck_oe: false }
+    }
+}
+
+/// Channel state (§2.12 Figure 11, reduced to what the pins show).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum St {
+    /// RESET_n low.
+    Reset,
+    /// RESET_n high, waiting for WCK (tINIT2) and its stable period (tINIT3).
+    Init,
+    /// CA training (§5.2): CA is echoed on DQ, CATX leaves it.
+    CaTrain,
+    /// After CATX / sleep exit: only NOP2 until CSP.
+    AwaitCsp,
+    Normal,
+    /// Power-down (§6.16).
+    Pd,
+    /// Self refresh (§6.14).
+    Sr,
+    /// Sleep (§6.15) and self refresh sleep.
+    Sleep,
+    SrSleep,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Await {
+    Catx,
+    Slx,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Bank {
+    row: Option<u32>,
+    absent: bool,
+    act_c: i64,
+    /// Cycle at which an auto precharge closes the bank.
+    ap_at: Option<i64>,
+    tras_flagged: bool,
+}
+
+impl Bank {
+    const IDLE: Bank = Bank { row: None, absent: false, act_c: NEG, ap_at: None, tras_flagged: false };
+}
+
+#[derive(Clone, Debug)]
+struct OutBurst {
+    h0: i64,
+    ui: Vec<[Level; 11]>,
+    dqe_delay: i64,
+}
+
+#[derive(Clone, Debug)]
+struct WrWin {
+    h0: i64,
+    ui: Vec<[Level; 11]>,
+    bank: u8,
+    row: u32,
+    col: u8,
+    cmd_c: i64,
+    kind: WrKind,
+    bad: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WrKind {
+    Wr,
+    Wrtr,
+}
+
+/// What `take_events` reports besides violations (errors the device is meant to detect and the scoreboard counts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// Write CRC mismatch (ERR = 0 after WRCRC2ERR).
+    WriteCrc,
+    /// CA parity error (ERR = -1 after CAPAR2ERR).
+    CaParity,
+    /// A read returned a corrected burst.
+    EccCorrected,
+    /// A read returned an uncorrectable burst.
+    EccUncorrectable,
+}
+
+/// A device model of one channel.
+pub struct Device {
+    cfg: Config,
+    tm: Timings,
+    mr: ModeRegs,
+    mem: Memory,
+    viols: Vec<Violation>,
+    fatal: Option<Violation>,
+    events: Vec<Event>,
+    /// Last time seen (ps).
+    t: u64,
+    st: St,
+    // reset / init
+    first_reset: bool,
+    reset_low_since: Option<u64>,
+    reset_rise: u64,
+    ca_prev: [Level; 5],
+    ca_changed: u64,
+    strap_ok: bool,
+    pub ch4: bool,
+    init_wck_cnt: i64,
+    first_wck_seen: bool,
+    init_wck_flag: bool,
+    // clocking
+    wck_lvl: Option<bool>,
+    ridx: i64,
+    off: i64,
+    last_rise_t: Option<u64>,
+    fb: Frame,
+    dec: CaDecoder,
+    last_col_cnop: bool,
+    ca_cnt: i64,
+    dqe_at0: bool,
+    ca_hist: [[bool; 5]; 4],
+    low_run: i64,
+    awaiting: Await,
+    catx_ridx: i64,
+    catx_t: u64,
+    csp_prog: u8,
+    csp_start_ridx: i64,
+    csp_phase_flag: bool,
+    slx_low_since: Option<u64>,
+    slx_exit_t: u64,
+    sleep_enter_t: u64,
+    sleep_enter_srse: bool,
+    csp_cyc: i64,
+    csp_seen: bool,
+    // normal operation
+    banks: [Bank; 16],
+    last_k: [[Option<(i64, bool)>; 16]; NK],
+    quiet_until: i64,
+    quiet_rule: Rule,
+    nop_until: i64,
+    pd_enter_c: i64,
+    sr_enter_c: i64,
+    refpb_done: u16,
+    last_ref_c: i64,
+    ref_flagged: bool,
+    blocked: bool,
+    blocked_c: i64,
+    wr_q: Vec<WrWin>,
+    rd_q: VecDeque<OutBurst>,
+    err_q: Vec<(i64, Level)>,
+    ca_ret: Vec<(i64, [Level; 10])>,
+    ca_ret_cur: Option<[Level; 10]>,
+    fifo: Vec<[u16; 32]>,
+    fifo_cur: [u16; 32],
+    fifo_w: usize,
+    fifo_r: usize,
+    scr: [u8; 4],
+    rck_on: bool,
+    out: PinsOut,
+    pub cmd_log: Vec<(i64, &'static str)>,
+    pub log_cmds: bool,
+}
+
+fn lvl_bits(p: &[Level; 5]) -> Option<[bool; 5]> {
+    let mut b = [false; 5];
+    for i in 0..5 {
+        b[i] = p[i].bit()?;
+    }
+    Some(b)
+}
+
+impl Device {
+    pub fn new(cfg: Config) -> Device {
+        let tm = Timings::resolve(&cfg);
+        let mem = Memory::new(cfg.options.uninit);
+        Device {
+            cfg,
+            tm,
+            mr: ModeRegs::reset(),
+            mem,
+            viols: Vec::new(),
+            fatal: None,
+            events: Vec::new(),
+            t: 0,
+            st: St::Reset,
+            first_reset: true,
+            reset_low_since: None,
+            reset_rise: 0,
+            ca_prev: [Level::X; 5],
+            ca_changed: 0,
+            strap_ok: false,
+            ch4: true,
+            init_wck_cnt: 0,
+            first_wck_seen: false,
+            init_wck_flag: false,
+            wck_lvl: None,
+            ridx: -1,
+            off: 0,
+            last_rise_t: None,
+            fb: [[Level::X; 5]; 4],
+            dec: CaDecoder::new(),
+            last_col_cnop: true,
+            ca_cnt: 0,
+            dqe_at0: true,
+            ca_hist: [[false; 5]; 4],
+            low_run: 0,
+            awaiting: Await::Catx,
+            catx_ridx: 0,
+            catx_t: 0,
+            csp_prog: 0,
+            csp_start_ridx: 0,
+            csp_phase_flag: false,
+            slx_low_since: None,
+            slx_exit_t: 0,
+            sleep_enter_t: 0,
+            sleep_enter_srse: false,
+            csp_cyc: NEG,
+            csp_seen: false,
+            banks: [Bank::IDLE; 16],
+            last_k: [[None; 16]; NK],
+            quiet_until: NEG,
+            quiet_rule: Rule::tXP,
+            nop_until: NEG,
+            pd_enter_c: NEG,
+            sr_enter_c: NEG,
+            refpb_done: 0,
+            last_ref_c: NEG,
+            ref_flagged: false,
+            blocked: false,
+            blocked_c: NEG,
+            wr_q: Vec::new(),
+            rd_q: VecDeque::new(),
+            err_q: Vec::new(),
+            ca_ret: Vec::new(),
+            ca_ret_cur: None,
+            fifo: Vec::new(),
+            fifo_cur: [0; 32],
+            fifo_w: 0,
+            fifo_r: 0,
+            scr: [0; 4],
+            rck_on: false,
+            out: PinsOut::default(),
+            cmd_log: Vec::new(),
+            log_cmds: false,
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ accessors
+
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+    pub fn timings(&self) -> &Timings {
+        &self.tm
+    }
+    pub fn mode_regs(&self) -> &ModeRegs {
+        &self.mr
+    }
+    pub fn memory(&self) -> &Memory {
+        &self.mem
+    }
+    pub fn memory_mut(&mut self) -> &mut Memory {
+        &mut self.mem
+    }
+    pub fn state(&self) -> St {
+        self.st
+    }
+    /// CK4 cycle of the last rising WCK edge (frame numbering after the last CSP).
+    pub fn cycle(&self) -> i64 {
+        self.cyc()
+    }
+    pub fn take_violations(&mut self) -> Vec<Violation> {
+        std::mem::take(&mut self.viols)
+    }
+    pub fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+    /// The first violation, in `CheckMode::Strict`.
+    pub fn fatal(&self) -> Option<&Violation> {
+        self.fatal.as_ref()
+    }
+    /// Depth of the read FIFO of the data training (IRA 1), defined here.
+    pub const FIFO_DEPTH: usize = 8;
+
+    fn cyc(&self) -> i64 {
+        (self.ridx + self.off).div_euclid(4)
+    }
+    fn h_start(&self, c: i64) -> i64 {
+        8 * c - 2 * self.off
+    }
+    fn tck4(&self) -> u64 {
+        self.tm.tck4_ps
+    }
+
+    fn viol(&mut self, rule: Rule, cmd: Option<&'static str>, bank: Option<u8>, detail: String) {
+        let v = Violation { rule, t_ps: self.t, cycle: if self.csp_seen { Some(self.cyc()) } else { None }, command: cmd, bank, detail, src: rule.src() };
+        if self.fatal.is_none() && self.cfg.options.check == CheckMode::Strict {
+            self.fatal = Some(v.clone());
+        }
+        self.viols.push(v);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ eval
+
+    /// Evaluate the pins at time `t_ps` (non-decreasing); returns the driven outputs.
+    pub fn eval(&mut self, t_ps: u64, pins: &PinsIn) -> PinsOut {
+        self.t = t_ps;
+        // CA input history for the reset straps (tATS / tATH)
+        if pins.ca != self.ca_prev {
+            if self.st == St::Init && t_ps < self.reset_rise + self.ns_ps(self.hold_ns()) && self.reset_rise != 0 {
+                self.viol(Rule::tATH, None, None, format!("CA changed {} ps after RESET_n rose (tATH = {} ns)", t_ps - self.reset_rise, self.hold_ns()));
+            }
+            self.ca_prev = pins.ca;
+            self.ca_changed = t_ps;
+        }
+        // RESET_n
+        match pins.reset_n {
+            Some(false) => {
+                if self.st != St::Reset {
+                    self.enter_reset();
+                }
+                if self.reset_low_since.is_none() {
+                    self.reset_low_since = Some(if self.first_reset { 0 } else { t_ps });
+                }
+            }
+            Some(true) if self.st == St::Reset => self.leave_reset(t_ps, pins),
+            _ => {}
+        }
+        if self.st == St::Reset {
+            self.out = PinsOut::default();
+            return self.out;
+        }
+        // asynchronous sleep exit (CA0)
+        if matches!(self.st, St::Sleep | St::SrSleep) {
+            self.sleep_exit(t_ps, pins);
+        }
+        // WCK crossing
+        let lvl = match (pins.wck_t, pins.wck_c) {
+            (Some(true), Some(false)) => Some(true),
+            (Some(false), Some(true)) => Some(false),
+            _ => None,
+        };
+        if let Some(l) = lvl {
+            if self.wck_lvl != Some(l) {
+                let had = self.wck_lvl.is_some();
+                self.wck_lvl = Some(l);
+                if had || l {
+                    self.edge(t_ps, l, pins);
+                }
+            }
+        }
+        self.out
+    }
+
+    fn hold_ns(&self) -> u64 {
+        10
+    }
+    fn ns_ps(&self, ns: u64) -> u64 {
+        ns * 1000
+    }
+
+    fn enter_reset(&mut self) {
+        let keep = (self.cfg.clone(), self.mem.uninit);
+        let viols = std::mem::take(&mut self.viols);
+        let fatal = self.fatal.take();
+        let events = std::mem::take(&mut self.events);
+        let (log, log_cmds) = (std::mem::take(&mut self.cmd_log), self.log_cmds);
+        let mut mem = Memory::new(keep.1);
+        std::mem::swap(&mut mem, &mut self.mem);
+        let ch4 = self.ch4;
+        let (t, first, since) = (self.t, self.first_reset, self.reset_low_since);
+        *self = Device::new(keep.0);
+        self.viols = viols;
+        self.fatal = fatal;
+        self.events = events;
+        self.cmd_log = log;
+        self.log_cmds = log_cmds;
+        self.ch4 = ch4;
+        self.t = t;
+        self.first_reset = first;
+        self.reset_low_since = since;
+        // the array contents are undefined after a reset: start from a new uninitialised array
+    }
+
+    fn leave_reset(&mut self, t: u64, pins: &PinsIn) {
+        let since = self.reset_low_since.unwrap_or(0);
+        let low = t.saturating_sub(since);
+        if self.first_reset {
+            let lim = if self.cfg.options.init.tinit1_ps != 0 { self.cfg.options.init.tinit1_ps } else { 200_000_000 };
+            if low < lim {
+                self.viol(Rule::tINIT1, None, None, format!("RESET_n low for {low} ps after power-up, min {lim} ps"));
+            }
+        } else if low < 100_000 {
+            self.viol(Rule::tRES, None, None, format!("RESET_n low for {low} ps, min 100000 ps"));
+        }
+        self.first_reset = false;
+        // straps (§3.1 step 4, Tables 17-19)
+        let ca = pins.ca;
+        let setup = t.saturating_sub(self.ca_changed);
+        if setup < 10_000 {
+            self.viol(Rule::tATS, None, None, format!("CA straps changed {setup} ps before RESET_n rose (tATS = 10 ns)"));
+        }
+        self.strap_ok = true;
+        match (ca[0].bit(), ca[3].bit(), ca[4].bit()) {
+            (Some(m), Some(true), Some(true)) => self.ch4 = m,
+            _ => {
+                self.strap_ok = false;
+                self.viol(Rule::state, None, None, format!("RESET_n rose with CA0 / CA3 / CA4 = {:?} / {:?} / {:?}: the straps must be driven, CA[4:3] high", ca[0], ca[3], ca[4]));
+            }
+        }
+        if ca[1].bit().is_none() || ca[2].bit().is_none() {
+            self.strap_ok = false;
+            self.viol(Rule::x_ca, None, None, "CA1 / CA2 (CA and WCK termination straps) unknown at the RESET_n rising edge".into());
+        }
+        if self.wck_lvl_is_high_at_reset(pins) {
+            self.viol(Rule::state, None, None, "WCK_t must be low and WCK_c high while RESET_n rises (§3.1 step 4)".into());
+        }
+        self.reset_rise = t.max(1);
+        self.st = St::Init;
+        self.reset_low_since = None;
+        self.mr = ModeRegs::reset();
+    }
+
+    fn wck_lvl_is_high_at_reset(&self, pins: &PinsIn) -> bool {
+        pins.wck_t == Some(true) || pins.wck_c == Some(false)
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ WCK edges
+
+    fn edge(&mut self, t: u64, rising: bool, pins: &PinsIn) {
+        if rising {
+            self.ridx += 1;
+        }
+        let h = if rising { 2 * self.ridx } else { 2 * self.ridx + 1 };
+        if rising {
+            self.rising(t, pins);
+        }
+        self.data_edge(h, rising, pins);
+    }
+
+    fn rising(&mut self, t: u64, pins: &PinsIn) {
+        if let Some(lt) = self.last_rise_t {
+            let period = t - lt;
+            if matches!(self.st, St::Init | St::CaTrain | St::AwaitCsp) && period < 500 && !self.init_wck_flag && self.first_wck_seen {
+                self.init_wck_flag = true;
+                self.viol(Rule::init_wck, None, None, format!("WCK period {period} ps during initialisation, fWCK must stay at or below 2 GHz"));
+            }
+        }
+        self.last_rise_t = Some(t);
+        match self.st {
+            St::Init | St::CaTrain | St::AwaitCsp => {
+                if !self.first_wck_seen {
+                    self.first_wck_seen = true;
+                    let lim = if self.cfg.options.init.tinit2_ps != 0 { self.cfg.options.init.tinit2_ps } else { 4_000_000_000 };
+                    if self.st == St::Init && t - self.reset_rise < lim {
+                        self.viol(Rule::tINIT2, None, None, format!("WCK started {} ps after RESET_n rose, min {lim} ps", t - self.reset_rise));
+                    }
+                }
+                if self.st == St::Init {
+                    self.init_wck_cnt += 1;
+                    if self.init_wck_cnt >= 4 * 100 {
+                        self.st = St::CaTrain;
+                        self.ca_cnt = 0;
+                        self.low_run = 0;
+                    }
+                }
+                self.ca_sample(t, pins);
+            }
+            _ => {
+                let sub = (self.ridx + self.off).rem_euclid(4) as usize;
+                self.fb[sub] = pins.ca;
+                if sub == 3 {
+                    self.frame(t);
+                }
+            }
+        }
+    }
+
+    /// CA handling of the states before the first CSP (§5.2, §6.4): training echo, CATX detection, CSP detection.
+    fn ca_sample(&mut self, t: u64, pins: &PinsIn) {
+        let bits = match lvl_bits(&pins.ca) {
+            Some(b) => b,
+            None => {
+                if self.st != St::Init {
+                    self.viol(Rule::x_ca, None, None, "CA level unknown during CA training / CSP".into());
+                }
+                [true; 5]
+            }
+        };
+        match self.st {
+            St::Init | St::CaTrain => {
+                let idx = (self.ca_cnt % 4) as usize;
+                if self.st == St::CaTrain {
+                    if idx == 0 {
+                        self.dqe_at0 = pins.dq[10] != Level::M1;
+                    }
+                    self.ca_hist[idx] = bits;
+                    if idx == 3 {
+                        let (a, b) = if self.dqe_at0 { (0, 1) } else { (2, 3) };
+                        let mut lv = [Level::X; 10];
+                        for k in 0..5 {
+                            lv[2 * k] = Level::from_bit(self.ca_hist[a][k]);
+                            lv[2 * k + 1] = Level::from_bit(self.ca_hist[b][k]);
+                        }
+                        let h_ready = 2 * self.ridx + 1 + 8 * self.cfg.profile.tadr_nck;
+                        self.ca_ret.push((h_ready, lv));
+                    }
+                }
+                self.ca_cnt += 1;
+                if bits == [false; 5] {
+                    self.low_run += 1;
+                } else {
+                    if self.low_run >= 16 {
+                        if self.st == St::Init {
+                            self.viol(Rule::tINIT3, None, None, format!("CATX after {} WCK cycles, WCK must be stable for tINIT3 = 100 nCK4 first", self.init_wck_cnt));
+                        }
+                        self.catx_done(t);
+                        self.csp_in_await(bits);
+                    }
+                    self.low_run = 0;
+                }
+            }
+            St::AwaitCsp => self.csp_in_await(bits),
+            _ => {}
+        }
+    }
+
+    fn catx_done(&mut self, t: u64) {
+        self.st = St::AwaitCsp;
+        self.awaiting = Await::Catx;
+        self.catx_ridx = self.ridx - 1;
+        self.catx_t = t;
+        self.csp_prog = 0;
+        self.ca_ret_cur = None;
+        self.ca_ret.clear();
+        self.rck_on = false;
+    }
+
+    /// One CA sample while only NOP2 and CSP are legal.
+    fn csp_in_await(&mut self, bits: [bool; 5]) {
+        const CSP0: [bool; 5] = [true, false, true, false, true];
+        const HI: [bool; 5] = [true; 5];
+        match self.csp_prog {
+            0 => {
+                if bits == CSP0 {
+                    self.csp_prog = 1;
+                    self.csp_start_ridx = self.ridx;
+                    let since = self.ridx - self.catx_ridx;
+                    if self.awaiting == Await::Catx && since < 4 * self.tm.tcatx {
+                        self.viol(Rule::tCATX, Some("CSP"), None, format!("CSP {since} WCK cycles after CATX, tCATX = {} nCK4", self.tm.tcatx));
+                    }
+                    if self.awaiting == Await::Slx {
+                        let lim = self.tm.tcsp_pre as u64 * self.tck4();
+                        let d = self.t - self.slx_exit_t;
+                        if d < lim {
+                            self.viol(Rule::tCSP_PRE, Some("CSP"), None, format!("CSP {d} ps after SLX, tCSP_PRE = {lim} ps"));
+                        }
+                    }
+                } else if bits != HI && !self.csp_phase_flag {
+                    self.csp_phase_flag = true;
+                    self.viol(Rule::csp_phase, None, None, format!("CA activity {bits:?} while only NOP2 / CSP is legal"));
+                }
+            }
+            n => {
+                if bits != HI {
+                    self.viol(Rule::csp_phase, Some("CSP"), None, "CSP must be followed by three all-high CA cycles".into());
+                    self.csp_prog = 0;
+                    return;
+                }
+                if n == 3 {
+                    self.csp_done();
+                } else {
+                    self.csp_prog += 1;
+                }
+            }
+        }
+    }
+
+    fn csp_done(&mut self) {
+        let s = self.csp_start_ridx;
+        self.off = (-s).rem_euclid(4);
+        self.st = St::Normal;
+        self.csp_seen = true;
+        self.csp_prog = 0;
+        self.csp_phase_flag = false;
+        self.last_k = [[None; 16]; NK];
+        self.quiet_until = NEG;
+        self.nop_until = NEG;
+        self.dec.clear();
+        self.last_col_cnop = true;
+        self.csp_cyc = self.cyc();
+        self.last_ref_c = self.csp_cyc;
+        self.ref_flagged = false;
+        self.blocked = false;
+        self.fifo_w = 0;
+        self.fifo_r = 0;
+        self.fifo.clear();
+        self.wr_q.clear();
+        self.rd_q.clear();
+        if self.log_cmds {
+            self.cmd_log.push((self.csp_cyc, "CSP"));
+        }
+    }
+
+    fn sleep_exit(&mut self, t: u64, pins: &PinsIn) {
+        match pins.ca[0].bit() {
+            Some(false) => {
+                if self.slx_low_since.is_none() {
+                    self.slx_low_since = Some(t);
+                }
+            }
+            Some(true) => {
+                if let Some(s) = self.slx_low_since.take() {
+                    let lim = self.tm.tslx as u64 * self.tck4();
+                    if t - s < lim {
+                        self.viol(Rule::tSLX, None, None, format!("CA0 low for {} ps, tSLX = {lim} ps", t - s));
+                    }
+                    let min = self.tm.tsleep as u64 * self.tck4();
+                    if s - self.sleep_enter_t < min {
+                        self.viol(Rule::tSLEEP, None, None, format!("sleep exit {} ps after entry, tSLEEP = {min} ps", s - self.sleep_enter_t));
+                    }
+                    let slx2cat = if self.st == St::SrSleep { self.mr.srslx2cat() } else { self.mr.slx2cat() };
+                    self.slx_exit_t = t;
+                    self.awaiting = Await::Slx;
+                    self.csp_prog = 0;
+                    self.csp_phase_flag = false;
+                    self.wck_lvl = None;
+                    if slx2cat {
+                        self.st = St::CaTrain;
+                        self.ca_cnt = 0;
+                        self.low_run = 0;
+                    } else {
+                        self.st = St::AwaitCsp;
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ data pins
+
+    fn data_edge(&mut self, h: i64, rising: bool, pins: &PinsIn) {
+        // write capture
+        let mut done: Vec<WrWin> = Vec::new();
+        let mut i = 0;
+        while i < self.wr_q.len() {
+            let u = h - self.wr_q[i].h0;
+            let n = self.wr_q[i].ui.len() as i64;
+            if (0..n).contains(&u) {
+                self.wr_q[i].ui[u as usize] = pins.dq;
+            }
+            if u >= n - 1 {
+                done.push(self.wr_q.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        for w in done {
+            self.finish_write(w);
+        }
+        // outputs
+        let mut o = PinsOut::default();
+        let mut oe: u16 = 0;
+        let mut dq = [Level::X; 11];
+        if let Some(r) = self.ca_ret.iter().filter(|r| r.0 <= h).max_by_key(|r| r.0) {
+            self.ca_ret_cur = Some(r.1);
+        }
+        self.ca_ret.retain(|r| r.0 > h);
+        if self.st == St::CaTrain {
+            if let Some(l) = self.ca_ret_cur {
+                for p in 0..10 {
+                    dq[p] = l[p];
+                    oe |= 1 << p;
+                }
+            }
+        }
+        let dqmap = self.mr.dq_map();
+        if dqmap & 0x10 != 0 && self.mr.is_written(29) {
+            for p in 0..10 {
+                dq[p] = if p as u8 == dqmap & 0xf { Level::M1 } else { Level::P1 };
+                oe |= 1 << p;
+            }
+        }
+        let mut keep = VecDeque::new();
+        while let Some(b) = self.rd_q.pop_front() {
+            let n = b.ui.len() as i64;
+            let u = h - b.h0;
+            for p in 0..10 {
+                if (0..n).contains(&u) {
+                    dq[p] = b.ui[u as usize][p];
+                    oe |= 1 << p;
+                }
+            }
+            let ue = h - b.h0 - b.dqe_delay;
+            if (0..n).contains(&ue) {
+                dq[10] = b.ui[ue as usize][10];
+                oe |= 1 << 10;
+            }
+            if h < b.h0 + n + b.dqe_delay + 1 {
+                keep.push_back(b);
+            }
+        }
+        self.rd_q = keep;
+        o.dq = dq;
+        o.dq_oe = oe;
+        // ERR (PAM3 pin, +1 idle, 1 nCK4 pulses, §2.11 Table 12)
+        if self.csp_seen {
+            o.err_oe = true;
+            o.err = Level::P1;
+            let c_h = h.div_euclid(8);
+            let _ = c_h;
+            for &(h0, l) in &self.err_q {
+                if (h0..h0 + 8).contains(&h) {
+                    o.err = l;
+                }
+            }
+            self.err_q.retain(|e| e.0 + 8 > h);
+        }
+        // RCK (defined here: toggles at every rising WCK edge while on)
+        let on = match self.mr.rckmode() {
+            3 => self.csp_seen,
+            2 => self.rck_on,
+            1 => self.rd_q.iter().any(|b| h >= b.h0 - 16 && h < b.h0 + b.ui.len() as i64 + 16),
+            _ => false,
+        };
+        if on {
+            o.rck_oe = true;
+            if rising {
+                let l = Level::from_bit(self.ridx & 1 == 0);
+                o.rck_t = l;
+                o.rck_c = Level::from_bit(self.ridx & 1 != 0);
+            } else {
+                o.rck_t = self.out.rck_t;
+                o.rck_c = self.out.rck_c;
+            }
+        }
+        self.out = o;
+    }
+
+    fn finish_write(&mut self, w: WrWin) {
+        let name = if w.kind == WrKind::Wr { "WR" } else { "WRTR" };
+        if w.kind == WrKind::Wrtr {
+            // WRTR in FIFO mode: the burst goes into the read FIFO (§5.4.3.2), bit pair per symbol (defined here)
+            let mut e = [0u16; 32];
+            for (u, ui) in w.ui.iter().enumerate() {
+                for (p, l) in ui.iter().enumerate() {
+                    match self.mr.pam3() {
+                        true => match l.code2() {
+                            Some(c) => {
+                                e[2 * u] |= ((c & 1) as u16) << p;
+                                e[2 * u + 1] |= ((c >> 1) as u16) << p;
+                            }
+                            None => self.viol(Rule::x_data, Some(name), None, format!("WRTR symbol of pin {p} UI {u} is unknown")),
+                        },
+                        false => match l.bit() {
+                            Some(b) => e[u] |= (b as u16) << p,
+                            None => self.viol(Rule::x_data, Some(name), None, format!("WRTR beat of pin {p} UI {u} is unknown")),
+                        },
+                    }
+                }
+            }
+            if !w.bad && !self.mr.dt_lfsr() {
+                self.fifo_push(e);
+            }
+            return;
+        }
+        let pam3 = self.mr.pam3();
+        let mut cell = Cell { data: [0; 8], x: false, psn: false, flips: 0 };
+        let mut crc_err = false;
+        if pam3 {
+            let mut wire: Pam3Wire = [[Level::X; PAM3_UI]; 11];
+            let mut unk = false;
+            for (u, ui) in w.ui.iter().enumerate() {
+                for p in 0..11 {
+                    wire[p][u] = ui[p];
+                    unk |= ui[p] == Level::X;
+                }
+            }
+            let rx = decode_pam3(&wire);
+            if unk {
+                self.viol(Rule::x_data, Some(name), Some(w.bank), "write burst has unknown symbols".into());
+                cell.x = true;
+            } else if !rx.data_ok {
+                self.viol(Rule::wr_data_enc, Some(name), Some(w.bank), "write burst is not made of 11b7S / 3b2S codewords".into());
+                cell.x = true;
+            } else {
+                cell.data = rx.data;
+                let mut d = cell.data;
+                scramble(&mut d, u32::from_le_bytes(self.scr));
+                cell.data = d;
+            }
+            if let Some(md) = rx.md {
+                if md.sev {
+                    self.viol(Rule::wr_data_enc, Some(name), Some(w.bank), "severity symbol on a write burst".into());
+                }
+                cell.psn = md.psn && self.mr.poison();
+            }
+            if self.mr.wrcrc() && !unk && !rx.crc_ok() {
+                crc_err = true;
+            }
+        } else {
+            let mut nw = NrzWire { dq: [[Level::X; NRZ_BEATS]; 8], dqe: [Level::X; NRZ_BEATS] };
+            let mut unk = false;
+            for (u, ui) in w.ui.iter().enumerate().take(NRZ_BEATS) {
+                for p in 0..8 {
+                    nw.dq[p][u] = ui[p];
+                    unk |= ui[p] == Level::X;
+                }
+                nw.dqe[u] = ui[10];
+                unk |= ui[10] == Level::X;
+            }
+            let rx = decode_nrz(&nw);
+            if unk || !rx.data_ok {
+                self.viol(Rule::x_data, Some(name), Some(w.bank), "NRZ write burst has unknown beats".into());
+                cell.x = true;
+            } else {
+                cell.data = rx.data;
+                let mut d = cell.data;
+                scramble(&mut d, u32::from_le_bytes(self.scr));
+                cell.data = d;
+            }
+            if self.mr.wrcrc() && !unk && !rx.crc_ok() {
+                crc_err = true;
+            }
+        }
+        if crc_err {
+            cell.x = true;
+            self.events.push(Event::WriteCrc);
+            self.viol(Rule::crc_error, Some(name), Some(w.bank), "write CRC mismatch (reported on ERR)".into());
+            let l2e = self.mr.wrcrc2err(self.cfg.options.ext_wrcrc2err) as i64;
+            self.err_push(w.cmd_c + l2e, Level::Z0);
+        }
+        if w.bad {
+            cell.x = true;
+        }
+        let absent = !self.cfg.density.row_exists(w.row);
+        if !absent {
+            self.mem.put(w.bank, w.row, w.col, cell);
+        }
+    }
+
+    fn err_push(&mut self, c: i64, l: Level) {
+        let h0 = self.h_start(c);
+        self.err_q.push((h0, l));
+    }
+
+    fn fifo_push(&mut self, e: [u16; 32]) {
+        if self.fifo.len() < Self::FIFO_DEPTH {
+            self.fifo.push(e);
+        } else {
+            let i = self.fifo_w % Self::FIFO_DEPTH;
+            self.fifo[i] = e;
+        }
+        self.fifo_w += 1;
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ frames
+
+    fn lat(&self) -> Lat {
+        let m = &self.mr;
+        let t = &self.tm;
+        let w = |n: u8| m.is_written(n);
+        Lat {
+            rl: if w(1) { m.rl() as i64 } else { t.rl_min as i64 },
+            dqerl: if w(1) { m.dqerl() as i64 } else { 0 },
+            wl: if w(2) { m.wl() as i64 } else { t.wl_min as i64 },
+            bl8: if m.pam3() { 2 } else { 4 },
+            wrcrc2err: if w(2) { m.wrcrc2err(self.cfg.options.ext_wrcrc2err) as i64 } else { t.wrcrc2err_min as i64 },
+            ras: if w(3) { m.ras() as i64 } else { t.tras_min },
+            wr: if w(4) { m.wr() as i64 } else { t.twr },
+            rtpsb: if w(4) { m.rtpsb(self.cfg.options.ext_rtpsb) as i64 } else { t.trtpsb },
+        }
+    }
+
+    fn frame(&mut self, t: u64) {
+        let c = self.cyc();
+        self.advance(c);
+        let cabi_en = self.mr.cabi_en();
+        let raw = match frame_bits(&self.fb) {
+            Some(b) => b,
+            None => {
+                self.viol(Rule::x_ca, None, None, "CA level unknown in a command frame".into());
+                self.dec.clear();
+                return;
+            }
+        };
+        let l = uninvert(&self.fb, cabi_en).map(|x| x.0).unwrap();
+        if self.mr.capar() && !parity_ok(&raw) {
+            self.events.push(Event::CaParity);
+            self.viol(Rule::capar_error, None, None, "CA parity error (reported on ERR)".into());
+            let lat = self.mr.capar2err() as i64;
+            self.err_push(c + lat, Level::M1);
+            self.dec.clear();
+            self.last_col_cnop = true;
+            if self.mr.caparblk() {
+                self.blocked = true;
+                self.blocked_c = c;
+            }
+            return;
+        }
+        let (rs, cs) = self.dec.frame(&l);
+        if matches!(rs, Slot::Illegal) {
+            self.viol(Rule::cmd_illegal, None, None, "row bus encoding is not in Table 75".into());
+        }
+        if matches!(cs, Slot::Illegal) {
+            self.viol(Rule::cmd_illegal, None, None, "column bus encoding is not in Table 75".into());
+        }
+        let row = if let Slot::Cmd(r) = rs { Some(r) } else { None };
+        let col = if let Slot::Cmd(x) = cs { Some(x) } else { None };
+        // pairing (Table 75): MRS, LDFF, PDE, SLE, SRE, SRSE, PDX, CATE need CNOP on the column bus
+        let col_is_cnop = matches!(cs, Slot::Cmd(ColCmd::Cnop { .. }));
+        if let Some(r) = row {
+            if r.needs_cnop() {
+                let first_ok = !matches!(r, RowCmd::Mrs { .. } | RowCmd::Ldff { .. }) || self.last_col_cnop;
+                if !(col_is_cnop && first_ok) {
+                    self.viol(Rule::cmd_pair, Some(r.name()), None, "this row command needs CNOP1 / CNOP2 on the column bus".into());
+                }
+            }
+        }
+        self.last_col_cnop = col_is_cnop || matches!(cs, Slot::First if false);
+        if matches!(cs, Slot::First) {
+            self.last_col_cnop = false;
+        }
+        if self.blocked {
+            if let Some(RowCmd::Cate) = row {
+                if c - self.blocked_c < self.capar_unlock() {
+                    self.viol(Rule::tCAPAR_UNLOCK, Some("CATE"), None, format!("CATE {} nCK4 after the parity error, tCAPAR_UNLOCK = {}", c - self.blocked_c, self.capar_unlock()));
+                }
+                self.blocked = false;
+            } else if row.map(|r| !matches!(r, RowCmd::Nop)).unwrap_or(false) || col.map(|x| !matches!(x, ColCmd::Cnop { .. })).unwrap_or(false) {
+                self.viol(Rule::capar_blocked, None, None, "command while the channel is blocked after a CA parity error".into());
+                return;
+            }
+        }
+        let any = row.map(|r| !matches!(r, RowCmd::Nop)).unwrap_or(false) || col.map(|x| !matches!(x, ColCmd::Cnop { .. })).unwrap_or(false);
+        if any && c < self.nop_until {
+            self.viol(Rule::tCPDED, None, None, format!("command {} nCK4 after SRE / SLE / SRSE, only NOP2 is allowed for tCPDED = {}", c - (self.nop_until - self.cpded()), self.cpded()));
+        }
+        if let Some(r) = row {
+            self.row_cmd(t, c, r);
+        }
+        if let Some(x) = col {
+            self.col_cmd(t, c, x);
+        }
+    }
+
+    fn capar_unlock(&self) -> i64 {
+        let drfm = self.mr.drfm();
+        let b = if drfm { self.tm.tdrfm_per_brc * self.mr.brc() as i64 / 2 } else { self.tm.trfcab };
+        b + self.tm.trp
+    }
+    fn cpded(&self) -> i64 {
+        let c2e = self.mr.capar2err() as i64;
+        (c2e + 2).max(10)
+    }
+
+    /// Per-frame bookkeeping: auto precharge, tRAS(max), the refresh deadline.
+    fn advance(&mut self, c: i64) {
+        for b in 0..16 {
+            if let Some(at) = self.banks[b].ap_at {
+                if c >= at {
+                    self.banks[b].ap_at = None;
+                    self.banks[b].row = None;
+                    self.last_k[K::Pre as usize][b] = Some((at, false));
+                }
+            }
+            if self.banks[b].row.is_some() && !self.banks[b].tras_flagged && c - self.banks[b].act_c > self.tm.tras_max {
+                self.banks[b].tras_flagged = true;
+                self.viol(Rule::tRAS_max, None, Some(b as u8), format!("bank open for {} nCK4, max {} (9 x tREFI)", c - self.banks[b].act_c, self.tm.tras_max));
+            }
+        }
+        if matches!(self.st, St::Normal) && !self.ref_flagged && c - self.last_ref_c > 9 * self.tm.tref_i {
+            self.ref_flagged = true;
+            self.viol(Rule::tREFI_postpone, None, None, format!("{} nCK4 since the last refresh, max 9 x tREFI = {}", c - self.last_ref_c, 9 * self.tm.tref_i));
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ checks
+
+    /// Run the delay matrix for `next` at cycle `c`; returns true when a rule fired.
+    fn check(&mut self, c: i64, next: K, bank: Option<u8>) -> bool {
+        let lat = self.lat();
+        let mut seen: Vec<Rule> = Vec::new();
+        let mut found = Vec::new();
+        for &pk in K::ALL.iter() {
+            for b in 0..16usize {
+                if let Some((pc, tr)) = self.last_k[pk as usize][b] {
+                    let same = pk.has_bank() && next.has_bank() && bank == Some(b as u8);
+                    for (rule, lim) in gaps(pk, tr, next, same, &self.tm, &lat) {
+                        if c - pc < lim && !seen.contains(&rule) {
+                            seen.push(rule);
+                            found.push((rule, c - pc, lim, pk, b));
+                        }
+                    }
+                }
+            }
+        }
+        let bad = !found.is_empty();
+        for (rule, d, lim, pk, b) in found {
+            let bk = if next.has_bank() { bank } else { None };
+            let _ = b;
+            self.viol(rule, Some(next.name()), bk, format!("{} {} nCK4 after {}, min {}", next.name(), d, pk.name(), lim));
+        }
+        bad
+    }
+
+    fn record(&mut self, c: i64, k: K, bank: Option<u8>, tr: bool) {
+        self.last_k[k as usize][bank.unwrap_or(0) as usize] = Some((c, tr));
+        if self.log_cmds {
+            self.cmd_log.push((c, k.name()));
+        }
+    }
+
+    /// Checks common to every command: the quiet windows after power-down / self refresh exit and CSP, MR12 vs the running WCK.
+    fn common(&mut self, c: i64, name: &'static str) -> bool {
+        let mut bad = false;
+        if c - self.csp_cyc < self.tm.tcsp_post {
+            self.viol(Rule::tCSP_POST, Some(name), None, format!("{name} {} nCK4 after CSP, tCSP_POST = {}", c - self.csp_cyc, self.tm.tcsp_post));
+            bad = true;
+        }
+        if c < self.quiet_until {
+            let r = self.quiet_rule;
+            self.viol(r, Some(name), None, format!("{name} before {} elapsed", r.name()));
+            bad = true;
+        }
+        bad
+    }
+
+    fn mr_wck_check(&mut self, name: &'static str) {
+        if let Some(lt) = self.last_rise_t {
+            let _ = lt;
+        }
+        if self.mr.wck_freq_code() != self.cfg.mr12_code() {
+            let code = self.mr.wck_freq_code();
+            let want = self.cfg.mr12_code();
+            self.viol(Rule::mr_wck, Some(name), None, format!("MR12 WCK frequency code {code} but the running fWCK {:.0} MHz needs {want}", self.cfg.fwck_mhz()));
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ row bus
+
+    fn row_cmd(&mut self, t: u64, c: i64, r: RowCmd) {
+        if matches!(r, RowCmd::Nop) {
+            return;
+        }
+        let name = r.name();
+        match self.st {
+            St::Pd => {
+                if r == RowCmd::PdxSrx {
+                    self.pdx(c);
+                } else {
+                    self.viol(Rule::state, Some(name), None, "only PDX is legal in power-down".into());
+                }
+                return;
+            }
+            St::Sr => {
+                if r == RowCmd::PdxSrx {
+                    self.srx(c);
+                } else {
+                    self.viol(Rule::state, Some(name), None, "only SRX is legal in self refresh".into());
+                }
+                return;
+            }
+            St::Sleep | St::SrSleep => {
+                self.viol(Rule::state, Some(name), None, "no command is legal in sleep (exit with CA0)".into());
+                return;
+            }
+            _ => {}
+        }
+        let mut bad = self.common(c, name);
+        match r {
+            RowCmd::Nop => {}
+            RowCmd::Act { bank, row } => {
+                self.mr_wck_check(name);
+                bad |= self.check(c, K::Act, Some(bank));
+                let b = bank as usize;
+                if self.banks[b].row.is_some() || self.banks[b].ap_at.is_some() {
+                    self.viol(Rule::state, Some(name), Some(bank), "ACT to a bank that is not idle".into());
+                    return;
+                }
+                if row >= (1 << self.cfg.density.row_bits()) {
+                    self.viol(Rule::state, Some(name), Some(bank), format!("row {row:#x} is outside the row address range"));
+                    bad = true;
+                }
+                self.banks[b] = Bank { row: Some(row), absent: !self.cfg.density.row_exists(row), act_c: c, ap_at: None, tras_flagged: false };
+                let _ = bad;
+                self.record(c, K::Act, Some(bank), false);
+            }
+            RowCmd::Prepb { bank, .. } => {
+                self.check(c, K::Pre, Some(bank));
+                self.banks[bank as usize].row = None;
+                self.banks[bank as usize].ap_at = None;
+                self.record(c, K::Pre, Some(bank), false);
+            }
+            RowCmd::Preab => {
+                self.check(c, K::Preab, None);
+                for b in 0..16 {
+                    self.banks[b].row = None;
+                    self.banks[b].ap_at = None;
+                }
+                self.record(c, K::Preab, None, false);
+            }
+            RowCmd::Refpb { bank } | RowCmd::Rfmpb { bank, .. } => {
+                let k = if matches!(r, RowCmd::Refpb { .. }) { K::Refpb } else { K::Rfmpb };
+                self.check(c, k, Some(bank));
+                let b = bank as usize;
+                if self.banks[b].row.is_some() || self.banks[b].ap_at.is_some() {
+                    self.viol(Rule::state, Some(name), Some(bank), "per-bank refresh needs the bank idle".into());
+                }
+                if k == K::Refpb {
+                    if self.refpb_done >> b & 1 != 0 {
+                        self.viol(Rule::refpb_order, Some(name), Some(bank), "bank already refreshed in this REFpb set".into());
+                    }
+                    self.refpb_done |= 1 << b;
+                    if self.refpb_done == 0xffff {
+                        self.refpb_done = 0;
+                        self.last_ref_c = c;
+                        self.ref_flagged = false;
+                    }
+                }
+                self.record(c, k, Some(bank), false);
+            }
+            RowCmd::Refab { tr } | RowCmd::Sre { tr } => {
+                let sre = matches!(r, RowCmd::Sre { .. });
+                self.check(c, K::Refab, None);
+                if self.banks.iter().any(|b| b.row.is_some() || b.ap_at.is_some()) {
+                    self.viol(Rule::state, Some(name), None, format!("{name} needs all banks precharged"));
+                }
+                self.refpb_done = 0;
+                self.last_ref_c = c;
+                self.ref_flagged = false;
+                self.record(c, K::Refab, None, tr);
+                if sre {
+                    self.st = St::Sr;
+                    self.sr_enter_c = c;
+                    self.nop_until = c + 1 + self.cpded();
+                }
+            }
+            RowCmd::Rfmab => {
+                self.check(c, K::Rfmab, None);
+                if self.banks.iter().any(|b| b.row.is_some() || b.ap_at.is_some()) {
+                    self.viol(Rule::state, Some(name), None, "RFMab needs all banks precharged".into());
+                }
+                self.record(c, K::Rfmab, None, false);
+            }
+            RowCmd::Mrs { mr, op } => self.mrs(c, mr, op),
+            RowCmd::Ldff { b, d } => {
+                self.check(c, K::Ldff, None);
+                if !self.banks.iter().any(|x| x.row.is_some()) {
+                    self.viol(Rule::train_seq, Some(name), None, "LDFF needs an open bank (§5.4)".into());
+                }
+                if self.mr.dt_lfsr() {
+                    self.viol(Rule::train_seq, Some(name), None, "LDFF in LFSR mode (MR23 OP0 = 1) is not modelled".into());
+                } else {
+                    self.fifo_cur[b as usize & 31] = d & 0x7ff;
+                    if b == 31 {
+                        let e = self.fifo_cur;
+                        self.fifo_push(e);
+                    }
+                }
+                self.record(c, K::Ldff, None, false);
+            }
+            RowCmd::Pde => {
+                self.check(c, K::Pde, None);
+                self.st = St::Pd;
+                self.pd_enter_c = c;
+                self.record(c, K::Pde, None, false);
+            }
+            RowCmd::Sle | RowCmd::Srse => {
+                let srse = r == RowCmd::Srse;
+                self.check(c, K::Sle, None);
+                if self.banks.iter().any(|b| b.row.is_some() || b.ap_at.is_some()) {
+                    self.viol(Rule::state, Some(name), None, format!("{name} needs all banks precharged"));
+                }
+                self.record(c, K::Sle, None, false);
+                self.nop_until = c + 1 + self.cpded();
+                self.st = if srse { St::SrSleep } else { St::Sleep };
+                self.sleep_enter_t = t;
+                self.sleep_enter_srse = srse;
+                self.slx_low_since = None;
+                self.refpb_done = 0;
+            }
+            RowCmd::PdxSrx => {
+                self.viol(Rule::state, Some(name), None, "PDX / SRX outside power-down / self refresh".into());
+            }
+            RowCmd::Cate => {
+                if self.banks.iter().any(|b| b.row.is_some() || b.ap_at.is_some()) {
+                    self.viol(Rule::state, Some(name), None, "CATE needs all banks precharged".into());
+                }
+                self.st = St::CaTrain;
+                self.ca_cnt = 0;
+                self.low_run = 0;
+                self.ca_ret.clear();
+                self.ca_ret_cur = None;
+                self.dec.clear();
+            }
+        }
+    }
+
+    fn pdx(&mut self, c: i64) {
+        let d = c - self.pd_enter_c;
+        if d > self.tm.tpd_max {
+            self.viol(Rule::tPD_max, Some("PDX"), None, format!("power-down lasted {d} nCK4, max 9 x tREFI = {}", self.tm.tpd_max));
+        }
+        self.st = St::Normal;
+        self.quiet_until = c + self.tm.txp;
+        self.quiet_rule = Rule::tXP;
+        self.last_ref_c = self.last_ref_c.max(c - d);
+    }
+
+    fn srx(&mut self, c: i64) {
+        let d = c - self.sr_enter_c;
+        if d < self.tm.tsr {
+            self.viol(Rule::tSR, Some("SRX"), None, format!("self refresh lasted {d} nCK4, tSR = {}", self.tm.tsr));
+        }
+        self.st = St::Normal;
+        self.quiet_until = c + self.tm.trfcab;
+        self.quiet_rule = Rule::tXS;
+        self.last_ref_c = c;
+        self.ref_flagged = false;
+        self.last_k = [[None; 16]; NK];
+    }
+
+    fn mrs(&mut self, c: i64, mr: u8, op: u16) {
+        let name = "MRS";
+        self.check(c, K::Mrs, None);
+        if let Some(why) = check_reserved(mr, op) {
+            self.viol(Rule::mr_reserved, Some(name), None, why);
+            self.record(c, K::Mrs, None, false);
+            return;
+        }
+        if self.banks.iter().any(|b| b.row.is_some()) && !writable_when_active(mr) {
+            self.viol(Rule::mr_state, Some(name), None, format!("MR{mr} cannot be written while a bank is active"));
+        }
+        let old = self.mr.r[mr as usize];
+        self.mr.r[mr as usize] = op & 0xfff;
+        self.mr.written |= 1 << mr;
+        // latency legality: the programmed value may not undercut the device's own minimum at this data rate (profile, defined here)
+        let t = self.tm.clone();
+        let lat = self.lat();
+        let chk = |v: i64, min: i64, what: &str| -> Option<String> { if v < min { Some(format!("{what} = {v} below the minimum {min} nCK4 of this rate")) } else { None } };
+        let mut msgs = Vec::new();
+        match mr {
+            1 => msgs.extend(chk(lat.rl, t.rl_min as i64, "RL")),
+            2 => {
+                msgs.extend(chk(lat.wl, t.wl_min as i64, "WL"));
+                msgs.extend(chk(lat.wrcrc2err, t.wrcrc2err_min as i64, "WRCRC2ERR"));
+            }
+            3 => msgs.extend(chk(lat.ras, t.tras_min, "RAS")),
+            4 => {
+                msgs.extend(chk(lat.wr, t.twr, "WR"));
+                msgs.extend(chk(lat.rtpsb, t.trtpsb, "RTPSB"));
+            }
+            9 => msgs.extend(chk(self.mr.rcken() as i64, self.cfg.profile.rcken_min as i64, "RCKEN")),
+            15 => msgs.extend(chk(self.mr.capar2err() as i64, if self.mr.capar() { self.cfg.profile.capar2err_min as i64 } else { 0 }, "CAPAR2ERR")),
+            _ => {}
+        }
+        for m in msgs {
+            self.viol(Rule::mr_latency, Some(name), None, m);
+        }
+        if mr == 5 && self.mr.sev2err() && !self.cfg.options.opt_sev2err {
+            self.viol(Rule::mr_combination, Some(name), None, "SEV2ERR is not supported by this device".into());
+        }
+        if mr == 0 && self.mr.poison() && !self.mr.severity() {
+            self.viol(Rule::poison_mode, Some(name), None, "POISON on needs SEVERITY on".into());
+        }
+        if mr == 15 && self.mr.csp_fb() && !self.cfg.options.opt_csp_fb {
+            self.viol(Rule::mr_combination, Some(name), None, "CSP feedback is not supported by this device".into());
+        }
+        if mr == 23 && self.mr.field(23, 8, 8) != 0 {
+            self.fifo.clear();
+            self.fifo_w = 0;
+            self.fifo_r = 0;
+            self.mr.r[23] &= !(1 << 8); // FIFO_PTR_RST is self clearing
+        }
+        if mr == 20 {
+            let addr = self.mr.field(20, 11, 9) as usize;
+            let v = (op & 0xff) as u8;
+            if addr < 4 {
+                self.scr[addr] = v;
+            } else if addr == 7 {
+                self.scr = [v; 4];
+            }
+        }
+        if mr == 9 {
+            // RCK mode 2: RCKSTRT / RCKSTOP controlled
+            if self.mr.rckmode() != 2 {
+                self.rck_on = false;
+            }
+        }
+        let _ = old;
+        self.record(c, K::Mrs, None, false);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ column bus
+
+    fn col_cmd(&mut self, _t: u64, c: i64, x: ColCmd) {
+        if matches!(x, ColCmd::Cnop { .. }) {
+            return;
+        }
+        let name = x.name();
+        if !matches!(self.st, St::Normal) {
+            if !matches!(self.st, St::Pd | St::Sr | St::Sleep | St::SrSleep) {
+                return;
+            }
+            self.viol(Rule::state, Some(name), None, "column command outside normal operation".into());
+            return;
+        }
+        let mut bad = self.common(c, name);
+        let lat = self.lat();
+        let pam3 = self.mr.pam3();
+        let n_ui: usize = if pam3 { 16 } else { 32 };
+        match x {
+            ColCmd::Cnop { .. } => {}
+            ColCmd::Rd { bank, col, ap } | ColCmd::Wr { bank, col, ap } => {
+                let wr = matches!(x, ColCmd::Wr { .. });
+                let k = match (wr, ap) {
+                    (false, false) => K::Rd,
+                    (false, true) => K::Rda,
+                    (true, false) => K::Wr,
+                    (true, true) => K::Wra,
+                };
+                self.mr_wck_check(name);
+                bad |= self.check(c, k, Some(bank));
+                let b = bank as usize;
+                let bk = self.banks[b];
+                if bk.row.is_none() || bk.ap_at.is_some() {
+                    self.viol(Rule::state, Some(name), Some(bank), format!("{name} to a bank that is not active"));
+                    self.record(c, k, Some(bank), false);
+                    return;
+                }
+                let row = bk.row.unwrap();
+                if !wr {
+                    let cell = self.mem.get(bank, row, col);
+                    let ui = if bk.absent || bad { self.x_burst(n_ui) } else { self.read_burst(cell, n_ui) };
+                    let h0 = self.h_start(c + lat.rl);
+                    self.rd_q.push_back(OutBurst { h0, ui, dqe_delay: 8 * lat.dqerl });
+                    if ap {
+                        let at = (bk.act_c + lat.ras).max(c + lat.rtpsb);
+                        self.banks[b].ap_at = Some(at);
+                    }
+                } else {
+                    let h0 = self.h_start(c + lat.wl);
+                    self.wr_q.push(WrWin { h0, ui: vec![[Level::X; 11]; n_ui], bank, row, col, cmd_c: c, kind: WrKind::Wr, bad });
+                    if ap {
+                        let at = (bk.act_c + lat.ras).max(c + lat.wl + lat.bl8 + lat.wr);
+                        self.banks[b].ap_at = Some(at);
+                    }
+                }
+                self.record(c, k, Some(bank), false);
+            }
+            ColCmd::Ird { ira } => {
+                self.check(c, K::Ird, None);
+                let w = self.ird_word(ira);
+                let ui: Vec<[Level; 11]> = (0..n_ui)
+                    .map(|u| {
+                        let mut r = [Level::M1; 11];
+                        r[0] = Level::from_bit(w >> (u % 16) & 1 != 0);
+                        r
+                    })
+                    .collect();
+                let h0 = self.h_start(c + lat.rl);
+                self.rd_q.push_back(OutBurst { h0, ui, dqe_delay: 8 * lat.dqerl });
+                self.record(c, K::Ird, None, false);
+            }
+            ColCmd::Rdtr | ColCmd::Rdwtec => {
+                let k = if x == ColCmd::Rdtr { K::Rdtr } else { K::Rdwtec };
+                self.check(c, k, None);
+                if !self.banks.iter().any(|b| b.row.is_some()) {
+                    self.viol(Rule::train_seq, Some(name), None, "training read needs an open bank (§5.4)".into());
+                }
+                if self.mr.dt_lfsr() || k == K::Rdwtec {
+                    self.viol(Rule::train_seq, Some(name), None, format!("{name} in LFSR training mode is not modelled"));
+                    let h0 = self.h_start(c + lat.rl);
+                    let ui = self.x_burst(n_ui);
+                    self.rd_q.push_back(OutBurst { h0, ui, dqe_delay: 8 * lat.dqerl });
+                } else {
+                    let ui = self.fifo_burst(n_ui);
+                    let h0 = self.h_start(c + lat.rl);
+                    self.rd_q.push_back(OutBurst { h0, ui, dqe_delay: 8 * lat.dqerl });
+                }
+                self.record(c, k, None, false);
+            }
+            ColCmd::Wrtr => {
+                self.check(c, K::Wrtr, None);
+                if !self.banks.iter().any(|b| b.row.is_some()) {
+                    self.viol(Rule::train_seq, Some(name), None, "WRTR needs an open bank (§5.4)".into());
+                }
+                if self.mr.dt_lfsr() {
+                    self.viol(Rule::train_seq, Some(name), None, "WRTR in LFSR training mode is not modelled".into());
+                }
+                let h0 = self.h_start(c + lat.wl);
+                self.wr_q.push(WrWin { h0, ui: vec![[Level::X; 11]; n_ui], bank: 0, row: 0, col: 0, cmd_c: c, kind: WrKind::Wrtr, bad });
+                self.record(c, K::Wrtr, None, false);
+            }
+            ColCmd::Rckstrt | ColCmd::Rckstop => {
+                if self.mr.rckmode() != 2 {
+                    self.viol(Rule::rck_mode, Some(name), None, format!("{name} needs RCK mode 2 (MR9 OP[1:0])"));
+                } else {
+                    self.rck_on = x == ColCmd::Rckstrt;
+                }
+            }
+        }
+    }
+
+    fn x_burst(&self, n: usize) -> Vec<[Level; 11]> {
+        vec![[Level::X; 11]; n]
+    }
+
+    /// The wire image of one stored burst, with the on-die ECC and poison reporting of §7.2.
+    fn read_burst(&mut self, cell: Cell, n: usize) -> Vec<[Level; 11]> {
+        if cell.x {
+            return self.x_burst(n);
+        }
+        let mut d = cell.data;
+        let mut md = Md::default();
+        if cell.flips == 1 {
+            self.events.push(Event::EccCorrected);
+        } else if cell.flips >= 2 {
+            self.events.push(Event::EccUncorrectable);
+            for k in 0..cell.flips as usize {
+                d[k % 8] ^= 1 << (3 * k % 32);
+            }
+            md.sev = self.mr.severity();
+        }
+        md.psn = cell.psn && self.mr.poison();
+        scramble(&mut d, u32::from_le_bytes(self.scr));
+        let crc = self.mr.rdcrc();
+        if self.mr.pam3() {
+            let w = encode_pam3(&d, md, crc);
+            (0..PAM3_UI).map(|u| std::array::from_fn(|p| w[p][u])).collect()
+        } else {
+            let w = encode_nrz(&d, md, crc);
+            (0..NRZ_BEATS)
+                .map(|u| {
+                    let mut r = [Level::X; 11];
+                    for p in 0..8 {
+                        r[p] = w.dq[p][u];
+                    }
+                    r[8] = Level::P1;
+                    r[9] = Level::P1;
+                    r[10] = w.dqe[u];
+                    r
+                })
+                .collect()
+        }
+    }
+
+    fn fifo_burst(&mut self, n: usize) -> Vec<[Level; 11]> {
+        if self.fifo.is_empty() {
+            return self.x_burst(n);
+        }
+        let e = self.fifo[self.fifo_r % self.fifo.len()];
+        self.fifo_r += 1;
+        let pam3 = self.mr.pam3();
+        (0..n)
+            .map(|u| {
+                std::array::from_fn(|p| {
+                    if pam3 {
+                        let code = ((e[2 * u] >> p & 1) | ((e[2 * u + 1] >> p & 1) << 1)) as u8;
+                        Level::from_code2(code)
+                    } else {
+                        Level::from_bit(e[u] >> p & 1 != 0)
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// Info Read data (IRA table is not decoded; defined here): word 1 = FIFO depth (PAM3 low byte, NRZ high byte), 3 = CAPARBLK_LAT mode.
+    fn ird_word(&self, ira: u8) -> u16 {
+        match ira {
+            1 => (Self::FIFO_DEPTH as u16) | ((Self::FIFO_DEPTH as u16) << 8),
+            3 => (self.cfg.options.explicit_caparblk as u16) << 2,
+            43 => ((!self.cfg.options.ext_rtpsb) as u16) << 2 | ((!self.cfg.options.ext_wrcrc2err) as u16) << 3 | (self.cfg.options.sleep_during_refresh as u16) << 1,
+            _ => 0,
+        }
+    }
+
+    /// The MR12 rate code range row of the configured rate (for reports).
+    pub fn rate_upper_mhz(&self) -> u32 {
+        RATES.iter().find(|r| r.0 == self.cfg.mr12_code()).map(|r| r.1).unwrap_or(0)
+    }
+}
+
+/// A chip: up to four channels sharing RESET_n (§2.1, §3.1): 4-channel mode uses A-D, 2-channel mode A and C (twice the density per channel).
+pub struct Chip {
+    pub channels: Vec<Device>,
+}
+
+impl Chip {
+    pub fn new(cfg: &Config, channels: usize) -> Chip {
+        Chip { channels: (0..channels).map(|_| Device::new(cfg.clone())).collect() }
+    }
+    pub fn eval(&mut self, t_ps: u64, pins: &[PinsIn]) -> Vec<PinsOut> {
+        self.channels.iter_mut().zip(pins).map(|(d, p)| d.eval(t_ps, p)).collect()
+    }
+}

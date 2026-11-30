@@ -412,9 +412,9 @@ impl Timings {
             tltltr: p.tltltr,
             tltrtr: p.tltrtr,
             tird2ird: p.tird2ird,
-            rl_min: (r(p.rl_ns).max(10)).min(47) as u32,
-            wl_min: (r(p.wl_ns).max(6)).min(31) as u32,
-            wrcrc2err_min: (r(p.wrcrc2err_ns).max(10)).min(31) as u32,
+            rl_min: r(p.rl_ns).clamp(10, 47) as u32,
+            wl_min: r(p.wl_ns).clamp(6, 31) as u32,
+            wrcrc2err_min: r(p.wrcrc2err_ns).clamp(10, 31) as u32,
             tpgm_ns: 2_000_000_000,
         }
     }

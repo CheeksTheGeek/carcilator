@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "lpddr4x-nvm"
+description = "JESD326-4A LPDDR4X-NVM device model at the pins: read-only LPDDR4X port, QSPI program/erase port, bank allocation, interrupt, and the full timing checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/lpddr4x-nvm/mutate.sh): offsets one named limit of the checker by +-1 nCK/ps when
+# LP4NVM_MUTATE names it. Off by default; never enable it in a normal build.
+mutation = []

@@ -100,3 +100,65 @@ fn root_port_bus_and_memory_window() {
     // the top of the 4 GB space (32-bit registers) and an address above 4 GB
     assert!(!mem(0xfff0, 0xfff0, 0xffff_fffc) && mem(0xfff0, 0xfff0, 0x1_0000_0000));
 }
+
+/// The tl_cfg values the checker validates: the link speed is one-hot Gen1..4, the negotiated width one of x1..x16 within the port's lanes, Max Payload / Max Read
+/// Request encodings at most 101b.
+#[test]
+fn tl_cfg_value_encodings() {
+    let one = |add: u8, ctl: u16, lanes: u8| {
+        let (mut s, mut cfg) = baseline(M);
+        cfg.lanes = lanes;
+        s[100].tl_add = add;
+        s[100].tl_ctl = ctl;
+        let c = run(&s, cfg);
+        let at = |rule: &str| c.violations().iter().any(|v| v.rule == rule && v.cycle == 101);
+        (at("PT-CF-02"), at("PT-MP-02"))
+    };
+    for sp in 0..16u16 {
+        assert_eq!(one(0x05, sp << 12, 0).0, !matches!(sp, 1 | 2 | 4 | 8), "link speed field {sp:#x}");
+    }
+    for w in 0..64u16 {
+        assert_eq!(one(0x1c, w, 0).0, !matches!(w, 1 | 2 | 4 | 8 | 16), "negotiated width {w}");
+        assert_eq!(one(0x1c, w, 8).1, w > 8, "width {w} on an x8 port");
+        assert_eq!(one(0x1c, w, 4).1, w > 4, "width {w} on an x4 port");
+    }
+    for v in 0..64u16 {
+        assert_eq!(one(0x00, v, 0).0, v & 7 > 5 || (v >> 3) & 7 > 5, "Max Payload / Max Read Request {v:#04x}");
+    }
+}
+
+/// The configuration sweep visits (function, address) in order: the next address, the next function after address 0x1d, function 0 again with a single function.
+#[test]
+fn tl_cfg_sweep_order() {
+    for nf in [1u8, 2, 3] {
+        let prevs = [(0u8, 0u8), (0, 1), (0, 0x1c), (0, 0x1d), (nf - 1, 0x1d), (nf - 1, 5)];
+        for prev in prevs {
+            for f in 0..nf {
+                for a in [0u8, 1, 2, 5, 0x1c, 0x1d, 0x1e, 0x1f] {
+                    let next = (f, a);
+                    let wrap = prev.1 + 1 == 0x1e;
+                    let ok = next == prev || (next == (prev.0, (prev.1 + 1) % 0x1e) && !wrap) || (wrap && next == ((prev.0 + 1) % nf, 0)) || (wrap && nf == 1 && next == (0, 0));
+                    let (mut s, mut cfg) = baseline(M);
+                    cfg.funcs = nf;
+                    s[100].tl_func = prev.0;
+                    s[100].tl_add = prev.1;
+                    s[101].tl_func = next.0;
+                    s[101].tl_add = next.1;
+                    let c = run(&s, cfg);
+                    let text = format!("from function {} address {:#04x} to function {} address {:#04x}", prev.0, prev.1, next.0, next.1);
+                    let bad = c.violations().iter().any(|v| v.rule == "PT-CF-01" && v.msg.contains(&text));
+                    assert_eq!(bad, !ok, "{nf} function(s): {prev:?} -> {next:?}");
+                }
+            }
+        }
+    }
+    // a function number beyond the enabled functions
+    for (f, nf) in [(0u8, 1u8), (1, 1), (1, 2), (2, 2), (7, 8)] {
+        let (mut s, mut cfg) = baseline(M);
+        cfg.funcs = nf;
+        s[100].tl_func = f;
+        let c = run(&s, cfg);
+        let bad = c.violations().iter().any(|v| v.rule == "PT-CF-01" && v.msg.starts_with(&format!("tl_cfg_func_o = {f} ")));
+        assert_eq!(bad, f >= nf, "function {f} of {nf}");
+    }
+}

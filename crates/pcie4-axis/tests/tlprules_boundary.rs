@@ -380,3 +380,26 @@ fn byte_enable_rules_at_their_edges() {
     h[0] |= 1 << 16;
     assert_eq!(classes(&h), vec![]);
 }
+
+#[test]
+fn tracker_reads_both_byte_enables_and_the_address_bit_of_a_32_bit_request() {
+    let cc = |t: &mut CplTracker, h: Vec<u32>| t.on_completion(&h).into_iter().map(|f| f.class).collect::<Vec<_>>();
+    // a 2-DWORD read with the last byte enable 0001b: 8 - 0 - 3 = 5 bytes (Table 2-40); first / last are separate nibbles of DW1
+    let mut t = CplTracker::new(64, false);
+    t.on_request(&rd(2, 0xf, 0x1, 0x1000, 3));
+    assert_eq!(cc(&mut t, cpl(true, 2, 0, 5, 0, 3, 0)), vec![]);
+    // the address bit 2 of a 32-bit request is part of the Lower Address
+    let mut t = CplTracker::new(64, false);
+    t.on_request(&rd(1, 0xf, 0, 0x1044, 4));
+    assert_eq!(cc(&mut t, cpl(true, 1, 0, 4, 0x44, 4, 0)), vec![]);
+    // a 4-DWORD header of format 0 is a 32-bit request with a trailing DWORD: the address is DW2
+    let mut t = CplTracker::new(64, false);
+    let mut h = rd(1, 0xf, 0, 0x1044, 5);
+    h.push(0x0000_0008);
+    t.on_request(&h);
+    assert_eq!(cc(&mut t, cpl(true, 1, 0, 4, 0x44, 5, 0)), vec![]);
+    // a 3-DWORD slice of format 1 (a 64-bit request with a missing DWORD) is read as a 32-bit one and not indexed past its end
+    let mut t = CplTracker::new(64, false);
+    t.on_request(&[dw0(1, 0, 0, 0, false, 1), 6 << 8 | 0xf, 0x1044]);
+    assert_eq!(t.pending(), 1);
+}

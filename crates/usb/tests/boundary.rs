@@ -357,6 +357,16 @@ fn sof_after_a_gap_must_stay_on_the_frame_grid() {
     }
 }
 
+/// The gap is rounded to the nearest whole number of intervals, not the nearest one a third of an interval off: after a very long gap (k = 1001)
+/// the allowed grid error k * tol exceeds 0.4 of an interval, so a gap of 1000.6 intervals is on the grid of 1001 (and off the grid of 1000).
+#[test]
+fn sof_gap_is_rounded_to_the_nearest_interval() {
+    for (sp, nom) in [(Speed::Fs, MS), (Speed::Hs, 125 * US)] {
+        assert_eq!(sofs(sp, 3, 9, 1000 * nom + nom * 6 / 10).1, 0, "{sp:?}");
+        assert_eq!(sofs(sp, 3, 9, 1000 * nom + nom * 4 / 10).1, 0, "{sp:?} 1000.4 is on the grid of 1000");
+    }
+}
+
 #[test]
 fn sof_gap_threshold_is_one_and_a_half_intervals() {
     let n = MS;
@@ -650,4 +660,33 @@ fn data_rate_tolerance_is_inclusive() {
         assert!(run(ppm).is_empty(), "{sp:?}: exactly at the tolerance ({ppm} ppm)");
         assert_eq!(run(ppm - 1.0), vec![Rule::DataRate], "{sp:?}: 1 ppm beyond the tolerance");
     }
+}
+
+/// A configuration set longer than 255 bytes: wTotalLength uses both bytes, and the descriptor walk covers the whole set.
+#[test]
+fn configuration_longer_than_255_bytes_is_judged_whole() {
+    let grow = |breakage: bool| {
+        move |c: &mut Vec<u8>| {
+            // vendor-specific descriptors (type 0x24) of 100 bytes each, three of them: 300 bytes of padding, 336 in all
+            let at = c.len();
+            for i in 0..3 {
+                let mut d = vec![0u8; 100];
+                d[0] = 100;
+                d[1] = 0x24;
+                c.extend(d);
+                if breakage && i == 1 {
+                    let n = c.len() - 100;
+                    c[n] = 1; // bLength 1: the chain cannot be walked
+                }
+            }
+            let _ = at;
+            let total = c.len() as u16;
+            c[2] = total as u8;
+            c[3] = (total >> 8) as u8;
+        }
+    };
+    assert!(cfg_read(grow(false), 400, Speed::Fs).is_empty());
+    assert_eq!(cfg_read(grow(true), 400, Speed::Fs), vec![Rule::ConfigTotalLength]);
+    // read in two steps of the first 256 bytes only: wLength bounds the data stage, the set is not walked
+    assert!(cfg_read(grow(false), 256, Speed::Fs).is_empty());
 }

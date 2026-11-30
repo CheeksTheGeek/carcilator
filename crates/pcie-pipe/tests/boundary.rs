@@ -67,18 +67,26 @@ fn the_bring_up_is_clean() {
     assert!(s.c.violations.is_empty(), "{:?}", s.c.violations.iter().map(ToString::to_string).collect::<Vec<_>>());
 }
 
-/// Reset values: the rule re-arms when the reset values are right again, so a second bad reset is reported again.
+/// Reset values: the rule re-arms when the reset values are right again (a good reset cycle) or when Reset# is released, so a second bad reset is
+/// reported again.
 #[test]
 fn the_reset_value_rule_reports_every_episode() {
     let mut s = S::with(CheckCfg::new(250, 1, 0));
     s.m.tx_detect_rx = true;
     s.run(3);
     assert_eq!(s.at("PIPE-RST-01").len(), 1, "one report for the episode");
+    // right values during reset, then bad again
     s.m.tx_detect_rx = false;
     s.run(2);
     s.m.tx_detect_rx = true;
     s.run(3);
     assert_eq!(s.at("PIPE-RST-01").len(), 2, "a new episode is reported again");
+    // Reset# released with the bad value still driven, then asserted again with it
+    s.m.reset_n = true;
+    s.run(2);
+    s.m.reset_n = false;
+    s.run(3);
+    assert_eq!(s.at("PIPE-RST-01").len(), 3, "a release between two resets ends the episode");
 }
 
 /// PHY status held after Reset# for more than the bound.

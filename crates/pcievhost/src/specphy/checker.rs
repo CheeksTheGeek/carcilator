@@ -360,6 +360,9 @@ pub struct Checker128 {
     /// L0p: the physical width, the lanes above `w` (turned off or being activated), the joint SKP OS awaited, idle time per lane.
     phys: usize,
     act: Vec<Act>,
+    /// The blocks of the lanes being activated by an L0p up-size, as they were seen: (lane, row of the block's first symbol, kind: E EIEOS, 1 TS1, 2 TS2,
+    /// S SDS, K SKP OS, D Data Block, ? other). The input of the two-direction handshake rules of `l0plink.rs`.
+    pub act_log: Vec<(usize, u64, char)>,
     off: Vec<bool>,
     ei_ps: Vec<u64>,
     lfsr_unknown: Vec<bool>,
@@ -407,6 +410,7 @@ impl Checker128 {
             retimer_port: false,
             phys: w,
             act: vec![Act::default(); w],
+            act_log: Vec::new(),
             off: vec![false; w],
             ei_ps: vec![0; w],
             lfsr_unknown: vec![false; w],
@@ -436,6 +440,11 @@ impl Checker128 {
     pub fn with_loopback(mut self, lead: bool) -> Self {
         self.lb = Some(LbState::new(lead));
         self
+    }
+
+    /// The Port became a Loopback Lead / Follower in the middle of a stream (entered from Recovery with the Link up: no electrical idle, no rate change).
+    pub fn set_loopback(&mut self, lead: bool) {
+        self.lb = Some(LbState::new(lead));
     }
 
     fn lbv(&mut self, ids: Vec<&'static str>) {
@@ -561,6 +570,8 @@ impl Checker128 {
             '?'
         };
         let st = self.act[l].st;
+        // the block ended `len` rows ago (a SKP OS is of any length, the others 16 symbols)
+        self.act_log.push((l, self.clk.saturating_sub(c.1.len() as u64), kind));
         let bad = match (st, kind) {
             (0, 'E') => false,
             (0, _) => true,

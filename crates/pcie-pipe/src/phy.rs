@@ -15,6 +15,7 @@
 use crate::enc::{k, Decoder, Encoder, Rx};
 use crate::mbus::{self, Dec, Msg};
 use crate::partner::Make;
+use crate::phyeq::{EqFaults, LaneEq, MbEqCfg};
 use crate::pipe::*;
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::exec::Runner;
@@ -142,6 +143,10 @@ pub struct PhyCfg {
     /// PHY) and the AsyncPowerChangeAck handshake for transitions between two states without PCLK (P2 or those).
     pub async_power: bool,
     pub faults: PhyFaults,
+    /// The PHY "requires dynamic preset coefficient updates" (7.1.16): LocalFS / LF, GetLocalPresetCoefficients, RxEqEval feedback and Rx margining run over
+    /// the message bus ([`crate::phyeq`]); the PHY is then an initiator on the bus and the MAC must acknowledge its writes.
+    pub mb_eq: Option<MbEqCfg>,
+    pub eq_faults: EqFaults,
 }
 
 impl PhyCfg {
@@ -165,6 +170,8 @@ impl PhyCfg {
             line_error_skp: None,
             async_power: false,
             faults: PhyFaults::default(),
+            mb_eq: None,
+            eq_faults: EqFaults::default(),
         }
     }
 }
@@ -258,6 +265,7 @@ struct LaneCtl {
     async_hold: bool,
     /// After the acknowledge, PhyStatus is still held this many PCLK (the `async_ack_ignored` fault).
     async_extra: u32,
+    eq: LaneEq,
 }
 
 impl LaneCtl {
@@ -279,6 +287,7 @@ impl LaneCtl {
             regs: HashMap::new(),
             async_hold: false,
             async_extra: 0,
+            eq: LaneEq::default(),
         }
     }
 
@@ -325,6 +334,8 @@ pub struct Phy {
     /// What the PHY last put on each lane's line towards the partner: the 10-bit code group and whether the transmitter was idle
     /// (the last symbol of the last word); for tests of the per-lane controls.
     pub link_tx: Vec<(u16, bool)>,
+    /// Block mode: the receiver of lane `l` has seen a block start since RxStandby deasserted (it delivers nothing before: block alignment, 4.2.2.1.1).
+    rx_align: Vec<bool>,
     /// Clock-offset accumulator of the elastic buffer model, in ppm x symbols.
     drift_acc: i64,
     /// The previous symbol the PHY fed the partner on lane 0 was a SKP (a SKP may only be dropped after another one).
@@ -455,6 +466,7 @@ impl Phy {
             rx_sym: [0; 4],
             rx_k: [0; 4],
             link_tx: vec![(0, true); lanes],
+            rx_align: vec![false; lanes],
             drift_acc: 0,
             prev_skp: false,
             lb_prev: vec![false; lanes],
@@ -546,6 +558,11 @@ impl Phy {
         self.ln[l].regs.get(&addr).copied()
     }
 
+    /// Lane `l`'s message bus engine (statistics, the TxDeemph the PHY applied, margining state).
+    pub fn eq_lane(&self, l: usize) -> &LaneEq {
+        &self.ln[l].eq
+    }
+
     /// One PCLK rising edge: the MAC's signals in, the PHY's signals out (registered, visible after this edge).
     pub fn tick(&mut self, mac: &[MacSigs]) -> Vec<PhySigs> {
         assert_eq!(mac.len(), self.cfg.lanes);
@@ -578,6 +595,9 @@ impl Phy {
                 self.in_reset = false;
                 for l in &mut self.ln {
                     l.phy_status = false;
+                    if let Some(c) = &self.cfg.mb_eq {
+                        l.eq.on_reset_release(c, &self.cfg.eq_faults);
+                    }
                 }
             }
         }
@@ -637,7 +657,21 @@ impl Phy {
                             pulse.iter_mut().enumerate().for_each(|(l, p)| *p = !f.hit(l));
                         }
                         self.pclk_ok = false;
+                        // the new rate's LocalFS / LF go out before the completion (8.29.2): the pulse waits for their write_ack
+                        if let Some(c) = &self.cfg.mb_eq {
+                            for (l, ln) in self.ln.iter_mut().enumerate() {
+                                if ln.eq.on_rate_change(c, &self.cfg.eq_faults, r) {
+                                    pulse[l] = false;
+                                }
+                            }
+                        }
                     }
+                }
+            }
+            for (l, ln) in self.ln.iter_mut().enumerate() {
+                if ln.eq.defer_pulse && ln.eq.quiet() {
+                    ln.eq.defer_pulse = false;
+                    pulse[l] = true;
                 }
             }
             for (l, ln) in self.ln.iter_mut().enumerate() {
@@ -690,6 +724,9 @@ impl Phy {
                     ln.status_hold -= 1;
                     ln.phy_status = true;
                 } else if Some(self.cycle) == f.spurious_phystatus_at && f.hit(l) {
+                    ln.phy_status = true;
+                } else if ln.eq.hold_ps {
+                    // 9.8: PhyStatus deasserts out of reset only after the write_ack of LocalFS / LF
                     ln.phy_status = true;
                 } else {
                     ln.phy_status = false;
@@ -763,7 +800,18 @@ impl Phy {
             o.rx_standby_status = self.ln[l].standby_status;
             o.p2m = self.ln[l].mb_tx.next();
             if let Some(w) = &rx_word {
-                let (d, kk, st, valid) = w[l];
+                let (d, kk, st, mut valid) = w[l];
+                if self.rate >= 2 {
+                    if !rx_on {
+                        self.rx_align[l] = false;
+                    } else if valid && !self.rx_align[l] {
+                        if self.rx_blk[l].0 {
+                            self.rx_align[l] = true;
+                        } else {
+                            valid = false;
+                        }
+                    }
+                }
                 // RxElecIdle shows in a slot that delivers no word: no RxValid during RxElecIdle (a flushed partial word goes first)
                 o.rx_elec_idle = self.rx[l].idle && !valid;
                 o.rx_valid = rx_on && valid;
@@ -1262,12 +1310,24 @@ impl Phy {
         res
     }
 
+    /// The transmitter setting the spec-mode partner applies on lane `l` (what a receiver evaluation looks at).
+    fn partner_coef(&mut self, l: usize) -> Option<pcievhost::specphy::train::Coef> {
+        match &mut self.runner {
+            Partner::Spec(n) => Some(n.core.tx_setting(l).1),
+            Partner::Engine(_) => None,
+        }
+    }
+
     fn mbus_step(&mut self, l: usize, m2p: u8, f: &PhyFaults) {
         if self.in_reset {
             return;
         }
+        let eqcfg = self.cfg.mb_eq.clone();
+        let pc = if eqcfg.is_some() { self.partner_coef(l) } else { None };
         let cycle = self.cycle;
+        let rate = self.rate;
         let lat = self.cfg.mb_ack_latency;
+        let ef = self.cfg.eq_faults.clone();
         let ln = &mut self.ln[l];
         // scheduled responses
         let mut due = Vec::new();
@@ -1290,8 +1350,14 @@ impl Phy {
             Dec::Msg(Msg::WriteC { addr, data }) => {
                 ln.mb_wbuf.push((addr, data));
                 let w = std::mem::take(&mut ln.mb_wbuf);
-                for (a, d) in w {
-                    ln.regs.insert(a, d);
+                if let Some(c) = &eqcfg {
+                    ln.eq.on_commit(c, &ef, cycle, rate, &w, &mut ln.regs, pc);
+                } else {
+                    for &(a, d) in &w {
+                        ln.regs.insert(a, d);
+                    }
+                }
+                for &(a, d) in &w {
                     if a == 0x3 {
                         ln.polarity = d & 2 != 0;
                     }
@@ -1304,7 +1370,17 @@ impl Phy {
                 let d = ln.regs.get(&addr).copied().unwrap_or(0);
                 ln.mb_acks.push_back((lat, Msg::ReadCpl { data: d }));
             }
+            Dec::Msg(Msg::WriteAck) => ln.eq.on_ack(),
             _ => {}
+        }
+        if let Some(c) = &eqcfg {
+            ln.eq.inject(&ef, cycle);
+            let free = !ln.mb_tx.busy();
+            if let Some(g) = ln.eq.tick(c, &ef, rate, &mut ln.regs, pc, free) {
+                for m in g {
+                    ln.mb_tx.send(m);
+                }
+            }
         }
     }
 

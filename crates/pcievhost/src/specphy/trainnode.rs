@@ -333,6 +333,9 @@ pub struct TrainNode {
     /// Receive side of an up-size: the target width and the lanes' counters (index lane - `aw_rx`).
     up_rx: Option<(usize, Vec<UpRx>)>,
     pub l0p_log: Vec<String>,
+    /// A deliberate defect of the receiving side of an L0p up-size, for the handshake checker's negative tests: 1 a Port that did not request starts the lanes
+    /// without waiting for the electrical idle exit, 2 TS2 before eight TS1 / TS2 were received, 0 none.
+    pub l0p_fault: u8,
 }
 
 /// A width change the node is carrying out at the next SKP Ordered Set (4.2.6.7).
@@ -445,6 +448,7 @@ impl TrainNode {
             rx_ei_mask: 0,
             up_rx: None,
             l0p_log: vec![],
+            l0p_fault: 0,
         };
         n.tx_init(0);
         n.rx_init(0);
@@ -881,7 +885,7 @@ impl TrainNode {
             let l = aw + i;
             let up = &mut lanes[i];
             if !up.started {
-                if initiator || (self.rx_ei_mask >> l) & 1 == 0 {
+                if initiator || (self.rx_ei_mask >> l) & 1 == 0 || self.l0p_fault == 1 {
                     up.started = true;
                     self.off_tx &= !(1 << l);
                     self.ltx[l].exit_idle();
@@ -901,7 +905,7 @@ impl TrainNode {
                     self.ltx[l].os_block(&os::eieos(rate))
                 }
                 1 => {
-                    if rx.run >= 8 {
+                    if rx.run >= 8 || self.l0p_fault == 2 {
                         up.stage = 2;
                     }
                     if up.since_eieos >= 32 {
@@ -1553,6 +1557,11 @@ impl TrainNode {
         self.chk = Some(Chk::default());
     }
 
+    /// What the 128b/130b lane checker saw on the lanes being activated by an L0p up-size (see `Checker128::act_log`).
+    pub fn l0p_act_log(&self) -> Vec<(usize, u64, char)> {
+        self.chk.as_ref().and_then(|c| c.c128.as_ref()).map(|(_, _, k)| k.act_log.clone()).unwrap_or_default()
+    }
+
     /// The active width the 128b/130b lane checker has found from the pins (L0p).
     pub fn checker_width(&self) -> Option<usize> {
         self.chk.as_ref().and_then(|c| c.c128.as_ref()).map(|(_, _, k)| k.active_width())
@@ -1633,6 +1642,11 @@ impl TrainNode {
             Coding::B128 => {
                 let r = Rate::from_gen(u32::from(rate) + 1).unwrap();
                 let p = pre && rate == 4;
+                // Loopback entered from Recovery continues the stream (no idle, no rate change): the checker is told, not rebuilt
+                if let (Some(lead), None, true) = (lbm, c.lbm, c.cmpm == cmpm && c.c128.as_ref().is_some_and(|(rr, pp, _)| *rr == r && *pp == p)) {
+                    c.c128.as_mut().unwrap().2.set_loopback(lead);
+                    c.lbm = lbm;
+                }
                 if c.c128.as_ref().is_none_or(|(rr, pp, _)| *rr != r || *pp != p) || c.lbm != lbm || c.cmpm != cmpm {
                     if let Some((_, _, old)) = c.c128.take() {
                         c.viol.extend(old.violations.iter().cloned());
@@ -1882,6 +1896,60 @@ mod tests {
             assert!(d.stats.rx_idle > 20, "target {target} {comp}: the Lead saw {} idle slots come back", d.stats.rx_idle);
             let v = d.violations();
             assert!(v.is_empty(), "target {target} {comp}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+        }
+    }
+
+    /// Loopback entered from Recovery with LinkUp = 1 (4.2.7.4.7 / 4.2.7.10.1): a Link trains to L0 at `target`, the DSP is directed to be the Loopback Lead,
+    /// goes through Recovery with the Loopback bit in its TS1 / TS2 and leaves Recovery.Idle for Loopback.Entry at the rate it is at, the USP follows on two TS1 with
+    /// the Loopback bit; `hold` clocks of Loopback.Active, then the Lead is directed out. Returns the nodes and whether both reached Active at `target` (no rate
+    /// change) and left through Loopback.Exit.
+    fn bench_lb_from_recovery(target: RateIx, hold: u64) -> (TrainNode, TrainNode, bool) {
+        let (cd, cu) = (Cfg::new(Role::Dsp, 2, 4), Cfg::new(Role::Usp, 2, 4));
+        let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+        d.core.request_speed(target);
+        d.enable_check();
+        let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let mut up = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let (mut l0_at, mut active_at, mut exited) = (None, None, false);
+        for clk in 0..40_000_000u64 {
+            let a = d.clock(PinsIn { link_in: up.link_out, elec_idle_in: up.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            dp = a;
+            up = b;
+            if l0_at.is_none() && d.core.is_l0() && u.core.is_l0() && d.rate() == target && u.rate() == target && d.core.stats.slots > 100 {
+                l0_at = Some(clk);
+            }
+            if let Some(t0) = l0_at {
+                if clk == t0 + 20_000 {
+                    d.core.request_loopback(LbCfg { rate: 0, compliance_receive: false, modified: false });
+                }
+            }
+            if active_at.is_none() && d.core.state() == St::LoopActive && u.core.state() == St::LoopActive {
+                active_at = Some(clk);
+            }
+            if let Some(t0) = active_at {
+                if clk == t0 + hold {
+                    d.core.request_loop_exit();
+                }
+                if d.core.stats.lb_exits >= 1 && u.core.stats.lb_exits >= 1 {
+                    exited = true;
+                    break;
+                }
+            }
+        }
+        (d, u, l0_at.is_some() && active_at.is_some() && exited)
+    }
+
+    #[test]
+    fn loopback_entry_from_recovery_at_every_non_flit_rate() {
+        for target in [0u8, 1, 2, 3, 4] {
+            let (d, u, ok) = bench_lb_from_recovery(target, 60_000);
+            assert!(ok, "target {target}: {:?} {:?}\nD {:?}\nU {:?}", d.core.state(), u.core.state(), d.core.log.iter().rev().take(24).collect::<Vec<_>>(), u.core.log.iter().rev().take(24).collect::<Vec<_>>());
+            assert_eq!((d.core.stats.lb_entered, u.core.stats.lb_entered, d.core.stats.lb_active, u.core.stats.lb_active), (1, 1, 1, 1), "target {target}");
+            assert_eq!((d.core.stats.lb_rate_changes, u.core.stats.lb_rate_changes), (0, 0), "no rate change when entered from Recovery at the current rate");
+            assert!(d.stats.rx_idle > 20, "target {target}: the Lead saw {} idle slots come back", d.stats.rx_idle);
+            let v = d.violations();
+            assert!(v.is_empty(), "target {target}: {:?}", v.iter().take(5).collect::<Vec<_>>());
         }
     }
 
@@ -2268,6 +2336,71 @@ mod tests {
                 let v = n.violations();
                 assert!(v.is_empty(), "target {target}: {} violations, first {:?} last {:?} {:?}", v.len(), v.iter().take(12).map(|x| x.clock).collect::<Vec<_>>(), v.last(), n.l0p_log);
                 assert_eq!(n.core.stats.timeouts, 0);
+            }
+        }
+    }
+
+    /// The up-size handshake checked from both directions (`l0plink`): a clean x4 -> x8 -> x2 -> x8 sequence raises nothing, and a Port that starts the lanes
+    /// without waiting for the electrical idle exit (`l0p_fault` 1) or sends TS2 before it received eight TS1 / TS2 (`l0p_fault` 2) is caught by its own rule id.
+    #[test]
+    fn l0p_up_size_handshake_is_checked_from_both_directions() {
+        use super::super::l0plink::check_up_size;
+        for (fault, want) in [(0u8, None), (1, Some("PHY6-L0P-07")), (2, Some("PHY6-L0P-08"))] {
+            let (mut d, mut u, _rd, _ru, _bad) = flit_pair(2);
+            let mut w = Wire::new();
+            let mut l0 = false;
+            for _ in 0..6_000_000u64 {
+                w.clock(&mut d, &mut u);
+                if d.core.is_l0() && u.core.is_l0() && d.core.rate() == 2 && u.core.rate() == 2 && d.core.stats.slots > 100 {
+                    l0 = true;
+                    break;
+                }
+            }
+            assert!(l0);
+            for _ in 0..20_000 {
+                w.clock(&mut d, &mut u);
+            }
+            let mut found: Vec<&'static str> = vec![];
+            let mut episodes = 0;
+            // the DSP down-sizes to x4 (nothing to check), then up-sizes: once requested by the DSP (the USP responds), once by the USP
+            for (to, dsp_requests) in [(4usize, true), (8, true), (4, false), (8, false)] {
+                let (a, b) = if dsp_requests { (&mut d, &mut u) } else { (&mut u, &mut d) };
+                let (la, lb) = (a.l0p_act_log().len(), b.l0p_act_log().len());
+                if to == 8 {
+                    b.l0p_fault = fault;
+                }
+                a.l0p_resize(to, true).unwrap();
+                b.l0p_resize(to, false).unwrap();
+                let mut done = false;
+                for _ in 0..400_000u64 {
+                    w.clock(&mut d, &mut u);
+                    if d.l0p_width() == (to, to) && u.l0p_width() == (to, to) {
+                        done = true;
+                        break;
+                    }
+                }
+                assert!(done, "fault {fault} resize to {to}: {:?} {:?}", d.l0p_log, u.l0p_log);
+                for _ in 0..30_000 {
+                    w.clock(&mut d, &mut u);
+                }
+                let (a, b) = if dsp_requests { (&d, &u) } else { (&u, &d) };
+                if to == 8 {
+                    episodes += 1;
+                    let (ea, eb): (Vec<_>, Vec<_>) = (a.l0p_act_log()[la..].to_vec(), b.l0p_act_log()[lb..].to_vec());
+                    assert!(!ea.is_empty() && !eb.is_empty(), "both Ports' lanes were seen activating");
+                    found.extend(check_up_size(&ea, &eb).iter().map(|x| x.0));
+                }
+                if to == 8 {
+                    // the Port that was the responder this time is clean again for the next one
+                    (if dsp_requests { &mut u } else { &mut d }).l0p_fault = 0;
+                }
+            }
+            found.sort_unstable();
+            found.dedup();
+            assert_eq!(episodes, 2);
+            match want {
+                None => assert!(found.is_empty(), "clean run: {found:?}"),
+                Some(id) => assert!(found.contains(&id), "fault {fault}: {found:?}"),
             }
         }
     }

@@ -234,8 +234,13 @@ the model counts the minimum idle times of the text in picoseconds, not in scale
 the Follower straight to Loopback.Active and the Lead after 2 ms. Active: the Lead sends valid data (a resynchronising TS1 / EIEOS, then idle data /
 IDLE flits; a `FlitPort` supplies payload flits), the Follower retransmits the received pins unmodified (`TrainNode` echo, per lane, polarity not
 modelled, SKP add / delete not needed since both clocks are the model's); four consecutive EIOS on any Follower lane or "directed" ends it; Exit:
-eight EIOS (one for a 2.5 GT/s-only Port) from the Lead, 2 ms of idle on both, then Detect. Entry from Recovery (LinkUp = 1) and from
-Recovery.Equalization (the 32.0 / 64.0 GT/s "Lane under test" procedures) are not modelled. Lane checker: `Checker128::with_loopback` /
+eight EIOS (one for a 2.5 GT/s-only Port) from the Lead, 2 ms of idle on both, then Detect. Entry from Recovery with the Link up (`Ltssm::request_loopback`, 4.2.7.4.7 and 4.2.7.10.1): the directed Lead goes from L0 through Recovery.RcvrLock / RcvrCfg with the Loopback bit in its TS1 / TS2
+(4.2.7.4.4 p.503), leaves Recovery.Idle for Loopback.Entry without sending idle data (4.2.7.4.7 "Idle Symbols do not have to be sent") at the rate it is at (no rate change, so no EIOS / idle: the lane
+checker is told the Port became the Lead in the middle of the stream, `Checker128::set_loopback`), and the Follower takes two consecutive TS1 with the Loopback bit in Recovery.Idle (Non-Flit Mode only,
+as the text says); `trainnode::tests::loopback_entry_from_recovery_at_every_non_flit_rate` runs it over the pins at 2.5 .. 32.0 GT/s with the Lead's checker clean. Not modelled: entry from Recovery in Flit
+Mode (the Follower is directed by the Loopback bit of eight consecutive TS2, 4.2.7.4.7 p.511), and from Recovery.Equalization with the "Lane under test" procedure at 32.0 / 64.0 GT/s (4.2.7.10.1 pp.522-524:
+perform_equalization_for_loopback / _64GT, the 16 TS1 with Enhanced Link Behavior Control 01b, equalization on one Lane with the others idle, the return to Loopback.Entry after the 12 / 24 / 48 ms
+timeouts of 4.2.7.4.2): a test-apparatus procedure defined for LinkUp = 0, not built. Lane checker: `Checker128::with_loopback` /
 `Checker64::with_loopback` (SDS / EDS / token rules dropped for the Lead, 4.2.2.6 p.340; PHY-LBK-01..04); 8b/10b Loopback at 2.5 / 5.0 GT/s is lane-checked by `Checker8`
 (its Entry TS1 / EIOS rules only: no 8b/10b framing rules).
 
@@ -267,8 +272,13 @@ Present (TS2 symbol 5 bit 4) and Two Retimers Present (bit 5) when the other Pse
 coupling is `Ltssm::rt_other_side`); a Port with Retimer Presence Detect Supported records them from the eight consecutive TS2 of Configuration.Complete (4.2.7.3.5.1:
 `retimer_present_detected` / `two_retimers_detected`, Link Status 2). At 16.0 / 32.0 GT/s the Upstream Pseudo Port sets Retimer Equalization Extend (TS1 symbol 7 bit 7)
 in Phase 2 Active (4.3.7.2.1.2) and a Port moves on from Phase 2 / 3 only after two consecutive TS1 with the bit clear (4.2.7.4.2); a Pseudo Port's equalization
-timeouts are the Retimer's (Phase 2 32 ms, Phase 3 2.5 ms at 8.0 GT/s and 22 ms above, 4.3.7.2). Not modelled: Forwarding mode (the rewritten OS of 4.3.6.7:
-FS / LF / coefficient / parity overwrite, SKP length adjust, DC balance), the Retimer's own Link Equalization phases between its pseudo ports, Force Timeout, CompLoadBoard,
+timeouts are the Retimer's (Phase 2 32 ms, Phase 3 2.5 ms at 8.0 GT/s and 22 ms above, 4.3.7.2). Forwarding mode (`specphy/retfwd.rs`, 4.3.6.7 pp.577-579, 4.3.6.5): `forward_ts` rewrites a forwarded training set (FS / LF in EC 01b, preset and coefficients in EC 00b,
+the Data Rate Identifier masked by the Retimer's maximum rate and Flit Mode support, Retimer Present / Two Retimers Present at 2.5 GT/s, Loopback bit cleared, Enhanced Link Behavior Control,
+the parity recomputed in the wire form `forward_wire_128`), `skp_len_after` the SKP OS length step (1 symbol, 4 symbols, 8 bytes), `forward_eios` the EIOS rules of Forwarding mode with the L0p
+down-size exception; the forwarding checker `PHY-RTF-01..12` compares what a Retimer received with what it sent. Test: DSP - 1 or 2 Forwarding Retimers - USP at the OS level trains to L0 at
+2.5 / 8.0 / 16.0 / 32.0 GT/s with every forwarded set checked and both Ports seeing Retimer Present (and, for two, Two Retimers Present). Equalization Control 10b / 11b sets (requests and reflections)
+are forwarded unmodified (defined here: Execution mode runs the equalization), TS0 is forwarded without the TS1 field rewrites, Control SKP parity is not rewritten. Not modelled: L0p through a Retimer
+(the width negotiation by the Retimer's Pseudo Ports and a width-aware forwarding datapath: only the EIOS rule is), the Retimer's own Link Equalization phases between its pseudo ports, Force Timeout, CompLoadBoard,
 Follower Loopback in Execution mode, Retimer Control SKP parity (PHY6-SKP-06 retimer bits are copies of the Port parity), Hot Reset / Disable rules, RT_LinkUp.
 Lane checker: PHY-RT-01..04 (Port versus Pseudo Port pins: `Checker128::with_retimer_port`, `Checker8::with_retimer_port`).
 
@@ -290,6 +300,14 @@ x4 -> x8 -> x2 -> x8 at 8.0 / 16.0 / 32.0 GT/s with flits of a sequence port) an
 the time, every TLP arrives once and in order). Not modelled: L0p at 64.0 GT/s (1b/1b), the Retimer side of L0p (mandatory for Retimers in Flit Mode), the
 receiver-side checks of the up-size handshake in the lane checker (it sees one direction), electrical idle exit detection other than the pins' mask, lanes that the
 Configuration state turned off, and the Hardware Autonomous Width Disable logic beyond the engine's.
+
+PIPE message bus (`crates/pcie-pipe`): `mbreg.rs` the PHY / MAC register addresses (7.1, 7.2), the LocalPresetIndex of Table 7-17 (the printed table has no 100010b at 64 GT/s) and the
+coefficient packing; `mbagent.rs` the MAC's bus agent (one write group at a time, ack for every PHY write_committed); `mbhost.rs` the MAC flows (GetLocalPresetCoefficients of every rate and
+preset into `train::LocalEq`, TxDeemph, RxEqEval with RxEqInProgress / InvalidRequest, Rx margining start / offset / clear / stop); `phyeq.rs` the PHY side (LocalFS / LF out of reset and
+before the PhyStatus of a rate change, preset coefficients in one burst of five writes or, at 64 GT/s, two groups, Link Evaluation Feedback, margining answers per Table 8-10, 64 GT/s direction
+format); `regrules.rs` the register-level checker `PIPE-REG-01..16` (`docs/ref/pipe/rules.md`, status `checked-reg`), `rules.rs` `PIPE-MB-06` with its exemption for a dynamic-preset PHY. Tests:
+`crates/pcie-pipe/tests/mbeq.rs` (two nodes: Gen3 / Gen4 / Gen5 to L0 over the bus, a PHY with FS 20 / LF 6 and other preset rows, four lanes, 500 MHz, margining, 64 GT/s index, fault runs).
+`ltssm` hooks: `train::LocalEq` (preset table, FS / LF, external evaluation), `Ltssm::eval_request` / `eval_response`, `tx_setting`, `eq_phase`.
 
 PIPE: `crates/pcie-pipe/src/phy.rs` has a block-mode PHY (`Partner::Spec`, `Phy::with_node`; TxStartBlock / SyncHeader, RxStartBlock /
 SyncHeader, the 8.27 TxDataValid / RxDataValid gap), `blockmac.rs` is the Rust reference MAC (reaches L0 at Gen3 / 4 / 5 against the
@@ -316,7 +334,7 @@ scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp
 * 8b/10b training sets are lane-checked only for Loopback Entry (`PHY-LBK`), Polling.Compliance (`PHY-CMP-07/08`) and the Retimer Present bits (`PHY-RT-03/04`) by `Checker8`;
   its TS fields, SKP, framing and the 8b/10b equalization TS are not checked.
 * The shim's SKP in flit mode on the engine path is Standard-only. A SKP OS waits for the packet in flight (no "delay by at most one max TLP" bound).
-* Loopback: entry only from Configuration.Linkwidth.Start with LinkUp = 0; no Recovery entry (LinkUp = 1) and no Recovery.Equalization "Lane under test" procedure
+* Loopback: entry from Configuration.Linkwidth.Start with LinkUp = 0 and, Non-Flit only, from Recovery (see section 6); no Flit Mode Recovery entry and no Recovery.Equalization "Lane under test" procedure
   for 32.0 / 64.0 GT/s, no per-lane SKP add / delete in the Follower (the model's clocks are one clock), no polarity inversion.
 * Compliance: no SRIS Modified patterns, no Compliance TS1 (Setting Number in symbol 6), no inverted-polarity lock, no receiver error count at 1b/1b; the per-lane 1b/1b
   blocks are raw PAM4 levels (defined here).
@@ -324,6 +342,12 @@ scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp
 * Retimers: Execution-mode pseudo-port pairs only (no Forwarding mode with its OS rewriting, no Retimer's own equalization between its Pseudo Ports, no Force Timeout /
   CompLoadBoard / Follower Loopback in Execution mode, no Retimer Control SKP parity); two Retimers are two chained pairs.
 * x12: non-flit up to 32.0 GT/s on a uniform x12 link; negotiating a x12 Link between a wider and a narrower Port (lane count mismatch) is not modelled.
-* Per-lane equalization: the phases are the Link's (they move when every lane is done), the Lane's evaluation function is the model's `train::score`.
-* PIPE: LocalFS / LF / GetLocalPresetCoefficients message-bus flow (7.1) is not modelled; the SV MAC and the PHY use the preset table instead. The
-  SV MAC is x1, 32-bit, DSP role, 5.0 GT/s is skipped like the Rust MAC (2.5 -> 8.0 -> 16.0 -> 32.0 GT/s), no SKP OS in L0 (the runs stay below 370 blocks), no flit mode.
+* Per-lane equalization: the phases are the Link's (they move when every lane is done); the Lane's evaluation function is the model's `train::score` without the message bus, the PHY's Figure of Merit with it (a model function, `mbreg::fom_of`).
+* PIPE message bus (7.1.16, 8.29, 9.7 .. 9.10): modelled for a PHY with dynamic preset coefficients (`PhyCfg::mb_eq`, `BlockMacCfg::mb_eq`, SV `+PIPE_MBEQ=1|alt`); the PHY's
+  transmitter is not electrical (TxDeemph is recorded, `Phy::eq_lane`), 128 GT/s presets are not modelled, only presets (never a coefficient request) are requested in the SV MAC's phase 3 so its InvalidRequest path is not run,
+  the Table 8-9 groups MAC Rx Status 0/1 and 2/3 are not identified unambiguously and not checked, the timing of a TxDeemph reaching the pins (128 ns) is not checked, there is no MAC-side Rx margining in the SV MAC (the Rust host drives it).
+  The SV MAC is x1, 32-bit, DSP role, 5.0 GT/s is skipped like the Rust MAC (2.5 -> 8.0 -> 16.0 -> 32.0 GT/s). In L0 at 8.0 GT/s and above it sends a Standard SKP OS every 372 blocks (an EDS Data Block, then the SKP OS with the Data Parity and the
+  LFSR of its scrambler: `PHY-SKP-02..04`; `run_blk.sh` holds L0 for 9000 PCLK and requires at least two, with faults 20 and 21 as the negatives); a Control SKP OS only at the start of the stream (16.0 GT/s and above).
+  No Flit Mode on the PIPE: PIPE Rev 7.1 does not use the word (no `Flit` anywhere in it) and Table 3-1 gives 64.0 GT/s no Original-PIPE data width ("N/A (20 / 40 / 80 bits)" are SerDes widths), so
+  the 1b/1b flit stream is a SerDes-architecture matter (the MAC does the coding) and out of this Original-PIPE model; a 128b/130b Flit Mode stream would be Data Blocks on the same PIPE words and needs no
+  new signal, but the SV MAC's TS / SDS / Control SKP order for Flit Mode (4.2.7.4.5) is not built.

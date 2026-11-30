@@ -14,7 +14,7 @@
 // NEG (parameter, or +NEG=<n> at run time) selects a deliberate violation of exactly one rule by one clock (negative E2E; the shift is applied
 // only where that rule's term is the binding one so that no other rule is touched):
 //  1 tRCDRD  2 tRP  3 tRAS  4 tRRDL  5 tCCDL  6 tWTRL  7 tRFCab  8 tFAW  9 tWR  10 tRTP  11 tRFCpb  12 tRREFD  13 tXP  14 tRTW  15 RAAMMT
-//  16 tPD  17 tXS  18 tMOD  19 tCCDS  20 tRCDWR  21 tCCDR  22 tRRDS  23 tMRD
+//  16 tPD  17 tXS  18 tMOD  19 tCCDS  20 tRCDWR  21 tCCDR  22 tRRDS  23 tMRD  24 tWTRS
 `timescale 1fs/1fs
 module hbm4_ref_ctrl #(
   parameter int NTXN = 2000,
@@ -257,7 +257,7 @@ module hbm4_ref_ctrl #(
     ntm = 9;
     t = tmax();
     neg_apply(2, 1, t); neg_apply(4, 3, t); neg_apply(22, 4, t); neg_apply(8, 5, t); neg_apply(7, 6, t); neg_apply(11, 7, t); neg_apply(12, 8, t);
-    t = even(t) + 2;
+    t = even(t);
     row_alloc(t, 3);
     // R1 = [L,H,H,PC,SID0,SID1,BA0..BA3]: bit0 = L, bit1 = H, bit2 = H, bit3 = PC, bit4 = SID0, bit5 = SID1, bits 9:6 = BA
     put_row(t - 2, {b[3:0], b[5], b[4], pc[0] ? 1'b1 : 1'b0, 3'b110});
@@ -349,7 +349,9 @@ module hbm4_ref_ctrl #(
         else if (p_last_rd_b[pc] / 16 != sid) neg_apply(21, 3, t);
         else neg_apply(19, 3, t);
       end
-      if (p_last_wr[pc] > 0) neg_apply(6, 4, t);
+      if (p_last_wr[pc] > 0) begin
+        if (bgof(p_last_wr_b[pc]) == bg) neg_apply(6, 4, t); else neg_apply(24, 4, t);
+      end
     end else begin
       if (p_last_wr[pc] > 0 && bgof(p_last_wr_b[pc]) == bg) neg_apply(5, 3, t);
       if (p_last_rd[pc] > 0) neg_apply(14, 4, t);
@@ -653,7 +655,7 @@ module hbm4_ref_ctrl #(
           for (int k = 0; k < 16; k++) do_refpb(pc, 16 * s + k, 1'b0);
     end
     ref_round = ref_round + 1;
-    ref_due = last_col + 2 * T_TREFI;
+    ref_due = last_col + T_TREFI;
   endtask
 
   task automatic power_down(input logic sr);
@@ -725,7 +727,7 @@ module hbm4_ref_ctrl #(
     do_mrs(9, (MD != 0 ? 8'h01 : 8'h00) | ((MD != 0 || RPAR != 0) ? 8'h02 : 8'h00));
     mrs_op0 = (CAPAR != 0 ? 8'h40 : 0) | (WPAR != 0 ? 8'h20 : 0) | (RPAR != 0 ? 8'h10 : 0) | (WDBI != 0 ? 8'h02 : 0) | (RDBI != 0 ? 8'h01 : 0) | 8'h04;
     do_mrs(0, mrs_op0);
-    ref_due = last_col + 2 * T_TREFI;
+    ref_due = last_col + T_TREFI;
     // hammer: one bank activated repeatedly (RAA count), RFMpb at RAAIMT
     if (HAMMER != 0) begin
       for (int i = 0; i < ((neg == 15) ? 200 : 70); i++) begin

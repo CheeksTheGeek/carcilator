@@ -108,6 +108,8 @@ pub enum RSlot {
 pub struct Device {
     pub(crate) cfg: Config,
     pub(crate) t: Timings,
+    /// The pristine timings handed to users (the checker's `t` differs only under the test-only mutation hook).
+    pub(crate) tp: Timings,
     pub(crate) mr: ModeRegisters,
     pub(crate) mem: Memory,
     pub(crate) mode: Mode,
@@ -199,6 +201,9 @@ pub struct Device {
 impl Device {
     pub fn new(cfg: Config) -> Device {
         let t = Timings::resolve(&cfg, cfg.tck_fs);
+        let tp = t.clone();
+        #[cfg(feature = "mutation")]
+        let t = crate::mutation::mutated(t);
         let nb = cfg.stack.banks() as usize;
         let bgs = cfg.stack.bank_groups() as usize;
         let mk = || Pc {
@@ -209,6 +214,7 @@ impl Device {
         let mem = Memory::new(cfg.options.uninit);
         Device {
             t,
+            tp,
             mr: ModeRegisters::default(),
             mem,
             mode: Mode::Reset,
@@ -297,7 +303,7 @@ impl Device {
         &self.cfg
     }
     pub fn timings(&self) -> &Timings {
-        &self.t
+        &self.tp
     }
     pub fn mode_registers(&self) -> &ModeRegisters {
         &self.mr
@@ -354,7 +360,15 @@ impl Device {
     /// Retime the checker to a new clock period (frequency change in self refresh, §6.5): resolves every limit again.
     pub fn retime(&mut self, tck_fs: u64) {
         self.cfg.tck_fs = tck_fs;
-        self.t = Timings::resolve(&self.cfg, tck_fs);
+        self.tp = Timings::resolve(&self.cfg, tck_fs);
+        #[cfg(feature = "mutation")]
+        {
+            self.t = crate::mutation::mutated(self.tp.clone());
+        }
+        #[cfg(not(feature = "mutation"))]
+        {
+            self.t = self.tp.clone();
+        }
     }
 
     /// Debug trace of the executed commands (printed by the foreign module under +HBM4_TRACE).
@@ -617,15 +631,17 @@ impl Device {
                 let per = t - l;
                 if per <= 3 * tck && self.mode != Mode::InitPd {
                     let lo = if self.cfg.variant == crate::config::Variant::Sphbm4Hbi { 348_000 } else { self.t.tck_min_fs };
-                    if per < lo || per > 20_000_000 {
-                        self.report(Rule::tCK, None, format!("CK period {per} fs outside [{lo}, 20000000] fs"));
+                    if per < lo {
+                        self.report(Rule::tCK, None, format!("CK period {per} fs below tCK(min) {lo} fs"));
                     }
                     if let Some(f) = self.last_fall_t.filter(|f| *f > l) {
                         let (high, low) = (f - l, t - f);
-                        if high * 100 < 45 * per || high * 100 > 55 * per {
+                        let (plo, phi) = (self.lit("tCH_pct_lo", 45), self.lit("tCH_pct_hi", 55));
+                        if high * 100 < plo * per || high * 100 > phi * per {
                             self.report(Rule::tCH, None, format!("CK high {high} fs of period {per} fs outside 0.45..0.55"));
                         }
-                        if low * 100 < 45 * per || low * 100 > 55 * per {
+                        let (plo, phi) = (self.lit("tCL_pct_lo", 45), self.lit("tCL_pct_hi", 55));
+                        if low * 100 < plo * per || low * 100 > phi * per {
                             self.report(Rule::tCL, None, format!("CK low {low} fs of period {per} fs outside 0.45..0.55"));
                         }
                     }

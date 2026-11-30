@@ -224,10 +224,10 @@ fn run(cs: &[Case]) -> (Vec<String>, BTreeSet<Rule>) {
         if !names.contains(rule) {
             fails.push(format!("{}: negative run did not report it; got {:?}", rule.name(), bad.violations()));
         }
-        for n in &names {
-            if n != rule && !shadows.contains(n) {
-                fails.push(format!("{}: negative run also reported {}: {:?}", rule.name(), n.name(), bad.violations()));
-            }
+        let mut want: BTreeSet<Rule> = shadows.iter().copied().collect();
+        want.insert(*rule);
+        if names != want {
+            fails.push(format!("{}: negative run reported {:?}, expected exactly {:?}: {:?}", rule.name(), names.iter().map(|r| r.name()).collect::<Vec<_>>(), want.iter().map(|r| r.name()).collect::<Vec<_>>(), bad.violations()));
         }
         covered.insert(*rule);
     }

@@ -5,6 +5,7 @@
 //!
 //! * `rule:<rule name>:<delta>`: the final limit of the named rule: +-delta half clocks for a spacing rule, +-delta x 1 ps for a time rule
 //!   (the value handed to `Device::need_hc` / `Device::need_fs`);
+//! * `t:<field>:<delta>`: a resolved limit of `Timings` (half clocks, ps for `*_fs` fields, counts for pulse counts);
 //! * `lit:<key>:<delta>`: a literal limit of the checker (counts, flags), +-delta.
 //!
 //! Without the variable (or without the feature) nothing changes. `HBM4_MUTATE_MARK=<file>` is written once the offset was applied.
@@ -23,7 +24,7 @@ fn parse() -> Option<Spec> {
     let f: Vec<&str> = full.rsplitn(2, ':').collect();
     let delta: i64 = f[0].parse().unwrap_or_else(|_| panic!("bad HBM4_MUTATE delta: {full}"));
     let (kind, name) = f[1].split_once(':').unwrap_or_else(|| panic!("bad HBM4_MUTATE: {full}"));
-    assert!(kind == "rule" || kind == "lit", "bad HBM4_MUTATE kind: {full}");
+    assert!(kind == "rule" || kind == "lit" || kind == "t", "bad HBM4_MUTATE kind: {full}");
     Some(Spec { kind: kind.into(), name: name.into(), delta })
 }
 
@@ -61,4 +62,15 @@ pub fn lit_delta(key: &str) -> i64 {
             0
         }
     })
+}
+
+/// `t:<field>:<delta>`: the checker's resolved limit `field` of [`crate::Timings`] is offset (see `Timings::mutate`); the pristine copy stays
+/// available through `Device::timings()`.
+pub fn mutated(mut t: crate::Timings) -> crate::Timings {
+    if let Some(s) = spec() {
+        if s.kind == "t" && t.mutate(&s.name, s.delta) {
+            hit();
+        }
+    }
+    t
 }

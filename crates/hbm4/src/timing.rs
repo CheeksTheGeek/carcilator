@@ -197,3 +197,79 @@ impl Timings {
 fn ns_n(x: f64) -> u64 {
     x.ceil() as u64
 }
+
+#[cfg(feature = "mutation")]
+impl Timings {
+    /// Test-only (tools/hbm4/mutate.sh): offset the named resolved limit by `d` half clocks (spacing fields), `d` ps (`*_fs` fields) or `d` counts.
+    pub fn mutate(&mut self, field: &str, d: i64) -> bool {
+        let add = |x: u64, k: i64| (x as i64 + k).max(0) as u64;
+        match field {
+            "trc" => self.trc = add(self.trc, d),
+            "tras" => self.tras = add(self.tras, d),
+            "tras_max" => self.tras_max = add(self.tras_max, d),
+            "trcdrd" => self.trcdrd = add(self.trcdrd, d),
+            "trcdwr" => self.trcdwr = add(self.trcdwr, d),
+            "trrdl" => self.trrdl = add(self.trrdl, d),
+            "trrds" => self.trrds = add(self.trrds, d),
+            "tfaw" => self.tfaw = add(self.tfaw, d),
+            "trtp" => self.trtp = add(self.trtp, d),
+            "trp" => self.trp = add(self.trp, d),
+            "twr" => self.twr = add(self.twr, d),
+            "tppd" => self.tppd = add(self.tppd, d),
+            "tccdl" => self.tccdl = add(self.tccdl, d),
+            "tccds" => self.tccds = add(self.tccds, d),
+            "tccdr" => self.tccdr = add(self.tccdr, d),
+            "twtrl" => self.twtrl = add(self.twtrl, d),
+            "twtrs" => self.twtrs = add(self.twtrs, d),
+            "trfcab" => self.trfcab = add(self.trfcab, d),
+            "trfcpb" => self.trfcpb = add(self.trfcpb, d),
+            "trrefd" => self.trrefd = add(self.trrefd, d),
+            "trefi" => self.trefi = add(self.trefi, d),
+            "tmod" => self.tmod = add(self.tmod, d),
+            "tmrd" => self.tmrd = add(self.tmrd, d),
+            "tcpded" => self.tcpded = add(self.tcpded, d),
+            "tckpde" => self.tckpde = add(self.tckpde, d),
+            "tckpdx" => self.tckpdx = add(self.tckpdx, d),
+            "tcksre" => self.tcksre = add(self.tcksre, d),
+            "tcksrx" => self.tcksrx = add(self.tcksrx, d),
+            "txp" => self.txp = add(self.txp, d),
+            "txs" => self.txs = add(self.txs, d),
+            "txsmrs" => self.txsmrs = add(self.txsmrs, d),
+            "txsmrsf" => self.txsmrsf = add(self.txsmrsf, d),
+            "tpd" => self.tpd = add(self.tpd, d),
+            "tpd_max" => self.tpd_max = add(self.tpd_max, d),
+            "tcksr" => self.tcksr = add(self.tcksr, d),
+            "tdrfm2pre" => self.tdrfm2pre = add(self.tdrfm2pre, d),
+            "trraasrf" => self.trraasrf = add(self.trraasrf, d),
+            "tparac" => self.tparac = add(self.tparac, d),
+            "tpardq" => self.tpardq = add(self.tpardq, d),
+            "tdrfm_per_row" => self.tdrfm_per_row = add(self.tdrfm_per_row, d),
+            "tis_fs" => self.tis_fs = add(self.tis_fs, 1000 * d),
+            "tih_fs" => self.tih_fs = add(self.tih_fs, 1000 * d),
+            "tcipw_fs" => self.tcipw_fs = add(self.tcipw_fs, 1000 * d),
+            "tck_min_fs" => self.tck_min_fs = add(self.tck_min_fs, 1000 * d),
+            "twdqs_min_fs" => self.twdqs_min_fs = add(self.twdqs_min_fs, 1000 * d),
+            "tdqss_fs" => self.tdqss_fs = add(self.tdqss_fs, 1000 * d),
+            "tdivw_fs" => self.tdivw_fs = add(self.tdivw_fs, 1000 * d),
+            "tdipw_fs" => self.tdipw_fs = add(self.tdipw_fs, 1000 * d),
+            "wdqs2dq_i_fs" => self.wdqs2dq_i_fs = add(self.wdqs2dq_i_fs, 1000 * d),
+            "wdqs2dq_o_max_fs" => self.wdqs2dq_o_max_fs = add(self.wdqs2dq_o_max_fs, 1000 * d),
+            "wdqs2dq_i_min_fs" => self.wdqs2dq_i_min_fs = add(self.wdqs2dq_i_min_fs, 1000 * d),
+            "trp_fs" => self.trp_fs = add(self.trp_fs, 1000 * d),
+            "twr_fs" => self.twr_fs = add(self.twr_fs, 1000 * d),
+            "trtp_fs" => self.trtp_fs = add(self.trtp_fs, 1000 * d),
+            "tras_fs" => self.tras_fs = add(self.tras_fs, 1000 * d),
+            "tosca_fs" => self.tosca_fs = add(self.tosca_fs, 1000 * d),
+            "tdcmm_fs" => self.tdcmm_fs = add(self.tdcmm_fs, 1000 * d),
+            "twpre1" => self.twpre1 = add(self.twpre1 as u64, d) as u32,
+            "twpre2" => self.twpre2 = add(self.twpre2 as u64, d) as u32,
+            "twpst1" => self.twpst1 = add(self.twpst1 as u64, d) as u32,
+            "twpst2" => self.twpst2 = add(self.twpst2 as u64, d) as u32,
+            "trpre" => self.trpre = add(self.trpre as u64, d) as u32,
+            _ => return false,
+        }
+        true
+    }
+    /// The names `mutate` accepts.
+    pub const MUTABLE: &'static [&'static str] = &["trc", "tras", "tras_max", "trcdrd", "trcdwr", "trrdl", "trrds", "tfaw", "trtp", "trp", "twr", "tppd", "tccdl", "tccds", "tccdr", "twtrl", "twtrs", "trfcab", "trfcpb", "trrefd", "trefi", "tmod", "tmrd", "tcpded", "tckpde", "tckpdx", "tcksre", "tcksrx", "txp", "txs", "txsmrs", "txsmrsf", "tpd", "tpd_max", "tcksr", "tdrfm2pre", "trraasrf", "tparac", "tpardq", "tdrfm_per_row", "tis_fs", "tih_fs", "tcipw_fs", "tck_min_fs", "twdqs_min_fs", "tdqss_fs", "tdivw_fs", "tdipw_fs", "wdqs2dq_i_fs", "wdqs2dq_o_max_fs", "wdqs2dq_i_min_fs", "trp_fs", "twr_fs", "trtp_fs", "tras_fs", "tosca_fs", "tdcmm_fs", "twpre1", "twpre2", "twpst1", "twpst2", "trpre", ];
+}

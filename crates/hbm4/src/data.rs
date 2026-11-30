@@ -181,6 +181,7 @@ impl Device {
 
     pub(crate) fn wdqs_level(&mut self, pc: usize, level: bool) {
         let now = self.now;
+        let (plo, phi) = (self.lit("tWDQS_pct_lo", 45), self.lit("tWDQS_pct_hi", 55));
         let d = &mut self.pcs[pc].d;
         if d.level == Some(level) {
             return;
@@ -206,10 +207,10 @@ impl Device {
                 let per = now - r;
                 if per < 3 * wd / 2 + wd {
                     let (hi, _lo) = (f.saturating_sub(r), now - f);
-                    if per < self.t.twdqs_min_fs || per > 10_000_000 {
-                        checks.push((Rule::tWDQS, format!("WDQS period {per} fs outside [{}, 10000000] fs", self.t.twdqs_min_fs)));
+                    if per < self.t.twdqs_min_fs {
+                        checks.push((Rule::tWDQS, format!("WDQS period {per} fs below tWDQS(min) {} fs", self.t.twdqs_min_fs)));
                     }
-                    if hi * 100 < 45 * per || hi * 100 > 55 * per {
+                    if hi * 100 < plo * per || hi * 100 > phi * per {
                         checks.push((Rule::tWDQS, format!("WDQS high {hi} fs of period {per} fs outside 0.45..0.55")));
                     }
                 }

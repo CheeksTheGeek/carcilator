@@ -63,9 +63,15 @@ pub const CONFIG_TL_FAIL_RATE: i32 = 209;
 /// lane l (< W) is the physical lane W-1-l, on the pins in and out and in the electrical idle bits.
 pub const LANE_REVERSE: u32 = 211;
 
-/// Minimum electrical idle of Recovery.Speed, nanoseconds: [recall] the specification asks for at least 800 ns after the EIOS
-/// before the rate change.
+/// Minimum electrical idle of Recovery.Speed after a successful speed negotiation, nanoseconds: "at least 800 ns" after the
+/// receivers entered electrical idle (PCIe Base 6.0 4.2.7.4.3, successful_speed_negotiation = 1b).
 pub const SPEED_EI_MIN_NS: u64 = 800;
+
+/// Minimum electrical idle of Recovery.Speed after an unsuccessful speed negotiation, nanoseconds: "at least 6 us" (PCIe Base 6.0
+/// 4.2.7.4.3, successful_speed_negotiation = 0b). The fallback after a failed RcvrLock at the new rate is such an entry: the
+/// variable is reset on every entry to Recovery.RcvrLock and set only by a completed RcvrCfg. The spec also bounds the idle by
+/// "no longer than an additional 1 ms".
+pub const SPEED_EI_MIN_FALLBACK_NS: u64 = 6000;
 
 /// Engine clocks a speed change's RcvrLock at the new rate may take before the fallback (the specification's 24 ms is out of
 /// reach of a symbol-clocked model; this is a bound that keeps a failure test short).
@@ -75,6 +81,11 @@ pub const SPEED_LOCK_TIMEOUT: i32 = 4096;
 /// 2.5 and 5 GT/s (8b/10b), 8 bits at the 128b/130b rates and the model's higher ones, so 4 ns, 2 ns, 1 ns, 0.5 ns, 0.25 ns,
 /// 0.125 ns, 0.0625 ns and 0.03125 ns for Gen1..Gen8. Rounded up.
 pub fn speed_ei_ticks(rate: i32) -> i32 {
+    speed_ei_ticks_ns(rate, SPEED_EI_MIN_NS)
+}
+
+/// As [`speed_ei_ticks`] for a minimum of `ns` nanoseconds (the fallback uses [`SPEED_EI_MIN_FALLBACK_NS`]).
+pub fn speed_ei_ticks_ns(rate: i32, ns: u64) -> i32 {
     // symbol time in units of 1/32 ns: Gen1 128, Gen2 64, Gen3 32, Gen4 16, Gen5 8, Gen6 4, Gen7 2, Gen8 1
     let unit_32 = match crate::ltssm_rate::ts_rate_to_gen(rate) {
         crate::ltssm_rate::PcieGen::Gen1 => 128u64,
@@ -86,7 +97,7 @@ pub fn speed_ei_ticks(rate: i32) -> i32 {
         crate::ltssm_rate::PcieGen::Gen7 => 2,
         crate::ltssm_rate::PcieGen::Gen8 => 1,
     };
-    (SPEED_EI_MIN_NS * 32).div_ceil(unit_32) as i32
+    (ns * 32).div_ceil(unit_32) as i32
 }
 
 /// [`negotiated_width`] with the options of the second batch: `x12` puts x12 between x16 and x8; `no_x12` at flit rates is the

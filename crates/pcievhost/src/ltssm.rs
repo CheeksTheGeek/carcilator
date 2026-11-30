@@ -1162,9 +1162,10 @@ impl Engine {
     }
 
     /// RcvrCfg of a speed change under `CONFIG_TL_SPEED_EI`: TS2 with the Speed Change bit (and the Autonomous Change bit when this
-    /// end asked for it) until 8 TS2 were received and 16 sent, or until the partner's EIOS arrives after 8 TS2 (the partner was
-    /// first to leave for Recovery.Speed, and the TS2 stream that would complete the count has stopped).
-    async fn rcvr_cfg_speed(&mut self, ts_rate: i32, auto: bool) {
+    /// end asked for it) until 8 TS2 were received and `need` sent after the first one received, or until the partner's EIOS arrives
+    /// after 8 TS2 (the partner was first to leave for Recovery.Speed, and the TS2 stream that would complete the count has
+    /// stopped). PCIe Base 6.0 4.2.7.4.4: at least 32 TS2 with speed_change for 8b/10b, at least 128 for 128b/130b and 1b/1b.
+    async fn rcvr_cfg_speed(&mut self, ts_rate: i32, auto: bool, need: u32) {
         let mut ts2_count = [0u32; MAX_LINK_WIDTH];
         let mut idl_count = [0u32; MAX_LINK_WIDTH];
         self.reset_event_count(IDL);
@@ -1184,7 +1185,7 @@ impl Engine {
             } else {
                 i += 1;
             }
-            if !(ts2_count[0] < 8 || i < 16) {
+            if !(ts2_count[0] < 8 || i < need) {
                 break;
             }
         }
@@ -1211,7 +1212,7 @@ impl Engine {
     /// `SPEED_LOCK_TIMEOUT` engine clocks) both ends return to the previous rate: EIOS, electrical idle, the old rate, RcvrLock and
     /// RcvrCfg again. Returns the rate the link is at: `target`, or `entry_rate` after the fallback.
     async fn recovery_speed(&mut self, entry_rate: i32, target: i32, ts_rate: i32) -> i32 {
-        use crate::link_opts::{speed_ei_ticks, SPEED_LOCK_TIMEOUT};
+        use crate::link_opts::{speed_ei_ticks, speed_ei_ticks_ns, SPEED_EI_MIN_FALLBACK_NS, SPEED_LOCK_TIMEOUT};
         let node = self.ltssm_node();
         let auto = self.ltssm_x.change_auto;
         let ei = speed_ei_ticks(entry_rate);
@@ -1275,7 +1276,9 @@ impl Engine {
         o.bw_events.set(o.bw_events.get() | crate::ltssm::BW_MGMT);
         self.ltssm_x.fell_back = true;
         self.obs(0x0c);
-        self.speed_electrical_idle(entry_rate, ei, |s| {
+        // The fallback is a Recovery.Speed entry after an unsuccessful speed negotiation (PCIe Base 6.0 4.2.7.4.3): at least 6 us of
+        // electrical idle, and the EIOS sequence and the idle are those of the rate being left, which is the failed new rate.
+        self.speed_electrical_idle(target, speed_ei_ticks_ns(target, SPEED_EI_MIN_FALLBACK_NS), |s| {
             // (the coding of a Gen3+ entry rate is re-committed by the equalization that follows in `recovery`)
             s.ltssm_x.obs.rate.set(entry_rate);
             // the target rate the application configured goes back to the rate the link is at
@@ -1393,7 +1396,9 @@ impl Engine {
             crate::ltssm_rate::negotiate_rate(gen_, peek.datarate) != entry_rate
         };
         if speed_ahead {
-            self.rcvr_cfg_speed(ts_rate, auto_flag).await;
+            // TS2s with speed_change to send: 32 at the 8b/10b rates, 128 above (the coding of the rate being left)
+            let need = if ts_rate_to_gen(entry_rate) <= PcieGen::Gen2 { 32 } else { 128 };
+            self.rcvr_cfg_speed(ts_rate, auto_flag, need).await;
         } else {
             loop {
                 if auto_flag {
@@ -1867,7 +1872,12 @@ impl Engine {
     /// Why this end may not ask for an autonomous speed (`speed`) or width change now, `None` when it may (`CONFIG_TL_AUTONOMOUS`
     /// is on and the capability's Hardware Autonomous Speed Disable (Link Control 2 bit 5) / Hardware Autonomous Width Disable
     /// (Link Control bit 9) is clear). The capability is read from this engine's own configuration space.
-    pub fn autonomous_refusal(&mut self, speed: bool) -> Option<&'static str> {
+    ///
+    /// Hardware Autonomous Width Disable refuses only a width **reduction**: "A Port must not initiate reducing the Link width for
+    /// reasons other than reliability if the Hardware Autonomous Width Disable bit ... is set" (PCIe Base 6.0 4.2.7.5, L0), and
+    /// an up-size to the fully configured width stays allowed (4.2.7.5, L0p rules); `narrower` is that fact for a width request.
+    /// Hardware Autonomous Speed Disable refuses every autonomous speed change (7.5.3.x Link Control 2 bit 5).
+    pub fn autonomous_refusal(&mut self, speed: bool, narrower: bool) -> Option<&'static str> {
         let cap = self.usrconf.autonomous as u32;
         if cap == 0 {
             return Some("CONFIG_TL_AUTONOMOUS is off");
@@ -1875,7 +1885,7 @@ impl Engine {
         if speed && self.read_config_space(cap + 0x30) & (1 << 5) != 0 {
             return Some("Hardware Autonomous Speed Disable is set");
         }
-        if !speed && self.read_config_space(cap + 0x10) & (1 << 9) != 0 {
+        if !speed && narrower && self.read_config_space(cap + 0x10) & (1 << 9) != 0 {
             return Some("Hardware Autonomous Width Disable is set");
         }
         None
@@ -1887,7 +1897,7 @@ impl Engine {
     /// (returns false, nothing runs) when `autonomous_refusal` says so. The partner runs its half with `ltssm_change_rate` at the
     /// same time, as for any speed change.
     pub async fn ltssm_autonomous_change(&mut self, gen_: i32) -> bool {
-        if let Some(why) = self.autonomous_refusal(true) {
+        if let Some(why) = self.autonomous_refusal(true, false) {
             if self.ltssm_disp() {
                 vprint!("---> LtssmAutonomousChange: refused, {} (node {})\n", why, self.ltssm_node());
             }
@@ -1902,7 +1912,7 @@ impl Engine {
     /// Opt-in (`CONFIG_TL_AUTONOMOUS`, needs `CONFIG_TL_NEGOTIATE_WIDTH`): this end asks for a width change to `width` on its own
     /// account. Refused when `autonomous_refusal` says so. The partner runs its half with `ltssm_change_width(width, false)`.
     pub async fn ltssm_autonomous_width(&mut self, width: i32) -> bool {
-        if let Some(why) = self.autonomous_refusal(false) {
+        if let Some(why) = self.autonomous_refusal(false, width < self.link_width) {
             if self.ltssm_disp() {
                 vprint!("---> LtssmAutonomousWidth: refused, {} (node {})\n", why, self.ltssm_node());
             }

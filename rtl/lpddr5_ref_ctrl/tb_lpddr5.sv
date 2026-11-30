@@ -317,6 +317,13 @@ module tb;
     return t;
   endfunction
 
+  function automatic int sre_ok();
+    int t;
+    t = all_idle_ok();
+    for (int i = 0; i < 16; i++) t = max2(t, busy_cy[i]);
+    return t;
+  endfunction
+
   task automatic dec_raa(input int lo, input int hi);
     for (int i = lo; i <= hi; i++) raa[i] = (raa[i] > imt) ? raa[i] - imt : 0;
   endtask
@@ -514,7 +521,7 @@ module tb;
     if (is_open[b] && open_row[b] != rowv(ri)) do_pre(b);
     if (!is_open[b]) do_act(b, rowv(ri));
     // earliest column cycle
-    t = max2(gate_cy, act2_cy[b] + (is_wr ? P_TRCD_WR : P_TRCD));
+    t = max2(gate_cy, act2_cy[b] + ((kind == 1) ? P_TRCD_WR : P_TRCD));
     if (!is_wr) t = max2(t, last_wr + wl + last_wr_n + e_twtr_l + e_twtr);
     else t = max2(t, last_rd + rl + last_rd_n + P_TWCK2DQO - wl + f_wecc + 1);
     t = max2(t, ((last_wr > last_rd) ? last_wr : last_rd) + 16);
@@ -866,6 +873,14 @@ module tb;
       end
     end
     if (is_any_open()) do_prea();
+    // RFM: activate one bank over and over without a refresh; the RAA counter reaches RAAIMT and the controller issues RFMpb
+    if (imt > 0) begin
+      for (int h = 0; h < 4 * imt; h++) begin
+        do_act(2, rowv(h % 2));
+        do_pre(2);
+      end
+      say($sformatf("RFM: %0d RFMpb issued", n_rfm));
+    end
     n_tests = n_tests + 1;
     say("traffic done");
   endtask
@@ -893,7 +908,7 @@ module tb;
     n_pd = n_pd + 1;
     // self refresh
     refresh_round();
-    wait_to(all_idle_ok() + 2);
+    wait_to(sre_ok() + 2);
     cmd(7'b1101000, 7'h00);          // SRE
     wait_to(cyc + 1 + P_TSR + 2);
     cmd(7'b0101000, 0);              // SRX
@@ -903,7 +918,7 @@ module tb;
     n_sr = n_sr + 1;
     synced = 0;
     // deep sleep: entry, CS low for tPDN_DSM, exit pulse (-> self refresh power down), power-down exit pulse, SRX
-    wait_to(all_idle_ok() + 2);
+    wait_to(sre_ok() + 2);
     cmd(7'b1101000, 7'h20);          // SRE with DSM
     idle(1);
     wait_ps(4000000 + 50000);        // tPDN_DSM = 4 ms / INIT_DIV (INIT_DIV = 1000)

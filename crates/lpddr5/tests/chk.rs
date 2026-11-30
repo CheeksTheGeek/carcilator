@@ -346,13 +346,15 @@ fn s_raammt(bad: bool) -> Vec<Rule> {
 fn s_ref_postpone(bad: bool) -> Vec<Rule> {
     let mut b = base();
     go(&mut b);
-    // 8 postponed + the one due: the 10th interval boundary is the first violation
+    // 8 postponed + the one due: the first violation is the rising edge at ref_start + 73 x tREFI / 8; tick right up to it
     let unit_ps = 3_906_000u64 / 8;
-    let limit_ps = 73 * unit_ps;
-    let elapsed = b.t0.saturating_sub(b.dev.ref_start_ps());
-    let want = if bad { limit_ps + 2 * 1250 } else { limit_ps - 4 * 1250 };
-    let ticks = want.saturating_sub(elapsed) / 1250;
-    b.idle(ticks);
+    let boundary = b.dev.ref_start_ps() + 73 * unit_ps;
+    while b.t0 < boundary {
+        b.idle(1);
+    }
+    if bad {
+        b.idle(1);
+    }
     b.viol_set()
 }
 
@@ -559,6 +561,8 @@ pub fn registry() -> Vec<Entry> {
         (Rule::WS_dup, s_ws_dup, n, n),
         (Rule::WCK_toggle, s_wck_toggle, n, n),
         (Rule::tWCKSTOP, s_twckstop, n, n),
+        (Rule::WS_state, s_ws_state_edge, n, n),
+        (Rule::WS_dup, s_ws_dup_edge, n, n),
         (Rule::tCMDPD, s_cmdpd, n, n),
         (Rule::tCSPD, s_cspd, n, n),
         (Rule::tCSH, s_csh, n, n),

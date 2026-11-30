@@ -21,6 +21,10 @@ struct Init {
     m: u64,
     bad_cmd: bool,
     cs_pulse_at: Option<u64>,
+    /// the first CS-high edge at this many ps after RESET_n rose (overrides the tick grid)
+    cs_at: Option<u64>,
+    /// the first MRW at this many ps after the first CS-high edge
+    mrw_after: Option<u64>,
 }
 
 fn init_run(i: Init) -> Vec<Rule> {
@@ -40,8 +44,16 @@ fn init_run(i: Init) -> Vec<Rule> {
     for _ in 0..i.pre {
         b.tick(false, 0, 0);
     }
+    if let Some(x) = i.cs_at {
+        b.t0 = i.low + x;
+    }
+    let t_cs = b.t0;
     b.tick(true, 0, 0);
-    b.idle(i.m - 1);
+    if let Some(x) = i.mrw_after {
+        b.t0 = t_cs + x;
+    } else {
+        b.idle(i.m - 1);
+    }
     if i.bad_cmd {
         b.cmd(Cmd::Pre { bank: Some(1) });
     } else {
@@ -53,7 +65,7 @@ fn init_run(i: Init) -> Vec<Rule> {
 }
 
 fn init_ok() -> Init {
-    Init { low: 300_000, quiet: 2_100_000, pre: 8, m: 2, bad_cmd: false, cs_pulse_at: None }
+    Init { low: 300_000, quiet: 2_100_000, pre: 8, m: 2, bad_cmd: false, cs_pulse_at: None, cs_at: None, mrw_after: None }
 }
 
 pub fn s_tinit1(bad: bool) -> Vec<Rule> {
@@ -65,7 +77,8 @@ pub fn s_tinit2(bad: bool) -> Vec<Rule> {
 }
 
 pub fn s_tinit3(bad: bool) -> Vec<Rule> {
-    init_run(Init { quiet: 0, pre: 1600 - bad as u64, ..init_ok() })
+    // the first CS-high edge exactly tINIT3 (2 ms / 1000) after RESET_n rose, to the picosecond
+    init_run(Init { quiet: 1_000_000, pre: 8, cs_at: Some(2_000_000 - bad as u64), ..init_ok() })
 }
 
 pub fn s_tinit4(bad: bool) -> Vec<Rule> {
@@ -73,7 +86,7 @@ pub fn s_tinit4(bad: bool) -> Vec<Rule> {
 }
 
 pub fn s_tinit5(bad: bool) -> Vec<Rule> {
-    init_run(Init { m: 2 - bad as u64, ..init_ok() })
+    init_run(Init { mrw_after: Some(2_000 - bad as u64), ..init_ok() })
 }
 
 pub fn s_init_cmd(bad: bool) -> Vec<Rule> {
@@ -652,5 +665,36 @@ pub fn s_fifo_seq(bad: bool) -> Vec<Rule> {
         b.sched_write(gc, &pattern(i));
         b.idle(b.wl + 12);
     }
+    done(b)
+}
+
+/// WS_state at the sync-off boundary of §7.2.2: a second write exactly at the end of the sync window, or one cycle later.
+pub fn s_ws_state_edge(bad: bool) -> Vec<Rule> {
+    let mut b = base();
+    go(&mut b);
+    open2(&mut b, 1, 5);
+    b.wr_after(2, 1, 0);
+    let wr = b.last_cmd_gc;
+    let (_, _, nmax) = bl_n(Org::Bg, 4, false, true);
+    let end = wr + b.wl + nmax + 1; // + RD(tWCKPST / tCK) = 1 at 4:1
+    b.wr_nocas_after(end + bad as u64 - b.last_cmd_gc, 5, 1);
+    done(b)
+}
+
+/// WS_dup at the same boundary: a duplicated CAS(WS_WR) while the window is open, or one cycle after it closed.
+pub fn s_ws_dup_edge(bad: bool) -> Vec<Rule> {
+    let mut b = base();
+    go(&mut b);
+    open2(&mut b, 1, 5);
+    b.wr_after(2, 1, 0);
+    let wr = b.last_cmd_gc;
+    let (_, _, nmax) = bl_n(Org::Bg, 4, false, true);
+    let end = wr + b.wl + nmax + 1;
+    // CAS at `end` (alive) or `end + 1`, then the write one cycle later
+    b.wait_until(end + (!bad) as u64);
+    b.cas(true, false, false);
+    let gc = b.gc;
+    b.cmd(Cmd::Wr { bank: 5, c: 1, ap: false, bl32: false });
+    b.sched_write(gc, &pattern(4));
     done(b)
 }

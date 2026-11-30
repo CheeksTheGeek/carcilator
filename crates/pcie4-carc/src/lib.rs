@@ -9,6 +9,7 @@
 //! * [`Pcie4Core`]: the glue: ports resolved by name, four-state checks (TL7), outputs.
 
 pub mod cfg;
+pub mod cfgrules;
 pub mod cfgspace;
 pub mod core;
 pub mod ep;

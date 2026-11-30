@@ -11,7 +11,7 @@
 //! FLR) comes out of [`MultiFn::state`] and [`MultiFn::take_flr`].
 
 use crate::cfg::{CoreCfg, MultiCfg};
-use crate::cfgspace::{self, bar_decode, image_pf, sriov_cap, DEV_CTL, DEVCTL_FLR, MSIX_CAP, PCIE_CAP};
+use crate::cfgspace::{self, bar_decode, image_pf, sriov_cap, DEV_CTL, DEVCTL_FLR, LINK_CTL, LINK_CTL2, MSIX_CAP, PMCSR};
 use std::collections::VecDeque;
 
 /// The command / MSI-X state of one function as the application sees it (`cfg_function_status`, `cfg_interrupt_msix_enable`, ...).
@@ -45,7 +45,9 @@ impl Space {
         let i = (off / 4) as usize % cfgspace::CFG_WORDS;
         let m = (0..4).filter(|b| be >> b & 1 != 0).fold(0u32, |a, b| a | 0xff << (8 * b));
         let wr = m & !self.ro[i];
-        self.w[i] = self.w[i] & !wr | v & wr;
+        let new = self.w[i] & !wr | v & wr;
+        // PowerState: an unsupported state (D1, D2) is discarded (PCIe Base 6.0 7.5.2.2)
+        self.w[i] = if off / 4 == PMCSR / 4 { cfgspace::pmcsr_after_write(self.w[i], new) } else { new };
     }
 }
 
@@ -116,22 +118,11 @@ impl MultiFn {
         }
     }
 
-    /// The configuration space of a VF of PF `pf`: Vendor ID reads 0xFFFF (SR-IOV 3.4.1.1), the Device ID is the PF's VF Device ID, the
-    /// BARs read 0 (the PF's VF BAR registers place them), a PCI Express capability with FLR and an MSI-X capability.
-    fn vf_space(&self, pf: usize) -> Space {
-        let c = &self.cfg;
-        let all = 0xffff_ffff;
-        let mut img: Vec<(u32, u32, u32)> = vec![(0x00, u32::from(self.m.vf_device_id.wrapping_add(0x100 * pf as u16)) << 16 | 0xffff, all)];
-        img.push((0x04, 0x0010 << 16, !0x0404)); // bus master and INTx disable writable (memory space follows the PF's VF MSE)
-        img.push((0x08, c.class_code << 8 | u32::from(c.revision_id), all));
-        img.push((0x2c, u32::from(c.subsys_id) << 16 | u32::from(c.subsys_vendor_id), all));
-        img.push((0x34, PCIE_CAP, all));
-        img.push((PCIE_CAP, 0x0002 << 16 | MSIX_CAP << 8 | 0x10, all));
-        img.push((PCIE_CAP + 4, u32::from(c.max_payload_cap) | u32::from(c.ext_tag) << 5 | 1 << 15 | 1 << 28, all));
-        img.push((DEV_CTL, 0x2810, 0xffff_0000));
-        img.push((MSIX_CAP, ((self.m.vf_msix_table_size - 1) & 0x7ff) << 16 | 0x11, !(0xc000 << 16)));
-        img.push((MSIX_CAP + 4, self.m.vf_msix_table_off, all));
-        img.push((MSIX_CAP + 8, self.m.vf_msix_pba_off, all));
+    /// The configuration space of a VF (`cfgspace::image_vf`: Vendor ID and Device ID read 0xFFFF, the BARs read 0 (the PF's VF BAR
+    /// registers place them), a PCI Express capability with FLR and an MSI-X capability).
+    fn vf_space(&self, _pf: usize) -> Space {
+        let m = &self.m;
+        let img = cfgspace::image_vf(&self.cfg, m.vf_msix_table_size, m.vf_msix_table_off, m.vf_msix_pba_off);
         Space::from_image(&img)
     }
 
@@ -233,7 +224,16 @@ impl MultiFn {
         match self.m.vf_of(f) {
             Some((pf, _)) => self.spaces[f] = Some(self.vf_space(pf)),
             None => {
-                self.spaces[f] = Some(Space::from_image(&image_pf(&self.cfg, f)));
+                // what an FLR leaves alone (PCIe Base 6.0 6.6.2): Max_Payload_Size, the Link Control / Link Control 2 bits it names, the Link Status
+                let old = self.spaces[f].take();
+                let mut n = Space::from_image(&image_pf(&self.cfg, f));
+                if let Some(o) = old {
+                    for (reg, keep) in [(DEV_CTL, cfgspace::FLR_KEEP_DEVCTL), (LINK_CTL, cfgspace::FLR_KEEP_LINKCTL | 0xffff_0000), (LINK_CTL2, cfgspace::FLR_KEEP_LINKCTL2 | 0xffff_0000)] {
+                        let i = (reg / 4) as usize;
+                        n.w[i] = n.w[i] & !keep | o.w[i] & keep;
+                    }
+                }
+                self.spaces[f] = Some(n);
                 self.reset_vfs(f);
             }
         }

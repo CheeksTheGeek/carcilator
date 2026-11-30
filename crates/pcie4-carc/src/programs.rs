@@ -517,6 +517,7 @@ async fn irq_check(h: &mut Host) -> Result<(), String> {
     h.cfg_write(0x0c, 0x10, 0x1).await?; // cache line size: writable
     let v = h.cfg_read(0x0c).await?;
     h.check(v & 0xff == 0x10, &format!("cache line size {v:#x}"));
+    let mps_before = h.cfg_read(pc + 8).await? & 0xe0;
     let n0 = h.flr_count();
     h.cfg_write(pc + 8, 1 << 15, 0b0010).await?;
     h.wait_flr(n0).await?;
@@ -531,7 +532,8 @@ async fn irq_check(h: &mut Host) -> Result<(), String> {
     h.check(cmd & 7 == 0, &format!("command register after the FLR: {cmd:#x}"));
     h.check(bar0 & !0xf == 0, &format!("BAR0 after the FLR: {bar0:#x}"));
     h.check(mc >> 31 == 0, &format!("MSI-X enable after the FLR: {mc:#x}"));
-    h.check(devctl >> 15 & 1 == 0 && devctl & 0xffff == 0x2810, &format!("Device Control after the FLR: {devctl:#x}"));
+    // PCIe Base 6.0 6.6.2: an FLR leaves Max_Payload_Size alone; the rest of Device Control returns to its initial value
+    h.check(devctl >> 15 & 1 == 0 && devctl & 0xffff == 0x2810 | mps_before, &format!("Device Control after the FLR: {devctl:#x} (MPS before {mps_before:#x})"));
     let dsn = [h.cfg_read(0x104).await?, h.cfg_read(0x108).await?];
     h.check(dsn == [0x5566_7788, 0x1122_3344], &format!("DSN after the FLR: {dsn:08x?}"));
     h.restore().await?;

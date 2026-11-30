@@ -44,6 +44,14 @@ pub const LNKSTA_LBMS: u32 = 1 << 14;
 pub const LNKSTA_LABS: u32 = 1 << 15;
 /// Link Status 2 bits (the upper half of Link Control 2): Equalization 8.0 GT/s Complete and Phases 1..3 Successful (1..4).
 pub const LNKSTA2_EQ_DONE: u32 = 0x1e;
+/// Link Capabilities bit 22: ASPM Optionality Compliance.
+pub const LNKCAP_ASPM_OPT: u32 = 1 << 22;
+/// Device Control 2 bits that are RW with Device Capabilities 2 = 0: AtomicOp Requester Enable, IDO Request / Completion Enable.
+pub const DEVCTL2_RW: u32 = 1 << 6 | 1 << 8 | 1 << 9;
+/// PM Control/Status: PowerState (bits 1:0). Only D0 and D3hot are supported (Power Management Capabilities D1/D2 Support are 0).
+pub const PMCSR: u32 = PM_CAP + 4;
+/// Status register bit 3, Interrupt Status (bit 19 of the Command/Status word): an INTx interrupt is pending internally.
+pub const STATUS_INTX: u32 = 1 << 19;
 /// Device Control bit 15: Initiate Function Level Reset (reads 0; the core runs the FLR sequence when it is written 1).
 pub const DEVCTL_FLR: u32 = 1 << 15;
 
@@ -55,7 +63,10 @@ fn image_base(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     // command: I/O, memory, bus master, parity error response, SERR, INTx disable writable; status: capabilities list
     w(0x04, 0x0010 << 16, !0x0000_0547);
     w(0x08, c.class_code << 8 | u32::from(c.revision_id), 0xffff_ffff);
-    w(0x0c, 0, 0xffff_ff00);
+    // header type: layout 0 (Type 0); Multi-Function Device (bit 7) is Set when there are several non-VF Functions (PCIe Base 6.0
+    // 7.5.1.1.9: "recommended that this bit be Set if there are multiple Functions"; for an SR-IOV device only when several PFs)
+    let mfd = u32::from(c.multi.as_ref().is_some_and(|m| m.pfs > 1));
+    w(0x0c, mfd << 23, 0xffff_ff00);
     let mut i = 0usize;
     while i < 6 {
         let b = c.bars[i];
@@ -102,10 +113,14 @@ fn image_base(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     w(PCIE_CAP, 0x0002 << 16 | after_pcie << 8 | 0x10, 0xffff_ffff);
     // device capabilities: MPS supported, extended tag field supported, role-based error reporting, FLR capable
     w(PCIE_CAP + 4, u32::from(c.max_payload_cap) | u32::from(c.ext_tag) << 5 | 1 << 15 | 1 << 28, 0xffff_ffff);
-    // device control (reset: relaxed ordering, no snoop, MRRS 512 B, MPS 128 B); device status read-only here
-    w(DEV_CTL, 0x2810, 0xffff_0000);
-    // link capabilities: max speed, max width
-    w(PCIE_CAP + 0x0c, c.link_gen | c.link_width << 4, 0xffff_ffff);
+    // device control (reset: relaxed ordering, no snoop, MRRS 512 B, MPS 128 B); device status read-only here. Phantom Functions
+    // Enable (bit 9, no phantom functions in Device Capabilities) and Aux Power PM Enable (bit 10) are hardwired 0, and Extended
+    // Tag Field Enable (bit 8) with the capability bit (7.5.3.4: "Functions that do not implement this capability hardwire this bit
+    // to 0b")
+    let devctl_ro = 0xffff_0000 | 1 << 9 | 1 << 10 | if c.ext_tag { 0 } else { 1 << 8 };
+    w(DEV_CTL, 0x2810, devctl_ro);
+    // link capabilities: max speed, max width, ASPM Optionality Compliance (bit 22: "must be Set in all Functions", 7.5.3.6)
+    w(PCIE_CAP + 0x0c, c.link_gen | c.link_width << 4 | LNKCAP_ASPM_OPT, 0xffff_ffff);
     // link control writable; link status: current speed, negotiated width, DL active
     // (bits 14 and 15 of the status are write-1-to-clear: writable here, `seed` marks them)
     w(LINK_CTL, (c.negotiated_gen() | c.negotiated_width() << 4 | 1 << 13) << 16, 0x3fff_0000);
@@ -113,7 +128,9 @@ fn image_base(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
         w(PCIE_CAP + o, 0, 0xffff_ffff);
     }
     w(PCIE_CAP + 0x24, 0, 0xffff_ffff); // device capabilities 2
-    w(PCIE_CAP + 0x28, 0, 0xffff_0000); // device control 2
+    // device control 2: Device Capabilities 2 is 0 (no completion timeout programming, no LTR, no 10-bit tags, no OBFF, ...), so the
+    // bits tied to those capabilities are RsvdP (7.5.3.16); AtomicOp Requester Enable (6) and the IDO enables (8, 9) are RW
+    w(PCIE_CAP + 0x28, 0, !DEVCTL2_RW);
     // link capabilities 2: supported speeds (bits 7:1; the 256 GT/s of the model saturates there, bit 8 is Crosslink)
     w(PCIE_CAP + 0x2c, (((1u32 << c.link_gen) - 1) << 1) & 0xfe, 0xffff_ffff);
     w(PCIE_CAP + 0x30, c.link_gen, 0xffff_0000); // link control 2: target speed
@@ -150,6 +167,8 @@ pub const SRIOV_VF_BAR: u32 = 0x24;
 /// Control bits: VF Enable, VF Memory Space Enable.
 pub const SRIOV_VF_ENABLE: u32 = 1;
 pub const SRIOV_VF_MSE: u32 = 1 << 3;
+/// Control bit 4: ARI Capable Hierarchy.
+pub const SRIOV_ARI_HIER: u32 = 1 << 4;
 
 /// The image of the configuration space of PF `pf` of a core with several functions (a plain `image` for a single function): the same
 /// header and capabilities with the device ID of that PF, the Device Serial Number capability linked to an ARI capability (next function
@@ -173,7 +192,10 @@ pub fn image_pf(c: &CoreCfg, pf: usize) -> Vec<(u32, u32, u32)> {
         let n = u32::from(m.vfs[pf]);
         v.push((sr, 0x0001_0010, all));
         v.push((sr + 4, 0, all)); // SR-IOV capabilities
-        v.push((sr + SRIOV_CONTROL, 0, !(SRIOV_VF_ENABLE | SRIOV_VF_MSE | 1 << 4))); // control writable, status read-only
+        // control writable, status read-only; ARI Capable Hierarchy (bit 4) is RW in the lowest-numbered PF and hardwired 0 in the
+        // others (PCIe Base 6.0 9.3.3.3.5)
+        let ari_hier = if pf == 0 { SRIOV_ARI_HIER } else { 0 };
+        v.push((sr + SRIOV_CONTROL, 0, !(SRIOV_VF_ENABLE | SRIOV_VF_MSE | ari_hier)));
         v.push((sr + 0x0c, n | n << 16, all)); // InitialVFs, TotalVFs
         v.push((sr + SRIOV_NUMVFS, (pf as u32) << 16, !0xffff)); // NumVFs writable; function dependency link = the PF
         v.push((sr + 0x14, m.first_vf_offset(pf) as u32 | 1 << 16, all)); // First VF Offset, VF Stride 1
@@ -289,6 +311,85 @@ pub fn take_retrain(e: &mut Engine) -> Option<u32> {
     Some(e.read_config_space(LINK_CTL2) & 0xf)
 }
 
+/// The value a write to PM Control/Status leaves in the register: a PowerState the Function does not support (D1 and D2: Power
+/// Management Capabilities D1 Support / D2 Support are 0) is discarded, "the write operation must complete normally; however, the
+/// data is discarded and no state change occurs" (PCIe Base 6.0 7.5.2.2); the other bits take the written value. `old` is the
+/// register before the write, `new` what the mask let through.
+pub fn pmcsr_after_write(old: u32, new: u32) -> u32 {
+    match new & 3 {
+        1 | 2 => new & !3 | old & 3,
+        _ => new,
+    }
+}
+
+/// Apply [`pmcsr_after_write`] to the engine's PM Control/Status after the host's write; `last` is the PowerState seen the last time.
+/// Returns whether it changed the register.
+pub fn filter_power_state(e: &mut Engine, last: &mut u32) -> bool {
+    let cur = e.read_config_space(PMCSR);
+    let fixed = pmcsr_after_write(*last, cur);
+    if fixed != cur {
+        e.write_config_space(PMCSR, fixed);
+    }
+    *last = fixed & 3;
+    fixed != cur
+}
+
+/// Interrupt Status (Status bit 3) follows the INTx line the application asserts, whatever the Interrupt Disable bit says ("Setting
+/// the Interrupt Disable bit has no effect on the state of this bit", PCIe Base 6.0 7.5.1.1.4).
+/// Returns whether it changed the register.
+pub fn set_intx_status(e: &mut Engine, pending: bool) -> bool {
+    let w = e.read_config_space(COMMAND);
+    let n = if pending { w | STATUS_INTX } else { w & !STATUS_INTX };
+    if n != w {
+        e.write_config_space(COMMAND, n);
+    }
+    n != w
+}
+
+/// What a Function Level Reset leaves alone (PCIe Base 6.0 6.6.2): in Device Control Max_Payload_Size (7:5); in Link Control ASPM
+/// Control (1:0), RCB (3), Common Clock Configuration (6), Extended Synch (7), Enable Clock Power Management (8) and Hardware
+/// Autonomous Width Disable (9); in Link Control 2 Hardware Autonomous Speed Disable (5). Link Status and Link Status 2 describe the
+/// Link, which an FLR must not affect ("The Link state must not be affected by an FLR").
+pub const FLR_KEEP_DEVCTL: u32 = 0x00e0;
+pub const FLR_KEEP_LINKCTL: u32 = 0x03cb;
+pub const FLR_KEEP_LINKCTL2: u32 = LINKCTL2_HASD;
+
+/// [`seed`] at the end of a Function Level Reset: the registers return to their initial values except those [`FLR_KEEP_DEVCTL`] and
+/// the like name, and the Link Status registers.
+pub fn seed_flr(e: &mut Engine, c: &CoreCfg, dsn: u64) {
+    let (dc, lc, lc2) = (e.read_config_space(DEV_CTL), e.read_config_space(LINK_CTL), e.read_config_space(LINK_CTL2));
+    seed(e, c, dsn);
+    let keep = |o: u32, old: u32, m: u32, e: &mut Engine| {
+        let n = e.read_config_space(o);
+        e.write_config_space(o, n & !m | old & m);
+    };
+    keep(DEV_CTL, dc, FLR_KEEP_DEVCTL, e);
+    keep(LINK_CTL, lc, FLR_KEEP_LINKCTL | 0xffff_0000, e);
+    keep(LINK_CTL2, lc2, FLR_KEEP_LINKCTL2 | 0xffff_0000, e);
+}
+
+/// The configuration space of a VF (PCIe Base 6.0 7.5 "VF" attribute columns and 9.3.4): Vendor ID and Device ID read FFFFh (7.5.1.1.1,
+/// 7.5.1.1.2; the PF's VF Device ID register carries the real one), Command has only Bus Master Enable (I/O and Memory Space Enable
+/// and Interrupt Disable are VF ROZ, Parity Error Response and SERR# Enable VF RsvdP; Memory Space follows the PF's VF MSE), Header
+/// Type, BIST, Cache Line Size, Latency Timer and Interrupt Line/Pin read 0, a PCI Express capability whose Device Control is RsvdP
+/// except Initiate FLR (the PF's settings apply), and an MSI-X capability.
+pub fn image_vf(c: &CoreCfg, msix_table_size: u32, msix_table_off: u32, msix_pba_off: u32) -> Vec<(u32, u32, u32)> {
+    let all = 0xffff_ffff;
+    vec![
+        (0x00, all, all),
+        (0x04, 0x0010 << 16, !0x0004),
+        (0x08, c.class_code << 8 | u32::from(c.revision_id), all),
+        (0x2c, u32::from(c.subsys_id) << 16 | u32::from(c.subsys_vendor_id), all),
+        (0x34, PCIE_CAP, all),
+        (PCIE_CAP, 0x0002 << 16 | MSIX_CAP << 8 | 0x10, all),
+        (PCIE_CAP + 4, u32::from(c.max_payload_cap) | u32::from(c.ext_tag) << 5 | 1 << 15 | 1 << 28, all),
+        (DEV_CTL, 0, !(DEVCTL_FLR)),
+        (MSIX_CAP, ((msix_table_size - 1) & 0x7ff) << 16 | 0x11, !(0xc000 << 16)),
+        (MSIX_CAP + 4, msix_table_off, all),
+        (MSIX_CAP + 8, msix_pba_off, all),
+    ]
+}
+
 /// The BAR decode of a request address against the configuration space as the host programmed it: `(bar id, aperture
 /// log2)` when the address hits an enabled BAR whose space (memory or I/O) is enabled in the Command register.
 pub fn bar_decode(c: &CoreCfg, cfg: &[u32], addr: u64, io: bool) -> Option<(u8, u8)> {
@@ -348,6 +449,25 @@ mod tests {
         let plain = image(&CoreCfg { msix_enabled: false, ..cfg() });
         assert_eq!(word(&plain, PCIE_CAP).0 >> 8 & 0xff, 0);
         assert!(plain.iter().all(|w| w.0 != MSIX_CAP));
+    }
+
+    #[test]
+    fn an_unsupported_power_state_write_is_discarded() {
+        // PCIe Base 6.0 7.5.2.2: D1 and D2 are not supported (PMC bits 9 and 10 read 0): the write completes, nothing changes
+        assert_eq!(pmcsr_after_write(0, 1), 0);
+        assert_eq!(pmcsr_after_write(0, 2 | 1 << 8), 1 << 8, "the other bits take the written value");
+        assert_eq!(pmcsr_after_write(3, 1), 3, "D3hot stays");
+        assert_eq!(pmcsr_after_write(0, 3), 3);
+        assert_eq!(pmcsr_after_write(3, 0), 0);
+    }
+
+    #[test]
+    fn a_vf_has_only_bus_master_and_flr_writable() {
+        let c = CoreCfg { multi: Some(crate::cfg::MultiCfg { pfs: 1, vfs: [2, 0, 0, 0], vf_device_id: 0xa03f, vf_bars: Default::default(), vf_msix_table_size: 2, vf_msix_table_off: 0, vf_msix_pba_off: 0x100 }), ..cfg() };
+        let img = image_vf(&c, 2, 0, 0x100);
+        assert_eq!(word(&img, 0).0, 0xffff_ffff, "Vendor ID and Device ID of a VF read FFFFh");
+        assert_eq!(!word(&img, 4).1 & 0xffff, 4);
+        assert_eq!(!word(&img, DEV_CTL).1 & 0xffff, DEVCTL_FLR);
     }
 
     #[test]

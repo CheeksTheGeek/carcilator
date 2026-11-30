@@ -1048,6 +1048,7 @@ impl Core {
             }
         }
         self.intx_prev = intx_eff;
+        self.ep.borrow_mut().intx_pending = i.intx_int & 0xf != 0;
         if self.dsn_prev != Some(i.dsn) {
             self.dsn_prev = Some(i.dsn);
             let mut ep = self.ep.borrow_mut();

@@ -3,9 +3,11 @@
 Status: implemented, every option default OFF (sections 1 and 2: downward speed change and width negotiation; sections 3 to 7: the second batch, speed changes through the PCI Express capability, autonomous changes, Recovery.Speed with electrical idle and its fallback, lane reversal and x12). With them off the engine runs the C-exact path: `oracle/g3.sh` on usercode,
 usercodeGen2/3/6/7, usercodeDynRate, usercodeRetrain, usercodeGen6Degrade and `oracle/gen8.sh` are unchanged.
 
-The PCIe Base Specification is not on this machine (see `pcie-gen8.md`). Every rule below is marked **[recall]** (what the
-specification says, from memory of PCIe Base 5.0/6.0, not re-checked against the text) or **[defined here]** (the model's own
-definition, which may be a simplification of the specification). Nothing is claimed beyond that.
+The rules below were first written without the PCIe Base Specification and are marked **[recall]** (from memory of Base 5.0/6.0)
+or **[defined here]** (the model's own definition). The specification has since been read against every rule: section 8
+("Specification audit, 2026-11") gives the clause, the verdict and the corrections for each rule ID, and supersedes the
+[recall] / [defined here] markers wherever it says otherwise. Clause numbers are those of PCI Express Base Specification
+Revision 6.0 (Non-Flit and Flit Mode); the licensed text is not reproduced.
 
 Enabling (the engine selectors live in `crates/pcievhost/src/link_opts.rs`, outside `consts.rs`):
 
@@ -186,3 +188,72 @@ both directions byte-exact, the upstream port reversed and the downstream not, n
 | wrapper register `LANE_REVERSE` | 211 | section 6, L3 |
 
 The G3 oracle, `oracle/gen8.sh` and every existing test run unchanged with all of them off.
+
+## 8. Specification audit, 2026-11 (PCI Express Base Specification 6.0)
+
+Verdicts: **confirmed** (the clause says this), **corrected** (the behaviour differed and was fixed, with a test), **model
+definition** (the model deliberately differs or simplifies; the clause is given so that the deviation is explicit, and every
+such deviation is outside the C-exact default path or is a limit of the engine), **not modelled**.
+
+### Corrections made
+
+1. **R2/R5 fallback idle time (`CONFIG_TL_SPEED_EI`).** Recovery.Speed idles "at least 800 ns on a successful speed negotiation
+   (successful_speed_negotiation = 1b) or at least 6 us on an unsuccessful speed negotiation" (4.2.7.4.3). `successful_speed_negotiation`
+   is reset on every entry to Recovery.RcvrLock and set by a completed RcvrCfg (4.2.7.4.1), so the entry to Recovery.Speed after a failed
+   RcvrLock at the new rate is an unsuccessful one: the fallback now idles at least `SPEED_EI_MIN_FALLBACK_NS` = 6000 ns. The EIOS sequence
+   (one EIOS, two at 5.0 GT/s, 4.2.5.3) and the idle time of the fallback are those of the rate being left, which is the failed new rate (they
+   were those of the rate the change started from). Tests: `a_failed_lock_at_the_new_rate_falls_back_to_the_previous_one` (longest idle at least
+   6 us of the failed rate), `the_electrical_idle_minimum_is_800_ns_of_the_rate_left`.
+2. **R1 TS2 count of a speed change.** Recovery.RcvrCfg leaves for Recovery.Speed only after "at least 32 TS2 Ordered Sets ... with the
+   speed_change bit set to 1b after receiving one" for 8b/10b and "at least 128" for 128b/130b and 1b/1b, besides 8 received (4.2.7.4.4);
+   the model sent 16. The speed-change RcvrCfg now sends 32 (coding of the rate being left at or below Gen2) or 128. The ordinary RcvrCfg exit of
+   Recovery.Idle (16 TS2, 4.2.7.4.4) is unchanged. The PIPE MAC of `crates/pcie-pipe` (`mac.rs`, RecCfg with speed_change) sent 16 and left before the engine's EIOS, so `pcie-pipe` `widths` failed until it was given the same 32.
+3. **A2 Hardware Autonomous Width Disable.** The bit forbids reducing the width for reasons other than reliability ("A Port must not
+   initiate reducing the Link width ...", 4.2.7.5; the L0p rules, 4.2.6.7, also require an up-size to the configured width with the bit set); the model
+   refused every autonomous width request. It now refuses a reduction only (`Engine::autonomous_refusal(speed, narrower)`, `Core::request_autonomous_width`).
+   Hardware Autonomous Speed Disable (Link Control 2 bit 5) refuses every autonomous speed change ("Any ... Port with the ... bit clear is permitted
+   to autonomously change the Link speed", 6.11; reliability-motivated changes ignore it) and is unchanged. Test:
+   `hardware_autonomous_width_disable_forbids_only_a_reduction`.
+
+### Rule by rule
+
+| rule | clause | verdict |
+|---|---|---|
+| D1 committed rate = highest rate both ports advertise | 4.2.7.4.4 "the highest data rate that can be supported by both Ports" | confirmed |
+| D2 a speed change goes Recovery.RcvrLock, RcvrCfg, Speed, RcvrLock, RcvrCfg, Idle | 4.2.7.4, Figure 4-52 | confirmed |
+| D3 8b/10b at 2.5 and 5.0 GT/s, 128b/130b at 8 to 32 GT/s, 1b/1b at 64 GT/s | 4.2.1, 4.2.2, 4.2.3.1 | confirmed (Gen7/Gen8 are not in Base 6.0: `pcie-gen8.md`) |
+| D4 equalization on every entry to a Gen3+ rate | 4.2.4 and 4.2.7.4.1: equalization when the rate's `equalization_done` variable is 0 or Perform Equalization is set | model definition (the model re-runs it each time; also the C-exact upward path) |
+| D5 leaving flit mode when the rate falls below Gen6 | 4.2.3, 7.5.3.x Link Status 2 bit 10: Flit Mode is negotiated once and applies at every rate until Detect (flits exist with 8b/10b and 128b/130b) | **model definition, deviates**: the engine has flit framing only at its Gen6+ rates; a faithful model would keep flit mode below Gen6 |
+| D6 precoding commit cleared below Gen3 | 4.2.4 (precoding is requested per rate in equalization) | model definition |
+| D7 8b/10b resynchronisation by repeating the TS2 handshake | 4.2.7.4.3: the link idles, changes rate and re-enters RcvrLock whose COMs reset the scrambler | model definition for the option without `speed_ei` (replaced by R3 with it) |
+| D8 skip interval kept after a downshift | 4.2.8 clock tolerance compensation (SKP intervals 1180 to 1538 symbols at 8b/10b) | model definition (test knob) |
+| D9 same-rate change = retrain | 4.2.7.4 | confirmed |
+| D10 not modelled list | failed lock at the previous rate: 4.2.7.4.1 sends the link to Recovery.Speed with 2.5 GT/s as the new rate | not modelled (clause now recorded) |
+| W1 link formed from the lanes that received TS2 in Polling.Configuration, narrower partner wins | 4.2.7.3.1 to 4.2.7.3.2 | confirmed |
+| W2 width ladder x16, x8, x4, x2, x1 | 4.2.7.3.2 and Link Capabilities Maximum Link Width encodings (x1, x2, x4, x8, x12, x16, x32) | confirmed (x32 not modelled) |
+| W3 both ends decide from the wire | 4.2.7.3.1.1 (the Downstream Port selects the Link number) and 4.2.7.3.2.2 (the Upstream Port follows) | model definition (symmetric) |
+| W4 failed lane drives nothing and is ignored | 4.2.7.3.1 (only lanes that detected a receiver and received TS are active) | confirmed |
+| W5 unused lanes to electrical idle after Configuration | 4.2.7.3.5 / 4.2.7.3.6 | confirmed |
+| W6 Detect restores the width; a hot reset renegotiates | 4.2.7.11: Hot Reset ends in Detect (2 ms timeout or after two TS1 with Hot Reset) | confirmed |
+| W7 to W9 | Gen6 degrade policy, decoder lane-0 tracking, 8b/10b scrambler alignment after narrowing | model artifacts (no clause) |
+| S1 Target Link Speed (Link Control 2 [3:0]) then Retrain Link (Link Control bit 5) | 7.5.3.7, 7.5.3.19 | confirmed; both registers are Downstream Port registers (S2) |
+| S3 Retrain Link reads 0 | 7.5.3.7 | confirmed |
+| S5 Link Status: speed [3:0] (0001b = 2.5 GT/s ... 0111b), width [9:4] (x1 000001b ... x16 010000b), Link Training [11], DLL Link Active [13] | 7.5.3.8 Table 7-26 | confirmed for a port; **Link Training, LBMS and LABS are Reserved and hardwired 0 for Endpoints**, so the endpoint's capability is a stand-in for the root port's registers (S2), a model decision |
+| S6 LBMS set after any write of 1 to Retrain Link and by a reliability change; LABS by an autonomous one; both RW1C | 7.5.3.8 Table 7-26; 4.2.7.4.3 | confirmed. Note the clause: LBMS is set "following any write of 1b to the Retrain Link bit" and in Recovery.Speed on a change not indicated autonomous |
+| S7 Link Status 2 bits | 7.5.3.20 | confirmed |
+| A3 Autonomous Change bit = Symbol 4 bit 6, Speed Change = bit 7 | 4.2.5.1 Table 4-25; 4.2.7.4.4 "An Upstream Port must set its Autonomous Change bit ... if it intends to change the Link bandwidth for autonomous reasons" | confirmed (the model end that asks is the endpoint, an Upstream Port) |
+| A4 LABS only for an autonomous change | 4.2.7.4.3 | confirmed |
+| A5 width change = L0 -> Recovery -> Configuration | 4.2.7.5 "Next state is Recovery if directed to change Link width"; 4.2.7.4.4 (a width change leaves RcvrCfg for Configuration) | confirmed |
+| R1 TS2 with speed_change, 8 received | 4.2.7.4.4 | **corrected** (32/128 sent) |
+| R2 EIOS (two at 5.0 GT/s, one otherwise), then idle, rate switch only after the receivers idle | 4.2.5.3, 4.2.7.4.3 | confirmed; minimum **corrected** for the fallback (6 us) |
+| R3 the switch in the middle of the idle | 4.2.7.4.3 "frequency ... changed ... only after the Receiver Lanes have entered Electrical Idle" | confirmed |
+| R4 RcvrLock at the new rate, 8 TS1/TS2 | 4.2.7.4.1; the 24 ms timeout is bounded to `SPEED_LOCK_TIMEOUT` clocks | confirmed (bound is the model's) |
+| R5 failed lock at the new rate returns to the rate Recovery was entered at | 4.2.7.4.1 "changed_speed_recovery = 1b ... reverted back to the speed it was when Recovery was entered" | confirmed; idle **corrected**; a failure with `changed_speed_recovery = 0b` (new rate 2.5 GT/s) not modelled |
+| R6 fault injection | none | model definition |
+| L1 lane reversal optional, Upstream Port reflects the lane numbers | 4.2.7.3.2.2 (case 1: "the Upstream Port transmits the same Lane numbers back") | confirmed |
+| L2 only the Upstream Port reverses | 4.2.7.3.2.2 and 4.2.7.3.3.1: either port may support reversal ("up to the Downstream Port to optionally fix the Lane ordering") | model definition (subset) |
+| L3 whole-width reversal only | 4.2.7.3.2.2 (reversed numbering n-1 to 0), 4.2.7.3.3.1 (the condition is strictly Downstream Lane 0 receiving lane number n-1) | confirmed |
+| L4 Lanenum.Accept also ends on TS2 | 4.2.7.3.3 "Next state is Configuration.Complete" on matching TS1s; the TS2 exit is the model's | model definition |
+| X1 x12 | Link Capabilities encoding 001100b | confirmed |
+| X2 no x12 at flit rates | none found (Flit Mode defines placement for the valid widths) | model definition |
+| Disabled, Loopback, L0s, L1, L2, Hot Reset | 4.2.7.9, 4.2.7.10, 4.2.7.6, 4.2.7.7, 4.2.7.8, 4.2.7.11 | outside the options; only Hot Reset is touched (W6) |

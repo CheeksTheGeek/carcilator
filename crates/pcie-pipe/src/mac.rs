@@ -1148,7 +1148,9 @@ impl RefMac {
                 if self.peer_speed && self.cfg.max_rate >= 1 && self.rate < 1 {
                     self.speed_change = true;
                 }
-                if t2_8 && self.sent_ts >= 16 {
+                // PCIe Base 6.0 4.2.7.4.4: with speed_change set at the 8b/10b rates at least 32 TS2 follow the first one received
+                let need = if self.speed_change { 32 } else { 16 };
+                if t2_8 && self.sent_ts >= need {
                     if self.speed_change && self.cfg.max_rate > self.rate {
                         self.goto(St::RecSpeed);
                         self.enq_eios();

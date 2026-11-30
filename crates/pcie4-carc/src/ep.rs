@@ -85,6 +85,10 @@ pub struct EpMail {
     /// `cfg_dsn` as the application drives it; `dsn_dirty` asks the program to write the DSN capability's data words.
     pub dsn: u64,
     pub dsn_dirty: bool,
+    /// An INTx line the application asserts (`cfg_interrupt_int` != 0): Status bit 3, Interrupt Status. `pm_state`: the PowerState last
+    /// seen in PM Control/Status (a write of an unsupported state is undone).
+    pub intx_pending: bool,
+    pub pm_state: u32,
     /// Symbol clocks during which the program was inside `send_raw_tlp` (a TLP being transmitted); set by the program.
     pub sending: bool,
     /// Non-posted credits of the TLPs the TL callback delivered (header, data), cumulative.
@@ -291,7 +295,7 @@ fn mgmt_access(e: &mut Engine, mb: &mut EpMail) -> bool {
 fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, u32), cfg: &CoreCfg) {
     let mut mb = mail.borrow_mut();
     if std::mem::take(&mut mb.reseed) {
-        cfgspace::seed(e, cfg, mb.dsn);
+        cfgspace::seed_flr(e, cfg, mb.dsn);
         mb.reseeded += 1;
         mb.dsn_dirty = false;
         mb.ls_seen = (u32::MAX, false); // the registers are back at their reset values: refresh Link Status
@@ -301,6 +305,8 @@ fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, 
             e.write_config_space(o, v);
         }
     }
+    let _ = cfgspace::filter_power_state(e, &mut mb.pm_state);
+    let _ = cfgspace::set_intx_status(e, mb.intx_pending);
     // Link Status follows the LTSSM; a write of 1 to Retrain Link starts a retraining (the core passes it on)
     let mut seen = mb.ls_seen;
     cfgspace::sync_link_status(e, &mut seen);
@@ -394,7 +400,7 @@ pub async fn endpoint_fast(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) 
             let mut dirty = false;
             // function-level reset (`cfg_flr_done`) and `cfg_dsn`, as `service` does on the composed path
             if std::mem::take(&mut mb.reseed) {
-                cfgspace::seed(&mut e, &cfg, mb.dsn);
+                cfgspace::seed_flr(&mut e, &cfg, mb.dsn);
                 mb.reseeded += 1;
                 mb.dsn_dirty = false;
                 ls2_written = false;
@@ -415,8 +421,11 @@ pub async fn endpoint_fast(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) 
             while let Some(t) = mb.cfg_req.pop_front() {
                 let (cpl, changed) = cfg_serve(&mut e, &t);
                 dirty |= changed;
+                // (the completion is made before the filters below run, as the engine's own completion is on the composed path)
+                dirty |= cfgspace::filter_power_state(&mut e, &mut mb.pm_state);
                 mb.cfg_cpl.push_back(cpl);
             }
+            dirty |= cfgspace::set_intx_status(&mut e, mb.intx_pending);
             if dirty {
                 snapshot(&mut e, &mut mb);
             }

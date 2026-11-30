@@ -52,7 +52,7 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 | PT-RX-01 | M | `bar_range` (3 bits per segment) is valid with `sop & valid`; 000..101 = memory BAR0..5, 110 = I/O BAR, 111 = expansion ROM; a request that matches no BAR is not delivered | Tbl 52 |
 | PT-RX-02 | M | `func_num`, `vf_active`, (`vf_num` with `vf_active`) are valid with `sop`; for a completion they name the requester's function | Tbl 52 |
 | PT-RX-03 | M | a Type-0 configuration request is serviced inside the IP and not delivered (EP, no bypass) | 2.2, 3.3 [I: stated by the guide as architecture, not as a port rule] |
-| PT-RX-04 | M | RX payload length never exceeds the configured Max Payload Size | PCIe Base Spec, `tl_cfg` 0x00 [2:0] |
+| PT-RX-04 | M | RX payload length (completions included) never exceeds the configured Max Payload Size | PCIe Base Spec, `tl_cfg` 0x00 [2:0] |
 
 ## Flow control and credits
 
@@ -72,7 +72,7 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 |---|---|---|---|
 | PT-ID-01 | A | `tx_st_hdr_i[82:80]` is a function number of an enabled PF; `[83]` (vf_active) is 0 when SR-IOV is off; the IP replaces the ID field | Tbl 56 `tx_st_hdr_i` |
 | PT-ID-02 | A | non-posted requests use tags unique among the outstanding ones (all PFs and VFs share one tag space); 8-bit tags 0..255 unless the 10-bit tag capability (Port 0) is used with tags 256..767 | 4.4.8 Tbl 58 |
-| PT-ID-03 | A | a TLP's payload does not exceed Max Payload Size (`tl_cfg` 0x00 [2:0]) and a read request does not exceed Max Read Request Size ([5:3]) | PCIe Base Spec, Tbl 74 |
+| PT-ID-03 | A | a TLP's payload (completions included) does not exceed Max Payload Size (`tl_cfg` 0x00 [2:0]) and a Memory Read / Locked Read request does not exceed Max Read Request Size ([5:3]) | PCIe Base 6.0 2.2.2, 2.2.7.1, 2.3.1.1; Tbl 74 |
 | PT-ID-04 | M | completions delivered to the application match an outstanding request's tag or are delivered as unexpected (the IP does not track tags: the application owns the Completion table) | 4.4.8 [I] |
 
 ## TX error nullification
@@ -148,6 +148,23 @@ Uncorrectable Error Mask / Severity writes and a few reads; the shell shows them
 | PT-CI-04 | A | `cii_halt_i` is not held longer than the limit (the configuration request would be hung; default 100000 cycles) | 4.11 [I: the limit] |
 | PT-CI-05 | A | `cii_override_en_i` only while `cii_req_o` is high (two idle cycles of grace for an application that registers it) | 4.11 Tbl 76 |
 | PT-CI-06 | M | two requests are separated by at least 2 cycles with `cii_req_o` low | 4.11 [I] |
+
+## TLP rules of the PCI Express Base Specification (both directions; section numbers of Revision 6.0, Non-Flit Mode)
+
+Shared with the R-tile checker through `pcie4_axis::tlprules`. Requests are checked on the interface that carries them (TX from the application, RX from the
+link partner); a completion is matched to its request by 10-bit tag (completions the application receives) or Requester ID and tag (completions it sends).
+Completions without a request seen on the interface are not reported here (unexpected completions are PT-ID-04).
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-TL-01 | AM | byte enables of a Memory (or locked) Read/Write request: Last DW BE is 0000b for a 1-DW request and neither BE is 0000b for a longer one; the enabled bytes are contiguous for any request of 3 DW or more and for a 2-DW request that is not QW aligned (not checked for a read with TH set: the BE bits carry ST) | PCIe Base 6.0 2.2.5.1 |
+| PT-TL-02 | AM | a Memory/AtomicOp request does not cross a 4 KB boundary (Address + 4 x Length), and a request below 4 GB uses the 32-bit (3-DW) format | PCIe Base 6.0 2.2.7.1, 2.2.4.1 |
+| PT-TL-03 | AM | I/O and Configuration requests: Length 1, Last DW BE 0000b, TC 0, Attr[1:0] 00b, 3-DW header | PCIe Base 6.0 2.2.7.1 |
+| PT-TL-04 | AM | AtomicOp Length is an architected operand size (FetchAdd/Swap 1 or 2 DW, CAS 2, 4 or 8 DW) and the address is naturally aligned to the operand (CAS: half the Length) | PCIe Base 6.0 2.2.7.1 Tbl 2-15 |
+| PT-TL-05 | AM | Message requests with a fixed definition (INTx, PM, error, Unlock, Set_Slot_Power_Limit, LTR, OBFF): TC 0, the code's routing r[2:0], no payload (Set_Slot_Power_Limit exactly 1 DW), 4-DW header | PCIe Base 6.0 2.2.8, Tbl 2-21/2-23/2-24/2-26/2-27/2-33 |
+| PT-TL-06 | AM | completion header fields on their own: Completion Status is one of 000 SC, 001 UR, 010 RRS, 100 CA; BCM is 0; a successful completion without data has Byte Count 4 and Lower Address 0 | PCIe Base 6.0 2.2.9.1 Tbl 2-37 |
+| PT-TL-07 | AM | Split Completions of a read: Byte Count is the previous completion's minus the bytes it carried, Lower Address is the next byte address, the Length of the final completion covers Lower Address[1:0] plus the remaining bytes, and every non-final completion ends on an RCB boundary (CheckCfg `rcb`, default 64 B) | PCIe Base 6.0 2.3.1.1 |
+| PT-TL-08 | AM | the first completion of a request seen on the interface matches it: TC and Attr[1:0] equal; Byte Count and Lower Address as Tables 2-40 / 2-41 (Memory Read), 4 and 0 (I/O, Configuration), operand size (AtomicOp); data only for reads and AtomicOps, exactly 1 DW for an I/O or Configuration read | PCIe Base 6.0 2.2.9.1, 2.3.1, 2.3.1.1 |
 
 ## R-tile deltas (683501 v26.1.1): interface differences that make an R-tile shell a different shape
 

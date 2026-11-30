@@ -809,8 +809,8 @@ impl Core {
         Ok(())
     }
 
-    /// The endpoint asks for a width change to at most `lanes` on its own account (needs `autonomous` and `negotiate_width`); refused
-    /// when Link Control's Hardware Autonomous Width Disable is set.
+    /// The endpoint asks for a width change to at most `lanes` on its own account (needs `autonomous` and `negotiate_width`); a
+    /// reduction is refused when Link Control's Hardware Autonomous Width Disable is set, a widening is not.
     pub fn request_autonomous_width(&mut self, lanes: u32) -> Result<(), String> {
         if self.fast.is_some() {
             return Err("pcie4: an autonomous width change needs the composed path (the fast path has no LTSSM)".into());
@@ -818,8 +818,10 @@ impl Core {
         if !self.cfg.autonomous || !self.cfg.negotiate_width {
             return Err("pcie4: an autonomous width change needs CoreCfg::autonomous and negotiate_width".into());
         }
-        if self.cfg_word(cfgspace::LINK_CTL) & cfgspace::LINKCTL_HAWD != 0 {
-            return Err("pcie4: Hardware Autonomous Width Disable is set: the endpoint does not change width on its own".into());
+        // Hardware Autonomous Width Disable forbids a width *reduction* for non-reliability reasons only (PCIe Base 6.0 4.2.7.5)
+        let current = (self.cfg_word(cfgspace::LINK_CTL) >> 20) & 0x3f; // Link Status, Negotiated Link Width
+        if self.cfg_word(cfgspace::LINK_CTL) & cfgspace::LINKCTL_HAWD != 0 && lanes < current {
+            return Err("pcie4: Hardware Autonomous Width Disable is set: the endpoint does not narrow the link on its own".into());
         }
         self.ep.borrow_mut().auto_width_req = Some(lanes as i32);
         self.host.borrow_mut().width_req = Some(lanes as i32);
@@ -1056,6 +1058,7 @@ impl Core {
             }
         }
         self.intx_prev = intx_eff;
+        self.ep.borrow_mut().intx_pending = i.intx_int & 0xf != 0;
         if self.dsn_prev != Some(i.dsn) {
             self.dsn_prev = Some(i.dsn);
             let mut ep = self.ep.borrow_mut();

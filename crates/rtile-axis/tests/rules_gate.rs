@@ -187,6 +187,40 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             }
         }),
         ("RT-FL-04", |s, _| s[100].flr_completed = 1),
+        ("RT-TL-01", |s, _| {
+            let mut t = mwr(0x4000, 2);
+            t.hdr[1] &= !0xf0; // 2-DW write with Last DW BE 0000b
+            place_tx(s, 160, &t);
+        }),
+        ("RT-TL-02", |s, _| {
+            place_tx(s, 160, &mwr(0x4FF8, 4)); // 0x4FF8 + 16 B crosses 0x5000
+        }),
+        ("RT-TL-03", |s, _| {
+            place_tx(s, 160, &Tlp { hdr: vec![dw0(0, 0b00010, 2), 0xf, 0x40], ..Default::default() });
+        }),
+        ("RT-TL-04", |s, _| {
+            let t = Tlp { hdr: vec![dw0(2, 0b01100, 3), 0xff, 0x4000], data: vec![1, 2, 3], ..Default::default() };
+            place_tx(s, 160, &t); // FetchAdd of 3 DW
+        }),
+        ("RT-TL-05", |s, _| {
+            let t = Tlp { hdr: vec![dw0(1, 0b10100, 0) | 1 << 20, 0x20, 0, 0], ..Default::default() }; // INTx message with TC 1
+            place_tx(s, 160, &t);
+        }),
+        ("RT-TL-06", |s, _| {
+            let t = Tlp { hdr: vec![dw0(0, 0b01010, 0), 8, 9 << 8], ..Default::default() }; // a write completion with Byte Count 8
+            place_rx(s, 300, &[t]);
+        }),
+        ("RT-TL-07", |s, _| {
+            // a 128 B read answered by 96 B: the first completion ends off the 64 B RCB
+            let t = Tlp { hdr: vec![dw0(2, 0b01010, 24), 128, 9 << 8], data: vec![0; 24], ..Default::default() };
+            place_rx(s, 300, &[t]);
+        }),
+        ("RT-TL-08", |s, _| {
+            place_tx(s, 160, &mrd(0x2000, 4, 8));
+            let mut c = cpld(8, 4);
+            c.hdr[2] |= 0x10; // Lower Address 0x10, the request implies 0
+            place_rx(s, 300, &[c]);
+        }),
     ]
 }
 
@@ -274,4 +308,19 @@ fn the_gate_detects_a_blind_checker() {
     (negatives()[3].1)(&mut s, &mut cfg);
     let blind = Checker::new(cfg);
     assert!(!fired(&blind, "RT-FR-04"), "an unused checker has no violations");
+}
+
+/// Audit 2026-11 (PCIe Base 6.0 2.2.2, 2.3.1.1): Max Payload Size also bounds completions; Max Read Request Size bounds reads.
+#[test]
+fn mps_bounds_completions_and_mrrs_bounds_reads() {
+    let (mut s, cfg) = baseline();
+    place_tx(&mut s, 160, &cpld(9, 80)); // 320 B completion, MPS 256 B
+    assert!(fired(&run(&s, cfg), "RT-ID-03"));
+    let (mut s, cfg) = baseline();
+    place_tx(&mut s, 160, &mrd(0x1000, 160, 9)); // 640 B read, MRRS 512 B
+    assert!(fired(&run(&s, cfg), "RT-ID-03"));
+    let (mut s, cfg) = baseline();
+    place_tx(&mut s, 160, &cpld(9, 64));
+    place_tx(&mut s, 200, &mrd(0x1000, 128, 10));
+    assert!(!fired(&run(&s, cfg), "RT-ID-03"));
 }

@@ -12,7 +12,7 @@ name (from the user's configuration), its port list for the configured mode, the
 ## Sources
 
 Intel/Altera 683501 "R-Tile Avalon Streaming IP for PCI Express User Guide" v26.1.1 (2026-10-23): `docs/ref/intel_rtile_ports.md` (generated
-from `tools/rtile/ports.py`), `docs/ref/intel_rtile_rules.md` (42 rules, each with a negative test). The guide leaves points open: they are `[I]`.
+from `tools/rtile/ports.py`), `docs/ref/intel_rtile_rules.md` (57 rules, each with a negative test). The guide leaves points open: they are `[I]`.
 
 ## Decisions
 
@@ -40,7 +40,7 @@ after a change; MSI / MSI-X are MWr TLPs the application builds from the configu
 register map) with the R-tile interface: separate valids, credit gating of every TX TLP, an RX buffer protected by the credits it grants, the
 reconfiguration reader (cap-list walk, 17-byte sweep; a DMA start and an interrupt wait for two sweeps), INTx hold, FLR pulse.
 
-**RS6. Checker.** `+RTILE_CHECK` runs `rtile-axis`'s checker every edge on the whole interface (42 rules); a violation stops the run at once with
+**RS6. Checker.** `+RTILE_CHECK` runs `rtile-axis`'s checker every edge on the whole interface (57 rules); a violation stops the run at once with
 `PCIE4: FAIL (RTILE-CHK <rule> ...)`; findings on `[I]` rules stop the run too unless `+RTILE_INFER_WARN`.
 
 **RS7. SR-IOV (Ports 0 and 1; guide 3.2.1).** `pf_count` / `vf_count_pf<n>` generate the multi-function inner core (`CoreCfg::multi`, as the P-tile PS7) and the VF error flag interface (`p0_vf_err_*`, tied). `ptile_carc::conv::FnMap` converts between the
@@ -50,13 +50,16 @@ with the R-tile's pulses: `flr_rcvd_pf_o[pf]` is a 2-cycle pulse per PF (`RtileC
 `flr_completed_pf_i[pf]` or `flr_completed_vf_i` with the numbers; between notification and answer the bridge discards the function's posted requests and completions and answers its non-posted requests Unsupported Request (`Bridge::flr_reject`, multi-function configurations only).
 `hip_reconfig_*` serves every function: address `[19:17]` the PF, `[16]` `vf_active`, `[31:21]` the VF number, `[15:0]` the byte offset; a PF's space is `MultiFn::pf_word`, a VF's `MultiFn::fn_word` (an additive accessor of `pcie4-carc`; a VF that is not enabled reads 0).
 Rules RT-VF-01..04 and RT-FL-05..08 (`docs/ref/intel_rtile_rules.md`).
+
 **RS8. Bifurcation (2x8, 4x4).** `rtile_mode` `2x8` / `4x4`: one foreign module per port (`<ip>_core_p<k>`, parameters `PORT`, `NPORTS`; `port<k>_<key>` overrides `<key>` for port k, the Device ID defaults to base + k), each with its own `RtileCore`: its own pcie4 core (link,
 configuration space, root complex, host program), Avalon-ST checker and FLR / interrupt / reconfiguration state; shared: `coreclkout_hip`, `slow_clk`, `pin_perst_n` (one PERST# resets every port), `ninit_done`, the serial lanes. Host programs per port: `+PORT<k>_PCIE4_HOST=<program>` (any `+NAME`
 of `build_core` as `+PORT<k>_NAME`, also `+PORT<k>_RTILE_*`); the simulation ends when every port's program has ended; verdict lines say `PCIE4: PASS (port <k>: <program>: n checks)` and `RTILE-CHK: PASS (port <k>: ...)`. The x4 port is a 128-bit segment (`rtile_axis::Mode::X4`, 4 data
 DWs, `empty` 2 bits `[I]`). Single-width only (one segment per port: Tbl 50 `st0_*`); the double-width bifurcated modes (a TLP may start in segment 1 under the conditions of Tbl 60) are a gap. **No R-tile mode is Root-Port-only**: Tbl 2 and Tbl 3 list every topology (x16, x8x8, x4x4x4x4) as EP / RP / BP
 (contrast the P-tile, whose Configuration Mode 2 x4 ports are RP/BP only and Mode 1 x8 ports EP/BP: `ptile-shell.md` PS10), so the bifurcated ports stay endpoints here; only SR-IOV and CII (EP only, Tbl 15 / 72) are restricted by port. Rule RT-MP-01 (the negotiated width within the port's lanes).
+
 **RS9. CII (guide 4.3.8 Tbl 72).** `"cii_enabled": "true"` generates `p<n>_cii_*`. The host-side event queue (`pcie4_carc::cii`, `Host::cfg_access`) and the port state machine (`ptile_carc::cii::CiiPort`) are the P-tile's (PS9), with the interface's timing doubled (`CiiPort::with_scale`): the CII runs on `slow_clk` = `coreclkout_hip` / 2 `[I]`
 (request held at least 12 cycles, released once `cii_halt_i` has been low 6, two requests 4 cycles apart). Rules RT-CI-01..06.
+
 **RS10. Function-aware reference application.** `rtl/rtile_ref_sr` is the R-tile INTERFACE around the P-tile's function-aware device (`rtl/ptile_ref_sr`, a context per function, the CII window, the same register map and faults): RX segments are queued slot by slot (256) and handed to the device while it is ready, the RX credits are
 granted at initialisation and returned when a TLP leaves the queue; the device's TX slots are queued and sent (a TLP starts only when all its slots are queued, in segment 0, or 0 and 2 of four, its slots then following in segment order) when the IP's credits allow and `tx_st_ready_o` is high; the configuration comes from a walk of
 every PF's capability list and 17-byte sweeps through `hip_reconfig` (address `[19:17]` = the PF), presented to the device as the `tl_cfg` values it reads, and `cfg_sweeps` makes a DMA start and an interrupt wait for two complete rounds (`ptile_ref_sr` with `CFGSYNC = 1`; its error is reported together with DONE, so that a host never sees ERROR a
@@ -79,10 +82,16 @@ the interface's (`+RTILE_FAULT`, `+RTILE_FAULT_PORT`): `tools/rtile/faults.py`.
 
 ## Status and gaps (2026-11-29)
 
-* Results (composed and fast path, checker on, `tools/rtile/run_all.sh`): see the end of this file's evidence block in the commit message of the final run; every run ends `PCIE4: PASS` with `RTILE-CHK: PASS (57 rules, 0 violation(s))`, every fault run with its rule ID.
+* Results (`tools/rtile/run_all.sh`, composed and fast path, `+RTILE_CHECK`, 2026-11-29): the programs of the single-port modes (x8 / x16 / x16w: `pio_smoke`, `dma_e2e`, `msix_pba`, `ptile_intx`, `ptile_flr`, `ptile_msix_vec`, `ptile_msi_off`, `ptile_tag10` T8 and T9 + prefix, TX stall, multi-vector MSI on x16) all PASS with `RTILE-CHK: PASS (57 rules, 0 violation(s))`
+  (the x8 runs are from the same tree minus the x16w parameter fix of the last commit); SR-IOV on x8 and x16: `ptile_sriov` 44 checks (PF0, PF1, VF0, VF1: BAR isolation, DMA + interrupt per function, concurrent GOs, 1 VF FLR, PF FLR) and `ptile_vf_flr` 5 checks, also with TX stall; the function-aware
+  application on a single-function x8 passes the six single-function programs; CII: `ptile_cii` 25 checks (129 intercepted requests, 5 data overrides, 3000 cycles held by `cii_halt_i`) and `ptile_sriov` with the CII (119 requests); 2x8: `pio_smoke` + `dma_e2e`, `ptile_flr` + `msix_pba` (one program per port, all four lines PASS); 4x4: four ports with
+  `pio_smoke` / `dma_e2e` / `msix_pba` / `ptile_intx` and with `dma_e2e` / `pio_smoke` / `ptile_flr` / `ptile_msix_vec` (TX stall 5,2). 32 fault / guard runs each end in their own rule or guard: RT-FR-04/05/06/08/10, RT-RD-01 (twice, one in port 1 of the 2x8), RT-RD-03, RT-CR-02/03, RT-ID-01 (also port 3 of the 4x4), RT-ID-02 (also port 2),
+  RT-ID-03 (also port 1), RT-ID-04, RT-IN-01/02/04/05, RT-RC-01, RT-RC-02 (twice), RT-FL-03, RT-FL-06, RT-FL-07, RT-VF-01, RT-VF-02, RT-CI-04, RT-CI-05 and the FLR guard.
 * **Open on the R-tile**: double-width bifurcated modes (`st1_*` with the Tbl 60 start rules); 8 PFs / 2048 VFs (the model: 4 PFs, 60 VFs) and the second VF error flag set of Port 1; PF INTx for PFs 1.. (`app_int_i[n>0]` is not forwarded); the PF FLR taking its VFs along is the core's (no per-VF notification); hot plug, PRS, PTM, VirtIO,
   the parity ports, the PM / error interfaces, the "PCIe Header format" (little-endian) option; per-port independent PERST / refclk (2x8 with `pin_perst0/1_n`: one PERST# resets every port); vfio-user on several ports at once (one socket). The R-tile Root Port mode (EP / RP / BP are all offered, Tbl 2) is not instantiated: the R-tile shell is an endpoint
   shell; the P-tile's Root-Port-only mode is `ptile-shell.md` PS10, built on the same bridge, and its `rp` module is what an R-tile RP mode would reuse.
+* **Known deviations / untested**: on the 4x4 mode Ports 2 and 3 get `msi_pnd_*` ports although the guide has MSI pending bits on Ports 0 and 1 only (tied ready, not read), and `cii_*` is generated for every port of a bifurcated IP `[I]` (the guide names `cii_halt_p0/1`); reading a VF's configuration through `hip_reconfig` (`MultiFn::fn_word` for a VF) is implemented but only PF reads
+  are exercised by a run (`rtile_ref_sr` reads PFs); `rtile_ref_sr` fault 28 (a TX TLP without credits) never fires with these programs; the Linux guest matrices (`run_guest*.sh`) were not rerun after the generator and port-order changes of this work.
 * Gen5 runs as Gen4 `[I]`; the `slow_clk` domain is collapsed onto `coreclkout_hip` (the CII timing constants are doubled for it).
 * TLP prefixes are accepted and dropped (the inner link carries none); an RX prefix is never presented.
 * RX flow control halts delivery at the granted credits only; the "below 32 credits the IP halts" note is a rule on the application's grants (RT-CR-04, `[I]`).

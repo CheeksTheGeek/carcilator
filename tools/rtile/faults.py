@@ -37,6 +37,10 @@ FAULTS = {
     'vf-flr-wrong-vf': (23, 'RT-FL-07', '', 'ptile_vf_flr', 'sr8', 0, 'PTILE_FAULT'),
     # the R-tile's interface faults in the function-aware application
     'sr-reconfig-pipelined': (25, 'RT-RC-02', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
+    'sr-reconfig-dropped': (24, 'RT-RC-01', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
+    'sr-gap-in-tlp': (3, 'RT-FR-10', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
+    'sr-rx-update-before-ack': (26, 'RT-CR-02', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
+    'sr-rx-init-drops-early': (27, 'RT-CR-03', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
     # configuration intercept interface (samples/rtile_x8_cii.json with rtl/rtile_ref_sr, CII = 1)
     'cii-halt-stuck': (30, 'RT-CI-04', '+RTILE_CII_HALT_LIMIT=3000', 'ptile_cii', 'cii8', 0, 'PTILE_FAULT'),
     'cii-override-without-request': (31, 'RT-CI-05', '', 'ptile_cii', 'cii8', 0, 'PTILE_FAULT'),

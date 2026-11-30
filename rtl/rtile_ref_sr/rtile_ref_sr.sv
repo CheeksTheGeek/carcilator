@@ -18,8 +18,9 @@
 //    or followed through the CII (CII = 1) (the guide 3.2.1: the VF configuration is not directly available);
 //  * FLR: the PF's flr_rcvd_pf_o pulse and the VF's flr_rcvd_vf_o pulse are what the device's edge detection reacts to; the answers are its one-cycle pulses.
 // Faults: the device's own (+PTILE_FAULT=<n>, +PTILE_FAULT_PORT, +PTILE_FAULT_CTX: see rtl/ptile_ref_sr) and the interface's (+RTILE_FAULT=<n>, tools/rtile/faults.py):
-// 2 valid while ready is low, 3 a pause inside a TLP, 24 / 25 reconfiguration reads dropped / pipelined, 26 / 27 RX credit initialisation faults, 28 a TX TLP
-// sent without credits.
+// 2 valid while ready is low, 3 a pause inside a TLP, 24 / 25 reconfiguration reads dropped / pipelined, 26 / 27 RX credit initialisation faults (each run on
+// the SR-IOV configuration ends with its rule: tools/rtile/faults.py); 28 a TX TLP sent without credits is implemented but never fires with the programs of tools/rtile (they
+// do not exhaust the IP's grants): untested.
 `timescale 1ps/1ps
 
 module rtile_ref_sr #(

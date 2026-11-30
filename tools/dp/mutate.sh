@@ -14,6 +14,8 @@ CORES=${2:-"1 2"}
 cd "$(dirname "$0")/../.."
 BINS=()
 while read -r path; do BINS+=("$path"); done < <(cargo test -p dp --release --features mutation --no-run 2>&1 | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
+# the suites that kill most mutants first
+mapfile -t BINS < <(printf '%s\n' "${BINS[@]}" | awk '{ n=$0; sub(/.*\//, "", n); p = (n ~ /^(boundary|negatives)-/) ? 0 : 1; print p " " $0 }' | sort -s -k1,1n | cut -d' ' -f2-)
 [ "${#BINS[@]}" -ge 8 ] || { echo "no test binaries (${#BINS[@]})"; exit 1; }
 MARKDIR=$(mktemp -d "${TMPDIR:-/mnt/bulk/carc-scratch-models/dp2}/mark.XXXXXX")
 

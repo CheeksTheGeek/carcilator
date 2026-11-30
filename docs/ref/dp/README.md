@@ -157,3 +157,11 @@ It does not do lane reduction in the 8b/10b flow (rate fallback only), link main
 the sink compares every received frame (MSA and every pixel) with the pattern. `tools/dp/run_all.sh` builds the configurations (lane count x rate, sink without TPS4 / TPS3, TRAINING_AUX_RD_INTERVAL,
 fallback, 128b/132b at UHBR10 / 13.5 / 20 and with fallback), runs the clean programs and the fault runs and requires `DP RULES` to be exactly the rule of the injected defect.
 The symbol clock periods (6173 / 3704 / 1852 / 1235 ps for RBR / HBR / HBR2 / HBR3, 3200 / 2370 / 1600 ps for UHBR10 / 13.5 / 20, one logical symbol per lane per clock) are defined here.
+
+## 13. Mutation (`tools/dp/mutate.sh`, `crates/dp/src/mutation.rs`, results in `tools/dp/mutation-results.tsv`)
+
+With the cargo feature `mutation` the checker's numeric limits (30 hooks `lim("<name>", v)`: AUX unit interval, preamble zeros, bus park, reply latency, request spacing, HPD pulse widths and spacing, DEFER count,
+clock recovery / equalization waits and loop limits, TU length, SR and Idle Pattern intervals, the PHY frame length, the MTP SR interval, ACT keep-out edges, sideband packet size, payload slot count) can be shifted by
++1 / -1 in their unit, and every rule can be switched off (`off:<id>`), selected by `DP_MUTATE`. Every mutant is run against all test binaries of the crate (negatives, boundary, link, aux, mst, g128, kats, ...):
+**143 mutants (60 limit shifts, 83 rule-off), 143 killed, 0 survived, 0 not reached.** The boundary tests (`tests/boundary.rs`) put each limit at its exact last good and first bad value. Limits not hooked:
+the sink's lock level model (section 10), the 16th / 64th sync symbol of the 128b/132b training pattern and idle stream, the Rx run length of a training pattern (12), the 4096 symbols of the post-training check.

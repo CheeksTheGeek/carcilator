@@ -21,7 +21,10 @@ mod imp {
     }
 
     fn mark() {
-        if let Ok(p) = std::env::var("DP_MUTATE_MARK") {
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
+            && let Ok(p) = std::env::var("DP_MUTATE_MARK")
+        {
             let _ = std::fs::write(p, b"1");
         }
     }

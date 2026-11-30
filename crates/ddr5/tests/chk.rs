@@ -42,3 +42,13 @@ fn core() {
 fn data() {
     run_cases(chk_cases::data::cases());
 }
+
+#[test]
+fn mode() {
+    run_cases(chk_cases::mode::cases());
+}
+
+#[test]
+fn refresh() {
+    run_cases(chk_cases::refresh::cases());
+}

@@ -28,6 +28,7 @@ its values for at least two cycles (guide: "should be held until ready").
 | RT-FR-08 | A | no X/Z on `hvalid`/`dvalid`/`pvalid`/`sop`/`eop` or, with `sop`, the header of the TX interface | 4.3.1.4 |
 | RT-FR-09 | M | RX: at most three `sop` in one cycle | 4.3.1.3.1 Tbl 57 |
 | RT-FR-10 | A | TX: no cycle without a valid segment between `sop` and `eop` while `tx_st_ready_o` has been high for the last 3 cycles (the application reacts to ready one or two cycles late; "may cause the transmission of a TLP with an invalid LCRC") `[I: the 3 cycles]`; and no segment is skipped inside a TLP (its slots follow in segment order) | 4.3.1.4.1 |
+| RT-FR-11 | A | TX in the double-width bifurcated modes (`2x8w`, `4x4w`): a TLP starts in segment 1 only while segment 0 ends a TLP with data (`sop`+`eop`+`hvalid`+`dvalid`, or `eop`+`dvalid` of its last slot) and the new TLP has `hvalid` and `dvalid` | 4.3.1.4 Tbl 60 |
 | RT-RD-01 | A | TX: when `tx_st_ready_o` is low the application drives `hvalid`/`dvalid`/`pvalid` low within 16 clock cycles | 4.3.1.4 `pX_tx_st_ready_o` |
 | RT-RD-02 | M | `tx_st_ready_o` is low while the link is down or the IP is in reset (the LTSSM is not in L0) `[I: only the link-down cause is checkable]` | 4.3.1.4 |
 | RT-RD-03 | A | `rx_st_ready_i` is tied high: once it was seen high it never falls | 4.3.1.3 |
@@ -130,6 +131,10 @@ root port (their completions come back with the tag). The IP translates the zero
 | RT-RP-01 | A | in Root Port mode the requester / completer ID field of a TX header (`tx_st<N>_hdr_i[95:80]`) is 0 | 4.3.1.4 `pX_tx_stN_hdr_i` ("must be set to 0x0") |
 | RT-RP-02 | A | `[I]` a Type 0 configuration request is for the bus below the Root Port: its bus number equals the Secondary Bus Number the application programmed (Type 1 header 0x19) | Root Port Enumeration (appendix B), 4.3.5 |
 | RT-RP-03 | A | `[I]` a memory request goes downstream only inside the Root Port's Memory Base / Limit window (Type 1 header 0x20 / 0x22, bits 31:20) | Root Port Enumeration (appendix B) |
+| RT-HP-01 | A | `[I]` Root Port: a hot plug event (Slot Status bit set, Slot Control enable and Hot-Plug Interrupt Enable set) that raises `irq_status_o` is serviced: the application writes the Slot Status register through `hip_reconfig` within 5000 cycles of the line rising (the guide: "monitor the pX_irq_status_o signal", 4.3.3) | 4.3.3, 4.3.4.1 Tbl 65 |
+| RT-AE-01 | A | `[I]` Root Port: an AER root error (an error message received with its Root Error Command enable set) that raises `irq_status_o` is serviced: the application writes the Root Error Status register within 5000 cycles | 4.3.4.1 Tbl 65, 4.10 AER |
+| RT-PA-01 | A | with the parity ports enabled (`parity_enabled`) the parity the application drives on `tx_stN_data_par_i` / `_hdr_par_i` / `_prefix_par_i` is the XOR of the 32 bits it covers (data with `dvalid`, header with `hvalid`, prefix with `pvalid`; `[I]`: every DW of the data bus is covered) | 4.3.1.4 Tbl 58 |
+| RT-PT-01 | A | `ptm_manual_update_i` is asserted for one `coreclkout_hip` clock (EP, Ports 0 and 1, PTM enabled) | 4.3.2 Tbl 63 |
 
 ## Open points of the R-tile guide the model resolves (`[I]`)
 

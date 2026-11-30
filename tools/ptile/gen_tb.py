@@ -120,7 +120,7 @@ def main():
         elif app == 'ref':
             L.append(f"  ptile_ref #(.NSEG({nseg}), {msix}) {inst} (")
         else:
-            vfs = ', '.join(f'.V{k}({p.get(f"VF_COUNT_{k}", 0)})' for k in range(4))
+            vfs = ', '.join(f'.V{k}({p.get(f"VF_COUNT_{k}", 0)})' for k in range(8))
             L.append(f"  ptile_ref_sr #(.NSEG({nseg}), .SDW({4 if cls == 'x4' else 8}), .NPF({p.get('FUNCS', 1)}), {vfs}, {msix}, "
                      f".CII({1 if amaps[port]['cii_req'] in width else 0}), .VSEC({1 if amaps[port]['cii_req'] in width else 0}), .PORTID({port})) {inst} (")
         app_conn = []
@@ -135,6 +135,9 @@ def main():
                 app_conn.append(f"    .{k}({APP_SR_IN[k]}'d0)")
             else:
                 app_conn.append(f'    .{k}()')
+        if app == 'rp':
+            # the R-tile steps of the Root Port application (irq_status, the hot plug inputs) are not used by the P-tile shell
+            app_conn += ["    .irq_status(1'b0)"] + [f'    .{x}()' for x in ('sys_atten', 'sys_pwrfault', 'sys_cmdcpl', 'sys_predet', 'sys_mrl', 'sys_emi')]
         L.append(',\n'.join(app_conn))
         L.append('  );')
     if no_flr:

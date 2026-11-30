@@ -225,7 +225,7 @@ impl PtileCore {
         if let Some(m) = &c.multi {
             ck.funcs = m.pfs;
             ck.sriov = m.total_vfs() > 0;
-            for (k, v) in m.vfs.iter().enumerate() {
+            for (k, v) in m.vf_counts().iter().enumerate() {
                 ck.vfs[k] = *v;
             }
             ck.flr_discard = true;

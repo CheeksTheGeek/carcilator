@@ -28,6 +28,8 @@ pub const RULES: &[(&str, &str)] = &[
     ("RT-MP-01", "M"),
     ("RT-CI-01", "M"), ("RT-CI-02", "M"), ("RT-CI-03", "M"), ("RT-CI-04", "A"), ("RT-CI-05", "A"), ("RT-CI-06", "M"),
     ("RT-RP-01", "A"), ("RT-RP-02", "A"), ("RT-RP-03", "A"), ("RT-RC-04", "A"),
+    ("RT-FR-11", "A"),
+    ("RT-HP-01", "A"), ("RT-AE-01", "A"), ("RT-PA-01", "A"), ("RT-PT-01", "A"),
 ];
 
 /// The RT-TL rule of a PCIe Base Specification finding (`pcie4_axis::tlprules`).
@@ -113,6 +115,12 @@ pub struct Sample {
     pub reset_n: bool,
     pub app_int: u8,
     pub app_int_ready: u8,
+    /// Root Port mode: the causes of `irq_status_o` this cycle (bit 0 hot plug event, bit 1 AER root error, bit 2 legacy interrupt of the device).
+    pub irq_src: u8,
+    /// A TX parity bit the application drove (parity ports enabled) differs from the XOR of its 32 bits: RT-PA-01.
+    pub tx_par_bad: bool,
+    /// `ptm_manual_update_i`: RT-PT-01.
+    pub ptm_manual: bool,
     pub rc_read: bool,
     /// `hip_reconfig_write_i` (Root Port mode: the application programs its own configuration space through it).
     pub rc_write: bool,
@@ -167,6 +175,9 @@ impl Sample {
             reset_n: true,
             app_int: 0,
             app_int_ready: 0xff,
+            irq_src: 0,
+            tx_par_bad: false,
+            ptm_manual: false,
             rc_read: false,
             rc_write: false,
             rc_wait: false,
@@ -230,12 +241,14 @@ pub struct CheckCfg {
     pub lanes: u8,
     /// Root Port mode (the user's logic is the root port): RT-RP-01..03; the function / VF / interrupt / FLR / CII rules of the endpoint have nothing to check.
     pub rp: bool,
+    /// RT-HP-01 / RT-AE-01 `[I]`: `coreclkout_hip` cycles `irq_status_o` may stay high for a hot plug / AER cause before the application writes the register that clears it.
+    pub irq_limit: u64,
 }
 
 impl CheckCfg {
     pub fn new(mode: Mode) -> Self {
         CheckCfg { mode, funcs: 1, min_grant: 32, flr_limit: 25_000_000, flr_pulse_max: 8, flr_done_max: 2, credit_slack: [0, 0], max_violations: 64,
-            sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0, rp: false, rcb: 64,
+            sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0, rp: false, rcb: 64, irq_limit: 5000,
         }
     }
 }
@@ -279,6 +292,10 @@ pub struct Checker {
     // interrupts
     int_prev: u8,
     int_pending: [bool; 8],
+    /// Cycles `irq_status_o` has been high for a hot plug / an AER cause since the application last wrote a register through `hip_reconfig`.
+    irq_hp_cnt: u64,
+    irq_aer_cnt: u64,
+    ptm_prev: bool,
     // reconfig
     rc_busy: bool,
     rc_read_prev: bool,
@@ -353,6 +370,9 @@ impl Checker {
             app: AppCredits::default(),
             int_prev: 0,
             int_pending: [false; 8],
+            irq_hp_cnt: 0,
+            irq_aer_cnt: 0,
+            ptm_prev: false,
             rc_busy: false,
             rc_read_prev: false,
             rc_wait_prev: false,
@@ -415,6 +435,16 @@ impl Checker {
         self.rx_credits(s);
         self.tx_credits(s);
         self.irq(s);
+        // RT-PA-01: the TX parity the application supplies is the XOR of every 32 bits (guide 4.3.1.4 Tbl 58)
+        if s.tx_par_bad {
+            self.v("RT-PA-01", "tx_stN_{data,hdr,prefix}_par_i differs from the 32:1 XOR of the bits it covers".to_string());
+        }
+        // RT-PT-01: ptm_manual_update_i is asserted for one coreclkout_hip clock (guide 4.3.2 Tbl 63)
+        if s.ptm_manual && self.ptm_prev {
+            self.v("RT-PT-01", "ptm_manual_update_i held for more than one coreclkout_hip cycle".to_string());
+        }
+        self.ptm_prev = s.ptm_manual;
+        self.rp_irq(s);
         self.reconfig(s);
         self.flr(s);
         self.cii(s);
@@ -460,6 +490,13 @@ impl Checker {
                 sops += 1;
                 if !rx && !self.cfg.mode.tx_sop_ok(k) {
                     self.v("RT-FR-03", format!("tx_st{k}_sop_i: a TLP may start only in segment 0{}", if self.cfg.mode == Mode::X16W { " or 2" } else { "" }));
+                }
+                // RT-FR-11 (Tbl 60): in the double-width bifurcated modes segment 1 starts a TLP only while segment 0 ends one with data
+                if !rx && k == 1 && self.cfg.mode.bif_wide() {
+                    let s0 = &cyc.0[0];
+                    if !(s0.valid() && s0.eop && s0.dvalid && sg.hvalid && sg.dvalid) {
+                        self.v("RT-FR-11", "tx_st1_sop_i: segment 1 starts a TLP although segment 0 does not end a TLP with data (Tbl 60), or the TLP has no data".to_string());
+                    }
                 }
                 if st.open.is_some() {
                     self.v("RT-FR-01", format!("{pfx}_st{k}_sop while the previous TLP has not ended"));
@@ -812,6 +849,27 @@ impl Checker {
             }
         }
         self.int_prev = s.app_int;
+    }
+
+    /// RT-HP-01 / RT-AE-01: a hot plug event or an AER root error that raises `irq_status_o` is serviced: the application writes (clears) the Slot Status /
+    /// Root Error Status register within `irq_limit` cycles (any accepted `hip_reconfig` write restarts the count `[I]`).
+    fn rp_irq(&mut self, s: &Sample) {
+        if !self.cfg.rp {
+            return;
+        }
+        let wrote = s.rc_write && !s.rc_wait;
+        for (k, rule) in [(0u8, "RT-HP-01"), (1, "RT-AE-01")] {
+            let cnt = if k == 0 { &mut self.irq_hp_cnt } else { &mut self.irq_aer_cnt };
+            if s.irq_src >> k & 1 == 0 || wrote {
+                *cnt = 0;
+                continue;
+            }
+            *cnt += 1;
+            if *cnt == self.cfg.irq_limit {
+                let what = if k == 0 { "a hot plug event" } else { "an AER root error" };
+                self.v(rule, format!("irq_status_o high for {} cycles because of {what} and the application has not written its status register", self.cfg.irq_limit));
+            }
+        }
     }
 
     fn reconfig(&mut self, s: &Sample) {

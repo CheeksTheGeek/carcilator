@@ -116,10 +116,12 @@ pub struct CoreCfg {
 /// (the flat numbering `qdma_carc::QdmaCfg::vf_func` uses). PFs 1.. repeat PF0's header (device ID + 0x100 x p), BARs and capabilities.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MultiCfg {
-    /// Physical functions, 1..=4.
+    /// Physical functions, 1..=8.
     pub pfs: u8,
-    /// `TotalVFs` of each PF (0 = no SR-IOV capability in that PF).
+    /// `TotalVFs` of PFs 0..3 (0 = no SR-IOV capability in that PF).
     pub vfs: [u16; 4],
+    /// `TotalVFs` of PFs 4..7 (a core with more than four PFs: the PF slots are then 8, see [`MultiCfg::pf_slots`]).
+    pub vfs_hi: [u16; 4],
     /// Device ID of the VFs of PF `p`: `vf_device_id + 0x100 p`.
     pub vf_device_id: u16,
     /// The VF BARs (the same for every VF; BAR n of VF k is at `VF BAR n` + k x size).
@@ -134,18 +136,33 @@ pub struct MultiCfg {
 pub const PF_SLOTS: usize = 4;
 
 impl MultiCfg {
-    pub fn total_vfs(&self) -> usize {
-        self.vfs.iter().map(|v| *v as usize).sum()
+    /// `TotalVFs` of PF `pf` (0..8).
+    pub fn vf_count(&self, pf: usize) -> u16 {
+        if pf < 4 { self.vfs[pf] } else { self.vfs_hi[pf - 4] }
     }
 
-    /// Function numbers: PFs then VFs.
+    /// `TotalVFs` of every PF slot (8 entries).
+    pub fn vf_counts(&self) -> [u16; 8] {
+        [self.vfs[0], self.vfs[1], self.vfs[2], self.vfs[3], self.vfs_hi[0], self.vfs_hi[1], self.vfs_hi[2], self.vfs_hi[3]]
+    }
+
+    pub fn total_vfs(&self) -> usize {
+        self.vf_counts().iter().map(|v| *v as usize).sum()
+    }
+
+    /// Function numbers reserved for the PFs: [`PF_SLOTS`] (four, as the QDMA's flat numbering), or eight with more than four PFs.
+    pub fn pf_slots(&self) -> usize {
+        if self.pfs > 4 { 8 } else { PF_SLOTS }
+    }
+
+    /// Function numbers: PFs then VFs (at most 256: the ARI function number is eight bits).
     pub fn functions(&self) -> usize {
-        PF_SLOTS + self.total_vfs()
+        self.pf_slots() + self.total_vfs()
     }
 
     /// The function number of VF `k` (0-based) of PF `pf`.
     pub fn vf_func(&self, pf: usize, k: usize) -> usize {
-        PF_SLOTS + self.vfs[..pf].iter().map(|v| *v as usize).sum::<usize>() + k
+        self.pf_slots() + self.vf_counts()[..pf].iter().map(|v| *v as usize).sum::<usize>() + k
     }
 
     /// `First VF Offset` of PF `pf`.
@@ -155,12 +172,12 @@ impl MultiCfg {
 
     /// (PF, VF index) of a function number, `None` for a PF number or one beyond the last VF.
     pub fn vf_of(&self, f: usize) -> Option<(usize, usize)> {
-        let mut n = f.checked_sub(PF_SLOTS)?;
+        let mut n = f.checked_sub(self.pf_slots())?;
         for pf in 0..self.pfs as usize {
-            if n < self.vfs[pf] as usize {
+            if n < self.vf_count(pf) as usize {
                 return Some((pf, n));
             }
-            n -= self.vfs[pf] as usize;
+            n -= self.vf_count(pf) as usize;
         }
         None
     }
@@ -417,8 +434,9 @@ impl CoreCfg {
         };
         let mut c = c;
         let vfs = [0, 1, 2, 3].map(|i| g(&param::vf_count(i), 0) as u16);
+        let vfs_hi = [4, 5, 6, 7].map(|i| g(&param::vf_count(i), 0) as u16);
         let funcs = g(param::FUNCS, 1) as u8;
-        if funcs > 1 || vfs.iter().any(|v| *v != 0) {
+        if funcs > 1 || vfs.iter().chain(&vfs_hi).any(|v| *v != 0) {
             let mut vf_bars = [BarCfg::default(); 6];
             for (i, b) in vf_bars.iter_mut().enumerate() {
                 let fl = g(&param::vf_bar_flags(i), 0);
@@ -427,6 +445,7 @@ impl CoreCfg {
             c.multi = Some(MultiCfg {
                 pfs: funcs.max(1),
                 vfs,
+                vfs_hi,
                 vf_device_id: g(param::VF_DEVICE_ID, 0xa03f) as u16,
                 vf_bars,
                 vf_msix_table_size: g("VF_MSIX_TABLE_SIZE", 32) as u32,
@@ -543,14 +562,14 @@ impl CoreCfg {
             i += if b.is64 { 2 } else { 1 };
         }
         if let Some(m) = &self.multi {
-            if !(1..=4).contains(&m.pfs) {
-                return e(format!("FUNCS {} is not 1..4 physical functions", m.pfs));
+            if !(1..=8).contains(&m.pfs) {
+                return e(format!("FUNCS {} is not 1..8 physical functions", m.pfs));
             }
-            if m.functions() > 64 {
-                return e(format!("{} functions: at most 64 are modelled", m.functions()));
+            if m.functions() > 256 {
+                return e(format!("{} functions: at most 256 are modelled (an eight-bit ARI function number)", m.functions()));
             }
-            for pf in m.pfs as usize..4 {
-                if m.vfs[pf] != 0 {
+            for pf in m.pfs as usize..8 {
+                if m.vf_count(pf) != 0 {
                     return e(format!("VF_COUNT_{pf} of a PF that does not exist"));
                 }
             }

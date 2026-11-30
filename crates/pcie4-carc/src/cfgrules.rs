@@ -264,14 +264,14 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
     } else {
         o.bad("CS-EXT-03", ari.is_none(), || "ARI in a single-function core".to_string());
     }
-    let has_sr = c.multi.as_ref().is_some_and(|m| m.vfs[pf] != 0);
+    let has_sr = c.multi.as_ref().is_some_and(|m| m.vf_count(pf) != 0);
     match (find(0x10), has_sr) {
         (Some(s), true) => {
             let m = c.multi.as_ref().expect("multi");
             let (ini, tot) = (i.v(s + 0x0c) & 0xffff, i.v(s + 0x0c) >> 16);
             let ctl_rw = i.rw(s + SRIOV_CONTROL) & 0xffff;
             let num_rw = i.rw(s + SRIOV_NUMVFS) & 0xffff;
-            o.bad("CS-SRIOV-01", ini <= tot && tot == u32::from(m.vfs[pf]) && ctl_rw & (SRIOV_VF_ENABLE | SRIOV_VF_MSE) == SRIOV_VF_ENABLE | SRIOV_VF_MSE && num_rw == 0xffff && i.v(s + SRIOV_NUMVFS) >> 16 & 0xff == pf as u32 && i.ro(s + 0x0c) == !0, || format!("SR-IOV Initial/Total {ini}/{tot}, control writable {ctl_rw:#x}, NumVFs writable {num_rw:#x}"));
+            o.bad("CS-SRIOV-01", ini <= tot && tot == u32::from(m.vf_count(pf)) && ctl_rw & (SRIOV_VF_ENABLE | SRIOV_VF_MSE) == SRIOV_VF_ENABLE | SRIOV_VF_MSE && num_rw == 0xffff && i.v(s + SRIOV_NUMVFS) >> 16 & 0xff == pf as u32 && i.ro(s + 0x0c) == !0, || format!("SR-IOV Initial/Total {ini}/{tot}, control writable {ctl_rw:#x}, NumVFs writable {num_rw:#x}"));
             let lowest = pf == 0;
             o.bad("CS-SRIOV-02", (ctl_rw & SRIOV_ARI_HIER != 0) == lowest && ctl_rw & !(SRIOV_VF_ENABLE | SRIOV_VF_MSE | SRIOV_ARI_HIER) == 0, || format!("SR-IOV Control writable {ctl_rw:#x} in PF{pf}"));
             let (off, stride) = (i.v(s + 0x14) & 0xffff, i.v(s + 0x14) >> 16);
@@ -327,7 +327,7 @@ mod tests {
         let mut c = single();
         let mut vf_bars = [BarCfg::default(); 6];
         vf_bars[0] = BarCfg { size: 0x8000, is64: true, ..Default::default() };
-        c.multi = Some(MultiCfg { pfs: 2, vfs: [3, 0, 0, 0], vf_device_id: 0xa03f, vf_bars, vf_msix_table_size: 4, vf_msix_table_off: 0, vf_msix_pba_off: 0x800 });
+        c.multi = Some(MultiCfg { pfs: 2, vfs: [3, 0, 0, 0], vfs_hi: [0; 4], vf_device_id: 0xa03f, vf_bars, vf_msix_table_size: 4, vf_msix_table_off: 0, vf_msix_pba_off: 0x800 });
         c
     }
 

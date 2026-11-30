@@ -11,7 +11,7 @@ Modes: `x8` = one 256-bit segment (x8 single-width), `x16` = two segments (x16 s
 Gen5 1x16 only offers this one, guide Tbl 49/50). Widths are per segment: data 256, header 128, prefix 32. The bifurcated modes (guide 3.1 Tbl 14,
 Tbl 2/3): `2x8` = Ports 0 and 1, each an x8 core in single-width mode (one 256-bit segment), `4x4` = Ports 0..3, each an x4 core in single-width mode
 (one 128-bit segment). Every port is its own link with its own configuration space, `p<k>_` ports and checker; double-width bifurcated modes
-(`st1_*` of Tbl 50/51, a TLP may start in segment 1 under the conditions of Tbl 60) are not generated (gap). Unlike the P-tile (whose x4 ports are Root
+`2x8w` / `4x4w` (two segments per port, `st1_*` of Tbl 50/51; a TLP may start in segment 1 under the conditions of Tbl 60) are generated. Unlike the P-tile (whose x4 ports are Root
 Port only) every R-tile topology is EP / RP / BP (Tbl 2): there is no Root-Port-only mode; the role is the guide's Port Mode parameter, `rtile_port_mode`
 (`endpoint`, the default, or `root_port`) of gen_shell.py, one role for every port of an IP. The port set of a Root Port follows the "EP / RP" column of each
 table (rows of `EP_ONLY` are absent, rows flagged `rp` present).
@@ -21,14 +21,19 @@ import os
 import sys
 
 G = '683501 v26.1.1'
-MODES = ('x8', 'x16', 'x16w', '2x8', '4x4')
+MODES = ('x8', 'x16', 'x16w', '2x8', '4x4', '2x8w', '4x4w')
 # the width class of each port of a mode; NSEG / lanes per class
-BIF = {'x8': ('x8',), 'x16': ('x16',), 'x16w': ('x16w',), '2x8': ('x8', 'x8'), '4x4': ('x4',) * 4}
-NSEG = {'x8': 1, 'x16': 2, 'x16w': 4, 'x4': 1}
-CLS_LANES = {'x8': 8, 'x16': 16, 'x16w': 16, 'x4': 4}
-LANES = {'x8': 8, 'x16': 16, 'x16w': 16, '2x8': 16, '4x4': 16}
+BIF = {'x8': ('x8',), 'x16': ('x16',), 'x16w': ('x16w',), '2x8': ('x8', 'x8'), '4x4': ('x4',) * 4,
+       '2x8w': ('x8w', 'x8w'), '4x4w': ('x4w',) * 4}
+NSEG = {'x8': 1, 'x16': 2, 'x16w': 4, 'x4': 1, 'x8w': 2, 'x4w': 2}
+CLS_LANES = {'x8': 8, 'x16': 16, 'x16w': 16, 'x4': 4, 'x8w': 8, 'x4w': 4}
+LANES = {'x8': 8, 'x16': 16, 'x16w': 16, '2x8': 16, '4x4': 16, '2x8w': 16, '4x4w': 16}
+# double-width bifurcated classes (guide Tbl 50/51: two segments per port; Tbl 60: a TLP may start in segment 1)
+DOUBLE_BIF = ('x8w', 'x4w')
 # widths of the x4 class that differ from the x8 class (one 128-bit data segment; the empty field has 2 bits [I])
-X4_W = {'data_o': 128, 'data_i': 128, 'empty_o': 2}
+X4_W = {'data_o': 128, 'data_i': 128, 'empty_o': 2, 'data_par_o': 4, 'data_par_i': 4}
+# PTM exists on Ports 0 and 1 only (guide 4.3.2)
+PTM_PORTS = 2
 
 # rows that exist in Endpoint mode only (the "EP" / "EP/BP" column of Tbl 65 `app_int_*`, Tbl 66 `msi_pnd_*`, Tbl 78 `flr_*`; the CII Tbl 72 and the VF error flags Tbl 16 are
 # flagged `cii` / `sr`): absent in Root Port mode. Rows flagged `rp` (`irq_status_o` Tbl 65: RP; `apps_pm_xmt_turnoff_i` Tbl 75: RP; `app_init_rst_i` Tbl 75: RP/BP) exist in it only.
@@ -102,6 +107,11 @@ S = f'{G} 4.3.4.1 Tbl 65'
 row('p0_app_int_i', 'input', 8, 'irq', S, '', 'slow_clk; legacy INTx per PF; hold until app_int_ready_o')
 row('p0_app_int_ready_o', 'output', 8, 'irq', S, '', 'slow_clk; one bit per PF')
 row('p0_irq_status_o', 'output', 1, 'irq', S, 'rp', 'slow_clk; RP only: legacy interrupts the Root Port receives (the source is logged in the Root Port Interrupt Status registers)')
+S = f'{G} 4.3.3 Tbl 64'
+for n, note in (('sys_atten_button_pressed_i', 'Attention Button Pressed: sets the Slot Status bit'), ('sys_pwr_fault_det_i', 'Power Fault Detected'),
+                ('sys_cmd_cpled_int_i', 'Command Completed Interrupt'), ('sys_pre_det_state_i', 'card present (1) / slot empty (0)'),
+                ('sys_mrl_sensor_state_i', 'MRL sensor: 0 closed, 1 open'), ('sys_eml_interlock_engaged_i', 'electromechanical interlock engaged')):
+    row('p0_' + n, 'input', 1, 'hotplug', S, 'hp', 'RP only, optional (`hot_plug_enabled`); ' + note)
 S = f'{G} 4.3.4.2 Tbl 66'
 row('p0_msi_pnd_func_i', 'input', 3, 'irq', S, '', 'slow_clk; Ports 0 and 1 only (EP / BP)')
 row('p0_msi_pnd_addr_i', 'input', 2, 'irq', S)
@@ -141,7 +151,13 @@ for n, d, w in (('cii_req_o', 'output', 1), ('cii_hdr_poisoned_o', 'output', 1),
     row('p0_' + n, d, w, 'cii', S, 'cii', 'Configuration Intercept Interface (EP), optional; the guide names the ports pX_cii_* and cii_halt_p0/1 `I`')
 for n, d, w in (('rx_st<N>_data_par_o', 'output', 8), ('rx_st<N>_hdr_par_o', 'output', 4), ('rx_st<N>_prefix_par_o', 'output', 1),
                 ('tx_st<N>_data_par_i', 'input', 8), ('tx_st<N>_hdr_par_i', 'input', 4), ('tx_st<N>_prefix_par_i', 'input', 1)):
-    row('p0_' + n, d, w, 'parity', f'{G} 4.3.1.3 / 4.3.1.4', 'opt', 'parity option (one bit per DW)')
+    row('p0_' + n, d, w, 'parity', f'{G} 4.3.1.3 / 4.3.1.4', 'par', 'Enable Parity Ports on Avalon-ST Interface (`parity_enabled`): one XOR bit per 32 bits (4.3.1.1 Tbl 56 / 58)')
+S = f'{G} 4.3.2 Tbl 63'
+for n, d, w, note in (('ptm_context_valid_o', 'output', 1, 'the value on ptm_local_clock_o is valid (low while a PTM dialogue is in progress)'),
+                      ('clk_updated_o', 'output', 1, 'one-cycle pulse: the dialogue completed and the result is on ptm_local_clock_o'),
+                      ('ptm_local_clock_o', 'output', 64, 'the master time at t1\' plus the latency to compute and drive it'),
+                      ('ptm_manual_update_i', 'input', 1, 'one coreclkout_hip cycle: request a PTM handshake (a snapshot of the latest time)')):
+    row('p0_' + n, d, w, 'ptm', S, 'ptm', 'PTM (EP, Ports 0 and 1; Configuration Mode 0 or 1 only), optional (`ptm_enabled`): ' + note)
 for n, d, w in (('pm_state_o', 'output', 3), ('pm_dstate_o', 'output', 32), ('apps_pm_xmt_pme_i', 'input', 8), ('app_err_valid_i', 'input', 1),
                 ('app_err_info_i', 'input', 13), ('app_err_hdr_i', 'input', 32), ('app_err_func_num_i', 'input', 3)):
     row('p0_' + n, d, w, 'misc', f'{G} 4.3.6 / 4.3.9', 'opt', 'power management / error interface: not modelled')
@@ -167,7 +183,7 @@ def seg_names(name, cls):
         return [name]
     out = []
     for n in range(NSEG[cls]):
-        if name.endswith('_sop_i') and n not in (0, 2):
+        if name.endswith('_sop_i') and n not in ((0, 1) if cls in DOUBLE_BIF else (0, 2)):
             continue
         out.append(name.replace('<N>', str(n)))
     return out
@@ -176,14 +192,14 @@ def seg_names(name, cls):
 def _width(r, name, cls, mode):
     if r['w'] == 'lanes':
         return LANES[mode]
-    if cls == 'x4':
+    if cls in ('x4', 'x4w'):
         for sfx, w in X4_W.items():
             if name.endswith('_' + sfx):
                 return w
     return r['w']
 
 
-def ports(mode, sriov=False, include_opt=False, cii=False, rp=False):
+def ports(mode, sriov=False, include_opt=False, cii=False, rp=False, hp=False, par=False, ptm=False):
     """[(name, dir, width, row)] for `mode`: the shared ports (clocks, reference clocks, PERST, serial lanes, VF error `user_*` inputs) first, then every port's own
     group `p<k>_...` (segment numbers expanded). The VF error flag interface (flag `sr`) only with `sriov` (its `p0_` set on Port 0 only), the CII (flag `cii`)
     with `cii`; optional-interface rows only with include_opt. `rp`: Root Port mode: the EP-only rows, the CII and the VF error flags are absent, the `rp` rows present."""
@@ -191,7 +207,7 @@ def ports(mode, sriov=False, include_opt=False, cii=False, rp=False):
 
     def keep(r, k):
         f = r['flag']
-        if rp and (r['name'] in EP_ONLY or f in ('cii', 'sr')):
+        if rp and (r['name'] in EP_ONLY or f in ('cii', 'sr', 'ptm')):
             return include_opt
         if f == 'rp':
             return rp or include_opt
@@ -201,6 +217,12 @@ def ports(mode, sriov=False, include_opt=False, cii=False, rp=False):
             return include_opt
         if f == 'cii':
             return cii or include_opt
+        if f == 'hp':
+            return (rp and hp) or include_opt
+        if f == 'par':
+            return par or include_opt
+        if f == 'ptm':
+            return (ptm and not rp and k < PTM_PORTS) or include_opt
         if f == 'sr':
             return (sriov or include_opt) and (k == 0 or not r['name'].startswith('p0_'))
         return True
@@ -240,7 +262,7 @@ def gen_ports_md():
          '| port | dir | x8 | x16 | x16w | group | source | note |', '|---|---|---|---|---|---|---|---|']
     single = ('x8', 'x16', 'x16w')
     for r in R:
-        if r['flag'] in ('opt', 'cii', 'sr', 'rp'):
+        if r['flag'] in ('opt', 'cii', 'sr', 'rp', 'hp', 'par', 'ptm'):
             continue
         w = [r['w'] if r['w'] != 'lanes' else LANES[m] for m in single]
         cnt = [len(seg_names(r['name'], m)) for m in single]
@@ -253,7 +275,7 @@ def gen_ports_md():
           'only ("Only Ports 0 and 1 support MSI", 4.3.4.2): Ports 2 and 3 of a `4x4` IP have no such ports. Shared ports: `coreclkout_hip`, `slow_clk`, `refclk0/1`, `pin_perst_n`, `pin_perst_n_o`,',
           '`ninit_done`, the serial lanes (16 in both modes: the lane map of Tbl 14 is not modelled, the lanes are not read) and the SR-IOV `vf_err_overflow_o` / `user_*`',
           'inputs. Per port `p<k>_`: every `p0_` row of the table above. SR-IOV (guide 3.2.1): Ports 0 and 1 only (Ports 2 and 3 have one PF); independent per-port',
-          'warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`) are accepted and ignored: one PERST# resets every port. Double-width (`st1_*`) bifurcated modes are not generated (gap).', '',
+          'warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`) are accepted and ignored: one PERST# resets every port. Double-width bifurcated modes `2x8w` (two x8 cores, two 256-bit segments each) and `4x4w` (four x4 cores, two 128-bit segments each): `tx_st1_sop_i` exists, and a TLP may start in segment 1 only as Tbl 60 allows (segment 0 ends a TLP with data and the new TLP has data: rule RT-FR-11).', '',
           '| mode | ports | width classes | serial lanes | ports in the generated shell |', '|---|---|---|---|---|']
     for m in MODES:
         L.append(f"| `{m}` | {len(BIF[m])} | {', '.join(BIF[m])} | {LANES[m]} | {len(ports(m))} |")
@@ -262,7 +284,7 @@ def gen_ports_md():
           '`app_int_i`, `app_int_ready_o`, `msi_pnd_*`, all `flr_*`, the CII and the VF error flags (a Root Port has one PF, no SR-IOV: 3.2.1, Tbl 15); **present** (RP only):',
           '`irq_status_o`, `apps_pm_xmt_turnoff_i`, `app_init_rst_i` (below). The Hard IP reconfiguration interface is always enabled in Root Port mode and is how the application',
           'reaches the Root Port\'s own configuration space (4.3.5; `hip_reconfig_write_i` / `_writedata_i` are read). The requester / completer ID field of `tx_st<N>_hdr_i[95:80]` is 0 and the IP',
-          'translates it to the port\'s B:D.F (00:00.0 .. 00:03.0, 4.3.1.4). Hot plug (`sys_*`, 4.3.3, optional) is not generated (gap). Rules RT-RP-01..03, RT-RC-04.', '',
+          'translates it to the port\'s B:D.F (00:00.0 .. 00:03.0, 4.3.1.4). Hot plug (`sys_*`, 4.3.3 Tbl 64, `hot_plug_enabled`) is generated: the Slot Status events, the interrupt on `irq_status_o`; `irq_status_o` is driven (hot plug, AER root errors, legacy interrupts of the device). Rules RT-RP-01..03, RT-RC-04, RT-HP-01, RT-AE-01.', '',
           '| port | dir | width | source | note |', '|---|---|---|---|---|']
     for r in R:
         if r['flag'] == 'rp':
@@ -278,15 +300,15 @@ def gen_ports_md():
     L += ['', '## Optional interfaces', '', 'The Configuration Intercept Interface (`cii_enabled`) is generated; the others are documented only (not generated).', '',
           '| port | dir | width | source | generated |', '|---|---|---|---|---|']
     for r in R:
-        if r['flag'] in ('opt', 'cii'):
-            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {'with `cii_enabled`' if r['flag'] == 'cii' else 'no'} |")
+        if r['flag'] in ('opt', 'cii', 'hp', 'par', 'ptm'):
+            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {'with `cii_enabled`' if r['flag'] == 'cii' else 'with `hot_plug_enabled` (Root Port)' if r['flag'] == 'hp' else 'with `parity_enabled`' if r['flag'] == 'par' else 'with `ptm_enabled` (EP, Ports 0 and 1)' if r['flag'] == 'ptm' else 'no'} |")
     L += ['', ' '.join(f'{len(ports(m))} default ports in {m} mode,' for m in MODES).rstrip(',') + f'; SR-IOV adds {len(ports("x8", True)) - len(ports("x8"))}, the CII {len(ports("x8", False, False, True)) - len(ports("x8"))} per port.', '',
           '## Formats and handshakes (guide 4.3.1)', '',
           '* Per segment: header 128 bits (**DW0 in bits [127:96]** `I`: the guide\'s "PCIe Header format" option, Fig. 27/28, is a bitmap; this is the P-tile layout),',
           '  data 256 bits (first byte of a DW in the least significant byte), prefix 32 bits (Fmt [31:29], Type [28:24]).',
           '* A TLP with data is qualified by `dvalid`, a TLP without data by `hvalid`; `hvalid | dvalid` is the P-tile-compatible valid (4.3.1.1). `dvalid` may',
           '  deassert between `sop` and `eop` on RX. Segments are processed in index order, a TLP continues in the next segment, then segment 0 of the next cycle.',
-          '* RX: up to three `sop` per cycle (Tbl 57); starts in any segment. TX: `sop` only in segments 0 and 2; `tx_st_ready_o` has no fixed latency: the',
+          '* RX: up to three `sop` per cycle (Tbl 57); starts in any segment. TX: `sop` only in segments 0 and 2 (also 1 in the double-width bifurcated modes, Tbl 60); `tx_st_ready_o` has no fixed latency: the',
           '  application drops valid within 16 cycles of ready falling (4.3.1.4); no idle cycle between `sop` and `eop` while ready is high.',
           '* Credits (4.3.1.2): per counter (PH NPH CPLH PD NPD CPLD) the sink asserts `init`, the source answers with `init_ack`, the sink sends `update` cycles whose',
           '  `cnt` is added to the source\'s counter (header <= 3, data <= 15 per cycle), `init` falls at least 2 cycles after the last `update`; infinite = one',

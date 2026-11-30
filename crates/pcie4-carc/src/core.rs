@@ -61,6 +61,9 @@ pub struct Inputs {
     pub msi_int: u32,
     /// `cfg_interrupt_int` (legacy INTA..INTD levels).
     pub intx_int: u8,
+    /// Legacy INTA level of the PFs 1..7 of a multi-function core (bit n = PF n; bit 0 unused: PF0 is `intx_int`). The message carries the
+    /// PF's requester ID and is masked by that PF's Interrupt Disable.
+    pub intx_pf: u8,
     /// `cfg_interrupt_msix_int` with the address and data it latches on its 0 -> 1 transition.
     pub msix_int: bool,
     pub msix_addr: u64,
@@ -71,6 +74,8 @@ pub struct Inputs {
     /// FLR done as one bit per function number.
     pub msix_func: u8,
     pub flr_done_mask: u64,
+    /// The same for functions 64..255 (word k = functions 64 (k + 1) ..).
+    pub flr_done_hi: [u64; 3],
     /// `cfg_dsn`.
     pub dsn: u64,
     /// Unknown (X/Z) bits seen on the inputs, for the CHK-TL checker (the glue fills these).
@@ -121,6 +126,8 @@ pub struct Outputs {
     pub fn_msix_mask: Vec<bool>,
     pub fn_present: Vec<bool>,
     pub flr_fn: u64,
+    /// The same for functions 64..255.
+    pub flr_fn_hi: [u64; 3],
     /// Lines to print (host program output, core diagnostics).
     pub log: Vec<String>,
     /// The host program ended: `Some(pass)`.
@@ -154,6 +161,8 @@ enum Irq {
     Msi(u32),
     Msix { addr: u64, data: u32, func: u8 },
     Intx { assert: bool, pin: u8 },
+    /// Assert / Deassert INTA of a PF other than 0 (a multi-function core; `Inputs::intx_pf`).
+    IntxPf { assert: bool, pf: u8 },
 }
 
 /// Consecutive quiet `user_clk` cycles (nothing open anywhere in the core, the engines' mailboxes or the host) before the core
@@ -281,6 +290,7 @@ pub struct Core {
     mgmt_holdoff: bool,
     msi_prev: u32,
     intx_prev: u8,
+    intx_pf_prev: u8,
     msix_prev: bool,
     irq_q: VecDeque<Irq>,
     irq_inflight: bool,
@@ -292,7 +302,7 @@ pub struct Core {
     flr_cycles: u64,
     /// Multi-function core: the functions (other than 0) in FLR, one bit per function number.
     multi: Option<Rc<RefCell<crate::multifn::MultiFn>>>,
-    fn_flr: u64,
+    fn_flr: [u64; 4],
     flr_pf0_seen: bool,
     /// Command register Interrupt Disable seen last tick, and how many times it toggled while the application held a line high
     /// (each toggle changes the level the engine acts on: a Deassert / Assert_INTx the application did not ask for).
@@ -472,6 +482,7 @@ impl Core {
             mgmt_holdoff: false,
             msi_prev: 0,
             intx_prev: 0,
+            intx_pf_prev: 0,
             msix_prev: false,
             irq_q: VecDeque::new(),
             irq_inflight: false,
@@ -479,7 +490,7 @@ impl Core {
             flr_restoring: None,
             flr_cycles: 0,
             multi,
-            fn_flr: 0,
+            fn_flr: [0; 4],
             flr_pf0_seen: false,
             intx_dis_prev: false,
             intx_gated: 0,
@@ -1058,6 +1069,21 @@ impl Core {
             }
         }
         self.intx_prev = intx_eff;
+        if let Some(m) = &self.multi {
+            let mut eff = 0u8;
+            for pf in 1..8usize {
+                if i.intx_pf >> pf & 1 != 0 && pf < usize::from(m.borrow().multi().pfs) && !m.borrow().state(pf).intx_dis {
+                    eff |= 1 << pf;
+                }
+            }
+            let chg = eff ^ self.intx_pf_prev;
+            for pf in 1..8u8 {
+                if chg >> pf & 1 != 0 {
+                    self.irq_q.push_back(Irq::IntxPf { assert: eff >> pf & 1 != 0, pf });
+                }
+            }
+            self.intx_pf_prev = eff;
+        }
         self.ep.borrow_mut().intx_pending = i.intx_int & 0xf != 0;
         if self.dsn_prev != Some(i.dsn) {
             self.dsn_prev = Some(i.dsn);
@@ -1119,6 +1145,7 @@ impl Core {
                 Irq::Msi(v) => self.msi_tlp(v),
                 Irq::Msix { addr, data, func } => self.msix_tlp(addr, data, func),
                 Irq::Intx { assert, pin } => Some(self.intx_tlp(assert, pin)),
+                Irq::IntxPf { assert, pf } => Some(self.intx_pf_tlp(assert, pf)),
             };
             match t {
                 Some(t) => {
@@ -1160,13 +1187,16 @@ impl Core {
         // takes its VFs along
         if let Some(m) = self.multi.clone() {
             while let Some(f) = m.borrow_mut().take_flr() {
-                self.fn_flr |= 1 << f;
+                self.fn_flr[f / 64] |= 1 << (f % 64);
                 self.irq_q.clear();
             }
-            let done = i.flr_done_mask & self.fn_flr & !1;
-            for f in (1..64).filter(|f| done >> f & 1 != 0) {
-                m.borrow_mut().reset_function(f);
-                self.fn_flr &= !(1 << f);
+            let nf = m.borrow().functions();
+            for f in 1..nf {
+                let word = if f < 64 { i.flr_done_mask } else { i.flr_done_hi[f / 64 - 1] };
+                if word >> (f % 64) & 1 != 0 && self.fn_flr[f / 64] >> (f % 64) & 1 != 0 {
+                    m.borrow_mut().reset_function(f);
+                    self.fn_flr[f / 64] &= !(1 << (f % 64));
+                }
             }
             if !self.flr_active && self.flr_pf0_seen {
                 m.borrow_mut().reset_vfs(0);
@@ -1188,7 +1218,8 @@ impl Core {
             self.flr_cycles = 0;
         }
         o.flr_in_process = self.flr_active;
-        o.flr_fn = self.fn_flr | u64::from(self.flr_active);
+        o.flr_fn = self.fn_flr[0] | u64::from(self.flr_active);
+        o.flr_fn_hi = [self.fn_flr[1], self.fn_flr[2], self.fn_flr[3]];
         if !self.ext_tags_added && devctl >> 8 & 1 != 0 {
             self.ext_tags_added = true;
             self.free_tags.extend(32..=255u8);
@@ -1688,6 +1719,13 @@ impl Core {
 
     /// Assert_INTx (message code 0x20 + pin) or Deassert_INTx (0x24 + pin): a "local, terminate at receiver" message
     /// (Fmt 001, Type 10100) from the endpoint.
+    /// The same message for PF `pf` (INTA), with the PF's ARI routing ID as the requester.
+    fn intx_pf_tlp(&self, assert: bool, pf: u8) -> TxReq {
+        let code = if assert { 0x20 } else { 0x24 };
+        let rid = (self.cpl_id() & 0xff00) | u16::from(pf);
+        TxReq { hdr: vec![0x3400_0000, u32::from(rid) << 16 | code, 0, 0], payload: vec![], kind: TxKind::Intx }
+    }
+
     fn intx_tlp(&self, assert: bool, pin: u8) -> TxReq {
         let code = u32::from(if assert { 0x20 } else { 0x24 } + pin);
         let hdr = vec![0x3400_0000, u32::from(self.cpl_id()) << 16 | code, 0, 0];

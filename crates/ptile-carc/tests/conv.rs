@@ -57,6 +57,7 @@ fn multi() -> pcie4_carc::cfg::MultiCfg {
     pcie4_carc::cfg::MultiCfg {
         pfs: 2,
         vfs: [4, 2, 0, 0],
+        vfs_hi: [0; 4],
         vf_device_id: 0xe0f0,
         vf_bars: Default::default(),
         vf_msix_table_size: 16,

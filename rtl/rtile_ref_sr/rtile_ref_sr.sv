@@ -31,12 +31,17 @@ module rtile_ref_sr #(
   parameter integer V1 = 0,
   parameter integer V2 = 0,
   parameter integer V3 = 0,
+  parameter integer V4 = 0,
+  parameter integer V5 = 0,
+  parameter integer V6 = 0,
+  parameter integer V7 = 0,
   parameter integer MSIX_NV = 16,
   parameter integer MSIX_TBL_OFF = 32'hE000,
   parameter integer MSIX_PBA_OFF = 32'hF800,
   parameter integer CII = 0,
   parameter integer VSEC = 0,
   parameter integer PORTID = 0,
+  parameter integer BIFW = 0,                // 1: a double-width bifurcated port (2x8w / 4x4w): a TLP may also start in segment 1 behind a TLP with data that ends in segment 0 (Tbl 60)
   parameter integer VFRD = 0                 // 1: after every round over the PFs, read the first DW of the configuration space of PF 0's first and last VF and of a VF beyond TotalVFs through hip_reconfig
 ) (
   input  wire clk,
@@ -145,7 +150,7 @@ module rtile_ref_sr #(
   reg  [2:0]     tl_cfg_func;
   reg  [15:0]    cfg_sweeps;
 
-  ptile_ref_sr #(.NSEG(1), .SDW(SDW), .NPF(NPF), .V0(V0), .V1(V1), .V2(V2), .V3(V3), .MSIX_NV(MSIX_NV), .MSIX_TBL_OFF(MSIX_TBL_OFF), .MSIX_PBA_OFF(MSIX_PBA_OFF),
+  ptile_ref_sr #(.NSEG(1), .SDW(SDW), .NPF(NPF), .V0(V0), .V1(V1), .V2(V2), .V3(V3), .V4(V4), .V5(V5), .V6(V6), .V7(V7), .MSIX_NV(MSIX_NV), .MSIX_TBL_OFF(MSIX_TBL_OFF), .MSIX_PBA_OFF(MSIX_PBA_OFF),
                  .CII(CII), .VSEC(VSEC), .PORTID(PORTID), .CFGSYNC(1)) dev (
     .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
     .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
@@ -334,9 +339,12 @@ module rtile_ref_sr #(
   reg         e_open, e_data, gap_done;
   reg  [31:0] cs_v [0:5];
   reg  [8:0]  rp_v;
-  reg         open_v, ed_v, c_ok, gap_v;
+  reg         open_v, ed_v, c_ok, gap_v, prev_end;
   reg  [1:0]  sl_cls;
   wire [1:0]  h_cls_n = h_cls;
+  // double-width bifurcated port: collect a few TLPs (at most 6 cycles) before sending, so that two TLPs are queued and the Tbl 60 starts in segment 1 occur
+  reg  [3:0]  bw_wait;
+  wire        bw_skip = (BIFW != 0) && !e_open && (9'(t_wp - t_rp) < 9'd3) && (bw_wait < 4'd6);
   integer     ci2, sg;
   reg  [127:0] hdr_v;
   reg  [2:0]  fmt_v;
@@ -350,7 +358,7 @@ module rtile_ref_sr #(
   always @(posedge clk) begin
     u_tx_ready <= (t_cnt < 9'd192) && !rst;
     if (rst) begin
-      t_wp <= 9'd0; t_rp <= 9'd0; e_open <= 1'b0; e_data <= 1'b0; gap_done <= 1'b0;
+      bw_wait <= 4'd0; t_wp <= 9'd0; t_rp <= 9'd0; e_open <= 1'b0; e_data <= 1'b0; gap_done <= 1'b0;
       tx_st_dvalid <= {NSEG{1'b0}}; tx_st_hvalid <= {NSEG{1'b0}}; tx_st_pvalid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
       tx_st_data <= {NSEG*SW{1'b0}}; tx_st_hdr <= {NSEG*128{1'b0}}; tx_st_tlp_prfx <= {NSEG*32{1'b0}};
       for (ci2 = 0; ci2 < 6; ci2 = ci2 + 1) tx_cs[ci2] <= 32'h0;
@@ -364,8 +372,11 @@ module rtile_ref_sr #(
       end
       tx_st_dvalid <= {NSEG{1'b0}}; tx_st_hvalid <= {NSEG{1'b0}}; tx_st_pvalid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
       tx_st_tlp_prfx <= {NSEG*32{1'b0}};
-      if ((tx_st_ready || FAULT == 2) && t_cnt != 9'd0) begin   // FAULT 2: valid also while ready is low (with +RTILE_TX_STALL: for more than 16 cycles)
-        rp_v = t_rp; open_v = e_open; ed_v = e_data; gap_v = 1'b0;
+      if (t_cnt == 9'd0) bw_wait <= 4'd0;
+      if ((tx_st_ready || FAULT == 2) && t_cnt != 9'd0 && bw_skip) bw_wait <= bw_wait + 4'd1;
+      if ((tx_st_ready || FAULT == 2) && t_cnt != 9'd0 && !bw_skip) begin
+        bw_wait <= 4'd0;   // FAULT 2: valid also while ready is low (with +RTILE_TX_STALL: for more than 16 cycles)
+        rp_v = t_rp; open_v = e_open; ed_v = e_data; gap_v = 1'b0; prev_end = 1'b0;
         for (ci2 = 0; ci2 < 6; ci2 = ci2 + 1) cs_v[ci2] = tx_cs[ci2];
         // the slots of one TLP follow in segment order, then segment 0 of the next cycle; a TLP starts in segment 0 (and 2 of four) only
         for (sg = 0; sg < NSEG; sg = sg + 1) begin
@@ -381,7 +392,7 @@ module rtile_ref_sr #(
               // FAULT 3: a pause inside a TLP (one cycle without a valid segment)
               if (FAULT == 3 && !gap_done && !(sg == 0 && 1'b0)) begin gap_v = 1'b1; end
               else c_ok = 1'b1;
-            end else if (t_flag[rp_v[7:0]][0] && (sg == 0 || (NSEG == 4 && sg == 2)) && 9'(t_wp - rp_v) >= ns_v) begin
+            end else if (t_flag[rp_v[7:0]][0] && (sg == 0 || (NSEG == 4 && sg == 2) || (BIFW != 0 && sg == 1 && ((prev_end && hd_v) || FAULT == 29))) && 9'(t_wp - rp_v) >= ns_v) begin   // FAULT 29: segment 1 starts a TLP whether or not segment 0 ended one (Tbl 60)
               // a TLP starts when the credits are there: one header credit and one per 16 bytes of data (an infinite counter always)
               if (FAULT == 28 || ((tx_inf[cl_v] || (tx_gr[cl_v] - cs_v[cl_v]) >= 32'd1) && (tx_inf[3 + cl_v] || (tx_gr[3 + cl_v] - cs_v[3 + cl_v]) >= {21'h0, dc_v}))) begin
                 cs_v[cl_v] = cs_v[cl_v] + 32'd1; cs_v[3 + cl_v] = cs_v[3 + cl_v] + {21'h0, dc_v};
@@ -398,6 +409,7 @@ module rtile_ref_sr #(
               tx_st_pvalid[sg] <= t_flag[rp_v[7:0]][0] && t_prfx[rp_v[7:0]] != 32'h0;
               tx_st_sop[sg] <= t_flag[rp_v[7:0]][0];
               tx_st_eop[sg] <= t_flag[rp_v[7:0]][1];
+              prev_end = t_flag[rp_v[7:0]][1] && (t_flag[rp_v[7:0]][0] ? hd_v : ed_v);
               open_v = !t_flag[rp_v[7:0]][1];
               rp_v = rp_v + 9'd1;
             end

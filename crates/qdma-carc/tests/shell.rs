@@ -316,7 +316,7 @@ fn mk_cfg_multi(bits: usize) -> ShellCfg {
     let mut vf_bars = [BarCfg::default(); 6];
     vf_bars[0] = BarCfg { size: 0x8000, is64: true, ..Default::default() };
     vf_bars[2] = BarCfg { size: 0x1000, ..Default::default() };
-    c.core.multi = Some(MultiCfg { pfs: 2, vfs: [2, 0, 0, 0], vf_device_id: 0xa03f, vf_bars, vf_msix_table_size: 32, vf_msix_table_off: 0x4000, vf_msix_pba_off: 0x4800 });
+    c.core.multi = Some(MultiCfg { pfs: 2, vfs: [2, 0, 0, 0], vfs_hi: [0; 4], vf_device_id: 0xa03f, vf_bars, vf_msix_table_size: 32, vf_msix_table_off: 0x4000, vf_msix_pba_off: 0x4800 });
     c.q.pfs = 2;
     c.q.vfs = [2, 0, 0, 0];
     c.sriov = true;

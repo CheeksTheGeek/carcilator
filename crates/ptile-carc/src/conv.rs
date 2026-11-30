@@ -42,7 +42,7 @@ impl FnMap {
         if !vfa {
             return Some(pf);
         }
-        (vf < m.vfs[usize::from(pf)]).then(|| m.vf_func(usize::from(pf), usize::from(vf)) as u8)
+        (vf < m.vf_count(usize::from(pf))).then(|| m.vf_func(usize::from(pf), usize::from(vf)) as u8)
     }
 
     /// The function a TX header's ID field names (`tx_st_hdr_i[95:80]` = DW1 [31:16]).

@@ -19,7 +19,8 @@ use pcie4_carc::host::HostMail;
 use ptile_carc::bridge::{trace_line, Bridge, FlrIn};
 use ptile_carc::rp::{RpCfg, RpDevice};
 use rtile_axis::check::{CfgSnap, CheckCfg, Checker, Sample};
-use rtile_axis::credit::{RxGrant, TxGen};
+use rtile_axis::credit::{cost, RxGrant, TxGen};
+use std::collections::VecDeque;
 use rtile_axis::{Cycle, RxPacker, Tlp, Unpacker};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -34,6 +35,12 @@ pub fn link_id(port: u8) -> u32 {
     u32::from(port) << 3
 }
 
+/// The TX credits the IP advertises in Root Port mode (the link partner's receive buffer `[I]`: the guide gives infinite completion credits, Tbl 2, and no
+/// sizes for the others): header P / NP / Cpl, data P / NP / Cpl (16-byte units), 0 = infinite.
+pub const TX_CREDITS: [u32; 6] = [4, 4, 0, 32, 4, 0];
+/// `coreclkout_hip` cycles from the device taking a TLP to the credits coming back (UpdateFC round trip `[I]`).
+pub const CREDIT_RTT: u64 = 48;
+
 pub struct RtileRpCore {
     pub cfg: RtileCfg,
     br: Bridge,
@@ -45,6 +52,11 @@ pub struct RtileRpCore {
     packer: RxPacker,
     grant: RxGrant,
     txgen: TxGen,
+    /// The limits the IP reports (absolute) and the credits on their way back (due cycle, counter, header credits, data credits).
+    tx_lim: [u32; 6],
+    tx_back: VecDeque<(u64, usize, u32, u32)>,
+    /// The costs of the TLPs queued for the link, in order (they leave the tunnel's queue when the link takes them).
+    tx_pend: VecDeque<Option<(usize, u32, u32)>>,
     last: RtileOut,
     release: Option<u64>,
     cyc: u64,
@@ -71,12 +83,21 @@ impl RtileRpCore {
             br: Bridge::new(c, core)?,
             mail,
             dev: RpDevice::new(cfg.port),
-            rpcfg: RpCfg::new(cfg.port),
+            rpcfg: {
+                let mut c = RpCfg::new(cfg.port);
+                if cfg.hot_plug {
+                    c.enable_slot(cfg.port);
+                }
+                c
+            },
             check: cfg.check.then(|| Checker::new(ck)),
             tx_unpack: Unpacker::for_mode(cfg.mode, true),
             packer: RxPacker::new(cfg.mode),
             grant: RxGrant::default(),
             txgen: TxGen::default(),
+            tx_lim: TX_CREDITS,
+            tx_back: VecDeque::new(),
+            tx_pend: VecDeque::new(),
             last: RtileOut::idle(cfg.mode),
             release: None,
             cyc: 0,
@@ -142,6 +163,7 @@ impl RtileRpCore {
                 rc_wait: l.rc_wait,
                 rc_valid: l.rc_valid,
                 rp_sec_bus: sec,
+                irq_src: l.irq_src,
                 rp_mem_base: mb,
                 rp_mem_limit: ml,
                 cfg: self.cfg_snap(),
@@ -168,11 +190,15 @@ impl RtileRpCore {
             if tl.hdr.len() >= 2 {
                 tl.hdr[1] = tl.hdr[1] & 0xffff | link_id(self.cfg.port) << 16;
             }
+            self.tx_pend.push_back(cost(tl.hdr[0], tl.data.len()));
             self.mail.borrow_mut().rp.tx.push_back((tl.hdr.clone(), swap(&tl.data)));
         }
         // ---- what the link delivered to the root port goes to the application
         let arrived: Vec<(Vec<u32>, Vec<u32>)> = self.mail.borrow_mut().rp.rx.drain(..).collect();
         for (h, p) in arrived {
+            if self.rpcfg.on_message(&h) {
+                continue; // error messages and INTx terminate in the Root Port (logged in its AER / interrupt registers)
+            }
             self.rx_tlps += 1;
             self.packer.push(Tlp { hdr: h, data: swap(&p), ..Default::default() });
         }
@@ -183,6 +209,22 @@ impl RtileRpCore {
         let mut cpl = Vec::new();
         for tl in st.rx {
             self.dev.on_tlp(&tl, &mut cpl);
+        }
+        // the link took the TLPs that left the tunnel's queue: their credits come back one round trip later
+        let queued = self.mail.borrow().rp.tx.len();
+        while self.tx_pend.len() > queued {
+            if let Some(Some((c, h, d))) = self.tx_pend.pop_front() {
+                self.tx_back.push_back((self.cyc + CREDIT_RTT, c, h, d));
+            }
+        }
+        while self.tx_back.front().is_some_and(|b| b.0 <= self.cyc) {
+            let (_, c, h, d) = self.tx_back.pop_front().expect("front");
+            if self.tx_lim[c] != 0 {
+                self.tx_lim[c] = self.tx_lim[c].wrapping_add(h);
+            }
+            if self.tx_lim[3 + c] != 0 {
+                self.tx_lim[3 + c] = self.tx_lim[3 + c].wrapping_add(d);
+            }
         }
         let (mps, mrrs) = self.mps_mrrs();
         let bme = self.br.core().cfg_word(0x04) & 4 != 0;
@@ -201,11 +243,11 @@ impl RtileRpCore {
         } else {
             Cycle::idle(mode)
         };
-        // ---- TX ready and credits (infinite: the engines flow-control the link)
+        // ---- TX ready and credits (finite: `TX_CREDITS`, returned `CREDIT_RTT` cycles after the device took a TLP; completion credits are infinite)
         let (period, low) = self.cfg.tx_stall;
         let stalled = period != 0 && (self.cyc % u64::from(period)) < u64::from(low);
         let tx_ready = o.lnk_up && self.mail.borrow().rp.tx.len() < self.cfg.tx_backlog && !stalled;
-        let t = self.txgen.step(o.lnk_up, [0; 6], i.tx_ack);
+        let t = self.txgen.step(o.lnk_up, self.tx_lim, i.tx_ack);
         // ---- Hard IP reconfiguration: the Root Port's configuration space, one byte per access, not pipelined
         let mut rc_valid = false;
         let mut rc_data = 0u8;
@@ -219,6 +261,8 @@ impl RtileRpCore {
             }
         }
         self.rpcfg.set_link(o.speed, o.neg_width);
+        self.rpcfg.step_hot(&i.hp, o.lnk_up);
+        let irq = self.rpcfg.irq_src();
         let accepted = (i.rc_read || i.rc_write) && !self.last.rc_wait;
         let mut rc_wait = self.rc_wait_left > 0;
         self.rc_wait_left = self.rc_wait_left.saturating_sub(1);
@@ -253,6 +297,8 @@ impl RtileRpCore {
             rc_wait,
             rc_valid,
             rc_data,
+            irq_status: irq.any(),
+            irq_src: u8::from(irq.hot_plug) | u8::from(irq.aer) << 1 | u8::from(irq.intx) << 2,
             log,
             done,
             fatal,
@@ -272,6 +318,15 @@ impl RtileRpCore {
                     self.dev.irqs
                 ));
                 res.log.push(format!("RTILE: Root Port: {} configuration write(s) through hip_reconfig, requester ID on the link {:#06x}", self.rc_writes, link_id(self.cfg.port)));
+                if self.cfg.hot_plug || self.rpcfg.err_rx != [0; 3] {
+                    res.log.push(format!(
+                        "RTILE: Root Port: error messages received ERR_COR {} ERR_NONFATAL {} ERR_FATAL {}, hot plug interface {}",
+                        self.rpcfg.err_rx[0],
+                        self.rpcfg.err_rx[1],
+                        self.rpcfg.err_rx[2],
+                        if self.cfg.hot_plug { "on" } else { "off" }
+                    ));
+                }
                 if let Some(ck) = self.check.as_mut() {
                     ck.finish();
                     let vs = ck.take();

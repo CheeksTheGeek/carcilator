@@ -95,18 +95,18 @@ impl MultiFn {
     fn sriov(&self, pf: usize) -> (bool, bool, usize) {
         let w = self.pf_words(pf);
         let sr = (sriov_cap(&self.cfg) / 4) as usize;
-        if w.len() <= sr + 4 || self.m.vfs[pf] == 0 {
+        if w.len() <= sr + 4 || self.m.vf_count(pf) == 0 {
             return (false, false, 0);
         }
         let c = w[sr + 2];
-        (c & cfgspace::SRIOV_VF_ENABLE != 0, c & cfgspace::SRIOV_VF_MSE != 0, ((w[sr + 4] & 0xffff) as usize).min(self.m.vfs[pf] as usize))
+        (c & cfgspace::SRIOV_VF_ENABLE != 0, c & cfgspace::SRIOV_VF_MSE != 0, ((w[sr + 4] & 0xffff) as usize).min(self.m.vf_count(pf) as usize))
     }
 
     /// Create the spaces of the VFs that are enabled and drop those that no longer are.
     fn sync_vfs(&mut self) {
         for pf in 0..self.m.pfs as usize {
             let (en, _, n) = self.sriov(pf);
-            for k in 0..self.m.vfs[pf] as usize {
+            for k in 0..self.m.vf_count(pf) as usize {
                 let f = self.m.vf_func(pf, k);
                 let want = en && k < n;
                 if want && self.spaces[f].is_none() {
@@ -241,7 +241,7 @@ impl MultiFn {
 
     /// Drop the VFs of PF `pf` (they are re-created from the PF's SR-IOV registers, which a PF FLR clears).
     pub fn reset_vfs(&mut self, pf: usize) {
-        for k in 0..self.m.vfs[pf] as usize {
+        for k in 0..self.m.vf_count(pf) as usize {
             let f = self.m.vf_func(pf, k);
             self.spaces[f] = None;
         }

@@ -526,7 +526,7 @@ impl Device {
             self.ref_next_fs = 0;
         }
         let scan_ras = hc >= self.ras_next_hc;
-        let scan_ref = self.mode == Mode::Normal && now >= self.ref_next_fs;
+        let scan_ref = self.mode == Mode::Normal && self.cfg.options.refresh_gap_check && now >= self.ref_next_fs;
         if !scan_ras && !scan_ref {
             return;
         }

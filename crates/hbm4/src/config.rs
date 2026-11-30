@@ -171,6 +171,8 @@ pub struct Options {
     pub ecs_words_per_op: usize,
     /// First-read-after-reset RDQS pulses etc. need no options. DQ drive delay of the read data (fs) is the shell's concern.
     pub channel: u32,
+    /// Check that every bank is refreshed within 9 x tREFI (rule `tREFI(postpone)`); a test may switch it off to isolate other long-time rules.
+    pub refresh_gap_check: bool,
 }
 
 impl Default for Options {
@@ -185,6 +187,7 @@ impl Default for Options {
             errth: 0,
             ecs_words_per_op: 4096,
             channel: 0,
+            refresh_gap_check: true,
         }
     }
 }

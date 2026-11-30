@@ -12,6 +12,7 @@ pub enum Chg {
     Ck(bool),
     Reset(bool),
     Row(u64),
+    RowX,
     Col(u64),
     Apar(bool),
     Arfu(bool),
@@ -91,12 +92,19 @@ pub struct H {
     pub high_fs: Option<u64>,
     /// Half-cycle ranges [from, to) where no CK edge is generated (clock stopped).
     pub ck_off: Vec<(u64, u64)>,
+    /// Half cycles at which R[9:0] is driven X.
+    pub xrow: Vec<u64>,
 }
 
 pub fn cfg(stack: Stack, rate: u32) -> Config {
+    cfg_with(stack, rate, Variant::Hbm4, |_| {})
+}
+
+pub fn cfg_with(stack: Stack, rate: u32, v: Variant, f: impl FnOnce(&mut Options)) -> Config {
     let mut o = Options::default();
     o.fast_init = Some((200_000_000, 2_000_000_000));
-    Config::with_options(stack, rate, Config::tck_of_rate(rate), Variant::Hbm4, o).unwrap()
+    f(&mut o);
+    Config::with_options(stack, rate, Config::tck_of_rate(rate), v, o).unwrap()
 }
 
 impl H {
@@ -123,6 +131,7 @@ impl H {
             x_fs: x,
             high_fs: None,
             ck_off: vec![],
+            xrow: vec![],
         }
     }
 
@@ -144,6 +153,7 @@ impl H {
             }
             Chg::Reset(h) => self.p.reset_n = Bits::bit(h),
             Chg::Row(v) => self.p.r = Bits::known(v),
+            Chg::RowX => self.p.r = Bits::x(10),
             Chg::Col(v) => self.p.c = Bits::known(v),
             Chg::Apar(v) => self.p.apar = Bits::bit(v),
             Chg::Arfu(v) => self.p.arfu = Bits::bit(v),
@@ -197,7 +207,11 @@ impl H {
             // pins for the slot sampled by edge hc are set a quarter clock before it
             let tp = et - half / 2;
             if tp >= self.now {
-                self.at(tp, Chg::Row(r));
+                if self.xrow.contains(&hc) {
+                    self.at(tp, Chg::RowX);
+                } else {
+                    self.at(tp, Chg::Row(r));
+                }
                 self.at(tp, Chg::Col(cc));
                 let ap = if self.parity { (r.count_ones() + cc.count_ones()) % 2 == 1 } else { false };
                 self.at(tp, Chg::Apar(ap));

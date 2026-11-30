@@ -27,7 +27,16 @@ pub fn ctx_lat(wl: u64, rl: u64) -> Ctx {
 }
 
 pub fn ctx_full(stack: Stack, rate: u32, wl: u64, rl: u64, pl: u64, mr0: u64) -> Ctx {
-    let mut h = H::new(cfg(stack, rate));
+    ctx_cfg(cfg(stack, rate), wl, rl, pl, mr0)
+}
+
+/// A ready context with options changed by `f`.
+pub fn ctx_opt(f: impl FnOnce(&mut Options)) -> Ctx {
+    ctx_cfg(cfg_with(Stack::G24H8, 6400, Variant::Hbm4, f), WL, RL, 0, 0)
+}
+
+pub fn ctx_cfg(c: Config, wl: u64, rl: u64, pl: u64, mr0: u64) -> Ctx {
+    let mut h = H::new(c);
     let c = h.init();
     let c = h.setup_modes(c, wl, rl, pl, mr0);
     let t = h.dev.timings().clone();
@@ -55,6 +64,9 @@ impl Ctx {
     pub fn act_row(&mut self, o: u64, pc: u64, bank: u64, row: u64) {
         self.h.act((self.b + o) / 2 - 1, pc, bank, row);
     }
+    pub fn act_drfm(&mut self, o: u64, pc: u64, bank: u64, row: u64) {
+        self.h.act_d((self.b + o) / 2 - 1, pc, bank, row, true);
+    }
     pub fn prepb(&mut self, o: u64, pc: u64, bank: u64) {
         self.h.prepb(self.b + o, pc, bank);
     }
@@ -64,6 +76,14 @@ impl Ctx {
     pub fn refpb(&mut self, o: u64, pc: u64, bank: u64) {
         assert!(o % 2 == 0);
         self.h.refpb((self.b + o) / 2, pc, bank);
+    }
+    pub fn rfmpb(&mut self, o: u64, pc: u64, bank: u64) {
+        assert!(o % 2 == 0);
+        self.h.rfmpb((self.b + o) / 2, pc, bank);
+    }
+    pub fn rfmab(&mut self, o: u64, pc: u64) {
+        assert!(o % 2 == 0);
+        self.h.rfmab((self.b + o) / 2, pc);
     }
     pub fn refab(&mut self, o: u64, pc: u64) {
         assert!(o % 2 == 0);

@@ -313,7 +313,7 @@ impl Device {
         match st {
             RowSt::ActP3(info) if rising => {
                 if r & 3 != 3 {
-                    reserved(self, "third ACT slot must carry R0 = R1 = HIGH");
+                    self.report_cmd(Rule::act_second, Some("ACT"), None, format!("third ACT slot must carry R0 = R1 = HIGH (R = {r:#05x})"));
                 }
                 let row = (r >> 2 & 0xff) as u32 | info.row_hi;
                 self.rslot = RSlot::Act(info.pc, info.bank);
@@ -322,7 +322,7 @@ impl Device {
             }
             RowSt::ActP2(info) if !rising => {
                 if r & 3 != 3 {
-                    reserved(self, "second ACT slot must carry R0 = R1 = HIGH");
+                    self.report_cmd(Rule::act_second, Some("ACT"), None, format!("second ACT slot must carry R0 = R1 = HIGH (R = {r:#05x})"));
                 }
                 let hi = (r >> 2 & 0x3f) as u32;
                 if hi == 0x30 >> 0 && false {}

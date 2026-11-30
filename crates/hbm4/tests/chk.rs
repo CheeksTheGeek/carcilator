@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 
 #[path = "chk/pd.rs"]
 mod pd;
+#[path = "chk/ref.rs"]
+mod refr;
 
 pub type Case = (Rule, &'static [Rule], fn(&mut Ctx, bool));
 
@@ -175,6 +177,8 @@ fn c_trrefd(c: &mut Ctx, bad: bool) {
 fn cases() -> Vec<Case> {
     let mut v = base_cases();
     v.extend(pd::cases());
+    v.extend(refr::cases());
+    v.extend(refr::extra());
     v
 }
 
@@ -238,7 +242,7 @@ fn rule_cases() {
 
 #[test]
 fn unreachable_limits_are_silent_at_the_earliest_legal_position() {
-    for (rule, f) in pd::unreachable() {
+    for (rule, f) in pd::unreachable().into_iter().chain(refr::unreachable()) {
         let mut c = ctx();
         f(&mut c, false);
         assert!(c.violations().is_empty(), "{}: {:?}", rule.name(), c.violations());
@@ -249,7 +253,7 @@ fn unreachable_limits_are_silent_at_the_earliest_legal_position() {
 fn catalogue() {
     let (_, covered) = run(&[]);
     let _ = covered;
-    let have: BTreeSet<Rule> = cases().iter().map(|c| c.0).collect();
+    let have: BTreeSet<Rule> = cases().iter().map(|c| c.0).chain(pd::unreachable().iter().map(|c| c.0)).chain(refr::unreachable().iter().map(|c| c.0)).collect();
     let missing: Vec<&str> = Rule::ALL.iter().filter(|r| r.owner() == Owner::Core && !have.contains(r)).map(|r| r.name()).collect();
     println!("rules without a case ({}): {:?}", missing.len(), missing);
 }

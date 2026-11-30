@@ -247,6 +247,7 @@ module tb;
   int pbr_n = -1;
   int synced = 0, sync_until = -1, sync_wr = 0;
   int ref_t0_ps = 0;
+  localparam longint TREFI_PS = 3906000;   // tREFI at 1x (Table 239 lists no derating in this model's temperature range)
   longint ref_last_ps = 0;
   int ref_toggle = 0;
   int imt = RFM_IMT;
@@ -375,8 +376,15 @@ module tb;
     if (ref_toggle == 0) do_refab();
     else for (int n = 0; n < 8; n++) do_refpb(n);
     ref_toggle = 1 - ref_toggle;
-    ref_last_ps = $time;
+    // the schedule is nominal (one round of 8 refresh units per tREFI, JESD209-5C 7.5.2 Table 239): measuring the next interval from the end of
+    // this round would stretch the period by the round's own duration and drift ~10% behind the all-bank rate until > 8 REFab are postponed
+    ref_last_ps = ref_last_ps + TREFI_PS;
   endtask
+  // a refresh round is owed: tREFI since the last nominal slot (the first slot is tREFI after the first traffic check, as for the model's baseline)
+  function automatic bit refresh_due();
+    if (ref_last_ps == 0) ref_last_ps = $time;
+    return ($time - ref_last_ps >= TREFI_PS);
+  endfunction
   function automatic bit is_any_open();
     for (int i = 0; i < NBANK; i++) if (is_open[i]) return 1;
     return 0;
@@ -668,11 +676,26 @@ module tb;
       feature_modes();
       if (tests & 4) rdc_fifo_test();
       if (tests & 8) traffic(ntxn);
+      if (tests & 128) refresh_soak();
       if (tests & 16) power_states();
       if (tests & 32) fsp_switch_test();
     end
     finish_up();
   end
+
+  // refresh-only soak (TESTS bit 7, +REFSOAK=<rounds>, default 120 rounds ~ 470 us): idle between rounds so the refresh cadence is the only activity. A controller
+  // whose period is tREFI plus the round's own duration falls > 8 REFab behind inside ~80 rounds (the soak failure that short runs never reach)
+  task automatic refresh_soak();
+    int rounds, target;
+    if (!$value$plusargs("REFSOAK=%d", rounds)) rounds = 120;
+    target = n_refs;
+    for (int r = 0; r < rounds; r++) begin
+      while (!refresh_due()) idle(64);
+      refresh_round();
+    end
+    n_tests = n_tests + 1;
+    say($sformatf("refresh soak: %0d rounds, %0d refresh commands", rounds, n_refs - target));
+  endtask
 
   task automatic finish_up();
     idle(40);
@@ -855,7 +878,7 @@ module tb;
       blk = rs[7:6] * 2;
       ap = (rs[12:10] == 0);
       if (blk % 2 == 1 && (f_bl32 != 0)) blk = blk - 1;
-      if ($time - ref_last_ps >= 3906000) refresh_round();
+      if (refresh_due()) refresh_round();
       if (!sh_v[blk_idx(b, ri, blk)]) begin
         t_write(b, ri, blk, 0, 0);
       end else begin
@@ -868,7 +891,7 @@ module tb;
     if (is_any_open()) do_prea();
     for (int b2 = 0; b2 < NBANK; b2++) for (int r2 = 0; r2 < NROWS; r2++) for (int k2 = 0; k2 < NCOLB; k2++) begin
       if (sh_v[blk_idx(b2, r2, k2)] && ((f_bl32 == 0) || (k2 % 2 == 0)) && (n < 200 || (k2 % 4 == 0))) begin
-        if ($time - ref_last_ps >= 3906000) refresh_round();
+        if (refresh_due()) refresh_round();
         t_read(b2, r2, k2, 0);
       end
     end
@@ -912,6 +935,7 @@ module tb;
     cmd(7'b1101000, 7'h00);          // SRE
     wait_to(cyc + 1 + P_TSR + 2);
     cmd(7'b0101000, 0);              // SRX
+    ref_last_ps = $time;             // self refresh refreshed the array; the refresh schedule restarts at SRX (as the device's debt count does)
     gate_cy = cyc + P_TXSR + 2;
     wait_to(gate_cy);
     do_refab();
@@ -927,6 +951,7 @@ module tb;
     cs_pulse_exit(4);                // power-down exit -> self refresh
     wait_ps(200000 - 190000 + 20000);
     cmd(7'b0101000, 0);              // SRX
+    ref_last_ps = $time;             // self refresh refreshed the array; the refresh schedule restarts at SRX (as the device's debt count does)
     gate_cy = cyc + P_TXSR + 2;
     wait_to(gate_cy);
     do_refab();

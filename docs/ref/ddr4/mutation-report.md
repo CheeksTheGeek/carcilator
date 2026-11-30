@@ -283,7 +283,7 @@ reports.
 * **E3** tDQSS2 (+-0.5 tCK for the 2 tCK write preamble) equals the +-tCK/2 classification window of `capture_dqs` that assigns a DQS edge to a beat, and lies beyond tDSS / tDSH (0.18 tCK): the positive at the limit reports tDSH / tDSS, the negative is no longer a tDQSS edge but a missing / extra edge (`WR(strobe)`), so neither side of the limit can be observed alone. `tWPRE2` (the other 2 tCK-preamble row) is pinned.
   Mutants: `param:tDQSS2:max:+1`, `param:tDQSS2:max:-1`, `param:tDQSS2:min:+1`, `param:tDQSS2:min:-1`.
 * **E6** every legal edge in gear-down is on the even (2N) lattice and the limit (tMOD + 4 nCK / tMOD) is even at DDR4-2666+, so a limit one clock smaller is unobservable (an odd distance is already reported under the same rule by the even-boundary check); mutating by the lattice step (+-2 nCK) IS killed (`feat_gear::sync_pulse_two_clocks_before_tsync_gear_is_reported`, `chk_gear_down_rules`, `gear_down_after_self_refresh_waits_tdllk_before_a_read`)
-  Mutants: `lit:tCMD_GEAR:-1`, `lit:tSYNC_GEAR:-1`.
+  Mutants (since the 2026-11-30 gear-down tests only the third remains; see the section below): `param:tCMD_GEAR:min:-1@features/gear_down.rs:486`.
 * **E7** row is not consulted by the model (commands inside the window are executed; the row only documents the device)
   Mutants: `param:tCRC_ALERT:max:+1`, `param:tCRC_ALERT:max:-1`, `param:tPAR_ALERT_ON:max:+1`, `param:tPAR_ALERT_ON:max:-1`, `param:tPAR_UNKNOWN:max:+1`, `param:tPAR_UNKNOWN:max:-1`, `param:tWLO:max:+1`, `param:tWLO:max:-1`, `param:tWLO:min:+1`, `param:tWLO:min:-1`, `param:tWLOE:max:+1`, `param:tWLOE:max:-1`, `param:tWLOE:min:+1`, `param:tWLOE:min:-1`.
 * **E8** row is not consulted: the CAL limit is computed as tMOD + max(CAL, tCAL); it is pinned by `lit:tMOD_tCAL` / `lit:tMRD_tCAL` and the tCAL / tMOD rows, all killed
@@ -428,6 +428,23 @@ The `n/a` of the other cells is "no such cell in the table" (TdIVW min, TdIPW ma
 **E12, `lit:eye_slew:+-1`**: the default slew of the grade (1000 / 1250 mV/ns) enters the mask only through the half band `VdIVW / 2 / SR` (VdIVW 110..136 mV: 52 000 fs at DDR4-2400); a +-1 mV/ns error moves a
 boundary by at most 0.07 ps, and the device is evaluated at whole picoseconds, so a verdict changes only when a boundary sits within 0.07 ps of a whole ps: none of the grades of
 the tests does (`f_eye` and the CHK case run every boundary at three slews, the default among them; the explicit slews 1300 / 1700 pin the formula itself). Same lattice argument as E1.
+
+## Gear-down limits, one clock inside (2026-11-30)
+
+A rerun on main showed six unexplained survivors once the gear-down tests applied `param:tCMD_GEAR` / `param:tSYNC_GEAR` (previously `n/a`):
+`param:tCMD_GEAR:min:-1` (rule row, per-use, sites `features/gear_down.rs:341` and `:486`) and `param:tSYNC_GEAR:min:-1` (rule row, per-use). The earlier
+reason (E6, a limit one clock smaller is unobservable on the even 2N lattice) was true for the *verdict*, but not for what the checker reports: both
+checks put the limit in the violation message. Two tests close that (`crates/ddr4/tests/feat_gear.rs`):
+
+* `sync_pulse_one_clock_before_tsync_gear_is_reported_against_the_minimum`: a sync pulse one clock before tSYNC_GEAR (JESD79-4C 4.18, Figs 66/67; Table 170) is
+  reported under tSYNC_GEAR *with the minimum* (`27 nCK after the gear-down MRS < tSYNC_GEAR 28 nCK`, not only the evenness message), and at the limit it is clean.
+* `command_inside_tcmd_gear_one_step_and_one_clock`: tCMD_GEAR (= tMOD = 24 nCK, even) is asserted even; a command one step (2 nCK) inside is reported with the limit in the
+  message, one clock inside lands on the unsampled odd edge (no command), at the limit it is clean.
+
+Rerun (`tools/ddr4/mutate.sh` on the eight gear-down targets, `mutation-results/gear-down-rerun.tsv`): **15 of 16 mutants killed** (all six survivors, the two `lit:` -1
+mutants of E6, and every +1 direction). The one survivor, `param:tCMD_GEAR:min:-1@features/gear_down.rs:486` (CAL / CA-parity re-enable inside tSYNC_GEAR + tCMD_GEAR), stays
+equivalent under E6: the MRS is only sampled on the even lattice, its report (`geardown_mr`) carries no limit value, and tCMD_GEAR is even, so a limit one clock smaller cannot
+change any sampled MRS; the +1 direction is killed (`feat_retime_parity::parity_is_checked_on_even_edges_in_gear_down_only`).
 
 ## Reproduce
 

@@ -428,6 +428,53 @@ fn sync_pulse_two_clocks_before_tsync_gear_is_reported() {
     }
 }
 
+/// One clock inside tSYNC_GEAR (an odd distance): the evenness check reports it as well, but the minimum itself must name
+/// tSYNC_GEAR's limit in its own message (a limit one clock smaller would leave only the evenness message).
+#[test]
+fn sync_pulse_one_clock_before_tsync_gear_is_reported_against_the_minimum() {
+    let mut h = ready32();
+    let m = gd_mrs(&mut h, 2, 2);
+    let t = tsync(&h);
+    sync_pulse(&mut h, m + t - 1, 2, 2);
+    h.des(30);
+    assert_eq!(h.rules(), [Rule::tSYNC_GEAR].into_iter().collect(), "{}", h.fmt_viol());
+    assert!(h.fmt_viol().contains(&format!("{} nCK after the gear-down MRS < tSYNC_GEAR {t} nCK", t - 1)), "{}", h.fmt_viol());
+    // at the limit: clean
+    let mut h = ready32();
+    let m = gd_mrs(&mut h, 2, 2);
+    sync_pulse(&mut h, m + t, 2, 2);
+    h.des(30);
+    h.assert_clean();
+}
+
+/// tCMD_GEAR (= tMOD, even at DDR4-2666+) is checked on the 2N lattice: a command one step (2 nCK) inside is reported with the limit in
+/// the message, one clock inside it lands on the unsampled odd edge (no command at all), and at the limit it is clean (mutation report E6).
+#[test]
+fn command_inside_tcmd_gear_one_step_and_one_clock() {
+    let t = {
+        let (h, _m, _s) = entered();
+        nck(&h, "tCMD_GEAR")
+    };
+    assert_eq!(t % 2, 0, "tCMD_GEAR is even, so +-1 nCK cannot change a verdict on the 2N lattice");
+    let (mut h, _m, s) = entered();
+    h.until(s + t - 2);
+    cmd2n(&mut h, s, act0());
+    h.des(6);
+    assert_eq!(h.rules(), [Rule::tCMD_GEAR].into_iter().collect(), "{}", h.fmt_viol());
+    assert!(h.fmt_viol().contains(&format!("{} nCK after the sync pulse < tCMD_GEAR {t} nCK", t - 2)), "{}", h.fmt_viol());
+    let (mut h, _m, s) = entered();
+    h.until(s + t - 1);
+    h.tick(act0());
+    h.tick(Cmd::Des);
+    h.des(6);
+    assert!(!h.rules().contains(&Rule::tCMD_GEAR), "{}", h.fmt_viol());
+    let (mut h, _m, s) = entered();
+    h.until(s + t);
+    cmd2n(&mut h, s, act0());
+    h.des(6);
+    assert!(!h.rules().contains(&Rule::tCMD_GEAR), "{}", h.fmt_viol());
+}
+
 #[test]
 fn gear_down_not_below_2666() {
     let mut h = ready24();

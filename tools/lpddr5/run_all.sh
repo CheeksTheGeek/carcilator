@@ -7,6 +7,8 @@
 # Usage: tools/lpddr5/run_all.sh <scratch dir>
 # Env: NTXN (random transactions, default 250), RUN_TIMEOUT (s, default 900), NEG_ONLY=1, SKIP_NEG=1, CONFIGS (override the matrix, ';' separated rows
 #      of: label kind width grade tck ckr org density feat extra-build-args...).
+#      LONG=1: also a soak run of every model (+SEED=7 +NTXN=${LONG_NTXN:-100000}, LONG_TIMEOUT s default 14400) and a refresh-only soak (TESTS bit 7 (0x80),
+#      +REFSOAK=120 rounds ~470 us, which is where a refresh cadence behind tREFI shows); both must PASS with VIOLATIONS: 0.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1
@@ -45,6 +47,15 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     pass=$(grep -m1 '^LPDDR5: PASS' "$d.run.log")
     viol=$(grep -m1 '^LPDDR5 VIOLATIONS:' "$d.run.log")
     if [ -n "$pass" ] && [ "$viol" = "LPDDR5 VIOLATIONS: 0" ]; then echo "$label: $pass; $viol"; else echo "$label: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fi
+    if [ "${LONG:-0}" = 1 ]; then
+      for v in "refsoak:+TESTS=cf +NTXN=20 +REFSOAK=120 +FEAT=$feat:$RUN_TIMEOUT" "long:+SEED=7 +NTXN=${LONG_NTXN:-100000} +TESTS=7f +FEAT=$feat:${LONG_TIMEOUT:-14400}"; do
+        n=${v%%:*}; r=${v#*:}; args=${r%:*}; to=${r##*:}
+        # shellcheck disable=SC2086
+        timeout "$to" "$d/obj/Vtb" $args > "$d.$n.log" 2>&1
+        pass=$(grep -m1 '^LPDDR5: PASS' "$d.$n.log"); viol=$(grep -m1 '^LPDDR5 VIOLATIONS:' "$d.$n.log")
+        if [ -n "$pass" ] && [ "$viol" = "LPDDR5 VIOLATIONS: 0" ]; then echo "$label $n: $pass; $viol"; else echo "$label $n: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.$n.log)"; fi
+      done
+    fi
   done | tee "$S/matrix.txt"
   grep -q FAILED "$S/matrix.txt" && fail=1
 fi

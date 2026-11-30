@@ -37,7 +37,7 @@ export CARGO_TARGET_DIR=${LPDDR5_CARGO_TARGET:-/mnt/bulk/carc-target/lp5-cargo}
 python3 -I "$HERE/tools/lpddr5/gen_shell.py" "$W" "$DENS" "$KIND" "$GRADE" --tck "$TCK" --name lpddr5_comp -o "$OUT/shell.sv"
 unset CARGO_TARGET_DIR
 export CARCILATOR_CODEGEN=native
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/lp5-$(basename "$OUT")}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/${CARC_TAG:-lp5}-$(basename "$OUT")}
 cd "$OUT"
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal -I"$OUT" -I"$HERE/rtl/lpddr5_ref_ctrl" "${GARGS[@]}" "$@" \
   "$OUT/shell.sv" "$HERE/rtl/lpddr5_ref_ctrl/tb_lpddr5.sv" \

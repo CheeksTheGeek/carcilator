@@ -126,6 +126,30 @@ fn run_script(name: &str, d: &mut D, o: &Opts) -> Result<(), DbgError> {
             d.halt()?;
             d.dmi_write(addr::DMCONTROL, dmc(true, true, false, 0, false))
         }
+        // one-step negatives mirroring crates/riscv-debug/tests/negatives.rs (clean on a correct DM; the fault of the same rule trips only it)
+        // RVD-A1: a command is written while cmderr is set
+        "a1" => {
+            d.examine()?;
+            d.select_hart(0)?;
+            d.halt()?;
+            d.raw_command(7 << 24)?;
+            d.dmi_write(addr::DATA0, 5)?;
+            d.dmi_write(addr::COMMAND, cmd::access_register(2, false, false, true, true, REGNO_GPR0 + 7))
+        }
+        // RVD-A7: data0 written and read back
+        "a7" => {
+            d.dmi_write(addr::DMCONTROL, 1)?;
+            d.dmi_write(addr::DATA0, 5)?;
+            d.dmi_read(addr::DATA0).map(|_| ())
+        }
+        // RVD-R6: a running hart is reset with halt-on-reset requested
+        "r6" => {
+            d.examine()?;
+            d.select_hart(0)?;
+            d.halt()?;
+            d.resume()?;
+            d.hart_reset(true)
+        }
         // dtm-only: reset, IDCODE, dtmcs
         "dtm" => {
             d.dtm_reset();

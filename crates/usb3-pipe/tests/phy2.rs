@@ -62,8 +62,8 @@ fn the_lanes_have_their_own_power_state_and_status() {
     let mut pulses = [0u32; 2];
     for _ in 0..60 {
         h.step();
-        for l in 0..2 {
-            pulses[l] += u32::from(h.out[l].phy_status);
+        for (l, p) in pulses.iter_mut().enumerate() {
+            *p += u32::from(h.out[l].phy_status);
         }
     }
     assert_eq!(pulses[0], 1, "one PhyStatus pulse on lane 0");

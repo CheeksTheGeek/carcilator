@@ -7,7 +7,7 @@
 # Then the negative runs: one deliberate one-step (one clock) violation per controller rule (+NEG=<n> of one already built model) must make
 # the device report exactly that rule and no other.
 # Usage: tools/hbm3/run_all.sh <scratch dir>
-# Env: RATES (default "48 52 56 60 64 68 72 76 80"), NTXN (default 1500), NEG_RULES, NEG_NTXN (600), SKIP_NEG=1, SKIP_EXTRA=1, NEG_ONLY=1, RUN_TIMEOUT (s, 900).
+# Env: HEIGHTS (stack height:die Gb list of the extra configurations, default "4:8 12:16 16:32"), RATES (default "48 52 56 60 64 68 72 76 80"), NTXN (default 1500), NEG_RULES, NEG_NTXN (600), SKIP_NEG=1, SKIP_EXTRA=1, NEG_ONLY=1, RUN_TIMEOUT (s, 900).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1
@@ -66,7 +66,7 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     d=$S/r80_feat4
     if build "$d" 80 -f "--wdbi --rdbi --wpar --rpar --pl 4 --capar --md --sevr"; then run_pass "8.0 Gb/s DBI + parity (PL 4) + CA parity + ECC pins + SEV" "$d"; else echo "feat4: BUILD FAILED (see $d.build.log)"; fail=1; fi
     # other stack heights: 4-high (one SID), 12-high (three SIDs), 16-high (four SIDs, 32 Gb dies)
-    for cfg in "4:8" "12:16" "16:32"; do
+    for cfg in ${HEIGHTS:-"4:8" "12:16" "16:32"}; do
       h=${cfg%%:*}; dg=${cfg##*:}
       d=$S/r64_h$h
       if build "$d" 64 -s "$h" -d "$dg"; then run_pass "6.4 Gb/s ${h}-high ${dg} Gb dies" "$d"; else echo "h$h: BUILD FAILED (see $d.build.log)"; fail=1; fi

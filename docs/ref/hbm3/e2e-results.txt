@@ -1,0 +1,39 @@
+rate 4.8 Gb/s: HBM3: PASS (5936 beats checked, 760 writes, 742 reads, 52 REFab, 1728 REFpb, 101 power-downs, 67 self refreshes, 164 MRS, 814 slots); HBM3 VIOLATIONS: 0; detected errors == injected (CA_PARITY 0 DATA_PARITY 0)
+rate 5.2 Gb/s: HBM3: PASS (6240 beats checked, 722 writes, 780 reads, 52 REFab, 1472 REFpb, 97 power-downs, 64 self refreshes, 158 MRS, 780 slots); HBM3 VIOLATIONS: 0; detected errors == injected (CA_PARITY 0 DATA_PARITY 0)
+rate 5.6 Gb/s: HBM3: PASS (6008 beats checked, 750 writes, 751 reads, 72 REFab, 960 REFpb, 101 power-downs, 67 self refreshes, 160 MRS, 812 slots); HBM3 VIOLATIONS: 0; detected errors == injected (CA_PARITY 0 DATA_PARITY 0)
+rate 6.4 Gb/s: HBM3: PASS (6000 beats checked, 750 writes, 750 reads, 66 REFab, 960 REFpb, 96 power-downs, 64 self refreshes, 158 MRS, 792 slots); HBM3 VIOLATIONS: 0; detected errors == injected (CA_PARITY 0 DATA_PARITY 0)
+rate 8.0 Gb/s: HBM3: PASS (6096 beats checked, 741 writes, 762 reads, 74 REFab, 576 REFpb, 101 power-downs, 67 self refreshes, 166 MRS, 815 slots); HBM3 VIOLATIONS: 0; detected errors == injected (CA_PARITY 0 DATA_PARITY 0)
+6.4 Gb/s DBI + parity (PL 2) + CA parity + ECC pins + SEV: HBM3: PASS (12160 beats checked, 740 writes, 760 reads, 62 REFab, 1216 REFpb, 100 power-downs, 66 self refreshes, 162 MRS, 815 slots); HBM3 VIOLATIONS: 0; detected errors 
+8.0 Gb/s DBI + parity (PL 4) + CA parity + ECC pins + SEV: HBM3: PASS (12032 beats checked, 751 writes, 752 reads, 74 REFab, 704 REFpb, 102 power-downs, 68 self refreshes, 166 MRS, 822 slots); HBM3 VIOLATIONS: 0; detected errors =
+6.4 Gb/s 16-high 32 Gb dies: HBM3: PASS (5872 beats checked, 766 writes, 734 reads, 56 REFab, 2944 REFpb, 100 power-downs, 66 self refreshes, 166 MRS, 815 slots); HBM3 VIOLATIONS: 0; detected errors == injected (CA_PARITY 0 DATA_P
+7.2 Gb/s PL 1, WL 8, RL 22: HBM3: PASS (12000 beats checked, 750 writes, 750 reads, 66 REFab, 960 REFpb, 96 power-downs, 64 self refreshes, 158 MRS, 792 slots); HBM3 VIOLATIONS: 0; detected errors == injected (CA_PARITY 0 DATA_PAR
+negative controller NEG=1 tRCDRD: reported exactly tRCDRD (device):
+negative controller NEG=2 tRCDWR: reported exactly tRCDWR (device):
+negative controller NEG=3 tRAS: reported exactly tRAS (device):
+negative controller NEG=4 tRTP: reported exactly tRTP (device):
+negative controller NEG=5 tWR: reported exactly tWR (device):
+negative controller NEG=6 tRP: reported exactly tRP (device):
+negative controller NEG=7 tRC: reported exactly tRC (device):
+negative controller NEG=8 tDAL: reported exactly tDAL (device):
+negative controller NEG=9 tRRDL: reported exactly tRRDL (device):
+negative controller NEG=10 tRRDS: reported exactly tRRDS (device):
+negative controller NEG=11 tFAW: reported exactly tFAW (device):
+negative controller NEG=12 tCCDL: reported exactly tCCDL (device):
+negative controller NEG=13 tCCDS: reported exactly tCCDS (device):
+negative controller NEG=14 tCCDR: reported exactly tCCDR (device):
+negative controller NEG=15 tWTRL: reported exactly tWTRL (device):
+negative controller NEG=16 tWTRS: reported exactly tWTRS (device):
+negative controller NEG=17 tRTW: reported exactly tRTW (device):
+negative controller NEG=18 tPPD: reported exactly tPPD (device):
+negative controller NEG=19 tRFCab: reported exactly tRFCab (device):
+negative controller NEG=20 tRFCpb: reported exactly tRFCpb (device):
+negative controller NEG=21 tRREFD: reported exactly tRREFD (device):
+negative controller NEG=22 tMRD: reported exactly tMRD (device):
+negative controller NEG=23 tMOD: reported exactly tMOD (device):
+negative controller NEG=24 tPD: reported exactly tPD (device):
+negative controller NEG=25 tXP: reported exactly tXP (device):
+negative controller NEG=26 tCKSR: reported exactly tCKSR (device):
+negative controller NEG=27 tXS: reported exactly tXS (device):
+negative controller NEG=28 tCKPDE: reported exactly tCKPDE (device):
+negative controller NEG=29 tCKPDX: reported exactly tCKPDX (device):
+done 0

@@ -35,6 +35,11 @@ mod imp {
     }
 
     pub fn mark() {
+        // once: the hooks sit on per-clock paths
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         if let Ok(p) = std::env::var("SD_MUTATE_MARK") {
             let _ = std::fs::write(p, b"1");
         }

@@ -28,11 +28,17 @@ pub struct CardTiming {
     /// SPI mode: filler bytes before the R1 and before a read data token.
     pub spi_ncr: u32,
     pub spi_nac: u32,
+    /// SPI mode: filler bytes between the stop tran token and the start of the busy tokens (NBR 0 to 1).
+    pub spi_nbr: u32,
+    /// Stimulus: start the read data this many clocks after the command end bit (before the response has ended); the NAC boundary.
+    pub nac_early: Option<u32>,
+    /// Stimulus: data bits still sent after the end bit of a CMD12 that stops a read (2 = the manual's "two clocks").
+    pub stop_keep: usize,
 }
 
 impl Default for CardTiming {
     fn default() -> CardTiming {
-        CardTiming { tco: 3_000, ncr: 4, nac: 4, spi_ncr: 1, spi_nac: 1 }
+        CardTiming { tco: 3_000, ncr: 4, nac: 4, spi_ncr: 1, spi_nac: 1, spi_nbr: 0, nac_early: None, stop_keep: 2 }
     }
 }
 
@@ -320,7 +326,7 @@ impl Card {
             match self.core.st {
                 super::cmds::State::Data => {
                     if self.fault != Fault::IgnoreStop {
-                        self.dat_q.truncate(2);
+                        self.dat_q.truncate(self.timing.stop_keep);
                     }
                     self.rd_active = false;
                     self.rd_early = false;
@@ -408,8 +414,9 @@ impl Card {
         } else {
             self.timing.ncr
         };
-        self.cmd_q.push_back(None);
-        self.cmd_q.push_back(None);
+        for _ in 0..ncr.min(2) {
+            self.cmd_q.push_back(None);
+        }
         for _ in 2..ncr {
             self.cmd_q.push_back(Some(true));
         }
@@ -427,6 +434,9 @@ impl Card {
                 if self.fault == Fault::NacShort {
                     self.rd_early = true;
                     self.rd_gap = 1;
+                } else if let Some(g) = self.timing.nac_early {
+                    self.rd_early = true;
+                    self.rd_gap = g;
                 } else {
                     self.rd_early = false;
                     self.rd_gap = self.timing.nac;
@@ -776,8 +786,8 @@ impl Card {
                     }
                     0xfd if multi => {
                         let busy = self.core.spi_stop_tran();
-                        if self.hit(Fault::SpiNbrLate) {
-                            self.push_byte(0xff);
+                        let stuff = if self.hit(Fault::SpiNbrLate) { 2 } else { self.timing.spi_nbr };
+                        for _ in 0..stuff {
                             self.push_byte(0xff);
                         }
                         self.busy_pending = Some(if self.hit(Fault::SpiBusyForever) { u32::MAX / 2 } else { busy });

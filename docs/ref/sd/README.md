@@ -105,3 +105,7 @@ does not model the card's memory: payload content is not checked, only framing, 
   `ONLY:<rule>` (the rule of the fault appears, no other rule does, except the cascades listed in `tools/periph/sd_negs.txt`), never a time-out. The table is
   generated from the Rust fault list by `crates/periph/tests/sd_rules.rs`.
 * **Time contract**: the models are exact at multiples of 1 ns; the testbench's `wake` clock has edges every 1 ns (see `crates/periph-carc/README.md`).
+
+## Mutation
+
+`mutation-report.md` (109 of 113 mutants killed, the 4 survivors explained; `tools/sd/mutate.sh`), exact-boundary tests `crates/periph/tests/sd_bounds.rs`.

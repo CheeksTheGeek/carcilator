@@ -39,6 +39,10 @@ pub struct HostCfg {
     pub fault_after: u32,
     /// Stimulus (not a fault under test): send the command with this number (0-based) with a wrong CRC7.
     pub bad_crc_at: Option<u32>,
+    /// Stimulus: stop the clock this many clocks (+2) after every response (the clock-stop boundary of the 8 trailing clocks).
+    pub clk_stop: Option<u32>,
+    /// Stimulus: the clock's (high, low) time in ps while the data transfer clock (`true`) or the identification clock (`false`) runs.
+    pub clk_override: Option<(Ps, Ps, bool)>,
 }
 
 impl Default for HostCfg {
@@ -57,6 +61,8 @@ impl Default for HostCfg {
             busy_timeout: 2_000_000,
             fault_after: 8,
             bad_crc_at: None,
+            clk_stop: None,
+            clk_override: None,
         }
     }
 }
@@ -353,6 +359,11 @@ impl Host {
     }
 
     fn high_ps(&self) -> Ps {
+        if let Some((hi, _, fast)) = self.cfg.clk_override
+            && fast == self.fast
+        {
+            return hi;
+        }
         let p = self.period();
         match self.fault {
             Fault::ClkHighShort => 8_000,
@@ -363,6 +374,11 @@ impl Host {
     }
 
     fn low_ps(&self) -> Ps {
+        if let Some((_, lo, fast)) = self.cfg.clk_override
+            && fast == self.fast
+        {
+            return lo;
+        }
         let p = self.period();
         let l = match self.fault {
             Fault::ClkHighShort => p - 8_000,
@@ -780,6 +796,8 @@ impl Host {
     fn after_resp(&mut self, mut cur: Cur) {
         if self.hit(Fault::ClockStop) {
             self.stop_in = Some(3);
+        } else if let Some(n) = self.cfg.clk_stop {
+            self.stop_in = Some(n);
         }
         match cur.step.clone() {
             Step::Read { .. } if !cur.out.timeout => {

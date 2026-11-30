@@ -304,6 +304,18 @@ fn mode_register_legality_matrix() {
     assert_eq!(chk(10, 0x08), Some(Rule::mr_reserved));
 }
 
+/// tXSMRSF (SRX to MRS after a frequency change, vendor) is always below tXS, which also gates that MRS: it can never be the binding limit.
+#[test]
+fn txsmrsf_is_dominated_by_txs() {
+    for stack in Stack::ALL {
+        for rate in [4800u32, 5200, 5600, 6000, 6400, 6800, 7200, 7600, 8000] {
+            let c = cfg_of(stack, rate);
+            let t = Timings::resolve(&c, c.tck_fs);
+            assert!(t.txsmrsf < t.txs, "{stack:?} {rate}: tXSMRSF {} >= tXS {}", t.txsmrsf, t.txs);
+        }
+    }
+}
+
 /// The lattice argument of docs/ref/hbm4/mutation-report.md: ACT, REF, RD, WR, MRS, PDE and PDX start only on RISING edges, so the distance
 /// between two of them is an even number of half clocks, and a limit of an even number of half clocks cannot be undershot by one half clock.
 /// Every spacing limit in that class is even at every data rate and stack (a limit that can be odd, those with PRE on a falling edge, is not

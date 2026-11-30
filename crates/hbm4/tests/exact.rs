@@ -196,6 +196,32 @@ fn twdqs_high_time_upper_bound() {
     assert!(!v.is_empty() && v.iter().all(|r| *r == "tWDQS"), "{v:?}");
 }
 
+// ------------------------------------------------------------------ where each spacing is measured (the lattice argument of the mutation report)
+/// ACT, REF and PRE are measured from their own slot to the slot of the next one (an even distance for two rising-edge commands); a
+/// column command, MRS, PDE and SRE are decoded in their SECOND slot, one half clock later: the model's `have` for a column pair one tCCDL apart
+/// is `tCCDL + 1` and for a pair `tCCDL - 2` apart `tCCDL - 1`. A limit of an even number of half clocks (pinned by `kat`) therefore cannot be
+/// undershot by one half clock, and `+1` / `-1` of such a limit is invisible on the side the mutation report lists as equivalent.
+#[test]
+fn spacing_measurement_points() {
+    let mut c = xctx(TCK);
+    c.act(2, 0, 0);
+    c.act(2 + c.t.trrds, 0, 8);
+    let r = even(2 + c.t.trrds + c.t.trcdrd);
+    c.rd(r, 0, 0, false);
+    c.rd(r + c.t.tccdl - 2, 0, 1, false);
+    let v = c.violations_after(r + c.t.tccdl + 100);
+    let want = format!("RD to RD same bank group: {} half-clocks < {}", c.t.tccdl - 1, c.t.tccdl);
+    assert!(v.iter().any(|m| m.contains(&want)), "column pair: {v:?} lacks {want}");
+
+    let mut c = xctx(TCK);
+    c.act(2, 0, 3);
+    c.prepb(even(2 + c.t.tras), 0, 3);
+    c.act(2 + c.t.trc - 2, 0, 3);
+    let v = c.violations_after(2 + c.t.trc + 100);
+    let want = format!("ACT to ACT same bank: {} half-clocks < {}", c.t.trc - 2, c.t.trc);
+    assert!(v.iter().any(|m| m.contains(&want)), "ACT pair: {v:?} lacks {want}");
+}
+
 // ------------------------------------------------------------------ RAA counters after a long self refresh (tRAASRF)
 fn raa_after_sr(d: i64) -> (u32, Vec<&'static str>) {
     let mut c = xctx(TCK);

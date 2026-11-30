@@ -149,6 +149,11 @@ impl Ctx {
         self.h.run_to_hc(end);
         self.h.viol.iter().map(|v| v.rule.name()).collect()
     }
+    /// Run until offset `o` and return the violations as text.
+    pub fn violations_after(&mut self, o: u64) -> Vec<String> {
+        self.finish(o);
+        self.violations()
+    }
     pub fn violations(&self) -> Vec<String> {
         self.h.viol.iter().map(|v| v.to_string()).collect()
     }

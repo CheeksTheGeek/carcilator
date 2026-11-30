@@ -202,7 +202,7 @@ DLP fields and lets `LaneEncoder` / `LaneDecoder` (or the stripe / scrambler of 
 
 ### Lane checker and PIPE
 
-`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 37 rules in [`rules.md`](rules.md), each with a citation and
+`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 38 rules in [`rules.md`](rules.md), each with a citation and
 a negative test that must raise exactly its own id; `SpecNode::enable_check()` runs them on a node's transmit pins (`b2b --spec --check`).
 `pipeblk.rs`: PIPE Rev 7.1 block mode on the 32-bit original-PIPE data path (`StartBlock`, `SyncHeader`, words of four symbols, idle words as
 `ElecIdle`), `WordChecker` with `PIPE-BLK-02a..d`; `crates/pcie-pipe/tests/block.rs` runs Gen3 / Gen4 / Gen5 links over PIPE words
@@ -219,6 +219,12 @@ precode request versus the TS1 "Transmitter Precoding On" bit, Modified TS / alt
 nodes train from Detect through Gen1 L0 to Gen3 / 4 / 5 / 6 L0 with the lane checker watching every training ordered set. `FlitPort` lets a
 flit layer (`crates/pcie-flit-phy::NodePort`, over `pcie-flit`) carry real flits on a trained link: in 128b/130b Flit Mode (Data Blocks, SDS
 then Control SKP order) and in 64 GT/s 1b/1b with the Control SKP PHY payload of Table 4-55 (`flit::SkpPayload`).
+
+x12 (Base 5.0 4.2.4.11 p.310): Base 6.0 4.2.5.11 p.441 lists "1, 2, 4, 8, or 16 Lanes" and no longer x12 / x32 (it is gone from the 6.0 Link Width
+encodings too), so x12 is a pre-6.0 width: `Cfg::x12` lets `TrainNode` take 12 lanes (non-flit, up to 32.0 GT/s; the flit tables, `stripe` and the
+64.0 GT/s checker stay at 1, 2, 4, 8, 16) and the lane checker flags a x12 wire with `PHY-WID-01` unless it was told it checks a pre-6.0 Link
+(`Checker128::allow_x12`, which `TrainNode` sets for its own x12 nodes). Two x12 nodes train through every non-flit rate (test
+`x12_links_train_through_every_non_flit_rate`).
 
 PIPE: `crates/pcie-pipe/src/phy.rs` has a block-mode PHY (`Partner::Spec`, `Phy::with_node`; TxStartBlock / SyncHeader, RxStartBlock /
 SyncHeader, the 8.27 TxDataValid / RxDataValid gap), `blockmac.rs` is the Rust reference MAC (reaches L0 at Gen3 / 4 / 5 against the

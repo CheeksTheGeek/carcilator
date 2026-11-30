@@ -223,6 +223,9 @@ pub struct Cfg {
     /// Modified TS training control (Table 4-27 symbol 5 bits 0, 1): Equalization Bypass to Highest NRZ Rate Support, No Equalization Needed.
     pub mod_bypass: bool,
     pub mod_noeq: bool,
+    /// A x12 Link (Base 5.0 and earlier only: Base 6.0 4.2.5.11 p.441 lists x1, x2, x4, x8, x16; 5.0 4.2.4.11 p.310 adds x12 and x32). Non-flit,
+    /// up to 32.0 GT/s; [`TrainNode`](super::trainnode::TrainNode) refuses 12 lanes without it.
+    pub x12: bool,
 }
 
 impl Cfg {
@@ -244,6 +247,7 @@ impl Cfg {
             sris: false,
             mod_bypass: false,
             mod_noeq: false,
+            x12: false,
         }
     }
 }

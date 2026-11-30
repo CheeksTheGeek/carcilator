@@ -266,6 +266,7 @@ pub trait FlitPort {
 pub struct TrainNode {
     pub core: Ltssm,
     w: usize,
+    x12: bool,
     clock: u64,
     // ---- transmit
     txq: VecDeque<(Row, bool)>,
@@ -327,9 +328,10 @@ enum R1 {
 impl TrainNode {
     pub fn new(cfg: Cfg) -> TrainNode {
         let w = cfg.lanes;
-        assert!((1..=16).contains(&w) && matches!(w, 1 | 2 | 4 | 8 | 16), "lane count {w}");
+        assert!(matches!(w, 1 | 2 | 4 | 8 | 16) || (w == 12 && cfg.x12 && cfg.max_rate <= 4 && !cfg.flit), "lane count {w}: x12 is a Base 5.0 width (6.0 4.2.5.11 p.441), non-flit, up to 32.0 GT/s, and needs Cfg::x12");
         let core = Ltssm::new(cfg);
         let mut n = TrainNode {
+            x12: w == 12,
             core,
             w,
             clock: 0,
@@ -1105,7 +1107,7 @@ impl TrainNode {
     }
 
     fn check(&mut self, row: &Row, ei: bool) {
-        let (rate, w) = (self.rate, self.w);
+        let (rate, w, x12) = (self.rate, self.w, self.x12);
         let (pre, flit) = (self.core.tx_precode, self.core.flit());
         let Some(c) = &mut self.chk else { return };
         if ei {
@@ -1129,7 +1131,8 @@ impl TrainNode {
                         c.blocks += old.blocks;
                         c.flits += old.flits;
                     }
-                    c.c128 = Some((r, p, Checker128::new(w, r, p).with_flit(flit)));
+                    let k = Checker128::new(w, r, p).with_flit(flit);
+                    c.c128 = Some((r, p, if x12 { k.allow_x12() } else { k }));
                 }
                 c.c128.as_mut().unwrap().2.clock(row);
             }
@@ -1191,6 +1194,8 @@ mod tests {
         let (mut cd, mut cu) = (Cfg::new(Role::Dsp, lanes, max_rate), Cfg::new(Role::Usp, lanes, max_rate));
         cd.precode_req = precode;
         cu.precode_req = precode;
+        cd.x12 = lanes == 12;
+        cu.x12 = lanes == 12;
         let mut d = TrainNode::new(cd);
         let mut u = TrainNode::new(cu);
         d.request_speed(target);
@@ -1248,6 +1253,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A x12 Link (Base 5.0 4.2.4.11 p.310) trains through every non-flit rate with the 128b/130b lane checker on 12 lanes (the lane
+    /// scrambler seeds repeat modulo 8, lanes 8..11 use the seeds of lanes 0..3; 6.0 4.2.5.11 p.441 dropped the width).
+    #[test]
+    fn x12_links_train_through_every_non_flit_rate() {
+        for target in [0u8, 1, 2, 3, 4] {
+            let (d, u, ok) = bench_p(4, 12, target, 6_000_000, false, true);
+            assert!(ok, "x12 target {target}: {:?} {:?}", d.core.state(), u.core.state());
+            assert_eq!((d.core.lanes(), u.core.lanes()), (12, 12));
+            for n in [&d, &u] {
+                assert_eq!((n.core.stats.timeouts, n.core.stats.fallbacks), (0, 0), "x12 target {target}");
+                let v = n.violations();
+                assert!(v.is_empty(), "x12 target {target}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+                if target >= 2 {
+                    assert!(n.checked().1 > 100, "x12 target {target}: the checker saw no blocks");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "x12 is a Base 5.0 width")]
+    fn x12_needs_the_pre_6_0_opt_in() {
+        let _ = TrainNode::new(Cfg::new(Role::Dsp, 12, 2));
     }
 
     #[test]

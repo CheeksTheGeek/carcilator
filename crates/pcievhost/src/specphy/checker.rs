@@ -80,6 +80,7 @@ rules![
     ("PHY6-EQ-01", "Table 4-51 p.489", "At 64.0 GT/s Equalization Control 01b is carried by TS0, not TS1 (phases 0 and 1 use TS0)"),
     ("PHY6-EQ-02", "4.2.7.4.2 pp.490-502", "Equalization Control steps 00b, 01b, 10b, 11b, 00b across the TS0 / TS1 of one lane at 64.0 GT/s"),
     ("PHY6-EI-01", "4.2.5.3 p.433", "The 1b/1b stream ends with an EIOS before electrical idle"),
+    ("PHY-WID-01", "6.0 4.2.5.11 p.441; Base 5.0 4.2.4.11 p.310", "A Link is x1, x2, x4, x8 or x16 wide; x12 (and x32) exist only in Base 5.0 and earlier, so a x12 wire is flagged unless the checker was told it checks a pre-6.0 Link (`allow_x12`; the 64 GT/s checker takes widths 1, 2, 4, 8, 16 only)"),
     ("PHY6-TS-04", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding"),
     ("PHY6-TS-05", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear"),
     ("PHY6-TS-06", "Table 4-28 pp.423-424, 4.2.7.4.4 p.503", "Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear"),
@@ -198,6 +199,8 @@ pub struct Checker128 {
     flit: bool,
     flbuf: Vec<Vec<u8>>,
     saw_non_idle: bool,
+    x12_ok: bool,
+    width_checked: bool,
     pub flits: u64,
     pub violations: Vec<Violation>,
     pub blocks: u64,
@@ -225,11 +228,19 @@ impl Checker128 {
             flit: false,
             flbuf: vec![vec![]; w],
             saw_non_idle: false,
+            x12_ok: false,
+            width_checked: false,
             flits: 0,
             violations: vec![],
             blocks: 0,
             stats: OsStats::default(),
         }
+    }
+
+    /// The Link is a pre-6.0 one: x12 is a legal width (Base 5.0 4.2.4.11 p.310; Base 6.0 4.2.5.11 p.441 lists x1, x2, x4, x8, x16 only).
+    pub fn allow_x12(mut self) -> Self {
+        self.x12_ok = true;
+        self
     }
 
     /// Flit Mode negotiated: the Data Stream starts with the SDS and a Control SKP OS follows it (4.2.7.4.5).
@@ -276,6 +287,12 @@ impl Checker128 {
     /// One clock of wire pins.
     pub fn clock(&mut self, row: &Row) {
         self.clk += 1;
+        if !self.width_checked {
+            self.width_checked = true;
+            if !matches!(self.w, 1 | 2 | 4 | 8 | 16) && !(self.w == 12 && self.x12_ok) {
+                self.v("PHY-WID-01", format!("a x{} Link", self.w));
+            }
+        }
         let skp = self.rate.skp_symbol();
         for l in 0..self.w {
             let (hdr, b) = pins::unpack(row[l]);
@@ -1211,6 +1228,20 @@ mod tests {
                 assert!(c.blocks > 50 && a.stats.tx_skp > 3);
             }
         }
+    }
+
+    #[test]
+    fn neg_phy_wid_01_x12_is_not_a_6_0_width() {
+        let row = [0u16; 16];
+        let mut c = Checker128::new(12, Rate::G3, false);
+        c.clock(&row);
+        only(&c, "PHY-WID-01");
+        let mut c = Checker128::new(12, Rate::G3, false).allow_x12();
+        c.clock(&row);
+        assert!(c.violations.is_empty());
+        let mut c = Checker128::new(3, Rate::G3, false).allow_x12();
+        c.clock(&row);
+        only(&c, "PHY-WID-01");
     }
 
     #[test]

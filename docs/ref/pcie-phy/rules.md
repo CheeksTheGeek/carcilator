@@ -60,6 +60,7 @@ and assert zero violations.
 | PHY6-TS-03 | 4.2.3.1.2 p.343 | The scrambled symbols of a TS0 use only the NRZ levels 0 and 3 (units 00b and 10b) |
 | PHY6-EQ-01 | Table 4-51 p.489 | At 64.0 GT/s Equalization Control 01b is carried by TS0, not TS1 (phases 0 and 1 use TS0) |
 | PHY6-EQ-02 | 4.2.7.4.2 pp.490-502 | Equalization Control steps 00b, 01b, 10b, 11b, 00b across the TS0 / TS1 of one lane at 64.0 GT/s |
+| PHY-WID-01 | 6.0 4.2.5.11 p.441; Base 5.0 4.2.4.11 p.310 | A Link is x1, x2, x4, x8 or x16 wide; x12 (and x32) exist only in Base 5.0 and earlier, so a x12 wire is flagged unless the checker was told it checks a pre-6.0 Link (`allow_x12`; the 64 GT/s checker takes widths 1, 2, 4, 8, 16 only) |
 | PHY6-EI-01 | 4.2.5.3 p.433 | The 1b/1b stream ends with an EIOS before electrical idle |
 | PHY6-TS-04 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding |
 | PHY6-TS-05 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear |

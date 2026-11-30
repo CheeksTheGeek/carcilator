@@ -55,6 +55,11 @@ Consequences recorded in the catalogues:
 2. DFI 5.2 and 6.0.1 are not interchangeable at the signal level: the two ratio signals start at 5.2, `dfi_cmdaddr` (one command-and-address bus
    with a phase index) exists only in 6.0.1 (5.x carries command and address on `dfi_address`, `dfi_ras_n` ... ), `dfi_cmd_en` and `dfi_sleep` only in 6.0.1.
    `crates/dfi` is a 6.0.1 checker; its `versions` column says which of its rules also hold in 5.0-5.2 (read from the same tables).
+   WCK: Table 34 note b says the `dfi_wck_toggle` encoding of LPDDR5 with a 2:1 WCK:CK ratio **changed between DFI 5.x and 6.x**; an MC and PHY of different
+   revisions must not be mixed. The checker never interprets the toggle code (DFI6-WCK-* use only `dfi_wck_en`).
+   The PHY error interface is `dfi_error` / `dfi_error_info` / `terror_resp` up to 5.2 and `dfi_phy_error` / `dfi_phy_error_info` / `tphyerror_resp` in 6.0.1 (no checkable
+   rule: the delay is measured from the transaction that caused the error). The MC to PHY message interface (`dfi_ctrlmsg_req`, `_ack`, `_data`, `tctrlmsg_resp`,
+   `tctrlmsg_max`) is in 5.0 and later; the PHY managed interface (renamed from "PHY master", `dfi_phymstr_*` -> `dfi_phymngd_*`) in 5.2 and later.
 3. DDR4-specific rules (CMD-1, CMD-2, PAR-1, ALERT-1, ERR-1, and every rule that uses `dfi_cid`, `dfi_parity_in`, `dfi_alert_n`) hold for the revisions that
    list DDR4: 3.0-5.2 (6.0.1 removed DDR4).
 

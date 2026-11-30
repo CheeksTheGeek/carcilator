@@ -3,18 +3,18 @@
 # DFI 5.x / 6.0: the generic `dfi` crate and how a device PHY attaches
 
 Scope: DDR5, LPDDR5, LPDDR6 (other agents build those device crates; no PHY is built here). DDR4 stays in `crates/ddr4-dfi` against DFI 4.0
-(docs/ref/dfi/rules.md). The generic layer is `crates/dfi`, specified by DFI 6.0.1 (docs/ref/dfi/rules-dfi6.md, 45 rules, each with a negative run).
+(docs/ref/dfi/rules.md). The generic layer is `crates/dfi`, specified by DFI 6.0.1 (docs/ref/dfi/rules-dfi6.md, 55 rules, each with a negative run, and the DFI revisions each rule holds in: docs/ref/dfi/versions.md).
 
 ## What `crates/dfi` contains
 
 | module | content |
 |---|---|
-| `signals` | the interface definitions of Tables 25, 28, 31, 34, 36, 39, 42: name, direction, group, phasing (command / data / none), width term, table, memory types the signal exists for (the `dfi_wck_*` group exists for LPDDR5 / LPDDR6 only) |
+| `signals` | the interface definitions of Tables 25, 28, 31, 34, 36, 39, 42, 44 (PHY managed), 47 (MC to PHY message), 49 (PHY error): name, direction, group, phasing (command / data / none), width term, table, memory types the signal exists for (the `dfi_wck_*` group exists for LPDDR5 / LPDDR6 only) |
 | `mem` | `MemType` (DDR5 with / without RCD, LPDDR5, LPDDR6 DDR / SDR command mode): command length in clocks (T54), the timing reference clock of a command, `dfi_cmdaddr` width |
 | `ratio` | the 3-bit ratio encoding of T36 (1:1, 1:2, 1:4, 1:8, 1:3, 1:6), phases per DFI clock, `lcm` |
 | `types` | one `McCycle` / `PhyCycle` per DFI clock (the `_pN` / `_wN` signals are arrays), `Timing`, `LinkCfg` |
 | `check` | `Checker`: protocol checker generic over the memory type, `Classifier` trait |
-| `rules` | registry of the 45 rule IDs (`DFI6-<group>-<n>`) |
+| `rules` | registry of the 55 rule IDs (`DFI6-<group>-<n>`), each with the DFI revisions that carry it (`vers`, docs/ref/dfi/versions.md) |
 
 Separate command and data ratios (DFI 5.2 and later) are the base case: the checker places command phase `p` of cycle `n` at tick `n*L + p*L/Rc` and
 data phase `q` at `n*L + q*L/Rd` with `L = lcm(Rc, Rd)`; a data-clock parameter is `L/Rd` ticks. LPDDR5 1:4 data with a 1:1 command ratio, DDR5 1:2 and
@@ -40,8 +40,7 @@ last word, so `tphy_wrlat` / `trddata_en` are measured from the clock of CMD2 (C
    in the catalogue and a negative run; the generic registry is not edited by them.
 5. **Composed vs fast.** As in `ddr4-dfi`: the PHY has a composed path (DFI cycles to pin events) and a DFI-level fast memory; both run under the same
    checker, and the differential test compares their results. The checker only sees DFI, so it is shared.
-6. **Gaps to close when the device crates exist** (listed in rules-dfi6.md): HBM4 and MRDIMM mux mode, `dfi_cmd_en` / `tphy_cmd_en`, CS geardown, the PHY
-   managed, MC to PHY message and error interfaces, multi-channel (sub-channel) replication of the interfaces (s3.14).
+6. **Gaps** (listed in rules-dfi6.md): HBM4 and MRDIMM mux mode, CS geardown, the error interface rules, multi-channel replication of the interfaces (s3.14), WCK timing parameters.
 
 ## Relation to the DDR4 layer
 

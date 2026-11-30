@@ -21,6 +21,9 @@ pub enum Group {
     Status,
     LowPower,
     Update,
+    PhyManaged,
+    Message,
+    Error,
 }
 
 /// Which clock the `_pN` / `_wN` replication follows (Table 2): command clock phases, data clock phases or none (one signal per DFI clock).
@@ -58,7 +61,7 @@ macro_rules! sig {
     };
 }
 
-/// All signals, in table order (Tables 25, 28, 31, 34, 36, 39, 42).
+/// All signals, in table order (Tables 25, 28, 31, 34, 36, 39, 42, 44, 47, 49).
 pub fn signal_defs() -> &'static [SigDef] {
     const DEFS: &[SigDef] = &[
         sig!("dfi_2n_mode", Mc, Command, Command, "1 bit", 25),
@@ -109,6 +112,17 @@ pub fn signal_defs() -> &'static [SigDef] {
         sig!("dfi_phyupd_ack", Mc, Update, None, "1 bit", 42),
         sig!("dfi_phyupd_req", Phy, Update, None, "1 bit", 42),
         sig!("dfi_phyupd_type", Phy, Update, None, "2 bits", 42),
+        sig!("dfi_phymngd_ack", Mc, PhyManaged, None, "1 bit", 44),
+        sig!("dfi_phymngd_cs_state", Phy, PhyManaged, None, "DFI Chip Select Width", 44),
+        sig!("dfi_phymngd_req", Phy, PhyManaged, None, "1 bit", 44),
+        sig!("dfi_phymngd_state_sel", Phy, PhyManaged, None, "1 bit", 44),
+        sig!("dfi_phymngd_type", Phy, PhyManaged, None, "2 bits", 44),
+        sig!("dfi_ctrlmsg", Mc, Message, None, "8 bits", 47),
+        sig!("dfi_ctrlmsg_ack", Phy, Message, None, "1 bit", 47),
+        sig!("dfi_ctrlmsg_data", Mc, Message, None, "16 bits", 47),
+        sig!("dfi_ctrlmsg_req", Mc, Message, None, "1 bit", 47),
+        sig!("dfi_phy_error", Phy, Error, None, "DFI Error Width", 49),
+        sig!("dfi_phy_error_info", Phy, Error, None, "DFI Error Width x 4", 49),
     ];
     DEFS
 }

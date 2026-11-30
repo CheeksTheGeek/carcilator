@@ -34,9 +34,11 @@ pub const RULES: &[RuleInfo] = &[
     r!("DFI6-INIT-5", P, "2.1.1-6.0.1", "dfi_init_complete re-asserted while dfi_init_start is still asserted"),
     r!("DFI6-INIT-6", P, "2.1.1-6.0.1*", "dfi_init_complete later than tinit_complete (tsleep_complete) after dfi_init_start de-asserted"),
     r!("DFI6-INIT-7", C, "4.0-6.0.1", "dfi_frequency, dfi_freq_fsp or a frequency ratio changed while dfi_init_start is asserted"),
+    r!("DFI6-INIT-8", C, "5.2-6.0.1", "command or data enable while dfi_init_start is asserted with dfi_init_complete (the MC did not de-assert dfi_init_start)"),
     r!("DFI6-CA-1", C, "6.0.1", "a command started inside the clocks of the previous command"),
     r!("DFI6-CA-2", C, "6.0.1", "DDR5 2N mode without RCD: command / address not held for the second clock"),
     r!("DFI6-CA-3", C, "6.0.1", "DDR5 2N mode with RCD: dfi_cmdaddr[13:7] is not a replica of dfi_cmdaddr[6:0]"),
+    r!("DFI6-CMDEN-1", C, "6.0.1", "command clock without dfi_cmd_en tphy_cmd_en command clocks earlier"),
     r!("DFI6-WR-1", C, "5.2-6.0.1", "dfi_wrdata_en not exactly tphy_wrlat data clocks after the WRITE command"),
     r!("DFI6-WR-2", C, "5.2-6.0.1", "dfi_wrdata_en without a pending WRITE command"),
     r!("DFI6-WR-3", C, "5.2-6.0.1", "dfi_wrdata_en does not last dfirw_length data clocks"),
@@ -47,6 +49,7 @@ pub const RULES: &[RuleInfo] = &[
     r!("DFI6-RD-4", P, "5.2-6.0.1", "dfi_rddata_valid later than tphy_rdlat data clocks after dfi_rddata_en"),
     r!("DFI6-RD-5", P, "5.2-6.0.1", "dfi_rddata_valid without a matching dfi_rddata_en"),
     r!("DFI6-RD-6", C, "5.2-6.0.1", "dfi_rddata_cs does not select the rank of the READ during dfi_rddata_en"),
+    r!("DFI6-RD-7", P, "5.2-6.0.1", "valid read data words of a clock are not the cyclic run that starts at the word pointer"),
     r!("DFI6-WCK-1", C, "5.0-6.0.1", "dfi_wck_en asserted on a memory type without WCK"),
     r!("DFI6-WCK-2", C, "6.0.1", "dfi_wck_en asserted while the DFI changes ownership (initialization, update)"),
     r!("DFI6-WCK-3", C, "6.0.1", "data enable without dfi_wck_en"),
@@ -72,6 +75,13 @@ pub const RULES: &[RuleInfo] = &[
     r!("DFI6-UPD-4", C, "5.0-6.0.1*", "dfi_ctrlupd_req asserted longer than tctrlupd_max"),
     r!("DFI6-UPD-5", C, "5.0-6.0.1*", "dfi_phyupd_ack later than tphyupd_resp after dfi_phyupd_req"),
     r!("DFI6-UPD-6", C, "5.0-6.0.1*", "command or data enable while dfi_phyupd_ack is asserted"),
+    r!("DFI6-PHM-1", C, "5.2-6.0.1*", "dfi_phymngd_ack later than tphymngd_resp after dfi_phymngd_req"),
+    r!("DFI6-PHM-2", P, "5.2-6.0.1", "dfi_phymngd_type, state_sel or cs_state changed while dfi_phymngd_req is asserted"),
+    r!("DFI6-PHM-3", P, "5.2-6.0.1", "dfi_phymngd_req still asserted tphymngd_typeX clocks after dfi_phymngd_ack"),
+    r!("DFI6-PHM-4", C, "5.2-6.0.1", "command other than refresh or data enable while dfi_phymngd_ack is asserted"),
+    r!("DFI6-MSG-1", P, "5.0-6.0.1", "dfi_ctrlmsg_ack later than tctrlmsg_resp after dfi_ctrlmsg_req"),
+    r!("DFI6-MSG-2", C, "5.0-6.0.1", "dfi_ctrlmsg_req withdrawn while dfi_ctrlmsg_ack is asserted"),
+    r!("DFI6-MSG-3", P, "5.0-6.0.1", "dfi_ctrlmsg_ack asserted longer than tctrlmsg_max"),
 ];
 
 /// Is `id` a registered rule?

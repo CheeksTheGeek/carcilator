@@ -31,6 +31,8 @@ struct Build {
     start_k: u64,
     cs: u32,
     words: Vec<u32>,
+    /// `dfi_phymngd_ack` was asserted when the command started.
+    phm: bool,
 }
 
 struct Pend {
@@ -117,6 +119,28 @@ impl Lp {
     }
 }
 
+/// The PHY managed handshake (Table 44, 45).
+#[derive(Default)]
+struct Phm {
+    req_prev: bool,
+    ack_prev: bool,
+    /// Clock of the rising request, and whether an exception of Table 45 applies.
+    wait: Option<(u64, bool)>,
+    /// The values of type / state_sel / cs_state when the request rose.
+    held: (u8, bool, u32),
+    /// Clock of the rising acknowledge and its type.
+    acked: Option<(u64, u8)>,
+}
+
+/// The MC to PHY message handshake (Table 47, 48).
+#[derive(Default)]
+struct Msg {
+    req_prev: bool,
+    ack_prev: bool,
+    req_at: u64,
+    ack_at: u64,
+}
+
 #[derive(Default)]
 struct Init {
     complete_prev: bool,
@@ -149,6 +173,13 @@ pub struct Checker {
     rd_run: Run,
     rd_en_q: VecDeque<u64>,
     init: Init,
+    phm: Phm,
+    msg: Msg,
+    /// `dfi_cmd_en` of every command clock so far (the last `tphy_cmd_en + 1` are kept).
+    en_hist: VecDeque<bool>,
+    /// Read data word pointer (s4.8.4) and the previous values of the four signals that reset it.
+    rd_ptr: usize,
+    rst_prev: [bool; 4],
     lpc: Lp,
     lpd: Lp,
     cu_len: u32,
@@ -190,6 +221,11 @@ impl Checker {
             rd_run: Run::default(),
             rd_en_q: VecDeque::new(),
             init: Init::default(),
+            phm: Phm::default(),
+            msg: Msg::default(),
+            en_hist: VecDeque::new(),
+            rd_ptr: 0,
+            rst_prev: [false; 4],
             lpc: Lp::new(["DFI6-LPC-1", "DFI6-LPC-2", "DFI6-LPC-3", "DFI6-LPC-4", "DFI6-LPC-5", "DFI6-LPC-6", "DFI6-LPC-7", "DFI6-LPC-8"]),
             lpd: Lp::new(["DFI6-LPD-1", "DFI6-LPD-2", "DFI6-LPD-3", "DFI6-LPD-4", "DFI6-LPD-5", "DFI6-LPD-6", "DFI6-LPD-7", "DFI6-LPD-8"]),
             cu_len: 0,
@@ -223,6 +259,11 @@ impl Checker {
     fn busy(&mut self, mc: &McCycle, phy: &PhyCycle, command: bool, what: &str) {
         if !phy.init_complete {
             self.v("DFI6-INIT-1", format!("{what} while dfi_init_complete is low"));
+        } else if mc.init_start {
+            self.v("DFI6-INIT-8", format!("{what} while dfi_init_start is asserted with dfi_init_complete"));
+        }
+        if !command && mc.phymngd_ack {
+            self.v("DFI6-PHM-4", format!("{what} while dfi_phymngd_ack is asserted"));
         }
         if phy.ctrlupd_ack {
             self.v("DFI6-UPD-2", format!("{what} while dfi_ctrlupd_ack is asserted"));
@@ -241,8 +282,12 @@ impl Checker {
     fn finalize(&mut self, b: Build) {
         let mem = self.cfg.mem;
         self.n_cmds += 1;
-        match self.cls.classify(mem, &b.words) {
-            CmdKind::Other => {}
+        let kind = self.cls.classify(mem, &b.words);
+        if b.phm && kind != CmdKind::Refresh {
+            self.v("DFI6-PHM-4", "a command other than refresh while dfi_phymngd_ack is asserted".into());
+        }
+        match kind {
+            CmdKind::Other | CmdKind::Refresh => {}
             kind => {
                 let reft = (b.start_k + mem.cmd_ref_offset(self.cfg.two_n) as u64) * self.cc;
                 let (lat, q) = if kind == CmdKind::Write { (self.cfg.timing.tphy_wrlat, &mut self.wr_pend) } else { (self.cfg.timing.trddata_en, &mut self.rd_pend) };
@@ -323,6 +368,15 @@ impl Checker {
                 let k = n * rc as u64 + p as u64;
                 let ph = mc.cmd[p];
                 let in_cmd = self.building.is_some();
+                if let Some(lead) = self.cfg.cmd_en {
+                    self.en_hist.push_back(mc.cmd_en[p]);
+                    if self.en_hist.len() > lead as usize + 1 {
+                        self.en_hist.pop_front();
+                    }
+                    if (in_cmd || ph.cs != 0) && !(self.en_hist.len() == lead as usize + 1 && self.en_hist[0]) {
+                        self.v("DFI6-CMDEN-1", format!("command clock {k} without dfi_cmd_en {lead} command clocks earlier"));
+                    }
+                }
                 if in_cmd || ph.cs != 0 {
                     if let Some(b) = self.building.as_mut() {
                         b.words.push(ph.cmdaddr);
@@ -332,7 +386,7 @@ impl Checker {
                         }
                     } else {
                         self.busy(mc, phy, true, "command");
-                        self.building = Some(Build { start_k: k, cs: ph.cs, words: vec![ph.cmdaddr] });
+                        self.building = Some(Build { start_k: k, cs: ph.cs, words: vec![ph.cmdaddr], phm: mc.phymngd_ack });
                     }
                     if self.cfg.two_n && mem == (MemType::Ddr5 { rcd: true }) && (ph.cmdaddr >> 7) & 0x7f != ph.cmdaddr & 0x7f {
                         self.v("DFI6-CA-3", format!("dfi_cmdaddr {:#x}: bits 13:7 are not a replica of 6:0", ph.cmdaddr));
@@ -407,7 +461,30 @@ impl Checker {
             self.rd_en_q.pop_front();
             self.v("DFI6-RD-4", format!("no dfi_rddata_valid within tphy_rdlat of the enable at tick {te}"));
         }
+        self.read_order(mc, phy);
         self.cycle += 1;
+    }
+
+    /// DFI6-RD-7 (s4.8.4, s4.8.4.2): with the rotating order enabled the valid words of a clock are a cyclic run starting at the word pointer.
+    fn read_order(&mut self, mc: &McCycle, phy: &PhyCycle) {
+        let rst = [mc.init_start, mc.ctrlupd_req, mc.phyupd_ack, mc.phymngd_ack];
+        if (0..4).any(|i| rst[i] && !self.rst_prev[i]) {
+            self.rd_ptr = 0;
+        }
+        self.rst_prev = rst;
+        if !self.cfg.rolling_read {
+            return;
+        }
+        let r = self.cfg.data_ratio.phases();
+        let n = phy.rddata_valid[..r].iter().filter(|&&b| b).count();
+        if n == 0 {
+            return;
+        }
+        let ok = (0..r).all(|w| phy.rddata_valid[w] == ((w + r - self.rd_ptr) % r < n));
+        if !ok {
+            self.v("DFI6-RD-7", format!("valid words {:?} are not a run of {n} starting at word {}", &phy.rddata_valid[..r], self.rd_ptr));
+        }
+        self.rd_ptr = (self.rd_ptr + n) % r;
     }
 
     fn status(&mut self, mc: &McCycle, phy: &PhyCycle) {
@@ -467,6 +544,69 @@ impl Checker {
         self.init.freq_prev = mc.frequency;
         self.init.fsp_prev = mc.freq_fsp;
         self.init.ratio_prev = (mc.cmd_freq_ratio, mc.data_freq_ratio);
+
+        // PHY managed interface (Table 44, 45)
+        {
+            let ex_now = mc.init_start || mc.lp_ctrl_req || mc.lp_data_req || phy.lp_ctrl_ack || phy.lp_data_ack;
+            let held = (phy.phymngd_type, phy.phymngd_state_sel, phy.phymngd_cs_state);
+            if phy.phymngd_req && !self.phm.req_prev {
+                self.phm.wait = Some((c, false));
+                self.phm.held = held;
+                self.phm.acked = None;
+            }
+            if phy.phymngd_req {
+                if held != self.phm.held && self.phm.req_prev {
+                    self.v("DFI6-PHM-2", format!("dfi_phymngd_type / state_sel / cs_state changed while dfi_phymngd_req is asserted: {:?} -> {:?}", self.phm.held, held));
+                    self.phm.held = held;
+                }
+                if let Some((r, ex)) = self.phm.wait {
+                    let ex = ex || ex_now;
+                    self.phm.wait = Some((r, ex));
+                    if mc.phymngd_ack {
+                        self.phm.wait = None;
+                        if self.phm.acked.is_none() {
+                            self.phm.acked = Some((c, phy.phymngd_type & 3));
+                        }
+                    } else if c > r + t.tphymngd_resp as u64 && !ex {
+                        self.v("DFI6-PHM-1", format!("dfi_phymngd_ack {} clocks after dfi_phymngd_req, tphymngd_resp = {}", c - r, t.tphymngd_resp));
+                        self.phm.wait = None;
+                    }
+                }
+                if let Some((a, ty)) = self.phm.acked {
+                    let lim = t.tphymngd_type[ty as usize];
+                    if c > a + lim as u64 {
+                        self.v("DFI6-PHM-3", format!("dfi_phymngd_req still asserted {} clocks after the acknowledge, tphymngd_type{ty} = {lim}", c - a));
+                        self.phm.acked = None;
+                    }
+                }
+            } else {
+                self.phm.wait = None;
+                self.phm.acked = None;
+            }
+            self.phm.req_prev = phy.phymngd_req;
+            self.phm.ack_prev = mc.phymngd_ack;
+        }
+
+        // MC to PHY message (Table 47, 48)
+        {
+            if mc.ctrlmsg_req && !self.msg.req_prev {
+                self.msg.req_at = c;
+            }
+            if phy.ctrlmsg_ack && !self.msg.ack_prev {
+                self.msg.ack_at = c;
+                if mc.ctrlmsg_req && c - self.msg.req_at > t.tctrlmsg_resp as u64 {
+                    self.v("DFI6-MSG-1", format!("dfi_ctrlmsg_ack {} clocks after dfi_ctrlmsg_req, tctrlmsg_resp = {}", c - self.msg.req_at, t.tctrlmsg_resp));
+                }
+            }
+            if phy.ctrlmsg_ack && self.msg.ack_prev && c - self.msg.ack_at >= t.tctrlmsg_max as u64 {
+                self.v("DFI6-MSG-3", format!("dfi_ctrlmsg_ack asserted {} clocks, tctrlmsg_max = {}", c - self.msg.ack_at + 1, t.tctrlmsg_max));
+            }
+            if !mc.ctrlmsg_req && self.msg.req_prev && phy.ctrlmsg_ack {
+                self.v("DFI6-MSG-2", "dfi_ctrlmsg_req withdrawn while dfi_ctrlmsg_ack is asserted".into());
+            }
+            self.msg.req_prev = mc.ctrlmsg_req;
+            self.msg.ack_prev = phy.ctrlmsg_ack;
+        }
 
         // low power (Table 39)
         let mut o = Vec::new();

@@ -49,6 +49,10 @@ fn cases() -> Vec<(&'static str, Tl)> {
     t.mc_set(10, 30, |m| m.init_start = true);
     t.mc_set(20, 30, |m| m.frequency = 3);
     v.push(("DFI6-INIT-7", t));
+    let mut t = bare(lp5());
+    t.mc_set(10, 14, |m| m.init_start = true);
+    t.cmd(11, 1, OP_OTHER);
+    v.push(("DFI6-INIT-8", t));
     // command interface
     let mut t = bare(ddr5());
     t.cmd(20, 1, OP_OTHER);
@@ -60,6 +64,11 @@ fn cases() -> Vec<(&'static str, Tl)> {
     let mut t = bare(cfg(MemType::Ddr5 { rcd: true }, Ratio::R2, Ratio::R4, true));
     t.put_cmd(20, 1, &[OP_OTHER, 0x10, 0x11, 0x12]);
     v.push(("DFI6-CA-3", t));
+    let mut c = ddr5();
+    c.cmd_en = Some(2);
+    let mut t = bare(c);
+    t.cmd(20, 1, OP_OTHER);
+    v.push(("DFI6-CMDEN-1", t));
     // write data (WCK held so that only the rule under test fires)
     for (rule, kind) in [("DFI6-WR-1", 1), ("DFI6-WR-2", 2), ("DFI6-WR-3", 3), ("DFI6-WR-4", 4)] {
         let mut t = bare(lp5());
@@ -119,6 +128,13 @@ fn cases() -> Vec<(&'static str, Tl)> {
         }
         v.push((rule, t));
     }
+    let mut c = lp5();
+    c.rolling_read = true;
+    let mut t = bare(c);
+    t.wck(0, 800);
+    t.valid(40 * 4, 1);
+    t.valid(40 * 4 + 2, 1);
+    v.push(("DFI6-RD-7", t));
     // WCK
     let mut t = bare(ddr5());
     t.mc[10].data[0].wck_en = true;
@@ -213,6 +229,37 @@ fn cases() -> Vec<(&'static str, Tl)> {
     t.mc_set(12, 30, |m| m.phyupd_ack = true);
     t.cmd(15, 1, OP_OTHER);
     v.push(("DFI6-UPD-6", t));
+    // PHY managed interface
+    let mut t = bare(lp5());
+    t.phy_set(10, 60, |p| p.phymngd_req = true);
+    v.push(("DFI6-PHM-1", t));
+    let mut t = bare(lp5());
+    t.phy_set(10, 30, |p| p.phymngd_req = true);
+    t.phy_set(15, 30, |p| p.phymngd_type = 1);
+    t.mc_set(11, 40, |m| m.phymngd_ack = true);
+    v.push(("DFI6-PHM-2", t));
+    let mut t = bare(lp5());
+    t.phy_set(10, 100, |p| p.phymngd_req = true);
+    t.mc_set(12, 100, |m| m.phymngd_ack = true);
+    v.push(("DFI6-PHM-3", t));
+    let mut t = bare(lp5());
+    t.phy_set(10, 30, |p| p.phymngd_req = true);
+    t.mc_set(10, 30, |m| m.phymngd_ack = true);
+    t.cmd(12, 1, OP_OTHER);
+    v.push(("DFI6-PHM-4", t));
+    // MC to PHY message
+    let mut t = bare(lp5());
+    t.mc_set(10, 60, |m| m.ctrlmsg_req = true);
+    t.phy_set(40, 42, |p| p.ctrlmsg_ack = true);
+    v.push(("DFI6-MSG-1", t));
+    let mut t = bare(lp5());
+    t.mc_set(10, 14, |m| m.ctrlmsg_req = true);
+    t.phy_set(12, 16, |p| p.ctrlmsg_ack = true);
+    v.push(("DFI6-MSG-2", t));
+    let mut t = bare(lp5());
+    t.mc_set(10, 60, |m| m.ctrlmsg_req = true);
+    t.phy_set(12, 40, |p| p.ctrlmsg_ack = true);
+    v.push(("DFI6-MSG-3", t));
     v
 }
 
@@ -223,7 +270,7 @@ fn positive_runs_are_clean_on_every_memory_type() {
         let t = base(c);
         let (v, counts) = t.run();
         assert!(v.is_empty(), "{name}: {:#?}", v.iter().map(|x| x.to_string()).collect::<Vec<_>>());
-        assert_eq!(counts, (6, 3, 3), "{name}: commands, writes, reads");
+        assert_eq!(counts, (7, 3, 3), "{name}: commands, writes, reads");
     }
 }
 
@@ -301,6 +348,39 @@ fn mixed_ratio_grid_uses_the_common_tick() {
             assert!(got.is_empty(), "{got:?}");
         } else {
             assert!(got.contains(&"DFI6-WR-1"), "{got:?}");
+        }
+    }
+}
+
+/// A negative run is caught by its own rule and, where the fault necessarily breaks a second rule of the same protocol, by the listed ones only.
+const SHADOWS: &[(&str, &[&str])] = &[
+    // the PHY dropping dfi_init_complete without a request is also not an acknowledge
+    ("DFI6-INIT-1", &["DFI6-INIT-4"]),
+    // a request the PHY never acknowledges is a missed tinit_start whatever else is wrong with it
+    ("DFI6-INIT-2", &["DFI6-INIT-3"]),
+    ("DFI6-INIT-7", &["DFI6-INIT-3"]),
+    ("DFI6-INIT-8", &["DFI6-INIT-3"]),
+    ("DFI6-WCK-2", &["DFI6-INIT-3"]),
+    // a valid with no enable behind it, and a late valid whose enable then counts as unanswered
+    ("DFI6-RD-4", &["DFI6-RD-5"]),
+    ("DFI6-RD-7", &["DFI6-RD-5"]),
+    // a data enable with no read command behind it (the data request test needs a data enable)
+    ("DFI6-LPD-8", &["DFI6-RD-2", "DFI6-RD-3", "DFI6-RD-4", "DFI6-WCK-3"]),
+    // the request that changes its state also never ends in time / acknowledge held longer than the type allows
+    ("DFI6-PHM-2", &["DFI6-PHM-3"]),
+    ("DFI6-PHM-4", &["DFI6-PHM-3"]),
+];
+
+#[test]
+fn each_negative_run_is_caught_by_its_rule_and_only_documented_shadows() {
+    for (id, t) in cases() {
+        let mut got: Vec<&str> = t.rules();
+        got.sort();
+        got.dedup();
+        let allowed: &[&str] = SHADOWS.iter().find(|(i, _)| *i == id).map_or(&[], |(_, a)| a);
+        assert!(got.contains(&id), "{id}: reported {got:?}");
+        for g in got {
+            assert!(g == id || allowed.contains(&g), "{id}: also reports {g}");
         }
     }
 }

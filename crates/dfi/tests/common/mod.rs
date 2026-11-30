@@ -8,11 +8,13 @@ use dfi::{Checker, CmdKind, LinkCfg, McCycle, MemType, PhyCycle, Ratio, Violatio
 pub const OP_READ: u32 = 1;
 pub const OP_WRITE: u32 = 2;
 pub const OP_OTHER: u32 = 3;
+pub const OP_REFRESH: u32 = 4;
 
 pub fn classify(_m: MemType, w: &[u32]) -> CmdKind {
     match w[0] & 0xf {
         OP_READ => CmdKind::Read,
         OP_WRITE => CmdKind::Write,
+        OP_REFRESH => CmdKind::Refresh,
         _ => CmdKind::Other,
     }
 }
@@ -232,5 +234,16 @@ pub fn base(cfg: LinkCfg) -> Tl {
     // PHY update: request 230..238, acknowledge 232..238
     t.phy_set(230, 238, |p| p.phyupd_req = true);
     t.mc_set(232, 238, |m| m.phyupd_ack = true);
+    // PHY managed: request 250..262 (type 1), acknowledge 252..260 with a refresh command (the only command allowed) at 254
+    t.phy_set(250, 262, |p| {
+        p.phymngd_req = true;
+        p.phymngd_type = 1;
+        p.phymngd_cs_state = 1;
+    });
+    t.mc_set(252, 260, |m| m.phymngd_ack = true);
+    t.cmd(254 * rc, 1, OP_REFRESH);
+    // MC to PHY message: request 270..278, acknowledge 272..274
+    t.mc_set(270, 278, |m| m.ctrlmsg_req = true);
+    t.phy_set(272, 274, |p| p.ctrlmsg_ack = true);
     t
 }

@@ -40,9 +40,10 @@ fn signal_table_is_consistent() {
     assert_eq!(names.len(), n, "duplicate signal");
     for s in defs {
         assert!(s.name.starts_with("dfi_"));
-        assert!([25u8, 28, 31, 34, 36, 39, 42].contains(&s.table), "{}", s.name);
+        assert!([25u8, 28, 31, 34, 36, 39, 42, 44, 47, 49].contains(&s.table), "{}", s.name);
     }
     // Table 36: the status interface has seven signals, Table 39 six, Table 42 five
     let count = |g: dfi::Group| defs.iter().filter(|s| s.group == g).count();
     assert_eq!((count(dfi::Group::Status), count(dfi::Group::LowPower), count(dfi::Group::Update), count(dfi::Group::Wck)), (7, 6, 5, 3));
+    assert_eq!((count(dfi::Group::PhyManaged), count(dfi::Group::Message), count(dfi::Group::Error)), (5, 4, 2));
 }

@@ -17,6 +17,8 @@ pub enum CmdKind {
     Other,
     Read,
     Write,
+    /// A refresh command: the only command the MC may send while the PHY manages the bus (DFI 6.0.1 s3.8).
+    Refresh,
 }
 
 /// One phase of the command interface.
@@ -54,6 +56,12 @@ pub struct McCycle {
     pub freq_fsp: u8,
     pub ctrlupd_req: bool,
     pub phyupd_ack: bool,
+    /// `dfi_phymngd_ack` (Table 44).
+    pub phymngd_ack: bool,
+    /// `dfi_ctrlmsg_req` (Table 47); `dfi_ctrlmsg` / `dfi_ctrlmsg_data` carry no checked rule.
+    pub ctrlmsg_req: bool,
+    /// `dfi_cmd_en_pN` (Table 25).
+    pub cmd_en: [bool; MAXP],
     pub lp_ctrl_req: bool,
     pub lp_ctrl_wakeup: u8,
     pub lp_data_req: bool,
@@ -70,6 +78,13 @@ pub struct PhyCycle {
     pub phyupd_req: bool,
     pub lp_ctrl_ack: bool,
     pub lp_data_ack: bool,
+    /// `dfi_phymngd_req`, `dfi_phymngd_type`, `dfi_phymngd_state_sel`, `dfi_phymngd_cs_state` (Table 44).
+    pub phymngd_req: bool,
+    pub phymngd_type: u8,
+    pub phymngd_state_sel: bool,
+    pub phymngd_cs_state: u32,
+    /// `dfi_ctrlmsg_ack` (Table 47).
+    pub ctrlmsg_ack: bool,
 }
 
 /// Timing parameters. Units follow Tables 26 to 43: `tphy_wrlat`, `trddata_en`, `tphy_rdlat` and `dfirw_length` in DATA clock cycles
@@ -99,6 +114,12 @@ pub struct Timing {
     pub tctrlupd_min: u32,
     pub tctrlupd_max: u32,
     pub tphyupd_resp: u32,
+    /// Table 45: `dfi_phymngd_req` to `dfi_phymngd_ack`, and `dfi_phymngd_ack` to the end of the request for `dfi_phymngd_type` 0..3.
+    pub tphymngd_resp: u32,
+    pub tphymngd_type: [u32; 4],
+    /// Table 48: `dfi_ctrlmsg_req` to `dfi_ctrlmsg_ack`, and the longest `dfi_ctrlmsg_ack`.
+    pub tctrlmsg_resp: u32,
+    pub tctrlmsg_max: u32,
 }
 
 impl Timing {
@@ -119,6 +140,10 @@ impl Timing {
             tctrlupd_min: 4,
             tctrlupd_max: 64,
             tphyupd_resp: 16,
+            tphymngd_resp: 16,
+            tphymngd_type: [16, 32, 64, 128],
+            tctrlmsg_resp: 8,
+            tctrlmsg_max: 8,
         }
     }
 }
@@ -132,11 +157,15 @@ pub struct LinkCfg {
     pub cmd_ratio: Ratio,
     pub data_ratio: Ratio,
     pub timing: Timing,
+    /// `Some(tphy_cmd_en)` when the command bus enable feature is in use (Table 26, in command clocks): `dfi_cmd_en` must lead every command clock by that much.
+    pub cmd_en: Option<u32>,
+    /// The PHY returns read data in the rotating word order of s4.8.4 (checked as DFI6-RD-7).
+    pub rolling_read: bool,
 }
 
 impl LinkCfg {
     pub fn new(mem: MemType, cmd_ratio: Ratio, data_ratio: Ratio) -> LinkCfg {
-        LinkCfg { mem, two_n: false, cmd_ratio, data_ratio, timing: Timing::typical() }
+        LinkCfg { mem, two_n: false, cmd_ratio, data_ratio, timing: Timing::typical(), cmd_en: None, rolling_read: false }
     }
 
     /// Ticks per DFI clock: the common subdivision of the command and data phase grids.

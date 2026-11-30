@@ -107,25 +107,22 @@ pub fn cases(v: &mut Vec<Case>) {
     case!(v, Rule::tRAS_max, &[], |bad| {
         let mut out = Vec::new();
         for (kind, density) in [(Kind::S4, Density::Gb4), (Kind::S2, Density::Gb1)] {
-            // precharge command at the limit
+            // precharge command at the limit (27996 clocks + a 4 clock gap = 28000 clocks of 2500 ps = 70 us; the gap carries the one ps of the negative form)
             let (mut tb, n) = named(dev(kind, density, 800, SpeedGrade::Typ), format!("tRAS(max) PRE {kind:?}"));
             tb.act(n, 0, 1);
             tb.run_to(n + 2);
-            let t_act = tb.t_of(n);
-            tb.jump_to(t_act + 70_000_000 + bad as u64);
-            let c = tb.sched + 1;
-            tb.pre(c, 0);
-            tb.finish(c, 10);
+            let four = 4 * tb.tck;
+            tb.jump(four + bad as u64);
+            tb.pre(n + 27996, 0);
+            tb.finish(n + 27996, 10);
             out.push(tb);
             // no precharge at all: the open bank is noticed at the next rising edge
             let (mut tb, n) = named(dev(kind, density, 800, SpeedGrade::Typ), format!("tRAS(max) open {kind:?}"));
-            let tck = tb.tck;
             tb.act(n, 0, 1);
             tb.run_to(n + 2);
-            let t_act = tb.t_of(n);
-            tb.jump_to(t_act + 70_000_000 + tck / 2 + bad as u64);
-            let c = tb.sched + 1;
-            tb.finish(c, 6);
+            let four = 4 * tb.tck;
+            tb.jump(four + bad as u64);
+            tb.finish(n + 27996, 0);
             out.push(tb);
         }
         out

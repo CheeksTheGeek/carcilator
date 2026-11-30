@@ -1110,7 +1110,8 @@ impl Device {
 
     fn do_act(&mut self, ba: u8, row: u32) {
         let c = self.cycle;
-        let t = self.t;
+        // commands are time stamped by their rising clock edge
+        let t_cmd = self.t_rise;
         let b = self.bank_of(ba);
         if self.cfg.geo.partial_rows && (row >> 13) & 3 == 3 {
             self.tr("ACT with R13 = R14 = 1 ignored (Table 3 note 4)".into());
@@ -1147,7 +1148,7 @@ impl Device {
         bk.open = true;
         bk.row = row;
         bk.act_c = Some(c);
-        bk.act_t = t;
+        bk.act_t = t_cmd;
         bk.pre_start = None;
         bk.pre_all = false;
         bk.ap = false;
@@ -1162,7 +1163,8 @@ impl Device {
 
     fn do_pre(&mut self, ba: u8, all: bool) {
         let c = self.cycle;
-        let t = self.t;
+        // commands are time stamped by their rising clock edge
+        let t_cmd = self.t_rise;
         let targets: Vec<usize> = if all { (0..self.nbanks()).collect() } else { vec![self.bank_of(ba)] };
         for b in targets {
             let bk = self.banks[b].clone();
@@ -1171,8 +1173,8 @@ impl Device {
                     let lim = self.tm().tras;
                     self.need(Rule::tRAS, ac, lim, "activate to precharge");
                     let tmax = self.tm().tras_max_ps;
-                    if t - bk.act_t > tmax && !bk.tras_flag {
-                        self.viol(Rule::tRAS_max, format!("bank {b} active for {} ps", t - bk.act_t));
+                    if t_cmd - bk.act_t > tmax && !bk.tras_flag {
+                        self.viol(Rule::tRAS_max, format!("bank {b} active for {} ps", t_cmd - bk.act_t));
                     }
                 }
                 if bk.pre_ready > 0 {
@@ -1438,7 +1440,8 @@ impl Device {
 
     fn do_refab(&mut self) {
         let c = self.cycle;
-        let t = self.t;
+        // commands are time stamped by their rising clock edge
+        let t_cmd = self.t_rise;
         if !self.cfg.kind.is_sdram() {
             self.viol(Rule::bank_state, "refresh commands do not exist on LPDDR2-N".into());
             return;
@@ -1462,9 +1465,9 @@ impl Device {
             b.refpb_c = None;
         }
         self.refpb_counter = 0;
-        self.ref_log.push_back((t, 8));
+        self.ref_log.push_back((t_cmd, 8));
         self.ref_units += 8;
-        self.refab_log.push_back(t);
+        self.refab_log.push_back(t_cmd);
         let burst_limit = 8 + mutation::lit_delta("REFBW") as usize;
         if self.refab_log.len() > burst_limit {
             self.viol(Rule::tREFBW, format!("{} REFab inside tREFBW = 32 x tRFCab", self.refab_log.len()));
@@ -1474,7 +1477,8 @@ impl Device {
 
     fn do_refpb(&mut self) {
         let c = self.cycle;
-        let t = self.t;
+        // commands are time stamped by their rising clock edge
+        let t_cmd = self.t_rise;
         if self.cfg.geo.banks != 8 || !self.cfg.kind.is_sdram() {
             self.viol(Rule::refpb_bank, "per bank refresh exists only on 8-bank SDRAM devices".into());
             return;
@@ -1514,7 +1518,7 @@ impl Device {
         }
         self.banks[b].refpb_c = Some(c);
         self.refpb_counter = (b + 1) % 8;
-        self.ref_log.push_back((t, 1));
+        self.ref_log.push_back((t_cmd, 1));
         self.ref_units += 1;
         if self.refpb_counter == 0 {
             self.refresh_since_sr = true;
@@ -1789,7 +1793,7 @@ impl Device {
         bk.open = true;
         bk.row = lower;
         bk.act_c = Some(c);
-        bk.act_t = self.t;
+        bk.act_t = self.t_rise;
         bk.rdb = snap;
         bk.rdb_base = base;
         bk.act_ready = 0;

@@ -14,6 +14,9 @@ pub enum Ev {
     Ck(bool),
     Cke(bool),
     Cs(bool),
+    /// CKE / CS_n with an explicit four-state value.
+    CkeB(Bits),
+    CsB(Bits),
     Ca(Bits),
     Dq(Bits),
     Dm(Bits),
@@ -39,6 +42,8 @@ pub struct Tb {
     pub label: String,
     /// Extra rules this scenario inevitably reports in its negative form (besides the case's own).
     pub shadow: Vec<Rule>,
+    /// Time at which Device Auto-Initialization ended in `boot` (ps).
+    pub t_ready: u64,
     /// The burst length programmed by the helpers (MR1 after `boot` = 4).
     pub bl: u64,
 }
@@ -70,7 +75,7 @@ impl Tb {
         let (kind, width) = (c.kind, c.width);
         let mut dev = Device::new(c);
         let pins = PinsIn { cke: Bits::known(0), cs_n: Bits::known(1), ca: Bits::known(0x3FF), ..PinsIn::default() };
-        let mut tb = Tb { dev: Device::new(cfg(Kind::S4, Width::X16, Density::Gb1, 800, 2500)), tck, base: 5000, sched: 0, pins, events: BTreeMap::new(), viols: vec![], outs: BTreeMap::new(), now: 0, kind, width, label: String::new(), shadow: vec![], bl: 4 };
+        let mut tb = Tb { dev: Device::new(cfg(Kind::S4, Width::X16, Density::Gb1, 800, 2500)), tck, base: 5000, sched: 0, pins, events: BTreeMap::new(), viols: vec![], outs: BTreeMap::new(), now: 0, kind, width, label: String::new(), shadow: vec![], t_ready: 0, bl: 4 };
         let out = dev.eval(0, &tb.pins);
         tb.outs.insert(0, out);
         tb.dev = dev;
@@ -108,6 +113,8 @@ impl Tb {
             }
             Ev::Cke(b) => p.cke = Bits::bit(b),
             Ev::Cs(b) => p.cs_n = Bits::bit(b),
+            Ev::CkeB(b) => p.cke = b,
+            Ev::CsB(b) => p.cs_n = b,
             Ev::Ca(b) => p.ca = b,
             Ev::Dq(b) => p.dq = b,
             Ev::Dm(b) => p.dm = b,
@@ -177,7 +184,11 @@ impl Tb {
     }
 
     pub fn fmt_viol(&self) -> String {
-        self.viols.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n")
+        let mut l: Vec<String> = self.viols.iter().take(6).map(|v| v.to_string().chars().take(220).collect()).collect();
+        if self.viols.len() > 6 {
+            l.push(format!("... and {} more", self.viols.len() - 6));
+        }
+        l.join("\n")
     }
 
     // ---- command driving
@@ -274,8 +285,11 @@ impl Tb {
         // NOPs for tINIT3, then the Reset
         n += 2 + tm.tinit3_ps.div_ceil(slow);
         self.cmd(n, Cmd::Mrw { ma: 63, op: 0 });
+        let n_reset = n;
         // tINIT4, then wait for Device Auto-Initialization (the device completes after `dai_ps`)
         let dai = c.opt.dai_ps.unwrap_or(if c.kind == Kind::Nvm { 20_000_000 } else { 5_000_000 });
+        // the device is ready when Device Auto-Initialization ends (the Reset executes at its falling edge)
+        self.t_ready = self.t_of(n_reset) + slow / 2 + dai;
         n += 4 + tm.tinit4_ps.div_ceil(slow).max(dai.div_ceil(slow));
         self.run_to(n);
         self.set_tck(fast);

@@ -33,6 +33,8 @@ pub struct Wv {
     pub post: Option<i64>,
     /// DQ / DM go unknown this long after the last strobe edge.
     pub hold_last: Option<i64>,
+    /// Drive DQ / DM unknown after the last beat (false when another burst follows at once).
+    pub x_end: bool,
 }
 
 impl Wv {
@@ -47,6 +49,7 @@ impl Wv {
             dm: vec![Bits::known(0); n],
             post: Some(tck as i64),
             hold_last: None,
+            x_end: true,
         }
     }
     /// The default pattern of `bl` beats.
@@ -94,8 +97,10 @@ impl Tb {
             }
         }
         let hl = w.hold_last.unwrap_or(tck / 4);
-        self.at((last_edge + hl) as u64, Ev::Dq(Bits::x(32)));
-        self.at((last_edge + hl) as u64, Ev::Dm(Bits::x(4)));
+        if w.x_end {
+            self.at((last_edge + hl) as u64, Ev::Dq(Bits::x(32)));
+            self.at((last_edge + hl) as u64, Ev::Dm(Bits::x(4)));
+        }
         if let Some(p) = w.post {
             for l in 0..lanes {
                 self.at((last_fall + p) as u64, Ev::Dqs(l, None));
@@ -154,6 +159,7 @@ impl Tb {
         let mut w = Wv::pattern(tck, beats);
         if !post {
             w.post = None;
+            w.x_end = false;
         }
         self.wave(n, wl, &w);
     }
@@ -180,6 +186,39 @@ impl Tb {
     pub fn at_edge(&mut self, t: u64) -> u64 {
         self.jump_to(t);
         self.sched + 1
+    }
+
+    /// One clock cycle (the next one, `sched + 1`) with a high time `hi` and a low time `lo`; later edges follow `hi + lo` after its
+    /// rising edge. No command may be placed at that cycle. Returns its cycle number.
+    pub fn odd_cycle(&mut self, hi: u64, lo: u64) -> u64 {
+        let c = self.sched;
+        self.run_to(c);
+        let c1 = c + 1;
+        let t1 = self.t_of(c1);
+        self.sched = c1;
+        self.at(t1, Ev::Ck(true));
+        self.at(t1 + hi, Ev::Ck(false));
+        self.base += (hi + lo) as i64 - self.tck as i64;
+        c1
+    }
+
+    /// Place a rising clock edge at exactly `target` ps: whole natural cycles first, then one cycle of the period that is left
+    /// (>= about one tCK, half high and half low). Returns the cycle number of the edge at `target`. No command may be placed
+    /// at the stretched cycle (the one before the returned cycle).
+    pub fn edge_at(&mut self, target: u64) -> u64 {
+        let c = self.sched;
+        self.run_to(c);
+        // the last natural cycle c1 keeps a period of at least one clock to `target`
+        let mut c1 = c + 1;
+        while self.t_of(c1 + 1) + self.tck <= target {
+            c1 += 1;
+        }
+        self.clock_to(c1 - 1);
+        let t1 = self.t_of(c1);
+        assert!(target > t1, "edge_at {target}: the previous edge is at {t1}");
+        let p = target - t1;
+        self.odd_cycle(p / 2, p - p / 2);
+        c1 + 1
     }
 
     /// Run `k` clocks past cycle `n`.

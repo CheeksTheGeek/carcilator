@@ -1,0 +1,17 @@
+' Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+' BYPASS is one bit that captures 0: an 8-bit scan returns 0 followed by the first seven bits shifted in.
+BOOLEAN i_bypass[4] = BIN 1111;
+BOOLEAN pat[8] = BIN 10110010;
+BOOLEAN got[8];
+INTEGER i;
+INTEGER errors;
+
+STATE RESET;
+IRSCAN 4, i_bypass;
+DRSCAN 8, pat, CAPTURE got;
+IF got[0] THEN LET errors = errors + 1;
+FOR i = 1 TO 7;
+    IF got[i] != pat[i - 1] THEN LET errors = errors + 1;
+NEXT i;
+PRINT "bypass errors: ", errors;
+EXIT errors;

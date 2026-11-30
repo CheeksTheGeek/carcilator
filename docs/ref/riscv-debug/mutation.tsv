@@ -1,0 +1,433 @@
+0	165	false->true	killed	after_reset_flag_has_exactly_its_lifetime	after_reset: false,
+1	170	false->true	killed	busy_honours_idle_boundary	prev_op_was_nop: false,
+2	173	false->true	killed	dmistat_reset_flag_lifetime	reset_written: false,
+3	180	false->true	killed	halt_on_reset_requests	has_rhr: false,
+4	186	false->true	killed	system_bus_state_starts_and_resets_to_the_reset_values	sb_readonaddr: false,
+5	187	false->true	killed	system_bus_state_starts_and_resets_to_the_reset_values	sb_readondata: false,
+6	188	false->true	killed	system_bus_state_starts_and_resets_to_the_reset_values	sb_autoinc: false,
+7	225	true->false	killed	after_reset_flag_has_exactly_its_lifetime	ScanEv::TapReset { .. } => self.after_reset = true,
+8	227	false->true	killed	after_reset_flag_has_exactly_its_lifetime	self.after_reset = false;
+9	228	<-><=	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if *len < 5 {
+10	239	>=->>	killed	after_reset_flag_has_exactly_its_lifetime	ir::IDCODE if len >= 32 => {
+11	241	==->!=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if self.after_reset && dr_out == (dr_in << 1) & mask(len) {
+12	241	&&->||	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if self.after_reset && dr_out == (dr_in << 1) & mask(len) {
+13	243	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	} else if id & 1 != 1 {
+14	246	!=->==	killed	full_scenario_is_clean_on_the_reference	&& prev != id
+15	246	&&->||	unviable		&& prev != id
+16	246	&&-operand->!(operand)	killed	full_scenario_is_clean_on_the_reference	&& prev != id
+17	252	false->true	killed	after_reset_flag_has_exactly_its_lifetime	self.after_reset = false;
+18	254	==->!=	killed	dmi_errors_are_sticky_until_dmireset	ir::DTMCS if len == 32 => {
+19	257	!=->==	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	if d >> 18 != 0 || d >> 15 & 1 != 0 || d >> 16 & 3 != 0 || !matches!(version, 0 | 1 | 15) {
+20	257	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if d >> 18 != 0 || d >> 15 & 1 != 0 || d >> 16 & 3 != 0 || !matches!(version, 0 | 1 | 15) {
+21	257	!=->==	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if d >> 18 != 0 || d >> 15 & 1 != 0 || d >> 16 & 3 != 0 || !matches!(version, 0 | 1 | 15) {
+22	257	||->&&	killed	dtmcs_fields_each_operand_alone	if d >> 18 != 0 || d >> 15 & 1 != 0 || d >> 16 & 3 != 0 || !matches!(version, 0 | 1 | 15) {
+23	257	||->&&	killed	dtmcs_fields_each_operand_alone	if d >> 18 != 0 || d >> 15 & 1 != 0 || d >> 16 & 3 != 0 || !matches!(version, 0 | 1 | 15) {
+24	257	||->&&	killed	dtmcs_fields_each_operand_alone	if d >> 18 != 0 || d >> 15 & 1 != 0 || d >> 16 & 3 != 0 || !matches!(version, 0 | 1 | 15) {
+25	257	!->(del)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if d >> 18 != 0 || d >> 15 & 1 != 0 || d >> 16 & 3 != 0 || !matches!(version, 0 | 1 | 15) {
+26	260	!->(del)	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if !(7..=32).contains(&abits) {
+27	265	!=->==	killed	dmistat_reset_flag_lifetime	if dmistat != 0 {
+28	268	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	} else if dmistat != self.sticky {
+29	271	false->true	killed	dmistat_reset_flag_lifetime	self.reset_written = false;
+30	272	!=->==	killed	dmi_errors_are_sticky_until_dmireset	if dr_in & 3 << 16 != 0 {
+31	275	true->false	killed	dmistat_reset_flag_lifetime	self.reset_written = true;
+32	280	>=->>	killed	dmi_errors_are_sticky_until_dmireset	ir::DMI if len >= 41 => self.dmi_scan(t, len, dr_in, dr_out, rti),
+33	281	>=->>	killed	reserved_instruction_is_bypass_at_every_length	0x12..=0x17 if len >= 2 => {
+34	284	!=->==	killed	reserved_instruction_is_bypass_at_every_length	if dr_out != want {
+35	295	==->!=	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	if op_out == 1 {
+36	298	==->!=	killed	dmi_errors_are_sticky_until_dmireset	let op_s = if op_out == 1 { 2 } else { op_out };
+37	299	false->true	killed	dmi_errors_are_sticky_until_dmireset	self.reset_written = false;
+38	300	!=->==	killed	dmi_errors_are_sticky_until_dmireset	if self.sticky != 0 {
+39	301	!=->==	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	if op_s != self.sticky {
+40	304	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	} else if op_s != 0 {
+41	307	==->!=	killed	dmi_errors_are_sticky_until_dmireset	} else if op_s == 3
+42	308	&&->||	unviable		&& let Some(h) = self.idle_hint
+43	309	>=->>	killed	busy_honours_idle_boundary	&& rti >= h
+44	309	&&->||	unviable		&& rti >= h
+45	309	&&-operand->!(operand)	killed	busy_honours_idle_boundary	&& rti >= h
+46	317	==->!=	killed	read_data_is_judged_only_against_a_dm_read	if self.sticky == 0 {
+47	319	&&->||	unviable		&& let Some(d) = self.dm_read_since
+48	320	!=->==	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	&& d != data_out
+49	320	&&->||	unviable		&& d != data_out
+50	320	&&-operand->!(operand)	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	&& d != data_out
+51	325	&&->||	unviable		&& !self.dm_writes_since.contains(&(a, d))
+52	325	!->(del)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	&& !self.dm_writes_since.contains(&(a, d))
+53	325	&&-operand->!(operand)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	&& !self.dm_writes_since.contains(&(a, d))
+54	331	==->!=	killed	read_data_is_judged_only_against_a_dm_read	if self.sticky == 0 {
+55	332	==->!=	killed	dmi_errors_are_sticky_until_dmireset	self.prev_op_was_nop = op_in == 0 || op_in == 3;
+56	332	==->!=	killed	dmi_errors_are_sticky_until_dmireset	self.prev_op_was_nop = op_in == 0 || op_in == 3;
+57	332	||->&&	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	self.prev_op_was_nop = op_in == 0 || op_in == 3;
+58	333	==->!=	killed	read_data_is_judged_only_against_a_dm_read	self.prev_req = if op_in == 1 || op_in == 2 { Some((op_in, addr_in, data_in)) } else { None };
+59	333	==->!=	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	self.prev_req = if op_in == 1 || op_in == 2 { Some((op_in, addr_in, data_in)) } else { None };
+60	333	||->&&	killed	read_data_is_judged_only_against_a_dm_read	self.prev_req = if op_in == 1 || op_in == 2 { Some((op_in, addr_in, data_in)) } else { None };
+61	358	!=->==	killed	hart_arrays_halt_and_resume_several_harts	if p.hamask >> h & 1 != 0 && !v.contains(&h) {
+62	358	&&->||	killed	hart_arrays_halt_and_resume_several_harts	if p.hamask >> h & 1 != 0 && !v.contains(&h) {
+63	358	!->(del)	killed	hart_arrays_halt_and_resume_several_harts	if p.hamask >> h & 1 != 0 && !v.contains(&h) {
+64	372	>=->>	killed	bus_write_compares_address_data_and_size_each_alone unsupported_size_conditions	let m = if es >= 8 { u64::MAX } else { (1u64 << (8 * es)) - 1 };
+65	373	!=->==	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	if ea != a || ed & m != data & m || es != size {
+66	373	!=->==	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	if ea != a || ed & m != data & m || es != size {
+67	373	!=->==	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	if ea != a || ed & m != data & m || es != size {
+68	373	||->&&	killed	bus_write_compares_address_data_and_size_each_alone unsupported_size_conditions	if ea != a || ed & m != data & m || es != size {
+69	373	||->&&	killed	bus_write_compares_address_data_and_size_each_alone	if ea != a || ed & m != data & m || es != size {
+70	379	!=->==	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	if ea != a {
+71	380	&&->||	killed	bus_read_mismatch_names_the_rule_of_the_trigger	self.v(if self.sb_readondata && !self.sb_readonaddr { Rule::SbReadOnData } else { Rule::SbReadOnAddr }, t, format!("bus read at {a:#x}, expected {ea:#x}"));
+72	380	!->(del)	killed	bus_read_mismatch_names_the_rule_of_the_trigger	self.v(if self.sb_readondata && !self.sb_readonaddr { Rule::SbReadOnData } else { Rule::SbReadOnAddr }, t, format!("bus read at {a:#x}, expected {ea:#x}"));
+73	389	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if dpc != pc {
+74	393	==->!=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	Reason::HaltReq => cause_v == cause::HALTREQ,
+75	394	==->!=	killed	halt_cause_for_every_reason	Reason::Ebreak => cause_v == cause::EBREAK,
+76	395	==->!=	killed	single_step_executes_exactly_one_instruction	Reason::Step => cause_v == cause::STEP,
+77	396	==->!=	killed	ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set single_step_executes_exactly_one_instruction system_reset_and_hart_reset_with_halt	Reason::ResetHalt => cause_v == cause::RESETHALTREQ || cause_v == cause::HALTREQ,
+78	396	==->!=	killed	halt_cause_for_every_reason	Reason::ResetHalt => cause_v == cause::RESETHALTREQ || cause_v == cause::HALTREQ,
+79	396	||->&&	killed	ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set single_step_executes_exactly_one_instruction system_reset_and_hart_reset_with_halt	Reason::ResetHalt => cause_v == cause::RESETHALTREQ || cause_v == cause::HALTREQ,
+80	398	!->(del)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if !ok {
+81	401	!=->==	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if dcsr >> 28 != 4 || !(1..=5).contains(&(dcsr >> 6 & 7)) {
+82	401	||->&&	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	if dcsr >> 28 != 4 || !(1..=5).contains(&(dcsr >> 6 & 7)) {
+83	401	!->(del)	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if dcsr >> 28 != 4 || !(1..=5).contains(&(dcsr >> 6 & 7)) {
+84	404	<-><=	killed	hart_numbers_beyond_the_tracked_64_are_ignored	if h < 64 {
+85	405	==->!=	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	if reason == Reason::Step {
+86	407	==->!=	killed	single_step_executes_exactly_one_instruction	Some((i0, true)) if instret == i0 + 1 => {}
+87	407	true->false	killed	single_step_executes_exactly_one_instruction	Some((i0, true)) if instret == i0 + 1 => {}
+88	418	!=->==	killed	ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set halt_read_registers_resume hart_arrays_halt_and_resume_several_harts	if pc != dpc {
+89	421	<-><=	killed	hart_numbers_beyond_the_tracked_64_are_ignored	if h < 64 {
+90	422	!=->==	killed	ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set halt_read_registers_resume hart_arrays_halt_and_resume_several_harts	if self.no_resume >> h & 1 != 0 {
+91	440	&&->||	unviable		&& !e.pre.sb_busy
+92	440	!->(del)	killed	system_bus_state_starts_and_resets_to_the_reset_values	&& !e.pre.sb_busy
+93	440	&&-operand->!(operand)	killed	system_bus_state_starts_and_resets_to_the_reset_values	&& !e.pre.sb_busy
+94	441	!=->==	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	&& e.pre.sbaddr != exp
+95	441	&&->||	unviable		&& e.pre.sbaddr != exp
+96	441	&&-operand->!(operand)	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	&& e.pre.sbaddr != exp
+97	451	==->!=	killed	csr_access_falls_back_to_the_program_buffer halt_read_registers_resume memory_is_reachable_while_the_hart_runs_through_the_system_bus	let w_abstractcs = e.write && e.addr == addr::ABSTRACTCS;
+98	451	&&->||	killed	cmderr_clear_requires_a_write_of_one_to_abstractcs_while_idle	let w_abstractcs = e.write && e.addr == addr::ABSTRACTCS;
+99	452	==->!=	killed	memory_through_the_three_mechanisms	let w_sbcs = e.write && e.addr == addr::SBCS;
+100	452	&&->||	killed	sberror_and_sbbusyerror_clears	let w_sbcs = e.write && e.addr == addr::SBCS;
+101	453	==->!=	killed	cmderr_clear_requires_a_write_of_one_to_abstractcs_while_idle sberror_and_sbbusyerror_clears	let dm_reset = e.write && e.addr == addr::DMCONTROL && e.wdata & 1 == 0;
+102	453	==->!=	killed	sberror_and_sbbusyerror_clears	let dm_reset = e.write && e.addr == addr::DMCONTROL && e.wdata & 1 == 0;
+103	453	&&->||	killed	cmderr_clear_requires_a_write_of_one_to_abstractcs_while_idle sberror_and_sbbusyerror_clears	let dm_reset = e.write && e.addr == addr::DMCONTROL && e.wdata & 1 == 0;
+104	453	&&->||	killed	cmderr_clear_requires_a_write_of_one_to_abstractcs_while_idle sberror_and_sbbusyerror_clears	let dm_reset = e.write && e.addr == addr::DMCONTROL && e.wdata & 1 == 0;
+105	454	!=->==	killed	csr_access_falls_back_to_the_program_buffer halt_read_registers_resume memory_is_reachable_while_the_hart_runs_through_the_system_bus	if e.pre.cmderr != 0 && e.post.cmderr != e.pre.cmderr && !dm_reset {
+106	454	!=->==	killed	csr_access_falls_back_to_the_program_buffer halt_read_registers_resume memory_is_reachable_while_the_hart_runs_through_the_system_bus	if e.pre.cmderr != 0 && e.post.cmderr != e.pre.cmderr && !dm_reset {
+107	454	&&->||	killed	csr_access_falls_back_to_the_program_buffer halt_read_registers_resume memory_is_reachable_while_the_hart_runs_through_the_system_bus	if e.pre.cmderr != 0 && e.post.cmderr != e.pre.cmderr && !dm_reset {
+108	454	&&->||	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory dmi_errors_are_sticky_until_dmireset	if e.pre.cmderr != 0 && e.post.cmderr != e.pre.cmderr && !dm_reset {
+109	454	!->(del)	killed	cmderr_clear_requires_a_write_of_one_to_abstractcs_while_idle sberror_and_sbbusyerror_clears	if e.pre.cmderr != 0 && e.post.cmderr != e.pre.cmderr && !dm_reset {
+110	455	==->!=	killed	csr_access_falls_back_to_the_program_buffer halt_read_registers_resume memory_is_reachable_while_the_hart_runs_through_the_system_bus	let cleared = w_abstractcs && !e.pre.cmd_busy && e.post.cmderr == e.pre.cmderr & !(e.wdata >> 8 & 7);
+111	455	&&->||	killed	cmderr_clear_requires_a_write_of_one_to_abstractcs_while_idle	let cleared = w_abstractcs && !e.pre.cmd_busy && e.post.cmderr == e.pre.cmderr & !(e.wdata >> 8 & 7);
+112	455	&&->||	killed	cmderr_clear_requires_a_write_of_one_to_abstractcs_while_idle	let cleared = w_abstractcs && !e.pre.cmd_busy && e.post.cmderr == e.pre.cmderr & !(e.wdata >> 8 & 7);
+113	455	!->(del)	killed	csr_access_falls_back_to_the_program_buffer halt_read_registers_resume memory_is_reachable_while_the_hart_runs_through_the_system_bus	let cleared = w_abstractcs && !e.pre.cmd_busy && e.post.cmderr == e.pre.cmderr & !(e.wdata >> 8 & 7);
+114	455	!->(del)	killed	csr_access_falls_back_to_the_program_buffer halt_read_registers_resume memory_is_reachable_while_the_hart_runs_through_the_system_bus	let cleared = w_abstractcs && !e.pre.cmd_busy && e.post.cmderr == e.pre.cmderr & !(e.wdata >> 8 & 7);
+115	456	!->(del)	killed	csr_access_falls_back_to_the_program_buffer halt_read_registers_resume memory_is_reachable_while_the_hart_runs_through_the_system_bus	if !cleared {
+116	460	!=->==	killed	memory_through_the_three_mechanisms	if e.pre.sberror != 0 && e.post.sberror != e.pre.sberror && !dm_reset {
+117	460	!=->==	killed	memory_through_the_three_mechanisms	if e.pre.sberror != 0 && e.post.sberror != e.pre.sberror && !dm_reset {
+118	460	&&->||	killed	memory_through_the_three_mechanisms	if e.pre.sberror != 0 && e.post.sberror != e.pre.sberror && !dm_reset {
+119	460	&&->||	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if e.pre.sberror != 0 && e.post.sberror != e.pre.sberror && !dm_reset {
+120	460	!->(del)	killed	sberror_and_sbbusyerror_clears	if e.pre.sberror != 0 && e.post.sberror != e.pre.sberror && !dm_reset {
+121	461	==->!=	killed	memory_through_the_three_mechanisms	let cleared = w_sbcs && !e.pre.sb_busy && e.post.sberror == e.pre.sberror & !(e.wdata >> 12 & 7);
+122	461	&&->||	killed	sberror_and_sbbusyerror_clears	let cleared = w_sbcs && !e.pre.sb_busy && e.post.sberror == e.pre.sberror & !(e.wdata >> 12 & 7);
+123	461	&&->||	killed	sberror_and_sbbusyerror_clears	let cleared = w_sbcs && !e.pre.sb_busy && e.post.sberror == e.pre.sberror & !(e.wdata >> 12 & 7);
+124	461	!->(del)	killed	memory_through_the_three_mechanisms	let cleared = w_sbcs && !e.pre.sb_busy && e.post.sberror == e.pre.sberror & !(e.wdata >> 12 & 7);
+125	461	!->(del)	killed	memory_through_the_three_mechanisms	let cleared = w_sbcs && !e.pre.sb_busy && e.post.sberror == e.pre.sberror & !(e.wdata >> 12 & 7);
+126	462	!->(del)	killed	memory_through_the_three_mechanisms	if !cleared {
+127	466	!=->==	killed	sberror_and_sbbusyerror_clears	if e.pre.sbbusyerror && !e.post.sbbusyerror && !dm_reset && !(w_sbcs && e.wdata >> 22 & 1 != 0) {
+128	466	&&->||	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	if e.pre.sbbusyerror && !e.post.sbbusyerror && !dm_reset && !(w_sbcs && e.wdata >> 22 & 1 != 0) {
+129	466	&&->||	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	if e.pre.sbbusyerror && !e.post.sbbusyerror && !dm_reset && !(w_sbcs && e.wdata >> 22 & 1 != 0) {
+130	466	&&->||	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if e.pre.sbbusyerror && !e.post.sbbusyerror && !dm_reset && !(w_sbcs && e.wdata >> 22 & 1 != 0) {
+131	466	&&->||	killed	sberror_and_sbbusyerror_clears	if e.pre.sbbusyerror && !e.post.sbbusyerror && !dm_reset && !(w_sbcs && e.wdata >> 22 & 1 != 0) {
+132	466	!->(del)	killed	bus_access_is_inhibited_by_either_error_alone sberror_and_sbbusyerror_clears	if e.pre.sbbusyerror && !e.post.sbbusyerror && !dm_reset && !(w_sbcs && e.wdata >> 22 & 1 != 0) {
+133	466	!->(del)	killed	sberror_and_sbbusyerror_clears	if e.pre.sbbusyerror && !e.post.sbbusyerror && !dm_reset && !(w_sbcs && e.wdata >> 22 & 1 != 0) {
+134	466	!->(del)	killed	sberror_and_sbbusyerror_clears	if e.pre.sbbusyerror && !e.post.sbbusyerror && !dm_reset && !(w_sbcs && e.wdata >> 22 & 1 != 0) {
+135	469	>->>=	killed	data_and_progbuf_bounds	if e.post.cmd_starts > e.pre.cmd_starts {
+136	470	false->true	killed	command_limit_boundary_and_single_report	self.cmd_start = Some((e.t, false));
+137	476	!=->==	killed	autoexec_is_not_judged_while_busy_or_with_an_error data_and_progbuf_bounds	if e.pre.cmd_busy || e.pre.cmderr != 0 {
+138	476	||->&&	killed	autoexec_is_not_judged_while_busy_or_with_an_error	if e.pre.cmd_busy || e.pre.cmderr != 0 {
+139	480	!=->==	killed	csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory halt_read_registers_resume	let triggered = e.post.cmd_starts > e.pre.cmd_starts || e.post.cmderr != e.pre.cmderr;
+140	480	>->>=	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer halt_read_registers_resume	let triggered = e.post.cmd_starts > e.pre.cmd_starts || e.post.cmderr != e.pre.cmderr;
+141	480	||->&&	killed	abstractauto_streams_registers_and_memory memory_through_the_three_mechanisms	let triggered = e.post.cmd_starts > e.pre.cmd_starts || e.post.cmderr != e.pre.cmderr;
+142	481	!=->==	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	let want = aa >> bit & 1 != 0;
+143	482	!=->==	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	if triggered != want {
+144	490	&&->||	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer halt_read_registers_resume	if (!e.pre.authenticated || !e.pre.dmactive) && !matches!(a, addr::DMCONTROL | addr::AUTHDATA) {
+145	490	||->&&	killed	authentication_locks_the_dm	if (!e.pre.authenticated || !e.pre.dmactive) && !matches!(a, addr::DMCONTROL | addr::AUTHDATA) {
+146	490	!->(del)	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	if (!e.pre.authenticated || !e.pre.dmactive) && !matches!(a, addr::DMCONTROL | addr::AUTHDATA) {
+147	490	!->(del)	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	if (!e.pre.authenticated || !e.pre.dmactive) && !matches!(a, addr::DMCONTROL | addr::AUTHDATA) {
+148	490	!->(del)	killed	authentication_locks_the_dm	if (!e.pre.authenticated || !e.pre.dmactive) && !matches!(a, addr::DMCONTROL | addr::AUTHDATA) {
+149	497	==->!=	killed	busy_error_guards_every_operand cmderr_clear_requires_a_write_of_one_to_abstractcs_while_idle	if e.pre.cmd_busy && e.pre.cmderr == 0 && e.post.cmderr != 1 {
+150	497	!=->==	killed	busy_error_guards_every_operand	if e.pre.cmd_busy && e.pre.cmderr == 0 && e.post.cmderr != 1 {
+151	497	&&->||	killed	busy_error_guards_every_operand cmderr_clear_requires_a_write_of_one_to_abstractcs_while_idle	if e.pre.cmd_busy && e.pre.cmderr == 0 && e.post.cmderr != 1 {
+152	497	&&->||	killed	csr_access_falls_back_to_the_program_buffer halt_read_registers_resume memory_is_reachable_while_the_hart_runs_through_the_system_bus	if e.pre.cmd_busy && e.pre.cmderr == 0 && e.post.cmderr != 1 {
+153	503	==->!=	killed	busy_error_guards_every_operand	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+154	503	!=->==	killed	busy_error_guards_every_operand	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+155	503	&&->||	killed	busy_error_guards_every_operand	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+156	513	==->!=	killed	busy_error_guards_every_operand	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+157	513	!=->==	killed	writes_while_busy_set_cmderr_busy_and_do_not_change_data	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+158	513	&&->||	killed	writes_while_busy_set_cmderr_busy_and_do_not_change_data	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+159	516	<-><=	killed	data_and_progbuf_bounds	} else if self.datacount.is_none_or(|n| (i as u32) < n) {
+160	519	>->>=	killed	data_and_progbuf_bounds	if e.post.cmd_starts > e.pre.cmd_starts {
+161	527	==->!=	killed	busy_error_guards_every_operand	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+162	527	!=->==	killed	busy_error_guards_every_operand	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+163	527	&&->||	killed	busy_error_guards_every_operand	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+164	530	<-><=	killed	data_and_progbuf_bounds	} else if self.progbufsize.is_some_and(|n| (i as u32) < n) {
+165	542	!->(del)	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	if !e.pre.sb_busy {
+166	543	!=->==	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	self.sb_readonaddr = v >> 20 & 1 != 0;
+167	545	!=->==	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	self.sb_autoinc = v >> 16 & 1 != 0;
+168	546	!=->==	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	self.sb_readondata = v >> 15 & 1 != 0;
+169	559	!=->==	killed	busy_scenario_is_clean_with_slow_commands	if e.pre.sb_busy && (!e.post.sbbusyerror || e.post.sb_accesses != e.pre.sb_accesses) {
+170	559	&&->||	killed	busy_scenario_is_clean_with_slow_commands	if e.pre.sb_busy && (!e.post.sbbusyerror || e.post.sb_accesses != e.pre.sb_accesses) {
+171	559	||->&&	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	if e.pre.sb_busy && (!e.post.sbbusyerror || e.post.sb_accesses != e.pre.sb_accesses) {
+172	559	!->(del)	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	if e.pre.sb_busy && (!e.post.sbbusyerror || e.post.sb_accesses != e.pre.sb_accesses) {
+173	568	>->>=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if one > 1 {
+174	572	!=->==	killed	no_change_while_busy_each_operand_alone	if e.pre.cmd_busy && (w.hartsel != last.hartsel || w.haltreq || w.resumereq || w.ackhavereset || w.setresethaltreq || w.clrresethaltreq) {
+175	572	&&->||	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory dmi_errors_are_sticky_until_dmireset	if e.pre.cmd_busy && (w.hartsel != last.hartsel || w.haltreq || w.resumereq || w.ackhavereset || w.setresethaltreq || w.clrresethaltreq) {
+176	572	||->&&	killed	no_change_while_busy_each_operand_alone	if e.pre.cmd_busy && (w.hartsel != last.hartsel || w.haltreq || w.resumereq || w.ackhavereset || w.setresethaltreq || w.clrresethaltreq) {
+177	572	||->&&	killed	no_change_while_busy_each_operand_alone	if e.pre.cmd_busy && (w.hartsel != last.hartsel || w.haltreq || w.resumereq || w.ackhavereset || w.setresethaltreq || w.clrresethaltreq) {
+178	572	||->&&	killed	no_change_while_busy_each_operand_alone	if e.pre.cmd_busy && (w.hartsel != last.hartsel || w.haltreq || w.resumereq || w.ackhavereset || w.setresethaltreq || w.clrresethaltreq) {
+179	572	||->&&	killed	no_change_while_busy_each_operand_alone	if e.pre.cmd_busy && (w.hartsel != last.hartsel || w.haltreq || w.resumereq || w.ackhavereset || w.setresethaltreq || w.clrresethaltreq) {
+180	572	||->&&	killed	no_change_while_busy_each_operand_alone	if e.pre.cmd_busy && (w.hartsel != last.hartsel || w.haltreq || w.resumereq || w.ackhavereset || w.setresethaltreq || w.clrresethaltreq) {
+181	575	!=->==	killed	hartsel_stable_in_reset_each_operand_alone reset_sequences	if last.hartreset && w.hartreset && (w.hartsel != last.hartsel || w.hasel != last.hasel) {
+182	575	!=->==	killed	hartsel_stable_in_reset_each_operand_alone reset_sequences	if last.hartreset && w.hartreset && (w.hartsel != last.hartsel || w.hasel != last.hasel) {
+183	575	&&->||	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if last.hartreset && w.hartreset && (w.hartsel != last.hartsel || w.hasel != last.hasel) {
+184	575	&&->||	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	if last.hartreset && w.hartreset && (w.hartsel != last.hartsel || w.hasel != last.hasel) {
+185	575	||->&&	killed	hartsel_stable_in_reset_each_operand_alone	if last.hartreset && w.hartreset && (w.hartsel != last.hartsel || w.hasel != last.hasel) {
+186	578	==->!=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if w.hartsel == 0xfffff {
+187	584	!->(del)	killed	deadlines_are_inclusive halt_and_resume_obligations halt_on_reset_requests	if !w.dmactive {
+188	592	false->true	killed	system_bus_state_starts_and_resets_to_the_reset_values	self.sb_readonaddr = false;
+189	593	false->true	killed	system_bus_state_starts_and_resets_to_the_reset_values	self.sb_readondata = false;
+190	594	false->true	killed	system_bus_state_starts_and_resets_to_the_reset_values	self.sb_autoinc = false;
+191	605	<-><=	killed	hart_numbers_beyond_the_tracked_64_are_ignored	if h < 64 {
+192	606	!->(del)	killed	halt_on_reset_requests	if on { *m |= 1 << h } else { *m &= !(1 << h) }
+193	612	==->!=	killed	deadlines_are_inclusive halt_and_resume_obligations	if h < 64 && e.post.available >> h & 1 != 0 && e.post.halted >> h & 1 == 0 {
+194	612	!=->==	killed	hart_arrays_halt_and_resume_several_harts	if h < 64 && e.post.available >> h & 1 != 0 && e.post.halted >> h & 1 == 0 {
+195	612	<-><=	killed	hart_numbers_beyond_the_tracked_64_are_ignored	if h < 64 && e.post.available >> h & 1 != 0 && e.post.halted >> h & 1 == 0 {
+196	612	&&->||	killed	hart_arrays_halt_and_resume_several_harts	if h < 64 && e.post.available >> h & 1 != 0 && e.post.halted >> h & 1 == 0 {
+197	612	&&->||	killed	hart_arrays_halt_and_resume_several_harts	if h < 64 && e.post.available >> h & 1 != 0 && e.post.halted >> h & 1 == 0 {
+198	617	==->!=	killed	halt_and_resume_obligations	self.obls.retain(|o| !(o.rule == Rule::HaltResponse && sel.contains(&o.hart)));
+199	617	&&->||	killed	halt_and_resume_obligations	self.obls.retain(|o| !(o.rule == Rule::HaltResponse && sel.contains(&o.hart)));
+200	617	!->(del)	killed	halt_and_resume_obligations	self.obls.retain(|o| !(o.rule == Rule::HaltResponse && sel.contains(&o.hart)));
+201	622	true->false	killed	halt_and_resume_obligations	set(&mut self.no_resume, &sel, true);
+202	625	!=->==	killed	halt_and_resume_obligations	if h < 64 && e.pre.halted >> h & 1 != 0 && e.post.available >> h & 1 != 0 {
+203	625	!=->==	killed	halt_and_resume_obligations	if h < 64 && e.pre.halted >> h & 1 != 0 && e.post.available >> h & 1 != 0 {
+204	625	<-><=	killed	hart_numbers_beyond_the_tracked_64_are_ignored	if h < 64 && e.pre.halted >> h & 1 != 0 && e.post.available >> h & 1 != 0 {
+205	625	&&->||	killed	halt_and_resume_obligations hart_numbers_beyond_the_tracked_64_are_ignored	if h < 64 && e.pre.halted >> h & 1 != 0 && e.post.available >> h & 1 != 0 {
+206	625	&&->||	killed	halt_and_resume_obligations hart_numbers_beyond_the_tracked_64_are_ignored	if h < 64 && e.pre.halted >> h & 1 != 0 && e.post.available >> h & 1 != 0 {
+207	633	!=->==	killed	halt_and_resume_obligations	if h < 64 && e.pre.havereset >> h & 1 != 0 && e.post.havereset >> h & 1 != 0 {
+208	633	!=->==	killed	system_reset_and_hart_reset_with_halt	if h < 64 && e.pre.havereset >> h & 1 != 0 && e.post.havereset >> h & 1 != 0 {
+209	633	<-><=	killed	hart_numbers_beyond_the_tracked_64_are_ignored	if h < 64 && e.pre.havereset >> h & 1 != 0 && e.post.havereset >> h & 1 != 0 {
+210	633	&&->||	killed	system_reset_and_hart_reset_with_halt	if h < 64 && e.pre.havereset >> h & 1 != 0 && e.post.havereset >> h & 1 != 0 {
+211	633	&&->||	killed	system_reset_and_hart_reset_with_halt	if h < 64 && e.pre.havereset >> h & 1 != 0 && e.post.havereset >> h & 1 != 0 {
+212	638	&&->||	killed	halt_on_reset_requests	if (w.setresethaltreq || w.clrresethaltreq) && self.has_rhr {
+213	638	||->&&	killed	halt_on_reset_requests	if (w.setresethaltreq || w.clrresethaltreq) && self.has_rhr {
+214	639	&&->||	killed	halt_on_reset_requests	set(&mut self.resethalt, &sel, w.setresethaltreq && !w.clrresethaltreq);
+215	639	!->(del)	killed	halt_on_reset_requests	set(&mut self.resethalt, &sel, w.setresethaltreq && !w.clrresethaltreq);
+216	644	&&->||	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	if w.ndmreset && !was_ndm {
+217	644	!->(del)	killed	halt_on_reset_requests reset_sequences	if w.ndmreset && !was_ndm {
+218	647	&&->||	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if w.hartreset && !was_hr {
+219	647	!->(del)	killed	reset_sequences	if w.hartreset && !was_hr {
+220	648	true->false	killed	reset_sequences	set(&mut self.resetting, &sel, true);
+221	650	&&->||	killed	reset_sequences	if ((!w.ndmreset && was_ndm) || (!w.hartreset && was_hr)) && !w.ndmreset && !w.hartreset {
+222	650	&&->||	killed	reset_sequences	if ((!w.ndmreset && was_ndm) || (!w.hartreset && was_hr)) && !w.ndmreset && !w.hartreset {
+223	650	&&->||	killed	reset_sequences	if ((!w.ndmreset && was_ndm) || (!w.hartreset && was_hr)) && !w.ndmreset && !w.hartreset {
+224	650	&&->||	killed	reset_sequences	if ((!w.ndmreset && was_ndm) || (!w.hartreset && was_hr)) && !w.ndmreset && !w.hartreset {
+225	650	||->&&	killed	halt_on_reset_requests reset_sequences	if ((!w.ndmreset && was_ndm) || (!w.hartreset && was_hr)) && !w.ndmreset && !w.hartreset {
+226	650	!->(del)	killed	halt_on_reset_requests reset_sequences	if ((!w.ndmreset && was_ndm) || (!w.hartreset && was_hr)) && !w.ndmreset && !w.hartreset {
+227	650	!->(del)	killed	reset_sequences	if ((!w.ndmreset && was_ndm) || (!w.hartreset && was_hr)) && !w.ndmreset && !w.hartreset {
+228	650	!->(del)	killed	halt_on_reset_requests reset_sequences	if ((!w.ndmreset && was_ndm) || (!w.hartreset && was_hr)) && !w.ndmreset && !w.hartreset {
+229	650	!->(del)	killed	halt_on_reset_requests reset_sequences	if ((!w.ndmreset && was_ndm) || (!w.hartreset && was_hr)) && !w.ndmreset && !w.hartreset {
+230	653	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if m >> h & 1 != 0 {
+231	654	==->!=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if e.post.havereset >> h & 1 == 0 {
+232	657	==->!=	killed	halt_on_reset_requests	if self.resethalt >> h & 1 != 0 && e.post.halted >> h & 1 == 0 {
+233	657	!=->==	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus hart_arrays_halt_and_resume_several_harts system_reset_and_hart_reset_with_halt	if self.resethalt >> h & 1 != 0 && e.post.halted >> h & 1 == 0 {
+234	657	&&->||	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus hart_arrays_halt_and_resume_several_harts system_reset_and_hart_reset_with_halt	if self.resethalt >> h & 1 != 0 && e.post.halted >> h & 1 == 0 {
+235	669	||->&&	killed	command_while_control_bits_are_set	if self.last_ctl.haltreq || self.last_ctl.resumereq || self.last_ctl.ackhavereset {
+236	669	||->&&	killed	command_while_control_bits_are_set	if self.last_ctl.haltreq || self.last_ctl.resumereq || self.last_ctl.ackhavereset {
+237	672	>->>=	killed	unsupported_and_failing_commands_set_cmderr	let started = e.post.cmd_starts > e.pre.cmd_starts;
+238	674	==->!=	killed	busy_error_guards_every_operand	if started || (e.pre.cmderr == 0 && e.post.cmderr != 1) {
+239	674	!=->==	killed	busy_error_guards_every_operand	if started || (e.pre.cmderr == 0 && e.post.cmderr != 1) {
+240	674	&&->||	killed	busy_error_guards_every_operand	if started || (e.pre.cmderr == 0 && e.post.cmderr != 1) {
+241	674	||->&&	killed	busy_error_guards_every_operand	if started || (e.pre.cmderr == 0 && e.post.cmderr != 1) {
+242	679	!=->==	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	if e.pre.cmderr != 0 {
+243	686	!=->==	killed	unsupported_and_failing_commands_set_cmderr	if cmdtype >= 3 && (started || e.post.cmderr != 2) {
+244	686	>=->>	killed	command_rules	if cmdtype >= 3 && (started || e.post.cmderr != 2) {
+245	686	&&->||	killed	abstractauto_streams_registers_and_memory ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set csr_access_falls_back_to_the_program_buffer	if cmdtype >= 3 && (started || e.post.cmderr != 2) {
+246	686	||->&&	killed	command_rules	if cmdtype >= 3 && (started || e.post.cmderr != 2) {
+247	689	==->!=	killed	command_rules	if cmdtype == 0 && c >> 17 & 1 != 0 {
+248	689	!=->==	killed	command_rules command_while_control_bits_are_set	if cmdtype == 0 && c >> 17 & 1 != 0 {
+249	689	&&->||	killed	command_rules command_while_control_bits_are_set	if cmdtype == 0 && c >> 17 & 1 != 0 {
+250	692	==->!=	killed	command_rules	if !(2..=4).contains(&size) && (started || e.post.cmderr == 0) {
+251	692	&&->||	killed	csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	if !(2..=4).contains(&size) && (started || e.post.cmderr == 0) {
+252	692	||->&&	killed	command_rules	if !(2..=4).contains(&size) && (started || e.post.cmderr == 0) {
+253	692	!->(del)	killed	csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	if !(2..=4).contains(&size) && (started || e.post.cmderr == 0) {
+254	695	!=->==	killed	command_rules	let sel_halted = e.post.halted >> (e.post.hartsel.min(63)) & 1 != 0;
+255	696	!=->==	killed	unsupported_and_failing_commands_set_cmderr	if (0x1040..=0xbfff).contains(&regno) && sel_halted && (2..=4).contains(&size) && e.post.cmderr != 3 {
+256	696	&&->||	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	if (0x1040..=0xbfff).contains(&regno) && sel_halted && (2..=4).contains(&size) && e.post.cmderr != 3 {
+257	696	&&->||	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	if (0x1040..=0xbfff).contains(&regno) && sel_halted && (2..=4).contains(&size) && e.post.cmderr != 3 {
+258	696	&&->||	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer halt_read_registers_resume	if (0x1040..=0xbfff).contains(&regno) && sel_halted && (2..=4).contains(&size) && e.post.cmderr != 3 {
+259	707	!=->==	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let inhibited = e.pre.sberror != 0 || e.pre.sbbusyerror;
+260	707	||->&&	killed	bus_access_is_inhibited_by_either_error_alone	let inhibited = e.pre.sberror != 0 || e.pre.sbbusyerror;
+261	708	!=->==	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+262	708	>->>=	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+263	708	||->&&	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+264	708	||->&&	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+265	710	>->>=	killed	bus_access_is_inhibited_by_either_error_alone	if e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy {
+266	710	||->&&	killed	bus_access_is_inhibited_by_either_error_alone	if e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy {
+267	715	!=->==	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	if started != self.sb_readonaddr {
+268	726	==->!=	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let unsupported = self.sb_access > 4 || m >> self.sb_access & 1 == 0;
+269	726	>->>=	killed	unsupported_size_conditions	let unsupported = self.sb_access > 4 || m >> self.sb_access & 1 == 0;
+270	726	||->&&	killed	unsupported_size_conditions	let unsupported = self.sb_access > 4 || m >> self.sb_access & 1 == 0;
+271	727	>->>=	killed	memory_through_the_three_mechanisms	let performed = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy;
+272	727	||->&&	killed	unsupported_size_conditions	let performed = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy;
+273	728	!=->==	killed	memory_through_the_three_mechanisms	if unsupported && (performed || e.post.sberror != 4) {
+274	728	&&->||	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	if unsupported && (performed || e.post.sberror != 4) {
+275	728	||->&&	killed	unsupported_size_conditions	if unsupported && (performed || e.post.sberror != 4) {
+276	742	!=->==	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	if e.pre.sberror != 0 || e.pre.sbbusyerror {
+277	742	||->&&	killed	bus_access_is_inhibited_by_either_error_alone	if e.pre.sberror != 0 || e.pre.sbbusyerror {
+278	743	>->>=	killed	bus_access_is_inhibited_by_either_error_alone	if e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy {
+279	743	||->&&	killed	bus_access_is_inhibited_by_either_error_alone	if e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy {
+280	748	!=->==	killed	unsupported_size_conditions	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+281	748	>->>=	killed	unsupported_size_conditions	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+282	748	||->&&	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+283	748	||->&&	killed	abstractauto_streams_registers_and_memory memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+284	750	==->!=	killed	unsupported_size_conditions	let unsupported = self.sb_mask.is_some_and(|m| self.sb_access > 4 || m >> self.sb_access & 1 == 0);
+285	750	>->>=	killed	unsupported_size_conditions	let unsupported = self.sb_mask.is_some_and(|m| self.sb_access > 4 || m >> self.sb_access & 1 == 0);
+286	750	||->&&	killed	unsupported_size_conditions	let unsupported = self.sb_mask.is_some_and(|m| self.sb_access > 4 || m >> self.sb_access & 1 == 0);
+287	751	!->(del)	killed	bus_write_compares_address_data_and_size_each_alone unsupported_size_conditions	if !unsupported {
+288	763	==->!=	killed	locked_reads	if !e.pre.authenticated && !matches!(a, addr::DMSTATUS | addr::AUTHDATA) && v & !(u32::from(a == addr::DMCONTROL)) != 0 {
+289	763	!=->==	killed	authentication_locks_the_dm	if !e.pre.authenticated && !matches!(a, addr::DMSTATUS | addr::AUTHDATA) && v & !(u32::from(a == addr::DMCONTROL)) != 0 {
+290	763	&&->||	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if !e.pre.authenticated && !matches!(a, addr::DMSTATUS | addr::AUTHDATA) && v & !(u32::from(a == addr::DMCONTROL)) != 0 {
+291	763	&&->||	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if !e.pre.authenticated && !matches!(a, addr::DMSTATUS | addr::AUTHDATA) && v & !(u32::from(a == addr::DMCONTROL)) != 0 {
+292	763	!->(del)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if !e.pre.authenticated && !matches!(a, addr::DMSTATUS | addr::AUTHDATA) && v & !(u32::from(a == addr::DMCONTROL)) != 0 {
+293	763	!->(del)	killed	authentication_locks_the_dm	if !e.pre.authenticated && !matches!(a, addr::DMSTATUS | addr::AUTHDATA) && v & !(u32::from(a == addr::DMCONTROL)) != 0 {
+294	763	!->(del)	killed	locked_reads	if !e.pre.authenticated && !matches!(a, addr::DMSTATUS | addr::AUTHDATA) && v & !(u32::from(a == addr::DMCONTROL)) != 0 {
+295	767	!=->==	killed	full_scenario_is_clean_on_the_reference	addr::DMCONTROL | addr::DATA0 => v != 0,
+296	768	!=->==	killed	full_scenario_is_clean_on_the_reference	addr::ABSTRACTCS => v >> 8 & 7 != 0,
+297	769	false->true	killed	authentication_locks_the_dm	_ => false,
+298	771	&&->||	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if !e.pre.dmactive && inactive_bad {
+299	771	!->(del)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if !e.pre.dmactive && inactive_bad {
+300	785	>=->>	killed	data_and_progbuf_bounds	&& i as u32 >= n
+301	785	&&->||	unviable		&& i as u32 >= n
+302	785	&&-operand->!(operand)	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	&& i as u32 >= n
+303	786	!=->==	killed	data_and_progbuf_bounds	&& v != 0
+304	786	&&->||	unviable		&& v != 0
+305	786	&&-operand->!(operand)	killed	data_and_progbuf_bounds	&& v != 0
+306	792	==->!=	killed	busy_error_guards_every_operand	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+307	792	!=->==	killed	busy_error_guards_every_operand	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+308	792	&&->||	killed	busy_error_guards_every_operand	if e.pre.cmderr == 0 && e.post.cmderr != 1 {
+309	798	!=->==	killed	data_and_progbuf_bounds	&& x != v
+310	798	&&->||	unviable		&& x != v
+311	798	&&-operand->!(operand)	killed	data_and_progbuf_bounds	&& x != v
+312	803	>->>=	killed	data_and_progbuf_bounds	if e.post.cmd_starts > e.pre.cmd_starts {
+313	810	>=->>	killed	data_and_progbuf_bounds	&& i as u32 >= n
+314	810	&&->||	unviable		&& i as u32 >= n
+315	810	&&-operand->!(operand)	killed	data_and_progbuf_bounds	&& i as u32 >= n
+316	812	!=->==	killed	data_and_progbuf_bounds	if v != 0 {
+317	821	!=->==	killed	full_scenario_is_clean_on_the_reference	&& x != v
+318	821	&&->||	unviable		&& x != v
+319	821	&&-operand->!(operand)	killed	full_scenario_is_clean_on_the_reference	&& x != v
+320	829	!=->==	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	if v & !w != 0 {
+321	829	!->(del)	killed	full_scenario_is_clean_on_the_reference	if v & !w != 0 {
+322	838	!=->==	killed	hart_arrays_halt_and_resume_several_harts	if h < 64 && e.post.halted >> h & 1 != 0 {
+323	838	<-><=	killed	hart_numbers_beyond_the_tracked_64_are_ignored	if h < 64 && e.post.halted >> h & 1 != 0 {
+324	838	&&->||	killed	hart_arrays_halt_and_resume_several_harts	if h < 64 && e.post.halted >> h & 1 != 0 {
+325	842	!=->==	killed	hart_arrays_halt_and_resume_several_harts	if v != want {
+326	847	!=->==	killed	unsupported_size_conditions	if v != 0 {
+327	848	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if v >> 29 > 1 || v >> 23 & 0x3f != 0 {
+328	848	>->>=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if v >> 29 > 1 || v >> 23 & 0x3f != 0 {
+329	848	||->&&	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	if v >> 29 > 1 || v >> 23 & 0x3f != 0 {
+330	856	!->(del)	killed	sbdata_reads_while_busy	if !e.post.sbbusyerror {
+331	861	!=->==	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	if e.pre.sberror != 0 || e.pre.sbbusyerror {
+332	861	||->&&	killed	bus_access_is_inhibited_by_either_error_alone	if e.pre.sberror != 0 || e.pre.sbbusyerror {
+333	862	>->>=	killed	memory_through_the_three_mechanisms	if e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy {
+334	862	||->&&	killed	bus_access_is_inhibited_by_either_error_alone	if e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy {
+335	867	!=->==	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+336	867	>->>=	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+337	867	||->&&	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+338	867	||->&&	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	let started = e.post.sb_accesses > e.pre.sb_accesses || e.post.sb_busy || e.post.sberror != e.pre.sberror;
+339	868	!=->==	killed	memory_is_reachable_while_the_hart_runs_through_the_system_bus memory_through_the_three_mechanisms	if started != self.sb_readondata {
+340	876	&&->||	killed	sbdata_reads_while_busy	if e.pre.sb_busy && !e.post.sbbusyerror {
+341	876	!->(del)	killed	sbdata_reads_while_busy	if e.pre.sb_busy && !e.post.sbbusyerror {
+342	882	!=->==	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	if v != 0 {
+343	891	!->(del)	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	if !matches!(v & 0xf, 1 | 2 | 15) {
+344	894	!=->==	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if v & 0xff80_0000 != 0 || v >> 20 & 3 != 0 {
+345	894	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if v & 0xff80_0000 != 0 || v >> 20 & 3 != 0 {
+346	894	||->&&	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	if v & 0xff80_0000 != 0 || v >> 20 & 3 != 0 {
+347	897	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	let b = |n: u32| v >> n & 1 != 0;
+348	901	>->>=	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if pairs.iter().any(|&(a, y)| b(a) && !b(y)) || all_states.iter().filter(|&&n| b(n)).count() > 1 {
+349	901	&&->||	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if pairs.iter().any(|&(a, y)| b(a) && !b(y)) || all_states.iter().filter(|&&n| b(n)).count() > 1 {
+350	901	&&->||	unviable		if pairs.iter().any(|&(a, y)| b(a) && !b(y)) || all_states.iter().filter(|&&n| b(n)).count() > 1 {
+351	901	||->&&	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	if pairs.iter().any(|&(a, y)| b(a) && !b(y)) || all_states.iter().filter(|&&n| b(n)).count() > 1 {
+352	901	!->(del)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if pairs.iter().any(|&(a, y)| b(a) && !b(y)) || all_states.iter().filter(|&&n| b(n)).count() > 1 {
+353	906	==->!=	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	&& p == 1
+354	906	&&->||	unviable		&& p == 1
+355	906	&&-operand->!(operand)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory dmi_errors_are_sticky_until_dmireset	&& p == 1
+356	907	&&->||	unviable		&& !b(22)
+357	907	!->(del)	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	&& !b(22)
+358	907	&&-operand->!(operand)	killed	every_rule_has_a_negative_caught_by_exactly_that_rule	&& !b(22)
+359	911	!->(del)	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if !e.post.authenticated {
+360	912	!=->==	killed	authentication_locks_the_dm	if v & !(0xf | 1 << 7 | 1 << 6) != 0 {
+361	912	!->(del)	killed	authentication_locks_the_dm	if v & !(0xf | 1 << 7 | 1 << 6) != 0 {
+362	921	==->!=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if h >= 64 || p.exists >> h & 1 == 0 {
+363	921	>=->>	killed	hart_numbers_beyond_the_tracked_64_are_ignored	if h >= 64 || p.exists >> h & 1 == 0 {
+364	921	||->&&	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if h >= 64 || p.exists >> h & 1 == 0 {
+365	923	==->!=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	} else if p.available >> h & 1 == 0 {
+366	925	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	} else if p.halted >> h & 1 != 0 {
+367	931	==->!=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	let any = |s: u8| sel.iter().any(|&h| st(h) == s);
+368	932	==->!=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	let all = |s: u8| sel.iter().all(|&h| st(h) == s);
+369	934	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if want.iter().any(|&(n, w)| b(n) != w) {
+370	937	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	let ex: Vec<usize> = sel.iter().copied().filter(|&h| st(h) != 0).collect();
+371	938	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory dmi_errors_are_sticky_until_dmireset	let anyhr = ex.iter().any(|&h| p.havereset >> h & 1 != 0);
+372	939	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory dmi_errors_are_sticky_until_dmireset	let allhr = !ex.is_empty() && ex.iter().all(|&h| p.havereset >> h & 1 != 0);
+373	939	&&->||	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	let allhr = !ex.is_empty() && ex.iter().all(|&h| p.havereset >> h & 1 != 0);
+374	939	!->(del)	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	let allhr = !ex.is_empty() && ex.iter().all(|&h| p.havereset >> h & 1 != 0);
+375	940	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory dmi_errors_are_sticky_until_dmireset	let anyra = ex.iter().any(|&h| p.resumeack >> h & 1 != 0);
+376	941	!=->==	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	let allra = !ex.is_empty() && ex.iter().all(|&h| p.resumeack >> h & 1 != 0);
+377	941	&&->||	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	let allra = !ex.is_empty() && ex.iter().all(|&h| p.resumeack >> h & 1 != 0);
+378	941	!->(del)	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	let allra = !ex.is_empty() && ex.iter().all(|&h| p.resumeack >> h & 1 != 0);
+379	942	!=->==	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	if b(19) != allhr || b(18) != anyhr || b(17) != allra || b(16) != anyra {
+380	942	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory dmi_errors_are_sticky_until_dmireset	if b(19) != allhr || b(18) != anyhr || b(17) != allra || b(16) != anyra {
+381	942	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory dmi_errors_are_sticky_until_dmireset	if b(19) != allhr || b(18) != anyhr || b(17) != allra || b(16) != anyra {
+382	942	!=->==	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if b(19) != allhr || b(18) != anyhr || b(17) != allra || b(16) != anyra {
+383	942	||->&&	killed	dmstatus_havereset_resumeack_each_operand_alone	if b(19) != allhr || b(18) != anyhr || b(17) != allra || b(16) != anyra {
+384	942	||->&&	killed	dmstatus_havereset_resumeack_each_operand_alone	if b(19) != allhr || b(18) != anyhr || b(17) != allra || b(16) != anyra {
+385	942	||->&&	killed	dmstatus_havereset_resumeack_each_operand_alone	if b(19) != allhr || b(18) != anyhr || b(17) != allra || b(16) != anyra {
+386	949	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if v >> 31 & 1 != 0 || v >> 30 & 1 != 0 || v >> 28 & 1 != 0 || v >> 3 & 1 != 0 || v >> 2 & 1 != 0 {
+387	949	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if v >> 31 & 1 != 0 || v >> 30 & 1 != 0 || v >> 28 & 1 != 0 || v >> 3 & 1 != 0 || v >> 2 & 1 != 0 {
+388	949	!=->==	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if v >> 31 & 1 != 0 || v >> 30 & 1 != 0 || v >> 28 & 1 != 0 || v >> 3 & 1 != 0 || v >> 2 & 1 != 0 {
+389	949	!=->==	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if v >> 31 & 1 != 0 || v >> 30 & 1 != 0 || v >> 28 & 1 != 0 || v >> 3 & 1 != 0 || v >> 2 & 1 != 0 {
+390	949	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if v >> 31 & 1 != 0 || v >> 30 & 1 != 0 || v >> 28 & 1 != 0 || v >> 3 & 1 != 0 || v >> 2 & 1 != 0 {
+391	949	||->&&	killed	dmcontrol_write_only_bits_each_alone	if v >> 31 & 1 != 0 || v >> 30 & 1 != 0 || v >> 28 & 1 != 0 || v >> 3 & 1 != 0 || v >> 2 & 1 != 0 {
+392	949	||->&&	killed	dmcontrol_write_only_bits_each_alone	if v >> 31 & 1 != 0 || v >> 30 & 1 != 0 || v >> 28 & 1 != 0 || v >> 3 & 1 != 0 || v >> 2 & 1 != 0 {
+393	949	||->&&	killed	dmcontrol_write_only_bits_each_alone	if v >> 31 & 1 != 0 || v >> 30 & 1 != 0 || v >> 28 & 1 != 0 || v >> 3 & 1 != 0 || v >> 2 & 1 != 0 {
+394	949	||->&&	killed	dmcontrol_write_only_bits_each_alone	if v >> 31 & 1 != 0 || v >> 30 & 1 != 0 || v >> 28 & 1 != 0 || v >> 3 & 1 != 0 || v >> 2 & 1 != 0 {
+395	954	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if r.hartsel & !self.hartsel_written != 0 {
+396	954	!->(del)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if r.hartsel & !self.hartsel_written != 0 {
+397	957	==->!=	killed	full_scenario_is_clean_on_the_reference	if self.hartsel_written == 0xfffff {
+398	960	!=->==	killed	full_scenario_is_clean_on_the_reference	Some(m) if m != r.hartsel => self.v(Rule::HartselMask, t, format!("HARTSELLEN changed: mask {m:#x} then {:#x}", r.hartsel)),
+399	964	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	&& r.hartsel & !m != 0
+400	964	&&->||	unviable		&& r.hartsel & !m != 0
+401	964	!->(del)	killed	full_scenario_is_clean_on_the_reference	&& r.hartsel & !m != 0
+402	964	&&-operand->!(operand)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	&& r.hartsel & !m != 0
+403	973	||->&&	killed	authentication_locks_the_dm	if !e.pre.authenticated || !e.pre.dmactive {
+404	973	!->(del)	killed	authentication_locks_the_dm	if !e.pre.authenticated || !e.pre.dmactive {
+405	973	!->(del)	killed	abstractcs_fields_each_operand_alone data_and_progbuf_bounds	if !e.pre.authenticated || !e.pre.dmactive {
+406	977	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	let reserved = v >> 29 != 0 || v >> 13 & 0x7ff != 0 || v >> 11 & 1 != 0 || v >> 4 & 0xf != 0;
+407	977	!=->==	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	let reserved = v >> 29 != 0 || v >> 13 & 0x7ff != 0 || v >> 11 & 1 != 0 || v >> 4 & 0xf != 0;
+408	977	!=->==	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	let reserved = v >> 29 != 0 || v >> 13 & 0x7ff != 0 || v >> 11 & 1 != 0 || v >> 4 & 0xf != 0;
+409	977	!=->==	killed	authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer abstractauto_streams_registers_and_memory	let reserved = v >> 29 != 0 || v >> 13 & 0x7ff != 0 || v >> 11 & 1 != 0 || v >> 4 & 0xf != 0;
+410	977	||->&&	killed	abstractcs_fields_each_operand_alone	let reserved = v >> 29 != 0 || v >> 13 & 0x7ff != 0 || v >> 11 & 1 != 0 || v >> 4 & 0xf != 0;
+411	977	||->&&	killed	abstractcs_fields_each_operand_alone	let reserved = v >> 29 != 0 || v >> 13 & 0x7ff != 0 || v >> 11 & 1 != 0 || v >> 4 & 0xf != 0;
+412	977	||->&&	killed	abstractcs_fields_each_operand_alone	let reserved = v >> 29 != 0 || v >> 13 & 0x7ff != 0 || v >> 11 & 1 != 0 || v >> 4 & 0xf != 0;
+413	978	==->!=	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	let constant = self.datacount.is_none_or(|x| x == dc) && self.progbufsize.is_none_or(|x| x == pb);
+414	978	==->!=	killed	abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set	let constant = self.datacount.is_none_or(|x| x == dc) && self.progbufsize.is_none_or(|x| x == pb);
+415	978	&&->||	killed	abstractcs_fields_each_operand_alone	let constant = self.datacount.is_none_or(|x| x == dc) && self.progbufsize.is_none_or(|x| x == pb);
+416	979	==->!=	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if !(1..=12).contains(&dc) || pb > 16 || cmderr == 6 || reserved || !constant {
+417	979	>->>=	killed	abstractcs_fields_each_operand_alone	if !(1..=12).contains(&dc) || pb > 16 || cmderr == 6 || reserved || !constant {
+418	979	||->&&	killed	abstractcs_fields_each_operand_alone	if !(1..=12).contains(&dc) || pb > 16 || cmderr == 6 || reserved || !constant {
+419	979	||->&&	killed	abstractcs_fields_each_operand_alone	if !(1..=12).contains(&dc) || pb > 16 || cmderr == 6 || reserved || !constant {
+420	979	||->&&	killed	abstractcs_fields_each_operand_alone	if !(1..=12).contains(&dc) || pb > 16 || cmderr == 6 || reserved || !constant {
+421	979	||->&&	killed	abstractcs_fields_each_operand_alone	if !(1..=12).contains(&dc) || pb > 16 || cmderr == 6 || reserved || !constant {
+422	979	!->(del)	killed	abstractauto_streams_registers_and_memory authentication_locks_the_dm csr_access_falls_back_to_the_program_buffer	if !(1..=12).contains(&dc) || pb > 16 || cmderr == 6 || reserved || !constant {
+423	979	!->(del)	killed	authentication_locks_the_dm abstractauto_streams_registers_and_memory csr_access_falls_back_to_the_program_buffer	if !(1..=12).contains(&dc) || pb > 16 || cmderr == 6 || reserved || !constant {
+424	996	!=->==	killed	ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set hart_arrays_halt_and_resume_several_harts quick_access_halts_runs_the_program_and_resumes	Rule::ResumeResponse => p.resumeack >> o.hart & 1 != 0,
+425	997	!=->==	killed	deadlines_are_inclusive halt_and_resume_obligations halt_on_reset_requests	_ => p.halted >> o.hart & 1 != 0,
+426	1002	>->>=	killed	deadlines_are_inclusive	if t > o.deadline {
+427	1010	false->true	killed	command_limit_boundary_and_single_report	if let Some((s, false)) = self.cmd_start
+428	1011	>->>=	killed	command_limit_boundary_and_single_report	&& t.saturating_sub(s) > self.cfg.cmd_limit
+429	1011	&&->||	unviable		&& t.saturating_sub(s) > self.cfg.cmd_limit
+430	1011	&&-operand->!(operand)	killed	csr_access_falls_back_to_the_program_buffer program_buffer_of_one_word_with_implicit_ebreak quick_access_halts_runs_the_program_and_resumes	&& t.saturating_sub(s) > self.cfg.cmd_limit
+431	1013	true->false	killed	command_limit_boundary_and_single_report	self.cmd_start = Some((s, true));
+432	1023	>=->>	killed	after_reset_flag_has_exactly_its_lifetime reserved_instruction_is_bypass_at_every_length	if len >= 64 { u64::MAX } else { (1u64 << len) - 1 }

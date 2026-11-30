@@ -102,3 +102,9 @@ crates/hdmi-carc/Cargo.lock
 tools/hdmi/__pycache__/
 crates/dp-carc/Cargo.toml
 crates/dp-carc/Cargo.lock
+crates/riscv-debug-carc/Cargo.toml
+crates/riscv-debug-carc/Cargo.lock
+tools/riscv-debug/__pycache__/
+crates/stapl-carc/Cargo.toml
+crates/stapl-carc/Cargo.lock
+tools/stapl/__pycache__/

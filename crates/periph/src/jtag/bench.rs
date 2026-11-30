@@ -16,11 +16,17 @@ pub struct Rig {
     pub quantum: Ps,
     pub tdo: Tdo,
     pub pins: Pins,
+    /// Optional observer of the settled pins (additive hook): called at every settle step with the time, the driver's pins and the
+    /// chain's TDO / enable. Used by protocol monitors layered on JTAG (e.g. the RISC-V debug transport checker).
+    pub on_pins: Option<PinObserver>,
 }
+
+/// See [`Rig::on_pins`].
+pub type PinObserver = Box<dyn FnMut(Ps, Pins, Tdo) + Send>;
 
 impl Rig {
     pub fn new(drv: Driver, taps: Vec<Tap>, chk: Checker) -> Rig {
-        Rig { drv, taps, chk, t: 0, quantum: 0, tdo: Tdo::default(), pins: Pins::default() }
+        Rig { drv, taps, chk, t: 0, quantum: 0, tdo: Tdo::default(), pins: Pins::default(), on_pins: None }
     }
 
     fn settle(&mut self) {
@@ -33,6 +39,9 @@ impl Rig {
                 tdi = last.tdo;
             }
             self.chk.eval(self.t, pins.tck, pins.tms, pins.tdi, last.tdo, last.oe);
+            if let Some(o) = self.on_pins.as_mut() {
+                o(self.t, pins, last);
+            }
             if last == self.tdo && pins == self.pins {
                 return;
             }

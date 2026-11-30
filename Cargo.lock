@@ -178,6 +178,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "riscv-debug"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "rtile-axis"
 version = "0.1.0"
 dependencies = [
@@ -196,6 +203,13 @@ dependencies = [
 [[package]]
 name = "sphbm4"
 version = "0.1.0"
+
+[[package]]
+name = "stapl"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
 
 [[package]]
 name = "tilelink"

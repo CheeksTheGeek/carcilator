@@ -1,0 +1,705 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! CHK-GDDR7 (everything that is not a command-to-command delay): initialisation, CA training exit and CSP, power states, refresh budgets,
+//! parity / CRC reporting, mode register legality, data coding and training sequences. Every function states its rule, runs the case one
+//! step on the violating side (rule must be reported) and exactly at the limit / with a legal control (rule must not be reported).
+
+#![allow(clippy::needless_range_loop)]
+use crate::Cover;
+use gddr7::bench::*;
+use gddr7::ca::*;
+use gddr7::pam3::*;
+use gddr7::*;
+
+fn cfg(twck: u32) -> Config {
+    Config::new(twck, Density::Gb16).unwrap()
+}
+
+pub fn fresh(twck: u32, extra: &[(u8, u16)]) -> (Bench, Lats) {
+    let mut b = Bench::new(cfg(twck));
+    let lats = Bench::default_lats(b.dev.timings());
+    b.bring_up(&lats, extra);
+    b.take_violations();
+    (b, lats)
+}
+
+fn rules(b: &mut Bench) -> Vec<Rule> {
+    b.take_violations().iter().map(|v| v.rule).collect()
+}
+
+/// Run `f(delta)` for the violating side (`neg_delta`) and the limit (0); `f` returns the rules reported.
+fn pair(cov: &mut Cover, rule: Rule, neg_delta: i64, f: &dyn Fn(i64) -> Vec<Rule>) {
+    let n = f(neg_delta);
+    assert!(n.contains(&rule), "{}: NOT reported at delta {neg_delta}: {:?}", rule.name(), n.iter().map(|r| r.name()).collect::<Vec<_>>());
+    cov.neg(rule);
+    let p = f(0);
+    assert!(!p.contains(&rule), "{}: reported AT the limit: {:?}", rule.name(), p.iter().map(|r| r.name()).collect::<Vec<_>>());
+    cov.pos(rule);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- initialisation
+
+fn init_reset_low(delta: i64) -> Vec<Rule> {
+    let mut b = Bench::new(cfg(143));
+    b.pins.reset_n = Some(false);
+    b.pins.wck_t = Some(false);
+    b.pins.wck_c = Some(true);
+    b.pins.ca = [Level::P1; 5];
+    b.eval();
+    b.advance((50_000 + delta) as u64);
+    b.pins.reset_n = Some(true);
+    b.eval();
+    rules(&mut b)
+}
+
+fn tres(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(143, &[]);
+    b.pins.reset_n = Some(false);
+    b.eval();
+    b.advance((100_000 + delta) as u64);
+    b.pins.reset_n = Some(true);
+    b.eval();
+    rules(&mut b)
+}
+
+fn tats(delta: i64) -> Vec<Rule> {
+    let mut b = Bench::new(cfg(143));
+    b.pins.reset_n = Some(false);
+    b.pins.wck_t = Some(false);
+    b.pins.wck_c = Some(true);
+    b.pins.ca = [Level::P1; 5];
+    b.eval();
+    b.advance(60_000);
+    b.pins.ca[1] = Level::M1;
+    b.eval();
+    b.advance((10_000 + delta) as u64);
+    b.pins.reset_n = Some(true);
+    b.eval();
+    rules(&mut b)
+}
+
+fn tath(delta: i64) -> Vec<Rule> {
+    let mut b = Bench::new(cfg(143));
+    b.power_to_rise();
+    b.advance((10_000 + delta) as u64);
+    b.pins.ca[2] = Level::M1;
+    b.eval();
+    rules(&mut b)
+}
+
+fn tinit2(delta: i64) -> Vec<Rule> {
+    let mut b = Bench::new(cfg(143));
+    b.power_to_rise();
+    b.twck = 1000;
+    b.advance((50_000 + delta - 250) as u64);
+    b.cycle([Level::P1; 5]);
+    rules(&mut b)
+}
+
+fn tinit3(delta: i64) -> Vec<Rule> {
+    let mut b = Bench::new(cfg(143));
+    b.power_to_rise();
+    b.twck = 1000;
+    b.advance(50_000);
+    let n = 384 + delta;
+    for i in 0..n {
+        let mut ca = [Level::M1; 5];
+        ca[(i % 5) as usize] = Level::P1;
+        ca[((i + 2) % 5) as usize] = Level::P1;
+        b.cycle(ca);
+    }
+    for _ in 0..16 {
+        b.cycle([Level::M1; 5]);
+    }
+    b.cycle([Level::P1; 5]);
+    rules(&mut b)
+}
+
+fn init_wck(delta: i64) -> Vec<Rule> {
+    let mut b = Bench::new(cfg(143));
+    b.power_to_rise();
+    b.advance(50_000);
+    b.twck = (500 + delta) as u64;
+    for _ in 0..6 {
+        b.cycle([Level::P1; 5]);
+    }
+    rules(&mut b)
+}
+
+fn tcatx(delta: i64) -> Vec<Rule> {
+    let mut b = Bench::new(cfg(143));
+    b.power_to_catx();
+    let tc = b.dev.timings().tcatx;
+    let since = 4 * tc + delta;
+    for _ in 0..(since - 1) {
+        b.cycle([Level::P1; 5]);
+    }
+    csp_frame(&mut b);
+    rules(&mut b)
+}
+
+fn csp_frame(b: &mut Bench) {
+    let csp = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
+    for c in 0..4 {
+        b.cycle(csp[c].map(Level::from_bit));
+    }
+}
+
+fn csp_phase(delta: i64) -> Vec<Rule> {
+    let mut b = Bench::new(cfg(143));
+    b.power_to_catx();
+    let tc = b.dev.timings().tcatx;
+    for _ in 0..(4 * tc + 4) {
+        b.cycle([Level::P1; 5]);
+    }
+    if delta != 0 {
+        b.cycle([Level::M1, Level::P1, Level::P1, Level::P1, Level::P1]);
+    }
+    csp_frame(&mut b);
+    rules(&mut b)
+}
+
+fn csp_tail(delta: i64) -> Vec<Rule> {
+    let mut b = Bench::new(cfg(143));
+    b.power_to_catx();
+    let tc = b.dev.timings().tcatx;
+    for _ in 0..(4 * tc + 4) {
+        b.cycle([Level::P1; 5]);
+    }
+    b.cycle([Level::P1, Level::M1, Level::P1, Level::M1, Level::P1]);
+    if delta != 0 {
+        b.cycle([Level::M1, Level::P1, Level::P1, Level::P1, Level::P1]);
+    } else {
+        b.cycle([Level::P1; 5]);
+    }
+    b.cycle([Level::P1; 5]);
+    b.cycle([Level::P1; 5]);
+    rules(&mut b)
+}
+
+fn tcsp_post(delta: i64) -> Vec<Rule> {
+    let mut b = Bench::new(cfg(143));
+    let csp = b.to_csp();
+    let tp = b.dev.timings().tcsp_post;
+    b.row(csp + tp + delta, RowCmd::Act { bank: 0, row: 1 });
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+pub fn init(cov: &mut Cover) {
+    pair(cov, Rule::tINIT1, -1, &init_reset_low);
+    pair(cov, Rule::tRES, -1, &tres);
+    pair(cov, Rule::tATS, -1, &tats);
+    pair(cov, Rule::tATH, -1, &tath);
+    pair(cov, Rule::tINIT2, -1, &tinit2);
+    pair(cov, Rule::tINIT3, -1, &tinit3);
+    pair(cov, Rule::init_wck, -1, &init_wck);
+    pair(cov, Rule::tCATX, -1, &tcatx);
+    pair(cov, Rule::csp_phase, 1, &csp_phase);
+    let n = csp_tail(1);
+    assert!(n.contains(&Rule::csp_phase));
+    assert!(!csp_tail(0).contains(&Rule::csp_phase));
+    pair(cov, Rule::tCSP_POST, -1, &tcsp_post);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- power states
+
+fn txp(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[]);
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Pde);
+    b.row(t0 + 4, RowCmd::PdxSrx);
+    let tx = b.dev.timings().txp;
+    b.row(t0 + 4 + tx + delta, RowCmd::Preab);
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+fn tpd_max(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(500, &[]);
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Pde);
+    let m = b.dev.timings().tpd_max;
+    b.row(t0 + m + delta, RowCmd::PdxSrx);
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+fn tsr(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[]);
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sre { tr: false });
+    let tsr = b.dev.timings().tsr;
+    b.row(t0 + tsr + delta, RowCmd::PdxSrx);
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+fn txs(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[]);
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sre { tr: false });
+    let tm = b.dev.timings().clone();
+    let p = t0 + tm.tsr + 2;
+    b.row(p, RowCmd::PdxSrx);
+    b.row(p + tm.trfcab + delta, RowCmd::Preab);
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+fn tcpded(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[]);
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sre { tr: false });
+    b.row(t0 + 1 + 10 + delta, RowCmd::PdxSrx);
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+/// Sleep entry, WCK stopped, CA0 pulse; `ds` offsets the pulse width, `dsl` the sleep time, `dp` the CSP position.
+fn sleep(ds: i64, dsl: i64, dp: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(0, 1 << 5)]);
+    let tm = b.dev.timings().clone();
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sle);
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    let tck4 = tm.tck4_ps;
+    let at = enter + tm.tsleep as u64 * tck4;
+    let start = (at as i64 + dsl) as u64;
+    assert!(start > b.t);
+    b.advance(start - b.t);
+    b.pins.ca[0] = Level::M1;
+    b.eval();
+    b.advance((tm.tslx * tck4 as i64 + ds) as u64);
+    b.pins.ca[0] = Level::P1;
+    b.eval();
+    let lim = tm.tcsp_pre as u64 * tck4;
+    b.advance((lim as i64 + dp - (b.twck / 4) as i64) as u64);
+    csp_frame(&mut b);
+    rules(&mut b)
+}
+
+/// tCPDED with a large CAPAR2ERR: MAX(10, CAPAR2ERR + 2) (Table 150 note 68).
+fn tcpded_capar(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(15, 1 | 15 << 8)]);
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sre { tr: false });
+    b.row(t0 + 1 + 17 + delta, RowCmd::PdxSrx);
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+pub fn power(cov: &mut Cover) {
+    pair(cov, Rule::tCPDED, -1, &tcpded_capar);
+    pair(cov, Rule::tXP, -1, &txp);
+    pair(cov, Rule::tPD_max, 1, &tpd_max);
+    pair(cov, Rule::tSR, -1, &tsr);
+    pair(cov, Rule::tXS, -1, &txs);
+    pair(cov, Rule::tCPDED, -1, &tcpded);
+    pair(cov, Rule::tSLX, -1, &|d| sleep(d, 0, 0));
+    pair(cov, Rule::tSLEEP, -1, &|d| sleep(0, d, 0));
+    pair(cov, Rule::tCSP_PRE, -1, &|d| sleep(0, 0, d));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- refresh / bank budgets
+
+fn tras_max(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(500, &[]);
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Act { bank: 4, row: 3 });
+    let m = b.dev.timings().tras_max;
+    b.idle_to(t0 + m + delta + 1);
+    rules(&mut b)
+}
+
+fn trefi(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(500, &[]);
+    let m = 9 * b.dev.timings().tref_i;
+    let base = refresh_base(&mut b);
+    b.idle_to(base + m + delta + 1);
+    rules(&mut b)
+}
+
+/// The cycle the refresh interval counts from: issue a REFab now.
+fn refresh_base(b: &mut Bench) -> i64 {
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Refab { tr: false });
+    b.take_violations();
+    c
+}
+
+fn refpb_order(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[]);
+    let tm = b.dev.timings().clone();
+    let mut c = b.cyc + 4;
+    let step = tm.trfcpb.max(tm.trrefd) + 2;
+    for bank in 0..16u8 {
+        b.row(c, RowCmd::Refpb { bank });
+        c += step;
+    }
+    // a complete set was issued: bank 0 again is legal; in a partial set it is not
+    if delta != 0 {
+        b.row(c, RowCmd::Refpb { bank: 5 });
+        c += step;
+        b.row(c, RowCmd::Refpb { bank: 5 });
+    } else {
+        b.row(c, RowCmd::Refpb { bank: 0 });
+    }
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+pub fn refresh(cov: &mut Cover) {
+    pair(cov, Rule::tRAS_max, 1, &tras_max);
+    pair(cov, Rule::tREFI_postpone, 1, &trefi);
+    pair(cov, Rule::refpb_order, 1, &refpb_order);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- CA parity, CRC, ERR
+
+fn bad_parity(b: &mut Bench, row: &RowCmd, col: &ColCmd) -> i64 {
+    let mut fr = compose_pair(row, col, b.cabi_en, b.par_en);
+    let last = fr.len() - 1;
+    fr[last][3][4] = if fr[last][3][4] == Level::P1 { Level::M1 } else { Level::P1 };
+    for f in &fr {
+        b.frame(f);
+    }
+    b.cyc - 1
+}
+
+fn capar(blocking: bool) -> (Bench, Lats) {
+    let op = 1 | (blocking as u16) << 1 | 3 << 8;
+    fresh(250, &[(15, op)])
+}
+
+fn capar_error(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = capar(false);
+    let t0 = b.cyc + 4;
+    b.idle_to(t0);
+    if delta != 0 {
+        let c = bad_parity(&mut b, &RowCmd::Preab, &ColCmd::Cnop { two: true });
+        b.nop_frames(8);
+        // ERR pulse: -1 at CAPAR2ERR nCK4 after the frame
+        let hh = 8 * (c + 3);
+        assert_eq!(b.err_at(hh + 2), Some(Level::M1), "ERR must pulse -1");
+        assert_eq!(b.err_at(hh - 2), Some(Level::P1));
+        assert_eq!(b.err_at(hh + 10), Some(Level::P1));
+    } else {
+        b.row(t0, RowCmd::Preab);
+        b.nop_frames(8);
+    }
+    rules(&mut b)
+}
+
+fn capar_blocked(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = capar(true);
+    let t0 = b.cyc + 4;
+    b.idle_to(t0 - 2);
+    if delta != 0 {
+        bad_parity(&mut b, &RowCmd::Preab, &ColCmd::Cnop { two: true });
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Act { bank: 0, row: 3 });
+    } else {
+        b.row(t0, RowCmd::Act { bank: 0, row: 3 });
+    }
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+fn capar_unlock(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = capar(true);
+    let t0 = b.cyc + 4;
+    b.idle_to(t0);
+    let c = bad_parity(&mut b, &RowCmd::Preab, &ColCmd::Cnop { two: true });
+    let tm = b.dev.timings().clone();
+    b.row(c + tm.trfcab + tm.trp + delta, RowCmd::Cate);
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+fn crc_case(corrupt: bool) -> (Vec<Rule>, bool) {
+    let (mut b, lats) = fresh(250, &[(0, 1 << 4)]);
+    let tm = b.dev.timings().clone();
+    let c0 = b.cyc + 2;
+    b.row(c0 + 1, RowCmd::Act { bank: 1, row: 7 });
+    let cw = c0 + 1 + tm.trcdwr + 2;
+    b.col(cw, ColCmd::Wr { bank: 1, col: 2, ap: false });
+    let data: [u32; 8] = std::array::from_fn(|i| 0x0f0f_1234u32.rotate_left(i as u32 * 3));
+    let mut w = encode_pam3(&data, Md::default(), true);
+    if corrupt {
+        let l = w[PIN_DQE][5];
+        w[PIN_DQE][5] = if l == Level::P1 { Level::M1 } else { Level::P1 };
+    }
+    b.plan_pam3(cw + lats.wl as i64, &w);
+    b.idle_to(cw + lats.wrcrc2err as i64 + 6);
+    let hh = 8 * (cw + lats.wrcrc2err as i64);
+    let err = b.err_at(hh + 2) == Some(Level::Z0);
+    (rules(&mut b), err)
+}
+
+/// tCAPAR_UNLOCK with DRFM on: RU(tDRFM / tCK4) + RU(tRP / tCK4), tDRFM = 2 x BRC x tRRF (Table 150 / MR8).
+fn capar_unlock_drfm(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(15, 1 | 1 << 1 | 3 << 8), (8, 1 << 2)]);
+    let t0 = b.cyc + 4;
+    b.idle_to(t0);
+    let c = bad_parity(&mut b, &RowCmd::Preab, &ColCmd::Cnop { two: true });
+    let tm = b.dev.timings().clone();
+    b.row(c + tm.tdrfm_per_brc + tm.trp + delta, RowCmd::Cate);
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+pub fn parity_crc(cov: &mut Cover) {
+    pair(cov, Rule::tCAPAR_UNLOCK, -1, &capar_unlock_drfm);
+    pair(cov, Rule::capar_error, 1, &capar_error);
+    pair(cov, Rule::capar_blocked, 1, &capar_blocked);
+    pair(cov, Rule::tCAPAR_UNLOCK, -1, &capar_unlock);
+    let (n, err) = crc_case(true);
+    assert!(n.contains(&Rule::crc_error) && err, "{n:?} err pulse {err}");
+    cov.neg(Rule::crc_error);
+    let (p, err) = crc_case(false);
+    assert!(!p.contains(&Rule::crc_error) && !err && p.is_empty(), "{p:?}");
+    cov.pos(Rule::crc_error);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- encodings, MRs, sequences
+
+fn illegal_frame() -> [[bool; 5]; 4] {
+    for v in 0..32u32 {
+        let mut l = [[true; 5]; 4];
+        for p in 0..5 {
+            l[0][p] = v >> p & 1 != 0;
+        }
+        let (r, c) = CaDecoder::new().frame(&l);
+        if matches!(r, Slot::Illegal) || matches!(c, Slot::Illegal) {
+            return l;
+        }
+    }
+    panic!("no illegal single-frame encoding found");
+}
+
+pub fn encodings(cov: &mut Cover) {
+    // cmd_illegal
+    {
+        let (mut b, _) = fresh(250, &[]);
+        let f = compose(&illegal_frame(), b.cabi_en, b.par_en);
+        b.frame(&f);
+        b.nop_frames(2);
+        assert!(rules(&mut b).contains(&Rule::cmd_illegal));
+        cov.neg(Rule::cmd_illegal);
+        let f = compose(&[[true; 5]; 4], b.cabi_en, b.par_en);
+        b.frame(&f);
+        assert!(!rules(&mut b).contains(&Rule::cmd_illegal));
+        cov.pos(Rule::cmd_illegal);
+    }
+    // cmd_pair: PDE needs CNOP on the column bus
+    {
+        let (mut b, _) = fresh(250, &[]);
+        for f in compose_pair(&RowCmd::Pde, &ColCmd::Rd { bank: 0, col: 0, ap: false }, b.cabi_en, b.par_en) {
+            b.frame(&f);
+        }
+        b.nop_frames(2);
+        assert!(rules(&mut b).contains(&Rule::cmd_pair));
+        cov.neg(Rule::cmd_pair);
+        let (mut b, _) = fresh(250, &[]);
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Mrs { mr: 5, op: 0 });
+        b.nop_frames(2);
+        assert!(!rules(&mut b).contains(&Rule::cmd_pair));
+        cov.pos(Rule::cmd_pair);
+    }
+    // x_ca
+    {
+        let (mut b, _) = fresh(250, &[]);
+        let mut f = compose(&[[true; 5]; 4], b.cabi_en, b.par_en);
+        f[1][2] = Level::X;
+        b.frame(&f);
+        assert!(rules(&mut b).contains(&Rule::x_ca));
+        cov.neg(Rule::x_ca);
+        b.nop_frames(2);
+        assert!(!rules(&mut b).contains(&Rule::x_ca));
+        cov.pos(Rule::x_ca);
+    }
+    // x_data / wr_data_enc / severity on a write
+    {
+        let wr = |plan: Option<Pam3Wire>| -> Vec<Rule> {
+            let (mut b, lats) = fresh(250, &[]);
+            let tm = b.dev.timings().clone();
+            let c0 = b.cyc + 2;
+            b.row(c0 + 1, RowCmd::Act { bank: 1, row: 7 });
+            let cw = c0 + 1 + tm.trcdwr + 2;
+            b.col(cw, ColCmd::Wr { bank: 1, col: 2, ap: false });
+            if let Some(w) = plan {
+                b.plan_pam3(cw + lats.wl as i64, &w);
+            }
+            b.idle_to(cw + lats.wl as i64 + 6);
+            rules(&mut b)
+        };
+        let good = encode_pam3(&[0x55aa_55aa; 8], Md::default(), false);
+        assert!(wr(None).contains(&Rule::x_data));
+        cov.neg(Rule::x_data);
+        assert!(wr(Some(good)).is_empty());
+        cov.pos(Rule::x_data);
+        let mut bad = good;
+        let mut found = false;
+        'f: for p in 0..10 {
+            for l in [Level::Z0, Level::M1, Level::P1] {
+                let mut w = good;
+                w[p] = [l; PAM3_UI];
+                if !decode_pam3(&w).data_ok {
+                    bad = w;
+                    found = true;
+                    break 'f;
+                }
+            }
+        }
+        assert!(found);
+        assert!(wr(Some(bad)).contains(&Rule::wr_data_enc));
+        let sev = encode_pam3(&[0x55aa_55aa; 8], Md { sev: true, psn: false }, false);
+        assert!(wr(Some(sev)).contains(&Rule::wr_data_enc));
+        cov.neg(Rule::wr_data_enc);
+        assert!(!wr(Some(good)).contains(&Rule::wr_data_enc));
+        cov.pos(Rule::wr_data_enc);
+    }
+}
+
+fn mrs_rules(extra: &[(u8, u16)], mr: u8, op: u16, open: bool) -> Vec<Rule> {
+    let (mut b, _) = fresh(143, extra);
+    let mut c = b.cyc + 3;
+    if open {
+        b.row(c, RowCmd::Act { bank: 2, row: 5 });
+        c += 40;
+    }
+    b.row(c, RowCmd::Mrs { mr, op });
+    b.nop_frames(2);
+    rules(&mut b)
+}
+
+pub fn mode_registers(cov: &mut Cover) {
+    let lats = {
+        let b = Bench::new(cfg(143));
+        Bench::default_lats(b.dev.timings())
+    };
+    // mr_reserved
+    assert!(mrs_rules(&[], 33, 0, false).contains(&Rule::mr_reserved));
+    assert!(mrs_rules(&[], 1, ((lats.rl) | lats.dqerl << 8 | 3 << 6) as u16, false).contains(&Rule::mr_reserved));
+    cov.neg(Rule::mr_reserved);
+    assert!(!mrs_rules(&[], 5, 0, false).contains(&Rule::mr_reserved));
+    cov.pos(Rule::mr_reserved);
+    // mr_latency: RL one below the minimum of this rate
+    let rl_op = |rl: u32| (rl | lats.dqerl << 8) as u16;
+    assert!(mrs_rules(&[], 1, rl_op(lats.rl - 1), false).contains(&Rule::mr_latency));
+    assert!(mrs_rules(&[], 2, ((lats.wl - 1) | (lats.wrcrc2err << 7)) as u16, false).contains(&Rule::mr_latency));
+    assert!(mrs_rules(&[], 3, (lats.ras - 1) as u16, false).contains(&Rule::mr_latency));
+    cov.neg(Rule::mr_latency);
+    assert!(!mrs_rules(&[], 1, rl_op(lats.rl), false).contains(&Rule::mr_latency));
+    assert!(!mrs_rules(&[], 1, rl_op(lats.rl + 1), false).contains(&Rule::mr_latency));
+    cov.pos(Rule::mr_latency);
+    // mr_state: MR1 while a bank is active
+    assert!(mrs_rules(&[], 1, rl_op(lats.rl), true).contains(&Rule::mr_state));
+    cov.neg(Rule::mr_state);
+    assert!(!mrs_rules(&[], 5, 0, true).contains(&Rule::mr_state));
+    cov.pos(Rule::mr_state);
+    // mr_wck: MR12 code of another rate, seen at the first ACT
+    {
+        let wrong = (cfg(143).mr12_code() as u16 - 1) << 4;
+        let run = |extra: &[(u8, u16)]| {
+            let (mut b, _) = fresh(143, extra);
+            let c = b.cyc + 3;
+            b.row(c, RowCmd::Act { bank: 2, row: 5 });
+            b.nop_frames(2);
+            rules(&mut b)
+        };
+        assert!(run(&[(12, wrong)]).contains(&Rule::mr_wck));
+        cov.neg(Rule::mr_wck);
+        assert!(!run(&[]).contains(&Rule::mr_wck));
+        cov.pos(Rule::mr_wck);
+    }
+    // poison_mode: POISON (OP10) needs SEVERITY (OP9)
+    assert!(mrs_rules(&[], 0, 1 << 8 | 1 << 10, false).contains(&Rule::poison_mode));
+    cov.neg(Rule::poison_mode);
+    assert!(!mrs_rules(&[], 0, 1 << 8 | 1 << 10 | 1 << 9, false).contains(&Rule::poison_mode));
+    cov.pos(Rule::poison_mode);
+    // mr_combination: SEV2ERR (MR5 OP9) on a device without the option
+    {
+        let mut c = cfg(143);
+        c.options.opt_sev2err = false;
+        let run = |c: Config, op: u16| {
+            let mut b = Bench::new(c);
+            let l = Bench::default_lats(b.dev.timings());
+            b.bring_up(&l, &[]);
+            b.take_violations();
+            let cy = b.cyc + 3;
+            b.row(cy, RowCmd::Mrs { mr: 5, op });
+            b.nop_frames(2);
+            rules(&mut b)
+        };
+        assert!(run(c.clone(), 1 << 9).contains(&Rule::mr_combination));
+        cov.neg(Rule::mr_combination);
+        assert!(!run(cfg(143), 1 << 9).contains(&Rule::mr_combination));
+        cov.pos(Rule::mr_combination);
+    }
+}
+
+pub fn sequences(cov: &mut Cover) {
+    // rck_mode: RCKSTRT needs MR9 mode 2
+    {
+        let run = |extra: &[(u8, u16)]| {
+            let (mut b, _) = fresh(143, extra);
+            let c = b.cyc + 3;
+            b.col(c, ColCmd::Rckstrt);
+            b.nop_frames(2);
+            rules(&mut b)
+        };
+        assert!(run(&[]).contains(&Rule::rck_mode));
+        cov.neg(Rule::rck_mode);
+        assert!(!run(&[(9, 2)]).contains(&Rule::rck_mode));
+        cov.pos(Rule::rck_mode);
+    }
+    // train_seq: LDFF needs an open bank (FIFO mode); LFSR mode is not modelled
+    {
+        let run = |open: bool, lfsr: bool| {
+            let (mut b, _) = fresh(143, &[(23, lfsr as u16)]);
+            let mut c = b.cyc + 3;
+            if open {
+                b.row(c, RowCmd::Act { bank: 0, row: 1 });
+                c += 60;
+            }
+            b.row(c, RowCmd::Ldff { b: 0, d: 5 });
+            b.nop_frames(2);
+            rules(&mut b)
+        };
+        assert!(run(false, false).contains(&Rule::train_seq));
+        assert!(run(true, true).contains(&Rule::train_seq));
+        cov.neg(Rule::train_seq);
+        assert!(!run(true, false).contains(&Rule::train_seq));
+        cov.pos(Rule::train_seq);
+    }
+    // state: ACT to an open bank, RD to a closed bank
+    {
+        let run = |second_act: bool| {
+            let (mut b, _) = fresh(143, &[]);
+            let c = b.cyc + 3;
+            b.row(c, RowCmd::Act { bank: 6, row: 1 });
+            if second_act {
+                b.row(c + 200, RowCmd::Act { bank: 6, row: 2 });
+            } else {
+                b.row(c + 200, RowCmd::Prepb { bank: 6, drfm: false });
+                b.row(c + 300, RowCmd::Act { bank: 6, row: 2 });
+            }
+            b.nop_frames(2);
+            rules(&mut b)
+        };
+        assert!(run(true).contains(&Rule::state));
+        {
+            let (mut b, _) = fresh(143, &[]);
+            let c = b.cyc + 3;
+            b.col(c, ColCmd::Rd { bank: 1, col: 0, ap: false });
+            b.nop_frames(2);
+            assert!(rules(&mut b).contains(&Rule::state));
+        }
+        cov.neg(Rule::state);
+        assert!(!run(false).contains(&Rule::state));
+        cov.pos(Rule::state);
+    }
+}

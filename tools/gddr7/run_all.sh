@@ -1,0 +1,67 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# E2E-GDDR7 gate under Carcilator. For every (density Gb : tWCK ps) of the matrix one model is built (tools/gddr7/build.sh) and run with the
+# reference controller (rtl/gddr7_ref_ctrl/tb_gddr7.sv: power-up, CA training, CSP, MRS, FIFO data training, the 16 limit sequences at their limits,
+# random traffic with scoreboard, auto precharge, REFab / REFpb, power-down, self refresh, write CRC and CA parity with one injected error each).
+# Every run must print `GDDR7: PASS (...)` and `GDDR7 VIOLATIONS: 0`, and the errors the channel detected (CRC / parity: injected on purpose) must
+# equal the number the controller injected. Then the negative runs: +NEG=<id> shortens ONE wait of the limit sequences by one nCK4; the channel must
+# report exactly the rule of that sequence.
+# Usage: tools/gddr7/run_all.sh <scratch dir>
+# Env: MATRIX (default "16:143 12:167 8:200 32:250"), NTXN (default 1500), PD_EVERY, SR_EVERY, NEG_MODEL (default the first matrix entry), RUN_TIMEOUT.
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+S=$1
+mkdir -p "$S"
+MATRIX=${MATRIX:-"16:143 12:167 8:200 32:250"}
+NTXN=${NTXN:-1500}
+PD_EVERY=${PD_EVERY:-250}
+SR_EVERY=${SR_EVERY:-400}
+RUN_TIMEOUT=${RUN_TIMEOUT:-900}
+CPUS=${CPUS:-1-15,17-31}
+NEG_RULES="1:tRCDRD 2:tRCDWR 3:tRAS 4:tRP 5:tRRD 6:tRTPSB 7:tWR 8:tWTRSB 9:tRTW 10:tRFCab 11:tRFCpb 12:tCCDSB 13:tMRD 14:tXP 15:tXS 16:tRREFD"
+fail=0
+
+build() {
+  local d=$1; shift
+  [ -x "$d/obj/Vtb" ] && return 0
+  CPUS=$CPUS timeout 3000 "$HERE/tools/gddr7/build.sh" "$1" "$2" "$d" -G PD_EVERY=$PD_EVERY -G SR_EVERY=$SR_EVERY > "$d.build.log" 2>&1
+}
+
+run_pass() {
+  local label=$1 d=$2 pass viol det exp
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN=$NTXN > "$d.run.log" 2>&1
+  pass=$(grep -m1 '^GDDR7: PASS' "$d.run.log")
+  viol=$(grep -m1 '^GDDR7 VIOLATIONS:' "$d.run.log")
+  det=$(grep -m1 '^GDDR7 DEVICE-DETECTED:' "$d.run.log" | sed 's/^GDDR7 DEVICE-DETECTED: //')
+  exp=$(grep -m1 '^GDDR7 BFM EXPECTED-DETECTIONS:' "$d.run.log" | sed 's/^GDDR7 BFM EXPECTED-DETECTIONS: //')
+  if [ -n "$pass" ] && [ "$viol" = "GDDR7 VIOLATIONS: 0" ] && [ "$det" = "$exp" ]; then
+    echo "$label: $pass; $viol; detected errors == injected ($det)"
+  else
+    echo "$label: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line}; detected '$det' injected '$exp' (see $d.run.log)"; fail=1
+  fi
+}
+
+run_neg() {
+  local label=$1 d=$2 n=$3 rule=$4 rules
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n > "$d.neg$n.log" 2>&1
+  rules=$(grep -o 'GDDR7 [A-Za-z_()0-9]* violated' "$d.neg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
+  if [ "$rules" = "$rule " ]; then
+    echo "negative $label NEG=$n $rule: reported exactly $rules: $(grep -m1 'GDDR7 VIOLATION' "$d.neg$n.log" | cut -c1-200)"
+  else
+    echo "negative $label NEG=$n $rule: WRONG rule set: '$rules' (see $d.neg$n.log)"; fail=1
+  fi
+}
+
+first=""
+for m in $MATRIX; do
+  dens=${m%%:*}; tw=${m##*:}
+  d=$S/d${dens}_w${tw}
+  [ -z "$first" ] && first=$d
+  if ! build "$d" "$dens" "$tw"; then echo "$dens Gb tWCK $tw ps: BUILD FAILED (see $d.build.log)"; fail=1; continue; fi
+  run_pass "$dens Gb tWCK $tw ps" "$d"
+done
+if [ "${SKIP_NEG:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  d=${NEG_MODEL:-$first}
+  for r in $NEG_RULES; do run_neg "controller" "$d" "${r%%:*}" "${r##*:}"; done
+fi
+exit $fail

@@ -871,6 +871,7 @@ module lpddr1_ref_ctrl #(
   // ------------------------------------------------------------------ main
   initial begin : main
     int kind;
+    longint tend;                       // assigned where it is used: a declaration initializer in an initial block runs once, at time 0
     if ($value$plusargs("NEG=%d", neg)) ;
     if ($value$plusargs("NTXN=%d", ntxn)) ;
     if ($test$plusargs("TRACE")) trace = 1;
@@ -905,17 +906,17 @@ module lpddr1_ref_ctrl #(
       end
       if (LONG != 0) begin
         quiesce();
-        begin
-          longint tend = et + longint'(P_TTQ_PS) + 100 * TCK;
-          while (et < tend) begin refresh_if_due(); idle(100); end    // the 2 ms of tTQ, refreshing at the tREFI cadence
-        end
+        tend = et + longint'(P_TTQ_PS) + 100 * TCK;
+        while (et < tend) begin refresh_if_due(); idle(100); end    // the 2 ms of tTQ, refreshing at the tREFI cadence
         do_refresh();
+        idle(4);
         chk(tq === 1'b0, "TQ pin is not low at 25 degC after tTQ");
-        temp_c = 8'd90; hot = 1; #(10 * TCK);
+        temp_c = 8'd90; hot = 1; idle(10);
         chk(tq === 1'b1, "TQ pin is not high at 90 degC");
-        temp_c = 8'd25; hot = 0; #(10 * TCK);
+        do_refresh();
+        temp_c = 8'd25; hot = 0; idle(10);
         chk(tq === 1'b0, "TQ pin is not low again at 25 degC");
-        refresh_if_due();
+        do_refresh();
       end
       quiesce();
       idle(50);

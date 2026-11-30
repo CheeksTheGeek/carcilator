@@ -18,3 +18,16 @@ pub mod credit;
 pub mod irq;
 pub mod mm;
 pub mod st;
+
+/// Limit hook (crates/busmut, tools/mutate/run.sh): the limit `v` itself, or offset by the active `lit:<key>` mutation. Without the
+/// `mutation` feature this is the identity.
+#[cfg(feature = "mutation")]
+#[inline]
+pub(crate) fn lim(key: &str, v: u64) -> u64 {
+    busmut::lim(key, v)
+}
+#[cfg(not(feature = "mutation"))]
+#[inline(always)]
+pub(crate) fn lim(_key: &str, v: u64) -> u64 {
+    v
+}

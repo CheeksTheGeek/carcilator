@@ -9,3 +9,10 @@ version.workspace = true
 
 [dependencies]
 amba = { path = "../amba" }
+
+
+busmut = { path = "../busmut", optional = true }
+
+[features]
+# Test-only mutation hook (crates/busmut, tools/mutate/run.sh): off by default, never enable it in a normal build.
+mutation = ["dep:busmut", "amba/mutation"]

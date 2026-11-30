@@ -175,7 +175,12 @@ impl NetMon {
         self.violations.iter().any(|v| v.rule == r)
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn v(&mut self, rule: NetRule, msg: String) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(NetViolation { cycle: self.cycle, rule, msg });
     }
 

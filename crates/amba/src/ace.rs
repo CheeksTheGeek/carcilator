@@ -836,7 +836,12 @@ impl Checker {
     pub fn fired_count(&self, r: Rule) -> usize {
         self.violations.iter().filter(|v| v.rule == r).count()
     }
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn viol(&mut self, rule: Rule, mgr: Option<usize>, msg: String) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(Violation { cycle: self.cycle, rule, mgr, msg });
     }
     fn line_of(&self, addr: u64) -> u64 {
@@ -1065,9 +1070,9 @@ impl Checker {
             let total = beats * size_b;
             let wb_ok = r.burst != FIXED
                 && if r.burst == WRAP {
-                    matches!(beats, 2 | 4 | 8 | 16) && size_ok && r.addr.is_multiple_of(bus) && total <= line_bytes
+                    matches!(beats, 2 | 4 | 8 | 16) && size_ok && r.addr.is_multiple_of(bus) && total <= crate::lim("ace_wb_wrap_bytes", line_bytes)
                 } else {
-                    beats <= 16 && (r.addr / size_b * size_b) / line_bytes == (r.addr / size_b * size_b + total - 1) / line_bytes
+                    beats <= crate::lim("ace_wb_beats", 16) && (r.addr / size_b * size_b) / line_bytes == (r.addr / size_b * size_b + total - 1) / line_bytes
                 }
                 && r.domain != 3
                 && r.cache & 2 != 0
@@ -1486,10 +1491,10 @@ impl Checker {
         }
         // single-writer / multiple-reader and single dirty owner
         let holders: Vec<(usize, St)> = self.reported.iter().filter(|((_, l), _)| *l == line).map(|((m, _), s)| (*m, *s)).collect();
-        if holders.len() > 1 && holders.iter().any(|(_, s)| s.unique()) {
+        if holders.len() as u64 > crate::lim("ace_swmr_holders", 1) && holders.iter().any(|(_, s)| s.unique()) {
             self.viol(Rule::UniqueNotExclusive, None, format!("line {line:#x} held {holders:?}"));
         }
-        if holders.iter().filter(|(_, s)| s.dirty()).count() > 1 {
+        if holders.iter().filter(|(_, s)| s.dirty()).count() as u64 > crate::lim("ace_dirty_max", 1) {
             self.viol(Rule::TwoDirtyOwners, None, format!("line {line:#x} held {holders:?}"));
         }
     }

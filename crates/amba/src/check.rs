@@ -279,7 +279,12 @@ impl Checker {
         &self.cfg
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn v(&mut self, rule: Rule, chan: Option<Chan>, msg: impl Into<String>) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(Violation { cycle: self.cycle, rule, chan, msg: msg.into() });
     }
 
@@ -456,7 +461,7 @@ impl Checker {
         for (i, (v, r)) in pairs.into_iter().enumerate() {
             if v && !r {
                 self.stall[i] += 1;
-                if self.stall[i] == t {
+                if u64::from(self.stall[i]) == crate::lim("axi_timeout_chan", u64::from(t)) {
                     self.v(Rule::Timeout, Some(Chan::ALL[i]), format!("VALID waited {t} cycles for READY"));
                 }
             } else {
@@ -467,7 +472,7 @@ impl Checker {
             self.quiet = 0;
         } else {
             self.quiet += 1;
-            if self.quiet == t {
+            if u64::from(self.quiet) == crate::lim("axi_timeout_quiet", u64::from(t)) {
                 self.v(Rule::Timeout, None, format!("{} transaction(s)/beat(s) outstanding with no handshake for {t} cycles", self.outstanding()));
             }
         }
@@ -577,7 +582,7 @@ impl Checker {
             if cfg.proto == Proto::Axi4Lite && r.size != cfg.full_size() {
                 self.v(Rule::LiteSize, Some(chan), format!("AxSIZE {} is not the bus width", r.size));
             }
-            if cfg.proto == Proto::Axi5Lite && nb as usize > cfg.data_bytes {
+            if cfg.proto == Proto::Axi5Lite && nb > crate::lim("axi_size_bus_lite", cfg.data_bytes as u64) {
                 self.v(Rule::SizeExceedsBus, Some(chan), format!("AxSIZE {} wider than the bus", r.size));
             }
             if r.lock != 0 {
@@ -598,15 +603,15 @@ impl Checker {
         if r.burst == 3 {
             self.v(Rule::BurstReserved, Some(chan), "AxBURST is the reserved 0b11");
         }
-        if nb as usize > cfg.data_bytes {
+        if nb > crate::lim("axi_size_bus", cfg.data_bytes as u64) {
             self.v(Rule::SizeExceedsBus, Some(chan), format!("{nb} bytes per beat on a {}-byte bus", cfg.data_bytes));
         }
         let compare = atop == Atop::Compare;
         if cfg.proto == Proto::Axi3 {
-            if r.len >> 4 != 0 {
+            if r.len >> crate::lim("axi3_len_shift", 4) != 0 {
                 self.v(Rule::Axi3LenField, Some(chan), format!("AxLEN {:#x} has bits [7:4] set in AXI3", r.len));
             }
-        } else if r.burst == FIXED && beats > 16 {
+        } else if r.burst == FIXED && u64::from(beats) > crate::lim("axi_fixed_len", 16) {
             self.v(Rule::FixedLen, Some(chan), format!("FIXED burst of {beats} beats"));
         }
         if r.burst == WRAP {
@@ -617,7 +622,7 @@ impl Checker {
                 self.v(Rule::WrapAlign, Some(chan), format!("WRAP start {:#x} not aligned to {nb}", r.addr));
             }
         }
-        if r.burst != 3 && (addr::crosses(r, 4096) || addr::crosses(r, u64::from(cfg.max_txn_bytes))) {
+        if r.burst != 3 && (addr::crosses(r, crate::lim("axi_4k", 4096)) || addr::crosses(r, crate::lim("axi_max_txn", u64::from(cfg.max_txn_bytes)))) {
             self.v(Rule::Cross4K, Some(chan), format!("burst at {:#x} size {nb} x {beats} crosses a boundary", r.addr));
         }
         if cfg.proto == Proto::Axi3 {
@@ -631,7 +636,7 @@ impl Checker {
             self.v(Rule::CacheReserved, Some(chan), format!("AxCACHE {:#x} is reserved", r.cache));
         }
         if cfg.proto != Proto::Axi3 {
-            let page = r.addr >> 12;
+            let page = r.addr >> crate::lim("axi_region_shift", 12);
             match self.regions.get(&page) {
                 Some(&g) if g != r.region => self.v(Rule::RegionPer4K, Some(chan), format!("AxREGION {} in 4 KB page {page:#x} that already used {g}", r.region)),
                 None => {
@@ -647,10 +652,10 @@ impl Checker {
             if !pow2(total) {
                 self.v(Rule::ExclPow2, Some(chan), format!("exclusive access of {total} bytes"));
             }
-            if total > 128 {
+            if total > crate::lim("axi_excl_max", 128) {
                 self.v(Rule::ExclMax128, Some(chan), format!("exclusive access of {total} bytes"));
             }
-            if beats > 16 {
+            if u64::from(beats) > crate::lim("axi_excl_beats", 16) {
                 self.v(Rule::ExclLen16, Some(chan), format!("exclusive access of {beats} beats"));
             }
             if chan == Chan::Aw && self.reads.iter().any(|t| t.excl && t.req.id == r.id) {
@@ -767,7 +772,7 @@ impl Checker {
             }
             if has_wid && depth > 1 && self.writes[oi].got == 0 {
                 let open = self.writes.iter().filter(|w| w.got > 0 && w.got < w.total).count() as u32;
-                if open >= depth {
+                if u64::from(open) >= crate::lim("axi3_wil_depth", u64::from(depth)) {
                     self.v(Rule::WriteInterleave, Some(Chan::W), format!("a write burst starts while {open} are interleaved (depth {depth})"));
                 }
             }

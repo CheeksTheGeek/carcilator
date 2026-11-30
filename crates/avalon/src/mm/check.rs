@@ -158,7 +158,12 @@ impl Checker {
         &self.cfg
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn v(&mut self, rule: Rule, msg: impl Into<String>) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(Violation { cycle: self.cycle, rule, msg: msg.into() });
     }
 
@@ -255,8 +260,8 @@ impl Checker {
         } else {
             self.run = 0;
         }
-        let mut accepted = cmd && (!wr || (cfg.allowance > 0 && self.run <= cfg.allowance));
-        if wr && cmd && cfg.allowance > 0 && self.run > cfg.allowance {
+        let mut accepted = cmd && (!wr || (cfg.allowance > 0 && u64::from(self.run) <= crate::lim("mm_allowance", u64::from(cfg.allowance))));
+        if wr && cmd && cfg.allowance > 0 && u64::from(self.run) > crate::lim("mm_allowance", u64::from(cfg.allowance)) {
             self.v(Rule::AllowanceExceeded, format!("command cycle {} of a waitrequest run, waitrequestAllowance is {}", self.run, cfg.allowance));
             accepted = false;
         }
@@ -269,7 +274,7 @@ impl Checker {
             self.v(Rule::BeginBurstMisplaced, "beginbursttransfer asserted outside the first cycle of a burst");
         }
         let bc = if cfg.burst_bits > 0 { m.burstcount } else { 1 };
-        if cfg.beginburst && new_burst_cycle && bc > 1 && !m.beginbursttransfer {
+        if cfg.beginburst && new_burst_cycle && u64::from(bc) > crate::lim("mm_beginburst_gt1", 1) && !m.beginbursttransfer {
             self.v(Rule::BeginBurstMissing, "first cycle of a burst without beginbursttransfer");
         }
         if m.read && self.wb_left > 0 {
@@ -282,10 +287,10 @@ impl Checker {
                     if m.burstcount == 0 {
                         self.v(Rule::BurstcountZero, "burstcount is 0");
                     }
-                    if m.burstcount > cfg.max_burst() {
+                    if u64::from(m.burstcount) > crate::lim("mm_max_burst", u64::from(cfg.max_burst())) {
                         self.v(Rule::BurstcountTooLarge, format!("burstcount {} exceeds the maximum {}", m.burstcount, cfg.max_burst()));
                     }
-                    if cfg.burst_boundary && m.burstcount > 1 && !m.address.is_multiple_of(u64::from(cfg.max_burst())) {
+                    if cfg.burst_boundary && u64::from(m.burstcount) > crate::lim("mm_burst_one", 1) && !m.address.is_multiple_of(u64::from(cfg.max_burst())) {
                         self.v(Rule::BurstBoundary, format!("burst at word address {:#x} does not start on a {}-word boundary", m.address, cfg.max_burst()));
                     }
                 }
@@ -312,7 +317,7 @@ impl Checker {
                     self.stats.writes += 1;
                     if cfg.wrv {
                         self.writes.push_back(self.cycle);
-                        if cfg.max_pending_writes > 0 && self.writes.len() as u32 > cfg.max_pending_writes {
+                        if cfg.max_pending_writes > 0 && self.writes.len() as u64 > crate::lim("mm_max_pending_writes", u64::from(cfg.max_pending_writes)) {
                             self.v(Rule::PendingWritesExceeded, format!("{} write responses pending, maximumPendingWriteTransactions is {}", self.writes.len(), cfg.max_pending_writes));
                         }
                     }
@@ -322,7 +327,7 @@ impl Checker {
                 if cfg.rdv {
                     self.reads.push_back(PendRead { at: self.cycle, left: bc.max(1) });
                     self.stats.max_pending_reads = self.stats.max_pending_reads.max(self.reads.len() as u64);
-                    if self.reads.len() as u32 > cfg.max_pending_reads {
+                    if self.reads.len() as u64 > crate::lim("mm_max_pending_reads", u64::from(cfg.max_pending_reads)) {
                         self.v(Rule::PendingReadsExceeded, format!("{} read commands pending, maximumPendingReadTransactions is {}", self.reads.len(), cfg.max_pending_reads));
                     }
                 }
@@ -336,7 +341,7 @@ impl Checker {
             if !cfg.rdv {
                 self.v(Rule::SignalNotConfigured, "readdatavalid on an interface without it");
             } else if let Some(f) = self.reads.front_mut() {
-                if f.at + u64::from(cfg.min_resp_latency) > self.cycle {
+                if f.at + crate::lim("mm_min_resp_latency_rd", u64::from(cfg.min_resp_latency)) > self.cycle {
                     let at = f.at;
                     self.v(Rule::ReadTooEarly, format!("response {} cycle(s) after the command, minimumResponseLatency is {}", self.cycle - at, cfg.min_resp_latency));
                 }
@@ -357,7 +362,7 @@ impl Checker {
             if !cfg.wrv {
                 self.v(Rule::SignalNotConfigured, "writeresponsevalid on an interface without it");
             } else if let Some(&at) = self.writes.front() {
-                if at + u64::from(cfg.min_resp_latency) > self.cycle {
+                if at + crate::lim("mm_min_resp_latency_wr", u64::from(cfg.min_resp_latency)) > self.cycle {
                     self.v(Rule::WriteRespTooEarly, format!("write response {} cycle(s) after the last beat, minimumResponseLatency is {}", self.cycle - at, cfg.min_resp_latency));
                 }
                 self.writes.pop_front();
@@ -383,7 +388,7 @@ impl Checker {
         let busy = self.held || !self.reads.is_empty() || !self.writes.is_empty();
         if busy && !(accepted || s.readdatavalid || s.writeresponsevalid) {
             self.stall += 1;
-            if cfg.timeout > 0 && self.stall == cfg.timeout + 1 {
+            if cfg.timeout > 0 && u64::from(self.stall) == crate::lim("mm_timeout", u64::from(cfg.timeout)) + 1 {
                 self.v(Rule::Timeout, format!("no progress for {} cycles", cfg.timeout));
             }
         } else {

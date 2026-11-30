@@ -63,7 +63,7 @@ port), `ninit_done`, the serial lanes. Host programs per port: `+PORT<k>_PCIE4_H
 one is the default of every port; `pcie4_carc::build_core_with`). The simulation ends when every port's host program has ended (the last one calls `$finish`; a failure on any port stops at once with
 `PCIE4: FAIL (..., instance tb.dut.core_p<k>)`); verdict lines say `PCIE4: PASS (port <k>: <program>: n checks)` and `PTILE-CHK: PASS (port <k>: ...)`. All foreign modules of one design share one signature
 (the simulator links them to one entry point), so Ports 1.. drive the 10-bit tag port Port 0 alone has in the guide into a wire of their own. The x4 port is a 128-bit segment
-(`ptile_axis::Mode::X4`, 4 data DWs, `empty` 2 bits `[I]`, the inner core's 128-bit interfaces). `[I]` The x4 ports are Root Port only in the guide; here they are endpoints. Rules PT-MP-01 (tags 0..255 on
+(`ptile_axis::Mode::X4`, 4 data DWs, `empty` 2 bits `[I]`, the inner core's 128-bit interfaces). The x4 ports are Root Port only in the guide (Tbl 10): the `4x4` mode is generated in Root Port mode (PS10); the endpoint x4 segment mode remains in the checker and in the R-tile shell (whose x4 ports are EP / RP / BP). Rules PT-MP-01 (tags 0..255 on
 Ports 1..3) and PT-MP-02 (negotiated width within the port's lanes). Not modelled: independent per-port warm resets, the lane map, VF error flags of Port 1, vfio-user on several ports (one socket).
 
 **PS9. CII (configuration intercept interface, guide 4.11).** `"cii_enabled": "true"` generates the `p<n>_cii_*` ports. The one place that sees every configuration request with its function,
@@ -76,6 +76,21 @@ is just another access (the application serves it by overriding reads). `cfg_rea
 Mask / Severity writes, some reads), CII on the vfio-user path with several ports at once (it works per core; untested). Rules PT-CI-01..06. The reference application `ptile_ref_sr` (CII = 1) follows every VF's
 bus-master and MSI-X bits from the intercepted writes (the way a VF's state reaches an application that has no `tl_cfg` for VFs), serves 16 VSEC registers (0xD00 BLOCK_BME: it overrides VF Command writes to clear bus master; 0xD04
 HALT: it holds `cii_halt_i` for that many cycles on every other request; 0xD08.. scratch), and under +PTILE_FAULT=30 never releases `cii_halt_i`, under 31 raises `cii_override_en_i` with no request.
+
+**PS10. Root Port mode (the `4x4` mode, Configuration Mode 2 "RP/BP", guide Tbl 10; the x8 ports of Mode 1 are "EP/BP", so the `4x4` ports are the only Root-Port-only ports of the P-tile).** The user's RTL is the root
+port and the model is the endpoint (device) behind it: `ptile_carc::rp::RpCore` (a `ROLE`/`RP` parameter of the one foreign signature `PtileCore`; `ptile_mode` `4x4` is Root Port, an endpoint 4x4 no longer exists). *Port set*: `ptile_carc`/`tools/ptile/ports.py`
+derive it from the guide's EP / RP column of each table: absent (EP only) `app_int_i`, `10bits_tag_req_en_o`, `msi_pnd_*`, all `flr_*` (and no SR-IOV, VF error flags, CII, PRS: a Root Port has one PF); present (RP only) `int_status_o` (tied 0: the device never
+raises INTx), `apps_pm_xmt_turnoff_i`, `app_init_rst_i` (not read); the Hard IP reconfiguration interface ("always enabled in the Root Port or TLP Bypass mode", 4.12) is served. Hot plug (`sys_*`, 4.8) is optional and not generated. *Behind the ports*: the
+inner `pcie4_carc::Core` is built with the registered host program `rp_tunnel` (`Host::rp_pump`, an additive `HostMail::rp` tunnel in `pcie4-carc/src/host.rs`; disabled it changes nothing: the single-function behaviour is proved unchanged by the
+`tools/pcie4/run_all.sh` diff): the root-complex engine forwards every TLP the application sends (`rp.tx`, wire-order payload) and hands every TLP the link delivers (`rp.rx`) to the shell, which packs it on the RX interface; the endpoint engine is the device's
+link, configuration space (BARs, Command, Device Control: served by the engine) and CQ / CC / RQ / RC streams, which `ptile_carc::bridge::Bridge` turns into TLPs for `rp::RpDevice`: a 64 KiB BAR0 RAM, a register window at 0xF000 (`SRC_LO SRC_HI LEN DST CTRL STATUS IRQ_LO IRQ_HI IRQ_DATA TEST_DONE ID`)
+with a DMA engine that reads LEN bytes of the root port's memory in MRRS chunks, writes them back behind the source in MPS chunks, and sends the message-signalled interrupt as a memory write to the programmed address (completions to PIO reads are split at 64-byte
+boundaries). *The Root Port's own configuration space* (`rp::RpCfg`: a Type 1 header, class 0x060400, primary / secondary / subordinate bus, memory base / limit, Command, a PCI Express capability at 0x60 with Device Control / Link Status) is what the application
+reaches through `hip_reconfig_*` (byte addressed, accepted when `waitrequest` is low, data 4 cycles later `[I]`) and what `tl_cfg_*` reports. *Verdict*: there is no host program; the application writes `TEST_DONE` (errors in [15:0], checks in [31:16]) and the shell prints
+`PCIE4: PASS (port k: rp_ref: n checks, ...)` / `PTILE-CHK: PASS (port k: ...)` and ends the simulation when every port has. `[I]` The credit limits the application sees are infinite (the engines flow-control the link; the model does not track the device's receive credits).
+Rules PT-RP-01 (the TX ID field is 0: R-tile 4.3.1.4 spells it out, the P-tile says the IP supplies it), PT-RP-02 (a Type 0 configuration request is for the Secondary Bus Number the application programmed `[I]`), PT-RP-03 (a memory request is inside the Memory Base / Limit window `[I]`);
+for a Root Port the checker also follows the configuration requests' tags (PT-ID-02 / PT-ID-04). The reference application is `rtl/ptile_rp_ref` (a behavioral root port: reconfiguration programming, enumeration with Type 0 configuration TLPs, BAR0 PIO, two DMAs of 256 and 2048 bytes with their
+interrupts, the verdict; faults 4 / 5 / 40 / 41 / 42 per port).
 
 ## Gates
 

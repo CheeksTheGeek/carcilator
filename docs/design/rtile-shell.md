@@ -68,5 +68,21 @@ the interface's (`+RTILE_FAULT`, `+RTILE_FAULT_PORT`): `tools/rtile/faults.py`.
 * `crates/rtile-axis/tests`: codecs round trip in all four modes (x4 included), credit handshakes, the rule gate (document = `RULES` = negatives: 57 rules, baseline clean, every negative fires its rule, the gate fails on a blind checker).
 * `tools/rtile/test.sh`: port table freshness, generator output re-checked against the table with 7 mutations per sample (nine samples: three single-port modes, SR-IOV x8 / x16, CII, 2x8, 4x4), the generated reference application current, rtile-axis tests and clippy `-D warnings`, rtile-carc and ptile-carc clippy.
 * `tools/rtile/run_all.sh`: the programs of the P-tile run plus 10-bit tags and prefixes, all modes, composed and fast, TX jitter; the fault runs by rule ID; then `bif`: SR-IOV (`ptile_sriov`, `ptile_vf_flr` on x8 and x16, the function-aware application on a single-function x8 with the six single-function programs), CII (`ptile_cii`), 2x8 and 4x4 with a program per port and per-port fault runs.
-* `tools/rtile/run_guest.sh [x8|x16|x16w]` and `run_guest_matrix.sh` (guest through vfio-user, as `tools/ptile/run_guest.sh`): unchanged (RS5).
+* `tools/rtile/run_guest.sh [x8|x16|x16w]` and `run_guest_matrix.sh` (guest through vfio-user, as `tools/ptile/run_guest.sh`): a Linux guest under QEMU
+  `vfio-user-pci` drives `rtl/rtile_ref` inside the generated R-tile shell with `tools/guest/carc_ref_drv.c` (vendor / device `1172:e010` from the configuration); the
+  simulation's root complex runs `vfio_user`, so the guest's config / BAR accesses are TLPs into the shell and the application's DMA and MSI / MSI-X reach the guest's memory.
+  x8, all nine modes of `tools/guest/run_rtl_drv_matrix.sh` (default, hold-link, qemu-late, msix, intx, flr, ext, big, combined): every one `GUEST: PASS`,
+  `PCIE4: PASS (vfio_user: 28624 .. 59079 checks)`, `RTILE-CHK: PASS (42 rules, 0 violation(s))`; `default`: 49 checks, 16 MSIs, 109 config reads, 28 config writes,
+  18062 BAR reads, 10421 BAR writes, 1 FLR, endpoint DMA 253 reads / 133 writes, 18466 TLPs from the application, 28768 to it, 375228 cycles, 19 s wall; `intx` also shows the core
+  gating the INTx line by Interrupt Disable (1 line change); `flr` / `combined` two function-level resets with the reference application's reset handling (the `flr_rcvd_pf_o`
+  two-cycle pulse answered by `flr_completed_pf_i`) and 32 / 33 MSIs.
 
+## Status and gaps (2026-11-29)
+
+* Results (composed and fast path, checker on, `tools/rtile/run_all.sh`): see the end of this file's evidence block in the commit message of the final run; every run ends `PCIE4: PASS` with `RTILE-CHK: PASS (57 rules, 0 violation(s))`, every fault run with its rule ID.
+* **Open on the R-tile**: double-width bifurcated modes (`st1_*` with the Tbl 60 start rules); 8 PFs / 2048 VFs (the model: 4 PFs, 60 VFs) and the second VF error flag set of Port 1; PF INTx for PFs 1.. (`app_int_i[n>0]` is not forwarded); the PF FLR taking its VFs along is the core's (no per-VF notification); hot plug, PRS, PTM, VirtIO,
+  the parity ports, the PM / error interfaces, the "PCIe Header format" (little-endian) option; per-port independent PERST / refclk (2x8 with `pin_perst0/1_n`: one PERST# resets every port); vfio-user on several ports at once (one socket). The R-tile Root Port mode (EP / RP / BP are all offered, Tbl 2) is not instantiated: the R-tile shell is an endpoint
+  shell; the P-tile's Root-Port-only mode is `ptile-shell.md` PS10, built on the same bridge, and its `rp` module is what an R-tile RP mode would reuse.
+* Gen5 runs as Gen4 `[I]`; the `slow_clk` domain is collapsed onto `coreclkout_hip` (the CII timing constants are doubled for it).
+* TLP prefixes are accepted and dropped (the inner link carries none); an RX prefix is never presented.
+* RX flow control halts delivery at the granted credits only; the "below 32 credits the IP halts" note is a rule on the application's grants (RT-CR-04, `[I]`).

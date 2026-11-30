@@ -379,7 +379,7 @@ module rtile_ref_sr #(
               // FAULT 3: a pause inside a TLP (one cycle without a valid segment)
               if (FAULT == 3 && !gap_done && !(sg == 0 && 1'b0)) begin gap_v = 1'b1; end
               else c_ok = 1'b1;
-            end else if (t_flag[rp_v[7:0]][0] && (sg == 0 || (NSEG == 4 && sg == 2)) && (t_wp - rp_v) >= ns_v) begin
+            end else if (t_flag[rp_v[7:0]][0] && (sg == 0 || (NSEG == 4 && sg == 2)) && 9'(t_wp - rp_v) >= ns_v) begin
               // a TLP starts when the credits are there: one header credit and one per 16 bytes of data (an infinite counter always)
               if (FAULT == 28 || ((tx_inf[cl_v] || (tx_gr[cl_v] - cs_v[cl_v]) >= 32'd1) && (tx_inf[3 + cl_v] || (tx_gr[3 + cl_v] - cs_v[3 + cl_v]) >= {21'h0, dc_v}))) begin
                 cs_v[cl_v] = cs_v[cl_v] + 32'd1; cs_v[3 + cl_v] = cs_v[3 + cl_v] + {21'h0, dc_v};

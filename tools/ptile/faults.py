@@ -7,7 +7,7 @@ Usage: faults.py --list | --id <name> | --rule <name> | --args <name> | --host <
 import sys
 
 # name: (FAULT value, rule, extra run plusargs, host program, binary tag[, port the fault is in])
-# binary tags: x8 = samples/ptile_x8.json with rtl/ptile_ref; sr8 = samples/ptile_x8_sriov.json (2 PFs, 4 + 2 VFs) with rtl/ptile_ref_sr, cii8 = the same with the CII, mp2x8 / mp4x4 = the bifurcated samples
+# binary tags: x8 = samples/ptile_x8.json with rtl/ptile_ref; sr8 = samples/ptile_x8_sriov.json (2 PFs, 4 + 2 VFs) with rtl/ptile_ref_sr, cii8 = the same with the CII, mp2x8 = the 2x8 sample (endpoints), mp4x4 = the 4x4 sample (Root Ports, rtl/ptile_rp_ref)
 FAULTS = {
     'extra-data-cycle': (1, 'PT-FR-07', '', 'dma_e2e', 'x8'),
     'valid-not-ready': (2, 'PT-RD-01', '+PTILE_TX_STALL=9,4', 'dma_e2e', 'x8'),
@@ -33,8 +33,12 @@ FAULTS = {
     # bifurcation: the fault is injected in the application of one port (+PTILE_FAULT_PORT), the run must end in THAT port's checker
     'port1-valid-not-ready': (2, 'PT-RD-01', '+PTILE_TX_STALL=9,4 +PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1),
     'port1-10bit-tag': (16, 'PT-MP-01', '+PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1),
-    'port2-over-mps': (4, 'PT-ID-03', '+PTILE_FAULT_PORT=2', 'dma_e2e', 'mp4x4', 2),
-    'port3-tag-reuse': (5, 'PT-ID-02', '+PTILE_FAULT_PORT=3', 'dma_e2e', 'mp4x4', 3),
+    # the 4x4 mode is Root Port mode: the faults are those of the root port application (rtl/ptile_rp_ref), each in one port
+    'port2-over-mps': (4, 'PT-ID-03', '+PTILE_FAULT_PORT=2', 'rp', 'mp4x4', 2),
+    'port3-tag-reuse': (5, 'PT-ID-02', '+PTILE_FAULT_PORT=3', 'rp', 'mp4x4', 3),
+    'rp-id-field-nonzero': (40, 'PT-RP-01', '+PTILE_FAULT_PORT=1', 'rp', 'mp4x4', 1),
+    'rp-config-wrong-bus': (41, 'PT-RP-02', '+PTILE_FAULT_PORT=0', 'rp', 'mp4x4', 0),
+    'rp-memory-outside-window': (42, 'PT-RP-03', '+PTILE_FAULT_PORT=2', 'rp', 'mp4x4', 2),
 }
 
 if __name__ == '__main__':

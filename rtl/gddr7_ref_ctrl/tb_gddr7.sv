@@ -267,7 +267,7 @@ module tb;
   int e_rd [16];        // earliest RD per bank (tRCDRD, tWTRSB, tCCDSB)
   int e_wr [16];        // earliest WR per bank (tRCDWR, tCCDSB)
   int act_c [16];
-  int e_any_act, e_rd_any, e_wr_any, e_cmd, last_pre_c, e_all, e_preab;
+  int e_any_act, e_rd_any, e_wr_any, e_cmd, last_pre_c, e_all, e_preab, e_pdx;   // e_pdx: earliest PDE / SRE / REFab after the last burst (tRDPDE, tWRPDE)
   logic [255:0] smem [4096];
   bit sval [4096];
   int n_reads, n_writes, n_refab, n_refpb, n_pd, n_sr, n_mism, n_crc_inj, n_par_inj, n_ap;
@@ -276,7 +276,7 @@ module tb;
     for (int b = 0; b < 16; b++) begin
       open_row[b] = -1; e_act[b] = 0; e_pre[b] = 0; e_rd[b] = 0; e_wr[b] = 0; act_c[b] = -1000000;
     end
-    e_any_act = 0; e_rd_any = 0; e_wr_any = 0; e_cmd = 0; last_pre_c = -1000; e_all = 0; e_preab = 0;
+    e_any_act = 0; e_rd_any = 0; e_wr_any = 0; e_cmd = 0; last_pre_c = -1000; e_all = 0; e_preab = 0; e_pdx = 0;
   endtask
 
   function automatic int mx(input int a, input int b);
@@ -286,6 +286,15 @@ module tb;
   // the earliest legal last-frame cycle of the next command: after the bus and after the global quiet window
   function automatic int bus_c(input int nf);
     return mx(cyc_no + nf, e_all);
+  endfunction
+
+  // the earliest last-frame cycle of a command that needs every bank precharged and idle: auto precharges (RDA / WRA) have run their tRP, no REFpb is
+  // running, and the last burst is over (tRDPDE / tWRPDE; JESD239F Table 150)
+  function automatic int all_idle_c();
+    int c;
+    c = e_pdx;
+    for (int b = 0; b < 16; b++) c = mx(c, e_act[b]);
+    return c;
   endfunction
 
   task automatic t_act(input int b, input int row);
@@ -327,6 +336,7 @@ module tb;
     e_rd[b] = cs + 4;
     e_pre[b] = mx(e_pre[b], cs + T_RTPSB);
     e_wr_any = mx(e_wr_any, cs + P_RL + P_DQERL + 2 + 3 - P_WL);
+    e_pdx = mx(e_pdx, cs + P_RL + P_DQERL + 2 + 2);          // tRDPDE = RL + DQERL + BL/8 + 2
     if (ap) begin
       open_row[b] = -1;
       e_act[b] = mx(act_c[b] + P_RAS, cs + P_RTPSB) + T_RP;
@@ -351,6 +361,7 @@ module tb;
     plan_burst(cs + P_WL, d, corrupt);
     e_wr_any = cs + 2;
     e_wr[b] = cs + 4;
+    e_pdx = mx(e_pdx, cs + P_WL + 2 + P_WRCRC2ERR);           // tWRPDE = WL + 2 + WRCRC2ERR
     e_pre[b] = mx(e_pre[b], cs + P_WL + 2 + T_WRNS);
     e_rd_any = mx(e_rd_any, cs + P_WL + 2 + T_WTR);
     e_rd[b] = mx(e_rd[b], cs + P_WL + 2 + T_WTRSB);
@@ -495,7 +506,7 @@ module tb;
       int c;
       c = mx(bus_c(1), 0);
       for (int b = 0; b < 16; b++) c = mx(c, e_pre[b]);
-      row_at(mx(c, last_pre_c + T_RP), 7, 0, 0);
+      row_at(mx(mx(c, last_pre_c + T_RP), all_idle_c()), 7, 0, 0);
       for (int b = 0; b < 16; b++) e_act[b] = mx(e_act[b], last_c + T_RFCAB);
       e_all = mx(e_all, last_c + T_RFCAB);
       n_refab++;
@@ -505,6 +516,7 @@ module tb;
         c = mx(bus_c(1), mx(e_act[b], e_any_act));
         row_at(c, 6, b, 0);
         e_act[b] = mx(e_act[b], last_c + T_RFCPB);
+        e_preab = mx(e_preab, last_c + T_RFCPB);       // PREab (close_all) waits tRFCpb after the last REFpb
         e_any_act = last_c + T_RREFD;
         n_refpb++;
       end
@@ -515,7 +527,7 @@ module tb;
 
   task automatic do_pd();
     close_all();
-    row_at(mx(bus_c(1), mx(last_pre_c + T_RP, 0)), 10, 0, 0);
+    row_at(mx(mx(bus_c(1), mx(last_pre_c + T_RP, 0)), all_idle_c()), 10, 0, 0);
     repeat (6) frame(nopf);
     row_at(cyc_no + 1, 14, 0, 0);
     e_all = mx(e_all, last_c + T_XP);
@@ -524,7 +536,7 @@ module tb;
 
   task automatic do_sr();
     close_all();
-    row_at(mx(bus_c(1), mx(last_pre_c + T_RP, 0)), 12, 0, 0);
+    row_at(mx(mx(bus_c(1), mx(last_pre_c + T_RP, 0)), all_idle_c()), 12, 0, 0);
     repeat (T_SR + 16) frame(nopf);
     row_at(cyc_no + 1, 14, 0, 0);
     e_all = mx(e_all, last_c + T_RFCAB);
@@ -586,6 +598,10 @@ module tb;
   initial begin
     if (!$value$plusargs("NEG=%d", neg_i)) neg_i = NEG;
     if (!$value$plusargs("NTXN=%d", ntxn_i)) ntxn_i = NTXN;
+    begin : seed_arg   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
+      int v;
+      if ($value$plusargs("SEED=%d", v)) rs = v * 32'h9e3779b9 + 1;
+    end
     for (int i = 0; i < RING; i++) begin plan_h[i] = -1; log_h[i] = -1; end
     for (int i = 0; i < 4096; i++) sval[i] = 0;
     n_reads = 0; n_writes = 0; n_refab = 0; n_refpb = 0; n_pd = 0; n_sr = 0; n_mism = 0; n_crc_inj = 0; n_par_inj = 0; n_ap = 0;

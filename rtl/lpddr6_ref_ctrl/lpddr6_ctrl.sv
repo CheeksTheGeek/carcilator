@@ -291,6 +291,10 @@ module lpddr6_ctrl #(
   int refdb_a;
   initial begin
     rs = 32'h9e3779b9 ^ SEED * 32'h85ebca6b;
+    begin : seed_arg   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it); the second sub-channel keeps its +7 offset
+      int v;
+      if ($value$plusargs("SEED=%d", v)) rs = 32'h9e3779b9 ^ (v + (SC == 0 ? 0 : 7)) * 32'h85ebca6b;
+    end
     wait (go);
     // power-up is done by the testbench (RESET_n); here: first NOP (CK sync), tINIT5, MR1 band, MR22 always-on, CAS WS
     repeat (8) des();

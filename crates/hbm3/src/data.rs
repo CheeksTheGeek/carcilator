@@ -440,7 +440,7 @@ impl Channel {
         let tol = self.lit("tdqss_ps", 200u64.min(tck / 5)) as i64;
         // match the edge to the grid of every burst
         let mut matched = false;
-        let mut sample: Option<(usize, usize, i64)> = None;
+        let mut samples: Vec<(usize, usize)> = Vec::new();
         let nb = self.dp[d].bursts.len();
         let mut read_slots: Vec<(usize, usize)> = Vec::new();
         for bi in 0..nb {
@@ -478,8 +478,8 @@ impl Channel {
                 let d0 = b.data0();
                 let in_main = su >= d0 && su < d0 + 8;
                 let in_par = b.par_shift.is_some_and(|ps| su >= ps + d0 && su < ps + d0 + 8);
-                if (in_main || in_par) && sample.is_none() {
-                    sample = Some((bi, su, res));
+                if in_main || in_par {
+                    samples.push((bi, su));
                 }
             } else {
                 read_slots.push((bi, su));
@@ -505,27 +505,27 @@ impl Channel {
             }
             self.report(rule, None, None, format!("DWORD{d}: {why}"));
         }
-        if let Some((bi, su, _res)) = sample {
-            self.sample_write(d, bi, su, t, p);
+        for (n, (bi, su)) in samples.into_iter().enumerate() {
+            self.sample_write(d, bi, su, t, p, n == 0);
         }
         self.drive_read(d, &read_slots, rising);
     }
 
     /// Sample write data (or parity) at a WDQS edge.
-    fn sample_write(&mut self, d: usize, bi: usize, su: usize, t: u64, p: &PinsIn) {
+    fn sample_write(&mut self, d: usize, bi: usize, su: usize, t: u64, p: &PinsIn, first: bool) {
         let half = self.lit("divw_half_ps", (15 * self.cfg.ui_ps()).div_ceil(100));
-        if let Some(c) = self.dp[d].chg_any
+        if first
+            && let Some(c) = self.dp[d].chg_any
             && t >= c
             && t - c < half
         {
             self.report(Rule::tDIVW, None, None, format!("DWORD{d} data pin changed {} ps before the WDQS edge, window half {half} ps", t - c));
         }
         self.dp[d].last_sample_t = Some(t);
-        let (d0, ps, wdbi, md, wpar) = {
+        let (d0, ps, wdbi, md) = {
             let b = &self.dp[d].bursts[bi];
-            (b.data0(), b.par_shift, b.wdbi, b.md, b.par_shift.is_some())
+            (b.data0(), b.par_shift, b.wdbi, b.md)
         };
-        let _ = wpar;
         let dqv = (p.dq.val >> (32 * d)) as u32;
         let dqu = (p.dq.unk >> (32 * d)) as u32;
         let dbv = ((p.dbi.val >> (4 * d)) & 0xf) as u8;
@@ -534,9 +534,7 @@ impl Channel {
         let eu = ((p.ecc.unk >> (2 * d)) & 3) as u8;
         let pv = (p.dpar.val >> d) & 1 == 1;
         let pu = (p.dpar.unk >> d) & 1 == 1;
-        let is_data = su >= d0 && su < d0 + 8 && (ps.is_none_or(|x| x != 0) || true);
-        let same_edge_parity = ps == Some(0);
-        if is_data && !(ps.is_some_and(|x| x > 0 && su >= x + d0)) {
+        if su >= d0 && su < d0 + 8 {
             let k = su - d0;
             let b = &mut self.dp[d].bursts[bi];
             b.dq[k] = dqv;
@@ -549,15 +547,15 @@ impl Channel {
             if dqu != 0 || (wdbi && dbu != 0) || (md && eu != 0) {
                 self.report(Rule::x_data, None, None, format!("DWORD{d} write UI {k}: DQ/DBI/ECC unknown at the WDQS edge"));
             }
-            if same_edge_parity {
-                self.parity_ui(d, bi, k, pv, pu);
-            }
             if self.dp[d].bursts[bi].got == 0xff {
                 self.commit_write(d, bi);
             }
-        } else if let Some(pshift) = ps {
-            let k = su - pshift - d0;
-            self.parity_ui(d, bi, k, pv, pu);
+        }
+        if let Some(pshift) = ps
+            && su >= pshift + d0
+            && su < pshift + d0 + 8
+        {
+            self.parity_ui(d, bi, su - pshift - d0, pv, pu);
         }
     }
 

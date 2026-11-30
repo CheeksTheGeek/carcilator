@@ -83,6 +83,8 @@ if [[ " $MODES " == *" bif "* ]]; then
       [ "$prog" = ptile_sriov ] && expect_vf_probe "$l"
     done
     l="sr8-ptile_sriov-$path-stall"; run "$l" sr8 ptile_sriov +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
+    # legacy INTx of PF1 (app_int_i[1]): Assert / Deassert with the PF's requester ID, its own Interrupt Disable
+    l="sr8-ptile_intx_pf-$path"; run "$l" sr8 ptile_intx_pf +PCIE4_PATH=$path; expect_pass "$l"
   done
   # the function-aware application on a single-function configuration: the same programs, the same results as rtl/rtile_ref
   build srref "$HERE/tools/rtile/samples/rtile_x8.json" "--app sr" && for path in composed fast; do

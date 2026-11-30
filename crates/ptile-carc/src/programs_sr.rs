@@ -26,14 +26,18 @@ fn vf_flr_entry(h: &mut Host) -> Fut<'_> {
 fn cii_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(ptile_cii(h))
 }
+fn intx_pf_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(ptile_intx_pf(h))
+}
 
-pub const NAMES: &[&str] = &["ptile_sriov", "ptile_vf_flr", "ptile_cii"];
+pub const NAMES: &[&str] = &["ptile_sriov", "ptile_vf_flr", "ptile_cii", "ptile_intx_pf"];
 
 /// Register the programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
     register("ptile_sriov", sriov_entry as ExtraFn);
     register("ptile_vf_flr", vf_flr_entry as ExtraFn);
     register("ptile_cii", cii_entry as ExtraFn);
+    register("ptile_intx_pf", intx_pf_entry as ExtraFn);
 }
 
 /// One function of the run: its index (names its host memory region and MSI-X messages), function number, BAR0 and MSI-X table.
@@ -214,6 +218,60 @@ async fn ptile_sriov(h: &mut Host) -> Result<(), String> {
         h.check(b == 0x8765, &format!("PF0 LEN after PF1's FLR: {b:#x} (untouched)"));
     }
     h.print(&format!("PCIE4: ptile_sriov: {} functions ({fnums:?}): BAR isolation, DMA + interrupt on each, concurrent GOs, {n_flr} VF FLR, PF FLR", funs.len()));
+    Ok(())
+}
+
+/// Legacy INTx of the PFs other than PF0 (R-tile `app_int_i[n]`, n >= 1): on every PF the configuration has beyond PF0 a DMA with the INTx interrupt
+/// request sends an Assert_INTA whose requester ID is that PF's routing ID (and no other function's), clearing the source sends Deassert_INTA,
+/// the PF's own Interrupt Disable bit gates the line (the other PFs unaffected) and clearing it re-sends the level.
+async fn ptile_intx_pf(h: &mut Host) -> Result<(), String> {
+    let en0 = h.enumerate().await?;
+    h.host_mem_write(SRC, &pattern(0x17c, 4096));
+    // the checker follows PF0's MSI enable for every PF (RT-IN-02): the driver of an INTx-only device leaves MSI off on PF0 too
+    h.cfg_write(en0.msi_cap.ok_or("the endpoint has no MSI capability")?, 0, 0x4).await?;
+    let mut n_pf = 0u16;
+    for pf in 1..h.pf_count() {
+        let en = h.enumerate_fn(pf).await?;
+        n_pf += 1;
+        // MSI and legacy interrupts are mutually exclusive (RT-IN-02): a driver using INTx leaves MSI disabled
+        let mc = en.msi_cap.ok_or("the PF has no MSI capability")?;
+        h.cfg_fn = pf;
+        h.cfg_write(mc, 0, 0x4).await?;
+        h.cfg_fn = 0;
+        let f = Fun { idx: u64::from(pf), func: pf, bar: en.bars[0].0, tbl: 0, label: "PF" };
+        h.host_mem_write(src_of(&f), &pattern(0x40 + u64::from(pf), 1024));
+        let (first, n0) = (h.intx_log.len(), h.intx_rid_log.len());
+        let st = dma_f(h, &f, 64, 0, 2).await?;
+        h.check(st & 0xb == 1, &format!("PF{pf} INTx run: STATUS {st:#x} (want DONE only)"));
+        h.wait_until("Assert_INTx of the PF", move |h| h.intx_log.len() > first).await?;
+        h.check(h.intx_log[first..] == [(true, 0)], &format!("PF{pf}: INTx messages {:?}", &h.intx_log[first..]));
+        h.check(h.intx_rid_log[n0..].iter().all(|r| r & 0xff == u16::from(pf)), &format!("PF{pf}: requester IDs of the message {:x?}", &h.intx_rid_log[n0..]));
+        h.mem_write(f.bar + REG + 28, &le(1)).await?;
+        h.wait_until("Deassert_INTx of the PF", move |h| h.intx_log.len() > first + 1).await?;
+        h.check(h.intx_log[first..] == [(true, 0), (false, 0)], &format!("PF{pf}: INTx messages after the clear {:?}", &h.intx_log[first..]));
+        // the PF's own Interrupt Disable: the interrupt is raised, no message; clearing the bit sends the level
+        h.cfg_fn = pf;
+        let cmd = h.cfg_read(0x04).await? & 0xffff;
+        h.cfg_write(0x04, cmd | 0x400, 0x3).await?;
+        h.cfg_fn = 0;
+        let st = dma_f(h, &f, 64, 0, 2).await?;
+        h.check(st & 0xb == 1, &format!("PF{pf} INTx run with Interrupt Disable: STATUS {st:#x}"));
+        let t0 = h.clocks();
+        h.wait_until("a quiet interval", move |h| h.clocks() > t0 + 4000).await?;
+        h.check(h.intx_log.len() == first + 2, &format!("PF{pf}: a message arrived while its Interrupt Disable was set: {:?}", &h.intx_log[first..]));
+        h.cfg_fn = pf;
+        h.cfg_write(0x04, cmd & !0x400, 0x3).await?;
+        h.cfg_fn = 0;
+        h.wait_until("Assert_INTx after Interrupt Disable cleared", move |h| h.intx_log.len() > first + 2).await?;
+        h.mem_write(f.bar + REG + 28, &le(1)).await?;
+        h.wait_until("the last Deassert_INTx", move |h| h.intx_log.len() > first + 3).await?;
+        h.check(h.intx_log[first + 2..] == [(true, 0), (false, 0)], &format!("PF{pf}: INTx messages {:?}", &h.intx_log[first..]));
+        h.check(h.intx_rid_log[n0..].iter().all(|r| r & 0xff == u16::from(pf)), &format!("PF{pf}: requester IDs {:x?}", &h.intx_rid_log[n0..]));
+    }
+    h.check(n_pf >= 1, "the configuration has no PF beyond PF0");
+    let extra = h.pending_msis();
+    h.check(extra.is_empty(), &format!("no MSI during the INTx run ({extra:x?})"));
+    h.print(&format!("PCIE4: ptile_intx_pf: {n_pf} PF(s) beyond PF0: Assert / Deassert with the PF's requester ID, Interrupt Disable gating per PF"));
     Ok(())
 }
 

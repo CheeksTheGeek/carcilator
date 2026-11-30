@@ -100,6 +100,8 @@ pub struct Bridge {
     /// Requests and completions the IP dropped / answered Unsupported Request for functions in FLR (guide 3.2.1.4).
     pub flr_dropped: u64,
     pub flr_ur: u64,
+    /// Legacy INTA level of PFs 1..7 (the R-tile's `app_int_i[7:1]`), forwarded to the inner core.
+    pub intx_pf: u8,
 }
 
 impl Bridge {
@@ -138,6 +140,7 @@ impl Bridge {
             vf_gap: false,
             flr_dropped: 0,
             flr_ur: 0,
+            intx_pf: 0,
         };
         b.next_in = b.idle_inputs();
         Ok(b)
@@ -358,6 +361,7 @@ impl Bridge {
             cc: stream(self.cc_q.front(), self.words, self.uwords[0]),
             rq: stream(self.rq_q.front(), self.words, self.uwords[1]),
             intx_int: u8::from(intx),
+            intx_pf: self.intx_pf,
             dsn: self.dsn,
             flr_done: u8::from(flr_done),
             flr_done_mask: done_mask,

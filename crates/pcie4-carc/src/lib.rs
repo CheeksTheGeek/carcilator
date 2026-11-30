@@ -551,6 +551,7 @@ impl Foreign for Pcie4Core {
             mgmt_debug: io.input_u64(i.mgmt_debug) & 1 != 0,
             msi_int: io.input_u64(i.msi_int) as u32,
             intx_int: (io.input_u64(i.intx_int) & 0xf) as u8,
+            intx_pf: 0,
             msix_int: i.msix_int.is_some_and(|p| io.input_u64(p) & 1 != 0),
             msix_addr: i.msix_addr.map_or(0, |p| io.input_u64(p)),
             msix_data: i.msix_data.map_or(0, |p| io.input_u64(p) as u32),

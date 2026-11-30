@@ -693,6 +693,11 @@ module ptile_ref_sr #(
         int_cnt <= int_cnt + 4'd1;
         if (int_cnt == 4'd2) app_int[0] <= 1'b0;
       end
+      // FAULT 44: the same for PF1 (app_int_i[1]) - the PF INTx of the PFs beyond PF0
+      if (FAULT == 44 && NPF > 1 && app_int[1]) begin
+        int_cnt <= int_cnt + 4'd1;
+        if (int_cnt == 4'd2) app_int[1] <= 1'b0;
+      end
       // ---- function-level reset: forget the DMA of the function (and of a PF's VFs), answer the next cycle
       flr_completed_pf <= 8'h0;
       flr_completed_vf <= 1'b0;

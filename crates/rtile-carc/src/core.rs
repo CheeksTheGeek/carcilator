@@ -441,6 +441,7 @@ impl RtileCore {
         self.int_busy = self.int_busy.saturating_sub(1);
         // ---- the inner core: handshakes, FLR, one edge
         let flr_in = FlrIn { pf: i.flr_completed_pf, vf: i.flr_completed_vf.then_some((i.flr_completed_pf_num, i.flr_completed_vf_num)) };
+        self.br.intx_pf = i.app_int & 0xfe;
         let st = self.br.step_ex(i.sys_reset_n, i.app_int & 1 != 0, flr_in, self.packer.queued() * 4, &mut log, &mut fatal);
         let o = st.out;
         self.neg_w = o.neg_width;

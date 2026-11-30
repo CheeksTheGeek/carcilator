@@ -223,6 +223,8 @@ pub struct Host {
     msis: VecDeque<(u64, u32)>,
     /// Assert_INTx (true) / Deassert_INTx (false) messages received and the pin (0 = INTA), when no backend takes them.
     pub intx_log: Vec<(bool, u8)>,
+    /// The requester ID of each message of `intx_log` (the PF of a multi-function core: ARI function number in the low byte).
+    pub intx_rid_log: Vec<u16>,
     pub checks: u64,
     pub errors: u64,
     /// Engine clocks a wait may take before it fails.
@@ -626,6 +628,7 @@ impl Host {
                     }
                 } else if (0x20..=0x27).contains(&f.msg_code) {
                     self.intx_log.push((f.msg_code < 0x24, f.msg_code & 3));
+                    self.intx_rid_log.push(f.requester_id);
                 } else {
                     self.log(format!("PCIE4: {}: message code {:#04x} from the endpoint (ignored)", self.name, f.msg_code));
                 }
@@ -847,6 +850,11 @@ impl Host {
         // function 0 starts the address allocation over (as it always did); `enumerate_fn` / `sriov_enable` continue after it
         self.alloc = (0x8000_0000, 0x1_0000_0000, 0x1000);
         self.enumerate_inner().await
+    }
+
+    /// Physical functions of the core (1 for a single-function core).
+    pub fn pf_count(&self) -> u8 {
+        self.mail.borrow().multi.as_ref().map_or(1, |m| m.borrow().multi().pfs)
     }
 
     /// [`Self::enumerate`] for function `f` of a multi-function core (PF 1..): the same sequence on that function's configuration
@@ -1299,6 +1307,7 @@ async fn run_program(e: Option<Engine>, port: Port, mail: Rc<RefCell<HostMail>>,
         cfg_cpl: HashMap::new(),
         msis: VecDeque::new(),
         intx_log: Vec::new(),
+        intx_rid_log: Vec::new(),
         checks: 0,
         errors: 0,
         timeout: 200_000,

@@ -45,6 +45,12 @@ expect_fail() {  # label rule-regex
   if [ "$rc" -ne 0 ] && grep -aq "^PCIE4: FAIL.*$2" "$log" && ! grep -aq '^PCIE4: PASS' "$log"; then echo "    (expected failure naming '$2': seen)"
   else echo "    (expected a failure naming '$2': NOT seen)"; fail=1; fi
 }
+expect_vf_probe() {  # label: VF configuration read through hip_reconfig: the two VFs the program enabled read their Device ID, the one it never enabled and the one beyond TotalVFs read 0 (no probe line)
+  local log=$S/$1.run.log
+  if grep -aq 'probe (port 0, pf 0, vf 0, vf_active): configuration DW0 e0f0ffff' "$log" && grep -aq 'probe (port 0, pf 0, vf 1, vf_active): configuration DW0 e0f0ffff' "$log" \
+     && ! grep -aqE 'probe \(port 0, pf 0, vf (3|4),' "$log"; then echo "    (VF configuration through hip_reconfig: VF 0 and 1 read e0f0ffff, VF 3 (not enabled) and VF 4 (beyond TotalVFs) read 0)"
+  else echo "    (VF configuration reads through hip_reconfig: NOT as expected)"; fail=1; fi
+}
 expect_pass_n() {  # label ports: every port ends with PCIE4: PASS and RTILE-CHK: PASS
   local log=$S/$1.run.log
   [ "$(grep -ac '^PCIE4: PASS' "$log")" = "$2" ] && [ "$(grep -ac '^RTILE-CHK: PASS' "$log")" = "$2" ] && [ "$rc" -eq 0 ] || { echo "    (expected $2 PASS lines of each kind)"; fail=1; }
@@ -74,6 +80,7 @@ if [[ " $MODES " == *" bif "* ]]; then
   build sr8 "$HERE/tools/rtile/samples/rtile_x8_sriov.json" && for path in composed fast; do
     for prog in ptile_sriov ptile_vf_flr; do
       l="sr8-$prog-$path"; run "$l" sr8 "$prog" +PCIE4_PATH=$path; expect_pass "$l"
+      [ "$prog" = ptile_sriov ] && expect_vf_probe "$l"
     done
     l="sr8-ptile_sriov-$path-stall"; run "$l" sr8 ptile_sriov +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
   done

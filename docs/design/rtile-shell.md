@@ -12,7 +12,7 @@ name (from the user's configuration), its port list for the configured mode, the
 ## Sources
 
 Intel/Altera 683501 "R-Tile Avalon Streaming IP for PCI Express User Guide" v26.1.1 (2026-10-23): `docs/ref/intel_rtile_ports.md` (generated
-from `tools/rtile/ports.py`), `docs/ref/intel_rtile_rules.md` (57 rules, each with a negative test). The guide leaves points open: they are `[I]`.
+from `tools/rtile/ports.py`), `docs/ref/intel_rtile_rules.md` (61 rules, each with a negative test). The guide leaves points open: they are `[I]`.
 
 ## Decisions
 
@@ -40,7 +40,7 @@ after a change; MSI / MSI-X are MWr TLPs the application builds from the configu
 register map) with the R-tile interface: separate valids, credit gating of every TX TLP, an RX buffer protected by the credits it grants, the
 reconfiguration reader (cap-list walk, 17-byte sweep; a DMA start and an interrupt wait for two sweeps), INTx hold, FLR pulse.
 
-**RS6. Checker.** `+RTILE_CHECK` runs `rtile-axis`'s checker every edge on the whole interface (57 rules); a violation stops the run at once with
+**RS6. Checker.** `+RTILE_CHECK` runs `rtile-axis`'s checker every edge on the whole interface (61 rules); a violation stops the run at once with
 `PCIE4: FAIL (RTILE-CHK <rule> ...)`; findings on `[I]` rules stop the run too unless `+RTILE_INFER_WARN`.
 
 **RS7. SR-IOV (Ports 0 and 1; guide 3.2.1).** `pf_count` / `vf_count_pf<n>` generate the multi-function inner core (`CoreCfg::multi`, as the P-tile PS7) and the VF error flag interface (`p0_vf_err_*`, tied). `ptile_carc::conv::FnMap` converts between the
@@ -54,11 +54,21 @@ Rules RT-VF-01..04 and RT-FL-05..08 (`docs/ref/intel_rtile_rules.md`).
 **RS8. Bifurcation (2x8, 4x4).** `rtile_mode` `2x8` / `4x4`: one foreign module per port (`<ip>_core_p<k>`, parameters `PORT`, `NPORTS`; `port<k>_<key>` overrides `<key>` for port k, the Device ID defaults to base + k), each with its own `RtileCore`: its own pcie4 core (link,
 configuration space, root complex, host program), Avalon-ST checker and FLR / interrupt / reconfiguration state; shared: `coreclkout_hip`, `slow_clk`, `pin_perst_n` (one PERST# resets every port), `ninit_done`, the serial lanes. Host programs per port: `+PORT<k>_PCIE4_HOST=<program>` (any `+NAME`
 of `build_core` as `+PORT<k>_NAME`, also `+PORT<k>_RTILE_*`); the simulation ends when every port's program has ended; verdict lines say `PCIE4: PASS (port <k>: <program>: n checks)` and `RTILE-CHK: PASS (port <k>: ...)`. The x4 port is a 128-bit segment (`rtile_axis::Mode::X4`, 4 data
-DWs, `empty` 2 bits `[I]`). Single-width only (one segment per port: Tbl 50 `st0_*`); the double-width bifurcated modes (a TLP may start in segment 1 under the conditions of Tbl 60) are a gap. **No R-tile mode is Root-Port-only**: Tbl 2 and Tbl 3 list every topology (x16, x8x8, x4x4x4x4) as EP / RP / BP
-(contrast the P-tile, whose Configuration Mode 2 x4 ports are RP/BP only and Mode 1 x8 ports EP/BP: `ptile-shell.md` PS10), so the bifurcated ports stay endpoints here; only SR-IOV and CII (EP only, Tbl 15 / 72) are restricted by port. Rule RT-MP-01 (the negotiated width within the port's lanes).
+DWs, `empty` 2 bits `[I]`). Single-width only (one segment per port: Tbl 50 `st0_*`); the double-width bifurcated modes (a TLP may start in segment 1 under the conditions of Tbl 60) are a gap. **No R-tile mode is Root-Port-only**: Tbl 2 and Tbl 3 list every topology (x16, x8x8, x4x4x4x4) as EP / RP / BP (contrast the P-tile, whose Configuration Mode 2 x4 ports are RP/BP only and Mode 1 x8 ports EP/BP: `ptile-shell.md` PS10), so the role is the guide's Port Mode parameter (`rtile_port_mode`, RS11), one role for every port of an IP; SR-IOV and CII (EP only, Tbl 15 / 72) and the MSI pending interface (Ports 0 and 1 only, 4.3.4.2) are restricted by port. Rule RT-MP-01 (the negotiated width within the port's lanes).
 
 **RS9. CII (guide 4.3.8 Tbl 72).** `"cii_enabled": "true"` generates `p<n>_cii_*`. The host-side event queue (`pcie4_carc::cii`, `Host::cfg_access`) and the port state machine (`ptile_carc::cii::CiiPort`) are the P-tile's (PS9), with the interface's timing doubled (`CiiPort::with_scale`): the CII runs on `slow_clk` = `coreclkout_hip` / 2 `[I]`
 (request held at least 12 cycles, released once `cii_halt_i` has been low 6, two requests 4 cycles apart). Rules RT-CI-01..06.
+
+**RS11. Root Port mode (2026-11-30; `"rtile_port_mode": "root_port"`, guide Tbl 2 "EP/RP/BP", 4.3.5).** The user's RTL is the root port and the model is the device behind it, in every mode (x8, x16, x16w, 2x8, 4x4; one role for every port of an IP: the foreign
+modules share one signature). The device, the Root Port's own configuration space (`RpCfg`: a Type 1 header and a PCI Express capability) and the tunnel that carries the application's TLPs through the inner core's root-complex engine to the device's endpoint engine (`HostMail::rp`, host program
+`rp_tunnel`) are the P-tile's (`ptile_carc::rp`, `ptile-shell.md` PS10); `rtile_carc::rp::RtileRpCore` is the R-tile framing around them: segments with separate valids, the RX grant / TX report credit handshakes (TX credits are infinite: Tbl 2 gives infinite completion credits and the engines flow-control the
+link `[I]`), `hip_reconfig` READ and WRITE (the write path is new: in Root Port mode the application programs Secondary Bus Number, Memory Base / Limit, Command, Device Control through it; accepted when `waitrequest` is low, `RC_WAIT` busy cycles after it like a read). *Port set*: `tools/rtile/ports.py` derives it from the
+guide's EP / RP column of each table (re-read row by row: `app_int_*`, `msi_pnd_*` (EP/BP), `flr_*`, the CII (EP) and the VF error flags (EP) are absent; `irq_status_o` (RP, tied 0), `apps_pm_xmt_turnoff_i` (RP) and `app_init_rst_i` (RP/BP) present; no SR-IOV, no CII: a Root Port has one PF); `gen_shell.py` refuses SR-IOV / CII with
+`root_port`. *Requester ID*: the application sends 0 in `tx_st<N>_hdr_i[95:80]` (4.3.1.4: "must be set to 0x0", also on every port of a bifurcated IP: RT-RP-01, not `[I]`) and the IP translates it to the port's fixed B:D.F (00:00.0, 00:01.0, 00:02.0, 00:03.0 = 0x0000 / 0x0008 / 0x0010 / 0x0018): `RtileRpCore`
+rewrites the field before the TLP reaches the link, so the device's completions carry that ID back and the root port application checks it per port (`rtl/rtile_rp_ref`, parameter `RID`; the 4x4 run shows 0x0000 .. 0x0018). Rules RT-RP-01..03 (the P-tile's PT-RP, with RT-RP-01 now spelled out by the guide) and RT-RC-04 (a `hip_reconfig` write is held until accepted);
+RT-ID-02 / RT-ID-04 also follow the configuration requests' tags. *Reference application*: `rtl/rtile_rp_ref` wraps `rtl/ptile_rp_ref` (parameters `TLCFG = 0`: no `tl_cfg` bus, the Max Payload Size and bus master enable are read back through `hip_reconfig`; `RID`) with the R-tile interface half of `rtl/rtile_ref_sr` (RX slot queue and credit grants, TX
+queue gated by the IP's credits and `tx_st_ready_o`, an Avalon-MM master for the reconfiguration requests that holds a request until an edge at which `waitrequest` is low: the root port's own request tasks assume the opposite sampling and mis-detect an accepted write, which the new RT-RC-04 caught on the first run). Faults: the root port's (+PTILE_FAULT: 4, 5, 40, 41, 42) and
+the interface's (+RTILE_FAULT: 2, 3, 26, 27, 43).
 
 **RS10. Function-aware reference application.** `rtl/rtile_ref_sr` is the R-tile INTERFACE around the P-tile's function-aware device (`rtl/ptile_ref_sr`, a context per function, the CII window, the same register map and faults): RX segments are queued slot by slot (256) and handed to the device while it is ready, the RX credits are
 granted at initialisation and returned when a TLP leaves the queue; the device's TX slots are queued and sent (a TLP starts only when all its slots are queued, in segment 0, or 0 and 2 of four, its slots then following in segment order) when the IP's credits allow and `tx_st_ready_o` is high; the configuration comes from a walk of
@@ -68,9 +78,9 @@ the interface's (`+RTILE_FAULT`, `+RTILE_FAULT_PORT`): `tools/rtile/faults.py`.
 
 ## Gates
 
-* `crates/rtile-axis/tests`: codecs round trip in all four modes (x4 included), credit handshakes, the rule gate (document = `RULES` = negatives: 57 rules, baseline clean, every negative fires its rule, the gate fails on a blind checker).
-* `tools/rtile/test.sh`: port table freshness, generator output re-checked against the table with 7 mutations per sample (nine samples: three single-port modes, SR-IOV x8 / x16, CII, 2x8, 4x4), the generated reference application current, rtile-axis tests and clippy `-D warnings`, rtile-carc and ptile-carc clippy.
-* `tools/rtile/run_all.sh`: the programs of the P-tile run plus 10-bit tags and prefixes, all modes, composed and fast, TX jitter; the fault runs by rule ID; then `bif`: SR-IOV (`ptile_sriov`, `ptile_vf_flr` on x8 and x16, the function-aware application on a single-function x8 with the six single-function programs), CII (`ptile_cii`), 2x8 and 4x4 with a program per port and per-port fault runs.
+* `crates/rtile-axis/tests`: codecs round trip in all four modes (x4 included), credit handshakes, the rule gate (document = `RULES` = negatives: 61 rules, baseline clean, every negative fires its rule, the gate fails on a blind checker).
+* `tools/rtile/test.sh`: port table freshness, generator output re-checked against the table with 7 mutations per sample (twelve samples: three Root Port samples and three single-port modes, SR-IOV x8 / x16, CII, 2x8, 4x4), the generated reference application current, rtile-axis tests and clippy `-D warnings`, rtile-carc and ptile-carc clippy.
+* `tools/rtile/run_all.sh`: the programs of the P-tile run plus 10-bit tags and prefixes, all modes, composed and fast, TX jitter; the fault runs by rule ID; then `bif`: Root Port mode (x8, x16w, 4x4; composed and fast, TX stall), SR-IOV (`ptile_sriov`, `ptile_vf_flr` on x8 and x16, the function-aware application on a single-function x8 with the six single-function programs), CII (`ptile_cii`), 2x8 and 4x4 with a program per port and per-port fault runs.
 * `tools/rtile/run_guest.sh [x8|x16|x16w]` and `run_guest_matrix.sh` (guest through vfio-user, as `tools/ptile/run_guest.sh`): a Linux guest under QEMU
   `vfio-user-pci` drives `rtl/rtile_ref` inside the generated R-tile shell with `tools/guest/carc_ref_drv.c` (vendor / device `1172:e010` from the configuration); the
   simulation's root complex runs `vfio_user`, so the guest's config / BAR accesses are TLPs into the shell and the application's DMA and MSI / MSI-X reach the guest's memory.

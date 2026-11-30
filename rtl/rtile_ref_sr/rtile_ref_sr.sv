@@ -36,7 +36,8 @@ module rtile_ref_sr #(
   parameter integer MSIX_PBA_OFF = 32'hF800,
   parameter integer CII = 0,
   parameter integer VSEC = 0,
-  parameter integer PORTID = 0
+  parameter integer PORTID = 0,
+  parameter integer VFRD = 0                 // 1: after every round over the PFs, read the first DW of the configuration space of PF 0's first and last VF and of a VF beyond TotalVFs through hip_reconfig
 ) (
   input  wire clk,
   input  wire reset_status_n,
@@ -417,6 +418,16 @@ module rtile_ref_sr #(
   integer    cbi;
   initial for (cbi = 0; cbi < NPF*17; cbi = cbi + 1) cb[cbi] = 8'h0;
   reg [7:0]  pcie_off, msi_off, msix_off, cw_ptr, cw_id;
+  // VF configuration reads through the Hard IP reconfiguration interface (address [31:21] VF number, [16] VF active, [19:17] PF): the shell serves a VF's space (an enabled VF; a VF that
+  // is not enabled, or does not exist, reads 0; an enabled VF reads FFFF in the Vendor ID and its Device ID: SR-IOV spec); a probe line is printed when the first DW read of a target changes
+  reg [10:0] rd_vfn;
+  reg        rd_vfa;
+  reg [2:0]  pr_t;
+  reg [1:0]  pr_b;
+  reg [31:0] pr_w;
+  reg [31:0] pr_seen [0:3];
+  integer    pr_i;
+  initial for (pr_i = 0; pr_i < 4; pr_i = pr_i + 1) pr_seen[pr_i] = 32'h0;
   reg [3:0]  ctl_s;
   reg [4:0]  sw_i;
   reg [3:0]  walks;
@@ -429,11 +440,12 @@ module rtile_ref_sr #(
     rcq_done <= 1'b0;
     if (rst) begin
       ctl_s <= 4'd0; rc_s <= 2'd0; hip_read <= 1'b0; hip_address <= 32'h0; rcq_go <= 1'b0; sw_i <= 5'd0; walks <= 4'd0; cfg_sweeps <= 16'd0; rf_pf <= 3'd0;
+      rd_vfn <= 11'h0; rd_vfa <= 1'b0; pr_t <= 3'd0; pr_b <= 2'd0;
       pcie_off <= 8'h0; msi_off <= 8'h0; msix_off <= 8'h0; f24_done <= 1'b0; f25_done <= 1'b0;
     end else begin
       // the read engine: S0 idle, S1 the request is held until waitrequest is low (accepted), S2 wait for the data
       case (rc_s)
-        2'd0: if (rcq_go) begin hip_address <= {11'h0, 1'b0, rf_pf, 1'b0, rcq_addr}; hip_read <= 1'b1; rcq_go <= 1'b0; rc_s <= 2'd1; end
+        2'd0: if (rcq_go) begin hip_address <= {rd_vfn, 1'b0, rf_pf, rd_vfa, rcq_addr}; hip_read <= 1'b1; rcq_go <= 1'b0; rc_s <= 2'd1; end
         2'd1: if (hip_read && !hip_waitrequest) begin
           hip_read <= 1'b0; rc_s <= 2'd2;
           if (FAULT == 24 && !f24_done) begin hip_read <= 1'b1; f24_done <= 1'b1; end   // FAULT 24: a second read that is dropped while waitrequest is high
@@ -478,8 +490,25 @@ module rtile_ref_sr #(
           cb[rf_pf*17 + sw_i] <= rcq_data;
           if (sw_i == 5'd16) begin
             sw_i <= 5'd0; ctl_s <= 4'd0;
-            if (rf_pf + 3'd1 >= NPF) begin rf_pf <= 3'd0; cfg_sweeps <= cfg_sweeps + 16'd1; end else rf_pf <= rf_pf + 3'd1;
+            if (rf_pf + 3'd1 >= NPF) begin rf_pf <= 3'd0; cfg_sweeps <= cfg_sweeps + 16'd1; if (VFRD != 0 && V0 > 0) ctl_s <= 4'd6; end else rf_pf <= rf_pf + 3'd1;
           end else begin sw_i <= sw_i + 5'd1; ctl_s <= 4'd4; end
+        end
+        4'd6: begin   // VF probe: targets VF 0 and VF 1 of PF 0, its last VF, and the VF just beyond TotalVFs
+          rd_vfa <= 1'b1; rd_vfn <= (pr_t == 3'd0) ? 11'd0 : (pr_t == 3'd1) ? 11'd1 : (pr_t == 3'd2) ? 11'(V0 - 1) : 11'(V0);
+          pr_b <= 2'd0; rcq_addr <= 16'h0; rcq_go <= 1'b1; ctl_s <= 4'd7;
+        end
+        4'd7: if (rcq_done) begin
+          pr_w[8*pr_b +: 8] <= rcq_data;
+          if (pr_b == 2'd3) ctl_s <= 4'd8;
+          else begin pr_b <= pr_b + 2'd1; rcq_addr <= {14'h0, pr_b + 2'd1}; rcq_go <= 1'b1; end
+        end
+        4'd8: begin
+          if (pr_w != pr_seen[pr_t]) begin
+            $display("RTILE-REF: hip_reconfig VF probe (port %0d, pf 0, vf %0d, vf_active): configuration DW0 %08h (was %08h)", PORTID, rd_vfn, pr_w, pr_seen[pr_t]);
+            pr_seen[pr_t] <= pr_w;
+          end
+          if (pr_t == 3'd3) begin pr_t <= 3'd0; rd_vfa <= 1'b0; rd_vfn <= 11'h0; ctl_s <= 4'd0; end
+          else begin pr_t <= pr_t + 3'd1; ctl_s <= 4'd6; end
         end
         default: ctl_s <= 4'd0;
       endcase

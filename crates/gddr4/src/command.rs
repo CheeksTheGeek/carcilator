@@ -24,7 +24,10 @@ impl Cmd {
     }
     /// Commands that take two address cycles (ACT, RD, WR, PRE, MRS, AREF; s5.1). DTD is a single-cycle command.
     pub fn two_cycle(self) -> bool {
-        matches!(self, Cmd::Act | Cmd::Rd | Cmd::Wr | Cmd::Pre | Cmd::Mrs | Cmd::Aref)
+        matches!(
+            self,
+            Cmd::Act | Cmd::Rd | Cmd::Wr | Cmd::Pre | Cmd::Mrs | Cmd::Aref
+        )
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -60,7 +63,11 @@ impl Cmd {
 /// Table 5 decode of (CS#, RAS#, CAS#, WE#), true = high.
 pub fn decode(cs: bool, ras: bool, cas: bool, we: bool) -> Cmd {
     if cs {
-        return if ras && !cas && we { Cmd::Dtd } else { Cmd::Des };
+        return if ras && !cas && we {
+            Cmd::Dtd
+        } else {
+            Cmd::Des
+        };
     }
     match (ras, cas, we) {
         (true, true, true) => Cmd::Nop,
@@ -147,7 +154,12 @@ pub fn column(c1: Cycle1, a7_0: u8) -> u32 {
 
 /// Row address from the A pins: A0-A7, A8 (bit 8), A9, A10, A11, A12.
 pub fn row(c1: Cycle1, a7_0: u8) -> u32 {
-    a7_0 as u32 | (c1.a8 as u32) << 8 | (c1.a9 as u32) << 9 | (c1.a10 as u32) << 10 | (c1.a11 as u32) << 11 | (c1.a12 as u32) << 12
+    a7_0 as u32
+        | (c1.a8 as u32) << 8
+        | (c1.a9 as u32) << 9
+        | (c1.a10 as u32) << 10
+        | (c1.a11 as u32) << 11
+        | (c1.a12 as u32) << 12
 }
 
 /// The full A12:A0 op-code (MRS) from the two cycles.

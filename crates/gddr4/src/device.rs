@@ -12,7 +12,7 @@ use crate::mr::{ModeRegisters, Reg};
 use crate::mutation;
 use crate::pins::{Bits, PinsIn, PinsOut};
 use crate::rules::{Rule, Violation};
-use crate::timing::{Timings, TAA_PS, cl_min};
+use crate::timing::{TAA_PS, Timings, cl_min};
 use std::collections::VecDeque;
 
 /// Burst length (fixed, s4.1.1).
@@ -243,21 +243,101 @@ struct Scan {
     ssh: Track,
     soe: Track,
     first_edge_done: bool,
+    /// Last change of any pin under test (the scan chain pins) and the last capture clock edge (SSH low).
+    pin_chg: Option<u64>,
+    capture_t: Option<u64>,
 }
 
 /// Table 33: scan chain bit -> signal. Signals: ('A', pin) address pin, ('Q', i) DQ i, ('M', i) DM i, ('R', i) RDQS i, ('W', i) WDQS i,
 /// 'C' CK, 'K' CK#, 'E' CKE#, 'S' RAS# (H2), 'T' CAS# (G4), 'U' WE# (H10), 'Z' ZQ, 'P' PERR#, 'F' RFU, 'H' RFM, '0' constant.
 const SCAN_ORDER: [(char, u8); 61] = [
-    ('R', 0), ('Q', 2), ('Q', 3), ('Q', 0), ('Q', 1), ('Z', 0), ('Q', 9), ('Q', 8), ('Q', 11), ('Q', 10), ('R', 1), ('W', 1), ('M', 1),
-    ('Q', 13), ('Q', 12), ('Q', 15), ('Q', 14), ('A', 5), ('U', 0), ('H', 0), ('C', 0), ('K', 0), ('A', 7), ('A', 4), ('A', 6), ('Q', 16),
-    ('Q', 17), ('Q', 18), ('Q', 19), ('M', 2), ('W', 2), ('R', 2), ('Q', 20), ('Q', 21), ('Q', 22), ('Q', 23), ('Q', 31), ('Q', 30),
-    ('Q', 29), ('Q', 28), ('R', 3), ('W', 3), ('M', 3), ('Q', 27), ('Q', 26), ('Q', 25), ('Q', 24), ('A', 2), ('A', 0), ('A', 3), ('P', 0),
-    ('F', 0), ('S', 0), ('E', 0), ('A', 1), ('T', 0), ('Q', 6), ('Q', 7), ('Q', 4), ('Q', 5), ('M', 0),
+    ('R', 0),
+    ('Q', 2),
+    ('Q', 3),
+    ('Q', 0),
+    ('Q', 1),
+    ('Z', 0),
+    ('Q', 9),
+    ('Q', 8),
+    ('Q', 11),
+    ('Q', 10),
+    ('R', 1),
+    ('W', 1),
+    ('M', 1),
+    ('Q', 13),
+    ('Q', 12),
+    ('Q', 15),
+    ('Q', 14),
+    ('A', 5),
+    ('U', 0),
+    ('H', 0),
+    ('C', 0),
+    ('K', 0),
+    ('A', 7),
+    ('A', 4),
+    ('A', 6),
+    ('Q', 16),
+    ('Q', 17),
+    ('Q', 18),
+    ('Q', 19),
+    ('M', 2),
+    ('W', 2),
+    ('R', 2),
+    ('Q', 20),
+    ('Q', 21),
+    ('Q', 22),
+    ('Q', 23),
+    ('Q', 31),
+    ('Q', 30),
+    ('Q', 29),
+    ('Q', 28),
+    ('R', 3),
+    ('W', 3),
+    ('M', 3),
+    ('Q', 27),
+    ('Q', 26),
+    ('Q', 25),
+    ('Q', 24),
+    ('A', 2),
+    ('A', 0),
+    ('A', 3),
+    ('P', 0),
+    ('F', 0),
+    ('S', 0),
+    ('E', 0),
+    ('A', 1),
+    ('T', 0),
+    ('Q', 6),
+    ('Q', 7),
+    ('Q', 4),
+    ('Q', 5),
+    ('M', 0),
 ];
+
+/// Do the pins of the scan chain (everything but SCK, SSH, SOE#, SEN and SOUT) differ between two evaluations?
+fn chain_pins_differ(p: &PinsIn, q: &PinsIn) -> bool {
+    p.dq != q.dq
+        || p.dm != q.dm
+        || p.rdqs != q.rdqs
+        || (p.wdqs.val ^ q.wdqs.val) & 0xe != 0
+        || p.a != q.a
+        || p.ras_n != q.ras_n
+        || p.cas_n != q.cas_n
+        || p.we_n != q.we_n
+        || p.cke_n != q.cke_n
+        || p.ck != q.ck
+        || p.ck_n != q.ck_n
+        || p.rfm != q.rfm
+}
 
 fn mirror_a(a: Bits) -> Bits {
     // pin k carries the function of pin k ^ 4 (A0/A10 <-> A4/A8, A1/BA0 <-> A5/BA1, A2/A12 <-> A6/BA2, A3/A11 <-> A7/A9)
-    let swap = |b: Bits| Bits::new(((b.val & 0xf) << 4) | ((b.val >> 4) & 0xf), ((b.unk & 0xf) << 4) | ((b.unk >> 4) & 0xf));
+    let swap = |b: Bits| {
+        Bits::new(
+            ((b.val & 0xf) << 4) | ((b.val >> 4) & 0xf),
+            ((b.unk & 0xf) << 4) | ((b.unk >> 4) & 0xf),
+        )
+    };
     swap(a)
 }
 
@@ -270,9 +350,11 @@ impl Device {
             // the pristine limits: resolved with no mutation offsets
             Timings::resolve_pristine(&cfg, tck)
         };
-        let mut mr = ModeRegisters::default();
         // power-up: DLL off (s6.8), EMR[A3:A2] default (s4.2.2), EMR3[A5] = 0
-        mr.emr = (1 << 7) | ((cfg.opt.power_up_dqterm as u16 & 3) << 2);
+        let mr = ModeRegisters {
+            emr: (1 << 7) | ((cfg.opt.power_up_dqterm as u16 & 3) << 2),
+            ..Default::default()
+        };
         let mem = Memory::new(geo.col_bits, cfg.opt.uninit);
         let banks = vec![Bank::default(); geo.banks as usize];
         Device {
@@ -461,7 +543,15 @@ impl Device {
         if let Some(s) = since
             && now < s + need_ps
         {
-            self.v(rule, now, format!("{what}: {} ps after the reference, {} ps required", now - s, need_ps));
+            self.v(
+                rule,
+                now,
+                format!(
+                    "{what}: {} ps after the reference, {} ps required",
+                    now - s,
+                    need_ps
+                ),
+            );
         }
     }
 
@@ -476,9 +566,23 @@ impl Device {
         let mf = p.mf.level() == Some(true);
         if mf {
             // Table 26, MF high: the function of a ball is the one in the High column
-            Lp { cs: p.cas_n, ras: p.rfm, cas: p.cs_n, we: p.cke_n, cke: p.we_n, a: mirror_a(p.a) }
+            Lp {
+                cs: p.cas_n,
+                ras: p.rfm,
+                cas: p.cs_n,
+                we: p.cke_n,
+                cke: p.we_n,
+                a: mirror_a(p.a),
+            }
         } else {
-            Lp { cs: p.cs_n, ras: p.ras_n, cas: p.cas_n, we: p.we_n, cke: p.cke_n, a: p.a }
+            Lp {
+                cs: p.cs_n,
+                ras: p.ras_n,
+                cas: p.cas_n,
+                we: p.we_n,
+                cke: p.cke_n,
+                a: p.a,
+            }
         }
     }
 
@@ -520,7 +624,14 @@ impl Device {
                 let low_since = self.reset_low_since.unwrap_or(0);
                 let low = t - low_since;
                 if low < self.cfg.opt.reset_low_ps {
-                    self.v(Rule::INIT_reset, t, format!("RESET low for {low} ps, {} ps required (200 us)", self.cfg.opt.reset_low_ps));
+                    self.v(
+                        Rule::INIT_reset,
+                        t,
+                        format!(
+                            "RESET low for {low} ps, {} ps required (200 us)",
+                            self.cfg.opt.reset_low_ps
+                        ),
+                    );
                 }
                 self.reset_high_t = Some(t);
                 let cke = lp.cke.level();
@@ -536,7 +647,11 @@ impl Device {
                     }
                 }
                 if bad {
-                    self.v(Rule::tATS, t, format!("CKE# / A0 changed within tATS = {tats} ps before RESET rose"));
+                    self.v(
+                        Rule::tATS,
+                        t,
+                        format!("CKE# / A0 changed within tATS = {tats} ps before RESET rose"),
+                    );
                 }
                 match (cke, a0) {
                     (Some(c), Some(a)) => {
@@ -546,12 +661,20 @@ impl Device {
                             (true, true) => 1,
                             (true, false) => 2,
                             (false, false) => {
-                                self.v(Rule::INIT_termination, t, "CKE# low with A0 low latches the RFU termination code".into());
+                                self.v(
+                                    Rule::INIT_termination,
+                                    t,
+                                    "CKE# low with A0 low latches the RFU termination code".into(),
+                                );
                                 3
                             }
                         };
                     }
-                    _ => self.v(Rule::INIT_termination, t, "CKE# / A0 unknown when RESET rose".into()),
+                    _ => self.v(
+                        Rule::INIT_termination,
+                        t,
+                        "CKE# / A0 unknown when RESET rose".into(),
+                    ),
                 }
                 // step 9: >= 200 us from the beginning of tATS
                 self.wait_end = t.saturating_sub(tats) + self.cfg.opt.cke_wait_ps;
@@ -570,7 +693,14 @@ impl Device {
             && lp.cke.is_known(1)
         {
             let tath = self.t.tath;
-            self.v(Rule::tATH, t, format!("CKE# / A0 changed {} ps after RESET rose, tATH = {tath} ps", t - rt));
+            self.v(
+                Rule::tATH,
+                t,
+                format!(
+                    "CKE# / A0 changed {} ps after RESET rose, tATH = {tath} ps",
+                    t - rt
+                ),
+            );
         }
     }
 
@@ -665,7 +795,9 @@ impl Device {
         // tDH: a write data / mask / flag change soon after a captured edge corrupts that beat
         if dqd != 0 || dmd != 0 || rd != 0 {
             for lane in 0..4usize {
-                let changed = ((dqd >> (8 * lane)) & 0xff) != 0 || (dmd >> lane) & 1 == 1 || (rd >> lane) & 1 == 1;
+                let changed = ((dqd >> (8 * lane)) & 0xff) != 0
+                    || (dmd >> lane) & 1 == 1
+                    || (rd >> lane) & 1 == 1;
                 if !changed {
                     continue;
                 }
@@ -687,7 +819,11 @@ impl Device {
     }
 
     fn ca_change(&mut self, t: u64, ready: bool, ctrl: bool, idx: usize, _pin: Option<u32>) {
-        let tr = if ctrl { &mut self.tr_ctrl[idx] } else { &mut self.tr_a[idx] };
+        let tr = if ctrl {
+            &mut self.tr_ctrl[idx]
+        } else {
+            &mut self.tr_a[idx]
+        };
         let (last, _) = (tr.last, tr.prev);
         tr.touch(t);
         if !ready || (self.pwr != Pwr::Active && !(ctrl && idx == 4)) {
@@ -711,7 +847,14 @@ impl Device {
             let flagged = self.ca_flag >> bit & 1 == 1 && t == r;
             if !flagged {
                 let tih = self.t.tih;
-                self.v(Rule::tIH, t, format!("command / address pin changed {} ps after CK rose, tIH = {tih} ps", t - r));
+                self.v(
+                    Rule::tIH,
+                    t,
+                    format!(
+                        "command / address pin changed {} ps after CK rose, tIH = {tih} ps",
+                        t - r
+                    ),
+                );
             }
         }
     }
@@ -726,9 +869,16 @@ impl Device {
             return;
         }
         let (c, n) = (p.ck.level(), p.ck_n.level());
-        if (p.ck.unk != 0 || p.ck_n.unk != 0) && self.ck_high.is_some() && (c.is_none() || n.is_none()) {
+        if (p.ck.unk != 0 || p.ck_n.unk != 0)
+            && self.ck_high.is_some()
+            && (c.is_none() || n.is_none())
+        {
             // report once per unknown stretch
-            let was_unknown = self.last.as_ref().map(|(_, q)| q.ck.unk != 0 || q.ck_n.unk != 0).unwrap_or(false);
+            let was_unknown = self
+                .last
+                .as_ref()
+                .map(|(_, q)| q.ck.unk != 0 || q.ck_n.unk != 0)
+                .unwrap_or(false);
             if !was_unknown && self.rises > 0 {
                 self.v(Rule::X_clock, t, "CK / CK# unknown".into());
             }
@@ -784,7 +934,11 @@ impl Device {
             let w = t - r;
             if w < self.t.tch_min || w > self.t.tch_max {
                 let (lo, hi) = (self.t.tch_min, self.t.tch_max);
-                self.v(Rule::tCH, t, format!("CK high for {w} ps, allowed {lo}..{hi} ps"));
+                self.v(
+                    Rule::tCH,
+                    t,
+                    format!("CK high for {w} ps, allowed {lo}..{hi} ps"),
+                );
             }
         }
         self.t_fall = Some(t);
@@ -810,7 +964,11 @@ impl Device {
             let w = t - pf;
             if w < self.t.tcl_min || w > self.t.tcl_max {
                 let (lo, hi) = (self.t.tcl_min, self.t.tcl_max);
-                self.v(Rule::tCL, t, format!("CK low for {w} ps, allowed {lo}..{hi} ps"));
+                self.v(
+                    Rule::tCL,
+                    t,
+                    format!("CK low for {w} ps, allowed {lo}..{hi} ps"),
+                );
             }
         }
         self.prev_rise = prev_rise;
@@ -865,9 +1023,16 @@ impl Device {
         if changed && self.pwr == Pwr::Active && self.rises >= 3 {
             // s7.3: a frequency change
             if self.init == Stage::Done {
-                let busy = self.banks.iter().any(|b| b.open || b.ap.is_some()) || self.bursts_in_progress() || self.pending.is_some();
+                let busy = self.banks.iter().any(|b| b.open || b.ap.is_some())
+                    || self.bursts_in_progress()
+                    || self.pending.is_some();
                 if busy {
-                    self.v(Rule::FREQ, t, "clock period changed while a bank is open or a burst is in progress".into());
+                    self.v(
+                        Rule::FREQ,
+                        t,
+                        "clock period changed while a bank is open or a burst is in progress"
+                            .into(),
+                    );
                 }
             }
             self.cur_tck = period;
@@ -878,7 +1043,10 @@ impl Device {
             }
         }
         if !self.tck_range_ok(period) {
-            let (on, off) = ((self.t.tck_on_min, self.t.tck_on_max), (self.t.tck_off_min, self.t.tck_off_max));
+            let (on, off) = (
+                (self.t.tck_on_min, self.t.tck_on_max),
+                (self.t.tck_off_min, self.t.tck_off_max),
+            );
             self.v(Rule::tCK, t, format!("clock period {period} ps outside the DLL-{} range (on {on:?}, off {off:?} ps, +-{j} ps jitter)", if self.mr.dll_enabled() { "on" } else { "off" }));
         }
     }
@@ -900,12 +1068,32 @@ impl Device {
             return;
         };
         let ctrl = (lp.cs.level(), lp.ras.level(), lp.cas.level(), lp.we.level());
-        let known_ctrl = ctrl.0.is_some() && ctrl.1.is_some() && ctrl.2.is_some() && ctrl.3.is_some();
-        let cmd = if known_ctrl { Some(command::decode(ctrl.0.unwrap(), ctrl.1.unwrap(), ctrl.2.unwrap(), ctrl.3.unwrap())) } else { None };
+        let known_ctrl =
+            ctrl.0.is_some() && ctrl.1.is_some() && ctrl.2.is_some() && ctrl.3.is_some();
+        let cmd = if known_ctrl {
+            Some(command::decode(
+                ctrl.0.unwrap(),
+                ctrl.1.unwrap(),
+                ctrl.2.unwrap(),
+                ctrl.3.unwrap(),
+            ))
+        } else {
+            None
+        };
         // CKE# pulse width (tCKE): every registered level change
         if self.init != Stage::Wait && cke_hi != self.cke_prev_hi {
             let tcke = self.clk(self.t.tcke);
-            self.gap(Rule::tCKE, self.last_cke_change, t, tcke, if cke_hi { "CKE# low pulse" } else { "CKE# high pulse" });
+            self.gap(
+                Rule::tCKE,
+                self.last_cke_change,
+                t,
+                tcke,
+                if cke_hi {
+                    "CKE# low pulse"
+                } else {
+                    "CKE# high pulse"
+                },
+            );
             self.last_cke_change = Some(t);
         } else if self.init == Stage::Wait && cke_hi != self.cke_prev_hi {
             self.last_cke_change = None;
@@ -914,8 +1102,15 @@ impl Device {
         self.cke_prev_hi = cke_hi;
         if self.init == Stage::Wait {
             // 3 steps 8-9: commands before the 200 us wait is over are not allowed
-            if !cke_hi && let Some(c) = cmd && !c.is_nop() {
-                self.v(Rule::INIT_wait, t, format!("{} before the 200 us wait after RESET is over", c.name()));
+            if !cke_hi
+                && let Some(c) = cmd
+                && !c.is_nop()
+            {
+                self.v(
+                    Rule::INIT_wait,
+                    t,
+                    format!("{} before the 200 us wait after RESET is over", c.name()),
+                );
             }
             return;
         }
@@ -939,7 +1134,14 @@ impl Device {
                 if let Some(c) = cmd
                     && !c.is_nop()
                 {
-                    self.v(Rule::CKE_exit, t, format!("power-down exit registered with {} (only NOP / DESELECT)", c.name()));
+                    self.v(
+                        Rule::CKE_exit,
+                        t,
+                        format!(
+                            "power-down exit registered with {} (only NOP / DESELECT)",
+                            c.name()
+                        ),
+                    );
                 }
                 self.pwr = Pwr::Active;
                 self.pd_exit = Some(t);
@@ -953,16 +1155,20 @@ impl Device {
                 if let Some(c) = cmd
                     && !c.is_nop()
                 {
-                    self.v(Rule::CKE_exit, t, format!("self-refresh exit registered with {} (only NOP / DESELECT)", c.name()));
+                    self.v(
+                        Rule::CKE_exit,
+                        t,
+                        format!(
+                            "self-refresh exit registered with {} (only NOP / DESELECT)",
+                            c.name()
+                        ),
+                    );
                 }
                 self.pwr = Pwr::Active;
                 self.sr_exit = Some(t);
                 self.refresh_ref = Some(t);
                 self.overdue_reported = false;
-                // DLL enabled and reset on exit unless entered with the DLL disabled (s6.13)
-                if self.mr.dll_enabled() {
-                    self.dll_ready_at = t + self.clk(self.t.txsrd);
-                }
+                // the DLL is enabled and reset on exit (s6.13): tXSRD before a READ-like command covers its lock time
                 self.tr(|| "self-refresh exit".into());
             }
         }
@@ -970,35 +1176,65 @@ impl Device {
 
     fn snoop_dtd_in_pd(&mut self, t: u64, cmd: Option<Cmd>) {
         if cmd == Some(Cmd::Dtd) {
-            self.v(Rule::DTD_state, t, format!("DATA TERMINATOR DISABLE during {}", self.pwr_name()));
+            self.v(
+                Rule::DTD_state,
+                t,
+                format!("DATA TERMINATOR DISABLE during {}", self.pwr_name()),
+            );
         }
     }
 
     /// CKE# registered high after a low: power-down or self-refresh entry (Table 7).
-    fn cke_rises(&mut self, t: u64, cmd: Option<Cmd>, _ctrl: (Option<bool>, Option<bool>, Option<bool>, Option<bool>)) {
+    fn cke_rises(
+        &mut self,
+        t: u64,
+        cmd: Option<Cmd>,
+        _ctrl: (Option<bool>, Option<bool>, Option<bool>, Option<bool>),
+    ) {
         if self.pending.take().is_some() {
-            self.v(Rule::CKE_entry, t, "CKE# registered high between the two cycles of a command".into());
+            self.v(
+                Rule::CKE_entry,
+                t,
+                "CKE# registered high between the two cycles of a command".into(),
+            );
         }
         let Some(c) = cmd else {
-            self.v(Rule::X_command, t, "command pins unknown while CKE# rose".into());
+            self.v(
+                Rule::X_command,
+                t,
+                "command pins unknown while CKE# rose".into(),
+            );
             return;
         };
         if self.init != Stage::Done {
-            self.v(Rule::INIT_order, t, "CKE# high before initialization completed".into());
+            self.v(
+                Rule::INIT_order,
+                t,
+                "CKE# high before initialization completed".into(),
+            );
             return;
         }
         match c {
             Cmd::Aref => {
                 // self refresh entry (all banks idle)
-                if self.banks.iter().any(|b| b.open || b.ap.is_some()) || self.bursts_in_progress() {
-                    self.v(Rule::SRE_state, t, "self refresh entry with a bank open or a burst in progress".into());
+                if self.banks.iter().any(|b| b.open || b.ap.is_some()) || self.bursts_in_progress()
+                {
+                    self.v(
+                        Rule::SRE_state,
+                        t,
+                        "self refresh entry with a bank open or a burst in progress".into(),
+                    );
                 }
                 self.apply_ap(t);
                 for i in 0..self.banks.len() {
                     if let Some(p) = self.banks[i].t_pre {
                         let trp = self.clk(self.t.trp);
                         if t < p + trp {
-                            self.v(Rule::tRP, t, "self refresh entry before tRP of a precharge".into());
+                            self.v(
+                                Rule::tRP,
+                                t,
+                                "self refresh entry before tRP of a precharge".into(),
+                            );
                             break;
                         }
                     }
@@ -1009,7 +1245,11 @@ impl Device {
             }
             c if c.is_nop() => {
                 if self.bursts_in_progress() {
-                    self.v(Rule::CKE_access, t, "CKE# high while a READ / WRITE burst is in progress".into());
+                    self.v(
+                        Rule::CKE_access,
+                        t,
+                        "CKE# high while a READ / WRITE burst is in progress".into(),
+                    );
                 }
                 self.apply_ap(t);
                 let active = self.banks.iter().any(|b| b.open);
@@ -1018,7 +1258,11 @@ impl Device {
             }
             Cmd::Dtd => {
                 // CS# high, RAS# high, CAS# low, WE# high with CKE# rising: neither NOP nor DESELECT
-                self.v(Rule::CKE_entry, t, "CKE# rising with DATA TERMINATOR DISABLE".into());
+                self.v(
+                    Rule::CKE_entry,
+                    t,
+                    "CKE# rising with DATA TERMINATOR DISABLE".into(),
+                );
             }
             other => {
                 self.v(Rule::CKE_entry, t, format!("CKE# rising with {} (only NOP / DESELECT enter power-down, AUTO REFRESH enters self refresh)", other.name()));
@@ -1030,7 +1274,7 @@ impl Device {
         // bit k = address pin k: 0 A10, 1 BA0, 2 A12, 3 A11, 4 A8, 5 BA1, 6 BA2, 7 A9
         match (cmd, cycle2) {
             (Cmd::Act, _) | (Cmd::Mrs, _) => 0xff,
-            (Cmd::Rd, false) | (Cmd::Wr, false) => 0xff & !(1 << 2) & !(1 << 3),
+            (Cmd::Rd, false) | (Cmd::Wr, false) => !(1 << 2) & !(1 << 3),
             (Cmd::Rd, true) | (Cmd::Wr, true) => 0xff,
             (Cmd::Pre, false) => (1 << 1) | (1 << 5) | (1 << 6) | (1 << 4),
             _ => 0,
@@ -1040,13 +1284,25 @@ impl Device {
     fn active_edge(&mut self, t: u64, lp: &Lp, cmd: Option<Cmd>) {
         let was_pending = self.pending.take();
         let Some(c) = cmd else {
-            self.v(Rule::X_command, t, "CS# / RAS# / CAS# / WE# unknown at a rising edge".into());
+            self.v(
+                Rule::X_command,
+                t,
+                "CS# / RAS# / CAS# / WE# unknown at a rising edge".into(),
+            );
             return;
         };
         if let Some(p) = was_pending {
             // second cycle of a command
             if !c.is_nop() {
-                self.v(Rule::CMD_cycle2, t, format!("{} registered in the second cycle of {}", c.name(), p.cmd.name()));
+                self.v(
+                    Rule::CMD_cycle2,
+                    t,
+                    format!(
+                        "{} registered in the second cycle of {}",
+                        c.name(),
+                        p.cmd.name()
+                    ),
+                );
             }
             if !p.dead {
                 self.second_cycle(p, t, lp);
@@ -1059,7 +1315,11 @@ impl Device {
         }
         self.nop_count(c);
         if c == Cmd::Reserved {
-            self.v(Rule::CMD_reserved, t, "CS# low, RAS# high, CAS# high, WE# low".into());
+            self.v(
+                Rule::CMD_reserved,
+                t,
+                "CS# low, RAS# high, CAS# high, WE# low".into(),
+            );
             return;
         }
         if c.is_nop() {
@@ -1076,10 +1336,20 @@ impl Device {
         let a = lp.a;
         let dead = (a.unk as u8) & used != 0;
         if dead {
-            self.v(Rule::X_command, t, format!("address pins unknown in the first cycle of {}", c.name()));
+            self.v(
+                Rule::X_command,
+                t,
+                format!("address pins unknown in the first cycle of {}", c.name()),
+            );
         }
         let c1 = command::cycle1_from_pins(a.val as u8);
-        self.pending = Some(Pending { cmd: c, t1: t, edge1: self.edge_no, c1, dead });
+        self.pending = Some(Pending {
+            cmd: c,
+            t1: t,
+            edge1: self.edge_no,
+            c1,
+            dead,
+        });
         if dead {
             return;
         }
@@ -1092,17 +1362,22 @@ impl Device {
     }
 
     fn nop_count(&mut self, c: Cmd) {
-        if self.init == Stage::Nops {
-            if c.is_nop() {
-                self.nops += 1;
-            }
+        if self.init == Stage::Nops && c.is_nop() {
+            self.nops += 1;
         }
     }
 
     fn second_cycle(&mut self, p: Pending, t: u64, lp: &Lp) {
         let used = Self::used_pins(p.cmd, true);
         if (lp.a.unk as u8) & used != 0 {
-            self.v(Rule::X_command, t, format!("address pins unknown in the second cycle of {}", p.cmd.name()));
+            self.v(
+                Rule::X_command,
+                t,
+                format!(
+                    "address pins unknown in the second cycle of {}",
+                    p.cmd.name()
+                ),
+            );
             return;
         }
         let a7_0 = lp.a.val as u8;
@@ -1127,22 +1402,56 @@ impl Device {
         {
             self.overdue_reported = true;
             let trefc = self.t.trefc;
-            self.v(Rule::tREFC, t, format!("{} ps since the last refresh, tREFC = {trefc} ps", t - r));
+            self.v(
+                Rule::tREFC,
+                t,
+                format!("{} ps since the last refresh, tREFC = {trefc} ps", t - r),
+            );
         }
         let trfc = self.clk(self.t.trfc);
-        self.gap(Rule::tRFC, self.last_aref, t, trfc, "command after AUTO REFRESH");
+        self.gap(
+            Rule::tRFC,
+            self.last_aref,
+            t,
+            trfc,
+            "command after AUTO REFRESH",
+        );
         let tmrd = self.clk(self.t.tmrd);
-        self.gap(Rule::tMRD, self.last_mrs, t, tmrd, "command after MODE REGISTER SET");
+        self.gap(
+            Rule::tMRD,
+            self.last_mrs,
+            t,
+            tmrd,
+            "command after MODE REGISTER SET",
+        );
         let tpdix = self.clk(self.t.tpdix);
-        self.gap(Rule::tPDIX, self.pd_exit, t, tpdix, "command after power-down exit");
+        self.gap(
+            Rule::tPDIX,
+            self.pd_exit,
+            t,
+            tpdix,
+            "command after power-down exit",
+        );
         let read_like = matches!(c, Cmd::Rd | Cmd::Dtd);
         if read_like {
             let tx = self.clk(self.t.txsrd);
-            self.gap(Rule::tXSRD, self.sr_exit, t, tx, "READ-like command after self-refresh exit");
+            self.gap(
+                Rule::tXSRD,
+                self.sr_exit,
+                t,
+                tx,
+                "READ-like command after self-refresh exit",
+            );
         } else {
             let tx = self.clk(self.t.txsnr);
             // tXSNR is a ps parameter resolved to clocks
-            self.gap(Rule::tXSNR, self.sr_exit, t, tx, "command after self-refresh exit");
+            self.gap(
+                Rule::tXSNR,
+                self.sr_exit,
+                t,
+                tx,
+                "command after self-refresh exit",
+            );
         }
         true
     }
@@ -1153,55 +1462,81 @@ impl Device {
         match self.init {
             Stage::Done => true,
             Stage::Wait => {
-                self.v(Rule::INIT_wait, t, format!("{} before the 200 us wait after RESET is over", c.name()));
+                self.v(
+                    Rule::INIT_wait,
+                    t,
+                    format!("{} before the 200 us wait after RESET is over", c.name()),
+                );
                 false
             }
             Stage::Nops => {
                 if c == Cmd::Pre && ap_all {
                     if self.nops < 2 {
-                        self.v(Rule::INIT_order, t, format!("PRECHARGE ALL after only {} NOP(s) (step 10: at least 2)", self.nops));
+                        self.v(
+                            Rule::INIT_order,
+                            t,
+                            format!(
+                                "PRECHARGE ALL after only {} NOP(s) (step 10: at least 2)",
+                                self.nops
+                            ),
+                        );
                     }
                     self.init = Stage::Regs;
                     return true;
                 }
                 if matches!(c, Cmd::Act | Cmd::Rd | Cmd::Wr) {
-                    self.v(Rule::INIT_incomplete, t, format!("{} before initialization completed", c.name()));
+                    self.v(
+                        Rule::INIT_incomplete,
+                        t,
+                        format!("{} before initialization completed", c.name()),
+                    );
                 } else {
-                    self.v(Rule::INIT_order, t, format!("{} where PRECHARGE ALL is required (step 11)", c.name()));
+                    self.v(
+                        Rule::INIT_order,
+                        t,
+                        format!("{} where PRECHARGE ALL is required (step 11)", c.name()),
+                    );
                 }
                 false
             }
-            Stage::Regs => {
-                match c {
-                    Cmd::Mrs => {
-                        if let Some(r) = reg {
-                            self.mrs_done[r as usize] = true;
-                        }
-                        if self.arefs > 0 {
-                            self.v(Rule::INIT_order, t, "MODE REGISTER SET after the AUTO REFRESH commands of the sequence".into());
-                        }
-                        true
+            Stage::Regs => match c {
+                Cmd::Mrs => {
+                    if let Some(r) = reg {
+                        self.mrs_done[r as usize] = true;
                     }
-                    Cmd::Aref => {
-                        if !self.mrs_done.iter().all(|x| *x) {
-                            self.v(Rule::INIT_order, t, "AUTO REFRESH before all four mode registers were written (steps 12-13)".into());
-                        }
-                        self.arefs += 1;
-                        if self.arefs >= 2 {
-                            self.init = Stage::Done;
-                            self.refresh_ref = Some(t);
-                            self.overdue_reported = false;
-                        }
-                        true
+                    if self.arefs > 0 {
+                        self.v(
+                            Rule::INIT_order,
+                            t,
+                            "MODE REGISTER SET after the AUTO REFRESH commands of the sequence"
+                                .into(),
+                        );
                     }
-                    Cmd::Pre => true,
-                    Cmd::Act | Cmd::Rd | Cmd::Wr => {
-                        self.v(Rule::INIT_incomplete, t, format!("{} before initialization completed", c.name()));
-                        false
-                    }
-                    _ => true,
+                    true
                 }
-            }
+                Cmd::Aref => {
+                    if !self.mrs_done.iter().all(|x| *x) {
+                        self.v(Rule::INIT_order, t, "AUTO REFRESH before all four mode registers were written (steps 12-13)".into());
+                    }
+                    self.arefs += 1;
+                    if self.arefs >= 2 {
+                        self.init = Stage::Done;
+                        self.refresh_ref = Some(t);
+                        self.overdue_reported = false;
+                    }
+                    true
+                }
+                Cmd::Pre => true,
+                Cmd::Act | Cmd::Rd | Cmd::Wr => {
+                    self.v(
+                        Rule::INIT_incomplete,
+                        t,
+                        format!("{} before initialization completed", c.name()),
+                    );
+                    false
+                }
+                _ => true,
+            },
         }
     }
 
@@ -1234,12 +1569,23 @@ impl Device {
         }
         self.gate(t, Cmd::Act);
         if self.vid_busy() {
-            self.v(Rule::VID_access, t, "ACTIVE while the vendor ID / PERR_INFO drives DQ".into());
+            self.v(
+                Rule::VID_access,
+                t,
+                "ACTIVE while the vendor ID / PERR_INFO drives DQ".into(),
+            );
         }
         let b = self.bank_of(p.c1);
         let row = command::row(p.c1, a7_0);
         if row >> self.geo.row_bits != 0 {
-            self.v(Rule::ADDR_range, t, format!("row {row:#x} exceeds the {} row bits of this device", self.geo.row_bits));
+            self.v(
+                Rule::ADDR_range,
+                t,
+                format!(
+                    "row {row:#x} exceeds the {} row bits of this device",
+                    self.geo.row_bits
+                ),
+            );
         }
         let row = row & ((1 << self.geo.row_bits) - 1);
         let trp = self.clk(self.t.trp);
@@ -1247,7 +1593,14 @@ impl Device {
         let trrd = self.clk(self.t.trrd);
         let bank = self.banks[b].clone();
         if bank.open {
-            self.v(Rule::STATE, t, format!("ACTIVE to bank {b} which is already open (row {})", bank.row));
+            self.v(
+                Rule::STATE,
+                t,
+                format!(
+                    "ACTIVE to bank {b} which is already open (row {})",
+                    bank.row
+                ),
+            );
         } else if let Some((ApKind::Write, cmd_t, wl)) = bank.ap_done {
             // write auto precharge: the bank is ready tDAL (programmed WR + tRP) after the last data, and not before the precharge ended
             let tdal = self.clk(wl + BL / 2 + self.mr.wr() + self.t.trp);
@@ -1258,16 +1611,36 @@ impl Device {
         } else {
             self.gap(Rule::tRP, bank.t_pre, t, trp, "ACTIVE after PRECHARGE");
         }
-        self.gap(Rule::tRP, self.pre_all_t, t, trp, "ACTIVE after PRECHARGE ALL");
+        self.gap(
+            Rule::tRP,
+            self.pre_all_t,
+            t,
+            trp,
+            "ACTIVE after PRECHARGE ALL",
+        );
         self.gap(Rule::tRC, bank.t_act, t, trc, "ACTIVE to ACTIVE, same bank");
-        self.gap(Rule::tRRD, self.last_act, t, trrd, "ACTIVE to ACTIVE, other bank");
+        self.gap(
+            Rule::tRRD,
+            self.last_act,
+            t,
+            trrd,
+            "ACTIVE to ACTIVE, other bank",
+        );
         if self.cfg.opt.tfaw && self.geo.banks == 8 && self.act_times.len() >= 4 {
             let four_ago = self.act_times[self.act_times.len() - 4];
             let tfaw = self.clk(self.t.tfaw);
-            self.gap(Rule::tFAW, Some(four_ago), t, tfaw, "fifth ACTIVE within tFAW");
+            self.gap(
+                Rule::tFAW,
+                Some(four_ago),
+                t,
+                tfaw,
+                "fifth ACTIVE within tFAW",
+            );
         }
         // an ACT that violated the precharge / cycle time leaves the row unreliable
-        let bad = self.viol.iter().any(|v| v.t_ps == t && matches!(v.rule, Rule::tRP | Rule::tRC | Rule::tDAL | Rule::STATE));
+        let bad = self.viol.iter().any(|v| {
+            v.t_ps == t && matches!(v.rule, Rule::tRP | Rule::tRC | Rule::tDAL | Rule::STATE)
+        });
         let bk = &mut self.banks[b];
         bk.open = true;
         bk.row = row;
@@ -1289,11 +1662,25 @@ impl Device {
         let tr = if is_wr { Rule::tRCDWR } else { Rule::tRCDRD };
         let bk = self.banks[b].clone();
         if !bk.open {
-            self.v(Rule::STATE, t, format!("{} to bank {b} which is not open", if is_wr { "WRITE" } else { "READ" }));
+            self.v(
+                Rule::STATE,
+                t,
+                format!(
+                    "{} to bank {b} which is not open",
+                    if is_wr { "WRITE" } else { "READ" }
+                ),
+            );
             return false;
         }
         if bk.ap.is_some() {
-            self.v(Rule::STATE, t, format!("{} to bank {b} during its auto precharge", if is_wr { "WRITE" } else { "READ" }));
+            self.v(
+                Rule::STATE,
+                t,
+                format!(
+                    "{} to bank {b} during its auto precharge",
+                    if is_wr { "WRITE" } else { "READ" }
+                ),
+            );
         }
         let need = self.clk(if is_wr { self.t.trcdwr } else { self.t.trcdrd });
         let before = self.viol.len();
@@ -1313,16 +1700,31 @@ impl Device {
         }
         self.gate(t, c);
         if self.vid_busy() {
-            self.v(Rule::VID_access, t, format!("{} while the vendor ID / PERR_INFO drives DQ", c.name()));
+            self.v(
+                Rule::VID_access,
+                t,
+                format!("{} while the vendor ID / PERR_INFO drives DQ", c.name()),
+            );
         }
         let b = self.bank_of(p.c1);
         let ap = p.c1.a8;
         let col = command::column(p.c1, a7_0);
         if col & 7 != 0 {
-            self.v(Rule::ADDR_a20, t, format!("column address {col:#x} has A2:A0 != 0"));
+            self.v(
+                Rule::ADDR_a20,
+                t,
+                format!("column address {col:#x} has A2:A0 != 0"),
+            );
         }
         if col >> self.geo.col_bits != 0 {
-            self.v(Rule::ADDR_range, t, format!("column {col:#x} exceeds the {} column bits of this device", self.geo.col_bits));
+            self.v(
+                Rule::ADDR_range,
+                t,
+                format!(
+                    "column {col:#x} exceeds the {} column bits of this device",
+                    self.geo.col_bits
+                ),
+            );
         }
         let col = (col & ((1 << self.geo.col_bits) - 1)) & !7;
         let ok = self.rd_wr_common(t, b, is_wr);
@@ -1330,7 +1732,13 @@ impl Device {
         let cl = self.mr.cl();
         let tccd = self.clk(self.t.tccd);
         if is_wr {
-            self.gap(Rule::tCCD, self.last_wr.map(|x| x.0), t, tccd, "WRITE to WRITE");
+            self.gap(
+                Rule::tCCD,
+                self.last_wr.map(|x| x.0),
+                t,
+                tccd,
+                "WRITE to WRITE",
+            );
             // READ to WRITE bus turnaround (Table 10): CL + BL/2 + 1 - WL clocks
             let n = (cl + BL / 2 + 1).saturating_sub(wl) as i64;
             let n = mutation::adj_lit("tRTW", n).max(0) as u32;
@@ -1347,10 +1755,18 @@ impl Device {
             }
             // DLL: tDL after an enable / reset (s4.2.4), and after a frequency change
             if self.dll_ready_at == u64::MAX {
-                self.v(Rule::FREQ, t, "READ after a clock frequency change without a DLL reset (s7.3 step 6)".into());
+                self.v(
+                    Rule::FREQ,
+                    t,
+                    "READ after a clock frequency change without a DLL reset (s7.3 step 6)".into(),
+                );
             } else if self.mr.dll_enabled() && t < self.dll_ready_at {
                 let d = self.dll_ready_at - t;
-                self.v(Rule::tDL, t, format!("READ {d} ps before tDL after the DLL enable / reset"));
+                self.v(
+                    Rule::tDL,
+                    t,
+                    format!("READ {d} ps before tDL after the DLL enable / reset"),
+                );
             }
         }
         if !ok {
@@ -1368,7 +1784,15 @@ impl Device {
             self.banks[b].last_wr = Some((t, wl));
             let rpre = self.mr.preamble().unwrap_or(1);
             let d0 = t + wl as u64 * self.cur_tck;
-            self.writes.push(WBurst { bank: b as u32, row, col, d0, corrupt: rcd_bad, wpre: rpre, lane: Default::default() });
+            self.writes.push(WBurst {
+                bank: b as u32,
+                row,
+                col,
+                d0,
+                corrupt: rcd_bad,
+                wpre: rpre,
+                lane: Default::default(),
+            });
             self.tr(|| format!("WR bank {b} row {row:#x} col {col:#x} ap {ap} d0 {d0}"));
         } else {
             self.last_rd = Some(t);
@@ -1377,7 +1801,11 @@ impl Device {
             let mut data = [Bits::x(32); 8];
             if !rcd_bad {
                 for (k, d) in data.iter_mut().enumerate() {
-                    *d = self.mem.read(Addr { bank: b as u32, row, col: col + k as u32 });
+                    *d = self.mem.read(Addr {
+                        bank: b as u32,
+                        row,
+                        col: col + k as u32,
+                    });
                 }
             }
             let start = if self.mr.dll_enabled() {
@@ -1387,7 +1815,11 @@ impl Device {
                 let half = self.cur_tck / 2;
                 2 * (cl as u64 - 1) + self.cfg.opt.tac_off_ps.div_ceil(half.max(1))
             };
-            self.reads.push(ReadBurst { e0: p.edge1 + start, data, rpre });
+            self.reads.push(ReadBurst {
+                e0: p.edge1 + start,
+                data,
+                rpre,
+            });
             self.snoop(p.edge1);
             self.tr(|| format!("RD bank {b} row {row:#x} col {col:#x} ap {ap}"));
         }
@@ -1401,14 +1833,23 @@ impl Device {
             } else {
                 (ApKind::Read, t + self.clk(self.t.trtp))
             };
-            self.banks[b].ap = Some(Ap { kind, wl, cmd_t: t, pre_start: pre.max(ras_ok) });
+            self.banks[b].ap = Some(Ap {
+                kind,
+                wl,
+                cmd_t: t,
+                pre_start: pre.max(ras_ok),
+            });
             // ACT after an auto precharge: the bank needs tRP after pre_start; recorded in t_pre when resolved
         }
     }
 
     fn tras_eff(&self) -> u32 {
         let prog = self.mr.ras();
-        if prog > 0 { prog.max(self.t.tras) } else { self.t.tras }
+        if prog > 0 {
+            prog.max(self.t.tras)
+        } else {
+            self.t.tras
+        }
     }
 
     fn exec_pre(&mut self, t: u64, c1: Cycle1) {
@@ -1421,7 +1862,11 @@ impl Device {
         if all {
             self.pre_all_t = Some(t);
         }
-        let targets: Vec<usize> = if all { (0..self.banks.len()).collect() } else { vec![self.bank_of(c1)] };
+        let targets: Vec<usize> = if all {
+            (0..self.banks.len()).collect()
+        } else {
+            vec![self.bank_of(c1)]
+        };
         for b in targets {
             let bk = self.banks[b].clone();
             if !bk.open {
@@ -1429,7 +1874,11 @@ impl Device {
             }
             if bk.ap.is_some() {
                 if !all {
-                    self.v(Rule::STATE, t, format!("PRECHARGE to bank {b} during its auto precharge"));
+                    self.v(
+                        Rule::STATE,
+                        t,
+                        format!("PRECHARGE to bank {b} during its auto precharge"),
+                    );
                 }
                 continue;
             }
@@ -1440,7 +1889,13 @@ impl Device {
             if let Some((wc, wl)) = bk.last_wr {
                 let n = wl + BL / 2 + self.t.twr;
                 let need = self.clk(n);
-                self.gap(Rule::tWR, Some(wc), t, need, "WRITE to PRECHARGE (write recovery from the last data)");
+                self.gap(
+                    Rule::tWR,
+                    Some(wc),
+                    t,
+                    need,
+                    "WRITE to PRECHARGE (write recovery from the last data)",
+                );
             }
             let bk = &mut self.banks[b];
             bk.open = false;
@@ -1458,11 +1913,27 @@ impl Device {
                 self.v(Rule::STATE, t, format!("{what} with bank {b} open"));
                 return;
             }
-            self.gap(Rule::tRP, bk.t_pre, t, trp, &format!("{what} after PRECHARGE"));
+            self.gap(
+                Rule::tRP,
+                bk.t_pre,
+                t,
+                trp,
+                &format!("{what} after PRECHARGE"),
+            );
         }
-        self.gap(Rule::tRP, self.pre_all_t, t, trp, &format!("{what} after PRECHARGE ALL"));
+        self.gap(
+            Rule::tRP,
+            self.pre_all_t,
+            t,
+            trp,
+            &format!("{what} after PRECHARGE ALL"),
+        );
         if self.bursts_in_progress() {
-            self.v(Rule::STATE, t, format!("{what} while a burst is in progress"));
+            self.v(
+                Rule::STATE,
+                t,
+                format!("{what} while a burst is in progress"),
+            );
         }
     }
 
@@ -1479,7 +1950,14 @@ impl Device {
             && !self.overdue_reported
         {
             let trefc = self.t.trefc;
-            self.v(Rule::tREFC, t, format!("{} ps between AUTO REFRESH commands, tREFC = {trefc} ps", t - r));
+            self.v(
+                Rule::tREFC,
+                t,
+                format!(
+                    "{} ps between AUTO REFRESH commands, tREFC = {trefc} ps",
+                    t - r
+                ),
+            );
         }
         self.last_aref = Some(t);
         self.refresh_ref = Some(t);
@@ -1542,7 +2020,11 @@ impl Device {
     fn mrs_checks(&mut self, t: u64, reg: Reg, op: u16) {
         let tck = self.cur_tck;
         if op >> 12 & 1 == 1 {
-            self.v(Rule::MR_reserved, t, format!("{} A12 (RFU) is 1", reg.name()));
+            self.v(
+                Rule::MR_reserved,
+                t,
+                format!("{} A12 (RFU) is 1", reg.name()),
+            );
         }
         match reg {
             Reg::Mr => {
@@ -1550,7 +2032,11 @@ impl Device {
                 let cl = m.cl();
                 let min = cl_min(TAA_PS, tck);
                 if cl < min {
-                    self.v(Rule::MR_cl, t, format!("CL {cl} below CL(min) {min} of the bin at tCK {tck} ps"));
+                    self.v(
+                        Rule::MR_cl,
+                        t,
+                        format!("CL {cl} below CL(min) {min} of the bin at tCK {tck} ps"),
+                    );
                 }
                 match m.wl() {
                     None => self.v(Rule::MR_wl, t, "WL code 000 is reserved".into()),
@@ -1563,7 +2049,11 @@ impl Device {
                             0
                         };
                         if wl as u64 * tck < need {
-                            self.v(Rule::tWL, t, format!("WL {wl} x tCK = {} ps below {need} ps", wl as u64 * tck));
+                            self.v(
+                                Rule::tWL,
+                                t,
+                                format!("WL {wl} x tCK = {} ps below {need} ps", wl as u64 * tck),
+                            );
                         }
                     }
                 }
@@ -1576,30 +2066,61 @@ impl Device {
             Reg::Emr => {
                 let m = ModeRegisters { emr: op, ..self.mr };
                 if m.driver() & 1 == 1 {
-                    self.v(Rule::MR_reserved, t, format!("EMR driver code {:02b} is reserved", m.driver()));
+                    self.v(
+                        Rule::MR_reserved,
+                        t,
+                        format!("EMR driver code {:02b} is reserved", m.driver()),
+                    );
                 }
                 if m.preamble().is_none() {
-                    self.v(Rule::MR_reserved, t, format!("EMR preamble code {:03b} is RFU", m.preamble_code()));
+                    self.v(
+                        Rule::MR_reserved,
+                        t,
+                        format!("EMR preamble code {:03b} is RFU", m.preamble_code()),
+                    );
                 }
                 if self.mr.lpterm() && !matches!(m.dq_term(), 2 | 3) {
-                    self.v(Rule::MR_lpterm, t, "DQ termination changed away from ZQ/4 or ZQ/2 while LPTERM is enabled".into());
+                    self.v(
+                        Rule::MR_lpterm,
+                        t,
+                        "DQ termination changed away from ZQ/4 or ZQ/2 while LPTERM is enabled"
+                            .into(),
+                    );
                 }
             }
             Reg::Emr2 => {
-                let m = ModeRegisters { emr2: op, ..self.mr };
+                let m = ModeRegisters {
+                    emr2: op,
+                    ..self.mr
+                };
                 let ras = m.ras();
                 let need = self.t.tras;
                 if ras != 0 && ras < need {
-                    self.v(Rule::MR_ras, t, format!("RAS {ras} below RU(tRAS/tCK) = {need}"));
+                    self.v(
+                        Rule::MR_ras,
+                        t,
+                        format!("RAS {ras} below RU(tRAS/tCK) = {need}"),
+                    );
                 }
             }
             Reg::Emr3 => {
                 if op & 0x1f != 0 {
-                    self.v(Rule::MR_reserved, t, format!("EMR3 A4:A0 (RFU) = {:#x}", op & 0x1f));
+                    self.v(
+                        Rule::MR_reserved,
+                        t,
+                        format!("EMR3 A4:A0 (RFU) = {:#x}", op & 0x1f),
+                    );
                 }
-                let m = ModeRegisters { emr3: op, ..self.mr };
+                let m = ModeRegisters {
+                    emr3: op,
+                    ..self.mr
+                };
                 if m.lpterm() && !matches!(self.mr.dq_term(), 2 | 3) {
-                    self.v(Rule::MR_lpterm, t, "LPTERM enabled while DQ termination is not ZQ/2 or ZQ/4".into());
+                    self.v(
+                        Rule::MR_lpterm,
+                        t,
+                        "LPTERM enabled while DQ termination is not ZQ/2 or ZQ/4".into(),
+                    );
                 }
             }
         }
@@ -1629,16 +2150,32 @@ impl Device {
             2 => 240,
             _ => 0,
         };
-        let ca = if term == 0 || lp || self.pwr == Pwr::SelfRefresh { 0 } else { ca_val };
+        let ca = if term == 0 || lp || self.pwr == Pwr::SelfRefresh {
+            0
+        } else {
+            ca_val
+        };
         let dq_val = match term {
             2 => rq / 4,
             3 => rq / 2,
             _ => 0,
         };
-        let snooped = term == 3 && self.odt_off.iter().any(|(a, b)| self.edge_no >= *a && self.edge_no < *b);
+        let snooped = term == 3
+            && self
+                .odt_off
+                .iter()
+                .any(|(a, b)| self.edge_no >= *a && self.edge_no < *b);
         let driving = self.out.dq_oe != 0 || self.out.rdqs_oe != 0;
-        let (dq, rdqs) = if lp || snooped || driving || self.pwr == Pwr::SelfRefresh { (0, 0) } else { (dq_val, dq_val) };
-        let wdqs = if self.pwr == Pwr::SelfRefresh { 0 } else { dq_val };
+        let (dq, rdqs) = if lp || snooped || driving || self.pwr == Pwr::SelfRefresh {
+            (0, 0)
+        } else {
+            (dq_val, dq_val)
+        };
+        let wdqs = if self.pwr == Pwr::SelfRefresh {
+            0
+        } else {
+            dq_val
+        };
         (ca, dq, rdqs, wdqs)
     }
 
@@ -1657,10 +2194,18 @@ impl Device {
         if first {
             self.prev_tx[lane] = Bits::known(0xff);
         }
-        let prev = if self.mr.dbi_ac() { self.prev_tx[lane].val & 0xff } else { 0xff };
+        let prev = if self.mr.dbi_ac() {
+            self.prev_tx[lane].val & 0xff
+        } else {
+            0xff
+        };
         let diff = ((byte.val ^ prev) & 0xff).count_ones();
         let inv = diff > 4;
-        let tx = if inv { Bits::known(!byte.val & 0xff) } else { Bits::known(byte.val & 0xff) };
+        let tx = if inv {
+            Bits::known(!byte.val & 0xff)
+        } else {
+            Bits::known(byte.val & 0xff)
+        };
         self.prev_tx[lane] = tx;
         (tx, Bits::bit(inv))
     }
@@ -1694,12 +2239,19 @@ impl Device {
                 // per lane DBI
                 let mut tx = Bits::known(0);
                 for lane in 0..4usize {
-                    let byte = Bits::new((beat.val >> (8 * lane)) & 0xff, (beat.unk >> (8 * lane)) & 0xff);
+                    let byte = Bits::new(
+                        (beat.val >> (8 * lane)) & 0xff,
+                        (beat.unk >> (8 * lane)) & 0xff,
+                    );
                     let (b, flag) = self.dbi_encode(lane, byte, first);
                     tx.val |= b.val << (8 * lane);
                     tx.unk |= b.unk << (8 * lane);
                     if self.mr.read_dbi() {
-                        let fl = if flag.unk & 1 == 1 { (true, true) } else { (flag.val & 1 == 1, false) };
+                        let fl = if flag.unk & 1 == 1 {
+                            (true, true)
+                        } else {
+                            (flag.val & 1 == 1, false)
+                        };
                         dm.val |= (fl.0 as u32) << lane;
                         dm.unk |= (fl.1 as u32) << lane;
                         dm_oe |= 1 << lane;
@@ -1729,7 +2281,11 @@ impl Device {
         self.reads.retain(|r| e < r.e0 + 9);
         if let Some(v) = rdqs_val {
             rdqs_oe = 0xf;
-            rdqs = if rdqs_conflict { Bits::x(4) } else { Bits::known(if v { 0xf } else { 0 }) };
+            rdqs = if rdqs_conflict {
+                Bits::x(4)
+            } else {
+                Bits::known(if v { 0xf } else { 0 })
+            };
         }
         dq.unk |= x_conflict_dq;
         // vendor ID / PERR_INFO on DQ
@@ -1738,7 +2294,10 @@ impl Device {
                 dq = Bits::known(self.perr_info);
                 dq_oe = u32::MAX;
             } else if self.mr.info() == 0 {
-                dq = Bits::known((self.cfg.opt.vendor_id as u32 & 0xf) | ((self.cfg.opt.revision as u32 & 0xf) << 4));
+                dq = Bits::known(
+                    (self.cfg.opt.vendor_id as u32 & 0xf)
+                        | ((self.cfg.opt.revision as u32 & 0xf) << 4),
+                );
                 dq_oe = 0xff;
             }
         }
@@ -1842,12 +2401,20 @@ impl Device {
                 if rising {
                     let m = self.t.tdqsl_min;
                     if w < m {
-                        self.v(Rule::tDQSL, t, format!("lane {lane} WDQS low for {w} ps, min {m} ps"));
+                        self.v(
+                            Rule::tDQSL,
+                            t,
+                            format!("lane {lane} WDQS low for {w} ps, min {m} ps"),
+                        );
                     }
                 } else {
                     let m = self.t.tdqsh_min;
                     if w < m {
-                        self.v(Rule::tDQSH, t, format!("lane {lane} WDQS high for {w} ps, min {m} ps"));
+                        self.v(
+                            Rule::tDQSH,
+                            t,
+                            format!("lane {lane} WDQS high for {w} ps, min {m} ps"),
+                        );
                     }
                 }
             }
@@ -1858,9 +2425,21 @@ impl Device {
                     let setup = (r + tck).saturating_sub(t);
                     let (m1, m2) = (self.t.tdsh, self.t.tdss);
                     if hold < m1 {
-                        self.v(Rule::tDSH, t, format!("lane {lane} WDQS fell {hold} ps after CK rose, tDSH = {m1} ps"));
+                        self.v(
+                            Rule::tDSH,
+                            t,
+                            format!(
+                                "lane {lane} WDQS fell {hold} ps after CK rose, tDSH = {m1} ps"
+                            ),
+                        );
                     } else if setup < m2 {
-                        self.v(Rule::tDSS, t, format!("lane {lane} WDQS fell {setup} ps before CK rises, tDSS = {m2} ps"));
+                        self.v(
+                            Rule::tDSS,
+                            t,
+                            format!(
+                                "lane {lane} WDQS fell {setup} ps before CK rises, tDSS = {m2} ps"
+                            ),
+                        );
                     }
                 }
             }
@@ -1887,22 +2466,37 @@ impl Device {
         // tWPRE: at least WPRE falling edges in the preamble window
         let wpre = self.writes[bi].wpre as u64;
         let start = t.saturating_sub(wpre * tck + tck / 4);
-        let n = self.wfalls[lane].iter().filter(|f| **f >= start && **f < t).count() as u64;
+        let n = self.wfalls[lane]
+            .iter()
+            .filter(|f| **f >= start && **f < t)
+            .count() as u64;
         if n < wpre {
-            self.v(Rule::tWPRE, t, format!("lane {lane} write preamble has {n} cycle(s), {wpre} programmed"));
+            self.v(
+                Rule::tWPRE,
+                t,
+                format!("lane {lane} write preamble has {n} cycle(s), {wpre} programmed"),
+            );
             self.writes[bi].corrupt = true;
         }
     }
 
     fn capture(&mut self, bi: usize, lane: usize, beat: u8, t: u64, p: &PinsIn) {
         let b = &self.writes[bi];
-        let addr = Addr { bank: b.bank, row: b.row, col: b.col + beat as u32 };
+        let addr = Addr {
+            bank: b.bank,
+            row: b.row,
+            col: b.col + beat as u32,
+        };
         let corrupt = b.corrupt;
         let lane_mask = 0xffu32 << (8 * lane);
         let dq = p.dq.masked(lane_mask);
         let dm = p.dm.get(lane as u32);
         let wdbi = self.mr.write_dbi();
-        let flag = if wdbi { p.rdqs.get(lane as u32) } else { Some(false) };
+        let flag = if wdbi {
+            p.rdqs.get(lane as u32)
+        } else {
+            Some(false)
+        };
         // setup: pins that changed within tDS before the edge are unreliable
         let tds = self.t.tds;
         let mut bad = 0u32;
@@ -1915,15 +2509,32 @@ impl Device {
                 bad |= 1 << bit;
             }
         }
-        let dm_late = self.tr_dm[lane].last.map(|l| l + tds > t && l <= t).unwrap_or(false);
-        let flag_late = wdbi && self.tr_rdqs[lane].last.map(|l| l + tds > t && l <= t).unwrap_or(false);
+        let dm_late = self.tr_dm[lane]
+            .last
+            .map(|l| l + tds > t && l <= t)
+            .unwrap_or(false);
+        let flag_late = wdbi
+            && self.tr_rdqs[lane]
+                .last
+                .map(|l| l + tds > t && l <= t)
+                .unwrap_or(false);
         if bad != 0 || dm_late || flag_late {
-            self.v(Rule::tDS, t, format!("lane {lane} DQ / DM / DBI changed within tDS = {tds} ps before the WDQS edge"));
+            self.v(
+                Rule::tDS,
+                t,
+                format!(
+                    "lane {lane} DQ / DM / DBI changed within tDS = {tds} ps before the WDQS edge"
+                ),
+            );
         }
         let mut unknown = false;
         if dq.unk != 0 || flag.is_none() || dm.is_none() {
             unknown = true;
-            self.v(Rule::X_data, t, format!("lane {lane} beat {beat}: DQ / DM / DBI unknown at the WDQS edge"));
+            self.v(
+                Rule::X_data,
+                t,
+                format!("lane {lane} beat {beat}: DQ / DM / DBI unknown at the WDQS edge"),
+            );
         }
         // parity (s12.2): even parity of the selected byte on every beat
         if self.mr.parity_enable() && self.mr.parity_mask() as usize == lane && dq.unk == 0 {
@@ -1963,11 +2574,19 @@ impl Device {
         if mask != 0 {
             self.mem.write(addr, Bits::new(val, unk), mask);
         }
-        self.writes[bi].lane[lane].cap = Cap { t, addr: Some(addr), mask: if corrupt || dm_late { 0 } else { mask } };
+        self.writes[bi].lane[lane].cap = Cap {
+            t,
+            addr: Some(addr),
+            mask: if corrupt || dm_late { 0 } else { mask },
+        };
     }
 
     fn retire_writes(&mut self) {
-        self.writes.retain(|b| !b.lane.iter().all(|l| l.missing || (l.beat >= 8 && l.post.is_none())));
+        self.writes.retain(|b| {
+            !b.lane
+                .iter()
+                .all(|l| l.missing || (l.beat >= 8 && l.post.is_none()))
+        });
     }
 
     /// Missing strobes and postambles (called on every evaluation).
@@ -1985,16 +2604,46 @@ impl Device {
                 let d0 = self.writes[bi].d0;
                 if beat == 0 && !missing && t > d0 + tck / 2 {
                     self.v(Rule::tDQSS, t, format!("lane {lane}: no WDQS rising edge within half a clock of the nominal first edge"));
-                    let (bk, row, col) = (self.writes[bi].bank, self.writes[bi].row, self.writes[bi].col);
+                    let (bk, row, col) = (
+                        self.writes[bi].bank,
+                        self.writes[bi].row,
+                        self.writes[bi].col,
+                    );
                     for k in 0..8 {
-                        self.mem.poison(Addr { bank: bk, row, col: col + k }, 0xffu32 << (8 * lane));
+                        self.mem.poison(
+                            Addr {
+                                bank: bk,
+                                row,
+                                col: col + k,
+                            },
+                            0xffu32 << (8 * lane),
+                        );
                     }
                     self.writes[bi].lane[lane].missing = true;
-                } else if beat >= 1 && beat < 8 && !missing && let Some(le) = last && t > le + tck {
-                    self.v(Rule::X_data, t, format!("lane {lane}: WDQS stopped after beat {}", beat - 1));
-                    let (bk, row, col) = (self.writes[bi].bank, self.writes[bi].row, self.writes[bi].col);
+                } else if (1..8).contains(&beat)
+                    && !missing
+                    && let Some(le) = last
+                    && t > le + tck
+                {
+                    self.v(
+                        Rule::X_data,
+                        t,
+                        format!("lane {lane}: WDQS stopped after beat {}", beat - 1),
+                    );
+                    let (bk, row, col) = (
+                        self.writes[bi].bank,
+                        self.writes[bi].row,
+                        self.writes[bi].col,
+                    );
                     for k in beat as u32..8 {
-                        self.mem.poison(Addr { bank: bk, row, col: col + k }, 0xffu32 << (8 * lane));
+                        self.mem.poison(
+                            Addr {
+                                bank: bk,
+                                row,
+                                col: col + k,
+                            },
+                            0xffu32 << (8 * lane),
+                        );
                     }
                     self.writes[bi].lane[lane].missing = true;
                 }
@@ -2022,6 +2671,8 @@ impl Device {
             self.scan.sck_rise = None;
             self.scan.prev_sck_rise = None;
             self.scan.first_edge_done = false;
+            self.scan.pin_chg = None;
+            self.scan.capture_t = None;
             self.scan.pos = 0;
             self.scan.sout = Bits::known(0);
         }
@@ -2032,7 +2683,14 @@ impl Device {
                     && t < l + self.t.tseh
                 {
                     let tseh = self.t.tseh;
-                    self.v(Rule::tSEH, t, format!("SEN fell {} ps after the last scan clock, tSEH = {tseh} ps", t - l));
+                    self.v(
+                        Rule::tSEH,
+                        t,
+                        format!(
+                            "SEN fell {} ps after the last scan clock, tSEH = {tseh} ps",
+                            t - l
+                        ),
+                    );
                 }
                 self.scan.on = false;
                 self.out.sout_oe = false;
@@ -2056,7 +2714,14 @@ impl Device {
             for (tr, name) in [(self.scan.ssh, "SSH"), (self.scan.soe, "SOE#")] {
                 if tr.last == Some(t) && t < r + self.t.tsch {
                     let tsch = self.t.tsch;
-                    self.v(Rule::tSCH, t, format!("{name} changed {} ps after the scan clock, tSCH = {tsch} ps", t - r));
+                    self.v(
+                        Rule::tSCH,
+                        t,
+                        format!(
+                            "{name} changed {} ps after the scan clock, tSCH = {tsch} ps",
+                            t - r
+                        ),
+                    );
                 }
             }
         }
@@ -2066,13 +2731,21 @@ impl Device {
                 && t < s + self.t.tses
             {
                 let tses = self.t.tses;
-                self.v(Rule::tSES, t, format!("scan clock {} ps after SEN rose, tSES = {tses} ps", t - s));
+                self.v(
+                    Rule::tSES,
+                    t,
+                    format!("scan clock {} ps after SEN rose, tSES = {tses} ps", t - s),
+                );
             }
             if let Some(r) = self.scan.sck_rise
                 && t < r + self.t.tsck
             {
                 let tsck = self.t.tsck;
-                self.v(Rule::tSCK, t, format!("scan clock period {} ps, tSCK = {tsck} ps", t - r));
+                self.v(
+                    Rule::tSCK,
+                    t,
+                    format!("scan clock period {} ps, tSCK = {tsck} ps", t - r),
+                );
             }
             for (tr, name) in [(self.scan.ssh, "SSH"), (self.scan.soe, "SOE#")] {
                 if let Some(l) = tr.last
@@ -2082,7 +2755,14 @@ impl Device {
                     && l != t
                 {
                     let tscs = self.t.tscs;
-                    self.v(Rule::tSCS, t, format!("{name} changed {} ps before the scan clock, tSCS = {tscs} ps", t - l));
+                    self.v(
+                        Rule::tSCS,
+                        t,
+                        format!(
+                            "{name} changed {} ps before the scan clock, tSCS = {tscs} ps",
+                            t - l
+                        ),
+                    );
                 }
             }
             self.scan.prev_sck_rise = self.scan.sck_rise;
@@ -2109,18 +2789,15 @@ impl Device {
                     };
                     chain[i] = lv.unwrap_or(false);
                 }
-                // setup of the pins under test
-                for i in 0..32u32 {
-                    if let Some(l) = self.tr_dq[i as usize].last
-                        && l <= t
-                        && l + self.t.tsds > t
-                        && l != 0
-                    {
-                        let tsds = self.t.tsds;
-                        self.v(Rule::tSDS, t, format!("DQ{i} changed {} ps before the capture clock, tSDS = {tsds} ps", t - l));
-                        break;
-                    }
+                // tSDS: the pins under test must be stable for tSDS before the capture clock
+                if let Some(l) = self.scan.pin_chg
+                    && l <= t
+                    && l + self.t.tsds > t
+                {
+                    let tsds = self.t.tsds;
+                    self.v(Rule::tSDS, t, format!("a pin under test changed {} ps before the capture clock, tSDS = {tsds} ps", t - l));
                 }
+                self.scan.capture_t = Some(t);
                 self.scan.chain = chain.to_vec();
                 self.scan.pos = 0;
             } else if ssh == Some(true) {
@@ -2130,16 +2807,26 @@ impl Device {
                 self.scan.sout = Bits::bit(bit);
             }
         }
-        // tSDH: pins under test must hold after the capture clock
-        if let Some(r) = self.scan.sck_rise
-            && t > r
-            && t < r + self.t.tsdh
-            && let Some((_, q)) = self.last.as_ref()
-            && q.reset.level() == Some(false)
-            && q.dq.diff(&p.dq, u32::MAX) != 0
+        // tSDH: the pins under test must hold after the capture clock
+        if let Some((_, q)) = self.last.as_ref()
+            && chain_pins_differ(p, q)
         {
-            let tsdh = self.t.tsdh;
-            self.v(Rule::tSDH, t, format!("pins under test changed {} ps after the capture clock, tSDH = {tsdh} ps", t - r));
+            if let Some(r) = self.scan.capture_t
+                && t > r
+                && t < r + self.t.tsdh
+            {
+                let tsdh = self.t.tsdh;
+                self.v(
+                    Rule::tSDH,
+                    t,
+                    format!(
+                        "a pin under test changed {} ps after the capture clock, tSDH = {tsdh} ps",
+                        t - r
+                    ),
+                );
+                self.scan.capture_t = None;
+            }
+            self.scan.pin_chg = Some(t);
         }
         // SOUT on WDQS0 when SOE# (MF) is low
         self.out.sout = self.scan.sout;
@@ -2147,4 +2834,3 @@ impl Device {
         true
     }
 }
-

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! CHK-GDDR4 (part 2): write data path rules (tDQSS, tWPRE, tWPST, tDQSH, tDQSL, tDSS, tDSH, tDS, tDH, X(write data)), mode register rules,
 //! clock rules and command / address pin timing, each with a negative and an at-limit positive test.
+#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 mod common;
 use common::*;
 use gddr4::{Bits, Rule};
@@ -43,7 +44,11 @@ fn shift(w: &mut WriteDrive, s: i64) {
             e.0 += s;
         }
     }
-    for e in w.dq.iter_mut().chain(w.dm.iter_mut()).chain(w.rdqs.iter_mut()) {
+    for e in
+        w.dq.iter_mut()
+            .chain(w.dm.iter_mut())
+            .chain(w.rdqs.iter_mut())
+    {
         e.0 += s;
     }
 }
@@ -67,7 +72,9 @@ fn chk_tdqss_late() {
 
 #[test]
 fn chk_tdqss_early() {
-    bnd_max(Rule::tDQSS, |d| wr_case(None, |w, _| shift(w, -(TDQSS + d))));
+    bnd_max(Rule::tDQSS, |d| {
+        wr_case(None, |w, _| shift(w, -(TDQSS + d)))
+    });
 }
 
 #[test]
@@ -109,13 +116,17 @@ fn chk_twpre_five() {
 
 #[test]
 fn chk_twpst_late() {
-    bnd_max(Rule::tWPST, |d| wr_case(None, |w, _| nudge_edge(w, 2 + 7, TDQSS + d)));
+    bnd_max(Rule::tWPST, |d| {
+        wr_case(None, |w, _| nudge_edge(w, 2 + 7, TDQSS + d))
+    });
 }
 
 #[test]
 fn chk_twpst_early() {
     // the postamble rising edge lies at e7 + 312 +- 157: 155 after e7 is the earliest
-    bnd(Rule::tWPST, |d| wr_case(None, |w, _| nudge_edge(w, 2 + 7, -TDQSS + d)));
+    bnd(Rule::tWPST, |d| {
+        wr_case(None, |w, _| nudge_edge(w, 2 + 7, -TDQSS + d))
+    });
 }
 
 #[test]
@@ -130,12 +141,20 @@ fn chk_twpst_missing() {
 
 #[test]
 fn chk_tdqsh() {
-    bnd(Rule::tDQSH, |d| wr_case(None, move |w, _| nudge_edge(w, edge_idx(1, 1), -(T / 2 - TDQSH_MIN) + d)));
+    bnd(Rule::tDQSH, |d| {
+        wr_case(None, move |w, _| {
+            nudge_edge(w, edge_idx(1, 1), -(T / 2 - TDQSH_MIN) + d)
+        })
+    });
 }
 
 #[test]
 fn chk_tdqsl() {
-    bnd(Rule::tDQSL, |d| wr_case(None, move |w, _| nudge_edge(w, edge_idx(1, 2), -(T - T / 2 - TDQSH_MIN) + d)));
+    bnd(Rule::tDQSL, |d| {
+        wr_case(None, move |w, _| {
+            nudge_edge(w, edge_idx(1, 2), -(T - T / 2 - TDQSH_MIN) + d)
+        })
+    });
 }
 
 #[test]
@@ -226,7 +245,14 @@ fn mrs_case(bin: &str, tck: u32, reg: u8, op: u16) -> Bench {
 
 #[test]
 fn chk_mr_cl() {
-    bnd(Rule::MR_cl, |d| mrs_case("GDDR4-3200", 625, 0, gddr4::mr::mr_opcode((21 + d) as u32, 3, 16, false)));
+    bnd(Rule::MR_cl, |d| {
+        mrs_case(
+            "GDDR4-3200",
+            625,
+            0,
+            gddr4::mr::mr_opcode((21 + d) as u32, 3, 16, false),
+        )
+    });
 }
 
 #[test]
@@ -238,7 +264,14 @@ fn chk_mr_wl_reserved() {
 
 #[test]
 fn chk_twl_small() {
-    bnd(Rule::tWL, |d| mrs_case("GDDR4-2000", 1000, 0, gddr4::mr::mr_opcode(13, (2 + d) as u32, 10, false)));
+    bnd(Rule::tWL, |d| {
+        mrs_case(
+            "GDDR4-2000",
+            1000,
+            0,
+            gddr4::mr::mr_opcode(13, (2 + d) as u32, 10, false),
+        )
+    });
 }
 
 #[test]
@@ -253,12 +286,21 @@ fn chk_twl_big() {
 
 #[test]
 fn chk_mr_wr() {
-    bnd(Rule::MR_wr, |d| mrs_case("GDDR4-3200", 625, 0, gddr4::mr::mr_opcode(21, 3, (16 + 2 * d) as u32, false)));
+    bnd(Rule::MR_wr, |d| {
+        mrs_case(
+            "GDDR4-3200",
+            625,
+            0,
+            gddr4::mr::mr_opcode(21, 3, (16 + 2 * d) as u32, false),
+        )
+    });
 }
 
 #[test]
 fn chk_mr_ras() {
-    bnd(Rule::MR_ras, |d| mrs_case("GDDR4-3200", 625, 2, ((45 + d) as u16) << 6));
+    bnd(Rule::MR_ras, |d| {
+        mrs_case("GDDR4-3200", 625, 2, ((45 + d) as u16) << 6)
+    });
 }
 
 #[test]
@@ -313,7 +355,11 @@ fn chk_mr_lpterm() {
     let (mut b, c) = ready();
     b.mrs(c, 3, 1 << 5);
     let tmrd = tm(&b).tmrd as u64;
-    b.mrs(c + 2 + tmrd, 1, gddr4::mr::emr_opcode(1, 0, true, false, false, false));
+    b.mrs(
+        c + 2 + tmrd,
+        1,
+        gddr4::mr::emr_opcode(1, 0, true, false, false, false),
+    );
     b.run_cycles(c + 20);
     assert!(b.only(Rule::MR_lpterm), "{}", b.report());
 }
@@ -430,4 +476,14 @@ fn chk_tipw() {
         b.run_cycles(c + 6);
         b
     });
+}
+
+#[test]
+fn chk_x_clock() {
+    let (mut b, c) = ready();
+    let t = b.fall(c + 3) + 100;
+    b.at(t, |p| p.ck = Bits::x(1));
+    b.at(t + 100, |p| p.ck = Bits::known(0));
+    b.run_cycles(c + 8);
+    assert!(b.only(Rule::X_clock), "{}", b.report());
 }

@@ -69,7 +69,10 @@ pub struct Timings {
 
 fn ps_of(id: &str, tck: u64) -> u64 {
     let p = param(id);
-    let v = p.min.or(p.max).unwrap_or_else(|| panic!("gddr4: parameter {id} has no value"));
+    let v = p
+        .min
+        .or(p.max)
+        .unwrap_or_else(|| panic!("gddr4: parameter {id} has no value"));
     match p.unit {
         Unit::Ps => v as u64,
         Unit::Tck => ceil_div(v.unsigned_abs() * tck, 1000),
@@ -80,18 +83,29 @@ fn ps_of(id: &str, tck: u64) -> u64 {
 
 fn nck_of(id: &str, tck: u64, m: bool) -> u32 {
     let p = param(id);
-    let v = p.min.or(p.max).unwrap_or_else(|| panic!("gddr4: parameter {id} has no value"));
+    let v = p
+        .min
+        .or(p.max)
+        .unwrap_or_else(|| panic!("gddr4: parameter {id} has no value"));
     let n = match p.unit {
         Unit::Nck => v as u64,
         Unit::Ps => ceil_div(v as u64, tck),
         Unit::Tck => ceil_div(v as u64 * tck, 1000 * tck),
         Unit::Trefi => unreachable!("{id}"),
     };
-    if m { mutation::adj_u32(id, n as u32) } else { n as u32 }
+    if m {
+        mutation::adj_u32(id, n as u32)
+    } else {
+        n as u32
+    }
 }
 
 fn ps_m(id: &str, tck: u64, m: bool) -> u64 {
-    if m { mutation::adj_u64(id, ps_of(id, tck)) } else { ps_of(id, tck) }
+    if m {
+        mutation::adj_u64(id, ps_of(id, tck))
+    } else {
+        ps_of(id, tck)
+    }
 }
 
 fn au64(m: bool, id: &str, v: u64) -> u64 {
@@ -144,14 +158,24 @@ impl Timings {
             tats: ps_m("tATS", t, m),
             tath: ps_m("tATH", t, m),
             tch_min: ps_m("tCH", t, m),
-            tch_max: param("tCH").max.map(|m| ceil_div(m as u64 * t, 1000)).unwrap_or(u64::MAX),
+            tch_max: param("tCH")
+                .max
+                .map(|m| ceil_div(m as u64 * t, 1000))
+                .unwrap_or(u64::MAX),
             tcl_min: ps_m("tCL", t, m),
-            tcl_max: param("tCL").max.map(|m| ceil_div(m as u64 * t, 1000)).unwrap_or(u64::MAX),
+            tcl_max: param("tCL")
+                .max
+                .map(|m| ceil_div(m as u64 * t, 1000))
+                .unwrap_or(u64::MAX),
             tdqsh_min: ps_m("tDQSH", t, m),
             tdqsl_min: ps_m("tDQSL", t, m),
             tdss: ps_m("tDSS", t, m),
             tdsh: ps_m("tDSH", t, m),
-            tdqss: au64(m, "tDQSS", ceil_div(param("tDQSS").max.unwrap() as u64 * t, 1000)),
+            tdqss: au64(
+                m,
+                "tDQSS",
+                ceil_div(param("tDQSS").max.unwrap() as u64 * t, 1000),
+            ),
             tac_off: cfg.opt.tac_off_ps,
             trefi: g.trefi_ps,
             trefc: g.trefi_ps * au64(m, "tREFC", max_of("tREFC")),

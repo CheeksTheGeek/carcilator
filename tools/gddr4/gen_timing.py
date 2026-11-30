@@ -192,7 +192,7 @@ def render():
                     row[side + "_ps"] = v
                     row[side + "_nck"] = ru(v, tck)
                 elif p["unit"] == "tck":
-                    row[side + "_ps"] = v * tck // 1000
+                    row[side + "_ps"] = ru(v * tck, 1000) if v >= 0 else -ru(-v * tck, 1000)
                     row[side + "_nck"] = ru(v * tck, 1000 * tck) if v >= 0 else -(-v * tck // (1000 * tck))
                 elif p["unit"] == "nck":
                     row[side + "_nck"] = v

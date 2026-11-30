@@ -33,11 +33,41 @@ pub struct Geometry {
 impl Geometry {
     pub fn of(d: Density, p: Page) -> Geometry {
         match (d, p) {
-            (Density::Mb256, _) => Geometry { banks: 4, row_bits: 12, col_bits: 9, refresh_rows: 4096, trefi_ps: 7_800_000 },
-            (Density::Mb512, Page::Kb4) => Geometry { banks: 8, row_bits: 11, col_bits: 10, refresh_rows: 4096, trefi_ps: 7_800_000 },
-            (Density::Mb512, Page::Kb2) => Geometry { banks: 8, row_bits: 12, col_bits: 9, refresh_rows: 8192, trefi_ps: 3_900_000 },
-            (Density::Gb1, Page::Kb4) => Geometry { banks: 8, row_bits: 12, col_bits: 10, refresh_rows: 8192, trefi_ps: 3_900_000 },
-            (Density::Gb1, Page::Kb2) => Geometry { banks: 8, row_bits: 13, col_bits: 9, refresh_rows: 16384, trefi_ps: 1_950_000 },
+            (Density::Mb256, _) => Geometry {
+                banks: 4,
+                row_bits: 12,
+                col_bits: 9,
+                refresh_rows: 4096,
+                trefi_ps: 7_800_000,
+            },
+            (Density::Mb512, Page::Kb4) => Geometry {
+                banks: 8,
+                row_bits: 11,
+                col_bits: 10,
+                refresh_rows: 4096,
+                trefi_ps: 7_800_000,
+            },
+            (Density::Mb512, Page::Kb2) => Geometry {
+                banks: 8,
+                row_bits: 12,
+                col_bits: 9,
+                refresh_rows: 8192,
+                trefi_ps: 3_900_000,
+            },
+            (Density::Gb1, Page::Kb4) => Geometry {
+                banks: 8,
+                row_bits: 12,
+                col_bits: 10,
+                refresh_rows: 8192,
+                trefi_ps: 3_900_000,
+            },
+            (Density::Gb1, Page::Kb2) => Geometry {
+                banks: 8,
+                row_bits: 13,
+                col_bits: 9,
+                refresh_rows: 16384,
+                trefi_ps: 1_950_000,
+            },
         }
     }
     /// Device size in bits (a check of Table 4: 2^28, 2^29, 2^30).
@@ -103,7 +133,11 @@ impl Default for Options {
 impl Options {
     /// Shortened power-up waits for simulation (the standard's 200 us each).
     pub fn fast_init(reset_ps: u64, cke_ps: u64) -> Options {
-        Options { reset_low_ps: reset_ps, cke_wait_ps: cke_ps, ..Options::default() }
+        Options {
+            reset_low_ps: reset_ps,
+            cke_wait_ps: cke_ps,
+            ..Options::default()
+        }
     }
 }
 
@@ -117,8 +151,14 @@ pub enum ConfigError {
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ConfigError::UnknownBin(b) => write!(f, "unknown GDDR4 speed bin `{b}` (GDDR4-2000, -2400, -2800, -3200)"),
-            ConfigError::Tck(t) => write!(f, "tCK {t} ps is outside the bin's DLL-on range and the DLL-off range 6000-20000 ps"),
+            ConfigError::UnknownBin(b) => write!(
+                f,
+                "unknown GDDR4 speed bin `{b}` (GDDR4-2000, -2400, -2800, -3200)"
+            ),
+            ConfigError::Tck(t) => write!(
+                f,
+                "tCK {t} ps is outside the bin's DLL-on range and the DLL-off range 6000-20000 ps"
+            ),
         }
     }
 }
@@ -136,11 +176,22 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn new(density: Density, page: Page, bin_name: &str, tck_ps: u32) -> Result<Config, ConfigError> {
+    pub fn new(
+        density: Density,
+        page: Page,
+        bin_name: &str,
+        tck_ps: u32,
+    ) -> Result<Config, ConfigError> {
         Config::with_options(density, page, bin_name, tck_ps, Options::default())
     }
 
-    pub fn with_options(density: Density, page: Page, bin_name: &str, tck_ps: u32, opt: Options) -> Result<Config, ConfigError> {
+    pub fn with_options(
+        density: Density,
+        page: Page,
+        bin_name: &str,
+        tck_ps: u32,
+        opt: Options,
+    ) -> Result<Config, ConfigError> {
         let b = bin(bin_name).ok_or_else(|| ConfigError::UnknownBin(bin_name.to_string()))?;
         let jit = 90;
         let on = tck_ps + jit >= b.tck_min_ps && tck_ps <= b.tck_max_dll_on_ps + jit;
@@ -148,7 +199,13 @@ impl Config {
         if !on && !off {
             return Err(ConfigError::Tck(tck_ps));
         }
-        Ok(Config { density, page, bin: b, tck_ps, opt })
+        Ok(Config {
+            density,
+            page,
+            bin: b,
+            tck_ps,
+            opt,
+        })
     }
 
     pub fn geometry(&self) -> Geometry {

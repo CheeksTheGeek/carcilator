@@ -26,14 +26,27 @@ pub struct Memory {
 
 impl Memory {
     pub fn new(col_bits: u32, uninit: Uninit) -> Memory {
-        Memory { cols: 1 << col_bits, uninit, rows: HashMap::new() }
+        Memory {
+            cols: 1 << col_bits,
+            uninit,
+            rows: HashMap::new(),
+        }
     }
 
     fn blank(&self) -> Row {
         match self.uninit {
-            Uninit::X => Row { val: vec![0; self.cols], unk: vec![u32::MAX; self.cols] },
-            Uninit::Zero => Row { val: vec![0; self.cols], unk: vec![0; self.cols] },
-            Uninit::Pattern(p) => Row { val: vec![p; self.cols], unk: vec![0; self.cols] },
+            Uninit::X => Row {
+                val: vec![0; self.cols],
+                unk: vec![u32::MAX; self.cols],
+            },
+            Uninit::Zero => Row {
+                val: vec![0; self.cols],
+                unk: vec![0; self.cols],
+            },
+            Uninit::Pattern(p) => Row {
+                val: vec![p; self.cols],
+                unk: vec![0; self.cols],
+            },
         }
     }
 
@@ -68,7 +81,11 @@ impl Memory {
 
     /// Allocated rows (bank, row, values, unknown flags), sorted.
     pub fn rows(&self) -> Vec<(u32, u32, &[u32], &[u32])> {
-        let mut v: Vec<_> = self.rows.iter().map(|(k, r)| (k.0, k.1, &r.val[..], &r.unk[..])).collect();
+        let mut v: Vec<_> = self
+            .rows
+            .iter()
+            .map(|(k, r)| (k.0, k.1, &r.val[..], &r.unk[..]))
+            .collect();
         v.sort_by_key(|x| (x.0, x.1));
         v
     }

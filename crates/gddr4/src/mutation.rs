@@ -30,7 +30,9 @@ mod imp {
             [kind @ ("rule" | "lit"), name, delta] => Some(Spec {
                 kind: (*kind).into(),
                 name: (*name).into(),
-                delta: delta.parse().unwrap_or_else(|_| panic!("bad GDDR4_MUTATE delta: {full}")),
+                delta: delta
+                    .parse()
+                    .unwrap_or_else(|_| panic!("bad GDDR4_MUTATE delta: {full}")),
             }),
             _ => panic!("bad GDDR4_MUTATE: {full}"),
         }

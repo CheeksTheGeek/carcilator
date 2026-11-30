@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! CHK-GDDR4 (part 1): for every command-sequencing rule a negative test (violate the limit by one clock: exactly that rule is reported)
 //! and a positive test at exactly the limit (nothing is reported). The boundary is taken from `Device::timings()` (the pristine limits).
+#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 mod common;
 use common::*;
 use gddr4::{Bits, CaFrame, Cmd, Rule};
@@ -343,7 +344,17 @@ fn chk_state_rules() {
 fn chk_cmd_reserved_and_x() {
     let (mut b, c) = ready();
     // CS# low, RAS# high, CAS# high, WE# low is not in Table 5
-    b.drive(c, CycleDrive { cs: false, ras: true, cas: true, we: false, a: Bits::known(0), cke_hi: false });
+    b.drive(
+        c,
+        CycleDrive {
+            cs: false,
+            ras: true,
+            cas: true,
+            we: false,
+            a: Bits::known(0),
+            cke_hi: false,
+        },
+    );
     b.run_cycles(c + 3);
     assert!(b.only(Rule::CMD_reserved), "{}", b.report());
     let (mut b, c) = ready();
@@ -364,7 +375,10 @@ fn chk_address_rules() {
     b.run_cycles(c + 70);
     assert!(b.only(Rule::ADDR_a20), "{}", b.report());
     // a row beyond the 13 row bits of 1 Gb 2 KB: there are none (A12 is a row bit); use a 256 Mb device (12 row bits, 9 column bits)
-    let mut bb = Bench::new(cfg_with(gddr4::Density::Mb256, gddr4::Page::Kb2, "GDDR4-3200", 625), 10_000);
+    let mut bb = Bench::new(
+        cfg_with(gddr4::Density::Mb256, gddr4::Page::Kb2, "GDDR4-3200", 625),
+        10_000,
+    );
     bb.keep_log = false;
     let m = modes_for("GDDR4-3200", 625);
     let c = bb.init(&m) + 2;
@@ -372,7 +386,10 @@ fn chk_address_rules() {
     bb.run_cycles(c + 6);
     assert!(bb.only(Rule::ADDR_range), "{}", bb.report());
     // a column with A10 on a 9-column device
-    let mut bb = Bench::new(cfg_with(gddr4::Density::Mb256, gddr4::Page::Kb2, "GDDR4-3200", 625), 10_000);
+    let mut bb = Bench::new(
+        cfg_with(gddr4::Density::Mb256, gddr4::Page::Kb2, "GDDR4-3200", 625),
+        10_000,
+    );
     bb.keep_log = false;
     let c = bb.init(&m) + 2;
     bb.act(c, 0, 1);

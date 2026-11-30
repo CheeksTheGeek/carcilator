@@ -1181,14 +1181,14 @@ bin = "GDDR4-2400"
 id = "tCH"
 kind = "defined"
 min_nck = 1
-min_ps = 333
+min_ps = 334
 
 [[resolved]]
 bin = "GDDR4-2400"
 id = "tCL"
 kind = "defined"
 min_nck = 1
-min_ps = 333
+min_ps = 334
 
 [[resolved]]
 bin = "GDDR4-2400"
@@ -1355,7 +1355,7 @@ bin = "GDDR4-2400"
 id = "tDQSS"
 kind = "spec"
 max_nck = 1
-max_ps = 208
+max_ps = 209
 min_nck = 0
 min_ps = -209
 
@@ -1373,35 +1373,35 @@ bin = "GDDR4-2400"
 id = "tWPST"
 kind = "defined"
 min_nck = 1
-min_ps = 416
+min_ps = 417
 
 [[resolved]]
 bin = "GDDR4-2400"
 id = "tDQSH"
 kind = "defined"
 min_nck = 1
-min_ps = 333
+min_ps = 334
 
 [[resolved]]
 bin = "GDDR4-2400"
 id = "tDQSL"
 kind = "defined"
 min_nck = 1
-min_ps = 333
+min_ps = 334
 
 [[resolved]]
 bin = "GDDR4-2400"
 id = "tDSS"
 kind = "defined"
 min_nck = 1
-min_ps = 166
+min_ps = 167
 
 [[resolved]]
 bin = "GDDR4-2400"
 id = "tDSH"
 kind = "defined"
 min_nck = 1
-min_ps = 166
+min_ps = 167
 
 [[resolved]]
 bin = "GDDR4-2400"
@@ -1466,9 +1466,9 @@ bin = "GDDR4-2400"
 id = "tRPST"
 kind = "defined"
 max_nck = 1
-max_ps = 416
+max_ps = 417
 min_nck = 1
-min_ps = 416
+min_ps = 417
 
 [[resolved]]
 bin = "GDDR4-2400"
@@ -1648,14 +1648,14 @@ bin = "GDDR4-2800"
 id = "tCH"
 kind = "defined"
 min_nck = 1
-min_ps = 285
+min_ps = 286
 
 [[resolved]]
 bin = "GDDR4-2800"
 id = "tCL"
 kind = "defined"
 min_nck = 1
-min_ps = 285
+min_ps = 286
 
 [[resolved]]
 bin = "GDDR4-2800"
@@ -1822,7 +1822,7 @@ bin = "GDDR4-2800"
 id = "tDQSS"
 kind = "spec"
 max_nck = 1
-max_ps = 178
+max_ps = 179
 min_nck = 0
 min_ps = -179
 
@@ -1847,28 +1847,28 @@ bin = "GDDR4-2800"
 id = "tDQSH"
 kind = "defined"
 min_nck = 1
-min_ps = 285
+min_ps = 286
 
 [[resolved]]
 bin = "GDDR4-2800"
 id = "tDQSL"
 kind = "defined"
 min_nck = 1
-min_ps = 285
+min_ps = 286
 
 [[resolved]]
 bin = "GDDR4-2800"
 id = "tDSS"
 kind = "defined"
 min_nck = 1
-min_ps = 142
+min_ps = 143
 
 [[resolved]]
 bin = "GDDR4-2800"
 id = "tDSH"
 kind = "defined"
 min_nck = 1
-min_ps = 142
+min_ps = 143
 
 [[resolved]]
 bin = "GDDR4-2800"
@@ -2289,7 +2289,7 @@ bin = "GDDR4-3200"
 id = "tDQSS"
 kind = "spec"
 max_nck = 1
-max_ps = 156
+max_ps = 157
 min_nck = 0
 min_ps = -157
 
@@ -2307,7 +2307,7 @@ bin = "GDDR4-3200"
 id = "tWPST"
 kind = "defined"
 min_nck = 1
-min_ps = 312
+min_ps = 313
 
 [[resolved]]
 bin = "GDDR4-3200"
@@ -2400,9 +2400,9 @@ bin = "GDDR4-3200"
 id = "tRPST"
 kind = "defined"
 max_nck = 1
-max_ps = 312
+max_ps = 313
 min_nck = 1
-min_ps = 312
+min_ps = 313
 
 [[resolved]]
 bin = "GDDR4-3200"

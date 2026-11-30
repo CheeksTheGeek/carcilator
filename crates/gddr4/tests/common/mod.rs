@@ -3,7 +3,10 @@
 //! drivers, all fed to `Device::eval` in time order. Used by the KAT, CHK and scenario tests.
 #![allow(dead_code)]
 
-use gddr4::{Bits, CaFrame, Cmd, Config, Density, Device, Options, Page, PinsIn, PinsOut, Rule, Timings, Violation};
+use gddr4::{
+    Bits, CaFrame, Cmd, Config, Density, Device, Options, Page, PinsIn, PinsOut, Rule, Timings,
+    Violation,
+};
 use std::collections::BTreeMap;
 
 pub type PinFn = Box<dyn FnOnce(&mut PinsIn)>;
@@ -21,17 +24,37 @@ pub struct CycleDrive {
 
 impl CycleDrive {
     pub fn nop() -> CycleDrive {
-        CycleDrive { cs: false, ras: true, cas: true, we: true, a: Bits::known(0), cke_hi: false }
+        CycleDrive {
+            cs: false,
+            ras: true,
+            cas: true,
+            we: true,
+            a: Bits::known(0),
+            cke_hi: false,
+        }
     }
     pub fn des() -> CycleDrive {
-        CycleDrive { cs: true, ..CycleDrive::nop() }
+        CycleDrive {
+            cs: true,
+            ..CycleDrive::nop()
+        }
     }
     pub fn first(f: &CaFrame) -> CycleDrive {
         let (cs, ras, cas, we) = f.cmd.pins();
-        CycleDrive { cs, ras, cas, we, a: Bits::known(f.pins1() as u32), cke_hi: false }
+        CycleDrive {
+            cs,
+            ras,
+            cas,
+            we,
+            a: Bits::known(f.pins1() as u32),
+            cke_hi: false,
+        }
     }
     pub fn second(f: &CaFrame) -> CycleDrive {
-        CycleDrive { a: Bits::known(f.pins2() as u32), ..CycleDrive::nop() }
+        CycleDrive {
+            a: Bits::known(f.pins2() as u32),
+            ..CycleDrive::nop()
+        }
     }
 }
 
@@ -65,6 +88,8 @@ pub struct Bench {
     pub log: Vec<(u64, PinsOut)>,
     pub viol: Vec<Violation>,
     pub keep_log: bool,
+    /// MF high: the pins are driven mirrored (Table 26).
+    pub mirror: bool,
 }
 
 pub fn cfg(bin: &str, tck: u32) -> Config {
@@ -94,14 +119,27 @@ pub struct Modes {
 
 impl Modes {
     pub fn new(cl: u32, wl: u32, wr: u32) -> Modes {
-        Modes { cl, wl, wr, wpre: 1, dq_term: 2, rdbi: false, wdbi: false, dbi_ac: false, term: 0 }
+        Modes {
+            cl,
+            wl,
+            wr,
+            wpre: 1,
+            dq_term: 2,
+            rdbi: false,
+            wdbi: false,
+            dbi_ac: false,
+            term: 0,
+        }
     }
 }
 
 /// The CL / WL / WR a bin needs at its minimum clock period (what a controller programs).
 pub fn modes_for(bin: &str, tck: u32) -> Modes {
     let tw = (10000u32).div_ceil(tck);
-    let wr = [6, 8, 10, 12, 14, 16, 18, 20].into_iter().find(|w| *w >= tw).unwrap();
+    let wr = [6, 8, 10, 12, 14, 16, 18, 20]
+        .into_iter()
+        .find(|w| *w >= tw)
+        .unwrap();
     let cl = gddr4::timing::cl_min(13000, tck as u64);
     let _ = bin;
     Modes::new(cl, 3, wr)
@@ -130,6 +168,7 @@ impl Bench {
             log: Vec::new(),
             viol: Vec::new(),
             keep_log: true,
+            mirror: false,
         }
     }
 
@@ -169,7 +208,9 @@ impl Bench {
     pub fn cmd(&mut self, n: u64, f: CaFrame) {
         self.cycles.insert(n, CycleDrive::first(&f));
         if f.cmd.two_cycle() {
-            self.cycles.entry(n + 1).or_insert_with(|| CycleDrive::second(&f));
+            self.cycles
+                .entry(n + 1)
+                .or_insert_with(|| CycleDrive::second(&f));
             // an earlier default NOP at n+1 is replaced by the second cycle's address
             if let Some(d) = self.cycles.get_mut(&(n + 1))
                 && d.ras
@@ -186,10 +227,10 @@ impl Bench {
         self.cmd(n, CaFrame::new(Cmd::Act, bank, row as u16));
     }
     pub fn rd(&mut self, n: u64, bank: u8, col: u32, ap: bool) {
-        self.cmd(n, CaFrame::new(Cmd::Rd, bank, col as u16 | (ap as u16) << 8));
+        self.cmd(n, CaFrame::new(Cmd::Rd, bank, col_to_a(col, ap)));
     }
     pub fn wr_cmd(&mut self, n: u64, bank: u8, col: u32, ap: bool) {
-        self.cmd(n, CaFrame::new(Cmd::Wr, bank, col as u16 | (ap as u16) << 8));
+        self.cmd(n, CaFrame::new(Cmd::Wr, bank, col_to_a(col, ap)));
     }
     pub fn pre(&mut self, n: u64, bank: u8) {
         self.cmd(n, CaFrame::new(Cmd::Pre, bank, 0));
@@ -213,12 +254,28 @@ impl Bench {
 
     fn apply_cycle(&mut self, n: u64) {
         let d = self.cycles.get(&n).copied().unwrap_or_else(CycleDrive::nop);
-        self.p.cs_n = Bits::bit(d.cs);
-        self.p.ras_n = Bits::bit(d.ras);
-        self.p.cas_n = Bits::bit(d.cas);
-        self.p.we_n = Bits::bit(d.we);
-        self.p.a = d.a;
-        self.p.cke_n = Bits::bit(d.cke_hi);
+        if self.mirror {
+            // Table 26, MF high: RAS# on the RFM ball, CAS# on the CS# ball, WE# on the CKE# ball, CS# on the CAS# ball, CKE# on the WE# ball,
+            // and the address pin pairs swapped
+            self.p.rfm = Bits::bit(d.ras);
+            self.p.cs_n = Bits::bit(d.cas);
+            self.p.cke_n = Bits::bit(d.we);
+            self.p.cas_n = Bits::bit(d.cs);
+            self.p.we_n = Bits::bit(d.cke_hi);
+            let v = d.a.val;
+            self.p.a = Bits::new(
+                ((v & 0xf) << 4) | ((v >> 4) & 0xf),
+                ((d.a.unk & 0xf) << 4) | ((d.a.unk >> 4) & 0xf),
+            );
+            self.p.mf = Bits::known(1);
+        } else {
+            self.p.cs_n = Bits::bit(d.cs);
+            self.p.ras_n = Bits::bit(d.ras);
+            self.p.cas_n = Bits::bit(d.cas);
+            self.p.we_n = Bits::bit(d.we);
+            self.p.a = d.a;
+            self.p.cke_n = Bits::bit(d.cke_hi);
+        }
     }
 
     /// Run the simulation up to and including time `t_end`.
@@ -277,8 +334,27 @@ impl Bench {
         self.run_until(t);
     }
 
+    /// Time of the clock edge `h` half clocks after the rising edge of cycle `n` (negative `h` = before it).
+    pub fn edge_t(&self, n: u64, h: i64) -> u64 {
+        if h % 2 == 0 {
+            self.rise((n as i64 + h / 2) as u64)
+        } else {
+            self.fall((n as i64 + (h - 1) / 2) as u64)
+        }
+    }
+
+    /// The outputs after the evaluation at the edge `h` half clocks after cycle `n`.
+    pub fn out_edge(&self, n: u64, h: i64) -> PinsOut {
+        self.out_at(self.edge_t(n, h))
+    }
+
     pub fn out_at(&self, t: u64) -> PinsOut {
-        self.log.iter().rev().find(|(lt, _)| *lt <= t).map(|(_, o)| *o).unwrap_or_default()
+        self.log
+            .iter()
+            .rev()
+            .find(|(lt, _)| *lt <= t)
+            .map(|(_, o)| *o)
+            .unwrap_or_default()
     }
 
     pub fn rules(&self) -> Vec<Rule> {
@@ -301,7 +377,11 @@ impl Bench {
     }
 
     pub fn report(&self) -> String {
-        self.viol.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n")
+        self.viol
+            .iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     // ----------------------------------------------------------------------------------------------------------------------------
@@ -310,12 +390,27 @@ impl Bench {
     /// Power-up up to the end of the 200 us wait: the clock runs, RESET is low for `reset_ps`, CKE# / A0 carry the termination code
     /// (`cke_hi`, `a0`: Table 1) from the start until tATH after RESET rises, then CKE# is low. Returns (release time ps, first cycle at
     /// which the wait is over).
-    pub fn power_up(&mut self, reset_ps: u64, cke_ps: u64, tats: u64, tath: u64, cke_hi: bool, a0: bool) -> (u64, u64) {
+    pub fn power_up(
+        &mut self,
+        reset_ps: u64,
+        cke_ps: u64,
+        tats: u64,
+        tath: u64,
+        cke_hi: bool,
+        a0: bool,
+    ) -> (u64, u64) {
         let tck = self.tck;
         let t_release = self.base + reset_ps;
         let c_hold_end = (t_release + tath - self.base) / tck + 2;
         for c in 0..c_hold_end {
-            self.drive(c, CycleDrive { cke_hi, a: Bits::known(a0 as u32), ..CycleDrive::nop() });
+            self.drive(
+                c,
+                CycleDrive {
+                    cke_hi,
+                    a: Bits::known(a0 as u32),
+                    ..CycleDrive::nop()
+                },
+            );
         }
         self.at(t_release, |p| p.reset = Bits::known(1));
         let wait_end = t_release - tats + cke_ps;
@@ -340,7 +435,10 @@ impl Bench {
         c += 2 + self.dev.timings().trp as u64 + 2;
         let ops = [
             (0u8, gddr4::mr::mr_opcode(m.cl, m.wl, m.wr, false)),
-            (1u8, gddr4::mr::emr_opcode(m.wpre, m.dq_term, true, m.rdbi, m.wdbi, m.dbi_ac)),
+            (
+                1u8,
+                gddr4::mr::emr_opcode(m.wpre, m.dq_term, true, m.rdbi, m.wdbi, m.dbi_ac),
+            ),
             (2u8, 0u16),
             (3u8, 0u16),
         ];
@@ -362,10 +460,22 @@ impl Bench {
 impl WriteDrive {
     /// The standard write drive: preamble of `wpre` cycles, 8 beats centred on the WDQS edges, postamble. `d0` is the nominal time (ps) of the
     /// first WDQS rising edge.
-    pub fn new(d0: u64, tck: u64, wpre: u32, data: &[u32; 8], dm: &[u8; 8], flags: Option<&[u8; 8]>) -> WriteDrive {
+    pub fn new(
+        d0: u64,
+        tck: u64,
+        wpre: u32,
+        data: &[u32; 8],
+        dm: &[u8; 8],
+        flags: Option<&[u8; 8]>,
+    ) -> WriteDrive {
         let d0 = d0 as i64;
         let t = tck as i64;
-        let mut w = WriteDrive { wdqs: Default::default(), dq: Vec::new(), dm: Vec::new(), rdqs: Vec::new() };
+        let mut w = WriteDrive {
+            wdqs: Default::default(),
+            dq: Vec::new(),
+            dm: Vec::new(),
+            rdqs: Vec::new(),
+        };
         let mut edges: Vec<(i64, bool)> = Vec::new();
         // idle high before: the first falling edge of the preamble
         for j in (1..=wpre as i64).rev() {
@@ -461,14 +571,32 @@ pub fn cy(base: u64, d: i64) -> u64 {
     (base as i64 + d) as u64
 }
 
-pub const DATA: [u32; 8] = [0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444, 0x5555_5555, 0x6666_6666, 0x7777_7777, 0x8888_8888];
+pub const DATA: [u32; 8] = [
+    0x1111_1111,
+    0x2222_2222,
+    0x3333_3333,
+    0x4444_4444,
+    0x5555_5555,
+    0x6666_6666,
+    0x7777_7777,
+    0x8888_8888,
+];
 
 /// At the limit nothing is reported; one clock under it exactly `rule` is.
 pub fn bnd(rule: Rule, f: impl Fn(i64) -> Bench) {
     let b = f(0);
     assert!(b.viol.is_empty(), "{:?} at the limit: {}", rule, b.report());
     let b = f(-1);
-    assert!(b.only(rule), "{:?} one clock under the limit: {}", rule, if b.viol.is_empty() { "nothing reported".to_string() } else { b.report() });
+    assert!(
+        b.only(rule),
+        "{:?} one clock under the limit: {}",
+        rule,
+        if b.viol.is_empty() {
+            "nothing reported".to_string()
+        } else {
+            b.report()
+        }
+    );
 }
 
 /// A maximum limit: at the limit nothing is reported; one clock over it exactly `rule` is.
@@ -476,7 +604,16 @@ pub fn bnd_max(rule: Rule, f: impl Fn(i64) -> Bench) {
     let b = f(0);
     assert!(b.viol.is_empty(), "{:?} at the limit: {}", rule, b.report());
     let b = f(1);
-    assert!(b.only(rule), "{:?} one clock over the limit: {}", rule, if b.viol.is_empty() { "nothing reported".to_string() } else { b.report() });
+    assert!(
+        b.only(rule),
+        "{:?} one clock over the limit: {}",
+        rule,
+        if b.viol.is_empty() {
+            "nothing reported".to_string()
+        } else {
+            b.report()
+        }
+    );
 }
 
 /// Like `bnd` but the violation also corrupts data (overlapping bursts): the rule is reported, other data-path reports are allowed.
@@ -484,6 +621,32 @@ pub fn bnd_has(rule: Rule, f: impl Fn(i64) -> Bench) {
     let b = f(0);
     assert!(b.viol.is_empty(), "{:?} at the limit: {}", rule, b.report());
     let b = f(-1);
-    assert!(b.has(rule), "{:?} one clock under the limit: {}", rule, if b.viol.is_empty() { "nothing reported".to_string() } else { b.report() });
+    assert!(
+        b.has(rule),
+        "{:?} one clock under the limit: {}",
+        rule,
+        if b.viol.is_empty() {
+            "nothing reported".to_string()
+        } else {
+            b.report()
+        }
+    );
 }
 
+/// A bench with the output log on (read data tests), initialised with `m`.
+pub fn ready_modes(bin: &str, tck: u32, m: &Modes) -> (Bench, u64) {
+    let mut b = Bench::new(cfg(bin, tck), 10_000);
+    let c = b.init(m);
+    assert!(b.viol.is_empty(), "init: {}", b.report());
+    let now = b.now;
+    b.idle_write_pins(now);
+    (b, c + 2)
+}
+
+/// The A12:A0 value of a column command: column bits 7:0 on A7:A0, column bit 8 on A9, bit 9 on A10, auto precharge on A8.
+pub fn col_to_a(col: u32, ap: bool) -> u16 {
+    (col & 0xff) as u16
+        | (ap as u16) << 8
+        | ((col >> 8 & 1) as u16) << 9
+        | ((col >> 9 & 1) as u16) << 10
+}

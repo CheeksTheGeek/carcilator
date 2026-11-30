@@ -131,7 +131,11 @@ impl ModeRegisters {
     }
     // ---- EMR2
     fn offset(code: u16) -> i32 {
-        if code < 4 { code as i32 } else { code as i32 - 8 }
+        if code < 4 {
+            code as i32
+        } else {
+            code as i32 - 8
+        }
     }
     pub fn ocd_pd(&self) -> i32 {
         Self::offset(bits(self.emr2, 0, 2))
@@ -203,7 +207,14 @@ pub fn mr_opcode(cl: u32, wl: u32, wr: u32, dll_reset: bool) -> u16 {
 }
 
 /// An EMR op-code: preamble clocks, DQ termination code, DLL enabled, DBI flags.
-pub fn emr_opcode(preamble: u32, dq_term: u16, dll_enabled: bool, rdbi: bool, wdbi: bool, dbi_ac: bool) -> u16 {
+pub fn emr_opcode(
+    preamble: u32,
+    dq_term: u16,
+    dll_enabled: bool,
+    rdbi: bool,
+    wdbi: bool,
+    dbi_ac: bool,
+) -> u16 {
     let mut op = encode_value("EMR", "PREAMBLE", 0, preamble as i32);
     op = put(2, 3, op, dq_term);
     op = put(1, 1, op, 1); // nominal driver (code 10): A1 = 1, A0 = 0

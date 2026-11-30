@@ -150,7 +150,9 @@ pub fn classify_param(id: &str) -> Class {
         "tMRD" => Checked(&[Rule::tMRD]),
         "tRFC" => Checked(&[Rule::tRFC]),
         "tREFC" | "tREFI_4K" | "tREFI_8K" | "tREFI_16K" => Checked(&[Rule::tREFC]),
-        "tRET" => Note("the 32 ms whole-array refresh period of Table 4 is met through the tREFC rule (9 x tREFI); retention is not simulated"),
+        "tRET" => Note(
+            "the 32 ms whole-array refresh period of Table 4 is met through the tREFC rule (9 x tREFI); retention is not simulated",
+        ),
         "tXSNR" => Checked(&[Rule::tXSNR]),
         "tXSRD" => Checked(&[Rule::tXSRD]),
         "tCKE" => Checked(&[Rule::tCKE]),
@@ -168,17 +170,21 @@ pub fn classify_param(id: &str) -> Class {
         "tDSH" => Checked(&[Rule::tDSH]),
         "tDS" => Checked(&[Rule::tDS]),
         "tDH" => Checked(&[Rule::tDH]),
-        "tWPRES" => Note("no minimum is printed and the maximum is not a device limit (Table 21 note 20)"),
+        "tWPRES" => {
+            Note("no minimum is printed and the maximum is not a device limit (Table 21 note 20)")
+        }
         "tIS" => Checked(&[Rule::tIS]),
         "tIH" => Checked(&[Rule::tIH]),
         "tIPW" => Checked(&[Rule::tIPW]),
         "tATS" => Checked(&[Rule::tATS]),
         "tATH" => Checked(&[Rule::tATH]),
-        "tRPRE" | "tRPST" | "tWRIDON" | "tWRIDOFF" | "tPD" | "tAC_off" | "tAC" | "tDQSCK" | "tDQSQ" | "tQH" | "tQHS" | "tHP" | "tHZ"
-        | "tLZ" | "tSAC" | "tSOH" => Produced,
+        "tRPRE" | "tRPST" | "tWRIDON" | "tWRIDOFF" | "tPD" | "tAC_off" | "tAC" | "tDQSCK"
+        | "tDQSQ" | "tQH" | "tQHS" | "tHP" | "tHZ" | "tLZ" | "tSAC" | "tSOH" => Produced,
         "tPWR_RESET" => Checked(&[Rule::INIT_reset]),
         "tPWR_CKE" => Checked(&[Rule::INIT_wait]),
-        "tZQCAL" => Note("fewer than 350 clocks do not violate; optimal impedance is not guaranteed (s8.1)"),
+        "tZQCAL" => {
+            Note("fewer than 350 clocks do not violate; optimal impedance is not guaranteed (s8.1)")
+        }
         "tSCK" => Checked(&[Rule::tSCK]),
         "tSES" => Checked(&[Rule::tSES]),
         "tSEH" => Checked(&[Rule::tSEH]),
@@ -201,6 +207,13 @@ pub struct Violation {
 
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} violated at {} ps: {} [{}]", self.rule.name(), self.t_ps, self.msg, self.rule.src())
+        write!(
+            f,
+            "{} violated at {} ps: {} [{}]",
+            self.rule.name(),
+            self.t_ps,
+            self.msg,
+            self.rule.src()
+        )
     }
 }

@@ -10,20 +10,33 @@ pub struct Bits {
 
 impl Bits {
     pub const fn new(val: u32, unk: u32) -> Bits {
-        Bits { val: val & !unk, unk }
+        Bits {
+            val: val & !unk,
+            unk,
+        }
     }
     pub const fn known(val: u32) -> Bits {
         Bits { val, unk: 0 }
     }
     /// `n` unknown bits.
     pub const fn x(n: u32) -> Bits {
-        Bits { val: 0, unk: if n >= 32 { u32::MAX } else { (1 << n) - 1 } }
+        Bits {
+            val: 0,
+            unk: if n >= 32 { u32::MAX } else { (1 << n) - 1 },
+        }
     }
     pub const fn bit(b: bool) -> Bits {
-        Bits { val: b as u32, unk: 0 }
+        Bits {
+            val: b as u32,
+            unk: 0,
+        }
     }
     pub fn get(&self, i: u32) -> Option<bool> {
-        if (self.unk >> i) & 1 == 1 { None } else { Some((self.val >> i) & 1 == 1) }
+        if (self.unk >> i) & 1 == 1 {
+            None
+        } else {
+            Some((self.val >> i) & 1 == 1)
+        }
     }
     /// Bit 0 (single pins).
     pub fn level(&self) -> Option<bool> {
@@ -37,7 +50,10 @@ impl Bits {
         ((self.val ^ o.val) | (self.unk ^ o.unk)) & mask
     }
     pub fn masked(&self, mask: u32) -> Bits {
-        Bits { val: self.val & mask, unk: self.unk & mask }
+        Bits {
+            val: self.val & mask,
+            unk: self.unk & mask,
+        }
     }
 }
 

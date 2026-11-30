@@ -38,3 +38,5 @@ Unresolved (gaps; the model chooses and says so):
 * ZQ calibration, impedance offsets, IDD, capacitance, POD I/O electrical behaviour: recorded, not simulated.
 * READ data training / WRITE training are procedures, not device modes: nothing device-specific to model beyond DLL reset, tDL, the 10 ms read-after-write window (informational) and normal data path.
 * Mirror function and boundary scan are modelled at the pin-function level (pinout.md).
+* This standard defines **no CRC, EDC, write-data CRC or CA parity** (those belong to GDDR5 / DDR4): the only integrity features are the optional parity (PERR#, s12.2) and DBI; there is nothing to model for CRC / EDC.
+* The standard's `Table 21` footnotes on `tHZ / tLZ / tAC / tDQSCK / tDQSQ / tQH` are output characteristics: the model drives at the CK edge and the shell adds skew; they are classified `produced` in the catalogue.

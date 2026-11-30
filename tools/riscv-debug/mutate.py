@@ -92,6 +92,13 @@ def mutants():
                     continue
                 new = raw[:s] + b + raw[e:]
                 out.append((len(out), i + 1, f'{a}->{b or "(del)"}', new))
+        # a `&&` operand of a let-chain (`if let Some(x) = y && cond`) cannot become `||` (does not compile): negate the operand instead
+        mm = re.match(r'^(\s*)&& (?!let )(.*?)( \{)?$', m)
+        if mm and not raw.lstrip().startswith('&&&'):
+            cond = raw.strip()[3:]
+            brace = ' {' if cond.endswith(' {') else ''
+            cond = cond[:-2] if brace else cond
+            out.append((len(out), i + 1, '&&-operand->!(operand)', f'{mm.group(1)}&& !({cond}){brace}'))
     return lines, out
 
 
@@ -139,6 +146,9 @@ def main():
         if a == '--cores':
             cores = parse_cores(sys.argv[i + 1])
     lines, ms = mutants()
+    only = os.environ.get('RVDBG_MUT_ONLY')  # regex on "<line>:<op>": run only the matching mutants (the result ids are the full run's)
+    if only:
+        ms = [m for m in ms if re.search(only, f'{m[1]}:{m[2]}')]
     limit = os.environ.get('RVDBG_MUT_LIMIT')
     if limit:
         ms = ms[:int(limit)]

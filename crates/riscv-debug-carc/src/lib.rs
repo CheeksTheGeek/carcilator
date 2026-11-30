@@ -22,9 +22,9 @@ use riscv_debug::bench::Jtag;
 use riscv_debug::checker::{Checker, CheckerCfg};
 use riscv_debug::debugger::{DbgError, Debugger};
 use riscv_debug::dm::{DmiEv, Event, Probe, Reason};
-use riscv_debug::regs::{addr, cmd, ir, DmControl, REGNO_GPR0};
+use riscv_debug::regs::{addr, cmd, ir, DmControl, Dtmcs, Sbcs, REGNO_GPR0};
 use riscv_debug::scan::{ScanEv, ScanMonitor};
-use riscv_debug::scenario::{self, Opts};
+use riscv_debug::scenario::{self, Opts, RAM};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 // ------------------------------------------------------------------------------------------------------------- host
@@ -75,6 +75,43 @@ type D = Debugger<SimJtag>;
 
 fn dmc(h: bool, r: bool, a: bool, hartsel: u32, hartreset: bool) -> u32 {
     DmControl { haltreq: h, resumereq: r, ackhavereset: a, hartsel, hartreset, dmactive: true, ..DmControl::default() }.pack()
+}
+
+/// A raw DMI scan with the dmi instruction already selected (no idle clocks).
+fn raw(d: &mut D, op: u64, a: u32, v: u32) {
+    d.j.dr_scan(u64::from(a) << 34 | u64::from(v) << 2 | op, 41);
+}
+
+/// A raw dtmcs scan writing `w`; leaves the instruction register on dtmcs.
+fn rdtmcs(d: &mut D, w: u32) {
+    d.j.ir_scan(ir::DTMCS, 5);
+    d.j.dr_scan(u64::from(w), 32);
+}
+
+fn rdmi(d: &mut D) {
+    d.j.ir_scan(ir::DMI, 5);
+}
+
+fn on(d: &mut D) -> Result<(), DbgError> {
+    d.dmi_write(addr::DMCONTROL, 1)
+}
+
+/// Examine, select hart 0 and halt it.
+fn pre(d: &mut D) -> Result<(), DbgError> {
+    d.examine()?;
+    d.select_hart(0)?;
+    d.halt()
+}
+
+/// System bus: dmactive, one sbcs read (the checker learns the supported sizes), then an sbcs write.
+fn sb_pre(d: &mut D, sbcs: u32) -> Result<(), DbgError> {
+    on(d)?;
+    d.dmi_read(addr::SBCS)?;
+    d.dmi_write(addr::SBCS, sbcs)
+}
+
+fn same(what: &str, got: u32, want: u32) -> Result<(), DbgError> {
+    if got == want { Ok(()) } else { Err(DbgError::Check(format!("{what}: read {got:#x}, expected {want:#x}"))) }
 }
 
 /// The scripts a testbench can select (`+RV_SCRIPT=`): the scenarios of `riscv_debug::scenario` and defective-debugger stimulus.
@@ -165,8 +202,185 @@ fn run_script(name: &str, d: &mut D, o: &Opts) -> Result<(), DbgError> {
             d.j.ir_scan(ir::DMI, 5);
             Ok(())
         }
-        // locked DM (an SV DM with authentication would unlock with the key)
+        // locked DM: the SV DM with AUTH_KEY set stays locked until the key is written to authdata
         "locked" => scenario::locked(d, o.auth_key.unwrap_or(0)),
+        // clean program buffer / abstractauto script (the program buffer words are registers: they read back, words beyond progbufsize read 0,
+        // an abstractauto bit on a program buffer word re-executes the last command)
+        "progbuf" => {
+            let i = d.examine()?;
+            d.select_hart(0)?;
+            d.halt()?;
+            for k in 0..i.progbufsize {
+                d.dmi_write(addr::PROGBUF0 + k, 0x0010_0073 + k)?;
+                same("progbuf", d.dmi_read(addr::PROGBUF0 + k)?, 0x0010_0073 + k)?;
+            }
+            same("beyond progbufsize", d.dmi_read(addr::PROGBUF0 + i.progbufsize)?, 0)?;
+            d.run_command(cmd::access_register(2, false, false, true, false, REGNO_GPR0 + 5))?;
+            d.dmi_write(addr::ABSTRACTAUTO, 1 << 16)?;
+            same("abstractauto", d.dmi_read(addr::ABSTRACTAUTO)?, 1 << 16)?;
+            d.dmi_read(addr::PROGBUF0)?; // re-executes the command
+            d.wait_cmd()?;
+            d.dmi_write(addr::ABSTRACTAUTO, 0)?;
+            same("abstractauto off", d.dmi_read(addr::ABSTRACTAUTO)?, 0)
+        }
+        // ---- one-step negatives for the rules that had only Rust negatives (mirroring crates/riscv-debug/tests/negatives.rs)
+        // RVD-D5: a busy answer is sticky (needs -G DMI_LAT=100 -G DTM_IDLE=7: the request is still outstanding at the next scan)
+        "d5" => {
+            d.dtm_reset();
+            rdtmcs(d, 0);
+            rdmi(d);
+            raw(d, 1, addr::DMSTATUS, 0);
+            for _ in 0..3 {
+                raw(d, 0, 0, 0);
+            }
+            Ok(())
+        }
+        // RVD-D6: a nop scan after a completed nop scan does not answer busy
+        "d6" => {
+            d.dtm_reset();
+            rdtmcs(d, 0);
+            rdmi(d);
+            raw(d, 1, addr::DMSTATUS, 0);
+            d.j.idle(20);
+            raw(d, 0, 0, 0);
+            raw(d, 0, 0, 0);
+            Ok(())
+        }
+        // RVD-D7: a dmi scan never returns op 1
+        "d7" => {
+            d.dtm_reset();
+            rdtmcs(d, 0);
+            rdmi(d);
+            raw(d, 1, addr::DMSTATUS, 0);
+            d.j.idle(20);
+            raw(d, 0, 0, 0);
+            Ok(())
+        }
+        // RVD-D8: a busy answer when the advertised idle cycles were spent (needs -G DMI_LAT=100 -G DTM_IDLE=7)
+        "d8" => {
+            d.dtm_reset();
+            rdtmcs(d, 0);
+            rdmi(d);
+            raw(d, 1, addr::DMSTATUS, 0);
+            raw(d, 0, 0, 0);
+            Ok(())
+        }
+        // RVD-D9: dmireset clears dmistat
+        "d9" => {
+            d.dtm_reset();
+            rdtmcs(d, 0);
+            rdmi(d);
+            raw(d, 1, addr::DMSTATUS, 0);
+            raw(d, 0, 0, 0);
+            rdtmcs(d, Dtmcs::DMIRESET);
+            rdtmcs(d, 0);
+            Ok(())
+        }
+        // RVD-D10: dtmcs.dmistat equals the sticky status of the last dmi scan
+        "d10" => {
+            d.dtm_reset();
+            rdtmcs(d, 0);
+            rdmi(d);
+            raw(d, 1, addr::DMSTATUS, 0);
+            raw(d, 0, 0, 0);
+            rdtmcs(d, 0);
+            Ok(())
+        }
+        // RVD-D12: a 4-bit instruction register scan
+        "d12" => {
+            d.dtm_reset();
+            d.j.ir_scan(0x3, 4);
+            Ok(())
+        }
+        // RVD-M2 / M6: dmstatus reserved bits, impebreak
+        "m2" => {
+            on(d)?;
+            d.status().map(|_| ())
+        }
+        "m6" => {
+            on(d)?;
+            d.dmi_read(addr::ABSTRACTCS)?;
+            d.status().map(|_| ())
+        }
+        // RVD-M3 / M5: dmstatus consistency and resumeack (the selected hart halts, then resumes)
+        "pre" => pre(d),
+        "m5" => {
+            pre(d)?;
+            d.resume()
+        }
+        // RVD-M7: a locked DM reads 0
+        "m7" => {
+            d.examine()?;
+            d.dmi_read(addr::DATA0).map(|_| ())
+        }
+        // RVD-M9: hartsel reads back only bits that were written
+        "m9" => {
+            d.dmi_write(addr::DMCONTROL, DmControl { hartsel: 1, dmactive: true, ..DmControl::default() }.pack())?;
+            d.dmi_read(addr::DMCONTROL).map(|_| ())
+        }
+        // RVD-M12: hawindow reads back only bits that were written
+        "m12" => {
+            on(d)?;
+            d.dmi_write(addr::HAWINDOWSEL, 0)?;
+            d.dmi_write(addr::HAWINDOW, 0b10)?;
+            d.dmi_read(addr::HAWINDOW).map(|_| ())
+        }
+        // RVD-A2: a failing command does not overwrite cmderr
+        "a2" => {
+            pre(d)?;
+            d.raw_command(7 << 24)?;
+            d.raw_command(cmd::access_register(2, false, false, true, false, 0x1040)).map(|_| ())
+        }
+        // RVD-A3: a data0 write while a command executes sets cmderr 1 (needs -G CMD_LAT=3000)
+        "a3" => {
+            pre(d)?;
+            d.dmi_write(addr::DATA0, 0x77)?;
+            d.dmi_write(addr::COMMAND, cmd::access_register(2, false, false, true, true, REGNO_GPR0 + 9))?;
+            d.dmi_write(addr::DATA0, 0x99)
+        }
+        // RVD-A5: a reserved aarsize
+        "a5" => {
+            pre(d)?;
+            d.raw_command(cmd::access_register(5, false, false, true, false, REGNO_GPR0 + 5)).map(|_| ())
+        }
+        // RVD-A6: a register number that does not exist
+        "a6" => {
+            pre(d)?;
+            d.raw_command(cmd::access_register(2, false, false, true, false, 0x1040)).map(|_| ())
+        }
+        // RVD-A8: a command that stays busy (the checker's limit is -G CMD_LIMIT_PS=50000000)
+        "a8" => {
+            pre(d)?;
+            d.run_command(cmd::access_register(2, false, false, true, false, REGNO_GPR0 + 5))
+        }
+        // RVD-A9: an access to data0 with abstractauto bit 0 set executes the command again
+        "a9" => {
+            pre(d)?;
+            d.dmi_read(addr::ABSTRACTCS)?;
+            d.dmi_write(addr::ABSTRACTAUTO, 1)?;
+            d.dmi_read(addr::ABSTRACTAUTO)?;
+            d.run_command(cmd::access_register(2, false, false, true, false, REGNO_GPR0 + 5))?;
+            d.dmi_read(addr::DATA0).map(|_| ())
+        }
+        // RVD-S1: sbcs fields
+        "s1" => {
+            on(d)?;
+            d.dmi_read(addr::SBCS).map(|_| ())
+        }
+        // RVD-S2: a bus access request while the bus is busy sets sbbusyerror (needs -G SB_LAT=3000)
+        "s2" => {
+            sb_pre(d, Sbcs::write_value(false, 2, false, false, false))?;
+            d.dmi_write(addr::SBADDRESS0, RAM + 0x1000)?;
+            d.dmi_write(addr::SBDATA0, 0xb0b0)?;
+            d.dmi_write(addr::SBADDRESS0, RAM + 0x1004)
+        }
+        // RVD-S4: no bus access starts while sberror is set
+        "s4" => {
+            sb_pre(d, Sbcs::write_value(false, 2, false, false, false))?;
+            d.dmi_write(addr::SBADDRESS0, 0x1000_0000)?;
+            d.dmi_write(addr::SBDATA0, 1)?;
+            d.dmi_write(addr::SBDATA0, 2)
+        }
         other => Err(DbgError::Check(format!("unknown script `{other}`"))),
     }
 }
@@ -341,10 +555,10 @@ pub struct RvDbgMonitor {
     o_viol: usize,
 }
 
-const NAMES: [&str; 39] = [
+const NAMES: [&str; 40] = [
     "rst_n", "tck", "tms", "tdi", "tdo", "dmi_valid", "dmi_write", "dmi_addr", "dmi_wdata", "dmi_rdata", "p_cmd_busy", "p_cmd_starts", "p_sb_busy",
     "p_sb_accesses", "p_cmderr", "p_sberror", "p_sbbusyerror", "p_sbaddr", "p_halted", "p_resumeack", "p_havereset", "p_available", "p_hartsel", "p_hasel",
-    "p_hamask", "p_dmactive", "ev_halt", "ev_resume", "h_reason", "h_dcsr", "h_dpc", "h_pc", "h_instret", "sb_ev", "sb_ev_write", "sb_ev_ok", "sb_ev_addr",
+    "p_hamask", "p_dmactive", "p_authenticated", "ev_halt", "ev_resume", "h_reason", "h_dcsr", "h_dpc", "h_pc", "h_instret", "sb_ev", "sb_ev_write", "sb_ev_ok", "sb_ev_addr",
     "sb_ev_data", "sb_ev_size",
 ];
 
@@ -375,19 +589,20 @@ mod p {
     pub const HASEL: usize = 23;
     pub const HAMASK: usize = 24;
     pub const DMACTIVE: usize = 25;
-    pub const EV_HALT: usize = 26;
-    pub const EV_RESUME: usize = 27;
-    pub const REASON: usize = 28;
-    pub const DCSR: usize = 29;
-    pub const DPC: usize = 30;
-    pub const PC: usize = 31;
-    pub const INSTRET: usize = 32;
-    pub const SB_EV: usize = 33;
-    pub const SB_EV_WRITE: usize = 34;
-    pub const SB_EV_OK: usize = 35;
-    pub const SB_EV_ADDR: usize = 36;
-    pub const SB_EV_DATA: usize = 37;
-    pub const SB_EV_SIZE: usize = 38;
+    pub const AUTH: usize = 26;
+    pub const EV_HALT: usize = 27;
+    pub const EV_RESUME: usize = 28;
+    pub const REASON: usize = 29;
+    pub const DCSR: usize = 30;
+    pub const DPC: usize = 31;
+    pub const PC: usize = 32;
+    pub const INSTRET: usize = 33;
+    pub const SB_EV: usize = 34;
+    pub const SB_EV_WRITE: usize = 35;
+    pub const SB_EV_OK: usize = 36;
+    pub const SB_EV_ADDR: usize = 37;
+    pub const SB_EV_DATA: usize = 38;
+    pub const SB_EV_SIZE: usize = 39;
 }
 
 impl RvDbgMonitor {
@@ -415,7 +630,7 @@ impl RvDbgMonitor {
             hasel: b(p::HASEL),
             hamask: self.rd(io, p::HAMASK),
             dmactive: b(p::DMACTIVE),
-            authenticated: true,
+            authenticated: b(p::AUTH),
         }
     }
 

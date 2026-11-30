@@ -3,11 +3,16 @@
 // rv_dm: a RISC-V Debug Module (External Debug Support 0.13.2, chapter 3) for NH harts (rv_hart_stub), a 16 KiB RAM at 0x8000_0000 and a
 // system bus access block. DMI slave: a request is one clock of dmi_valid; the read data is combinational (same clock). It implements:
 //   dmcontrol (haltreq, resumereq, hartreset, ackhavereset, hasel, hartsel [HSL bits], setresethaltreq, clrresethaltreq, ndmreset,
-//   dmactive), dmstatus, hartinfo (0), haltsum0, hawindowsel / hawindow (one 32-bit window), abstractcs (datacount 2, progbufsize 0),
+//   dmactive), dmstatus, hartinfo (0), haltsum0, hawindowsel / hawindow (one 32-bit window: the hart array of NH <= 32 harts needs a single window, so
+//   hawindowsel has no implemented bits and reads 0), abstractcs (datacount 2, progbufsize PBS),
 //   command (Access Register on GPRs / dcsr / dpc / mscratch / misa / mhartid with aarsize 2 and aarpostincrement; Access Memory
-//   with aamsize 0..2 and aampostincrement; Quick Access and the program buffer are not implemented: cmderr 2), abstractauto (data0, data1),
-//   data0, data1, sbcs / sbaddress0 / sbdata0 (8, 16, 32 bit accesses, readonaddr, readondata, autoincrement, sberror, sbbusyerror).
-// Not implemented (reads 0, writes ignored): program buffer, authentication (always authenticated), confstrptr, nextdm, haltsum1-3.
+//   with aamsize 0..2 and aampostincrement; Quick Access and the execution of the program buffer (postexec) are not implemented:
+//   cmderr 2), abstractauto (data0, data1 and the PBS program buffer words), data0, data1, progbuf0 .. progbuf(PBS-1) (registers: they
+//   read back, are guarded by the busy error and trigger abstractauto; impebreak is 1 when PBS is 1), authentication (AUTH_KEY != 0:
+//   the DM is locked until the key is written to authdata; a locked DM reads 0 except dmstatus, dmcontrol.dmactive and authdata and
+//   ignores every write except dmcontrol.dmactive and authdata; authbusy for 4 clocks after a write of authdata),
+//   sbcs / sbaddress0 / sbdata0 (8, 16, 32 bit accesses, readonaddr, readondata, autoincrement, sberror, sbbusyerror).
+// Not implemented (reads 0, writes ignored): confstrptr, nextdm, haltsum1-3.
 // Timing: an abstract command executes CMD_LAT clocks after it is accepted, a system bus access SB_LAT clocks; a halted hart resumes one
 // clock after resumereq. The state a checker needs (the "probe": cmderr, busy, halted harts, bus access counters, selection) and the
 // events (hart halt / resume strobes, system bus accesses) are exported.
@@ -22,12 +27,22 @@
 //   20 haltreq reads back (M10)    21 register 0x7f reads 0xdead (M11)        22 xdebugver 0 in Debug Mode (C5)
 //   23 halt-on-reset ignored (R6)  24 resumereq ignored (R2)                  25 sbdata0 write goes to sbaddress + 4 (S7)
 //   26 sbreadondata ignored (S8)   27 dmactive = 0 keeps data0 and cmderr (M8)
+//   28 a failing command overwrites a non-zero cmderr (A2)                    29 a data0 write while busy sets no cmderr (A3)
+//   30 aarsize 5 accepted (A5)     31 a transfer to a register that does not exist is accepted (A6)
+//   32 a started command never completes (A8)    33 an access to data0 does not trigger abstractauto (A9)
+//   34 sbcs.sbversion 5 (S1)       35 a bus access request while busy sets no sbbusyerror (S2)
+//   36 a bus access starts while sberror is set (S4)   37 dmstatus reserved bit 21 reads 1 (M2)
+//   38 dmstatus.anyhalted reads 0 while allhalted is 1 (M3)    39 dmstatus.{all,any}resumeack read 0 (M5)
+//   40 impebreak reads 0 although PBS is 1 (M6)   41 a locked DM reads data0 | 0xa5a5 (M7)
+//   42 dmcontrol.hartsel reads back a bit that was not written (M9)   43 hawindow reads bit 31 set (M12)
 
 module rv_dm #(
   parameter int NH = 2,
   parameter int HSL = 2,
   parameter int CMD_LAT = 2,
-  parameter int SB_LAT = 2
+  parameter int SB_LAT = 2,
+  parameter int PBS = 0,
+  parameter logic [31:0] AUTH_KEY = 32'd0
 ) (
   input  logic        clk,
   input  logic        rst_n,
@@ -54,6 +69,7 @@ module rv_dm #(
   output logic        p_hasel,
   output logic [NH-1:0] p_hamask,
   output logic        p_dmactive,
+  output logic        p_authenticated,
   // hart events and state
   output logic [NH-1:0] ev_halt,
   output logic [NH-1:0] ev_resume,
@@ -72,14 +88,18 @@ module rv_dm #(
 );
   localparam logic [6:0] A_DATA0 = 7'h04, A_DATA1 = 7'h05, A_DMCONTROL = 7'h10, A_DMSTATUS = 7'h11, A_HARTINFO = 7'h12,
                          A_HAWINDOWSEL = 7'h14, A_HAWINDOW = 7'h15, A_ABSTRACTCS = 7'h16, A_COMMAND = 7'h17, A_ABSTRACTAUTO = 7'h18,
-                         A_SBCS = 7'h38, A_SBADDRESS0 = 7'h39, A_SBDATA0 = 7'h3c, A_HALTSUM0 = 7'h40;
+                         A_AUTHDATA = 7'h30, A_SBCS = 7'h38, A_SBADDRESS0 = 7'h39, A_SBDATA0 = 7'h3c, A_HALTSUM0 = 7'h40;
   localparam logic [31:0] RAM_BASE = 32'h8000_0000;
+  localparam logic [31:0] AA_MASK = 32'h3 | (((32'd1 << PBS) - 32'd1) << 16);
 
   // ------------------------------------------------------------------------------------------------------------ state
   logic dmactive, hasel, hartreset_q, ndmreset_q;
   logic [19:0] hartsel;
   logic [NH-1:0] hamask, haltreq, rhr, hartreset_set, resume_pulse;
   logic [31:0] data0, data1, last_cmd, aauto;
+  logic [31:0] progbuf [0:15];
+  logic authenticated, auth_pending;
+  logic [2:0] auth_cnt;
   logic [2:0] cmderr;
   logic ex_busy;
   logic [31:0] ex_cmd;
@@ -169,9 +189,15 @@ module rv_dm #(
     dmstatus[10] = c_run > 0;
     dmstatus[9] = n_mem > 0 && c_halt == n_mem;
     dmstatus[8] = c_halt > 0;
-    dmstatus[7] = 1'b1;
+    dmstatus[22] = (PBS == 1) && (fault != 6'd40);
+    dmstatus[7] = authenticated;
+    dmstatus[6] = auth_cnt != 3'd0;
     dmstatus[5] = 1'b1;
     dmstatus[3:0] = (fault == 6'd14) ? 4'd0 : 4'd2;
+    if (fault == 6'd37) dmstatus[21] = 1'b1;
+    if (fault == 6'd38) dmstatus[8] = 1'b0;
+    if (fault == 6'd39) dmstatus[17:16] = 2'b00;
+    if (!authenticated) dmstatus = dmstatus & 32'hcf;
   end
 
   // ------------------------------------------------------------------------------------------------------- register read
@@ -182,9 +208,9 @@ module rv_dm #(
     if (fault == 6'd13) haltsum0 = ~haltsum0;
   end
   logic [31:0] sbcs;
-  assign sbcs = {3'd1, 6'd0, sbbusyerror, sb_busy, sb_readonaddr, sb_access, sb_autoinc, sb_readondata, sberror, 7'd32, 5'b00111};
+  assign sbcs = {(fault == 6'd34) ? 3'd5 : 3'd1, 6'd0, sbbusyerror, sb_busy, sb_readonaddr, sb_access, sb_autoinc, sb_readondata, sberror, 7'd32, 5'b00111};
   logic [31:0] abstractcs;
-  assign abstractcs = {3'd0, 5'd0, 11'd0, ex_busy, 1'b0, cmderr, 4'd0, (fault == 6'd15) ? 4'd13 : 4'd2};
+  assign abstractcs = {3'd0, 5'(PBS), 11'd0, ex_busy, 1'b0, cmderr, 4'd0, (fault == 6'd15) ? 4'd13 : 4'd2};
 
   always_comb begin
     dmi_rdata = 32'd0;
@@ -194,7 +220,7 @@ module rv_dm #(
       A_DMCONTROL: begin
         dmi_rdata[29] = hartreset_q;
         dmi_rdata[26] = hasel;
-        dmi_rdata[25:16] = hartsel[9:0];
+        dmi_rdata[25:16] = hartsel[9:0] | ((fault == 6'd42) ? 10'h4 : 10'h0);
         dmi_rdata[15:6] = hartsel[19:10];
         dmi_rdata[1] = ndmreset_q;
         dmi_rdata[0] = dmactive;
@@ -202,7 +228,7 @@ module rv_dm #(
       end
       A_DMSTATUS: dmi_rdata = dmstatus;
       A_HAWINDOWSEL: dmi_rdata = 32'd0;
-      A_HAWINDOW: dmi_rdata = {{(32-NH){1'b0}}, hamask};
+      A_HAWINDOW: dmi_rdata = {{(32-NH){1'b0}}, hamask} | ((fault == 6'd43) ? 32'h8000_0000 : 32'd0);
       A_ABSTRACTCS: dmi_rdata = abstractcs;
       A_ABSTRACTAUTO: dmi_rdata = aauto;
       A_SBCS: dmi_rdata = sbcs;
@@ -210,14 +236,28 @@ module rv_dm #(
       A_SBDATA0: dmi_rdata = sbdata0;
       A_HALTSUM0: dmi_rdata = haltsum0;
       7'h7f: dmi_rdata = (fault == 6'd21) ? 32'hdead : 32'd0;
-      default: dmi_rdata = 32'd0;
+      default: begin
+        dmi_rdata = 32'd0;
+        if (dmi_addr[6:4] == 3'b010 && 32'(dmi_addr[3:0]) < 32'(PBS)) dmi_rdata = progbuf[dmi_addr[3:0]];
+      end
     endcase
+    // a locked DM reads 0 except dmstatus (version, authenticated, authbusy), dmcontrol.dmactive and authdata (spec 3.11)
+    if (!authenticated) begin
+      case (dmi_addr)
+        A_DMSTATUS: ;
+        A_DMCONTROL: dmi_rdata = {31'd0, dmactive};
+        A_DATA0: dmi_rdata = (fault == 6'd41) ? (data0 | 32'ha5a5) : 32'd0;
+        default: dmi_rdata = 32'd0;
+      endcase
+    end
   end
 
   // --------------------------------------------------------------------------------------------- command start decision
   // the command a write to `command` or an autoexec access would start, and its validation (spec 3.6)
   wire is_cmd_wr = dmi_valid && dmi_write && dmi_addr == A_COMMAND;
-  wire is_auto = dmi_valid && ((dmi_addr == A_DATA0 && aauto[0]) || (dmi_addr == A_DATA1 && aauto[1]));
+  wire pb_hit = dmi_addr[6:4] == 3'b010 && 32'(dmi_addr[3:0]) < 32'(PBS);
+  wire is_auto = dmi_valid && ((dmi_addr == A_DATA0 && aauto[0] && fault != 6'd33) || (dmi_addr == A_DATA1 && aauto[1]) ||
+                               (pb_hit && aauto[16 + int'(dmi_addr[3:0])]));
   wire [31:0] cmd_w = is_cmd_wr ? dmi_wdata : last_cmd;
   wire [7:0] ctype = cmd_w[31:24];
   wire [2:0] c_size = cmd_w[22:20];
@@ -230,9 +270,9 @@ module rv_dm #(
     case (ctype)
       8'd0: begin
         if (cmd_w[23] || cmd_w[18]) cmd_err = 3'd2;
-        else if (c_transfer && c_size != 3'd2) cmd_err = 3'd2;
+        else if (c_transfer && c_size != 3'd2 && !(fault == 6'd30 && c_size == 3'd5)) cmd_err = 3'd2;
         else if (!sel_state_ok_h[0]) cmd_err = 3'd4;
-        else if (c_transfer && !(c_regno >= 16'h1000 && c_regno <= 16'h101f) && !acc_ok_h[hartsel[0]]) cmd_err = 3'd3;
+        else if (fault != 6'd31 && c_transfer && !(c_regno >= 16'h1000 && c_regno <= 16'h101f) && !acc_ok_h[hartsel[0]]) cmd_err = 3'd3;
       end
       8'd2: begin
         if (cmd_w[23] || c_size > 3'd2) cmd_err = 3'd2;
@@ -281,6 +321,8 @@ module rv_dm #(
       dmactive <= 1'b0; hasel <= 1'b0; hartreset_q <= 1'b0; ndmreset_q <= 1'b0; hartsel <= 20'd0;
       hamask <= '0; haltreq <= '0; rhr <= '0; hartreset_set <= '0; resume_pulse <= '0; havereset <= '0;
       data0 <= 32'd0; data1 <= 32'd0; last_cmd <= 32'd0; aauto <= 32'd0; cmderr <= 3'd0; ex_busy <= 1'b0; ex_cmd <= 32'd0;
+      for (int i = 0; i < 16; i++) progbuf[i] <= 32'd0;
+      authenticated <= (AUTH_KEY == 32'd0); auth_pending <= 1'b0; auth_cnt <= 3'd0;
       ex_wait <= 0; ex_hart <= 0; cmd_starts <= 32'd0;
       sb_readonaddr <= 1'b0; sb_autoinc <= 1'b0; sb_readondata <= 1'b0; sbbusyerror <= 1'b0; sb_busy <= 1'b0; sb_wr <= 1'b0; sb_inc <= 1'b0;
       sb_access <= 3'd2; sberror <= 3'd0; sbaddr <= 32'd0; sbdata0 <= 32'd0; sb_accesses <= 32'd0; sb_wait <= 0;
@@ -296,8 +338,12 @@ module rv_dm #(
             dmactive <= 1'b0; hasel <= 1'b0; hartsel <= 20'd0; hamask <= '0; haltreq <= '0; rhr <= '0;
             hartreset_q <= 1'b0; ndmreset_q <= 1'b0; aauto <= 32'd0; last_cmd <= 32'd0; ex_busy <= 1'b0;
             if (fault != 6'd27) begin data0 <= 32'd0; data1 <= 32'd0; cmderr <= 3'd0; end
+            for (int i = 0; i < 16; i++) progbuf[i] <= 32'd0;
+            authenticated <= (AUTH_KEY == 32'd0); auth_pending <= 1'b0; auth_cnt <= 3'd0;
             sb_readonaddr <= 1'b0; sb_autoinc <= 1'b0; sb_readondata <= 1'b0; sb_access <= 3'd2; sberror <= 3'd0; sbbusyerror <= 1'b0;
             sbaddr <= 32'd0; sbdata0 <= 32'd0; sb_busy <= 1'b0;
+          end else if (!authenticated) begin
+            dmactive <= 1'b1;   // a locked DM only implements dmactive
           end else begin
             dmactive <= 1'b1;
             hartsel_n = ({10'd0, dmi_wdata[15:6]} << 10 | {10'd0, dmi_wdata[25:16]}) & ((20'd1 << HSL) - 20'd1);
@@ -322,11 +368,14 @@ module rv_dm #(
             if (dmi_wdata[1] && !ndmreset_q && fault != 6'd12) havereset <= '1;
             ndmreset_q <= dmi_wdata[1];
           end
-        end else if (dmactive) begin
+        end else if (dmi_write && dmi_addr == A_AUTHDATA) begin
+          // authentication: a write of the key unlocks the DM after 4 clocks (authbusy meanwhile); a wrong key leaves it locked
+          if (auth_cnt == 3'd0 && AUTH_KEY != 32'd0) begin auth_cnt <= 3'd4; auth_pending <= (dmi_wdata == AUTH_KEY); end
+        end else if (dmactive && authenticated) begin
           if (dmi_write) begin
             case (dmi_addr)
               A_DATA0: begin
-                if (ex_busy) begin if (cmderr == 0) cmderr <= 3'd1; end
+                if (ex_busy) begin if (cmderr == 0 && fault != 6'd29) cmderr <= 3'd1; end
                 else if (fault != 6'd9) data0 <= dmi_wdata;
               end
               A_DATA1: begin
@@ -340,7 +389,7 @@ module rv_dm #(
               end
               A_ABSTRACTAUTO: begin
                 if (ex_busy) begin if (cmderr == 0) cmderr <= 3'd1; end
-                else aauto <= dmi_wdata & 32'h3;
+                else aauto <= dmi_wdata & AA_MASK;
               end
               A_SBCS: if (!sb_busy) begin
                 sb_readonaddr <= dmi_wdata[20]; sb_access <= dmi_wdata[19:17]; sb_autoinc <= dmi_wdata[16]; sb_readondata <= dmi_wdata[15];
@@ -348,7 +397,7 @@ module rv_dm #(
                 sberror <= sberror & ~dmi_wdata[14:12];
               end
               A_SBADDRESS0: begin
-                if (sb_busy) sbbusyerror <= 1'b1;
+                if (sb_busy) begin if (fault != 6'd35) sbbusyerror <= 1'b1; end
                 else begin
                   sbaddr <= dmi_wdata;
                   if (sberror == 0 && !sbbusyerror && sb_readonaddr && fault != 6'd17) begin
@@ -358,8 +407,8 @@ module rv_dm #(
                 end
               end
               A_SBDATA0: begin
-                if (sb_busy) sbbusyerror <= 1'b1;
-                else if (sberror == 0 && !sbbusyerror) begin
+                if (sb_busy) begin if (fault != 6'd35) sbbusyerror <= 1'b1; end
+                else if ((sberror == 0 && !sbbusyerror) || fault == 6'd36) begin
                   sbdata0 <= dmi_wdata;
                   if (sb_access > 3'd2 && !(fault == 6'd10 && sb_access == 3'd4)) sberror <= 3'd4;
                   else begin sb_busy <= 1'b1; sb_wr <= 1'b1; sb_inc <= sb_autoinc; sb_wait <= SB_LAT; end
@@ -367,6 +416,11 @@ module rv_dm #(
               end
               default: ;
             endcase
+            // program buffer words (registers): busy error while a command executes, otherwise stored when implemented
+            if (dmi_addr[6:4] == 3'b010) begin
+              if (ex_busy) begin if (cmderr == 0) cmderr <= 3'd1; end
+              else if (32'(dmi_addr[3:0]) < 32'(PBS)) progbuf[dmi_addr[3:0]] <= dmi_wdata;
+            end
           end else begin
             case (dmi_addr)
               A_DATA0, A_DATA1: if (ex_busy && cmderr == 0) cmderr <= 3'd1;
@@ -385,7 +439,7 @@ module rv_dm #(
           if (is_cmd_wr || (is_auto && !ex_busy)) begin
             if (ex_busy) begin
               if (cmderr == 0) cmderr <= 3'd1;
-            end else if (cmderr != 0 && fault != 6'd7) begin
+            end else if (cmderr != 0 && fault != 6'd7 && !(fault == 6'd28 && cmd_err != 0)) begin
               // ignored while cmderr is set
             end else begin
               last_cmd <= cmd_w;
@@ -401,7 +455,9 @@ module rv_dm #(
       // ----------------------------------------------------------------------------------------- command engine
       if (ex_busy) begin
         if (ex_wait > 0) ex_wait <= ex_wait - 1;
-        else begin
+        else if (fault == 6'd32) begin
+          // stuck: the command never completes
+        end else begin
           ex_busy <= 1'b0;
           case (ex_cmd[31:24])
             8'd0: begin
@@ -429,6 +485,10 @@ module rv_dm #(
             default: ;
           endcase
         end
+      end
+      if (auth_cnt != 3'd0) begin
+        auth_cnt <= auth_cnt - 3'd1;
+        if (auth_cnt == 3'd1 && auth_pending) begin authenticated <= 1'b1; auth_pending <= 1'b0; end
       end
       // ------------------------------------------------------------------------------------ system bus engine
       if (sb_busy) begin
@@ -483,4 +543,5 @@ module rv_dm #(
   assign p_hasel = hasel;
   assign p_hamask = hamask;
   assign p_dmactive = dmactive;
+  assign p_authenticated = authenticated;
 endmodule

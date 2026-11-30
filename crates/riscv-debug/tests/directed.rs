@@ -345,6 +345,19 @@ fn unsupported_size_conditions() {
     assert_eq!(data_write(0x04, 2, Probe { sb_busy: true, ..pr() }), []);
     assert_eq!(data_write(0x04, 2, Probe { sberror: 2, ..pr() }), []);
     assert_eq!(data_write(0x04, 2, performed), []);
+    // a supported size sets the expectation of the bus write (8 bytes at most), an unsupported one does not
+    let after_write = |mask: u32, access: u32, post: Probe, a: u64| {
+        run(move |c| {
+            learn_sbcs(c, mask);
+            w(c, addr::SBCS, access << 17);
+            sbw(c, addr::SBDATA0, 0x55, Probe { sbaddr: 0x100, ..pr() }, Probe { sbaddr: 0x100, ..post });
+            bus_write(c, a, 8, 0x55)
+        })
+    };
+    assert_eq!(after_write(0x10, 4, performed, 0x104), [Rule::SbWriteOnData]);
+    assert_eq!(after_write(0x10, 4, performed, 0x100), []);
+    assert_eq!(after_write(0x04, 1, Probe { sberror: 4, ..pr() }, 0x104), []);
+    assert_eq!(after_write(0x04, 1, Probe { sberror: 4, ..pr() }, 0x100), []);
     // without the sbcs read nothing is known about the sizes
     assert_eq!(run(|c| sbw(c, addr::SBDATA0, 0x55, pr(), performed)), []);
 }
@@ -930,7 +943,7 @@ fn abstractcs_fields_each_operand_alone() {
     assert_eq!(go(1 | 2 << 24), []);
     assert_eq!(go(12 | 2 << 24), []);
     assert_eq!(go(2 | 16 << 24), []); // progbufsize 16 is the largest
-    assert_eq!(go(2 | 0 << 24), []);
+    assert_eq!(go(2), []); // progbufsize 0
     assert_eq!(go(2 << 24), [Rule::AbstractcsFields]); // datacount 0
     assert_eq!(go(13 | 2 << 24), [Rule::AbstractcsFields]);
     assert_eq!(go(2 | 17 << 24), [Rule::AbstractcsFields]);

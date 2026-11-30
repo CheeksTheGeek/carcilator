@@ -150,8 +150,8 @@ pub struct Checker {
     resethalt: u64,
     resetting: u64,
     obls: Vec<Obl>,
-    cmd_start: Option<Ps>,
-    cmd_reported: bool,
+    /// The start of the command being executed and whether its overrun was reported already.
+    cmd_start: Option<(Ps, bool)>,
     resume_instret: [Option<(u64, bool)>; 64],
     halted_prev: u64,
     pub t: Ps,
@@ -196,7 +196,6 @@ impl Checker {
             resetting: 0,
             obls: Vec::new(),
             cmd_start: None,
-            cmd_reported: false,
             resume_instret: [None; 64],
             halted_prev: 0,
             t: 0,
@@ -468,8 +467,7 @@ impl Checker {
             self.v(Rule::SbErrorSticky, e.t, "sbbusyerror cleared without a write of 1".into());
         }
         if e.post.cmd_starts > e.pre.cmd_starts {
-            self.cmd_start = Some(e.t);
-            self.cmd_reported = false;
+            self.cmd_start = Some((e.t, false));
             self.data = [None; 12];
         }
     }
@@ -1009,11 +1007,10 @@ impl Checker {
         }
         self.obls = keep;
         if p.cmd_busy {
-            if let Some(s) = self.cmd_start
-                && !self.cmd_reported
+            if let Some((s, false)) = self.cmd_start
                 && t.saturating_sub(s) > self.cfg.cmd_limit
             {
-                self.cmd_reported = true;
+                self.cmd_start = Some((s, true));
                 self.v(Rule::CommandCompletes, t, format!("command still busy {} ps after it started", t - s));
             }
         } else {

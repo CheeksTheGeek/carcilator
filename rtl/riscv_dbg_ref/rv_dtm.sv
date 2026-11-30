@@ -17,11 +17,21 @@
 //   4  the data of a completed read is returned with bit 0 flipped (RVD-D13)
 //   5  a DMI write is acknowledged but never reaches the Debug Module (RVD-D14)
 //   6  dtmcs.abits reads 3 (RVD-D4)
+//   7  a busy status is not sticky: the scan after the busy answer returns op 0 again (RVD-D5)
+//   8  a nop scan after a nop scan answers busy (RVD-D6)
+//   9  a completed read answers the reserved op value 1 (RVD-D7)
+//   10 dtmcs.idle reads 0 although the DM needs time (RVD-D8; needs DMI_LAT > 0 to be busy at all)
+//   11 dmireset / dmihardreset do not clear the sticky status (RVD-D9)
+//   12 dtmcs.dmistat always reads 0 (RVD-D10)
+//   13 instruction code 0x12 (reserved, must select BYPASS) selects a 5-bit register (RVD-D11)
+// DMI_LAT (parameter): DM clocks the DTM waits between seeing a request and issuing it to the DM (0: none); with a latency of about
+// one scan the next scan finds the operation outstanding and the DTM answers busy (op 3).
 
 module rv_dtm #(
   parameter logic [31:0] IDCODE = 32'h15ee_d1ab,
   parameter int ABITS = 7,
-  parameter int IDLE = 1
+  parameter int IDLE = 1,
+  parameter int DMI_LAT = 0
 ) (
   input  logic        tck,
   input  logic        tms,
@@ -77,15 +87,15 @@ module rv_dtm #(
   logic [1:0] req_op;
   logic [ABITS-1:0] req_addr, last_addr;
   logic [31:0] req_data, rdata_q;
-  logic ack_tgl;
+  logic ack_tgl, last_nop;
   wire [31:0] idc = (fault == 4'd2) ? (IDCODE & 32'hffff_fffe) : IDCODE;
   wire busy_now = (req_tgl != ack_s2);
   logic [31:0] dtmcs_v;
   always_comb begin
     dtmcs_v = 32'd0;
     dtmcs_v[20] = (fault == 4'd3);
-    dtmcs_v[14:12] = 3'(IDLE);
-    dtmcs_v[11:10] = sticky;
+    dtmcs_v[14:12] = (fault == 4'd10) ? 3'd0 : 3'(IDLE);
+    dtmcs_v[11:10] = (fault == 4'd12) ? 2'd0 : sticky;
     dtmcs_v[9:4] = (fault == 4'd6) ? 6'd3 : 6'(ABITS);
     dtmcs_v[3:0] = 4'd1;
   end
@@ -105,6 +115,7 @@ module rv_dtm #(
       req_addr <= '0;
       req_data <= 32'd0;
       last_addr <= '0;
+      last_nop <= 1'b0;
     end else begin
       st <= nxt(st, tms);
       ack_s1 <= ack_tgl;
@@ -121,12 +132,21 @@ module rv_dtm #(
             dr_len <= 7'(DRW - 1);
             if (sticky != 2'd0) begin
               dr_sh <= {last_addr, 32'd0, sticky};
+              if (fault == 4'd7 && sticky == 2'd3) sticky <= 2'd0;
             end else if (busy_now) begin
               sticky <= 2'd3;
               dr_sh <= {last_addr, 32'd0, 2'd3};
+            end else if (fault == 4'd8 && last_nop) begin
+              sticky <= 2'd3;
+              dr_sh <= {last_addr, 32'd0, 2'd3};
+            end else if (fault == 4'd9) begin
+              dr_sh <= {last_addr, 32'd0, 2'd1};
             end else begin
               dr_sh <= {last_addr, (fault == 4'd4) ? (rdata_q ^ 32'd1) : rdata_q, 2'd0};
             end
+          end else if (fault == 4'd13 && ir == 5'h12) begin
+            dr_sh <= {{(DRW-5){1'b0}}, 5'b00101};
+            dr_len <= 7'd4;
           end else begin
             dr_sh <= '0;
             dr_len <= 7'd0;
@@ -135,8 +155,9 @@ module rv_dtm #(
         SHDR: dr_sh <= (dr_sh >> 1) | ({{(DRW-1){1'b0}}, tdi} << dr_len);
         UPDR: begin
           if (ir == IR_DTMCS) begin
-            if (dr_sh[16] || dr_sh[17]) sticky <= 2'd0;
+            if ((dr_sh[16] || dr_sh[17]) && fault != 4'd11) sticky <= 2'd0;
           end else if (ir == IR_DMI) begin
+            last_nop <= (dr_sh[1:0] == 2'd0);
             if (sticky == 2'd0 && !busy_now && (dr_sh[1:0] == 2'd1 || dr_sh[1:0] == 2'd2)) begin
               req_op <= dr_sh[1:0];
               req_addr <= dr_sh[ABITS+33:34];
@@ -179,7 +200,8 @@ module rv_dtm #(
   assign tdo_oe = oe_f;
 
   // DM clock domain: a toggle of req_tgl is a request; answer with a toggle of ack_tgl after the access
-  logic rq_s1, rq_s2, rq_seen;
+  logic rq_s1, rq_s2, rq_seen, lat_run;
+  int lat;
   assign dmi_write = (req_op == 2'd2);
   assign dmi_addr = req_addr;
   assign dmi_wdata = req_data;
@@ -191,6 +213,8 @@ module rv_dtm #(
       dmi_valid <= 1'b0;
       ack_tgl <= 1'b0;
       rdata_q <= 32'd0;
+      lat_run <= 1'b0;
+      lat <= 0;
     end else begin
       rq_s1 <= req_tgl;
       rq_s2 <= rq_s1;
@@ -199,10 +223,22 @@ module rv_dtm #(
         // the access happens at this edge (rdata is combinational): capture the data and acknowledge
         if (!dmi_write) rdata_q <= dmi_rdata;
         ack_tgl <= ~ack_tgl;
+      end else if (lat_run) begin
+        // DMI_LAT clocks between the request and its issue to the DM
+        if (lat <= 1) begin
+          lat_run <= 1'b0;
+          dmi_valid <= !(fault == 4'd5 && req_op == 2'd2);
+          if (fault == 4'd5 && req_op == 2'd2) ack_tgl <= ~ack_tgl;
+        end else lat <= lat - 1;
       end else if (rq_s2 != rq_seen) begin
         rq_seen <= rq_s2;
-        dmi_valid <= !(fault == 4'd5 && req_op == 2'd2);
-        if (fault == 4'd5 && req_op == 2'd2) ack_tgl <= ~ack_tgl;
+        if (DMI_LAT > 0) begin
+          lat_run <= 1'b1;
+          lat <= DMI_LAT;
+        end else begin
+          dmi_valid <= !(fault == 4'd5 && req_op == 2'd2);
+          if (fault == 4'd5 && req_op == 2'd2) ack_tgl <= ~ack_tgl;
+        end
       end
     end
   end

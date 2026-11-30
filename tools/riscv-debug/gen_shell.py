@@ -21,7 +21,7 @@ HOST = ('RvDbgHost', False,
 MON_IN = [('rst_n', 1), ('tck', 1), ('tms', 1), ('tdi', 1), ('tdo', 1), ('dmi_valid', 1), ('dmi_write', 1), ('dmi_addr', 7), ('dmi_wdata', 32), ('dmi_rdata', 32),
           ('p_cmd_busy', 1), ('p_cmd_starts', 32), ('p_sb_busy', 1), ('p_sb_accesses', 32), ('p_cmderr', 3), ('p_sberror', 3), ('p_sbbusyerror', 1),
           ('p_sbaddr', 32), ('p_halted', NH), ('p_resumeack', NH), ('p_havereset', NH), ('p_available', NH), ('p_hartsel', 20), ('p_hasel', 1),
-          ('p_hamask', NH), ('p_dmactive', 1), ('ev_halt', NH), ('ev_resume', NH), ('h_reason', 3 * NH), ('h_dcsr', 32 * NH), ('h_dpc', 32 * NH),
+          ('p_hamask', NH), ('p_dmactive', 1), ('p_authenticated', 1), ('ev_halt', NH), ('ev_resume', NH), ('h_reason', 3 * NH), ('h_dcsr', 32 * NH), ('h_dpc', 32 * NH),
           ('h_pc', 32 * NH), ('h_instret', 32 * NH), ('sb_ev', 1), ('sb_ev_write', 1), ('sb_ev_ok', 1), ('sb_ev_addr', 32), ('sb_ev_data', 32),
           ('sb_ev_size', 4)]
 MON = ('RvDbgMonitor', True,

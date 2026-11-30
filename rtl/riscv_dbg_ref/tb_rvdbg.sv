@@ -5,7 +5,10 @@
 //   +RV_SCRIPT=name   full (default) basic errors run harts registers busy h1 h2 h3 h4 r3 dtm bypass
 //   +FAULT=n          RTL fault of rv_dm / rv_hart_stub (list in rv_dm.sv)
 //   +DTM_FAULT=n      RTL fault of rv_dtm (list in rv_dtm.sv)
-// Parameters: CMD_LAT / SB_LAT (clocks of an abstract command / bus access: 3000 makes "busy" observable, scripts h3 and busy).
+// Parameters: CMD_LAT / SB_LAT (clocks of an abstract command / bus access: 3000 makes "busy" observable, scripts h3 and busy),
+//   DMI_LAT / DTM_IDLE (DM clocks the DTM waits before issuing a request to the DM, and the dtmcs.idle it advertises: DMI_LAT = 25 makes
+//   a back-to-back dmi scan answer busy), PBS (program buffer words), AUTH_KEY (non-zero: the DM is locked until the key is written to
+//   authdata), CMD_LIMIT_PS (the checker's limit for a command to stay busy).
 // Output: "RVDBG E2E PASS" or "RVDBG E2E FAIL ..." (and one "RVDBG VIOLATION [..] <rule id> ..." line per rule violation).
 `timescale 1ps/1ps
 
@@ -14,6 +17,11 @@ module tb;
   parameter int SB_LAT = 2;
   parameter longint HALF_PS = 50000;
   parameter longint WATCH_US = 60000;
+  parameter int DMI_LAT = 0;
+  parameter int DTM_IDLE = 1;
+  parameter int PBS = 0;
+  parameter longint AUTH_KEY = 0;
+  parameter longint CMD_LIMIT_PS = 5000000000;
   localparam int NH = 2;
 
   logic clk = 1'b0;
@@ -39,17 +47,17 @@ module tb;
     if ($value$plusargs("DTM_FAULT=%d", fv)) dtm_fault = fv[3:0];
   end
 
-  rvdbg_host #(.HALF_PS(HALF_PS), .START_PS(3000000), .WAKE_PS(10000)) host
+  rvdbg_host #(.HALF_PS(HALF_PS), .START_PS(3000000), .WAKE_PS(10000), .AUTH_KEY(AUTH_KEY)) host
     (.wake(clk), .tdo(tdo), .tck(tck), .tms(tms), .tdi(tdi), .trst_n(drv_trst_n), .done(done), .fail(fail));
 
   wire dmi_valid, dmi_write;
   wire [6:0] dmi_addr;
   wire [31:0] dmi_wdata, dmi_rdata;
-  rv_dtm #(.ABITS(7), .IDLE(1)) dtm
+  rv_dtm #(.ABITS(7), .IDLE(DTM_IDLE), .DMI_LAT(DMI_LAT)) dtm
     (.tck(tck), .tms(tms), .tdi(tdi), .trst_n(trst_n), .tdo(tdo), .tdo_oe(tdo_oe), .clk(clk), .rst_n(rst_n),
      .dmi_valid(dmi_valid), .dmi_write(dmi_write), .dmi_addr(dmi_addr), .dmi_wdata(dmi_wdata), .dmi_rdata(dmi_rdata), .fault(dtm_fault));
 
-  wire p_cmd_busy, p_sb_busy, p_sbbusyerror, p_hasel, p_dmactive, sb_ev, sb_ev_write, sb_ev_ok;
+  wire p_cmd_busy, p_sb_busy, p_sbbusyerror, p_hasel, p_dmactive, p_authenticated, sb_ev, sb_ev_write, sb_ev_ok;
   wire [31:0] p_cmd_starts, p_sb_accesses, p_sbaddr, sb_ev_addr, sb_ev_data;
   wire [2:0] p_cmderr, p_sberror;
   wire [NH-1:0] p_halted, p_resumeack, p_havereset, p_available, p_hamask, ev_halt, ev_resume;
@@ -58,21 +66,22 @@ module tb;
   wire [NH*32-1:0] h_dcsr, h_dpc, h_pc, h_instret;
   wire [3:0] sb_ev_size;
 
-  rv_dm #(.NH(NH), .HSL(2), .CMD_LAT(CMD_LAT), .SB_LAT(SB_LAT)) dm
+  rv_dm #(.NH(NH), .HSL(2), .CMD_LAT(CMD_LAT), .SB_LAT(SB_LAT), .PBS(PBS), .AUTH_KEY(32'(AUTH_KEY))) dm
     (.clk(clk), .rst_n(rst_n), .dmi_valid(dmi_valid), .dmi_write(dmi_write), .dmi_addr(dmi_addr), .dmi_wdata(dmi_wdata), .dmi_rdata(dmi_rdata),
      .fault(fault), .p_cmd_busy(p_cmd_busy), .p_cmd_starts(p_cmd_starts), .p_sb_busy(p_sb_busy), .p_sb_accesses(p_sb_accesses),
      .p_cmderr(p_cmderr), .p_sberror(p_sberror), .p_sbbusyerror(p_sbbusyerror), .p_sbaddr(p_sbaddr), .p_halted(p_halted),
      .p_resumeack(p_resumeack), .p_havereset(p_havereset), .p_available(p_available), .p_hartsel(p_hartsel), .p_hasel(p_hasel),
-     .p_hamask(p_hamask), .p_dmactive(p_dmactive), .ev_halt(ev_halt), .ev_resume(ev_resume), .h_reason(h_reason), .h_dcsr(h_dcsr),
+     .p_hamask(p_hamask), .p_dmactive(p_dmactive), .p_authenticated(p_authenticated), .ev_halt(ev_halt), .ev_resume(ev_resume),
+     .h_reason(h_reason), .h_dcsr(h_dcsr),
      .h_dpc(h_dpc), .h_pc(h_pc), .h_instret(h_instret), .sb_ev(sb_ev), .sb_ev_write(sb_ev_write), .sb_ev_ok(sb_ev_ok),
      .sb_ev_addr(sb_ev_addr), .sb_ev_data(sb_ev_data), .sb_ev_size(sb_ev_size));
 
-  rvdbg_monitor #(.NH(NH), .RESP_LIMIT_PS(100000000), .CMD_LIMIT_PS(5000000000)) mon
+  rvdbg_monitor #(.NH(NH), .RESP_LIMIT_PS(100000000), .CMD_LIMIT_PS(CMD_LIMIT_PS)) mon
     (.clk(clk), .rst_n(rst_n), .tck(tck), .tms(tms), .tdi(tdi), .tdo(tdo), .dmi_valid(dmi_valid), .dmi_write(dmi_write), .dmi_addr(dmi_addr),
      .dmi_wdata(dmi_wdata), .dmi_rdata(dmi_rdata), .p_cmd_busy(p_cmd_busy), .p_cmd_starts(p_cmd_starts), .p_sb_busy(p_sb_busy),
      .p_sb_accesses(p_sb_accesses), .p_cmderr(p_cmderr), .p_sberror(p_sberror), .p_sbbusyerror(p_sbbusyerror), .p_sbaddr(p_sbaddr),
      .p_halted(p_halted), .p_resumeack(p_resumeack), .p_havereset(p_havereset), .p_available(p_available), .p_hartsel(p_hartsel),
-     .p_hasel(p_hasel), .p_hamask(p_hamask), .p_dmactive(p_dmactive), .ev_halt(ev_halt), .ev_resume(ev_resume), .h_reason(h_reason),
+     .p_hasel(p_hasel), .p_hamask(p_hamask), .p_dmactive(p_dmactive), .p_authenticated(p_authenticated), .ev_halt(ev_halt), .ev_resume(ev_resume), .h_reason(h_reason),
      .h_dcsr(h_dcsr), .h_dpc(h_dpc), .h_pc(h_pc), .h_instret(h_instret), .sb_ev(sb_ev), .sb_ev_write(sb_ev_write), .sb_ev_ok(sb_ev_ok),
      .sb_ev_addr(sb_ev_addr), .sb_ev_data(sb_ev_data), .sb_ev_size(sb_ev_size), .viol(viol));
 

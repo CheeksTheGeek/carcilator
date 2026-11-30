@@ -139,6 +139,8 @@ module usb3_dev_pipe #(
   // Gen 2 symbol modes (scrambler handling of one symbol): scrambled, bypass, bypass + advance, TS symbol 14 / 15, last SYNC symbol (reseed), SKP seed symbols
   localparam integer M_DATA = 0, M_RAW = 1, M_RAWADV = 2, M_TS14 = 3, M_TS15 = 4, M_SYNCLAST = 5, M_SEED0 = 6, M_SEED1 = 7, M_SEED2 = 8;
   localparam [22:0] G2_SEED = 23'h1DBFBC, G2_SEED1 = 23'h0607BB;
+  // the last Compliance Mode pattern (7.5.5.1): a Gen 2 capable port runs CP0..CP16 (CP9..CP16 at 10 GT/s), a Gen 1 port CP0..CP8
+  localparam integer COMP_MAX = (NEG != 0 && CAP2 != 0) ? 16 : 8;
   localparam [10:0] LC_GO1 = 11'h201, LC_LPMA = 11'h380;
   localparam [10:0] LC_GOOD0 = 11'h000, LC_LCRD0 = 11'h080, LC_LRTY = 11'h100, LC_LBAD = 11'h180, LC_LAU = 11'h280, LC_LXU = 11'h300, LC_LUP = 11'h400;
 
@@ -165,6 +167,7 @@ module usb3_dev_pipe #(
   integer ts_consec, after_first, idle_consec;
   logic [7:0] ts_last_lf;
   logic       l_ctl;
+  logic       l_lock2b, l_txei1;   // Gen 2x2 loopback slave: lane 1 has its own block lock (7.5.11.2: per lane) and its own electrical idle
   logic       l_lock2;          // Gen 2 loopback slave: a block start was seen (retransmission starts on a block boundary)
   integer     l_blk_n;
   logic       pol0, pol1;   // lane polarity inversion found in Polling.RxEQ (6.4.2.1, 6.13.7: per lane): RxPolarity of lane 0 / lane 1
@@ -209,7 +212,7 @@ module usb3_dev_pipe #(
   integer nb_left, nb_inflight, nb_ack;           // NOTIFY_BURST: packets still to send, header packets sent and not yet acknowledged, the sequence number the next LGOOD must carry
   logic   nb_started;
   logic   ever_poll_ok, comp_ping, o_toz, to_hit, fault44_done;   // the first Polling.LFPS handshake after power-on succeeded; Ping.LFPS received; TxOnesZeros; a polling timer expired
-  integer comp_idx, comp_n, to_ph, n_timeouts;                 // Compliance Mode: current pattern CP0..CP8, cycles in it; polling timeout sequencing; timeouts taken
+  integer comp_idx, comp_n, comp_sc, comp_per, comp_rc, comp_nxt, to_ph, n_timeouts;                 // Compliance Mode: current pattern CP0..CP8, cycles in it; polling timeout sequencing; timeouts taken
   logic   plain_mode;                              // NEG: the partner is a SuperSpeed port (no SCD seen): ordinary Polling.LFPS bursts, then Polling.RxEQ at Gen 1 (7.5.4.3.2)
   integer plain_tx, neg_rxb, n_fallbacks;          // ordinary bursts sent, LFPS bursts received since Polling.LFPS began, SuperSpeed fallbacks taken (reported once)
   integer fault_poll_done;
@@ -2467,7 +2470,7 @@ module usb3_dev_pipe #(
     tx_linkfn = 0; tx_ts_bad = 0; tx_dpp_len = 0; tx_dpp_crc = 0; lcq_n = 0; ux_kind = 0; n_ts2 = 0;
     ev_hp = 0; ev_lc = 0; ev_dpp = 0; rx_dpp_end_ok = 0; ts_seen_any = 0; ts_consec = 0; first_seen = 0; after_first = 0; idle_consec = 0;
     lf_ph = 0; lf_tx_n = 0; lf_rx_n = 0; lf_rx_len = 0; lf_sent_at_first = 0; lf_rx_prev = 0; tseq_n = 0; ux_exit_len = 0; ux_t = 0; lfps_now = 0;
-    ever_poll_ok = 0; comp_ping = 0; o_toz = 0; to_hit = 0; fault44_done = 0; comp_idx = 0; comp_n = 0; to_ph = 0; n_timeouts = 0; tx_ones_zeros = 1'b0;
+    ever_poll_ok = 0; comp_ping = 0; o_toz = 0; to_hit = 0; fault44_done = 0; comp_idx = 0; comp_n = 0; comp_sc = 0; comp_per = 0; comp_rc = 0; comp_nxt = 0; to_ph = 0; n_timeouts = 0; tx_ones_zeros = 1'b0; l_lock2b = 0; l_txei1 = 1;
     tx_seq = 0; rx_seq = 0; nb_inflight = 0; nb_left = 0; nb_ack = 0; nb_started = 0; plain_mode = 0; plain_tx = 0; neg_rxb = 0; n_fallbacks = 0; fault_poll_done = 0; out_seq = 0; out_valid = 0; out_has_dpp = 0; out_resent = 0; out_taken = 0; need_tx = 0; dpp_follow = 0; tx_pend = 0;
     ncred = 4; remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
@@ -2553,7 +2556,7 @@ module usb3_dev_pipe #(
       n_timeouts = n_timeouts + 1;
       u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE; pd_wait = 0; rate_wait = 0; warm_ph = 0; to_ph = 0;
       if ((st == S_POLL_LFPS || st == S_PNEG) && !ever_poll_ok && !g2) begin
-        st = S_COMP; t_st = cyc; comp_idx = 0; comp_n = 0; comp_ping = 0; t_lfsr = 16'hffff; sg_h = 0; sg_t = 0; sg_cnt = 0; sg_left = 0;
+        st = S_COMP; t_st = cyc; comp_idx = 0; comp_n = 0; comp_sc = 0; comp_per = 0; comp_rc = 0; comp_ping = 0; t_lfsr = 16'hffff; sg_h = 0; sg_t = 0; sg_cnt = 0; sg_left = 0;
       end else begin
         // Table 7-15: a Gen 2x2 port that fails its training (Polling.Active / Configuration / Idle) goes back to 5 GT/s and to Polling.PortMatch announcing Gen 2x1
         if (FB != 0 && NEG != 0 && g2 && x2_on && (st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE)) fb_pend = 1;
@@ -2627,27 +2630,58 @@ module usb3_dev_pipe #(
         end
       end
       S_COMP: begin
-        // Compliance Mode (7.5.5): the Gen 1 compliance patterns CP0..CP8 of Table 6-14, the next one upon each Ping.LFPS (6.4.4); no SKP ordered sets. Faults: 43 a SKP in CP1
-        // (U3-Q1), 44 the pattern skips CP2 on a Ping (U3-Q2), 45 the pattern advances by itself (U3-Q2)
+        // Compliance Mode (7.5.5, Table 6-14): the patterns CP0..CP8 at 5 GT/s, then (a Gen 2 capable port: 7.5.5.1 sends the first pattern again only after the final one) CP9..CP16 at
+        // 10 GT/s, the next one upon each Ping.LFPS (6.4.4); no SKP ordered sets. CP9 is the SYNC ordered set and then 65,520 symbols of scrambled 00h (the 23-bit scrambler reseeded
+        // after the SYNC); CP10..CP16 are not 128b/132b encoded: TxOnesZeros with the pattern number on TxData (README 7.10, defined here). The rate changes with the transmitter in
+        // electrical idle. Faults: 43 a SKP in CP1 (U3-Q1), 44 the pattern skips CP2 on a Ping (U3-Q2), 45 the pattern advances by itself (U3-Q2), 71 one scrambled symbol of CP9 is
+        // wrong (U3-Q1), 72 CP10 is skipped (U3-Q2), 73 CP9 sends its SYNC ordered set only once (U3-Q1)
         o_txei = 0; o_txdet = 0;
-        if (comp_ping || (fault == 6'd45 && comp_idx == 1 && comp_n == 5000)) begin
-          comp_ping = 0;
-          if (fault == 6'd44 && !fault44_done && comp_idx == 1) begin fault44_done = 1; comp_idx = comp_idx + 2; end
-          else comp_idx = (comp_idx == 8) ? 0 : comp_idx + 1;
-          comp_n = 0; t_lfsr = 16'hffff;
-        end
-        case (comp_idx)
-          0: begin tx_data <= 8'h00 ^ lfsr_mask(t_lfsr); t_lfsr = lfsr_adv(t_lfsr); end
-          1: begin
-            if (fault == 6'd43 && comp_n == 100) begin tx_data <= K_SKP; tx_data_k <= 1'b1; end
-            else tx_data <= 8'h4A;
+        if (comp_rc != 0) begin
+          o_txei = 1;
+          if (comp_rc == 1) begin o_rate = (comp_idx == 0) ? 4'd0 : 4'd1; comp_rc = 2; end
+          else if (phy_status) begin
+            comp_rc = 0; g2 = (comp_idx != 0); skp_int = g2 ? 640 : 354; smask = g2 ? 15 : 7;
+            comp_n = 0; comp_sc = 0; comp_per = 0; t_scr = G2_SEED; t_lfsr = 16'hffff;
           end
-          2: tx_data <= 8'h78;
-          3: begin tx_data <= K_COM; tx_data_k <= 1'b1; end
-          4: begin o_txei = 1; o_txdet = ((comp_n % 5000) < 500); end
-          5, 6: begin tx_data <= 8'hFC; tx_data_k <= 1'b1; end
-          default: begin o_toz = 1'b1; tx_data <= 8'h00; end
-        endcase
+        end else begin
+          if (comp_ping || (fault == 7'd45 && comp_idx == 1 && comp_n == 5000)) begin
+            comp_ping = 0;
+            comp_nxt = (comp_idx == COMP_MAX) ? 0 : comp_idx + 1;
+            if (fault == 7'd44 && !fault44_done && comp_idx == 1) begin fault44_done = 1; comp_nxt = comp_idx + 2; end
+            if (fault == 7'd72 && !fault44_done && comp_idx == 9) begin fault44_done = 1; comp_nxt = comp_idx + 2; end
+            comp_idx = comp_nxt;
+            comp_n = 0; comp_sc = 0; comp_per = 0; t_lfsr = 16'hffff; t_scr = G2_SEED;
+            if ((comp_idx == 9 && !g2) || (comp_idx == 0 && g2)) begin comp_rc = 1; o_txei = 1; end
+          end
+          if (comp_rc == 0) begin
+            case (comp_idx)
+              0: begin tx_data <= 8'h00 ^ lfsr_mask(t_lfsr); t_lfsr = lfsr_adv(t_lfsr); end
+              1: begin
+                if (fault == 7'd43 && comp_n == 100) begin tx_data <= K_SKP; tx_data_k <= 1'b1; end
+                else tx_data <= 8'h4A;
+              end
+              2: tx_data <= 8'h78;
+              3: begin tx_data <= K_COM; tx_data_k <= 1'b1; end
+              4: begin o_txei = 1; o_txdet = ((comp_n % 5000) < 500); end
+              5, 6: begin tx_data <= 8'hFC; tx_data_k <= 1'b1; end
+              7, 8: begin o_toz = 1'b1; tx_data <= 8'h00; end
+              9: begin
+                // CP9 (Table 6-15): symbols 0..15 the SYNC ordered set, 16..65535 scrambled 00h; the pattern repeats every 65,536 symbols
+                tx_start_block <= (comp_sc % 16) == 0;
+                if (comp_sc < 16 && !(fault == 7'd73 && comp_per > 0)) begin
+                  tx_data <= (comp_sc % 2 == 0) ? 8'h00 : 8'hFF; tx_sync_header <= 4'b1100;
+                  if (comp_sc == 15) t_scr = G2_SEED;
+                end else begin
+                  tx_data <= 8'h00 ^ scr2_mask(t_scr) ^ ((fault == 7'd71 && comp_per == 0 && comp_sc == 3000) ? 8'h01 : 8'h00);
+                  t_scr = scr2_adv8(t_scr); tx_sync_header <= 4'b0011;
+                end
+                comp_sc = comp_sc + 1;
+                if (comp_sc == 65536) begin comp_sc = 0; comp_per = comp_per + 1; end
+              end
+              default: begin o_toz = 1'b1; tx_data <= comp_idx[7:0]; end
+            endcase
+          end
+        end
         comp_n = comp_n + 1;
       end
       S_POLL_LFPS: begin
@@ -2717,7 +2751,7 @@ module usb3_dev_pipe #(
             st = S_LOOP; t_st = cyc; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
             o_txei = 1;   // no symbol this clock (the data is ignored): electrical idle until the first symbol to retransmit
             l_ec = 0; l_berc_ec = 0; l_bert = 0; l_pend_com = 0; l_lock = 0; l_berc_i = 0; l_lfsr = 16'hffff; l_bdat = 0; l_bcnt = 0; l_brst = 0;
-            l_lock2 = 0; l_blk_n = 0;
+            l_lock2 = 0; l_lock2b = 0; l_txei1 = 1; l_blk_n = 0;
           end else if (ts_last_lf[0] && ever_u0) begin
             // the TS2 ordered sets of the Configuration substate carried the Reset bit: Hot Reset (7.5.12)
             hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0;
@@ -2880,13 +2914,17 @@ module usb3_dev_pipe #(
           // Gen 2 (6.8.4, 7.5.11.3.1): no BERT commands; every received block is retransmitted exactly as received (header bits and symbols, no correction, no scrambler), from the first
           // block start on (the transmitter starts on a block boundary); at Gen 2x2 per lane (7.5.11.2). Fault 70: one data symbol (the 3000th) is sent back altered.
           if (rx_valid && rx_start_block) begin l_lock2 = 1; l_ctl = (rx_sync_header == 4'b1100); end
+          if (x2_on) begin
+            // Gen 2x2 (7.5.11.2: per lane): lane 1 locks on its own first block start and sends back its own blocks
+            if (rx_valid1 && rx_start_block1) l_lock2b = 1;
+            if (rx_valid1 && l_lock2b) begin x_d1 = rx_data1; x_sb1 = rx_start_block1; x_sh1 = rx_sync_header1; l_txei1 = 0; end else l_txei1 = 1;
+          end
           if (rx_valid && l_lock2) begin
             tx_data <= rx_data; tx_start_block <= rx_start_block; tx_sync_header <= rx_sync_header;
             if (fault == 7'd70 && !l_ctl) begin
               l_blk_n = l_blk_n + 1;
               if (l_blk_n == 3000) tx_data <= rx_data ^ 8'h01;
             end
-            x_d1 = rx_data1; x_sb1 = rx_start_block1; x_sh1 = rx_sync_header1;
           end else o_txei = 1;
         end else if (rx_valid) begin
           loop_sym(rx_data_k, rx_data);
@@ -2898,10 +2936,15 @@ module usb3_dev_pipe #(
       end
       S_LOOP_X: begin
         // Loopback.Exit (7.5.11.4): answer with an LFPS burst of the U2 length (6.9.2: 80 us .. 2 ms, defined here 81 us) and leave when the master's burst has ended; Rx.Detect then
-        o_txei = 1; o_txdet = !pd_wait;
+        o_txei = 1; o_txdet = !pd_wait && !rate_wait;
         if (lfps_now) l_exit_peer = 1;
-        if (!pd_wait && cyc - t_st >= 40500 && !lfps_now && (l_exit_peer || cyc - t_st >= 1000000)) begin
+        if (!pd_wait && !rate_wait && cyc - t_st >= (g2 ? 98400 : 40500) && !lfps_now && (l_exit_peer || cyc - t_st >= 1000000)) begin
           o_txdet = 0; l_exits = l_exits + 1;
+          // at 10 GT/s the rate returns to 5 GT/s before Rx.Detect (as after a Warm Reset)
+          if (g2) begin o_rate = 4'd0; rate_wait = 1; end
+          else begin o_pd = 4'd2; pd_wait = 1; end
+        end else if (rate_wait && phy_status) begin
+          rate_wait = 0; g2 = 0; skp_int = 354; smask = 7;
           o_pd = 4'd2; pd_wait = 1;
         end else if (pd_wait && phy_status) begin
           pd_wait = 0;
@@ -2939,6 +2982,7 @@ module usb3_dev_pipe #(
     o_pd1 = (x2_pwr || fault == 6'd61) ? o_pd : 4'd2;
     o_txei1 = (x2_on && o_pd != 4'd1) ? o_txei : 1'b1;
     o_txdet1 = 1'b0;
+    if (st == S_LOOP && g2 && x2_on) o_txei1 = l_txei1;
     if (fault == 6'd61 && o_pd == 4'd0 && lf1_n >= 1 && lf1_n <= 3 && !x2_on) begin o_txei1 = o_txei; o_txdet1 = o_txdet; end
     if (fault == 6'd49 && x2_on) o_txei1 = 1'b1;   // fault 49: lane 1 of the x2 link never carries a symbol (a failed lane: the partner's Polling.Active cannot complete, fallback of Table 7-15)
     // fault 58 / 62: lane 1 trails lane 0 by four / three lane ticks (8000 ps / 6000 ps against the 6400 ps of Table 6-34; U3-W1 for the first, a legal run for the second)

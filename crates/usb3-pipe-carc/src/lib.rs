@@ -104,6 +104,8 @@ impl LineDec {
                 self.free2 = [true; 2];
                 Item::Lfps
             }
+            // an unencoded compliance pattern (CP10..CP16): the host is a compliance tester and never decodes it
+            LineItem::Pat(_) => Item::Idle,
             LineItem::LfpsBoth => {
                 self.free = true;
                 self.free2 = [true; 2];
@@ -501,6 +503,7 @@ impl Foreign for Usb3PipeHost {
                     c.iso_mps = ISO_MPS as u16;
                     c.poll_timeout = poll_to * TICK_PS / ticks_ps;
                     c.compliance = compliance;
+                    c.comp_max = if neg { 16 } else { 8 };
                     // +USB3_BERTERR=n: line errors the harness declares (U3-B4 allows this many differing BDAT symbols in the slave's retransmission)
                     c.bert_channel_errors = berr;
                     c.act_timeout = act_to * TICK_PS / ticks_ps;
@@ -660,11 +663,14 @@ impl Usb3PipeHost {
         }
         let mut item = LineItem::Idle;
         if c.started.is_some() && !c.done {
-            if cyc >= c.next_ping && c.pings < 9 {
+            // a Gen 2 capable port (NEG) runs CP0..CP16 (17 patterns, Table 6-14, 7.5.5.1), a Gen 1 port CP0..CP8; CP9 is dwelt on for more than its 65,536 symbol period so that the SYNC
+            // ordered set repeats under the checker's eyes
+            let npat = if self.neg { 17 } else { 9 };
+            if cyc >= c.next_ping && c.pings < npat {
                 c.pings += 1;
                 c.ping_until = cyc + 60;
-                c.next_ping = cyc + c.dwell;
-            } else if c.pings >= 9 && cyc >= c.next_ping {
+                c.next_ping = cyc + if c.pings == 9 { c.dwell.max(70_000) } else { c.dwell };
+            } else if c.pings >= npat && cyc >= c.next_ping {
                 c.done = true;
             }
             if cyc < c.ping_until {

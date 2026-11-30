@@ -40,7 +40,9 @@ pub struct PipeChecker {
 pub const POLARITY_SYMBOLS: u32 = 64;
 
 /// Transmitted bytes in which the MAC reacts to a block header error (defined here, `U3-PIPE-13`).
-pub const HEADER_ERROR_BYTES: u32 = 4096;
+pub const HEADER_ERROR_BYTES: u32 = 1024;
+/// A power state change this many transmitted bytes after an uncorrectable header (or later) without Recovery is a violation (defined here, see the rule).
+pub const HEADER_MOOT_BYTES: u32 = 64;
 
 /// Block framing of one byte stream (16-byte blocks, SKP ordered set until three bytes after SKPEND).
 #[derive(Default, Clone, Copy)]
@@ -295,7 +297,7 @@ impl PipeChecker {
             }
         }
         if m.rate == 1 && !self.rate_open {
-            if m.power_down == pd::P0 && !m.tx_elec_idle && !m.tx_detect_rx && !self.pending_pd {
+            if m.power_down == pd::P0 && !m.tx_elec_idle && !m.tx_detect_rx && !self.pending_pd && !m.tx_ones_zeros {
                 if m.tx_data_valid {
                     if let Err(e) = self.tx_blk.byte(m.tx_start_block, m.tx_sync_header, m.tx_data) {
                         self.flag(PipeRule::BlockStart, e);
@@ -335,7 +337,14 @@ impl PipeChecker {
                 self.tx_last_data = !ctl;
             }
             if m.power_down != pd::P0 || m.tx_detect_rx {
-                // the link left the data stream (U1 / U2 / U3 power states, LFPS: Recovery through an exit handshake): the error is moot
+                // The link left the data stream. A MAC that read an uncorrectable header as an error went to Recovery at once (7.3.12); one that carried on and entered a low power state
+                // 64 or more bytes later ignored it. Within 64 bytes the header may have belonged to the LPMA / LAU of the entry itself (7.2.4.2.1: a corrupted LPMA does not start
+                // Recovery, the port stays in U0 until PM_ENTRY_TIMER), so the error is moot there (defined here).
+                if let Some((true, n, false)) = self.bh {
+                    if n >= HEADER_MOOT_BYTES {
+                        self.flag(PipeRule::HeaderError, format!("the link left P0 {n} transmitted bytes after an uncorrectable block header without a Recovery (TS1 ordered set)"));
+                    }
+                }
                 self.bh = None;
             }
             if tx_on {

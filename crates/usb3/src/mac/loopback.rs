@@ -47,6 +47,8 @@ pub struct LoopState {
     berc_i: u8,
     berc_ec: u8,
     out: VecDeque<Sym>,
+    /// Gen 2x2 slave: the symbols lane 1 sends back (7.5.11.2: a loopback is per lane).
+    out1: VecDeque<Sym>,
     y: u32,
     wait: u32,
     hist: VecDeque<Sym>,
@@ -72,8 +74,8 @@ pub struct LoopState {
     g2_since_skp: u32,
     pub g2_rx_ok: u32,
     pub g2_rx_err: u32,
-    g2_next: Option<u32>,
-    g2_acc: Vec<u8>,
+    g2_next: [Option<u32>; 2],
+    g2_acc: [Vec<u8>; 2],
 }
 
 /// The Gen 2 loopback test block number `idx` (defined here: the first two symbols are the block number, the other fourteen a function of it that no idle sequence or scrambler
@@ -110,48 +112,93 @@ impl Mac {
         let prog = std::mem::take(&mut self.lb.program);
         self.lb = LoopState { master_req: self.lb.master_req, program: prog, master, ..LoopState::default() };
         self.lb.exits = 0;
+        if master && self.cfg.gen2 {
+            // the master's test blocks start on the line's block grid (the receiver's PHY frames 16-symbol blocks from the last control block: a block that starts off the grid would put
+            // the master's SKP ordered sets and its test data in the wrong blocks): the block the idle stream left open is completed first
+            let pos = if self.tx.x2 {
+                self.tx.lt2.clear();
+                self.tx.lt2.pop_lane_pos()
+            } else {
+                self.tx.g2.clear();
+                self.tx.g2.pop_pos()
+            };
+            for _ in 0..(16 - pos) % 16 {
+                self.lb.out.push_back(Sym::d(0x5a));
+            }
+        }
     }
 
-    /// One symbol received in Gen 2 Loopback.Active: the slave sends every symbol (block) back as received, SKP ordered sets included (no adjustment: both ends run one clock);
-    /// the master collects data blocks and checks them against the pattern.
-    fn lb_rx_g2(&mut self, s: Sym) {
+    /// One symbol received in Gen 2 Loopback.Active on lane `lane`: the slave sends every symbol (block) back as received on the same lane, SKP ordered sets included (no
+    /// adjustment: both ends run one clock); the master collects the data blocks of each lane and checks them against the pattern.
+    fn lb_rx_g2_lane(&mut self, lane: usize, s: Sym) {
         if !self.lb.master {
             let mut s = s;
-            if !s.k {
+            if !s.k && lane == 0 {
                 self.lb.bdat_rx += 1;
                 if self.fault == Fault::LoopCorrupt(self.lb.bdat_rx as u32) {
                     s = Sym::d(s.d ^ 0x01);
                 }
             }
-            self.lb.out.push_back(s);
+            if lane == 0 {
+                self.lb.out.push_back(s);
+            } else {
+                self.lb.out1.push_back(s);
+            }
             return;
         }
         if s.k {
-            self.lb.g2_acc.clear();
+            self.lb.g2_acc[lane].clear();
             return;
         }
-        self.lb.g2_acc.push(s.d);
-        if self.lb.g2_acc.len() < 16 {
+        self.lb.g2_acc[lane].push(s.d);
+        if self.lb.g2_acc[lane].len() < 16 {
             return;
         }
-        let blk: Vec<u8> = std::mem::take(&mut self.lb.g2_acc);
+        let blk: Vec<u8> = std::mem::take(&mut self.lb.g2_acc[lane]);
         let idx = u32::from(blk[0]) | u32::from(blk[1]) << 8;
         let good = blk[..] == g2_block(idx)[..];
-        match (self.lb.g2_next, good) {
+        match (self.lb.g2_next[lane], good) {
             // the slave's own idle blocks before it loops back
             (None, false) => {}
             (_, false) => {
                 self.lb.g2_rx_err += 1;
-                self.lb.g2_next = self.lb.g2_next.map(|n| n + 1);
+                self.lb.g2_next[lane] = self.lb.g2_next[lane].map(|n| n + 1);
             }
             (n, true) => {
                 if n.is_some_and(|n| n != idx) {
                     self.lb.g2_rx_err += 1;
                 }
                 self.lb.g2_rx_ok += 1;
-                self.lb.g2_next = Some(idx + 1);
+                self.lb.g2_next[lane] = Some(idx + 1);
             }
         }
+    }
+
+    /// The item Loopback.Active sends this tick (Gen 2): the master's queue on both lanes of a Gen 2x2 line, the slave's two lane queues independently.
+    fn lb_out_item(&mut self) -> Item {
+        if !self.tx.x2 {
+            return match self.lb.out.pop_front() {
+                Some(s) => Item::Sym(s),
+                None => Item::Idle,
+            };
+        }
+        if self.lb.master {
+            return match self.lb.out.pop_front() {
+                Some(s) => Item::Sym2(s, s),
+                None => Item::Idle,
+            };
+        }
+        match (self.lb.out.pop_front(), self.lb.out1.pop_front()) {
+            (Some(a), Some(b)) => Item::Sym2(a, b),
+            (Some(a), None) => Item::Sym2One(0, a),
+            (None, Some(b)) => Item::Sym2One(1, b),
+            (None, None) => Item::Idle,
+        }
+    }
+
+    /// Lane 0 / lane 1 of a Gen 2x2 loopback receive tick (`Mac::tick`).
+    pub(super) fn lb_rx2(&mut self, lane: usize, s: Sym) {
+        self.lb_rx_g2_lane(lane, s);
     }
 
     /// Gen 2 Loopback.Active: the slave echoes, the master sends its blocks (a SKP ordered set pair after every 40 data blocks: 2 x Z, 6.4.3.3 rule 3) and leaves when the program
@@ -162,10 +209,7 @@ impl Mac {
             return self.run_loop_exit();
         }
         if !self.lb.master {
-            return match self.lb.out.pop_front() {
-                Some(s) => Item::Sym(s),
-                None => Item::Idle,
-            };
+            return self.lb_out_item();
         }
         if self.lb.out.is_empty() {
             if self.lb.g2_since_skp >= 40 {
@@ -190,7 +234,8 @@ impl Mac {
             } else if matches!(self.lb.program.front(), Some(Cmd::Exit)) {
                 // the echoes of the blocks sent have to come back first (the slave started a little late: only blocks it saw can come back)
                 let back = self.lb.g2_rx_ok + self.lb.g2_rx_err;
-                if self.lb.g2_next.is_none() && self.lb.wait < 4000 || back + 8 < self.lb.g2_sent && self.lb.wait < 4000 {
+                let lanes = if self.tx.x2 { 2 } else { 1 };
+                if self.lb.g2_next[0].is_none() && self.lb.wait < 4000 || back + 8 * lanes < self.lb.g2_sent * lanes && self.lb.wait < 4000 {
                     self.lb.wait += 1;
                     self.send_g2_block();
                 } else {
@@ -204,10 +249,7 @@ impl Mac {
                 }
             }
         }
-        match self.lb.out.pop_front() {
-            Some(s) => Item::Sym(s),
-            None => Item::Idle,
-        }
+        self.lb_out_item()
     }
 
     fn send_g2_block(&mut self) {
@@ -222,7 +264,7 @@ impl Mac {
     /// One symbol received in Loopback.Active (the parser is bypassed).
     pub(super) fn lb_rx(&mut self, s: Sym) {
         if self.cfg.gen2 {
-            return self.lb_rx_g2(s);
+            return self.lb_rx_g2_lane(0, s);
         }
         if self.lb.master {
             self.lb.hist.push_back(s);

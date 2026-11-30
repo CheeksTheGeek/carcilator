@@ -119,6 +119,10 @@ impl SymTx2 {
         self.ppos = 0;
         self.qpos = 0;
     }
+    /// Position in the current data block of the next symbol to be sent (the last popped symbol's successor; 0 = block boundary).
+    pub fn pop_pos(&self) -> usize {
+        self.ppos
+    }
     /// Position in the current data block of the next symbol to be queued (0 = block boundary).
     pub fn block_pos(&self) -> usize {
         self.qpos

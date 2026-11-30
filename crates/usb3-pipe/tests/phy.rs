@@ -258,6 +258,41 @@ fn bh_run(mask: u8, react: bool, h: &mut H) {
     }
 }
 
+/// A MAC that ignores an uncorrectable block header (two bits wrong) and enters a low power state `after` bytes after the header block: the rule `U3-PIPE-13` ends the run when
+/// that is 64 bytes or later (the header may belong to the LPMA of the entry itself before that, 7.2.4.2.1).
+fn bh_leave(after: u32) -> bool {
+    let mut h = H::new(PhyFault::None);
+    h.reset();
+    h.power(pd::P0);
+    h.m.rate = 1;
+    h.wait_status();
+    h.m.tx_elec_idle = false;
+    let mut left = None;
+    for i in 0..4000u32 {
+        let pos = (i % 16) as u8;
+        h.line_in = LineItem::Sym2(Sym { d: 0x5a, k: false });
+        h.m.tx_start_block = pos == 0;
+        h.m.tx_sync_header = 0b0011;
+        h.m.tx_data = 0x5a;
+        if pos == 0 && i / 16 == 20 {
+            h.phy.bh_inject = Some(0b0011);
+            left = Some(i + after);
+        }
+        if left == Some(i) {
+            h.m.tx_elec_idle = true;
+            h.m.power_down = pd::P1;
+        }
+        h.step();
+    }
+    h.chk.rule_set().contains(&"U3-PIPE-13")
+}
+
+#[test]
+fn an_uncorrectable_header_followed_by_a_low_power_entry_is_a_violation() {
+    assert!(!bh_leave(20), "a power state change within 64 bytes of the header is moot");
+    assert!(bh_leave(200), "a MAC that carries on into U1 ignored the header error");
+}
+
 #[test]
 fn block_header_errors_are_handled_by_the_mac_not_the_phy() {
     // one bit wrong: corrected, no Recovery; the MAC that goes to Recovery anyway is wrong (same rule)

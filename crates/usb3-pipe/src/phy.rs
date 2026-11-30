@@ -291,6 +291,11 @@ impl Phy {
         let tx_item = match self.pd {
             // the transmitter is off while the signalling rate changes (PIPE 8.2): nothing goes on the line
             pd::P0 if self.rate_pending.is_some() && !m.tx_elec_idle => LineItem::Idle,
+            pd::P0 if m.tx_ones_zeros && !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 1 => {
+                // 10 GT/s unencoded compliance patterns CP10..CP16 (USB3 Table 6-14, "not 128b132b encoded"); PIPE 7.1 has no register for them: defined here, TxOnesZeros at 10 GT/s
+                // selects the pattern whose number is on TxData[4:0] (usb3::comp)
+                LineItem::Pat(m.tx_data & 31)
+            }
             pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 1 => {
                 // 128b/132b: the byte goes on the line as a block symbol; the header type is read at TxStartBlock
                 if m.tx_start_block {
@@ -377,7 +382,7 @@ impl Phy {
                     }
                 }
                 // the single-lane PHY sees lane 0 of a dual-lane line only through `Phy2`
-                LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth | LineItem::Sym22(..) | LineItem::Sym22One(..) => {}
+                LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth | LineItem::Sym22(..) | LineItem::Sym22One(..) | LineItem::Pat(_) => {}
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;
                     r.rx_elec_idle = false;

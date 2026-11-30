@@ -52,6 +52,8 @@ RUNS=(
   "x22|PASS|+USB3_BHERR=3,0 +USB3_SIZES=64|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen2,x2,recoveries"
   "x22|PASS|+USB3_BHERR=3,2 +USB3_SIZES=64|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen2,x2,recoveries"
   "x22|FAIL:U3-PIPE-13|+FAULT=69 +USB3_BHERR=3,2 +USB3_SIZES=64"
+  "x22|PASS|+USB3_NOSCR +USB3_SIZES=64,300|$NEED2,x2,scr_off"
+  "x22|FAIL:U3-G10|+USB3_NOSCR +FAULT=79 +USB3_SIZES=64"
   "x22|FAIL:U3-P1|+FAULT=75 +USB3_SIZES=64"
   "x22|PASS|+FAULT=77 +USB3_SIZES=64|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen2,x2,u1_entries"
   "x22nb|PASS|+USB3_DNHOLD=3000 +USB3_SIZES=64|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen2,x2,notifs"

@@ -1739,6 +1739,13 @@ impl Checker {
                 if two && linkfn & 0b101 == 0b100 && (self.cfg.gen2 || !self.cfg.x2) {
                     self.lb_seen = true;
                 }
+                if two && self.cfg.gen2 {
+                    // the Disable Scrambling bit of either port's TS2 decides the data scrambling after the next SDS (7.5.4.10.1)
+                    self.pm2.scr_bit[dir] = linkfn & 8 != 0;
+                    let off = self.pm2.scr_bit[0] || self.pm2.scr_bit[1];
+                    self.d[0].rx.want_scr_off(off);
+                    self.d[1].rx.want_scr_off(off);
+                }
                 self.on_training(dir, t0);
                 // U3-T6: the TS1 train of one attempt (Polling.Active, Recovery.Active) ends with the first TS2 within 1.5 x the 12 ms timer
                 let tp = self.tick_ps();
@@ -1840,6 +1847,7 @@ impl Checker {
                 RxErr::Data => {
                     self.flag(Rule::IdleScramble, t0, "data symbol that is not scrambled idle outside a packet".into());
                 }
+                RxErr::ScrMode => self.flag(Rule::ScramblingMode, t0, "the data blocks after the SDS are idle (5Ah) in the other scrambling mode than the Disable Scrambling bits of the TS2 ordered sets say".into()),
                 RxErr::SkpSingle | RxErr::SkpInPacket => self.flag(Rule::SkpInPacket, t0, format!("{er:?}")),
                 RxErr::SkpMalformed => self.flag(Rule::SkpBlock, t0, "SKP ordered set is not 4N SKP symbols, SKPEND and the LFSR seed".into()),
                 RxErr::BlockAlign => self.flag(Rule::BlockAlign, t0, "ordered set inside a data block / data symbol inside a control block".into()),

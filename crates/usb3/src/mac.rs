@@ -101,6 +101,11 @@ impl TxAny {
     pub fn sync(&mut self) {
         if self.x2 { self.lt2.sync() } else { self.g2.sync() }
     }
+    /// Gen 2: data scrambling off / on from the end of the next SDS ordered set (7.5.4.10.1, Disable Scrambling).
+    pub fn want_scr_off(&mut self, off: bool) {
+        self.g2.want_scr_off(off);
+        self.lt2.want_scr_off(off);
+    }
     /// An SDS ordered set (Gen 2 only).
     pub fn sds(&mut self) {
         if self.x2 { self.lt2.sds() } else { self.g2.sds() }
@@ -141,6 +146,11 @@ impl RxAny {
         let mut r = RxAny { g1: SymRx::default(), g2: SymRx2::default(), gen2, x2, lr: LaneRx::default(), lr2: LaneRx2::new() };
         r.lr.rx.ssp = x2;
         r
+    }
+    /// Gen 2: the data scrambling expected from the next SDS ordered set on.
+    pub fn want_scr_off(&mut self, off: bool) {
+        self.g2.want_scr_off(off);
+        self.lr2.want_scr_off(off);
     }
     pub fn reset(&mut self) {
         if self.x2 && self.gen2 {
@@ -485,6 +495,8 @@ pub enum Fault {
     NoLpma,
     /// Gen 1: the port does not correct a lane whose pair is swapped (it never drives `RxPolarity`: the link does not come up).
     NoPolarity,
+    /// Gen 2: the port keeps scrambling its data blocks although scrambling was disabled (rule `U3-G10`; its receiver follows the specification).
+    KeepScrambling,
 }
 
 /// A packet received from the link partner.
@@ -502,6 +514,8 @@ pub struct RxPkt {
 /// Counters the testbenches print.
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
+    /// Gen 2 idle states entered with data scrambling disabled (this port stops scrambling after its SDS).
+    pub scr_off: u32,
     /// Lanes whose polarity this port found inverted and corrected (`rx_pol`).
     pub polarity_fixes: u32,
     pub u0_entries: u32,
@@ -676,6 +690,9 @@ pub struct Mac {
     pm_req: Option<Ux>,
     /// Ux_EXIT_TIMER (7.2.4.2.1): the tick a U1 / U2 exit this port initiated started (cleared when the port is no longer exiting: U0 or any other state).
     ux_exit_start: Option<u64>,
+    /// Directed to disable scrambling (the Disable Scrambling bit of the TS2 link function, Table 6-6 bit 3; Gen 2: both ports stop scrambling their data blocks after the SDS when
+    /// either TS2 had the bit, 7.5.4.10.1 / 7.5.10.5.1; **defined here**: the port directed asserts it, the partner disables on reception).
+    pub disable_scrambling: bool,
     /// `RxPolarity` per lane (PIPE 8.17): the lane's pair arrives swapped, found from the D21.5 symbols a swapped TSEQ shows instead of D10.2 (6.4.2.1, 6.13.7); cleared in Rx.Detect.
     pub rx_pol: [bool; 2],
     pol_run: [u32; 2],
@@ -816,6 +833,7 @@ impl Mac {
             pm_req: None,
             ux_exit_start: None,
             rx_pol: [false; 2],
+            disable_scrambling: false,
             pol_run: [0; 2],
             u3_fails: 0,
             no_u3_limit: false,
@@ -908,6 +926,15 @@ impl Mac {
         self.st = s;
         if matches!(s, L::RxDetectQuiet | L::Inactive | L::Disabled) {
             self.rx_pol = [false; 2];
+        }
+        if matches!(s, L::PollIdle | L::RecIdle) && self.cfg.gen2 {
+            // Gen 2: the Disable Scrambling bit of the TS2 sent or received decides the scrambling of the data blocks that follow the SDS (7.5.4.10.1, 7.5.10.5.1)
+            let off = self.disable_scrambling || self.rx_linkfn & 8 != 0;
+            self.tx.want_scr_off(off && self.fault != Fault::KeepScrambling);
+            self.rx.want_scr_off(off);
+            if off {
+                self.stats.scr_off += 1;
+            }
         }
         if !matches!(s, L::U1 | L::U2 | L::RecActive | L::RecConfig | L::RecIdle) {
             self.ux_exit_start = None;
@@ -2186,7 +2213,8 @@ impl Mac {
             // a TS2 whose identifier symbols are TS1's D10.2
             self.send_ts(false, self.tx_linkfn);
         } else {
-            self.send_ts(two, self.tx_linkfn);
+            let lf = self.tx_linkfn | if two && self.disable_scrambling { 8 } else { 0 };
+            self.send_ts(two, lf);
         }
         if self.first_seen {
             self.after_first += 1;

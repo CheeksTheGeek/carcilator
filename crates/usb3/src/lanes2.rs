@@ -81,6 +81,12 @@ impl LaneTx2 {
             flip_left: 0,
         }
     }
+    /// Scrambling off / on from the end of the next SDS, on both lanes (see `SymTx2::want_scr_off`).
+    pub fn want_scr_off(&mut self, off: bool) {
+        for l in &mut self.lane {
+            l.want_scr_off(off);
+        }
+    }
     /// Replace the scrambler seed of `lane` (a negative test: a wrong seed).
     pub fn set_seed(&mut self, lane: usize, seed: u32) {
         self.lane[lane] = SymTx2::with_seed(seed);
@@ -304,6 +310,12 @@ impl LaneRx2 {
         let ev = std::mem::take(&mut self.lane_ev);
         *self = LaneRx2::new();
         self.lane_ev = ev;
+    }
+    /// The scrambling expected from the next SDS on, on both lanes.
+    pub fn want_scr_off(&mut self, off: bool) {
+        for l in &mut self.lane {
+            l.want_scr_off(off);
+        }
     }
     pub fn aligned(&self) -> bool {
         self.aligned

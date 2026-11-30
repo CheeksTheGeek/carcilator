@@ -233,6 +233,7 @@ module usb3_dev_pipe #(
   integer rx_act_t, last_tx_t, pend_t;
   integer pm_state, pm_ux, pm_t;
   integer traffic_t, lb_ready_t, pend_go_ux;
+  logic   tx_scr_off, rx_scr_off, rx_scr_off1;   // Gen 2: data blocks are not scrambled from the end of the SDS when the host's TS2 had Disable Scrambling (TS2 link function bit 3, 7.5.4.10.1); fault 79 keeps scrambling the TX
   logic   stuck_rec;   // fault 78: after answering a host-initiated Ux exit the device sends nothing in Recovery (a stuck partner, U3-P13)
   logic   pend_go, func_wake_en, wake_init, exit_peer_seen, wake_notif_pend, dev_pm_done, u1_en, u2_en;
   logic   fault6_done, fault7_done, fault8_done, fault9_done, fault10_done;
@@ -778,9 +779,10 @@ module usb3_dev_pipe #(
       ctl = sy[12]; md = sy[11:8]; d = sy[7:0];
       tsl = (u_type == U_TS1 || u_type == U_TS2 || u_type == U_TSEQ);
       if (u_type == U_SDS && u_idx == 0) tx_dc = 0;
+      if (u_type == U_SDS && u_idx == 15) tx_scr_off = ts_last_lf[3] && (fault != 7'd79);
       w = d;
       case (md)
-        M_DATA: begin w = d ^ scr2_mask(t_scr); t_scr = scr2_adv8(t_scr); end
+        M_DATA: begin w = (tx_scr_off && !tsl) ? d : d ^ scr2_mask(t_scr); t_scr = scr2_adv8(t_scr); end
         M_RAW: w = d;
         M_RAWADV: begin w = d; t_scr = scr2_adv8(t_scr); end
         M_TS14: begin
@@ -887,9 +889,10 @@ module usb3_dev_pipe #(
       sc = lane ? t_scr1 : t_scr; dc = lane ? tx_dc1 : tx_dc; bal = lane ? tx_bal1 : tx_bal;
       md = sy[11:8]; d = sy[7:0];
       if (ut == U_SDS && idx == 0) dc = 0;
+      if (ut == U_SDS && idx == 15) tx_scr_off = ts_last_lf[3] && (fault != 7'd79);
       w = d;
       case (md)
-        M_DATA: begin w = d ^ scr2_mask(sc); sc = scr2_adv8(sc); end
+        M_DATA: begin w = (tx_scr_off && ut != U_TS1 && ut != U_TS2 && ut != U_TSEQ) ? d : d ^ scr2_mask(sc); sc = scr2_adv8(sc); end
         M_RAW: w = d;
         M_RAWADV: begin w = d; sc = scr2_adv8(sc); end
         M_TS14: begin
@@ -1848,11 +1851,12 @@ module usb3_dev_pipe #(
           end
         end else if (rg_kind == 8'he1) begin
           r_scr = scr2_adv8(r_scr);
+          if (rg_idx == 15) rx_scr_off = ts_last_lf[3];
           if (rg_idx == 15 && st == S_U0) want_rec = 1;
         end
         rg_idx = rg_idx + 1;
       end else begin
-        dv = d ^ scr2_mask(r_scr);
+        dv = rx_scr_off ? d : d ^ scr2_mask(r_scr);
         r_scr = scr2_adv8(r_scr);
         parse2(dv);
       end
@@ -2039,10 +2043,13 @@ module usb3_dev_pipe #(
           if (rg_idx1 < 16) r_scr1 = scr2_adv8(r_scr1);
         end else if (rg_kind1 == 8'h00) begin
           if (rg_idx1 == 15) r_scr1 = G2_SEED1;
-        end else if (rg_kind1 == 8'he1) r_scr1 = scr2_adv8(r_scr1);
+        end else if (rg_kind1 == 8'he1) begin
+          r_scr1 = scr2_adv8(r_scr1);
+          if (rg_idx1 == 15) rx_scr_off1 = ts_last_lf[3];
+        end
         rg_idx1 = rg_idx1 + 1;
       end else begin
-        dv = d ^ scr2_mask(r_scr1);
+        dv = rx_scr_off1 ? d : d ^ scr2_mask(r_scr1);
         r_scr1 = scr2_adv8(r_scr1);
         parse2(dv);
       end
@@ -2490,7 +2497,7 @@ module usb3_dev_pipe #(
     ncred = 4; remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
     out_dw0 = 0; out_dw1 = 0; out_dw2 = 0; lc_lo = 0; lc_hi = 0; ts_last_lf = 0; ts_last_two = 0; rx_dpp_n = 0;
-    traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0; stuck_rec = 0;
+    traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0; stuck_rec = 0; tx_scr_off = 0; rx_scr_off = 0; rx_scr_off1 = 0;
     fault6_done = 0; fault7_done = 0; fault8_done = 0; fault9_done = 0; fault10_done = 0;
     hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0; warm_armed = 1;
     g2 = 0; o_rate = 0; o_sb = 0; o_dv = 1; o_sh = 4'b0011; skp_int = 354; smask = 7; t_scr = G2_SEED; r_scr = G2_SEED; blk_pos = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;

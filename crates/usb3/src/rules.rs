@@ -127,6 +127,7 @@ rule_enum! {
         // ---- appended: power management timers (7.2.4.2.1, 7.2.4.2.4, 7.2.4.2.7) -------------------------------------------
         UxExitTimer => ("U3-P13", "USB3 7.2.4.2.1, 7.2.4.2.7, Table 7-8 (Ux_EXIT_TIMER)", "a port that initiated a U1 / U2 exit is in eSS.Inactive (sends no symbols) when Ux_EXIT_TIMER (6000 us, 0 to +50 %) ran out after the start of its exit LFPS without the link having reached U0; not applied to a U3 wakeup"),
         PmEntryTimer => ("U3-P14", "USB3 7.2.4.2.3, Table 7-8 (PM_ENTRY_TIMER)", "a port that sent LAU and has seen neither LPMA nor TS1 does not answer a Ux exit with LFPS before its PM_ENTRY_TIMER (8 us, 16 us in x2 operation) ran out"),
+        ScramblingMode => ("U3-G10", "USB3 6.3.1.3, 6.3.2.3, Table 6-6 (Disable Scrambling), 7.5.4.10.1, 7.5.10.5.1", "in Gen 2 operation the data blocks that follow an SDS are scrambled unless the Disable Scrambling bit (TS2 link function bit 3) was asserted by either port in the TS2 ordered sets of Polling.Configuration / Recovery.Configuration, in which case they are not: the idle symbols (5Ah) after the SDS tell (defined here: both ports switch together, the training sets stay scrambled)"),
         U3Attempts => ("U3-P15", "USB3 7.2.4.2.4", "a downstream port that failed U3 entry on three consecutive attempts goes to eSS.Inactive: no fourth LGO_U3 follows (defined here: an attempt has failed when no LPMA completed it)"),
     }
 }

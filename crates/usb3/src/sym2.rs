@@ -41,6 +41,8 @@ pub(crate) enum Sc {
     Raw,
     /// bypass, scrambler advances
     RawAdv,
+    /// the last symbol of an SDS: bypass, scrambler advances, and data scrambling is switched off / on from here (`SymTx2::want_scr_off`)
+    SdsEnd,
     /// training set symbol 14 / 15 (identifier `b` unless the DC-balance algorithm replaces it)
     Ts14,
     Ts15,
@@ -81,13 +83,16 @@ pub struct SymTx2 {
     qpos: usize,
     ppos: usize,
     pub last_skp: bool,
+    /// Data-block symbols go out unscrambled (set at the end of an SDS from `want_off`).
+    scr_off: bool,
+    want_off: bool,
     /// Fault injection: do not invalidate / DC-balance etc. is done by the MAC; here only the lane seed.
     pub seed: u32,
 }
 
 impl Default for SymTx2 {
     fn default() -> Self {
-        SymTx2 { q: VecDeque::new(), scr: Scr2::new(SEED_LANE0), dc: 0, bal: 0, qpos: 0, ppos: 0, last_skp: false, seed: SEED_LANE0 }
+        SymTx2 { q: VecDeque::new(), scr: Scr2::new(SEED_LANE0), dc: 0, bal: 0, qpos: 0, ppos: 0, last_skp: false, scr_off: false, want_off: false, seed: SEED_LANE0 }
     }
 }
 
@@ -95,6 +100,11 @@ impl SymTx2 {
     /// A serializer whose scrambler starts (and restarts after each SYNC) at `seed`: lane 1 of Gen 2x2 uses 0607BBh (6.13.5).
     pub fn with_seed(seed: u32) -> SymTx2 {
         SymTx2 { scr: Scr2::new(seed), seed, ..SymTx2::default() }
+    }
+    /// Scrambling is disabled from the end of the next SDS ordered set (and enabled again at the SDS after that if `off` is cleared) (6.3.1.3, 7.5.4.10.1: "disable the scrambling upon
+    /// completion of SDS ordered set transmission"; **defined here**: the LFSR keeps advancing, so the SKP ordered sets still carry its state; training sets stay scrambled).
+    pub fn want_scr_off(&mut self, off: bool) {
+        self.want_off = off;
     }
     /// The units built since the last call, unscrambled (the lane layer stripes them and scrambles per lane with `wire`).
     pub(crate) fn take_units(&mut self) -> Vec<Ent> {
@@ -155,7 +165,7 @@ impl SymTx2 {
     pub fn sds(&mut self) {
         self.align();
         for i in 0..16 {
-            let mut e = ent(if i < 4 { 0xe1 } else { 0x55 }, true, Sc::RawAdv);
+            let mut e = ent(if i < 4 { 0xe1 } else { 0x55 }, true, if i == 15 { Sc::SdsEnd } else { Sc::RawAdv });
             e.dc_reset = i == 0;
             self.ctl(e);
         }
@@ -265,7 +275,15 @@ impl SymTx2 {
             self.dc = 0;
         }
         let wire = match e.sc {
-            Sc::Data => self.scr.byte(e.b),
+            Sc::Data => {
+                let m = self.scr.byte(e.b);
+                if self.scr_off && !e.ctl { e.b } else { m }
+            }
+            Sc::SdsEnd => {
+                self.scr.skip();
+                self.scr_off = self.want_off;
+                e.b
+            }
             Sc::Raw => e.b,
             Sc::RawAdv => {
                 self.scr.skip();
@@ -343,6 +361,11 @@ pub struct SymRx2 {
     pub synced: bool,
     /// The LFSR seed of this lane (1DBFBCh lane 0, 0607BBh lane 1, 6.13.5).
     seed: u32,
+    /// Data-block symbols arrive unscrambled (from the end of an SDS, per `want_off`), the scrambling the port was told to expect, and the data symbols after the last SDS still to be
+    /// compared with idle (5Ah) in both modes (rule `U3-G10`).
+    scr_off: bool,
+    want_off: bool,
+    chk: u8,
 }
 
 impl Default for SymRx2 {
@@ -353,7 +376,7 @@ impl Default for SymRx2 {
 
 impl SymRx2 {
     pub fn with_seed(seed: u32) -> SymRx2 {
-        SymRx2 { scr: Scr2::new(seed), st: St2::Hunt, out: VecDeque::new(), pos: 0, in_ctl: false, blk: Vec::new(), dc: 0, bal: 0, t0: 0, synced: false, seed }
+        SymRx2 { scr: Scr2::new(seed), st: St2::Hunt, out: VecDeque::new(), pos: 0, in_ctl: false, blk: Vec::new(), dc: 0, bal: 0, t0: 0, synced: false, seed, scr_off: false, want_off: false, chk: 0 }
     }
     /// Reset the descrambler, the block alignment and the parser (the line went idle).
     pub fn reset(&mut self) {
@@ -364,6 +387,13 @@ impl SymRx2 {
         self.blk.clear();
         self.dc = 0;
         self.bal = 0;
+        self.scr_off = false;
+        self.chk = 0;
+    }
+
+    /// The scrambling expected from the next SDS on (see `SymTx2::want_scr_off`).
+    pub fn want_scr_off(&mut self, off: bool) {
+        self.want_off = off;
     }
 
     fn emit(&mut self, t0: u64, t1: u64, ev: RxEv) {
@@ -421,7 +451,21 @@ impl SymRx2 {
             self.in_ctl = false;
             self.blk.clear();
         }
-        let d = self.scr.byte(s.d);
+        let m = self.scr.byte(s.d);
+        let mut d = if self.scr_off { s.d } else { m };
+        if self.chk > 0 {
+            // the first data symbols after an SDS are idle: the mode that makes them 5Ah is the one the transmitter is in (rule U3-G10 when it is not the expected one)
+            self.chk -= 1;
+            let alt = if self.scr_off { m } else { s.d };
+            if d == G2_IDLE {
+                self.chk = 0;
+            } else if alt == G2_IDLE {
+                self.chk = 0;
+                self.scr_off = !self.scr_off;
+                d = alt;
+                self.emit(now, now, RxEv::Err(RxErr::ScrMode));
+            }
+        }
         self.pos = (self.pos + 1) % BLOCK;
         Some(d)
     }
@@ -464,6 +508,8 @@ impl SymRx2 {
                 }
                 self.dc = 0;
                 self.st = St2::Hunt;
+                self.scr_off = self.want_off;
+                self.chk = 16;
                 self.emit(t0, now, RxEv::Sds { ok });
             }
             id @ (0x1e | 0x2d | 0x87) => {

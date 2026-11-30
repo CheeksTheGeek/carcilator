@@ -20,6 +20,8 @@ pub(crate) struct Pm2 {
     /// LGO_U3 sent and the entry not completed (no LPMA yet), and the consecutive failed attempts before it.
     u3_open: bool,
     u3_fails: u8,
+    /// The Disable Scrambling bit of the last TS2 of each direction (rule `U3-G10` lives in the Gen 2 receiver; the checker only tells it what to expect).
+    pub(crate) scr_bit: [bool; 2],
 }
 
 impl Pm2 {
@@ -28,6 +30,7 @@ impl Pm2 {
         self.exit = None;
         self.lau = None;
         if fresh {
+            self.scr_bit = [false; 2];
             self.u3_open = false;
             self.u3_fails = 0;
         }

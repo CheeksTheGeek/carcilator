@@ -727,7 +727,15 @@ impl Device {
         if let Some(pr) = prev {
             let period = (t - pr) as i64;
             good = self.period_good(period);
-            let checked = matches!(self.rank, Rank::Active | Rank::Init | Rank::PowerDown { .. }) && self.stable > 0;
+            let checked = matches!(self.rank, Rank::Active | Rank::Init) && self.stable > 0;
+            if !good && let Rank::PowerDown { active, .. } = self.rank {
+                // §4.7: the clock may change only in self refresh or precharge power down, with ODT low.
+                if active {
+                    self.report(Rule::freq_change, None, "clock frequency changed in active power down".into());
+                } else if self.pins.odt.level() != Some(false) {
+                    self.report(Rule::freq_change, None, "clock frequency changed in precharge power down with ODT not low".into());
+                }
+            }
             if !good && checked {
                 self.report(Rule::tCK_abs, None, format!("CK period {period} ps outside tCK(abs) [{}, {}] ps", tck + jmin, tck + jmax));
             }
@@ -1103,6 +1111,11 @@ impl Device {
         } else if let Some(p) = self.banks[i].pre {
             if p > now {
                 self.report(Rule::state, Some(ba), "ACT before the auto precharge of the bank begins".into());
+            } else if self.banks[i].pre_from_wra {
+                // tDAL = WR + RU(tRP / tCK) from the end of the write data (Table 68; the precharge begin is WR after it, tRAS permitting).
+                let n = self.lat.wr + self.tm.t("tRP").nck;
+                let e = self.banks[i].last_wr_end;
+                self.need(Rule::tDAL, e, n, Some(ba), "end of write data to ACT after WRA");
             } else {
                 let n = self.tm.t("tRP").nck;
                 self.need(Rule::tRP, Some(p), n, Some(ba), "PRE to ACT");
@@ -1291,7 +1304,6 @@ impl Device {
         }
     }
 
-    pub(crate) fn rd_wr_after_checks(&mut self) {}
 }
 
 pub(crate) fn ck_state(p: &PinsIn) -> Option<bool> {

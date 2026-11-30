@@ -34,7 +34,7 @@ fn omz(b: u8) -> i32 {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Sc {
+pub(crate) enum Sc {
     /// scrambled, scrambler advances
     Data,
     /// bypass, no advance
@@ -53,9 +53,9 @@ enum Sc {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Ent {
-    b: u8,
-    ctl: bool,
+pub(crate) struct Ent {
+    pub(crate) b: u8,
+    pub(crate) ctl: bool,
     sc: Sc,
     /// counts towards the running DC balance
     cnt: bool,
@@ -64,10 +64,10 @@ struct Ent {
     /// resets the running balance (SDS)
     dc_reset: bool,
     /// belongs to a SKP ordered set (not counted for the SKP interval)
-    skp: bool,
+    pub(crate) skp: bool,
 }
 
-fn ent(b: u8, ctl: bool, sc: Sc) -> Ent {
+pub(crate) fn ent(b: u8, ctl: bool, sc: Sc) -> Ent {
     Ent { b, ctl, sc, cnt: false, mark: false, dc_reset: false, skp: false }
 }
 
@@ -92,6 +92,14 @@ impl Default for SymTx2 {
 }
 
 impl SymTx2 {
+    /// A serializer whose scrambler starts (and restarts after each SYNC) at `seed`: lane 1 of Gen 2x2 uses 0607BBh (6.13.5).
+    pub fn with_seed(seed: u32) -> SymTx2 {
+        SymTx2 { scr: Scr2::new(seed), seed, ..SymTx2::default() }
+    }
+    /// The units built since the last call, unscrambled (the lane layer stripes them and scrambles per lane with `wire`).
+    pub(crate) fn take_units(&mut self) -> Vec<Ent> {
+        self.q.drain(..).collect()
+    }
     pub fn len(&self) -> usize {
         self.q.len()
     }
@@ -245,6 +253,10 @@ impl SymTx2 {
     /// Take the next symbol, applying the scrambler.
     pub fn pop(&mut self) -> Option<Sym> {
         let e = self.q.pop_front()?;
+        Some(self.wire(e))
+    }
+    /// Scramble one entry with this serializer's scrambler and DC-balance state.
+    pub(crate) fn wire(&mut self, e: Ent) -> Sym {
         if e.dc_reset {
             self.dc = 0;
         }
@@ -290,7 +302,7 @@ impl SymTx2 {
         } else {
             self.ppos = (self.ppos + 1) % BLOCK;
         }
-        Some(Sym { d: wire, k: e.ctl })
+        Sym { d: wire, k: e.ctl }
     }
 }
 
@@ -325,18 +337,23 @@ pub struct SymRx2 {
     t0: u64,
     /// A SYNC ordered set has been received (the descrambler is seeded).
     pub synced: bool,
+    /// The LFSR seed of this lane (1DBFBCh lane 0, 0607BBh lane 1, 6.13.5).
+    seed: u32,
 }
 
 impl Default for SymRx2 {
     fn default() -> Self {
-        SymRx2 { scr: Scr2::new(SEED_LANE0), st: St2::Hunt, out: VecDeque::new(), pos: 0, in_ctl: false, blk: Vec::new(), dc: 0, bal: 0, t0: 0, synced: false }
+        SymRx2::with_seed(SEED_LANE0)
     }
 }
 
 impl SymRx2 {
+    pub fn with_seed(seed: u32) -> SymRx2 {
+        SymRx2 { scr: Scr2::new(seed), st: St2::Hunt, out: VecDeque::new(), pos: 0, in_ctl: false, blk: Vec::new(), dc: 0, bal: 0, t0: 0, synced: false, seed }
+    }
     /// Reset the descrambler, the block alignment and the parser (the line went idle).
     pub fn reset(&mut self) {
-        self.scr = Scr2::new(SEED_LANE0);
+        self.scr = Scr2::new(self.seed);
         self.st = St2::Hunt;
         self.pos = 0;
         self.in_ctl = false;
@@ -351,6 +368,14 @@ impl SymRx2 {
 
     /// Feed one received symbol at time `now`.
     pub fn push(&mut self, s: Sym, now: u64) {
+        if let Some(d) = self.push_layer(s, now) {
+            self.step(d, now);
+        }
+    }
+
+    /// The block layer of `push`: control blocks are handled completely (events, SYNC reseed, SKP seed check), a data-block symbol is descrambled and returned for the packet
+    /// parser (`feed_data`). The dual-lane receiver runs one of these per lane and feeds the data bytes of both lanes, in striping order, to the parser of lane 0.
+    pub fn push_layer(&mut self, s: Sym, now: u64) -> Option<u8> {
         if s.k {
             if self.pos == 0 || !self.in_ctl {
                 if self.pos != 0 {
@@ -383,7 +408,7 @@ impl SymRx2 {
                 self.pos = 0;
                 self.in_ctl = false;
             }
-            return;
+            return None;
         }
         if self.in_ctl && self.pos != 0 {
             // a data symbol inside a control block
@@ -394,6 +419,11 @@ impl SymRx2 {
         }
         let d = self.scr.byte(s.d);
         self.pos = (self.pos + 1) % BLOCK;
+        Some(d)
+    }
+
+    /// Hand one descrambled data-block byte to the packet parser.
+    pub fn feed_data(&mut self, d: u8, now: u64) {
         self.step(d, now);
     }
 
@@ -419,7 +449,7 @@ impl SymRx2 {
             }
             0x00 => {
                 let ok = b.len() == 16 && b.iter().enumerate().all(|(i, &x)| x == if i % 2 == 0 { 0x00 } else { 0xff });
-                self.scr = Scr2::new(SEED_LANE0);
+                self.scr = Scr2::new(self.seed);
                 self.synced = true;
                 self.emit(t0, now, RxEv::Sync { ok });
             }

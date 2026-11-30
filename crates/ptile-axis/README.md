@@ -9,7 +9,7 @@ Pure codecs (no I/O, no simulator) for the Avalon-ST TLP interface of the Intel 
   segment 1), `Unpacker` (cycles -> TLPs; RX uses `empty`, TX the Length field: the TX interface has no `empty`). Reuses `pcie4-axis::tlp`.
 * `credit.rs`: the TX credit-limit TDM stream (`CdtsModel`: six counters, 12-bit header / 16-bit data, infinite Completion credits as
   0xFFF / 0xFFFF plus what was consumed), TLP credit costs, the application's own accounting (`AppCredits`).
-* `check.rs`: the checker, 43 rules (`RULES`), one `Sample` of the whole interface per edge; each violation names its rule, cycle and
+* `check.rs`: the checker, 67 rules (`RULES`), one `Sample` of the whole interface per edge; each violation names its rule, cycle and
   what was seen, with `inferred` set when the rule rests on an open point of the guide.
 * Tests: `tests/kat.rs` (codec round trips, figure facts, credit model), `tests/rules_gate.rs` (the rule IDs of the document, the catalogue
   and the negative tests are the same set; the baseline is clean in both modes; every negative makes its own rule fire; the gate

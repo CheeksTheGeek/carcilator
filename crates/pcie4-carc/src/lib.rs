@@ -10,6 +10,7 @@
 
 pub mod cfg;
 pub mod cfgspace;
+pub mod cii;
 pub mod core;
 pub mod ep;
 pub mod fast;
@@ -306,17 +307,35 @@ impl Pcie4Core {
 
 /// Build the shell core from a foreign instance's parameters and `+PCIE4_*` plusargs (shared with other shells, e.g. xdma-carc):
 /// `cfg` is the IP configuration, the plusargs choose the host program, transport, link options and the checker.
-pub fn build_core(init: &Init<'_>, mut cfg: cfg::CoreCfg) -> Core {
-        
+pub fn build_core(init: &Init<'_>, cfg: cfg::CoreCfg) -> Core {
+    build_core_with(init, cfg, "")
+}
+
+/// [`build_core`] for one of several cores behind one shell (a bifurcated Intel tile: one core per port): a plusarg `+<prefix>NAME` (for
+/// port 1 `+PORT1_PCIE4_HOST=<program>`) overrides the common `+NAME` for this core only; an empty prefix is [`build_core`].
+pub fn build_core_with(init: &Init<'_>, cfg: cfg::CoreCfg, prefix: &str) -> Core {
+    build_core_host(init, cfg, prefix, None)
+}
+
+/// [`build_core_with`] with the host program named by the caller (`Some(name)`: `+PCIE4_HOST=` is not needed nor read; a Root Port shell's tunnel program).
+pub fn build_core_host(init: &Init<'_>, mut cfg: cfg::CoreCfg, prefix: &str, forced_host: Option<&str>) -> Core {
+    let pa = |n: &str| -> Option<&str> {
+        if !prefix.is_empty()
+            && let Some(v) = init.plusarg(&format!("{prefix}{n}"))
+        {
+            return Some(v);
+        }
+        init.plusarg(n)
+    };
         // +PCIE4_RC_GEN=<1..8>: the root complex's own speed capability (default: the endpoint's); the link settles at the lower
         // of the two. +PCIE4_RETRAIN_TO=<1..8>: the generation the `retrain` host program changes the running link to.
-        if let Some(v) = init.plusarg("PCIE4_RC_GEN=") {
+        if let Some(v) = pa("PCIE4_RC_GEN=") {
             cfg.rc_link_gen = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_RC_GEN={v}: not an integer", init.instance));
             cfg.validate().unwrap_or_else(|e| panic!("pcie4: {}: +PCIE4_RC_GEN={v}: {}", init.instance, e.0));
         }
         // opt-in link options: +PCIE4_ALLOW_DOWNSHIFT=1 (speed changes to a lower rate), +PCIE4_NEGOTIATE_WIDTH=1 with
         // +PCIE4_RC_WIDTH=<1|2|4|8|16> (the root complex's lanes) and +PCIE4_LANE_FAIL=<hex mask> (docs/design/pcie-downshift.md)
-        let flag = |name: &str| init.plusarg(name).map(|v| v != "0");
+        let flag = |name: &str| pa(name).map(|v| v != "0");
         if let Some(v) = flag("PCIE4_ALLOW_DOWNSHIFT=") {
             cfg.allow_downshift = v;
         }
@@ -335,33 +354,33 @@ pub fn build_core(init: &Init<'_>, mut cfg: cfg::CoreCfg) -> Core {
         if let Some(v) = flag("PCIE4_AUTONOMOUS=") {
             cfg.autonomous = v;
         }
-        if let Some(v) = init.plusarg("PCIE4_SPEED_FAIL=") {
+        if let Some(v) = pa("PCIE4_SPEED_FAIL=") {
             cfg.speed_fail_rate = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_SPEED_FAIL={v}: not an integer", init.instance));
         }
         // +PCIE4_FLR_TIMEOUT=<user_clk cycles>: the FLR guard (0 = unbounded); the shell's FLR_TIMEOUT parameter is the default
-        if let Some(v) = init.plusarg("PCIE4_FLR_TIMEOUT=") {
+        if let Some(v) = pa("PCIE4_FLR_TIMEOUT=") {
             cfg.flr_timeout = v.parse::<u64>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_FLR_TIMEOUT={v}: not an integer", init.instance));
         }
-        if let Some(v) = init.plusarg("PCIE4_RC_WIDTH=") {
+        if let Some(v) = pa("PCIE4_RC_WIDTH=") {
             cfg.rc_link_width = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_RC_WIDTH={v}: not an integer", init.instance));
         }
-        if let Some(v) = init.plusarg("PCIE4_LANE_FAIL=") {
+        if let Some(v) = pa("PCIE4_LANE_FAIL=") {
             cfg.lane_fail = u32::from_str_radix(v.trim_start_matches("0x"), 16)
                 .unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_LANE_FAIL={v}: not a hex mask", init.instance));
         }
         cfg.validate().unwrap_or_else(|e| panic!("pcie4: {}: link options: {}", init.instance, e.0));
-        if let Some(v) = init.plusarg("PCIE4_RETRAIN_SEQ=") {
+        if let Some(v) = pa("PCIE4_RETRAIN_SEQ=") {
             let seq: Option<Vec<u32>> = v.split(',').map(|g| g.trim().parse::<u32>().ok().filter(|g| (1..=8).contains(g))).collect();
             host::set_retrain_seq(seq.unwrap_or_else(|| panic!("pcie4: {}: +PCIE4_RETRAIN_SEQ={v}: want generations 1..8, comma separated", init.instance)));
         }
-        if let Some(v) = init.plusarg("PCIE4_RETRAIN_TO=") {
+        if let Some(v) = pa("PCIE4_RETRAIN_TO=") {
             let g = v.parse::<u32>().ok().filter(|g| (1..=8).contains(g));
             host::set_retrain_to(g.unwrap_or_else(|| panic!("pcie4: {}: +PCIE4_RETRAIN_TO={v}: want 1..8", init.instance)));
         }
-        let host = init.plusarg("PCIE4_HOST=").unwrap_or_else(|| {
+        let host = forced_host.or_else(|| pa("PCIE4_HOST=")).unwrap_or_else(|| {
             panic!("pcie4: {}: no host program: run with +PCIE4_HOST=<name> (known: {})", init.instance, host::names().join(", "))
         });
-        if let Some(p) = init.plusarg("PCIE4_VFIO_SOCK=") {
+        if let Some(p) = pa("PCIE4_VFIO_SOCK=") {
             host::set_vfio_sock(p.to_string());
         }
         let die = |e: String| -> ! { panic!("pcie4: {}: {e}", init.instance) };
@@ -369,11 +388,11 @@ pub fn build_core(init: &Init<'_>, mut cfg: cfg::CoreCfg) -> Core {
         // per user_clk per direction, default from the link width and speed>, +PCIE4_FAST_CREDITS=ph,pd,nph,npd,cplh,cpld
         // (the endpoint's advertised receive credits), +PCIE4_FAST_HOST_CREDITS=... (the host's), 0 = infinite,
         // +PCIE4_FAST_LINKUP=<cycles from sys_reset release to link-up>
-        let path = match init.plusarg("PCIE4_PATH=").unwrap_or("composed") {
+        let path = match pa("PCIE4_PATH=").unwrap_or("composed") {
             "composed" => crate::core::Path::Composed,
             "fast" => {
                 let mut fc = fast::FastCfg::default();
-                let num = |n: &str| init.plusarg(n).map(|v| v.parse::<u64>().unwrap_or_else(|_| die(format!("+{n}{v}: not an integer"))));
+                let num = |n: &str| pa(n).map(|v| v.parse::<u64>().unwrap_or_else(|_| die(format!("+{n}{v}: not an integer"))));
                 fc.latency = init
                     .plusarg("PCIE4_FAST_LATENCY=")
                     .map(|v| v.parse::<f64>().unwrap_or_else(|_| die(format!("+PCIE4_FAST_LATENCY={v}: not a number"))));
@@ -381,10 +400,10 @@ pub fn build_core(init: &Init<'_>, mut cfg: cfg::CoreCfg) -> Core {
                 fc.bytes_per_cycle = init
                     .plusarg("PCIE4_FAST_BPC=")
                     .map(|v| v.parse::<f64>().unwrap_or_else(|_| die(format!("+PCIE4_FAST_BPC={v}: not a number"))));
-                if let Some(v) = init.plusarg("PCIE4_FAST_CREDITS=") {
+                if let Some(v) = pa("PCIE4_FAST_CREDITS=") {
                     fc.ep_credits = fast::FastCfg::parse_credits(v).unwrap_or_else(|e| die(e));
                 }
-                if let Some(v) = init.plusarg("PCIE4_FAST_HOST_CREDITS=") {
+                if let Some(v) = pa("PCIE4_FAST_HOST_CREDITS=") {
                     fc.host_credits = fast::FastCfg::parse_credits(v).unwrap_or_else(|e| die(e));
                 }
                 crate::core::Path::Fast(fc)
@@ -392,9 +411,9 @@ pub fn build_core(init: &Init<'_>, mut cfg: cfg::CoreCfg) -> Core {
             p => die(format!("+PCIE4_PATH={p}: want fast or composed")),
         };
         let mut core = Core::new_path(cfg, host, path).unwrap_or_else(|e| panic!("pcie4: {}: {e}", init.instance));
-        core.hold_link = init.plusarg("PCIE4_VFIO_HOLD_LINK").is_some();
+        core.hold_link = pa("PCIE4_VFIO_HOLD_LINK").is_some();
         // +PCIE4_CHECK (or +PCIE4_CHECK=1): the CHK-TL protocol checker; +PCIE4_CHECK=0 turns it off
-        if init.plusarg("PCIE4_CHECK").is_some_and(|v| v != "=0") {
+        if pa("PCIE4_CHECK").is_some_and(|v| v != "=0") {
             core.enable_check().unwrap_or_else(|e| panic!("pcie4: {}: CHK-TL: {e}", init.instance));
         }
     core

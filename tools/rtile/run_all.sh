@@ -4,13 +4,15 @@
 # crates/ptile-carc/src/programs.rs (ptile_intx, ptile_flr, ptile_msix_vec, ptile_msi_off, ptile_msi, ptile_tag10), the Avalon-ST checker
 # on (+RTILE_CHECK), TX ready jitter, all three segment modes, the composed and the fast path; then the fault runs, each of which must end
 # with `RTILE-CHK <rule>`. Prints each run's result lines and exits non-zero if any run did not PASS (or a fault run did not fail with its rule).
-# Usage: tools/rtile/run_all.sh <scratch dir> [x8] [x16] [x16w]      (default: all three)
+# Then SR-IOV (rtl/rtile_ref_sr: PFs and VFs, the VF FLR), the configuration intercept interface, and the bifurcated modes 2x8 / 4x4 (a host program per port,
+# traffic on every port), each with fault runs ending in the rule of the checker of the port that has the fault.
+# Usage: tools/rtile/run_all.sh <scratch dir> [x8] [x16] [x16w] [bif]      (default: x8 x16 x16w bif; `bif` = SR-IOV, CII and the bifurcated modes)
 # Env: CPUS (default 3), RTILE_BUILD_TARGET (Carcilator target dir prefix), FAULTS=0 skips the fault runs.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1; shift
 mkdir -p "$S"
-MODES=${*:-x8 x16 x16w}
+MODES=${*:-x8 x16 x16w bif}
 CPUS=${CPUS:-3}
 fail=0
 declare -A DIR
@@ -43,7 +45,12 @@ expect_fail() {  # label rule-regex
   if [ "$rc" -ne 0 ] && grep -aq "^PCIE4: FAIL.*$2" "$log" && ! grep -aq '^PCIE4: PASS' "$log"; then echo "    (expected failure naming '$2': seen)"
   else echo "    (expected a failure naming '$2': NOT seen)"; fail=1; fi
 }
+expect_pass_n() {  # label ports: every port ends with PCIE4: PASS and RTILE-CHK: PASS
+  local log=$S/$1.run.log
+  [ "$(grep -ac '^PCIE4: PASS' "$log")" = "$2" ] && [ "$(grep -ac '^RTILE-CHK: PASS' "$log")" = "$2" ] && [ "$rc" -eq 0 ] || { echo "    (expected $2 PASS lines of each kind)"; fail=1; }
+}
 for m in $MODES; do
+  [ "$m" = bif ] && continue
   cfg=$HERE/tools/rtile/samples/rtile_$m.json
   build "$m" "$cfg" || continue
   for path in composed fast; do
@@ -62,6 +69,49 @@ if [[ " $MODES " == *" x16 "* ]]; then
     l="mv-ptile_msi-$path"; run "$l" mv ptile_msi +PCIE4_PATH=$path; expect_pass "$l"
   done
 fi
+if [[ " $MODES " == *" bif "* ]]; then
+  # SR-IOV (rtl/rtile_ref_sr): PFs and VFs, each with its own BAR0 and register window; the VF FLR program
+  build sr8 "$HERE/tools/rtile/samples/rtile_x8_sriov.json" && for path in composed fast; do
+    for prog in ptile_sriov ptile_vf_flr; do
+      l="sr8-$prog-$path"; run "$l" sr8 "$prog" +PCIE4_PATH=$path; expect_pass "$l"
+    done
+    l="sr8-ptile_sriov-$path-stall"; run "$l" sr8 ptile_sriov +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
+  done
+  # the function-aware application on a single-function configuration: the same programs, the same results as rtl/rtile_ref
+  build srref "$HERE/tools/rtile/samples/rtile_x8.json" "--app sr" && for path in composed fast; do
+    for prog in pio_smoke dma_e2e msix_pba ptile_flr ptile_intx ptile_msix_vec; do
+      l="srref-$prog-$path"; run "$l" srref "$prog" +PCIE4_PATH=$path; expect_pass "$l"
+    done
+  done
+  build sr16 "$HERE/tools/rtile/samples/rtile_x16_sriov.json" && for path in composed fast; do
+    l="sr16-ptile_sriov-$path"; run "$l" sr16 ptile_sriov +PCIE4_PATH=$path; expect_pass "$l"
+  done
+  # configuration intercept interface (rtl/rtile_ref_sr with CII = 1): bus master followed through the CII, VSEC window, overrides, halt
+  build cii8 "$HERE/tools/rtile/samples/rtile_x8_cii.json" && for path in composed fast; do
+    l="cii8-ptile_cii-$path"; run "$l" cii8 ptile_cii +PCIE4_PATH=$path; expect_pass "$l"
+    l="cii8-ptile_sriov-$path"; run "$l" cii8 ptile_sriov +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
+  done
+  # bifurcation: 2x8 and 4x4, a host program per port (+PORT<n>_PCIE4_HOST), traffic on every port, TX jitter
+  build mp2x8 "$HERE/tools/rtile/samples/rtile_2x8.json" && for path in composed fast; do
+    l="mp2x8-$path"; run "$l" mp2x8 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 2
+    l="mp2x8-$path-flr-msix"; run "$l" mp2x8 ptile_flr +PORT1_PCIE4_HOST=msix_pba +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass_n "$l" 2
+  done
+  build mp4x4 "$HERE/tools/rtile/samples/rtile_4x4.json" && for path in composed fast; do
+    l="mp4x4-$path"; run "$l" mp4x4 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=msix_pba +PORT3_PCIE4_HOST=ptile_intx +PCIE4_PATH=$path; expect_pass_n "$l" 4
+    l="mp4x4-$path-stall"; run "$l" mp4x4 dma_e2e +PORT1_PCIE4_HOST=pio_smoke +PORT2_PCIE4_HOST=ptile_flr +PORT3_PCIE4_HOST=ptile_msix_vec +PCIE4_PATH=$path +RTILE_TX_STALL=5,2; expect_pass_n "$l" 4
+  done
+fi
+if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" bif "* ]]; then
+  # fault runs of the function-aware / CII / bifurcated applications (binary tags of tools/rtile/faults.py)
+  for f in $(python3 -I "$HERE/tools/rtile/faults.py" --list); do
+    ftag=$(python3 -I "$HERE/tools/rtile/faults.py" --tag "$f")
+    [ "$ftag" = x16w ] && continue
+    tag=fault-$f
+    { run "$tag" "$ftag" "$(python3 -I "$HERE/tools/rtile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/rtile/faults.py" --args "$f"); expect_fail "$tag" "RTILE-CHK $(python3 -I "$HERE/tools/rtile/faults.py" --rule "$f")"; }
+    # a fault of port <n> of a bifurcated IP ends in the checker of THAT port
+    case "$ftag" in mp*) fp=$(python3 -I "$HERE/tools/rtile/faults.py" --port "$f"); grep -aq "instance tb.dut.core_p$fp)" "$S/$tag.run.log" && echo "    (in port $fp: seen)" || { echo "    (expected the failure in port $fp: NOT seen)"; fail=1; } ;; esac
+  done
+fi
 if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x16w "* ]]; then
   cfg=$HERE/tools/rtile/samples/rtile_x16w.json
   # X on the application's tx_st0_hvalid_i
@@ -70,6 +120,7 @@ if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x16w "* ]]; then
   build noflr "$cfg" "--no-flr-done" && { run noflr noflr flr_only +PCIE4_FLR_TIMEOUT=5000; expect_fail noflr 'within 5000'; }
   # protocol faults of the application: each ends with its own rule ID (the reference application's +RTILE_FAULT=<n>, tools/rtile/faults.py; the x16w binary)
   for f in $(python3 -I "$HERE/tools/rtile/faults.py" --list); do
+    [ "$(python3 -I "$HERE/tools/rtile/faults.py" --tag "$f")" = x16w ] || continue
     tag=fault-$f
     { run "$tag" x16w "$(python3 -I "$HERE/tools/rtile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/rtile/faults.py" --args "$f"); expect_fail "$tag" "RTILE-CHK $(python3 -I "$HERE/tools/rtile/faults.py" --rule "$f")"; }
   done

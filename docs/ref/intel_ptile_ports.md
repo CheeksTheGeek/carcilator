@@ -16,10 +16,10 @@ choice carries `I` (the guide leaves it open or contradicts itself).
 Per-port interfaces carry the bifurcation prefix `p0_` (x16 core), `p1_` (x8), `p2_`/`p3_` (x4 cores) (guide 4.1); clocks, `refclk`,
 `pin_perst_n`, `ninit_done`, the serial lanes and the PHY reconfiguration interface are shared. This table is the **Port 0 endpoint**
 in two configurations: `x16` (1x16: two 256-bit segments, 512-bit data, 256-bit header, 64-bit prefix) and `x8` (1x8 on the x16 core:
-one segment, 256/128/32 bits). Gen3 x16 EP may also run a single 256-bit segment (guide Tbl 45 note 4): not generated (gap). The VF error flag interface (guide
-3.2.1.2.1, SR-IOV only) is not transcribed (gap).
-The x8 (Port 1) and x4 (Ports 2/3) cores have the same interface with `p1_`/`p2_`/`p3_`, 256/128-bit data and the widths of Tbl 51;
-multi-port (2x8, 4x4) shells are not generated (gap).
+one segment, 256/128/32 bits). Gen3 x16 EP may also run a single 256-bit segment (guide Tbl 45 note 4): not generated (gap).
+The VF error flag interface (guide 3.2.1.2.1, SR-IOV only) is generated only for an SR-IOV configuration (its own table below).
+The x8 (Port 1) and x4 (Ports 2/3) cores have the same interface with `p1_`/`p2_`/`p3_`, 256/128-bit data and the widths of Tbl 51; the
+`2x8` and `4x4` modes of `gen_shell.py` generate them (section "Port bifurcation" below).
 
 | port | dir | x16 | x8 | group | source | note |
 |---|---|---|---|---|---|---|
@@ -57,15 +57,15 @@ multi-port (2x8, 4x4) shells are not generated (gap).
 | `p0_tx_st_err_i` | input | 2 | 1 | tx | 683059 v26.1.1 4.4.5 Tbl 56 | with eop: nullify the packet |
 | `p0_tx_cdts_limit_o` | output | 16 | 16 | credit | 683059 v26.1.1 4.4.7 Tbl 57 | cumulative link-partner credit limit, rolls over; header types use the low 12 bits |
 | `p0_tx_cdts_limit_tdm_idx_o` | output | 3 | 3 | credit | 683059 v26.1.1 4.4.7 Tbl 57 | 000 PH 001 NPH 010 CPLH 011 rsv 100 PD 101 NPD 110 CPLD 111 rsv |
-| `p0_10bits_tag_req_en_o` | output | 8 | 8 | tag | 683059 v26.1.1 4.4.8 Tbl 58 | per PF; x16 core only (always-on 10-bit tags on Port 0); the shell drives bit 0 from Device Control 2 bit 12 of PF0 |
+| `p0_10bits_tag_req_en_o` | output | 8 | 8 | tag | 683059 v26.1.1 4.4.8 Tbl 58 | EP only. per PF; x16 core only (always-on 10-bit tags on Port 0); the shell drives bit 0 from Device Control 2 bit 12 of PF0 |
 | `p0_link_up_o` | output | 1 | 1 | status | 683059 v26.1.1 4.5 Tbl 61 |  |
 | `p0_dl_up_o` | output | 1 | 1 | status | 683059 v26.1.1 4.5 Tbl 61 |  |
 | `p0_ltssm_state_o` | output | 6 | 6 | status | 683059 v26.1.1 4.5 Tbl 61 | 6'h11 = S_L0 (encoding in Tbl 61) |
 | `p0_surprise_down_err_o` | output | 1 | 1 | status | 683059 v26.1.1 4.5 Tbl 61 | **I** guide: surprise_down_err_o, asynchronous |
-| `p0_app_int_i` | input | 8 | 8 | irq | 683059 v26.1.1 4.6.1 Tbl 62 | EP; one INTx per PF; hold >= 8 cycles; high->low = Deassert_INTx |
-| `p0_msi_pnd_func_i` | input | 3 | 3 | irq | 683059 v26.1.1 4.6.2 Tbl 63 |  |
-| `p0_msi_pnd_addr_i` | input | 2 | 2 | irq | 683059 v26.1.1 4.6.2 Tbl 63 |  |
-| `p0_msi_pnd_byte_i` | input | 8 | 8 | irq | 683059 v26.1.1 4.6.2 Tbl 63 |  |
+| `p0_app_int_i` | input | 8 | 8 | irq | 683059 v26.1.1 4.6.1 Tbl 62 | EP only. EP; one INTx per PF; hold >= 8 cycles; high->low = Deassert_INTx |
+| `p0_msi_pnd_func_i` | input | 3 | 3 | irq | 683059 v26.1.1 4.6.2 Tbl 63 | EP only.  |
+| `p0_msi_pnd_addr_i` | input | 2 | 2 | irq | 683059 v26.1.1 4.6.2 Tbl 63 | EP only.  |
+| `p0_msi_pnd_byte_i` | input | 8 | 8 | irq | 683059 v26.1.1 4.6.2 Tbl 63 | EP only.  |
 | `p0_serr_out_o` | output | 1 | 1 | error | 683059 v26.1.1 4.7 Tbl 67 |  |
 | `p0_hip_enter_err_mode_o` | output | 1 | 1 | error | 683059 v26.1.1 4.7 Tbl 67 |  |
 | `p0_app_err_valid_i` | input | 1 | 1 | error | 683059 v26.1.1 4.7 Tbl 67 |  |
@@ -92,14 +92,14 @@ multi-port (2x8, 4x4) shells are not generated (gap).
 | `p0_tl_cfg_add_o` | output | 5 | 5 | cfg | 683059 v26.1.1 4.10 Tbl 73 |  |
 | `p0_tl_cfg_func_o` | output | 3 | 3 | cfg | 683059 v26.1.1 4.10 Tbl 73 |  |
 | `p0_dl_timer_update_o` | output | 1 | 1 | cfg | 683059 v26.1.1 4.10 Tbl 75 |  |
-| `p0_flr_rcvd_pf_o` | output | 8 | 8 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 | stays high until flr_completed_pf_i; 100 ms limit |
-| `p0_flr_rcvd_vf_o` | output | 1 | 1 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 |  |
-| `p0_flr_rcvd_pf_num_o` | output | 3 | 3 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 |  |
-| `p0_flr_rcvd_vf_num_o` | output | 11 | 11 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 |  |
-| `p0_flr_completed_pf_i` | input | 8 | 8 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 |  |
-| `p0_flr_completed_vf_i` | input | 1 | 1 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 |  |
-| `p0_flr_completed_pf_num_i` | input | 3 | 3 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 |  |
-| `p0_flr_completed_vf_num_i` | input | 11 | 11 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 |  |
+| `p0_flr_rcvd_pf_o` | output | 8 | 8 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 | EP only. stays high until flr_completed_pf_i; 100 ms limit |
+| `p0_flr_rcvd_vf_o` | output | 1 | 1 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 | EP only.  |
+| `p0_flr_rcvd_pf_num_o` | output | 3 | 3 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 | EP only.  |
+| `p0_flr_rcvd_vf_num_o` | output | 11 | 11 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 | EP only.  |
+| `p0_flr_completed_pf_i` | input | 8 | 8 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 | EP only.  |
+| `p0_flr_completed_vf_i` | input | 1 | 1 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 | EP only.  |
+| `p0_flr_completed_pf_num_i` | input | 3 | 3 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 | EP only.  |
+| `p0_flr_completed_vf_num_i` | input | 11 | 11 | flr | 683059 v26.1.1 4.2.2.2 Tbl 49 | EP only.  |
 | `p0_hip_reconfig_clk` | input | 1 | 1 | reconfig | 683059 v26.1.1 4.12 Tbl 77 | **I** guide prefix: Fig. 14 and Tbl 47 write hip_reconfig_*, Tbl 47 p<n>_hip_reconfig_clk |
 | `p0_hip_reconfig_address_i` | input | 21 | 21 | reconfig | 683059 v26.1.1 4.12 Tbl 77 |  |
 | `p0_hip_reconfig_read_i` | input | 1 | 1 | reconfig | 683059 v26.1.1 4.12 Tbl 77 |  |
@@ -108,6 +108,73 @@ multi-port (2x8, 4x4) shells are not generated (gap).
 | `p0_hip_reconfig_write_i` | input | 1 | 1 | reconfig | 683059 v26.1.1 4.12 Tbl 77 |  |
 | `p0_hip_reconfig_writedata_i` | input | 8 | 8 | reconfig | 683059 v26.1.1 4.12 Tbl 77 |  |
 | `p0_hip_reconfig_waitrequest_o` | output | 1 | 1 | reconfig | 683059 v26.1.1 4.12 Tbl 77 |  |
+
+## Port bifurcation (guide 3.1 Tbl 12, 4.1, 4.4 Tbl 51, F.2)
+
+Modes (`ptile_mode`): `x16` (1x16), `x8` (1x8 on the x16 core), `2x8` (Ports 0 and 1 x8, 256-bit data, Endpoint), `4x4` (Ports 0..3 x4, 128-bit data, **Root Port**: the guide has
+the x4 ports in Root Port mode only, Tbl 10 / Tbl 45 / Tbl 51 note; see "Root Port mode" below). Shared ports: `coreclkout_hip`,
+`refclk`, `pin_perst_n`, `ninit_done`, the serial lanes (16 in `2x8` / `4x4`: the lane map of Tbl 12 is not modelled, the lanes are not read), `vf_err_overflow_o` and
+the `user_*` VF error inputs. Per port `p<k>_`: every row of the table above with `p0_` replaced; the exceptions: `p<k>_10bits_tag_req_en_o` only on Port 0 (the x8 and
+x4 controllers have no 10-bit tag requester), the VF error flag sets only on Port 0 (Port 1 has two sets in the guide: gap), x4 `rx_st_data_o` / `tx_st_data_i` 128 bit,
+`rx_st_empty_o` 2 bit (**I**). Per-port independent warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`, F.2) are not modelled: one PERST# resets every port.
+
+| mode | ports | width classes | serial lanes | ports in the generated shell |
+|---|---|---|---|---|
+| `x16` | 1 | x16 | 16 | 85 |
+| `x8` | 1 | x8 | 8 | 85 |
+| `2x8` | 2 | x8, x8 | 16 | 161 |
+| `4x4` | 4 | x4, x4, x4, x4 | 16 | 276 |
+
+## Root Port mode (`4x4`)
+
+In Configuration Mode 2 every port is a Root Port (guide Tbl 10 "RP/BP", 3.1 Tbl 12): the user's logic is the root port, the model is the device behind it. The port list of a
+Root Port differs from the endpoint's (the "EP" / "RP" column of each table of chapter 4): **absent** (EP only): `app_int_i`, `10bits_tag_req_en_o`, `msi_pnd_*`, all `flr_*`
+(no SR-IOV, FLR, CII, PRS, VF error flags either: a Root Port has one PF); **present** (RP only): `int_status_o`, `apps_pm_xmt_turnoff_i`, `app_init_rst_i`; the Hard IP
+reconfiguration interface is always enabled (4.12: "always enabled in the Root Port or TLP Bypass mode") and is how the application reaches the Root Port's own configuration
+space (Type 1 header). `tl_cfg_*` reports that space. Hot plug (`sys_*`, 4.8, optional) is not generated (gap). Requests the application sends carry a zero requester ID field
+(`tx_st_hdr_i[95:80]`; the IP supplies the Root Port's ID). Rules PT-RP-01..03.
+
+| port | dir | x16 | x8 | source | note |
+|---|---|---|---|---|---|
+| `p0_int_status_o` | output | 1 | 1 | 683059 v26.1.1 4.6.1 Tbl 62 | RP only: legacy interrupts the Root Port receives (the source is logged in the Root Port Interrupt Status registers) |
+| `p0_apps_pm_xmt_turnoff_i` | input | 1 | 1 | 683059 v26.1.1 4.9 Tbl 72 | RP only: PME_Turn_Off message request |
+| `p0_app_init_rst_i` | input | 1 | 1 | 683059 v26.1.1 4.9 Tbl 72 | RP / TLP Bypass only: initiate a hot reset |
+
+## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)
+
+The VF error flag interface (guide 3.2.1.2.1). Tied 0 / not read by the shell (no VF error is generated: `[I]` the shell has no poisoned or aborted
+VF request path); the application may still use `p0_flr_*_vf*` (always present), `rx_st_vf_*` and the `tx_st_hdr_i` VF fields.
+
+| port | dir | x16 | x8 | source | note |
+|---|---|---|---|---|---|
+| `p0_vf_err_poisonedwrreq_s0_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Write Request was received (set s0) |
+| `p0_vf_err_poisonedcompl_s0_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Completion was received |
+| `p0_vf_err_ur_posted_s0_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted UR request was received |
+| `p0_vf_err_ca_postedreq_s0_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted CA request was received [I: Tbl 14 spells it ca_postedreq, the top-level figure ca_posted] |
+| `p0_vf_err_vf_num_s0_o` | output | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the VF with the error |
+| `p0_vf_err_func_num_s0_o` | output | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the PF of that VF |
+| `p0_vf_err_poisonedwrreq_s1_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Write Request was received (set s1) |
+| `p0_vf_err_poisonedcompl_s1_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Completion was received |
+| `p0_vf_err_ur_posted_s1_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted UR request was received |
+| `p0_vf_err_ca_postedreq_s1_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted CA request was received [I: Tbl 14 spells it ca_postedreq, the top-level figure ca_posted] |
+| `p0_vf_err_vf_num_s1_o` | output | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the VF with the error |
+| `p0_vf_err_func_num_s1_o` | output | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the PF of that VF |
+| `p0_vf_err_poisonedwrreq_s2_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Write Request was received (set s2) |
+| `p0_vf_err_poisonedcompl_s2_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Completion was received |
+| `p0_vf_err_ur_posted_s2_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted UR request was received |
+| `p0_vf_err_ca_postedreq_s2_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted CA request was received [I: Tbl 14 spells it ca_postedreq, the top-level figure ca_posted] |
+| `p0_vf_err_vf_num_s2_o` | output | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the VF with the error |
+| `p0_vf_err_func_num_s2_o` | output | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the PF of that VF |
+| `p0_vf_err_poisonedwrreq_s3_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Write Request was received (set s3) |
+| `p0_vf_err_poisonedcompl_s3_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Completion was received |
+| `p0_vf_err_ur_posted_s3_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted UR request was received |
+| `p0_vf_err_ca_postedreq_s3_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted CA request was received [I: Tbl 14 spells it ca_postedreq, the top-level figure ca_posted] |
+| `p0_vf_err_vf_num_s3_o` | output | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the VF with the error |
+| `p0_vf_err_func_num_s3_o` | output | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the PF of that VF |
+| `vf_err_overflow_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: VF error FIFO overflow [I: the table gives no p<n>_ prefix for this and the user_* inputs: one set per IP] |
+| `user_sent_vfnonfatalmsg_s0_i` | input | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the application sent a non-fatal error message for a VF |
+| `user_vfnonfatalmsg_vfnum_s0_i` | input | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: its VF number |
+| `user_vfnonfatalmsg_func_num_s0_i` | input | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: its PF number |
 
 ## Optional interfaces (documented, not generated)
 
@@ -125,9 +192,6 @@ that group added to the shell: gap).
 | `p0_tx_st_hdr_par_i` | input | 32 (x8: 16) | 683059 v26.1.1 4.4.5 Tbl 56 |
 | `p0_tx_st_tlp_prfx_par_i` | input | 8 (x8: 4) | 683059 v26.1.1 4.4.5 Tbl 56 |
 | `p0_tx_par_err_o` | output | 1 | 683059 v26.1.1 4.4.5 Tbl 56 |
-| `p0_int_status_o` | output | 1 | 683059 v26.1.1 4.6.1 Tbl 62 |
-| `p0_apps_pm_xmt_turnoff_i` | input | 1 | 683059 v26.1.1 4.9 Tbl 72 |
-| `p0_app_init_rst_i` | input | 1 | 683059 v26.1.1 4.9 Tbl 72 |
 | `p0_cii_req_o` | output | 1 | 683059 v26.1.1 4.11 Tbl 76 |
 | `p0_cii_hdr_poisoned_o` | output | 1 | 683059 v26.1.1 4.11 Tbl 76 |
 | `p0_cii_hdr_first_be_o` | output | 4 | 683059 v26.1.1 4.11 Tbl 76 |
@@ -144,7 +208,7 @@ that group added to the shell: gap).
 | `p0_prs_event_i` | input | 2 | 683059 v26.1.1 4.14 |
 | `p0_prs_event_func_i` | input | 3 | 683059 v26.1.1 4.14 |
 
-85 default ports in x16 mode, 85 in x8 mode (counts include the shared clock/reset/serial ports).
+85 default ports in x16 mode, 85 in x8 mode (counts include the shared clock/reset/serial ports); SR-IOV adds 28.
 
 ## Data and header formats (guide 4.4)
 

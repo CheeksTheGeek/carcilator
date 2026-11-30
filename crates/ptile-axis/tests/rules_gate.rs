@@ -275,7 +275,146 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             s[100].err_valid = true;
             s[100].x_err = true;
         }),
+        ("PT-VF-01", |s, c| {
+            sriov(s, c);
+            place(s, 100, false, &[from_fn(mwr(0x4000, 1), 0, Some(5))], M); // VF 5 of PF 0, which has 4 VFs
+        }),
+        ("PT-VF-02", |s, c| {
+            sriov(s, c);
+            place(s, 100, false, &[from_fn(mwr(0x4000, 1), 0, Some(3))], M); // VF 3 exists, only VFs 0 and 1 are enabled
+        }),
+        ("PT-VF-03", |s, c| {
+            sriov(s, c);
+            let mut t = mwr(0xA000, 1);
+            t.bar = 0;
+            t.vf_active = true;
+            t.vf_num = 3;
+            place(s, 120, true, &[t], M);
+        }),
+        ("PT-VF-04", |s, c| {
+            sriov(s, c);
+            // the read of tag 5 is sent by VF 1; its completion (cycle 80) names function 0
+            place(s, 20, false, &[from_fn(mrd(0x1000, 16, 5), 0, Some(1))], M);
+        }),
+        ("PT-FL-05", |s, c| {
+            sriov(s, c);
+            s[100].flr_rcvd_vf = true;
+            s[101].flr_rcvd_vf = true; // two cycles
+        }),
+        ("PT-FL-06", |s, c| {
+            sriov(s, c);
+            c.flr_limit_vf = 10;
+            s[100].flr_rcvd_vf = true;
+        }),
+        ("PT-FL-07", |s, c| {
+            sriov(s, c);
+            s[100].flr_completed_vf = true;
+        }),
+        ("PT-FL-08", |s, c| {
+            sriov(s, c);
+            c.flr_discard = true;
+            s[100].flr_rcvd_vf = true;
+            let mut t = mwr(0xA000, 1);
+            t.bar = 0;
+            t.vf_active = true;
+            t.vf_num = 0;
+            place(s, 200, true, &[t], M);
+        }),
+        ("PT-MP-01", |s, c| {
+            c.port = 1;
+            let mut r = mrd(0x1000, 4, 6);
+            r.hdr[0] |= 1 << 19; // T8 on Port 1
+            place(s, 150, false, &[r], M);
+        }),
+        ("PT-MP-02", |s, c| {
+            c.lanes = 8;
+            for x in s.iter_mut().filter(|x| x.tl_add == 0x1c) {
+                x.tl_ctl = 0x10; // x16 reported by an x8 port
+            }
+        }),
+        ("PT-CI-01", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 112, 0x40);
+            s[105].cii_dout = 0x1234; // the data changes while the request is held
+        }),
+        ("PT-CI-02", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 103, 0x40); // three cycles: shorter than the least
+        }),
+        ("PT-CI-03", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 112, 0x40);
+            for x in s[100..112].iter_mut() {
+                x.cii_func = 3; // one function is enabled
+            }
+        }),
+        ("PT-CI-04", |s, c| {
+            c.cii = true;
+            c.cii_halt_limit = 10;
+            for x in s[100..130].iter_mut() {
+                x.cii_halt = true;
+            }
+        }),
+        ("PT-CI-05", |s, c| {
+            c.cii = true;
+            s[100].cii_override_en = true; // no request
+        }),
+        ("PT-CI-06", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 112, 0x40);
+            cii_req(s, 113, 125, 0x44); // one idle cycle between the two
+        }),
+        ("PT-RP-01", |s, c| {
+            c.rp = true;
+            let mut t = mwr(0x4000, 1);
+            t.hdr[1] |= 0x0100 << 16; // a non-zero requester ID field: the IP supplies the Root Port's
+            place(s, 100, false, &[t], M);
+        }),
+        ("PT-RP-02", |s, c| {
+            c.rp = true;
+            for x in s.iter_mut() {
+                x.rp_sec_bus = 1;
+            }
+            // a Type 0 configuration read for bus 3 while the Secondary Bus Number is 1
+            let t = Tlp { hdr: vec![0b00100 << 24 | 1, 0x0000_000f, 0x0300_0000], ..Default::default() };
+            place(s, 100, false, &[t], M);
+        }),
+        ("PT-RP-03", |s, c| {
+            c.rp = true;
+            for x in s.iter_mut() {
+                x.rp_mem_base = 0x8000;
+                x.rp_mem_limit = 0x8000; // the window 0x8000_0000..0x800f_ffff
+            }
+            place(s, 100, false, &[mwr(0x9000_0000, 1)], M);
+        }),
     ]
+}
+
+/// A well-formed CII request in cycles `from..to`: the fields of a write of 0x5a to dword `addr`.
+fn cii_req(s: &mut [Sample], from: usize, to: usize, addr: u16) {
+    for x in s[from..to].iter_mut() {
+        x.cii_req = true;
+        x.cii_first_be = 0xf;
+        x.cii_wr = true;
+        x.cii_addr = addr;
+        x.cii_dout = 0x5a;
+    }
+}
+
+/// SR-IOV on: PF 0 with 4 VFs, 2 of them enabled.
+fn sriov(s: &mut [Sample], c: &mut CheckCfg) {
+    c.sriov = true;
+    c.vfs[0] = 4;
+    for x in s.iter_mut() {
+        x.vf_enabled[0] = 2;
+    }
+}
+
+/// The header's ID field names function `pf` (and VF `vf` when given): `tx_st_hdr_i[95:80]` = {vf_num, vf_active, func_num}.
+fn from_fn(mut t: Tlp, pf: u32, vf: Option<u32>) -> Tlp {
+    let id = vf.map_or(pf, |v| v << 4 | 8 | pf);
+    t.hdr[1] = t.hdr[1] & 0xffff | id << 16;
+    t
 }
 
 fn doc_ids() -> BTreeSet<String> {
@@ -285,7 +424,7 @@ fn doc_ids() -> BTreeSet<String> {
 
 #[test]
 fn baseline_is_clean_in_both_modes() {
-    for mode in [Mode::X16, Mode::X8] {
+    for mode in [Mode::X16, Mode::X8, Mode::X4] {
         let (s, cfg) = baseline(mode);
         let c = run(&s, cfg);
         assert!(c.violations().is_empty(), "{mode:?}: {:#?}", c.violations());

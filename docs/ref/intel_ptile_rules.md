@@ -101,6 +101,68 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 | PT-FL-04 | M | `flr_rcvd_pf_o[f]` falls within 1024 cycles after the `flr_completed_pf_i[f]` pulse; the guide says it stays high "until" the pulse and gives no figure [I] | Tbl 49 |
 | PT-ER-01 | A | `app_err_hdr_i` carries header DW0..3 then the prefix in the four cycles after `app_err_valid_i`; the cycle of `app_err_valid_i` has `app_err_info_i` and `app_err_func_num_i` valid | 4.7 Tbl 67 |
 
+## SR-IOV: virtual functions (683059 3.2.1, 4.2.2.2 Tbl 49, 4.4.2 Tbl 52, 4.4.5 Tbl 56)
+
+The VF fields: RX `rx_st_func_num_o` = the PF, `rx_st_vf_active_o` = 1 and `rx_st_vf_num_o` = the VF number within that PF; TX `tx_st_hdr_i[95:84]` =
+`vf_num`, `[83]` = `vf_active`, `[82:80]` = the PF (the example of 3.2.1.2: "VF3 of PF1": `func_num` 1, `vf_num` 3, `vf_active` 1). `[I]` The guide does not say
+whether `vf_num` counts from 0 or 1 within the PF; the 11-bit field holds 2048 values and the guide's maximum is 2K VFs per endpoint, so we number from 0.
+`[I]` The VF configuration space is not visible on `tl_cfg`; the application learns a VF's bus-master / MSI-X state from the CII (rules in the CII section) or the
+Hard IP reconfiguration interface.
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-VF-01 | A | a TX header with `vf_active` names a VF number below TotalVFs of the PF in `func_num` (SR-IOV on, an enabled PF) | 4.4.5 Tbl 56, 3.2.1.2 |
+| PT-VF-02 | A | `[I]` the VF a TX TLP names is enabled (PF's VF Enable set and the VF below NumVFs): a function that does not exist cannot send | 3.2.1.2 "VF configuration space implemented in P-tile logic" |
+| PT-VF-03 | M | an RX TLP with `vf_active` names an enabled VF of the PF in `func_num` | 4.4.2 Tbl 52 |
+| PT-VF-04 | M | a completion delivered to the application carries the function (PF, `vf_active`, VF number) that sent the request; all PFs and VFs share one tag space | 4.4.2 Tbl 52, 4.4.8 |
+| PT-FL-05 | M | `flr_rcvd_vf_o` is a one-cycle pulse and `flr_rcvd_pf_num_o` / `flr_rcvd_vf_num_o` name an existing VF | 4.2.2.2 Tbl 49 |
+| PT-FL-06 | A | after `flr_rcvd_vf_o` the application pulses `flr_completed_vf_i` within 100 ms | 4.2.2.2 Tbl 49 |
+| PT-FL-07 | A | `flr_completed_vf_i` is a one-cycle pulse with `flr_completed_pf_num_i` / `flr_completed_vf_num_i` naming the VF whose FLR is pending | 4.2.2.2 Tbl 49 |
+| PT-FL-08 | M | `[I]` between the FLR notification of a function and the application's completion the IP delivers no TLP for it (posted requests discarded, non-posted answered Unsupported Request, completions discarded as unexpected); the checker allows 64 cycles for TLPs already queued | 3.2.1.4 |
+
+## Port bifurcation: 2x8 and 4x4 (683059 2.1, 3.1 Tbl 12, 4.1, 4.4 Tbl 51, 4.4.8 Tbl 58 / 59)
+
+Every port of a bifurcated IP is a complete, independent interface `p<n>_...` (own Avalon-ST, link, configuration space, FLR, interrupts, reset status); the clock
+`coreclkout_hip`, `refclk`, `pin_perst_n`, `ninit_done` and the serial lanes are shared (F.2 Constraint 1: all ports on the clock domain of Port 0). Port 0 of a 2x8 is the x16
+core running x8 (one 256-bit segment); Port 1 is the x8 core. `[I]` The guide offers the x4 ports (4x4) in Root Port mode only (Tbl 45, Tbl 51 note): the shell instantiates them
+as endpoints with the Port 0 EP sideband (a model extension). An x4 port carries 128-bit data, 128-bit header, 32-bit prefix; `[I]` `rx_st_empty_o` is 2 bits there.
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-MP-01 | A | a port other than Port 0 has no 10-bit tag requester: its non-posted requests use tags 0..255 (T9 / T8 clear); Port 0's tags are checked by PT-ID-02 / PT-ID-06 | 4.4.8 Tbl 58 |
+| PT-MP-02 | M | the negotiated link width a port reports in `tl_cfg` 0x1C does not exceed the lanes of the port (x8 ports 8, x4 ports 4) | 3.1 Tbl 12, 4.10 Tbl 74 |
+
+## Configuration intercept interface (683059 4.11 Tbl 76, Fig. 41; EP only, optional)
+
+The CII lets the application see a configuration request when it reaches the controller, delay it (`cii_halt_i`) and replace the data of a write or of a read's completion
+(`cii_override_en_i` / `cii_override_din_i`). Addresses 0xD00..0xFFF (the Intel VSEC) are mapped to it. `[I]` The guide gives Fig. 41 (a waveform without numbers) and "cii_req can
+be deasserted many cycles after the deassertion of cii_halt": the model holds `cii_req_o` at least 6 cycles, releases it once `cii_halt_i` was low 3 cycles in a row, takes the override of
+the last cycle `cii_req_o` is high, and leaves 2 cycles between requests (`CII_MIN`, `CII_LAT`, `CII_GAP`). Reads are shown too (`cii_wr_o` low). Not shown (guide note): PF AER
+Uncorrectable Error Mask / Severity writes and a few reads; the shell shows them all.
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-CI-01 | M | the `cii_*` fields (first_be, func, vf_active, vf_num, wr, addr, dout) are valid and stable while `cii_req_o` is high and zero while it is low | 4.11 Tbl 76 |
+| PT-CI-02 | M | `cii_req_o` is high at least 6 cycles and falls only once `cii_halt_i` has been low for 3 consecutive cycles | 4.11, Fig. 41 [I: the numbers] |
+| PT-CI-03 | M | `cii_func_num_o` names an enabled PF; `cii_wr_vf_active_o` only with SR-IOV and `cii_vf_num_o` below that PF's VFs | 4.11 Tbl 76 |
+| PT-CI-04 | A | `cii_halt_i` is not held longer than the limit (the configuration request would be hung; default 100000 cycles) | 4.11 [I: the limit] |
+| PT-CI-05 | A | `cii_override_en_i` only while `cii_req_o` is high (two idle cycles of grace for an application that registers it) | 4.11 Tbl 76 |
+| PT-CI-06 | M | two requests are separated by at least 2 cycles with `cii_req_o` low | 4.11 [I] |
+
+## Root Port mode (the 4x4 bifurcation, guide Tbl 10: Configuration Mode 2 "RP/BP")
+
+In Root Port mode the user's logic is the root port: it sends configuration requests, memory requests to the device's BARs and completions of the device's
+upstream requests; the IP model is the device behind it. The endpoint rules about functions, VFs, interrupts and FLR have nothing to check (the ports are absent). The
+Root Port's own configuration space is what the application reaches through the Hard IP reconfiguration interface (Type 1 header, `[I]` byte addresses as the
+configuration space offsets) and `tl_cfg_*` reports. `PT-ID-02` / `PT-ID-04` also cover the configuration requests of the root port (their completions come back
+with the tag).
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-RP-01 | A | in Root Port mode the requester / completer ID field of a TX header (`tx_st_hdr_i[95:80]`) is 0: the IP supplies the Root Port's ID | 4.4 Tbl 56 (R-tile 683501 4.3.1.4 spells it out for RP: "must be set to 0x0") |
+| PT-RP-02 | A | `[I]` a Type 0 configuration request is for the bus below the Root Port: the bus number of its Completer ID equals the Secondary Bus Number the application programmed (Type 1 header 0x19) | B (Root Port enumeration), 4.12 |
+| PT-RP-03 | A | `[I]` a memory request goes downstream only inside the Root Port's Memory Base / Limit window (Type 1 header 0x20 / 0x22, bits 31:20) | B (Root Port enumeration) |
+
 ## R-tile deltas (683501 v26.1.1): interface differences that make an R-tile shell a different shape
 
 Not implemented as a shell (gap); recorded so a later shell does not guess. All from `4.3.1` unless noted.

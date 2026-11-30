@@ -1,39 +1,64 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-"""The fault table of the R-tile reference application: each entry is a value of rtl/rtile_ref's FAULT parameter that makes the
-application break one rule of docs/ref/intel_rtile_rules.md; a run with it must end with `RTILE-CHK <rule>` (never a timeout).
-Usage: faults.py --list | --id <name> | --rule <name> | --args <name> | --host <name>"""
+"""The fault table of the R-tile reference applications: each entry is a value of the FAULT parameter of rtl/rtile_ref (binary tag x16w) or of the function-aware
+rtl/rtile_ref_sr (the other tags) that makes the application break one rule of docs/ref/intel_rtile_rules.md; a run with it must end with `RTILE-CHK <rule>`
+(never a timeout). rtile_ref_sr has two fault inputs: its own interface faults (+RTILE_FAULT) and those of the device inside it (rtl/ptile_ref_sr,
++PTILE_FAULT, +PTILE_FAULT_PORT, +PTILE_FAULT_CTX).
+Usage: faults.py --list | --id <name> | --rule <name> | --args <name> | --host <name> | --tag <name> | --port <name>"""
 import sys
 
-# name: (FAULT value, rule, extra run plusargs, host program)
+# name: (FAULT value, rule, extra run plusargs, host program, binary tag[, port the fault is in[, plusarg the value goes to]])
+# binary tags: x16w = samples/rtile_x16w.json with rtl/rtile_ref; sr8 = samples/rtile_x8_sriov.json (2 PFs, 4 + 2 VFs) with rtl/rtile_ref_sr; cii8 = the same with the CII;
+# mp2x8 / mp4x4 = the bifurcated samples (rtl/rtile_ref_sr per port)
 FAULTS = {
-    'extra-data-cycle': (1, 'RT-FR-06', '', 'dma_e2e'),
-    'valid-not-ready': (2, 'RT-RD-01', '+RTILE_TX_STALL=80,40', 'dma_e2e'),
-    'gap-in-tlp': (3, 'RT-FR-10', '', 'dma_e2e'),
-    'over-mps': (4, 'RT-ID-03', '', 'dma_e2e'),
-    'tag-reuse': (5, 'RT-ID-02', '', 'dma_e2e'),
-    'bad-function': (9, 'RT-ID-01', '', 'dma_e2e'),
-    'short-intx': (11, 'RT-IN-01', '', 'ptile_intx'),
-    'intx-with-msi': (12, 'RT-IN-02', '', 'dma_e2e'),
-    'msi-vector-beyond-mme': (13, 'RT-IN-04', '', 'dma_e2e'),
-    'flr-completed-held': (14, 'RT-FL-03', '', 'flr_only'),
-    'msi-while-disabled': (15, 'RT-IN-05', '', 'ptile_msi_off'),
-    'tag10-not-enabled': (16, 'RT-ID-04', '', 'dma_e2e'),
-    'bad-prefix': (17, 'RT-FR-05', '+RTILE_PREFIX=2', 'dma_e2e'),
-    'rx-ready-low': (18, 'RT-RD-03', '', 'dma_e2e'),
-    'hvalid-not-sop': (20, 'RT-FR-04', '', 'dma_e2e'),
-    'reconfig-dropped': (24, 'RT-RC-01', '', 'dma_e2e'),
-    'reconfig-pipelined': (25, 'RT-RC-02', '', 'dma_e2e'),
-    'rx-update-before-ack': (26, 'RT-CR-02', '', 'dma_e2e'),
-    'rx-init-drops-early': (27, 'RT-CR-03', '', 'dma_e2e'),
+    'extra-data-cycle': (1, 'RT-FR-06', '', 'dma_e2e', 'x16w'),
+    'valid-not-ready': (2, 'RT-RD-01', '+RTILE_TX_STALL=80,40', 'dma_e2e', 'x16w'),
+    'gap-in-tlp': (3, 'RT-FR-10', '', 'dma_e2e', 'x16w'),
+    'over-mps': (4, 'RT-ID-03', '', 'dma_e2e', 'x16w'),
+    'tag-reuse': (5, 'RT-ID-02', '', 'dma_e2e', 'x16w'),
+    'bad-function': (9, 'RT-ID-01', '', 'dma_e2e', 'x16w'),
+    'short-intx': (11, 'RT-IN-01', '', 'ptile_intx', 'x16w'),
+    'intx-with-msi': (12, 'RT-IN-02', '', 'dma_e2e', 'x16w'),
+    'msi-vector-beyond-mme': (13, 'RT-IN-04', '', 'dma_e2e', 'x16w'),
+    'flr-completed-held': (14, 'RT-FL-03', '', 'flr_only', 'x16w'),
+    'msi-while-disabled': (15, 'RT-IN-05', '', 'ptile_msi_off', 'x16w'),
+    'tag10-not-enabled': (16, 'RT-ID-04', '', 'dma_e2e', 'x16w'),
+    'bad-prefix': (17, 'RT-FR-05', '+RTILE_PREFIX=2', 'dma_e2e', 'x16w'),
+    'rx-ready-low': (18, 'RT-RD-03', '', 'dma_e2e', 'x16w'),
+    'hvalid-not-sop': (20, 'RT-FR-04', '', 'dma_e2e', 'x16w'),
+    'reconfig-dropped': (24, 'RT-RC-01', '', 'dma_e2e', 'x16w'),
+    'reconfig-pipelined': (25, 'RT-RC-02', '', 'dma_e2e', 'x16w'),
+    'rx-update-before-ack': (26, 'RT-CR-02', '', 'dma_e2e', 'x16w'),
+    'rx-init-drops-early': (27, 'RT-CR-03', '', 'dma_e2e', 'x16w'),
+    # SR-IOV (the device inside rtile_ref_sr sends as, or answers for, a VF it should not: its fault numbers, +PTILE_FAULT)
+    'vf-out-of-range': (20, 'RT-VF-01', '', 'ptile_sriov', 'sr8', 0, 'PTILE_FAULT'),
+    'vf-not-enabled': (21, 'RT-VF-02', '', 'ptile_sriov', 'sr8', 0, 'PTILE_FAULT'),
+    'vf-flr-never-completed': (22, 'RT-FL-06', '+RTILE_FLR_LIMIT=6000', 'ptile_vf_flr', 'sr8', 0, 'PTILE_FAULT'),
+    'vf-flr-wrong-vf': (23, 'RT-FL-07', '', 'ptile_vf_flr', 'sr8', 0, 'PTILE_FAULT'),
+    # the R-tile's interface faults in the function-aware application
+    'sr-reconfig-pipelined': (25, 'RT-RC-02', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
+    'sr-reconfig-dropped': (24, 'RT-RC-01', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
+    'sr-gap-in-tlp': (3, 'RT-FR-10', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
+    'sr-rx-update-before-ack': (26, 'RT-CR-02', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
+    'sr-rx-init-drops-early': (27, 'RT-CR-03', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
+    # configuration intercept interface (samples/rtile_x8_cii.json with rtl/rtile_ref_sr, CII = 1)
+    'cii-halt-stuck': (30, 'RT-CI-04', '+RTILE_CII_HALT_LIMIT=3000', 'ptile_cii', 'cii8', 0, 'PTILE_FAULT'),
+    'cii-override-without-request': (31, 'RT-CI-05', '', 'ptile_cii', 'cii8', 0, 'PTILE_FAULT'),
+    # bifurcation: the fault is injected in the application of one port (+PTILE_FAULT_PORT / +RTILE_FAULT_PORT), the run must end in THAT port's checker
+    'port1-valid-not-ready': (2, 'RT-RD-01', '+RTILE_TX_STALL=80,40 +RTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1, 'RTILE_FAULT'),
+    'port1-over-mps': (4, 'RT-ID-03', '+PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1, 'PTILE_FAULT'),
+    'port2-tag-reuse': (5, 'RT-ID-02', '+PTILE_FAULT_PORT=2', 'dma_e2e', 'mp4x4', 2, 'PTILE_FAULT'),
+    'port3-bad-function': (9, 'RT-ID-01', '+PTILE_FAULT_PORT=3', 'dma_e2e', 'mp4x4', 3, 'PTILE_FAULT'),
 }
 
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a == ['--list']:
         print('\n'.join(FAULTS))
-    elif len(a) == 2 and a[1] in FAULTS and a[0] in ('--id', '--rule', '--args', '--host'):
-        print({'--id': FAULTS[a[1]][0], '--rule': FAULTS[a[1]][1], '--args': f'+RTILE_FAULT={FAULTS[a[1]][0]} {FAULTS[a[1]][2]}'.strip(), '--host': FAULTS[a[1]][3]}[a[0]])
+    elif len(a) == 2 and a[1] in FAULTS and a[0] in ('--id', '--rule', '--args', '--host', '--tag', '--port'):
+        f = FAULTS[a[1]]
+        var = f[6] if len(f) > 6 else 'RTILE_FAULT'
+        print({'--id': f[0], '--rule': f[1], '--args': f'+{var}={f[0]} {f[2]}'.strip(), '--host': f[3], '--tag': f[4], '--port': f[5] if len(f) > 5 else 0}[a[0]])
     else:
         print(__doc__, file=sys.stderr)
         raise SystemExit(1)

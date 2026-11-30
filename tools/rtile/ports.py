@@ -8,22 +8,33 @@ read the same table. Names are the guide's with X = 0 (the x16 core): `p0_rx_st<
 signal several ways (`pX_`, `p<n>_`, `_p0/1` for the CII); every spelling that is a choice is flagged I.
 
 Modes: `x8` = one 256-bit segment (x8 single-width), `x16` = two segments (x16 single-width), `x16w` = four segments (x16 double-width;
-Gen5 1x16 only offers this one, guide Tbl 49/50). Widths are per segment: data 256, header 128, prefix 32.
+Gen5 1x16 only offers this one, guide Tbl 49/50). Widths are per segment: data 256, header 128, prefix 32. The bifurcated modes (guide 3.1 Tbl 14,
+Tbl 2/3): `2x8` = Ports 0 and 1, each an x8 core in single-width mode (one 256-bit segment), `4x4` = Ports 0..3, each an x4 core in single-width mode
+(one 128-bit segment). Every port is its own link with its own configuration space, `p<k>_` ports and checker; double-width bifurcated modes
+(`st1_*` of Tbl 50/51, a TLP may start in segment 1 under the conditions of Tbl 60) are not generated (gap). Unlike the P-tile (whose x4 ports are Root
+Port only) every R-tile topology is EP / RP / BP (Tbl 2): there is no Root-Port-only mode.
 """
 import json
 import os
 import sys
 
 G = '683501 v26.1.1'
-MODES = ('x8', 'x16', 'x16w')
-NSEG = {'x8': 1, 'x16': 2, 'x16w': 4}
-LANES = {'x8': 8, 'x16': 16, 'x16w': 16}
+MODES = ('x8', 'x16', 'x16w', '2x8', '4x4')
+# the width class of each port of a mode; NSEG / lanes per class
+BIF = {'x8': ('x8',), 'x16': ('x16',), 'x16w': ('x16w',), '2x8': ('x8', 'x8'), '4x4': ('x4',) * 4}
+NSEG = {'x8': 1, 'x16': 2, 'x16w': 4, 'x4': 1}
+CLS_LANES = {'x8': 8, 'x16': 16, 'x16w': 16, 'x4': 4}
+LANES = {'x8': 8, 'x16': 16, 'x16w': 16, '2x8': 16, '4x4': 16}
+# widths of the x4 class that differ from the x8 class (one 128-bit data segment; the empty field has 2 bits [I])
+X4_W = {'data_o': 128, 'data_i': 128, 'empty_o': 2}
 
 # credit counters: header P, NP, CPL then data P, NP, CPL
 R = []
 
 
 def row(name, d, w, grp, src, flag='', note='', modes=MODES):
+    """flag: '' as the guide; 'I' the guide leaves a detail open; 'opt' optional interface not generated; 'cii' the Configuration Intercept Interface
+    (generated with `cii_enabled`); 'sr' the VF error flag interface (generated for an SR-IOV configuration, Port 0 only)."""
     R.append(dict(name=name, dir=d, w=w, group=grp, src=src, flag=flag, note=note, modes=modes))
 
 
@@ -113,7 +124,7 @@ S = f'{G} 4.3.8 Tbl 72'
 for n, d, w in (('cii_req_o', 'output', 1), ('cii_hdr_poisoned_o', 'output', 1), ('cii_hdr_first_be_o', 'output', 4), ('cii_func_num_o', 'output', 3),
                 ('cii_wr_vf_active_o', 'output', 1), ('cii_vf_num_o', 'output', 11), ('cii_wr_o', 'output', 1), ('cii_addr_o', 'output', 10),
                 ('cii_dout_o', 'output', 32), ('cii_override_en_i', 'input', 1), ('cii_override_din_i', 'input', 32), ('cii_halt_i', 'input', 1)):
-    row('p0_' + n, d, w, 'cii', S, 'opt', 'Configuration Intercept Interface (EP): not modelled; the guide names the ports pX_cii_* and cii_halt_p0/1 `I`')
+    row('p0_' + n, d, w, 'cii', S, 'cii', 'Configuration Intercept Interface (EP), optional; the guide names the ports pX_cii_* and cii_halt_p0/1 `I`')
 for n, d, w in (('rx_st<N>_data_par_o', 'output', 8), ('rx_st<N>_hdr_par_o', 'output', 4), ('rx_st<N>_prefix_par_o', 'output', 1),
                 ('tx_st<N>_data_par_i', 'input', 8), ('tx_st<N>_hdr_par_i', 'input', 4), ('tx_st<N>_prefix_par_i', 'input', 1)):
     row('p0_' + n, d, w, 'parity', f'{G} 4.3.1.3 / 4.3.1.4', 'opt', 'parity option (one bit per DW)')
@@ -122,32 +133,76 @@ for n, d, w in (('pm_state_o', 'output', 3), ('pm_dstate_o', 'output', 32), ('ap
     row('p0_' + n, d, w, 'misc', f'{G} 4.3.6 / 4.3.9', 'opt', 'power management / error interface: not modelled')
 
 
-def seg_names(name, mode):
+# ---- VF error flag interface (3.2.1.2.1 Tbl 16, EP, SR-IOV only): one set s0 on the x16 core (the x8 core has s0 and s1: Port 1's second set is a gap)
+S = f'{G} 3.2.1.2.1 Tbl 16'
+row('p0_vf_err_poisonedwrreq_s0_o', 'output', 1, 'vferr', S, 'sr', 'SR-IOV only: a Poisoned Write Request was received')
+row('p0_vf_err_poisonedcompl_s0_o', 'output', 1, 'vferr', S, 'sr', 'SR-IOV only: a Poisoned Completion was received')
+row('p0_vf_err_ur_posted_s0_o', 'output', 1, 'vferr', S, 'sr', 'SR-IOV only: a Posted UR request was received')
+row('p0_vf_err_ca_postedreq_s0_o', 'output', 1, 'vferr', S, 'sr', 'SR-IOV only: a Posted CA request was received')
+row('p0_vf_err_vf_num_s0_o', 'output', 11, 'vferr', S, 'sr', 'SR-IOV only: the VF with the error')
+row('p0_vf_err_func_num_s0_o', 'output', 3, 'vferr', S, 'sr', 'SR-IOV only: the PF of that VF')
+row('vf_err_overflow_o', 'output', 1, 'vferr', S, 'sr', 'SR-IOV only: VF error FIFO overflow [I: no p<n>_ prefix in the table: one per IP]')
+row('user_sent_vfnonfatalmsg_s0_i', 'input', 1, 'vferr', S, 'sr', 'SR-IOV only: the application sent a non-fatal error message for a VF')
+row('user_vfnonfatalmsg_vfnum_s0_i', 'input', 11, 'vferr', S, 'sr', 'SR-IOV only: its VF number')
+row('user_vfnonfatalmsg_func_num_s0_i', 'input', 3, 'vferr', S, 'sr', 'SR-IOV only: its PF number')
+
+
+def seg_names(name, cls):
+    """The names `name` stands for in a port of width class `cls` (`<N>` = segment number)."""
     if '<N>' not in name:
         return [name]
     out = []
-    for n in range(NSEG[mode]):
+    for n in range(NSEG[cls]):
         if name.endswith('_sop_i') and n not in (0, 2):
             continue
         out.append(name.replace('<N>', str(n)))
     return out
 
 
-def ports(mode, include_opt=False):
-    """[(name, dir, width, row)] for `mode` in the table's order: the default ports, or with include_opt only the optional ones."""
+def _width(r, name, cls, mode):
+    if r['w'] == 'lanes':
+        return LANES[mode]
+    if cls == 'x4':
+        for sfx, w in X4_W.items():
+            if name.endswith('_' + sfx):
+                return w
+    return r['w']
+
+
+def ports(mode, sriov=False, include_opt=False, cii=False):
+    """[(name, dir, width, row)] for `mode`: the shared ports (clocks, reference clocks, PERST, serial lanes, VF error `user_*` inputs) first, then every port's own
+    group `p<k>_...` (segment numbers expanded). The VF error flag interface (flag `sr`) only with `sriov` (its `p0_` set on Port 0 only), the CII (flag `cii`)
+    with `cii`; optional-interface rows only with include_opt."""
+    classes = BIF[mode]
+
+    def keep(r, k):
+        f = r['flag']
+        if f == 'opt':
+            return include_opt
+        if f == 'cii':
+            return cii or include_opt
+        if f == 'sr':
+            return (sriov or include_opt) and (k == 0 or not r['name'].startswith('p0_'))
+        return True
+
     out = []
     for r in R:
-        if (r['flag'] == 'opt') != include_opt:
+        if r['name'].startswith('p0_') or not keep(r, 0):
             continue
-        w = LANES[mode] if r['w'] == 'lanes' else r['w']
-        for nm in seg_names(r['name'], mode):
-            out.append((nm, r['dir'], w, r))
+        out.append((r['name'], r['dir'], _width(r, r['name'], classes[0], mode), r))
+    for k, cls in enumerate(classes):
+        for r in R:
+            n = r['name']
+            if not n.startswith('p0_') or not keep(r, k):
+                continue
+            for nm in seg_names(n, cls):
+                out.append((f'p{k}_{nm[3:]}', r['dir'], _width(r, nm, cls, mode), r))
     return out
 
 
 def gen_ports_md():
     L = ['<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->',
-         '# Intel R-tile Avalon-ST IP for PCI Express: user-facing ports (EP, port 0)', '',
+         '# Intel R-tile Avalon-ST IP for PCI Express: user-facing ports (EP)', '',
          'GENERATED by `tools/rtile/ports.py --md`; do not edit. Source of truth for the port-exact shell (`tools/rtile/gen_shell.py`) and its',
          're-check (`tools/rtile/check_ports.py`).', '',
          '**Source document**: Intel/Altera 683501, "R-Tile Avalon Streaming IP for PCI Express User Guide", version 26.1.1, dated 2026-10-23, read',
@@ -160,20 +215,40 @@ def gen_ports_md():
          '(5) interrupt, FLR, reconfiguration and status ports run on `slow_clk`; (6) the endpoint IDs are inserted by the IP.', '',
          '## Modes', '',
          '`x8`: one segment (256-bit data), 8 lanes. `x16`: two segments (512-bit), 16 lanes. `x16w`: four segments (1024-bit), 16 lanes. `<N>` is the segment',
-         'number; `tx_st<N>_sop_i` exists for segments 0 and 2 only (guide 4.3.1.4). Port 0 only; ports 1..3 and 2x8 / 4x4 bifurcation are not generated (gap).', '',
+         'number; `tx_st<N>_sop_i` exists for segments 0 and 2 only (guide 4.3.1.4). The table is the **Port 0 endpoint** of the three single-port modes; the',
+         'bifurcated modes `2x8` and `4x4` (section "Port bifurcation" below) repeat every `p0_` row per port as `p<k>_`.', '',
          '| port | dir | x8 | x16 | x16w | group | source | note |', '|---|---|---|---|---|---|---|---|']
+    single = ('x8', 'x16', 'x16w')
     for r in R:
-        if r['flag'] == 'opt':
+        if r['flag'] in ('opt', 'cii', 'sr'):
             continue
-        w = [r['w'] if r['w'] != 'lanes' else LANES[m] for m in MODES]
-        cnt = [len(seg_names(r['name'], m)) for m in MODES]
+        w = [r['w'] if r['w'] != 'lanes' else LANES[m] for m in single]
+        cnt = [len(seg_names(r['name'], m)) for m in single]
         cell = lambda i: str(w[i]) if cnt[i] == 1 else f'{w[i]} x {cnt[i]}'
         L.append(f"| `{r['name']}` | {r['dir']} | {cell(0)} | {cell(1)} | {cell(2)} | {r['group']} | {r['src']} | {('**I** ' if r['flag'] == 'I' else '') + r['note']} |")
-    L += ['', '## Optional interfaces (documented, not generated)', '', '| port | dir | width | source |', '|---|---|---|---|']
+    L += ['', '## Port bifurcation (guide 3.1 Tbl 14, 4.1, 4.3.1 Tbl 50 / 51)', '',
+          'Modes (`rtile_mode`): `2x8` (Ports 0 and 1: two x8 cores, single-width: one 256-bit segment each) and `4x4` (Ports 0..3: four x4 cores, single-width:',
+          'one **128-bit** data segment each; the `empty` field has 2 bits **I**). Every R-tile topology is EP / RP / BP (Tbl 2, 3): the shell instantiates all ports as',
+          'endpoints and there is no Root-Port-only port to treat differently. Shared ports: `coreclkout_hip`, `slow_clk`, `refclk0/1`, `pin_perst_n`, `pin_perst_n_o`,',
+          '`ninit_done`, the serial lanes (16 in both modes: the lane map of Tbl 14 is not modelled, the lanes are not read) and the SR-IOV `vf_err_overflow_o` / `user_*`',
+          'inputs. Per port `p<k>_`: every `p0_` row of the table above. SR-IOV (guide 3.2.1): Ports 0 and 1 only (Ports 2 and 3 have one PF); independent per-port',
+          'warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`) are accepted and ignored: one PERST# resets every port. Double-width (`st1_*`) bifurcated modes are not generated (gap).', '',
+          '| mode | ports | width classes | serial lanes | ports in the generated shell |', '|---|---|---|---|---|']
+    for m in MODES:
+        L.append(f"| `{m}` | {len(BIF[m])} | {', '.join(BIF[m])} | {LANES[m]} | {len(ports(m))} |")
+    L += ['', '## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)', '',
+          'The VF error flag interface (guide 3.2.1.2.1 Tbl 16). Tied 0 / not read by the shell (no VF error is generated: `[I]` the shell has no poisoned or aborted',
+          'VF request path); the application may still use `p0_flr_*_vf*` (always present), `rx_st<N>_vf*` and the `tx_st<N>_hdr_i` VF fields.', '',
+          '| port | dir | width | source | note |', '|---|---|---|---|---|']
     for r in R:
-        if r['flag'] == 'opt':
-            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} |")
-    L += ['', ' '.join(f'{len(ports(m))} default ports in {m} mode,' for m in MODES).rstrip(',') + '.', '',
+        if r['flag'] == 'sr':
+            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {r['note']} |")
+    L += ['', '## Optional interfaces', '', 'The Configuration Intercept Interface (`cii_enabled`) is generated; the others are documented only (not generated).', '',
+          '| port | dir | width | source | generated |', '|---|---|---|---|---|']
+    for r in R:
+        if r['flag'] in ('opt', 'cii'):
+            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {'with `cii_enabled`' if r['flag'] == 'cii' else 'no'} |")
+    L += ['', ' '.join(f'{len(ports(m))} default ports in {m} mode,' for m in MODES).rstrip(',') + f'; SR-IOV adds {len(ports("x8", True)) - len(ports("x8"))}, the CII {len(ports("x8", False, False, True)) - len(ports("x8"))} per port.', '',
           '## Formats and handshakes (guide 4.3.1)', '',
           '* Per segment: header 128 bits (**DW0 in bits [127:96]** `I`: the guide\'s "PCIe Header format" option, Fig. 27/28, is a bitmap; this is the P-tile layout),',
           '  data 256 bits (first byte of a DW in the least significant byte), prefix 32 bits (Fmt [31:29], Type [28:24]).',
@@ -189,7 +264,7 @@ def gen_ports_md():
 
 def ports_json():
     return {'doc': '683501', 'version': '26.1.1', 'modes': {m: [{'name': n, 'dir': d, 'width': w, 'group': r['group'], 'src': r['src'], 'flag': r['flag']}
-                                                                for n, d, w, r in ports(m) + ports(m, True)] for m in MODES}}
+                                                                for n, d, w, r in ports(m, True, True, True)] for m in MODES}}
 
 
 if __name__ == '__main__':
@@ -202,4 +277,4 @@ if __name__ == '__main__':
         md = open(os.path.join(root, 'docs', 'ref', 'intel_rtile_ports.md')).read()
         if md != gen_ports_md():
             raise SystemExit('intel_rtile_ports.md is stale: run tools/rtile/ports.py --md')
-    print('ports: ' + ' '.join(f'{m} {len(ports(m))} (+{len(ports(m, True))} optional)' for m in MODES))
+    print('ports: ' + ' '.join(f'{m} {len(ports(m))} (+{len(ports(m, True, True, True)) - len(ports(m))} optional)' for m in MODES))

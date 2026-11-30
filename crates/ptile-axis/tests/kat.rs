@@ -58,14 +58,14 @@ fn data_dws_keep_their_byte_order() {
 
 #[test]
 fn pack_unpack_round_trip_both_modes() {
-    for mode in [Mode::X16, Mode::X8] {
+    for mode in [Mode::X16, Mode::X8, Mode::X4] {
         for seed in 1..40 {
             let tlps = random_tlps(30, seed);
             let mut p = Packer::new(mode);
             for t in &tlps {
                 p.push(t);
             }
-            let mut u = Unpacker::default();
+            let mut u = Unpacker::for_mode(mode, false);
             let mut out = Vec::new();
             let mut cycles = Vec::new();
             while !p.is_empty() {

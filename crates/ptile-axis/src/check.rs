@@ -5,7 +5,7 @@
 //! `tests/rules_gate.rs` ties [`RULES`], the document's tables and the negative tests together.
 
 use crate::credit::{self, AppCredits};
-use crate::{bus_to_hdr, has_data, tlp, Cycle, Mode, Seg, Tlp, SEG_DWS};
+use crate::{bus_to_hdr, has_data, tlp, Cycle, Mode, Seg, Tlp};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// (rule ID, who: `A` application, `M` model, `AM` both).
@@ -20,10 +20,21 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-IN-01", "A"), ("PT-IN-02", "A"), ("PT-IN-03", "A"), ("PT-IN-04", "A"),
     ("PT-CF-01", "M"), ("PT-CF-02", "M"), ("PT-ST-01", "M"), ("PT-ST-02", "M"),
     ("PT-FL-01", "A"), ("PT-FL-02", "M"), ("PT-FL-03", "A"), ("PT-FL-04", "M"), ("PT-ER-01", "A"),
+    ("PT-VF-01", "A"), ("PT-VF-02", "A"), ("PT-VF-03", "M"), ("PT-VF-04", "M"),
+    ("PT-FL-05", "M"), ("PT-FL-06", "A"), ("PT-FL-07", "A"), ("PT-FL-08", "M"),
+    ("PT-MP-01", "A"), ("PT-MP-02", "M"),
+    ("PT-CI-01", "M"), ("PT-CI-02", "M"), ("PT-CI-03", "M"), ("PT-CI-04", "A"), ("PT-CI-05", "A"), ("PT-CI-06", "M"),
+    ("PT-RP-01", "A"), ("PT-RP-02", "A"), ("PT-RP-03", "A"),
 ];
 
+/// Configuration intercept interface timing of the model (`[I]`: the guide's Fig. 41 gives no numbers): `cii_req_o` is high at least this many cycles,
+/// falls only once `cii_halt_i` has been low for `CII_LAT` consecutive cycles, and two requests are separated by `CII_GAP` cycles with it low.
+pub const CII_MIN: u32 = 6;
+pub const CII_LAT: u32 = 3;
+pub const CII_GAP: u32 = 2;
+
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04"];
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06", "PT-RP-02", "PT-RP-03"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -70,6 +81,30 @@ pub struct Sample {
     pub err_valid: bool,
     /// `p0_10bits_tag_req_en_o[0]`: the 10-bit tag request field of Device Control 2 is enabled.
     pub tag10_en: bool,
+    /// VFs enabled now per PF (VF Enable set, below NumVFs): what the configuration spaces say, as the shell knows it.
+    pub vf_enabled: [u16; 8],
+    /// `flr_rcvd_vf_o` with `flr_rcvd_pf_num_o` / `flr_rcvd_vf_num_o`, `flr_completed_vf_i` with its numbers.
+    pub flr_rcvd_vf: bool,
+    pub flr_rcvd_pf_num: u8,
+    pub flr_rcvd_vf_num: u16,
+    pub flr_completed_vf: bool,
+    pub flr_completed_pf_num: u8,
+    pub flr_completed_vf_num: u16,
+    /// The CII (guide 4.11 Tbl 76): the shell's outputs of the last edge and the application's inputs.
+    pub cii_req: bool,
+    pub cii_first_be: u8,
+    pub cii_func: u8,
+    pub cii_vf_active: bool,
+    pub cii_vf_num: u16,
+    pub cii_wr: bool,
+    pub cii_addr: u16,
+    pub cii_dout: u32,
+    pub cii_halt: bool,
+    pub cii_override_en: bool,
+    /// Root Port mode: the Secondary Bus Number and the Memory Base / Limit registers of the Root Port's own configuration space (Type 1 header 0x19, 0x20, 0x22).
+    pub rp_sec_bus: u8,
+    pub rp_mem_base: u16,
+    pub rp_mem_limit: u16,
 }
 
 impl Sample {
@@ -100,6 +135,26 @@ impl Sample {
             flr_completed_pf: 0,
             err_valid: false,
             tag10_en: false,
+            vf_enabled: [0; 8],
+            flr_rcvd_vf: false,
+            flr_rcvd_pf_num: 0,
+            flr_rcvd_vf_num: 0,
+            flr_completed_vf: false,
+            flr_completed_pf_num: 0,
+            flr_completed_vf_num: 0,
+            cii_req: false,
+            cii_first_be: 0,
+            cii_func: 0,
+            cii_vf_active: false,
+            cii_vf_num: 0,
+            cii_wr: false,
+            cii_addr: 0,
+            cii_dout: 0,
+            cii_halt: false,
+            cii_override_en: false,
+            rp_sec_bus: 0,
+            rp_mem_base: 0,
+            rp_mem_limit: 0,
         }
     }
 }
@@ -110,6 +165,22 @@ pub struct CheckCfg {
     /// Enabled physical functions.
     pub funcs: u8,
     pub sriov: bool,
+    /// The configuration intercept interface is enabled (its rules are checked).
+    pub cii: bool,
+    /// PT-CI-04 `[I]`: cycles the application may hold `cii_halt_i` (a configuration request that waits longer is hung).
+    pub cii_halt_limit: u64,
+    /// Root Port mode (the user's logic is the root port): PT-RP-01..03; the function / VF / interrupt / FLR rules of the endpoint have nothing to check.
+    pub rp: bool,
+    /// Which port of a bifurcated IP this is (0..3); ports 1..3 are the x8 / x4 controllers.
+    pub port: u8,
+    /// Lanes of this port (0 = not checked).
+    pub lanes: u8,
+    /// TotalVFs of each PF (SR-IOV).
+    pub vfs: [u16; 8],
+    /// The guide's 100 ms limit for a VF FLR completion, in `coreclkout_hip` cycles (same default as `flr_limit`).
+    pub flr_limit_vf: u64,
+    /// The shell takes the IP's FLR behaviour for every function (functions in FLR get no RX traffic): multi-function configurations.
+    pub flr_discard: bool,
     /// BARs enabled (bit i = BAR i); bit 6 = I/O BAR, bit 7 = expansion ROM.
     pub bars: u8,
     /// The RX flow control interface is in use (`rx_buffer_limit_i`).
@@ -138,6 +209,14 @@ impl CheckCfg {
             mode,
             funcs: 1,
             sriov: false,
+            cii: false,
+            cii_halt_limit: 100_000,
+            rp: false,
+            port: 0,
+            lanes: 0,
+            vfs: [0; 8],
+            flr_limit_vf: 25_000_000,
+            flr_discard: false,
             bars: 0x01,
             rx_fc: false,
             infinite_cpl: true,
@@ -196,11 +275,38 @@ pub struct Checker {
     flr_drop_wait: [Option<u64>; 8],
     reported: HashSet<(&'static str, u64)>,
     link_up_since: Option<u64>,
+    /// VFs enabled per PF as of this edge.
+    vf_en: [u16; 8],
+    /// The function (PF, vf_active, VF number) that sent each outstanding non-posted request, by tag.
+    owner: HashMap<u16, (u8, bool, u16)>,
+    /// VFs whose FLR notification was seen and not yet completed: (PF, VF) -> cycle of the notification.
+    vf_pending: HashMap<(u8, u16), u64>,
+    vf_rcvd_prev: bool,
+    /// The cycle each PF's FLR notification rose (PT-FL-08), None when not in FLR.
+    pf_flr_since: [Option<u64>; 8],
+    cii_was_req: bool,
+    cii_fields: (u8, u8, bool, u16, bool, u16, u32),
+    cii_age: u32,
+    cii_halt_low: u32,
+    cii_idle: u32,
+    cii_seen: bool,
+    cii_halt_run: u64,
+    rp_sec: u8,
+    rp_mem: (u16, u16),
 }
 
 fn bit(v: u32, i: u32) -> bool {
     v >> i & 1 != 0
 }
+
+/// The function the ID field of a TX header names (`tx_st_hdr_i[95:80]`, guide Tbl 56): PF number, `vf_active`, VF number.
+pub fn fn_of_id(id: u32) -> (u8, bool, u16) {
+    ((id & 7) as u8, bit(id, 3), (id >> 4 & 0xfff) as u16)
+}
+
+/// `coreclkout_hip` cycles after a VF FLR notification during which a TLP already queued in the IP may still reach the application
+/// (PT-FL-08 `[I]`: the guide does not say how fast the IP stops delivering).
+pub const FLR_DISCARD_GRACE: u64 = 64;
 
 /// (Fmt, Type) pairs the application may send or the IP delivers (header types of the guide, Tbl 53 and the PCIe base specification).
 fn supported(dw0: u32) -> bool {
@@ -250,6 +356,20 @@ impl Checker {
             flr_drop_wait: [None; 8],
             reported: HashSet::new(),
             link_up_since: None,
+            vf_en: [0; 8],
+            owner: HashMap::new(),
+            vf_pending: HashMap::new(),
+            vf_rcvd_prev: false,
+            pf_flr_since: [None; 8],
+            cii_was_req: false,
+            cii_fields: (0, 0, false, 0, false, 0, 0),
+            cii_age: 0,
+            cii_halt_low: 0,
+            cii_idle: 0,
+            cii_seen: false,
+            cii_halt_run: 0,
+            rp_sec: 0,
+            rp_mem: (0, 0),
         }
     }
 
@@ -285,6 +405,9 @@ impl Checker {
     pub fn edge(&mut self, s: &Sample) {
         self.cycle += 1;
         self.tag10_en = s.tag10_en;
+        self.vf_en = s.vf_enabled;
+        self.rp_sec = s.rp_sec_bus;
+        self.rp_mem = (s.rp_mem_base, s.rp_mem_limit);
         self.tx_done.clear();
         self.rx_done.clear();
         // ready history (index 0 = this cycle after the push)
@@ -303,6 +426,7 @@ impl Checker {
         self.credits(s);
         self.cfgout(s);
         self.irq_flr_err(s);
+        self.cii(s);
     }
 
     /// End of run: a TLP still open on either interface was lost (PT-RD-04 for RX; an unfinished TX TLP is PT-FR-07).
@@ -389,11 +513,12 @@ impl Checker {
                 if !rx && rem == 0 && !sg.sop {
                     self.v("PT-FR-07", format!("{pfx}: a data cycle beyond the Length field ({want} DW)"));
                 }
-                let take = if rx && sg.eop { SEG_DWS - usize::from(sg.empty & 7) } else { rem.min(SEG_DWS).max(if rx { SEG_DWS } else { 0 }) };
-                if rx && sg.eop && (1..=SEG_DWS).contains(&rem) && rem != take {
+                let dws = self.cfg.mode.seg_dws();
+                let take = if rx && sg.eop { dws - usize::from(sg.empty & 7).min(dws) } else { rem.min(dws).max(if rx { dws } else { 0 }) };
+                if rx && sg.eop && (1..=dws).contains(&rem) && rem != take {
                     self.v("PT-FR-06", format!("{pfx}: empty {} leaves {take} valid DW(s) in the last data cycle, the Length field leaves {rem}", sg.empty));
                 }
-                t.data.extend_from_slice(&sg.data[..take.min(SEG_DWS)]);
+                t.data.extend_from_slice(&sg.data[..take.min(dws)]);
             } else if sg.sop && !sg.eop {
                 self.v("PT-FR-09", format!("{pfx}: a TLP without payload ({:#010x}) must end in its sop segment", t.hdr[0]));
             }
@@ -434,6 +559,16 @@ impl Checker {
         }
         if ty >> 3 != 0b10 && (t.func >= self.cfg.funcs || (t.vf_active && !self.cfg.sriov)) {
             self.v("PT-RX-02", format!("function {} vf_active {} is not an enabled function", t.func, t.vf_active));
+        } else if ty >> 3 != 0b10 && t.vf_active && t.vf_num >= self.vf_en[usize::from(t.func)] {
+            self.v("PT-VF-03", format!("rx_st_vf_num_o = {} of PF {} but {} VF(s) are enabled", t.vf_num, t.func, self.vf_en[usize::from(t.func)]));
+        }
+        if self.cfg.flr_discard && ty >> 3 != 0b10 {
+            let since = if t.vf_active { self.vf_pending.get(&(t.func, t.vf_num)).copied() } else { self.pf_flr_since[usize::from(t.func & 7)] };
+            if let Some(c) = since
+                && self.cycle - c > FLR_DISCARD_GRACE
+            {
+                self.v("PT-FL-08", format!("a TLP {:08x?} for function {} (vf_active {} vf {}) was delivered {} cycles after its FLR was signalled and before the application completed it", t.hdr, t.func, t.vf_active, t.vf_num, self.cycle - c));
+            }
         }
         let _ = f;
     }
@@ -458,10 +593,19 @@ impl Checker {
             match self.outstanding.get(&key).copied() {
                 None => self.v("PT-ID-04", format!("a completion for tag {tag:#x} that no request of the application is waiting for")),
                 Some((_, _)) => {
+                    // PT-VF-04: the sideband of a completion names the function that sent the request
+                    if let Some(o) = self.owner.get(&key).copied() {
+                        let want = (o.0, o.1, if o.1 { o.2 } else { 0 });
+                        let got = (t.func, t.vf_active, if t.vf_active { t.vf_num } else { 0 });
+                        if got != want {
+                            self.v("PT-VF-04", format!("a completion for tag {key:#x} carries function {got:?}, the request was sent by {want:?}"));
+                        }
+                    }
                     let bc = match (t.hdr[1] & 0xfff) as usize { 0 => 4096, n => n };
                     let lower = (t.hdr[2] & 3) as usize;
                     if t.data.len() * 4 >= bc + lower || !has_data(t.hdr[0]) {
                         let (need, _) = self.outstanding.remove(&key).unwrap_or((0, 0));
+                        self.owner.remove(&key);
                         self.np_hdr_out = self.np_hdr_out.saturating_sub(need);
                     }
                 }
@@ -472,10 +616,19 @@ impl Checker {
     fn tx_sop(&mut self, t: &Tlp, sg: &Seg) {
         // PT-ID-01: function numbers in the ID field of the header bus
         let id = sg.hdr[2] >> 16;
-        let (vfn, vfa, func) = ((id >> 4) as u16, bit(id, 3), (id & 7) as u8);
-        let _ = vfn;
+        if self.cfg.rp && id != 0 {
+            self.v("PT-RP-01", format!("tx_st_hdr_i[95:80] = {id:#06x}: in Root Port mode the requester / completer ID field is 0 (the IP supplies the Root Port's ID)"));
+        }
+        let (func, vfa, vfn) = fn_of_id(id);
         if func >= self.cfg.funcs || (vfa && !self.cfg.sriov) {
             self.v("PT-ID-01", format!("tx_st_hdr_i[95:80] = {id:#06x}: function {func} vf_active {vfa} (enabled functions {}, SR-IOV {})", self.cfg.funcs, self.cfg.sriov));
+        } else if vfa {
+            let (total, enabled) = (self.cfg.vfs[usize::from(func)], self.vf_en[usize::from(func)]);
+            if vfn >= total {
+                self.v("PT-VF-01", format!("tx_st_hdr_i[95:80] = {id:#06x}: VF {vfn} of PF {func}, which has {total} VF(s)"));
+            } else if vfn >= enabled {
+                self.v("PT-VF-02", format!("tx_st_hdr_i[95:80] = {id:#06x}: VF {vfn} of PF {func} is not enabled ({enabled} enabled of {total})"));
+            }
         }
         let _ = t;
     }
@@ -506,11 +659,26 @@ impl Checker {
         // MSI / interrupt rules
         self.check_msi(t);
         // non-posted requests: tag rules and the completion buffer
+        if self.cfg.rp {
+            // PT-RP-02: a Type 0 configuration request is for the bus below the Root Port; PT-RP-03: a memory request is inside the Memory Base / Limit window
+            if ty == 0b00100 && t.hdr.len() >= 3 && (t.hdr[2] >> 24) as u8 != self.rp_sec {
+                self.v("PT-RP-02", format!("a Type 0 configuration request for bus {} while the Secondary Bus Number is {}", t.hdr[2] >> 24, self.rp_sec));
+            }
+            if ty == 0b00000 && t.hdr.len() >= 3 {
+                let addr = if t.hdr.len() == 4 { u64::from(t.hdr[2]) << 32 | u64::from(t.hdr[3]) } else { u64::from(t.hdr[2]) };
+                let (base, limit) = (u64::from(self.rp_mem.0 & 0xfff0) << 16, u64::from(self.rp_mem.1 & 0xfff0) << 16 | 0xf_ffff);
+                if addr < base || addr > limit {
+                    self.v("PT-RP-03", format!("a memory request for {addr:#x} outside the Root Port's Memory Base / Limit window {base:#x}..{limit:#x}"));
+                }
+            }
+        }
         let np = credit::class(dw0) == Some(1);
-        if np && ty != 0b00100 {
+        if np && (ty != 0b00100 || self.cfg.rp) {
             let t8 = (t.hdr[1] >> 8 & 0xff) as u16;
             let t10 = if bit(dw0, 23) || bit(dw0, 19) { u16::from(bit(dw0, 23)) << 9 | u16::from(bit(dw0, 19)) << 8 | t8 } else { t8 };
-            if t10 >= 256 && !self.tag10_en {
+            if t10 >= 256 && self.cfg.port > 0 {
+                self.v("PT-MP-01", format!("tag {t10:#x} on port {}: the x8 / x4 controllers of Ports 1..3 have no 10-bit tag requester, tags are 0..255", self.cfg.port));
+            } else if t10 >= 256 && !self.tag10_en {
                 self.v("PT-ID-06", format!("tag {t10:#x} uses the 10-bit tag bits while p0_10bits_tag_req_en_o is low"));
             }
             if t10 > 767 {
@@ -518,6 +686,7 @@ impl Checker {
             }
             // the most completions a read can come back in: one header credit per 64 bytes (RCB) of the request, at least one
             let need = if has_data(dw0) { 1 } else { (len as u32 * 4).div_ceil(64).max(1) };
+            self.owner.insert(t10, fn_of_id(t.hdr.get(1).map_or(0, |d| d >> 16)));
             if self.outstanding.insert(t10, (need, ty)).is_some() {
                 self.v("PT-ID-02", format!("tag {t10:#x} reused while its request is outstanding"));
             } else {
@@ -674,6 +843,9 @@ impl Checker {
         }
         if s.tl_add == 0x1c {
             let w = s.tl_ctl & 0x3f;
+            if self.cfg.lanes != 0 && w > u16::from(self.cfg.lanes) {
+                self.v("PT-MP-02", format!("tl_cfg 0x1C negotiated link width x{w} on a port of {} lane(s)", self.cfg.lanes));
+            }
             if !matches!(w, 1 | 2 | 4 | 8 | 16) {
                 self.v("PT-CF-02", format!("tl_cfg 0x1C negotiated link width {w:#x} is not x1/x2/x4/x8/x16"));
             }
@@ -707,6 +879,50 @@ impl Checker {
         }
     }
 
+    /// The configuration intercept interface (guide 4.11): PT-CI-01..06.
+    fn cii(&mut self, s: &Sample) {
+        if !self.cfg.cii {
+            return;
+        }
+        let f = (s.cii_first_be, s.cii_func, s.cii_vf_active, s.cii_vf_num, s.cii_wr, s.cii_addr, s.cii_dout);
+        if s.cii_req {
+            if !self.cii_was_req {
+                if self.cii_seen && self.cii_idle < CII_GAP {
+                    self.v("PT-CI-06", format!("cii_req_o rose {} cycle(s) after it fell, requests are separated by at least {CII_GAP}", self.cii_idle));
+                }
+                self.cii_seen = true;
+                self.cii_fields = f;
+                self.cii_age = 0;
+                self.cii_halt_low = 0;
+                if s.cii_func >= self.cfg.funcs || (s.cii_vf_active && (!self.cfg.sriov || s.cii_vf_num >= self.cfg.vfs[usize::from(s.cii_func & 7)])) {
+                    self.v("PT-CI-03", format!("cii request for function {} vf_active {} VF {}: not a function of the configuration (PFs {}, SR-IOV {})", s.cii_func, s.cii_vf_active, s.cii_vf_num, self.cfg.funcs, self.cfg.sriov));
+                }
+            } else if f != self.cii_fields {
+                self.v("PT-CI-01", format!("the cii_* fields changed while cii_req_o was high: {:x?} -> {f:x?}", self.cii_fields));
+            }
+            self.cii_age += 1;
+            self.cii_halt_low = if s.cii_halt { 0 } else { self.cii_halt_low + 1 };
+            self.cii_idle = 0;
+        } else {
+            if self.cii_was_req && (self.cii_age < CII_MIN || self.cii_halt_low < CII_LAT) {
+                self.v("PT-CI-02", format!("cii_req_o fell after {} cycles with cii_halt_i low for the last {} (at least {CII_MIN} and {CII_LAT})", self.cii_age, self.cii_halt_low));
+            }
+            if f != (0, 0, false, 0, false, 0, 0) {
+                self.v("PT-CI-01", format!("cii_* fields {f:x?} not zero while cii_req_o is low"));
+            }
+            self.cii_idle += 1;
+        }
+        self.cii_was_req = s.cii_req;
+        // (an application that registers its override sees cii_req_o fall a cycle late: two idle cycles of grace)
+        if s.cii_override_en && !s.cii_req && self.cii_idle > 2 {
+            self.v("PT-CI-05", "cii_override_en_i while cii_req_o is low".into());
+        }
+        self.cii_halt_run = if s.cii_halt { self.cii_halt_run + 1 } else { 0 };
+        if self.cii_halt_run == self.cfg.cii_halt_limit + 1 {
+            self.v("PT-CI-04", format!("cii_halt_i held for {} cycles: the configuration request is hung", self.cfg.cii_halt_limit));
+        }
+    }
+
     fn irq_flr_err(&mut self, s: &Sample) {
         // PT-IN-01: app_int_i held >= 8 cycles
         for f in 0..8 {
@@ -728,6 +944,7 @@ impl Checker {
             let was = bit(u32::from(self.flr_prev), u32::from(f));
             if rcvd && !was {
                 self.flr_wait[usize::from(f)] = Some(self.cycle);
+                self.pf_flr_since[usize::from(f)] = Some(self.cycle);
             }
             if !rcvd && was && !done && !bit(u32::from(s.flr_completed_pf), u32::from(f)) {
                 // fell without a completion pulse this cycle: the pulse may be a cycle earlier (the IP clears on seeing it)
@@ -740,6 +957,7 @@ impl Checker {
                     self.flr_drop_wait[usize::from(f)] = Some(self.cycle);
                 }
                 self.flr_wait[usize::from(f)] = None;
+                self.pf_flr_since[usize::from(f)] = None;
             }
             // PT-FL-03: a one-cycle pulse
             if done && bit(u32::from(self.flr_done_prev), u32::from(f)) {
@@ -761,6 +979,31 @@ impl Checker {
         }
         self.flr_prev = s.flr_rcvd_pf;
         self.flr_done_prev = s.flr_completed_pf;
+        // VF FLR (guide Tbl 49): `flr_rcvd_vf_o` is a one-cycle pulse naming the VF (parent PF number, VF number offset); the application
+        // answers with a one-cycle `flr_completed_vf_i` carrying the same numbers within 100 ms
+        if s.flr_rcvd_vf {
+            let (pf, vf) = (s.flr_rcvd_pf_num, s.flr_rcvd_vf_num);
+            if self.vf_rcvd_prev {
+                self.v("PT-FL-05", "flr_rcvd_vf_o high for more than one cycle (the guide: a one-cycle pulse)".into());
+            }
+            if usize::from(pf) >= self.cfg.vfs.len() || vf >= self.cfg.vfs[usize::from(pf)] {
+                self.v("PT-FL-05", format!("flr_rcvd_vf_o names VF {vf} of PF {pf}, which does not exist (TotalVFs {:?})", self.cfg.vfs));
+            }
+            self.vf_pending.entry((pf, vf)).or_insert(self.cycle);
+        }
+        self.vf_rcvd_prev = s.flr_rcvd_vf;
+        if s.flr_completed_vf {
+            let key = (s.flr_completed_pf_num, s.flr_completed_vf_num);
+            if self.vf_pending.remove(&key).is_none() {
+                self.v("PT-FL-07", format!("flr_completed_vf_i for VF {} of PF {}: no FLR of that VF is pending (a one-cycle pulse carrying the numbers of the VF that was reset)", key.1, key.0));
+            }
+        }
+        let limit = self.cfg.flr_limit_vf;
+        let late: Vec<(u8, u16)> = self.vf_pending.iter().filter(|(_, c)| self.cycle - **c > limit).map(|(k, _)| *k).collect();
+        for k in late {
+            self.v("PT-FL-06", format!("VF {} of PF {}: FLR not completed within {limit} cycles of flr_rcvd_vf_o", k.1, k.0));
+            self.vf_pending.remove(&k);
+        }
         if s.x_err && s.err_valid {
             self.v("PT-ER-01", "X/Z on app_err_info_i / app_err_func_num_i with app_err_valid_i".into());
         }

@@ -17,9 +17,20 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+/// The tunnel of a Root Port shell (`ptile-carc`'s `rp`): the user's logic is the root port, so the host program serves nothing; the shell queues the TLPs the
+/// application sends in `tx` (header DWs, payload DWs in wire order) and takes the TLPs the link delivered from `rx`. Disabled (the default) it changes nothing.
+#[derive(Default)]
+pub struct RpTunnel {
+    pub enabled: bool,
+    pub tx: VecDeque<(Vec<u32>, Vec<u32>)>,
+    pub rx: VecDeque<(Vec<u32>, Vec<u32>)>,
+}
+
 /// The shell core <-> host program mailbox.
 #[derive(Default)]
 pub struct HostMail {
+    /// A Root Port shell's tunnel ([`Host::rp_pump`]).
+    pub rp: RpTunnel,
     /// TLPs received from the endpoint (TL callback).
     pub rx: VecDeque<TlTlp>,
     /// Lines for the simulator's output (printed by the core through `Io::print`).
@@ -65,6 +76,8 @@ pub struct HostMail {
     /// Width changes the root complex has completed, and the endpoint's (set by the core).
     pub width_changes: u64,
     pub ep_width_changes: u64,
+    /// The configuration intercept interface of an Intel shell (`crate::cii`): every configuration request is posted here before it is sent.
+    pub cii: crate::cii::Cii,
 }
 
 /// TLPs the host may have queued toward the modelled link (fast path) before its sends wait.
@@ -417,6 +430,19 @@ impl Host {
             None => Tick::default().await,
         }
         self.clocks += self.step;
+        if self.mail.borrow().rp.enabled {
+            // a Root Port shell: nothing is served here; what the link delivered goes to the shell, what the shell queued goes onto the link
+            let tx: Vec<(Vec<u32>, Vec<u32>)> = {
+                let mut m = self.mail.borrow_mut();
+                let rx: Vec<(Vec<u32>, Vec<u32>)> = m.rx.drain(..).map(|t| (t.hdr, t.payload)).collect();
+                m.rp.rx.extend(rx);
+                m.rp.tx.drain(..).collect()
+            };
+            for (h, p) in tx {
+                self.send_tlp(&h, &p).await;
+            }
+            return;
+        }
         let rx: Vec<TlTlp> = self.mail.borrow_mut().rx.drain(..).collect();
         let mut replies: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
         for t in rx {
@@ -457,6 +483,17 @@ impl Host {
                 }
                 let t = TlTlp { hdr: h.to_vec(), payload: p.to_vec(), digest: None, status: PKT_STATUS_GOOD as i32 };
                 self.mail.borrow_mut().tx.push_back(t);
+            }
+        }
+    }
+
+    /// A Root Port shell's host program: tunnel the application's TLPs onto the link and the link's TLPs to the application until the run ends.
+    pub async fn rp_pump(&mut self) -> Result<(), String> {
+        self.mail.borrow_mut().rp.enabled = true;
+        loop {
+            self.tick().await;
+            if self.port.stopped() {
+                return Ok(());
             }
         }
     }
@@ -698,9 +735,23 @@ impl Host {
 
     // ------------------------------------------------------------------ configuration
 
-    async fn cfg_access(&mut self, reg: u32, write: Option<(u32, u8)>) -> Result<u32, String> {
+    async fn cfg_access(&mut self, reg: u32, mut write: Option<(u32, u8)>) -> Result<u32, String> {
         if self.cfg_fn != 0 && self.mail.borrow().multi.is_none() {
             return Err(format!("configuration access to function {}: the core has one function", self.cfg_fn));
+        }
+        // the configuration intercept interface: the shell shows the request to the application first; the application may delay it and may
+        // replace the data of a write (here) or of a read's completion (below)
+        let mut cii_read_override = None;
+        if self.mail.borrow().cii.enabled {
+            let r = crate::cii::CiiReq { id: 0, func: self.cfg_fn, reg: reg & 0xffc, write: write.is_some(), data: write.map_or(0, |w| w.0), be: write.map_or(0xf, |w| w.1) & 0xf };
+            let id = self.mail.borrow_mut().cii.post(r);
+            self.wait_until("the configuration intercept interface to release the request", move |h| h.mail.borrow().cii.is_answered(id)).await?;
+            let over = self.mail.borrow_mut().cii.result(id).flatten();
+            match (&mut write, over) {
+                (Some(w), Some(o)) => w.0 = o,
+                (None, Some(o)) => cii_read_override = Some(o),
+                _ => {}
+            }
         }
         let tag = self.alloc_tag();
         self.cfg_cpl.insert(tag, None);
@@ -728,7 +779,7 @@ impl Host {
         if status != 0 {
             return Err(format!("{what}: completion status {status}"));
         }
-        Ok(v)
+        Ok(cii_read_override.unwrap_or(v))
     }
 
     /// Type-0 configuration read of the DW at byte offset `reg`.
@@ -739,7 +790,7 @@ impl Host {
     /// Type-0 configuration reads of the DWs at `regs`, up to 16 requests outstanding (the endpoint's engine services them
     /// itself and answers by tag).
     pub async fn cfg_read_many(&mut self, regs: &[u32]) -> Result<Vec<u32>, String> {
-        if self.cfg_fn != 0 {
+        if self.cfg_fn != 0 || self.mail.borrow().cii.enabled {
             let mut out = Vec::with_capacity(regs.len());
             for &r in regs {
                 out.push(self.cfg_read(r).await?);

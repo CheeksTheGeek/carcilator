@@ -7,8 +7,10 @@
 //! The Avalon-ST checker (`ptile-axis`, rules `docs/ref/intel_ptile_rules.md`) runs on every edge when enabled and its first violation
 //! stops the run with the rule ID.
 
-use crate::bridge::{trace_line, Bridge};
+use crate::bridge::{trace_line, Bridge, FlrIn};
+use crate::cii::{CiiOut, CiiPort};
 use pcie4_carc::cfg::CoreCfg;
+use pcie4_carc::cfgspace::MSIX_CAP;
 use pcie4_carc::core::{Core, Outputs};
 use ptile_axis::check::{CheckCfg, Checker, Sample};
 use ptile_axis::credit::CdtsModel;
@@ -38,6 +40,14 @@ pub struct PtileCfg {
     pub trace: bool,
     /// Device Serial Number (guide Tbl 99: DW2 << 32 | DW1), served when the DSN capability is enabled.
     pub dsn: u64,
+    /// `+PTILE_FLR_LIMIT=<cycles>`: the checker's bound for an FLR completion (PT-FL-01 / PT-FL-06; default 100 ms at 250 MHz).
+    pub flr_limit: Option<u64>,
+    /// `+PTILE_CII_HALT_LIMIT=<cycles>`: the checker's bound for `cii_halt_i` (PT-CI-04).
+    pub cii_halt_limit: Option<u64>,
+    /// Which port of a bifurcated IP this core is (0 for a single-port IP).
+    pub port: u8,
+    /// The configuration intercept interface is enabled (`CII` parameter).
+    pub cii: bool,
 }
 
 impl PtileCfg {
@@ -45,12 +55,13 @@ impl PtileCfg {
         core.width = match mode {
             Mode::X16 => pcie4_axis::Width::W512,
             Mode::X8 => pcie4_axis::Width::W256,
+            Mode::X4 => pcie4_axis::Width::W128,
         };
         core.cq_align = pcie4_axis::Alignment::DwordAligned;
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0 }
+        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false }
     }
 }
 
@@ -62,10 +73,23 @@ pub struct PtileIn {
     pub tx: Cycle,
     pub app_int: u8,
     pub flr_completed_pf: u8,
+    /// `flr_completed_vf_i` with `flr_completed_pf_num_i` and `flr_completed_vf_num_i`.
+    pub flr_completed_vf: bool,
+    pub flr_completed_pf_num: u8,
+    pub flr_completed_vf_num: u16,
+    /// `cii_halt_i`, `cii_override_en_i`, `cii_override_din_i`.
+    pub cii_halt: bool,
+    pub cii_override_en: bool,
+    pub cii_override_din: u32,
     pub app_err_valid: bool,
     pub x_tx_ctl: bool,
     pub x_rx_ctl: bool,
     pub x_err: bool,
+    /// Hard IP reconfiguration interface (Root Port mode: the Root Port's own configuration space; `rc_addr` the byte address).
+    pub rc_read: bool,
+    pub rc_write: bool,
+    pub rc_addr: u32,
+    pub rc_wdata: u8,
 }
 
 impl PtileIn {
@@ -76,10 +100,20 @@ impl PtileIn {
             tx: Cycle::idle(mode),
             app_int: 0,
             flr_completed_pf: 0,
+            flr_completed_vf: false,
+            flr_completed_pf_num: 0,
+            flr_completed_vf_num: 0,
+            cii_halt: false,
+            cii_override_en: false,
+            cii_override_din: 0,
             app_err_valid: false,
             x_tx_ctl: false,
             x_rx_ctl: false,
             x_err: false,
+            rc_read: false,
+            rc_write: false,
+            rc_addr: 0,
+            rc_wdata: 0,
         }
     }
 }
@@ -102,8 +136,18 @@ pub struct PtileOut {
     pub pm_state: u8,
     pub pm_dstate: u32,
     pub flr_rcvd_pf: u8,
-    /// `p0_10bits_tag_req_en_o[0]`: Device Control 2 bit 12 of PF0.
+    /// `flr_rcvd_vf_o` (a one-cycle pulse) with the parent PF and the VF number.
+    pub flr_rcvd_vf: bool,
+    pub flr_rcvd_pf_num: u8,
+    pub flr_rcvd_vf_num: u16,
+    /// `p0_10bits_tag_req_en_o`: Device Control 2 bit 12 of each PF.
     pub tag10_en: u8,
+    /// `cii_*_o`.
+    pub cii: CiiOut,
+    /// `hip_reconfig_readdata_o`, `_readdatavalid_o`, `_waitrequest_o` (Root Port mode).
+    pub rc_data: u8,
+    pub rc_valid: bool,
+    pub rc_wait: bool,
     pub log: Vec<String>,
     pub done: Option<bool>,
     pub fatal: Option<String>,
@@ -127,7 +171,14 @@ impl PtileOut {
             pm_state: 0,
             pm_dstate: 1,
             flr_rcvd_pf: 0,
+            flr_rcvd_vf: false,
+            flr_rcvd_pf_num: 0,
+            flr_rcvd_vf_num: 0,
             tag10_en: 0,
+            cii: CiiOut::default(),
+            rc_data: 0,
+            rc_valid: false,
+            rc_wait: false,
             log: Vec::new(),
             done: None,
             fatal: None,
@@ -152,6 +203,8 @@ pub struct PtileCore {
     /// TLPs the application sent / the IP delivered.
     pub tx_tlps: u64,
     pub rx_tlps: u64,
+    vf_flrs: u64,
+    cii: Option<CiiPort>,
     finished: bool,
 }
 
@@ -161,13 +214,37 @@ impl PtileCore {
         let mut ck = CheckCfg::new(cfg.mode);
         ck.bars = c.bars.iter().enumerate().fold(0u8, |m, (i, b)| if b.size != 0 { m | 1 << i } else { m });
         ck.funcs = 1;
+        ck.port = cfg.port;
+        ck.lanes = c.link_width as u8;
+        // Completion buffer of the port (guide Tbl 59): Port 0 1144, Port 1 572, Ports 2 and 3 286 header credits
+        ck.cpl_hdr_depth = match cfg.port {
+            0 => 1144,
+            1 => 572,
+            _ => 286,
+        };
+        if let Some(m) = &c.multi {
+            ck.funcs = m.pfs;
+            ck.sriov = m.total_vfs() > 0;
+            for (k, v) in m.vfs.iter().enumerate() {
+                ck.vfs[k] = *v;
+            }
+            ck.flr_discard = true;
+        }
+        ck.cii = cfg.cii;
+        if let Some(l) = cfg.cii_halt_limit {
+            ck.cii_halt_limit = l;
+        }
+        if let Some(l) = cfg.flr_limit {
+            ck.flr_limit = l;
+            ck.flr_limit_vf = l;
+        }
         ck.credit_slack = [16, 1024];
         // the root-complex engine advertises finite Completion credits to the endpoint (a property of the partner, not of the IP)
         ck.infinite_cpl = false;
         let mut p = PtileCore {
             br: Bridge::new(c, core)?,
             check: cfg.check.then(|| Checker::new(ck)),
-            tx_unpack: ptile_axis::Unpacker::tx(),
+            tx_unpack: ptile_axis::Unpacker::for_mode(cfg.mode, true),
             packer: Packer::new(cfg.mode),
             cdts: CdtsModel::default(),
             cyc: 0,
@@ -178,9 +255,14 @@ impl PtileCore {
             violations: 0,
             tx_tlps: 0,
             rx_tlps: 0,
+            vf_flrs: 0,
+            cii: None,
             finished: false,
             cfg,
         };
+        if p.cfg.cii {
+            p.cii = Some(CiiPort::new(p.br.core().host_mail().clone(), p.br.fm.clone()));
+        }
         p.br.trace = p.cfg.trace;
         p.br.dsn = p.cfg.dsn;
         p.br.tag = "PTILE-TRACE";
@@ -191,9 +273,35 @@ impl PtileCore {
         self.br.core()
     }
 
-    /// `tl_cfg_ctl_o` for address `add` of function 0 (guide Tbl 74), from the endpoint's configuration space and the link state.
-    fn tl_value(&self, add: u8, o: &Outputs) -> u16 {
-        let w = |byte| self.br.core().cfg_word(byte);
+    /// Number of PFs of the configuration (1 without `multi`).
+    fn pfs(&self) -> usize {
+        self.cfg.core.multi.as_ref().map_or(1, |m| usize::from(m.pfs))
+    }
+
+    /// VFs enabled per PF now.
+    fn vf_enabled(&self) -> [u16; 8] {
+        let mut v = [0u16; 8];
+        if let Some(m) = self.br.core().multi_fn() {
+            let m = m.borrow();
+            for (pf, n) in v.iter_mut().enumerate().take(self.pfs()) {
+                *n = m.vfs_enabled(pf) as u16;
+            }
+        }
+        v
+    }
+
+    /// DW at byte offset `byte` of the configuration space of PF `f`.
+    fn pf_word(&self, f: usize, byte: u32) -> u32 {
+        match (f, self.br.core().multi_fn()) {
+            (0, _) | (_, None) => self.br.core().cfg_word(byte),
+            (f, Some(m)) => m.borrow().pf_word(f, byte),
+        }
+    }
+
+    /// `tl_cfg_ctl_o` for address `add` of PF `func` (guide Tbl 74), from the PF's configuration space and the link state.
+    fn tl_value(&self, add: u8, func: usize, o: &Outputs) -> u16 {
+        let w = |byte| self.pf_word(func, byte);
+        let (msix_en, msix_mask) = if func == 0 { (o.msix_enable, o.msix_mask) } else { (w(MSIX_CAP) >> 31 != 0, w(MSIX_CAP) >> 30 & 1 != 0) };
         let cmd = w(0x04);
         let devctl = w(0x68);
         let msi = w(0x48);
@@ -211,7 +319,7 @@ impl PtileCore {
             0x08 => w(0x50) as u16,
             0x09 => (w(0x50) >> 16) as u16,
             0x0c => {
-                bit(msi, 16) | bit(msi, 23) << 1 | ((msi >> 20 & 7) as u16) << 2 | u16::from(o.msix_enable) << 5 | u16::from(o.msix_mask) << 6
+                bit(msi, 16) | bit(msi, 23) << 1 | ((msi >> 20 & 7) as u16) << 2 | u16::from(msix_en) << 5 | u16::from(msix_mask) << 6
             }
             0x0d => w(0x54) as u16,
             0x18 => 0x30, // infinite Completion header and data credits (EP)
@@ -273,6 +381,26 @@ impl PtileCore {
                 flr_completed_pf: i.flr_completed_pf,
                 tag10_en: l.tag10_en & 1 != 0,
                 err_valid: i.app_err_valid,
+                vf_enabled: self.vf_enabled(),
+                flr_rcvd_vf: l.flr_rcvd_vf,
+                flr_rcvd_pf_num: l.flr_rcvd_pf_num,
+                flr_rcvd_vf_num: l.flr_rcvd_vf_num,
+                flr_completed_vf: i.flr_completed_vf,
+                flr_completed_pf_num: i.flr_completed_pf_num,
+                flr_completed_vf_num: i.flr_completed_vf_num,
+                cii_req: l.cii.req,
+                cii_first_be: l.cii.first_be,
+                cii_func: l.cii.func,
+                cii_vf_active: l.cii.vf_active,
+                cii_vf_num: l.cii.vf_num,
+                cii_wr: l.cii.wr,
+                cii_addr: l.cii.addr,
+                cii_dout: l.cii.dout,
+                cii_halt: i.cii_halt,
+                cii_override_en: i.cii_override_en,
+                rp_sec_bus: 0,
+                rp_mem_base: 0,
+                rp_mem_limit: 0,
             };
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);
@@ -307,9 +435,11 @@ impl PtileCore {
             }
         }
         // ---- the inner core: handshakes, FLR, one edge
-        let st = self.br.step(i.sys_reset_n, i.app_int & 1 != 0, i.flr_completed_pf & 1 != 0, self.packer.pending_slots(), &mut log, &mut fatal);
+        let flr_in = FlrIn { pf: i.flr_completed_pf, vf: i.flr_completed_vf.then_some((i.flr_completed_pf_num, i.flr_completed_vf_num)) };
+        let st = self.br.step_ex(i.sys_reset_n, i.app_int & 1 != 0, flr_in, self.packer.pending_slots(), &mut log, &mut fatal);
         let o = st.out;
-        let flr_rcvd = st.flr_rcvd;
+        let (flr_pf, flr_vf) = (st.flr_pf, st.flr_vf);
+        self.vf_flrs += u64::from(flr_vf.is_some());
         let backlog = st.backlog;
         for t in st.rx {
             self.rx_tlps += 1;
@@ -327,18 +457,26 @@ impl PtileCore {
         let tx_ready = o.lnk_up && backlog < self.cfg.tx_backlog && !stalled;
         self.cdts.set_engine(self.br.core().tx_fc());
         let (cdts_limit, cdts_idx) = self.cdts.step();
-        let tl_add = (self.cyc % 0x1e) as u8;
-        let tl_ctl = self.tl_value(tl_add, &o);
+        // the configuration intercept interface
+        let cii_out = match self.cii.as_mut() {
+            Some(c) => c.tick(i.cii_halt, i.cii_override_en, i.cii_override_din),
+            None => CiiOut::default(),
+        };
+        // tl_cfg: every address 0x00..0x1d of one PF, then the next PF (rule PT-CF-01)
+        let npf = self.pfs() as u64;
+        let sweep = self.cyc % (0x1e * npf);
+        let (tl_add, tl_func) = ((sweep % 0x1e) as u8, (sweep / 0x1e) as u8);
+        let tl_ctl = self.tl_value(tl_add, usize::from(tl_func), &o);
         let obs = ((self.br.core().cfg_word(0x68) >> 5 & 7) as u8, o.speed, o.neg_width);
         let dl_timer_update = obs != self.dl_obs;
         self.dl_obs = obs;
-        let d = self.br.core().cfg_word(0x44) & 3;
-        let dstate = match d {
-            0 => 0b0001,
-            1 => 0b0010,
-            2 => 0b0100,
-            _ => 0b1000,
-        };
+        let mut dstate = 0u32;
+        let mut tag10 = 0u8;
+        for f in 0..self.pfs() {
+            let d = self.pf_word(f, 0x44) & 3;
+            dstate |= (1u32 << d) << (4 * f);
+            tag10 |= ((self.pf_word(f, 0x60 + 0x28) >> 12 & 1) as u8) << f;
+        }
         if i.sys_reset_n {
             self.release.get_or_insert(self.cyc);
         } else {
@@ -356,12 +494,19 @@ impl PtileCore {
             reset_status_n,
             tl_add,
             tl_ctl,
-            tl_func: 0,
+            tl_func,
             dl_timer_update,
             pm_state: 0,
             pm_dstate: dstate,
-            flr_rcvd_pf: u8::from(flr_rcvd),
-            tag10_en: (self.br.core().cfg_word(0x60 + 0x28) >> 12 & 1) as u8,
+            flr_rcvd_pf: flr_pf,
+            flr_rcvd_vf: flr_vf.is_some(),
+            flr_rcvd_pf_num: flr_vf.map_or(0, |v| v.0),
+            flr_rcvd_vf_num: flr_vf.map_or(0, |v| v.1),
+            tag10_en: tag10,
+            cii: cii_out,
+            rc_data: 0,
+            rc_valid: false,
+            rc_wait: false,
             log,
             done: o.done,
             fatal,
@@ -371,6 +516,15 @@ impl PtileCore {
             self.finished = true;
             if self.br.wide_tags + self.br.prefixes != 0 {
                 res.log.push(format!("PTILE: bridge: {} request(s) with 10-bit tags (T9/T8 stripped and restored on the completions), {} TLP(s) with a prefix (prefix dropped)", self.br.wide_tags, self.br.prefixes));
+            }
+            if self.br.fm.is_multi() {
+                res.log.push(format!(
+                    "PTILE: SR-IOV: {} VF FLR notification(s), {} TLP(s) of functions in FLR dropped, {} request(s) answered Unsupported Request",
+                    self.vf_flrs, self.br.flr_dropped, self.br.flr_ur
+                ));
+            }
+            if let Some(c) = &self.cii {
+                res.log.push(format!("PTILE: CII: {} configuration request(s) shown to the application, {} data override(s), {} cycle(s) held by cii_halt_i", c.requests, c.overrides, c.halted));
             }
             if let Some(ck) = self.check.as_mut() {
                 ck.finish();

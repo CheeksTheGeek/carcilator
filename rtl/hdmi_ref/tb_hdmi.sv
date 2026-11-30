@@ -1,0 +1,96 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//
+// E2E-HDMI testbench: the RTL source (hdmi_src.sv) and the RTL DDC reader (ddc_edid_reader.sv) <-> the Carcilator foreign modules of crates/hdmi-carc: the sink's DDC pins and Hot
+// Plug Detect (hdmi_ddc_sink: an E-DDC target with the E-EDID, the DDC / HPD / I2C checkers) and the link receiver (hdmi_link_sink: the link rule checker, bit-exact frame and audio
+// comparison; it ends the run). Sequence: +5 V -> Hot Plug Detect -> the source reads the E-EDID (segment pointer for the blocks above 255) -> it starts the TMDS clock and sends DVI
+// or HDMI (guard bands, data islands) as the E-EDID says (an HDMI Vendor-Specific Data Block) -> the sink checks FRAMES frames.
+//
+//   +FAULT=n  source fault (hdmi_src.sv), the rule it breaks (ids of docs/ref/hdmi/rules.md):
+//        1 HDMI-B1  header parity of audio packets       2 HDMI-B2  subpacket parity       3 HDMI-K3  InfoFrame checksum (an SPD InfoFrame)   4 HDMI-K5  AVI length 12
+//        5 HDMI-A1  audio parity bit                     6 HDMI-A2  N out of range         7 HDMI-A3  CTS off by 100                          8 HDMI-A5  channel status fs code
+//        9 HDMI-K8  ACR HB1 != 0                        10 HDMI-K1  Null packet != 0      12 HDMI-K6  Audio InfoFrame version 2             13 HDMI-F1  no AVI InfoFrame
+//       14 HDMI-F2  no Audio InfoFrame                  15 HDMI-V1  AVI says PR = 1       16 HDMI-C1  a stray character                     17 HDMI-P1  control period 10 characters
+//       18 HDMI-P2  7 preamble characters               19 HDMI-G3  one trailing guard    20 HDMI-G1  one video guard (+HDMI_MODE=0)         21 HDMI-M1 HDMI-M2  HDMI stream to a DVI sink
+//   +DDC_FAULT=nack (the sink does not answer on the DDC: HDMI-H3), +HPD_FAULT=5v (HDMI-H1), +HPD_FAULT=pulse (HDMI-H2, with CHANGE_AT_US), +EDID_FAULT=n (the E-EDID of the sink, hdmi_ddc_sink), +HDMI_MODE=n (checker mode), +HDMI_QUIET
+// Output: "HDMI E2E PASS [...]" / "HDMI E2E FAIL [...]" and "HDMI RULES [...] ids" (printed by the link sink, which ends the run), or a watchdog failure.
+`timescale 1ps/1ps
+
+module tb;
+  parameter int KIND = 0;           // sink: 0 HDMI sink (one CEA extension), 1 DVI sink (no extension), 2 HDMI sink with two more extension blocks (segment pointer)
+  parameter int MODE = 1;           // link checker: 1 HDMI sink, 2 DVI sink, 0 unknown
+  parameter int FS = 48000;         // audio sample rate (0: none; 0 with a DVI sink)
+  parameter int PR = 0;
+  parameter int VIC = 0;
+  parameter int GCP = 0;
+  parameter int DC = 0;
+  parameter int FRAMES = 12;
+  parameter int HACT = 32, HFP = 16, HSW = 16, HBP = 48, VACT = 8, VFP = 2, VSW = 2, VBP = 4;
+  parameter longint TMDS_HZ = 25000000;
+  parameter int NOM_N = 6144;
+  parameter int PIXELS = 1;
+  parameter longint WATCH_US = 400000;
+  parameter int CHANGE_AT_US = 0;       // the sink changes its E-EDID at this time and signals it with a Hot Plug Detect low pulse (HDMI-H2 judges its length); 0: never
+
+  // system clock 10 MHz (DDC reader, the wake clock of the foreign DDC model), TMDS clock 25 MHz, started once the E-EDID is read
+  logic clk = 1'b0;
+  always #50000 clk = ~clk;
+  logic rst_n = 1'b0;
+  initial #1000000 rst_n = 1'b1;
+
+  logic [7:0] fault;
+  integer fv;
+  initial begin
+    fault = 8'd0;
+    if ($value$plusargs("FAULT=%d", fv)) fault = fv[7:0];
+  end
+
+  // ---- DDC
+  wire m_scl_lo, m_sda_lo, s_scl_lo, s_sda_lo;
+  wire scl = ~(m_scl_lo | s_scl_lo);
+  wire sda = ~(m_sda_lo | s_sda_lo);
+  wire hpd, p5v, rd_done, rd_fail, rd_hdmi, sums_ok;
+  wire [15:0] phys;
+  wire [2:0] nblk;
+  wire [31:0] ddc_viol;
+
+  ddc_edid_reader #(.CYC_PER_US(10)) rd (
+    .clk(clk), .rst_n(rst_n), .scl_i(scl), .sda_i(sda), .hpd(hpd), .scl_lo(m_scl_lo), .sda_lo(m_sda_lo), .p5v(p5v),
+    .done(rd_done), .fail(rd_fail), .hdmi(rd_hdmi), .phys(phys), .nblk(nblk), .sums_ok(sums_ok));
+
+  hdmi_ddc_sink #(.KIND(KIND), .PHYS(16'h1000), .DC(DC), .CHANGE_AT_PS(64'(CHANGE_AT_US) * 64'd1000000), .WAKE_PS(100000)) ddc (
+    .wake(clk), .scl(scl), .sda(sda), .p5v(p5v), .scl_lo(s_scl_lo), .sda_lo(s_sda_lo), .hpd(hpd), .viol(ddc_viol));
+
+  // ---- TMDS
+  logic go = 1'b0;
+  logic tmds_clk = 1'b0;
+  logic hdmi_en = 1'b0;
+  always @(posedge clk) begin
+    if (rd_done === 1'b1 && !go) begin
+      go <= 1'b1;
+      hdmi_en <= rd_hdmi || (fault == 8'd21);
+      $display("HDMI TB: E-EDID read done: blocks=%0d hdmi=%0d phys=%h sums_ok=%0d ack_fail=%0d -> %s", nblk, rd_hdmi, phys, sums_ok, rd_fail,
+               (rd_hdmi || fault == 8'd21) ? "HDMI" : "DVI");
+    end
+  end
+  always #20000 if (go) tmds_clk = ~tmds_clk;
+
+  logic [5:0] rcnt = 6'd0;
+  always @(posedge tmds_clk) if (rcnt < 6'd40) rcnt <= rcnt + 6'd1;
+  wire src_rst_n = (rcnt >= 6'd40);
+
+  wire [9:0] ch0, ch1, ch2;
+  hdmi_src #(.HACT(HACT), .HFP(HFP), .HSW(HSW), .HBP(HBP), .VACT(VACT), .VFP(VFP), .VSW(VSW), .VBP(VBP), .PR(PR), .VIC(VIC), .FS(FS), .TMDS_HZ(TMDS_HZ), .NOM_N(NOM_N), .GCP(GCP)) src (
+    .clk(tmds_clk), .rst_n(src_rst_n), .hdmi_en(hdmi_en), .fault(fault), .ch0(ch0), .ch1(ch1), .ch2(ch2));
+
+  wire [31:0] viol, frames;
+  wire hdmi_mode;
+  hdmi_link_sink #(.MODE(MODE), .HACT(HACT), .HFP(HFP), .HSW(HSW), .HBP(HBP), .VACT(VACT), .VFP(VFP), .VSW(VSW), .VBP(VBP), .PR(PR), .FRAMES(FRAMES), .TMDS_HZ(TMDS_HZ),
+                   .FS(FS), .NOM_N(NOM_N), .AVI_REQ(KIND == 1 ? 0 : 1), .EXPECT_VIC(KIND == 1 ? -1 : VIC), .PIXELS(PIXELS), .MIN_AUDIO(FS == 0 ? 0 : 8)) lnk (
+    .tmds_clk(tmds_clk), .ch0(ch0), .ch1(ch1), .ch2(ch2), .viol(viol), .frames(frames), .hdmi_mode(hdmi_mode));
+
+  initial begin
+    #(WATCH_US * 1000000);
+    $display("HDMI E2E FAIL: watchdog (%0d us) go=%b frames=%0d viol=%0d", WATCH_US, go, frames, viol);
+    $finish;
+  end
+endmodule

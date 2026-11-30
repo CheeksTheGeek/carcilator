@@ -97,3 +97,6 @@ tools/lpddr4x-nvm/__pycache__/
 crates/spd-carc/Cargo.toml
 crates/spd-carc/Cargo.lock
 tools/spd/__pycache__/
+crates/hdmi-carc/Cargo.toml
+crates/hdmi-carc/Cargo.lock
+tools/hdmi/__pycache__/

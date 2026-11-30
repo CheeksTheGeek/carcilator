@@ -1,0 +1,216 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! `HdmiLinkSink`: the HDMI link receiver of the end-to-end testbenches. CLOCKED (`carc_clock = "tmds_clk"`): on each rising edge of the TMDS clock it takes the
+//! three 10-bit characters of the RTL source, steps the `hdmi` sink (frames, InfoFrames, audio) and the link rule checker, and after `FRAMES` frames compares what the
+//! sink received bit-exactly with the pattern the source is specified to send, then prints the closing lines (`HDMI E2E PASS|FAIL`, `HDMI RULES [..] ids`).
+//!
+//! Parameters: `MODE` (checker link mode 0 unknown, 1 HDMI sink, 2 DVI sink), `HACT HFP HSW HBP VACT VFP VSW VBP` (the raster the pattern check assumes), `PR` (pixel
+//! repetition), `FRAMES`, `TMDS_HZ`, `FS` (audio sample rate, 0: no audio), `NOM_N`, `AVI_REQ`, `EXPECT_VIC`, `PIXELS` (1: check the pixel pattern), `MIN_AUDIO`, `EXPECT_VSI`,
+//! `TIME_UNIT_FS`. Plusargs `+HDMI_QUIET` (do not print each violation), `+HDMI_MODE=n` (overrides `MODE`: the fault runs in which the sink type is not known).
+//!
+//! The pixel pattern is `hdmi::source::default_pixel` masked to 8 bits, the audio words `hdmi::source::default_sample`, the video starts with frame 0 at line 0.
+
+use crate::common::{Reporter, finish, idx_in, idx_out, param};
+use carcilator_rt::foreign::{Foreign, Init, Io};
+use hdmi::checker::{CheckCfg, Checker, LinkMode};
+use hdmi::sink::Sink;
+use hdmi::source::{default_pixel, default_sample};
+
+pub struct HdmiLinkSink {
+    sink: Sink,
+    chk: Checker,
+    rep: Reporter,
+    started: bool,
+    done: bool,
+    printed: usize,
+    ch: [usize; 3],
+    o_viol: usize,
+    o_frames: usize,
+    o_hdmi: usize,
+    frames_wanted: usize,
+    hact: usize,
+    vact: usize,
+    pr: u32,
+    pixels: bool,
+    fs: u32,
+    min_audio: usize,
+    expect_vic: Option<u8>,
+    expect_vsi: bool,
+    clocks: u64,
+}
+
+impl Foreign for HdmiLinkSink {
+    const CLOCKED: bool = true;
+
+    fn new(init: &Init<'_>) -> Self {
+        let tmds_hz = param(init, "TMDS_HZ", 25_200_000) as u64;
+        let mut cc = CheckCfg::new(tmds_hz);
+        let mode = init.plusarg("HDMI_MODE=").and_then(|v| v.parse::<i64>().ok()).unwrap_or_else(|| param(init, "MODE", 1));
+        cc.mode = match mode {
+            0 => LinkMode::Unknown,
+            1 => LinkMode::Hdmi,
+            _ => LinkMode::Dvi,
+        };
+        let fs = param(init, "FS", 0) as u32;
+        if fs != 0 {
+            cc.fs_hz = Some(fs);
+            cc.nominal_n = Some(param(init, "NOM_N", 4096) as u32);
+        }
+        cc.avi_required = param(init, "AVI_REQ", 1) != 0;
+        let ev = param(init, "EXPECT_VIC", -1);
+        HdmiLinkSink {
+            sink: Sink::new(),
+            chk: Checker::new(cc),
+            rep: Reporter::new(init),
+            started: false,
+            done: false,
+            printed: 0,
+            ch: [idx_in(init, "ch0"), idx_in(init, "ch1"), idx_in(init, "ch2")],
+            o_viol: idx_out(init, "viol"),
+            o_frames: idx_out(init, "frames"),
+            o_hdmi: idx_out(init, "hdmi_mode"),
+            frames_wanted: param(init, "FRAMES", 6) as usize,
+            hact: param(init, "HACT", 32) as usize,
+            vact: param(init, "VACT", 8) as usize,
+            pr: param(init, "PR", 0) as u32,
+            pixels: param(init, "PIXELS", 1) != 0,
+            fs,
+            min_audio: param(init, "MIN_AUDIO", 8) as usize,
+            expect_vic: if ev >= 0 { Some(ev as u8) } else { None },
+            expect_vsi: param(init, "EXPECT_VSI", 0) != 0,
+            clocks: 0,
+        }
+    }
+
+    fn reset(&mut self, io: &mut Io<'_>) {
+        io.set_output(self.o_viol, 0);
+        io.set_output(self.o_frames, 0);
+        io.set_output(self.o_hdmi, 0);
+    }
+
+    fn eval(&mut self, io: &mut Io<'_>) {
+        if !self.done {
+            let x = self.ch.iter().any(|&i| io.input_has_x(i));
+            if !x {
+                self.started = true;
+            }
+            if self.started {
+                let t = [(io.input_u64(self.ch[0]) & 0x3FF) as u16, (io.input_u64(self.ch[1]) & 0x3FF) as u16, (io.input_u64(self.ch[2]) & 0x3FF) as u16];
+                let t = if x { [0x155, 0x155, 0x155] } else { t };
+                let now = io.time();
+                self.chk.step(now, t);
+                self.sink.step(t);
+                self.clocks += 1;
+                let name = self.rep.name.clone();
+                while self.printed < self.chk.violations.len() {
+                    let v = &self.chk.violations[self.printed];
+                    let (id, line) = (v.rule.id(), format!("{v}"));
+                    self.printed += 1;
+                    self.rep.violation(io, "HDMI", id, &line);
+                    let _ = &name;
+                }
+                if self.sink.frames_done() >= self.frames_wanted {
+                    self.done = true;
+                    self.conclude(io);
+                }
+            }
+        }
+        io.set_output(self.o_viol, self.rep.total.min(0xFFFF_FFFF));
+        io.set_output(self.o_frames, self.sink.frames_done() as u64);
+        io.set_output(self.o_hdmi, u64::from(self.sink.hdmi_mode));
+    }
+}
+
+impl HdmiLinkSink {
+    fn conclude(&mut self, io: &mut Io<'_>) {
+        let s = &self.sink;
+        let mut why: Vec<String> = Vec::new();
+        let mut bad_px = 0u64;
+        let mut cmp_px = 0u64;
+        let mut first_bad = String::new();
+        if self.pixels {
+            let rep = self.pr + 1;
+            if s.frames.len() < self.frames_wanted {
+                why.push(format!("only {} frames received, {} wanted", s.frames.len(), self.frames_wanted));
+            }
+            for k in 0..self.frames_wanted.min(s.frames.len()) {
+                let f = &s.frames[k];
+                if f.lines.len() != self.vact {
+                    why.push(format!("frame {k} has {} lines, expected {}", f.lines.len(), self.vact));
+                    continue;
+                }
+                for (y, line) in f.lines.iter().enumerate() {
+                    if line.len() != self.hact {
+                        bad_px += 1;
+                        if first_bad.is_empty() {
+                            first_bad = format!("frame {k} line {y} has {} pixels, expected {}", line.len(), self.hact);
+                        }
+                        continue;
+                    }
+                    for (x, p) in line.iter().enumerate() {
+                        cmp_px += 1;
+                        let e = default_pixel(x as u32 / rep, y as u32, k as u32);
+                        let want = [e[0] & 0xFF, e[1] & 0xFF, e[2] & 0xFF];
+                        if *p != want {
+                            bad_px += 1;
+                            if first_bad.is_empty() {
+                                first_bad = format!("frame {k} ({x},{y}) got {p:?} want {want:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if bad_px > 0 {
+            why.push(format!("{bad_px} pixel mismatches, first: {first_bad}"));
+        }
+        let mut bad_audio = 0;
+        if self.fs != 0 {
+            for (i, (l, r)) in s.audio.iter().enumerate() {
+                if (*l, *r) != default_sample(i as u64) {
+                    bad_audio += 1;
+                }
+            }
+            if bad_audio > 0 {
+                why.push(format!("{bad_audio} audio sample mismatches"));
+            }
+            if s.audio.len() < self.min_audio {
+                why.push(format!("only {} audio samples (need {})", s.audio.len(), self.min_audio));
+            }
+            if s.counts.acr == 0 {
+                why.push("no Audio Clock Regeneration packet".into());
+            }
+            if s.audio_if.is_none() {
+                why.push("no Audio InfoFrame".into());
+            }
+        }
+        if let Some(v) = self.expect_vic
+            && s.avi.map(|a| a.vic) != Some(v)
+        {
+            why.push(format!("AVI VIC {:?}, expected {v}", s.avi.map(|a| a.vic)));
+        }
+        if self.expect_vsi && s.vsi.is_none() {
+            why.push("no Vendor Specific InfoFrame".into());
+        }
+        if s.counts.bch_errors > 0 || s.counts.faults > 0 {
+            // reported as rules by the checker; counted here for the line
+        }
+        let counters = format!(
+            "frames={} islands={} packets={} audio_pk={} audio_samples={} acr={} gcp={} infoframes={} hdmi_mode={} pix_compared={} pix_mismatch={} clocks={}",
+            s.frames_done(),
+            s.counts.islands,
+            s.counts.packets,
+            s.counts.audio,
+            s.audio.len(),
+            s.counts.acr,
+            s.counts.gcp,
+            s.counts.infoframes,
+            u8::from(s.hdmi_mode),
+            cmp_px,
+            bad_px,
+            self.clocks
+        );
+        let name = self.rep.name.clone();
+        let res = if why.is_empty() { Ok(counters) } else { Err(format!("{} ({counters})", why.join("; "))) };
+        finish(io, "HDMI", &name, res);
+    }
+}

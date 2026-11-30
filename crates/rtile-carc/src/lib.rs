@@ -226,7 +226,7 @@ impl RtileCore {
             io.set_output(sp.dvalid, u64::from(g.dvalid));
             io.set_output(sp.hvalid, u64::from(g.hvalid));
             io.set_output(sp.pvalid, u64::from(g.pvalid));
-            io.set_output(sp.empty, u64::from(g.empty & if self.mode == Mode::X4 { 3 } else { 7 }));
+            io.set_output(sp.empty, u64::from(g.empty & if matches!(self.mode, Mode::X4 | Mode::X4W) { 3 } else { 7 }));
             io.set_output(sp.bar, u64::from(g.bar & 7));
             io.set_output(sp.pfnum, u64::from(g.func & 7));
             io.set_output(sp.vfnum, u64::from(g.vf_num & 0x7ff));
@@ -282,6 +282,8 @@ impl Foreign for RtileCore {
             0 => Mode::X8,
             1 => Mode::X16,
             2 => Mode::X16W,
+            4 => Mode::X8W,
+            5 => Mode::X4W,
             _ => Mode::X4,
         };
         let base = CoreCfg::from_params(&|n| init.param_int(n)).unwrap_or_else(|e| panic!("rtile: {}: unsupported IP configuration: {}", init.instance, e.0));

@@ -54,7 +54,7 @@ impl RtileCfg {
     pub fn new(mut core: CoreCfg, mode: Mode) -> RtileCfg {
         core.width = match mode {
             Mode::X4 => pcie4_axis::Width::W128,
-            Mode::X8 => pcie4_axis::Width::W256,
+            Mode::X8 | Mode::X4W => pcie4_axis::Width::W256,
             _ => pcie4_axis::Width::W512,
         };
         core.cq_align = pcie4_axis::Alignment::DwordAligned;
@@ -205,6 +205,8 @@ pub struct RtileCore {
     vf_cur: Option<(u8, u16, u64)>,
     vf_gap: bool,
     vf_flrs: u64,
+    /// TLPs the application started in segment 1 (double-width bifurcated ports).
+    st1_starts: u64,
     cii: Option<CiiPort>,
     neg_w: u8,
     pub violations: usize,
@@ -258,6 +260,7 @@ impl RtileCore {
             vf_cur: None,
             vf_gap: false,
             vf_flrs: 0,
+            st1_starts: 0,
             cii: None,
             neg_w: 0,
             violations: 0,
@@ -418,6 +421,9 @@ impl RtileCore {
                 }
             }
         }
+        if self.cfg.mode.bif_wide() && i.tx.0.get(1).is_some_and(|g| g.sop && g.valid()) {
+            self.st1_starts += 1;
+        }
         // ---- TLPs the application completed this edge
         let sent: Vec<Tlp> = match self.check.as_ref() {
             Some(ck) => ck.tx_done.clone(),
@@ -577,6 +583,9 @@ impl RtileCore {
                     "RTILE: bridge: {} request(s) with 10-bit tags (T9/T8 stripped and restored on the completions), {} TLP(s) with a prefix (prefix dropped)",
                     self.br.wide_tags, self.br.prefixes
                 ));
+            }
+            if self.cfg.mode.bif_wide() {
+                res.log.push(format!("RTILE: double-width bifurcated port {}: {} TLP(s) started in segment 1 (Tbl 60)", self.cfg.port, self.st1_starts));
             }
             if self.br.fm.is_multi() {
                 res.log.push(format!(

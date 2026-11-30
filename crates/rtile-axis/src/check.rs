@@ -28,6 +28,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("RT-MP-01", "M"),
     ("RT-CI-01", "M"), ("RT-CI-02", "M"), ("RT-CI-03", "M"), ("RT-CI-04", "A"), ("RT-CI-05", "A"), ("RT-CI-06", "M"),
     ("RT-RP-01", "A"), ("RT-RP-02", "A"), ("RT-RP-03", "A"), ("RT-RC-04", "A"),
+    ("RT-FR-11", "A"),
 ];
 
 /// The RT-TL rule of a PCIe Base Specification finding (`pcie4_axis::tlprules`).
@@ -460,6 +461,13 @@ impl Checker {
                 sops += 1;
                 if !rx && !self.cfg.mode.tx_sop_ok(k) {
                     self.v("RT-FR-03", format!("tx_st{k}_sop_i: a TLP may start only in segment 0{}", if self.cfg.mode == Mode::X16W { " or 2" } else { "" }));
+                }
+                // RT-FR-11 (Tbl 60): in the double-width bifurcated modes segment 1 starts a TLP only while segment 0 ends one with data
+                if !rx && k == 1 && self.cfg.mode.bif_wide() {
+                    let s0 = &cyc.0[0];
+                    if !(s0.valid() && s0.eop && s0.dvalid && sg.hvalid && sg.dvalid) {
+                        self.v("RT-FR-11", "tx_st1_sop_i: segment 1 starts a TLP although segment 0 does not end a TLP with data (Tbl 60), or the TLP has no data".to_string());
+                    }
                 }
                 if st.open.is_some() {
                     self.v("RT-FR-01", format!("{pfx}_st{k}_sop while the previous TLP has not ended"));

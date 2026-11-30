@@ -51,6 +51,9 @@ FAULTS = {
     'port1-over-mps': (4, 'RT-ID-03', '+PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1, 'PTILE_FAULT'),
     'port2-tag-reuse': (5, 'RT-ID-02', '+PTILE_FAULT_PORT=2', 'dma_e2e', 'mp4x4', 2, 'PTILE_FAULT'),
     'port3-bad-function': (9, 'RT-ID-01', '+PTILE_FAULT_PORT=3', 'dma_e2e', 'mp4x4', 3, 'PTILE_FAULT'),
+    # double-width bifurcated modes: a TLP started in segment 1 where Tbl 60 does not allow it (RTILE_FAULT 29), in port 1 of the 2x8w and 4x4w
+    'port1-st1-start-2x8w': (29, 'RT-FR-11', '+RTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8w', 1, 'RTILE_FAULT'),
+    'port2-st1-start-4x4w': (29, 'RT-FR-11', '+RTILE_FAULT_PORT=2', 'dma_e2e', 'mp4x4w', 2, 'RTILE_FAULT'),
     # Root Port mode (rtl/rtile_rp_ref around rtl/ptile_rp_ref; rp8 / rp16w = samples/rtile_x8_rp.json / rtile_x16w_rp.json, mprp4x4 = samples/rtile_4x4_rp.json, four Root Ports): the
     # root port's own faults (+PTILE_FAULT) and the interface's (+RTILE_FAULT); no host program (the verdict is the device's), a fault of port <n> ends in the checker of port <n>
     'rp-id-field-nonzero': (40, 'RT-RP-01', '+PTILE_FAULT_PORT=1', 'rp', 'mprp4x4', 1, 'PTILE_FAULT'),

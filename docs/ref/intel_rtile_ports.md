@@ -109,7 +109,7 @@ to treat differently; the role of the IP is `rtile_port_mode` (one role for ever
 only ("Only Ports 0 and 1 support MSI", 4.3.4.2): Ports 2 and 3 of a `4x4` IP have no such ports. Shared ports: `coreclkout_hip`, `slow_clk`, `refclk0/1`, `pin_perst_n`, `pin_perst_n_o`,
 `ninit_done`, the serial lanes (16 in both modes: the lane map of Tbl 14 is not modelled, the lanes are not read) and the SR-IOV `vf_err_overflow_o` / `user_*`
 inputs. Per port `p<k>_`: every `p0_` row of the table above. SR-IOV (guide 3.2.1): Ports 0 and 1 only (Ports 2 and 3 have one PF); independent per-port
-warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`) are accepted and ignored: one PERST# resets every port. Double-width (`st1_*`) bifurcated modes are not generated (gap).
+warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`) are accepted and ignored: one PERST# resets every port. Double-width bifurcated modes `2x8w` (two x8 cores, two 256-bit segments each) and `4x4w` (four x4 cores, two 128-bit segments each): `tx_st1_sop_i` exists, and a TLP may start in segment 1 only as Tbl 60 allows (segment 0 ends a TLP with data and the new TLP has data: rule RT-FR-11).
 
 | mode | ports | width classes | serial lanes | ports in the generated shell |
 |---|---|---|---|---|
@@ -118,6 +118,8 @@ warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`) are accepted and igno
 | `x16w` | 1 | x16w | 16 | 140 |
 | `2x8` | 2 | x8, x8 | 16 | 147 |
 | `4x4` | 4 | x4, x4, x4, x4 | 16 | 275 |
+| `2x8w` | 2 | x8w, x8w | 16 | 189 |
+| `4x4w` | 4 | x4w, x4w, x4w, x4w | 16 | 359 |
 
 ## Root Port mode (`"rtile_port_mode": "root_port"`; guide 3.1 Tbl 2: every topology is EP / RP / BP)
 
@@ -133,7 +135,7 @@ translates it to the port's B:D.F (00:00.0 .. 00:03.0, 4.3.1.4). Hot plug (`sys_
 | `p0_apps_pm_xmt_turnoff_i` | input | 1 | 683501 v26.1.1 4.3.9 Tbl 75 | slow_clk; RP only: pulse requesting a PM_Turn_Off message |
 | `p0_app_init_rst_i` | input | 1 | 683501 v26.1.1 4.3.9 Tbl 75 | asynchronous; RP / TL Bypass: pulse requesting a hot reset of the downstream device |
 
-68 ports in x8 Root Port mode, 88 ports in x16 Root Port mode, 129 ports in x16w Root Port mode, 125 ports in 2x8 Root Port mode, 239 ports in 4x4 Root Port mode.
+68 ports in x8 Root Port mode, 88 ports in x16 Root Port mode, 129 ports in x16w Root Port mode, 125 ports in 2x8 Root Port mode, 239 ports in 4x4 Root Port mode, 167 ports in 2x8w Root Port mode, 323 ports in 4x4w Root Port mode.
 
 ## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)
 
@@ -185,7 +187,7 @@ The Configuration Intercept Interface (`cii_enabled`) is generated; the others a
 | `p0_app_err_hdr_i` | input | 32 | 683501 v26.1.1 4.3.6 / 4.3.9 | no |
 | `p0_app_err_func_num_i` | input | 3 | 683501 v26.1.1 4.3.6 / 4.3.9 | no |
 
-79 default ports in x8 mode, 99 default ports in x16 mode, 140 default ports in x16w mode, 147 default ports in 2x8 mode, 275 default ports in 4x4 mode; SR-IOV adds 10, the CII 12 per port.
+79 default ports in x8 mode, 99 default ports in x16 mode, 140 default ports in x16w mode, 147 default ports in 2x8 mode, 275 default ports in 4x4 mode, 189 default ports in 2x8w mode, 359 default ports in 4x4w mode; SR-IOV adds 10, the CII 12 per port.
 
 ## Formats and handshakes (guide 4.3.1)
 
@@ -193,7 +195,7 @@ The Configuration Intercept Interface (`cii_enabled`) is generated; the others a
   data 256 bits (first byte of a DW in the least significant byte), prefix 32 bits (Fmt [31:29], Type [28:24]).
 * A TLP with data is qualified by `dvalid`, a TLP without data by `hvalid`; `hvalid | dvalid` is the P-tile-compatible valid (4.3.1.1). `dvalid` may
   deassert between `sop` and `eop` on RX. Segments are processed in index order, a TLP continues in the next segment, then segment 0 of the next cycle.
-* RX: up to three `sop` per cycle (Tbl 57); starts in any segment. TX: `sop` only in segments 0 and 2; `tx_st_ready_o` has no fixed latency: the
+* RX: up to three `sop` per cycle (Tbl 57); starts in any segment. TX: `sop` only in segments 0 and 2 (also 1 in the double-width bifurcated modes, Tbl 60); `tx_st_ready_o` has no fixed latency: the
   application drops valid within 16 cycles of ready falling (4.3.1.4); no idle cycle between `sop` and `eop` while ready is high.
 * Credits (4.3.1.2): per counter (PH NPH CPLH PD NPD CPLD) the sink asserts `init`, the source answers with `init_ack`, the sink sends `update` cycles whose
   `cnt` is added to the source's counter (header <= 3, data <= 15 per cycle), `init` falls at least 2 cycles after the last `update`; infinite = one

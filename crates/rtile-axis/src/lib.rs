@@ -23,24 +23,32 @@ pub enum Mode {
     X16W,
     /// One 128-bit segment: the x4 ports of the 4x4 bifurcation (guide Tbl 50, single-width), four data DWs.
     X4,
+    /// Two 256-bit segments of an x8 port of the 2x8 bifurcation in double-width mode (guide Tbl 50/51); a TLP may also start in segment 1 (Tbl 60).
+    X8W,
+    /// Two 128-bit segments of an x4 port of the 4x4 bifurcation in double-width mode.
+    X4W,
 }
 
 impl Mode {
     pub fn segs(self) -> usize {
         match self {
             Mode::X8 | Mode::X4 => 1,
-            Mode::X16 => 2,
+            Mode::X16 | Mode::X8W | Mode::X4W => 2,
             Mode::X16W => 4,
         }
     }
     /// Data DWs of one segment (8 = 256 bits; 4 = the x4 ports' 128 bits).
     pub fn seg_dws(self) -> usize {
-        if self == Mode::X4 { 4 } else { SEG_DWS }
+        if matches!(self, Mode::X4 | Mode::X4W) { 4 } else { SEG_DWS }
     }
     /// May a TLP start in segment `s` on the TX interface? The guide (4.3.1.4) allows `sop` only in segments 0 and 2 of the four-segment
     /// mode; the two- and one-segment modes are not spelled out: segment 0 only `[I]`.
     pub fn tx_sop_ok(self, s: usize) -> bool {
-        s == 0 || (self == Mode::X16W && s == 2)
+        s == 0 || (self == Mode::X16W && s == 2) || (self.bif_wide() && s == 1)
+    }
+    /// The double-width bifurcated ports: the only two-segment modes where a TLP may start in segment 1, and then only as Tbl 60 allows.
+    pub fn bif_wide(self) -> bool {
+        matches!(self, Mode::X8W | Mode::X4W)
     }
 }
 

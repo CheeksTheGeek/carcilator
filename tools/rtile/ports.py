@@ -11,7 +11,7 @@ Modes: `x8` = one 256-bit segment (x8 single-width), `x16` = two segments (x16 s
 Gen5 1x16 only offers this one, guide Tbl 49/50). Widths are per segment: data 256, header 128, prefix 32. The bifurcated modes (guide 3.1 Tbl 14,
 Tbl 2/3): `2x8` = Ports 0 and 1, each an x8 core in single-width mode (one 256-bit segment), `4x4` = Ports 0..3, each an x4 core in single-width mode
 (one 128-bit segment). Every port is its own link with its own configuration space, `p<k>_` ports and checker; double-width bifurcated modes
-(`st1_*` of Tbl 50/51, a TLP may start in segment 1 under the conditions of Tbl 60) are not generated (gap). Unlike the P-tile (whose x4 ports are Root
+`2x8w` / `4x4w` (two segments per port, `st1_*` of Tbl 50/51; a TLP may start in segment 1 under the conditions of Tbl 60) are generated. Unlike the P-tile (whose x4 ports are Root
 Port only) every R-tile topology is EP / RP / BP (Tbl 2): there is no Root-Port-only mode; the role is the guide's Port Mode parameter, `rtile_port_mode`
 (`endpoint`, the default, or `root_port`) of gen_shell.py, one role for every port of an IP. The port set of a Root Port follows the "EP / RP" column of each
 table (rows of `EP_ONLY` are absent, rows flagged `rp` present).
@@ -21,12 +21,15 @@ import os
 import sys
 
 G = '683501 v26.1.1'
-MODES = ('x8', 'x16', 'x16w', '2x8', '4x4')
+MODES = ('x8', 'x16', 'x16w', '2x8', '4x4', '2x8w', '4x4w')
 # the width class of each port of a mode; NSEG / lanes per class
-BIF = {'x8': ('x8',), 'x16': ('x16',), 'x16w': ('x16w',), '2x8': ('x8', 'x8'), '4x4': ('x4',) * 4}
-NSEG = {'x8': 1, 'x16': 2, 'x16w': 4, 'x4': 1}
-CLS_LANES = {'x8': 8, 'x16': 16, 'x16w': 16, 'x4': 4}
-LANES = {'x8': 8, 'x16': 16, 'x16w': 16, '2x8': 16, '4x4': 16}
+BIF = {'x8': ('x8',), 'x16': ('x16',), 'x16w': ('x16w',), '2x8': ('x8', 'x8'), '4x4': ('x4',) * 4,
+       '2x8w': ('x8w', 'x8w'), '4x4w': ('x4w',) * 4}
+NSEG = {'x8': 1, 'x16': 2, 'x16w': 4, 'x4': 1, 'x8w': 2, 'x4w': 2}
+CLS_LANES = {'x8': 8, 'x16': 16, 'x16w': 16, 'x4': 4, 'x8w': 8, 'x4w': 4}
+LANES = {'x8': 8, 'x16': 16, 'x16w': 16, '2x8': 16, '4x4': 16, '2x8w': 16, '4x4w': 16}
+# double-width bifurcated classes (guide Tbl 50/51: two segments per port; Tbl 60: a TLP may start in segment 1)
+DOUBLE_BIF = ('x8w', 'x4w')
 # widths of the x4 class that differ from the x8 class (one 128-bit data segment; the empty field has 2 bits [I])
 X4_W = {'data_o': 128, 'data_i': 128, 'empty_o': 2}
 
@@ -167,7 +170,7 @@ def seg_names(name, cls):
         return [name]
     out = []
     for n in range(NSEG[cls]):
-        if name.endswith('_sop_i') and n not in (0, 2):
+        if name.endswith('_sop_i') and n not in ((0, 1) if cls in DOUBLE_BIF else (0, 2)):
             continue
         out.append(name.replace('<N>', str(n)))
     return out
@@ -176,7 +179,7 @@ def seg_names(name, cls):
 def _width(r, name, cls, mode):
     if r['w'] == 'lanes':
         return LANES[mode]
-    if cls == 'x4':
+    if cls in ('x4', 'x4w'):
         for sfx, w in X4_W.items():
             if name.endswith('_' + sfx):
                 return w
@@ -253,7 +256,7 @@ def gen_ports_md():
           'only ("Only Ports 0 and 1 support MSI", 4.3.4.2): Ports 2 and 3 of a `4x4` IP have no such ports. Shared ports: `coreclkout_hip`, `slow_clk`, `refclk0/1`, `pin_perst_n`, `pin_perst_n_o`,',
           '`ninit_done`, the serial lanes (16 in both modes: the lane map of Tbl 14 is not modelled, the lanes are not read) and the SR-IOV `vf_err_overflow_o` / `user_*`',
           'inputs. Per port `p<k>_`: every `p0_` row of the table above. SR-IOV (guide 3.2.1): Ports 0 and 1 only (Ports 2 and 3 have one PF); independent per-port',
-          'warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`) are accepted and ignored: one PERST# resets every port. Double-width (`st1_*`) bifurcated modes are not generated (gap).', '',
+          'warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`) are accepted and ignored: one PERST# resets every port. Double-width bifurcated modes `2x8w` (two x8 cores, two 256-bit segments each) and `4x4w` (four x4 cores, two 128-bit segments each): `tx_st1_sop_i` exists, and a TLP may start in segment 1 only as Tbl 60 allows (segment 0 ends a TLP with data and the new TLP has data: rule RT-FR-11).', '',
           '| mode | ports | width classes | serial lanes | ports in the generated shell |', '|---|---|---|---|---|']
     for m in MODES:
         L.append(f"| `{m}` | {len(BIF[m])} | {', '.join(BIF[m])} | {LANES[m]} | {len(ports(m))} |")
@@ -286,7 +289,7 @@ def gen_ports_md():
           '  data 256 bits (first byte of a DW in the least significant byte), prefix 32 bits (Fmt [31:29], Type [28:24]).',
           '* A TLP with data is qualified by `dvalid`, a TLP without data by `hvalid`; `hvalid | dvalid` is the P-tile-compatible valid (4.3.1.1). `dvalid` may',
           '  deassert between `sop` and `eop` on RX. Segments are processed in index order, a TLP continues in the next segment, then segment 0 of the next cycle.',
-          '* RX: up to three `sop` per cycle (Tbl 57); starts in any segment. TX: `sop` only in segments 0 and 2; `tx_st_ready_o` has no fixed latency: the',
+          '* RX: up to three `sop` per cycle (Tbl 57); starts in any segment. TX: `sop` only in segments 0 and 2 (also 1 in the double-width bifurcated modes, Tbl 60); `tx_st_ready_o` has no fixed latency: the',
           '  application drops valid within 16 cycles of ready falling (4.3.1.4); no idle cycle between `sop` and `eop` while ready is high.',
           '* Credits (4.3.1.2): per counter (PH NPH CPLH PD NPD CPLD) the sink asserts `init`, the source answers with `init_ack`, the sink sends `update` cycles whose',
           '  `cnt` is added to the source\'s counter (header <= 3, data <= 15 per cycle), `init` falls at least 2 cycles after the last `update`; infinite = one',

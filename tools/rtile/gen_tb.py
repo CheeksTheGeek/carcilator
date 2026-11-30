@@ -125,8 +125,8 @@ def main():
     for k in range(nports):
         cls = P.BIF[mode][k]
         n = P.NSEG[cls]
-        dw = 128 if cls == 'x4' else 256
-        ew = 2 if cls == 'x4' else 3
+        dw = 128 if cls in ('x4', 'x4w') else 256
+        ew = 2 if cls in ('x4', 'x4w') else 3
 
         def wd(w):
             return dw if w == 'D' else ew if w == 'E' else w
@@ -155,14 +155,14 @@ def main():
         msix = f".MSIX_NV({min(p['MSIX_TABLE_SIZE'], 256)}), .MSIX_TBL_OFF({p['MSIX_TABLE_OFFSET'] if p['MSIX_ENABLE'] else 0}), .MSIX_PBA_OFF({p['MSIX_PBA_OFFSET'] if p['MSIX_ENABLE'] else 0})"
         inst = 'app' if nports == 1 else f'app_p{k}'
         if app == 'rp':
-            L.append(f"  rtile_rp_ref #(.NSEG({n}), .SDW({4 if cls == 'x4' else 8}), .PORTID({k})) {inst} (")
+            L.append(f"  rtile_rp_ref #(.NSEG({n}), .SDW({4 if cls in ('x4', 'x4w') else 8}), .PORTID({k})) {inst} (")
         elif app == 'ref':
             L.append(f"  rtile_ref #(.NSEG({n}), {msix}) {inst} (")
         else:
             vfs = ', '.join(f'.V{j}({p.get(f"VF_COUNT_{j}", 0)})' for j in range(4))
             has_cii = pn('p0_cii_req_o', k) in names
-            L.append(f"  rtile_ref_sr #(.NSEG({n}), .SDW({4 if cls == 'x4' else 8}), .NPF({p.get('FUNCS', 1)}), {vfs}, {msix}, "
-                     f".CII({1 if has_cii else 0}), .VSEC({1 if has_cii else 0}), .PORTID({k}), .VFRD({1 if p.get('VF_COUNT_0', 0) else 0})) {inst} (")
+            L.append(f"  rtile_ref_sr #(.NSEG({n}), .SDW({4 if cls in ('x4', 'x4w') else 8}), .NPF({p.get('FUNCS', 1)}), {vfs}, {msix}, "
+                     f".CII({1 if has_cii else 0}), .VSEC({1 if has_cii else 0}), .PORTID({k}), .BIFW({1 if cls in ('x8w', 'x4w') else 0}), .VFRD({1 if p.get('VF_COUNT_0', 0) else 0})) {inst} (")
         conn = []
         for kk, v in simple.items():
             nm = pn(v, k)

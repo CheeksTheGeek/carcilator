@@ -28,6 +28,7 @@ its values for at least two cycles (guide: "should be held until ready").
 | RT-FR-08 | A | no X/Z on `hvalid`/`dvalid`/`pvalid`/`sop`/`eop` or, with `sop`, the header of the TX interface | 4.3.1.4 |
 | RT-FR-09 | M | RX: at most three `sop` in one cycle | 4.3.1.3.1 Tbl 57 |
 | RT-FR-10 | A | TX: no cycle without a valid segment between `sop` and `eop` while `tx_st_ready_o` has been high for the last 3 cycles (the application reacts to ready one or two cycles late; "may cause the transmission of a TLP with an invalid LCRC") `[I: the 3 cycles]`; and no segment is skipped inside a TLP (its slots follow in segment order) | 4.3.1.4.1 |
+| RT-FR-11 | A | TX in the double-width bifurcated modes (`2x8w`, `4x4w`): a TLP starts in segment 1 only while segment 0 ends a TLP with data (`sop`+`eop`+`hvalid`+`dvalid`, or `eop`+`dvalid` of its last slot) and the new TLP has `hvalid` and `dvalid` | 4.3.1.4 Tbl 60 |
 | RT-RD-01 | A | TX: when `tx_st_ready_o` is low the application drives `hvalid`/`dvalid`/`pvalid` low within 16 clock cycles | 4.3.1.4 `pX_tx_st_ready_o` |
 | RT-RD-02 | M | `tx_st_ready_o` is low while the link is down or the IP is in reset (the LTSSM is not in L0) `[I: only the link-down cause is checkable]` | 4.3.1.4 |
 | RT-RD-03 | A | `rx_st_ready_i` is tied high: once it was seen high it never falls | 4.3.1.3 |

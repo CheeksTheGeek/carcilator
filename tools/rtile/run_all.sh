@@ -33,7 +33,7 @@ run() {  # label tag host plusargs... ; prints result lines, sets rc
   (cd "$d" && timeout 1800 taskset -c "$CPUS" ./obj/Vtb +PCIE4_HOST=$host +RTILE_CHECK "$@" > "$log" 2>&1)
   rc=$?
   echo "[$label] exit $rc"
-  grep -aE '^(PCIE4: (PASS|FAIL)|RTILE-CHK|RTILE: bridge)|X/Z|enumerated' "$log" | head -8 | sed 's/^/    /'
+  grep -aE '^(PCIE4: (PASS|FAIL)|RTILE-CHK|RTILE: (bridge|double-width))|X/Z|enumerated' "$log" | head -8 | sed 's/^/    /'
   return 0
 }
 expect_pass() {
@@ -54,6 +54,10 @@ expect_vf_probe() {  # label: VF configuration read through hip_reconfig: the tw
 expect_pass_n() {  # label ports: every port ends with PCIE4: PASS and RTILE-CHK: PASS
   local log=$S/$1.run.log
   [ "$(grep -ac '^PCIE4: PASS' "$log")" = "$2" ] && [ "$(grep -ac '^RTILE-CHK: PASS' "$log")" = "$2" ] && [ "$rc" -eq 0 ] || { echo "    (expected $2 PASS lines of each kind)"; fail=1; }
+}
+expect_st1() {  # label ports: every port of a double-width bifurcated IP started TLPs in segment 1 (Tbl 60: the combinations the application is allowed to use)
+  local log=$S/$1.run.log
+  [ "$(grep -aEc '^RTILE: double-width bifurcated port [0-9]+: [1-9][0-9]* TLP' "$log")" = "$2" ] || { echo "    (expected $2 port(s) with TLPs started in segment 1: NOT seen)"; fail=1; }
 }
 for m in $MODES; do
   [ "$m" = bif ] && continue
@@ -104,6 +108,16 @@ if [[ " $MODES " == *" bif "* ]]; then
   build mp2x8 "$HERE/tools/rtile/samples/rtile_2x8.json" && for path in composed fast; do
     l="mp2x8-$path"; run "$l" mp2x8 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 2
     l="mp2x8-$path-flr-msix"; run "$l" mp2x8 ptile_flr +PORT1_PCIE4_HOST=msix_pba +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass_n "$l" 2
+  done
+  # double-width bifurcated modes (two segments per port, a TLP may start in segment 1 under Tbl 60): the application uses it, the checker (RT-FR-11) accepts exactly those starts
+  build mp2x8w "$HERE/tools/rtile/samples/rtile_2x8w.json" && for path in composed fast; do
+    l="mp2x8w-$path"; run "$l" mp2x8w pio_smoke +PORT1_PCIE4_HOST=pio_smoke +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_st1 "$l" 2
+    l="mp2x8w-$path-dma"; run "$l" mp2x8w dma_e2e +PORT1_PCIE4_HOST=dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 2
+    l="mp2x8w-$path-flr-msix"; run "$l" mp2x8w ptile_flr +PORT1_PCIE4_HOST=msix_pba +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass_n "$l" 2
+  done
+  build mp4x4w "$HERE/tools/rtile/samples/rtile_4x4w.json" && for path in composed fast; do
+    l="mp4x4w-$path"; run "$l" mp4x4w dma_e2e +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=dma_e2e +PORT3_PCIE4_HOST=dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_st1 "$l" 4
+    l="mp4x4w-$path-stall"; run "$l" mp4x4w dma_e2e +PORT1_PCIE4_HOST=pio_smoke +PORT2_PCIE4_HOST=ptile_flr +PORT3_PCIE4_HOST=ptile_msix_vec +PCIE4_PATH=$path +RTILE_TX_STALL=5,2; expect_pass_n "$l" 4
   done
   build mp4x4 "$HERE/tools/rtile/samples/rtile_4x4.json" && for path in composed fast; do
     l="mp4x4-$path"; run "$l" mp4x4 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=msix_pba +PORT3_PCIE4_HOST=ptile_intx +PCIE4_PATH=$path; expect_pass_n "$l" 4

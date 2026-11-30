@@ -176,6 +176,15 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             s[100].rc_wait = true;
             s[101].rc_wait = true;
         }),
+        ("RT-FR-11", |s, c| {
+            // double-width bifurcated port (two segments): segment 1 starts a TLP while segment 0 is idle (Tbl 60 allows it only behind a TLP that ends in segment 0)
+            c.mode = rtile_axis::Mode::X8W;
+            for x in s.iter_mut() {
+                x.rx.0.truncate(2);
+                x.tx.0.truncate(2);
+            }
+            s[150].tx.0[1] = tlp_slots(&mwr(0x4000, 1)).remove(0);
+        }),
         ("RT-RP-01", |s, c| {
             c.rp = true;
             let mut t = mwr(0x4000, 1);

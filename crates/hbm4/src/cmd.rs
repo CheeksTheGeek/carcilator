@@ -299,7 +299,7 @@ impl Device {
 
     // ---------------------------------------------------------------- row bus
     fn row_slot(&mut self, rising: bool, r: u64, p: &PinsIn) {
-        let hc = self.hc;
+        let _hc = self.hc;
         if matches!(self.mode, Mode::PowerDown | Mode::SelfRefresh) && r & 0xf == 0b1010 {
             self.row_st = RowSt::Idle;
             return;
@@ -325,7 +325,7 @@ impl Device {
                     self.report_cmd(Rule::act_second, Some("ACT"), None, format!("second ACT slot must carry R0 = R1 = HIGH (R = {r:#05x})"));
                 }
                 let hi = (r >> 2 & 0x3f) as u32;
-                if hi == 0x30 >> 0 && false {}
+                
                 if (hi >> 4) & 3 == 3 {
                     self.report_cmd(Rule::sid_invalid, Some("ACT"), None, "RA[13:12] = 11 invalid".into());
                 }
@@ -502,24 +502,22 @@ impl Device {
             self.report_cmd(Rule::tCPDED, None, None, "only PDE / CNOP are allowed during tCPDED after PDE / SRE".into());
             return;
         }
-        let hc = self.hc;
+        let _hc = self.hc;
         match cmd {
             Col::Cnop => {}
             Col::Reserved => self.report_cmd(Rule::cmd_reserved, None, None, format!("column bus: reserved encoding (C = {r:#04x}/{f:#04x})")),
             Col::Mrs { ma, op } => self.exec_mrs(hc_r, ma, op),
             Col::Rd { pc, sid, ba, col, ap } => {
-                if self.col_gate("RD", hc_r, true) {
-                    if let Some(bank) = self.bank_or_report(if ap { "RDA" } else { "RD" }, sid, ba) {
+                if self.col_gate("RD", hc_r, true)
+                    && let Some(bank) = self.bank_or_report(if ap { "RDA" } else { "RD" }, sid, ba) {
                         self.exec_rd(t_r, hc_r, pc, bank, col, ap);
                     }
-                }
             }
             Col::Wr { pc, sid, ba, col, ap } => {
-                if self.col_gate("WR", hc_r, false) {
-                    if let Some(bank) = self.bank_or_report(if ap { "WRA" } else { "WR" }, sid, ba) {
+                if self.col_gate("WR", hc_r, false)
+                    && let Some(bank) = self.bank_or_report(if ap { "WRA" } else { "WR" }, sid, ba) {
                         self.exec_wr(t_r, hc_r, pc, bank, col, ap);
                     }
-                }
             }
         }
     }
@@ -563,7 +561,7 @@ impl Device {
         if is_open {
             // ACT to an open bank: legal only as a DRFM capture of the open row (§6.3.2.5.5)
             if info.drfm && self.mr.drfm() && open_row == row {
-                self.need_hc(Rule::tRRDL, act_hc.map(|h| h), self.t.trrdl, b, "DRFM capture ACT after the opening ACT");
+                self.need_hc(Rule::tRRDL, act_hc, self.t.trrdl, b, "DRFM capture ACT after the opening ACT");
                 let bk = &mut self.pcs[pc].banks[bank as usize];
                 bk.drfm = Some(row);
                 bk.drfm_cap_hc = Some(hc);
@@ -613,12 +611,11 @@ impl Device {
             }
         }
         // tRREFD after a REFpb / RFMpb to another bank
-        if let Some((rh, rb)) = self.pcs[pc].last_refpb {
-            if rb != bank {
+        if let Some((rh, rb)) = self.pcs[pc].last_refpb
+            && rb != bank {
                 let t = self.t.trrefd;
                 self.need_hc(Rule::tRREFD, Some(rh), t, b, "REFpb to ACT different bank");
             }
-        }
         self.faw_check(pc, b, "ACT");
         // RAA
         let (_, raammt, _) = self.raa_params();
@@ -739,11 +736,10 @@ impl Device {
     pub(crate) fn need_hc_c(&mut self, rule: Rule, cmd: &'static str, from: Option<u64>, need: u64, b: Option<(u32, u32)>, what: &str) -> bool {
         let n = self.viol.len();
         let ok = self.need_hc(rule, from, need, b, what);
-        if !ok {
-            if let Some(v) = self.viol.get_mut(n) {
+        if !ok
+            && let Some(v) = self.viol.get_mut(n) {
                 v.command = Some(cmd);
             }
-        }
         ok
     }
 }

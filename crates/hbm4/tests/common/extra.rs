@@ -86,11 +86,19 @@ pub struct WrP {
     pub beat_off: Option<(usize, i64)>,
     /// A two-edge glitch on DQ[63] (PC1's pins): (first edge time offset from the burst start, width), fs.
     pub glitch: Option<(i64, u64)>,
+    /// Pin values per beat instead of the default pattern (what is on DQ[31:0] of the pseudo channel).
+    pub data: Option<[u32; 8]>,
+    /// DBI nibble per beat.
+    pub dbi: Option<[u8; 8]>,
+    /// DPAR per beat (None: not driven).
+    pub dpar: Option<[bool; 8]>,
+    /// ECC pair per beat (metadata).
+    pub ecc: Option<[u8; 8]>,
 }
 
 impl Default for WrP {
     fn default() -> Self {
-        WrP { pre: 8, post: 4, stray: false, skew: 0, dq_x: false, beat_off: None, glitch: None }
+        WrP { pre: 8, post: 4, stray: false, skew: 0, dq_x: false, beat_off: None, glitch: None, data: None, dbi: None, dpar: None, ecc: None }
     }
 }
 
@@ -112,15 +120,28 @@ impl Ctx {
         if !p.dq_x {
             for k in 0..8i64 {
                 let mut t = n0 + k * ui + x - ui / 2;
-                if let Some((bk, off)) = p.beat_off {
-                    if bk as i64 == k {
+                if let Some((bk, off)) = p.beat_off
+                    && bk as i64 == k {
                         t += off;
                     }
-                }
-                let v = [1u64, 2, 3, 4, 5, 6, 7, 8][k as usize];
-                // alternate patterns so that every beat toggles many pins
-                let v = if k % 2 == 0 { v } else { !v & 0xffff_ffff };
+                let v = match p.data {
+                    Some(d) => d[k as usize] as u64,
+                    None => {
+                        let v = [1u64, 2, 3, 4, 5, 6, 7, 8][k as usize];
+                        // alternate patterns so that every beat toggles many pins
+                        if k % 2 == 0 { v } else { !v & 0xffff_ffff }
+                    }
+                };
                 self.h.at(t as u64, Chg::Dq(v << (32 * pc), 0xffff_ffffu64 << (32 * pc)));
+                if let Some(d) = p.dbi {
+                    self.h.at(t as u64, Chg::Dbi((d[k as usize] as u64) << (4 * pc), 0xfu64 << (4 * pc)));
+                }
+                if let Some(d) = p.dpar {
+                    self.h.at(t as u64, Chg::Dpar((d[k as usize] as u64) << pc, 1u64 << pc));
+                }
+                if let Some(d) = p.ecc {
+                    self.h.at(t as u64, Chg::Ecc((d[k as usize] as u64) << (2 * pc), 3u64 << (2 * pc)));
+                }
             }
             self.h.at((n0 + 8 * ui + x - ui / 2) as u64, Chg::DqX(0xffff_ffffu64 << (32 * pc)));
         }

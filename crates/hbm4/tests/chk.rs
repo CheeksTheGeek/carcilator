@@ -17,12 +17,7 @@ mod refr;
 mod pin;
 
 pub type Case = (Rule, &'static [Rule], fn(&mut Ctx, bool));
-
-/// Open `bank` of PC0 at offset 2 and return the first offset where column commands are legal.
-fn open(c: &mut Ctx, pc: u64, bank: u64, at: u64) -> u64 {
-    c.act(at, pc, bank);
-    at + c.t.trcdrd.max(c.t.trcdwr)
-}
+pub type Unreachable = (Rule, fn(&mut Ctx, bool));
 
 fn tras_ok(c: &Ctx, act_at: u64) -> u64 {
     act_at + c.t.tras
@@ -62,7 +57,7 @@ fn c_twr(c: &mut Ctx, bad: bool) {
 }
 fn c_trp(c: &mut Ctx, bad: bool) {
     c.act(2, 0, 3);
-    let p = even(tras_ok(c, 2));
+    let p = even(tras_ok(c, 2)).max(2 + c.t.trc - even(c.t.trp));
     c.prepb(p, 0, 3);
     c.act(p + even(c.t.trp) - 2 * bad as u64, 0, 3);
     c.finish(p + 160);
@@ -156,7 +151,9 @@ fn c_tdal(c: &mut Ctx, bad: bool) {
     c.act(2, 0, 3);
     let w = even(tras_ok(c, 2));
     c.wr(w, 0, 3, true);
-    let pre = even((w + 2 * (WL + 2 + 26)).max(2 + 2 * 52));
+    let wr = ru(c.t.twr_fs, c.t.tck_fs);
+    let ras = ru(c.t.tras_fs, c.t.tck_fs);
+    let pre = even((w + 2 * (WL + 2 + wr)).max(2 + 2 * ras));
     c.act(pre + even(c.t.trp) - 2 * bad as u64, 0, 3);
     c.finish(pre + 200);
 }
@@ -192,7 +189,7 @@ fn base_cases() -> Vec<Case> {
         (Rule::tRAS, &[], c_tras),
         (Rule::tRTP, &[], c_trtp),
         (Rule::tWR, &[], c_twr),
-        (Rule::tRP, &[], c_trp),
+        (Rule::tRP, &[Rule::tRC], c_trp),
         (Rule::tRC, &[Rule::tRP], c_trc),
         (Rule::tRRDL, &[], c_trrdl),
         (Rule::tRRDS, &[], c_trrds),

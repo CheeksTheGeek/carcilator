@@ -132,11 +132,10 @@ impl Device {
                         break;
                     }
                 }
-                if let Some(pt) = hit {
-                    if self.now - pt < w {
+                if let Some(pt) = hit
+                    && self.now - pt < w {
                         self.report(Rule::tDIPW, None, format!("DQ/DBI/ECC pulse {} fs < tDIPW {w} fs", self.now - pt));
                     }
-                }
             }
         }
         let keep = self.now.saturating_sub(80 * self.t.ui_fs);
@@ -243,14 +242,13 @@ impl Device {
                 }
             }
         }
-        if level {
-            if let (Some(f), true) = (prev_fall, d.duty_n > 0) {
+        if level
+            && let (Some(f), true) = (prev_fall, d.duty_n > 0) {
                 let lo = now - f;
                 if lo < wd * 2 {
                     d.duty_lo += lo;
                 }
             }
-        }
         let k = self.pcs[pc].d.edges.len();
         let _ = k;
         for (r, m) in checks {
@@ -261,7 +259,7 @@ impl Device {
     /// Duty cycle of the WDQS of `pc` seen by the monitor (§6.11.3), with the DCA code of MR11 applied (defined here: 0.5 % per step).
     pub(crate) fn duty_pct_x10(&self, pc: usize) -> i64 {
         let d = &self.pcs[pc].d;
-        let raw = if d.duty_hi + d.duty_lo == 0 { 500 } else { (d.duty_hi * 1000 / (d.duty_hi + d.duty_lo)) as i64 };
+        let raw = (d.duty_hi * 1000).checked_div(d.duty_hi + d.duty_lo).map_or(500, |x| x as i64);
         let code = self.mr.dca_wdqs(pc);
         let step = if code & 8 != 0 { (code & 7) as i64 } else { -((code & 7) as i64) };
         // codes 0001..0111 decrease, 1001..1111 increase the duty cycle (Table 22 note 1)
@@ -322,6 +320,7 @@ impl Device {
     }
 
     // ---------------------------------------------------------------- write path
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_write(&mut self, t_cmd: u64, hc_cmd: u64, pc: usize, bank: u32, row: u32, col: u32, test_mode: bool) {
         let _ = hc_cmd;
         let wl = self.mr.wl();
@@ -407,7 +406,7 @@ impl Device {
             let mut unk_dq = dq.unk;
             let mut stable = true;
             if !missing {
-                let w0 = if s > divw / 2 { s - divw / 2 } else { 0 };
+                let w0 = s.saturating_sub(divw / 2);
                 stable = !self.changed_in(w0, s + divw / 2, pc, b.wdbi, b.md, false);
             }
             let mut violated = false;
@@ -665,6 +664,7 @@ impl Device {
         (out, sev)
     }
 
+    #[allow(clippy::needless_range_loop)]
     fn build_burst(&mut self, t_r: u64, pc: usize, word: Word, sev: Severity) {
         let rdbi = self.mr.rdbi();
         let md = self.mr.md();
@@ -867,10 +867,7 @@ impl Device {
     pub(crate) fn outputs(&self) -> PinsOut {
         let now = self.now;
         let ui = self.t.ui_fs;
-        let mut o = PinsOut::default();
-        o.ctl_drv = self.ctl_drv;
-        o.rdqs_t = Bits::known(0);
-        o.rdqs_c = Bits::known(3);
+        let mut o = PinsOut { ctl_drv: self.ctl_drv, rdqs_t: Bits::known(0), rdqs_c: Bits::known(3), ..Default::default() };
         if !self.ctl_drv {
             o.rdqs_t = Bits::x(2);
             o.rdqs_c = Bits::x(2);
@@ -894,12 +891,11 @@ impl Device {
             if self.mr.wdqs2ck() {
                 dv = d.phase_valid && d.phase_det;
             }
-            if let Some(since) = self.dcm_since {
-                if now >= since + self.t.tdcmm_fs {
+            if let Some(since) = self.dcm_since
+                && now >= since + self.t.tdcmm_fs {
                     let duty = self.duty_pct_x10(pc);
                     dv = (duty >= 500) ^ self.mr.dcm_flip();
                 }
-            }
             derr |= (dv as u64) << pc;
             let mut strobe = false;
             for bst in d.rd.iter() {

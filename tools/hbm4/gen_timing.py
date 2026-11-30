@@ -182,7 +182,7 @@ for n, u, a, b in [("tINIT0", "ms", 0.01, 200), ("tINIT1", "us", 200, None), ("t
 
 # clock tCK(abs) etc. need no more rows; DEFINED HERE vendor profile (HD5). Two profiles: "ref" (default) and "slow".
 PROFILE = {  # name: (value, unit)
-    "tRC": (46.0, "ns"), "tRAS": (32.0, "ns"), "tRCDRD": (14.0, "ns"), "tRCDWR": (10.0, "ns"), "tRRDL": (5.0, "ns"), "tRRDS": (2.5, "ns"),
+    "tRC": (46.0, "ns"), "tRAS": (30.0, "ns"), "tRCDRD": (14.0, "ns"), "tRCDWR": (10.0, "ns"), "tRRDL": (5.0, "ns"), "tRRDS": (2.5, "ns"),
     "tFAW": (14.0, "ns"), "tRTP": (4.0, "ns"), "tRP": (14.0, "ns"), "tWR": (16.0, "ns"), "tWTRL": (8.0, "ns"), "tWTRS": (3.0, "ns"),
     "tCCDR": (3.0, "nCK"), "tMOD": (24.0, "nCK"), "tMRD": (8.0, "nCK"), "tXSMRSF": (100.0, "ns"), "tRAASRF": (7800.0, "ns"),
     "tDRFM2PRE": (28.0, "ns"), "tWDQS2PD": (4.0, "ns"), "tVREFD": (100.0, "ns"), "tFVREFD": (500.0, "ns"),

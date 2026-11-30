@@ -3842,7 +3842,7 @@ cite = "defined here (HD5)"
 [[profile]]
 name = "tRAS"
 profile = "ref"
-value = 32.0
+value = 30.0
 unit = "ns"
 cite = "defined here (HD5)"
 

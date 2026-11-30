@@ -257,6 +257,6 @@ pub fn extra() -> Vec<Case> {
     vec![(Rule::tREFI_burst, &[], c_trefi_burst_ab)]
 }
 
-pub fn unreachable() -> Vec<(Rule, fn(&mut Ctx, bool))> {
+pub fn unreachable() -> Vec<super::Unreachable> {
     vec![(Rule::tWRMRS, c_twrmrs)]
 }

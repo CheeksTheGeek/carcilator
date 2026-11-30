@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Test harness: drives a `hbm4::Device` like a controller + PHY would (reset / clock / command slots / strobes / data), at exact fs times.
-#![allow(dead_code)]
+#![allow(dead_code, clippy::field_reassign_with_default, clippy::while_let_loop)]
 
 pub mod ctx;
 pub mod extra;
@@ -42,10 +42,10 @@ pub fn r_act3(row: u64) -> u64 {
     0b11 | (row & 0xff) << 2
 }
 pub fn r_prepb(pc: u64, sid: u64, ba: u64) -> u64 {
-    1 | 0 << 1 | 0 << 2 | pc << 3 | (sid & 1) << 4 | (sid >> 1) << 5 | ba << 6
+    1 | pc << 3 | (sid & 1) << 4 | (sid >> 1) << 5 | ba << 6
 }
 pub fn r_preab(pc: u64) -> u64 {
-    1 | 0 << 1 | 1 << 2 | pc << 3
+    1 | 1 << 2 | pc << 3
 }
 pub fn r_refpb(pc: u64, sid: u64, ba: u64) -> u64 {
     pc << 3 | (sid & 1) << 4 | (sid >> 1) << 5 | ba << 6
@@ -62,10 +62,10 @@ pub fn r_rfmab(pc: u64) -> u64 {
 pub const R_PDE: u64 = 0b1010;
 pub const R_SRE: u64 = 0b0010;
 pub fn c_rd(pc: u64, sid: u64, ba: u64, col: u64, ap: bool) -> (u64, u64) {
-    (1 | 0 << 1 | 1 << 2 | (ap as u64) << 3 | pc << 4 | (sid & 1) << 5 | (sid >> 1) << 6 | (ba & 1) << 7, (ba >> 1) | col << 3)
+    (1 | 1 << 2 | (ap as u64) << 3 | pc << 4 | (sid & 1) << 5 | (sid >> 1) << 6 | (ba & 1) << 7, (ba >> 1) | col << 3)
 }
 pub fn c_wr(pc: u64, sid: u64, ba: u64, col: u64, ap: bool) -> (u64, u64) {
-    (1 | 0 << 1 | 0 << 2 | (ap as u64) << 3 | pc << 4 | (sid & 1) << 5 | (sid >> 1) << 6 | (ba & 1) << 7, (ba >> 1) | col << 3)
+    (1 | (ap as u64) << 3 | pc << 4 | (sid & 1) << 5 | (sid >> 1) << 6 | (ba & 1) << 7, (ba >> 1) | col << 3)
 }
 pub fn c_mrs(ma: u64, op: u64) -> (u64, u64) {
     ((ma >> 4) << 3 | (op >> 5 & 1) << 4 | (op >> 6 & 1) << 5 | (op >> 7 & 1) << 6 | (ma & 1) << 7, (ma >> 1 & 7) | (op & 0x1f) << 3)
@@ -100,6 +100,8 @@ pub struct H {
     pub xrow: Vec<u64>,
     /// How long before its CK edge the command / address pins change (fs); default a quarter clock.
     pub ca_lead: Option<u64>,
+    /// Half cycles whose APAR is inverted (a CA parity error).
+    pub bad_par: Vec<u64>,
 }
 
 pub fn cfg(stack: Stack, rate: u32) -> Config {
@@ -139,6 +141,7 @@ impl H {
             ck_off: vec![],
             xrow: vec![],
             ca_lead: None,
+            bad_par: vec![],
         }
     }
 
@@ -147,7 +150,7 @@ impl H {
         let e = self.edge(self.next_hc);
         self.tck = new_tck;
         self.ui = new_tck / 4;
-        self.t0 = e - self.next_hc * (new_tck / 2);
+        self.t0 = e.wrapping_sub(self.next_hc * (new_tck / 2));
     }
 
     pub fn at(&mut self, t: u64, c: Chg) {
@@ -157,7 +160,7 @@ impl H {
 
     /// Time of CK edge `hc` (even = rising).
     pub fn edge(&self, hc: u64) -> u64 {
-        self.t0 + hc * (self.tck / 2)
+        self.t0.wrapping_add(hc * (self.tck / 2))
     }
 
     fn apply(&mut self, c: Chg) {
@@ -239,6 +242,7 @@ impl H {
                 }
                 self.at(tp, Chg::Col(cc));
                 let ap = if self.parity { (r.count_ones() + cc.count_ones()) % 2 == 1 } else { false };
+                let ap = if self.bad_par.contains(&hc) { !ap } else { ap };
                 self.at(tp, Chg::Apar(ap));
                 self.at(tp, Chg::Arfu(false));
             }
@@ -368,7 +372,7 @@ impl H {
         self.row.insert(pdx_hc, 0b1111);
         self.run_to_hc(pdx_hc + 1);
         // after PDX: RNOP; first MRS after tINIT5 (200 ns)
-        let t5 = (200_000_000 / self.tck + 2) as u64;
+        let t5 = 200_000_000 / self.tck + 2;
         pdx_hc / 2 + t5.max(20)
     }
 

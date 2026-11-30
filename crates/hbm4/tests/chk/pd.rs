@@ -219,7 +219,7 @@ fn c_twrapde(c: &mut Ctx, bad: bool) {
     c.act(2, 0, 3);
     let w = even(2 + c.t.tras);
     c.wr(w, 0, 3, true);
-    let l = 2 * (c.wl + c.pl + 3 + 26);
+    let l = 2 * (c.wl + c.pl + 3 + ru(c.t.twr_fs, c.t.tck_fs));
     let p = pe(w, l) - 2 * bad as u64;
     c.pde(p);
     c.hold(p + 2, p + 400);
@@ -286,7 +286,7 @@ fn c_twrasre(c: &mut Ctx, bad: bool) {
     c.act(2, 0, 3);
     let w = even(2 + c.t.tras);
     c.wr(w, 0, 3, true);
-    let l = 2 * (c.wl + c.pl + 3 + 26) + c.t.trp;
+    let l = 2 * (c.wl + c.pl + 3 + ru(c.t.twr_fs, c.t.tck_fs)) + c.t.trp;
     let p = pe(w, l) - 2 * bad as u64;
     c.sre(p);
     c.hold(p + 2, p + 400);
@@ -329,7 +329,7 @@ pub fn cases() -> Vec<Case> {
 }
 
 /// Rules whose limit lies below the smallest spacing the command bus allows: the at-limit (earliest legal) run must be silent; no negative exists.
-pub fn unreachable() -> Vec<(Rule, fn(&mut Ctx, bool))> {
+pub fn unreachable() -> Vec<super::Unreachable> {
     vec![
         (Rule::tACTPDE, c_tactpde),
         (Rule::tPRPDER, c_tprpder),

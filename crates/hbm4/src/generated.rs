@@ -57,7 +57,7 @@ pub const TINIT7_NCK: u32 = 2;
 /// Values DEFINED HERE for the rows the standard leaves to the vendor ("-"): (name, value, unit).
 pub const PROFILE_REF: [(&str, f64, &str); 24] = [
     ("tRC", 46.0, "ns"),
-    ("tRAS", 32.0, "ns"),
+    ("tRAS", 30.0, "ns"),
     ("tRCDRD", 14.0, "ns"),
     ("tRCDWR", 10.0, "ns"),
     ("tRRDL", 5.0, "ns"),

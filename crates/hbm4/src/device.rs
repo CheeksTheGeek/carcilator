@@ -172,9 +172,7 @@ pub struct Device {
     pub(crate) pd_stop_checked: bool,
     pub(crate) sr_enter_t: u64,
     pub(crate) sr_freq_changed: bool,
-    pub(crate) parity_on: bool,
     pub(crate) parity_off_at_hc: Option<u64>,
-    pub(crate) parity_on_at_hc: Option<u64>,
     pub(crate) aerr_win: VecDeque<(u64, u64)>,
     pub(crate) derr_win: [VecDeque<(u64, u64)>; 2],
     pub(crate) cattrip_sticky: bool,
@@ -186,7 +184,6 @@ pub struct Device {
     pub(crate) errcnt: u32,
     pub(crate) ecs_log: [[Option<crate::data::EcsEntry>; 4]; 2],
     pub(crate) last_ecs_refab_t: Option<u64>,
-    pub(crate) pending_rfm_check: bool,
     // ---- modes / training
     pub(crate) dcm_since: Option<u64>,
     pub(crate) rxoff_since: Option<u64>,
@@ -269,9 +266,7 @@ impl Device {
             pd_stop_checked: false,
             sr_enter_t: 0,
             sr_freq_changed: false,
-            parity_on: false,
             parity_off_at_hc: None,
-            parity_on_at_hc: None,
             aerr_win: VecDeque::new(),
             derr_win: [VecDeque::new(), VecDeque::new()],
             cattrip_sticky: false,
@@ -282,7 +277,6 @@ impl Device {
             errcnt: 0,
             ecs_log: [[None; 4]; 2],
             last_ecs_refab_t: None,
-            pending_rfm_check: false,
             dcm_since: None,
             rxoff_since: None,
             ecc_test_vec: [None, None],
@@ -331,6 +325,13 @@ impl Device {
     pub fn bank_open(&self, pc: usize, bank: u32) -> Option<u32> {
         let b = &self.pcs[pc].banks[bank as usize];
         b.open.then_some(b.row)
+    }
+    /// ERRCNT of §6.9.4 (CEs found by ECS); CEs are shown on SEV only above ERRTH. Backdoor (HD6).
+    pub fn set_errcnt(&mut self, n: u32) {
+        self.errcnt = n;
+    }
+    pub fn errcnt(&self) -> u32 {
+        self.errcnt
     }
     pub fn set_temperature_c(&mut self, c: i32) {
         self.temperature_c = c;
@@ -488,13 +489,15 @@ impl Device {
 
     fn on_reset_release(&mut self, fell: u64, p: &PinsIn) {
         let low = self.now - fell;
+        if low >= crate::generated::TINIT6_NS as u64 * 1_000_000 {
+            self.ctl_drv = true;
+        }
         let first = !self.powered_once;
         let (need, rule) = if first {
             (self.cfg.options.fast_init.map_or(crate::generated::TINIT1_US as u64 * 1_000_000_000, |f| f.0), Rule::tINIT1)
         } else {
             (crate::generated::TPW_RESET_US as u64 * 1_000_000_000, Rule::tPW_RESET)
         };
-        let need = need.saturating_sub(if cfg!(feature = "mutation") { 0 } else { 0 });
         if low < need {
             self.report(rule, None, format!("RESET_n was LOW {low} fs < {need} fs"));
         }
@@ -631,8 +634,12 @@ impl Device {
     }
 
     /// After self refresh exit the clock may run at another frequency (§6.5): adopt the measured period.
-    fn adopt_measured_period(&mut self) {
-        let per = (self.now - self.run_start_t) / 3;
+    pub(crate) fn adopt_measured_period(&mut self) {
+        let n = self.rise_run.saturating_sub(1);
+        if n < 2 {
+            return;
+        }
+        let per = (self.last_rise_t.unwrap_or(self.now) - self.run_start_t) / n;
         let per = per / 4 * 4;
         let tck = self.tck();
         if per * 100 > tck * 101 || per * 100 < tck * 99 {
@@ -645,8 +652,4 @@ impl Device {
         }
     }
 
-    /// The rising edge time `n` rising edges ago is not stored; the grid origin for read data is the last rising edge.
-    pub(crate) fn grid_origin(&self) -> u64 {
-        self.last_rise_t.unwrap_or(0)
-    }
 }

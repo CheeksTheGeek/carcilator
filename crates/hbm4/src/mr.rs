@@ -224,11 +224,10 @@ pub fn check_write(cfg: &Config, id: &DeviceId, t: &Timings, old: &ModeRegisters
                 return r("MR15 OP[7:4] are RFU".into());
             }
         }
-        19 => {
-            if op != 0 {
+        19
+            if op != 0 => {
                 return r("MR19 is RFU".into());
             }
-        }
         _ => {}
     }
     None

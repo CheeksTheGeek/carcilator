@@ -46,8 +46,8 @@ impl Word {
     }
     pub fn xor(&self, m: &[u64; 5]) -> Word {
         let mut w = *self;
-        for i in 0..5 {
-            w.v[i] ^= m[i];
+        for (v, x) in w.v.iter_mut().zip(m) {
+            *v ^= x;
         }
         w
     }

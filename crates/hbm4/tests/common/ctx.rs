@@ -58,7 +58,7 @@ impl Ctx {
     }
     /// ACT executing (third slot) at offset `o` (even, >= 2).
     pub fn act(&mut self, o: u64, pc: u64, bank: u64) {
-        assert!(o % 2 == 0 && o >= 2, "ACT offset {o}");
+        assert!(o.is_multiple_of(2) && o >= 2, "ACT offset {o}");
         self.h.act((self.b + o) / 2 - 1, pc, bank, 5);
     }
     pub fn act_row(&mut self, o: u64, pc: u64, bank: u64, row: u64) {
@@ -74,31 +74,31 @@ impl Ctx {
         self.h.preab(self.b + o, pc);
     }
     pub fn refpb(&mut self, o: u64, pc: u64, bank: u64) {
-        assert!(o % 2 == 0);
+        assert!(o.is_multiple_of(2));
         self.h.refpb((self.b + o) / 2, pc, bank);
     }
     pub fn rfmpb(&mut self, o: u64, pc: u64, bank: u64) {
-        assert!(o % 2 == 0);
+        assert!(o.is_multiple_of(2));
         self.h.rfmpb((self.b + o) / 2, pc, bank);
     }
     pub fn rfmab(&mut self, o: u64, pc: u64) {
-        assert!(o % 2 == 0);
+        assert!(o.is_multiple_of(2));
         self.h.rfmab((self.b + o) / 2, pc);
     }
     pub fn refab(&mut self, o: u64, pc: u64) {
-        assert!(o % 2 == 0);
+        assert!(o.is_multiple_of(2));
         self.h.refab((self.b + o) / 2, pc);
     }
     /// READ with its WDQS strobes (the controller drives them, §6.3.3.2).
     pub fn rd(&mut self, o: u64, pc: u64, bank: u64, ap: bool) {
-        assert!(o % 2 == 0);
+        assert!(o.is_multiple_of(2));
         let cyc = (self.b + o) / 2;
         self.h.rd(cyc, pc, bank, 1, ap);
         self.h.read_strobe(cyc, pc as usize, self.rl);
     }
     /// WRITE with data and strobes.
     pub fn wr(&mut self, o: u64, pc: u64, bank: u64, ap: bool) {
-        assert!(o % 2 == 0);
+        assert!(o.is_multiple_of(2));
         let cyc = (self.b + o) / 2;
         self.h.wr(cyc, pc, bank, 1, ap);
         self.h.write_data(cyc, pc as usize, self.wl, [1, 2, 3, 4, 5, 6, 7, 8], None);
@@ -111,15 +111,15 @@ impl Ctx {
         self.h.rd((self.b + o) / 2, pc, bank, 1, ap);
     }
     pub fn mrs(&mut self, o: u64, ma: u64, op: u64) {
-        assert!(o % 2 == 0);
+        assert!(o.is_multiple_of(2));
         self.h.mrs((self.b + o) / 2, ma, op);
     }
     pub fn pde(&mut self, o: u64) {
-        assert!(o % 2 == 0);
+        assert!(o.is_multiple_of(2));
         self.h.pde((self.b + o) / 2);
     }
     pub fn sre(&mut self, o: u64) {
-        assert!(o % 2 == 0);
+        assert!(o.is_multiple_of(2));
         self.h.sre((self.b + o) / 2);
     }
     /// R0 LOW (hold the power mode) for half clocks [from, to).

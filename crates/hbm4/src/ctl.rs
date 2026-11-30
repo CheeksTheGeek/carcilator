@@ -117,12 +117,11 @@ impl Device {
             self.report_cmd(Rule::tRFCpb, Some(cmd), b, format!("{} half-clocks before tRFCpb of this bank expires", ref_end - hc));
         }
         // refresh to refresh of another bank: tRREFD; after the last REFpb of a set: tRFCpb
-        if let Some((h, ob)) = self.pcs[pc].last_refpb {
-            if ob != bank {
+        if let Some((h, ob)) = self.pcs[pc].last_refpb
+            && ob != bank {
                 let t = self.t.trrefd;
                 self.need_hc_c(Rule::tRREFD, cmd, Some(h), t, b, "REFpb/RFMpb to REFpb/RFMpb different bank");
             }
-        }
         if let Some(h) = self.pcs[pc].set_end_hc {
             let t = self.t.trfcpb;
             self.need_hc_c(Rule::tRFCpb, cmd, Some(h), t, b, "last REFpb of a set to the next refresh");
@@ -131,11 +130,10 @@ impl Device {
         let (la_bg, la_any) = (self.pcs[pc].last_act_bg[bg], self.pcs[pc].last_act_hc);
         let (rrdl, rrds) = (self.t.trrdl, self.t.trrds);
         self.need_hc_c(Rule::tRRDL, cmd, la_bg, rrdl, b, "ACT/REFpb to REFpb same bank group");
-        if let Some(h) = la_any {
-            if la_bg != Some(h) {
+        if let Some(h) = la_any
+            && la_bg != Some(h) {
                 self.need_hc_c(Rule::tRRDS, cmd, Some(h), rrds, b, "ACT/REFpb to REFpb different bank group");
             }
-        }
         self.faw_check(pc, b, cmd);
         let sid = (bank / 16) as usize;
         let bit = 1u32 << (bank % 16);
@@ -171,7 +169,7 @@ impl Device {
         if !rfm {
             p.sid_done[sid] |= bit;
             let banks_in_sid = 16;
-            if p.sid_done[sid].count_ones() as u32 == banks_in_sid {
+            if p.sid_done[sid].count_ones() == banks_in_sid {
                 p.sid_done[sid] = 0;
                 set_done = true;
             }
@@ -280,11 +278,10 @@ impl Device {
     pub(crate) fn need_fs_c(&mut self, rule: Rule, cmd: &'static str, from: Option<u64>, need: u64, what: &str) -> bool {
         let n = self.viol.len();
         let ok = self.need_fs(rule, from, need, None, what);
-        if !ok {
-            if let Some(v) = self.viol.get_mut(n) {
+        if !ok
+            && let Some(v) = self.viol.get_mut(n) {
                 v.command = Some(cmd);
             }
-        }
         ok
     }
 
@@ -329,11 +326,10 @@ impl Device {
             8 => {
                 if self.mr.rxoffc() && !old.rxoffc() {
                     self.rxoff_since = Some(self.now);
-                } else if !self.mr.rxoffc() && old.rxoffc() {
-                    if let Some(s) = self.rxoff_since.take() {
+                } else if !self.mr.rxoffc() && old.rxoffc()
+                    && let Some(s) = self.rxoff_since.take() {
                         let _ = s; // tOSCAL is an upper bound on the device's calibration time: nothing to wait for
                     }
-                }
                 if self.mr.wdqs2ck() != old.wdqs2ck() {
                     for pc in 0..2 {
                         self.pcs[pc].d.div_reset();
@@ -487,7 +483,7 @@ impl Device {
             self.xs_until_hc = hc + self.t.txs;
             self.xsmrs_until_hc = hc + self.t.txsmrs;
             // the frequency may have changed: re-measure the period over the next clocks
-            self.retime_pending = true;
+            self.adopt_measured_period();
             if self.now - self.sr_enter_t >= self.t.trraasrf * self.tck() / 2 {
                 for pc in 0..2 {
                     for bk in self.pcs[pc].banks.iter_mut() {

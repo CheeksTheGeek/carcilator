@@ -233,7 +233,7 @@ impl Config {
     pub fn with_options(stack: Stack, rate_mbps: u32, tck_fs: u64, variant: Variant, options: Options) -> Result<Config, ConfigError> {
         let c = Config { stack, rate_mbps, tck_fs, variant, options };
         c.bin().ok_or(ConfigError::Rate(rate_mbps))?;
-        if tck_fs % 4 != 0 {
+        if !tck_fs.is_multiple_of(4) {
             return Err(ConfigError::Tck(format!("tCK {tck_fs} fs is not a multiple of 4 fs (UI = tCK/4)")));
         }
         Ok(c)
@@ -244,7 +244,12 @@ impl Config {
     }
     /// Nominal tCK for `rate` in fs: 4 UI, rounded down to a multiple of 4 fs.
     pub fn tck_of_rate(rate_mbps: u32) -> u64 {
-        (4_000_000_000u64 / rate_mbps as u64) / 4 * 4
+        let nominal = (4_000_000_000u64 / rate_mbps as u64) / 4 * 4;
+        // the printed tCK(min) of Table 107 is rounded to whole picoseconds; the nominal clock never goes below it
+        match g::RATES_MBPS.iter().position(|r| *r == rate_mbps) {
+            Some(i) => nominal.max(g::TCK_MIN_PS[i] as u64 * 1000),
+            None => nominal,
+        }
     }
     pub fn ui_fs(&self) -> u64 {
         self.tck_fs / 4

@@ -163,7 +163,7 @@ P("tWINIT1", "ieee1500", ns(60), None, src=T105, note="3 x tCKTP(min)")
 P("tRES", "ieee1500", sym("tPW_RESET"), None, src=T105 + " note 8")
 P("tMRSS", "ieee1500", sym("tMOD"), None, src=T105 + " note 15")
 P("tUPDMRS", "ieee1500", ns(100), None, prov="defined-here", src=T105 + " note 14", note="blank in the specification")
-P("tSLREP", "ieee1500", ns(100), None, prov="defined-here", src=T105 + " note 17", note="blank in the specification")
+P("tSLREP", "ieee1500", us(1), None, prov="defined-here", src=T105 + " note 17", note="blank in the specification")
 P("tHLREP", "ieee1500", us(100), None, prov="defined-here", src=T105 + " note 18", note="blank in the specification")
 P("tCMISR", "ieee1500", ns(100), None, prov="defined-here", src=T105 + " note 16", note="blank in the specification")
 
@@ -266,7 +266,6 @@ RULES = [
     ("tXS", "tXS", "selfref", "cited", f"{J} §6.3.4.2 Fig 68; §10 Table 68 (MAX(5 tCK, tRFC(min) + 10 ns))"),
     ("tXSMRS", "tXSMRS", "selfref", "cited", f"{J} §6.3.4.2 Fig 68; §10 Table 68 (tXP(min))"),
     ("cke_cnop", "CKE(CNOP)", "power", "cited", f"{J} §6.3.1 Table 31 note 5, Table 32 note 3 (a CKE transition must be accompanied by CNOP; PDE/SRE need RNOP/CNOP)"),
-    ("pde_busy", "PDE(burst)", "power", "cited", f"{J} §6.3.4.1 (CKE must not go LOW during a read or write burst)"),
     ("sre_not_idle", "SRE(not idle)", "selfref", "cited", f"{J} §6.3.4.2; Table 32 note 5 (self refresh only from all banks idle with tRP satisfied)"),
     ("srx_extra_ref", "SRX(extra REF)", "selfref", "cited", f"{J} §6.3.4.2 (after SRX wait tXS and issue one extra REFRESH before the next SRE)"),
     # --- command / bus protocol
@@ -276,11 +275,8 @@ RULES = [
     ("bus_pairing", "RNOP/CNOP(pairing)", "protocol", "cited", f"{J} §6.3.2.5, §6.3.2.6, §6.3.3.4, §6.3.4 (REF, SRE, PDE need CNOP on the column bus; MRS needs RNOP on the row bus)"),
     ("reserved_cmd", "reserved(command)", "protocol", "cited", f"{J} §6.3.1 Tables 30-31 notes 7/6 (all other encodings of R[4,2:0]/C[3:0] are reserved)"),
     ("x_pin", "unknown(pin)", "protocol", "defined-here", f"{J} §6.3.1 (command pins are V = H or L, never floating); four-state check defined here"),
-    ("cmd_in_xp", "cmd(during tXP/tXS)", "protocol", "cited", f"{J} Table 31 note 5; §6.3.4.1/§6.3.4.2 (only RNOP/CNOP during tXP, tXS, tCPDED)"),
-    ("cmd_in_reset", "cmd(reset/init)", "protocol", "cited", f"{J} §4.1 steps 3-5 (no command before CKE HIGH and tINIT5; MRS only after tINIT5)"),
     ("trr_seq", "TRR(sequence)", "protocol", "cited", f"{J} §6.6.1 steps 1-9 (TRR mode: ACT/PRE sequence on the target bank, no other commands)"),
     ("trr_ref", "TRR(refresh)", "protocol", "cited", f"{J} §6.6.1 step 9, Fig 81 note 9 (REFRESH and self refresh not allowed in TRR mode)"),
-    ("rd_wr_overlap", "burst(overlap)", "protocol", "cited", f"{J} §6.3.3.2, §6.3.3.3 (no interruption nor truncation of bursts)"),
     # --- initialization
     ("tINIT1", "tINIT1", "init", "cited", f"{J} §4.1 Table 7 (RESET_n LOW >= 200 us at power-up)"),
     ("tPW_RESET", "tPW_RESET", "init", "cited", f"{J} §4.2 Table 7 (RESET_n LOW >= 1 us with stable power)"),
@@ -418,6 +414,12 @@ def generated_rs(hashes):
     for rid, name, grp, prov, cite in RULES:
         o.append(f'    RuleRow {{ id: "{rid}", name: "{name}", group: "{grp}", defined_here: {str(prov == "defined-here").lower()}, src: "{cite}" }},')
     o.append("];")
+    o += ["", "/// A named check (index = position in `RULE_ROWS`).", "#[allow(non_camel_case_types)]",
+          "#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]", "pub enum Rule {"]
+    o += [f"    {r[0]}," for r in RULES]
+    o += ["}", "", "impl Rule {", "    pub const ALL: &'static [Rule] = &["]
+    o += [f"        Rule::{r[0]}," for r in RULES]
+    o += ["    ];", "}"]
     return "\n".join(o) + "\n"
 
 def fnv(data):

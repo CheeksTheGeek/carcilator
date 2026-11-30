@@ -621,14 +621,6 @@ cite = "JESD235D §6.3.1 Table 31 note 5, Table 32 note 3 (a CKE transition must
 neg = 0
 
 [[rule]]
-id = "pde_busy"
-name = "PDE(burst)"
-group = "power"
-provenance = "cited"
-cite = "JESD235D §6.3.4.1 (CKE must not go LOW during a read or write burst)"
-neg = 0
-
-[[rule]]
 id = "sre_not_idle"
 name = "SRE(not idle)"
 group = "selfref"
@@ -693,22 +685,6 @@ cite = "JESD235D §6.3.1 (command pins are V = H or L, never floating); four-sta
 neg = 0
 
 [[rule]]
-id = "cmd_in_xp"
-name = "cmd(during tXP/tXS)"
-group = "protocol"
-provenance = "cited"
-cite = "JESD235D Table 31 note 5; §6.3.4.1/§6.3.4.2 (only RNOP/CNOP during tXP, tXS, tCPDED)"
-neg = 0
-
-[[rule]]
-id = "cmd_in_reset"
-name = "cmd(reset/init)"
-group = "protocol"
-provenance = "cited"
-cite = "JESD235D §4.1 steps 3-5 (no command before CKE HIGH and tINIT5; MRS only after tINIT5)"
-neg = 0
-
-[[rule]]
 id = "trr_seq"
 name = "TRR(sequence)"
 group = "protocol"
@@ -722,14 +698,6 @@ name = "TRR(refresh)"
 group = "protocol"
 provenance = "cited"
 cite = "JESD235D §6.6.1 step 9, Fig 81 note 9 (REFRESH and self refresh not allowed in TRR mode)"
-neg = 0
-
-[[rule]]
-id = "rd_wr_overlap"
-name = "burst(overlap)"
-group = "protocol"
-provenance = "cited"
-cite = "JESD235D §6.3.3.2, §6.3.3.3 (no interruption nor truncation of bursts)"
 neg = 0
 
 [[rule]]

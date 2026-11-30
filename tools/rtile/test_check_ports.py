@@ -28,10 +28,10 @@ def main():
             'drop a port': lambda ls: ls[:i_port + 3] + ls[i_port + 4:],
             'change a width': lambda ls: [l.replace('wire [127:0] p0_rx_st0_hdr_o', 'wire [126:0] p0_rx_st0_hdr_o') for l in ls],
             'flip a direction': lambda ls: [l.replace('output wire p0_link_up_o', 'input wire p0_link_up_o') for l in ls],
-            'drop a tie': lambda ls: [l for l in ls if not l.startswith('  assign p0_flr_rcvd_vf_o')],
+            'drop a tie': lambda ls: [l for l in ls if not l.startswith('  assign tx_p_out')],
             'duplicate a tie': lambda ls: ls[:-1] + ["  assign p0_link_up_o = 1'd0;"] + ls[-1:],
             'swap two ports': lambda ls: ls[:i_port + 1] + [ls[i_port + 2], ls[i_port + 1]] + ls[i_port + 3:],
-            'drop a header tie entry': lambda ls: [l for l in ls if not l.startswith('//   p0_flr_rcvd_vf_o')],
+            'drop a header tie entry': lambda ls: [l for l in ls if not l.startswith('//   tx_p_out')],
         }
         for k, m in mutants.items():
             mp = out + '.mut'

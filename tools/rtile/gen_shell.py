@@ -2,11 +2,13 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate the Intel R-tile Avalon-ST shell (docs/ref/intel_rtile_ports.md): a module with the IP's name and exactly the port list of the
 table (tools/rtile/ports.py) for the configured mode, containing coreclkout_hip and slow_clk generation, the PERST/ninit_done reset
-conversion, the tie-offs listed in the header and the `rtile_carc::RtileCore` foreign instance (crate rtile-carc).
+conversion, the tie-offs listed in the header and the `rtile_carc::RtileCore` foreign instance (crate rtile-carc), one per port of a bifurcated IP.
 
 Usage: gen_shell.py <config.json> <out.sv>
-Config (flat JSON): Component_Name, rtile_mode (x8 | x16 | x16w), coreclkout_mhz, link_gen (1..4: Gen5 runs as Gen4 [I]), PF0_VENDOR_ID, PF0_DEVICE_ID,
-PF0_SUBSYSTEM_*, PF0_CLASS_CODE, pf0_bar<i>_size / pf0_bar<i>_flags, msi / msix / interrupt-pin / dsn fields as the P-tile samples.
+Config (flat JSON): Component_Name, rtile_mode (x8 | x16 | x16w | 2x8 | 4x4), coreclkout_mhz, link_gen (1..4: Gen5 runs as Gen4 [I]), PF0_VENDOR_ID, PF0_DEVICE_ID,
+PF0_SUBSYSTEM_*, PF0_CLASS_CODE, pf0_bar<i>_size / pf0_bar<i>_flags, msi / msix / interrupt-pin / dsn fields as the P-tile samples; pf_count /
+vf_count_pf<n> / vf_device_id / vf_bar<i>_size (SR-IOV, Ports 0 and 1), cii_enabled; `port<k>_<key>` overrides `<key>` for port k of a bifurcated IP
+(the Device ID of port k defaults to the base Device ID + k).
 """
 import json
 import os
@@ -18,55 +20,77 @@ sys.path.insert(0, HERE)
 import ports as P  # noqa: E402
 import importlib.util  # noqa: E402
 
-# the P-tile generator's configuration parameters (vendor/device ID, BARs, MSI, MSI-X, ...) are shared; it only uses P.MODES of `ports`
+# the P-tile generator's configuration parameters (vendor/device ID, BARs, MSI, MSI-X, SR-IOV, ...) are shared; it only uses P.MODES / P.BIF of its own `ports`
 _spec = importlib.util.spec_from_file_location('ptile_gen_shell', os.path.join(HERE, '..', 'ptile', 'gen_shell.py'))
 GP = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(GP)
 
-
-def expand(names, mode):
-    out = []
-    for n in names:
-        out += P.seg_names(n, mode)
-    return out
-
-
 CORE_IN_T = (['p0_rx_st_ready_i'] + [f'p0_tx_st<N>_{s}_i' for s in ('data', 'hdr', 'prefix', 'sop', 'eop', 'dvalid', 'hvalid', 'pvalid')]
              + [f'p0_rx_st_{k}crdt_{s}_i' for k in 'hd' for s in ('update', 'update_cnt', 'init')] + [f'p0_tx_st_{k}crdt_init_ack_i' for k in 'hd']
-             + ['p0_app_int_i', 'p0_hip_reconfig_address_i', 'p0_hip_reconfig_read_i', 'p0_flr_completed_pf_i'])
+             + ['p0_app_int_i', 'p0_hip_reconfig_address_i', 'p0_hip_reconfig_read_i', 'p0_flr_completed_pf_i',
+                'p0_flr_completed_vf_i', 'p0_flr_completed_pf_num_i', 'p0_flr_completed_vf_num_i'])
 CORE_OUT_T = ([f'p0_rx_st<N>_{s}_o' for s in ('data', 'hdr', 'prefix', 'sop', 'eop', 'dvalid', 'hvalid', 'pvalid', 'empty', 'bar', 'pfnum', 'vfnum', 'vfactive')]
               + ['p0_tx_st_ready_o'] + [f'p0_rx_st_{k}crdt_init_ack_o' for k in 'hd'] + [f'p0_tx_st_{k}crdt_{s}_o' for k in 'hd' for s in ('update', 'update_cnt', 'init')]
               + ['p0_app_int_ready_o', 'p0_msi_pnd_ready_o', 'p0_hip_reconfig_readdata_o', 'p0_hip_reconfig_readdatavalid_o', 'p0_hip_reconfig_waitrequest_o',
-                 'p0_link_up_o', 'p0_dl_up_o', 'p0_ltssm_state_delay_o', 'p0_reset_status_n_o', 'p0_slow_reset_status_n_o', 'p0_ip_rst_n_o', 'p0_flr_rcvd_pf_o'])
+                 'p0_link_up_o', 'p0_dl_up_o', 'p0_ltssm_state_delay_o', 'p0_reset_status_n_o', 'p0_slow_reset_status_n_o', 'p0_ip_rst_n_o', 'p0_flr_rcvd_pf_o',
+                 'p0_flr_rcvd_vf_o', 'p0_flr_rcvd_pf_num_o', 'p0_flr_rcvd_vf_num_o'])
+CII_IN = ['p0_cii_override_en_i', 'p0_cii_override_din_i', 'p0_cii_halt_i']
+CII_OUT = ['p0_cii_req_o', 'p0_cii_hdr_poisoned_o', 'p0_cii_hdr_first_be_o', 'p0_cii_func_num_o', 'p0_cii_wr_vf_active_o', 'p0_cii_vf_num_o',
+           'p0_cii_wr_o', 'p0_cii_addr_o', 'p0_cii_dout_o']
 SV_OUT = {'coreclkout_hip': 'free-running at coreclkout_mhz', 'slow_clk': 'coreclkout_hip / 2', 'pin_perst_n_o': 'the pin_perst_n input, passed through'}
 TIED = {
     'tx_p_out': 'the link is inside the core (two engines exchanging lanes in Rust)', 'tx_n_out': 'the link is inside the core',
-    'p0_flr_rcvd_vf_o': 'no SR-IOV', 'p0_flr_rcvd_pf_num_o': 'no SR-IOV', 'p0_flr_rcvd_vf_num_o': 'no SR-IOV',
 }
 UNREAD = {
     'refclk0': 'no PHY', 'refclk1': 'no PHY', 'rx_p_in': 'the link is inside the core', 'rx_n_in': 'the link is inside the core',
     'p0_cold_perst_n_i': 'per-controller resets are not modelled', 'p0_warm_perst_n_i': '-',
     'p0_msi_pnd_func_i': 'MSI pending bits are accepted (p0_msi_pnd_ready_o is always high) and not modelled', 'p0_msi_pnd_addr_i': '-', 'p0_msi_pnd_byte_i': '-',
     'p0_hip_reconfig_write_i': 'writes through the reconfiguration interface are accepted and ignored', 'p0_hip_reconfig_writedata_i': '-',
-    'p0_flr_completed_vf_i': 'no SR-IOV', 'p0_flr_completed_pf_num_i': 'no SR-IOV', 'p0_flr_completed_vf_num_i': 'no SR-IOV',
 }
 SV_IN = {'pin_perst_n': 'PERST# (active low); with ninit_done low it releases the engines', 'ninit_done': 'active low "FPGA not configured"'}
 
 
-def params(c):
+def pk(n, k):
+    """The name of per-port signal `n` (written p0_...) for port k."""
+    return f'p{k}_{n[3:]}' if n.startswith('p0_') else n
+
+
+def params(c, port=0):
+    """(name, mode, half-period ps, MHz, parameters of the foreign core of `port`). `port<k>_<key>` overrides `<key>` for port k; the Device ID of port k
+    defaults to the base Device ID + k."""
     mode = c.get('rtile_mode', 'x16')
     if mode not in P.MODES:
-        raise SystemExit(f'gen_shell: rtile_mode {mode}: want x8, x16 or x16w')
-    lw = 8 if mode == 'x8' else 16
+        raise SystemExit(f'gen_shell: rtile_mode {mode}: want one of {" ".join(P.MODES)}')
+    if port >= len(P.BIF[mode]):
+        raise SystemExit(f'gen_shell: mode {mode} has {len(P.BIF[mode])} port(s), not port {port}')
+    cls = P.BIF[mode][port]
     pc = dict(c)
-    pc['ptile_mode'] = 'x8' if mode == 'x8' else 'x16'
-    pc['link_width'] = lw
+    for key in [k for k in pc if k.startswith(f'port{port}_')]:
+        pc[key[len(f'port{port}_'):]] = pc[key]
+    if port and f'port{port}_PF0_DEVICE_ID' not in c:
+        pc['PF0_DEVICE_ID'] = hex(GP.num(c.get('PF0_DEVICE_ID'), 0xe010) + port)
+    pc['ptile_mode'] = 'x16' if cls in ('x16', 'x16w') else 'x8'
+    pc['link_width'] = P.CLS_LANES[cls]
     pc.setdefault('coreclkout_mhz', 400)
     pc.setdefault('link_gen', 4)
     name, _, half, mhz, p = GP.params(pc)
-    p['NSEG'] = P.NSEG[mode]
-    p['RT_MODE'] = P.MODES.index(mode)
+    p['LINK_WIDTH'] = P.CLS_LANES[cls]
+    p['X16'] = 1 if cls in ('x16', 'x16w') else 0
+    p['X4'] = 1 if cls == 'x4' else 0
+    p['AXI_WIDTH'] = {'x16': 512, 'x16w': 1024, 'x8': 256, 'x4': 128}[cls]
+    p['NSEG'] = P.NSEG[cls]
+    p['RT_MODE'] = {'x8': 0, 'x16': 1, 'x16w': 2, 'x4': 3}[cls]
+    if is_sriov(p) and port >= 2:
+        raise SystemExit(f'gen_shell: SR-IOV on port {port}: the guide has it on Ports 0 and 1 only (3.2.1, Tbl 15)')
     return c.get('Component_Name', 'rtile_pcie_0'), mode, half, mhz, p
+
+
+def is_cii(p):
+    return p.get('CII', 0) != 0
+
+
+def is_sriov(p):
+    return sum(p.get(f'VF_COUNT_{k}', 0) for k in range(4)) > 0
 
 
 def decl(d, wd):
@@ -75,60 +99,100 @@ def decl(d, wd):
 
 def generate(cfg_path, out_path):
     c = json.load(open(cfg_path))
-    name, mode, half, mhz, p = params(c)
+    name, mode, half, mhz, p0 = params(c)
+    nports = len(P.BIF[mode])
+    plist = [p0] + [params(c, k)[4] for k in range(1, nports)]
     if not re.fullmatch(r'[A-Za-z_]\w*', name):
         raise SystemExit(f'gen_shell: Component_Name {name!r} is not a module name')
-    rows = [(n, d, w) for n, d, w, _ in P.ports(mode)]
+    sriov = any(is_sriov(p) for p in plist)
+    cii = any(is_cii(p) for p in plist)
+    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii)]
     width = {n: w for n, _, w in rows}
     dirs = {n: d for n, d, _ in rows}
-    core_in, core_out = expand(CORE_IN_T, mode), expand(CORE_OUT_T, mode)
+    tied, unread = dict(TIED), dict(UNREAD)
+    for r in P.R:
+        if r['flag'] == 'sr' and sriov:
+            (tied if r['dir'] == 'output' else unread)[r['name']] = 'VF error flag interface: not modelled'
+    core_in_k, core_out_k = [], []
+    for k, cls in enumerate(P.BIF[mode]):
+        ins = [pk(n, k) for t in CORE_IN_T + (CII_IN if cii else []) for n in P.seg_names(t, cls)]
+        outs = [pk(n, k) for t in CORE_OUT_T + (CII_OUT if cii else []) for n in P.seg_names(t, cls)]
+        core_in_k.append(ins)
+        core_out_k.append(outs)
+    core_in = [n for lst in core_in_k for n in lst]
+    core_out = [n for lst in core_out_k for n in lst]
+    t_all, u_all = {}, {}
+    for k, cls in enumerate(P.BIF[mode]):
+        for n, v in tied.items():
+            t_all[pk(n, k) if k == 0 or n.startswith('p0_') else n] = v
+        for n, v in unread.items():
+            u_all[pk(n, k) if k == 0 or n.startswith('p0_') else n] = v
+    t_all = {n: v for n, v in t_all.items() if n in dirs}
+    u_all = {n: v for n, v in u_all.items() if n in dirs}
     for n, d, _ in rows:
-        sets = [n in core_out, n in SV_OUT, n in TIED] if d == 'output' else [n in core_in, n in UNREAD, n in SV_IN]
+        sets = [n in core_out, n in SV_OUT, n in t_all] if d == 'output' else [n in core_in, n in u_all, n in SV_IN]
         if sum(sets) != 1:
             raise SystemExit(f'gen_shell: port {n} ({d}) is {"unaccounted for" if sum(sets) == 0 else "claimed twice"}')
-    for n in core_out + core_in + list(TIED) + list(UNREAD) + list(SV_OUT) + list(SV_IN):
+    for n in core_out + core_in + list(t_all) + list(u_all) + list(SV_OUT) + list(SV_IN):
         if n not in dirs:
             raise SystemExit(f'gen_shell: {n} is not a port of the table')
-    segs = {'x8': 'one 256-bit segment', 'x16': 'two 256-bit segments', 'x16w': 'four 256-bit segments'}[mode]
+    seg = {'x8': 'one 256-bit segment', 'x16': 'two 256-bit segments', 'x16w': 'four 256-bit segments', 'x4': 'one 128-bit segment'}
     L = [f'// {name}: Intel R-tile Avalon-ST IP for PCI Express shell for Carcilator. GENERATED by tools/rtile/gen_shell.py from {os.path.basename(cfg_path)};',
          '// do not edit. Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.', '//',
-         f'// Configuration: {mode} ({segs}), Gen{p["LINK_GEN"]} x{p["LINK_WIDTH"]}, coreclkout_hip {mhz:g} MHz. Ports: docs/ref/intel_rtile_ports.md (Intel/Altera 683501 v26.1.1).',
-         '// Behind the ports: crates/rtile-carc (RtileCore, a Carcilator foreign module) on the pcie4 transaction core (through the bridge shared with the',
-         '// P-tile shell): the endpoint engine linked to a root-complex engine running the host program chosen with +PCIE4_HOST=<name>; +RTILE_CHECK runs',
-         '// the Avalon-ST protocol checker.', '//', '// Outputs tied to 0:']
-    for n in [r[0] for r in rows if r[0] in TIED]:
-        L.append(f'//   {n:<40} {TIED[n]}')
+         f'// Configuration: {mode} ({"; ".join(f"port {k}: {seg[cls]}, Gen{plist[k]["LINK_GEN"]} x{plist[k]["LINK_WIDTH"]}" for k, cls in enumerate(P.BIF[mode]))}), '
+         f'coreclkout_hip {mhz:g} MHz. Ports: docs/ref/intel_rtile_ports.md (Intel/Altera 683501 v26.1.1).',
+         '// Behind the ports: crates/rtile-carc (RtileCore, a Carcilator foreign module, one per port) on the pcie4 transaction core (through the bridge shared with the',
+         '// P-tile shell): the endpoint engine linked to a root-complex engine running the host program chosen with +PCIE4_HOST=<name> (a port of a bifurcated IP:',
+         '// +PORT<n>_PCIE4_HOST=<name>); +RTILE_CHECK runs the Avalon-ST protocol checker.', '//', '// Outputs tied to 0:']
+    for n in [r[0] for r in rows if r[0] in t_all]:
+        L.append(f'//   {n:<40} {t_all[n]}')
     L.append('// Inputs not read:')
-    for n in [r[0] for r in rows if r[0] in UNREAD]:
-        L.append(f'//   {n:<46} {UNREAD[n]}')
+    for n in [r[0] for r in rows if r[0] in u_all]:
+        L.append(f'//   {n:<46} {u_all[n]}')
     L += ['', '`timescale 1ps/1ps', '']
-    core_ports = ([('input', 'coreclkout_hip', 1), ('input', 'slow_clk', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width[n]) for n in core_in]
-                  + [('output', n, width[n]) for n in core_out])
-    L.append('(* carc_foreign = "rtile_carc::RtileCore", carc_clock = "coreclkout_hip" *)')
-    L.append(f'module {name}_core')
-    L.append('#(')
-    pl = list(p.items())
-    for k, (pn, pv) in enumerate(pl):
-        L.append(f'  parameter longint {pn} = {pv}' + (',' if k + 1 < len(pl) else ''))
-    L.append(')')
-    L.append('(')
-    for k, (d, n, wd) in enumerate(core_ports):
-        L.append(f'  {decl(d, wd)} {n}' + (',' if k + 1 < len(core_ports) else ''))
-    L += [');', 'endmodule', '', f'module {name} (']
+
+    def core_ports(k):
+        return ([('input', 'coreclkout_hip', 1), ('input', 'slow_clk', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width[n]) for n in core_in_k[k]]
+                + [('output', n, width[n]) for n in core_out_k[k]])
+
+    cnames = [f'{name}_core' if nports == 1 else f'{name}_core_p{k}' for k in range(nports)]
+    for k in range(nports):
+        p = dict(plist[k])
+        if nports > 1:
+            p['PORT'] = k
+            p['NPORTS'] = nports
+        plist[k] = p
+        L.append('(* carc_foreign = "rtile_carc::RtileCore", carc_clock = "coreclkout_hip" *)')
+        L.append(f'module {cnames[k]}')
+        L.append('#(')
+        pl = list(p.items())
+        for i, (pn, pv) in enumerate(pl):
+            L.append(f'  parameter longint {pn} = {pv}' + (',' if i + 1 < len(pl) else ''))
+        L.append(')')
+        L.append('(')
+        cp = core_ports(k)
+        for i, (d, n, wd) in enumerate(cp):
+            L.append(f'  {decl(d, wd)} {n}' + (',' if i + 1 < len(cp) else ''))
+        L += [');', 'endmodule', '']
+    L += [f'module {name} (']
     for k, (n, d, _) in enumerate(rows):
         L.append(f'  {decl(d, width[n])} {n}' + (',' if k + 1 < len(rows) else ''))
-    L += [');', '', f'  // coreclkout_hip: free-running at {mhz:g} MHz; slow_clk: divide-by-2 (the guide: 2 or 4)', "  reg clk_r = 1'b0;", f'  always #{half} clk_r = ~clk_r;',
-          "  reg slow_r = 1'b0;", '  always @(posedge clk_r) slow_r <= ~slow_r;', '  assign coreclkout_hip = clk_r;', '  assign slow_clk = slow_r;',
+    L += [');', '', f'  // coreclkout_hip: free-running at {mhz:g} MHz (one clock for every port); slow_clk: divide-by-2 (the guide: 2 or 4)', "  reg clk_r = 1'b0;",
+          f'  always #{half} clk_r = ~clk_r;', "  reg slow_r = 1'b0;", '  always @(posedge clk_r) slow_r <= ~slow_r;', '  assign coreclkout_hip = clk_r;', '  assign slow_clk = slow_r;',
           '  assign pin_perst_n_o = pin_perst_n;',
-          '  // the engines run once PERST# is released and the device is configured', "  wire sys_reset_n = (pin_perst_n === 1'b1) && (ninit_done === 1'b0);", '',
-          f'  {name}_core #(']
-    for k, (pn, _) in enumerate(pl):
-        L.append(f'    .{pn}({p[pn]})' + (',' if k + 1 < len(pl) else ''))
-    L.append('  ) core (')
-    for k, (d, n, wd) in enumerate(core_ports):
-        L.append(f'    .{n}({n})' + (',' if k + 1 < len(core_ports) else ''))
-    L += ['  );', '']
-    for n in [r[0] for r in rows if r[0] in TIED]:
+          '  // the engines run once PERST# is released and the device is configured (one PERST# resets every port)', "  wire sys_reset_n = (pin_perst_n === 1'b1) && (ninit_done === 1'b0);", '']
+    for k in range(nports):
+        p = plist[k]
+        L.append(f'  {cnames[k]} #(')
+        pl = list(p.items())
+        for i, (pn, pv) in enumerate(pl):
+            L.append(f'    .{pn}({pv})' + (',' if i + 1 < len(pl) else ''))
+        L.append(f'  ) {"core" if nports == 1 else f"core_p{k}"} (')
+        cp = core_ports(k)
+        for i, (d, n, wd) in enumerate(cp):
+            L.append(f'    .{n}({n})' + (',' if i + 1 < len(cp) else ''))
+        L += ['  );', '']
+    for n in [r[0] for r in rows if r[0] in t_all]:
         L.append(f"  assign {n} = {width[n]}'d0;")
     L.append('endmodule')
     open(out_path, 'w').write('\n'.join(L) + '\n')

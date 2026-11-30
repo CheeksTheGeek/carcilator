@@ -5,7 +5,7 @@ width, order) is the table's for the mode; every output is exactly one of core-d
 and unread-input list are exactly the tied outputs and the inputs the core does not take; core ports are table ports of the same
 direction and width; the shell is also compared with the committed docs/ref/intel_rtile_ports.md.
 
-Usage: check_ports.py <shell.sv> <x16|x8>      (exit 0 = exact match; prints every difference otherwise)
+Usage: check_ports.py <shell.sv> <x8|x16|x16w|2x8|4x4>      (exit 0 = exact match; prints every difference otherwise)
 """
 import os
 import re
@@ -32,8 +32,10 @@ def parse_ports(body):
 def check(path, mode):
     text = open(path).read()
     errs = []
-    want = [(n, d, w) for n, d, w, _ in P.ports(mode)]
-    mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not m[0].endswith('_core')]
+    sriov = 'p0_vf_err_poisonedwrreq_s0_o' in text
+    cii = 'p0_cii_req_o' in text
+    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii)]
+    mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])]
     if len(mods) != 1:
         return [f'expected one shell module, found {[m[0] for m in mods]}']
     got = parse_ports(mods[0][1])
@@ -43,10 +45,18 @@ def check(path, mode):
         if g != t:
             errs.append(f'port {k}: shell {g}, table {t}')
     table = {n: (d, w) for n, d, w in want}
-    core = re.search(r'^module\s+\w+_core\s*#\(.*?\)\s*\((.*?)\);', text, re.S | re.M)
-    if core is None:
+    cores = re.findall(r'^module\s+\w+_core(?:_p\d)?\s*#\(.*?\)\s*\((.*?)\);', text, re.S | re.M)
+    if not cores:
         return errs + ['no foreign core module']
-    cports = {n: (d, w) for n, d, w in parse_ports(core.group(1))}
+    nports = len(P.BIF[mode])
+    if len(cores) != nports:
+        errs.append(f'{len(cores)} foreign core module(s), the mode has {nports} port(s)')
+    cports = {}
+    for body in cores:
+        for n, d, w in parse_ports(body):
+            if n in cports and n not in ('coreclkout_hip', 'slow_clk', 'sys_reset_n'):
+                errs.append(f'core port {n} is on two foreign modules')
+            cports[n] = (d, w)
     for n, (d, w) in cports.items():
         if n in ('coreclkout_hip', 'slow_clk', 'sys_reset_n'):
             continue
@@ -96,7 +106,9 @@ def main():
         print(f'check_ports: {sys.argv[1]}: {e}')
     if errs:
         raise SystemExit(1)
-    print(f'check_ports: {sys.argv[1]}: {len(P.ports(sys.argv[2]))} ports match the table ({sys.argv[2]}); tie-offs and unread inputs agree')
+    t = open(sys.argv[1]).read()
+    n = len(P.ports(sys.argv[2], 'p0_vf_err_poisonedwrreq_s0_o' in t, False, 'p0_cii_req_o' in t))
+    print(f'check_ports: {sys.argv[1]}: {n} ports match the table ({sys.argv[2]}); tie-offs and unread inputs agree')
 
 
 if __name__ == '__main__':

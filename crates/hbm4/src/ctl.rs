@@ -179,6 +179,7 @@ impl Device {
         p.set_end_hc = if set_done { Some(hc) } else { None };
         let bk = &mut p.banks[bank as usize];
         bk.ref_end_hc = hc + busy;
+        bk.drfm_busy = dr;
         if !rfm {
             bk.last_ref_fs = t_fs;
             bk.refresh_reported = false;
@@ -318,6 +319,10 @@ impl Device {
                     self.dcm_since = Some(self.now);
                 }
                 if !self.mr.dcm() {
+                    if let Some(s) = self.dcm_since {
+                        let need = self.t.tdcmm_fs;
+                        self.need_fs(Rule::tDCMM, Some(s), need, None, "DCM enable to disable");
+                    }
                     self.dcm_since = None;
                 }
             }
@@ -362,8 +367,13 @@ impl Device {
             self.need_hc_c(Rule::tRDPDE, cmd, Some(h), need, None, "READ to PDE");
         }
         if let Some(h) = self.last_wr_any {
-            let need = 2 * (self.mr.wl() as u64 + self.mr.pl() as u64 + 3) + self.t.twr;
-            self.need_hc_c(Rule::tWRPDE, cmd, Some(h), need, None, "WRITE to PDE");
+            if self.last_wr_ap {
+                let need = 2 * (self.mr.wl() as u64 + self.mr.pl() as u64 + 3 + self.mr.wr() as u64);
+                self.need_hc_c(Rule::tWRAPDE, cmd, Some(h), need, None, "WRITE with AP to PDE");
+            } else {
+                let need = 2 * (self.mr.wl() as u64 + self.mr.pl() as u64 + 3) + self.t.twr;
+                self.need_hc_c(Rule::tWRPDE, cmd, Some(h), need, None, "WRITE to PDE");
+            }
         }
         self.pd_entry_checks(cmd);
         self.pd_enter_hc = hc;
@@ -413,8 +423,13 @@ impl Device {
             self.need_hc_c(Rule::tRDSRE, cmd, Some(h), need, b, "READ to SRE");
         }
         if let Some(h) = self.last_wr_any {
-            let a = 2 * (self.mr.wl() as u64 + self.mr.pl() as u64 + 3) + self.t.twr + self.t.trp;
-            self.need_hc_c(Rule::tWRSRE, cmd, Some(h), a, b, "WRITE to SRE");
+            if self.last_wr_ap {
+                let a = 2 * (self.mr.wl() as u64 + self.mr.pl() as u64 + 3 + self.mr.wr() as u64) + self.t.trp;
+                self.need_hc_c(Rule::tWRASRE, cmd, Some(h), a, b, "WRITE with AP to SRE");
+            } else {
+                let a = 2 * (self.mr.wl() as u64 + self.mr.pl() as u64 + 3) + self.t.twr + self.t.trp;
+                self.need_hc_c(Rule::tWRSRE, cmd, Some(h), a, b, "WRITE to SRE");
+            }
         }
         self.pd_entry_checks(cmd);
         if let Some(h) = self.last_mrs_hc {

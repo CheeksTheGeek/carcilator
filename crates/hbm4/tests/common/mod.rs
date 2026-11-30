@@ -2,6 +2,8 @@
 //! Test harness: drives a `hbm4::Device` like a controller + PHY would (reset / clock / command slots / strobes / data), at exact fs times.
 #![allow(dead_code)]
 
+pub mod ctx;
+
 use hbm4::*;
 use std::collections::BTreeMap;
 
@@ -26,7 +28,7 @@ pub const C_CNOP: u64 = 0b111;
 
 /// Row slot encodings (Table 33): R0 is bit 0.
 pub fn r_act1(pc: u64, sid: u64, ba: u64) -> u64 {
-    0b110 >> 0 & 0 | 0b0_110 & 0 | (0 << 0 | 1 << 1 | 1 << 2) | pc << 3 | (sid & 1) << 4 | (sid >> 1) << 5 | ba << 6
+    (1 << 1) | (1 << 2) | pc << 3 | (sid & 1) << 4 | (sid >> 1) << 5 | ba << 6
 }
 pub fn r_act2(row: u64, drfm: bool) -> u64 {
     0b11 | ((row >> 8) & 0x3f) << 2 | (drfm as u64) << 9
@@ -85,6 +87,8 @@ pub struct H {
     pub keep_outs: bool,
     /// Offset of the data eye behind its WDQS edge (the PHY's trained delay), fs.
     pub x_fs: u64,
+    /// CK high time (fs) when not 50 %.
+    pub high_fs: Option<u64>,
 }
 
 pub fn cfg(stack: Stack, rate: u32) -> Config {
@@ -115,6 +119,7 @@ impl H {
             ck_started: false,
             keep_outs: false,
             x_fs: x,
+            high_fs: None,
         }
     }
 
@@ -195,7 +200,11 @@ impl H {
                 self.at(tp, Chg::Apar(ap));
                 self.at(tp, Chg::Arfu(false));
             }
-            self.at(et, Chg::Ck(hc % 2 == 0));
+            let ek = match (hc % 2, self.high_fs) {
+                (1, Some(hi)) => self.edge(hc - 1) + hi,
+                _ => et,
+            };
+            self.at(ek, Chg::Ck(hc % 2 == 0));
         }
         self.next_hc = hc_end;
         self.advance_to(self.edge(hc_end.saturating_sub(1)));

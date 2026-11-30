@@ -145,7 +145,6 @@ rules! {
     ecs_order => ("ECS(config)", Core, "JESD270-4A §6.9.4 (ECSCEM before or with ECSREF/ECSSRF, not changed after the first ECS operation; MR9 ECS flag on a device without it)"),
     tOSCAL => ("tOSCAL", Core, "JESD270-4A §6.12.2 Table 79 (tOSCAL <= 6 us, DQ floated by the host; commands only after the stop MRS)"),
     tDCMM => ("tDCMM", Core, "JESD270-4A §10 Table 108 (tDCMM >= 1 us after enabling the duty cycle monitor)"),
-    tECS => ("tECSint", Core, "JESD270-4A §6.9.4 Table 64 (tECSint: average REFab ECS=L interval)"),
     sphbm4_pins => ("SPHBM4(DBI/DPAR)", Core, "JESD330-4 §2 (DBIac and DPAR are not supported by SPHBM4)"),
 }
 

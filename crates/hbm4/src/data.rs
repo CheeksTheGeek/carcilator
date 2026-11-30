@@ -200,10 +200,10 @@ impl Device {
                 let per = now - r;
                 if per < 3 * wd / 2 + wd {
                     let (hi, _lo) = (f.saturating_sub(r), now - f);
-                    if per + 1000 < self.t.twdqs_min_fs || per > 10_000_000 {
+                    if per < self.t.twdqs_min_fs || per > 10_000_000 {
                         checks.push((Rule::tWDQS, format!("WDQS period {per} fs outside [{}, 10000000] fs", self.t.twdqs_min_fs)));
                     }
-                    if hi * 100 < 45 * per || hi * 100 > 55 * per + 100 {
+                    if hi * 100 < 45 * per || hi * 100 > 55 * per {
                         checks.push((Rule::tWDQS, format!("WDQS high {hi} fs of period {per} fs outside 0.45..0.55")));
                     }
                 }
@@ -490,6 +490,7 @@ impl Device {
         let cmd: &'static str = if ap { "WRA" } else { "WR" };
         let b = Some((pc as u32, bank));
         self.last_wr_any = Some(hc);
+        self.last_wr_ap = ap;
         if self.mr.wl() == 0 {
             self.report_cmd(Rule::mr_latency, Some(cmd), b, "WRITE before MR1 (WL) is programmed".into());
         }

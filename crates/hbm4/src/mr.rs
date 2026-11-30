@@ -160,7 +160,7 @@ pub fn check_write(cfg: &Config, id: &DeviceId, t: &Timings, old: &ModeRegisters
             if (op >> 3) & 7 > 3 || op & 7 > 3 {
                 return r("MR6 driver strength code reserved".into());
             }
-            if op & 0x40 != 0 && t.tck_fs > 1_000_000_000_000 / 1200 {
+            if op & 0x40 != 0 && t.tck_fs > 1_000_000_000_000_000 / 1_200_000_000 {
                 return Some((Rule::mr_combination, "DCM needs fCK >= fCKDCA (1200 MHz)".into()));
             }
         }

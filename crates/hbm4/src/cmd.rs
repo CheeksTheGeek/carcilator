@@ -341,7 +341,10 @@ impl Device {
                 }
                 return self.enter_sr(ecs);
             }
-            RowSt::ActP3(_) | RowSt::ActP2(_) | RowSt::PdeP2 | RowSt::SreP2(_) => {
+            RowSt::ActP3(_) | RowSt::ActP2(_) => {
+                self.report_cmd(Rule::act_second, None, None, format!("ACT continuation slot missing or wrong (R = {r:#05x})"));
+            }
+            RowSt::PdeP2 | RowSt::SreP2(_) => {
                 reserved(self, "multi-slot command interrupted");
             }
             RowSt::Idle => {}
@@ -452,6 +455,10 @@ impl Device {
     /// Commands other than RNOP / CNOP are legal only in the modes and windows of §4.1 and §6.3.
     fn row_gate(&mut self, cmd: &'static str) {
         let hc = self.hc;
+        if matches!(self.mode, Mode::PowerDown | Mode::SelfRefresh) && cmd != "PDE" {
+            self.report_cmd(Rule::tCPDED, Some(cmd), None, "only PDE / CNOP are allowed during tCPDED after PDE / SRE".into());
+            return;
+        }
         if self.mode == Mode::InitPd {
             return;
         }
@@ -487,8 +494,11 @@ impl Device {
     // ---------------------------------------------------------------- column bus
     fn col_slot(&mut self, t_r: u64, hc_r: u64, r: u64, f: u64) {
         let cmd = decode_col(r, f);
+        if matches!(self.mode, Mode::PowerDown | Mode::SelfRefresh) && cmd != Col::Cnop {
+            self.report_cmd(Rule::tCPDED, None, None, "only PDE / CNOP are allowed during tCPDED after PDE / SRE".into());
+            return;
+        }
         let hc = self.hc;
-        let _ = hc;
         match cmd {
             Col::Cnop => {}
             Col::Reserved => self.report_cmd(Rule::cmd_reserved, None, None, format!("column bus: reserved encoding (C = {r:#04x}/{f:#04x})")),
@@ -573,7 +583,8 @@ impl Device {
             (bk.ref_end_hc, bk.idle_hc, bk.pre_from_wra, bk.pre_hc, bk.ap, bk.act_hc)
         };
         if hc < ref_end {
-            self.report_cmd(Rule::tRFCpb, Some("ACT"), b, format!("ACT {} half-clocks before tRFCpb expires", ref_end - hc));
+            let rule = if self.pcs[pc].banks[bank as usize].drfm_busy { Rule::tDRFM } else { Rule::tRFCpb };
+            self.report_cmd(rule, Some("ACT"), b, format!("ACT {} half-clocks before the bank refresh / DRFM time expires", ref_end - hc));
         }
         if pre_hc.is_some() || ap {
             let rule = if pre_wra { Rule::tDAL } else { Rule::tRP };

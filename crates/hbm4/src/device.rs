@@ -36,6 +36,7 @@ pub struct Bank {
     pub last_rd_hc: Option<u64>,
     pub wr_end_hc: Option<u64>,
     pub ref_end_hc: u64,
+    pub drfm_busy: bool,
     pub last_ref_fs: u64,
     pub ref_times: VecDeque<u64>,
     pub raa: u32,
@@ -164,6 +165,7 @@ pub struct Device {
     pub(crate) last_ref_any_hc: Option<(u64, bool)>,
     pub(crate) last_rd_any: Option<u64>,
     pub(crate) last_wr_any: Option<u64>,
+    pub(crate) last_wr_ap: bool,
     pub(crate) sr_enter_t: u64,
     pub(crate) sr_freq_changed: bool,
     pub(crate) parity_on: bool,
@@ -256,6 +258,7 @@ impl Device {
             last_ref_any_hc: None,
             last_rd_any: None,
             last_wr_any: None,
+            last_wr_ap: false,
             sr_enter_t: 0,
             sr_freq_changed: false,
             parity_on: false,
@@ -428,7 +431,7 @@ impl Device {
                     self.reset_rise_t = None;
                     self.full_reset();
                 }
-                if !self.ctl_drv && self.now - self.reset_fall_t.unwrap() >= 100_000 {
+                if !self.ctl_drv && self.now - self.reset_fall_t.unwrap() >= crate::generated::TINIT6_NS as u64 * 1_000_000 {
                     self.ctl_drv = true;
                 }
                 self.mode = Mode::Reset;
@@ -576,15 +579,15 @@ impl Device {
                 let per = t - l;
                 if per <= 3 * tck && self.mode != Mode::InitPd {
                     let lo = if self.cfg.variant == crate::config::Variant::Sphbm4Hbi { 348_000 } else { self.t.tck_min_fs };
-                    if per + 1000 < lo || per > 20_000_000 {
+                    if per < lo || per > 20_000_000 {
                         self.report(Rule::tCK, None, format!("CK period {per} fs outside [{lo}, 20000000] fs"));
                     }
                     if let Some(f) = self.last_fall_t.filter(|f| *f > l) {
                         let (high, low) = (f - l, t - f);
-                        if high * 100 < 45 * per || high * 100 > 55 * per + 100 {
+                        if high * 100 < 45 * per || high * 100 > 55 * per {
                             self.report(Rule::tCH, None, format!("CK high {high} fs of period {per} fs outside 0.45..0.55"));
                         }
-                        if low * 100 < 45 * per || low * 100 > 55 * per + 100 {
+                        if low * 100 < 45 * per || low * 100 > 55 * per {
                             self.report(Rule::tCL, None, format!("CK low {low} fs of period {per} fs outside 0.45..0.55"));
                         }
                     }

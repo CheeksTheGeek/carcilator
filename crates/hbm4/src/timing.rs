@@ -164,7 +164,7 @@ impl Timings {
             tih_fs: g::TIS_PS[bin] as u64 * 1000,
             tcipw_fs: g::TCIPW_PS[bin] as u64 * 1000,
             tck_min_fs: g::TCK_MIN_PS[bin] as u64 * 1000,
-            twdqs_min_fs: g::TWDQS_MIN_FS[bin] as u64 * 1000,
+            twdqs_min_fs: g::TWDQS_MIN_FS[bin] as u64,
             tdqss_fs: (200_000u64).min(tck * g::TDQSS_REL_X1000 as u64 / 1000),
             tdivw_fs: tck / 4 * g::TDIVW_X1000 as u64 / 1000,
             tdipw_fs: tck / 4 * g::TDIPW_X1000 as u64 / 1000,

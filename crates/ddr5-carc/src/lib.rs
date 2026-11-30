@@ -8,7 +8,10 @@
 //!
 //! * Parameters: `WIDTH` (4/8/16), `DENSITY_GB`, `GRADE` (3200..6400), `BIN` (`A`/`B`/`C` as the character code), `TCK_PS`,
 //!   `TIME_UNIT_FS` (the design's time precision in fs, 1000 for `1ps/1ps`), `INIT_DIV` (divides the long initialization waits).
-//! * Plusargs: `+DDR5_STRICT` (the first violation is fatal), `+DDR5_QUIET` (count, do not print), `+DDR5_STATS`.
+//! * Plusargs: `+DDR5_STRICT` (the first violation is fatal), `+DDR5_QUIET` (count, do not print), `+DDR5_STATS`,
+//!   `+DDR5_LOAD=<file>` / `+DDR5_DUMP=<file>` (memory image at time 0 / at the end; `<file>.<instance>` or `%m`),
+//!   `+DDR5_ECC_FLIP=<bank>:<row>:<code word>:<count>` (error injection; several specs separated by commas), `+DDR5_ECS_INTERVAL_PS=<ps>` (automatic ECS pace),
+//!   `+DDR5_NT_ODT` (decode non-target ODT commands). Parameters `PPR_DIV` (hPPR programming time divisor) and `ECS_CW` (code words per ECS pass).
 //! * Every violation is printed as `DDR5 VIOLATION [<instance>] <rule text>`; per-rule counts as `DDR5 RULE-COUNT [<inst>] <rule>: <n>`;
 //!   the last instance to finish prints `DDR5 DEVICE-DETECTED: CRC(error) <n>` and `DDR5 VIOLATIONS: <total>`.
 
@@ -108,13 +111,33 @@ impl Foreign for Ddr5Device {
         if init.test_plusarg("DDR5_STRICT") {
             cfg.check = CheckMode::Fatal;
         }
-        let opt = Options { init_div: init.param_int("INIT_DIV").unwrap_or(1).max(1), ..Options::default() };
+        let opt = Options {
+            init_div: init.param_int("INIT_DIV").unwrap_or(1).max(1),
+            ppr_div: init.param_int("PPR_DIV").unwrap_or(1).max(1),
+            ecs_total_cw: init.param_int("ECS_CW").unwrap_or(0).max(0) as u64,
+            ecs_interval_ps: init.plusarg("DDR5_ECS_INTERVAL_PS=").and_then(|s| s.parse().ok()).unwrap_or(0),
+            nt_odt: init.test_plusarg("DDR5_NT_ODT"),
+            ..Options::default()
+        };
         let tck_ps = cfg.tck_ps as u64;
         LIVE.fetch_add(1, Ordering::SeqCst);
         let mut dev = Device::with_options(cfg, opt);
         if let Some(a) = init.plusarg("DDR5_LOAD=") {
             let p = image_path(a, &inst);
             ddr5::image::load(&mut dev.mem, &p, width.bits()).unwrap_or_else(|e| panic!("ddr5: {inst}: +DDR5_LOAD {p}: {e}"));
+        }
+        // +DDR5_ECC_FLIP=<flat bank>:<row>:<code word>:<count>: after the write that completes each of `count` consecutive code words from
+        // `code word` of that row, one data bit (the first of the code word's lane) flips in the array: an injected single-bit error (4.35)
+        for spec in init.plusarg("DDR5_ECC_FLIP=").unwrap_or("").split(',').filter(|s| !s.is_empty()) {
+            let f: Vec<u32> = spec.split(':').map(|x| x.parse().unwrap_or_else(|_| panic!("ddr5: {inst}: +DDR5_ECC_FLIP={spec}"))).collect();
+            if f.len() != 4 {
+                panic!("ddr5: {inst}: +DDR5_ECC_FLIP=<bank>:<row>:<code word>:<count>, got `{spec}`");
+            }
+            let (lanes, bpc) = (dev.mem.lanes() as u32, dev.mem.beats_per_cw() as u32);
+            let lane_bits = width.bits() / lanes;
+            for cw in f[2]..f[2] + f[3] {
+                dev.arm_fault(ddr5::Fault { bank: f[0], row: f[1], col: cw / lanes * bpc, bit: cw % lanes * lane_bits });
+            }
         }
         let dump = init.plusarg("DDR5_DUMP=").map(|a| image_path(a, &inst));
         Ddr5Device {
@@ -229,7 +252,7 @@ impl Ddr5Device {
             | dmu << 60
             | (out.dm_oe as u64 & 3) << 62;
         let (av, au) = w(out.alert_n, 1);
-        let po1 = av | au << 1 | (out.alert_oe as u64) << 2;
+        let po1 = av | au << 1 | (out.alert_oe as u64) << 2 | (out.odt_dq as u64 & 7) << 3 | (out.odt_dqs as u64 & 7) << 6;
         io.set_output(self.o.po, po);
         io.set_output(self.o.po1, po1);
         self.last_out = Some(*out);

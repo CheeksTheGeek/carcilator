@@ -129,7 +129,7 @@ rules! {
     tCATM_CS_Exit => ("tCATM_CS_Exit", Feature, "JESD79-5 (2020 Jul) 4.19 Table 312"),
     tCSTM_Entry => ("tCSTM_Entry", Feature, "JESD79-5 (2020 Jul) 4.20 Table 318"),
     tCSTM_Exit_Delay => ("tCSTM_Exit_Delay", Feature, "JESD79-5 (2020 Jul) 4.20 Table 318"),
-    ppr_guard => ("PPR(guard key)", Feature, "JESD79-5 (2020 Jul) 4.29 Table 340 (four MR24 MRWs in order right after the MR23 enable; no interruption, CW = L)"),
+    ppr_guard => ("PPR(guardkey)", Feature, "JESD79-5 (2020 Jul) 4.29 Table 340 (four MR24 MRWs in order right after the MR23 enable; no interruption, CW = L)"),
     ppr_entry => ("PPR(entry)", Feature, "JESD79-5 (2020 Jul) 4.29.1.1 steps 2-3, 4.29.2 (all banks idle, CRC off, hPPR and sPPR not together, sPPR cleared before hPPR)"),
     ppr_cmd => ("PPR(command)", Feature, "JESD79-5 (2020 Jul) 4.29.1.1 / 4.29.2.1 (only ACT, WRA (hPPR) / WR (sPPR), PRE and, for hPPR, REF between the guard key and the exit)"),
     ppr_select => ("PPR(select)", Feature, "JESD79-5 (2020 Jul) 4.29.1.1 step 7, 4.29.2.1 step 8 (DQ all low selects the device, all high deselects it; anything else is unknown)"),
@@ -140,7 +140,7 @@ rules! {
     tPGMPST => ("tPGMPST", Feature, "JESD79-5 (2020 Jul) 4.29.1.2 Table 342 (hPPR exit to the next valid command: 50 us)"),
     tPGMPST_sPPR => ("tPGMPST_sPPR", Feature, "JESD79-5 (2020 Jul) 4.29.2.1 Table 344 (sPPR exit to the next valid command: tMRD)"),
     ecs_manual =>("ECS(manual)", Feature, "JESD79-5 (2020 Jul) 4.36 / 4.36.1 (a manual ECS operation needs MR14 OP[7] = 1)"),
-    ecs_config => ("ECS(mode change)", Feature, "JESD79-5 (2020 Jul) 4.36.1 / 4.36.3 (MR14 OP[7], OP[5] and MR15 OP[3] may not change after the first ECS operation unless followed by a reset)"),
+    ecs_config => ("ECS(modechange)", Feature, "JESD79-5 (2020 Jul) 4.36.1 / 4.36.3 (MR14 OP[7], OP[5] and MR15 OP[3] may not change after the first ECS operation unless followed by a reset)"),
     tECSc => ("tECSc", Feature, "JESD79-5 (2020 Jul) 4.36.2 Table 357"),
     rd_train_mode => ("RDTRAIN(mode)", Feature, "JESD79-5 (2020 Jul) 4.17-4.18 (read training only through MRR; CRC disabled)"),
 }

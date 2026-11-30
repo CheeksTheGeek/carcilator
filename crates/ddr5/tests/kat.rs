@@ -167,3 +167,27 @@ fn burst_order_bl16() {
     }
     assert!(b.dev.take_violations().is_empty());
 }
+
+// ---------------------------------------------------------------------------------------------------------------- 4.41 / 4.36 / 5 known answers
+#[test]
+fn rfm_and_refresh_encodings_follow_tables_241_and_377() {
+    use ddr5::command::{decode_first, enc_refab, enc_refsb, enc_rfmab, enc_rfmsb};
+    use ddr5::First;
+    // Table 377: CA9 = H REF, CA9 = L RFM; CA10 = L all banks, CA10 = H same bank (BA on CA6/CA7)
+    assert_eq!(decode_first(enc_refab(false, true)), First::RefAb { rir: false, rm: true });
+    assert_eq!(decode_first(enc_rfmab()), First::RfmAb);
+    assert_eq!(decode_first(enc_refsb(2, false, true)), First::RefSb { ba: 2, rir: false, rm: true });
+    for ba in 0..4u8 {
+        assert_eq!(decode_first(enc_rfmsb(ba)), First::RfmSb { ba });
+    }
+}
+
+#[test]
+fn ecs_code_word_count_and_interval_follow_tables_358_and_359() {
+    // 2^23 x density(Gb) code words per pass (Table 358); tECSint as printed in Table 359
+    for (d, cw, us) in [(8u32, 1u64 << 26, 1287u64), (16, 1 << 27, 644), (24, 3 << 26, 483), (32, 1 << 28, 322), (64, 1 << 29, 161)] {
+        let dev = ddr5::Device::new(ddr5::Config::new(ddr5::Width::X8, d, 4800, 'B').unwrap());
+        assert_eq!(dev.ecs_total(), cw, "{d} Gb");
+        assert_eq!(dev.ecs_interval_ps(), (us * 1_000_000) as i64, "{d} Gb");
+    }
+}

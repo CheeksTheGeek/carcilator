@@ -2110,6 +2110,12 @@ impl Device {
             PprPhase::Wrote { .. } => self.v(Rule::ppr_cmd, "PPR exit before the PRE: the repair is incomplete".to_string()),
             _ => {}
         }
+        if k == PprKind::Hard {
+            // the array is not guaranteed during and after a hard repair (4.29.1.1, Table 343): no refresh is owed for that time
+            self.ref_started = false;
+            self.last_ref_any = NONE;
+            self.ref_times.clear();
+        }
         self.ppr.kind = None;
         self.ppr.phase = PprPhase::Off;
         self.ppr.t_exit = t;
@@ -2242,7 +2248,7 @@ impl Device {
         }
         let mut keep = Vec::with_capacity(self.faults.len());
         for f in std::mem::take(&mut self.faults) {
-            if f.bank == bank && f.row == row && self.mem.inject_data_flip(bank, row, f.col, f.bit) {
+            if f.bank == bank && f.row == row && self.mem.inject_protected_flip(bank, row, f.col, f.bit) {
                 continue;
             }
             keep.push(f);

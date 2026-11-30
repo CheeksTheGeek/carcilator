@@ -200,6 +200,17 @@ impl Memory {
         true
     }
 
+    /// Like [`Memory::inject_data_flip`], but only into a protected code word (all cells known): used by armed faults, which must not
+    /// disappear into a code word that is still being filled (its check bits are computed when it completes).
+    pub fn inject_protected_flip(&mut self, bank: u32, row: u32, col: u32, bit: u32) -> bool {
+        let lane = bit as usize / self.lane_bits;
+        let cw = self.cw_index(col, lane);
+        match self.pages.get(&(bank, row)) {
+            Some(p) if p.chk.get(cw).copied().flatten().is_some() => self.inject_data_flip(bank, row, col, bit),
+            _ => false,
+        }
+    }
+
     /// Error injection: flip check bit `bit` of code word `cw` of a row. Returns false when the code word is unprotected.
     pub fn inject_check_flip(&mut self, bank: u32, row: u32, cw: usize, bit: u32) -> bool {
         let Some(p) = self.pages.get_mut(&(bank, row)) else { return false };

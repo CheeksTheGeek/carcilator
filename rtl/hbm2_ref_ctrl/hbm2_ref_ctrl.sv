@@ -98,6 +98,7 @@ module hbm2_ref_ctrl #(
   int row_next, col_next;                         // first free cycle on the row / column bus (monotone)
   int gate_mod, gate_xp, gate_xs, gate_xsmrs, last_mrs;
   int last_col_any;
+  int last_exit;                                  // cycle of the last power-down / self refresh exit
   int last_dep;                                   // last cycle with a command of any kind
 
   // ---------------------------------------------------------------------------------------------------- encoders (Tables 30, 31)
@@ -187,6 +188,12 @@ module hbm2_ref_ctrl #(
     return (((pc * 16 + b) * NRI + ri) * NCOL + col) * 64;
   endfunction
   int dbg_c = -1;
+  localparam bit LEGACY4 = (P_PC == 0) && (P_BL == 4);
+  // storage index of beat i: a legacy BL4 burst covers the column and its neighbour (col ^ 1), two beats each (data.rs start_burst)
+  function automatic int sbidx(input int pc, input int b, input int ri, input int col, input int i, input int lane);
+    if (LEGACY4 && i >= 2) return sbkey(pc, b, ri, col ^ 1) + (i - 2) * 16 + lane;
+    return sbkey(pc, b, ri, col) + i * 16 + lane;
+  endfunction
   // write burst at command cycle t: data beats centre at edge 2(t+WL)+i, WDQS preamble two edges earlier
   task automatic plan_wdata(input int t, input int pc, input int b, input int ri, input int col, input logic check);
     int e0, key, lane, byte_i, rv;
@@ -208,7 +215,7 @@ module hbm2_ref_ctrl #(
         if (check && rv == 0) begin
           dm[byte_i] = 1;
         end else if (check) begin
-          sb[key + i * 16 + lane] = {1'b1, d[8 * byte_i +: 8]};
+          sb[sbidx(pc, b, ri, col, i, lane)] = {1'b1, d[8 * byte_i +: 8]};
         end
       end
       if (t == dbg_c) $display("HBM2 CTRL DBG write t=%0d pc=%0d b=%0d ri=%0d col=%0d beat %0d d=%h dm=%h", t, pc, b, ri, col, i, d, dm);
@@ -227,8 +234,8 @@ module hbm2_ref_ctrl #(
       d = '0; bm = '0;
       for (lane = 0; lane < LANES; lane++) begin
         byte_i = (P_PC ? pc * 8 : 0) + lane;
-        if (sb[key + i * 16 + lane][8]) begin
-          d[8 * byte_i +: 8] = sb[key + i * 16 + lane][7:0];
+        if (sb[sbidx(pc, b, ri, col, i, lane)][8]) begin
+          d[8 * byte_i +: 8] = sb[sbidx(pc, b, ri, col, i, lane)][7:0];
           bm[byte_i] = 1;
         end
       end
@@ -417,6 +424,7 @@ module hbm2_ref_ctrl #(
   task automatic do_mrs(input int ma, input logic [7:0] op, input int lb, output int t);
     t = e_quiet(mx(lb, last_mrs + C_tMRD));
     t = mx(t, last_mrs + C_tMRD);
+    t = mx(t, e_gate(0));
     put_mrs(t, ma, op);
     last_mrs = t;
     gate_mod = t + C_tMOD;
@@ -494,12 +502,15 @@ module hbm2_ref_ctrl #(
     hold = hold + mx(C_tCKE + 2, C_tCPDED + 2);
     t = e_quiet(row_next + 1);
     t = mx(t, last_dep + 1);
+    t = mx(t, mx(gate_mod, mx(gate_xp, gate_xs)));
+    t = mx(t, last_exit + C_tCKE + 2);
     set_row(t, 7'b0000111, 7'b0);
     cke_a[t] = 0;
     for (int k = 1; k < hold; k++) cke_a[t + k] = 0;
     x = t + hold;
     set_row(x, 7'b0000111, 7'b0);               // exit: RNOP with CKE HIGH
     gate_xp = x + C_tXP;
+    last_exit = x;
     row_next = x + 1;
     col_next = mx(col_next, x + 1);
     last_dep = x;
@@ -511,6 +522,8 @@ module hbm2_ref_ctrl #(
     hold = hold + C_tCKESR + C_tCKSRE + 4;
     t = e_quiet(row_next + 1);
     t = mx(t, last_dep + 1);
+    t = mx(t, mx(gate_mod, mx(gate_xp, gate_xs)));
+    t = mx(t, last_exit + C_tCKE + 2);
     for (int p = 0; p < NPC; p++) t = mx(t, pc_lref[p] + 1);
     set_row(t, 7'b0000100, {2'b0, 1'b1, 1'b0, 3'b0});   // REF encoding with CKE LOW (the pseudo channel bit is don't care)
     cke_a[t] = 0;
@@ -519,6 +532,7 @@ module hbm2_ref_ctrl #(
     set_row(x, 7'b0000111, 7'b0);
     gate_xs = x + C_tXS;
     gate_xp = x + C_tXS;
+    last_exit = x;
     row_next = x + 1;
     col_next = mx(col_next, x + 1);
     last_dep = x;
@@ -737,7 +751,7 @@ module hbm2_ref_ctrl #(
       for (int j = 0; j < 4; j++) pc_faw[p][j] = BIG;
       for (int j = 0; j < 16; j++) pc_sbdone[p][j] = 0;
     end
-    gate_mod = 0; gate_xp = 0; gate_xs = 0; gate_xsmrs = 0; last_mrs = BIG; last_col_any = BIG; last_dep = 0;
+    gate_mod = 0; gate_xp = 0; gate_xs = 0; gate_xsmrs = 0; last_mrs = BIG; last_col_any = BIG; last_dep = 0; last_exit = BIG;
     last_pc = 0; last_bank = 0;
 
     // ---------------------------------------------------------------- power-up (JESD235D 4.1): RESET_n LOW with CKE LOW and a running clock

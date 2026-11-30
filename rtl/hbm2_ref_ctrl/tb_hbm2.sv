@@ -17,6 +17,7 @@ module tb;
   parameter int INIT3_PS = 2000000;
   parameter int REF_EVERY = 0;
   parameter int MAXPS = 2000000000;
+  parameter int TEMPC = 60;               // case temperature: 56..85 C is the nominal refresh interval (Table 38)
 
   wire ck_t, ck_c, cke, reset_n, rr, rc, aerr, cattrip, wso;
   wire [6:0] r;
@@ -46,7 +47,7 @@ module tb;
     .CK_t(ck_t), .CK_c(ck_c), .CKE(cke), .RESET_n(reset_n), .R(r), .C(c), .RR(rr), .RC(rc),
     .DQ(dq), .DM(dm), .DBI(dbi), .PAR(par), .RD(rd), .WDQS_t(wdqs_t), .WDQS_c(wdqs_c), .RDQS_t(rdqs_t), .RDQS_c(rdqs_c),
     .AERR(aerr), .DERR(derr), .TEMP(temp), .CATTRIP(cattrip),
-    .WRCK(1'b0), .WRST_n(1'b0), .WSI(1'b0), .SelectWIR(1'b0), .ShiftWR(1'b0), .CaptureWR(1'b0), .UpdateWR(1'b0), .WSO(wso), .TEMP_C(8'd255));
+    .WRCK(1'b0), .WRST_n(1'b0), .WSI(1'b0), .SelectWIR(1'b0), .ShiftWR(1'b0), .CaptureWR(1'b0), .UpdateWR(1'b0), .WSO(wso), .TEMP_C(8'(TEMPC)));
 
   int n_aerr = 0, n_derr = 0;
   always @(posedge aerr) n_aerr = n_aerr + 1;

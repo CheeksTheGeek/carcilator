@@ -3,7 +3,7 @@
 //! reads, the write sampling and the rule checker. Command execution lives in `exec.rs`.
 
 use crate::command::{self, Cmd, Frame};
-use crate::config::{self, CheckMode, Config, Variant};
+use crate::config::{CheckMode, Config, Variant};
 use crate::memory::{Addr, Memory};
 use crate::mr::ModeRegisters;
 use crate::pins::{Bits, PinsIn, PinsOut, ScIn};
@@ -414,10 +414,7 @@ impl Device {
     #[allow(unused_variables)]
     pub(crate) fn lit(&self, key: &str, v: i64, unit: i64) -> i64 {
         #[cfg(feature = "mutation")]
-        {
-            return v + crate::mutation::lit_delta(key) * unit;
-        }
-        #[cfg(not(feature = "mutation"))]
+        let v = v + crate::mutation::lit_delta(key) * unit;
         v
     }
 

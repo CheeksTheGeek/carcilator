@@ -50,7 +50,8 @@ pub fn hit() {
 /// mutant is applied (marker written) only when the offset moves the limit past a reachable value.
 pub fn rule_limit(rule: &str, limit: i64, parity: Option<i64>) -> i64 {
     // a comparison against "never happened" (a sentinel reference) or an unset limit cannot be mutated observably
-    if limit <= -(1 << 60) || limit >= (1 << 60) {
+    // (a limit of 0 or less is a bank that was never operated on: no constraint)
+    if limit <= 0 || limit >= (1 << 60) {
         return limit;
     }
     match spec() {

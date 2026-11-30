@@ -58,6 +58,9 @@
 //  23 the first Gen 2 data packet header carries a wrong length replica                  U3-G6   (Gen 2)
 //  24 the first Gen 2 bulk IN payload ends in DPPABORT although its CRC-32 is good        U3-G7   (Gen 2)
 //  26 two SKP ordered sets within 128 TSEQ in Polling.RxEQ                                U3-G9   (Gen 2)
+//  78 after answering a host-initiated Ux exit the device sends nothing in Recovery          U3-P13  (host: +USB3_NOUXTIMER +USB3_UXEXIT=us)
+//  79 the device keeps scrambling its data blocks although the host's TS2 had Disable Scrambling  U3-G10 (Gen 2, host: +USB3_NOSCR)
+//  80 the device (LAU sender) answers an exit LFPS before its PM_ENTRY_TIMER ran out         U3-P14  (host: +USB3_NOLPMA)
 //  27 an extra TxStartBlock in the middle of a data block                                  U3-PIPE-9 (Gen 2)
 //  28 TxElecIdle is deasserted before the PhyStatus of the rate change                    U3-PIPE-10
 //  30 an SCD1 unit of three logic values                                                  U3-N1   (NEG)
@@ -2153,7 +2156,8 @@ module usb3_dev_pipe #(
           nxt = U_IDLE;
         end else if (pm_state == 1) begin
           // PM_ENTRY_TIMER (Table 7-8: 8 us, 16 us in x2 operation, started after the last symbol of the LAU, 7.2.4.2.1): LPMA lost, enter anyway
-          if (cyc - pm_t > (((g2 ? 9697 : 4000) * (x2_on ? 2 : 1)) + 40)) pm_state = 3;
+          // fault 80: the LAU sender answers an exit LFPS before its PM_ENTRY_TIMER ran out (U3-P14, needs the host's +USB3_NOLPMA)
+          if (cyc - pm_t > (((g2 ? 9697 : 4000) * (x2_on ? 2 : 1)) + 40) || (fault == 7'd80 && lfps_now && lf_rx_len >= 150)) pm_state = 3;
         end else if (pm_state == 0 && (((DEV_PM_UX == 2) ? u2_en : u1_en) || fault == 6'd14) && !dev_pm_done && DEV_PM_IDLE != 0 && configured
                      && ((q_n == 0 && !out_valid && !tx_pend && lcq_n == 0 && cred_full(0) && got_adv && cyc - traffic_t >= DEV_PM_IDLE)
                          || (fault == 6'd10 && !fault10_done && out_valid && got_adv && lcq_n == 0))) begin
@@ -2766,13 +2770,13 @@ module usb3_dev_pipe #(
       end
       S_POLL_IDLE, S_REC_IDLE, S_HOT_EXIT: begin
         o_txei = 0;
-        if (u_idx >= u_len && idle_consec >= 8 && after_first >= 16 && !(st == S_POLL_IDLE && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on) && cyc - t_st < LOOP_LATE)) begin
+        if (u_idx >= u_len && idle_consec >= 8 && after_first >= 16 && !((st == S_POLL_IDLE || st == S_REC_IDLE) && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on) && cyc - t_st < LOOP_LATE)) begin
           if (st == S_HOT_EXIT) begin
             reset_function();
             enter_u0(0);
             emit_u0();
-          end else if (st == S_POLL_IDLE && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on)) begin
-            // the TS2 ordered sets of the Configuration substate carried the Loopback bit: this port is the loopback slave (7.5.4.10.2, 7.5.11)
+          end else if ((st == S_POLL_IDLE || st == S_REC_IDLE) && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on)) begin
+            // the TS2 ordered sets of the Configuration substate (Polling or Recovery, 7.5.10.5.2) carried the Loopback bit: this port is the loopback slave (7.5.4.10.2, 7.5.11)
             st = S_LOOP; t_st = cyc; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
             o_txei = 1;   // no symbol this clock (the data is ignored): electrical idle until the first symbol to retransmit
             l_ec = 0; l_berc_ec = 0; l_bert = 0; l_pend_com = 0; l_lock = 0; l_berc_i = 0; l_lfsr = 16'hffff; l_bdat = 0; l_bcnt = 0; l_brst = 0;

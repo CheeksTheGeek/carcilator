@@ -8,7 +8,11 @@
 //!
 //! Parameters: `ADDR` (device address the host assigns), `SEED`, `TSEQ_SETS` (TSEQ ordered sets in Polling.RxEQ, spec 65536), `QUIET` (Rx.Detect.Quiet in cycles, spec 6000000),
 //! `UX` (1: run the U1 / U2 phase after the bulk transfers), `NEG` / `HCAP2` (the host negotiates SuperSpeedPlus: SCD / LBPM, Gen 2x1 capable unless `HCAP2` is 0). Plusargs: `+USB3_SIZES=1,64,1024,3000` (bulk loopback sizes), `+USB3_SEED=n`, `+USB3_SETTLE=n` (cycles to run
-//! after the first violation before ending a fault run, default 20000), `+USB3_QUIET` (do not print each violation), `+USB3_NOUX`.
+//! after the first violation before ending a fault run, default 20000), `+USB3_QUIET` (do not print each violation), `+USB3_NOUX`. Host-side knobs of the power management / reset / training
+//! work (docs/ref/usb3/README.md 7.20 .. 7.24): `+USB3_NOLPMA` (the host enters Ux without sending the LPMA), `+USB3_U3FAULT=1 / 2` (the host ignores the LAU of its U3 requests / and does not stop
+//! after three failures), `+USB3_NOUXTIMER` and `+USB3_UXEXIT=us` (the host ignores Ux_EXIT_TIMER; the timer of host and checker in microseconds), `+USB3_HOSTPOL=m` (the host's receive pair of
+//! lane 0 / 1 is swapped on the board), `+USB3_NOSCR` (the host is directed to disable scrambling, Gen 2), `+USB3_LOOPREC` (the loopback master goes to Loopback from Recovery),
+//! `+USB3_PHYFAULT=5` (one bit of an unencoded compliance pattern is inverted). Counters in the PASS line: `hpol scr_off`.
 //!
 //! Output lines: `USB3 VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` and `PIPE VIOLATION [..] ...` per violation (at most 40 printed per checker);
 //! at the end `USB3 E2E PASS [<instance>] <counters>` or `USB3 E2E FAIL [<instance>]: <reason>` followed by `USB3 RULES [<instance>] <sorted ids>`, then `$finish`.
@@ -249,6 +253,8 @@ pub struct Usb3PipeHost {
     /// `+USB3_POLARITY=m`: the device's receive pair of lane 0 / lane 1 (bit 0 / bit 1) is swapped on the board (`Phy::pair_swapped`: every bit arrives complemented until the RTL asserts RxPolarity; the
     /// line checker taps the line before it, so it sees the logical stream; Gen 1: the 10-bit groups, Gen 2: the 132-bit blocks).
     pol_mask: u8,
+    /// `+USB3_LOOPREC`: the loopback master is directed from Recovery.
+    loop_rec: bool,
     /// `+USB3_HOSTPOL=m`: the host's receive pair of lane 0 / lane 1 (bit 0 / bit 1) is swapped on the board; the host MAC corrects it with `RxPolarity` (Gen 1, README 7.21).
     host_pol: [bool; 2],
     /// `+USB3_BHERR=m[,lane]`: once the host has sent its first bulk OUT data at 10 GT/s the header bits of the next data block that reaches the device's PHY (lane `lane`, default 0; 2 = both lanes of a Gen 2x2 link) are XORed with `m`
@@ -320,6 +326,14 @@ impl Foreign for Usb3PipeHost {
         // +USB3_UXEXIT=us: Ux_EXIT_TIMER of the host and of the checker in microseconds instead of 6000 (scaled run, Gen 1 timing set); +USB3_NOUXTIMER: the host ignores it (U3-P13 with the
         // RTL's fault 78, which keeps the device silent in Recovery after a host-initiated exit); +USB3_U3FAULT=1: the host ignores the LAU of its U3 requests, =2: and goes on after three
         // failed attempts (U3-P15)
+        // +USB3_LOOPREC: the loopback master is directed from Recovery (7.5.10.5.2): the ports train to U0, 40 us later the host goes to Recovery with the Loopback bit in its TS2 (README 7.16)
+        let loop_rec = init.test_plusarg("USB3_LOOPREC");
+        if loop_rec {
+            timing.lb_rec_delay = 20_000;
+            if let Some(alt) = timing.alt.as_mut() {
+                alt.lb_rec_delay = 20_000 * TICK_PS / G2_TICK_PS;
+            }
+        }
         let ux_exit_us = init.plusarg("USB3_UXEXIT=").and_then(|v| v.parse::<u64>().ok());
         if let Some(u) = ux_exit_us {
             timing.ux_exit = usb3::mac::us(u);
@@ -357,7 +371,12 @@ impl Foreign for Usb3PipeHost {
         let looped = init.param_int("LOOP").unwrap_or(0) != 0;
         if looped {
             // the Loopback bit in the host's Polling.Configuration TS2: BRST, BDAT, BERC (the slave answers BCNT), BDAT, BERC, exit (README 7.16)
-            host.mac.set_loopback_master(&[LbCmd::Brst, LbCmd::Bdat(500), LbCmd::Berc, LbCmd::Bdat(400), LbCmd::Berc, LbCmd::Exit]);
+            let prog = [LbCmd::Brst, LbCmd::Bdat(500), LbCmd::Berc, LbCmd::Bdat(400), LbCmd::Berc, LbCmd::Exit];
+            if loop_rec {
+                host.mac.set_loopback_master_from_recovery(&prog);
+            } else {
+                host.mac.set_loopback_master(&prog);
+            }
             // +USB3_LOOPFAULT=n: the master's nth BDAT symbol has a bit flipped (U3-B2); +USB3_NOWAIT: the program starts at once, without the entry handshake
             if let Some(n) = init.plusarg("USB3_LOOPFAULT=").and_then(|v| v.parse::<u32>().ok()) {
                 host.mac.fault = Fault::LoopBdat(n);
@@ -376,7 +395,8 @@ impl Foreign for Usb3PipeHost {
                 let data: Vec<u8> = (0..100u32).map(|i| (i as u8).wrapping_add(fill)).collect();
                 host.jobs.push_back(Job::GoUx(ux));
                 // stay in the low power state long enough for the PHY to reach P1 / P2 (the host would otherwise wake the link at once)
-                host.jobs.push_back(Job::Delay(5000));
+                // +USB3_UXDELAY=n: the delay in ticks (default 5000 = 10 us; a delay under 8 us puts the host's exit inside the LAU sender's PM_ENTRY_TIMER, U3-P14)
+                host.jobs.push_back(Job::Delay(init.plusarg("USB3_UXDELAY=").and_then(|v| v.parse().ok()).unwrap_or(5000)));
                 host.jobs.push_back(Job::BulkOut(data.clone()));
                 host.jobs.push_back(Job::BulkIn { expect: data });
             }
@@ -582,6 +602,7 @@ impl Foreign for Usb3PipeHost {
             looped,
             loop_end: None,
             pol_mask: init.plusarg("USB3_POLARITY=").and_then(|v| v.parse().ok()).unwrap_or(0),
+            loop_rec,
             host_pol: { let m = init.plusarg("USB3_HOSTPOL=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0); [m & 1 != 0, m & 2 != 0] },
             bh_mask: init.plusarg("USB3_BHERR=").and_then(|v| v.split(',').next().and_then(|x| x.parse().ok())).unwrap_or(0),
             bh_lane: init.plusarg("USB3_BHERR=").and_then(|v| v.split(',').nth(1).and_then(|x| x.parse().ok())).unwrap_or(0),
@@ -826,7 +847,9 @@ impl Usb3PipeHost {
         let violated = self.first_violation.is_some();
         // a loopback run goes on for 60000 cycles after the host's exit handshake so that the slave's exit burst is measured too (U3-B5), and has a limit of its own
         if self.looped {
-            if self.host.stats.done && self.loop_end.is_none() {
+            // from Recovery (+USB3_LOOPREC) the host program is "done" at the U0 entry: the run waits for the host's Loopback exit (or 6,000,000 cycles)
+            let exited = !self.loop_rec || self.host.mac.stats.lb_exits > 0 || self.cyc > 6_000_000;
+            if self.host.stats.done && exited && self.loop_end.is_none() {
                 self.loop_end = Some(self.cyc + 60_000);
             }
             if self.cyc > 6_000_000 && !self.host.stats.done {

@@ -8,11 +8,24 @@ use usb3::mac::*;
 use usb3::proto::Job;
 
 fn timing(gen2: bool) -> Timing {
-    if gen2 { Timing { rxdetect_quiet: 50, tseq_sets: 40, ..Timing::gen2() } } else { Timing { rxdetect_quiet: 50, tseq_sets: 40, ..Timing::default() } }
+    timing_x(gen2, false)
+}
+
+fn timing_x(gen2: bool, x2: bool) -> Timing {
+    if gen2 { Timing { x2, rxdetect_quiet: 50, tseq_sets: 40, ..Timing::gen2() } } else { Timing { x2, rxdetect_quiet: 50, tseq_sets: 40, ..Timing::default() } }
 }
 
 fn check(b: &Bench, gen2: bool, ux_exit_ps: Option<u64>) -> Checker {
-    let mut cfg = if gen2 { CheckCfg { tseq_sets: 40, ..CheckCfg::gen2() } } else { CheckCfg { tseq_sets: 40, ..Default::default() } };
+    check_x(b, gen2, false, ux_exit_ps)
+}
+
+fn check_x(b: &Bench, gen2: bool, x2: bool, ux_exit_ps: Option<u64>) -> Checker {
+    let mut cfg = match (gen2, x2) {
+        (true, true) => CheckCfg { tseq_sets: 40, ..CheckCfg::gen2x2() },
+        (true, false) => CheckCfg { tseq_sets: 40, ..CheckCfg::gen2() },
+        (false, true) => CheckCfg { tseq_sets: 40, ..CheckCfg::gen1x2() },
+        (false, false) => CheckCfg { tseq_sets: 40, ..Default::default() },
+    };
     if let Some(p) = ux_exit_ps {
         cfg.ux_exit_ps = p;
     }
@@ -85,16 +98,16 @@ fn a_port_whose_ux_exit_timer_ran_out_is_inactive_and_one_that_ignores_it_ends_w
 /// The LPMA is lost (the requester enters U1 without sending it): the LAU sender enters U1 when its PM_ENTRY_TIMER runs out and the line stays clean.
 #[test]
 fn a_lost_lpma_makes_the_lau_sender_enter_ux_at_pm_entry_timer() {
-    for gen2 in [false, true] {
-        let mut b = Bench::new(timing(gen2), timing(gen2));
+    for (gen2, x2) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut b = Bench::new(timing_x(gen2, x2), timing_x(gen2, x2));
         b.host.mac.fault = Fault::NoLpma;
         b.host.enumerate_and_loopback(&[1, 64], 5, 7);
         b.host.jobs.push_back(Job::GoUx(Ux::U1));
         b.host.jobs.push_back(Job::BulkOut(vec![7; 30]));
         b.host.jobs.push_back(Job::BulkIn { expect: vec![7; 30] });
-        assert!(b.run_to_done(8_000_000), "gen2 {gen2}: {:?}", b.host.stats.failed);
-        let c = check(&b, gen2, None);
-        assert_eq!(c.rule_set(), Vec::<&str>::new(), "gen2 {gen2}");
-        assert!(b.host.mac.stats.u1_entries >= 1 && b.dev.mac.stats.u1_entries >= 1, "gen2 {gen2}: both ports entered U1");
+        assert!(b.run_to_done(8_000_000), "gen2 {gen2} x2 {x2}: {:?}", b.host.stats.failed);
+        let c = check_x(&b, gen2, x2, None);
+        assert_eq!(c.rule_set(), Vec::<&str>::new(), "gen2 {gen2} x2 {x2}");
+        assert!(b.host.mac.stats.u1_entries >= 1 && b.dev.mac.stats.u1_entries >= 1, "gen2 {gen2} x2 {x2}: both ports entered U1");
     }
 }

@@ -38,6 +38,8 @@ pub struct LoopState {
     pub master_req: bool,
     /// The master's program.
     pub program: VecDeque<Cmd>,
+    /// Directed to become the loopback master from Recovery: the program, kept until the port has been in U0 for `Timing::lb_rec_delay` (then `master_req` is set and the port goes to Recovery).
+    pub rec_program: Option<VecDeque<Cmd>>,
     master: bool,
     scr: Scr1,
     /// The slave's error count register EC (held at FFh), whether a BRST started the BERT, and the BERC position.
@@ -95,6 +97,12 @@ impl Mac {
     pub fn set_loopback_master(&mut self, program: &[Cmd]) {
         self.lb.master_req = true;
         self.lb.program = program.iter().copied().collect();
+    }
+
+    /// Direct this port to be the loopback master from Recovery (7.5.10.5.2): it trains to U0, and `Timing::lb_rec_delay` ticks later goes to Recovery, asserts the Loopback bit in the TS2
+    /// of Recovery.Configuration and leaves Recovery.Idle for Loopback.Active, where it runs `program`; the partner enters Loopback as the slave on the bit.
+    pub fn set_loopback_master_from_recovery(&mut self, program: &[Cmd]) {
+        self.lb.rec_program = Some(program.iter().copied().collect());
     }
 
     /// The error counts the loopback master read from the slave's BCNT ordered sets.

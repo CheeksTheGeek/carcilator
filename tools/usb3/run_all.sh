@@ -53,6 +53,8 @@ RUNS=(
   "quick|PASS||$NEED"
   "quick|PASS|+USB3_SEED=7 +USB3_SIZES=3,64,65,128,129,500,2048|$NEED"
   "quick|PASS|+USB3_HOSTPOL=1 +USB3_SIZES=64|controls,bulk_out,bulk_in,hp_tx,hp_rx,hpol"
+  "quick|PASS|+USB3_NOLPMA +USB3_UXDELAY=500 +USB3_SIZES=64|$NEED"
+  "quick|FAIL:U3-P14|+USB3_NOLPMA +USB3_UXDELAY=500 +FAULT=80 +USB3_SIZES=64"
   "quick|FAIL:U3-K1|+FAULT=1"
   "quick|FAIL:U3-L5|+FAULT=2"
   "quick|FAIL:U3-L1|+FAULT=3"

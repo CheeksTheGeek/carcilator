@@ -12,7 +12,9 @@ fn run(gen2: bool, x2: bool) -> (Link, Checker) {
         let base = if gen2 { Timing::gen2() } else { Timing::default() };
         Timing { x2, rxdetect_quiet: 50, tseq_sets: 40, ..base }
     };
-    let mut l = Link::new(t(), t());
+    let mut host_t = t();
+    host_t.lb_rec_delay = 400;
+    let mut l = Link::new(host_t, t());
     let prog: Vec<LbCmd> = if gen2 { vec![LbCmd::Bdat(400), LbCmd::Exit] } else { vec![LbCmd::Brst, LbCmd::Bdat(500), LbCmd::Berc, LbCmd::Exit] };
     l.host.set_loopback_master_from_recovery(&prog);
     assert!(l.run_until(4_000_000, |l| l.host.loopback().exits > 0 && l.dev.loopback().exits > 0), "gen2 {gen2} x2 {x2}: host {:?} dev {:?}", l.host.st, l.dev.st);

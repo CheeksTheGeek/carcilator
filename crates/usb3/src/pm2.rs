@@ -86,6 +86,11 @@ impl Checker {
         }
     }
 
+    /// `dir` sent LAU and its PM_ENTRY_TIMER (+50 %) has not run out at `t_ps`: it sends nothing, so no keep-alive (`U3-L9`) is due from it.
+    pub(crate) fn pm2_lau_wait(&self, dir: usize, t_ps: u64) -> bool {
+        matches!(self.pm2.lau, Some((d, t0, _)) if d == dir && t_ps <= t0 + PM_ENTRY_PS * if self.cfg.x2 { 2 } else { 1 } * 3 / 2)
+    }
+
     /// LAU of `dir` ended at `t_ps`.
     pub(crate) fn pm2_lau(&mut self, dir: usize, t_ps: u64, k: UxK) {
         self.pm2.lau = Some((dir, t_ps, k));

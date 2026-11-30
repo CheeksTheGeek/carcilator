@@ -300,6 +300,8 @@ pub struct Timing {
     pub lb_wait_slave: bool,
     /// Loopback slave: stay in Polling.Idle this many ticks longer before entering Loopback (a slave that is late: the race the entry handshake covers).
     pub lb_slave_late: u64,
+    /// A master directed to enter Loopback from Recovery (`Mac::set_loopback_master_from_recovery`) goes to Recovery this long after it entered U0.
+    pub lb_rec_delay: u64,
     pub skp_interval: u32,
     /// SuperSpeedPlus Gen 2x1 operation (128b/132b, 4-bit sequence numbers, Type 1 / Type 2 credits).
     pub gen2: bool,
@@ -363,6 +365,7 @@ impl Timing {
             u2_exit_burst: us2(81),
             lb_wait_slave: true,
             lb_slave_late: 0,
+            lb_rec_delay: 0,
             skp_interval: 640,
             gen2: true,
             tick_ps: G2_TICK_PS,
@@ -423,6 +426,7 @@ impl Default for Timing {
             u2_exit_burst: 40_500,
             lb_wait_slave: true,
             lb_slave_late: 0,
+            lb_rec_delay: 0,
             skp_interval: 354,
             gen2: false,
             tick_ps: TICK_PS,
@@ -2213,7 +2217,8 @@ impl Mac {
             // a TS2 whose identifier symbols are TS1's D10.2
             self.send_ts(false, self.tx_linkfn);
         } else {
-            let lf = self.tx_linkfn | if two && self.disable_scrambling { 8 } else { 0 };
+            let lb = two && self.lb.master_req && (self.cfg.gen2 || !self.x2_on);
+            let lf = self.tx_linkfn | if two && self.disable_scrambling { 8 } else { 0 } | if lb { 4 } else { 0 };
             self.send_ts(two, lf);
         }
         if self.first_seen {
@@ -2262,8 +2267,8 @@ impl Mac {
                 self.replay_pre_u0();
                 return true;
             }
-            if !from_rec && (self.cfg.gen2 || !self.x2_on) && lf & 1 == 0 {
-                // Polling.Idle exits to Loopback: as the master when directed, as the slave when the partner's TS2 had the Loopback bit (7.5.4.10.2)
+            if (self.cfg.gen2 || !self.x2_on) && lf & 1 == 0 {
+                // Polling.Idle and Recovery.Idle (7.5.10.5.2) exit to Loopback: as the master when directed, as the slave when the partner's TS2 had the Loopback bit (7.5.4.10.2)
                 if self.lb.master_req {
                     self.lb_enter(true);
                     return true;
@@ -2394,6 +2399,12 @@ impl Mac {
     // ---------------- U0 ----------------
     fn run_u0(&mut self) -> Item {
         if self.tx.is_empty() {
+            if self.lb.rec_program.is_some() && self.now - self.t_st >= self.cfg.lb_rec_delay {
+                // directed to be the loopback master from Recovery (7.5.10.5.2): Recovery, with the Loopback bit in the TS2 of Recovery.Configuration
+                self.lb.master_req = true;
+                self.lb.program = self.lb.rec_program.take().unwrap_or_default();
+                self.want_recovery = Some("directed (Loopback)");
+            }
             if let Some(w) = self.want_recovery.take() {
                 self.recovery(w);
                 return Item::Idle;

@@ -2790,7 +2790,9 @@ impl Checker {
         self.now = t;
         for dir in 0..2 {
             if self.d[dir].phase == Ph::Active {
-                if t > self.d[dir].last_act + self.k(7500) {
+                // a LAU sender sends nothing more until its PM_ENTRY_TIMER (8 us, 16 us in x2 operation, +50 %) ran out (7.2.4.2.3): no keep-alive is due
+                let lau_wait = self.pm2_lau_wait(dir, ps_of(t, self.tick_ps()));
+                if t > self.d[dir].last_act + self.k(7500) && !lau_wait {
                     let la = self.d[dir].last_act;
                     self.flag(Rule::LinkAlive, t, format!("no link command or packet from the {} port for {} us", ["downstream", "upstream"][dir], (t - la) / 500));
                     self.d[dir].last_act = t;

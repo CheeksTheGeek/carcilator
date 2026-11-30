@@ -62,6 +62,8 @@ type; the checker's descrambler then loses the symbol count and `C2 / C4 / F1 / 
 
 Not modelled: see `docs/ref/usb3/README.md` section 9 (x2 lanes, Loopback, Compliance, hubs).
 
+Later additions (`docs/ref/usb3/README.md` 7.20 .. 7.24). RTL faults: `78` the device sends nothing in Recovery after a host-initiated Ux exit (`U3-P13`, with the host's `+USB3_NOUXTIMER +USB3_UXEXIT=400`, `dpm`), `79` the device keeps scrambling although the host's TS2 had Disable Scrambling (`U3-G10`, with `+USB3_NOSCR`, `g2` / `x22`), `80` the LAU sender answers an exit LFPS before its PM_ENTRY_TIMER (`U3-P14`, with `+USB3_NOLPMA`, `quick`). Host plusargs: `+USB3_NOLPMA`, `+USB3_UXDELAY=ticks` (the host's delay in the low power state, default 5000), `+USB3_U3FAULT=1|2` (`2`: `U3-P15`), `+USB3_NOUXTIMER`, `+USB3_UXEXIT=us`, `+USB3_HOSTPOL=m` (PASS with counter `hpol`), `+USB3_NOSCR` (PASS counter `scr_off`), `+USB3_LOOPREC` (the loopback runs enter Loopback from Recovery), `+USB3_PHYFAULT=5` (`U3-Q1`, `g2comp`).
+
 ## Configurations added since (see `docs/ref/usb3/README.md` 7.8 .. 7.10)
 
 | Config | What | Parameters (`-G`) |

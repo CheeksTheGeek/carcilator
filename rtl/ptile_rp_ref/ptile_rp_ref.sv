@@ -16,6 +16,8 @@
 //     model, the message-signalled interrupt is a memory write to the programmed address; it checks the written-back data, the data in the device's RAM and
 //     the status;
 //  5. writes TEST_DONE (errors [15:0], checks [31:16]): the shell prints the verdict.
+// R-tile steps (parameters AER, HP): the device's error messages and INTx and the hot plug inputs through the Root Port's AER / Slot registers and irq_status_o; faults 45 (a hot plug event never
+// serviced: RT-HP-01), 46 (an AER root error never serviced: RT-AE-01).
 // Faults (+PTILE_FAULT=<n>, +PTILE_FAULT_PORT=<port>): 4 a write above Max Payload Size (PT-ID-03), 5 a tag reused while outstanding (PT-ID-02),
 // 40 a non-zero requester ID field (PT-RP-01), 41 a configuration request for the wrong bus (PT-RP-02), 42 a memory write outside the Memory Base / Limit window (PT-RP-03).
 `timescale 1ps/1ps
@@ -24,6 +26,8 @@ module ptile_rp_ref #(
   parameter integer SDW = 4,                 // data DWs per segment: 4 (the x4 core's 128-bit bus), 8
   parameter integer PORTID = 0,
   parameter integer TLCFG = 1,               // 1: the tl_cfg_* bus reports the Max Payload Size and bus master enable (P-tile Tbl 74); 0: no such bus (the R-tile: rtl/rtile_rp_ref)
+  parameter integer AER = 0,                 // 1: the Root Port's AER / legacy interrupt steps (R-tile: errors and INTx from the device, Root Error Status, irq_status_o)
+  parameter integer HP = 0,                  // 1: the hot plug steps (R-tile `sys_*` inputs, Slot Status, irq_status_o); needs the shell's hot plug interface
   parameter integer RID = -1                 // >= 0: the requester ID every completion the root port receives must carry (the R-tile IP's 00:0<port>.0 translation, 8 * port)
 ) (
   input  wire clk,
@@ -56,7 +60,10 @@ module ptile_rp_ref #(
   output reg  [7:0]  hip_writedata,
   input  wire [7:0]  hip_readdata,
   input  wire        hip_readdatavalid,
-  input  wire        hip_waitrequest
+  input  wire        hip_waitrequest,
+  // R-tile: irq_status_o and the hot plug inputs of the IP (unconnected on the P-tile)
+  input  wire        irq_status = 1'b0,
+  output reg         sys_atten, sys_pwrfault, sys_cmdcpl, sys_predet, sys_mrl, sys_emi
 );
   localparam integer SW = SDW * 32;
   localparam [63:0] BAR = 64'h8000_0000 + (PORTID << 20);
@@ -317,11 +324,34 @@ module ptile_rp_ref #(
     end
   endtask
 
+  // wait until irq_status_o is `want` (at most 20000 cycles)
+  task automatic wait_irq(input want, input [1023:0] what);
+    integer to;
+    begin
+      to = 0;
+      while (irq_status !== want && to < 20000) begin @(posedge clk); to = to + 1; end
+      chk(irq_status === want, what);
+    end
+  endtask
+  task automatic pulse(input integer which);
+    begin
+      case (which)
+        0: sys_atten = 1'b1;
+        1: sys_pwrfault = 1'b1;
+        default: sys_cmdcpl = 1'b1;
+      endcase
+      wait_clk(4);
+      sys_atten = 1'b0; sys_pwrfault = 1'b0; sys_cmdcpl = 1'b0;
+      wait_clk(4);
+    end
+  endtask
+
   integer i, n, dma_len, rounds, nrd;
   reg [31:0] v;
   reg [7:0] b8;
   integer msi0;
   initial begin
+    sys_atten = 1'b0; sys_pwrfault = 1'b0; sys_cmdcpl = 1'b0; sys_predet = 1'b0; sys_mrl = 1'b0; sys_emi = 1'b0;
     hip_read = 1'b0; hip_write = 1'b0; hip_address = 21'h0; hip_writedata = 8'h0; rd_n = 0; rd_done = 1'b0;
     wait (!rst);
     wait_clk(40);
@@ -396,6 +426,82 @@ module ptile_rp_ref #(
       chk(rdbuf[0][1:0] == 2'b01, "device STATUS: done, no error");
     end
     if (RID >= 0) chk(rid_bad == 0, "every completion carries the requester ID the IP gave this port");
+    // ---- 4a. Advanced Error Reporting: error messages and the legacy interrupt of the device (R-tile Root Port)
+    if (AER != 0) begin
+      rc_read(12'h100, b8); chk(b8 == 8'h01, "AER capability ID 0001h at 0x100");
+      rc_read(12'h102, b8); chk(b8[3:0] == 4'h2, "AER capability version 2");
+      chk(irq_status === 1'b0, "irq_status_o is low before any error or interrupt");
+      // the error is logged whatever the Root Error Command says; the interrupt needs its enable
+      rc_write(12'h12c, 8'h00);
+      bar_write(16'hF02C, 32'h1);                      // the device sends ERR_COR
+      wait_clk(3000);
+      rc_read(12'h130, b8); chk(b8 == 8'h01, "Root Error Status: ERR_COR Received");
+      chk(irq_status === 1'b0, "no interrupt while the Root Error Command is disabled");
+      rc_write(12'h12c, 8'h07);                        // Correctable, Non-Fatal, Fatal Error Reporting Enable
+      wait_irq(1'b1, "irq_status_o rises with ERR_COR and its Root Error Command enable");
+      rc_read(12'h134, b8); chk(b8 == 8'h00, "Error Source ID (ERR_COR): device number and function");
+      rc_read(12'h135, b8); chk(b8 == 8'h01, "Error Source ID (ERR_COR): the device's bus number");
+      rc_read(12'h6a, b8); chk(b8[0] == 1'b1, "Device Status: Correctable Error Detected");
+      if (FAULT != 46) begin rc_write(12'h130, 8'h01); wait_irq(1'b0, "irq_status_o falls when Root Error Status is cleared"); end
+      else wait_clk(8000);                                  // FAULT 46: the error is never serviced (RT-AE-01)
+      bar_write(16'hF02C, 32'h2);                      // ERR_NONFATAL
+      wait_irq(1'b1, "irq_status_o rises with ERR_NONFATAL");
+      rc_read(12'h130, b8); chk(b8 == 8'h24, "Root Error Status: ERR_FATAL/NONFATAL Received and Non-Fatal Error Messages Received");
+      rc_write(12'h130, 8'h24); wait_irq(1'b0, "irq_status_o falls after ERR_NONFATAL is cleared");
+      bar_write(16'hF02C, 32'h3);                      // ERR_FATAL
+      wait_irq(1'b1, "irq_status_o rises with ERR_FATAL");
+      rc_read(12'h130, b8); chk(b8 == 8'h54, "Root Error Status: Received, First Uncorrectable Fatal, Fatal Error Messages Received");
+      rc_read(12'h136, b8); chk(b8 == 8'h00, "Error Source ID (ERR_FATAL / NONFATAL): device and function");
+      rc_read(12'h137, b8); chk(b8 == 8'h01, "Error Source ID (ERR_FATAL / NONFATAL): the device's bus number");
+      rc_write(12'h130, 8'h54); wait_irq(1'b0, "irq_status_o falls after ERR_FATAL is cleared");
+      rc_read(12'h6a, b8); chk(b8[2:0] == 3'b111, "Device Status: correctable, non-fatal and fatal error detected");
+      rc_write(12'h6a, 8'h07); rc_read(12'h6a, b8); chk(b8[2:0] == 3'b000, "Device Status error bits are write-1-to-clear");
+      // the device's legacy interrupt: Assert_INTA / Deassert_INTA
+      bar_write(16'hF030, 32'h1); wait_irq(1'b1, "irq_status_o rises with the device's Assert_INTA");
+      bar_write(16'hF030, 32'h0); wait_irq(1'b0, "irq_status_o falls with Deassert_INTA");
+    end
+    // ---- 4b. hot plug: the sys_* inputs set Slot Status events, the interrupt follows Slot Control
+    if (HP != 0) begin
+      rc_read(12'h63, b8); chk(b8[0] == 1'b1, "PCI Express Capabilities: Slot Implemented");
+      rc_read(12'h74, b8); chk(b8 == 8'h45, "Slot Capabilities: attention button, MRL sensor and hot-plug capable");
+      rc_read(12'h6e, b8); chk(b8[4] == 1'b1, "Link Capabilities: Data Link Layer Link Active Reporting Capable");
+      rc_write(12'h7a, 8'h1f); rc_write(12'h7b, 8'h01);   // the events of the past (the data link layer came up) are cleared
+      rc_write(12'h78, 8'h3f); rc_write(12'h79, 8'h10);   // Slot Control: five event enables and the Hot-Plug Interrupt Enable, DLL State Changed Enable
+      wait_clk(40);
+      chk(irq_status === 1'b0, "irq_status_o low with no hot plug event pending");
+      pulse(0);                                           // attention button
+      wait_irq(1'b1, "irq_status_o rises with the attention button");
+      rc_read(12'h7a, b8); chk(b8[0] == 1'b1, "Slot Status: Attention Button Pressed");
+      if (FAULT != 45) begin rc_write(12'h7a, 8'h01); wait_irq(1'b0, "irq_status_o falls when Slot Status is cleared"); end
+      else wait_clk(8000);                                // FAULT 45: the event is never serviced (RT-HP-01)
+      pulse(1);                                           // power fault
+      wait_irq(1'b1, "irq_status_o rises with the power fault");
+      rc_read(12'h7a, b8); chk(b8[1] == 1'b1, "Slot Status: Power Fault Detected");
+      rc_write(12'h7a, 8'h02); wait_irq(1'b0, "irq_status_o falls after the power fault is cleared");
+      pulse(2);                                           // command completed
+      wait_irq(1'b1, "irq_status_o rises with the command completed interrupt");
+      rc_read(12'h7a, b8); chk(b8[4] == 1'b1, "Slot Status: Command Completed");
+      rc_write(12'h7a, 8'h10); wait_irq(1'b0, "irq_status_o falls after Command Completed is cleared");
+      sys_predet = 1'b1;                                  // a card is inserted
+      wait_irq(1'b1, "irq_status_o rises with the presence change");
+      rc_read(12'h7a, b8); chk(b8 == 8'h48, "Slot Status: Presence Detect Changed and Presence Detect State");
+      rc_write(12'h7a, 8'h08); wait_irq(1'b0, "irq_status_o falls after Presence Detect Changed is cleared");
+      rc_read(12'h7a, b8); chk(b8 == 8'h40, "Presence Detect State stays (a state, not an event)");
+      sys_mrl = 1'b1;                                     // the MRL opens
+      wait_irq(1'b1, "irq_status_o rises with the MRL sensor change");
+      rc_read(12'h7a, b8); chk(b8 == 8'h64, "Slot Status: MRL Sensor Changed, MRL Sensor State, Presence Detect State");
+      rc_write(12'h7a, 8'h04); wait_irq(1'b0, "irq_status_o falls after MRL Sensor Changed is cleared");
+      sys_emi = 1'b1; wait_clk(100);
+      rc_read(12'h7a, b8); chk(b8 == 8'he0, "Electromechanical Interlock Status follows the input");
+      chk(irq_status === 1'b0, "the interlock state raises no interrupt");
+      // events with the Hot-Plug Interrupt Enable cleared are logged without an interrupt
+      rc_write(12'h78, 8'h1f); pulse(0); wait_clk(200);
+      rc_read(12'h7a, b8); chk(b8[0] == 1'b1, "Attention Button Pressed is logged with the interrupt disabled");
+      chk(irq_status === 1'b0, "irq_status_o stays low without the Hot-Plug Interrupt Enable");
+      rc_write(12'h7a, 8'h01);
+      sys_predet = 1'b0; sys_mrl = 1'b0; sys_emi = 1'b0; wait_clk(100);
+      rc_write(12'h7a, 8'h0c);
+    end
     // ---- 5. verdict
     bar_write(16'hF024, ((checks + 1) << 16) | errors);
     wait_clk(100000);

@@ -127,7 +127,7 @@ The user's logic is the root port, the model is the device behind it. The port s
 `app_int_i`, `app_int_ready_o`, `msi_pnd_*`, all `flr_*`, the CII and the VF error flags (a Root Port has one PF, no SR-IOV: 3.2.1, Tbl 15); **present** (RP only):
 `irq_status_o`, `apps_pm_xmt_turnoff_i`, `app_init_rst_i` (below). The Hard IP reconfiguration interface is always enabled in Root Port mode and is how the application
 reaches the Root Port's own configuration space (4.3.5; `hip_reconfig_write_i` / `_writedata_i` are read). The requester / completer ID field of `tx_st<N>_hdr_i[95:80]` is 0 and the IP
-translates it to the port's B:D.F (00:00.0 .. 00:03.0, 4.3.1.4). Hot plug (`sys_*`, 4.3.3, optional) is not generated (gap). Rules RT-RP-01..03, RT-RC-04.
+translates it to the port's B:D.F (00:00.0 .. 00:03.0, 4.3.1.4). Hot plug (`sys_*`, 4.3.3 Tbl 64, `hot_plug_enabled`) is generated: the Slot Status events, the interrupt on `irq_status_o`; `irq_status_o` is driven (hot plug, AER root errors, legacy interrupts of the device). Rules RT-RP-01..03, RT-RC-04, RT-HP-01, RT-AE-01.
 
 | port | dir | width | source | note |
 |---|---|---|---|---|
@@ -161,6 +161,12 @@ The Configuration Intercept Interface (`cii_enabled`) is generated; the others a
 
 | port | dir | width | source | generated |
 |---|---|---|---|---|
+| `p0_sys_atten_button_pressed_i` | input | 1 | 683501 v26.1.1 4.3.3 Tbl 64 | with `hot_plug_enabled` (Root Port) |
+| `p0_sys_pwr_fault_det_i` | input | 1 | 683501 v26.1.1 4.3.3 Tbl 64 | with `hot_plug_enabled` (Root Port) |
+| `p0_sys_cmd_cpled_int_i` | input | 1 | 683501 v26.1.1 4.3.3 Tbl 64 | with `hot_plug_enabled` (Root Port) |
+| `p0_sys_pre_det_state_i` | input | 1 | 683501 v26.1.1 4.3.3 Tbl 64 | with `hot_plug_enabled` (Root Port) |
+| `p0_sys_mrl_sensor_state_i` | input | 1 | 683501 v26.1.1 4.3.3 Tbl 64 | with `hot_plug_enabled` (Root Port) |
+| `p0_sys_eml_interlock_engaged_i` | input | 1 | 683501 v26.1.1 4.3.3 Tbl 64 | with `hot_plug_enabled` (Root Port) |
 | `p0_cii_req_o` | output | 1 | 683501 v26.1.1 4.3.8 Tbl 72 | with `cii_enabled` |
 | `p0_cii_hdr_poisoned_o` | output | 1 | 683501 v26.1.1 4.3.8 Tbl 72 | with `cii_enabled` |
 | `p0_cii_hdr_first_be_o` | output | 4 | 683501 v26.1.1 4.3.8 Tbl 72 | with `cii_enabled` |

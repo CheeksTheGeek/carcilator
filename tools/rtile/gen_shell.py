@@ -41,7 +41,8 @@ CII_OUT = ['p0_cii_req_o', 'p0_cii_hdr_poisoned_o', 'p0_cii_hdr_first_be_o', 'p0
 # Root Port mode (guide Tbl 2: EP / RP / BP): the EP-only ports are absent (P.EP_ONLY), the Hard IP reconfiguration interface's write side is read (the application programs the
 # Root Port's own configuration space through it), `irq_status_o` is tied 0 (the device behind the Root Port never raises a legacy interrupt), the RP-only inputs are not read
 CORE_IN_RP = [n for n in CORE_IN_T if n not in P.EP_ONLY] + ['p0_hip_reconfig_write_i', 'p0_hip_reconfig_writedata_i']
-CORE_OUT_RP = [n for n in CORE_OUT_T if n not in P.EP_ONLY]
+CORE_OUT_RP = [n for n in CORE_OUT_T if n not in P.EP_ONLY] + ['p0_irq_status_o']
+HP_IN = ['p0_sys_atten_button_pressed_i', 'p0_sys_pwr_fault_det_i', 'p0_sys_cmd_cpled_int_i', 'p0_sys_pre_det_state_i', 'p0_sys_mrl_sensor_state_i', 'p0_sys_eml_interlock_engaged_i']
 SV_OUT = {'coreclkout_hip': 'free-running at coreclkout_mhz', 'slow_clk': 'coreclkout_hip / 2', 'pin_perst_n_o': 'the pin_perst_n input, passed through'}
 TIED = {
     'tx_p_out': 'the link is inside the core (two engines exchanging lanes in Rust)', 'tx_n_out': 'the link is inside the core',
@@ -53,7 +54,6 @@ UNREAD = {
     'p0_hip_reconfig_write_i': 'writes through the reconfiguration interface are accepted and ignored', 'p0_hip_reconfig_writedata_i': '-',
 }
 TIED_RP = dict(TIED)
-TIED_RP['p0_irq_status_o'] = 'the device behind the Root Port never raises a legacy interrupt'
 UNREAD_RP = {n: v for n, v in UNREAD.items() if n not in ('p0_hip_reconfig_write_i', 'p0_hip_reconfig_writedata_i') and n not in P.EP_ONLY}
 UNREAD_RP['p0_apps_pm_xmt_turnoff_i'] = 'PME_Turn_Off is not modelled'
 UNREAD_RP['p0_app_init_rst_i'] = 'hot reset by the application is not modelled'
@@ -99,6 +99,8 @@ def params(c, port=0):
     p['RT_MODE'] = {'x8': 0, 'x16': 1, 'x16w': 2, 'x4': 3, 'x8w': 4, 'x4w': 5}[cls]
     if is_rp(c):
         p['RP'] = 1
+        if GP.truthy(c.get('hot_plug_enabled', 'false')):
+            p['HOT_PLUG'] = 1
         if is_sriov(p) or is_cii(p) or p.get('FUNCS', 1) > 1:
             raise SystemExit('gen_shell: rtile_port_mode root_port: a Root Port has one PF, no SR-IOV and no CII (guide 3.2.1, Tbl 15, Tbl 72)')
     if is_sriov(p) and port >= 2:
@@ -128,7 +130,8 @@ def generate(cfg_path, out_path):
     sriov = any(is_sriov(p) for p in plist)
     cii = any(is_cii(p) for p in plist)
     rp = is_rp(c)
-    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp)]
+    hp = rp and plist[0].get('HOT_PLUG', 0) != 0
+    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp)]
     width = {n: w for n, _, w in rows}
     dirs = {n: d for n, d, _ in rows}
     tied, unread = (dict(TIED_RP), dict(UNREAD_RP)) if rp else (dict(TIED), dict(UNREAD))
@@ -137,7 +140,7 @@ def generate(cfg_path, out_path):
             (tied if r['dir'] == 'output' else unread)[r['name']] = 'VF error flag interface: not modelled'
     core_in_k, core_out_k = [], []
     for k, cls in enumerate(P.BIF[mode]):
-        ins = [pk(n, k) for t in (CORE_IN_RP if rp else CORE_IN_T) + (CII_IN if cii else []) for n in P.seg_names(t, cls)]
+        ins = [pk(n, k) for t in (CORE_IN_RP if rp else CORE_IN_T) + (CII_IN if cii else []) + (HP_IN if hp else []) for n in P.seg_names(t, cls)]
         outs = [pk(n, k) for t in (CORE_OUT_RP if rp else CORE_OUT_T) + (CII_OUT if cii else []) for n in P.seg_names(t, cls)]
         core_in_k.append(ins)
         core_out_k.append(outs)

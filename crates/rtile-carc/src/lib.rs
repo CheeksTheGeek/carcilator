@@ -90,6 +90,9 @@ struct Ports {
     rc_read: usize,
     /// `hip_reconfig_write_i` / `hip_reconfig_writedata_i` (read by a Root Port).
     rc_write: Option<(usize, usize)>,
+    /// Root Port: `irq_status_o`, and the hot plug inputs (atten button, power fault, command completed, presence, MRL, interlock) when the interface is generated.
+    irq_status: Option<usize>,
+    hp: Option<[usize; 6]>,
     rc_data: usize,
     rc_valid: usize,
     rc_wait: usize,
@@ -250,6 +253,9 @@ impl RtileCore {
             io.set_output(e.flr_rcvd_pf_num, u64::from(o.flr_rcvd_pf_num));
             io.set_output(e.flr_rcvd_vf_num, u64::from(o.flr_rcvd_vf_num));
         }
+        if let Some(i) = p.irq_status {
+            io.set_output(i, u64::from(o.irq_status));
+        }
         io.set_output(p.rc_data, u64::from(o.rc_data));
         io.set_output(p.rc_valid, u64::from(o.rc_valid));
         io.set_output(p.rc_wait, u64::from(o.rc_wait));
@@ -302,6 +308,8 @@ impl Foreign for RtileCore {
         cfg.cii_halt_limit = pa("RTILE_CII_HALT_LIMIT=").map(|v| v.parse::<u64>().unwrap_or_else(|_| panic!("rtile: {}: +RTILE_CII_HALT_LIMIT={v}: not an integer", init.instance)));
         let cfg_cii = init.param_int("CII").unwrap_or(0) != 0;
         cfg.cii = cfg_cii;
+        let cfg_hp = rp && init.param_int("HOT_PLUG").unwrap_or(0) != 0;
+        cfg.hot_plug = cfg_hp;
         if let Some(v) = pa("RTILE_TX_STALL=") {
             let (a, b) = v.split_once(',').unwrap_or_else(|| panic!("rtile: {}: +RTILE_TX_STALL={v}: want <period>,<low>", init.instance));
             cfg.tx_stall = (a.parse().expect("period"), b.parse().expect("low"));
@@ -383,6 +391,10 @@ impl Foreign for RtileCore {
             rc_data: o("hip_reconfig_readdata_o"),
             rc_valid: o("hip_reconfig_readdatavalid_o"),
             rc_wait: o("hip_reconfig_waitrequest_o"),
+            irq_status: rp.then(|| o("irq_status_o")),
+            hp: cfg_hp.then(|| {
+                [ip("sys_atten_button_pressed_i"), ip("sys_pwr_fault_det_i"), ip("sys_cmd_cpled_int_i"), ip("sys_pre_det_state_i"), ip("sys_mrl_sensor_state_i"), ip("sys_eml_interlock_engaged_i")]
+            }),
             link_up: o("link_up_o"),
             dl_up: o("dl_up_o"),
             ltssm: o("ltssm_state_delay_o"),
@@ -452,6 +464,10 @@ impl Foreign for RtileCore {
             rc_addr: io.input_u64(p.rc_addr) as u32,
             rc_write: p.rc_write.is_some_and(|(w, _)| io.input_u64(w) & 1 != 0),
             rc_wdata: p.rc_write.map_or(0, |(_, d)| io.input_u64(d) as u8),
+            hp: p.hp.map_or_else(Default::default, |h| {
+                let b = |k: usize| io.input_u64(h[k]) & 1 != 0;
+                ptile_carc::rp::HotIn { atten: b(0), pwr_fault: b(1), cmd_cpled: b(2), pre_det: b(3), mrl: b(4), emi: b(5) }
+            }),
             x_tx_ctl,
         };
         let out = self.shell.tick(&inp);

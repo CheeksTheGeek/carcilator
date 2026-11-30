@@ -58,6 +58,10 @@ FAULTS = {
     'port2-st1-start-4x4w': (29, 'RT-FR-11', '+RTILE_FAULT_PORT=2', 'dma_e2e', 'mp4x4w', 2, 'RTILE_FAULT'),
     # Root Port mode (rtl/rtile_rp_ref around rtl/ptile_rp_ref; rp8 / rp16w = samples/rtile_x8_rp.json / rtile_x16w_rp.json, mprp4x4 = samples/rtile_4x4_rp.json, four Root Ports): the
     # root port's own faults (+PTILE_FAULT) and the interface's (+RTILE_FAULT); no host program (the verdict is the device's), a fault of port <n> ends in the checker of port <n>
+    # Root Port: hot plug and AER events that are never serviced (the checker's watchdog on irq_status_o), a TX TLP without credits (the finite TX credits of the Root Port IP)
+    'rp-hotplug-not-serviced': (45, 'RT-HP-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
+    'rp-aer-not-serviced': (46, 'RT-AE-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
+    'rp-tx-without-credits': (28, 'RT-CR-10', '', 'rp', 'rp8', 0, 'RTILE_FAULT'),
     'rp-id-field-nonzero': (40, 'RT-RP-01', '+PTILE_FAULT_PORT=1', 'rp', 'mprp4x4', 1, 'PTILE_FAULT'),
     'rp-config-wrong-bus': (41, 'RT-RP-02', '+PTILE_FAULT_PORT=0', 'rp', 'mprp4x4', 0, 'PTILE_FAULT'),
     'rp-memory-outside-window': (42, 'RT-RP-03', '+PTILE_FAULT_PORT=2', 'rp', 'mprp4x4', 2, 'PTILE_FAULT'),

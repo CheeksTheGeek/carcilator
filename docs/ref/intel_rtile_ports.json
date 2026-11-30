@@ -500,6 +500,54 @@
     "flag": "rp"
    },
    {
+    "name": "p0_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
     "name": "p0_msi_pnd_func_i",
     "dir": "input",
     "width": 3,
@@ -1596,6 +1644,54 @@
     "group": "irq",
     "src": "683501 v26.1.1 4.3.4.1 Tbl 65",
     "flag": "rp"
+   },
+   {
+    "name": "p0_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
    },
    {
     "name": "p0_msi_pnd_func_i",
@@ -3072,6 +3168,54 @@
     "flag": "rp"
    },
    {
+    "name": "p0_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
     "name": "p0_msi_pnd_func_i",
     "dir": "input",
     "width": 3,
@@ -4154,6 +4298,54 @@
     "flag": "rp"
    },
    {
+    "name": "p0_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
     "name": "p0_msi_pnd_func_i",
     "dir": "input",
     "width": 3,
@@ -4968,6 +5160,54 @@
     "group": "irq",
     "src": "683501 v26.1.1 4.3.4.1 Tbl 65",
     "flag": "rp"
+   },
+   {
+    "name": "p1_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
    },
    {
     "name": "p1_msi_pnd_func_i",
@@ -5860,6 +6100,54 @@
     "flag": "rp"
    },
    {
+    "name": "p0_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
     "name": "p0_msi_pnd_func_i",
     "dir": "input",
     "width": 3,
@@ -6676,6 +6964,54 @@
     "flag": "rp"
    },
    {
+    "name": "p1_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
     "name": "p1_msi_pnd_func_i",
     "dir": "input",
     "width": 3,
@@ -7444,6 +7780,54 @@
     "flag": "rp"
    },
    {
+    "name": "p2_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p2_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p2_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p2_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p2_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p2_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
     "name": "p2_msi_pnd_func_i",
     "dir": "input",
     "width": 3,
@@ -8210,6 +8594,54 @@
     "group": "irq",
     "src": "683501 v26.1.1 4.3.4.1 Tbl 65",
     "flag": "rp"
+   },
+   {
+    "name": "p3_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p3_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p3_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p3_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p3_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p3_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
    },
    {
     "name": "p3_msi_pnd_func_i",
@@ -9270,6 +9702,54 @@
     "flag": "rp"
    },
    {
+    "name": "p0_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
     "name": "p0_msi_pnd_func_i",
     "dir": "input",
     "width": 3,
@@ -10300,6 +10780,54 @@
     "group": "irq",
     "src": "683501 v26.1.1 4.3.4.1 Tbl 65",
     "flag": "rp"
+   },
+   {
+    "name": "p1_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
    },
    {
     "name": "p1_msi_pnd_func_i",
@@ -11408,6 +11936,54 @@
     "flag": "rp"
    },
    {
+    "name": "p0_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p0_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
     "name": "p0_msi_pnd_func_i",
     "dir": "input",
     "width": 3,
@@ -12440,6 +13016,54 @@
     "flag": "rp"
    },
    {
+    "name": "p1_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p1_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
     "name": "p1_msi_pnd_func_i",
     "dir": "input",
     "width": 3,
@@ -13424,6 +14048,54 @@
     "flag": "rp"
    },
    {
+    "name": "p2_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p2_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p2_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p2_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p2_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p2_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
     "name": "p2_msi_pnd_func_i",
     "dir": "input",
     "width": 3,
@@ -14406,6 +15078,54 @@
     "group": "irq",
     "src": "683501 v26.1.1 4.3.4.1 Tbl 65",
     "flag": "rp"
+   },
+   {
+    "name": "p3_sys_atten_button_pressed_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p3_sys_pwr_fault_det_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p3_sys_cmd_cpled_int_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p3_sys_pre_det_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p3_sys_mrl_sensor_state_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
+   },
+   {
+    "name": "p3_sys_eml_interlock_engaged_i",
+    "dir": "input",
+    "width": 1,
+    "group": "hotplug",
+    "src": "683501 v26.1.1 4.3.3 Tbl 64",
+    "flag": "hp"
    },
    {
     "name": "p3_msi_pnd_func_i",

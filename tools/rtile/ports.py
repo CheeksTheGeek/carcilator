@@ -105,6 +105,11 @@ S = f'{G} 4.3.4.1 Tbl 65'
 row('p0_app_int_i', 'input', 8, 'irq', S, '', 'slow_clk; legacy INTx per PF; hold until app_int_ready_o')
 row('p0_app_int_ready_o', 'output', 8, 'irq', S, '', 'slow_clk; one bit per PF')
 row('p0_irq_status_o', 'output', 1, 'irq', S, 'rp', 'slow_clk; RP only: legacy interrupts the Root Port receives (the source is logged in the Root Port Interrupt Status registers)')
+S = f'{G} 4.3.3 Tbl 64'
+for n, note in (('sys_atten_button_pressed_i', 'Attention Button Pressed: sets the Slot Status bit'), ('sys_pwr_fault_det_i', 'Power Fault Detected'),
+                ('sys_cmd_cpled_int_i', 'Command Completed Interrupt'), ('sys_pre_det_state_i', 'card present (1) / slot empty (0)'),
+                ('sys_mrl_sensor_state_i', 'MRL sensor: 0 closed, 1 open'), ('sys_eml_interlock_engaged_i', 'electromechanical interlock engaged')):
+    row('p0_' + n, 'input', 1, 'hotplug', S, 'hp', 'RP only, optional (`hot_plug_enabled`); ' + note)
 S = f'{G} 4.3.4.2 Tbl 66'
 row('p0_msi_pnd_func_i', 'input', 3, 'irq', S, '', 'slow_clk; Ports 0 and 1 only (EP / BP)')
 row('p0_msi_pnd_addr_i', 'input', 2, 'irq', S)
@@ -186,7 +191,7 @@ def _width(r, name, cls, mode):
     return r['w']
 
 
-def ports(mode, sriov=False, include_opt=False, cii=False, rp=False):
+def ports(mode, sriov=False, include_opt=False, cii=False, rp=False, hp=False):
     """[(name, dir, width, row)] for `mode`: the shared ports (clocks, reference clocks, PERST, serial lanes, VF error `user_*` inputs) first, then every port's own
     group `p<k>_...` (segment numbers expanded). The VF error flag interface (flag `sr`) only with `sriov` (its `p0_` set on Port 0 only), the CII (flag `cii`)
     with `cii`; optional-interface rows only with include_opt. `rp`: Root Port mode: the EP-only rows, the CII and the VF error flags are absent, the `rp` rows present."""
@@ -204,6 +209,8 @@ def ports(mode, sriov=False, include_opt=False, cii=False, rp=False):
             return include_opt
         if f == 'cii':
             return cii or include_opt
+        if f == 'hp':
+            return (rp and hp) or include_opt
         if f == 'sr':
             return (sriov or include_opt) and (k == 0 or not r['name'].startswith('p0_'))
         return True
@@ -243,7 +250,7 @@ def gen_ports_md():
          '| port | dir | x8 | x16 | x16w | group | source | note |', '|---|---|---|---|---|---|---|---|']
     single = ('x8', 'x16', 'x16w')
     for r in R:
-        if r['flag'] in ('opt', 'cii', 'sr', 'rp'):
+        if r['flag'] in ('opt', 'cii', 'sr', 'rp', 'hp'):
             continue
         w = [r['w'] if r['w'] != 'lanes' else LANES[m] for m in single]
         cnt = [len(seg_names(r['name'], m)) for m in single]
@@ -265,7 +272,7 @@ def gen_ports_md():
           '`app_int_i`, `app_int_ready_o`, `msi_pnd_*`, all `flr_*`, the CII and the VF error flags (a Root Port has one PF, no SR-IOV: 3.2.1, Tbl 15); **present** (RP only):',
           '`irq_status_o`, `apps_pm_xmt_turnoff_i`, `app_init_rst_i` (below). The Hard IP reconfiguration interface is always enabled in Root Port mode and is how the application',
           'reaches the Root Port\'s own configuration space (4.3.5; `hip_reconfig_write_i` / `_writedata_i` are read). The requester / completer ID field of `tx_st<N>_hdr_i[95:80]` is 0 and the IP',
-          'translates it to the port\'s B:D.F (00:00.0 .. 00:03.0, 4.3.1.4). Hot plug (`sys_*`, 4.3.3, optional) is not generated (gap). Rules RT-RP-01..03, RT-RC-04.', '',
+          'translates it to the port\'s B:D.F (00:00.0 .. 00:03.0, 4.3.1.4). Hot plug (`sys_*`, 4.3.3 Tbl 64, `hot_plug_enabled`) is generated: the Slot Status events, the interrupt on `irq_status_o`; `irq_status_o` is driven (hot plug, AER root errors, legacy interrupts of the device). Rules RT-RP-01..03, RT-RC-04, RT-HP-01, RT-AE-01.', '',
           '| port | dir | width | source | note |', '|---|---|---|---|---|']
     for r in R:
         if r['flag'] == 'rp':
@@ -281,8 +288,8 @@ def gen_ports_md():
     L += ['', '## Optional interfaces', '', 'The Configuration Intercept Interface (`cii_enabled`) is generated; the others are documented only (not generated).', '',
           '| port | dir | width | source | generated |', '|---|---|---|---|---|']
     for r in R:
-        if r['flag'] in ('opt', 'cii'):
-            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {'with `cii_enabled`' if r['flag'] == 'cii' else 'no'} |")
+        if r['flag'] in ('opt', 'cii', 'hp'):
+            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {'with `cii_enabled`' if r['flag'] == 'cii' else 'with `hot_plug_enabled` (Root Port)' if r['flag'] == 'hp' else 'no'} |")
     L += ['', ' '.join(f'{len(ports(m))} default ports in {m} mode,' for m in MODES).rstrip(',') + f'; SR-IOV adds {len(ports("x8", True)) - len(ports("x8"))}, the CII {len(ports("x8", False, False, True)) - len(ports("x8"))} per port.', '',
           '## Formats and handshakes (guide 4.3.1)', '',
           '* Per segment: header 128 bits (**DW0 in bits [127:96]** `I`: the guide\'s "PCIe Header format" option, Fig. 27/28, is a bitmap; this is the P-tile layout),',

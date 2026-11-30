@@ -54,6 +54,10 @@ pub const R_IRQ_HI: usize = 7;
 pub const R_IRQ_DATA: usize = 8;
 pub const R_TEST_DONE: usize = 9;
 pub const R_ID: usize = 10;
+/// Writing 1 / 2 / 3 makes the device send ERR_COR / ERR_NONFATAL / ERR_FATAL to the root port (BAR0 + 0xF02C).
+pub const R_ERR: usize = 11;
+/// Writing 1 / 0 asserts / deasserts the device's legacy interrupt INTA with an Assert_INTx / Deassert_INTx message (BAR0 + 0xF030).
+pub const R_INTX: usize = 12;
 /// Read completion boundary of the device's completions of the root port's reads (bytes).
 const RCB: u64 = 64;
 /// `coreclkout_hip` cycles from an accepted `hip_reconfig` access to its data / the end of waitrequest `[I]`.
@@ -109,6 +113,8 @@ pub struct RpDevice {
     pub pio_writes: u64,
     pub irqs: u64,
     pub errors: u64,
+    /// Error messages the device sent (`R_ERR`).
+    pub err_msgs: u64,
     pub done: Option<(u32, u32)>,
     id: u32,
 }
@@ -133,6 +139,7 @@ impl RpDevice {
             pio_writes: 0,
             irqs: 0,
             errors: 0,
+            err_msgs: 0,
             done: None,
             id: 0xd0e5_0000 | u32::from(port),
         };
@@ -168,6 +175,23 @@ impl RpDevice {
                 R_STATUS => self.reg[R_STATUS] &= !(v & 3),
                 R_TEST_DONE => self.done = Some((v & 0xffff, v >> 16)),
                 R_ID => {}
+                R_ERR => {
+                    let code = match v & 3 {
+                        1 => 0x30,
+                        2 => 0x31,
+                        3 => 0x33,
+                        _ => 0,
+                    };
+                    if code != 0 {
+                        // an error message: Fmt 001 (no data), Type 10000 (routed to the Root Complex), the code in DW1 [7:0]
+                        self.out.push_back(Tlp { hdr: vec![0x3000_0000, code, 0, 0], ..Default::default() });
+                        self.err_msgs += 1;
+                    }
+                }
+                R_INTX => {
+                    // Assert_INTA (0x20) / Deassert_INTA (0x24): Type 10100, local, terminate at receiver
+                    self.out.push_back(Tlp { hdr: vec![0x3400_0000, if v & 1 != 0 { 0x20 } else { 0x24 }, 0, 0], ..Default::default() });
+                }
                 _ => self.reg[r] = v,
             }
         } else if let Some(w) = self.ram.get_mut(idx) {
@@ -360,11 +384,54 @@ impl RpDevice {
 pub struct RpCfg {
     b: Vec<u8>,
     rw: Vec<u8>,
+    /// Write-1-to-clear bits (Slot Status events, AER status registers, Root Error Status).
+    w1c: Vec<u8>,
+    slot: bool,
+    hot_prev: [bool; 6],
+    dll_prev: bool,
+    /// Legacy interrupt lines the device asserted (INTA..INTD).
+    intx: u8,
+    /// Error messages received: ERR_COR, ERR_NONFATAL, ERR_FATAL.
+    pub err_rx: [u64; 3],
 }
+
+/// The hot plug inputs (R-tile Tbl 64; the P-tile's `sys_*_chged_i` pulses are derived from the states): attention button, power fault, command completed
+/// (pulses), presence detect, MRL sensor and electromechanical interlock states.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HotIn {
+    pub atten: bool,
+    pub pwr_fault: bool,
+    pub cmd_cpled: bool,
+    pub pre_det: bool,
+    pub mrl: bool,
+    pub emi: bool,
+}
+
+/// Why `irq_status_o` is high.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IrqSrc {
+    pub hot_plug: bool,
+    pub aer: bool,
+    pub intx: bool,
+}
+
+impl IrqSrc {
+    pub fn any(self) -> bool {
+        self.hot_plug || self.aer || self.intx
+    }
+}
+
+/// Slot Status register offset and the bits of the PCI Express capability the hot plug and AER logic use.
+pub const SLOT_CTL: usize = 0x78;
+pub const SLOT_STATUS: usize = 0x7a;
+pub const AER_BASE: usize = 0x100;
+pub const ROOT_ERR_CMD: usize = 0x12c;
+pub const ROOT_ERR_STATUS: usize = 0x130;
+pub const ERR_SRC_ID: usize = 0x134;
 
 impl RpCfg {
     pub fn new(port: u8) -> RpCfg {
-        let mut c = RpCfg { b: vec![0; 4096], rw: vec![0; 4096] };
+        let mut c = RpCfg { b: vec![0; 4096], rw: vec![0; 4096], w1c: vec![0; 4096], slot: false, hot_prev: [false; 6], dll_prev: false, intx: 0, err_rx: [0; 3] };
         let set = |c: &mut RpCfg, off: usize, v: &[u8]| c.b[off..off + v.len()].copy_from_slice(v);
         set(&mut c, 0x00, &[0x72, 0x11, port, 0xe1]); // vendor 0x1172, device 0xe1<port>
         set(&mut c, 0x08, &[0x01, 0x00, 0x04, 0x06]); // revision 1, class 0x060400 PCI-to-PCI bridge
@@ -383,7 +450,136 @@ impl RpCfg {
         ] {
             c.rw[off] = m;
         }
+        // Root Control (system error enables), Slot Control (every enable and indicator bit) are writable; the Slot registers read 0 until `enable_slot`
+        for (off, m) in [(0x7c, 0x1fu8), (SLOT_CTL, 0xff), (SLOT_CTL + 1, 0x1f)] {
+            c.rw[off] = m;
+        }
+        // Advanced Error Reporting (extended capability 0x0001, version 2) with the Root Error Command / Status
+        set(&mut c, AER_BASE, &[0x01, 0x00, 0x02, 0x00]);
+        set(&mut c, AER_BASE + 0x0c, &[0x30, 0x20, 0x46, 0x00]); // Uncorrectable Error Severity default 0x00462030
+        set(&mut c, AER_BASE + 0x15, &[0x20]); // Correctable Error Mask default 0x2000
+        for o in 0..4 {
+            c.w1c[AER_BASE + 4 + o] = 0xff; // Uncorrectable Error Status
+            c.rw[AER_BASE + 8 + o] = 0xff; // mask
+            c.rw[AER_BASE + 0x0c + o] = 0xff; // severity
+            c.w1c[AER_BASE + 0x10 + o] = 0xff; // Correctable Error Status
+            c.rw[AER_BASE + 0x14 + o] = 0xff; // mask
+        }
+        c.rw[AER_BASE + 0x18] = 0x40; // ECRC Generation Enable
+        c.rw[AER_BASE + 0x19] = 0x01; // ECRC Check Enable
+        c.rw[ROOT_ERR_CMD] = 0x07;
+        c.w1c[ROOT_ERR_STATUS] = 0x7f;
+        c.w1c[0x6a] = 0x0f; // Device Status: error detected bits (RW1C)
         c
+    }
+
+    /// A slot is implemented (PCI Express capability bit 8) with the capabilities of the hot plug interface: attention button, MRL sensor, hot-plug capable,
+    /// electromechanical interlock, slot number `port + 1`; Link Capabilities report Data Link Layer Link Active.
+    pub fn enable_slot(&mut self, port: u8) {
+        self.slot = true;
+        self.b[0x63] |= 0x01;
+        let cap = 0x0002_0045u32 | (u32::from(port) + 1) << 19;
+        self.b[0x74..0x78].copy_from_slice(&cap.to_le_bytes());
+        self.b[0x6e] |= 0x10;
+        self.w1c[SLOT_STATUS] = 0x1f;
+        self.w1c[SLOT_STATUS + 1] = 0x01;
+    }
+
+    pub fn has_slot(&self) -> bool {
+        self.slot
+    }
+
+    /// One edge of the hot plug inputs and the data link layer state: events set their Slot Status bits (whatever Slot Control enables: the enables only gate the
+    /// interrupt), the sensor states follow the inputs (PCIe Base 7.5.3.11).
+    pub fn step_hot(&mut self, h: &HotIn, dll_up: bool) {
+        if !self.slot {
+            return;
+        }
+        let cur = [h.atten, h.pwr_fault, h.cmd_cpled, h.pre_det, h.mrl, h.emi];
+        let p = self.hot_prev;
+        let st = SLOT_STATUS;
+        if h.atten && !p[0] {
+            self.b[st] |= 0x01;
+        }
+        if h.pwr_fault && !p[1] {
+            self.b[st] |= 0x02;
+        }
+        if h.mrl != p[4] {
+            self.b[st] |= 0x04;
+        }
+        if h.pre_det != p[3] {
+            self.b[st] |= 0x08;
+        }
+        if h.cmd_cpled && !p[2] {
+            self.b[st] |= 0x10;
+        }
+        if dll_up != self.dll_prev {
+            self.b[st + 1] |= 0x01;
+        }
+        self.b[st] = self.b[st] & !0xe0 | u8::from(h.mrl) << 5 | u8::from(h.pre_det) << 6 | u8::from(h.emi) << 7;
+        self.b[0x73] = self.b[0x73] & !0x20 | u8::from(dll_up) << 5; // Link Status: Data Link Layer Link Active
+        self.hot_prev = cur;
+        self.dll_prev = dll_up;
+    }
+
+    /// A message the link delivered to the root port: error messages are logged in the Root Error Status (and terminate there), Assert / Deassert INTx set / clear the
+    /// legacy interrupt line; returns true when the message was consumed.
+    pub fn on_message(&mut self, hdr: &[u32]) -> bool {
+        if hdr.len() < 2 || hdr[0] >> 29 != 1 || (hdr[0] >> 27) & 3 != 2 {
+            return false;
+        }
+        let (code, src) = ((hdr[1] & 0xff) as u8, (hdr[1] >> 16) as u16);
+        let (rs, id) = (ROOT_ERR_STATUS, ERR_SRC_ID);
+        let mut st = self.b[rs] as u32 | (self.b[rs + 1] as u32) << 8;
+        match code {
+            0x30 => {
+                self.err_rx[0] += 1;
+                if st & 1 == 0 {
+                    self.b[id..id + 2].copy_from_slice(&src.to_le_bytes());
+                    st |= 0x01;
+                } else {
+                    st |= 0x02;
+                }
+                self.b[0x6a] |= 0x01; // Device Status: Correctable Error Detected
+            }
+            0x31 | 0x33 => {
+                let fatal = code == 0x33;
+                self.err_rx[if fatal { 2 } else { 1 }] += 1;
+                if st & 0x04 == 0 {
+                    st |= 0x04;
+                    self.b[id + 2..id + 4].copy_from_slice(&src.to_le_bytes());
+                    if fatal {
+                        st |= 0x10; // First Uncorrectable Fatal
+                    }
+                } else {
+                    st |= 0x08;
+                }
+                st |= if fatal { 0x40 } else { 0x20 };
+                self.b[0x6a] |= if fatal { 0x04 } else { 0x02 };
+            }
+            0x20..=0x23 => {
+                self.intx |= 1 << (code & 3);
+                return true;
+            }
+            0x24..=0x27 => {
+                self.intx &= !(1 << (code & 3));
+                return true;
+            }
+            _ => return false,
+        }
+        self.b[rs] = st as u8;
+        self.b[rs + 1] = (st >> 8) as u8;
+        true
+    }
+
+    /// The sources of `irq_status_o`: a hot plug event whose Slot Control enable and the Hot-Plug Interrupt Enable are set, an AER root error whose Root Error Command
+    /// enable is set, a legacy interrupt line of the device that is asserted.
+    pub fn irq_src(&self) -> IrqSrc {
+        let (ctl, ss) = (u16::from_le_bytes([self.b[SLOT_CTL], self.b[SLOT_CTL + 1]]), u16::from_le_bytes([self.b[SLOT_STATUS], self.b[SLOT_STATUS + 1]]));
+        let hp = self.slot && ctl >> 5 & 1 != 0 && (ss & ctl & 0x1f != 0 || ss >> 8 & 1 != 0 && ctl >> 12 & 1 != 0);
+        let (cmd, st) = (self.b[ROOT_ERR_CMD], self.b[ROOT_ERR_STATUS]);
+        let aer = cmd & 1 != 0 && st & 0x01 != 0 || cmd & 2 != 0 && st & 0x20 != 0 || cmd & 4 != 0 && st & 0x40 != 0;
+        IrqSrc { hot_plug: hp, aer, intx: self.intx != 0 }
     }
 
     pub fn read(&self, addr: u32) -> u8 {
@@ -392,7 +588,7 @@ impl RpCfg {
 
     pub fn write(&mut self, addr: u32, v: u8) {
         let i = (addr & 0xfff) as usize;
-        self.b[i] = self.b[i] & !self.rw[i] | v & self.rw[i];
+        self.b[i] = (self.b[i] & !self.rw[i] | v & self.rw[i]) & !(v & self.w1c[i]);
     }
 
     pub fn word(&self, off: usize) -> u32 {

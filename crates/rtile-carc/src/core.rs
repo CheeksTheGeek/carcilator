@@ -48,6 +48,8 @@ pub struct RtileCfg {
     pub flr_limit: Option<u64>,
     /// Root Port mode (`RP` parameter, the guide's Port Mode = Root Port): see [`crate::rp::RtileRpCore`].
     pub rp: bool,
+    /// Root Port mode: the hot plug interface (guide 4.3.3, `Enable hot plug`) is generated and the Slot registers of the Root Port are implemented.
+    pub hot_plug: bool,
 }
 
 impl RtileCfg {
@@ -62,7 +64,7 @@ impl RtileCfg {
         core.straddle = 0;
         core.client_tag = true;
         core.tag10_req = true; // RT-ID-04: 10-bit tags are requested with Device Control 2 bit 12
-        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false }
+        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false }
     }
 }
 
@@ -92,6 +94,8 @@ pub struct RtileIn {
     pub cii_halt: bool,
     pub cii_override_en: bool,
     pub cii_override_din: u32,
+    /// Root Port hot plug inputs `sys_*` (R-tile Tbl 64).
+    pub hp: ptile_carc::rp::HotIn,
 }
 
 impl RtileIn {
@@ -117,6 +121,7 @@ impl RtileIn {
             cii_halt: false,
             cii_override_en: false,
             cii_override_din: 0,
+            hp: Default::default(),
         }
     }
 }
@@ -145,6 +150,9 @@ pub struct RtileOut {
     pub flr_rcvd_vf_num: u16,
     /// `cii_*_o`.
     pub cii: CiiOut,
+    /// `irq_status_o` (Root Port mode) and its causes (bit 0 hot plug, bit 1 AER, bit 2 legacy interrupt).
+    pub irq_status: bool,
+    pub irq_src: u8,
     pub log: Vec<String>,
     pub done: Option<bool>,
     pub fatal: Option<String>,
@@ -172,6 +180,8 @@ impl RtileOut {
             flr_rcvd_pf_num: 0,
             flr_rcvd_vf_num: 0,
             cii: CiiOut::default(),
+            irq_status: false,
+            irq_src: 0,
             log: Vec::new(),
             done: None,
             fatal: None,
@@ -385,6 +395,7 @@ impl RtileCore {
                 reset_n: l.reset_status_n,
                 app_int: i.app_int,
                 app_int_ready: l.app_int_ready,
+                irq_src: 0,
                 rc_read: i.rc_read,
                 rc_write: i.rc_write,
                 rc_wait: l.rc_wait,
@@ -563,6 +574,8 @@ impl RtileCore {
             ltssm: Self::ltssm_map(&o),
             reset_status_n,
             app_int_ready,
+            irq_status: false,
+            irq_src: 0,
             rc_wait,
             rc_valid,
             rc_data,

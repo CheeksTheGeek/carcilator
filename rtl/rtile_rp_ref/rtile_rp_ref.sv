@@ -22,7 +22,9 @@
 module rtile_rp_ref #(
   parameter integer NSEG = 1,
   parameter integer SDW = 8,                 // data DWs per segment: 8 (256-bit), 4 (the x4 ports' 128-bit bus)
-  parameter integer PORTID = 0
+  parameter integer PORTID = 0,
+  parameter integer AER = 0,
+  parameter integer HP = 0
 ) (
   input  wire clk,
   input  wire reset_status_n,
@@ -76,7 +78,10 @@ module rtile_rp_ref #(
   output wire [7:0]  hip_writedata,
   input  wire [7:0]  hip_readdata,
   input  wire        hip_readdatavalid,
-  input  wire        hip_waitrequest
+  input  wire        hip_waitrequest,
+  // irq_status_o and the hot plug inputs
+  input  wire        irq_status,
+  output wire        sys_atten, sys_pwrfault, sys_cmdcpl, sys_predet, sys_mrl, sys_emi
 );
   localparam integer SW = SDW * 32;
   localparam integer EW = (SDW == 8) ? 3 : 2;
@@ -109,7 +114,7 @@ module rtile_rp_ref #(
   wire [7:0]     u_hip_writedata;
   wire           u_hip_waitrequest;
 
-  ptile_rp_ref #(.SDW(SDW), .PORTID(PORTID), .TLCFG(0), .RID(PORTID * 8)) rp (
+  ptile_rp_ref #(.SDW(SDW), .PORTID(PORTID), .TLCFG(0), .RID(PORTID * 8), .AER(AER), .HP(HP)) rp (
     .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
     .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
     .rx_st_ready(u_rx_ready),
@@ -117,7 +122,8 @@ module rtile_rp_ref #(
     .tx_st_ready(u_tx_ready),
     .tl_cfg_ctl(16'h0), .tl_cfg_add(5'h0), .tl_cfg_func(3'h0),
     .hip_address(u_hip_address), .hip_read(u_hip_read), .hip_write(u_hip_write), .hip_writedata(u_hip_writedata),
-    .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(u_hip_waitrequest)
+    .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(u_hip_waitrequest),
+    .irq_status(irq_status), .sys_atten(sys_atten), .sys_pwrfault(sys_pwrfault), .sys_cmdcpl(sys_cmdcpl), .sys_predet(sys_predet), .sys_mrl(sys_mrl), .sys_emi(sys_emi)
   );
 
   // ------------------------------------------------------------------ Hard IP reconfiguration: an Avalon-MM master around the root port's request tasks

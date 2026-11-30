@@ -60,6 +60,10 @@ expect_vf_scale() {  # label: the VF probe through hip_reconfig on the 8 PF / 24
   if grep -aq 'probe (port 0, pf 0, vf 119, vf_active): configuration DW0 ffffffff' "$log" && ! grep -aqE 'probe \(port 0, pf 0, vf 120,' "$log"; then echo "    (VF configuration through hip_reconfig: VF 119 reads ffffffff, VF 120 (beyond TotalVFs) reads 0)"
   else echo "    (VF configuration reads through hip_reconfig at scale: NOT as expected)"; fail=1; fi
 }
+expect_rp_irq() {  # label: the Root Port received the device's three error messages (AER steps) and the hot plug interface was on
+  local log=$S/$1.run.log
+  grep -aq 'RTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 1 ERR_FATAL 1, hot plug interface on' "$log" || { echo "    (expected the error messages ERR_COR / NONFATAL / FATAL and the hot plug interface: NOT seen)"; fail=1; }
+}
 expect_st1() {  # label ports: every port of a double-width bifurcated IP started TLPs in segment 1 (Tbl 60: the combinations the application is allowed to use)
   local log=$S/$1.run.log
   [ "$(grep -aEc '^RTILE: double-width bifurcated port [0-9]+: [1-9][0-9]* TLP' "$log")" = "$2" ] || { echo "    (expected $2 port(s) with TLPs started in segment 1: NOT seen)"; fail=1; }
@@ -143,6 +147,11 @@ if [[ " $MODES " == *" bif "* ]]; then
   build rp16w "$HERE/tools/rtile/samples/rtile_x16w_rp.json" && for path in composed fast; do
     l="rp16w-$path"; run "$l" rp16w rp +PCIE4_PATH=$path; expect_pass "$l"
     l="rp16w-$path-stall"; run "$l" rp16w rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
+  done
+  # Root Port with the hot plug interface (sys_* inputs, Slot Status, irq_status_o) and the AER / legacy interrupt steps (every Root Port build has them)
+  build rphp8 "$HERE/tools/rtile/samples/rtile_x8_rp_hp.json" && for path in composed fast; do
+    l="rphp8-$path"; run "$l" rphp8 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_irq "$l"
+    l="rphp8-$path-stall"; run "$l" rphp8 rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
   done
   build mprp4x4 "$HERE/tools/rtile/samples/rtile_4x4_rp.json" && for path in composed fast; do
     l="mprp4x4-$path"; run "$l" mprp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4

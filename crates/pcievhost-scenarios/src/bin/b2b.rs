@@ -95,8 +95,8 @@ fn main() {
         for o in &last {
             if o.control != Control::Run {
                 println!("b2b: {:?} at edge {e}", o.control);
-                if tap {
-                    if let (N::S(a), N::S(b)) = (&n[0], &n[1]) {
+                if let (true, N::S(a), N::S(b)) = (tap, &n[0], &n[1]) {
+                    {
                         for (t, r, name) in [(&a.tap, &b.tap, "0->1"), (&b.tap, &a.tap, "1->0")].map(|(x, y, nm)| (x, y, nm)) {
                             let keep = |rows: &[[u16; 16]]| rows.iter().flat_map(|r| r[..16].to_vec()).filter(|&x| x != 0 && x != 0x1f7 && x != 0x1bc && x != 0x11c).collect::<Vec<u16>>();
                             let tx = keep(&t.as_ref().unwrap().0);

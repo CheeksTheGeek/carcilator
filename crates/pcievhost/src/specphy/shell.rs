@@ -8,6 +8,9 @@ use super::PhyMode;
 use crate::bus::{PinsIn, PinsOut};
 use crate::exec::Runner;
 
+/// Engine rows (transmit, receive) recorded by the debug tap.
+pub type Tap = (Vec<[u16; 16]>, Vec<[u16; 16]>);
+
 /// One node whose lanes carry the spec physical layer.
 pub struct SpecNode {
     pub runner: Runner,
@@ -16,7 +19,7 @@ pub struct SpecNode {
     chk: Option<(Option<Checker128>, Option<Checker64>)>,
     width: usize,
     /// Debug taps: the engine rows entering the shim (transmit) and leaving it (receive) while 128b/130b or flit coding is on.
-    pub tap: Option<(Vec<[u16; 16]>, Vec<[u16; 16]>)>,
+    pub tap: Option<Tap>,
 }
 
 impl SpecNode {
@@ -74,15 +77,9 @@ impl SpecNode {
         p.link_in = row;
         p.elec_idle_in = (pins.elec_idle_in & !1) | u16::from(ei);
         let mut out = self.runner.clock(p);
-        if let Some((_, rx)) = &mut self.tap {
-            if self.link.mode().block {
-                rx.push(row);
-            }
-        }
-        if let Some((tx, _)) = &mut self.tap {
-            if self.link.mode().block {
-                tx.push(out.link_out);
-            }
+        if let (Some((tx, rx)), true) = (&mut self.tap, self.link.mode().block) {
+            rx.push(row);
+            tx.push(out.link_out);
         }
         let (wire, wei) = self.link.tx_clock(&out.link_out, out.elec_idle_out & 1 != 0);
         if self.link.mode().block {

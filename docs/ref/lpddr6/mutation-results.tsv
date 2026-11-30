@@ -1,0 +1,120 @@
+PDE(pre)	rule:PDE(pre):+1	killed	rules_state::pde_pre  
+PDE(pre)	rule:PDE(pre):-1	killed	rules_state::pde_pre  
+PDE(read)	rule:PDE(read):+1	killed	rules_state::pde_read  
+PDE(read)	rule:PDE(read):-1	killed	rules_state::pde_read  
+PDE(write)	rule:PDE(write):+1	killed	rules_state::pde_write  
+PDE(write)	rule:PDE(write):-1	killed	rules_state::pde_write  
+RDA->ACT	rule:RDA->ACT:+1	killed	rules_core::rda_act  
+RDA->ACT	rule:RDA->ACT:-1	killed	rules_core::rda_act  
+WRA->ACT	rule:WRA->ACT:+1	na	
+WRA->ACT	rule:WRA->ACT:-1	killed	rules_core::wra_act  
+nRTP	rule:nRTP:+1	killed	rules_core::n_rtp  
+nRTP	rule:nRTP:-1	killed	rules_core::n_rtp  
+nWTP	rule:nWTP:+1	killed	rules_core::n_wtp  
+nWTP	rule:nWTP:-1	na	
+tABO_ACT	lit:tABO_ACT:+1	killed	lits::t_abo_act_boundary  
+tABO_ACT	lit:tABO_ACT:-1	killed	lits::t_abo_act_boundary  
+tCASOFF2WS	rule:tCASOFF2WS:+1	killed	rules_state::t_casoff2ws  
+tCASOFF2WS	rule:tCASOFF2WS:-1	na	
+tCCD	rule:tCCD:+1	killed	rules_core::t_ccd_same_and_diff_bg  rules_state::ws_dup_and_missing  
+tCCD	rule:tCCD:-1	na	
+tCKCSH	lit:tCKCSH:+1	killed	lits::ck_restart_literal_boundaries  rules_state::t_ckcsh  
+tCKCSH	lit:tCKCSH:-1	killed	lits::ck_restart_literal_boundaries  rules_state::t_ckcsh  
+tCKSNC	rule:tCKSNC:+1	killed	rules_state::init_rules t_cksnc  
+tCKSNC	rule:tCKSNC:-1	na	
+tCKSNCPRE	lit:tCKSNCPRE:+1	killed	lits::ck_restart_literal_boundaries  rules_state::t_ckcsh  
+tCKSNCPRE	lit:tCKSNCPRE:-1	killed	lits::ck_restart_literal_boundaries  
+tCKSNOFF	rule:tCKSNOFF:+1	killed	rules_state::t_cksnoff t_cksnoff_odd_gap  
+tCKSNOFF	rule:tCKSNOFF:-1	killed	rules_state::t_cksnoff_odd_gap  
+tCMDPD	rule:tCMDPD:+1	killed	rules_state::t_cmdpd t_zqpd  
+tCMDPD	rule:tCMDPD:-1	na	
+tCSH	lit:tCSH:+1	killed	lits::power_down_exit_literal_boundaries  rules_state::t_ckcsh t_csh t_xp  
+tCSH	lit:tCSH:-1	killed	lits::power_down_exit_literal_boundaries  
+tCSL	lit:tCSL:+1	killed	lits::power_down_exit_literal_boundaries  
+tCSL	lit:tCSL:-1	killed	lits::power_down_exit_literal_boundaries  
+tCSPD	lit:tCSPD:+1	killed	lits::power_down_exit_literal_boundaries  
+tCSPD	lit:tCSPD:-1	killed	lits::power_down_exit_literal_boundaries  rules_state::t_cspd  
+tFAW	rule:tFAW:+1	killed	rules_core::t_faw  
+tFAW	rule:tFAW:-1	na	
+tFC	rule:tFC:+1	killed	rules_state::t_fc  
+tFC	rule:tFC:-1	killed	rules_state::t_fc  
+tINIT1	lit:tINIT1:+1	killed	lits::t_init1_and_pw_reset_boundaries  
+tINIT1	lit:tINIT1:-1	killed	lits::t_init1_and_pw_reset_boundaries  
+tINIT2	lit:tINIT2:+1	killed	lits::t_init2_boundary  
+tINIT2	lit:tINIT2:-1	killed	lits::t_init2_boundary  
+tINIT3	lit:tINIT3:+1	killed	lits::t_init3_and_init4_boundaries  
+tINIT3	lit:tINIT3:-1	killed	lits::t_init3_and_init4_boundaries  rules_state::init_rules  
+tINIT4	lit:tINIT4:+1	killed	lits::t_init3_and_init4_boundaries  
+tINIT4	lit:tINIT4:-1	killed	lits::t_init3_and_init4_boundaries  
+tINIT5	rule:tINIT5:+1	killed	rules_state::t_init5_boundary  
+tINIT5	rule:tINIT5:-1	killed	rules_state::t_init5_boundary  
+tMRD	rule:tMRD:+1	killed	rules_state::t_mrd  
+tMRD	rule:tMRD:-1	killed	rules_state::t_mrd  
+tMRR	rule:tMRR:+1	killed	rules_state::t_mrr  
+tMRR	rule:tMRR:-1	na	
+tMRW	rule:tMRW:+1	killed	rules_state::t_mrw  
+tMRW	rule:tMRW:-1	na	
+tMRWPD	rule:tMRWPD:+1	killed	rules_state::t_mrwpd  
+tMRWPD	rule:tMRWPD:-1	killed	rules_state::t_mrwpd  
+tPPD	rule:tPPD:+1	killed	rules_core::t_ppd  
+tPPD	rule:tPPD:-1	na	
+tPW_RESET	lit:tPW_RESET:+1	killed	lits::t_init1_and_pw_reset_boundaries  
+tPW_RESET	lit:tPW_RESET:-1	killed	lits::t_init1_and_pw_reset_boundaries  
+tRAS	rule:tRAS:+1	killed	rules_core::t_ras t_rc t_rpab t_rppb  rules_state::abo_cmd prac_alert_and_rfm t_abo_act t_rfmab  
+tRAS	rule:tRAS:-1	na	
+tRAS(max)	lit:tRAS_max:+1	killed	rules_state::t_ras_max  
+tRAS(max)	lit:tRAS_max:-1	killed	rules_state::t_ras_max  
+tRC	rule:tRC:+1	killed	rules_core::t_rpab  
+tRC	rule:tRC:-1	killed	rules_core::t_rc  
+tRCDr	rule:tRCDr:+1	killed	rules_core::t_rcdr  
+tRCDr	rule:tRCDr:-1	killed	rules_core::t_rcdr  
+tRCDw	rule:tRCDw:+1	killed	rules_core::t_rcdw  
+tRCDw	rule:tRCDw:-1	killed	rules_core::t_rcdw  
+tREFI(burst)	lit:tREFI_burst:+1	killed	rules_state::t_refi_burst_refdb_weight  
+tREFI(burst)	lit:tREFI_burst:-1	killed	rules_state::t_refi_burst t_refi_burst_refdb_weight  
+tREFI(postpone)	lit:tREFI_postpone:+1	killed	rules_state::t_refi_postpone  
+tREFI(postpone)	lit:tREFI_postpone:-1	killed	rules_state::t_refi_postpone  
+tRFCab	rule:tRFCab:+1	killed	rules_core::t_rfcab  
+tRFCab	rule:tRFCab:-1	na	
+tRFCdb	rule:tRFCdb:+1	killed	rules_core::t_rfcdb  
+tRFCdb	rule:tRFCdb:-1	killed	rules_core::t_rfcdb  
+tRFMab	rule:tRFMab:+1	killed	rules_state::t_rfmab_and_rfmpb_boundaries  
+tRFMab	rule:tRFMab:-1	killed	rules_state::t_rfmab_and_rfmpb_boundaries  
+tRFMpb	rule:tRFMpb:+1	killed	rules_state::t_rfmab_and_rfmpb_boundaries  
+tRFMpb	rule:tRFMpb:-1	na	
+tRPab	rule:tRPab:+1	killed	rules_core::t_rpab  
+tRPab	rule:tRPab:-1	killed	rules_core::t_rpab  
+tRPpb	rule:tRPpb:+1	na	
+tRPpb	rule:tRPpb:-1	killed	rules_core::t_rppb  rules_state::t_rppb_before_refresh  
+tRRD	rule:tRRD:+1	killed	rules_core::t_ccd_same_and_diff_bg t_faw t_rrd t_rtw t_wtr  rules_state::t_wtr_l_after_bl48_write  
+tRRD	rule:tRRD:-1	na	
+tRTRRD	rule:tRTRRD:+1	killed	rules_state::t_rtrrd  
+tRTRRD	rule:tRTRRD:-1	killed	rules_state::t_rtrrd  
+tRTW	rule:tRTW:+1	killed	rules_core::t_rtw  
+tRTW	rule:tRTW:-1	killed	rules_core::t_rtw  
+tSR	rule:tSR:+1	killed	rules_state::t_sr  
+tSR	rule:tSR:-1	na	
+tSRX_MR	rule:tSRX_MR:+1	killed	rules_state::t_srx_mr  
+tSRX_MR	rule:tSRX_MR:-1	na	
+tVRCG	rule:tVRCG:+1	killed	rules_state::t_vrcg  
+tVRCG	rule:tVRCG:-1	killed	rules_state::t_vrcg  
+tWRWTR	rule:tWRWTR:+1	killed	rules_state::t_wrwtr  
+tWRWTR	rule:tWRWTR:-1	na	
+tWTR_L	rule:tWTR_L:+1	killed	rules_core::t_wtr  rules_state::t_wtr_l_after_bl48_write t_wtr_with_write_link_protection  
+tWTR_L	rule:tWTR_L:-1	killed	rules_state::t_wtr_with_write_link_protection  
+tWTR_S	rule:tWTR_S:+1	killed	rules_core::t_wtr  rules_state::t_wtr_with_write_link_protection  
+tWTR_S	rule:tWTR_S:-1	killed	rules_state::t_wtr_with_write_link_protection  
+tXP	rule:tXP:+1	killed	lits::t_xp_exact_boundary  
+tXP	rule:tXP:-1	na	
+tXSR	rule:tXSR:+1	killed	rules_state::t_xsr t_xsr_applies_to_cas_too  
+tXSR	rule:tXSR:-1	na	
+tZQLAT	rule:tZQLAT:+1	killed	rules_state::t_zqlat  
+tZQLAT	rule:tZQLAT:-1	na	
+tZQPD	rule:tZQPD:+1	killed	rules_state::t_zqpd  
+tZQPD	rule:tZQPD:-1	na	
+tdbR2act	rule:tdbR2act:+1	killed	rules_core::t_dbr2act  
+tdbR2act	rule:tdbR2act:-1	na	
+tdbR2dbR_L	rule:tdbR2dbR_L:+1	killed	rules_core::t_dbr2dbr  
+tdbR2dbR_L	rule:tdbR2dbR_L:-1	na	
+tdbR2dbR_S	rule:tdbR2dbR_S:+1	killed	rules_core::t_dbr2dbr  
+tdbR2dbR_S	rule:tdbR2dbR_S:-1	killed	rules_core::t_dbr2dbr  

@@ -45,6 +45,10 @@ name = "gddr7"
 version = "0.1.0"
 
 [[package]]
+name = "lpddr6"
+version = "0.1.0"
+
+[[package]]
 name = "pcie-pipe"
 version = "0.1.0"
 dependencies = [

@@ -73,7 +73,7 @@ impl Channel {
     }
 
     fn cmd_checks_active(&self) -> bool {
-        self.life == Life::Run && (self.pwr == Pwr::Active || self.cyc <= self.pd_entry_cyc + self.c.tcpded as u64)
+        self.life == Life::Run && (self.pwr == Pwr::Active || self.cyc <= self.pd_entry_cyc + self.need(Rule::tCPDED, self.c.tcpded).max(0) as u64)
     }
 
     fn watch_pin_changes(&mut self, p: &PinsIn) {
@@ -344,7 +344,7 @@ impl Channel {
                 self.cke_prev = cke;
                 return;
             }
-            if n <= self.pd_entry_cyc + self.c.tcpded as u64 {
+            if n <= self.pd_entry_cyc + self.need(Rule::tCPDED, self.c.tcpded).max(0) as u64 {
                 self.tcpded_window(&rr, &rc, &fr, &fc);
             }
             self.cke_prev = cke;

@@ -29,16 +29,21 @@ pub fn power_cases() -> Vec<Case> {
     v.push(case_s(Rule::tCKE, &[Rule::tPD], |bad| {
         let mut h = pc(&[]);
         let p = row_at(&mut h, 40, |h| h.pde());
-        h.nops_low(6 + !bad as u64);
+        // the CKE LOW pulse is a ps limit (7.5 ns): 5 clocks, one clock stretched, then the exit: 7500 - bad ps
+        h.nops_low(5);
+        h.extra_ps = 500 - bad as i64;
+        h.nop_cke(false);
         let e = h.exit();
-        assert_eq!(e, p + 7 + !bad as u64);
+        assert_eq!(e, p + 7);
         settle(&mut h, 20);
         h
     }));
     v.push(case_s(Rule::tPD, &[Rule::tCKE], |bad| {
         let mut h = pc(&[]);
         let p = row_at(&mut h, 40, |h| h.pde());
-        h.nops_low(6 + !bad as u64);
+        h.nops_low(5);
+        h.extra_ps = 500 - bad as i64;
+        h.nop_cke(false);
         h.exit();
         let _ = p;
         settle(&mut h, 20);
@@ -48,9 +53,9 @@ pub fn power_cases() -> Vec<Case> {
         let mut h = pc(&[]);
         let t = h.ch.cks().tcpded;
         let p = row_at(&mut h, 40, |h| h.pde());
-        for k in 1..=t as u64 {
-            if bad && k == 1 {
-                // a command on the row bus while CKE is LOW inside tCPDED
+        for k in 1..=t as u64 + 1 {
+            if k == t as u64 + 1 - bad as u64 {
+                // a command on the row bus while CKE is LOW: the last clock of the tCPDED window (bad) or the first one after it
                 h.tick_with(RowCmd::Reserved(0), ColCmd::Cnop, false);
             } else {
                 h.nop_cke(false);
@@ -66,9 +71,11 @@ pub fn power_cases() -> Vec<Case> {
         let mut h = pc(&[]);
         let max = 9 * h.ch.cks().trefi_ps as u64 / h.tck;
         let p = row_at(&mut h, 40, |h| h.pde());
-        h.nops_low(max - 1 + bad as u64);
+        h.nops_low(max - 2);
+        h.extra_ps = bad as i64; // ps limit: the power-down lasts 9 x tREFI + 1 ps
+        h.nops_low(1);
         let e = h.exit();
-        assert_eq!(e - p, max + bad as u64);
+        assert_eq!(e - p, max);
         settle(&mut h, 20);
         h
     }));
@@ -320,11 +327,12 @@ pub fn power_cases() -> Vec<Case> {
         h.ch.set_temperature_c(70);
         let n = 9 * h.ch.cks().trefi_ps as u64 / h.tck;
         let r = row_at(&mut h, 40, |h| h.rf(0));
-        row_at(&mut h, r + n + bad as u64, |h| h.rf(0));
+        h.extra_ps = bad as i64;
+        row_at(&mut h, r + n, |h| h.rf(0));
         settle(&mut h, 4);
         h
     }));
-    v.push(case(Rule::tREFI_burst, |bad| {
+    v.push(case_s(Rule::tREFI_burst, &[Rule::tCK], |bad| {
         let mut h = legacy(&[], false);
         h.ch.set_temperature_c(70);
         let (trfc, trefi) = (h.ch.cks().trfc as u64, h.ch.cks().trefi_ps as u64);
@@ -335,7 +343,9 @@ pub fn power_cases() -> Vec<Case> {
         }
         // the 17th REF: 2 x tREFI after the first (pos) or one clock earlier (neg)
         let two = 2 * trefi / h.tck;
-        row_at(&mut h, first + two - bad as u64, |h| h.rf(0));
+        // the minimum is a ps limit: one cycle one ps short makes the span 2 x tREFI - 1 ps (that cycle is shorter than tCK(min): shadow tCK)
+        h.extra_ps = -(bad as i64);
+        row_at(&mut h, first + two, |h| h.rf(0));
         settle(&mut h, 4);
         h
     }));
@@ -344,7 +354,8 @@ pub fn power_cases() -> Vec<Case> {
         h.ch.set_temperature_c(100); // TEMP 110: 0.25 x tREFI
         let n = 9 * h.ch.cks().trefi_ps as u64 / 4 / h.tck;
         let r = row_at(&mut h, 40, |h| h.rf(0));
-        row_at(&mut h, r + n + bad as u64, |h| h.rf(0));
+        h.extra_ps = bad as i64;
+        row_at(&mut h, r + n, |h| h.rf(0));
         settle(&mut h, 4);
         h
     }));

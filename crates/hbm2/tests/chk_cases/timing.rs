@@ -30,7 +30,8 @@ pub fn timing_cases() -> Vec<Case> {
         let mut h = pc(&[]);
         let lim = (9 * h.ch.cks().trefi_ps) as u64 / h.tck;
         let a = act_at(&mut h, 40, 0, 0, 1);
-        row_at(&mut h, a + lim + bad as u64, |h| h.pre(0, 0));
+        h.extra_ps = bad as i64; // ps limit: the PRE comes lim + 1 ps after the ACT
+        row_at(&mut h, a + lim, |h| h.pre(0, 0));
         settle(&mut h, 4);
         h
     }));

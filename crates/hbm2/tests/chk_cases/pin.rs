@@ -53,6 +53,22 @@ fn power_up(p: Pu) -> Harness {
     h
 }
 
+/// Power-up with RESET_n released at exactly `rel` ps (CKE LOW from the start) and CKE HIGH at the rising edge of cycle `high_cycle`.
+fn power_up_rel(rel: u64, high_cycle: u64) -> Harness {
+    let o = Options::fast_init(2_000_000, 2_000_000);
+    let cfg = hbm2::Config::new(Variant::Hbm2, Mode::PseudoChannel, "4Gb", "2.0G", 0, o).unwrap();
+    let mut h = Harness::new(cfg);
+    h.schedule(rel, |p| p.reset_n = Bits::known(1));
+    while h.cyc < high_cycle {
+        h.nop_cke(false);
+    }
+    let n = h.exit();
+    h.until(n + 300);
+    h.mrs(1, 16);
+    h.nops(20);
+    h
+}
+
 fn pu_default() -> Pu {
     Pu { reset_low_ps: 3_000_000, cke_low_before_release_ps: 100_000, init3_ps: 2_100_000, edges: 20, mrs_at: 300 }
 }
@@ -61,9 +77,10 @@ pub fn pin_cases() -> Vec<Case> {
     let mut v: Vec<Case> = Vec::new();
 
     // ---- power-up (§4.1)
-    v.push(case(Rule::tINIT1, |bad| power_up(Pu { reset_low_ps: 2_000_000 - bad as u64, ..pu_default() })));
+    // the fast power-up waits of the harness: tINIT1 = tINIT3 = 2 us, ps exact
+    v.push(case(Rule::tINIT1, |bad| power_up_rel(2_000_000 - bad as u64, 4100)));
     v.push(case(Rule::tINIT2, |bad| power_up(Pu { cke_low_before_release_ps: 10_000 - bad as u64, ..pu_default() })));
-    v.push(case(Rule::tINIT3, |bad| power_up(Pu { init3_ps: 2_000_000 - 1000 * bad as u64, ..pu_default() })));
+    v.push(case(Rule::tINIT3, |bad| power_up_rel(4101 * 1000 - 2_000_000 + bad as u64, 4100)));
     v.push(case(Rule::tINIT4, |bad| power_up(Pu { edges: 10 - bad as u64, ..pu_default() })));
     v.push(case(Rule::tINIT5, |bad| {
         let tinit5 = hbm2::Config::new(Variant::Hbm2, Mode::PseudoChannel, "4Gb", "2.0G", 0, Options::default()).map(|_| 200).unwrap();
@@ -295,9 +312,8 @@ pub fn pin_cases() -> Vec<Case> {
         let tmod = h.ch.cks().tmod as u64;
         h.wsp_wir(per, op_wir(hbm2::port1500::op::MODE_REGISTER_DUMP_SET));
         h.mrs(1, 16);
-        if !bad {
-            h.nops(tmod + 1);
-        }
+        // the capture is `k` clocks after the MRS (CK stops during the port operation)
+        h.nops(tmod - bad as u64);
         // CK stops here: the capture happens `0` (bad) or tMOD + 1 clocks after the MRS
         h.wsp_dr(per, true, None, 128, false);
         h
@@ -328,9 +344,9 @@ pub fn pin_cases() -> Vec<Case> {
         h.wsp_wir(per, op_wir(hbm2::port1500::op::SOFT_LANE_REPAIR));
         h.wsp_dr(per, true, None, 72, false);
         h.wsp_dr(per, false, Some(0xf_ffff_ffff_ffff_ffff_u128 & ((1u128 << 72) - 1)), 72, true);
-        if !bad {
-            h.wsp_t += 1_000_000;
-        }
+        // the WIR update (falling edge of the 13th cycle from here) is exactly tSLREP - bad ps after the soft repair update
+        let lim = h.ch.timings().ps("tSLREP") as u64;
+        h.wsp_t = h.wsp_t + lim - bad as u64 - 13 * per;
         h.wsp_wir(per, op_wir(hbm2::port1500::op::BYPASS));
         h
     }));

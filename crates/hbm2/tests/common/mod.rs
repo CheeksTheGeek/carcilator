@@ -69,6 +69,8 @@ pub struct Harness {
     pub bad_row_par: bool,
     pub bad_col_par: bool,
     pub setup_ps: Option<u64>,
+    /// The next cycle lasts this many ps longer (negative: shorter) than tCK: lets a ps-limit be hit exactly (reset to 0 by the cycle).
+    pub extra_ps: i64,
     /// A glitch on R3 in every cycle: (offset after the rising edge, pulse width), both in ps.
     pub glitch: Option<(u64, u64)>,
     /// Hold of the command bits after the sampling edge (default tCK / 4).
@@ -110,6 +112,7 @@ impl Harness {
             bad_row_par: false,
             bad_col_par: false,
             setup_ps: None,
+            extra_ps: 0,
             glitch: None,
             hold_ps: None,
             clock_on: true,
@@ -175,6 +178,8 @@ impl Harness {
         let t0 = self.t.max(self.cyc * self.tck + self.tck / 2);
         let _ = t0;
         let rise = self.rise_ps;
+        let per = (self.tck as i64 + self.extra_ps) as u64;
+        self.extra_ps = 0;
         let q = self.setup_ps.unwrap_or(self.tck / 4);
         let hold = self.hold_ps.unwrap_or(self.tck / 4);
         // rising sample bits and CKE at rise - setup
@@ -202,7 +207,7 @@ impl Harness {
                 p.ck_t = Bits::known(1);
                 p.ck_c = Bits::known(0);
             });
-            let half = self.high_ps.unwrap_or(self.tck / 2);
+            let half = self.high_ps.unwrap_or(per / 2);
             self.schedule(rise + half, |p| {
                 p.ck_t = Bits::known(0);
                 p.ck_c = Bits::known(1);
@@ -211,12 +216,12 @@ impl Harness {
         // record the outputs after both edges
         self.run_to(rise);
         self.outs.push((2 * self.cyc, self.last_out));
-        let half = self.high_ps.unwrap_or(self.tck / 2);
+        let half = self.high_ps.unwrap_or(per / 2);
         self.run_to(rise + half);
         self.outs.push((2 * self.cyc + 1, self.last_out));
-        self.run_to(rise + self.tck - 1);
+        self.run_to(rise + per - 1);
         self.cyc += 1;
-        self.rise_ps = rise + self.tck;
+        self.rise_ps = rise + per;
     }
 
     pub fn tick_with(&mut self, row: RowCmd, col: ColCmd, cke: bool) {

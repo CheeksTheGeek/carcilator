@@ -461,3 +461,137 @@ fn wrap_addresses() {
     assert_eq!(next_adr(15, 3), 0);
     assert_eq!(next_adr(15, 0), 16);
 }
+
+// ---- report sites of a rule that the one-per-rule scenario table above does not reach (found by tools/mutate/run.sh: site never reached;
+// docs/ref/wishbone/mutation-report.md). Each test has a clean twin (no violation at all) and the mutation (exactly that rule).
+
+fn rules_of(ck: &Checker) -> Vec<Rule> {
+    ck.violations.iter().map(|v| v.rule).collect()
+}
+
+#[test]
+fn reset_not_negated_at_the_first_edge_after_reset() {
+    for mutate in [false, true] {
+        let mut ck = Checker::new(c4());
+        let idle = WbM::default();
+        ck.sample(true, &idle, &WbS::default(), &WbXf::default());
+        ck.sample(true, &idle, &WbS::default(), &WbXf::default());
+        let m = WbM { cyc: mutate, stb: mutate, adr: 1, sel: 0xf, ..Default::default() };
+        ck.sample(false, &m, &WbS::default(), &WbXf::default());
+        assert_eq!(rules_of(&ck), if mutate { vec![Rule::ResetNotNegated] } else { vec![] }, "{:?}", ck.violations);
+    }
+}
+
+#[test]
+fn burst_type_must_continue_with_its_own_type_or_end() {
+    // RULE 4.30: a constant burst beat is followed by CONST or EOB, an incrementing one by INC or EOB
+    for (first, next, bad) in [(CTI_CONST, CTI_CONST, false), (CTI_CONST, CTI_INC, true), (CTI_INC, CTI_CONST, true), (CTI_INC, CTI_INC, false)] {
+        let mut t = Tb::new(c4());
+        t.beat(false, 5, first);
+        t.beat(false, if first == CTI_INC { 6 } else { 5 }, next);
+        assert_eq!(t.ck.fired(Rule::BurstNotEnded), bad, "CTI {first} then {next}: {:?}", t.ck.violations);
+    }
+}
+
+fn ic(ck: &mut Checker, ms: &[WbM], slaves: &[WbM], grant: &[u32], shared: bool) {
+    let idle: Vec<WbS> = ms.iter().map(|_| WbS::default()).collect();
+    ck.sample_ic(&IcSample { masters: ms, to_masters: &idle, slaves, grant, shared });
+}
+
+#[test]
+fn shared_bus_grants_every_slave_to_the_same_master() {
+    // ARB-4, second clause: two slaves, one master each on a shared bus
+    let ms = [WbM { cyc: true, stb: true, adr: 0x10, sel: 0xf, ..Default::default() }, WbM { cyc: true, stb: true, adr: 0x20, sel: 0xf, ..Default::default() }];
+    let sl = [ms[0].clone(), ms[1].clone()];
+    let mut clean = Checker::new(c4());
+    ic(&mut clean, &ms, &[ms[0].clone(), ms[0].clone()], &[0b01, 0b01], true);
+    assert!(clean.violations.is_empty(), "{:?}", clean.violations);
+    let mut bad = Checker::new(c4());
+    ic(&mut bad, &ms, &sl, &[0b01, 0b10], true);
+    assert!(bad.fired(Rule::GrantNotExclusive), "{:?}", bad.violations);
+    // a crossbar may grant different masters to different slaves
+    let mut xbar = Checker::new(c4());
+    ic(&mut xbar, &ms, &sl, &[0b01, 0b10], false);
+    assert!(!xbar.fired(Rule::GrantNotExclusive), "{:?}", xbar.violations);
+}
+
+#[test]
+fn slave_sees_cyc_only_from_a_granted_master() {
+    // ARB-3, first clause: CYC at a slave that no master is granted to
+    let ms = [WbM { cyc: true, stb: true, adr: 0x10, sel: 0xf, ..Default::default() }, WbM::default()];
+    let mut clean = Checker::new(c4());
+    ic(&mut clean, &ms, &[ms[0].clone()], &[0b01], true);
+    assert!(clean.violations.is_empty(), "{:?}", clean.violations);
+    let mut bad = Checker::new(c4());
+    ic(&mut bad, &ms, &[ms[0].clone()], &[0], true);
+    assert!(bad.fired(Rule::RouteMismatch), "{:?}", bad.violations);
+}
+
+// ---- limits (`lit:` mutants: each is offset by one)
+
+#[test]
+fn timeout_fires_on_the_cycle_after_the_limit_and_not_before() {
+    // SYS-1: `timeout` cycles without progress are tolerated, the next one is reported
+    for n in [3u32, 10] {
+        for waits in [n - 1, n, n + 1, n + 2] {
+            let mut c = c4();
+            c.timeout = n;
+            let mut t = Tb::new(c);
+            t.req(false, 1, 0);
+            for _ in 0..waits {
+                t.tick();
+            }
+            assert_eq!(t.ck.fired(Rule::Timeout), waits > n, "timeout {n}, {waits} stalled cycles: {:?}", t.ck.violations);
+        }
+    }
+}
+
+#[test]
+fn reserved_cti_encodings_are_exactly_011_to_110() {
+    for cti in 0..8u8 {
+        let mut c = c4();
+        c.cti = true;
+        let mut t = Tb::new(c);
+        t.beat(false, 1, cti);
+        assert_eq!(t.ck.fired(Rule::ReservedCti), (3..=6).contains(&cti), "CTI {cti}");
+    }
+}
+
+#[test]
+fn only_the_first_reset_sample_may_show_the_drive_of_the_cycle_before() {
+    // RST-1: the first sample with RST_I asserted shows the registers of the cycle that ends at the reset edge; from the second on CYC / STB are negated
+    for (drive_in_first, drive_in_second, bad) in [(true, false, false), (false, true, true), (true, true, true), (false, false, false)] {
+        let mut ck = Checker::new(c4());
+        let busy = WbM { cyc: true, stb: true, adr: 1, sel: 0xf, ..Default::default() };
+        let idle = WbM::default();
+        ck.sample(true, if drive_in_first { &busy } else { &idle }, &WbS::default(), &WbXf::default());
+        ck.sample(true, if drive_in_second { &busy } else { &idle }, &WbS::default(), &WbXf::default());
+        assert_eq!(ck.fired(Rule::ResetNotNegated), bad, "first {drive_in_first} second {drive_in_second}: {:?}", ck.violations);
+    }
+}
+
+#[test]
+fn at_most_one_termination_per_cycle_and_at_most_one_master_per_slave() {
+    // TM-1: ACK + ERR + RTY at most one
+    for (ack, err, rty, bad) in [(true, false, false, false), (true, true, false, true), (false, true, true, true), (true, true, true, true)] {
+        let mut c = c4();
+        c.err = true;
+        c.rty = true;
+        let mut t = Tb::new(c);
+        t.req(false, 1, 0);
+        t.tick();
+        t.s.ack = ack;
+        t.s.err = err;
+        t.s.rty = rty;
+        t.tick();
+        assert_eq!(t.ck.fired(Rule::MultipleTerm), bad, "ack {ack} err {err} rty {rty}: {:?}", t.ck.violations);
+    }
+    // ARB-4: one master per slave: one bit set is legal, two are not
+    let ms = [WbM { cyc: true, stb: true, adr: 0x10, sel: 0xf, ..Default::default() }, WbM::default(), WbM::default()];
+    for (grant, bad) in [(0b001u32, false), (0b100, false), (0b011, true), (0b101, true), (0b111, true)] {
+        let mut ck = Checker::new(c4());
+        let sl = if grant == 0b001 { ms[0].clone() } else { WbM::default() };
+        ic(&mut ck, &ms, &[sl], &[grant], false);
+        assert_eq!(ck.fired(Rule::GrantNotExclusive), bad, "grant {grant:#b}: {:?}", ck.violations);
+    }
+}

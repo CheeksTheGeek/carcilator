@@ -169,7 +169,12 @@ impl Checker {
         &self.cfg
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn v(&mut self, rule: Rule, msg: impl Into<String>) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(Violation { cycle: self.cycle, rule, msg: msg.into() });
     }
 
@@ -202,7 +207,7 @@ impl Checker {
         }
         // ARB-4: one master per slave (and, on a shared bus, one master on the whole bus)
         for (j, &g) in s.grant.iter().enumerate() {
-            if g.count_ones() > 1 {
+            if u64::from(g.count_ones()) > crate::lim("arb_one_master", 1) {
                 self.v(Rule::GrantNotExclusive, format!("slave {j}: masters {g:#b} are granted at the same time"));
             }
         }
@@ -254,7 +259,7 @@ impl Checker {
         }
         if rst {
             // the first reset sample shows the drive of the cycle before the reset edge; later ones must show negated outputs
-            if self.reset_samples >= 1 && (m.cyc || m.stb) {
+            if u64::from(self.reset_samples) >= crate::lim("reset_first_sample", 1) && (m.cyc || m.stb) {
                 self.v(Rule::ResetNotNegated, "CYC_O or STB_O asserted while RST_I is asserted");
             }
             self.reset_samples += 1;
@@ -290,7 +295,7 @@ impl Checker {
         if stb && !cyc {
             self.v(Rule::StbWithoutCyc, "STB_O asserted without CYC_O");
         }
-        if u32::from(s.ack) + u32::from(s.err) + u32::from(s.rty) > 1 {
+        if u32::from(s.ack) + u32::from(s.err) + u32::from(s.rty) > crate::lim("one_term", 1) as u32 {
             self.v(Rule::MultipleTerm, format!("more than one of ACK/ERR/RTY asserted (ack={} err={} rty={})", s.ack, s.err, s.rty));
         }
         if (s.err && !self.cfg.err) || (s.rty && !self.cfg.rty) {
@@ -345,7 +350,7 @@ impl Checker {
         }
         // burst sequencing: the first cycle of a new request against the last accepted burst beat
         if self.cfg.cti && req {
-            if (3..=6).contains(&m.cti) {
+            if (crate::lim("cti_res_lo", 3)..=crate::lim("cti_res_hi", 6)).contains(&u64::from(m.cti)) {
                 self.v(Rule::ReservedCti, format!("CTI_O = {:#05b} is reserved", m.cti));
             }
             if !self.held && let Some(l) = self.last.clone() {
@@ -418,7 +423,7 @@ impl Checker {
         let busy = self.held || (pipelined && !self.outq.is_empty());
         if busy && !(acc || term) {
             self.stall += 1;
-            if self.cfg.timeout > 0 && self.stall == self.cfg.timeout + 1 {
+            if self.cfg.timeout > 0 && u64::from(self.stall) == crate::lim("timeout", u64::from(self.cfg.timeout)) + 1 {
                 self.v(Rule::Timeout, format!("no progress for {} cycles", self.cfg.timeout));
             }
         } else {

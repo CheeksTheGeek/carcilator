@@ -223,7 +223,12 @@ impl Checker {
         &self.cfg
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn v(&mut self, rule: Rule, msg: impl Into<String>) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(Violation { cycle: self.cycle, rule, msg: msg.into() });
     }
 
@@ -347,7 +352,7 @@ impl Checker {
         if access && !ready {
             self.stats.wait_cycles += 1;
             self.stall += 1;
-            if self.cfg.timeout > 0 && self.stall == self.cfg.timeout + 1 {
+            if self.cfg.timeout > 0 && u64::from(self.stall) == crate::lim("apb_timeout", u64::from(self.cfg.timeout)) + 1 {
                 self.v(Rule::Timeout, format!("ACCESS phase longer than {} cycles", self.cfg.timeout));
             }
         } else {

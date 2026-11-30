@@ -60,6 +60,15 @@ impl Checker {
         self.violations.iter().any(|v| v.rule == r)
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
+    fn v(&mut self, rule: Rule, msg: String) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
+        self.violations.push(Violation { cycle: self.cycle, rule, msg });
+    }
+
     /// `irq` as sampled, `ack` = bits acknowledged by an access accepted at this edge, `x` = `irq` has X/Z bits.
     pub fn sample(&mut self, reset_n: bool, irq: u64, ack: u64, x: bool) {
         self.cycle += 1;
@@ -70,14 +79,14 @@ impl Checker {
             return;
         }
         if x {
-            self.violations.push(Violation { cycle: self.cycle, rule: Rule::XIrq, msg: "irq is X/Z".into() });
+            self.v(Rule::XIrq, "irq is X/Z".into());
         }
         let (irq, ack) = (irq & mask, ack & mask);
         let fell = self.prev & !irq;
         let rose = irq & !self.prev;
         self.raised += u64::from(rose.count_ones());
         if fell & !self.acked != 0 {
-            self.violations.push(Violation { cycle: self.cycle, rule: Rule::IrqDropped, msg: format!("irq bits {:#x} deasserted without an acknowledge", fell & !self.acked) });
+            self.v(Rule::IrqDropped, format!("irq bits {:#x} deasserted without an acknowledge", fell & !self.acked));
         }
         self.cleared += u64::from(fell.count_ones());
         self.acked = (self.acked | ack) & irq;

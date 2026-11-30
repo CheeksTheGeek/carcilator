@@ -199,7 +199,12 @@ impl AceSystem {
     fn addr(&self, line: usize) -> u64 {
         BASE + (line * LINE_BYTES) as u64
     }
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn error(&mut self, msg: String) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &format_args!("error"), std::panic::Location::caller()) {
+            return;
+        }
         if self.errors.len() < 50 {
             self.errors.push(format!("cycle {}: {msg}", self.now));
         }

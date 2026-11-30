@@ -133,6 +133,8 @@ tWCKTGGL|rule:tWCKTGGL
 tWCK_INT|rule:tWCK_INT
 FIFO_seq|rule:FIFO_seq
 ACT2_WINDOW|lit:ACT2_WINDOW
+FIFO_depth|lit:FIFO_depth
+RAAMMT|lit:RAAMMT
 REF_postpone|lit:REF_postpone
 duty_pct|lit:duty_pct
 tCK_avg|lit:tCK_avg

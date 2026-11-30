@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Training functions: command bus training mode 1 (§4.2.2), WCK2CK leveling (§4.2.5), read DQ calibration (§4.2.9), write / read FIFO (§4.2.10).
 
-use crate::device::{lim, Device, WrKind};
+use crate::device::{lim, lit, Device, WrKind};
 use crate::pins::{Bits, PinsIn, PinsOut};
 use crate::rules::Rule;
 
@@ -248,7 +248,7 @@ impl Device {
         if !self.sync_ok(name) {
             return;
         }
-        if self.fifo.wp >= 8 {
+        if self.fifo.wp as u64 >= lit("FIFO_depth", 8) {
             self.v(Rule::FIFO_seq, Some(name), None, "WFF with all eight FIFO entries written".into());
         }
         let wl = self.lat.wl as u64;

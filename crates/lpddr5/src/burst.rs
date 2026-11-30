@@ -262,7 +262,7 @@ impl Device {
         }
         if w.kind == WrKind::Fifo {
             let wp = self.fifo.wp;
-            if wp >= 8 {
+            if wp as u64 >= crate::device::lit("FIFO_depth", 8) {
                 self.v(Rule::FIFO_seq, Some("WFF"), None, "more than eight WFF entries without a FIFO reset".into());
                 return;
             }

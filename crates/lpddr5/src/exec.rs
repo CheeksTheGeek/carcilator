@@ -274,7 +274,7 @@ impl Device {
         }
         // RAA
         if let Some((imt, mult)) = self.cfg.options.rfm {
-            let mmt = imt * (2 + 2 * mult);
+            let mmt = lit("RAAMMT", (imt * (2 + 2 * mult)) as u64) as u32;
             if bk.raa >= mmt {
                 self.v(Rule::RFM_RAAMMT, Some(name), b, format!("RAA counter {} reached RAAMMT = {mmt} without an RFM", bk.raa));
             }

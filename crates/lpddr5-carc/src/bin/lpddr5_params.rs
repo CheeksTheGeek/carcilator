@@ -117,7 +117,7 @@ fn emit(p: &str, cfg: &Config, tck: u64, ckr: u8, org: Org, out: &mut String) {
     w("WCKPST", 5_u64.div_ceil(2 * ckr as u64));
     for (sv, bl32, same) in [("BLN16_SAME", false, true), ("BLN16_DIFF", false, false), ("BLN32_SAME", true, true), ("BLN32_DIFF", true, false)] {
         let (n, mn, mx) = bl_n(org, ckr, bl32, same);
-        w(&format!("{sv}"), n);
+        w(sv, n);
         w(&format!("{sv}_MIN"), mn);
         w(&format!("{sv}_MAX"), mx);
     }

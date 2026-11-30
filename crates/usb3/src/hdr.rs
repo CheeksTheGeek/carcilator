@@ -363,8 +363,14 @@ pub enum Lc {
 impl Lc {
     /// The 11 information bits: class b10:9, type b8:7, b6:4 reserved, sub-type b3:0.
     pub fn info(&self) -> u16 {
+        self.info_x(false)
+    }
+    /// The information bits; `x22`: Gen 2x2, where LCRD1_x / LCRD2_x have seven letters: b3 the series, b2:0 the letter A..G (Table 7-5).
+    pub fn info_x(&self, x22: bool) -> u16 {
         match *self {
             Lc::Good(n) => n as u16 & 15,
+            Lc::Lcrd(x) if x22 => (1 << 7) | (x as u16 & 7),
+            Lc::Lcrd2(x) if x22 => (1 << 7) | 8 | (x as u16 & 7),
             Lc::Lcrd(x) => (1 << 7) | (x as u16 & 3),
             Lc::Lcrd2(x) => (1 << 7) | 4 | (x as u16 & 3),
             Lc::Lrty => 2 << 7,
@@ -380,7 +386,10 @@ impl Lc {
         }
     }
     pub fn word(&self) -> u16 {
-        self.info() | (crc5(self.info()) << 11)
+        self.word_x(false)
+    }
+    pub fn word_x(&self, x22: bool) -> u16 {
+        self.info_x(x22) | (crc5(self.info_x(x22)) << 11)
     }
     /// Decode an 11-bit information field (Gen 1x1); `None` = reserved / invalid (b3 of LGOOD and LCRD reserved, b6:4 zero).
     pub fn from_info(i: u16) -> Option<Lc> {
@@ -388,12 +397,21 @@ impl Lc {
     }
     /// Decode an 11-bit information field; `ssp`: SuperSpeedPlus (4-bit LGOOD_n, LCRD1_x / LCRD2_x).
     pub fn from_info_gen(i: u16, ssp: bool) -> Option<Lc> {
+        Lc::from_info_x(i, ssp, false)
+    }
+    /// As `from_info_gen`; `x22`: Gen 2x2 (LCRD1_x: b3 = 0, LCRD2_x: b3 = 1, letter b2:0 = 0..6).
+    pub fn from_info_x(i: u16, ssp: bool, x22: bool) -> Option<Lc> {
         if (i >> 4) & 7 != 0 {
             return None;
         }
         let (class, ty, sub) = (i >> 9, (i >> 7) & 3, i & 15);
         match (class, ty) {
             (0, 0) if sub < 8 || ssp => Some(Lc::Good(sub as u8)),
+            (0, 1) if x22 && ssp => match sub {
+                0..=6 => Some(Lc::Lcrd(sub as u8)),
+                8..=14 => Some(Lc::Lcrd2((sub & 7) as u8)),
+                _ => None,
+            },
             (0, 1) if sub < 4 => Some(Lc::Lcrd(sub as u8)),
             (0, 1) if ssp && (4..8).contains(&sub) => Some(Lc::Lcrd2((sub & 3) as u8)),
             (0, 2) if sub == 0 => Some(Lc::Lrty),
@@ -417,9 +435,12 @@ impl Lc {
         Lc::from_word_gen(w, false)
     }
     pub fn from_word_gen(w: u16, ssp: bool) -> Result<Lc, bool> {
+        Lc::from_word_x(w, ssp, false)
+    }
+    pub fn from_word_x(w: u16, ssp: bool, x22: bool) -> Result<Lc, bool> {
         if (w >> 11) != crc5(w & 0x7ff) {
             return Err(false);
         }
-        Lc::from_info_gen(w & 0x7ff, ssp).ok_or(true)
+        Lc::from_info_x(w & 0x7ff, ssp, x22).ok_or(true)
     }
 }

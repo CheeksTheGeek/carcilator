@@ -52,8 +52,14 @@ fn lbpm_carries_the_dual_lane_bit() {
 
 #[test]
 fn the_ports_settle_on_table_7_14_and_the_width_follows() {
-    // (host capability, device capability) -> expected (gen2, x2) of both ports; Gen 2x2 is not modelled yet and is left out
+    // (host capability, device capability) -> expected (gen2, x2) of both ports (Table 7-14)
     let cases = [
+        ((true, true), (true, true), (true, true)),
+        ((true, true), (true, false), (true, false)),
+        ((true, false), (true, true), (true, false)),
+        ((true, true), (false, true), (false, true)),
+        ((false, true), (true, true), (false, true)),
+        ((true, true), (false, false), (false, false)),
         ((false, true), (false, true), (false, true)),
         ((false, true), (false, false), (false, false)),
         ((false, false), (false, true), (false, false)),
@@ -77,7 +83,7 @@ fn auto_checker() -> Checker {
 
 #[test]
 fn a_negotiated_x2_link_enumerates_and_the_inferring_checker_is_silent() {
-    for (h, d, x2) in [((false, true), (false, true), true), ((false, true), (false, false), false), ((false, false), (false, true), false)] {
+    for (h, d, x2) in [((false, true), (false, true), true), ((false, true), (false, false), false), ((false, false), (false, true), false), ((true, true), (true, true), true), ((true, true), (true, false), false), ((true, true), (false, true), true)] {
         let mut b = Bench::new(ssp(h.0, h.1), ssp(d.0, d.1));
         b.host.enumerate_and_loopback(&[1, 64, 1024, 3000, 0], 5, 7);
         assert!(b.run_to_done(40_000_000), "{:?} host {:?} dev {:?}", b.host.stats.failed, b.host.mac.st, b.dev.mac.st);

@@ -17,7 +17,7 @@ pub struct Wire {
 impl Wire {
     /// The sender produced `item` at its tick at `start` (ps); it is on the line for `period` ps after that.
     pub fn put(&mut self, item: Item, start: u64, period: u64) {
-        if matches!(item, Item::Sym(_) | Item::Sym2(..)) {
+        if matches!(item, Item::Sym(_) | Item::Sym2(..) | Item::Sym2One(..)) {
             self.item = None;
             self.syms.push_back((start, item));
         } else {
@@ -62,6 +62,8 @@ pub struct Link {
     pub down: Tap,
     pub up: Tap,
     pub record: bool,
+    /// The channel from the host to the device: it may corrupt what the host put on the wire (the taps record what was sent, the device sees the result).
+    pub chan: Option<Box<dyn FnMut(u64, Item) -> Item>>,
     h2d: Wire,
     d2h: Wire,
     /// Time of the latest step (ps) and the next tick instant of each port.
@@ -72,7 +74,7 @@ pub struct Link {
 impl Link {
     pub fn new(host_cfg: Timing, dev_cfg: Timing) -> Link {
         let next = [host_cfg.tick_ps, dev_cfg.tick_ps];
-        Link { host: Mac::new(Role::Down, host_cfg), dev: Mac::new(Role::Up, dev_cfg), down: Tap::default(), up: Tap::default(), record: true, h2d: Wire::default(), d2h: Wire::default(), t: 0, next }
+        Link { host: Mac::new(Role::Down, host_cfg), dev: Mac::new(Role::Up, dev_cfg), down: Tap::default(), up: Tap::default(), record: true, chan: None, h2d: Wire::default(), d2h: Wire::default(), t: 0, next }
     }
 
     /// A configuration with the long timers shortened so that unit tests finish quickly (the checker still uses the specification values).
@@ -90,7 +92,11 @@ impl Link {
         if let Some(rx) = hin {
             let to_dev = self.host.tick(rx, dterm);
             let hp = self.host.cfg.tick_ps;
-            self.h2d.put(to_dev, t, hp);
+            let on_wire = match self.chan.as_mut() {
+                Some(f) => f(t, to_dev),
+                None => to_dev,
+            };
+            self.h2d.put(on_wire, t, hp);
             self.next[0] = t + self.host.cfg.tick_ps;
             if self.record && to_dev != Item::Idle {
                 self.down.push(t, to_dev, hp);

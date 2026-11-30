@@ -65,6 +65,8 @@ pub struct HostMail {
     /// Width changes the root complex has completed, and the endpoint's (set by the core).
     pub width_changes: u64,
     pub ep_width_changes: u64,
+    /// The configuration intercept interface of an Intel shell (`crate::cii`): every configuration request is posted here before it is sent.
+    pub cii: crate::cii::Cii,
 }
 
 /// TLPs the host may have queued toward the modelled link (fast path) before its sends wait.
@@ -698,9 +700,23 @@ impl Host {
 
     // ------------------------------------------------------------------ configuration
 
-    async fn cfg_access(&mut self, reg: u32, write: Option<(u32, u8)>) -> Result<u32, String> {
+    async fn cfg_access(&mut self, reg: u32, mut write: Option<(u32, u8)>) -> Result<u32, String> {
         if self.cfg_fn != 0 && self.mail.borrow().multi.is_none() {
             return Err(format!("configuration access to function {}: the core has one function", self.cfg_fn));
+        }
+        // the configuration intercept interface: the shell shows the request to the application first; the application may delay it and may
+        // replace the data of a write (here) or of a read's completion (below)
+        let mut cii_read_override = None;
+        if self.mail.borrow().cii.enabled {
+            let r = crate::cii::CiiReq { id: 0, func: self.cfg_fn, reg: reg & 0xffc, write: write.is_some(), data: write.map_or(0, |w| w.0), be: write.map_or(0xf, |w| w.1) & 0xf };
+            let id = self.mail.borrow_mut().cii.post(r);
+            self.wait_until("the configuration intercept interface to release the request", move |h| h.mail.borrow().cii.is_answered(id)).await?;
+            let over = self.mail.borrow_mut().cii.result(id).flatten();
+            match (&mut write, over) {
+                (Some(w), Some(o)) => w.0 = o,
+                (None, Some(o)) => cii_read_override = Some(o),
+                _ => {}
+            }
         }
         let tag = self.alloc_tag();
         self.cfg_cpl.insert(tag, None);
@@ -728,7 +744,7 @@ impl Host {
         if status != 0 {
             return Err(format!("{what}: completion status {status}"));
         }
-        Ok(v)
+        Ok(cii_read_override.unwrap_or(v))
     }
 
     /// Type-0 configuration read of the DW at byte offset `reg`.
@@ -739,7 +755,7 @@ impl Host {
     /// Type-0 configuration reads of the DWs at `regs`, up to 16 requests outstanding (the endpoint's engine services them
     /// itself and answers by tag).
     pub async fn cfg_read_many(&mut self, regs: &[u32]) -> Result<Vec<u32>, String> {
-        if self.cfg_fn != 0 {
+        if self.cfg_fn != 0 || self.mail.borrow().cii.enabled {
             let mut out = Vec::with_capacity(regs.len());
             for &r in regs {
                 out.push(self.cfg_read(r).await?);

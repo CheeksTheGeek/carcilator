@@ -6,8 +6,7 @@
 //! checker limit of L + 1 ps reports it) and by L - 1 ps (the bad variant: a checker limit of L - 1 ps misses it; for the maximum limits the bad variant
 //! is L + 1 ps). The n clock periods between the events are shortened or stretched by a few picoseconds each (`Harness::squeeze`) so that every period
 //! stays a legal clock (at least the grade's tCK minimum, within 0.9 - 1.1 x the configured tCK: tCK, tCH and tCL stay silent) and the scenario
-//! isolates its own rule. The operating clock is searched per scenario: the first candidate for which both variants can be built and behave as
-//! specified is used. The expected limits come from the unmutated `Timings`, so a checker limit that is off by one picosecond fails a scenario.
+//! isolates its own rule. The operating clock of each scenario is pinned in `table()` (`search_clocks` regenerates it), not searched at run time. The expected limits come from the unmutated `Timings`, so a checker limit that is off by one picosecond fails a scenario.
 
 mod common;
 use common::*;
@@ -50,6 +49,9 @@ struct Ex {
     shadow: &'static [Rule],
     /// the offset of the bad variant from the limit: -1 for a minimum, +1 for a maximum
     neg: i64,
+    /// the configured clock period the scenario runs at (ps): pinned, not searched at run time (`search_clocks` regenerates the column), so that a
+    /// mutated checker cannot pick a clock at which it happens to pass
+    clock: u32,
     build: Build,
 }
 
@@ -242,53 +244,65 @@ fn b_tdqss_max(c: u32, d: i64) -> Option<Harness> {
 }
 
 fn table() -> Vec<Ex> {
-    let e = |limit, rule, shadow: &'static [Rule], neg, build: Build| Ex { limit, rule, shadow, neg, build };
+    let e = |limit, rule, shadow: &'static [Rule], neg, clock, build: Build| Ex { limit, rule, shadow, neg, clock, build };
     vec![
-        e("tRCD", Rule::tRCD, &[], -1, b_trcd),
-        e("tRP", Rule::tRP, &[], -1, b_trp),
-        e("tRAS", Rule::tRAS, &[], -1, b_tras),
-        e("tRC", Rule::tRC, &[Rule::tRP], -1, b_trc),
-        e("tRRD", Rule::tRRD, &[], -1, b_trrd),
-        e("tWR", Rule::tWR, &[], -1, b_twr),
-        e("tDAL", Rule::tDAL, &[], -1, b_tdal),
-        e("tRFC", Rule::tRFC, &[], -1, b_trfc),
-        e("tREFI(max)", Rule::tREFI_max, &[], 1, b_trefi),
-        e("tRAS(max)", Rule::tRAS_max, &[], 1, b_trasmax),
-        e("tINIT", Rule::tINIT, &[], -1, b_tinit),
-        e("tSR(min)", Rule::tSR_min, &[], -1, b_tsr),
-        e("tXSR", Rule::tXSR, &[], -1, b_txsr),
-        e("tXP", Rule::tXP, &[], -1, b_txp),
-        e("tDQSS.max", Rule::tDQSS, &[], 1, b_tdqss_max),
+        e("tRCD", Rule::tRCD, &[], -1, 6900, b_trcd),
+        e("tRP", Rule::tRP, &[], -1, 6900, b_trp),
+        e("tRAS", Rule::tRAS, &[], -1, 5200, b_tras),
+        e("tRC", Rule::tRC, &[Rule::tRP], -1, 6900, b_trc),
+        e("tRRD", Rule::tRRD, &[], -1, 9100, b_trrd),
+        e("tWR", Rule::tWR, &[], -1, 6900, b_twr),
+        e("tDAL", Rule::tDAL, &[], -1, 5100, b_tdal),
+        e("tRFC", Rule::tRFC, &[], -1, 5000, b_trfc),
+        e("tREFI(max)", Rule::tREFI_max, &[], 1, 5000, b_trefi),
+        e("tRAS(max)", Rule::tRAS_max, &[], 1, 5000, b_trasmax),
+        e("tINIT", Rule::tINIT, &[], -1, 5000, b_tinit),
+        e("tSR(min)", Rule::tSR_min, &[], -1, 5000, b_tsr),
+        e("tXSR", Rule::tXSR, &[], -1, 5000, b_txsr),
+        e("tXP", Rule::tXP, &[], -1, 5700, b_txp),
+        e("tDQSS.max", Rule::tDQSS, &[], 1, 5000, b_tdqss_max),
     ]
+}
+
+/// Run both variants of a scenario at clock `c`: Ok when the one at the limit is silent and the other reports exactly the rule (and its shadows).
+fn judge(ex: &Ex, c: u32) -> Result<(), String> {
+    let want: BTreeSet<Rule> = BTreeSet::from([ex.rule]).union(&ex.shadow.iter().copied().collect()).copied().collect();
+    let (Some(pos), Some(neg)) = ((ex.build)(c, 0), (ex.build)(c, ex.neg)) else {
+        return Err(format!("tCK {c}: no legal spread of the clock periods exists"));
+    };
+    if !pos.rules().is_empty() {
+        return Err(format!("tCK {c}: the variant at the limit reported:\n{}", pos.fmt_viol()));
+    }
+    if neg.rules() != want {
+        return Err(format!("tCK {c}: the variant {:+} ps off the limit reported {:?}, want {:?}:\n{}", ex.neg, neg.rules(), want, neg.fmt_viol()));
+    }
+    Ok(())
 }
 
 #[test]
 fn exact_limits() {
     let mut failures = Vec::new();
-    let mut covered = BTreeSet::new();
-    for ex in table() {
-        let want: BTreeSet<Rule> = BTreeSet::from([ex.rule]).union(&ex.shadow.iter().copied().collect()).copied().collect();
-        let mut last = String::from("no operating clock allows both variants");
-        let mut ok = false;
-        for c in (5000..=13000).step_by(100) {
-            let (Some(pos), Some(neg)) = ((ex.build)(c, 0), (ex.build)(c, ex.neg)) else { continue };
-            if !pos.rules().is_empty() {
-                last = format!("tCK {c}: the variant at the limit reported:\n{}", pos.fmt_viol());
-            } else if neg.rules() != want {
-                last = format!("tCK {c}: the variant {:+} ps off the limit reported {:?}, want {:?}:\n{}", ex.neg, neg.rules(), want, neg.fmt_viol());
-            } else {
-                ok = true;
-                break;
-            }
-        }
-        if ok {
-            covered.insert(ex.limit);
-        } else {
-            failures.push(format!("{} ({}): {last}", ex.limit, ex.rule.name()));
+    let table = table();
+    for ex in &table {
+        if let Err(e) = judge(ex, ex.clock) {
+            failures.push(format!("{} ({}): {e}", ex.limit, ex.rule.name()));
         }
     }
     assert!(failures.is_empty(), "{} exact failures:\n{}", failures.len(), failures.join("\n"));
-    eprintln!("EXACT: {} limits checked to the picosecond", covered.len());
+    eprintln!("EXACT: {} limits checked to the picosecond", table.len());
+}
+
+/// Regenerates the `clock` column of `table()`: the first clock (5000..13000 ps, step 100) at which a scenario isolates its rule. Run with
+/// `cargo test --release -p lpddr1 --test exact -- --ignored --nocapture search_clocks` on the unmutated checker.
+#[test]
+#[ignore]
+fn search_clocks() {
+    for ex in table() {
+        match (5000..=13000u32).step_by(100).find(|&c| judge(&ex, c).is_ok()) {
+            Some(c) => eprintln!("EXACT-CLOCK {} {c}", ex.limit),
+            None => eprintln!("EXACT-CLOCK {} none", ex.limit),
+        }
+    }
 }
 
 /// The clock stop boundary tCK(max) = 100 ns (defined here): a clock period of exactly 100 ns is a slow clock, one picosecond more is a clock stop (which is

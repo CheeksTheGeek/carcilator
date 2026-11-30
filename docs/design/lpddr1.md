@@ -34,6 +34,12 @@ Report (default) / Strict (first violation fatal) / Panic. Rules that cannot fir
 
 ## Gates
 * KAT-LPDDR1: every table of docs/ref/lpddr1 is checked by a test (timing.toml and speed_bins.toml against the compiled tables, truth-table decode of every pin combination, MR/EMR codes, burst order against hand-typed Table 4 rows, geometry).
-* CHK-LPDDR1: for every rule a negative test (one clock inside the limit) and a positive test at exactly the limit; a catalogue test fails when a rule has no entry.
-* E2E-LPDDR1: a reference controller in SV (init, MRS/EMRS, SRR, traffic with refresh, power-down, self refresh with PASR/TCSR, deep power-down, clock stop) drives the model under Carcilator across widths and speed grades with a scoreboard and 0 violations; one-step negative runs per controller rule must be reported by exactly that rule.
-* MUT-LPDDR1: every limit of the checker is offset by one step; 0 unexplained survivors.
+* CHK-LPDDR1: for every rule a negative test (one clock or one picosecond step inside the limit) and a positive test at exactly the limit; a catalogue test fails when a rule has no entry.
+* EXACT-LPDDR1 (`crates/lpddr1/tests/exact.rs`): the limits that are not a multiple of tCK (tRCD, tRP, tRAS, tRC, tRRD, tWR, tDAL, tRFC, tXSR, tXP, tSR(min), tINIT, tREFI(max), tRAS(max), tDQSS max, tTQ, tCK(max)) are exercised to the picosecond: legal at exactly L, bad at L - 1 (L + 1 for a maximum), by spreading the clock periods between the two events (`Harness::squeeze`, every period a legal clock).
+* E2E-LPDDR1 (`tools/lpddr1/run_all.sh`): the reference controller `rtl/lpddr1_ref_ctrl` (init, MRS/EMRS with every field, traffic over all start columns / burst lengths / burst types / CL, DM, auto precharge, burst terminate, read-to-read truncation, two banks interleaved, refresh at the tREFI cadence (x0.25 at 90 degC), precharge and active power-down, self refresh with PASR/TCSR with and without a stopped clock, deep power-down with re-initialization, clock stop, status register read, TQ) drives the model under Carcilator across widths, densities, speed grades, bins and clocks with a beat-by-beat scoreboard (a cell never written or lost must read X) and 0 violations; one-step negative runs per controller rule (`+NEG=n`, 38 cases at command, power and pin level) must be reported by exactly that rule (plus the rules that necessarily fire with it); a bogus NEG id is rejected; `LONG=1` also waits the 2 ms of tTQ and checks the TQ pin.
+* MUT-LPDDR1: every limit of the checker (names passed to `lps` / `lclk`) is offset by one step (`tools/lpddr1/mutate.sh`); 0 unexplained survivors (`docs/ref/lpddr1/mutation-report.md`).
+
+## Known gaps
+* TPD (the optional test power-down pad) is not modelled; the electrical chapters (levels, I-V curves, slew, overshoot, IDD) are recorded only.
+* A clock frequency change during a clock stop, power-down or self refresh is not exercised by the E2E controller (the model checks tCK per period).
+* The mutation hook offsets the checker limits; the derived windows of the clock-stop busy computation (`busy_until`) and of the auto-precharge start are not mutated.

@@ -98,10 +98,10 @@ pub static PARAMS: &[Param] = &[
         Entry { grade: -1, dens: -1, min: Some(5000), max: None, max_expr: None },
     ] },
     Param { name: "tFAW", unit: "ns", src: Src::Defined, rule: "tFAW", cite: "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet); rounding: JESD232A.01 7.5 clause divide by tCK and round up", entries: &[
-        Entry { grade: -1, dens: -1, min: Some(20000), max: None, max_expr: None },
+        Entry { grade: -1, dens: -1, min: Some(32000), max: None, max_expr: None },
     ] },
     Param { name: "t32AW", unit: "ns", src: Src::Defined, rule: "t32AW", cite: "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet); clause 7.5: in general t32AW >= 8 * tFAW", entries: &[
-        Entry { grade: -1, dens: -1, min: Some(160000), max: None, max_expr: None },
+        Entry { grade: -1, dens: -1, min: Some(256000), max: None, max_expr: None },
     ] },
     Param { name: "tRTPL", unit: "tCK", src: Src::Defined, rule: "tRTPL", cite: "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)", entries: &[
         Entry { grade: -1, dens: -1, min: Some(3000000), max: None, max_expr: None },

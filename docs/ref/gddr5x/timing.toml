@@ -478,12 +478,12 @@ group = "row"
 unit = "ns"
 grade = "*"
 density = "*"
-min = 20
-min_ps = 20000
+min = 32
+min_ps = 32000
 src = "defined"
 cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet); rounding: JESD232A.01 7.5 clause divide by tCK and round up"
 rule = "tFAW"
-note = "no more than 4 ACTIVE in a rolling window (>= 4 tRRDS)"
+note = "no more than 4 ACTIVE in a rolling window (defined here > 4 tRRDS so that the window is binding)"
 
 [[param]]
 name = "t32AW"
@@ -491,8 +491,8 @@ group = "row"
 unit = "ns"
 grade = "*"
 density = "*"
-min = 160
-min_ps = 160000
+min = 256
+min_ps = 256000
 src = "defined"
 cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet); clause 7.5: in general t32AW >= 8 * tFAW"
 rule = "t32AW"

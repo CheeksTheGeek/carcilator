@@ -135,6 +135,10 @@ fn wrwtr_fifo(t: i64) -> i64 {
     (lat(t).wl_a as i64 + 8 + td) * t + tm().min_ps("tWRWTR_add", t).max(8 * t)
 }
 
+fn vref_long_gate(t: i64) -> i64 {
+    tm().max_ps("tVREFCA_LONG", t) - t / 4
+}
+
 fn table() -> Vec<Ex> {
     use Lim::*;
     vec![
@@ -172,6 +176,10 @@ fn table() -> Vec<Ex> {
         ex("tMRRI", tMRRI, "MRR after power-down exit", Sum(&["tXP", "tRCD", "tMRRI_add"], -1)),
         ex("tMRRI", tMRRI, "MPC RD DQ calibration after power-down exit", Sum(&["tXP", "tRCD", "tMRRI_add"], -1)),
         ex("tMPCWR", tMPCWR, "MPC WR FIFO after power-down exit", Sum(&["tXP", "tRCD", "tMPCWR_add"], -1)),
+        ex("tCKPRECS", tCKPRECS, "clock valid before CS high", Sum(&["tCKPRECS_add", "tXP"], 0)),
+        exk("tCKPSTCS", tCKPSTCS, "clock valid after CS high", Sum(&["tCKPSTCS"], 1)),
+        ex("tVREFCA_LONG", cbt_mode, "MRW leaving training before tVREFCA_LONG after CKE high", F(vref_long_gate)),
+        ex("TdIVW_total", TdIVW, "DQ transition inside the data valid window", Whole),
         ex("tOSCO", tOSCO, "MRR of MR18 after Stop DQS Osc", Row("tOSCO")),
         ex("tRTRRD", tRTRRD, "RD DQ calibration to READ", F(rtrrd)),
         ex("tRTRRD", tRTRRD, "READ to RD DQ calibration", F(rtrrd)),
@@ -329,8 +337,80 @@ fn ckfspx_case(bad: bool) -> Vec<Rule> {
     b.finish(10)
 }
 
+/// tRAS(max) (9 x tREFI here): the row is closed by a PRE whose edge is exactly the limit after the ACT (the check is strict: a PRE 1 ps later is late).
+fn ras_max_case(bad: bool) -> Vec<Rule> {
+    let mut b = ready();
+    for _ in 0..8 {
+        let s = b.cmd(0, &refab());
+        let n = b.lim_ck("tRFCab");
+        b.idle_to(s + n);
+    }
+    let a = b.open(0, 1);
+    let lim = (9 * b.lim_max("tREFI")).min(b.lim_max("tRAS(max)"));
+    let t = b.tck as i64;
+    let n = ((lim + 1 + t - 1) / t) as u64;
+    squeeze_next(&spread(n as i64 * t - lim - bad as i64, n - 1));
+    b.cmd_at(0, &pre(0), a + n);
+    b.finish(60)
+}
+
+/// Write leveling: the first DQS_t edge exactly `name` after the MRW that enters the mode. A DQS edge on a clock edge would break tWLS / tWLH, so
+/// the clock edges after the MRW are squeezed (a few ps each, 1/2 tCK in all) until the DQS edge falls in the middle of a clock cycle.
+fn wl_exact(name: &str, bad: bool) -> Vec<Rule> {
+    let mut b = ready();
+    let s = train_c::wl_enter(&mut b);
+    let (l, tck) = (b.lim(name), b.tck as i64);
+    let sq = (tck / 2 - l % tck).rem_euclid(tck);
+    squeeze_next(&spread(sq, (l / tck - 1) as u64));
+    let t = b.edge(s) + l as u64 - bad as u64;
+    train_c::wl_pulse(&mut b, t);
+    b.idle_until_ps(t + 4000);
+    b.finish(2)
+}
+fn wlmrd_case(bad: bool) -> Vec<Rule> {
+    wl_exact("tWLMRD", bad)
+}
+fn wldqsen_case(bad: bool) -> Vec<Rule> {
+    wl_exact("tWLDQSEN", bad)
+}
+
+/// tREFI(postpone) counts refresh units (REFab = 8, REFpb = 1): seven REFpb make the debt of the ninth interval 8 x 9 - 7 = 65 units, one above
+/// the limit of 64, which a limit of 65 would miss.
+fn postpone_pb_case(bad: bool) -> Vec<Rule> {
+    let mut b = ready();
+    let gap = b.lim_ck("tRFCpb").max(b.lim_ck("tpbR2pbR"));
+    let mut s = b.cmd(0, &refpb(0));
+    for k in 1..7 {
+        s = b.cmd_at(0, &refpb(k), s + gap);
+    }
+    let target = b.cke_high_ps() + 9 * b.lim_max("tREFI") as u64;
+    while b.t < target - 2 * b.tck + if bad { 4 * b.tck } else { 0 } {
+        b.idle(1);
+    }
+    b.finish(1)
+}
+
+/// tREFI(burst): 16 REFab are 128 units, a 17th unit (one REFpb) is over the limit, which a limit of 129 would miss.
+fn burst_pb_case(bad: bool) -> Vec<Rule> {
+    let mut b = ready();
+    let rfc = b.lim_ck("tRFCab");
+    let mut s = b.cmd(0, &refab());
+    for _ in 1..16 {
+        s = b.cmd_at(0, &refab(), s + rfc);
+    }
+    if bad {
+        b.cmd_at(0, &refpb(0), s + rfc);
+    }
+    b.finish(rfc)
+}
+
 fn own() -> Vec<(&'static str, Lim, Case)> {
     vec![
+        ("tRAS(max)", Lim::Whole, case(tRAS_max, "PRE exactly at the row open limit", &[], &[tRAS_max], ras_max_case)),
+        ("tWLMRD", Lim::Whole, case(tWLMRD, "first DQS edge exactly tWLMRD after the MRW", &[], &[tWLMRD], wlmrd_case)),
+        ("tWLDQSEN", Lim::Whole, case_b(tWLDQSEN, "first DQS edge exactly tWLDQSEN after the MRW (tWLMRD is longer)", &[], &[tWLMRD], &[tWLMRD, tWLDQSEN], wldqsen_case)),
+        ("tREFI(postpone)", Lim::Whole, case(tREFI_postpone, "ninth interval with seven REFpb (65 units owed)", &[], &[tREFI_postpone], postpone_pb_case)),
+        ("tREFI(burst)", Lim::Whole, case(tREFI_burst, "16 REFab and one REFpb (129 units)", &[], &[tREFI_burst], burst_pb_case)),
         ("tSR", Lim::Whole, case_b(tSR, "SRX exactly tSR after SRE", &[], &[tCKEHCS], &[tSR, tCKEHCS], sr_case)),
         ("tINIT4", Lim::Whole, case(tINIT4, "CKE high exactly 5 tCK after the first edge (time branch)", &[], &[tINIT4], init4_case)),
         ("tINIT5", Lim::Whole, case(tINIT5, "first MRW exactly tINIT5 after CKE high", &[], &[tINIT5], init5_case)),
@@ -339,19 +419,109 @@ fn own() -> Vec<(&'static str, Lim, Case)> {
         ("tRC", Lim::Two("tRAS", "tRPpb"), case(tRC, "ACT to ACT of one bank at exactly tRAS + tRPpb", &[], &[tRC, tRPpb], rc_case)),("tFAW", Lim::Row("tFAW"), case(tFAW, "fifth ACT exactly tFAW after the first", &[], &[tRRD, tFAW], faw_case))]
 }
 
-#[test]
-fn exact_scenarios() {
+/// Every scenario with its limit, mode and case: the table entries first, then the scenarios of their own.
+fn scenarios() -> Vec<(&'static str, Lim, bool, Case)> {
     let cases = all_cases();
-    let mut fail = Vec::new();
+    let mut v = Vec::new();
     for e in table() {
-        let c = cases.iter().find(|c| c.rule == e.rule && c.name == e.case).unwrap_or_else(|| panic!("no case {:?} / {}", e.rule, e.case));
-        if let Err(m) = first_exact(e.limit, c, e.lim, e.skew) {
-            fail.push(m);
-        }
+        let c = cases.iter().find(|c| c.rule == e.rule && c.name == e.case).unwrap_or_else(|| panic!("no case {:?} / {}", e.rule, e.case)).clone();
+        v.push((e.limit, e.lim, e.skew, c));
     }
     for (label, lim, c) in own() {
-        if let Err(m) = first_exact(label, &c, lim, false) {
-            fail.push(m);
+        v.push((label, lim, false, c));
+    }
+    v
+}
+
+/// The clock period each scenario runs at. Pinned (not searched at run time): a mutated checker must not be able to pick a clock at which it
+/// happens to pass. Regenerate with `cargo test --release --test exact -- --ignored --nocapture search_clocks` after adding a scenario.
+const PINS: &[(&str, &str, i64)] = &[
+    ("tRCD", "ACT to RD", 720),
+    ("tRPpb", "PRE to ACT", 720),
+    ("tRPab", "PREA to ACT", 700),
+    ("tRAS", "ACT to PRE", 700),
+    ("tRRD", "ACT to ACT", 667),
+    ("tPPD", "PRE to PRE", 630),
+    ("tCCD", "RD to RD", 650),
+    ("tCCDMW", "MWR to MWR", 650),
+    ("tRTP", "RD to PRE", 630),
+    ("tWTR", "WR to RD", 667),
+    ("tRTW", "RD to WR", 650),
+    ("AP(precharge)", "RDA to ACT", 720),
+    ("AP(precharge)", "WRA to ACT", 720),
+    ("tMRD", "MRW to command", 700),
+    ("tMRW", "MRW to MRW", 667),
+    ("tMRR", "MRR to MRR", 630),
+    ("tZQCAL", "ZQCal Start to Latch", 630),
+    ("tZQLAT", "ZQCal Latch to command", 639),
+    ("tZQRESET", "ZQ reset to command", 633),
+    ("tCMDCKE", "command to CKE low", 630),
+    ("tCKE", "CKE low pulse", 682),
+    ("tCKELCK", "clock stops after CKE low", 690),
+    ("tCKCKEH", "clock restarts before CKE high", 630),
+    ("tCKELCS", "CS changes after CKE low", 715),
+    ("tCSCKE", "CS fall before CKE low (only reachable inside a command: cmd_seq fires with it)", 630),
+    ("tCSCKEH", "CS changes before CKE high", 630),
+    ("tCKEHCS", "CS changes after CKE high (self refresh exit)", 682),
+    ("tXP", "first command after power-down exit (tCKEHCS shadows the first command's CS)", 667),
+    ("tMRWCKEL", "MRW to CKE low", 644),
+    ("tZQCKE", "ZQCal Start to CKE low", 630),
+    ("tESCKE", "SRE to CKE low (tCMDCKE has the same limit)", 630),
+    ("tMRRI", "MRR after power-down exit", 634),
+    ("tMRRI", "MPC RD DQ calibration after power-down exit", 634),
+    ("tMPCWR", "MPC WR FIFO after power-down exit", 634),
+    ("tCKPRECS", "clock valid before CS high", 682),
+    ("tCKPSTCS", "clock valid after CS high", 698),
+    ("tVREFCA_LONG", "MRW leaving training before tVREFCA_LONG after CKE high", 630),
+    ("TdIVW_total", "DQ transition inside the data valid window", 650),
+    ("tOSCO", "MRR of MR18 after Stop DQS Osc", 635),
+    ("tRTRRD", "RD DQ calibration to READ", 682),
+    ("tRTRRD", "READ to RD DQ calibration", 682),
+    ("tWRWTR", "WRITE to MPC WR FIFO", 682),
+    ("tWRWTR", "WRITE to RD DQ calibration", 667),
+    ("tRFCab", "REFab to ACT", 700),
+    ("tRFCpb", "REFpb to ACT of the bank", 700),
+    ("tpbR2pbR", "REFpb to REFpb of another bank", 720),
+    ("tRAS(max)", "PRE exactly at the row open limit", 650),
+    ("tWLMRD", "first DQS edge exactly tWLMRD after the MRW", 650),
+    ("tWLDQSEN", "first DQS edge exactly tWLDQSEN after the MRW (tWLMRD is longer)", 650),
+    ("tREFI(postpone)", "ninth interval with seven REFpb (65 units owed)", 650),
+    ("tREFI(burst)", "16 REFab and one REFpb (129 units)", 650),
+    ("tSR", "SRX exactly tSR after SRE", 650),
+    ("tINIT4", "CKE high exactly 5 tCK after the first edge (time branch)", 650),
+    ("tINIT5", "first MRW exactly tINIT5 after CKE high", 650),
+    ("tCKFSPE", "clock change exactly tCKFSPE after the MRW", 650),
+    ("tCKFSPX", "command exactly tCKFSPX after the clock change", 650),
+    ("tRC", "ACT to ACT of one bank at exactly tRAS + tRPpb", 667),
+    ("tFAW", "fifth ACT exactly tFAW after the first", 635),
+];
+
+fn pinned(label: &str, case: &str) -> i64 {
+    PINS.iter()
+        .find(|p| p.0 == label && p.1 == case)
+        .unwrap_or_else(|| panic!("no pinned clock for {label} / {case}: run the ignored test search_clocks"))
+        .2
+}
+
+#[test]
+fn exact_scenarios() {
+    let mut fail = Vec::new();
+    for (label, lim, _, c) in scenarios() {
+        let tck = pinned(label, c.name);
+        fail.extend(run(&c, lim, tck).into_iter().map(|m| format!("{label}: {m}")));
+    }
+    assert!(fail.is_empty(), "\n{}", fail.join("\n"));
+}
+
+/// Finds, for every scenario, the first clock period at which it is exact (prints the PINS table).
+#[test]
+#[ignore = "regenerates PINS"]
+fn search_clocks() {
+    let mut fail = Vec::new();
+    for (label, lim, skew, c) in scenarios() {
+        match first_exact(label, &c, lim, skew) {
+            Ok(t) => println!("    ({label:?}, {:?}, {t}),", c.name),
+            Err(m) => fail.push(m),
         }
     }
     assert!(fail.is_empty(), "\n{}", fail.join("\n"));

@@ -832,6 +832,7 @@ impl Bench {
 
 /// A rule test: `f(false)` is the at-limit (legal) variant and must report nothing; `f(true)` is one clock (or one step) inside the limit
 /// and must report exactly the rules in `exp` (the rule itself plus rules that necessarily fire with it, documented per case).
+#[derive(Clone)]
 pub struct Case {
     pub rule: Rule,
     pub name: &'static str,

@@ -25,7 +25,7 @@ fn one_write(skew: i64, o: &WOpts, mr3: Option<u32>) -> Vec<Rule> {
 }
 
 fn tck() -> i64 {
-    625
+    exact_tck().unwrap_or(625)
 }
 
 /// ps value of `micro`/1e6 tCK rounded up (the model's rounding of tCK based rows).

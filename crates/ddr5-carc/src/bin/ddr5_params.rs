@@ -3,7 +3,7 @@
 //! timings in nCK (JESD79-5 13.3 at the grade and clock, 13.2 rounding), latencies, geometry and the mode-register opcodes.
 //! Usage: ddr5_params <width 4|8|16> <density Gb> <grade 3200..6400> <bin A|B|C>
 
-use ddr5::{Config, Device, Width, mr};
+use ddr5::{Config, Device, Options, Width, mr};
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -37,7 +37,7 @@ fn main() {
         "tCCD_L_WR", "tCCD_L_WR2", "tWTR_S", "tWTR_L", "tWTRA", "tRTP", "tWR", "tPPD", "tMRD", "tMRW", "tMRR", "tMPC_Delay", "tRFC1",
         "tRFC2", "tRFCsb", "tREFSBRD", "tXS", "tXS_DLL", "tXP", "tPD", "tCSL", "tZQCAL", "tZQLAT", "tINIT5", "tXPR", "tACTPDEN", "tPRPDEN",
         "tREFPDEN", "tRDPDEN", "tWRPDEN", "tMRRPDEN", "tMRWPDEN", "tMPCPDEN", "tCATM_Entry", "tCATM_Exit_Delay", "tCSTM_Entry",
-        "tCSTM_Exit_Delay", "tVrefCA_Delay", "tECSc",
+        "tCSTM_Exit_Delay", "tVrefCA_Delay", "tECSc", "tDFE",
     ];
     for n in names {
         if !dev.has_nck(n) {
@@ -58,6 +58,21 @@ fn main() {
     println!("localparam int P_MR13 = {};", c13);
     println!("localparam int P_WR_NCK = {};", mr::WR_CODES[wrc]);
     println!("localparam int P_RTP_NCK = {};", mr::RTP_CODES[rtc]);
+    // refresh management, ECS, PPR, ODT (docs/design/ddr5.md D5-6)
+    let opt = Options::default();
+    println!("localparam int P_MR58 = {};", opt.mr58);
+    println!("localparam int P_MR59 = {};", opt.mr59);
+    println!("localparam int P_DENS_GB = {};", cfg.density_gb);
+    let (cpr, bpc, lanes) = (dev.mem.cws_per_row(), dev.mem.beats_per_cw(), dev.mem.lanes());
+    println!("localparam int P_CPR = {cpr};");
+    println!("localparam int P_BPC = {bpc};");
+    println!("localparam int P_LANES = {lanes};");
+    println!("localparam int P_ECS_CW = {};", 2 * cpr);
+    println!("localparam int P_ECS_BURSTS = {};", 64 * bpc / lanes / 16);
+    println!("localparam int P_PPR_DIV = 1000000;");
+    let tpgm = dev.tm.min(if width == Width::X16 { "tPGMb" } else { "tPGMa" }).ps / 1_000_000;
+    println!("localparam longint P_TPGM_PS = {tpgm};");
+    println!("localparam longint P_TPGMPST_PS = {};", dev.tm.min("tPGMPST").ps);
     println!("localparam int P_TREFI1_PS = 3900000;");
     println!("localparam int P_TREFI2_PS = 1950000;");
 }

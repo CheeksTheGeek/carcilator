@@ -357,6 +357,138 @@ src = "3.5.50"
 op = "7:0"
 name = "write pattern byte used by WRP/WRPA (4.34)"
 
+# ---- registers of the refresh management, ECS, PPR, ODT and DFE features (JESD79-5 2020 Jul 3.5, 4.12, 4.29, 4.36, 4.41, 5.x)
+# MR14 (OP[7] manual ECS, OP[6] counter reset on the 0 -> 1 edge, OP[5] code word mode, OP[4] RFU) and MR15 (OP[2:0] ETC per Gb: 000 = 4, 001 = 16,
+# 010 = 64, 011 = 256 default, 100 = 1024, 101 = 4096, 110 / 111 RFU; OP[3] automatic ECS in self refresh; OP[7:4] RFU) are defined above (4.36, Tables 356, 360).
+[[mr]]
+addr = 16
+name = "MR16 / MR17 / MR18 Row address with the most errors (R[7:0], R[15:8], BG[2:0] BA[1:0] R[17:16])"
+src = "3.5.18-3.5.20 Table 362 (4.36.3)"
+[[mr.field]]
+op = "7:0"
+name = "R; MR18: OP[6:4] BG, OP[3:2] BA, OP[1:0] R[17:16]. Read only; loaded when the bank group counter wraps and EC reached EC0min (4.36.2)"
+type = "R"
+
+[[mr]]
+addr = 19
+name = "MR19 Max Row Error Count (REC)"
+src = "3.5.21 Table 362 / 363"
+[[mr.field]]
+op = "5:0"
+name = "REC[x] set when RETC x 2^x <= count <= 2 x RETC x 2^x - 1 (RETC = 4; REC5 unlimited)"
+type = "R"
+
+[[mr]]
+addr = 20
+name = "MR20 Error Count (EC)"
+src = "3.5.22 Table 361"
+[[mr.field]]
+op = "7:0"
+name = "EC[x] set when ETC x density(Gb) x 2^x <= errors <= 2 x that - 1 (EC7 unlimited). Read only"
+type = "R"
+
+[[mr]]
+addr = 23
+name = "MR23 PPR Settings"
+src = "3.5.25 Tables 68-69 (4.29)"
+[[mr.field]]
+op = "0"
+name = "hPPR enable"
+[[mr.field]]
+op = "1"
+name = "sPPR enable (not together with hPPR)"
+
+[[mr]]
+addr = 24
+name = "MR24 PPR Guard Key (write only)"
+src = "3.5.26 Tables 70-71, 4.29 Table 340"
+[[mr.field]]
+op = "7:0"
+name = "Seq1 0xCF, Seq2 0x73, Seq3 0xBB, Seq4 0x3B, four MRWs right after the MR23 enable"
+type = "W"
+
+[[mr]]
+addr = 33
+name = "MR33 CA ODT / DQS_RTT_PARK (MPC only)"
+src = "3.5.35 Tables 88-89"
+[[mr.field]]
+op = "5:3"
+name = "DQS_RTT_PARK: 000 off (default), 001 240, 010 120, 011 80, 100 60, 101 48, 110 40, 111 34 ohm (MPC 0101 0xxx)"
+type = "R"
+
+[[mr]]
+addr = 34
+name = "MR34 RTT_PARK and RTT_WR"
+src = "3.5.36 Tables 90-91"
+[[mr.field]]
+op = "2:0"
+name = "RTT_PARK (MPC 0101 1xxx only), default off"
+type = "R"
+[[mr.field]]
+op = "5:3"
+name = "RTT_WR, default 001 = 240 ohm"
+
+[[mr]]
+addr = 35
+name = "MR35 RTT_NOM_WR and RTT_NOM_RD"
+src = "3.5.37 Tables 92-93"
+[[mr.field]]
+op = "2:0"
+name = "RTT_NOM_WR, default 011 = 80 ohm"
+[[mr.field]]
+op = "5:3"
+name = "RTT_NOM_RD, default 011 = 80 ohm"
+
+[[mr]]
+addr = 37
+name = "MR37 / MR38 / MR39 ODTL offsets (write; non-target write; non-target read)"
+src = "3.5.39-3.5.41 Tables 96-101, 5.3.1 Table 386"
+[[mr.field]]
+op = "2:0"
+name = "ODTLon offset: MR37/38 001..111 = -4..+2 (100 = -1 default); MR39 010..110 = -3..+1 (100 = -1 default); others RFU"
+[[mr.field]]
+op = "5:3"
+name = "ODTLoff offset: MR37/38 001..111 = +4..-2 (101 = 0 default); MR39 010..110 = +3..-1 (101 = 0 default); others RFU. Valid when ODTLoff offset >= ODTLon offset (Table 386)"
+
+[[mr]]
+addr = 54
+name = "MR54-MR57 hPPR resources (read only)"
+src = "3.5.55-3.5.58 Tables 127-130 (4.29.1)"
+[[mr.field]]
+op = "7:0"
+name = "OP[k] of MR(54 + n): bank group 2n + k/4, bank k%4: 1 = hPPR resource available (one per bank; clears when used; nonexistent banks read 0)"
+type = "R"
+
+[[mr]]
+addr = 58
+name = "MR58 Refresh Management (read only, vendor)"
+src = "3.5.59 Tables 135-136 (4.41 Tables 375, 376, 379)"
+[[mr.field]]
+op = "0"
+name = "RFM required (0: CA9 of REF/RFM only has to be valid, the command is a REF)"
+[[mr.field]]
+op = "4:1"
+name = "RAAIMT: 0100 = 32 .. 1010 = 80 (FGR: half); others RFU"
+[[mr.field]]
+op = "7:5"
+name = "RAAMMT: 011..110 = 3x..6x RAAIMT (FGR 6x..12x); others RFU. Model default 0x69 = required, 32, 3x (defined here)"
+
+[[mr]]
+addr = 59
+name = "MR59 RFM RAA counter decrement per REF (read only, vendor)"
+src = "3.5.60 Tables 137-138 (4.41 Table 380)"
+[[mr.field]]
+op = "7:6"
+name = "00 = RAAIMT (default), 01 = RAAIMT x 0.5, 1x RFU"
+
+[[mr]]
+addr = 111
+name = "MR111 DFE global settings; MR112..MR255 DFE gain / tap bias per pin"
+src = "3.5.74-3.5.79 Tables 161-172, Table 144"
+[[mr.field]]
+op = "4:0"
+name = "MR111 OP[0] gain, OP[1..4] tap 1..4: 0 enabled (default), 1 disabled. Per pin MA = 0x70 + 8 x pin + k: k0 gain bias OP[2:0] steps 0..3 + sign OP[3]; k1..4 tap bias OP[5:0] steps 0..40 / 15 / 12 / 9, sign OP[6], enable OP[7]; k5..7 unused. Pins: DML 0, DMU 1, DQL0-7 2-9, DQU0-7 10-17. MRW to any of them: RD/WR only tDFE = 80 ns later (Table 20 note 2)"
+
 [[mpc]]
 src = "4.15.2 Table 290 (p.166)"
 ops = [

@@ -4,7 +4,7 @@
 # random-traffic controller (refresh, power-down, self refresh) followed by the directed tests (write leveling, CA / CS training, read
 # training pattern, read preamble training, write CRC with injected errors, DM, BC8, BL32 on x4, ZQ). Every run must print
 # `DDR5: PASS (...)` and `DDR5 VIOLATIONS: 0`, and the CRC errors the device detected must equal the number the testbench injected.
-# Extra runs of the first model: FGR with REFab and with REFsb. Then the negative runs: one deliberate one-step violation per
+# Extra runs per model: ECC error injection with manual ECS, non-target ODT; of the first x8 model: FGR with REFab and with REFsb. Then the negative runs: one deliberate one-step violation per
 # controller rule (+NEG=<id>): the run must print `DDR5 NEG-FIRED`, the device must report the rule of the id (and only rules
 # from its documented shadow set) and must NOT print `DDR5 VIOLATIONS: 0`. A bogus id (+NEG=99) must fail the gate (the gate can fail).
 # Usage: tools/ddr5/run_all.sh <scratch dir> [configs...]  (a config is <width>:<grade><bin>, e.g. 8:4800B)
@@ -47,6 +47,18 @@ NEG_TABLE=${NEG_TABLE:-"
 23:tCSL::+SR_EVERY=40
 13:tRFC2::+FGR=1
 24:tREFSBRD::+FGR=2
+30:tMPSMX::+NTXN=0 +TESTMASK=400
+31:RAAMMT::+NTXN=0 +TESTMASK=800
+32:tRFM::+NTXN=0 +TESTMASK=800
+33:tPGMa::+NTXN=0 +TESTMASK=2000
+34:tPGM_sPPR::+NTXN=0 +TESTMASK=2000
+35:tPGM_Exit::+NTXN=0 +TESTMASK=2000
+36:tPGMPST::+NTXN=0 +TESTMASK=2000
+37:tPGMPST_sPPR::+NTXN=0 +TESTMASK=2000
+38:PPR(guardkey)::+NTXN=0 +TESTMASK=2000
+39:MR(ODTL)::+NTXN=0 +TESTMASK=4000
+40:ECS(modechange)::+NTXN=0 +TESTMASK=1000
+41:tECSc::+NTXN=0 +TESTMASK=1000
 "}
 
 build() {
@@ -102,6 +114,10 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     build_cfg "$c" || continue
     d=$(cfg_dir "$c")
     run_pass "$c" "$d" "+NTXN=$NTXN +PD_EVERY=250 +SR_EVERY=400"
+    # on-die ECC: 64 code words of row 1 / bank 0 corrupted in the array (+DDR5_ECC_FLIP), manual ECS must count them (MR16-MR20)
+    run_pass "$c ECC injection" "$d" "+NTXN=300 +TESTMASK=1000 +ECS_ERRS=64 +DDR5_ECC_FLIP=0:1:0:64"
+    # non-target ODT commands (the device decodes them only with +DDR5_NT_ODT) and the termination latencies
+    run_pass "$c ODT NT" "$d" "+NTXN=0 +TESTMASK=4000 +DDR5_NT_ODT"
   done
   # FGR runs of the first model of the matrix that is x8 (REFab FGR and REFsb)
   for c in $CONFIGS; do

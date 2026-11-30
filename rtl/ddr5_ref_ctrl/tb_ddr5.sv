@@ -36,6 +36,7 @@ module tb;
   wire dqs_t, dqs_c;
   wire [1:0] dm_n;
   wire alert_n;
+  wire [5:0] odt_dbg;   // the model's DQ / DQS termination state codes (docs/design/ddr5.md D5-6): [2:0] DQ, [5:3] DQS
   assign dq = c_dq_oe ? c_dq_o[P_DQ_BITS-1:0] : {P_DQ_BITS{1'bz}};
   assign dqs_t = c_dqs_oe ? c_dqs_o : 1'bz;
   assign dqs_c = c_dqs_oe ? ~c_dqs_o : 1'bz;
@@ -47,15 +48,15 @@ module tb;
     assign dml_n = c_dm_oe ? c_dm_o[0] : 1'bz;
     assign dmu_n = c_dm_oe ? c_dm_o[1] : 1'bz;
     ddr5_comp dut (.CK_t(ck), .CK_c(~ck), .CS_n(cs_n), .CA(ca), .RESET_n(reset_n), .TEN(1'b0), .DQ(dq),
-                   .DQSL_t(dqs_t), .DQSL_c(dqs_c), .DQSU_t(dqsu_t), .DQSU_c(dqsu_c), .DML_n(dml_n), .DMU_n(dmu_n), .ALERT_n(alert_n));
+                   .DQSL_t(dqs_t), .DQSL_c(dqs_c), .DQSU_t(dqsu_t), .DQSU_c(dqsu_c), .DML_n(dml_n), .DMU_n(dmu_n), .ALERT_n(alert_n), .ODT_DBG(odt_dbg));
   end else if (P_DQ_BITS == 8) begin : g_x8
     wire dm;
     assign dm = c_dm_oe ? c_dm_o[0] : 1'bz;
     ddr5_comp dut (.CK_t(ck), .CK_c(~ck), .CS_n(cs_n), .CA(ca), .RESET_n(reset_n), .TEN(1'b0), .DQ(dq),
-                   .DQS_t(dqs_t), .DQS_c(dqs_c), .DM_n(dm), .ALERT_n(alert_n));
+                   .DQS_t(dqs_t), .DQS_c(dqs_c), .DM_n(dm), .ALERT_n(alert_n), .ODT_DBG(odt_dbg));
   end else begin : g_x4
     ddr5_comp dut (.CK_t(ck), .CK_c(~ck), .CS_n(cs_n), .CA(ca), .RESET_n(reset_n), .TEN(1'b0), .DQ(dq),
-                   .DQS_t(dqs_t), .DQS_c(dqs_c), .ALERT_n(alert_n));
+                   .DQS_t(dqs_t), .DQS_c(dqs_c), .ALERT_n(alert_n), .ODT_DBG(odt_dbg));
   end endgenerate
   assign dq_i = {{(16 - P_DQ_BITS){1'b0}}, dq};
   assign dqs_i = dqs_t;
@@ -63,7 +64,7 @@ module tb;
   ddr5_ctrl #(.NTXN(NTXN), .SEED(SEED), .PD_EVERY(PD_EVERY), .SR_EVERY(SR_EVERY), .NEG(NEG), .FGR(FGR), .TESTMASK(TESTMASK),
               .MAXCYC(MAXCYC)) ctrl (
     .ck(ck), .reset_n(reset_n), .cs_n(cs_n), .ca(ca), .dq_o(c_dq_o), .dq_oe(c_dq_oe), .dqs_o(c_dqs_o), .dqs_oe(c_dqs_oe),
-    .dm_o(c_dm_o), .dm_oe(c_dm_oe), .dq_i(dq_i), .dqs_i(dqs_i), .done(done),
+    .dm_o(c_dm_o), .dm_oe(c_dm_oe), .dq_i(dq_i), .dqs_i(dqs_i), .odt_i(odt_dbg), .done(done),
     .n_reads(n_reads), .n_writes(n_writes), .n_refs(n_refs), .n_tests(n_tests), .n_checks(n_checks), .n_fail(n_fail),
     .n_det_exp(n_det_exp), .n_pd(n_pd), .n_sr(n_sr));
 

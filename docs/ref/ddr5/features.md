@@ -46,7 +46,41 @@ have (35 pages), so preview differences are visible as structural changes only.
   write CRC error -> ALERT_n low 12..20 nCK after tCRC_ALERT 3..13 ns, status MR50 OP[3]; BC8: chopped transfers read as all ones (4.37.10). Write CRC and DM exclusive.
 - DM_n (x8 MR5 OP[5], x16): a write UI with DM_n low is not stored (x4 has no DM).
 - Write Pattern (WRP/WRPA): burst source is MR48, no DQ traffic (4.34).
-- ECS (4.36, MR14/15): manual ECS (MPC 0000 1100) takes tECSc and blocks commands for it. On-die ECC itself is not modelled (transparent to the host; gap).
+- ECS (4.36, MR14/15): manual ECS (MPC 0000 1100, needs MR14 OP[7] = 1) takes tECSc and blocks commands for it. See "On-die ECC and ECS" below.
+
+## On-die ECC and ECS (4.35, 4.36, `ecc.rs`, `memory.rs`)
+- 128 data + 8 check bits per code word (x4: 32 beats x 4 bits; x8: 16 x 8; x16: 16 x 8 per byte lane, two code words per beat group). The H matrix is
+  vendor specific and "defined here" (136 distinct non-zero columns: 56 + 56 + 8 of weight 3 / 5 / 7, 8 of weight 2, unit vectors for the check bits).
+  Single-bit errors (data or check bit) are corrected; a syndrome that matches no column is a DUE (the stored data is returned).
+- Reads correct on the way out and never write back (4.35); writes read-modify-write the code word (the internal read corrects a single stored error before
+  the merge, the check bits are recomputed); a code word with a never-written or unknown cell is unprotected. Error injection: `Memory::inject_data_flip`,
+  `inject_check_flip`, `Device::arm_fault` (flip after the write that completes a code word), `+DDR5_ECC_FLIP`.
+- ECS: one operation per MPC (manual) or per tECSint at a REFab / REFsb (automatic, MR14 OP[7] = 0) or per tECSint in self refresh (MR14 OP[7] = 0 or MR15 OP[3] = 1).
+  An operation scrubs the code word at the address counter (column, row, bank, bank group order, Table 358 counts per pass); EC counts rows (default) or code words
+  with errors; MR20 EC[x] = EC in ETC x density x 2^x .. twice that - 1; MR16-MR19 hold the row with the most errors and REC (RETC 4); both load when the counter
+  wraps, then the counters reset. MR14 OP[6] resets; OP[7] / OP[5] / MR15 OP[3] may not change after the first operation unless a reset follows (`ECS(modechange)`).
+  `Options::ecs_total_cw` shrinks the pass for simulation (defined here).
+
+## Maximum power saving mode (4.12)
+- MR2 OP[3] = 1, or OP[5] = 1 with PDA Enumerate ID 1111 (Table 276), enters MPSM idle: every command except MRW, PDE, SRE and NT ODT is ignored silently; PDE / PDX give MPSM
+  power down (tXP), SRE / SRX MPSM deep power down (tXS); the leaving MRW starts tMPSMX = tMRD. No refresh is owed; the array becomes unknown on entry (data retention is not
+  guaranteed, defined here), mode registers and soft repairs are kept.
+
+## Refresh management (4.41)
+- MR58 / MR59 (vendor, defined here: 0x69 / 0x00). The device mirrors the controller's RAA count per bank: ACT +1; REFab / REFsb(BA) decrement by MR59's amount, RFMab / RFMsb(BA) by
+  RAAIMT, never below 0, self refresh keeps it; an ACT at RAAMMT is `RAAMMT`; the busy time of an RFM command is `tRFM` = tRFC. Without MR58 OP[0] RFM is a REF.
+
+## Post package repair (4.29, `ppr.rs`)
+- MR23 enable, four MR24 guard keys (0xCF 0x73 0xBB 0x3B), ACT to the fail row, WRA (hPPR) / WR (sPPR) with every DQ low (selected) or high (deselected), tPGMa / tPGMb (x16)
+  / WL + 8 + tWR, PRE, tPGM_Exit = tRP, MR23 exit, tPGMPST 50 us / tMRD. REF is ignored in hPPR mode and is a violation in sPPR mode. The repair maps (bank, row) to a spare row
+  (a hard repair is per bank, survives RESET_n, clears the array; a soft repair is per bank group, is volatile and keeps the array). MR54-MR57 show the free hard resources.
+
+## On-die termination (5, `odt.rs`)
+- `PinsOut::odt_dq` / `odt_dqs`: 0 off, 1 RTT_PARK, 2 RTT_WR, 3 RTT_NOM_WR, 4 RTT_NOM_RD, 5 driving. Windows per command at the latencies of Table 387 with the MR37-MR39 offsets; self refresh and
+  a power down without the ODT option turn it off. `MR(ODTL)` rejects offset pairs with ODTLoff < ODTLon (Table 386).
+
+## DFE registers (3.5.74-3.5.79)
+- MR111 and the per-pin MR112..MR255 are state with reserved-code and pin-existence checks; `tDFE` 80 ns between an MRW to one and the next RD / WR.
 
 ## Initialization (3.3)
 - RESET_n low >= tINIT1, CS_n low >= tINIT2 before RESET_n high; CS_n low >= tINIT3 (4 ms) after; clock stable tINIT4; >= tINIT5 NOPs; first configuration command after tXPR.

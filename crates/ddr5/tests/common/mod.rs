@@ -15,7 +15,16 @@ pub fn bank(bg: u8, ba: u8) -> BankAddr {
 /// Power up with the long waits divided by 1000 (defined here: simulation speed), run the mandatory init (DLL reset, ZQ calibration,
 /// CL/WR/tRTP programming) and switch to 1N command timing when `one_n`. Returns an idle device with no violations pending.
 pub fn ready_with(cfg: Config, one_n: bool, crc: bool) -> Bench {
-    let mut b = Bench::with_options(cfg, Options { init_div: 1000, ..Options::default() });
+    ready_full(cfg, one_n, crc, Options { init_div: 1000, ..Options::default() })
+}
+
+/// [`ready`] with explicit device options (`opt.init_div` should stay 1000).
+pub fn ready_opt(cfg: Config, opt: Options) -> Bench {
+    ready_full(cfg, true, false, Options { init_div: 1000, ..opt })
+}
+
+pub fn ready_full(cfg: Config, one_n: bool, crc: bool, opt: Options) -> Bench {
+    let mut b = Bench::with_options(cfg, opt);
     b.power_up();
     b.mpc(mpc::DLL_RESET);
     b.idle(50);
@@ -95,6 +104,64 @@ pub fn d16() -> Vec<u16> {
 /// The next command's cycle is `n` clocks after `c0` (the cycle of the earlier command, i.e. `b.cyc` taken just before it).
 pub fn gap(b: &mut Bench, c0: i64, n: i64) {
     b.idle_to(c0 + n);
+}
+
+/// The hPPR programming time divisor of the PPR tests (defined here): tPGMa = 1 s / 1e6 = 1 us, tPGMb = 2 us.
+pub const PPR_DIV: i64 = 1_000_000;
+
+pub fn ppr_opts() -> Options {
+    Options { ppr_div: PPR_DIV, ..Options::default() }
+}
+
+/// clocks covering `ps`
+pub fn ck_ps(b: &Bench, ps: i64) -> i64 {
+    (ps + b.tck - 1) / b.tck
+}
+
+/// MRW MR23 = `mr23` and the four guard keys, each MRW tMRD after the previous.
+pub fn ppr_enter(b: &mut Bench, mr23: u8) {
+    let k = b.dev.nck("tMRD");
+    let c0 = b.cyc;
+    b.mrw(23, mr23);
+    gap(b, c0, k);
+    for key in ddr5::ppr::GUARD_KEYS {
+        let c0 = b.cyc;
+        b.mrw(24, key);
+        gap(b, c0, k);
+    }
+}
+
+/// ACT to the fail row, the PPR write (`ap` = WRA) with all DQ low (select) or high, returns the cycle of the write.
+pub fn ppr_write(b: &mut Bench, bk: BankAddr, row: u32, ap: bool, select: bool) -> i64 {
+    let c0 = b.cyc;
+    b.act(bk, row);
+    let k = b.dev.nck("tRCD");
+    gap(b, c0, k);
+    let w = b.cyc;
+    let m = ((1u32 << b.dev.config().width.bits()) - 1) as u16;
+    let data = vec![if select { 0 } else { m }; 16];
+    b.wr(bk, 0, ap, false, false, &data, None);
+    w
+}
+
+/// MRR of register `ma`: the register byte from UI 8..15 of DQ0.
+pub fn mr_read(b: &mut Bench, ma: u8) -> u8 {
+    let t = b.mrr(ma);
+    b.idle(100);
+    let u = uis_at(b, t, 16);
+    (8..16).fold(0u8, |a, k| a | (((u[k].0 & 1) as u8) << (k - 8)))
+}
+
+/// `n` ACT / PRE cycles to one bank at the minimum spacing (tRAS, tRC).
+pub fn hammer(b: &mut Bench, bk: BankAddr, n: i64) {
+    let (ras, rc) = (b.dev.nck("tRAS"), b.dev.nck("tRC"));
+    for _ in 0..n {
+        let c0 = b.cyc;
+        b.act(bk, 5);
+        gap(b, c0, ras);
+        b.pre(bk);
+        gap(b, c0, rc);
+    }
 }
 
 /// Issue a read and return the DQ word of every UI (value, unknown mask, output-enable) after RL.

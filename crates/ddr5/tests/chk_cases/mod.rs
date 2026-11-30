@@ -12,9 +12,15 @@ pub fn n(b: &Bench, name: &str) -> i64 {
 
 pub mod core;
 pub mod data;
+pub mod dfe;
+pub mod ecc;
 pub mod init;
 pub mod feat;
 pub mod mode;
 pub mod protocol;
 pub mod power;
+pub mod ppr;
+pub mod mpsm;
+pub mod odt;
 pub mod refresh;
+pub mod rfm;

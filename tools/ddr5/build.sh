@@ -30,8 +30,9 @@ sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/ddr5-carc/Cargo.
 export CARGO_TARGET_DIR=${DDR5_CARGO_TARGET:-/mnt/bulk/carc-target/ddr5-cargo}
 (cd "$HERE/crates/ddr5-carc" && taskset -c "$CPUS" cargo build -j"${CARGO_JOBS:-2}" --release --bin ddr5_params 2>&1 | tail -3)
 "$CARGO_TARGET_DIR/release/ddr5_params" "$W" "$DENS" "$GRADE" "$BIN" > "$OUT/ddr5_params.svh"
+ECSCW=$(sed -n 's/.*P_ECS_CW = \([0-9]*\);/\1/p' "$OUT/ddr5_params.svh")
 TCK=$(sed -n 's/.*P_TCK_PS = \([0-9]*\);/\1/p' "$OUT/ddr5_params.svh")
-python3 -I "$HERE/tools/ddr5/gen_shell.py" "$W" "$DENS" "$GRADE" "$BIN" --tck "$TCK" --init-div 1000 --name ddr5_comp -o "$OUT/shell.sv"
+python3 -I "$HERE/tools/ddr5/gen_shell.py" "$W" "$DENS" "$GRADE" "$BIN" --tck "$TCK" --init-div 1000 --ppr-div 1000000 --ecs-cw "$ECSCW" --name ddr5_comp -o "$OUT/shell.sv"
 unset CARGO_TARGET_DIR
 export CARCILATOR_CODEGEN=native
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/ddr5-$(basename "$OUT")}

@@ -36,6 +36,9 @@ pub struct Bench {
     /// Test hooks: drive this write preamble length (tCK) instead of MR8's; make this write UI's DQ unknown.
     pub wpre_override: Option<i64>,
     pub x_ui: Option<usize>,
+    /// Off-grid clock (picosecond-exact tests): all clock edges from now on are `skew` ps later than the nominal grid (see [`Bench::shift_clock`]).
+    skew: i64,
+    last_rise_t: i64,
 }
 
 impl Bench {
@@ -47,11 +50,18 @@ impl Bench {
         // CS_n is low before RESET_n rises (tINIT2)
         let pins = PinsIn { cs_n: Bits::known(0), ..PinsIn::default() };
         let tck = cfg.tck_ps;
-        Bench { dev: Device::with_options(cfg, opt), tck, pins, log: vec![], cyc: 0, t: -1, ev: vec![], seq: 0, ck_hi: false, keep_log: true, last_ca: 0x3ff, rise_k: 0, opt_div: opt.init_div, wpre_override: None, x_ui: None }
+        Bench { dev: Device::with_options(cfg, opt), tck, pins, log: vec![], cyc: 0, t: -1, ev: vec![], seq: 0, ck_hi: false, keep_log: true, last_ca: 0x3ff, rise_k: 0, opt_div: opt.init_div, wpre_override: None, x_ui: None, skew: 0, last_rise_t: 0 }
     }
 
     pub fn rise(&self, cyc: i64) -> i64 {
-        (cyc + 1) * self.tck
+        (cyc + 1) * self.tck + self.skew
+    }
+
+    /// Move every clock edge from the next one on by `dps` picoseconds (negative = earlier): the period before the next edge changes by `dps`.
+    /// Call it between two `cycle`s; the picosecond-exact tests use it to place two command edges exactly `L` or `L - 1` ps apart
+    /// (the average period must stay inside tCK(avg): use a configured tCK a little above the grade minimum).
+    pub fn shift_clock(&mut self, dps: i64) {
+        self.skew += dps;
     }
 
     fn sched(&mut self, t: i64, e: Ev) {
@@ -62,7 +72,7 @@ impl Bench {
     /// Run the simulation up to and including time `tend`.
     pub fn run_until(&mut self, tend: i64) {
         loop {
-            let next_clk = if self.ck_hi { self.t_rise_cur() + self.tck / 2 } else { self.t_next_rise() };
+            let next_clk = if self.ck_hi { self.last_rise_t + self.tck / 2 } else { self.t_next_rise() };
             let next_ev = self.ev.iter().map(|e| e.0).min().unwrap_or(i64::MAX);
             let tn = next_clk.min(next_ev);
             if tn > tend {
@@ -79,6 +89,7 @@ impl Bench {
                 self.ck_hi = !self.ck_hi;
                 if self.ck_hi {
                     self.rise_k += 1;
+                    self.last_rise_t = tn;
                 }
                 self.pins.ck_t = Bits::bit(self.ck_hi);
                 self.pins.ck_c = Bits::bit(!self.ck_hi);
@@ -92,10 +103,7 @@ impl Bench {
     }
 
     fn t_next_rise(&self) -> i64 {
-        (self.rise_k + 1) * self.tck
-    }
-    fn t_rise_cur(&self) -> i64 {
-        self.rise_k * self.tck
+        (self.rise_k + 1) * self.tck + self.skew
     }
 
     fn apply(&mut self, e: Ev) {

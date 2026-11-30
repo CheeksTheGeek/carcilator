@@ -6,19 +6,25 @@ Tool: `tools/ddr5/mutate.py` (cargo feature `mutation`, `crates/ddr5/src/mutatio
 scenario, catalogue) run with `DDR5_MUTATE=<kind>:<name>:<delta>`, and the mutant is `killed` when a test fails. `na` would mean the limit
 was never consulted by any test (a coverage gap). Results: `mutation-results/full-run.tsv`.
 
-## Final run (2026-11-29, JESD79-5 2020 Jul limits)
+## Final run (2026-11-30, JESD79-5 2020 Jul limits, with the refresh management, MPSM, ECC/ECS, PPR, ODT and DFE limits)
 
 | | count |
 |---|---|
-| mutants (89 rules: 51 numeric rules via `need` x 2 + 19 literal limits x 2 = 140) | 140 |
-| killed | 134 |
+| mutants (rules via `need` / `need_ps` x 2 + literal limits x 2 + tCK(avg) x 2) | 168 |
+| killed | 162 |
 | survived, all explained | 6 |
 | survived, unexplained | 0 |
 | na (limit never consulted) | 0 |
 
-The 38 rules without a numeric limit passed to `need` (event and value rules: STATE, X(*), CMD(RFU), CS_n(*), MR(*), MRW(all banks idle),
-PDA(select), WL(mode), RDTRAIN(mode), REFsb(mode), ZQ(order), CRC(write), tWPRE(pattern)) have no `rule:` mutant: they are exercised by
-their CHK negative and positive cases (`tests/chk.rs`, 101 cases, `rule_set_is_complete` fails when a rule has no case). The numeric
+The 28 mutants added by the new features are all killed: `tRFM`, `tMPSMX`, `tDFE`, `tPGM_Exit`, `tPGM_sPPR`, `tPGMPST_sPPR` (nCK limits, killed by the CHK negatives and the picosecond-exact
+cases of `tests/exact.rs`), `tPGMa`, `tPGMb`, `tPGMPST` (ps limits through `need_ps`; killed by `exact.rs`, the only place a clock period is not a multiple of the limit), the literals
+`RAAMMT_n` (RAAMMT count), `ECS_EC0_min`, `ECS_RETC` (the EC0 and REC range edges of MR20 / MR19; `tests/ecc.rs` places 31 / 32 / 28 / 64 errors around them) and `tPGM_ps`, `tPGMPST_ps`
+(the same limits as literals, exact.rs). The test binaries run in the order chk, func, features, ecc, ppr, odt, exact, kat, scenario, catalogue.
+
+The rules without a numeric limit passed to `need` (event and value rules: STATE, X(*), CMD(RFU), CS_n(*), MR(*), MR(ODTL), MRW(all banks idle),
+PDA(select), WL(mode), RDTRAIN(mode), REFsb(mode), ZQ(order), CRC(write), tWPRE(pattern), RAAMMT, ECS(manual), ECS(modechange), PPR(guardkey), PPR(entry),
+PPR(command), PPR(select)) have no `rule:` mutant: they are exercised by
+their CHK negative and positive cases (`tests/chk.rs`, 136 cases, `rule_set_is_complete` fails when a rule has no case). The numeric
 limits of tCATM_CS_Exit, tCATM_Entry, tCSL, tCSL_SRexit, tCSTM_Entry, tDQSS, tECSc, tINIT1-4, tPW_RESET, tMC_MPC_Hold/Setup, tMPC_CS,
 tRAS(max) and the tREFI postpone/burst limits are literals: they are mutated through their `lit:` keys.
 

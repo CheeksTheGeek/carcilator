@@ -17,8 +17,8 @@ below and in features.md; a rule's revision is "2020" unless stated.
 | mode_registers.toml | 3.5 MR0-MR15, MR25-MR32, MR48, MR50, the MPC opcode table (Table 290) |
 | pinout.md | 2.x pins per x4/x8/x16, addressing Tables 4-8 |
 | features.md | the behaviour the model implements, with section/table cites, and the preview's structural differences |
-| mutation-report.md, mutation-results/ | phase 4: 140 mutants of the checker, 134 killed, 6 explained survivors, 0 unexplained |
-| e2e-results.txt | the Carcilator E2E gate log (tools/ddr5/run_all.sh): 6 configurations x4/x8/x16, FGR REFab / REFsb, 25 one-step negative runs |
+| mutation-report.md, mutation-results/ | phase 4: 168 mutants of the checker (140 + 28 of the refresh management, MPSM, ECS, PPR, DFE limits), 162 killed, 6 explained survivors, 0 unexplained |
+| e2e-results.txt | the Carcilator E2E gate log (tools/ddr5/run_all.sh): 6 configurations x4/x8/x16 each with an ECC-injection run and a non-target-ODT run, FGR REFab / REFsb, 37 one-step negative runs (ids 1-24 as before, 30-41 for MPSM, RFM, PPR, ODT, ECS) |
 
 ## Rounding
 `13.2`: nCK = trunc((ps*1000/tCK_ps + 990)/1000) with tCK rounded DOWN to 1 ps (correction 0.01; the integer form is preferred when the two disagree). Defined here: the conversion uses the exact nominal clock 2e9/rate whenever the configured tCK is the grade minimum, because the 1 ps rounding contradicts the MR13 Table 53 / MR6 Table 38 codes (see timing.rs).
@@ -43,14 +43,20 @@ tRC = tRAS + tRP and tFAW_1K = 4 x tRRD_S in every bin, so a one-nCK miss of tRC
 - 2N mode: Table 353 and Figure 125 describe the host/DRAM views; the model samples CA on the CK edge where CS_n is LOW (1N: the same edge; 2N: CS_n is delayed one clock by the host) and enforces "no two consecutive CS_n low in 2N mode except CATM exit/SRX/multi-cycle MPC".
 - Table 252 note 3 read DQS offset (MR40) is not modelled (term = 0). Table 255 BL32 same-group write to write is TBD (the model uses tCCD_L_WR).
 - MR defaults other than Table 9 are not stated; the model resets them to 0.
-- ODT (MR32-MR39) resistances/timings are state only: the NT-ODT latency formulas (4.x ODTL) are not modelled.
+- ODT (5.1-5.3): the termination state of DQ and DQS follows Table 387 (WR / NT WR / RD / NT RD windows, offsets MR37-MR39, RTT_PARK / DQS_RTT_PARK by MPC, Table 384 priority) and is reported on `PinsOut::odt_dq` / `odt_dqs` (the shell's `ODT_DBG` output, "defined here": not a JEDEC pin). tADC (0.2-0.8 tCK settling) is analog and not modelled; the CRC-enabled latency variants are not in the text (the same formulas are used); MR32 (CA/CS/CK ODT) and MR36 (loopback) stay state. NT ODT decode needs `Options::nt_odt` / `+DDR5_NT_ODT` (one rank: the held CA of the previous cycle cannot otherwise be told from a first cycle).
+- RFM (4.41): 4.41 contradicts itself for MR58 OP[0] = 0 ("will ignore the RFM command" vs Table 241 note 27 "CA9 is only required to be valid"); the model follows the command table: the command is a REF. MR58 / MR59 are vendor registers: "defined here" 0x69 (required, RAAIMT 32, RAAMMT 3x) and 0x00 (decrement RAAIMT). The device only checks (RAAMMT, tRFM); the RAA counter itself is a controller structure the device mirrors.
+- ECS (4.36): Table 359 prints tECSint(24 Gb) = 0.483 ms but 24 h / Table 358 (1.5 x 2^27 code words) = 0.429 ms: the table value is used. "EpRC reporting is also subject to the threshold" is read as MR16-MR19 loading only when EC reached EC0min (EC >= ETC x density); the EpRC counts the code word errors of a row and replaces the best row only when strictly greater. A DUE is counted like a corrected error and is not written back.
+- On-die ECC code: the H matrix is vendor specific and is "defined here" (src/ecc.rs). Reads correct a single error without write-back; writes read-modify-write the code word of the stored data; ECS scrubs; a DUE returns the stored data.
+- PPR (4.29): resources are per bank (MR54-MR57); sPPR one per bank group, replaced by a newer one; the repair takes effect at the MR23 exit; a hard repair clears the whole array (Table 343, conservative, "defined here"); the programming time tPGMa/b (1 s / 2 s) is divided by `PPR_DIV` (1e6 in the E2E shell, "defined here"). MBIST PPR (4.29.3) is "TBD" in the text.
+- CS gear-down (4.44) and the Rx CTLE registers (MR21/22) exist only in the 5C.01 preview as headings; the 2020 text has MR21/MR22 as RFU and no gear-down: no limit exists to model, both are listed as gaps.
+- DFE (3.5.74-3.5.79, 4.30): registers are state with reserved-code checks and per-pin existence; the only timing is tDFE (80 ns, Table 20 note 2); which commands it blocks is "defined here" (RD / WR). The equalizer itself (eye) is not modelled.
 - LFSR read training pattern: polynomial x^8+x^6+x^5+x^4+1 (Galois, 4.17.2) is stated but the exact seed-to-output bit order (Figure 77, Tables 307/308) lives in figures: the model implements serial and clock patterns exactly and the LFSR as a documented reading (see features.md), marked "defined here".
-- On-die ECC (4.35-4.36) is NOT modelled (gap): ECC is transparent to the host; only manual ECS timing (tECSc) and the MR14/MR15 registers are modelled.
 - Preview vs 2020: see features.md "Preview". The preview shows MR renumbering that this model does not adopt (it follows 2020 numbering).
 
 ## Gaps (honest list; nothing below is claimed elsewhere)
-- On-die ECC correction / ECS error counters, PPR, MPSM, RFM counters (RAA), CS gear-down, DFE/CTLE, ODT latencies (state only), the DQ eye mask, multiple ranks / DIMM-level shells, memory image load/dump in ddr5-carc.
-- The E2E controller is a single-rank, one-component BFM: the negative runs cover 25 controller rules; rules whose limit is shadowed (tRC, tFAW on 1K-page parts) or unreachable (tACTPDEN) are covered at the Rust CHK level only (tests/chk.rs).
+- CS gear-down and CTLE (no definition in the licensed text, see above), MBIST PPR (TBD in the text), the DFE equalizer / DQ eye mask, tADC settling, the read DQS offset (MR40), multiple ranks / DIMM-level shells, 3DS (CID) steering of ECS / hPPR resources.
+- Implemented since the first revision (see features.md): on-die ECC and ECS, MPSM, RFM / RAA, hPPR / sPPR, ODT latencies, DFE registers, memory image load / dump (`+DDR5_LOAD` / `+DDR5_DUMP`).
+- The E2E controller is a single-rank, one-component BFM: the negative runs cover the controller rules of e2e-results.txt; rules whose limit is shadowed (tRC, tFAW on 1K-page parts) or unreachable (tACTPDEN) are covered at the Rust CHK level only (tests/chk.rs).
 - tDQSS early/late beyond the window is reported through tWPRE(pattern) / X(write data) (an out-of-window strobe is indistinguishable from the 2 tCK preamble pulse).
 - The 8x4 write-CRC UI mapping for x16 (upper nibbles) is checked only through the device's own CRC logic and the controller's independent SV copy of the masks.
 - Preview 5C.01: only the contents list and sections 1-2 were available, so every numeric rule is revision 2020; the preview's renumbered registers are not adopted.

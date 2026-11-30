@@ -86,3 +86,6 @@ crates/gddr5x-carc/Cargo.lock
 tools/gddr5x/__pycache__/
 crates/sphbm4-carc/Cargo.toml
 crates/sphbm4-carc/Cargo.lock
+crates/gddr4-carc/Cargo.toml
+crates/gddr4-carc/Cargo.lock
+tools/gddr4/__pycache__/

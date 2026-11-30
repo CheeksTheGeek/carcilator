@@ -66,4 +66,7 @@ pub struct PhySigs {
     pub rx_start_block: bool,
     pub rx_sync_header: u8,
     pub rx_data_valid: bool,
+    /// Not a PIPE pin: the model's own knowledge for the checker (rule `U3-PIPE-12`): the symbol delivered with `RxValid` is the complement of the symbol the far end sent (the pair is
+    /// swapped and `RxPolarity` has not undone it, or `RxPolarity` is asserted on a lane that is not swapped).
+    pub rx_inverted: bool,
 }

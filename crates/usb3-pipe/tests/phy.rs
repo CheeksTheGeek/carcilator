@@ -307,6 +307,19 @@ fn neg(rule: PipeRule) -> Vec<&'static str> {
             h.m.rate = 1; // in P2
             h.run(40);
         }
+        PipeRule::Polarity => {
+            // a swapped pair, RxPolarity never asserted: 100 inverted symbols are delivered (Gen 1, 8b/10b)
+            h.reset();
+            h.power(pd::P0);
+            h.phy.pair_swapped = true;
+            h.line_in = LineItem::Code(encode(COM, true, Rd::Minus).unwrap().0);
+            h.step();
+            for i in 0..120u32 {
+                let (g, _) = encode((i * 7) as u8, false, Rd::Minus).unwrap();
+                h.line_in = LineItem::Code(g);
+                h.step();
+            }
+        }
         PipeRule::RxBlock => {
             h.reset();
             h.power(pd::P0);
@@ -494,4 +507,35 @@ fn an_lfps_burst_is_reflected_while_the_transmitter_sends_in_p0() {
         }
     }
     assert!((40..=80).contains(&low), "{low}");
+}
+
+/// Gen 2: a swapped pair delivers the complement of every block (header bits included) until RxPolarity is asserted; with it the stream is intact and the checker stays silent.
+#[test]
+fn gen2_polarity_inversion_is_undone_by_rx_polarity() {
+    for corrected in [false, true] {
+        let mut h = H::new(PhyFault::None);
+        h.reset();
+        h.power(pd::P0);
+        h.m.rate = 1;
+        h.wait_status();
+        h.phy.pair_swapped = true;
+        h.m.rx_polarity = corrected;
+        let mut got = Vec::new();
+        for blk in 0..6u8 {
+            for i in 0..16u8 {
+                // control blocks (k) and data blocks alternate; the SYNC-like pattern 00h / FFh
+                h.line_in = LineItem::Sym2(Sym { d: if i % 2 == 0 { 0x00 } else { 0xff }, k: blk % 2 == 0 });
+                h.step();
+                if h.out.rx_valid {
+                    got.push((h.out.rx_start_block, h.out.rx_sync_header, h.out.rx_data));
+                }
+            }
+        }
+        let starts: Vec<_> = got.iter().filter(|g| g.0).collect();
+        assert!(!starts.is_empty());
+        let (hdr_ctl, hdr_data) = if corrected { (0b1100, 0b0011) } else { (0b0011, 0b1100) };
+        assert!(starts.iter().any(|g| g.1 == hdr_ctl && g.2 == if corrected { 0x00 } else { 0xff }), "{starts:?}");
+        assert!(starts.iter().any(|g| g.1 == hdr_data), "{starts:?}");
+        assert_eq!(h.chk.rule_set().is_empty(), corrected, "{:?}", h.chk.rule_set());
+    }
 }

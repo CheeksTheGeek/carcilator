@@ -28,7 +28,12 @@ pub struct PipeChecker {
     rate_open: bool,
     tx_blk: Blk,
     rx_blk: Blk,
+    /// Consecutive delivered symbols that are the complement of the symbols sent (`PhySigs::rx_inverted`).
+    inv_run: u32,
 }
+
+/// Symbols the MAC has to correct a swapped pair in (defined here: two Gen 1 TSEQ ordered sets, four Gen 2 blocks; the tests of USB3 6.4.2 need one TSEQ / one SYNC).
+pub const POLARITY_SYMBOLS: u32 = 64;
 
 /// Block framing of one byte stream (16-byte blocks, SKP ordered set until three bytes after SKPEND).
 #[derive(Default, Clone, Copy)]
@@ -98,6 +103,7 @@ impl Default for PipeChecker {
             rate_open: false,
             tx_blk: Blk::default(),
             rx_blk: Blk::default(),
+            inv_run: 0,
         }
     }
 }
@@ -293,13 +299,22 @@ impl PipeChecker {
             if p.rx_valid {
                 if !p.rx_data_valid {
                     self.flag(PipeRule::RxBlock, "RxValid without RxDataValid at 10 GT/s".into());
-                } else if let Err(e) = self.rx_blk.byte(p.rx_start_block, p.rx_sync_header, p.rx_data) {
+                } else if let Err(e) = self.rx_blk.byte(p.rx_start_block, if p.rx_inverted { !p.rx_sync_header & 15 } else { p.rx_sync_header }, if p.rx_inverted { !p.rx_data } else { p.rx_data }) {
                     self.flag(PipeRule::RxBlock, e);
                     self.rx_blk = Blk::default();
                 }
             } else {
                 self.rx_blk = Blk::default();
             }
+        }
+        // ---- polarity (PIPE 8.17, USB3 6.4.2): an inverted stream must be corrected by RxPolarity within POLARITY_SYMBOLS delivered symbols ----
+        if p.rx_valid && p.rx_inverted {
+            self.inv_run += 1;
+            if self.inv_run == POLARITY_SYMBOLS + 1 {
+                self.flag(PipeRule::Polarity, format!("{POLARITY_SYMBOLS} delivered symbols are inverted (RxPolarity {})", u8::from(m.rx_polarity)));
+            }
+        } else if p.rx_valid || p.rx_elec_idle {
+            self.inv_run = 0;
         }
         self.prev = Some(*m);
         self.prev_rx_idle = p.rx_elec_idle;

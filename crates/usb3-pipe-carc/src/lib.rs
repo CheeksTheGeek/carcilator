@@ -240,7 +240,8 @@ pub struct Usb3PipeHost {
     /// `LOOP` 1: the host is the loopback master (README 7.16): no enumeration; the run ends 60000 cycles after the host's Loopback LFPS exit handshake.
     looped: bool,
     loop_end: Option<u64>,
-    /// `+USB3_POLARITY=m`: lane polarity inversion on the host's transmit lines (bit 0 lane 0, bit 1 lane 1: the 10-bit groups are complemented on the wire, after the checker's tap).
+    /// `+USB3_POLARITY=m`: the device's receive pair of lane 0 / lane 1 (bit 0 / bit 1) is swapped on the board (`Phy::pair_swapped`: every bit arrives complemented until the RTL asserts RxPolarity; the
+    /// line checker taps the line before it, so it sees the logical stream; Gen 1: the 10-bit groups, Gen 2: the 132-bit blocks).
     pol_mask: u8,
     /// `+USB3_COMPLIANCE`: the partner is a compliance tester, not a host (README 7.10)
     comp: Option<CompTester>,
@@ -465,6 +466,7 @@ impl Foreign for Usb3PipeHost {
             host,
             phy: {
                 let mut p = Phy::new(PhyTiming::default());
+                p.pair_swapped = init.plusarg("USB3_POLARITY=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0) & 1 != 0;
                 p.fault = match init.plusarg("USB3_PHYFAULT=").and_then(|v| v.parse::<u8>().ok()) {
                     Some(1) => PhyFault::RxBadSyncHeader,
                     Some(2) => PhyFault::RxStartEveryByte,
@@ -474,7 +476,13 @@ impl Foreign for Usb3PipeHost {
                 };
                 p
             },
-            phy2: (init.param_int("LANES").unwrap_or(1) == 2).then(|| Phy2::new(PhyTiming::default())),
+            phy2: (init.param_int("LANES").unwrap_or(1) == 2).then(|| {
+                let mut p = Phy2::new(PhyTiming::default());
+                let m = init.plusarg("USB3_POLARITY=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
+                p.lane[0].pair_swapped = m & 1 != 0;
+                p.lane[1].pair_swapped = m & 2 != 0;
+                p
+            }),
             pchk1: PipeChecker::default(),
             out1: PhySigs { rx_elec_idle: true, phy_status: true, ..Default::default() },
             pchk: PipeChecker::default(),
@@ -587,11 +595,6 @@ impl Foreign for Usb3PipeHost {
         }
         // the PHY samples the host's line at this edge before a host tick at this very instant puts its output (a receiver sees what was put strictly before its instant)
         let line_in = self.h2d.sample(t);
-        let line_in = match line_in {
-            LineItem::Code(g) if self.pol_mask & 1 != 0 => LineItem::Code(!g & 0x3ff),
-            LineItem::Code2(g) if self.pol_mask & 3 != 0 => LineItem::Code2([if self.pol_mask & 1 != 0 { !g[0] & 0x3ff } else { g[0] }, if self.pol_mask & 2 != 0 { !g[1] & 0x3ff } else { g[1] }]),
-            o => o,
-        };
         // the compliance tester puts its output after the PHY sampled this edge (as a host tick at the same instant does)
         if self.comp.is_some() {
             self.comp_step(t);

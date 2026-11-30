@@ -85,6 +85,9 @@ pub struct Phy {
     /// TxOnesZeros: groups sent in the current run and whether the run is ones.
     oz_n: usize,
     oz_ones: bool,
+    /// The receive pair of this lane is swapped on the board (a physical property, set by the test bench): every bit that arrives is the complement of the bit sent, until the MAC
+    /// asserts RxPolarity (PIPE 8.17: the PHY inverts the received data while RxPolarity is asserted). USB3 6.4.2, 6.13.7.
+    pub pair_swapped: bool,
 }
 
 impl Phy {
@@ -117,6 +120,7 @@ impl Phy {
             tx_ctl_syms: 0,
             oz_n: 0,
             oz_ones: true,
+            pair_swapped: false,
         };
         p.reset_queues();
         p
@@ -138,12 +142,14 @@ impl Phy {
 
 
     /// One received 128b/132b symbol at 10 GT/s: block framing (16 symbols per block, a SKP ordered set ends 3 symbols after its SKPEND), RxStartBlock / RxSyncHeader / RxDataValid.
-    fn rx_sym2(&mut self, s: Sym, r: &mut PhySigs) {
+    /// `inv`: the net polarity of the receive path (pair swapped XOR RxPolarity): the delivered bits are the complement of the bits sent, header bits included; the block grid
+    /// (found by the PHY from the SYNC pattern, which is polarity independent) follows the symbol as sent.
+    fn rx_sym2(&mut self, s: Sym, inv: bool, r: &mut PhySigs) {
         if self.rx_pos == 0 {
             self.rx_ctl = s.k;
             self.rx_skp_end = None;
             r.rx_start_block = true;
-            r.rx_sync_header = if s.k { 0b1100 } else { 0b0011 };
+            r.rx_sync_header = if s.k != inv { 0b1100 } else { 0b0011 };
             if self.fault == PhyFault::RxBadSyncHeader && s.k {
                 r.rx_sync_header = 0b0101;
             }
@@ -154,7 +160,8 @@ impl Phy {
         r.rx_valid = true;
         r.rx_elec_idle = false;
         r.rx_data_valid = true;
-        r.rx_data = s.d;
+        r.rx_data = if inv { !s.d } else { s.d };
+        r.rx_inverted = inv;
         self.rx_pos += 1;
         if self.rx_ctl && self.rx_skp_end.is_none() && self.rx_pos == 1 && s.d == 0xcc {
             self.rx_skp_end = Some(usize::MAX);
@@ -320,10 +327,11 @@ impl Phy {
         // receive
         let mut r = PhySigs { rx_elec_idle: true, ..Default::default() };
         // 10 GT/s: symbols that are still in the PHY's receive path when the line goes idle are delivered before RxElecIdle (the PHY's pipeline drains)
+        let inv = m.rx_polarity != self.pair_swapped;
         let drain = self.rate == 1 && self.rate_pending.is_none() && !self.rx2.is_empty() && !matches!(line_in, LineItem::Sym2(_) | LineItem::Code(_));
         if drain {
             if let Some(s) = self.rx2.pop_front() {
-                self.rx_sym2(s, &mut r);
+                self.rx_sym2(s, inv, &mut r);
             }
         } else if !m.rx_eidetect_disable {
             match line_in {
@@ -348,7 +356,7 @@ impl Phy {
                     self.rx2.push_back(s);
                     if self.rate == 1 && self.rate_pending.is_none() {
                         if let Some(s) = self.rx2.pop_front() {
-                            self.rx_sym2(s, &mut r);
+                            self.rx_sym2(s, inv, &mut r);
                         }
                     } else {
                         self.lock = false;
@@ -359,7 +367,7 @@ impl Phy {
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;
                     r.rx_elec_idle = false;
-                    let g = if m.rx_polarity { !g & 0x3ff } else { g };
+                    let g = if inv { !g & 0x3ff } else { g };
                     let (mut dec, mut rd) = decode(g, self.rd_rx);
                     if self.rd_free && !matches!(dec, Dec::Ok { .. }) {
                         let other = if self.rd_rx == Rd::Minus { Rd::Plus } else { Rd::Minus };
@@ -384,6 +392,7 @@ impl Phy {
                         r.rx_data = d;
                         r.rx_data_k = k;
                         r.rx_status = st;
+                        r.rx_inverted = inv;
                     }
                 }
             }

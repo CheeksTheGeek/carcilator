@@ -2465,6 +2465,13 @@ module usb3_dev_pipe #(
       if (rx_valid && !rx_data_k && rx_data == 8'hB5) pol0 = 1;
       if (x2_on && rx_valid1 && !rx_data_k1 && rx_data1 == 8'hB5) pol1 = 1;
     end
+    // Gen 2 lane polarity (6.4.2.2): the SYNC identifier arrives as FFh instead of 00h on an inverted lane (the block header of the inverted control block reads 0011b); the receiver
+    // inverts that lane. SYNC precedes the first TSEQ and then every 16384th, and the first TS1 of Polling.Active; the first symbol of an inverted TSEQ (87h) reads 78h, which is used
+    // too in case the first SYNC passed before the RTL was in Polling.RxEQ. Per lane at Gen 2x2 (7.5.4.7.1, 6.13.7). Fault 67: no correction.
+    if (g2 && fault != 7'd67 && (st == S_POLL_EQ || st == S_POLL_ACT)) begin
+      if (rx_valid && rx_start_block && (rx_data == 8'hFF || (st == S_POLL_EQ && rx_data == 8'h78))) pol0 = 1;
+      if (x2_on && rx_valid1 && rx_start_block1 && (rx_data1 == 8'hFF || (st == S_POLL_EQ && rx_data1 == 8'h78))) pol1 = 1;
+    end
     if (lfps_now) begin
       if (!lf_rx_prev) lf_rx_start = cyc;
       lf_rx_len = lf_rx_len + 1;

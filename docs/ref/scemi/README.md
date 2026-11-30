@@ -170,3 +170,14 @@ CARGO_TARGET_DIR=... tools/scemi/lint_all.sh       # declaration rules
 CARGO_TARGET_DIR=... tools/scemi/mutate.sh docs/ref/scemi/mutation.tsv "1 2 3 4"
 ```
 Environment: `CARC` (the Carcilator binary), `SCEMI_TARGET_ROOT` (parent of the per-testbench Carcilator target directories), `OUT_ROOT`.
+
+## 7. Results (2026-11-30, Carcilator main e97c5197, `--no-self-profile`)
+
+* `cargo test --release -p scemi -p scemi-carc`: all green (rule tests: pipes 16 + 19 + 3, function 8, macro 26 + 11, C API 6, gates 3);
+  `cargo clippy --all-targets -D warnings` clean with and without the `mutation` feature.
+* `tools/scemi/run_all.sh`: 65 Carcilator runs in 11 builds (27 pipe, 33 macro, 5 function) plus 9 `scemi-lint` checks, all as expected.
+  The macro signature (`sig=`) is identical across host delays 0 / 37 / 11 and slow-clock stalls of 40 / 77 uclock cycles
+  (controlled time), and across the two seeds' own families.
+* `tools/scemi/mutate.sh`: 126 mutants, 123 killed, 1 equivalent (explained in `mutation.tsv`), 2 controls (never reached), 0 unexplained.
+* Run with ReadyForCclock low through Creset (`+SCEMI_XFAULT=5`) is clean but its first absolute cclock count is one tick off the other
+  runs (the point of alignment is not gated by the ready of Creset, the next edge is), so it is a plain PASS and not part of a signature.

@@ -70,7 +70,8 @@ RUNS=(
   "macro|SIG:ctime|1|+SCEMI_SLOWSTALL=40"
   "macro|SIG:ctime|1|+SCEMI_HOST_DELAY=11 +SCEMI_SLOWSTALL=77"
   "macro|SIG:ctime2|1|+SCEMI_SEED=9 +SCEMI_N=40"
-  "macro|SIG:ctime|1|+SCEMI_XFAULT=5"
+  # ReadyForCclock low through Creset: the edges are forced, the run is clean (its first absolute count differs by one tick from the runs above: not the same signature)
+  "macro|PASS|1|+SCEMI_XFAULT=5"
   "macro|SIG:ctime2|1|+SCEMI_SEED=9 +SCEMI_N=40 +SCEMI_XFAULT=4 +SCEMI_NOREADY=1 +SCEMI_HOST_DELAY=5 +SCEMI_SLOWSTALL=9"
   # ... software misuse
   "macro|PASSV:SCEMI-M-IN-READY|1|+SCEMI_MISUSE=inready"

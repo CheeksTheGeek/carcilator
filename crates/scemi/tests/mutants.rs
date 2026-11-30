@@ -307,7 +307,7 @@ fn parameter_errors_are_each_reported() {
     let infra = Arc::new(Infra::new());
     infra.reg_in_port("tb.x.cmd", 40);
     let mut p = SceMiParameters::new(&infra, "");
-    let mut once = |r: Result<(), scemi::mi::SceMiEc>| {
+    let once = |r: Result<(), scemi::mi::SceMiEc>| {
         assert!(r.is_err());
         let v = infra.take_violations();
         assert_eq!((v.len(), v[0].rule.id()), (1, "SCEMI-M-PARAM-RO"), "{v:?}");
@@ -342,7 +342,7 @@ fn message_index_errors_are_each_reported() {
     let sm = SceMi::init(&infra, SceMi::version("2.4.0"), &mut p).unwrap();
     let inp = sm.bind_message_in_port("tb.x", "cmd", None).unwrap();
     let mut m = inp.new_message();
-    let mut once = |r: bool| {
+    let once = |r: bool| {
         assert!(r);
         let v = infra.take_violations();
         assert_eq!((v.len(), v[0].rule.id()), (1, "SCEMI-M-MSG-INDEX"), "{v:?}");

@@ -309,7 +309,7 @@ impl Tb {
         let last = hist.last().copied().unwrap_or(b);
         let first = hist[0];
         let ready = (last + 3 + tm.trcdr.max(tm.trcdw) as u64 + 2).max(first + 3 + tm.tras as u64 + 2);
-        (ready + 1) & !1
+        ready + ((ready - b) & 1)
     }
 }
 
@@ -321,24 +321,60 @@ pub fn check(rule: Rule, limit: impl Fn(&mut Tb) -> i64, build: impl Fn(&mut Tb,
 
 /// As `check`, but the negative run is skipped at rates where the smallest legal command spacing `min_gap` already meets the limit (the rule cannot be violated there).
 pub fn check_min(rule: Rule, min_gap: u64, limit: impl Fn(&mut Tb) -> i64, build: impl Fn(&mut Tb, u64, u64) -> u64) {
-    for (tck, band) in RATES {
-        for neg in [true, false] {
-            let mut t = Tb::boot(tck, band, 16, Tb::opt());
-            let lim = limit(&mut t);
-            let (lo, hi) = lo_hi(lim);
-            let gap = if neg { lo } else { hi };
-            if neg && lo < min_gap {
-                continue;
-            }
-            let base = (t.cur + 4) & !1;
-            let end = build(&mut t, base, gap);
-            t.run_to(end + 160);
-            if neg {
-                assert!(t.rules().contains(&rule), "{rule:?} at {tck} ps: gap {gap} < limit {lim} not reported: {:?}", t.viol);
-            } else {
-                assert!(t.viol.is_empty(), "{rule:?} at {tck} ps: gap {gap} = limit {lim} flagged: {:?}", t.viol);
+    // `flip`: a CK sync off / sync NOP on an odd edge first: every later command sits on the other parity of the clock count, so absolute limits
+    // (a reference plus a latency compared with an R2 cycle) are probed on both parities
+    for flip in [false, true] {
+        for (tck, band) in RATES {
+            for neg in [true, false] {
+                let mut t = Tb::boot(tck, band, 16, Tb::opt());
+                let lim = limit(&mut t);
+                let (lo, hi) = lo_hi(lim);
+                let gap = if neg { lo } else { hi };
+                if neg && lo < min_gap {
+                    continue;
+                }
+                let mut base = (t.cur + 4) & !1;
+                if flip {
+                    t.cmd(base, Cmd::Mpc { op: 0x90 });
+                    t.cmd(base + 5, Cmd::Nop);
+                    t.cmd(base + 5 + 12, Cmd::Cas { ws: true, ws_off: false });
+                    base += 5 + 12 + 24;
+                }
+                let end = build(&mut t, base, gap);
+                t.run_to(end + 160);
+                if neg {
+                    assert!(t.rules().contains(&rule), "{rule:?} at {tck} ps (flip {flip}): gap {gap} < limit {lim} not reported: {:?}", t.viol);
+                } else {
+                    assert!(t.viol.is_empty(), "{rule:?} at {tck} ps (flip {flip}): gap {gap} = limit {lim} flagged: {:?}", t.viol);
+                }
             }
         }
     }
 }
 
+/// As `check`, after the mode register writes `mrs` (a different latency / timing variant: write link protection, read DBI, ...).
+pub fn check_mrs(rule: Rule, mrs: &[(u8, u8)], limit: impl Fn(&mut Tb) -> i64, build: impl Fn(&mut Tb, u64, u64) -> u64) {
+    for (tck, band) in RATES {
+        for neg in [true, false] {
+            let mut t = Tb::boot(tck, band, 16, Tb::opt());
+            let mut at = (t.cur + 4) & !1;
+            for (ma, op) in mrs {
+                t.mrw(at, *ma, *op);
+                at += 40;
+            }
+            t.run_to(at);
+            let lim = limit(&mut t);
+            let (lo, hi) = lo_hi(lim);
+            let gap = if neg { lo } else { hi };
+            let base = (at + 4) & !1;
+            let end = build(&mut t, base, gap);
+            t.run_to(end + 160);
+            if neg {
+                assert!(t.rules().contains(&rule), "{rule:?} at {tck} ps {mrs:?}: gap {gap} < limit {lim} not reported: {:?}", t.viol);
+            } else {
+                let bad: Vec<_> = t.viol.iter().filter(|v| v.rule == rule).collect();
+                assert!(bad.is_empty(), "{rule:?} at {tck} ps {mrs:?}: gap {gap} = limit {lim} flagged: {bad:?}");
+            }
+        }
+    }
+}

@@ -456,16 +456,6 @@ impl Device {
     pub(crate) fn eff_mode(&self, lg: usize) -> bool {
         self.cfg.opt.static_eff || self.lg[lg].mr.eff_dynamic()
     }
-    /// Latency set for the active mode; flags `mr_tbd_band` when the band is not specified.
-    pub(crate) fn lat(&mut self, lg: usize) -> Option<config::Latency> {
-        let band = self.lg[lg].mr.mr1_band();
-        let v = self.variant(lg);
-        let r = config::latency(v, band);
-        if r.is_none() {
-            self.flag(Rule::mr_tbd_band, format!("MR1 band {band} is not specified (TBD) for this configuration"));
-        }
-        r
-    }
     /// Physical pin set of a logical sub-channel (efficiency mode uses pin set 0 only).
     pub(crate) fn pin_of(&self, lg: usize) -> usize {
         if self.eff_mode(lg) { 0 } else { lg }

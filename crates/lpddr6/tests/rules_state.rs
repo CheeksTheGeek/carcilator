@@ -300,8 +300,7 @@ fn t_sr() {
 fn t_xsr() {
     check(Rule::tXSR, |t| ns(t, t.dev.config().trfc_ab_ns().unwrap() as f64) + ns(t, 7.5).max(4), |t, b, g| {
         t.cmd(b, Cmd::Sre { pd: false });
-        let x = b + 2 + ns(t, 15.0).max(4) as u64 + 2;
-        let x = x & !1;
+        let x = b + ((ns(t, 15.0).max(4) as u64 + 5) & !1);
         t.cmd(x, Cmd::Srx);
         t.act(x + g, 0, 1);
         x + g + 4
@@ -312,7 +311,7 @@ fn t_srx_mr() {
     // MRW-2 is illegal until tXSR after SRX; MRR / MRW-1 are allowed after tSRX_MR (2 nCK = the next command slot)
     check_min(Rule::tSRX_MR, 4, |t| ns(t, t.dev.config().trfc_ab_ns().unwrap() as f64) + ns(t, 7.5).max(4), |t, b, g| {
         t.cmd(b, Cmd::Sre { pd: false });
-        let x = (b + 2 + ns(t, 15.0).max(4) as u64 + 2) & !1;
+        let x = b + ((ns(t, 15.0).max(4) as u64 + 5) & !1);
         t.cmd(x, Cmd::Srx);
         t.cmd(x + 2, Cmd::Mrw1 { ma: 32, bc: false });
         t.cmd(x + 2 + g - 2, Cmd::Mrw2 { op: 1 });
@@ -807,7 +806,7 @@ fn t_ras_max() {
 fn t_xsr_applies_to_cas_too() {
     check(Rule::tXSR, |t| ns(t, t.dev.config().trfc_ab_ns().unwrap() as f64) + ns(t, 7.5).max(4), |t, b, g| {
         t.cmd(b, Cmd::Sre { pd: false });
-        let x = (b + 2 + ns(t, 15.0).max(4) as u64 + 2) & !1;
+        let x = b + ((ns(t, 15.0).max(4) as u64 + 5) & !1);
         t.cmd(x, Cmd::Srx);
         t.cmd(x + g, Cmd::Cas { ws: true, ws_off: false });
         x + g + 4
@@ -893,4 +892,21 @@ fn t_wtr_l_after_bl48_write() {
         t.rd(r + g, 1, 1, false, false);
         r + g
     });
+}
+
+#[test]
+fn t_wtr_with_write_link_protection() {
+    // write link ECC changes WL and tWTR (Tables 52-72 / 416-423): the limits are probed in that variant too
+    for (rule, banks) in [(Rule::tWTR_L, [0u8, 1u8]), (Rule::tWTR_S, [0, 4])] {
+        check_mrs(rule, &[(23, 0x01)], |t| {
+            let m = t.tm();
+            let (_, _, mn, mx) = lpddr6::config::bl_n(t.band as usize, false);
+            if rule == Rule::tWTR_L { m.lat.wl + mx + m.twtr_l } else { m.lat.wl + mn + m.twtr_s }
+        }, |t, b, g| {
+            let r = t.open_banks(b, &banks);
+            t.wr(r, banks[0], 0, false, false);
+            t.rd(r + g, banks[1], 1, false, false);
+            r + g
+        });
+    }
 }

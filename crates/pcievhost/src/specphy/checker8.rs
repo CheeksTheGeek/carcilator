@@ -3,7 +3,7 @@
 //! decoder ([`super::enc8::Decoder`], pinned by the codec tests) and reports the rules it sees broken, like [`super::checker`] does for 128b/130b and
 //! 1b/1b. Two modes: Loopback (a Lead's training sets, EIOS and the electrical idle after them, the [`LbState`] rules PHY-LBK-01..04) and Polling.Compliance
 //! (the Compliance and Modified Compliance Pattern of 4.2.9 / 4.2.10, PHY-CMP-07 and PHY-CMP-08). The rules are in `docs/ref/pcie-phy/rules.md`.
-#![allow(clippy::needless_range_loop)]
+#![allow(clippy::needless_range_loop, clippy::collapsible_if)]
 
 use super::checker::{is_rule, LbState, Violation};
 use super::compl;

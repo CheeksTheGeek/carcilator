@@ -5,7 +5,7 @@
 //! tests pin to the specification), and reports every rule it sees broken with a stable id.
 //!
 //! The rules, their citations and a negative test each are listed in `docs/ref/pcie-phy/rules.md`; [`RULES`] is the table.
-#![allow(clippy::collapsible_if, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
 
 use super::flit::{infer_os, os_interval_flits, sds_1b, Os1b};
 use super::flitio::{parse_flit, Dlp, FlitError, LaneDecoder, USAGE_NOP, USAGE_PAYLOAD};

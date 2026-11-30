@@ -17,7 +17,7 @@
 //! that breaks rule 4.b of 4.2.4.1 and must come back with Reject Coefficient Values set. The score of a preset is [`score`] (defined
 //! here). The coefficient values of the presets of Chapter 8 are not in the extract this was written from: [`preset_coef`] is defined here
 //! (full swing 24, low frequency 8; every row satisfies the rules a to d of 4.2.4.1).
-#![allow(clippy::collapsible_if, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
 
 use super::compl::{self, Pat, Setting};
 use super::os;

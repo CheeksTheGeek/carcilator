@@ -4,7 +4,7 @@
 //! 1b/1b Compliance, Modified Compliance, Jitter Measurement and Toggle Patterns. Everything here is a pure function of (lane, position in the
 //! pattern): the lane codecs of `trainnode.rs` put the symbols on the pins, `checker.rs` / `checker8.rs` compare the pins with these functions (the
 //! known-answer tests below pin them to the text of the specification).
-#![allow(clippy::needless_range_loop)]
+#![allow(clippy::needless_range_loop, clippy::manual_is_multiple_of)]
 
 use super::enc8::k;
 use super::train::RateIx;

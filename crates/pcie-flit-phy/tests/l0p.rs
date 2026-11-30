@@ -56,7 +56,7 @@ fn the_data_link_layers_negotiate_l0p_and_the_lanes_follow() {
         assert!(up_ok, "target {target}: {:?} {:?}", d.core.state(), u.core.state());
         assert!(d.core.l0p_capable && u.core.l0p_capable, "target {target}: L0p was not negotiated");
         let mut next_tag = 0u16;
-        let mut submit = |n: u16, a: &std::rc::Rc<std::cell::RefCell<FlitNode>>, b: &std::rc::Rc<std::cell::RefCell<FlitNode>>, next: &mut u16| {
+        let submit = |n: u16, a: &std::rc::Rc<std::cell::RefCell<FlitNode>>, b: &std::rc::Rc<std::cell::RefCell<FlitNode>>, next: &mut u16| {
             for _ in 0..n {
                 let i = *next;
                 *next += 1;

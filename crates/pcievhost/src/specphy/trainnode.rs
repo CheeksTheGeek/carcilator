@@ -8,7 +8,7 @@
 //! One core step is one slot of 16 symbol times; SKP Ordered Sets are inserted between slots on their schedule (4.2.8.4) and are not
 //! seen by the core. Data traffic is not carried here: in L0 the node sends idle data (Data Blocks of IDL tokens / IDLE flits); the data
 //! path of a model that has traffic is `link.rs` (engine) or the PIPE MAC.
-#![allow(clippy::collapsible_if, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::collapsible_match, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
 
 use super::checker::{Checker128, Checker64, OsStats, Violation};
 use super::checker8::Checker8;
@@ -2221,7 +2221,7 @@ mod tests {
             let (mut d, mut u, rd, ru, bad) = flit_pair(target);
             let mut w = Wire::new();
             let mut clk = 0u64;
-            let mut run = |n: u64, d: &mut TrainNode, u: &mut TrainNode, w: &mut Wire, clk: &mut u64| {
+            let run = |n: u64, d: &mut TrainNode, u: &mut TrainNode, w: &mut Wire, clk: &mut u64| {
                 for _ in 0..n {
                     w.clock(d, u);
                     *clk += 1;

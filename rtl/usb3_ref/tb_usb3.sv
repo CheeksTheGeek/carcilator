@@ -28,6 +28,9 @@ module tb;
   parameter integer NEG       = 0;         // SuperSpeedPlus negotiation: host (HCAP2) and RTL (CAP2) run SCD1 / SCD2 / LBPM in Polling and train at the matched rate
   parameter integer HCAP2     = 1;         // host: Gen 2x1 capable
   parameter integer CAP2      = 1;         // RTL: Gen 2x1 capable
+  parameter integer HX2       = 0;         // host: dual-lane capable (with HCAP2 0 Gen 1x2)
+  parameter integer X2        = 0;         // RTL: dual-lane capable (with CAP2 0 Gen 1x2)
+  parameter integer LANES     = 1;         // 2: the PHY model has two lanes (PIPE Table 10-1 per-lane pins); the lane 1 pins are tied off in the RTL unless X2 is set
   parameter integer POLL_TO   = 180000000; // tPollingLFPSTimeout in PCLK cycles (360 ms; scaled in the compliance / timeout runs): host model, checker and RTL
   parameter integer ACT_TO    = 6000000;   // RTL: tPollingActiveTimeout / tPollingConfigurationTimeout in PCLK cycles (12 ms)
   parameter integer NOTIFY_BURST = 0;      // RTL: Device Notification header packets sent back to back after SET_CONFIGURATION (the host holds its Rx buffers with +USB3_DNHOLD)
@@ -60,20 +63,33 @@ module tb;
   wire [2:0] rx_status;
   wire [3:0] rate, tx_sync_header, rx_sync_header;
   wire tx_start_block, tx_data_valid, rx_start_block, rx_data_valid, tx_ones_zeros;
+  // lane 1 (PIPE Table 10-1, per-lane signals; Rate, Reset# and TxDataValid are shared)
+  wire tx_data_k1, tx_elec_idle1, tx_detect_rx1, rx_termination1, rx_polarity1;
+  wire [3:0] power_down1;
+  wire [7:0] tx_data1;
+  wire phy_status1, rx_valid1, rx_data_k1, rx_elec_idle1;
+  wire [7:0] rx_data1;
+  wire [2:0] rx_status1;
 
-  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX), .PM(PM), .WARM(WARM), .ISO(ISO), .NEG((HNEG < 0) ? NEG : HNEG), .HCAP2(HCAP2), .POLL_TO(POLL_TO), .ACT_TO(ACT_TO)) host (
+  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX), .PM(PM), .WARM(WARM), .ISO(ISO), .NEG((HNEG < 0) ? NEG : HNEG), .HCAP2(HCAP2), .HX2(HX2), .LANES(LANES), .POLL_TO(POLL_TO), .ACT_TO(ACT_TO)) host (
     .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
     .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
     .rate(rate), .tx_start_block(tx_start_block), .tx_sync_header(tx_sync_header), .tx_data_valid(tx_data_valid), .tx_ones_zeros(tx_ones_zeros),
     .phy_status(phy_status), .rx_valid(rx_valid), .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_elec_idle(rx_elec_idle), .rx_status(rx_status),
-    .rx_start_block(rx_start_block), .rx_sync_header(rx_sync_header), .rx_data_valid(rx_data_valid), .phy_g2(phy_g2));
+    .rx_start_block(rx_start_block), .rx_sync_header(rx_sync_header), .rx_data_valid(rx_data_valid), .phy_g2(phy_g2),
+    .power_down1(power_down1), .tx_data1(tx_data1), .tx_data_k1(tx_data_k1), .tx_elec_idle1(tx_elec_idle1), .tx_detect_rx1(tx_detect_rx1),
+    .rx_termination1(rx_termination1), .rx_polarity1(rx_polarity1),
+    .phy_status1(phy_status1), .rx_valid1(rx_valid1), .rx_data1(rx_data1), .rx_data_k1(rx_data_k1), .rx_elec_idle1(rx_elec_idle1), .rx_status1(rx_status1));
 
-  usb3_dev_pipe #(.TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .DEV_PM_IDLE(DEV_PM_IDLE), .DEV_PM_UX(DEV_PM_UX), .ECHO_DELAY(ECHO_DELAY), .DEV_WAKE(DEV_WAKE), .U3_WAKE(U3_WAKE), .WARM_DET(WARM_DET), .NEG(NEG), .CAP2(CAP2), .NOTIFY_BURST(NOTIFY_BURST), .POLL_TO(POLL_TO), .ACT_TO(ACT_TO)) dut (
+  usb3_dev_pipe #(.TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .DEV_PM_IDLE(DEV_PM_IDLE), .DEV_PM_UX(DEV_PM_UX), .ECHO_DELAY(ECHO_DELAY), .DEV_WAKE(DEV_WAKE), .U3_WAKE(U3_WAKE), .WARM_DET(WARM_DET), .NEG(NEG), .CAP2(CAP2), .X2(X2), .NOTIFY_BURST(NOTIFY_BURST), .POLL_TO(POLL_TO), .ACT_TO(ACT_TO)) dut (
     .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
     .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
     .rate(rate), .tx_start_block(tx_start_block), .tx_sync_header(tx_sync_header), .tx_data_valid(tx_data_valid), .tx_ones_zeros(tx_ones_zeros),
     .phy_status(phy_status), .rx_valid(rx_valid), .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_elec_idle(rx_elec_idle), .rx_status(rx_status),
     .rx_start_block(rx_start_block), .rx_sync_header(rx_sync_header), .rx_data_valid(rx_data_valid),
+    .power_down1(power_down1), .tx_data1(tx_data1), .tx_data_k1(tx_data_k1), .tx_elec_idle1(tx_elec_idle1), .tx_detect_rx1(tx_detect_rx1),
+    .rx_termination1(rx_termination1), .rx_polarity1(rx_polarity1),
+    .phy_status1(phy_status1), .rx_valid1(rx_valid1), .rx_data1(rx_data1), .rx_data_k1(rx_data_k1), .rx_elec_idle1(rx_elec_idle1), .rx_status1(rx_status1),
     .fault(fault));
 
   longint cycles = 0;

@@ -354,6 +354,8 @@ impl Phy {
                         self.lock = false;
                     }
                 }
+                // the single-lane PHY sees lane 0 of a dual-lane line only through `Phy2`
+                LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth => {}
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;
                     r.rx_elec_idle = false;
@@ -393,5 +395,57 @@ impl Phy {
             out.rx_status = rx_status_now;
         }
         (out, line_out)
+    }
+}
+
+/// Split the line of a dual-lane link into the two lanes' items (PIPE 7.1 section 10 is per lane: every lane has its own PHY slice).
+pub fn split_lanes(li: LineItem) -> [LineItem; 2] {
+    match li {
+        LineItem::Code2([a, b]) => [LineItem::Code(a), LineItem::Code(b)],
+        LineItem::Lfps1 => [LineItem::Idle, LineItem::Lfps],
+        LineItem::LfpsBoth => [LineItem::Lfps, LineItem::Lfps],
+        other => [other, LineItem::Idle],
+    }
+}
+
+/// The inverse of [`split_lanes`]: the line item both lanes make together (LFPS on lane 1 is a defect, rule `U3-W4`).
+pub fn merge_lanes(a: LineItem, b: LineItem) -> LineItem {
+    match (a, b) {
+        (LineItem::Code(a), LineItem::Code(b)) => LineItem::Code2([a, b]),
+        (LineItem::Lfps, LineItem::Lfps) => LineItem::LfpsBoth,
+        (LineItem::Idle, LineItem::Lfps) => LineItem::Lfps1,
+        (a, _) => a,
+    }
+}
+
+/// The two-lane PHY (Gen 1x2): two single-lane PHY slices, one per lane (PIPE 7.1 Table 10-1: `TxData`, `TxDataK`, `RxData`, `RxDataK`, `TxElecIdle`, `RxElecIdle`, `RxValid`,
+/// `RxStatus`, `PowerDown`, `PhyStatus`, `RxPolarity`, `RxTermination` per lane; `Rate`, `Reset#` and `TxDataValid` shared, lane 1 follows the lane 0 pins). **Defined here**: `TxDetectRx/Loopback`
+/// is per lane as well (Table 10-1 allows per lane or shared), because with a shared pin the lane 1 transmitter would send LFPS whenever lane 0 does (P0, `TxElecIdle` and
+/// `TxDetectRx/Loopback` both high is LFPS); the MAC drives the two lanes' pins identically except for that. The MAC does the lane-to-lane de-skew (Table 10-1).
+pub struct Phy2 {
+    pub lane: [Phy; 2],
+}
+
+impl Phy2 {
+    pub fn new(t: PhyTiming) -> Phy2 {
+        Phy2 { lane: [Phy::new(t), Phy::new(t)] }
+    }
+
+    /// One PCLK of both lanes: `m[l]` is lane `l`'s pins (`rate`, `reset_n` and `tx_data_valid` of lane 1 are taken from lane 0), `line_in` the two lanes' receive item.
+    pub fn tick(&mut self, m: &[MacSigs; 2], line_in: LineItem, far_term: bool) -> ([PhySigs; 2], LineItem) {
+        let li = split_lanes(line_in);
+        let m1 = MacSigs { rate: m[0].rate, reset_n: m[0].reset_n, tx_data_valid: m[0].tx_data_valid, tx_start_block: m[0].tx_start_block, tx_sync_header: m[0].tx_sync_header, ..m[1] };
+        let (p0, o0) = self.lane[0].tick(&m[0], li[0], far_term);
+        let (p1, o1) = self.lane[1].tick(&m1, li[1], far_term);
+        ([p0, p1], merge_lanes(o0, o1))
+    }
+
+    /// The far end's termination as lane 0 (the Configuration Lane) reports it.
+    pub fn term_out(&self) -> bool {
+        self.lane[0].term_out
+    }
+
+    pub fn rate(&self) -> u8 {
+        self.lane[0].rate()
     }
 }

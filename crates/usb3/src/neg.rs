@@ -62,6 +62,22 @@ pub fn cap_byte(gen2: bool) -> u8 {
     if gen2 { 0x04 } else { 0x00 }
 }
 
+/// PHY Capability LBPM of a port that may be dual-lane (Table 7-13: b6 = 1 dual-lane): `gen2` = b3:b2 01b (10 Gb/s), `x2` = b6.
+pub fn cap_byte2(gen2: bool, x2: bool) -> u8 {
+    cap_byte(gen2) | if x2 { 0x40 } else { 0 }
+}
+
+/// The PHY capability a port that fell back from `cap` advertises next (Table 7-15 and 7.5.4.5.1): Gen 2x2 -> Gen 2x1 -> Gen 1x2 -> Gen 1x1 (`(gen2, x2)`); Gen 2x1 and
+/// Gen 1x2 go to Gen 1x1. `None` below Gen 1x1 (Gen 1x1 falls to USB 2.0 or Compliance, 7.5.4.8.2).
+pub fn fallback(cap: (bool, bool)) -> Option<(bool, bool)> {
+    match cap {
+        (true, true) => Some((true, false)),
+        (true, false) => Some((false, true)),
+        (false, true) => Some((false, false)),
+        (false, false) => None,
+    }
+}
+
 /// PHY Ready LBPM of a single-lane port: b1:b0 = 01, re-timer count 0, bit 6 (DFP / UFP) and bit 7 are x2 only and zero.
 pub const READY_BYTE: u8 = 0x01;
 

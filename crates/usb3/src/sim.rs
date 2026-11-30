@@ -17,7 +17,7 @@ pub struct Wire {
 impl Wire {
     /// The sender produced `item` at its tick at `start` (ps); it is on the line for `period` ps after that.
     pub fn put(&mut self, item: Item, start: u64, period: u64) {
-        if matches!(item, Item::Sym(_)) {
+        if matches!(item, Item::Sym(_) | Item::Sym2(..)) {
             self.item = None;
             self.syms.push_back((start, item));
         } else {

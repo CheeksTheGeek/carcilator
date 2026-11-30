@@ -8,6 +8,7 @@ use crate::code::*;
 use crate::hdr::*;
 use crate::neg::*;
 use crate::sym::*;
+use crate::lanes::{LaneRx, LaneTx};
 use crate::sym2::{SymRx2, SymTx2};
 use std::collections::VecDeque;
 
@@ -35,49 +36,64 @@ pub struct TxAny {
     pub g1: SymTx,
     pub g2: SymTx2,
     pub gen2: bool,
+    /// Dual-lane operation (Gen 1x2): the units go through the lane layer, `pop2` takes the two lane symbols of a tick.
+    pub x2: bool,
+    pub lt: LaneTx,
 }
 
 impl TxAny {
-    fn new(gen2: bool) -> TxAny {
-        TxAny { g1: SymTx::default(), g2: SymTx2::default(), gen2 }
+    pub fn with_lanes(gen2: bool, x2: bool) -> TxAny {
+        TxAny { g1: SymTx::default(), g2: SymTx2::default(), gen2, x2, lt: LaneTx::new() }
     }
     pub fn is_empty(&self) -> bool {
-        if self.gen2 { self.g2.is_empty() } else { self.g1.is_empty() }
+        if self.x2 {
+            self.lt.is_empty()
+        } else if self.gen2 {
+            self.g2.is_empty()
+        } else {
+            self.g1.is_empty()
+        }
     }
     pub fn clear(&mut self) {
-        if self.gen2 {
+        if self.x2 {
+            self.lt.clear()
+        } else if self.gen2 {
             self.g2.clear()
         } else {
             self.g1.clear()
         }
     }
     pub fn ts(&mut self, two: bool, linkfn: u8) {
-        if self.gen2 { self.g2.ts(two, linkfn) } else { self.g1.ts(two, linkfn) }
+        if self.x2 { self.lt.ts(two, linkfn) } else if self.gen2 { self.g2.ts(two, linkfn) } else { self.g1.ts(two, linkfn) }
     }
     pub fn tseq(&mut self) {
-        if self.gen2 { self.g2.tseq() } else { self.g1.tseq() }
+        if self.x2 { self.lt.tseq() } else if self.gen2 { self.g2.tseq() } else { self.g1.tseq() }
     }
     pub fn skp(&mut self) {
-        if self.gen2 { self.g2.skp() } else { self.g1.skp() }
+        if self.x2 { self.lt.skp() } else if self.gen2 { self.g2.skp() } else { self.g1.skp() }
     }
     pub fn idle(&mut self) {
-        if self.gen2 { self.g2.idle() } else { self.g1.idle() }
+        if self.x2 { self.lt.idle() } else if self.gen2 { self.g2.idle() } else { self.g1.idle() }
     }
     pub fn hp(&mut self, b: &[u8; 16]) {
-        if self.gen2 { self.g2.hp(b) } else { self.g1.hp(b) }
+        if self.x2 { self.lt.hp(b) } else if self.gen2 { self.g2.hp(b) } else { self.g1.hp(b) }
     }
     /// A data packet header (Gen 2: DPHSTART and the length replica).
     pub fn dph(&mut self, b: &[u8; 16], len: u16) {
-        if self.gen2 { self.g2.dph(b, len) } else { self.g1.hp(b) }
+        if self.x2 { self.lt.hp(b) } else if self.gen2 { self.g2.dph(b, len) } else { self.g1.hp(b) }
     }
     pub fn lc(&mut self, w: u16) {
-        if self.gen2 { self.g2.lc(w) } else { self.g1.lc(w) }
+        if self.x2 { self.lt.lc(w) } else if self.gen2 { self.g2.lc(w) } else { self.g1.lc(w) }
     }
     pub fn dpp(&mut self, d: &[u8], crc: u32, abort: bool) {
-        if self.gen2 { self.g2.dpp(d, crc, abort) } else { self.g1.dpp(d, crc, abort) }
+        if self.x2 { self.lt.dpp(d, crc, abort) } else if self.gen2 { self.g2.dpp(d, crc, abort) } else { self.g1.dpp(d, crc, abort) }
     }
     pub fn pop(&mut self) -> Option<Sym> {
         if self.gen2 { self.g2.pop() } else { self.g1.pop() }
+    }
+    /// The two lane symbols of the next lane tick (Gen 1x2).
+    pub fn pop2(&mut self) -> Option<[Sym; 2]> {
+        self.lt.pop2()
     }
     /// The symbol popped last belongs to a SKP ordered set.
     pub fn last_skp(&self, s: Sym) -> bool {
@@ -90,20 +106,44 @@ pub struct RxAny {
     pub g1: SymRx,
     pub g2: SymRx2,
     pub gen2: bool,
+    /// Dual-lane operation (Gen 1x2): both lanes are de-skewed, descrambled and merged by the lane layer.
+    pub x2: bool,
+    pub lr: LaneRx,
 }
 
 impl RxAny {
     pub fn new(gen2: bool) -> RxAny {
-        RxAny { g1: SymRx::default(), g2: SymRx2::default(), gen2 }
+        RxAny::with_lanes(gen2, false)
+    }
+    pub fn with_lanes(gen2: bool, x2: bool) -> RxAny {
+        RxAny { g1: SymRx::default(), g2: SymRx2::default(), gen2, x2, lr: LaneRx::default() }
     }
     pub fn reset(&mut self) {
-        if self.gen2 { self.g2.reset() } else { self.g1.reset() }
+        if self.x2 {
+            self.lr.reset()
+        } else if self.gen2 {
+            self.g2.reset()
+        } else {
+            self.g1.reset()
+        }
     }
     pub fn push(&mut self, s: Sym, now: u64) {
         if self.gen2 { self.g2.push(s, now) } else { self.g1.push(s, now) }
     }
+    /// One lane tick of a dual-lane line at time `t` (the parser sees `t` on lane 0 and `t` on lane 1: `LaneRx::div` is 1).
+    pub fn push2(&mut self, a: Sym, b: Sym, t: u64) {
+        self.lr.push(0, a, t);
+        self.lr.push(1, b, t);
+        self.lr.step();
+    }
     pub fn pop_ev(&mut self) -> Option<Ev> {
-        if self.gen2 { self.g2.out.pop_front() } else { self.g1.out.pop_front() }
+        if self.x2 {
+            self.lr.rx.out.pop_front()
+        } else if self.gen2 {
+            self.g2.out.pop_front()
+        } else {
+            self.g1.out.pop_front()
+        }
     }
 }
 
@@ -119,6 +159,10 @@ pub enum Item {
     Idle,
     Lfps,
     Sym(Sym),
+    /// Gen 1x2: the symbols of lane 0 and lane 1 of one lane tick (LFPS and electrical idle are on lane 0 only, 6.13.1).
+    Sym2(Sym, Sym),
+    /// LFPS on both lanes: a defect of the transmitter (rule `U3-W4`); a receiver sees LFPS.
+    Lfps2,
 }
 
 /// Link states (7.5). Substates of Polling / Recovery / Hot Reset are separate variants.
@@ -203,7 +247,13 @@ pub struct Timing {
     /// switches to (`Timing::gen2()` with the run's scaled values).
     pub ssp: bool,
     pub cap_gen2: bool,
+    /// The port's highest PHY capability is dual-lane (Table 7-13 b6): with `cap_gen2` false that is Gen 1x2. Gen 2x2 (both set) is operated by the Gen 2 block striping of
+    /// `lanes2`; until that exists a port with both set panics in `Mac::new`.
+    pub cap_x2: bool,
     pub alt: Option<Box<Timing>>,
+    /// Dual-lane (x2) operation from the start (Gen 1x2: the lane layer of `lanes.rs`, one lane tick = one `Item::Sym2`, LFPS on lane 0 only). Without `ssp` this is a fixed
+    /// configuration of the model-to-model benches; with `ssp` the width is negotiated (`cap_x2`).
+    pub x2: bool,
 }
 
 impl Timing {
@@ -250,7 +300,9 @@ impl Timing {
             tick_ps: G2_TICK_PS,
             ssp: false,
             cap_gen2: true,
+            cap_x2: false,
             alt: None,
+            x2: false,
         }
     }
 }
@@ -259,6 +311,11 @@ impl Timing {
     /// A SuperSpeedPlus capable port (highest PHY capability Gen 2x1 when `cap_gen2`, else Gen 1x1) with the specification values at both rates.
     pub fn ssp(cap_gen2: bool) -> Timing {
         Timing { ssp: true, cap_gen2, alt: Some(Box::new(Timing::gen2())), ..Timing::default() }
+    }
+
+    /// A SuperSpeedPlus port with the given highest PHY capability (Table 7-13: Gen 1x1 / Gen 1x2 / Gen 2x1; Gen 2x2 needs `lanes2`).
+    pub fn ssp_cap(gen2: bool, x2: bool) -> Timing {
+        Timing { cap_x2: x2, ..Timing::ssp(gen2) }
     }
 }
 
@@ -300,7 +357,9 @@ impl Default for Timing {
             tick_ps: TICK_PS,
             ssp: false,
             cap_gen2: false,
+            cap_x2: false,
             alt: None,
+            x2: false,
         }
     }
 }
@@ -328,6 +387,14 @@ pub enum Fault {
     NoCredit(u32),
     /// Skip the SKP ordered sets entirely.
     NoSkp,
+    /// Gen 1x2: lane 1 leaves its signal `n` lane ticks behind lane 0 (rule `U3-W1`; 3 ticks = 6000 ps is within Table 6-34).
+    LaneSkew(u32),
+    /// Gen 1x2: lane 1 carries another K symbol in the `n`th SKP ordered set (rule `U3-W2`).
+    LaneSkp(u32),
+    /// Gen 1x2: one bit of lane 1's `n`th idle symbol pair is flipped after scrambling (rule `U3-W3`).
+    LaneIdle(u32),
+    /// Gen 1x2: the `n`th LFPS burst is also driven on lane 1 (rule `U3-W4`).
+    LaneLfps(u32),
 }
 
 /// A packet received from the link partner.
@@ -457,6 +524,13 @@ pub struct Mac {
     lbpm_open: bool,
     lbpm_t0: u64,
     cap_gen2: bool,
+    /// Highest / current announced PHY capability is dual-lane, and the operating width (Gen 1x2 in force).
+    cap_x2: bool,
+    x2_on: bool,
+    /// Fault bookkeeping of Gen 1x2: was the last item LFPS, LFPS bursts so far, lane 1 delay line.
+    lfps_out: bool,
+    lfps_bursts: u32,
+    lane_delay: VecDeque<Sym>,
     pm_rx_match: u32,
     pm_tx_after: u32,
     cfg_rx_run: u32,
@@ -530,6 +604,7 @@ impl Mac {
         let gen2 = cfg.gen2;
         let alt = cfg.alt.take();
         let (neg, cap_gen2) = (cfg.ssp && !gen2, cfg.cap_gen2);
+        let x2 = cfg.x2 && !cfg.ssp;
         let mut m = Mac {
             role,
             cfg,
@@ -537,8 +612,8 @@ impl Mac {
             st: L::RxDetectQuiet,
             now: 0,
             t_st: 0,
-            tx: TxAny::new(gen2),
-            rx: RxAny::new(gen2),
+            tx: TxAny::with_lanes(gen2, x2),
+            rx: RxAny::with_lanes(gen2, x2),
             stats: Stats::default(),
             term_on: true,
             tx_linkfn: 0,
@@ -580,7 +655,12 @@ impl Mac {
             lbpm_open: false,
             lbpm_t0: 0,
             cap_gen2: false,
+            cap_x2: false,
+            x2_on: x2,
             pm_rx_match: 0,
+            lfps_out: false,
+            lfps_bursts: 0,
+            lane_delay: VecDeque::new(),
             pm_tx_after: 0,
             cfg_rx_run: 0,
             cfg_tx_after: 0,
@@ -643,24 +723,28 @@ impl Mac {
         m.neg = neg;
         m.alt = alt;
         m.cap_gen2 = cap_gen2 && m.alt.is_some();
+        assert!(!(m.cap_gen2 && m.cfg.cap_x2), "Gen 2x2 is not modelled yet");
         m.set(L::RxDetectQuiet);
         m
     }
 
     /// Operate at the other rate (SuperSpeedPlus ports only): the timing set, the serializer and the parser are exchanged, the tick counters are rescaled to the new tick.
-    fn switch_rate(&mut self, gen2: bool) {
-        if self.cfg.gen2 == gen2 {
+    fn switch_rate(&mut self, gen2: bool, x2: bool) {
+        if self.cfg.gen2 == gen2 && self.x2_on == x2 {
             return;
         }
-        let Some(mut other) = self.alt.take() else { return };
-        let old = self.cfg.tick_ps;
-        std::mem::swap(&mut self.cfg, &mut *other);
-        self.alt = Some(other);
-        let new = self.cfg.tick_ps;
-        self.now = self.now * old / new;
-        self.t_st = self.t_st * old / new;
-        self.tx = TxAny::new(gen2);
-        self.rx = RxAny::new(gen2);
+        if self.cfg.gen2 != gen2 {
+            let Some(mut other) = self.alt.take() else { return };
+            let old = self.cfg.tick_ps;
+            std::mem::swap(&mut self.cfg, &mut *other);
+            self.alt = Some(other);
+            let new = self.cfg.tick_ps;
+            self.now = self.now * old / new;
+            self.t_st = self.t_st * old / new;
+        }
+        self.x2_on = x2;
+        self.tx = TxAny::with_lanes(gen2, x2);
+        self.rx = RxAny::with_lanes(gen2, x2);
         self.smask = if gen2 { 15 } else { 7 };
         self.lfps_rx_len = 0;
         self.lfps_rx_prev = false;
@@ -670,7 +754,7 @@ impl Mac {
 
     fn set(&mut self, s: L) {
         if self.neg && matches!(s, L::RxDetectQuiet | L::Inactive | L::Disabled) {
-            self.switch_rate(false);
+            self.switch_rate(false, false);
         }
         if self.verbose {
             self.log.push(format!("t={} {:?} {:?} -> {:?}", self.now, self.role, self.st, s));
@@ -689,6 +773,11 @@ impl Mac {
         self.tx.clear();
         self.script.clear();
         self.lf = Lf::None;
+    }
+
+    /// The port operates on two lanes (Gen 1x2).
+    pub fn x2_on(&self) -> bool {
+        self.x2_on
     }
 
     pub fn in_u0(&self) -> bool {
@@ -929,7 +1018,11 @@ impl Mac {
                 self.lfps_rx_note(false);
                 self.rx.push(s, self.now);
             }
-            Item::Lfps => {
+            Item::Sym2(a, b) => {
+                self.lfps_rx_note(false);
+                self.rx.push2(a, b, self.now);
+            }
+            Item::Lfps | Item::Lfps2 => {
                 self.lfps_rx_note(true);
                 self.rx.reset();
             }
@@ -960,8 +1053,9 @@ impl Mac {
             self.stats.warm_resets -= 1;
             self.set(L::WarmReset);
         }
-        let out = self.run(far_term);
-        if self.cfg.gen2 && !matches!(out, Item::Sym(_)) && self.tx.is_empty() {
+        let mut out = self.run(far_term);
+        out = self.lane_faults(out);
+        if self.cfg.gen2 && !matches!(out, Item::Sym(_) | Item::Sym2(..)) && self.tx.is_empty() {
             // electrical idle / LFPS: the block alignment starts afresh with the next symbol
             self.tx.g2.restart();
         }
@@ -1019,13 +1113,16 @@ impl Mac {
 
     fn on_lbpm(&mut self, b: u8) {
         match (self.st, decode_lbpm(b)) {
-            (L::PollPortMatch, Lbpm::Cap { gen2, x2: false }) => {
-                if gen2 == self.cap_gen2 {
+            (L::PollPortMatch, Lbpm::Cap { gen2, x2 }) => {
+                let own = (self.cap_gen2, self.cap_x2);
+                if (gen2, x2) == own {
                     self.pm_rx_match += 1;
                 } else {
-                    // the port with the higher capability adjusts to the partner's (7.5.4.5.2)
-                    if self.cap_gen2 && !gen2 {
-                        self.cap_gen2 = false;
+                    // the port with the higher capability adjusts to the partner's (7.5.4.5.2): the common capability of Table 7-14 (per component the lower speed and the lower
+                    // lane count); the partner, now lower than the announcement it receives, matches it in turn
+                    let common = startup_match(own, (gen2, x2));
+                    if common != own {
+                        (self.cap_gen2, self.cap_x2) = common;
                         self.pm_tx_after = 0;
                     }
                     self.pm_rx_match = 0;
@@ -1541,6 +1638,7 @@ impl Mac {
         self.scd_bit = 0;
         self.end_scd_due = false;
         self.cap_gen2 = self.cfg.cap_gen2 && self.alt.is_some();
+        self.cap_x2 = self.cfg.cap_x2;
         self.hold_since = None;
         self.own_quiet = None;
     }
@@ -1653,6 +1751,7 @@ impl Mac {
         if self.scd_rx.scd2 > 0 && self.scd2_tx_after_rx >= 2 && self.script.is_empty() {
             self.end_scd_due = true;
             self.cap_gen2 = self.cfg.cap_gen2 && self.alt.is_some();
+            self.cap_x2 = self.cfg.cap_x2;
             self.pm_rx_match = 0;
             self.pm_tx_after = 0;
             self.lbpm_t0 = self.now;
@@ -1726,7 +1825,7 @@ impl Mac {
             return Item::Idle;
         }
         if self.script.is_empty() {
-            self.push_lbpm(cap_byte(self.cap_gen2));
+            self.push_lbpm(cap_byte2(self.cap_gen2, self.cap_x2));
         }
         self.script_tick()
     }
@@ -1750,8 +1849,8 @@ impl Mac {
                 let _ = h;
                 if self.now - own >= q && self.lfps_idle_len >= q {
                     self.tseq_sent = 0;
-                    let g2 = self.cap_gen2;
-                    self.switch_rate(g2);
+                    let (g2, x2) = (self.cap_gen2, self.cap_x2);
+                    self.switch_rate(g2, x2);
                     self.set(L::PollRxEq);
                     return Item::Idle;
                 }
@@ -1925,7 +2024,50 @@ impl Mac {
         self.skp_y -= n * self.cfg.skp_interval;
     }
 
+    /// Gen 1x2 transmit faults (`Fault::Lane*`) applied to the item of this tick.
+    fn lane_faults(&mut self, out: Item) -> Item {
+        self.tx.lt.skp_lane1 = if let Fault::LaneSkp(n) = self.fault { Some(n) } else { None };
+        self.tx.lt.idle_flip = if let Fault::LaneIdle(n) = self.fault { Some(n) } else { None };
+        let was_lfps = self.lfps_out;
+        self.lfps_out = out == Item::Lfps;
+        if let Fault::LaneLfps(n) = self.fault {
+            if out == Item::Lfps {
+                if !was_lfps {
+                    self.lfps_bursts += 1;
+                }
+                if self.lfps_bursts == n {
+                    return Item::Lfps2;
+                }
+            }
+        }
+        if let Fault::LaneSkew(k) = self.fault {
+            return match out {
+                Item::Sym2(a, b) => {
+                    self.lane_delay.push_back(b);
+                    let late = if self.lane_delay.len() > k as usize { self.lane_delay.pop_front().unwrap() } else { Sym::d(0) };
+                    Item::Sym2(a, late)
+                }
+                other => {
+                    self.lane_delay.clear();
+                    other
+                }
+            };
+        }
+        out
+    }
+
     fn tx_pop(&mut self) -> Item {
+        if self.tx.x2 {
+            return match self.tx.pop2() {
+                Some([a, b]) => {
+                    if !(a.k && a.d == SKP) {
+                        self.skp_y += 1;
+                    }
+                    Item::Sym2(a, b)
+                }
+                None => Item::Idle,
+            };
+        }
         match self.tx.pop() {
             Some(s) => {
                 if !self.tx.last_skp(s) {

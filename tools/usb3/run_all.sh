@@ -38,6 +38,10 @@ CONFIGS=(
   "g2acto|-G TSEQ_SETS=64 -G QUIET=40000 -G ACT_TO=120000 -G NEG=1"
   "g2dpm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=1 -G DEV_PM_IDLE=20000 -G ECHO_DELAY=40000 -G DEV_WAKE=1 -G U3_WAKE=30000 -G NEG=1"
   "g2iso|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1 -G NEG=1"
+  "x2neg1|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G LANES=2"
+  "x2neg2|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=1 -G LANES=2"
+  "x2|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G X2=1 -G LANES=2"
+  "x2f|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G X2=1 -G LANES=2"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -57,6 +61,7 @@ RUNS=(
   "quick|FAIL:U3-D2|+FAULT=52"
   "quick|FAIL:U3-D3|+FAULT=53"
   "quick|FAIL:U3-D4|+FAULT=54"
+  "quick|FAIL:U3-D5|+FAULT=57"
   "spec|PASS||$NEED"
   "dpm|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,u1_entries,u2_entries,u3_entries,dev_ux_entries,dev_exits,notifs"
   "dpm|FAIL:U3-P8|+FAULT=6 +USB3_SIZES=64"
@@ -152,6 +157,15 @@ RUNS=(
   "g2nb|PASS|+USB3_DNHOLD=3000 +USB3_SIZES=64|$NEED2,notifs"
   "g2nb|FAIL:U3-L4|+FAULT=36 +USB3_DNHOLD=3000 +USB3_SIZES=64"
   "g2rst|PASS|+USB3_SIZES=64|controls,bulk_out,bulk_in,itps,hp_tx,hp_rx,neg,gen2,hot_resets,warm_resets"
+  "x2neg1|PASS|+USB3_SIZES=64,300|$NEED1"
+  "x2neg2|PASS|+USB3_SIZES=64,300|$NEED1"
+  "x2|PASS|+USB3_SIZES=64,300|$NEED1,x2"
+  "x2f|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen1,x2"
+  "x2f|PASS|+USB3_LANESKEW=3 +USB3_SIZES=64|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen1,x2"
+  "x2f|FAIL:U3-W1|+USB3_LANESKEW=4 +USB3_SIZES=64"
+  "x2f|FAIL:U3-W2|+FAULT=59 +USB3_SIZES=64"
+  "x2f|FAIL:U3-W3|+FAULT=60 +USB3_SIZES=64"
+  "x2f|FAIL:U3-W4|+FAULT=61 +USB3_SIZES=64"
 )
 
 want=("$@")

@@ -57,7 +57,7 @@ impl Channel {
     }
 
     /// Mode and sequencing checks common to every command (everything but RNOP/CNOP).
-    fn gate(&mut self, name: &'static str, g: Gate, hc: u64) {
+    pub(crate) fn gate(&mut self, name: &'static str, g: Gate, hc: u64) {
         if let Some(rt) = self.pow.ready_t
             && self.now < rt
         {

@@ -165,7 +165,7 @@ pub enum ParamUse {
 /// Classify every `timing.toml` parameter name. `None` = an unknown name (the KAT fails on it).
 pub fn classify_param(name: &str) -> Option<ParamUse> {
     use ParamUse::*;
-    let r = |x: Rule| Some(Rule(x));
+    let r = |x: crate::Rule| Some(ParamUse::Rule(x));
     match name {
         "fCK" => r(crate::Rule::tCK_min),
         "tCK" => r(crate::Rule::tCK_min),

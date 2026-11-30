@@ -74,11 +74,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "riscv-debug"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "rtile-axis"
 version = "0.1.0"
 dependencies = [
  "pcie4-axis",
  "ptile-axis",
+]
+
+[[package]]
+name = "stapl"
+version = "0.1.0"
+dependencies = [
+ "periph",
 ]
 
 [[package]]

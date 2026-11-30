@@ -39,6 +39,21 @@ pub fn idcode(version: u8, part: u16, manufacturer: u16) -> u32 {
     u32::from(version & 0xF) << 28 | u32::from(part) << 12 | u32::from(manufacturer & 0x7FF) << 1 | 1
 }
 
+/// Extension data registers of a TAP (additive hook, used by the RISC-V debug transport module in `crates/riscv-debug`): the
+/// extension claims some instruction codes and owns the data registers they select. Defined here: the extension sees every rising
+/// TCK edge (with the state the TAP was in before the edge) so that a transport can count TCK cycles; data registers are at most
+/// 64 bits (the shift register of [`Tap`]).
+pub trait TapExt: std::fmt::Debug + Send {
+    /// Does instruction `ir` select a data register of this extension?
+    fn claims(&self, ir: u32) -> bool;
+    /// Capture-DR with `ir` selected: the register length and its captured value.
+    fn capture(&mut self, ir: u32) -> (u32, u64);
+    /// Update-DR with `ir` selected: the shifted value (`len` bits).
+    fn update(&mut self, ir: u32, len: u32, v: u64);
+    /// A rising TCK edge at time `t`, `state` being the TAP state before it.
+    fn tck(&mut self, t: Ps, state: State);
+}
+
 #[derive(Debug)]
 pub struct Tap {
     pub cfg: TapCfg,
@@ -60,6 +75,8 @@ pub struct Tap {
     /// Updates of the IR / DR seen (statistics).
     pub ir_updates: u64,
     pub dr_updates: u64,
+    /// Optional extension data registers (see [`TapExt`]).
+    pub ext: Option<Box<dyn TapExt>>,
 }
 
 impl Tap {
@@ -80,8 +97,16 @@ impl Tap {
             pending: None,
             ir_updates: 0,
             dr_updates: 0,
+            ext: None,
         };
         t.reset();
+        t
+    }
+
+    /// A TAP with extension data registers.
+    pub fn with_ext(cfg: TapCfg, ext: Box<dyn TapExt>) -> Tap {
+        let mut t = Tap::new(cfg);
+        t.ext = Some(ext);
         t
     }
 
@@ -142,17 +167,21 @@ impl Tap {
         let prev = self.prev;
         self.prev = p;
         if !prev.tck && p.tck {
-            self.rising(p);
+            self.rising(t, p);
         } else if prev.tck && !p.tck {
             self.falling(t);
         }
         self.out
     }
 
-    fn rising(&mut self, p: Pins) {
+    fn rising(&mut self, t: Ps, p: Pins) {
         match self.state {
             State::CaptureDr => {
-                let (len, v) = self.selected();
+                let ir = self.ir;
+                let (len, v) = match self.ext.as_mut() {
+                    Some(e) if e.claims(ir) => e.capture(ir),
+                    _ => self.selected(),
+                };
                 self.dr_len = len;
                 self.dr_shift = v;
             }
@@ -168,6 +197,9 @@ impl Tap {
             }
             _ => {}
         }
+        if let Some(e) = self.ext.as_mut() {
+            e.tck(t, self.state);
+        }
         self.state = self.state.next(p.tms);
         if self.state == State::TestLogicReset {
             self.reset();
@@ -182,7 +214,12 @@ impl Tap {
             }
             State::UpdateDr => {
                 let c = self.cfg;
-                if self.ir == c.extest || self.ir == c.sample {
+                let (ir, len, v) = (self.ir, self.dr_len, self.dr_shift);
+                if let Some(e) = self.ext.as_mut()
+                    && e.claims(ir)
+                {
+                    e.update(ir, len, if len >= 64 { v } else { v & ((1u64 << len) - 1) });
+                } else if self.ir == c.extest || self.ir == c.sample {
                     self.bsr_out = self.dr_shift;
                 } else if self.ir == c.user && self.ir != self.bypass_code() {
                     self.user = self.dr_shift as u32;

@@ -37,7 +37,7 @@ FUNCTION_WAKE without enable `U3-X8` (with `+USB3_NOWAKE_ENABLE`), LGO_U1 with a
 
 `rstu` configuration (`-G WARM=400000 -G WARM_DET=150000`, otherwise as `rst`): the host suspends the link to U3 before the Warm Reset (`+USB3_WARMUX=3`; 1 / 2 for U1 / U2). The RTL answers the LFPS as an exit handshake (81 us), then declares the Warm Reset at `WARM_DET`; scaled so that handshake answer < tResetDelay < tReset. Fault runs: `+FAULT=13` (Warm Reset detected 8 times too late, `U3-P11`), `+USB3_WARMSHORT` (`U3-P10`).
 
-`+FAULT=14` (dpm): the device requests U2 although only U1_ENABLE was set (`U3-P12`). The fault input is 6 bits wide.
+`+FAULT=14` (dpm): the device requests U2 although only U1_ENABLE was set (`U3-P12`). The fault input is 7 bits wide (faults above 63 are the dual-lane, loopback, polarity, block header, compliance and power management timer faults).
 
 `iso` configuration (`-G ISO=1`, `quick` scaling): after the bulk loopback the host runs bulk IN streams on endpoint 2 (three streams started by the device, then two streams with the first proposal rejected and that stream started by the host) and six isochronous IN service
 intervals on endpoint 3 (PING, PING_RESPONSE, ACK TP, two data packets; paced by the host's ITPs). PASS counters `streams iso_intervals`. RTL faults `+FAULT=15..19`: PING_RESPONSE with the wrong endpoint (`U3-I1`), the second isochronous packet with sequence number 2 (`U3-I3`), the
@@ -70,7 +70,10 @@ Not modelled: see `docs/ref/usb3/README.md` section 9 (x2 lanes, Loopback, Compl
 | `nb`, `g2nb` | RTL `NOTIFY_BURST=6`: six header packets back to back; `+USB3_DNHOLD=3000` makes the host hold its Rx buffers; `+FAULT=36` ignores the credits (`U3-L4`) | `NOTIFY_BURST=6` (`NEG=1` for `g2nb`) |
 | `g2dpm`, `g2iso` | the `dpm` and `iso` programs and fault runs at 10 GT/s | `NEG=1` plus the `dpm` / `iso` parameters |
 | `ssfb` | plain SuperSpeed host (`HNEG=0`) against the SuperSpeedPlus RTL: SCD1, then the SuperSpeed fallback to Gen 1 (`scd_dev` > 0, `gen2=0`) | `NEG=1 HNEG=0` |
-| `comp`, `g2comp` | Compliance Mode: `+USB3_COMPLIANCE` (tester, `+USB3_DWELL=cycles`), RTL faults 40 `U3-T5`, 42 `U3-Q3`, 43 `U3-Q1`, 44 / 45 `U3-Q2`; PASS needs `comp_pats >= 9` | `POLL_TO=100000 QUIET=40000` |
+| `comp`, `g2comp` | Compliance Mode: `+USB3_COMPLIANCE` (tester, `+USB3_DWELL=cycles`), RTL faults 40 `U3-T5`, 42 `U3-Q3`, 43 `U3-Q1`, 44 / 45 `U3-Q2`; PASS needs `comp_pats >= 9` (`comp`: a Gen 1 port, CP0..CP8) or `>= 17` (`g2comp`: CP0..CP16, CP9..CP16 at 10 GT/s after a rate change; faults 71 a wrong scrambled symbol in CP9 `U3-Q1`, 72 CP10 skipped `U3-Q2`, 73 CP9 sends its SYNC only once `U3-Q1`) | `POLL_TO=100000 QUIET=40000` (`NEG=1` for `g2comp`) |
+| `loop`, `loopl`, `g2loop`, `x22loop` | loopback master (host, `LOOP=1`) and slave (RTL): Gen 1 BERT (`loop`, `loopl`), Gen 2 block loopback with no BERT (`g2loop`, `NEG=1`), Gen 2x2 per lane (`x22loop`); PASS needs `lb_exits`, `lb_blk >= 500` at Gen 2; faults 64..66 `U3-B1`, `B3`, `B4`, 70 one symbol altered `U3-B6`, 74 the same on lane 1 `U3-B6` | `LOOP=1` (`NEG=1` for Gen 2, the x2 parameters for `x22loop`) |
+
+Since the final USB 3.2 pass: `+USB3_BHERR=m[,lane]` (a block header error at 10 GT/s, `lane` 2 = both lanes; RTL faults 68 / 69, rule `U3-PIPE-13`), `+USB3_POLARITY=m` also at Gen 2 (`U3-PIPE-12`), RTL faults 75 / 77 (a LAU 14,000 / 7,000 clocks late: 75 is `U3-P1` at every width, 77 is `U3-P1` on `g2` and a PASS on `x22` because PM_LC_TIMER is 8 us in x2 operation), RTL fault 76 (Warm Reset detected late but inside the reset: 3 x WARM_DET at 10 GT/s, 1.5 x at 5 GT/s, `U3-P11` at Gen 2 and in x2 operation where fault 13, 8 x WARM_DET, would miss the reset altogether).
 | `acto`, `g2acto` | Polling.Active timeout: `+FAULT=47` one deaf attempt (PASS, `train_dev >= 2`), `+FAULT=48` no timer (`U3-T6`) | `ACT_TO=120000 QUIET=40000` |
 
 Parameters of the testbench / RTL since: `POLL_TO` (tPollingLFPSTimeout in cycles, default 180,000,000), `ACT_TO` (tPollingActiveTimeout, default 6,000,000), `NOTIFY_BURST`, `HNEG` (host negotiation, -1 = as `NEG`). New output ports: `tx_ones_zeros` (PIPE TxOnesZeros). New PASS counters:

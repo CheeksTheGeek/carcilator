@@ -469,6 +469,10 @@ pub enum Fault {
     LoopCorrupt(u32),
     /// Gen 1x2: this port wraps the header sequence numbers it sends modulo 8, as a SuperSpeed port does (the SuperSpeedPlus rule is modulo 16, USB 3.2 7.2.4.1).
     Ss3Bit,
+    /// Gen 2 loopback slave: it never retransmits what it receives, every data symbol it sends is idle (rule `U3-B6`: none of its blocks is a block of the master's).
+    LoopMute,
+    /// A port that requested a low power state and ignores its PM_LC_TIMER (it keeps waiting for the LAU / LXU instead of going to Recovery, 7.2.4.2.3; rule `U3-P1`).
+    NoPmTimeout,
     /// Dual-lane operation: lane 1 never carries a symbol (a failed lane: Polling.Active cannot complete, the port falls back, Table 7-15).
     LaneDead,
 }
@@ -657,6 +661,9 @@ pub struct Mac {
     pm_req: Option<Ux>,
     pm_pending_go: Option<Ux>,
     force_pm_accept: bool,
+    /// Test hook (a slow responder): the LAU that accepts a low power request is sent this many ticks after the request arrived (0: at once). `lau_due` is the tick it is due.
+    pub lau_delay: u64,
+    lau_due: u64,
     pend_deadline: Option<u64>,
     pend_fail: u32,
     cred_deadline: [Option<u64>; 2],
@@ -785,6 +792,8 @@ impl Mac {
             pm_req: None,
             pm_pending_go: None,
             force_pm_accept: false,
+            lau_delay: 0,
+            lau_due: 0,
             pend_deadline: None,
             pend_fail: 0,
             cred_deadline: [None; 2],
@@ -1586,6 +1595,7 @@ impl Mac {
         if can {
             self.lc_q.clear();
             self.lc_q.push_back(Lc::Lau);
+            self.lau_due = self.now + self.lau_delay;
             self.pm = Pm::Accepted(ux, self.now + self.cfg.pm_entry * self.x2f());
         } else {
             self.lc_q.push_back(Lc::Lxu);
@@ -2313,7 +2323,7 @@ impl Mac {
                 }
             }
             if let Pm::Requested(_, d) = self.pm {
-                if self.now > d {
+                if self.now > d && self.fault != Fault::NoPmTimeout {
                     self.recovery("PM_LC_TIMER");
                     return Item::Idle;
                 }
@@ -2345,6 +2355,11 @@ impl Mac {
                 self.enter_ux(ux);
                 return;
             }
+        }
+        if matches!(self.lc_q.front(), Some(Lc::Lau)) && self.now < self.lau_due {
+            // a slow responder: logical idle until the LAU is due
+            self.tx.idle();
+            return;
         }
         if let Some(c) = self.lc_q.pop_front() {
             if let Lc::Lpma = c {

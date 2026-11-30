@@ -245,7 +245,7 @@ pub struct Usb3PipeHost {
     /// `+USB3_POLARITY=m`: the device's receive pair of lane 0 / lane 1 (bit 0 / bit 1) is swapped on the board (`Phy::pair_swapped`: every bit arrives complemented until the RTL asserts RxPolarity; the
     /// line checker taps the line before it, so it sees the logical stream; Gen 1: the 10-bit groups, Gen 2: the 132-bit blocks).
     pol_mask: u8,
-    /// `+USB3_BHERR=m[,lane]`: once the host has sent its first bulk OUT data at 10 GT/s the header bits of the next data block that reaches the device's PHY (lane `lane`, default 0) are XORed with `m`
+    /// `+USB3_BHERR=m[,lane]`: once the host has sent its first bulk OUT data at 10 GT/s the header bits of the next data block that reaches the device's PHY (lane `lane`, default 0; 2 = both lanes of a Gen 2x2 link) are XORed with `m`
     /// (README 7.18). Cleared once injected.
     bh_mask: u8,
     bh_lane: usize,
@@ -614,6 +614,11 @@ impl Foreign for Usb3PipeHost {
         if self.bh_mask != 0 && self.rate() == 1 && self.host.stats.bulk_out_bytes > 0 {
             let m = std::mem::take(&mut self.bh_mask);
             match self.phy2.as_mut() {
+                Some(p2) if self.bh_lane >= 2 => {
+                    // both lanes' headers of one block pair are wrong (7.3.13: BH0 and BH1 both invalid)
+                    p2.lane[0].bh_inject = Some(m);
+                    p2.lane[1].bh_inject = Some(m);
+                }
                 Some(p2) => p2.lane[self.bh_lane.min(1)].bh_inject = Some(m),
                 None => self.phy.bh_inject = Some(m),
             }

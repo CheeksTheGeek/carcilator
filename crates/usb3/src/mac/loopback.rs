@@ -133,6 +133,9 @@ impl Mac {
     fn lb_rx_g2_lane(&mut self, lane: usize, s: Sym) {
         if !self.lb.master {
             let mut s = s;
+            if !s.k && self.fault == Fault::LoopMute {
+                s = Sym::d(0x5a);
+            }
             if !s.k && lane == 0 {
                 self.lb.bdat_rx += 1;
                 if self.fault == Fault::LoopCorrupt(self.lb.bdat_rx as u32) {

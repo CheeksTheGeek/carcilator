@@ -20,9 +20,14 @@
 // Gen 2x1 (CAP2 = 1 and a Gen 2 partner) switches the PHY to 10 GT/s (PIPE Rate, TxStartBlock / TxSyncHeader, one byte per PCLK of 825 ps) and uses the 128b/132b symbol layer: the
 // 23-bit scrambler, SYNC / TSEQ / TS1 / TS2 / SDS / SKP ordered sets on block boundaries with the DC-balance symbols, idle symbols 5Ah, DPHSTART with the length replica, DPPABORT
 // framing (END -> EDB), 4-bit header sequence numbers, Type 1 / Type 2 header buffer credits (LCRD1_x / LCRD2_x). The LTSSM, the link layer and the function are shared with Gen 1.
-// Endpoint 4 OUT (isochronous OUT, never answered, report by vendor request C0h 52h) is implemented. Not implemented: Loopback, stream OUT, a SuperSpeed (non-SSP) partner in NEG mode, Gen 2 isochronous / streams.
+// Endpoint 4 OUT (isochronous OUT, never answered, report by vendor request C0h 52h) is implemented. Loopback slave (7.5.11: Gen 1 BERT, Gen 2 / Gen 2x2 block retransmission per lane), Compliance Mode CP0..CP8 (CP9..CP16 at 10 GT/s of a
+// Gen 2 capable port), lane polarity inversion and Gen 2 block header errors (7.3.12) are implemented. Not implemented: a loopback master, stream OUT, a SuperSpeed (non-SSP) partner in NEG mode, Gen 2 isochronous / streams.
 //
-// fault[3:0] (each is caught by one rule of the host-side checkers, tools/usb3/run_all.sh):
+// fault[6:0] (each is caught by one rule of the host-side checkers, tools/usb3/run_all.sh and run_ext.sh; the list below is the first part, the later faults are named at their code):
+//  58..63 lane faults of the dual-lane port (U3-W1..W5)    64..66 loopback slave faults (U3-B1, B3, B4)    67 no polarity correction (U3-PIPE-12)
+//  68 Recovery after a corrected block header, 69 an uncorrectable header read as data (U3-PIPE-13)    70 / 74 a loopback symbol altered on lane 0 / lane 1 (U3-B6)
+//  71 / 72 / 73 Compliance Mode CP9: a wrong scrambled symbol / CP10 skipped / SYNC only once (U3-Q1 / Q2 / Q1)    75 / 77 the LAU 14,000 / 7,000 clocks late (U3-P1)
+//  76 a Warm Reset detected late but within the reset (U3-P11 at Gen 2 and in x2 operation)
 //   1 the first bulk IN data packet header carries a wrong CRC-16        U3-K1
 //   2 one LCRD is sent twice (one credit more than there are buffers)     U3-L5
 //   3 a data packet header is sent with a skipped sequence number         U3-L1
@@ -166,7 +171,9 @@ module usb3_dev_pipe #(
   logic [8:0] tsr [0:15];
   integer ts_consec, after_first, idle_consec;
   logic [7:0] ts_last_lf;
-  logic       l_ctl;
+  logic       l_ctl, l_ctl1, fault75_done;
+  integer     l_blk_n1, lau_at;
+  logic [1:0] lau_ux;
   logic       l_lock2b, l_txei1;   // Gen 2x2 loopback slave: lane 1 has its own block lock (7.5.11.2: per lane) and its own electrical idle
   logic       l_lock2;          // Gen 2 loopback slave: a block start was seen (retransmission starts on a block boundary)
   integer     l_blk_n;
@@ -1569,8 +1576,14 @@ module usb3_dev_pipe #(
   task automatic answer_go(input [1:0] ux);
     begin
       if (ux == 2'd3 || (q_n == 0 && !out_valid && !tx_pend && cred_full(0) && got_adv && lcq_n == 0)) begin
-        push_lc(LC_LAU);
-        pm_state = 1; pm_t = cyc; pm_ux = ux;
+        if ((fault == 7'd75 || fault == 7'd77) && !fault75_done && ux != 2'd3) begin
+          // fault 75: the LAU comes 14,000 clocks late (11.5 us at 10 GT/s, 28 us at 5 GT/s: past PM_LC_TIMER, 4 us, 8 us in x2 operation, Table 7-8): U3-P1. Fault 77: 7,000 clocks late
+          // (5.8 us at 10 GT/s: past the 4 us of Gen 2x1, inside the 8 us of Gen 2x2: U3-P1 at x1, no violation at x2)
+          fault75_done = 1; lau_at = cyc + ((fault == 7'd77) ? 7000 : 14000); lau_ux = ux;
+        end else begin
+          push_lc(LC_LAU);
+          pm_state = 1; pm_t = cyc; pm_ux = ux;
+        end
       end else push_lc(LC_LXU);
     end
   endtask
@@ -2470,7 +2483,7 @@ module usb3_dev_pipe #(
     tx_linkfn = 0; tx_ts_bad = 0; tx_dpp_len = 0; tx_dpp_crc = 0; lcq_n = 0; ux_kind = 0; n_ts2 = 0;
     ev_hp = 0; ev_lc = 0; ev_dpp = 0; rx_dpp_end_ok = 0; ts_seen_any = 0; ts_consec = 0; first_seen = 0; after_first = 0; idle_consec = 0;
     lf_ph = 0; lf_tx_n = 0; lf_rx_n = 0; lf_rx_len = 0; lf_sent_at_first = 0; lf_rx_prev = 0; tseq_n = 0; ux_exit_len = 0; ux_t = 0; lfps_now = 0;
-    ever_poll_ok = 0; comp_ping = 0; o_toz = 0; to_hit = 0; fault44_done = 0; comp_idx = 0; comp_n = 0; comp_sc = 0; comp_per = 0; comp_rc = 0; comp_nxt = 0; to_ph = 0; n_timeouts = 0; tx_ones_zeros = 1'b0; l_lock2b = 0; l_txei1 = 1;
+    ever_poll_ok = 0; comp_ping = 0; o_toz = 0; to_hit = 0; fault44_done = 0; comp_idx = 0; comp_n = 0; comp_sc = 0; comp_per = 0; comp_rc = 0; comp_nxt = 0; to_ph = 0; n_timeouts = 0; tx_ones_zeros = 1'b0; l_lock2b = 0; l_txei1 = 1; l_ctl1 = 0; l_blk_n1 = 0; lau_at = 0; lau_ux = 0; fault75_done = 0;
     tx_seq = 0; rx_seq = 0; nb_inflight = 0; nb_left = 0; nb_ack = 0; nb_started = 0; plain_mode = 0; plain_tx = 0; neg_rxb = 0; n_fallbacks = 0; fault_poll_done = 0; out_seq = 0; out_valid = 0; out_has_dpp = 0; out_resent = 0; out_taken = 0; need_tx = 0; dpp_follow = 0; tx_pend = 0;
     ncred = 4; remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
@@ -2498,6 +2511,9 @@ module usb3_dev_pipe #(
     if (dbg && st != st_prev) begin $display("DBG cyc=%0d st %0d -> %0d pd=%0d ux=%0d", cyc, st_prev, st, o_pd, ux_kind); st_prev = st; end
     if (dbg && st == S_PNEG && ng != ng_prev) begin $display("DBG cyc=%0d neg ng %0d -> %0d scd=%0d/%0d units=%0d", cyc, ng_prev, ng, scd1c, scd2c, scd_tx_units); ng_prev = ng; end
     ev_hp = 0; ev_lc = 0; ev_dpp = 0;
+    if (lau_at != 0 && cyc >= lau_at && st == S_U0) begin
+      lau_at = 0; push_lc(LC_LAU); pm_state = 1; pm_t = cyc; pm_ux = lau_ux;
+    end
     lfps_now = !rx_elec_idle && !rx_valid;
     // Gen 1 lane polarity (6.4.2.1): in Polling.RxEQ the D10.2 symbols of the TSEQ ordered set arrive as D21.5 (B5h) on an inverted lane; the receiver inverts that lane (per lane in Gen 1x2,
     // 7.5.4.7.1 / 6.13.7), before TSEQ symbols 1..15 are used. Fault 67: the RTL does not (the training never completes).
@@ -2537,7 +2553,7 @@ module usb3_dev_pipe #(
     end else rp_st = 0;
     if (ev_dpp) on_dpp_event();
     if (!lfps_now) warm_armed = 1;
-    else if (WARM_DET != 0 && warm_armed && lf_rx_len >= ((fault == 6'd13) ? WARM_DET * 8 : WARM_DET)
+    else if (WARM_DET != 0 && warm_armed && lf_rx_len >= ((fault == 6'd13) ? WARM_DET * 8 : (fault == 7'd76) ? (g2 ? WARM_DET * 3 : WARM_DET * 3 / 2) : WARM_DET)
              && (st == S_POLL_LFPS || st == S_COMP || st == S_POLL_EQ || st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE || st == S_U0
                  || st == S_REC_ACT || st == S_REC_CFG || st == S_REC_IDLE || st == S_HOT_ACT || st == S_HOT_EXIT)) begin
       // Warm Reset detected: reset the function and the port configuration, answer with LFPS (P0), then Rx.Detect
@@ -2751,7 +2767,7 @@ module usb3_dev_pipe #(
             st = S_LOOP; t_st = cyc; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
             o_txei = 1;   // no symbol this clock (the data is ignored): electrical idle until the first symbol to retransmit
             l_ec = 0; l_berc_ec = 0; l_bert = 0; l_pend_com = 0; l_lock = 0; l_berc_i = 0; l_lfsr = 16'hffff; l_bdat = 0; l_bcnt = 0; l_brst = 0;
-            l_lock2 = 0; l_lock2b = 0; l_txei1 = 1; l_blk_n = 0;
+            l_lock2 = 0; l_lock2b = 0; l_txei1 = 1; l_blk_n = 0; l_blk_n1 = 0;
           end else if (ts_last_lf[0] && ever_u0) begin
             // the TS2 ordered sets of the Configuration substate carried the Reset bit: Hot Reset (7.5.12)
             hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0;
@@ -2916,8 +2932,11 @@ module usb3_dev_pipe #(
           if (rx_valid && rx_start_block) begin l_lock2 = 1; l_ctl = (rx_sync_header == 4'b1100); end
           if (x2_on) begin
             // Gen 2x2 (7.5.11.2: per lane): lane 1 locks on its own first block start and sends back its own blocks
-            if (rx_valid1 && rx_start_block1) l_lock2b = 1;
-            if (rx_valid1 && l_lock2b) begin x_d1 = rx_data1; x_sb1 = rx_start_block1; x_sh1 = rx_sync_header1; l_txei1 = 0; end else l_txei1 = 1;
+            if (rx_valid1 && rx_start_block1) begin l_lock2b = 1; l_ctl1 = (rx_sync_header1 == 4'b1100); end
+            if (rx_valid1 && l_lock2b) begin x_d1 = rx_data1; x_sb1 = rx_start_block1; x_sh1 = rx_sync_header1; l_txei1 = 0;
+              // fault 74: one data symbol of lane 1 (the 3000th) is sent back altered (U3-B6 on lane 1)
+              if (fault == 7'd74 && !l_ctl1) begin l_blk_n1 = l_blk_n1 + 1; if (l_blk_n1 == 3000) x_d1 = rx_data1 ^ 8'h01; end
+            end else l_txei1 = 1;
           end
           if (rx_valid && l_lock2) begin
             tx_data <= rx_data; tx_start_block <= rx_start_block; tx_sync_header <= rx_sync_header;

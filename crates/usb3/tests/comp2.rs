@@ -23,7 +23,7 @@ fn a_healthy_gen2_compliance_run_reports_nothing_and_shows_all_seventeen_pattern
 #[test]
 fn a_skp_symbol_in_cp9_is_q1() {
     let mut g = Gen::new_g2();
-    g.to_cp9();
+    g.go_cp9();
     g.cp9(40);
     g.sym2(0xcc, true); // a SKP symbol: SKP ordered sets are not sent in compliance patterns (6.4.4)
     g.cp9(40);
@@ -33,7 +33,7 @@ fn a_skp_symbol_in_cp9_is_q1() {
 #[test]
 fn a_wrong_scrambled_symbol_in_cp9_is_q1() {
     let mut g = Gen::new_g2();
-    g.to_cp9();
+    g.go_cp9();
     g.cp9(200);
     g.sym2(0x5a, false); // the idle symbol, not the scrambled 00h
     assert_eq!(g.end(), vec!["U3-Q1"]);
@@ -43,7 +43,7 @@ fn a_wrong_scrambled_symbol_in_cp9_is_q1() {
 fn cp9_that_does_not_restart_with_its_sync_ordered_set_is_q1() {
     // the SYNC ordered set opens the pattern and is repeated every 65,536 symbols (Table 6-15): a port that never repeats it (it goes on with scrambled data) is wrong
     let mut g = Gen::new_g2();
-    g.to_cp9();
+    g.go_cp9();
     g.cp9(65_536 - 10);
     // the generator would now send the last symbols of the period; the port sends data instead of the SYNC after them
     g.cp9(10);
@@ -54,7 +54,7 @@ fn cp9_that_does_not_restart_with_its_sync_ordered_set_is_q1() {
 #[test]
 fn a_pattern_that_skips_cp10_after_the_ping_is_q2() {
     let mut g = Gen::new_g2();
-    g.to_cp9();
+    g.go_cp9();
     g.cp9(500);
     g.ping();
     g.pat(11, 60); // CP10 is due
@@ -64,7 +64,7 @@ fn a_pattern_that_skips_cp10_after_the_ping_is_q2() {
 #[test]
 fn cp9_that_goes_on_after_the_ping_is_q2() {
     let mut g = Gen::new_g2();
-    g.to_cp9();
+    g.go_cp9();
     g.cp9(500);
     g.ping();
     g.t += 2000; // past the 1 us the previous pattern may still be on the line

@@ -66,7 +66,7 @@ impl Gen {
     }
 
     /// Polling.LFPS, CP0 .. CP8, a Ping.LFPS and the rate change to 10 GT/s: ready for CP9.
-    pub fn to_cp9(&mut self) {
+    pub fn go_cp9(&mut self) {
         self.polling_until(TO + 200);
         self.t = TO + 400;
         for idx in 0..NPAT {
@@ -82,7 +82,7 @@ impl Gen {
 
     /// The Gen 2 half of the healthy sequence: CP9 for more than its 65,536 symbol period, then CP10 .. CP16, then back to 5 GT/s and CP0.
     pub fn healthy2(&mut self) {
-        self.to_cp9();
+        self.go_cp9();
         self.cp9(66_000);
         for pat in 10..=16u8 {
             self.ping();

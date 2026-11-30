@@ -121,3 +121,17 @@ fn a_channel_error_on_one_lane_comes_back_and_is_the_masters_to_count() {
     assert_eq!(l.host.loopback().g2_rx_err, 1);
     assert!(chk.v.is_empty(), "{:?}", chk.v.iter().map(|v| v.msg.clone()).collect::<Vec<_>>());
 }
+
+#[test]
+fn a_slave_that_never_retransmits_ends_with_u3_b6() {
+    // none of the blocks the slave sends is a block of the master's: after the 64 blocks its own idle may take the checker reports it (the master's wait for the echo runs out
+    // instead of the program ending, so the run is not asked to finish)
+    let mut l = Link::new(fast(false), fast(false));
+    l.dev.fault = Fault::LoopMute;
+    l.host.set_loopback_master(&[LbCmd::Bdat(400), LbCmd::Exit]);
+    let _ = l.run_until(3_000_000, |l| l.host.loopback().exits > 0 && l.dev.loopback().exits > 0);
+    l.run(3_000);
+    let mut chk = Checker::new(CheckCfg { tseq_sets: 40, ..CheckCfg::gen2() });
+    chk.feed_taps(&l.down, &l.up, l.t);
+    assert_eq!(chk.rule_set(), vec!["U3-B6"], "{:?}", chk.v.iter().map(|v| v.msg.clone()).collect::<Vec<_>>());
+}

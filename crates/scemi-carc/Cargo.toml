@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The glue between the scemi crate and a simulator's DPI: plain Rust functions (no Carcilator types), called by
+# crates/scemi-carc/dpi.rs, the DPI module Carcilator compiles into the model. Carcilator names this crate with --rust-dep.
+[package]
+name = "scemi-carc"
+description = "Carcilator attachment of the scemi crate: DPI glue for the SCE-MI pipe, function and macro interfaces"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+scemi = { path = "../scemi" }

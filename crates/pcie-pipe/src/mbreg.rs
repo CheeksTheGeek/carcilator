@@ -83,8 +83,9 @@ pub fn fs_lf_addr(rate: u8) -> Option<(u16, u16)> {
     }
 }
 
-/// `LocalPresetIndex[5:0]` of preset `p` (0..=10) at PIPE `Rate` 2..=5 (Table 7-17 as printed: 8 GT/s 000000b..001010b, 16 GT/s 001011b..010101b,
-/// 32 GT/s 010110b..100000b, 64 GT/s P0 100001b, then P1..P10 100011b..101100b: the printed table skips 100010b, so 64 GT/s is not base + p).
+/// `LocalPresetIndex[5:0]` of preset `p` (0..=10) at PIPE `Rate` 2..=6 (Table 7-17 as printed: 8 GT/s 000000b..001010b, 16 GT/s 001011b..010101b,
+/// 32 GT/s 010110b..100000b, 64 GT/s P0 100001b, then P1..P10 100011b..101100b: the printed table skips 100010b, so 64 GT/s is not base + p;
+/// 128 GT/s, Rate 6 "Use 128 GT/s signaling rate", P0..P10 101101b..110111b, the PCIe 7 preliminary support of PIPE 7.1).
 pub fn preset_index(rate: u8, p: u8) -> Option<u8> {
     if p > 10 {
         return None;
@@ -94,13 +95,16 @@ pub fn preset_index(rate: u8, p: u8) -> Option<u8> {
         3 => Some(11 + p),
         4 => Some(22 + p),
         5 => Some(if p == 0 { 0b10_0001 } else { 0b10_0010 + p }),
+        6 => Some(0b10_1101 + p),
         _ => None,
     }
 }
 
-/// The inverse of [`preset_index`]: (Rate, preset). 128 GT/s (101101b..110111b) and the reserved encodings give `None`.
+/// The inverse of [`preset_index`]: (Rate, preset). The reserved encodings give `None`. A PHY that has no 128 GT/s table (the model has none: the LTSSM stops
+/// at 64 GT/s, PCIe 7.0 is not in the specifications at hand, and PIPE 7.1 gives LocalG7FS / LocalG7LF only in its revision history, no register) does not answer a
+/// request for a Rate 6 preset.
 pub fn index_preset(idx: u8) -> Option<(u8, u8)> {
-    (2..=5u8).flat_map(|r| (0..=10u8).map(move |p| (r, p))).find(|&(r, p)| preset_index(r, p) == Some(idx))
+    (2..=6u8).flat_map(|r| (0..=10u8).map(move |p| (r, p))).find(|&(r, p)| preset_index(r, p) == Some(idx))
 }
 
 /// Registers of the coefficient fields, in the order C-2, C-1, C0, C+1, for a PHY `TxDeemph` (7.1.13 .. 7.1.20).
@@ -173,7 +177,12 @@ mod tests {
         assert_eq!(preset_index(1, 0), None);
         assert_eq!(index_preset(0b10_0010), None, "100010b is not a defined 64 GT/s encoding");
         assert_eq!(index_preset(0b10_0011), Some((5, 1)));
-        for r in 2..=5 {
+        // 128 GT/s (PIPE 7.1 Table 7-17: 101101b P0 .. 110111b P10); 111000b and above are reserved
+        assert_eq!(preset_index(6, 0), Some(0b10_1101));
+        assert_eq!(preset_index(6, 10), Some(0b11_0111));
+        assert_eq!(index_preset(0b11_1000), None);
+        assert_eq!(index_preset(0b10_1101), Some((6, 0)));
+        for r in 2..=6 {
             for p in 0..=10 {
                 assert_eq!(index_preset(preset_index(r, p).unwrap()), Some((r, p)));
             }

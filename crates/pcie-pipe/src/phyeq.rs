@@ -296,7 +296,8 @@ impl LaneEq {
             match a {
                 Act::Get(idx) => {
                     self.n_get += 1;
-                    if let Some((r, p)) = mbreg::index_preset(idx) {
+                    // (a Rate 6 / 128 GT/s preset is a defined encoding that this PHY has no table for: no answer)
+                    if let Some((r, p)) = mbreg::index_preset(idx).filter(|&(r, _)| r <= 5) {
                         let c = cfg.presets[r as usize][p as usize];
                         let st = mbreg::status_writes(r, c);
                         let (fa, la) = mbreg::fs_lf_addr(r).unwrap();

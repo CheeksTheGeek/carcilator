@@ -87,3 +87,18 @@ Generic catalogue (`rules-dfi6.md`): the `5.0-6.0.1*` entries (LPC, LPD, UPD) ar
 sentences were compared with `wdiff.py` for the 4.0 / 5.0 / 5.2 / 6.0.1 rows; the `*` marks the places where 6.0.1 adds an exception (PHY update: "or
 `dfi_init_start` is also asserted") or where the wakeup option tables changed. DFI6-CA-*, DFI6-WCK-2, -3 carry only `6.0.1`: they cite sections (s3.1.2, T54,
 s4.6) whose 5.x counterparts were not read for these rules; `6.0.1` there means "verified against 6.0.1 only", not "absent earlier".
+
+## WCK toggle encoding, 5.x versus 6.0.1 (T34 note b)
+
+`dfi_wck_toggle` is the same 2-bit signal in 5.0 to 6.0.1 with a different meaning of 'b10 / 'b11 (tables read with `wdiff.py` on the row, figures read from the
+5.2 and 6.0.1 text extracts):
+
+| revision | 'b00 | 'b01 | 'b10 | 'b11 | LPDDR5 4:1 WCK:CK (1:4 data, 5.2 F126, 6.0.1 F86) | LPDDR5 2:1 WCK:CK (1:2 data, 5.2 F127, 6.0.1 F87) |
+|---|---|---|---|---|---|---|
+| 5.0 to 5.2 | static low | static high | toggle | fast-toggle | STATIC LOW, TOGGLE, FAST TOGGLE | STATIC LOW, TOGGLE |
+| 6.0.1 | static low | static high | half-rate toggle | full-rate toggle | STATIC_LOW, HALF_TOGGLE, FULL_TOGGLE | STATIC_LOW, FULL_TOGGLE |
+
+So at 4:1 the sequence keeps its codes ('b10 then 'b11) and only the names change; at 2:1 the running WCK is 'b10 in 5.x and 'b11 in 6.0.1. An MC written for 5.x
+that drives 'b10 at 2:1 into a 6.0.1 PHY makes the PHY drive a half-rate WCK. No DFI rule is broken by that (both values are legal), which is why the note says
+"care must be taken when using an MC and PHY implementing different DFI versions": `crates/dfi-phy/tests/lpddr5_e2e.rs` (`Toggle5x`) shows the device side of it
+(the LPDDR5 model reports WCK_toggle on every write burst and every read returns wrong data). The PHYs of `crates/dfi-phy` implement the 6.0.1 encoding.

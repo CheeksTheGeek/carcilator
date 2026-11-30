@@ -364,6 +364,7 @@ impl Checker {
 
         self.status(mc, phy);
 
+        let mut valids: Vec<u64> = Vec::new();
         for t in 0..self.l {
             let abs = n * self.l + t;
             if t % self.cc == 0 {
@@ -435,14 +436,19 @@ impl Checker {
                     self.rd_en_q.push_back(abs);
                 }
                 if phy.rddata_valid[q] {
-                    match self.rd_en_q.pop_front() {
-                        None => self.v("DFI6-RD-5", format!("dfi_rddata_valid at tick {abs} with no enable outstanding")),
-                        Some(te) => {
-                            let lim = te + self.cfg.timing.tphy_rdlat as u64 * self.dc;
-                            if abs > lim {
-                                self.v("DFI6-RD-4", format!("dfi_rddata_valid at tick {abs}, enable at {te}, limit {lim}"));
-                            }
-                        }
+                    valids.push(abs);
+                }
+            }
+        }
+        // valid words are paired with the enables in order after the enables of the whole DFI clock are known: with the rolling order (s4.8.4) the first word of
+        // a read that starts in data phase p comes back on the word of the pointer, which can be a lower word than p in the same DFI clock
+        for abs in valids {
+            match self.rd_en_q.pop_front() {
+                None => self.v("DFI6-RD-5", format!("dfi_rddata_valid at tick {abs} with no enable outstanding")),
+                Some(te) => {
+                    let lim = te + self.cfg.timing.tphy_rdlat as u64 * self.dc;
+                    if abs > lim {
+                        self.v("DFI6-RD-4", format!("dfi_rddata_valid at tick {abs}, enable at {te}, limit {lim}"));
                     }
                 }
             }

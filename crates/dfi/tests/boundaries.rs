@@ -37,6 +37,31 @@ fn read_valid_latency() {
     expect("tphy_rdlat", "DFI6-RD-4", mk(12), mk(13));
 }
 
+/// s4.8.4: with the rolling order a read whose enable starts in data phase 2 comes back on words 0 and 1 of the same DFI clock (the word pointer is 0);
+/// valid words are paired with enables in order, not by the position of the word in the DFI clock (DFI6-RD-4 / RD-5).
+#[test]
+fn rolling_read_words_may_precede_the_phase_of_the_enable_in_the_same_clock() {
+    let mut c = lp5();
+    c.rolling_read = true;
+    let mut t = bare(c);
+    t.wck(0, 3000);
+    let k = (40..48).find(|&k| t.en_start(false, k) % 4 == 2).unwrap();
+    t.cmd(k, 1, OP_READ);
+    let j = t.en_start(false, k);
+    t.en(false, j, 4, 1);
+    let b = (j / 4) as usize;
+    for w in [0, 1] {
+        t.phy[b].rddata_valid[w] = true;
+    }
+    for w in [2, 3] {
+        t.phy[b + 1].rddata_valid[w] = true;
+    }
+    assert!(t.rules().is_empty(), "{:?}", t.rules());
+    // one valid word too many is still a valid with no enable behind it
+    t.phy[b + 1].rddata_valid[0] = true;
+    assert!(t.rules().contains(&"DFI6-RD-5"), "{:?}", t.rules());
+}
+
 #[test]
 fn frequency_change_and_sleep_windows() {
     for sleep in [false, true] {

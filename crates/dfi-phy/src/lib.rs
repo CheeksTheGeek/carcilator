@@ -4,6 +4,9 @@
 //! boot sequence), so the controller starts from an initialized memory in 1N mode.
 
 pub mod ddr5;
+pub mod handshakes;
+pub mod lpddr5;
+pub use handshakes::Handshakes;
 
 use dfi::{CmdKind, Classifier, LinkCfg, MAXP, McCycle, MemType, PhyCycle};
 

@@ -207,7 +207,7 @@ impl Device {
             }
         }
         // initialization: array and refresh commands before MRS / two REFab
-        if self.ch[c].n_refab_init < 2 && matches!(cmd, Cmd::Act { .. } | Cmd::Rd { .. } | Cmd::Wr { .. } | Cmd::Pre { .. }) {
+        if (self.ch[c].n_refab_init as i64) < lit("init_refabs", 2) && matches!(cmd, Cmd::Act { .. } | Cmd::Rd { .. } | Cmd::Wr { .. } | Cmd::Pre { .. }) {
             self.viol(c, Rule::init_order, format!("{} before the initialization sequence (MRS, two REFab) is complete", cmd.abbr()));
         }
     }
@@ -288,30 +288,8 @@ impl Device {
                 }
             }
             3 => self.info_readout(c, old, op),
-            4 => {
-                if (old ^ op) & 0xE0F != 0 {
-                    self.ch[c].vref_edc_undef_until_ps = self.t_now + self.tim.ps("tMOD");
-                }
-            }
-            6 | 9 => {
-                let n = self.tim.ps("tVREFD");
-                self.ch[c].vref_until_ps = self.t_now + n;
-            }
-            7 => {
-                if (old ^ op) & (1 << 6) != 0 {
-                    self.ch[c].vref_until_ps = self.t_now + self.tim.ps("tVREFC2");
-                }
-                if (old ^ op) & (1 << 7) != 0 {
-                    self.ch[c].vref_until_ps = self.t_now + self.tim.ps("tVREFD2");
-                }
-            }
+            // MR4 / MR6 / MR7 / MR9 VREF and EDC-hold changes and the MR10 VREFC offset have no observable effect in the model (VREF settling: tVREF rows are data only)
             10 => {
-                if (old ^ op) & 0xF == 0xF {
-                    // VREFC offset change
-                }
-                if (old ^ op) & 0xF != 0 {
-                    self.ch[c].vref_until_ps = self.t_now + self.tim.ps("tVREFC");
-                }
                 if (old ^ op) & (1 << 8) != 0 {
                     self.wck2ck_change(c, op & (1 << 8) != 0);
                 }
@@ -584,10 +562,11 @@ impl Device {
                 let trefi = self.tim.max("tREFI").ps;
                 let hist = &mut self.ch[c].refab_hist;
                 hist.push_back(t);
-                while hist.len() > 10 {
+                let burst = lit("refab_burst", 10) as usize;
+                while hist.len() > burst {
                     hist.pop_front();
                 }
-                if hist.len() >= 10 && t - hist[hist.len() - 10] < trefi {
+                if hist.len() >= burst && t - hist[hist.len() - burst] < trefi {
                     self.viol(c, Rule::tREFI_burst, "more than 9 REFab within tREFI");
                 }
                 let postpone_limit = lit("refi_postpone_mult", 9) as u64 * trefi;

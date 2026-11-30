@@ -174,11 +174,16 @@ fn pin_rules(cov: &mut Cov) {
     // tCH / tCL: high (low) time exactly the minimum passes, one ps less is reported
     let (ok, bad) = (clock_case(tch, tck - tch), clock_case(tch - 1, tck - tch + 1));
     assert!(!ok.contains(&Rule::tCH) && bad.contains(&Rule::tCH), "tCH: {:?} / {:?}", names(&ok), names(&bad));
-    assert!(!bad.contains(&Rule::tCL), "tCL on the long low side: {:?}", names(&bad));
     cov.insert(Rule::tCH);
     let (ok, bad) = (clock_case(tck - tcl, tcl), clock_case(tck - tcl + 1, tcl - 1));
     assert!(!ok.contains(&Rule::tCL) && bad.contains(&Rule::tCL), "tCL: {:?} / {:?}", names(&ok), names(&bad));
     cov.insert(Rule::tCL);
+    // the maximum sides: high (low) time of exactly 55 % passes, one ps more is reported
+    let (tchmax, tclmax) = (b0.dev.timings().max("tCH").ps, b0.dev.timings().max("tCL").ps);
+    let (ok, bad) = (clock_case(tchmax, tck - tchmax), clock_case(tchmax + 1, tck - tchmax - 1));
+    assert!(!ok.contains(&Rule::tCH) && bad.contains(&Rule::tCH), "tCH(max): {:?} / {:?}", names(&ok), names(&bad));
+    let (ok, bad) = (clock_case(tck - tclmax, tclmax), clock_case(tck - tclmax - 1, tclmax + 1));
+    assert!(!ok.contains(&Rule::tCL) && bad.contains(&Rule::tCL), "tCL(max): {:?} / {:?}", names(&ok), names(&bad));
     // tCK(min): the period is the smallest whole ps whose value is at least 98 % of tCK(min) (the 2 % allowance is defined here)
     let p0 = boundary("tCK(min)", tckmin * 9 / 10, tckmin, |p| clock_case(p / 2, p - p / 2).contains(&Rule::tCK_min));
     assert_eq!(p0, (tckmin * 980).div_ceil(1000), "smallest legal CK period");
@@ -614,10 +619,158 @@ fn protocol_rules(cov: &mut Cov) {
     }
 }
 
+/// Limits that are not a plain spacing of two commands: refresh accounting, the 9 x tREFI bounds, the initialization REFab count, BG off, WCK2TR.
+fn limit_rules(cov: &mut Cov) {
+    let b0 = fresh();
+    let tck = b0.tck;
+    let trefi = b0.dev.timings().max("tREFI").ps;
+    // tREFI(postpone): 9 x tREFI between REFab (exactly passes, one ps more is reported)
+    {
+        let mut b = fresh();
+        let s = b.issue_both(Cmd::Ref { bank: None, rfm: false }) + tck / 2;
+        b.drain();
+        b.violations();
+        let lim = 9 * trefi;
+        b.run_until_pins(s + lim);
+        let r = b.rules();
+        assert!(!r.contains(&Rule::tREFI_postpone), "{:?}", names(&r));
+        b.run_until_pins(s + lim + 1);
+        let r = b.rules();
+        assert!(r.contains(&Rule::tREFI_postpone), "{:?}", names(&r));
+        cov.insert(Rule::tREFI_postpone);
+    }
+    // tREFI(burst): at most 9 REFab within one tREFI: the tenth one tREFI after the first passes, one clock earlier is reported
+    {
+        let rfc = nck(&b0, "tRFCab") + 2;
+        let n_ok = trefi.div_ceil(tck);
+        let n0 = boundary("tREFI(burst)", n_ok - 8, n_ok + 8, |n| {
+            let mut b = fresh();
+            b.run_cycles(5000);
+            b.violations();
+            let a = b.next_free(0) + 4 * tck;
+            for k in 0..9 {
+                b.issue_at(0, Cmd::Ref { bank: None, rfm: false }, a + k * rfc * tck);
+            }
+            b.issue_at(0, Cmd::Ref { bank: None, rfm: false }, a + n * tck);
+            b.drain();
+            b.rules().contains(&Rule::tREFI_burst)
+        });
+        assert_eq!(n0, n_ok);
+        cov.insert(Rule::tREFI_burst);
+    }
+    // tRAS(max): a row may stay active 9 x tREFI (in clocks): exactly passes, one clock more is reported
+    {
+        let mut b = fresh();
+        let max_cyc = 9 * trefi / tck;
+        let a = b.issue(0, act(0));
+        b.run_until(a + max_cyc * tck + b.ui);
+        b.violations();
+        // (the refresh debt is reported meanwhile; only tRAS(max) matters here)
+        let before = b.rules();
+        assert!(!before.contains(&Rule::tRAS_max));
+        b.run_until(a + (max_cyc + 1) * tck + b.ui);
+        let r = b.rules();
+        assert!(r.contains(&Rule::tRAS_max), "{:?}", names(&r));
+        cov.insert(Rule::tRAS_max);
+    }
+    // initialization: the first ACT needs both REFab (one REFab is not enough)
+    for (n_ref, present) in [(1, true), (2, false)] {
+        let mut b = Bench::new(cfg("G16", Density::Gb16));
+        b.power_up();
+        b.init_modes(false);
+        b.violations();
+        let _ = n_ref;
+        let mut c = Bench::new(cfg("G16", Density::Gb16));
+        c.power_up();
+        for (mr, op) in lat_ops(RL, WL, WR).into_iter().rev() {
+            c.mrs_both(mr, op);
+        }
+        c.mrs_both(3, 0b10 << 10);
+        c.mrs_both(4, 0xF | (0b100 << 4) | (0b10 << 7));
+        c.mrs_both(1, (1 << 8) | (1 << 9));
+        c.drain();
+        for _ in 0..n_ref {
+            c.issue_both(Cmd::Ref { bank: None, rfm: false });
+            let n = c.dev.timings().nck("tRFCab") as u64 + 2;
+            c.nops_both(n);
+        }
+        c.drain();
+        c.violations();
+        c.issue(0, act(0));
+        c.drain();
+        let r = c.rules();
+        assert_eq!(r.contains(&Rule::init_order), present, "{n_ref} REFab: {:?}", names(&r));
+    }
+    // tRTPS: with bank groups off (allowed up to fCKBG) READ to PRECHARGE
+    {
+        let c = Config::with_options(Density::Gb16, "G20", Some(1000), cfg("G16", Density::Gb16).options).unwrap();
+        let probe = Bench::new(c.clone());
+        let want = probe.dev.timings().nck("tRTPS") as u64;
+        let n0 = boundary("tRTPS", 1, want + 6, |n| {
+            let mut b = Bench::new(c.clone());
+            b.bring_up(false);
+            b.mrs_both(3, 0);
+            b.violations();
+            let a = b.issue(0, act(0));
+            let r = b.issue_at(0, rd(0), a + 60 * b.tck);
+            b.issue_at(0, Cmd::Pre { bank: Some(0) }, r + n * b.tck);
+            b.drain();
+            b.rules().contains(&Rule::tRTP)
+        });
+        assert_eq!(n0, want);
+    }
+    // equivalence guard: the self refresh length floor (tCKSRE + tCKSRX clocks, rule tCKESR in `need`) is always dominated by the tCKESR ps check next to it
+    for g in ["G12", "G14", "G16", "G18", "G20"] {
+        let t = gddr6::Timings::resolve(&Config::new(Density::Gb16, g, None).unwrap());
+        assert!(t.ps("tCKESR") >= (t.nck("tCKSRE") + t.nck("tCKSRX")) as u64 * t.tck_ps as u64, "{g}");
+    }
+    // tWCK2TR: after a WCK restart in training the phase detector (EDC) is X for tWCK2TR, then reads the phase
+    {
+        let mut b = fresh();
+        b.wck_on = false;
+        b.run_cycles(120);
+        let at = b.next_free(0) + 4 * tck;
+        b.issue_at(0, Cmd::Mrs { mr: 10, op: 1 << 8 }, at);
+        b.drain();
+        b.run_cycles(60);
+        let before = b.dev.lane_last_event_ps(0, 0);
+        b.wck_on = true;
+        let mut restart = None;
+        while restart.is_none() {
+            b.step();
+            let e = b.dev.lane_last_event_ps(0, 0);
+            if e != before {
+                restart = e;
+            }
+        }
+        let restart = restart.unwrap();
+        let tw = b.dev.timings().ps("tWCK2TR");
+        let (mut x_seen, mut known_seen) = (false, false);
+        let mut last_t = b.t;
+        for _ in 0..20 * 8 {
+            b.step();
+            // the phase detector output changes at CK rising edges only
+            if b.t.is_multiple_of(tck) && b.t > last_t {
+                last_t = b.t;
+                let x = b.out.ch[0].edc.unk & 1 == 1;
+                if b.t < restart + tw {
+                    assert!(x, "EDC known {} ps after the WCK restart, tWCK2TR = {tw} ps", b.t - restart);
+                    x_seen = true;
+                } else if !x {
+                    known_seen = true;
+                }
+            }
+        }
+        assert!(x_seen && known_seen, "the window must show both the settling and the settled output");
+        cov.insert(Rule::tWCK2TR);
+    }
+}
+
 /// Adds the rules this module checks to `cov`.
 pub fn extra_rules(cov: &mut Cov) {
     pin_rules(cov);
     wck_rules(cov);
     power_rules(cov);
     protocol_rules(cov);
+    limit_rules(cov);
 }

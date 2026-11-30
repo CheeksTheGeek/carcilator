@@ -253,8 +253,6 @@ pub struct Channel {
     pub next_burst_id: u64,
     pub mask_pending: Option<u64>,
     pub ca_busy_until: u64,
-    pub vref_until_ps: u64,
-    pub vref_edc_undef_until_ps: u64,
     pub mrs_mod_until: u64,
     pub temp_readout_ok_ps: u64,
     pub rd_bus_end: u64,
@@ -325,8 +323,6 @@ impl Channel {
             next_burst_id: 0,
             mask_pending: None,
             ca_busy_until: 0,
-            vref_until_ps: 0,
-            vref_edc_undef_until_ps: 0,
             mrs_mod_until: 0,
             temp_readout_ok_ps: 0,
             rd_bus_end: 0,
@@ -795,6 +791,11 @@ impl Device {
                 if tcl > 0 && w < tcl {
                     self.viol(0, Rule::tCL, format!("CK low {w} ps < tCL(min) {tcl} ps"));
                 }
+                if let Some(m) = self.tim.row("tCL").and_then(|r| r.max)
+                    && w > m.ps
+                {
+                    self.viol(0, Rule::tCL, format!("CK low {w} ps > tCL(max) {} ps", m.ps));
+                }
             }
         }
         self.last_rise_ps = Some(t);
@@ -829,6 +830,12 @@ impl Device {
             let tch = self.tim.row("tCH").and_then(|r| r.min).map_or(0, |x| x.ps);
             if tch > 0 && w < tch {
                 self.viol(0, Rule::tCH, format!("CK high {w} ps < tCH(min) {tch} ps"));
+            }
+            if let Some(m) = self.tim.row("tCH").and_then(|r| r.max)
+                && w > m.ps
+                && w <= 4 * self.tck()
+            {
+                self.viol(0, Rule::tCH, format!("CK high {w} ps > tCH(max) {} ps", m.ps));
             }
         }
         self.last_fall_ps = Some(t);
@@ -890,7 +897,7 @@ impl Device {
             if !matches!(self.ch[c].mode, Mode::Normal) || self.cycle < self.tim.nck("tINIT3") as u64 {
                 continue;
             }
-            if self.ch[c].n_refab_init < 2 {
+            if (self.ch[c].n_refab_init as i64) < lit("init_refabs", 2) {
                 continue;
             }
             // 9 x tREFI between REFab (or per-bank refresh of each bank)

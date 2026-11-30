@@ -39,11 +39,17 @@ Not modelled (stated in docs/ref/gddr6/README.md): hibernate with VDDQ off, DVS,
 * E2E-GDDR6: reference SV controller under Carcilator (crate gddr6-carc, tools/gddr6, rtl/gddr6_ref_ctrl; `tools/gddr6/run_all.sh`). One built model per grade;
   modes and negatives are run time plusargs. Positive runs (`GDDR6: PASS` and `GDDR6 VIOLATIONS: 0`, data beat by beat, EDC against the CRC computed in the
   testbench): random closed-page traffic with auto precharge and, in the same run, directed scenarios issued exactly at the limit (bank groups: tRRDS / tRRDL /
-  tFAW, tCCDS / tCCDL, tWTRS / tWTRL, tPPD, RDA / WRA, masked WDM / WSM at tCCDMW, REFpb / tRREFD, tMRD / tMOD, MRS inside tKO, power-down, self refresh with
-  WCK2CK retraining); every grade, plus x8 (`+X8=1`), pseudo-channel (`+PC=1`, CE = L moves no data) and WCK QDR (`+QDR=1`) on the first grade. Control runs with
-  a wrong strap must not pass cleanly. Negative runs: `+NEG=n` one clock early on one rule, reported by exactly that rule and no other
-  (tRCDRD, tRCDWR, tRAS, tRP, tWR, tRTP, tRFC, WCK2CK, tRRDS, tRRDL, tFAW, tPPD, tCCD S and L, tWTR S and L, tMRD, tMOD, tKO, tRREFD, tCCDMW, tACTPDE, tPREPDE,
-  tCPDED, tXP, tXS, tREFPDE after REFpb). Not isolatable by a controller command: tRC (44 ns = tRAS 32 ns + tRP 12 ns, so tRAS + tRP >= tRC at every tCK) and
-  tREFPDE after REFab (the legal PDE is also reported as tKO and tRFC: a suspected model issue, kept as a probe in run_all.sh together with the one about
-  `Bank.open` staying set after a completed auto precharge).
+  tFAW, tCCDS / tCCDL, tWTRS / tWTRL, tPPD, RDA / WRA, masked WDM / WSM at tCCDMW, REFpb / tRREFD, tMRD / tMOD, MRS inside tKO, power-down, PDE after REFab,
+  REFab right after the end of an auto precharge, self refresh with WCK2CK retraining); every grade, plus x8 (`+X8=1`), pseudo-channel (`+PC=1`, CE = L moves no
+  data) and WCK QDR (`+QDR=1`) on the first grade. Control runs with a wrong strap or a wrong MR10 OP9 must not pass cleanly (QDR-rate WCK with OP9 = 0 must be
+  reported as tWCK(ratio)). Negative runs: `+NEG=n` one clock early on one rule, reported by exactly that rule and no other (tRCDRD, tRCDWR, tRAS, tRP, tWR, tRTP,
+  tRFC, WCK2CK, tRRDS, tRRDL, tFAW, tPPD, tCCD S and L, tWTR S and L, tMRD, tMOD, tKO, tRREFD, tCCDMW, tACTPDE, tPREPDE, tCPDED, tXP, tXS, tREFPDE after REFpb
+  and after REFab, tRP of REFab after WRA). Not isolatable by a controller command: tRC (44 ns = tRAS 32 ns + tRP 12 ns, so tRAS + tRP >= tRC at every tCK).
+
+**Model defects found by the E2E extension and fixed (regressions in tests/rules.rs `model_regressions`):** (a) an auto precharge never cleared `Bank.open`, so a later
+REFab / MRS / SRE / WCK2CK entry reported STATE (now settled at the start of every cycle once the precharge has started); (b) PDE / SRE are NOP encodings with CKE_n
+pulled low, but `common_checks` treated them as commands inside tKO / tRFC (now limited by tREFPDE only); (c) the model was blind to the WCK rate: tWCK(ratio) is
+raised when the WCK period disagrees with MR10 OP9 once MR10 is in force; (d) a command inside the tKO window was reported as tRFC as well, so tKO could only be
+isolated through the MRS-to-MR3 exemption (now a command in the window is reported once, as tKO, and the training commands, which the standard allows at tREFTR,
+are governed by tREFTR).
 * Mutation: `--features mutation` + tools/gddr6/mutate.sh; every survivor explained in docs/ref/gddr6/mutation-report.md.

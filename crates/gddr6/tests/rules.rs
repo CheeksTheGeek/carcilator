@@ -668,7 +668,6 @@ fn declared_unchecked() -> Vec<(&'static str, &'static str)> {
         ("tVALTEMP", "the temperature readout is the constant Options::temp_c: there is no invalid window to read from"),
         ("tVREF", "VREF settling is register state only (no observable output depends on it)"),
         ("tWCK2CKPIN", "the pin-to-CK offset is the device's own characteristic (Options::wck2ckpin_ps), not a controller limit"),
-        ("tWCK2TR", "device output settling after a WCK restart: EDC is X meanwhile (observable), not a controller violation"),
         ("tWCKH", "WCK duty cycle: the controller moves WCK edges to sweep the phase in WCK2CK training, which legally shortens one pulse by the step; a duty check would flag every training step"),
         ("tWCKL", "WCK duty cycle: see tWCKH"),
         ("tWRTLT", "row recorded for the WRTR-to-LDFF turnaround; the sequence is not a legal command pair in the model (LDFF follows the training FIFO state, not WRTR)"),

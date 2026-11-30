@@ -9,7 +9,7 @@
 //! PHY outputs that were on the wire during the same clock (the ones the previous evaluation set). The link it is configured with therefore carries
 //! `tphy_rdlat` plus one DFI clock (defined here: the registered output stage; docs/design/dfi.md).
 //!
-//! Parameters: `MEM` (0 DDR5), `WIDTH` (device width 4 / 8 / 16), `DENSITY_GB`, `GRADE`, `BIN` (character code), `DW` (bits of one data phase of
+//! Parameters: `MEM` (0 DDR5, 1 LPDDR5 with `RC` / `RD` the command / data ratio), `MRA` (the mode register whose value is reported at the end), `WIDTH` (device width 4 / 8 / 16), `DENSITY_GB`, `GRADE`, `BIN` (character code), `DW` (bits of one data phase of
 //! `dfi_wrdata` / `dfi_rddata`: two beats of 16 bits for DDR5 = 32). Plusargs: `+DFIPHY_QUIET`, `+DFIPHY_STRICT` (the first DFI violation is fatal).
 //! Output lines: `DFIPHY VIOLATION [inst] <rule> ...`, `DFIPHY RULE-COUNT [inst] <rule>: n`, `DFIPHY DEVICE-VIOLATION [inst] ...`,
 //! `DFIPHY DEVICE-RULE-COUNT [inst] <rule>: n`, `DFIPHY STATS [inst] commands N writes N reads N`, `DFIPHY MR [inst] <n> = 0x..`, and from the last instance
@@ -19,6 +19,7 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use ddr5::{Config, Width};
 use dfi::{Checker, MAXP, McCycle};
 use dfi_phy::ddr5::Ddr5Phy;
+use dfi_phy::lpddr5::Lpddr5Phy;
 use dfi_phy::{DfiIn, DfiOut, DfiPhyModel};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -66,6 +67,7 @@ pub struct DfiPhy {
     chk: Checker,
     p: Ports,
     dw: usize,
+    mra: u8,
     name: String,
     quiet: bool,
     strict: bool,
@@ -123,6 +125,7 @@ impl Foreign for DfiPhy {
                     .unwrap_or_else(|e| panic!("dfi_phy: {inst}: {e:?}"));
                 Box::new(Ddr5Phy::new(cfg))
             }
+            1 => Box::new(Lpddr5Phy::new(init.param_int("RC").unwrap_or(1) as usize, init.param_int("RD").unwrap_or(4) as usize)),
             m => panic!("dfi_phy: {inst}: MEM {m} unknown"),
         };
         let mut link = phy.link();
@@ -163,6 +166,7 @@ impl Foreign for DfiPhy {
                 lp_data_ack: idx_out(init, "dfi_lp_data_ack"),
             },
             dw: init.param_int("DW").unwrap_or(32) as usize,
+            mra: init.param_int("MRA").unwrap_or(10) as u8,
             quiet: init.test_plusarg("DFIPHY_QUIET"),
             strict: init.test_plusarg("DFIPHY_STRICT"),
             name: inst,
@@ -286,7 +290,7 @@ impl Drop for DfiPhy {
         }
         let (c, w, r) = self.chk.counts();
         println!("DFIPHY STATS [{}] commands {c} writes {w} reads {r}", self.name);
-        println!("DFIPHY MR [{}] 10 = {:#04x}", self.name, self.phy.mode_register(10));
+        println!("DFIPHY MR [{}] {} = {:#04x}", self.name, self.mra, self.phy.mode_register(self.mra));
         TOTAL_DFI.fetch_add(self.dfi_viol, Ordering::SeqCst);
         TOTAL_DEV.fetch_add(self.dev_printed as u64, Ordering::SeqCst);
         if LIVE.fetch_sub(1, Ordering::SeqCst) == 1 {

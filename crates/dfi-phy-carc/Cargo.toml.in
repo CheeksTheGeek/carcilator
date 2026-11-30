@@ -17,6 +17,7 @@ carcilator-rt = { path = "@CARC_RT@" }
 dfi = { path = "../dfi" }
 dfi-phy = { path = "../dfi-phy" }
 ddr5 = { path = "../ddr5" }
+lpddr5 = { path = "../lpddr5" }
 
 [profile.release]
 debug = 1

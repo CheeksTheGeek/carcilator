@@ -222,6 +222,53 @@ fn spacing_measurement_points() {
     assert!(v.iter().any(|m| m.contains(&want)), "ACT pair: {v:?} lacks {want}");
 }
 
+/// A PRECHARGE sits on a falling edge, so it is the one command that can be one half clock inside tXP / tXS (every other command starts on a
+/// rising edge, an even distance from the exit).
+#[test]
+fn txp_and_txs_hold_for_a_falling_edge_precharge() {
+    for sr in [false, true] {
+        for bad in [false, true] {
+            let mut c = xctx(TCK);
+            let (x, lim) = if sr {
+                let x = c.t.tcksr + 4;
+                c.sre(2);
+                (x, c.t.txs)
+            } else {
+                let x = c.t.tpd + 4;
+                c.pde(2);
+                (x, c.t.txp)
+            };
+            c.hold(4, x);
+            c.prepb(x + lim + 1 - 2 * bad as u64, 0, 3);
+            let v = c.finish(x + lim + 100);
+            let rule = if sr { "tXS" } else { "tXP" };
+            if bad {
+                assert!(!v.is_empty() && v.iter().all(|r| *r == rule), "{rule}: {v:?}");
+            } else {
+                assert!(v.is_empty(), "{rule}: {v:?}");
+            }
+        }
+    }
+}
+
+/// MRS to SRE: tMOD (the limit the SRE path checks on its own, apart from tMRSPDE which the entry checks share).
+#[test]
+fn tmod_before_a_self_refresh_entry() {
+    for bad in [false, true] {
+        let mut c = xctx(TCK);
+        c.mrs(2, 15, 0);
+        let p = 2 + c.t.tmod - 2 * bad as u64;
+        c.sre(p);
+        c.hold(p + 2, p + 400);
+        let v = c.finish(p + 300);
+        if bad {
+            assert!(v.contains(&"tMOD") && v.iter().all(|r| *r == "tMOD" || *r == "tMRSPDE"), "{v:?}");
+        } else {
+            assert!(v.is_empty(), "{v:?}");
+        }
+    }
+}
+
 // ------------------------------------------------------------------ RAA counters after a long self refresh (tRAASRF)
 fn raa_after_sr(d: i64) -> (u32, Vec<&'static str>) {
     let mut c = xctx(TCK);

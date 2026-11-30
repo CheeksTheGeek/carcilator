@@ -70,3 +70,9 @@ crates/hbm3-carc/Cargo.lock
 crates/lpddr4-carc/Cargo.toml
 crates/lpddr4-carc/Cargo.lock
 tools/lpddr4/__pycache__/
+crates/gddr5-carc/Cargo.toml
+crates/gddr5-carc/Cargo.lock
+tools/gddr5/__pycache__/
+crates/gddr5x-carc/Cargo.toml
+crates/gddr5x-carc/Cargo.lock
+tools/gddr5x/__pycache__/

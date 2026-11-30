@@ -55,6 +55,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dp"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "gddr6"
 version = "0.1.0"
 

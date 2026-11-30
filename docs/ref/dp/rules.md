@@ -1,0 +1,71 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# DisplayPort rule catalogue
+
+Generated from the `dp::Rule` enum by `crates/dp/tests/catalogue.rs` (`DP_WRITE_CATALOGUE=1`); the test fails if this file and the enum disagree.
+`ID` is stable. `Source` is `DP2 <section>` = VESA DisplayPort Standard 2.0, `CTS-LL <test>` = DisplayPort Link Layer Compliance Test Standard 1.0, or `defined here` (README.md section 10).
+Every row has a negative test (`crates/dp/tests/negatives.rs`) that must report exactly that ID.
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| DP-A1 | UiBounds | DP2 Table 3-5 (UIMAN) | every Manchester unit interval (half bit) on the AUX_CH is 0.4..0.6 us (1 Mbps nominal) |
+| DP-A2 | PreSync | DP2 3.4.1 | a transaction starts with 26..32 consecutive Manchester zeros (10..16 pre-charge pulses and the 16 zeros of the AUX_SYNC preamble) |
+| DP-A3 | SyncEnd | DP2 3.4.1, Figure 3-7 | the AUX_SYNC pattern ends with the line high for two bit periods and then low for two bit periods (the Manchester violation) before the first body bit |
+| DP-A4 | StopPattern | DP2 3.4.1, CTS-LL 4.2.1.2 | every transaction ends with the AUX STOP condition (high for two bit periods, low for two bit periods) and is then released |
+| DP-A5 | ByteAligned | DP2 2.11 | the transaction body is a whole number of bytes, every bit Manchester coded |
+| DP-A6 | BusPark | DP2 3.4.1, Table 3-5 (TAUX-BUS-PARK) | the bus is parked (undriven) for at least 10 ns between the STOP of a request and the reply, and of a reply and the next request |
+| DP-A7 | ReplyLatency | DP2 2.11.2 | the DPRX starts its reply within 300 us after the STOP of the request |
+| DP-A8 | RequestSpacing | DP2 2.11.2, CTS-LL 4.2.1.1, 4.2.1.2 | after a request that got no (or an invalid) reply the DPTX waits at least 400 us (3.2 ms after a hot plug event or a sink wake) after its STOP before it sends the next request |
+| DP-X1 | RequestCommand | DP2 2.11.1.1, Tables 2-171, 2-173 | a request command is native write (1000b), native read (1001b) or an I2C-over-AUX write / read / status update request (0MMCCb, MOT bit 2, command 00b, 01b, 10b); everything else is reserved |
+| DP-X2 | RequestLength | DP2 2.11.3, Table 2-170 | the length byte of a request is at most 15 (1..16 bytes = LEN + 1) |
+| DP-X3 | AddressOnly | DP2 2.11.5 | an address-only request (no length byte) is an I2C-over-AUX request only |
+| DP-X4 | RequestBody | DP2 2.11.3.1, 2.11.3.2 | a write request carries exactly LEN + 1 data bytes and a read request carries no data bytes |
+| DP-X5 | ReplyCommand | DP2 2.11.1.2, Table 2-172, 2.11.4 | the reply command byte has its low nibble zero, a native reply field other than 11b, an I2C reply field other than 11b and the I2C field zero unless the native reply is ACK |
+| DP-X6 | ReplyKind | DP2 2.11.4.1 | the reply to a native write is ACK with no data, NACK with one byte M (the bytes written, less than requested) or DEFER with no data |
+| DP-X7 | ReadReplyLength | DP2 2.11.4.2 | the reply to a native read is ACK with 1..N data bytes (N requested, at most 16) or DEFER with no data |
+| DP-X8 | UnsupportedAccess | DP2 2.11.1.2, CTS-LL 5.2.1.5 | a native read of an unsupported DPCD address is answered with AUX_ACK and zero data (never NACK), a native write to an unsupported or read-only address with AUX_NACK and M = 0 |
+| DP-X9 | I2cReply | DP2 2.11.1.2, 2.11.5.2 | an I2C-over-AUX write is answered with native ACK and I2C ACK (followed by M only when fewer bytes were written), I2C NACK or I2C DEFER (no data) and a read with data of at most the requested length |
+| DP-X10 | StatusUpdate | DP2 2.11.5.1, Table 2-173 | a Write_Status_Update_Request follows an I2C write that was answered with I2C DEFER or with ACK and a byte count M, and has the address of that write |
+| DP-X11 | MalformedRequest | DP2 3.4.1, CTS-LL 5.2.1.9 | a request that ends without the STOP condition (illegal syntax) is not answered |
+| DP-X12 | DeferLimit | DP2 3.5.1.2.3 | during link training a DPRX replies AUX_DEFER at most seven times in a row |
+| DP-D1 | ReadOnlyWrite | DP2 2.12.3.2 (Table 2-183), CTS-LL 5.2.1.5 | a write to the read-only receiver capability field (00000h..000FFh) is NACKed and changes nothing |
+| DP-D2 | ReservedBits | DP2 Tables 2-184, 2-185 | reserved bits of the link configuration and link / sink status registers read as zero (TRAINING_LANEx_SET bits 7:6, LANEx_y_STATUS bits 3 and 7, LANE_ALIGN_STATUS_UPDATED bits 5:2, SINK_STATUS bits 7:3) |
+| DP-D3 | CapabilityValues | DP2 Table 2-183 | the receiver capability field advertises DPCD_REV of 1.0 or above, a lane count of 1, 2 or 4 and a maximum link rate of 06h, 0Ah, 14h or 1Eh |
+| DP-D4 | LinkConfigValues | DP2 Table 2-184, 3.5.1.2 | LINK_BW_SET and LANE_COUNT_SET are written with defined values (06h 0Ah 14h 1Eh; 1, 2, 4 lanes) within the DPRX's capability |
+| DP-D5 | EnhancedFraming | DP2 2.2.1.2, Table 2-184 (00101h) | a DPTX sets ENHANCED_FRAME_EN in LANE_COUNT_SET when the DPRX has ENHANCED_FRAME_CAP |
+| DP-D6 | StatusConsistency | DP2 3.5.1.2.3, 3.5.1.2.2 | the DPRX sets CHANNEL_EQ_DONE and SYMBOL_LOCKED only on lanes with CR_DONE, INTERLANE_ALIGN_DONE only when every enabled lane has all three bits, and sets no status bit of a disabled lane |
+| DP-D7 | AdjustRequestLimits | DP2 3.5.1.2, Table 3-2 | an ADJUST_REQUEST asks for voltage swing and pre-emphasis levels whose sum is at most 3 |
+| DP-L1 | LaneSetWithPattern | DP2 3.5.1.2 | whenever TRAINING_PATTERN_SET is written with a pattern the TRAINING_LANEx_SET registers of all enabled lanes are written too (before the status is read) |
+| DP-L2 | ConfigBeforeTraining | DP2 3.5.1.2 | LINK_BW_SET and LANE_COUNT_SET are written before the pattern is started and are not changed while a training pattern is selected |
+| DP-L3 | StartLevel | DP2 3.5.1.2.2, CTS-LL 4.3.1.1 | link training starts at voltage swing level 0 and pre-emphasis level 0 on all lanes |
+| DP-L4 | CrWait | DP2 3.5.1.2.2 | the DPTX waits at least 100 us after writing TPS1 (or new lane settings) before it reads LANEx_CR_DONE |
+| DP-L5 | EqWait | DP2 3.5.1.2.3 | the DPTX waits at least TRAINING_AUX_RD_INTERVAL (4 ms units, 400 us when 0) after writing TPS2 / TPS3 / TPS4 before it reads the equalization status |
+| DP-L6 | HonourAdjust | DP2 3.5.1.2, Table 2-185 (00206h) | after a changed ADJUST_REQUEST the DPTX writes the requested voltage swing and pre-emphasis to TRAINING_LANEx_SET |
+| DP-L7 | DriveCombination | DP2 Table 3-2, Table 2-184 (00103h) | the drive setting written to TRAINING_LANEx_SET has voltage swing + pre-emphasis <= 3, MAX_SWING_REACHED set exactly at swing level 3 and MAX_PRE-EMPHASIS_REACHED exactly at level 3 (four-level transmitter, defined here), reserved bits zero |
+| DP-L8 | CrLoopLimit | DP2 3.5.1.2.2, Figure 3-12 | the clock recovery loop is left (fall back to a lower rate) after five reads with the same ADJUST_REQUEST and no CR_DONE, at maximum swing, or after ten reads |
+| DP-L9 | EqLoopLimit | DP2 3.5.1.2.3, Figure 3-13 | the channel equalization loop runs at most five times |
+| DP-L10 | FallbackOrder | DP2 3.5.1.2.2.1, 3.5.1.2.3 | after a clock recovery failure the rate is lowered (at RBR the lane count is reduced to the locked lanes); after an equalization failure the lane count is reduced first and the rate only after one lane failed |
+| DP-L11 | PatternSelect | DP2 3.5.1.2, Table 3-11 | clock recovery uses TPS1; equalization uses TPS4 when the DPRX supports it, otherwise TPS3 when it supports it, otherwise TPS2 |
+| DP-L12 | ScramblingBit | DP2 Table 2-184 (00102h), 3.5.1.2.3 | TRAINING_PATTERN_SET has SCRAMBLING_DISABLE set for TPS1, TPS2, TPS3 and clear for TPS4 |
+| DP-L13 | EndOfTraining | DP2 3.5.1.2.3, 2.12.4.3 | training ends (success or abort) with TRAINING_PATTERN_SET written to 00h; a successful training leaves the Idle Pattern, not a training pattern, on the link |
+| DP-L14 | MainLinkPattern | DP2 3.5.1.2, Table 3-11, CTS-LL 4.3.1.1 | when TRAINING_PATTERN_SET selects a pattern every enabled lane transmits that pattern (TPS1 D10.2, TPS2 / TPS3 / TPS4 sequences, unscrambled except TPS4) |
+| DP-L15 | LaneSkew | DP2 2.2.1.6, 3.5.1.2.3, CTS-LL 4.3.1.1 | a lane is delayed by two link symbols against the previous lane (8b/10b) |
+| DP-L16 | SinkCrDone | DP2 3.5.1.2.2 | the DPRX reports no lane status (CR_DONE) before any training pattern was selected since the link came up |
+| DP-H1 | HpdPulse | DP2 3.3, Table 3-4 | every low pulse of HPD driven by the sink is an IRQ_HPD of 0.5..1.0 ms or a disconnect of more than 2.0 ms |
+| DP-H2 | IrqSpacing | DP2 3.3, Table 3-4 (IRQ_HPD Minimum Spacing) | at least 2.0 ms pass between the end of an IRQ_HPD and the start of the next |
+| DP-H3 | CapsAfterPlug | DP2 3.5.1.2, 3.3 (Table 3-4) | after HPD rises (or after a disconnect of more than 2 ms) the DPTX reads the receiver capability field (00000h..000FFh or 02200h..) before it writes any link configuration |
+| DP-H4 | StatusAfterIrq | DP2 3.3 (Table 3-4), 2.12.4.4 | after an IRQ_HPD the DPTX reads the link / sink status (00200h..00205h or the ESI registers) before it writes any link configuration |
+| DP-M1 | SymbolSet | DP2 Table 3-9 | special symbols are only K23.7 (FE), K27.7 (BE), K28.0 (SR), K28.2 (SS), K28.3 (BF), K28.5 (BS), K28.6 (EOC), K29.7 (SE), K30.7 (FS) and K28.1 (CP); K28.4 and K28.7 are reserved |
+| DP-M2 | BsSequence | DP2 2.2.1.2, Table 2-4 | BS is the four-symbol sequence BS BF BF BS and SR is SR BF BF SR on every lane |
+| DP-M3 | LaneAlign | DP2 2.2.1.1, 2.2.1.6 | after removing the two-symbol lane skew the control symbols of a framing sequence sit in the same symbol cycle on all lanes |
+| DP-M4 | VbidTriplet | DP2 2.2.1.3, Figure 2-12 | a BS sequence is followed by VB-ID, Mvid[7:0], Maud[7:0] transported four times in total over the lanes (once per lane for 4 lanes, twice for 2, four times for 1), identical copies |
+| DP-M5 | VbidBits | DP2 2.2.1.3, Table 2-6 | VB-ID bit 7 is zero, Interlace and FieldID are zero for progressive video, VerticalBlanking is set exactly in the vertical blanking period (and with NoVideoStream), Mvid is 00h with NoVideoStream |
+| DP-M6 | ScramblerReset | DP2 3.1.6, 2.2.1.2 | the first BS sequence after training and then every 512th one is an SR sequence (the LFSR is reset by its last symbol), no other BS is |
+| DP-M7 | DummyData | DP2 2.2.1.4 | dummy and stuffing data symbols are 00h before scrambling |
+| DP-M8 | TuStuffing | DP2 2.2.1.4 | a transfer unit is 32..64 symbols per lane, stuffing is FS (omitted for one symbol), dummy data and FE, the last TU of a line has none and ends with BS |
+| DP-M9 | LineFraming | DP2 2.2.1.3, 2.2.1.4 | an active line is BE, the pixel data starting with pixel 0 on lane 0 and then BS; vertical blanking lines have BS and no BE |
+| DP-M10 | LineLength | DP2 2.2.1.3, Table 2-94 (HWidth) | the pixel data of an active line fills exactly HWidth pixels over the lanes, zero padded |
+| DP-M11 | MsaPacket | DP2 2.2.4, Figure 2-18, Table 2-94 | the MSA packet is two SS per lane, the fields in the order of Figure 2-18 and SE, sent once per frame in the vertical blanking period, and its fields describe the transported video |
+| DP-M12 | IdlePattern | DP2 2.2.1.2, 2.12.4.3 | without a video stream the BS sequence (or SR) with NoVideoStream and Mvid 00h is sent every 8192 symbols (8188 symbols between sequences) |
+| DP-M13 | SdpFraming | DP2 2.2.1.4, Table 2-3 | SS and SE delimit a secondary data packet within blanking only, no other framing symbol is inside it, and an SS is always closed by an SE |
+| DP-S1 | EccHeader | DP2 2.2.6, 2.2.6.1 | the four header bytes of a secondary data packet are protected by four RS(15,13) parity nibbles pairs that are correct |
+| DP-S2 | EccPayload | DP2 2.2.6, 2.2.6.1 | every 8 payload bytes of a secondary data packet are followed by 2 correct RS(15,13) parity bytes |

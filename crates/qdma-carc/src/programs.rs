@@ -42,15 +42,18 @@ fn multi_st_entry(h: &mut Host) -> Fut<'_> {
 fn burst_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_c2h_burst(h))
 }
+fn axil_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(qdma_axil(h))
+}
 
 /// Register the qdma host programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
-    for (n, f) in [("qdma_regs", regs_entry as ExtraFn), ("qdma_mm", mm_entry), ("qdma_st", st_entry), ("qdma_st_aggr", st_aggr_entry), ("qdma_byp", byp_entry), ("qdma_sriov", sriov_entry), ("qdma_multi", multi_entry), ("qdma_multi_mm", multi_mm_entry), ("qdma_multi_st", multi_st_entry), ("qdma_c2h_burst", burst_entry)] {
+    for (n, f) in [("qdma_regs", regs_entry as ExtraFn), ("qdma_mm", mm_entry), ("qdma_st", st_entry), ("qdma_st_aggr", st_aggr_entry), ("qdma_byp", byp_entry), ("qdma_sriov", sriov_entry), ("qdma_multi", multi_entry), ("qdma_multi_mm", multi_mm_entry), ("qdma_multi_st", multi_st_entry), ("qdma_c2h_burst", burst_entry), ("qdma_axil", axil_entry)] {
         register(n, f);
     }
 }
 
-pub const NAMES: &[&str] = &["qdma_regs", "qdma_mm", "qdma_st", "qdma_st_aggr", "qdma_byp", "qdma_sriov", "qdma_multi", "qdma_multi_mm", "qdma_multi_st", "qdma_c2h_burst"];
+pub const NAMES: &[&str] = &["qdma_regs", "qdma_mm", "qdma_st", "qdma_st_aggr", "qdma_byp", "qdma_sriov", "qdma_multi", "qdma_multi_mm", "qdma_multi_st", "qdma_c2h_burst", "qdma_axil"];
 
 /// A recording register port: the driver sequences write into it, the program replays them through PCIe.
 #[derive(Default)]
@@ -299,6 +302,10 @@ async fn qdma_byp(h: &mut Host) -> Result<(), String> {
 /// (an MM-only or ST-only IP runs only its half).
 async fn qdma_multi(h: &mut Host, mm: bool, st: bool) -> Result<(), String> {
     let q = Qd::setup(h).await?;
+    qdma_multi_with(h, &q, mm, st).await
+}
+
+async fn qdma_multi_with(h: &mut Host, q: &Qd, mm: bool, st: bool) -> Result<(), String> {
     let nmm: u32 = if mm { 4 } else { 0 };
     let nst: u32 = if st { 2 } else { 0 };
     let lens = [6000usize, 2500, 77];
@@ -468,6 +475,143 @@ async fn qdma_c2h_burst(h: &mut Host) -> Result<(), String> {
             h.check(got == data, &format!("queue {qid} packet {k}: {len} bytes in the buffers"));
             used += (*len as u64).div_ceil(512);
         }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// BAR2: the AXI4-Lite register block of the reference user design (rtl/qdma_ref/qdma_user.sv), and what the DMA made the design do.
+
+const AX_ID: u64 = 0x000;
+const AX_CFG: u64 = 0x004;
+const AX_SCRATCH: u64 = 0x010;
+const AX_ST_PKTS: u64 = 0x040;
+const AX_ST_QMAX: u64 = 0x044;
+const AX_WR_BURSTS: u64 = 0x050;
+const AX_WR_MAX: u64 = 0x054;
+const AX_WR_OOO: u64 = 0x058;
+const AX_RD_BURSTS: u64 = 0x05c;
+const AX_RD_MAX: u64 = 0x060;
+const AX_RD_OOO: u64 = 0x064;
+const AX_RD_ILV: u64 = 0x068;
+const AX_CLEAR: u64 = 0x07c;
+
+async fn lrd(h: &mut Host, q: &Qd, off: u64) -> Result<u32, String> {
+    let v = h.mem_read(q.lite + off, 4).await?;
+    Ok(u32::from_le_bytes([v[0], v[1], v[2], v[3]]))
+}
+
+/// Six packets on each of two stream queues (10 and 11) behind one doorbell each: the user logic stores them as they come and sends
+/// them back to back, so several C2H packets are in flight in the DMA; every byte and every completion entry is compared.
+async fn st_pipe(h: &mut Host, q: &Qd) -> Result<(), String> {
+    const LENS: [usize; 6] = [1500, 64, 4000, 33, 2500, 700];
+    let h2c_ring = |j: u32| 0x12_0000u64 + 0x1000 * u64::from(j);
+    let c2h_ring = |j: u32| 0x22_0000u64 + 0x1000 * u64::from(j);
+    let cmpt_ring = |j: u32| 0x32_0000u64 + 0x1000 * u64::from(j);
+    let buf = |j: u32, i: u64| 0xb0_0000u64 + 0x10_0000 * u64::from(j) + 0x1000 * i;
+    let src = |j: u32, i: u64| 0x60_0000u64 + 0x10_0000 * u64::from(j) + 0x1000 * i;
+    let lens = |j: u32, i: usize| LENS[(i + 3 * j as usize) % LENS.len()];
+    let mut r = Rec::default();
+    for j in 0..2u32 {
+        let qid = 10 + j;
+        Queue { qid, func: 0, c2h: false, mm: false, ring_idx: 0, ring_base: h2c_ring(j), dsc_sz: 1, wbk: true, wbi_chk: true, ..Default::default() }.enable(&mut r);
+        Queue { qid, func: 0, c2h: true, mm: false, ring_idx: 0, ring_base: c2h_ring(j), dsc_sz: 0, fcrd: false, ..Default::default() }.enable(&mut r);
+        let cc = CmptCfg { qid, func: 0, ring_idx: 0, base: cmpt_ring(j), desc_size: 0, trig: 1, en_int: false, en_stat: false, vec: 5, aggr: false, counter_idx: 0, timer_idx: 0, ovf_chk_dis: false };
+        c2h_st_extras(&mut r, qid, 3, &cc); // 4096 B buffers
+    }
+    q.apply(h, &r).await?;
+    let mut r = Rec::default();
+    for j in 0..2u32 {
+        for i in 0..16u64 {
+            h.host_mem_write(c2h_ring(j) + 8 * i, &buf(j, i).to_le_bytes());
+        }
+        c2h_pidx(&mut r, Q_BASE_PF, 10 + j, 16, false);
+        cmpt_cidx(&mut r, Q_BASE_PF, 10 + j, 0, false, false, 1, 0, 0);
+    }
+    q.apply(h, &r).await?;
+    for j in 0..2u32 {
+        for i in 0..LENS.len() {
+            let len = lens(j, i);
+            h.host_mem_write(src(j, i as u64), &pattern(900 + 10 * u64::from(j) + i as u64, len));
+            let mut d = [0u8; 16];
+            d[0..4].copy_from_slice(&(0x3000 + i as u32).to_le_bytes());
+            d[4..6].copy_from_slice(&(len as u16).to_le_bytes());
+            d[8..16].copy_from_slice(&src(j, i as u64).to_le_bytes());
+            h.host_mem_write(h2c_ring(j) + 16 * i as u64, &d);
+        }
+    }
+    let mut r = Rec::default();
+    for j in 0..2u32 {
+        h2c_pidx(&mut r, Q_BASE_PF, 10 + j, LENS.len() as u32, false);
+    }
+    q.apply(h, &r).await?;
+    let n = LENS.len() as u64;
+    h.wait_until("the last completion entry of both pipe queues", |h| (0..2u32).all(|j| h.host_mem_read(cmpt_ring(j) + 8 * (n - 1), 8)[0] & 2 != 0)).await?;
+    for j in 0..2u32 {
+        for i in 0..LENS.len() {
+            let len = lens(j, i);
+            let ent = u64::from_le_bytes(h.host_mem_read(cmpt_ring(j) + 8 * i as u64, 8).try_into().unwrap());
+            h.check(ent >> 1 & 1 == 1 && ent >> 4 & 0xffff == len as u64, &format!("pipe queue {} packet {i}: completion entry {ent:#x} for {len} bytes", 10 + j));
+            let got = h.host_mem_read(buf(j, i as u64), len);
+            h.check(got == pattern(900 + 10 * u64::from(j) + i as u64, len), &format!("pipe queue {} packet {i}: {len} bytes through the loopback", 10 + j));
+        }
+    }
+    Ok(())
+}
+
+/// The AXI4-Lite register block through BAR2 (identification, scratch words with byte strobes, a burst read, read-only registers, an
+/// unmapped address answered SLVERR -> a Completer Abort completion), then a multi-queue workload and the counters of what the user
+/// logic saw: several write / read bursts open at once, out-of-order write responses, interleaved read data, several packets held in
+/// the stream loopback.
+async fn qdma_axil(h: &mut Host) -> Result<(), String> {
+    let q = Qd::setup(h).await?;
+    let id = lrd(h, &q, AX_ID).await?;
+    h.check(id == 0x0d3a_0001, &format!("AXI4-Lite ID {id:#x}"));
+    let cfg = lrd(h, &q, AX_CFG).await?;
+    let (has_st, has_mm) = (cfg >> 31 & 1 == 1, cfg >> 30 & 1 == 1);
+    h.check(matches!(cfg & 0xffff, 128 | 256 | 512) && cfg >> 16 & 0x3fff == 0, &format!("AXI4-Lite CFG {cfg:#x}"));
+    // scratch words: whole words, then a byte and a halfword through the strobes
+    for k in 0..8u64 {
+        h.mem_write(q.lite + AX_SCRATCH + 4 * k, &(0x1111_1111u32 * (k as u32 + 1)).to_le_bytes()).await?;
+    }
+    h.mem_write(q.lite + AX_SCRATCH + 1, &[0xab]).await?;
+    h.mem_write(q.lite + AX_SCRATCH + 4 * 7 + 2, &[0xcd, 0xef]).await?;
+    let all = h.mem_read(q.lite + AX_SCRATCH, 32).await?;
+    let w = |k: usize| u32::from_le_bytes(all[4 * k..4 * k + 4].try_into().unwrap());
+    h.check(w(0) == 0x1111_ab11 && w(1) == 0x2222_2222 && w(6) == 0x7777_7777 && w(7) == 0xefcd_8888, &format!("scratch words and strobes {all:02x?}"));
+    // read-only registers ignore writes (answered SLVERR, which a posted write cannot report)
+    h.mem_write(q.lite + AX_ID, &0xffff_ffffu32.to_le_bytes()).await?;
+    let id2 = lrd(h, &q, AX_ID).await?;
+    h.check(id2 == 0x0d3a_0001, &format!("ID is read-only: {id2:#x}"));
+    // an unmapped read: SLVERR on the AXI4-Lite read channel -> Completer Abort completion
+    let e = h.mem_read(q.lite + 0x200, 4).await;
+    h.check(matches!(&e, Err(m) if m.contains("completion status 0x4")), &format!("unmapped AXI4-Lite read is a Completer Abort: {e:?}"));
+    // the workload
+    h.mem_write(q.lite + AX_CLEAR, &1u32.to_le_bytes()).await?;
+    for off in [AX_ST_PKTS, AX_WR_BURSTS, AX_RD_BURSTS, AX_WR_MAX, AX_RD_MAX] {
+        let v = lrd(h, &q, off).await?;
+        h.check(v == 0, &format!("counter {off:#x} cleared: {v}"));
+    }
+    qdma_multi_with(h, &q, has_mm, has_st).await?;
+    let mut npk = if has_st { 2u32 } else { 0 };
+    if has_st {
+        st_pipe(h, &q).await?;
+        npk += 12;
+    }
+    let mut c = std::collections::BTreeMap::new();
+    for (n, off) in [("st_pkts", AX_ST_PKTS), ("st_qmax", AX_ST_QMAX), ("wr_bursts", AX_WR_BURSTS), ("wr_max", AX_WR_MAX), ("wr_ooo", AX_WR_OOO), ("rd_bursts", AX_RD_BURSTS), ("rd_max", AX_RD_MAX), ("rd_ooo", AX_RD_OOO), ("rd_ilv", AX_RD_ILV)] {
+        c.insert(n, lrd(h, &q, off).await?);
+    }
+    h.print(&format!("PCIE4: qdma user logic: {c:?}"));
+    if has_st {
+        h.check(c["st_pkts"] == npk, &format!("{npk} packets looped back, counter {}", c["st_pkts"]));
+        h.check(c["st_qmax"] >= 2, &format!("the stream loopback held {} packets at once", c["st_qmax"]));
+    }
+    if has_mm {
+        h.check(c["wr_bursts"] >= 12 && c["rd_bursts"] >= 12, &format!("MM bursts: {} writes, {} reads", c["wr_bursts"], c["rd_bursts"]));
+        h.check(c["wr_max"] >= 2 && c["rd_max"] >= 2, &format!("several bursts open at once: {} writes, {} reads", c["wr_max"], c["rd_max"]));
+        h.check(c["wr_ooo"] >= 1, &format!("write responses out of order: {}", c["wr_ooo"]));
+        h.check(c["rd_ilv"] >= 1, &format!("interleaved read beats: {}", c["rd_ilv"]));
     }
     Ok(())
 }

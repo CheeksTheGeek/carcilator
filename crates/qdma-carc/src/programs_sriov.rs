@@ -86,9 +86,9 @@ pub async fn qdma_sriov(h: &mut Host) -> Result<(), String> {
     enable_msix(h, 1).await?;
     // a function that does not exist answers with an Unsupported Request
     h.cfg_fn = 3;
-    let ur = h.cfg_read(0).await.is_err();
+    let ur = h.cfg_read(0).await;
     h.cfg_fn = 0;
-    h.check(ur, "PF3 is not in this configuration (UR)");
+    h.check(matches!(&ur, Err(m) if m.contains("completion status 1")), &format!("PF3 is not in this configuration: the configuration request is completed Unsupported Request ({ur:?})"));
     // the VFs of PF0: function numbers after the PFs (ARI)
     let vfs = h.sriov_enable(0, 2).await?;
     let nf = u32::from(vfs.first().map_or(0, |v| v.func));

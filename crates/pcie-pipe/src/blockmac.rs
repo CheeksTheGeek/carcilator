@@ -4,12 +4,16 @@
 //! Polling and Configuration at 2.5 GT/s in 8b/10b words (`TxData` / `TxDataK`), then speed-changes through Recovery: every rate change
 //! is a PIPE rate change (TxElecIdle high, `Rate`, PhyStatus, [`TrainNode::rate_ack`]), and at 8.0 GT/s and above the lanes carry
 //! 128b/130b blocks as 32-bit words with `TxStartBlock` / `TxSyncHeader` (and `RxStartBlock` / `RxSyncHeader` back). Equalization phases
-//! 0..3 run as Transmitter Preset / coefficient requests in the TS1 fields (the PIPE LocalFS / LF / GetLocalPresetCoefficients message-bus
-//! flow is not modelled: the coefficients of a preset are the ones of `train::preset_coef`).
+//! 0..3 run as Transmitter Preset / coefficient requests in the TS1 fields. With `BlockMacCfg::mb_eq` (a PHY that "requires dynamic preset coefficient
+//! updates", PIPE 7.1.16) the MAC reads the coefficients of every preset and FS / LF from the PHY with GetLocalPresetCoefficients over the message bus
+//! ([`crate::mbhost`]), writes TxDeemph when its transmitter changes and evaluates the partner's settings with RxEqEval; without it the coefficients
+//! of a preset are the ones of `train::preset_coef` (the shortcut of the first version, kept for the tests that do not model the bus).
 //!
 //! Block mode flow control (Rev 7.1 section 8.27): the MAC deasserts TxDataValid for one strobe after every 16 blocks (2 header bits per
 //! block are 32 bits over 16 blocks, one word of backlog); the PHY does the same with RxDataValid. [`GapChecker`] is rule `PIPE-BLK-01`.
 
+use crate::mbagent::MacBusFaults;
+use crate::mbhost::{EqHost, HostFaults};
 use crate::pipe::*;
 use pcievhost::bus::PinsIn;
 use pcievhost::specphy::enc8::{Decoder as Dec8, Encoder as Enc8, Rx as Dx};
@@ -23,6 +27,8 @@ type Row = [u16; 16];
 enum St {
     ResetAssert,
     ResetWait,
+    /// The presets and FS / LF of every rate are read from the PHY over the message bus (GetLocalPresetCoefficients).
+    Fetch,
     Quiet,
     DetectActive,
     PowerUp,
@@ -40,11 +46,16 @@ pub struct BlockMacCfg {
     pub skip_gap: bool,
     /// Fault: TxStartBlock on the second word of some blocks (`PIPE-BLK-02a`).
     pub bad_start: bool,
+    /// The PHY "requires dynamic preset coefficient updates" (PIPE 7.1.16): the MAC reads its presets / FS / LF, writes TxDeemph and evaluates the
+    /// partner's settings over the message bus; the coefficient tables and the evaluation of `train` are not used.
+    pub mb_eq: bool,
+    pub host_faults: HostFaults,
+    pub bus_faults: MacBusFaults,
 }
 
 impl BlockMacCfg {
     pub fn new(lanes: usize) -> Self {
-        BlockMacCfg { lanes, pclk_mhz: 1000, skip_gap: false, bad_start: false }
+        BlockMacCfg { lanes, pclk_mhz: 1000, skip_gap: false, bad_start: false, mb_eq: false, host_faults: HostFaults::default(), bus_faults: MacBusFaults::default() }
     }
 }
 
@@ -142,11 +153,17 @@ pub struct BlockMac {
     pub tx_words: u64,
     pub rx_words: u64,
     pub log: Vec<String>,
+    /// The message bus flows of each lane (`BlockMacCfg::mb_eq`).
+    pub hosts: Vec<EqHost>,
+    m2p: Vec<u8>,
+    go_hosts: bool,
 }
 
 impl BlockMac {
     pub fn new(cfg: BlockMacCfg, node: TrainNode) -> Self {
         let l = cfg.lanes;
+        let (mb_eq, cfg_hf, cfg_bf) = (cfg.mb_eq, cfg.host_faults.clone(), cfg.bus_faults.clone());
+        let max_rate = node.core.cfg.max_rate;
         let mut node = node;
         node.gate_rate_changes();
         let mut sigs = MacSigs::default();
@@ -179,6 +196,9 @@ impl BlockMac {
             tx_words: 0,
             rx_words: 0,
             log: vec![],
+            hosts: if mb_eq { (0..l).map(|i| { let mut h = EqHost::new(i, max_rate); h.faults = cfg_hf.clone(); h.bus.faults = cfg_bf.clone(); h }).collect() } else { vec![] },
+            m2p: vec![0; l],
+            go_hosts: false,
         }
     }
 
@@ -228,6 +248,13 @@ impl BlockMac {
             }
             St::ResetWait => {
                 if !phy[0].phy_status {
+                    self.go_hosts = true;
+                    self.goto(if self.hosts.is_empty() { St::Quiet } else { St::Fetch });
+                }
+            }
+            St::Fetch => {
+                if self.hosts.iter().all(|h| h.fetch_done()) {
+                    self.hosts[0].install(&mut self.node);
                     self.goto(St::Quiet);
                 }
             }
@@ -312,9 +339,15 @@ impl BlockMac {
             self.gap_chk.clock(valid, self.out[0].idle);
         }
         self.sigs.tx_data_valid = valid;
+        let rate_now = self.rate;
+        let poll = strobe && matches!(self.st, St::Run);
+        for (l, h) in self.hosts.iter_mut().enumerate() {
+            self.m2p[l] = if self.sigs.reset_n { h.step(phy[l].p2m, &mut self.node, rate_now, poll, self.go_hosts) } else { 0 };
+        }
         let mut res = Vec::with_capacity(self.cfg.lanes);
         for l in 0..self.cfg.lanes {
             let mut s = self.sigs;
+            s.m2p = self.m2p[l];
             let w = self.out[l];
             s.tx_data = w.data;
             s.tx_data_k = w.k;

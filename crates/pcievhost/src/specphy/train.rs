@@ -173,6 +173,24 @@ pub fn preset_coef(p: u8) -> Option<Coef> {
     t.get(p as usize).map(|&(pre, cur, post)| Coef { pre, pre2: 0, cur, post })
 }
 
+/// What a PHY says about its transmitter at one rate: the coefficients of presets P0..P10, and FS / LF (PIPE Rev 7.1 LocalFS / LocalLF,
+/// LocalTxPresetCoefficients).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalRate {
+    pub presets: [Coef; 11],
+    pub fs: u8,
+    pub lf: u8,
+}
+
+/// The local transmitter source of an [`Ltssm`]: per rate, the table a PHY reported, or nothing (the tables of this file, [`FS`], [`LF`]).
+/// With `ext_eval` the evaluation of the partner's settings is not [`score`] but the Figure of Merit a PHY reports (the equalization
+/// requester holds its search until [`Ltssm::eval_response`]).
+#[derive(Clone, Debug, Default)]
+pub struct LocalEq {
+    pub rates: [Option<LocalRate>; 6],
+    pub ext_eval: bool,
+}
+
 /// The rules a to d of 4.2.4.1 for a coefficient request against the receiver's own FS / LF.
 pub fn coef_legal(c: Coef, fs: u8, lf: u8) -> bool {
     let a = c.pre <= fs / 4;
@@ -465,6 +483,14 @@ pub struct Ltssm {
     pub flit_neg: bool,
     pub eq_bypass: bool,
     pub no_eq: bool,
+    /// Where the local transmitter's presets, FS / LF and the evaluation of the partner's settings come from (a PIPE PHY behind the message bus,
+    /// `crates/pcie-pipe`); the defaults are the tables of this file.
+    pub local: LocalEq,
+    /// Lane `l`'s pending evaluation request (the accepted setting of the partner's transmitter to be evaluated by the receiver) and its answer.
+    eval_req: Vec<Option<Coef>>,
+    eval_val: Vec<Option<(Coef, i32)>>,
+    /// Count of requests the partner answered with Reject Coefficient Values, per lane (an `InvalidRequest` for a MAC).
+    eval_rej: Vec<u32>,
     /// Presets recorded from the received EQ TS2 (per rate).
     rx_preset: [Option<u8>; 6],
     /// Peer asked us to precode at this rate / we precode at this rate.
@@ -582,6 +608,10 @@ impl Ltssm {
             flit_neg: false,
             eq_bypass: false,
             no_eq: false,
+            local: LocalEq::default(),
+            eval_req: vec![None; l],
+            eval_val: vec![None; l],
+            eval_rej: vec![0; l],
             rx_preset: [None; 6],
             peer_precode_req: [false; 6],
             tx_precode: false,
@@ -1822,6 +1852,56 @@ impl Ltssm {
         rx.iter().any(|r| matches!(r, Some(RxOs::Quiet) | Some(RxOs::Eios)))
     }
 
+    /// Coefficients of preset `p` at `rate` (the PHY's table when one was reported, else [`preset_coef`]).
+    fn pcoef_at(&self, rate: RateIx, p: u8) -> Option<Coef> {
+        match self.local.rates.get(rate as usize).copied().flatten() {
+            Some(r) => r.presets.get(p as usize).copied(),
+            None => preset_coef(p),
+        }
+    }
+
+    fn pcoef(&self, p: u8) -> Option<Coef> {
+        self.pcoef_at(self.rate, p)
+    }
+
+    /// The local FS / LF at the current rate.
+    fn fs(&self) -> u8 {
+        self.local.rates.get(self.rate as usize).copied().flatten().map_or(FS, |r| r.fs)
+    }
+
+    fn lf(&self) -> u8 {
+        self.local.rates.get(self.rate as usize).copied().flatten().map_or(LF, |r| r.lf)
+    }
+
+    /// Lane `l`'s evaluation request of the partner's transmitter setting, if the requester is waiting for an evaluation (`LocalEq::ext_eval`).
+    pub fn eval_request(&self, l: usize) -> Option<Coef> {
+        self.eval_req.get(l).copied().flatten()
+    }
+
+    /// The receiver's answer to [`Ltssm::eval_request`] (a Figure of Merit: higher is better).
+    pub fn eval_response(&mut self, l: usize, c: Coef, fom: i32) {
+        self.eval_val[l] = Some((c, fom));
+        self.eval_req[l] = None;
+    }
+
+    /// Requests lane `l`'s partner answered with Reject Coefficient Values so far.
+    pub fn eval_rejects(&self, l: usize) -> u32 {
+        self.eval_rej.get(l).copied().unwrap_or(0)
+    }
+
+    /// The equalization phase and, per lane, the setting of the local transmitter (what `TxDeemph` must carry) while in Recovery.Equalization.
+    pub fn eq_phase(&self) -> Option<u8> {
+        (self.st == St::Equalization).then_some(self.eq.phase)
+    }
+
+    /// Lane `l`'s current transmitter setting (preset, coefficients).
+    pub fn tx_setting(&mut self, l: usize) -> (u8, Coef) {
+        self.lane_in(l);
+        let o = (self.eq.tx_preset, self.eq.tx_coef);
+        self.lane_in(l);
+        o
+    }
+
     /// Swap Lane `l`'s equalization state in (and, called again, out): between calls `self.eq` is Lane 0's.
     fn lane_in(&mut self, l: usize) {
         if l == 0 {
@@ -1936,7 +2016,7 @@ impl Ltssm {
             None if dsp => self.cfg.dsp_preset[rate],
             None => self.cfg.usp_preset[rate],
         };
-        let tx_coef = preset_coef(preset).unwrap_or(preset_coef(4).unwrap());
+        let tx_coef = self.pcoef(preset).unwrap_or(self.pcoef(4).unwrap());
         self.eq = EqState { phase: if dsp { 1 } else { 0 }, tx_preset: preset, tx_coef, peer_fs: FS, peer_lf: LF, ..Default::default() };
         self.eq_l = vec![self.eq.clone(); self.cfg.lanes];
         self.ext0 = vec![0; self.cfg.lanes];
@@ -1996,14 +2076,14 @@ impl Ltssm {
         if ec <= 1 {
             t.preset = self.eq.tx_preset;
             set(&mut t, cur);
-            t.fs = FS;
-            t.lf = LF;
+            t.fs = self.fs();
+            t.lf = self.lf();
         } else if requester {
             match self.eq.cur {
                 Some(Req::Preset(p)) => {
                     t.use_preset = true;
                     t.preset = p;
-                    set(&mut t, preset_coef(p).unwrap_or_default());
+                    set(&mut t, self.pcoef(p).unwrap_or_default());
                 }
                 Some(Req::Coef(c)) => {
                     t.use_preset = false;
@@ -2020,7 +2100,7 @@ impl Ltssm {
                 Some((Req::Preset(p), ok)) => {
                     t.use_preset = true;
                     t.preset = p;
-                    set(&mut t, if ok { cur } else { preset_coef(p).unwrap_or(cur) });
+                    set(&mut t, if ok { cur } else { self.pcoef(p).unwrap_or(cur) });
                     t.reject = !ok;
                 }
                 Some((Req::Coef(c), ok)) => {
@@ -2072,8 +2152,8 @@ impl Ltssm {
         if self.key_run.1 >= 2 && self.eq.last_key != Some(key) {
             let req = if key.0 { Req::Preset(key.1) } else { Req::Coef(key.2) };
             let coef = match req {
-                Req::Preset(p) => preset_coef(p),
-                Req::Coef(c) => coef_legal(c, FS, LF).then_some(c),
+                Req::Preset(p) => self.pcoef(p),
+                Req::Coef(c) => coef_legal(c, self.fs(), self.lf()).then_some(c),
             };
             let ok = coef.is_some();
             if let Some(c) = coef {
@@ -2172,6 +2252,7 @@ impl Ltssm {
         }
         match resolved {
             Some((true, _)) => {
+                self.eval_rej[self.cur_lane] += 1;
                 self.eq.rejected += 1;
                 self.stats.eq_rejects += u32::from(self.cur_lane == 0);
                 if self.cur_lane == 0 {
@@ -2179,8 +2260,24 @@ impl Ltssm {
                 }
             }
             Some((false, c)) => {
+                let sc = if self.local.ext_eval && !self.eq.finishing {
+                    let l = self.cur_lane;
+                    match self.eval_val[l] {
+                        Some((cc, s)) if cc == c => {
+                            self.eval_val[l] = None;
+                            s
+                        }
+                        _ => {
+                            // the receiver's evaluation is not here yet: hold this request (its reflection stays on the wire)
+                            self.eval_val[l] = None;
+                            self.eval_req[l] = Some(c);
+                            return;
+                        }
+                    }
+                } else {
+                    score(c)
+                };
                 self.eq.accepted += 1;
-                let sc = score(c);
                 if !self.eq.finishing && self.eq.best.is_none_or(|(_, _, b)| sc > b) {
                     self.eq.best = Some((cur, c, sc));
                 }
@@ -2509,7 +2606,7 @@ impl Ltssm {
         if target >= 2 {
             let (p, c) = self.stored[target as usize].unwrap_or_else(|| {
                 let p = self.rx_preset[target as usize].unwrap_or(4);
-                (p, preset_coef(p).unwrap_or_default())
+                (p, self.pcoef_at(target, p).unwrap_or_default())
             });
             self.eq.tx_preset = p;
             self.eq.tx_coef = c;

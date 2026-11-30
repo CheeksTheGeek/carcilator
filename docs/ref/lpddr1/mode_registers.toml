@@ -1,0 +1,480 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD209B and JESD209A-1 for internal use; the specifications themselves are not reproduced.
+# Mode register (MRS, BA1:BA0 = 00), extended mode register (EMRS, BA1:BA0 = 10) and status register 0 (SRR, BA1:BA0 = 01).
+# status: required | optional (the feature is optional in the standard) | reserved (must not be programmed) | defined_here (the standard is silent)
+
+unresolved = [
+  "Figure 7 prints the TCSR table with A4 A3 = 0 0 twice (70 degC and 15 degC). The model uses 10 for 15 degC: it is the only code left and the order 70/45/15/85 follows the printed row order.",
+  "§3.2.2 prints the drive strength bits twice: 'A5-A6' in one paragraph and 'A5-A7' in the other; Figure 7 and §3.2.2.3 use A7:A5 (three bits). The model uses A7:A5.",
+  "§3.2.2.1 says the whole array (default); neither register has a power-up value (§3.1: the registers do not have default values), so the model holds no value until programmed (reads of the register fields before programming are reported).",
+  "Figure 6 prints 'Ai .. A7' must be 0: the address bits above A7 up to the density MSB are RFU and 'a logic 0 should be programmed' (should, not shall): the model reports non-zero RFU bits as MR(reserved).",
+  "Figure 8 defines the register on the rising edge of the DQ bus only (DQ15:0, 'x 16' above bit 15 is reserved). The falling-edge beat and DQ31:16 of x32 devices are not defined: the model returns X there (defined here).",
+  "The thresholds between the SRR refresh-rate codes of Figure 8 are not printed. defined here: the codes follow the TCSR temperature bands (<=15 degC: 00x, <=45: 010, <=70: 011, <=85: 100, above 85: 110).",
+]
+
+[meta]
+source = "JEDEC JESD209B (Feb 2010) §3.2 Figures 6-8, Tables 4; JESD209A-1 (Mar 2009, addendum to JESD209A) §2 Figure 1"
+row_schema = "[[register]]: name, select (BA1:BA0), summary. [[field]]: reg, name, lsb, width, src. [[code]]: reg, field, value, meaning, status, notes, src"
+
+[[register]]
+name = "MR"
+select = "00"
+summary = "burst length A2:A0, burst type A3, CAS latency A6:A4; A7 and the bits up to the density MSB are RFU (0)"
+
+[[register]]
+name = "EMR"
+select = "10"
+summary = "PASR A2:A0, TCSR A4:A3, drive strength A7:A5; the bits up to the density MSB are RFU (0)"
+
+[[register]]
+name = "SRR"
+select = "01"
+summary = "status register read: A[n:0] = 0 selects register 0 (the only one defined)"
+
+[[field]]
+reg = "MR"
+name = "BL"
+lsb = 0
+width = 3
+src = "JESD209B §3.2.1 Figure 6 (p.14)"
+
+[[field]]
+reg = "MR"
+name = "BT"
+lsb = 3
+width = 1
+src = "JESD209B §3.2.1 Figure 6 (p.14)"
+
+[[field]]
+reg = "MR"
+name = "CL"
+lsb = 4
+width = 3
+src = "JESD209B §3.2.1 Figure 6 (p.14)"
+
+[[field]]
+reg = "EMR"
+name = "PASR"
+lsb = 0
+width = 3
+src = "JESD209B §3.2.2 Figure 7 (p.17)"
+
+[[field]]
+reg = "EMR"
+name = "TCSR"
+lsb = 3
+width = 2
+src = "JESD209B §3.2.2 Figure 7 (p.17)"
+
+[[field]]
+reg = "EMR"
+name = "DS"
+lsb = 5
+width = 3
+src = "JESD209B §3.2.2 Figure 7 (p.17); JESD209A-1 §2 Figure 1 (p.2)"
+
+[[code]]
+reg = "MR"
+field = "BL"
+value = 0
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "BL"
+value = 1
+meaning = "2"
+status = "required"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "BL"
+value = 2
+meaning = "4"
+status = "required"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "BL"
+value = 3
+meaning = "8"
+status = "required"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "BL"
+value = 4
+meaning = "16 (optional)"
+status = "optional"
+src = "JESD209B Figure 6 (p.14); §3.2.1.1: some vendors may implement it"
+
+[[code]]
+reg = "MR"
+field = "BL"
+value = 5
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "BL"
+value = 6
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "BL"
+value = 7
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "BT"
+value = 0
+meaning = "sequential"
+status = "required"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "BT"
+value = 1
+meaning = "interleave"
+status = "required"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "CL"
+value = 0
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "CL"
+value = 1
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "CL"
+value = 2
+meaning = "2 (optional)"
+status = "optional"
+src = "JESD209B Figure 6 (p.14); §3.2.1.3"
+
+[[code]]
+reg = "MR"
+field = "CL"
+value = 3
+meaning = "3"
+status = "required"
+src = "JESD209B Figure 6 (p.14); §3.2.1.3 (the latency should be set to 3)"
+
+[[code]]
+reg = "MR"
+field = "CL"
+value = 4
+meaning = "4 (optional)"
+status = "optional"
+src = "JESD209B Figure 6 (p.14); §3.2.1.3; Table 14 (only LPDDR370/400 have a CL = 4 clock)"
+
+[[code]]
+reg = "MR"
+field = "CL"
+value = 5
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "CL"
+value = 6
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "MR"
+field = "CL"
+value = 7
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 6 (p.14)"
+
+[[code]]
+reg = "EMR"
+field = "PASR"
+value = 0
+meaning = "all banks (whole array)"
+status = "required"
+src = "JESD209B Figure 7 (p.17)"
+
+[[code]]
+reg = "EMR"
+field = "PASR"
+value = 1
+meaning = "half array (BA1 = 0)"
+status = "optional"
+src = "JESD209B Figure 7 (p.17); §3.2.2.1"
+
+[[code]]
+reg = "EMR"
+field = "PASR"
+value = 2
+meaning = "quarter array (BA1 = BA0 = 0)"
+status = "optional"
+src = "JESD209B Figure 7 (p.17); §3.2.2.1"
+
+[[code]]
+reg = "EMR"
+field = "PASR"
+value = 3
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 7 (p.17)"
+
+[[code]]
+reg = "EMR"
+field = "PASR"
+value = 4
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 7 (p.17)"
+
+[[code]]
+reg = "EMR"
+field = "PASR"
+value = 5
+meaning = "1/8 array (BA1 = BA0 = row address MSB = 0), optional"
+status = "optional"
+src = "JESD209B Figure 7 (p.17); §3.2.2.1"
+
+[[code]]
+reg = "EMR"
+field = "PASR"
+value = 6
+meaning = "1/16 array (BA1 = BA0 = row address 2 MSB = 0), optional"
+status = "optional"
+src = "JESD209B Figure 7 (p.17); §3.2.2.1"
+
+[[code]]
+reg = "EMR"
+field = "PASR"
+value = 7
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 7 (p.17)"
+
+[[code]]
+reg = "EMR"
+field = "TCSR"
+value = 0
+meaning = "max case temperature 70 degC"
+status = "optional"
+notes = "A4 A3 = 0 0 (printed twice, see unresolved)"
+src = "JESD209B Figure 7 (p.17)"
+
+[[code]]
+reg = "EMR"
+field = "TCSR"
+value = 1
+meaning = "max case temperature 45 degC"
+status = "optional"
+src = "JESD209B Figure 7 (p.17)"
+
+[[code]]
+reg = "EMR"
+field = "TCSR"
+value = 2
+meaning = "max case temperature 15 degC"
+status = "optional"
+notes = "printed A4 A3 = 0 0; the model uses 1 0 (see unresolved)"
+src = "JESD209B Figure 7 (p.17)"
+
+[[code]]
+reg = "EMR"
+field = "TCSR"
+value = 3
+meaning = "max case temperature 85 degC"
+status = "optional"
+src = "JESD209B Figure 7 (p.17)"
+
+[[code]]
+reg = "EMR"
+field = "DS"
+value = 0
+meaning = "full strength driver"
+status = "required"
+notes = "1.2 V I/O (JESD209A-1): reserved for full strength"
+src = "JESD209B Figure 7 (p.17); JESD209A-1 Figure 1 (p.2)"
+
+[[code]]
+reg = "EMR"
+field = "DS"
+value = 1
+meaning = "half strength driver"
+status = "required"
+notes = "1.2 V I/O (JESD209A-1): optional half strength"
+src = "JESD209B Figure 7 (p.17); JESD209A-1 Figure 1 (p.2)"
+
+[[code]]
+reg = "EMR"
+field = "DS"
+value = 2
+meaning = "optional quarter strength driver"
+status = "optional"
+notes = "1.2 V I/O: reserved"
+src = "JESD209B Figure 7 (p.17); JESD209A-1 Figure 1 (p.2)"
+
+[[code]]
+reg = "EMR"
+field = "DS"
+value = 3
+meaning = "optional octant strength driver"
+status = "optional"
+notes = "1.2 V I/O: reserved"
+src = "JESD209B Figure 7 (p.17); JESD209A-1 Figure 1 (p.2)"
+
+[[code]]
+reg = "EMR"
+field = "DS"
+value = 4
+meaning = "three-quarters strength driver"
+status = "optional"
+notes = "note 5: optional for speed bins LPDDR333 and below; 1.2 V I/O: three-quarter strength driver"
+src = "JESD209B Figure 7 (p.17) note 5; JESD209A-1 Figure 1 (p.2)"
+
+[[code]]
+reg = "EMR"
+field = "DS"
+value = 5
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 7 (p.17)"
+
+[[code]]
+reg = "EMR"
+field = "DS"
+value = 6
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 7 (p.17)"
+
+[[code]]
+reg = "EMR"
+field = "DS"
+value = 7
+meaning = "reserved"
+status = "reserved"
+src = "JESD209B Figure 7 (p.17)"
+
+# ---- SRR register 0 (Figure 8, p.19): bits on the rising-edge beat of DQ
+[[srr]]
+field = "manufacturer"
+dq_msb = 3
+dq_lsb = 0
+src = "JESD209B §3.2.3 Figure 8 (p.19)"
+
+[[srr]]
+field = "revision"
+dq_msb = 7
+dq_lsb = 4
+src = "JESD209B §3.2.3 Figure 8 (p.19)"
+
+[[srr]]
+field = "refresh_rate"
+dq_msb = 10
+dq_lsb = 8
+src = "JESD209B §3.2.3 Figure 8 (p.19)"
+
+[[srr]]
+field = "dw"
+dq_msb = 11
+dq_lsb = 11
+src = "JESD209B §3.2.3 Figure 8 (p.19)"
+
+[[srr]]
+field = "device_type"
+dq_msb = 12
+dq_lsb = 12
+src = "JESD209B §3.2.3 Figure 8 (p.19)"
+
+[[srr]]
+field = "density"
+dq_msb = 15
+dq_lsb = 13
+src = "JESD209B §3.2.3 Figure 8 (p.19)"
+
+[[srr_density]]
+code = 0
+mbit = 128
+
+[[srr_density]]
+code = 1
+mbit = 256
+
+[[srr_density]]
+code = 2
+mbit = 512
+
+[[srr_density]]
+code = 3
+mbit = 1024
+
+[[srr_density]]
+code = 4
+mbit = 2048
+
+[[srr_density]]
+code = 7
+mbit = 64
+
+[[srr_refresh]]
+code = 7
+multiplier_x100 = 25
+note = "0.25, high temperature out of range (note 2)"
+
+[[srr_refresh]]
+code = 6
+multiplier_x100 = 25
+note = "0.25"
+
+[[srr_refresh]]
+code = 5
+multiplier_x100 = 50
+note = "0.5"
+
+[[srr_refresh]]
+code = 4
+multiplier_x100 = 100
+note = "1"
+
+[[srr_refresh]]
+code = 3
+multiplier_x100 = 200
+note = "2"
+
+[[srr_refresh]]
+code = 2
+multiplier_x100 = 400
+note = "4"
+
+[[srr_refresh]]
+code = 0
+multiplier_x100 = 400
+note = "4, low temperature out of range (note 3); codes 000 and 001 (DQ8 is x)"

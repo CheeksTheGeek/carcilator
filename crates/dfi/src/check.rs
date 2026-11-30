@@ -17,11 +17,11 @@ use crate::rules::{self, Violation};
 use crate::types::{CmdKind, LinkCfg, McCycle, PhyCycle};
 
 /// Maps the `dfi_cmdaddr` words of one command (one per command clock, `cmd_phases` of them) to its kind.
-pub trait Classifier {
+pub trait Classifier: Send {
     fn classify(&self, mem: MemType, words: &[u32]) -> CmdKind;
 }
 
-impl<F: Fn(MemType, &[u32]) -> CmdKind> Classifier for F {
+impl<F: Fn(MemType, &[u32]) -> CmdKind + Send> Classifier for F {
     fn classify(&self, mem: MemType, words: &[u32]) -> CmdKind {
         self(mem, words)
     }

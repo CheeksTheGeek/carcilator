@@ -5,7 +5,7 @@
 
 pub mod ddr5;
 
-use dfi::{MAXP, McCycle, PhyCycle};
+use dfi::{CmdKind, Classifier, LinkCfg, MAXP, McCycle, MemType, PhyCycle};
 
 /// Everything the MC drives in one DFI clock, with the write data payload (`dfi_wrdata_pN`: two beats of `u16` per data clock).
 #[derive(Clone, Copy, Debug, Default)]
@@ -20,3 +20,22 @@ pub struct DfiOut {
     pub phy: PhyCycle,
     pub rddata: [[u16; 2]; MAXP],
 }
+
+/// What a Carcilator foreign module (`crates/dfi-phy-carc`) needs of a PHY, whatever the memory behind it is.
+pub trait DfiPhyModel {
+    fn mem(&self) -> MemType;
+    /// The link the DFI checker is configured with at the PHY's own outputs (same-clock view, as `step` returns them).
+    fn link(&self) -> LinkCfg;
+    /// The classifier of the memory's command encoding for the generic checker.
+    fn classifier(&self) -> Box<dyn Classifier>;
+    fn step(&mut self, i: &DfiIn) -> DfiOut;
+    /// Raise one PHY initiated update request (`dfi_phyupd_req`) at the next DFI clock.
+    fn request_phyupd(&mut self);
+    /// Device checker violations so far: (rule name, text).
+    fn device_violations(&self) -> Vec<(String, String)>;
+    /// A mode register of the device (to show that a mode register write sent over the DFI arrived).
+    fn mode_register(&self, ma: u8) -> u8;
+}
+
+/// `classify` result type re-exported for the glue.
+pub type Kind = CmdKind;

@@ -47,3 +47,18 @@ last word, so `tphy_wrlat` / `trddata_en` are measured from the clock of CMD2 (C
 `ddr4-dfi` implements DFI 4.0 (single `dfi_freq_ratio`, one `dfi_lp_ack`, `dfi_ctrlupd` / `dfi_phyupd`, leveling interface) with its own registry
 `DFI-*`; the two catalogues do not share rule IDs. The differences that matter to a PHY author are listed in docs/ref/dfi/README.md ("Differences of
 DFI 5.x"). Nothing in `crates/ddr4-dfi` depends on `crates/dfi`.
+
+## Carcilator E2E (DDR5)
+
+`crates/dfi-phy-carc` (not a workspace member; `Cargo.toml` is generated from `Cargo.toml.in` by `tools/dfi/build.sh`) is a CLOCKED foreign module,
+`dfi_phy_carc::DfiPhy`, declared by `rtl/dfi_ref/dfi_phy.sv`: the DFI side of a `dfi-phy` model (`Ddr5Phy`, `DfiPhyModel` trait) as ports, the device model
+at the pins inside, the generic DFI checker on the interface and the device checker at the pins. `rtl/dfi_ref/tb_dfi_ddr5.sv` is the independent SV DFI
+controller (init handshake, MR write over the DFI, write / read traffic with a scoreboard, refresh, low power control and data, controller update, PHY
+update, command and data ratio 1:2); `tools/dfi/run_all.sh <scratch>` is the gate (clean runs on four DDR5 configurations, 16 one-step DFI faults caught by
+exactly their rule set, a bogus fault id that must not fire).
+
+* Registered view: the foreign module is clocked on the DFI clock, so a PHY response computed from the inputs of clock n is on the wire in clock n + 1. The
+  checker is fed what the controller could see: the inputs sampled now and the outputs driven by the previous evaluation. Its link carries `tphy_rdlat` + one
+  DFI clock (defined here: the registered output stage). In the Rust-level runs (`crates/dfi-phy/tests`) the response is in the same clock.
+* `x_phyupd_go` is a test pin (not DFI) that makes the PHY raise one `dfi_phyupd_req`.
+* Gaps: MRR over the DFI (the read data path of a mode register read is not modelled: MRR is classified `Other`); multi-rank; the DFI error interface.

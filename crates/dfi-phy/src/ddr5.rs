@@ -257,3 +257,27 @@ impl Ddr5Phy {
         self.wr_buf.clear();
     }
 }
+
+impl crate::DfiPhyModel for Ddr5Phy {
+    fn mem(&self) -> MemType {
+        MemType::Ddr5 { rcd: false }
+    }
+    fn link(&self) -> LinkCfg {
+        Ddr5Phy::link(self)
+    }
+    fn classifier(&self) -> Box<dyn dfi::Classifier> {
+        Box::new(classify)
+    }
+    fn step(&mut self, i: &DfiIn) -> DfiOut {
+        Ddr5Phy::step(self, i)
+    }
+    fn request_phyupd(&mut self) {
+        self.phyupd_at = Some(self.n);
+    }
+    fn device_violations(&self) -> Vec<(String, String)> {
+        Ddr5Phy::device_violations(self).iter().map(|v| (v.rule.name().to_string(), v.to_string())).collect()
+    }
+    fn mode_register(&self, ma: u8) -> u8 {
+        self.bench.dev.mr.r[ma as usize]
+    }
+}

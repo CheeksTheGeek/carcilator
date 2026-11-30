@@ -151,6 +151,7 @@ pub struct Bench {
     pub rate: u32,
     pub log_cmds: Vec<(u64, usize, &'static str)>,
     edge_now: bool,
+    cke_hi_t: Option<u64>,
 }
 
 pub fn opts() -> Options {
@@ -183,6 +184,7 @@ impl Bench {
             rate: cfg.rate,
             log_cmds: Vec::new(),
             edge_now: false,
+            cke_hi_t: None,
         };
         b.pins.reset_n = Bits::known(0);
         for c in 0..2 {
@@ -338,6 +340,9 @@ impl Bench {
             self.put(setup, c, Pin::Cs, Bits::known(cs as u32), 0);
             self.put(setup, c, Pin::Ca, Bits::known(ca as u32), 0);
             let ck = self.cke_next[c];
+            if c == 0 && ck && self.cke_hi_t.is_none() {
+                self.cke_hi_t = Some(setup);
+            }
             self.put(setup, c, Pin::Cke, Bits::known(ck as u32), 0);
             if self.clk_run {
                 self.put(t, c, Pin::Ck, Bits::known(1), 0);
@@ -404,6 +409,26 @@ impl Bench {
         self.t - (self.cyc - cyc) * self.tck
     }
 
+    /// Time (ps) at which CKE first went high (end of power-up).
+    pub fn cke_high_ps(&self) -> u64 {
+        self.cke_hi_t.expect("power_up first")
+    }
+
+    /// Self refresh entry, CKE low for tSR, CKE high, exit and wait for tXSR.
+    pub fn sr_cycle(&mut self, ch: usize) {
+        self.cmd(ch, &sre());
+        let e = self.lim_ck("tESCKE");
+        self.idle(e);
+        self.set_cke(ch, false);
+        let n = self.lim_ck("tSR") + 4;
+        self.idle(n);
+        self.set_cke(ch, true);
+        self.idle(8);
+        self.cmd(ch, &srx());
+        let x = self.lim_ck("tXSR_base") + self.lim_ck("tRFCab") + 2;
+        self.idle(x);
+    }
+
     pub fn set_cke(&mut self, ch: usize, v: bool) {
         self.cke_next[ch] = v;
     }
@@ -412,7 +437,13 @@ impl Bench {
         self.dev.take_violations()
     }
     pub fn rules(&mut self) -> Vec<Rule> {
-        let mut r: Vec<Rule> = self.dev.take_violations().iter().map(|v| v.rule).collect();
+        let vs = self.dev.take_violations();
+        if std::env::var("LP4_DEBUG").is_ok() {
+            for v in &vs {
+                eprintln!("  {v}");
+            }
+        }
+        let mut r: Vec<Rule> = vs.iter().map(|v| v.rule).collect();
         r.sort();
         r.dedup();
         r
@@ -503,5 +534,64 @@ impl Bench {
     /// The read beats of channel `ch` since `from_t`.
     pub fn read_beats(&self, ch: usize, from_t: u64) -> Vec<(u16, u16, u8)> {
         self.beats.iter().filter(|b| b.1 == ch && b.0 >= from_t).map(|b| (b.2.val as u16, b.2.unk as u16, b.3.val as u8)).collect()
+    }
+}
+
+/// A rule test: `f(false)` is the at-limit (legal) variant and must report nothing; `f(true)` is one clock (or one step) inside the limit
+/// and must report exactly the rules in `exp` (the rule itself plus rules that necessarily fire with it, documented per case).
+pub struct Case {
+    pub rule: Rule,
+    pub name: &'static str,
+    /// The timing.toml rows this case exercises.
+    pub params: &'static [&'static str],
+    pub exp: &'static [Rule],
+    pub f: fn(bool) -> Vec<Rule>,
+}
+
+pub fn case(rule: Rule, name: &'static str, params: &'static [&'static str], exp: &'static [Rule], f: fn(bool) -> Vec<Rule>) -> Case {
+    Case { rule, name, params, exp, f }
+}
+
+/// A device after power-up with MR1/MR2 for the clock band, LPDDR4-3200, 8 Gb per channel, two channels.
+pub fn ready() -> Bench {
+    ready_rate(3200)
+}
+
+pub fn ready_rate(rate: u32) -> Bench {
+    let mut b = Bench::new(rate, 8, 1);
+    b.power_up();
+    b.set_latency(0);
+    b.assert_clean();
+    b
+}
+
+/// The same with both channels of the die.
+pub fn ready2() -> Bench {
+    let mut b = Bench::new(3200, 8, 2);
+    b.power_up();
+    b.set_latency(0);
+    b.set_latency(1);
+    b.assert_clean();
+    b
+}
+
+impl Bench {
+    /// Activate `bank` (row `row`) and return the stamp of the ACT.
+    pub fn open(&mut self, bank: u32, row: u32) -> u64 {
+        self.cmd(0, &act(bank, row))
+    }
+
+    /// Write one BL16 burst of `v` words to the open row at column `col` at stamp `at`, driving the data.
+    pub fn write_at(&mut self, bank: u32, col: u32, at: u64, v: u16) -> u64 {
+        let w = self.cmd_at(0, &wr(bank, col, false, false), at);
+        let data: Vec<(u16, u8)> = (0..16).map(|i| (v.wrapping_add(i), 0)).collect();
+        self.drive_write(0, w, &data, 0);
+        w
+    }
+
+    /// Run on for `extra` DES cycles and return the rules reported so far.
+    pub fn finish(&mut self, extra: u64) -> Vec<Rule> {
+        self.idle(extra);
+        self.rules()
     }
 }

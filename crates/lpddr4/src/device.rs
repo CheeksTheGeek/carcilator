@@ -97,11 +97,13 @@ pub(crate) struct Bank {
     pub wr: Option<Ev>,
     /// RAA counter (RFM).
     pub raa: u32,
+    /// Time up to which tRAS(max) was reported for the open row.
+    pub max_rep_t: i64,
 }
 
 impl Default for Bank {
     fn default() -> Self {
-        Bank { row: None, t_act: NEVER, t_pre: NEVER, pre_all: false, ap_ready: NEVER, ap_busy: false, ref_t: NEVER, pre_ok_rd: NEVER, pre_ok_wr: NEVER, mwr_ready: NEVER, rd: None, wr: None, raa: 0 }
+        Bank { row: None, t_act: NEVER, t_pre: NEVER, pre_all: false, ap_ready: NEVER, ap_busy: false, ref_t: NEVER, pre_ok_rd: NEVER, pre_ok_wr: NEVER, mwr_ready: NEVER, rd: None, wr: None, raa: 0, max_rep_t: NEVER }
     }
 }
 
@@ -753,8 +755,8 @@ impl Device {
         let lim = self.lim(c, "tRAS(max)", lim);
         for b in 0..8 {
             let bk = self.ch[c].banks[b];
-            if bk.row.is_some() && t - bk.t_act > lim && bk.t_act > NEVER / 2 && !self.ch[c].sr {
-                self.ch[c].banks[b].t_act = t - lim + 100_000_000_000; // report once per 100 ms of simulated time
+            if bk.row.is_some() && t - bk.t_act > lim && bk.t_act > NEVER / 2 && !self.ch[c].sr && t - bk.max_rep_t > 100_000_000_000 {
+                self.ch[c].banks[b].max_rep_t = t; // reported once per 100 ms of simulated time
                 self.v(c, Rule::tRAS_max, t, None, Some(b as u32), format!("row open {} ps, maximum {lim} ps", t - bk.t_act));
             }
         }

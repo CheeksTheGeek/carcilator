@@ -405,8 +405,7 @@ impl Device {
                 let tras = self.min_ps(c, "tRAS") + self.derate(c, "tRAS_derate");
                 self.need(c, Rule::tRAS, "tRAS", bk.t_act, tras, t, Some(K::Pre), Some(i as u32), "PRE after ACT");
                 if bk.rd.is_some() {
-                    self.need(c, Rule::tRTP, "tRTP", bk.pre_ok_rd, 0, t, Some(K::Pre), Some(i as u32), "PRE after READ");
-                    if t < bk.pre_ok_rd {
+                    if t < self.lim(c, "tRTP", bk.pre_ok_rd) {
                         self.v(c, Rule::tRTP, t, Some("PRE"), Some(i as u32), format!("PRE {} ps before tRTP after the READ", bk.pre_ok_rd - t));
                     }
                 }

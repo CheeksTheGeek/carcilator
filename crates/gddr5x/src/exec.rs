@@ -371,12 +371,7 @@ impl Device {
             if !self.mr.pll_on() {
                 self.report(Rule::qdr_pll, "data command in QDR mode with the PLL/DLL off (MR1 A7 = 0)".into());
             }
-            let mut idle = false;
-            for pair in 0..2 {
-                if !matches!(self.wck.q_cross[pair], Some(c) if (t as i64 - c as i64) <= self.tck()) {
-                    idle = true;
-                }
-            }
+            let idle = (0..2).any(|pair| self.q_idle(pair, t));
             if idle {
                 self.report(Rule::wck_q_missing, "data command in QDR mode without a quarter-phase WCK crossing (wck01_q / wck23_q) in the last tCK".into());
             }

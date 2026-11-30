@@ -1663,11 +1663,11 @@ group = "data"
 unit = "ps"
 grade = "Q10"
 density = "*"
-max = 25
+max = 12
 src = "defined"
 cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
 rule = "tWCKQ"
-note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 8, smaller than the data valid window of UI / 4 so that a quarter phase outside it is a rule of its own); a simulation-device tolerance"
 
 [[param]]
 name = "tWCKQ"
@@ -1675,11 +1675,11 @@ group = "data"
 unit = "ps"
 grade = "Q11"
 density = "*"
-max = 22
+max = 11
 src = "defined"
 cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
 rule = "tWCKQ"
-note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 8, smaller than the data valid window of UI / 4 so that a quarter phase outside it is a rule of its own); a simulation-device tolerance"
 
 [[param]]
 name = "tWCKQ"
@@ -1687,11 +1687,11 @@ group = "data"
 unit = "ps"
 grade = "Q12"
 density = "*"
-max = 20
+max = 10
 src = "defined"
 cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
 rule = "tWCKQ"
-note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 8, smaller than the data valid window of UI / 4 so that a quarter phase outside it is a rule of its own); a simulation-device tolerance"
 
 [[param]]
 name = "tWCKQ"
@@ -1699,11 +1699,11 @@ group = "data"
 unit = "ps"
 grade = "Q13"
 density = "*"
-max = 19
+max = 9
 src = "defined"
 cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
 rule = "tWCKQ"
-note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 8, smaller than the data valid window of UI / 4 so that a quarter phase outside it is a rule of its own); a simulation-device tolerance"
 
 [[param]]
 name = "tWCKQ"
@@ -1711,11 +1711,11 @@ group = "data"
 unit = "ps"
 grade = "Q14"
 density = "*"
-max = 17
+max = 8
 src = "defined"
 cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
 rule = "tWCKQ"
-note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 4); a simulation-device tolerance"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 8, smaller than the data valid window of UI / 4 so that a quarter phase outside it is a rule of its own); a simulation-device tolerance"
 
 [[param]]
 name = "tDIPW"

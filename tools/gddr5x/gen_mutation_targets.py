@@ -14,7 +14,7 @@ root = sys.argv[1] if len(sys.argv) > 1 else '.'
 PROTOCOL = {
     'x_pin', 'init_cmd', 'cfg_strap', 'mr_unset', 'mr_reserved', 'state_act_open', 'state_rw_closed', 'state_ref_open', 'state_mrs_busy',
     'state_pd_busy', 'cke_cmd', 'adt_cmd', 'dm_cycle', 'refpb_cycle', 'cmd_reserved', 'addr_range', 'train_nobank', 'train_lp3', 'train_seq',
-    'wck2ck_untrained',
+    'wck2ck_untrained', 'qdr_pll', 'qdr_rdqs', 'preamble_ddr', 'dm_reserved', 'wck_q_missing', 'ldff_incomplete', 'ldff_rdtr_count', 'wrtr_rdtr_count',
 }
 idents = re.findall(r'^\s+(\w+) => \("([^"]+)"', open(f'{root}/crates/gddr5x/src/rules.rs').read(), re.M)
 out = ['# label|sense|GDDR5X_MUTATE spec without the delta']
@@ -23,5 +23,6 @@ for ident, _ in idents:
         continue
     out.append(f'{ident}|min|rule:{ident}')
     out.append(f'{ident}.ps|min|ps:{ident}')
+out += ['fifo_mod|min|lit:fifo_mod']
 open(f'{root}/tools/gddr5x/mutation-targets.txt', 'w').write('\n'.join(out) + '\n')
 print(len(out) - 1, 'targets')

@@ -16,13 +16,13 @@ declare -A BIN
 while read -r path; do
   n=$(basename "$path"); n=${n%%-*}; BIN[$n]=$path
 done < <(taskset -c "${CORES%% *}" cargo test -j2 -p gddr5x --release --features mutation --no-run 2>&1 | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
-[ -n "${BIN[chk]:-}" ] && [ -n "${BIN[scenario]:-}" ] && [ -n "${BIN[clamshell]:-}" ] || { echo "no test binaries"; exit 1; }
+[ -n "${BIN[chk]:-}" ] && [ -n "${BIN[qdr]:-}" ] && [ -n "${BIN[scenario]:-}" ] && [ -n "${BIN[clamshell]:-}" ] || { echo "no test binaries"; exit 1; }
 
 one() {
   local core=$1 label=$2 spec=$3 delta=$4
   local full="$spec:$delta" mark="$OUT.mark.$core" killed="" b out
   rm -f "$mark"
-  for b in chk scenario clamshell; do
+  for b in chk qdr scenario clamshell; do
     out=$(GDDR5X_MUTATE="$full" GDDR5X_MUTATE_MARK="$mark" timeout 900 taskset -c "$core" "${BIN[$b]}" --test-threads=2 2>&1)
     if grep -q '\.\.\. FAILED' <<<"$out"; then killed="$b"; break; fi
   done

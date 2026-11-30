@@ -311,11 +311,11 @@ pub static PARAMS: &[Param] = &[
         Entry { grade: 4, dens: -1, min: Some(35), max: None, max_expr: None },
     ] },
     Param { name: "tWCKQ", unit: "ps", src: Src::Defined, rule: "tWCKQ", cite: "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)", entries: &[
-        Entry { grade: 0, dens: -1, min: None, max: Some(25), max_expr: None },
-        Entry { grade: 1, dens: -1, min: None, max: Some(22), max_expr: None },
-        Entry { grade: 2, dens: -1, min: None, max: Some(20), max_expr: None },
-        Entry { grade: 3, dens: -1, min: None, max: Some(19), max_expr: None },
-        Entry { grade: 4, dens: -1, min: None, max: Some(17), max_expr: None },
+        Entry { grade: 0, dens: -1, min: None, max: Some(12), max_expr: None },
+        Entry { grade: 1, dens: -1, min: None, max: Some(11), max_expr: None },
+        Entry { grade: 2, dens: -1, min: None, max: Some(10), max_expr: None },
+        Entry { grade: 3, dens: -1, min: None, max: Some(9), max_expr: None },
+        Entry { grade: 4, dens: -1, min: None, max: Some(8), max_expr: None },
     ] },
     Param { name: "tDIPW", unit: "ps", src: Src::Defined, rule: "info", cite: "JESD232A.01 8.8 Table 54 row tDIPW (p.126) (design target, note 30)", entries: &[
         Entry { grade: -1, dens: -1, min: None, max: None, max_expr: None },

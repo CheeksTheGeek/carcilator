@@ -236,6 +236,11 @@ impl Device {
         self.finish_dm_wait();
     }
 
+    /// The quarter-phase WCK of `pair` has not crossed during the last tCK (it is not toggling).
+    pub(crate) fn q_idle(&self, pair: usize, now: u64) -> bool {
+        !matches!(self.wck.q_cross[pair], Some(c) if now as i64 - c as i64 <= self.tck())
+    }
+
     /// A crossing of the quarter-phase WCK (QDR mode only; ignored in DDR mode): the UI boundaries WCK_t + 1/4 and WCK_c + 1/4 of the cycle.
     fn crossing_q(&mut self, pair: usize, q_rising: bool, p: &PinsIn) {
         let c = self.t;
@@ -391,7 +396,8 @@ impl Device {
                     }
                 }
             }
-            if missed {
+            // a missing crossing in QDR mode with the quarter-phase WCK idle is `wck_q_missing` (reported at the command), not an X on the pins
+            if missed && !(self.qdr() && self.q_idle(pair, c)) {
                 x_rep = true;
             }
             self.eng.writes[wi].got[pair] = (k + 1) as u8;

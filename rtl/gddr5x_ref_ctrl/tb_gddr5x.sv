@@ -9,7 +9,10 @@
 //  * Traffic: closed-page random ACT / WRITE / READ (also with auto precharge) / PRECHARGE to every bank with random rows and columns, REFRESH every
 //    tREFI; every read is compared beat by beat (`!==`) with a scoreboard, the EDC of every write and read burst with the CRC-8 computed here (clause 7.12).
 //  * Directed scenarios (run when neg == 0 or neg >= 9), every one issued exactly AT the limit of the rules it exercises.
-//  * Modes (run time plusargs, one built model serves all): +DBI=1 (read and write DBI), +ABI=0 (address bus inversion off), +BG=1 (bank groups), +RDQS=1.
+//  * Modes (run time plusargs, one built model serves all): +DBI=1 (read and write DBI), +ABI=0 (address bus inversion off), +BG=1 (bank groups), +RDQS=1,
+//    +QDR=1 (QDR operating mode: MR8 A9 = 1 with the PLL/DLL on, the quarter-phase WCK wck_q = WCK delayed by tCK / 8 and BL16 data at tCK / 8 per UI; every
+//    burst, EDC, masks and training is checked in that mode), +PRE=1 (DQ read preamble, QDR only), control runs +MRQDR=<0|1> (the mode register bit MR8 A9 differs
+//    from what the testbench drives).
 //  * neg (+NEG=<n> at run time): one deliberate one-clock violation of exactly one rule; the numbering is in tools/gddr5x/run_all.sh (NEG_RULES).
 // Prints `GDDR5X: PASS (...)` or `GDDR5X: FAIL (...)`; the device prints `GDDR5X VIOLATIONS: <n>`.
 `timescale 1ps/1ps
@@ -29,6 +32,12 @@ module tb;
   int n_dbi_inv = 0, n_abi_inv = 0;
   int ntxn;
   int dbim = 0, abim = 1, bgm = 0, hibm = 0;
+  // operating mode: qdr = what the testbench drives (the data unit interval, the quarter-phase WCK), mrqdr = MR8 A9 as programmed; preen = DQ read preamble (MR7 A5)
+  int qdr = 0, mrqdr = 0, preen = 0;
+  int SL = P_TCK_PS / 4; // length of one data slot in ps: tCK / 4 (DDR) or tCK / 8 (QDR), the unit interval of the DQ / DBI_n pins
+  int SPC = 4;           // data slots per clock
+  int NB = 8;            // beats per burst: 8 (DDR), 16 (QDR)
+  int ESTEP = 1;         // slots per EDC bit (the EDC runs at the DDR rate in both modes)
   function automatic void parse_args();
     int v;
     if ($value$plusargs("NEG=%d", v)) neg = v; else neg = NEG;
@@ -38,6 +47,15 @@ module tb;
     if ($value$plusargs("BG=%d", v)) bgm = v;
     if ($value$plusargs("HIB=%d", v)) hibm = v;
     if ($value$plusargs("TRACE=%d", v)) trace = v;
+    if ($value$plusargs("QDR=%d", v)) qdr = v;
+    mrqdr = qdr;
+    if ($value$plusargs("MRQDR=%d", v)) mrqdr = v;
+    if ($value$plusargs("PRE=%d", v)) preen = v;
+    if (neg == 36) qdelay = TCK / 8 + P_TWCKQ_PS + 1;   // one picosecond beyond the tolerance tWCKQ of the quarter phase
+    SL = qdr != 0 ? TCK / 8 : TCK / 4;
+    SPC = qdr != 0 ? 8 : 4;
+    NB = qdr != 0 ? 16 : 8;
+    ESTEP = qdr != 0 ? 2 : 1;
     // control runs: the strap / MF pin / mode register the device sees differs from what the testbench drives and checks (the run must NOT pass cleanly)
     strap_lvl = (P_X16 == 0);
     mf_pin = P_MF[0];
@@ -56,7 +74,7 @@ module tb;
   endfunction
   localparam int TCK = P_TCK_PS;
   localparam int UI = TCK / 4;
-  localparam int RING = 2048;
+  localparam int RING = 4096;
   localparam [31:0] LM = (P_X16 == 0) ? 32'hFFFFFFFF : ((P_MF == 0) ? 32'h00FF00FF : 32'hFF00FF00);
   localparam [3:0] EM = (P_X16 == 0) ? 4'b1111 : ((P_MF == 0) ? 4'b0101 : 4'b1010);
   localparam int PDL0 = (P_X16 != 0 && P_MF != 0) ? 1 : 0;   // the phase detector lane of WCK01 (EDC0 / EDC1), WCK23 is PDL0 + 2
@@ -69,6 +87,9 @@ module tb;
   logic [9:0] ad = 10'h3FF;
   logic abi_n = 1;
   logic wck = 0;
+  logic wckq = 0;          // the quarter-phase WCK of the QDR mode (simulation pins wck01_q / wck23_q): WCK delayed by tCK / 8
+  logic qstop = 0;         // neg 39: the quarter phase stops toggling
+  int qdelay = TCK / 8;    // neg 36 moves it beyond the tolerance tWCKQ
   logic wck_on = 0;
   int wadj = 0;
   logic strap_en = 1;
@@ -96,7 +117,7 @@ module tb;
   endgenerate
 
   gddr5x_comp #(.FAST_INIT_PS(FAST_INIT)) dut (
-    .CK_t(ck_t), .CK_c(ck_c), .WCK01_t(wck_t), .WCK01_c(wck_c), .WCK23_t(wck_t), .WCK23_c(wck_c), .WCK01_q(1'b0), .WCK23_q(1'b0), .CKE_n(cke_n), .RAS_n(ras_n),
+    .CK_t(ck_t), .CK_c(ck_c), .WCK01_t(wck_t), .WCK01_c(wck_c), .WCK23_t(wck_t), .WCK23_c(wck_c), .WCK01_q(wckq), .WCK23_q(wckq), .CKE_n(cke_n), .RAS_n(ras_n),
     .CAS_n(cas_n), .WE_n(we_n), .A(ad), .ABI_n(abi_n), .RESET_n(reset_n), .MF(mf_pin), .DQ(dq), .DBI_n(dbi), .EDC(edc));
 
   // CK rises at 2 UI mod 4 UI (the testbench starts a cycle UI before the rise)
@@ -126,7 +147,13 @@ module tb;
     end
   end
 
-  // ---------------------------------------------------------------------------------------------------- UI grid data rings
+  // the quarter phase follows every WCK_t edge after tCK / 8 (a quarter of the WCK period); in DDR mode the device ignores it
+  initial forever begin
+    @(wck);
+    #(qdelay);
+    if (!qstop) wckq = wck;
+  end
+  // ---------------------------------------------------------------------------------------------------- data slot rings
   logic [31:0] wr_d [0:RING-1];
   logic [3:0]  wr_b [0:RING-1];
   logic        wr_v [0:RING-1];
@@ -136,10 +163,12 @@ module tb;
   initial for (int i = 0; i < RING; i++) wr_v[i] = 0;
   longint nowu;
   initial begin
-    #(UI / 2);
+    // the slot length SL is set by parse_args at time 0: the first sample instant is SL / 2
+    #1;
+    #(SL / 2 - 1);
     forever begin
-      // at k UI + UI/2: sample crossing slot k, drive crossing slot k + 1
-      nowu = $time / UI;
+      // at k SL + SL/2: sample crossing slot k, drive crossing slot k + 1 (a slot is one data unit interval: tCK / 4 in DDR mode, tCK / 8 in QDR mode)
+      nowu = $time / SL;
       rd_d[nowu % RING] = dq;
       rd_b[nowu % RING] = dbi;
       rd_e[nowu % RING] = edc;
@@ -147,7 +176,7 @@ module tb;
       oe <= wr_v[(nowu + 1) % RING];
       dqv <= wr_d[(nowu + 1) % RING];
       dbiv <= wr_b[(nowu + 1) % RING];
-      #(UI);
+      #(SL);
     end
   end
 
@@ -163,22 +192,31 @@ module tb;
     end
     return r;
   endfunction
-  // CRC of byte lane `lane` of a burst on the wire: w[k] = the 32 DQ at UI k, b[k] = the four DBI_n at UI k
-  function automatic [7:0] lane_crc(input [255:0] w, input [31:0] b, input int lane);
+  // CRC of byte lane `lane` of a burst on the wire: w[k] = the 32 DQ at UI k, b[k] = the four DBI_n at UI k (8 UI in DDR mode, 16 in QDR mode).
+  // QDR mode (3.8 Figure 12): step 1 XORs the first eight UI of every pin (DQ0..DQ7, DBI_n = pin 8) with the UI 8 + (k + 6) mod 8 of its partner pin
+  // (DQ0 - DBI, DQ1 - DQ4, DQ2 - DQ5, DQ3 - DQ6, DQ4 - DQ0, DQ5 - DQ1, DQ6 - DQ2, DQ7 - DQ3, DBI - DQ7); step 2 is the CRC-8 of the 72 bits.
+  function automatic [7:0] lane_crc(input [511:0] w, input [63:0] b, input int lane);
     logic [71:0] d;
+    logic x [0:8][0:15];
+    int part [0:8];
+    part = '{8, 4, 5, 6, 0, 1, 2, 3, 7};
     d = 0;
-    for (int u = 0; u < 8; u++) begin
-      for (int p = 0; p < 8; p++) d[8 * p + u] = w[32 * u + 8 * lane + p];
-      d[64 + u] = b[4 * u + lane];
+    for (int u = 0; u < NB; u++) begin
+      for (int p = 0; p < 8; p++) x[p][u] = w[32 * u + 8 * lane + p];
+      x[8][u] = b[4 * u + lane];
     end
+    for (int p = 0; p < 9; p++)
+      for (int k = 0; k < 8; k++)
+        d[8 * p + k] = (qdr != 0) ? (x[p][k] ^ x[part[p]][8 + ((k + 6) % 8)]) : x[p][k];
     return crc72(d);
   endfunction
   // wire encoding of a logical burst: DBI per byte (clause 7.9: invert when more than four zeros)
-  task automatic encode(input [255:0] logical, input bit dbi_on, output [255:0] wire_d, output [31:0] wire_b);
+  task automatic encode(input [511:0] logical, input bit dbi_on, output [511:0] wire_d, output [63:0] wire_b);
     logic [7:0] by;
     int z;
     wire_b = '1;
-    for (int u = 0; u < 8; u++) begin
+    wire_d = 0;
+    for (int u = 0; u < NB; u++) begin
       for (int l = 0; l < 4; l++) begin
         by = logical[32 * u + 8 * l +: 8];
         z = 0;
@@ -192,11 +230,11 @@ module tb;
       end
     end
   endtask
-  function automatic [255:0] decode(input [255:0] w, input [31:0] b, input bit dbi_on);
-    logic [255:0] r;
+  function automatic [511:0] decode(input [511:0] w, input [63:0] b, input bit dbi_on);
+    logic [511:0] r;
     r = w;
     if (dbi_on)
-      for (int u = 0; u < 8; u++)
+      for (int u = 0; u < NB; u++)
         for (int l = 0; l < 4; l++)
           if (b[4 * u + l] === 1'b0) r[32 * u + 8 * l +: 8] = ~w[32 * u + 8 * l +: 8];
     return r;
@@ -250,9 +288,9 @@ module tb;
   task automatic wait_to(input int target);
     while (cycn < target) nop1();
   endtask
-  // CK_t rising slot (in UI) of the command issued by the next cyc
+  // CK_t rising slot (in data slots, SL each) of the command issued by the next cyc; the CK edge is on a multiple of UI = tCK / 4, a multiple of SL
   function automatic longint next_rise_ui();
-    return ($time / UI) + 1;
+    return ((($time / UI) + 1) * UI) / SL;
   endfunction
   task automatic mrs1(input int mr, input int op);
     cyc(0, 0, 0, 0, mkf(mr, op[8], op[9], op[10], op[11], 0), sh(op[7:0]));
@@ -312,7 +350,7 @@ module tb;
   endtask
 
   // ------------------------------------------------------------------------------------------------------ scoreboard
-  logic [255:0] sb [0:255];
+  logic [511:0] sb [0:255];
   logic         sb_v [0:255];
   initial for (int i = 0; i < 256; i++) sb_v[i] = 0;
   int n_rd = 0, n_wr = 0, n_ref = 0, n_mism = 0, n_edc_bad = 0, n_edc_chk = 0, n_sched_err = 0, n_ap = 0, n_train_fail = 0, n_misc = 0;
@@ -325,9 +363,10 @@ module tb;
     y = y ^ (y << 5);
     return y;
   endfunction
-  function automatic [255:0] rnd256();
-    logic [255:0] r;
-    for (int i = 0; i < 8; i++) begin
+  function automatic [511:0] rnd256();
+    logic [511:0] r;
+    r = 0;
+    for (int i = 0; i < NB; i++) begin
       rng = nxt(rng);
       r[32 * i +: 32] = rng;
     end
@@ -337,47 +376,66 @@ module tb;
     return dbim != 0;
   endfunction
 
-  task automatic sched_write(input longint slot0, input [255:0] w, input [31:0] b);
-    for (int k = 0; k < 8; k++) begin
+  task automatic sched_write(input longint slot0, input [511:0] w, input [63:0] b);
+    for (int k = 0; k < NB; k++) begin
       wr_d[(slot0 + k) % RING] = w[32 * k +: 32];
       wr_b[(slot0 + k) % RING] = b[4 * k +: 4];
       wr_v[(slot0 + k) % RING] = 1;
     end
   endtask
   // EDC of a burst from slot e0: expected CRC of the lanes of the wire burst w / b
-  task automatic check_edc(input longint e0, input [255:0] w, input [31:0] b);
+  task automatic check_edc(input longint e0, input [511:0] w, input [63:0] b);
     logic [7:0] c;
     for (int l = 0; l < 4; l++) begin
       if (EM[l]) begin
         c = lane_crc(w, b, l);
         for (int k = 0; k < 8; k++) begin
           n_edc_chk++;
-          if (rd_e[(e0 + k) % RING][l] !== c[k]) begin
+          if (rd_e[(e0 + k * ESTEP) % RING][l] !== c[k]) begin
             n_edc_bad++;
-            if (n_edc_bad < 6) $display("GDDR5X: edc mismatch sc %0d slot %0d lane %0d bit %0d got %b exp %b", sc_id, e0, l, k, rd_e[(e0 + k) % RING][l], c[k]);
+            if (n_edc_bad < 6) $display("GDDR5X: edc mismatch sc %0d slot %0d lane %0d bit %0d got %b exp %b", sc_id, e0, l, k, rd_e[(e0 + k * ESTEP) % RING][l], c[k]);
           end
         end
       end
     end
   endtask
-  // read data beat by beat against the expected logical burst, then its EDC
-  task automatic chk_rd(input longint slot, input [255:0] exp);
-    logic [255:0] w, got;
-    logic [31:0] b;
-    longint s0;
-    s0 = slot + P_CL * 4;
+  logic chk_pre = 0;
+  // DQ read preamble (7.9.1, Figure 91): 8 UI before the burst, DQ7 / DQ5 / DQ3 / DQ1 / DBI_n carry 0 1 0 1 0 1 0 1, DQ6 / DQ4 / DQ2 / DQ0 carry 1 0 1 0 1 0 1 0
+  task automatic check_preamble(input longint s0);
+    logic [31:0] ex;
     for (int k = 0; k < 8; k++) begin
+      ex = (k % 2 == 1) ? 32'hAAAAAAAA : 32'h55555555;
+      if ((rd_d[(s0 - 8 + k) % RING] & LM) !== (ex & LM)) begin
+        n_mism++;
+        if (n_mism < 6) $display("GDDR5X: preamble mismatch sc %0d UI %0d got %h exp %h", sc_id, k, rd_d[(s0 - 8 + k) % RING], ex);
+      end
+      if (dbi_on_w() && (rd_b[(s0 - 8 + k) % RING] & EM) !== (((k % 2 == 1) ? 4'hF : 4'h0) & EM)) begin
+        n_mism++;
+        if (n_mism < 6) $display("GDDR5X: preamble DBI mismatch sc %0d UI %0d got %h", sc_id, k, rd_b[(s0 - 8 + k) % RING]);
+      end
+    end
+  endtask
+  // read data beat by beat against the expected logical burst, then its EDC
+  task automatic chk_rd(input longint slot, input [511:0] exp);
+    logic [511:0] w, got;
+    logic [63:0] b;
+    longint s0;
+    s0 = slot + P_CL * SPC;
+    w = 0;
+    b = '1;
+    for (int k = 0; k < NB; k++) begin
       w[32 * k +: 32] = rd_d[(s0 + k) % RING];
       b[4 * k +: 4] = dbi_on_w() ? rd_b[(s0 + k) % RING] : 4'hF;
     end
     got = decode(w, b, dbi_on_w());
-    for (int k = 0; k < 8; k++) begin
+    for (int k = 0; k < NB; k++) begin
       if ((got[32 * k +: 32] & LM) !== (exp[32 * k +: 32] & LM)) begin
         n_mism++;
         if (n_mism < 6) $display("GDDR5X: read mismatch sc %0d slot %0d beat %0d got %h exp %h wire %h", sc_id, slot, k, got[32 * k +: 32], exp[32 * k +: 32], w[32 * k +: 32]);
       end
     end
-    check_edc(slot + (P_CL + P_CRCRL) * 4, w, b);
+    check_edc(slot + (P_CL + P_CRCRL) * SPC, w, b);
+    if (qdr != 0 && preen != 0 && chk_pre) check_preamble(s0);
   endtask
 
   // --------------------------------------------------------------------------------------------------- random closed-page traffic
@@ -389,8 +447,8 @@ module tb;
   task automatic txn();
     int bank, row, col, idx, c_act, c_cmd, t, d4;
     logic is_wr, use_ap;
-    logic [255:0] da, ww;
-    logic [31:0] wb;
+    logic [511:0] da, ww;
+    logic [63:0] wb;
     longint slot;
     ti++;
     rng = nxt(rng);
@@ -421,12 +479,12 @@ module tb;
       c_cmd = cycn;
       slot = next_rise_ui();
       wrc(bank, col, use_ap, 0);
-      sched_write(slot + P_WL * 4, ww, wb);
+      sched_write(slot + P_WL * SPC, ww, wb);
       sb[idx] = da; sb_v[idx] = 1;
       n_wr++;
       if (use_ap) n_ap++;
       wait_to(c_cmd + P_WL + P_CRCWL + 3);
-      check_edc(slot + (P_WL + P_CRCWL) * 4, ww, wb);
+      check_edc(slot + (P_WL + P_CRCWL) * SPC, ww, wb);
       t = c_cmd + P_WL + 2 + (P_WR > P_TWR ? P_WR : P_TWR) - dv(5);
       if (neg != 5 && c_act + P_TRAS > t) t = c_act + P_TRAS;
       wait_to(t);
@@ -441,7 +499,9 @@ module tb;
         t = c_cmd + P_RTP() - 1;
       end else begin
         wait_to(c_cmd + P_CL + P_CRCRL + 4);
+        chk_pre = 1;
         chk_rd(slot, sb[idx]);
+        chk_pre = 0;
         t = c_cmd + P_RTP();
         if (c_act + P_TRAS - dv(3) > t) t = c_act + P_TRAS - dv(3);
       end
@@ -501,14 +561,23 @@ module tb;
     nop(P_TRP);
   endtask
 
+  // MR1: ABI / RDBI / WDBI as programmed, the PLL/DLL on (A7) whenever the QDR operating mode is selected or driven (clause 3.3: mandatory in QDR mode);
+  // neg 37 leaves the PLL/DLL off in QDR mode
+  function automatic int mr1v();
+    return ((mrabi != 0) ? 0 : 'h400) | ((mrdbi != 0) ? 0 : 'h300) | (((qdr != 0 || mrqdr != 0) && neg != 37) ? 'h80 : 0);
+  endfunction
+  // MR8: the latency MSBs and the operating mode A9 as programmed (mrqdr)
+  function automatic int mr8v();
+    return P_MR8 | (mrqdr != 0 ? 'h200 : 0);
+  endfunction
   task automatic program_basic();
-    mrs(1, ((mrabi != 0) ? 0 : 'h400) | ((mrdbi != 0) ? 0 : 'h300));
-    mrs(8, P_MR8);
+    mrs(1, mr1v());
+    mrs(8, mr8v());
     mrs(0, P_MR0);
     mrs(3, bgm != 0 ? 'h800 : 0);
     mrs(4, P_MR4);
     mrs(5, 0);
-    mrs(7, 0);
+    mrs(7, preen != 0 ? 'h20 : 0);
   endtask
 
   // ------------------------------------------------------------------------------------------------------------ WCK2CK training
@@ -518,7 +587,7 @@ module tb;
     longint s;
     logic a, b;
     nop(3);
-    s = ($time / UI) - 5;
+    s = (($time / UI) - 5) * ESTEP;
     a = rd_e[s % RING][PDL0];
     b = rd_e[s % RING][PDL0 + 2];
     p0 = (a === 1'b1) ? 1 : (a === 1'b0) ? 0 : -1;
@@ -553,9 +622,12 @@ module tb;
   task automatic bring_up();
     power_up();
     mr3v = (bgm != 0) ? 'h800 : 0;
+    if (neg == 41) preen = 1;
     program_basic();
     wck_on = 1;
     nop(8);
+    // PLL/DLL on (QDR mode): the lock time tLK passes before WCK2CK training can end
+    if (qdr != 0 || mrqdr != 0) nop(P_TLK);
     if (neg != 8) train_wck();
     for (int i = 0; i < 2; i++) begin
       refab();
@@ -578,9 +650,9 @@ module tb;
   int pk_n = 0;
   int pk_kind [0:NPK-1];
   longint pk_slot [0:NPK-1];
-  logic [255:0] pk_w [0:NPK-1];
-  logic [31:0] pk_b [0:NPK-1];
-  task automatic pk_add(input int kind, input longint slot, input [255:0] w, input [31:0] b);
+  logic [511:0] pk_w [0:NPK-1];
+  logic [63:0] pk_b [0:NPK-1];
+  task automatic pk_add(input int kind, input longint slot, input [511:0] w, input [63:0] b);
     if (pk_n >= NPK) begin
       n_sched_err++;
       $display("GDDR5X: FAIL tb: too many deferred checks");
@@ -593,7 +665,7 @@ module tb;
     if (pk_n > 0) nop(P_CL + P_CRCRL + 6);
     for (int i = 0; i < pk_n; i++) begin
       if (pk_kind[i] == 1) chk_rd(pk_slot[i], pk_w[i]);
-      else check_edc(pk_slot[i] + (P_WL + P_CRCWL) * 4, pk_w[i], pk_b[i]);
+      else check_edc(pk_slot[i] + (P_WL + P_CRCWL) * SPC, pk_w[i], pk_b[i]);
     end
     pk_n = 0;
   endtask
@@ -630,8 +702,8 @@ module tb;
   // WRITE of a fresh burst to (bank, col) of the open row; kind 0 plain, 1 WSM (two mask cycles m[0..3] = first / second half of cycle 0, 1), 2 WDM (m[0], m[1])
   task automatic s_wr(input int bank, input int col, input bit ap, input int kind, input [7:0] m0f, input [7:0] m0s, input [7:0] m1f, input [7:0] m1s);
     int idx, c;
-    logic [255:0] da, ww, ea;
-    logic [31:0] wb;
+    logic [511:0] da, ww, ea;
+    logic [63:0] wb;
     bit [7:0] mf [0:1][0:1];
     bit inh [0:7][0:3];
     longint slot;
@@ -644,7 +716,7 @@ module tb;
     encode(da, dbi_on_w(), ww, wb);
     slot = next_rise_ui();
     c = cycn;
-    sched_write(slot + P_WL * 4, ww, wb);
+    sched_write(slot + P_WL * SPC, ww, wb);
     wrc(bank, col, ap, kind);
     if (kind == 1) begin
       cyc(0, 1, 1, 1, mpin(m0f), mpin(m0s));
@@ -693,7 +765,7 @@ module tb;
     rdc(bank, col, ap);
     if (ap) n_ap++;
     n_rd++;
-    pk_add(1, slot, sb[idx], 32'h0);
+    pk_add(1, slot, sb[idx], 64'h0);
   endtask
   // idle gap after a scenario: everything precharged and settled, deferred checks run, REFRESH when due
   task automatic quiet();
@@ -815,6 +887,97 @@ module tb;
     flush_pk();
   endtask
 
+  // QDR write masks (7.8 Tables 24 - 26). A mask of 16 bits (one per burst position) is sent as eight bits on each address half: CK_t pins A10, A9, BA0, BA3 =
+  // positions 0..3 and BA2, BA1, A11, A8 = positions 8..11, CK_c pins A0..A3 = positions 4..7 and A4..A7 = positions 12..15; A12 (CK_t) = LDM and A13 (CK_c) = UDM
+  // of the first mask cycle (the ten pins: first half 0 A10, 1 A9, 2 BA0, 3 BA3, 4 BA2, 5 BA1, 6 A11, 7 A12, 9 A8; second half 0..6 A0..A6, 7 A13, 9 A7).
+  function automatic [9:0] qmask_f(input [15:0] m, input bit ldm);
+    logic [9:0] f;
+    f = 0;
+    f[0] = m[0]; f[1] = m[1]; f[2] = m[2]; f[3] = m[3];
+    f[4] = m[8]; f[5] = m[9]; f[6] = m[10]; f[9] = m[11];
+    f[7] = ldm;
+    return f;
+  endfunction
+  function automatic [9:0] qmask_s(input [15:0] m, input bit udm);
+    logic [9:0] x;
+    x = 0;
+    x[0] = m[4]; x[1] = m[5]; x[2] = m[6]; x[3] = m[7];
+    x[4] = m[12]; x[5] = m[13]; x[6] = m[14]; x[9] = m[15];
+    x[7] = udm;
+    return x;
+  endfunction
+  // the bytes (bit i = byte i) the DM bits of mask cycle `cy` apply to: Table 25 (WDM) and Table 26 (WSM), written from the tables
+  function automatic [3:0] qsel(input bit single, input int cy, input bit ldm, input bit udm);
+    if (ldm && udm) return 4'b0000;
+    if (!single) return (!ldm && !udm) ? 4'b1111 : (udm ? 4'b0011 : 4'b1100);
+    if (cy == 0) return (!ldm && !udm) ? 4'b1001 : (udm ? 4'b0001 : 4'b1000);
+    return (!ldm && !udm) ? 4'b0110 : (udm ? 4'b0010 : 4'b0100);
+  endfunction
+  // WDM (single = 0) / WSM (single = 1) of a fresh burst over the written burst of (bank, col): expected result from Tables 24 - 26
+  task automatic s_wrq(input int bank, input int col, input bit single, input bit ldm, input bit udm, input [15:0] m0, input [15:0] m1);
+    int idx, c;
+    logic [511:0] da, ww, ea;
+    logic [63:0] wb;
+    logic [3:0] s0, s1;
+    bit inh;
+    longint slot;
+    idx = bank * 16 + (orow[bank] % 2) * 8 + col;
+    if (!sb_v[idx]) begin
+      n_sched_err++;
+      $display("GDDR5X: FAIL tb: masked write to a location never written (scenario %0d)", sc_id);
+    end
+    da = rnd256();
+    encode(da, dbi_on_w(), ww, wb);
+    slot = next_rise_ui();
+    c = cycn;
+    sched_write(slot + P_WL * SPC, ww, wb);
+    wrc(bank, col, 0, single ? 1 : 2);
+    cyc(0, 1, 1, 1, qmask_f(m0, ldm), qmask_s(m0, udm));
+    if (single) cyc(0, 1, 1, 1, qmask_f(m1, 1'b1), qmask_s(m1, 1'b1));   // A12 / A13 of the second mask cycle are don't care
+    s0 = qsel(single, 0, ldm, udm);
+    s1 = single ? qsel(single, 1, ldm, udm) : 4'b0000;
+    ea = da;
+    for (int u = 0; u < 16; u++)
+      for (int l = 0; l < 4; l++) begin
+        // a byte outside the lanes selected by LDM / UDM is write inhibit for the whole burst; LDM = UDM = 1 is reserved (nothing is masked)
+        inh = (ldm && udm) ? 1'b0 : (!(s0[l] || s1[l]) || (s0[l] && m0[u]) || (s1[l] && m1[u]));
+        if (inh) ea[32 * u + 8 * l +: 8] = sb[idx][32 * u + 8 * l +: 8];
+      end
+    wr_c[bank] = c;
+    last_wr_c = c;
+    last_wr_bank = bank;
+    sb[idx] = ea; sb_v[idx] = 1;
+    n_wr++;
+    n_misc++;
+    pk_add(2, slot, ww, wb);
+  endtask
+  task automatic sc_masks_q();
+    logic [15:0] pa [0:1];
+    int n;
+    sc_id = 4;
+    quiet();
+    pa[0] = 16'hA5C3;
+    pa[1] = 16'h8001;
+    s_act(1, 1);
+    at(act_c[1] + P_TRCDWR);
+    s_wr(1, 0, 0, 0, 0, 0, 0, 0);
+    n = 0;
+    for (int sg = 0; sg < 2; sg++) begin
+      for (int lu = 0; lu < 3; lu++) begin
+        for (int pi = 0; pi < 2; pi++) begin
+          if (cycn < wr_c[1] + P_WL + 2 + wtr_n(1, 1)) at(wr_c[1] + P_WL + 2 + wtr_n(1, 1));
+          s_wrq(1, 0, sg[0], (lu == 2) || (neg == 38 && n == 0), (lu == 1) || (neg == 38 && n == 0), pa[pi], pa[1 - pi]);
+          at(wr_c[1] + P_WL + 5 + wtr_n(1, 1));
+          s_rd(1, 0, 0);
+          at(rd_c[1] + P_CL + 4);
+          n++;
+        end
+      end
+    end
+    s_close(1, 0);
+    flush_pk();
+  endtask
+
   // MODE REGISTER SET spacing tMRD (neg 17)
   task automatic sc_mrd();
     sc_id = 5;
@@ -889,69 +1052,103 @@ module tb;
     nop(P_TRFC + 1);
   endtask
 
-  // read training (LDFF, RDTR) and write training (WRTR, RDTR); neg 25 tLTLTR, 26 tLTRTR, 27 tWTRTR
-  logic [7:0] ldpat [0:7];
+  // read training (LDFF, RDTR) and write training (WRTR, RDTR); neg 25 tLTLTR, 26 tLTRTR, 27 tWTRTR, 42 a burst position never loaded, 43 / 44 one RDTR too many
+  // (counted at the next READ). DDR mode: 8 burst positions (BA2-BA0, A12 don't care); QDR mode: 16 (A12, BA2-BA0), the EDC bits of positions 8..15 are ignored.
+  logic [7:0] ldpat [0:15];
   initial begin
     ldpat[0] = 8'hA5; ldpat[1] = 8'h3C; ldpat[2] = 8'hFF; ldpat[3] = 8'h00; ldpat[4] = 8'h81; ldpat[5] = 8'h7E; ldpat[6] = 8'h55; ldpat[7] = 8'hAA;
+    ldpat[8] = 8'h5A; ldpat[9] = 8'hC3; ldpat[10] = 8'h0F; ldpat[11] = 8'hF0; ldpat[12] = 8'h12; ldpat[13] = 8'h48; ldpat[14] = 8'hE7; ldpat[15] = 8'h99;
   end
+  // LDFF: BA2-BA0 = position[2:0], A12 = position[3] (QDR), BA3 = EDC (positions 0..7: position % 3 == 0, 8..15: always 1, ignored), A9 = DBI, A11 = H, A10 = A8 = L
   task automatic ldff(input int pos);
-    cyc(0, 1, 0, 1, mkf(pos, 0, pos % 2 == 0, 0, 1, 0) | ((pos % 3 == 0) ? 10'h008 : 10'h000), sh(ldpat[pos]));
+    logic edc;
+    edc = (pos < 8) ? (pos % 3 == 0) : 1'b1;
+    cyc(0, 1, 0, 1, mkf(pos % 8, 0, pos % 2 == 0, 0, 1, pos >= 8) | (edc ? 10'h008 : 10'h000), sh(ldpat[pos]));
+  endtask
+  task automatic rdtr_cmd();
+    cyc(0, 1, 0, 1, mkf(0, 0, 0, 1, 1, 0), 10'h3FF);
   endtask
   task automatic sc_train();
     int c, ldc;
     longint slot;
-    logic [255:0] w;
-    logic [31:0] b;
-    logic [255:0] da;
+    logic [511:0] w;
+    logic [63:0] b;
+    logic [511:0] da;
     sc_id = 9;
     quiet();
-    mrs(1, ((abim != 0) ? 0 : 'h400));   // DBI on: read training returns the DBI and EDC bits
+    mrs(1, mr1v() & ~'h300);   // DBI on: read training returns the DBI and EDC bits
     s_act(0, 0);
     at(act_c[0] + P_TRCDLTR);
-    for (int p = 0; p < 8; p++) begin
-      ldc = cycn;
-      ldff(p);
-      if (p < 7) begin
-        if (p == 3 && neg == 25) nop(P_TLTLTR - 2); else nop(P_TLTLTR - 1);
+    for (int p = 0; p < NB; p++) begin
+      if (neg == 42 && p == 3) begin
+        nop(P_TLTLTR);   // burst position 3 is never loaded
+      end else begin
+        ldc = cycn;
+        ldff(p);
+        if (p < NB - 1) begin
+          if (p == 3 && neg == 25) nop(P_TLTLTR - 2); else nop(P_TLTLTR - 1);
+        end
       end
     end
     at(ldc + P_TLTRTR - dv(26));
     slot = next_rise_ui();
     c = cycn;
-    cyc(0, 1, 0, 1, mkf(0, 0, 0, 1, 1, 0), 10'h3FF);   // RDTR: A11 = A10 = 1
+    rdtr_cmd();
     nop(P_CL + P_CRCRL + 6);
-    for (int u = 0; u < 8; u++) begin
+    for (int u = 0; u < NB; u++) begin
       for (int l = 0; l < 4; l++) begin
         if (EM[l]) begin
           n_edc_chk += 2;
-          if (rd_d[(slot + P_CL * 4 + u) % RING][8 * l +: 8] !== ldpat[u]) n_mism++;
-          if (rd_b[(slot + P_CL * 4 + u) % RING][l] !== ((u % 2) == 0)) n_mism++;
-          if (rd_e[(slot + (P_CL + P_CRCRL) * 4 + u) % RING][l] !== ((u % 3) == 0)) n_edc_bad++;
+          if (rd_d[(slot + P_CL * SPC + u) % RING][8 * l +: 8] !== ldpat[u]) n_mism++;
+          if (rd_b[(slot + P_CL * SPC + u) % RING][l] !== ((u % 2) == 0)) n_mism++;
+          if (u < 8 && rd_e[(slot + (P_CL + P_CRCRL) * SPC + u * ESTEP) % RING][l] !== ((u % 3) == 0)) n_edc_bad++;
         end
       end
     end
-    // write training: WRTR writes the READ FIFO, RDTR returns it
-    da = rnd256();
-    encode(da, 1'b1, w, b);
-    slot = next_rise_ui();
-    c = cycn;
-    cyc(0, 1, 0, 0, mkf(0, 0, 0, 1, 1, 0), 10'h3FF);   // WRTR
-    sched_write(slot + P_WL * 4, w, b);
-    at(c + P_TWTRTR - dv(27));
-    slot = next_rise_ui();
-    cyc(0, 1, 0, 1, mkf(0, 0, 0, 1, 1, 0), 10'h3FF);   // RDTR
-    nop(P_CL + P_CRCRL + 6);
-    for (int u = 0; u < 8; u++) begin
-      for (int l = 0; l < 4; l++) begin
-        if (EM[l]) begin
-          n_edc_chk++;
-          if (rd_d[(slot + P_CL * 4 + u) % RING][8 * l +: 8] !== w[32 * u + 8 * l +: 8]) n_mism++;
+    if (neg == 43 || neg == 44) begin
+      // one RDTR more than FIFO stages loaded, then a READ: the counts differ modulo 6 (43: after WRTR training, 44: after LDFF training only)
+      if (neg == 44) begin
+        rdtr_cmd();
+        at(cycn + P_TCCDS);
+        rd_c[0] = cycn;
+        rdc(0, 0, 0);
+        nop(P_CL + 8);
+      end
+    end
+    if (neg != 44) begin
+      // write training: WRTR writes the READ FIFO, RDTR returns it
+      da = rnd256();
+      encode(da, 1'b1, w, b);
+      slot = next_rise_ui();
+      c = cycn;
+      cyc(0, 1, 0, 0, mkf(0, 0, 0, 1, 1, 0), 10'h3FF);   // WRTR
+      sched_write(slot + P_WL * SPC, w, b);
+      at(c + P_TWTRTR - dv(27));
+      slot = next_rise_ui();
+      c = cycn;
+      rdtr_cmd();
+      nop(P_CL + P_CRCRL + 6);
+      for (int u = 0; u < NB; u++) begin
+        for (int l = 0; l < 4; l++) begin
+          if (EM[l]) begin
+            n_edc_chk++;
+            if (rd_d[(slot + P_CL * SPC + u) % RING][8 * l +: 8] !== w[32 * u + 8 * l +: 8]) n_mism++;
+          end
         end
+      end
+      if (neg == 43) begin
+        rdtr_cmd();
+        at(cycn + P_TCCDS);
+        rd_c[0] = cycn;
+        rdc(0, 0, 0);
+        nop(P_CL + 8);
       end
     end
     s_close(0, 0);
     nop(P_TRP + 2);
-    mrs(1, ((abim != 0) ? 0 : 'h400) | ((dbim != 0) ? 0 : 'h300));
+    mrs(1, mr1v());
+    // neg 42 reads a burst with a position that was never loaded (the scratch memory is whatever it held): not comparable
+    if (neg == 42 || neg == 43 || neg == 44) begin n_mism = 0; n_edc_bad = 0; end
   endtask
 
   // address training (MR15 A10): the address pins appear on DQ / DBI_n; vendor ID and temperature readout (MR3 A7:A6)
@@ -966,7 +1163,7 @@ module tb;
     sc_id = 10;
     quiet();
     fa = 10'h2A5; sa = 10'h3C3;
-    mrs(1, 'h700);
+    mrs(1, ((qdr != 0 || mrqdr != 0) && neg != 37) ? 'h780 : 'h700);
     mrs(15, 'h400);
     nop(2);
     cyc(0, 1, 0, 1, fa, sa);
@@ -990,7 +1187,7 @@ module tb;
       $display("GDDR5X: address training mismatch dq %h exp %h dbi %h exp %h edc %h exp %h", dq, exp_dq, dbi, exp_dbi, edc, exp_edc);
     end
     mrs(15, 0);
-    mrs(1, ((abim != 0) ? 0 : 'h400) | ((dbim != 0) ? 0 : 'h300));
+    mrs(1, mr1v());
     // vendor ID and revision, FIFO depth
     vb = (P_X16 != 0 && P_MF != 0) ? 3 : 0;
     hb = (P_X16 != 0 && P_MF != 0) ? 1 : 2;
@@ -1049,14 +1246,29 @@ module tb;
       last_ref = cycn;
       nop(P_TRFC + 1);
     end
+    // 39: the quarter-phase WCK stops (a READ in QDR mode without it); 40: RDQS mode enabled in QDR mode
+    if (neg == 39) begin
+      qstop = 1;
+      nop(6);
+      s_act(0, 0);
+      at(act_c[0] + P_TRCDRD);
+      rd_c[0] = cycn;
+      rdc(0, 0, 0);
+      nop(P_CL + 8);
+      s_close(0, 0);
+    end
+    if (neg == 40) begin
+      mrs(3, mr3v | 'h20);
+      mrs(3, mr3v);
+    end
     nop(P_TRP + 4);
   endtask
 
   // WOML / WOMU and the two column addresses: the lower half is written at CAL, the upper half at a different CAU, one READ with both addresses returns
   // {upper at CAU, lower at CAL}; a READ with the lower address of nothing written returns X in that half
   task automatic sc_halves();
-    logic [255:0] da, db, wa, wb2, exp_r;
-    logic [31:0] w1, w2;
+    logic [511:0] da, db, wa, wb2, exp_r;
+    logic [63:0] w1, w2;
     longint slot;
     int c;
     sc_id = 12;
@@ -1068,17 +1280,18 @@ module tb;
     encode(db, dbi_on_w(), wb2, w2);
     slot = next_rise_ui();
     c = cycn;
-    sched_write(slot + P_WL * 4, wa, w1);
+    sched_write(slot + P_WL * SPC, wa, w1);
     wrc2(2, 5, 9, 0, 0, 1);   // WOML at CAL = 5
     at(c + ccd_n(2, 2));
     slot = next_rise_ui();
-    sched_write(slot + P_WL * 4, wb2, w2);
+    sched_write(slot + P_WL * SPC, wb2, w2);
     wrc2(2, 3, 6, 0, 0, 2);   // WOMU at CAU = 6
     wr_c[2] = cycn - 1;
     last_wr_c = wr_c[2];
     n_wr += 2;
     n_misc++;
-    for (int u = 0; u < 8; u++) exp_r[32 * u +: 32] = {db[32 * u + 16 +: 16], da[32 * u +: 16]};
+    exp_r = 0;
+    for (int u = 0; u < NB; u++) exp_r[32 * u +: 32] = {db[32 * u + 16 +: 16], da[32 * u +: 16]};
     at(wr_c[2] + P_WL + 2 + wtr_n(2, 2));
     slot = next_rise_ui();
     rdc2(2, 5, 6, 0);
@@ -1093,7 +1306,7 @@ module tb;
   task automatic sc_hib();
     sc_id = 13;
     quiet();
-    mrs(8, P_MR8 | 8);
+    mrs(8, mr8v() | 8);
     ckehi = 1;
     cyc(0, 0, 0, 1, 10'h3FF, 10'h3FF);
     nop(P_TCKSRE + 8);
@@ -1114,7 +1327,7 @@ module tb;
     sc_acts();
     sc_group();
     sc_ppd();
-    sc_masks();
+    if (qdr != 0) sc_masks_q(); else sc_masks();
     sc_mrd();
     sc_refpb();
     sc_train();
@@ -1140,7 +1353,7 @@ module tb;
     if (neg == 11) begin n_mism = 0; n_edc_bad = 0; end
     $display("GDDR5X: DONE");
     if (n_mism == 0 && n_edc_bad == 0 && n_sched_err == 0 && n_train_fail == 0)
-      $display("GDDR5X: PASS (rd %0d wr %0d ref %0d ap %0d edc checks %0d, dbi-inverted bytes %0d, abi-inverted halves %0d, dbi %0d abi %0d bg %0d)", n_rd, n_wr, n_ref, n_ap, n_edc_chk, n_dbi_inv, n_abi_inv, dbim, abim, bgm);
+      $display("GDDR5X: PASS (rd %0d wr %0d ref %0d ap %0d edc checks %0d, dbi-inverted bytes %0d, abi-inverted halves %0d, dbi %0d abi %0d bg %0d qdr %0d mrqdr %0d pre %0d)", n_rd, n_wr, n_ref, n_ap, n_edc_chk, n_dbi_inv, n_abi_inv, dbim, abim, bgm, qdr, mrqdr, preen);
     else
       $display("GDDR5X: FAIL (mismatch %0d edc %0d/%0d sched %0d train %0d)", n_mism, n_edc_bad, n_edc_chk, n_sched_err, n_train_fail);
     $finish;

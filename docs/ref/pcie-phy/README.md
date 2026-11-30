@@ -234,8 +234,13 @@ the model counts the minimum idle times of the text in picoseconds, not in scale
 the Follower straight to Loopback.Active and the Lead after 2 ms. Active: the Lead sends valid data (a resynchronising TS1 / EIEOS, then idle data /
 IDLE flits; a `FlitPort` supplies payload flits), the Follower retransmits the received pins unmodified (`TrainNode` echo, per lane, polarity not
 modelled, SKP add / delete not needed since both clocks are the model's); four consecutive EIOS on any Follower lane or "directed" ends it; Exit:
-eight EIOS (one for a 2.5 GT/s-only Port) from the Lead, 2 ms of idle on both, then Detect. Entry from Recovery (LinkUp = 1) and from
-Recovery.Equalization (the 32.0 / 64.0 GT/s "Lane under test" procedures) are not modelled. Lane checker: `Checker128::with_loopback` /
+eight EIOS (one for a 2.5 GT/s-only Port) from the Lead, 2 ms of idle on both, then Detect. Entry from Recovery with the Link up (`Ltssm::request_loopback`, 4.2.7.4.7 and 4.2.7.10.1): the directed Lead goes from L0 through Recovery.RcvrLock / RcvrCfg with the Loopback bit in its TS1 / TS2
+(4.2.7.4.4 p.503), leaves Recovery.Idle for Loopback.Entry without sending idle data (4.2.7.4.7 "Idle Symbols do not have to be sent") at the rate it is at (no rate change, so no EIOS / idle: the lane
+checker is told the Port became the Lead in the middle of the stream, `Checker128::set_loopback`), and the Follower takes two consecutive TS1 with the Loopback bit in Recovery.Idle (Non-Flit Mode only,
+as the text says); `trainnode::tests::loopback_entry_from_recovery_at_every_non_flit_rate` runs it over the pins at 2.5 .. 32.0 GT/s with the Lead's checker clean. Not modelled: entry from Recovery in Flit
+Mode (the Follower is directed by the Loopback bit of eight consecutive TS2, 4.2.7.4.7 p.511), and from Recovery.Equalization with the "Lane under test" procedure at 32.0 / 64.0 GT/s (4.2.7.10.1 pp.522-524:
+perform_equalization_for_loopback / _64GT, the 16 TS1 with Enhanced Link Behavior Control 01b, equalization on one Lane with the others idle, the return to Loopback.Entry after the 12 / 24 / 48 ms
+timeouts of 4.2.7.4.2): a test-apparatus procedure defined for LinkUp = 0, not built. Lane checker: `Checker128::with_loopback` /
 `Checker64::with_loopback` (SDS / EDS / token rules dropped for the Lead, 4.2.2.6 p.340; PHY-LBK-01..04); 8b/10b Loopback at 2.5 / 5.0 GT/s is lane-checked by `Checker8`
 (its Entry TS1 / EIOS rules only: no 8b/10b framing rules).
 
@@ -329,7 +334,7 @@ scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp
 * 8b/10b training sets are lane-checked only for Loopback Entry (`PHY-LBK`), Polling.Compliance (`PHY-CMP-07/08`) and the Retimer Present bits (`PHY-RT-03/04`) by `Checker8`;
   its TS fields, SKP, framing and the 8b/10b equalization TS are not checked.
 * The shim's SKP in flit mode on the engine path is Standard-only. A SKP OS waits for the packet in flight (no "delay by at most one max TLP" bound).
-* Loopback: entry only from Configuration.Linkwidth.Start with LinkUp = 0; no Recovery entry (LinkUp = 1) and no Recovery.Equalization "Lane under test" procedure
+* Loopback: entry from Configuration.Linkwidth.Start with LinkUp = 0 and, Non-Flit only, from Recovery (see section 6); no Flit Mode Recovery entry and no Recovery.Equalization "Lane under test" procedure
   for 32.0 / 64.0 GT/s, no per-lane SKP add / delete in the Follower (the model's clocks are one clock), no polarity inversion.
 * Compliance: no SRIS Modified patterns, no Compliance TS1 (Setting Number in symbol 6), no inverted-polarity lock, no receiver error count at 1b/1b; the per-lane 1b/1b
   blocks are raw PAM4 levels (defined here).

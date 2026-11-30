@@ -442,6 +442,11 @@ impl Checker128 {
         self
     }
 
+    /// The Port became a Loopback Lead / Follower in the middle of a stream (entered from Recovery with the Link up: no electrical idle, no rate change).
+    pub fn set_loopback(&mut self, lead: bool) {
+        self.lb = Some(LbState::new(lead));
+    }
+
     fn lbv(&mut self, ids: Vec<&'static str>) {
         for id in ids {
             self.v(id, "Loopback".into());

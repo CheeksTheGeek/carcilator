@@ -544,6 +544,11 @@ pub struct Ltssm {
     lb_eios: u32,
     lb_start: u32,
     lb_exit_req: bool,
+    /// Loopback entered from Recovery (LinkUp = 1, 4.2.7.10.1 "entered from Recovery"): the Lead armed by [`Ltssm::request_loopback`], and the run of consecutive
+    /// TS1 with the Loopback bit the Follower received in Recovery.Idle.
+    loop_req: Option<LbCfg>,
+    lb_from_rec: bool,
+    lb_ts1_run: u32,
     lb_rate_done: bool,
     lb_quiet_seen: bool,
     // ---- Polling.Compliance (4.2.7.2.2)
@@ -652,6 +657,9 @@ impl Ltssm {
             lb_eios: 0,
             lb_start: 0,
             lb_exit_req: false,
+            loop_req: None,
+            lb_from_rec: false,
+            lb_ts1_run: 0,
             lb_rate_done: false,
             lb_quiet_seen: false,
             comp_idx: 0,
@@ -706,6 +714,14 @@ impl Ltssm {
     /// Downstream Port: drive the link to `rate` (one equalized hop at a time, 4.2.4); Upstream: ignored.
     pub fn request_speed(&mut self, rate: RateIx) {
         self.want = Some(rate);
+    }
+
+    /// Direct this Port to be the Loopback Lead from L0 (4.2.7.4.7 "Next state is Loopback if directed"): it goes through Recovery with the Loopback bit set in its TS1 / TS2
+    /// (4.2.7.4.4 p.503 "the Loopback bit of the TS2 must be set if the Port intends to drive the Link to Loopback") and leaves Recovery.Idle for Loopback.Entry at the data
+    /// rate it is at (`l.rate` is clamped to it); the Follower takes the Lead's Loopback.Entry TS1 in Recovery.Idle (Non-Flit Mode only: "Next state is Loopback if any configured
+    /// Lane has the Loopback bit asserted in two consecutive TS1").
+    pub fn request_loopback(&mut self, l: LbCfg) {
+        self.loop_req = Some(LbCfg { rate: self.rate, ..l });
     }
 
     pub fn flit(&self) -> bool {
@@ -876,6 +892,9 @@ impl Ltssm {
 
     /// Training control symbol: Enhanced Link Behavior Control only while LinkUp = 0 (Polling, Configuration) at 32 GT/s and above.
     fn ctl(&self) -> u8 {
+        if self.loop_req.is_some() && matches!(self.st, St::RcvrLock | St::RcvrCfg | St::RecIdle) {
+            return CTL_LOOPBACK;
+        }
         if !self.linkup && self.cfg.max_rate >= 4 && matches!(self.st, St::PollActive | St::PollConfig | St::CfgLwStart | St::CfgLwAccept | St::CfgLnWait | St::CfgLnAccept | St::CfgComplete) {
             (self.cfg.eq_adv & 3) << 6
         } else {
@@ -1371,6 +1390,15 @@ impl Ltssm {
         // a TS1 / TS2 or an EIEOS on any lane: the partner went to Recovery
         let enter = rx.iter().flatten().any(|r| matches!(r, RxOs::Ts(_) | RxOs::Eieos)) || std::mem::take(&mut self.force_recovery);
         let mut start = false;
+        if self.loop_req.is_some() {
+            // directed to Loopback: Recovery without a speed change (the TS carry the Loopback bit)
+            self.adv_rate = self.rate;
+            self.directed = false;
+            self.enter_recovery(false);
+            self.directed = false;
+            self.adv_rate = self.rate;
+            return self.rcvr_lock_tx();
+        }
         if self.cfg.role == Role::Dsp {
             if let Some(w) = self.want {
                 if w > self.rate && self.remote_adv > self.rate {
@@ -1589,7 +1617,9 @@ impl Ltssm {
             self.adv_rate = l.rate.min(self.cfg.max_rate);
             self.lb_common = l.rate.min(self.cfg.max_rate).min(self.remote_adv);
             self.lb_comp_tx = l.compliance_receive;
-            self.cfg.flit = self.cfg.flit && self.lb_common >= 5;
+            if !self.lb_from_rec {
+                self.cfg.flit = self.cfg.flit && self.lb_common >= 5;
+            }
         } else if let Some(t) = t {
             self.lb_common = adv_max(t.rate_id).min(self.cfg.max_rate);
             self.lb_rx_comp = t.ctl & CTL_COMPLIANCE_RX != 0;
@@ -1829,6 +1859,7 @@ impl Ltssm {
     }
 
     fn loop_done(&mut self) -> Vec<TxOs> {
+        self.lb_from_rec = false;
         self.stats.lb_exits += 1;
         self.cfg.loop_lead = None;
         self.goto(St::DetectQuiet);
@@ -2720,6 +2751,11 @@ impl Ltssm {
             self.directed = false;
             self.changed_speed_recovery = false;
             self.goto(St::RecIdle);
+            if let Some(l) = self.loop_req.take() {
+                // directed to Loopback: Recovery.Idle is left at once, no idle data is sent (4.2.7.4.7: "If directed to other states, Idle Symbols do not have to be sent")
+                self.lb_from_rec = true;
+                return self.enter_loopback(true, Some(l), None);
+            }
             return self.rec_idle_tx();
         }
         // the partner left (EIOS / idle) before any TS2 arrived: revert (4.2.7.4.4)
@@ -2812,6 +2848,20 @@ impl Ltssm {
     fn rec_idle(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
         let r = self.rate;
         let flit = self.flit_neg;
+        if !flit {
+            // two consecutive TS1 with the Loopback bit on any configured Lane
+            let t = (0..self.cfg.lanes).find_map(|l| Self::ts_of(rx, l).filter(|t| t.kind == TsKind::Ts1 && t.ctl & CTL_LOOPBACK != 0).copied());
+            if rx.iter().any(|x| matches!(x, Some(RxOs::Ts(_)))) {
+                self.lb_ts1_run = if t.is_some() { self.lb_ts1_run + 1 } else { 0 };
+            }
+            if self.lb_ts1_run >= 2 {
+                self.lb_ts1_run = 0;
+                self.lb_from_rec = true;
+                self.runs2.iter_mut().for_each(|x| *x = 0);
+                self.runs3.iter_mut().for_each(|x| *x = 0);
+                return self.enter_loopback(false, None, t);
+            }
+        }
         match &rx[0] {
             Some(RxOs::Idle) => self.idle_rx += 1,
             Some(RxOs::Ts(_)) | Some(RxOs::Quiet) | Some(RxOs::Eieos) => self.idle_rx = 0,
@@ -2891,6 +2941,19 @@ pub(crate) mod tests {
         assert_eq!((d.rate(), u.rate()), (0, 0));
         assert_eq!(d.lane_no, vec![0, 1]);
         assert_eq!(u.lane_no, vec![0, 1]);
+    }
+
+    /// Loopback entered from Recovery (LinkUp = 1) at the OS level: the Lead is directed from L0, both go through Recovery.RcvrLock / RcvrCfg / Idle and the
+    /// Follower takes the Lead's Loopback.Entry TS1.
+    #[test]
+    fn loopback_from_recovery_core() {
+        let (mut d, mut u) = pair(0, 2);
+        let n = run_pair(&mut d, &mut u, 20_000, &|d, u| d.is_l0() && u.is_l0());
+        assert!(n < 20_000);
+        d.request_loopback(LbCfg { rate: 0, compliance_receive: false, modified: false });
+        // (the Follower's echo of the Lead's TS1 only exists on the pins: at the OS level the Lead stays in Loopback.Entry, see trainnode.rs)
+        let n = run_pair(&mut d, &mut u, 20_000, &|d, u| d.state() == St::LoopEntry && u.state() == St::LoopActive);
+        assert!(n < 20_000, "{:?} {:?}\nD {:?}\nU {:?}", d.state(), u.state(), d.log.iter().rev().take(12).collect::<Vec<_>>(), u.log.iter().rev().take(12).collect::<Vec<_>>());
     }
 
     #[test]

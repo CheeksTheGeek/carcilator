@@ -1642,6 +1642,11 @@ impl TrainNode {
             Coding::B128 => {
                 let r = Rate::from_gen(u32::from(rate) + 1).unwrap();
                 let p = pre && rate == 4;
+                // Loopback entered from Recovery continues the stream (no idle, no rate change): the checker is told, not rebuilt
+                if let (Some(lead), None, true) = (lbm, c.lbm, c.cmpm == cmpm && c.c128.as_ref().is_some_and(|(rr, pp, _)| *rr == r && *pp == p)) {
+                    c.c128.as_mut().unwrap().2.set_loopback(lead);
+                    c.lbm = lbm;
+                }
                 if c.c128.as_ref().is_none_or(|(rr, pp, _)| *rr != r || *pp != p) || c.lbm != lbm || c.cmpm != cmpm {
                     if let Some((_, _, old)) = c.c128.take() {
                         c.viol.extend(old.violations.iter().cloned());
@@ -1891,6 +1896,60 @@ mod tests {
             assert!(d.stats.rx_idle > 20, "target {target} {comp}: the Lead saw {} idle slots come back", d.stats.rx_idle);
             let v = d.violations();
             assert!(v.is_empty(), "target {target} {comp}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+        }
+    }
+
+    /// Loopback entered from Recovery with LinkUp = 1 (4.2.7.4.7 / 4.2.7.10.1): a Link trains to L0 at `target`, the DSP is directed to be the Loopback Lead,
+    /// goes through Recovery with the Loopback bit in its TS1 / TS2 and leaves Recovery.Idle for Loopback.Entry at the rate it is at, the USP follows on two TS1 with
+    /// the Loopback bit; `hold` clocks of Loopback.Active, then the Lead is directed out. Returns the nodes and whether both reached Active at `target` (no rate
+    /// change) and left through Loopback.Exit.
+    fn bench_lb_from_recovery(target: RateIx, hold: u64) -> (TrainNode, TrainNode, bool) {
+        let (cd, cu) = (Cfg::new(Role::Dsp, 2, 4), Cfg::new(Role::Usp, 2, 4));
+        let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+        d.core.request_speed(target);
+        d.enable_check();
+        let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let mut up = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let (mut l0_at, mut active_at, mut exited) = (None, None, false);
+        for clk in 0..40_000_000u64 {
+            let a = d.clock(PinsIn { link_in: up.link_out, elec_idle_in: up.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            dp = a;
+            up = b;
+            if l0_at.is_none() && d.core.is_l0() && u.core.is_l0() && d.rate() == target && u.rate() == target && d.core.stats.slots > 100 {
+                l0_at = Some(clk);
+            }
+            if let Some(t0) = l0_at {
+                if clk == t0 + 20_000 {
+                    d.core.request_loopback(LbCfg { rate: 0, compliance_receive: false, modified: false });
+                }
+            }
+            if active_at.is_none() && d.core.state() == St::LoopActive && u.core.state() == St::LoopActive {
+                active_at = Some(clk);
+            }
+            if let Some(t0) = active_at {
+                if clk == t0 + hold {
+                    d.core.request_loop_exit();
+                }
+                if d.core.stats.lb_exits >= 1 && u.core.stats.lb_exits >= 1 {
+                    exited = true;
+                    break;
+                }
+            }
+        }
+        (d, u, l0_at.is_some() && active_at.is_some() && exited)
+    }
+
+    #[test]
+    fn loopback_entry_from_recovery_at_every_non_flit_rate() {
+        for target in [0u8, 1, 2, 3, 4] {
+            let (d, u, ok) = bench_lb_from_recovery(target, 60_000);
+            assert!(ok, "target {target}: {:?} {:?}\nD {:?}\nU {:?}", d.core.state(), u.core.state(), d.core.log.iter().rev().take(24).collect::<Vec<_>>(), u.core.log.iter().rev().take(24).collect::<Vec<_>>());
+            assert_eq!((d.core.stats.lb_entered, u.core.stats.lb_entered, d.core.stats.lb_active, u.core.stats.lb_active), (1, 1, 1, 1), "target {target}");
+            assert_eq!((d.core.stats.lb_rate_changes, u.core.stats.lb_rate_changes), (0, 0), "no rate change when entered from Recovery at the current rate");
+            assert!(d.stats.rx_idle > 20, "target {target}: the Lead saw {} idle slots come back", d.stats.rx_idle);
+            let v = d.violations();
+            assert!(v.is_empty(), "target {target}: {:?}", v.iter().take(5).collect::<Vec<_>>());
         }
     }
 

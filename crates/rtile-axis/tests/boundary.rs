@@ -42,3 +42,62 @@ fn root_port_bus_and_memory_window() {
     // the top of the 4 GB space (32-bit registers) and an address above 4 GB
     assert!(!mem(0xfff0, 0xfff0, 0xffff_fffc) && mem(0xfff0, 0xfff0, 0x1_0000_0000));
 }
+
+/// RT-MP-01: the negotiated width of a port of `lanes` lanes cannot exceed them (0 = not reported).
+#[test]
+fn negotiated_width_against_the_port_lanes() {
+    for lanes in [0u8, 4, 8, 16] {
+        for w in 0..=20u8 {
+            let (mut s, mut cfg) = baseline();
+            cfg.lanes = lanes;
+            for x in s[100..].iter_mut() {
+                x.cfg.neg_width = w;
+            }
+            assert_eq!(fired(&run(&s, cfg), "RT-MP-01"), lanes != 0 && w != 0 && w > lanes, "x{w} on {lanes} lanes");
+        }
+    }
+}
+
+/// 10-bit tags: T9 / T8 are DW0 bits 23 / 19 and need the Device Control 2 enable; a tag in flight may not be reused, nor may its low 8 bits be shared with a tag of
+/// the other kind (8-bit against 10-bit).
+#[test]
+fn tag_bits_enable_and_reuse() {
+    let rd = |tag: u8, t9: bool, t8: bool| {
+        let mut t = mrd(0x1000, 4, tag);
+        if t9 {
+            t.hdr[0] |= 1 << 23;
+        }
+        if t8 {
+            t.hdr[0] |= 1 << 19;
+        }
+        t
+    };
+    for (t9, t8, en, bad) in [(false, false, false, false), (true, false, false, true), (false, true, false, true), (true, true, false, true), (true, false, true, false), (false, true, true, false), (true, true, true, false)] {
+        let (mut s, cfg) = baseline();
+        for x in s.iter_mut() {
+            x.cfg.ten_bit_tag_en = en;
+        }
+        place_tx(&mut s, 150, &rd(0x40, t9, t8));
+        assert_eq!(fired(&run(&s, cfg), "RT-ID-04"), bad, "T9 {t9} T8 {t8} enabled {en}");
+    }
+    let two = |a: (u8, bool, bool), b: (u8, bool, bool)| {
+        let (mut s, cfg) = baseline();
+        for x in s.iter_mut() {
+            x.cfg.ten_bit_tag_en = true;
+        }
+        place_tx(&mut s, 150, &rd(a.0, a.1, a.2));
+        place_tx(&mut s, 160, &rd(b.0, b.1, b.2));
+        let c = run(&s, cfg);
+        let me = |m: &str| c.violations().iter().any(|v| v.rule == "RT-ID-02" && v.msg.contains(m));
+        (me("reused while"), me("shares its low 8 bits"))
+    };
+    // the same tag twice
+    assert_eq!(two((0x40, false, false), (0x40, false, false)), (true, false));
+    assert_eq!(two((0x40, true, false), (0x40, true, false)), (true, false));
+    // 8-bit and 10-bit tags with the same low byte
+    assert_eq!(two((0x40, false, false), (0x40, true, false)), (false, true));
+    assert_eq!(two((0x40, false, true), (0x40, false, false)), (false, true));
+    // two 10-bit tags with the same low byte are distinct
+    assert_eq!(two((0x40, true, false), (0x40, false, true)), (false, false));
+    assert_eq!(two((0x40, true, false), (0x41, true, false)), (false, false));
+}

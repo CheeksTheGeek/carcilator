@@ -342,7 +342,7 @@ fn tracker_ignores_short_headers_and_follows_every_request_format() {
     assert_eq!(cc(&mut t, h), vec![], "format 1 is not a completion");
     assert_eq!(cc(&mut t, cpl(false, 0, 3, 4, 0, 1, 0)), vec![CplFields]);
     let mut h = cpl(false, 0, 3, 4, 0, 1, 0);
-    h[0] = h[0] & !(0x1f << 24);
+    h[0] &= !(0x1f << 24);
     assert_eq!(cc(&mut t, h), vec![], "a write is not a completion");
 }
 

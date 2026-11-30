@@ -65,18 +65,16 @@ fn skp_interval_fires_on_the_symbol_after_the_limit_in_every_mode() {
         let gen2 = cfg.gen2;
         let mut c = Checker::new(cfg);
         let mut enc = if gen2 { Encoder::new_gen2() } else { Encoder::default() };
-        let mut t = 100u64;
         let mut counted = 0u32;
         let mut first = None;
-        for i in 0..(L + 20) {
+        for (i, t) in (0..(L + 20)).zip(100u64..) {
             let skp = skips_uncounted && i % 7 == 3;
             let s = if skp { Sym { d: SKP, k: true } } else { Sym { d: COM, k: true } };
-            let it = if x2 && gen2 { enc.enc(Item::Sym2(s, s)) } else if x2 { enc.enc(Item::Sym2(s, s)) } else { enc.enc(Item::Sym(s)) };
+            let it = if x2 { enc.enc(Item::Sym2(s, s)) } else { enc.enc(Item::Sym(s)) };
             if !skp {
                 counted += 1;
             }
             c.feed(0, t, it);
-            t += 1;
             if first.is_none() && c.rule_set().contains(&Rule::SkpInterval.id()) {
                 first = Some(counted);
             }

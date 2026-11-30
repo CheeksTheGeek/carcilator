@@ -346,6 +346,8 @@ fn rate_changes_only_in_p0_or_p1_with_txelecidle_and_data_waits_for_phystatus() 
     assert!(!d.rules().contains(&RXB));
 }
 
+type Tweak = Box<dyn Fn(&mut D)>;
+
 const HDR: &str = "U3-PIPE-13";
 const POL: &str = "U3-PIPE-12";
 
@@ -427,7 +429,7 @@ fn ts1_cycle(d: &mut D, tweak: &dyn Fn(&mut D)) {
 #[test]
 fn only_a_complete_transmitted_ts1_start_counts_as_recovery() {
     // each variant defeats one condition of "a TS1 block start was transmitted": none of them may end the 1024-byte wait
-    let variants: Vec<(&str, Box<dyn Fn(&mut D)>)> = vec![
+    let variants: Vec<(&str, Tweak)> = vec![
         ("TxElecIdle", Box::new(|d: &mut D| d.m.tx_elec_idle = true)),
         ("TxDataValid low", Box::new(|d: &mut D| d.m.tx_data_valid = false)),
         ("no TxStartBlock", Box::new(|d: &mut D| d.m.tx_start_block = false)),
@@ -443,7 +445,7 @@ fn only_a_complete_transmitted_ts1_start_counts_as_recovery() {
         assert!(d.rules().contains(&HDR), "{what}: not a TS1 start, the wait must run out");
     }
     // a TS1 start after a one-bit (corrected) header error is itself a violation: visible at once, so every spoiled variant can be told apart
-    let mut all: Vec<(&str, Box<dyn Fn(&mut D)>)> = variants;
+    let mut all: Vec<(&str, Tweak)> = variants;
     all.push(("TxDetectRx", Box::new(|d: &mut D| d.m.tx_detect_rx = true)));
     all.push(("genuine", Box::new(|_: &mut D| {})));
     for (what, tw) in &all {

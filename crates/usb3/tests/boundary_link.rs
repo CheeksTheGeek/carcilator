@@ -9,7 +9,6 @@ use common::W;
 use gen2neg::W2;
 use usb3::Rule;
 use usb3::checker::LineItem;
-use usb3::hdr::*;
 use usb3::mac::{ms, us};
 
 fn first(lo: u64, hi: u64, f: impl Fn(u64) -> bool) -> Option<u64> {

@@ -1772,7 +1772,9 @@ impl Device {
         if let Some(ac) = self.banks[b].act_c {
             self.need(Rule::tRC_NVM, ac, tm.trc_nvm, "Activate to Activate (same row buffer)");
         }
-        if let Some(la) = self.last_act_c {
+        // tRRD separates Activates to different row buffer pairs; the same pair is governed by tRC (5.8)
+        let other = self.banks.iter().enumerate().filter(|(i, _)| *i != b).filter_map(|(_, k)| k.act_c).max();
+        if let Some(la) = other {
             self.need(Rule::tRRD_NVM, la, tm.trrd_nvm, "Activate to Activate (different row buffer)");
         }
         let (ar, arule) = (self.banks[b].act_ready, self.banks[b].act_ready_rule);

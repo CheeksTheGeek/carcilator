@@ -268,10 +268,8 @@ pub fn check_ts(rx: &TsMsg, tx: &TsMsg, c: &FwdCfg, dir: Dir, rate: RateIx) -> F
                     f.push(("PHY-RTF-03", "setting is not the Transmitter's".into()));
                 }
             }
-            1 => {
-                if tx.fs != c.fs || tx.lf != c.lf {
-                    f.push(("PHY-RTF-02", format!("FS / LF {} / {} are not the Retimer's {} / {}", tx.fs, tx.lf, c.fs, c.lf)));
-                }
+            1 if tx.fs != c.fs || tx.lf != c.lf => {
+                f.push(("PHY-RTF-02", format!("FS / LF {} / {} are not the Retimer's {} / {}", tx.fs, tx.lf, c.fs, c.lf)));
             }
             _ => {}
         }

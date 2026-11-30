@@ -38,10 +38,9 @@ pub fn check_up_size(requester: &[Ev], responder: &[Ev]) -> Found {
     let lanes: std::collections::BTreeSet<usize> = requester.iter().chain(responder).map(|e| e.0).collect();
     for &l in &lanes {
         // 07: the responder's first block on the lane is after the requester's
-        if let (Some(q), Some(r)) = (on_lane(requester, l).map(|e| e.1).min(), on_lane(responder, l).map(|e| e.1).min()) {
-            if r <= q {
-                f.push(("PHY6-L0P-07", format!("lane {l}: the responder started at row {r}, the requester at row {q}")));
-            }
+        match (on_lane(requester, l).map(|e| e.1).min(), on_lane(responder, l).map(|e| e.1).min()) {
+            (Some(q), Some(r)) if r <= q => f.push(("PHY6-L0P-07", format!("lane {l}: the responder started at row {r}, the requester at row {q}"))),
+            _ => {}
         }
         for (me, other, name) in [(requester, responder, "requester"), (responder, requester, "responder")] {
             // the blocks the other Port's receiver has fully seen by row t

@@ -13,18 +13,29 @@ pub struct Ctx {
     pub t: Timings,
     /// Base half-clock (even): offsets are relative to it.
     pub b: u64,
+    pub wl: u64,
+    pub rl: u64,
+    pub pl: u64,
 }
 
 pub fn ctx_with(stack: Stack, rate: u32) -> Ctx {
+    ctx_full(stack, rate, WL, RL, 0, 0)
+}
+
+pub fn ctx_lat(wl: u64, rl: u64) -> Ctx {
+    ctx_full(Stack::G24H8, 6400, wl, rl, 0, 0)
+}
+
+pub fn ctx_full(stack: Stack, rate: u32, wl: u64, rl: u64, pl: u64, mr0: u64) -> Ctx {
     let mut h = H::new(cfg(stack, rate));
     let c = h.init();
-    let c = h.setup_modes(c, WL, RL, 0, 0);
+    let c = h.setup_modes(c, wl, rl, pl, mr0);
     let t = h.dev.timings().clone();
     // let the mode-register settle and all windows pass
     let base = 2 * (c + 16);
     h.run_to_hc(base);
     assert!(h.viol.is_empty(), "setup violations: {:?}", h.viol.iter().map(|v| v.to_string()).collect::<Vec<_>>());
-    Ctx { h, t, b: base }
+    Ctx { h, t, b: base, wl, rl, pl }
 }
 
 pub fn ctx() -> Ctx {
@@ -63,14 +74,14 @@ impl Ctx {
         assert!(o % 2 == 0);
         let cyc = (self.b + o) / 2;
         self.h.rd(cyc, pc, bank, 1, ap);
-        self.h.read_strobe(cyc, pc as usize, RL);
+        self.h.read_strobe(cyc, pc as usize, self.rl);
     }
     /// WRITE with data and strobes.
     pub fn wr(&mut self, o: u64, pc: u64, bank: u64, ap: bool) {
         assert!(o % 2 == 0);
         let cyc = (self.b + o) / 2;
         self.h.wr(cyc, pc, bank, 1, ap);
-        self.h.write_data(cyc, pc as usize, WL, [1, 2, 3, 4, 5, 6, 7, 8], None);
+        self.h.write_data(cyc, pc as usize, self.wl, [1, 2, 3, 4, 5, 6, 7, 8], None);
     }
     /// A write command without data or strobes (only for rules about the command itself).
     pub fn wr_cmd(&mut self, o: u64, pc: u64, bank: u64, ap: bool) {
@@ -78,6 +89,29 @@ impl Ctx {
     }
     pub fn rd_cmd(&mut self, o: u64, pc: u64, bank: u64, ap: bool) {
         self.h.rd((self.b + o) / 2, pc, bank, 1, ap);
+    }
+    pub fn mrs(&mut self, o: u64, ma: u64, op: u64) {
+        assert!(o % 2 == 0);
+        self.h.mrs((self.b + o) / 2, ma, op);
+    }
+    pub fn pde(&mut self, o: u64) {
+        assert!(o % 2 == 0);
+        self.h.pde((self.b + o) / 2);
+    }
+    pub fn sre(&mut self, o: u64) {
+        assert!(o % 2 == 0);
+        self.h.sre((self.b + o) / 2);
+    }
+    /// R0 LOW (hold the power mode) for half clocks [from, to).
+    pub fn hold(&mut self, from: u64, to: u64) {
+        self.h.pd_hold(self.b + from, self.b + to);
+    }
+    /// Stop the clock for half clocks [from, to).
+    pub fn stop_ck(&mut self, from: u64, to: u64) {
+        self.h.ck_off.push((self.b + from, self.b + to));
+    }
+    pub fn row_at(&mut self, o: u64, r: u64) {
+        self.h.row.insert(self.b + o, r);
     }
     /// Run until offset `o` and return the violated rule names.
     pub fn finish(&mut self, o: u64) -> Vec<&'static str> {

@@ -89,6 +89,8 @@ pub struct H {
     pub x_fs: u64,
     /// CK high time (fs) when not 50 %.
     pub high_fs: Option<u64>,
+    /// Half-cycle ranges [from, to) where no CK edge is generated (clock stopped).
+    pub ck_off: Vec<(u64, u64)>,
 }
 
 pub fn cfg(stack: Stack, rate: u32) -> Config {
@@ -120,6 +122,7 @@ impl H {
             keep_outs: false,
             x_fs: x,
             high_fs: None,
+            ck_off: vec![],
         }
     }
 
@@ -204,7 +207,9 @@ impl H {
                 (1, Some(hi)) => self.edge(hc - 1) + hi,
                 _ => et,
             };
-            self.at(ek, Chg::Ck(hc % 2 == 0));
+            if !self.ck_off.iter().any(|(a, b)| hc >= *a && hc < *b) {
+                self.at(ek, Chg::Ck(hc % 2 == 0));
+            }
         }
         self.next_hc = hc_end;
         self.advance_to(self.edge(hc_end.saturating_sub(1)));
@@ -265,7 +270,7 @@ impl H {
     /// PDX / SRX: R[3:0] = HHHH on the rising slot, then RNOP; while powered down R0 is LOW from the PDE on.
     pub fn pd_hold(&mut self, from_hc: u64, to_hc: u64) {
         for hc in from_hc..to_hc {
-            self.row.insert(hc, R_PDE & 0); // R0 LOW, R[9:1] = 0
+            self.row.insert(hc, R_PDE); // PDE held (R0 LOW)
         }
     }
     pub fn rd(&mut self, cyc: u64, pc: u64, bank: u64, col: u64, ap: bool) {

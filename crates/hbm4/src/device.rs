@@ -166,6 +166,10 @@ pub struct Device {
     pub(crate) last_rd_any: Option<u64>,
     pub(crate) last_wr_any: Option<u64>,
     pub(crate) last_wr_ap: bool,
+    pub(crate) ref_seen: Option<(u64, bool)>,
+    pub(crate) ref_next_fs: u64,
+    pub(crate) ras_next_hc: u64,
+    pub(crate) pd_stop_checked: bool,
     pub(crate) sr_enter_t: u64,
     pub(crate) sr_freq_changed: bool,
     pub(crate) parity_on: bool,
@@ -259,6 +263,10 @@ impl Device {
             last_rd_any: None,
             last_wr_any: None,
             last_wr_ap: false,
+            ref_seen: None,
+            ref_next_fs: 0,
+            ras_next_hc: 0,
+            pd_stop_checked: false,
             sr_enter_t: 0,
             sr_freq_changed: false,
             parity_on: false,
@@ -574,6 +582,14 @@ impl Device {
         let gap_clock_stopped = if rising { self.last_rise_t.is_some_and(|l| t - l > 3 * self.tck()) } else { false };
         // clock quality
         let tck = self.tck();
+        if rising && gap_clock_stopped && matches!(self.mode, Mode::PowerDown | Mode::SelfRefresh) && !self.pd_stop_checked {
+            self.pd_stop_checked = true;
+            let (rule, need) = if self.mode == Mode::PowerDown { (Rule::tCKPDE, self.t.tckpde) } else { (Rule::tCKSRE, self.t.tcksre) };
+            let need = self.lit(rule.name(), need);
+            if self.pd_clock_edges < need {
+                self.report(rule, None, format!("clock stopped after {} half-clocks < {need} required after PDE / SRE", self.pd_clock_edges));
+            }
+        }
         if rising {
             if let Some(l) = self.last_rise_t {
                 let per = t - l;

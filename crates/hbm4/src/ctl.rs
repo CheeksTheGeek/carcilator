@@ -380,6 +380,7 @@ impl Device {
         self.pd_enter_t = self.now;
         self.pd_cmds_until_hc = hc + self.t.tcpded;
         self.pd_clock_edges = 0;
+        self.pd_stop_checked = false;
         self.edges_since_entry = 0;
         self.mode = Mode::PowerDown;
     }
@@ -450,6 +451,7 @@ impl Device {
         self.sr_freq_changed = false;
         self.pd_cmds_until_hc = hc + self.t.tcpded;
         self.pd_clock_edges = 0;
+        self.pd_stop_checked = false;
         self.edges_since_entry = 0;
         let _ = tck;
         self.mode = Mode::SelfRefresh;
@@ -509,41 +511,57 @@ impl Device {
             self.pcs[pc].d.div_reset();
         }
         let _ = rule_e;
+        self.ref_next_fs = 0;
+        self.pd_stop_checked = false;
         self.mode = Mode::Normal;
         self.pd_cmds_until_hc = 0;
     }
 
-    /// The first rising edge after a clock stop in power-down / self refresh must come only after tCKPDE / tCKSRE valid clocks.
-    pub(crate) fn pd_clock_restart_check(&mut self) {
-        let was = self.mode;
-        if (was == Mode::PowerDown || was == Mode::SelfRefresh) && self.pd_clock_edges < self.lit("tCKPDE_edges", 0) {
-            // placeholder: stopping the clock earlier than tCKPDE after PDE is detected when the clock restarts
-        }
-    }
-
-    // ---------------------------------------------------------------- periodic maintenance (each rising edge)
+    // ---------------------------------------------------------------- maintenance (each rising edge; scans only when a deadline passed)
     pub(crate) fn maintenance(&mut self) {
         let now = self.now;
         let hc = self.hc;
-        // tRAS(max) and the 9 x tREFI refresh gap, per bank, checked every 32 cycles
-        if (hc / 2) % 32 != 0 {
+        if self.ref_seen != self.last_ref_any_hc {
+            self.ref_seen = self.last_ref_any_hc;
+            self.ref_next_fs = 0;
+        }
+        let scan_ras = hc >= self.ras_next_hc;
+        let scan_ref = self.mode == Mode::Normal && now >= self.ref_next_fs;
+        if !scan_ras && !scan_ref {
             return;
         }
-        let tras_max = self.t.tras_max;
+        let tras_max = self.lit("tRAS_max", self.t.tras_max);
         let max_gap = 9 * self.t.trefi_fs;
+        let (mut nr, mut nf) = (u64::MAX, u64::MAX);
         for pc in 0..2 {
             for bank in 0..self.pcs[pc].banks.len() {
                 let bk = &self.pcs[pc].banks[bank];
-                if bk.open && !bk.open_reported && bk.act_hc.is_some_and(|a| hc.saturating_sub(a) > tras_max) {
-                    self.pcs[pc].banks[bank].open_reported = true;
-                    self.report(Rule::tRAS_max, Some((pc as u32, bank as u32)), "row open longer than 9 x tREFI".into());
+                if scan_ras && bk.open && !bk.open_reported {
+                    let dl = bk.act_hc.unwrap_or(hc) + tras_max;
+                    if hc > dl {
+                        self.pcs[pc].banks[bank].open_reported = true;
+                        self.report(Rule::tRAS_max, Some((pc as u32, bank as u32)), "row open longer than 9 x tREFI".into());
+                    } else {
+                        nr = nr.min(dl + 1);
+                    }
                 }
                 let bk = &self.pcs[pc].banks[bank];
-                if self.mode == Mode::Normal && !bk.refresh_reported && now.saturating_sub(bk.last_ref_fs) > max_gap && bk.last_ref_fs != 0 {
-                    self.pcs[pc].banks[bank].refresh_reported = true;
-                    self.report(Rule::tREFI_post, Some((pc as u32, bank as u32)), "no refresh for 9 x tREFI (more than 8 REFab postponed)".into());
+                if scan_ref && !bk.refresh_reported && bk.last_ref_fs != 0 {
+                    let dl = bk.last_ref_fs + max_gap;
+                    if now > dl {
+                        self.pcs[pc].banks[bank].refresh_reported = true;
+                        self.report(Rule::tREFI_post, Some((pc as u32, bank as u32)), "no refresh for 9 x tREFI (more than 8 REFab postponed)".into());
+                    } else {
+                        nf = nf.min(dl + 1);
+                    }
                 }
             }
+        }
+        if scan_ras {
+            self.ras_next_hc = nr;
+        }
+        if scan_ref {
+            self.ref_next_fs = nf;
         }
     }
 }

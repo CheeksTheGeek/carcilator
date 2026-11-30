@@ -9,6 +9,9 @@ use common::*;
 use hbm4::{Owner, Rule};
 use std::collections::BTreeSet;
 
+#[path = "chk/pd.rs"]
+mod pd;
+
 pub type Case = (Rule, &'static [Rule], fn(&mut Ctx, bool));
 
 /// Open `bank` of PC0 at offset 2 and return the first offset where column commands are legal.
@@ -170,6 +173,12 @@ fn c_trrefd(c: &mut Ctx, bad: bool) {
 }
 
 fn cases() -> Vec<Case> {
+    let mut v = base_cases();
+    v.extend(pd::cases());
+    v
+}
+
+fn base_cases() -> Vec<Case> {
     vec![
         (Rule::tRCDRD, &[], c_trcdrd),
         (Rule::tRCDWR, &[], c_trcdwr),
@@ -225,6 +234,15 @@ fn run(cs: &[Case]) -> (Vec<String>, BTreeSet<Rule>) {
 fn rule_cases() {
     let (fails, _) = run(&cases());
     assert!(fails.is_empty(), "\n{}", fails.join("\n"));
+}
+
+#[test]
+fn unreachable_limits_are_silent_at_the_earliest_legal_position() {
+    for (rule, f) in pd::unreachable() {
+        let mut c = ctx();
+        f(&mut c, false);
+        assert!(c.violations().is_empty(), "{}: {:?}", rule.name(), c.violations());
+    }
 }
 
 #[test]

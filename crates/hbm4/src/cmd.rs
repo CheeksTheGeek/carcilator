@@ -300,6 +300,10 @@ impl Device {
     // ---------------------------------------------------------------- row bus
     fn row_slot(&mut self, rising: bool, r: u64, p: &PinsIn) {
         let hc = self.hc;
+        if matches!(self.mode, Mode::PowerDown | Mode::SelfRefresh) && r & 0xf == 0b1010 {
+            self.row_st = RowSt::Idle;
+            return;
+        }
         let st = self.row_st;
         self.row_st = RowSt::Idle;
         let reserved = |s: &mut Device, why: &str| s.report(Rule::cmd_reserved, None, format!("row bus: {why} (R = {:#05x})", r));
@@ -637,6 +641,7 @@ impl Device {
         bk.row = row;
         bk.act_hc = Some(hc);
         bk.pre_hc = None;
+        self.ras_next_hc = 0;
         bk.ap = false;
         bk.last_rd_hc = None;
         bk.wr_end_hc = None;

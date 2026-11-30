@@ -8,7 +8,8 @@ Usage: gen_shell.py <config.json> <out.sv>
 Config (flat JSON): Component_Name, rtile_mode (x8 | x16 | x16w | 2x8 | 4x4), coreclkout_mhz, link_gen (1..4: Gen5 runs as Gen4 [I]), PF0_VENDOR_ID, PF0_DEVICE_ID,
 PF0_SUBSYSTEM_*, PF0_CLASS_CODE, pf0_bar<i>_size / pf0_bar<i>_flags, msi / msix / interrupt-pin / dsn fields as the P-tile samples; pf_count /
 vf_count_pf<n> / vf_device_id / vf_bar<i>_size (SR-IOV, Ports 0 and 1), cii_enabled; `port<k>_<key>` overrides `<key>` for port k of a bifurcated IP
-(the Device ID of port k defaults to the base Device ID + k).
+(the Device ID of port k defaults to the base Device ID + k). `rtile_port_mode`: `endpoint` (default) or `root_port` (the guide's Port Mode parameter; one role for every
+port of an IP: the user's logic is the root port and the model the device behind it; no SR-IOV, no CII, no FLR / interrupt / MSI-pending ports: tools/rtile/ports.py).
 """
 import json
 import os
@@ -37,6 +38,10 @@ CORE_OUT_T = ([f'p0_rx_st<N>_{s}_o' for s in ('data', 'hdr', 'prefix', 'sop', 'e
 CII_IN = ['p0_cii_override_en_i', 'p0_cii_override_din_i', 'p0_cii_halt_i']
 CII_OUT = ['p0_cii_req_o', 'p0_cii_hdr_poisoned_o', 'p0_cii_hdr_first_be_o', 'p0_cii_func_num_o', 'p0_cii_wr_vf_active_o', 'p0_cii_vf_num_o',
            'p0_cii_wr_o', 'p0_cii_addr_o', 'p0_cii_dout_o']
+# Root Port mode (guide Tbl 2: EP / RP / BP): the EP-only ports are absent (P.EP_ONLY), the Hard IP reconfiguration interface's write side is read (the application programs the
+# Root Port's own configuration space through it), `irq_status_o` is tied 0 (the device behind the Root Port never raises a legacy interrupt), the RP-only inputs are not read
+CORE_IN_RP = [n for n in CORE_IN_T if n not in P.EP_ONLY] + ['p0_hip_reconfig_write_i', 'p0_hip_reconfig_writedata_i']
+CORE_OUT_RP = [n for n in CORE_OUT_T if n not in P.EP_ONLY]
 SV_OUT = {'coreclkout_hip': 'free-running at coreclkout_mhz', 'slow_clk': 'coreclkout_hip / 2', 'pin_perst_n_o': 'the pin_perst_n input, passed through'}
 TIED = {
     'tx_p_out': 'the link is inside the core (two engines exchanging lanes in Rust)', 'tx_n_out': 'the link is inside the core',
@@ -47,12 +52,24 @@ UNREAD = {
     'p0_msi_pnd_func_i': 'MSI pending bits are accepted (p0_msi_pnd_ready_o is always high) and not modelled', 'p0_msi_pnd_addr_i': '-', 'p0_msi_pnd_byte_i': '-',
     'p0_hip_reconfig_write_i': 'writes through the reconfiguration interface are accepted and ignored', 'p0_hip_reconfig_writedata_i': '-',
 }
+TIED_RP = dict(TIED)
+TIED_RP['p0_irq_status_o'] = 'the device behind the Root Port never raises a legacy interrupt'
+UNREAD_RP = {n: v for n, v in UNREAD.items() if n not in ('p0_hip_reconfig_write_i', 'p0_hip_reconfig_writedata_i') and n not in P.EP_ONLY}
+UNREAD_RP['p0_apps_pm_xmt_turnoff_i'] = 'PME_Turn_Off is not modelled'
+UNREAD_RP['p0_app_init_rst_i'] = 'hot reset by the application is not modelled'
 SV_IN = {'pin_perst_n': 'PERST# (active low); with ninit_done low it releases the engines', 'ninit_done': 'active low "FPGA not configured"'}
 
 
 def pk(n, k):
     """The name of per-port signal `n` (written p0_...) for port k."""
     return f'p{k}_{n[3:]}' if n.startswith('p0_') else n
+
+
+def is_rp(c):
+    m = c.get('rtile_port_mode', 'endpoint')
+    if m not in ('endpoint', 'root_port'):
+        raise SystemExit(f'gen_shell: rtile_port_mode {m}: want endpoint or root_port')
+    return m == 'root_port'
 
 
 def params(c, port=0):
@@ -80,6 +97,10 @@ def params(c, port=0):
     p['AXI_WIDTH'] = {'x16': 512, 'x16w': 512, 'x8': 256, 'x4': 128}[cls]   # (the inner core's width is set by RtileCfg::new from the mode)
     p['NSEG'] = P.NSEG[cls]
     p['RT_MODE'] = {'x8': 0, 'x16': 1, 'x16w': 2, 'x4': 3}[cls]
+    if is_rp(c):
+        p['RP'] = 1
+        if is_sriov(p) or is_cii(p) or p.get('FUNCS', 1) > 1:
+            raise SystemExit('gen_shell: rtile_port_mode root_port: a Root Port has one PF, no SR-IOV and no CII (guide 3.2.1, Tbl 15, Tbl 72)')
     if is_sriov(p) and port >= 2:
         raise SystemExit(f'gen_shell: SR-IOV on port {port}: the guide has it on Ports 0 and 1 only (3.2.1, Tbl 15)')
     return c.get('Component_Name', 'rtile_pcie_0'), mode, half, mhz, p
@@ -106,21 +127,24 @@ def generate(cfg_path, out_path):
         raise SystemExit(f'gen_shell: Component_Name {name!r} is not a module name')
     sriov = any(is_sriov(p) for p in plist)
     cii = any(is_cii(p) for p in plist)
-    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii)]
+    rp = is_rp(c)
+    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp)]
     width = {n: w for n, _, w in rows}
     dirs = {n: d for n, d, _ in rows}
-    tied, unread = dict(TIED), dict(UNREAD)
+    tied, unread = (dict(TIED_RP), dict(UNREAD_RP)) if rp else (dict(TIED), dict(UNREAD))
     for r in P.R:
         if r['flag'] == 'sr' and sriov:
             (tied if r['dir'] == 'output' else unread)[r['name']] = 'VF error flag interface: not modelled'
     core_in_k, core_out_k = [], []
     for k, cls in enumerate(P.BIF[mode]):
-        ins = [pk(n, k) for t in CORE_IN_T + (CII_IN if cii else []) for n in P.seg_names(t, cls)]
-        outs = [pk(n, k) for t in CORE_OUT_T + (CII_OUT if cii else []) for n in P.seg_names(t, cls)]
+        ins = [pk(n, k) for t in (CORE_IN_RP if rp else CORE_IN_T) + (CII_IN if cii else []) for n in P.seg_names(t, cls)]
+        outs = [pk(n, k) for t in (CORE_OUT_RP if rp else CORE_OUT_T) + (CII_OUT if cii else []) for n in P.seg_names(t, cls)]
         core_in_k.append(ins)
         core_out_k.append(outs)
+    # the foreign modules of all ports share one signature: Ports 2 and 3 drive the MSI pending ready output the guide has on Ports 0 and 1 only into a wire of their own
+    hidden = [] if rp else [pk('p0_msi_pnd_ready_o', k) for k in range(P.MSI_PORTS, nports)]
     core_in = [n for lst in core_in_k for n in lst]
-    core_out = [n for lst in core_out_k for n in lst]
+    core_out = [n for lst in core_out_k for n in lst if n not in hidden]
     t_all, u_all = {}, {}
     for k, cls in enumerate(P.BIF[mode]):
         for n, v in tied.items():
@@ -142,8 +166,9 @@ def generate(cfg_path, out_path):
          f'// Configuration: {mode} ({"; ".join(f"port {k}: {seg[cls]}, Gen{plist[k]["LINK_GEN"]} x{plist[k]["LINK_WIDTH"]}" for k, cls in enumerate(P.BIF[mode]))}), '
          f'coreclkout_hip {mhz:g} MHz. Ports: docs/ref/intel_rtile_ports.md (Intel/Altera 683501 v26.1.1).',
          '// Behind the ports: crates/rtile-carc (RtileCore, a Carcilator foreign module, one per port) on the pcie4 transaction core (through the bridge shared with the',
-         '// P-tile shell): the endpoint engine linked to a root-complex engine running the host program chosen with +PCIE4_HOST=<name> (a port of a bifurcated IP:',
-         '// +PORT<n>_PCIE4_HOST=<name>); +RTILE_CHECK runs the Avalon-ST protocol checker.', '//', '// Outputs tied to 0:']
+         '// P-tile shell): ' + ('the endpoint engine linked to a root-complex engine running the host program chosen with +PCIE4_HOST=<name> (a port of a bifurcated IP:' if not rp else
+                                'the endpoint engine linked to a root-complex engine that tunnels the root port application\'s TLPs to the device (ROOT PORT mode: the user logic is the root port,'),
+         '// +PORT<n>_PCIE4_HOST=<name>); +RTILE_CHECK runs the Avalon-ST protocol checker.' if not rp else '// the model is the device behind it); +RTILE_CHECK runs the Avalon-ST protocol checker.', '//', '// Outputs tied to 0:']
     for n in [r[0] for r in rows if r[0] in t_all]:
         L.append(f'//   {n:<40} {t_all[n]}')
     L.append('// Inputs not read:')
@@ -152,8 +177,8 @@ def generate(cfg_path, out_path):
     L += ['', '`timescale 1ps/1ps', '']
 
     def core_ports(k):
-        return ([('input', 'coreclkout_hip', 1), ('input', 'slow_clk', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width[n]) for n in core_in_k[k]]
-                + [('output', n, width[n]) for n in core_out_k[k]])
+        return ([('input', 'coreclkout_hip', 1), ('input', 'slow_clk', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width.get(n, 1)) for n in core_in_k[k]]
+                + [('output', n, width.get(n, 1)) for n in core_out_k[k]])
 
     cnames = [f'{name}_core' if nports == 1 else f'{name}_core_p{k}' for k in range(nports)]
     for k in range(nports):
@@ -181,6 +206,9 @@ def generate(cfg_path, out_path):
           f'  always #{half} clk_r = ~clk_r;', "  reg slow_r = 1'b0;", '  always @(posedge clk_r) slow_r <= ~slow_r;', '  assign coreclkout_hip = clk_r;', '  assign slow_clk = slow_r;',
           '  assign pin_perst_n_o = pin_perst_n;',
           '  // the engines run once PERST# is released and the device is configured (one PERST# resets every port)', "  wire sys_reset_n = (pin_perst_n === 1'b1) && (ninit_done === 1'b0);", '']
+    for n in hidden:
+        L.append(f'  wire {n};   // no such port on Ports 2 and 3 (MSI is Ports 0 and 1 only): the foreign module has one signature for every port')
+    L.append('')
     for k in range(nports):
         p = plist[k]
         L.append(f'  {cnames[k]} #(')

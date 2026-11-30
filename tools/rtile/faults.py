@@ -9,7 +9,7 @@ import sys
 
 # name: (FAULT value, rule, extra run plusargs, host program, binary tag[, port the fault is in[, plusarg the value goes to]])
 # binary tags: x16w = samples/rtile_x16w.json with rtl/rtile_ref; sr8 = samples/rtile_x8_sriov.json (2 PFs, 4 + 2 VFs) with rtl/rtile_ref_sr; cii8 = the same with the CII;
-# mp2x8 / mp4x4 = the bifurcated samples (rtl/rtile_ref_sr per port)
+# mp2x8 / mp4x4 = the bifurcated samples (rtl/rtile_ref_sr per port); rp8 / rp16w / mprp4x4: Root Port mode (below)
 FAULTS = {
     'extra-data-cycle': (1, 'RT-FR-06', '', 'dma_e2e', 'x16w'),
     'valid-not-ready': (2, 'RT-RD-01', '+RTILE_TX_STALL=80,40', 'dma_e2e', 'x16w'),
@@ -49,6 +49,18 @@ FAULTS = {
     'port1-over-mps': (4, 'RT-ID-03', '+PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1, 'PTILE_FAULT'),
     'port2-tag-reuse': (5, 'RT-ID-02', '+PTILE_FAULT_PORT=2', 'dma_e2e', 'mp4x4', 2, 'PTILE_FAULT'),
     'port3-bad-function': (9, 'RT-ID-01', '+PTILE_FAULT_PORT=3', 'dma_e2e', 'mp4x4', 3, 'PTILE_FAULT'),
+    # Root Port mode (rtl/rtile_rp_ref around rtl/ptile_rp_ref; rp8 / rp16w = samples/rtile_x8_rp.json / rtile_x16w_rp.json, mprp4x4 = samples/rtile_4x4_rp.json, four Root Ports): the
+    # root port's own faults (+PTILE_FAULT) and the interface's (+RTILE_FAULT); no host program (the verdict is the device's), a fault of port <n> ends in the checker of port <n>
+    'rp-id-field-nonzero': (40, 'RT-RP-01', '+PTILE_FAULT_PORT=1', 'rp', 'mprp4x4', 1, 'PTILE_FAULT'),
+    'rp-config-wrong-bus': (41, 'RT-RP-02', '+PTILE_FAULT_PORT=0', 'rp', 'mprp4x4', 0, 'PTILE_FAULT'),
+    'rp-memory-outside-window': (42, 'RT-RP-03', '+PTILE_FAULT_PORT=2', 'rp', 'mprp4x4', 2, 'PTILE_FAULT'),
+    'rp-port2-over-mps': (4, 'RT-ID-03', '+PTILE_FAULT_PORT=2', 'rp', 'mprp4x4', 2, 'PTILE_FAULT'),
+    'rp-port3-tag-reuse': (5, 'RT-ID-02', '+PTILE_FAULT_PORT=3', 'rp', 'mprp4x4', 3, 'PTILE_FAULT'),
+    'rp-hip-write-dropped': (43, 'RT-RC-04', '', 'rp', 'rp8', 0, 'RTILE_FAULT'),
+    'rp-valid-not-ready': (2, 'RT-RD-01', '+RTILE_TX_STALL=80,40', 'rp', 'rp8', 0, 'RTILE_FAULT'),
+    'rp-gap-in-tlp': (3, 'RT-FR-10', '', 'rp', 'rp16w', 0, 'RTILE_FAULT'),
+    'rp-rx-update-before-ack': (26, 'RT-CR-02', '', 'rp', 'rp8', 0, 'RTILE_FAULT'),
+    'rp-rx-init-drops-early': (27, 'RT-CR-03', '', 'rp', 'rp16w', 0, 'RTILE_FAULT'),
 }
 
 if __name__ == '__main__':

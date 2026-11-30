@@ -22,7 +22,9 @@
 
 module ptile_rp_ref #(
   parameter integer SDW = 4,                 // data DWs per segment: 4 (the x4 core's 128-bit bus), 8
-  parameter integer PORTID = 0
+  parameter integer PORTID = 0,
+  parameter integer TLCFG = 1,               // 1: the tl_cfg_* bus reports the Max Payload Size and bus master enable (P-tile Tbl 74); 0: no such bus (the R-tile: rtl/rtile_rp_ref)
+  parameter integer RID = -1                 // >= 0: the requester ID every completion the root port receives must carry (the R-tile IP's 00:0<port>.0 translation, 8 * port)
 ) (
   input  wire clk,
   input  wire reset_status_n,
@@ -101,8 +103,8 @@ module ptile_rp_ref #(
   reg [1:0]  r_low;
   reg        r_hd, c_hd;
   reg [9:0]  r_len;
-  integer    msi_cnt, cpl_cnt;
-  initial begin msi_cnt = 0; cpl_cnt = 0; end
+  integer    msi_cnt, cpl_cnt, rid_bad;
+  initial begin msi_cnt = 0; cpl_cnt = 0; rid_bad = 0; end
   reg [31:0] msi_data_seen;
   // completion jobs for the device's reads (a FIFO of chunks of at most 64 bytes)
   reg [13:0] j_idx [0:31];
@@ -169,6 +171,7 @@ module ptile_rp_ref #(
         if (rx_st_eop && c_addr == MSI_ADDR) begin msi_cnt = msi_cnt + 1; msi_data_seen <= rx_st_data[31:0]; end
       end
       if (c_kind == K_CPL) begin
+        if (rx_st_sop && RID >= 0 && rx_st_hdr[63:48] != RID) rid_bad = rid_bad + 1;
         for (k = 0; k < SDW; k = k + 1) if (k < nvalid && c_hd) begin rdbuf[rd_n] = rx_st_data[32*k +: 32]; rd_n = rd_n + 1; end
         // the last completion of a read: its Byte Count is what this completion carries
         got_b = {c_len, 2'b00} - c_low;
@@ -333,8 +336,13 @@ module ptile_rp_ref #(
     rc_read(12'h0b, b8); chk(b8 == 8'h06, "class code: bridge");
     rc_read(12'h04, b8); chk(b8 == 8'h07, "command reads back");
     wait_clk(80);
-    chk(cfgv[0][2:0] == 3'd1, "tl_cfg_ctl 0x00 reports Max Payload Size 256");
-    chk(cfgv[0][7] == 1'b1, "tl_cfg_ctl 0x00 reports bus master enable");
+    if (TLCFG != 0) begin
+      chk(cfgv[0][2:0] == 3'd1, "tl_cfg_ctl 0x00 reports Max Payload Size 256");
+      chk(cfgv[0][7] == 1'b1, "tl_cfg_ctl 0x00 reports bus master enable");
+    end else begin
+      rc_read(12'h68, b8); chk(b8 == 8'h20, "Device Control reads back Max Payload Size 256 (no tl_cfg bus)");
+      rc_read(12'h04, b8); chk(b8[2] == 1'b1, "Command reads back bus master enable (no tl_cfg bus)");
+    end
     // ---- 2. enumerate the device
     cfg_read((FAULT == 41) ? 8'h03 : 8'h01, 12'h000, v);
     chk(v[15:0] == 16'h1172, "device vendor ID");
@@ -387,6 +395,7 @@ module ptile_rp_ref #(
       mem_read(BAR + 64'hF014, 1);
       chk(rdbuf[0][1:0] == 2'b01, "device STATUS: done, no error");
     end
+    if (RID >= 0) chk(rid_bad == 0, "every completion carries the requester ID the IP gave this port");
     // ---- 5. verdict
     bar_write(16'hF024, ((checks + 1) << 16) | errors);
     wait_clk(100000);

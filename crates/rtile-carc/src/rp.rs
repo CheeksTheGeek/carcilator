@@ -1,0 +1,304 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The R-tile shell in ROOT PORT mode (guide 683501 Tbl 2: every R-tile topology is EP / RP / BP, the Port Mode parameter selects it): the user's logic is the
+//! root port, this model is the device behind it. The device, the Root Port's own configuration space and the tunnel that carries the application's TLPs to the
+//! device are the P-tile's (`ptile_carc::rp`, PS10); this layer is the R-tile's interface around them: segments with separate header / data / prefix valids,
+//! the credit handshakes of both directions, and the Hard IP reconfiguration interface (read AND write: "In Root Port mode, the application logic uses this
+//! interface to access its PCIe configuration space", guide 4.3.5).
+//!
+//! * the application's TX TLPs go onto the link through the root-complex engine of the inner core (host program `rp_tunnel`); the requester / completer ID
+//!   field the application sends is 0 and the IP translates it to the port's fixed B:D.F (00:00.0, 00:01.0, 00:02.0, 00:03.0: guide 4.3.1.4), so a
+//!   bifurcated IP's device sees a different requester per port;
+//! * RX: the application is the sink, the IP delivers a TLP only when its credits were granted (`RxGrant`), `rx_st_ready_i` is tied high;
+//! * TX: the IP is the sink; the credits it reports are infinite (one `update` with count 0 per counter during initialisation, Tbl 2: completion credits are
+//!   infinite in RP mode; the model does not track the device's receive credits `[I]`: the engines flow-control the link);
+//! * the verdict comes from the device: the application ends the test by writing the TEST_DONE register.
+
+use crate::core::{RtileCfg, RtileIn, RtileOut, RC_LATENCY, RC_WAIT};
+use pcie4_carc::core::Core;
+use pcie4_carc::host::HostMail;
+use ptile_carc::bridge::{trace_line, Bridge, FlrIn};
+use ptile_carc::rp::{RpCfg, RpDevice};
+use rtile_axis::check::{CfgSnap, CheckCfg, Checker, Sample};
+use rtile_axis::credit::{RxGrant, TxGen};
+use rtile_axis::{Cycle, RxPacker, Tlp, Unpacker};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// Wire-order payload DWs (byte 0 in bits 31:24) <-> the interface's (byte 0 in bits 7:0).
+fn swap(v: &[u32]) -> Vec<u32> {
+    v.iter().map(|d| d.swap_bytes()).collect()
+}
+
+/// The link-side requester / completer ID of port `p` (guide 4.3.1.4: B:D.F 00:0<p>.0).
+pub fn link_id(port: u8) -> u32 {
+    u32::from(port) << 3
+}
+
+pub struct RtileRpCore {
+    pub cfg: RtileCfg,
+    br: Bridge,
+    mail: Rc<RefCell<HostMail>>,
+    dev: RpDevice,
+    rpcfg: RpCfg,
+    check: Option<Checker>,
+    tx_unpack: Unpacker,
+    packer: RxPacker,
+    grant: RxGrant,
+    txgen: TxGen,
+    last: RtileOut,
+    release: Option<u64>,
+    cyc: u64,
+    rc_state: Option<(u32, u8)>,
+    rc_wait_left: u32,
+    rc_writes: u64,
+    neg_w: u8,
+    pub violations: usize,
+    pub tx_tlps: u64,
+    pub rx_tlps: u64,
+    finished: bool,
+}
+
+impl RtileRpCore {
+    pub fn new(cfg: RtileCfg, core: Core) -> Result<RtileRpCore, String> {
+        let c = &cfg.core;
+        let mut ck = CheckCfg::new(cfg.mode);
+        ck.funcs = 1;
+        ck.credit_slack = [0, 0];
+        ck.lanes = c.link_width as u8;
+        ck.rp = true;
+        let mail = core.host_mail().clone();
+        let mut p = RtileRpCore {
+            br: Bridge::new(c, core)?,
+            mail,
+            dev: RpDevice::new(cfg.port),
+            rpcfg: RpCfg::new(cfg.port),
+            check: cfg.check.then(|| Checker::new(ck)),
+            tx_unpack: Unpacker::for_mode(cfg.mode, true),
+            packer: RxPacker::new(cfg.mode),
+            grant: RxGrant::default(),
+            txgen: TxGen::default(),
+            last: RtileOut::idle(cfg.mode),
+            release: None,
+            cyc: 0,
+            rc_state: None,
+            rc_wait_left: 0,
+            rc_writes: 0,
+            neg_w: 0,
+            violations: 0,
+            tx_tlps: 0,
+            rx_tlps: 0,
+            finished: false,
+            cfg,
+        };
+        p.br.trace = p.cfg.trace;
+        p.br.tag = "RTILE-TRACE";
+        Ok(p)
+    }
+
+    fn violation(&mut self, v: &rtile_axis::check::Violation, log: &mut Vec<String>) -> Option<String> {
+        self.violations += 1;
+        log.push(format!("RTILE-CHK: {v}"));
+        (!(v.inferred && self.cfg.infer_warn)).then(|| format!("RTILE-CHK {}", v.rule))
+    }
+
+    fn mps_mrrs(&self) -> (u64, u64) {
+        let dc = self.br.core().cfg_word(0x68);
+        (128u64 << (dc >> 5 & 7).min(5), 128u64 << (dc >> 12 & 7).min(5))
+    }
+
+    /// What the checker holds the application to: the Root Port's own Device Control (MPS / MRRS) and the negotiated width.
+    fn cfg_snap(&self) -> CfgSnap {
+        let dc = self.rpcfg.word(0x68);
+        CfgSnap { mps: 128usize << (dc >> 5 & 7).min(5), mrrs: 128usize << (dc >> 12 & 7).min(5), neg_width: self.neg_w, ..Default::default() }
+    }
+
+    pub fn tick(&mut self, i: &RtileIn) -> RtileOut {
+        self.cyc += 1;
+        let mut log: Vec<String> = Vec::new();
+        let mut fatal: Option<String> = None;
+        let mode = self.cfg.mode;
+        let (sec, (mb, ml)) = (self.rpcfg.sec_bus(), self.rpcfg.mem_window());
+        // ---- the Avalon-ST checker on what is on the wires now
+        if self.check.is_some() {
+            let l = &self.last;
+            let s = Sample {
+                rx: l.rx.clone(),
+                rx_ready: i.rx_ready,
+                tx: i.tx.clone(),
+                tx_ready: l.tx_ready,
+                x_tx_ctl: i.x_tx_ctl && l.link_up,
+                rx_init: i.rx_init,
+                rx_update: i.rx_update,
+                rx_cnt: i.rx_cnt,
+                rx_ack: l.rx_ack,
+                tx_init: l.tx_init,
+                tx_update: l.tx_update,
+                tx_cnt: l.tx_cnt,
+                tx_ack: i.tx_ack,
+                link_up: l.link_up,
+                reset_n: l.reset_status_n,
+                rc_read: i.rc_read,
+                rc_write: i.rc_write,
+                rc_wait: l.rc_wait,
+                rc_valid: l.rc_valid,
+                rp_sec_bus: sec,
+                rp_mem_base: mb,
+                rp_mem_limit: ml,
+                cfg: self.cfg_snap(),
+                ..Sample::idle(mode)
+            };
+            let ck = self.check.as_mut().expect("checker");
+            ck.edge(&s);
+            for v in ck.take() {
+                if let Some(f) = self.violation(&v, &mut log) {
+                    fatal.get_or_insert(f);
+                }
+            }
+        }
+        // ---- TLPs the application completed this edge go to the link through the tunnel, with the port's ID
+        let sent: Vec<Tlp> = match self.check.as_ref() {
+            Some(ck) => ck.tx_done.clone(),
+            None => self.tx_unpack.push(&i.tx),
+        };
+        for mut tl in sent {
+            self.tx_tlps += 1;
+            if self.cfg.trace {
+                log.push(trace_line("RTILE-TRACE", self.cyc, "TX app", &tl, &[]));
+            }
+            if tl.hdr.len() >= 2 {
+                tl.hdr[1] = tl.hdr[1] & 0xffff | link_id(self.cfg.port) << 16;
+            }
+            self.mail.borrow_mut().rp.tx.push_back((tl.hdr.clone(), swap(&tl.data)));
+        }
+        // ---- what the link delivered to the root port goes to the application
+        let arrived: Vec<(Vec<u32>, Vec<u32>)> = self.mail.borrow_mut().rp.rx.drain(..).collect();
+        for (h, p) in arrived {
+            self.rx_tlps += 1;
+            self.packer.push(Tlp { hdr: h, data: swap(&p), ..Default::default() });
+        }
+        // ---- the device behind the link
+        let st = self.br.step_ex(i.sys_reset_n, false, FlrIn::default(), 0, &mut log, &mut fatal);
+        let o = st.out;
+        self.neg_w = o.neg_width;
+        let mut cpl = Vec::new();
+        for tl in st.rx {
+            self.dev.on_tlp(&tl, &mut cpl);
+        }
+        let (mps, mrrs) = self.mps_mrrs();
+        let bme = self.br.core().cfg_word(0x04) & 4 != 0;
+        let room = st.backlog < 16 && o.lnk_up;
+        self.dev.step(mps, mrrs, bme, room);
+        for tl in cpl.into_iter().chain(self.dev.out.drain(..)) {
+            if let Err(e) = self.br.queue_tx(&tl, &mut log) {
+                fatal.get_or_insert(format!("rp device: cannot send TLP {:08x?}: {e}", tl.hdr));
+            }
+        }
+        // ---- RX credits (the application is the sink) and the RX interface
+        let rx_ack = self.grant.step(i.rx_init, i.rx_update, i.rx_cnt);
+        let rx = if o.lnk_up {
+            let grant = &mut self.grant;
+            self.packer.pop(&mut |t: &Tlp| grant.take(t.hdr[0], t.data.len()))
+        } else {
+            Cycle::idle(mode)
+        };
+        // ---- TX ready and credits (infinite: the engines flow-control the link)
+        let (period, low) = self.cfg.tx_stall;
+        let stalled = period != 0 && (self.cyc % u64::from(period)) < u64::from(low);
+        let tx_ready = o.lnk_up && self.mail.borrow().rp.tx.len() < self.cfg.tx_backlog && !stalled;
+        let t = self.txgen.step(o.lnk_up, [0; 6], i.tx_ack);
+        // ---- Hard IP reconfiguration: the Root Port's configuration space, one byte per access, not pipelined
+        let mut rc_valid = false;
+        let mut rc_data = 0u8;
+        if let Some((left, byte)) = self.rc_state {
+            if left <= 1 {
+                rc_valid = true;
+                rc_data = byte;
+                self.rc_state = None;
+            } else {
+                self.rc_state = Some((left - 1, byte));
+            }
+        }
+        self.rpcfg.set_link(o.speed, o.neg_width);
+        let accepted = (i.rc_read || i.rc_write) && !self.last.rc_wait;
+        let mut rc_wait = self.rc_wait_left > 0;
+        self.rc_wait_left = self.rc_wait_left.saturating_sub(1);
+        if accepted {
+            if i.rc_write {
+                self.rpcfg.write(i.rc_addr, i.rc_wdata);
+                self.rc_writes += 1;
+            } else if self.rc_state.is_none() && !rc_valid {
+                self.rc_state = Some((RC_LATENCY, self.rpcfg.read(i.rc_addr)));
+            }
+            self.rc_wait_left = RC_WAIT;
+            rc_wait = true;
+        }
+        if i.sys_reset_n {
+            self.release.get_or_insert(self.cyc);
+        } else {
+            self.release = None;
+        }
+        let reset_status_n = self.release.is_some_and(|r| self.cyc - r >= 8);
+        let done = self.dev.done.map(|(e, _)| e == 0);
+        let mut res = RtileOut {
+            rx,
+            tx_ready,
+            rx_ack,
+            tx_init: t.init,
+            tx_update: t.update,
+            tx_cnt: t.cnt,
+            link_up: o.lnk_up,
+            dl_up: o.lnk_up,
+            ltssm: if o.lnk_up { 0x11 } else if o.phy_link_status == 0 { 0 } else { 1 },
+            reset_status_n,
+            rc_wait,
+            rc_valid,
+            rc_data,
+            log,
+            done,
+            fatal,
+            ..RtileOut::idle(mode)
+        };
+        if let Some(d) = done {
+            if !self.finished {
+                self.finished = true;
+                let (errs, checks) = self.dev.done.unwrap_or((0, 0));
+                res.log.push(format!(
+                    "PCIE4: {} (rp_ref: {checks} checks, {errs} error(s); device: {} PIO reads, {} PIO writes, {} DMA reads, {} DMA writes, {} interrupt(s))",
+                    if d { "PASS" } else { "FAIL" },
+                    self.dev.pio_reads,
+                    self.dev.pio_writes,
+                    self.dev.dma_reads,
+                    self.dev.dma_writes,
+                    self.dev.irqs
+                ));
+                res.log.push(format!("RTILE: Root Port: {} configuration write(s) through hip_reconfig, requester ID on the link {:#06x}", self.rc_writes, link_id(self.cfg.port)));
+                if let Some(ck) = self.check.as_mut() {
+                    ck.finish();
+                    let vs = ck.take();
+                    for v in vs {
+                        if let Some(f) = self.violation(&v, &mut res.log) {
+                            res.fatal.get_or_insert(f);
+                        }
+                    }
+                    let n = self.violations;
+                    res.log.push(format!(
+                        "RTILE-CHK: {} ({} cycles, {} rules, {} violation(s), {} TLPs from the application, {} to it)",
+                        if n == 0 { "PASS" } else { "FAIL" },
+                        self.cyc,
+                        rtile_axis::check::RULES.len(),
+                        n,
+                        self.tx_tlps,
+                        self.rx_tlps
+                    ));
+                    if n != 0 {
+                        res.fatal.get_or_insert("RTILE-CHK: violations".to_string());
+                    }
+                }
+            } else {
+                res.done = None;
+            }
+        }
+        self.last = res.clone();
+        res
+    }
+}

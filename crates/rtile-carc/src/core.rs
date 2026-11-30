@@ -46,6 +46,8 @@ pub struct RtileCfg {
     /// `+RTILE_CII_HALT_LIMIT=<cycles>` (RT-CI-04) and `+RTILE_FLR_LIMIT=<cycles>` (RT-FL-01 / RT-FL-06): the checker's bounds.
     pub cii_halt_limit: Option<u64>,
     pub flr_limit: Option<u64>,
+    /// Root Port mode (`RP` parameter, the guide's Port Mode = Root Port): see [`crate::rp::RtileRpCore`].
+    pub rp: bool,
 }
 
 impl RtileCfg {
@@ -59,7 +61,7 @@ impl RtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None }
+        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false }
     }
 }
 
@@ -77,6 +79,9 @@ pub struct RtileIn {
     pub flr_completed_pf: u8,
     pub rc_read: bool,
     pub rc_addr: u32,
+    /// `hip_reconfig_write_i` / `hip_reconfig_writedata_i` (a Root Port programs its own configuration space through them).
+    pub rc_write: bool,
+    pub rc_wdata: u8,
     pub x_tx_ctl: bool,
     /// `flr_completed_vf_i` with `flr_completed_pf_num_i` and `flr_completed_vf_num_i`.
     pub flr_completed_vf: bool,
@@ -102,6 +107,8 @@ impl RtileIn {
             flr_completed_pf: 0,
             rc_read: false,
             rc_addr: 0,
+            rc_write: false,
+            rc_wdata: 0,
             x_tx_ctl: false,
             flr_completed_vf: false,
             flr_completed_pf_num: 0,
@@ -375,6 +382,7 @@ impl RtileCore {
                 app_int: i.app_int,
                 app_int_ready: l.app_int_ready,
                 rc_read: i.rc_read,
+                rc_write: i.rc_write,
                 rc_wait: l.rc_wait,
                 rc_valid: l.rc_valid,
                 flr_rcvd: l.flr_rcvd_pf,
@@ -396,6 +404,9 @@ impl RtileCore {
                 cii_dout: l.cii.dout,
                 cii_halt: i.cii_halt,
                 cii_override_en: i.cii_override_en,
+                rp_sec_bus: 0,
+                rp_mem_base: 0,
+                rp_mem_limit: 0,
                 cfg: self.cfg_snap(),
             };
             let ck = self.check.as_mut().expect("checker");

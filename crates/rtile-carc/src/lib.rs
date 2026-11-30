@@ -8,8 +8,10 @@
 //! foreign module and one [`RtileCore`] per port (parameters `PORT`, `NPORTS`): `+PORT<k>_<name>` gives a plusarg to port k only (`+PORT1_PCIE4_HOST=...`).
 
 pub mod core;
+pub mod rp;
 
-use crate::core::{RtileCfg, RtileCore as Shell, RtileIn, RtileOut};
+use crate::core::{RtileCfg, RtileCore as EpShell, RtileIn, RtileOut};
+use crate::rp::RtileRpCore;
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use pcie4_axis::bits::{get_bits, set_bits};
 use pcie4_carc::cfg::CoreCfg;
@@ -17,6 +19,21 @@ use rtile_axis::{Cycle, Mode};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use crate::core::RtileCore as Core;
+
+/// The inner half of one port: an endpoint (the user's logic is the device) or a Root Port (the user's logic is the root port: `rp`).
+enum Shell {
+    Ep(Box<EpShell>),
+    Rp(Box<RtileRpCore>),
+}
+
+impl Shell {
+    fn tick(&mut self, i: &RtileIn) -> RtileOut {
+        match self {
+            Shell::Ep(s) => s.tick(i),
+            Shell::Rp(s) => s.tick(i),
+        }
+    }
+}
 
 /// Ports of this simulation (every foreign instance counts itself) and those whose host program has passed: the simulation ends with the last one.
 static TOTAL: AtomicUsize = AtomicUsize::new(0);
@@ -67,11 +84,12 @@ struct Ports {
     tx_init: [usize; 2],
     tx_ack: [usize; 2],
     tx_ready: usize,
-    app_int: usize,
-    app_int_ready: usize,
-    msi_pnd_ready: usize,
+    /// The Endpoint's interrupt / FLR ports (absent in Root Port mode: guide Tbl 65, 66, 78 are EP / BP).
+    ep: Option<EpPorts>,
     rc_addr: usize,
     rc_read: usize,
+    /// `hip_reconfig_write_i` / `hip_reconfig_writedata_i` (read by a Root Port).
+    rc_write: Option<(usize, usize)>,
     rc_data: usize,
     rc_valid: usize,
     rc_wait: usize,
@@ -81,6 +99,13 @@ struct Ports {
     reset_status_n: usize,
     slow_reset_status_n: usize,
     ip_rst_n: usize,
+    cii: Option<CiiPorts>,
+}
+
+struct EpPorts {
+    app_int: usize,
+    app_int_ready: usize,
+    msi_pnd_ready: usize,
     flr_rcvd: usize,
     flr_completed: usize,
     flr_rcvd_vf: usize,
@@ -89,7 +114,6 @@ struct Ports {
     flr_completed_vf: usize,
     flr_completed_pf_num: usize,
     flr_completed_vf_num: usize,
-    cii: Option<CiiPorts>,
 }
 
 /// The CII ports (present when the configuration enables the interface).
@@ -218,8 +242,14 @@ impl RtileCore {
         io.set_output(p.tx_cnt[0], (0..3).fold(0u64, |a, k| a | u64::from(o.tx_cnt[k] & 3) << (2 * k)));
         io.set_output(p.tx_cnt[1], (0..3).fold(0u64, |a, k| a | u64::from(o.tx_cnt[3 + k] & 15) << (4 * k)));
         io.set_output(p.tx_ready, u64::from(o.tx_ready));
-        io.set_output(p.app_int_ready, u64::from(o.app_int_ready));
-        io.set_output(p.msi_pnd_ready, 1);
+        if let Some(e) = &p.ep {
+            io.set_output(e.app_int_ready, u64::from(o.app_int_ready));
+            io.set_output(e.msi_pnd_ready, 1);
+            io.set_output(e.flr_rcvd, u64::from(o.flr_rcvd_pf));
+            io.set_output(e.flr_rcvd_vf, u64::from(o.flr_rcvd_vf));
+            io.set_output(e.flr_rcvd_pf_num, u64::from(o.flr_rcvd_pf_num));
+            io.set_output(e.flr_rcvd_vf_num, u64::from(o.flr_rcvd_vf_num));
+        }
         io.set_output(p.rc_data, u64::from(o.rc_data));
         io.set_output(p.rc_valid, u64::from(o.rc_valid));
         io.set_output(p.rc_wait, u64::from(o.rc_wait));
@@ -229,10 +259,6 @@ impl RtileCore {
         io.set_output(p.reset_status_n, u64::from(o.reset_status_n));
         io.set_output(p.slow_reset_status_n, u64::from(o.reset_status_n));
         io.set_output(p.ip_rst_n, u64::from(o.reset_status_n));
-        io.set_output(p.flr_rcvd, u64::from(o.flr_rcvd_pf));
-        io.set_output(p.flr_rcvd_vf, u64::from(o.flr_rcvd_vf));
-        io.set_output(p.flr_rcvd_pf_num, u64::from(o.flr_rcvd_pf_num));
-        io.set_output(p.flr_rcvd_vf_num, u64::from(o.flr_rcvd_vf_num));
         if let Some(c) = &p.cii {
             io.set_output(c.req, u64::from(o.cii.req));
             io.set_output(c.poisoned, u64::from(o.cii.poisoned));
@@ -265,8 +291,11 @@ impl Foreign for RtileCore {
         let prefix = if nports > 1 { format!("PORT{port}_") } else { String::new() };
         let pa = |n: &str| -> Option<&str> { if nports > 1 { init.plusarg(&format!("{prefix}{n}")).or_else(|| init.plusarg(n)) } else { init.plusarg(n) } };
         cfg.port = port as u8;
+        let rp = init.param_int("RP").unwrap_or(0) != 0;
+        cfg.rp = rp;
         TOTAL.fetch_add(1, Ordering::SeqCst);
-        let core = pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix);
+        // a Root Port: the user's logic is the root port, the inner core's root complex only tunnels its TLPs (`ptile_carc::rp`)
+        let core = if rp { pcie4_carc::build_core_host(init, cfg.core.clone(), &prefix, Some(ptile_carc::rp::PROGRAM)) } else { pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix) };
         cfg.flr_limit = pa("RTILE_FLR_LIMIT=").map(|v| v.parse::<u64>().unwrap_or_else(|_| panic!("rtile: {}: +RTILE_FLR_LIMIT={v}: not an integer", init.instance)));
         cfg.cii_halt_limit = pa("RTILE_CII_HALT_LIMIT=").map(|v| v.parse::<u64>().unwrap_or_else(|_| panic!("rtile: {}: +RTILE_CII_HALT_LIMIT={v}: not an integer", init.instance)));
         let cfg_cii = init.param_int("CII").unwrap_or(0) != 0;
@@ -279,7 +308,11 @@ impl Foreign for RtileCore {
         cfg.check = pa("RTILE_CHECK").is_some_and(|v| v != "=0");
         cfg.infer_warn = pa("RTILE_INFER_WARN").is_some_and(|v| v != "=0");
         cfg.trace = pa("RTILE_TRACE").is_some_and(|v| v != "=0");
-        let shell = Shell::new(cfg, core).unwrap_or_else(|e| panic!("rtile: {}: {e}", init.instance));
+        let shell = if rp {
+            Shell::Rp(Box::new(RtileRpCore::new(cfg, core).unwrap_or_else(|e| panic!("rtile: {}: {e}", init.instance))))
+        } else {
+            Shell::Ep(Box::new(EpShell::new(cfg, core).unwrap_or_else(|e| panic!("rtile: {}: {e}", init.instance))))
+        };
         let i = |n: &str| idx(init, false, n);
         // (the foreign modules of all ports share one signature, and the simulator may name the ports of every instance after the first of them:
         // look the port up under this port's name, then under Port 0's)
@@ -329,11 +362,22 @@ impl Foreign for RtileCore {
             tx_init: [o("tx_st_hcrdt_init_o"), o("tx_st_dcrdt_init_o")],
             tx_ack: [ip("tx_st_hcrdt_init_ack_i"), ip("tx_st_dcrdt_init_ack_i")],
             tx_ready: o("tx_st_ready_o"),
-            app_int: ip("app_int_i"),
-            app_int_ready: o("app_int_ready_o"),
-            msi_pnd_ready: o("msi_pnd_ready_o"),
+            ep: (!rp).then(|| EpPorts {
+                app_int: ip("app_int_i"),
+                app_int_ready: o("app_int_ready_o"),
+                msi_pnd_ready: o("msi_pnd_ready_o"),
+                flr_rcvd: o("flr_rcvd_pf_o"),
+                flr_completed: ip("flr_completed_pf_i"),
+                flr_rcvd_vf: o("flr_rcvd_vf_o"),
+                flr_rcvd_pf_num: o("flr_rcvd_pf_num_o"),
+                flr_rcvd_vf_num: o("flr_rcvd_vf_num_o"),
+                flr_completed_vf: ip("flr_completed_vf_i"),
+                flr_completed_pf_num: ip("flr_completed_pf_num_i"),
+                flr_completed_vf_num: ip("flr_completed_vf_num_i"),
+            }),
             rc_addr: ip("hip_reconfig_address_i"),
             rc_read: ip("hip_reconfig_read_i"),
+            rc_write: rp.then(|| (ip("hip_reconfig_write_i"), ip("hip_reconfig_writedata_i"))),
             rc_data: o("hip_reconfig_readdata_o"),
             rc_valid: o("hip_reconfig_readdatavalid_o"),
             rc_wait: o("hip_reconfig_waitrequest_o"),
@@ -343,14 +387,6 @@ impl Foreign for RtileCore {
             reset_status_n: o("reset_status_n_o"),
             slow_reset_status_n: o("slow_reset_status_n_o"),
             ip_rst_n: o("ip_rst_n_o"),
-            flr_rcvd: o("flr_rcvd_pf_o"),
-            flr_completed: ip("flr_completed_pf_i"),
-            flr_rcvd_vf: o("flr_rcvd_vf_o"),
-            flr_rcvd_pf_num: o("flr_rcvd_pf_num_o"),
-            flr_rcvd_vf_num: o("flr_rcvd_vf_num_o"),
-            flr_completed_vf: ip("flr_completed_vf_i"),
-            flr_completed_pf_num: ip("flr_completed_pf_num_i"),
-            flr_completed_vf_num: ip("flr_completed_vf_num_i"),
             cii: cfg_cii.then(|| CiiPorts {
                 halt: ip("cii_halt_i"),
                 ov_en: ip("cii_override_en_i"),
@@ -402,16 +438,18 @@ impl Foreign for RtileCore {
             rx_update: join(bits(p.rx_upd[0]), bits(p.rx_upd[1])),
             rx_cnt,
             tx_ack: join(bits(p.tx_ack[0]), bits(p.tx_ack[1])),
-            app_int: io.input_u64(p.app_int) as u8,
-            flr_completed_pf: io.input_u64(p.flr_completed) as u8,
-            flr_completed_vf: io.input_u64(p.flr_completed_vf) & 1 != 0,
-            flr_completed_pf_num: io.input_u64(p.flr_completed_pf_num) as u8 & 7,
-            flr_completed_vf_num: io.input_u64(p.flr_completed_vf_num) as u16 & 0x7ff,
+            app_int: p.ep.as_ref().map_or(0, |e| io.input_u64(e.app_int) as u8),
+            flr_completed_pf: p.ep.as_ref().map_or(0, |e| io.input_u64(e.flr_completed) as u8),
+            flr_completed_vf: p.ep.as_ref().is_some_and(|e| io.input_u64(e.flr_completed_vf) & 1 != 0),
+            flr_completed_pf_num: p.ep.as_ref().map_or(0, |e| io.input_u64(e.flr_completed_pf_num) as u8 & 7),
+            flr_completed_vf_num: p.ep.as_ref().map_or(0, |e| io.input_u64(e.flr_completed_vf_num) as u16 & 0x7ff),
             cii_halt: p.cii.as_ref().is_some_and(|c| io.input_u64(c.halt) & 1 != 0),
             cii_override_en: p.cii.as_ref().is_some_and(|c| io.input_u64(c.ov_en) & 1 != 0 && !io.input_has_x(c.ov_en)),
             cii_override_din: p.cii.as_ref().map_or(0, |c| io.input_u64(c.ov_din) as u32),
             rc_read: io.input_u64(p.rc_read) & 1 != 0,
             rc_addr: io.input_u64(p.rc_addr) as u32,
+            rc_write: p.rc_write.is_some_and(|(w, _)| io.input_u64(w) & 1 != 0),
+            rc_wdata: p.rc_write.map_or(0, |(_, d)| io.input_u64(d) as u8),
             x_tx_ctl,
         };
         let out = self.shell.tick(&inp);

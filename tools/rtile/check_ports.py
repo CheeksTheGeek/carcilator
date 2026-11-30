@@ -34,7 +34,8 @@ def check(path, mode):
     errs = []
     sriov = 'p0_vf_err_poisonedwrreq_s0_o' in text
     cii = 'p0_cii_req_o' in text
-    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii)]
+    rp = 'p0_irq_status_o' in text
+    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp)]
     mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])]
     if len(mods) != 1:
         return [f'expected one shell module, found {[m[0] for m in mods]}']
@@ -60,6 +61,8 @@ def check(path, mode):
     for n, (d, w) in cports.items():
         if n in ('coreclkout_hip', 'slow_clk', 'sys_reset_n'):
             continue
+        if n not in table and re.fullmatch(r'p[2-3]_msi_pnd_ready_o', n):
+            continue  # a wire of its own in the shell (MSI is Ports 0 and 1 only): see gen_shell.py
         if n not in table:
             errs.append(f'core port {n} is not a port of the table')
         elif table[n] != (d, w):
@@ -107,7 +110,7 @@ def main():
     if errs:
         raise SystemExit(1)
     t = open(sys.argv[1]).read()
-    n = len(P.ports(sys.argv[2], 'p0_vf_err_poisonedwrreq_s0_o' in t, False, 'p0_cii_req_o' in t))
+    n = len(P.ports(sys.argv[2], 'p0_vf_err_poisonedwrreq_s0_o' in t, False, 'p0_cii_req_o' in t, 'p0_irq_status_o' in t))
     print(f'check_ports: {sys.argv[1]}: {n} ports match the table ({sys.argv[2]}); tie-offs and unread inputs agree')
 
 

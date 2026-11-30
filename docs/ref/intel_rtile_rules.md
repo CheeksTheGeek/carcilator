@@ -71,6 +71,7 @@ its values for at least two cycles (guide: "should be held until ready").
 | RT-RC-01 | A | `hip_reconfig_read_i` is held until `hip_reconfig_waitrequest_o` is low (the request is accepted then) | 4.3.5 Tbl 69 |
 | RT-RC-02 | A | the reconfiguration interface is not pipelined: no new read before `readdatavalid` of the last one | 4.3.5 `read_i` |
 | RT-RC-03 | M | `hip_reconfig_readdatavalid_o` only for an accepted read | 4.3.5 |
+| RT-RC-04 | A | `hip_reconfig_write_i` (with its address and data) is held until `hip_reconfig_waitrequest_o` is low (the write is accepted then) | 4.3.5 Tbl 69 |
 | RT-FL-01 | A | after `flr_rcvd_pf_o[f]` the application pulses `flr_completed_pf_i[f]` within 100 ms | 4.3.12 Tbl 78 (P-tile Tbl 49: 100 ms) |
 | RT-FL-02 | M | `flr_rcvd_pf_o[f]` is a pulse (not held) `[I: at most 8 cycles; the guide says "pulse-based" without a width]` | 4.3.12 |
 | RT-FL-03 | A | `flr_completed_pf_i[f]` is a one-cycle pulse of `slow_clk` `[I: at most 2 coreclkout_hip cycles]` | 4.3.12 |
@@ -98,6 +99,20 @@ Ports 0 and 1 are the SR-IOV capable controllers (up to 8 PFs and 2048 VFs in th
 | RT-CI-04 | A | `[I]` `cii_halt_i` is not held longer than the limit (the configuration request would be hung; default 100000 cycles) | 4.3.8 |
 | RT-CI-05 | A | `cii_override_en_i` only while `cii_req_o` is high (two idle cycles of grace for an application that registers it) | 4.3.8 Tbl 72 |
 | RT-CI-06 | M | `[I]` two requests are separated by at least 4 cycles with `cii_req_o` low | 4.3.8 |
+
+## Root Port mode (`rtile_port_mode` = `root_port`; guide Tbl 2: every R-tile topology is EP / RP / BP)
+
+In Root Port mode the user's logic is the root port: it sends configuration requests, memory requests to the device's BARs and completions of the device's upstream requests; the IP model is the device behind it. The
+ports follow the EP / RP column of each table (docs/ref/intel_rtile_ports.md, "Root Port mode"): `app_int_*`, `msi_pnd_*`, `flr_*`, the CII and the VF error flags (EP only) are absent, `irq_status_o`, `apps_pm_xmt_turnoff_i`
+and `app_init_rst_i` are present, and the Hard IP reconfiguration interface (read and write) is the way the application reaches the Root Port's own configuration space (guide 4.3.5: "In Root Port mode, the
+application logic uses this interface to access its PCIe configuration space"). The endpoint rules about functions, VFs, interrupts and FLR have nothing to check. RT-ID-02 / RT-ID-04 also cover the configuration requests of the
+root port (their completions come back with the tag). The IP translates the zero requester ID to the port's fixed B:D.F (Tbl of 4.3.1.4: ports 0..3 are 00:00.0, 00:01.0, 00:02.0, 00:03.0).
+
+| ID | who | rule | source |
+|---|---|---|---|
+| RT-RP-01 | A | in Root Port mode the requester / completer ID field of a TX header (`tx_st<N>_hdr_i[95:80]`) is 0 | 4.3.1.4 `pX_tx_stN_hdr_i` ("must be set to 0x0") |
+| RT-RP-02 | A | `[I]` a Type 0 configuration request is for the bus below the Root Port: its bus number equals the Secondary Bus Number the application programmed (Type 1 header 0x19) | Root Port Enumeration (appendix B), 4.3.5 |
+| RT-RP-03 | A | `[I]` a memory request goes downstream only inside the Root Port's Memory Base / Limit window (Type 1 header 0x20 / 0x22, bits 31:20) | Root Port Enumeration (appendix B) |
 
 ## Open points of the R-tile guide the model resolves (`[I]`)
 

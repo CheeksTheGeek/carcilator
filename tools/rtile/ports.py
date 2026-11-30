@@ -12,7 +12,9 @@ Gen5 1x16 only offers this one, guide Tbl 49/50). Widths are per segment: data 2
 Tbl 2/3): `2x8` = Ports 0 and 1, each an x8 core in single-width mode (one 256-bit segment), `4x4` = Ports 0..3, each an x4 core in single-width mode
 (one 128-bit segment). Every port is its own link with its own configuration space, `p<k>_` ports and checker; double-width bifurcated modes
 (`st1_*` of Tbl 50/51, a TLP may start in segment 1 under the conditions of Tbl 60) are not generated (gap). Unlike the P-tile (whose x4 ports are Root
-Port only) every R-tile topology is EP / RP / BP (Tbl 2): there is no Root-Port-only mode.
+Port only) every R-tile topology is EP / RP / BP (Tbl 2): there is no Root-Port-only mode; the role is the guide's Port Mode parameter, `rtile_port_mode`
+(`endpoint`, the default, or `root_port`) of gen_shell.py, one role for every port of an IP. The port set of a Root Port follows the "EP / RP" column of each
+table (rows of `EP_ONLY` are absent, rows flagged `rp` present).
 """
 import json
 import os
@@ -28,13 +30,21 @@ LANES = {'x8': 8, 'x16': 16, 'x16w': 16, '2x8': 16, '4x4': 16}
 # widths of the x4 class that differ from the x8 class (one 128-bit data segment; the empty field has 2 bits [I])
 X4_W = {'data_o': 128, 'data_i': 128, 'empty_o': 2}
 
+# rows that exist in Endpoint mode only (the "EP" / "EP/BP" column of Tbl 65 `app_int_*`, Tbl 66 `msi_pnd_*`, Tbl 78 `flr_*`; the CII Tbl 72 and the VF error flags Tbl 16 are
+# flagged `cii` / `sr`): absent in Root Port mode. Rows flagged `rp` (`irq_status_o` Tbl 65: RP; `apps_pm_xmt_turnoff_i` Tbl 75: RP; `app_init_rst_i` Tbl 75: RP/BP) exist in it only.
+EP_ONLY = {'p0_app_int_i', 'p0_app_int_ready_o', 'p0_msi_pnd_func_i', 'p0_msi_pnd_addr_i', 'p0_msi_pnd_byte_i', 'p0_msi_pnd_ready_o', 'p0_flr_rcvd_pf_o', 'p0_flr_rcvd_vf_o',
+           'p0_flr_rcvd_pf_num_o', 'p0_flr_rcvd_vf_num_o', 'p0_flr_completed_pf_i', 'p0_flr_completed_vf_i', 'p0_flr_completed_pf_num_i', 'p0_flr_completed_vf_num_i'}
+# the MSI pending interface is on Ports 0 and 1 only ("Only Ports 0 and 1 support MSI", 4.3.4.2)
+MSI_PORTS = 2
+MSI_PND = {'p0_msi_pnd_func_i', 'p0_msi_pnd_addr_i', 'p0_msi_pnd_byte_i', 'p0_msi_pnd_ready_o'}
+
 # credit counters: header P, NP, CPL then data P, NP, CPL
 R = []
 
 
 def row(name, d, w, grp, src, flag='', note='', modes=MODES):
     """flag: '' as the guide; 'I' the guide leaves a detail open; 'opt' optional interface not generated; 'cii' the Configuration Intercept Interface
-    (generated with `cii_enabled`); 'sr' the VF error flag interface (generated for an SR-IOV configuration, Port 0 only)."""
+    (generated with `cii_enabled`); 'sr' the VF error flag interface (generated for an SR-IOV configuration, Port 0 only); 'rp' a Root Port mode only port."""
     R.append(dict(name=name, dir=d, w=w, group=grp, src=src, flag=flag, note=note, modes=modes))
 
 
@@ -91,8 +101,9 @@ for k, (wu, wc) in (('h', (3, 6)), ('d', (3, 12))):
 S = f'{G} 4.3.4.1 Tbl 65'
 row('p0_app_int_i', 'input', 8, 'irq', S, '', 'slow_clk; legacy INTx per PF; hold until app_int_ready_o')
 row('p0_app_int_ready_o', 'output', 8, 'irq', S, '', 'slow_clk; one bit per PF')
+row('p0_irq_status_o', 'output', 1, 'irq', S, 'rp', 'slow_clk; RP only: legacy interrupts the Root Port receives (the source is logged in the Root Port Interrupt Status registers)')
 S = f'{G} 4.3.4.2 Tbl 66'
-row('p0_msi_pnd_func_i', 'input', 3, 'irq', S, '', 'slow_clk; Ports 0 and 1 only')
+row('p0_msi_pnd_func_i', 'input', 3, 'irq', S, '', 'slow_clk; Ports 0 and 1 only (EP / BP)')
 row('p0_msi_pnd_addr_i', 'input', 2, 'irq', S)
 row('p0_msi_pnd_byte_i', 'input', 8, 'irq', S)
 row('p0_msi_pnd_ready_o', 'output', 1, 'irq', S)
@@ -102,10 +113,13 @@ row('p0_hip_reconfig_address_i', 'input', 32, 'reconfig', S, '', '[31:21] VF num
 row('p0_hip_reconfig_read_i', 'input', 1, 'reconfig', S, '', 'not pipelined')
 row('p0_hip_reconfig_readdata_o', 'output', 8, 'reconfig', S)
 row('p0_hip_reconfig_readdatavalid_o', 'output', 1, 'reconfig', S)
-row('p0_hip_reconfig_write_i', 'input', 1, 'reconfig', S, 'I', 'writes are accepted and ignored by the shell')
+row('p0_hip_reconfig_write_i', 'input', 1, 'reconfig', S, 'I', 'Endpoint: writes are accepted and ignored by the shell; Root Port: the write programs the Root Port\'s own configuration space')
 row('p0_hip_reconfig_writedata_i', 'input', 8, 'reconfig', S)
 row('p0_hip_reconfig_waitrequest_o', 'output', 1, 'reconfig', S)
 # ---- status (4.3.10 Tbl 76), FLR (4.3.12 Tbl 78)
+S = f'{G} 4.3.9 Tbl 75'
+row('p0_apps_pm_xmt_turnoff_i', 'input', 1, 'pm', S, 'rp', 'slow_clk; RP only: pulse requesting a PM_Turn_Off message')
+row('p0_app_init_rst_i', 'input', 1, 'pm', S, 'rp', 'asynchronous; RP / TL Bypass: pulse requesting a hot reset of the downstream device')
 S = f'{G} 4.3.10 Tbl 76'
 row('p0_link_up_o', 'output', 1, 'status', S)
 row('p0_dl_up_o', 'output', 1, 'status', S)
@@ -169,14 +183,20 @@ def _width(r, name, cls, mode):
     return r['w']
 
 
-def ports(mode, sriov=False, include_opt=False, cii=False):
+def ports(mode, sriov=False, include_opt=False, cii=False, rp=False):
     """[(name, dir, width, row)] for `mode`: the shared ports (clocks, reference clocks, PERST, serial lanes, VF error `user_*` inputs) first, then every port's own
     group `p<k>_...` (segment numbers expanded). The VF error flag interface (flag `sr`) only with `sriov` (its `p0_` set on Port 0 only), the CII (flag `cii`)
-    with `cii`; optional-interface rows only with include_opt."""
+    with `cii`; optional-interface rows only with include_opt. `rp`: Root Port mode: the EP-only rows, the CII and the VF error flags are absent, the `rp` rows present."""
     classes = BIF[mode]
 
     def keep(r, k):
         f = r['flag']
+        if rp and (r['name'] in EP_ONLY or f in ('cii', 'sr')):
+            return include_opt
+        if f == 'rp':
+            return rp or include_opt
+        if not rp and r['name'] in MSI_PND and k >= MSI_PORTS:
+            return include_opt
         if f == 'opt':
             return include_opt
         if f == 'cii':
@@ -220,7 +240,7 @@ def gen_ports_md():
          '| port | dir | x8 | x16 | x16w | group | source | note |', '|---|---|---|---|---|---|---|---|']
     single = ('x8', 'x16', 'x16w')
     for r in R:
-        if r['flag'] in ('opt', 'cii', 'sr'):
+        if r['flag'] in ('opt', 'cii', 'sr', 'rp'):
             continue
         w = [r['w'] if r['w'] != 'lanes' else LANES[m] for m in single]
         cnt = [len(seg_names(r['name'], m)) for m in single]
@@ -228,14 +248,26 @@ def gen_ports_md():
         L.append(f"| `{r['name']}` | {r['dir']} | {cell(0)} | {cell(1)} | {cell(2)} | {r['group']} | {r['src']} | {('**I** ' if r['flag'] == 'I' else '') + r['note']} |")
     L += ['', '## Port bifurcation (guide 3.1 Tbl 14, 4.1, 4.3.1 Tbl 50 / 51)', '',
           'Modes (`rtile_mode`): `2x8` (Ports 0 and 1: two x8 cores, single-width: one 256-bit segment each) and `4x4` (Ports 0..3: four x4 cores, single-width:',
-          'one **128-bit** data segment each; the `empty` field has 2 bits **I**). Every R-tile topology is EP / RP / BP (Tbl 2, 3): the shell instantiates all ports as',
-          'endpoints and there is no Root-Port-only port to treat differently. Shared ports: `coreclkout_hip`, `slow_clk`, `refclk0/1`, `pin_perst_n`, `pin_perst_n_o`,',
+          'one **128-bit** data segment each; the `empty` field has 2 bits **I**). Every R-tile topology is EP / RP / BP (Tbl 2, 3): there is no Root-Port-only port',
+          'to treat differently; the role of the IP is `rtile_port_mode` (one role for every port; "Root Port mode" below). The MSI pending interface (`msi_pnd_*`) exists on Ports 0 and 1',
+          'only ("Only Ports 0 and 1 support MSI", 4.3.4.2): Ports 2 and 3 of a `4x4` IP have no such ports. Shared ports: `coreclkout_hip`, `slow_clk`, `refclk0/1`, `pin_perst_n`, `pin_perst_n_o`,',
           '`ninit_done`, the serial lanes (16 in both modes: the lane map of Tbl 14 is not modelled, the lanes are not read) and the SR-IOV `vf_err_overflow_o` / `user_*`',
           'inputs. Per port `p<k>_`: every `p0_` row of the table above. SR-IOV (guide 3.2.1): Ports 0 and 1 only (Ports 2 and 3 have one PF); independent per-port',
           'warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`) are accepted and ignored: one PERST# resets every port. Double-width (`st1_*`) bifurcated modes are not generated (gap).', '',
           '| mode | ports | width classes | serial lanes | ports in the generated shell |', '|---|---|---|---|---|']
     for m in MODES:
         L.append(f"| `{m}` | {len(BIF[m])} | {', '.join(BIF[m])} | {LANES[m]} | {len(ports(m))} |")
+    L += ['', '## Root Port mode (`"rtile_port_mode": "root_port"`; guide 3.1 Tbl 2: every topology is EP / RP / BP)', '',
+          'The user\'s logic is the root port, the model is the device behind it. The port set follows the "EP / RP" column of each table of chapter 4: **absent** (EP only):',
+          '`app_int_i`, `app_int_ready_o`, `msi_pnd_*`, all `flr_*`, the CII and the VF error flags (a Root Port has one PF, no SR-IOV: 3.2.1, Tbl 15); **present** (RP only):',
+          '`irq_status_o`, `apps_pm_xmt_turnoff_i`, `app_init_rst_i` (below). The Hard IP reconfiguration interface is always enabled in Root Port mode and is how the application',
+          'reaches the Root Port\'s own configuration space (4.3.5; `hip_reconfig_write_i` / `_writedata_i` are read). The requester / completer ID field of `tx_st<N>_hdr_i[95:80]` is 0 and the IP',
+          'translates it to the port\'s B:D.F (00:00.0 .. 00:03.0, 4.3.1.4). Hot plug (`sys_*`, 4.3.3, optional) is not generated (gap). Rules RT-RP-01..03, RT-RC-04.', '',
+          '| port | dir | width | source | note |', '|---|---|---|---|---|']
+    for r in R:
+        if r['flag'] == 'rp':
+            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {r['note']} |")
+    L += ['', ' '.join(f'{len(ports(m, rp=True))} ports in {m} Root Port mode,' for m in MODES).rstrip(',') + '.']
     L += ['', '## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)', '',
           'The VF error flag interface (guide 3.2.1.2.1 Tbl 16). Tied 0 / not read by the shell (no VF error is generated: `[I]` the shell has no poisoned or aborted',
           'VF request path); the application may still use `p0_flr_*_vf*` (always present), `rx_st<N>_vf*` and the `tx_st<N>_hdr_i` VF fields.', '',
@@ -263,8 +295,8 @@ def gen_ports_md():
 
 
 def ports_json():
-    return {'doc': '683501', 'version': '26.1.1', 'modes': {m: [{'name': n, 'dir': d, 'width': w, 'group': r['group'], 'src': r['src'], 'flag': r['flag']}
-                                                                for n, d, w, r in ports(m, True, True, True)] for m in MODES}}
+    ent = lambda m, *a: [{'name': n, 'dir': d, 'width': w, 'group': r['group'], 'src': r['src'], 'flag': r['flag']} for n, d, w, r in ports(m, *a)]
+    return {'doc': '683501', 'version': '26.1.1', 'modes': {m: ent(m, True, True, True) for m in MODES}, 'root_port_modes': {m: ent(m, False, False, False, True) for m in MODES}}
 
 
 if __name__ == '__main__':

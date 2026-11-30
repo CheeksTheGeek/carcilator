@@ -171,6 +171,34 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             s[102].rc_read = true;
         }),
         ("RT-RC-03", |s, _| s[100].rc_valid = true),
+        ("RT-RC-04", |s, _| {
+            s[100].rc_write = true;
+            s[100].rc_wait = true;
+            s[101].rc_wait = true;
+        }),
+        ("RT-RP-01", |s, c| {
+            c.rp = true;
+            let mut t = mwr(0x4000, 1);
+            t.hdr[1] |= 0x0100 << 16; // a non-zero requester ID field: the IP supplies the Root Port's
+            place_tx(s, 150, &t);
+        }),
+        ("RT-RP-02", |s, c| {
+            c.rp = true;
+            for x in s.iter_mut() {
+                x.rp_sec_bus = 1;
+            }
+            // a Type 0 configuration read for bus 3 while the Secondary Bus Number is 1
+            let t = Tlp { hdr: vec![0b00100 << 24 | 1, 0x0000_000f, 0x0300_0000], ..Default::default() };
+            place_tx(s, 150, &t);
+        }),
+        ("RT-RP-03", |s, c| {
+            c.rp = true;
+            for x in s.iter_mut() {
+                x.rp_mem_base = 0x8000;
+                x.rp_mem_limit = 0x8000; // the window 0x8000_0000..0x800f_ffff
+            }
+            place_tx(s, 150, &mwr(0x9000_0000, 1));
+        }),
         ("RT-FL-01", |s, c| {
             c.flr_limit = 10;
             s[100].flr_rcvd = 1;

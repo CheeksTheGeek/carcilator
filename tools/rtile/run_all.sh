@@ -100,6 +100,20 @@ if [[ " $MODES " == *" bif "* ]]; then
     l="mp4x4-$path"; run "$l" mp4x4 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=msix_pba +PORT3_PCIE4_HOST=ptile_intx +PCIE4_PATH=$path; expect_pass_n "$l" 4
     l="mp4x4-$path-stall"; run "$l" mp4x4 dma_e2e +PORT1_PCIE4_HOST=pio_smoke +PORT2_PCIE4_HOST=ptile_flr +PORT3_PCIE4_HOST=ptile_msix_vec +PCIE4_PATH=$path +RTILE_TX_STALL=5,2; expect_pass_n "$l" 4
   done
+  # Root Port mode (rtl/rtile_rp_ref around rtl/ptile_rp_ref: the user's logic is the root port, the model the device behind it; no host program: the application writes the
+  # device's TEST_DONE register and the verdict is the device's): x8 (one segment), x16w (four segments) and four Root Ports (4x4: the requester ID on the link is 00:0<port>.0)
+  build rp8 "$HERE/tools/rtile/samples/rtile_x8_rp.json" && for path in composed fast; do
+    l="rp8-$path"; run "$l" rp8 rp +PCIE4_PATH=$path; expect_pass "$l"
+    l="rp8-$path-stall"; run "$l" rp8 rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
+  done
+  build rp16w "$HERE/tools/rtile/samples/rtile_x16w_rp.json" && for path in composed fast; do
+    l="rp16w-$path"; run "$l" rp16w rp +PCIE4_PATH=$path; expect_pass "$l"
+    l="rp16w-$path-stall"; run "$l" rp16w rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
+  done
+  build mprp4x4 "$HERE/tools/rtile/samples/rtile_4x4_rp.json" && for path in composed fast; do
+    l="mprp4x4-$path"; run "$l" mprp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4
+    l="mprp4x4-$path-stall"; run "$l" mprp4x4 rp +PCIE4_PATH=$path +RTILE_TX_STALL=5,2; expect_pass_n "$l" 4
+  done
 fi
 if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" bif "* ]]; then
   # fault runs of the function-aware / CII / bifurcated applications (binary tags of tools/rtile/faults.py)

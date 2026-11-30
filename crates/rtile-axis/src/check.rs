@@ -24,6 +24,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("RT-FL-05", "M"), ("RT-FL-06", "A"), ("RT-FL-07", "A"), ("RT-FL-08", "M"),
     ("RT-MP-01", "M"),
     ("RT-CI-01", "M"), ("RT-CI-02", "M"), ("RT-CI-03", "M"), ("RT-CI-04", "A"), ("RT-CI-05", "A"), ("RT-CI-06", "M"),
+    ("RT-RP-01", "A"), ("RT-RP-02", "A"), ("RT-RP-03", "A"), ("RT-RC-04", "A"),
 ];
 
 /// Configuration intercept interface timing of the model (`[I]`: the guide gives no numbers; the CII runs on `slow_clk`, the divide-by-2 of
@@ -43,7 +44,7 @@ pub fn fn_of_id(id: u32) -> (u8, bool, u16) {
 /// Rules whose statement rests on an `[I]` in the document.
 pub const INFERRED: &[&str] = &[
     "RT-FR-03", "RT-FR-10", "RT-CR-03", "RT-CR-04", "RT-CR-08", "RT-RD-02", "RT-FL-02", "RT-FL-03", "RT-FL-04", "RT-ID-04", "RT-VF-02", "RT-VF-03", "RT-FL-05", "RT-FL-07",
-    "RT-FL-08", "RT-CI-02", "RT-CI-04", "RT-CI-06",
+    "RT-FL-08", "RT-CI-02", "RT-CI-04", "RT-CI-06", "RT-RP-02", "RT-RP-03",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +97,8 @@ pub struct Sample {
     pub app_int: u8,
     pub app_int_ready: u8,
     pub rc_read: bool,
+    /// `hip_reconfig_write_i` (Root Port mode: the application programs its own configuration space through it).
+    pub rc_write: bool,
     pub rc_wait: bool,
     pub rc_valid: bool,
     pub flr_rcvd: u8,
@@ -120,6 +123,10 @@ pub struct Sample {
     pub cii_dout: u32,
     pub cii_halt: bool,
     pub cii_override_en: bool,
+    /// Root Port mode: the Secondary Bus Number and the Memory Base / Limit registers of the Root Port's own configuration space (Type 1 header 0x19, 0x20, 0x22).
+    pub rp_sec_bus: u8,
+    pub rp_mem_base: u16,
+    pub rp_mem_limit: u16,
     pub cfg: CfgSnap,
 }
 
@@ -144,6 +151,7 @@ impl Sample {
             app_int: 0,
             app_int_ready: 0xff,
             rc_read: false,
+            rc_write: false,
             rc_wait: false,
             rc_valid: false,
             flr_rcvd: 0,
@@ -165,6 +173,9 @@ impl Sample {
             cii_dout: 0,
             cii_halt: false,
             cii_override_en: false,
+            rp_sec_bus: 0,
+            rp_mem_base: 0,
+            rp_mem_limit: 0,
             cfg: CfgSnap { mps: 256, mrrs: 512, ..Default::default() },
         }
     }
@@ -197,12 +208,14 @@ pub struct CheckCfg {
     pub cii_halt_limit: u64,
     /// Lanes of this port (0 = not checked): RT-MP-01.
     pub lanes: u8,
+    /// Root Port mode (the user's logic is the root port): RT-RP-01..03; the function / VF / interrupt / FLR / CII rules of the endpoint have nothing to check.
+    pub rp: bool,
 }
 
 impl CheckCfg {
     pub fn new(mode: Mode) -> Self {
         CheckCfg { mode, funcs: 1, min_grant: 32, flr_limit: 25_000_000, flr_pulse_max: 8, flr_done_max: 2, credit_slack: [0, 0], max_violations: 64,
-            sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0,
+            sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0, rp: false,
         }
     }
 }
@@ -250,6 +263,9 @@ pub struct Checker {
     rc_busy: bool,
     rc_read_prev: bool,
     rc_wait_prev: bool,
+    rc_write_prev: bool,
+    rp_sec: u8,
+    rp_mem: (u16, u16),
     // FLR
     flr_prev: u8,
     flr_since: [Option<u64>; 8],
@@ -315,6 +331,9 @@ impl Checker {
             rc_busy: false,
             rc_read_prev: false,
             rc_wait_prev: false,
+            rc_write_prev: false,
+            rp_sec: 0,
+            rp_mem: (0, 0),
             flr_prev: 0,
             flr_since: [None; 8],
             flr_done_since: [0; 8],
@@ -538,6 +557,14 @@ impl Checker {
     fn tx_sop(&mut self, t: &Tlp) {
         // RT-ID-01: the function in the requester / completer ID field (the IP supplies bus and device)
         let id = t.hdr.get(1).copied().unwrap_or(0) >> 16;
+        if self.cfg.rp {
+            // RT-RP-01: in Root Port mode the requester / completer ID is 0 (683501 4.3.1.4: the IP translates it to the port's fixed B:D.F)
+            if id != 0 {
+                self.v("RT-RP-01", format!("tx_st_hdr_i[95:80] = {id:#06x}: in Root Port mode the requester / completer ID field must be 0 (the IP supplies 00:0<port>.0)"));
+            }
+            self.cur_fn = (0, false, 0);
+            return;
+        }
         let (func, vfa, vfn) = fn_of_id(id);
         if func >= self.cfg.funcs || (vfa && !self.cfg.sriov) {
             self.v("RT-ID-01", format!("function {func} (vf_active {vfa}) in the header ID field {id:#06x}: {} function(s) enabled, SR-IOV {}", self.cfg.funcs, self.cfg.sriov));
@@ -567,7 +594,20 @@ impl Checker {
             }
         }
         self.check_msi(t);
-        if credit::class(dw0) == Some(1) && ty != 0b00100 {
+        if self.cfg.rp {
+            // RT-RP-02: a Type 0 configuration request is for the bus below the Root Port; RT-RP-03: a memory request is inside the Memory Base / Limit window
+            if ty == 0b00100 && t.hdr.len() >= 3 && (t.hdr[2] >> 24) as u8 != self.rp_sec {
+                self.v("RT-RP-02", format!("a Type 0 configuration request for bus {} while the Secondary Bus Number is {}", t.hdr[2] >> 24, self.rp_sec));
+            }
+            if ty == 0b00000 && t.hdr.len() >= 3 {
+                let addr = if t.hdr.len() == 4 { u64::from(t.hdr[2]) << 32 | u64::from(t.hdr[3]) } else { u64::from(t.hdr[2]) };
+                let (base, limit) = (u64::from(self.rp_mem.0 & 0xfff0) << 16, u64::from(self.rp_mem.1 & 0xfff0) << 16 | 0xf_ffff);
+                if addr < base || addr > limit {
+                    self.v("RT-RP-03", format!("a memory request for {addr:#x} outside the Root Port's Memory Base / Limit window {base:#x}..{limit:#x}"));
+                }
+            }
+        }
+        if credit::class(dw0) == Some(1) && (ty != 0b00100 || self.cfg.rp) {
             let key = tag10(dw0, t.hdr[1] >> 8);
             let wide = bit(dw0, 23) || bit(dw0, 19);
             if wide && !self.last_cfg.ten_bit_tag_en {
@@ -614,6 +654,8 @@ impl Checker {
     fn ready(&mut self, s: &Sample) {
         self.last_cfg = s.cfg.clone();
         self.vf_en = s.vf_enabled;
+        self.rp_sec = s.rp_sec_bus;
+        self.rp_mem = (s.rp_mem_base, s.rp_mem_limit);
         // RT-RD-01: valid drops within 16 cycles of ready falling
         if s.tx_ready {
             self.tx_low = 0;
@@ -738,6 +780,11 @@ impl Checker {
         if accepted {
             self.rc_busy = true;
         }
+        // RT-RC-04: a write is held until waitrequest is low
+        if self.rc_write_prev && self.rc_wait_prev && !s.rc_write {
+            self.v("RT-RC-04", "hip_reconfig_write_i dropped while hip_reconfig_waitrequest_o was high: the request must be held until accepted".into());
+        }
+        self.rc_write_prev = s.rc_write;
         self.rc_read_prev = s.rc_read;
         self.rc_wait_prev = s.rc_wait;
     }

@@ -431,14 +431,15 @@ impl Channel {
         let low = p.reset_n.level() == Some(false);
         let high = p.reset_n.level() == Some(true);
         if !low && !high {
-            if self.prev.map(|q| q.reset_n) != Some(p.reset_n) {
+            // before the first known level RESET_n is simply not driven yet (power-up)
+            if self.pow.reset_low_since.is_some() && self.prev.map(|q| q.reset_n) != Some(p.reset_n) {
                 self.report(Rule::x_clock, None, None, "RESET_n is X/Z".into());
             }
             return;
         }
         let was_low = prev.map(|q| q.reset_n.level() == Some(false)).unwrap_or(true) || self.mode == Mode::Reset;
         if low {
-            if self.mode != Mode::Reset || self.first_eval {
+            if self.mode != Mode::Reset || self.first_eval || self.pow.reset_low_since.is_none() {
                 // entering reset (asynchronous full reset, §4.1; HBM3 Fig 3)
                 if self.mode != Mode::Reset {
                     self.functional_reset();

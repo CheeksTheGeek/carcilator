@@ -27,13 +27,16 @@ pub struct SpdHub {
     n_addr: u8,
     /// Data bytes refused because their block is protected.
     pub refused: u64,
+    /// Defect injection for the scoreboard negative control: the byte at this address reads with bit 0 inverted on every second read of it.
+    pub glitch: Option<usize>,
+    glitch_reads: u64,
 }
 
 impl SpdHub {
     pub fn new(image: &[u8; IMAGE_LEN], protect: u16) -> SpdHub {
         let mut eeprom = Eeprom::new(IMAGE_LEN, 8, 2, 0);
         eeprom.mem.copy_from_slice(image);
-        SpdHub { eeprom, protect, n_addr: 0, refused: 0 }
+        SpdHub { eeprom, protect, n_addr: 0, refused: 0, glitch: None, glitch_reads: 0 }
     }
     /// The array contents.
     pub fn image(&self) -> &[u8] {
@@ -63,7 +66,15 @@ impl Behavior for SpdHub {
         self.eeprom.write(t, byte)
     }
     fn read(&mut self, t: Ps) -> u8 {
-        self.eeprom.read(t)
+        let a = self.eeprom.pointer() % IMAGE_LEN;
+        let v = self.eeprom.read(t);
+        if self.glitch == Some(a) {
+            self.glitch_reads += 1;
+            if self.glitch_reads % 2 == 0 {
+                return v ^ 1;
+            }
+        }
+        v
     }
     fn start(&mut self, t: Ps) {
         self.eeprom.start(t)

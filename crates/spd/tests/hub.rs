@@ -179,3 +179,14 @@ fn the_device_address_follows_the_hid_pins() {
         assert!(res[1].nacked, "another HID is not this device");
     }
 }
+
+#[test]
+fn the_glitch_defect_is_visible_only_to_a_second_read() {
+    let (mut r, img) = rig(DELIVERED_PROTECT);
+    r.b.get::<Target<SpdHub>>(r.t).beh.glitch = Some(100);
+    assert_eq!(r.read(96, 8), img[96..104].to_vec());
+    let again = r.read(96, 8);
+    assert_ne!(again, img[96..104].to_vec());
+    assert_eq!(again[4], img[100] ^ 1);
+    assert_eq!(r.read(96, 8), img[96..104].to_vec());
+}

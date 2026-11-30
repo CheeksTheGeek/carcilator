@@ -10,7 +10,7 @@ use crate::crc;
 use crate::part;
 use crate::image::{Annex, Spd};
 use crate::layout::{FIELDS, Field, IMAGE_LEN, Kind, ModuleKind};
-use crate::mutation::{apply as mut_apply, th};
+use crate::mutation::{apply as mut_apply, skip, th};
 
 periph::rule_enum! {
     /// One rule of the LPDDR5/5X SPD contents.
@@ -86,6 +86,10 @@ impl std::fmt::Display for Finding {
 }
 
 impl Rule {
+    /// The rule with this catalogue ID (`SPD-S5`).
+    pub fn from_id(id: &str) -> Option<Rule> {
+        Rule::ALL.iter().copied().find(|r| r.id() == id)
+    }
     /// Module kinds on which this rule can be broken without breaking another rule (the kinds the negative tests run on).
     pub fn neg_kinds(self) -> &'static [ModuleKind] {
         use ModuleKind::*;
@@ -133,8 +137,9 @@ pub fn reserved_rule(f: &Field) -> Rule {
     }
 }
 
-fn is_bcd(b: u8) -> bool {
-    (b >> 4) <= 9 && (b & 15) <= 9
+/// The mutation index of a reserved row (unique per row).
+fn reserved_index(f: &Field) -> u32 {
+    u32::from(f.first) * 8 + u32::from(f.lo)
 }
 
 fn odd_parity(b: u8) -> bool {
@@ -200,29 +205,35 @@ fn slots(c: &Ctx) -> Vec<Slot> {
 fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
     let mut o = Vec::new();
     let (s, base, com) = (c.s, &c.s.base, &c.s.common);
+    let id = rule.id();
+    // `sk(i)`: sub-condition `i` of this rule is deleted by the mutation hook (always false in a normal build)
+    let sk = |i: u32| skip(id, i);
     match rule {
         Rule::SizeCodeDefined => {
-            if base.size_bytes().is_none() {
+            let sc = i64::from(base.size_code);
+            if sc < th(id, 0, 1) || sc > th(id, 1, 4) {
                 push(&mut o, rule, 0, format!("size code {:03b}", base.size_code));
             }
         }
         Rule::SizeHoldsMap => {
-            if base.size_bytes().is_some_and(|n| (n as i64) < th("SPD-S2", 0, 1024)) {
+            // only a defined code is judged here (an undefined one is SPD-S1)
+            let sc = i64::from(base.size_code);
+            if base.size_bytes().is_some() && sc < th(id, 0, 3) {
                 push(&mut o, rule, 0, format!("{} bytes", base.size_bytes().unwrap_or(0)));
             }
         }
         Rule::RevUndefined => {
-            if c.b[1] == 0xFF {
+            if i64::from(c.b[1]) == th(id, 0, 0xFF) {
                 push(&mut o, rule, 1, "0xFF".into());
             }
         }
         Rule::RevEncodingKnown => {
-            if c.b[1] != 0xFF && i64::from(base.rev_enc) > th("SPD-S4", 0, 1) {
+            if c.b[1] != 0xFF && i64::from(base.rev_enc) > th(id, 0, 1) {
                 push(&mut o, rule, 1, format!("encoding level {}", base.rev_enc));
             }
         }
         Rule::Crc => {
-            let want = crc::image_crc(c.b);
+            let want = crc::crc16(&c.b[..th(id, 0, crc::CRC_SPAN as i64) as usize]);
             if s.stored_crc() != want {
                 push(&mut o, rule, 510, format!("stored {:#06x}, computed {want:#06x}", s.stored_crc()));
             }
@@ -235,6 +246,9 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
         | Rule::CommonReservedBits
         | Rule::AnnexReserved => {
             for f in FIELDS.iter().filter(|f| f.kind == Kind::R && c.kind.has(f.applies) && reserved_rule(f) == rule) {
+                if sk(reserved_index(f)) {
+                    continue;
+                }
                 for i in usize::from(f.first)..=usize::from(f.last) {
                     if c.b[i] & f.mask() != 0 {
                         push(&mut o, rule, i as u16, format!("{} = {:#04x}", f.id, c.b[i] & f.mask()));
@@ -243,82 +257,87 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
             }
         }
         Rule::DramKey => {
-            if !matches!(base.key_dram, 0x13 | 0x15) {
+            if !((!sk(0) && base.key_dram == 0x13) || (!sk(1) && base.key_dram == 0x15)) {
                 push(&mut o, rule, 2, format!("{:#04x}", base.key_dram));
             }
         }
         Rule::ModuleTypeHasAnnex => {
-            if !matches!(c.kind, ModuleKind::SolderDown | ModuleKind::Camm2 | ModuleKind::Socamm2) {
+            let ok = (!sk(0) && c.kind == ModuleKind::SolderDown) || (!sk(1) && c.kind == ModuleKind::Camm2) || (!sk(2) && c.kind == ModuleKind::Socamm2);
+            if !ok {
                 push(&mut o, rule, 3, format!("module type {:#x}", base.module_type));
             }
         }
         Rule::HybridCoding => {
-            if base.hybrid_media > 2 || (base.hybrid == 1) != (base.hybrid_media != 0) {
+            if (!sk(0) && i64::from(base.hybrid_media) > th(id, 0, 2)) || (!sk(1) && (base.hybrid == 1) != (base.hybrid_media != 0)) {
                 push(&mut o, rule, 3, format!("hybrid {} media {:03b}", base.hybrid, base.hybrid_media));
             }
         }
         Rule::DensityCode => {
-            if !(2..=th("SPD-D1", 0, 11)).contains(&i64::from(base.density)) {
+            if !(th(id, 1, 2)..=th(id, 0, 11)).contains(&i64::from(base.density)) {
                 push(&mut o, rule, 4, format!("{:04b}", base.density));
             }
         }
         Rule::BankGroupBits => {
-            if base.bank_groups == 3 {
+            if i64::from(base.bank_groups) == th(id, 0, 3) {
                 push(&mut o, rule, 4, "11".into());
             }
         }
         Rule::BankAddrBits => {
-            if base.bank_addr == 3 {
+            if i64::from(base.bank_addr) == th(id, 0, 3) {
                 push(&mut o, rule, 4, "11".into());
             }
         }
         Rule::RowBits => {
-            if i64::from(base.rows) > th("SPD-D4", 0, 6) {
+            if i64::from(base.rows) > th(id, 0, 6) {
                 push(&mut o, rule, 5, format!("{:03b}", base.rows));
             }
         }
         Rule::BankColBits => {
-            if i64::from(base.bank_col) > th("SPD-D5", 0, 1) {
+            if i64::from(base.bank_col) > th(id, 0, 1) {
                 push(&mut o, rule, 5, format!("{:03b}", base.bank_col));
             }
         }
         Rule::PkgDqRatio => {
-            if !matches!(base.dq_ratio, 0 | 1 | 2 | 4 | 6) {
+            let ok = [0u8, 1, 2, 4, 6].iter().enumerate().any(|(i, v)| !sk(i as u32) && base.dq_ratio == *v);
+            if !ok {
                 push(&mut o, rule, 6, format!("{:03b}", base.dq_ratio));
             }
         }
         Rule::MonolithicOneDie => {
-            if base.nonmono == 0 && (base.dies != 0 || base.loading_idx != 0) {
+            if base.nonmono == 0 && ((!sk(0) && base.dies != 0) || (!sk(1) && base.loading_idx != 0)) {
                 push(&mut o, rule, 6, format!("monolithic with dies code {:03b}, loading index {}", base.dies, base.loading_idx));
             }
         }
         Rule::PprCode => {
-            if i64::from(base.ppr) > th("SPD-D8", 0, 1) {
+            if i64::from(base.ppr) > th(id, 0, 1) {
                 push(&mut o, rule, 9, format!("{:02b}", base.ppr));
             }
         }
         Rule::DieWidthCode => {
-            if i64::from(base.die_width) > th("SPD-D9", 0, 3) {
+            if i64::from(base.die_width) > th(id, 0, 3) {
                 push(&mut o, rule, 12, format!("{:03b}", base.die_width));
             }
         }
         Rule::PkgRanksCode => {
-            if i64::from(base.pkg_ranks) > th("SPD-D10", 0, 3) {
+            if i64::from(base.pkg_ranks) > th(id, 0, 3) {
                 push(&mut o, rule, 12, format!("{:03b}", base.pkg_ranks));
             }
         }
         Rule::RanksAgree => {
-            if base.pkg_ranks <= 3 && base.pkg_ranks != com.mod_ranks {
+            // only a valid byte 12 code is compared (an invalid one is SPD-D10)
+            if i64::from(base.pkg_ranks) <= th(id, 0, 3) && base.pkg_ranks != com.mod_ranks {
                 push(&mut o, rule, 12, format!("byte 12 ranks code {} vs byte 234 {}", base.pkg_ranks, com.mod_ranks));
             }
         }
         Rule::SubChWidthCode => {
-            if !matches!(base.subch_width, 1 | 2) {
+            if !((!sk(0) && base.subch_width == 1) || (!sk(1) && base.subch_width == 2)) {
                 push(&mut o, rule, 13, format!("{:03b}", base.subch_width));
             }
         }
         Rule::LoadingCodes => {
-            if base.loading_idx == 1 && (base.load_dq > 2 || base.load_ca > 3 || base.load_cs > 3) {
+            if base.loading_idx == 1
+                && ((!sk(0) && i64::from(base.load_dq) > th(id, 0, 2)) || (!sk(1) && i64::from(base.load_ca) > th(id, 1, 3)) || (!sk(2) && i64::from(base.load_cs) > th(id, 2, 3)))
+            {
                 push(&mut o, rule, 16, format!("dq {:02b} ca {:03b} cs {:03b}", base.load_dq, base.load_ca, base.load_cs));
             }
         }
@@ -328,12 +347,12 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
             }
         }
         Rule::TimebaseCoding => {
-            if base.mtb != 0 || base.ftb != 0 {
+            if (!sk(0) && base.mtb != 0) || (!sk(1) && base.ftb != 0) {
                 push(&mut o, rule, 17, format!("mtb {:02b} ftb {:02b}", base.mtb, base.ftb));
             }
         }
         Rule::TimingNonZero => {
-            let z = th("SPD-T2", 0, 0);
+            let z = th(id, 0, 0);
             let list: [(&str, u16, i64); 8] = [
                 ("tCKAVGmin", 18, i64::from(base.tck_min_mtb)),
                 ("tCKAVGmax", 19, i64::from(base.tck_max_mtb)),
@@ -344,14 +363,14 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
                 ("tRFCabmin", 29, i64::from(base.trfcab_mtb())),
                 ("tRFCpbmin", 31, i64::from(base.trfcpb_mtb())),
             ];
-            for (n, off, v) in list {
-                if v <= z {
+            for (i, (n, off, v)) in list.into_iter().enumerate() {
+                if !sk(i as u32) && v <= z {
                     push(&mut o, rule, off, format!("{n} is 0 MTB"));
                 }
             }
         }
         Rule::TckMaxCoding => {
-            if base.tck_max_mtb != 0 && (base.tck_max_mtb != 0xFF || base.tck_max_ftb != 0x7F) {
+            if !sk(2) && base.tck_max_mtb != 0 && ((!sk(0) && base.tck_max_mtb != 0xFF) || (!sk(1) && base.tck_max_ftb != 0x7F)) {
                 push(&mut o, rule, 19, format!("byte 19 {:#04x}, byte 124 {:#04x}", base.tck_max_mtb, base.tck_max_ftb));
             }
         }
@@ -363,35 +382,39 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
                 ("tRPabmin", 121, base.trpab_ftb),
                 ("tRPpbmin", 120, base.trppb_ftb),
             ];
-            for (n, off, v) in list {
+            for (i, (n, off, v)) in list.into_iter().enumerate() {
                 let v = i64::from(v as i8);
-                if rule == Rule::FtbNotPositive && v > th("SPD-T4", 0, 0) {
+                if sk(i as u32) {
+                    continue;
+                }
+                if rule == Rule::FtbNotPositive && v > th(id, 0, 0) {
                     push(&mut o, rule, off, format!("{n} FTB {v}"));
                 }
-                if rule == Rule::FtbWithinMtb && v < th("SPD-T5", 0, -124) {
+                if rule == Rule::FtbWithinMtb && v < th(id, 0, -124) {
                     push(&mut o, rule, off, format!("{n} FTB {v}"));
                 }
             }
         }
         Rule::AnnexRevUndefined => {
-            if c.b[192] == 0xFF {
+            if i64::from(c.b[192]) == th(id, 0, 0xFF) {
                 push(&mut o, rule, 192, "0xFF".into());
             }
         }
         Rule::AnnexEncodingKnown => {
-            if c.b[192] != 0xFF && i64::from(com.annex_enc) > th("SPD-C2", 0, 1) {
+            if c.b[192] != 0xFF && i64::from(com.annex_enc) > th(id, 0, 1) {
                 push(&mut o, rule, 192, format!("encoding level {}", com.annex_enc));
             }
         }
         Rule::HashSeq => {
-            if i64::from(com.hash_seq) > th("SPD-C3", 0, 1) {
+            if i64::from(com.hash_seq) > th(id, 0, 1) {
                 push(&mut o, rule, 193, format!("{:03b}", com.hash_seq));
             }
         }
         Rule::DeviceTypeCode => {
-            for sl in slots(c) {
+            for (i, sl) in slots(c).into_iter().enumerate() {
                 if let Some((t, max)) = sl.ty
-                    && i64::from(t) > th("SPD-C4", u32::from(sl.off), i64::from(max))
+                    && !sk(i as u32)
+                    && i64::from(t) > th(id, i as u32, i64::from(max))
                 {
                     push(&mut o, rule, sl.off + 2, format!("{} type code {t:04b}", sl.name));
                 }
@@ -400,7 +423,8 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
         Rule::NotInstalledZero => {
             for sl in slots(c) {
                 let ty = sl.ty.map_or(0, |t| t.0);
-                if !sl.inst && (sl.mfr0 | sl.mfr1 | ty | sl.rev | sl.other) != 0 {
+                let data = (!sk(0) && sl.mfr0 != 0) || (!sk(1) && sl.mfr1 != 0) || (!sk(2) && ty != 0) || (!sk(3) && sl.rev != 0) || (!sk(4) && sl.other != 0);
+                if !sl.inst && data {
                     push(&mut o, rule, sl.off, format!("{} is not installed but has data", sl.name));
                 }
             }
@@ -410,7 +434,7 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
             ids.push(("module manufacturer".into(), 512, s.tail.mod_mfr0));
             ids.push(("DRAM manufacturer".into(), 552, s.tail.dram_mfr0));
             for (n, off, v) in ids {
-                if !odd_parity(v) {
+                if !sk(u32::from(off)) && !odd_parity(v) {
                     push(&mut o, rule, off, format!("{n} ID byte {v:#04x} has even parity"));
                 }
             }
@@ -420,54 +444,56 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
             ids.push(("module manufacturer".into(), 513, s.tail.mod_mfr1));
             ids.push(("DRAM manufacturer".into(), 553, s.tail.dram_mfr1));
             for (n, off, v) in ids {
-                if v == 0 {
+                if !sk(u32::from(off)) && i64::from(v) == th(id, 0, 0) {
                     push(&mut o, rule, off, format!("{n} ID second byte is 0"));
                 }
             }
         }
         Rule::DeviceRevBcd => {
             for sl in slots(c).into_iter().filter(|s| s.inst) {
-                let hi = i64::from(sl.rev >> 4).max(i64::from(sl.rev & 15));
-                if hi > th("SPD-C8", 0, 9) {
+                if (!sk(0) && i64::from(sl.rev >> 4) > th(id, 0, 9)) || (!sk(1) && i64::from(sl.rev & 15) > th(id, 1, 9)) {
                     push(&mut o, rule, sl.off + 3, format!("{} revision {:#04x}", sl.name, sl.rev));
                 }
             }
         }
         Rule::RawCardCode => {
             let whole = (com.card_rev << 5) | com.card_ref;
-            if whole != 0xFF && (com.card_ref == 0b11110 || com.card_rev == 7) {
+            let exempt = !sk(2) && whole == 0xFF;
+            if !exempt && ((!sk(0) && com.card_ref == 0b11110) || (!sk(1) && com.card_rev == 7)) {
                 push(&mut o, rule, 232, format!("{whole:#04x}"));
             }
         }
         Rule::TempRangeCode => {
-            if i64::from(com.temp_range) > th("SPD-C10", 0, 8) {
+            if i64::from(com.temp_range) > th(id, 0, 8) {
                 push(&mut o, rule, 233, format!("{:04b}", com.temp_range));
             }
         }
         Rule::DramRowsOnCamm => {
-            if matches!(c.kind, ModuleKind::Camm2 | ModuleKind::Socamm2) && com.dram_rows != 1 {
+            if ((!sk(0) && c.kind == ModuleKind::Camm2) || (!sk(1) && c.kind == ModuleKind::Socamm2)) && i64::from(com.dram_rows) != th(id, 0, 1) {
                 push(&mut o, rule, 233, format!("rows code {:02b}", com.dram_rows));
             }
         }
         Rule::BusWidthCodes => {
-            if com.subchannels > 3 || com.bus_ext > 2 || com.bus_width > 3 {
+            if (!sk(0) && i64::from(com.subchannels) > th(id, 0, 3)) || (!sk(1) && i64::from(com.bus_ext) > th(id, 1, 2)) || (!sk(2) && i64::from(com.bus_width) > th(id, 2, 3)) {
                 push(&mut o, rule, 235, format!("{:03b} {:02b} {:03b}", com.subchannels, com.bus_ext, com.bus_width));
             }
         }
         Rule::CammSubchannels => {
-            if matches!(c.kind, ModuleKind::Camm2 | ModuleKind::Socamm2) && (com.subchannels != 3 || com.bus_width != 1 || base.subch_width != 1) {
+            if matches!(c.kind, ModuleKind::Camm2 | ModuleKind::Socamm2)
+                && ((!sk(0) && i64::from(com.subchannels) != th(id, 0, 3)) || (!sk(1) && i64::from(com.bus_width) != th(id, 1, 1)) || (!sk(2) && i64::from(base.subch_width) != th(id, 2, 1)))
+            {
                 push(&mut o, rule, 235, format!("sub-channels {:03b}, width {:03b}, byte 13 {:03b}", com.subchannels, com.bus_width, base.subch_width));
             }
         }
         Rule::WidthAgree => {
-            if matches!(c.kind, ModuleKind::SolderDown) && matches!(base.subch_width, 1 | 2) && com.bus_width <= 3 && base.subch_width != com.bus_width {
+            if c.kind == ModuleKind::SolderDown && matches!(base.subch_width, 1 | 2) && com.bus_width <= 3 && base.subch_width != com.bus_width {
                 push(&mut o, rule, 13, format!("byte 13 {:03b} vs byte 235 {:03b}", base.subch_width, com.bus_width));
             }
         }
         Rule::VddqCapacitance => {
             if let Annex::Camm2(a) = &s.annex
                 && c.kind == ModuleKind::Camm2
-                && i64::from(a.vddq_cap) > th("SPD-A1", 0, 19)
+                && i64::from(a.vddq_cap) > th(id, 0, 19)
             {
                 push(&mut o, rule, 262, format!("{:05b}", a.vddq_cap));
             }
@@ -482,8 +508,9 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
                     (248, a.vr2_inst, a.vr2_vdd2, a.vr2_vdd2l, a.vr2_vdd2h),
                     (252, a.vr3_inst, a.vr3_vdd2, a.vr3_vdd2l, a.vr3_vdd2h),
                 ];
-                for (off, inst, comb, l, h) in vrs {
-                    if inst == 1 && comb == 1 && (l != 0 || h != 0) {
+                for (i, (off, inst, comb, l, h)) in vrs.into_iter().enumerate() {
+                    let i = i as u32 * 3;
+                    if !sk(i) && inst == 1 && comb == 1 && ((!sk(i + 1) && l != 0) || (!sk(i + 2) && h != 0)) {
                         push(&mut o, rule, off + 2, "combined VDD2 with VDD2L / VDD2H set".into());
                     }
                 }
@@ -491,14 +518,15 @@ fn run(c: &Ctx, rule: Rule) -> Vec<Finding> {
         }
         Rule::DateBcd => {
             for (i, v) in s.tail.mod_date.iter().enumerate() {
-                if !is_bcd(*v) {
+                if (!sk(0) && i64::from(v >> 4) > th(id, 0, 9)) || (!sk(1) && i64::from(v & 15) > th(id, 1, 9)) {
                     push(&mut o, rule, 515 + i as u16, format!("{v:#04x} is not BCD"));
                 }
             }
         }
         Rule::PartNumberChars => {
-            for (i, v) in s.tail.mod_part.iter().enumerate() {
-                let ok = matches!(*v, 0x20 | 0x28 | 0x29 | 0x2D | 0x2E | 0x30..=0x39 | 0x41..=0x5A | 0x5F | 0x61..=0x7A);
+            for (i, v) in s.tail.mod_part.iter().enumerate().take(th(id, 0, 30) as usize) {
+                let ranges: [(u8, u8); 9] = [(0x20, 0x20), (0x28, 0x28), (0x29, 0x29), (0x2D, 0x2D), (0x2E, 0x2E), (0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A)];
+                let ok = ranges.iter().enumerate().any(|(k, (lo, hi))| !sk(k as u32) && (*lo..=*hi).contains(v));
                 if !ok {
                     push(&mut o, rule, 521 + i as u16, format!("{v:#04x} is not in Table 8"));
                 }

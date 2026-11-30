@@ -52,7 +52,7 @@ pub const RULES: &[RuleInfo] = &[
     r!("DFI6-RD-7", P, "5.2-6.0.1", "valid read data words of a clock are not the cyclic run that starts at the word pointer"),
     r!("DFI6-WCK-1", C, "5.0-6.0.1", "dfi_wck_en asserted on a memory type without WCK"),
     r!("DFI6-WCK-2", C, "6.0.1", "dfi_wck_en asserted while the DFI changes ownership (initialization, update)"),
-    r!("DFI6-WCK-3", C, "6.0.1", "data enable without dfi_wck_en"),
+    r!("DFI6-WCK-3", C, "6.0.1", "no dfi_wck_en in the data clock in which enabled data is at the pins"),
     r!("DFI6-LPC-1", P, "5.0-6.0.1*", "dfi_lp_ctrl_ack asserted without dfi_lp_ctrl_req"),
     r!("DFI6-LPC-2", C, "5.0-6.0.1*", "dfi_lp_ctrl_req de-asserted before the acknowledge and before tlp_resp"),
     r!("DFI6-LPC-3", P, "5.0-6.0.1*", "dfi_lp_ctrl_ack later than tlp_resp after the request"),

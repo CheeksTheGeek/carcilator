@@ -51,6 +51,7 @@ dependencies = [
  "ddr5",
  "dfi",
  "lpddr5",
+ "lpddr6",
 ]
 
 [[package]]

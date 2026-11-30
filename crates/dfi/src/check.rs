@@ -191,6 +191,8 @@ pub struct Checker {
     n_cmds: u64,
     n_wr: u64,
     n_rd: u64,
+    /// Data clocks (ticks) in which the WCK must be enabled for a data transfer.
+    wck_need: HashSet<u64>,
 }
 
 impl Checker {
@@ -240,6 +242,7 @@ impl Checker {
             n_cmds: 0,
             n_wr: 0,
             n_rd: 0,
+            wck_need: HashSet::new(),
         })
     }
 
@@ -416,11 +419,18 @@ impl Checker {
                 let d = mc.data[q];
                 if d.wrdata_en || d.rddata_en {
                     self.busy(mc, phy, false, "data enable");
-                    if !mem.has_wck() {
-                        // no WCK interface: nothing to require
-                    } else if !d.wck_en {
-                        self.v("DFI6-WCK-3", format!("data enable at tick {abs} with dfi_wck_en low"));
+                    if mem.has_wck() {
+                        // the WCK is needed in the data clock in which the data of this enable clock is at the pins (the PHY's own lead, defined here)
+                        if d.wrdata_en {
+                            self.wck_need.insert(abs + self.cfg.timing.wck_wr_lead as u64 * self.dc);
+                        }
+                        if d.rddata_en {
+                            self.wck_need.insert(abs + self.cfg.timing.wck_rd_lead as u64 * self.dc);
+                        }
                     }
+                }
+                if self.wck_need.remove(&abs) && !d.wck_en {
+                    self.v("DFI6-WCK-3", format!("dfi_wck_en low at tick {abs}, the data clock of a data transfer at the pins"));
                 }
                 if d.wck_en {
                     if !mem.has_wck() {

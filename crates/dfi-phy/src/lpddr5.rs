@@ -265,6 +265,7 @@ impl Lpddr5Phy {
         let mut c = LinkCfg::new(MemType::Lpddr5, ratio(self.rc), ratio(self.rd));
         let lead = self.rd as u64 + 9;
         c.timing.tphy_wrlat = (self.wl * self.ckr - lead) as u32;
+        c.timing.wck_wr_lead = lead as u32;
         c.timing.trddata_en = (self.rl * self.ckr) as u32;
         c.timing.tphy_rdlat = 2 * self.rd as u32;
         c.timing.dfirw_length = 8;

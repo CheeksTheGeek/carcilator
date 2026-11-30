@@ -37,6 +37,8 @@ pub fn apply(cfg: &mut LinkCfg) {
         "tphymngd_resp" => t.tphymngd_resp = add(t.tphymngd_resp, d),
         "tctrlmsg_resp" => t.tctrlmsg_resp = add(t.tctrlmsg_resp, d),
         "tctrlmsg_max" => t.tctrlmsg_max = add(t.tctrlmsg_max, d),
+        "wck_wr_lead" => t.wck_wr_lead = add(t.wck_wr_lead, d),
+        "wck_rd_lead" => t.wck_rd_lead = add(t.wck_rd_lead, d),
         "tphy_cmd_en" => match cfg.cmd_en.as_mut() {
             Some(v) => *v = add(*v, d),
             None => hit = false,
@@ -82,6 +84,8 @@ pub const TARGETS: &[&str] = &[
     "tphymngd_resp",
     "tctrlmsg_resp",
     "tctrlmsg_max",
+    "wck_wr_lead",
+    "wck_rd_lead",
     "tphy_cmd_en",
     "tphymngd_type0",
     "tphymngd_type1",

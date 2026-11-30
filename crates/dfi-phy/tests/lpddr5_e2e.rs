@@ -132,7 +132,8 @@ fn run(rc: usize, rd: usize, fault: Fault) -> Report {
         let cs = if fault == Fault::WrCs && i == 4 { 2 } else { 1 };
         mc.en(true, e, 8, cs);
         if fault == Fault::NoWck && i == 5 {
-            no_wck = Some((e, e + 8));
+            // the WCK is needed where the data is at the pins: the PHY's lead after the enable
+            no_wck = Some((e + t.wck_wr_lead as usize, e + t.wck_wr_lead as usize + 8));
         }
         for j in 0..8 {
             mc.at((e + j) / rd).wrdata[(e + j) % rd] = [data[2 * j], data[2 * j + 1]];

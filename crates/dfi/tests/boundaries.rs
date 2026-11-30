@@ -62,6 +62,35 @@ fn rolling_read_words_may_precede_the_phase_of_the_enable_in_the_same_clock() {
     assert!(t.rules().contains(&"DFI6-RD-5"), "{:?}", t.rules());
 }
 
+/// DFI6-WCK-3 (defined here): the WCK must be on in the data clock in which the enabled data is at the pins, `wck_wr_lead` / `wck_rd_lead` data clocks after
+/// the enable clock. The clock before is not required, the clock itself is.
+#[test]
+fn wck_at_the_pins() {
+    for write in [true, false] {
+        let lead = if write { 5u64 } else { 3 };
+        let mk = |from: u64| {
+            let mut c = lp5();
+            c.timing.wck_wr_lead = 5;
+            c.timing.wck_rd_lead = 3;
+            let mut t = bare(c);
+            let k = 40;
+            if write {
+                t.cmd(k, 1, OP_WRITE);
+            } else {
+                t.cmd(k, 1, OP_READ);
+            }
+            let j = t.en_start(write, k);
+            t.en(write, j, 4, 1);
+            if !write {
+                t.valid(j + 2, 4);
+            }
+            t.wck(j + from, j + lead + 4);
+            t
+        };
+        expect(if write { "wck_wr_lead" } else { "wck_rd_lead" }, "DFI6-WCK-3", mk(lead), mk(lead + 1));
+    }
+}
+
 #[test]
 fn frequency_change_and_sleep_windows() {
     for sleep in [false, true] {

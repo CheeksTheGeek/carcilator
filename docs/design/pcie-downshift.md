@@ -207,7 +207,7 @@ such deviation is outside the C-exact default path or is a limit of the engine),
 2. **R1 TS2 count of a speed change.** Recovery.RcvrCfg leaves for Recovery.Speed only after "at least 32 TS2 Ordered Sets ... with the
    speed_change bit set to 1b after receiving one" for 8b/10b and "at least 128" for 128b/130b and 1b/1b, besides 8 received (4.2.7.4.4);
    the model sent 16. The speed-change RcvrCfg now sends 32 (coding of the rate being left at or below Gen2) or 128. The ordinary RcvrCfg exit of
-   Recovery.Idle (16 TS2, 4.2.7.4.4) is unchanged.
+   Recovery.Idle (16 TS2, 4.2.7.4.4) is unchanged. The PIPE MAC of `crates/pcie-pipe` (`mac.rs`, RecCfg with speed_change) sent 16 and left before the engine's EIOS, so `pcie-pipe` `widths` failed until it was given the same 32.
 3. **A2 Hardware Autonomous Width Disable.** The bit forbids reducing the width for reasons other than reliability ("A Port must not
    initiate reducing the Link width ...", 4.2.7.5; the L0p rules, 4.2.6.7, also require an up-size to the configured width with the bit set); the model
    refused every autonomous width request. It now refuses a reduction only (`Engine::autonomous_refusal(speed, narrower)`, `Core::request_autonomous_width`).

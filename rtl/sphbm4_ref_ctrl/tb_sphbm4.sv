@@ -10,7 +10,7 @@ module tb;
   parameter int NTXN = 600;
   parameter int SEED = 1;
   parameter int NEG = 0;
-  parameter int RESET_FS = 3000000000;
+  parameter int RESET_FS = 2100000000;   // < 2^31 fs: tINIT1 = 2 us at INIT_SCALE_PPM = 10000
   parameter int INIT3_FS = 300000000;
   parameter int INIT_SCALE_PPM = 10000;
   parameter int REF_MODE = 2;
@@ -72,8 +72,8 @@ module tb;
     .RESET_n(reset_n[0]), .WRCK(1'b0), .WRST_n(1'b0), .WSI(1'b0), .SelectWIR(1'b0), .CaptureWR(1'b0), .ShiftWR(1'b0), .UpdateWR(1'b0),
     .WSO(wso), .CATTRIP(cattrip));
 
-  // heartbeat (every 5 us of simulated time) so a stalled run is visible
-  always begin #(5000000000); $display("SPHBM4 HB t=%0t ui=%0d", $time, ui[0]); end
+  // heartbeat (every 50 us of simulated time) so a stalled run is visible
+  always begin #(50000000000); $display("SPHBM4 HB t=%0t ui=%0d", $time, ui[0]); end
 
   int s_reads, s_writes, s_refs, s_rfm, s_pd, s_sr, s_mism, s_checks, s_neg;
   initial begin

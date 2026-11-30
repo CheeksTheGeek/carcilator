@@ -246,7 +246,7 @@ module sphbm4_ref_ctrl #(
     put_row(t - 2, {b[3:0], b[5], b[4], pc[0] ? 1'b1 : 1'b0, 3'b110});
     put_row(t - 1, {1'b0, 1'b0, row[13:8], 2'b11});
     put_row(t, {row[7:0], 2'b11});
-    if (trace) $display("C ACT  hc=%0d pc%0d b%0d row%0d", t, pc, b, row);
+    if (trace) $display("%m C ACT  hc=%0d pc%0d b%0d row%0d", t, pc, b, row);
     b_act[bi(pc, b)] = t; b_open[bi(pc, b)] = 1; b_row[bi(pc, b)] = rowi; raa[bi(pc, b)] = raa[bi(pc, b)] + 1;
     p_last_bg[pc][bgof(b)] = t; p_last_any[pc] = t; p_last_cmd[pc] = mx(p_last_cmd[pc], t);
     p_hist[pc][0] = p_hist[pc][1]; p_hist[pc][1] = p_hist[pc][2]; p_hist[pc][2] = p_hist[pc][3]; p_hist[pc][3] = t;
@@ -266,7 +266,7 @@ module sphbm4_ref_ctrl #(
     neg_apply(3, 1, t); neg_apply(10, 2, t); neg_apply(9, 3, t);
     t = even(t);
     row_alloc(t, 1);
-    if (trace) $display("C PRE  hc=%0d pc%0d b%0d", t, pc, b);
+    if (trace) $display("%m C PRE  hc=%0d pc%0d b%0d", t, pc, b);
     put_row(t, {b[3:0], b[5], b[4], pc[0] ? 1'b1 : 1'b0, 3'b001});
     b_open[bi(pc, b)] = 0;
     b_idle[bi(pc, b)] = even(t + T_TRP); b_wra[bi(pc, b)] = 0;
@@ -279,7 +279,8 @@ module sphbm4_ref_ctrl #(
     tm[0] = mx(floor_hc, p_last_cmd[pc] + 2);
     tm[1] = p_last_pre[pc] + T_TPPD;
     ntm = 2;
-    for (int b = 0; b < P_BANKS; b++) if (b_open[bi(pc, b)]) begin
+    // every bank counts, also one whose auto precharge is still pending: the device lets a PREab cut it short, so tRAS / tRTP / tWR apply to it
+    for (int b = 0; b < P_BANKS; b++) begin
       tm[ntm] = b_act[bi(pc, b)] + T_TRAS; ntm = ntm + 1;
       tm[ntm] = b_lastrd[bi(pc, b)] + T_TRTP; ntm = ntm + 1;
       tm[ntm] = b_wrend[bi(pc, b)] + T_TWR; ntm = ntm + 1;
@@ -290,8 +291,13 @@ module sphbm4_ref_ctrl #(
     // PREab: R = [H,L,H,PC,...]
     put_row(t, {6'd0, pc[0] ? 1'b1 : 1'b0, 3'b101});
     any = 0;
-    for (int b = 0; b < P_BANKS; b++) if (b_open[bi(pc, b)]) begin
-      b_open[bi(pc, b)] = 0; b_idle[bi(pc, b)] = even(t + T_TRP); b_wra[bi(pc, b)] = 0;
+    for (int b = 0; b < P_BANKS; b++) begin
+      if (b_open[bi(pc, b)]) begin
+        b_open[bi(pc, b)] = 0; b_idle[bi(pc, b)] = even(t + T_TRP); b_wra[bi(pc, b)] = 0;
+      end else if (b_refend[bi(pc, b)] <= t) begin
+        // PREab restarts the precharge time of an idle bank too (the precharge period follows the most recent PRECHARGE, JESD330-4 §6.3.2.3; features.md)
+        b_idle[bi(pc, b)] = mx(b_idle[bi(pc, b)], even(t + T_TRP)); b_wra[bi(pc, b)] = 0;
+      end
     end
     p_last_pre[pc] = t; p_barrier[pc] = t; p_last_cmd[pc] = mx(p_last_cmd[pc], t);
   endtask
@@ -320,7 +326,7 @@ module sphbm4_ref_ctrl #(
       tm[5] = 0;
     end else begin
       if (p_last_wr[pc] > 0) tm[3] = p_last_wr[pc] + ((bgof(p_last_wr_b[pc]) == bg) ? T_TCCDL : T_TCCDS); else tm[3] = 0;
-      if (p_last_rd[pc] > 0) tm[4] = p_last_rd[pc] + T_TRTW; else tm[4] = 0;
+      if (mx(p_last_rd[0], p_last_rd[1]) > 0) tm[4] = mx(p_last_rd[0], p_last_rd[1]) + T_TRTW; else tm[4] = 0;   // the 18 lanes are shared by both pseudo channels
       tm[5] = 0;
     end
     ntm = 6;
@@ -337,14 +343,14 @@ module sphbm4_ref_ctrl #(
       end
     end else begin
       if (p_last_wr[pc] > 0 && bgof(p_last_wr_b[pc]) == bg) neg_apply(5, 3, t);
-      if (p_last_rd[pc] > 0) neg_apply(14, 4, t);
+      if (mx(p_last_rd[0], p_last_rd[1]) > 0) neg_apply(14, 4, t);
     end
     t = even(t);
     col_alloc(t);
     // C: [H,L,H/L,AP,PC,SID0,SID1,BA0] / [BA1,BA2,BA3,CA0..CA4]
     put_col(t, {b[0], b[5], b[4], pc[0] ? 1'b1 : 1'b0, ap, is_wr ? 1'b0 : 1'b1, 1'b0, 1'b1}, {col[4:0], b[3:1]});
     last_col = t; p_last_cmd[pc] = mx(p_last_cmd[pc], t + 2);
-    if (trace) $display("C %s hc=%0d pc%0d b%0d col%0d ap%0d", is_wr ? "WR " : "RD ", t, pc, b, col, ap);
+    if (trace) $display("%m C %s hc=%0d pc%0d b%0d col%0d ap%0d", is_wr ? "WR " : "RD ", t, pc, b, col, ap);
     if (is_wr) begin
       p_last_wr[pc] = t; p_last_wr_b[pc] = b; b_wrend[bi(pc, b)] = t + 2 * (P_WL + 2);
       wq_n0[wq_i % NQ] = 2 * t + 4 * P_WL; wq_pc[wq_i % NQ] = pc; wq_d[wq_i % NQ] = data; wq_v[wq_i % NQ] = 1; wq_i = wq_i + 1;
@@ -444,7 +450,7 @@ module sphbm4_ref_ctrl #(
     col_alloc(t);
     // C: [L,L,L,MA4,OP5,OP6,OP7,MA0] / [MA1,MA2,MA3,OP0..OP4]
     put_col(t, {ma[0], op[7], op[6], op[5], ma[4], 3'b000}, {op[4:0], ma[3:1]});
-    if (trace) $display("C MRS  hc=%0d ma%0d op%0d", t, ma, op);
+    if (trace) $display("%m C MRS  hc=%0d ma%0d op%0d", t, ma, op);
     last_mrs = t; last_col = t;
     for (int pc = 0; pc < 2; pc++) begin p_barrier[pc] = t; p_last_cmd[pc] = mx(p_last_cmd[pc], t); end
     floor_hc = mx(floor_hc, t + T_TMOD + ((neg == 18) ? -2 : 2));

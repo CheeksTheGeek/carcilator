@@ -104,6 +104,8 @@ module sphbm4_phy (
 
   // ------------------------------------------------------------------ WCK and the lane data
   int n_edge;
+  logic dbg;
+  initial dbg = $test$plusargs("PHY_DEBUG");
   logic [87:0] fb;
   initial begin
     wck_t = 1'b0; wck_c = 1'b1; ca = 11'h0; dq_o = 72'h0; dq_oe = 72'h0; n_edge = -1; fb = 88'h0;
@@ -130,6 +132,7 @@ module sphbm4_phy (
     for (int l = 0; l < 11; l++) ca[l] = fb[8 * l + kk];
     u = m / 4; j = m % 4;
     for (int k = 0; k < 4; k++) begin
+      if (dbg && j == 2 && u >= 0 && lat_v_k[k][u % 16] === 1'b1 && lat_v_k[k][(u + 1) % 16] !== 1'b1) $display("PHY wr last-beat j=2 ch%0d u=%0d word=%h t=%0t", k, u, lat_w_k[k][u % 16], $time);
       dq_o[18 * k +: 18] = lat_w_k[k][u % 16][18 * j +: 18];
       dq_oe[18 * k +: 18] = {18{lat_v_k[k][u % 16]}};
     end
@@ -144,6 +147,7 @@ module sphbm4_phy (
     j = n % 4;
     for (int k = 0; k < 4; k++) acc[k][18 * j +: 18] = dq_i[18 * k +: 18];
     if (j == 3) begin
+      if (dbg) for (int k = 0; k < 4; k++) if (^acc[k] === 1'bx && ^acc[k][71:8] !== 1'bx) $display("PHY rd group ending n=%0d ch%0d partial X: acc=%h t=%0t", n, k, acc[k], $time);
       for (int k = 0; k < 4; k++) begin
         rd_d_all[64 * k +: 32] <= #(8 * US) acc[k][8 +: 32];
         rd_d_all[64 * k + 32 +: 32] <= #(8 * US) acc[k][40 +: 32];

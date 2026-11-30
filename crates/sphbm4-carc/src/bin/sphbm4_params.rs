@@ -59,9 +59,9 @@ fn main() {
     p("MR5", (l.trtp_ck as u64).max(2));
     println!("localparam longint T_TRFCAB_FS = {};", l.trfcab * l.tick_fs);
     println!("localparam longint T_TREFI_FS = {};", l.trefi * l.tick_fs);
-    // a read burst occupies the 18 lanes of the channel for 32 UI (both pseudo channels share them, JESD330-4 Table 91): a WRITE data
-    // window may not overlap it. Read window [8 t + 16 (RL + AW_L + 1), +32) UI, write window [8 t' + 16 (WL + AW_L - 1), +32) UI.
-    p("T_TRTW", 2 * (rl - wl) + 8);
+    // tRTW (Table 90 note 18): (RL + BL/4 - WL + DW_L + DR_L + 0.5) tCK, rounded up to a half clock; it also keeps a WRITE data window (32 UI) off
+    // the READ window of the 18 lanes the two pseudo channels share (JESD330-4 Table 91), which is why the controller applies it across pseudo channels.
+    p("T_TRTW", 2 * (rl + 2 - wl + 2) + 2);
     // tRDMRS / tRDPDE style latency (RL + PL + 2 nCK, defined by Table 90) in half clocks
     p("T_RDLAT", 2 * (rl + 2));
     println!("localparam int T_RAAIMT = 64;");

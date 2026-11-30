@@ -45,6 +45,14 @@ name = "dfi"
 version = "0.1.0"
 
 [[package]]
+name = "dfi-phy"
+version = "0.1.0"
+dependencies = [
+ "ddr5",
+ "dfi",
+]
+
+[[package]]
 name = "gddr6"
 version = "0.1.0"
 

@@ -98,4 +98,26 @@ fn main() {
     println!("localparam int T_ATS_PS = {};", t.tats);
     println!("localparam int T_ATH_PS = {};", t.tath);
     println!("localparam int T_DLL_RST = {};", t.tdl);
+    for (n, v) in [
+        ("T_IS_PS", t.tis),
+        ("T_IH_PS", t.tih),
+        ("T_IPW_PS", t.tipw),
+        ("T_DS_PS", t.tds),
+        ("T_DH_PS", t.tdh),
+        ("T_DQSS_PS", t.tdqss),
+        ("T_DQSH_PS", t.tdqsh_min),
+        ("T_DQSL_PS", t.tdqsl_min),
+        ("T_DSS_PS", t.tdss),
+        ("T_DSH_PS", t.tdsh),
+        ("T_WLSMALL_PS", t.twl_small),
+        ("T_CH_PS", t.tch_min),
+        ("T_CL_PS", t.tcl_min),
+        ("T_TCK_ON_MIN", t.tck_on_min),
+        ("T_TCK_ON_MAX", t.tck_on_max),
+        ("T_JIT", t.tjit),
+        ("T_PD", t.tpd as u64),
+    ] {
+        println!("localparam int {n} = {v};");
+    }
+    println!("localparam int T_RDLAT_MIN = {};", gddr4::timing::cl_min(13000, tck as u64));
 }

@@ -12,6 +12,9 @@ pub struct Bench {
     pub up: Tap,
     h2d: Wire,
     d2h: Wire,
+    /// Gen 1 lane polarity: the pair of lane `l` at the receiver of port `p` (0 host, 1 device) is swapped on the board (`pol::PolShim`; the port corrects it with `Mac::rx_pol`).
+    pub swapped: [[bool; 2]; 2],
+    shim: [crate::pol::PolShim; 2],
     /// Time of the latest step (ps).
     pub t: u64,
     next: [u64; 2],
@@ -20,7 +23,7 @@ pub struct Bench {
 impl Bench {
     pub fn new(host_cfg: Timing, dev_cfg: Timing) -> Bench {
         let next = [host_cfg.tick_ps, dev_cfg.tick_ps];
-        Bench { host: Host::new(host_cfg), dev: Device::new(dev_cfg), down: Tap::default(), up: Tap::default(), h2d: Wire::default(), d2h: Wire::default(), t: 0, next }
+        Bench { host: Host::new(host_cfg), dev: Device::new(dev_cfg), down: Tap::default(), up: Tap::default(), h2d: Wire::default(), d2h: Wire::default(), swapped: [[false; 2]; 2], shim: Default::default(), t: 0, next }
     }
 
     /// Advance to the next tick instant of either port (both when they coincide); each port samples the wire at its own instant.
@@ -30,6 +33,8 @@ impl Bench {
         let (dterm, hterm) = (self.dev.mac.term_on, self.host.mac.term_on);
         let hin = if self.next[0] == t { Some(self.d2h.sample(t)) } else { None };
         let din = if self.next[1] == t { Some(self.h2d.sample(t)) } else { None };
+        let hin = hin.map(|rx| self.shim[0].pass(rx, self.swapped[0], self.host.mac.rx_pol));
+        let din = din.map(|rx| self.shim[1].pass(rx, self.swapped[1], self.dev.mac.rx_pol));
         if let Some(rx) = hin {
             let to_dev = self.host.tick(rx, dterm);
             let hp = self.host.mac.cfg.tick_ps;

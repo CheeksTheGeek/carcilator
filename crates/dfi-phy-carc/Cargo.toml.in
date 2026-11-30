@@ -18,6 +18,7 @@ dfi = { path = "../dfi" }
 dfi-phy = { path = "../dfi-phy" }
 ddr5 = { path = "../ddr5" }
 lpddr5 = { path = "../lpddr5" }
+lpddr6 = { path = "../lpddr6" }
 
 [profile.release]
 debug = 1

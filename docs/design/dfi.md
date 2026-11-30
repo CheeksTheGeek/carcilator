@@ -48,17 +48,42 @@ last word, so `tphy_wrlat` / `trddata_en` are measured from the clock of CMD2 (C
 `DFI-*`; the two catalogues do not share rule IDs. The differences that matter to a PHY author are listed in docs/ref/dfi/README.md ("Differences of
 DFI 5.x"). Nothing in `crates/ddr4-dfi` depends on `crates/dfi`.
 
-## Carcilator E2E (DDR5)
+## PHYs (`crates/dfi-phy`) and the Carcilator E2E
+
+| PHY | memory (device crate) | CA mapping | ratios (command / data) | what is "defined here" |
+|---|---|---|---|---|
+| `ddr5::Ddr5Phy` | DDR5 1N, one rank (`crates/ddr5`) | T18, 14 bit SDR per command clock | 1:2 / 1:2 | `tphy_wrlat = WL - 16`, `trddata_en = RL - 1`, `tphy_rdlat` 6 |
+| `lpddr5::Lpddr5Phy` | LPDDR5 x16, BL16 (`crates/lpddr5`) | T15: `[6:0]` CA at the rising edge, `[13:7]` at the falling edge, one command = one command clock | 1:1 / 1:2, 1:1 / 1:4, 1:2 / 1:4 (WCK:CK 2:1, 4:1, 2:1) | `tphy_wrlat = WL * ckr - (Rd + 9)`, `trddata_en = RL * ckr`, `tphy_rdlat = 2 * Rd`, bank architecture BG at 4:1 and 16B at 2:1 (Tables 12 / 13) |
+| `lpddr6::Lpddr6Phy` | LPDDR6 DDR command mode, one sub-channel, BL24 (`crates/lpddr6`) | T16: `[3:0]` rising, `[7:4]` falling, one command = two command clocks with `dfi_cs` in both, reference clock = CMD2 (T54) | 1:1 / 1:2, 1:2 / 1:4 | the packet (below), `tphy_wrlat = 2 * WL - (Rd + 13)`, `trddata_en = 2 * RL`, `tphy_rdlat = 2 * Rd` |
+
+All of them run the memory power-up and mode register programming themselves (PHY independent boot, s4.2), drive the WCK in the state of `dfi_wck_en` /
+`dfi_wck_toggle` of the data phase that covers the WCK cycle (6.0.1 encoding: docs/ref/dfi/versions.md, "WCK toggle encoding"), return read words in the rolling
+order of s4.8.4 (up to `Rd` words per DFI clock, the first word on the word of the pointer), and acknowledge the handshakes one clock after they see the request
+(`Handshakes`). Each has a Rust E2E (`crates/dfi-phy/tests/*_e2e.rs`): a clean run with both checkers silent and the data back, one-step faults caught by exactly their rule.
+
+**LPDDR6 and DFI 6.0.1.** DFI 6.0.1 does define LPDDR6: the CA bus mapping (s3.1.2.2, T16 / T17), the command timing reference (T54), the 1:1 / 1:2 and 1:2 / 1:4 diagrams
+(s4.3.5.2, F31 to F38), WCK control (F88, F89), CK synchronization (s4.20), ECC / EDC errors (T4, s3.10). It does NOT define a data packet: `dfi_wrdata` / `dfi_rddata` are
+"DFI Data Width" buses with side bands (T28, T31), the only "packet" in the text is the generic link CRC packet (F3), and no clause maps the 12 DQ x 24 beat packet of
+JESD209-6 s2.4.2 onto them. Defined here: the controller forms the packet (`lpddr6::packet`) and a data phase carries two beats in pin order; the PHY does not
+interpret it. The 6.0.1 text says "CS is driven high for 2 DFI command cycles" for LPDDR6 (not the first clock only as for DDR5): rule DFI6-CA-1 follows it.
+
+**WCK at the pins (DFI6-WCK-3).** The specification relates the WCK to the command (`tphy_wcklat`, F86 to F89), not to the data enable. A PHY that holds the write data
+(the enable runs ahead of the pins by its lead) therefore needs the WCK later than the enable: `Timing::wck_wr_lead` / `wck_rd_lead` say by how many data clocks (0 for DDR5
+and by default); the checker requires `dfi_wck_en` in the data clock in which each enabled data clock is at the pins.
+
+## Carcilator E2E
 
 `crates/dfi-phy-carc` (not a workspace member; `Cargo.toml` is generated from `Cargo.toml.in` by `tools/dfi/build.sh`) is a CLOCKED foreign module,
-`dfi_phy_carc::DfiPhy`, declared by `rtl/dfi_ref/dfi_phy.sv`: the DFI side of a `dfi-phy` model (`Ddr5Phy`, `DfiPhyModel` trait) as ports, the device model
-at the pins inside, the generic DFI checker on the interface and the device checker at the pins. `rtl/dfi_ref/tb_dfi_ddr5.sv` is the independent SV DFI
-controller (init handshake, MR write over the DFI, write / read traffic with a scoreboard, refresh, low power control and data, controller update, PHY
-update, command and data ratio 1:2); `tools/dfi/run_all.sh <scratch>` is the gate (clean runs on four DDR5 configurations, 16 one-step DFI faults caught by
-exactly their rule set, a bogus fault id that must not fire).
+`dfi_phy_carc::DfiPhy`, declared by `rtl/dfi_ref/dfi_phy.sv`: the DFI side of a `dfi-phy` model (`DfiPhyModel` trait) as ports, the device model at the pins inside, the generic
+DFI checker on the interface and the device checker at the pins. `rtl/dfi_ref/tb_dfi_{ddr5,lpddr5,lpddr6}.sv` are the independent SV DFI controllers (init handshake, MR write over the
+DFI, write / read traffic with a scoreboard, refresh, WCK control, low power control and data, controller update, PHY update, every ratio of the table);
+`tools/dfi/run_all.sh <scratch>` is the gate: clean runs on 4 DDR5, 3 LPDDR5 and 2 LPDDR6 configurations with both violation counters 0 and the checker's command / write / read
+counts equal to the traffic, one-step DFI faults (+NEG=<id>) caught by exactly their rule set (the second rule of a pair is the same fault seen by the pairing rule), the 5.x WCK
+toggle encoding at 2:1 (no DFI rule, the device reports), and a bogus fault id that must not fire.
 
-* Registered view: the foreign module is clocked on the DFI clock, so a PHY response computed from the inputs of clock n is on the wire in clock n + 1. The
-  checker is fed what the controller could see: the inputs sampled now and the outputs driven by the previous evaluation. Its link carries `tphy_rdlat` + one
-  DFI clock (defined here: the registered output stage). In the Rust-level runs (`crates/dfi-phy/tests`) the response is in the same clock.
+* Registered view: the foreign module is clocked on the DFI clock, so a PHY response computed from the inputs of clock n is on the wire in clock n + 1. The checker is fed what
+  the controller could see: the inputs sampled now and the outputs driven by the previous evaluation. Its link carries `tphy_rdlat` + one DFI clock (defined here: the registered
+  output stage). In the Rust-level runs the response is in the same clock.
 * `x_phyupd_go` is a test pin (not DFI) that makes the PHY raise one `dfi_phyupd_req`.
-* Gaps: MRR over the DFI (the read data path of a mode register read is not modelled: MRR is classified `Other`); multi-rank; the DFI error interface.
+* Gaps: MRR over the DFI (the read data of a mode register read is not modelled: MRR is classified `Other`); multi-rank; the DFI error interface; LPDDR6 SDR command mode, the
+  non-target write (CS low in the second clock), sub-channel 1 and the LPDDR6 CK synchronization rule (s4.3.5.2 "even cycle"); LPDDR5 write link ECC, BL32, MWR.

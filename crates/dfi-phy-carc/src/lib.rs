@@ -9,7 +9,7 @@
 //! PHY outputs that were on the wire during the same clock (the ones the previous evaluation set). The link it is configured with therefore carries
 //! `tphy_rdlat` plus one DFI clock (defined here: the registered output stage; docs/design/dfi.md).
 //!
-//! Parameters: `MEM` (0 DDR5, 1 LPDDR5 with `RC` / `RD` the command / data ratio), `MRA` (the mode register whose value is reported at the end), `WIDTH` (device width 4 / 8 / 16), `DENSITY_GB`, `GRADE`, `BIN` (character code), `DW` (bits of one data phase of
+//! Parameters: `MEM` (0 DDR5, 1 LPDDR5, 2 LPDDR6; `RC` / `RD` the command / data ratio), `MRA` (the mode register whose value is reported at the end), `WIDTH` (device width 4 / 8 / 16), `DENSITY_GB`, `GRADE`, `BIN` (character code), `DW` (bits of one data phase of
 //! `dfi_wrdata` / `dfi_rddata`: two beats of 16 bits for DDR5 = 32). Plusargs: `+DFIPHY_QUIET`, `+DFIPHY_STRICT` (the first DFI violation is fatal).
 //! Output lines: `DFIPHY VIOLATION [inst] <rule> ...`, `DFIPHY RULE-COUNT [inst] <rule>: n`, `DFIPHY DEVICE-VIOLATION [inst] ...`,
 //! `DFIPHY DEVICE-RULE-COUNT [inst] <rule>: n`, `DFIPHY STATS [inst] commands N writes N reads N`, `DFIPHY MR [inst] <n> = 0x..`, and from the last instance
@@ -20,6 +20,7 @@ use ddr5::{Config, Width};
 use dfi::{Checker, MAXP, McCycle};
 use dfi_phy::ddr5::Ddr5Phy;
 use dfi_phy::lpddr5::Lpddr5Phy;
+use dfi_phy::lpddr6::Lpddr6Phy;
 use dfi_phy::{DfiIn, DfiOut, DfiPhyModel};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -126,6 +127,7 @@ impl Foreign for DfiPhy {
                 Box::new(Ddr5Phy::new(cfg))
             }
             1 => Box::new(Lpddr5Phy::new(init.param_int("RC").unwrap_or(1) as usize, init.param_int("RD").unwrap_or(4) as usize)),
+            2 => Box::new(Lpddr6Phy::new(init.param_int("RC").unwrap_or(2) as usize, init.param_int("RD").unwrap_or(4) as usize)),
             m => panic!("dfi_phy: {inst}: MEM {m} unknown"),
         };
         let mut link = phy.link();

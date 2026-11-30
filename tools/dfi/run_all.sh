@@ -8,15 +8,15 @@
 # and the DFI checker must report EXACTLY the rule set of the table (the second rule of a pair is the same fault seen by the pairing rule, the reason is in the
 # table); a run that timed out, did not fire, or reports another set fails. A rule set `-` is a fault that is no DFI rule (the DFI 5.x WCK toggle encoding at 2:1
 # on a 6.0.1 PHY): the DFI checker must stay silent and the device must report violations. A bogus id (+NEG=99) must not fire: the gate can fail.
-# Usage: tools/dfi/run_all.sh <scratch dir> [mems...]   (mems: ddr5 lpddr5 lpddr6; default ddr5 lpddr5)
+# Usage: tools/dfi/run_all.sh <scratch dir> [mems...]   (mems: ddr5 lpddr5 lpddr6; default ddr5 lpddr5 lpddr6)
 # Env: DDR5_CONFIGS (default "8:4800B 16:5600B 4:3200A 8:6400C", <width>:<grade><bin>; the first one also gets the negative runs),
-#      LPDDR5_CONFIGS (default "1:2 1:4 2:4", <command ratio>:<data ratio>; all get the negative runs), LPDDR6_CONFIGS, RUN_TIMEOUT (s, default 600),
+#      LPDDR5_CONFIGS (default "1:2 1:4 2:4", <command ratio>:<data ratio>; all get the negative runs), LPDDR6_CONFIGS (default "1:2 2:4"), RUN_TIMEOUT (s, default 600),
 #      CPUS, NTXN (default 12), SKIP_NEG=1.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1; shift
 mkdir -p "$S"
-MEMS=${*:-"ddr5 lpddr5"}
+MEMS=${*:-"ddr5 lpddr5 lpddr6"}
 NTXN=${NTXN:-12}
 RUN_TIMEOUT=${RUN_TIMEOUT:-600}
 CPUS=${CPUS:-1-15,17-31}
@@ -61,11 +61,30 @@ NEG_LPDDR5="
 20|DFI6-WCK-2|
 21|-|the DFI 5.x toggle encoding at 2:1 WCK:CK is no DFI rule, the device sees a half-rate WCK
 "
-NEG_LPDDR6=""
+NEG_LPDDR6="
+1|DFI6-WR-1,DFI6-WR-2|none at the expected tick, and the late enable is one with no command pending
+2|DFI6-RD-3,DFI6-RD-5|a short read enable leaves one dfi_rddata_valid with no enable behind it
+3|DFI6-WR-4|
+4|DFI6-CA-1|
+5|DFI6-UPD-3|
+6|DFI6-LPC-8|
+7|DFI6-RD-1,DFI6-RD-2|a late read enable is also an enable with no command pending
+8|DFI6-WR-3|
+9|DFI6-INIT-1|
+10|DFI6-RD-6|
+11|DFI6-LPD-8|
+12|DFI6-UPD-2|
+13|DFI6-INIT-2|
+14|DFI6-UPD-4|
+15|DFI6-UPD-6|
+17|DFI6-INIT-8|
+19|DFI6-WCK-3|
+20|DFI6-WCK-2|
+"
 
 DDR5_CONFIGS=${DDR5_CONFIGS:-"8:4800B 16:5600B 4:3200A 8:6400C"}
 LPDDR5_CONFIGS=${LPDDR5_CONFIGS:-"1:2 1:4 2:4"}
-LPDDR6_CONFIGS=${LPDDR6_CONFIGS:-"2:4"}
+LPDDR6_CONFIGS=${LPDDR6_CONFIGS:-"1:2 2:4"}
 # build arguments of dfi_params and the mode register the testbench writes over the DFI
 cfg_args() {
   local c=${1#*:} g
@@ -137,7 +156,7 @@ for m in $MEMS; do
   case "$m" in
     ddr5) first=1; for c in $DDR5_CONFIGS; do run_mem "ddr5:$c" $first; first=0; done ;;
     lpddr5) for c in $LPDDR5_CONFIGS; do run_mem "lpddr5:$c" 1; done ;;
-    lpddr6) first=1; for c in $LPDDR6_CONFIGS; do run_mem "lpddr6:$c" $first; first=0; done ;;
+    lpddr6) for c in $LPDDR6_CONFIGS; do run_mem "lpddr6:$c" 1; done ;;
     *) echo "unknown memory $m"; fail=1 ;;
   esac
 done

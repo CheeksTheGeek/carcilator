@@ -207,7 +207,7 @@ module tb;
       if (hit(1, i, 3)) e += RD;                                          // the write enable one DFI clock late (DFI6-WR-1)
       cslv = hit(3, i, 4) ? 2 : 1;                                       // another rank selected during the write enable (DFI6-WR-4)
       put_en(1, e, hit(8, i, 4) ? 7 : 8, 2'(cslv));                       // one clock short (DFI6-WR-3)
-      if (hit(19, i, 5)) put_wckoff(e, 8);                                // no dfi_wck_en during a write transfer (DFI6-WCK-3)
+      if (hit(19, i, 5)) put_wckoff(e + P_WCK_WR_LEAD, 8);                // no dfi_wck_en where a write transfer is at the pins (DFI6-WCK-3)
       for (int j = 0; j < 8; j++) put_data(e + j, data[2 * j], data[2 * j + 1]);
       for (int j = 0; j < 16; j++) exp_b.push_back(data[j]);
       n_writes++;

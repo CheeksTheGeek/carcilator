@@ -8,7 +8,9 @@
 
 pub mod block;
 pub mod flit;
+pub mod flitio;
 pub mod link;
+pub mod link6;
 pub mod os;
 pub mod pam4;
 pub mod scrambler;

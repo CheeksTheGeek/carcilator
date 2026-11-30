@@ -50,6 +50,7 @@ fn main() {
             let mut sn = SpecNode::new(r, 16);
             if let Some(k) = skp {
                 sn.link.skp_interval = k;
+                sn.link.f6.skp_interval = k;
             }
             N::S(Box::new(sn))
         } else { N::R(r) }
@@ -86,7 +87,7 @@ fn main() {
                 println!("b2b: {:?} at edge {e}", o.control);
                 for (k, nn) in n.iter().enumerate() {
                     if let N::S(sn) = nn {
-                        println!("spec node {k}: mode {:?} {:?} errors {:?}", sn.link.mode(), sn.link.stats, sn.link.errors);
+                        println!("spec node {k}: mode {:?} {:?} errors {:?} f6 {:?} {:?}", sn.link.mode(), sn.link.stats, sn.link.errors, sn.link.f6.stats, sn.link.f6.errors);
                     }
                 }
                 return;

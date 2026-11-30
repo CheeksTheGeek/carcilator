@@ -106,6 +106,8 @@ pub struct SpecLink {
     expect_os: bool,
     prev_sds: bool,
     pub errors: Vec<LinkErr>,
+    /// The 64 GT/s flit-mode shim (active when the engine publishes rate 6 with Flit Mode).
+    pub f6: super::link6::Flit6Link,
     /// Counters for the harness.
     pub stats: Stats,
 }
@@ -169,6 +171,7 @@ impl SpecLink {
             expect_os: false,
             prev_sds: false,
             errors: vec![],
+            f6: super::link6::Flit6Link::new(if matches!(w, 1 | 2 | 4 | 8 | 16) { w } else { 16 }),
             stats: Stats::default(),
         };
         s.rebuild_lanes(Rate::G3, false, false);
@@ -182,6 +185,7 @@ impl SpecLink {
 
     /// The coding mode the engine published (call every clock; changes are acted on).
     pub fn set_mode(&mut self, m: PhyMode) {
+        self.f6.set_mode(m);
         let rate = rate_of(m.rate_gen);
         let on = m.block && rate.is_some();
         let was = self.mode.block && rate_of(self.mode.rate_gen).is_some();
@@ -249,6 +253,9 @@ impl SpecLink {
 
     /// The engine drove `row` this clock (`ei`: its electrical idle request). Returns the wire pins and the wire electrical idle.
     pub fn tx_clock(&mut self, row: &Row, ei: bool) -> (Row, bool) {
+        if self.f6.on() {
+            return self.f6.tx_clock(row, ei);
+        }
         if !self.block_on() {
             return (*row, ei);
         }
@@ -487,6 +494,9 @@ impl SpecLink {
 
     /// The wire pins of this clock. Returns the row the engine sees and the electrical idle the engine sees.
     pub fn rx_clock(&mut self, pins_in: &Row, wire_ei: bool) -> (Row, bool) {
+        if self.f6.on() {
+            return self.f6.rx_clock(pins_in, wire_ei);
+        }
         if !self.block_on() {
             return (*pins_in, wire_ei);
         }

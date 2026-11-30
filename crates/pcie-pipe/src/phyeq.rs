@@ -40,6 +40,24 @@ impl Default for MbEqCfg {
     }
 }
 
+impl MbEqCfg {
+    /// A PHY whose transmitter is not the model's: FS 20, LF 6 and presets whose rows sum to 20 (every row but P10 satisfies the rules a to d of
+    /// 4.2.4.1 for FS 20 / LF 6; P10 breaks rule c, and no requester asks for it). A MAC that used the tables of `train.rs` would not get through
+    /// the equalization against it, or would transmit coefficients that sum to 24.
+    pub fn alt() -> MbEqCfg {
+        let alt: [(u8, u8, u8); 11] = [(0, 14, 6), (0, 16, 4), (0, 15, 5), (0, 18, 2), (0, 20, 0), (2, 18, 0), (2, 16, 2), (2, 14, 4), (1, 17, 2), (1, 19, 0), (0, 12, 8)];
+        let mut c = MbEqCfg::default();
+        for r in 2..6 {
+            c.fs[r] = 20;
+            c.lf[r] = 6;
+            for (p, &(pre, cur, post)) in alt.iter().enumerate() {
+                c.presets[r][p] = Coef { pre, pre2: 0, cur, post };
+            }
+        }
+        c
+    }
+}
+
 /// Faults of a PHY's use of the message bus (each is one rule's violation).
 #[derive(Clone, Debug, Default)]
 pub struct EqFaults {

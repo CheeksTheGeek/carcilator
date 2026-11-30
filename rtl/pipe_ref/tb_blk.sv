@@ -23,7 +23,7 @@ module tb;
   wire        done, l0_seen;
   wire [7:0]  final_rate;
   reg  [7:0]  fault;
-  integer     f, n_done, finished, hold;
+  integer     f, n_done, finished, hold, expect_fs;
 
   pipe_phy phy (
     .pclk(pclk), .reset_n(reset_n),
@@ -42,25 +42,36 @@ module tb;
     .rx_standby(rx_standby), .rx_termination(rx_termination), .m2p_message_bus(m2p), .pclk_change_ack(pclk_change_ack),
     .tx_start_block(tx_start_block), .tx_sync_header(tx_sync_header),
     .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_valid(rx_valid), .rx_data_valid(rx_data_valid), .rx_status(rx_status),
-    .rx_elec_idle(rx_elec_idle), .phy_status(phy_status), .rx_start_block(rx_start_block), .rx_sync_header(rx_sync_header),
+    .rx_elec_idle(rx_elec_idle), .phy_status(phy_status), .rx_start_block(rx_start_block), .rx_sync_header(rx_sync_header), .p2m_message_bus(p2m),
     .fault(fault), .done(done), .l0_seen(l0_seen), .final_rate(final_rate));
 
   initial begin
     fault = 8'd0; n_done = 0; finished = 0; hold = 0;
     if ($value$plusargs("BLK_FAULT=%d", f)) fault = f[7:0];
     if ($value$plusargs("HOLD=%d", f)) hold = f;
+    expect_fs = 0;
+    if ($value$plusargs("EXPECT_FS=%d", f)) expect_fs = f;
   end
 
   always @(posedge pclk) begin
     if (done) n_done = n_done + 1;
     if (!finished && n_done > 200 + hold) begin
       finished = 1;
-      if (viol == 0 && final_rate == MAXR)
-        $display("BLK E2E PASS: L0 at rate %0d (%s, 128b/130b) after equalization, %0d PCLK, checkers clean", final_rate, (MAXR == 2) ? "8.0 GT/s" : (MAXR == 3) ? "16.0 GT/s" : "32.0 GT/s", edges);
+      if (viol == 0 && final_rate == MAXR && mac.n_get == (MAXR - 1) * 11 && mac.n_eval >= 2 && mac.n_dm >= 2 && (expect_fs == 0 || (mac.tx_pre + mac.tx_cur + mac.tx_post == expect_fs)))
+        $display("BLK E2E PASS: L0 at rate %0d (%s, 128b/130b) after equalization over the message bus (GetLocalPresetCoefficients %0d, RxEqEval %0d, TxDeemph %0d, final C-1/C0/C+1 %0d/%0d/%0d), %0d PCLK, checkers clean", final_rate, (MAXR == 2) ? "8.0 GT/s" : (MAXR == 3) ? "16.0 GT/s" : "32.0 GT/s", mac.n_get, mac.n_eval, mac.n_dm, mac.tx_pre, mac.tx_cur, mac.tx_post, edges);
       else
-        $display("BLK E2E FAIL: viol=%0d final_rate=%0d l0_seen=%0d", viol, final_rate, l0_seen);
+        $display("BLK E2E FAIL: viol=%0d final_rate=%0d l0_seen=%0d get=%0d eval=%0d dm=%0d coef=%0d/%0d/%0d", viol, final_rate, l0_seen, mac.n_get, mac.n_eval, mac.n_dm, mac.tx_pre, mac.tx_cur, mac.tx_post);
       $finish;
     end
+  end
+
+  // +BLK_MB: the message bus of the MAC, every 500 PCLK while it is busy (debug)
+  integer dbg_m;
+  initial dbg_m = 0;
+  always @(posedge pclk) begin
+    dbg_m = dbg_m + 1;
+    if ($test$plusargs("BLK_MB") && (dbg_m % 500 == 0) && dbg_m < 20000)
+      $display("mb %0d: ps=%0d mjs=%0d wr_out=%0d req=%0d resp=%0d rb_need=%0d tx_busy=%0d ack_pend=%0d n_get=%0d m2p=%h p2m=%h ready=%0d", dbg_m, mac.ps, mac.mjs, mac.wr_out, mac.req_cnt, mac.resp_idx, mac.rb_need, mac.tx_busy, mac.ack_pend, mac.n_get, m2p, p2m, mac.mb_ready);
   end
 
   integer dbg_n;

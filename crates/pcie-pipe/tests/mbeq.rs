@@ -134,16 +134,11 @@ fn the_mac_reaches_l0_at_gen3_gen4_gen5_equalizing_over_the_message_bus() {
 /// coefficients on the TS the MAC sends and the TxDeemph it writes come from the PHY (a MAC that used `train::preset_coef` would fail both).
 #[test]
 fn the_phys_own_presets_and_fs_lf_are_what_the_mac_uses() {
-    let mut eq = MbEqCfg::default();
-    let alt: [(u8, u8, u8); 11] = [(0, 14, 6), (0, 16, 4), (0, 15, 5), (0, 18, 2), (0, 20, 0), (2, 18, 0), (2, 16, 2), (2, 14, 4), (1, 17, 2), (1, 19, 0), (0, 12, 8)];
-    for r in 2..6 {
-        eq.fs[r] = 20;
-        eq.lf[r] = 6;
-        for (p, &(pre, cur, post)) in alt.iter().enumerate() {
-            eq.presets[r][p] = Coef { pre, pre2: 0, cur, post };
-            assert!(coef_legal(eq.presets[r][p], 20, 6) || p == 10 || p == 7, "alt preset {p} legal (p10 / p7 are rejected by rule c on purpose)");
-        }
+    let eq = MbEqCfg::alt();
+    for p in 0..10 {
+        assert!(coef_legal(eq.presets[2][p], 20, 6), "alt preset {p} is legal for FS 20 / LF 6");
     }
+    assert!(!coef_legal(eq.presets[2][10], 20, 6));
     let o = run(Knobs { eq: eq.clone(), ..Knobs::new(2) });
     assert!(o.ok, "{:?}", o.mac.log.iter().rev().take(6).collect::<Vec<_>>());
     let h = &o.mac.hosts[0];
@@ -160,6 +155,10 @@ fn the_phys_own_presets_and_fs_lf_are_what_the_mac_uses() {
     }
     let (_, _, last) = *o.phy.eq_lane(0).applied.last().unwrap();
     assert_eq!(u16::from(last.pre) + u16::from(last.cur) + u16::from(last.post), 20);
+    for n in [&o.mac.node, o.phy.node().unwrap()] {
+        let v = n.violations();
+        assert!(v.is_empty(), "{:?}", v.iter().take(4).collect::<Vec<_>>());
+    }
     assert_eq!(ids(&o), Vec::<&str>::new(), "{:?}", o.reg[0].violations);
 }
 

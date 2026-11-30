@@ -291,6 +291,14 @@ the time, every TLP arrives once and in order). Not modelled: L0p at 64.0 GT/s (
 receiver-side checks of the up-size handshake in the lane checker (it sees one direction), electrical idle exit detection other than the pins' mask, lanes that the
 Configuration state turned off, and the Hardware Autonomous Width Disable logic beyond the engine's.
 
+PIPE message bus (`crates/pcie-pipe`): `mbreg.rs` the PHY / MAC register addresses (7.1, 7.2), the LocalPresetIndex of Table 7-17 (the printed table has no 100010b at 64 GT/s) and the
+coefficient packing; `mbagent.rs` the MAC's bus agent (one write group at a time, ack for every PHY write_committed); `mbhost.rs` the MAC flows (GetLocalPresetCoefficients of every rate and
+preset into `train::LocalEq`, TxDeemph, RxEqEval with RxEqInProgress / InvalidRequest, Rx margining start / offset / clear / stop); `phyeq.rs` the PHY side (LocalFS / LF out of reset and
+before the PhyStatus of a rate change, preset coefficients in one burst of five writes or, at 64 GT/s, two groups, Link Evaluation Feedback, margining answers per Table 8-10, 64 GT/s direction
+format); `regrules.rs` the register-level checker `PIPE-REG-01..16` (`docs/ref/pipe/rules.md`, status `checked-reg`), `rules.rs` `PIPE-MB-06` with its exemption for a dynamic-preset PHY. Tests:
+`crates/pcie-pipe/tests/mbeq.rs` (two nodes: Gen3 / Gen4 / Gen5 to L0 over the bus, a PHY with FS 20 / LF 6 and other preset rows, four lanes, 500 MHz, margining, 64 GT/s index, fault runs).
+`ltssm` hooks: `train::LocalEq` (preset table, FS / LF, external evaluation), `Ltssm::eval_request` / `eval_response`, `tx_setting`, `eq_phase`.
+
 PIPE: `crates/pcie-pipe/src/phy.rs` has a block-mode PHY (`Partner::Spec`, `Phy::with_node`; TxStartBlock / SyncHeader, RxStartBlock /
 SyncHeader, the 8.27 TxDataValid / RxDataValid gap), `blockmac.rs` is the Rust reference MAC (reaches L0 at Gen3 / 4 / 5 against the
 spec-mode partner, `PIPE-BLK-01` gap checker), `phy::enable_mac_check` runs the lane checker and word / gap checkers on the MAC's output.
@@ -324,6 +332,8 @@ scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp
 * Retimers: Execution-mode pseudo-port pairs only (no Forwarding mode with its OS rewriting, no Retimer's own equalization between its Pseudo Ports, no Force Timeout /
   CompLoadBoard / Follower Loopback in Execution mode, no Retimer Control SKP parity); two Retimers are two chained pairs.
 * x12: non-flit up to 32.0 GT/s on a uniform x12 link; negotiating a x12 Link between a wider and a narrower Port (lane count mismatch) is not modelled.
-* Per-lane equalization: the phases are the Link's (they move when every lane is done), the Lane's evaluation function is the model's `train::score`.
-* PIPE: LocalFS / LF / GetLocalPresetCoefficients message-bus flow (7.1) is not modelled; the SV MAC and the PHY use the preset table instead. The
-  SV MAC is x1, 32-bit, DSP role, 5.0 GT/s is skipped like the Rust MAC (2.5 -> 8.0 -> 16.0 -> 32.0 GT/s), no SKP OS in L0 (the runs stay below 370 blocks), no flit mode.
+* Per-lane equalization: the phases are the Link's (they move when every lane is done); the Lane's evaluation function is the model's `train::score` without the message bus, the PHY's Figure of Merit with it (a model function, `mbreg::fom_of`).
+* PIPE message bus (7.1.16, 8.29, 9.7 .. 9.10): modelled for a PHY with dynamic preset coefficients (`PhyCfg::mb_eq`, `BlockMacCfg::mb_eq`, SV `+PIPE_MBEQ=1|alt`); the PHY's
+  transmitter is not electrical (TxDeemph is recorded, `Phy::eq_lane`), 128 GT/s presets are not modelled, only presets (never a coefficient request) are requested in the SV MAC's phase 3 so its InvalidRequest path is not run,
+  the Table 8-9 groups MAC Rx Status 0/1 and 2/3 are not identified unambiguously and not checked, the timing of a TxDeemph reaching the pins (128 ns) is not checked, there is no MAC-side Rx margining in the SV MAC (the Rust host drives it).
+  The SV MAC is x1, 32-bit, DSP role, 5.0 GT/s is skipped like the Rust MAC (2.5 -> 8.0 -> 16.0 -> 32.0 GT/s), no SKP OS in L0 (the runs stay below 370 blocks), no flit mode.

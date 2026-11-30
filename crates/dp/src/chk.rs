@@ -25,6 +25,7 @@ pub struct Checker {
     pub viol: Vec<Violation<Rule>>,
     pub rx: LinkRx,
     pub rx128: Rx128,
+    pub mst: crate::mst::MstChk,
     pub lanes: usize,
     /// The DUT is a DPRX tested with a reference source that injects illegal requests (CTS-LL 5.2.1.9): the DPTX line / syntax rules are not reported on the source's bursts.
     pub dut_is_sink: bool,
@@ -92,6 +93,7 @@ impl Checker {
             viol: vec![],
             rx: LinkRx::new(lanes),
             rx128: Rx128::new(lanes),
+            mst: crate::mst::MstChk::new(),
             lanes,
             dut_is_sink: false,
             t: 0,
@@ -168,6 +170,34 @@ impl Checker {
         self.t = t;
         self.rx128.push(c);
         for (rule, m) in self.rx128.take_viol() {
+            self.v(rule, m);
+        }
+    }
+
+    /// One MTP of an 8b/10b MST link.
+    pub fn mtp(&mut self, t: u64, m: &[crate::mst::Slot; 64]) {
+        self.t = t;
+        self.mst.mtp(m);
+        self.drain_mst();
+    }
+
+    /// A sideband message packet written to DOWN_REQ / UP_REP or read from DOWN_REP / UP_REQ.
+    pub fn sideband(&mut self, t: u64, p: &[u8]) {
+        self.t = t;
+        self.mst.viol.extend(crate::mst::check(p));
+        self.drain_mst();
+    }
+
+    /// A VC payload allocation of `slots` time slots for `pbn` on the current link.
+    pub fn alloc(&mut self, t: u64, pbn: u32, slots: u32, rate_mbps: u32, lanes: u32) {
+        self.t = t;
+        self.mst.viol.extend(crate::mst::check_alloc(pbn, slots, rate_mbps, lanes));
+        self.drain_mst();
+    }
+
+    fn drain_mst(&mut self) {
+        let vs = std::mem::take(&mut self.mst.viol);
+        for (rule, m) in vs {
             self.v(rule, m);
         }
     }
@@ -624,6 +654,9 @@ impl Checker {
 
     fn on_write(&mut self, addr: u32, data: &[u8], t_req: u64, t_end: u64) {
         let _ = t_req;
+        if addr == 0x1c0 && data.len() >= 3 {
+            self.mst.table_write(data[0], data[1], data[2]);
+        }
         let cfg_write = (0x100..=0x108).contains(&addr) || (addr..addr + data.len() as u32).any(|a| (0x100..=0x108).contains(&a));
         if cfg_write {
             if self.need_caps {

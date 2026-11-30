@@ -21,6 +21,7 @@ fn kat() -> Vec<(usize, Vec<u32>)> {
 }
 
 #[test]
+#[allow(clippy::needless_range_loop)]
 fn tps2_start_matches_the_bit_sequence_lists() {
     let mut e = Enc128::new(4);
     e.set_mode(Mode128::Tps2);

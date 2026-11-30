@@ -4,10 +4,12 @@
 
 use dp::Rule;
 use dp::aux::{self, Burst, Req, Side, UI_PS};
+use dp::c128::Fault128;
 use dp::chk::Checker;
 use dp::link::Link;
 use dp::lt::{Io, LtFault, SrcCfg};
 use dp::ml::{MlFault, Mode, SstCfg};
+use dp::mst::{self, MstEnc, MstFault, Slot};
 use dp::sdp::{self, Sdp};
 use dp::sink::{Channel, SinkCfg, SinkFault};
 use std::collections::BTreeSet;
@@ -105,6 +107,47 @@ fn hpd_chk() -> Checker {
     c.hpd(0, false);
     c.hpd(100 * MS, true);
     c
+}
+
+/// A 128b/132b training and idle stream with the encoder fault `f` and the source fault `lf`.
+fn g128(f: Fault128, lf: LtFault, lanes: usize) -> BTreeSet<Rule> {
+    let mut l = Link::new128(SinkCfg { max_lanes: lanes as u8, ..Default::default() }, lanes);
+    l.enc128.fault = f;
+    l.plug(100 * MS);
+    let _ = l.train(SrcCfg { fault: lf, max_lanes: lanes, ..Default::default() });
+    l.run_to(l.now + 30 * MS);
+    fin(l)
+}
+
+/// An MST MTP stream: two VC payloads, an ACT, two SR intervals.
+fn mstf(f: MstFault, program: bool) -> BTreeSet<Rule> {
+    let mut c = hpd_chk();
+    let mut e = MstEnc::new();
+    e.fault = f;
+    e.stage(&[(1, 1, 10), (2, 11, 5)]);
+    if program {
+        for a in e.programmed.clone() {
+            c.mst.table_write(a.0, a.1, a.2);
+        }
+    }
+    e.request_act();
+    let mut src = |id: u8, k: usize| if k % 7 == 3 { Slot::Idx(id) } else { Slot::Data(0x40 + id) };
+    for n in 0..2200 {
+        let m = e.next_mtp(&mut src);
+        c.mtp(n, &m);
+    }
+    if !c.rules().is_empty() {
+        eprintln!("{}", show(&c));
+    }
+    c.rules()
+}
+
+fn sb(f: u8) -> BTreeSet<Rule> {
+    let h = mst::SbHeader { lct: 3, lcr: 3, rad: vec![1, 2], broadcast: false, path: false, smt: true, emt: true, msn: false };
+    let mut c = hpd_chk();
+    let p = mst::encode(&h, &[0x10, 1, 2, 3, 4], f);
+    c.sideband(0, &p);
+    c.rules()
 }
 
 fn neg(r: Rule) -> BTreeSet<Rule> {
@@ -330,6 +373,33 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
             p.ppar[1] ^= 0x10;
             let mut c = hpd_chk();
             c.sdp(0, &p);
+            c.rules()
+        }
+        // ---- G
+        Rule::SyncSymbol => g128(Fault128::BadSync, LtFault::None, 4),
+        Rule::SyncInterval => g128(Fault128::ShortFrame, LtFault::None, 4),
+        Rule::LtScramblerReset => g128(Fault128::ResetEarly, LtFault::None, 4),
+        Rule::CdiField => g128(Fault128::BadCdi, LtFault::None, 4),
+        Rule::ControlSymbolFormat => g128(Fault128::BadCtl, LtFault::None, 4),
+        Rule::SymbolTypeVector => g128(Fault128::BadXy, LtFault::None, 4),
+        Rule::LtDataZero => g128(Fault128::DataNonZero, LtFault::None, 4),
+        Rule::CodingSelect => g128(Fault128::None, LtFault::ConfigDuring, 4),
+        Rule::NoSkew128 => g128(Fault128::Skew, LtFault::None, 4),
+        Rule::Tps1Pattern => g128(Fault128::BadTps1, LtFault::None, 4),
+        // ---- T
+        Rule::MtpStructure => mstf(MstFault::DataInMtph, true),
+        Rule::SrInterval => mstf(MstFault::SrEarly, true),
+        Rule::ActSequence => mstf(MstFault::ActBadSeq, true),
+        Rule::ActKeepout => mstf(MstFault::ActInKeepout, true),
+        Rule::ActAfterUpdate => mstf(MstFault::EarlyApply, true),
+        Rule::PayloadCompact => mstf(MstFault::Gap, true),
+        Rule::UnallocatedFill => mstf(MstFault::Unalloc, true),
+        Rule::SidebandCrc4 => sb(1),
+        Rule::SidebandCrc8 => sb(2),
+        Rule::SidebandFraming => sb(3),
+        Rule::PbnSlots => {
+            let mut c = hpd_chk();
+            c.alloc(0, 2000, 10, 5400, 4);
             c.rules()
         }
     }

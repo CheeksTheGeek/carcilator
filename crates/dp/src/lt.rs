@@ -331,11 +331,11 @@ impl SourceLt {
                 // (the ordering fault of the 128b/132b flow is `ConfigDuring`: the rate before the coding)
             }
             if f == LtFault::ConfigDuring {
-                Self::write(io, 0x100, &[bw, lanes as u8]);
+                Self::write(io, 0x100, &[bw, lanes as u8 | 0x80]);
                 Self::write(io, 0x108, &[2]);
             } else {
                 Self::write(io, 0x108, &[2]);
-                Self::write(io, 0x100, &[bw, lanes as u8]);
+                Self::write(io, 0x100, &[bw, lanes as u8 | 0x80]);
             }
             let mut preset = [0u8; 4];
             io.drive(preset, [0; 4]);

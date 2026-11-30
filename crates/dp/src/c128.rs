@@ -89,7 +89,7 @@ pub enum Fault128 {
     DataNonZero,
     /// Lane 1 is one symbol late (G9).
     Skew,
-    /// TPS1 is 0xAAAAAAAB (G10).
+    /// TPS1 is 55555557h (G10).
     BadTps1,
 }
 
@@ -106,6 +106,7 @@ pub struct Enc128 {
     delay: [Option<W>; 4],
     q: std::collections::VecDeque<[W; 4]>,
     fault_done: bool,
+    fired: bool,
     ss_n: u64,
 }
 
@@ -124,6 +125,7 @@ impl Enc128 {
             delay: [None; 4],
             q: Default::default(),
             fault_done: false,
+            fired: false,
             ss_n: 0,
         }
     }
@@ -164,7 +166,7 @@ impl Enc128 {
             return out;
         }
         if self.mode == Mode128::Tps1 {
-            let v = if self.fault == Fault128::BadTps1 { 0xaaaa_aaab } else { TPS1 };
+            let v = if self.fault == Fault128::BadTps1 { 0x5555_5557 } else { TPS1 };
             return [W { v, cdi: None }; 4];
         }
         if self.q.is_empty() {
@@ -184,9 +186,9 @@ impl Enc128 {
     }
 
     /// Generate one super symbol (four cycles) and queue it.
+    #[allow(clippy::needless_range_loop)]
     fn super_symbol(&mut self) {
-        let period = if self.fault == Fault128::ShortFrame && self.pos > 400 { 380 } else { 384 };
-        let sync_here = self.pos.is_multiple_of(period) || (self.fault == Fault128::ShortFrame && self.pos > 400 && (self.pos - 384) % 380 == 0);
+        let sync_here = if self.fault == Fault128::ShortFrame && self.pos >= 384 { (self.pos - 384).is_multiple_of(380) } else { self.pos.is_multiple_of(384) };
         let post_lt = self.post;
         let mut rows: Vec<[W; 4]> = Vec::new();
         let mut ctl_super = false;
@@ -202,6 +204,7 @@ impl Enc128 {
             types = [true; 4];
         }
         // the symbols of this super symbol on lane 0 (the lanes carry the same logical content)
+        let bad_xy = self.fault == Fault128::BadXy && !self.fired && self.sync_k > 0 && sync_here && self.mode == Mode128::Idle;
         for i in 0..4 {
             let mut lane_syms = [0u32; 4];
             let mut cdi = None;
@@ -223,22 +226,22 @@ impl Enc128 {
                     } else if k == 0 {
                         POST_LT_RESET
                     } else {
-                        let xy: u8 = if self.fault == Fault128::BadXy && !self.fault_done { 0x5e } else { 0x54 };
+                        let xy: u8 = if bad_xy { 0x5e } else { 0x54 };
                         if k.is_multiple_of(64) { u32::from(xy) << 24 | 0x11_1111 } else { u32::from(xy) << 24 | 0x44_4444 }
                     };
                     match raw {
                         LT_RESET | POST_LT_RESET => sc.reset(),
                         x if x & 0xff_ffff == 0x11_1111 => sc.reset(),
-                        0x33cc_cccd => {}
                         _ => sc.advance(),
                     }
                     v = raw;
                 } else if types[i] {
                     let val = [C_SF, C_SF, C_SF, C_SF][i];
                     let vec = if i == 0 { 0b1111 } else { 0 };
-                    let mut s = ctl_sym(val, if self.fault == Fault128::BadXy { vec } else { vec });
-                    if self.fault == Fault128::BadCtl && !self.fault_done {
+                    let mut s = ctl_sym(val, vec);
+                    if self.fault == Fault128::BadCtl && !self.fired && i == 0 {
                         s ^= 0x0000_0100;
+                        self.fired = true;
                     }
                     v = sc.apply(s);
                 } else {
@@ -250,7 +253,7 @@ impl Enc128 {
                     let lt = self.mode == Mode128::Tps2;
                     let anything = sync_here || ctl_super;
                     cdi = Some(if lt { if anything { 0xc } else { 0x3 } } else { u8::from(anything) });
-                    if self.fault == Fault128::BadCdi && !self.fault_done && self.pos == 8 {
+                    if self.fault == Fault128::BadCdi && self.mode == Mode128::Tps2 && self.pos == 8 {
                         cdi = Some(if lt { 0xc } else { 1 });
                     }
                 }
@@ -261,6 +264,9 @@ impl Enc128 {
             }
             rows.push(row);
             self.pos += 1;
+        }
+        if bad_xy {
+            self.fired = true;
         }
         if sync_here {
             self.sync_k += 1;
@@ -295,6 +301,7 @@ pub struct Rx128 {
     sd_sync: [bool; 4],
     scr_ok: bool,
     super_lt: bool,
+    skewed: bool,
     viol: Vec<(Rule, String)>,
     pub data_syms: u64,
     pub syncs: u64,
@@ -305,8 +312,14 @@ fn looks_sync(v: u32) -> bool {
     matches!(v, LT_RESET | POST_LT_RESET | SYNC_LT) || ((v & 0xff_ffff == 0x44_4444 || v & 0xff_ffff == 0x11_1111) && XY.iter().any(|x| u32::from(x.0) == v >> 24))
 }
 
+/// A symbol one to three bit flips away from a valid PHY sync symbol is a corrupted sync symbol (scrambled data hits this with probability about 1e-6).
 fn sync_like(v: u32) -> bool {
-    v >> 24 == 0x33 && v & 0xff_ffff != 0 || (v & 0xff_ffff == 0x44_4444 || v & 0xff_ffff == 0x11_1111)
+    let mut all = vec![LT_RESET, POST_LT_RESET, SYNC_LT];
+    for x in XY {
+        all.push(u32::from(x.0) << 24 | 0x44_4444);
+        all.push(u32::from(x.0) << 24 | 0x11_1111);
+    }
+    all.iter().any(|s| (1..=3).contains(&(s ^ v).count_ones()))
 }
 
 impl Rx128 {
@@ -326,6 +339,7 @@ impl Rx128 {
             sd_sync: [false; 4],
             scr_ok: true,
             super_lt: true,
+            skewed: false,
             viol: vec![],
             data_syms: 0,
             syncs: 0,
@@ -344,8 +358,16 @@ impl Rx128 {
     pub fn push(&mut self, c: [W; 4]) {
         let n = self.lanes;
         // 128b/132b_TPS1: the constant on all lanes
+        let near = |v: u32| (1..=2).contains(&(v ^ TPS1).count_ones());
+        if (0..n).all(|l| c[l].v == c[0].v) && near(c[0].v) && !self.started {
+            self.v(Rule::Tps1Pattern, format!("TPS1 symbol {:08x}", c[0].v));
+            self.pat = Pat::T128_1;
+            self.tps1_run = 4;
+            return;
+        }
         if (0..n).all(|l| c[l].v == TPS1) {
             self.tps1_run += 1;
+            self.skewed = false;
             if self.tps1_run >= 4 {
                 self.pat = Pat::T128_1;
                 self.started = false;
@@ -358,6 +380,9 @@ impl Rx128 {
                     self.scr[l].reset();
                 }
             }
+            return;
+        }
+        if self.skewed {
             return;
         }
         if self.pat == Pat::T128_1 && self.tps1_run > 0 && !self.started {
@@ -377,12 +402,17 @@ impl Rx128 {
         }
         // sync symbols per lane
         let at_sync = self.pos.is_multiple_of(384);
+        self.sd_sync[(self.pos % 4) as usize] = false;
         let syncs: Vec<bool> = (0..n).map(|l| looks_sync(c[l].v)).collect();
+        let sync_like_any = (0..n).any(|l| sync_like(c[l].v));
         let any = syncs.iter().any(|&s| s);
         let all = syncs.iter().all(|&s| s);
         if any && !all {
             self.v(Rule::NoSkew128, format!("sync symbols on lanes {:?} only (cycle {})", syncs, self.pos));
-            self.pos += 1;
+            self.skewed = true;
+            if self.pat != Pat::N128 {
+                self.pat = Pat::T128_2;
+            }
             return;
         }
         self.aligned = true;
@@ -391,6 +421,8 @@ impl Rx128 {
             if !all {
                 if (0..n).any(|l| sync_like(c[l].v)) {
                     self.v(Rule::SyncSymbol, format!("sync symbol {v0:08x}"));
+                    self.sd_sync[(self.pos % 4) as usize] = true;
+                    self.sync_k += 1;
                 } else {
                     self.v(Rule::SyncInterval, format!("no PHY sync symbol at symbol {}", self.pos));
                 }
@@ -403,14 +435,16 @@ impl Rx128 {
         } else {
             self.symbol(c);
         }
-        if at_sync && !all {
-            // descramble as data to keep the LFSR running
+        if at_sync && !all && !sync_like_any {
+            // a missing sync symbol: the symbol is data (the report above is the violation)
+            self.symbol(c);
+        } else if at_sync && !all {
             for l in 0..n {
                 let _ = self.scr[l].next_mask();
             }
         }
         // super symbol completion
-        if self.pos % 4 == 0 {
+        if self.pos.is_multiple_of(4) {
             self.super_buf.clear();
         }
         self.super_buf.push(c);
@@ -453,8 +487,8 @@ impl Rx128 {
                 self.v(Rule::SyncSymbol, format!("sync {v:08x} after training"));
             }
         }
-        for l in 0..n {
-            match c[l].v {
+        for (l, w) in c.iter().enumerate().take(n) {
+            match w.v {
                 LT_RESET | POST_LT_RESET => self.scr[l].reset(),
                 x if x & 0xff_ffff == 0x11_1111 => self.scr[l].reset(),
                 _ => self.scr[l].advance(),
@@ -467,8 +501,8 @@ impl Rx128 {
         let n = self.lanes;
         let lt = self.super_lt;
         let i = (self.pos % 4) as usize;
-        for l in 0..n {
-            let d = self.scr[l].apply(c[l].v);
+        for (l, w) in c.iter().enumerate().take(n) {
+            let d = self.scr[l].apply(w.v);
             if l == 0 {
                 self.sd[i] = d;
                 self.sd_sync[i] = false;

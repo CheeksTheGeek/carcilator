@@ -172,6 +172,10 @@ impl Io for Link {
 
     fn pattern(&mut self, p: Option<u8>) {
         if self.use128 {
+            if p.is_none() && self.enc128.mode() == Mode128::Tps1 {
+                // a failed clock recovery leaves 128b/132b_TPS1 on the link until the next attempt
+                return;
+            }
             self.enc128.set_mode(match p {
                 Some(1) => Mode128::Tps1,
                 Some(_) => Mode128::Tps2,

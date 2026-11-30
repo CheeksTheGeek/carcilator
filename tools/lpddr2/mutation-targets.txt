@@ -136,9 +136,7 @@ tWTR min|min|param:tWTR:min
 tXP min|min|param:tXP:min
 tCKESR min|min|param:tCKESR:min
 tDPD min|min|param:tDPD:min
-tINIT5 max|max|param:tINIT5:max
 tDQSS max|max|param:tDQSS:max
-tCK(avg) max|max|param:tCK(avg):max
 tCH(abs) max|max|param:tCH(abs):max
 tCKb max|max|param:tCKb:max
 tRAS max|max|param:tRAS:max

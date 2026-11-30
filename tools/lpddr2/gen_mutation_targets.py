@@ -18,6 +18,9 @@ root = Path(__file__).resolve().parents[2]
 rules_rs = (root / "crates/lpddr2/src/rules.rs").read_text()
 timing_rs = (root / "crates/lpddr2/src/timing.rs").read_text()
 
+# parameters the model resolves but never checks: device output guarantees / clock statistics (rules.rs classify_param)
+NOT_LIMITS = {"tINIT5", "tCK(avg)"}
+
 out = ["# label|sense of the +1 offset (min: +1 = tighter, max: +1 = looser)|LPDDR2_MUTATE spec without the delta"]
 
 names = re.findall(r'^\s+\w+ => \("([^"]+)", (?:Core|Overlay),', rules_rs, re.M)
@@ -35,7 +38,7 @@ for lit in ("tRCD(NVM)", "tRRD(NVM)", "tRC(NVM)", "tRAS(NVM)"):
     rows.append((lit, "min"))
 seen = set()
 for r, s in rows:
-    if "{" in r or (r, s) in seen:
+    if "{" in r or (r, s) in seen or r in NOT_LIMITS:
         continue
     seen.add((r, s))
     out.append(f"{r} {s}|{s}|param:{r}:{s}")

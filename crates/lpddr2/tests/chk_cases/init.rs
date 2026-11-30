@@ -210,8 +210,16 @@ pub fn cases(v: &mut Vec<Case>) {
         out
     });
     // ---------------------------------------------------------------- CA / CS_n setup, hold, pulse width
-    case!(v, Rule::tIS, &[], |bad| io_cases(bad, &[0, 3]));
-    case!(v, Rule::tIH, &[], |bad| io_cases(bad, &[1, 2, 4]));
+    case!(v, Rule::tIS, &[], |bad| {
+        let mut o = io_cases(bad, &[0, 3]);
+        o.extend(boot_io(bad, &[0, 3]));
+        o
+    });
+    case!(v, Rule::tIH, &[], |bad| {
+        let mut o = io_cases(bad, &[1, 2, 4]);
+        o.extend(boot_io(bad, &[1, 2, 4]));
+        o
+    });
     case!(v, Rule::tIPW, &[], |bad| io_cases(bad, &[5, 6]));
     // ---------------------------------------------------------------- mode registers
     case!(v, Rule::tMRW, &[], |bad| {
@@ -404,6 +412,18 @@ pub fn cases(v: &mut Vec<Case>) {
             tb.run_to(n + 20);
             out.push(tb);
         }
+        // LPDDR2-N: RL / WL(NVM) of Table 103
+        for (rate, w, trcd) in super::nvmcases::sets() {
+            let (mut tb, n) = ready_cfg(super::nvmcases::nvm_cfg(rate, w, trcd));
+            tb.label = format!("RL_WL MR2 NVM {rate}");
+            let code = super::nvmcases::rlwl_code(&tb);
+            if bad && code == 1 {
+                continue;
+            }
+            tb.cmd(n, Cmd::Mrw { ma: 2, op: if bad { code - 1 } else { code } });
+            tb.run_to(n + 20);
+            out.push(tb);
+        }
         out
     });
     // ---------------------------------------------------------------- ZQ calibration
@@ -462,6 +482,34 @@ fn zq_cases(bad: bool, code: u8, nck: fn(&lpddr2::Timings) -> u32) -> Vec<Tb> {
 
 /// Setup / hold / pulse width of the CA bus and CS_n at both clock edges. Variants: 0 rising setup, 1 CS_n hold, 2 CA hold at the
 /// rising edge, 3 falling setup, 4 falling hold, 5 CS_n pulse, 6 CA pulse.
+/// The boot values tISb / tIHb (1150 ps, Table 103): an MRR during Device Auto-Initialization on the 20 ns boot clock.
+fn boot_io(bad: bool, which: &[u8]) -> Vec<Tb> {
+    let mut out = Vec::new();
+    for &w in which {
+        let opt = Options { dai_ps: Some(2_000_000_000), ..Options::default() };
+        let mut tb = named(fresh(Kind::S4, 800, opt), format!("boot CA/CS variant {w}"));
+        let r = up(&mut tb, 8);
+        tb.cmd(r, reset());
+        tb.run_to(r + 58);
+        let tm = tb.tm();
+        let (tis, tih) = (tm.tis_boot_ps, tm.tih_boot_ps);
+        let half = tb.tck / 2;
+        let b = bad as u64;
+        let (mut sr, mut hr, mut sf, mut hf) = (tis.max(tih) + 200, tis.max(tih) + 200, tb.tck / 4, tih.max(tis) + 200);
+        match w {
+            0 => sr = tis - b,
+            1 => hr = tih - b,
+            2 => sf = half - (tih - b),
+            3 => sf = tis - b,
+            _ => hf = tih - b,
+        }
+        tb.cmd_ps(r + 60, Cmd::Mrr { ma: 0 }, sr, hr, sf, hf);
+        tb.run_to(r + 70);
+        out.push(tb);
+    }
+    out
+}
+
 fn io_cases(bad: bool, which: &[u8]) -> Vec<Tb> {
     let mut out = Vec::new();
     for &rate in &[1066u32, 800, 333] {

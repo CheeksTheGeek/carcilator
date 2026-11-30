@@ -229,6 +229,23 @@ pub fn cases(v: &mut Vec<Case>) {
             tb.finish(c + 30, 20);
             out.push(tb);
         }
+        // LPDDR2-N: read to read of one row buffer pair
+        for (rate, w, trcd) in super::nvmcases::sets().into_iter().take(4) {
+            let (mut tb, n) = ready_cfg(super::nvmcases::nvm_cfg(rate, w, trcd));
+            tb.label = format!("tCCD NVM {rate} {w:?}");
+            let tm = tb.tm();
+            tb.cmd(n, Cmd::Preact { ba: 0, upper: 1 });
+            let a = n + tm.trp_nvm as u64;
+            tb.cmd(a, Cmd::Act { ba: 0, row: 0x40 });
+            let c = a + tm.trcd_nvm as u64;
+            tb.rd(c, 0, 0, false);
+            tb.rd(c + lim(tm.tccd, bad), 0, 4, false);
+            if bad {
+                tb.shadow = vec![Rule::burst_interrupt];
+            }
+            tb.finish(c + 40, 30);
+            out.push(tb);
+        }
         // S2: tCCD = 1 clock is the smallest command spacing; reads / writes one clock apart interrupt the burst (allowed on S2)
         if !bad {
             let (mut tb, n) = named(dev(Kind::S2, Density::Gb1, 800, SpeedGrade::Typ), "tCCD S2 RD-RD".into());

@@ -610,7 +610,7 @@ impl Device {
                 // the slow boot clock (tCKb) is not judged by the operating clock's duty cycle
                 let (bmin, bmax) = (self.tm().tckb_min_ps, self.tm().tckb_max_ps);
                 let slow = |p: u64| (bmin..=bmax).contains(&p) && p * 2 > tck * 3;
-                let boot_like = slow(period) || slow(self.prev_period);
+                let boot_like = slow(period) || slow(self.prev_period) || slow(2 * hi) || slow(2 * lo);
                 if self.mode == Mode::Normal && period < 4 * tck && !boot_like {
                     let max = self.tm().tch_abs_max_ps * period / tck.max(1);
                     if hi > max {
@@ -1060,9 +1060,8 @@ impl Device {
                 false
             }
             Mode::Resetting => {
-                if t < self.t_reset + self.tm().tinit4_ps {
-                    let lim = self.tm().tinit4_ps;
-                    self.need_ps(Rule::tINIT4, self.t_reset, lim, "idle time after the Reset");
+                let lim = self.tm().tinit4_ps;
+                if !self.need_ps(Rule::tINIT4, self.t_reset, lim, "idle time after the Reset") {
                     return false;
                 }
                 if let Cmd::Mrr { .. } = cmd {

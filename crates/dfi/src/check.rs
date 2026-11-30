@@ -109,7 +109,7 @@ impl Lp {
         if let Some(d) = self.release {
             if !ack {
                 self.release = None;
-            } else if c > d {
+            } else if c >= d {
                 out.push((self.ids[4], format!("acknowledge still asserted after the wakeup time (deadline cycle {d})")));
                 self.release = None;
             }
@@ -195,7 +195,10 @@ pub struct Checker {
 
 impl Checker {
     /// `Err` when the configuration cannot be checked: `tphy_wrlat` or `trddata_en` of 0 (see the module text).
-    pub fn new(cfg: LinkCfg, cls: Box<dyn Classifier>) -> Result<Checker, String> {
+    #[allow(unused_mut)]
+    pub fn new(mut cfg: LinkCfg, cls: Box<dyn Classifier>) -> Result<Checker, String> {
+        #[cfg(feature = "mutation")]
+        crate::mutation::apply(&mut cfg);
         if cfg.timing.tphy_wrlat == 0 || cfg.timing.trddata_en == 0 {
             return Err("tphy_wrlat and trddata_en must be at least 1 data clock for the generic checker".into());
         }
@@ -518,7 +521,7 @@ impl Checker {
             }
         }
         if let Some((r, sleep)) = self.init.req {
-            if !self.init.acked && phy.init_complete && c > r + (if sleep { t.tsleep_start } else { t.tinit_start }) as u64 && !self.init.late_reported {
+            if !self.init.acked && phy.init_complete && c >= r + (if sleep { t.tsleep_start } else { t.tinit_start }) as u64 && !self.init.late_reported {
                 self.init.late_reported = true;
                 self.v("DFI6-INIT-3", format!("dfi_init_complete still high {} clocks after the request", c - r));
             }
@@ -532,7 +535,7 @@ impl Checker {
                 if phy.init_complete {
                     self.init.req = None;
                     self.init.fell_at = None;
-                } else if c > f + (if sl { t.tsleep_complete } else { t.tinit_complete }) as u64 {
+                } else if c >= f + (if sl { t.tsleep_complete } else { t.tinit_complete }) as u64 {
                     self.v("DFI6-INIT-6", format!("dfi_init_complete still low {} clocks after dfi_init_start fell", c - f));
                     self.init.req = None;
                     self.init.fell_at = None;
@@ -562,13 +565,16 @@ impl Checker {
                 if let Some((r, ex)) = self.phm.wait {
                     let ex = ex || ex_now;
                     self.phm.wait = Some((r, ex));
+                    let late = c > r + t.tphymngd_resp as u64;
+                    if late && !ex {
+                        self.v("DFI6-PHM-1", format!("dfi_phymngd_ack {} clocks after dfi_phymngd_req, tphymngd_resp = {}", c - r, t.tphymngd_resp));
+                    }
                     if mc.phymngd_ack {
                         self.phm.wait = None;
                         if self.phm.acked.is_none() {
                             self.phm.acked = Some((c, phy.phymngd_type & 3));
                         }
-                    } else if c > r + t.tphymngd_resp as u64 && !ex {
-                        self.v("DFI6-PHM-1", format!("dfi_phymngd_ack {} clocks after dfi_phymngd_req, tphymngd_resp = {}", c - r, t.tphymngd_resp));
+                    } else if late {
                         self.phm.wait = None;
                     }
                 }
@@ -639,10 +645,11 @@ impl Checker {
             if let Some((r, excused)) = self.pu_wait {
                 let ex = excused || mc.ctrlupd_req || mc.init_start;
                 self.pu_wait = Some((r, ex));
-                if mc.phyupd_ack {
-                    self.pu_wait = None;
-                } else if c > r + t.tphyupd_resp as u64 && !ex {
+                let late = c > r + t.tphyupd_resp as u64;
+                if late && !ex {
                     self.v("DFI6-UPD-5", format!("dfi_phyupd_ack {} clocks after dfi_phyupd_req, tphyupd_resp = {}", c - r, t.tphyupd_resp));
+                }
+                if mc.phyupd_ack || late {
                     self.pu_wait = None;
                 }
             }

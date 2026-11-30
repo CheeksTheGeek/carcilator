@@ -8,6 +8,8 @@
 
 pub mod check;
 pub mod mem;
+#[cfg(feature = "mutation")]
+pub mod mutation;
 pub mod ratio;
 pub mod rules;
 pub mod signals;

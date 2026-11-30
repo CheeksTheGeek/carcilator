@@ -6,3 +6,7 @@ license = "LicenseRef-Proprietary"
 publish = false
 edition.workspace = true
 version.workspace = true
+
+[features]
+# Test-only limit offsets (src/mutation.rs, tools/dfi/mutate.sh). Never enable in a normal build.
+mutation = []

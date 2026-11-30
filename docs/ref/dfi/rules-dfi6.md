@@ -88,6 +88,11 @@ device specific; only the handshake is checked (DFI6-MSG-*).
 * Data-clock parameters (`tphy_wrlat`, `trddata_en`, `tphy_rdlat`, `dfirw_length`) are multiplied by the ticks of a data clock; command-clock quantities (the T54 reference
   point) by the ticks of a command clock; a DFI clock has `lcm(Rc, Rd)` ticks. This is the reading of s3.1.1, s3.2.6, s3.3.8 and the "Data clock" unit
   of T29 / T32.
-* Status, low power and update windows are "Control clock" cycles in T37, T40 and T43; the checker counts them in DFI clocks.
+* Status, low power and update windows are "Control clock" cycles in T37, T40, T43, T45 and T48; the Control clock domain is the DFI clock (DFI 6.0.1 s2.1: "the
+  Control clock domain: this clock domain is always the same frequency as the DFI clock domain"), so the checker counts them in DFI clocks.
+* "Within N cycles" (INIT-3, INIT-6, LPC-5, LPD-5, UPD-5, PHM-1, PHM-3, MSG-1, MSG-3, LPC-3, LPD-3): the first clock in which the signal has its new level is at
+  most N clocks after the clock of the cause (the clock the request is first seen high / low). Meeting the limit exactly is legal, missing it by one clock is
+  the violation (tests/boundaries.rs; the mutation gate offsets every limit by one). A first version of the checker accepted one clock more for INIT-3, INIT-6,
+  LPC-5 / LPD-5, UPD-5 and PHM-1 (the acknowledge was tested before it was timed); the mutation run found it.
 * `dfi_cs` polarity is normalised (bit r set = rank r selected).
 * The meaning of a command (READ / WRITE / other) is supplied by the device crate through the `Classifier` trait.

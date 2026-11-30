@@ -129,3 +129,12 @@ Specification-internal inconsistencies noted, resolved by the more specific sent
 * Update acknowledge window: T13 (`dfi_ctrlupd_ack`) says the acknowledge must come before `tctrlupd_min` and cannot be asserted after it; s4.7.1 says "before `tctrlupd_max` expires". The model follows T13 (the stricter; DFI-UPD-7) and keeps s4.7.1's "de-assert at least one cycle before `tctrlupd_max` expires" (DFI-UPD-8). DFI 5.0 repeats the same text.
 * `dfi_parity_in` covers `dfi_cid` in T15 but s4.11 omits it from the list; T15 is the table that defines the signal (DFI-PAR-1).
 * T16 says `tphy_paritylat` min 4; the alert window (DFI-ALERT-1) uses that value as the model's `tphy_paritylat`.
+
+Deliberate corrections found by the mutation run (docs/ref/dfi/mutation.md; the checker is the 4.0 reading, "within N cycles" = the first clock with the new level is at most N clocks after the cause):
+
+* DFI-INIT-7: `dfi_init_complete` still low in the clock `tinit_complete` after `dfi_init_start` fell is a violation (was: one clock later).
+* DFI-UPD-4: an acknowledge in the clock after `tphyupd_resp` is late (the acknowledge was counted before it was timed).
+* DFI-UPD-12: `dfi_phyupd_req` still asserted in the clock `tphyupd_typeX` after the acknowledge is a violation (was: one clock later).
+* DFI-TRN-7: a response in the clock after `trdlvl_max` / `twrlvl_max` is a late response (same ordering).
+No result of the model PHY, the MIG shell or the E2E benches changed (cargo test of ddr4-dfi and ddr4-mig, release).
+

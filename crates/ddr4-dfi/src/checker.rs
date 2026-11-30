@@ -124,15 +124,16 @@ impl Lvl {
             self.resp_seen = false;
             self.timed_out = false;
         }
-        if en && resp {
-            self.resp_seen = true;
-        }
-        let fell_no_resp = !en && self.prev && !self.resp_seen;
+        // the response is timed before it is counted: a response in the clock after the window is a late response (DFI 4.0 s4.12.3, T19)
         let mut timed = false;
         if en && !self.resp_seen && !self.timed_out && n > self.since + max as u64 {
             self.timed_out = true;
             timed = true;
         }
+        if en && resp {
+            self.resp_seen = true;
+        }
+        let fell_no_resp = !en && self.prev && !self.resp_seen;
         self.prev = en;
         (rose, fell_no_resp, timed)
     }
@@ -204,7 +205,10 @@ fn parity_of(cmd: &crate::dfi::Cmd) -> bool {
 }
 
 impl DfiChecker {
-    pub fn new(cfg: DfiCfg) -> DfiChecker {
+    #[allow(unused_mut)]
+    pub fn new(mut cfg: DfiCfg) -> DfiChecker {
+        #[cfg(feature = "mutation")]
+        crate::mutation::apply(&mut cfg);
         DfiChecker {
             cfg,
             cycle: 0,
@@ -309,7 +313,7 @@ impl DfiChecker {
             }
             if let Some(sl) = f.start_low
                 && !cplt
-                && n > sl + t.tinit_complete as u64
+                && n >= sl + t.tinit_complete as u64
                 && !f.late_reported
             {
                 f.late_reported = true;
@@ -444,15 +448,16 @@ impl DfiChecker {
             if c.ctrlupd_req {
                 self.pu_conflict = true;
             }
+            let resp_late = n > self.pu_since + t.tphyupd_resp as u64;
+            if !self.pu_acked && !self.pu_conflict && resp_late && !self.pu_resp_reported {
+                self.pu_resp_reported = true;
+                out.push(v("DFI-UPD-4", 0, format!("no dfi_phyupd_ack within tphyupd_resp {}", t.tphyupd_resp)));
+            }
             if c.phyupd_ack && !self.pu_acked {
                 self.pu_acked = true;
                 self.pu_ack_at = n;
             }
-            if !self.pu_acked && !self.pu_conflict && n > self.pu_since + t.tphyupd_resp as u64 && !self.pu_resp_reported {
-                self.pu_resp_reported = true;
-                out.push(v("DFI-UPD-4", 0, format!("no dfi_phyupd_ack within tphyupd_resp {}", t.tphyupd_resp)));
-            }
-            if self.pu_acked && n > self.pu_ack_at + t.tphyupd_type[(self.pu_type & 3) as usize] as u64 && !self.pu_late_reported {
+            if self.pu_acked && n >= self.pu_ack_at + t.tphyupd_type[(self.pu_type & 3) as usize] as u64 && !self.pu_late_reported {
                 self.pu_late_reported = true;
                 out.push(v("DFI-UPD-12", 0, format!("dfi_phyupd_req still asserted {} clocks after the acknowledge", n - self.pu_ack_at)));
             }

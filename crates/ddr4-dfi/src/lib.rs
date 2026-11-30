@@ -5,6 +5,8 @@
 pub mod checker;
 pub mod dfi;
 pub mod fastmem;
+#[cfg(feature = "mutation")]
+pub mod mutation;
 pub mod params;
 pub mod phy;
 pub mod rules;

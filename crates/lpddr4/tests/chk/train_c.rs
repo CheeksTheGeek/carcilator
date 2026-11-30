@@ -17,7 +17,7 @@ fn dqs_static(b: &mut Bench, at: u64) {
 }
 
 /// MRW MR13 OP0, DQS static `lead` ps before CKE low, CKE low. Returns the time CKE goes low.
-fn cbt_enter(b: &mut Bench, lead: u64) -> u64 {
+pub fn cbt_enter(b: &mut Bench, lead: u64) -> u64 {
     let s = b.cmd(0, &mrw(13, 0x01));
     b.idle_to(s + 40);
     let t_cke = b.t - b.tck / 4;
@@ -28,14 +28,14 @@ fn cbt_enter(b: &mut Bench, lead: u64) -> u64 {
 }
 
 /// DQ[6:0] = `code` from `setup` ps before the DQS_t rising edge at `t`; released `hold` ps after it.
-fn vref_pulse(b: &mut Bench, t: u64, code: u32, setup: u64, hold: u64) {
+pub fn vref_pulse(b: &mut Bench, t: u64, code: u32, setup: u64, hold: u64) {
     b.put(t - setup, 0, Pin::Dq, Bits::known(code), 0x7F);
     b.put(t, 0, Pin::DqsT, Bits::known(1), 1);
     b.put(t + 300, 0, Pin::DqsT, Bits::known(0), 1);
     b.put(t + hold, 0, Pin::Dq, Bits::x(16), 0);
 }
 
-fn cs_pulse(b: &mut Bench) -> u64 {
+pub fn cs_pulse(b: &mut Bench) -> u64 {
     let p = b.cyc;
     b.cycle([Some((true, 0b101010)), None]);
     p

@@ -135,6 +135,16 @@ fn wrwtr_fifo(t: i64) -> i64 {
     (lat(t).wl_a as i64 + 8 + td) * t + tm().min_ps("tWRWTR_add", t).max(8 * t)
 }
 
+fn wr_pre(t: i64) -> i64 {
+    (lat(t).wl_a as i64 + 1 + 8) * t + tm().min_ps("tWR", t)
+}
+fn vrcg_en(t: i64) -> i64 {
+    tm().max_ps("tVRCG_ENABLE", t)
+}
+fn vrcg_dis(t: i64) -> i64 {
+    tm().max_ps("tVRCG_DISABLE", t)
+}
+
 fn vref_long_gate(t: i64) -> i64 {
     tm().max_ps("tVREFCA_LONG", t) - t / 4
 }
@@ -180,6 +190,17 @@ fn table() -> Vec<Ex> {
         exk("tCKPSTCS", tCKPSTCS, "clock valid after CS high", Sum(&["tCKPSTCS"], 1)),
         ex("tVREFCA_LONG", cbt_mode, "MRW leaving training before tVREFCA_LONG after CKE high", F(vref_long_gate)),
         ex("TdIVW_total", TdIVW, "DQ transition inside the data valid window", Whole),
+        ex("tWR", tWR, "WR to PRE", F(wr_pre)),
+        ex("tXSR", tXSR, "SRX to ACT", Sum(&["tRFCab", "tXSR_base"], 0)),
+        ex("tXSR_abort", tXSR_abort, "SRX to ACT after self refresh abort", Sum(&["tRFCpb", "tXSR_abort_add"], 0)),
+        ex("tFC_Short", tFC, "FSP switch, same VREF(CA)", Row("tFC_Short")),
+        ex("tFC_Middle", tFC, "FSP switch, two VREF(CA) steps", Row("tFC_Middle")),
+        ex("tFC_Long", tFC, "FSP switch, VREF(CA) range change", Row("tFC_Long")),
+        ex("tXCBT_Short", tXCBT, "leave training, same VREF(CA)", Row("tXCBT_Short")),
+        ex("tXCBT_Middle", tXCBT, "leave training, two VREF(CA) steps", Row("tXCBT_Middle")),
+        ex("tXCBT_Long", tXCBT, "leave training, VREF(CA) range change", Row("tXCBT_Long")),
+        ex("tVRCG_ENABLE", tVRCG, "VRCG enable", F(vrcg_en)),
+        ex("tVRCG_DISABLE", tVRCG, "VRCG disable", F(vrcg_dis)),
         ex("tOSCO", tOSCO, "MRR of MR18 after Stop DQS Osc", Row("tOSCO")),
         ex("tRTRRD", tRTRRD, "RD DQ calibration to READ", F(rtrrd)),
         ex("tRTRRD", tRTRRD, "READ to RD DQ calibration", F(rtrrd)),
@@ -404,8 +425,48 @@ fn burst_pb_case(bad: bool) -> Vec<Rule> {
     b.finish(rfc)
 }
 
+/// VREF(CA) training: CS high at a clock edge exactly `name` after the DQS_t edge that latched the update (the DQS edge is a pin event, placed to the
+/// picosecond; the bad variant puts it 1 ps later).
+fn settle_exact(code: u32, name: &str, bad: bool) -> Vec<Rule> {
+    let mut b = ready();
+    let tc = train_c::cbt_enter(&mut b, 20_000);
+    let w = b.lim_max(name) as u64;
+    let k = (tc + 300_000 + w).saturating_sub(b.t).div_ceil(b.tck);
+    let edge = b.t + k * b.tck;
+    let t = edge - w + bad as u64;
+    train_c::vref_pulse(&mut b, t, code, 5000, 6000);
+    b.idle_to(b.cyc + k);
+    train_c::cs_pulse(&mut b);
+    b.finish(10)
+}
+fn vref_short_case(bad: bool) -> Vec<Rule> {
+    settle_exact(0x4E, "tVREFCA_SHORT", bad)
+}
+fn vref_long_case(bad: bool) -> Vec<Rule> {
+    settle_exact(0x50, "tVREFCA_LONG", bad)
+}
+
+/// The refresh interval base: tREFI sets when the debt of postponed refreshes grows by 8 units. A rising edge exactly 9 x tREFI after the first CKE high
+/// owes nine intervals (64 allowed, 72 owed); the last edge 1 ps earlier owes eight.
+fn refi_boundary_case(bad: bool) -> Vec<Rule> {
+    let mut b = ready();
+    let target = b.cke_high_ps() as i64 + 9 * b.lim_max("tREFI");
+    let t = b.tck as i64;
+    let now = b.t as i64;
+    let k = ((target - now + t - 1) / t) as u64;
+    let s = now + k as i64 * t - target + !bad as i64;
+    let mut v = vec![0];
+    v.extend(spread(s, k));
+    squeeze_next(&v);
+    b.idle(k + 1);
+    b.finish(0)
+}
+
 fn own() -> Vec<(&'static str, Lim, Case)> {
     vec![
+        ("tVREFCA_SHORT", Lim::Whole, case(cbt_mode, "CS high exactly tVREFCA_SHORT after a one step VREF(CA) update", &[], &[cbt_mode], vref_short_case)),
+        ("tVREFCA_LONG", Lim::Whole, case(cbt_mode, "CS high exactly tVREFCA_LONG after a multi step VREF(CA) update", &[], &[cbt_mode], vref_long_case)),
+        ("tREFI", Lim::Whole, case(tREFI_postpone, "an edge exactly nine tREFI after the first CKE high", &[], &[tREFI_postpone], refi_boundary_case)),
         ("tRAS(max)", Lim::Whole, case(tRAS_max, "PRE exactly at the row open limit", &[], &[tRAS_max], ras_max_case)),
         ("tWLMRD", Lim::Whole, case(tWLMRD, "first DQS edge exactly tWLMRD after the MRW", &[], &[tWLMRD], wlmrd_case)),
         ("tWLDQSEN", Lim::Whole, case_b(tWLDQSEN, "first DQS edge exactly tWLDQSEN after the MRW (tWLMRD is longer)", &[], &[tWLMRD], &[tWLMRD, tWLDQSEN], wldqsen_case)),
@@ -474,6 +535,17 @@ const PINS: &[(&str, &str, i64)] = &[
     ("tCKPSTCS", "clock valid after CS high", 698),
     ("tVREFCA_LONG", "MRW leaving training before tVREFCA_LONG after CKE high", 630),
     ("TdIVW_total", "DQ transition inside the data valid window", 650),
+    ("tWR", "WR to PRE", 720),
+    ("tXSR", "SRX to ACT", 630),
+    ("tXSR_abort", "SRX to ACT after self refresh abort", 630),
+    ("tFC_Short", "FSP switch, same VREF(CA)", 631),
+    ("tFC_Middle", "FSP switch, two VREF(CA) steps", 631),
+    ("tFC_Long", "FSP switch, VREF(CA) range change", 630),
+    ("tXCBT_Short", "leave training, same VREF(CA)", 631),
+    ("tXCBT_Middle", "leave training, two VREF(CA) steps", 631),
+    ("tXCBT_Long", "leave training, VREF(CA) range change", 630),
+    ("tVRCG_ENABLE", "VRCG enable", 631),
+    ("tVRCG_DISABLE", "VRCG disable", 633),
     ("tOSCO", "MRR of MR18 after Stop DQS Osc", 635),
     ("tRTRRD", "RD DQ calibration to READ", 682),
     ("tRTRRD", "READ to RD DQ calibration", 682),
@@ -482,6 +554,9 @@ const PINS: &[(&str, &str, i64)] = &[
     ("tRFCab", "REFab to ACT", 700),
     ("tRFCpb", "REFpb to ACT of the bank", 700),
     ("tpbR2pbR", "REFpb to REFpb of another bank", 720),
+    ("tVREFCA_SHORT", "CS high exactly tVREFCA_SHORT after a one step VREF(CA) update", 650),
+    ("tVREFCA_LONG", "CS high exactly tVREFCA_LONG after a multi step VREF(CA) update", 650),
+    ("tREFI", "an edge exactly nine tREFI after the first CKE high", 650),
     ("tRAS(max)", "PRE exactly at the row open limit", 650),
     ("tWLMRD", "first DQS edge exactly tWLMRD after the MRW", 650),
     ("tWLDQSEN", "first DQS edge exactly tWLDQSEN after the MRW (tWLMRD is longer)", 650),

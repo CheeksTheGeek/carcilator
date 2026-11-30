@@ -409,7 +409,7 @@ impl Device {
                     && t < self.lim(c, "tRTP", bk.pre_ok_rd) {
                         self.v(c, Rule::tRTP, t, Some("PRE"), Some(i as u32), format!("PRE {} ps before tRTP after the READ", bk.pre_ok_rd - t));
                     }
-                if bk.wr.is_some() && t < bk.pre_ok_wr {
+                if bk.wr.is_some() && t < self.lim(c, "tWR", bk.pre_ok_wr) {
                     self.v(c, Rule::tWR, t, Some("PRE"), Some(i as u32), format!("PRE {} ps before WL + 1 + BL/2 + tWR after the WRITE", bk.pre_ok_wr - t));
                 }
             }

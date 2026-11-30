@@ -816,7 +816,7 @@ impl Device {
 
     /// The effective tREFI (ps): 3.904 us x the refresh rate multiplier of MR4 (Table 25, 116).
     pub(crate) fn trefi_eff(&self, c: usize) -> i64 {
-        let base = self.tm.max_ps("tREFI", self.ch[c].tck);
+        let base = self.lim(c, "tREFI", self.tm.max_ps("tREFI", self.ch[c].tck));
         let m = mr::rate_mult_x4(self.ch[c].temp_code).unwrap_or(4) as i64;
         base * m / 4
     }

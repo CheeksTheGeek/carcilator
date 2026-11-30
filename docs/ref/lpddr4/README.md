@@ -14,7 +14,7 @@ specification, no vendor model. Citation convention `JESD209-4E §x Table n (p.N
 | mode_registers.toml | Tables 13-87: MR0-MR40 fields, FSP (two-copy) registers, defaults (Table 7) |
 | features.md | the rules and features the model implements, with citations |
 | pinout.md | die/channel structure, pins, addressing (Tables 3-6) |
-| mutation-report.md | the mutation run of the checker (when run) |
+| mutation-report.md | the mutation run of the checker (tools/lpddr4/mutate.sh) |
 
 LPDDR4X: see features.md (JESD209-4E has no digital 4X difference; JESD209-4-1 is not available).
 
@@ -39,3 +39,23 @@ LPDDR4X: see features.md (JESD209-4E has no digital 4X difference; JESD209-4-1 i
 * RD DQ calibration with DBI enabled on the DMI lanes (Table 148 vendor behaviour) is modelled as "DMI carries the pattern un-inverted" per MR15 note 2.
 * Self refresh abort (MR4 OP3) and RFM (§4.47) are implemented from the prose and the Tables 24/71/176 only.
 * The ODT_CA pad is a testbench input; CA ODT only affects the reported termination, not command capture.
+
+## Model decisions of the pin-level device (defined here: the specification is silent)
+
+* Commands are stamped with the clock edge of their LAST cycle (commands.md); every nCK / ns limit is resolved at the clock period measured on the last two
+  rising edges. A period change of more than 25 % is a frequency change (tCKFSPE / tCKFSPX), a smaller one is judged as jitter (tJIT(cc), tCK(abs)).
+* Read outputs change on the CK edge (tDQSCK = 0, DQS edge aligned with DQ). A write DQ bit is sampled at its DQS edge (the eye is centred on it) and must not
+  change within +-TdIVW(max)/2 of it. DQS pulse widths, tWPRE and tWPST are checked per lane; chained bursts (previous burst ended less than tWPRE ago) need the
+  postamble (tWPST or tWPSTE with MR3 OP1) instead of the preamble.
+* Burst order: sequential with wrap inside the burst length. MRR returns OP[7:0] on DQ[7:0] in every beat, DQ[15:8] and DMI low (Table 122 notes). DBI: a byte with
+  more than four ones is inverted with DMI high; with data mask enabled (MWR) DMI high and at least five ones means masked, otherwise inverted (Table 109).
+* MR4 reports the temperature set by `Device::set_temperature` (codes in `mr::rate_code_for_temp`); TUF is set on a change and cleared by an MRR of MR4.
+* DQS interval oscillator: one count per `Options::dqsosc_ps` (1000 ps); the count is read from MR18 (LSB) and MR19 (MSB) after tOSCO.
+* tSR, tXP, tCSCKE and tRC cannot be violated alone (see the case names in crates/lpddr4/tests/chk): the specification's other limits (tESCKE + tCKE + tCKEHCS, tCKEHCS,
+  tCMDCKE, tRAS + tRP) imply them. They are still checked and tested together with the rule that fires with them.
+
+## Not modelled (gaps)
+
+Post package repair (MR4 OP4 and Table 178), CBT mode 2 of byte mode, analog ODT turn-on/off timing (tODTon/tODToff) and the Rx eye beyond TdIVW (TdIPW, slew),
+tCKPRDQS / tCKPSTDQS / tWLWPRE (controller side detail of write leveling), the device outputs tADR / tMRZ / tSDO / tWLO / tCKEHDQS, the power sequencing of
+Table 9 (tINIT0, tCKb). The 4X electrical differences (JESD209-4-1) are not in the specification text at hand.

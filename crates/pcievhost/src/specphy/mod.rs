@@ -7,6 +7,7 @@
 //! ([`pins`]).
 
 pub mod block;
+pub mod checker;
 pub mod flit;
 pub mod flitio;
 pub mod link;

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The shell of a spec-mode node: a [`Runner`] with the [`SpecLink`] shim on its lane pins.
 
+use super::checker::{Checker128, Checker64, Violation};
 use super::link::SpecLink;
+use super::os::Rate;
 use super::PhyMode;
 use crate::bus::{PinsIn, PinsOut};
 use crate::exec::Runner;
@@ -10,12 +12,58 @@ use crate::exec::Runner;
 pub struct SpecNode {
     pub runner: Runner,
     pub link: SpecLink,
+    /// The lane checkers on this node's transmit pins (see [`SpecNode::enable_check`]).
+    chk: Option<(Option<Checker128>, Option<Checker64>)>,
+    width: usize,
+    /// Debug taps: the engine rows entering the shim (transmit) and leaving it (receive) while 128b/130b or flit coding is on.
+    pub tap: Option<(Vec<[u16; 16]>, Vec<[u16; 16]>)>,
 }
 
 impl SpecNode {
     pub fn new(mut runner: Runner, width: usize) -> Self {
         runner.enable_spec();
-        SpecNode { runner, link: SpecLink::new(width) }
+        SpecNode { runner, link: SpecLink::new(width), chk: None, width, tap: None }
+    }
+
+    /// Watch this node's transmit pins with the lane checker (rules in `docs/ref/pcie-phy/rules.md`).
+    pub fn enable_check(&mut self) {
+        self.chk = Some((None, None));
+    }
+
+    /// Violations the checker found so far (empty when the checker is off).
+    pub fn violations(&self) -> Vec<Violation> {
+        match &self.chk {
+            Some((a, b)) => a.iter().flat_map(|c| c.violations.clone()).chain(b.iter().flat_map(|c| c.violations.clone())).collect(),
+            None => vec![],
+        }
+    }
+
+    /// Blocks (128b/130b) and flits (64 GT/s) the checker has decoded.
+    pub fn checked(&self) -> (u64, u64) {
+        match &self.chk {
+            Some((a, b)) => (a.as_ref().map_or(0, |c| c.blocks), b.as_ref().map_or(0, |c| c.flits)),
+            None => (0, 0),
+        }
+    }
+
+    fn check(&mut self, row: &[u16; 16], ei: bool) {
+        let m = self.link.mode();
+        let w = self.width;
+        let Some((c128, c64)) = &mut self.chk else { return };
+        if !m.block || ei {
+            if let Some(c) = c128 {
+                c.idle();
+            }
+            if let Some(c) = c64 {
+                c.idle();
+            }
+            return;
+        }
+        if m.flit && m.rate_gen >= 6 {
+            c64.get_or_insert_with(|| Checker64::new(w, m.tx_precode, false)).clock(row);
+        } else if let Some(r) = Rate::from_gen(m.rate_gen as u32) {
+            c128.get_or_insert_with(|| Checker128::new(w, r, m.tx_precode && r == Rate::G5)).clock(row);
+        }
     }
 
     /// One clock edge (same contract as [`Runner::clock`]).
@@ -26,10 +74,21 @@ impl SpecNode {
         p.link_in = row;
         p.elec_idle_in = (pins.elec_idle_in & !1) | u16::from(ei);
         let mut out = self.runner.clock(p);
+        if let Some((_, rx)) = &mut self.tap {
+            if self.link.mode().block {
+                rx.push(row);
+            }
+        }
+        if let Some((tx, _)) = &mut self.tap {
+            if self.link.mode().block {
+                tx.push(out.link_out);
+            }
+        }
         let (wire, wei) = self.link.tx_clock(&out.link_out, out.elec_idle_out & 1 != 0);
         if self.link.mode().block {
             out.link_out = wire;
             out.elec_idle_out = (out.elec_idle_out & !1) | u16::from(wei);
+            self.check(&wire, wei);
         }
         out
     }

@@ -31,6 +31,8 @@ fn main() {
     let scenario = args.next().unwrap_or_else(|| "usercode".into());
     let (mut edges, mut reset_edge, mut trace): (u64, u64, Option<String>) = (5_000_000, 3, None);
     let mut spec = false;
+    let mut check = false;
+    let mut tap = false;
     let mut skp: Option<u32> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -38,6 +40,8 @@ fn main() {
             "--reset-edge" => reset_edge = args.next().unwrap().parse().unwrap(),
             "--trace" => trace = args.next(),
             "--spec" => spec = true,
+            "--check" => check = true,
+            "--tap" => tap = true,
             "--skp" => skp = args.next().and_then(|v| v.parse().ok()),
             _ => panic!("unknown argument {a}"),
         }
@@ -48,6 +52,12 @@ fn main() {
         let r = Runner::new(params, make);
         if spec {
             let mut sn = SpecNode::new(r, 16);
+            if check {
+                sn.enable_check();
+            }
+            if tap {
+                sn.tap = Some((vec![], vec![]));
+            }
             if let Some(k) = skp {
                 sn.link.skp_interval = k;
                 sn.link.f6.skp_interval = k;
@@ -85,8 +95,21 @@ fn main() {
         for o in &last {
             if o.control != Control::Run {
                 println!("b2b: {:?} at edge {e}", o.control);
+                if tap {
+                    if let (N::S(a), N::S(b)) = (&n[0], &n[1]) {
+                        for (t, r, name) in [(&a.tap, &b.tap, "0->1"), (&b.tap, &a.tap, "1->0")].map(|(x, y, nm)| (x, y, nm)) {
+                            let keep = |rows: &[[u16; 16]]| rows.iter().flat_map(|r| r[..16].to_vec()).filter(|&x| x != 0 && x != 0x1f7 && x != 0x1bc && x != 0x11c).collect::<Vec<u16>>();
+                            let tx = keep(&t.as_ref().unwrap().0);
+                            let rx = keep(&r.as_ref().unwrap().1);
+                            let n = tx.len().min(rx.len());
+                            let bad = (0..n).find(|&i| tx[i] != rx[i]);
+                            println!("tap {name}: tx {} rx {} first mismatch {:?}", tx.len(), rx.len(), bad.map(|i| (i, tx[i.saturating_sub(4)..(i + 8).min(n)].to_vec(), rx[i.saturating_sub(4)..(i + 8).min(n)].to_vec())));
+                        }
+                    }
+                }
                 for (k, nn) in n.iter().enumerate() {
                     if let N::S(sn) = nn {
+                        println!("spec node {k}: checker (blocks, flits) {:?} violations {:?}", sn.checked(), sn.violations().iter().map(|v| v.id).collect::<Vec<_>>());
                         println!("spec node {k}: mode {:?} {:?} errors {:?} f6 {:?} {:?}", sn.link.mode(), sn.link.stats, sn.link.errors, sn.link.f6.stats, sn.link.f6.errors);
                     }
                 }

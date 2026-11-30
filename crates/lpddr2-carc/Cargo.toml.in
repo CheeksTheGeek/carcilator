@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The JESD209-2F LPDDR2 device model (crates/lpddr2) as a Carcilator foreign module (docs/design/lpddr2.md).
+# Cargo.toml is GENERATED from this template by tools/lpddr2/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the
+# Carcilator source tree the carcilator binary was built from (the generated model links that copy; both must be the same
+# package). Not a member of the carc-models workspace.
+[package]
+name = "lpddr2-carc"
+description = "LPDDR2 S2 / S4 / NVM component model (one per device) as a Carcilator foreign module, with run-time check/init/image plusargs"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+lpddr2 = { path = "../lpddr2" }
+
+[profile.release]
+debug = 1

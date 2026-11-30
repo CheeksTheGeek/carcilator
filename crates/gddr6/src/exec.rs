@@ -23,6 +23,7 @@ impl Device {
     /// One CK cycle of channel `c`: rising-edge frame `r` and falling-edge frame `f`.
     pub(crate) fn process_cycle(&mut self, c: usize, r: Frame, f: Frame) {
         let cycle = self.cycle;
+        self.settle_auto_precharge(c);
         let cke_cur = r.cke;
         let cke_prev = self.ch[c].cke_prev;
         // CKE_n unknown
@@ -71,6 +72,21 @@ impl Device {
         }
         self.ch[c].raw = Some((r, f));
         self.dispatch(c, cmd, r.t, rca, fca);
+    }
+
+    /// An auto precharge (RDA / WRA) that has started by now closes its bank (Table 51: the bank is idle again once tRP has run, tracked by `idle_at`).
+    fn settle_auto_precharge(&mut self, c: usize) {
+        let cycle = self.cycle;
+        for bk in self.ch[c].banks.iter_mut() {
+            if bk.open
+                && let Some(a) = bk.ap_at
+                && cycle >= a
+            {
+                bk.open = false;
+                bk.last_pre = Some(a);
+                bk.ap_at = None;
+            }
+        }
     }
 
     fn decode_cadt(&mut self, _c: usize, r: u16, f: u16, ctx: Ctx) -> Cmd {
@@ -163,16 +179,21 @@ impl Device {
                 self.need(c, Rule::tXP, Some(ec), n, "power-down exit to command");
             }
         }
-        // refresh in progress
-        if let Some(k) = self.ch[c].ko_until
-            && cycle < k
-        {
+        // refresh in progress. PDE / SRE are NOP encodings with CKE_n pulled low (Table 30), not commands: after REFab they are limited by tREFPDE
+        // (low_power_entry_checks), not by tKO / tRFC.
+        let nop_encoding = matches!(cmd, Cmd::Nop | Cmd::Pde | Cmd::Sre);
+        // the tKO window is the first part of the tRFCab window: a command inside it is reported once, as tKO (the more specific rule)
+        // The training commands are the exception the standard names for REFab (§6.2: allowed at tREFTR, MR5 OP2 = 0): tREFTR governs them.
+        let training = matches!(cmd, Cmd::Ldff { .. } | Cmd::Rdtr { .. } | Cmd::Wrtr { .. });
+        let train_ok = training && !self.ch[c].mr.lp3();
+        let in_ko = self.ch[c].ko_until.is_some_and(|k| cycle < k) && !nop_encoding && !train_ok;
+        if in_ko {
             self.viol(c, Rule::tKO, format!("{} within tKO of REFab (only NOP allowed)", cmd.abbr()));
         }
-        let training = matches!(cmd, Cmd::Ldff { .. } | Cmd::Rdtr { .. } | Cmd::Wrtr { .. });
         if let Some(b) = self.ch[c].ref_busy_until
             && cycle < b
-            && !matches!(cmd, Cmd::Nop)
+            && !nop_encoding
+            && !in_ko
         {
             let lp3 = self.ch[c].mr.lp3();
             if training && !lp3 {
@@ -449,7 +470,9 @@ impl Device {
         // refresh interplay
         if let Some(rb) = self.ch[c].ref_busy_until
             && cycle < rb
+            && !self.ch[c].ko_until.is_some_and(|k| cycle < k)
         {
+            // (inside tKO the command is already reported as tKO)
             self.viol(c, Rule::tRFC, "ACTIVATE during REFab (tRFCab)");
         }
         if let Some(rb) = bk.ref_until

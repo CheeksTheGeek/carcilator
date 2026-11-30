@@ -81,6 +81,25 @@ impl Device {
             let (mrs_ps, tmrstwck) = (self.ch[c].train_mrs_ps, self.tim.ps("tMRSTWCK"));
             let training = self.ch[c].wck2ck_in;
             let mut late = false;
+            // WCK frequency against MR10 OP9 (DDR: WCK = 4 x CK, QDR: 2 x CK; tolerance half a UI, defined here)
+            let tck = self.tck();
+            let mut ratio_err = None;
+            if n && let Some(lr) = self.lanes[c][b].last_rise_ps && t - lr <= tck {
+                let expect = tck / ratio;
+                let tol = tck / 16;
+                let l = &mut self.lanes[c][b];
+                if t - lr + tol < expect || t - lr > expect + tol {
+                    if !l.ratio_bad {
+                        l.ratio_bad = true;
+                        ratio_err = Some((t - lr, expect));
+                    }
+                } else {
+                    l.ratio_bad = false;
+                }
+            }
+            if let Some((got, expect)) = ratio_err {
+                self.viol(c, Rule::tWCK_ratio, format!("WCK{b} period {got} ps, expected {expect} ps for MR10 OP9 = {}", u8::from(qdr)));
+            }
             {
                 let l = &mut self.lanes[c][b];
                 l.last_event_ps = Some(t);

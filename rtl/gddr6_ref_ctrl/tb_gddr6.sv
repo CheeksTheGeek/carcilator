@@ -20,9 +20,8 @@
 //  * neg (+NEG=<n> at run time): one deliberate one-clock violation of exactly one rule. 1 tRCDRD, 2 tRCDWR, 3 tRAS, 4 tRP, 5 tWR, 6 tRTP, 7 tRFC,
 //    8 no WCK2CK training (these five lines of random traffic violate on every transaction); 9 tRRDS, 10 tRRDL, 11 tFAW, 12 tPPD, 13 tCCD (other bank
 //    group), 14 tCCD (same bank group), 15 tWTR (S), 16 tWTR (L), 17 tMRD, 18 tMOD, 19 tKO, 20 tRREFD, 21 tCCDMW, 22 tACTPDE, 23 tPREPDE,
-//    24 tCPDED, 25 tXP, 26 tXS, 27 tREFPDE (PDE after REFpb) (one violation each, at one place of the directed scenarios). 28 and 29 are probes, not
-//    negatives: 28 PDE exactly tREFPDE after REFab (reports tKO and tRFC although legal for tREFPDE), 29 REFab after a completed auto precharge without a
-//    PRECHARGE (reports STATE: the model keeps the bank open).
+//    24 tCPDED, 25 tXP, 26 tXS, 27 tREFPDE (PDE after REFpb), 28 tREFPDE (PDE after REFab), 29 tRP (REFab one clock before the bank
+//    is idle again after WRA, no PRECHARGE) (one violation each, at one place of the directed scenarios).
 //    tRC cannot be isolated: tRAS + tRP >= tRC at every tCK, since tRC = 44 ns = 32 ns (tRAS) + 12 ns (tRP) and rounding each part up to whole clocks
 //    can only enlarge the sum; an ACTIVATE one clock before tRC is therefore also before the end of tRP (tRP is reported too).
 // Prints `GDDR6: PASS (...)` or `GDDR6: FAIL (...)`; the device prints `GDDR6 VIOLATIONS: <n>`.
@@ -413,10 +412,8 @@ module tb;
       // the auto precharge starts at max(command + WL + 2 + WR | RD + tRTP, ACT + tRAS), the bank is idle tRP later
       if (c_act + P_TRAS > t) t = c_act + P_TRAS;
       wait_to(t + P_TRP + 2);
-      // the bank is idle now; a PRECHARGE to an idle bank is a NOP (Table 53 note 7). It is issued only because the model keeps a bank open after its
-      // auto precharge has completed (suspected model bug, see tools/gddr6/run_all.sh: REFab / MRS / WCK2CK training would report STATE)
-      pre(bank);
-      nop(P_TRP + 2);
+      // the bank is idle now: no PRECHARGE is needed before the next ACTIVATE, REFab, MRS or training
+      nop(2);
     end else begin
       pre(bank);
       if (neg == 4) nop(P_TRP - 2); else nop(P_TRP + 2);
@@ -830,7 +827,7 @@ module tb;
     s_close(2, 0);
   endtask
 
-  // power-down tREFPDE after a per-bank refresh (neg 27 one less). REFpb sets neither tKO nor tRFCab, so it isolates tREFPDE (REFab does not: neg 28)
+  // power-down tREFPDE after a per-bank refresh (neg 27 one less)
   task automatic sc_pd_ref();
     int r0;
     sc_id = 14;
@@ -858,37 +855,33 @@ module tb;
     s_close(0, 0);
   endtask
 
-  // probe (neg 28, not a gate run): PDE exactly tREFPDE after REFab, which is legal for tREFPDE, still reports tKO and tRFC (suspected model bug)
-  task automatic sc_refpde_probe();
+  // PDE exactly tREFPDE after REFab (neg 28 one less). PDE is a NOP encoding, so tKO and tRFC do not apply to it
+  task automatic sc_refpde();
     int r0;
     sc_id = 16;
     quiet();
     refab();
     r0 = cycn - 1;
     last_ref = cycn;
-    at(r0 + P_TREFPDE);
+    at(r0 + P_TREFPDE - dv(28));
     pd_seq(0, 0, cycn + P_TCPDED + 8);
     nop(P_TRFCAB + 1);
   endtask
 
-  // probe (neg 29, not a gate run): WRA, wait until the bank is long idle, REFab with no PRECHARGE: reports STATE because the model keeps the bank open
-  task automatic sc_ap_probe();
+  // WRA, then REFab exactly when the bank is idle again (neg 29 one less: tRP), with no PRECHARGE in between
+  task automatic sc_ap_ref();
     sc_id = 17;
     quiet();
     s_act(2, 2);
     at(act_c[2] + P_TRCDWR); s_wr(2, 3, 0, 1, 0, 0);
-    at(mx(wr_c[2] + P_WL + 2 + P_WR, act_c[2] + P_TRAS) + P_TRP + 20);
+    at(mx(wr_c[2] + P_WL + 2 + P_WR, act_c[2] + P_TRAS) + P_TRP - dv(29));
     refab();
     last_ref = cycn;
     nop(P_TRFCAB + 1);
   endtask
 
   task automatic run_scenarios();
-    if (neg == 28) begin
-      sc_refpde_probe();
-    end else if (neg == 29) begin
-      sc_ap_probe();
-    end else begin
+    begin
       sc_acts();
       sc_rrdl();
       sc_ccd();
@@ -902,6 +895,8 @@ module tb;
       sc_pd_act();
       sc_pd_pre();
       sc_pd_ref();
+      sc_refpde();
+      sc_ap_ref();
       if (pcm != 0) sc_ce_low();
       sc_sr();
     end

@@ -704,3 +704,93 @@ fn declared_unchecked() -> Vec<(&'static str, &'static str)> {
     .filter(|(n, _)| !n.ends_with("_x"))
     .collect()
 }
+
+fn rd_ap(bank: u8) -> Cmd {
+    Cmd::Rd { bank, col: 1, ap: true, ce: true }
+}
+fn wr_ap(bank: u8) -> Cmd {
+    Cmd::Wr { kind: WKind::Wom, bank, col: 1, ap: true, ce: true }
+}
+
+fn names(r: &[Rule]) -> Vec<&'static str> {
+    r.iter().map(|x| x.name()).collect()
+}
+
+/// Regressions of four model defects found by the E2E extension (docs/design/gddr6.md, "Model defects fixed").
+#[test]
+fn model_regressions() {
+    // (a) a completed auto precharge leaves the bank idle: REFab, MRS, SRE and WCK2CK training are then legal without an explicit PRECHARGE
+    for (name, ap) in [("RDA", rd_ap as fn(u8) -> Cmd), ("WRA", wr_ap)] {
+        let mut b = fresh();
+        let a = b.issue(0, act(0));
+        let w = b.issue_at(0, ap(0), a + nck_g16("tRCDRD").max(nck_g16("tRCDWR")) * b.tck);
+        if name == "WRA" {
+            let data: [u16; 16] = std::array::from_fn(|k| k as u16 * 0x1111);
+            b.write_data(0, w, WL, &data, &[[true; 16]; 2]);
+        }
+        let t = a + 250 * b.tck;
+        b.issue_at(0, Cmd::Ref { bank: None, rfm: false }, t);
+        let n = nck_g16("tRFCab") + 2;
+        let t2 = t + n * b.tck;
+        b.issue_at(0, Cmd::Mrs { mr: 5, op: 0 }, t2);
+        b.nops(0, nck_g16("tMOD") + 2);
+        b.issue_cke(0, Cmd::Sre, true);
+        b.nops_cke(0, 79, true);
+        b.issue_cke(0, Cmd::Nop, false);
+        b.drain();
+        let r = b.rules();
+        assert!(r.is_empty(), "{name} then REFab / MRS / SRE: {:?}", names(&r));
+    }
+    // ... and the bank is still busy until the precharge it implies has run: REFab one clock after the earliest legal ACT-less point reports tRP
+    {
+        let mut b = fresh();
+        let a = b.issue(0, act(0));
+        let r = b.issue_at(0, rd_ap(0), a + nck_g16("tRCDRD") * b.tck);
+        b.issue_at(0, Cmd::Ref { bank: None, rfm: false }, r + 4 * b.tck);
+        b.drain();
+        let rules = b.rules();
+        assert!(rules.contains(&Rule::tRP) || rules.contains(&Rule::state), "{:?}", names(&rules));
+    }
+    // (b) PDE (a NOP encoding with CKE_n pulled low) after REFab is limited by tREFPDE only, not by tKO / tRFC
+    for after_sre in [false, true] {
+        let mut b = fresh();
+        let a = b.issue(0, Cmd::Ref { bank: None, rfm: false });
+        let p = a + nck_g16("tREFPDE") * b.tck;
+        b.pad_to(0, p);
+        b.issue_cke(0, if after_sre { Cmd::Sre } else { Cmd::Pde }, true);
+        b.nops_cke(0, 80, true);
+        b.issue_cke(0, Cmd::Nop, false);
+        b.drain();
+        let r = b.rules();
+        assert!(r.is_empty(), "REFab then {} at tREFPDE: {:?}", if after_sre { "SRE" } else { "PDE" }, names(&r));
+    }
+    // a command inside tKO is reported once, as tKO (not also as tRFC); one after tKO but inside tRFC is tRFC
+    for (n, want) in [(nck_g16("tKO") - 1, Rule::tKO), (nck_g16("tKO"), Rule::tRFC)] {
+        let mut b = fresh();
+        let a = b.issue(0, Cmd::Ref { bank: None, rfm: false });
+        b.issue_at(0, act(0), a + n * b.tck);
+        b.drain();
+        let mut r = b.rules();
+        r.sort();
+        r.dedup();
+        assert_eq!(r, vec![want], "ACT {n} clocks after REFab: {:?}", names(&r));
+    }
+    // (c) the WCK rate must match MR10 OP9: QDR-rate WCK with OP9 clear, and DDR-rate WCK with OP9 set
+    for qdr_mr in [false, true] {
+        let mut b = fresh_with_qdr(qdr_mr);
+        b.run_cycles(8);
+        assert!(b.rules().is_empty(), "matching WCK rate (QDR = {qdr_mr})");
+        b.qdr = !qdr_mr;
+        b.run_cycles(8);
+        let r = b.rules();
+        assert!(r.contains(&Rule::tWCK_ratio), "WCK rate against MR10 OP9 = {qdr_mr}: {:?}", names(&r));
+    }
+}
+
+fn fresh_with_qdr(qdr: bool) -> Bench {
+    let mut b = Bench::new(cfg("G16", Density::Gb16));
+    b.qdr = qdr;
+    b.bring_up(false);
+    b.violations();
+    b
+}

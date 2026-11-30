@@ -119,6 +119,8 @@ pub struct Lane {
     /// Time of the latest divided-WCK rising edge (every `ratio`-th rising crossing).
     pub div_edge_ps: Option<u64>,
     pub last_rise_ps: Option<u64>,
+    /// The WCK period disagreed with MR10 OP9 (tWCK(ratio)) and was reported; cleared when the period matches again.
+    pub ratio_bad: bool,
     pub last_event_ps: Option<u64>,
     /// Time since which WCK has been static (no crossing); None while toggling.
     pub static_since: Option<u64>,

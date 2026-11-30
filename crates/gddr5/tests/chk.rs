@@ -39,7 +39,8 @@ fn go(c: &mut Ctl, since: u64, gap: i64) {
     let t = (since as i64 + gap) as u64;
     assert!(t >= c.slot, "gap {gap} ps from {since} is in the past (slot {})", c.slot);
     let tck = c.tck as i64;
-    let n = (gap + tck / 2).div_euclid(tck);
+    // the last period may be shortened by less than a quarter clock (the next command pins move a quarter clock before its edge) or lengthened
+    let n = (gap + tck / 4 - 2).div_euclid(tck);
     let d = gap - n * tck;
     if d == 0 {
         c.nop_until(t);
@@ -250,7 +251,13 @@ fn cases() -> Vec<Case> {
             c.push(1, Ev::Mf(m));
         }
         c.slot = 8 * tck;
-        c.nop_until((k as i64 + first_adj * tck as i64) as u64);
+        if exact() && first_adj < 0 {
+            // one picosecond early instead of one clock
+            let g = k as i64 - 1 - c.slot as i64;
+            go(c, c.slot, g);
+        } else {
+            c.nop_until((k as i64 + first_adj * tck as i64) as u64);
+        }
         c.cmd(first);
         c.nop(20);
     }
@@ -687,7 +694,8 @@ fn cases() -> Vec<Case> {
                 c.nop(c.nck("tRREFD") - 1);
             }
         }
-        c.nop_until(target);
+        let g = target as i64 - c.slot as i64;
+        go(c, c.slot, g);
         c.cmd(C::Ref);
         flush(c);
     });
@@ -720,11 +728,9 @@ fn cases() -> Vec<Case> {
     });
     case!(tCPDED, "command within tCPDED after PDE", |c, neg| {
         c.cmd(C::Pde);
-        if neg {
-            c.cmd(C::Act { bank: 0, row: 1 });
-        } else {
-            c.nop(2);
-        }
+        // the last cycle inside the window (negative) / the first cycle after it (positive: the command passes the disabled input)
+        c.nop(c.nck("tCPDED") - 1 + !neg as u64);
+        c.cmd(C::Pre { bank: 0 });
         c.nop(6);
         c.cmd(C::Pdx);
         c.nop(c.nck("tXPN"));
@@ -870,15 +876,21 @@ fn cases() -> Vec<Case> {
         }
         flush(c);
     });
-    case!(tWCK2MRS, "WCK stopped less than tWCK2MRS before the MRS", |c, neg| {
+    case!(tWCK2MRS, "WCK stopped less than tWCK2MRS before the MRS", lenient, |c, neg| {
         c.nop(4);
         let ts = c.wck_stop();
         let want = ts + lim(c, "tWCK2MRS") as u64;
-        let mut slot = want.div_ceil(c.tck) * c.tck;
-        if neg {
-            slot -= c.tck;
+        if exact() {
+            // the WCK crossing is not on the CK grid: the MRS goes exactly tWCK2MRS (minus one picosecond) after it, one clock period shortened
+            let g = (want - neg as u64) as i64 - c.slot as i64;
+            go(c, c.slot, g);
+        } else {
+            let mut slot = want.div_ceil(c.tck) * c.tck;
+            if neg {
+                slot -= c.tck;
+            }
+            c.nop_until(slot);
         }
-        c.nop_until(slot);
         c.cmd(C::Mrs { mr: 3, op: 0x10 });
         c.nop(c.nck("tMRSTWCK") + 2);
         c.wck_start();
@@ -889,7 +901,11 @@ fn cases() -> Vec<Case> {
         let ts = c.wck_stop();
         c.nop_until((ts + lim(c, "tWCK2MRS") as u64 + 3 * c.tck).div_ceil(c.tck) * c.tck);
         let tm = c.cmd(C::Mrs { mr: 3, op: 0x10 });
-        let g = lim(c, "tMRSTWCK") - if neg { c.tck as i64 / 2 } else { 0 };
+        let g = lim(c, "tMRSTWCK") - if neg { if exact() { 1 } else { c.tck as i64 / 2 } } else { 0 };
+        if exact() {
+            // a WCK rising edge exactly at the instant under test
+            c.wck_off = (tm as i64 + g).rem_euclid(2 * c.ui as i64);
+        }
         c.wck_start_at((tm as i64 + g) as u64);
         c.nop(c.nck("tMRSTWCK") + 12);
     });

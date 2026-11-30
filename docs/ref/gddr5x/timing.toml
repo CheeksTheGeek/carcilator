@@ -666,7 +666,7 @@ density = "*"
 min = 8
 src = "defined"
 cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note (min is vendor specific and does not exceed 8 tCK)"
-rule = "tLTL7TR"
+rule = "tLTLFTR"
 note = "LDFF to the last burst position (15 QDR / 7 DDR) to the next LDFF"
 
 [[param]]
@@ -1043,7 +1043,7 @@ density = "*"
 min = 8
 src = "defined"
 cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
-rule = "tXPN"
+rule = "tXP"
 note = "power-down exit to a valid command"
 
 [[param]]

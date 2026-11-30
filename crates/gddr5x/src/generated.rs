@@ -142,7 +142,7 @@ pub static PARAMS: &[Param] = &[
     Param { name: "tLTLTR", unit: "tCK", src: Src::Spec, rule: "tLTLTR", cite: "JESD232A.01 8.8 Table 54 (pp.125-130) (tLTLTR min 4 tCK)", entries: &[
         Entry { grade: -1, dens: -1, min: Some(4000000), max: None, max_expr: None },
     ] },
-    Param { name: "tLTLFTR", unit: "tCK", src: Src::Defined, rule: "tLTL7TR", cite: "JESD232A.01 8.8 Table 54 (pp.125-130) note (min is vendor specific and does not exceed 8 tCK)", entries: &[
+    Param { name: "tLTLFTR", unit: "tCK", src: Src::Defined, rule: "tLTLFTR", cite: "JESD232A.01 8.8 Table 54 (pp.125-130) note (min is vendor specific and does not exceed 8 tCK)", entries: &[
         Entry { grade: -1, dens: -1, min: Some(8000000), max: None, max_expr: None },
     ] },
     Param { name: "tLTRTR", unit: "tCK", src: Src::Defined, rule: "tLTRTR", cite: "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)", entries: &[
@@ -208,7 +208,7 @@ pub static PARAMS: &[Param] = &[
     Param { name: "tXS", unit: "ns", src: Src::Defined, rule: "tXS", cite: "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet); defined here as tRFC + 10 ns (time for WCK2CK training not included, note 47)", entries: &[
         Entry { grade: -1, dens: -1, min: None, max: None, max_expr: None },
     ] },
-    Param { name: "tXP", unit: "tCK", src: Src::Defined, rule: "tXPN", cite: "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)", entries: &[
+    Param { name: "tXP", unit: "tCK", src: Src::Defined, rule: "tXP", cite: "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)", entries: &[
         Entry { grade: -1, dens: -1, min: Some(8000000), max: None, max_expr: None },
     ] },
     Param { name: "tCPDED", unit: "tCK", src: Src::Spec, rule: "tCPDED", cite: "JESD232A.01 8.8 Table 54 (pp.125-130) (tCPDED min 2 tCK)", entries: &[

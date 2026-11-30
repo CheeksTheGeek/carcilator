@@ -135,7 +135,7 @@ P("tWTRS", "ns", 4, None, "defined", T54(cp) + NOVAL, "tWTRS", "col", "internal 
 P("tRTW", "ns", None, None, "defined", T54(cp) + " note 44 (tRTW is not a device limit but the system bus turnaround)", "info", "col", "not a device limit: no rule")
 P("tLTLTR", "tCK", 4, None, "spec", T54(cp) + " (tLTLTR min 4 tCK)", "tLTLTR", "train", "LDFF to LDFF")
 ltl = "tLTLFTR" if X else "tLTL7TR"
-P(ltl, "tCK", 8, None, "defined", T54(cp) + " note (min is vendor specific and does not exceed 8 tCK)", "tLTL7TR", "train", "LDFF to the last burst position (15 QDR / 7 DDR) to the next LDFF")
+P(ltl, "tCK", 8, None, "defined", T54(cp) + " note (min is vendor specific and does not exceed 8 tCK)", ltl, "train", "LDFF to the last burst position (15 QDR / 7 DDR) to the next LDFF")
 P("tLTRTR", "tCK", 8, None, "defined", T54(cp) + NOVAL, "tLTRTR", "train", "LDFF to the last burst position to RDTR")
 P("tRDTLT", "tCK", 8, None, "defined", T54(cp) + NOVAL, "tRDTLT", "train", "READ or RDTR to LDFF")
 P("tWRTLT", "tCK", 8, None, "defined", T54(cp) + NOVAL, "tWRTLT", "train", "WRITE to LDFF")
@@ -162,7 +162,7 @@ P("tCKSRE", "tCK", 5, None, "defined", T54(rf - 1) + NOVAL, "tCKSRE", "power", "
 P("tCKSRX", "tCK", 5, None, "defined", T54(rf - 1) + NOVAL, "tCKSRX", "power", "valid CK clocks before self refresh exit")
 P("tXS", "ns", None, None, "defined", T54(rf) + NOVAL + "; defined here as tRFC + 10 ns (time for WCK2CK training not included, note 47)", "tXS", "power", "exit self refresh to any command")
 xpn = "tXP" if X else "tXPN"
-P(xpn, "tCK", 8, None, "defined", T54(rf) + NOVAL, "tXPN", "power", "power-down exit to a valid command")
+P(xpn, "tCK", 8, None, "defined", T54(rf) + NOVAL, xpn, "power", "power-down exit to a valid command")
 P("tCPDED", "tCK", 2, None, "spec", T54(rf) + " (tCPDED min 2 tCK)", "tCPDED", "power", "NOP commands required after power-down / self refresh entry")
 P("tPD", "tCK", 3, None, "defined", T54(rf) + NOVAL + "; defined as tCKE", "tPD", "power", "minimum power-down entry to exit time")
 P("tPDmax", "ns", None, "9*tREFI", "spec", T54(rf) + " (tPD max = 9 * tREFI)", "tPD_max", "power", "maximum power-down time (refresh requirement)")

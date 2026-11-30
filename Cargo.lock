@@ -57,6 +57,10 @@ name = "gddr5"
 version = "0.1.0"
 
 [[package]]
+name = "gddr5x"
+version = "0.1.0"
+
+[[package]]
 name = "gddr6"
 version = "0.1.0"
 

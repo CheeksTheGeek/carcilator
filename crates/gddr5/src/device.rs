@@ -323,9 +323,10 @@ impl Device {
     /// Settle auto precharges that have completed by `now`.
     pub(crate) fn settle(&mut self, now: u64) {
         let trp = self.tp("tRP");
+        let (dr, dw) = (self.mut_ps(Rule::tRP), self.mut_ps(Rule::tDAL));
         for b in self.banks.iter_mut() {
-            if let Some((pre_at, _)) = b.ap
-                && now as i64 >= pre_at as i64 + trp
+            if let Some((pre_at, wr)) = b.ap
+                && now as i64 >= pre_at as i64 + trp + if wr { dw } else { dr }
             {
                 b.row = None;
                 b.t_pre = Some(pre_at);

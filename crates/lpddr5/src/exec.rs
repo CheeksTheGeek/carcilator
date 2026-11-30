@@ -69,6 +69,11 @@ impl Device {
             self.v(Rule::MRW_seq, Some(name), None, "MRW-2 without a preceding MRW-1".into());
             return;
         }
+        // ---- WCK2CK leveling: only DES and the exit MRW
+        if self.mr.leveling() && !matches!(c, Cmd::Mrw1(_) | Cmd::Mrw2(_)) {
+            self.v(Rule::WL_mode, Some(name), None, "only DES and the exit MRW are legal during WCK2CK leveling".into());
+            return;
+        }
         // ---- WS_next: CAS(WS_WR / WS_RD) must be followed immediately by the matching command
         if let Some(w) = self.ws_next.take() {
             let ok = cy == w.cy + 1
@@ -164,7 +169,7 @@ impl Device {
         if cy < self.fsp_busy_until {
             self.v(Rule::tFC, Some(name), None, format!("{name} {} nCK before the FSP switch finished", self.fsp_busy_until - cy));
         }
-        if let Some(m) = self.mrw_done_cy {
+        if let Some(m) = self.mrw_done_cy.filter(|_| !matches!(c, Cmd::Mrw2(_))) {
             let (rule, base) = if matches!(c, Cmd::Mrw1(_)) { (Rule::tMRD, self.nck("tMRD")) } else { (Rule::tMRW, self.nck("tMRW")) };
             if cy.saturating_sub(m) < lim(rule, base) {
                 self.v(rule, Some(name), None, format!("{name} {} nCK after MRW-2, need {}", cy - m, lim(rule, base)));
@@ -186,6 +191,12 @@ impl Device {
             let need = self.nck("tZQRESET");
             if cy.saturating_sub(l) < lim(Rule::tZQRESET, need) {
                 self.v(Rule::tZQRESET, Some(name), None, format!("{name} {} nCK after ZQ reset, need {need}", cy - l));
+            }
+        }
+        if let Some(x) = self.cbt_exit_cy {
+            let need = self.nck("tXCBT");
+            if cy.saturating_sub(x) < lim(Rule::tXCBT, need) {
+                self.v(Rule::tXCBT, Some(name), None, format!("{name} {} nCK after the CBT exit MRW, need {need}", cy - x));
             }
         }
         if let Some(x) = self.sr_exit_cy {
@@ -358,7 +369,8 @@ impl Device {
         self.last_pre = Some(cy);
     }
 
-    pub(crate) fn tras_max_nck(&self) -> u64 {
+    /// tRAS(max) in nCK of the current clock: min(9 x tREFI, 70.2 us).
+    pub fn tras_max_nck(&self) -> u64 {
         let ps = 9 * self.tm_ps("tREFI").min(70_200_000 / 9);
         let ps = ps.min(70_200_000);
         ru(ps as i64, self.tck_meas)
@@ -381,7 +393,7 @@ impl Device {
             self.v(Rule::STATE, Some(name), b, "column command to a bank that is auto-precharging".into());
             return;
         }
-        if !self.sync_ok(name) {
+        if !self.sync_ok_dir(name, !is_wr) {
             return;
         }
         let trcd = self.nck(if is_wr && !is_mwr { "tRCD_WR" } else { "tRCD" });
@@ -450,12 +462,14 @@ impl Device {
             self.banks[bank as usize].last_wr = Some((cy, wl, blmin));
             self.start_write(t0 + wl * tck, bank, row, blk, is_mwr, bl32);
             self.sync_until = Some(cy + wl + blmax + lit("wckpst", self.wckpst_nck()));
+            self.sync_wr = true;
         } else {
             self.last_rd = Some(col);
             self.banks[bank as usize].last_rd = Some((cy, blmin));
             let start = self.read_start(c, bl32);
             self.start_read(t0 + rl * tck, bank, row, blk, bl32, start);
             self.sync_until = Some(cy + rl + blmax + lit("wckpst", self.wckpst_nck()));
+            self.sync_wr = false;
         }
         if ap {
             let tras = self.nck("tRAS");
@@ -494,8 +508,13 @@ impl Device {
 
     // ------------------------------------------------------------------ sync
     pub(crate) fn sync_ok(&mut self, name: &'static str) -> bool {
+        self.sync_ok_dir(name, false)
+    }
+
+    /// `rd`: the command is read family (RD, MRR, RFF, RDC); after a write-family command those need a new CAS (Table 211).
+    pub(crate) fn sync_ok_dir(&mut self, name: &'static str, rd: bool) -> bool {
         let cy = self.cycle;
-        let alive = self.synced && self.sync_until.is_none_or(|u| cy <= u);
+        let alive = self.synced && self.sync_until.is_none_or(|u| cy <= u) && !(rd && self.sync_wr && self.sync_until.is_some());
         if !alive {
             self.synced = false;
             self.v(Rule::WS_state, Some(name), None, format!("{name} issued without WCK2CK synchronization (no CAS(WS_*), or the sync-off time of §7.2.2 has passed)"));
@@ -528,7 +547,7 @@ impl Device {
             }
             _ => {
                 // WS_WR / WS_RD / WS_FS start a synchronization
-                let alive = self.synced && self.sync_until.is_none_or(|u| cy <= u);
+                let alive = self.synced && self.sync_until.is_none_or(|u| cy <= u) && !(o.ws_rd && self.sync_wr && self.sync_until.is_some());
                 if alive {
                     self.v(Rule::WS_dup, Some(name), None, "duplicated CAS(WS_*) while WCK2CK synchronization is still valid".into());
                 }

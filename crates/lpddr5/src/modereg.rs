@@ -86,9 +86,10 @@ impl Device {
     pub(crate) fn mrr(&mut self, ma: u8, name: &'static str) {
         let cy = self.cycle;
         self.mrr_cy = Some(cy);
-        if !self.sync_ok(name) {
+        if !self.sync_ok_dir(name, true) {
             return;
         }
+        self.sync_wr = false;
         let ma_i = ma as usize;
         let (val, unk) = if READABLE.contains(&ma_i) { (self.mr.get(ma_i), 0u8) } else { (0u8, 0xffu8) };
         let rl = self.lat.rl as u64;

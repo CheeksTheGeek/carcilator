@@ -151,41 +151,39 @@ impl Device {
         self.leveling_edge(t, l, rising);
         let tck = self.tck_meas;
         let ckr = self.mode.ckr;
-        let cy = self.cycle;
-        let mut hit = None;
+        let mut hits = vec![];
         for (i, w) in self.wr.iter().enumerate() {
             let idx = ui_index(t, w.start_t, tck, ckr);
             if idx >= 0 && idx < w.ui as i64 {
-                hit = Some((i, idx as u32));
-                break;
+                hits.push((i, idx as u32));
             }
         }
-        let Some((i, idx)) = hit else { return };
         let dq = p.dq;
         let sh = 8 * l as u32;
         let (v, u) = (((dq.val >> sh) & 0xff) as u16, ((dq.unk >> sh) & 0xff) as u16);
-        let w = &mut self.wr[i];
-        let _ = cy;
-        let nxt = w.next[l];
-        let mut report = None;
-        if idx < nxt {
-            report = Some(format!("WCK lane {l} crossed at UI {idx} again (expected UI {nxt})"));
-        } else if idx > nxt {
-            report = Some(format!("WCK lane {l} skipped UIs {nxt}..{} of the write burst", idx - 1));
-        }
-        w.next[l] = idx + 1;
-        let e = &mut w.dq[idx as usize];
-        e.0 = (e.0 & !(0xff << sh)) | (v << sh);
-        e.1 = (e.1 & !(0xff << sh)) | (u << sh);
-        let d = &mut w.dmi[idx as usize];
-        let (dm, du) = (p.dmi.get(l as u32), p.dmi.get(l as u32).is_none());
-        d.0 = (d.0 & !(1 << l)) | ((dm == Some(true)) as u8) << l;
-        d.1 = (d.1 & !(1 << l)) | (du as u8) << l;
-        w.par[idx as usize][l] = (p.rdqs_t.get(l as u32) == Some(true), p.rdqs_t.get(l as u32).is_none());
-        let rep = report.filter(|_| !w.toggle_reported);
-        if let Some(r) = rep {
-            w.toggle_reported = true;
-            self.v(Rule::WCK_toggle, Some("WR"), None, r);
+        for (i, idx) in hits {
+            let w = &mut self.wr[i];
+            let nxt = w.next[l];
+            let mut report = None;
+            if idx < nxt {
+                report = Some(format!("WCK lane {l} crossed at UI {idx} again (expected UI {nxt})"));
+            } else if idx > nxt {
+                report = Some(format!("WCK lane {l} skipped UIs {nxt}..{} of the write burst", idx - 1));
+            }
+            w.next[l] = idx + 1;
+            let e = &mut w.dq[idx as usize];
+            e.0 = (e.0 & !(0xff << sh)) | (v << sh);
+            e.1 = (e.1 & !(0xff << sh)) | (u << sh);
+            let d = &mut w.dmi[idx as usize];
+            let (dm, du) = (p.dmi.get(l as u32), p.dmi.get(l as u32).is_none());
+            d.0 = (d.0 & !(1 << l)) | ((dm == Some(true)) as u8) << l;
+            d.1 = (d.1 & !(1 << l)) | (du as u8) << l;
+            w.par[idx as usize][l] = (p.rdqs_t.get(l as u32) == Some(true), p.rdqs_t.get(l as u32).is_none());
+            let rep = report.filter(|_| !w.toggle_reported);
+            if let Some(r) = rep {
+                w.toggle_reported = true;
+                self.v(Rule::WCK_toggle, Some("WR"), None, r);
+            }
         }
     }
 

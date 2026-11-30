@@ -30,6 +30,15 @@ pub struct Bench {
     pub wl: u64,
     pub rl: u64,
     pub dq_extra: Option<u32>,
+    /// Unknown bits injected into the next command's R1 CA values.
+    pub ca_unk: u32,
+    /// WCK toggle plan (when `wck_on` is false): (first UI slot, number of transitions).
+    pub wck_plan: Vec<(u64, u64)>,
+    pub wck_lvl: bool,
+    /// Shift (ps) of the CK falling edge (duty cycle tests).
+    pub skew_fall: i64,
+    /// Keep CS high in the falling-edge slot (long CS pulses for the power-down exit).
+    pub hold_cs: bool,
 }
 
 pub fn cfg_for(kind: Kind, width: Width, tck: u64) -> Config {
@@ -63,10 +72,58 @@ impl Bench {
             wl: 0,
             rl: 0,
             dq_extra: None,
+            ca_unk: 0,
+            wck_plan: vec![],
+            wck_lvl: false,
+            skew_fall: 0,
+            hold_cs: false,
         };
         b.power_up();
         b.program(org, ckr);
         b
+    }
+
+    /// A bench that has not been powered up (initialization tests drive it by hand).
+    pub fn raw(cfg: Config, ckr: u8) -> Bench {
+        let mut b = Bench::with_cfg_noinit(cfg);
+        b.ckr = ckr;
+        b
+    }
+
+    fn with_cfg_noinit(cfg: Config) -> Bench {
+        let tck = cfg.tck_ps;
+        Bench {
+            dev: Device::new(cfg),
+            pins: PinsIn::default(),
+            t0: 0,
+            gc: 0,
+            tck,
+            ckr: 4,
+            org: Org::B16,
+            wck_on: false,
+            wdata: HashMap::new(),
+            rlog: HashMap::new(),
+            rdqs_log: HashMap::new(),
+            last_cmd_gc: 0,
+            wl: 0,
+            rl: 0,
+            dq_extra: None,
+            ca_unk: 0,
+            wck_plan: vec![],
+            wck_lvl: false,
+            skew_fall: 0,
+            hold_cs: false,
+        }
+    }
+
+    /// Evaluate the device at `t` with the current pins (no clock edge).
+    pub fn poke(&mut self, t: u64) {
+        self.dev.eval(t, &self.pins);
+    }
+
+    pub fn pde(&mut self) {
+        self.cmd(Cmd::Pde);
+        self.tick(false, 0, 0);
     }
 
     pub fn power_up(&mut self) {
@@ -93,23 +150,30 @@ impl Bench {
     pub fn tick(&mut self, cs: bool, r1: u8, f1: u8) {
         let n = 2 * self.ckr as u64;
         for u in 0..n {
-            let t = self.t0 + u * self.tck / n;
+            let mut t = self.t0 + u * self.tck / n;
+            if u == self.ckr as u64 {
+                t = (t as i64 + self.skew_fall) as u64;
+            }
             let gui = self.gc * n + u;
             if u == 0 {
                 self.pins.ck_t = Bits::known(1);
                 self.pins.ck_c = Bits::known(0);
                 self.pins.cs = Bits::known(cs as u32);
-                self.pins.ca = Bits::known(r1 as u32);
+                self.pins.ca = Bits::new(r1 as u32, std::mem::take(&mut self.ca_unk));
             } else if u == self.ckr as u64 {
                 self.pins.ck_t = Bits::known(0);
                 self.pins.ck_c = Bits::known(1);
                 self.pins.ca = Bits::known(f1 as u32);
-                self.pins.cs = Bits::known(0);
+                self.pins.cs = Bits::known(self.hold_cs as u32);
             }
             if self.wck_on {
                 let hi = gui % 2 == 0;
                 self.pins.wck_t = Bits::known(if hi { 3 } else { 0 });
                 self.pins.wck_c = Bits::known(if hi { 0 } else { 3 });
+            } else if self.wck_plan.iter().any(|&(f, c)| gui >= f && gui < f + c) {
+                self.wck_lvl = !self.wck_lvl;
+                self.pins.wck_t = Bits::known(if self.wck_lvl { 3 } else { 0 });
+                self.pins.wck_c = Bits::known(if self.wck_lvl { 0 } else { 3 });
             }
             if let Some(&(dq, dmi, par, _)) = self.wdata.get(&gui) {
                 self.pins.dq = Bits::known(dq as u32);
@@ -137,6 +201,18 @@ impl Bench {
         let (r1, f1) = encode(&c, self.org);
         self.last_cmd_gc = self.gc;
         self.tick(true, r1, f1);
+    }
+
+    /// Issue `c` at the absolute cycle `at` (idle ticks until then).
+    pub fn cmd_at(&mut self, at: u64, c: Cmd) {
+        self.wait_until(at);
+        self.cmd(c);
+    }
+
+    pub fn act_after(&mut self, gap: u64, bank: u8, row: u32) {
+        let target = self.last_cmd_gc + gap;
+        self.wait_until(target);
+        self.act(bank, row);
     }
 
     pub fn idle(&mut self, n: u64) {
@@ -241,6 +317,65 @@ impl Bench {
         let base = (rd_gc + self.rl) * n;
         self.idle(self.rl + 8);
         (0..16).map(|k| self.rlog.get(&(base + k)).map(|e| e.0).unwrap_or(Bits::x(16))).collect()
+    }
+
+    pub fn sched_write(&mut self, wr_gc: u64, data: &[u16; 16]) {
+        let n = 2 * self.ckr as u64;
+        let base = (wr_gc + self.wl) * n;
+        for (k, d) in data.iter().enumerate() {
+            self.wdata.insert(base + k as u64, (*d, 0, 0, 0));
+        }
+    }
+
+    pub fn wait_until(&mut self, target_gc: u64) {
+        while self.gc < target_gc {
+            self.idle(1);
+        }
+    }
+
+    /// A read (CAS(WS_RD) + RD; the RD lands `gap` cycles after the most recent command, gap >= 2).
+    pub fn rd_after(&mut self, gap: u64, bank: u8, col: u8) {
+        let target = self.last_cmd_gc + gap;
+        self.wait_until(target - 1);
+        self.cas(false, true, false);
+        self.cmd(Cmd::Rd { bank, c: col, ap: false, bl32: false, b4: false });
+    }
+
+    pub fn rd_nocas_after(&mut self, gap: u64, bank: u8, col: u8) {
+        let target = self.last_cmd_gc + gap;
+        self.wait_until(target);
+        self.cmd(Cmd::Rd { bank, c: col, ap: false, bl32: false, b4: false });
+    }
+
+    pub fn wr_after(&mut self, gap: u64, bank: u8, col: u8) {
+        let target = self.last_cmd_gc + gap;
+        self.wait_until(target - 1);
+        self.cas(true, false, false);
+        let gc = self.gc;
+        self.cmd(Cmd::Wr { bank, c: col, ap: false, bl32: false });
+        self.sched_write(gc, &pattern(col as u16));
+    }
+
+    pub fn wr_nocas_after(&mut self, gap: u64, bank: u8, col: u8) {
+        let target = self.last_cmd_gc + gap;
+        self.wait_until(target);
+        let gc = self.gc;
+        self.cmd(Cmd::Wr { bank, c: col, ap: false, bl32: false });
+        self.sched_write(gc, &pattern(col as u16));
+    }
+
+    pub fn mwr_nocas_after(&mut self, gap: u64, bank: u8, col: u8) {
+        let target = self.last_cmd_gc + gap;
+        self.wait_until(target);
+        let gc = self.gc;
+        self.cmd(Cmd::Mwr { bank, c: col, ap: false });
+        self.sched_write(gc, &pattern(col as u16));
+    }
+
+    /// Activate `bank` (ACT-1, ACT-2) at least `settle` cycles after the previous command.
+    pub fn open(&mut self, bank: u8, row: u32, settle: u64) {
+        self.idle(settle);
+        self.act(bank, row);
     }
 
     /// Run `n` cycles without commands.

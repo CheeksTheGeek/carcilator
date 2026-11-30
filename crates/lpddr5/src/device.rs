@@ -183,6 +183,8 @@ pub struct Device {
     // sync / CAS
     pub(crate) synced: bool,
     pub(crate) sync_until: Option<u64>,
+    /// The current synchronization was last used by a write-family command: a read-family command then needs a new CAS (Table 211, WR to RD: no max).
+    pub(crate) sync_wr: bool,
     pub(crate) ws_next: Option<WsNext>,
     pub(crate) wsoff_cy: Option<u64>,
     pub(crate) cas_fs_cy: Option<u64>,
@@ -311,6 +313,7 @@ impl Device {
             pbr2act_until: [0; 2],
             synced: false,
             sync_until: None,
+            sync_wr: false,
             ws_next: None,
             wsoff_cy: None,
             cas_fs_cy: None,
@@ -426,6 +429,10 @@ impl Device {
     }
     pub fn take_trace(&mut self) -> Vec<String> {
         self.trace.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+    /// Time (ps) from which the refresh debt is counted (end of initialization / last self refresh exit).
+    pub fn ref_start_ps(&self) -> u64 {
+        self.ref_start_t
     }
     pub fn kind(&self) -> Kind {
         self.cfg.kind
@@ -568,6 +575,9 @@ impl Device {
                     self.t_reset_fall = t_ps;
                     self.reset_state();
                 }
+                if p.cs.level() == Some(true) {
+                    self.cs_last_hi_t = Some(t_ps);
+                }
                 self.prev_reset_hi = false;
                 self.out = PinsOut::default();
                 self.cs_prev = p.cs.level();
@@ -658,12 +668,15 @@ impl Device {
         // clock period / duty checks
         if let Some(prev) = self.t_rise {
             let per = t - prev;
-            self.edges += 1;
-            if self.edges >= 2 {
-                self.tck_meas = per;
-            }
-            if self.pm != Pm::PowerDown && self.pm != Pm::SelfRefresh && self.pm != Pm::SelfRefreshPd && self.pm != Pm::DeepSleep && self.init_done {
-                self.check_clock(per, t);
+            // a gap of more than four clock periods is a clock stop (power down, self refresh): the period is not a clock period
+            if per <= 4 * self.cfg.tck_ps {
+                self.edges += 1;
+                if self.edges >= 2 {
+                    self.tck_meas = per;
+                }
+                if self.init_done {
+                    self.check_clock(per, t);
+                }
             }
         }
         if let Some(f) = self.t_fall {

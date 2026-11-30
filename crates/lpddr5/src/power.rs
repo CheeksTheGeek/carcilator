@@ -35,7 +35,7 @@ impl Device {
         }
         if let Some((t0, _)) = self.first_cs_hi {
             let need = lit("tINIT5", self.tm_ps("tINIT5") / self.div());
-            let since = t.saturating_sub(t0);
+            let since = self.t_rise.unwrap_or(t).saturating_sub(t0);
             if since < need {
                 self.v(Rule::tINIT5, Some(c.abbr()), None, format!("{} {since} ps after the first CS high, need {need} ps", c.abbr()));
             }
@@ -121,7 +121,7 @@ impl Device {
         let cy = self.cycle;
         self.pd_entry_t = self.t_rise.unwrap_or(self.now);
         let prev = self.prev_cmd_cy;
-        if let Some(p) = prev {
+        if let Some(p) = prev.filter(|_| self.pm != Pm::SelfRefresh) {
             let need = self.nck("tCMDPD");
             self.chk(Rule::tCMDPD, Some(p), need, name, None, "valid command to PDE");
         }
@@ -218,8 +218,12 @@ impl Device {
             self.v(Rule::PM_state, Some(name), None, "SRX outside self refresh".into());
             return;
         }
-        let need = self.nck("tSR");
-        self.chk(Rule::tSR, Some(self.sr_entry_cy), need, name, None, "SRE to SRX");
+        // time based: the clock may have been stopped in self refresh
+        let need = lim(Rule::tSR, self.nck("tSR")) * self.tck_meas;
+        let at = self.t_rise.unwrap_or(self.now);
+        if at.saturating_sub(self.pd_entry_t) < need {
+            self.v(Rule::tSR, Some(name), None, format!("SRX {} ps after SRE, tSR = {need} ps", at - self.pd_entry_t));
+        }
         if let Some(d) = self.dsm_exit_t.take() {
             let need = lit("tXSR_DSM", self.tm_ps("tXSR_DSM") / self.div());
             let at = self.t_rise.unwrap_or(self.now);
@@ -352,7 +356,7 @@ impl Device {
         let unit = (self.tm_ps("tREFI") / 8).max(1);
         let due = (t.saturating_sub(self.ref_start_t) / unit) as i64;
         let lim8 = lit("REF_postpone", 8) as i64 * 8;
-        if due - self.ref_units > lim8 {
+        if due - self.ref_units > lim8 + 8 {
             self.v(Rule::tREFI_postpone, Some("REF"), None, format!("{} refresh units due, {} issued: more than 8 REFab postponed", due, self.ref_units));
             self.ref_units = due;
         } else if self.ref_units - due > lim8 {

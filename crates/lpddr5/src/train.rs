@@ -54,6 +54,13 @@ impl Device {
             if c.dq7_hi_t.is_some() && c.exit_t.is_none() {
                 self.v(Rule::CBT_mode, Some(name), None, "MRW exit from command bus training while DQ7 is still high".into());
             }
+            if let Some(x) = c.exit_t {
+                let at = self.t_rise.unwrap_or(self.now);
+                let need = lim(Rule::tDQ7LWCK, 5_000u64.max(12 * self.tck_meas / self.mode.ckr as u64));
+                if at.saturating_sub(x) < need {
+                    self.v(Rule::tDQ7LWCK, Some(name), None, format!("CBT exit MRW {} ps after DQ7 low, tDQ7LWCK = {need} ps", at - x));
+                }
+            }
             self.cbt_exit_cy = Some(cy);
         }
         self.mr.cbt_fsp = None;
@@ -204,9 +211,10 @@ impl Device {
     // ------------------------------------------------------------------ RDC / WFF / RFF
     pub(crate) fn rdc(&mut self, name: &'static str) {
         let cy = self.cycle;
-        if !self.sync_ok(name) {
+        if !self.sync_ok_dir(name, true) {
             return;
         }
+        self.sync_wr = false;
         let rl = self.lat.rl as u64;
         let t0 = self.t_rise.unwrap_or(self.now) + rl * self.tck_meas;
         let b33 = self.mr.get(33);
@@ -246,6 +254,7 @@ impl Device {
         }
         let wl = self.lat.wl as u64;
         let t0 = self.t_rise.unwrap_or(self.now) + wl * self.tck_meas;
+        self.sync_wr = true;
         self.push_write(t0, 0, 0, 0, false, false, WrKind::Fifo);
         let (_, _, blmax) = self.bln(false, true);
         self.sync_until = Some(cy + wl + blmax + self.wckpst_nck());
@@ -253,9 +262,10 @@ impl Device {
 
     pub(crate) fn rff(&mut self, name: &'static str) {
         let cy = self.cycle;
-        if !self.sync_ok(name) {
+        if !self.sync_ok_dir(name, true) {
             return;
         }
+        self.sync_wr = false;
         let rl = self.lat.rl as u64;
         let t0 = self.t_rise.unwrap_or(self.now) + rl * self.tck_meas;
         let rp = self.fifo.rp % 8;

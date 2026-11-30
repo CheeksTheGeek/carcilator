@@ -138,3 +138,30 @@ fn a_repeated_exit_burst_of_one_port_is_not_an_answer() {
     w.c.feed(1, late, LineItem::Lfps);
     assert!(w.c.rule_set().contains(&Rule::ExitResponse.id()), "{:?}", w.c.rule_set());
 }
+
+/// A SYNC ordered set whose last symbol is wrong, and an SDS ordered set with a wrong symbol, are reported as malformed (each at its own place).
+#[test]
+fn malformed_sync_and_sds_are_reported_by_their_own_message() {
+    use usb3::sym::Sym;
+    let inject = |syms: Vec<u8>| {
+        let mut w = W2::new();
+        w.to_u0();
+        w.flush();
+        w.auto_skp = false;
+        w.to_block_boundary(0);
+        for b in syms {
+            w.inj[0].push_back(Sym { d: b, k: true });
+        }
+        w.flush();
+        w.run(40);
+        w
+    };
+    let mut sync: Vec<u8> = (0..16).map(|i| if i % 2 == 0 { 0x00 } else { 0xff }).collect();
+    sync[15] = 0x55;
+    let w = inject(sync);
+    assert!(any(&msgs(&w.c, Rule::TsSymbols), "malformed SYNC"), "{:?}", w.c.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+    let mut sds: Vec<u8> = (0..16).map(|i| if i < 4 { 0xe1 } else { 0x55 }).collect();
+    sds[12] = 0x66;
+    let w = inject(sds);
+    assert!(any(&msgs(&w.c, Rule::TsSymbols), "malformed SDS"), "{:?}", w.c.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+}

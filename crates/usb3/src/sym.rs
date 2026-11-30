@@ -215,11 +215,13 @@ pub struct SymRx {
     scr: Scr1,
     st: St,
     pub out: VecDeque<Ev>,
+    /// SuperSpeedPlus link layer on a Gen 1 line (Gen 1x2, USB 3.2 7.1.1): the Link Control Word carries a 4-bit header sequence number (7.2.2.1).
+    pub ssp: bool,
 }
 
 impl Default for SymRx {
     fn default() -> Self {
-        SymRx { scr: Scr1::default(), st: St::Hunt, out: VecDeque::new() }
+        SymRx { scr: Scr1::default(), st: St::Hunt, out: VecDeque::new(), ssp: false }
     }
 }
 
@@ -343,7 +345,7 @@ impl SymRx {
                     return;
                 }
                 let bytes: [u8; 16] = buf.try_into().unwrap();
-                let p = crate::hdr::parse_hp(&bytes);
+                let p = if self.ssp { crate::hdr::parse_hp_ssp(&bytes) } else { crate::hdr::parse_hp(&bytes) };
                 self.emit(t0, now, RxEv::Hp(Box::new(HpBody { bytes, p, rep: None })));
             }
             St::Lcb { mut buf, t0 } => {

@@ -2,7 +2,7 @@
 //! The GDDR6 device: state, the `eval` contract, reset / initialization, CK handling, input timing and the rule plumbing.
 //! Command execution is in `exec.rs`, the WCK / data path in `lane.rs`, training in `train.rs`.
 
-use crate::command::{WKind, Cmd};
+use crate::command::WKind;
 use crate::config::{CheckMode, Config};
 use crate::memory::Memory;
 use crate::mr::ModeRegisters;
@@ -367,7 +367,6 @@ pub struct Device {
     pub(crate) ck: Option<bool>,
     pub(crate) last_rise_ps: Option<u64>,
     pub(crate) last_fall_ps: Option<u64>,
-    pub(crate) last_rise_ps2: Option<u64>,
     pub(crate) ck_run: u64,
     pub(crate) ch: [Channel; 2],
     pub(crate) lanes: [[Lane; 2]; 2],
@@ -380,8 +379,19 @@ pub struct Device {
     pub(crate) trace: Vec<String>,
     pub(crate) tracing: bool,
     pub(crate) det_crc: u64,
-    pub(crate) eye_hits: u64,
-    pub(crate) wl_sweep: u64,
+}
+
+/// A literal limit of the checker, offset by the mutation hook (feature `mutation`, see mutation.rs); the value itself otherwise.
+#[cfg_attr(not(feature = "mutation"), allow(unused_variables))] // `key` only names the literal for the mutation runner
+pub(crate) fn lit(key: &str, v: i64) -> i64 {
+    #[cfg(feature = "mutation")]
+    {
+        v + crate::mutation::lit_delta(key)
+    }
+    #[cfg(not(feature = "mutation"))]
+    {
+        v
+    }
 }
 
 impl Device {
@@ -410,7 +420,6 @@ impl Device {
             ck: None,
             last_rise_ps: None,
             last_fall_ps: None,
-            last_rise_ps2: None,
             ck_run: 0,
             ch: [Channel::new(), Channel::new()],
             lanes: Default::default(),
@@ -423,8 +432,6 @@ impl Device {
             trace: Vec::new(),
             tracing: false,
             det_crc: 0,
-            eye_hits: 0,
-            wl_sweep: 0,
         };
         d.set_lanes_enabled();
         d
@@ -535,17 +542,6 @@ impl Device {
             && self.t_now < s + ps
         {
             self.viol(ch, rule, format!("{what}: {} ps after the reference, {} ps required", self.t_now - s, ps));
-        }
-    }
-
-    pub(crate) fn lit(&self, _key: &str, v: i64) -> i64 {
-        #[cfg(feature = "mutation")]
-        {
-            v + crate::mutation::lit_delta(_key)
-        }
-        #[cfg(not(feature = "mutation"))]
-        {
-            v
         }
     }
 
@@ -716,7 +712,6 @@ impl Device {
     }
 
     fn clock(&mut self, p: &PinsIn) {
-        let t = self.t_now;
         let (ct, cc) = (p.ck_t.level(), p.ck_c.level());
         let state = match (ct, cc) {
             (Some(a), Some(b)) if a != b => Some(a),
@@ -742,7 +737,6 @@ impl Device {
         } else {
             self.ck_fall(p);
         }
-        let _ = t;
     }
 
     fn ck_rise(&mut self, p: &PinsIn) {
@@ -782,12 +776,11 @@ impl Device {
             let tck = self.tck();
             if let Some(lr) = self.last_rise_ps && t - lr <= 4 * tck {
                 let tcl = self.tim.row("tCL").and_then(|r| r.min).map_or(0, |x| x.ps);
-                if w * 1000 < tcl * 1000 / 1000 * 1000 / 1000 && tcl > 0 && w < tcl {
+                if tcl > 0 && w < tcl {
                     self.viol(0, Rule::tCL, format!("CK low {w} ps < tCL(min) {tcl} ps"));
                 }
             }
         }
-        self.last_rise_ps2 = self.last_rise_ps;
         self.last_rise_ps = Some(t);
         self.cycle += 1;
         self.ck_run += 1;
@@ -885,7 +878,7 @@ impl Device {
                 continue;
             }
             // 9 x tREFI between REFab (or per-bank refresh of each bank)
-            let limit = 9 * trefi;
+            let limit = lit("refi_postpone_mult", 9) as u64 * trefi;
             let stale = if self.ch[c].used_pb {
                 self.ch[c].banks.iter().filter_map(|b| b.last_ref_ps).min().filter(|_| self.ch[c].banks.iter().all(|b| b.last_ref_ps.is_some()))
             } else {
@@ -915,7 +908,7 @@ impl Device {
             }
         }
         // a row may stay active at most 9 x tREFI (Table 73 tRAS max)
-        let max_cyc = 9 * trefi / self.tck();
+        let max_cyc = lit("ras_max_mult", 9) as u64 * trefi / self.tck();
         for c in 0..2 {
             for b in 0..16 {
                 let bk = self.ch[c].banks[b];
@@ -939,14 +932,6 @@ impl Device {
             }
         }
         self.expire_bursts();
-    }
-}
-
-impl Device {
-    /// Convenience for tests: the CA bus bit value.
-    #[allow(dead_code)]
-    pub(crate) fn cmd_name(c: &Cmd) -> &'static str {
-        c.abbr()
     }
 }
 

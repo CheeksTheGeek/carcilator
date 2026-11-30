@@ -2,7 +2,7 @@
 //! CHK-GDDR6: for every checked rule a negative scenario (one clock / one UI over the limit) that the checker reports with exactly that rule, and a positive
 //! scenario at exactly the limit in which that rule is absent. `rule_catalogue_gate` fails when a registered rule is neither covered here nor declared
 //! unchecked with a reason.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default)]
+#[allow(dead_code)] // shared bench: each test binary uses a subset of its helpers
 mod common;
 use common::ctl::*;
 use common::ctl2::*;

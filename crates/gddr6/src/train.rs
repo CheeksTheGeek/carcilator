@@ -3,6 +3,7 @@
 
 use crate::command::WKind;
 use crate::device::Device;
+use crate::lane::{RdReq, WrReq};
 use crate::rules::Rule;
 
 impl Device {
@@ -73,7 +74,7 @@ impl Device {
             let rl = self.ch[c].mr.rl().unwrap_or(9) as u64;
             let crcrl = self.ch[c].mr.crcrl() as u64;
             let crc = self.ch[c].mr.rdcrc() && !self.ch[c].mr.rdqs();
-            self.sched_read(c, 0, 0, 0, t_r, rl, crc, crcrl, false, true);
+            self.sched_read(c, RdReq { bank: 0, row: 0, col: 0, crc_on: crc, crcrl, tainted: false, training: true }, t_r, rl);
             let end = cycle + rl + if crc { crcrl } else { 0 } + 2;
             self.ch[c].rd_end = self.ch[c].rd_end.max(end);
             self.read_bus_note(c, cycle + rl, cycle + rl + 2);
@@ -101,7 +102,7 @@ impl Device {
         let wl = self.ch[c].mr.wl() as u64;
         self.write_bus_check(c, cycle + wl);
         if ce {
-            self.sched_write(c, WKind::Wom, 0, 0, 0, false, t_r, wl, false, true);
+            self.sched_write(c, WrReq { kind: WKind::Wom, bank: 0, row: 0, col: 0, ap: false, tainted: false, training: true }, t_r, wl);
         }
         self.ch[c].wr_data_end = self.ch[c].wr_data_end.max(cycle + wl + 2);
         self.ch[c].last_wrtr = Some(cycle);

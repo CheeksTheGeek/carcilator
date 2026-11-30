@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! KAT-GDDR6 and functional scenarios: CRC / EDC, DBI, write masks, x8 / clamshell straps, DRAM info readout, QDR WCK, CA training.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default)]
+#[allow(dead_code)] // shared bench: each test binary uses a subset of its helpers
 mod common;
 use common::ctl::*;
 use common::ctl2::*;
@@ -108,11 +108,11 @@ fn dbi_read_inversion_and_write_decode() {
     let mut wire = [0u16; 16];
     let mut dbi = [[true; 16]; 2];
     for k in 0..16 {
-        for lane in 0..2 {
+        for (lane, lane_dbi) in dbi.iter_mut().enumerate() {
             let v = (array[k] >> (8 * lane)) as u8;
             let (v, d) = if v.count_zeros() > 4 { (!v, false) } else { (v, true) };
             wire[k] |= (v as u16) << (8 * lane);
-            dbi[lane][k] = d;
+            lane_dbi[k] = d;
         }
     }
     b.write_data(0, w, WL, &wire, &dbi);

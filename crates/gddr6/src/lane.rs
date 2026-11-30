@@ -12,6 +12,28 @@ use crate::memory::{Addr, Cell};
 use crate::pins::{Bits, PinsIn};
 use crate::rules::Rule;
 
+/// A scheduled write burst (command fields).
+pub(crate) struct WrReq {
+    pub kind: WKind,
+    pub bank: u8,
+    pub row: u32,
+    pub col: u16,
+    pub ap: bool,
+    pub tainted: bool,
+    pub training: bool,
+}
+
+/// A scheduled read burst (command fields and the CRC framing).
+pub(crate) struct RdReq {
+    pub bank: u8,
+    pub row: u32,
+    pub col: u16,
+    pub crc_on: bool,
+    pub crcrl: u64,
+    pub tainted: bool,
+    pub training: bool,
+}
+
 fn lvl(t: Bits, c: Bits, b: u32) -> Option<bool> {
     match (t.get(b), c.get(b)) {
         (Some(x), Some(y)) if x != y => Some(x),
@@ -236,8 +258,8 @@ impl Device {
 
     // ------------------------------------------------------------------------------------------------------------------------ writes
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sched_write(&mut self, c: usize, kind: WKind, bank: u8, row: u32, col: u16, ap: bool, t_r: u64, wl: u64, tainted: bool, training: bool) {
+    pub(crate) fn sched_write(&mut self, c: usize, req: WrReq, t_r: u64, wl: u64) {
+        let WrReq { kind, bank, row, col, ap, tainted, training } = req;
         let nom = t_r + wl * self.tck();
         let id = self.ch[c].next_burst_id;
         self.ch[c].next_burst_id += 1;
@@ -381,8 +403,8 @@ impl Device {
             }
             let mut dbi_b = [true; 16];
             let mut gunk = [false; 2];
-            for k in 0..16 {
-                dbi_b[k] = lw.dbi[k] || lw.dbi_unk[k];
+            for (k, d) in dbi_b.iter_mut().enumerate() {
+                *d = lw.dbi[k] || lw.dbi_unk[k];
                 if lw.dq_unk[k] != 0 || lw.dbi_unk[k] {
                     gunk[k / 8] = true;
                 }
@@ -390,10 +412,8 @@ impl Device {
             if bu.training {
                 let f = &mut self.ch[c].fifo;
                 let w = f.wptr;
-                for k in 0..16 {
-                    f.dq[w][b][k] = lw.dq[k] & !lw.dq_unk[k];
-                    f.dbi[w][b][k] = dbi_b[k];
-                }
+                f.dq[w][b] = std::array::from_fn(|k| lw.dq[k] & !lw.dq_unk[k]);
+                f.dbi[w][b] = dbi_b;
                 continue;
             }
             if wcrc {
@@ -442,8 +462,8 @@ impl Device {
 
     // ------------------------------------------------------------------------------------------------------------------------- reads
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sched_read(&mut self, c: usize, bank: u8, row: u32, col: u16, t_r: u64, rl: u64, crc_on: bool, crcrl: u64, tainted: bool, training: bool) {
+    pub(crate) fn sched_read(&mut self, c: usize, req: RdReq, t_r: u64, rl: u64) {
+        let RdReq { bank, row, col, crc_on, crcrl, tainted, training } = req;
         let nom = t_r + rl * self.tck();
         // earlier writes to the array must be in (tWTR keeps the data order legal)
         self.resolve_writes();

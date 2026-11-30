@@ -88,8 +88,8 @@ mod tests {
     fn zero_data_zero_crc_and_linearity() {
         assert_eq!(crc72(0), 0);
         let m = (1u128 << 72) - 1;
-        let a = 0x1234_5678_9abc_def0_12u128 & m;
-        let b = 0xfedc_ba98_7654_3210_ffu128 & m;
+        let a = 0x12_3456_789a_bcde_f012u128 & m;
+        let b = 0xfe_dcba_9876_5432_10ffu128 & m;
         assert_eq!(crc72(a ^ b), crc72(a) ^ crc72(b));
         assert_eq!(crc72_half(a ^ b), crc72_half(a) ^ crc72_half(b));
     }
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn single_and_double_bit_errors_are_detected() {
-        let all = 0x5a5a_a5a5_3c3c_c3c3_01u128 & ((1 << 72) - 1);
+        let all = 0x5a_5aa5_a53c_3cc3_c301u128 & ((1 << 72) - 1);
         let c = crc72(all);
         for i in 0..72 {
             assert_ne!(crc72(all ^ (1 << i)), c);
@@ -126,8 +126,8 @@ mod tests {
         let dbi = [false; 16];
         let f = edc_bits(&dq, &dbi, false);
         let l = crc72(group(&dq, &dbi, 0));
-        for i in 0..8 {
-            assert_eq!(f[i], (l >> i) & 1 == 1);
+        for (i, fi) in f.iter().enumerate().take(8) {
+            assert_eq!(*fi, (l >> i) & 1 == 1);
         }
         let h = edc_bits(&dq, &dbi, true);
         for i in 0..8 {

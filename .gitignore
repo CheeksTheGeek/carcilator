@@ -94,3 +94,6 @@ crates/lpddr1-carc/Cargo.lock
 crates/lpddr4x-nvm-carc/Cargo.toml
 crates/lpddr4x-nvm-carc/Cargo.lock
 tools/lpddr4x-nvm/__pycache__/
+crates/spd-carc/Cargo.toml
+crates/spd-carc/Cargo.lock
+tools/spd/__pycache__/

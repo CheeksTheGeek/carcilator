@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "spd"
+description = "LPDDR5/5X SPD contents (JESD406-5D release 1.3): typed 1024-byte image, CRC, validity rules, part-description generator and a block-protected I2C SPD EEPROM device"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/spd/mutate.sh): flips one named rule check or offsets one of its thresholds when
+# SPD_MUTATE names it. Off by default; never enable it in a normal build.
+mutation = []
+
+[dev-dependencies]
+# the device model whose timing tables the generated timing bytes are cross-checked against (tests/lpddr5_xcheck.rs)
+lpddr5 = { path = "../lpddr5" }

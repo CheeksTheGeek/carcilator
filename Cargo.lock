@@ -172,6 +172,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "spd"
+version = "0.1.0"
+dependencies = [
+ "lpddr5",
+ "periph",
+]
+
+[[package]]
 name = "sphbm4"
 version = "0.1.0"
 

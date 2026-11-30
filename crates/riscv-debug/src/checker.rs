@@ -314,7 +314,8 @@ impl Checker {
             self.sticky = op_s;
         }
         // data of the previous request
-        if self.sticky == 0 && op_out == 0 {
+        // (sticky == 0 here already means op_s == 0, hence op_out == 0: op 1 maps to op_s 2, so no second test is needed)
+        if self.sticky == 0 {
             if let Some((1, _, _)) = self.prev_req
                 && let Some(d) = self.dm_read_since
                 && d != data_out
@@ -642,13 +643,11 @@ impl Checker {
         // reset sequences: ndmreset / hartreset rising marks the harts, the falling edge checks havereset and halt-on-reset
         let was_ndm = last.ndmreset;
         let was_hr = last.hartreset;
-        if (w.ndmreset && !was_ndm) || (w.hartreset && !was_hr) {
-            if w.ndmreset && !was_ndm {
-                self.resetting |= e.post.exists;
-            }
-            if w.hartreset && !was_hr {
-                set(&mut self.resetting, &sel, true);
-            }
+        if w.ndmreset && !was_ndm {
+            self.resetting |= e.post.exists;
+        }
+        if w.hartreset && !was_hr {
+            set(&mut self.resetting, &sel, true);
         }
         if ((!w.ndmreset && was_ndm) || (!w.hartreset && was_hr)) && !w.ndmreset && !w.hartreset {
             let m = self.resetting & e.post.exists;
@@ -852,9 +851,6 @@ impl Checker {
                         self.v(Rule::SbcsFields, t, format!("sbcs = {v:#010x}"));
                     }
                     self.sb_mask = Some(v & 0x1f);
-                }
-                if e.pre.sb_busy && !e.post.sbbusyerror {
-                    // a read of sbcs itself while busy is fine
                 }
             }
             addr::SBDATA0 => {

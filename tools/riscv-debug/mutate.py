@@ -9,13 +9,13 @@ Status: `killed` (a test failed), `timeout` (killed by the time limit: an endles
 `survived` (all tests pass). Output TSV: id, line, operator, status, first failing test, source line. Survivors are classified by hand in
 docs/ref/riscv-debug/mutation.md; the run is reproducible: `tools/riscv-debug/mutate.py <out.tsv> [--jobs N] [--cores 1-15,17-31]`.
 
-CARGO_TARGET_DIR is not used: every worker has a private copy of the crate and its own target directory under /mnt/bulk/carc-target/rvdbg-mut.
+CARGO_TARGET_DIR is not used: every worker has a private copy of the crate and its own target directory under /mnt/bulk/carc-target/rvdbg3-mut.
 """
 import os, re, shutil, subprocess, sys, concurrent.futures as cf, threading
 
 HERE = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + '/../..')
-WORK = os.environ.get('RVDBG_MUT_WORK', '/mnt/bulk/carc-scratch-models/rvdbg2/mut')
-TARGETS = os.environ.get('RVDBG_MUT_TARGETS', '/mnt/bulk/carc-target/rvdbg-mut')
+WORK = os.environ.get('RVDBG_MUT_WORK', '/mnt/bulk/carc-scratch-models/rvdbg3/mut')
+TARGETS = os.environ.get('RVDBG_MUT_TARGETS', '/mnt/bulk/carc-target/rvdbg3-mut')
 SRC = HERE + '/crates/riscv-debug'
 FILE = 'src/checker.rs'
 
@@ -132,7 +132,7 @@ def run_tests(d, w, cpu, timeout):
 def main():
     out = sys.argv[1]
     cores = parse_cores('1-15,17-31')
-    jobs = 12
+    jobs = 4
     for i, a in enumerate(sys.argv):
         if a == '--jobs':
             jobs = int(sys.argv[i + 1])

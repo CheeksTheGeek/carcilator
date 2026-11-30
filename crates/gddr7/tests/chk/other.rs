@@ -192,7 +192,7 @@ pub fn init(cov: &mut Cover) {
     pair(cov, Rule::tATH, -1, &tath);
     pair(cov, Rule::tINIT2, -1, &tinit2);
     pair(cov, Rule::tINIT3, -1, &tinit3);
-    pair(cov, Rule::init_wck, -100, &init_wck);
+    pair(cov, Rule::init_wck, -1, &init_wck);
     pair(cov, Rule::tCATX, -1, &tcatx);
     pair(cov, Rule::csp_phase, 1, &csp_phase);
     let n = csp_tail(1);

@@ -178,7 +178,7 @@ module tb;
       cs2 = hit(4, i, 5);
       e = m + 1 + P_TPHY_WRLAT;
       put_cmd(m, pre2(6) | (14'(1) << 5) | (14'(ba) << 6) | (14'(bg) << 8), (14'((col >> 3) & 255) << 1) | (14'(1) << 10) | (14'(1) << 11), cs2);
-      if (hit(1, i, 3)) e++;                                        // the write enable one data clock late (DFI6-WR-1)
+      if (hit(1, i, 3)) e += 2;                                    // the write enable one DFI clock late (DFI6-WR-1)
       cslv = hit(3, i, 4) ? 2 : 1;                               // another rank selected during the write enable (DFI6-WR-4)
       put_en(1, e, hit(8, i, 4) ? 7 : 8, 2'(cslv));              // the write enable one clock short (DFI6-WR-3)
       for (int k = 0; k < 8; k++) put_data(e + k, data[2 * k], data[2 * k + 1]);
@@ -187,7 +187,7 @@ module tb;
       m += P_WL + 8 + T_tWR + 12;
       // read back
       e = m + 1 + P_TRDDATA_EN;
-      if (hit(7, i, 6)) e++;                                        // the read enable one data clock late (DFI6-RD-1)
+      if (hit(7, i, 6)) e += 2;                                    // the read enable one DFI clock late (DFI6-RD-1)
       put_cmd(m, pre2(7) | (14'(1) << 5) | (14'(ba) << 6) | (14'(bg) << 8), 14'((col >> 2) & 511) | (14'(1) << 10), 0);
       put_en(0, e, hit(2, i, 6) ? 7 : 8, hit(10, i, 6) ? 2'd2 : 2'd1);   // 7 clocks: DFI6-RD-3; rank 1: DFI6-RD-6
       n_reads++;

@@ -2,7 +2,7 @@
 
 # DFI 5.x / 6.0: the generic `dfi` crate and how a device PHY attaches
 
-Scope: DDR5, LPDDR5, LPDDR6 (other agents build those device crates; no PHY is built here). DDR4 stays in `crates/ddr4-dfi` against DFI 4.0
+Scope: DDR5, LPDDR5, LPDDR6 (device crates `crates/ddr5`, `crates/lpddr5`, `crates/lpddr6`; their DFI PHYs are `crates/dfi-phy`, below). DDR4 stays in `crates/ddr4-dfi` against DFI 4.0
 (docs/ref/dfi/rules.md). The generic layer is `crates/dfi`, specified by DFI 6.0.1 (docs/ref/dfi/rules-dfi6.md, 55 rules, each with a negative run, and the DFI revisions each rule holds in: docs/ref/dfi/versions.md).
 
 ## What `crates/dfi` contains
@@ -52,9 +52,9 @@ DFI 5.x"). Nothing in `crates/ddr4-dfi` depends on `crates/dfi`.
 
 | PHY | memory (device crate) | CA mapping | ratios (command / data) | what is "defined here" |
 |---|---|---|---|---|
-| `ddr5::Ddr5Phy` | DDR5 1N, one rank (`crates/ddr5`) | T18, 14 bit SDR per command clock | 1:2 / 1:2 | `tphy_wrlat = WL - 16`, `trddata_en = RL - 1`, `tphy_rdlat` 6 |
-| `lpddr5::Lpddr5Phy` | LPDDR5 x16, BL16 (`crates/lpddr5`) | T15: `[6:0]` CA at the rising edge, `[13:7]` at the falling edge, one command = one command clock | 1:1 / 1:2, 1:1 / 1:4, 1:2 / 1:4 (WCK:CK 2:1, 4:1, 2:1) | `tphy_wrlat = WL * ckr - (Rd + 9)`, `trddata_en = RL * ckr`, `tphy_rdlat = 2 * Rd`, bank architecture BG at 4:1 and 16B at 2:1 (Tables 12 / 13) |
-| `lpddr6::Lpddr6Phy` | LPDDR6 DDR command mode, one sub-channel, BL24 (`crates/lpddr6`) | T16: `[3:0]` rising, `[7:4]` falling, one command = two command clocks with `dfi_cs` in both, reference clock = CMD2 (T54) | 1:1 / 1:2, 1:2 / 1:4 | the packet (below), `tphy_wrlat = 2 * WL - (Rd + 13)`, `trddata_en = 2 * RL`, `tphy_rdlat = 2 * Rd` |
+| `ddr5::Ddr5Phy` | DDR5 1N, one rank (`crates/ddr5`) | T18, 14 bit SDR per command clock | 1:2 / 1:2 | `tphy_wrlat = WL - 16`, `trddata_en = RL - 1`, `tphy_rdlat` 3 |
+| `lpddr5::Lpddr5Phy` | LPDDR5 x16, BL16 (`crates/lpddr5`) | T15: `[6:0]` CA at the rising edge, `[13:7]` at the falling edge, one command = one command clock | 1:1 / 1:2, 1:1 / 1:4, 1:2 / 1:4 (WCK:CK 2:1, 4:1, 2:1) | `tphy_wrlat = WL * ckr - (Rd + 9)`, `trddata_en = RL * ckr`, `tphy_rdlat = (Rc - 1) * ckr`, bank architecture BG at 4:1 and 16B at 2:1 (Tables 12 / 13) |
+| `lpddr6::Lpddr6Phy` | LPDDR6 DDR command mode, one sub-channel, BL24 (`crates/lpddr6`) | T16: `[3:0]` rising, `[7:4]` falling, one command = two command clocks with `dfi_cs` in both, reference clock = CMD2 (T54) | 1:1 / 1:2, 1:2 / 1:4 | the packet (below), `tphy_wrlat = 2 * WL - (Rd + 13)`, `trddata_en = 2 * RL`, `tphy_rdlat = (2 + 2 * RL) mod Rd` at 1:2 / 1:4 |
 
 All of them run the memory power-up and mode register programming themselves (PHY independent boot, s4.2), drive the WCK in the state of `dfi_wck_en` /
 `dfi_wck_toggle` of the data phase that covers the WCK cycle (6.0.1 encoding: docs/ref/dfi/versions.md, "WCK toggle encoding"), return read words in the rolling
@@ -85,5 +85,7 @@ toggle encoding at 2:1 (no DFI rule, the device reports), and a bogus fault id t
   the controller could see: the inputs sampled now and the outputs driven by the previous evaluation. Its link carries `tphy_rdlat` + one DFI clock (defined here: the registered
   output stage). In the Rust-level runs the response is in the same clock.
 * `x_phyupd_go` is a test pin (not DFI) that makes the PHY raise one `dfi_phyupd_req`.
+* More gaps: `dfi_wck_cs` is driven by the controllers but neither acted on by the PHYs nor checked; the controllers drive only STATIC_LOW (disabled) and FULL_TOGGLE, never the
+  HALF_TOGGLE / STATIC_HIGH steps of the F86 sequence; the LPDDR PHYs do not re-initialize their read word pointer on the four s4.8.4 events (their bursts keep it at 0).
 * Gaps: MRR over the DFI (the read data of a mode register read is not modelled: MRR is classified `Other`); multi-rank; the DFI error interface; LPDDR6 SDR command mode, the
   non-target write (CS low in the second clock), sub-channel 1 and the LPDDR6 CK synchronization rule (s4.3.5.2 "even cycle"); LPDDR5 write link ECC, BL32, MWR.

@@ -16,7 +16,7 @@
 //! Timing of this PHY (all "defined here"): `tctrl_delay` 0 (a command reaches the pins in its own CK cycle), `tphy_wrlat = WL * ckr - LEAD` data clocks
 //! from the CK cycle of the WR command to `dfi_wrdata_en` with `LEAD = Rd + 9` (the PHY holds the data until the pin time; the lead covers the burst of
 //! 8 data clocks and the clock of the last enable), `tphy_wrdata` 0, `trddata_en = RL * ckr` (the enable coincides with the first data clock at the pins),
-//! `tphy_rdlat = 2 * Rd` (read words are returned in order, up to `Rd` per DFI clock, as soon as the WCK cycle has completed at the pins), `dfirw_length` 8
+//! `tphy_rdlat = (Rc - 1) * ckr` (read words are returned in order, up to `Rd` per DFI clock, in the DFI clock of their enable, from the word pointer, which is 0 after every burst of 8 data clocks; the enable of a read that starts in command phase `p` begins in data phase `p * ckr` (the checker places a valid word at the tick of its word), so the latest valid word is `(Rc - 1) * ckr` data clocks after its enable: 0 at Rc 1, 2 at 1:2 / 1:4; found by the mutation run, which fails with one clock less), `dfirw_length` 8
 //! (BL16, no link ECC).
 
 use std::collections::{HashMap, VecDeque};
@@ -267,7 +267,7 @@ impl Lpddr5Phy {
         c.timing.tphy_wrlat = (self.wl * self.ckr - lead) as u32;
         c.timing.wck_wr_lead = lead as u32;
         c.timing.trddata_en = (self.rl * self.ckr) as u32;
-        c.timing.tphy_rdlat = 2 * self.rd as u32;
+        c.timing.tphy_rdlat = ((self.rc as u64 - 1) * self.ckr) as u32;
         c.timing.dfirw_length = 8;
         c.timing.tinit_start = 8;
         c.timing.tinit_complete = 8;

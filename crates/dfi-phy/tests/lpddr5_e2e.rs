@@ -19,6 +19,10 @@ enum Fault {
     WrCs,
     /// a write transfer without `dfi_wck_en` (DFI6-WCK-3)
     NoWck,
+    /// no `dfi_wck_en` in the first / the last data clock of a write transfer at the pins; the same for the first / last clock of a read (DFI6-WCK-3)
+    NoWckWrFirst,
+    NoWckWrLast,
+    NoWckRdFirst,
     /// `dfi_wck_en` while the controller update is acknowledged (DFI6-WCK-2)
     WckInUpdate,
     /// ctrlupd_req one clock too short (DFI6-UPD-3)
@@ -103,7 +107,7 @@ fn run(rc: usize, rd: usize, fault: Fault) -> Report {
     }
     let mut k = rc * (INIT_CYCLES as usize + 6);
     let wck_from = k * ckr;
-    let mut no_wck = None;
+    let mut no_wck: Vec<(usize, usize)> = Vec::new();
     let mut expect: Vec<[u16; 16]> = Vec::new();
     let mut seed = 0x1234_5678u32;
     let mut rnd = || {
@@ -133,7 +137,13 @@ fn run(rc: usize, rd: usize, fault: Fault) -> Report {
         mc.en(true, e, 8, cs);
         if fault == Fault::NoWck && i == 5 {
             // the WCK is needed where the data is at the pins: the PHY's lead after the enable
-            no_wck = Some((e + t.wck_wr_lead as usize, e + t.wck_wr_lead as usize + 8));
+            no_wck.push((e + t.wck_wr_lead as usize, e + t.wck_wr_lead as usize + 8));
+        }
+        if fault == Fault::NoWckWrFirst && i == 5 {
+            no_wck.push((e + t.wck_wr_lead as usize, e + t.wck_wr_lead as usize + 1));
+        }
+        if fault == Fault::NoWckWrLast && i == 5 {
+            no_wck.push((e + t.wck_wr_lead as usize + 7, e + t.wck_wr_lead as usize + 8));
         }
         for j in 0..8 {
             mc.at((e + j) / rd).wrdata[(e + j) % rd] = [data[2 * j], data[2 * j + 1]];
@@ -145,6 +155,9 @@ fn run(rc: usize, rd: usize, fault: Fault) -> Report {
         mc.cmd(rdk, Cmd::Rd { bank, c: col, ap: false, bl32: false, b4: false });
         let e = rdk * ckr + t.trddata_en as usize;
         mc.en(false, e, if fault == Fault::RdShort && i == 6 { 7 } else { 8 }, 1);
+        if fault == Fault::NoWckRdFirst && i == 5 {
+            no_wck.push((e + t.wck_rd_lead as usize, e + t.wck_rd_lead as usize + 1));
+        }
         expect.push(data);
         k = rdk + rl + 12;
         mc.cmd(k, Cmd::Pre { bank: Some(bank) });
@@ -157,7 +170,7 @@ fn run(rc: usize, rd: usize, fault: Fault) -> Report {
     // WCK: free running from before the first command to the end of the traffic (s4.6), disabled for the update handshakes
     let wck_to = k * ckr;
     mc.wck(wck_from, wck_to, toggle);
-    if let Some((a, b)) = no_wck {
+    for (a, b) in no_wck {
         mc.no_wck(a, b);
     }
     // tail: low power control, low power data, controller update, PHY update (DFI clocks)
@@ -271,6 +284,9 @@ fn lpddr5_one_step_dfi_faults_are_caught_by_exactly_their_rule() {
             (Fault::RdShort, vec!["DFI6-RD-3", "DFI6-RD-5"]),
             (Fault::WrCs, vec!["DFI6-WR-4"]),
             (Fault::NoWck, vec!["DFI6-WCK-3"]),
+            (Fault::NoWckWrFirst, vec!["DFI6-WCK-3"]),
+            (Fault::NoWckWrLast, vec!["DFI6-WCK-3"]),
+            (Fault::NoWckRdFirst, vec!["DFI6-WCK-3"]),
             (Fault::WckInUpdate, vec!["DFI6-WCK-2"]),
             (Fault::CtrlUpdShort, vec!["DFI6-UPD-3"]),
             (Fault::CmdInLp, vec!["DFI6-LPC-8"]),

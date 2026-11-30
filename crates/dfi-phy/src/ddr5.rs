@@ -6,7 +6,7 @@
 //! Timing of this PHY (all "defined here": the specification leaves them to the PHY): `tctrl_delay` 0 (a command phase reaches the pins in its own
 //! memory clock), `tphy_wrlat = WL - 16` data clocks from the clock of CMD2 (DFI 6.0.1 T54) to `dfi_wrdata_en`, `tphy_wrdata` 0 (the data words
 //! travel with the enable and the PHY holds them until the pin time `CMD1 + WL`), `trddata_en = RL - 1` (the enable then coincides with the
-//! first data clock at the pins), `tphy_rdlat` 6 (read words are returned in pairs, so the pointer of s4.8.4 stays at word 0), `dfirw_length` 8
+//! first data clock at the pins), `tphy_rdlat` 3 (read words are returned in pairs, so the pointer of s4.8.4 stays at word 0; 3 is the largest latency of the reads of the E2E traffic: with 2 the run fails, tools/dfi/mutate.sh), `dfirw_length` 8
 //! (BL16, no CRC).
 
 use std::collections::VecDeque;
@@ -121,7 +121,7 @@ impl Ddr5Phy {
         let mut c = LinkCfg::new(MemType::Ddr5 { rcd: false }, Ratio::R2, Ratio::R2);
         c.timing.tphy_wrlat = (self.wl - 16) as u32;
         c.timing.trddata_en = (self.rl - 1) as u32;
-        c.timing.tphy_rdlat = 6;
+        c.timing.tphy_rdlat = 3;
         c.timing.dfirw_length = 8;
         c.timing.tinit_start = 8;
         c.timing.tinit_complete = 8;

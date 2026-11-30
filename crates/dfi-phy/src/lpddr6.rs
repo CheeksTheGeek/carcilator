@@ -16,7 +16,7 @@
 //!   receive the same clock and CA and no data.
 //!
 //! Timing of this PHY (defined here): `tctrl_delay` 0, `tphy_wrlat = 2 * WL - LEAD` data clocks from the clock of CMD2 with `LEAD = Rd + 13` (the PHY holds the
-//! data until the pin time), `trddata_en = 2 * RL`, `tphy_rdlat = 2 * Rd`, `dfirw_length` 12.
+//! data until the pin time), `trddata_en = 2 * RL`, `tphy_rdlat = (2 + 2 * RL) mod Rd` at Rc 2 and 0 at Rc 1 (a word comes back in the DFI clock of its enable, from the word pointer, which bursts of 12 data clocks keep at 0; see lpddr5.rs), `dfirw_length` 12.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -230,7 +230,8 @@ impl Lpddr6Phy {
         c.timing.tphy_wrlat = (2 * self.wl - lead) as u32;
         c.timing.wck_wr_lead = lead as u32;
         c.timing.trddata_en = (2 * self.rl) as u32;
-        c.timing.tphy_rdlat = 2 * self.rd as u32;
+        // the enable of a read starts in data phase (2 * (k + 1) + 2 * RL) mod Rd with k even (command clock of CMD1); the word pointer is 0 after every burst
+        c.timing.tphy_rdlat = if self.rc == 2 { ((2 + 2 * self.rl) % self.rd as u64) as u32 } else { 0 };
         c.timing.dfirw_length = 12;
         c.timing.tinit_start = 8;
         c.timing.tinit_complete = 8;

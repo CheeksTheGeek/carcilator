@@ -312,6 +312,11 @@ impl Device {
                         let mut u = ((dq.unk >> (8 * b)) & 0xFF) as u8;
                         let mut dv = (dbi.val >> b) & 1 == 1;
                         let mut du = (dbi.unk >> b) & 1 == 1;
+                        if !self.ch[c].mr.wdbi() {
+                            // write DBI disabled: DBI_n is not sampled, its level counts as HIGH in the CRC (JESD250D §7.14)
+                            dv = true;
+                            du = false;
+                        }
                         if hit {
                             u = 0xFF;
                             du = true;

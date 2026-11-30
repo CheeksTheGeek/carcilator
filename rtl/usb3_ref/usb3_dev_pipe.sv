@@ -532,10 +532,17 @@ module usb3_dev_pipe #(
       is_os = (ut == U_SKP || ut == U_SYNC || ut == U_SDS || ut == U_TS1 || ut == U_TS2 || ut == U_TSEQ);
     end
   endfunction
+  // SuperSpeedPlus link layer: Gen 2 and Gen 1x2 (USB 3.2 7.1.1: the Gen 1x2 operation is based on SuperSpeedPlus USB): 4-bit header sequence numbers (7.2.2.1), Type 1 / Type 2
+  // credits LCRD1_x / LCRD2_x (7.2.4.1.8), one good link command word is enough (7.3.5), reserved Port Capability fields (Table 8-7), the transfer type field (8.2)
+  function automatic splus(input integer dummy);
+    begin
+      splus = g2 || x2_on;
+    end
+  endfunction
   // credit class of a header packet (Gen 2: Type 2 = control / bulk data packets, Type 1 = everything else)
   function automatic pkt_cls(input [31:0] d0, input [31:0] d1);
     begin
-      pkt_cls = g2 && d0[4:0] == 5'b01000 && d1[14:12] != 3'b101 && d1[14:12] != 3'b111;
+      pkt_cls = splus(0) && d0[4:0] == 5'b01000 && d1[14:12] != 3'b101 && d1[14:12] != 3'b111;
     end
   endfunction
   // a received header packet in rxh: CRC-16 and CRC-5 good
@@ -552,7 +559,7 @@ module usb3_dev_pipe #(
   // all credit classes in use are fully returned / all buffers free (power management preconditions)
   function automatic cred_full(input integer dummy);
     begin
-      cred_full = (local_free == ncred && remote_credit == ncred && got_cred) && (!g2 || (local_free1 == ncred && remote_credit1 == ncred && got_cred1));
+      cred_full = (local_free == ncred && remote_credit == ncred && got_cred) && (!splus(0) || (local_free1 == ncred && remote_credit1 == ncred && got_cred1));
     end
   endfunction
 
@@ -1010,7 +1017,7 @@ module usb3_dev_pipe #(
       out_dw0 = {dev_addr, 20'h0, 5'b01000};
       out_dw1 = 32'h0;
       out_dw1[4:0] = seq; out_dw1[6] = eob; out_dw1[7] = dir_in; out_dw1[11:8] = ep; out_dw1[31:16] = len;
-      if (g2 && ep == 3) out_dw1[14:12] = 3'b101;
+      if (splus(0) && ep == 3) out_dw1[14:12] = 3'b101;
       out_dw2 = 32'h0;
       out_has_dpp = 1;
       tx_dpp_len = len;
@@ -1418,13 +1425,13 @@ module usb3_dev_pipe #(
       push_lc(LC_GOOD0 | {7'h00, lg});
       for (k = 0; k < local_free; k = k + 1) push_lc(LC_LCRD0 | k);
       tx_cred_idx = (local_free >= ncred) ? 0 : local_free;
-      if (g2) begin
+      if (splus(0)) begin
         for (k = 0; k < local_free1; k = k + 1) push_lc(LC_LCRD0 | lc_c1(0) | k);
         tx_cred_idx1 = (local_free1 >= ncred) ? 0 : local_free1;
       end
       if (!ever_u0) begin
         // Port Capability: Gen 1x1: speed bit 0 and four header buffers; otherwise both reserved (zero) (Table 8-7); upstream-capable only. Fault 22: the Gen 1 form at Gen 2.
-        if (g2 && fault != 6'd22) queue_lmp(4'd4, 23'h0, 32'h0002_0000);
+        if (splus(0) && fault != 6'd22) queue_lmp(4'd4, 23'h0, 32'h0002_0000);
         else queue_lmp(4'd4, 23'h1, 32'h0002_0004);
       end
       ever_u0 = 1;
@@ -1442,7 +1449,7 @@ module usb3_dev_pipe #(
       crc16_ok = ({rxh[13], rxh[12]} == rev16(~c));
       w = {rxh[15], rxh[14]};
       crc5_ok = (w[15:11] == crc5_field(w[10:0]));
-      seq = g2 ? w[3:0] : {1'b0, w[2:0]};
+      seq = splus(0) ? w[3:0] : {1'b0, w[2:0]};
       cls = pkt_cls({rxh[3], rxh[2], rxh[1], rxh[0]}, {rxh[7], rxh[6], rxh[5], rxh[4]});
       rx_act_t = cyc;
       traffic_t = cyc;
@@ -1524,7 +1531,7 @@ module usb3_dev_pipe #(
     begin
       w = {rxl[1], rxl[0]};
       w1 = {rxl[3], rxl[2]};
-      if (g2) begin
+      if (splus(0)) begin
         // SuperSpeedPlus: one good word is enough (7.3.5)
         if (!(w[15:11] == crc5_field(w[10:0]) && w[6:4] == 3'b000)) w = w1;
         valid = (w[15:11] == crc5_field(w[10:0]) && w[6:4] == 3'b000);
@@ -1535,7 +1542,7 @@ module usb3_dev_pipe #(
         rx_act_t = cyc;
         if (dbg) $display("DBG cyc=%0d lc %03x pm_state=%0d", cyc, info, pm_state);
         if (cls == 0 && ty == 0) begin
-          n = g2 ? info[3:0] : {1'b0, info[2:0]};
+          n = splus(0) ? info[3:0] : {1'b0, info[2:0]};
           if (!got_adv) begin
             got_adv = 1;
             if (out_valid) begin
@@ -1550,7 +1557,7 @@ module usb3_dev_pipe #(
             out_valid = 0;
           end else want_rec = 1;
         end else if (cls == 0 && ty == 1) begin
-          rcls = g2 && ((g2 && x2_on) ? info[3] : info[2]);
+          rcls = splus(0) && ((g2 && x2_on) ? info[3] : info[2]);
           if (!got_adv) want_rec = 1;
           else if (((g2 && x2_on) ? info[2:0] : {1'b0, info[1:0]}) != (rcls ? rx_cred_idx1 : rx_cred_idx)) want_rec = 1;
           else if (rcls) begin
@@ -2325,7 +2332,7 @@ module usb3_dev_pipe #(
             if (cyc - hold_t >= 30000 && lf_idle_len >= 30000) begin
               if (cap_g2) begin o_rate = 4'd1; rate_wait = 1; ng = 4; end
               else begin
-                skp_int = 354; smask = 7;
+                skp_int = 354; smask = cap_x2 ? 15 : 7;
                 x2_on = cap_x2;
                 x2_rx_reset();
                 go_state(S_POLL_EQ);

@@ -315,7 +315,7 @@ impl Device {
             self.u0_seen = self.mac.stats.u0_entries;
             if self.u0_seen == 1 || self.cap_due {
                 self.cap_due = false;
-                self.mac.send(Pkt::Lmp(Lmp::port_cap_gen(2, 0, self.mac.cfg.gen2)), None);
+                self.mac.send(Pkt::Lmp(Lmp::port_cap_gen(2, 0, self.mac.splus())), None);
             }
         }
         while let Some(p) = self.mac.poll_rx() {
@@ -700,7 +700,7 @@ impl Device {
         let n = self.iso_n;
         self.iso_n += 1;
         let two = t.nump >= 2;
-        let tt = if self.mac.cfg.gen2 { TT_ISO } else { 0 };
+        let tt = if self.mac.splus() { TT_ISO } else { 0 };
         for p in 0..if two { 2u8 } else { 1 } {
             let data = if two { iso_data(n, p) } else { iso_data(n, 0) };
             let last = !two || p == 1;
@@ -1188,7 +1188,7 @@ impl Host {
             self.u0_seen = self.mac.stats.u0_entries;
             if self.u0_seen == 1 || self.cap_due {
                 self.cap_due = false;
-                self.mac.send(Pkt::Lmp(Lmp::port_cap_gen(1, 0, self.mac.cfg.gen2)), None);
+                self.mac.send(Pkt::Lmp(Lmp::port_cap_gen(1, 0, self.mac.splus())), None);
                 self.itp_next = now + self.mac.cfg.ns(10_000);
             }
         }
@@ -1218,7 +1218,7 @@ impl Host {
             Pkt::Lmp(l) => {
                 if l.sub == LMP_PORT_CAP && !self.peer_cap {
                     self.peer_cap = true;
-                    self.mac.send(Pkt::Lmp(Lmp::port_cfg_gen(self.mac.cfg.gen2)), None);
+                    self.mac.send(Pkt::Lmp(Lmp::port_cfg_gen(self.mac.splus())), None);
                 }
             }
             Pkt::Tp(t) => self.on_tp(t),
@@ -1330,7 +1330,7 @@ impl Host {
             },
             Some(Cur::Iso { ph, .. }) if t.sub == SUB_PINGRESP && t.ep == EP_ISO && *ph == IsoPh::Ping => {
                 *ph = IsoPh::Data;
-                let tt = if self.mac.cfg.gen2 { TT_ISO } else { 0 };
+                let tt = if self.mac.splus() { TT_ISO } else { 0 };
                 self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_ISO, dir_in: true, seq: 0, nump: 2, tt, ..Default::default() }), None);
             }
             Some(Cur::In { waiting_erdy, requested, ux_nrdy, reset_nrdy, seq, .. }) => match t.sub {
@@ -1587,7 +1587,7 @@ impl Host {
                 if *ph == IsoPh::Itp && self.stats.itps != *itps && self.mac.tx_backlog() == 0 {
                     if self.fault_skip_ping {
                         *ph = IsoPh::Data;
-                        let tt = if self.mac.cfg.gen2 { TT_ISO } else { 0 };
+                        let tt = if self.mac.splus() { TT_ISO } else { 0 };
                         self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_ISO, dir_in: true, seq: 0, nump: 2, tt, ..Default::default() }), None);
                     } else {
                         *ph = IsoPh::Ping;
@@ -1600,7 +1600,7 @@ impl Host {
                 // after the ITP that opens the bus interval the host sends the service interval's data packets (no PING, no handshake, 8.12.6.1)
                 if self.stats.itps != *itps && self.mac.tx_backlog() == 0 {
                     *itps = self.stats.itps;
-                    let tt = if self.mac.cfg.gen2 { TT_ISO } else { 0 };
+                    let tt = if self.mac.splus() { TT_ISO } else { 0 };
                     for p in 0..2u8 {
                         let data = iso_out_data(*n, p);
                         let seq = if self.fault_iso_out == 1 && p == 1 { 2 } else { p };

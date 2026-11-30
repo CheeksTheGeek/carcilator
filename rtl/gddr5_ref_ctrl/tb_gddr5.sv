@@ -22,6 +22,10 @@ module tb;
   parameter longint MAXTIME = 400000000;
 
   int neg;
+  int trace = 0;
+  logic strap_lvl = 1, mf_pin = 0;
+  int mrabi = 1, mrdbi = 0;
+  int sc_id = 0;
   int n_dbi_inv = 0, n_abi_inv = 0;
   int ntxn;
   int dbim = 0, abim = 1, bgm = 0;
@@ -32,11 +36,26 @@ module tb;
     if ($value$plusargs("DBI=%d", v)) dbim = v;
     if ($value$plusargs("ABI=%d", v)) abim = v;
     if ($value$plusargs("BG=%d", v)) bgm = v;
+    if ($value$plusargs("TRACE=%d", v)) trace = v;
+    // control runs: the strap / MF pin / mode register the device sees differs from what the testbench drives and checks (the run must NOT pass cleanly)
+    strap_lvl = (P_X16 == 0);
+    mf_pin = P_MF[0];
+    mrabi = abim; mrdbi = dbim;
+    if ($value$plusargs("STRAP=%d", v)) strap_lvl = v[0];
+    if ($value$plusargs("MFPIN=%d", v)) mf_pin = v[0];
+    if ($value$plusargs("MRABI=%d", v)) mrabi = v;
+    if ($value$plusargs("MRDBI=%d", v)) mrdbi = v;
   endfunction
   initial parse_args();
+  function automatic int dv(input int n);
+    return (neg == n) ? 1 : 0;
+  endfunction
+  function automatic int mx(input int a, input int b);
+    return a > b ? a : b;
+  endfunction
   localparam int TCK = P_TCK_PS;
   localparam int UI = TCK / 4;
-  localparam int RING = 1024;
+  localparam int RING = 2048;
   localparam [31:0] LM = (P_X16 == 0) ? 32'hFFFFFFFF : ((P_MF == 0) ? 32'h00FF00FF : 32'hFF00FF00);
   localparam [3:0] EM = (P_X16 == 0) ? 4'b1111 : ((P_MF == 0) ? 4'b0101 : 4'b1010);
   localparam int PDL0 = (P_X16 != 0 && P_MF != 0) ? 1 : 0;   // the phase detector lane of WCK01 (EDC0 / EDC1), WCK23 is PDL0 + 2
@@ -70,19 +89,20 @@ module tb;
   // the x32 / x16 strap: the EDC1 (MF = 0) / EDC2 (MF = 1) pin is high for x32, low for x16, while RESET_n rises
   generate
     for (genvar ge = 0; ge < 4; ge = ge + 1) begin : g_edc
-      if (ge == (P_MF == 0 ? 1 : 2)) assign edc[ge] = strap_en ? ((P_X16 == 0) ? 1'b1 : 1'b0) : 1'bz;
+      if (ge == (P_MF == 0 ? 1 : 2)) assign edc[ge] = strap_en ? strap_lvl : 1'bz;
       else assign edc[ge] = 1'bz;
     end
   endgenerate
 
   gddr5_comp #(.FAST_INIT_PS(FAST_INIT)) dut (
     .CK_t(ck_t), .CK_c(ck_c), .WCK01_t(wck_t), .WCK01_c(wck_c), .WCK23_t(wck_t), .WCK23_c(wck_c), .CKE_n(cke_n), .CS_n(cs_n), .RAS_n(ras_n),
-    .CAS_n(cas_n), .WE_n(we_n), .A(ad), .ABI_n(abi_n), .RESET_n(reset_n), .MF(P_MF[0]), .DQ(dq), .DBI_n(dbi), .EDC(edc));
+    .CAS_n(cas_n), .WE_n(we_n), .A(ad), .ABI_n(abi_n), .RESET_n(reset_n), .MF(mf_pin), .DQ(dq), .DBI_n(dbi), .EDC(edc));
 
   // CK rises at 2 UI mod 4 UI (the testbench starts a cycle UI before the rise)
+  logic ck_run = 1;
   initial forever begin
     #(2 * UI);
-    ck = ~ck;
+    if (ck_run) ck = ~ck;
   end
   // WCK: crossings every UI; the rising edges coincide with the CK rising edges (the ideal alignment); wadj (ps) lengthens or shortens the next half period
   longint wck_t0 = 0;
@@ -122,6 +142,7 @@ module tb;
       rd_d[nowu % RING] = dq;
       rd_b[nowu % RING] = dbi;
       rd_e[nowu % RING] = edc;
+      if (trace && $time > 11636000 && $time < 11652000) $display("T %0t slot %0d dq %h oe %b dqv %h wr_v %b ras %b cas %b we %b cs %b ad %b abi %b", $time, nowu, dq, oe, dqv, wr_v[nowu % RING], ras_n, cas_n, we_n, cs_n, ad, abi_n);
       wr_v[(nowu + RING - 16) % RING] = 0;
       oe <= wr_v[(nowu + 1) % RING];
       dqv <= wr_d[(nowu + 1) % RING];
@@ -229,7 +250,7 @@ module tb;
   endfunction
   task automatic mrs1(input int mr, input int op);
     cyc(0, 0, 0, 0, mkf(mr, op[8], op[9], op[10], op[11], 0), {1'b0, op[7:0]});
-    if (mr == 1) abi_en = (op[10] == 0) && (abim != 0);
+    if (mr == 1) abi_en = (op[10] == 0 || mrabi != abim) && (abim != 0);
   endtask
   task automatic mrs(input int mr, input int op);
     mrs1(mr, op);
@@ -299,7 +320,10 @@ module tb;
         c = lane_crc(w, b, l);
         for (int k = 0; k < 8; k++) begin
           n_edc_chk++;
-          if (rd_e[(e0 + k) % RING][l] !== c[k]) n_edc_bad++;
+          if (rd_e[(e0 + k) % RING][l] !== c[k]) begin
+            n_edc_bad++;
+            if (n_edc_bad < 6) $display("GDDR5: edc mismatch sc %0d slot %0d lane %0d bit %0d got %b exp %b", sc_id, e0, l, k, rd_e[(e0 + k) % RING][l], c[k]);
+          end
         end
       end
     end
@@ -316,7 +340,10 @@ module tb;
     end
     got = decode(w, b, dbi_on_w());
     for (int k = 0; k < 8; k++) begin
-      if ((got[32 * k +: 32] & LM) !== (exp[32 * k +: 32] & LM)) n_mism++;
+      if ((got[32 * k +: 32] & LM) !== (exp[32 * k +: 32] & LM)) begin
+        n_mism++;
+        if (n_mism < 6) $display("GDDR5: read mismatch sc %0d slot %0d beat %0d got %h exp %h wire %h", sc_id, slot, k, got[32 * k +: 32], exp[32 * k +: 32], w[32 * k +: 32]);
+      end
     end
     check_edc(slot + (P_CL + P_CRCRL) * 4, w, b);
   endtask
@@ -325,24 +352,32 @@ module tb;
   int last_ref = 0;
   int act_c [0:15];
   initial for (int i = 0; i < 16; i++) act_c[i] = -100000;
+  int ti = 0;
+  int last_bank = 0;
   task automatic txn();
-    int bank, row, col, idx, c_act, c_cmd, t;
+    int bank, row, col, idx, c_act, c_cmd, t, d4;
     logic is_wr, use_ap;
     logic [255:0] da, ww;
     logic [31:0] wb;
     longint slot;
+    ti++;
     rng = nxt(rng);
     bank = rng[3:0] % P_BANKS;
     row = rng[4];
     col = rng[6:5];
+    if (neg == 4) bank = last_bank;
+    last_bank = bank;
     idx = bank * 16 + row * 8 + col;
     is_wr = rng[9] || !sb_v[idx];
-    use_ap = rng[12];
-    if (cycn - last_ref >= P_TREFI - 200) begin
+    if (neg == 1 || neg == 3 || neg == 6) is_wr = sb_v[idx] ? 0 : 1;
+    if (neg == 2 || neg == 5) is_wr = 1;
+    use_ap = (neg == 0 || neg > 8) ? rng[12] : 0;
+    d4 = mx(3, P_TRC - P_TRAS - P_TRP + 2);
+    if (cycn - last_ref >= P_TREFI - 200 || (neg == 7 && (ti % 10) == 0)) begin
       refab();
       last_ref = cycn;
       n_ref++;
-      nop(P_TRFC + 1);
+      nop(neg == 7 ? P_TRFC - 2 : P_TRFC + 1);
     end
     c_act = cycn;
     act(bank, row);
@@ -350,7 +385,7 @@ module tb;
     if (is_wr) begin
       da = rnd256();
       encode(da, dbi_on_w(), ww, wb);
-      wait_to(c_act + P_TRCDWR);
+      if (neg == 5) wait_to(c_act + 30); else wait_to(c_act + P_TRCDWR - dv(2));
       c_cmd = cycn;
       slot = next_rise_ui();
       wrc(bank, col, use_ap, 0);
@@ -360,28 +395,33 @@ module tb;
       if (use_ap) n_ap++;
       wait_to(c_cmd + P_WL + P_CRCWL + 3);
       check_edc(slot + (P_WL + P_CRCWL) * 4, ww, wb);
-      t = c_cmd + P_WL + 2 + (P_WR > P_TWR ? P_WR : P_TWR);
-      if (c_act + P_TRAS > t) t = c_act + P_TRAS;
+      t = c_cmd + P_WL + 2 + (P_WR > P_TWR ? P_WR : P_TWR) - dv(5);
+      if (neg != 5 && c_act + P_TRAS > t) t = c_act + P_TRAS;
       wait_to(t);
     end else begin
-      wait_to(c_act + P_TRCDRD);
+      if (neg == 6) wait_to(c_act + P_TRAS + 2); else wait_to(c_act + P_TRCDRD - dv(1));
       c_cmd = cycn;
       slot = next_rise_ui();
       rdc(bank, col, use_ap);
       n_rd++;
       if (use_ap) n_ap++;
-      wait_to(c_cmd + P_CL + P_CRCRL + 4);
-      chk_rd(slot, sb[idx]);
-      t = c_cmd + P_RTP();
-      if (c_act + P_TRAS > t) t = c_act + P_TRAS;
+      if (neg == 6) begin
+        t = c_cmd + P_RTP() - 1;
+      end else begin
+        wait_to(c_cmd + P_CL + P_CRCRL + 4);
+        chk_rd(slot, sb[idx]);
+        t = c_cmd + P_RTP();
+        if (c_act + P_TRAS - dv(3) > t) t = c_act + P_TRAS - dv(3);
+      end
       wait_to(t);
     end
     if (use_ap) begin
       wait_to(t + P_TRP + 2);
       nop(2);
     end else begin
+      if (neg == 4) wait_to(t + d4);
       pre(bank);
-      nop(P_TRP + 2);
+      if (neg == 4) nop(P_TRP - 2); else nop(P_TRP + 2);
     end
   endtask
   function automatic int P_RTP();
@@ -423,7 +463,7 @@ module tb;
   endtask
 
   task automatic program_basic();
-    mrs(1, ((abim != 0) ? 0 : 'h400) | ((dbim != 0) ? 0 : 'h300));
+    mrs(1, ((mrabi != 0) ? 0 : 'h400) | ((mrdbi != 0) ? 0 : 'h300));
     mrs(8, P_MR8);
     mrs(0, P_MR0);
     mrs(3, bgm != 0 ? 'h800 : 0);
@@ -477,12 +517,506 @@ module tb;
     program_basic();
     wck_on = 1;
     nop(8);
-    train_wck();
+    if (neg != 8) train_wck();
     for (int i = 0; i < 2; i++) begin
       refab();
       last_ref = cycn;
       nop(P_TRFC + 1);
     end
+  endtask
+
+  // --------------------------------------------------------------------------------------------------------- directed scenarios
+  int rd_c [0:15];
+  int wr_c [0:15];
+  int orow [0:15];
+  int last_pre_c = -100000;
+  int last_wr_c = -100000;
+  int last_wr_bank = 0;
+  initial for (int i = 0; i < 16; i++) begin rd_c[i] = -100000; wr_c[i] = -100000; orow[i] = 0; end
+
+  // deferred checks (bursts are back to back in the scenarios): kind 1 read data + EDC, 2 write EDC
+  localparam int NPK = 256;
+  int pk_n = 0;
+  int pk_kind [0:NPK-1];
+  longint pk_slot [0:NPK-1];
+  logic [255:0] pk_w [0:NPK-1];
+  logic [31:0] pk_b [0:NPK-1];
+  task automatic pk_add(input int kind, input longint slot, input [255:0] w, input [31:0] b);
+    if (pk_n >= NPK) begin
+      n_sched_err++;
+      $display("GDDR5: FAIL tb: too many deferred checks");
+    end else begin
+      pk_kind[pk_n] = kind; pk_slot[pk_n] = slot; pk_w[pk_n] = w; pk_b[pk_n] = b;
+      pk_n++;
+    end
+  endtask
+  task automatic flush_pk();
+    if (pk_n > 0) nop(P_CL + P_CRCRL + 6);
+    for (int i = 0; i < pk_n; i++) begin
+      if (pk_kind[i] == 1) chk_rd(pk_slot[i], pk_w[i]);
+      else check_edc(pk_slot[i] + (P_WL + P_CRCWL) * 4, pk_w[i], pk_b[i]);
+    end
+    pk_n = 0;
+  endtask
+
+  // wait for the cycle `target` (a scenario schedule that is already past is a testbench error: the limit would not be exercised)
+  task automatic at(input int target);
+    if (cycn > target) begin
+      n_sched_err++;
+      $display("GDDR5: FAIL tb schedule: scenario %0d wants cycle %0d, now %0d", sc_id, target, cycn);
+    end else wait_to(target);
+  endtask
+  task automatic s_act(input int bank, input int row);
+    act_c[bank] = cycn; rd_c[bank] = -100000; wr_c[bank] = -100000; orow[bank] = row;
+    act(bank, row);
+  endtask
+  task automatic s_pre(input int bank);
+    last_pre_c = cycn;
+    pre(bank);
+  endtask
+  // earliest legal PRECHARGE (tRAS, tRTP, WL + 2 + tWR, tPPD - ppd_dev), not before now
+  task automatic s_close(input int bank, input int ppd_dev);
+    int t;
+    t = mx(act_c[bank] + P_TRAS, rd_c[bank] + P_RTP());
+    t = mx(t, wr_c[bank] + P_WL + 2 + mx(P_WR, P_TWR));
+    t = mx(t, last_pre_c + P_TPPD - ppd_dev);
+    t = mx(t, cycn);
+    at(t);
+    s_pre(bank);
+  endtask
+  // WRITE of a fresh burst to (bank, col) of the open row; kind 0 plain, 1 WSM (two mask cycles m[0..3] = first / second half of cycle 0, 1), 2 WDM (m[0], m[1])
+  task automatic s_wr(input int bank, input int col, input bit ap, input int kind, input [7:0] m0f, input [7:0] m0s, input [7:0] m1f, input [7:0] m1s);
+    int idx, c;
+    logic [255:0] da, ww, ea;
+    logic [31:0] wb;
+    bit [7:0] mf [0:1][0:1];
+    bit inh [0:7][0:3];
+    longint slot;
+    idx = bank * 16 + (orow[bank] % 2) * 8 + col;
+    if (kind != 0 && !sb_v[idx]) begin
+      n_sched_err++;
+      $display("GDDR5: FAIL tb: masked write to a location never written (scenario %0d)", sc_id);
+    end
+    da = rnd256();
+    encode(da, dbi_on_w(), ww, wb);
+    slot = next_rise_ui();
+    c = cycn;
+    sched_write(slot + P_WL * 4, ww, wb);
+    wrc(bank, col, ap, kind);
+    if (kind == 1) begin
+      cyc(0, 1, 1, 1, {1'b0, m0f}, {1'b0, m0s});
+      cyc(0, 1, 1, 1, {1'b0, m1f}, {1'b0, m1s});
+    end
+    if (kind == 2) cyc(0, 1, 1, 1, {1'b0, m0f}, {1'b0, m0s});
+    // expected burst after the mask
+    ea = da;
+    for (int u = 0; u < 8; u++) for (int l = 0; l < 4; l++) inh[u][l] = 0;
+    if (kind == 2) begin
+      for (int pin = 0; pin < 8; pin++) begin
+        if (m0f[pin]) for (int l = 0; l < 2; l++) inh[pin % 4][2 * (pin / 4) + l] = 1;
+        if (m0s[pin]) for (int l = 0; l < 2; l++) inh[pin % 4 + 4][2 * (pin / 4) + l] = 1;
+      end
+    end
+    if (kind == 1) begin
+      for (int pin = 0; pin < 8; pin++) begin
+        if (m0f[pin]) inh[pin % 4][2 * (pin / 4)] = 1;
+        if (m0s[pin]) inh[pin % 4 + 4][2 * (pin / 4)] = 1;
+        if (m1f[pin]) inh[pin % 4][2 * (pin / 4) + 1] = 1;
+        if (m1s[pin]) inh[pin % 4 + 4][2 * (pin / 4) + 1] = 1;
+      end
+    end
+    for (int u = 0; u < 8; u++)
+      for (int l = 0; l < 4; l++)
+        if (inh[u][l]) ea[32 * u + 8 * l +: 8] = sb[idx][32 * u + 8 * l +: 8];
+    wr_c[bank] = c;
+    last_wr_c = c;
+    last_wr_bank = bank;
+    if (ap) n_ap++;
+    sb[idx] = ea; sb_v[idx] = 1;
+    n_wr++;
+    if (kind != 0) n_misc++;
+    pk_add(2, slot, ww, wb);
+  endtask
+  task automatic s_rd(input int bank, input int col, input bit ap);
+    int idx;
+    longint slot;
+    idx = bank * 16 + (orow[bank] % 2) * 8 + col;
+    if (!sb_v[idx]) begin
+      n_sched_err++;
+      $display("GDDR5: FAIL tb: read of a location never written (scenario %0d)", sc_id);
+    end
+    slot = next_rise_ui();
+    rd_c[bank] = cycn;
+    rdc(bank, col, ap);
+    if (ap) n_ap++;
+    n_rd++;
+    pk_add(1, slot, sb[idx], 32'h0);
+  endtask
+  // idle gap after a scenario: everything precharged and settled, deferred checks run, REFRESH when due
+  task automatic quiet();
+    $display("GDDR5: scenario %0d at cycle %0d time %0t (mism %0d edc-bad %0d)", sc_id, cycn, $time, n_mism, n_edc_bad);
+    nop(P_TRP + P_CL + P_CRCRL + 12);
+    flush_pk();
+    if (cycn - last_ref >= P_TREFI - 800) begin
+      refab();
+      last_ref = cycn;
+      n_ref++;
+      nop(P_TRFC + 1);
+    end
+    nop(8);
+  endtask
+  function automatic int ccd_n(input int a, input int b);
+    if (bgm != 0 && (P_BANKS > 8 ? a >> 2 : a >> 1) == (P_BANKS > 8 ? b >> 2 : b >> 1)) return mx(P_TCCDL4, 0);
+    return P_TCCDS;
+  endfunction
+  function automatic int rrd_n(input int a, input int b);
+    if (bgm != 0 && (P_BANKS > 8 ? a >> 2 : a >> 1) == (P_BANKS > 8 ? b >> 2 : b >> 1)) return P_TRRDL;
+    return P_TRRDS;
+  endfunction
+  function automatic int wtr_n(input int a, input int b);
+    if (bgm != 0 && (P_BANKS > 8 ? a >> 2 : a >> 1) == (P_BANKS > 8 ? b >> 2 : b >> 1)) return P_TWTRL;
+    return P_TWTRS;
+  endfunction
+
+  // five ACTIVATE to banks of alternating groups at tRRD, the fifth exactly tFAW after the first; writes at tCCDS, reads after tWTRS; neg 9 tRRDS, 10 tFAW,
+  // 11 tCCDS, 14 tWTRS
+  int sc_b [0:4] = '{0, 4, 1, 5, 2};
+  task automatic sc_acts();
+    int t, b, prev;
+    sc_id = 1;
+    quiet();
+    s_act(sc_b[0], 0);
+    for (int i = 1; i < 4; i++) begin
+      at(act_c[sc_b[i-1]] + P_TRRDS - (i == 1 ? dv(9) : 0));
+      s_act(sc_b[i], 0);
+    end
+    at(act_c[sc_b[0]] + P_TFAW - dv(10));
+    s_act(sc_b[4], 0);
+    // all five banks are open: writes back to back at tCCDS, then reads at tWTRS after the last write data
+    prev = -1;
+    for (int i = 0; i < 5; i++) begin
+      b = sc_b[i];
+      if (prev < 0) t = act_c[sc_b[4]] + P_TRCDWR; else t = wr_c[prev] + P_TCCDS - (i == 2 ? dv(11) : 0);
+      t = mx(t, cycn);
+      if (i == 2 && neg == 11) t = wr_c[prev] + P_TCCDS - 1;
+      at(t);
+      s_wr(b, 1, 0, 0, 0, 0, 0, 0);
+      prev = b;
+    end
+    prev = -1;
+    for (int i = 0; i < 5; i++) begin
+      b = sc_b[i];
+      if (prev < 0) t = last_wr_c + P_WL + 2 + (bgm != 0 ? wtr_n(last_wr_bank, b) : P_TWTRS) - dv(14); else t = rd_c[prev] + P_TCCDS;
+      at(t);
+      s_rd(b, 1, 0);
+      prev = b;
+    end
+    for (int i = 0; i < 5; i++) s_close(sc_b[i], 0);
+    flush_pk();
+  endtask
+
+  // same bank group (bank groups on): ACT at tRRDL, WRITE / WRITE and READ / READ at tCCDL, READ after WRITE at tWTRL; neg 12 tRRDL, 13 tCCDL, 15 tWTRL
+  task automatic sc_group();
+    int t;
+    sc_id = 2;
+    quiet();
+    s_act(0, 0);
+    at(act_c[0] + rrd_n(0, 1) - dv(12));
+    s_act(1, 0);
+    at(act_c[1] + P_TRCDWR);
+    s_wr(0, 2, 0, 0, 0, 0, 0, 0);
+    at(wr_c[0] + ccd_n(0, 1) - dv(13));
+    s_wr(1, 2, 0, 0, 0, 0, 0, 0);
+    at(wr_c[1] + ccd_n(1, 0));
+    s_wr(0, 3, 0, 0, 0, 0, 0, 0);
+    at(wr_c[0] + P_WL + 2 + wtr_n(0, 1) - dv(15));
+    s_rd(1, 2, 0);
+    at(rd_c[1] + ccd_n(1, 0));
+    s_rd(0, 2, 0);
+    at(rd_c[0] + ccd_n(0, 1));
+    s_rd(1, 2, 0);
+    s_close(0, 0);
+    s_close(1, 0);
+    flush_pk();
+  endtask
+
+  // PRECHARGE spacing tPPD (neg 16)
+  task automatic sc_ppd();
+    sc_id = 3;
+    quiet();
+    s_act(0, 0);
+    at(act_c[0] + P_TRRDS);
+    s_act(4, 0);
+    at(act_c[4] + P_TRAS);
+    s_close(0, 0);
+    s_close(4, dv(16));
+    flush_pk();
+  endtask
+
+  // masked writes: WSM (single byte mask, two cycles) and WDM (double byte mask) over a written burst, read back
+  task automatic sc_masks();
+    sc_id = 4;
+    quiet();
+    s_act(1, 1);
+    at(act_c[1] + P_TRCDWR);
+    s_wr(1, 0, 0, 0, 0, 0, 0, 0);
+    at(wr_c[1] + P_WL + 2 + wtr_n(1, 1));
+    s_wr(1, 0, 0, 1, 8'b0010_0010, 8'b0000_0000, 8'b0000_0000, 8'b0000_1000);
+    at(wr_c[1] + P_WL + 5 + wtr_n(1, 1));
+    s_rd(1, 0, 0);
+    at(rd_c[1] + P_CL + 4);
+    s_wr(1, 0, 0, 2, 8'b0001_0001, 8'b1000_0010, 0, 0);
+    at(wr_c[1] + P_WL + 4 + wtr_n(1, 1));
+    s_rd(1, 0, 0);
+    s_close(1, 0);
+    flush_pk();
+  endtask
+
+  // MODE REGISTER SET spacing tMRD (neg 17)
+  task automatic sc_mrd();
+    sc_id = 5;
+    quiet();
+    mrs1(5, 0);
+    nop(P_TMRD - dv(17));
+    mrs1(7, 0);
+    nop(P_TMRD);
+  endtask
+
+  // per-bank refresh (MR8 A3): ACT of another bank tRREFD after a REFPB, ACT of the same bank tRFCPB after it; neg 18 tRREFD, 19 tRFCPB
+  task automatic sc_refpb();
+    int c0;
+    sc_id = 6;
+    quiet();
+    mrs(8, P_MR8 | 8);
+    c0 = cycn;
+    refpb(0);
+    at(c0 + P_TRREFD - dv(18));
+    s_act(1, 0);
+    at(c0 + P_TRFCPB - dv(19));
+    s_act(0, 0);
+    at(act_c[0] + P_TRAS);
+    s_close(1, 0);
+    s_close(0, 0);
+    nop(P_TRP);
+    c0 = cycn;
+    refpb(2);
+    at(c0 + P_TRREFD);
+    refpb(3);
+    nop(P_TRFCPB + 2);
+    mrs(8, P_MR8);
+    nop(P_TRFCPB);
+  endtask
+
+  // power-down: PDE (NOP with CKE_n high), tCPDED, tPD, PDX, tXPN; neg 20 tXPN, 21 tCPDED
+  task automatic sc_pd();
+    sc_id = 7;
+    quiet();
+    ckehi = 1;
+    nop1();
+    if (neg == 21) pre(0); else nop(P_TCPDED);
+    nop(8);
+    ckehi = 0;
+    cyc(1, 1, 1, 1, 9'h1FF, 9'h1FF);
+    nop(P_TXPN - dv(20) - 1);
+    s_act(3, 0);
+    at(act_c[3] + P_TRAS);
+    s_close(3, 0);
+    nop(P_TRP);
+  endtask
+
+  // idle cycles without a clock
+  task automatic idle_noclk(input int n);
+    #(4 * UI * n);
+    cycn += n;
+  endtask
+  // self refresh: SRE, tCKSRE clocks, the clock stops, restarts tCKSRX before SRX, tXS, WCK2CK training; neg 22 tCKSRE, 23 tCKSRX, 24 tXS
+  task automatic sc_sr();
+    sc_id = 8;
+    quiet();
+    ckehi = 1;
+    cyc(0, 0, 0, 1, 9'h1FF, 9'h1FF);
+    nop(P_TCKSRE - dv(22));
+    ck_run = 0;
+    idle_noclk(40);
+    ck_run = 1;
+    nop(P_TCKSRX - dv(23));
+    ckehi = 0;
+    cyc(1, 1, 1, 1, 9'h1FF, 9'h1FF);
+    nop(P_TXS - dv(24) - 1);
+    train_wck();
+    refab();
+    last_ref = cycn;
+    nop(P_TRFC + 1);
+  endtask
+
+  // read training (LDFF, RDTR) and write training (WRTR, RDTR); neg 25 tLTLTR, 26 tLTRTR, 27 tWTRTR
+  logic [7:0] ldpat [0:7];
+  initial begin
+    ldpat[0] = 8'hA5; ldpat[1] = 8'h3C; ldpat[2] = 8'hFF; ldpat[3] = 8'h00; ldpat[4] = 8'h81; ldpat[5] = 8'h7E; ldpat[6] = 8'h55; ldpat[7] = 8'hAA;
+  end
+  task automatic ldff(input int pos);
+    cyc(0, 1, 0, 1, mkf(pos, 0, pos % 2 == 0, 0, 1, 0) | ((pos % 3 == 0) ? 9'h008 : 9'h000), {1'b0, ldpat[pos]});
+  endtask
+  task automatic sc_train();
+    int c, ldc;
+    longint slot;
+    logic [255:0] w;
+    logic [31:0] b;
+    logic [255:0] da;
+    sc_id = 9;
+    quiet();
+    mrs(1, ((abim != 0) ? 0 : 'h400));   // DBI on: read training returns the DBI and EDC bits
+    s_act(0, 0);
+    at(act_c[0] + P_TRCDLTR);
+    for (int p = 0; p < 8; p++) begin
+      ldc = cycn;
+      ldff(p);
+      if (p < 7) begin
+        if (p == 3 && neg == 25) nop(P_TLTLTR - 2); else nop(P_TLTLTR - 1);
+      end
+    end
+    at(ldc + P_TLTRTR - dv(26));
+    slot = next_rise_ui();
+    c = cycn;
+    cyc(0, 1, 0, 1, mkf(0, 0, 0, 1, 1, 0), 9'h1FF);   // RDTR: A11 = A10 = 1
+    nop(P_CL + P_CRCRL + 6);
+    for (int u = 0; u < 8; u++) begin
+      for (int l = 0; l < 4; l++) begin
+        if (EM[l]) begin
+          n_edc_chk += 2;
+          if (rd_d[(slot + P_CL * 4 + u) % RING][8 * l +: 8] !== ldpat[u]) n_mism++;
+          if (rd_b[(slot + P_CL * 4 + u) % RING][l] !== ((u % 2) == 0)) n_mism++;
+          if (rd_e[(slot + (P_CL + P_CRCRL) * 4 + u) % RING][l] !== ((u % 3) == 0)) n_edc_bad++;
+        end
+      end
+    end
+    // write training: WRTR writes the READ FIFO, RDTR returns it
+    da = rnd256();
+    encode(da, 1'b1, w, b);
+    slot = next_rise_ui();
+    c = cycn;
+    cyc(0, 1, 0, 0, mkf(0, 0, 0, 1, 1, 0), 9'h1FF);   // WRTR
+    sched_write(slot + P_WL * 4, w, b);
+    at(c + P_TWTRTR - dv(27));
+    slot = next_rise_ui();
+    cyc(0, 1, 0, 1, mkf(0, 0, 0, 1, 1, 0), 9'h1FF);   // RDTR
+    nop(P_CL + P_CRCRL + 6);
+    for (int u = 0; u < 8; u++) begin
+      for (int l = 0; l < 4; l++) begin
+        if (EM[l]) begin
+          n_edc_chk++;
+          if (rd_d[(slot + P_CL * 4 + u) % RING][8 * l +: 8] !== w[32 * u + 8 * l +: 8]) n_mism++;
+        end
+      end
+    end
+    s_close(0, 0);
+    nop(P_TRP + 2);
+    mrs(1, ((abim != 0) ? 0 : 'h400) | ((dbim != 0) ? 0 : 'h300));
+  endtask
+
+  // address training (MR15 A10): the address pins appear on DQ / DBI_n; vendor ID and temperature readout (MR3 A7:A6)
+  task automatic sc_info();
+    logic [31:0] exp_dq;
+    logic [3:0] exp_dbi;
+    logic [8:0] fa, sa;
+    int fm[8] = '{0, 2, 4, 6, 16, 18, 20, 22};
+    int sm[8] = '{1, 3, 5, 7, 17, 19, 21, 23};
+    int vb, hb, tb;
+    sc_id = 10;
+    quiet();
+    fa = 9'h155; sa = 9'h0C3;
+    mrs(1, 'h700);
+    mrs(15, 'h400);
+    nop(2);
+    cyc(0, 1, 0, 1, fa, sa);
+    nop(1);
+    exp_dq = 0; exp_dbi = 0;
+    for (int p = 0; p < 8; p++) begin
+      if (fa[p]) exp_dq = exp_dq | (32'h1 << fm[p]) | (32'h1 << (fm[p] + 8));
+      if (sa[p]) exp_dq = exp_dq | (32'h1 << sm[p]) | (32'h1 << (sm[p] + 8));
+    end
+    if (fa[8]) exp_dbi = exp_dbi | 4'b0011;
+    if (sa[8]) exp_dbi = exp_dbi | 4'b1100;
+    n_misc++;
+    if ((dq & LM) !== (exp_dq & LM) || (dbi & EM) !== (exp_dbi & EM)) begin
+      n_mism++;
+      $display("GDDR5: address training mismatch dq %h exp %h dbi %h exp %h", dq, exp_dq, dbi, exp_dbi);
+    end
+    mrs(15, 0);
+    mrs(1, ((abim != 0) ? 0 : 'h400) | ((dbim != 0) ? 0 : 'h300));
+    // vendor ID and revision, FIFO depth
+    vb = (P_X16 != 0 && P_MF != 0) ? 3 : 0;
+    hb = (P_X16 != 0 && P_MF != 0) ? 1 : 2;
+    mrs(3, mr3v | 'h40);
+    nop(2);
+    n_misc++;
+    if (dq[8 * vb +: 4] !== 4'hA || dq[8 * vb + 4 +: 4] !== 4'h1 || dq[8 * hb + 2 +: 2] !== 2'd1) begin
+      n_mism++;
+      $display("GDDR5: vendor ID mismatch dq %h", dq);
+    end
+    mrs(3, mr3v | 'h80);
+    nop(2);
+    tb = (P_X16 != 0 && P_MF != 0) ? 3 : 0;
+    n_misc++;
+    if (dq[8 * tb +: 8] !== 8'd42) begin
+      n_mism++;
+      $display("GDDR5: temperature mismatch dq %h", dq);
+    end
+    mrs(3, mr3v);
+  endtask
+
+  // protocol violations of the controller (neg 28 ACT to an open bank, 29 READ to a closed bank, 30 REFRESH with a row open, 31 MRS with a row open,
+  // 32 no REFRESH for more than 9 x tREFI)
+  task automatic sc_proto();
+    sc_id = 11;
+    quiet();
+    if (neg == 28) begin
+      s_act(0, 0);
+      at(act_c[0] + P_TRC);
+      s_act(0, 1);
+      at(act_c[0] + P_TRAS);
+      s_close(0, 0);
+    end
+    if (neg == 29) begin
+      rdc(0, 0, 0);
+      nop(P_CL + 8);
+    end
+    if (neg == 30) begin
+      s_act(0, 0);
+      at(act_c[0] + P_TRC);
+      refab();
+      last_ref = cycn;
+      at(cycn + P_TRFC);
+      s_close(0, 0);
+    end
+    if (neg == 31) begin
+      s_act(0, 0);
+      at(act_c[0] + P_TRC);
+      mrs(5, 0);
+      s_close(0, 0);
+    end
+    if (neg == 32) begin
+      nop(9 * P_TREFI + 4);
+      refab();
+      last_ref = cycn;
+      nop(P_TRFC + 1);
+    end
+    nop(P_TRP + 4);
+  endtask
+
+  task automatic scenarios();
+    sc_acts();
+    sc_group();
+    sc_ppd();
+    sc_masks();
+    sc_mrd();
+    sc_refpb();
+    sc_train();
+    sc_info();
+    sc_pd();
+    sc_sr();
+    sc_proto();
+    quiet();
   endtask
 
   initial begin
@@ -492,6 +1026,7 @@ module tb;
     bring_up();
     $display("GDDR5: up at %0t trained", $time);
     for (int i = 0; i < ntxn; i++) txn();
+    if (neg == 0 || neg >= 9) scenarios();
     nop(P_TRP + 20);
     $display("GDDR5: DONE");
     if (n_mism == 0 && n_edc_bad == 0 && n_sched_err == 0 && n_train_fail == 0)

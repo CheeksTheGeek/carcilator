@@ -35,8 +35,6 @@ macro_rules! rules {
     };
 }
 
-const T73: &str = "JESD250D §8.9 Table 73";
-
 rules! {
     // ---- bank / command sequencing
     tRC => ("tRC", Defined, "JESD250D §8.9 Table 73 (p.161); §7.5"),
@@ -201,5 +199,3 @@ impl fmt::Display for Violation {
     }
 }
 
-#[allow(dead_code)]
-const _UNUSED: &str = T73;

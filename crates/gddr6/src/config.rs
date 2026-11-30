@@ -153,7 +153,7 @@ impl Config {
         if tck < min {
             return Err(ConfigError::ClockTooFast { tck_ps: tck, min_ps: min });
         }
-        if tck % 8 != 0 {
+        if !tck.is_multiple_of(8) {
             return Err(ConfigError::ClockNotMultipleOf8(tck));
         }
         Ok(Config { density, grade: grade.to_string(), tck_ps: tck, options })

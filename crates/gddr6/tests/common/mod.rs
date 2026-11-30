@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! A minimal GDDR6 controller at the pins, in Rust: CK at tCK, commands centred on CK edges (CA changes tCK/4 before each edge), WCK on the UI grid
 //! (DDR: toggling every UI, QDR: every 2 UI plus WCK90), write data one beat per UI centred on the sample point, and a ring of the device outputs per step.
-#![allow(dead_code)]
 
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default)]
 use gddr6::command::{encode, Cmd};
 use gddr6::{Bits, CheckMode, Config, Density, Device, Options, PinsIn, PinsOut, Rule};
 use std::collections::VecDeque;
@@ -56,14 +54,13 @@ pub fn cfg(grade: &str, dens: Density) -> Config {
 impl Bench {
     pub fn new(cfg: Config) -> Bench {
         let tck = cfg.tck_ps as u64;
-        let mut p = PinsIn::default();
-        p.reset_n = Bits::known(0);
-        for c in 0..2 {
+        let mut p = PinsIn { reset_n: Bits::known(0), ..PinsIn::default() };
+        for ch in p.ch.iter_mut() {
             // straps: CA6 HIGH = 2 channel, CA[5:4] = 11, CA[3:0] = 0; EDC HIGH = x16
-            p.ch[c].ca = Bits::known(0x70);
-            p.ch[c].edc = Bits::known(3);
-            p.ch[c].cke_n = Bits::known(1);
-            p.ch[c].cabi_n = Bits::known(1);
+            ch.ca = Bits::known(0x70);
+            ch.edc = Bits::known(3);
+            ch.cke_n = Bits::known(1);
+            ch.cabi_n = Bits::known(1);
         }
         Bench {
             dev: Device::new(cfg),

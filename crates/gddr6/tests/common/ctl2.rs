@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! More controller helpers: CKE_n control, parametrised power-up, resets.
-#![allow(dead_code)]
 
 use super::*;
 

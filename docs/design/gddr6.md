@@ -36,5 +36,14 @@ Not modelled (stated in docs/ref/gddr6/README.md): hibernate with VDDQ off, DVS,
 * KAT-GDDR6: CRC against an independent bit-serial LFSR, timing rounding per grade, table sanity (tests/func.rs, unit tests).
 * CHK-GDDR6: tests/rules.rs: per rule a negative scenario (one clock below the limit) reported with exactly that rule and a positive scenario at exactly the limit;
   the catalogue gate fails when a registered rule is neither covered nor declared unchecked with a reason.
-* E2E-GDDR6: reference SV controller under Carcilator (crate gddr6-carc, tools/gddr6, rtl/gddr6_ref_ctrl).
+* E2E-GDDR6: reference SV controller under Carcilator (crate gddr6-carc, tools/gddr6, rtl/gddr6_ref_ctrl; `tools/gddr6/run_all.sh`). One built model per grade;
+  modes and negatives are run time plusargs. Positive runs (`GDDR6: PASS` and `GDDR6 VIOLATIONS: 0`, data beat by beat, EDC against the CRC computed in the
+  testbench): random closed-page traffic with auto precharge and, in the same run, directed scenarios issued exactly at the limit (bank groups: tRRDS / tRRDL /
+  tFAW, tCCDS / tCCDL, tWTRS / tWTRL, tPPD, RDA / WRA, masked WDM / WSM at tCCDMW, REFpb / tRREFD, tMRD / tMOD, MRS inside tKO, power-down, self refresh with
+  WCK2CK retraining); every grade, plus x8 (`+X8=1`), pseudo-channel (`+PC=1`, CE = L moves no data) and WCK QDR (`+QDR=1`) on the first grade. Control runs with
+  a wrong strap must not pass cleanly. Negative runs: `+NEG=n` one clock early on one rule, reported by exactly that rule and no other
+  (tRCDRD, tRCDWR, tRAS, tRP, tWR, tRTP, tRFC, WCK2CK, tRRDS, tRRDL, tFAW, tPPD, tCCD S and L, tWTR S and L, tMRD, tMOD, tKO, tRREFD, tCCDMW, tACTPDE, tPREPDE,
+  tCPDED, tXP, tXS, tREFPDE after REFpb). Not isolatable by a controller command: tRC (44 ns = tRAS 32 ns + tRP 12 ns, so tRAS + tRP >= tRC at every tCK) and
+  tREFPDE after REFab (the legal PDE is also reported as tKO and tRFC: a suspected model issue, kept as a probe in run_all.sh together with the one about
+  `Bank.open` staying set after a completed auto precharge).
 * Mutation: `--features mutation` + tools/gddr6/mutate.sh; every survivor explained in docs/ref/gddr6/mutation-report.md.

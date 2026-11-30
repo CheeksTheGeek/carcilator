@@ -127,25 +127,19 @@ pub fn decode(r: u16, f: u16, c: Ctx) -> Cmd {
     if r8 {
         // rising CA9 = CA8 = H: NOP / MRS / column commands
         if f9 {
-            return match (f8, ()) {
-                (true, ()) => Cmd::Nop,
-                (false, ()) => {
-                    // R=HH F=HL: the MRS encoding (NOP(2) in CA training mode, except for MR15)
-                    let mr = ((r >> 4) & 0xF) as u8;
-                    if c.cadt && mr != 15 {
-                        Cmd::Nop
-                    } else {
-                        Cmd::Mrs { mr, op: (r & 0xF) | (((f >> 0) & 0xFF) << 4) }
-                    }
-                }
-            };
+            if f8 {
+                return Cmd::Nop;
+            }
+            // R=HH F=HL: the MRS encoding (NOP(2) in CA training mode, except for MR15)
+            let mr = ((r >> 4) & 0xF) as u8;
+            return if c.cadt && mr != 15 { Cmd::Nop } else { Cmd::Mrs { mr, op: (r & 0xF) | ((f & 0xFF) << 4) } };
         }
-        let col = ((r & 0xF) | ((f & 0x7) << 4)) as u16;
+        let col = (r & 0xF) | ((f & 0x7) << 4);
         let ce = ca(f, 3);
         let ap = f4;
         return match (f8, f7, f6) {
             (true, false, false) => Cmd::Rd { bank, col, ap, ce },
-            (true, true, false) => Cmd::Ldff { burst: ((r >> 4) & 0xF) as u8, d: (r & 0xF) | (((f & 0x3F) as u16) << 4) },
+            (true, true, false) => Cmd::Ldff { burst: ((r >> 4) & 0xF) as u8, d: (r & 0xF) | ((f & 0x3F) << 4) },
             (true, true, true) => Cmd::Rdtr { ce },
             (false, false, false) => Cmd::Wr { kind: WKind::Wom, bank, col, ap, ce },
             (false, true, false) => Cmd::Wr { kind: WKind::Wdm, bank, col, ap, ce },
@@ -170,8 +164,6 @@ pub fn decode(r: u16, f: u16, c: Ctx) -> Cmd {
 
 /// The 11 CA values of a command at the rising and falling edge (for the Rust test controller and the KATs). Further mask cycles via `mask_cycle`.
 pub fn encode(cmd: &Cmd) -> (u16, u16) {
-    let v = |bits: &[(u32, bool)]| bits.iter().fold(0u16, |a, &(i, b)| a | ((b as u16) << i));
-    let _ = v;
     let mut r: u16 = 0;
     let mut f: u16 = 0;
     let set = |x: &mut u16, i: u32, b: bool| {
@@ -331,14 +323,10 @@ mod tests {
     #[test]
     fn nop_encodings_2_and_3_only_in_ca_training() {
         // NOP(2): R = HH F = HL (the MRS pattern); NOP(3): R = HL F = HH
-        let nop2 = (0b011_0000_0000u16, 0b010_0000_0000u16 | (1 << 9));
-        let nop3 = (0b010_0000_0000u16 | (1 << 9), 0b011_0000_0000u16);
-        let _ = nop2;
         assert_eq!(decode((3 << 8) | (3 << 4), 1 << 9, Ctx { cadt: true, ..CTX }), Cmd::Nop);
         assert_eq!(decode(1 << 9, 3 << 8, Ctx { cadt: true, ..CTX }), Cmd::Nop);
         assert_eq!(decode(1 << 9, 3 << 8, CTX), Cmd::Illegal);
         assert!(matches!(decode((3 << 8) | (3 << 4), 1 << 9, CTX), Cmd::Mrs { mr: 3, .. }));
-        let _ = nop3;
         // MRS to MR15 stays an MRS in CA training
         assert!(matches!(decode((3 << 8) | (15 << 4), 1 << 9, Ctx { cadt: true, ..CTX }), Cmd::Mrs { mr: 15, .. }));
     }

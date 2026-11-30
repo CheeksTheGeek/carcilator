@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Controller helpers on top of the pin bench: command queueing, initialization, WCK2CK training, data bursts.
-#![allow(dead_code)]
 
 use super::*;
 

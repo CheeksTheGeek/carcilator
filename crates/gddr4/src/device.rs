@@ -786,7 +786,12 @@ impl Device {
                 self.tr_dm[i].touch(t);
             }
         }
-        let rd = pp.rdqs.diff(&p.rdqs, 0xf);
+        // RDQS is a write input only as the DBI flag (EMR A9): with write DBI off the pin (the read strobe the device drives itself) is not data
+        let rd = if self.mr.write_dbi() {
+            pp.rdqs.diff(&p.rdqs, 0xf)
+        } else {
+            0
+        };
         for i in 0..4 {
             if rd >> i & 1 == 1 {
                 self.tr_rdqs[i].touch(t);
@@ -1731,7 +1736,9 @@ impl Device {
         let wl = self.mr.wl().unwrap_or(1);
         let cl = self.mr.cl();
         let tccd = self.clk(self.t.tccd);
+        let mut overlap = false;
         if is_wr {
+            let before = self.viol.len();
             self.gap(
                 Rule::tCCD,
                 self.last_wr.map(|x| x.0),
@@ -1739,6 +1746,7 @@ impl Device {
                 tccd,
                 "WRITE to WRITE",
             );
+            overlap = self.viol.len() > before;
             // READ to WRITE bus turnaround (Table 10): CL + BL/2 + 1 - WL clocks
             let n = (cl + BL / 2 + 1).saturating_sub(wl) as i64;
             let n = mutation::adj_lit("tRTW", n).max(0) as u32;
@@ -1775,6 +1783,12 @@ impl Device {
             } else {
                 self.last_rd = Some(t);
             }
+            return;
+        }
+        if overlap {
+            // the data of a WRITE inside tCCD overlaps the previous burst on the bus: that burst is not modelled (the tCCD report stands)
+            self.last_wr = Some((t, wl));
+            self.banks[b].last_wr = Some((t, wl));
             return;
         }
         let rcd_bad = self.banks[b].rcd_bad;

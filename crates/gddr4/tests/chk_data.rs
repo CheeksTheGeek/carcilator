@@ -121,6 +121,22 @@ fn chk_twpst_late() {
 }
 
 #[test]
+fn rdqs_change_is_data_only_with_write_dbi() {
+    // RDQS toggles 40 ps after the WDQS edge of beat 2 (inside tDH): with write DBI off the pin is the read strobe the device drives itself and is
+    // not write data; with write DBI on it is the flag of the beat and the hold is violated
+    let toggle = |w: &mut WriteDrive, d0: i64| {
+        w.rdqs.push((d0 + 2 * T / 2 + 40, Bits::known(0xf)));
+        w.rdqs.sort_by_key(|e| e.0);
+    };
+    let b = wr_case(None, toggle);
+    assert!(b.viol.is_empty(), "{}", b.report());
+    let mut m = modes_for("GDDR4-3200", 625);
+    m.wdbi = true;
+    let b = wr_case(Some(m), toggle);
+    assert!(b.has(Rule::tDH), "{}", b.report());
+}
+
+#[test]
 fn chk_twpst_early() {
     // the postamble rising edge lies at e7 + 312 +- 157: 155 after e7 is the earliest
     bnd(Rule::tWPST, |d| {

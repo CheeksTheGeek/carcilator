@@ -90,6 +90,13 @@ do_config() { # <name> <density> <page> <bin> [tck]
     if [ "$banks" != 8 ] && [[ "$NEG_NEEDS_8BANK" == *" $id "* ]]; then echo "OK NEG $id ($name): not applicable, $banks-bank device (tFAW applies to eight-bank devices only)" >> "$out"; continue; fi
     if [ "$rowbits" -ge 13 ] && [[ "$NEG_NEEDS_ROW12" == *" $id "* ]]; then echo "OK NEG $id ($name): not applicable, $rowbits row bits use every A12:A0 row code" >> "$out"; continue; fi
     if [ "$id" = 15 ] && [ "$((tras + trp))" -gt "$((trc - 1))" ]; then echo "OK NEG 15 ($name): tRC not isolatable, tRAS + tRP = $((tras + trp)) > tRC - 1 = $((trc - 1)) (an ACTIVATE one clock before tRC is also before the end of tRP)" >> "$out"; continue; fi
+    if [ "$id" = 76 ]; then
+      # the first pulse of the shortened clock is judged against the previous period's tCH / tCL: isolatable only when both fit in the new period
+      local tch tcl tmin tjit
+      tch=$(sed -n 's/.*T_CH_PS = \([0-9]*\);/\1/p' "$d/gddr4_params.svh"); tcl=$(sed -n 's/.*T_CL_PS = \([0-9]*\);/\1/p' "$d/gddr4_params.svh")
+      tmin=$(sed -n 's/.*T_TCK_ON_MIN = \([0-9]*\);/\1/p' "$d/gddr4_params.svh"); tjit=$(sed -n 's/.*T_JIT = \([0-9]*\);/\1/p' "$d/gddr4_params.svh")
+      if [ "$((tch + tcl))" -gt "$((tmin - tjit - 1))" ]; then echo "OK NEG 76 ($name): tCK(min) not isolatable at this clock, tCH + tCL of the running period = $((tch + tcl)) ps > the shortened period $((tmin - tjit - 1)) ps (the first pulse of the new period is also a tCH / tCL violation)" >> "$out"; continue; fi
+    fi
     run "$d" "$d.neg$id.log" "+NEG=$id,+NTXN=$NEG_NTXN"
     if check_neg "$d.neg$id.log" "$rule"; then echo "OK NEG $id ($name): caught by exactly $rule" >> "$out"; else echo "FAIL NEG $id ($name): expected only '$rule', got '$(grep '^GDDR4 RULE-COUNT' "$d.neg$id.log" | sed 's/.*\] //; s/: [0-9]*$//' | sort -u | tr '\n' ' ')' (see $d.neg$id.log)" >> "$out"; fi
   done

@@ -97,11 +97,15 @@ module tb;
   // clock: first rising edge at T0; the high time of rising edge `ch_idx` (counted from 0) is `ch_hi` instead of HI (tCH / tCL negatives)
   int nrise = 0;
   int ch_idx = -1, ch_hi = 0;
+  int pend_v = 0, pend_p = 0, pend_hi = 0;
   int hi_v = HI, lo_v = LO, tck_v = TCK;   // the clock period in use (tCK / FREQ negatives change it)
   initial begin
     ck = 0;
     #(T0);
     forever begin
+      if (pend_v != 0) begin   // a period change takes effect at a rising edge
+        tck_v = pend_p; hi_v = pend_hi; lo_v = pend_p - pend_hi; pend_v = 0;
+      end
       ck = 1;
       if (nrise == ch_idx) begin
         #(ch_hi);
@@ -116,7 +120,7 @@ module tb;
     end
   end
   task automatic set_period(input int p, input int hi);
-    tck_v = p; hi_v = hi; lo_v = p - hi;
+    pend_p = p; pend_hi = hi; pend_v = 1;
   endtask
 
   // RESET rises at RST_PS (one ps earlier for neg 31: INIT(reset))
@@ -989,8 +993,8 @@ module tb;
   // parity (s12.2): even parity of the byte selected by EMR3 PMASK on every write beat; PERR# low on an odd beat, PERR_INFO = the first failing DQ word
   task automatic sc_parity();
     int c0, h0, lo_s, got;
-    logic [255:0] dp;
-    logic [31:0] w3;
+    logic [255:0] dp, dtx;
+    logic [31:0] w3, dfl;
     quiet();
     mrs(3, 13'h200 | (13'h1 << 10));
     for (int pass = 0; pass < 2; pass++) begin
@@ -999,7 +1003,8 @@ module tb;
         dp[32 * k + 15] = ^dp[32 * k + 8 +: 7];   // even parity of lane 1
         if (pass == 1 && k == 3) dp[32 * k + 15] = ~dp[32 * k + 15];
       end
-      w3 = dp[32 * 3 +: 32];
+      enc_write(dp, dtx, dfl);
+      w3 = dtx[32 * 3 +: 32];
       c0 = cycn;
       s_act(0, 2);
       at(c0 + T_RCDWR + 2);

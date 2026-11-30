@@ -1,33 +1,49 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-"""The fault table of the P-tile reference application: each entry is a value of rtl/ptile_ref's FAULT parameter that makes the
-application break one rule of docs/ref/intel_ptile_rules.md; a run with it must end with `PTILE-CHK <rule>` (never a timeout).
-Usage: faults.py --list | --id <name> | --rule <name> | --args <name> | --host <name>"""
+"""The fault table of the P-tile reference applications: each entry is a value of the FAULT parameter of rtl/ptile_ref (binary tag x8) or
+rtl/ptile_ref_sr (the other tags) that makes the application break one rule of docs/ref/intel_ptile_rules.md; a run with it must end with
+`PTILE-CHK <rule>` (never a timeout).
+Usage: faults.py --list | --id <name> | --rule <name> | --args <name> | --host <name> | --tag <name> | --port <name>"""
 import sys
 
-# name: (FAULT value, rule, extra run plusargs, host program)
+# name: (FAULT value, rule, extra run plusargs, host program, binary tag[, port the fault is in])
+# binary tags: x8 = samples/ptile_x8.json with rtl/ptile_ref; sr8 = samples/ptile_x8_sriov.json (2 PFs, 4 + 2 VFs) with rtl/ptile_ref_sr, cii8 = the same with the CII, mp2x8 / mp4x4 = the bifurcated samples
 FAULTS = {
-    'extra-data-cycle': (1, 'PT-FR-07', '', 'dma_e2e'),
-    'valid-not-ready': (2, 'PT-RD-01', '+PTILE_TX_STALL=9,4', 'dma_e2e'),
-    'gap-in-tlp': (3, 'PT-RD-02', '', 'dma_e2e'),
-    'over-mps': (4, 'PT-ID-03', '', 'dma_e2e'),
-    'tag-reuse': (5, 'PT-ID-02', '', 'dma_e2e'),
-    'bad-function': (9, 'PT-ID-01', '', 'dma_e2e'),
-    'short-intx': (11, 'PT-IN-01', '', 'ptile_intx'),
-    'intx-with-msi': (12, 'PT-IN-02', '', 'dma_e2e'),
-    'msi-vector-beyond-mme': (13, 'PT-IN-04', '', 'dma_e2e'),
-    'flr-completed-held': (14, 'PT-FL-03', '', 'flr_only'),
-    'tag10-not-enabled': (16, 'PT-ID-06', '', 'dma_e2e'),
-    'bad-prefix': (17, 'PT-FR-08', '+PTILE_PREFIX=2', 'dma_e2e'),
-    'msi-while-disabled': (15, 'PT-IN-02', '', 'ptile_msi_off'),
+    'extra-data-cycle': (1, 'PT-FR-07', '', 'dma_e2e', 'x8'),
+    'valid-not-ready': (2, 'PT-RD-01', '+PTILE_TX_STALL=9,4', 'dma_e2e', 'x8'),
+    'gap-in-tlp': (3, 'PT-RD-02', '', 'dma_e2e', 'x8'),
+    'over-mps': (4, 'PT-ID-03', '', 'dma_e2e', 'x8'),
+    'tag-reuse': (5, 'PT-ID-02', '', 'dma_e2e', 'x8'),
+    'bad-function': (9, 'PT-ID-01', '', 'dma_e2e', 'x8'),
+    'short-intx': (11, 'PT-IN-01', '', 'ptile_intx', 'x8'),
+    'intx-with-msi': (12, 'PT-IN-02', '', 'dma_e2e', 'x8'),
+    'msi-vector-beyond-mme': (13, 'PT-IN-04', '', 'dma_e2e', 'x8'),
+    'flr-completed-held': (14, 'PT-FL-03', '', 'flr_only', 'x8'),
+    'tag10-not-enabled': (16, 'PT-ID-06', '', 'dma_e2e', 'x8'),
+    'bad-prefix': (17, 'PT-FR-08', '+PTILE_PREFIX=2', 'dma_e2e', 'x8'),
+    'msi-while-disabled': (15, 'PT-IN-02', '', 'ptile_msi_off', 'x8'),
+    # SR-IOV (the reference application sends as, or answers for, a VF it should not)
+    'vf-out-of-range': (20, 'PT-VF-01', '', 'ptile_sriov', 'sr8'),
+    'vf-not-enabled': (21, 'PT-VF-02', '', 'ptile_sriov', 'sr8'),
+    'vf-flr-never-completed': (22, 'PT-FL-06', '+PTILE_FLR_LIMIT=6000', 'ptile_vf_flr', 'sr8'),
+    'vf-flr-wrong-vf': (23, 'PT-FL-07', '', 'ptile_vf_flr', 'sr8'),
+    # configuration intercept interface (samples/ptile_x8_cii.json with rtl/ptile_ref_sr, CII = 1)
+    'cii-halt-stuck': (30, 'PT-CI-04', '+PTILE_CII_HALT_LIMIT=3000', 'ptile_cii', 'cii8'),
+    'cii-override-without-request': (31, 'PT-CI-05', '', 'ptile_cii', 'cii8'),
+    # bifurcation: the fault is injected in the application of one port (+PTILE_FAULT_PORT), the run must end in THAT port's checker
+    'port1-valid-not-ready': (2, 'PT-RD-01', '+PTILE_TX_STALL=9,4 +PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1),
+    'port1-10bit-tag': (16, 'PT-MP-01', '+PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1),
+    'port2-over-mps': (4, 'PT-ID-03', '+PTILE_FAULT_PORT=2', 'dma_e2e', 'mp4x4', 2),
+    'port3-tag-reuse': (5, 'PT-ID-02', '+PTILE_FAULT_PORT=3', 'dma_e2e', 'mp4x4', 3),
 }
 
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a == ['--list']:
         print('\n'.join(FAULTS))
-    elif len(a) == 2 and a[1] in FAULTS and a[0] in ('--id', '--rule', '--args', '--host'):
-        print({'--id': FAULTS[a[1]][0], '--rule': FAULTS[a[1]][1], '--args': f'+PTILE_FAULT={FAULTS[a[1]][0]} {FAULTS[a[1]][2]}'.strip(), '--host': FAULTS[a[1]][3]}[a[0]])
+    elif len(a) == 2 and a[1] in FAULTS and a[0] in ('--id', '--rule', '--args', '--host', '--tag', '--port'):
+        f = FAULTS[a[1]]
+        print({'--id': f[0], '--rule': f[1], '--args': f'+PTILE_FAULT={f[0]} {f[2]}'.strip(), '--host': f[3], '--tag': f[4], '--port': f[5] if len(f) > 5 else 0}[a[0]])
     else:
         print(__doc__, file=sys.stderr)
         raise SystemExit(1)

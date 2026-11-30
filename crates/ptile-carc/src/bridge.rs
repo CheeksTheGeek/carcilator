@@ -8,8 +8,9 @@
 //!   completion that comes back gets them again.
 //! * **TLP prefixes** (PASID, 32 bits): accepted and counted; the inner link carries none, so the prefix is dropped (`[I]`: a gap).
 
-use crate::conv;
+use crate::conv::{self, FnMap};
 use pcie4_axis::{tuser_width, Beat, CcPacker, CqUnpacker, Interface, RcUnpacker, RqPacker};
+use pcie4_carc::cfg::PF_SLOTS;
 use pcie4_carc::cfg::CoreCfg;
 use pcie4_carc::core::{Core, Inputs, Outputs, StreamIn};
 use ptile_axis::Tlp;
@@ -45,6 +46,19 @@ pub struct StepOut {
     pub backlog: usize,
     /// `flr_rcvd_pf_o`: high from the inner core's FLR until it has finished after the application's completion.
     pub flr_rcvd: bool,
+    /// `flr_rcvd_pf_o` of every PF as a mask (bit 0 = [`StepOut::flr_rcvd`]).
+    pub flr_pf: u8,
+    /// `flr_rcvd_vf_o` this edge: (parent PF, VF number) of the VF whose FLR was received (a one-cycle pulse).
+    pub flr_vf: Option<(u8, u16)>,
+}
+
+/// What the application answered on the FLR interface at this edge.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FlrIn {
+    /// `flr_completed_pf_i` (one bit per PF).
+    pub pf: u8,
+    /// `flr_completed_vf_i` with `flr_completed_pf_num_i` / `flr_completed_vf_num_i`.
+    pub vf: Option<(u8, u16)>,
 }
 
 pub struct Bridge {
@@ -75,6 +89,17 @@ pub struct Bridge {
     pub prefixes: u64,
     /// 10-bit-tag requests carried.
     pub wide_tags: u64,
+    /// The function numbering of the core as the interface names functions.
+    pub fm: FnMap,
+    /// Functions other than 0 whose FLR was notified (bit = ARI function number) and those the application has completed.
+    fn_latch: u64,
+    fn_acked: u64,
+    /// VFs whose notification pulse is still to come, one pulse per two edges.
+    vf_q: VecDeque<u8>,
+    vf_gap: bool,
+    /// Requests and completions the IP dropped / answered Unsupported Request for functions in FLR (guide 3.2.1.4).
+    pub flr_dropped: u64,
+    pub flr_ur: u64,
 }
 
 impl Bridge {
@@ -106,9 +131,32 @@ impl Bridge {
             tag: "TRACE",
             prefixes: 0,
             wide_tags: 0,
+            fm: FnMap(c.multi.clone()),
+            fn_latch: 0,
+            fn_acked: 0,
+            vf_q: VecDeque::new(),
+            vf_gap: false,
+            flr_dropped: 0,
+            flr_ur: 0,
         };
         b.next_in = b.idle_inputs();
         Ok(b)
+    }
+
+    /// The bus number of the endpoint (the Requester / Completer ID of the TLPs the core sends).
+    fn bus(&self) -> u8 {
+        (self.core.cpl_id() >> 8) as u8
+    }
+
+    /// Is the function (ARI number) between its FLR notification and the application's completion? Only on a multi-function core.
+    fn in_flr(&self, f: u8) -> bool {
+        if !self.fm.is_multi() {
+            return false;
+        }
+        if f == 0 {
+            return self.flr_latch && !self.flr_acked;
+        }
+        self.fn_latch >> f & 1 != 0 && self.fn_acked >> f & 1 == 0
     }
 
     fn idle_inputs(&self) -> Inputs {
@@ -137,7 +185,7 @@ impl Bridge {
         let mut t = t.clone();
         let dw0 = t.hdr[0];
         if conv::is_completion(dw0) {
-            let it = conv::cc_from_tlp(&t)?;
+            let it = conv::cc_from_tlp(&t, &self.fm, self.bus())?;
             let beats = self.ccp.pack(&it).map_err(|e| e.to_string())?;
             self.cc_q.extend(beats);
         } else {
@@ -149,16 +197,41 @@ impl Bridge {
                 self.wide_tags += u64::from(hi != 0);
             }
             t.hdr[0] &= !(T9 | T8);
-            let it = conv::rq_from_tlp(&t, self.seq)?;
+            let it = conv::rq_from_tlp(&t, self.seq, &self.fm, self.bus())?;
             let beats = self.rqp.pack(&it).map_err(|e| e.to_string())?;
             self.rq_q.extend(beats);
         }
         Ok(())
     }
 
-    /// One core edge.
+    /// One core edge (PF 0 only: the FLR answer is `flr_completed_pf_i[0]`).
     pub fn step(&mut self, sys_reset_n: bool, intx: bool, flr_completed: bool, rx_backlog: usize, log: &mut Vec<String>, fatal: &mut Option<String>) -> StepOut {
+        self.step_ex(sys_reset_n, intx, FlrIn { pf: u8::from(flr_completed), vf: None }, rx_backlog, log, fatal)
+    }
+
+    /// A request or completion for a function in FLR: the IP discards posted requests and completions and answers non-posted requests
+    /// Unsupported Request (guide 3.2.1.4). `true` = it was consumed here.
+    fn flr_reject(&mut self, t: &Tlp, from_rc: bool) -> bool {
+        let Some(f) = self.fm.join(t.func, t.vf_active, t.vf_num) else { return false };
+        if !self.in_flr(f) {
+            return false;
+        }
+        if !from_rc && ptile_axis::credit::class(t.hdr[0]) == Some(1) {
+            let item = conv::ur_cc(t, f, self.bus());
+            if let Ok(beats) = self.ccp.pack(&item) {
+                self.cc_q.extend(beats);
+                self.flr_ur += 1;
+            }
+        } else {
+            self.flr_dropped += 1;
+        }
+        true
+    }
+
+    /// One core edge.
+    pub fn step_ex(&mut self, sys_reset_n: bool, intx: bool, flr_in: FlrIn, rx_backlog: usize, log: &mut Vec<String>, fatal: &mut Option<String>) -> StepOut {
         self.cyc += 1;
+        let flr_completed = flr_in.pf & 1 != 0;
         let mut rx_new: Vec<Tlp> = Vec::new();
         // ---- handshakes of the inner core's outputs of the last edge
         let out = self.core_out.clone();
@@ -166,10 +239,13 @@ impl Bridge {
             match self.cqu.push_all(b) {
                 Ok(items) => {
                     for it in items {
-                        match conv::tlp_from_cq(&it) {
+                        match conv::tlp_from_cq(&it, &self.fm) {
                             Ok(t) => {
                                 if self.trace {
                                     log.push(trace_line(self.tag, self.cyc, "CQ->RX", &t, &it.desc));
+                                }
+                                if self.flr_reject(&t, false) {
+                                    continue;
                                 }
                                 rx_new.push(t);
                             }
@@ -186,7 +262,7 @@ impl Bridge {
             match self.rcu.push_all(b) {
                 Ok(items) => {
                     for it in &items {
-                        let mut t = conv::tlp_from_rc(it);
+                        let mut t = conv::tlp_from_rc(it, &self.fm);
                         let tag = (t.hdr[2] >> 8 & 0xff) as usize;
                         let hi = self.tag_hi[tag];
                         if hi != 0 {
@@ -194,6 +270,9 @@ impl Bridge {
                         }
                         if self.trace {
                             log.push(trace_line(self.tag, self.cyc, "RC->RX", &t, &it.desc));
+                        }
+                        if self.flr_reject(&t, true) {
+                            continue;
                         }
                         rx_new.push(t);
                     }
@@ -225,6 +304,50 @@ impl Bridge {
         if !out.flr_in_process && self.flr_latch && self.flr_acked && !flr_done {
             self.flr_latch = false;
         }
+        // ---- the functions other than 0 of a multi-function core: PFs 1.. hold `flr_rcvd_pf_o` until the application's completion pulse (as
+        // PF 0); a VF gets a one-cycle `flr_rcvd_vf_o` pulse with its numbers (pulses are spaced by an idle cycle so that two are never one)
+        // and the application's `flr_completed_vf_i` names it; the core resets the function when it is told `flr_done_mask`.
+        let mut done_mask = 0u64;
+        let mut flr_vf = None;
+        if self.fm.is_multi() {
+            let fl = out.flr_fn & !1;
+            for f in 1..64u8 {
+                if fl >> f & 1 != 0 && self.fn_latch >> f & 1 == 0 {
+                    self.fn_latch |= 1 << f;
+                    self.fn_acked &= !(1 << f);
+                    if usize::from(f) >= PF_SLOTS {
+                        self.vf_q.push_back(f);
+                    }
+                }
+            }
+            for p in 1..PF_SLOTS as u8 {
+                if flr_in.pf >> p & 1 != 0 && self.fn_latch >> p & 1 != 0 && self.fn_acked >> p & 1 == 0 {
+                    self.fn_acked |= 1 << p;
+                    done_mask |= 1 << p;
+                }
+            }
+            if let Some((pf, vf)) = flr_in.vf
+                && let Some(f) = self.fm.join(pf, true, vf)
+                && self.fn_latch >> f & 1 != 0
+                && self.fn_acked >> f & 1 == 0
+            {
+                self.fn_acked |= 1 << f;
+                done_mask |= 1 << f;
+            }
+            if !self.vf_gap && let Some(f) = self.vf_q.pop_front() {
+                let (pf, _, vf) = self.fm.split(f);
+                flr_vf = Some((pf, vf));
+                self.vf_gap = true;
+            } else {
+                self.vf_gap = false;
+            }
+            for f in 1..64u8 {
+                if self.fn_acked >> f & 1 != 0 && fl >> f & 1 == 0 && done_mask >> f & 1 == 0 {
+                    self.fn_latch &= !(1 << f);
+                    self.fn_acked &= !(1 << f);
+                }
+            }
+        }
         // ---- inputs for the next core edge
         let pending = rx_new.len() + rx_backlog;
         let inp = Inputs {
@@ -237,6 +360,7 @@ impl Bridge {
             intx_int: u8::from(intx),
             dsn: self.dsn,
             flr_done: u8::from(flr_done),
+            flr_done_mask: done_mask,
             ..Default::default()
         };
         let prev = std::mem::replace(&mut self.next_in, inp);
@@ -253,6 +377,7 @@ impl Bridge {
         if let Some(f) = &o.fatal {
             fatal.get_or_insert(f.clone());
         }
-        StepOut { rx: rx_new, out: o, backlog: self.cc_q.len() + self.rq_q.len(), flr_rcvd: self.flr_latch }
+        let flr_pf = u8::from(self.flr_latch) | (self.fn_latch & 0xe) as u8;
+        StepOut { rx: rx_new, out: o, backlog: self.cc_q.len() + self.rq_q.len(), flr_rcvd: self.flr_latch, flr_pf, flr_vf }
     }
 }

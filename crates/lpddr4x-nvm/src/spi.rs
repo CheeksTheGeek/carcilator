@@ -195,7 +195,7 @@ impl Spi {
         if cs.is_none() || ck.is_none() {
             // an unknown chip select or clock while the port is selected or the clock toggles
             if self.cs_low || cs.is_none() {
-                if self.prev.map(|x| x.0 != cs.unwrap_or(true)).unwrap_or(true) || self.prev.is_none() {
+                if self.prev.map(|x| x.0 != cs.unwrap_or(true)).unwrap_or(false) {
                     sink.report(Rule::X_spi, None, None, format!("SPI_CS_n = {:?}, SPI_CK = {:?}", cs, ck));
                 }
                 self.prev = None;

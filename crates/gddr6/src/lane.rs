@@ -12,6 +12,28 @@ use crate::memory::{Addr, Cell};
 use crate::pins::{Bits, PinsIn};
 use crate::rules::Rule;
 
+/// A scheduled write burst (command fields).
+pub(crate) struct WrReq {
+    pub kind: WKind,
+    pub bank: u8,
+    pub row: u32,
+    pub col: u16,
+    pub ap: bool,
+    pub tainted: bool,
+    pub training: bool,
+}
+
+/// A scheduled read burst (command fields and the CRC framing).
+pub(crate) struct RdReq {
+    pub bank: u8,
+    pub row: u32,
+    pub col: u16,
+    pub crc_on: bool,
+    pub crcrl: u64,
+    pub tainted: bool,
+    pub training: bool,
+}
+
 fn lvl(t: Bits, c: Bits, b: u32) -> Option<bool> {
     match (t.get(b), c.get(b)) {
         (Some(x), Some(y)) if x != y => Some(x),
@@ -59,6 +81,27 @@ impl Device {
             let (mrs_ps, tmrstwck) = (self.ch[c].train_mrs_ps, self.tim.ps("tMRSTWCK"));
             let training = self.ch[c].wck2ck_in;
             let mut late = false;
+            // WCK frequency against MR10 OP9 (DDR: WCK = 4 x CK, QDR: 2 x CK; tolerance half a UI, defined here)
+            let tck = self.tck();
+            let mut ratio_err = None;
+            // (only once MR10 is in force: from the MRS that enters WCK2CK training on, WCK may run at any rate before that)
+            let rate_defined = self.ch[c].synced || self.ch[c].wck2ck_in;
+            if n && rate_defined && let Some(lr) = self.lanes[c][b].last_rise_ps && t - lr <= tck {
+                let expect = tck / ratio;
+                let tol = tck / 16;
+                let l = &mut self.lanes[c][b];
+                if t - lr + tol < expect || t - lr > expect + tol {
+                    if !l.ratio_bad {
+                        l.ratio_bad = true;
+                        ratio_err = Some((t - lr, expect));
+                    }
+                } else {
+                    l.ratio_bad = false;
+                }
+            }
+            if let Some((got, expect)) = ratio_err {
+                self.viol(c, Rule::tWCK_ratio, format!("WCK{b} period {got} ps, expected {expect} ps for MR10 OP9 = {}", u8::from(qdr)));
+            }
             {
                 let l = &mut self.lanes[c][b];
                 l.last_event_ps = Some(t);
@@ -187,7 +230,7 @@ impl Device {
             if self.ch[c].mr.pll_on() {
                 let tlk = self.tim.nck("tLK");
                 match self.ch[c].train_pll_reset_cycle {
-                    Some(pc) => self.need(c, Rule::wck2ck_pll, Some(pc), tlk, "PLL/DLL reset to WCK2CK training exit (tLK)"),
+                    Some(pc) => self.need(c, Rule::tLK, Some(pc), tlk, "PLL/DLL reset to WCK2CK training exit (tLK)"),
                     None => self.viol(c, Rule::wck2ck_pll, "WCK2CK training exit without a PLL/DLL reset"),
                 }
             }
@@ -236,8 +279,8 @@ impl Device {
 
     // ------------------------------------------------------------------------------------------------------------------------ writes
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sched_write(&mut self, c: usize, kind: WKind, bank: u8, row: u32, col: u16, ap: bool, t_r: u64, wl: u64, tainted: bool, training: bool) {
+    pub(crate) fn sched_write(&mut self, c: usize, req: WrReq, t_r: u64, wl: u64) {
+        let WrReq { kind, bank, row, col, ap, tainted, training } = req;
         let nom = t_r + wl * self.tck();
         let id = self.ch[c].next_burst_id;
         self.ch[c].next_burst_id += 1;
@@ -381,8 +424,8 @@ impl Device {
             }
             let mut dbi_b = [true; 16];
             let mut gunk = [false; 2];
-            for k in 0..16 {
-                dbi_b[k] = lw.dbi[k] || lw.dbi_unk[k];
+            for (k, d) in dbi_b.iter_mut().enumerate() {
+                *d = lw.dbi[k] || lw.dbi_unk[k];
                 if lw.dq_unk[k] != 0 || lw.dbi_unk[k] {
                     gunk[k / 8] = true;
                 }
@@ -390,10 +433,8 @@ impl Device {
             if bu.training {
                 let f = &mut self.ch[c].fifo;
                 let w = f.wptr;
-                for k in 0..16 {
-                    f.dq[w][b][k] = lw.dq[k] & !lw.dq_unk[k];
-                    f.dbi[w][b][k] = dbi_b[k];
-                }
+                f.dq[w][b] = std::array::from_fn(|k| lw.dq[k] & !lw.dq_unk[k]);
+                f.dbi[w][b] = dbi_b;
                 continue;
             }
             if wcrc {
@@ -442,8 +483,8 @@ impl Device {
 
     // ------------------------------------------------------------------------------------------------------------------------- reads
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sched_read(&mut self, c: usize, bank: u8, row: u32, col: u16, t_r: u64, rl: u64, crc_on: bool, crcrl: u64, tainted: bool, training: bool) {
+    pub(crate) fn sched_read(&mut self, c: usize, req: RdReq, t_r: u64, rl: u64) {
+        let RdReq { bank, row, col, crc_on, crcrl, tainted, training } = req;
         let nom = t_r + rl * self.tck();
         // earlier writes to the array must be in (tWTR keeps the data order legal)
         self.resolve_writes();
@@ -597,15 +638,10 @@ impl Device {
     // --------------------------------------------------------------------------------------------------------------------------- CA training
 
     pub(crate) fn cat_capture(&mut self, c: usize, _rca: u16, _fca: u16) {
-        let cycle = self.cycle;
         let tmod = self.tim.nck("tMOD");
         self.need(c, Rule::cat_pass, self.ch[c].last_mrs, tmod, "MR15 to CAT (tMOD)");
-        if let Some(l) = self.ch[c].cat_pass_cycle
-            && cycle < l + 2
-        {
-            self.viol(c, Rule::cat_pass, "CAT commands closer than 2 tCK");
-        }
-        self.ch[c].cat_pass_cycle = Some(cycle);
+        // A CAT command is the first CKE_n HIGH cycle of a CKE_n pulse (Table 30), so two CAT commands are always at least two clocks apart by encoding:
+        // the "CAT min spacing 2 tCK" part of the rule cannot be violated and has no separate check.
         let Some((r, f)) = self.ch[c].raw else { return };
         let mode = self.ch[c].mr.cadt();
         let cabi_en = self.ch[c].mr.cabi();
@@ -666,7 +702,6 @@ impl Device {
             l.out_dbi = None;
             l.out_edc_oe = true;
             l.out_edc = None;
-            self.ch[c].cat_pass_cycle = None;
         }
         if new == 0 && was != 0 {
             for b in 0..2 {

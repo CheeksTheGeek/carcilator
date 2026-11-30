@@ -35,8 +35,6 @@ macro_rules! rules {
     };
 }
 
-const T73: &str = "JESD250D §8.9 Table 73";
-
 rules! {
     // ---- bank / command sequencing
     tRC => ("tRC", Defined, "JESD250D §8.9 Table 73 (p.161); §7.5"),
@@ -68,7 +66,7 @@ rules! {
     // ---- mode registers
     tMRD => ("tMRD", Defined, "JESD250D §8.9 Table 73 (p.163) note 44; §7.4 (p.79)"),
     tMOD => ("tMOD", Defined, "JESD250D §8.9 Table 73 (p.163) note 44; §7.4 (p.79)"),
-    tLK => ("tLK", Defined, "JESD250D §8.9 Table 73 (p.163); §5.3 (p.31)"),
+    tLK => ("tLK", Defined, "JESD250D §8.9 Table 73 (p.163); §5.3 (p.31): PLL/DLL reset to WCK2CK training exit"),
     tDCC => ("tDCC", Defined, "JESD250D §8.9 Table 73 (p.163) note 45; §7.27"),
     tVREF => ("tVREF", Defined, "JESD250D §8.9 Table 73 (p.163) notes 46-49; §6.7 Figure 41"),
     MR_reserved => ("MR(reserved)", Protocol, "JESD250D §6 Figures 29-50 (RFU bits, reserved codes, MR13/MR14)"),
@@ -169,7 +167,7 @@ rules! {
     train_bank => ("TRAIN(bank)", Protocol, "JESD250D §5.4 (p.35), §5.5 (p.40): a bank active or REFab in progress (MR5 OP2 = 0)"),
     train_fifo => ("TRAIN(FIFO)", Protocol, "JESD250D §5.4 (p.37), §5.5: LDFF15 / RDTR / WRTR counts agree modulo the FIFO depth (6); no READ/WRITE between"),
     ldff_order => ("LDFF(order)", Protocol, "JESD250D §5.4 (p.37): LDFF15 is the last of 16 consecutive LDFF commands"),
-    cat_pass => ("CAT(pass)", Protocol, "JESD250D §5.2 (p.25): CAT min spacing 2 tCK, passes tMOD apart, exit with two CKE_n = H cycles"),
+    cat_pass => ("CAT(pass)", Protocol, "JESD250D §5.2 (p.25): the first CAT command is tMOD after the MR15 that enters CA training (the 2 tCK spacing of CAT commands is guaranteed by the CKE_n encoding)"),
     // ---- write / read specifics
     wr_dbi_train => ("DBI(train)", Protocol, "JESD250D §7.13 (p.108): DBI READ and WRITE must both be enabled for DBI_n training"),
     // ---- not a violation: the device-detected errors
@@ -201,5 +199,3 @@ impl fmt::Display for Violation {
     }
 }
 
-#[allow(dead_code)]
-const _UNUSED: &str = T73;

@@ -2,8 +2,18 @@
 //! Command execution and the core timing checker (JESD250D §7; docs/design/gddr6.md G5, G6).
 
 use crate::command::{Cmd, Ctx, WKind, decode};
-use crate::device::{Device, Frame, Mode};
+use crate::device::{Device, Frame, Mode, lit};
+use crate::lane::{RdReq, WrReq};
 use crate::rules::Rule;
+
+/// The address fields of a column command.
+#[derive(Clone, Copy)]
+pub(crate) struct Col {
+    pub bank: u8,
+    pub col: u16,
+    pub ap: bool,
+    pub ce: bool,
+}
 
 fn bg_of(bank: u8) -> usize {
     (bank >> 2) as usize & 3
@@ -13,6 +23,7 @@ impl Device {
     /// One CK cycle of channel `c`: rising-edge frame `r` and falling-edge frame `f`.
     pub(crate) fn process_cycle(&mut self, c: usize, r: Frame, f: Frame) {
         let cycle = self.cycle;
+        self.settle_auto_precharge(c);
         let cke_cur = r.cke;
         let cke_prev = self.ch[c].cke_prev;
         // CKE_n unknown
@@ -63,6 +74,21 @@ impl Device {
         self.dispatch(c, cmd, r.t, rca, fca);
     }
 
+    /// An auto precharge (RDA / WRA) that has started by now closes its bank (Table 51: the bank is idle again once tRP has run, tracked by `idle_at`).
+    fn settle_auto_precharge(&mut self, c: usize) {
+        let cycle = self.cycle;
+        for bk in self.ch[c].banks.iter_mut() {
+            if bk.open
+                && let Some(a) = bk.ap_at
+                && cycle >= a
+            {
+                bk.open = false;
+                bk.last_pre = Some(a);
+                bk.ap_at = None;
+            }
+        }
+    }
+
     fn decode_cadt(&mut self, _c: usize, r: u16, f: u16, ctx: Ctx) -> Cmd {
         // second CKE_n HIGH cycle of CA training: an MR15 MRS (R-edge evaluated only: §6.15)
         if ctx.cke_prev && ctx.cke {
@@ -101,8 +127,8 @@ impl Device {
         match cmd {
             Cmd::Mrs { mr, op } => self.mrs(c, mr, op),
             Cmd::Act { bank, row } => self.act(c, bank, row),
-            Cmd::Rd { bank, col, ap, ce } => self.rd(c, bank, col, ap, ce, t_r),
-            Cmd::Wr { kind, bank, col, ap, ce } => self.wr(c, kind, bank, col, ap, ce, t_r),
+            Cmd::Rd { bank, col, ap, ce } => self.rd(c, Col { bank, col, ap, ce }, t_r),
+            Cmd::Wr { kind, bank, col, ap, ce } => self.wr(c, kind, Col { bank, col, ap, ce }, t_r),
             Cmd::Rdtr { ce } => self.rdtr(c, ce, t_r),
             Cmd::Wrtr { ce } => self.wrtr(c, ce, t_r),
             Cmd::Ldff { burst, d } => self.ldff(c, burst, d),
@@ -147,23 +173,27 @@ impl Device {
         if let Some((ec, sr)) = self.ch[c].exit_cycle {
             if sr {
                 let n = self.tim.nck("tXS");
-                let n = if self.ch[c].hib_exit_ps.is_some() { n } else { n };
                 self.need(c, Rule::tXS, Some(ec), n, "self refresh exit to command");
             } else {
                 let n = self.tim.nck("tXP");
                 self.need(c, Rule::tXP, Some(ec), n, "power-down exit to command");
             }
         }
-        // refresh in progress
-        if let Some(k) = self.ch[c].ko_until
-            && cycle < k
-        {
+        // refresh in progress. PDE / SRE are NOP encodings with CKE_n pulled low (Table 30), not commands: after REFab they are limited by tREFPDE
+        // (low_power_entry_checks), not by tKO / tRFC.
+        let nop_encoding = matches!(cmd, Cmd::Nop | Cmd::Pde | Cmd::Sre);
+        // the tKO window is the first part of the tRFCab window: a command inside it is reported once, as tKO (the more specific rule)
+        // The training commands are the exception the standard names for REFab (§6.2: allowed at tREFTR, MR5 OP2 = 0): tREFTR governs them.
+        let training = matches!(cmd, Cmd::Ldff { .. } | Cmd::Rdtr { .. } | Cmd::Wrtr { .. });
+        let train_ok = training && !self.ch[c].mr.lp3();
+        let in_ko = self.ch[c].ko_until.is_some_and(|k| cycle < k) && !nop_encoding && !train_ok;
+        if in_ko {
             self.viol(c, Rule::tKO, format!("{} within tKO of REFab (only NOP allowed)", cmd.abbr()));
         }
-        let training = matches!(cmd, Cmd::Ldff { .. } | Cmd::Rdtr { .. } | Cmd::Wrtr { .. });
         if let Some(b) = self.ch[c].ref_busy_until
             && cycle < b
-            && !matches!(cmd, Cmd::Nop)
+            && !nop_encoding
+            && !in_ko
         {
             let lp3 = self.ch[c].mr.lp3();
             if training && !lp3 {
@@ -177,7 +207,7 @@ impl Device {
             }
         }
         // initialization: array and refresh commands before MRS / two REFab
-        if self.ch[c].n_refab_init < 2 && matches!(cmd, Cmd::Act { .. } | Cmd::Rd { .. } | Cmd::Wr { .. } | Cmd::Pre { .. }) {
+        if (self.ch[c].n_refab_init as i64) < lit("init_refabs", 2) && matches!(cmd, Cmd::Act { .. } | Cmd::Rd { .. } | Cmd::Wr { .. } | Cmd::Pre { .. }) {
             self.viol(c, Rule::init_order, format!("{} before the initialization sequence (MRS, two REFab) is complete", cmd.abbr()));
         }
     }
@@ -258,30 +288,8 @@ impl Device {
                 }
             }
             3 => self.info_readout(c, old, op),
-            4 => {
-                if (old ^ op) & 0xE0F != 0 {
-                    self.ch[c].vref_edc_undef_until_ps = self.t_now + self.tim.ps("tMOD");
-                }
-            }
-            6 | 9 => {
-                let n = self.tim.ps("tVREFD");
-                self.ch[c].vref_until_ps = self.t_now + n;
-            }
-            7 => {
-                if (old ^ op) & (1 << 6) != 0 {
-                    self.ch[c].vref_until_ps = self.t_now + self.tim.ps("tVREFC2");
-                }
-                if (old ^ op) & (1 << 7) != 0 {
-                    self.ch[c].vref_until_ps = self.t_now + self.tim.ps("tVREFD2");
-                }
-            }
+            // MR4 / MR6 / MR7 / MR9 VREF and EDC-hold changes and the MR10 VREFC offset have no observable effect in the model (VREF settling: tVREF rows are data only)
             10 => {
-                if (old ^ op) & 0xF == 0xF {
-                    // VREFC offset change
-                }
-                if (old ^ op) & 0xF != 0 {
-                    self.ch[c].vref_until_ps = self.t_now + self.tim.ps("tVREFC");
-                }
                 if (old ^ op) & (1 << 8) != 0 {
                     self.wck2ck_change(c, op & (1 << 8) != 0);
                 }
@@ -310,7 +318,7 @@ impl Device {
         }
     }
 
-    fn mrs_checks(&mut self, c: usize, mr: u8, _old: u16, op: u16) {
+    fn mrs_checks(&mut self, c: usize, mr: u8, old: u16, op: u16) {
         let fck = 1e6 / self.cfg.tck_ps as f64;
         let m = self.ch[c].mr.clone();
         match mr {
@@ -337,11 +345,6 @@ impl Device {
                     && wr < self.tim.nck("tWR")
                 {
                     self.viol(c, Rule::MR_WR, format!("WR = {wr} < RU(tWR/tCK)"));
-                }
-            }
-            4 => {
-                if m.crcwl().is_none() {
-                    self.viol(c, Rule::MR_CRCWL, "CRCWL code is RFU");
                 }
             }
             5 => {
@@ -375,20 +378,12 @@ impl Device {
                     self.viol(c, Rule::fCKLF, format!("low frequency mode at {fck:.0} MHz"));
                 }
             }
-            8 => {
-                if (_old ^ op) & (1 << 7) != 0 && self.ch[c].pb_mask != 0 {
-                    self.viol(c, Rule::REFpb_mr8, "MR8 OP7 changed in the middle of a REFpb / REFp2b set");
-                }
+            8 if (old ^ op) & (1 << 7) != 0 && self.ch[c].pb_mask != 0 => {
+                self.viol(c, Rule::REFpb_mr8, "MR8 OP7 changed in the middle of a REFpb / REFp2b set");
             }
-            12 => {
-                if m.crcwl().is_none() {
-                    self.viol(c, Rule::MR_CRCWL, "CRCWL code is RFU");
-                }
-            }
+            4 | 12 if m.crcwl().is_none() => self.viol(c, Rule::MR_CRCWL, "CRCWL code is RFU"),
             _ => {}
         }
-        // RDQS mode ignores CRC (§6.3) and CRC + DBI interplay needs no check
-        let _ = Rule::MR_CRCRL;
     }
 
     // ----------------------------------------------------------------------------------------------------------- ACT / PRE
@@ -453,7 +448,9 @@ impl Device {
         // refresh interplay
         if let Some(rb) = self.ch[c].ref_busy_until
             && cycle < rb
+            && !self.ch[c].ko_until.is_some_and(|k| cycle < k)
         {
+            // (inside tKO the command is already reported as tKO)
             self.viol(c, Rule::tRFC, "ACTIVATE during REFab (tRFCab)");
         }
         if let Some(rb) = bk.ref_until
@@ -565,18 +562,20 @@ impl Device {
                 let trefi = self.tim.max("tREFI").ps;
                 let hist = &mut self.ch[c].refab_hist;
                 hist.push_back(t);
-                while hist.len() > 10 {
+                let burst = lit("refab_burst", 10) as usize;
+                while hist.len() > burst {
                     hist.pop_front();
                 }
-                if hist.len() >= 10 && t - hist[hist.len() - 10] < trefi {
+                if hist.len() >= burst && t - hist[hist.len() - burst] < trefi {
                     self.viol(c, Rule::tREFI_burst, "more than 9 REFab within tREFI");
                 }
+                let postpone_limit = lit("refi_postpone_mult", 9) as u64 * trefi;
                 let postpone_gap = self.ch[c].last_refab_ps.map(|s| t.saturating_sub(s));
                 if let Some(g) = postpone_gap
-                    && g > 9 * trefi
+                    && g > postpone_limit
                     && !self.ch[c].used_pb
                 {
-                    self.viol(c, Rule::tREFI_postpone, format!("{g} ps between REFab, 9 x tREFI = {} ps", 9 * trefi));
+                    self.viol(c, Rule::tREFI_postpone, format!("{g} ps between REFab, 9 x tREFI = {postpone_limit} ps"));
                 }
                 let ch = &mut self.ch[c];
                 ch.last_refab = Some(cycle);
@@ -638,8 +637,7 @@ impl Device {
                     self.ch[c].pb_mask |= 1 << b;
                 }
                 self.ch[c].last_pb = Some(cycle);
-                let full = if p2b { 0xFFFFu16 } else { 0xFFFF };
-                if self.ch[c].pb_mask == full {
+                if self.ch[c].pb_mask == 0xFFFF {
                     self.ch[c].pb_mask = 0;
                     self.ch[c].pb_sets += 1;
                 }
@@ -649,7 +647,6 @@ impl Device {
 
     fn low_power_entry_checks(&mut self, c: usize, what: &str) {
         let cycle = self.cycle;
-        let any_open = self.ch[c].banks.iter().any(|b| b.open);
         let rd_end = self.ch[c].rd_end;
         let wr_end = self.ch[c].wr_end;
         if cycle < rd_end {
@@ -671,7 +668,6 @@ impl Device {
         let low = self.ch[c].cke_level_since[0];
         let tcke = self.tim.ps("tCKE");
         self.need_ps(c, Rule::tCKE, Some(low), tcke, "CKE_n LOW pulse before entry");
-        let _ = any_open;
     }
 
     pub(crate) fn pde(&mut self, c: usize) {
@@ -725,6 +721,18 @@ impl Device {
                     self.viol(c, Rule::tCPDED, format!("not NOP(1) / CABI_n HIGH {} clocks after entry (tCPDED = {n})", cycle - entry));
                 }
             }
+            if self.ch[c].hib_low {
+                // CKE_n is HIGH again after the LOW pulse that started the hibernate exit: the channel is in plain self refresh from here
+                let (lo, hi) = (self.ch[c].cke_level_since[0], self.ch[c].cke_level_since[1]);
+                let xhp = self.tim.ps("tXHP");
+                if hi < lo + xhp {
+                    self.viol(c, Rule::tXHP, format!("CKE_n LOW for {} ps to exit hibernate self refresh, tXHP = {xhp} ps", hi.saturating_sub(lo)));
+                }
+                self.ch[c].hib_low = false;
+                self.ch[c].hib_rehigh_ps = Some(hi);
+                self.ch[c].hib_exit_ps = Some(self.t_now);
+                self.ch[c].mode = Mode::SelfRefresh { hib: false };
+            }
             return;
         }
         // CKE_n low: exit (the NOP command with it)
@@ -746,16 +754,27 @@ impl Device {
             }
             Mode::SelfRefresh { hib } => {
                 let sre = self.ch[c].sre_cycle.unwrap_or(0);
+                let sre_ps = self.ch[c].sre_ps;
+                if hib {
+                    // §7.20 Figure 100: the first CKE_n LOW starts the exit sequence (CKE_n HIGH again after tXHP, then at least tXSH in self refresh)
+                    if !self.ch[c].hib_low {
+                        let h = self.tim.ps("tHSRF");
+                        self.need_ps(c, Rule::tHSRF, Some(sre_ps), h, "hibernate self refresh entry to exit");
+                        self.ch[c].hib_low = true;
+                    }
+                    return;
+                }
                 let srx_min = self.tim.nck("tCKSRE") + self.tim.nck("tCKSRX");
                 self.need(c, Rule::tCKESR, Some(sre), srx_min, "SRE to SRX (tCKSRE + tCKSRX)");
-                let esr = self.tim.ps("tCKESR");
-                let sre_ps = self.ch[c].sre_ps;
-                if self.t_now < sre_ps + esr {
-                    self.viol(c, Rule::tCKESR, format!("self refresh lasted {} ps, tCKESR = {esr} ps", self.t_now - sre_ps));
-                }
-                if hib {
-                    let h = self.tim.ps("tHSRF");
-                    self.need_ps(c, Rule::tHSRF, Some(sre_ps), h, "hibernate self refresh entry to exit");
+                if let Some(rh) = self.ch[c].hib_rehigh_ps.take() {
+                    // after a hibernate exit tXSH supersedes tCKESR as the minimum time in self refresh
+                    let xsh = self.tim.ps("tXSH");
+                    self.need_ps(c, Rule::tXSH, Some(rh), xsh, "hibernate exit to self refresh exit");
+                } else {
+                    let esr = self.tim.ps("tCKESR");
+                    if self.t_now < sre_ps + esr {
+                        self.viol(c, Rule::tCKESR, format!("self refresh lasted {} ps, tCKESR = {esr} ps", self.t_now - sre_ps));
+                    }
                 }
                 if self.ck_run < self.tim.nck("tCKSRX") as u64 && self.ck_run != 0 {
                     self.viol(c, Rule::tCKSRX, format!("CK stable for {} clocks before SRX, tCKSRX = {}", self.ck_run, self.tim.nck("tCKSRX")));
@@ -768,9 +787,6 @@ impl Device {
                     b.last_ref_ps = Some(self.t_now);
                 }
                 self.ch[c].sre_cycle = None;
-                if hib {
-                    self.ch[c].hib_exit_ps = Some(self.t_now);
-                }
             }
             Mode::Normal => {}
         }
@@ -811,14 +827,11 @@ impl Device {
         let same_bg = bg_en && self.ch[c].last_col.is_some_and(|(_, lb, _, _)| bg_of(lb) == bg_of(bank));
         let ccd = if same_bg { ccdl } else { self.tim.nck("tCCDS") };
         let last = self.ch[c].last_col;
-        if let Some((lc, lb, lread, _)) = last {
-            if lread || !is_read {
-                // READ-READ and WRITE-WRITE (and WRITE after READ: bus checked at the data)
-                if lread == is_read {
-                    self.need(c, Rule::tCCD, Some(lc), ccd, "column to column");
-                }
-            }
-            let _ = lb;
+        // READ-READ and WRITE-WRITE (WRITE after READ: bus checked at the data; READ after WRITE: tWTR)
+        if let Some((lc, _, lread, _)) = last
+            && lread == is_read
+        {
+            self.need(c, Rule::tCCD, Some(lc), ccd, "column to column");
         }
         // internal WRITE to READ: WLmrs + BL/8 + RU(tWTR/tCK)
         if is_read && let Some((wc, wb)) = self.ch[c].last_wr {
@@ -847,7 +860,8 @@ impl Device {
         self.viols.len()
     }
 
-    pub(crate) fn rd(&mut self, c: usize, bank: u8, col: u16, ap: bool, ce: bool, t_r: u64) {
+    pub(crate) fn rd(&mut self, c: usize, a: Col, t_r: u64) {
+        let Col { bank, col, ap, ce } = a;
         let cycle = self.cycle;
         let tainted = self.col_checks(c, bank, true, false);
         if !ce && !self.rst.straps.pc_mode {
@@ -864,7 +878,7 @@ impl Device {
         let bk = self.ch[c].banks[b];
         let tainted = tainted || bk.tainted;
         if ce {
-            self.sched_read(c, bank, bk.row, col, t_r, rl, crc, crcrl, tainted, false);
+            self.sched_read(c, RdReq { bank, row: bk.row, col, crc_on: crc, crcrl, tainted, training: false }, t_r, rl);
             let end = cycle + rl + if crc { crcrl } else { 0 } + 2;
             self.ch[c].rd_end = self.ch[c].rd_end.max(end);
             self.read_bus_note(c, cycle + rl, cycle + rl + 2);
@@ -885,7 +899,8 @@ impl Device {
         self.ch[c].last_rd = Some(cycle);
     }
 
-    pub(crate) fn wr(&mut self, c: usize, kind: WKind, bank: u8, col: u16, ap: bool, ce: bool, t_r: u64) {
+    pub(crate) fn wr(&mut self, c: usize, kind: WKind, a: Col, t_r: u64) {
+        let Col { bank, col, ap, ce } = a;
         let cycle = self.cycle;
         let masked = kind != WKind::Wom;
         let tainted = self.col_checks(c, bank, false, masked);
@@ -901,11 +916,10 @@ impl Device {
         let crcwl = self.ch[c].mr.crcwl().unwrap_or(10) as u64;
         let wrnck = self.wr_nck(c) as u64;
         let row = self.ch[c].banks[b].row;
-        let bk = self.ch[c].banks[b];
         // bus: write data must not start while read data is still on the bus
         self.write_bus_check(c, cycle + wl);
         if ce {
-            self.sched_write(c, kind, bank, row, col, ap, t_r, wl, tainted, false);
+            self.sched_write(c, WrReq { kind, bank, row, col, ap, tainted, training: false }, t_r, wl);
         }
         if kind.mask_cycles() > 0 {
             self.ch[c].ca_busy_until = cycle + 1 + kind.mask_cycles() as u64;
@@ -921,7 +935,6 @@ impl Device {
         let bkm = &mut self.ch[c].banks[b];
         bkm.last_wr = Some(cycle);
         bkm.last_wr_masked = masked;
-        let _ = bk;
         if ap && bkm.open {
             let start = (cycle + wl + 2 + wrnck).max(bkm.last_act.unwrap_or(0) + tras as u64);
             bkm.ap_at = Some(start);

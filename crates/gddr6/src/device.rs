@@ -2,7 +2,7 @@
 //! The GDDR6 device: state, the `eval` contract, reset / initialization, CK handling, input timing and the rule plumbing.
 //! Command execution is in `exec.rs`, the WCK / data path in `lane.rs`, training in `train.rs`.
 
-use crate::command::{WKind, Cmd};
+use crate::command::WKind;
 use crate::config::{CheckMode, Config};
 use crate::memory::Memory;
 use crate::mr::ModeRegisters;
@@ -119,6 +119,8 @@ pub struct Lane {
     /// Time of the latest divided-WCK rising edge (every `ratio`-th rising crossing).
     pub div_edge_ps: Option<u64>,
     pub last_rise_ps: Option<u64>,
+    /// The WCK period disagreed with MR10 OP9 (tWCK(ratio)) and was reported; cleared when the period matches again.
+    pub ratio_bad: bool,
     pub last_event_ps: Option<u64>,
     /// Time since which WCK has been static (no crossing); None while toggling.
     pub static_since: Option<u64>,
@@ -226,7 +228,10 @@ pub struct Channel {
     pub sre_ps: u64,
     pub exit_cycle: Option<(u64, bool)>,
     pub hib_exit_ps: Option<u64>,
-    pub cat_pass_cycle: Option<u64>,
+    /// Hibernate self refresh exit sequence: CKE_n has been pulled LOW (waiting for it to go HIGH again after tXHP).
+    pub hib_low: bool,
+    /// Time CKE_n went HIGH again after the hibernate exit pulse: the channel is in self refresh for at least tXSH from here.
+    pub hib_rehigh_ps: Option<u64>,
     // initialization
     pub n_refab_init: u32,
     pub mrs_since_reset: u32,
@@ -248,8 +253,6 @@ pub struct Channel {
     pub next_burst_id: u64,
     pub mask_pending: Option<u64>,
     pub ca_busy_until: u64,
-    pub vref_until_ps: u64,
-    pub vref_edc_undef_until_ps: u64,
     pub mrs_mod_until: u64,
     pub temp_readout_ok_ps: u64,
     pub rd_bus_end: u64,
@@ -300,7 +303,8 @@ impl Channel {
             sre_ps: 0,
             exit_cycle: None,
             hib_exit_ps: None,
-            cat_pass_cycle: None,
+            hib_low: false,
+            hib_rehigh_ps: None,
             n_refab_init: 0,
             mrs_since_reset: 0,
             first_cmd_cycle: None,
@@ -319,8 +323,6 @@ impl Channel {
             next_burst_id: 0,
             mask_pending: None,
             ca_busy_until: 0,
-            vref_until_ps: 0,
-            vref_edc_undef_until_ps: 0,
             mrs_mod_until: 0,
             temp_readout_ok_ps: 0,
             rd_bus_end: 0,
@@ -367,7 +369,6 @@ pub struct Device {
     pub(crate) ck: Option<bool>,
     pub(crate) last_rise_ps: Option<u64>,
     pub(crate) last_fall_ps: Option<u64>,
-    pub(crate) last_rise_ps2: Option<u64>,
     pub(crate) ck_run: u64,
     pub(crate) ch: [Channel; 2],
     pub(crate) lanes: [[Lane; 2]; 2],
@@ -380,8 +381,19 @@ pub struct Device {
     pub(crate) trace: Vec<String>,
     pub(crate) tracing: bool,
     pub(crate) det_crc: u64,
-    pub(crate) eye_hits: u64,
-    pub(crate) wl_sweep: u64,
+}
+
+/// A literal limit of the checker, offset by the mutation hook (feature `mutation`, see mutation.rs); the value itself otherwise.
+#[cfg_attr(not(feature = "mutation"), allow(unused_variables))] // `key` only names the literal for the mutation runner
+pub(crate) fn lit(key: &str, v: i64) -> i64 {
+    #[cfg(feature = "mutation")]
+    {
+        v + crate::mutation::lit_delta(key)
+    }
+    #[cfg(not(feature = "mutation"))]
+    {
+        v
+    }
 }
 
 impl Device {
@@ -410,7 +422,6 @@ impl Device {
             ck: None,
             last_rise_ps: None,
             last_fall_ps: None,
-            last_rise_ps2: None,
             ck_run: 0,
             ch: [Channel::new(), Channel::new()],
             lanes: Default::default(),
@@ -423,8 +434,6 @@ impl Device {
             trace: Vec::new(),
             tracing: false,
             det_crc: 0,
-            eye_hits: 0,
-            wl_sweep: 0,
         };
         d.set_lanes_enabled();
         d
@@ -531,21 +540,12 @@ impl Device {
 
     /// Like `need` but the limit is a ps duration since a ps timestamp.
     pub(crate) fn need_ps(&mut self, ch: usize, rule: Rule, since_ps: Option<u64>, ps: u64, what: &str) {
+        #[cfg(feature = "mutation")]
+        let ps = ((ps as i64) + crate::mutation::rule_delta(rule.name()) * self.tck() as i64).max(0) as u64;
         if let Some(s) = since_ps
             && self.t_now < s + ps
         {
             self.viol(ch, rule, format!("{what}: {} ps after the reference, {} ps required", self.t_now - s, ps));
-        }
-    }
-
-    pub(crate) fn lit(&self, _key: &str, v: i64) -> i64 {
-        #[cfg(feature = "mutation")]
-        {
-            v + crate::mutation::lit_delta(_key)
-        }
-        #[cfg(not(feature = "mutation"))]
-        {
-            v
         }
     }
 
@@ -691,7 +691,7 @@ impl Device {
             let (a, b) = (&p.ch[c], &self.last_in.ch[c].clone());
             let changed = a.ca.diff(&b.ca, 0x7FF) != 0 || a.cabi_n != b.cabi_n || a.cke_n != b.cke_n;
             if changed {
-                if t < self.ch[c].hold_until_ps && self.ch[c].r_frame.is_some() {
+                if t < self.ch[c].hold_until_ps {
                     let tah = self.tim.ps("tAH");
                     self.viol(c, Rule::tAH, format!("CA/CABI_n/CKE_n changed {} ps after the CK edge, tAH = {tah} ps", t + tah - self.ch[c].hold_until_ps));
                 }
@@ -716,7 +716,6 @@ impl Device {
     }
 
     fn clock(&mut self, p: &PinsIn) {
-        let t = self.t_now;
         let (ct, cc) = (p.ck_t.level(), p.ck_c.level());
         let state = match (ct, cc) {
             (Some(a), Some(b)) if a != b => Some(a),
@@ -742,7 +741,6 @@ impl Device {
         } else {
             self.ck_fall(p);
         }
-        let _ = t;
     }
 
     fn ck_rise(&mut self, p: &PinsIn) {
@@ -752,6 +750,14 @@ impl Device {
             let both_sr = self.ch.iter().all(|c| matches!(c.mode, Mode::SelfRefresh { .. }));
             if period > 4 * self.tck() {
                 // CK may only stop in self refresh (after tCKSRE, both channels)
+                for c in 0..2 {
+                    // CK must keep running tCKSRE clocks after SRE entry: the last edge before the stop is cycle `self.cycle`
+                    if let Mode::SelfRefresh { .. } = self.ch[c].mode {
+                        let sre = self.ch[c].sre_cycle;
+                        let n = self.tim.nck("tCKSRE");
+                        self.need(c, Rule::tCKSRE, sre, n, "SRE to CK stop");
+                    }
+                }
                 let ok = both_sr || self.ch.iter().any(|c| c.hib_exit_ps.is_some());
                 if !ok && self.cycle >= self.tim.nck("tINIT3") as u64 {
                     self.viol(0, Rule::init_no_clock, format!("CK stopped for {period} ps outside self refresh"));
@@ -782,12 +788,16 @@ impl Device {
             let tck = self.tck();
             if let Some(lr) = self.last_rise_ps && t - lr <= 4 * tck {
                 let tcl = self.tim.row("tCL").and_then(|r| r.min).map_or(0, |x| x.ps);
-                if w * 1000 < tcl * 1000 / 1000 * 1000 / 1000 && tcl > 0 && w < tcl {
+                if tcl > 0 && w < tcl {
                     self.viol(0, Rule::tCL, format!("CK low {w} ps < tCL(min) {tcl} ps"));
+                }
+                if let Some(m) = self.tim.row("tCL").and_then(|r| r.max)
+                    && w > m.ps
+                {
+                    self.viol(0, Rule::tCL, format!("CK low {w} ps > tCL(max) {} ps", m.ps));
                 }
             }
         }
-        self.last_rise_ps2 = self.last_rise_ps;
         self.last_rise_ps = Some(t);
         self.cycle += 1;
         self.ck_run += 1;
@@ -820,6 +830,12 @@ impl Device {
             let tch = self.tim.row("tCH").and_then(|r| r.min).map_or(0, |x| x.ps);
             if tch > 0 && w < tch {
                 self.viol(0, Rule::tCH, format!("CK high {w} ps < tCH(min) {tch} ps"));
+            }
+            if let Some(m) = self.tim.row("tCH").and_then(|r| r.max)
+                && w > m.ps
+                && w <= 4 * self.tck()
+            {
+                self.viol(0, Rule::tCH, format!("CK high {w} ps > tCH(max) {} ps", m.ps));
             }
         }
         self.last_fall_ps = Some(t);
@@ -881,11 +897,11 @@ impl Device {
             if !matches!(self.ch[c].mode, Mode::Normal) || self.cycle < self.tim.nck("tINIT3") as u64 {
                 continue;
             }
-            if self.ch[c].n_refab_init < 2 {
+            if (self.ch[c].n_refab_init as i64) < lit("init_refabs", 2) {
                 continue;
             }
             // 9 x tREFI between REFab (or per-bank refresh of each bank)
-            let limit = 9 * trefi;
+            let limit = lit("refi_postpone_mult", 9) as u64 * trefi;
             let stale = if self.ch[c].used_pb {
                 self.ch[c].banks.iter().filter_map(|b| b.last_ref_ps).min().filter(|_| self.ch[c].banks.iter().all(|b| b.last_ref_ps.is_some()))
             } else {
@@ -915,7 +931,7 @@ impl Device {
             }
         }
         // a row may stay active at most 9 x tREFI (Table 73 tRAS max)
-        let max_cyc = 9 * trefi / self.tck();
+        let max_cyc = lit("ras_max_mult", 9) as u64 * trefi / self.tck();
         for c in 0..2 {
             for b in 0..16 {
                 let bk = self.ch[c].banks[b];
@@ -943,14 +959,16 @@ impl Device {
 }
 
 impl Device {
-    /// Convenience for tests: the CA bus bit value.
-    #[allow(dead_code)]
-    pub(crate) fn cmd_name(c: &Cmd) -> &'static str {
-        c.abbr()
+    /// Test hook: the time CKE_n went HIGH again after the hibernate self refresh exit pulse of channel `c`.
+    pub fn hib_rehigh_ps(&self, c: usize) -> Option<u64> {
+        self.ch[c].hib_rehigh_ps
     }
-}
 
-impl Device {
+    /// Test hook: time of the latest WCK crossing seen on lane `b` of channel `c`.
+    pub fn lane_last_event_ps(&self, c: usize, b: usize) -> Option<u64> {
+        self.lanes[c][b].last_event_ps
+    }
+
     /// Test hook: (phase detector reading in ps, trained reading) of lane `b` of channel `c`.
     pub fn lane_dbg(&self, c: usize, b: usize) -> (Option<i64>, i64) {
         (self.lanes[c][b].eps, self.lanes[c][b].sync_eps)

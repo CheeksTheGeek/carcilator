@@ -10,7 +10,13 @@ import re
 import sys
 
 root = sys.argv[1] if len(sys.argv) > 1 else '.'
-names = re.findall(r'^\s+\w+ => \("([^"]+)"', open(f'{root}/crates/gddr6/src/rules.rs').read(), re.M)
+ids = dict(re.findall(r'^\s+(\w+) => \("([^"]+)"', open(f'{root}/crates/gddr6/src/rules.rs').read(), re.M))
+srcs = ''.join(open(f'{root}/crates/gddr6/src/{f}.rs').read() for f in ('exec', 'device', 'lane', 'train'))
+# only rules whose limit passes through Device::need / need_ps (or the explicit rule_delta hooks) can be offset by `rule:`; the others are Protocol rules,
+# literal limits (`lit:` targets below) or MHz rows, and a rule: target for them could never fire
+hooked = set(re.findall(r'need(?:_ps)?\(\s*\w+,\s*Rule::(\w+)', srcs)) | set(re.findall(r'rule_delta\("([^"]+)"\)', srcs))
+names = [n for i, n in ids.items() if i in hooked or n in hooked]
+lits = sorted(set(re.findall(r'lit\("(\w+)"', srcs)))
 rows = {}
 cur = None
 for line in open(f'{root}/docs/ref/gddr6/timing.toml'):
@@ -28,6 +34,8 @@ for line in open(f'{root}/docs/ref/gddr6/timing.toml'):
 out = ['# label|sense|GDDR6_MUTATE spec without the delta']
 for n in names:
     out.append(f'{n}|min|rule:{n}')
+for k in lits:
+    out.append(f'lit.{k}|min|lit:{k}')
 for n, r in rows.items():
     if r['unit'] == 'MHz':
         continue

@@ -69,7 +69,8 @@ impl Timings {
         Timings::build(cfg, true)
     }
 
-    fn build(cfg: &Config, _mutate: bool) -> Timings {
+    #[cfg_attr(not(feature = "mutation"), allow(unused_variables))] // `mutate` only selects the mutation hook
+    fn build(cfg: &Config, mutate: bool) -> Timings {
         let tck = cfg.tck_ps as f64;
         let mut best: HashMap<&'static str, (u32, &'static Param)> = HashMap::new();
         for p in PARAMS {
@@ -82,17 +83,22 @@ impl Timings {
         }
         let mut rows = HashMap::new();
         for (name, (_, p)) in best {
-            let conv = |v: Option<f64>, is_max: bool| v.map(|v| {
-                #[allow(unused_mut)]
-                let mut ps = to_ps(v, p.unit, tck);
-                #[cfg(feature = "mutation")]
-                if _mutate && let Some(s) = crate::mutation::spec() && s.kind == "param" && s.name == name && s.max == is_max {
-                    crate::mutation::hit();
-                    ps += s.delta as f64 * tck;
-                }
-                let _ = is_max;
-                mk(ps, cfg.tck_ps)
-            });
+            let conv = |v: Option<f64>, is_max: bool| {
+                v.map(|v| {
+                    let ps = to_ps(v, p.unit, tck);
+                    #[cfg(feature = "mutation")]
+                    let ps = match crate::mutation::spec() {
+                        Some(s) if mutate && s.kind == "param" && s.name == name && s.max == is_max => {
+                            crate::mutation::hit();
+                            ps + s.delta as f64 * tck
+                        }
+                        _ => ps,
+                    };
+                    #[cfg(not(feature = "mutation"))]
+                    let _ = is_max;
+                    mk(ps, cfg.tck_ps)
+                })
+            };
             let (mut min, mut max) = (conv(p.min, false), conv(p.max, true));
             let (mut min_mhz, mut max_mhz) = (None, None);
             if p.unit == Unit::Mhz {

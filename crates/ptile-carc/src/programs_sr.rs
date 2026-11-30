@@ -147,7 +147,19 @@ async fn ptile_sriov(h: &mut Host) -> Result<(), String> {
     h.cfg_fn = vf0.func;
     let id = h.cfg_read(0).await?;
     h.cfg_fn = 0;
-    h.check(id & 0xffff == 0xffff && id >> 16 != 0xffff, &format!("VF0 device / vendor ID {id:#010x}: Vendor ID reads FFFF, the Device ID is the VF Device ID"));
+    // PCIe Base 4.0+ 9.3.4.1.1 / 9.3.4.1.2: a VF's Vendor ID and Device ID both read FFFFh; the VF Device ID is in the PF's SR-IOV capability (+1Ah)
+    h.check(id == 0xffff_ffff, &format!("VF0 device / vendor ID {id:#010x}: both read FFFFh"));
+    let (mut off, mut vf_did, mut guard) = (0x100u32, None, 0);
+    while off != 0 && guard < 16 {
+        let hd = h.cfg_read(off).await?;
+        if hd & 0xffff == 0x0010 {
+            vf_did = Some(h.cfg_read(off + 0x18).await? >> 16);
+            break;
+        }
+        off = (hd >> 20) & 0xffc;
+        guard += 1;
+    }
+    h.check(matches!(vf_did, Some(d) if d != 0xffff), &format!("PF0 SR-IOV VF Device ID {vf_did:x?}"));
     // isolation of the BAR RAMs: the same offset in every BAR holds that function's own value
     for f in &funs {
         h.mem_write(f.bar + 0x100, &le(0xa000_0000 | f.idx as u32)).await?;

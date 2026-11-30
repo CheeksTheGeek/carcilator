@@ -158,7 +158,7 @@ module ptile_rp_ref #(
             j_idx[wp_v[4:0]] <= i0; j_ndw[wp_v[4:0]] <= 5'(ch / 4); j_tag[wp_v[4:0]] <= rx_st_hdr[79:72]; j_rid[wp_v[4:0]] <= rx_st_hdr[95:80];
             j_bc[wp_v[4:0]] <= (rem == 4096) ? 12'd0 : rem[11:0]; j_low[wp_v[4:0]] <= lo;
             wp_v = wp_v + 6'd1;
-            rem = rem - ch; i0 = i0 + 14'(ch / 4); lo = 7'd0;
+            rem = rem - ch; i0 = i0 + 14'(ch / 4); lo = 7'(lo + 7'(ch)); // Lower Address: low 7 bits of each completion's first byte (PCIe Base 6.0 2.3.1.1)
           end
           j_wp <= wp_v;
           i0 = c_addr[15:2];

@@ -3,7 +3,7 @@
 //! builder, a parser and the [`EdidRule`] checker. The base block layout (VESA E-EDID) and the CEA extension / data block framing (CEA-861-D 7.5) are not in the
 //! HDMI text: they are written from the public structure of those standards and marked "defined here" in the README; only the VSDB fields are HDMI's.
 
-use crate::mutation::enabled;
+use crate::mutation::{enabled, lim};
 use crate::rules::EdidRule;
 use crate::{Ps, Violation};
 
@@ -349,7 +349,7 @@ pub fn check(e: &[u8], hdmi_sink: bool) -> Vec<Violation<EdidRule>> {
                 continue;
             }
             let n = p.len();
-            if !(5..=31).contains(&n) || n < Vsdb::required_len(&p) {
+            if (n as i64) < lim("E6.min", 5) || (n as i64) > lim("E6.max", 31) || n < Vsdb::required_len(&p) {
                 flag(EdidRule::VsdbLength, format!("VSDB length {n}"));
             }
             if let Some(v) = Vsdb::parse(&p) {
@@ -359,7 +359,7 @@ pub fn check(e: &[u8], hdmi_sink: bool) -> Vec<Violation<EdidRule>> {
                 if (v.dc_30 || v.dc_48) && !v.dc_36 {
                     flag(EdidRule::DeepColor36, "DC_36bit missing".into());
                 }
-                let bad_lat = |x: u8| x > 251 && x != 255;
+                let bad_lat = |x: u8| x as i64 > lim("E9.max_latency", 251) && x != 255;
                 let lat_flags = p.len() > 7 && (p[7] & 0x40 != 0) && (p[7] & 0x80 == 0);
                 if lat_flags || [v.latency, v.i_latency].iter().flatten().any(|(a, b)| bad_lat(*a) || bad_lat(*b)) {
                     flag(EdidRule::LatencyFlags, "latency flags / values".into());

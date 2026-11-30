@@ -82,6 +82,24 @@ fn every_edid_rule_has_a_negative_and_a_clean_twin() {
     }
 }
 
+/// HDMI-E6 at its edges (Table 8-15): the smallest legal VSDB has N = 5 (the physical address), the largest N = 31 (the 5 bit length field). N = 4 is too short; 32 cannot be
+/// written, so `E6.max` + 1 is an equivalent mutation, and N = 4 is also caught by the cross-check against the announced fields, so `E6.min` - 1 is one too.
+#[test]
+fn vsdb_length_edges() {
+    let rules = |n: usize| {
+        let mut p = vec![3, 0xC, 0, 0x10, 0x00];
+        p.resize(n, 0);
+        let mut blk = vec![3 << 5 | n as u8];
+        blk.extend(p);
+        let b = EdidBuilder { cea: Some(CeaExt { extra_blocks: vec![blk], ..Default::default() }), ..Default::default() };
+        edid::check(&b.build(), true).iter().map(|x| x.rule).collect::<Vec<_>>()
+    };
+    assert!(rules(5).is_empty(), "{:?}", rules(5));
+    assert!(rules(31).is_empty(), "{:?}", rules(31));
+    assert!(rules(6).is_empty() && rules(30).is_empty());
+    assert!(rules(4).contains(&EdidRule::VsdbLength));
+}
+
 #[test]
 fn a_dvi_edid_has_no_vsdb_and_is_not_an_error_for_a_dvi_sink() {
     let e = EdidBuilder::dvi().build();
@@ -158,6 +176,17 @@ fn ddc_rule_negatives() {
     assert!(ddc_rules(&bench(None, vec![read_txn(0, 0, 4)], Pins { p5v: true, hpd: false })).is_empty());
     // H1: HPD high without +5 V
     assert_eq!(ddc_rules(&bench(Some(&e), vec![], Pins { p5v: false, hpd: true })), vec![DdcRule::HpdPower]);
+}
+
+/// Data bytes the sink drives are not addresses: a block whose bytes equal the segment pointer address (0x60) or the EDID address (0xA0, 0xA1) is no event for the checker.
+#[test]
+fn read_data_that_looks_like_an_address_is_not_a_segment_pointer() {
+    let mut b = EdidBuilder::hdmi(Vsdb { phys: [1, 0, 0, 0], ..Default::default() });
+    b.more = vec![[0x60; 128], [0xA0; 128]];
+    let e = b.build();
+    let on = Pins { p5v: true, hpd: true };
+    let txns = vec![read_txn(1, 0, 128), read_txn(1, 128, 128)];
+    assert!(ddc_rules(&bench(Some(&e), txns, on)).is_empty());
 }
 
 #[test]

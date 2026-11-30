@@ -4,7 +4,7 @@
 //!
 //! `HdmiCecNode` ports: `wake`, `cec` (the resolved line) in, `cec_lo` out. Parameters: `ADDR` (logical address), `PHYS` (physical address A.B.C.D as 16 bits), `DEVTYPE`,
 //! `WAKE_PS`, `TIME_UNIT_FS`. It answers <Give Physical Address> with <Report Physical Address>, <Give OSD Name> with <Set OSD Name>, <Get CEC Version> with
-//! <CEC Version> and <Give Device Vendor ID> with <Device Vendor ID>. Plusarg `+CEC_FAULT=acklow` (acknowledge held low 1.0 ms instead of 1.3 .. 1.7 ms: CEC-T6).
+//! <CEC Version> and <Give Device Vendor ID> with <Device Vendor ID>. Plusarg `+CEC_FAULT=acklow` (acknowledge held low 1.2 ms instead of 1.3 .. 1.7 ms: CEC-T6; below 1.05 ms the checker reads the pulse as a logical 1).
 //!
 //! `HdmiCecMon` ports: `wake`, `cec`, `script_done` in (rising edge: the testbench's script is done), `viol[31:0]` out. Parameters: `EXPECT_RX` (messages the node(s) must have
 //! received, counted process wide), `EXPECT_FRAMES` (frames the checker must have decoded).
@@ -31,7 +31,7 @@ impl Foreign for HdmiCecNode {
     fn new(init: &Init<'_>) -> Self {
         let mut node = CecNode::new(param(init, "ADDR", 0) as u8);
         if init.plusarg("CEC_FAULT=") == Some("acklow") {
-            node.ack_low = 1_000 * US;
+            node.ack_low = 1_200 * US;
         }
         HdmiCecNode {
             node,

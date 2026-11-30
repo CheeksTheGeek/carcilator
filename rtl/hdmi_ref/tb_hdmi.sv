@@ -11,7 +11,7 @@
 //        9 HDMI-K8  ACR HB1 != 0                        10 HDMI-K1  Null packet != 0      12 HDMI-K6  Audio InfoFrame version 2             13 HDMI-F1  no AVI InfoFrame
 //       14 HDMI-F2  no Audio InfoFrame                  15 HDMI-V1  AVI says PR = 1       16 HDMI-C1  a stray character                     17 HDMI-P1  control period 10 characters
 //       18 HDMI-P2  7 preamble characters               19 HDMI-G3  one trailing guard    20 HDMI-G1  one video guard (+HDMI_MODE=0)         21 HDMI-M1 HDMI-M2  HDMI stream to a DVI sink
-//   +DDC_FAULT=nack (the sink does not answer on the DDC: HDMI-H3), +HPD_FAULT=5v (HDMI-H1), +EDID_FAULT=n (the E-EDID of the sink, hdmi_ddc_sink), +HDMI_MODE=n (checker mode), +HDMI_QUIET
+//   +DDC_FAULT=nack (the sink does not answer on the DDC: HDMI-H3), +HPD_FAULT=5v (HDMI-H1), +HPD_FAULT=pulse (HDMI-H2, with CHANGE_AT_US), +EDID_FAULT=n (the E-EDID of the sink, hdmi_ddc_sink), +HDMI_MODE=n (checker mode), +HDMI_QUIET
 // Output: "HDMI E2E PASS [...]" / "HDMI E2E FAIL [...]" and "HDMI RULES [...] ids" (printed by the link sink, which ends the run), or a watchdog failure.
 `timescale 1ps/1ps
 
@@ -29,6 +29,7 @@ module tb;
   parameter int NOM_N = 6144;
   parameter int PIXELS = 1;
   parameter longint WATCH_US = 400000;
+  parameter int CHANGE_AT_US = 0;       // the sink changes its E-EDID at this time and signals it with a Hot Plug Detect low pulse (HDMI-H2 judges its length); 0: never
 
   // system clock 10 MHz (DDC reader, the wake clock of the foreign DDC model), TMDS clock 25 MHz, started once the E-EDID is read
   logic clk = 1'b0;
@@ -56,7 +57,7 @@ module tb;
     .clk(clk), .rst_n(rst_n), .scl_i(scl), .sda_i(sda), .hpd(hpd), .scl_lo(m_scl_lo), .sda_lo(m_sda_lo), .p5v(p5v),
     .done(rd_done), .fail(rd_fail), .hdmi(rd_hdmi), .phys(phys), .nblk(nblk), .sums_ok(sums_ok));
 
-  hdmi_ddc_sink #(.KIND(KIND), .PHYS(16'h1000), .DC(DC), .WAKE_PS(100000)) ddc (
+  hdmi_ddc_sink #(.KIND(KIND), .PHYS(16'h1000), .DC(DC), .CHANGE_AT_PS(64'(CHANGE_AT_US) * 64'd1000000), .WAKE_PS(100000)) ddc (
     .wake(clk), .scl(scl), .sda(sda), .p5v(p5v), .scl_lo(s_scl_lo), .sda_lo(s_sda_lo), .hpd(hpd), .viol(ddc_viol));
 
   // ---- TMDS

@@ -212,6 +212,8 @@ pub struct DdcChecker {
     was_high: bool,
     pending_seg: bool,
     in_seg_addr: bool,
+    /// The next byte is the address byte of a transaction (the first after a START or repeated START); later bytes are data.
+    expect_addr: bool,
     seg_value: Option<u8>,
     t: Ps,
 }
@@ -228,6 +230,7 @@ impl DdcChecker {
             was_high: false,
             pending_seg: false,
             in_seg_addr: false,
+            expect_addr: false,
             seg_value: None,
             t: 0,
         }
@@ -254,12 +257,15 @@ impl DdcChecker {
         match e {
             Event::Start => {
                 self.in_seg_addr = false;
+                self.expect_addr = true;
             }
             Event::Repeated => {
                 self.pending_seg = false;
                 self.in_seg_addr = false;
+                self.expect_addr = true;
             }
             Event::Stop => {
+                self.expect_addr = false;
                 if self.pending_seg {
                     self.flag(DdcRule::SegmentSequence, "a STOP follows the segment pointer: the pointer is reset".into());
                 }
@@ -274,10 +280,13 @@ impl DdcChecker {
                     if value as i64 > lim("S2.max_segment", 127) {
                         self.flag(DdcRule::SegmentRange, format!("segment pointer {value}"));
                     }
-                } else if value == SEGMENT_ADDR << 1 && ack {
-                    self.in_seg_addr = true;
-                } else if (value == EDID_ADDR << 1 || value == EDID_ADDR << 1 | 1) && !ack && self.hpd == Some(true) && self.p5v == Some(true) {
-                    self.flag(DdcRule::HpdEdid, "the E-EDID address is not acknowledged while HPD is high".into());
+                } else if self.expect_addr {
+                    self.expect_addr = false;
+                    if value == SEGMENT_ADDR << 1 && ack {
+                        self.in_seg_addr = true;
+                    } else if (value == EDID_ADDR << 1 || value == EDID_ADDR << 1 | 1) && !ack && self.hpd == Some(true) && self.p5v == Some(true) {
+                        self.flag(DdcRule::HpdEdid, "the E-EDID address is not acknowledged while HPD is high".into());
+                    }
                 }
             }
         }

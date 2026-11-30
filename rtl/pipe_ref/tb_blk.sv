@@ -2,10 +2,14 @@
 //
 // End-to-end test of the block-mode PIPE MAC: pipe_blkmac (SystemVerilog) <-> pipe_phy (the foreign module: PHY model + a spec-mode training
 // node as the Upstream Port + the lane checkers and the PIPE checker, +PIPE_SPEC=1). The MAC trains the link to L0 at 2.5 GT/s, speed-changes to
-// 8.0 GT/s through Recovery with equalization phases 1..3 and reaches L0 in 128b/130b blocks; every PCLK of every signal is checked.
+// 8.0 GT/s through Recovery with equalization phases 1..3 and reaches L0 in 128b/130b blocks, then (MAXR 3 / 4) on to 16.0 / 32.0 GT/s with
+// an equalization at each rate; every PCLK of every signal is checked. MAXR and PCLKM are the defaults of the lines below: tools/pipe/build_blk.sh
+// copies this file with them replaced (BLK_MAXR, 500 MHz PCLK up to 16.0 GT/s, 1000 MHz for 32.0 GT/s).
 // Plusargs: +BLK_FAULT=<n> (a MAC-side violation of a new rule, see pipe_blkmac.sv), +HOLD=<n> (stay in L0 n PCLK).
 `timescale 1ps/1ps
 module tb;
+  parameter MAXR = 2;
+  parameter PCLKM = 500;
   wire        pclk;
   wire        reset_n;
   wire [31:0] tx_data, rx_data;
@@ -32,7 +36,7 @@ module tb;
     .pclk_change_ok_0(pclk_change_ok), .rx_start_block_0(rx_start_block), .rx_sync_header_0(rx_sync_header),
     .chk_violations(viol), .chk_edges(edges));
 
-  pipe_blkmac mac (
+  pipe_blkmac #(.MAX_RATE(MAXR), .PCLK_MHZ(PCLKM)) mac (
     .pclk(pclk), .reset_n(reset_n), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_data_valid(tx_data_valid), .tx_elec_idle(tx_elec_idle),
     .tx_detect_rx(tx_detect_rx), .tx_compliance(tx_compliance), .power_down(power_down), .rate(rate), .width(width), .pclk_rate(pclk_rate),
     .rx_standby(rx_standby), .rx_termination(rx_termination), .m2p_message_bus(m2p), .pclk_change_ack(pclk_change_ack),
@@ -51,8 +55,8 @@ module tb;
     if (done) n_done = n_done + 1;
     if (!finished && n_done > 200 + hold) begin
       finished = 1;
-      if (viol == 0 && final_rate == 8'd2)
-        $display("BLK E2E PASS: L0 at rate %0d (8.0 GT/s, 128b/130b) after equalization, %0d PCLK, checkers clean", final_rate, edges);
+      if (viol == 0 && final_rate == MAXR)
+        $display("BLK E2E PASS: L0 at rate %0d (%s, 128b/130b) after equalization, %0d PCLK, checkers clean", final_rate, (MAXR == 2) ? "8.0 GT/s" : (MAXR == 3) ? "16.0 GT/s" : "32.0 GT/s", edges);
       else
         $display("BLK E2E FAIL: viol=%0d final_rate=%0d l0_seen=%0d", viol, final_rate, l0_seen);
       $finish;
@@ -85,8 +89,18 @@ module tb;
     end
   end
 
+  // +BLK_RX: the first words received at the first 128b/130b rate (debug)
+  integer dbg_r;
+  initial dbg_r = 0;
+  always @(posedge pclk) begin
+    if ($test$plusargs("BLK_RX") && mac.ps == 5 && mac.cur_rate != 0 && rx_valid && rx_data_valid && dbg_r < 120) begin
+      dbg_r = dbg_r + 1;
+      $display("rx %0d: sb=%0d sh=%b data=%h ls=%0d r_kind=%0d r_w=%0d lfsr=%h", dbg_r, rx_start_block, rx_sync_header[1:0], rx_data, mac.ls, mac.r_kind, mac.r_w, mac.rx_lfsr);
+    end
+  end
+
   initial begin
-    #400000000;
+    #(400000000 * (MAXR - 1));
     $display("BLK E2E TIMEOUT: l0_seen=%0d done=%0d viol=%0d edges=%0d ps=%0d ls=%0d cur_rate=%0d units=%0d", l0_seen, done, viol, edges, mac.ps, mac.ls, mac.cur_rate, mac.units);
     $finish;
   end

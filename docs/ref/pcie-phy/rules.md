@@ -62,6 +62,10 @@ and assert zero violations.
 | PHY6-EQ-02 | 4.2.7.4.2 pp.490-502 | Equalization Control steps 00b, 01b, 10b, 11b, 00b across the TS0 / TS1 of one lane at 64.0 GT/s |
 | PHY-WID-01 | 6.0 4.2.5.11 p.441; Base 5.0 4.2.4.11 p.310 | A Link is x1, x2, x4, x8 or x16 wide; x12 (and x32) exist only in Base 5.0 and earlier, so a x12 wire is flagged unless the checker was told it checks a pre-6.0 Link (`allow_x12`; the 64 GT/s checker takes widths 1, 2, 4, 8, 16 only) |
 | PHY6-EI-01 | 4.2.5.3 p.433 | The 1b/1b stream ends with an EIOS before electrical idle |
+| PHY-LBK-01 | 4.2.7.10.1 p.524, Table 4-25 p.414 | A TS1 sent in Loopback.Entry has the Loopback bit (symbol 5 bit 2) asserted |
+| PHY-LBK-02 | 4.2.7.10.1 pp.522-523 | A Loopback Lead that is about to change the data rate sends 16 consecutive TS1 (Loopback bit asserted) before the EIOS that starts the electrical idle |
+| PHY-LBK-03 | 4.2.7.10.2 p.527, 4.2.7.10.3 p.528 | A Loopback Lead sends no EIOS as data in Loopback.Active; at Loopback.Exit it sends eight consecutive EIOS (a Port that supports more than 2.5 GT/s) |
+| PHY-LBK-04 | 4.2.7.10.1 pp.522-523, 4.2.7.10.3 p.528 | After the EIOS of a Loopback Lead's rate change the Lane stays in electrical idle for 1 ms, after the eight EIOS of Loopback.Exit for 2 ms |
 | PHY6-TS-04 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding |
 | PHY6-TS-05 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear |
 | PHY6-TS-06 | Table 4-28 pp.423-424, 4.2.7.4.4 p.503 | Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear |

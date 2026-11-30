@@ -229,9 +229,14 @@ encodings too), so x12 is a pre-6.0 width: `Cfg::x12` lets `TrainNode` take 12 l
 PIPE: `crates/pcie-pipe/src/phy.rs` has a block-mode PHY (`Partner::Spec`, `Phy::with_node`; TxStartBlock / SyncHeader, RxStartBlock /
 SyncHeader, the 8.27 TxDataValid / RxDataValid gap), `blockmac.rs` is the Rust reference MAC (reaches L0 at Gen3 / 4 / 5 against the
 spec-mode partner, `PIPE-BLK-01` gap checker), `phy::enable_mac_check` runs the lane checker and word / gap checkers on the MAC's output.
-`rtl/pipe_ref/pipe_blkmac.sv` is an x1 32-bit SystemVerilog MAC (Gen1 training, speed change, Equalization phases 1-3, 128b/130b blocks);
-`tools/pipe/run_blk.sh` runs it under Carcilator against the Rust partner to Gen3 L0 and runs one negative run per new rule
-(PHY-EQ-01, PHY-TS-03/04/05, PHY-EI-01, PIPE-BLK-02a, PIPE-BLK-01).
+`rtl/pipe_ref/pipe_blkmac.sv` is an x1 32-bit SystemVerilog MAC (Gen1 training, speed change, Equalization phases 1-3, 128b/130b blocks) with
+parameters `MAX_RATE` (2 / 3 / 4 = 8.0 / 16.0 / 32.0 GT/s) and `PCLK_MHZ` (500; 1000 at 32.0 GT/s, Table 3-1 on the 32-bit path): after L0 at 8.0 GT/s it
+directs the next speed change from a 128b/130b rate (RcvrLock with EIEOS and speed_change TS1, RcvrCfg with the 128b/130b EQ TS2, an EIOS block,
+the PIPE rate change), equalizes at every new rate, and uses the EIEOS pattern, SKP symbol (99h) and SDS body (87h) of the rate, an EIEOSQ of two
+EIEOS at 32.0 GT/s, and a Control SKP OS before the SDS (16.0 GT/s and above). Its receiver ignores blocks until an EIEOS shows the alignment
+(4.2.2.1.1). `tools/pipe/run_blk.sh` builds the three rates and runs each under Carcilator against the Rust partner to L0, then one negative run per
+rule: PHY-EQ-01, PHY-TS-03/04/05, PHY-EI-01, PIPE-BLK-02a, PIPE-BLK-01 (8.0 GT/s build), PHY-SDS-02, PHY-OS-01, PHY-SKP-05 (16.0 and 32.0 GT/s), PHY-SDS-01
+(32.0 GT/s); a fault run counts only if its own rule id is printed with a non-zero match count.
 
 `--skp 4` timeouts: root cause is idle-row dropping in `SpecLink` (queue backlog over 32 rows) compressing the idle time the engine and
 scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp 8` / `--skp 4` pass and only run longer.
@@ -247,4 +252,4 @@ scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp
 * The shim's SKP in flit mode on the engine path is Standard-only.
 * A SKP OS waits for the packet in flight (no "delay by at most one max TLP" bound).
 * PIPE: LocalFS / LF / GetLocalPresetCoefficients message-bus flow (7.1) is not modelled; the SV MAC and the PHY use the preset table instead. The
-  SV MAC is x1, 32-bit, DSP role, EQ phases 1-3 to Gen3 only (the Rust MAC reaches Gen4 / Gen5).
+  SV MAC is x1, 32-bit, DSP role, 5.0 GT/s is skipped like the Rust MAC (2.5 -> 8.0 -> 16.0 -> 32.0 GT/s).

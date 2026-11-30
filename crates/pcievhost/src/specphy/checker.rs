@@ -95,6 +95,10 @@ rules![
     ("PHY-CMP-08", "4.2.10 p.543", "The two error status Symbols of a Modified Compliance Sequence are identical"),
     ("PHY6-CMP-01", "4.2.14 pp.548-549, 4.2.15 p.549", "The 1b/1b Compliance Pattern (137 blocks: level 3, level 0, two toggle blocks, the two per-lane blocks, EIEOS, 64 idle blocks, level 2, level 1, 64 idle blocks) and Modified Compliance Pattern (EIEOS, 256 idle blocks, 255 x SKP OS + 256 idle blocks)"),
     ("PHY6-CMP-02", "4.2.16 p.549, 4.2.17 p.550", "The Jitter Measurement Pattern (52 UI) and the High / Low Swing Toggle Pattern on the Lanes they are on"),
+    ("PHY-RT-01", "Table 4-26 pp.419-420", "Retimer Present / Two Retimers Present (TS2 symbol 5 bits 4, 5) are reserved at 8.0 GT/s and above and clear"),
+    ("PHY-RT-02", "4.2.5.1 p.410, 4.3.7.2 p.588", "Retimer Equalization Extend (TS1 symbol 7 bit 7) is clear in the TS1 of a Downstream or Upstream Port at 16.0 GT/s and above: only a Retimer sets it"),
+    ("PHY-RT-03", "4.3.6.7 p.578, Table 4-26 p.419", "A Retimer's TS2 at 2.5 GT/s has Retimer Present set, and Two Retimers Present only together with it"),
+    ("PHY-RT-04", "Table 4-26 p.419, 4.3.6.7 p.578", "The TS2 of a Downstream or Upstream Port at 2.5 GT/s has Retimer Present and Two Retimers Present clear: only a Retimer sets them"),
     ("PHY6-TS-04", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding"),
     ("PHY6-TS-05", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear"),
     ("PHY6-TS-06", "Table 4-28 pp.423-424, 4.2.7.4.4 p.503", "Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear"),
@@ -334,6 +338,7 @@ pub struct Checker128 {
     lb: Option<LbState>,
     cmp: Option<CmpState>,
     last_eios: bool,
+    retimer_port: bool,
     pub flits: u64,
     pub violations: Vec<Violation>,
     pub blocks: u64,
@@ -375,11 +380,18 @@ impl Checker128 {
             lb: None,
             cmp: None,
             last_eios: false,
+            retimer_port: false,
             flits: 0,
             violations: vec![],
             blocks: 0,
             stats: OsStats::default(),
         }
+    }
+
+    /// These are the transmit pins of a Retimer Pseudo Port: it may set Retimer Equalization Extend (4.3.7.2).
+    pub fn with_retimer_port(mut self) -> Self {
+        self.retimer_port = true;
+        self
     }
 
     /// Check a Polling.Compliance pattern from the first block on (4.2.11 .. 4.2.13): `modified` the Modified Compliance Pattern, `special` the
@@ -902,8 +914,14 @@ impl Checker128 {
 
     /// Field rules of Table 4-25 on one lane's TS (and the Equalization Control sequence on lane 0).
     fn ts_fields(&mut self, l: usize, t: &TsMsg) {
+        if t.kind == TsKind::Ts2 && t.ctl & 0x30 != 0 {
+            self.v("PHY-RT-01", format!("lane {l}: TS2 Training Control {:#04x}", t.ctl));
+        }
         if t.kind != TsKind::Ts1 {
             return;
+        }
+        if t.retimer_ext && self.rate >= Rate::G4 && !self.retimer_port {
+            self.v("PHY-RT-02", format!("lane {l}"));
         }
         if t.ec == 1 && t.reject {
             self.v("PHY-TS-03", format!("lane {l}"));
@@ -2314,11 +2332,65 @@ mod tests {
     }
 
     #[test]
+    fn neg_phy_rt_01_to_04() {
+        use super::super::checker8::Checker8;
+        use super::super::enc8::Encoder;
+        let ts2 = |ctl: u8| {
+            let mut t = TsMsg::new(TsKind::Ts2);
+            t.link = 0;
+            t.lane = 0;
+            t.rate_id = 0x1E;
+            t.n_fts = 64;
+            t.ctl = ctl;
+            t
+        };
+        // RT-01: Retimer Present in a 128b/130b TS2
+        only(&train_wire(Rate::G3, &[ts2(0x10)]), "PHY-RT-01");
+        only(&train_wire(Rate::G4, &[ts2(0x20)]), "PHY-RT-01");
+        assert!(train_wire(Rate::G4, &[ts2(0)]).violations.is_empty());
+        // RT-02: Retimer Equalization Extend from a Port at 16.0 GT/s; a Retimer's pins may carry it
+        let mut t = ts1(0);
+        t.retimer_ext = true;
+        only(&train_wire(Rate::G4, &[t]), "PHY-RT-02");
+        let mut b = B::new(4, Rate::G4);
+        b.os(&os::eieos(Rate::G4));
+        b.os(&t.syms_128());
+        let mut c = Checker128::new(4, Rate::G4, false).with_retimer_port();
+        for r in &b.rows {
+            c.clock(r);
+        }
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        // RT-03 / RT-04 at 8b/10b: a TS2 through the encoder
+        let run8 = |t: &TsMsg, retimer: bool| {
+            let mut enc: Vec<Encoder> = (0..2).map(Encoder::new).collect();
+            let mut c = Checker8::new(2, 0);
+            if retimer {
+                c = c.with_retimer_port();
+            }
+            for sy in t.syms_8b10b() {
+                let mut r = [0u16; 16];
+                for l in 0..2 {
+                    r[l] = enc[l].encode(sy as u8, sy & 0x100 != 0);
+                }
+                c.clock(&r);
+            }
+            c
+        };
+        assert!(run8(&ts2(0x10), true).violations.is_empty());
+        assert!(run8(&ts2(0x30), true).violations.is_empty());
+        assert!(run8(&ts2(0), false).violations.is_empty());
+        assert_eq!(run8(&ts2(0), true).ids(), vec!["PHY-RT-03"]);
+        assert_eq!(run8(&ts2(0x20), true).ids(), vec!["PHY-RT-03"]);
+        assert_eq!(run8(&ts2(0x10), false).ids(), vec!["PHY-RT-04"]);
+    }
+
+    #[test]
     fn neg_phy_ts_05_retimer_extend_at_8_gts() {
         let mut t = ts1(2);
         t.retimer_ext = true;
         only(&train_wire(Rate::G3, &[t]), "PHY-TS-05");
-        assert!(train_wire(Rate::G4, &[t]).violations.is_empty());
+        // at 16.0 GT/s the bit exists, but only a Retimer's pins carry it (PHY-RT-02)
+        only(&train_wire(Rate::G4, &[t]), "PHY-RT-02");
     }
 
     #[test]

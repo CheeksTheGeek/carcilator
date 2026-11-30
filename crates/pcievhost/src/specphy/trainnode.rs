@@ -1280,6 +1280,7 @@ impl TrainNode {
     fn check(&mut self, row: &Row, ei: bool) {
         let (rate, w, x12) = (self.rate, self.w, self.x12);
         let (pre, flit) = (self.core.tx_precode, self.core.flit());
+        let pseudo = self.core.cfg.pseudo_port;
         let lbm = self.core.in_loopback().then(|| self.core.lb_is_lead());
         let cmpm = self.core.compliance_checking().map(|(m, sp, _)| (m, sp));
         let Some(c) = &mut self.chk else { return };
@@ -1305,6 +1306,7 @@ impl TrainNode {
                         c.viol.extend(old.violations.iter().cloned());
                     }
                     let k = Checker8::new(w, rate);
+                    let k = if pseudo { k.with_retimer_port() } else { k };
                     let k = if let Some(lead) = lbm { k.with_loopback(lead) } else { k };
                     let k = if let Some((m, _)) = cmpm { k.with_compliance(m) } else { k };
                     c.c8 = Some((rate, k));
@@ -1325,6 +1327,7 @@ impl TrainNode {
                     }
                     let k = Checker128::new(w, r, p).with_flit(flit);
                     let k = if x12 { k.allow_x12() } else { k };
+                    let k = if pseudo { k.with_retimer_port() } else { k };
                     let k = if let Some(lead) = lbm { k.with_loopback(lead) } else { k };
                     c.c128 = Some((r, p, if let Some((m, sp)) = cmpm { k.with_compliance(m, sp) } else { k }));
                     c.lbm = lbm;
@@ -1704,6 +1707,113 @@ mod tests {
         }
         let v = d.violations();
         assert!(v.is_empty(), "{:?}", v.iter().take(5).collect::<Vec<_>>());
+    }
+
+    /// DSP - Retimer(s) - USP: every Retimer is a pair of Pseudo Ports (`Cfg::pseudo_port`), the Upstream Pseudo Port facing the Downstream Port and the
+    /// Downstream Pseudo Port the Upstream Port (4.3.2). Each segment trains on its own (Execution mode); at 2.5 GT/s every TS2 a Pseudo Port sends carries
+    /// Retimer Present, and Two Retimers Present when the other Pseudo Port of its Retimer received a TS2 with Retimer Present set (4.3.6.7). The end Ports
+    /// record what they saw in Configuration.Complete (Link Status 2: Retimer Presence Detected / Two Retimers Presence Detected).
+    fn retimer_chain(max: RateIx, target: RateIx, retimers: usize) -> Vec<TrainNode> {
+        let mk = |role: Role, pseudo: bool| {
+            let mut c = Cfg::new(role, 2, max);
+            c.pseudo_port = pseudo;
+            c.retimer_detect = !pseudo;
+            c.two_retimers_detect = !pseudo;
+            c
+        };
+        // nodes: [DSP, PPU1, PPD1, PPU2, PPD2, ..., USP]
+        let mut nodes = vec![TrainNode::new(mk(Role::Dsp, false))];
+        for _ in 0..retimers {
+            nodes.push(TrainNode::new(mk(Role::Usp, true)));
+            nodes.push(TrainNode::new(mk(Role::Dsp, true)));
+        }
+        nodes.push(TrainNode::new(mk(Role::Usp, false)));
+        for n in &mut nodes {
+            n.enable_check();
+            if n.core.cfg.role == Role::Dsp {
+                n.request_speed(target);
+            }
+        }
+        // pins of every node, links between nodes 2i and 2i+1
+        let mut out: Vec<PinsOut> = vec![PinsOut { elec_idle_out: 0xffff, ..Default::default() }; nodes.len()];
+        for _ in 0..8_000_000u64 {
+            let prev = out.clone();
+            for i in 0..nodes.len() {
+                let peer = if i % 2 == 0 { i + 1 } else { i - 1 };
+                out[i] = nodes[i].clock(PinsIn { link_in: prev[peer].link_out, elec_idle_in: prev[peer].elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            }
+            // the two Pseudo Ports of a Retimer tell each other what they received
+            for r in 0..retimers {
+                let (a, b) = (1 + 2 * r, 2 + 2 * r);
+                let (ra, rb) = (nodes[a].core.rt_received().0, nodes[b].core.rt_received().0);
+                nodes[a].core.rt_other_side(rb);
+                nodes[b].core.rt_other_side(ra);
+            }
+            if nodes.iter().all(|n| n.core.is_l0() && n.core.rate() == target) && nodes.iter().all(|n| n.core.stats.slots > 200) {
+                break;
+            }
+        }
+        nodes
+    }
+
+    #[test]
+    fn retimers_set_the_presence_bits_and_the_end_ports_detect_them() {
+        for retimers in [1usize, 2] {
+            for target in [0u8, 2, 3, 4] {
+                let nodes = retimer_chain(4, target, retimers);
+                for (i, n) in nodes.iter().enumerate() {
+                    assert!(n.core.is_l0() && n.core.rate() == target, "{retimers} retimers target {target}: node {i} {:?} rate {}", n.core.state(), n.core.rate());
+                    let v = n.violations();
+                    assert!(v.is_empty(), "{retimers} retimers target {target}: node {i}: {:?}", v.iter().take(4).collect::<Vec<_>>());
+                }
+                let (d, u) = (&nodes[0], nodes.last().unwrap());
+                assert!(d.core.retimer_present_detected && u.core.retimer_present_detected, "{retimers} retimers: Retimer Presence Detected");
+                assert_eq!((d.core.two_retimers_detected, u.core.two_retimers_detected), (retimers == 2, retimers == 2), "{retimers} retimers: Two Retimers Presence Detected");
+            }
+        }
+        // no Retimer: nothing is detected
+        let (d, u, ok) = bench_p(4, 2, 2, 3_000_000, false, true);
+        assert!(ok && !d.core.retimer_present_detected && !u.core.two_retimers_detected);
+    }
+
+    /// Every lane equalizes on its own (4.2.7.4.2): the Upstream Port's requester evaluates a different list of presets on each lane, the Downstream Port
+    /// answers each lane's TS on that lane, and each lane ends with its own setting; the checker sees per-lane requests on the wire.
+    #[test]
+    fn each_lane_equalizes_independently() {
+        for (max, target) in [(2u8, 2u8), (3, 3)] {
+            let mut cd = Cfg::new(Role::Dsp, 4, max);
+            let mut cu = Cfg::new(Role::Usp, 4, max);
+            cu.lane_cands = vec![vec![7, 5, 4], vec![7, 5], vec![7], vec![5, 4]];
+            cd.lane_cands = vec![vec![4], vec![7], vec![5, 7], vec![7, 5, 4]];
+            let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+            d.request_speed(target);
+            d.enable_check();
+            u.enable_check();
+            let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+            let mut up = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+            let mut ok = false;
+            for _ in 0..6_000_000u64 {
+                let a = d.clock(PinsIn { link_in: up.link_out, elec_idle_in: up.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+                let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+                dp = a;
+                up = b;
+                if d.core.is_l0() && u.core.is_l0() && d.core.rate() == target && u.core.rate() == target && d.core.stats.slots > 100 {
+                    ok = true;
+                    break;
+                }
+            }
+            assert!(ok, "max {max}: {:?} {:?}", d.core.state(), u.core.state());
+            // the Downstream Port's transmitter on lane l is what the Upstream Port's requester chose for lane l (best of its list by `train::score`: P4 > P5 > P7),
+            // and the Upstream Port's what the Downstream Port's requester chose
+            let dres: Vec<u8> = (0..4).map(|l| d.core.eq_result(l, target).unwrap().0).collect();
+            let ures: Vec<u8> = (0..4).map(|l| u.core.eq_result(l, target).unwrap().0).collect();
+            assert_eq!(dres, vec![4, 5, 7, 4], "max {max}: DSP transmitter presets per lane");
+            assert_eq!(ures, vec![4, 7, 5, 4], "max {max}: USP transmitter presets per lane");
+            for n in [&d, &u] {
+                let v = n.violations();
+                assert!(v.is_empty(), "max {max}: {:?}", v.iter().take(4).collect::<Vec<_>>());
+            }
+        }
     }
 
     #[test]

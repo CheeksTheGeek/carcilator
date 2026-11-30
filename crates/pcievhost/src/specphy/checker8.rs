@@ -32,6 +32,8 @@ pub struct Checker8 {
     cmp: Option<bool>,
     /// Compliance: the eight EIOS that end the pattern began on this lane (the pattern is no longer compared).
     ending: Vec<bool>,
+    /// The transmit pins of a Retimer Pseudo Port (its TS2 carry Retimer Present at 2.5 GT/s).
+    retimer: bool,
     n: Vec<u64>,
     err_pair: Vec<Option<u8>>,
     pub violations: Vec<Violation>,
@@ -51,6 +53,7 @@ impl Checker8 {
             lb: None,
             cmp: None,
             ending: vec![false; w],
+            retimer: false,
             n: vec![0; w],
             err_pair: vec![None; w],
             violations: vec![],
@@ -63,6 +66,12 @@ impl Checker8 {
     /// Loopback Lead / Follower Entry (4.2.7.10, [`LbState`]).
     pub fn with_loopback(mut self, lead: bool) -> Self {
         self.lb = Some(LbState::new(lead));
+        self
+    }
+
+    /// Check the transmit pins of a Retimer Pseudo Port (PHY-RT-03) instead of a Port's (PHY-RT-04).
+    pub fn with_retimer_port(mut self) -> Self {
+        self.retimer = true;
         self
     }
 
@@ -214,6 +223,14 @@ impl Checker8 {
             }
         } else if let Ok(a) = <[u16; 16]>::try_from(v) {
             if let Some(t) = TsMsg::from_syms_8b10b(&a) {
+                if t.kind == TsKind::Ts2 && self.rate == 0 && t.modts.is_none() {
+                    let (present, two) = (t.ctl & 0x10 != 0, t.ctl & 0x20 != 0);
+                    if self.retimer && (!present || (two && !present)) {
+                        self.v("PHY-RT-03", format!("lane {l}: TS2 Training Control {:#04x}", t.ctl));
+                    } else if !self.retimer && (present || two) {
+                        self.v("PHY-RT-04", format!("lane {l}: TS2 Training Control {:#04x}", t.ctl));
+                    }
+                }
                 if l == 0 {
                     self.ts += 1;
                     if let Some(lb) = self.lb.as_mut() {

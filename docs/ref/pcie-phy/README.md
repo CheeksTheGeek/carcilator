@@ -202,7 +202,7 @@ DLP fields and lets `LaneEncoder` / `LaneDecoder` (or the stripe / scrambler of 
 
 ### Lane checker and PIPE
 
-`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 52 rules in [`rules.md`](rules.md), each with a citation and
+`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 56 rules in [`rules.md`](rules.md), each with a citation and
 a negative test that must raise exactly its own id; `SpecNode::enable_check()` runs them on a node's transmit pins (`b2b --spec --check`).
 `pipeblk.rs`: PIPE Rev 7.1 block mode on the 32-bit original-PIPE data path (`StartBlock`, `SyncHeader`, words of four symbols, idle words as
 `ElecIdle`), `WordChecker` with `PIPE-BLK-02a..d`; `crates/pcie-pipe/tests/block.rs` runs Gen3 / Gen4 / Gen5 links over PIPE words
@@ -254,6 +254,23 @@ Patterns. The Modified Compliance receiver locks (8b/10b: K28.5 D21.5 K28.5 D10.
 non-idle Data Block symbols; 1b/1b counts no errors), and reports Pattern Lock and the count in the error status of its own transmitted pattern. SRIS Modified
 patterns, the Compliance TS1 (Setting Number in symbol 6) and the polarity-inverted lock are not modelled. Lane checkers: `Checker8` (new, `checker8.rs`: 8b/10b
 Compliance / Modified Compliance, Loopback Entry TS1 / EIOS), `Checker128::with_compliance`, `Checker64::with_compliance` (PHY-CMP-01..08, PHY6-CMP-01, 02).
+
+Per-lane independent equalization (4.2.7.4.2, `train.rs`): the phases are the Link's, but each Lane has its own `EqState`: its own requests (`Cfg::lane_cands`
+lists the presets Lane `l`'s requester evaluates), the partner's reflections and Reject per lane, its own FS / LF, and its own final setting (`Ltssm::eq_result`);
+the TS of every lane carry that lane's EC / preset / coefficient fields (`Ltssm::lane_in` swaps one lane's state in, so the single-lane code is unchanged and
+a link whose lanes share one list behaves exactly as before). The phase moves on when every lane's search is done; the model's `stats` / `eq_log` stay Lane 0's.
+
+Retimers (4.3, `Cfg::pseudo_port`, `retimer_detect`, `two_retimers_detect`): the model is the Execution-mode view of a Retimer: each Retimer is a pair of
+Pseudo Ports (an Upstream Pseudo Port facing the Downstream Port, a Downstream Pseudo Port facing the Upstream Port), each a spec-mode `TrainNode`, and every
+segment trains on its own (`retimer_chain` test: DSP - 1 or 2 Retimers - USP through 2.5 / 8.0 / 16.0 / 32.0 GT/s). At 2.5 GT/s a Pseudo Port's TS2 carry Retimer
+Present (TS2 symbol 5 bit 4) and Two Retimers Present (bit 5) when the other Pseudo Port of its Retimer received a TS2 with Retimer Present (4.3.6.7 p.578; the
+coupling is `Ltssm::rt_other_side`); a Port with Retimer Presence Detect Supported records them from the eight consecutive TS2 of Configuration.Complete (4.2.7.3.5.1:
+`retimer_present_detected` / `two_retimers_detected`, Link Status 2). At 16.0 / 32.0 GT/s the Upstream Pseudo Port sets Retimer Equalization Extend (TS1 symbol 7 bit 7)
+in Phase 2 Active (4.3.7.2.1.2) and a Port moves on from Phase 2 / 3 only after two consecutive TS1 with the bit clear (4.2.7.4.2); a Pseudo Port's equalization
+timeouts are the Retimer's (Phase 2 32 ms, Phase 3 2.5 ms at 8.0 GT/s and 22 ms above, 4.3.7.2). Not modelled: Forwarding mode (the rewritten OS of 4.3.6.7:
+FS / LF / coefficient / parity overwrite, SKP length adjust, DC balance), the Retimer's own Link Equalization phases between its pseudo ports, Force Timeout, CompLoadBoard,
+Follower Loopback in Execution mode, Retimer Control SKP parity (PHY6-SKP-06 retimer bits are copies of the Port parity), Hot Reset / Disable rules, RT_LinkUp.
+Lane checker: PHY-RT-01..04 (Port versus Pseudo Port pins: `Checker128::with_retimer_port`, `Checker8::with_retimer_port`).
 
 PIPE: `crates/pcie-pipe/src/phy.rs` has a block-mode PHY (`Partner::Spec`, `Phy::with_node`; TxStartBlock / SyncHeader, RxStartBlock /
 SyncHeader, the 8.27 TxDataValid / RxDataValid gap), `blockmac.rs` is the Rust reference MAC (reaches L0 at Gen3 / 4 / 5 against the

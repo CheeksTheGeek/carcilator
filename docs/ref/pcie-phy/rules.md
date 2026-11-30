@@ -76,6 +76,10 @@ and assert zero violations.
 | PHY-CMP-08 | 4.2.10 p.543 | The two error status Symbols of a Modified Compliance Sequence are identical |
 | PHY6-CMP-01 | 4.2.14 pp.548-549, 4.2.15 p.549 | The 1b/1b Compliance Pattern (137 blocks: level 3, level 0, two toggle blocks, the two per-lane blocks, EIEOS, 64 idle blocks, level 2, level 1, 64 idle blocks) and Modified Compliance Pattern (EIEOS, 256 idle blocks, 255 x SKP OS + 256 idle blocks) |
 | PHY6-CMP-02 | 4.2.16 p.549, 4.2.17 p.550 | The Jitter Measurement Pattern (52 UI) and the High / Low Swing Toggle Pattern on the Lanes they are on |
+| PHY-RT-01 | Table 4-26 pp.419-420 | Retimer Present / Two Retimers Present (TS2 symbol 5 bits 4, 5) are reserved at 8.0 GT/s and above and clear |
+| PHY-RT-02 | 4.2.5.1 p.410, 4.3.7.2 p.588 | Retimer Equalization Extend (TS1 symbol 7 bit 7) is clear in the TS1 of a Downstream or Upstream Port at 16.0 GT/s and above: only a Retimer sets it |
+| PHY-RT-03 | 4.3.6.7 p.578, Table 4-26 p.419 | A Retimer's TS2 at 2.5 GT/s has Retimer Present set, and Two Retimers Present only together with it |
+| PHY-RT-04 | Table 4-26 p.419, 4.3.6.7 p.578 | The TS2 of a Downstream or Upstream Port at 2.5 GT/s has Retimer Present and Two Retimers Present clear: only a Retimer sets them |
 | PHY6-TS-04 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding |
 | PHY6-TS-05 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear |
 | PHY6-TS-06 | Table 4-28 pp.423-424, 4.2.7.4.4 p.503 | Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear |

@@ -221,6 +221,17 @@ pub struct Cfg {
     pub usp_preset: [u8; 6],
     /// Presets the requester evaluates in Phase 2 / 3 (best of them wins).
     pub cands: Vec<u8>,
+    /// Per-lane candidate lists (lane index; an empty or missing entry uses `cands`): each Lane equalizes independently, its requests, the partner's
+    /// reflections and the setting it ends with are its own (4.2.7.4.2: "per-Lane" EC, preset and coefficient fields).
+    pub lane_cands: Vec<Vec<u8>>,
+    /// This Ltssm is a Retimer Pseudo Port (4.3): at 2.5 GT/s its TS2 carry Retimer Present (symbol 5 bit 4) and, when the other Pseudo Port of the Retimer
+    /// received a TS2 with that bit set, Two Retimers Present (bit 5) (4.3.6.7 p.578); at 16.0 GT/s and above its Phase 2 TS1 carry Retimer Equalization
+    /// Extend (4.3.7.2.1.2 p.588) and its equalization timeouts are the Retimer's (Phase 2 32 ms, Phase 3 2.5 ms at 8.0 GT/s and 22 ms above, 4.3.7.2).
+    pub pseudo_port: bool,
+    /// Retimer Presence Detect Supported / Two Retimers Presence Detect Supported of Link Capabilities 2 (4.2.7.3.5): the Port records the Retimer Present and
+    /// Two Retimers Present bits it received in the eight consecutive TS2 of Configuration.Complete at 2.5 GT/s.
+    pub retimer_detect: bool,
+    pub two_retimers_detect: bool,
     /// Make one illegal coefficient request per requesting phase (expects Reject Coefficient Values).
     pub probe_illegal: bool,
     /// Alternate protocol (Downstream: the request; Upstream: what it supports).
@@ -256,6 +267,10 @@ impl Cfg {
             dsp_preset: [4; 6],
             usp_preset: [7; 6],
             cands: vec![7, 5, 4],
+            lane_cands: vec![],
+            pseudo_port: false,
+            retimer_detect: false,
+            two_retimers_detect: false,
             probe_illegal: true,
             alt: None,
             target: max_rate,
@@ -287,6 +302,9 @@ pub struct LbCfg {
 pub const CTL_LOOPBACK: u8 = 0x04;
 pub const CTL_COMPLIANCE_RX: u8 = 0x10;
 pub const CTL_MODIFIED_LB: u8 = 0x20;
+/// TS2 Training Control (Table 4-26 symbol 5) at 2.5 GT/s: Retimer Present, Two Retimers Present.
+pub const CTL_RETIMER_PRESENT: u8 = 0x10;
+pub const CTL_TWO_RETIMERS: u8 = 0x20;
 
 /// 4.2.7.10.1: a Lead sends this many consecutive TS1 before the EIOSQ that precedes a data rate change.
 pub const LB_TS1_BEFORE_RATE_CHANGE: u32 = 16;
@@ -457,6 +475,19 @@ pub struct Ltssm {
     eios_sent: u8,
     /// Persisted settings per rate (4.2.4: stored from the last equalization).
     pub stored: [Option<(u8, Coef)>; 6],
+    /// Per-lane equalization state: `eq` is Lane 0's, `eq_l[l]` (l >= 1) the others'; [`Ltssm::lane_in`] swaps one in. The setting each lane ended
+    /// with per rate is in `stored_l`.
+    eq_l: Vec<EqState>,
+    key_run_l: Vec<(Option<(bool, u8, Coef)>, u32)>,
+    stored_l: Vec<[Option<(u8, Coef)>; 6]>,
+    cur_lane: usize,
+    /// Retimer Presence Detected / Two Retimers Presence Detected (Link Status 2) and the bits of the last TS2 received at 2.5 GT/s (this side / the other
+    /// Pseudo Port of the Retimer).
+    pub retimer_present_detected: bool,
+    pub two_retimers_detected: bool,
+    rt_rx: (bool, bool),
+    rt_other: bool,
+    ext0: Vec<u32>,
     /// Alternate protocol negotiation result.
     pub alt_result: Option<(u16, u16)>,
     alt_state: u8,
@@ -555,6 +586,15 @@ impl Ltssm {
             ei_started: false,
             eios_sent: 0,
             stored: [None; 6],
+            eq_l: vec![EqState::default(); l],
+            key_run_l: vec![(None, 0); l],
+            stored_l: vec![[None; 6]; l],
+            cur_lane: 0,
+            retimer_present_detected: false,
+            two_retimers_detected: false,
+            rt_rx: (false, false),
+            rt_other: false,
+            ext0: vec![0; l],
             alt_result: None,
             alt_state: 0,
             modts_on: false,
@@ -683,6 +723,16 @@ impl Ltssm {
         self.st == St::PollCompliance
     }
 
+    /// The other Pseudo Port of this Retimer last received a TS2 with Retimer Present set (it makes this port set Two Retimers Present).
+    pub fn rt_other_side(&mut self, retimer_present: bool) {
+        self.rt_other = retimer_present;
+    }
+
+    /// Retimer Present / Two Retimers Present of the last TS2 this port received at 2.5 GT/s.
+    pub fn rt_received(&self) -> (bool, bool) {
+        self.rt_rx
+    }
+
     /// Direct the Loopback Lead to Loopback.Exit (4.2.7.10.2: "if directed").
     pub fn request_loop_exit(&mut self) {
         self.lb_exit_req = true;
@@ -779,6 +829,12 @@ impl Ltssm {
         t.n_fts = 64;
         t.rate_id = self.rate_id(self.directed);
         t.ctl = self.ctl();
+        if self.cfg.pseudo_port && self.rate == 0 && kind == TsKind::Ts2 {
+            t.ctl |= CTL_RETIMER_PRESENT;
+            if self.rt_other {
+                t.ctl |= CTL_TWO_RETIMERS;
+            }
+        }
         t
     }
 
@@ -830,6 +886,15 @@ impl Ltssm {
     /// One slot. `rx[l]`: what lane `l` received (`None`: nothing new); `detected`: a receiver was detected on every lane.
     pub fn step(&mut self, rx: &[Option<RxOs>], detected: bool) -> Vec<TxOs> {
         assert_eq!(rx.len(), self.cfg.lanes);
+        if self.rate == 0 {
+            for r in rx.iter().flatten() {
+                if let RxOs::Ts(t) = r {
+                    if t.kind == TsKind::Ts2 {
+                        self.rt_rx = (t.ctl & CTL_RETIMER_PRESENT != 0, t.ctl & CTL_TWO_RETIMERS != 0);
+                    }
+                }
+            }
+        }
         self.slot += 1;
         self.in_st += 1;
         self.stats.slots += 1;
@@ -1160,6 +1225,16 @@ impl Ltssm {
     /// Flit Mode, Enhanced Link Behavior Control and speeds as negotiated by Configuration.Complete (4.2.7.3.4, 4.2.4).
     fn negotiate_after_complete(&mut self, rx: &[Option<RxOs>]) {
         let _ = rx;
+        if self.rate == 0 {
+            // Link Status 2: Retimer Presence Detected / Two Retimers Presence Detected (4.2.7.3.5.1 pp.475-476)
+            let any = |m: u8| self.seen_ts.iter().flatten().any(|t| t.kind == TsKind::Ts2 && t.ctl & m != 0);
+            if self.cfg.retimer_detect {
+                self.retimer_present_detected = any(CTL_RETIMER_PRESENT);
+            }
+            if self.cfg.two_retimers_detect {
+                self.two_retimers_detected = any(CTL_TWO_RETIMERS);
+            }
+        }
         self.flit_neg = self.cfg.flit && self.remote_rate_id & 1 != 0;
         let (a, b) = (self.cfg.eq_adv & 3, self.remote_eq_adv & 3);
         // 4.2.4: one side NoEq (10b) and the other Bypass (01b) operates as Bypass; with Modified TS (11b) the options are in symbol 5 of the Modified TS
@@ -1710,12 +1785,40 @@ impl Ltssm {
         rx.iter().any(|r| matches!(r, Some(RxOs::Quiet) | Some(RxOs::Eios)))
     }
 
+    /// Swap Lane `l`'s equalization state in (and, called again, out): between calls `self.eq` is Lane 0's.
+    fn lane_in(&mut self, l: usize) {
+        if l == 0 {
+            return;
+        }
+        std::mem::swap(&mut self.eq, &mut self.eq_l[l]);
+        std::mem::swap(&mut self.key_run, &mut self.key_run_l[l]);
+        self.cur_lane = if self.cur_lane == l { 0 } else { l };
+    }
+
+    /// The transmitter setting (preset, coefficients) of every lane now.
+    fn lane_settings(&mut self) -> Vec<(u8, Coef)> {
+        let n = self.cfg.lanes;
+        (0..n)
+            .map(|l| {
+                self.lane_in(l);
+                let o = (self.eq.tx_preset, self.eq.tx_coef);
+                self.lane_in(l);
+                o
+            })
+            .collect()
+    }
+
+    /// The setting Lane `l` ended its last equalization at `rate` with.
+    pub fn eq_result(&self, l: usize, rate: RateIx) -> Option<(u8, Coef)> {
+        self.stored_l.get(l).and_then(|s| s[rate as usize])
+    }
+
     fn rcvr_lock_tx(&mut self) -> Vec<TxOs> {
         let r = self.rate;
-        let coef = self.eq.tx_coef;
-        let preset = self.eq.tx_preset;
+        let st = self.lane_settings();
         let pc = self.tx_precode && r >= 4;
         self.ts_slot(&|s, l| {
+            let (preset, coef) = st[l];
             let mut t = s.base_ts(TsKind::Ts1, l);
             if r >= 2 {
                 t.ec = 0;
@@ -1798,6 +1901,10 @@ impl Ltssm {
         };
         let tx_coef = preset_coef(preset).unwrap_or(preset_coef(4).unwrap());
         self.eq = EqState { phase: if dsp { 1 } else { 0 }, tx_preset: preset, tx_coef, peer_fs: FS, peer_lf: LF, ..Default::default() };
+        self.eq_l = vec![self.eq.clone(); self.cfg.lanes];
+        self.ext0 = vec![0; self.cfg.lanes];
+        self.key_run_l = vec![(None, 0); self.cfg.lanes];
+        self.cur_lane = 0;
         self.goto(St::Equalization);
         self.stats.eq_phases[self.eq.phase as usize] += 1;
         if self.rate == 5 {
@@ -1840,6 +1947,8 @@ impl Ltssm {
         t.rate_id = self.rate_id(false);
         t.ec = ec;
         t.precode_on = self.tx_precode && self.rate >= 4;
+        // a Pseudo Port in Phase 2 Active (4.3.7.2.1.2): the Retimer's partners wait for two TS1 with the bit clear
+        t.retimer_ext = self.cfg.pseudo_port && self.rate >= 3 && self.rate < 5 && self.cfg.role == Role::Usp && self.eq.phase == 2;
         let cur = self.eq.tx_coef;
         let set = |t: &mut TsMsg, c: Coef| {
             t.pre = c.pre;
@@ -1893,9 +2002,17 @@ impl Ltssm {
     }
 
     fn eq_tx(&mut self) -> Vec<TxOs> {
-        let m = self.eq_msg();
+        let n = self.cfg.lanes;
+        let msgs: Vec<TsMsg> = (0..n)
+            .map(|l| {
+                self.lane_in(l);
+                let m = self.eq_msg();
+                self.lane_in(l);
+                m
+            })
+            .collect();
         self.ts_slot(&|s, l| {
-            let mut t = m;
+            let mut t = msgs[l];
             if coding(s.rate) != Coding::B1b1b {
                 t.link = s.link_no;
                 t.lane = s.lane_no[l];
@@ -1930,7 +2047,9 @@ impl Ltssm {
             }
             self.eq.refl = Some((req, ok));
             self.eq.last_key = Some(key);
-            self.eq_log.push(format!("{:?} phase {} answers {:?}: {}", self.cfg.role, self.eq.phase, req, if ok { "accepted" } else { "Reject Coefficient Values" }));
+            if self.cur_lane == 0 {
+                self.eq_log.push(format!("{:?} phase {} answers {:?}: {}", self.cfg.role, self.eq.phase, req, if ok { "accepted" } else { "Reject Coefficient Values" }));
+            }
         }
     }
 
@@ -1943,7 +2062,8 @@ impl Ltssm {
     /// (`probe_illegal`) one request that breaks rule a of 4.2.4.1, then the winner again.
     fn eq_next_request(&mut self) {
         if self.eq.stage == 0 {
-            self.eq.todo = self.cfg.cands.iter().map(|&p| Req::Preset(p)).collect();
+            let c = self.cfg.lane_cands.get(self.cur_lane).filter(|v| !v.is_empty()).unwrap_or(&self.cfg.cands);
+            self.eq.todo = c.iter().map(|&p| Req::Preset(p)).collect();
             self.eq.stage = 1;
         }
         if self.eq.stage == 1 {
@@ -1990,7 +2110,7 @@ impl Ltssm {
         if self.eq.cur.is_none() {
             self.eq_next_request();
             self.eq.since = 0;
-            self.stats.eq_requests += 1;
+            self.stats.eq_requests += u32::from(self.cur_lane == 0);
         }
         self.eq.since += 1;
         let min = self.eq_min_slots();
@@ -2016,8 +2136,10 @@ impl Ltssm {
         match resolved {
             Some((true, _)) => {
                 self.eq.rejected += 1;
-                self.stats.eq_rejects += 1;
-                self.eq_log.push(format!("{:?} phase {}: {:?} rejected", self.cfg.role, self.eq.phase, cur));
+                self.stats.eq_rejects += u32::from(self.cur_lane == 0);
+                if self.cur_lane == 0 {
+                    self.eq_log.push(format!("{:?} phase {}: {:?} rejected", self.cfg.role, self.eq.phase, cur));
+                }
             }
             Some((false, c)) => {
                 self.eq.accepted += 1;
@@ -2025,9 +2147,15 @@ impl Ltssm {
                 if !self.eq.finishing && self.eq.best.is_none_or(|(_, _, b)| sc > b) {
                     self.eq.best = Some((cur, c, sc));
                 }
-                self.eq_log.push(format!("{:?} phase {}: {:?} accepted score {}", self.cfg.role, self.eq.phase, cur, sc));
+                if self.cur_lane == 0 {
+                    self.eq_log.push(format!("{:?} phase {}: {:?} accepted score {}", self.cfg.role, self.eq.phase, cur, sc));
+                }
             }
-            None => self.eq_log.push(format!("{:?} phase {}: {:?} not reflected", self.cfg.role, self.eq.phase, cur)),
+            None => {
+                if self.cur_lane == 0 {
+                    self.eq_log.push(format!("{:?} phase {}: {:?} not reflected", self.cfg.role, self.eq.phase, cur));
+                }
+            }
         }
         if self.eq.finishing {
             self.eq.done_req = resolved.is_some_and(|(rej, _)| !rej);
@@ -2036,10 +2164,10 @@ impl Ltssm {
         }
         self.eq_next_request();
         self.eq.since = 0;
-        self.stats.eq_requests += 1;
+        self.stats.eq_requests += u32::from(self.cur_lane == 0);
     }
 
-    fn eq_phase_to(&mut self, ph: u8) {
+    fn eq_phase_lane(&mut self, ph: u8) {
         self.eq.phase = ph;
         self.eq.cur = None;
         self.eq.todo.clear();
@@ -2052,6 +2180,15 @@ impl Ltssm {
         self.eq.rejected = 0;
         self.eq.stage = 0;
         self.key_run = (None, 0);
+    }
+
+    /// The same phase on every lane (the phases are the Link's; each Lane's requests and settings within them are its own).
+    fn eq_phase_to(&mut self, ph: u8) {
+        for l in 0..self.cfg.lanes {
+            self.lane_in(l);
+            self.eq_phase_lane(ph);
+            self.lane_in(l);
+        }
         self.runs.iter_mut().for_each(|r| *r = 0);
         self.runs2.iter_mut().for_each(|r| *r = 0);
         self.in_st = 0;
@@ -2067,8 +2204,19 @@ impl Ltssm {
         if rx.iter().flatten().any(|o| matches!(o, RxOs::Ts(t) if t.reset_eieos)) {
             self.ts_since_eieos = 0;
         }
-        let t0 = Self::ts_of(rx, 0).copied();
         let is_ts = |t: &TsMsg| t.kind != TsKind::Ts2;
+        for l in 0..self.cfg.lanes {
+            match Self::ts_of(rx, l) {
+                Some(t) if is_ts(t) && !t.retimer_ext => self.ext0[l] += 1,
+                Some(t) if is_ts(t) => self.ext0[l] = 0,
+                _ => {}
+            }
+        }
+        // 16.0 GT/s and above: the Port moves on only after two consecutive TS1 with Retimer Equalization Extend clear (4.2.7.4.2 pp.490-502)
+        let ext_ok = self.rate < 3 || self.ext0.iter().all(|&x| x >= 2);
+        let pseudo = self.cfg.pseudo_port;
+        let lim2 = |s: &Self| if pseudo { 32 * MS * if s.rate == 5 { 2 } else { 1 } } else { lim(24) };
+        let lim3 = |s: &Self| if !pseudo { lim(24) } else if s.rate == 2 { 5 * MS / 2 } else { 22 * MS * if s.rate == 5 { 2 } else { 1 } };
         match (dsp, ph) {
             (true, 1) => {
                 // 64 GT/s: two consecutive TS0 with EC 00b (Retimer Equalization Extend clear) let the Downstream Port start EC 01b
@@ -2082,23 +2230,19 @@ impl Ltssm {
                     }
                     if self.runs2.iter().all(|&x| x >= 2) {
                         self.eq.p1_ec1 = true;
+                        self.eq_l.iter_mut().for_each(|e| e.p1_ec1 = true);
                     }
                 }
                 self.runs_from(rx, &|t, _| is_ts(t) && t.ec == 1);
                 if self.runs.iter().all(|&x| x >= 2) {
-                    if let Some(t) = t0 {
-                        self.eq.peer_fs = t.fs;
-                        self.eq.peer_lf = t.lf;
-                    }
+                    self.eq_peer_fs_lf(rx);
                     self.eq_phase_to(2);
                 } else if self.in_st > lim(12) {
                     return self.eq_fail();
                 }
             }
             (true, 2) => {
-                if let Some(t) = t0.as_ref() {
-                    self.eq_respond(2, t);
-                }
+                self.eq_each_respond(2, rx);
                 if is64 && !self.eq.ts1_now {
                     for l in 0..self.cfg.lanes {
                         match Self::ts_of(rx, l) {
@@ -2109,32 +2253,29 @@ impl Ltssm {
                     }
                     if self.runs2.iter().all(|&x| x >= 2) {
                         self.eq.ts1_now = true;
+                        self.eq_l.iter_mut().for_each(|e| e.ts1_now = true);
                     }
                 }
                 self.runs_from(rx, &|t, _| is_ts(t) && t.ec == 3);
                 if self.runs.iter().all(|&x| x >= 2) {
                     self.eq_phase_to(3);
-                } else if self.in_st > lim(24) {
+                } else if self.in_st > lim2(self) {
                     return self.eq_fail();
                 }
             }
             (true, _) => {
-                self.eq_request(3, t0.as_ref());
-                if self.eq.done_req {
+                if self.eq_each_request(3, rx) && ext_ok {
                     self.eq_finish();
                     return self.rcvr_lock_tx();
                 }
-                if self.in_st > lim(24) {
+                if self.in_st > lim3(self) {
                     return self.eq_fail();
                 }
             }
             (false, 0) => {
                 self.runs_from(rx, &|t, _| is_ts(t) && t.ec == 1 && !t.retimer_ext);
                 if self.runs.iter().all(|&x| x >= 2) {
-                    if let Some(t) = t0 {
-                        self.eq.peer_fs = t.fs;
-                        self.eq.peer_lf = t.lf;
-                    }
+                    self.eq_peer_fs_lf(rx);
                     self.eq_phase_to(1);
                 } else if self.in_st > lim(12) {
                     return self.eq_fail();
@@ -2160,17 +2301,14 @@ impl Ltssm {
                 }
             }
             (false, 2) => {
-                self.eq_request(2, t0.as_ref());
-                if self.eq.done_req {
+                if self.eq_each_request(2, rx) && ext_ok {
                     self.eq_phase_to(3);
-                } else if self.in_st > lim(24) {
+                } else if self.in_st > lim2(self) {
                     return self.eq_fail();
                 }
             }
             (false, _) => {
-                if let Some(t) = t0.as_ref() {
-                    self.eq_respond(3, t);
-                }
+                self.eq_each_respond(3, rx);
                 if is64 && !self.eq.ts1_now {
                     for l in 0..self.cfg.lanes {
                         match Self::ts_of(rx, l) {
@@ -2181,13 +2319,14 @@ impl Ltssm {
                     }
                     if self.runs2.iter().all(|&x| x >= 2) {
                         self.eq.ts1_now = true;
+                        self.eq_l.iter_mut().for_each(|e| e.ts1_now = true);
                     }
                 }
                 self.runs_from(rx, &|t, _| t.kind == TsKind::Ts1 && t.ec == 0);
                 if self.runs.iter().all(|&x| x >= 2) {
                     self.eq_finish();
                     return self.rcvr_lock_tx();
-                } else if self.in_st > lim(24) {
+                } else if self.in_st > lim3(self) {
                     return self.eq_fail();
                 }
             }
@@ -2195,7 +2334,53 @@ impl Ltssm {
         self.eq_tx()
     }
 
+    /// The partner's FS / LF as every lane received them (stored for the lane's own Phase 3 requests).
+    fn eq_peer_fs_lf(&mut self, rx: &[Option<RxOs>]) {
+        for l in 0..self.cfg.lanes {
+            self.lane_in(l);
+            if let Some(RxOs::Ts(t)) = &rx[l] {
+                self.eq.peer_fs = t.fs;
+                self.eq.peer_lf = t.lf;
+            }
+            self.lane_in(l);
+        }
+    }
+
+    /// Responder side of a phase on every lane, each with its own TS.
+    fn eq_each_respond(&mut self, ec: u8, rx: &[Option<RxOs>]) {
+        for l in 0..self.cfg.lanes {
+            self.lane_in(l);
+            if let Some(RxOs::Ts(t)) = &rx[l] {
+                let t = *t;
+                self.eq_respond(ec, &t);
+            }
+            self.lane_in(l);
+        }
+    }
+
+    /// Requester side of a phase on every lane; true when every lane's request search is done.
+    fn eq_each_request(&mut self, ec: u8, rx: &[Option<RxOs>]) -> bool {
+        let mut all = true;
+        for l in 0..self.cfg.lanes {
+            self.lane_in(l);
+            let t = match &rx[l] {
+                Some(RxOs::Ts(t)) => Some(*t),
+                _ => None,
+            };
+            self.eq_request(ec, t.as_ref());
+            all &= self.eq.done_req;
+            self.lane_in(l);
+        }
+        all
+    }
+
     fn eq_finish(&mut self) {
+        let rt = self.rate as usize;
+        for l in 0..self.cfg.lanes {
+            self.lane_in(l);
+            self.stored_l[l][rt] = Some((self.eq.tx_preset, self.eq.tx_coef));
+            self.lane_in(l);
+        }
         self.stored[self.rate as usize] = Some((self.eq.tx_preset, self.eq.tx_coef));
         self.eq_log.push(format!("{:?} equalization at rate {} done: preset P{} coefficients {:?} (accepted {}, rejected {})", self.cfg.role, self.rate, self.eq.tx_preset, self.eq.tx_coef, self.eq.accepted, self.eq.rejected));
         self.goto(St::RcvrLock);
@@ -2291,6 +2476,11 @@ impl Ltssm {
             });
             self.eq.tx_preset = p;
             self.eq.tx_coef = c;
+            for l in 1..self.cfg.lanes {
+                let (pl, cl) = self.stored_l[l][target as usize].unwrap_or((p, c));
+                self.eq_l[l].tx_preset = pl;
+                self.eq_l[l].tx_coef = cl;
+            }
         }
         self.goto(St::RcvrLock);
         self.eieos_first(true);

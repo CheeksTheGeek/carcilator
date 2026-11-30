@@ -266,8 +266,17 @@ impl Device {
                 self.v(Rule::FIFO_seq, Some("WFF"), None, "more than eight WFF entries without a FIFO reset".into());
                 return;
             }
+            let dbi = self.mr.dbi_wr();
             for u in 0..16 {
-                self.fifo.entries[wp][u] = w.dq[u];
+                let mut e = w.dq[u];
+                if dbi {
+                    for lane in 0..lanes {
+                        if (w.dmi[u].0 >> lane) & 1 == 1 && (w.dmi[u].1 >> lane) & 1 == 0 {
+                            e.0 ^= 0xff << (8 * lane);
+                        }
+                    }
+                }
+                self.fifo.entries[wp][u] = e;
             }
             self.fifo.written[wp] = true;
             self.fifo.wp += 1;

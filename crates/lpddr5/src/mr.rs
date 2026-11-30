@@ -258,3 +258,16 @@ pub fn combination_ok(cfg: &Config, mode: &Mode, rate: u32) -> Result<(), String
         Some(_) => Ok(()),
     }
 }
+
+/// The MR1 OP[7:4] (write latency set A), MR2 OP[3:0] (read latency, no DBI / byte mode feature) and MR2 OP[7:4] (nWR) codes that are legal at `rate`
+/// Mbps for the WCK:CK ratio `ckr` (Tables 63, 65, 66, 204, 205): what a controller programs. `None` when no band matches.
+pub fn codes_for_rate(cfg: &Config, ckr: u8, rate: u32) -> Option<(u8, u8, u8)> {
+    use crate::generated::{SYNC_RD, SYNC_WR};
+    let wl = SYNC_WR.iter().find(|r| r.0 == ckr && rate >= r.1 && rate <= r.2)?.3;
+    let wlc = MR1_WL.iter().find(|r| r.0 == ckr && r.2 == wl)?.1;
+    let rl = SYNC_RD.iter().find(|r| r.0 == 0 && r.1 == ckr && rate >= r.2 && rate <= r.3)?.4;
+    let rlc = MR2_RL.iter().find(|r| r.0 == 0 && r.1 == ckr && r.3 == rl)?.2;
+    let col = if cfg.width == Width::X16 { 0 } else { 1 };
+    let nwr = NWR.iter().find(|r| r.0 == ckr && rate >= r.2 && rate <= r.3 && r.4[col] >= 0)?.1;
+    Some((wlc, rlc, nwr))
+}

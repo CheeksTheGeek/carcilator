@@ -660,6 +660,10 @@ impl Device {
                 self.edges += 1;
                 if self.edges >= 2 {
                     self.tck_meas = per;
+                    // a new clock frequency (frequency set point switch): resolve the timings and latencies again
+                    if self.init_done && self.tm.tck_ps.abs_diff(per) * 100 > per {
+                        self.remode();
+                    }
                 }
                 if self.init_done {
                     self.check_clock(per, t);

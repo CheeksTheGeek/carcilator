@@ -2229,9 +2229,9 @@ impl Checker {
                     None => self.flag(Rule::PmHandshake, t0, "LAU without LGO_Ux".into()),
                 }
                 self.d[dir].lau_t = Some(t1);
-                if let Some((k, _)) = self.d[o].go {
-                    self.pm2_lau(dir, ps_of(t1, self.tick_ps()), k);
-                }
+                // a LAU without an LGO_Ux (reported above) is a LAU all the same: its sender stays silent for its PM_ENTRY_TIMER
+                let k = self.d[o].go.map_or(UxK::U1, |g| g.0);
+                self.pm2_lau(dir, ps_of(t1, self.tick_ps()), k);
             }
             Lc::Lxu => {
                 match self.d[o].go.take() {

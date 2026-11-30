@@ -64,6 +64,7 @@ group!(chk_mode_zq, [tMRW, tMRR, MRR_seq, mr_state, mr_value, RL_WL, tZQINIT, tZ
 group!(chk_refresh, [tRFCab, tRFCpb, tREFW, tREFBW, refpb_bank, sr_reentry_refresh]);
 group!(chk_power, [tXP, tXSR, tCKESR, tDPD, sr_entry, dpd_entry, pd_nop, pd_entry, pd_exit_cs, clock_stable]);
 group!(chk_cke, [tCKE, tISCKE, tIHCKE]);
+group!(chk_data, [tDQSS, tDQSH, tDQSL, tDSS, tDSH, tWPRE, tWPST, tDS, tDH, tDIPW, x_on_pin]);
 group!(chk_bank_burst, [burst_interrupt, bst_state, burst_nowrap, ap_busy, bank_state]);
 
 /// Every rule of the registry has a CHK case and no rule has two.

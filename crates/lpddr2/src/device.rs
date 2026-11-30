@@ -1749,14 +1749,17 @@ impl Device {
         let c = self.cycle;
         let b = self.bank_of(ba);
         let tm = self.tm().clone();
-        if let Some(pc) = self.banks[b].preact_c {
-            let _ = pc;
+        // Row Active Time: an Activate holds its row buffer pair for tRAS before the next Preactive replaces the RAB (Table 103 NVM,
+        // 5.1.2; the Preactive time is "defined here" as the Activate to Preactive spacing of the same row buffer)
+        if let Some(ac) = self.banks[b].act_c
+            && self.banks[b].open
+        {
+            self.need(Rule::tRAS_NVM, ac, tm.tras_nvm, "Activate to Preactive");
         }
         let bk = &mut self.banks[b];
         bk.rab = upper;
         bk.preact_c = Some(c);
         bk.open = false;
-        let _ = tm;
     }
 
     fn nvm_act(&mut self, ba: u8, lower: u32) {

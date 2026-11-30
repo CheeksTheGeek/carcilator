@@ -28,7 +28,21 @@ pub struct PipeChecker {
     rate_open: bool,
     tx_blk: Blk,
     rx_blk: Blk,
+    /// Consecutive delivered symbols that are the complement of the symbols sent (`PhySigs::rx_inverted`).
+    inv_run: u32,
+    /// The last block the MAC transmitted was a data block.
+    tx_last_data: bool,
+    /// A block header error was received: (it was uncorrectable, transmitted bytes since, a TS1 ordered set started since).
+    bh: Option<(bool, u32, bool)>,
 }
+
+/// Symbols the MAC has to correct a swapped pair in (defined here: two Gen 1 TSEQ ordered sets, four Gen 2 blocks; the tests of USB3 6.4.2 need one TSEQ / one SYNC).
+pub const POLARITY_SYMBOLS: u32 = 64;
+
+/// Transmitted bytes in which the MAC reacts to a block header error (defined here, `U3-PIPE-13`).
+pub const HEADER_ERROR_BYTES: u32 = 1024;
+/// A power state change this many transmitted bytes after an uncorrectable header (or later) without Recovery is a violation (defined here, see the rule).
+pub const HEADER_MOOT_BYTES: u32 = 64;
 
 /// Block framing of one byte stream (16-byte blocks, SKP ordered set until three bytes after SKPEND).
 #[derive(Default, Clone, Copy)]
@@ -98,6 +112,9 @@ impl Default for PipeChecker {
             rate_open: false,
             tx_blk: Blk::default(),
             rx_blk: Blk::default(),
+            inv_run: 0,
+            tx_last_data: false,
+            bh: None,
         }
     }
 }
@@ -280,7 +297,7 @@ impl PipeChecker {
             }
         }
         if m.rate == 1 && !self.rate_open {
-            if m.power_down == pd::P0 && !m.tx_elec_idle && !m.tx_detect_rx && !self.pending_pd {
+            if m.power_down == pd::P0 && !m.tx_elec_idle && !m.tx_detect_rx && !self.pending_pd && !m.tx_ones_zeros {
                 if m.tx_data_valid {
                     if let Err(e) = self.tx_blk.byte(m.tx_start_block, m.tx_sync_header, m.tx_data) {
                         self.flag(PipeRule::BlockStart, e);
@@ -293,13 +310,73 @@ impl PipeChecker {
             if p.rx_valid {
                 if !p.rx_data_valid {
                     self.flag(PipeRule::RxBlock, "RxValid without RxDataValid at 10 GT/s".into());
-                } else if let Err(e) = self.rx_blk.byte(p.rx_start_block, p.rx_sync_header, p.rx_data) {
+                } else if let Err(e) = self.rx_blk.byte(p.rx_start_block, if p.rx_hdr_injected { 0b0011 } else if p.rx_inverted { !p.rx_sync_header & 15 } else { p.rx_sync_header }, if p.rx_inverted { !p.rx_data } else { p.rx_data }) {
                     self.flag(PipeRule::RxBlock, e);
                     self.rx_blk = Blk::default();
                 }
             } else {
                 self.rx_blk = Blk::default();
             }
+        }
+        // ---- block header errors (USB3 7.3.12, PIPE 8.15) ----
+        if m.rate == 1 && !self.rate_open {
+            let tx_on = m.power_down == pd::P0 && !m.tx_elec_idle && !m.tx_detect_rx && m.tx_data_valid;
+            if tx_on && m.tx_start_block {
+                let ctl = m.tx_sync_header & 15 == 0b1100;
+                if ctl && m.tx_data == 0x1e {
+                    if let Some((bad, _, seen)) = self.bh.as_mut() {
+                        if !*bad && !*seen {
+                            let msg = "Recovery (a TS1 ordered set) after a header error that is one bit away from a valid header";
+                            self.flag(PipeRule::HeaderError, msg.into());
+                        }
+                        if let Some(b) = self.bh.as_mut() {
+                            b.2 = true;
+                        }
+                    }
+                }
+                self.tx_last_data = !ctl;
+            }
+            if m.power_down != pd::P0 || m.tx_detect_rx {
+                // The link left the data stream. A MAC that read an uncorrectable header as an error went to Recovery at once (7.3.12); one that carried on and entered a low power state
+                // 64 or more bytes later ignored it. Within 64 bytes the header may have belonged to the LPMA / LAU of the entry itself (7.2.4.2.1: a corrupted LPMA does not start
+                // Recovery, the port stays in U0 until PM_ENTRY_TIMER), so the error is moot there (defined here).
+                if let Some((true, n, false)) = self.bh {
+                    if n >= HEADER_MOOT_BYTES {
+                        self.flag(PipeRule::HeaderError, format!("the link left P0 {n} transmitted bytes after an uncorrectable block header without a Recovery (TS1 ordered set)"));
+                    }
+                }
+                self.bh = None;
+            }
+            if tx_on {
+                if let Some((bad, n, seen)) = self.bh.as_mut() {
+                    *n += 1;
+                    if *n == HEADER_ERROR_BYTES {
+                        let (bad, seen) = (*bad, *seen);
+                        if bad && !seen {
+                            self.flag(PipeRule::HeaderError, format!("no Recovery (TS1 ordered set) within {HEADER_ERROR_BYTES} transmitted bytes of an uncorrectable block header"));
+                        }
+                        self.bh = None;
+                    }
+                }
+            }
+            if p.rx_valid && p.rx_start_block && self.tx_last_data && self.bh.is_none() {
+                let h = if p.rx_inverted { !p.rx_sync_header & 15 } else { p.rx_sync_header & 15 };
+                let (d1, d2) = ((h ^ 0b0011).count_ones(), (h ^ 0b1100).count_ones());
+                if d1 != 0 && d2 != 0 {
+                    self.bh = Some((d1 > 1 && d2 > 1, 0, false));
+                }
+            }
+        } else {
+            self.bh = None;
+        }
+        // ---- polarity (PIPE 8.17, USB3 6.4.2): an inverted stream must be corrected by RxPolarity within POLARITY_SYMBOLS delivered symbols ----
+        if p.rx_valid && p.rx_inverted {
+            self.inv_run += 1;
+            if self.inv_run == POLARITY_SYMBOLS + 1 {
+                self.flag(PipeRule::Polarity, format!("{POLARITY_SYMBOLS} delivered symbols are inverted (RxPolarity {})", u8::from(m.rx_polarity)));
+            }
+        } else if p.rx_valid || p.rx_elec_idle {
+            self.inv_run = 0;
         }
         self.prev = Some(*m);
         self.prev_rx_idle = p.rx_elec_idle;

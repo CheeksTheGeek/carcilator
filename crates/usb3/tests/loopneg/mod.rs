@@ -59,7 +59,24 @@ pub fn run(channel: &[u32], host_fault: Fault, dev_fault: Fault, declared: u32, 
     Run { link: l, chk }
 }
 
+/// Gen 2 loopback (host = master with 400 blocks, device = slave with `dev_fault`): the checker's violations.
+pub fn run_g2(dev_fault: Fault) -> Checker {
+    let t = || Timing { rxdetect_quiet: 50, tseq_sets: 40, ..Timing::gen2() };
+    let mut l = Link::new(t(), t());
+    l.dev.fault = dev_fault;
+    l.host.set_loopback_master(&[LbCmd::Bdat(400), LbCmd::Exit]);
+    assert!(l.run_until(3_000_000, |l| l.host.loopback().exits > 0 && l.dev.loopback().exits > 0));
+    l.run(3_000);
+    let mut chk = Checker::new(CheckCfg { tseq_sets: 40, ..CheckCfg::gen2() });
+    chk.feed_taps(&l.down, &l.up, l.t);
+    chk
+}
+
 pub fn neg_rule(rule: Rule) -> Vec<&'static str> {
+    if rule == Rule::LoopBlocks {
+        // the slave alters one data symbol of the blocks it sends back (3000th received)
+        return run_g2(Fault::LoopCorrupt(3000)).rule_set();
+    }
     let r = match rule {
         // the master's 100th BDAT symbol has a bit flipped at the source; the slave loops it back and counts it, so the channel is told to have corrupted one (B4 and B3 hold)
         Rule::BertData => run(&[], Fault::LoopBdat(100), Fault::None, 1, None),

@@ -21,16 +21,81 @@ pub struct Gen {
     pub t: u64,
     enc: Encoder,
     cp0: Cp0,
+    /// ps per tick of the rate the stream is at (2000 at 5 GT/s, 825 at 10 GT/s).
+    pub tick: u64,
+    pub cp9: Cp9,
 }
 
 impl Gen {
     pub fn new(compliance: bool) -> Gen {
-        Gen { c: checker(compliance), t: 100, enc: Encoder::default(), cp0: Cp0::default() }
+        Gen { c: checker(compliance), t: 100, enc: Encoder::default(), cp0: Cp0::default(), tick: 2000, cp9: Cp9::default() }
+    }
+
+    /// A Gen 2 capable port under test (CP0..CP16): the checker infers the line rate from the patterns.
+    pub fn new_g2() -> Gen {
+        let g1 = CheckCfg { tseq_sets: 3, poll_timeout: TO, compliance: true, comp_max: 16, ..Default::default() };
+        let g2 = CheckCfg { tseq_sets: 3, poll_timeout: TO * 2000 / 825, compliance: true, comp_max: 16, ..CheckCfg::gen2() };
+        Gen { c: Checker::new(CheckCfg::auto(g1, g2)), t: 100, enc: Encoder::default(), cp0: Cp0::default(), tick: 2000, cp9: Cp9::default() }
+    }
+
+    /// The port changes its rate (CP8 -> CP9 or CP16 -> CP0): 100 ns of electrical idle, then symbols of the other rate.
+    pub fn rate(&mut self, new_tick: u64) {
+        let ps = self.t * self.tick + 100_000;
+        self.tick = new_tick;
+        self.t = ps / new_tick + 1;
+        self.enc = if new_tick == 825 { Encoder::new_gen2() } else { Encoder::default() };
+    }
+
+    pub fn sym2(&mut self, d: u8, k: bool) {
+        self.put(LineItem::Sym2(Sym { d, k }));
+    }
+
+    /// `n` symbols of CP9 (the SYNC ordered set first, then scrambled 00h), the generator keeping its place.
+    pub fn cp9(&mut self, n: usize) {
+        for _ in 0..n {
+            let (d, k) = self.cp9.next_sym();
+            self.sym2(d, k);
+        }
+    }
+
+    /// `n` symbol times of the unencoded pattern CP`pat`.
+    pub fn pat(&mut self, pat: u8, n: usize) {
+        for _ in 0..n {
+            self.put(LineItem::Pat(pat));
+        }
+    }
+
+    /// Polling.LFPS, CP0 .. CP8, a Ping.LFPS and the rate change to 10 GT/s: ready for CP9.
+    pub fn go_cp9(&mut self) {
+        self.polling_until(TO + 200);
+        self.t = TO + 400;
+        for idx in 0..NPAT {
+            if idx > 0 {
+                self.ping();
+            }
+            self.pattern(idx, 60);
+        }
+        self.ping();
+        self.rate(825);
+        self.cp9 = Cp9::default();
+    }
+
+    /// The Gen 2 half of the healthy sequence: CP9 for more than its 65,536 symbol period, then CP10 .. CP16, then back to 5 GT/s and CP0.
+    pub fn healthy2(&mut self) {
+        self.go_cp9();
+        self.cp9(66_000);
+        for pat in 10..=16u8 {
+            self.ping();
+            self.pat(pat, 60);
+        }
+        self.ping();
+        self.rate(2000);
+        self.pattern(0, 60);
     }
 
     fn burst(&mut self, dir: usize, len: u64) {
-        self.c.feed(dir, self.t, LineItem::Lfps);
-        self.c.feed(dir, self.t + len, LineItem::Idle);
+        self.c.feed_ps(dir, self.t * self.tick, LineItem::Lfps);
+        self.c.feed_ps(dir, (self.t + len) * self.tick, LineItem::Idle);
     }
 
     /// Polling.LFPS bursts of the upstream port (1 us every 10 us) until `self.t` reaches `until`.
@@ -42,7 +107,7 @@ impl Gen {
     }
 
     fn put(&mut self, it: LineItem) {
-        self.c.feed(1, self.t, it);
+        self.c.feed_ps(1, self.t * self.tick, it);
         self.t += 1;
     }
 
@@ -108,9 +173,9 @@ impl Gen {
     }
 
     pub fn end(&mut self) -> Vec<&'static str> {
-        self.c.feed(0, self.t, LineItem::Idle);
-        self.c.feed(1, self.t, LineItem::Idle);
-        self.c.finish(self.t + 1);
+        self.c.feed_ps(0, self.t * self.tick, LineItem::Idle);
+        self.c.feed_ps(1, self.t * self.tick, LineItem::Idle);
+        self.c.finish_ps((self.t + 1) * self.tick);
         self.c.rule_set()
     }
 }

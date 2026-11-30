@@ -159,6 +159,10 @@ impl LaneTx2 {
         self.b.take_units();
         self.qn = self.pn;
     }
+    /// Position in the current data block of each lane of the next lane tick (0 = block boundary): half the logical position in the pair of blocks.
+    pub fn pop_lane_pos(&self) -> usize {
+        self.pn / 2
+    }
     /// The line was idle: the next symbol starts a fresh block pair.
     pub fn restart(&mut self) {
         self.qn = 0;

@@ -64,3 +64,36 @@ fn each_loopback_rule_has_a_defect_that_ends_with_its_own_id() {
         assert_eq!(neg_rule(rule), vec![id], "{rule:?}");
     }
 }
+
+/// A slave that enters Loopback.Active `late` ticks after the master (7.5.11 has no entry handshake: the ports leave Polling.Idle independently).
+fn late_slave(late: u64, wait: bool) -> (usb3::sim::Link, usb3::checker::Checker) {
+    let mut host_t = usb3::sim::Link::fast_timing();
+    host_t.lb_wait_slave = wait;
+    let mut dev_t = usb3::sim::Link::fast_timing();
+    dev_t.lb_slave_late = late;
+    let mut l = usb3::sim::Link::new(host_t, dev_t);
+    l.host.set_loopback_master(&loopneg::program());
+    let _ = l.run_until(2_000_000, |l| l.host.loopback().exits > 0 && l.dev.loopback().exits > 0);
+    l.run(2_000);
+    let mut chk = usb3::checker::Checker::new(usb3::checker::CheckCfg { tseq_sets: 40, ..usb3::checker::CheckCfg::default() });
+    chk.feed_taps(&l.down, &l.up, l.t);
+    (l, chk)
+}
+
+#[test]
+fn the_master_waits_for_a_late_slave() {
+    for late in [0, 7, 300, 5000] {
+        let (l, chk) = late_slave(late, true);
+        assert_eq!(l.host.bert_reports(), &[0, 0], "slave late by {late}");
+        assert_eq!((l.host.loopback().exits, l.dev.loopback().exits), (1, 1));
+        assert!(late < 300 || l.host.loopback().probes > 1, "the master probed {} times", l.host.loopback().probes);
+        assert!(chk.v.is_empty(), "late {late}: {:?}", chk.rule_set());
+    }
+}
+
+#[test]
+fn without_the_entry_handshake_a_late_slave_loses_the_brst() {
+    // the old behaviour: the program starts at once, the BRST goes into a slave that is still in Polling.Idle and the BERT never starts there
+    let (l, chk) = late_slave(300, false);
+    assert!(l.host.bert_reports() != [0, 0] || !chk.v.is_empty(), "reports {:?} violations {:?}", l.host.bert_reports(), chk.rule_set());
+}

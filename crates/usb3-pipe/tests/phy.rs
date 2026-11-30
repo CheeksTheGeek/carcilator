@@ -232,6 +232,78 @@ fn data_path_symbol_lock_polarity_and_errors() {
     assert!(got.iter().any(|&(d, k, s)| d == SUB && k && s == rxs::DECODE_ERR), "{got:?}");
 }
 
+/// The MAC sends data blocks (U0 idle) at 10 GT/s while the line delivers data blocks; one received header is XORed with `mask`; the MAC sends a TS1 block (Recovery) after it when `react`.
+fn bh_run(mask: u8, react: bool, h: &mut H) {
+    h.reset();
+    h.power(pd::P0);
+    h.m.rate = 1;
+    h.wait_status();
+    h.m.tx_elec_idle = false;
+    let mut blk = 0u32;
+    for i in 0..6000u32 {
+        let pos = (i % 16) as u8;
+        h.line_in = LineItem::Sym2(Sym { d: 0x5a, k: false });
+        let ts1_at = if react { 400 } else { u32::MAX };
+        let recovery = i / 16 >= ts1_at / 16 && ts1_at != u32::MAX;
+        h.m.tx_start_block = pos == 0;
+        h.m.tx_sync_header = if recovery { 0b1100 } else { 0b0011 };
+        h.m.tx_data = if recovery && pos == 0 { 0x1e } else { 0x5a };
+        if pos == 0 {
+            blk += 1;
+            if blk == 20 {
+                h.phy.bh_inject = Some(mask);
+            }
+        }
+        h.step();
+    }
+}
+
+/// A MAC that ignores an uncorrectable block header (two bits wrong) and enters a low power state `after` bytes after the header block: the rule `U3-PIPE-13` ends the run when
+/// that is 64 bytes or later (the header may belong to the LPMA of the entry itself before that, 7.2.4.2.1).
+fn bh_leave(after: u32) -> bool {
+    let mut h = H::new(PhyFault::None);
+    h.reset();
+    h.power(pd::P0);
+    h.m.rate = 1;
+    h.wait_status();
+    h.m.tx_elec_idle = false;
+    let mut left = None;
+    for i in 0..4000u32 {
+        let pos = (i % 16) as u8;
+        h.line_in = LineItem::Sym2(Sym { d: 0x5a, k: false });
+        h.m.tx_start_block = pos == 0;
+        h.m.tx_sync_header = 0b0011;
+        h.m.tx_data = 0x5a;
+        if pos == 0 && i / 16 == 20 {
+            h.phy.bh_inject = Some(0b0011);
+            left = Some(i + after);
+        }
+        if left == Some(i) {
+            h.m.tx_elec_idle = true;
+            h.m.power_down = pd::P1;
+        }
+        h.step();
+    }
+    h.chk.rule_set().contains(&"U3-PIPE-13")
+}
+
+#[test]
+fn an_uncorrectable_header_followed_by_a_low_power_entry_is_a_violation() {
+    assert!(!bh_leave(20), "a power state change within 64 bytes of the header is moot");
+    assert!(bh_leave(200), "a MAC that carries on into U1 ignored the header error");
+}
+
+#[test]
+fn block_header_errors_are_handled_by_the_mac_not_the_phy() {
+    // one bit wrong: corrected, no Recovery; the MAC that goes to Recovery anyway is wrong (same rule)
+    for (mask, react, ok) in [(0b0001, false, true), (0b0001, true, false), (0b0011, true, true), (0b0101, false, false), (0b1010, true, true)] {
+        let mut h = H::new(PhyFault::None);
+        bh_run(mask, react, &mut h);
+        assert_eq!(h.phy.bh_injected, 1);
+        assert_eq!(h.chk.rule_set().is_empty(), ok, "mask {mask:04b} react {react}: {:?}", h.chk.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+    }
+}
+
 /// The negative for one PIPE rule: the reported rule IDs.
 fn neg(rule: PipeRule) -> Vec<&'static str> {
     let mut h = H::new(match rule {
@@ -307,6 +379,20 @@ fn neg(rule: PipeRule) -> Vec<&'static str> {
             h.m.rate = 1; // in P2
             h.run(40);
         }
+        PipeRule::Polarity => {
+            // a swapped pair, RxPolarity never asserted: 100 inverted symbols are delivered (Gen 1, 8b/10b)
+            h.reset();
+            h.power(pd::P0);
+            h.phy.pair_swapped = true;
+            h.line_in = LineItem::Code(encode(COM, true, Rd::Minus).unwrap().0);
+            h.step();
+            for i in 0..120u32 {
+                let (g, _) = encode((i * 7) as u8, false, Rd::Minus).unwrap();
+                h.line_in = LineItem::Code(g);
+                h.step();
+            }
+        }
+        PipeRule::HeaderError => bh_run(0b0011, false, &mut h),
         PipeRule::RxBlock => {
             h.reset();
             h.power(pd::P0);
@@ -494,4 +580,35 @@ fn an_lfps_burst_is_reflected_while_the_transmitter_sends_in_p0() {
         }
     }
     assert!((40..=80).contains(&low), "{low}");
+}
+
+/// Gen 2: a swapped pair delivers the complement of every block (header bits included) until RxPolarity is asserted; with it the stream is intact and the checker stays silent.
+#[test]
+fn gen2_polarity_inversion_is_undone_by_rx_polarity() {
+    for corrected in [false, true] {
+        let mut h = H::new(PhyFault::None);
+        h.reset();
+        h.power(pd::P0);
+        h.m.rate = 1;
+        h.wait_status();
+        h.phy.pair_swapped = true;
+        h.m.rx_polarity = corrected;
+        let mut got = Vec::new();
+        for blk in 0..6u8 {
+            for i in 0..16u8 {
+                // control blocks (k) and data blocks alternate; the SYNC-like pattern 00h / FFh
+                h.line_in = LineItem::Sym2(Sym { d: if i % 2 == 0 { 0x00 } else { 0xff }, k: blk % 2 == 0 });
+                h.step();
+                if h.out.rx_valid {
+                    got.push((h.out.rx_start_block, h.out.rx_sync_header, h.out.rx_data));
+                }
+            }
+        }
+        let starts: Vec<_> = got.iter().filter(|g| g.0).collect();
+        assert!(!starts.is_empty());
+        let (hdr_ctl, hdr_data) = if corrected { (0b1100, 0b0011) } else { (0b0011, 0b1100) };
+        assert!(starts.iter().any(|g| g.1 == hdr_ctl && g.2 == if corrected { 0x00 } else { 0xff }), "{starts:?}");
+        assert!(starts.iter().any(|g| g.1 == hdr_data), "{starts:?}");
+        assert_eq!(h.chk.rule_set().is_empty(), corrected, "{:?}", h.chk.rule_set());
+    }
 }

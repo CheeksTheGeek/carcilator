@@ -236,8 +236,9 @@ fn os_start(s: Sym) -> bool {
 impl LaneRx {
     /// Forget the alignment and the descramblers (link down, Recovery).
     pub fn reset(&mut self) {
-        let div = self.div;
+        let (div, ssp) = (self.div, self.rx.ssp);
         *self = LaneRx { div, ..LaneRx::default() };
+        self.rx.ssp = ssp;
     }
     pub fn aligned(&self) -> bool {
         self.aligned

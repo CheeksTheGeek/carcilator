@@ -138,7 +138,9 @@ impl RxAny {
         RxAny::with_lanes(gen2, false)
     }
     pub fn with_lanes(gen2: bool, x2: bool) -> RxAny {
-        RxAny { g1: SymRx::default(), g2: SymRx2::default(), gen2, x2, lr: LaneRx::default(), lr2: LaneRx2::new() }
+        let mut r = RxAny { g1: SymRx::default(), g2: SymRx2::default(), gen2, x2, lr: LaneRx::default(), lr2: LaneRx2::new() };
+        r.lr.rx.ssp = x2;
+        r
     }
     pub fn reset(&mut self) {
         if self.x2 && self.gen2 {
@@ -284,6 +286,10 @@ pub struct Timing {
     pub polling_repeat: u64,
     pub u1_exit_burst: u64,
     pub u2_exit_burst: u64,
+    /// Loopback master: send BRST probes until the slave's echo comes back before the program starts (the entry handshake, README 7.16); off = the program starts at once.
+    pub lb_wait_slave: bool,
+    /// Loopback slave: stay in Polling.Idle this many ticks longer before entering Loopback (a slave that is late: the race the entry handshake covers).
+    pub lb_slave_late: u64,
     pub skp_interval: u32,
     /// SuperSpeedPlus Gen 2x1 operation (128b/132b, 4-bit sequence numbers, Type 1 / Type 2 credits).
     pub gen2: bool,
@@ -345,6 +351,8 @@ impl Timing {
             polling_repeat: us2(10),
             u1_exit_burst: us2(1),
             u2_exit_burst: us2(81),
+            lb_wait_slave: true,
+            lb_slave_late: 0,
             skp_interval: 640,
             gen2: true,
             tick_ps: G2_TICK_PS,
@@ -403,6 +411,8 @@ impl Default for Timing {
             polling_repeat: 5000,
             u1_exit_burst: 480,
             u2_exit_burst: 40_500,
+            lb_wait_slave: true,
+            lb_slave_late: 0,
             skp_interval: 354,
             gen2: false,
             tick_ps: TICK_PS,
@@ -457,6 +467,12 @@ pub enum Fault {
     LoopEc,
     /// Loopback slave: the `n`th BDAT symbol is sent back corrupted (and counted in EC, so that only the retransmission rule `U3-B4` fires).
     LoopCorrupt(u32),
+    /// Gen 1x2: this port wraps the header sequence numbers it sends modulo 8, as a SuperSpeed port does (the SuperSpeedPlus rule is modulo 16, USB 3.2 7.2.4.1).
+    Ss3Bit,
+    /// Gen 2 loopback slave: it never retransmits what it receives, every data symbol it sends is idle (rule `U3-B6`: none of its blocks is a block of the master's).
+    LoopMute,
+    /// A port that requested a low power state and ignores its PM_LC_TIMER (it keeps waiting for the LAU / LXU instead of going to Recovery, 7.2.4.2.3; rule `U3-P1`).
+    NoPmTimeout,
     /// Dual-lane operation: lane 1 never carries a symbol (a failed lane: Polling.Active cannot complete, the port falls back, Table 7-15).
     LaneDead,
 }
@@ -645,6 +661,9 @@ pub struct Mac {
     pm_req: Option<Ux>,
     pm_pending_go: Option<Ux>,
     force_pm_accept: bool,
+    /// Test hook (a slow responder): the LAU that accepts a low power request is sent this many ticks after the request arrived (0: at once). `lau_due` is the tick it is due.
+    pub lau_delay: u64,
+    lau_due: u64,
     pend_deadline: Option<u64>,
     pend_fail: u32,
     cred_deadline: [Option<u64>; 2],
@@ -762,7 +781,7 @@ impl Mac {
             fb: false,
             got_adv: false,
             got_cred: [false; 2],
-            smask: if gen2 { 15 } else { 7 },
+            smask: if gen2 || x2 { 15 } else { 7 },
             rx_q: VecDeque::new(),
             pre_u0: VecDeque::new(),
             awaiting_dpp: None,
@@ -773,6 +792,8 @@ impl Mac {
             pm_req: None,
             pm_pending_go: None,
             force_pm_accept: false,
+            lau_delay: 0,
+            lau_due: 0,
             pend_deadline: None,
             pend_fail: 0,
             cred_deadline: [None; 2],
@@ -808,6 +829,12 @@ impl Mac {
 
     /// Dual-lane operation doubles the link flow control timers PM_LC_TIMER (4 -> 8 us) and PM_ENTRY_TIMER (8 -> 16 us, Table 7-8) and the Polling.Active / Polling.Configuration
     /// timeouts (12 -> 24 ms, Table 7-12, 7.5.4.8.1, 7.5.4.9.1); the other values are those of x1 operation.
+    /// SuperSpeedPlus link layer: Gen 2 and Gen 1x2 (USB 3.2 7.1.1: "The Gen 1x2 operation shall be based on SuperSpeedPlus USB"): 4-bit header sequence numbers (7.2.2.1, 7.2.4.1),
+    /// Type 1 / Type 2 Rx buffer credits LCRD1_x / LCRD2_x (7.2.4.1.8), the SuperSpeedPlus link command rule (7.3.5) and Link Control Word, Port Capability LMP fields. Gen 1x1 only is SuperSpeed.
+    pub fn splus(&self) -> bool {
+        self.cfg.gen2 || self.x2_on
+    }
+
     fn x2f(&self) -> u64 {
         if self.x2_on { 2 } else { 1 }
     }
@@ -833,7 +860,7 @@ impl Mac {
         self.x2_on = x2;
         self.tx = TxAny::with_lanes(gen2, x2);
         self.rx = RxAny::with_lanes(gen2, x2);
-        self.smask = if gen2 { 15 } else { 7 };
+        self.smask = if gen2 || x2 { 15 } else { 7 };
         self.ncred = if gen2 && x2 { 7 } else { 4 };
         self.local_free = [self.ncred; 2];
         self.lfps_rx_len = 0;
@@ -889,7 +916,7 @@ impl Mac {
         if self.tx_pending.len() >= 8 {
             return false;
         }
-        if self.cfg.gen2 {
+        if self.splus() {
             // SuperSpeedPlus: the transfer type field of ACK TPs and data packet headers (Tables 8-13, 8-25); control endpoint = control, else bulk
             match &mut p {
                 Pkt::Dp(d) if d.tt == 0 => d.tt = if d.ep == 0 { TT_CONTROL } else { TT_BULK },
@@ -903,13 +930,13 @@ impl Mac {
 
     /// The number of credit classes in use (2 in SuperSpeedPlus: Type 1 and Type 2).
     fn ncls(&self) -> usize {
-        if self.cfg.gen2 { 2 } else { 1 }
+        if self.splus() { 2 } else { 1 }
     }
 
     /// Credit class of a header packet: Type 2 = asynchronous (control / bulk) data packets; Type 1 = everything else (7.2.4.1).
     pub fn class_of(&self, p: &Pkt) -> u8 {
         match p {
-            Pkt::Dp(d) if self.cfg.gen2 && d.tt != TT_ISO && d.tt != TT_INT => 1,
+            Pkt::Dp(d) if self.splus() && d.tt != TT_ISO && d.tt != TT_INT => 1,
             _ => 0,
         }
     }
@@ -1093,7 +1120,7 @@ impl Mac {
             self.tx_cred_idx[c] = self.local_free[c] % self.ncred;
         }
         self.pend_deadline = Some(self.now + self.cfg.pending_hp);
-        self.cred_deadline = [Some(self.now + self.cfg.credit_hp), if self.cfg.gen2 { Some(self.now + self.cfg.credit_hp) } else { None }];
+        self.cred_deadline = [Some(self.now + self.cfg.credit_hp), if self.splus() { Some(self.now + self.cfg.credit_hp) } else { None }];
         self.hot_reset_attempt = false;
         self.pend_fail = 0;
         self.poll_timeout_count = 0;
@@ -1112,6 +1139,16 @@ impl Mac {
             Item::Sym(s) if self.st == L::LoopActive => {
                 self.lfps_rx_note(false);
                 self.lb_rx(s);
+            }
+            // Gen 2x2 loopback: every lane is looped back on its own (7.5.11.2)
+            Item::Sym2(a, b) if self.st == L::LoopActive && self.cfg.gen2 => {
+                self.lfps_rx_note(false);
+                self.lb_rx2(0, a);
+                self.lb_rx2(1, b);
+            }
+            Item::Sym2One(l, s) if self.st == L::LoopActive && self.cfg.gen2 => {
+                self.lfps_rx_note(false);
+                self.lb_rx2(usize::from(l != 0), s);
             }
             Item::Sym(s) => {
                 self.lfps_rx_note(false);
@@ -1332,7 +1369,7 @@ impl Mac {
                 }
             }
             RxEv::Lc { w0, w1 } => {
-                let ssp = self.cfg.gen2;
+                let ssp = self.splus();
                 let x22 = self.cfg.gen2 && self.x2_on;
                 // SuperSpeed: both words equal and good; SuperSpeedPlus: one good word is enough (7.3.5)
                 let c = if ssp {
@@ -1558,6 +1595,7 @@ impl Mac {
         if can {
             self.lc_q.clear();
             self.lc_q.push_back(Lc::Lau);
+            self.lau_due = self.now + self.lau_delay;
             self.pm = Pm::Accepted(ux, self.now + self.cfg.pm_entry * self.x2f());
         } else {
             self.lc_q.push_back(Lc::Lxu);
@@ -1657,7 +1695,7 @@ impl Mac {
             L::PollActive => {
                 if self.ts_consec >= 8 && self.tx.is_empty() {
                     // the Loopback bit of the TS2 link function (Table 6-6 bit 2) of a port directed to be the loopback master (7.5.11)
-                    self.tx_linkfn = if self.lb.master_req && !self.cfg.gen2 && !self.x2_on { 4 } else { 0 };
+                    self.tx_linkfn = if self.lb.master_req && (self.cfg.gen2 || !self.x2_on) { 4 } else { 0 };
                     self.set(L::PollConfig);
                     return self.run(far_term);
                 }
@@ -2128,13 +2166,16 @@ impl Mac {
                 self.replay_pre_u0();
                 return true;
             }
-            if !from_rec && !self.cfg.gen2 && !self.x2_on && lf & 1 == 0 {
+            if !from_rec && (self.cfg.gen2 || !self.x2_on) && lf & 1 == 0 {
                 // Polling.Idle exits to Loopback: as the master when directed, as the slave when the partner's TS2 had the Loopback bit (7.5.4.10.2)
                 if self.lb.master_req {
                     self.lb_enter(true);
                     return true;
                 }
                 if lf & 4 != 0 {
+                    if self.now - self.t_st < self.cfg.lb_slave_late {
+                        return false;
+                    }
                     self.lb_enter(false);
                     return true;
                 }
@@ -2282,7 +2323,7 @@ impl Mac {
                 }
             }
             if let Pm::Requested(_, d) = self.pm {
-                if self.now > d {
+                if self.now > d && self.fault != Fault::NoPmTimeout {
                     self.recovery("PM_LC_TIMER");
                     return Item::Idle;
                 }
@@ -2314,6 +2355,11 @@ impl Mac {
                 self.enter_ux(ux);
                 return;
             }
+        }
+        if matches!(self.lc_q.front(), Some(Lc::Lau)) && self.now < self.lau_due {
+            // a slow responder: logical idle until the LAU is due
+            self.tx.idle();
+            return;
         }
         if let Some(c) = self.lc_q.pop_front() {
             if let Lc::Lpma = c {
@@ -2389,12 +2435,13 @@ impl Mac {
             let class = self.class_of(&pkt);
             let mut seq = self.tx_seq;
             self.n_hp += 1;
+            let tm = if self.fault == Fault::Ss3Bit { 7 } else { self.smask };
             if self.fault == Fault::SeqSkip(self.n_hp) {
                 seq = (seq + 1) & self.smask;
             }
             let df = std::mem::take(&mut self.df_next);
             self.txbuf.push_back(Slot { seq, dw: pkt.to_dw(), dpp: if df { None } else { dpp }, resent: false, sent_u0: false, class, df });
-            self.tx_seq = (seq + 1) & self.smask;
+            self.tx_seq = (seq + 1) & tm;
         }
         let i = self.next_tx_idx;
         let c = self.txbuf[i].class as usize;
@@ -2412,7 +2459,7 @@ impl Mac {
         self.next_tx_idx += 1;
         let s = self.txbuf[i].clone();
         let lcw = Lcw { seq: s.seq, hub: u8::from(s.df), dl: s.resent, df: s.df };
-        let mut b = if self.cfg.gen2 { hp_bytes_ssp(s.dw, lcw) } else { hp_bytes(s.dw, lcw) };
+        let mut b = if self.splus() { hp_bytes_ssp(s.dw, lcw) } else { hp_bytes(s.dw, lcw) };
         if !s.resent {
             if self.fault == Fault::BadCrc16(self.n_hp) {
                 b[12] ^= 0xff;

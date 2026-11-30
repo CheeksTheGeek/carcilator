@@ -45,11 +45,11 @@ fn silence_broken(b: &Bench, tick: u64, gen2: bool, dir: usize, off: u64) -> boo
     c.v.iter().any(|x| x.rule == Rule::UxSilence)
 }
 
-/// Gen 1x2 (1000 ps ticks): a symbol more than 50 ticks after the LPMA breaks the silence; the first flagged tick is the 52nd after the last symbol of the run (the checker
+/// Gen 1x2 (1000 ps ticks): a symbol more than k(50) = 100 ticks (the ~100 ns allowance of Gen 1 x1, owner decision 2026-11-30) after the LPMA breaks the silence; the first flagged tick is the 102nd after the last symbol of the run (the checker
 /// counts from the end of the LPMA word, one tick after its last symbol). Gen 2x2 (825 ps ticks): 75 Gen 1 ticks = 181 ticks; the first flagged is the 182nd.
 #[test]
 fn silence_after_lpma_at_gen1x2_and_gen2x2() {
-    for (gen2, first) in [(false, 52u64), (true, 182)] {
+    for (gen2, first) in [(false, 102u64), (true, 182)] {
         let (b, tick) = u1_bench(gen2);
         for dir in 0..2 {
             assert!(!silence_broken(&b, tick, gen2, dir, first - 1), "gen2 {gen2} dir {dir}: {} ticks after the LPMA", first - 1);

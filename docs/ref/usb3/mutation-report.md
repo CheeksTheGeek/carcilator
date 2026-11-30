@@ -61,9 +61,9 @@ checker that was fed up to `base` (the scan every 64 ticks belongs to the feed p
   header's own symbols are drained from the transmitter and one scrambled line bit flipped: the scrambler is additive, the bit flips in the descrambled byte), the
   SDS ordered set of a Gen 2 stream that went Active without one (not "running"), a second one is, and a repeated SDS in training.
 
-Observations (not changed: limits are never widened). The silence after LPMA at Gen 1x2 is `t > t0 + 50` in 1000 ps ticks (51 ns); the Gen 1 x1 site uses the same `50`
-in 2000 ps ticks (101 ns) and the Gen 2 sites `k(75)` (150 ns). Whether the Gen 1x2 allowance should be `k(50)` (the same 100 ns) is a decision about a limit; the test
-pins what the checker does today.
+Observation, resolved: the silence after LPMA at Gen 1x2 was `t > t0 + 50` in 1000 ps ticks (51 ns) while the Gen 1 x1 site used `50` in 2000 ps ticks (101 ns) and
+the Gen 2 sites `k(75)` (150 ns), a units slip. By owner decision (2026-11-30) the Gen 1x2 site is now `k(50)` (~100 ns, the Gen 1 x1 allowance); the pin test
+`silence_after_lpma_at_gen1x2_and_gen2x2` now pins the first flagged tick at 102.
 
 No checker defect was found: every limit was already right, only unpinned. The `usb3` sources are unchanged (tests and docs only), so the `tools/usb3` run_all /
 run_ext gates do not apply.

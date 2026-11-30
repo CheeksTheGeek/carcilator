@@ -594,6 +594,7 @@ impl Device {
     fn eval_reset(&mut self, t: i64, r: Bits) {
         let lvl = r.level();
         match (self.reset_prev, lvl) {
+            (None, None) => {} // before the first defined level the supplies are not up (simulation start): not an error
             (_, None) => {
                 self.v(0, Rule::x_clock, t, None, None, "RESET_n is unknown".into());
             }
@@ -681,7 +682,9 @@ impl Device {
         // CKE (asynchronous)
         let (pc, nc) = (prev.cke.level(), now.cke.level());
         if nc.is_none() {
-            self.v(c, Rule::x_cmd, t, None, None, "CKE is unknown".into());
+            if self.powered_up {
+                self.v(c, Rule::x_cmd, t, None, None, "CKE is unknown".into());
+            }
         } else if pc != nc && self.ch[c].started {
             self.cke_change(c, t, nc == Some(true));
         }

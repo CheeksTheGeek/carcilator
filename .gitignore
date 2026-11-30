@@ -50,3 +50,6 @@ tools/avalon/__pycache__/
 crates/tilelink-carc/Cargo.toml
 crates/tilelink-carc/Cargo.lock
 tools/tilelink/__pycache__/
+crates/lpddr4-carc/Cargo.toml
+crates/lpddr4-carc/Cargo.lock
+tools/lpddr4/__pycache__/

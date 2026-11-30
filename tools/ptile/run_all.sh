@@ -71,6 +71,26 @@ if [[ " $MODES " == *" x8 "* ]]; then
     l="mv-ptile_msi-$path"; run "$l" mv ptile_msi +PCIE4_PATH=$path; expect_pass "$l"
   done
 fi
+# SR-IOV (rtl/ptile_ref_sr): PFs and VFs, each with its own BAR0 and register window; the VF FLR program
+if [[ " $MODES " == *" x8 "* ]]; then
+  build sr8 "$HERE/tools/ptile/samples/ptile_x8_sriov.json" && for path in composed fast; do
+    for prog in ptile_sriov ptile_vf_flr; do
+      l="sr8-$prog-$path"; run "$l" sr8 "$prog" +PCIE4_PATH=$path; expect_pass "$l"
+    done
+    l="sr8-ptile_sriov-$path-stall"; run "$l" sr8 ptile_sriov +PCIE4_PATH=$path +PTILE_TX_STALL=7,3 +PTILE_RX_LAT=0; expect_pass "$l"
+  done
+  # the function-aware application on a single-function configuration: the same programs, the same results as rtl/ptile_ref
+  build srref "$HERE/tools/ptile/samples/ptile_x8.json" "--app sr" && for path in composed fast; do
+    for prog in pio_smoke dma_e2e msix_pba ptile_flr ptile_intx ptile_msix_vec; do
+      l="srref-$prog-$path"; run "$l" srref "$prog" +PCIE4_PATH=$path; expect_pass "$l"
+    done
+  done
+fi
+if [[ " $MODES " == *" x16 "* ]]; then
+  build sr16 "$HERE/tools/ptile/samples/ptile_x16_sriov.json" && for path in composed fast; do
+    l="sr16-ptile_sriov-$path"; run "$l" sr16 ptile_sriov +PCIE4_PATH=$path; expect_pass "$l"
+  done
+fi
 if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then
   cfg=$HERE/tools/ptile/samples/ptile_x8.json
   # TL7: X on the application's tx_st_valid_i
@@ -80,7 +100,7 @@ if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then
   # protocol faults of the application: each ends with its own rule ID (the reference application's +PTILE_FAULT=<n>, tools/ptile/faults.py; the x8 binary)
   for f in $(python3 -I "$HERE/tools/ptile/faults.py" --list); do
     tag=fault-$f
-    { run "$tag" x8 "$(python3 -I "$HERE/tools/ptile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/ptile/faults.py" --args "$f"); expect_fail "$tag" "PTILE-CHK $(python3 -I "$HERE/tools/ptile/faults.py" --rule "$f")"; }
+    { run "$tag" "$(python3 -I "$HERE/tools/ptile/faults.py" --tag "$f")" "$(python3 -I "$HERE/tools/ptile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/ptile/faults.py" --args "$f"); expect_fail "$tag" "PTILE-CHK $(python3 -I "$HERE/tools/ptile/faults.py" --rule "$f")"; }
   done
 fi
 exit $fail

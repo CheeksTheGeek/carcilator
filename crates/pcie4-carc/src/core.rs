@@ -907,6 +907,11 @@ impl Core {
         self.ep.borrow().cfg.get((byte / 4) as usize).copied().unwrap_or(0)
     }
 
+    /// The multi-function state (a multi-function configuration only): PF and VF configuration spaces, the SR-IOV map.
+    pub fn multi_fn(&self) -> Option<&Rc<RefCell<crate::multifn::MultiFn>>> {
+        self.multi.as_ref()
+    }
+
     /// One `user_clk` rising edge.
     pub fn tick(&mut self, i: &Inputs) -> Outputs {
         let mut o = Outputs::default();

@@ -36,6 +36,7 @@ pub const NAMES: &[&str] = &["ptile_intx", "ptile_flr", "ptile_msi", "ptile_msi_
 
 /// Register the programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
+    crate::programs_sr::register_all();
     for (n, f) in [
         ("ptile_intx", intx_entry as ExtraFn),
         ("ptile_flr", flr_entry),
@@ -48,14 +49,14 @@ pub fn register_all() {
     }
 }
 
-const REG: u64 = 0xf000;
-const SRC: u64 = 0x1000_0000;
+pub(crate) const REG: u64 = 0xf000;
+pub(crate) const SRC: u64 = 0x1000_0000;
 
-fn le(v: u32) -> [u8; 4] {
+pub(crate) fn le(v: u32) -> [u8; 4] {
     v.to_le_bytes()
 }
 
-async fn rd32(h: &mut Host, a: u64) -> Result<u32, String> {
+pub(crate) async fn rd32(h: &mut Host, a: u64) -> Result<u32, String> {
     let b = h.mem_read(a, 4).await?;
     Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }

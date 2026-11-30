@@ -101,6 +101,25 @@ reading and the report says so (an `[I]` finding is a prompt to look, not proof 
 | PT-FL-04 | M | `flr_rcvd_pf_o[f]` falls within 1024 cycles after the `flr_completed_pf_i[f]` pulse; the guide says it stays high "until" the pulse and gives no figure [I] | Tbl 49 |
 | PT-ER-01 | A | `app_err_hdr_i` carries header DW0..3 then the prefix in the four cycles after `app_err_valid_i`; the cycle of `app_err_valid_i` has `app_err_info_i` and `app_err_func_num_i` valid | 4.7 Tbl 67 |
 
+## SR-IOV: virtual functions (683059 3.2.1, 4.2.2.2 Tbl 49, 4.4.2 Tbl 52, 4.4.5 Tbl 56)
+
+The VF fields: RX `rx_st_func_num_o` = the PF, `rx_st_vf_active_o` = 1 and `rx_st_vf_num_o` = the VF number within that PF; TX `tx_st_hdr_i[95:84]` =
+`vf_num`, `[83]` = `vf_active`, `[82:80]` = the PF (the example of 3.2.1.2: "VF3 of PF1": `func_num` 1, `vf_num` 3, `vf_active` 1). `[I]` The guide does not say
+whether `vf_num` counts from 0 or 1 within the PF; the 11-bit field holds 2048 values and the guide's maximum is 2K VFs per endpoint, so we number from 0.
+`[I]` The VF configuration space is not visible on `tl_cfg`; the application learns a VF's bus-master / MSI-X state from the CII (rules in the CII section) or the
+Hard IP reconfiguration interface.
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-VF-01 | A | a TX header with `vf_active` names a VF number below TotalVFs of the PF in `func_num` (SR-IOV on, an enabled PF) | 4.4.5 Tbl 56, 3.2.1.2 |
+| PT-VF-02 | A | `[I]` the VF a TX TLP names is enabled (PF's VF Enable set and the VF below NumVFs): a function that does not exist cannot send | 3.2.1.2 "VF configuration space implemented in P-tile logic" |
+| PT-VF-03 | M | an RX TLP with `vf_active` names an enabled VF of the PF in `func_num` | 4.4.2 Tbl 52 |
+| PT-VF-04 | M | a completion delivered to the application carries the function (PF, `vf_active`, VF number) that sent the request; all PFs and VFs share one tag space | 4.4.2 Tbl 52, 4.4.8 |
+| PT-FL-05 | M | `flr_rcvd_vf_o` is a one-cycle pulse and `flr_rcvd_pf_num_o` / `flr_rcvd_vf_num_o` name an existing VF | 4.2.2.2 Tbl 49 |
+| PT-FL-06 | A | after `flr_rcvd_vf_o` the application pulses `flr_completed_vf_i` within 100 ms | 4.2.2.2 Tbl 49 |
+| PT-FL-07 | A | `flr_completed_vf_i` is a one-cycle pulse with `flr_completed_pf_num_i` / `flr_completed_vf_num_i` naming the VF whose FLR is pending | 4.2.2.2 Tbl 49 |
+| PT-FL-08 | M | `[I]` between the FLR notification of a function and the application's completion the IP delivers no TLP for it (posted requests discarded, non-posted answered Unsupported Request, completions discarded as unexpected); the checker allows 64 cycles for TLPs already queued | 3.2.1.4 |
+
 ## R-tile deltas (683501 v26.1.1): interface differences that make an R-tile shell a different shape
 
 Not implemented as a shell (gap); recorded so a later shell does not guess. All from `4.3.1` unless noted.

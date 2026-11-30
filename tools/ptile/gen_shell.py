@@ -18,12 +18,13 @@ sys.path.insert(0, HERE)
 import ports as P  # noqa: E402
 
 CORE_IN = ['p0_rx_st_ready_i', 'p0_tx_st_data_i', 'p0_tx_st_hdr_i', 'p0_tx_st_tlp_prfx_i', 'p0_tx_st_sop_i', 'p0_tx_st_eop_i',
-           'p0_tx_st_valid_i', 'p0_tx_st_err_i', 'p0_app_int_i', 'p0_flr_completed_pf_i', 'p0_app_err_valid_i', 'p0_app_err_info_i']
+           'p0_tx_st_valid_i', 'p0_tx_st_err_i', 'p0_app_int_i', 'p0_flr_completed_pf_i', 'p0_app_err_valid_i', 'p0_app_err_info_i',
+           'p0_flr_completed_vf_i', 'p0_flr_completed_pf_num_i', 'p0_flr_completed_vf_num_i']
 CORE_OUT = ['p0_rx_st_data_o', 'p0_rx_st_hdr_o', 'p0_rx_st_tlp_prfx_o', 'p0_rx_st_sop_o', 'p0_rx_st_eop_o', 'p0_rx_st_valid_o',
             'p0_rx_st_empty_o', 'p0_rx_st_bar_range_o', 'p0_rx_st_func_num_o', 'p0_rx_st_vf_active_o', 'p0_rx_st_vf_num_o',
             'p0_tx_st_ready_o', 'p0_tx_cdts_limit_o', 'p0_tx_cdts_limit_tdm_idx_o', 'p0_link_up_o', 'p0_dl_up_o', 'p0_ltssm_state_o',
             'p0_reset_status_n', 'p0_tl_cfg_ctl_o', 'p0_tl_cfg_add_o', 'p0_tl_cfg_func_o', 'p0_dl_timer_update_o', 'p0_pm_state_o',
-            'p0_pm_dstate_o', 'p0_flr_rcvd_pf_o', 'p0_10bits_tag_req_en_o']
+            'p0_pm_dstate_o', 'p0_flr_rcvd_pf_o', 'p0_10bits_tag_req_en_o', 'p0_flr_rcvd_vf_o', 'p0_flr_rcvd_pf_num_o', 'p0_flr_rcvd_vf_num_o']
 SV_OUT = {'coreclkout_hip': 'free-running at coreclkout_mhz', 'p0_pin_perst_n': 'the pin_perst_n input, passed through'}
 TIED = {
     'tx_p_out': 'the link is inside the core (two engines exchanging lanes in Rust)', 'tx_n_out': 'the link is inside the core',
@@ -31,7 +32,7 @@ TIED = {
     'p0_serr_out_o': 'error signalling is not modelled', 'p0_hip_enter_err_mode_o': 'no internal RAM errors',
     'p0_cpl_timeout_o': 'completion timeouts are not modelled', 'p0_cpl_timeout_avmm_readdata_o': 'completion timeout FIFO not modelled',
     'p0_cpl_timeout_avmm_readdata_valid_o': '-', 'p0_cpl_timeout_avmm_waitrequest_o': '-',
-    'p0_flr_rcvd_vf_o': 'no SR-IOV', 'p0_flr_rcvd_pf_num_o': 'no SR-IOV', 'p0_flr_rcvd_vf_num_o': 'no SR-IOV',
+    
     'p0_hip_reconfig_readdata_o': 'the Hard IP reconfiguration interface is not modelled (reads return 0)',
     'p0_hip_reconfig_readdatavalid_o': '-', 'p0_hip_reconfig_waitrequest_o': '-',
 }
@@ -44,7 +45,7 @@ UNREAD = {
     'p0_cpl_timeout_avmm_writedata_i': '-', 'p0_cpl_timeout_avmm_addr_i': '-',
     'p0_apps_pm_xmt_pme_i': 'power management events not modelled', 'p0_app_ready_entr_l23_i': '-', 'p0_app_req_retry_en_i': 'CRS not modelled',
     'p0_sys_aux_pwr_det_i': '-', 'p0_app_xfer_pending_i': '-',
-    'p0_flr_completed_vf_i': 'no SR-IOV', 'p0_flr_completed_pf_num_i': 'no SR-IOV', 'p0_flr_completed_vf_num_i': 'no SR-IOV',
+
     'p0_hip_reconfig_clk': 'Hard IP reconfiguration not modelled', 'p0_hip_reconfig_address_i': '-', 'p0_hip_reconfig_read_i': '-',
     'p0_hip_reconfig_write_i': '-', 'p0_hip_reconfig_writedata_i': '-',
 }
@@ -94,7 +95,32 @@ def params(c):
     for i in range(6):
         p[f'BAR{i}_SIZE'] = num(c.get(f'pf0_bar{i}_size'), 65536 if i == 0 else 0)
         p[f'BAR{i}_FLAGS'] = num(c.get(f'pf0_bar{i}_flags'), 0)
+    # SR-IOV / several PFs (guide 3.2.1): pf_count PFs (the core models up to 4), vf_count_pf<n> VFs of PF n (VF numbers follow the PFs in the
+    # order of Tbl 15), the VFs' device ID, BARs and MSI-X capability
+    pfs = num(c.get('pf_count'), 1)
+    vfs = [num(c.get(f'vf_count_pf{k}'), 0) for k in range(4)]
+    if not 1 <= pfs <= 4:
+        raise SystemExit(f'gen_shell: pf_count {pfs}: the shell models 1..4 physical functions')
+    if any(vfs[pfs:]):
+        raise SystemExit('gen_shell: vf_count_pf<n> of a PF that does not exist')
+    if sum(vfs) > 64 - 4:
+        raise SystemExit(f'gen_shell: {sum(vfs)} VFs: the core models at most 60 virtual functions')
+    if pfs > 1 or sum(vfs):
+        p['FUNCS'] = pfs
+        for k in range(4):
+            p[f'VF_COUNT_{k}'] = vfs[k]
+        p['VF_DEVICE_ID'] = num(c.get('vf_device_id'), 0xe0f0)
+        for i in range(6):
+            p[f'VF_BAR{i}_SIZE'] = num(c.get(f'vf_bar{i}_size'), 65536 if i == 0 and sum(vfs) else 0)
+            p[f'VF_BAR{i}_FLAGS'] = num(c.get(f'vf_bar{i}_flags'), 0)
+        p['VF_MSIX_TABLE_SIZE'] = num(c.get('vf_msix_table_size'), 16)
+        p['VF_MSIX_TABLE_OFFSET'] = num(c.get('vf_msix_table_offset'), 0xE000)
+        p['VF_MSIX_PBA_OFFSET'] = num(c.get('vf_msix_pba_offset'), 0xF800)
     return c.get('Component_Name', 'ptile_pcie_0'), mode, int(round(half)), mhz, p
+
+
+def is_sriov(p):
+    return sum(p.get(f'VF_COUNT_{k}', 0) for k in range(4)) > 0
 
 
 def decl(d, wd):
@@ -106,14 +132,19 @@ def generate(cfg_path, out_path):
     name, mode, half, mhz, p = params(c)
     if not re.fullmatch(r'[A-Za-z_]\w*', name):
         raise SystemExit(f'gen_shell: Component_Name {name!r} is not a module name')
-    rows = [(n, d, w) for n, d, w, _ in P.ports(mode)]
+    sriov = is_sriov(p)
+    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov)]
+    tied, unread = dict(TIED), dict(UNREAD)
+    for r in P.R:
+        if r["flag"] == "sr" and sriov:
+            (tied if r["dir"] == "output" else unread)[r["name"]] = "VF error flag interface: not modelled"
     width = {n: w for n, _, w in rows}
     dirs = {n: d for n, d, _ in rows}
     for n, d, _ in rows:
-        sets = [n in CORE_OUT, n in SV_OUT, n in TIED] if d == 'output' else [n in CORE_IN, n in UNREAD, n in SV_IN]
+        sets = [n in CORE_OUT, n in SV_OUT, n in tied] if d == 'output' else [n in CORE_IN, n in unread, n in SV_IN]
         if sum(sets) != 1:
             raise SystemExit(f'gen_shell: port {n} ({d}) is {"unaccounted for" if sum(sets) == 0 else "claimed twice"}')
-    for n in CORE_OUT + CORE_IN + list(TIED) + list(UNREAD) + list(SV_OUT) + list(SV_IN):
+    for n in CORE_OUT + CORE_IN + list(tied) + list(unread) + list(SV_OUT) + list(SV_IN):
         if n not in dirs:
             raise SystemExit(f'gen_shell: {n} is not a port of the table')
     L = [f'// {name}: Intel P-tile Avalon-ST IP for PCI Express shell for Carcilator. GENERATED by tools/ptile/gen_shell.py from {os.path.basename(cfg_path)};',
@@ -123,11 +154,11 @@ def generate(cfg_path, out_path):
          '// Behind the ports: crates/ptile-carc (PtileCore, a Carcilator foreign module) on the pcie4 transaction core: the endpoint engine linked to',
          '// a root-complex engine running the host program chosen with +PCIE4_HOST=<name>; +PTILE_CHECK runs the Avalon-ST protocol checker.',
          '//', '// Outputs tied to 0:']
-    for n in [r[0] for r in rows if r[0] in TIED]:
-        L.append(f'//   {n:<40} {TIED[n]}')
+    for n in [r[0] for r in rows if r[0] in tied]:
+        L.append(f'//   {n:<40} {tied[n]}')
     L.append('// Inputs not read:')
-    for n in [r[0] for r in rows if r[0] in UNREAD]:
-        L.append(f'//   {n:<46} {UNREAD[n]}')
+    for n in [r[0] for r in rows if r[0] in unread]:
+        L.append(f'//   {n:<46} {unread[n]}')
     L += ['', '`timescale 1ps/1ps', '']
     core_ports = [('input', 'coreclkout_hip', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width[n]) for n in CORE_IN] + [('output', n, width[n]) for n in CORE_OUT]
     L.append('(* carc_foreign = "ptile_carc::PtileCore", carc_clock = "coreclkout_hip" *)')
@@ -153,7 +184,7 @@ def generate(cfg_path, out_path):
     for k, (d, n, wd) in enumerate(core_ports):
         L.append(f'    .{n}({"coreclkout_hip" if n == "coreclkout_hip" else n})' + (',' if k + 1 < len(core_ports) else ''))
     L += ['  );', '']
-    for n in [r[0] for r in rows if r[0] in TIED]:
+    for n in [r[0] for r in rows if r[0] in tied]:
         L.append(f'  assign {n} = {width[n]}\'d0;')
     L.append('endmodule')
     open(out_path, 'w').write('\n'.join(L) + '\n')

@@ -5,7 +5,7 @@
 //! `tests/rules_gate.rs` ties [`RULES`], the document's tables and the negative tests together.
 
 use crate::credit::{self, AppCredits};
-use crate::{bus_to_hdr, has_data, tlp, Cycle, Mode, Seg, Tlp, SEG_DWS};
+use crate::{bus_to_hdr, has_data, tlp, Cycle, Mode, Seg, Tlp};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// (rule ID, who: `A` application, `M` model, `AM` both).
@@ -20,10 +20,12 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-IN-01", "A"), ("PT-IN-02", "A"), ("PT-IN-03", "A"), ("PT-IN-04", "A"),
     ("PT-CF-01", "M"), ("PT-CF-02", "M"), ("PT-ST-01", "M"), ("PT-ST-02", "M"),
     ("PT-FL-01", "A"), ("PT-FL-02", "M"), ("PT-FL-03", "A"), ("PT-FL-04", "M"), ("PT-ER-01", "A"),
+    ("PT-VF-01", "A"), ("PT-VF-02", "A"), ("PT-VF-03", "M"), ("PT-VF-04", "M"),
+    ("PT-FL-05", "M"), ("PT-FL-06", "A"), ("PT-FL-07", "A"), ("PT-FL-08", "M"),
 ];
 
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04"];
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -70,6 +72,15 @@ pub struct Sample {
     pub err_valid: bool,
     /// `p0_10bits_tag_req_en_o[0]`: the 10-bit tag request field of Device Control 2 is enabled.
     pub tag10_en: bool,
+    /// VFs enabled now per PF (VF Enable set, below NumVFs): what the configuration spaces say, as the shell knows it.
+    pub vf_enabled: [u16; 8],
+    /// `flr_rcvd_vf_o` with `flr_rcvd_pf_num_o` / `flr_rcvd_vf_num_o`, `flr_completed_vf_i` with its numbers.
+    pub flr_rcvd_vf: bool,
+    pub flr_rcvd_pf_num: u8,
+    pub flr_rcvd_vf_num: u16,
+    pub flr_completed_vf: bool,
+    pub flr_completed_pf_num: u8,
+    pub flr_completed_vf_num: u16,
 }
 
 impl Sample {
@@ -100,6 +111,13 @@ impl Sample {
             flr_completed_pf: 0,
             err_valid: false,
             tag10_en: false,
+            vf_enabled: [0; 8],
+            flr_rcvd_vf: false,
+            flr_rcvd_pf_num: 0,
+            flr_rcvd_vf_num: 0,
+            flr_completed_vf: false,
+            flr_completed_pf_num: 0,
+            flr_completed_vf_num: 0,
         }
     }
 }
@@ -110,6 +128,12 @@ pub struct CheckCfg {
     /// Enabled physical functions.
     pub funcs: u8,
     pub sriov: bool,
+    /// TotalVFs of each PF (SR-IOV).
+    pub vfs: [u16; 8],
+    /// The guide's 100 ms limit for a VF FLR completion, in `coreclkout_hip` cycles (same default as `flr_limit`).
+    pub flr_limit_vf: u64,
+    /// The shell takes the IP's FLR behaviour for every function (functions in FLR get no RX traffic): multi-function configurations.
+    pub flr_discard: bool,
     /// BARs enabled (bit i = BAR i); bit 6 = I/O BAR, bit 7 = expansion ROM.
     pub bars: u8,
     /// The RX flow control interface is in use (`rx_buffer_limit_i`).
@@ -138,6 +162,9 @@ impl CheckCfg {
             mode,
             funcs: 1,
             sriov: false,
+            vfs: [0; 8],
+            flr_limit_vf: 25_000_000,
+            flr_discard: false,
             bars: 0x01,
             rx_fc: false,
             infinite_cpl: true,
@@ -196,11 +223,29 @@ pub struct Checker {
     flr_drop_wait: [Option<u64>; 8],
     reported: HashSet<(&'static str, u64)>,
     link_up_since: Option<u64>,
+    /// VFs enabled per PF as of this edge.
+    vf_en: [u16; 8],
+    /// The function (PF, vf_active, VF number) that sent each outstanding non-posted request, by tag.
+    owner: HashMap<u16, (u8, bool, u16)>,
+    /// VFs whose FLR notification was seen and not yet completed: (PF, VF) -> cycle of the notification.
+    vf_pending: HashMap<(u8, u16), u64>,
+    vf_rcvd_prev: bool,
+    /// The cycle each PF's FLR notification rose (PT-FL-08), None when not in FLR.
+    pf_flr_since: [Option<u64>; 8],
 }
 
 fn bit(v: u32, i: u32) -> bool {
     v >> i & 1 != 0
 }
+
+/// The function the ID field of a TX header names (`tx_st_hdr_i[95:80]`, guide Tbl 56): PF number, `vf_active`, VF number.
+pub fn fn_of_id(id: u32) -> (u8, bool, u16) {
+    ((id & 7) as u8, bit(id, 3), (id >> 4 & 0xfff) as u16)
+}
+
+/// `coreclkout_hip` cycles after a VF FLR notification during which a TLP already queued in the IP may still reach the application
+/// (PT-FL-08 `[I]`: the guide does not say how fast the IP stops delivering).
+pub const FLR_DISCARD_GRACE: u64 = 64;
 
 /// (Fmt, Type) pairs the application may send or the IP delivers (header types of the guide, Tbl 53 and the PCIe base specification).
 fn supported(dw0: u32) -> bool {
@@ -250,6 +295,11 @@ impl Checker {
             flr_drop_wait: [None; 8],
             reported: HashSet::new(),
             link_up_since: None,
+            vf_en: [0; 8],
+            owner: HashMap::new(),
+            vf_pending: HashMap::new(),
+            vf_rcvd_prev: false,
+            pf_flr_since: [None; 8],
         }
     }
 
@@ -285,6 +335,7 @@ impl Checker {
     pub fn edge(&mut self, s: &Sample) {
         self.cycle += 1;
         self.tag10_en = s.tag10_en;
+        self.vf_en = s.vf_enabled;
         self.tx_done.clear();
         self.rx_done.clear();
         // ready history (index 0 = this cycle after the push)
@@ -389,11 +440,12 @@ impl Checker {
                 if !rx && rem == 0 && !sg.sop {
                     self.v("PT-FR-07", format!("{pfx}: a data cycle beyond the Length field ({want} DW)"));
                 }
-                let take = if rx && sg.eop { SEG_DWS - usize::from(sg.empty & 7) } else { rem.min(SEG_DWS).max(if rx { SEG_DWS } else { 0 }) };
-                if rx && sg.eop && (1..=SEG_DWS).contains(&rem) && rem != take {
+                let dws = self.cfg.mode.seg_dws();
+                let take = if rx && sg.eop { dws - usize::from(sg.empty & 7).min(dws) } else { rem.min(dws).max(if rx { dws } else { 0 }) };
+                if rx && sg.eop && (1..=dws).contains(&rem) && rem != take {
                     self.v("PT-FR-06", format!("{pfx}: empty {} leaves {take} valid DW(s) in the last data cycle, the Length field leaves {rem}", sg.empty));
                 }
-                t.data.extend_from_slice(&sg.data[..take.min(SEG_DWS)]);
+                t.data.extend_from_slice(&sg.data[..take.min(dws)]);
             } else if sg.sop && !sg.eop {
                 self.v("PT-FR-09", format!("{pfx}: a TLP without payload ({:#010x}) must end in its sop segment", t.hdr[0]));
             }
@@ -434,6 +486,16 @@ impl Checker {
         }
         if ty >> 3 != 0b10 && (t.func >= self.cfg.funcs || (t.vf_active && !self.cfg.sriov)) {
             self.v("PT-RX-02", format!("function {} vf_active {} is not an enabled function", t.func, t.vf_active));
+        } else if ty >> 3 != 0b10 && t.vf_active && t.vf_num >= self.vf_en[usize::from(t.func)] {
+            self.v("PT-VF-03", format!("rx_st_vf_num_o = {} of PF {} but {} VF(s) are enabled", t.vf_num, t.func, self.vf_en[usize::from(t.func)]));
+        }
+        if self.cfg.flr_discard && ty >> 3 != 0b10 {
+            let since = if t.vf_active { self.vf_pending.get(&(t.func, t.vf_num)).copied() } else { self.pf_flr_since[usize::from(t.func & 7)] };
+            if let Some(c) = since
+                && self.cycle - c > FLR_DISCARD_GRACE
+            {
+                self.v("PT-FL-08", format!("a TLP {:08x?} for function {} (vf_active {} vf {}) was delivered {} cycles after its FLR was signalled and before the application completed it", t.hdr, t.func, t.vf_active, t.vf_num, self.cycle - c));
+            }
         }
         let _ = f;
     }
@@ -458,10 +520,19 @@ impl Checker {
             match self.outstanding.get(&key).copied() {
                 None => self.v("PT-ID-04", format!("a completion for tag {tag:#x} that no request of the application is waiting for")),
                 Some((_, _)) => {
+                    // PT-VF-04: the sideband of a completion names the function that sent the request
+                    if let Some(o) = self.owner.get(&key).copied() {
+                        let want = (o.0, o.1, if o.1 { o.2 } else { 0 });
+                        let got = (t.func, t.vf_active, if t.vf_active { t.vf_num } else { 0 });
+                        if got != want {
+                            self.v("PT-VF-04", format!("a completion for tag {key:#x} carries function {got:?}, the request was sent by {want:?}"));
+                        }
+                    }
                     let bc = match (t.hdr[1] & 0xfff) as usize { 0 => 4096, n => n };
                     let lower = (t.hdr[2] & 3) as usize;
                     if t.data.len() * 4 >= bc + lower || !has_data(t.hdr[0]) {
                         let (need, _) = self.outstanding.remove(&key).unwrap_or((0, 0));
+                        self.owner.remove(&key);
                         self.np_hdr_out = self.np_hdr_out.saturating_sub(need);
                     }
                 }
@@ -472,10 +543,16 @@ impl Checker {
     fn tx_sop(&mut self, t: &Tlp, sg: &Seg) {
         // PT-ID-01: function numbers in the ID field of the header bus
         let id = sg.hdr[2] >> 16;
-        let (vfn, vfa, func) = ((id >> 4) as u16, bit(id, 3), (id & 7) as u8);
-        let _ = vfn;
+        let (func, vfa, vfn) = fn_of_id(id);
         if func >= self.cfg.funcs || (vfa && !self.cfg.sriov) {
             self.v("PT-ID-01", format!("tx_st_hdr_i[95:80] = {id:#06x}: function {func} vf_active {vfa} (enabled functions {}, SR-IOV {})", self.cfg.funcs, self.cfg.sriov));
+        } else if vfa {
+            let (total, enabled) = (self.cfg.vfs[usize::from(func)], self.vf_en[usize::from(func)]);
+            if vfn >= total {
+                self.v("PT-VF-01", format!("tx_st_hdr_i[95:80] = {id:#06x}: VF {vfn} of PF {func}, which has {total} VF(s)"));
+            } else if vfn >= enabled {
+                self.v("PT-VF-02", format!("tx_st_hdr_i[95:80] = {id:#06x}: VF {vfn} of PF {func} is not enabled ({enabled} enabled of {total})"));
+            }
         }
         let _ = t;
     }
@@ -518,6 +595,7 @@ impl Checker {
             }
             // the most completions a read can come back in: one header credit per 64 bytes (RCB) of the request, at least one
             let need = if has_data(dw0) { 1 } else { (len as u32 * 4).div_ceil(64).max(1) };
+            self.owner.insert(t10, fn_of_id(t.hdr.get(1).map_or(0, |d| d >> 16)));
             if self.outstanding.insert(t10, (need, ty)).is_some() {
                 self.v("PT-ID-02", format!("tag {t10:#x} reused while its request is outstanding"));
             } else {
@@ -728,6 +806,7 @@ impl Checker {
             let was = bit(u32::from(self.flr_prev), u32::from(f));
             if rcvd && !was {
                 self.flr_wait[usize::from(f)] = Some(self.cycle);
+                self.pf_flr_since[usize::from(f)] = Some(self.cycle);
             }
             if !rcvd && was && !done && !bit(u32::from(s.flr_completed_pf), u32::from(f)) {
                 // fell without a completion pulse this cycle: the pulse may be a cycle earlier (the IP clears on seeing it)
@@ -740,6 +819,7 @@ impl Checker {
                     self.flr_drop_wait[usize::from(f)] = Some(self.cycle);
                 }
                 self.flr_wait[usize::from(f)] = None;
+                self.pf_flr_since[usize::from(f)] = None;
             }
             // PT-FL-03: a one-cycle pulse
             if done && bit(u32::from(self.flr_done_prev), u32::from(f)) {
@@ -761,6 +841,31 @@ impl Checker {
         }
         self.flr_prev = s.flr_rcvd_pf;
         self.flr_done_prev = s.flr_completed_pf;
+        // VF FLR (guide Tbl 49): `flr_rcvd_vf_o` is a one-cycle pulse naming the VF (parent PF number, VF number offset); the application
+        // answers with a one-cycle `flr_completed_vf_i` carrying the same numbers within 100 ms
+        if s.flr_rcvd_vf {
+            let (pf, vf) = (s.flr_rcvd_pf_num, s.flr_rcvd_vf_num);
+            if self.vf_rcvd_prev {
+                self.v("PT-FL-05", "flr_rcvd_vf_o high for more than one cycle (the guide: a one-cycle pulse)".into());
+            }
+            if usize::from(pf) >= self.cfg.vfs.len() || vf >= self.cfg.vfs[usize::from(pf)] {
+                self.v("PT-FL-05", format!("flr_rcvd_vf_o names VF {vf} of PF {pf}, which does not exist (TotalVFs {:?})", self.cfg.vfs));
+            }
+            self.vf_pending.entry((pf, vf)).or_insert(self.cycle);
+        }
+        self.vf_rcvd_prev = s.flr_rcvd_vf;
+        if s.flr_completed_vf {
+            let key = (s.flr_completed_pf_num, s.flr_completed_vf_num);
+            if self.vf_pending.remove(&key).is_none() {
+                self.v("PT-FL-07", format!("flr_completed_vf_i for VF {} of PF {}: no FLR of that VF is pending (a one-cycle pulse carrying the numbers of the VF that was reset)", key.1, key.0));
+            }
+        }
+        let limit = self.cfg.flr_limit_vf;
+        let late: Vec<(u8, u16)> = self.vf_pending.iter().filter(|(_, c)| self.cycle - **c > limit).map(|(k, _)| *k).collect();
+        for k in late {
+            self.v("PT-FL-06", format!("VF {} of PF {}: FLR not completed within {limit} cycles of flr_rcvd_vf_o", k.1, k.0));
+            self.vf_pending.remove(&k);
+        }
         if s.x_err && s.err_valid {
             self.v("PT-ER-01", "X/Z on app_err_info_i / app_err_func_num_i with app_err_valid_i".into());
         }

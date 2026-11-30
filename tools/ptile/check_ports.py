@@ -32,7 +32,8 @@ def parse_ports(body):
 def check(path, mode):
     text = open(path).read()
     errs = []
-    want = [(n, d, w) for n, d, w, _ in P.ports(mode)]
+    sriov = 'p0_vf_err_poisonedwrreq_s0_o' in text
+    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov)]
     mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not m[0].endswith('_core')]
     if len(mods) != 1:
         return [f'expected one shell module, found {[m[0] for m in mods]}']
@@ -96,7 +97,7 @@ def main():
         print(f'check_ports: {sys.argv[1]}: {e}')
     if errs:
         raise SystemExit(1)
-    print(f'check_ports: {sys.argv[1]}: {len(P.ports(sys.argv[2]))} ports match the table ({sys.argv[2]}); tie-offs and unread inputs agree')
+    print(f'check_ports: {sys.argv[1]}: {len(P.ports(sys.argv[2], 'p0_vf_err_poisonedwrreq_s0_o' in open(sys.argv[1]).read()))} ports match the table ({sys.argv[2]}); tie-offs and unread inputs agree')
 
 
 if __name__ == '__main__':

@@ -716,6 +716,230 @@
     "flag": ""
    },
    {
+    "name": "p0_vf_err_poisonedwrreq_s0_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedcompl_s0_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ur_posted_s0_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ca_postedreq_s0_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_vf_num_s0_o",
+    "dir": "output",
+    "width": 11,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_func_num_s0_o",
+    "dir": "output",
+    "width": 3,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedwrreq_s1_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedcompl_s1_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ur_posted_s1_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ca_postedreq_s1_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_vf_num_s1_o",
+    "dir": "output",
+    "width": 11,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_func_num_s1_o",
+    "dir": "output",
+    "width": 3,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedwrreq_s2_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedcompl_s2_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ur_posted_s2_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ca_postedreq_s2_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_vf_num_s2_o",
+    "dir": "output",
+    "width": 11,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_func_num_s2_o",
+    "dir": "output",
+    "width": 3,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedwrreq_s3_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedcompl_s3_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ur_posted_s3_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ca_postedreq_s3_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_vf_num_s3_o",
+    "dir": "output",
+    "width": 11,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_func_num_s3_o",
+    "dir": "output",
+    "width": 3,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "vf_err_overflow_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "user_sent_vfnonfatalmsg_s0_i",
+    "dir": "input",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "user_vfnonfatalmsg_vfnum_s0_i",
+    "dir": "input",
+    "width": 11,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "user_vfnonfatalmsg_func_num_s0_i",
+    "dir": "input",
+    "width": 3,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
     "name": "p0_hip_reconfig_clk",
     "dir": "input",
     "width": 1,
@@ -1612,6 +1836,230 @@
     "group": "flr",
     "src": "683059 v26.1.1 4.2.2.2 Tbl 49",
     "flag": ""
+   },
+   {
+    "name": "p0_vf_err_poisonedwrreq_s0_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedcompl_s0_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ur_posted_s0_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ca_postedreq_s0_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_vf_num_s0_o",
+    "dir": "output",
+    "width": 11,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_func_num_s0_o",
+    "dir": "output",
+    "width": 3,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedwrreq_s1_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedcompl_s1_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ur_posted_s1_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ca_postedreq_s1_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_vf_num_s1_o",
+    "dir": "output",
+    "width": 11,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_func_num_s1_o",
+    "dir": "output",
+    "width": 3,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedwrreq_s2_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedcompl_s2_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ur_posted_s2_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ca_postedreq_s2_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_vf_num_s2_o",
+    "dir": "output",
+    "width": 11,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_func_num_s2_o",
+    "dir": "output",
+    "width": 3,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedwrreq_s3_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_poisonedcompl_s3_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ur_posted_s3_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_ca_postedreq_s3_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_vf_num_s3_o",
+    "dir": "output",
+    "width": 11,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "p0_vf_err_func_num_s3_o",
+    "dir": "output",
+    "width": 3,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "vf_err_overflow_o",
+    "dir": "output",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "user_sent_vfnonfatalmsg_s0_i",
+    "dir": "input",
+    "width": 1,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "user_vfnonfatalmsg_vfnum_s0_i",
+    "dir": "input",
+    "width": 11,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
+   },
+   {
+    "name": "user_vfnonfatalmsg_func_num_s0_i",
+    "dir": "input",
+    "width": 3,
+    "group": "vferr",
+    "src": "683059 v26.1.1 3.2.1.2.1 Tbl 14",
+    "flag": "sr"
    },
    {
     "name": "p0_hip_reconfig_clk",

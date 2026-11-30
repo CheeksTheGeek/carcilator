@@ -24,13 +24,23 @@ pub enum Mode {
     X16,
     /// 1x8 (and the x8 core): one 256-bit segment.
     X8,
+    /// An x4 core (Ports 1..3 of a 4x4 bifurcation, guide Tbl 51): one segment of 128-bit data, 128-bit header, 32-bit prefix.
+    X4,
 }
 
 impl Mode {
     pub fn segs(self) -> usize {
         match self {
             Mode::X16 => 2,
-            Mode::X8 => 1,
+            Mode::X8 | Mode::X4 => 1,
+        }
+    }
+
+    /// Data DWs of one segment (256 bits = 8; the x4 core's 128-bit bus = 4).
+    pub fn seg_dws(self) -> usize {
+        match self {
+            Mode::X16 | Mode::X8 => SEG_DWS,
+            Mode::X4 => SEG_DWS / 2,
         }
     }
 }
@@ -110,27 +120,37 @@ pub fn bus_to_hdr(b: &[u32; 4]) -> Vec<u32> {
     (0..n).map(|i| b[3 - i]).collect()
 }
 
-/// Data DWs of the TLP's last slot.
-fn tail_dws(n: usize) -> usize {
-    if n == 0 { 0 } else { (n - 1) % SEG_DWS + 1 }
+/// Data DWs of the TLP's last slot of `w` DWs.
+fn tail_dws(n: usize, w: usize) -> usize {
+    if n == 0 { 0 } else { (n - 1) % w + 1 }
 }
 
 /// Slots (segments) a TLP occupies: one per 8 data DWs, at least one.
 pub fn slots(t: &Tlp) -> usize {
-    t.data.len().div_ceil(SEG_DWS).max(1)
+    slots_w(t, SEG_DWS)
+}
+
+/// [`slots`] for a segment of `w` data DWs.
+pub fn slots_w(t: &Tlp, w: usize) -> usize {
+    t.data.len().div_ceil(w).max(1)
 }
 
 /// Lay a TLP into consecutive segment slots (the order of the bus): the segments in a [`Cycle`] sense are numbered by slot.
 pub fn tlp_slots(t: &Tlp) -> Vec<Seg> {
-    let n = slots(t);
+    tlp_slots_w(t, SEG_DWS)
+}
+
+/// [`tlp_slots`] for a segment of `w` data DWs (8; the x4 core's 128-bit bus: 4).
+pub fn tlp_slots_w(t: &Tlp, w: usize) -> Vec<Seg> {
+    let n = slots_w(t, w);
     let mut v = Vec::with_capacity(n);
     for k in 0..n {
         let mut s = Seg { valid: true, sop: k == 0, eop: k + 1 == n, ..Default::default() };
-        let chunk = &t.data[(k * SEG_DWS).min(t.data.len())..((k + 1) * SEG_DWS).min(t.data.len())];
+        let chunk = &t.data[(k * w).min(t.data.len())..((k + 1) * w).min(t.data.len())];
         s.data[..chunk.len()].copy_from_slice(chunk);
         if s.eop {
-            // `empty` counts the ignored DWs; a TLP without data has none valid (7: the 3-bit field's maximum) [I]
-            s.empty = if t.data.is_empty() { 7 } else { (SEG_DWS - tail_dws(t.data.len())) as u8 };
+            // `empty` counts the ignored DWs; a TLP without data has none valid (the field's maximum, 7 on a 256-bit segment) [I]
+            s.empty = if t.data.is_empty() { (w - 1) as u8 } else { (w - tail_dws(t.data.len(), w)) as u8 };
         }
         if k == 0 {
             s.hdr = hdr_to_bus(&t.hdr);
@@ -162,7 +182,7 @@ impl Packer {
     }
     pub fn push(&mut self, t: &Tlp) {
         self.tlps += 1;
-        self.q.extend(tlp_slots(t));
+        self.q.extend(tlp_slots_w(t, self.mode.seg_dws()));
     }
     pub fn is_empty(&self) -> bool {
         self.q.is_empty()
@@ -190,12 +210,19 @@ pub struct Unpacker {
     open: Option<Tlp>,
     /// TX direction: there is no `empty` on the TX interface, the Length field says how many DWs the last data cycle holds.
     pub tx: bool,
+    /// Data DWs of one segment (0 = 8).
+    pub dws: usize,
 }
 
 impl Unpacker {
     /// An unpacker for the TX interface (no `empty`).
     pub fn tx() -> Unpacker {
-        Unpacker { open: None, tx: true }
+        Unpacker { open: None, tx: true, dws: 0 }
+    }
+
+    /// An unpacker for the interface of `mode`, TX direction or RX.
+    pub fn for_mode(mode: Mode, tx: bool) -> Unpacker {
+        Unpacker { open: None, tx, dws: mode.seg_dws() }
     }
 
     pub fn push(&mut self, c: &Cycle) -> Vec<Tlp> {
@@ -215,8 +242,9 @@ impl Unpacker {
             }
             let Some(t) = self.open.as_mut() else { continue };
             if has_data(t.hdr[0]) {
+                let w = if self.dws == 0 { SEG_DWS } else { self.dws };
                 let rem = usize::from(tlp::length_dw(t.hdr[0])).saturating_sub(t.data.len());
-                let n = if self.tx { rem.min(SEG_DWS) } else if s.eop { SEG_DWS - usize::from(s.empty & 7) } else { SEG_DWS };
+                let n = if self.tx { rem.min(w) } else if s.eop { w - usize::from(s.empty & 7).min(w) } else { w };
                 t.data.extend_from_slice(&s.data[..n]);
             }
             if s.eop {

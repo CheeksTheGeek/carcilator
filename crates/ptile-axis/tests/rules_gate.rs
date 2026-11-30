@@ -275,7 +275,68 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             s[100].err_valid = true;
             s[100].x_err = true;
         }),
+        ("PT-VF-01", |s, c| {
+            sriov(s, c);
+            place(s, 100, false, &[from_fn(mwr(0x4000, 1), 0, Some(5))], M); // VF 5 of PF 0, which has 4 VFs
+        }),
+        ("PT-VF-02", |s, c| {
+            sriov(s, c);
+            place(s, 100, false, &[from_fn(mwr(0x4000, 1), 0, Some(3))], M); // VF 3 exists, only VFs 0 and 1 are enabled
+        }),
+        ("PT-VF-03", |s, c| {
+            sriov(s, c);
+            let mut t = mwr(0xA000, 1);
+            t.bar = 0;
+            t.vf_active = true;
+            t.vf_num = 3;
+            place(s, 120, true, &[t], M);
+        }),
+        ("PT-VF-04", |s, c| {
+            sriov(s, c);
+            // the read of tag 5 is sent by VF 1; its completion (cycle 80) names function 0
+            place(s, 20, false, &[from_fn(mrd(0x1000, 16, 5), 0, Some(1))], M);
+        }),
+        ("PT-FL-05", |s, c| {
+            sriov(s, c);
+            s[100].flr_rcvd_vf = true;
+            s[101].flr_rcvd_vf = true; // two cycles
+        }),
+        ("PT-FL-06", |s, c| {
+            sriov(s, c);
+            c.flr_limit_vf = 10;
+            s[100].flr_rcvd_vf = true;
+        }),
+        ("PT-FL-07", |s, c| {
+            sriov(s, c);
+            s[100].flr_completed_vf = true;
+        }),
+        ("PT-FL-08", |s, c| {
+            sriov(s, c);
+            c.flr_discard = true;
+            s[100].flr_rcvd_vf = true;
+            let mut t = mwr(0xA000, 1);
+            t.bar = 0;
+            t.vf_active = true;
+            t.vf_num = 0;
+            place(s, 200, true, &[t], M);
+        }),
     ]
+}
+
+/// SR-IOV on: PF 0 with 4 VFs, 2 of them enabled.
+fn sriov(s: &mut [Sample], c: &mut CheckCfg) {
+    c.sriov = true;
+    c.vfs[0] = 4;
+    for x in s.iter_mut() {
+        x.vf_enabled[0] = 2;
+    }
+}
+
+/// The header's ID field names function `pf` (and VF `vf` when given): `tx_st_hdr_i[95:80]` = {vf_num, vf_active, func_num}.
+fn from_fn(mut t: Tlp, pf: u32, vf: Option<u32>) -> Tlp {
+    let id = vf.map_or(pf, |v| v << 4 | 8 | pf);
+    t.hdr[1] = t.hdr[1] & 0xffff | id << 16;
+    t
 }
 
 fn doc_ids() -> BTreeSet<String> {
@@ -285,7 +346,7 @@ fn doc_ids() -> BTreeSet<String> {
 
 #[test]
 fn baseline_is_clean_in_both_modes() {
-    for mode in [Mode::X16, Mode::X8] {
+    for mode in [Mode::X16, Mode::X8, Mode::X4] {
         let (s, cfg) = baseline(mode);
         let c = run(&s, cfg);
         assert!(c.violations().is_empty(), "{mode:?}: {:#?}", c.violations());

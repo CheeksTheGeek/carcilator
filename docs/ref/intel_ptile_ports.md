@@ -16,8 +16,8 @@ choice carries `I` (the guide leaves it open or contradicts itself).
 Per-port interfaces carry the bifurcation prefix `p0_` (x16 core), `p1_` (x8), `p2_`/`p3_` (x4 cores) (guide 4.1); clocks, `refclk`,
 `pin_perst_n`, `ninit_done`, the serial lanes and the PHY reconfiguration interface are shared. This table is the **Port 0 endpoint**
 in two configurations: `x16` (1x16: two 256-bit segments, 512-bit data, 256-bit header, 64-bit prefix) and `x8` (1x8 on the x16 core:
-one segment, 256/128/32 bits). Gen3 x16 EP may also run a single 256-bit segment (guide Tbl 45 note 4): not generated (gap). The VF error flag interface (guide
-3.2.1.2.1, SR-IOV only) is not transcribed (gap).
+one segment, 256/128/32 bits). Gen3 x16 EP may also run a single 256-bit segment (guide Tbl 45 note 4): not generated (gap).
+The VF error flag interface (guide 3.2.1.2.1, SR-IOV only) is generated only for an SR-IOV configuration (its own table below).
 The x8 (Port 1) and x4 (Ports 2/3) cores have the same interface with `p1_`/`p2_`/`p3_`, 256/128-bit data and the widths of Tbl 51;
 multi-port (2x8, 4x4) shells are not generated (gap).
 
@@ -109,6 +109,42 @@ multi-port (2x8, 4x4) shells are not generated (gap).
 | `p0_hip_reconfig_writedata_i` | input | 8 | 8 | reconfig | 683059 v26.1.1 4.12 Tbl 77 |  |
 | `p0_hip_reconfig_waitrequest_o` | output | 1 | 1 | reconfig | 683059 v26.1.1 4.12 Tbl 77 |  |
 
+## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)
+
+The VF error flag interface (guide 3.2.1.2.1). Tied 0 / not read by the shell (no VF error is generated: `[I]` the shell has no poisoned or aborted
+VF request path); the application may still use `p0_flr_*_vf*` (always present), `rx_st_vf_*` and the `tx_st_hdr_i` VF fields.
+
+| port | dir | x16 | x8 | source | note |
+|---|---|---|---|---|---|
+| `p0_vf_err_poisonedwrreq_s0_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Write Request was received (set s0) |
+| `p0_vf_err_poisonedcompl_s0_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Completion was received |
+| `p0_vf_err_ur_posted_s0_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted UR request was received |
+| `p0_vf_err_ca_postedreq_s0_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted CA request was received [I: Tbl 14 spells it ca_postedreq, the top-level figure ca_posted] |
+| `p0_vf_err_vf_num_s0_o` | output | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the VF with the error |
+| `p0_vf_err_func_num_s0_o` | output | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the PF of that VF |
+| `p0_vf_err_poisonedwrreq_s1_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Write Request was received (set s1) |
+| `p0_vf_err_poisonedcompl_s1_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Completion was received |
+| `p0_vf_err_ur_posted_s1_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted UR request was received |
+| `p0_vf_err_ca_postedreq_s1_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted CA request was received [I: Tbl 14 spells it ca_postedreq, the top-level figure ca_posted] |
+| `p0_vf_err_vf_num_s1_o` | output | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the VF with the error |
+| `p0_vf_err_func_num_s1_o` | output | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the PF of that VF |
+| `p0_vf_err_poisonedwrreq_s2_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Write Request was received (set s2) |
+| `p0_vf_err_poisonedcompl_s2_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Completion was received |
+| `p0_vf_err_ur_posted_s2_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted UR request was received |
+| `p0_vf_err_ca_postedreq_s2_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted CA request was received [I: Tbl 14 spells it ca_postedreq, the top-level figure ca_posted] |
+| `p0_vf_err_vf_num_s2_o` | output | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the VF with the error |
+| `p0_vf_err_func_num_s2_o` | output | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the PF of that VF |
+| `p0_vf_err_poisonedwrreq_s3_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Write Request was received (set s3) |
+| `p0_vf_err_poisonedcompl_s3_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Poisoned Completion was received |
+| `p0_vf_err_ur_posted_s3_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted UR request was received |
+| `p0_vf_err_ca_postedreq_s3_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: a Posted CA request was received [I: Tbl 14 spells it ca_postedreq, the top-level figure ca_posted] |
+| `p0_vf_err_vf_num_s3_o` | output | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the VF with the error |
+| `p0_vf_err_func_num_s3_o` | output | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the PF of that VF |
+| `vf_err_overflow_o` | output | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: VF error FIFO overflow [I: the table gives no p<n>_ prefix for this and the user_* inputs: one set per IP] |
+| `user_sent_vfnonfatalmsg_s0_i` | input | 1 | 1 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: the application sent a non-fatal error message for a VF |
+| `user_vfnonfatalmsg_vfnum_s0_i` | input | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: its VF number |
+| `user_vfnonfatalmsg_func_num_s0_i` | input | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: its PF number |
+
 ## Optional interfaces (documented, not generated)
 
 Present only when the corresponding GUI option is enabled; the shell does not instantiate them (a design that enables one needs
@@ -144,7 +180,7 @@ that group added to the shell: gap).
 | `p0_prs_event_i` | input | 2 | 683059 v26.1.1 4.14 |
 | `p0_prs_event_func_i` | input | 3 | 683059 v26.1.1 4.14 |
 
-85 default ports in x16 mode, 85 in x8 mode (counts include the shared clock/reset/serial ports).
+85 default ports in x16 mode, 85 in x8 mode (counts include the shared clock/reset/serial ports); SR-IOV adds 28.
 
 ## Data and header formats (guide 4.4)
 

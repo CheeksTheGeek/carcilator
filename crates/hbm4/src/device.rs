@@ -430,13 +430,13 @@ impl Device {
         }
     }
 
-    #[allow(unused_variables)]
+    #[cfg(feature = "mutation")]
     pub(crate) fn lit(&self, key: &str, v: u64) -> u64 {
-        #[cfg(feature = "mutation")]
-        {
-            return (v as i64 + crate::mutation::lit_delta(key)).max(0) as u64;
-        }
-        #[cfg(not(feature = "mutation"))]
+        (v as i64 + crate::mutation::lit_delta(key)).max(0) as u64
+    }
+
+    #[cfg(not(feature = "mutation"))]
+    pub(crate) fn lit(&self, _key: &str, v: u64) -> u64 {
         v
     }
 

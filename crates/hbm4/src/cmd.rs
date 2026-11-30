@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Command decode and execution: row and column buses (JESD270-4A §6.3.1-§6.3.4), bank timing, refresh, RFM/DRFM, mode registers, power modes.
 
-use crate::config::Variant;
 use crate::device::{ActInfo, Device, Mode, RSlot, RowSt};
 use crate::pins::{Bits, PinsIn};
 use crate::rules::Rule;
@@ -165,13 +164,13 @@ impl Device {
         self.ca_prev = (p.r, p.c, p.apar, p.arfu);
     }
 
-    #[allow(unused_variables)]
+    #[cfg(feature = "mutation")]
     pub(crate) fn mut_fs(&self, rule: &str) -> i64 {
-        #[cfg(feature = "mutation")]
-        {
-            return crate::mutation::rule_delta(rule);
-        }
-        #[cfg(not(feature = "mutation"))]
+        crate::mutation::rule_delta(rule)
+    }
+
+    #[cfg(not(feature = "mutation"))]
+    pub(crate) fn mut_fs(&self, _rule: &str) -> i64 {
         0
     }
 
@@ -749,9 +748,4 @@ impl Device {
 
 fn g_tinit7() -> u64 {
     crate::generated::TINIT7_NCK as u64
-}
-
-#[allow(dead_code)]
-fn _variant_used(v: Variant) -> bool {
-    v == Variant::Hbm4
 }

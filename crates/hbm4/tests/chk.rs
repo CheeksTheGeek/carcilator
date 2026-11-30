@@ -190,7 +190,7 @@ fn base_cases() -> Vec<Case> {
         (Rule::tRTP, &[], c_trtp),
         (Rule::tWR, &[], c_twr),
         (Rule::tRP, &[Rule::tRC], c_trp),
-        (Rule::tRC, &[Rule::tRP], c_trc),
+        (Rule::tRC, &[], c_trc),
         (Rule::tRRDL, &[], c_trrdl),
         (Rule::tRRDS, &[], c_trrds),
         (Rule::tFAW, &[], c_tfaw),

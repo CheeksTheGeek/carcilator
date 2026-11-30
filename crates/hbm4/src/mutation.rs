@@ -67,10 +67,11 @@ pub fn lit_delta(key: &str) -> i64 {
 /// `t:<field>:<delta>`: the checker's resolved limit `field` of [`crate::Timings`] is offset (see `Timings::mutate`); the pristine copy stays
 /// available through `Device::timings()`.
 pub fn mutated(mut t: crate::Timings) -> crate::Timings {
-    if let Some(s) = spec() {
-        if s.kind == "t" && t.mutate(&s.name, s.delta) {
-            hit();
-        }
+    if let Some(s) = spec()
+        && s.kind == "t"
+        && t.mutate(&s.name, s.delta)
+    {
+        hit();
     }
     t
 }

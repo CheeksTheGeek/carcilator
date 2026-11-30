@@ -596,6 +596,59 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             so_deferred(&mut w);
             w.end()
         }
+        Rule::UxExitTimer => {
+            // scaled Ux_EXIT_TIMER (defined here): 200 us, so the port may keep sending for 300 us after its exit LFPS; it sends symbols 320 us after, link never in U0
+            w.c.cfg.ux_exit_ps = 200_000_000;
+            w.to_u0();
+            w.enter_u1();
+            w.t += 2000;
+            w.burst(0, 600);
+            w.t += 100;
+            w.burst(1, 600);
+            w.t += 160_000;
+            w.tx[0].ts(false, 0);
+            w.run(40);
+            w.end()
+        }
+        Rule::PmEntryTimer => {
+            // the port that sent LAU answers an LFPS exit 200 ns after its LAU although no LPMA came (PM_ENTRY_TIMER is 8 us)
+            w.to_u0();
+            w.lc(0, Lc::GoU1);
+            w.flush();
+            w.lc(1, Lc::Lau);
+            w.flush();
+            w.fill = [false; 2];
+            w.t += 100;
+            w.burst(1, 600);
+            w.end()
+        }
+        Rule::U3Attempts => {
+            // four LGO_U3 in a row, none completed by an LPMA (the LAU was on the line each time)
+            w.to_u0();
+            for _ in 0..4 {
+                w.lc(0, Lc::GoU3);
+                w.flush();
+                w.lc(1, Lc::Lau);
+                w.flush();
+                // the requester's PM_LC_TIMER runs out: Recovery (TS1, TS2, idle) and back to U0
+                w.fill = [false; 2];
+                for d in 0..2 {
+                    for _ in 0..12 {
+                        w.tx[d].ts(false, 0);
+                    }
+                    for _ in 0..24 {
+                        w.tx[d].ts(true, 0);
+                    }
+                    for _ in 0..24 {
+                        w.tx[d].idle();
+                    }
+                }
+                w.flush();
+                w.fill = [true; 2];
+                w.advertise();
+            }
+            w.end()
+        }
         Rule::UxSilence => {
             w.to_u0();
             w.enter_u1();

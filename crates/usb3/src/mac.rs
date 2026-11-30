@@ -475,6 +475,14 @@ pub enum Fault {
     NoPmTimeout,
     /// Dual-lane operation: lane 1 never carries a symbol (a failed lane: Polling.Active cannot complete, the port falls back, Table 7-15).
     LaneDead,
+    /// A port that initiated a U1 / U2 exit ignores its Ux_EXIT_TIMER (7.2.4.2.1, 7.2.4.2.7): it stays in Recovery until the Recovery timers expire (rule `U3-P13`).
+    NoUxExitTimer,
+    /// A port that requested a low power state ignores the LAU it receives (a receiver-side drop: the LAU is on the line, the requester times out and goes on, 7.2.4.2.4).
+    IgnoreLau,
+    /// A port in Recovery sends nothing (a stuck partner: the other port's Ux_EXIT_TIMER is the only bound on its exit, rule `U3-P13`).
+    MuteRecovery,
+    /// A requester that accepted the LAU enters Ux without sending LPMA (the LPMA is lost: the LAU sender enters Ux at PM_ENTRY_TIMER, 7.2.4.2.3).
+    NoLpma,
 }
 
 /// A packet received from the link partner.
@@ -532,6 +540,9 @@ struct Slot {
     /// Sent as a deferred header packet (DF = 1, hub depth 1, no data packet payload): the stand-in for a hub's deferred packet (`Mac::df_next`).
     df: bool,
 }
+
+/// Symbols of a link command on the line (LCSTART: 4, two words of 2 symbols: 8; here counted per lane tick, rounded up).
+const LC_SYMS: u64 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pm {
@@ -659,6 +670,12 @@ pub struct Mac {
     hp_fail: u32,
     pm: Pm,
     pm_req: Option<Ux>,
+    /// Ux_EXIT_TIMER (7.2.4.2.1): the tick a U1 / U2 exit this port initiated started (cleared when the port is no longer exiting: U0 or any other state).
+    ux_exit_start: Option<u64>,
+    /// Consecutive failed U3 entry attempts of a downstream port (7.2.4.2.4: the third failure is eSS.Inactive).
+    u3_fails: u8,
+    /// Defect (rule `U3-P15`): a downstream port that goes on trying U3 entry after three consecutive failed attempts instead of going to eSS.Inactive.
+    pub no_u3_limit: bool,
     pm_pending_go: Option<Ux>,
     force_pm_accept: bool,
     /// Test hook (a slow responder): the LAU that accepts a low power request is sent this many ticks after the request arrived (0: at once). `lau_due` is the tick it is due.
@@ -790,6 +807,9 @@ impl Mac {
             hp_fail: 0,
             pm: Pm::Idle,
             pm_req: None,
+            ux_exit_start: None,
+            u3_fails: 0,
+            no_u3_limit: false,
             pm_pending_go: None,
             force_pm_accept: false,
             lau_delay: 0,
@@ -877,6 +897,9 @@ impl Mac {
             self.log.push(format!("t={} {:?} {:?} -> {:?}", self.now, self.role, self.st, s));
         }
         self.st = s;
+        if !matches!(s, L::U1 | L::U2 | L::RecActive | L::RecConfig | L::RecIdle) {
+            self.ux_exit_start = None;
+        }
         self.t_st = self.now;
         self.ts_consec = 0;
         self.ts_last = None;
@@ -1014,6 +1037,7 @@ impl Mac {
         self.awaiting_dpp = None;
         self.pm = Pm::Idle;
         self.pm_req = None;
+        self.u3_fails = 0;
         self.pm_pending_go = None;
         self.hot_reset_attempt = false;
         self.want_recovery = None;
@@ -1055,6 +1079,8 @@ impl Mac {
         if self.ux_state().is_some() && self.lf == Lf::None {
             let (min, _) = self.exit_params();
             self.stats.exits_initiated += 1;
+            // Ux_EXIT_TIMER starts with the exit LFPS of a U1 / U2 exit; it is not applied to a U3 wakeup (7.2.4.2.7)
+            self.ux_exit_start = (self.st != L::U3).then_some(self.now);
             self.lf = Lf::Init { start: self.now, min };
         }
     }
@@ -1568,7 +1594,7 @@ impl Mac {
                 }
             }
             Lc::Lau => {
-                if let Pm::Requested(ux, _) = self.pm {
+                if let (Pm::Requested(ux, _), true) = (self.pm, self.fault != Fault::IgnoreLau) {
                     self.lc_q.push_back(Lc::Lpma);
                     self.pm = Pm::Entering(ux);
                 }
@@ -1596,7 +1622,8 @@ impl Mac {
             self.lc_q.clear();
             self.lc_q.push_back(Lc::Lau);
             self.lau_due = self.now + self.lau_delay;
-            self.pm = Pm::Accepted(ux, self.now + self.cfg.pm_entry * self.x2f());
+            // PM_ENTRY_TIMER starts after the last symbol of the LAU is sent (7.2.4.2.1): the deadline is set when the LAU goes out (`u0_next_unit`)
+            self.pm = Pm::Accepted(ux, u64::MAX);
         } else {
             self.lc_q.push_back(Lc::Lxu);
         }
@@ -1616,6 +1643,7 @@ impl Mac {
             }
             Ux::U3 => {
                 self.stats.u3_entries += 1;
+                self.u3_fails = 0;
                 self.set(L::U3);
             }
         }
@@ -1730,12 +1758,13 @@ impl Mac {
                 self.idle_tx();
                 self.tx_pop()
             }
+            L::RecActive | L::RecConfig | L::RecIdle if self.fault == Fault::MuteRecovery => Item::Idle,
             L::RecActive => {
                 if self.ts_consec >= 8 && self.tx.is_empty() {
                     self.set(L::RecConfig);
                     return self.run(far_term);
                 }
-                if age >= self.cfg.rec_active_timeout {
+                if age >= self.cfg.rec_active_timeout || self.ux_exit_expired() {
                     self.set(L::Inactive);
                     return Item::Idle;
                 }
@@ -1747,7 +1776,7 @@ impl Mac {
                     self.set(L::RecIdle);
                     return self.run(far_term);
                 }
-                if age >= self.cfg.rec_config_timeout {
+                if age >= self.cfg.rec_config_timeout || self.ux_exit_expired() {
                     self.set(L::Inactive);
                     return Item::Idle;
                 }
@@ -1758,7 +1787,7 @@ impl Mac {
                 if self.idle_exit(true) {
                     return self.run(far_term);
                 }
-                if age >= self.cfg.rec_idle_timeout {
+                if age >= self.cfg.rec_idle_timeout || self.ux_exit_expired() {
                     self.set(L::Inactive);
                     return Item::Idle;
                 }
@@ -2322,8 +2351,19 @@ impl Mac {
                     }
                 }
             }
-            if let Pm::Requested(_, d) = self.pm {
+            if let Pm::Requested(ux, d) = self.pm {
                 if self.now > d && self.fault != Fault::NoPmTimeout {
+                    if ux == Ux::U3 && self.role == Role::Down {
+                        // 7.2.4.2.4: no LAU -> Recovery and U3 entry is initiated again after re-entry to U0, unless this was the third consecutive failed attempt (eSS.Inactive)
+                        self.u3_fails += 1;
+                        if self.u3_fails >= 3 && !self.no_u3_limit {
+                            self.u3_fails = 0;
+                            self.pm = Pm::Idle;
+                            self.set(L::Inactive);
+                            return Item::Idle;
+                        }
+                        self.pm_req = Some(Ux::U3);
+                    }
                     self.recovery("PM_LC_TIMER");
                     return Item::Idle;
                 }
@@ -2362,6 +2402,14 @@ impl Mac {
             return;
         }
         if let Some(c) = self.lc_q.pop_front() {
+            if let (Lc::Lpma, Fault::NoLpma) = (c, self.fault) {
+                if let Pm::Entering(ux) = self.pm {
+                    self.enter_ux(ux);
+                } else {
+                    self.enter_ux(Ux::U1);
+                }
+                return;
+            }
             if let Lc::Lpma = c {
                 self.push_lc(c);
                 self.pm = Pm::Entering(match self.pm {
@@ -2372,6 +2420,10 @@ impl Mac {
             }
             self.push_lc(c);
             if let Lc::Lau = c {
+                if let Pm::Accepted(ux, _) = self.pm {
+                    // the symbols of the link command take `LC_SYMS` ticks; the timer starts after the last one
+                    self.pm = Pm::Accepted(ux, self.now + LC_SYMS + self.cfg.pm_entry * self.x2f());
+                }
                 // nothing further is sent after LAU until LPMA
             }
             return;
@@ -2559,6 +2611,11 @@ impl Mac {
                 Item::Lfps
             }
         }
+    }
+
+    /// Ux_EXIT_TIMER of a U1 / U2 exit this port initiated has run out before the link is back in U0: the port goes to eSS.Inactive (7.2.4.2.7).
+    fn ux_exit_expired(&self) -> bool {
+        self.fault != Fault::NoUxExitTimer && self.ux_exit_start.is_some_and(|s| self.now - s >= self.cfg.ux_exit)
     }
 
     fn recover_from_ux(&mut self) {

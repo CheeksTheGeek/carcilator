@@ -124,5 +124,9 @@ rule_enum! {
         NullCrc => ("U3-G7", "USB3 7.2.1.2.2 and ECN SSP partially nullified DPP CRC-32", "a Gen 2 data packet payload that ends in DPPABORT after its full length (partially nullified) carries an invalid CRC-32"),
         BlockAlign => ("U3-G8", "USB3 6.3.2.2, 7.1.2, 7.2.1.3", "a control block (ordered set) starts on a block boundary and holds only control symbols; a data block holds only data symbols"),
         SkpRxEq => ("U3-G9", "USB3 6.4.3.3 and ECN Gen 2 SKP OS Insertion in Polling.RxEQ", "in Polling.RxEQ a SKP ordered set is sent no more often than once every 128 TSEQ ordered sets (and need not be sent at all)"),
+        // ---- appended: power management timers (7.2.4.2.1, 7.2.4.2.4, 7.2.4.2.7) -------------------------------------------
+        UxExitTimer => ("U3-P13", "USB3 7.2.4.2.1, 7.2.4.2.7, Table 7-8 (Ux_EXIT_TIMER)", "a port that initiated a U1 / U2 exit is in eSS.Inactive (sends no symbols) when Ux_EXIT_TIMER (6000 us, 0 to +50 %) ran out after the start of its exit LFPS without the link having reached U0; not applied to a U3 wakeup"),
+        PmEntryTimer => ("U3-P14", "USB3 7.2.4.2.3, Table 7-8 (PM_ENTRY_TIMER)", "a port that sent LAU and has seen neither LPMA nor TS1 does not answer a Ux exit with LFPS before its PM_ENTRY_TIMER (8 us, 16 us in x2 operation) ran out"),
+        U3Attempts => ("U3-P15", "USB3 7.2.4.2.4", "a downstream port that failed U3 entry on three consecutive attempts goes to eSS.Inactive: no fourth LGO_U3 follows (defined here: an attempt has failed when no LPMA completed it)"),
     }
 }

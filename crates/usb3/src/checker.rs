@@ -125,13 +125,15 @@ pub struct CheckCfg {
     pub act_timeout: u64,
     /// Loopback BERT: the number of BDAT symbols the channel between the master and the slave is known to corrupt (the harness injects them; rule `U3-B4`).
     pub bert_channel_errors: u32,
+    /// Ux_EXIT_TIMER of Table 7-8 in ps (6000 us; scaled runs lower it): rule `U3-P13` allows 1.5 times (the timers run 0 to +50 %).
+    pub ux_exit_ps: u64,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0 }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS }
     }
 }
 
@@ -171,7 +173,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0 }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS }
     }
 }
 
@@ -208,7 +210,7 @@ enum Ph {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum UxK {
+pub(crate) enum UxK {
     U1,
     U2,
     U3,
@@ -400,6 +402,7 @@ struct G2Loop {
 }
 
 pub struct Checker {
+    pub(crate) pm2: crate::pm2::Pm2,
     neg: [NegDir; 2],
     /// One per lane (a Gen 2x2 loopback is per lane, 7.5.11.2; lane 1 is unused on a one-lane line).
     g2l: [G2Loop; 2],
@@ -493,7 +496,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default(), lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
+        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default(), lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -1276,12 +1279,23 @@ impl Checker {
         self.neg[dir].sym_ps = Some(t_ps);
     }
 
-    fn flag_ps(&mut self, r: Rule, t_ps: u64, msg: String) {
+    pub(crate) fn flag_ps(&mut self, r: Rule, t_ps: u64, msg: String) {
         self.v.push(Violation { rule: r, t: t_ps, msg });
     }
 
     // ---------------- LFPS ----------------
     fn begin_burst(&mut self, dir: usize, t: u64) {
+        if let (Some((k, lpma_ps)), true) = (self.pm2_burst(dir, ps_of(t, self.tick_ps())), self.ux.is_none()) {
+            // the LPMA never came (lost): the ports are in Ux all the same (the requester after the LAU, the LAU sender at its PM_ENTRY_TIMER, 7.2.4.2.3)
+            self.lpma_t = Some(lpma_ps / self.tick_ps());
+            self.ux = Some(k);
+            self.silent_after = None;
+            for d in &mut self.d {
+                d.done_silent = true;
+                d.go = None;
+                d.lau_t = None;
+            }
+        }
         self.poll_note(dir, t);
         if dir == 1 {
             if let Some(s0) = self.d[0].lfps_start {
@@ -1296,6 +1310,7 @@ impl Checker {
             self.silent_after = None;
             if self.exit_t10.is_none() {
                 self.exit_t10 = Some((dir, t));
+                self.pm2_exit_start(dir, ps_of(t, self.tick_ps()), self.ux == Some(UxK::U3));
             } else if let Some((d0, t10)) = self.exit_t10 {
                 if d0 != dir {
                     let lim = if self.ux == Some(UxK::U3) { self.k(ms(10)) } else { self.k(ms(2)) };
@@ -1553,6 +1568,7 @@ impl Checker {
             self.warm = Some((s, Some(t)));
             // a Warm Reset takes the link out of any low power state (the upstream port proceeds with the exit handshake and then detects the reset, 6.9.2 note, 6.9.3)
             self.ux = None;
+            self.pm2.u0(true);
             self.lpma_t = None;
             let (dmin, dmax) = self.cfg.treset_delay;
             match self.warm_echo {
@@ -1841,6 +1857,7 @@ impl Checker {
         self.ux = None;
         self.silent_after = None;
         self.exit_t10 = None;
+        self.pm2.u0(fresh);
         for i in 0..2 {
             let d = &mut self.d[i];
             d.adv_sent = false;
@@ -2158,6 +2175,9 @@ impl Checker {
                     self.flag(Rule::PmPrecondition, t0, format!("LGO_Ux while packets or credits are outstanding (unacked {}/{}, credits {:?}/{:?}, adv {}/{})", self.d[dir].unacked.len(), self.d[o].unacked.len(), self.d[dir].credits, self.d[o].credits, self.d[dir].adv_sent, self.d[o].adv_sent));
                 }
                 self.d[dir].go = Some((k, t1));
+                if k == UxK::U3 {
+                    self.pm2_go_u3(dir, ps_of(t0, self.tick_ps()));
+                }
             }
             Lc::Lau => {
                 match self.d[o].go {
@@ -2169,6 +2189,9 @@ impl Checker {
                     None => self.flag(Rule::PmHandshake, t0, "LAU without LGO_Ux".into()),
                 }
                 self.d[dir].lau_t = Some(t1);
+                if let Some((k, _)) = self.d[o].go {
+                    self.pm2_lau(dir, ps_of(t1, self.tick_ps()), k);
+                }
             }
             Lc::Lxu => {
                 match self.d[o].go.take() {
@@ -2189,6 +2212,7 @@ impl Checker {
                     if self.d[o].lau_t.is_some() {
                         self.lpma_t = Some(t1);
                         self.ux = Some(k);
+                        self.pm2_lpma(k == UxK::U3);
                         self.silent_after = Some(t1);
                         self.d[dir].done_silent = true;
                         self.d[o].done_silent = true;
@@ -2736,7 +2760,8 @@ impl Checker {
                     self.flag(Rule::PortConfigTime, t, "no Port Capability LMP within 20 ms of entering U0".into());
                 }
                 if let Some((_, tg)) = self.d[dir].go {
-                    if t > tg + self.k(2400 * self.pm_factor()) {
+                    // an answered request (LAU seen, LPMA lost on the way) is not a missing LAU / LXU
+                    if t > tg + self.k(2400 * self.pm_factor()) && self.d[1 - dir].lau_t.is_none() {
                         self.d[dir].go = None;
                         self.flag(Rule::PmHandshake, t, "no LAU / LXU within PM_LC_TIMER".into());
                     }
@@ -2795,6 +2820,7 @@ impl Checker {
             self.neg[dir].lbpm = false;
             self.neg[dir].prev_start = None;
             self.sym_spacing(dir, t_ps);
+            self.pm2_symbol(dir, t_ps);
         }
         let t = t_ps / self.tick_ps();
         self.feed_inner(dir, t, it);
@@ -2849,6 +2875,7 @@ impl Checker {
         self.warm_echo = None;
         self.warm_echo_end = None;
         self.exit_t10 = None;
+        self.pm2.u0(true);
         self.ping_pend = None;
         self.sp = [Sps::Disabled; 16];
         self.iso_open = [None; 16];

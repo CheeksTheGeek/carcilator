@@ -97,7 +97,20 @@ pub async fn qdma_sriov(h: &mut Host) -> Result<(), String> {
     h.cfg_fn = vfs[0].func;
     let vid = h.cfg_read(0).await?;
     h.cfg_fn = 0;
-    h.check(vid == 0xa03f_ffff, &format!("VF0 device/vendor {vid:#x} (Vendor ID reads FFFF)"));
+    // PCIe Base 4.0+ §9.3.4.1.1 / §9.3.4.1.2: a VF's Vendor ID and Device ID both read FFFFh; the VF Device ID comes
+    // from the PF's SR-IOV capability (VF Device ID at +1Ah, §9.3.3.11)
+    h.check(vid == 0xffff_ffff, &format!("VF0 device/vendor {vid:#x} (both read FFFFh)"));
+    let (mut off, mut vf_did, mut guard) = (0x100u32, None, 0);
+    while off != 0 && guard < 16 {
+        let hd = h.cfg_read(off).await?;
+        if hd & 0xffff == 0x0010 {
+            vf_did = Some(h.cfg_read(off + 0x18).await? >> 16);
+            break;
+        }
+        off = (hd >> 20) & 0xffc;
+        guard += 1;
+    }
+    h.check(vf_did == Some(0xa03f), &format!("PF0 SR-IOV VF Device ID {vf_did:x?}"));
     let (v0, v1) = (Qd { dma: vfs[0].bars[0].0, lite: vfs[0].bars[2].0 }, Qd { dma: vfs[1].bars[0].0, lite: vfs[1].bars[2].0 });
     let (f0, f1) = (u32::from(vfs[0].func), u32::from(vfs[1].func));
     // function maps: PF0 queues 0..32 (by setup), PF1 32..48, VF0 64..72, VF1 72..80

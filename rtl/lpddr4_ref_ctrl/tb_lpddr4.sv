@@ -37,13 +37,13 @@ module tb;
 
   lpddr4_ref_ctrl #(.NTXN(NTXN), .SEED(SEED), .PRIMARY(1), .SKEW(SKEW), .PD_EVERY(PD_EVERY), .SR_EVERY(SR_EVERY), .FSP_AT(FSP_AT),
                     .T1_PS(T1_PS), .T3_PS(T3_PS), .TRAIN(TRAIN), .RFM(RFM)) ctl_a (
-    .ck(ck), .reset_n(reset_n_a), .cke(cke_a), .cs(cs_a), .ca(ca_a), .odt_ca(odt_a), .dq(dq_a), .dqs_t(dqs_t_a), .dqs_c(dqs_c_a), .dmi(dmi_a),
+    .ck(ck), .peer_done(done_b), .reset_n(reset_n_a), .cke(cke_a), .cs(cs_a), .ca(ca_a), .odt_ca(odt_a), .dq(dq_a), .dqs_t(dqs_t_a), .dqs_c(dqs_c_a), .dmi(dmi_a),
     .temp_c(temp_a), .done(done_a), .n_fail(fail_a), .n_checks(chk_a), .n_reads(rd_a), .n_writes(wr_a), .n_refs(ref_a));
 
 `ifdef LP4_CH2
   lpddr4_ref_ctrl #(.NTXN(NTXN), .SEED(SEED + 7), .PRIMARY(0), .SKEW(SKEW), .PD_EVERY(PD_EVERY + 13), .SR_EVERY(SR_EVERY + 29), .FSP_AT(FSP_AT + 31),
                     .T1_PS(T1_PS), .T3_PS(T3_PS), .TRAIN(0), .RFM(RFM)) ctl_b (
-    .ck(ck), .reset_n(reset_n_b), .cke(cke_b), .cs(cs_b), .ca(ca_b), .odt_ca(odt_b), .dq(dq_b), .dqs_t(dqs_t_b), .dqs_c(dqs_c_b), .dmi(dmi_b),
+    .ck(ck), .peer_done(done_a), .reset_n(reset_n_b), .cke(cke_b), .cs(cs_b), .ca(ca_b), .odt_ca(odt_b), .dq(dq_b), .dqs_t(dqs_t_b), .dqs_c(dqs_c_b), .dmi(dmi_b),
     .temp_c(temp_b), .done(done_b), .n_fail(fail_b), .n_checks(chk_b), .n_reads(rd_b), .n_writes(wr_b), .n_refs(ref_b));
   lpddr4_die #(.RATE(P_RATE), .TCK_PS(P_TCK_PS), .T_INIT1_PS(T1_PS), .T_INIT3_PS(T3_PS), .tDQSCK_PS(TDQSCK_PS), .RFM_RAAIMT(RFM)) dut (
     .RESET_n(reset_n_a), .TEMP_C(temp_a),
@@ -70,7 +70,11 @@ module tb;
     end
   end
   initial begin
-    #(MAXPS);
+    longint w;
+    int v;
+    w = MAXPS;
+    if ($value$plusargs("NTXN=%d", v) && v > NTXN) w = w * (v / NTXN + 1);   // the watchdog scales with a longer +NTXN run
+    #(w);
     $display("LPDDR4: FAIL (timeout at %0t)", $time);
     $finish;
   end

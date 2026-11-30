@@ -23,6 +23,7 @@ module lpddr4_ref_ctrl #(
   parameter int RFM = 0             // RAAIMT of the die (0 = the die does not require refresh management); RAAMMT = 2 x RAAIMT, RAADEC = x1.5
 ) (
   input  logic        ck,
+  input  logic        peer_done,   // the other channel's controller has finished (1 when there is none): until then this one keeps the refresh going
   output logic        reset_n,
   output logic        cke,
   output logic        cs,
@@ -83,7 +84,7 @@ module lpddr4_ref_ctrl #(
   int  wl_adj = 0;                         // trained write strobe advance (ps)
   int  rl = P_RL, wl = P_WL;
   function automatic int cyc();
-    return (int'($time) - LO) / TCK;
+    return int'((longint'($time) - LO) / TCK);   // 64-bit time: int'($time) wrapped at 2^31 ps (2.147 ms), after which every stamp was garbage and refresh stalled
   endfunction
   function automatic logic [63:0] nxt(input logic [63:0] s);
     logic [63:0] x = s;
@@ -679,6 +680,13 @@ module lpddr4_ref_ctrl #(
       end
       idle(50);
       done = 1;
+      // the other channel may still be running (its power-down / self refresh cadence differs, so it ends later by an amount that grows with the run):
+      // this die still needs its refreshes, 9 x tREFI without one is a violation of the die
+      // (refreshes are postponed here up to 6 x tREFI, as the die allows 8: a short run, where the other channel ends within a few tREFI, is unchanged)
+      while (!peer_done) begin
+        if ($time >= next_ref_t + 6 * P_TREFI_PS) refresh_if_due();
+        idle(4);
+      end
     end
   end
 endmodule

@@ -1,0 +1,8 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# 128b/132b scrambler known answers (DP2 3.5.2.17.1.2 .. 3.5.2.17.1.5, bit sequence lists #1, 4-lane): the 32-bit symbols (8b_3 ~ 8b_0) of scrambled 00000000h link
+# symbols that follow an LT_SCRAMBLER_RESET PHY sync symbol (33CCCCCCh), per lane; the CDI fields are not scrambled and do not advance the LFSR, so the seven symbols of a lane are
+# consecutive LFSR output (three after the sync symbol, then the four of the next super symbol).
+lane0 9894BD6C CED8C653 C1756A50 07C34F04 06C62675 ABB4B0A3 57CC1105
+lane1 EDD4BD6C 55227254 4F8F9514 A41C574B F5B08BD6 545D5CDB CD00BE31
+lane2 2234BD6C 83259C50 060815F2 D62CC323 7F7D70A4 D440469F 9AAA469F
+lane3 5774BD6C 18DF2857 88F2EAB6 75F3DB6C 8C0BDD07 2BA9AAE7 0066E9AB

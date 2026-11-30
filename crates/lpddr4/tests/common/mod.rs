@@ -10,6 +10,119 @@ use std::collections::BTreeMap;
 
 pub type Seq = Vec<(bool, u8)>;
 
+// ---- picosecond-exact mode (tests/exact.rs). The rule cases of tests/chk run unchanged, but on a clock period `tck` and with the limit under
+// test, L(tck), supplied: `g(n, bad)` (n = ceil(L / tck) clocks) then places the second event exactly L ps (legal) or L - 1 ps (bad) after the first
+// one by shortening the first n - 1 clock periods that follow by a few picoseconds in total (`PEND`, one entry per period; the last period is never
+// shortened, so the clock the device measures at the second event is `tck`). Without a usable L (a limit that is a whole number of clocks) the bad
+// variant shortens the first period by 1 ps.
+type LimFn = std::rc::Rc<dyn Fn(i64) -> i64>;
+thread_local! {
+    static EXACT: std::cell::RefCell<Option<(i64, LimFn)>> = const { std::cell::RefCell::new(None) };
+    static PEND: std::cell::RefCell<std::collections::VecDeque<i64>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    /// A pending skew (ps, the CKE edge comes this much earlier than its nominal quarter period before the clock edge) and the CKE level whose
+    /// change it applies to.
+    static SKEW: std::cell::Cell<Option<(i64, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The clock period the exact mode runs at, if it is on.
+pub fn exact_tck() -> Option<i64> {
+    EXACT.with(|e| e.borrow().as_ref().map(|x| x.0))
+}
+
+/// Run `f` with the exact mode on at clock period `tck` (ps); `lim(tck)` is the limit (ps) the scenario places the events at (a whole number of
+/// clocks for a limit given in clocks).
+pub fn with_exact<R>(tck: i64, lim: impl Fn(i64) -> i64 + 'static, f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            EXACT.with(|e| *e.borrow_mut() = None);
+            PEND.with(|e| e.borrow_mut().clear());
+            SKEW.with(|e| e.set(None));
+        }
+    }
+    let _r = Reset;
+    EXACT.with(|e| *e.borrow_mut() = Some((tck, std::rc::Rc::new(lim))));
+    PEND.with(|e| e.borrow_mut().clear());
+    f()
+}
+
+/// `n` clocks, or one clock fewer for the bad variant; in the exact mode always `n` clocks with the squeeze described above (the limit is the
+/// one `with_exact` was given). The reference event is a command stamp (a clock edge already sent): the first period after it is squeezed first.
+pub fn g(n: u64, bad: bool) -> u64 {
+    gx(n, n, 0, bad)
+}
+
+/// As `g` when the reference event is a pin change at the start of the next cycle to be sent (a CKE or CS edge a quarter period before its clock
+/// edge): the period that ends at that cycle's own edge is not between the two events and stays unsqueezed.
+pub fn g0(n: u64, bad: bool) -> u64 {
+    gx(n, n, 1, bad)
+}
+
+/// General form: returns `n` (`n - 1` for the bad variant outside the exact mode). In the exact mode the two events are `intervals` clock periods
+/// apart (their distance is `lim(tck)` ps, offsets of pins from the clock edges included in `lim`); `skip` periods that do not lie between them
+/// are left alone first.
+pub fn gx(n: u64, intervals: u64, skip: usize, bad: bool) -> u64 {
+    let Some((tck, lim)) = EXACT.with(|e| e.borrow().clone()) else { return n - bad as u64 };
+    let l = lim(tck);
+    let mut v = std::collections::VecDeque::new();
+    v.extend(std::iter::repeat_n(0, skip));
+    if intervals >= 2 && l > 0 && intervals as i64 == (l + tck - 1) / tck {
+        let s = intervals as i64 * tck - l + bad as i64;
+        let m = intervals as i64 - 1;
+        for i in 0..m {
+            v.push_back(s / m + (i < s % m) as i64);
+        }
+    } else if bad {
+        v.push_back(1);
+    }
+    PEND.with(|e| *e.borrow_mut() = v);
+    n
+}
+
+/// As `g` when the second event is a CKE edge to level `to`: it is the CKE edge that moves (earlier than its nominal place a quarter period before
+/// the clock edge) instead of the clock periods being squeezed, so that a short limit (a few clocks) can be hit to the picosecond without a
+/// clock period below its minimum. The limit given to `with_exact` is the distance to the nominal clock edge.
+pub fn gk(n: u64, to: bool, bad: bool) -> u64 {
+    let Some((tck, lim)) = EXACT.with(|e| e.borrow().clone()) else { return n - bad as u64 };
+    let l = lim(tck);
+    let s = if l > 0 && n as i64 == (l + tck - 1) / tck { n as i64 * tck - l + bad as i64 } else { bad as i64 };
+    SKEW.with(|e| e.set(Some((s, to))));
+    n
+}
+
+/// As `g` for an explicit limit `l` ps (exact mode only; `n` = ceil(l / tck) clocks).
+pub fn gl(n: u64, l: i64, bad: bool) -> u64 {
+    let Some(tck) = exact_tck() else { return n - bad as u64 };
+    let mut v = std::collections::VecDeque::new();
+    if n >= 2 && l > 0 && n as i64 == (l + tck - 1) / tck {
+        let s = n as i64 * tck - l + bad as i64;
+        let m = n as i64 - 1;
+        for i in 0..m {
+            v.push_back(s / m + (i < s % m) as i64);
+        }
+    } else if bad {
+        v.push_back(1);
+    }
+    PEND.with(|e| *e.borrow_mut() = v);
+    n
+}
+
+/// `total` ps split over `m` clock periods (the first `total % m` get one more).
+pub fn spread(total: i64, m: u64) -> Vec<i64> {
+    let m = m as i64;
+    (0..m).map(|i| total / m + (i < total % m) as i64).collect()
+}
+
+/// Move the next CKE edge to level `to` earlier by `ps` than its nominal place a quarter period before the clock edge.
+pub fn skew_next(ps: i64, to: bool) {
+    SKEW.with(|e| e.set(Some((ps, to))));
+}
+
+/// Shorten the next clock periods by the given picoseconds (negative = lengthen) (exact mode helper for cases that place the offset themselves).
+pub fn squeeze_next(ps: &[i64]) {
+    PEND.with(|e| *e.borrow_mut() = ps.iter().copied().collect());
+}
+
 fn ca(b: [u32; 6]) -> u8 {
     (0..6).map(|i| (b[i] as u8 & 1) << i).sum()
 }
@@ -37,6 +150,13 @@ pub fn prea() -> Seq {
 }
 pub fn refpb(bank: u32) -> Seq {
     vec![(true, ca([0, 0, 0, 1, 0, 0])), (false, ca([bit(bank, 0), bit(bank, 1), bit(bank, 2), 0, 0, 0]))]
+}
+/// REFab / REFpb with the RFM bit (CA3 of the second cycle, Table 175): an RFMab / RFMpb on a device that requires RFM.
+pub fn refab_rfm() -> Seq {
+    vec![(true, ca([0, 0, 0, 1, 0, 1])), (false, 1 << 3)]
+}
+pub fn refpb_rfm(bank: u32) -> Seq {
+    vec![(true, ca([0, 0, 0, 1, 0, 0])), (false, ca([bit(bank, 0), bit(bank, 1), bit(bank, 2), 1, 0, 0]))]
 }
 pub fn refab() -> Seq {
     vec![(true, ca([0, 0, 0, 1, 0, 1])), (false, 0)]
@@ -167,11 +287,13 @@ pub struct WOpts {
     /// Release DQ/DMI/DQS after the burst (false when another burst follows directly).
     pub release: bool,
     pub n_beats: Option<usize>,
+    /// DQS_c does not follow the DQS_t edge of beat `i` (it keeps its level).
+    pub dqsc_skip: Option<usize>,
 }
 
 impl Default for WOpts {
     fn default() -> Self {
-        WOpts { pre: None, xbeat: None, shift_from: None, shift_one: None, dq_delay: None, release: true, n_beats: None }
+        WOpts { pre: None, xbeat: None, shift_from: None, shift_one: None, dq_delay: None, release: true, n_beats: None, dqsc_skip: None }
     }
 }
 
@@ -189,6 +311,7 @@ pub struct Bench {
     ctl: [Ctl; 2],
     out: [ChanOut; 2],
     pub cke_next: [bool; 2],
+    cke_put: [bool; 2],
     /// Beats the device drove: (edge time, channel, DQ, DMI).
     pub beats: Vec<(u64, usize, Bits, Bits)>,
     /// Per channel (strobe oe, DQS_t) at every edge.
@@ -199,6 +322,8 @@ pub struct Bench {
     cke_hi_t: Option<u64>,
     /// CK_t high time of the next cycles (default half the period).
     pub hi_ps: Option<u64>,
+    /// Rising edge time of every cycle sent since `power_up` (index = cycle).
+    edge_log: Vec<u64>,
 }
 
 pub fn opts() -> Options {
@@ -207,13 +332,16 @@ pub fn opts() -> Options {
 
 impl Bench {
     pub fn new(rate: u32, density: u32, channels: usize) -> Bench {
-        let tck = lpddr4::spec::tck_min_ps(rate);
+        let tck = exact_tck().unwrap_or(lpddr4::spec::tck_min_ps(rate));
         let mut cfg = Config::new(rate, density, channels, tck).unwrap();
         cfg.opts = opts();
         Bench::from_cfg(cfg)
     }
 
-    pub fn from_cfg(cfg: Config) -> Bench {
+    pub fn from_cfg(mut cfg: Config) -> Bench {
+        if let Some(t) = exact_tck() {
+            cfg.tck_ps = t;
+        }
         let tck = cfg.tck_ps as u64;
         let mut b = Bench {
             dev: Device::new(cfg.clone()),
@@ -226,6 +354,7 @@ impl Bench {
             ctl: [Ctl::default(); 2],
             out: [ChanOut::default(); 2],
             cke_next: [false; 2],
+            cke_put: [false; 2],
             beats: Vec::new(),
             clk_run: true,
             rate: cfg.rate,
@@ -233,6 +362,7 @@ impl Bench {
             edge_now: false,
             cke_hi_t: None,
             hi_ps: None,
+            edge_log: Vec::new(),
         };
         b.pins.reset_n = Bits::known(0);
         for c in 0..2 {
@@ -381,6 +511,7 @@ impl Bench {
 
     /// Send one clock cycle: CS/CA of both channels (None = DES), centred on the rising edge.
     pub fn cycle(&mut self, s: [Option<(bool, u8)>; 2]) {
+        self.begin_cycle();
         let (t, tck) = (self.t, self.tck);
         let setup = t - tck / 4;
         for (c, sc) in s.iter().enumerate() {
@@ -391,15 +522,35 @@ impl Bench {
             if c == 0 && ck && self.cke_hi_t.is_none() {
                 self.cke_hi_t = Some(setup);
             }
-            self.put(setup, c, Pin::Cke, Bits::known(ck as u32), 0);
+            let mut at = setup;
+            if ck != self.cke_put[c] {
+                if let Some((sk, to)) = SKEW.with(|e| e.get())
+                    && to == ck {
+                        at = (setup as i64 - sk) as u64;
+                        SKEW.with(|e| e.set(None));
+                    }
+                self.cke_put[c] = ck;
+            }
+            self.put(at, c, Pin::Cke, Bits::known(ck as u32), 0);
             if self.clk_run {
                 self.put(t, c, Pin::Ck, Bits::known(1), 0);
                 self.put(t + self.hi_ps.unwrap_or(tck / 2), c, Pin::Ck, Bits::known(0), 0);
             }
         }
-        self.step_to(t + tck - 1 - tck / 4);
+        // a pending skew moves a later CKE edge before this cycle's own setup point: do not evaluate past it
+        let hold = SKEW.with(|e| e.get()).map_or(0, |x| x.0.max(0) as u64);
+        self.step_to(t + tck - 1 - tck / 4 - hold);
         self.t += tck;
         self.cyc += 1;
+    }
+
+    /// Apply a pending shave and log the edge of the cycle about to be sent.
+    fn begin_cycle(&mut self) {
+        let sh = PEND.with(|e| e.borrow_mut().pop_front()).unwrap_or(0);
+        self.t = (self.t as i64 - sh) as u64;
+        let i = self.cyc as usize;
+        self.edge_log.truncate(i);
+        self.edge_log.push(self.t);
     }
 
     /// Cycle index of the next cycle to send.
@@ -454,7 +605,10 @@ impl Bench {
 
     /// Time (ps) of the rising edge of cycle `cyc`.
     pub fn edge(&self, cyc: u64) -> u64 {
-        self.t - (self.cyc - cyc) * self.tck
+        match self.edge_log.get(cyc as usize) {
+            Some(&e) if cyc < self.cyc => e,
+            _ => self.t - (self.cyc - cyc) * self.tck,
+        }
     }
 
     /// Time (ps) at which CKE first went high (end of power-up).
@@ -485,6 +639,7 @@ impl Bench {
 
     /// One cycle with explicit (possibly unknown) CS and CA of channel `ch`.
     pub fn cycle_pins(&mut self, ch: usize, cs: Bits, ca: Bits) {
+        self.begin_cycle();
         let setup = self.t - self.tck / 4;
         self.put(setup, ch, Pin::Cs, cs, 0);
         self.put(setup, ch, Pin::Ca, ca, 0);
@@ -573,6 +728,7 @@ impl Bench {
         let start = first_cke + self.tck / 4 - k.clk_cycles * self.tck;
         self.t = start;
         self.cyc = 0;
+        self.edge_log.clear();
         self.t0 = start;
         self.idle(k.clk_cycles);
         self.cke_next = [true, true];
@@ -646,7 +802,9 @@ impl Bench {
             let (d, m) = beats[i.min(beats.len() - 1)];
             let lvl = if i % 2 == 0 { 3 } else { 0 };
             self.put(te(i) as u64, ch, Pin::DqsT, Bits::known(lvl), 3);
-            self.put(te(i) as u64, ch, Pin::DqsC, Bits::known(3 - lvl), 3);
+            if o.dqsc_skip != Some(i) {
+                self.put(te(i) as u64, ch, Pin::DqsC, Bits::known(3 - lvl), 3);
+            }
             let mut tq = te(i) - tck / 4;
             if let Some((f, dd)) = o.dq_delay
                 && f == i {
@@ -685,6 +843,7 @@ impl Bench {
 
 /// A rule test: `f(false)` is the at-limit (legal) variant and must report nothing; `f(true)` is one clock (or one step) inside the limit
 /// and must report exactly the rules in `exp` (the rule itself plus rules that necessarily fire with it, documented per case).
+#[derive(Clone)]
 pub struct Case {
     pub rule: Rule,
     pub name: &'static str,

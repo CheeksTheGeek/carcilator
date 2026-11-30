@@ -116,6 +116,12 @@ impl Foreign for Lpddr4Device {
         if t3 != 0 {
             cfg.opts.t_init3_ps = t3;
         }
+        // Refresh management (§4.47): RFM_RAAIMT > 0 makes the die require RFM (MR24 OP[0] = 1) with RAAMMT = RAAIMT x [2, 4, 6, 8][RFM_MULT] and
+        // the RAA decrement per RFM RAAIMT x [1, 1.5, 2][RFM_DEC]
+        let raaimt = init.param_int("RFM_RAAIMT").unwrap_or(0);
+        if raaimt > 0 {
+            cfg.opts.rfm = Some((raaimt as u32, init.param_int("RFM_MULT").unwrap_or(0) as u8, init.param_int("RFM_DEC").unwrap_or(1) as u8));
+        }
         if let Some(u) = init.plusarg("LPDDR4_UNINIT=") {
             cfg.opts.uninit = match u {
                 "x" | "X" => Uninit::X,

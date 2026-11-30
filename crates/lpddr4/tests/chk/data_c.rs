@@ -25,7 +25,7 @@ fn one_write(skew: i64, o: &WOpts, mr3: Option<u32>) -> Vec<Rule> {
 }
 
 fn tck() -> i64 {
-    625
+    exact_tck().unwrap_or(625)
 }
 
 /// ps value of `micro`/1e6 tCK rounded up (the model's rounding of tCK based rows).
@@ -135,6 +135,10 @@ fn f_tdivw(bad: bool) -> Vec<Rule> {
     b.finish(80)
 }
 
+fn f_dqs_diff(bad: bool) -> Vec<Rule> {
+    one_write(0, &WOpts { dqsc_skip: if bad { Some(3) } else { None }, ..WOpts::default() }, None)
+}
+
 // ---------------------------------------------------------------- clock
 fn clock_hi(hi: u64) -> Vec<Rule> {
     let mut b = ready();
@@ -205,6 +209,7 @@ pub fn cases() -> Vec<Case> {
         case(tDQSL, "DQS_t low pulse", &["tDQSL"], &[tDQSL], t_dqsl),
         case(tDSS, "DQS_t falling edge before CK_t rising", &["tDSS"], &[tDSS], t_dss),
         case_b(tDSH, "DQS_t falling edge after CK_t rising (the first high pulse and the DQ eye break too)", &["tDSH"], &[tDQSH, TdIVW], &[tDQSH, tDSH, TdIVW], t_dsh),
+        case(dqs_diff, "DQS_c does not follow a DQS_t edge", &[], &[dqs_diff], f_dqs_diff),
         case(wr_strobe, "missing DQS edge", &[], &[wr_strobe], f_wr_strobe),
         case(wr_strobe, "extra DQS edge", &[], &[wr_strobe], f_wr_strobe_extra),
         case(TdIVW, "DQ transition inside the data valid window", &["TdIVW_total"], &[TdIVW], f_tdivw),

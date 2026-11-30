@@ -42,7 +42,8 @@ P('// The device model (crate lpddr4-carc): combinational (no carc_clock), evalu
 P('(* carc_foreign = "lpddr4_carc::Lpddr4Device" *)')
 P('module lpddr4_core #(')
 P('  parameter int DENSITY_GB = 8, parameter int RATE = 3200, parameter int TCK_PS = 625, parameter int CHANNELS = 2, parameter int BYTE_MODE = 0,')
-P('  parameter int VARIANT = 0, parameter int TIME_UNIT_FS = 1000, parameter int T_INIT1_PS = 0, parameter int T_INIT3_PS = 0')
+P('  parameter int VARIANT = 0, parameter int TIME_UNIT_FS = 1000, parameter int T_INIT1_PS = 0, parameter int T_INIT3_PS = 0,')
+P('  parameter int RFM_RAAIMT = 0, parameter int RFM_MULT = 0, parameter int RFM_DEC = 1')
 P(') (')
 P('  input reset_n, input [7:0] temp_c,')
 for x in chs:
@@ -60,7 +61,8 @@ for x in chs:
               f'inout [15:0] DQ_{X}', f'inout [1:0] DQS_t_{X}', f'inout [1:0] DQS_c_{X}', f'inout [1:0] DMI_{X}', f'output [47:0] ODT_STATE_{X}']
 P(f'module {name} #(')
 P(f'  parameter int RATE = {a.rate}, parameter int TCK_PS = {tck}, parameter int TIME_UNIT_FS = 1000, parameter int T_INIT1_PS = 0, parameter int T_INIT3_PS = 0,')
-P(f'  parameter int BYTE_MODE = {int(a.byte)}, parameter int VARIANT = {int(a.x)}, parameter int tDQSCK_PS = 0')
+P(f'  parameter int BYTE_MODE = {int(a.byte)}, parameter int VARIANT = {int(a.x)}, parameter int tDQSCK_PS = 0,')
+P('  parameter int RFM_RAAIMT = 0, parameter int RFM_MULT = 0, parameter int RFM_DEC = 1')
 P(') (')
 P('  ' + ',\n  '.join(ports))
 P(');')
@@ -83,7 +85,7 @@ for x in chs:
     P(f'  end endgenerate')
 P('')
 P(f'  lpddr4_core #(.DENSITY_GB({a.density}), .RATE(RATE), .TCK_PS(TCK_PS), .CHANNELS({a.channels}), .BYTE_MODE(BYTE_MODE), .VARIANT(VARIANT),')
-P('    .TIME_UNIT_FS(TIME_UNIT_FS), .T_INIT1_PS(T_INIT1_PS), .T_INIT3_PS(T_INIT3_PS)) core (')
+P('    .TIME_UNIT_FS(TIME_UNIT_FS), .T_INIT1_PS(T_INIT1_PS), .T_INIT3_PS(T_INIT3_PS), .RFM_RAAIMT(RFM_RAAIMT), .RFM_MULT(RFM_MULT), .RFM_DEC(RFM_DEC)) core (')
 P('    .reset_n(RESET_n), .temp_c(TEMP_C),')
 conn = []
 for x in chs:

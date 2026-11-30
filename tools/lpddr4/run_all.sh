@@ -16,13 +16,13 @@ NTXN=${NTXN:-400}
 NEG_CONFIG=${NEG_CONFIG:-3200:8:1}
 RUN_TIMEOUT=${RUN_TIMEOUT:-1500}
 # id:expected rules (comma separated, as printed by the device)
-NEG_RULES=${NEG_RULES:-"1:tRCD 2:tRPpb 3:tRAS 4:tRRD 5:tCCD 6:tWTR 7:tRFCab 9:tWR 11:tMRD 12:tMRW 13:tZQCAL 14:tZQLAT 15:tZQRESET 16:tMRR 17:STATE 18:CMD(sequence) 19:MR(reserved) 20:tPPD 21:tRFCpb 22:tpbR2pbR 23:tFC 24:tVRCG 25:tCKE 26:tXSR 27:tRTP 28:tRPab 29:tRTW"}
+NEG_RULES=${NEG_RULES:-"1:tRCD 2:tRPpb 3:tRAS 4:tRRD 5:tCCD 6:tWTR 7:tRFCab 9:tWR 11:tMRD 12:tMRW 13:tZQCAL 14:tZQLAT 15:tZQRESET 16:tMRR 17:STATE 18:CMD(sequence) 19:MR(reserved) 20:tPPD 21:tRFCpb 22:tpbR2pbR 23:tFC 24:tVRCG 25:tCKE 26:tXSR 27:tRTP 28:tRPab 29:tRTW 30:DQS(differential) 31:tRFMab 32:tRFMpb 33:RFM(RAAMMT)"}
 fail=0
 
 build() {
   local d=$1 rate=$2 dens=$3 ch=$4
   [ -x "$d/obj/Vtb" ] && return 0
-  timeout 3000 "$HERE/tools/lpddr4/build.sh" "$rate" "$dens" "$ch" "$d" -G NTXN=$NTXN > "$d.build.log" 2>&1
+  timeout 3000 "$HERE/tools/lpddr4/build.sh" "$rate" "$dens" "$ch" "$d" -G NTXN=$NTXN -G RFM=${RFM:-8} > "$d.build.log" 2>&1
 }
 
 if [ -z "${NEG_ONLY:-}" ]; then

@@ -6,10 +6,6 @@ use lpddr4::Rule;
 use lpddr4::Rule::*;
 use lpddr4::{Bits, Config};
 
-fn g(limit: u64, bad: bool) -> u64 {
-    limit - bad as u64
-}
-
 /// Clocks from a command stamp to a CKE edge such that the CKE edge (a quarter period before its clock edge) is `lim` ps after the stamp.
 fn to_cke(b: &Bench, lim: i64) -> u64 {
     b.nck(lim + b.tck as i64 / 4)
@@ -79,7 +75,7 @@ fn after_pre() -> (Bench, u64) {
 fn t_cmdcke(bad: bool) -> Vec<Rule> {
     let (mut b, s) = after_pre();
     let n = to_cke(&b, b.lim("tCMDCKE"));
-    b.idle_to(s + g(n, bad));
+    b.idle_to(s + gk(n, false, bad));
     b.pd(0, 20, None, 0);
     b.finish(40)
 }
@@ -88,7 +84,7 @@ fn t_cke(bad: bool) -> Vec<Rule> {
     let (mut b, _) = after_pre();
     b.idle(10);
     let n = b.lim_ck("tCKE");
-    b.pd(0, g(n, bad), None, 0);
+    b.pd(0, g0(n, bad), None, 0);
     b.finish(40)
 }
 
@@ -96,7 +92,7 @@ fn t_ckelck(bad: bool) -> Vec<Rule> {
     let (mut b, _) = after_pre();
     b.idle(10);
     let n = b.nck(b.lim("tCKELCK") - b.tck as i64 / 4) + 1;
-    b.pd(0, 40, Some(g(n, bad)), 6);
+    b.pd(0, 40, Some(gx(n, n - 1, 1, bad)), 6);
     b.finish(40)
 }
 
@@ -104,7 +100,7 @@ fn t_ckckeh(bad: bool) -> Vec<Rule> {
     let (mut b, _) = after_pre();
     b.idle(10);
     let n = to_cke(&b, b.lim("tCKCKEH"));
-    b.pd(0, 40, Some(12), g(n, bad));
+    b.pd(0, 40, Some(12), gk(n, true, bad));
     b.finish(40)
 }
 
@@ -113,7 +109,7 @@ fn t_ckelcs(bad: bool) -> Vec<Rule> {
     b.idle(10);
     b.set_cke(0, false);
     let n = b.lim_ck("tCKELCS");
-    b.idle(g(n, bad));
+    b.idle(g0(n, bad));
     b.cycle([Some((true, 0)), None]);
     b.idle(30);
     b.set_cke(0, true);
@@ -126,7 +122,7 @@ fn t_cscke(bad: bool) -> Vec<Rule> {
     // ACT-1 then an unrelated CS fall: the last CS change is the fall in the second cycle of the half command
     b.cmd(0, &act(0, 1)[..2]);
     let d = b.nck(b.lim("tCSCKE"));
-    b.idle(g(d, bad) - 1);
+    b.idle(gk(d, false, bad) - 1);
     b.pd(0, 20, None, 0);
     b.finish(40)
 }
@@ -138,7 +134,7 @@ fn t_csckeh(bad: bool) -> Vec<Rule> {
     b.idle(10);
     b.cycle([Some((true, 0)), None]);
     let d = b.nck(b.lim("tCSCKEH"));
-    b.idle(g(d, bad));
+    b.idle(gk(d, true, bad));
     b.set_cke(0, true);
     b.finish(40)
 }
@@ -149,7 +145,7 @@ fn t_ckehcs(bad: bool) -> Vec<Rule> {
     b.idle(6);
     b.pd(0, 40, None, 0);
     let n = b.lim_ck("tCKEHCS");
-    b.idle(g(n, bad));
+    b.idle(g0(n, bad));
     b.cmd(0, &srx());
     b.finish(20)
 }
@@ -160,7 +156,7 @@ fn t_xp(bad: bool) -> Vec<Rule> {
     b.pd(0, 20, None, 0);
     let m = b.now();
     let n = b.nck(b.lim("tXP") - b.tck as i64 / 4);
-    b.cmd_at(0, &pre(1), m + g(n, bad));
+    b.cmd_at(0, &pre(1), m + g0(n, bad));
     b.finish(20)
 }
 
@@ -178,7 +174,7 @@ fn t_zqcke(bad: bool) -> Vec<Rule> {
     let mut b = ready();
     let s = b.cmd(0, &mpc(MPC_ZQ_START));
     let n = to_cke(&b, b.lim("tZQCKE"));
-    b.idle_to(s + g(n, bad));
+    b.idle_to(s + gk(n, false, bad));
     b.pd(0, 20, None, 0);
     b.finish(40)
 }
@@ -210,7 +206,7 @@ fn pd_exit_then(f: fn(&mut Bench, u64), n: impl Fn(&Bench) -> u64, bad: bool) ->
     b.pd(0, 20, None, 0);
     let m = b.now();
     let n = n(&b);
-    let at = m + g(n, bad);
+    let at = m + g0(n, bad);
     f(&mut b, at);
     b.finish(200)
 }
@@ -267,7 +263,7 @@ fn t_escke(bad: bool) -> Vec<Rule> {
     let mut b = ready();
     let s = b.cmd(0, &sre());
     let n = to_cke(&b, b.lim("tESCKE"));
-    b.idle_to(s + g(n, bad));
+    b.idle_to(s + gk(n, false, bad));
     b.pd(0, 40, None, 0);
     b.idle(12);
     b.cmd(0, &srx());

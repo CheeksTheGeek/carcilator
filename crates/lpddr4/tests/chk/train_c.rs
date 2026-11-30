@@ -6,10 +6,6 @@ use lpddr4::Rule;
 use lpddr4::Rule::*;
 use lpddr4::Bits;
 
-fn g(limit: u64, bad: bool) -> u64 {
-    limit - bad as u64
-}
-
 fn band(b: &Bench) -> u32 {
     lpddr4::spec::band_of_tck(b.tck as i64).unwrap() as u32
 }
@@ -21,7 +17,7 @@ fn dqs_static(b: &mut Bench, at: u64) {
 }
 
 /// MRW MR13 OP0, DQS static `lead` ps before CKE low, CKE low. Returns the time CKE goes low.
-fn cbt_enter(b: &mut Bench, lead: u64) -> u64 {
+pub fn cbt_enter(b: &mut Bench, lead: u64) -> u64 {
     let s = b.cmd(0, &mrw(13, 0x01));
     b.idle_to(s + 40);
     let t_cke = b.t - b.tck / 4;
@@ -32,14 +28,14 @@ fn cbt_enter(b: &mut Bench, lead: u64) -> u64 {
 }
 
 /// DQ[6:0] = `code` from `setup` ps before the DQS_t rising edge at `t`; released `hold` ps after it.
-fn vref_pulse(b: &mut Bench, t: u64, code: u32, setup: u64, hold: u64) {
+pub fn vref_pulse(b: &mut Bench, t: u64, code: u32, setup: u64, hold: u64) {
     b.put(t - setup, 0, Pin::Dq, Bits::known(code), 0x7F);
     b.put(t, 0, Pin::DqsT, Bits::known(1), 1);
     b.put(t + 300, 0, Pin::DqsT, Bits::known(0), 1);
     b.put(t + hold, 0, Pin::Dq, Bits::x(16), 0);
 }
 
-fn cs_pulse(b: &mut Bench) -> u64 {
+pub fn cs_pulse(b: &mut Bench) -> u64 {
     let p = b.cyc;
     b.cycle([Some((true, 0b101010)), None]);
     p
@@ -110,7 +106,7 @@ fn cbt_exit_mrw(bad: bool) -> Vec<Rule> {
     b.set_cke(0, true);
     let m = b.now();
     let n = b.nck(b.lim_max("tVREFCA_LONG") - b.tck as i64 / 4);
-    b.idle_to(m + g(n, bad) - 3);
+    b.idle_to(m + g0(n, bad) - 3);
     b.cmd(0, &mrw(13, 0x00));
     b.finish(10)
 }
@@ -138,7 +134,7 @@ fn t_ckprecs(bad: bool) -> Vec<Rule> {
     b.clk_run = true;
     let lim = b.lim("tCKPRECS_add") + b.lim("tXP");
     let n = b.nck(lim);
-    b.idle(g(n, bad));
+    b.idle(g0(n, bad));
     cs_pulse(&mut b);
     b.finish(10)
 }
@@ -149,7 +145,7 @@ fn t_ckpstcs(bad: bool) -> Vec<Rule> {
     b.idle(450);
     let p = cs_pulse(&mut b);
     let n = to_cke_ck(&b, b.lim("tCKPSTCS"));
-    b.idle_to(p + g(n, bad));
+    b.idle_to(p + gk(n, true, bad));
     b.set_cke(0, true);
     b.finish(10)
 }
@@ -186,7 +182,7 @@ fn t_xcbt_long(bad: bool) -> Vec<Rule> {
 }
 
 // ---------------------------------------------------------------- write leveling
-fn wl_enter(b: &mut Bench) -> u64 {
+pub fn wl_enter(b: &mut Bench) -> u64 {
     let s = b.cmd(0, &mrw(2, 0x80 | (band(b) << 3) | band(b)));
     let t = b.edge(s) + 2000;
     b.put(t, 0, Pin::DqsT, Bits::known(0), 3);
@@ -194,7 +190,7 @@ fn wl_enter(b: &mut Bench) -> u64 {
     s
 }
 
-fn wl_pulse(b: &mut Bench, t: u64) {
+pub fn wl_pulse(b: &mut Bench, t: u64) {
     b.put(t, 0, Pin::DqsT, Bits::known(3), 3);
     b.put(t, 0, Pin::DqsC, Bits::known(0), 3);
     b.put(t + 200, 0, Pin::DqsT, Bits::known(0), 3);

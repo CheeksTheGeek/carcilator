@@ -82,8 +82,9 @@ pub(crate) struct Bank {
     /// An auto-precharge is in progress: the earliest time of the next ACT (and the rule's data).
     pub ap_ready: i64,
     pub ap_busy: bool,
-    /// Time of the last per bank refresh of this bank.
+    /// Time of the last per bank refresh (REFpb or RFMpb) of this bank, and whether it was an RFMpb (cycle time tRFMpb instead of tRFCpb).
     pub ref_t: i64,
+    pub ref_rfm: bool,
     /// Earliest PRECHARGE after the last READ / WRITE (tRTP / WL + 1 + BL/2 + tWR) and earliest next MWR (tCCDMW).
     pub pre_ok_rd: i64,
     pub pre_ok_wr: i64,
@@ -98,7 +99,7 @@ pub(crate) struct Bank {
 
 impl Default for Bank {
     fn default() -> Self {
-        Bank { row: None, t_act: NEVER, t_pre: NEVER, pre_all: false, ap_ready: NEVER, ap_busy: false, ref_t: NEVER, pre_ok_rd: NEVER, pre_ok_wr: NEVER, mwr_ready: NEVER, rd: None, wr: None, raa: 0, max_rep_t: NEVER }
+        Bank { row: None, t_act: NEVER, t_pre: NEVER, pre_all: false, ap_ready: NEVER, ap_busy: false, ref_t: NEVER, ref_rfm: false, pre_ok_rd: NEVER, pre_ok_wr: NEVER, mwr_ready: NEVER, rd: None, wr: None, raa: 0, max_rep_t: NEVER }
     }
 }
 
@@ -225,6 +226,9 @@ pub(crate) struct Chan {
     pub ref_log: VecDeque<(i64, u32)>,
     pub refpb_mask: u8,
     pub last_refab: i64,
+    /// The last all-bank / per bank refresh-type command was an RFMab / RFMpb.
+    pub last_refab_rfm: bool,
+    pub last_refpb_rfm: bool,
     pub last_refpb: i64,
     pub last_refpb_bank: i32,
     pub pd_ref_reported: bool,
@@ -272,6 +276,8 @@ pub(crate) struct Chan {
     pub wl_dqs_t: i64,
     /// DQS_t level seen last and when each strobe pin last changed.
     pub dqs_chg_t: i64,
+    /// A DQS_t edge of a write burst per lane waiting for the instant to end: (edge time, expected DQS_c level, DQS_c level last seen at that time).
+    pub dqs_c_pend: [Option<(i64, bool, Option<bool>)>; 2],
     pub cs_chg_t: i64,
     pub pd_exit_t: i64,
     pub fsp_mrw_t: i64,
@@ -328,6 +334,8 @@ impl Chan {
             ref_log: VecDeque::new(),
             refpb_mask: 0,
             last_refab: NEVER,
+            last_refab_rfm: false,
+            last_refpb_rfm: false,
             last_refpb: NEVER,
             last_refpb_bank: -1,
             pd_ref_reported: false,
@@ -371,6 +379,7 @@ impl Chan {
             cbt_hold_until: NEVER,
             wl_dqs_t: NEVER,
             dqs_chg_t: NEVER,
+            dqs_c_pend: [None; 2],
             cs_chg_t: NEVER,
             pd_exit_t: NEVER,
             fsp_mrw_t: NEVER,
@@ -816,7 +825,7 @@ impl Device {
 
     /// The effective tREFI (ps): 3.904 us x the refresh rate multiplier of MR4 (Table 25, 116).
     pub(crate) fn trefi_eff(&self, c: usize) -> i64 {
-        let base = self.tm.max_ps("tREFI", self.ch[c].tck);
+        let base = self.lim(c, "tREFI", self.tm.max_ps("tREFI", self.ch[c].tck));
         let m = mr::rate_mult_x4(self.ch[c].temp_code).unwrap_or(4) as i64;
         base * m / 4
     }

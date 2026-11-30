@@ -369,12 +369,13 @@ impl Device {
             self.need(c, Rule::tFAW, "tFAW", oldest, lim, t, Some(K::Act), Some(b as u32), "fifth ACT/REFpb inside tFAW");
         }
         let (rab, rpb) = (self.ch[c].last_refab, bk.ref_t);
-        let (trfcab, trfcpb) = (self.min_ps(c, "tRFCab"), self.min_ps(c, "tRFCpb"));
-        self.need(c, Rule::tRFCab, "tRFCab", rab, trfcab, t, Some(K::Act), Some(b as u32), "ACT after REFab");
-        self.need(c, Rule::tRFCpb, "tRFCpb", rpb, trfcpb, t, Some(K::Act), Some(b as u32), "ACT after REFpb of the same bank");
+        let (rule_ab, name_ab, trfcab) = self.cycle_ab(c);
+        let (rule_pb, name_pb, trfcpb) = self.cycle_pb(c, bk.ref_rfm);
+        self.need(c, rule_ab, name_ab, rab, trfcab, t, Some(K::Act), Some(b as u32), "ACT after REFab / RFMab");
+        self.need(c, rule_pb, name_pb, rpb, trfcpb, t, Some(K::Act), Some(b as u32), "ACT after REFpb / RFMpb of the same bank");
         if let Some((raaimt, mult, _)) = self.cfg.opts.rfm {
-            let mmt = raaimt * [2, 4, 6, 8][mult as usize & 3];
-            if bk.raa >= mmt {
+            let mmt = self.lim(c, "RAAMMT", (raaimt * [2, 4, 6, 8][mult as usize & 3]) as i64);
+            if bk.raa as i64 >= mmt {
                 self.v(c, Rule::rfm_raa, t, Some("ACT"), Some(b as u32), format!("RAA counter {} reached RAAMMT {mmt}", bk.raa));
             }
         }
@@ -409,7 +410,7 @@ impl Device {
                     && t < self.lim(c, "tRTP", bk.pre_ok_rd) {
                         self.v(c, Rule::tRTP, t, Some("PRE"), Some(i as u32), format!("PRE {} ps before tRTP after the READ", bk.pre_ok_rd - t));
                     }
-                if bk.wr.is_some() && t < bk.pre_ok_wr {
+                if bk.wr.is_some() && t < self.lim(c, "tWR", bk.pre_ok_wr) {
                     self.v(c, Rule::tWR, t, Some("PRE"), Some(i as u32), format!("PRE {} ps before WL + 1 + BL/2 + tWR after the WRITE", bk.pre_ok_wr - t));
                 }
             }
@@ -424,16 +425,49 @@ impl Device {
     }
 
     // ---------------------------------------------------------------- REF
+    /// The cycle time of the last all-bank refresh-type command: tRFCab after a REFab, tRFMab after an RFMab (Table 176; where the table says TBD the
+    /// REF cycle time applies, §4.47.1 "same minimum separation requirements as those for the REF command").
+    fn cycle_ab(&self, c: usize) -> (Rule, &'static str, i64) {
+        if self.ch[c].last_refab_rfm && self.tm.row("tRFMab", false).is_some() {
+            (Rule::tRFMab, "tRFMab", self.min_ps(c, "tRFMab"))
+        } else {
+            (Rule::tRFCab, "tRFCab", self.min_ps(c, "tRFCab"))
+        }
+    }
+
+    /// The same for a per bank refresh-type command (`rfm`: it was an RFMpb).
+    fn cycle_pb(&self, c: usize, rfm: bool) -> (Rule, &'static str, i64) {
+        if rfm && self.tm.row("tRFMpb", false).is_some() {
+            (Rule::tRFMpb, "tRFMpb", self.min_ps(c, "tRFMpb"))
+        } else {
+            (Rule::tRFCpb, "tRFCpb", self.min_ps(c, "tRFCpb"))
+        }
+    }
+
+    /// RAA decrement of a refresh-type command: RAAIMT for a REF, RAAIMT x RAADEC (x1, x1.5, x2: MR36 OP[1:0], Table 83) for an RFM.
+    fn raa_dec(&self, c: usize, rfm: bool) -> u32 {
+        let n = match self.cfg.opts.rfm {
+            Some((raaimt, _, dec)) if rfm => raaimt * (2 + (dec as u32 & 3)) / 2,
+            Some((raaimt, ..)) => raaimt,
+            None => return 0,
+        };
+        self.lim(c, "RAA_dec", n as i64).max(0) as u32
+    }
+
     fn do_ref(&mut self, c: usize, t: i64, b: usize, all: bool, rfm: bool) {
         let kn = Some(K::Ref);
-        let (trfcab, trfcpb, tpb) = (self.min_ps(c, "tRFCab"), self.min_ps(c, "tRFCpb"), self.min_ps(c, "tpbR2pbR"));
+        // CA3 = H is an RFMab / RFMpb only when the device requires RFM (MR24 OP[0] = 1); otherwise it is ignored (§4.47.1 p.270)
+        let is_rfm = rfm && self.cfg.opts.rfm.is_some();
+        let tpb = self.min_ps(c, "tpbR2pbR");
         let (rab, rpb) = (self.ch[c].last_refab, self.ch[c].last_refpb);
-        self.need(c, Rule::tRFCab, "tRFCab", rab, trfcab, t, kn, None, "REF after REFab");
+        let (rule_ab, name_ab, trfcab) = self.cycle_ab(c);
+        self.need(c, rule_ab, name_ab, rab, trfcab, t, kn, None, "REF after REFab / RFMab");
         if all {
             if !self.all_idle(c, t) {
                 self.v(c, Rule::state, t, Some("REF"), None, "REFab with a bank not idle".into());
             }
-            self.need(c, Rule::tRFCpb, "tRFCpb", rpb, trfcpb, t, kn, None, "REFab after REFpb");
+            let (rule_pb, name_pb, trfcpb) = self.cycle_pb(c, self.ch[c].last_refpb_rfm);
+            self.need(c, rule_pb, name_pb, rpb, trfcpb, t, kn, None, "REFab after REFpb / RFMpb");
             for i in 0..8 {
                 let bk = self.ch[c].banks[i];
                 let trp = self.min_ps(c, "tRPab");
@@ -441,19 +475,23 @@ impl Device {
             }
             let ch = &mut self.ch[c];
             ch.last_refab = t;
-            ch.refpb_mask = 0;
-            self.account_ref(c, t, 8);
-            if let Some((raaimt, ..)) = self.cfg.opts.rfm {
-                for bk in self.ch[c].banks.iter_mut() {
-                    bk.raa = bk.raa.saturating_sub(raaimt);
-                }
+            ch.last_refab_rfm = is_rfm;
+            if !is_rfm {
+                // an RFM does not replace a periodic REF (§4.47.1 p.271): it is not counted as refresh
+                ch.refpb_mask = 0;
+                self.account_ref(c, t, 8);
+            }
+            let dec = self.raa_dec(c, is_rfm);
+            for bk in self.ch[c].banks.iter_mut() {
+                bk.raa = bk.raa.saturating_sub(dec);
             }
         } else {
             let bk = self.ch[c].banks[b];
             if bk.row.is_some() || (bk.ap_busy && t < bk.ap_ready) {
                 self.v(c, Rule::state, t, Some("REF"), Some(b as u32), "REFpb to a bank that is not idle".into());
             }
-            self.need(c, Rule::tRFCpb, "tRFCpb", bk.ref_t, trfcpb, t, kn, Some(b as u32), "REFpb after REFpb of the same bank");
+            let (rule_pb, name_pb, trfcpb) = self.cycle_pb(c, bk.ref_rfm);
+            self.need(c, rule_pb, name_pb, bk.ref_t, trfcpb, t, kn, Some(b as u32), "REFpb after REFpb / RFMpb of the same bank");
             if self.ch[c].last_refpb_bank != b as i32 {
                 self.need(c, Rule::tpbR2pbR, "tpbR2pbR", rpb, tpb, t, kn, Some(b as u32), "REFpb after REFpb of another bank");
             }
@@ -467,29 +505,35 @@ impl Device {
                 let lim = self.min_ps(c, "tFAW");
                 self.need(c, Rule::tFAW, "tFAW", oldest, lim, t, kn, Some(b as u32), "fifth ACT/REFpb inside tFAW");
             }
-            if self.ch[c].refpb_mask & (1 << b) != 0 {
+            if !is_rfm && self.ch[c].refpb_mask & (1 << b) != 0 {
                 self.v(c, Rule::refpb_order, t, Some("REF"), Some(b as u32), "REFpb to a bank already refreshed in this round of eight".into());
             }
             let ch = &mut self.ch[c];
-            ch.refpb_mask |= 1 << b;
-            if ch.refpb_mask == 0xFF {
-                ch.refpb_mask = 0;
+            if !is_rfm {
+                ch.refpb_mask |= 1 << b;
+                if ch.refpb_mask == 0xFF {
+                    ch.refpb_mask = 0;
+                }
             }
             ch.banks[b].ref_t = t;
+            ch.banks[b].ref_rfm = is_rfm;
             ch.last_refpb = t;
+            ch.last_refpb_rfm = is_rfm;
             ch.last_refpb_bank = b as i32;
             ch.act_log.push_back(t);
             while ch.act_log.len() > 4 {
                 ch.act_log.pop_front();
             }
-            self.account_ref(c, t, 1);
-            if let Some((raaimt, ..)) = self.cfg.opts.rfm {
-                let bk = &mut self.ch[c].banks[b];
-                bk.raa = bk.raa.saturating_sub(raaimt);
+            if !is_rfm {
+                self.account_ref(c, t, 1);
             }
+            let dec = self.raa_dec(c, is_rfm);
+            let bk = &mut self.ch[c].banks[b];
+            bk.raa = bk.raa.saturating_sub(dec);
         }
-        let _ = rfm;
-        self.ch[c].sr_ref_needed = false;
+        if !is_rfm {
+            self.ch[c].sr_ref_needed = false;
+        }
     }
 
     // ---------------------------------------------------------------- SR

@@ -17,6 +17,7 @@ module tb;
   parameter int SKEW = 0;
   parameter int TDQSCK_PS = 0;
   parameter int MAXPS = 400000000;
+  parameter int RFM = 8;            // RAAIMT of the die (0 = the die does not require refresh management)
 
   logic ck = 0;
   initial begin
@@ -35,23 +36,23 @@ module tb;
   int fail_a, chk_a, rd_a, wr_a, ref_a, fail_b, chk_b, rd_b, wr_b, ref_b;
 
   lpddr4_ref_ctrl #(.NTXN(NTXN), .SEED(SEED), .PRIMARY(1), .SKEW(SKEW), .PD_EVERY(PD_EVERY), .SR_EVERY(SR_EVERY), .FSP_AT(FSP_AT),
-                    .T1_PS(T1_PS), .T3_PS(T3_PS), .TRAIN(TRAIN)) ctl_a (
+                    .T1_PS(T1_PS), .T3_PS(T3_PS), .TRAIN(TRAIN), .RFM(RFM)) ctl_a (
     .ck(ck), .reset_n(reset_n_a), .cke(cke_a), .cs(cs_a), .ca(ca_a), .odt_ca(odt_a), .dq(dq_a), .dqs_t(dqs_t_a), .dqs_c(dqs_c_a), .dmi(dmi_a),
     .temp_c(temp_a), .done(done_a), .n_fail(fail_a), .n_checks(chk_a), .n_reads(rd_a), .n_writes(wr_a), .n_refs(ref_a));
 
 `ifdef LP4_CH2
   lpddr4_ref_ctrl #(.NTXN(NTXN), .SEED(SEED + 7), .PRIMARY(0), .SKEW(SKEW), .PD_EVERY(PD_EVERY + 13), .SR_EVERY(SR_EVERY + 29), .FSP_AT(FSP_AT + 31),
-                    .T1_PS(T1_PS), .T3_PS(T3_PS), .TRAIN(0)) ctl_b (
+                    .T1_PS(T1_PS), .T3_PS(T3_PS), .TRAIN(0), .RFM(RFM)) ctl_b (
     .ck(ck), .reset_n(reset_n_b), .cke(cke_b), .cs(cs_b), .ca(ca_b), .odt_ca(odt_b), .dq(dq_b), .dqs_t(dqs_t_b), .dqs_c(dqs_c_b), .dmi(dmi_b),
     .temp_c(temp_b), .done(done_b), .n_fail(fail_b), .n_checks(chk_b), .n_reads(rd_b), .n_writes(wr_b), .n_refs(ref_b));
-  lpddr4_die #(.RATE(P_RATE), .TCK_PS(P_TCK_PS), .T_INIT1_PS(T1_PS), .T_INIT3_PS(T3_PS), .tDQSCK_PS(TDQSCK_PS)) dut (
+  lpddr4_die #(.RATE(P_RATE), .TCK_PS(P_TCK_PS), .T_INIT1_PS(T1_PS), .T_INIT3_PS(T3_PS), .tDQSCK_PS(TDQSCK_PS), .RFM_RAAIMT(RFM)) dut (
     .RESET_n(reset_n_a), .TEMP_C(temp_a),
     .CK_t_A(ck), .CK_c_A(ck_c), .CKE_A(cke_a), .CS_A(cs_a), .CA_A(ca_a), .ODT_CA_A(odt_a), .DQ_A(dq_a), .DQS_t_A(dqs_t_a), .DQS_c_A(dqs_c_a), .DMI_A(dmi_a), .ODT_STATE_A(),
     .CK_t_B(ck), .CK_c_B(ck_c), .CKE_B(cke_b), .CS_B(cs_b), .CA_B(ca_b), .ODT_CA_B(odt_b), .DQ_B(dq_b), .DQS_t_B(dqs_t_b), .DQS_c_B(dqs_c_b), .DMI_B(dmi_b), .ODT_STATE_B());
 `else
   assign done_b = 1'b1;
   initial begin fail_b = 0; chk_b = 0; rd_b = 0; wr_b = 0; ref_b = 0; end
-  lpddr4_die #(.RATE(P_RATE), .TCK_PS(P_TCK_PS), .T_INIT1_PS(T1_PS), .T_INIT3_PS(T3_PS), .tDQSCK_PS(TDQSCK_PS)) dut (
+  lpddr4_die #(.RATE(P_RATE), .TCK_PS(P_TCK_PS), .T_INIT1_PS(T1_PS), .T_INIT3_PS(T3_PS), .tDQSCK_PS(TDQSCK_PS), .RFM_RAAIMT(RFM)) dut (
     .RESET_n(reset_n_a), .TEMP_C(temp_a),
     .CK_t_A(ck), .CK_c_A(ck_c), .CKE_A(cke_a), .CS_A(cs_a), .CA_A(ca_a), .ODT_CA_A(odt_a), .DQ_A(dq_a), .DQS_t_A(dqs_t_a), .DQS_c_A(dqs_c_a), .DMI_A(dmi_a), .ODT_STATE_A());
 `endif

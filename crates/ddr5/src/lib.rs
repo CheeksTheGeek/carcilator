@@ -15,6 +15,7 @@ pub mod mr;
 #[cfg(feature = "mutation")]
 pub mod mutation;
 pub mod pins;
+pub mod ppr;
 pub mod rules;
 pub mod spec;
 pub mod timing;

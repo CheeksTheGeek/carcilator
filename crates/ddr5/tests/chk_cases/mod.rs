@@ -18,6 +18,7 @@ pub mod feat;
 pub mod mode;
 pub mod protocol;
 pub mod power;
+pub mod ppr;
 pub mod mpsm;
 pub mod refresh;
 pub mod rfm;

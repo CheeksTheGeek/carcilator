@@ -6,6 +6,7 @@ use crate::config::{CheckMode, Config, Geometry, Width};
 use crate::crc;
 use crate::memory::{EccEvent, Memory};
 use crate::mr::{ModeRegisters, MR13_TABLE, RTP_CODES, WR_CODES};
+use crate::ppr::{self, Kind as PprKind, Phase as PprPhase, Ppr};
 use crate::pins::{Bits, PinsIn, PinsOut};
 use crate::rules::{Rule, Violation};
 use crate::timing::Timings;
@@ -32,11 +33,13 @@ pub struct Options {
     pub ecs_total_cw: u64,
     /// `defined here`: the average periodic interval of the automatic ECS operations in ps (0 = tECSint of Table 359 = 24 h / passes).
     pub ecs_interval_ps: i64,
+    /// `defined here`: divides the hPPR programming time tPGMa / tPGMb (1 s / 2 s, Table 342) by this factor, like `init_div` (1 = spec).
+    pub ppr_div: i64,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { init_div: 1, crc_alert_delay_ps: 8000, crc_alert_pw_nck: 16, mr58: 0x69, mr59: 0x00, ecs_total_cw: 0, ecs_interval_ps: 0 }
+        Options { init_div: 1, crc_alert_delay_ps: 8000, crc_alert_pw_nck: 16, mr58: 0x69, mr59: 0x00, ecs_total_cw: 0, ecs_interval_ps: 0, ppr_div: 1 }
     }
 }
 
@@ -134,6 +137,8 @@ struct WrExpect {
     wrp: bool,
     bad: bool,
     t_cmd: i64,
+    /// The write of a PPR sequence: its data selects the device and is not stored.
+    ppr: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -214,14 +219,15 @@ pub struct Device {
     /// Rolling accumulated ACT count per bank (4.41; the checker's shadow of the controller's RAA counter).
     raa: Vec<u32>,
     ecs: Ecs,
+    ppr: Ppr,
+    /// The rule the first command after the last MRW owes: tMRD, or tMPSMX / tPGMPST_sPPR after the MPSM / sPPR exit MRW.
+    mrw_rule: Rule,
     faults: Vec<Fault>,
     ecc_corrected: u64,
     ecc_due: u64,
     last_ref_any: i64,
     /// Maximum power saving mode (4.12): MR2 OP[3] / (OP[5] with PDA Enumerate ID 15), Table 276.
     mpsm: bool,
-    /// The last MRW was the MPSM exit (the first valid command owes tMPSMX = tMRD, Table 277).
-    mpsm_exit_mrw: bool,
     ref_times: VecDeque<i64>,
     ref_started: bool,
     ref_warned: bool,
@@ -349,12 +355,13 @@ impl Device {
             refsb_rfm: vec![false; geo.banks_per_group as usize],
             raa: vec![0; nb],
             ecs: Ecs { last_auto: NONE, ..Ecs::default() },
+            ppr: Ppr::new(nb, nbg),
+            mrw_rule: Rule::tMRD,
             faults: vec![],
             ecc_corrected: 0,
             ecc_due: 0,
             last_ref_any: NONE,
             mpsm: false,
-            mpsm_exit_mrw: false,
             ref_times: VecDeque::new(),
             ref_started: false,
             ref_warned: false,
@@ -466,6 +473,20 @@ impl Device {
         true
     }
 
+    /// Like [`Device::need`] for a limit in ps that is compared exactly (no rounding to the clock): hPPR programming time, tPGMPST.
+    fn need_ps(&mut self, rule: Rule, since: i64, ps: i64, what: &str) -> bool {
+        #[cfg(feature = "mutation")]
+        let ps = ps + crate::mutation::rule_delta(rule.name());
+        if since == NONE || ps <= 0 {
+            return true;
+        }
+        if self.now - since < ps {
+            self.v(rule, format!("{what}: {} ps since the previous event, need {ps} ps", self.now - since));
+            return false;
+        }
+        true
+    }
+
     fn lit(&self, key: &str, v: i64) -> i64 {
         #[cfg(feature = "mutation")]
         {
@@ -567,8 +588,10 @@ impl Device {
         let (cfg, opt, powered, viol, nviol, cs_low) = (self.cfg, self.opt, self.powered, std::mem::take(&mut self.viol), self.nviol, self.cs_low_since);
         let mem = std::mem::take(&mut self.mem);
         let faults = std::mem::take(&mut self.faults);
+        let hard = std::mem::take(&mut self.ppr.hard);
         *self = Device::with_options(cfg, opt);
         self.faults = faults;
+        self.ppr.hard = hard; // hPPR is permanent (a fuse): it survives RESET_n, sPPR does not (4.29.2)
         self.powered = powered;
         self.cs_low_since = cs_low; // a pin history, not device state: tINIT2 counts across a reset
         self.viol = viol;
@@ -873,13 +896,14 @@ impl Device {
         }
         let (mrw, mrr, mpc, vref) = (self.last_mrw, self.last_mrr, self.last_mpc, self.last_vref);
         let nmrd = self.nck("tMRD");
+        if self.ppr.exit_kind == Some(PprKind::Hard) {
+            let (te, lim) = (self.ppr.t_exit, self.lit("tPGMPST_ps", self.tm.min("tPGMPST").ps));
+            self.need_ps(Rule::tPGMPST, te, lim, "command after the hPPR exit");
+        }
         if !matches!(first, First::Mrw { .. }) {
-            if self.mpsm_exit_mrw {
-                // 4.12.4 Table 277: MPSM exit to the first valid command delay tMPSMX = tMRD
-                self.need(Rule::tMPSMX, mrw, nmrd, "command after the MPSM exit MRW");
-            } else {
-                self.need(Rule::tMRD, mrw, nmrd, "command after MRW");
-            }
+            // 4.12.4 Table 277: MPSM exit to the first valid command delay tMPSMX = tMRD; 4.29.2.1 Table 344: tPGMPST_sPPR = tMRD
+            let r = self.mrw_rule;
+            self.need(r, mrw, nmrd, "command after MRW");
         }
         let nmrr = self.nck("tMRR");
         self.need(Rule::tMRR, mrr, nmrr, "command after MRR");
@@ -932,6 +956,12 @@ impl Device {
             First::RfmSb { ba } if !self.rfm_required() => First::RefSb { ba, rir: false, rm: false },
             f => f,
         };
+        if self.ppr_gate(first) {
+            return;
+        }
+        if matches!(first, First::PreAb | First::PreSb { .. } | First::PrePb { .. }) {
+            self.ppr_pre(t, first);
+        }
         self.common(first);
         match first {
             First::Nop | First::Rfu1 | First::Rfu2 => {}
@@ -1088,6 +1118,9 @@ impl Device {
             bad |= !self.need(Rule::tREFSBRD, lany, n, "ACT after REFsb");
         }
         self.check_refresh_overdue();
+        if self.ppr.phase == PprPhase::Armed {
+            self.ppr.phase = PprPhase::Target { bank: i, row };
+        }
         let b = &mut self.banks[i];
         b.open = true;
         b.row = row;
@@ -1211,7 +1244,7 @@ impl Device {
         self.banks[i].t_rd = t;
         self.banks[i].bad |= bad;
         let col = s.rd_col();
-        let row = self.banks[i].row;
+        let row = self.ppr.phys_row(i, self.geo.banks_per_group, self.banks[i].row);
         let beats = self.burst_beats(col, n_ui, bc8, true);
         let mut ui: Vec<Bits> = Vec::new();
         let w = self.cfg.width.bits();
@@ -1331,18 +1364,33 @@ impl Device {
         }
         self.banks[i].bad |= bad;
         let col = s.wr_col();
+        let mut ppr_wr = false;
+        if let PprPhase::Target { bank: tb, row: tr } = self.ppr.phase {
+            let kind = self.ppr.kind;
+            let wrong_cmd = n_ui != 16 || bc8 || wrp || s.partial() || (kind == Some(PprKind::Hard)) != s.ap();
+            if tb != i {
+                self.ppr_fail(Rule::ppr_cmd, "WR to another bank than the PPR fail row".to_string());
+            } else if wrong_cmd {
+                self.ppr_fail(Rule::ppr_cmd, "the PPR write is a BL16 WRA (hPPR) or WR (sPPR) (4.29.1.1 step 6, 4.29.2.1 step 7)".to_string());
+            } else {
+                ppr_wr = true;
+                self.ppr.phase = PprPhase::Wrote { bank: tb, row: tr, t_wr: t, exec: false };
+            }
+        }
+        let bpg = self.geo.banks_per_group;
         let e = WrExpect {
             exp: t + wl * self.tck,
             bank: i as u32,
-            row: self.banks[i].row,
+            row: self.ppr.phys_row(i, bpg, self.banks[i].row),
             col,
             bl: n_ui,
             bc8,
             wrp,
             bad: self.banks[i].bad,
             t_cmd: t,
+            ppr: ppr_wr,
         };
-        if s.ap() {
+        if s.ap() && !ppr_wr {
             let (nw, nras) = (self.nck("tWR"), self.nck("tRAS"));
             let at = (data_end + nw * self.tck).max(self.banks[i].t_act + nras * self.tck);
             self.banks[i].ap_at = at;
@@ -1362,8 +1410,9 @@ impl Device {
         let m = self.last_mrw;
         self.need(Rule::tMRW, m, nw, "MRW to MRW");
         let nmrd = self.nck("tMRD");
-        if self.mpsm_exit_mrw {
-            self.need(Rule::tMPSMX, m, nmrd, "MRW after the MPSM exit MRW");
+        if self.mrw_rule != Rule::tMRD {
+            let r = self.mrw_rule;
+            self.need(r, m, nmrd, "MRW after the exit MRW");
         }
         let (mp, mv) = (self.last_mpc, self.last_vref);
         self.need(Rule::tMRD, mp, nmrd, "MRW after MPC");
@@ -1374,11 +1423,24 @@ impl Device {
             self.need(Rule::tMRR, me, n, "MRW after MRR data (CL + BL/2 + 1)");
         }
         self.last_mrw = t;
-        self.mpsm_exit_mrw = false;
+        self.mrw_rule = Rule::tMRD;
         if s.cw() {
+            if matches!(self.ppr.phase, PprPhase::Keys(_)) {
+                self.ppr_fail(Rule::ppr_guard, "MRW with CW = H inside the guard key sequence".to_string());
+            }
             return; // CW = H: the DRAM ignores the MRW (Table 241 note 13)
         }
         let op = s.mrw_op();
+        if matches!(self.ppr.phase, PprPhase::Keys(_)) && ma != 23 && ma != 24 {
+            self.ppr_fail(Rule::ppr_guard, format!("MRW to MR{ma} inside the guard key sequence"));
+        }
+        if ma == 24 {
+            self.ppr_key(t, op, m);
+            return; // MR24 is write-only: nothing is stored
+        }
+        if ma == 23 && !self.ppr_mr23(t, op) {
+            return;
+        }
         let was = self.mpsm;
         self.write_mr(ma, op);
         if ma == 2 || ma == 1 {
@@ -1400,7 +1462,7 @@ impl Device {
             self.ref_times.clear();
         }
         if was && !now {
-            self.mpsm_exit_mrw = true;
+            self.mrw_rule = Rule::tMPSMX;
             // the refresh obligation restarts at the exit (no REF is owed for the time spent in MPSM, 4.12.1)
             self.ref_started = false;
             self.last_ref_any = NONE;
@@ -1414,7 +1476,7 @@ impl Device {
     }
 
     fn write_mr(&mut self, ma: u8, op: u8) {
-        let ro = matches!(ma, 1 | 11 | 12 | 16..=20 | 31 | 58 | 59);
+        let ro = matches!(ma, 1 | 11 | 12 | 16..=20 | 31 | 54..=57 | 58 | 59);
         if ro {
             self.v(Rule::mr_reserved, format!("MRW to read-only register MR{ma}"));
             return;
@@ -1589,6 +1651,8 @@ impl Device {
             1 => ((self.pda_select & 0xf) << 4) | (self.pda_enum_id & 0xf),
             11 => self.vref_ca,
             12 => self.vref_cs,
+            54..=57 => self.ppr.resource_register((ma - 54) as u32, self.geo.bank_groups, self.geo.banks_per_group),
+            24 => 0, // write-only
             _ => self.mr.r[ma as usize],
         }
     }
@@ -1647,11 +1711,15 @@ impl Device {
         self.need(Rule::tRAS, b.t_act, nras, "ACT to PRE");
         let maxras = self.tm.trefi_ps(false, false) * self.tm.tras_max_refi; // 5 x tREFI1 also in FGR mode (Tables 467-475)
         let maxras = self.lit("tRAS_max_ps", maxras);
-        if b.t_act != NONE && self.now - b.t_act > maxras {
+        // the PPR write programs the repair, not the array: no tRAS(max) (the row is open for tPGM) and no write recovery of data
+        let ppr_row = matches!(self.ppr.phase, PprPhase::Wrote { bank, .. } | PprPhase::Closed { bank, .. } if bank == i);
+        if b.t_act != NONE && self.now - b.t_act > maxras && !ppr_row {
             self.v(Rule::tRAS_max, format!("row open {} ps (max 5 x tREFI1 = {maxras} ps)", self.now - b.t_act));
         }
         self.need(Rule::tRTP, b.t_rd, nrtp, "RD to PRE");
-        self.need(Rule::tWR, b.t_wr_end, nwr, "write data end to PRE");
+        if !ppr_row {
+            self.need(Rule::tWR, b.t_wr_end, nwr, "write data end to PRE");
+        }
         let bk = &mut self.banks[i];
         bk.open = false;
         bk.t_pre = t;
@@ -1780,6 +1848,163 @@ impl Device {
             self.auto_ecs(t);
         }
         self.ref_common(t);
+    }
+
+    // ------------------------------------------------------------------ post package repair (4.29)
+    fn ppr_fail(&mut self, rule: Rule, msg: String) {
+        self.v(rule, msg);
+        self.ppr.phase = PprPhase::Failed;
+    }
+
+    /// MRW to MR23: enter or leave hPPR / sPPR. Returns whether the register takes the value.
+    fn ppr_mr23(&mut self, t: i64, op: u8) -> bool {
+        let (h, sp) = (op & 1 != 0, op & 2 != 0);
+        if h && sp {
+            self.v(Rule::ppr_entry, "hPPR and sPPR enabled at the same time (4.29.2)".to_string());
+            return false;
+        }
+        let want = if h { Some(PprKind::Hard) } else if sp { Some(PprKind::Soft) } else { None };
+        match (self.ppr.kind, want) {
+            (None, Some(k)) => {
+                let (wl, rl) = (self.wl(), self.rl());
+                let _ = (wl, rl);
+                let (lo, up) = self.mr.write_crc();
+                if lo || up || self.mr.read_crc() {
+                    self.v(Rule::ppr_entry, "PPR entry with CRC enabled (4.29.1.1 step 2)".to_string());
+                }
+                if k == PprKind::Hard && self.ppr.soft.iter().any(|x| x.is_some()) {
+                    self.v(Rule::ppr_entry, "hPPR entry with an sPPR repair outstanding: sPPR must be cleared first (4.29.2)".to_string());
+                }
+                self.ppr.kind = Some(k);
+                self.ppr.phase = PprPhase::Keys(0);
+                true
+            }
+            (Some(a), Some(b)) if a == b => true,
+            (Some(_), Some(_)) => {
+                self.v(Rule::ppr_entry, "MR23 changed from hPPR to sPPR (or back) without clearing it first".to_string());
+                false
+            }
+            (Some(k), None) => {
+                self.ppr_exit(t, k);
+                true
+            }
+            (None, None) => true,
+        }
+    }
+
+    /// Leave the PPR mode (MR23 -> 0): the repair is recognised when the sequence ran to the PRE (4.29.1.1 steps 8-10).
+    fn ppr_exit(&mut self, t: i64, k: PprKind) {
+        let phase = self.ppr.phase;
+        match phase {
+            PprPhase::Closed { bank, row, t_pre, exec } => {
+                let n = self.nck("tRP");
+                let ok = self.need(Rule::tPGM_Exit, t_pre, n, "MR23 exit after the PRE");
+                if exec && ok {
+                    let bpg = self.geo.banks_per_group;
+                    let (bg, ba) = (bank as u32 / bpg, bank as u32 % bpg);
+                    if self.ppr.hard[bank].is_none() {
+                        match k {
+                            PprKind::Hard => {
+                                self.ppr.hard[bank] = Some(row);
+                                // Table 343: array data is not retained by a hard repair (conservative: every cell becomes unknown, defined here)
+                                self.mem.clear();
+                            }
+                            PprKind::Soft => self.ppr.soft[bg as usize] = Some((ba, row)),
+                        }
+                    }
+                }
+            }
+            PprPhase::Wrote { .. } => self.v(Rule::ppr_cmd, "PPR exit before the PRE: the repair is incomplete".to_string()),
+            _ => {}
+        }
+        self.ppr.kind = None;
+        self.ppr.phase = PprPhase::Off;
+        self.ppr.t_exit = t;
+        self.ppr.exit_kind = Some(k);
+        if k == PprKind::Soft {
+            self.mrw_rule = Rule::tPGMPST_sPPR;
+        }
+    }
+
+    /// MRW to MR24 (the guard key), `prev` = time of the previous MRW.
+    fn ppr_key(&mut self, t: i64, op: u8, prev: i64) {
+        let _ = t;
+        match self.ppr.phase {
+            PprPhase::Keys(n) => {
+                let nmrd = self.nck("tMRD");
+                self.need(Rule::tMRD, prev, nmrd, "MR24 guard key after the previous MRW");
+                if op == ppr::GUARD_KEYS[n as usize] {
+                    self.ppr.phase = if n == 3 { PprPhase::Armed } else { PprPhase::Keys(n + 1) };
+                } else {
+                    self.ppr_fail(Rule::ppr_guard, format!("guard key {} is {op:#04x}, expected {:#04x}", n + 1, ppr::GUARD_KEYS[n as usize]));
+                }
+            }
+            PprPhase::Off => {}
+            _ => self.ppr_fail(Rule::ppr_guard, "MR24 written outside the guard key sequence".to_string()),
+        }
+    }
+
+    /// First cycle of every command while a PPR mode is enabled. Returns true when the command is consumed (REF during hPPR is ignored).
+    fn ppr_gate(&mut self, first: First) -> bool {
+        let Some(kind) = self.ppr.kind else { return false };
+        if matches!(first, First::Nop) {
+            return false;
+        }
+        let is_ref = matches!(first, First::RefAb { .. } | First::RefSb { .. } | First::RfmAb | First::RfmSb { .. });
+        let is_mr23 = matches!(first, First::Mrw { ma: 23 });
+        match self.ppr.phase {
+            PprPhase::Off | PprPhase::Failed => false,
+            PprPhase::Keys(_) => {
+                if !matches!(first, First::Mrw { .. }) {
+                    self.ppr_fail(Rule::ppr_guard, format!("{first:?} inside the guard key sequence"));
+                }
+                false
+            }
+            phase => {
+                if is_ref {
+                    if kind == PprKind::Hard {
+                        return true; // 4.29.1.1: REF is allowed in hPPR mode, the DRAM may ignore it
+                    }
+                    self.ppr_fail(Rule::ppr_cmd, "REF between sPPR entry and exit (4.29.2.1 step 12)".to_string());
+                    return false;
+                }
+                let ok = match phase {
+                    PprPhase::Armed => matches!(first, First::Act { .. }) || is_mr23,
+                    PprPhase::Target { .. } => matches!(first, First::Wr { .. }) || is_mr23,
+                    PprPhase::Wrote { .. } => matches!(first, First::PrePb { .. } | First::PreAb | First::PreSb { .. }) || is_mr23,
+                    _ => is_mr23,
+                };
+                if !ok {
+                    self.ppr_fail(Rule::ppr_cmd, format!("{first:?} during the PPR sequence"));
+                }
+                false
+            }
+        }
+    }
+
+    /// A precharge while the repair is programming: the PRE ends it no earlier than tPGM after the write (4.29.1.1 step 8).
+    fn ppr_pre(&mut self, t: i64, first: First) {
+        let PprPhase::Wrote { bank, row, t_wr, exec } = self.ppr.phase else { return };
+        if let First::PrePb { bank: b } = first
+            && self.bank_idx(b) != Some(bank)
+        {
+            self.ppr_fail(Rule::ppr_cmd, "PRE to another bank during the PPR sequence".to_string());
+            return;
+        }
+        let mut ok = true;
+        match self.ppr.kind {
+            Some(PprKind::Hard) => {
+                let (name, rule) = if self.cfg.width == Width::X16 { ("tPGMb", Rule::tPGMb) } else { ("tPGMa", Rule::tPGMa) };
+                let lim = self.lit("tPGM_ps", self.tm.min(name).ps / self.opt.ppr_div.max(1));
+                ok = self.need_ps(rule, t_wr, lim, "WRA to PRE (hPPR programming time)");
+            }
+            Some(PprKind::Soft) => {
+                let n = self.wl() + 8 + self.nck("tWR");
+                ok = self.need(Rule::tPGM_sPPR, t_wr, n, "WR to PRE (sPPR programming time)");
+            }
+            None => {}
+        }
+        self.ppr.phase = PprPhase::Closed { bank, row, t_pre: t, exec: exec && ok };
     }
 
     // ------------------------------------------------------------------ on-die ECC, error check and scrub (4.35, 4.36)
@@ -2320,6 +2545,9 @@ impl Device {
     }
 
     fn finish_write_x(&mut self, e: &WrExpect) {
+        if e.ppr {
+            return; // the PPR write data is not stored
+        }
         // the write never got its data: the targeted cells become unknown
         let w = self.cfg.width.bits();
         let beats = self.burst_beats(e.col, e.bl, e.bc8, false);
@@ -2332,6 +2560,20 @@ impl Device {
         let e = wb.e.clone();
         let w = self.cfg.width.bits();
         let full = ((1u32 << w) - 1) as u16;
+        if e.ppr {
+            // 4.29.1.1 step 7 / 4.29.2.1 step 8: every DQ low for the 8 tCK burst selects this device, every DQ high deselects it
+            let n = wb.dq.len().min(16);
+            let unk = wb.xmask[..n].iter().any(|&x| x != 0);
+            let low = !unk && wb.dq[..n].iter().all(|&d| d & full == 0);
+            let high = !unk && wb.dq[..n].iter().all(|&d| d & full == full);
+            if !low && !high {
+                self.v(Rule::ppr_select, "PPR write data is neither all low nor all high: execution unknown".to_string());
+            }
+            if let PprPhase::Wrote { bank, row, t_wr, .. } = self.ppr.phase {
+                self.ppr.phase = PprPhase::Wrote { bank, row, t_wr, exec: low };
+            }
+            return;
+        }
         let n_data = if e.bc8 { 8 } else { e.bl as usize };
         let beats = self.burst_beats(e.col, e.bl, e.bc8, false);
         let mut anyx = false;

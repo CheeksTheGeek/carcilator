@@ -167,7 +167,7 @@ rules! {
     train_bank => ("TRAIN(bank)", Protocol, "JESD250D §5.4 (p.35), §5.5 (p.40): a bank active or REFab in progress (MR5 OP2 = 0)"),
     train_fifo => ("TRAIN(FIFO)", Protocol, "JESD250D §5.4 (p.37), §5.5: LDFF15 / RDTR / WRTR counts agree modulo the FIFO depth (6); no READ/WRITE between"),
     ldff_order => ("LDFF(order)", Protocol, "JESD250D §5.4 (p.37): LDFF15 is the last of 16 consecutive LDFF commands"),
-    cat_pass => ("CAT(pass)", Protocol, "JESD250D §5.2 (p.25): CAT min spacing 2 tCK, passes tMOD apart, exit with two CKE_n = H cycles"),
+    cat_pass => ("CAT(pass)", Protocol, "JESD250D §5.2 (p.25): the first CAT command is tMOD after the MR15 that enters CA training (the 2 tCK spacing of CAT commands is guaranteed by the CKE_n encoding)"),
     // ---- write / read specifics
     wr_dbi_train => ("DBI(train)", Protocol, "JESD250D §7.13 (p.108): DBI READ and WRITE must both be enabled for DBI_n training"),
     // ---- not a violation: the device-detected errors

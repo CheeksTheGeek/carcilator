@@ -228,7 +228,6 @@ pub struct Channel {
     pub sre_ps: u64,
     pub exit_cycle: Option<(u64, bool)>,
     pub hib_exit_ps: Option<u64>,
-    pub cat_pass_cycle: Option<u64>,
     // initialization
     pub n_refab_init: u32,
     pub mrs_since_reset: u32,
@@ -302,7 +301,6 @@ impl Channel {
             sre_ps: 0,
             exit_cycle: None,
             hib_exit_ps: None,
-            cat_pass_cycle: None,
             n_refab_init: 0,
             mrs_since_reset: 0,
             first_cmd_cycle: None,
@@ -938,6 +936,11 @@ impl Device {
 }
 
 impl Device {
+    /// Test hook: time of the latest WCK crossing seen on lane `b` of channel `c`.
+    pub fn lane_last_event_ps(&self, c: usize, b: usize) -> Option<u64> {
+        self.lanes[c][b].last_event_ps
+    }
+
     /// Test hook: (phase detector reading in ps, trained reading) of lane `b` of channel `c`.
     pub fn lane_dbg(&self, c: usize, b: usize) -> (Option<i64>, i64) {
         (self.lanes[c][b].eps, self.lanes[c][b].sync_eps)

@@ -84,7 +84,9 @@ impl Device {
             // WCK frequency against MR10 OP9 (DDR: WCK = 4 x CK, QDR: 2 x CK; tolerance half a UI, defined here)
             let tck = self.tck();
             let mut ratio_err = None;
-            if n && let Some(lr) = self.lanes[c][b].last_rise_ps && t - lr <= tck {
+            // (only once MR10 is in force: from the MRS that enters WCK2CK training on, WCK may run at any rate before that)
+            let rate_defined = self.ch[c].synced || self.ch[c].wck2ck_in;
+            if n && rate_defined && let Some(lr) = self.lanes[c][b].last_rise_ps && t - lr <= tck {
                 let expect = tck / ratio;
                 let tol = tck / 16;
                 let l = &mut self.lanes[c][b];
@@ -636,15 +638,10 @@ impl Device {
     // --------------------------------------------------------------------------------------------------------------------------- CA training
 
     pub(crate) fn cat_capture(&mut self, c: usize, _rca: u16, _fca: u16) {
-        let cycle = self.cycle;
         let tmod = self.tim.nck("tMOD");
         self.need(c, Rule::cat_pass, self.ch[c].last_mrs, tmod, "MR15 to CAT (tMOD)");
-        if let Some(l) = self.ch[c].cat_pass_cycle
-            && cycle < l + 2
-        {
-            self.viol(c, Rule::cat_pass, "CAT commands closer than 2 tCK");
-        }
-        self.ch[c].cat_pass_cycle = Some(cycle);
+        // A CAT command is the first CKE_n HIGH cycle of a CKE_n pulse (Table 30), so two CAT commands are always at least two clocks apart by encoding:
+        // the "CAT min spacing 2 tCK" part of the rule cannot be violated and has no separate check.
         let Some((r, f)) = self.ch[c].raw else { return };
         let mode = self.ch[c].mr.cadt();
         let cabi_en = self.ch[c].mr.cabi();
@@ -705,7 +702,6 @@ impl Device {
             l.out_dbi = None;
             l.out_edc_oe = true;
             l.out_edc = None;
-            self.ch[c].cat_pass_cycle = None;
         }
         if new == 0 && was != 0 {
             for b in 0..2 {

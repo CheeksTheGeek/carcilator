@@ -18,7 +18,9 @@ const RUNS: &[(u32, &[lpddr2::Rule])] = &[
     (3333, &[tRRD, tWTR]),
     // 14999, 17999, 20999, 41999, 49999, 7499: primes / products; the clock is the whole value itself (one clock)
     (14999, &[tWR]),
-    (17999, &[tRCD, tRPpb]),
+    (17999, &[tRCD, tRPpb, tRPab]),
+    (12857, &[tZQCS]),
+    (15873, &[tZQINIT]),
     (20999, &[tRPab]),
     (41999, &[tRAS]),
 ];

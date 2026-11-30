@@ -57,9 +57,15 @@ pub fn rule_limit(rule: &str, limit: i64, parity: Option<i64>) -> i64 {
     match spec() {
         Some(s) if s.kind == "rule" && s.name == rule => {
             let m = limit + s.delta;
-            let eff = |x: i64| match parity {
-                Some(p) => x + ((x - p) & 1),
-                None => x,
+            // the smallest spacing two commands can have: an ACT is two commands (ACT-1, ACT-2) so a limit measured between an ACT-2 and a
+            // refresh command (or another ACT) below 4 nCK can never be violated
+            let floor = if matches!(rule, "tdbR2act" | "tRRD") { 4 } else { 0 };
+            let eff = |x: i64| {
+                let x = match parity {
+                    Some(p) => x + ((x - p) & 1),
+                    None => x,
+                };
+                x.max(floor)
             };
             if eff(m) != eff(limit) {
                 hit();

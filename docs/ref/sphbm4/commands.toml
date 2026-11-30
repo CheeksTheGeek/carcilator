@@ -1,0 +1,177 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD330-4 for internal use; the specification itself is not reproduced.
+# Command truth tables of the internal HBM4 channel interface (R[9:0] / C[7:0]); JESD330-4 §6.3.1 Tables 37-39 (p.58-60).
+# Pin character per bit: H, L, V (valid H or L, but not floating), a named field (PC, SID0, BA0, RA0, CA0, MA0, OP0, ECS, DRFM ...).
+# `edges` lists the CK edge slots of the command: "R" = rising, "F" = falling, in order; ACT spans R, F, R (1.5 cycles).
+
+[meta]
+source = "JESD330-4 §6.3.1 Tables 37, 38, 39"
+note = "R[9:0]/C[7:0] are internal signals of one HBM channel. In SPHBM4 they are carried 4 channels at a time as {C[7:0],R[9:0]} per CK edge inside the 88-bit CA[10:0] codeword (§6.1.1, §6.4; Table 91); see features.md section 1."
+
+[[row]]
+cmd = "RNOP"
+long = "Row No Operation"
+edges = ["R", "F"]
+r = ["H","H","H","H","V","V","V","V","V","V"]
+note = "R or F; half-cycle. Table 37 notes 1-3."
+
+[[row]]
+cmd = "ACT"
+long = "Activate"
+edges = ["R", "F", "R"]
+r_edge0 = ["L","H","H","PC","SID0/V","SID1/V","BA0","BA1","BA2","BA3"]
+r_edge1 = ["H","H","RA8","RA9","RA10","RA11","RA12","RA13","RA14","DRFM"]
+r_edge2 = ["H","H","RA0","RA1","RA2","RA3","RA4","RA5","RA6","RA7"]
+note = "1.5 cycles; the bank/row activation starts at the second rising edge (§6.3.2.2). The falling edge of the second cycle carries RNOP, PREpb to a different bank, or PREab to the other PC (Table 37 note 9, Table 39). RA14 exists in the table but Table 4 addresses RA[13:0] (erratum, RA14 must be 0). DRFM = R9 on the falling edge."
+
+[[row]]
+cmd = "PREpb"
+long = "Precharge per-bank"
+edges = ["R or F"]
+r = ["H","L","L","PC","SID0/V","SID1/V","BA0","BA1","BA2","BA3"]
+note = "half-cycle; R or F."
+
+[[row]]
+cmd = "PREab"
+long = "Precharge all-bank"
+edges = ["R or F"]
+r = ["H","L","H","PC","V","V","V","V","V","V"]
+note = "half-cycle; R or F; precharges the selected PC only (PC field)."
+
+[[row]]
+cmd = "REFpb"
+long = "Refresh per-bank"
+edges = ["R"]
+r = ["L","L","L","PC","SID0/V","SID1/V","BA0","BA1","BA2","BA3"]
+note = "half-cycle, rising edge only."
+
+[[row]]
+cmd = "REFab"
+long = "Refresh all-bank"
+edges = ["R"]
+r = ["H","H","L","PC","V/ECS","V","V","V","L","V"]
+note = "R4 = ECS flag (Table 57, optional feature). R8 = L distinguishes it from RFMab."
+
+[[row]]
+cmd = "RFMpb"
+long = "Refresh management per-bank (DRFMpb)"
+edges = ["R"]
+r = ["L","L","H","PC","SID0/V","SID1/V","BA0","BA1","BA2","BA3"]
+note = "Table 37 note 7: a device not requiring RFM executes RNOP."
+
+[[row]]
+cmd = "RFMab"
+long = "Refresh management all-bank"
+edges = ["R"]
+r = ["H","H","L","PC","V","V","V","V","H","V"]
+note = "R8 = H."
+
+[[row]]
+cmd = "PDE"
+long = "Power-down entry"
+edges = ["R", "F"]
+r = ["L","H","L","H","V","V","V","V","V","V"]
+note = "one cycle (both edges), common to both PCs."
+
+[[row]]
+cmd = "SRE"
+long = "Self refresh entry"
+edges = ["R", "F"]
+r = ["L","H","L","L","V/ECS","V","V","V","V","V"]
+note = "one cycle; R4 = ECS flag on the rising edge."
+
+[[row]]
+cmd = "PDX/SRX"
+long = "Power-down / self refresh exit"
+edges = ["R"]
+r = ["H","H","H","H","V","V","V","V","V","V"]
+note = "encoded like RNOP; it is an exit when the channel is in power-down / self refresh (R0 registered HIGH, Table 37 note 8)."
+
+[[col]]
+cmd = "CNOP"
+long = "Column No Operation"
+edges = ["R", "F"]
+c_edge0 = ["H","H","H","V","V","V","V","V"]
+c_edge1 = ["V","V","V","V","V","V","V","V"]
+
+[[col]]
+cmd = "RD"
+long = "Read"
+edges = ["R", "F"]
+c_edge0 = ["H","L","H","L","PC","SID0/V","SID1/V","BA0"]
+c_edge1 = ["BA1","BA2","BA3","CA0","CA1","CA2","CA3","CA4"]
+
+[[col]]
+cmd = "RDA"
+long = "Read with auto-precharge"
+edges = ["R", "F"]
+c_edge0 = ["H","L","H","H","PC","SID0/V","SID1/V","BA0"]
+c_edge1 = ["BA1","BA2","BA3","CA0","CA1","CA2","CA3","CA4"]
+
+[[col]]
+cmd = "WR"
+long = "Write"
+edges = ["R", "F"]
+c_edge0 = ["H","L","L","L","PC","SID0/V","SID1/V","BA0"]
+c_edge1 = ["BA1","BA2","BA3","CA0","CA1","CA2","CA3","CA4"]
+
+[[col]]
+cmd = "WRA"
+long = "Write with auto-precharge"
+edges = ["R", "F"]
+c_edge0 = ["H","L","L","H","PC","SID0/V","SID1/V","BA0"]
+c_edge1 = ["BA1","BA2","BA3","CA0","CA1","CA2","CA3","CA4"]
+
+[[col]]
+cmd = "MRS"
+long = "Mode Register Set"
+edges = ["R", "F"]
+c_edge0 = ["L","L","L","MA4","OP5","OP6","OP7","MA0"]
+c_edge1 = ["MA1","MA2","MA3","OP0","OP1","OP2","OP3","OP4"]
+note = "needs RNOP on the row bus (§6.3.3.4)."
+
+# Table 39: which PRE command may share the falling edge with a command on the rising edge.
+[[pre_pairing]]
+rising = "RNOP"
+same_pc_same_bank = "PREab, PREpb"
+same_pc_diff_bank = "PREab, PREpb"
+diff_pc = "PREab, PREpb"
+[[pre_pairing]]
+rising = "ACT"
+same_pc_same_bank = "-"
+same_pc_diff_bank = "PREpb"
+diff_pc = "PREab, PREpb"
+[[pre_pairing]]
+rising = "PREab"
+same_pc_same_bank = "-"
+same_pc_diff_bank = "-"
+diff_pc = "PREab, PREpb"
+[[pre_pairing]]
+rising = "PREpb"
+same_pc_same_bank = "-"
+same_pc_diff_bank = "PREpb"
+diff_pc = "PREab, PREpb"
+[[pre_pairing]]
+rising = "REFab"
+same_pc_same_bank = "-"
+same_pc_diff_bank = "-"
+diff_pc = "PREab, PREpb"
+[[pre_pairing]]
+rising = "REFpb"
+same_pc_same_bank = "-"
+same_pc_diff_bank = "PREpb"
+diff_pc = "PREab, PREpb"
+[[pre_pairing]]
+rising = "RFMab"
+same_pc_same_bank = "-"
+same_pc_diff_bank = "-"
+diff_pc = "PREab, PREpb"
+[[pre_pairing]]
+rising = "RFMpb"
+same_pc_same_bank = "-"
+same_pc_diff_bank = "PREpb"
+diff_pc = "PREab, PREpb"
+[[pre_pairing]]
+rising = "PDE, SRE, PDX, SRX"
+same_pc_same_bank = "-"
+same_pc_diff_bank = "-"
+diff_pc = "-"

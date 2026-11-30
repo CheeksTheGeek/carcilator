@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 macro_rules! case {
     ($v:expr, $label:expr, [$($r:expr),+], |$bad:ident| $body:block) => {
-        $v.push(crate::common::Case { label: $label, rules: vec![$($r),+], f: Box::new(move |$bad: i64| -> Vec<ddr5::Violation> { $body }) });
+        $v.push(crate::common::Case { label: $label, rules: vec![$($r),+], pos_only: false, f: Box::new(move |$bad: i64| -> Vec<ddr5::Violation> { $body }) });
     };
 }
 
@@ -22,6 +22,9 @@ pub fn run_cases(cases: Vec<Case>) {
         let pos = (c.f)(0);
         if !pos.is_empty() {
             fails.push(format!("{}: positive (at the limit) not clean:\n{}", c.label, dump(&pos)));
+        }
+        if c.pos_only {
+            continue;
         }
         let neg = (c.f)(1);
         let got: BTreeSet<_> = neg.iter().map(|x| x.rule).collect();
@@ -51,4 +54,9 @@ fn mode() {
 #[test]
 fn refresh() {
     run_cases(chk_cases::refresh::cases());
+}
+
+#[test]
+fn power() {
+    run_cases(chk_cases::power::cases());
 }

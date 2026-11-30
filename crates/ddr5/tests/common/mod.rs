@@ -73,6 +73,8 @@ pub struct Case {
     pub label: &'static str,
     /// The rules the negative must report (exactly this set).
     pub rules: Vec<Rule>,
+    /// The negative cannot be expressed at the pins (see the case comment): only the positive is run.
+    pub pos_only: bool,
     pub f: Box<dyn Fn(i64) -> Vec<Violation>>,
 }
 

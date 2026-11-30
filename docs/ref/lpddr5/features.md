@@ -1,0 +1,65 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD209-5C for internal use; the specification itself is not reproduced. -->
+
+# LPDDR5 / LPDDR5X behaviour rules implemented by `crates/lpddr5`
+
+Each rule is cited; "defined here" marks a choice the specification does not make. Numbers live in timing.toml, not here.
+
+## Initialization and reset (`§4.1`)
+RESET_n low >= tINIT1 after the ramp; CS low >= tINIT2 before RESET_n high and >= tINIT3 after; clock stable tINIT4 before the first CS high; first MRW/MRR
+after tINIT5 (Table 20). Reset with stable power: tPW_RESET (Table 21), steps 4-9 repeat. Power-up defaults: Table 18 (FSP-OP/WR = 0, WLS = A, WL = 4,
+RL = 6, nWR = 5, DBI off, ODT off, VREF 50%, CKR = 2:1, ZQ background). Initial ZQ calibration is automatic; a ZQ latch (MPC) is required after tZQLAT.
+The boot clock (tCKb, >= 18 ns) is below the operating range: the model accepts tCK >= tCKb(min) until the first training / FSP switch and checks the
+operating range afterwards (defined here).
+
+## Commands (`§7.1.1`)
+One command = CS at R1, CA[6:0] at R1 and F1. DES (CS low), NOP, PDE (CS low at R2), ACT-1/ACT-2 (ACT-2 within 8 clocks, only CAS/WR/MWR/RD/PRE-to-other-bank
+between them: note 4), PRE (per bank, all banks, address-sampled variants with MR75), REF (pb/ab), RFM (pb/ab), DRFMpb, MWR, WR/WR32, RD/RD32, CAS, MPC, SRE
+(PD / DSM flags), SRX, MRW-1/MRW-2 (consecutive), MRR, WFF, RFF, RDC. Anything else is `CMD(illegal)`; RFU bits `CMD(RFU)`.
+
+## WCK and WCK2CK synchronization (`§3`, `§7.2`)
+Reads/writes/MRR/WFF/RFF/RDC need WCK synchronized to CK. CAS(WS_WR) immediately before a write, CAS(WS_RD) before a read (no command between), CAS(WS_FS)
+standalone (valid for any following command), CAS(WS_OFF) ends the sync state, CAS(WS_WR|WS_FS) = WCK SUSPEND (enhanced WCK always on only, not modelled).
+Latency terms by data-rate band: tWCKENL_WR/RD/FS, tWCKPRE_static/toggle (Tables 204-209). WCK must be toggling from tWCKENL + tWCKPRE_static before the DQ
+burst and stay valid for tWCKPST afterwards (MR10 OP[3:2]); after the sync-off timing of `§7.2.2` the sync state is lost and the next access needs a CAS.
+tWCKSTOP after CAS(WS_OFF) (Table 210).
+
+## Bank architectures and bursts (`§2.2.3`, `§7.3`, `§7.4`, `§8.1`)
+BG (4 x 4) / 8B / 16B from MR3 OP[4:3] (FSP-replicated). BL16 or BL32 (BG/16B: RD/WR vs RD32/WR32; 8B: BL32 only). BL/n by organization and CKR (Table 339).
+RD/WR start column: C0..C5 plus B3 (BL16) / C0 (BL32) from the command, B3 non-zero for reads through CAS(B3) (Table 202). Writes: B3 = 0 and, for BL32,
+C0 = 0 (Table 16 notes 3-4). Auto-precharge by CA6 (AP) at F1.
+
+## Core timing (`§8.2`, `§9`)
+tRCD from ACT-2; tRAS; tRPab / tRPpb; tRRD (ACT-ACT different banks); tFAW (four activates or per-bank refreshes in a rolling window, `§7.3.1.1`); tWR; tWTR_S/L
+(or tWTR in 16B/8B); tRBTP/nRBTP; tPPD; tCCDMW; tRTW (Tables 347-352); BL/n column spacing. Exact command-to-command cells: Tables 340-346. Rules are
+primitive timing parameters (tRCD, tWR, ...), not table cells, so one violated limit reports one rule.
+
+## Refresh and RFM (`§7.5`, `§7.7.5`)
+REFab / REFpb with the bank counter of Tables 235/236 (REFpb addresses the pair n, n + 8 in BG / 16B mode), tRFCab/tRFCpb/tpbR2pbR/tpbR2act, at most 8
+postponed / pulled-in REFab (`tREFI_postpone`, counted in 1/8 REFab units; the ninth postponed one is the first violation). RFMab/RFMpb with
+tRFMab/tRFMpb when MR27 OP[0] = 1 (otherwise CA3 at F1 is ignored and the command is a REF); the model counts RAA per bank (RAAIMT/RAAMULT in MR27),
+REF and RFM decrement by RAAIMT (RAADEC = 1, defined here: MR57 is not modelled) and `RFM_RAAMMT` is reported for an ACT to a bank whose RAA counter has reached
+RAAMMT (`§7.7.5.1`). DRFMpb is decoded and treated as an RFMpb of one bank (tRFMpb, defined here); the adaptive / directed refresh configuration (Tables
+325/326) is not modelled.
+
+## Self refresh, power down, deep sleep (`§7.5.4`, `§7.5.7`, `§7.5.8`)
+SRE (flags PD, DSM), tSR (measured in time: the clock may be stopped), tXSR (tSRECK / tCKSSR are clock-stop windows, not simulated); SRX then the next SRE only after a refresh (`§7.5.3`); MRR/MRW/WFF/RFF/RDC/MPC allowed during tXSR
+(Table 243). PDE (CS low at R2) after tCMDPD of a valid command, tCSPD, tCSLCK, tCKCSH, exit by CS pulse (tCSH, tCSL, tCSCAL), tXP. Deep sleep entry tPDN, exit
+tXSR_DSM / tXDSM_XP, minimum duration tPDN_DSM (a shorter stay is reported as `tPDN_DSM`, defined here).
+
+## Mode registers and FSP (`§6`, `§7.6`)
+MRW-1 (MA) + MRW-2 (OP), tMRW / tMRD; MRR returns the register on DQ[7:0] UI 0-7 after RL + tWCK2DQO (BL16). FSP-WR selects which of the three physical copies an MRW writes;
+FSP-OP selects the copy in use (Table 254); the switch takes tFC_Short / tFC_Long and needs a valid clock tCKFSPE / tCKFSPX (Table 256). Writing a read-only register is
+ignored (Table 58 note 4); RFU bits written 1 are `MR(reserved)`.
+
+## Training (`§4.2`)
+ZQ: background (MR28 OP[5]=0) or command based (MPC start / latch, tZQCAL, tZQLAT, tZQRESET). CBT mode 1 (`§4.2.2.2`): MRW MR16 OP[5:4] != 0 with WCK static, DQ7 high
+sampled by WCK enters; CA[6:0] is output on DQ[6:0] (CK rising or falling per MR16 OP[7]) asynchronously within tADR; DQ7 low exits. CBT mode 2 (MR13 OP[6]) is
+decoded (the entry command differs) but its exit/handshake timing is not modelled (UNRESOLVED). WCK2CK leveling (`§4.2.5`), RDC (`§4.2.9`), WFF/RFF (`§4.2.10`).
+VREF(CA)/VREF(DQ) codes are recorded (MR12/14/15); no analog behaviour.
+
+## Data, DBI, DMI, link ECC (`§7.4.9`, `§7.4.10`, `§7.7.8`)
+Masked write needs MWR; DMI = DM there (MR13 OP[5]=0, high = masked, defined here). DBI-DC for writes (MR3 OP[7]) and reads (MR3 OP[6]); DMI is DBI.
+Link ECC (MR22 OP[5:4] write, OP[7:6] read) over the matrices of Tables 331/332 (`crates/lpddr5/src/ecc_tables.rs` is generated from the specification
+numbers by `tools/lpddr5/gen_ecc.py`): the write parity stream on RDQS_t is decoded per BL16 and lane, a single-bit error is corrected, a double error is
+counted (`Device::ecc_errors()`); the read parity stream is driven on DMI. Write Data Copy / Write X / Read Data Copy (MR21 and the CAS operands) are accepted
+but have no data effect.

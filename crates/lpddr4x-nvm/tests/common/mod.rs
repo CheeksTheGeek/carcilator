@@ -35,6 +35,8 @@ pub struct Bench {
     pub spi_t_last_cs_rise: u64,
     pub spi_reading: bool,
     pub out: PinsOut,
+    /// Time of a falling CK edge not yet driven (the rise of a half cycle run by `advance_to`).
+    pub half: Option<u64>,
 }
 
 pub fn cfg_for(proto: ReadProto, bl: BlSupport, mbit: u64, rate: u32, tck: u32) -> Config {
@@ -59,6 +61,7 @@ impl Bench {
             spi_t_last_cs_rise: 0,
             spi_reading: false,
             out: PinsOut::default(),
+            half: None,
         }
     }
 
@@ -102,6 +105,55 @@ impl Bench {
         assert_eq!(got, vec![r], "expected exactly {r:?}, got {:#?}", self.viol.iter().map(|v| v.to_string()).collect::<Vec<_>>());
     }
 
+    /// Drive the falling edge left pending by `advance_to`.
+    pub fn flush_half(&mut self) {
+        if let Some(f) = self.half.take() {
+            self.t = self.t.max(f);
+            self.ck_edge(false);
+        }
+    }
+
+    /// Run the clock (DES, CS low) up to and including every edge at or before `t_abs`, leaving time at `t_abs`: a following `set` lands
+    /// between two clock edges at picosecond resolution.
+    pub fn advance_to(&mut self, t_abs: u64) {
+        if self.p.cs.val & 1 == 1 && self.half.is_none() {
+            // a command's CS is released between the edges
+            self.p.cs = Bits::known(0);
+            self.ev();
+        }
+        loop {
+            if let Some(f) = self.half {
+                if f <= t_abs {
+                    self.t = f;
+                    self.half = None;
+                    self.ck_edge(false);
+                    continue;
+                }
+                break;
+            }
+            if self.next_rise <= t_abs {
+                let tr = self.next_rise;
+                self.t = tr;
+                self.ck_edge(true);
+                self.half = Some(tr + self.tck / 2);
+                self.next_rise = tr + self.tck;
+                continue;
+            }
+            break;
+        }
+        self.t = self.t.max(t_abs);
+    }
+
+    /// Run `n` rises (DES) and stop right after the last one with its falling edge pending: time = that rise.
+    pub fn quiet(&mut self, n: u64) {
+        let t = self.next_rise + (n - 1) * self.tck;
+        self.advance_to(t);
+    }
+
+    pub fn cke_set(&mut self, v: bool) {
+        self.set(|p| p.cke = Bits::known(v as u32));
+    }
+
     /// Advance time (no evaluation).
     pub fn at(&mut self, t: u64) {
         assert!(t >= self.t, "time goes backwards: {t} < {}", self.t);
@@ -110,6 +162,7 @@ impl Bench {
 
     /// Jump time with the clock stopped (CKE low or before the interface is up).
     pub fn wait_ps(&mut self, ps: u64) {
+        self.flush_half();
         self.t += ps;
     }
 
@@ -143,12 +196,13 @@ impl Bench {
 
     /// One clock period with `cs`/`ca` (CA5..CA0 as a number) sampled at its rising edge.
     pub fn cycle(&mut self, cs: bool, ca: u8) -> PinsOut {
+        self.flush_half();
         let need = self.tck / 4;
-        if self.next_rise < self.t + need + 1 {
-            self.next_rise = self.t + need + 1;
+        if self.next_rise < self.t + 1 {
+            self.next_rise = self.t + 1;
         }
         let tr = self.next_rise;
-        self.t = tr - need;
+        self.t = (tr - need).max(self.t);
         self.p.cs = Bits::known(cs as u32);
         self.p.ca = Bits::known(ca as u32 & 0x3F);
         self.ev();
@@ -223,6 +277,7 @@ impl Bench {
 
     /// A cycle with arbitrary (possibly unknown) CS and CA.
     pub fn cycle_raw(&mut self, cs: Bits, ca: Bits) {
+        self.flush_half();
         let need = self.tck / 4;
         if self.next_rise < self.t + need + 1 {
             self.next_rise = self.t + need + 1;
@@ -241,6 +296,7 @@ impl Bench {
 
     /// A cycle with an explicit high and low time of CK (ps).
     pub fn cycle_duty(&mut self, cs: bool, ca: u8, high: u64, low: u64) {
+        self.flush_half();
         let need = self.tck / 4;
         if self.next_rise < self.t + need + 1 {
             self.next_rise = self.t + need + 1;

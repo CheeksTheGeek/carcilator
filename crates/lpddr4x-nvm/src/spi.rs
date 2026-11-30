@@ -316,27 +316,16 @@ impl Spi {
             if period < l.ps {
                 sink.report(Rule::tSPI_CK, None, None, format!("SPI_CK period {period} ps < {} ps", l.ps));
             }
-            if let Some(tf) = self.t_ck_fall {
-                let high = (tf.saturating_sub(tr)) as i64;
-                let low = (t - tf) as i64;
-                let pk = |n| match tim.param(n).and_then(|p| p.min) {
-                    Some(crate::timing::Resolved::Frac(m)) => m,
-                    _ => 0,
-                };
-                let pkx = |n| match tim.param(n).and_then(|p| p.max) {
-                    Some(crate::timing::Resolved::Frac(m)) => m,
-                    _ => 100_000,
-                };
-                // percent of the period, thousandths of a percent: high * 100000 / period vs pct_milli
+            if let Some(tf) = self.t_ck_fall
+                && tf > tr
+                && tf >= self.t_cs_fall
+            {
+                // the high pulse against the period it starts (rise to rise); the low pulse is judged against its own period at the next fall
+                let high = (tf - tr) as i64;
                 let hp = high * 100_000 / period;
-                let lp = low * 100_000 / period;
-                let (hmin, hmax) = (crate::lim(Rule::tSPI_CKH, Limit::new(pk("tSPI_CKH"), 0)).ps, pkx("tSPI_CKH"));
-                let (lmin, lmax) = (crate::lim(Rule::tSPI_CKL, Limit::new(pk("tSPI_CKL"), 0)).ps, pkx("tSPI_CKL"));
+                let (hmin, hmax) = (crate::lim(Rule::tSPI_CKH, Limit::new(Self::pct(tim, "tSPI_CKH", false), 0)).ps, Self::pct(tim, "tSPI_CKH", true));
                 if hp < hmin || hp > hmax {
-                    sink.report(Rule::tSPI_CKH, None, None, format!("SPI_CK high {high} ps of {period} ps is {}.{:03} %, outside 45..55 %", hp / 1000, hp % 1000));
-                }
-                if lp < lmin || lp > lmax {
-                    sink.report(Rule::tSPI_CKL, None, None, format!("SPI_CK low {low} ps of {period} ps is {}.{:03} %, outside 45..55 %", lp / 1000, lp % 1000));
+                    sink.report(Rule::tSPI_CKH, None, None, format!("SPI_CK high {high} ps of the {period} ps period is {}.{:03} %, outside 45..55 %", hp / 1000, hp % 1000));
                 }
             }
         }
@@ -408,10 +397,34 @@ impl Spi {
         nvm.event(INT_SPI, t);
     }
 
-    fn on_fall(&mut self, t: u64, cs: bool, nvm: &mut Nvm, _tim: &Timings, sink: &mut Sink) {
+    fn pct(tim: &Timings, n: &str, max: bool) -> i64 {
+        let p = tim.param(n);
+        let c = if max { p.and_then(|p| p.max) } else { p.and_then(|p| p.min) };
+        match c {
+            Some(crate::timing::Resolved::Frac(m)) => m,
+            _ => {
+                if max { 100_000 } else { 0 }
+            }
+        }
+    }
+
+    fn on_fall(&mut self, t: u64, cs: bool, nvm: &mut Nvm, tim: &Timings, sink: &mut Sink) {
+        let prev_fall = self.t_ck_fall;
         self.t_ck_fall = Some(t);
         if cs {
             return;
+        }
+        // tSPI_CKL: the low pulse (fall to the next rise) against the period it starts (fall to fall)
+        if let (Some(tf0), Some(tr)) = (prev_fall, self.t_ck_rise)
+            && tr > tf0
+            && tf0 >= self.t_cs_fall
+        {
+            let (low, period) = ((tr - tf0) as i64, (t - tf0) as i64);
+            let lp = low * 100_000 / period;
+            let (lmin, lmax) = (crate::lim(Rule::tSPI_CKL, Limit::new(Self::pct(tim, "tSPI_CKL", false), 0)).ps, Self::pct(tim, "tSPI_CKL", true));
+            if lp < lmin || lp > lmax {
+                sink.report(Rule::tSPI_CKL, None, None, format!("SPI_CK low {low} ps of the {period} ps period is {}.{:03} %, outside 45..55 %", lp / 1000, lp % 1000));
+            }
         }
         let cfg = self.cfg;
         let Some(sp) = self.x.as_ref().and_then(|x| x.spec) else { return };

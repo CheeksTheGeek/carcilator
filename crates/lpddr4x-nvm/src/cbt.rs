@@ -153,6 +153,8 @@ impl Device {
             let (rule, n) = if self.cbt.vref_class == VrefClass::Short { (Rule::tVREFCA_SHORT, "tVREFCA_SHORT") } else { (Rule::tVREFCA_LONG, "tVREFCA_LONG") };
             let l = self.tim.max(n);
             self.need(rule, Some(m), l, t, k, None, None, "VREFCA setting to the CA capture");
+        } else {
+            self.report(Rule::CBT_seq, None, None, "CA capture before any VREFCA setting (at least one VREFCA setting is required)".into());
         }
         if p.ca.unk & 0x3F != 0 {
             self.report(Rule::X_cmd, None, None, "CA unknown at a capture in command bus training".into());

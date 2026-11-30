@@ -169,6 +169,7 @@ pub struct Device {
     pub(crate) zq_des: Option<(Mark, u32)>,
     pub(crate) bursts: Vec<Burst>,
     pub(crate) rpt_since: Option<u64>,
+    pub(crate) rpt_mark: Option<Mark>,
     pub(crate) cbt: Cbt,
     pub(crate) mrw1_ctx: Option<Fields>,
     pub(crate) temp_noted: bool,
@@ -261,6 +262,7 @@ impl Device {
             zq_des: None,
             bursts: Vec::new(),
             rpt_since: None,
+            rpt_mark: None,
             cbt: Cbt::default(),
             mrw1_ctx: None,
             temp_noted: false,
@@ -552,6 +554,7 @@ impl Device {
         self.pre = None;
         self.bursts.clear();
         self.rpt_since = None;
+        self.rpt_mark = None;
         self.cbt = Cbt::default();
         self.mr.cbt_swap = false;
         self.zq_started = false;
@@ -836,7 +839,7 @@ impl Device {
         }
         let lcs = lim(Rule::tCSCKEH, self.tim.min("tCSCKEH"));
         let recent = self.cs_rise_t.is_some_and(|r| ((t - r) as i64) < lcs.ps);
-        if !self.cs_rise_sampled && (self.cs || recent) {
+        if !self.cs_rise_sampled && !self.cs && recent {
             self.report(Rule::tCSCKEH, None, None, format!("CS not stable low for tCSCKEH {} ps before CKE high", lcs.ps));
         }
         if self.first_cke {
@@ -907,9 +910,6 @@ impl Device {
         let k = self.cycle;
         if self.pend.is_some() {
             self.report(Rule::PD_op, None, None, "CKE low between the two cycles of a command".into());
-        }
-        if self.expect.is_some() {
-            self.report(Rule::PD_op, None, None, "CKE low where the second command of a pair is due".into());
         }
         let lc = self.tim.min("tCMDCKE");
         self.need(Rule::tCMDCKE, self.last_cmd_end, lc, t, k, None, None, "last command edge to CKE low");

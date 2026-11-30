@@ -90,7 +90,7 @@ rules! {
     tFC_Long => ("tFC_Long", Lpddr4x, "JESD326-4A §4.15.1 Tables 75-76 (p.89): VREFCA range change, 250 ns"),
     tCKFSPE => ("tCKFSPE", Lpddr4x, "JESD326-4A §4.15.1 Table 75 (p.89): valid clock for max(7.5 ns, 4 nCK) after entering the FSP change"),
     // ---- training
-    CBT_seq => ("CBT(sequence)", Lpddr4x, "JESD326-4A §4.14.1 steps 1-6 (p.78): MRW MR13 OP0 = 1, tMRD, CKE low; CKE high before the MRW that clears OP0; training from the idle state"),
+    CBT_seq => ("CBT(sequence)", Lpddr4x, "JESD326-4A §4.14.1 steps 1-6 (p.78): training starts from the idle state; at least one VREFCA setting is required before a CA capture (step 3)"),
     tCAENT => ("tCAENT", Lpddr4x, T72),
     tDQSCKE => ("tDQSCKE", Lpddr4x, "JESD326-4A §4.14 Table 72 note 1 (p.85): DQS_t low and DQS_c high for 10 ns before CKE low"),
     tDStrain => ("tDStrain", Lpddr4x, T72),

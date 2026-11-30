@@ -458,6 +458,7 @@ impl Device {
                     let tsdo = lim(Rule::tSDO, self.tim.min("tSDO"));
                     let at = self.t + tsdo.ps as u64;
                     if new & 2 != 0 {
+                        self.rpt_mark = Some(Mark { t: self.t, c: self.cycle });
                         self.rpt_since = Some(at);
                         self.rpt_until = None;
                     } else {
@@ -484,11 +485,9 @@ impl Device {
                 let trt = self.tim.eval(Formula::Trtrrd, &self.ctx(16));
                 self.need(Rule::tRTRRD, self.last_rd1, trt, t1, k1, name, None, "READ to RD DQ CAL");
                 self.need(Rule::tRTRRD, self.last_mrr1, trt, t1, k1, name, None, "MRR to RD DQ CAL");
-                if let Some(at) = self.rpt_since
-                    && self.mr.rpt()
-                    && t1 < at
-                {
-                    self.report(Rule::tSDO, name, None, format!("RD DQ CAL {} ps after the read preamble training MRW, DQS is driven only after tSDO", t1 - self.last_mrw1.map_or(0, |x| x.t)));
+                if self.mr.rpt() {
+                    let tsdo = self.tim.min("tSDO");
+                    self.need(Rule::tSDO, self.rpt_mark, tsdo, t1, k1, name, None, "RD DQ CAL after the read preamble training MRW, DQS is driven only after tSDO");
                 }
                 self.rl_band("MPC");
                 self.last_mpc_rd = Some(m);

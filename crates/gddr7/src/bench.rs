@@ -231,9 +231,12 @@ impl Bench {
     /// Reset, straps, WCK start, CA training exit, CSP and the mode register programming of a normal start (§3.1). `mrs` lists the extra
     /// (mr, opcode) writes after the latency registers. Leaves the bench in normal operation with `cyc` the next frame.
     pub fn bring_up(&mut self, lats: &Lats, extra: &[(u8, u16)]) {
-        let tm = self.dev.timings().clone();
-        let _ = tm;
-        // power up: RESET_n low with straps, WCK_t low / WCK_c high
+        self.to_csp();
+        self.program(lats, extra);
+    }
+
+    /// RESET_n low with the straps, then high; returns the time of the rising edge. WCK_t is low and WCK_c high.
+    pub fn power_to_rise(&mut self) -> u64 {
         self.pins.reset_n = Some(false);
         self.pins.wck_t = Some(false);
         self.pins.wck_c = Some(true);
@@ -243,10 +246,13 @@ impl Bench {
         self.eval();
         self.pins.reset_n = Some(true);
         self.eval();
-        let rise = self.t;
+        self.t
+    }
+
+    /// Power-up through the end of CATX: WCK starts after tINIT2 at the slow initialisation rate (<= 2 GHz), 408 cycles, CA activity, CATX.
+    pub fn power_to_catx(&mut self) {
+        self.power_to_rise();
         self.advance(self.dev.config().options.init.tinit2_ps + 5_000);
-        let _ = rise;
-        // WCK runs at a slow initialisation rate (<= 2 GHz) until the CSP
         self.twck = 1000;
         for _ in 0..(400 + 8) {
             self.cycle([Level::P1; 5]);
@@ -261,6 +267,11 @@ impl Bench {
         for _ in 0..16 {
             self.cycle([Level::M1; 5]);
         }
+    }
+
+    /// Power-up, straps, WCK start at the slow initialisation rate, CA training, CATX and the CSP; returns the CK4 cycle of the CSP frame.
+    pub fn to_csp(&mut self) -> i64 {
+        self.power_to_catx();
         let tcatx = self.dev.timings().tcatx;
         // NOP2 for tCATX, then CSP on a multiple of 4 cycles
         let pad = 4 * tcatx + 8;
@@ -275,10 +286,14 @@ impl Bench {
             self.cycle(csp[c].map(Level::from_bit));
         }
         self.cyc = (self.n) / 4;
-        // reset the bench's hh numbering relation: CK4 cycle c covers hh = 8c .. 8c + 7 (n is a multiple of 4 here)
+        // CK4 cycle c covers hh = 8c .. 8c + 7 (n is a multiple of 4 here)
+        self.cyc - 1
+    }
+
+    /// The mode register programming of a normal start after the CSP: latencies, rate, the extra writes, MR0 (PAM3 on) last.
+    pub fn program(&mut self, lats: &Lats, extra: &[(u8, u16)]) {
         let tpost = self.dev.timings().tcsp_post;
         self.nop_frames(tpost + 2);
-        // mode registers: MR0 (PAM3, CABI on), latencies, rate
         let cfg = self.dev.config().clone();
         let mut mrs: Vec<(u8, u16)> = vec![
             (1, (lats.rl | lats.dqerl << 8) as u16),
@@ -287,18 +302,15 @@ impl Bench {
             (4, (lats.wr | lats.rtpsb << 8) as u16),
             (12, (cfg.mr12_code() as u16) << 4),
         ];
-        mrs.extend_from_slice(extra);
-        mrs.push((0, 1 << 8));
-        let mut rest = false;
+        mrs.extend(extra.iter().copied().filter(|e| e.0 != 0));
+        let mr0 = extra.iter().find(|e| e.0 == 0).map(|e| e.1).unwrap_or(0) | 1 << 8;
+        mrs.push((0, mr0));
         for (mr, op) in mrs {
             let c = self.cyc + 1;
-            let mut op = op;
-            if mr == 0 {
-                op |= 1 << 8;
-            }
             self.row(c + 1, RowCmd::Mrs { mr, op });
-            let _ = rest;
-            rest = true;
+            if mr == 15 && op & 1 != 0 {
+                self.par_en = true;
+            }
             let t = self.dev.timings().tmod;
             self.nop_frames(t + 2);
         }

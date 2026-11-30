@@ -331,6 +331,10 @@ impl Device {
     pub fn fatal(&self) -> Option<&Violation> {
         self.fatal.as_ref()
     }
+    /// Time (ps) of the last sleep entry (SLE / SRSE completion), for the sleep-exit tests.
+    pub fn sleep_entered_at(&self) -> u64 {
+        self.sleep_enter_t
+    }
     /// Depth of the read FIFO of the data training (IRA 1), defined here.
     pub const FIFO_DEPTH: usize = 8;
 
@@ -493,7 +497,7 @@ impl Device {
     fn rising(&mut self, t: u64, pins: &PinsIn) {
         if let Some(lt) = self.last_rise_t {
             let period = t - lt;
-            if matches!(self.st, St::Init | St::CaTrain | St::AwaitCsp) && period < 500 && !self.init_wck_flag && self.first_wck_seen {
+            if matches!(self.st, St::Init | St::CaTrain | St::AwaitCsp) && period < 500 && !self.csp_seen && !self.init_wck_flag && self.first_wck_seen {
                 self.init_wck_flag = true;
                 self.viol(Rule::init_wck, None, None, format!("WCK period {period} ps during initialisation, fWCK must stay at or below 2 GHz"));
             }
@@ -518,6 +522,7 @@ impl Device {
                 }
                 self.ca_sample(t, pins);
             }
+            St::Sleep | St::SrSleep => {}
             _ => {
                 let sub = (self.ridx + self.off).rem_euclid(4) as usize;
                 self.fb[sub] = pins.ca;
@@ -561,11 +566,11 @@ impl Device {
                 self.ca_cnt += 1;
                 if bits == [false; 5] {
                     self.low_run += 1;
+                    if self.low_run == 16 && self.st == St::Init {
+                        self.viol(Rule::tINIT3, None, None, format!("CATX complete after {} WCK cycles, WCK must be stable for tINIT3 = 100 nCK4 first", self.init_wck_cnt));
+                    }
                 } else {
                     if self.low_run >= 16 {
-                        if self.st == St::Init {
-                            self.viol(Rule::tINIT3, None, None, format!("CATX after {} WCK cycles, WCK must be stable for tINIT3 = 100 nCK4 first", self.init_wck_cnt));
-                        }
                         self.catx_done(t);
                         self.csp_in_await(bits);
                     }
@@ -1258,7 +1263,6 @@ impl Device {
         self.st = St::Normal;
         self.quiet_until = c + self.tm.txp;
         self.quiet_rule = Rule::tXP;
-        self.last_ref_c = self.last_ref_c.max(c - d);
     }
 
     fn srx(&mut self, c: i64) {

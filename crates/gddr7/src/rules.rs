@@ -203,7 +203,7 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tRTRMRS" => r(Rule::tRDMRS),
         "tCSP_PRE" => r(Rule::tCSP_PRE),
         "tSLX_CAT" | "tSLXCAT2RCK" | "tSLXFC" | "tSLX_ECS" | "tHSLEEP" | "tSRFSLP" | "tXHP" | "tXSH" | "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" | "tRCK_AON_SLX" => Some(NotChecked(NC_SLEEP)),
-        "tECSint" | "tECSC" | "tCSP2IRD_ECS" | "tPGM" | "tPGM_EXIT" | "tPGMPST" | "tABREF" | "tREFIPB" => Some(NotChecked(NC_ECS)),
+        "tECSint" | "tECSC" | "tCSP2IRD_ECS" | "tPGM" | "tPGM_EXIT" | "tPGMPST" | "tABREF" | "tREFIPB" | "tRAASRF" => Some(NotChecked(NC_ECS)),
         "tVREFCA" | "tVREFCA2" | "tVREFD" | "tVREFD2" | "tVREFD_mode" | "tVS" => Some(NotChecked(NC_VREF)),
         "tCATE" | "tCATE2RCK" | "tDQE_POST" | "tCAOSCO" | "tCAOSCINT" | "tDCC" | "tCSP_ACK_PRE" | "tCSP_ACK_POST" | "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
         "tRCK_ST" | "tRCK_HS" | "tRCKPST" | "tRCKST2SP" | "tRD2RCKSTOP" | "tRCKSTRT2RD" | "tRCKSP2ST" | "tRCKSTOP2MR9_12" | "tRCKSTOP2PDE" | "tRCKSTRT2PDE" | "tRCKSTRT2MRS" | "tRCKSTOP2MRS"

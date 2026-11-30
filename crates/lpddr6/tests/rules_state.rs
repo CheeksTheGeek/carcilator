@@ -182,7 +182,7 @@ fn pd_exit(t: &mut Tb, b: u64, k: u64, width_ps: u64, ck_stop_to: Option<u64>) -
     (n, rise)
 }
 fn cycles_for(t: &Tb, ps: u64) -> u64 {
-    (ps + t.tck - 1) / t.tck
+    ps.div_ceil(t.tck)
 }
 #[test]
 fn t_cspd() {
@@ -271,7 +271,7 @@ fn t_xp() {
             let lim = (7000u64).max(4 * tck as u64);
             let tcksnc = 1 + ((cycles_for(&t, 3000) + 1) & !1);
             let mmin = n + ((tcksnc + 3) & !1);
-            let m = if neg { mmin } else { mmin + (lim / tck as u64 + 1) / 2 * 2 };
+            let m = if neg { mmin } else { mmin + (lim / tck as u64).div_ceil(2) * 2 };
             let el = m * t.tck - rise;
             if neg && el >= lim {
                 continue; // at this rate the smallest legal spacing already exceeds tXP
@@ -707,7 +707,7 @@ fn prac_alert_and_rfm() {
 fn t_abo_act() {
     state_opt(Rule::tABO_ACT, true, prac_opts(), |t, b| {
         let e = hammer(t, b, 3);
-        let late = e + (ns(t, 180.0) as u64 + 8) & !1;
+        let late = (e + (ns(t, 180.0) as u64 + 8)) & !1;
         t.act(late, 1, 3);
         late
     }, |t, b| {

@@ -41,7 +41,7 @@ fn t_ras() {
 fn t_rc() {
     check(Rule::tRC, |t| tm(t).tras + tm(t).trppb, |t, b, g| {
         let tras = tm(t).tras as u64;
-        assert!(tras % 2 == 0);
+        assert!(tras.is_multiple_of(2));
         t.act(b, 0, 5);
         t.pre(b + 2 + tras, 0, false);
         t.act(b + g, 0, 6);
@@ -82,7 +82,7 @@ fn t_rrd() {
 fn t_faw() {
     check_min(Rule::tFAW, 16, |t| tm(t).tfaw, |t, b, g| {
         let e = tm(t).trrd as u64;
-        assert!(e % 2 == 0);
+        assert!(e.is_multiple_of(2));
         for (k, bk) in [0u8, 4, 8, 12].iter().enumerate() {
             t.act(b + k as u64 * e, *bk, 3);
         }

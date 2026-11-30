@@ -88,6 +88,11 @@ pub struct Phy {
     /// The receive pair of this lane is swapped on the board (a physical property, set by the test bench): every bit that arrives is the complement of the bit sent, until the MAC
     /// asserts RxPolarity (PIPE 8.17: the PHY inverts the received data while RxPolarity is asserted). USB3 6.4.2, 6.13.7.
     pub pair_swapped: bool,
+    /// Test hook (a bit error on the line): the header bits of the next received data block are XORed with this mask before they are passed on (`RxSyncHeader`), PIPE 8.15: the PHY
+    /// passes the raw header, the MAC handles the errors (USB3 6.3.2.4, 7.3.12).
+    pub bh_inject: Option<u8>,
+    /// Header errors injected so far.
+    pub bh_injected: u32,
 }
 
 impl Phy {
@@ -121,6 +126,8 @@ impl Phy {
             oz_n: 0,
             oz_ones: true,
             pair_swapped: false,
+            bh_inject: None,
+            bh_injected: 0,
         };
         p.reset_queues();
         p
@@ -150,6 +157,13 @@ impl Phy {
             self.rx_skp_end = None;
             r.rx_start_block = true;
             r.rx_sync_header = if s.k != inv { 0b1100 } else { 0b0011 };
+            if !s.k {
+                if let Some(m) = self.bh_inject.take() {
+                    r.rx_sync_header ^= m & 15;
+                    r.rx_hdr_injected = true;
+                    self.bh_injected += 1;
+                }
+            }
             if self.fault == PhyFault::RxBadSyncHeader && s.k {
                 r.rx_sync_header = 0b0101;
             }

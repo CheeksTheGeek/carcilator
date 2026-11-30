@@ -232,6 +232,43 @@ fn data_path_symbol_lock_polarity_and_errors() {
     assert!(got.iter().any(|&(d, k, s)| d == SUB && k && s == rxs::DECODE_ERR), "{got:?}");
 }
 
+/// The MAC sends data blocks (U0 idle) at 10 GT/s while the line delivers data blocks; one received header is XORed with `mask`; the MAC sends a TS1 block (Recovery) after it when `react`.
+fn bh_run(mask: u8, react: bool, h: &mut H) {
+    h.reset();
+    h.power(pd::P0);
+    h.m.rate = 1;
+    h.wait_status();
+    h.m.tx_elec_idle = false;
+    let mut blk = 0u32;
+    for i in 0..6000u32 {
+        let pos = (i % 16) as u8;
+        h.line_in = LineItem::Sym2(Sym { d: 0x5a, k: false });
+        let ts1_at = if react { 400 } else { u32::MAX };
+        let recovery = i / 16 >= ts1_at / 16 && ts1_at != u32::MAX;
+        h.m.tx_start_block = pos == 0;
+        h.m.tx_sync_header = if recovery { 0b1100 } else { 0b0011 };
+        h.m.tx_data = if recovery && pos == 0 { 0x1e } else { 0x5a };
+        if pos == 0 {
+            blk += 1;
+            if blk == 20 {
+                h.phy.bh_inject = Some(mask);
+            }
+        }
+        h.step();
+    }
+}
+
+#[test]
+fn block_header_errors_are_handled_by_the_mac_not_the_phy() {
+    // one bit wrong: corrected, no Recovery; the MAC that goes to Recovery anyway is wrong (same rule)
+    for (mask, react, ok) in [(0b0001, false, true), (0b0001, true, false), (0b0011, true, true), (0b0101, false, false), (0b1010, true, true)] {
+        let mut h = H::new(PhyFault::None);
+        bh_run(mask, react, &mut h);
+        assert_eq!(h.phy.bh_injected, 1);
+        assert_eq!(h.chk.rule_set().is_empty(), ok, "mask {mask:04b} react {react}: {:?}", h.chk.v.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+    }
+}
+
 /// The negative for one PIPE rule: the reported rule IDs.
 fn neg(rule: PipeRule) -> Vec<&'static str> {
     let mut h = H::new(match rule {
@@ -320,6 +357,7 @@ fn neg(rule: PipeRule) -> Vec<&'static str> {
                 h.step();
             }
         }
+        PipeRule::HeaderError => bh_run(0b0011, false, &mut h),
         PipeRule::RxBlock => {
             h.reset();
             h.power(pd::P0);

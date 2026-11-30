@@ -1675,7 +1675,7 @@ impl Mac {
             L::PollActive => {
                 if self.ts_consec >= 8 && self.tx.is_empty() {
                     // the Loopback bit of the TS2 link function (Table 6-6 bit 2) of a port directed to be the loopback master (7.5.11)
-                    self.tx_linkfn = if self.lb.master_req && !self.cfg.gen2 && !self.x2_on { 4 } else { 0 };
+                    self.tx_linkfn = if self.lb.master_req && !self.x2_on { 4 } else { 0 };
                     self.set(L::PollConfig);
                     return self.run(far_term);
                 }
@@ -2146,7 +2146,7 @@ impl Mac {
                 self.replay_pre_u0();
                 return true;
             }
-            if !from_rec && !self.cfg.gen2 && !self.x2_on && lf & 1 == 0 {
+            if !from_rec && !self.x2_on && lf & 1 == 0 {
                 // Polling.Idle exits to Loopback: as the master when directed, as the slave when the partner's TS2 had the Loopback bit (7.5.4.10.2)
                 if self.lb.master_req {
                     self.lb_enter(true);

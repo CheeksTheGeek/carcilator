@@ -10,6 +10,10 @@
 use super::*;
 use std::collections::VecDeque;
 
+/// The Gen 2 SKP and SKPEND symbols (Table 6-13).
+const SKP_G2: u8 = 0xcc;
+const SKPEND_G2: u8 = 0x33;
+
 /// K28.3 (BERC / BCNT) and K28.7 (BRST) as 8b/10b control symbol values.
 pub const K28_3: u8 = 0x7c;
 pub const K28_7: u8 = 0xfc;
@@ -61,6 +65,27 @@ pub struct LoopState {
     synced: bool,
     /// Slave: the first COM arrived (symbol lock): nothing is retransmitted before it.
     locked: bool,
+    /// Gen 2 (no BERT, 6.8.4): data blocks the master sent (the program's `Bdat(n)` is `n` blocks), blocks queued to send, data blocks since the last SKP ordered sets, blocks
+    /// received back, blocks of the master's pattern that came back wrong or missing, the next block number expected back, and the symbols of the block being received.
+    pub g2_sent: u32,
+    g2_left: u32,
+    g2_since_skp: u32,
+    pub g2_rx_ok: u32,
+    pub g2_rx_err: u32,
+    g2_next: Option<u32>,
+    g2_acc: Vec<u8>,
+}
+
+/// The Gen 2 loopback test block number `idx` (defined here: the first two symbols are the block number, the other fourteen a function of it that no idle sequence or scrambler
+/// state produces, so that the master tells its own pattern from the slave's idle blocks before the loop starts).
+pub fn g2_block(idx: u32) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    b[0] = idx as u8;
+    b[1] = (idx >> 8) as u8;
+    for (j, x) in b.iter_mut().enumerate().skip(2) {
+        *x = (idx.wrapping_mul(31) as u8) ^ (j as u8).wrapping_mul(7) ^ 0xa5;
+    }
+    b
 }
 
 impl Mac {
@@ -87,8 +112,118 @@ impl Mac {
         self.lb.exits = 0;
     }
 
+    /// One symbol received in Gen 2 Loopback.Active: the slave sends every symbol (block) back as received, SKP ordered sets included (no adjustment: both ends run one clock);
+    /// the master collects data blocks and checks them against the pattern.
+    fn lb_rx_g2(&mut self, s: Sym) {
+        if !self.lb.master {
+            let mut s = s;
+            if !s.k {
+                self.lb.bdat_rx += 1;
+                if self.fault == Fault::LoopCorrupt(self.lb.bdat_rx as u32) {
+                    s = Sym::d(s.d ^ 0x01);
+                }
+            }
+            self.lb.out.push_back(s);
+            return;
+        }
+        if s.k {
+            self.lb.g2_acc.clear();
+            return;
+        }
+        self.lb.g2_acc.push(s.d);
+        if self.lb.g2_acc.len() < 16 {
+            return;
+        }
+        let blk: Vec<u8> = std::mem::take(&mut self.lb.g2_acc);
+        let idx = u32::from(blk[0]) | u32::from(blk[1]) << 8;
+        let good = blk[..] == g2_block(idx)[..];
+        match (self.lb.g2_next, good) {
+            // the slave's own idle blocks before it loops back
+            (None, false) => {}
+            (_, false) => {
+                self.lb.g2_rx_err += 1;
+                self.lb.g2_next = self.lb.g2_next.map(|n| n + 1);
+            }
+            (n, true) => {
+                if n.is_some_and(|n| n != idx) {
+                    self.lb.g2_rx_err += 1;
+                }
+                self.lb.g2_rx_ok += 1;
+                self.lb.g2_next = Some(idx + 1);
+            }
+        }
+    }
+
+    /// Gen 2 Loopback.Active: the slave echoes, the master sends its blocks (a SKP ordered set pair after every 40 data blocks: 2 x Z, 6.4.3.3 rule 3) and leaves when the program
+    /// is done and the echoes of what it sent have come back.
+    fn run_loop_active_g2(&mut self) -> Item {
+        if self.lfps_rx_prev && self.lfps_rx_len >= self.cfg.ns(300) {
+            self.set(L::LoopExit);
+            return self.run_loop_exit();
+        }
+        if !self.lb.master {
+            return match self.lb.out.pop_front() {
+                Some(s) => Item::Sym(s),
+                None => Item::Idle,
+            };
+        }
+        if self.lb.out.is_empty() {
+            if self.lb.g2_since_skp >= 40 {
+                self.lb.g2_since_skp = 0;
+                for _ in 0..2 {
+                    for _ in 0..20 {
+                        self.lb.out.push_back(Sym::k(SKP_G2));
+                    }
+                    self.lb.out.push_back(Sym::k(SKPEND_G2));
+                    for _ in 0..3 {
+                        self.lb.out.push_back(Sym::k(0x40));
+                    }
+                }
+            } else if self.lb.g2_left > 0 || matches!(self.lb.program.front(), Some(Cmd::Bdat(_))) {
+                if self.lb.g2_left == 0 {
+                    if let Some(Cmd::Bdat(n)) = self.lb.program.pop_front() {
+                        self.lb.g2_left = n;
+                    }
+                }
+                self.lb.g2_left = self.lb.g2_left.saturating_sub(1);
+                self.send_g2_block();
+            } else if matches!(self.lb.program.front(), Some(Cmd::Exit)) {
+                // the echoes of the blocks sent have to come back first (the slave started a little late: only blocks it saw can come back)
+                let back = self.lb.g2_rx_ok + self.lb.g2_rx_err;
+                if self.lb.g2_next.is_none() && self.lb.wait < 4000 || back + 8 < self.lb.g2_sent && self.lb.wait < 4000 {
+                    self.lb.wait += 1;
+                    self.send_g2_block();
+                } else {
+                    self.set(L::LoopExit);
+                    return self.run_loop_exit();
+                }
+            } else {
+                // Brst / Berc do not exist at Gen 2 (6.8.4); anything else keeps the stream going
+                if self.lb.program.pop_front().is_none() {
+                    self.send_g2_block();
+                }
+            }
+        }
+        match self.lb.out.pop_front() {
+            Some(s) => Item::Sym(s),
+            None => Item::Idle,
+        }
+    }
+
+    fn send_g2_block(&mut self) {
+        let b = g2_block(self.lb.g2_sent);
+        self.lb.g2_sent += 1;
+        self.lb.g2_since_skp += 1;
+        for d in b {
+            self.lb.out.push_back(Sym::d(d));
+        }
+    }
+
     /// One symbol received in Loopback.Active (the parser is bypassed).
     pub(super) fn lb_rx(&mut self, s: Sym) {
+        if self.cfg.gen2 {
+            return self.lb_rx_g2(s);
+        }
         if self.lb.master {
             self.lb.hist.push_back(s);
             if self.lb.hist.len() > 4 {
@@ -163,6 +298,9 @@ impl Mac {
 
     /// Loopback.Active: the slave retransmits, the master runs its program.
     pub(super) fn run_loop_active(&mut self) -> Item {
+        if self.cfg.gen2 {
+            return self.run_loop_active_g2();
+        }
         // the Loopback LFPS exit handshake: LFPS from the partner (the master directed to exit)
         if self.lfps_rx_prev && self.lfps_rx_len >= self.cfg.ns(300) {
             self.set(L::LoopExit);

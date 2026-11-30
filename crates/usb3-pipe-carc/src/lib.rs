@@ -243,6 +243,10 @@ pub struct Usb3PipeHost {
     /// `+USB3_POLARITY=m`: the device's receive pair of lane 0 / lane 1 (bit 0 / bit 1) is swapped on the board (`Phy::pair_swapped`: every bit arrives complemented until the RTL asserts RxPolarity; the
     /// line checker taps the line before it, so it sees the logical stream; Gen 1: the 10-bit groups, Gen 2: the 132-bit blocks).
     pol_mask: u8,
+    /// `+USB3_BHERR=m[,lane]`: once the host has sent its first bulk OUT data at 10 GT/s the header bits of the next data block that reaches the device's PHY (lane `lane`, default 0) are XORed with `m`
+    /// (README 7.18). Cleared once injected.
+    bh_mask: u8,
+    bh_lane: usize,
     /// `+USB3_COMPLIANCE`: the partner is a compliance tester, not a host (README 7.10)
     comp: Option<CompTester>,
 }
@@ -540,6 +544,8 @@ impl Foreign for Usb3PipeHost {
             looped,
             loop_end: None,
             pol_mask: init.plusarg("USB3_POLARITY=").and_then(|v| v.parse().ok()).unwrap_or(0),
+            bh_mask: init.plusarg("USB3_BHERR=").and_then(|v| v.split(',').next().and_then(|x| x.parse().ok())).unwrap_or(0),
+            bh_lane: init.plusarg("USB3_BHERR=").and_then(|v| v.split(',').nth(1).and_then(|x| x.parse().ok())).unwrap_or(0),
             comp: init.test_plusarg("USB3_COMPLIANCE").then(|| CompTester { dwell: init.plusarg("USB3_DWELL=").and_then(|v| v.parse().ok()).unwrap_or(8000), started: None, pings: 0, next_ping: 0, ping_until: 0, done: false }),
         }
     }
@@ -601,6 +607,13 @@ impl Foreign for Usb3PipeHost {
         }
         while host_on && self.host_next <= t {
             self.host_step();
+        }
+        if self.bh_mask != 0 && self.rate() == 1 && self.host.stats.bulk_out_bytes > 0 {
+            let m = std::mem::take(&mut self.bh_mask);
+            match self.phy2.as_mut() {
+                Some(p2) => p2.lane[self.bh_lane.min(1)].bh_inject = Some(m),
+                None => self.phy.bh_inject = Some(m),
+            }
         }
         let far = if self.comp.is_some() { reset_n && self.cyc > 64 } else { self.host.mac.term_on };
         let (ph, line_out) = if let Some(p2) = self.phy2.as_mut() {
@@ -785,6 +798,13 @@ impl Usb3PipeHost {
             if got < sent {
                 self.host.stats.failed = Some(format!("BERT: {sent} BERC sent, {got} BCNT received"));
             }
+            // Gen 2 (no BERT): the blocks the master sent have to come back, none wrong
+            if self.g2_seen {
+                let lb = self.host.mac.loopback();
+                if lb.g2_rx_ok < 100 || lb.g2_rx_err > 0 {
+                    self.host.stats.failed = Some(format!("Gen 2 loopback: {} blocks came back right, {} wrong", lb.g2_rx_ok, lb.g2_rx_err));
+                }
+            }
         }
         self.lchk.finish_ps(self.now_ps);
         let (nl, np) = (self.lchk.v.len(), self.pchk.v.len());
@@ -805,9 +825,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} lb_blk={} lb_berr={} cycles={} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

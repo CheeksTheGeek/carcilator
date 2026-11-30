@@ -374,8 +374,25 @@ struct BertDir {
     flagged_loop: bool,
 }
 
+/// The checker's view of a Gen 2 loopback (`U3-B6`): the data blocks of each direction after its SDS, and the slave's position in the master's sequence.
+#[derive(Default)]
+struct G2Loop {
+    active: [bool; 2],
+    /// The symbols of the block being collected, per direction.
+    acc: [Vec<u8>; 2],
+    /// The data blocks of the master (direction 0) and the number of the slave's (direction 1) data blocks compared.
+    blocks: Vec<[u8; 16]>,
+    echo: usize,
+    /// The slave's echo started (its first block that is not the master's block of the same number) at this master block.
+    pos: Option<usize>,
+    mism: u32,
+    flagged: bool,
+    compared: u64,
+}
+
 pub struct Checker {
     neg: [NegDir; 2],
+    g2l: G2Loop,
     /// A TS2 with the Loopback bit was seen: the link is entering Loopback (Gen 1x1).
     lb_seen: bool,
     bert: [BertDir; 2],
@@ -465,7 +482,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default(), lb_seen: false, bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default(), lb_seen: false, g2l: G2Loop::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -595,6 +612,13 @@ impl Checker {
                         self.d[dir].y_flagged = true;
                         self.flag(Rule::SkpInterval, t, format!("{} symbols without a SKP ordered set", self.d[dir].y));
                     }
+                }
+                if self.g2l.active[dir] {
+                    // Gen 2 Loopback.Active: the blocks are test data, not packets
+                    self.d[dir].y = 0;
+                    self.d[dir].last_act = t;
+                    self.g2_loop_sym(dir, sym, t);
+                    return;
                 }
                 self.d[dir].rx.push(sym, t);
                 while let Some(e) = self.d[dir].rx.pop_ev() {
@@ -861,9 +885,67 @@ impl Checker {
         true
     }
 
+    /// One symbol of direction `dir` in a Gen 2 loopback (x1): data blocks of 16 data symbols are collected (a control symbol is a SKP ordered set or other ordered set: not compared);
+    /// the master's blocks are kept, the slave's are compared with them (`U3-B6`). The slave's own idle blocks before it starts to loop back (it has the same scrambler seed and so sends
+    /// the same idle sequence) equal the master's block of the same number; its echo starts at the first block that does not, and has to be a block the master sent.
+    fn g2_loop_sym(&mut self, dir: usize, sym: Sym, t: u64) {
+        if sym.k {
+            self.g2l.acc[dir].clear();
+            return;
+        }
+        self.g2l.acc[dir].push(sym.d);
+        if self.g2l.acc[dir].len() < 16 {
+            return;
+        }
+        let mut blk = [0u8; 16];
+        blk.copy_from_slice(&self.g2l.acc[dir]);
+        self.g2l.acc[dir].clear();
+        if dir == 0 {
+            self.g2l.blocks.push(blk);
+            return;
+        }
+        let i = self.g2l.echo;
+        self.g2l.echo += 1;
+        let limit = self.cfg.bert_channel_errors;
+        let g = &mut self.g2l;
+        let msg = match g.pos {
+            None => {
+                if i >= g.blocks.len() || g.blocks[i] == blk {
+                    // the slave's own idle block of the same number (or one the master has not got that far with): not the echo yet
+                    None
+                } else if let Some(m) = g.blocks.iter().position(|b| *b == blk) {
+                    g.pos = Some(m + 1);
+                    g.compared += 1;
+                    None
+                } else {
+                    // not a block the master sent: the echo of the master's block of the same number, altered
+                    g.pos = Some(i + 1);
+                    g.compared += 1;
+                    g.mism += 1;
+                    (g.mism > limit && !g.flagged).then(|| format!("block {i} the slave sends back ({blk:02x?}) is not a block the master sent"))
+                }
+            }
+            Some(p) => {
+                g.compared += 1;
+                let ok = g.blocks.get(p) == Some(&blk);
+                g.pos = Some(p + 1);
+                if ok {
+                    None
+                } else {
+                    g.mism += 1;
+                    (g.mism > limit && !g.flagged).then(|| format!("block {} sent back differs from the master's block {p}", g.compared))
+                }
+            }
+        };
+        if let Some(m) = msg {
+            self.g2l.flagged = true;
+            self.flag(Rule::LoopBlocks, t, m);
+        }
+    }
+
     /// An LFPS burst of a link in Loopback: the Loopback LFPS exit handshake (80 us .. 2 ms, `U3-B5`). Returns whether it was one.
     fn lb_burst(&mut self, dir: usize, s: u64, len: u64) -> bool {
-        if !self.lb_seen || !(self.bert[0].active || self.bert[1].active) {
+        if !self.lb_seen || !(self.bert[0].active || self.bert[1].active || self.g2l.active[0] || self.g2l.active[1]) {
             return false;
         }
         // the port that started the handshake may be back in Polling.LFPS while the other port's burst still goes on: its next burst is not part of the handshake
@@ -881,6 +963,7 @@ impl Checker {
                 // answered: the handshake is done, both ports go to Rx.Detect
                 self.lb_exit = None;
                 self.lb_seen = false;
+                self.g2l = G2Loop::default();
                 self.bert = [BertDir::default(), BertDir::default()];
             }
         }
@@ -1492,6 +1575,9 @@ impl Checker {
                 }
                 self.d[dir].saw_sds = true;
                 self.d[dir].after_sds = true;
+                if self.lb_seen && self.cfg.gen2 && !self.cfg.x2 {
+                    self.g2l.active[dir] = true;
+                }
             }
             RxEv::Ts { two, linkfn, ok } => {
                 if self.cfg.gen2 {
@@ -1503,7 +1589,7 @@ impl Checker {
                     }
                     self.after_ctl(dir, t0);
                 }
-                if two && linkfn & 0b101 == 0b100 && !self.cfg.gen2 && !self.cfg.x2 {
+                if two && linkfn & 0b101 == 0b100 && !self.cfg.x2 {
                     self.lb_seen = true;
                 }
                 self.on_training(dir, t0);

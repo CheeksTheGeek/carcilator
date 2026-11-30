@@ -164,6 +164,9 @@ module usb3_dev_pipe #(
   logic [8:0] tsr [0:15];
   integer ts_consec, after_first, idle_consec;
   logic [7:0] ts_last_lf;
+  logic       l_ctl;
+  logic       l_lock2;          // Gen 2 loopback slave: a block start was seen (retransmission starts on a block boundary)
+  integer     l_blk_n;
   logic       pol0, pol1;   // lane polarity inversion found in Polling.RxEQ (6.4.2.1, 6.13.7: per lane): RxPolarity of lane 0 / lane 1
   // Loopback slave (7.5.11, 6.8.4.1; Gen 1x1, loopback in the 8b domain, defined here as in crates/usb3/src/mac/loopback.rs)
   logic [7:0] l_ec, l_berc_ec, l_out_d;
@@ -1762,12 +1765,43 @@ module usb3_dev_pipe #(
     end
   endtask
 
+  // Gen 2 block header (6.3.2.4, 7.3.12, 7.3.13): the PHY passes the raw RxSyncHeader (PIPE 8.15), so the receiver handles the errors. A single-bit error is corrected (Soft Error Count + 1,
+  // no Recovery); an uncorrectable header (two bits wrong: both valid headers are two bits away) is reported and the port goes to Recovery from U0; the block is dropped (read as an unknown
+  // control block, A5h). A lane that is invalid is Recovery too (the BH0 / BH1 association is optional, 7.3.13: not done). Fault 68: Recovery also on a corrected header; fault 69: an
+  // uncorrectable header is read as a data block (no Recovery).
+  integer soft_err;
+  function automatic integer pop4(input [3:0] v);
+    pop4 = v[0] + v[1] + v[2] + v[3];
+  endfunction
+  task automatic bh_rx(input sb, input [3:0] sh_in, input [7:0] d_in, output [3:0] sh_o, output [7:0] d_o);
+    integer d1, d2;
+    begin
+      sh_o = sh_in; d_o = d_in;
+      if (sb) begin
+        d1 = pop4(sh_in ^ 4'b0011); d2 = pop4(sh_in ^ 4'b1100);
+        if (d1 == 0 || d2 == 0) begin end
+        else if (d1 == 1 || d2 == 1) begin
+          sh_o = (d1 == 1) ? 4'b0011 : 4'b1100;
+          soft_err = soft_err + 1;
+          if (fault == 7'd68 && st == S_U0) want_rec = 1;
+        end else if (fault == 7'd69) begin
+          sh_o = 4'b0011;
+        end else begin
+          sh_o = 4'b1100; d_o = 8'hA5;
+          if (st == S_U0) want_rec = 1;
+        end
+      end
+    end
+  endtask
+
   // one received Gen 2 symbol: block framing from the PHY (RxStartBlock / RxSyncHeader), control blocks (SYNC reseeds the descrambler, SDS, training sets, SKP), data blocks
-  task automatic rx_symbol2(input [7:0] d, input sb, input [3:0] sh);
-    logic [7:0] dv;
+  task automatic rx_symbol2(input [7:0] d_raw, input sb, input [3:0] sh_raw);
+    logic [7:0] dv, d;
+    logic [3:0] sh;
     logic ok, tseq;
     integer j;
     begin
+      bh_rx(sb, sh_raw, d_raw, sh, d);
       if (sb) begin rg_ctl = (sh == 4'b1100); rg_idx = 0; end
       if (rg_ctl) begin
         if (rg_idx == 0) begin
@@ -1963,8 +1997,11 @@ module usb3_dev_pipe #(
 
   task automatic lane_push2(input integer lane, input sb, input [3:0] sh, input [7:0] d);
     logic [16:0] e;
+    logic [3:0] shc;
+    logic [7:0] dc;
     begin
-      e = {4'b0000, sh, sb, d};
+      bh_rx(sb, sh, d, shc, dc);
+      e = {4'b0000, shc, sb, dc};
       if (lane == 0) begin
         if (rf0_n >= 16) begin rf0_r = (rf0_r + 1) % 16; rf0_n = rf0_n - 1; end
         rf0[rf0_w] = e; rf0_w = (rf0_w + 1) % 16; rf0_n = rf0_n + 1;
@@ -2445,7 +2482,7 @@ module usb3_dev_pipe #(
     scd1c = 0; scd2c = 0; scd_tx_units = 0; scd_tx_after_rx = 0; scd2_tx_after_rx = 0; lb_n = 0; lb_acc = 0; lb_synced = 0; pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0;
     remote_credit1 = 0; local_free1 = 4; tx_cred_idx1 = 0; rx_cred_idx1 = 0; got_cred1 = 0;
     t_scr1 = G2_SEED1; r_scr1 = G2_SEED1; tx_dc1 = 0; tx_bal1 = 0; rg_ctl1 = 0; rg_idx1 = 0; rg_kind1 = 0; hb_n = 0; hdr_left = 0; x_sb1 = 0; x_sh1 = 4'b0011;
-    fb_pend = 0; pol0 = 0; pol1 = 0; x2_on = 0; x2_pwr = 0; rx_aligned = 0; rx_in_os = 0; w2_unit = 0; o_txdet_prev = 0; t_lfsr1 = 16'h8000; skp_nth = 0; idle_nth = 0; lf1_n = 0; x_d1 = 0; x_k1 = 0; o_pd1 = 4'd2; o_txei1 = 1; o_txdet1 = 0;
+    fb_pend = 0; pol0 = 0; pol1 = 0; soft_err = 0; x2_on = 0; x2_pwr = 0; rx_aligned = 0; rx_in_os = 0; w2_unit = 0; o_txdet_prev = 0; t_lfsr1 = 16'h8000; skp_nth = 0; idle_nth = 0; lf1_n = 0; x_d1 = 0; x_k1 = 0; o_pd1 = 4'd2; o_txei1 = 1; o_txdet1 = 0;
     x2_rx_reset();
     for (k_i = 0; k_i < 8; k_i = k_i + 1) dl1[k_i] = 15'h0200;
     fault25_done = 0; fault26_done = 0; fault27_done = 0; fault30_done = 0; fault31_done = 0; fault33_done = 0; fault34_done = 0; fault35_done = 0; fault20_done = 0; fault23_done = 0; fault24_done = 0; fault28_done = 0;
@@ -2670,16 +2707,17 @@ module usb3_dev_pipe #(
       end
       S_POLL_IDLE, S_REC_IDLE, S_HOT_EXIT: begin
         o_txei = 0;
-        if (u_idx >= u_len && idle_consec >= 8 && after_first >= 16 && !(st == S_POLL_IDLE && ts_last_lf[2] && !ts_last_lf[0] && !g2 && !x2_on && cyc - t_st < LOOP_LATE)) begin
+        if (u_idx >= u_len && idle_consec >= 8 && after_first >= 16 && !(st == S_POLL_IDLE && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on) && cyc - t_st < LOOP_LATE)) begin
           if (st == S_HOT_EXIT) begin
             reset_function();
             enter_u0(0);
             emit_u0();
-          end else if (st == S_POLL_IDLE && ts_last_lf[2] && !ts_last_lf[0] && !g2 && !x2_on) begin
+          end else if (st == S_POLL_IDLE && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on)) begin
             // the TS2 ordered sets of the Configuration substate carried the Loopback bit: this port is the loopback slave (7.5.4.10.2, 7.5.11)
             st = S_LOOP; t_st = cyc; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
             o_txei = 1;   // no symbol this clock (the data is ignored): electrical idle until the first symbol to retransmit
             l_ec = 0; l_berc_ec = 0; l_bert = 0; l_pend_com = 0; l_lock = 0; l_berc_i = 0; l_lfsr = 16'hffff; l_bdat = 0; l_bcnt = 0; l_brst = 0;
+            l_lock2 = 0; l_blk_n = 0;
           end else if (ts_last_lf[0] && ever_u0) begin
             // the TS2 ordered sets of the Configuration substate carried the Reset bit: Hot Reset (7.5.12)
             hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0;
@@ -2838,7 +2876,19 @@ module usb3_dev_pipe #(
         // Loopback.Active, slave (7.5.11.3): retransmit one clock later (electrical idle while nothing arrives); the master's Loopback LFPS exit handshake (an LFPS burst) ends it
         o_txdet = 0;
         o_txei = !rx_valid;
-        if (rx_valid) begin
+        if (g2) begin
+          // Gen 2 (6.8.4, 7.5.11.3.1): no BERT commands; every received block is retransmitted exactly as received (header bits and symbols, no correction, no scrambler), from the first
+          // block start on (the transmitter starts on a block boundary); at Gen 2x2 per lane (7.5.11.2). Fault 70: one data symbol (the 3000th) is sent back altered.
+          if (rx_valid && rx_start_block) begin l_lock2 = 1; l_ctl = (rx_sync_header == 4'b1100); end
+          if (rx_valid && l_lock2) begin
+            tx_data <= rx_data; tx_start_block <= rx_start_block; tx_sync_header <= rx_sync_header;
+            if (fault == 7'd70 && !l_ctl) begin
+              l_blk_n = l_blk_n + 1;
+              if (l_blk_n == 3000) tx_data <= rx_data ^ 8'h01;
+            end
+            x_d1 = rx_data1; x_sb1 = rx_start_block1; x_sh1 = rx_sync_header1;
+          end else o_txei = 1;
+        end else if (rx_valid) begin
           loop_sym(rx_data_k, rx_data);
           if (l_lock) begin tx_data <= l_out_d; tx_data_k <= l_out_k; end else o_txei = 1;
         end

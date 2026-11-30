@@ -69,4 +69,7 @@ pub struct PhySigs {
     /// Not a PIPE pin: the model's own knowledge for the checker (rule `U3-PIPE-12`): the symbol delivered with `RxValid` is the complement of the symbol the far end sent (the pair is
     /// swapped and `RxPolarity` has not undone it, or `RxPolarity` is asserted on a lane that is not swapped).
     pub rx_inverted: bool,
+    /// Not a PIPE pin: this block's header was corrupted on the line (`Phy::bh_inject`); `RxSyncHeader` carries the raw bits, the block itself is a data block (rule `U3-PIPE-11` does not
+    /// judge the header bits of such a block, the PHY passes them on, PIPE 8.15).
+    pub rx_hdr_injected: bool,
 }

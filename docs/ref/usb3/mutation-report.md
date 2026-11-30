@@ -10,12 +10,13 @@ run counting only through its own rule ID, never through a timeout). Mutants run
 | checker | mutants | not compiled | killed | explained (equivalent) | unexplained | not run |
 |---|---|---|---|---|---|---|
 | `usb3-pipe/src/checker.rs` (PIPE-in-USB rules `U3-PIPE-*`) | 202 | 0 | 201 | 1 | **0** | 0 |
-| `usb3/src/checker.rs` (line / link / protocol checker `U3-*`) | 968 | 0 | 644 | 6 | 62 | 256 |
+| `usb3/src/checker.rs` (line / link / protocol checker `U3-*`) | 968 | 0 | 959 | 9 | **0** | 0 |
 
-`usb3-pipe` is closed. The `usb3` checker (2,900 lines of line-level state machines for four line modes: Gen 1, Gen 1x2, Gen 2, Gen 2x2) is **not**: the run
-reached source line 2,434 of 2,900; of the 712 mutants run 644 were killed after the new tests, 6 are equivalent, 62 were still alive, and the last 256 mutants
-(the remaining transaction-layer rules: stream ID, isochronous, notification, ping, ...) were not run. The status of every mutant that was run is in
-`docs/ref/usb3/mutation-results/usb3-final.tsv` (and `usb3pipe-final.tsv`).
+Both are closed. The first round left the `usb3` checker (2,900 lines of line-level state machines for four line modes: Gen 1, Gen 1x2, Gen 2, Gen 2x2) with 62
+unexplained survivors and 256 mutants of the transaction layer not run. The second round ran the 256 (142 killed on the tests of round one plus the new ones, 60 alive:
+the stream OUT / IN rules, the descriptor walk, the checker's own timeouts, the response time) and wrote the tests below; every mutant that was alive in either round
+was run again against them: 128 of the 140 were killed at once, 12 stayed alive; 3 of those 12 (`dir == 0` of the "ITP missing" check) fell to a run in which only the host is Active, and the other 9 are equivalent (the six of round one and three more, below). The status of every mutant is in
+`docs/ref/usb3/mutation-results/usb3-final.tsv` (and `usb3pipe-final.tsv`): `KILLED`, `EQUIVALENT`.
 
 ## New tests (`crates/usb3/tests/`, `crates/usb3-pipe/tests/boundary.rs`)
 
@@ -33,7 +34,41 @@ reached source line 2,434 of 2,900; of the 712 mutants run 644 were killed after
 
 No checker defect was found: every limit was already right, only unpinned.
 
-## Equivalent mutants (7)
+### Second round (`crates/usb3/tests/boundary_txn.rs`, `boundary_txn2.rs`, `boundary_txn3.rs`, `boundary_lines.rs`)
+
+The tests place packets at a chosen tick with `W::run` between a queued packet and the next one (the first flagged gap is the pinned constant; each was measured once
+against the harness and moves by one tick when the limit it pins moves by one tick) and, for the checker's own timeouts, call `Checker::advance(base + offset)` on a
+checker that was fed up to `base` (the scan every 64 ticks belongs to the feed path and does not take part).
+
+* `boundary_txn.rs`: LAU / LXU after LGO_Ux (first flagged gap 2000 ticks), `LXU` in answer to LGO_U3 (and not to U1 / U2, and not for the host's LXU to a device LGO_U3), LPMA
+  without LAU (and not when the other side's request is open), advertisement places (first LGOOD = 7, an LCRD before the LGOOD), `AckSeq` with each of its two conditions
+  alone, LGOOD / LBAD latency (first flagged 1271 ticks), ITP interval (first flagged 58499 below, 66501 above: 125 us +- 8 us), an ITP from the device, device
+  notification types 0..15 and the FUNCTION_WAKE payload (8 bits), TP direction clauses one at a time, device SETUP, endpoint-0 IN data packets, SETUP packet fields each alone,
+  host ACK response time (first flagged 1500 ticks after the data packet; a PING or STATUS is not that ACK), StaleAddress for data packets and TPs from the device and
+  host after a Hot Reset, Port Capability buffers, isochronous ACK TP rules (PING first, NumP 0, sequence 0, interval still open), stream ID on an endpoint without
+  streams, the data packet payload gap.
+* `boundary_txn2.rs`: ACK(Prime) / ACK(NoStream) / ACK(Stream) fields with each condition alone, ERDY with NumP 0 / not Idle / invalid ID, the descriptor lengths of the walk
+  (bLength 0, 1, 2, exact fit, one past the end).
+* `boundary_txn3.rs`: link-alive (7490 ticks after the harness's last activity), Port Capability time (20 ms), PM_LC_TIMER (2400 ticks after the LGO), ITP "none within
+  250 us" and "missing for a bus interval", unacknowledged header packet (2 x tDHPResponse; not when LBAD answered), the LFPS exit answer timeout at `advance` (2 ms for U1 / U2, 10 ms
+  for U3), device response time (first flagged gap 164: 200 ticks from the request's last symbol), a run where only the host is Active (no ITP rules
+  for the device, an unacknowledged host packet is not the device's lateness), stream OUT data packets (DP(Prime) / DP(NoStream) fields alone, Stream ID 0, ACK per data
+  packet, ACK with Retry fields alone, sequence after the packet), isochronous OUT interval still open, IN stream ID rules, the rest of the configuration descriptor
+  walk (interface of 8 bytes, long descriptors of other types, next-interface boundary of the endpoint count, companion position and length, endpoint size rule
+  only for endpoint descriptors of 7 bytes and more).
+* `boundary_lines.rs`: the Gen 1x2 and Gen 2x2 silence after LPMA (a symbol put on a tap copy at a chosen tick after the bench's own last symbol: the bench ends at the
+  LPMA; first flagged tick 52 at Gen 1x2, 182 at Gen 2x2, both directions), each of the two data-length copies of a Gen 2 data packet header alone wrong (the
+  header's own symbols are drained from the transmitter and one scrambled line bit flipped: the scrambler is additive, the bit flips in the descrambled byte), the
+  SDS ordered set of a Gen 2 stream that went Active without one (not "running"), a second one is, and a repeated SDS in training.
+
+Observations (not changed: limits are never widened). The silence after LPMA at Gen 1x2 is `t > t0 + 50` in 1000 ps ticks (51 ns); the Gen 1 x1 site uses the same `50`
+in 2000 ps ticks (101 ns) and the Gen 2 sites `k(75)` (150 ns). Whether the Gen 1x2 allowance should be `k(50)` (the same 100 ns) is a decision about a limit; the test
+pins what the checker does today.
+
+No checker defect was found: every limit was already right, only unpinned. The `usb3` sources are unchanged (tests and docs only), so the `tools/usb3` run_all /
+run_ext gates do not apply.
+
+## Equivalent mutants (10)
 
 | site | mutant | reason |
 |---|---|---|
@@ -41,14 +76,6 @@ No checker defect was found: every limit was already right, only unpinned.
 | `usb3/checker.rs:1192` | `gap < 10_000_000` -> `9_999_999` | The checker's time base is the 2000 ps Gen 1 tick (825 ps at Gen 2): burst starts are multiples of one tick, and 10 000 000 ps is one: moving a bound by 1 ps cannot change a comparison. |
 | `usb3/checker.rs:1193` (4) | `2_000_000` -> `1_999_999`, `2_400_000` -> `2_400_001`, `4_000_000` -> `3_999_999`, `4_800_000` -> `4_800_001` | Same: inclusive bounds on multiples of the tick, moved outward by 1 ps. (The inward moves are killed.) |
 | `usb3/checker.rs:1706` | `20_000_000` -> `20_000_001` | Same: `now - a0 > lim` with both sides multiples of the tick. |
-
-## Not closed in the processed range (62), by cause
-
-* Gen 1x2 and Gen 2x2 silence after LPMA (`checker.rs:715`, `716`, `1032`, `1033`, 8 mutants): the same rule as the Gen 1 / Gen 2 sites that the new tests pin, but
-  those two line modes can only reach a U1 entry through the model benches, which end the run at the LPMA and offer no way to place a symbol relative to it.
-* `1671` (`SdsOrder`, `&&` -> `||`), `1914` (`DphReplica`, the second copy of the length), `2008` (`DppFollowsDph` gap): the first needs a stream that carries an SDS in
-  Polling.Active with `saw_sds` clear; the second needs two different length copies (the transmit models always send identical copies); the third is a defensive
-  check that every stream tried (a SKP between the DPH and DPP at Gen 1 and Gen 2) trips an earlier rule for.
-* `2069` .. `2424` (51 mutants): the transaction layer: link-command timing (`PmHandshake` 2165 / 2179, 6), `U3Entry`, `LmpFormat`, `TpDirection`, the ITP
-  interval window (`2226`, 8), `FunctionWake`, `ResponseTime`, `StaleAddress`, `SetupPacket`, isochronous and stream rules. They need transaction-level scenarios
-  with picosecond placement and were not written.
+| `usb3/checker.rs:2718` | `t0 > r.t1` -> `>=` | At `t0 == r.t1` the next test `t0 - r.t1 > k(200)` is `0 > 200`, false either way. |
+| `usb3/checker.rs:2734` | `entry_t != 0` -> `!= 1` | The test sits inside `phase == Active`, and a port that is Active entered at a tick well beyond 1 (training precedes it): the operand is true both ways. |
+| `usb3/checker.rs:2744` | `u0_t != 0` -> `!= 1` | Same: `u0_t` is the tick of entering U0, never 0 or 1. |

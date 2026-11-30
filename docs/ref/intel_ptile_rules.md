@@ -132,6 +132,23 @@ as endpoints with the Port 0 EP sideband (a model extension). An x4 port carries
 | PT-MP-01 | A | a port other than Port 0 has no 10-bit tag requester: its non-posted requests use tags 0..255 (T9 / T8 clear); Port 0's tags are checked by PT-ID-02 / PT-ID-06 | 4.4.8 Tbl 58 |
 | PT-MP-02 | M | the negotiated link width a port reports in `tl_cfg` 0x1C does not exceed the lanes of the port (x8 ports 8, x4 ports 4) | 3.1 Tbl 12, 4.10 Tbl 74 |
 
+## Configuration intercept interface (683059 4.11 Tbl 76, Fig. 41; EP only, optional)
+
+The CII lets the application see a configuration request when it reaches the controller, delay it (`cii_halt_i`) and replace the data of a write or of a read's completion
+(`cii_override_en_i` / `cii_override_din_i`). Addresses 0xD00..0xFFF (the Intel VSEC) are mapped to it. `[I]` The guide gives Fig. 41 (a waveform without numbers) and "cii_req can
+be deasserted many cycles after the deassertion of cii_halt": the model holds `cii_req_o` at least 6 cycles, releases it once `cii_halt_i` was low 3 cycles in a row, takes the override of
+the last cycle `cii_req_o` is high, and leaves 2 cycles between requests (`CII_MIN`, `CII_LAT`, `CII_GAP`). Reads are shown too (`cii_wr_o` low). Not shown (guide note): PF AER
+Uncorrectable Error Mask / Severity writes and a few reads; the shell shows them all.
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-CI-01 | M | the `cii_*` fields (first_be, func, vf_active, vf_num, wr, addr, dout) are valid and stable while `cii_req_o` is high and zero while it is low | 4.11 Tbl 76 |
+| PT-CI-02 | M | `cii_req_o` is high at least 6 cycles and falls only once `cii_halt_i` has been low for 3 consecutive cycles | 4.11, Fig. 41 [I: the numbers] |
+| PT-CI-03 | M | `cii_func_num_o` names an enabled PF; `cii_wr_vf_active_o` only with SR-IOV and `cii_vf_num_o` below that PF's VFs | 4.11 Tbl 76 |
+| PT-CI-04 | A | `cii_halt_i` is not held longer than the limit (the configuration request would be hung; default 100000 cycles) | 4.11 [I: the limit] |
+| PT-CI-05 | A | `cii_override_en_i` only while `cii_req_o` is high (two idle cycles of grace for an application that registers it) | 4.11 Tbl 76 |
+| PT-CI-06 | M | two requests are separated by at least 2 cycles with `cii_req_o` low | 4.11 [I] |
+
 ## R-tile deltas (683501 v26.1.1): interface differences that make an R-tile shell a different shape
 
 Not implemented as a shell (gap); recorded so a later shell does not guess. All from `4.3.1` unless noted.

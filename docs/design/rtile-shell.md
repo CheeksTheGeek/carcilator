@@ -61,7 +61,7 @@ reconfiguration reader (cap-list walk, 17-byte sweep; a DMA start and an interru
 
 ## Gaps
 
-* **Not done (this round): 2x8 / 4x4 bifurcation, SR-IOV VFs, CII.** What each needs, so that the next round does not start from zero:
+* **Not done on the R-tile (done on the P-tile, `ptile-shell.md` PS7 / PS8 / PS9, with the pieces the R-tile shell can reuse: `ptile_carc::conv::FnMap`, the bridge's per-function FLR and discard / UR, `pcie4_carc::build_core_with` for per-port plusargs, `pcie4_carc::cii` and `ptile_carc::cii::CiiPort`): 2x8 / 4x4 bifurcation, SR-IOV VFs, CII.** What each needs on the R-tile's shape:
   * Bifurcation: every port is its own link and configuration space, so one `ptile_carc::bridge::Bridge` (one pcie4 `Core`, one host program) per port behind one foreign
     module; the port table has Port 0 only (`ports.py`: `p1_` .. `p3_` rows with the widths of the x8 / x4 cores, per-mode lists of which ports exist), `gen_shell.py` /
     `gen_tb.py` / `check_ports.py` generate and re-check N port groups, the checker runs per port, the reference application is instantiated once per port (its ports renamed,

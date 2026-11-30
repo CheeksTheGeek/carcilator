@@ -10,6 +10,7 @@
 
 pub mod cfg;
 pub mod cfgspace;
+pub mod cii;
 pub mod core;
 pub mod ep;
 pub mod fast;

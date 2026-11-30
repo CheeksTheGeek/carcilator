@@ -907,6 +907,11 @@ impl Core {
         self.ep.borrow().cfg.get((byte / 4) as usize).copied().unwrap_or(0)
     }
 
+    /// The mailbox between the core and the host program (the CII queue of an Intel shell lives there).
+    pub fn host_mail(&self) -> &Rc<RefCell<HostMail>> {
+        &self.host
+    }
+
     /// The multi-function state (a multi-function configuration only): PF and VF configuration spaces, the SR-IOV map.
     pub fn multi_fn(&self) -> Option<&Rc<RefCell<crate::multifn::MultiFn>>> {
         self.multi.as_ref()

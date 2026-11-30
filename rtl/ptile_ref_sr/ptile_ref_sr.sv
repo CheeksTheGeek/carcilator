@@ -719,37 +719,47 @@ module ptile_ref_sr #(
   end
 
   // ------------------------------------------------------------------ configuration intercept interface (CII = 1)
-  // The configuration writes of the VFs are the only way this application learns a VF's bus master / MSI-X state (guide 3.2.1.2); PF writes are
-  // tracked too (the reference reads the PFs through tl_cfg, the CII is the cross-check the host programs rely on). The application never halts
-  // the controller and never overrides, except for the VSEC window (VSEC = 1: config 0xD00..0xD3F reads return the register file, writes store).
+  // The configuration writes of the VFs are the only way this application learns a VF's bus master / MSI-X state (guide 3.2.1.2). What it does with the
+  // interface (registers of the Intel VSEC window, config 0xD00.., 16 DWs; VSEC = 1):
+  //   0xD00 BLOCK_BME   bit 0: every VF write to the Command register has its bus-master bit cleared (the override replaces the write data)
+  //   0xD04 HALT        cycles cii_halt_i is held when a request that is not a VSEC access arrives (the controller waits)
+  //   0xD08.. scratch   plain registers (a read returns what a write stored: the read completion data is the override)
+  // FAULT 30: cii_halt_i is never released; FAULT 31: cii_override_en_i is raised with no request.
   reg        cii_prev;
   reg [7:0]  cii_c;
-  reg [31:0] cii_old;
-  reg [9:0]  cii_ra;
-  reg        cii_rd_pend;
-  integer    cii_cycles;
-  initial begin cii_override_en = 1'b0; cii_override_din = 32'h0; cii_halt = 1'b0; cii_prev = 1'b0; cii_rd_pend = 1'b0; end
+  reg [31:0] cii_halt_cnt;
+  initial begin cii_override_en = 1'b0; cii_override_din = 32'h0; cii_halt = 1'b0; cii_prev = 1'b0; cii_halt_cnt = 32'h0; end
   always @(posedge clk) begin
     cii_prev <= cii_req;
     if (rst || CII == 0) begin
-      cii_override_en <= 1'b0; cii_halt <= 1'b0;
+      cii_override_en <= 1'b0; cii_halt <= 1'b0; cii_halt_cnt <= 32'h0;
     end else begin
       cii_c = ctx_of(cii_func_num, cii_wr_vf_active, cii_vf_num);
+      if (cii_halt_cnt != 32'h0) begin
+        cii_halt_cnt <= cii_halt_cnt - 32'h1;
+        if (cii_halt_cnt == 32'h1 && FAULT != 30) cii_halt <= 1'b0;
+      end
       if (cii_req && !cii_prev) begin
         // a request: its fields are valid now
-        if (cii_wr && cii_c < NCTX) begin
-          // VF configuration writes: Command (0x04, dword 1: bus master bit 2), MSI-X Message Control (dword at 0xA0, bits 31:30)
-          if (cii_wr_vf_active) begin
-            if (cii_addr == 10'd1 && cii_hdr_first_be[0]) vf_bme[cii_c] <= cii_dout[2];
-            if (cii_addr == 10'd40 && cii_hdr_first_be[3]) begin vf_mxen[cii_c] <= cii_dout[31]; vf_mxmask[cii_c] <= cii_dout[30]; end
-          end
-        end
         if (VSEC != 0 && cii_addr >= 10'h340 && cii_addr < 10'h350) begin
           if (cii_wr) vsec[cii_addr[3:0]] <= cii_dout;
           else begin cii_override_en <= 1'b1; cii_override_din <= vsec[cii_addr[3:0]]; end
+        end else begin
+          if (VSEC != 0 && vsec[1] != 32'h0) begin cii_halt <= 1'b1; cii_halt_cnt <= vsec[1]; end
+          if (FAULT == 30) cii_halt <= 1'b1;
+          if (cii_wr && cii_wr_vf_active && cii_c < NCTX) begin
+            // VF configuration writes: Command (0x04 = dword 1: bus master bit 2), MSI-X Message Control (0xA0 = dword 40, bits 31:30)
+            if (cii_addr == 10'd1 && cii_hdr_first_be[0]) begin
+              if (VSEC != 0 && vsec[0][0]) begin
+                cii_override_en <= 1'b1; cii_override_din <= cii_dout & ~32'h4; vf_bme[cii_c] <= 1'b0;
+              end else vf_bme[cii_c] <= cii_dout[2];
+            end
+            if (cii_addr == 10'd40 && cii_hdr_first_be[3]) begin vf_mxen[cii_c] <= cii_dout[31]; vf_mxmask[cii_c] <= cii_dout[30]; end
+          end
         end
       end
       if (!cii_req) cii_override_en <= 1'b0;
+      if (FAULT == 31) cii_override_en <= 1'b1;
     end
   end
 

@@ -6,6 +6,8 @@
 //!   function, a DMA and an interrupt on every function (MSI on a PF, MSI-X on all, the VFs' own tables), concurrent GOs, a function-level
 //!   reset of a VF and of PF1.
 //! * `ptile_vf_flr`: the VF FLR alone (the short program of the FLR fault runs).
+//! * `ptile_cii` (a configuration with the CII): the application follows a VF's bus-master bit through the intercepted configuration writes, serves
+//!   the Intel VSEC window (0xD00..) with data overrides, overrides a VF's Command write, and halts configuration requests.
 
 use crate::programs::{le, rd32, REG, SRC};
 use pcie4_carc::host::{Enumerated, Host, MSIX_ADDR, MSIX_DATA};
@@ -21,13 +23,17 @@ fn sriov_entry(h: &mut Host) -> Fut<'_> {
 fn vf_flr_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(ptile_vf_flr(h))
 }
+fn cii_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(ptile_cii(h))
+}
 
-pub const NAMES: &[&str] = &["ptile_sriov", "ptile_vf_flr"];
+pub const NAMES: &[&str] = &["ptile_sriov", "ptile_vf_flr", "ptile_cii"];
 
 /// Register the programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
     register("ptile_sriov", sriov_entry as ExtraFn);
     register("ptile_vf_flr", vf_flr_entry as ExtraFn);
+    register("ptile_cii", cii_entry as ExtraFn);
 }
 
 /// One function of the run: its index (names its host memory region and MSI-X messages), function number, BAR0 and MSI-X table.
@@ -268,5 +274,74 @@ async fn ptile_vf_flr(h: &mut Host) -> Result<(), String> {
     let a = rd32(h, vf0.bar + REG + 8).await?;
     h.check(a == 0, &format!("VF0 LEN after its FLR: {a:#x}"));
     h.print("PCIE4: ptile_vf_flr: one VF reset, its registers back at reset values");
+    Ok(())
+}
+
+/// Write a VF's Command register (bus master bit) through its own configuration space; returns the register read back.
+async fn vf_bme(h: &mut Host, f: &Fun, on: bool) -> Result<u32, String> {
+    h.cfg_fn = f.func;
+    let r = async {
+        h.cfg_write(0x04, if on { 0x4 } else { 0 }, 0x3).await?;
+        h.cfg_read(0x04).await
+    }
+    .await;
+    h.cfg_fn = 0;
+    r
+}
+
+/// A DMA run that must be refused: the application does not know a bus master (STATUS ERROR with code 0xD, no data moved).
+async fn dma_refused(h: &mut Host, f: &Fun, what: &str) -> Result<(), String> {
+    h.host_mem_write(src_of(f), &pattern(0xd0 + f.idx, 256));
+    let st = dma_f(h, f, 256, 0x100, 0).await?;
+    h.check(st & 2 != 0 && st >> 4 & 0xf == 0xd, &format!("{}: {what}: STATUS {st:#x} (want ERROR with code 0xD: no bus master)", f.label));
+    h.mem_write(f.bar + REG + 20, &le(0xb)).await?;
+    Ok(())
+}
+
+/// The configuration intercept interface end to end (run with `rtl/ptile_ref_sr` built with CII = 1).
+async fn ptile_cii(h: &mut Host) -> Result<(), String> {
+    let (funs, _) = sriov_functions(h, 2).await?;
+    let vf0 = *funs.iter().find(|f| f.label == "VF0").ok_or("no VF0")?;
+    let vf1 = *funs.iter().find(|f| f.label == "VF1").ok_or("no VF1")?;
+    for f in [&vf0, &vf1] {
+        msix_setup(h, f, 8).await?;
+    }
+    // (1) the application learned from the intercepted writes that the VFs are bus masters: a DMA with an MSI-X works
+    exercise(h, &vf0, 0x40, false).await?;
+    // (2) the host clears VF0's bus master bit: the application sees the write and refuses the next DMA; setting it again restores it
+    let cmd = vf_bme(h, &vf0, false).await?;
+    h.check(cmd & 4 == 0, &format!("VF0 Command {cmd:#x} after clearing bus master"));
+    dma_refused(h, &vf0, "bus master cleared").await?;
+    let cmd = vf_bme(h, &vf0, true).await?;
+    h.check(cmd & 4 != 0, &format!("VF0 Command {cmd:#x} after setting bus master"));
+    exercise(h, &vf0, 0x41, false).await?;
+    // (3) the Intel VSEC window: reads return what the application holds (the override replaces the completion's data), writes reach it
+    for (k, v) in [(2u32, 0xcafe_0001u32), (3, 0x1234_5678), (15, 0xffff_ffff)] {
+        h.cfg_write(0xd00 + 4 * k, v, 0xf).await?;
+    }
+    for (k, v) in [(2u32, 0xcafe_0001u32), (3, 0x1234_5678), (15, 0xffff_ffff), (4, 0)] {
+        let got = h.cfg_read(0xd00 + 4 * k).await?;
+        h.check(got == v, &format!("VSEC register {k} reads {got:#x}, wrote {v:#x}"));
+    }
+    // (4) the application overrides a VF's Command write (BLOCK_BME): the controller stores the overridden data
+    h.cfg_write(0xd00, 1, 0xf).await?;
+    let cmd = vf_bme(h, &vf1, true).await?;
+    h.check(cmd & 4 == 0, &format!("VF1 Command {cmd:#x}: the write of bus master was overridden to clear it"));
+    dma_refused(h, &vf1, "bus master write overridden").await?;
+    h.cfg_write(0xd00, 0, 0xf).await?;
+    let cmd = vf_bme(h, &vf1, true).await?;
+    h.check(cmd & 4 != 0, &format!("VF1 Command {cmd:#x} once the override is off"));
+    exercise(h, &vf1, 0x42, false).await?;
+    // (5) the application halts configuration requests: the same read takes longer by the halt
+    let t0 = h.clocks();
+    h.cfg_read(0).await?;
+    let base = h.clocks() - t0;
+    h.cfg_write(0xd04, 3000, 0xf).await?;
+    let t1 = h.clocks();
+    h.cfg_read(0).await?;
+    let held = h.clocks() - t1;
+    h.cfg_write(0xd04, 0, 0xf).await?;
+    h.check(held > base + 1000, &format!("a configuration read takes {base} engine clocks, {held} while the application holds cii_halt_i for 3000 cycles"));
+    h.print(&format!("PCIE4: ptile_cii: bus master followed through the CII, VSEC window, write override, halt ({base} -> {held} clocks)"));
     Ok(())
 }

@@ -25,6 +25,9 @@ CORE_OUT = ['p0_rx_st_data_o', 'p0_rx_st_hdr_o', 'p0_rx_st_tlp_prfx_o', 'p0_rx_s
             'p0_tx_st_ready_o', 'p0_tx_cdts_limit_o', 'p0_tx_cdts_limit_tdm_idx_o', 'p0_link_up_o', 'p0_dl_up_o', 'p0_ltssm_state_o',
             'p0_reset_status_n', 'p0_tl_cfg_ctl_o', 'p0_tl_cfg_add_o', 'p0_tl_cfg_func_o', 'p0_dl_timer_update_o', 'p0_pm_state_o',
             'p0_pm_dstate_o', 'p0_flr_rcvd_pf_o', 'p0_10bits_tag_req_en_o', 'p0_flr_rcvd_vf_o', 'p0_flr_rcvd_pf_num_o', 'p0_flr_rcvd_vf_num_o']
+CII_IN = ['p0_cii_override_en_i', 'p0_cii_override_din_i', 'p0_cii_halt_i']
+CII_OUT = ['p0_cii_req_o', 'p0_cii_hdr_poisoned_o', 'p0_cii_hdr_first_be_o', 'p0_cii_func_num_o', 'p0_cii_wr_vf_active_o', 'p0_cii_vf_num_o',
+           'p0_cii_wr_o', 'p0_cii_addr_o', 'p0_cii_dout_o']
 SV_OUT = {'coreclkout_hip': 'free-running at coreclkout_mhz', 'p0_pin_perst_n': 'the pin_perst_n input, passed through'}
 TIED = {
     'tx_p_out': 'the link is inside the core (two engines exchanging lanes in Rust)', 'tx_n_out': 'the link is inside the core',
@@ -126,7 +129,13 @@ def params(c, port=0):
         p['VF_MSIX_TABLE_SIZE'] = num(c.get('vf_msix_table_size'), 16)
         p['VF_MSIX_TABLE_OFFSET'] = num(c.get('vf_msix_table_offset'), 0xE000)
         p['VF_MSIX_PBA_OFFSET'] = num(c.get('vf_msix_pba_offset'), 0xF800)
+    if truthy(c.get('cii_enabled', 'false')):
+        p['CII'] = 1   # the Configuration Intercept Interface (guide 4.11) on every port
     return c.get('Component_Name', 'ptile_pcie_0'), mode, int(round(half)), mhz, p
+
+
+def is_cii(p):
+    return p.get('CII', 0) != 0
 
 
 def is_sriov(p):
@@ -150,17 +159,18 @@ def generate(cfg_path, out_path):
     if not re.fullmatch(r'[A-Za-z_]\w*', name):
         raise SystemExit(f'gen_shell: Component_Name {name!r} is not a module name')
     sriov = any(is_sriov(p) for p in plist)
-    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov)]
+    cii = any(is_cii(p) for p in plist)
+    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii)]
     tied, unread = dict(TIED), dict(UNREAD)
     for r in P.R:
         if r['flag'] == 'sr' and sriov:
             (tied if r['dir'] == 'output' else unread)[r['name']] = 'VF error flag interface: not modelled'
     # the per-port lists of a bifurcated IP: the same ports under the prefix of each port
-    core_out_k = [[pk(n, k) for n in CORE_OUT] for k in range(nports)]
+    core_out_k = [[pk(n, k) for n in CORE_OUT + (CII_OUT if cii else [])] for k in range(nports)]
     # the foreign modules of all ports have one signature (the simulator links them to one Rust entry point): Ports 1.. drive the 10-bit tag port
     # Port 0 alone has in the guide into a wire of their own
     hidden = [pk('p0_10bits_tag_req_en_o', k) for k in range(1, nports)]
-    core_in_k = [[pk(n, k) for n in CORE_IN] for k in range(nports)]
+    core_in_k = [[pk(n, k) for n in CORE_IN + (CII_IN if cii else [])] for k in range(nports)]
     core_out = [n for lst in core_out_k for n in lst if n not in hidden]
     core_in = [n for lst in core_in_k for n in lst]
     t_all, u_all = {}, {}

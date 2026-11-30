@@ -71,7 +71,7 @@ def main():
     nports = len(P.BIF[mode])
     plist = [p0] + [gen_shell.params(cfg, k)[4] for k in range(1, nports)]
     sriov = any(gen_shell.is_sriov(p) for p in plist)
-    cii = False
+    cii = any(gen_shell.is_cii(p) for p in plist)
     if nports > 1 and (x_ns is not None or no_flr):
         raise SystemExit('gen_tb: --x-tx-valid-ns / --no-flr-done are single-port options')
     if app is None:

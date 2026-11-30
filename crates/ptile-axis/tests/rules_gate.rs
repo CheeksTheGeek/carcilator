@@ -332,7 +332,50 @@ fn negatives() -> Vec<(&'static str, Neg)> {
                 x.tl_ctl = 0x10; // x16 reported by an x8 port
             }
         }),
+        ("PT-CI-01", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 112, 0x40);
+            s[105].cii_dout = 0x1234; // the data changes while the request is held
+        }),
+        ("PT-CI-02", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 103, 0x40); // three cycles: shorter than the least
+        }),
+        ("PT-CI-03", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 112, 0x40);
+            for x in s[100..112].iter_mut() {
+                x.cii_func = 3; // one function is enabled
+            }
+        }),
+        ("PT-CI-04", |s, c| {
+            c.cii = true;
+            c.cii_halt_limit = 10;
+            for x in s[100..130].iter_mut() {
+                x.cii_halt = true;
+            }
+        }),
+        ("PT-CI-05", |s, c| {
+            c.cii = true;
+            s[100].cii_override_en = true; // no request
+        }),
+        ("PT-CI-06", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 112, 0x40);
+            cii_req(s, 113, 125, 0x44); // one idle cycle between the two
+        }),
     ]
+}
+
+/// A well-formed CII request in cycles `from..to`: the fields of a write of 0x5a to dword `addr`.
+fn cii_req(s: &mut [Sample], from: usize, to: usize, addr: u16) {
+    for x in s[from..to].iter_mut() {
+        x.cii_req = true;
+        x.cii_first_be = 0xf;
+        x.cii_wr = true;
+        x.cii_addr = addr;
+        x.cii_dout = 0x5a;
+    }
 }
 
 /// SR-IOV on: PF 0 with 4 VFs, 2 of them enabled.

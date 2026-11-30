@@ -7,7 +7,7 @@ Usage: faults.py --list | --id <name> | --rule <name> | --args <name> | --host <
 import sys
 
 # name: (FAULT value, rule, extra run plusargs, host program, binary tag[, port the fault is in])
-# binary tags: x8 = samples/ptile_x8.json with rtl/ptile_ref; sr8 = samples/ptile_x8_sriov.json (2 PFs, 4 + 2 VFs) with rtl/ptile_ref_sr
+# binary tags: x8 = samples/ptile_x8.json with rtl/ptile_ref; sr8 = samples/ptile_x8_sriov.json (2 PFs, 4 + 2 VFs) with rtl/ptile_ref_sr, cii8 = the same with the CII, mp2x8 / mp4x4 = the bifurcated samples
 FAULTS = {
     'extra-data-cycle': (1, 'PT-FR-07', '', 'dma_e2e', 'x8'),
     'valid-not-ready': (2, 'PT-RD-01', '+PTILE_TX_STALL=9,4', 'dma_e2e', 'x8'),
@@ -27,6 +27,9 @@ FAULTS = {
     'vf-not-enabled': (21, 'PT-VF-02', '', 'ptile_sriov', 'sr8'),
     'vf-flr-never-completed': (22, 'PT-FL-06', '+PTILE_FLR_LIMIT=6000', 'ptile_vf_flr', 'sr8'),
     'vf-flr-wrong-vf': (23, 'PT-FL-07', '', 'ptile_vf_flr', 'sr8'),
+    # configuration intercept interface (samples/ptile_x8_cii.json with rtl/ptile_ref_sr, CII = 1)
+    'cii-halt-stuck': (30, 'PT-CI-04', '+PTILE_CII_HALT_LIMIT=3000', 'ptile_cii', 'cii8'),
+    'cii-override-without-request': (31, 'PT-CI-05', '', 'ptile_cii', 'cii8'),
     # bifurcation: the fault is injected in the application of one port (+PTILE_FAULT_PORT), the run must end in THAT port's checker
     'port1-valid-not-ready': (2, 'PT-RD-01', '+PTILE_TX_STALL=9,4 +PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1),
     'port1-10bit-tag': (16, 'PT-MP-01', '+PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1),

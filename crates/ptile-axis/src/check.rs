@@ -23,10 +23,17 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-VF-01", "A"), ("PT-VF-02", "A"), ("PT-VF-03", "M"), ("PT-VF-04", "M"),
     ("PT-FL-05", "M"), ("PT-FL-06", "A"), ("PT-FL-07", "A"), ("PT-FL-08", "M"),
     ("PT-MP-01", "A"), ("PT-MP-02", "M"),
+    ("PT-CI-01", "M"), ("PT-CI-02", "M"), ("PT-CI-03", "M"), ("PT-CI-04", "A"), ("PT-CI-05", "A"), ("PT-CI-06", "M"),
 ];
 
+/// Configuration intercept interface timing of the model (`[I]`: the guide's Fig. 41 gives no numbers): `cii_req_o` is high at least this many cycles,
+/// falls only once `cii_halt_i` has been low for `CII_LAT` consecutive cycles, and two requests are separated by `CII_GAP` cycles with it low.
+pub const CII_MIN: u32 = 6;
+pub const CII_LAT: u32 = 3;
+pub const CII_GAP: u32 = 2;
+
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08"];
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -82,6 +89,17 @@ pub struct Sample {
     pub flr_completed_vf: bool,
     pub flr_completed_pf_num: u8,
     pub flr_completed_vf_num: u16,
+    /// The CII (guide 4.11 Tbl 76): the shell's outputs of the last edge and the application's inputs.
+    pub cii_req: bool,
+    pub cii_first_be: u8,
+    pub cii_func: u8,
+    pub cii_vf_active: bool,
+    pub cii_vf_num: u16,
+    pub cii_wr: bool,
+    pub cii_addr: u16,
+    pub cii_dout: u32,
+    pub cii_halt: bool,
+    pub cii_override_en: bool,
 }
 
 impl Sample {
@@ -119,6 +137,16 @@ impl Sample {
             flr_completed_vf: false,
             flr_completed_pf_num: 0,
             flr_completed_vf_num: 0,
+            cii_req: false,
+            cii_first_be: 0,
+            cii_func: 0,
+            cii_vf_active: false,
+            cii_vf_num: 0,
+            cii_wr: false,
+            cii_addr: 0,
+            cii_dout: 0,
+            cii_halt: false,
+            cii_override_en: false,
         }
     }
 }
@@ -129,6 +157,10 @@ pub struct CheckCfg {
     /// Enabled physical functions.
     pub funcs: u8,
     pub sriov: bool,
+    /// The configuration intercept interface is enabled (its rules are checked).
+    pub cii: bool,
+    /// PT-CI-04 `[I]`: cycles the application may hold `cii_halt_i` (a configuration request that waits longer is hung).
+    pub cii_halt_limit: u64,
     /// Which port of a bifurcated IP this is (0..3); ports 1..3 are the x8 / x4 controllers.
     pub port: u8,
     /// Lanes of this port (0 = not checked).
@@ -167,6 +199,8 @@ impl CheckCfg {
             mode,
             funcs: 1,
             sriov: false,
+            cii: false,
+            cii_halt_limit: 100_000,
             port: 0,
             lanes: 0,
             vfs: [0; 8],
@@ -239,6 +273,13 @@ pub struct Checker {
     vf_rcvd_prev: bool,
     /// The cycle each PF's FLR notification rose (PT-FL-08), None when not in FLR.
     pf_flr_since: [Option<u64>; 8],
+    cii_was_req: bool,
+    cii_fields: (u8, u8, bool, u16, bool, u16, u32),
+    cii_age: u32,
+    cii_halt_low: u32,
+    cii_idle: u32,
+    cii_seen: bool,
+    cii_halt_run: u64,
 }
 
 fn bit(v: u32, i: u32) -> bool {
@@ -307,6 +348,13 @@ impl Checker {
             vf_pending: HashMap::new(),
             vf_rcvd_prev: false,
             pf_flr_since: [None; 8],
+            cii_was_req: false,
+            cii_fields: (0, 0, false, 0, false, 0, 0),
+            cii_age: 0,
+            cii_halt_low: 0,
+            cii_idle: 0,
+            cii_seen: false,
+            cii_halt_run: 0,
         }
     }
 
@@ -361,6 +409,7 @@ impl Checker {
         self.credits(s);
         self.cfgout(s);
         self.irq_flr_err(s);
+        self.cii(s);
     }
 
     /// End of run: a TLP still open on either interface was lost (PT-RD-04 for RX; an unfinished TX TLP is PT-FR-07).
@@ -794,6 +843,50 @@ impl Checker {
         if let Some(c) = self.dl_wait && self.cycle - c > self.cfg.dl_timer_window {
             self.v("PT-ST-02", format!("link speed/width/MPS changed {} cycles ago without a dl_timer_update_o pulse", self.cycle - c));
             self.dl_wait = None;
+        }
+    }
+
+    /// The configuration intercept interface (guide 4.11): PT-CI-01..06.
+    fn cii(&mut self, s: &Sample) {
+        if !self.cfg.cii {
+            return;
+        }
+        let f = (s.cii_first_be, s.cii_func, s.cii_vf_active, s.cii_vf_num, s.cii_wr, s.cii_addr, s.cii_dout);
+        if s.cii_req {
+            if !self.cii_was_req {
+                if self.cii_seen && self.cii_idle < CII_GAP {
+                    self.v("PT-CI-06", format!("cii_req_o rose {} cycle(s) after it fell, requests are separated by at least {CII_GAP}", self.cii_idle));
+                }
+                self.cii_seen = true;
+                self.cii_fields = f;
+                self.cii_age = 0;
+                self.cii_halt_low = 0;
+                if s.cii_func >= self.cfg.funcs || (s.cii_vf_active && (!self.cfg.sriov || s.cii_vf_num >= self.cfg.vfs[usize::from(s.cii_func & 7)])) {
+                    self.v("PT-CI-03", format!("cii request for function {} vf_active {} VF {}: not a function of the configuration (PFs {}, SR-IOV {})", s.cii_func, s.cii_vf_active, s.cii_vf_num, self.cfg.funcs, self.cfg.sriov));
+                }
+            } else if f != self.cii_fields {
+                self.v("PT-CI-01", format!("the cii_* fields changed while cii_req_o was high: {:x?} -> {f:x?}", self.cii_fields));
+            }
+            self.cii_age += 1;
+            self.cii_halt_low = if s.cii_halt { 0 } else { self.cii_halt_low + 1 };
+            self.cii_idle = 0;
+        } else {
+            if self.cii_was_req && (self.cii_age < CII_MIN || self.cii_halt_low < CII_LAT) {
+                self.v("PT-CI-02", format!("cii_req_o fell after {} cycles with cii_halt_i low for the last {} (at least {CII_MIN} and {CII_LAT})", self.cii_age, self.cii_halt_low));
+            }
+            if f != (0, 0, false, 0, false, 0, 0) {
+                self.v("PT-CI-01", format!("cii_* fields {f:x?} not zero while cii_req_o is low"));
+            }
+            self.cii_idle += 1;
+        }
+        self.cii_was_req = s.cii_req;
+        // (an application that registers its override sees cii_req_o fall a cycle late: two idle cycles of grace)
+        if s.cii_override_en && !s.cii_req && self.cii_idle > 2 {
+            self.v("PT-CI-05", "cii_override_en_i while cii_req_o is low".into());
+        }
+        self.cii_halt_run = if s.cii_halt { self.cii_halt_run + 1 } else { 0 };
+        if self.cii_halt_run == self.cfg.cii_halt_limit + 1 {
+            self.v("PT-CI-04", format!("cii_halt_i held for {} cycles: the configuration request is hung", self.cfg.cii_halt_limit));
         }
     }
 

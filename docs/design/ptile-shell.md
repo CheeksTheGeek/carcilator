@@ -66,6 +66,17 @@ one is the default of every port; `pcie4_carc::build_core_with`). The simulation
 (`ptile_axis::Mode::X4`, 4 data DWs, `empty` 2 bits `[I]`, the inner core's 128-bit interfaces). `[I]` The x4 ports are Root Port only in the guide; here they are endpoints. Rules PT-MP-01 (tags 0..255 on
 Ports 1..3) and PT-MP-02 (negotiated width within the port's lanes). Not modelled: independent per-port warm resets, the lane map, VF error flags of Port 1, vfio-user on several ports (one socket).
 
+**PS9. CII (configuration intercept interface, guide 4.11).** `"cii_enabled": "true"` generates the `p<n>_cii_*` ports. The one place that sees every configuration request with its function,
+offset, data and byte enables is `pcie4_carc::host::Host::cfg_access` (the pcievhost engine of the composed path serves function 0's writes internally), so the interface is built there: when the
+shell enables `pcie4_carc::cii::Cii` the host posts a `CiiReq` BEFORE it puts the request on the link and waits for the shell's answer; `ptile_carc::cii::CiiPort` shows it to the application as `cii_req_o` with
+`cii_func_num_o` / `cii_wr_vf_active_o` / `cii_vf_num_o` (from the ARI function), `cii_addr_o` (DW address), `cii_hdr_first_be_o`, `cii_wr_o` (writes only), `cii_dout_o` (the register value, first byte in [7:0]); the request is
+held at least 6 cycles and released once `cii_halt_i` has been low 3 cycles (`[I]`: Fig. 41 has no numbers; the guide says `cii_req` may fall "many cycles" after `cii_halt` does), the override of the last cycle (`cii_override_en_i` /
+`cii_override_din_i`) replaces the write data (the host sends the replaced data) or the read completion's data (the host returns it), and two requests are 2 cycles apart. Reads are intercepted too, the VSEC range 0xD00..0xFFF
+is just another access (the application serves it by overriding reads). `cfg_read_many` falls back to single reads while the CII is on. Not modelled: the guide's list of accesses that are not visible (PF AER Uncorrectable Error
+Mask / Severity writes, some reads), CII on the vfio-user path with several ports at once (it works per core; untested). Rules PT-CI-01..06. The reference application `ptile_ref_sr` (CII = 1) follows every VF's
+bus-master and MSI-X bits from the intercepted writes (the way a VF's state reaches an application that has no `tl_cfg` for VFs), serves 16 VSEC registers (0xD00 BLOCK_BME: it overrides VF Command writes to clear bus master; 0xD04
+HALT: it holds `cii_halt_i` for that many cycles on every other request; 0xD08.. scratch), and under +PTILE_FAULT=30 never releases `cii_halt_i`, under 31 raises `cii_override_en_i` with no request.
+
 ## Gates
 
 * `crates/ptile-axis/tests/rules_gate.rs`: rule IDs of the document = `RULES` = negative tests (counts printed), clean baseline in both modes,
@@ -94,7 +105,7 @@ Ports 1..3) and PT-MP-02 (negotiated width within the port's lanes). Not modelle
   the low byte identifies the request) and restores them on its completions; `p0_10bits_tag_req_en_o[0]` follows Device Control 2 bit 12. Prefixes: accepted and
   counted, dropped (the inner link carries none). Rules PT-ID-05 (completion carries T9/T8), PT-ID-06 (T9/T8 only while the port is high).
 * **SR-IOV (2026-11-29, PS7)**: `ptile_sriov`, `ptile_vf_flr` on `ptile_x8_sriov` (2 PFs, 4 + 2 VFs) and `ptile_x16_sriov` PASS composed and fast with `PTILE-CHK: PASS (56 rules)`; the function-aware reference `ptile_ref_sr` also passes `pio_smoke`, `dma_e2e`, `msix_pba`, `ptile_flr`, `ptile_intx`, `ptile_msix_vec` on the single-function x8 configuration; faults PT-VF-01, PT-VF-02, PT-FL-06, PT-FL-07 end with their rule. Open: PF INTx for PFs 1.. (`app_int_i[n>0]` is not forwarded), the VF error flags, 8 PFs / 2K VFs, the PF FLR taking its VFs along is the core's (no per-VF notification).
-* 2x8 / 4x4 multi-port, the RX flow control interface, CII, hot plug, PRS, hard-IP reconfiguration are not modelled; what multi-port and CII need is written down in `rtile-shell.md` (Gaps). The LTSSM output is coarse. Link-up is
+* **Bifurcation and CII (2026-11-29, PS8, PS9)**: `tools/ptile/run_all.sh` runs `2x8` and `4x4` (a host program per port, traffic on every port, composed and fast, TX jitter, RX readyLatency 0) with `PTILE-CHK: PASS (port <k>: ...)` for every port; per-port fault runs end in the checker of the port that has the fault; `ptile_cii` and the SR-IOV programs on the CII configuration PASS; PT-CI-04 / PT-CI-05 fault runs. The RX flow control interface, hot plug, PRS, hard-IP reconfiguration (VF configuration reads through it) are not modelled. The LTSSM output is coarse. Link-up is
   reported 128 cycles after the inner link (an `[I]` choice).
 * `ptile_ref` waits 48 cycles (a tl_cfg sweep and a half) before it looks at the MSI/MSI-X enable and mask bits, because `tl_cfg` is time-multiplexed; its
   MSI vector is `IRQ_CTRL[23:16]`.

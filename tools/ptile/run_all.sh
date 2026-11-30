@@ -95,6 +95,13 @@ if [[ " $MODES " == *" x16 "* ]]; then
     l="sr16-ptile_sriov-$path"; run "$l" sr16 ptile_sriov +PCIE4_PATH=$path; expect_pass "$l"
   done
 fi
+# configuration intercept interface (rtl/ptile_ref_sr with CII = 1): bus master followed through the CII, VSEC window, overrides, halt
+if [[ " $MODES " == *" x8 "* ]]; then
+  build cii8 "$HERE/tools/ptile/samples/ptile_x8_cii.json" && for path in composed fast; do
+    l="cii8-ptile_cii-$path"; run "$l" cii8 ptile_cii +PCIE4_PATH=$path; expect_pass "$l"
+    l="cii8-ptile_sriov-$path"; run "$l" cii8 ptile_sriov +PCIE4_PATH=$path +PTILE_TX_STALL=7,3; expect_pass "$l"
+  done
+fi
 # bifurcation: 2x8 and 4x4, a host program per port (+PORT<n>_PCIE4_HOST), traffic on every port, TX jitter and RX readyLatency at both extremes
 if [[ " $MODES " == *" x8 "* ]]; then
   build mp2x8 "$HERE/tools/ptile/samples/ptile_2x8.json" && for path in composed fast; do

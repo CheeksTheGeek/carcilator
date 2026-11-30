@@ -9,6 +9,7 @@
 
 pub mod conv;
 pub mod bridge;
+pub mod cii;
 pub mod core;
 pub mod programs;
 pub mod programs_sr;
@@ -74,6 +75,23 @@ struct Ports {
     flr_completed_vf: usize,
     flr_completed_pf_num: usize,
     flr_completed_vf_num: usize,
+    cii: Option<CiiPorts>,
+}
+
+/// The CII ports (present when the configuration enables the interface).
+struct CiiPorts {
+    halt: usize,
+    ov_en: usize,
+    ov_din: usize,
+    req: usize,
+    poisoned: usize,
+    first_be: usize,
+    func: usize,
+    vf_active: usize,
+    vf_num: usize,
+    wr: usize,
+    addr: usize,
+    dout: usize,
 }
 
 pub struct PtileCore {
@@ -207,6 +225,17 @@ impl PtileCore {
         io.set_output(p.flr_rcvd_vf, u64::from(o.flr_rcvd_vf));
         io.set_output(p.flr_rcvd_pf_num, u64::from(o.flr_rcvd_pf_num));
         io.set_output(p.flr_rcvd_vf_num, u64::from(o.flr_rcvd_vf_num));
+        if let Some(c) = &p.cii {
+            io.set_output(c.req, u64::from(o.cii.req));
+            io.set_output(c.poisoned, u64::from(o.cii.poisoned));
+            io.set_output(c.first_be, u64::from(o.cii.first_be));
+            io.set_output(c.func, u64::from(o.cii.func));
+            io.set_output(c.vf_active, u64::from(o.cii.vf_active));
+            io.set_output(c.vf_num, u64::from(o.cii.vf_num));
+            io.set_output(c.wr, u64::from(o.cii.wr));
+            io.set_output(c.addr, u64::from(o.cii.addr));
+            io.set_output(c.dout, u64::from(o.cii.dout));
+        }
     }
 }
 
@@ -240,6 +269,9 @@ impl Foreign for PtileCore {
         cfg.trace = pa("PTILE_TRACE").is_some_and(|v| v != "=0");
         cfg.infer_warn = pa("PTILE_INFER_WARN").is_some_and(|v| v != "=0");
         cfg.flr_limit = num("PTILE_FLR_LIMIT=").map(u64::from);
+        cfg.cii_halt_limit = num("PTILE_CII_HALT_LIMIT=").map(u64::from);
+        let cfg_cii = init.param_int("CII").unwrap_or(0) != 0;
+        cfg.cii = cfg_cii;
         let shell = Shell::new(cfg, core).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance));
         let i = |n: &str| idx(init, false, n);
         // (the foreign modules of all ports share one signature, and the simulator may name the ports of every instance after the first of them:
@@ -292,6 +324,20 @@ impl Foreign for PtileCore {
             flr_completed_vf: ip("flr_completed_vf_i"),
             flr_completed_pf_num: ip("flr_completed_pf_num_i"),
             flr_completed_vf_num: ip("flr_completed_vf_num_i"),
+            cii: cfg_cii.then(|| CiiPorts {
+                halt: ip("cii_halt_i"),
+                ov_en: ip("cii_override_en_i"),
+                ov_din: ip("cii_override_din_i"),
+                req: op("cii_req_o"),
+                poisoned: op("cii_hdr_poisoned_o"),
+                first_be: op("cii_hdr_first_be_o"),
+                func: op("cii_func_num_o"),
+                vf_active: op("cii_wr_vf_active_o"),
+                vf_num: op("cii_vf_num_o"),
+                wr: op("cii_wr_o"),
+                addr: op("cii_addr_o"),
+                dout: op("cii_dout_o"),
+            }),
         };
         PtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, port: port as usize, multi: nports > 1 }
     }
@@ -325,6 +371,9 @@ impl Foreign for PtileCore {
             flr_completed_vf: io.input_u64(p.flr_completed_vf) & 1 != 0,
             flr_completed_pf_num: io.input_u64(p.flr_completed_pf_num) as u8 & 7,
             flr_completed_vf_num: io.input_u64(p.flr_completed_vf_num) as u16 & 0x7ff,
+            cii_halt: p.cii.as_ref().is_some_and(|c| io.input_u64(c.halt) & 1 != 0),
+            cii_override_en: p.cii.as_ref().is_some_and(|c| io.input_u64(c.ov_en) & 1 != 0 && !io.input_has_x(c.ov_en)),
+            cii_override_din: p.cii.as_ref().map_or(0, |c| io.input_u64(c.ov_din) as u32),
             app_err_valid: io.input_u64(p.err_valid) & 1 != 0,
             x_tx_ctl,
             x_rx_ctl,

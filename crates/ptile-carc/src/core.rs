@@ -8,6 +8,7 @@
 //! stops the run with the rule ID.
 
 use crate::bridge::{trace_line, Bridge, FlrIn};
+use crate::cii::{CiiOut, CiiPort};
 use pcie4_carc::cfg::CoreCfg;
 use pcie4_carc::cfgspace::MSIX_CAP;
 use pcie4_carc::core::{Core, Outputs};
@@ -41,8 +42,12 @@ pub struct PtileCfg {
     pub dsn: u64,
     /// `+PTILE_FLR_LIMIT=<cycles>`: the checker's bound for an FLR completion (PT-FL-01 / PT-FL-06; default 100 ms at 250 MHz).
     pub flr_limit: Option<u64>,
+    /// `+PTILE_CII_HALT_LIMIT=<cycles>`: the checker's bound for `cii_halt_i` (PT-CI-04).
+    pub cii_halt_limit: Option<u64>,
     /// Which port of a bifurcated IP this core is (0 for a single-port IP).
     pub port: u8,
+    /// The configuration intercept interface is enabled (`CII` parameter).
+    pub cii: bool,
 }
 
 impl PtileCfg {
@@ -56,7 +61,7 @@ impl PtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, port: 0 }
+        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false }
     }
 }
 
@@ -72,6 +77,10 @@ pub struct PtileIn {
     pub flr_completed_vf: bool,
     pub flr_completed_pf_num: u8,
     pub flr_completed_vf_num: u16,
+    /// `cii_halt_i`, `cii_override_en_i`, `cii_override_din_i`.
+    pub cii_halt: bool,
+    pub cii_override_en: bool,
+    pub cii_override_din: u32,
     pub app_err_valid: bool,
     pub x_tx_ctl: bool,
     pub x_rx_ctl: bool,
@@ -89,6 +98,9 @@ impl PtileIn {
             flr_completed_vf: false,
             flr_completed_pf_num: 0,
             flr_completed_vf_num: 0,
+            cii_halt: false,
+            cii_override_en: false,
+            cii_override_din: 0,
             app_err_valid: false,
             x_tx_ctl: false,
             x_rx_ctl: false,
@@ -121,6 +133,8 @@ pub struct PtileOut {
     pub flr_rcvd_vf_num: u16,
     /// `p0_10bits_tag_req_en_o`: Device Control 2 bit 12 of each PF.
     pub tag10_en: u8,
+    /// `cii_*_o`.
+    pub cii: CiiOut,
     pub log: Vec<String>,
     pub done: Option<bool>,
     pub fatal: Option<String>,
@@ -148,6 +162,7 @@ impl PtileOut {
             flr_rcvd_pf_num: 0,
             flr_rcvd_vf_num: 0,
             tag10_en: 0,
+            cii: CiiOut::default(),
             log: Vec::new(),
             done: None,
             fatal: None,
@@ -173,6 +188,7 @@ pub struct PtileCore {
     pub tx_tlps: u64,
     pub rx_tlps: u64,
     vf_flrs: u64,
+    cii: Option<CiiPort>,
     finished: bool,
 }
 
@@ -198,6 +214,10 @@ impl PtileCore {
             }
             ck.flr_discard = true;
         }
+        ck.cii = cfg.cii;
+        if let Some(l) = cfg.cii_halt_limit {
+            ck.cii_halt_limit = l;
+        }
         if let Some(l) = cfg.flr_limit {
             ck.flr_limit = l;
             ck.flr_limit_vf = l;
@@ -220,9 +240,13 @@ impl PtileCore {
             tx_tlps: 0,
             rx_tlps: 0,
             vf_flrs: 0,
+            cii: None,
             finished: false,
             cfg,
         };
+        if p.cfg.cii {
+            p.cii = Some(CiiPort::new(p.br.core().host_mail().clone(), p.br.fm.clone()));
+        }
         p.br.trace = p.cfg.trace;
         p.br.dsn = p.cfg.dsn;
         p.br.tag = "PTILE-TRACE";
@@ -348,6 +372,16 @@ impl PtileCore {
                 flr_completed_vf: i.flr_completed_vf,
                 flr_completed_pf_num: i.flr_completed_pf_num,
                 flr_completed_vf_num: i.flr_completed_vf_num,
+                cii_req: l.cii.req,
+                cii_first_be: l.cii.first_be,
+                cii_func: l.cii.func,
+                cii_vf_active: l.cii.vf_active,
+                cii_vf_num: l.cii.vf_num,
+                cii_wr: l.cii.wr,
+                cii_addr: l.cii.addr,
+                cii_dout: l.cii.dout,
+                cii_halt: i.cii_halt,
+                cii_override_en: i.cii_override_en,
             };
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);
@@ -404,6 +438,11 @@ impl PtileCore {
         let tx_ready = o.lnk_up && backlog < self.cfg.tx_backlog && !stalled;
         self.cdts.set_engine(self.br.core().tx_fc());
         let (cdts_limit, cdts_idx) = self.cdts.step();
+        // the configuration intercept interface
+        let cii_out = match self.cii.as_mut() {
+            Some(c) => c.tick(i.cii_halt, i.cii_override_en, i.cii_override_din),
+            None => CiiOut::default(),
+        };
         // tl_cfg: every address 0x00..0x1d of one PF, then the next PF (rule PT-CF-01)
         let npf = self.pfs() as u64;
         let sweep = self.cyc % (0x1e * npf);
@@ -445,6 +484,7 @@ impl PtileCore {
             flr_rcvd_pf_num: flr_vf.map_or(0, |v| v.0),
             flr_rcvd_vf_num: flr_vf.map_or(0, |v| v.1),
             tag10_en: tag10,
+            cii: cii_out,
             log,
             done: o.done,
             fatal,
@@ -460,6 +500,9 @@ impl PtileCore {
                     "PTILE: SR-IOV: {} VF FLR notification(s), {} TLP(s) of functions in FLR dropped, {} request(s) answered Unsupported Request",
                     self.vf_flrs, self.br.flr_dropped, self.br.flr_ur
                 ));
+            }
+            if let Some(c) = &self.cii {
+                res.log.push(format!("PTILE: CII: {} configuration request(s) shown to the application, {} data override(s), {} cycle(s) held by cii_halt_i", c.requests, c.overrides, c.halted));
             }
             if let Some(ck) = self.check.as_mut() {
                 ck.finish();

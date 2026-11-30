@@ -61,6 +61,7 @@ impl RtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
+        core.tag10_req = true; // RT-ID-04: 10-bit tags are requested with Device Control 2 bit 12
         RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false }
     }
 }

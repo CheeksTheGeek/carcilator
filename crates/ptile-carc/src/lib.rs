@@ -293,6 +293,8 @@ impl Foreign for PtileCore {
         let prefix = if nports > 1 { format!("PORT{port}_") } else { String::new() };
         let pa = |n: &str| -> Option<&str> { if nports > 1 { init.plusarg(&format!("{prefix}{n}")).or_else(|| init.plusarg(n)) } else { init.plusarg(n) } };
         cfg.port = port as u8;
+        // PT-MP-01: only Port 0 has a 10-bit tag requester (x4 controllers none); a Root Port has its own configuration
+        cfg.core.tag10_req = !rp && port == 0 && mode != Mode::X4;
         TOTAL.fetch_add(1, Ordering::SeqCst);
         let core = if rp { pcie4_carc::build_core_host(init, cfg.core.clone(), &prefix, Some(rp::PROGRAM)) } else { pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix) };
         let num = |n: &str| pa(n).map(|v| v.parse::<u32>().unwrap_or_else(|_| panic!("ptile: {}: +{n}{v}: not an integer", init.instance)));

@@ -198,7 +198,8 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
         o.bad("CS-PCIE-07", tgt >= 1 && tgt <= spd && l2rw & LINKCTL2_HASD != 0 && l2rw >> 16 == 0, || format!("Link Control 2 {:#x} writable {l2rw:#x}", i.v(LINK_CTL2)));
         let d2rw = i.rw(PCIE_CAP + 0x28);
         let d2cap = i.v(PCIE_CAP + 0x24);
-        o.bad("CS-PCIE-08", d2cap != 0 || d2rw & !DEVCTL2_RW == 0, || format!("Device Control 2 writable {d2rw:#x} with Device Capabilities 2 {d2cap:#x}"));
+        let allowed = DEVCTL2_RW | if d2cap & DEVCAP2_TAG10_REQ != 0 { DEVCTL2_TAG10_EN } else { 0 };
+        o.bad("CS-PCIE-08", d2cap & !DEVCAP2_TAG10_REQ != 0 || d2rw & !allowed == 0, || format!("Device Control 2 writable {d2rw:#x} with Device Capabilities 2 {d2cap:#x}"));
     }
     // --- MSI-X
     if i.has(MSIX_CAP) {
@@ -347,7 +348,7 @@ mod tests {
 
     #[test]
     fn the_seeded_images_conform() {
-        for (name, c) in [("single", single()), ("multi", multi()), ("no-msi-msix-dsn", CoreCfg { msi_enabled: false, ..Default::default() })] {
+        for (name, c) in [("single", single()), ("multi", multi()), ("no-msi-msix-dsn", CoreCfg { msi_enabled: false, ..Default::default() }), ("tag10", CoreCfg { tag10_req: true, ..single() }), ("tag10-multi", CoreCfg { tag10_req: true, ..multi() })] {
             let n = c.multi.as_ref().map_or(1, |m| m.pfs as usize);
             for pf in 0..n {
                 let v = check(&image_pf(&c, pf), FnKind::Pf(pf), &c);

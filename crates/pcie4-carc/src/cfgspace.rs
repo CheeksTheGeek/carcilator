@@ -48,6 +48,9 @@ pub const LNKSTA2_EQ_DONE: u32 = 0x1e;
 pub const LNKCAP_ASPM_OPT: u32 = 1 << 22;
 /// Device Control 2 bits that are RW with Device Capabilities 2 = 0: AtomicOp Requester Enable, IDO Request / Completion Enable.
 pub const DEVCTL2_RW: u32 = 1 << 6 | 1 << 8 | 1 << 9;
+/// Device Capabilities 2 bit 17 (10-Bit Tag Requester Supported) and the Device Control 2 bit it enables (bit 12, 10-Bit Tag Requester Enable).
+pub const DEVCAP2_TAG10_REQ: u32 = 1 << 17;
+pub const DEVCTL2_TAG10_EN: u32 = 1 << 12;
 /// PM Control/Status: PowerState (bits 1:0). Only D0 and D3hot are supported (Power Management Capabilities D1/D2 Support are 0).
 pub const PMCSR: u32 = PM_CAP + 4;
 /// Status register bit 3, Interrupt Status (bit 19 of the Command/Status word): an INTx interrupt is pending internally.
@@ -127,10 +130,12 @@ fn image_base(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     for o in [0x14, 0x18, 0x1c, 0x20] {
         w(PCIE_CAP + o, 0, 0xffff_ffff);
     }
-    w(PCIE_CAP + 0x24, 0, 0xffff_ffff); // device capabilities 2
+    let (cap2, rw2) = if c.tag10_req { (DEVCAP2_TAG10_REQ, DEVCTL2_RW | DEVCTL2_TAG10_EN) } else { (0, DEVCTL2_RW) };
+    w(PCIE_CAP + 0x24, cap2, 0xffff_ffff); // device capabilities 2
     // device control 2: Device Capabilities 2 is 0 (no completion timeout programming, no LTR, no 10-bit tags, no OBFF, ...), so the
-    // bits tied to those capabilities are RsvdP (7.5.3.16); AtomicOp Requester Enable (6) and the IDO enables (8, 9) are RW
-    w(PCIE_CAP + 0x28, 0, !DEVCTL2_RW);
+    // bits tied to those capabilities are RsvdP (7.5.3.16); AtomicOp Requester Enable (6) and the IDO enables (8, 9) are RW. A core
+    // that advertises 10-Bit Tag Requester Supported (`tag10_req`) also makes bit 12 RW (7.5.3.16)
+    w(PCIE_CAP + 0x28, 0, !rw2);
     // link capabilities 2: supported speeds (bits 7:1; the 256 GT/s of the model saturates there, bit 8 is Crosslink)
     w(PCIE_CAP + 0x2c, (((1u32 << c.link_gen) - 1) << 1) & 0xfe, 0xffff_ffff);
     w(PCIE_CAP + 0x30, c.link_gen, 0xffff_0000); // link control 2: target speed
@@ -468,6 +473,17 @@ mod tests {
         assert_eq!(word(&img, 0).0, 0xffff_ffff, "Vendor ID and Device ID of a VF read FFFFh");
         assert_eq!(!word(&img, 4).1 & 0xffff, 4);
         assert_eq!(!word(&img, DEV_CTL).1 & 0xffff, DEVCTL_FLR);
+    }
+
+    #[test]
+    fn the_10_bit_tag_enable_is_rw_only_with_the_requester_capability() {
+        // PCIe Base 6.0 7.5.3.15 / 7.5.3.16: Device Control 2 bit 12 is RW when Device Capabilities 2 bit 17 is set, else RsvdP
+        let plain = image(&cfg());
+        assert_eq!(word(&plain, PCIE_CAP + 0x24).0 & DEVCAP2_TAG10_REQ, 0);
+        assert_eq!(!word(&plain, PCIE_CAP + 0x28).1 & 0xffff, DEVCTL2_RW);
+        let tag10 = image(&CoreCfg { tag10_req: true, ..cfg() });
+        assert_eq!(word(&tag10, PCIE_CAP + 0x24).0 & DEVCAP2_TAG10_REQ, DEVCAP2_TAG10_REQ);
+        assert_eq!(!word(&tag10, PCIE_CAP + 0x28).1 & 0xffff, DEVCTL2_RW | DEVCTL2_TAG10_EN);
     }
 
     #[test]

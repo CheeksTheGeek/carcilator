@@ -182,6 +182,12 @@ pub struct Device {
     last_mrr: i64,
     last_mpc: i64,
     last_vref: i64,
+    last_vref_cs: bool,
+    last_wra: i64,
+    last_wr_plain: i64,
+    refab_fgr: bool,
+    t_train_exit: i64,
+    train_exit_cats: bool,
     last_mrr_end: i64,
     // zq / dll
     zq_start: i64,
@@ -290,6 +296,12 @@ impl Device {
             last_mrr: NONE,
             last_mpc: NONE,
             last_vref: NONE,
+            last_vref_cs: false,
+            last_wra: NONE,
+            last_wr_plain: NONE,
+            refab_fgr: false,
+            t_train_exit: NONE,
+            train_exit_cats: false,
             last_mrr_end: NONE,
             zq_start: NONE,
             zq_latch: NONE,
@@ -534,7 +546,21 @@ impl Device {
         let low = cs.level() == Some(false);
         self.sweep(t);
         if !low {
+            if self.state == RankState::SelfRefresh && (1..3).contains(&self.srx_count) {
+                self.v(Rule::tCSL_SRexit, format!("SRX with only {} NOP cycles with CS_n low (min 3 nCK)", self.srx_count));
+                self.srx_count = 0;
+            }
+            if self.state == RankState::Catm && self.low_run >= 2 {
+                let run = self.low_run;
+                if run > self.lit("tCATM_CS_Exit_max", 8) as u32 {
+                    self.v(Rule::tCATM_CS_Exit, format!("CATM exit CS_n low for {run} cycles (2..8)"));
+                }
+                self.exit_train(t);
+            }
             self.low_run = 0;
+            if self.state == RankState::Cstm {
+                self.cstm_out = Bits::known(1);
+            }
             self.finish_mc(false);
             self.mc_hold_check(frame, ca_known);
             if let Some(pd) = self.pend {
@@ -647,10 +673,11 @@ impl Device {
             RankState::Cstm => {
                 // each CK edge with CS_n low is sampled and returned; exit by MPC 0000 0000
                 self.cstm_out = Bits::known(0);
-                if let First::Mpc { op } = first {
-                    if op == 0 {
-                        self.exit_train(t);
-                    }
+                let e = self.nck("tCSTM_Entry");
+                if let First::Mpc { op: 0 } = first {
+                    self.exit_train(t);
+                } else if self.train_t0 != NONE && t - self.train_t0 < e * self.tck && self.low_run == 1 {
+                    self.v(Rule::tCSTM_Entry, "CS sampled inside tCSTM_Entry".to_string());
                 }
             }
             RankState::Idle => {
@@ -670,21 +697,23 @@ impl Device {
             First::Mpc { .. } => Some(0u8),
             First::VrefCa { .. } => Some(1),
             First::VrefCs { .. } => Some(2),
+            First::Sre | First::Sref => Some(3),
             _ => None,
         };
+        let multi = mc_kind == Some(3) || !self.mr.cs_single();
         if let Some(m) = self.mc {
-            if m.frame == frame && Some(m.kind) == mc_kind && !self.mr.cs_single() {
+            if m.frame == frame && Some(m.kind) == mc_kind && multi {
                 let m2 = Mc { len: m.len + 1, t_last: t, ..m };
                 self.mc = Some(m2);
                 return;
             }
             self.finish_mc(false);
         }
-        if let (Some(k), false) = (mc_kind, self.mr.cs_single()) {
+        if let (Some(k), true) = (mc_kind, multi) {
             // setup: the CA bus must have held this frame for the three preceding cycles
             let n = self.lit("tMC_MPC_Setup", 3) as usize;
             let ok = self.ca_hist.len() >= n && self.ca_hist.iter().rev().take(n).all(|&f| f == frame);
-            if !ok {
+            if !ok && k != 3 {
                 self.v(Rule::tMC_MPC_Setup, format!("CA not stable for {n} cycles before the multi-cycle command"));
             }
             self.mc = Some(Mc { kind: k, frame, t_first: t, t_last: t, len: 1 });
@@ -700,6 +729,19 @@ impl Device {
 
     fn finish_mc(&mut self, _force: bool) {
         let Some(m) = self.mc.take() else { return };
+        if m.kind == 3 {
+            // SRE/SREF: CS_n low for at least tCSL (Table 270)
+            let n = self.nck("tCSL");
+            if (m.len as i64) < n + self.lit("tCSL_nck", 0) {
+                self.v(Rule::tCSL, format!("self refresh entry with CS_n low for {} cycles (min {n})", m.len));
+            }
+            let first = decode_first(m.frame);
+            let save = self.now;
+            self.now = m.t_first;
+            self.exec1(m.t_first, first);
+            self.now = save;
+            return;
+        }
         let (mn, mx) = (self.lit("tMPC_CS_min", 4) as u32, self.lit("tMPC_CS_max", 8) as u32);
         if m.len < mn || m.len > mx {
             self.v(Rule::mpc_cs, format!("CS_n low for {} cycles (3.5..8 nCK)", m.len));
@@ -713,7 +755,11 @@ impl Device {
         self.now = save;
         match first {
             First::Mpc { .. } => self.last_mpc = m.t_last,
-            _ => self.last_vref = m.t_last,
+            First::Sre | First::Sref => {}
+            _ => {
+                self.last_vref = m.t_last;
+                self.last_vref_cs = matches!(first, First::VrefCs { .. });
+            }
         }
     }
 
@@ -754,9 +800,22 @@ impl Device {
         self.need(Rule::tMRR, mrr, nmrr, "command after MRR");
         let nmpc = self.nck("tMPC_Delay");
         self.need(Rule::tMPC_Delay, mpc, nmpc, "command after MPC");
-        let nv = self.nck("tVrefCA_Delay");
         if vref != NONE {
-            self.need(Rule::tVrefCA_Delay, vref, nv, "command after VrefCA/VrefCS");
+            if self.last_vref_cs {
+                let nv = self.nck("tVrefCS_Delay");
+                self.need(Rule::tVrefCS_Delay, vref, nv, "command after VrefCS");
+            } else {
+                let nv = self.nck("tVrefCA_Delay");
+                self.need(Rule::tVrefCA_Delay, vref, nv, "command after VrefCA");
+            }
+        }
+        if self.manual_ecs_until != NONE && self.now < self.manual_ecs_until {
+            self.v(Rule::tECSc, "command inside tECSc of a manual ECS operation".to_string());
+        }
+        if self.t_train_exit != NONE {
+            let (r, name) = if self.train_exit_cats { (Rule::tCATM_Exit_Delay, "tCATM_Exit_Delay") } else { (Rule::tCSTM_Exit_Delay, "tCSTM_Exit_Delay") };
+            let (n, tx) = (self.nck(name), self.t_train_exit);
+            self.need(r, tx, n, "command after training mode exit");
         }
         let srx = self.t_srx;
         if srx != NONE {
@@ -801,6 +860,7 @@ impl Device {
                     self.vref_ca_shadow = op;
                 }
                 self.last_vref = t;
+                self.last_vref_cs = cs;
             }
             First::RefAb { .. } | First::RfmAb => self.refab(t, matches!(first, First::RfmAb)),
             First::RefSb { ba, .. } | First::RfmSb { ba } => self.refsb(t, ba, matches!(first, First::RfmSb { .. })),
@@ -905,7 +965,8 @@ impl Device {
         // refresh interaction
         let (lr, rbusy) = (self.last_refab, self.refab_busy);
         if lr != NONE {
-            bad |= !self.need(Rule::tRFC1, lr, rbusy, "ACT after REFab");
+            let r = if self.refab_fgr { Rule::tRFC2 } else { Rule::tRFC1 };
+            bad |= !self.need(r, lr, rbusy, "ACT after REFab");
         }
         let ba = bank.ba as usize;
         let (ls, lany) = (self.last_refsb[ba], self.refsb_any);
@@ -1016,10 +1077,14 @@ impl Device {
         if let Some(p) = self.last_wr {
             let same = p.bg == bg;
             // write to read: from the end of the write data
-            let n = if same { self.nck("tWTR_L") } else { self.nck("tWTR_S") };
-            let r = if same { Rule::tWTR_L } else { Rule::tWTR_S };
-            let ap = self.banks[i].ap_at != NONE;
-            let _ = ap;
+            let (r, n) = if same && s.ap() && self.banks[i].t_wr_end == p.data_end {
+                // 4.7.4 Table 252 note 5: tWTRA replaces tWTR_L for the same bank when the read has auto precharge
+                (Rule::tWTRA, self.nck("tWTRA"))
+            } else if same {
+                (Rule::tWTR_L, self.nck("tWTR_L"))
+            } else {
+                (Rule::tWTR_S, self.nck("tWTR_S"))
+            };
             bad |= !self.need(r, p.data_end, n, "WR to RD");
         }
         if self.dll_reset != NONE {
@@ -1134,6 +1199,11 @@ impl Device {
             self.last_col_bl32 = Some(t);
         }
         self.banks[i].t_wr_end = data_end;
+        if s.ap() {
+            self.last_wra = t;
+        } else {
+            self.last_wr_plain = t;
+        }
         self.banks[i].bad |= bad;
         let col = s.wr_col();
         let e = WrExpect {
@@ -1470,6 +1540,7 @@ impl Device {
         }
         self.last_refab = t;
         self.refab_busy = rfc;
+        self.refab_fgr = self.mr.fgr();
         self.ref_common(t);
         // a refresh restarts the activity: first-time starts counting here
         for b in &mut self.banks {
@@ -1551,11 +1622,11 @@ impl Device {
         if let Some(w) = self.last_wr {
             let wbl2 = if w.bl32 { 16 } else { 8 };
             let n = self.wl() + wbl2 + self.nck("tWR") + 1;
-            self.need(Rule::tWRPDEN, w.t, n, "WR to PDE");
+            let wp = self.last_wr_plain;
+            self.need(Rule::tWRPDEN, wp, n, "WR to PDE");
             let n = self.wl() + wbl2 + self.mr.wr_nck().unwrap_or(self.nck("tWR")) + 1;
-            if self.banks.iter().any(|b| b.ap_at != NONE) {
-                self.need(Rule::tWRAPDEN, w.t, n, "WRA to PDE");
-            }
+            let wa = self.last_wra;
+            self.need(Rule::tWRAPDEN, wa, n, "WRA to PDE");
         }
         let n = self.rl() + 8 + 1;
         let m = self.last_mrr;
@@ -1671,21 +1742,21 @@ impl Device {
             f &= 0x1fff; // CA13 only exists for 64 Gb (note 1: logical 0 when unused)
         }
         let _ = first;
-        self.catm_out = Bits::known(f.count_ones() & 1);
-        if self.low_run >= 2 && frame == crate::command::enc_nop() {
-            // the exit command is a NOP held low for tCATM_CS_Exit..: 2..8 cycles
-            let hi = self.nck("tCATM_CS_Exit");
-            let _ = hi;
-            self.exit_train(t);
+        // Exit: CS_n low for 2..8 consecutive cycles (tCATM_CS_Exit), handled at the CS_n-high edge in `on_rise`.
+        if self.low_run < 2 {
+            self.catm_out = Bits::known(f.count_ones() & 1);
         }
     }
 
     fn exit_train(&mut self, t: i64) {
+        self.train_exit_cats = self.state == RankState::Catm;
         self.state = RankState::Idle;
-        self.t_exit_train = t;
+        self.t_train_exit = t;
         self.train_t0 = NONE;
-        let n = self.nck("tCATM_Exit_Delay");
-        let _ = n;
+    }
+
+    pub fn tdllk(&self) -> i64 {
+        self.tdllk_nck
     }
 
     // ------------------------------------------------------------------ DQS (writes, write leveling)

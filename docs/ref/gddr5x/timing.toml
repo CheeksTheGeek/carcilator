@@ -23,7 +23,7 @@ min_ps = 800.0
 max = 20.0
 max_ps = 20000.0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tCK row empty; max = 1/fCK(min) = 1/50 MHz, clause 7.20/7.14)"
+cite = "JESD232A.01 8.8 Table 54 row tCK (p.125) (tCK row empty; max = 1/fCK(min) = 1/50 MHz, clause 7.20/7.14)"
 rule = "tCK"
 note = "min = the speed bin's tCK; max 20 ns = fCK(min) 50 MHz, the one number printed for the clock (low frequency modes clause)"
 
@@ -38,7 +38,7 @@ min_ps = 728.0
 max = 20.0
 max_ps = 20000.0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tCK row empty; max = 1/fCK(min) = 1/50 MHz, clause 7.20/7.14)"
+cite = "JESD232A.01 8.8 Table 54 row tCK (p.125) (tCK row empty; max = 1/fCK(min) = 1/50 MHz, clause 7.20/7.14)"
 rule = "tCK"
 note = "min = the speed bin's tCK; max 20 ns = fCK(min) 50 MHz, the one number printed for the clock (low frequency modes clause)"
 
@@ -53,7 +53,7 @@ min_ps = 664.0
 max = 20.0
 max_ps = 20000.0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tCK row empty; max = 1/fCK(min) = 1/50 MHz, clause 7.20/7.14)"
+cite = "JESD232A.01 8.8 Table 54 row tCK (p.125) (tCK row empty; max = 1/fCK(min) = 1/50 MHz, clause 7.20/7.14)"
 rule = "tCK"
 note = "min = the speed bin's tCK; max 20 ns = fCK(min) 50 MHz, the one number printed for the clock (low frequency modes clause)"
 
@@ -68,7 +68,7 @@ min_ps = 616.0
 max = 20.0
 max_ps = 20000.0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tCK row empty; max = 1/fCK(min) = 1/50 MHz, clause 7.20/7.14)"
+cite = "JESD232A.01 8.8 Table 54 row tCK (p.125) (tCK row empty; max = 1/fCK(min) = 1/50 MHz, clause 7.20/7.14)"
 rule = "tCK"
 note = "min = the speed bin's tCK; max 20 ns = fCK(min) 50 MHz, the one number printed for the clock (low frequency modes clause)"
 
@@ -83,7 +83,7 @@ min_ps = 568.0
 max = 20.0
 max_ps = 20000.0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tCK row empty; max = 1/fCK(min) = 1/50 MHz, clause 7.20/7.14)"
+cite = "JESD232A.01 8.8 Table 54 row tCK (p.125) (tCK row empty; max = 1/fCK(min) = 1/50 MHz, clause 7.20/7.14)"
 rule = "tCK"
 note = "min = the speed bin's tCK; max 20 ns = fCK(min) 50 MHz, the one number printed for the clock (low frequency modes clause)"
 
@@ -96,7 +96,7 @@ density = "*"
 min = 0.45
 max = 0.55
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tCH row empty)"
+cite = "JESD232A.01 8.8 Table 54 row tCH (p.125) (tCH row empty)"
 rule = "tCH"
 note = "defined here: 0.45 tCK min; Table 54 note 3 states the slew only"
 
@@ -109,7 +109,7 @@ density = "*"
 min = 0.45
 max = 0.55
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tCL row empty)"
+cite = "JESD232A.01 8.8 Table 54 row tCL (p.125) (tCL row empty)"
 rule = "tCL"
 note = "defined here: 0.45 tCK min"
 
@@ -122,7 +122,7 @@ density = "*"
 min = 0.4
 min_ps = 400.0
 src = "formula"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 12 (the nominal WCK cycle time is 1/2 of the CK cycle time)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK (p.125) note 13 (the nominal WCK cycle time is 1/2 of the CK cycle time)"
 rule = "info"
 note = "nominal WCK period = tCK / 2; WCK quality is not checked by the model (WCK edges define the data UI grid)"
 
@@ -135,7 +135,7 @@ density = "*"
 min = 0.364
 min_ps = 364.0
 src = "formula"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 12 (the nominal WCK cycle time is 1/2 of the CK cycle time)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK (p.125) note 13 (the nominal WCK cycle time is 1/2 of the CK cycle time)"
 rule = "info"
 note = "nominal WCK period = tCK / 2; WCK quality is not checked by the model (WCK edges define the data UI grid)"
 
@@ -148,7 +148,7 @@ density = "*"
 min = 0.332
 min_ps = 332.0
 src = "formula"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 12 (the nominal WCK cycle time is 1/2 of the CK cycle time)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK (p.125) note 13 (the nominal WCK cycle time is 1/2 of the CK cycle time)"
 rule = "info"
 note = "nominal WCK period = tCK / 2; WCK quality is not checked by the model (WCK edges define the data UI grid)"
 
@@ -161,7 +161,7 @@ density = "*"
 min = 0.308
 min_ps = 308.0
 src = "formula"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 12 (the nominal WCK cycle time is 1/2 of the CK cycle time)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK (p.125) note 13 (the nominal WCK cycle time is 1/2 of the CK cycle time)"
 rule = "info"
 note = "nominal WCK period = tCK / 2; WCK quality is not checked by the model (WCK edges define the data UI grid)"
 
@@ -174,7 +174,7 @@ density = "*"
 min = 0.284
 min_ps = 284.0
 src = "formula"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 12 (the nominal WCK cycle time is 1/2 of the CK cycle time)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK (p.125) note 13 (the nominal WCK cycle time is 1/2 of the CK cycle time)"
 rule = "info"
 note = "nominal WCK period = tCK / 2; WCK quality is not checked by the model (WCK edges define the data UI grid)"
 
@@ -187,7 +187,7 @@ density = "*"
 min = 0.1
 min_ps = 100.0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tCMDS row empty)"
+cite = "JESD232A.01 8.8 Table 54 row tCMDS (p.125) (tCMDS row empty)"
 rule = "tCMDS"
 note = "setup of CS_n/RAS_n/CAS_n/WE_n/CKE_n before CK_t rising"
 
@@ -200,7 +200,7 @@ density = "*"
 min = 0.1
 min_ps = 100.0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tCMDH row empty)"
+cite = "JESD232A.01 8.8 Table 54 row tCMDH (p.125) (tCMDH row empty)"
 rule = "tCMDH"
 note = "hold of the command pins after CK_t rising"
 
@@ -213,7 +213,7 @@ density = "*"
 min = 0.08
 min_ps = 80.0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tAS row empty)"
+cite = "JESD232A.01 8.8 Table 54 row tAS (p.125) (tAS row empty)"
 rule = "tAS"
 note = "setup of the address pins before CK_t / CK_c rising (ABI enabled, Table 54 note 18)"
 
@@ -226,7 +226,7 @@ density = "*"
 min = 0.08
 min_ps = 80.0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tAH row empty)"
+cite = "JESD232A.01 8.8 Table 54 row tAH (p.125) (tAH row empty)"
 rule = "tAH"
 note = "hold of the address pins after CK_t / CK_c rising"
 
@@ -237,7 +237,7 @@ unit = "ns"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (design target, note 17)"
+cite = "JESD232A.01 8.8 Table 54 row tCMDPW (p.125) (design target, note 18)"
 rule = "info"
 note = "pulse width: a design target the standard says is not tested"
 
@@ -248,7 +248,7 @@ unit = "ns"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (design target, note 17)"
+cite = "JESD232A.01 8.8 Table 54 row tAPW (p.125) (design target, note 18)"
 rule = "info"
 note = "pulse width: a design target the standard says is not tested"
 
@@ -261,7 +261,7 @@ density = "*"
 min = 200
 min_ps = 200000000
 src = "spec"
-cite = "JESD232A.01 5.1 Table 12 (p.44)"
+cite = "JESD232A.01 5.1 Table 12 row tINIT1 (p.44)"
 rule = "tINIT1"
 note = "RESET_n initial low time after power-up"
 
@@ -274,7 +274,7 @@ density = "*"
 min = 500
 min_ps = 500000000
 src = "spec"
-cite = "JESD232A.01 5.1 Table 12 (p.44)"
+cite = "JESD232A.01 5.1 Table 12 row tINIT2 (p.44)"
 rule = "tINIT2"
 note = "time after RESET_n de-assertion before the first command (CKE_n low)"
 
@@ -286,7 +286,7 @@ grade = "*"
 density = "*"
 min = 100
 src = "spec"
-cite = "JESD232A.01 5.1 Table 12 (p.44)"
+cite = "JESD232A.01 5.1 Table 12 row tINIT3 (p.44)"
 rule = "tINIT3"
 note = "stable CK clock cycles before issuing a valid command"
 
@@ -299,7 +299,7 @@ density = "*"
 min = 10
 min_ps = 10000
 src = "spec"
-cite = "JESD232A.01 5.1 Table 12 (p.44)"
+cite = "JESD232A.01 5.1 Table 12 row tATS (p.44)"
 rule = "tATS"
 note = "CKE_n and EDC1/2 setup before RESET_n de-assertion"
 
@@ -312,7 +312,7 @@ density = "*"
 min = 10
 min_ps = 10000
 src = "spec"
-cite = "JESD232A.01 5.1 Table 12 (p.44)"
+cite = "JESD232A.01 5.1 Table 12 row tATH (p.44)"
 rule = "tATH"
 note = "CKE_n and EDC1/2 hold after RESET_n de-assertion"
 
@@ -325,7 +325,7 @@ density = "*"
 min = 100
 min_ps = 100000
 src = "spec"
-cite = "JESD232A.01 5.1 Table 12 (p.44)"
+cite = "JESD232A.01 5.1 Table 12 row tRES (p.44)"
 rule = "tRES"
 note = "RESET_n low time with stable power"
 
@@ -338,7 +338,7 @@ density = "*"
 min = 40
 min_ps = 40000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRC (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "tRC"
 note = "ACTIVE to ACTIVE, same bank"
 
@@ -351,7 +351,7 @@ density = "*"
 min = 28
 min_ps = 28000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRAS (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "tRAS"
 note = "ACTIVE to PRECHARGE"
 
@@ -364,7 +364,7 @@ density = "*"
 max = "9*tREFI"
 max_ps = "9*tREFI"
 src = "spec"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tRAS max = 9 * tREFI)"
+cite = "JESD232A.01 8.8 Table 54 row tRAS (p.126) (tRAS max = 9 * tREFI)"
 rule = "tRAS_max"
 note = "maximum row-open time; expands to 9 x tREFI of the density"
 
@@ -377,7 +377,7 @@ density = "*"
 min = 12
 min_ps = 12000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRCDRD (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "tRCDRD"
 note = "ACTIVE to READ"
 
@@ -390,7 +390,7 @@ density = "*"
 min = 10
 min_ps = 10000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRCDWR (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "tRCDWR"
 note = "ACTIVE to WRITE"
 
@@ -403,7 +403,7 @@ density = "*"
 min = 12
 min_ps = 12000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRCDRTR (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tRCDRTR"
 note = "ACTIVE to RDTR"
 
@@ -416,7 +416,7 @@ density = "*"
 min = 10
 min_ps = 10000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRCDWTR (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tRCDWTR"
 note = "ACTIVE to WRTR"
 
@@ -429,7 +429,7 @@ density = "*"
 min = 12
 min_ps = 12000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRCDLTR (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tRCDLTR"
 note = "ACTIVE to LDFF"
 
@@ -442,7 +442,7 @@ density = "*"
 min = 30
 min_ps = 30000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tREFTR (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tREFTR"
 note = "REFRESH to RDTR / WRTR / LDFF (training during refresh, MR5 A2 = 0)"
 
@@ -455,7 +455,7 @@ density = "*"
 min = 6
 min_ps = 6000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) (same bank group, bank groups enabled)"
+cite = "JESD232A.01 8.8 Table 54 row tRRDL (p.127): defined here; the row gives no value (vendor datasheet) (same bank group, bank groups enabled)"
 rule = "tRRDL"
 note = "ACTIVE to ACTIVE, same bank group"
 
@@ -468,7 +468,7 @@ density = "*"
 min = 5
 min_ps = 5000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRRDS (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tRRDS"
 note = "ACTIVE to ACTIVE, different bank group or bank groups disabled"
 
@@ -481,7 +481,7 @@ density = "*"
 min = 32
 min_ps = 32000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet); rounding: JESD232A.01 7.5 clause divide by tCK and round up"
+cite = "JESD232A.01 8.8 Table 54 row tFAW (p.127): defined here; the row gives no value (vendor datasheet); rounding: JESD232A.01 7.5 clause (p.67) divide by tCK and round up"
 rule = "tFAW"
 note = "no more than 4 ACTIVE in a rolling window (defined here > 4 tRRDS so that the window is binding)"
 
@@ -494,7 +494,7 @@ density = "*"
 min = 256
 min_ps = 256000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet); clause 7.5: in general t32AW >= 8 * tFAW"
+cite = "JESD232A.01 8.8 Table 54 row t32AW (p.127): defined here; the row gives no value (vendor datasheet); clause 7.5: in general t32AW >= 8 * tFAW"
 rule = "t32AW"
 note = "no more than 32 ACTIVE in a rolling window"
 
@@ -506,7 +506,7 @@ grade = "*"
 density = "*"
 min = 3
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRTPL (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tRTPL"
 note = "READ to PRECHARGE same bank, bank groups enabled"
 
@@ -518,7 +518,7 @@ grade = "*"
 density = "*"
 min = 2
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRTPS (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tRTPS"
 note = "READ to PRECHARGE same bank, bank groups disabled"
 
@@ -531,7 +531,7 @@ density = "*"
 min = 2
 min_ps = 2000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tPPD (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tPPD"
 note = "PRECHARGE to PRECHARGE"
 
@@ -544,7 +544,7 @@ density = "*"
 min = 12
 min_ps = 12000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRP (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tRP"
 note = "PRECHARGE period"
 
@@ -557,7 +557,7 @@ density = "*"
 min = 12
 min_ps = 12000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWR (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tWR"
 note = "WRITE recovery"
 
@@ -568,7 +568,7 @@ unit = "ns"
 grade = "*"
 density = "*"
 src = "formula"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 40 (tDAL = RU(tWR/tCK) + RU(tRP/tCK))"
+cite = "JESD232A.01 8.8 Table 54 row tDAL (p.127) note 42 (tDAL = RU(tWR/tCK) + RU(tRP/tCK))"
 rule = "tDAL"
 note = "auto precharge write recovery + precharge"
 
@@ -580,7 +580,7 @@ grade = "*"
 density = "*"
 min = 2
 src = "spec"
-cite = "JESD232A.01 3.5 Figure 6 (p.11) (tCCDS = 2 tCK)"
+cite = "JESD232A.01 3.5 Figure 6 Example 1 (p.11) (tCCDS = 2 tCK); Table 54 row tCCDS (p.127) notes 36, 44"
 rule = "tCCDS"
 note = "READ/WRITE to READ/WRITE, different bank group (or bank groups off); RDTR/WRTR gapless"
 
@@ -592,7 +592,7 @@ grade = "*"
 density = "*"
 min = 4
 src = "spec"
-cite = "JESD232A.01 3.5 Table 5 (p.10) and MR3 (tCCDL = 4 tCK)"
+cite = "JESD232A.01 3.5 Table 5 rows WRITE to WRITE and READ to READ (p.10) and 4.4 MR3 A11:A10 (p.32) (tCCDL = 4 tCK)"
 rule = "tCCDL"
 note = "same bank group, MR3 A11 = 1, A10 = 0"
 
@@ -604,7 +604,7 @@ grade = "*"
 density = "*"
 min = 3
 src = "spec"
-cite = "JESD232A.01 3.5 Table 5 (p.10) and MR3 (tCCDL = 3 tCK)"
+cite = "JESD232A.01 3.5 Table 5 rows WRITE to WRITE and READ to READ (p.10) and 4.4 MR3 A11:A10 (p.32) (tCCDL = 3 tCK)"
 rule = "tCCDL"
 note = "same bank group, MR3 A11 = 1, A10 = 1"
 
@@ -617,7 +617,7 @@ density = "*"
 min = 8
 min_ps = 8000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWTRL (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tWTRL"
 note = "internal WRITE to READ, same bank group"
 
@@ -630,7 +630,7 @@ density = "*"
 min = 4
 min_ps = 4000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWTRS (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tWTRS"
 note = "internal WRITE to READ, different bank group / groups off"
 
@@ -641,7 +641,7 @@ unit = "ns"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 44 (tRTW is not a device limit but the system bus turnaround)"
+cite = "JESD232A.01 8.8 Table 54 row tRTW (p.127) note 47 (tRTW is not a device limit but the system bus turnaround)"
 rule = "info"
 note = "not a device limit: no rule"
 
@@ -653,7 +653,7 @@ grade = "*"
 density = "*"
 min = 4
 src = "spec"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tLTLTR min 4 tCK)"
+cite = "JESD232A.01 8.8 Table 54 row tLTLTR (p.127) (tLTLTR min 4 tCK)"
 rule = "tLTLTR"
 note = "LDFF to LDFF"
 
@@ -665,7 +665,7 @@ grade = "*"
 density = "*"
 min = 8
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note (min is vendor specific and does not exceed 8 tCK)"
+cite = "JESD232A.01 8.8 Table 54 row tLTLFTR (p.127) notes 45, 46 (the minimum is vendor specific and does not exceed 8 tCK; in DDR mode the parameter refers to LDFF7 instead of LDFF15)"
 rule = "tLTLFTR"
 note = "LDFF to the last burst position (15 QDR / 7 DDR) to the next LDFF"
 
@@ -677,7 +677,7 @@ grade = "*"
 density = "*"
 min = 8
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tLTRTR (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tLTRTR"
 note = "LDFF to the last burst position to RDTR"
 
@@ -689,7 +689,7 @@ grade = "*"
 density = "*"
 min = 8
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRDTLT (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tRDTLT"
 note = "READ or RDTR to LDFF"
 
@@ -701,7 +701,7 @@ grade = "*"
 density = "*"
 min = 8
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWRTLT (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tWRTLT"
 note = "WRITE to LDFF"
 
@@ -713,7 +713,7 @@ grade = "*"
 density = "*"
 min = 10
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWTRTR (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tWTRTR"
 note = "WRTR to RDTR"
 
@@ -725,7 +725,7 @@ grade = "*"
 density = "*"
 min = 4
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWRWTR (p.127): defined here; the row gives no value (vendor datasheet)"
 rule = "tWRWTR"
 note = "WRITE to WRTR"
 
@@ -738,7 +738,7 @@ density = "4Gb"
 max = 1.9
 max_ps = 1900000.0
 src = "spec"
-cite = "JESD232A.01 3.4 Table 3 (p.7) (refresh period 1.9 us)"
+cite = "JESD232A.01 3.4 Table 3 row Refresh period (p.7) (1.9 us)"
 rule = "tREFI_postpone"
 note = "average periodic refresh interval; at most 8 REFRESH can be postponed (maximum interval 9 x tREFI)"
 
@@ -751,7 +751,7 @@ density = "6Gb"
 max = 1.9
 max_ps = 1900000.0
 src = "spec"
-cite = "JESD232A.01 3.4 Table 3 (p.7) (refresh period 1.9 us)"
+cite = "JESD232A.01 3.4 Table 3 row Refresh period (p.7) (1.9 us)"
 rule = "tREFI_postpone"
 note = "average periodic refresh interval; at most 8 REFRESH can be postponed (maximum interval 9 x tREFI)"
 
@@ -764,7 +764,7 @@ density = "8Gb"
 max = 1.9
 max_ps = 1900000.0
 src = "spec"
-cite = "JESD232A.01 3.4 Table 3 (p.7) (refresh period 1.9 us)"
+cite = "JESD232A.01 3.4 Table 3 row Refresh period (p.7) (1.9 us)"
 rule = "tREFI_postpone"
 note = "average periodic refresh interval; at most 8 REFRESH can be postponed (maximum interval 9 x tREFI)"
 
@@ -777,7 +777,7 @@ density = "12Gb"
 max = 1.9
 max_ps = 1900000.0
 src = "spec"
-cite = "JESD232A.01 3.4 Table 3 (p.7) (refresh period 1.9 us)"
+cite = "JESD232A.01 3.4 Table 3 row Refresh period (p.7) (1.9 us)"
 rule = "tREFI_postpone"
 note = "average periodic refresh interval; at most 8 REFRESH can be postponed (maximum interval 9 x tREFI)"
 
@@ -790,7 +790,7 @@ density = "16Gb"
 max = 1.9
 max_ps = 1900000.0
 src = "spec"
-cite = "JESD232A.01 3.4 Table 3 (p.7) (refresh period 1.9 us)"
+cite = "JESD232A.01 3.4 Table 3 row Refresh period (p.7) (1.9 us)"
 rule = "tREFI_postpone"
 note = "average periodic refresh interval; at most 8 REFRESH can be postponed (maximum interval 9 x tREFI)"
 
@@ -803,7 +803,7 @@ density = "*"
 max = 32
 max_ps = 32000000000
 src = "spec"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)"
+cite = "JESD232A.01 8.8 Table 54 row tREF (p.128)"
 rule = "info"
 note = "refresh period of the array"
 
@@ -814,7 +814,7 @@ unit = "us"
 grade = "*"
 density = "*"
 src = "formula"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tREFIPB = tREFI / 16)"
+cite = "JESD232A.01 8.8 Table 54 row tREFIPB (p.128) (tREFIPB = tREFI / 16)"
 rule = "info"
 note = "average interval of PER-BANK REFRESH commands"
 
@@ -827,7 +827,7 @@ density = "*"
 max = 1
 max_ps = 1000000000
 src = "spec"
-cite = "JESD232A.01 7.11.2 clause (REFRESH at a minimum rate of tABREF = 1 ms for impedance updates)"
+cite = "JESD232A.01 7.11.2 paragraph on tABREF (p.99); Table 54 row tABREF (p.128) note 52 (REFRESH at a minimum rate of tABREF = 1 ms for impedance updates)"
 rule = "tABREF"
 note = "maximum time without a REFRESH (REFAB) command once the device is operating"
 
@@ -840,7 +840,7 @@ density = "4Gb"
 min = 100
 min_ps = 100000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) (scales with density, vendor specific)"
+cite = "JESD232A.01 8.8 Table 54 row tRFC (p.128): defined here; the row gives no value (vendor datasheet) (scales with density, vendor specific)"
 rule = "tRFC"
 note = "REFRESH command period"
 
@@ -853,7 +853,7 @@ density = "6Gb"
 min = 120
 min_ps = 120000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) (scales with density, vendor specific)"
+cite = "JESD232A.01 8.8 Table 54 row tRFC (p.128): defined here; the row gives no value (vendor datasheet) (scales with density, vendor specific)"
 rule = "tRFC"
 note = "REFRESH command period"
 
@@ -866,7 +866,7 @@ density = "8Gb"
 min = 130
 min_ps = 130000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) (scales with density, vendor specific)"
+cite = "JESD232A.01 8.8 Table 54 row tRFC (p.128): defined here; the row gives no value (vendor datasheet) (scales with density, vendor specific)"
 rule = "tRFC"
 note = "REFRESH command period"
 
@@ -879,7 +879,7 @@ density = "12Gb"
 min = 150
 min_ps = 150000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) (scales with density, vendor specific)"
+cite = "JESD232A.01 8.8 Table 54 row tRFC (p.128): defined here; the row gives no value (vendor datasheet) (scales with density, vendor specific)"
 rule = "tRFC"
 note = "REFRESH command period"
 
@@ -892,7 +892,7 @@ density = "16Gb"
 min = 170
 min_ps = 170000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) (scales with density, vendor specific)"
+cite = "JESD232A.01 8.8 Table 54 row tRFC (p.128): defined here; the row gives no value (vendor datasheet) (scales with density, vendor specific)"
 rule = "tRFC"
 note = "REFRESH command period"
 
@@ -905,7 +905,7 @@ density = "4Gb"
 min = 50
 min_ps = 50000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRFCPB (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tRFCPB"
 note = "PER-BANK REFRESH command period"
 
@@ -918,7 +918,7 @@ density = "6Gb"
 min = 60
 min_ps = 60000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRFCPB (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tRFCPB"
 note = "PER-BANK REFRESH command period"
 
@@ -931,7 +931,7 @@ density = "8Gb"
 min = 65
 min_ps = 65000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRFCPB (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tRFCPB"
 note = "PER-BANK REFRESH command period"
 
@@ -944,7 +944,7 @@ density = "12Gb"
 min = 75
 min_ps = 75000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRFCPB (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tRFCPB"
 note = "PER-BANK REFRESH command period"
 
@@ -957,7 +957,7 @@ density = "16Gb"
 min = 85
 min_ps = 85000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tRFCPB (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tRFCPB"
 note = "PER-BANK REFRESH command period"
 
@@ -970,7 +970,7 @@ density = "*"
 min = 8
 min_ps = 8000
 src = "defined"
-cite = "JESD232A.01 7.11.2 Table 30 (p.101)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 7.11.2 Table 30 rows PER-BANK REFRESH / ACTIVATE (other bank) (p.101); Table 54 row tRREFD (p.127): defined here; Table 54 gives no value (vendor datasheet)"
 rule = "tRREFD"
 note = "REFPB to REFPB / ACTIVE of another bank"
 
@@ -983,7 +983,7 @@ density = "*"
 min = 20
 min_ps = 20000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tKO (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "info"
 note = "REFRESH to calibration update complete (only NOP in this window; covered by tRFC / tREFTR)"
 
@@ -995,7 +995,7 @@ grade = "*"
 density = "*"
 min = 3
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tCKE (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tCKE"
 note = "CKE_n minimum high and low pulse width"
 
@@ -1007,7 +1007,7 @@ grade = "*"
 density = "*"
 min = 5
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tCKSRE (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tCKSRE"
 note = "valid CK clocks after self refresh entry"
 
@@ -1019,7 +1019,7 @@ grade = "*"
 density = "*"
 min = 5
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tCKSRX (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tCKSRX"
 note = "valid CK clocks before self refresh exit"
 
@@ -1030,7 +1030,7 @@ unit = "ns"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet); defined here as tRFC + 10 ns (time for WCK2CK training not included, note 47)"
+cite = "JESD232A.01 8.8 Table 54 row tXS (p.128): defined here; the row gives no value (vendor datasheet); defined here as tRFC + 10 ns (time for WCK2CK training not included, note 50)"
 rule = "tXS"
 note = "exit self refresh to any command"
 
@@ -1042,7 +1042,7 @@ grade = "*"
 density = "*"
 min = 8
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tXP (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tXP"
 note = "power-down exit to a valid command"
 
@@ -1054,7 +1054,7 @@ grade = "*"
 density = "*"
 min = 2
 src = "spec"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tCPDED min 2 tCK)"
+cite = "JESD232A.01 8.8 Table 54 row tCPDED (p.128) (tCPDED min 2 tCK)"
 rule = "tCPDED"
 note = "NOP commands required after power-down / self refresh entry"
 
@@ -1066,7 +1066,7 @@ grade = "*"
 density = "*"
 min = 3
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet); defined as tCKE"
+cite = "JESD232A.01 8.8 Table 54 row tPD (p.128): defined here; the row gives no value (vendor datasheet); defined as tCKE"
 rule = "tPD"
 note = "minimum power-down entry to exit time"
 
@@ -1079,7 +1079,7 @@ density = "*"
 max = "9*tREFI"
 max_ps = "9*tREFI"
 src = "spec"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tPD max = 9 * tREFI)"
+cite = "JESD232A.01 8.8 Table 54 row tPD (p.128) (tPD max = 9 * tREFI)"
 rule = "tPD_max"
 note = "maximum power-down time (refresh requirement)"
 
@@ -1090,7 +1090,7 @@ unit = "tCK"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 45 (read data incl. CRC must be clocked out)"
+cite = "JESD232A.01 8.8 Table 54 row tRDSRE (p.128) note 48 (read data incl. CRC must be clocked out)"
 rule = "tRDSRE"
 note = "READ to SELF REFRESH / POWER-DOWN entry; defined here as CL + CRCRL + 4"
 
@@ -1101,7 +1101,7 @@ unit = "tCK"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 46 (write data written to the core, CRC clocked out)"
+cite = "JESD232A.01 8.8 Table 54 row tWRSRE (p.128) note 49 (write data written to the core, CRC clocked out)"
 rule = "tWRSRE"
 note = "WRITE to SELF REFRESH / POWER-DOWN entry; defined here as WL + CRCWL + 4 + RU(tWR)"
 
@@ -1114,7 +1114,7 @@ density = "*"
 min = 10
 min_ps = 10000
 src = "spec"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)"
+cite = "JESD232A.01 8.8 Table 54 row tXHP (p.128)"
 rule = "tXHP"
 note = "CKE_n low pulse width to exit hibernate self refresh"
 
@@ -1127,7 +1127,7 @@ density = "*"
 min = 500
 min_ps = 500000000
 src = "spec"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)"
+cite = "JESD232A.01 8.8 Table 54 row tXSH (p.128)"
 rule = "tXSH"
 note = "hibernate self refresh exit to self refresh exit"
 
@@ -1139,7 +1139,7 @@ grade = "*"
 density = "*"
 min = 4
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tMRD (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tMRD"
 note = "MODE REGISTER SET command period"
 
@@ -1151,7 +1151,7 @@ grade = "*"
 density = "*"
 min = 2000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tLK (p.128): defined here; the row gives no value (vendor datasheet)"
 rule = "tLK"
 note = "PLL/DLL enable (or reset) to lock"
 
@@ -1163,7 +1163,7 @@ grade = "*"
 density = "*"
 min = 500
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 49 (replaces tLK with PLL Fast Lock)"
+cite = "JESD232A.01 8.8 Table 54 row tFLK (p.128) note 53 (replaces tLK with PLL Fast Lock)"
 rule = "tLK"
 note = "PLL/DLL lock with fast lock (MR7 A1)"
 
@@ -1175,7 +1175,7 @@ grade = "*"
 density = "*"
 min = 2000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tDCC row empty)"
+cite = "JESD232A.01 8.8 Table 54 row tDCC (p.128) (tDCC row empty)"
 rule = "info"
 note = "duty cycle corrector start-to-hold time; the DCC is recorded, not simulated"
 
@@ -1188,7 +1188,7 @@ density = "*"
 min = 10
 min_ps = 10000000
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tTSEN row empty)"
+cite = "JESD232A.01 3.10 paragraph (p.22) (the standard prints no timing parameter for the temperature sensor)"
 rule = "info"
 note = "temperature sensor enable delay (the readout is a constant in the model)"
 
@@ -1201,7 +1201,7 @@ density = "*"
 max = 10
 max_ps = 10000
 src = "spec"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tWRIDON max 10 ns)"
+cite = "JESD232A.01 8.8 Table 54 row tWRIDON (p.128) (tWRIDON max 10 ns)"
 rule = "output"
 note = "DQ driven with the Vendor ID / temperature code at most this long after the MRS"
 
@@ -1214,7 +1214,7 @@ density = "*"
 max = 10
 max_ps = 10000
 src = "spec"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tWRIDOFF max 10 ns)"
+cite = "JESD232A.01 8.8 Table 54 row tWRIDOFF (p.128) (tWRIDOFF max 10 ns)"
 rule = "output"
 note = "DQ in ODT state at most this long after the MRS that ends the INFO mode"
 
@@ -1229,7 +1229,7 @@ min_ps = 0
 max = 10
 max_ps = 10000
 src = "defined"
-cite = "JESD232A.01 6.2 Table 16 (p.50) (min 0, max vendor specific); max defined here"
+cite = "JESD232A.01 6.2 Table 16 row tADR (p.50) (min 0, max vendor specific); max defined here"
 rule = "output"
 note = "address training: special READ to data out"
 
@@ -1242,7 +1242,7 @@ density = "*"
 max = 10
 max_ps = 10000
 src = "defined"
-cite = "JESD232A.01 6.2 Table 16 (p.50) (vendor specific); defined here"
+cite = "JESD232A.01 6.2 Table 16 row tADZ (p.50) (vendor specific); defined here"
 rule = "output"
 note = "address training exit to DQ in ODT state"
 
@@ -1254,7 +1254,7 @@ grade = "*"
 density = "*"
 min = 8
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2MRS (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "tWCK2MRS"
 note = "WCK stopped (WCK_t low, WCK_c high) at least this long before the MRS that enters WCK2CK training resets the WCK divide-by-2 circuits"
 
@@ -1266,7 +1266,7 @@ grade = "*"
 density = "*"
 min = 8
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tMRSTWCK (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "tMRSTWCK"
 note = "MRS entering WCK2CK training to WCK restart (WCK stop method)"
 
@@ -1278,7 +1278,7 @@ grade = "*"
 density = "*"
 min = 8
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2TR (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "info"
 note = "WCK start to WCK phase movement"
 
@@ -1290,7 +1290,7 @@ grade = "Q10"
 density = "*"
 min = 50
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 22 (a fraction of tWCK2CK)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CKSYNC (p.126): defined here; the row gives no value (vendor datasheet) note 23 (a fraction of tWCK2CK)"
 rule = "tWCK2CKSYNC"
 note = "maximum WCK/CK phase offset at WCK2CK training exit for the data synchronizers to lock (defined here: tCK/16)"
 
@@ -1302,7 +1302,7 @@ grade = "Q11"
 density = "*"
 min = 45
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 22 (a fraction of tWCK2CK)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CKSYNC (p.126): defined here; the row gives no value (vendor datasheet) note 23 (a fraction of tWCK2CK)"
 rule = "tWCK2CKSYNC"
 note = "maximum WCK/CK phase offset at WCK2CK training exit for the data synchronizers to lock (defined here: tCK/16)"
 
@@ -1314,7 +1314,7 @@ grade = "Q12"
 density = "*"
 min = 41
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 22 (a fraction of tWCK2CK)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CKSYNC (p.126): defined here; the row gives no value (vendor datasheet) note 23 (a fraction of tWCK2CK)"
 rule = "tWCK2CKSYNC"
 note = "maximum WCK/CK phase offset at WCK2CK training exit for the data synchronizers to lock (defined here: tCK/16)"
 
@@ -1326,7 +1326,7 @@ grade = "Q13"
 density = "*"
 min = 38
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 22 (a fraction of tWCK2CK)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CKSYNC (p.126): defined here; the row gives no value (vendor datasheet) note 23 (a fraction of tWCK2CK)"
 rule = "tWCK2CKSYNC"
 note = "maximum WCK/CK phase offset at WCK2CK training exit for the data synchronizers to lock (defined here: tCK/16)"
 
@@ -1338,7 +1338,7 @@ grade = "Q14"
 density = "*"
 min = 35
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 22 (a fraction of tWCK2CK)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CKSYNC (p.126): defined here; the row gives no value (vendor datasheet) note 23 (a fraction of tWCK2CK)"
 rule = "tWCK2CKSYNC"
 note = "maximum WCK/CK phase offset at WCK2CK training exit for the data synchronizers to lock (defined here: tCK/16)"
 
@@ -1350,7 +1350,7 @@ grade = "Q10"
 density = "*"
 min = 100
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 23"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CK (p.126): defined here; the row gives no value (vendor datasheet) note 24"
 rule = "tWCK2CK"
 note = "maximum WCK/CK phase offset from the ideal alignment for stable operation (defined here: tCK/8)"
 
@@ -1362,7 +1362,7 @@ grade = "Q11"
 density = "*"
 min = 91
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 23"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CK (p.126): defined here; the row gives no value (vendor datasheet) note 24"
 rule = "tWCK2CK"
 note = "maximum WCK/CK phase offset from the ideal alignment for stable operation (defined here: tCK/8)"
 
@@ -1374,7 +1374,7 @@ grade = "Q12"
 density = "*"
 min = 83
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 23"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CK (p.126): defined here; the row gives no value (vendor datasheet) note 24"
 rule = "tWCK2CK"
 note = "maximum WCK/CK phase offset from the ideal alignment for stable operation (defined here: tCK/8)"
 
@@ -1386,7 +1386,7 @@ grade = "Q13"
 density = "*"
 min = 77
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 23"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CK (p.126): defined here; the row gives no value (vendor datasheet) note 24"
 rule = "tWCK2CK"
 note = "maximum WCK/CK phase offset from the ideal alignment for stable operation (defined here: tCK/8)"
 
@@ -1398,7 +1398,7 @@ grade = "Q14"
 density = "*"
 min = 71
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 23"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CK (p.126): defined here; the row gives no value (vendor datasheet) note 24"
 rule = "tWCK2CK"
 note = "maximum WCK/CK phase offset from the ideal alignment for stable operation (defined here: tCK/8)"
 
@@ -1411,7 +1411,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 21 (zero offset for ideal alignment; a range in a vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CKPIN (p.126): defined here; the row gives no value (vendor datasheet) note 22 (zero offset for ideal alignment; a range in a vendor datasheet)"
 rule = "info"
 note = "defined here: 0 (the ideal alignment is WCK/2 rising edge on CK rising edge)"
 
@@ -1424,7 +1424,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 21 (zero offset for ideal alignment; a range in a vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CKPIN (p.126): defined here; the row gives no value (vendor datasheet) note 22 (zero offset for ideal alignment; a range in a vendor datasheet)"
 rule = "info"
 note = "defined here: 0 (the ideal alignment is WCK/2 rising edge on CK rising edge)"
 
@@ -1437,7 +1437,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 21 (zero offset for ideal alignment; a range in a vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CKPIN (p.126): defined here; the row gives no value (vendor datasheet) note 22 (zero offset for ideal alignment; a range in a vendor datasheet)"
 rule = "info"
 note = "defined here: 0 (the ideal alignment is WCK/2 rising edge on CK rising edge)"
 
@@ -1450,7 +1450,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 21 (zero offset for ideal alignment; a range in a vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CKPIN (p.126): defined here; the row gives no value (vendor datasheet) note 22 (zero offset for ideal alignment; a range in a vendor datasheet)"
 rule = "info"
 note = "defined here: 0 (the ideal alignment is WCK/2 rising edge on CK rising edge)"
 
@@ -1463,7 +1463,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet) note 21 (zero offset for ideal alignment; a range in a vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2CKPIN (p.126): defined here; the row gives no value (vendor datasheet) note 22 (zero offset for ideal alignment; a range in a vendor datasheet)"
 rule = "info"
 note = "defined here: 0 (the ideal alignment is WCK/2 rising edge on CK rising edge)"
 
@@ -1476,7 +1476,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2DQI (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "info"
 note = "WCK to DQ/DBI_n offset of write data; defined here: 0 (the DQ eye centre sits on the WCK crossing)"
 
@@ -1489,7 +1489,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2DQI (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "info"
 note = "WCK to DQ/DBI_n offset of write data; defined here: 0 (the DQ eye centre sits on the WCK crossing)"
 
@@ -1502,7 +1502,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2DQI (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "info"
 note = "WCK to DQ/DBI_n offset of write data; defined here: 0 (the DQ eye centre sits on the WCK crossing)"
 
@@ -1515,7 +1515,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2DQI (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "info"
 note = "WCK to DQ/DBI_n offset of write data; defined here: 0 (the DQ eye centre sits on the WCK crossing)"
 
@@ -1528,7 +1528,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2DQI (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "info"
 note = "WCK to DQ/DBI_n offset of write data; defined here: 0 (the DQ eye centre sits on the WCK crossing)"
 
@@ -1541,7 +1541,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2DQO (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "output"
 note = "WCK to DQ/DBI_n/EDC offset of read data; defined here: 0 (outputs change at the WCK crossing)"
 
@@ -1554,7 +1554,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2DQO (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "output"
 note = "WCK to DQ/DBI_n/EDC offset of read data; defined here: 0 (outputs change at the WCK crossing)"
 
@@ -1567,7 +1567,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2DQO (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "output"
 note = "WCK to DQ/DBI_n/EDC offset of read data; defined here: 0 (outputs change at the WCK crossing)"
 
@@ -1580,7 +1580,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2DQO (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "output"
 note = "WCK to DQ/DBI_n/EDC offset of read data; defined here: 0 (outputs change at the WCK crossing)"
 
@@ -1593,7 +1593,7 @@ density = "*"
 min = 0
 max = 0
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130)defined here; Table 54 gives no value (vendor datasheet)"
+cite = "JESD232A.01 8.8 Table 54 row tWCK2DQO (p.126): defined here; the row gives no value (vendor datasheet)"
 rule = "output"
 note = "WCK to DQ/DBI_n/EDC offset of read data; defined here: 0 (outputs change at the WCK crossing)"
 
@@ -1605,7 +1605,7 @@ grade = "Q10"
 density = "*"
 min = 50
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tDIVW row empty); clause 7.7"
+cite = "JESD232A.01 8.8 Table 54 row tDIVW (p.126) (tDIVW row empty); clause 7.7"
 rule = "tDIVW"
 note = "data input valid window around the WCK crossing (defined here: UI / 2, setup = hold = UI / 4)"
 
@@ -1617,7 +1617,7 @@ grade = "Q11"
 density = "*"
 min = 45
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tDIVW row empty); clause 7.7"
+cite = "JESD232A.01 8.8 Table 54 row tDIVW (p.126) (tDIVW row empty); clause 7.7"
 rule = "tDIVW"
 note = "data input valid window around the WCK crossing (defined here: UI / 2, setup = hold = UI / 4)"
 
@@ -1629,7 +1629,7 @@ grade = "Q12"
 density = "*"
 min = 41
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tDIVW row empty); clause 7.7"
+cite = "JESD232A.01 8.8 Table 54 row tDIVW (p.126) (tDIVW row empty); clause 7.7"
 rule = "tDIVW"
 note = "data input valid window around the WCK crossing (defined here: UI / 2, setup = hold = UI / 4)"
 
@@ -1641,7 +1641,7 @@ grade = "Q13"
 density = "*"
 min = 38
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tDIVW row empty); clause 7.7"
+cite = "JESD232A.01 8.8 Table 54 row tDIVW (p.126) (tDIVW row empty); clause 7.7"
 rule = "tDIVW"
 note = "data input valid window around the WCK crossing (defined here: UI / 2, setup = hold = UI / 4)"
 
@@ -1653,9 +1653,69 @@ grade = "Q14"
 density = "*"
 min = 35
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (tDIVW row empty); clause 7.7"
+cite = "JESD232A.01 8.8 Table 54 row tDIVW (p.126) (tDIVW row empty); clause 7.7"
 rule = "tDIVW"
 note = "data input valid window around the WCK crossing (defined here: UI / 2, setup = hold = UI / 4)"
+
+[[param]]
+name = "tWCKQ"
+group = "data"
+unit = "ps"
+grade = "Q10"
+density = "*"
+max = 12
+src = "defined"
+cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
+rule = "tWCKQ"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 8, smaller than the data valid window of UI / 4 so that a quarter phase outside it is a rule of its own); a simulation-device tolerance"
+
+[[param]]
+name = "tWCKQ"
+group = "data"
+unit = "ps"
+grade = "Q11"
+density = "*"
+max = 11
+src = "defined"
+cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
+rule = "tWCKQ"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 8, smaller than the data valid window of UI / 4 so that a quarter phase outside it is a rule of its own); a simulation-device tolerance"
+
+[[param]]
+name = "tWCKQ"
+group = "data"
+unit = "ps"
+grade = "Q12"
+density = "*"
+max = 10
+src = "defined"
+cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
+rule = "tWCKQ"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 8, smaller than the data valid window of UI / 4 so that a quarter phase outside it is a rule of its own); a simulation-device tolerance"
+
+[[param]]
+name = "tWCKQ"
+group = "data"
+unit = "ps"
+grade = "Q13"
+density = "*"
+max = 9
+src = "defined"
+cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
+rule = "tWCKQ"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 8, smaller than the data valid window of UI / 4 so that a quarter phase outside it is a rule of its own); a simulation-device tolerance"
+
+[[param]]
+name = "tWCKQ"
+group = "data"
+unit = "ps"
+grade = "Q14"
+density = "*"
+max = 8
+src = "defined"
+cite = "JESD232A.01 3.3 (p.4) and Figure 1 (p.5) (the standard gives no tolerance for the equal spacing of the four WCK edges)"
+rule = "tWCKQ"
+note = "maximum error of the quarter-phase WCK edge against tCK / 8 after the same-direction WCK_t edge (defined here: UI / 8, smaller than the data valid window of UI / 4 so that a quarter phase outside it is a rule of its own); a simulation-device tolerance"
 
 [[param]]
 name = "tDIPW"
@@ -1664,7 +1724,7 @@ unit = "ps"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (design target)"
+cite = "JESD232A.01 8.8 Table 54 row tDIPW (p.126) (design target, note 30)"
 rule = "info"
 note = "input pulse width"
 
@@ -1675,7 +1735,7 @@ unit = "ps"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 31"
+cite = "JESD232A.01 8.8 Table 54 row tDQDQI (p.126) note 32"
 rule = "info"
 note = "DQ skew within a double byte (not modelled: per-pin skew is the board's)"
 
@@ -1686,7 +1746,7 @@ unit = "ps"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) note 32"
+cite = "JESD232A.01 8.8 Table 54 row tDQDQO (p.126) note 33"
 rule = "output"
 note = "DQ skew within a double byte (the model drives with 0)"
 
@@ -1698,7 +1758,7 @@ grade = "*"
 density = "*"
 min = 50
 src = "spec"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (CK clock frequency: min 50 MHz, tCK row)"
+cite = "JESD232A.01 8.8 Table 54 row fCK (p.125) (CK clock frequency: min 50 MHz, tCK row)"
 rule = "info"
 note = "CK clock frequency: min 50 MHz, tCK row"
 
@@ -1709,7 +1769,7 @@ unit = "MHz"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (bank groups disabled below this frequency (vendor))"
+cite = "JESD232A.01 8.8 Table 54 row fCKBG (p.125) (bank groups disabled below this frequency (vendor))"
 rule = "info"
 note = "bank groups disabled below this frequency (vendor)"
 
@@ -1720,7 +1780,7 @@ unit = "MHz"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (WCK2CK at pins (vendor))"
+cite = "JESD232A.01 8.8 Table 54 row fCKPIN (p.125) (WCK2CK at pins (vendor))"
 rule = "info"
 note = "WCK2CK at pins (vendor)"
 
@@ -1731,7 +1791,7 @@ unit = "MHz"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (RDQS mode (vendor))"
+cite = "JESD232A.01 8.8 Table 54 row fCKRDQS (p.125) (RDQS mode (vendor))"
 rule = "info"
 note = "RDQS mode (vendor)"
 
@@ -1742,7 +1802,7 @@ unit = "MHz"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (low frequency mode (vendor))"
+cite = "JESD232A.01 8.8 Table 54 row fCKLF (p.125) (low frequency mode (vendor))"
 rule = "info"
 note = "low frequency mode (vendor)"
 
@@ -1753,6 +1813,6 @@ unit = "MHz"
 grade = "*"
 density = "*"
 src = "defined"
-cite = "JESD232A.01 8.8 Table 54 (pp.125-130) (LP1 (vendor))"
+cite = "JESD232A.01 8.8 Table 54 row fCKLP1 (p.125) (LP1 (vendor))"
 rule = "info"
 note = "LP1 (vendor)"

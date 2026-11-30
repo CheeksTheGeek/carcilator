@@ -51,3 +51,32 @@ pub fn lane_crc(dq: &[u8; 8], dbi: u8) -> u8 {
     d |= (dbi as u128) << 64;
     crc8_72(d)
 }
+
+/// Step 1 of the two-step algorithm (clause 3.8 Figure 12): the pin that is XORed with pin `p` (0..7 = DQ0..DQ7, 8 = DBI_n).
+pub const STEP1_PARTNER: [usize; 9] = [8, 4, 5, 6, 0, 1, 2, 3, 7];
+
+/// Step 1 for one byte lane: `x[pin]` holds the 16 UI of a pin (bit u = UI u, pin 8 = DBI_n); the result is the 8 UI intermediate result of
+/// Figure 12: bit k of pin p is `x[p][k] ^ x[partner(p)][8 + (k + 6) mod 8]` (spatial and temporal decorrelation). In DDR mode step 1 is
+/// bypassed by forcing the second eight bits of the burst to 0, i.e. the first eight UI pass unchanged.
+pub fn step1(x: &[u16; 9], qdr: bool) -> [u8; 9] {
+    let mut r = [0u8; 9];
+    for p in 0..9 {
+        let mut v = (x[p] & 0xFF) as u8;
+        if qdr {
+            let q = x[STEP1_PARTNER[p]] >> 8;
+            for k in 0..8 {
+                v ^= (((q >> ((k + 6) % 8)) & 1) as u8) << k;
+            }
+        }
+        r[p] = v;
+    }
+    r
+}
+
+/// CRC of one byte lane of a whole burst (16 UI in QDR mode, 8 in DDR mode): step 1 then the CRC-8 of step 2.
+pub fn lane_crc_burst(x: &[u16; 9], qdr: bool) -> u8 {
+    let r = step1(x, qdr);
+    let mut dq = [0u8; 8];
+    dq.copy_from_slice(&r[..8]);
+    lane_crc(&dq, r[8])
+}

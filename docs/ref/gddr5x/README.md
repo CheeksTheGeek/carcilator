@@ -38,26 +38,27 @@ checked by `tools/gddr5/check_crc.py`.
 3. CRCRL MR4 A8:A7 = 00 is 4 tCK (Figure 26: "4 / optional"), 01 = 1, 10 = 2, 11 = 3.
 4. The EDC / address-training outputs and bank-group map follow Tables 17 and 4.
 
+## Further resolved ambiguities (QDR mode)
+5. CRC step 1 (3.8): "all 1s are assumed for the DBI_n pin when DBI is disabled" sits under step 2; the model applies it to the DBI_n input bits before step 1 (all 16 UI of DBI_n are 1); the testbench and the Rust model share this reading.
+6. DQ preamble with RDBI off (MR7 text: DBI_n "drives a HIGH"; 7.9.1: DBI_n "drives ODT"): the model does not drive DBI_n (ODT), the same bus level.
+7. LDM / UDM of WDM / WSM are taken from the FIRST mask cycle (Figures 73 / 74 hatch them in the second); LDM = UDM = 1 is reserved (rule `dm_reserved`); the QDR WSM pairs bytes 0,3 then 1,2 (Table 26), unlike the DDR table.
+8. READ FIFO counts (6.4.1, 6.4.2, 6.5.1): the standard gives the invariant (LDFF15 / WRTR count = RDTR count modulo 6) but not when it is observed; DEFINED HERE: at the first READ / WRITE after the training commands (counts restart at WCK2CK training exit).
+9. DDR mode LDFF ignores A12 (positions 0..7); in QDR mode the EDC data of positions 8..15 is ignored (EDC FIFO stage = 8 UI).
+
 ## UNRESOLVED / not modelled
-1. All `defined` numbers are placeholders for a vendor datasheet; `wck_q` is a simulation device, not a package pin.
+1. All `defined` numbers are placeholders for a vendor datasheet; `wck_q` is a simulation device, not a package pin; its tolerance `tWCKQ` (UI / 8) is defined here.
 2. DQ write preamble (7.6.1: pattern unspecified, data ignored) is recorded only; VREFC / VREFD levels, DCC, VDD range, PLL bandwidth, boundary scan are register state only or not modelled.
-3. LDFF / WRTR / RDTR counts equal modulo 6 are not checked.
 
 ## Model status and gaps (device model `crates/gddr5x`, E2E under Carcilator, mutation)
 
-Implemented and gated: DDR operating mode (BL8, UI = tCK / 4) at x32 / x16 / MF = 0 / 1, no CS_n, the ten multiplexed address pins (Table 2), 16 banks, the five densities with their
-row ranges and the absent top quarter of the 6 Gb / 12 Gb range (`addr(range)`), the two column addresses CAL / CAU (each 16-bit half is its own address space), WOM / WOML / WOMU / WSM / WDM
-with the DDR mask pins of Tables 27 / 28, bank groups, ABI (at most five low pins of ten), DBI, the EDC CRC-8 and hold pattern, address training (Table 17: DQ, DBI_n and EDC), WCK2CK training,
-LDFF / RDTR / WRTR, MR0..MR15 (Table 13 vendor ID with the density code and the RFU bits, always-on temperature readout), refresh and per-bank refresh (always available), self refresh,
-hibernate self refresh (MR8 A3, `tXHP`, `tXSH`), power-down (`tXP`), the stable-clock wait `tINIT3` before PRECHARGE ALL, reset / initialization.
-Tests: `cargo test -p gddr5x` (KAT, 88 rules with a negative, an at-limit positive and a picosecond-exact negative each, functional scenarios), E2E `tools/gddr5x/run_all.sh`
-(8 configurations x2 positive runs, 5 mode runs, 4 control runs, 35 one-step negatives each caught by exactly its rule, gate self-test), mutation `tools/gddr5x/mutate.sh` (`mutation-report.md`).
+Implemented and gated: DDR and QDR operating modes (QDR: BL16, UI = tCK / 8, quarter-phase WCK pins, 16-position LDFF, QDR masks Tables 24 - 26, CRC step 1, DQ read preamble, PLL/DLL
+mandatory, RDQS / preamble mode couplings, QDR <-> DDR array transparency), address compatibility mode (MR8 A8), no CS_n, ten multiplexed address pins, 16 banks, five densities with the absent
+top quarter of 6 Gb / 12 Gb, CAL / CAU, WOM / WOML / WOMU / WSM / WDM, bank groups, ABI, DBI, EDC CRC-8 and hold pattern, address / WCK2CK / read / write training with the modulo-6 FIFO count
+rules, MR0..MR15, refresh, self refresh, hibernate self refresh, power-down, initialization. Citations name the Table 54 row and the printed page (`tools/gddr5x/gen_pages.py`, `table54_pages.json`).
+Numbers: `docs/design/gddr5.md` (results); mutation: `mutation-report.md`.
 
 Gaps (not modelled, stated, never silently accepted):
 
-1. **QDR operating mode** (MR8 A9 = 1: BL16, UI = tCK / 8, the four WCK phases with the `wck01_q` / `wck23_q` simulation pins, the 16-position LDFF, QDR write masks Tables 25 / 26, QDR read
-   preamble, the QDR CRC step 1 of 3.8): the pins `wck01_q` / `wck23_q` exist in `PinsIn` and the SV shell but are unused, and an MRS that sets MR8 A9 is reported as `MR(reserved)`. The QDR / DDR
-   round trip of the array is therefore not tested. The array already stores 8-UI bursts per 16-bit half with the DDR A6 selector, which is the layout a BL16 access needs.
-2. Address compatibility mode (MR8 A8, 3.4.1) is recorded only.
-3. LDFF / WRTR / RDTR counts equal modulo 6 are not checked (see above); the READ FIFO depth is 6.
-4. The hibernate exit sequence is checked for `tXHP` and `tXSH`; the CK-stable / tCKSRX rules around it are those of the regular self refresh.
+1. The QDR / DDR mode switch inside one E2E run (covered by `tests/qdr.rs`); the E2E drives one mode per run.
+2. The `wck_q_missing` detection window (1 tCK without a quarter-phase crossing) is a literal DEFINED HERE, not a standard limit, and is not a mutation target.
+3. The hibernate exit sequence is checked for `tXHP` and `tXSH`; the CK-stable / tCKSRX rules around it are those of the regular self refresh.

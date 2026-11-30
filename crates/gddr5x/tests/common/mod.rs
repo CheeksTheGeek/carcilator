@@ -39,9 +39,13 @@ pub enum C {
 pub enum Ev {
     CkT(bool),
     Wck(bool),
+    /// The quarter-phase WCK of both pairs (QDR mode).
+    WckQ(bool),
     Cmd(bool, bool, bool, bool),
     CkeN(bool),
     Ad(u16, bool),
+    /// The listed address pins (bit mask of the ten) become X (undriven).
+    AdX(u32),
     AbiN(bool),
     Dq(u32, u32, u32),
     Dbi(u32, u32, u32),
@@ -69,6 +73,11 @@ pub struct Ctl {
     wck_level: bool,
     wck_pending: i64,
     pub abi: bool,
+    /// QDR operating mode of the harness: the controller drives the quarter-phase WCK (`WCK_t` delayed by `q_delay`) and data at tCK / 8.
+    pub qdr: bool,
+    pub q_on: bool,
+    /// Delay of the quarter-phase WCK after each WCK_t / WCK_c edge: tCK / 8 nominally.
+    pub q_delay: i64,
     pub cfg: Config,
     pub fast: bool,
     pub last_ref: u64,
@@ -100,6 +109,9 @@ impl Ctl {
             wck_level: false,
             wck_pending: 0,
             abi: true,
+            qdr: false,
+            q_on: false,
+            q_delay: (tck / 8) as i64,
             cfg,
             fast: true,
             last_ref: 0,
@@ -124,6 +136,10 @@ impl Ctl {
                 p.ck_t = Bits::bit(h);
                 p.ck_c = Bits::bit(!h);
             }
+            Ev::WckQ(h) => {
+                p.wck01_q = Bits::bit(h);
+                p.wck23_q = Bits::bit(h);
+            }
             Ev::Wck(h) => {
                 p.wck01_t = Bits::bit(h);
                 p.wck01_c = Bits::bit(!h);
@@ -138,6 +154,10 @@ impl Ctl {
             }
             Ev::CkeN(h) => p.cke_n = Bits::bit(h),
             Ev::Ad(v, _) => p.ad = Bits::known(v as u32),
+            Ev::AdX(m) => {
+                p.ad.unk |= m;
+                p.ad.val &= !m;
+            }
             Ev::AbiN(h) => p.abi_n = Bits::bit(h),
             Ev::Dq(v, u, m) => {
                 p.dq.val = (p.dq.val & !m) | (v & m);
@@ -232,6 +252,12 @@ impl Ctl {
                 self.wck_next = (t as i64 + self.ui as i64 + std::mem::take(&mut self.wck_pending)) as u64;
             }
             for e in evs {
+                if let Ev::Wck(h) = e
+                    && self.q_on
+                {
+                    let tq = (t as i64 + self.q_delay).max(t as i64) as u64;
+                    self.push(tq, Ev::WckQ(h));
+                }
                 Self::apply(&mut self.pins, e);
             }
             self.t = t;
@@ -484,37 +510,63 @@ impl Ctl {
     }
 
     // ------------------------------------------------------------------------------------------ data
-    /// Drive write data: UI k (0..8) of `words[k]` (32 bits) with the eye centred on the WCK crossing of `start + k UI`.
-    pub fn write_data(&mut self, start: u64, words: &[u32; 8], dbi_n: &[u8; 8]) {
-        let ui = self.ui;
-        for k in 0..8u64 {
+    /// The data unit interval of the harness: tCK / 8 in QDR mode, tCK / 4 in DDR mode.
+    pub fn dui(&self) -> u64 {
+        if self.qdr { self.tck / 8 } else { self.ui }
+    }
+
+    /// Number of unit intervals of a burst (16 in QDR mode, 8 in DDR mode).
+    pub fn nui(&self) -> usize {
+        if self.qdr { 16 } else { 8 }
+    }
+
+    /// In QDR mode a burst of 8 words (the DDR scenarios) is sent twice (16 UI).
+    fn widen(&self, words: &[u32], dbi_n: &[u8]) -> (Vec<u32>, Vec<u8>) {
+        let (mut w, mut d) = (words.to_vec(), dbi_n.to_vec());
+        if self.qdr && w.len() == 8 {
+            w.extend_from_slice(words);
+            d.extend_from_slice(dbi_n);
+        }
+        (w, d)
+    }
+
+    /// Drive write data: UI k (0..8 in DDR, 0..16 in QDR mode) of `words[k]` (32 bits) with the eye centred on the WCK crossing of `start + k UI`.
+    pub fn write_data(&mut self, start: u64, words: &[u32], dbi_n: &[u8]) {
+        let (words, dbi_n) = self.widen(words, dbi_n);
+        let (words, dbi_n) = (&words[..], &dbi_n[..]);
+        let ui = self.dui();
+        let n = words.len() as u64;
+        for k in 0..n {
             let t = start + k * ui - ui / 2;
             self.push(t, Ev::Dq(words[k as usize], 0, u32::MAX));
             self.push(t, Ev::Dbi(dbi_n[k as usize] as u32, 0, 0xF));
         }
-        let t_end = start + 7 * ui + ui / 2;
+        let t_end = start + (n - 1) * ui + ui / 2;
         self.push(t_end, Ev::Dq(0, u32::MAX, u32::MAX));
         self.push(t_end, Ev::Dbi(0, 0xF, 0xF));
     }
 
     /// Like [`Ctl::write_data`] with the whole eye moved by `skew` ps (positive = later).
-    pub fn write_data_skew(&mut self, start: u64, words: &[u32; 8], skew: i64) {
-        let ui = self.ui as i64;
-        for k in 0..8i64 {
+    pub fn write_data_skew(&mut self, start: u64, words: &[u32], skew: i64) {
+        let (words, _) = self.widen(words, &[]);
+        let words = &words[..];
+        let ui = self.dui() as i64;
+        let n = words.len() as i64;
+        for k in 0..n {
             let t = (start as i64 + k * ui - ui / 2 + skew) as u64;
             self.push(t, Ev::Dq(words[k as usize], 0, u32::MAX));
             self.push(t, Ev::Dbi(0xF, 0, 0xF));
         }
-        let t_end = (start as i64 + 7 * ui + ui / 2 + skew + ui) as u64;
+        let t_end = (start as i64 + (n - 1) * ui + ui / 2 + skew + ui) as u64;
         self.push(t_end, Ev::Dq(0, u32::MAX, u32::MAX));
         self.push(t_end, Ev::Dbi(0, 0xF, 0xF));
     }
 
     /// Issue a WRITE and its data; returns the command time.
-    pub fn wr(&mut self, bank: u32, col: u32, ap: bool, words: &[u32; 8]) -> u64 {
+    pub fn wr(&mut self, bank: u32, col: u32, ap: bool, words: &[u32]) -> u64 {
         let t0 = self.slot;
         let wl = self.dev.mode_registers().wlmrs() as u64;
-        self.write_data(t0 + wl * self.tck, words, &[0xF; 8]);
+        self.write_data(t0 + wl * self.tck, words, &vec![0xF; words.len()]);
         self.cmd(C::Wr { bank, col, ap, mask: Mask::None });
         t0
     }
@@ -532,9 +584,10 @@ impl Ctl {
     pub fn sample_read(&self, t0: u64) -> Vec<(u32, u32)> {
         let cl = self.dev.mode_registers().clmrs() as u64;
         let start = t0 + cl * self.tck;
-        (0..8u64)
+        let ui = self.dui();
+        (0..self.nui() as u64)
             .map(|k| {
-                let o = self.out_at(start + k * self.ui + self.ui / 2);
+                let o = self.out_at(start + k * ui + ui / 2);
                 let m = o.dq_oe;
                 (o.dq.val & m, o.dq.unk & m | !m)
             })
@@ -646,6 +699,28 @@ impl Ctl {
         self.program_basic();
         self.wck_start();
         self.nop(8);
+        self.train_wck();
+        for _ in 0..2 {
+            self.last_ref = self.cmd(C::Ref);
+            self.nop(self.nck("tRFC"));
+        }
+    }
+
+    /// Like [`Ctl::bring_up`] in QDR mode: MR1 with the PLL/DLL on (mandatory in QDR mode), MR8 A9 = 1, the quarter-phase WCK running, tLK, WCK2CK training.
+    pub fn bring_up_qdr(&mut self) {
+        self.power_up();
+        let (mr8, mr0) = self.mr0_ops();
+        self.mrs(1, 0x380);
+        self.mrs(8, mr8 | 0x200);
+        self.mrs(0, mr0);
+        self.mrs(3, 0);
+        self.mrs(4, 0x9F);
+        self.mrs(5, 0);
+        self.mrs(7, 0);
+        self.qdr = true;
+        self.q_on = true;
+        self.wck_start();
+        self.nop(8 + self.nck("tLK"));
         self.train_wck();
         for _ in 0..2 {
             self.last_ref = self.cmd(C::Ref);

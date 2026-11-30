@@ -19,7 +19,7 @@ pub struct Lim {
 /// Parameters kept in exact picoseconds (never rounded to clocks).
 pub const EXACT: &[&str] = &[
     "tCK", "tCMDS", "tCMDH", "tAS", "tAH", "tINIT1", "tINIT2", "tATS", "tATH", "tRES", "tABREF", "tREFI", "tWRIDON",
-    "tWRIDOFF", "tDIVW", "tWCK2CKSYNC", "tWCK2CK", "tWCK2CKPIN", "tWCK2DQI", "tWCK2DQO", "tADR", "tADZ", "tTSEN", "tREF",
+    "tWRIDOFF", "tDIVW", "tWCKQ", "tWCK2CKSYNC", "tWCK2CK", "tWCK2CKPIN", "tWCK2DQI", "tWCK2DQO", "tADR", "tADZ", "tTSEN", "tREF",
 ];
 
 /// Resolved timing table of one device.

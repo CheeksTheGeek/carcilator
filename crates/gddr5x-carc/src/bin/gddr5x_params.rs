@@ -61,6 +61,8 @@ fn main() {
     println!("localparam int P_TATH_PS = {};", t.min_ps("tATH"));
     println!("localparam int P_TCMDS_PS = {};", t.min_ps("tCMDS"));
     println!("localparam int P_TWCK2CKSYNC_PS = {};", t.min_ps("tWCK2CKSYNC"));
+    println!("localparam int P_TWCKQ_PS = {};", t.max_ps("tWCKQ"));
+    println!("localparam int P_TLK = {};", n("tLK"));
     println!("localparam int P_WL = {wl};");
     println!("localparam int P_CL = {cl};");
     println!("localparam int P_WR = {wr};");

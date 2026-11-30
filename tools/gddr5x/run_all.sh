@@ -10,6 +10,10 @@
 #  4. Negative runs on MODE_CONFIG: one deliberate one-clock violation per controller rule (+NEG=<n>); the run must report exactly that rule and no other,
 #     finish (`GDDR5X: DONE`, a timeout is a failure) and have no testbench failure. A bogus negative (wrong rule for the id, an id that injects nothing) must be
 #     REJECTED by the same check: the gate proves it can fail.
+#  4b. The QDR operating mode (+QDR=1: MR8 A9 = 1 with the PLL/DLL on, the quarter-phase WCK, BL16 at tCK / 8, the QDR masks of Tables 24 - 26, training with 16
+#     burst positions, CRC step 1, the DQ read preamble with +PRE=1): positive runs on EVERY configuration (plain, and +DBI=1 +BG=1 +PRE=1), mode runs, every
+#     one-step negative of item 4 again in QDR mode, the QDR / DDR negatives 36 - 44, and two control runs that must fail with a DATA signature (the testbench drives
+#     QDR with MR8 A9 clear, and DDR with MR8 A9 set).
 #  5. Rules that cannot be isolated by a one-clock-early controller command, checked here so that the statement stays true: tRC (tRAS + tRP >= tRC at every
 #     configuration built), tCKE and tPD (the same number of clocks at every configuration: one clock early trips both).
 # Usage: tools/gddr5x/run_all.sh <scratch dir>
@@ -24,8 +28,12 @@ NTXN=${NTXN:-300}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 # n:rule (the rule name the device prints in GDDR5X RULE-COUNT) [:plusargs]; 1..8 violate on every random transaction, 9.. once at one place of the directed scenarios
 NEG_RULES=${NEG_RULES:-"1:tRCDRD|2:tRCDWR|3:tRAS|4:tRP|5:tWR|6:tRTPS|7:tRFC|8:WCK2CK(untrained)|9:tRRDS|10:tFAW|11:tCCDS|12:tRRDL:+BG=1|13:tCCDL:+BG=1|14:tWTRS|15:tWTRL:+BG=1|16:tPPD|17:tMRD|18:tRREFD|19:tRFCPB|20:tXP|21:tCPDED|22:tCKSRE|23:tCKSRX|24:tXS|25:tLTLTR|26:tLTRTR|27:tWTRTR|28:state(ACT to open bank)|29:state(RD/WR to closed bank)|30:state(REF with open bank)|31:state(MRS with open bank)|32:tREFI(postpone)|33:tXHP:+HIB=1|34:tXSH:+HIB=1|35:tINIT3"}
-MODES=${MODES:-"hibernate:+HIB=1 dbi:+DBI=1 abi-off:+ABI=0 bank-groups:+BG=1 dbi+abi-off+bg:+DBI=1,+ABI=0,+BG=1"}
-CONTROLS=${CONTROLS:-"x16-strap-on-x32:+STRAP=0 mf-pin-flipped:+MFPIN=1 abi-off-in-mr:+MRABI=0 dbi-off-in-mr:+DBI=1,+MRDBI=0"}
+MODES=${MODES:-"hibernate:+HIB=1 dbi:+DBI=1 abi-off:+ABI=0 bank-groups:+BG=1 dbi+abi-off+bg:+DBI=1,+ABI=0,+BG=1 qdr:+QDR=1 qdr-hibernate:+QDR=1,+HIB=1 qdr-dbi+abi-off+bg+preamble:+QDR=1,+DBI=1,+ABI=0,+BG=1,+PRE=1"}
+CONTROLS=${CONTROLS:-"x16-strap-on-x32:+STRAP=0 mf-pin-flipped:+MFPIN=1 abi-off-in-mr:+MRABI=0 dbi-off-in-mr:+DBI=1,+MRDBI=0 qdr-wck-with-mr8-a9-clear:+QDR=1,+MRQDR=0 ddr-wck-with-mr8-a9-set:+QDR=0,+MRQDR=1"}
+# the controls that must fail with a DATA signature (testbench read / EDC mismatches: `GDDR5X: FAIL (mismatch N ...`), not with a rule that merely happens to trip
+CONTROL_DATA=${CONTROL_DATA:-"qdr-wck-with-mr8-a9-clear ddr-wck-with-mr8-a9-set"}
+QNEG_EXTRA=${QNEG_EXTRA:-"36:tWCKQ|37:QDR(PLL/DLL off)|38:DM(LDM = UDM = 1)|39:WCK(quarter phase)|40:QDR(RDQS mode)|42:LDFF(burst positions)|43:WRTR/RDTR(count)|44:LDFF/RDTR(count)"}
+DNEG_EXTRA=${DNEG_EXTRA:-"41:DQ preamble(DDR)|42:LDFF(burst positions)|43:WRTR/RDTR(count)|44:LDFF/RDTR(count)"}
 fail=0
 d=""
 run() { # <logfile> <plusargs comma separated>  (a timeout is a failure: the caller sees rc 124)
@@ -67,6 +75,8 @@ for c in $CONFIGS; do
   build "$n" "$w" "$mf" "$dens" "$grade" || { fail=1; continue; }
   pos "$n" "$d.run.log" "" || fail=1
   pos "$n +DBI=1 +BG=1" "$d.run2.log" "+DBI=1,+BG=1" || fail=1
+  pos "$n +QDR=1" "$d.qrun.log" "+QDR=1" || fail=1
+  pos "$n +QDR=1 +DBI=1 +BG=1 +PRE=1" "$d.qrun2.log" "+QDR=1,+DBI=1,+BG=1,+PRE=1" || fail=1
 done
 if [ "$ncfg" -gt 0 ]; then
   IFS=: read -r n w mf dens grade < <(printf '%s\n' $CONFIGS | grep "^$MODE_CONFIG:")
@@ -82,8 +92,13 @@ if [ -x "$S/$MODE_CONFIG/obj/Vtb" ]; then
     name=${c%%:*}; args=${c#*:}
     run "$d.control-$name.log" "$args"; rc=$?
     pass=$(grep -m1 '^GDDR5X: PASS' "$d.control-$name.log"); viol=$(grep -m1 '^GDDR5X VIOLATIONS:' "$d.control-$name.log")
+    needdata=0
+    case " $CONTROL_DATA " in *" $name "*) needdata=1 ;; esac
     if [ $rc = 124 ]; then echo "CONTROL $name ($MODE_CONFIG): FAILED, timeout"; fail=1
-    elif [ -z "$pass" ] || [ "$viol" != "GDDR5X VIOLATIONS: 0" ]; then echo "CONTROL $name ($MODE_CONFIG): detected as intended (${pass:-no PASS}; ${viol:-no VIOLATIONS line})"
+    elif [ -z "$pass" ] || [ "$viol" != "GDDR5X VIOLATIONS: 0" ]; then
+      if [ $needdata = 1 ] && ! grep -q "^GDDR5X: FAIL (mismatch [1-9]" "$d.control-$name.log"; then
+        echo "CONTROL $name ($MODE_CONFIG): FAILED, no data-mismatch signature (the intended failure), see $d.control-$name.log"; fail=1
+      else echo "CONTROL $name ($MODE_CONFIG): detected as intended (${pass:-no PASS}; ${viol:-no VIOLATIONS line}; $(grep -m1 '^GDDR5X: FAIL (' "$d.control-$name.log"))"; fi
     else echo "CONTROL $name ($MODE_CONFIG): FAILED, a wrong strap / mode passed cleanly (see $d.control-$name.log)"; fail=1; fi
   done
   IFS='|' read -ra NR <<<"$NEG_RULES"
@@ -92,8 +107,26 @@ if [ -x "$S/$MODE_CONFIG/obj/Vtb" ]; then
     [ "$rest" != "$rule" ] && args=${rest#*:}
     if check_neg "$n" "$rule" "$args" "$d.neg$n.log"; then echo "NEG $n: caught by exactly $rule"; else echo "NEG $n: FAILED $NEG_WHY (see $d.neg$n.log)"; fail=1; fi
   done
+  # the same one-step negatives in QDR mode, and the negatives of the QDR / DDR mode rules
+  for nr in "${NR[@]}"; do
+    n=${nr%%:*}; rest=${nr#*:}; rule=${rest%%:*}; args="+QDR=1"
+    [ "$rest" != "$rule" ] && args="${rest#*:},+QDR=1"
+    if check_neg "$n" "$rule" "$args" "$d.qneg$n.log"; then echo "NEG $n +QDR=1: caught by exactly $rule"; else echo "NEG $n +QDR=1: FAILED $NEG_WHY (see $d.qneg$n.log)"; fail=1; fi
+  done
+  IFS='|' read -ra QR <<<"$QNEG_EXTRA"
+  for nr in "${QR[@]}"; do
+    n=${nr%%:*}; rule=${nr#*:}
+    if check_neg "$n" "$rule" "+QDR=1" "$d.qneg$n.log"; then echo "NEG $n +QDR=1: caught by exactly $rule"; else echo "NEG $n +QDR=1: FAILED $NEG_WHY (see $d.qneg$n.log)"; fail=1; fi
+  done
+  IFS='|' read -ra DR <<<"$DNEG_EXTRA"
+  for nr in "${DR[@]}"; do
+    n=${nr%%:*}; rule=${nr#*:}
+    if check_neg "$n" "$rule" "+QDR=0" "$d.dneg$n.log"; then echo "NEG $n +QDR=0: caught by exactly $rule"; else echo "NEG $n +QDR=0: FAILED $NEG_WHY (see $d.dneg$n.log)"; fail=1; fi
+  done
   # the gate must be able to fail: a wrong rule for a real negative, and a negative id that injects nothing, are both rejected
   if check_neg 9 tFAW "" "$d.bogus1.log"; then echo "GATE SELF-TEST: FAILED, NEG 9 accepted as tFAW"; fail=1; else echo "GATE SELF-TEST: NEG 9 with rule tFAW rejected ($NEG_WHY)"; fi
+  if check_neg 36 tFAW "+QDR=1" "$d.bogus3.log"; then echo "GATE SELF-TEST: FAILED, QDR NEG 36 accepted as tFAW"; fail=1; else echo "GATE SELF-TEST: QDR NEG 36 with rule tFAW rejected ($NEG_WHY)"; fi
+  if check_neg 99 tRRDS "+QDR=1" "$d.bogus4.log"; then echo "GATE SELF-TEST: FAILED, QDR NEG 99 accepted as tRRDS"; fail=1; else echo "GATE SELF-TEST: bogus QDR NEG 99 rejected ($NEG_WHY)"; fi
   if check_neg 99 tRRDS "" "$d.bogus2.log"; then echo "GATE SELF-TEST: FAILED, NEG 99 accepted as tRRDS"; fail=1; else echo "GATE SELF-TEST: bogus NEG 99 rejected ($NEG_WHY)"; fi
   # rules that cannot be isolated
   for c in $CONFIGS; do

@@ -214,7 +214,6 @@ pub fn check_opcode(mr: usize, op: u16, o: &Options) -> Option<String> {
             }
             None
         }
-        8 if op & 0x200 != 0 => Some("MR8 A9 = 1 selects the QDR operating mode, which this model version does not implement (docs/ref/gddr5x/README.md, gaps)".into()),
         _ => None,
     }
 }

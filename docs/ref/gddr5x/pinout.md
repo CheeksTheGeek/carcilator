@@ -24,7 +24,7 @@
 | ZQ, VREFC, VPP, VDD, VDDQ, VSS, VSSQ | ref / supply | yes | yes | yes | there is no VREFD pin: the data reference is generated internally (MR6, MR9) |
 
 The x16 bytes are 0 and 2 for MF = 0 and 1 and 3 for MF = 1 (clause 6.2 text after Table 17; clause 9.2). `PinsIn` additionally carries `wck01_q` / `wck23_q`:
-simulation pins (DEFINED HERE) with the WCK pair delayed by a quarter of the WCK period, which the SV shell generates, so that every QDR unit-interval boundary has an input edge (see
+simulation pins (DEFINED HERE) with the WCK pair delayed by a quarter of the WCK period, which the controller (testbench) drives, so that every QDR unit-interval boundary has an input edge (see
 docs/design/gddr5x.md GX2).
 
 ## x32 / x16 / MF strap (Table 59)

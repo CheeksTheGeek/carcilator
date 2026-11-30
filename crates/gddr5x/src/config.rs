@@ -143,8 +143,13 @@ impl Config {
             (Width::X16, true) => 0b1010,
         }
     }
-    /// Unit interval of the data pins in ps in DDR mode (data rate = 4 / tCK; QDR: tCK / 8, clause 3.3).
+    /// Unit interval of the EDC pin and of the DQ / DBI_n pins in DDR mode in ps (4 / tCK, clause 3.3); the QDR unit interval of DQ / DBI_n is
+    /// [`Config::ui_q_ps`].
     pub fn ui_ps(&self) -> i64 {
         self.tck_ps / 4
+    }
+    /// Unit interval of DQ / DBI_n in QDR mode: tCK / 8 (clause 3.3 Table 1: four data words per WCK cycle, WCK = 2 x CK).
+    pub fn ui_q_ps(&self) -> i64 {
+        self.tck_ps / 8
     }
 }

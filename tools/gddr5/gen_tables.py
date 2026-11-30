@@ -77,12 +77,14 @@ def commands():
         for k in ("symbol", "name", "cs_n", "ras_n", "cas_n", "we_n", "a11", "a10", "a8", "cycles", "note"):
             v = c[k]
             t.append(f"{k} = {q(v) if isinstance(v, str) else v}")
-        t.append(f"cite = {q(f'{SPEC} 7.1 {TBL[0]} (p.{TBL[1]})')}")
+        row = f" row {c['symbol']}" if X else ""
+        t.append(f"cite = {q(f'{SPEC} 7.1 {TBL[0]}{row} (p.{TBL[1]})')}")
         t.append("")
     for s, n, cke, cmd in CMDS_PWR:
         t.append("[[power_command]]")
         t.append(f"symbol = {q(s)}\nname = {q(n)}\ncke_n = {q(cke)}\ncommand_pins = {q(cmd)}")
-        t.append(f"cite = {q(f'{SPEC} 7.1 {TBL[0]} (p.{TBL[1]})')}")
+        row = f" row {s}" if X else ""
+        t.append(f"cite = {q(f'{SPEC} 7.1 {TBL[0]}{row} (p.{TBL[1]})')}")
         t.append("")
     return "\n".join(t)
 

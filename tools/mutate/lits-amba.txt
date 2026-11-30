@@ -1,0 +1,28 @@
+# label|kind|spec ; limits of crates/amba/src/{check,chi,ace,ahb/check,apb}.rs offset by +-1 (`crate::lim`)
+AXI watchdog, VALID waits for READY|lit|lit:axi_timeout_chan
+AXI watchdog, outstanding with no handshake|lit|lit:axi_timeout_quiet
+AXI5-Lite size vs bus width|lit|lit:axi_size_bus_lite
+AXI size vs bus width|lit|lit:axi_size_bus
+AXI3 AxLEN bits [7:4] (shift 4)|lit|lit:axi3_len_shift
+AXI FIXED burst length (16)|lit|lit:axi_fixed_len
+AXI 4 KB boundary|lit|lit:axi_4k
+AXI configured transaction-size boundary|lit|lit:axi_max_txn
+AXI AxREGION page (shift 12)|lit|lit:axi_region_shift
+AXI exclusive access max bytes (128)|lit|lit:axi_excl_max
+AXI exclusive access max beats (16)|lit|lit:axi_excl_beats
+AXI3 write interleaving depth|lit|lit:axi3_wil_depth
+AHB maximum transfer size (128 bytes)|lit|lit:ahb_max_bytes
+AHB watchdog|lit|lit:ahb_timeout
+AHB size vs bus width|lit|lit:ahb_size_bus
+AHB 1 KB boundary (shift 10)|lit|lit:ahb_1k_shift
+APB watchdog|lit|lit:apb_timeout
+CHI L-credits held (15)|lit|lit:chi_credit_max
+CHI outstanding transactions per node (1024)|lit|lit:chi_max_outstanding
+CHI DVMOp type maximum (4)|lit|lit:chi_dvm_type_max
+CHI request Size maximum (6)|lit|lit:chi_size_max
+CHI SWMR holders|lit|lit:chi_swmr_holders
+CHI dirty copies|lit|lit:chi_dirty_max
+ACE WriteBack/WriteClean wrap bytes (line)|lit|lit:ace_wb_wrap_bytes
+ACE WriteBack/WriteClean beats (16)|lit|lit:ace_wb_beats
+ACE SWMR holders|lit|lit:ace_swmr_holders
+ACE dirty copies|lit|lit:ace_dirty_max

@@ -7,7 +7,7 @@
 
 mod common;
 
-use avalon::credit;
+use avalon::credit::{self, CrCfg, CrSnk, CrSrc, CrXf};
 use avalon::irq;
 use avalon::mm::{self, AvM, AvS, AvXf, AvmCfg};
 use avalon::st::{self, StCfg, StSrc, StXf};
@@ -509,7 +509,7 @@ fn irq_scenarios() -> Vec<(irq::Rule, fn(bool) -> irq::Checker)> {
 // Avalon-ST credit interface
 
 fn credit_scenarios() -> Vec<(credit::Rule, fn(bool) -> credit::Checker)> {
-    use credit::{CrCfg, CrSnk, CrSrc, CrXf, Rule::*};
+    use credit::Rule::*;
     fn beat() -> CrSrc {
         CrSrc { beat: st::StSrc { valid: true, data: vec![0; 4], sop: true, eop: true, ..Default::default() }, return_credit: false }
     }
@@ -661,4 +661,135 @@ fn catalogue_matches_checkers() {
         assert!(*len >= 8, "{id}: a not-checkable row needs its statement and the reason");
     }
     eprintln!("avalon catalogue: {} checked rules matched against {} Rule variants (MM {}, ST {}, IRQ {}), {} not-checkable rows", rows.len(), b.len(), mm::Rule::all().count(), st::Rule::all().count(), irq::Rule::all().count(), nc.len());
+}
+
+// ---- limits (`lit:` mutants of tools/mutate/run.sh: each limit is offset by one and a test must notice)
+
+/// First tick (1-based) at which a Timeout is reported, or None within `max` ticks.
+fn mm_first_timeout(n: u32, max: u32) -> Option<u32> {
+    let mut c = base();
+    c.timeout = n;
+    let mut t = Tb::new(c);
+    t.m.read = true;
+    t.s.waitrequest = true;
+    for k in 1..=max {
+        t.tick();
+        if t.ck.fired(mm::Rule::Timeout) {
+            return Some(k);
+        }
+    }
+    None
+}
+
+fn st_first_timeout(n: u32, max: u32) -> Option<u32> {
+    let mut c = StCfg::new(4);
+    c.timeout = n;
+    let mut t = StTb::new(c);
+    t.m.valid = true;
+    t.m.sop = true;
+    t.m.eop = true;
+    for k in 1..=max {
+        t.tick(false);
+        if t.ck.fired(st::Rule::Timeout) {
+            return Some(k);
+        }
+    }
+    None
+}
+
+fn cr_first_timeout(n: u32, max: u32) -> Option<u32> {
+    let mut cfg = CrCfg::new(4, 8);
+    cfg.timeout = n;
+    let mut ck = credit::Checker::new(cfg);
+    ck.sample(false, &CrSrc::default(), &CrSnk::default(), &CrXf::default());
+    for k in 1..=max {
+        ck.sample(true, &CrSrc::default(), &CrSnk::default(), &CrXf::default());
+        if ck.fired(credit::Rule::Timeout) {
+            return Some(k);
+        }
+    }
+    None
+}
+
+#[test]
+fn timeouts_are_reported_at_exactly_the_documented_cycle() {
+    for n in [3u32, 10] {
+        // MM SYS-1 / ST SSYS-1: "more than `timeout` cycles": the stall counter counts every tick of the held command / valid, so the tick
+        // after the limit (`timeout` + 1) is the first reported
+        assert_eq!(mm_first_timeout(n, n + 5), Some(n + 1), "MM timeout {n}");
+        assert_eq!(st_first_timeout(n, n + 5), Some(n + 1), "ST timeout {n}");
+        // CR CSYS-1: "no data and no update for `timeout` cycles": reported on the `timeout`-th idle cycle
+        assert_eq!(cr_first_timeout(n, n + 5), Some(n), "CR timeout {n}");
+    }
+}
+
+#[test]
+fn beginbursttransfer_is_required_from_burstcount_two_up() {
+    for (burstcount, bad) in [(1u32, false), (2, true), (3, true)] {
+        let mut c = base();
+        c.beginburst = true;
+        let mut t = Tb::new(c);
+        t.read(0x20, burstcount);
+        assert_eq!(t.ck.fired(mm::Rule::BeginBurstMissing), bad, "burstcount {burstcount}: {:?}", t.ck.violations);
+    }
+}
+
+#[test]
+fn burst_boundary_applies_from_burstcount_two_up() {
+    // AV: a burst (burstcount > 1) starts on a maxBurst-word boundary (maxBurst 16 here); a single word may be anywhere
+    for (burstcount, bad) in [(1u32, false), (2, true), (4, true)] {
+        let mut c = base();
+        c.burst_boundary = true;
+        let mut t = Tb::new(c);
+        t.read(0x21, burstcount);
+        assert_eq!(t.ck.fired(mm::Rule::BurstBoundary), bad, "burstcount {burstcount}: {:?}", t.ck.violations);
+    }
+}
+
+#[test]
+fn st_ready_allowance_window_is_exactly_the_configured_length() {
+    // readyLatency 0, readyAllowance 2: after ready has been up, valid may be transferred for two cycles with ready LOW, the third is no transfer
+    let mut c = StCfg::new(4);
+    c.ready_allowance = 2;
+    let mut t = StTb::new(c);
+    t.tick(true);
+    t.m.valid = true;
+    t.m.sop = true;
+    t.m.eop = true;
+    let before = t.ck.stats.transfers;
+    t.tick(false);
+    assert_eq!(t.ck.stats.transfers, before + 1, "allowance cycle 1");
+    t.tick(false);
+    assert_eq!(t.ck.stats.transfers, before + 2, "allowance cycle 2");
+    t.tick(false);
+    assert_eq!(t.ck.stats.transfers, before + 2, "the third cycle with ready LOW is no transfer");
+    // readyLatency 1, readyAllowance 2: valid with ready LOW is legal for two cycles after the ready cycle, then not
+    let mut c = StCfg::new(4);
+    c.ready_latency = 1;
+    c.ready_allowance = 2;
+    let mut t = StTb::new(c);
+    t.tick(true);
+    t.tick(false);
+    t.m.valid = true;
+    t.m.sop = true;
+    t.m.eop = true;
+    for _ in 0..2 {
+        t.tick(false);
+        assert!(!t.ck.fired(st::Rule::ValidNotReadyCycle), "{:?}", t.ck.violations);
+    }
+    t.tick(false);
+    assert!(t.ck.fired(st::Rule::ValidNotReadyCycle), "{:?}", t.ck.violations);
+}
+
+// ---- second report sites of rules whose scenario above reaches another site (found by tools/mutate/run.sh: the site was never reached)
+
+#[test]
+fn writeresponsevalid_without_the_signal_is_a_configuration_violation() {
+    let mut c = base();
+    c.wrv = false;
+    let mut t = Tb::new(c);
+    t.s.writeresponsevalid = true;
+    t.tick();
+    let got: Vec<_> = t.ck.violations.iter().map(|v| v.rule).collect();
+    assert_eq!(got, vec![mm::Rule::SignalNotConfigured], "{:?}", t.ck.violations);
 }

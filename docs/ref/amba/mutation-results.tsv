@@ -1,0 +1,806 @@
+kind	label	mutation	verdict	killing tests
+rule	check.rs ValidLowInReset	off:amba/check.rs:ValidLowInReset	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::valid_in_reset_on_every_channel 
+rule	check.rs XValid	off:amba/check.rs:XValid	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BurstReserved	off:amba/check.rs:BurstReserved	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs Axi3LenField	off:amba/check.rs:Axi3LenField	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs CacheReserved	off:amba/check.rs:CacheReserved	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ExclPow2	off:amba/check.rs:ExclPow2	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BExokayNonExcl	off:amba/check.rs:BExokayNonExcl	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs LockedStartOutstanding	off:amba/check.rs:LockedStartOutstanding	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs WriteInterleave	off:amba/check.rs:WriteInterleave	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BUnexpected	off:amba/check.rs:BUnexpected	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs RInterleaveDisabled	off:amba/check.rs:RInterleaveDisabled	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AtopBurst	off:amba/check.rs:AtopBurst	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AtopIdDup	off:amba/check.rs:AtopIdDup	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs UnqReuse	off:amba/check.rs:UnqReuse	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs LiteLock	off:amba/check.rs:LiteLock	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs LiteWidth	off:amba/check.rs:LiteWidth	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs SizeExceedsBus@607	off:amba/check.rs:SizeExceedsBus@check.rs:607	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs UnqRespMismatch@534	off:amba/check.rs:UnqRespMismatch@check.rs:534	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs Timeout@476	off:amba/check.rs:Timeout@check.rs:476	killed	check_rules::site_quiet_timeout_with_a_transaction_outstanding 
+rule	chi.rs FlitInactive	off:amba/chi.rs:FlitInactive	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs FlitPend	off:amba/chi.rs:FlitPend	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs ReqAttrs	off:amba/chi.rs:ReqAttrs	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs TxnIdBusy	off:amba/chi.rs:TxnIdBusy	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs UnexpectedResp	off:amba/chi.rs:UnexpectedResp	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs DatalessRespState	off:amba/chi.rs:DatalessRespState	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs WriteDataId	off:amba/chi.rs:WriteDataId	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_write_data_sent_twice 
+rule	chi.rs ByteEnables	off:amba/chi.rs:ByteEnables	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::write_unique_ptl_packetization_follows_addr_and_size 
+rule	chi.rs SnpTransition	off:amba/chi.rs:SnpTransition	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs ReqEndState	off:amba/chi.rs:ReqEndState	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs CompAckTarget	off:amba/chi.rs:CompAckTarget	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs DwtResponses	off:amba/chi.rs:DwtResponses	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_dwt_completion_with_compdbidresp 
+rule	chi.rs AtomicReq	off:amba/chi.rs:AtomicReq	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs DvmSnoop	off:amba/chi.rs:DvmSnoop	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs CreditLeak@871	off:amba/chi.rs:CreditLeak@chi.rs:871	killed	chi_rules::site_credits_held_when_the_link_stops 
+site	chi.rs ResendBeforeCredit@974	off:amba/chi.rs:ResendBeforeCredit@chi.rs:974	killed	chi_rules::site_resend_before_retryack 
+site	chi.rs RespNotForReq@1202	off:amba/chi.rs:RespNotForReq@chi.rs:1202	killed	chi_rules::site_compdata_for_a_write 
+site	chi.rs RespNotForReq@1462	off:amba/chi.rs:RespNotForReq@chi.rs:1462	killed	chi_rules::site_dat_opcode_sent_by_a_requester 
+site	chi.rs CompAckUnexpected@1448	off:amba/chi.rs:CompAckUnexpected@chi.rs:1448	killed	chi_rules::site_compack_with_expcompack_low_and_twice 
+site	chi.rs DbidUnique@1351	off:amba/chi.rs:DbidUnique@chi.rs:1351	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs DataBeats@1376	off:amba/chi.rs:DataBeats@chi.rs:1376	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::write_unique_ptl_packetization_follows_addr_and_size 
+site	chi.rs OutstandingAtEnd@1828	off:amba/chi.rs:OutstandingAtEnd@chi.rs:1828	killed	chi_rules::site_outstanding_at_the_end_retries_snoops_credits 
+site	chi.rs RetFields@1052	off:amba/chi.rs:RetFields@chi.rs:1052	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs FwdSnoopFields@1670	off:amba/chi.rs:FwdSnoopFields@chi.rs:1670	killed	chi_rules::forwarding_snoop_fields_have_more_than_one_way_to_be_wrong 
+site	chi.rs FwdRespRow@1712	off:amba/chi.rs:FwdRespRow@chi.rs:1712	killed-stage2	chi_pins::fwdstate_that_disagrees_with_the_forwarded_data_is_caught_by_dct3 
+site	chi.rs DwtResponses@1344	off:amba/chi.rs:DwtResponses@chi.rs:1344	killed	chi_rules::site_dwt_completion_with_compdbidresp 
+site	chi.rs AtomicResp@1306	off:amba/chi.rs:AtomicResp@chi.rs:1306	killed	chi_rules::site_atomic_completed_with_comp 
+site	chi.rs computed-rule@1440	off:amba/chi.rs:*@chi.rs:1440	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs LineShape	off:amba/ace.rs:LineShape	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs BarrierFields	off:amba/ace.rs:BarrierFields	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs RespCombo	off:amba/ace.rs:RespCombo	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs ExokayNeedsLock	off:amba/ace.rs:ExokayNeedsLock	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_exokay_on_b_without_awlock 
+rule	ace.rs DvmDistribution	off:amba/ace.rs:DvmDistribution	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs WackTiming	off:amba/ace.rs:WackTiming	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs SnoopBeforeAck	off:amba/ace.rs:SnoopBeforeAck	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs CdMismatch	off:amba/ace.rs:CdMismatch	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_snoop_data_before_a_cr_without_datatransfer 
+rule	ace.rs WbFromClean	off:amba/ace.rs:WbFromClean	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs RespVsState	off:amba/ace.rs:RespVsState	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_snoop_response_fits_no_possible_state 
+rule	ace.rs ReportMismatch	off:amba/ace.rs:ReportMismatch	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs PairOrder	off:amba/ace.rs:PairOrder	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs BarrierNotSupported	off:amba/ace.rs:BarrierNotSupported	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs AwUniqueValue@1091	off:amba/ace.rs:AwUniqueValue@ace.rs:1091	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs ExokayNeedsLock@1241	off:amba/ace.rs:ExokayNeedsLock@ace.rs:1241	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs DvmSyncComplete@937	off:amba/ace.rs:DvmSyncComplete@ace.rs:937	killed	ace_rules::site_dvm_complete_without_a_sync_before_its_ac_and_incomplete 
+site	ace.rs CdMismatch@1385	off:amba/ace.rs:CdMismatch@ace.rs:1385	killed	ace_rules::site_snoop_data_before_a_cr_without_datatransfer 
+site	ace.rs CmoStart@1147	off:amba/ace.rs:CmoStart@ace.rs:1147	killed	ace_rules::site_clean_shared_from_a_dirty_line 
+site	ace.rs LocalTransition@1478	off:amba/ace.rs:LocalTransition@ace.rs:1478	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs computed-rule@1333	off:amba/ace.rs:*@ace.rs:1333	killed	ace_rules::site_rack_before_the_response_completed 
+rule	ahb/check.rs BusyOutsideBurst	off:amba/ahb/check.rs:BusyOutsideBurst	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs BurstChange	off:amba/ahb/check.rs:BurstChange	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs BusyAddress	off:amba/ahb/check.rs:BusyAddress	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs HprotInvalid	off:amba/ahb/check.rs:HprotInvalid	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs WdataUnstable	off:amba/ahb/check.rs:WdataUnstable	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs ExclBurstType	off:amba/ahb/check.rs:ExclBurstType	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs ExokayNotReady	off:amba/ahb/check.rs:ExokayNotReady	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs LockedRegion	off:amba/ahb/check.rs:LockedRegion	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs XReady	off:amba/ahb/check.rs:XReady	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs XRdata	off:amba/ahb/check.rs:XRdata	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ahb/check.rs FixedBurstEarlyEnd@424	off:amba/ahb/check.rs:FixedBurstEarlyEnd@check.rs:424	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ahb/check.rs Cross1K@463	off:amba/ahb/check.rs:Cross1K@check.rs:463	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ahb/check.rs OutstandingAtEnd@236	off:amba/ahb/check.rs:OutstandingAtEnd@check.rs:236	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs SetupNotOneCycle	off:amba/apb.rs:SetupNotOneCycle	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs PwriteChange	off:amba/apb.rs:PwriteChange	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs PauserChange	off:amba/apb.rs:PauserChange	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs DataWidth	off:amba/apb.rs:DataWidth	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs XReady	off:amba/apb.rs:XReady	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs Timeout	off:amba/apb.rs:Timeout	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	stream.rs TvalidLowInReset	off:amba/stream.rs:TvalidLowInReset	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	stream.rs KeepStrbReserved	off:amba/stream.rs:KeepStrbReserved	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	stream.rs XTready	off:amba/stream.rs:XTready	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	stream.rs ContinuousNull@263	off:amba/stream.rs:ContinuousNull@stream.rs:263	killed-stage2	stream_tests::site_continuous_last_beat_null_below_data 
+site	ace_sys.rs error@818	off:amba/ace_sys.rs:error@ace_sys.rs:818	killed-stage2	ace_system::injected_stale_data_is_also_seen_by_a_load_hit_and_a_lite_read_once ace_system::injected_stale_data_is_caught_by_the_data_scoreboard 
+site	ace_sys.rs error@1006	off:amba/ace_sys.rs:error@ace_sys.rs:1006	killed-stage2	ace_system::injected_illegal_state_ends_in_two_dirty_owners 
+site	chi_sys.rs error@872	off:amba/chi_sys.rs:error@chi_sys.rs:872	killed-stage2	chi_system::injected_stale_data_is_caught_by_the_data_scoreboard 
+site	chi_sys.rs error@1437	off:amba/chi_sys.rs:error@chi_sys.rs:1437	unreached	
+rule	chi_nodes.rs error	off:amba/chi_nodes.rs:error	killed-stage2	chi_pins::a_missing_snoop_can_end_in_two_dirty_owners chi_pins::a_monitor_that_forgets_reservations_is_caught_by_the_exclusive_scoreboard chi_pins::a_wrong_atomic_result_is_also_seen_in_the_subordinate_memory chi_pins::a_wrong_atomic_result_is_caught_by_the_data_scoreboard chi_pins::a_wrong_atomic_return_value_is_caught_by_the_returned_value_scoreboard chi_pins::direct_data_for_an_exclusive_read_is_caught_by_exc2 chi_pins::missing_snoop_is_caught_by_single_writer_checks chi_pins::stale_data_is_also_seen_by_a_load_hit chi_pins::stale_data_is_caught_by_the_data_scoreboard 
+site	chi_nodes.rs error@818	off:amba/chi_nodes.rs:error@chi_nodes.rs:818	killed-stage2	chi_pins::stale_data_is_also_seen_by_a_load_hit 
+site	chi_nodes.rs error@1974	off:amba/chi_nodes.rs:error@chi_nodes.rs:1974	killed-stage2	chi_pins::a_wrong_atomic_result_is_caught_by_the_data_scoreboard 
+site	chi_nodes.rs error@2842	off:amba/chi_nodes.rs:error@chi_nodes.rs:2842	killed-stage2	chi_pins::a_wrong_atomic_return_value_is_caught_by_the_returned_value_scoreboard 
+site	ace_pin.rs error@244	off:amba/ace_pin.rs:error@ace_pin.rs:244	killed-stage2	ace_pins::stale_data_is_caught_by_the_data_scoreboard 
+site	ace_pin.rs error@819	off:amba/ace_pin.rs:error@ace_pin.rs:819	killed-stage2	ace_pins::stale_data_is_caught_by_the_data_scoreboard 
+site	ace_pin.rs error@2067	off:amba/ace_pin.rs:error@ace_pin.rs:2067	killed-stage2	ace_pins::lost_unknown_bits_are_caught_by_the_data_scoreboard ace_pins::stale_data_is_caught_by_the_data_scoreboard 
+limit	AXI watchdog, outstanding with no handshake -1	lit:axi_timeout_quiet:-1	killed	check_rules::site_quiet_timeout_fires_on_exactly_the_configured_cycle 
+limit	AXI size vs bus width -1	lit:axi_size_bus:-1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::legal_atomics_all_forms_are_clean check_rules::size_wider_than_a_one_byte_bus_is_flagged 
+limit	AXI FIXED burst length (16) -1	lit:axi_fixed_len:-1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	AXI configured transaction-size boundary -1	lit:axi_max_txn:-1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	AXI exclusive access max bytes (128) -1	lit:axi_excl_max:-1	killed	check_rules::an_exclusive_access_of_129_bytes_exceeds_128 check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	AXI3 write interleaving depth -1	lit:axi3_wil_depth:-1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	AHB watchdog -1	lit:ahb_timeout:-1	killed	ahb_rules::watchdog_fires_on_exactly_the_cycle_after_the_limit 
+limit	AHB 1 KB boundary (shift 10) -1	lit:ahb_1k_shift:-1	killed-stage2	ahb_models::ahb5_all_features_clean_across_seeds ahb_models::decoder_mux_and_default_subordinate ahb_models::endianness_be32_and_be8 ahb_models::lite_widths_clean ahb_models::locked_read_modify_write_sequences ahb_models::waited_transfer_changes_and_error_cancel_are_exercised 
+limit	CHI L-credits held (15) -1	lit:chi_credit_max:-1	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CHI DVMOp type maximum (4) -1	lit:chi_dvm_type_max:-1	killed	chi_rules::dvmop_type_5_is_reserved_and_type_4_is_the_last_defined chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CHI SWMR holders -1	lit:chi_swmr_holders:-1	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	ACE WriteBack/WriteClean wrap bytes (line) -1	lit:ace_wb_wrap_bytes:-1	killed	ace_rules::write_back_wrap_may_fill_the_line_and_not_more 
+limit	ACE SWMR holders -1	lit:ace_swmr_holders:-1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ValidAfterResetEdge	off:amba/check.rs:ValidAfterResetEdge	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::valid_in_reset_on_every_channel 
+rule	check.rs XReady	off:amba/check.rs:XReady	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs SizeExceedsBus	off:amba/check.rs:SizeExceedsBus	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::site_axi5_lite_size_wider_than_the_bus 
+rule	check.rs FixedLen	off:amba/check.rs:FixedLen	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs CacheAxi3Alloc	off:amba/check.rs:CacheAxi3Alloc	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ExclMax128	off:amba/check.rs:ExclMax128	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs RExokayNonExcl	off:amba/check.rs:RExokayNonExcl	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs WlastMismatch	off:amba/check.rs:WlastMismatch	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs WriteDataNoAddr	off:amba/check.rs:WriteDataNoAddr	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs RUnexpected	off:amba/check.rs:RUnexpected	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AtopReserved	off:amba/check.rs:AtopReserved	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AtopLenSize	off:amba/check.rs:AtopLenSize	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AtopLock	off:amba/check.rs:AtopLock	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs UnqRespMismatch	off:amba/check.rs:UnqRespMismatch	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::site_unique_id_response_mismatch_on_b 
+rule	check.rs LiteCache	off:amba/check.rs:LiteCache	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs Timeout	off:amba/check.rs:Timeout	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::site_quiet_timeout_with_a_transaction_outstanding 
+site	check.rs AtopIdNonAtomic@731	off:amba/check.rs:AtopIdNonAtomic@check.rs:731	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs LiteExokay@513	off:amba/check.rs:LiteExokay@check.rs:513	killed	check_rules::site_lite_exokay_on_b 
+rule	chi.rs NoCredit	off:amba/chi.rs:NoCredit	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs CreditInactive	off:amba/chi.rs:CreditInactive	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs UnknownCtl	off:amba/chi.rs:UnknownCtl	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs AllowRetryFirst	off:amba/chi.rs:AllowRetryFirst	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_first_attempt_with_a_pcrdtype 
+rule	chi.rs MaxOutstanding	off:amba/chi.rs:MaxOutstanding	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs RespNotForReq	off:amba/chi.rs:RespNotForReq	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_compdata_for_a_write chi_rules::site_dat_opcode_sent_by_a_requester chi_rules::site_read_receipt_for_a_write chi_rules::site_response_opcode_that_no_request_class_takes chi_rules::site_retryack_for_a_request_with_allowretry_low chi_rules::site_rsp_opcode_sent_by_a_requester chi_rules::site_write_data_opcode_not_for_the_request 
+rule	chi.rs CompAckMissing	off:amba/chi.rs:CompAckMissing	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs DbidUnique	off:amba/chi.rs:DbidUnique	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_dbid_live_twice 
+rule	chi.rs DataBeats	off:amba/chi.rs:DataBeats	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_data_beats_change_resp chi_rules::write_unique_ptl_packetization_follows_addr_and_size 
+rule	chi.rs SnpTxnIdBusy	off:amba/chi.rs:SnpTxnIdBusy	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs OutstandingAtEnd	off:amba/chi.rs:OutstandingAtEnd	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_outstanding_at_the_end_retries_snoops_credits 
+rule	chi.rs FwdSnoopFields	off:amba/chi.rs:FwdSnoopFields	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::forwarding_snoop_fields_have_more_than_one_way_to_be_wrong 
+rule	chi.rs WriteDataTarget	off:amba/chi.rs:WriteDataTarget	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs AtomicResp	off:amba/chi.rs:AtomicResp	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_atomic_completed_with_comp 
+rule	chi.rs DvmSnoopResp	off:amba/chi.rs:DvmSnoopResp	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs CreditLeak@1838	off:amba/chi.rs:CreditLeak@chi.rs:1838	killed	chi_rules::site_credits_held_when_the_link_stops 
+site	chi.rs ResendBeforeCredit@983	off:amba/chi.rs:ResendBeforeCredit@chi.rs:983	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs RespNotForReq@1211	off:amba/chi.rs:RespNotForReq@chi.rs:1211	killed	chi_rules::site_response_opcode_that_no_request_class_takes 
+site	chi.rs RespNotForReq@1473	off:amba/chi.rs:RespNotForReq@chi.rs:1473	killed	chi_rules::site_write_data_opcode_not_for_the_request 
+site	chi.rs CompAckUnexpected@1489	off:amba/chi.rs:CompAckUnexpected@chi.rs:1489	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs DbidUnique@1417	off:amba/chi.rs:DbidUnique@chi.rs:1417	killed	chi_rules::site_dbid_live_twice 
+site	chi.rs DataBeats@1381	off:amba/chi.rs:DataBeats@chi.rs:1381	killed	chi_rules::site_data_beats_change_resp 
+site	chi.rs OutstandingAtEnd@1832	off:amba/chi.rs:OutstandingAtEnd@chi.rs:1832	killed	chi_rules::site_outstanding_at_the_end_retries_snoops_credits 
+site	chi.rs FwdSnoopFields@1656	off:amba/chi.rs:FwdSnoopFields@chi.rs:1656	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs FwdDataIds@1681	off:amba/chi.rs:FwdDataIds@chi.rs:1681	killed	chi_rules::site_forwarded_data_names_no_snoop_or_a_non_forwarding_one 
+site	chi.rs FwdRespRow@1731	off:amba/chi.rs:FwdRespRow@chi.rs:1731	killed	chi_rules::forwarding_snoop_fields_have_more_than_one_way_to_be_wrong 
+site	chi.rs ExclDirect@1049	off:amba/chi.rs:ExclDirect@chi.rs:1049	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs DvmReq@1097	off:amba/chi.rs:DvmReq@chi.rs:1097	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs ReadCombReserved	off:amba/ace.rs:ReadCombReserved	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs LineAttrs	off:amba/ace.rs:LineAttrs	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs AwUniqueValue	off:amba/ace.rs:AwUniqueValue	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_write_clean_with_awunique 
+rule	ace.rs RespBurstConst	off:amba/ace.rs:RespBurstConst	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs PosMonitor	off:amba/ace.rs:PosMonitor	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs DvmCollect	off:amba/ace.rs:DvmCollect	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs AckUnexpected	off:amba/ace.rs:AckUnexpected	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs ResponseBeforeCr	off:amba/ace.rs:ResponseBeforeCr	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs CdBeats	off:amba/ace.rs:CdBeats	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs EvictStart	off:amba/ace.rs:EvictStart	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_evict_from_a_line_that_cannot_be_clean_valid 
+rule	ace.rs ReadEndState	off:amba/ace.rs:ReadEndState	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs UniqueNotExclusive	off:amba/ace.rs:UniqueNotExclusive	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs PairFields	off:amba/ace.rs:PairFields	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs StashShape	off:amba/ace.rs:StashShape	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs AwUniqueValue@1094	off:amba/ace.rs:AwUniqueValue@ace.rs:1094	killed	ace_rules::site_write_clean_with_awunique 
+site	ace.rs ExokayNeedsLock@1301	off:amba/ace.rs:ExokayNeedsLock@ace.rs:1301	killed	ace_rules::site_exokay_on_b_without_awlock 
+site	ace.rs DvmSyncComplete@939	off:amba/ace.rs:DvmSyncComplete@ace.rs:939	killed	ace_rules::site_dvm_complete_without_a_sync_before_its_ac_and_incomplete 
+site	ace.rs CdMismatch@1431	off:amba/ace.rs:CdMismatch@ace.rs:1431	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs CmoStart@1154	off:amba/ace.rs:CmoStart@ace.rs:1154	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs LocalTransition@1483	off:amba/ace.rs:LocalTransition@ace.rs:1483	killed	ace_rules::site_silent_drop_of_a_dirty_line 
+rule	ahb/check.rs TransNotIdleInReset	off:amba/ahb/check.rs:TransNotIdleInReset	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs FixedBurstEarlyEnd	off:amba/ahb/check.rs:FixedBurstEarlyEnd	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ahb_rules::site_fixed_burst_abandoned_by_nonseq 
+rule	ahb/check.rs ProtChange	off:amba/ahb/check.rs:ProtChange	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs Unaligned	off:amba/ahb/check.rs:Unaligned	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ahb_rules::site_unaligned_seq_beat 
+rule	ahb/check.rs WaitTransChange	off:amba/ahb/check.rs:WaitTransChange	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs ErrorSingleCycle	off:amba/ahb/check.rs:ErrorSingleCycle	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs ExclMultiBeat	off:amba/ahb/check.rs:ExclMultiBeat	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ahb_rules::site_busy_in_an_exclusive_transfer 
+rule	ahb/check.rs ExokayNonExcl	off:amba/ahb/check.rs:ExokayNonExcl	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs LockedMasterChange	off:amba/ahb/check.rs:LockedMasterChange	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs XResp	off:amba/ahb/check.rs:XResp	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs CfgDataWidth	off:amba/ahb/check.rs:CfgDataWidth	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ahb/check.rs FixedBurstEarlyEnd@449	off:amba/ahb/check.rs:FixedBurstEarlyEnd@check.rs:449	killed	ahb_rules::site_fixed_burst_abandoned_by_nonseq 
+site	ahb/check.rs Cross1K@497	off:amba/ahb/check.rs:Cross1K@check.rs:497	killed	ahb_rules::site_incr_burst_crosses_1k_on_a_seq_beat 
+site	ahb/check.rs OutstandingAtEnd@239	off:amba/ahb/check.rs:OutstandingAtEnd@check.rs:239	killed	ahb_rules::site_fixed_burst_unfinished_at_the_end 
+rule	apb.rs AccessNoSetup	off:amba/apb.rs:AccessNoSetup	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs PwdataChange	off:amba/apb.rs:PwdataChange	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs PwuserChange	off:amba/apb.rs:PwuserChange	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs FeatureVersion	off:amba/apb.rs:FeatureVersion	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs XCtl	off:amba/apb.rs:XCtl	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs OutstandingAtEnd	off:amba/apb.rs:OutstandingAtEnd	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	stream.rs TvalidAfterResetEdge	off:amba/stream.rs:TvalidAfterResetEdge	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	stream.rs ContinuousInterleave	off:amba/stream.rs:ContinuousInterleave	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	stream.rs XStreamPayload	off:amba/stream.rs:XStreamPayload	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace_sys.rs error	off:amba/ace_sys.rs:error	killed-stage2	ace_system::injected_illegal_state_ends_in_two_dirty_owners ace_system::injected_missing_snoop_is_caught_by_single_writer_checks ace_system::injected_stale_data_is_also_seen_by_a_load_hit_and_a_lite_read_once ace_system::injected_stale_data_is_caught_by_the_data_scoreboard 
+site	ace_sys.rs error@842	off:amba/ace_sys.rs:error@ace_sys.rs:842	unreached	
+rule	chi_sys.rs error	off:amba/chi_sys.rs:error	killed-stage2	chi_system::injected_illegal_state_ends_in_two_dirty_owners chi_system::injected_missing_snoop_is_caught_by_single_writer_checks chi_system::injected_stale_data_is_caught_by_the_data_scoreboard 
+site	chi_sys.rs error@1025	off:amba/chi_sys.rs:error@chi_sys.rs:1025	killed-stage2	chi_system::injected_stale_data_is_caught_by_the_data_scoreboard 
+site	chi_sys.rs error@1886	off:amba/chi_sys.rs:error@chi_sys.rs:1886	killed-stage2	chi_system::injected_stale_data_is_caught_by_the_data_scoreboard 
+site	chi_nodes.rs error@308	off:amba/chi_nodes.rs:error@chi_nodes.rs:308	killed-stage2	chi_pins::stale_data_is_caught_by_the_data_scoreboard 
+site	chi_nodes.rs error@982	off:amba/chi_nodes.rs:error@chi_nodes.rs:982	unreached	
+site	chi_nodes.rs error@2524	off:amba/chi_nodes.rs:error@chi_nodes.rs:2524	killed-stage2	chi_pins::a_wrong_atomic_result_is_also_seen_in_the_subordinate_memory 
+site	chi_nodes.rs error@2853	off:amba/chi_nodes.rs:error@chi_nodes.rs:2853	killed-stage2	chi_pins::stale_data_is_caught_by_the_data_scoreboard 
+site	ace_pin.rs error@252	off:amba/ace_pin.rs:error@ace_pin.rs:252	killed-stage2	ace_pins::evaluation_order_does_not_matter ace_pins::missing_snoop_is_caught_by_single_writer_checks 
+site	ace_pin.rs error@847	off:amba/ace_pin.rs:error@ace_pin.rs:847	unreached	
+limit	AXI watchdog, VALID waits for READY +1	lit:axi_timeout_chan:+1	killed	check_rules::valid_waiting_for_ready_times_out_on_exactly_the_configured_cycle 
+limit	AXI5-Lite size vs bus width +1	lit:axi_size_bus_lite:+1	killed	check_rules::size_wider_than_a_one_byte_axi5_lite_bus_is_flagged 
+limit	AXI3 AxLEN bits [7:4] (shift 4) +1	lit:axi3_len_shift:+1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	AXI 4 KB boundary +1	lit:axi_4k:+1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::legal_atomics_all_forms_are_clean 
+limit	AXI AxREGION page (shift 12) +1	lit:axi_region_shift:+1	killed-stage2	bridges::axi4_to_ahb_maps_ahb_error_to_slverr bridges::axi4_to_ahb_splits_at_1kb_and_maps_bursts 
+limit	AXI exclusive access max beats (16) +1	lit:axi_excl_beats:+1	killed	check_rules::an_exclusive_access_may_have_16_beats_and_not_17 
+limit	AHB maximum transfer size (128 bytes) +1	lit:ahb_max_bytes:+1	survived	
+limit	AHB size vs bus width +1	lit:ahb_size_bus:+1	killed	ahb_rules::size_wider_than_a_one_byte_ahb_bus_is_flagged 
+limit	APB watchdog +1	lit:apb_timeout:+1	killed	apb_rules::site_access_watchdog_fires_on_exactly_the_cycle_after_the_limit 
+limit	CHI outstanding transactions per node (1024) +1	lit:chi_max_outstanding:+1	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CHI request Size maximum (6) +1	lit:chi_size_max:+1	killed	chi_rules::request_size_encoding_7_is_over_the_64_byte_maximum 
+limit	CHI dirty copies +1	lit:chi_dirty_max:+1	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	ACE WriteBack/WriteClean beats (16) +1	lit:ace_wb_beats:+1	killed	ace_rules::write_back_incr_may_have_16_beats_and_not_17 
+limit	ACE dirty copies +1	lit:ace_dirty_max:+1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ValidDrop	off:amba/check.rs:ValidDrop	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::stability_rules_on_every_channel 
+rule	check.rs XPayload	off:amba/check.rs:XPayload	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs WrapLen	off:amba/check.rs:WrapLen	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs Cross4K	off:amba/check.rs:Cross4K	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs RegionPer4K	off:amba/check.rs:RegionPer4K	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ExclLen16	off:amba/check.rs:ExclLen16	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs RExclMix	off:amba/check.rs:RExclMix	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs WstrbLanes	off:amba/check.rs:WstrbLanes	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BBeforeWlast	off:amba/check.rs:BBeforeWlast	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs RLastMismatch	off:amba/check.rs:RLastMismatch	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AtopSize	off:amba/check.rs:AtopSize	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AtopStrb	off:amba/check.rs:AtopStrb	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AtopReadBeats	off:amba/check.rs:AtopReadBeats	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs LiteLen	off:amba/check.rs:LiteLen	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs LiteExokay	off:amba/check.rs:LiteExokay	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::site_lite_exokay_on_b 
+rule	check.rs OutstandingAtEnd	off:amba/check.rs:OutstandingAtEnd	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs AtopIdNonAtomic@737	off:amba/check.rs:AtopIdNonAtomic@check.rs:737	killed	check_rules::site_non_atomic_id_while_an_atomic_is_outstanding 
+site	check.rs LiteExokay@539	off:amba/check.rs:LiteExokay@check.rs:539	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs CreditOverflow	off:amba/chi.rs:CreditOverflow	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs CreditLeak	off:amba/chi.rs:CreditLeak	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_credits_held_when_the_link_stops 
+rule	chi.rs ReservedOpcode	off:amba/chi.rs:ReservedOpcode	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs ResendBeforeCredit	off:amba/chi.rs:ResendBeforeCredit	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_resend_before_retryack 
+rule	chi.rs PCrdReturnNoCredit	off:amba/chi.rs:PCrdReturnNoCredit	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs DuplicateResp	off:amba/chi.rs:DuplicateResp	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_compack_with_expcompack_low_and_twice 
+rule	chi.rs CompAckUnexpected	off:amba/chi.rs:CompAckUnexpected	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_compack_with_expcompack_low_and_twice 
+rule	chi.rs CompDbidSame	off:amba/chi.rs:CompDbidSame	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs SnpRespUnexpected	off:amba/chi.rs:SnpRespUnexpected	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs UniqueNotExclusive	off:amba/chi.rs:UniqueNotExclusive	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs RetFields	off:amba/chi.rs:RetFields	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::return_fields_are_zero_where_inapplicable chi_rules::site_atomic_return_fields_name_a_node_that_is_not_the_home 
+rule	chi.rs FwdDataIds	off:amba/chi.rs:FwdDataIds	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_forwarded_data_names_no_snoop_or_a_non_forwarding_one 
+rule	chi.rs ExclOkay	off:amba/chi.rs:ExclOkay	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs AtomicData	off:amba/chi.rs:AtomicData	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs DvmSyncOrder	off:amba/chi.rs:DvmSyncOrder	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs AllowRetryFirst@976	off:amba/chi.rs:AllowRetryFirst@chi.rs:976	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs RespNotForReq@1187	off:amba/chi.rs:RespNotForReq@chi.rs:1187	killed	chi_rules::site_retryack_for_a_request_with_allowretry_low 
+site	chi.rs RespNotForReq@1313	off:amba/chi.rs:RespNotForReq@chi.rs:1313	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs DuplicateResp@1317	off:amba/chi.rs:DuplicateResp@chi.rs:1317	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs WriteDataId@1477	off:amba/chi.rs:WriteDataId@chi.rs:1477	killed	chi_rules::site_write_data_sent_twice 
+site	chi.rs ByteEnables@1529	off:amba/chi.rs:ByteEnables@chi.rs:1529	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs OutstandingAtEnd@1821	off:amba/chi.rs:OutstandingAtEnd@chi.rs:1821	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs RetFields@1034	off:amba/chi.rs:RetFields@chi.rs:1034	killed	chi_rules::return_fields_are_zero_where_inapplicable 
+site	chi.rs FwdSnoopFields@1662	off:amba/chi.rs:FwdSnoopFields@chi.rs:1662	killed	chi_rules::forwarding_snoop_fields_have_more_than_one_way_to_be_wrong 
+site	chi.rs FwdDataIds@1685	off:amba/chi.rs:FwdDataIds@chi.rs:1685	killed	chi_rules::site_forwarded_data_names_no_snoop_or_a_non_forwarding_one 
+site	chi.rs FwdRespRow@1733	off:amba/chi.rs:FwdRespRow@chi.rs:1733	killed	chi_rules::site_forwarded_response_with_a_row_that_is_in_no_table 
+site	chi.rs ExclDirect@1659	off:amba/chi.rs:ExclDirect@chi.rs:1659	killed	chi_rules::site_exclusive_read_snooped_with_a_forwarding_snoop 
+site	chi.rs DvmReq@1507	off:amba/chi.rs:DvmReq@chi.rs:1507	killed	chi_rules::site_dvm_payload_beat 
+rule	ace.rs WriteCombReserved	off:amba/ace.rs:WriteCombReserved	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs OnceUniqueAttrs	off:amba/ace.rs:OnceUniqueAttrs	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs LiteTxnSubset	off:amba/ace.rs:LiteTxnSubset	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs NoDataSingleBeat	off:amba/ace.rs:NoDataSingleBeat	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs DvmFields	off:amba/ace.rs:DvmFields	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_dvm_complete_on_ac_with_an_address 
+rule	ace.rs DvmSyncComplete	off:amba/ace.rs:DvmSyncComplete	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_dvm_complete_without_a_sync_before_its_ac_and_incomplete 
+rule	ace.rs AckMissing	off:amba/ace.rs:AckMissing	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs CrUnexpected	off:amba/ace.rs:CrUnexpected	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs DirtyNoData	off:amba/ace.rs:DirtyNoData	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs CmoStart	off:amba/ace.rs:CmoStart	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_clean_shared_from_a_dirty_line 
+rule	ace.rs SnoopEndState	off:amba/ace.rs:SnoopEndState	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs TwoDirtyOwners	off:amba/ace.rs:TwoDirtyOwners	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs IdReuse	off:amba/ace.rs:IdReuse	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs UnknownCtl	off:amba/ace.rs:UnknownCtl	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs ExokayKind@1238	off:amba/ace.rs:ExokayKind@ace.rs:1238	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs DvmFields@901	off:amba/ace.rs:DvmFields@ace.rs:901	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs DvmSyncComplete@981	off:amba/ace.rs:DvmSyncComplete@ace.rs:981	killed	ace_rules::site_dvm_complete_without_a_sync_before_its_ac_and_incomplete 
+site	ace.rs EvictStart@1137	off:amba/ace.rs:EvictStart@ace.rs:1137	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs RespVsState@1400	off:amba/ace.rs:RespVsState@ace.rs:1400	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs computed-rule@1005	off:amba/ace.rs:*@ace.rs:1005	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs ReadyLowInReset	off:amba/ahb/check.rs:ReadyLowInReset	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs WriteChange	off:amba/ahb/check.rs:WriteChange	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs NonsecChange	off:amba/ahb/check.rs:NonsecChange	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs SizeExceedsBus	off:amba/ahb/check.rs:SizeExceedsBus	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs WaitAddrChange	off:amba/ahb/check.rs:WaitAddrChange	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs ErrorIncomplete	off:amba/ahb/check.rs:ErrorIncomplete	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs ExclAlign	off:amba/ahb/check.rs:ExclAlign	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs ExokayWithError	off:amba/ahb/check.rs:ExokayWithError	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs XTrans	off:amba/ahb/check.rs:XTrans	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs XCtl	off:amba/ahb/check.rs:XCtl	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs Timeout	off:amba/ahb/check.rs:Timeout	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ahb/check.rs Unaligned@453	off:amba/ahb/check.rs:Unaligned@check.rs:453	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ahb/check.rs ExclMultiBeat@439	off:amba/ahb/check.rs:ExclMultiBeat@check.rs:439	killed	ahb_rules::site_busy_in_an_exclusive_transfer 
+rule	apb.rs ResetNotIdle	off:amba/apb.rs:ResetNotIdle	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation apb_rules::site_psel_high_at_the_first_edge_after_reset 
+rule	apb.rs AccessAbandoned	off:amba/apb.rs:AccessAbandoned	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs PstrbChange	off:amba/apb.rs:PstrbChange	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs WakeupDropped	off:amba/apb.rs:WakeupDropped	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs PnseNeedsPprot	off:amba/apb.rs:PnseNeedsPprot	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs XRdata	off:amba/apb.rs:XRdata	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	apb.rs ResetNotIdle@272	off:amba/apb.rs:ResetNotIdle@apb.rs:272	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	stream.rs TvalidDrop	off:amba/stream.rs:TvalidDrop	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	stream.rs ContinuousNull	off:amba/stream.rs:ContinuousNull	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation stream_tests::site_continuous_last_beat_null_below_data 
+rule	stream.rs WakeupDrop	off:amba/stream.rs:WakeupDrop	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace_sys.rs error@381	off:amba/ace_sys.rs:error@ace_sys.rs:381	killed-stage2	ace_system::injected_stale_data_is_also_seen_by_a_load_hit_and_a_lite_read_once 
+site	ace_sys.rs error@996	off:amba/ace_sys.rs:error@ace_sys.rs:996	killed-stage2	ace_system::injected_stale_data_is_caught_by_the_data_scoreboard 
+site	chi_sys.rs error@520	off:amba/chi_sys.rs:error@chi_sys.rs:520	unreached	
+site	chi_sys.rs error@1052	off:amba/chi_sys.rs:error@chi_sys.rs:1052	unreached	
+site	chi_sys.rs error@1894	off:amba/chi_sys.rs:error@chi_sys.rs:1894	killed-stage2	chi_system::injected_missing_snoop_is_caught_by_single_writer_checks 
+site	chi_nodes.rs error@316	off:amba/chi_nodes.rs:error@chi_nodes.rs:316	killed-stage2	chi_pins::missing_snoop_is_caught_by_single_writer_checks 
+site	chi_nodes.rs error@1519	off:amba/chi_nodes.rs:error@chi_nodes.rs:1519	unreached	
+site	chi_nodes.rs error@2764	off:amba/chi_nodes.rs:error@chi_nodes.rs:2764	killed-stage2	chi_pins::direct_data_for_an_exclusive_read_is_caught_by_exc2 
+site	chi_nodes.rs error@2854	off:amba/chi_nodes.rs:error@chi_nodes.rs:2854	unreached	
+site	ace_pin.rs error@256	off:amba/ace_pin.rs:error@ace_pin.rs:256	killed-stage2	ace_pins::a_missing_snoop_can_end_in_two_dirty_owners 
+site	ace_pin.rs error@1357	off:amba/ace_pin.rs:error@ace_pin.rs:1357	killed-stage2	ace_pins::lost_unknown_bits_are_caught_by_the_data_scoreboard 
+limit	AXI watchdog, VALID waits for READY -1	lit:axi_timeout_chan:-1	killed	check_rules::valid_waiting_for_ready_times_out_on_exactly_the_configured_cycle 
+limit	AXI5-Lite size vs bus width -1	lit:axi_size_bus_lite:-1	killed	check_rules::size_wider_than_a_one_byte_axi5_lite_bus_is_flagged 
+limit	AXI3 AxLEN bits [7:4] (shift 4) -1	lit:axi3_len_shift:-1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	AXI 4 KB boundary -1	lit:axi_4k:-1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	AXI AxREGION page (shift 12) -1	lit:axi_region_shift:-1	killed	check_rules::axi_region_is_constant_per_4k_page_not_per_2k 
+limit	AXI exclusive access max beats (16) -1	lit:axi_excl_beats:-1	killed	check_rules::an_exclusive_access_may_have_16_beats_and_not_17 check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	AHB maximum transfer size (128 bytes) -1	lit:ahb_max_bytes:-1	killed	ahb_rules::data_bus_of_128_bytes_is_the_widest_and_256_is_not_allowed 
+limit	AHB size vs bus width -1	lit:ahb_size_bus:-1	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ahb_rules::size_wider_than_a_one_byte_ahb_bus_is_flagged 
+limit	APB watchdog -1	lit:apb_timeout:-1	killed	apb_rules::site_access_watchdog_fires_on_exactly_the_cycle_after_the_limit 
+limit	CHI outstanding transactions per node (1024) -1	lit:chi_max_outstanding:-1	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CHI request Size maximum (6) -1	lit:chi_size_max:-1	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::forwarding_snoop_fields_have_more_than_one_way_to_be_wrong chi_rules::request_size_encoding_7_is_over_the_64_byte_maximum chi_rules::return_fields_are_zero_where_inapplicable 
+limit	CHI dirty copies -1	lit:chi_dirty_max:-1	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	ACE WriteBack/WriteClean beats (16) -1	lit:ace_wb_beats:-1	killed	ace_rules::write_back_incr_may_have_16_beats_and_not_17 
+limit	ACE dirty copies -1	lit:ace_dirty_max:-1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs PayloadStable	off:amba/check.rs:PayloadStable	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::stability_rules_on_every_channel 
+rule	check.rs XData	off:amba/check.rs:XData	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs WrapAlign	off:amba/check.rs:WrapAlign	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs Axi3LockReserved	off:amba/check.rs:Axi3LockReserved	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ExclAlign	off:amba/check.rs:ExclAlign	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs ExclWriteBeforeReadDone	off:amba/check.rs:ExclWriteBeforeReadDone	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs LockedIdMismatch	off:amba/check.rs:LockedIdMismatch	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs WidMismatch	off:amba/check.rs:WidMismatch	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs BBeforeAw	off:amba/check.rs:BBeforeAw	killed	check_rules::axi3_early_write_response_is_legal check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs RBeforeAr	off:amba/check.rs:RBeforeAr	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AtopAlign	off:amba/check.rs:AtopAlign	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs AtopIdNonAtomic	off:amba/check.rs:AtopIdNonAtomic	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::site_non_atomic_id_while_an_atomic_is_outstanding 
+rule	check.rs UnqOutstanding	off:amba/check.rs:UnqOutstanding	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs LiteSize	off:amba/check.rs:LiteSize	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	check.rs LiteId	off:amba/check.rs:LiteId	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	check.rs SizeExceedsBus@586	off:amba/check.rs:SizeExceedsBus@check.rs:586	killed	check_rules::site_axi5_lite_size_wider_than_the_bus 
+site	check.rs UnqRespMismatch@508	off:amba/check.rs:UnqRespMismatch@check.rs:508	killed	check_rules::site_unique_id_response_mismatch_on_b 
+site	check.rs Timeout@465	off:amba/check.rs:Timeout@check.rs:465	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs CreditSameCycle	off:amba/chi.rs:CreditSameCycle	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs LinkStateSeq	off:amba/chi.rs:LinkStateSeq	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs ReqSize	off:amba/chi.rs:ReqSize	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs ResendFields	off:amba/chi.rs:ResendFields	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs StartState	off:amba/chi.rs:StartState	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs ReadRespState	off:amba/chi.rs:ReadRespState	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs CopyBackCombined	off:amba/chi.rs:CopyBackCombined	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs WriteDataState	off:amba/chi.rs:WriteDataState	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs SnpRespKind	off:amba/chi.rs:SnpRespKind	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs TwoDirtyOwners	off:amba/chi.rs:TwoDirtyOwners	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs DirectIds	off:amba/chi.rs:DirectIds	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	chi.rs FwdRespRow	off:amba/chi.rs:FwdRespRow	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::forwarding_snoop_fields_have_more_than_one_way_to_be_wrong chi_rules::site_forwarded_response_with_a_row_that_is_in_no_table 
+rule	chi.rs ExclDirect	off:amba/chi.rs:ExclDirect	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_exclusive_read_snooped_with_a_forwarding_snoop 
+rule	chi.rs DvmReq	off:amba/chi.rs:DvmReq	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation chi_rules::site_dvm_payload_beat 
+rule	chi.rs DvmCompOrder	off:amba/chi.rs:DvmCompOrder	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs AllowRetryFirst@994	off:amba/chi.rs:AllowRetryFirst@chi.rs:994	killed	chi_rules::site_first_attempt_with_a_pcrdtype 
+site	chi.rs RespNotForReq@1194	off:amba/chi.rs:RespNotForReq@chi.rs:1194	killed	chi_rules::site_read_receipt_for_a_write 
+site	chi.rs RespNotForReq@1435	off:amba/chi.rs:RespNotForReq@chi.rs:1435	killed	chi_rules::site_rsp_opcode_sent_by_a_requester 
+site	chi.rs DuplicateResp@1450	off:amba/chi.rs:DuplicateResp@chi.rs:1450	killed	chi_rules::site_compack_with_expcompack_low_and_twice 
+site	chi.rs WriteDataId@1481	off:amba/chi.rs:WriteDataId@chi.rs:1481	unreached	
+site	chi.rs ByteEnables@1537	off:amba/chi.rs:ByteEnables@chi.rs:1537	killed	chi_rules::write_unique_ptl_packetization_follows_addr_and_size 
+site	chi.rs OutstandingAtEnd@1825	off:amba/chi.rs:OutstandingAtEnd@chi.rs:1825	killed	chi_rules::site_outstanding_at_the_end_retries_snoops_credits 
+site	chi.rs RetFields@1042	off:amba/chi.rs:RetFields@chi.rs:1042	killed	chi_rules::site_atomic_return_fields_name_a_node_that_is_not_the_home 
+site	chi.rs FwdSnoopFields@1667	off:amba/chi.rs:FwdSnoopFields@chi.rs:1667	killed	chi_rules::forwarding_snoop_fields_have_more_than_one_way_to_be_wrong 
+site	chi.rs FwdDataIds@1697	off:amba/chi.rs:FwdDataIds@chi.rs:1697	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs DwtResponses@1291	off:amba/chi.rs:DwtResponses@chi.rs:1291	killed	chi_rules::site_dwt_completion_with_compdbidresp 
+site	chi.rs AtomicResp@1262	off:amba/chi.rs:AtomicResp@chi.rs:1262	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	chi.rs computed-rule@911	off:amba/chi.rs:*@chi.rs:911	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs DomainVsMemType	off:amba/ace.rs:DomainVsMemType	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs WbWithinLine	off:amba/ace.rs:WbWithinLine	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs LiteRespBits	off:amba/ace.rs:LiteRespBits	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs ExokayKind	off:amba/ace.rs:ExokayKind	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_exokay_on_b_for_a_write_that_is_not_write_no_snoop 
+rule	ace.rs DvmTwoPart	off:amba/ace.rs:DvmTwoPart	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::nothing_may_come_between_the_parts_of_a_dvm_message 
+rule	ace.rs RackTiming	off:amba/ace.rs:RackTiming	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_rack_before_the_response_completed 
+rule	ace.rs AcReserved	off:amba/ace.rs:AcReserved	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs CrCombo	off:amba/ace.rs:CrCombo	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs WasUniqueBad	off:amba/ace.rs:WasUniqueBad	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs WriteUniqueStart	off:amba/ace.rs:WriteUniqueStart	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs WriteEndState	off:amba/ace.rs:WriteEndState	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs LocalTransition	off:amba/ace.rs:LocalTransition	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ace_rules::site_silent_drop_of_a_dirty_line 
+rule	ace.rs InnerDeprecated	off:amba/ace.rs:InnerDeprecated	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ace.rs OutstandingAtEnd	off:amba/ace.rs:OutstandingAtEnd	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace.rs ExokayKind@1298	off:amba/ace.rs:ExokayKind@ace.rs:1298	killed	ace_rules::site_exokay_on_b_for_a_write_that_is_not_write_no_snoop 
+site	ace.rs DvmFields@975	off:amba/ace.rs:DvmFields@ace.rs:975	killed	ace_rules::site_dvm_complete_on_ac_with_an_address 
+site	ace.rs DvmSyncComplete@984	off:amba/ace.rs:DvmSyncComplete@ace.rs:984	killed-stage2	ace_pins::dvm_faults_are_caught_each_by_its_rule 
+site	ace.rs EvictStart@1142	off:amba/ace.rs:EvictStart@ace.rs:1142	killed	ace_rules::site_evict_from_a_line_that_cannot_be_clean_valid 
+site	ace.rs RespVsState@1408	off:amba/ace.rs:RespVsState@ace.rs:1408	killed	ace_rules::site_snoop_response_fits_no_possible_state 
+site	ace.rs computed-rule@1329	off:amba/ace.rs:*@ace.rs:1329	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs SeqOutsideBurst	off:amba/ahb/check.rs:SeqOutsideBurst	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs SizeChange	off:amba/ahb/check.rs:SizeChange	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs SeqAddress	off:amba/ahb/check.rs:SeqAddress	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs Cross1K	off:amba/ahb/check.rs:Cross1K	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ahb_rules::site_incr_burst_crosses_1k_on_a_seq_beat 
+rule	ahb/check.rs WaitCtlChange	off:amba/ahb/check.rs:WaitCtlChange	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs IdleBusyResponse	off:amba/ahb/check.rs:IdleBusyResponse	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs ExclOutstanding	off:amba/ahb/check.rs:ExclOutstanding	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs ExokayNoReservation	off:amba/ahb/check.rs:ExokayNoReservation	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs XAddr	off:amba/ahb/check.rs:XAddr	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs XWdata	off:amba/ahb/check.rs:XWdata	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	ahb/check.rs OutstandingAtEnd	off:amba/ahb/check.rs:OutstandingAtEnd	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation ahb_rules::site_fixed_burst_unfinished_at_the_end 
+site	ahb/check.rs Unaligned@494	off:amba/ahb/check.rs:Unaligned@check.rs:494	killed	ahb_rules::site_unaligned_seq_beat 
+site	ahb/check.rs ExclMultiBeat@500	off:amba/ahb/check.rs:ExclMultiBeat@check.rs:500	killed	ahb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs EnableWithoutSel	off:amba/apb.rs:EnableWithoutSel	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs PaddrChange	off:amba/apb.rs:PaddrChange	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs PprotChange	off:amba/apb.rs:PprotChange	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs PstrbOnRead	off:amba/apb.rs:PstrbOnRead	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs XSel	off:amba/apb.rs:XSel	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	apb.rs XErr	off:amba/apb.rs:XErr	killed	apb_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	apb.rs ResetNotIdle@281	off:amba/apb.rs:ResetNotIdle@apb.rs:281	killed	apb_rules::site_psel_high_at_the_first_edge_after_reset 
+rule	stream.rs StreamStable	off:amba/stream.rs:StreamStable	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+rule	stream.rs XTvalid	off:amba/stream.rs:XTvalid	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	stream.rs ContinuousNull@261	off:amba/stream.rs:ContinuousNull@stream.rs:261	killed-stage2	stream_tests::every_stream_rule_has_a_clean_trace_and_a_triggering_mutation 
+site	ace_sys.rs error@809	off:amba/ace_sys.rs:error@ace_sys.rs:809	killed-stage2	ace_system::injected_stale_data_is_also_seen_by_a_load_hit_and_a_lite_read_once 
+site	ace_sys.rs error@1003	off:amba/ace_sys.rs:error@ace_sys.rs:1003	killed-stage2	ace_system::injected_missing_snoop_is_caught_by_single_writer_checks 
+site	chi_sys.rs error@523	off:amba/chi_sys.rs:error@chi_sys.rs:523	unreached	
+site	chi_sys.rs error@1332	off:amba/chi_sys.rs:error@chi_sys.rs:1332	unreached	
+site	chi_sys.rs error@1897	off:amba/chi_sys.rs:error@chi_sys.rs:1897	killed-stage2	chi_system::injected_illegal_state_ends_in_two_dirty_owners 
+site	chi_nodes.rs error@319	off:amba/chi_nodes.rs:error@chi_nodes.rs:319	killed-stage2	chi_pins::a_missing_snoop_can_end_in_two_dirty_owners 
+site	chi_nodes.rs error@1695	off:amba/chi_nodes.rs:error@chi_nodes.rs:1695	unreached	
+site	chi_nodes.rs error@2770	off:amba/chi_nodes.rs:error@chi_nodes.rs:2770	killed-stage2	chi_pins::a_monitor_that_forgets_reservations_is_caught_by_the_exclusive_scoreboard 
+rule	ace_pin.rs error	off:amba/ace_pin.rs:error	killed-stage2	ace_pins::a_missing_snoop_can_end_in_two_dirty_owners ace_pins::evaluation_order_does_not_matter ace_pins::lost_unknown_bits_are_caught_by_the_data_scoreboard ace_pins::missing_snoop_is_caught_by_single_writer_checks ace_pins::stale_data_is_caught_by_the_data_scoreboard 
+site	ace_pin.rs error@775	off:amba/ace_pin.rs:error@ace_pin.rs:775	killed-stage2	ace_pins::stale_data_is_caught_by_the_data_scoreboard 
+site	ace_pin.rs error@1588	off:amba/ace_pin.rs:error@ace_pin.rs:1588	unreached	
+limit	AXI watchdog, outstanding with no handshake +1	lit:axi_timeout_quiet:+1	killed	check_rules::site_quiet_timeout_fires_on_exactly_the_configured_cycle 
+limit	AXI size vs bus width +1	lit:axi_size_bus:+1	killed	check_rules::size_wider_than_a_one_byte_bus_is_flagged 
+limit	AXI FIXED burst length (16) +1	lit:axi_fixed_len:+1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	AXI configured transaction-size boundary +1	lit:axi_max_txn:+1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation check_rules::legal_atomics_all_forms_are_clean 
+limit	AXI exclusive access max bytes (128) +1	lit:axi_excl_max:+1	killed	check_rules::an_exclusive_access_of_129_bytes_exceeds_128 
+limit	AXI3 write interleaving depth +1	lit:axi3_wil_depth:+1	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	AHB watchdog +1	lit:ahb_timeout:+1	killed	ahb_rules::watchdog_fires_on_exactly_the_cycle_after_the_limit 
+limit	AHB 1 KB boundary (shift 10) +1	lit:ahb_1k_shift:+1	killed	ahb_rules::site_incr_burst_crosses_1k_on_a_seq_beat 
+limit	CHI L-credits held (15) +1	lit:chi_credit_max:+1	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	CHI DVMOp type maximum (4) +1	lit:chi_dvm_type_max:+1	killed	chi_rules::dvmop_type_5_is_reserved_and_type_4_is_the_last_defined 
+limit	CHI SWMR holders +1	lit:chi_swmr_holders:+1	killed	chi_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+limit	ACE WriteBack/WriteClean wrap bytes (line) +1	lit:ace_wb_wrap_bytes:+1	survived	
+limit	ACE SWMR holders +1	lit:ace_swmr_holders:+1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:305	negate: !self.wpend.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:352	negate: valids[Self::chan_idx(c)]	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean valid_in_reset_on_every_channel 
+invert	check.rs:414	negate: valid && xc.data	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:476	negate: u64::from(self.quiet) == crate::lim("axi_timeout_quiet", u64::from(t))	killed	check_rules::site_quiet_timeout_with_a_transaction_outstanding 
+invert	check.rs:508	negate: self.cfg.unique_id && b.idunq != unq	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean site_unique_id_response_mismatch_on_b 
+invert	check.rs:534	negate: self.cfg.unique_id && r.idunq != unq	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:583	negate: cfg.proto == Proto::Axi4Lite && r.size != cfg.full_size()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:604	negate: r.burst == 3	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:619	negate: !matches!(beats, 2 | 4 | 8 | 16) && !(compare && beats == 1)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:633	negate: r.cache & 0b1100 != 0 && r.cache & 0b10 == 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:656	negate: total > crate::lim("axi_excl_max", 128)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:675	negate: id != r.id	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:707	negate: !r.addr.is_multiple_of(unit)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:734	negate: atomic_out(self) > 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:771	negate: has_wid && depth <= 1 && self.writes[oi].req.id != p.beat.id	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:800	negate: b.strb & !mask != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:855	negate: u64::from(held) > crate::lim("chi_credit_max", 15)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:914	negate: !state_ok	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:989	negate: f.pcrd != r.pcrd || !same	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1016	negate: n as u64 >= crate::lim("chi_max_outstanding", 1024)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1052	negate: !home && !requester	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1113	negate: u64::from(f.size) > crate::lim("chi_size_max", 6) || (line_sized && f.size != 6)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1194	negate: tx.class != RClass::Read	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1262	negate: !bad.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1309	negate: class == RClass::WriteCb && matches!(f.opcode, COMP | DBID_RESP | DBID_RESP_ORD)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1344	negate: f.opcode == COMP_DBID_RESP && tx.flit.snp_attr && self.cfg.links[link].sn_link && class == RClass::WriteNcb	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1435	negate: f.ch == Ch::Rsp && f.opcode != COMP_ACK	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1477	negate: tx.wdata_done	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1507	negate: f.be != 0xFF || f.data_id != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1617	negate: !bad.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1662	negate: !self.fwd_seen.insert(k)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1712	negate: s.fdata_resp.map(|r| r & 7) != s.fwd_state	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1784	negate: !final_ok(opc, to, resp)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1819	negate: waiting_ack	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1838	negate: !s.req && !s.ack && s.credits.iter().any(|c| c.held > 0)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:993	negate: acs != targets || crs != targets	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1035	negate: !dom_ok || r.cache & 2 == 0 || r.lock || bar0 || !shape_ok	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1066	negate: matches!(kind, Kind::ReadOnce | Kind::WriteUnique) && (!(r.burst == INCR || r.burst == WRAP) || r.cache & 2 == 0 || r.lock || !(r.domain == 1 || r.domain == 2))	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1094	negate: kind == Kind::WriteClean && r.unique	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1132	negate: set & DIRTY == 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1194	negate: kind.coherent_or_cmo() && self.m[mgr].snoops.iter().any(|s| s.line == line && s.cr.is_none())	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1241	negate: resp & 3 == 1 && !lock	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1329	negate: cycle <= done	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1385	negate: cd_beats > 0 && !dt	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation site_snoop_data_before_a_cr_without_datatransfer 
+invert	ace.rs:1408	negate: !(pd && set & DIRTY == 0)	killed	ace_rules::site_snoop_response_fits_no_possible_state 
+invert	ace.rs:1467	negate: !has(ends, to)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1495	negate: holders.len() as u64 > crate::lim("ace_swmr_holders", 1) && holders.iter().any(|(_, s)| s.unique())	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:236	negate: self.dp.is_some()	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:268	negate: !s.hready	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:287	negate: x.resp	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:303	negate: self.dp.is_none() && (!s.hready || s.hresp)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:327	negate: !allowed	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:357	negate: self.cfg.timeout > 0 && u64::from(self.stall) == crate::lim("ahb_timeout", u64::from(self.cfg.timeout)) + 1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:436	negate: m.haddr != b.next	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:466	negate: !addr::hprot_valid(m.hprot, self.cfg.ext_mem)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:491	negate: m.haddr != b.next	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:541	negate: m.hwrite != b.write	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:553	negate: self.cfg.secure && m.hnonsec != b.nonsec	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:267	negate: c.pnse && !c.pprot	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:291	negate: m.penable && !m.psel	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:303	negate: complete && x.err && self.cfg.has_slverr()	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:320	negate: access && !p_busy	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:333	negate: self.cfg.has_strb() && pm.pstrb != m.pstrb	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:346	negate: self.cfg.wakeup && pm.psel && pm.pwakeup && !(p_access && p_ready) && !m.pwakeup	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	stream.rs:230	negate: x.tvalid	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	stream.rs:245	negate: p.beat != tx.beat	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	stream.rs:263	negate: b.last && !contiguous	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace_sys.rs:996	negate: self.mgrs[m].data[line] != self.golden[line]	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi_sys.rs:872	negate: d != self.golden[line]	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi_sys.rs:1897	negate: dirty > 1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi_nodes.rs:818	negate: d != w.golden[line]	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi_nodes.rs:2842	negate: got != exp	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace_pin.rs:775	negate: d != gold || dx != gx	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:309	negate: !self.writes.is_empty() || !self.reads.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:405	negate: xc.valid	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:424	negate: !cv	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation stability_rules_on_every_channel 
+invert	check.rs:492	negate: self.cfg.proto.axi4plus()	killed	check_rules::axi3_early_write_response_is_legal every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:513	negate: b.resp == EXOKAY && self.cfg.proto.lite()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean site_lite_exokay_on_b 
+invert	check.rs:539	negate: r.resp == EXOKAY && self.cfg.proto.lite()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:586	negate: cfg.proto == Proto::Axi5Lite && nb > crate::lim("axi_size_bus_lite", cfg.data_bytes as u64)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation site_axi5_lite_size_wider_than_the_bus 
+invert	check.rs:607	negate: nb > crate::lim("axi_size_bus", cfg.data_bytes as u64)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:622	negate: !r.addr.is_multiple_of(nb) && !compare	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:636	negate: !matches!(r.cache, 0 | 1 | 2 | 3 | 6 | 7 | 0xa | 0xb | 0xe | 0xf)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:659	negate: u64::from(beats) > crate::lim("axi_excl_beats", 16)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:690	negate: atop == Atop::Reserved	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:716	negate: r.burst != want	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:737	negate: atomic_out(self) > 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation site_non_atomic_id_while_an_atomic_is_outstanding 
+invert	check.rs:776	negate: u64::from(open) >= crate::lim("axi3_wil_depth", u64::from(depth))	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:825	negate: atomic	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:868	negate: !ok	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:926	negate: !valid	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:994	negate: f.pcrd != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1034	negate: f.ret_nid != 0 || f.ret_txn != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1075	negate: !bad.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1151	negate: !bad.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1202	negate: tx.class != RClass::Read && tx.class != RClass::Ext && !(tx.class == RClass::Atomic && f.ch == Ch::Dat)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1287	negate: !bad.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1313	negate: !ok_class	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1351	negate: self.dbids.get(&key).is_some_and(|o| *o != me)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1448	negate: !tx.flit.exp_ack	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1481	negate: !tx.dbid_resp	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1516	negate: f.be != want || usize::from(f.data_id) != 2 * beat	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1632	negate: !bad.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1667	negate: f.opcode == op::SNP_UNIQUE_FWD && f.ret_to_src	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1731	negate: fwded && s.fwd.is_none()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1791	negate: !ok	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1825	negate: !self.retries.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:901	negate: !bad.is_empty()	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1018	negate: class != Class::Ace && !kind.lite_ok() && !(class == Class::Ace5Lite && kind.is_stash())	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1044	negate: (device && r.domain != 3) || (cacheable && r.domain == 3)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1081	negate: !wb_ok	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1102	negate: barrier_clash	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1137	negate: !has(set, St::UC)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1233	negate: class != Class::Ace && (is_shared || pass_dirty)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1254	negate: kind.single_beat() && !last	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1333	negate: !list.is_empty()	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation site_rack_before_the_response_completed 
+invert	ace.rs:1391	negate: k != Kind::MakeInvalid && only_dirty && !dt	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1442	negate: bad	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1473	negate: !has(ends, to)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1498	negate: holders.iter().filter(|(_, s)| s.dirty()).count() as u64 > crate::lim("ace_dirty_max", 1)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:239	negate: self.burst.as_ref().is_some_and(|b| b.beats.is_some_and(|n| b.done < n))	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:278	negate: x.trans	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:290	negate: x.ctl && m.htrans != IDLE	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:307	negate: s.hexokay && !s.hready	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:333	negate: !free && pm.haddr != m.haddr	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:384	negate: d.write && x.wdata	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:439	negate: b.excl	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:470	negate: !matches!(m.hburst, SINGLE | INCR)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:494	negate: m.haddr & (addr::size_bytes(b.size) - 1) != 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ahb/check.rs:544	negate: m.hsize != b.size	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:248	negate: setup || (access && !self.ready(&s))	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:272	negate: m.psel || m.penable	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:294	negate: access && x.ready && self.cfg.has_ready()	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:306	negate: self.cfg.has_strb() && m.psel && !m.pwrite && m.pstrb != 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:324	negate: pm.paddr != m.paddr	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:336	negate: self.cfg.has_strb() && (pm.pprot != m.pprot || (self.cfg.pnse && pm.pnse != m.pnse))	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	apb.rs:356	negate: self.cfg.timeout > 0 && u64::from(self.stall) == crate::lim("apb_timeout", u64::from(self.cfg.timeout)) + 1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	stream.rs:233	negate: tx.tvalid && x.tready	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	stream.rs:248	negate: self.cfg.wakeup && p.twakeup && !tx.twakeup	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace_sys.rs:381	negate: d != self.golden[line]	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace_sys.rs:1003	negate: uniq > 1 || (uniq == 1 && valid > 1)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi_sys.rs:1025	negate: t.data != snap	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi_nodes.rs:308	negate: s != St::UCE && self.data[i][line] != self.golden[line]	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi_nodes.rs:1974	negate: old != expected	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace_pin.rs:244	negate: self.data[m][line] != self.golden[line] || self.xd[m][line] != self.golden_x[line]	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace_pin.rs:819	negate: out != g.golden[line] || out_x != g.golden_x[line]	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:325	negate: self.cfg.proto == Proto::Axi4Lite && !matches!(self.cfg.data_bytes, 4 | 8)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:408	negate: valid && xc.ready	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:426	negate: !same	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation stability_rules_on_every_channel 
+invert	check.rs:501	negate: !ok	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:523	negate: same_edge	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:542	negate: !self.cfg.read_interleave && self.r_open.is_some_and(|id| id != r.id)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:589	negate: r.lock != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:612	negate: r.len >> crate::lim("axi3_len_shift", 4) != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:626	negate: r.burst != 3 && (addr::crosses(r, crate::lim("axi_4k", 4096)) || addr::crosses(r, crate::lim("axi_max_txn", u64::from(cfg.max_txn_bytes))))	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:650	negate: !r.addr.is_multiple_of(total)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:662	negate: chan == Chan::Aw && self.reads.iter().any(|t| t.excl && t.req.id == r.id)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:698	negate: r.lock != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:719	negate: r.beats() > 1 && r.size != self.cfg.full_size()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:747	negate: r.idunq && n_same > 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:791	negate: b.last != last_expected	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:836	negate: bad	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:871	negate: (req, ack) == (false, false) && prev != (false, false) && held.iter().any(|h| *h > 0)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:974	negate: pending	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1001	negate: !start_ok(f.opcode, s)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1042	negate: !is_atomic_store(o) && !home	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1097	negate: !bad.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1178	negate: f.resp_err & 3 == 1 && !tx.flit.excl	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1211	negate: tx.class != RClass::Ext	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1291	negate: f.ch == Ch::Rsp && f.opcode == COMP_DBID_RESP	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1317	negate: (is_comp && tx.comp) || (has_dbid && tx.dbid_resp)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1376	negate: !id_ok || *mask & bit != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1450	negate: tx.acked	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1489	negate: !tx.flit.exp_ack	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1529	negate: !be_ok	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1649	negate: self.snoops.contains_key(&(link, f.txn))	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1670	negate: f.fwd_nid != 0 || f.fwd_txn != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1733	negate: fwded && !fwd_row_ok(s.opc, dat, f.resp, f.fwd_state)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1803	negate: holders.len() as u64 > crate::lim("chi_swmr_holders", 1) && holders.iter().any(|(_, s)| s.unique())	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	chi.rs:1828	negate: !self.snoops.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:975	negate: addr != 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation site_dvm_complete_on_ac_with_an_address 
+invert	ace.rs:1022	negate: r.domain == 1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1056	negate: !shape	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1087	negate: !ok	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1118	negate: a.0 != b.0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1142	negate: set & set_of(&[St::UC, St::SC]) == 0	killed	ace_rules::site_evict_from_a_line_that_cannot_be_clean_valid 
+invert	ace.rs:1235	negate: class == Class::Ace && !resp_ok(kind, is_shared, pass_dirty)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1298	negate: resp & 3 == 1 && kind != Kind::WriteNoSnoop	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation site_exokay_on_b_for_a_write_that_is_not_write_no_snoop 
+invert	ace.rs:1348	negate: clash	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1396	negate: set & UNIQUE == 0 || others	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1455	negate: prev != from || !bus_ok	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1478	negate: !(from.unique() && to == St::UD)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1510	negate: nr + nw + ns + nb > 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:260	negate: !(b.is_power_of_two() && b as u64 <= crate::lim("ahb_max_bytes", 128))	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:281	negate: x.addr	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:297	negate: s.hresp && s.hready && !prev_err1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:310	negate: s.hexokay && s.hresp	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:340	negate: !free && ctl(pm) != ctl(m)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:387	negate: !d.write && !s.hresp && x.rdata	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:453	negate: m.haddr & (size - 1) != 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:473	negate: m.haddr & (size - 1) != 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:497	negate: b.kind == INCR && b.start >> crate::lim("ahb_1k_shift", 10) != m.haddr >> crate::lim("ahb_1k_shift", 10)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:547	negate: m.hburst != b.kind	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:261	negate: !matches!(c.data_bytes, 1 | 2 | 4)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:281	negate: self.in_reset && self.seen_reset && (m.psel || m.penable)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:297	negate: m.psel && (x.ctl || (m.pwrite && x.wdata))	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:314	negate: p_setup && !access	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:327	negate: pm.pwrite != m.pwrite	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:339	negate: self.cfg.user_req_bits > 0 && pm.pauser != m.pauser	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	stream.rs:215	negate: tx.tvalid	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	stream.rs:236	negate: tx.tvalid && (x.ctl || x.data)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	stream.rs:254	negate: self.cfg.has_strb && self.cfg.has_keep && b.strb & !b.keep != 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace_sys.rs:809	negate: kind == ReadOnce && out != snap	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace_sys.rs:1006	negate: dirty > 1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	chi_sys.rs:1886	negate: s != St::UCE && self.rns[i].data[line] != self.golden[line]	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	chi_nodes.rs:316	negate: uniq > 1 || (uniq == 1 && valid > 1)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	chi_nodes.rs:2524	negate: old != expected	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace_pin.rs:252	negate: uniq > 1 || (uniq == 1 && valid > 1)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace_pin.rs:1357	negate: got != self.exp[op.line] || got_x != self.exp_x[op.line]	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	check.rs:332	negate: valids[Self::chan_idx(c)]	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean valid_in_reset_on_every_channel 
+invert	check.rs:411	negate: valid && xc.ctl	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:465	negate: u64::from(self.stall[i]) == crate::lim("axi_timeout_chan", u64::from(t))	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:505	negate: b.resp == EXOKAY && !excl	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:531	negate: r.resp == EXOKAY && !excl	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:580	negate: r.len != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:592	negate: cfg.proto == Proto::Axi4Lite && r.cache != 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:615	negate: r.burst == FIXED && u64::from(beats) > crate::lim("axi_fixed_len", 16)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:630	negate: r.lock == 3	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:653	negate: !pow2(total)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:669	negate: self.outstanding() > 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:702	negate: !size_ok	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:731	negate: non_atomic	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	check.rs:750	negate: any_unq	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	check.rs:797	negate: b.strb & self.cfg.strb_mask() != mask	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:852	negate: !running && !(d.ack && !d.req)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:892	negate: !ok	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:983	negate: held == 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1011	negate: self.active.contains_key(&key)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1049	negate: excl_req	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1100	negate: ty == 4 && self.active.iter().any(|(k, t)| k.0 == link && k.1 == f.src && t.class == RClass::Dvm)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1187	negate: !tx.flit.allow_retry	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1238	negate: !bad.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1306	negate: class == RClass::Atomic && is_comp && !is_atomic_store(tx.flit.opcode)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1332	negate: !ok	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1400	negate: !allowed.contains(&(f.resp & 7))	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1473	negate: !ok_op	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1502	negate: !state_ok	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1537	negate: bad	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1659	negate: excl	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1697	negate: !bad.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1751	negate: !bad.is_empty()	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1806	negate: holders.iter().filter(|(_, s)| s.dirty()).count() as u64 > crate::lim("chi_dirty_max", 1)	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	chi.rs:1832	negate: credits > 0	killed	check_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation legal_atomics_all_forms_are_clean 
+invert	ace.rs:981	negate: s.completes != s.recips	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation site_dvm_complete_without_a_sync_before_its_ac_and_incomplete 
+invert	ace.rs:1025	negate: kind.is_barrier() && !self.cfg.barriers	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1061	negate: r.cache & 2 == 0 || !dom_ok || !lock_ok	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1091	negate: kind == Kind::WriteEvict && !r.unique	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1120	negate: a.1 != b.1 || a.2 != b.2 || a.3 != b.3	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1147	negate: set & !DIRTY == 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation site_clean_shared_from_a_dirty_line 
+invert	ace.rs:1238	negate: resp & 3 == 1 && !matches!(kind, Kind::ReadNoSnoop | Kind::ReadClean | Kind::ReadShared | Kind::CleanUnique)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace.rs:1301	negate: resp & 3 == 1 && !lock	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation site_exokay_on_b_without_awlock 
+invert	ace.rs:1382	negate: bad	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1400	negate: pd && set & DIRTY == 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1461	negate: !has(ends, to)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation 
+invert	ace.rs:1483	negate: sf || from.dirty() || !from.valid() || to != St::I	killed	ace_rules::site_silent_drop_of_a_dirty_line 
+invert	ace.rs:1513	negate: pending_ack > 0	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:265	negate: m.htrans != IDLE	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:284	negate: x.ready	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:300	negate: prev_err1 && !(s.hresp && s.hready)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:313	negate: s.hexokay && s.hready && !self.dp.as_ref().is_some_and(|d| d.excl)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:350	negate: diff || strb_diff || (self.cfg.user_data_bits > 0 && pm.hwuser != m.hwuser)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:395	negate: found.is_none()	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:456	negate: size > crate::lim("ahb_size_bus", self.cfg.data_bytes as u64)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:476	negate: self.dp.as_ref().is_some_and(|d| d.excl && d.master == m.hmaster)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:500	negate: b.excl || (self.cfg.excl && m.hexcl)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ahb/check.rs:550	negate: m.hprot != b.prot	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:264	negate: c.version != Version::Apb5 && (c.wakeup || c.pnse || c.user_req_bits + c.user_data_bits + c.user_resp_bits > 0)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:285	negate: x.sel || (m.psel && x.enable)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:300	negate: complete && !m.pwrite && x.rdata	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:317	negate: p_access && !p_ready && !access	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:330	negate: m.pwrite && pm.pwdata != m.pwdata	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	apb.rs:342	negate: self.cfg.user_data_bits > 0 && m.pwrite && pm.pwuser != m.pwuser	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	stream.rs:226	negate: self.seen_reset && tx.tvalid	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	stream.rs:243	negate: !tx.tvalid	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	stream.rs:261	negate: !b.last && keep != full	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace_sys.rs:818	negate: out != snap	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	chi_sys.rs:520	negate: *data != snap	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	chi_sys.rs:1894	negate: uniq > 1 || (uniq == 1 && valid > 1)	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	chi_nodes.rs:319	negate: dirty > 1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	chi_nodes.rs:2770	negate: expect != got	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace_pin.rs:256	negate: dirty > 1	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	ace_pin.rs:2067	negate: out != gold || out_x != gold_x	killed	ace_rules::every_rule_has_a_clean_trace_and_a_triggering_mutation nothing_may_come_between_the_parts_of_a_dvm_message 
+invert	check.rs:495	guard not invertible	skipped	block header is `else`
+invert	check.rs:525	guard not invertible	skipped	block header is `else`
+invert	check.rs:597	guard not invertible	skipped	block header is `match`
+invert	check.rs:641	guard not invertible	skipped	block header is `match`
+invert	check.rs:827	guard not invertible	skipped	block header is `else`
+invert	chi.rs:833	guard not invertible	skipped	block header is `match`
+invert	chi.rs:911	guard not invertible	skipped	if-let / let-chain
+invert	chi.rs:952	guard not invertible	skipped	block header is `match`
+invert	chi.rs:976	guard not invertible	skipped	block header is `else`
+invert	chi.rs:1172	guard not invertible	skipped	block header is `let`
+invert	chi.rs:1340	guard not invertible	skipped	if-let / let-chain
+invert	chi.rs:1381	guard not invertible	skipped	if-let / let-chain
+invert	chi.rs:1417	guard not invertible	skipped	if-let / let-chain
+invert	chi.rs:1440	guard not invertible	skipped	block header is `let`
+invert	chi.rs:1455	guard not invertible	skipped	if-let / let-chain
+invert	chi.rs:1462	guard not invertible	skipped	block header is `match`
+invert	chi.rs:1485	guard not invertible	skipped	if-let / let-chain
+invert	chi.rs:1656	guard not invertible	skipped	block header is `match`
+invert	chi.rs:1681	guard not invertible	skipped	block header is `let`
+invert	chi.rs:1685	guard not invertible	skipped	block header is `let`
+invert	chi.rs:1722	guard not invertible	skipped	block header is `let`
+invert	chi.rs:1821	guard not invertible	skipped	block header is `else`
+invert	ace.rs:876	guard not invertible	skipped	block header is `match`
+invert	ace.rs:914	guard not invertible	skipped	block header is `else`
+invert	ace.rs:937	guard not invertible	skipped	block header is `Some(s)`
+invert	ace.rs:939	guard not invertible	skipped	block header is `match`
+invert	ace.rs:968	guard not invertible	skipped	block header is `fn`
+invert	ace.rs:984	guard not invertible	skipped	block header is `match`
+invert	ace.rs:1005	guard not invertible	skipped	block header is `let`
+invert	ace.rs:1154	guard not invertible	skipped	block header is `else`
+invert	ace.rs:1159	guard not invertible	skipped	block header is `Kind::WriteUnique`
+invert	ace.rs:1246	guard not invertible	skipped	if-let / let-chain
+invert	ace.rs:1251	guard not invertible	skipped	if-let / let-chain
+invert	ace.rs:1335	guard not invertible	skipped	block header is `else`
+invert	ace.rs:1343	guard not invertible	skipped	block header is `match`
+invert	ace.rs:1361	guard not invertible	skipped	block header is `let`
+invert	ace.rs:1431	guard not invertible	skipped	block header is `let`
+invert	ahb/check.rs:424	guard not invertible	skipped	block header is `else`
+invert	ahb/check.rs:432	guard not invertible	skipped	block header is `match`
+invert	ahb/check.rs:449	guard not invertible	skipped	if-let / let-chain
+invert	ahb/check.rs:463	guard not invertible	skipped	if-let / let-chain
+invert	ahb/check.rs:487	guard not invertible	skipped	block header is `match`
+invert	ahb/check.rs:518	guard not invertible	skipped	block header is `match`
+invert	ahb/check.rs:525	guard not invertible	skipped	block header is `match`
+invert	stream.rs:273	guard not invertible	skipped	if-let / let-chain
+invert	ace_sys.rs:842	guard not invertible	skipped	block header is `else`
+invert	chi_sys.rs:523	guard not invertible	skipped	block header is `else`
+invert	chi_sys.rs:1052	guard not invertible	skipped	block header is `else`
+invert	chi_sys.rs:1332	guard not invertible	skipped	block header is `let`
+invert	chi_sys.rs:1437	guard not invertible	skipped	block header is `let`
+invert	chi_nodes.rs:982	guard not invertible	skipped	block header is `else`
+invert	chi_nodes.rs:1519	guard not invertible	skipped	block header is `let`
+invert	chi_nodes.rs:1695	guard not invertible	skipped	block header is `let`
+invert	chi_nodes.rs:2764	guard not invertible	skipped	block header is `else`
+invert	chi_nodes.rs:2853	guard not invertible	skipped	block header is `match`
+invert	chi_nodes.rs:2854	guard not invertible	skipped	block header is `match`
+invert	ace_pin.rs:847	guard not invertible	skipped	block header is `else`
+invert	ace_pin.rs:1588	guard not invertible	skipped	block header is `let`

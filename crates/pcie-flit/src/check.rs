@@ -198,6 +198,9 @@ struct DirState {
     nak_run: u32,
     nak_cmd: Option<ReplayCmd>,
     last_nak: Option<ReplayCmd>,
+    /// a Selective Nak was seen since the last Ack: the replay type the sender acted on is ambiguous (Nak Schedule 7, Replay Rule 2)
+    sel_seen: bool,
+    lenient: bool,
     replay_next: Option<u16>,
     retry: HashMap<u16, ([u8; 236], FlitStatus)>,
     deframer: TlpDeframer,
@@ -572,20 +575,25 @@ impl Checker {
                 let mut start_bad = false;
                 let mut order_bad = false;
                 if new_flit {
-                    during = st.replay_next.is_some();
+                    during = st.replay_next.is_some() && !st.lenient;
+                    st.replay_next = None;
+                    st.lenient = false;
                     st.max_sent = Some(seq);
                 }
                 if replayed {
                     match st.replay_next {
                         None => {
+                            // only a replay that follows a Standard Nak (and no Selective one) is judged strictly: with latency the monitor cannot
+                            // tell which Nak (or a timeout) a replay answers once Acks have resumed
+                            st.lenient = st.sel_seen || st.last_nak != Some(ReplayCmd::NakStandard);
                             // a replay started by a Nak must begin when CONSECUTIVE_TX_EXPLICIT_SEQ_NUM_FLITS is 0, i.e. after a
                             // non-explicit flit; a timeout replay (no Nak seen) may follow a counter reset (Replay Schedule Rule 0)
-                            start_bad = (!explicit) || (st.prev_explicit && st.last_nak.is_some());
+                            start_bad = st.prev_explicit && st.last_nak.is_some() && !st.lenient;
                         }
                         Some(exp) => {
                             // an Ack may have skipped flits meanwhile: then the replay continues at the first unacknowledged one
                             let skipped_ok = sub(seq, exp) < 511 && st.acked.is_some_and(|a| ring_le(dec(seq), a));
-                            order_bad = seq != exp && !skipped_ok;
+                            order_bad = seq != exp && !skipped_ok && !st.lenient;
                         }
                     }
                     let selective = st.replay_next.is_none() && st.last_nak == Some(ReplayCmd::NakSelective);
@@ -647,6 +655,11 @@ impl Checker {
                 p.retry.retain(|&s, _| !ring_le(s, seq));
             }
             self.dir[1 - d].last_nak = if dlp.replay.is_nak() { Some(dlp.replay) } else { None };
+            if dlp.replay == ReplayCmd::NakSelective {
+                self.dir[1 - d].sel_seen = true;
+            } else if dlp.replay == ReplayCmd::Ack {
+                self.dir[1 - d].sel_seen = false;
+            }
         }
         if is_payload && new_flit && !self.partner_init1_complete(d) {
             self.hit(Rule::TlpBeforeFcInit, Some(d), "");
@@ -718,12 +731,7 @@ impl Checker {
                 st.explicit_run = 0;
             }
             if cmd.is_nak() {
-                if st.nak_cmd.is_some() && st.nak_cmd != Some(cmd) {
-                    if st.nak_run < 3 {
-                        hits.push((Rule::NakRunLength, format!("run of {}", st.nak_run)));
-                    }
-                    st.nak_run = 0;
-                }
+                // CONSECUTIVE_TX_NAK_FLITS counts Nak flits of either type
                 st.nak_cmd = Some(cmd);
                 st.nak_run += 1;
             } else if st.nak_run != 0 {
@@ -833,6 +841,18 @@ impl Checker {
             let inf_d = e[3].is_some_and(|(_, dd)| dd.infinite());
             if (inf_h(3) && u.ph != 0) || (inf_h(4) && u.nph != 0) || (inf_d && u.pd != 0) {
                 self.hit(Rule::UpdateInfiniteNonZero, Some(d), "Optimized_Update_FC");
+            }
+        }
+        // keep the limits the periodic UpdateFC is compared against in step with the Optimized_Update_FC (shared PH, NPH, PD)
+        if let Some(e) = self.dir[d].adv_seen.get(&u.vc).copied() {
+            for (class, slot, h) in [(FcClass::P, 3usize, Some(u.ph as u32)), (FcClass::Np, 4, Some(u.nph as u32))] {
+                if let Some((ah, ad)) = e[slot] {
+                    let (sh, sd) = (ah.wire().0, ad.wire().0);
+                    let key = (u.vc, class.idx(), true);
+                    let old = self.dir[d].limit_last.get(&key).copied().unwrap_or((0, 0));
+                    let nd = if class == FcClass::P { (u.pd as u32) << shift_of(sd) } else { old.1 };
+                    self.dir[d].limit_last.insert(key, (h.unwrap_or(0) << shift_of(sh), nd));
+                }
             }
         }
         if let Some(tx) = self.dir[1 - d].fc.as_mut() {

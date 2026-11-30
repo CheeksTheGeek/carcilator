@@ -138,7 +138,6 @@ fn replay_nak(g: &mut Gen) {
     for _ in 0..3 {
         g.nop(1, ReplayCmd::NakStandard, 1023, None);
     }
-    g.nop(1, ReplayCmd::Ack, 1023, None);
     g.nop(0, ReplayCmd::Ack, 1023, None);
 }
 

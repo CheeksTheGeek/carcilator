@@ -33,6 +33,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pcie-flit"
+version = "0.1.0"
+
+[[package]]
+name = "pcie-flit-phy"
+version = "0.1.0"
+dependencies = [
+ "pcie-flit",
+ "pcievhost",
+]
+
+[[package]]
 name = "pcie-pipe"
 version = "0.1.0"
 dependencies = [

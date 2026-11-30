@@ -107,7 +107,18 @@ pub fn gl(n: u64, l: i64, bad: bool) -> u64 {
     n
 }
 
-/// Shorten the next clock periods by the given picoseconds (exact mode helper for cases that place the offset themselves).
+/// `total` ps split over `m` clock periods (the first `total % m` get one more).
+pub fn spread(total: i64, m: u64) -> Vec<i64> {
+    let m = m as i64;
+    (0..m).map(|i| total / m + (i < total % m) as i64).collect()
+}
+
+/// Move the next CKE edge to level `to` earlier by `ps` than its nominal place a quarter period before the clock edge.
+pub fn skew_next(ps: i64, to: bool) {
+    SKEW.with(|e| e.set(Some((ps, to))));
+}
+
+/// Shorten the next clock periods by the given picoseconds (negative = lengthen) (exact mode helper for cases that place the offset themselves).
 pub fn squeeze_next(ps: &[i64]) {
     PEND.with(|e| *e.borrow_mut() = ps.iter().copied().collect());
 }
@@ -506,7 +517,7 @@ impl Bench {
             if ck != self.cke_put[c] {
                 if let Some((sk, to)) = SKEW.with(|e| e.get())
                     && to == ck {
-                        at = setup - sk as u64;
+                        at = (setup as i64 - sk) as u64;
                         SKEW.with(|e| e.set(None));
                     }
                 self.cke_put[c] = ck;
@@ -527,7 +538,7 @@ impl Bench {
     /// Apply a pending shave and log the edge of the cycle about to be sent.
     fn begin_cycle(&mut self) {
         let sh = PEND.with(|e| e.borrow_mut().pop_front()).unwrap_or(0);
-        self.t -= sh as u64;
+        self.t = (self.t as i64 - sh) as u64;
         let i = self.cyc as usize;
         self.edge_log.truncate(i);
         self.edge_log.push(self.t);

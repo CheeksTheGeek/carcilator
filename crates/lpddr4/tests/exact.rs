@@ -50,6 +50,8 @@ enum Lim {
     Whole,
     /// a limit composed of clocks and picoseconds
     F(fn(i64) -> i64),
+    /// two rows of a scenario that places both itself (`gl`): the clock must suit both
+    Two(&'static str, &'static str),
 }
 
 fn tm() -> lpddr4::spec::Timings {
@@ -63,6 +65,7 @@ impl Lim {
             Lim::Sum(rs, q) => rs.iter().map(|r| tm().min_ps(r, t)).sum::<i64>() + q * (t / 4),
             Lim::Whole => 0,
             Lim::F(f) => f(t),
+            Lim::Two(a, _) => tm().min_ps(a, t),
         }
     }
 }
@@ -89,12 +92,14 @@ fn candidates(lim: Lim, skew: bool) -> Vec<i64> {
     }
     let mut v: Vec<(i64, i64)> = Vec::new();
     for t in TCK_LO..=TCK_HI {
-        let l = lim.eval(t);
-        let n = (l + t - 1) / t;
-        if n < 2 {
-            continue;
-        }
-        let per = if skew { n * t - l } else { ((n * t - l) + n - 2) / (n - 1) };
+        let per_of = |l: i64| {
+            let n = (l + t - 1) / t;
+            if n < 2 { i64::MAX } else if skew { n * t - l } else { ((n * t - l) + n - 2) / (n - 1) }
+        };
+        let per = match lim {
+            Lim::Two(a, b) => per_of(tm().min_ps(a, t)).max(per_of(tm().min_ps(b, t))),
+            _ => per_of(lim.eval(t)),
+        };
         if per <= if skew { t * 4 / 5 } else { 30 } {
             v.push((per, t));
         }
@@ -119,6 +124,15 @@ fn ap_rd(t: i64) -> i64 {
 }
 fn ap_wr(t: i64) -> i64 {
     (lat(t).wl_a as i64 + 1 + 8 + lat(t).nwr as i64) * t + tm().min_ps("tRPpb", t)
+}
+
+fn rtrrd(t: i64) -> i64 {
+    let dq = (tm().max_ps("tDQSCK", t) + t - 1) / t;
+    (lat(t).rl as i64 + dq + 8) * t + tm().min_ps("tRTRRD_add", t).max(8 * t)
+}
+fn wrwtr_fifo(t: i64) -> i64 {
+    let td = (tm().max_ps("tDQSS", t) + t - 1) / t;
+    (lat(t).wl_a as i64 + 8 + td) * t + tm().min_ps("tWRWTR_add", t).max(8 * t)
 }
 
 fn table() -> Vec<Ex> {
@@ -158,6 +172,11 @@ fn table() -> Vec<Ex> {
         ex("tMRRI", tMRRI, "MRR after power-down exit", Sum(&["tXP", "tRCD", "tMRRI_add"], -1)),
         ex("tMRRI", tMRRI, "MPC RD DQ calibration after power-down exit", Sum(&["tXP", "tRCD", "tMRRI_add"], -1)),
         ex("tMPCWR", tMPCWR, "MPC WR FIFO after power-down exit", Sum(&["tXP", "tRCD", "tMPCWR_add"], -1)),
+        ex("tOSCO", tOSCO, "MRR of MR18 after Stop DQS Osc", Row("tOSCO")),
+        ex("tRTRRD", tRTRRD, "RD DQ calibration to READ", F(rtrrd)),
+        ex("tRTRRD", tRTRRD, "READ to RD DQ calibration", F(rtrrd)),
+        ex("tWRWTR", tWRWTR, "WRITE to MPC WR FIFO", F(wrwtr_fifo)),
+        ex("tWRWTR", tWRWTR, "WRITE to RD DQ calibration", F(wtr)),
         ex("tRFCab", tRFCab, "REFab to ACT", Row("tRFCab")),
         ex("tRFCpb", tRFCpb, "REFpb to ACT of the bank", Row("tRFCpb")),
         ex("tpbR2pbR", tpbR2pbR, "REFpb to REFpb of another bank", Row("tpbR2pbR")),
@@ -217,8 +236,107 @@ fn faw_case(bad: bool) -> Vec<Rule> {
     b.finish(60)
 }
 
+/// tRC = tRAS + tRPpb, and it can only be violated together with one of them: ACT, PRE exactly tRAS later, ACT exactly tRPpb after the PRE
+/// (tRC exactly). The bad variant shortens the PRE-to-ACT gap by 1 ps, so tRPpb and tRC fire together.
+fn rc_case(bad: bool) -> Vec<Rule> {
+    let mut b = ready();
+    let (ras_ps, rp_ps) = (b.lim("tRAS"), b.lim("tRPpb"));
+    let (ras, rp) = (b.lim_ck("tRAS"), b.lim_ck("tRPpb"));
+    let a = b.open(0, 1);
+    let p = b.cmd_at(0, &pre(0), a + gl(ras, ras_ps, false));
+    b.cmd_at(0, &act(0, 2), p + gl(rp, rp_ps, bad));
+    b.finish(60)
+}
+
+/// tSR: SRE, CKE low, CKE high, SRX exactly tSR after the SRE. tSR is shadowed by tESCKE + tCKE + tCKEHCS (they total more than tSR at every clock of
+/// the band), so tCKEHCS fires with it at the limit; the case checks the whole set: a limit of tSR + 1 ps or + 1 clock adds tSR to the at-limit
+/// set, a limit of tSR - 1 ps loses it from the bad one.
+fn sr_case(bad: bool) -> Vec<Rule> {
+    let mut b = ready();
+    let (l, n) = (b.lim("tSR"), b.lim_ck("tSR"));
+    let s = b.cmd(0, &sre());
+    let at = s + gl(n, l, bad);
+    b.idle_to(s + 4);
+    b.pd(0, 14, None, 0);
+    b.cmd_at(0, &srx(), at);
+    b.finish(500)
+}
+
+/// tINIT4: five clock periods before CKE high, as an edge count and as a time. Three stretched periods make the time (5 x the last period) long
+/// enough with only four edges, so the time branch alone decides; CKE rises exactly 5 x tCK after the first edge (bad: 1 ps earlier).
+fn init4_case(bad: bool) -> Vec<Rule> {
+    let mut b = Bench::new(3200, 8, 1);
+    let t = b.tck as i64;
+    let d = t / 12 + 6;
+    let s = 3 * d - t / 4;
+    assert!(s > 0 && d < 70);
+    squeeze_next(&[0, -d, -d, -d]);
+    skew_next(s + bad as i64, true);
+    b.power_up_with(&InitKnobs { clk_cycles: 5, ..InitKnobs::default() });
+    b.finish(5)
+}
+
+/// tINIT5: CKE high to the first MRW. A calibration pass measures the distance of the nominal run, the real run puts CKE high exactly tINIT5 before
+/// the MRW's clock edge (bad: 1 ps later).
+fn init5_case(bad: bool) -> Vec<Rule> {
+    let run = |n: u64, skew: Option<i64>| {
+        let mut b = Bench::new(3200, 8, 1);
+        if let Some(s) = skew {
+            skew_next(s, true);
+        }
+        b.power_up_with(&InitKnobs { t5_cycles: Some(n), ..InitKnobs::default() });
+        let stamp = b.mrw_wait(0, 1, 0);
+        let d = b.edge(stamp) as i64 - b.cke_high_ps() as i64;
+        (b, d)
+    };
+    let t = Bench::new(3200, 8, 1).tck as i64;
+    let l = tm().min_ps("tINIT5", t);
+    let (_, d0) = run(3000, None);
+    let n = 3000 + ((l - d0 + t - 1) / t).max(0) as u64;
+    let (_, d1) = run(n, None);
+    let (mut b, _) = run(n, Some(-(d1 - l + bad as i64)));
+    b.finish(5)
+}
+
+/// tCKFSPE: the first edge of the new clock period comes exactly tCKFSPE after the FSP-switch MRW (the periods before it are squeezed).
+fn ckfspe_case(bad: bool) -> Vec<Rule> {
+    let mut b = ready();
+    let (t, t2) = (b.tck as i64, 938);
+    let l = tm().min_ps("tCKFSPE", t2);
+    let k = ((l - t2 + t - 1) / t) as u64;
+    let s = b.cmd(0, &mrw(13, 0x80));
+    squeeze_next(&spread(k as i64 * t + t2 - l + bad as i64, k));
+    b.idle_to(s + k);
+    b.set_tck(t2 as u64);
+    b.idle(400);
+    b.finish(10)
+}
+
+/// tCKFSPX: the first command after a clock frequency change sits exactly tCKFSPX after the first edge of the new period.
+fn ckfspx_case(bad: bool) -> Vec<Rule> {
+    let mut b = ready();
+    b.idle(10);
+    let t2 = 938;
+    b.set_tck(t2 as u64);
+    b.idle(1);
+    let l = tm().min_ps("tCKFSPX", t2);
+    let n = ((l + t2 - 1) / t2) as u64;
+    let mut v = vec![0];
+    v.extend(spread(n as i64 * t2 - l + bad as i64, n - 1));
+    squeeze_next(&v);
+    let at = b.now() + n;
+    b.cmd_at(0, &pre(0), at);
+    b.finish(10)
+}
+
 fn own() -> Vec<(&'static str, Lim, Case)> {
-    vec![("tFAW", Lim::Row("tFAW"), case(tFAW, "fifth ACT exactly tFAW after the first", &[], &[tRRD, tFAW], faw_case))]
+    vec![
+        ("tSR", Lim::Whole, case_b(tSR, "SRX exactly tSR after SRE", &[], &[tCKEHCS], &[tSR, tCKEHCS], sr_case)),
+        ("tINIT4", Lim::Whole, case(tINIT4, "CKE high exactly 5 tCK after the first edge (time branch)", &[], &[tINIT4], init4_case)),
+        ("tINIT5", Lim::Whole, case(tINIT5, "first MRW exactly tINIT5 after CKE high", &[], &[tINIT5], init5_case)),
+        ("tCKFSPE", Lim::Whole, case(tCKFSPE, "clock change exactly tCKFSPE after the MRW", &[], &[tCKFSPE], ckfspe_case)),
+        ("tCKFSPX", Lim::Whole, case(tCKFSPX, "command exactly tCKFSPX after the clock change", &[], &[tCKFSPX], ckfspx_case)),
+        ("tRC", Lim::Two("tRAS", "tRPpb"), case(tRC, "ACT to ACT of one bank at exactly tRAS + tRPpb", &[], &[tRC, tRPpb], rc_case)),("tFAW", Lim::Row("tFAW"), case(tFAW, "fifth ACT exactly tFAW after the first", &[], &[tRRD, tFAW], faw_case))]
 }
 
 #[test]

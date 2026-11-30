@@ -2941,6 +2941,11 @@ impl Engine {
     /// Update the model's configuration state (`type_` is a `CONFIG_*` value).
     // C: pcie.c:ConfigurePcie
     pub fn configure_pcie(&mut self, type_: i32, value: i32) {
+        self.configure_pcie_inner(type_, value);
+        crate::specphy::publish(self);
+    }
+
+    fn configure_pcie_inner(&mut self, type_: i32, value: i32) {
         let node = self.pcie_node();
         let b = i32::from;
 

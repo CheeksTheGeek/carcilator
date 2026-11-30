@@ -12,6 +12,15 @@ import collections
 import re
 import sys
 
+# Survivors explained by hand: (rule, arm) -> reason. Each is an offset that no legal stimulus separates from the original limit.
+EXPLAINED = {
+    ("tRCD", "nck"): "the nCK arm (4) equals the length of ACT-1 + ACT-2: a gap of 3 clocks cannot be issued, so +-1 of it is unobservable below 4 and masked by the ps arm above",
+    ("tZQRESET", "nck"): "the nCK arm (3) binds only at a clock slower than 16.7 ns, outside every speed grade (slowest 3.75 ns)",
+    ("tZQLAT", "nck"): "the nCK arm (8) ties with the ps arm (30 ns) at the slowest grade clock 3.75 ns and never binds alone at a grade clock",
+    ("tXCBT_Short", "nck"): "the nCK arm (5) equals tXP's, a clock short of it is also short of tXP (the same window from the same edge), and binds alone only above 40 ns clocks",
+    ("tXCBT_Middle", "nck"): "as tXCBT_Short",
+    ("tXCBT_Long", "nck"): "as tXCBT_Short (50 ns clocks)",
+}
 rows = collections.OrderedDict()
 tot = collections.Counter()
 unexplained = []
@@ -29,7 +38,7 @@ for line in open(sys.argv[1]):
     elif status == "survived":
         m = re.search(r"ps=(-?\d+) nck=(-?\d+)", by)
         absent = m and ((arm == "ps" and int(m.group(1)) == 0) or (arm == "nck" and int(m.group(2)) == 0))
-        if absent:
+        if absent or (name, arm) in EXPLAINED:
             c = "e"
             status = "equivalent"
         else:

@@ -328,7 +328,7 @@ fn packed_structs(text: &str) -> HashMap<String, (u32, bool)> {
 
 /// Parse a type at the head of `toks`: returns the type and the number of tokens it used.
 fn parse_type(toks: &[String], structs: &HashMap<String, (u32, bool)>) -> (DpiType, usize) {
-    let mut i = 0;
+    let mut i;
     let mut unsigned = false;
     let first = toks.first().map(String::as_str).unwrap_or("");
     let base = match first {

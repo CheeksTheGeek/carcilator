@@ -240,6 +240,17 @@ pub struct NodeStats {
     pub rx_idle: u64,
 }
 
+/// What the node's L0 carries when it runs Flit Mode: a Flit Mode Port above the node (the Data Link / Transaction Layer of `crates/pcie-flit`
+/// implements it): one 242-byte flit body (236 TLP bytes + DLP0..5, what the flit CRC covers) per flit time in each direction.
+pub trait FlitPort {
+    /// The next flit to send (an all-zero body is an IDLE flit).
+    fn tx(&mut self) -> [u8; 242];
+    /// A flit arrived (`valid`: CRC good after FEC correction).
+    fn rx(&mut self, body: &[u8; 242], valid: bool);
+    /// The LTSSM reached L0.
+    fn l0(&mut self) {}
+}
+
 pub struct TrainNode {
     pub core: Ltssm,
     w: usize,
@@ -273,6 +284,12 @@ pub struct TrainNode {
     /// goes out ([`TrainNode::gate_rate_changes`]).
     gate: bool,
     held: Option<(Vec<TxOs>, RateIx)>,
+    port: Option<Box<dyn FlitPort>>,
+    was_l0: bool,
+    /// 1b/1b: the SDS pair was just received (the Control SKP OS that follows it starts the flit stream).
+    after_sds: bool,
+    /// Flit Mode over 128b/130b: the lane bytes of the flit being received.
+    flbuf: Vec<Vec<u8>>,
 }
 
 /// The lane checkers on the node's transmit pins (rebuilt at every rate change, findings kept).
@@ -329,6 +346,10 @@ impl TrainNode {
             chk: None,
             gate: false,
             held: None,
+            port: None,
+            was_l0: false,
+            after_sds: false,
+            flbuf: vec![vec![]; w],
         };
         n.tx_init(0);
         n.rx_init(0);
@@ -362,9 +383,11 @@ impl TrainNode {
             self.lrx = (0..self.w).map(|l| LaneRx::new(l, c)).collect();
         }
         self.brx = vec![BlkRx::default(); self.w];
+        self.flbuf = vec![vec![]; self.w];
         self.l1rx = (0..self.w).map(Lane1::new).collect();
         self.q1 = vec![VecDeque::new(); self.w];
         self.r1 = R1::Hunt;
+        self.after_sds = false;
         for p in &mut self.pending {
             p.clear();
         }
@@ -455,7 +478,25 @@ impl TrainNode {
         let rate = self.ltx[0].cfg.rate;
         let o = &tx[0];
         let is_data = matches!(o, TxOs::Idle);
-        if self.last_data && !is_data {
+        let flit = self.core.flit();
+        if is_data && flit {
+            // Flit Mode over 128b/130b: the 256-byte flit striped over the lanes, 16 bytes per lane and Data Block
+            let f = self.flit_wire();
+            let lanes = stripe(&f, self.w);
+            for b in 0..lanes[0].len() / 16 {
+                let blocks: Vec<Vec<u8>> = (0..self.w)
+                    .map(|l| {
+                        let p: [u8; 16] = lanes[l][16 * b..16 * b + 16].try_into().unwrap();
+                        self.ltx[l].data_block(&p).to_vec()
+                    })
+                    .collect();
+                let cols = self.block_cols(blocks, SYNC_DATA);
+                self.push_rows(cols, false);
+            }
+            self.last_data = true;
+            return;
+        }
+        if self.last_data && !is_data && !flit {
             // the end of a Data Stream: a Data Block with the EDS token first
             self.idle_block(true);
         }
@@ -480,7 +521,7 @@ impl TrainNode {
     }
 
     fn skp128(&mut self) {
-        if self.last_data {
+        if self.last_data && !self.core.flit() {
             // a SKP OS ends the Data Block run: EDS in the last DW of the block before it (4.2.2.3.2)
             self.idle_block(true);
         }
@@ -535,7 +576,7 @@ impl TrainNode {
             }
             TxOs::CtlSkp => self.skp1(),
             TxOs::Idle => {
-                let f = build_flit(&[], &Dlp::default());
+                let f = self.flit_wire();
                 let lanes = stripe(&f, self.w);
                 let v: Vec<Vec<u8>> = lanes.iter().enumerate().map(|(l, bytes)| bytes.iter().map(|&b| self.l1tx[l].tx_sym(b, Sym1::Scrambled)).collect()).collect();
                 // a flit steps the LFSR per symbol exactly like a scrambled data symbol
@@ -551,6 +592,45 @@ impl TrainNode {
         let v: Vec<Vec<u8>> = (0..self.w).map(|l| s.iter().map(|&b| pack_levels(self.l1tx[l].tx.symbol(b, false))).collect()).collect();
         self.push_1b(v);
         self.stats.tx_skp += 1;
+    }
+
+    /// Attach the Flit Mode Port the L0 data stream carries (64.0 GT/s, and Flit Mode at 8.0 / 16.0 / 32.0 GT/s).
+    pub fn set_flit_port(&mut self, p: Box<dyn FlitPort>) {
+        self.port = Some(p);
+    }
+
+    /// The 256-byte flit of this flit time: the port's flit once in L0, an IDLE flit before.
+    fn flit_wire(&mut self) -> [u8; 256] {
+        let body = match (&mut self.port, self.core.is_l0()) {
+            (Some(p), true) => p.tx(),
+            _ => [0u8; 242],
+        };
+        let mut d = [0u8; 6];
+        d.copy_from_slice(&body[236..]);
+        build_flit(&body[..236], &Dlp::from_bytes(&d))
+    }
+
+    /// A received flit (the decoded wire) to the port and as an event for the core.
+    fn flit_rx(&mut self, f: &[u8; 256]) -> RxOs {
+        let (ev, body, valid) = match parse_flit(f) {
+            Ok(p) => {
+                let mut body = [0u8; 242];
+                body[..236].copy_from_slice(&p.tl);
+                body[236..].copy_from_slice(&p.dlp.to_bytes());
+                (if p.dlp == Dlp::default() { RxOs::Idle } else { RxOs::Data }, body, true)
+            }
+            Err(_) => {
+                self.stats.rx_bad += 1;
+                (RxOs::Data, [0u8; 242], false)
+            }
+        };
+        if let Some(p) = &mut self.port {
+            p.rx(&body, valid);
+        }
+        if ev == RxOs::Idle {
+            self.stats.rx_idle += 1;
+        }
+        ev
     }
 
     /// Hold every rate change of the core until [`TrainNode::rate_ack`]: the node drives electrical idle meanwhile and
@@ -587,6 +667,12 @@ impl TrainNode {
             })
             .collect();
         let tx = self.core.step(&rx, self.clock > 4);
+        if self.core.is_l0() && !self.was_l0 {
+            if let Some(p) = &mut self.port {
+                p.l0();
+            }
+        }
+        self.was_l0 = self.core.is_l0();
         if self.gate && self.core.rate() != self.rate {
             // the lanes stay in electrical idle until the owner has changed the rate of the PHY (Recovery.Speed, PIPE Rate)
             self.held = Some((tx, self.core.rate()));
@@ -596,20 +682,6 @@ impl TrainNode {
             self.last_quiet = true;
             self.last_data = false;
             return;
-        }
-        if std::env::var("T_DBG2").is_ok() && self.core.state() == super::train::St::Speed && self.core.stats.slots < 1400 {
-            eprintln!("{:?} slot {} Speed rx {:?} tx {:?} pend {}", self.core.cfg.role, self.core.stats.slots, rx[0], tx[0], self.pending[0].len());
-        }
-        if std::env::var("T_DBG").is_ok() && self.rate == 5 && self.core.state() == super::train::St::Equalization {
-            let f = |o: &Option<RxOs>| match o {
-                Some(RxOs::Ts(t)) => format!("{:?}/ec{}/rj{}", t.kind, t.ec, t.reject),
-                other => format!("{:?}", other),
-            };
-            let g = |o: &TxOs| match o {
-                TxOs::Ts(t) => format!("{:?}/ec{}", t.kind, t.ec),
-                other => format!("{:?}", other),
-            };
-            eprintln!("{:?} rx {} tx {}", self.core.cfg.role, f(&rx[0]), g(&tx[0]));
         }
         if self.core.rate() != self.rate {
             self.tx_init(self.core.rate());
@@ -659,8 +731,9 @@ impl TrainNode {
             }
         }
         self.stats.tx_slots += 1;
-        self.since_skp += 1;
-        if self.since_skp > skp_interval(c) && !matches!(o, TxOs::Eios | TxOs::Sds) {
+        // time in blocks of 16 symbols: a flit slot of a 128b/130b or 1b/1b data stream spans 256 / w / 16 of them
+        let nb = if matches!(o, TxOs::Idle) && (c == Coding::B1b1b || (c == Coding::B128 && self.core.flit())) { (256 / self.w as u32 / 16).max(1) } else { 1 };
+        if self.since_skp + nb > skp_interval(c) && !matches!(o, TxOs::Eios | TxOs::Sds) {
             self.since_skp = 0;
             match c {
                 Coding::B8b10b => self.skp8(),
@@ -668,6 +741,7 @@ impl TrainNode {
                 Coding::B1b1b => self.skp1(),
             }
         }
+        self.since_skp += nb;
         match c {
             Coding::B8b10b => self.slot8(&tx),
             Coding::B128 => self.slot128(&tx),
@@ -748,6 +822,17 @@ impl TrainNode {
         for (sync, raw) in self.brx[l].push(pin, skp) {
             let b = self.lrx[l].block(sync, &raw);
             if sync == SYNC_DATA {
+                if self.core.flit() {
+                    self.flbuf[l].extend_from_slice(&b.symbols);
+                    if l == self.w - 1 && self.flbuf.iter().all(|v| v.len() == 256 / self.w) {
+                        let lanes = std::mem::replace(&mut self.flbuf, vec![vec![]; self.w]);
+                        let ev = self.flit_rx(&unstripe(&lanes));
+                        for p in &mut self.pending {
+                            p.push_back(ev.clone());
+                        }
+                    }
+                    continue;
+                }
                 let idle = b.symbols.iter().all(|&x| x == 0);
                 self.pending[l].push_back(if idle { RxOs::Idle } else { RxOs::Data });
                 continue;
@@ -768,7 +853,10 @@ impl TrainNode {
                 }
                 Some(OsKind::Eieos) => Some(RxOs::Eieos),
                 Some(OsKind::Eios) => Some(RxOs::Eios),
-                Some(OsKind::Sds) => Some(RxOs::Sds),
+                Some(OsKind::Sds) => {
+                    self.flbuf[l].clear();
+                    Some(RxOs::Sds)
+                }
                 Some(OsKind::Skp) => Some(RxOs::Skp),
                 _ => None,
             };
@@ -834,10 +922,11 @@ impl TrainNode {
                                 self.q1[l].drain(..40);
                                 self.pending[l].push_back(RxOs::Skp);
                             }
-                            if self.r1 == R1::Os {
+                            if self.r1 == R1::Os && self.after_sds {
                                 // the Control SKP OS after the SDS pair starts the data stream
                                 self.r1 = R1::Flits;
                             }
+                            self.after_sds = false;
                         }
                         Os1b::Eios => {
                             unit16(self, &mut |l, v| {
@@ -856,9 +945,11 @@ impl TrainNode {
                                 l.reset();
                                 Some(RxOs::Eieos)
                             });
+                            // the training sets follow an EIEOS that ends a Data Stream
+                            self.r1 = R1::Os;
                         }
                         Os1b::Other => {
-                            if self.r1 == R1::Os || matches!(b0, 0x1B | 0x39 | 0x33 | 0xB1) {
+                            if self.r1 == R1::Os {
                                 if b0 == 0xB1 {
                                     // SDS: sent twice back to back
                                     if self.q1[0].len() < 32 {
@@ -870,6 +961,7 @@ impl TrainNode {
                                         }
                                         Some(RxOs::Sds)
                                     });
+                                    self.after_sds = true;
                                     for l in 0..self.w {
                                         // the second SDS of the pair: consumed without an event of its own
                                         let v: Vec<u8> = self.q1[l].drain(..16).collect();
@@ -898,13 +990,7 @@ impl TrainNode {
                                     })
                                     .collect();
                                 let f = unstripe(&lanes);
-                                let ev = match parse_flit(&f) {
-                                    Ok(p) if p.dlp == Dlp::default() => RxOs::Idle,
-                                    _ => RxOs::Data,
-                                };
-                                if ev == RxOs::Idle {
-                                    self.stats.rx_idle += 1;
-                                }
+                                let ev = self.flit_rx(&f);
                                 for l in 0..self.w {
                                     self.pending[l].push_back(ev.clone());
                                 }
@@ -992,6 +1078,7 @@ impl TrainNode {
         if let Some((_, _, k)) = &c.c128 {
             s.add(&k.stats);
             b += k.blocks;
+            f += k.flits;
         }
         if let Some((_, k)) = &c.c64 {
             s.add(&k.stats);
@@ -1023,6 +1110,7 @@ impl TrainNode {
                         c.viol.extend(old.violations.iter().cloned());
                         c.stats.add(&old.stats);
                         c.blocks += old.blocks;
+                        c.flits += old.flits;
                     }
                     c.c128 = Some((r, p, Checker128::new(w, r, p).with_flit(flit)));
                 }
@@ -1165,6 +1253,91 @@ mod tests {
             assert_eq!((n.core.stats.timeouts, n.core.stats.fallbacks), (0, 0), "no step of the ladder fell back: {:?}", n.core.stats);
             assert!(n.core.eq_done(5) && n.core.eq_done(4), "equalization at 32 and 64 GT/s");
             assert!(n.core.tx_precode, "precoding was requested at 64 GT/s");
+        }
+    }
+
+    type Got = std::rc::Rc<std::cell::RefCell<Vec<([u8; 242], bool)>>>;
+
+    struct Pat {
+        n: u32,
+        seed: u8,
+        got: Got,
+        sent: std::rc::Rc<std::cell::RefCell<Vec<[u8; 242]>>>,
+    }
+
+    impl FlitPort for Pat {
+        fn tx(&mut self) -> [u8; 242] {
+            self.n += 1;
+            let mut b = [0u8; 242];
+            for (i, x) in b.iter_mut().enumerate() {
+                *x = (i as u8).wrapping_mul(7) ^ (self.n as u8) ^ self.seed;
+            }
+            // a payload flit: usage 01b, sequence number = n
+            b[236] = 0x40 | ((self.n >> 8) as u8 & 3);
+            b[237] = self.n as u8;
+            self.sent.borrow_mut().push(b);
+            b
+        }
+
+        fn rx(&mut self, body: &[u8; 242], valid: bool) {
+            self.got.borrow_mut().push((*body, valid));
+        }
+    }
+
+    fn flit_carriage(rate: RateIx, w: usize) {
+        let (mut cd, mut cu) = (Cfg::new(Role::Dsp, w, rate), Cfg::new(Role::Usp, w, rate));
+        cd.flit = true;
+        cu.flit = true;
+        let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+        let mk = |seed| {
+            let g = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+            let s = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+            (Pat { n: 0, seed, got: g.clone(), sent: s.clone() }, g, s)
+        };
+        let (pa, ga, sa) = mk(0x11);
+        let (pb, gb, sb) = mk(0x77);
+        d.set_flit_port(Box::new(pa));
+        u.set_flit_port(Box::new(pb));
+        d.request_speed(rate);
+        d.enable_check();
+        u.enable_check();
+        let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let mut up = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        for _ in 0..(3_000_000 + 400 * 256 / w as u64) {
+            let a = d.clock(PinsIn { link_in: up.link_out, elec_idle_in: up.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            dp = a;
+            up = b;
+            if d.is_l0() && u.is_l0() && sa.borrow().len() > 300 && sb.borrow().len() > 300 {
+                break;
+            }
+        }
+        assert!(sa.borrow().len() > 300, "{:?} {:?}", d.core.state(), u.core.state());
+        // what B received is what A sent, flit by flit (the first flits can be lost while the receiver still hunts)
+        for (g, s, who) in [(&gb, &sa, "A->B"), (&ga, &sb, "B->A")] {
+            let got = g.borrow();
+            let sent = s.borrow();
+            let good: Vec<&[u8; 242]> = got.iter().filter(|(b, v)| *v && b[236] >> 6 == 1).map(|(b, _)| b).collect();
+            let bad = got.iter().filter(|(_, v)| !*v).count();
+            if bad > 0 {
+                eprintln!("{who}: bad positions {:?}", got.iter().enumerate().filter(|(_, (_, v))| !*v).map(|(i, _)| i).take(40).collect::<Vec<_>>());
+            }
+            assert!(good.len() > 250 && bad == 0, "rate {rate} x{w} {who}: {} good {} bad", good.len(), bad);
+            let first = sent.iter().position(|x| x == good[0]).expect("a received flit that was never sent");
+            for (i, g) in good.iter().enumerate().take(250) {
+                assert_eq!(**g, sent[first + i], "rate {rate} x{w} {who} flit {i}");
+            }
+        }
+        for n in [&d, &u] {
+            let v = n.violations();
+            assert!(v.is_empty(), "rate {rate} x{w}: {:?}", v.iter().take(4).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn payload_flits_cross_the_trained_link_unchanged() {
+        for (r, w) in [(2u8, 4usize), (3, 16), (4, 2), (5, 1), (5, 4), (5, 16)] {
+            flit_carriage(r, w);
         }
     }
 }

@@ -190,6 +190,9 @@ pub struct Checker128 {
     sds_seen: bool,
     last_ec: Option<u8>,
     flit: bool,
+    flbuf: Vec<Vec<u8>>,
+    saw_non_idle: bool,
+    pub flits: u64,
     pub violations: Vec<Violation>,
     pub blocks: u64,
     pub stats: OsStats,
@@ -214,6 +217,9 @@ impl Checker128 {
             sds_seen: false,
             last_ec: None,
             flit: false,
+            flbuf: vec![vec![]; w],
+            saw_non_idle: false,
+            flits: 0,
             violations: vec![],
             blocks: 0,
             stats: OsStats::default(),
@@ -250,6 +256,8 @@ impl Checker128 {
 
     fn reset_stream(&mut self) {
         self.last_ec = None;
+        self.flbuf = vec![vec![]; self.w];
+        self.saw_non_idle = false;
         self.active = false;
         self.cur = vec![None; self.w];
         self.done = vec![None; self.w];
@@ -345,6 +353,25 @@ impl Checker128 {
                 flat[t * self.w + l] = self.lfsr[l].scramble(x[t]);
             }
         }
+        if self.flit {
+            // Flit Mode: the Data Blocks carry the flit bytes striped over the lanes, no tokens
+            for l in 0..self.w {
+                for t in 0..16 {
+                    self.flbuf[l].push(flat[t * self.w + l]);
+                }
+            }
+            if self.flbuf.iter().all(|v| v.len() == 256 / self.w) {
+                let lanes = std::mem::replace(&mut self.flbuf, vec![vec![]; self.w]);
+                self.flit_check(&super::flit::unstripe(&lanes));
+            }
+            self.prev = Prev::Data { eds: false };
+            self.blocks_since_skp += 1;
+            if self.blocks_since_skp > 375 {
+                self.v("PHY-SKP-04", format!("{} blocks without a SKP OS", self.blocks_since_skp));
+                self.blocks_since_skp = 0;
+            }
+            return;
+        }
         let eds = self.tokens(&flat);
         self.prev = Prev::Data { eds };
         self.blocks_since_skp += 1;
@@ -425,7 +452,7 @@ impl Checker128 {
         } else {
             '?'
         };
-        let needs_eds = !matches!(prev, Prev::None | Prev::Eieos | Prev::Ts | Prev::Sds | Prev::Skp | Prev::OtherOs);
+        let needs_eds = !self.flit && !matches!(prev, Prev::None | Prev::Eieos | Prev::Ts | Prev::Sds | Prev::Skp | Prev::OtherOs);
         if needs_eds && !matches!(prev, Prev::Data { eds: true }) {
             self.v("PHY-EDS-01", "Ordered Set block after a Data Block without an EDS".into());
         }
@@ -461,6 +488,7 @@ impl Checker128 {
             }
             'S' => {
                 self.stats.sds += 1;
+                self.flbuf = vec![vec![]; self.w];
                 // 16.0 GT/s and above (non-flit): the Control SKP OS comes first and the SDS follows it (4.2.7.4.5)
                 if !matches!(prev, Prev::Eieos | Prev::Ts) && !(matches!(prev, Prev::Skp) && rate >= Rate::G4) {
                     self.v("PHY-BLK-02", "SDS not after EIEOS / TS".into());
@@ -483,6 +511,37 @@ impl Checker128 {
                 self.v("PHY-OS-02", format!("symbol 0 = {first:#04x}"));
                 self.advance16();
                 self.prev = Prev::OtherOs;
+            }
+        }
+    }
+
+    /// One flit of the Flit Mode data stream: CRC / FEC (PHY6-FLT-*) and the DLP rules (PHY6-DLP-*, Table 4-16).
+    fn flit_check(&mut self, f: &[u8; 256]) {
+        self.flits += 1;
+        match parse_flit(f) {
+            Err(FlitError::Ecc) => self.v("PHY6-FLT-02", "uncorrectable ECC group".into()),
+            Err(FlitError::Crc) => self.v("PHY6-FLT-01", "CRC".into()),
+            Ok(p) => {
+                let d = p.dlp;
+                match d.usage {
+                    USAGE_PAYLOAD => {
+                        self.saw_non_idle = true;
+                        if d.replay == 0 && d.seq == 0 {
+                            self.v("PHY6-DLP-02", "payload flit with sequence number 0".into());
+                        }
+                    }
+                    USAGE_NOP => {
+                        let idle = d.seq == 0 && d.replay == 0;
+                        if idle && (d.prior_payload || d.optimized) {
+                            self.v("PHY6-DLP-01", "IDLE flit with DLP bits set".into());
+                        } else if idle && self.saw_non_idle {
+                            self.v("PHY6-DLP-04", "IDLE flit after a non-IDLE flit".into());
+                        } else if !idle {
+                            self.saw_non_idle = true;
+                        }
+                    }
+                    _ => self.v("PHY6-DLP-03", format!("usage {}", d.usage)),
+                }
             }
         }
     }
@@ -547,7 +606,7 @@ impl Checker128 {
                 if carried != st || bit7_bad {
                     self.v("PHY-SKP-02", format!("lane {l}: carries {carried:06x}, scrambler {st:06x}"));
                 }
-                if self.rate == Rate::G3 && matches!(prev, Prev::Data { .. }) && (hi >> 7) != self.parity[l] {
+                if self.rate == Rate::G3 && !self.flit && matches!(prev, Prev::Data { .. }) && (hi >> 7) != self.parity[l] {
                     self.v("PHY-SKP-03", format!("lane {l}: parity bit {} computed {}", hi >> 7, self.parity[l]));
                 }
                 if self.rate == Rate::G3 {
@@ -838,6 +897,8 @@ impl Checker64 {
                         self.eat(16, true);
                         self.dec.reset_lfsr();
                         self.flits_since_os = 0;
+                        // training sets follow an EIEOS that ends a Data Stream
+                        self.state = S6::Train;
                         true
                     }
                     Os1b::Other => {

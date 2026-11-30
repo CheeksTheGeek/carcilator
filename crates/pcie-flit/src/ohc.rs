@@ -238,11 +238,13 @@ pub struct OhcE {
     pub e: u8,
     /// Bytes 1..3 of the prefix.
     pub bytes: [u8; 3],
+    /// Decoded only: byte 0 bits 7:4 held a Reserved code (0010b..1111b), which Receivers handle as No Entry.
+    pub reserved_code: bool,
 }
 
 impl OhcE {
     /// A No Entry DW.
-    pub const NONE: OhcE = OhcE { present: false, e: 0, bytes: [0; 3] };
+    pub const NONE: OhcE = OhcE { present: false, e: 0, bytes: [0; 3], reserved_code: false };
     /// Encode to one DW.
     pub fn to_bytes(&self) -> [u8; 4] {
         if self.present {
@@ -254,9 +256,9 @@ impl OhcE {
     /// Decode one DW (a Reserved code decodes as No Entry; the bytes are kept for diagnosis only when present).
     pub fn from_bytes(b: [u8; 4]) -> OhcE {
         if b[0] >> 4 == 1 {
-            OhcE { present: true, e: b[0] & 0xf, bytes: [b[1], b[2], b[3]] }
+            OhcE { present: true, e: b[0] & 0xf, bytes: [b[1], b[2], b[3]], reserved_code: false }
         } else {
-            OhcE::NONE
+            OhcE { reserved_code: b[0] >> 4 >= 2, ..OhcE::NONE }
         }
     }
 }

@@ -174,6 +174,8 @@ pub struct Scan {
     pub suffixes: Vec<[u8; 4]>,
     /// Non-NOP TLP count per flit half (partial TLPs included).
     pub halves: [u8; 2],
+    /// NOP DWs whose Reserved bytes (everything but Type) are not zero.
+    pub nop_reserved_nonzero: u32,
 }
 
 /// Receive side: cut TLPs out of the continuous byte stream of flit TLP bytes.
@@ -210,6 +212,7 @@ impl TlpDeframer {
             let w = [tl[pos], tl[pos + 1], tl[pos + 2], tl[pos + 3]];
             if self.cur.is_empty() {
                 if w[0] == 0 {
+                    scan.nop_reserved_nonzero += u32::from(w[1..] != [0, 0, 0]);
                     scan.slots.push(Slot { off: pos, len: 4, kind: SlotKind::Nop });
                     pos += 4;
                     continue;

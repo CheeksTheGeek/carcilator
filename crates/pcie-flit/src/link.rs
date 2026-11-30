@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Two [`FlitNode`]s connected back to back through an identity PHY, one flit per node per tick (lock-step flit times).
 
+use crate::check::{Checker, CheckerConfig};
+use crate::dlp::Flit;
 use crate::node::{FlitNode, NodeConfig};
 use crate::phy::{FlitPhy, PhyEnd, identity_pair};
 
@@ -16,6 +18,8 @@ pub struct Link {
     pub pb: PhyEnd,
     /// Flit times elapsed.
     pub time: u64,
+    /// The rule checker watching both directions (see [`Link::attach_checker`]).
+    pub checker: Option<Checker>,
 }
 
 impl Link {
@@ -25,13 +29,18 @@ impl Link {
         let mut a = FlitNode::new("A", cfg_a);
         a.l0p.downstream = true;
         let b = FlitNode::new("B", cfg_b);
-        Link { a, b, pa, pb, time: 0 }
+        Link { a, b, pa, pb, time: 0, checker: None }
     }
 
     /// One flit time: both ports transmit, then both receive what arrived.
     pub fn tick(&mut self) {
         let fa = self.a.tx_flit();
         let fb = self.b.tx_flit();
+        if let Some(c) = self.checker.as_mut() {
+            let ns = self.time * self.a.cfg.flit_ns;
+            c.flit(0, ns, &Flit::from_body(&fa));
+            c.flit(1, ns, &Flit::from_body(&fb));
+        }
         self.pa.send(&fa);
         self.pb.send(&fb);
         if let Some(r) = self.pa.recv() {
@@ -41,6 +50,11 @@ impl Link {
             self.b.rx_flit(&r);
         }
         self.time += 1;
+    }
+
+    /// Attach a rule checker; every flit either port transmits is fed to it from now on.
+    pub fn attach_checker(&mut self, cfg: CheckerConfig) {
+        self.checker = Some(Checker::new(cfg));
     }
 
     /// Run `n` ticks.

@@ -102,6 +102,9 @@ impl VcAdv {
                 if matches!(h, Adv::Credits { value: 0, .. }) || matches!(d, Adv::Credits { value: 0, .. }) {
                     return Some("finite advertisement with value 0");
                 }
+                if matches!(h, Adv::Credits { scale: 0, .. }) || matches!(d, Adv::Credits { scale: 0, .. }) {
+                    return Some("finite credits with Scale Factor 00b (only infinite uses 00b in Flit Mode)");
+                }
             }
         }
         if self.shared[0].0 == Adv::Merged || self.shared[0].1 == Adv::Merged || self.shared[1].0 == Adv::Merged || self.shared[1].1 == Adv::Merged {
@@ -214,7 +217,8 @@ impl FcTx {
     }
 
     /// Equation 2-8: sum limits and consumption over all VCs (for the pool class `pc`).
-    fn shared_ok(&self, vc: usize, class: FcClass, req_h: u32, req_d: u32) -> bool {
+    /// True if the shared pools have credits for the request (Equation 2-8, summed over the VCs).
+    pub fn shared_ok(&self, vc: usize, class: FcClass, req_h: u32, req_d: u32) -> bool {
         let pc = self.pool_class(vc, class);
         let p = &self.shared[vc][pc];
         let g = self.granularity(vc, class);
@@ -236,7 +240,8 @@ impl FcTx {
         hok && dok
     }
 
-    fn ded_ok(&self, vc: usize, class: FcClass, req_h: u32, req_d: u32) -> bool {
+    /// True if the dedicated pool of (`vc`, `class`) has credits for the request (Equation 2-11).
+    pub fn ded_ok(&self, vc: usize, class: FcClass, req_h: u32, req_d: u32) -> bool {
         let p = &self.ded[vc][class.idx()];
         (p.inf_h || gate(p.limit_h, p.cons_h, req_h, hdr_field_bits(p.scale_h))) && (req_d == 0 || p.inf_d || gate(p.limit_d, p.cons_d, req_d, data_field_bits(p.scale_d)))
     }

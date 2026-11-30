@@ -104,7 +104,7 @@ impl FmTlp {
                 if e <= 2 {
                     return Err(XlateError::Unsupported("TPH / PASID / IDE End-End prefix to OHC-B / A / C"));
                 }
-                ee.push(OhcE { present: true, e, bytes: [w[1], w[2], w[3]] });
+                ee.push(OhcE { present: true, e, bytes: [w[1], w[2], w[3]], reserved_code: false });
             }
             p += 4;
         }

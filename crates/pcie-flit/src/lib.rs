@@ -7,6 +7,7 @@
 //! * Data Link Layer: [`dlp`] (DLP bytes, flit-mode DLLPs), [`dll`] (sequence numbers, Ack/Nak, replay), [`fc`] (shared / dedicated
 //!   flow control), [`nego`] (Flit mode negotiation, DL_Feature, FC init), [`phy`] (the binding point to the physical layer).
 
+pub mod check;
 pub mod dll;
 pub mod dlp;
 pub mod fc;

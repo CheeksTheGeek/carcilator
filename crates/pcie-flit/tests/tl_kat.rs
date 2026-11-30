@@ -171,9 +171,9 @@ fn kat_ohc_bits() {
     assert_eq!(OhcA::A4(a4).to_bytes(), [3, 0x23, 0xc1, 0x45]);
     assert_eq!(OhcA::from_bytes(Some(AKind::A4), [3, 0x23, 0xc1, 0x45]), OhcA::A4(a4));
     // OHC-E (Figures 2-78..2-80): E-E prefix DW has 0001b in bits 7:4 of byte 0, E[3:0] in bits 3:0
-    let e = OhcE { present: true, e: 0xe, bytes: [1, 2, 3] };
+    let e = OhcE { present: true, e: 0xe, bytes: [1, 2, 3], reserved_code: false };
     assert_eq!(e.to_bytes(), [0x1e, 1, 2, 3]);
-    assert_eq!(OhcE::from_bytes([0x2e, 1, 2, 3]), OhcE::NONE, "reserved code 0010b..1111b handled as No Entry");
+    assert_eq!(OhcE::from_bytes([0x2e, 1, 2, 3]), OhcE { reserved_code: true, ..OhcE::NONE }, "reserved code 0010b..1111b handled as No Entry");
     assert_eq!(OhcE::NONE.to_bytes(), [0; 4]);
 }
 
@@ -197,7 +197,7 @@ fn ohc_order_and_e_sizes_roundtrip() {
     t.ohc_b = Some(OhcB { st: 1, ph: 1, hv: 3, ama: 0, av: false });
     t.ohc_c = Some(OhcC { sub_stream: SUBSTREAM_NON_IDE, ..Default::default() });
     for ne in [0usize, 1, 2, 4] {
-        t.ohc_e = (0..ne).map(|i| OhcE { present: true, e: 3 + i as u8, bytes: [i as u8; 3] }).collect();
+        t.ohc_e = (0..ne).map(|i| OhcE { present: true, e: 3 + i as u8, bytes: [i as u8; 3], reserved_code: false }).collect();
         let b = t.encode().unwrap();
         assert_eq!(b[1] & 0x1f, 0b00111 | (match ne { 0 => 0, 1 => 1, 2 => 2, _ => 3 }) << 3);
         assert_eq!(FmTlp::decode(&b).unwrap().0, t);
@@ -313,7 +313,7 @@ fn random_tlp(r: &mut Rng) -> FmTlp {
         }
         if r.below(4) == 0 {
             let n = [1usize, 2, 4][r.below(3) as usize];
-            t.ohc_e = (0..n).map(|i| if i == 0 || r.below(2) == 0 { OhcE { present: true, e: 3 + r.below(13) as u8, bytes: [r.next() as u8; 3] } } else { OhcE::NONE }).collect();
+            t.ohc_e = (0..n).map(|i| if i == 0 || r.below(2) == 0 { OhcE { present: true, e: 3 + r.below(13) as u8, bytes: [r.next() as u8; 3], reserved_code: false } } else { OhcE::NONE }).collect();
         }
         if r.below(3) == 0 {
             t = t.with_ecrc();
@@ -476,7 +476,7 @@ fn ee_prefix_to_ohc_e() {
     nfm.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x2a, 0x0f, 0x00, 0x00, 0x10, 0x00]);
     let fm = FmTlp::from_nfm(&nfm).unwrap();
     assert_eq!(fm.ohc_e.len(), 4, "three prefixes need OHC-E4 with one No Entry DW");
-    assert_eq!(fm.ohc_e[0], OhcE { present: true, e: 0xe, bytes: [0xe; 3] });
+    assert_eq!(fm.ohc_e[0], OhcE { present: true, e: 0xe, bytes: [0xe; 3], reserved_code: false });
     assert_eq!(fm.ohc_e[3], OhcE::NONE);
     assert_eq!(fm.ohc_field() >> 3, 3);
     assert_eq!(fm.to_nfm().unwrap(), nfm);

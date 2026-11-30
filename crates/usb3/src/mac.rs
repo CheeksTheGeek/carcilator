@@ -2433,7 +2433,7 @@ impl Mac {
                 if self.now > d && self.fault != Fault::NoPmTimeout {
                     if ux == Ux::U3 && self.role == Role::Down {
                         // 7.2.4.2.4: no LAU -> Recovery and U3 entry is initiated again after re-entry to U0, unless this was the third consecutive failed attempt (eSS.Inactive)
-                        self.u3_fails += 1;
+                        self.u3_fails = self.u3_fails.saturating_add(1);
                         if self.u3_fails >= 3 && !self.no_u3_limit {
                             self.u3_fails = 0;
                             self.pm = Pm::Idle;

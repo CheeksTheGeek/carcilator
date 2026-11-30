@@ -12,7 +12,7 @@ fn multi() -> CoreCfg {
     c.bars[0].size = 0x10000;
     let mut vf_bars = [BarCfg::default(); 6];
     vf_bars[0] = BarCfg { size: 0x8000, is64: true, ..Default::default() };
-    c.multi = Some(MultiCfg { pfs: 2, vfs: [3, 0, 0, 0], vf_device_id: 0xa03f, vf_bars, vf_msix_table_size: 4, vf_msix_table_off: 0, vf_msix_pba_off: 0x800 });
+    c.multi = Some(MultiCfg { pfs: 2, vfs: [3, 0, 0, 0], vfs_hi: [0; 4], vf_device_id: 0xa03f, vf_bars, vf_msix_table_size: 4, vf_msix_table_off: 0, vf_msix_pba_off: 0x800 });
     c
 }
 

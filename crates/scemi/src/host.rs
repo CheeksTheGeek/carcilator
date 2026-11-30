@@ -13,17 +13,17 @@
 //!
 //! A blocking call made on a thread that is not a host thread (for example inside a simulator callback) completes if it can
 //! without waiting and otherwise panics with an explanation: there is no other thread to let the simulation advance.
+//!
+//! Host threads can also wait for simulation time ([`HostCtx::sleep_ps`]): the thread resumes at the first service at or after
+//! the time. A host thread still blocked when the run ends is abandoned (never resumed, never joined; the process exit ends it):
+//! Carcilator models abort on panic, so a thread cannot be unwound, and a panic in a host thread aborts the run there.
 
 use crate::world::{ApiError, CallbackHandle, PipeHandle, World};
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind, panic_any, resume_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-
-/// Panic payload that unwinds a blocked host thread when the co-simulation shuts down.
-#[derive(Debug)]
-pub struct Shutdown;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Turn {
@@ -63,6 +63,8 @@ struct Shared {
 enum Wait {
     Start,
     Pipe(usize),
+    /// Until simulation time (ps).
+    Time(u64),
     Done,
 }
 
@@ -121,9 +123,21 @@ impl HostCtx {
         *self.wait.lock().unwrap_or_else(|e| e.into_inner()) = Wait::Pipe(h.0);
         self.baton.give(Turn::Sim);
         self.baton.wait_for(Turn::Host);
-        if *self.shared.shutdown.lock().unwrap_or_else(|e| e.into_inner()) {
-            panic_any(Shutdown);
+    }
+
+    /// Wait until simulation time `t_ps` (the thread resumes at the first service at or after it).
+    pub fn wait_until_ps(&self, t_ps: u64) {
+        if self.world.time() >= t_ps {
+            return;
         }
+        *self.wait.lock().unwrap_or_else(|e| e.into_inner()) = Wait::Time(t_ps);
+        self.baton.give(Turn::Sim);
+        self.baton.wait_for(Turn::Host);
+    }
+
+    /// Wait for `dt_ps` picoseconds of simulation time (a time event of the host, 5.8.5.2.2).
+    pub fn sleep_ps(&self, dt_ps: u64) {
+        self.wait_until_ps(self.world.time() + dt_ps);
     }
 
     /// Register the persistent notify callback of the blocking layer on `h` once (5.8.5.6.1: the callback posts the event).
@@ -314,7 +328,6 @@ impl Cosim {
                 let res = if shut { Ok(()) } else { catch_unwind(AssertUnwindSafe(|| f(&ctx))) };
                 let out = match res {
                     Ok(()) => Ok(()),
-                    Err(p) if p.is::<Shutdown>() => Ok(()),
                     Err(p) => match p.downcast::<String>() {
                         Ok(s) => Err(*s),
                         Err(p) => match p.downcast::<&str>() {
@@ -346,6 +359,7 @@ impl Cosim {
                     Wait::Start => true,
                     Wait::Done => false,
                     Wait::Pipe(p) => self.shared.notified.lock().unwrap_or_else(|e| e.into_inner()).remove(&p),
+                    Wait::Time(t0) => self.world.time() >= t0,
                 };
                 if go {
                     t.baton.give(Turn::Host);
@@ -365,25 +379,30 @@ impl Cosim {
         self.threads.iter().filter(|t| *t.wait.lock().unwrap_or_else(|e| e.into_inner()) != Wait::Done).map(|t| t.name.clone()).collect()
     }
 
+    /// Has a host thread ended with a panic (a failed check of the host test)?
+    pub fn failed(&self) -> bool {
+        self.threads.iter().any(|t| matches!(&*t.result.lock().unwrap_or_else(|e| e.into_inner()), Some(Err(_))))
+    }
+
     /// Have all host threads finished?
     pub fn all_done(&self) -> bool {
         self.blocked().is_empty()
     }
 
-    /// Unwind every blocked host thread, join them all and return the failure of each thread that ended with a panic.
+    /// End the co-simulation: join the host threads that have finished and return the failure of each one that ended with a
+    /// panic (only visible where panics unwind, i.e. in unit tests; a Carcilator model aborts instead). A host thread that is
+    /// still blocked (see [`Cosim::blocked`]) is abandoned: it is never resumed and the process exit ends it.
     pub fn shutdown(&mut self) -> Vec<(String, String)> {
         *self.shared.shutdown.lock().unwrap_or_else(|e| e.into_inner()) = true;
         let mut failures = Vec::new();
         for t in self.threads.iter_mut() {
             let w = *t.wait.lock().unwrap_or_else(|e| e.into_inner());
-            if w != Wait::Done {
-                t.baton.give(Turn::Host);
-                t.baton.wait_for(Turn::Sim);
-            }
-            if let Some(j) = t.join.take()
-                && let Err(p) = j.join()
-            {
-                resume_unwind(p);
+            if let Some(j) = t.join.take() {
+                if w == Wait::Done {
+                    let _ = j.join();
+                } else {
+                    drop(j); // detach
+                }
             }
             if let Some(Err(m)) = t.result.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 failures.push((t.name.clone(), m));

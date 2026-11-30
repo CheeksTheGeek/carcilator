@@ -45,7 +45,6 @@ Every rule the `scemi` checkers report, with the section of the SCE-MI 2.4 stand
 | `SCEMI-F-PAIR-RET` | 5.6.3.1.2 | the return types of the HVL-side and HDL-side paired functions match |
 | `SCEMI-F-PAIR-ARGS` | 5.6.3.1.3 | the arguments of a pair are the same, in the same order, with one additional chandle first argument on the HVL side |
 | `SCEMI-F-FUNC-ONLY` | 5.6.3.1.4 | SV-Connect is defined for functions only, not tasks |
-| `SCEMI-F-USER-KEY` | 5.6.2.4 | svGetUserData returns what svPutUserData stored for the same scope and key, and nothing for another key |
 
 ## Macro-based interface (`SCEMI-M-*`, sections 4.4, 5.2 and 5.4)
 

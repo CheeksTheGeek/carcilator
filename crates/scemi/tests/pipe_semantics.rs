@@ -319,7 +319,7 @@ fn blocking_receive_returns_on_eom_and_on_flush() {
 }
 
 #[test]
-fn a_blocked_host_thread_is_unwound_at_shutdown() {
+fn a_blocked_host_thread_is_abandoned_at_shutdown() {
     let (w, _h) = setup(Dir::Output, 1, None, 8);
     let mut cosim = Cosim::new(&w);
     cosim.spawn("stuck", |ctx| {
@@ -330,8 +330,49 @@ fn a_blocked_host_thread_is_unwound_at_shutdown() {
     });
     cosim.run();
     assert_eq!(cosim.blocked(), ["stuck"]);
+    // it is not resumed (it would reach the unreachable!) and shutdown does not wait for it
     assert!(cosim.shutdown().is_empty());
-    assert!(cosim.all_done());
+    assert_eq!(cosim.blocked(), ["stuck"]);
+}
+
+#[test]
+fn a_host_thread_can_wait_for_simulation_time() {
+    let (w, h) = setup(Dir::Input, 2, None, 8);
+    let mut cosim = Cosim::new(&w);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s2 = Arc::clone(&seen);
+    cosim.spawn("slow", move |ctx| {
+        let p = ctx.pipe("tb.p").unwrap();
+        for i in 0..3u8 {
+            s2.lock().unwrap().push((ctx.time_ps(), i));
+            p.send(1, &[i], false).unwrap();
+            ctx.sleep_ps(1000);
+        }
+        p.flush().unwrap();
+        s2.lock().unwrap().push((ctx.time_ps(), 99));
+    });
+    let mut out = [0u8; 1];
+    let mut got = Vec::new();
+    for t in (0..=6000u64).step_by(250) {
+        w.set_time(t);
+        cosim.run();
+        w.dispatch_c(h);
+        // deferred pipe: the elements stay invisible until the flush, whatever the time
+        let (n, _) = w.hdl_try_receive(h, 0, 1, &mut out);
+        if n == 1 {
+            got.push((t, out[0]));
+        }
+        w.dispatch_c(h);
+    }
+    assert!(cosim.all_done(), "{:?}", cosim.blocked());
+    let s = seen.lock().unwrap().clone();
+    // the thread ran at time 0, then every 1000 ps (the service granularity here is 250 ps); the flush at 3000 completes when
+    // the consumer has taken the third element (3500), the thread resumes at the next service
+    assert_eq!(s, [(0, 0), (1000, 1), (2000, 2), (3750, 99)]);
+    // all three elements became visible together, at the flush (after the third sleep)
+    assert_eq!(got.iter().map(|x| x.1).collect::<Vec<_>>(), [0, 1, 2]);
+    assert!(got.iter().all(|x| x.0 >= 3000), "{got:?}");
+    assert!(w.violations().is_empty(), "{:?}", w.violations());
 }
 
 #[test]

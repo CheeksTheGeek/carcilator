@@ -246,8 +246,9 @@ impl Channel {
                         next_last.dm.val = (next_last.dm.val & !(1 << g)) | (ecc.val & (1 << g));
                         next_last.dm.unk = (next_last.dm.unk & !(1 << g)) | (ecc.unk & (1 << g));
                     }
-                } else if b.dbi_en && k >= pre_start && k < 2 {
-                    // preconditioning with the last driven values (LOW after a DBI reset), odd bytes two clocks and even bytes one clock early
+                } else if b.dbi_en && k >= pre_start && k < 2 && (out.dq_oe >> sh) & 0xff == 0 {
+                    // preconditioning with the last driven values (LOW after a DBI reset), odd bytes two clocks and even bytes one clock early;
+                    // not while the byte is still driven by the data of an earlier burst (back-to-back reads)
                     out.dq.val |= self.last_out.dq.val & (0xffu128 << sh);
                     out.dq.unk |= self.last_out.dq.unk & (0xffu128 << sh);
                     out.dq_oe |= 0xffu128 << sh;

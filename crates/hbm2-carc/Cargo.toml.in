@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The JESD235D HBM2/HBM2E channel model (crates/hbm2) as a Carcilator foreign module (docs/design/hbm2.md, H1-H3).
+# Cargo.toml is GENERATED from this template by tools/hbm2/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the
+# Carcilator source tree the carcilator binary was built from. Not a member of the carc-models workspace.
+[package]
+name = "hbm2-carc"
+description = "HBM2/HBM2E DRAM channel model (one per channel) as a Carcilator foreign module, with run-time check plusargs"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+hbm2 = { path = "../hbm2" @HBM2_FEATURES@ }
+
+[profile.release]
+debug = 1

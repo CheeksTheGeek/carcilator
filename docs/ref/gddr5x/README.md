@@ -42,3 +42,22 @@ checked by `tools/gddr5/check_crc.py`.
 1. All `defined` numbers are placeholders for a vendor datasheet; `wck_q` is a simulation device, not a package pin.
 2. DQ write preamble (7.6.1: pattern unspecified, data ignored) is recorded only; VREFC / VREFD levels, DCC, VDD range, PLL bandwidth, boundary scan are register state only or not modelled.
 3. LDFF / WRTR / RDTR counts equal modulo 6 are not checked.
+
+## Model status and gaps (device model `crates/gddr5x`, E2E under Carcilator, mutation)
+
+Implemented and gated: DDR operating mode (BL8, UI = tCK / 4) at x32 / x16 / MF = 0 / 1, no CS_n, the ten multiplexed address pins (Table 2), 16 banks, the five densities with their
+row ranges and the absent top quarter of the 6 Gb / 12 Gb range (`addr(range)`), the two column addresses CAL / CAU (each 16-bit half is its own address space), WOM / WOML / WOMU / WSM / WDM
+with the DDR mask pins of Tables 27 / 28, bank groups, ABI (at most five low pins of ten), DBI, the EDC CRC-8 and hold pattern, address training (Table 17: DQ, DBI_n and EDC), WCK2CK training,
+LDFF / RDTR / WRTR, MR0..MR15 (Table 13 vendor ID with the density code and the RFU bits, always-on temperature readout), refresh and per-bank refresh (always available), self refresh,
+hibernate self refresh (MR8 A3, `tXHP`, `tXSH`), power-down (`tXP`), the stable-clock wait `tINIT3` before PRECHARGE ALL, reset / initialization.
+Tests: `cargo test -p gddr5x` (KAT, 88 rules with a negative, an at-limit positive and a picosecond-exact negative each, functional scenarios), E2E `tools/gddr5x/run_all.sh`
+(8 configurations x2 positive runs, 5 mode runs, 4 control runs, 35 one-step negatives each caught by exactly its rule, gate self-test), mutation `tools/gddr5x/mutate.sh` (`mutation-report.md`).
+
+Gaps (not modelled, stated, never silently accepted):
+
+1. **QDR operating mode** (MR8 A9 = 1: BL16, UI = tCK / 8, the four WCK phases with the `wck01_q` / `wck23_q` simulation pins, the 16-position LDFF, QDR write masks Tables 25 / 26, QDR read
+   preamble, the QDR CRC step 1 of 3.8): the pins `wck01_q` / `wck23_q` exist in `PinsIn` and the SV shell but are unused, and an MRS that sets MR8 A9 is reported as `MR(reserved)`. The QDR / DDR
+   round trip of the array is therefore not tested. The array already stores 8-UI bursts per 16-bit half with the DDR A6 selector, which is the layout a BL16 access needs.
+2. Address compatibility mode (MR8 A8, 3.4.1) is recorded only.
+3. LDFF / WRTR / RDTR counts equal modulo 6 are not checked (see above); the READ FIFO depth is 6.
+4. The hibernate exit sequence is checked for `tXHP` and `tXSH`; the CK-stable / tCKSRX rules around it are those of the regular self refresh.

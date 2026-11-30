@@ -6,7 +6,7 @@ Source of truth: JEDEC JESD232A.01 (owner-supplied, outside git at /mnt/ssd/carc
 
 ## Decisions
 
-**GX1. Crates and reuse.** `gddr5x` and `gddr5x-carc` mirror the GDDR5 pair. `gddr5x` depends on `gddr5` for the parts both standards define identically (four-state `Bits`, the CRC-8 step 2, the
+**GX1. Crates and reuse.** `gddr5x` and `gddr5x-carc` mirror the GDDR5 pair. `gddr5x` is a fork of the hardened `gddr5` sources (no crate dependency: the pin set, the command decode, the addressing, the data engine and the rule citations all differ); no dependency on `ddr4`.
 array store, the timing resolver); everything else (pins, rules with GDDR5X citations, mode registers, command decode, the QDR / DDR data engine, the device) is its own. No dependency on `ddr4`.
 
 **GX2. QDR has half its unit intervals without an input edge.** In QDR mode a data word is registered every quarter of a WCK cycle, but the model is driven by input edges (WCK_t / WCK_c cross twice per cycle).

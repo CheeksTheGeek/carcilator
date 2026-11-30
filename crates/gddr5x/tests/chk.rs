@@ -694,7 +694,7 @@ fn cases() -> Vec<Case> {
         let ab = abx / c.tck as i64 * c.tck as i64;
         let t0 = c.last_ref;
         let step = (lmax(c, "tREFI") * 4) / c.tck as i64 * c.tck as i64;
-        let target = (t0 as i64 + if !neg { ab } else if exact() { abx + 1 } else { ab + c.tck as i64 }) as u64;
+        let target = (t0 as i64 + if !neg { if exact() { abx } else { ab } } else if exact() { abx + 1 } else { ab + c.tck as i64 }) as u64;
         let mut t = t0 as i64;
         // keep the array refreshed with per-bank refresh sets so only the all-bank interval is exceeded
         while (t + step) as u64 + 100 * c.tck < target {

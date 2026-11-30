@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/amba", "crates/periph", "crates/usb", "crates/ddr4", "crates/ddr4-dfi", "crates/ddr4-mig", "crates/pcievhost", "crates/pcievhost-cref", "crates/pcievhost-scenarios", "crates/pcie4-axis", "crates/ptile-axis", "crates/rtile-axis", "crates/vfio-user", "crates/pcie-pipe", "crates/usb3", "crates/usb3-pipe", "crates/wishbone", "crates/avalon", "crates/tilelink", "crates/gddr7", "crates/ddr5", "crates/ddr3", "crates/lpddr6"]
+members = ["crates/amba", "crates/periph", "crates/usb", "crates/ddr4", "crates/ddr4-dfi", "crates/ddr4-mig", "crates/pcievhost", "crates/pcievhost-cref", "crates/pcievhost-scenarios", "crates/pcie4-axis", "crates/ptile-axis", "crates/rtile-axis", "crates/vfio-user", "crates/pcie-pipe", "crates/usb3", "crates/usb3-pipe", "crates/wishbone", "crates/avalon", "crates/tilelink", "crates/gddr7", "crates/ddr5", "crates/ddr3", "crates/lpddr6", "crates/pcie-flit", "crates/pcie-flit-phy"]
 
 [workspace.package]
 edition = "2024"

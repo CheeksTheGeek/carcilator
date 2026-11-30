@@ -276,3 +276,107 @@ fn split_completions_dword_count_and_read_completion_boundary() {
     let mut t = CplTracker::new(64, false);
     assert_eq!(c(&mut t, cpl(true, 15, 0, 100, 8, 2, 0)), vec![Split], "ends at offset 0x44");
 }
+
+// ---- the completion tracker's view of requests, and the remaining request edges
+
+#[test]
+fn tracker_ignores_short_headers_and_follows_every_request_format() {
+    use Class::{CplFields, CplVsReq};
+    let cc = |t: &mut CplTracker, h: Vec<u32>| t.on_completion(&h).into_iter().map(|f| f.class).collect::<Vec<_>>();
+    // headers of fewer than three DWORDs are never indexed
+    let mut t = CplTracker::new(64, false);
+    t.on_request(&[dw0(0, 0, 0, 0, false, 1), 0xf]);
+    assert_eq!(t.pending(), 0);
+    assert!(t.on_completion(&[dw0(0, 0b01010, 0, 0, false, 0), 4]).is_empty());
+    // a 64-bit Memory Read is followed: its Lower Address is taken from DW3 (bits 6:2) and the first byte enable
+    let wr = |addr: u64, first: u8, tag: u8| vec![dw0(1, 0, 0, 0, false, 1), u32::from(tag) << 8 | u32::from(first), (addr >> 32) as u32, addr as u32];
+    let mut t = CplTracker::new(64, false);
+    t.on_request(&wr(0x1_0000_007c, 0xf, 1));
+    assert_eq!(t.pending(), 1);
+    assert_eq!(cc(&mut t, cpl(true, 1, 0, 4, 0x7c, 1, 0)), vec![]);
+    t.on_request(&wr(0x1_0000_007c, 0xf, 1));
+    assert_eq!(cc(&mut t, cpl(true, 1, 0, 4, 0x78, 1, 0)), vec![CplVsReq]);
+    t.on_request(&wr(0x1_0000_0044, 0b0100, 2));
+    assert_eq!(cc(&mut t, cpl(true, 1, 0, 1, 0x46, 2, 0)), vec![], "one byte (byte 2 of the DWORD at 0x44): Lower Address 0x46");
+    // formats 4 and above (prefixes) are not requests; 4-DW requests with data (format 3) are
+    let mut t = CplTracker::new(64, false);
+    t.on_request(&[dw0(4, 0, 0, 0, false, 1), 0xf, 0x1000]);
+    assert_eq!(t.pending(), 0);
+    t.on_request(&[dw0(3, 0b01100, 0, 0, false, 1), 0x0f | 3 << 8, 0, 0x1000]);
+    assert_eq!(t.pending(), 1);
+    // AtomicOp totals: FetchAdd / Swap: 4 x Length; CompareSwap: 2 x Length (two operands)
+    let at = |ty: u8, len: u32, tag: u8| vec![dw0(2, ty, 0, 0, false, len), u32::from(tag) << 8 | 0xf, 0x1000];
+    let mut t = CplTracker::new(64, false);
+    t.on_request(&at(0b01100, 2, 4));
+    assert_eq!(cc(&mut t, cpl(true, 2, 0, 8, 0, 4, 0)), vec![]);
+    t.on_request(&at(0b01110, 4, 5));
+    assert_eq!(cc(&mut t, cpl(true, 2, 0, 8, 0, 5, 0)), vec![]);
+    t.on_request(&at(0b01110, 4, 5));
+    assert!(cc(&mut t, cpl(true, 2, 0, 16, 0, 5, 0)).contains(&CplVsReq));
+    // I/O and Configuration: 4 bytes, Lower Address 0
+    for (ty, fmt, dc, data) in [(0b00010u8, 0u8, 1u32, true), (0b00100, 0, 1, true), (0b00101, 0, 1, true), (0b00010, 2, 0, false), (0b00100, 2, 0, false), (0b00101, 2, 0, false)] {
+        let mut t = CplTracker::new(64, false);
+        t.on_request(&[dw0(fmt, ty, 0, 0, false, 1), 6 << 8 | 0xf, 0x40]);
+        assert_eq!(t.pending(), 1, "type {ty:#07b} fmt {fmt}");
+        assert_eq!(cc(&mut t, cpl(data, dc, 0, 4, 0, 6, 0)), vec![], "type {ty:#07b} fmt {fmt}");
+        t.on_request(&[dw0(fmt, ty, 0, 0, false, 1), 6 << 8 | 0xf, 0x40]);
+        assert!(cc(&mut t, cpl(data, dc, 0, 8, 0, 6, 0)).contains(&CplVsReq), "byte count of an I/O / Configuration completion");
+    }
+    // the completion must have the request's Attr[1:0] (the No Snoop and Relaxed Ordering bits) and TC
+    for attr in [1u8, 2] {
+        let mut t = CplTracker::new(64, false);
+        t.on_request(&[dw0(0, 0, 0, attr, false, 1), 8 << 8 | 0xf, 0x2000]);
+        assert_eq!(cc(&mut t, cpl(true, 1, 0, 4, 0, 8, 0)), vec![CplVsReq], "attr {attr}");
+        t.on_request(&[dw0(0, 0, 0, attr, false, 1), 8 << 8 | 0xf, 0x2000]);
+        let mut h = cpl(true, 1, 0, 4, 0, 8, 0);
+        h[0] |= u32::from(attr & 3) << 12;
+        assert_eq!(cc(&mut t, h), vec![], "attr {attr}");
+    }
+    // a Locked completion is judged like a plain one; a write or a 4-DW completion format is not a completion
+    let mut t = CplTracker::new(64, false);
+    let mut h = cpl(false, 0, 3, 4, 0, 1, 0);
+    h[0] = h[0] & !(0x1f << 24) | 0b01011 << 24;
+    assert_eq!(cc(&mut t, h), vec![CplFields]);
+    let mut h = cpl(false, 0, 3, 4, 0, 1, 0);
+    h[0] |= 1 << 29;
+    assert_eq!(cc(&mut t, h), vec![], "format 1 is not a completion");
+    assert_eq!(cc(&mut t, cpl(false, 0, 3, 4, 0, 1, 0)), vec![CplFields]);
+    let mut h = cpl(false, 0, 3, 4, 0, 1, 0);
+    h[0] = h[0] & !(0x1f << 24);
+    assert_eq!(cc(&mut t, h), vec![], "a write is not a completion");
+}
+
+#[test]
+fn error_completions_are_checked_against_reads_and_successful_ones_against_everything() {
+    use Class::CplVsReq;
+    let cc = |t: &mut CplTracker, h: Vec<u32>| t.on_completion(&h).into_iter().map(|f| f.class).collect::<Vec<_>>();
+    // a read answered by Unsupported Request: the completion still carries the bytes the request implies (2.3.1.1)
+    let mut t = CplTracker::new(64, false);
+    t.on_request(&rd(4, 0xf, 0xf, 0x1000, 2));
+    assert_eq!(cc(&mut t, cpl(false, 0, 1, 16, 0, 2, 0)), vec![]);
+    t.on_request(&rd(4, 0xf, 0xf, 0x1000, 2));
+    assert!(cc(&mut t, cpl(false, 0, 1, 12, 0, 2, 0)).contains(&CplVsReq));
+    // a configuration read answered by an error: Table 2-45 values only, no comparison with the request
+    let mut t = CplTracker::new(64, false);
+    t.on_request(&[dw0(0, 0b00100, 0, 0, false, 1), 3 << 8 | 0xf, 0x40]);
+    assert!(!cc(&mut t, cpl(false, 0, 1, 4, 0, 3, 0)).contains(&CplVsReq));
+    t.on_request(&[dw0(0, 0b00100, 0, 0, false, 1), 3 << 8 | 0xf, 0x40]);
+    assert!(cc(&mut t, cpl(true, 1, 0, 8, 0, 3, 0)).contains(&CplVsReq));
+    // the first completion of a split read carrying one DWORD: the chain starts (it does not end on an RCB boundary)
+    let mut t = CplTracker::new(64, false);
+    let got = cc(&mut t, cpl(true, 1, 0, 8, 0, 4, 0));
+    assert_eq!(got, vec![Class::Split], "4 of 8 bytes delivered, the first completion must end at the RCB");
+}
+
+#[test]
+fn byte_enable_rules_at_their_edges() {
+    use Class::Be;
+    // first_be 0001b is not an edge pattern for a request of three DWORDs: only the last DWORD's enables may be sparse at the other end
+    assert_eq!(classes(&mem3(2, 3, 0b0001, 0xf, 0x1000)), vec![Be]);
+    assert_eq!(classes(&mem3(2, 3, 0b0101, 0b0001, 0x1000)), vec![Be]);
+    assert_eq!(classes(&mem3(2, 3, 0b1100, 0b0001, 0x1000)), vec![]);
+    // a 64-bit Memory Read with TH set is a read (format bit 1 clear), like the 32-bit one
+    let mut h = vec![dw0(1, 0, 0, 0, false, 1), 0xff, 1, 0x1000];
+    h[0] |= 1 << 16;
+    assert_eq!(classes(&h), vec![]);
+}

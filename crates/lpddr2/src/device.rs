@@ -1047,7 +1047,6 @@ impl Device {
     }
 
     fn init_gate(&mut self, cmd: Cmd) -> bool {
-        let t = self.t;
         match self.mode {
             Mode::PowerOn => {
                 if let Cmd::Mrw { ma: 63, .. } = cmd {

@@ -26,6 +26,7 @@ pub struct Tb {
     pub alert: BTreeMap<u64, bool>,
     pub band: u8,
     pub cur: u64,
+    pub aon: bool,
 }
 
 impl Tb {
@@ -48,6 +49,7 @@ impl Tb {
             alert: BTreeMap::new(),
             band: 0,
             cur: 0,
+            aon: false,
         }
     }
 
@@ -57,13 +59,25 @@ impl Tb {
 
     /// Boot: reset, first NOP (CK sync), tINIT5 wait, MR1 band write. `cur` is left on the first free even cycle.
     pub fn boot(tck: u32, band: u8, density: u16, opt: Options) -> Tb {
+        Tb::boot_mode(tck, band, density, opt, true)
+    }
+
+    /// Boot with WCK always-on (`aon`: MR22 OP[5] and a CAS WS=1, so data commands carry WS=0) or in auto-sync-off mode.
+    pub fn boot_mode(tck: u32, band: u8, density: u16, opt: Options, aon: bool) -> Tb {
         let mut t = Tb::raw(tck, density, opt);
+        t.aon = aon;
         let c0 = (60_000 / t.tck + 2) & !1;
         t.cmd(c0, Cmd::Nop);
         let c1 = (c0 + 2 + 2_000_000 / t.tck + 4) & !1;
         t.mrw(c1, 1, band);
         t.band = band;
         t.cur = (c1 + 24) & !1;
+        if aon {
+            let m1 = c1 + 28;
+            t.mrw(m1, 22, 0x20);
+            t.cmd(m1 + 28, Cmd::Cas { ws: true, ws_off: false });
+            t.cur = m1 + 36;
+        }
         t.run_to(t.cur);
         let v = t.take();
         assert!(v.is_empty(), "boot violations: {v:?}");
@@ -173,4 +187,63 @@ impl Tb {
 pub fn lo_hi(limit: i64) -> (u64, u64) {
     let hi = ((limit + 1) & !1).max(2);
     (hi as u64 - 2, hi as u64)
+}
+
+impl Tb {
+    fn tm(&mut self) -> lpddr6::exec::Tm {
+        self.dev.tm(0).unwrap()
+    }
+    /// Read command with its WCK window; `c` is the R1 cycle.
+    pub fn rd(&mut self, c: u64, bank: u8, col: u8, ws: bool, ap: bool) {
+        let tm = self.tm();
+        let ws = ws && !self.aon;
+        self.cmd(c, Cmd::Rd { long: false, ws, ap, col, bank, sc: 0 });
+        let d = c + 1 + tm.lat.rl as u64;
+        self.wck_window(d - 2, d + 8);
+    }
+    /// Write command with its WCK window and a fixed payload.
+    pub fn wr(&mut self, c: u64, bank: u8, col: u8, ws: bool, ap: bool) {
+        let tm = self.tm();
+        let ws = ws && !self.aon;
+        self.cmd(c, Cmd::Wr { long: false, ws, ap, col, bank, sc: 0, target: true });
+        let d = c + 1 + tm.lat.wl as u64;
+        self.wck_window(d - 2, d + 8);
+        let mut p = [0u8; 32];
+        for (i, b) in p.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(13).wrapping_add(c as u8);
+        }
+        let beats = lpddr6::packet::pack(&p, lpddr6::packet::Side::default());
+        for (k, b) in beats.iter().enumerate() {
+            self.dq_beat(d * self.tck + k as u64 * self.ui, Bits::known(*b as u32));
+        }
+    }
+    pub fn pre(&mut self, c: u64, bank: u8, ab: bool) {
+        self.cmd(c, Cmd::Pre { ab, bank, sc: 0 });
+    }
+    pub fn refab(&mut self, c: u64) {
+        self.cmd(c, Cmd::Ref { ab: true, rfm: false, bank: 0, other: 0, sc: 0 });
+    }
+    pub fn refdb(&mut self, c: u64, bank: u8, other: u8) {
+        self.cmd(c, Cmd::Ref { ab: false, rfm: false, bank, other, sc: 0 });
+    }
+    /// Open banks (one ACT per `ev(tRRD)` cycles, honouring tFAW) from `b`; returns the first even R1 cycle at which both a read and a write are legal.
+    pub fn open_banks(&mut self, b: u64, banks: &[u8]) -> u64 {
+        let tm = self.tm();
+        let e = ((tm.trrd + 1) & !1) as u64;
+        let f = ((tm.tfaw + 1) & !1) as u64;
+        let mut at = b;
+        let mut hist: Vec<u64> = vec![];
+        for &bk in banks {
+            if hist.len() >= 4 {
+                at = at.max(hist[hist.len() - 4] + f);
+            }
+            self.act(at, bk, 0x10 + bk as u32);
+            hist.push(at);
+            at += e;
+        }
+        let last = hist.last().copied().unwrap_or(b);
+        let first = hist[0];
+        let ready = (last + 3 + tm.trcdr.max(tm.trcdw) as u64 + 2).max(first + 3 + tm.tras as u64 + 2);
+        (ready + 1) & !1
+    }
 }

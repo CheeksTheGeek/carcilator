@@ -15,7 +15,7 @@ fn payload(seed: u8) -> [u8; 32] {
 #[test]
 fn write_then_read_back() {
     for (tck, band) in RATES {
-        let mut t = Tb::boot(tck, band, 16, Tb::opt());
+        let mut t = Tb::boot_mode(tck, band, 16, Tb::opt(), false);
         let tm = t.dev.tm(0).unwrap();
         let a = t.cur;
         t.act(a, 3, 0x123);

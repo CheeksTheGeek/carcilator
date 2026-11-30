@@ -95,6 +95,8 @@ pub struct Lg {
     pub rtrrd_ref: i64,
     pub cas_ws_c: i64,
     pub osc_c: [i64; 2],
+    pub prev_cmd_c: i64,
+    pub cksoff_c: i64,
     pub pdx_checked: bool,
     pub ref_log: Vec<(u64, u32)>,
     pub ref_full_t: u64,
@@ -188,6 +190,8 @@ impl Lg {
             rtrrd_ref: i64::MIN / 2,
             cas_ws_c: i64::MIN / 2,
             osc_c: [0; 2],
+            prev_cmd_c: i64::MIN / 2,
+            cksoff_c: i64::MIN / 2,
             pdx_checked: true,
             ref_log: Vec::new(),
             ref_full_t: 0,
@@ -784,6 +788,12 @@ impl Device {
         if run < pre && self.fe[p].ck_start_t > 0 {
             self.flag(Rule::tCKSNCPRE, format!("CK toggled {run} ps before the sync NOP, need {pre} ps"));
         }
+        if self.lg[p].first_cmd_t.is_none() {
+            self.lg[p].first_cmd_t = Some(r1_t);
+        }
+        let offc = self.lg[p].cksoff_c;
+        let nopc = self.cy(r1_t) + 1;
+        self.need(Rule::tCKSNOFF, offc, 4, nopc, false, "MPC CK sync off to the sync NOP");
         let f = &mut self.fe[p];
         f.synced = true;
         f.even = r1_edge;

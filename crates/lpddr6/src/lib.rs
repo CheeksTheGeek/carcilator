@@ -6,7 +6,7 @@
 pub mod command;
 pub mod config;
 pub mod device;
-mod exec;
+pub mod exec;
 #[rustfmt::skip]
 pub mod generated;
 pub mod link_ecc;

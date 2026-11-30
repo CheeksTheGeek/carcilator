@@ -150,6 +150,7 @@ impl Device {
             Some(t) => t,
             None => return,
         };
+        self.lg[lg].prev_cmd_c = self.lg[lg].last_cmd_c;
         self.lg[lg].last_cmd_c = c2;
         match cmd {
             Cmd::Des | Cmd::Nop => {}
@@ -168,6 +169,7 @@ impl Device {
             Cmd::Mrr { ws, ma, .. } => self.do_mrr(p, lg, &tm, ws, ma, c2, r2_t),
             Cmd::Mpc { op } => self.do_mpc(p, lg, &tm, op, c2, r2_t),
             Cmd::Mrw1 { ma, bc } => {
+                self.init5(lg, r2_t);
                 let g = self.lg[lg].mrw_done_c;
                 let was_mrw = self.lg[lg].mrw_was_mrw;
                 if was_mrw {
@@ -293,7 +295,9 @@ impl Device {
         }
         let _ = bmax;
         let tcmd = self.cfg.max_ns_nck(1.75, 4);
-        self.chk(Rule::tCMDPD, last_pre, tcmd + tm.lat.nacu, c2, "PRE to PDE (nACU + tCMDPD)");
+        self.chk(Rule::PDE_pre, last_pre, tcmd + tm.lat.nacu, c2, "PRE to PDE (nACU + tCMDPD)");
+        let prev_cmd = self.lg[lg].prev_cmd_c;
+        self.chk(Rule::tCMDPD, prev_cmd, tcmd, c2, "valid command to PDE");
         let t = self.cfg.max_ns_nck(14.0, 6);
         self.chk(Rule::tMRWPD, last_mrw, t, c2, "MRW to PDE");
         self.chk(Rule::tZQPD, zq, 4, c2, "ZQ latch to PDE");
@@ -903,13 +907,19 @@ impl Device {
     }
 
     // ---------------------------------------------------------------------------------------------------- mode registers
-    fn do_mrr(&mut self, p: usize, lg: usize, tm: &Tm, ws: bool, ma: u8, c2: i64, r2_t: u64) {
-        self.ws_check(p, lg, ws, c2, "MRR");
+    fn init5(&mut self, lg: usize, r2_t: u64) {
         if !self.lg[lg].first_mr_done {
             if let Some(f) = self.lg[lg].first_cmd_t {
-                let _ = f;
+                let n = self.cfg.ns_to_nck(2000.0);
+                self.chk_t(Rule::tINIT5, f, n, r2_t, "first MRW/MRR after the first command");
             }
+            self.lg[lg].first_mr_done = true;
         }
+    }
+
+    fn do_mrr(&mut self, p: usize, lg: usize, tm: &Tm, ws: bool, ma: u8, c2: i64, r2_t: u64) {
+        self.init5(lg, r2_t);
+        self.ws_check(p, lg, ws, c2, "MRR");
         let val = if mr::readable(ma & 127) && ma < 128 { self.lg[lg].mr.op(ma) } else { 0 };
         if ma >= 128 || !mr::readable(ma) {
             self.flag(Rule::mr_reserved, format!("MRR of MR{ma}: register is write-only or reserved"));
@@ -944,7 +954,6 @@ impl Device {
         for t in targets {
             self.write_mr(t, ma, op, c2);
         }
-        self.lg[lg].first_mr_done = true;
     }
 
     fn write_mr(&mut self, lg: usize, ma: u8, op: u8, c2: i64) {
@@ -1030,6 +1039,7 @@ impl Device {
                 }
                 self.fe[p].synced = false;
                 self.lg[lg].wck_sync = false;
+                self.lg[lg].cksoff_c = c2;
             }
             0x86 => {
                 self.lg[lg].zq_latch_c = c2;

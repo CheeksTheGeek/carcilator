@@ -1121,6 +1121,11 @@ impl Mac {
                 self.lfps_rx_note(false);
                 self.rx.push2(a, b, self.now);
             }
+            Item::Sym2One(0, s) if !self.rx.x2 => {
+                // a single-lane port: lane 1 of the PHY pair is idle, lane 0 carries the stream
+                self.lfps_rx_note(false);
+                self.rx.push(s, self.now);
+            }
             Item::Sym2One(l, s) => {
                 self.lfps_rx_note(false);
                 self.rx.push_lane(l as usize, s, self.now);

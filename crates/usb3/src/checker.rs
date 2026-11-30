@@ -527,6 +527,11 @@ impl Checker {
     }
 
     fn feed_inner(&mut self, dir: usize, t: u64, it: LineItem) {
+        // a one-lane stream seen through a two-lane PHY pair (lane 1 idle) is a plain Gen 2 stream
+        let it = match it {
+            LineItem::Sym22One(0, s) if !self.cfg.x2 => LineItem::Sym2(s),
+            other => other,
+        };
         let it = if it == LineItem::LfpsBoth {
             self.flag(Rule::ConfigLane, t, format!("LFPS on lane 1 of the {} port: the Configuration Lane is lane 0", ["downstream", "upstream"][dir]));
             LineItem::Lfps

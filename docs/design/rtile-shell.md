@@ -118,6 +118,7 @@ the interface's (`+RTILE_FAULT`, `+RTILE_FAULT_PORT`): `tools/rtile/faults.py`.
 
 ## Status and gaps (2026-11-30)
 
+* Results of 2026-11-30 (second pass, `tools/rtile/run_all.sh`, one tree, exit 0): 188 runs, 56 of them fault / guard runs each ending in its own rule (new: RT-IN-01 on PF 1, RT-FR-11 on ports 1 / 2 of 2x8w / 4x4w, RT-FL-07 at 240 VFs, RT-HP-01, RT-AE-01, RT-CR-10 on the Root Port, RT-PT-01, RT-PA-01), 70 rules, `RTILE-CHK: PASS` on every positive run; the earlier pass:
 * Results (`tools/rtile/run_all.sh`, composed and fast path, `+RTILE_CHECK`, 2026-11-30, one tree): 152 runs, 106 passing runs (`PCIE4: PASS` and `RTILE-CHK: PASS (61 rules, 0 violation(s))`) and 46 fault / guard runs each ending in its own rule. The single-port programs (x8 / x16 / x16w: `pio_smoke`, `dma_e2e`, `msix_pba`,
   `ptile_intx`, `ptile_flr`, `ptile_msix_vec`, `ptile_msi_off`, `ptile_tag10` T8 and T9 + prefix, TX stall, multi-vector MSI on x16); SR-IOV on x8 and x16 (`ptile_sriov` 44 checks, `ptile_vf_flr` 5 checks, also with TX stall) and, on the x8 run, VF configuration read through `hip_reconfig` (VF 0 and VF 1, which the program enabled, read
   `ffffffff` (both IDs read FFFFh, 7.5.1.1.2); VF 3, not enabled, and VF 4, beyond TotalVFs, read 0: `expect_vf_probe`); CII (`ptile_cii` 25 checks); 2x8 and 4x4 endpoints with a program per port; **Root Port mode** (RS11): x8 and x16w (one and four segments) and four Root Ports (4x4), each composed and fast, plain and with TX stall: `rp_ref: 77 checks, 0 error(s)` per port

@@ -135,6 +135,9 @@ def main():
                 app_conn.append(f"    .{k}({APP_SR_IN[k]}'d0)")
             else:
                 app_conn.append(f'    .{k}()')
+        if app == 'rp':
+            # the R-tile steps of the Root Port application (irq_status, the hot plug inputs) are not used by the P-tile shell
+            app_conn += ["    .irq_status(1'b0)"] + [f'    .{x}()' for x in ('sys_atten', 'sys_pwrfault', 'sys_cmdcpl', 'sys_predet', 'sys_mrl', 'sys_emi')]
         L.append(',\n'.join(app_conn))
         L.append('  );')
     if no_flr:

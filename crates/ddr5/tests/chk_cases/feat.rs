@@ -119,7 +119,8 @@ pub fn cases() -> Cases {
         let c0 = b.cyc;
         b.mpc(mpc::ENTER_CATM);
         let lim = (20_000_i64).max(n(&b, "tCATM_Entry") * b.tck);
-        gap(&mut b, c0, ceil_div(lim, b.tck) + 1);
+        let k = ceil_div(lim, b.tck) + 1;
+        gap(&mut b, c0, k);
         b.cycle(true, Some(0x155));
         b.idle(4);
         for _ in 0..8 + bad {
@@ -133,7 +134,8 @@ pub fn cases() -> Cases {
         let c0 = b.cyc;
         b.mpc(mpc::ENTER_CATM);
         let lim = (20_000_i64).max(n(&b, "tCATM_Entry") * b.tck);
-        gap(&mut b, c0, ceil_div(lim, b.tck) + 1);
+        let k = ceil_div(lim, b.tck) + 1;
+        gap(&mut b, c0, k);
         b.cycle(true, Some(0x155));
         b.idle(4);
         b.cycle(true, Some(c::enc_nop()));

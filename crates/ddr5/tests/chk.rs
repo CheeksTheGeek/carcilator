@@ -75,3 +75,29 @@ fn protocol() {
 fn feat() {
     run_cases(chk_cases::feat::cases());
 }
+
+fn all_cases() -> Vec<Case> {
+    let mut v = vec![];
+    v.extend(chk_cases::core::cases());
+    v.extend(chk_cases::data::cases());
+    v.extend(chk_cases::mode::cases());
+    v.extend(chk_cases::refresh::cases());
+    v.extend(chk_cases::power::cases());
+    v.extend(chk_cases::init::cases());
+    v.extend(chk_cases::protocol::cases());
+    v.extend(chk_cases::feat::cases());
+    v
+}
+
+#[test]
+fn rule_set_is_complete() {
+    let cases = all_cases();
+    let covered: BTreeSet<_> = cases.iter().flat_map(|c| c.rules.iter().copied()).collect();
+    let missing: Vec<_> = ddr5::Rule::ALL.iter().filter(|r| !covered.contains(r)).map(|r| r.name()).collect();
+    let pos_only: Vec<_> = cases.iter().filter(|c| c.pos_only).map(|c| c.label).collect();
+    println!("CHK-DDR5: {} cases, {} of {} rules covered, {} positive-only ({:?})", cases.len(), covered.len(), ddr5::Rule::ALL.len(), pos_only.len(), pos_only);
+    assert!(missing.is_empty(), "rules without a case: {missing:?}");
+    let neg: BTreeSet<_> = cases.iter().filter(|c| !c.pos_only).flat_map(|c| c.rules.iter().copied()).collect();
+    let no_neg: Vec<_> = covered.iter().filter(|r| !neg.contains(r)).map(|r| r.name()).collect();
+    println!("rules with no negative case: {no_neg:?}");
+}

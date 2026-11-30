@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! KAT-HBM3: the tables in docs/ref/hbm3 against the model: timing.toml classification and generated rate rows, command truth tables
 //! against the decoder, rounding rules, ECC severity, DBI, parity and the mode register accessors.
-#![allow(clippy::field_reassign_with_default)]
 use hbm3::command::*;
 use hbm3::config::RfmLevel;
 use hbm3::datapath::DataPath;

@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! CHK-HBM3 (c): the rules whose half-cycle limit is ODD at some data rates, at 7.6 Gb/s (tCK 528 ps): there a one-half-cycle error of the
 //! limit is observable by rising-edge commands. (At 6.4 Gb/s those limits are even and a -1 mutant is equivalent, see mutation-report.md.)
-#![allow(clippy::field_reassign_with_default)]
 #[macro_use]
 mod common;
 use common::*;

@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Feature scenarios of the HBM3 channel model: data rates, DBI, ECC and severity reporting, ECS, read data parity, WDQS-to-CK
 //! training, temperature reporting, refresh streams, pseudo-channel independence.
-#![allow(clippy::field_reassign_with_default)]
 #[macro_use]
 mod common;
 use common::*;
@@ -136,8 +135,7 @@ fn read_dbi_follows_table29() {
 }
 
 fn ecc_bench(th: u32) -> Bench {
-    let mut o = hbm3::Options::default();
-    o.err_th = th;
+    let o = hbm3::Options { err_th: th, ..hbm3::Options::default() };
     let mut b = Bench::new(Config::with_options(64, 628, 16, 8, o).unwrap());
     b.mr.mr9 = 0b011; // MD and SEVR
     b.init();
@@ -351,10 +349,7 @@ fn reset_clears_state_but_keeps_array() {
     b.assert_clean();
     assert_eq!(b.ch.bank(bk).state, hbm3::BankState::Active);
     let n = b.ch.memory().len();
-    let mut kn = InitKnobs::default();
-    kn.again = true;
-    kn.reset_low_ps = 2_000_000;
-    kn.ck_static_ps = 2_000_000;
+    let kn = InitKnobs { again: true, reset_low_ps: 2_000_000, ck_static_ps: 2_000_000, ..InitKnobs::default() };
     b.init_with(&kn);
     assert_eq!(b.ch.bank(bk).state, hbm3::BankState::Idle);
     assert_eq!(b.ch.memory().len(), n);

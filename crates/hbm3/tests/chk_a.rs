@@ -2,7 +2,6 @@
 //! CHK-HBM3 (a): row, column, refresh, RFM and mode-register rules. Each rule has a negative run one lattice step inside its limit
 //! (the limit comes from `Channel::limit_hc`) and a positive run at the limit; `[..]` lists rules that necessarily fire with the
 //! positive run (documented shadowing).
-#![allow(clippy::field_reassign_with_default)]
 #[macro_use]
 mod common;
 use common::*;
@@ -345,9 +344,7 @@ chk!(t_refipb_max, Rule::tREFIpb_max, [Rule::tREFI_postpone], |bad| {
 
 // ---------------------------------------------------------------------------------------------------- RFM
 fn rfm_cfg(arfm: bool, required: bool) -> Bench {
-    let mut o = Options::default();
-    o.rfm_required = required;
-    o.arfm = arfm;
+    let o = Options { rfm_required: required, arfm, ..Options::default() };
     let c = Config::with_options(64, 628, 16, 8, o).unwrap();
     Bench::new(c).ready()
 }

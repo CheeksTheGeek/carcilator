@@ -279,5 +279,4 @@ impl fmt::Display for Violation {
     }
 }
 
-#[allow(dead_code)]
 const _: (&str, &str, &str) = (T93, T33, T35);

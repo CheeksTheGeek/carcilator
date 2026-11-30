@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Pin-level test bench for the HBM3 channel: schedules R/C beats by half-cycle index, CK, WDQS and DQ events at absolute times and
 //! feeds every distinct event time to `Channel::eval`.
-#![allow(dead_code, clippy::field_reassign_with_default)]
+// Shared by several test crates: each uses a different subset of the helpers.
+#![allow(dead_code)]
 
 use hbm3::command::{BankAddr, ColCmd, RowCmd, act_beat2, act_beat3, apar_for, encode_col, encode_row};
 use hbm3::{Bits, Channel, Config, PinsIn, PinsOut, Rule, Violation};
@@ -267,8 +268,7 @@ impl Bench {
     // ----------------------------------------------------------------------------------------------- init
     /// RESET_n / CK sequence of §4.1 followed by MR1-MR5, MR0, MR8, MR9 and the wait for tMOD; leaves `cur` at the first free rising edge.
     pub fn init(&mut self) {
-        let mut k = InitKnobs::default();
-        k.pattern_ps = 2 * self.tck;
+        let k = InitKnobs { pattern_ps: 2 * self.tck, ..InitKnobs::default() };
         self.init_with(&k);
     }
 

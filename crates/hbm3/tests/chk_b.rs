@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! CHK-HBM3 (b): power modes, clock and command/address pin timing, strobes and data, parity, initialization.
-#![allow(clippy::field_reassign_with_default)]
 #[macro_use]
 mod common;
 use common::*;
@@ -528,9 +527,7 @@ chk!(tpd_max_to_the_ps, Rule::tPD_max, [Rule::tREFI_postpone], |bad| pd_max_exac
 
 chk!(t_init5_to_the_ps, Rule::tINIT5, [Rule::tCL_abs], |bad| {
     let mut b = Bench::new(cfg_default());
-    let mut kn = InitKnobs::default();
-    kn.mrs_delay_ps = 200_000;
-    kn.mrs_align = Some(-(bad as i64));
+    let kn = InitKnobs { mrs_delay_ps: 200_000, mrs_align: Some(-(bad as i64)), ..InitKnobs::default() };
     b.init_with(&kn);
     let a = b.cur;
     fin(&mut b, a + 20);

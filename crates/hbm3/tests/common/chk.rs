@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Helpers of the CHK-HBM3 tests (negative one lattice step inside the limit, positive at the limit).
+// Shared by several test crates: each uses a different subset of the helpers.
 #![allow(dead_code)]
 
 use super::*;

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Command beats: parity, row and column decode, the bank state machines and every sequencing rule (JESD238B.01 §6.3).
 
-use crate::command::{BankAddr, ColCmd, RowCmd, decode_col, decode_col_first, decode_row, ColKind};
+use crate::command::{Reserved, BankAddr, ColCmd, RowCmd, decode_col, decode_col_first, decode_row, ColKind};
 use crate::config::RfmLevel;
 use crate::device::{ActSeq, BankState, Channel, Ctx};
 use crate::mr;
@@ -170,7 +170,7 @@ impl Channel {
         }
         let cmd = match decode_row(r, rising) {
             Ok(c) => c,
-            Err(()) => {
+            Err(Reserved) => {
                 self.report(Rule::cmd_illegal, None, None, format!("row encoding R[9:0] = {:#05x} on a {} edge is reserved (Table 30 note 4)", r, if rising { "rising" } else { "falling" }));
                 self.rctx = Ctx::Rnop;
                 return;
@@ -342,7 +342,7 @@ impl Channel {
                 self.report(Rule::cmd_illegal, None, None, "column command not completed on the falling beat".into());
             }
             match decode_col_first(c) {
-                Err(()) => {
+                Err(Reserved) => {
                     self.report(Rule::cmd_illegal, None, None, format!("column encoding C[7:0] = {c:#04x} is reserved (Table 31 note 4)"));
                 }
                 Ok(ColKind::Cnop) => {}

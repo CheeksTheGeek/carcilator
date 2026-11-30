@@ -74,16 +74,20 @@ fn bank_from(r: u16) -> BankAddr {
     }
 }
 
-/// Decode a first-beat row command (`rising` = the beat is on a rising CK edge). `Err(())` = a reserved encoding, or a command that
+/// A reserved or edge-illegal command encoding (the decoders carry no further detail: the device reports it as `cmd_illegal`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reserved;
+
+/// Decode a first-beat row command (`rising` = the beat is on a rising CK edge). `Err(Reserved)` = a reserved encoding, or a command that
 /// is only defined on the rising edge presented on the falling edge (ACT, REFpb, REFab, RFMpb, RFMab).
-pub fn decode_row(r: u16, rising: bool) -> Result<RowCmd, ()> {
+pub fn decode_row(r: u16, rising: bool) -> Result<RowCmd, Reserved> {
     let (r0, r1, r2, r3) = (rb(r, 0), rb(r, 1), rb(r, 2), rb(r, 3));
     let cmd = match (r0, r1, r2) {
         (true, true, true) => {
             if r3 {
                 RowCmd::Rnop
             } else {
-                return Err(());
+                return Err(Reserved);
             }
         }
         (false, true, true) => RowCmd::Act(bank_from(r)),
@@ -104,7 +108,7 @@ pub fn decode_row(r: u16, rising: bool) -> Result<RowCmd, ()> {
         },
     };
     if !rising && matches!(cmd, RowCmd::Act(_) | RowCmd::RefPb(_) | RowCmd::RefAb { .. } | RowCmd::RfmPb(_) | RowCmd::RfmAb { .. }) {
-        return Err(());
+        return Err(Reserved);
     }
     // PDE is R[3:0] = H L H L? Table 30: PDE = L H L H, SRE = L H L L (R0..R3 = L,H,L,H and L,H,L,L)
     Ok(cmd)
@@ -157,14 +161,14 @@ pub enum ColKind {
 }
 
 /// Decode the first beat C[7:0]: returns the kind and, for RD/WR, (pc, sid, BA0); for MRS (MA4, OP5, OP6, OP7, MA0 packed LSB first).
-pub fn decode_col_first(c: u16) -> Result<ColKind, ()> {
+pub fn decode_col_first(c: u16) -> Result<ColKind, Reserved> {
     let (c0, c1, c2, c3) = (rb(c, 0), rb(c, 1), rb(c, 2), rb(c, 3));
     match (c0, c1, c2) {
         (true, true, true) => Ok(ColKind::Cnop),
         (true, false, true) => Ok(ColKind::Rd { ap: c3 }),
         (true, false, false) => Ok(ColKind::Wr { ap: c3 }),
         (false, false, false) => Ok(ColKind::Mrs),
-        _ => Err(()),
+        _ => Err(Reserved),
     }
 }
 
@@ -191,7 +195,7 @@ impl ColCmd {
 }
 
 /// Combine the two beats of a column command.
-pub fn decode_col(first: u16, second: u16) -> Result<ColCmd, ()> {
+pub fn decode_col(first: u16, second: u16) -> Result<ColCmd, Reserved> {
     Ok(match decode_col_first(first)? {
         ColKind::Cnop => ColCmd::Cnop,
         k @ (ColKind::Rd { .. } | ColKind::Wr { .. }) => {

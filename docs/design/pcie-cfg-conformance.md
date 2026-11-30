@@ -7,7 +7,7 @@ reproduced: rules are cited by clause with at most a few quoted words. Verdicts:
 **model definition** (deliberate, outside the Base Specification's rules for an Endpoint), **not modelled**.
 
 The checker `crates/pcie4-carc/src/cfgrules.rs` is a pure function over an image (`(offset, reset value, read-only mask)`, the form
-`image_pf` / `image_vf` produce) plus `check_flr` over the registers before / after an FLR. Its catalogue `RULES` has 24 rules; the unit
+`image_pf` / `image_vf` produce) plus `check_flr` over the registers before / after an FLR. Its catalogue `RULES` has 25 rules; the unit
 test `every_rule_has_a_negative` mutates a clean image per rule and requires exactly that rule to fire, and `the_seeded_images_conform`
 requires no violation on single-function, multi-function (PF0, PF1, a VF) and minimal configurations.
 

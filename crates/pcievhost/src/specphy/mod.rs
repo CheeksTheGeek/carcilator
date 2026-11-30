@@ -13,6 +13,7 @@ pub mod flitio;
 pub mod link;
 pub mod link6;
 pub mod os;
+pub mod pipeblk;
 pub mod pam4;
 pub mod scrambler;
 pub mod stream;

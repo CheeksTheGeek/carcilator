@@ -8,7 +8,37 @@
 
 use pcievhost::bus::{Control, Params, PinsIn, PinsOut};
 use pcievhost::exec::Runner;
+use pcievhost::specphy::pipeblk::{PipeToWire, WireToPipe, WordChecker};
 use pcievhost::specphy::shell::SpecNode;
+
+/// `--pipe`: the lanes of one direction go through PIPE words (32-bit data path, StartBlock / SyncHeader) in block mode.
+struct PipeDir {
+    tx: Vec<WireToPipe>,
+    rx: Vec<PipeToWire>,
+    chk: Vec<WordChecker>,
+    skp: u8,
+}
+
+impl PipeDir {
+    fn new(skp: u8) -> Self {
+        PipeDir { tx: (0..16).map(|_| WireToPipe::new(skp)).collect(), rx: (0..16).map(|_| PipeToWire::new()).collect(), chk: (0..16).map(|_| WordChecker::new(skp)).collect(), skp }
+    }
+
+    fn pass(&mut self, row: [u16; 16], skp: u8) -> [u16; 16] {
+        if skp != self.skp {
+            *self = PipeDir::new(skp);
+        }
+        let mut o = [0u16; 16];
+        for l in 0..16 {
+            if let Some(w) = self.tx[l].push(row[l]) {
+                self.chk[l].word(&w);
+                self.rx[l].push_word(&w);
+            }
+            o[l] = self.rx[l].pop();
+        }
+        o
+    }
+}
 
 enum N {
     R(Runner),
@@ -33,6 +63,7 @@ fn main() {
     let mut spec = false;
     let mut check = false;
     let mut tap = false;
+    let mut pipe = false;
     let mut skp: Option<u32> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -42,6 +73,7 @@ fn main() {
             "--spec" => spec = true,
             "--check" => check = true,
             "--tap" => tap = true,
+            "--pipe" => pipe = true,
             "--skp" => skp = args.next().and_then(|v| v.parse().ok()),
             _ => panic!("unknown argument {a}"),
         }
@@ -70,6 +102,7 @@ fn main() {
         .map(|k| trace.as_ref().map(|d| std::io::LineWriter::new(std::fs::File::create(format!("{d}/pvh_trace_{k}.txt")).unwrap())))
         .collect();
     let mut last = [PinsOut::default(), PinsOut::default()];
+    let mut pd = [PipeDir::new(0xAA), PipeDir::new(0xAA)];
     // (before the first edge the wrappers drive idle: ElecIdleOut = ffff)
     last[0].elec_idle_out = 0xffff;
     last[1].elec_idle_out = 0xffff;
@@ -92,6 +125,16 @@ fn main() {
             }
         }
         last = [out0, out1];
+        if pipe {
+            for k in 0..2 {
+                if let N::S(sn) = &n[k] {
+                    let m = sn.link.mode();
+                    if m.block && m.rate_gen >= 3 && m.rate_gen <= 5 {
+                        last[k].link_out = pd[k].pass(last[k].link_out, if m.rate_gen == 5 { 0x99 } else { 0xAA });
+                    }
+                }
+            }
+        }
         for o in &last {
             if o.control != Control::Run {
                 println!("b2b: {:?} at edge {e}", o.control);
@@ -105,6 +148,14 @@ fn main() {
                             let bad = (0..n).find(|&i| tx[i] != rx[i]);
                             println!("tap {name}: tx {} rx {} first mismatch {:?}", tx.len(), rx.len(), bad.map(|i| (i, tx[i.saturating_sub(4)..(i + 8).min(n)].to_vec(), rx[i.saturating_sub(4)..(i + 8).min(n)].to_vec())));
                         }
+                    }
+                }
+                if pipe {
+                    for (k, d) in pd.iter().enumerate() {
+                        let words: u64 = d.tx.iter().map(|t| t.words).sum();
+                        let blocks: u64 = d.tx.iter().map(|t| t.blocks).sum();
+                        let ids: Vec<&str> = d.chk.iter().flat_map(|c| c.ids()).collect();
+                        println!("pipe dir {k}: {words} words, {blocks} blocks (all lanes), block-rule violations {ids:?}");
                     }
                 }
                 for (k, nn) in n.iter().enumerate() {

@@ -4,7 +4,7 @@ Source: PCI Express Base Specification Revision 6.0 (6.0-1.0-PUB), chapter 4.2 a
 Revisions 3.0, 4.0 and 5.0 where the text was unchanged. Page numbers are the 6.0 page footers. Extracted text lives outside git
 (`/mnt/ssd/carc-models-specs/pcie-base/phy/pcie{3,4,5,6}.txt`, `pdftotext -layout`). This file holds constants, field layouts and
 short cited facts, never spec prose beyond a few words. The implementation is `crates/pcievhost/src/specphy/`; the lane checker
-rules are in `rules.md` next to this file.
+rules are in `rules.md` next to this file; section 6 says how it is wired.
 
 Why this exists: the C-exact pcieVhost port (`codec_gen3.rs`, `framing_gen3.rs`) is self-consistent but not the specification at
 8 GT/s and above (arbitrary scrambler seed scheme, MSB-first keystream packing, no sync-header / block structure on the wire, no
@@ -154,9 +154,68 @@ Rate map used by the model: Gen3 = 8.0 GT/s, Gen4 = 16.0, Gen5 = 32.0 (all 128b/
 | GF(2^8) 0x11D power table (alpha^8 = 1D, alpha^0x32 = 05, alpha^0xff = 01 ...) | Fig 4-35 p.386 | `specphy::flit` tests |
 | flit 8-byte CRC against the Appendix K reference module | App K.2 `pci_sig_8B_crc.sv` | `specphy::flit` tests (one vector computed from the appendix mask list, outside git) |
 
-## 6. Not extracted / gaps
+## 6. The opt-in spec mode (what is wired where)
 
-* Recovery.Equalization phases and the TS EQ coefficient fields beyond the field layout (4.2.4, 4.2.7.4).
-* 1b/1b Control SKP PHY payload bit layout (Fig 4-57..4-59 only render as images), TS0 NRZ scrambling, Flit Mode at 8/16/32 GT/s (flits inside
-  128b/130b data blocks with Control SKP after SDS).
-* Retimer rules (4.3.6), L0p lane up/down-size, Loopback, compliance patterns, Modified TS1/TS2.
+The default engine path (C-exact, `oracle/g3.sh`) is untouched. Spec mode is selected by the shell, not by the scenario program:
+`specphy::shell::SpecNode::new(runner, width)` (`b2b --spec`) sets the wrapper register `specphy::REG_EN` (240). With it set, after every
+`configure_pcie` the engine (a) hands raw symbols to the shim in 128b/130b (`CodecState::spec_raw`: no engine scrambler / precoder) and
+(b) publishes its coding (`PhyMode`: 128b/130b on, rate generation, flit mode, TX precoding, RX de-precoding) in `REG_MODE` (241). The
+shim `specphy::link::SpecLink` sits on the lane pins of the Bus (`rx_clock` before the engine's clock, `tx_clock` after it):
+
+* until the engine publishes 128b/130b both directions pass through (the engine runs 8b/10b itself, Polling / Configuration / the
+  Recovery.Equalization TS exchange of the behavioural engine);
+* TX: the engine's packet rows become the spec Data Stream (STP / SDP / EDB / EDS tokens, `stream.rs`), blocks per lane with the
+  Appendix C.2 scrambler, Data Parity, 32 GT/s precoding; the stream opens with EIEOS, SDS and (16 / 32 GT/s) a Control SKP; the shim
+  schedules its own SKP OS (every 372 blocks, Standard SKP, Control SKP every other one at 16 / 32 GT/s, after an EDS, never inside a
+  packet) and drops the engine's legacy SKP rows; engine EIE / EIOS / TS rows become EIEOS / EIOS / TS blocks (TS fields mapped to
+  Table 4-25: link / lane / N_FTS / rate / control, EQ phase + preset + FS-LF-coefficients + precode into symbols 6..9, PAD = F7h);
+* RX: the receiver hunts for the EIEOS pattern (so the two ends need not switch on the same clock), descrambles per lane, parses tokens,
+  and hands the engine rows in its own framing back; framing errors are recorded (`SpecLink::errors`);
+* the pipeline is elastic: idle rows are dropped on transmit when the queue holds more than two blocks.
+
+64.0 GT/s (`link6.rs`): when the engine publishes rate 6 with Flit Mode the shim carries the engine's packets as a tunnel byte
+stream (`kind(1) len(2) data`, 2-byte count first) in the 236 TL bytes of 256-byte flits (the legacy engine keeps its own LCRC / sequence
+numbers, so its TLPs cannot be re-laid in the spec TLP formats). Everything below is the specification: DLP bytes (IDLE flit all
+zero, NOP flit with Flit Sequence Number = NEXT_TX - 1, Payload flit), 8-byte CRC, 3-way FEC, byte striping, per-lane scrambler, Gray
+coding, optional precoding, PAM4 level bytes on the pins (bits `2k+1:2k` = level of the k-th 2-bit unit), 1b/1b EIEOS / SDS (twice) /
+Control SKP / EIOS (receivers look at the first 8 bytes at every flit boundary, 5 of 8 matching, 4.2.3.2 p.349, instead of counting flits).
+
+### Public flit API (`specphy::flitio`, bytes in, bytes out)
+
+```
+Dlp { usage, prior_payload, optimized, replay, seq, payload:[u8;4] }  to_bytes() -> [u8;6]   Dlp::from_bytes(&[u8;6])
+build_flit(tl: &[u8] (<= 236, zero padded), &Dlp) -> [u8; 256]                  // CRC over 0..241, FEC over 0..249
+parse_flit(&[u8;256]) -> Result<Parsed{tl:[u8;236], dlp:Dlp, corrected:i32}, FlitError::{Ecc|Crc}>   // FEC first, then CRC (p.352)
+LaneEncoder::new(width, precode).flit(&[u8;256]) -> Vec<Vec<u8>>  // per lane wire bytes (PAM4 level bytes), width in 1,2,4,8,16
+LaneDecoder::new(width, precode).flit(&[Vec<u8>]) -> [u8;256]
+os_symbol(lane, byte, advance_lfsr)  reset_lfsr()  pack_levels / unpack_levels
+```
+
+Zero TL bytes are NOP TLPs. A DLP-layer / TL consumer (`crates/pcie-flit`) calls `build_flit` / `parse_flit` with its own TL bytes and
+DLP fields and lets `LaneEncoder` / `LaneDecoder` (or the stripe / scrambler of its own PHY) do the wire side; `flit::stripe` /
+`unstripe` are the byte striping of Tables 4-10..4-14.
+
+### Lane checker and PIPE
+
+`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 34 rules in [`rules.md`](rules.md), each with a citation and
+a negative test that must raise exactly its own id; `SpecNode::enable_check()` runs them on a node's transmit pins (`b2b --spec --check`).
+`pipeblk.rs`: PIPE Rev 7.1 block mode on the 32-bit original-PIPE data path (`StartBlock`, `SyncHeader`, words of four symbols, idle words as
+`ElecIdle`), `WordChecker` with `PIPE-BLK-01..04`; `crates/pcie-pipe/tests/block.rs` runs Gen3 / Gen4 / Gen5 links over PIPE words
+(`b2b --spec --pipe`).
+
+## 7. Not extracted / gaps
+
+* Recovery.Equalization content, the 8b/10b -> 128b/130b change: the behavioural engine runs the whole equalization TS exchange in 8b/10b
+  and commits 128b/130b afterwards, so spec mode starts at that commit (EIEOS, SDS); a real Recovery.Speed / EQ / RcvrLock / RcvrCfg in
+  blocks is not produced. The engine's single precode flag does not distinguish the TS2 request from the TS1 "Transmitter Precoding On" bit.
+* 1b/1b Control SKP PHY payload bit layout (Fig 4-57..4-59 only render as images; the payload is zero), TS0 NRZ scrambling, Flit Mode
+  at 8/16/32 GT/s (flits inside 128b/130b data blocks): `usercodeFlit` (flit mode at Gen3, engine FEC bytes appended to the TLP, not a DW
+  multiple) fails under `--spec`.
+* Flit mode TLP / DLLP formats of the spec (the tunnel carries the engine's legacy packets), flit replay / Ack / Nak in DLP bytes, TS at
+  64 GT/s from the engine (dropped and counted), SKP interval counted instead of derived from 1b/1b clocking modes.
+* A SKP OS is scheduled every 372 blocks but waits for the packet in flight (no spec "delay by at most one max TLP" bound); extreme SKP
+  rates (`--skp 4`) add enough latency to time the scenarios out (data is identical, `--tap`).
+* PIPE: the reference MAC of `crates/pcie-pipe` still has no Gen3 LTSSM (Recovery.Speed to 8 GT/s with 128b/130b TS blocks, equalization
+  phases) and the PHY model is 8b/10b only; block mode is covered by `pipeblk.rs` and the live-link test, with the engine as the MAC. The
+  SV MAC (`rtl/pipe_ref`) is Gen1/Gen2 only, so no Carcilator Gen3 run.
+* Retimer rules (4.3.6), L0p lane up/down-size, Loopback, compliance patterns, Modified TS1/TS2, x12 links (a flit does not stripe over 12).

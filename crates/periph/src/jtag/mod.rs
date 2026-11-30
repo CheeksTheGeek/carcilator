@@ -20,7 +20,7 @@ pub mod tap;
 pub use bench::Rig;
 pub use checker::{Checker, CheckerCfg, Rule};
 pub use driver::{Driver, DriverCfg, Scan};
-pub use tap::{Tap, TapCfg};
+pub use tap::{Tap, TapCfg, TapExt};
 
 /// The 16 TAP controller states (TI primer Figure 3-3, p. 3-5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

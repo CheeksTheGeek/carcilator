@@ -78,3 +78,6 @@ crates/hbm4-carc/Cargo.lock
 tools/hbm4/__pycache__/
 crates/hbm2-carc/Cargo.toml
 crates/hbm2-carc/Cargo.lock
+crates/riscv-debug-carc/Cargo.toml
+crates/riscv-debug-carc/Cargo.lock
+tools/riscv-debug/__pycache__/

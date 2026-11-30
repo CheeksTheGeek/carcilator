@@ -59,6 +59,18 @@ Quick Access removal, `progbuf` / `nextdm` clarifications) are **not** modelled;
   reference DMs export; only the `RVD-D` rules and the register-value rules work from the pins alone.
 * **S9 / C-rules** compare against the model's own events (`pc` at entry, `instret`), which the SV reference exports as probe pins.
 
+## Carcilator end-to-end (`tools/riscv-debug/run_all.sh`)
+
+The host debugger (`crates/riscv-debug-carc::RvDbgHost`, the Rust debugger in lockstep with the simulation over the periph JTAG driver) drives the SV reference
+DTM + DM + two-hart stub (`rtl/riscv_dbg_ref`, testbench `tb_rvdbg.sv`), and `RvDbgMonitor` runs the same `riscv_debug::checker::Checker` on the JTAG pins, the DMI
+port, the probe pins and the hart events. `run_all.sh` builds two configurations (`full`, and `slow`: `CMD_LAT = SB_LAT = 3000` so that "busy" is observable) and runs
+46 plusarg runs: 9 clean scripts (full, basic, errors, run, harts, registers, dtm, bypass, busy) that must end `RVDBG E2E PASS` with no violation, and 37 defect runs
+(34 RTL faults `+FAULT=n` / `+DTM_FAULT=n` of `rv_dm.sv`, `rv_hart_stub.sv`, `rv_dtm.sv`, plus the debugger-obligation scripts h1-h4 on a correct DM) that must end
+`RVDBG E2E FAIL` with a violation of **exactly** the expected rule and of no other (a timeout or an unrelated failure never counts). One-step scripts `a1`, `a7`, `r6`,
+`r3` mirror the Rust negatives where the long scripts stop at the first scoreboard check. Rules with an end-to-end negative: D1 D2 D3 D4 D13 D14, M1 M4 M8 M10 M11 M13,
+A1 A4 A7 A10, S3 S5 S6 S7 S8 S9, R1 R2 R3 R4 R5 R6, C1 C2 C3 C4 C5, H1 H2 H3 H4 (37 of the 61); the other 24 have their negative in the Rust bench only because the SV
+reference DM has no program buffer, no authentication, no hart array and no abstractauto.
+
 ## What it deliberately does not cover (gaps)
 
 * Triggers (spec chapter 5: `tselect`, `tdata*`, `mcontrol`, `icount`, ...), `dscratch` use by a debugger, virtual `priv`, `dret` handling in the Program

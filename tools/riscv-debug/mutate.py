@@ -98,15 +98,17 @@ def mutants():
 def setup(w):
     d = f'{WORK}/w{w}'
     os.makedirs(d, exist_ok=True)
-    for sub in ('riscv-debug',):
-        if os.path.exists(f'{d}/{sub}'):
-            shutil.rmtree(f'{d}/{sub}')
-        shutil.copytree(SRC, f'{d}/{sub}', ignore=shutil.ignore_patterns('target'))
-    if not os.path.exists(f'{d}/periph'):
-        os.symlink(HERE + '/crates/periph', f'{d}/periph')
+    # the same layout as the repository: the catalogue test reads ../../docs/ref/riscv-debug/rules.md
+    os.makedirs(f'{d}/crates', exist_ok=True)
+    if os.path.exists(f'{d}/crates/riscv-debug'):
+        shutil.rmtree(f'{d}/crates/riscv-debug')
+    shutil.copytree(SRC, f'{d}/crates/riscv-debug', ignore=shutil.ignore_patterns('target'))
+    for link, target in (('crates/periph', '/crates/periph'), ('docs', '/docs')):
+        if not os.path.exists(f'{d}/{link}'):
+            os.symlink(HERE + target, f'{d}/{link}')
     shutil.copy(HERE + '/Cargo.lock', f'{d}/Cargo.lock')
     with open(f'{d}/Cargo.toml', 'w') as f:
-        f.write('[workspace]\nresolver = "3"\nmembers = ["riscv-debug", "periph"]\n\n[workspace.package]\nedition = "2024"\nversion = "0.1.0"\n\n'
+        f.write('[workspace]\nresolver = "3"\nmembers = ["crates/riscv-debug", "crates/periph"]\n\n[workspace.package]\nedition = "2024"\nversion = "0.1.0"\n\n'
                 '[profile.dev]\nopt-level = 1\ndebug = 0\n[profile.test]\nopt-level = 1\ndebug = 0\n')
     return d
 
@@ -161,7 +163,7 @@ def main():
             w = free.pop()
         try:
             idx, ln, op, new = m
-            path = f'{dirs[w]}/riscv-debug/{FILE}'
+            path = f'{dirs[w]}/crates/riscv-debug/{FILE}'
             orig = '\n'.join(lines)
             mut = lines[:ln - 1] + [new] + lines[ln:]
             open(path, 'w').write('\n'.join(mut))

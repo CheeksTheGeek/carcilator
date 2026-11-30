@@ -141,6 +141,7 @@ pub enum Event {
 pub struct Device {
     cfg: Config,
     tm: Timings,
+    tm_pub: Timings,
     mr: ModeRegs,
     mem: Memory,
     viols: Vec<Violation>,
@@ -223,11 +224,14 @@ fn lvl_bits(p: &[Level; 5]) -> Option<[bool; 5]> {
 
 impl Device {
     pub fn new(cfg: Config) -> Device {
-        let tm = Timings::resolve(&cfg);
+        let tm_pub = Timings::resolve(&cfg);
+        let mut tm = tm_pub.clone();
+        crate::mutation::timings(&mut tm);
         let mem = Memory::new(cfg.options.uninit);
         Device {
             cfg,
             tm,
+            tm_pub,
             mr: ModeRegs::reset(),
             mem,
             viols: Vec::new(),
@@ -303,7 +307,7 @@ impl Device {
         &self.cfg
     }
     pub fn timings(&self) -> &Timings {
-        &self.tm
+        &self.tm_pub
     }
     pub fn mode_regs(&self) -> &ModeRegs {
         &self.mr
@@ -409,7 +413,7 @@ impl Device {
     }
 
     fn hold_ns(&self) -> u64 {
-        10
+        crate::mutation::lit("tath_ns", 10) as u64
     }
     fn ns_ps(&self, ns: u64) -> u64 {
         ns * 1000
@@ -446,14 +450,14 @@ impl Device {
             if low < lim {
                 self.viol(Rule::tINIT1, None, None, format!("RESET_n low for {low} ps after power-up, min {lim} ps"));
             }
-        } else if low < 100_000 {
+        } else if low < crate::mutation::lit("tres_ps", 100_000) as u64 {
             self.viol(Rule::tRES, None, None, format!("RESET_n low for {low} ps, min 100000 ps"));
         }
         self.first_reset = false;
         // straps (§3.1 step 4, Tables 17-19)
         let ca = pins.ca;
         let setup = t.saturating_sub(self.ca_changed);
-        if setup < 10_000 {
+        if setup < crate::mutation::lit("tats_ps", 10_000) as u64 {
             self.viol(Rule::tATS, None, None, format!("CA straps changed {setup} ps before RESET_n rose (tATS = 10 ns)"));
         }
         self.strap_ok = true;
@@ -497,7 +501,7 @@ impl Device {
     fn rising(&mut self, t: u64, pins: &PinsIn) {
         if let Some(lt) = self.last_rise_t {
             let period = t - lt;
-            if matches!(self.st, St::Init | St::CaTrain | St::AwaitCsp) && period < 500 && !self.csp_seen && !self.init_wck_flag && self.first_wck_seen {
+            if matches!(self.st, St::Init | St::CaTrain | St::AwaitCsp) && (period as i64) < crate::mutation::lit("init_wck_ps", 500) && !self.csp_seen && !self.init_wck_flag && self.first_wck_seen {
                 self.init_wck_flag = true;
                 self.viol(Rule::init_wck, None, None, format!("WCK period {period} ps during initialisation, fWCK must stay at or below 2 GHz"));
             }
@@ -514,7 +518,7 @@ impl Device {
                 }
                 if self.st == St::Init {
                     self.init_wck_cnt += 1;
-                    if self.init_wck_cnt >= 4 * 100 {
+                    if self.init_wck_cnt >= 4 * crate::mutation::lit("tinit3_nck4", 100) {
                         self.st = St::CaTrain;
                         self.ca_cnt = 0;
                         self.low_run = 0;
@@ -566,11 +570,11 @@ impl Device {
                 self.ca_cnt += 1;
                 if bits == [false; 5] {
                     self.low_run += 1;
-                    if self.low_run == 16 && self.st == St::Init {
+                    if self.low_run == crate::mutation::lit("catx_len", 16) && self.st == St::Init {
                         self.viol(Rule::tINIT3, None, None, format!("CATX complete after {} WCK cycles, WCK must be stable for tINIT3 = 100 nCK4 first", self.init_wck_cnt));
                     }
                 } else {
-                    if self.low_run >= 16 {
+                    if self.low_run >= crate::mutation::lit("catx_len", 16) {
                         self.catx_done(t);
                         self.csp_in_await(bits);
                     }
@@ -918,7 +922,7 @@ impl Device {
         let m = &self.mr;
         let t = &self.tm;
         let w = |n: u8| m.is_written(n);
-        Lat {
+        let mut l = Lat {
             rl: if w(1) { m.rl() as i64 } else { t.rl_min as i64 },
             dqerl: if w(1) { m.dqerl() as i64 } else { 0 },
             wl: if w(2) { m.wl() as i64 } else { t.wl_min as i64 },
@@ -927,7 +931,9 @@ impl Device {
             ras: if w(3) { m.ras() as i64 } else { t.tras_min },
             wr: if w(4) { m.wr() as i64 } else { t.twr },
             rtpsb: if w(4) { m.rtpsb(self.cfg.options.ext_rtpsb) as i64 } else { t.trtpsb },
-        }
+        };
+        crate::mutation::lat(&mut l);
+        l
     }
 
     fn frame(&mut self, t: u64) {
@@ -1009,7 +1015,7 @@ impl Device {
     }
     fn cpded(&self) -> i64 {
         let c2e = self.mr.capar2err() as i64;
-        (c2e + 2).max(10)
+        (c2e + crate::mutation::lit("cpded_add", 2)).max(crate::mutation::lit("cpded_min", 10))
     }
 
     /// Per-frame bookkeeping: auto precharge, tRAS(max), the refresh deadline.
@@ -1019,7 +1025,7 @@ impl Device {
                 if c >= at {
                     self.banks[b].ap_at = None;
                     self.banks[b].row = None;
-                    self.last_k[K::Pre as usize][b] = Some((at, false));
+                    self.last_k[K::Pre as usize][b] = Some((at, true));
                 }
             }
             if self.banks[b].row.is_some() && !self.banks[b].tras_flagged && c - self.banks[b].act_c > self.tm.tras_max {
@@ -1027,7 +1033,7 @@ impl Device {
                 self.viol(Rule::tRAS_max, None, Some(b as u8), format!("bank open for {} nCK4, max {} (9 x tREFI)", c - self.banks[b].act_c, self.tm.tras_max));
             }
         }
-        if matches!(self.st, St::Normal) && !self.ref_flagged && c - self.last_ref_c > 9 * self.tm.tref_i {
+        if matches!(self.st, St::Normal) && !self.ref_flagged && c - self.last_ref_c > crate::mutation::lit("postpone_n", 9) * self.tm.tref_i {
             self.ref_flagged = true;
             self.viol(Rule::tREFI_postpone, None, None, format!("{} nCK4 since the last refresh, max 9 x tREFI = {}", c - self.last_ref_c, 9 * self.tm.tref_i));
         }
@@ -1045,6 +1051,7 @@ impl Device {
                 if let Some((pc, tr)) = self.last_k[pk as usize][b] {
                     let same = pk.has_bank() && next.has_bank() && bank == Some(b as u8);
                     for (rule, lim) in gaps(pk, tr, next, same, &self.tm, &lat) {
+                        let lim = lim + crate::mutation::rule_delta(rule);
                         if c - pc < lim && !seen.contains(&rule) {
                             seen.push(rule);
                             found.push((rule, c - pc, lim, pk, b));

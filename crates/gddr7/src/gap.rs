@@ -148,7 +148,7 @@ pub fn gaps(prev: K, prev_tr: bool, next: K, same: bool, tm: &Timings, l: &Lat) 
             K::Act if same || prev == K::Preab => v.push((Rule::tRP, tm.trp)),
             K::Refpb | K::Rfmpb if same || prev == K::Preab => v.push((Rule::tRP, tm.trp)),
             K::Refab | K::Rfmab => v.push((Rule::tRP, tm.trp)),
-            K::Pre | K::Preab => v.push((Rule::tPPD, 2)),
+            K::Pre | K::Preab if !prev_tr => v.push((Rule::tPPD, 2)),
             K::Sle => v.push((Rule::tPRESLE, tm.trp + 2)),
             K::Pde => v.push((Rule::tPREPDE, 2)),
             _ => {}

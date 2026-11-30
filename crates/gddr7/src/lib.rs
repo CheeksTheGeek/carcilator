@@ -12,6 +12,7 @@ pub mod gap;
 pub mod level;
 pub mod memory;
 pub mod mr;
+pub mod mutation;
 pub mod pam3;
 pub mod profile;
 pub mod rules;

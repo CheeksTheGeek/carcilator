@@ -1,0 +1,69 @@
+# GDDR7 SGRAM channel model at the pins (PLAN.md section 5.1, owner: DRAM pins first)
+
+Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+
+Source of truth: JEDEC JESD239F (August 2026, revision of JESD239E; licensed, kept outside git at /mnt/ssd/carc-models-specs/gddr7/; never committed).
+Extracted, cited data: docs/ref/gddr7/ (timing.toml, commands.toml, mode_registers.toml, pam3.toml, pinout.md, features.md, README.md).
+Everything is written from the specification; no vendor model is used. Built the way DDR4 was (docs/design/ddr4.md), in its own crates.
+
+## What it is for
+
+A user's memory controller + PHY RTL drives GDDR7 devices at the pins. In simulation it needs a device that behaves as JESD239F says, reports every
+protocol and timing violation loudly and runs fast. This model is one CHANNEL (8 DQ + DQE, CA[4:0], WCK, RCK, ERR); a chip is up to four of them
+(`gddr7::Chip`, 2- or 4-channel mode by the CA0 strap).
+
+## Decisions
+
+**GD1. Crates.** `gddr7` (pure Rust: pin-event API `Device::eval(t_ps, &PinsIn) -> PinsOut`, all state and checks; also `bench` = a pin-level
+test bench) and `gddr7-carc` (the Carcilator foreign channel + the codec helper + `gddr7_params`). Proprietary. The GDDR7 crates do not depend on any
+other DRAM crate.
+
+**GD2. Pin timing: event driven.** CA[4:0] are sampled at rising WCK crossings (SDR), a CK4 frame is 4 of them; DQ / DQE are sampled and driven at
+BOTH WCK crossings (two PAM3 symbols per WCK cycle; a 16-symbol burst is 8 WCK cycles = 2 nCK4, tCCD = BL/8). The foreign module is combinational (evaluated on
+every input change, `io.time()` in ps). Timeline conventions (the specification gives them as figures): a command completes at the last rising edge of its last CK4
+cycle and every nCK4 rule counts from that cycle (Table 150 note 6); read data starts RL cycles, write data WL cycles after it, the DQE symbols DQERL later on reads.
+Analog output delays (tWCK2DQO, tADR, ...) are 0 / the profile value; inputs are checked at nominal sampling points only.
+
+**GD3. PAM3 in four-state SV.** A pin is `Level` in Rust (-1 / 0 / +1 / X). In SV every PAM3 pin is a 2-bit level code, DEFINED HERE (docs/ref/gddr7/pinout.md):
+`11` = +1, `01` = 0, `00` = -1 (the binary column of Table 4), `10` (the invalid code) = unknown; a z / x net bit is read as unknown. NRZ pins use `11` / `00`.
+DQ[9:0] are `inout [19:0] DQ_LV`, DQE `inout [1:0] DQE_LV`, ERR `output [1:0] ERR_LV`. The 11b7S / 3b2S / 2b1S codes, the burst mapping, CRC-9 and the scrambler are
+checked against the printed tables by KAT-GDDR7 (all 2048 rows of Table 8).
+
+**GD4. Device profile.** Table 150 note 3: blank cells are vendor specific, and every core timing (tRCD, tRP, tRAS, ..., all of Tables 151-154) is blank. The model uses a
+profile DEFINED HERE (`gddr7::Profile`): one self-consistent set of ns values legal in every MR range; numbers the specification prints (tREFI 1.9 us, tRRF, tINIT*, tATS, ...)
+and every printed formula (tRC, tCCD = BL/8, tRTW, tWR / tWTR sums, tCPDED, tCATX, ...) are used exactly. A rule that depends on a profile value says so (`Rule::basis`).
+
+**GD5. Timing checker.** Every `timing.toml` parameter is classified (`rules::classify_param`): checked by a named rule (98 rules, each with its JESD239F citation), a device
+output, an analog quantity, a definition, or NOT checked (listed below). Violations are reported (default) or fatal (+GDDR7_STRICT); an access that violated a rule returns / stores X.
+The command-to-command delays are one table (`gap.rs`, Table 90 + Table 150 rows).
+
+**GD6. Functionality.** Reset / initialisation (§3.1), CA training with the DQ echo and CATX, CSP phase resolution (§6.4), MR0-MR31 with every field and the RFU / reserved /
+latency / MR12 checks, CABI and CAPAR (error on ERR as -1 after CAPAR2ERR, CAPARBLK blocking until CATE after tCAPAR_UNLOCK), the whole Table 75 command set, banks with auto
+precharge, PAM3 and NRZ read / write bursts, read and write CRC (CRC error on ERR as 0 after WRCRC2ERR, the data is dropped), scrambler, poison / severity symbol, on-die ECC reporting
+(1 injected bit is corrected, 2 or more are uncorrectable and flagged SEV), REFab / REFpb with the set rules, tREFI postponement and tRAS(max), power-down, self refresh, sleep and self
+refresh sleep with the CA0 exit (SLX2CAT / SRSLX2CAT), FIFO data training (LDFF, RDTR, WRTR), Info Read, DQ map mode, RCK as a sketch, rows that do not exist at 6 / 12 / 24 Gb.
+
+**GD7. Memory.** Sparse store per (bank, row, column) of 256-bit bursts with poison and injected-error state; never-written cells read X (configurable).
+
+**GD8. The controller helpers.** The SV controller (rtl/gddr7_ref_ctrl) does not re-implement the 2048-entry 11b7S table, CRC-9 or Table 75: it calls the crate's `Gddr7Codec`
+foreign module (validated by the KATs against the specification's tables). It is therefore NOT an independent reading of those tables (no third-party GDDR7 controller exists
+to cross-check); the independent checks are the KATs against docs/ref/gddr7.
+
+## Not checked / not modelled (honest list)
+
+* LFSR data training (MR23 OP0 = 1, RDWTEC, PRBS, error counters): a use raises `TRAIN(sequence)` "not modelled". FIFO mode is modelled; the bit-pair-per-symbol mapping of the FIFO is defined here.
+* RCK is a sketch (toggles at every rising WCK edge while on); tRCK_ST, tRCKST2SP, tRD2RCKSTOP, ... are not checked; only RCKSTRT / RCKSTOP legality is.
+* ECC internals (the H-matrix is vendor specific), ECS scheduling, hPPR, RFM / DRFM counters, SEV2ERR / DQE_HZ / DPP / CSP feedback, ECC engine test mode, CAOSC, DCC: not modelled.
+* Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
+* Frequency change through sleep is possible but the nCK4 limits are resolved for the configured rate only; DVS is not modelled.
+* The Info Read address table is not decoded (IRA 1, 3, 43 return defined-here values).
+* tCCD / BL/8 cannot be violated through the pins (CA bus occupancy); its positive run executes, the negative one is listed (`NEG_UNREACHABLE`).
+
+## Gates
+
+* KAT-GDDR7 (`crates/gddr7/tests/kat_pam3.rs`, `kat_ca.rs`): the PAM3 codes against pam3.toml, Table 75 against commands.toml, CABI / CAPAR.
+* CHK-GDDR7 (`tests/chk.rs`): for every one of the 98 rules a negative run (one nCK4 on the violating side: that rule is reported) and a positive run at exactly the limit; the delay
+  matrix at three data rates; the catalogue gate fails if a rule has no run or a timing.toml parameter is unclassified.
+* Device scenarios (`tests/features.rs`), mutation (`tools/gddr7/mutate.sh`, tools/gddr7/mutation-report.md).
+* E2E-GDDR7 (`tools/gddr7/run_all.sh`): a reference controller in SV drives the channel under Carcilator at several data rates / densities: init, training, random traffic with refresh,
+  CRC and CA parity, scoreboard, 0 violations; 16 one-step negative runs, each reported by exactly its rule.

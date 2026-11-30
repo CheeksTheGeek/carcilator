@@ -34,3 +34,18 @@ never fixes the application's slew); tVAC cannot be checked on a digital pin. Op
 * E2E-DDR3: a reference controller written in SV (init, MRS, ZQCL, write leveling, MPR read, random traffic with refresh, power-down, self refresh) drives the model under Carcilator across x4/x8/x16 and several speed
   bins with a scoreboard and 0 violations; one-step negative runs per controller rule are caught by exactly that rule.
 * Mutation: every limit of the checker offset by one nCK/ps (`tools/ddr3/mutate.sh`); 0 unexplained survivors.
+
+## E2E (phase 3)
+
+`crates/ddr3-carc` is the Carcilator foreign module (parameters and plusargs in its `src/lib.rs`), `tools/ddr3/gen_shell.py` emits the component with the JEDEC pins, `tools/ddr3/build.sh` / `run_all.sh` build and run the gate, and `rtl/ddr3_ref_ctrl/` holds the reference controller
+(`ddr3_ref_ctrl.sv`) and the testbench (`tb_ddr3.sv`). One rank, one component of width 4 / 8 / 16 (the data checks are per component; a 64-bit channel is eight of them and adds nothing to the model's pin behaviour).
+
+* The testbench delays CK, CK# and the command pins by 3/16 tCK (a fly-by clock): write leveling has an answer to find, the sweep (DQS pulses from 0 to 1.5 tCK in tCK/16 steps, feedback sampled on DQ) picks the first stable 1 minus tWLS minus half a step, and every write DQS / DQ / DM is delayed by it.
+* Write data is driven from the controller's clock with tDQSS = 0 at the controller, DQ a quarter clock before each DQS edge, a one-clock preamble and a half-clock postamble. Read data is captured on the device's DQS delayed a quarter clock.
+* The scoreboard keeps {valid, data} per (bank, row select, 8-column group, beat); reads only compare beats that were written (BL8 writes, BC4 writes in either half, DM-masked beats keep the old value).
+* `+NEG=<n>` replaces the end of the run by one deliberate one-clock violation (22 rules: tRCD tRP tRAS tRRD tFAW tCCD tWTR tWR tRTP tRFC tMRD tMOD tXS tXP tZQCS ODTH tDLLK tDAL tWLMRD tCKESR tPD tRDPDEN); `run_all.sh` requires the device to name exactly that rule.
+* Fast power-up: the testbench shortens the 200 us / 500 us waits to RESET_PS / CKE_PS (shell parameters FAST_RESET_PS / FAST_CKE_PS); the device still checks them against the shortened values.
+
+## Mutation (phase 4)
+
+`tools/ddr3/gen_mutation_targets.py` derives every limit the checker reads (timing rows, `need` rules, `lit` keys) from the sources; `tools/ddr3/mutate.sh` offsets each by +1 / -1 nCK/ps (`DDR3_MUTATE`, cargo feature `mutation`) and runs the CHK suite, then all tests. `docs/ref/ddr3/mutation-report.md` lists the result and every explained survivor.

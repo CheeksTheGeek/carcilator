@@ -6,7 +6,7 @@ use crate::burst::{read_order, write_order};
 use crate::command::BurstSel;
 use crate::config::Width;
 use crate::datapath::{Beat, WriteBurst};
-use crate::device::{Device, RdRec, Slot, WrRec, lit};
+use crate::device::{Device, RdRec, Slot, WrRec};
 use crate::eye::EyeCfg;
 use crate::memory::Addr;
 use crate::pins::{Bits, PinsIn};
@@ -712,9 +712,4 @@ impl Device {
             );
         }
     }
-}
-
-#[allow(dead_code)]
-fn _unused() -> i64 {
-    lit("x", 0)
 }

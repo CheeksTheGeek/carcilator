@@ -58,6 +58,7 @@ enum Ev {
     Dqs { lane_mask: u32, state: Option<bool> },
     Dq { val: u32, unk: u32, mask: u32 },
     Dm { val: u32, unk: u32, mask: u32 },
+    Reset(bool),
 }
 
 /// Write-strobe knobs for CHK tests (ps, relative to the nominal waveform).
@@ -118,6 +119,8 @@ pub struct InitKnobs {
     pub stable_periods: Option<u64>,
     pub stable_last_shave_ps: u64,
     pub reset_to_cke_exact: bool,
+    /// The clock starts this many ps later than the n periods before the CKE-high edge need: the stable time is shorter by it.
+    pub stable_shave_ps: u64,
     pub txpr_delta: i64,
     pub order: Option<[u32; 4]>,
     pub before_zqcl: Option<Cmd>,
@@ -254,6 +257,7 @@ impl Harness {
                     (self.pins.dq.unk & !mask) | (unk & mask),
                 );
             }
+            Ev::Reset(h) => self.pins.reset_n = Bits::bit(h),
             Ev::Dm { val, unk, mask } => {
                 self.pins.dm = Bits::new(
                     (self.pins.dm.val & !mask) | (val & mask),
@@ -521,8 +525,12 @@ impl Harness {
         } else {
             release + need + tck
         };
-        self.next_rise = edge - ncl * tck;
-        for _ in 0..ncl {
+        // the first clock edge is `stable_shave_ps` late, the first period that much shorter: the stable time is shorter by it
+        self.next_rise = edge - ncl * tck + k.stable_shave_ps;
+        for i in 0..ncl {
+            if i == 0 && k.stable_shave_ps > 0 {
+                self.shape_override = Some((tck - k.stable_shave_ps, tck / 2));
+            }
             self.tick(Cmd::Des);
         }
         self.cke = true;
@@ -707,6 +715,11 @@ impl Harness {
             },
         );
         self.tick(c)
+    }
+
+    /// Schedule a RESET# level change at time `t`.
+    pub fn sched_reset(&mut self, t: u64, level: bool) {
+        self.schedule(t, Ev::Reset(level));
     }
 
     /// `write` with the command sampled at `cycle`.

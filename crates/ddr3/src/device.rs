@@ -1171,7 +1171,7 @@ impl Device {
     fn common_checks(&mut self, cmd: &Command) {
         let now = self.cyc;
         // tRFC
-        if now < self.ref_until {
+        {
             let since = self.last_ref;
             let n = self.tm.t("tRFC(min)").nck;
             self.need(Rule::tRFC, since, n, None, "command inside tRFC");

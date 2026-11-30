@@ -33,6 +33,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "gddr7"
+version = "0.1.0"
+
+[[package]]
 name = "pcie-flit"
 version = "0.1.0"
 

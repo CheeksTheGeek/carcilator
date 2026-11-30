@@ -69,6 +69,8 @@ module lpddr6_ctrl #(
   int nt = 0; longint tvv [0:63]; int tid [0:63];
   bit neg_done = 0;
   int negv = NEG;
+  int ntxn = NTXN;                     // +NTXN=<n> overrides the parameter at run time
+  initial begin int v; if ($value$plusargs("NTXN=%d", v)) ntxn = v; end
   initial begin if (SC == 0) begin if (!$value$plusargs("NEG=%d", negv)) negv = NEG; end else negv = 0; end
   task automatic T(input int id, input longint v); tvv[nt] = v; tid[nt] = id; nt = nt + 1; endtask
 
@@ -351,7 +353,7 @@ module lpddr6_ctrl #(
     do_pre(5, 0);
     do_pre(11, 0);
     // ---- random traffic
-    for (t = 0; t < NTXN; t++) begin
+    for (t = 0; t < ntxn; t++) begin
       // housekeeping: refresh when due
       if (cyc - last_refab > 6 * P_TREFI) begin do_pre(0, 1); do_refab(); end
       if (SR_EVERY != 0 && t % SR_EVERY == SR_EVERY - 1) begin

@@ -299,7 +299,6 @@ impl Core {
         if let Some(w) = p.wrst_n.level() {
             if w && !self.wrst_n
                 && let Some(rise) = self.reset_rise_fs
-                && t - rise < self.init.tinit3_fs
             {
                 let need = mutation::adjust(Rule::tINIT3, self.init.tinit3_fs as i64);
                 if ((t - rise) as i64) < need {

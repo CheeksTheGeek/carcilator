@@ -592,11 +592,9 @@ impl Channel {
             }
             self.freq_changed = false;
         } else {
-            if !early && tick < entry + self.lim.tpd {
-                let m = mutation::adjust(Rule::tPD, self.lim.tpd as i64);
-                if (tick as i64) < entry as i64 + m {
-                    self.violate(Rule::tPD, Some("PDX"), None, format!("power-down lasted {} ticks, minimum {m}", tick - entry));
-                }
+            let m = mutation::adjust(Rule::tPD, self.lim.tpd as i64);
+            if !early && (tick as i64) < entry as i64 + m {
+                self.violate(Rule::tPD, Some("PDX"), None, format!("power-down lasted {} ticks, minimum {m}", tick - entry));
             }
             let maxm = mutation::adjust(Rule::tPD_max, self.lim.tpd_max as i64);
             if (tick as i64) > entry as i64 + maxm {
@@ -861,7 +859,7 @@ impl Channel {
             self.violate(Rule::init_incomplete, Some("ACT"), Some(pc), "ACT before MR1-MR5 were programmed".into());
         }
         if let Some(ra) = self.raa_limit()
-            && b.raa >= ra.1
+            && b.raa as i64 >= mutation::adjust(Rule::raa_max, ra.1 as i64)
         {
             self.violate(Rule::raa_max, Some("ACT"), Some(pc), format!("bank {bank} RAA count {} reached RAAMMT {}", b.raa, ra.1));
         }
@@ -1059,7 +1057,7 @@ impl Channel {
         pcm.last_refresh_cmd = Some(tick);
         pcm.refpb_mask = [0; 4];
         for b in pcm.banks.iter_mut() {
-            b.busy_until = tick + lim.trfcab;
+            b.busy_until = (tick as i64 + mutation::adjust(Rule::tRFCab, lim.trfcab as i64)) as u64;
             b.busy_rule = Rule::tRFCab;
             b.raa = b.raa.saturating_sub(dec);
             b.last_ref = tick;
@@ -1119,7 +1117,7 @@ impl Channel {
             }
         }
         let drfm_pending = rfm && b.drfm_row.is_some();
-        let busy = if drfm_pending { lim.trfcpb.max(2 * lim.trrf * self.mr.brc() as u64) } else { lim.trfcpb };
+        let busy = if drfm_pending { mutation::adjust(Rule::tDRFM, lim.trfcpb.max(2 * lim.trrf * self.mr.brc() as u64) as i64) as u64 } else { lim.trfcpb };
         let dec = self.raa_limit().map(|r| if rfm { r.0 } else { r.2 }).unwrap_or(0);
         let pcm = &mut self.pcs[p];
         pcm.acts.push_back(tick);
@@ -1135,7 +1133,7 @@ impl Channel {
             }
         }
         let bk = &mut pcm.banks[bank as usize];
-        bk.busy_until = tick + busy;
+        bk.busy_until = if drfm_pending { tick + busy } else { (tick as i64 + mutation::adjust(Rule::tRFCpb, busy as i64)) as u64 };
         bk.busy_rule = if drfm_pending { Rule::tDRFM } else { Rule::tRFCpb };
         bk.pre_tick = None;
         bk.raa = if drfm_pending { bk.raa } else { bk.raa.saturating_sub(dec) };

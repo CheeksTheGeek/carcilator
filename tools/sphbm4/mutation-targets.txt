@@ -36,7 +36,9 @@ tRDMRS|min|rule:tRDMRS
 tWRMRS|min|rule:tWRMRS
 MR(reserved)|min|rule:MR(reserved)
 MR(WL)|min|rule:MR(WL)
+MR(WL)(max)|max|rule:MR(WL):hi
 MR(RL)|min|rule:MR(RL)
+MR(RL)(max)|max|rule:MR(RL):hi
 MR(WR)|min|rule:MR(WR)
 MR(RAS)|min|rule:MR(RAS)
 MR(RTP)|min|rule:MR(RTP)

@@ -358,6 +358,18 @@ fn cases() -> Vec<Case> {
         finish(&mut e, t0)
 
     });
+    case!(Rule::mr_wl, "MR1 WL maximum", |at| {
+        let mut e = base();
+        let t0 = e.next + 4;
+        e.mrs(0, t0, 1, if at { 19 } else { 20 });
+        finish(&mut e, t0)
+    });
+    case!(Rule::mr_rl, "MR2 RL maximum", |at| {
+        let mut e = base();
+        let t0 = e.next + 4;
+        e.mrs(0, t0, 2, if at { 90 } else { 91 });
+        finish(&mut e, t0)
+    });
     case!(Rule::mr_wr, "MR3 WR below RU(tWR/tCK)", |at| {
         let mut e = base();
         let l = e.lim();

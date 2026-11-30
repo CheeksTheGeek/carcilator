@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Mode registers MR0-MR19 (JESD330-4 §5.1 Tables 9-30, p.23-35): storage, typed accessors and the validity rules of an MRS write.
 
+use crate::mutation;
 use crate::rules::Rule;
 use crate::timing::{Limits, Options};
 
@@ -121,26 +122,26 @@ pub fn validate(ma: u8, op: u8, lim: &Limits, opts: &Options) -> Vec<(Rule, Stri
             if pl > 4 {
                 v.push(res(format!("MR1 PL = {pl} (0..4)")));
             }
-            if !(4..=19).contains(&wl) {
+            if (wl as i64) < mutation::adjust(Rule::mr_wl, 4) || (wl as i64) > mutation::adjust_hi(Rule::mr_wl, 19) {
                 v.push((Rule::mr_wl, format!("MR1 WL = {wl} (4..19 nCK)")));
             }
         }
         2 => {
-            if !(17..=90).contains(&op) {
+            if (op as i64) < mutation::adjust(Rule::mr_rl, 17) || (op as i64) > mutation::adjust_hi(Rule::mr_rl, 90) {
                 v.push((Rule::mr_rl, format!("MR2 RL = {op} (17..90 nCK)")));
             }
         }
         3 => {
             if !(4..=63).contains(&op) {
                 v.push(res(format!("MR3 WR = {op} (4..63 nCK)")));
-            } else if (op as u32) < lim.twr_ck {
+            } else if (op as i64) < mutation::adjust(Rule::mr_wr, lim.twr_ck as i64) {
                 v.push((Rule::mr_wr, format!("MR3 WR = {op} < RU(tWR/tCK) = {}", lim.twr_ck)));
             }
         }
         4 => {
             if !(4..=63).contains(&op) {
                 v.push(res(format!("MR4 RAS = {op} (4..63 nCK)")));
-            } else if (op as u32) < lim.tras_ck.min(63) {
+            } else if (op as i64) < mutation::adjust(Rule::mr_ras, lim.tras_ck.min(63) as i64) {
                 v.push((Rule::mr_ras, format!("MR4 RAS = {op} < RU(tRAS/tCK) = {}", lim.tras_ck)));
             }
         }
@@ -151,7 +152,7 @@ pub fn validate(ma: u8, op: u8, lim: &Limits, opts: &Options) -> Vec<(Rule, Stri
             let rtp = (op & 0xF) as u32;
             if rtp < 2 {
                 v.push(res(format!("MR5 RTP = {rtp} (2..15 nCK)")));
-            } else if rtp < lim.trtp_ck {
+            } else if (rtp as i64) < mutation::adjust(Rule::mr_rtp, lim.trtp_ck as i64) {
                 v.push((Rule::mr_rtp, format!("MR5 RTP = {rtp} < RU(tRTP/tCK) = {}", lim.trtp_ck)));
             }
         }

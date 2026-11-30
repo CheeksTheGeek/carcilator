@@ -96,7 +96,7 @@ pub const MPC_ZQ_START: u32 = 0b1001111;
 pub const MPC_ZQ_LATCH: u32 = 0b1010001;
 
 #[derive(Clone, Copy, Debug)]
-enum Pin {
+pub enum Pin {
     Reset,
     Ck,
     Cke,
@@ -128,6 +128,27 @@ struct Ctl {
     dqs_en: u32,
     dmi: Bits,
     dmi_en: u32,
+}
+
+/// Knobs of the initialization sequence (defaults = a legal §3.3.1 sequence).
+#[derive(Clone, Debug)]
+pub struct InitKnobs {
+    /// Time RESET_n rises (default tINIT1 + 20 ns).
+    pub reset_hi_ps: Option<u64>,
+    /// CKE high during reset between these times.
+    pub cke_high_pulse: Option<(u64, u64)>,
+    /// First CKE high edge this long after RESET_n rises (default tINIT3 + 10 tCK).
+    pub cke_after_reset_ps: Option<u64>,
+    /// Clock cycles before CKE goes high.
+    pub clk_cycles: u64,
+    /// DES cycles after CKE high.
+    pub t5_cycles: Option<u64>,
+}
+
+impl Default for InitKnobs {
+    fn default() -> Self {
+        InitKnobs { reset_hi_ps: None, cke_high_pulse: None, cke_after_reset_ps: None, clk_cycles: 8, t5_cycles: None }
+    }
 }
 
 pub struct Bench {
@@ -214,7 +235,7 @@ impl Bench {
         self.nck(self.lim(name))
     }
 
-    fn put(&mut self, t: u64, ch: usize, pin: Pin, v: Bits, en: u32) {
+    pub fn put(&mut self, t: u64, ch: usize, pin: Pin, v: Bits, en: u32) {
         self.ev.entry(t).or_default().push(Ev { ch, pin, v, en });
     }
 
@@ -423,10 +444,59 @@ impl Bench {
         let n = self.lim_ck("tSR") + 4;
         self.idle(n);
         self.set_cke(ch, true);
-        self.idle(8);
+        let h = self.lim_ck("tCKEHCS");
+        self.idle(h);
         self.cmd(ch, &srx());
         let x = self.lim_ck("tXSR_base") + self.lim_ck("tRFCab") + 2;
         self.idle(x);
+    }
+
+    /// Change the clock period from the next cycle on.
+    pub fn set_tck(&mut self, tck: u64) {
+        self.tck = tck;
+    }
+
+    /// One cycle with explicit (possibly unknown) CS and CA of channel `ch`.
+    pub fn cycle_pins(&mut self, ch: usize, cs: Bits, ca: Bits) {
+        let setup = self.t - self.tck / 4;
+        self.put(setup, ch, Pin::Cs, cs, 0);
+        self.put(setup, ch, Pin::Ca, ca, 0);
+        self.cycle_inner_skip(ch);
+    }
+
+    fn cycle_inner_skip(&mut self, ch: usize) {
+        let (t, tck) = (self.t, self.tck);
+        for c in 0..2 {
+            let setup = t - tck / 4;
+            if c != ch {
+                self.put(setup, c, Pin::Cs, Bits::known(0), 0);
+                self.put(setup, c, Pin::Ca, Bits::known(0), 0);
+            }
+            let ck = self.cke_next[c];
+            self.put(setup, c, Pin::Cke, Bits::known(ck as u32), 0);
+            if self.clk_run {
+                self.put(t, c, Pin::Ck, Bits::known(1), 0);
+                self.put(t + tck / 2, c, Pin::Ck, Bits::known(0), 0);
+            }
+        }
+        self.step_to(t + tck - 1 - tck / 4);
+        self.t += tck;
+        self.cyc += 1;
+    }
+
+    /// Power-down: CKE low for `low` cycles (the clock stops after `stop_after` cycles when given, and runs again for the last
+    /// `restart_lead` cycles), then CKE high on the next cycle.
+    pub fn pd(&mut self, ch: usize, low: u64, stop_after: Option<u64>, restart_lead: u64) {
+        self.set_cke(ch, false);
+        for i in 0..low {
+            self.clk_run = match stop_after {
+                None => true,
+                Some(n) => i < n || i + restart_lead >= low,
+            };
+            self.idle(1);
+        }
+        self.clk_run = true;
+        self.set_cke(ch, true);
     }
 
     pub fn set_cke(&mut self, ch: usize, v: bool) {
@@ -457,21 +527,31 @@ impl Bench {
     /// Power-up (§3.3.1): RESET_n low, CKE low, RESET_n high, CKE low for tINIT3, clock, CKE high, tINIT5. The model's `Options` shorten
     /// tINIT1/tINIT3 (the spec values are 200 us and 2 ms).
     pub fn power_up(&mut self) {
+        self.power_up_with(&InitKnobs::default());
+        self.assert_clean();
+    }
+
+    /// The same with the timing knobs of the initialization rules.
+    pub fn power_up_with(&mut self, k: &InitKnobs) {
         let o = self.dev.config().opts.clone();
-        let t_reset_hi = o.t_init1_ps + 20_000;
-        self.put(t_reset_hi, 0, Pin::Reset, Bits::known(1), 0);
-        self.step_to(t_reset_hi);
-        // align the first clock edge after tINIT3
-        let start = t_reset_hi + o.t_init3_ps + 10 * self.tck;
+        let reset_hi = k.reset_hi_ps.unwrap_or(o.t_init1_ps + 20_000);
+        if let Some((a, z)) = k.cke_high_pulse {
+            self.put(a, 0, Pin::Cke, Bits::known(1), 0);
+            self.put(z, 0, Pin::Cke, Bits::known(0), 0);
+        }
+        self.put(reset_hi, 0, Pin::Reset, Bits::known(1), 0);
+        self.step_to(reset_hi);
+        let gap = k.cke_after_reset_ps.unwrap_or(o.t_init3_ps + 10 * self.tck);
+        let first_cke = reset_hi + gap;
+        let start = first_cke + self.tck / 4 - k.clk_cycles * self.tck;
         self.t = start;
         self.cyc = 0;
         self.t0 = start;
-        self.cycles_with_cke_low(8);
+        self.idle(k.clk_cycles);
         self.cke_next = [true, true];
         self.idle(1);
-        let n = self.nck(self.dev.timings().min_ps("tINIT5", self.tck as i64)) + 2;
+        let n = k.t5_cycles.unwrap_or_else(|| self.nck(self.dev.timings().min_ps("tINIT5", self.tck as i64)) + 2);
         self.idle(n);
-        self.assert_clean();
     }
 
     fn cycles_with_cke_low(&mut self, n: u64) {
@@ -507,6 +587,11 @@ impl Bench {
     }
 
     pub fn drive_write_at(&mut self, ch: usize, first: i64, beats: &[(u16, u8)]) {
+        self.drive_write_x(ch, first, beats, None);
+    }
+
+    /// As `drive_write_at`; beat `xbeat` is driven unknown.
+    pub fn drive_write_x(&mut self, ch: usize, first: i64, beats: &[(u16, u8)], xbeat: Option<usize>) {
         let tck = self.tck as i64;
         let half = tck / 2;
         let pre = first - 2 * tck;
@@ -522,6 +607,10 @@ impl Bench {
             let tq = te - tck / 4;
             self.put(tq as u64, ch, Pin::Dq, Bits::known(d as u32), 0xFFFF);
             self.put(tq as u64, ch, Pin::Dmi, Bits::known((m & 3) as u32), 3);
+        }
+        if let Some(i) = xbeat {
+            let tq = first + i as i64 * half - tck / 4;
+            self.put(tq as u64, ch, Pin::Dq, Bits::x(16), 0);
         }
         let last = first + (beats.len() as i64 - 1) * half;
         // the last eye ends a quarter period after its edge; DQ is released then, the strobe after the postamble
@@ -545,11 +634,17 @@ pub struct Case {
     /// The timing.toml rows this case exercises.
     pub params: &'static [&'static str],
     pub exp: &'static [Rule],
+    /// Rules that fire in the at-limit variant too (a rule that cannot be violated alone, see the case name).
+    pub base: &'static [Rule],
     pub f: fn(bool) -> Vec<Rule>,
 }
 
 pub fn case(rule: Rule, name: &'static str, params: &'static [&'static str], exp: &'static [Rule], f: fn(bool) -> Vec<Rule>) -> Case {
-    Case { rule, name, params, exp, f }
+    Case { rule, name, params, exp, base: &[], f }
+}
+
+pub fn case_b(rule: Rule, name: &'static str, params: &'static [&'static str], base: &'static [Rule], exp: &'static [Rule], f: fn(bool) -> Vec<Rule>) -> Case {
+    Case { rule, name, params, exp, base, f }
 }
 
 /// A device after power-up with MR1/MR2 for the clock band, LPDDR4-3200, 8 Gb per channel, two channels.

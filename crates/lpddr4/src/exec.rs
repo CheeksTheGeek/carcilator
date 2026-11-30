@@ -301,6 +301,10 @@ impl Device {
                 self.v(c, g.rule, t, kn, None, format!("{} {} ps before the gate opens ({}) at tCK {tck} ps", k.name(), g.until - t, g.what));
             }
         }
+        if k != K::Des && self.ch[c].freq_chg_t > NEVER / 2 {
+            let (f, lim) = (self.ch[c].freq_chg_t, self.min_ps(c, "tCKFSPX"));
+            self.need(c, Rule::tCKFSPX, "tCKFSPX", f, lim, t, Some(k), None, "command after a clock frequency change");
+        }
         // channel state
         let (sr, wl, rpt) = (self.ch[c].sr, self.ch[c].mr.write_leveling(), self.ch[c].mr.rpt());
         if sr && !matches!(cmd, Cmd::Des | Cmd::Mrr { .. } | Cmd::Mrw { .. } | Cmd::Mpc { .. } | Cmd::Srx) {
@@ -813,6 +817,8 @@ impl Device {
             self.gate(c, Rule::tVRCG, t + lim, K::Des.bit(), "VREF high current mode transition");
         }
         if old_op != new_op {
+            self.ch[c].fsp_mrw_t = t;
+            self.ch[c].fsp_clk_chk = true;
             let which = self.vref_class(c, old_op, new_op);
             let nm = ["tFC_Short", "tFC_Middle", "tFC_Long"][which];
             let lim = self.lim(c, nm, self.min_ps(c, nm));
@@ -888,6 +894,8 @@ impl Device {
         match op {
             o if o >> 6 == 0 => {}
             MPC_RD_FIFO | MPC_RD_CAL => {
+                let (pd, lim) = (self.ch[c].pd_exit_t, self.min_ps(c, "tXP") + self.min_ps(c, "tRCD") + self.tm.min_ps("tMRRI_add", tck));
+                self.need(c, Rule::tMRRI, "tMRRI", pd, lim, t, Some(K::Mpc), None, "MPC read training after power-down exit (tXP + tRCD + 3 nCK)");
                 let k = if op == MPC_RD_FIFO { "RD FIFO" } else { "RD DQ calibration" };
                 self.mpc_turnaround(c, t, k, 0);
                 let ccd_ready = self.ch[c].ccd_ready;
@@ -914,6 +922,8 @@ impl Device {
                 }
             }
             MPC_WR_FIFO => {
+                let (pd, lim) = (self.ch[c].pd_exit_t, self.min_ps(c, "tXP") + self.min_ps(c, "tRCD") + self.tm.min_ps("tMPCWR_add", tck));
+                self.need(c, Rule::tMPCWR, "tMPCWR", pd, lim, t, Some(K::Mpc), None, "MPC WR FIFO after power-down exit (tXP + tRCD + 3 nCK)");
                 let wr_ready = self.ch[c].wr_ready;
                 if t < self.lim(c, "tRTW", wr_ready) {
                     self.v(c, Rule::tRTW, t, Some("MPC"), None, format!("WR FIFO {} ps before the READ-to-WRITE turnaround", wr_ready - t));

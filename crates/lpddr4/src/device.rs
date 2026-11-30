@@ -287,6 +287,13 @@ pub(crate) struct Chan {
     pub wl_dqs_t: i64,
     /// DQS_t level seen last and when each strobe pin last changed.
     pub dqs_chg_t: i64,
+    pub cs_chg_t: i64,
+    pub pd_exit_t: i64,
+    pub fsp_mrw_t: i64,
+    pub freq_chg_t: i64,
+    pub fsp_clk_chk: bool,
+    pub tck_prev: i64,
+    pub hi_pulse: i64,
 }
 
 impl Chan {
@@ -380,6 +387,13 @@ impl Chan {
             cbt_hold_until: NEVER,
             wl_dqs_t: NEVER,
             dqs_chg_t: NEVER,
+            cs_chg_t: NEVER,
+            pd_exit_t: NEVER,
+            fsp_mrw_t: NEVER,
+            freq_chg_t: NEVER,
+            fsp_clk_chk: false,
+            tck_prev: tck,
+            hi_pulse: NEVER,
         }
     }
 }
@@ -587,10 +601,19 @@ impl Device {
                 let _ = tck;
                 let was_init = self.ch.iter().any(|c| c.init_done);
                 for c in 0..2 {
-                    let temp = self.ch[c].temp_code;
+                    let (temp, cke, fall) = (self.ch[c].temp_code, self.ch[c].cke, self.ch[c].cke_fall_t);
+                    let (cur, cur_t, started) = (self.ch[c].cur, self.ch[c].cur_t, self.ch[c].started);
                     self.ch[c] = Chan::new(c, cfg_tck);
-                    self.ch[c].temp_code = temp;
-                    self.ch[c].init_done = was_init;
+                    let n = &mut self.ch[c];
+                    n.temp_code = temp;
+                    n.init_done = was_init;
+                    // the pins keep their levels across a reset: CKE and the strobes are not reset
+                    n.cke = cke;
+                    n.cke_fall_t = fall;
+                    n.cur = cur;
+                    n.settled = cur;
+                    n.cur_t = cur_t;
+                    n.started = started;
                 }
                 self.load_static_mrs();
             }
@@ -648,6 +671,9 @@ impl Device {
     }
 
     fn after_pins(&mut self, c: usize, t: i64, prev: ChanIn, now: ChanIn) {
+        if prev.cs != now.cs && self.powered_up {
+            self.cs_change(c, t);
+        }
         // CKE (asynchronous)
         let (pc, nc) = (prev.cke.level(), now.cke.level());
         if nc.is_none() {
@@ -680,18 +706,8 @@ impl Device {
         }
         ch.last_fall = t;
         let lr = ch.last_rise;
-        if lr > NEVER / 2 && ch.tck > 0 && ch.clk_edges_since_start >= 2 {
-            let hi = t - lr;
-            let (lo, hi_lim) = (
-                self.tm.row("tCH(abs)", false).map(|p| p.ps(ch.tck)).unwrap_or(0),
-                self.tm.row("tCH(abs)", true).map(|p| p.ps(ch.tck)).unwrap_or(i64::MAX),
-            );
-            let lo = self.lim(c, "tCH(abs)", lo);
-            if hi < lo || hi > hi_lim {
-                let tck = self.ch[c].tck;
-                self.v(c, Rule::tCH_abs, t, None, None, format!("CK high pulse {hi} ps at tCK {tck} ps, allowed {lo}..{hi_lim} ps"));
-            }
-        }
+        // the high pulse is checked at the next rising edge, against the period of its own cycle
+        ch.hi_pulse = if lr > NEVER / 2 { t - lr } else { NEVER };
         self.data_edge(c, t);
     }
 
@@ -705,16 +721,38 @@ impl Device {
         if gap_ok {
             let ch = &mut self.ch[c];
             let per = t - ch.last_rise;
+            ch.tck_prev = ch.tck;
             ch.tck = per;
             ch.clk_edges_since_start += 1;
             let lf = ch.last_fall;
             let tck = ch.tck;
             let rate = self.cfg.rate;
-            // tCK(abs) >= tCK(avg)min - tJIT(per) (Table 218): only where the table gives numbers (<= 3200)
-            if let Some(jit) = jitter_ps(rate) {
-                let lim = self.lim(c, "tCK(abs)", crate::spec::tck_min_ps(rate) - jit);
+            // tCK(abs) >= tCK(avg)min - tJIT(per) (Table 218, p.317): only for the speed classes the table gives numbers for
+            if let (Some(avg), Some(jit)) = (self.row_ps(c, "tCK(avg)", false), self.row_ps(c, "tJIT(per)", true)) {
+                let lim = self.lim(c, "tCK(abs)", avg - jit);
                 if per < lim {
                     self.v(c, Rule::tCK_abs, t, None, None, format!("CK period {per} ps below {lim} ps (LPDDR4-{rate})"));
+                }
+            }
+            // a frequency change: tCKFSPE after an FSP switch MRW, tCKFSPX before the next command
+            if (per - self.ch[c].tck_prev).abs() * 50 > self.ch[c].tck_prev && self.ch[c].tck_prev > 0 {
+                self.ch[c].freq_chg_t = t;
+                let m = self.ch[c].fsp_mrw_t;
+                if m > NEVER / 2 && self.ch[c].fsp_clk_chk {
+                    let lim = self.min_ps(c, "tCKFSPE");
+                    self.need(c, Rule::tCKFSPE, "tCKFSPE", m, lim, t, None, None, "clock frequency change after the FSP switch");
+                    self.ch[c].fsp_clk_chk = false;
+                }
+            }
+            let hi = self.ch[c].hi_pulse;
+            if hi > NEVER / 2 && self.ch[c].clk_edges_since_start >= 2 {
+                let (m, mx) = (
+                    self.tm.row("tCH(abs)", false).map(|p| p.ps(tck)).unwrap_or(0),
+                    self.tm.row("tCH(abs)", true).map(|p| p.ps(tck)).unwrap_or(i64::MAX),
+                );
+                let m = self.lim(c, "tCH(abs)", m);
+                if hi < m || hi > mx {
+                    self.v(c, Rule::tCH_abs, t, None, None, format!("CK high pulse {hi} ps at tCK {tck} ps, allowed {m}..{mx} ps"));
                 }
             }
             if lf > NEVER / 2 && lf > t - per {
@@ -730,8 +768,23 @@ impl Device {
             }
         } else {
             let ch = &mut self.ch[c];
+            let (lr, kf, cke) = (ch.last_rise, ch.cke_fall_t, ch.cke);
             ch.clk_start = t;
             ch.clk_edges_since_start = 0;
+            if lr > NEVER / 2 {
+                ch.freq_chg_t = t;
+                if !cke && ch.init_done {
+                    // the clock must run tCKELCK after CKE low before it may stop (Table 174)
+                    let lim = self.min_ps(c, "tCKELCK");
+                    self.need(c, Rule::tCKELCK, "tCKELCK", kf, lim, lr, None, None, "clock stopped after CKE low");
+                }
+                let m = self.ch[c].fsp_mrw_t;
+                if m > NEVER / 2 && self.ch[c].fsp_clk_chk {
+                    let lim = self.min_ps(c, "tCKFSPE");
+                    self.need(c, Rule::tCKFSPE, "tCKFSPE", m, lim, lr, None, None, "clock stopped after the FSP switch");
+                    self.ch[c].fsp_clk_chk = false;
+                }
+            }
         }
         {
             let ch = &mut self.ch[c];
@@ -786,7 +839,24 @@ impl Device {
         }
     }
 
+    /// A change of CS: it must be stable around CKE edges (Table 174: tCSCKE, tCKELCS, tCSCKEH, tCKEHCS).
+    fn cs_change(&mut self, c: usize, t: i64) {
+        let ch = &self.ch[c];
+        let (cke, fall, rise, cbt) = (ch.cke, ch.cke_fall_t, ch.cke_rise_t, ch.cbt_active);
+        if !cke && !cbt && ch.init_done {
+            let lim = self.min_ps(c, "tCKELCS");
+            self.need(c, Rule::tCKELCS, "tCKELCS", fall, lim, t, None, None, "CS changed after CKE low");
+        } else if cke && rise > NEVER / 2 && ch.init_done {
+            let lim = self.min_ps(c, "tCKEHCS");
+            self.need(c, Rule::tCKEHCS, "tCKEHCS", rise, lim, t, None, None, "CS changed after CKE high");
+        }
+        self.ch[c].cs_chg_t = t;
+    }
+
     fn cke_fall(&mut self, c: usize, t: i64) {
+        let cs = self.ch[c].cs_chg_t;
+        let lim = self.min_ps(c, "tCSCKE");
+        self.need(c, Rule::tCSCKE, "tCSCKE", cs, lim, t, None, None, "CKE low after a CS change");
         let (cmd_t, last_rise, tck) = (self.ch[c].cmd_t, self.ch[c].last_rise, self.ch[c].tck);
         // tCMDCKE: delay from the last command to CKE low
         let lim = self.min_ps(c, "tCMDCKE");
@@ -828,6 +898,10 @@ impl Device {
     }
 
     fn cke_rise(&mut self, c: usize, t: i64) {
+        if self.ch[c].init_done {
+            let (cs, lim) = (self.ch[c].cs_chg_t, self.min_ps(c, "tCSCKEH"));
+            self.need(c, Rule::tCSCKEH, "tCSCKEH", cs, lim, t, None, None, "CKE high after a CS change");
+        }
         
         let first = self.ch[c].cke_rise_t <= NEVER / 2 && !self.ch[c].init_done;
         if first {
@@ -866,6 +940,7 @@ impl Device {
         } else if self.ch[c].sr {
             // CKE high in self refresh: only SRX / MRR / MRW / MPC / DES until SRX
         } else {
+            self.ch[c].pd_exit_t = t;
             let until = t + self.lim(c, "tXP", self.min_ps(c, "tXP"));
             self.gate(c, Rule::tXP, until, ONLY_DES, "command after power-down exit");
             let mrri = until + self.lim(c, "tMRRI", self.min_ps(c, "tRCD") + self.tm.min_ps("tMRRI_add", self.ch[c].tck));

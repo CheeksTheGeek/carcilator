@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 mod chk {
     pub mod core_c;
+    pub mod power_c;
     pub mod refresh_c;
 }
 
@@ -17,6 +18,7 @@ fn all_cases() -> Vec<Case> {
     let mut v = Vec::new();
     v.extend(chk::core_c::cases());
     v.extend(chk::refresh_c::cases());
+    v.extend(chk::power_c::cases());
     v
 }
 
@@ -25,8 +27,10 @@ fn rule_cases() {
     let mut fail = Vec::new();
     for c in all_cases() {
         let good = (c.f)(false);
-        if !good.is_empty() {
-            fail.push(format!("{} / {}: at-limit variant reported {good:?}", c.rule.name(), c.name));
+        let mut base: Vec<Rule> = c.base.to_vec();
+        base.sort();
+        if good != base {
+            fail.push(format!("{} / {}: at-limit variant reported {good:?}, expected {base:?}", c.rule.name(), c.name));
         }
         let mut exp: Vec<Rule> = c.exp.to_vec();
         exp.sort();

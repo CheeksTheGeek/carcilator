@@ -438,7 +438,8 @@ fn parse_args(toks: &[String], structs: &HashMap<String, (u32, bool)>) -> Vec<Ar
         if p.is_empty() {
             continue;
         }
-        let (mut ty, used) = parse_type(p, structs);
+        // a bare name has an implicit type (`input enableParity;` in the standard's own 5.6.1.3.3 example): read as a scalar `bit`
+        let (mut ty, used) = if p.len() == 1 { (DpiType::Bit, 0) } else { parse_type(p, structs) };
         let rest = &p[used..];
         // `name` then maybe unpacked dimensions `[1:10]`
         let name = rest.first().cloned().unwrap_or_default();

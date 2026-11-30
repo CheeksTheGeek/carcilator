@@ -31,7 +31,7 @@ if [ "${SKIP_BUILD:-0}" != 1 ]; then
   "$HERE/tools/spd/build.sh" rust "$OUT_ROOT/rust" -G HOST=0 -G MODE=2 -G HZ=1000000 -G PROBE=1 > "$OUT_ROOT/logs/build_rust.log" 2>&1 || { echo "build rust failed"; tail -20 "$OUT_ROOT/logs/build_rust.log"; exit 1; }
   "$HERE/tools/spd/build.sh" rtl "$OUT_ROOT/rtl" -G HOST=1 -G MODE=1 -G HZ=400000 -G PROBE=1 > "$OUT_ROOT/logs/build_rtl.log" 2>&1 || { echo "build rtl failed"; tail -20 "$OUT_ROOT/logs/build_rtl.log"; exit 1; }
 fi
-( cd "$HERE" && CARGO_TARGET_DIR=/mnt/bulk/carc-target/spd taskset -c 1-15,17-31 cargo build -j2 --release --example spdtool -p spd >/dev/null 2>&1 ) || { echo "spdtool build failed"; exit 1; }
+( cd "$HERE" && CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/spd} taskset -c 1-15,17-31 cargo build -j2 --release --example spdtool -p spd >/dev/null 2>&1 ) || { echo "spdtool build failed"; exit 1; }
 for k in camm2 socamm2 solder; do
   "$SPDTOOL" ref $k "$OUT_ROOT/ref_$k.bin" && "$SPDTOOL" hex "$OUT_ROOT/ref_$k.bin" "$OUT_ROOT/ref_$k.hex"
 done

@@ -32,7 +32,7 @@ python3 -I "$HERE/tools/periph/gen_shell.py" --proto i2c --out "$OUT/periph_shel
 RTL="$HERE/rtl/spd_ref_host"
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native
 # one target dir per testbench: a dir shared by different designs handed back another design's binary (the pcie4 lesson)
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${SPD_TARGET_ROOT:-/mnt/bulk/carc-target}/spd-$NAME}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${SPD_TARGET_ROOT:-/mnt/bulk/carc-target}/${SPD_TARGET_PREFIX:-spd}-$NAME}
 export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/spd}
 mkdir -p "$TMPDIR"
 cd "$OUT"

@@ -70,7 +70,7 @@ impl Behavior for SpdHub {
         let v = self.eeprom.read(t);
         if self.glitch == Some(a) {
             self.glitch_reads += 1;
-            if self.glitch_reads % 2 == 0 {
+            if self.glitch_reads.is_multiple_of(2) {
                 return v ^ 1;
             }
         }

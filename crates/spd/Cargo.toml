@@ -14,3 +14,7 @@ periph = { path = "../periph" }
 # Test-only mutation hook (src/mutation.rs, tools/spd/mutate.sh): flips one named rule check or offsets one of its thresholds when
 # SPD_MUTATE names it. Off by default; never enable it in a normal build.
 mutation = []
+
+[dev-dependencies]
+# the device model whose timing tables the generated timing bytes are cross-checked against (tests/lpddr5_xcheck.rs)
+lpddr5 = { path = "../lpddr5" }

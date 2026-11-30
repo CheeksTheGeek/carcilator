@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every periph end-to-end testbench under Carcilator and check the outcome lines.
 # Usage: tools/periph/run_all.sh [config-or-run-name ...]      (default: all)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/periph/out), CPUS (default 1-2), RUN_TIMEOUT (per run, default 300 s)
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/periph/out), CPUS (default 1-2), RUN_TIMEOUT (per run, default 300 s), SHARD_K / SHARD_N
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs (RTL and model fault
 # selection are plusargs, so a fault run needs no rebuild). Outcomes:
 #   PASS            the final "<P> E2E PASS" line, no VIOLATION line, no "E2E FAIL"
@@ -11,6 +11,7 @@
 #   PASSNOARB       negative control of PASSARB: a PASS whose line reports arb_lost=0, which the PASSARB gate must reject
 #   PASSV:<RULE-ID> as PASS, and the stimulus-line monitor (tb.mon_in) reported that rule (the injected, expected defect)
 #   FAIL:<RULE-ID>  "<P> E2E FAIL" and a "VIOLATION [..] <RULE-ID>" line: the checker caught the injected fault by that rule
+#   ONLY:<RULE-ID>[:<also>]  as FAIL:, and no other rule than <RULE-ID> and the comma-separated cascade rules <also> is reported (the SD negatives)
 #   FAILSB          "<P> E2E FAIL [" a scoreboard mismatch (the model compared the RTL against its reference and disagreed)
 # "FAIL and no PASS" alone is never enough for a fault run: a hang or an unrelated failure must not count as a catch.
 set -u
@@ -50,6 +51,12 @@ CONFIGS=(
   "u16550_d3|u16550|-G DIV=3 -G N=20"
   "jtag_1|jtag|-G DEVICES=1 -G N=8"
   "jtag_2|jtag|-G DEVICES=2 -G N=6"
+  "sd_rust|sd|"
+  "sd_sv_sd1|sd|-G HOST=1"
+  "sd_sv_sd4|sd|-G HOST=1 -G BUS4=1"
+  "sd_sv_sd4hc|sd|-G HOST=1 -G BUS4=1 -G HC=1"
+  "sd_sv_spi|sd|-G HOST=1 -G SPI=1"
+  "sd_sv_spihc|sd|-G HOST=1 -G SPI=1 -G HC=1 -G CRC_ON=1"
 )
 
 # config | expect | plusargs
@@ -151,7 +158,40 @@ RUNS=(
   "jtag_1|FAIL:JTAG-S3|+FAULT=4"
   "jtag_1|FAIL:JTAG-S2|+FAULT=5"
   "jtag_2|PASS|"
+  "sd_rust|PASS|"
+  "sd_rust|PASS|+SD_BUS4=1"
+  "sd_rust|PASS|+SD_SPI=1"
+  "sd_rust|PASS|+SD_SPI=1 +SD_CRC=1"
+  "sd_rust|PASS|+SD_HC=1 +SD_BUS4=1"
+  "sd_rust|PASS|+SD_SPI=1 +SD_HC=1 +SD_CRC=1"
+  "sd_rust|PASS|+SD_FAT=16 +SD_BUS4=1"
+  "sd_rust|PASS|+SD_FAT=16 +SD_SPI=1"
+  "sd_rust|PASS|+SD_FAT=32 +SD_HC=1 +SD_BUS4=1"
+  "sd_rust|PASS|+SD_FAT=32 +SD_HC=1 +SD_SPI=1"
+  "sd_sv_sd1|PASS|"
+  "sd_sv_sd4|PASS|"
+  "sd_sv_sd4hc|PASS|"
+  "sd_sv_spi|PASS|"
+  "sd_sv_spihc|PASS|"
+  "sd_sv_sd4|ONLY:SD-C1:SD-S3|+FAULT=1"
+  "sd_sv_sd4|ONLY:SD-C2:SD-S3|+FAULT=2"
+  "sd_sv_sd4|ONLY:SD-C5:|+FAULT=3"
+  "sd_sv_sd4|ONLY:SD-D3:|+FAULT=4"
+  "sd_sv_sd4|ONLY:SD-D2:|+FAULT=5"
+  "sd_sv_sd4|ONLY:SD-D6:|+FAULT=6"
+  "sd_sv_sd4|ONLY:SD-T2:|+FAULT=7"
+  "sd_sv_sd4|ONLY:SD-T7:|+FAULT=8"
+  "sd_sv_spihc|ONLY:SDP-C1:|+FAULT=9"
+  "sd_sv_spihc|ONLY:SDP-C3:|+FAULT=10"
+  "sd_sv_spihc|ONLY:SDP-D5:|+FAULT=11"
+  "sd_sv_spihc|ONLY:SDP-D4:|+FAULT=12"
 )
+# the one-step faults of the SD host driver and card model: every one must be caught by exactly its own rule (tools/periph/sd_negs.txt is
+# generated from periph::sd::Fault by crates/periph/tests/sd_rules.rs)
+while IFS='|' read -r fname frule falso; do
+  case "$fname" in ''|'#'*) continue ;; esac
+  RUNS+=("sd_rust|ONLY:$frule:$falso|+SD_FAULT=$fname")
+done < "$HERE/tools/periph/sd_negs.txt"
 
 # arb_lost of the PASS lines of a log, the largest over the controllers (empty when there is no PASS line); gate_arb succeeds iff it is >= 1
 arb_lost_of() { grep 'E2E PASS \[' "$1" | sed -n 's/.* arb_lost=\([0-9][0-9]*\) .*/\1/p' | sort -n | tail -1; }
@@ -191,6 +231,8 @@ for r in "${RUNS[@]}"; do
   i=$((i + 1))
   tag="$name.$i"
   want "$name" "$tag" || continue
+  # SHARD_K / SHARD_N: run only every SHARD_N-th run (parallel shards need their own OUT_ROOT and PERIPH_TARGET_PFX)
+  if [ -n "${SHARD_N:-}" ] && [ $((i % SHARD_N)) -ne "${SHARD_K:-0}" ]; then continue; fi
   if ! build "$name"; then rc=1; continue; fi
   log="$OUT_ROOT/$tag.run.log"
   # the persistence image of the flash feature script starts from nothing in phase 1 (a stale image would make phases 1 and 2 pass vacuously)
@@ -220,6 +262,16 @@ for r in "${RUNS[@]}"; do
       if grep -q "E2E FAIL \[" "$log" && ! grep -q "E2E PASS$" "$log"; then
         echo "ok   $tag [$args]: scoreboard caught it: $(grep -m1 'E2E FAIL \[' "$log" | cut -c1-140)" | tee -a "$SUMMARY"
       else echo "FAIL $tag [$args]: the scoreboard mismatch did not appear (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
+    ONLY:*)
+      # the rule appears, no other rule does (except the listed cascade rules), and the run is not a PASS
+      spec=${expect#ONLY:}; rule=${spec%%:*}; also=${spec#*:}
+      allowed=" $rule $(echo "$also" | tr ',' ' ') "
+      seen=$(grep -o "VIOLATION \[[^]]*\] [A-Z0-9-]*" "$log" | awk '{print $NF}' | sort -u | tr '\n' ' ')
+      extra=""
+      for r in $seen; do case "$allowed" in *" $r "*) ;; *) extra="$extra $r" ;; esac; done
+      if grep -q "E2E FAIL" "$log" && ! grep -q "E2E PASS$" "$log" && grep -q "VIOLATION \[[^]]*\] $rule " "$log" && [ -z "$extra" ]; then
+        echo "ok   $tag [$args]: only $rule$([ -n "$also" ] && echo " (+ cascade $also)") caught: $(grep -m1 "VIOLATION \[[^]]*\] $rule " "$log" | cut -c1-120)" | tee -a "$SUMMARY"
+      else echo "FAIL $tag [$args]: want only $rule (+$also), saw [$seen] (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
     FAIL:*)
       rule=${expect#FAIL:}
       if grep -q "E2E FAIL" "$log" && grep -q "VIOLATION \[[^]]*\] $rule " "$log" && ! grep -q "E2E PASS$" "$log"; then

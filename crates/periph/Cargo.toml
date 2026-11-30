@@ -6,3 +6,7 @@ license = "LicenseRef-Proprietary"
 publish = false
 edition.workspace = true
 version.workspace = true
+
+[features]
+# Test-only mutation hook of the SD checker (src/sd/mutation.rs, tools/sd/mutate.sh): offsets one named limit by +-1 or switches one rule off
+sd-mutation = []

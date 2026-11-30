@@ -17,8 +17,8 @@ below and in features.md; a rule's revision is "2020" unless stated.
 | mode_registers.toml | 3.5 MR0-MR15, MR25-MR32, MR48, MR50, the MPC opcode table (Table 290) |
 | pinout.md | 2.x pins per x4/x8/x16, addressing Tables 4-8 |
 | features.md | the behaviour the model implements, with section/table cites, and the preview's structural differences |
-| mutation-report.md, mutation-results/ | phase 4: 140 mutants of the checker, 134 killed, 6 explained survivors, 0 unexplained |
-| e2e-results.txt | the Carcilator E2E gate log (tools/ddr5/run_all.sh): 6 configurations x4/x8/x16, FGR REFab / REFsb, 25 one-step negative runs |
+| mutation-report.md, mutation-results/ | phase 4: 168 mutants of the checker (140 + 28 of the refresh management, MPSM, ECS, PPR, DFE limits), 162 killed, 6 explained survivors, 0 unexplained |
+| e2e-results.txt | the Carcilator E2E gate log (tools/ddr5/run_all.sh): 6 configurations x4/x8/x16 each with an ECC-injection run and a non-target-ODT run, FGR REFab / REFsb, 37 one-step negative runs (ids 1-24 as before, 30-41 for MPSM, RFM, PPR, ODT, ECS) |
 
 ## Rounding
 `13.2`: nCK = trunc((ps*1000/tCK_ps + 990)/1000) with tCK rounded DOWN to 1 ps (correction 0.01; the integer form is preferred when the two disagree). Defined here: the conversion uses the exact nominal clock 2e9/rate whenever the configured tCK is the grade minimum, because the 1 ps rounding contradicts the MR13 Table 53 / MR6 Table 38 codes (see timing.rs).

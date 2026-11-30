@@ -151,6 +151,26 @@ fn refresh_is_ignored_in_hppr_mode_without_a_violation() {
 }
 
 #[test]
+fn a_hard_repair_survives_reset_n_a_soft_repair_does_not() {
+    // 4.29.2 Table 343: soft repair is erased by a RESET, hard repair is permanent. Move the device into a new bench and power it up again.
+    let opt = ddr5::Options { init_div: 1000, ppr_div: PPR_DIV, ..ddr5::Options::default() };
+    let mut b = ready_opt(x8(), ppr_opts());
+    do_ppr(&mut b, true, bank(0, 0), 0x55, true);
+    wr_row(&mut b, bank(0, 0), 0x55, 0x90); // the spare row of the hard repair
+    wr_row(&mut b, bank(1, 1), 0x33, 0x40); // the original row 0x33
+    do_ppr(&mut b, false, bank(1, 1), 0x33, true);
+    wr_row(&mut b, bank(1, 1), 0x33, 0xa0); // the soft spare
+    assert_eq!(rd_row(&mut b, bank(1, 1), 0x33), known(0xa0));
+    let dev = b.dev;
+    let mut b2 = Bench::with_options(x8(), opt);
+    b2.dev = dev;
+    b2.power_up();
+    assert_eq!(mr_read(&mut b2, 54), 0xfe, "the hPPR resource stays used");
+    assert_eq!(rd_row(&mut b2, bank(0, 0), 0x55), known(0x90), "the hard-repaired row is still served by its spare row");
+    assert_eq!(rd_row(&mut b2, bank(1, 1), 0x33), known(0x40), "the soft repair is gone: the original row is back");
+}
+
+#[test]
 fn hppr_resource_registers_follow_the_geometry() {
     // 16 Gb x8: 8 bank groups x 4 banks = 4 registers of 8; x16: 4 bank groups; 8 Gb: 2 banks per group (Tables 127-130 notes 1, 2)
     let mut b = ready(x8());

@@ -675,6 +675,7 @@ module ddr5_ctrl #(
     ec_begin();
     ec(2, last_pre + T_tRP);
     ec(0, ref_busy); ec(0, xp_until); ec(0, xs_until);
+    if (fgr == 2) ec(0, ref_cyc + T_tRFCsb);   // a REFab / RFM after a REFsb owes tRFCsb
     go(ec_tgt());
     case (kind)
       0: begin cmd1(one(1)); ref_cyc = ccmd; ref_busy = ccmd + ((fgr == 0) ? T_tRFC1 : T_tRFC2); ref_is_rfm = 1; end
@@ -685,6 +686,11 @@ module ddr5_ctrl #(
       end
     endcase
     next_ref = ccmd + ((fgr == 0 ? P_TREFI1_PS : P_TREFI2_PS) / TCK) / ((fgr == 2) ? P_BPG : 1);
+  endtask
+
+  // the long directed tests keep the refresh schedule (4.13.6: at most 5 x tREFI1 between refreshes)
+  task automatic ref_if_due();
+    if (cyc >= next_ref) do_refresh();
   endtask
 
   task automatic hammer(input int nb, input int n);
@@ -726,6 +732,7 @@ module ddr5_ctrl #(
   task automatic t_rfm();
     int v, imt, mmt, mult;
     quiesce(); close_all(); idle(T_tRP + 2);
+    ref_if_due();
     mrr_val(58, v);
     chk(v == P_MR58, "MR58 reads the refresh management parameters");
     mrr_val(59, v);
@@ -744,10 +751,13 @@ module ddr5_ctrl #(
     end
     rfm_cmd(0);                         // RFMab: RAAIMT off every bank
     hammer(3, imt);                     // back at RAAMMT
+    ref_if_due();
     rfm_cmd(2);                         // RFMsb of this bank address: RAAIMT off the bank
     hammer(3, imt);
+    ref_if_due();
     rfm_cmd(1);                         // REFab: RAAIMT off every bank (MR59 = 00)
     hammer(3, imt);
+    ref_if_due();
     rfm_cmd(0);
     do_act(0, 0); do_pre(0);
   endtask
@@ -779,6 +789,7 @@ module ddr5_ctrl #(
   task automatic t_ecs();
     int v16, v17, v18, v19, v20, min0, e20, e19, e16;
     quiesce(); close_all(); idle(T_tRP + 2);
+    ref_if_due();
     // MR14 = manual ECS with the error counter counting code words and MR15 = ETC 4 per Gb were programmed at initialization
     // row 1 of bank 0: write the code words 0..63 (all beats known: protected)
     cmd2(f_act1(0, 0, 1), f_act2(1)); idle(T_tRCD + 2);
@@ -793,6 +804,7 @@ module ddr5_ctrl #(
     cmd1(f_pre(0, 0)); idle(T_tRP + 2);
     b_pre[0] = ccmd; last_pre = ccmd;
     for (int i = 0; i < P_ECS_CW; i++) begin
+      if (neg == 0) ref_if_due();
       mpc(MPC_MANUAL_ECS);
       if (neg == 41 && !neg_fired && i == 2) begin
         // a command one clock inside tECSc of the manual ECS operation
@@ -871,6 +883,7 @@ module ddr5_ctrl #(
   task automatic t_ppr();
     int v;
     quiesce(); close_all(); idle(T_tRP + 2);
+    ref_if_due();
     // data to lose: block 1 of bank 2 / row set 0
     open_blk(2); blk_write(2, 16, 0, 0, 0, -1); close_blk(2);
     // hPPR of bank 2, row set 0 (the fail row): permanent, the array is not retained (Table 343)
@@ -943,6 +956,7 @@ module ddr5_ctrl #(
     int nb;
     nb = 4 % NB;
     quiesce(); close_all(); idle(T_tRP + 2);
+    ref_if_due();
     chk(odt_i == 6'd0, "ODT outputs are off before RTT_PARK is programmed (Table 9)");
     mpc(8'h5b); idle(T_tMPC_Delay + 4);     // RTT_PARK = 80 ohm (MPC 0101 1xxx)
     mpc(8'h53); idle(T_tMPC_Delay + 4);     // DQS_RTT_PARK = 80 ohm (MPC 0101 0xxx)

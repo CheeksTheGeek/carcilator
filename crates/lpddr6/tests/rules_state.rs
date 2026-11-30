@@ -802,3 +802,14 @@ fn t_ras_max() {
     };
     state(Rule::tRAS_max, true, move |t, b| go(t, b, true), move |t, b| go(t, b, false));
 }
+
+#[test]
+fn t_xsr_applies_to_cas_too() {
+    check(Rule::tXSR, |t| ns(t, t.dev.config().trfc_ab_ns().unwrap() as f64) + ns(t, 7.5).max(4), |t, b, g| {
+        t.cmd(b, Cmd::Sre { pd: false });
+        let x = (b + 2 + ns(t, 15.0).max(4) as u64 + 2) & !1;
+        t.cmd(x, Cmd::Srx);
+        t.cmd(x + g, Cmd::Cas { ws: true, ws_off: false });
+        x + g + 4
+    });
+}

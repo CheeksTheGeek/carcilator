@@ -33,18 +33,12 @@ pub struct Tm {
 
 const HALF: i64 = i64::MIN / 2;
 
-impl Device {
-    pub(crate) fn cy(&self, t: u64) -> i64 {
-        let k = self.cfg.tck_ps as u64;
-        ((t + k / 2) / k) as i64
-    }
-
-    /// nCK values for logical sub-channel `lg`; `None` (and a `mr_tbd_band` violation) when the band is TBD.
-    pub fn tm(&mut self, lg: usize) -> Option<Tm> {
-        let lat = self.lat(lg)?;
-        let v = self.variant(lg);
+impl Tm {
+    /// Resolve the nCK limits of a configuration (Tables 49-72, 414-423); `None` when the band is TBD for this variant.
+    pub fn resolve(cfg: &crate::config::Config, v: config::Variant, band: usize) -> Option<Tm> {
+        let lat = config::latency(v, band)?;
         let ac = config::core_ac(v);
-        let n = |ns: f64| self.cfg.ns_to_nck(ns);
+        let n = |ns: f64| cfg.ns_to_nck(ns);
         let trrd = n(3.75).max(4);
         Some(Tm {
             lat,
@@ -57,8 +51,26 @@ impl Device {
             tfaw: 4 * trrd,
             twtr_s: n(ac[7]).max(6),
             twtr_l: n(ac[8]).max(6),
-            band: self.lg[lg].mr.mr1_band(),
+            band,
         })
+    }
+}
+
+impl Device {
+    pub(crate) fn cy(&self, t: u64) -> i64 {
+        let k = self.cfg.tck_ps as u64;
+        ((t + k / 2) / k) as i64
+    }
+
+    /// nCK values for logical sub-channel `lg`; `None` (and a `mr_tbd_band` violation) when the band is TBD.
+    pub fn tm(&mut self, lg: usize) -> Option<Tm> {
+        let band = self.lg[lg].mr.mr1_band();
+        let v = self.variant(lg);
+        let r = Tm::resolve(&self.cfg, v, band);
+        if r.is_none() {
+            self.flag(Rule::mr_tbd_band, format!("MR1 band {band} is not specified (TBD) for this configuration"));
+        }
+        r
     }
 
     /// `need` on the command lattice (both references are R2 cycles).

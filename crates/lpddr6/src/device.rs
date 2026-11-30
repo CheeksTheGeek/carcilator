@@ -137,7 +137,7 @@ impl Lg {
         let mut mr = ModeRegisters::reset(cfg.density_gb, cfg.opt.static_eff, sub);
         mr.set_raw(32, 0, 0x5A);
         mr.set_raw(33, 0, 0x3C);
-        mr.set_raw(34, 0, 0xC3);
+        mr.set_raw(34, 0, 0x50);
         mr.set_raw(30, 0, 0x05);
         mr.set_raw(31, 0, 0x55);
         Lg {

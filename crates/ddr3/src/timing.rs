@@ -12,7 +12,11 @@ use std::collections::HashMap;
 
 /// Round-up of a time to clocks (Specific Note e). Non-positive times give 0.
 pub fn nck_ceil(ps: i64, tck_ps: i64) -> i64 {
-    if ps <= 0 { 0 } else { (ps + tck_ps - 1) / tck_ps }
+    if ps <= 0 {
+        0
+    } else {
+        (ps + tck_ps - 1) / tck_ps
+    }
 }
 
 /// A (min, max) pair of a tCK-relative row in millionths of tCK.
@@ -27,7 +31,10 @@ pub struct Time {
 
 impl Time {
     pub fn from_ps(ps: i64, tck: i64) -> Time {
-        Time { nck: nck_ceil(ps, tck), ps }
+        Time {
+            nck: nck_ceil(ps, tck),
+            ps,
+        }
     }
     pub fn from_nck(nck: i64, tck: i64) -> Time {
         Time { nck, ps: nck * tck }
@@ -36,10 +43,16 @@ impl Time {
     pub fn max_of(nck: i64, ps: i64, tck: i64) -> Time {
         let a = Time::from_nck(nck, tck);
         let b = Time::from_ps(ps, tck);
-        Time { nck: a.nck.max(b.nck), ps: a.ps.max(b.ps) }
+        Time {
+            nck: a.nck.max(b.nck),
+            ps: a.ps.max(b.ps),
+        }
     }
     pub fn plus_nck(self, n: i64, tck: i64) -> Time {
-        Time { nck: self.nck + n, ps: self.ps + n * tck }
+        Time {
+            nck: self.nck + n,
+            ps: self.ps + n * tck,
+        }
     }
 }
 
@@ -118,9 +131,17 @@ pub struct Timings {
 
 /// Rows that exist once per setup/hold reference level: the chosen level's row is stored under the short name.
 const LEVEL_PREF: [(&str, &str, &[Level]); 4] = [
-    ("tIS(base)", "tIS", &[Level::AC175, Level::AC135, Level::AC150, Level::AC125]),
+    (
+        "tIS(base)",
+        "tIS",
+        &[Level::AC175, Level::AC135, Level::AC150, Level::AC125],
+    ),
     ("tIH(base)", "tIH", &[Level::DC100]),
-    ("tDS(base)", "tDS", &[Level::AC175, Level::AC150, Level::AC135]),
+    (
+        "tDS(base)",
+        "tDS",
+        &[Level::AC175, Level::AC150, Level::AC135],
+    ),
     ("tDH(base)", "tDH", &[Level::DC100]),
 ];
 
@@ -170,7 +191,9 @@ impl Timings {
             }
             order.extend_from_slice(pref);
             for lv in order {
-                if let Some(r) = TIMING_ROWS.iter().find(|r| r.grade == cfg.grade && r.name == long && r.variant == Variant::Level(lv)) {
+                if let Some(r) = TIMING_ROWS.iter().find(|r| {
+                    r.grade == cfg.grade && r.name == long && r.variant == Variant::Level(lv)
+                }) {
                     level_rows.push((short, r));
                     break;
                 }
@@ -208,20 +231,31 @@ impl Timings {
                 })
                 .unwrap_or_else(|| panic!("row {n}"))
         };
-        let jit_max = chosen.iter().find(|r| r.name == "tJIT(per)").map(|r| match r.max {
-            Lim::Value { milli, .. } => milli / 1000,
-            _ => 0,
-        });
-        let jit_min = chosen.iter().find(|r| r.name == "tJIT(per)").map(|r| match r.min {
-            Lim::Value { milli, .. } => milli / 1000,
-            _ => 0,
-        });
+        let jit_max = chosen
+            .iter()
+            .find(|r| r.name == "tJIT(per)")
+            .map(|r| match r.max {
+                Lim::Value { milli, .. } => milli / 1000,
+                _ => 0,
+            });
+        let jit_min = chosen
+            .iter()
+            .find(|r| r.name == "tJIT(per)")
+            .map(|r| match r.min {
+                Lim::Value { milli, .. } => milli / 1000,
+                _ => 0,
+            });
         let jit = (jit_min.unwrap_or(0), jit_max.unwrap_or(0));
-        let tcke_nck = nck_ceil(find_time("tCKE"), tck).max(match chosen.iter().find(|r| r.name == "tCKE").map(|r| r.min) {
-            Some(Lim::MaxNckNs { nck, .. }) => nck as i64,
-            _ => 0,
-        });
-        let tcke = Time { nck: tcke_nck, ps: find_time("tCKE").max(tcke_nck * tck) };
+        let tcke_nck = nck_ceil(find_time("tCKE"), tck).max(
+            match chosen.iter().find(|r| r.name == "tCKE").map(|r| r.min) {
+                Some(Lim::MaxNckNs { nck, .. }) => nck as i64,
+                _ => 0,
+            },
+        );
+        let tcke = Time {
+            nck: tcke_nck,
+            ps: find_time("tCKE").max(tcke_nck * tck),
+        };
         let tmod = Time::max_of(12, 15_000, tck);
         let tdllk = Time::from_nck(512, tck);
         let resolve_cell = |l: Lim, unit: Unit| -> Value {
@@ -235,9 +269,13 @@ impl Timings {
                     Unit::Tck => Value::Frac(milli * 1000),
                     Unit::Blank => Value::Time(Time::from_ps(milli, tck)),
                 },
-                Lim::MaxNckNs { nck, ns_milli } => Value::Time(Time::max_of(nck as i64, ns_milli, tck)),
+                Lim::MaxNckNs { nck, ns_milli } => {
+                    Value::Time(Time::max_of(nck as i64, ns_milli, tck))
+                }
                 Lim::MaxNckFormula { nck, formula } => match formula {
-                    Formula::TrfcPlus10ns => Value::Time(Time::max_of(nck as i64, trfc_ps + 10_000, tck)),
+                    Formula::TrfcPlus10ns => {
+                        Value::Time(Time::max_of(nck as i64, trfc_ps + 10_000, tck))
+                    }
                     _ => panic!("unsupported max formula"),
                 },
                 Lim::Formula(f) => match f {
@@ -246,8 +284,14 @@ impl Timings {
                     Formula::Tcke => Value::Time(tcke),
                     Formula::Tmod => Value::Time(tmod),
                     Formula::NineTrefi => Value::Time(Time::from_ps(9 * trefi_ps, tck)),
-                    Formula::TckAbsMin => Value::Time(Time { nck: 0, ps: tck + jit.0 }),
-                    Formula::TckAbsMax => Value::Time(Time { nck: 0, ps: tck + jit.1 }),
+                    Formula::TckAbsMin => Value::Time(Time {
+                        nck: 0,
+                        ps: tck + jit.0,
+                    }),
+                    Formula::TckAbsMax => Value::Time(Time {
+                        nck: 0,
+                        ps: tck + jit.1,
+                    }),
                     other => Value::Expr(other),
                 },
                 Lim::SpeedBin => Value::SpeedBin,
@@ -256,28 +300,58 @@ impl Timings {
         };
         let mut params: Vec<Param> = Vec::new();
         for r in &chosen {
-            params.push(Param { name: r.name, min: resolve_cell(r.min, r.unit), max: resolve_cell(r.max, r.unit), unit: r.unit, src: r.src });
+            params.push(Param {
+                name: r.name,
+                min: resolve_cell(r.min, r.unit),
+                max: resolve_cell(r.max, r.unit),
+                unit: r.unit,
+                src: r.src,
+            });
         }
         for (short, r) in level_rows {
-            params.push(Param { name: short, min: resolve_cell(r.min, r.unit), max: resolve_cell(r.max, r.unit), unit: r.unit, src: r.src });
+            params.push(Param {
+                name: short,
+                min: resolve_cell(r.min, r.unit),
+                max: resolve_cell(r.max, r.unit),
+                unit: r.unit,
+                src: r.src,
+            });
         }
         // Speed-bin core timings (§12.3 Tables 62-67).
         let b = crate::speedbin::bin_of(cfg);
         let taa = crate::speedbin::taa_ps(cfg);
         let tsrc = b.src;
-        let core = |name: &'static str, ps: i64| Param { name, min: Value::Time(Time::from_ps(ps, tck)), max: Value::None, unit: Unit::Ns, src: tsrc };
+        let core = |name: &'static str, ps: i64| Param {
+            name,
+            min: Value::Time(Time::from_ps(ps, tck)),
+            max: Value::None,
+            unit: Unit::Ns,
+            src: tsrc,
+        };
         params.push(core("tRCD", taa));
         params.push(core("tRP", taa));
         params.push(core("tAA", taa));
         params.push(core("tRC", crate::speedbin::trc_ps(cfg)));
         params.push(core("tRAS", b.tras_ps));
-        params.push(Param { name: "tRAS(max)", min: Value::None, max: Value::Time(Time::from_ps(9 * trefi_ps, tck)), unit: Unit::Ns, src: tsrc });
+        params.push(Param {
+            name: "tRAS(max)",
+            min: Value::None,
+            max: Value::Time(Time::from_ps(9 * trefi_ps, tck)),
+            unit: Unit::Ns,
+            src: tsrc,
+        });
         #[cfg(feature = "mutation")]
-        if let Some(m) = mutation {
-            if m.kind == "param" || m.kind == "paramk" {
+        if let Some(m) = mutation
+            && (m.kind == "param" || m.kind == "paramk")
+        {
+            {
                 for p in params.iter_mut().filter(|p| p.name == m.name) {
                     let cell = if m.max { &mut p.max } else { &mut p.min };
-                    let (dn, dp) = if m.kind == "paramk" { (m.delta, m.delta * tck) } else { (m.delta, m.delta) };
+                    let (dn, dp) = if m.kind == "paramk" {
+                        (m.delta, m.delta * tck)
+                    } else {
+                        (m.delta, m.delta)
+                    };
                     match cell {
                         Value::Time(t) => {
                             t.nck += dn;
@@ -298,10 +372,22 @@ impl Timings {
             index.insert(p.name, i);
         }
         let trfc = Time::from_ps(trfc_ps, tck);
-        let mut t = Timings { tck, params, index, jit, trfc, trefi: Time::from_ps(trefi_ps, tck) };
-        // The device reads these through the checker's table: refresh derived copies after mutation.
-        if let Some(p) = t.param("tJIT(per)") {
-            let _ = p;
+        let mut t = Timings {
+            tck,
+            params,
+            index,
+            jit,
+            trfc,
+            trefi: Time::from_ps(trefi_ps, tck),
+        };
+        // Derived copies are re-read from the (possibly mutated) rows.
+        if let Some(p) = t.param("tJIT(per)")
+            && let (Value::Time(lo), Value::Time(hi)) = (p.min, p.max)
+        {
+            t.jit = (lo.ps, hi.ps);
+        }
+        if let Some(x) = t.try_t("tREFI") {
+            t.trefi = x;
         }
         t.trfc = t.t("tRFC(min)");
         t
@@ -313,7 +399,8 @@ impl Timings {
 
     /// Minimum of a time-valued row (panics when the row is not a resolved time: a bug in the caller).
     pub fn t(&self, name: &str) -> Time {
-        self.try_t(name).unwrap_or_else(|| panic!("timing row {name} has no resolved min time"))
+        self.try_t(name)
+            .unwrap_or_else(|| panic!("timing row {name} has no resolved min time"))
     }
 
     pub fn try_t(&self, name: &str) -> Option<Time> {
@@ -341,8 +428,12 @@ impl Timings {
         match f {
             Formula::Tdal => Time::from_nck(lat.wr + trp.nck, tck),
             Formula::RlPlus4Plus1 => Time::from_nck(lat.rl() + 5, tck),
-            Formula::WlPlusBurstPlusTwr { burst } => Time::from_nck(lat.wl() + burst as i64 + twr.nck, tck),
-            Formula::WlPlusBurstPlusWrPlus1 { burst } => Time::from_nck(lat.wl() + burst as i64 + lat.wr + 1, tck),
+            Formula::WlPlusBurstPlusTwr { burst } => {
+                Time::from_nck(lat.wl() + burst as i64 + twr.nck, tck)
+            }
+            Formula::WlPlusBurstPlusWrPlus1 { burst } => {
+                Time::from_nck(lat.wl() + burst as i64 + lat.wr + 1, tck)
+            }
             Formula::WlMinus2 => Time::from_nck(lat.wl() - 2, tck),
             Formula::WlMinus1 => Time::from_nck(lat.wl() - 1, tck),
             other => panic!("formula {other:?} is resolved at Timings::resolve"),

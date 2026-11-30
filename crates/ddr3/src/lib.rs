@@ -26,7 +26,7 @@ pub use config::{CheckMode, Config, ConfigError, Density, Geometry, Options, Uni
 pub use device::{BankState, Device, RankState};
 pub use eye::EyeCfg;
 pub use memory::Addr;
-pub use mr::ModeRegisters;
+pub use mr::{ModeRegisters, pasr_retained_banks};
 pub use pins::{Bits, PinsIn, PinsOut};
 pub use rules::{Owner, Rule, Violation};
 pub use timing::{Latency, Time, Timings, Value};

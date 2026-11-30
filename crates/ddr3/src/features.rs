@@ -35,8 +35,8 @@ pub struct OdtState {
     pub high_since: Option<u64>,
     /// ODT pin sampled low continuously since this cycle.
     pub low_since: Option<u64>,
-    /// Minimum ODT-high length (nCK) required for the current high pulse (ODTH4 / ODTH8).
-    pub need_high: i64,
+    /// Earliest cycle at which ODT may be registered low: ODTH4 after ODT high, ODTH4 / ODTH8 after a WR registered with ODT high (§5.2.2, Figure 77).
+    pub min_low: u64,
     /// RTT_Nom (from the ODT pin) is on.
     pub nom_on: bool,
     /// RTT_WR (dynamic ODT) is on.
@@ -120,7 +120,14 @@ impl Device {
     }
 
     fn odt_async(&self) -> bool {
-        matches!(self.rank, Rank::PowerDown { active: false, slow: true, .. }) || !self.mr.dll_enable()
+        matches!(
+            self.rank,
+            Rank::PowerDown {
+                active: false,
+                slow: true,
+                ..
+            }
+        ) || !self.mr.dll_enable()
     }
 
     fn odt_sched(&mut self, at: u64, ev: OdtEv) {
@@ -134,22 +141,15 @@ impl Device {
         let enabled = nom != 0;
         let high = f.odt.level();
         self.odt.sampled_high = high == Some(true);
-        // Apply due events.
-        while let Some((&c, _)) = self.odt.sched.first_key_value() {
-            if c > now {
-                break;
-            }
-            let evs = self.odt.sched.remove(&c).unwrap_or_default();
-            for e in evs {
-                match e {
-                    OdtEv::NomOn => self.odt.nom_on = true,
-                    OdtEv::NomOff => self.odt.nom_on = false,
-                    OdtEv::WrOn => self.odt.wr_on = true,
-                    OdtEv::WrOff => self.odt.wr_on = false,
-                }
-            }
-        }
-        while self.odt.rd_windows.front().is_some_and(|&(_, b, _)| b < now) {
+        // Due events: RTT_Nom turns ON at the rising edge (tAON = 0 inside +-tAON); the other transitions (turn-off tAOF, the dynamic change tADC)
+        // land mid-clock (`odt_fall`, 0.5 tCK inside 0.3 .. 0.7 tCK).
+        self.apply_odt_events(now, true);
+        while self
+            .odt
+            .rd_windows
+            .front()
+            .is_some_and(|&(_, b, _)| b < now)
+        {
             self.odt.rd_windows.pop_front();
         }
         if self.odt.nom_on || self.odt.wr_on {
@@ -161,12 +161,20 @@ impl Device {
                 }
             }
             if let Some((a, b)) = bad {
-                self.report(Rule::odt_read, None, format!("termination on at cycle {now} inside the read window [{a}, {b}]"));
+                self.report(
+                    Rule::odt_read,
+                    None,
+                    format!("termination on at cycle {now} inside the read window [{a}, {b}]"),
+                );
             }
         }
         let Some(h) = high else {
             if enabled {
-                self.report(Rule::x_cmd, None, "ODT is X/Z while on-die termination is enabled".into());
+                self.report(
+                    Rule::x_cmd,
+                    None,
+                    "ODT is X/Z while on-die termination is enabled".into(),
+                );
             }
             return;
         };
@@ -174,15 +182,37 @@ impl Device {
         if h {
             if self.odt.high_since.is_none() {
                 self.odt.high_since = Some(now);
-                self.odt.need_high = self.tm.t("ODTH4").nck;
+                self.odt.min_low = now + self.tm.t("ODTH4").nck as u64;
                 self.odt.low_since = None;
                 if self.odt.mrs_guard_until.is_some_and(|g| now < g) && enabled {
-                    self.report(Rule::odt_mrs, None, "ODT high inside tMOD after an MRS while RTT_Nom is enabled".into());
+                    self.report(
+                        Rule::odt_mrs,
+                        None,
+                        "ODT high inside tMOD after an MRS while RTT_Nom is enabled".into(),
+                    );
                 }
                 if enabled {
                     if !self.mr.dll_enable() {
-                        self.report(Rule::dll_off, None, "ODT asserted with the DLL off (RTT_Nom not supported)".into());
-                    } else if self.odt_async() {
+                        self.report(
+                            Rule::dll_off,
+                            None,
+                            "ODT asserted with the DLL off (RTT_Nom not supported)".into(),
+                        );
+                    } else if !self.odt_async() {
+                        // Synchronous ODT needs a locked DLL (§3.4.2.4) and, after SRX, tXSDLL (Table 7 note 8).
+                        if self.dll_lock.is_none_or(|l| now < l) {
+                            self.report(
+                                Rule::tDLLK,
+                                None,
+                                "ODT asserted before the DLL is locked".into(),
+                            );
+                        }
+                        if let Some(sx) = self.srx {
+                            let n = self.tm.t("tXSDLL").nck;
+                            self.need(Rule::tXSDLL, Some(sx), n, None, "ODT after SRX");
+                        }
+                    }
+                    if self.mr.dll_enable() && self.odt_async() {
                         let d = crate::timing::nck_ceil(self.tm.t("tAONPD").ps, self.tck()).max(1);
                         self.odt_sched(now + d as u64, OdtEv::NomOn);
                     } else {
@@ -194,10 +224,19 @@ impl Device {
             if self.odt.low_since.is_none() {
                 self.odt.low_since = Some(now);
             }
-            if let Some(hs) = self.odt.high_since.take() {
-                let need = self.odt.need_high;
-                if enabled {
-                    self.need(Rule::odth, Some(hs), need, None, "ODT high pulse");
+            if self.odt.high_since.take().is_some() && enabled {
+                {
+                    let lim = self.odt.min_low as i64 + crate::mutation::rule_delta("ODTH");
+                    if (now as i64) < lim {
+                        self.report(
+                            Rule::odth,
+                            None,
+                            format!(
+                                "ODT registered low {} nCK before the minimum high time ends",
+                                lim - now as i64
+                            ),
+                        );
+                    }
                     if self.odt_async() {
                         let d = crate::timing::nck_ceil(self.tm.t("tAOFPD").ps, self.tck()).max(1);
                         self.odt_sched(now + d as u64, OdtEv::NomOff);
@@ -209,20 +248,58 @@ impl Device {
         }
     }
 
+    /// Apply scheduled events due at or before `cyc`; with `rising_only` the events of cycle `cyc` itself are limited to the turn-on of RTT_Nom.
+    fn apply_odt_events(&mut self, cyc: u64, rising_only: bool) {
+        let keys: Vec<u64> = self.odt.sched.range(..=cyc).map(|(&k, _)| k).collect();
+        for k in keys {
+            let evs = self.odt.sched.remove(&k).unwrap_or_default();
+            let mut keep = Vec::new();
+            for e in evs {
+                if rising_only && k == cyc && e != OdtEv::NomOn {
+                    keep.push(e);
+                    continue;
+                }
+                match e {
+                    OdtEv::NomOn => self.odt.nom_on = true,
+                    OdtEv::NomOff => self.odt.nom_on = false,
+                    OdtEv::WrOn => self.odt.wr_on = true,
+                    OdtEv::WrOff => self.odt.wr_on = false,
+                }
+            }
+            if !keep.is_empty() {
+                self.odt.sched.insert(k, keep);
+            }
+        }
+    }
+
+    /// CK falling edge: the mid-clock ODT transitions of this cycle.
+    pub(crate) fn odt_fall(&mut self) {
+        let c = self.cyc;
+        self.apply_odt_events(c, false);
+    }
+
     /// A WR was registered: dynamic ODT (§5.3) and the ODTH8 requirement.
     pub(crate) fn odt_on_write(&mut self, bc4: bool) {
         let now = self.cyc;
         let wr = self.mr.rtt_wr().unwrap_or(0);
         if self.odt.sampled_high && self.mr.rtt_nom().unwrap_or(0) != 0 {
             // ODTH8 after a BL8 write registered with ODT high, ODTH4 after BC4 (Figure 77).
-            let need = if bc4 { self.tm.t("ODTH4").nck } else { self.tm.t("ODTH8").nck };
-            self.odt.need_high = self.odt.need_high.max(need);
+            let need = if bc4 {
+                self.tm.t("ODTH4").nck
+            } else {
+                self.tm.t("ODTH8").nck
+            };
+            self.odt.min_low = self.odt.min_low.max(now + need as u64);
         }
         if wr == 0 {
             return;
         }
         if !self.mr.dll_enable() {
-            self.report(Rule::dll_off, None, "dynamic ODT (RTT_WR) with the DLL off".into());
+            self.report(
+                Rule::dll_off,
+                None,
+                "dynamic ODT (RTT_WR) with the DLL off".into(),
+            );
             return;
         }
         let (lon, loff) = self.odt_lat();
@@ -264,9 +341,15 @@ impl Device {
     pub(crate) fn wl_mrs(&mut self, old: u32, new: u32) {
         let (a, b) = ((old >> 7) & 1, (new >> 7) & 1);
         if a == 0 && b == 1 {
-            self.wl = WlState { entry: Some((self.cyc, self.t)), ..WlState::default() };
+            self.wl = WlState {
+                entry: Some((self.cyc, self.t)),
+                ..WlState::default()
+            };
         } else if a == 1 && b == 0 {
-            self.wl = WlState { drove_dq: self.wl.drove_dq, ..WlState::default() };
+            self.wl = WlState {
+                drove_dq: self.wl.drove_dq,
+                ..WlState::default()
+            };
         }
     }
 
@@ -326,18 +409,30 @@ impl Device {
         }
         let t = self.t;
         let held = t - self.wl.lanes[lane].prev_since;
-        let (rule, name) = if rising { (Rule::tDQSL, "tDQSL") } else { (Rule::tDQSH, "tDQSH") };
+        let (rule, name) = if rising {
+            (Rule::tDQSL, "tDQSL")
+        } else {
+            (Rule::tDQSH, "tDQSH")
+        };
         if let (Some(m), _) = self.tm.frac(name)
             && self.frac_lt(held as i64, m)
         {
-            self.report(rule, None, format!("write-leveling DQS lane {lane} {} for {held} ps < {name} min", if rising { "low" } else { "high" }));
+            self.report(
+                rule,
+                None,
+                format!(
+                    "write-leveling DQS lane {lane} {} for {held} ps < {name} min",
+                    if rising { "low" } else { "high" }
+                ),
+            );
         }
         if !rising {
             return;
         }
         if !self.wl.first_rise {
             self.wl.first_rise = true;
-            let need = (self.tm.t("tWLMRD").nck + crate::mutation::rule_delta("tWLMRD")) as u64 * self.tck_ps as u64;
+            let need = (self.tm.t("tWLMRD").nck + crate::mutation::rule_delta("tWLMRD")) as u64
+                * self.tck_ps as u64;
             if t < t0 + need {
                 self.report(Rule::tWLMRD, None, format!("first DQS rising edge {} ps after the write-leveling MRS < tWLMRD {need} ps", t - t0));
             }
@@ -352,7 +447,14 @@ impl Device {
             && ((t - c) as i64) < tls
         {
             val = None;
-            self.report(Rule::tWLS, None, format!("DQS lane {lane} rises {} ps after the CK crossing < tWLS: the sample is X", t - c));
+            self.report(
+                Rule::tWLS,
+                None,
+                format!(
+                    "DQS lane {lane} rises {} ps after the CK crossing < tWLS: the sample is X",
+                    t - c
+                ),
+            );
         }
         self.wl.lanes[lane].val = val;
         self.wl.lanes[lane].pending = Some(t);

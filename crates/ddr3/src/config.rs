@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Device configuration: width, density, speed bin and the clock period (JESD79-3F §2.11 addressing, §12.3 speed bins).
 
-use crate::spec::{Level, PageSize, GRADES};
+use crate::spec::{GRADES, Level, PageSize};
 use std::fmt;
 
 /// Component width (JESD79-3F §2.1-§2.3).
@@ -125,13 +125,18 @@ pub struct Geometry {
 pub enum ConfigError {
     UnknownBin(String),
     /// tCK is not inside any non-reserved tCK(avg) band of the bin.
-    ClockOutsideBin { bin: String, tck_ps: u32 },
+    ClockOutsideBin {
+        bin: String,
+        tck_ps: u32,
+    },
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ConfigError::UnknownBin(b) => write!(f, "unknown speed bin {b} (JESD79-3F Tables 62-67)"),
+            ConfigError::UnknownBin(b) => {
+                write!(f, "unknown speed bin {b} (JESD79-3F Tables 62-67)")
+            }
             ConfigError::ClockOutsideBin { bin, tck_ps } => {
                 write!(f, "tCK(avg) {tck_ps} ps is not an operating point of {bin}")
             }
@@ -157,8 +162,14 @@ pub struct Config {
 
 impl Config {
     /// `bin` as printed in §12.3 ("DDR3-1600K"), `tck_ps` = tCK(avg) in ps.
-    pub fn new(width: Width, density: Density, bin: &str, tck_ps: u32) -> Result<Config, ConfigError> {
-        let b = crate::speedbin::find_bin(bin).ok_or_else(|| ConfigError::UnknownBin(bin.into()))?;
+    pub fn new(
+        width: Width,
+        density: Density,
+        bin: &str,
+        tck_ps: u32,
+    ) -> Result<Config, ConfigError> {
+        let b =
+            crate::speedbin::find_bin(bin).ok_or_else(|| ConfigError::UnknownBin(bin.into()))?;
         let cfg = Config {
             width,
             density,
@@ -168,9 +179,31 @@ impl Config {
             options: Options::default(),
         };
         if !crate::speedbin::clock_in_bin(&cfg) {
-            return Err(ConfigError::ClockOutsideBin { bin: bin.into(), tck_ps });
+            return Err(ConfigError::ClockOutsideBin {
+                bin: bin.into(),
+                tck_ps,
+            });
         }
         Ok(cfg)
+    }
+
+    /// A component run in DLL-off mode (§4.5): the clock is only bounded below by tCK(DLL_OFF) (checked at the MRS), not by the bin's tCK bands.
+    pub fn new_dll_off(
+        width: Width,
+        density: Density,
+        bin: &str,
+        tck_ps: u32,
+    ) -> Result<Config, ConfigError> {
+        let b =
+            crate::speedbin::find_bin(bin).ok_or_else(|| ConfigError::UnknownBin(bin.into()))?;
+        Ok(Config {
+            width,
+            density,
+            bin: b.name,
+            grade: b.grade,
+            tck_ps,
+            options: Options::default(),
+        })
     }
 
     pub fn with_options(mut self, o: Options) -> Config {
@@ -208,7 +241,11 @@ impl Config {
             row_bits: r,
             col_bits: c,
             page_bytes,
-            page: if page_bytes >= 2048 { PageSize::K2 } else { PageSize::K1 },
+            page: if page_bytes >= 2048 {
+                PageSize::K2
+            } else {
+                PageSize::K1
+            },
         }
     }
 }

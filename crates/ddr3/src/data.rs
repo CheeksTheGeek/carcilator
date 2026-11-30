@@ -6,7 +6,7 @@ use crate::burst::{read_order, write_order};
 use crate::command::BurstSel;
 use crate::config::Width;
 use crate::datapath::{Beat, WriteBurst};
-use crate::device::{lit, Device, RdRec, Slot, WrRec};
+use crate::device::{Device, RdRec, Slot, WrRec, lit};
 use crate::eye::EyeCfg;
 use crate::memory::Addr;
 use crate::pins::{Bits, PinsIn};
@@ -32,7 +32,11 @@ impl Device {
         if mpr {
             // §4.10: A1:A0 must be 00 (A2 selects the BC4 half), regular BL8 order is fixed.
             if col & 3 != 0 || (!bc4 && col & 4 != 0) {
-                self.report(Rule::mpr_usage, None, "MPR read with A[1:0] != 00 (or A2 = 1 on BL8)".into());
+                self.report(
+                    Rule::mpr_usage,
+                    None,
+                    "MPR read with A[1:0] != 00 (or A2 = 1 on BL8)".into(),
+                );
             }
             if self.mr.mpr_loc() != 0 {
                 // RFU location: reads X (reported by the MRS check)
@@ -45,7 +49,11 @@ impl Device {
         if mpr {
             let loc = self.mr.mpr_loc();
             for k in 0..nbeats as usize {
-                dq.push(if self.cmd_viol.is_empty() { self.mpr_word(loc, k) } else { Bits::x(16).masked(mask) });
+                dq.push(if self.cmd_viol.is_empty() {
+                    self.mpr_word(loc, k)
+                } else {
+                    Bits::x(16).masked(mask)
+                });
             }
             self.mpr.last_read = Some(now + rl as u64 + nbeats as u64 / 2);
             self.mpr.reads += 1;
@@ -54,13 +62,29 @@ impl Device {
             let base = col & !7 & ((1u32 << self.geo.col_bits) - 1);
             for off in order.iter().take(nbeats as usize) {
                 let off = off.expect("read beats within the burst");
-                let d = if bad { Bits::x(16).masked(mask) } else { self.mem.read(Addr { ba, row, col: base | off }) };
+                let d = if bad {
+                    Bits::x(16).masked(mask)
+                } else {
+                    self.mem.read(Addr {
+                        ba,
+                        row,
+                        col: base | off,
+                    })
+                };
                 dq.push(d.masked(mask));
             }
         }
         if self.trace.is_some() {
-            let d: Vec<String> = dq.iter().map(|b| format!("{:04x}/{:04x}", b.val & 0xffff, b.unk & 0xffff)).collect();
-            self.trace_line(|| format!("READ ba={ba} row={row} col={col} bad={bad} beats(val/unk)={}", d.join(" ")));
+            let d: Vec<String> = dq
+                .iter()
+                .map(|b| format!("{:04x}/{:04x}", b.val & 0xffff, b.unk & 0xffff))
+                .collect();
+            self.trace_line(|| {
+                format!(
+                    "READ ba={ba} row={row} col={col} bad={bad} beats(val/unk)={}",
+                    d.join(" ")
+                )
+            });
         }
         self.odt_on_read(rl, nbeats);
         let h0 = 2 * (now + rl as u64);
@@ -74,7 +98,9 @@ impl Device {
         self.slots.entry(h0 + dq.len() as u64).or_insert(Slot::Pre);
         self.banks[i].last_read_h = Some((h0, dq.len() as u32));
         self.banks[i].rd_busy_until = now + rl as u64 + (dq.len() as u64).div_ceil(2);
-        self.bus_busy_until = self.bus_busy_until.max(now + rl as u64 + nbeats as u64 / 2 + 1);
+        self.bus_busy_until = self
+            .bus_busy_until
+            .max(now + rl as u64 + nbeats as u64 / 2 + 1);
         self.last_rd = Some(RdRec { cycle: now, bc4 });
         if mpr {
             return;
@@ -83,7 +109,8 @@ impl Device {
         if ap && open {
             let act = self.banks[i].act.unwrap_or(now);
             let rtp = self.tm.t("tRTP").nck;
-            let begin = (now as i64 + self.lat.al + rtp).max(act as i64 + self.tm.t("tRAS").nck) as u64;
+            let begin =
+                (now as i64 + self.lat.al + rtp).max(act as i64 + self.tm.t("tRAS").nck) as u64;
             let b = &mut self.banks[i];
             b.row = None;
             b.pre = Some(begin);
@@ -170,7 +197,12 @@ impl Device {
         let end = w.internal_end_cycle();
         self.bus_busy_until = self.bus_busy_until.max(w.finalize_cycle());
         self.writes.push(w);
-        self.last_wr = Some(WrRec { cycle: now, end, bc4_fixed, ap });
+        self.last_wr = Some(WrRec {
+            cycle: now,
+            end,
+            bc4_fixed,
+            ap,
+        });
         let b = &mut self.banks[i];
         b.last_wr_end = Some(end);
         b.wr_busy_until = end;
@@ -189,11 +221,14 @@ impl Device {
 
     /// Install the DQ data eye: `tDS(base)` / `tDH(base)` plus the slew-rate derating of Tables 77-80 for the given slews (`crate::eye`).
     pub fn set_eye(&mut self, eye: EyeCfg) -> Result<(), String> {
-        let level = eye.level.or(self.cfg.options.ds_level).unwrap_or(match self.cfg.grade {
-            0 | 1 => Level::AC175,
-            2 | 3 => Level::AC150,
-            _ => Level::AC135,
-        });
+        let level = eye
+            .level
+            .or(self.cfg.options.ds_level)
+            .unwrap_or(match self.cfg.grade {
+                0 | 1 => Level::AC175,
+                2 | 3 => Level::AC150,
+                _ => Level::AC135,
+            });
         let ds = self.tm.t("tDS").ps;
         let dh = self.tm.t("tDH").ps;
         self.eye_total = crate::eye::totals(self.cfg.grade, ds, dh, level, &eye)?;
@@ -211,7 +246,11 @@ impl Device {
     }
 
     fn dm_mask_for(&self, lane: usize) -> u32 {
-        if self.cfg.width == Width::X8 && self.mr.tdqs() { 0 } else { self.dm_lane_mask(lane) }
+        if self.cfg.width == Width::X8 && self.mr.tdqs() {
+            0
+        } else {
+            self.dm_lane_mask(lane)
+        }
     }
 
     pub(crate) fn track_dq(&mut self, t: u64, p: &PinsIn) {
@@ -234,7 +273,11 @@ impl Device {
                     && let Some(Some(b)) = w.beats[l].get_mut(i)
                 {
                     b.setup_hold = true;
-                    self.report(Rule::dq_setup_hold, None, format!("DQ/DM lane {l} changed at the DQS edge of beat {i} (hold)"));
+                    self.report(
+                        Rule::dq_setup_hold,
+                        None,
+                        format!("DQ/DM lane {l} changed at the DQS edge of beat {i} (hold)"),
+                    );
                 }
                 continue;
             }
@@ -243,7 +286,11 @@ impl Device {
             let dipw = self.tm.t("tDIPW").ps;
             // bits 0..7 of the lane: DQ; bit 8: DM
             let mut changed: Vec<usize> = Vec::new();
-            let shift = if self.cfg.width == Width::X16 { 8 * l as u32 } else { 0 };
+            let shift = if self.cfg.width == Width::X16 {
+                8 * l as u32
+            } else {
+                0
+            };
             for b in 0..8u32 {
                 if (dq_ch >> (b + shift)) & 1 == 1 && (dqm >> (b + shift)) & 1 == 1 {
                     changed.push(b as usize);
@@ -269,13 +316,25 @@ impl Device {
                     }
                     continue;
                 }
-                let prev = if old_known { if b < 8 { self.lanes[l].bit_change[b] } else { self.lanes[l].dm_change } } else { None };
+                let prev = if old_known {
+                    if b < 8 {
+                        self.lanes[l].bit_change[b]
+                    } else {
+                        self.lanes[l].dm_change
+                    }
+                } else {
+                    None
+                };
 
                 if let Some(pv) = prev
-                    && (t - pv) as i64 <= dipw - 1
+                    && ((t - pv) as i64) < dipw
                     && (t - pv) as i64 > 0
                 {
-                    self.report(Rule::tDIPW, None, format!("lane {l} bit {b} pulse {} ps < tDIPW {dipw} ps", t - pv));
+                    self.report(
+                        Rule::tDIPW,
+                        None,
+                        format!("lane {l} bit {b} pulse {} ps < tDIPW {dipw} ps", t - pv),
+                    );
                 }
                 if b < 8 {
                     self.lanes[l].bit_prev[b] = prev;
@@ -330,7 +389,11 @@ impl Device {
                     if let Some(w) = self.writes.iter_mut().find(|w| w.cmd_cycle == id) {
                         w.strobe_bad = true;
                     }
-                    self.report(Rule::tWPST, None, format!("write postamble {gap} ps < tWPST (lane {l})"));
+                    self.report(
+                        Rule::tWPST,
+                        None,
+                        format!("write postamble {gap} ps < tWPST (lane {l})"),
+                    );
                 }
             }
             if old.is_none() {
@@ -345,7 +408,11 @@ impl Device {
                 });
                 if mid && !self.lanes[l].x_reported {
                     self.lanes[l].x_reported = true;
-                    self.report(Rule::x_data, None, format!("DQS lane {l} undriven/X inside a write burst"));
+                    self.report(
+                        Rule::x_data,
+                        None,
+                        format!("DQS lane {l} undriven/X inside a write burst"),
+                    );
                 }
                 continue;
             }
@@ -368,7 +435,11 @@ impl Device {
         for wi in 0..self.writes.len() {
             let t0 = self.ck_time(self.writes[wi].first_cycle);
             let d = t as i64 - t0;
-            let i = if rising { 2 * (d + tck / 2).div_euclid(tck) } else { 2 * d.div_euclid(tck) + 1 };
+            let i = if rising {
+                2 * (d + tck / 2).div_euclid(tck)
+            } else {
+                2 * d.div_euclid(tck) + 1
+            };
             let n = self.writes[wi].nbeats as i64;
             if i < 0 || i >= n {
                 continue;
@@ -376,22 +447,45 @@ impl Device {
             let i = i as usize;
             if self.writes[wi].beats[l][i].is_some() {
                 self.writes[wi].duplicate = true;
-                self.report(Rule::wr_strobe, None, format!("extra DQS edge for beat {i} (lane {l})"));
+                self.report(
+                    Rule::wr_strobe,
+                    None,
+                    format!("extra DQS edge for beat {i} (lane {l})"),
+                );
                 return;
             }
             let setup_hold = self.eye.is_none() && self.lanes[l].last_dq_change == Some(t);
             if setup_hold {
-                self.report(Rule::dq_setup_hold, None, format!("DQ/DM lane {l} changed at the DQS edge of beat {i} (setup)"));
+                self.report(
+                    Rule::dq_setup_hold,
+                    None,
+                    format!("DQ/DM lane {l} changed at the DQS edge of beat {i} (setup)"),
+                );
             }
             let dq = self.pins.dq.masked(self.lane_dq_mask(l));
             let dm = self.pins.dm.masked(self.dm_mask_for(l));
             let id = self.writes[wi].cmd_cycle;
-            let mut beat = Beat { dq, dm, t_ps: t, setup_hold, x_dq: 0, x_dm: false };
+            let mut beat = Beat {
+                dq,
+                dm,
+                t_ps: t,
+                setup_hold,
+                x_dq: 0,
+                x_dm: false,
+            };
             if self.eye.is_some() {
                 let (tds, tdh) = self.eye_total;
-                let shift = if self.cfg.width == Width::X16 { 8 * l as u32 } else { 0 };
+                let shift = if self.cfg.width == Width::X16 {
+                    8 * l as u32
+                } else {
+                    0
+                };
                 for b in 0..9usize {
-                    let ch = if b < 8 { self.lanes[l].bit_change[b] } else { self.lanes[l].dm_change };
+                    let ch = if b < 8 {
+                        self.lanes[l].bit_change[b]
+                    } else {
+                        self.lanes[l].dm_change
+                    };
                     if b < 8 && (self.lane_dq_mask(l) >> (b as u32 + shift)) & 1 == 0 {
                         continue;
                     }
@@ -412,20 +506,29 @@ impl Device {
                 }
                 let e = &mut self.lanes[l].edges;
                 e.push_back((id, i, t));
-                while e.front().is_some_and(|&(_, _, te)| (t - te) as i64 > tdh.max(0) + 2 * tck) {
+                while e
+                    .front()
+                    .is_some_and(|&(_, _, te)| (t - te) as i64 > tdh.max(0) + 2 * tck)
+                {
                     e.pop_front();
                 }
             }
             self.writes[wi].beats[l][i] = Some(beat);
             if i == 0 {
-                let fresh = self.lanes[l].last_burst_edge_t.is_none_or(|e| self.lanes[l].driven_since > e);
+                let fresh = self.lanes[l]
+                    .last_burst_edge_t
+                    .is_none_or(|e| self.lanes[l].driven_since > e);
                 if fresh {
                     let pre = (t - self.lanes[l].driven_since) as i64;
                     if let (Some(m), _) = self.tm.frac("tWPRE")
                         && !self.frac_ge(pre, m)
                     {
                         self.writes[wi].strobe_bad = true;
-                        self.report(Rule::tWPRE, None, format!("write preamble {pre} ps < tWPRE (lane {l})"));
+                        self.report(
+                            Rule::tWPRE,
+                            None,
+                            format!("write preamble {pre} ps < tWPRE (lane {l})"),
+                        );
                     }
                 }
             }
@@ -450,7 +553,10 @@ impl Device {
         for l in 0..w.beats.len() {
             let missing: Vec<usize> = (0..n).filter(|&i| w.beats[l][i].is_none()).collect();
             if !missing.is_empty() {
-                errs.push((Rule::wr_strobe, format!("lane {l}: no DQS edge for beats {missing:?}")));
+                errs.push((
+                    Rule::wr_strobe,
+                    format!("lane {l}: no DQS edge for beats {missing:?}"),
+                ));
             }
             for i in 0..n {
                 let Some(b) = w.beats[l][i] else { continue };
@@ -461,19 +567,30 @@ impl Device {
                     if let Some(m) = dqss_min
                         && !self.frac_ge(d, m)
                     {
-                        errs.push((Rule::tDQSS, format!("lane {l} beat {i}: DQS {d} ps from CK < tDQSS min")));
+                        errs.push((
+                            Rule::tDQSS,
+                            format!("lane {l} beat {i}: DQS {d} ps from CK < tDQSS min"),
+                        ));
                     }
                     if let Some(m) = dqss_max
                         && !self.frac_le(d, m)
                     {
-                        errs.push((Rule::tDQSS, format!("lane {l} beat {i}: DQS {d} ps from CK > tDQSS max")));
+                        errs.push((
+                            Rule::tDQSS,
+                            format!("lane {l} beat {i}: DQS {d} ps from CK > tDQSS max"),
+                        ));
                     }
                     if i > 0
                         && let Some(p) = w.beats[l][i - 1]
                     {
                         let low = te - p.t_ps as i64;
-                        if qsl_min.is_some_and(|m| !self.frac_ge(low, m)) || qsl_max.is_some_and(|m| !self.frac_le(low, m)) {
-                            errs.push((Rule::tDQSL, format!("lane {l}: DQS low {low} ps before beat {i}")));
+                        if qsl_min.is_some_and(|m| !self.frac_ge(low, m))
+                            || qsl_max.is_some_and(|m| !self.frac_le(low, m))
+                        {
+                            errs.push((
+                                Rule::tDQSL,
+                                format!("lane {l}: DQS low {low} ps before beat {i}"),
+                            ));
                         }
                     }
                 } else {
@@ -482,17 +599,34 @@ impl Device {
                     if let Some(m) = dsh
                         && !self.frac_ge(te - prev_ck, m)
                     {
-                        errs.push((Rule::tDSH, format!("lane {l} beat {i}: DQS falling {} ps after CK < tDSH", te - prev_ck)));
+                        errs.push((
+                            Rule::tDSH,
+                            format!(
+                                "lane {l} beat {i}: DQS falling {} ps after CK < tDSH",
+                                te - prev_ck
+                            ),
+                        ));
                     }
                     if let Some(m) = dss
                         && !self.frac_ge(next_ck - te, m)
                     {
-                        errs.push((Rule::tDSS, format!("lane {l} beat {i}: DQS falling {} ps before CK < tDSS", next_ck - te)));
+                        errs.push((
+                            Rule::tDSS,
+                            format!(
+                                "lane {l} beat {i}: DQS falling {} ps before CK < tDSS",
+                                next_ck - te
+                            ),
+                        ));
                     }
                     if let Some(p) = w.beats[l][i - 1] {
                         let high = te - p.t_ps as i64;
-                        if qsh_min.is_some_and(|m| !self.frac_ge(high, m)) || qsh_max.is_some_and(|m| !self.frac_le(high, m)) {
-                            errs.push((Rule::tDQSH, format!("lane {l}: DQS high {high} ps at beat {i}")));
+                        if qsh_min.is_some_and(|m| !self.frac_ge(high, m))
+                            || qsh_max.is_some_and(|m| !self.frac_le(high, m))
+                        {
+                            errs.push((
+                                Rule::tDQSH,
+                                format!("lane {l}: DQS high {high} ps at beat {i}"),
+                            ));
                         }
                     }
                 }
@@ -514,7 +648,11 @@ impl Device {
             }
         }
         if xs {
-            self.report(Rule::x_data, bank, "X/Z on DQ or DM in a write burst".into());
+            self.report(
+                Rule::x_data,
+                bank,
+                "X/Z on DQ or DM in a write burst".into(),
+            );
         }
         self.commit_write(&w);
     }
@@ -563,7 +701,15 @@ impl Device {
                     }
                 }
             }
-            self.mem.write(Addr { ba: w.ba, row: w.row, col: base | off }, word, mask as u16);
+            self.mem.write(
+                Addr {
+                    ba: w.ba,
+                    row: w.row,
+                    col: base | off,
+                },
+                word,
+                mask as u16,
+            );
         }
     }
 }

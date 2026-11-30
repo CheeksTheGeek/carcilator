@@ -119,12 +119,25 @@ pub(crate) struct Bank {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rank {
     PowerOn,
-    Reset { since_t: u64 },
-    WaitCke { release_t: u64 },
+    Reset {
+        since_t: u64,
+    },
+    WaitCke {
+        release_t: u64,
+    },
     Init,
     Active,
-    PowerDown { entry_cycle: u64, entry_t: u64, active: bool, slow: bool, max_reported: bool },
-    SelfRefresh { entry_cycle: u64, entry_t: u64 },
+    PowerDown {
+        entry_cycle: u64,
+        entry_t: u64,
+        active: bool,
+        slow: bool,
+        max_reported: bool,
+    },
+    SelfRefresh {
+        entry_cycle: u64,
+        entry_t: u64,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -296,7 +309,10 @@ impl Device {
             mem,
             banks: vec![Bank::default(); 8],
             rank: Rank::PowerOn,
-            init: InitTrack { order_pos: -1, ..InitTrack::default() },
+            init: InitTrack {
+                order_pos: -1,
+                ..InitTrack::default()
+            },
             resets: 0,
             t: 0,
             started: false,
@@ -478,7 +494,15 @@ impl Device {
     // ------------------------------------------------------------------ reporting
 
     pub(crate) fn report(&mut self, rule: Rule, bank: Option<u32>, detail: String) {
-        let v = Violation { rule, t_ps: self.t, cycle: self.cyc, command: self.cur_cmd, bank, detail, src: rule.src() };
+        let v = Violation {
+            rule,
+            t_ps: self.t,
+            cycle: self.cyc,
+            command: self.cur_cmd,
+            bank,
+            detail,
+            src: rule.src(),
+        };
         self.cmd_viol.push(rule);
         match self.cfg.options.check {
             CheckMode::Panic => panic!("{v}"),
@@ -493,11 +517,21 @@ impl Device {
     }
 
     /// `now >= since + nck` for the rule (with the mutation hook on the final limit); reports otherwise. `None` since = never happened.
-    pub(crate) fn need(&mut self, rule: Rule, since: Option<u64>, nck: i64, bank: Option<u32>, what: &str) -> bool {
+    pub(crate) fn need(
+        &mut self,
+        rule: Rule,
+        since: Option<u64>,
+        nck: i64,
+        bank: Option<u32>,
+        what: &str,
+    ) -> bool {
         let nck = nck + crate::mutation::rule_delta(rule.name());
         match since {
             Some(s) if (self.cyc as i64) < s as i64 + nck => {
-                let d = format!("{what}: {} nCK after the reference (need {nck})", self.cyc as i64 - s as i64);
+                let d = format!(
+                    "{what}: {} nCK after the reference (need {nck})",
+                    self.cyc as i64 - s as i64
+                );
                 self.report(rule, bank, d);
                 false
             }
@@ -551,7 +585,13 @@ impl Device {
         let cl = self.mr.cl().map_or(self.lat.cl, |c| c as i64);
         let al = self.mr.al().unwrap_or(0);
         let wr = self.mr.wr() as i64;
-        self.lat = Latency { cl, cwl: self.mr.cwl() as i64, al, wr, dll_off: !self.mr.dll_enable() };
+        self.lat = Latency {
+            cl,
+            cwl: self.mr.cwl() as i64,
+            al,
+            wr,
+            dll_off: !self.mr.dll_enable(),
+        };
     }
 
     pub(crate) fn burst_is_bc4(&self, burst: command::BurstSel) -> bool {
@@ -612,7 +652,10 @@ impl Device {
             }
             (Some(_), Some(_)) => {}
             _ => {
-                if !self.ck_x_reported && self.cke_prev && matches!(self.rank, Rank::Active | Rank::Init) {
+                if !self.ck_x_reported
+                    && self.cke_prev
+                    && matches!(self.rank, Rank::Active | Rank::Init)
+                {
                     self.ck_x_reported = true;
                     self.report(Rule::x_clock, None, "CK/CK# X/Z while CKE is high".into());
                 }
@@ -623,7 +666,11 @@ impl Device {
                 // Count edges and clock stability while in reset (§3.3.1 step 3 needs a stable clock before CKE).
                 self.clock_edge_only();
                 if matches!(self.rank, Rank::PowerOn) && p.cke.level() == Some(true) {
-                    self.report(Rule::init_no_reset, None, "CKE high before any RESET# assertion".into());
+                    self.report(
+                        Rule::init_no_reset,
+                        None,
+                        "CKE high before any RESET# assertion".into(),
+                    );
                 }
             }
             self.out = PinsOut::default();
@@ -647,7 +694,10 @@ impl Device {
         if changed == 0 {
             return;
         }
-        let receivers_on = matches!(self.rank, Rank::Active | Rank::Init | Rank::PowerDown { .. } | Rank::SelfRefresh { .. });
+        let receivers_on = matches!(
+            self.rank,
+            Rank::Active | Rank::Init | Rank::PowerDown { .. } | Rank::SelfRefresh { .. }
+        );
         let tih = self.tm.t("tIH").ps as u64;
         let tipw = self.tm.t("tIPW").ps as u64;
         let mut hold_bad: Option<u32> = None;
@@ -666,8 +716,13 @@ impl Device {
                 hold_bad.get_or_insert(bit);
             }
             let last = self.ca_change[bit as usize];
-            let was_sampled_between = self.ca_relevant_t[bit as usize] != u64::MAX && self.ca_relevant_t[bit as usize] > last;
-            if receivers_on && (self.ca_changed_ever >> bit) & 1 == 1 && t - last < tipw && (bit == B_CKE || bit == B_CS || was_sampled_between) {
+            let was_sampled_between = self.ca_relevant_t[bit as usize] != u64::MAX
+                && self.ca_relevant_t[bit as usize] > last;
+            if receivers_on
+                && (self.ca_changed_ever >> bit) & 1 == 1
+                && t - last < tipw
+                && (bit == B_CKE || bit == B_CS || was_sampled_between)
+            {
                 pw_bad.get_or_insert(bit);
             }
             self.ca_change[bit as usize] = t;
@@ -675,10 +730,22 @@ impl Device {
         self.ca_changed_ever |= changed;
         if let Some(bit) = hold_bad {
             let rt = self.rise_t.unwrap_or(0);
-            self.report(Rule::tIH, None, format!("{} changed {} ps after CK (tIH {tih} ps)", ca_name(bit), t - rt));
+            self.report(
+                Rule::tIH,
+                None,
+                format!(
+                    "{} changed {} ps after CK (tIH {tih} ps)",
+                    ca_name(bit),
+                    t - rt
+                ),
+            );
         }
         if let Some(bit) = pw_bad {
-            self.report(Rule::tIPW, None, format!("{} pulse narrower than tIPW {tipw} ps", ca_name(bit)));
+            self.report(
+                Rule::tIPW,
+                None,
+                format!("{} pulse narrower than tIPW {tipw} ps", ca_name(bit)),
+            );
         }
     }
 
@@ -731,13 +798,29 @@ impl Device {
             if !good && let Rank::PowerDown { active, .. } = self.rank {
                 // §4.7: the clock may change only in self refresh or precharge power down, with ODT low.
                 if active {
-                    self.report(Rule::freq_change, None, "clock frequency changed in active power down".into());
+                    self.report(
+                        Rule::freq_change,
+                        None,
+                        "clock frequency changed in active power down".into(),
+                    );
                 } else if self.pins.odt.level() != Some(false) {
-                    self.report(Rule::freq_change, None, "clock frequency changed in precharge power down with ODT not low".into());
+                    self.report(
+                        Rule::freq_change,
+                        None,
+                        "clock frequency changed in precharge power down with ODT not low".into(),
+                    );
                 }
             }
             if !good && checked {
-                self.report(Rule::tCK_abs, None, format!("CK period {period} ps outside tCK(abs) [{}, {}] ps", tck + jmin, tck + jmax));
+                self.report(
+                    Rule::tCK_abs,
+                    None,
+                    format!(
+                        "CK period {period} ps outside tCK(abs) [{}, {}] ps",
+                        tck + jmin,
+                        tck + jmax
+                    ),
+                );
             }
             if let (Some(f), true) = (self.fall_t, checked)
                 && f > pr
@@ -753,7 +836,14 @@ impl Device {
                 && (self.cyc as i64 - entry_cycle as i64) <= self.tm.t("tCKSRE").nck
                 && !good
             {
-                self.report(Rule::tCKSRE, None, format!("clock changed/stopped {} nCK after SRE", self.cyc - entry_cycle));
+                self.report(
+                    Rule::tCKSRE,
+                    None,
+                    format!(
+                        "clock changed/stopped {} nCK after SRE",
+                        self.cyc - entry_cycle
+                    ),
+                );
             }
         }
         if good {
@@ -767,7 +857,9 @@ impl Device {
         self.slot_edge(2 * self.cyc);
         self.refresh_tick(t);
         // Finalize write bursts due at this edge (before the command of this edge).
-        let due: Vec<usize> = (0..self.writes.len()).filter(|&i| self.writes[i].finalize_cycle() <= self.cyc).collect();
+        let due: Vec<usize> = (0..self.writes.len())
+            .filter(|&i| self.writes[i].finalize_cycle() <= self.cyc)
+            .collect();
         for i in due.into_iter().rev() {
             let w = self.writes.remove(i);
             self.finalize_write(w);
@@ -789,7 +881,10 @@ impl Device {
             _ => {}
         }
         self.odt_edge(&frame);
-        let ctx = DecodeCtx { cke_prev, otf: self.mr.burst_mode() == BurstMode::Otf };
+        let ctx = DecodeCtx {
+            cke_prev,
+            otf: self.mr.burst_mode() == BurstMode::Otf,
+        };
         let cmd = command::decode(&frame, ctx);
         self.command(&frame, cmd);
         if let Some(c) = cke {
@@ -800,7 +895,10 @@ impl Device {
     fn ck_fall(&mut self) {
         let t = self.t;
         if let Some(r) = self.rise_t
-            && matches!(self.rank, Rank::Active | Rank::Init | Rank::PowerDown { .. })
+            && matches!(
+                self.rank,
+                Rank::Active | Rank::Init | Rank::PowerDown { .. }
+            )
             && self.stable > 0
         {
             let high = (t - r) as i64;
@@ -817,12 +915,16 @@ impl Device {
             return;
         }
         self.slot_edge(2 * self.cyc + 1);
+        self.odt_fall();
     }
 
     /// Command/address setup (tIS) at this rising edge, and record which bits were sampled (for tIH / tIPW).
     fn setup_check(&mut self, cke_prev: bool, f: &CaFrame) {
         let mut mask: u64 = 1 << B_CKE;
-        let active = matches!(self.rank, Rank::Active | Rank::Init | Rank::PowerDown { .. } | Rank::SelfRefresh { .. });
+        let active = matches!(
+            self.rank,
+            Rank::Active | Rank::Init | Rank::PowerDown { .. } | Rank::SelfRefresh { .. }
+        );
         if !active {
             self.ca_relevant_mask = 0;
             return;
@@ -855,7 +957,11 @@ impl Device {
         self.ca_relevant_mask = mask;
         if let Some(bit) = bad {
             let s = t - self.ca_change[bit as usize];
-            self.report(Rule::tIS, None, format!("{} set up {s} ps before CK (tIS {tis} ps)", ca_name(bit)));
+            self.report(
+                Rule::tIS,
+                None,
+                format!("{} set up {s} ps before CK (tIS {tis} ps)", ca_name(bit)),
+            );
         }
     }
 
@@ -867,17 +973,39 @@ impl Device {
         let tras_max = self.tm.tmax("tRAS(max)").map_or(i64::MAX / 4, |t| t.nck) as u64;
         for i in 0..self.banks.len() {
             let b = &self.banks[i];
-            if b.row.is_some() && !b.tras_max_reported && b.act.is_some_and(|a| now > a + tras_max) {
+            if b.row.is_some() && !b.tras_max_reported && b.act.is_some_and(|a| now > a + tras_max)
+            {
                 self.banks[i].tras_max_reported = true;
-                self.report(Rule::tRAS_max, Some(i as u32), "row open longer than 9 x tREFI".into());
+                self.report(
+                    Rule::tRAS_max,
+                    Some(i as u32),
+                    "row open longer than 9 x tREFI".into(),
+                );
             }
         }
         // tPD(max).
-        if let Rank::PowerDown { entry_t, max_reported: false, entry_cycle, active, slow } = self.rank {
+        if let Rank::PowerDown {
+            entry_t,
+            max_reported: false,
+            entry_cycle,
+            active,
+            slow,
+        } = self.rank
+        {
             let max = lit("tPD_max", 9 * self.tm.trefi.ps) as u64;
             if self.t - entry_t > max {
-                self.rank = Rank::PowerDown { entry_t, max_reported: true, entry_cycle, active, slow };
-                self.report(Rule::tPD_max, None, format!("power-down for {} ps > 9 x tREFI", self.t - entry_t));
+                self.rank = Rank::PowerDown {
+                    entry_t,
+                    max_reported: true,
+                    entry_cycle,
+                    active,
+                    slow,
+                };
+                self.report(
+                    Rule::tPD_max,
+                    None,
+                    format!("power-down for {} ps > 9 x tREFI", self.t - entry_t),
+                );
             }
         }
         // Initialization completes (§3.3.1 steps 10-12).
@@ -887,12 +1015,17 @@ impl Device {
             && self.dll_lock.is_some_and(|d| now >= d)
         {
             self.rank = Rank::Active;
-            self.refresh = Refresh { accrue: true, last_t: self.t, ..Refresh::default() };
+            self.refresh = Refresh {
+                accrue: true,
+                last_t: self.t,
+                ..Refresh::default()
+            };
         }
     }
 
     fn refresh_tick(&mut self, t: u64) {
-        let accrue = self.refresh.accrue && matches!(self.rank, Rank::Active | Rank::PowerDown { .. });
+        let accrue =
+            self.refresh.accrue && matches!(self.rank, Rank::Active | Rank::PowerDown { .. });
         if accrue {
             self.refresh.balance += (t - self.refresh.last_t) as i64;
         }
@@ -901,7 +1034,11 @@ impl Device {
         if self.refresh.balance > lit("tREFI_postpone", 9 * trefi) {
             if !self.refresh.postpone_reported {
                 self.refresh.postpone_reported = true;
-                self.report(Rule::tREFI_postpone, None, "more than 8 refreshes postponed (9 x tREFI without REF)".into());
+                self.report(
+                    Rule::tREFI_postpone,
+                    None,
+                    "more than 8 refreshes postponed (9 x tREFI without REF)".into(),
+                );
             }
         } else {
             self.refresh.postpone_reported = false;
@@ -916,7 +1053,9 @@ impl Device {
         let now = self.cyc;
         // tCPDED: NOP/DES on the edges after CKE goes low (§4.17.1).
         if let Some(from) = self.cpded_from {
-            if (now as i64 - from as i64) <= self.tm.t("tCPDED").nck && matches!(cmd, Command::CkeLow) {
+            if (now as i64 - from as i64) <= self.tm.t("tCPDED").nck
+                && matches!(cmd, Command::CkeLow)
+            {
                 if f.cs_n.level() != Some(true) && f.ras_n.level() != Some(true) {
                     // CKE low with a NOP on the bus is the legal power-down entry form; any other command is flagged below by decode.
                 }
@@ -926,7 +1065,11 @@ impl Device {
         }
         match cmd {
             Command::Unknown { pin } => {
-                self.report(Rule::x_cmd, None, format!("{pin} is X/Z at a CK rising edge"));
+                self.report(
+                    Rule::x_cmd,
+                    None,
+                    format!("{pin} is X/Z at a CK rising edge"),
+                );
                 return;
             }
             Command::Illegal { why } => {
@@ -939,13 +1082,24 @@ impl Device {
             Rank::PowerDown { .. } => {
                 match cmd {
                     Command::CkeLow => {
-                        if self.cpded_from.is_some() && f.cs_n.level() == Some(false) && f.ras_n.level() == Some(false) {
-                            self.report(Rule::tCPDED, None, "command registered while CKE is low (power down)".into());
+                        if self.cpded_from.is_some()
+                            && f.cs_n.level() == Some(false)
+                            && f.ras_n.level() == Some(false)
+                        {
+                            self.report(
+                                Rule::tCPDED,
+                                None,
+                                "command registered while CKE is low (power down)".into(),
+                            );
                         }
                     }
                     Command::Pdx => self.cmd_pdx(),
                     Command::Srx { .. } => self.cmd_pdx(),
-                    _ => self.report(Rule::state, None, format!("{} while in power-down", cmd.abbr())),
+                    _ => self.report(
+                        Rule::state,
+                        None,
+                        format!("{} while in power-down", cmd.abbr()),
+                    ),
                 }
                 return;
             }
@@ -954,10 +1108,16 @@ impl Device {
                     Command::CkeLow => {}
                     Command::Srx { nop } => self.cmd_srx(nop),
                     Command::Pdx => self.cmd_srx(true),
-                    _ => self.report(Rule::state, None, format!("{} while in self refresh", cmd.abbr())),
+                    _ => self.report(
+                        Rule::state,
+                        None,
+                        format!("{} while in self refresh", cmd.abbr()),
+                    ),
                 }
                 return;
             }
+            #[allow(clippy::collapsible_match)]
+            // init_command needs `&mut self`, which a match guard cannot take
             Rank::Init => {
                 if self.init_command(&cmd) {
                     return;
@@ -979,8 +1139,12 @@ impl Device {
         self.trace_line(|| format!("{trace_cmd:?}"));
         match cmd {
             Command::Act { ba, row } => self.cmd_act(ba, row, !f.a.is_known(0xffff)),
-            Command::Rd { ba, col, ap, burst } => self.cmd_rd(ba, col, ap, burst, !f.a.is_known(0x3ff | 1 << 11 | 1 << 13)),
-            Command::Wr { ba, col, ap, burst } => self.cmd_wr(ba, col, ap, burst, !f.a.is_known(0x3ff | 1 << 11 | 1 << 13)),
+            Command::Rd { ba, col, ap, burst } => {
+                self.cmd_rd(ba, col, ap, burst, !f.a.is_known(0x3ff | 1 << 11 | 1 << 13))
+            }
+            Command::Wr { ba, col, ap, burst } => {
+                self.cmd_wr(ba, col, ap, burst, !f.a.is_known(0x3ff | 1 << 11 | 1 << 13))
+            }
             Command::Pre { ba } => self.cmd_pre(Some(ba)),
             Command::Prea => self.cmd_pre(None),
             Command::Ref => self.cmd_ref(),
@@ -990,7 +1154,11 @@ impl Device {
             Command::Sre => self.cmd_sre(),
             Command::Pde => self.cmd_pde(),
             Command::Srx { .. } | Command::Pdx => {
-                self.report(Rule::state, None, format!("{} while not in power-down / self refresh", cmd.abbr()));
+                self.report(
+                    Rule::state,
+                    None,
+                    format!("{} while not in power-down / self refresh", cmd.abbr()),
+                );
             }
             _ => {}
         }
@@ -1046,10 +1214,21 @@ impl Device {
         }
         // write leveling / MPR restrictions
         if self.mr.write_leveling() && !matches!(cmd, Command::Mrs { .. }) {
-            self.report(Rule::wl_usage, None, format!("{} in write leveling mode (only NOP/DES and MRS)", cmd.abbr()));
+            self.report(
+                Rule::wl_usage,
+                None,
+                format!(
+                    "{} in write leveling mode (only NOP/DES and MRS)",
+                    cmd.abbr()
+                ),
+            );
         }
         if self.mr.mpr() && !matches!(cmd, Command::Rd { .. } | Command::Mrs { .. }) {
-            self.report(Rule::mpr_usage, None, format!("{} in MPR mode (only RD/RDA and MRS)", cmd.abbr()));
+            self.report(
+                Rule::mpr_usage,
+                None,
+                format!("{} in MPR mode (only RD/RDA and MRS)", cmd.abbr()),
+            );
         }
         // DLL on: a command that needs it
         if matches!(cmd, Command::Rd { .. }) {
@@ -1083,20 +1262,36 @@ impl Device {
                 (b.row, b.pre, b.rd_busy_until.max(b.wr_busy_until))
             };
             if row.is_some() {
-                self.report(Rule::state, Some(i as u32), format!("{what} with bank {i} open"));
+                self.report(
+                    Rule::state,
+                    Some(i as u32),
+                    format!("{what} with bank {i} open"),
+                );
             } else if let Some(p) = pre {
                 if p > now {
-                    self.report(Rule::state, Some(i as u32), format!("{what} before the auto precharge of bank {i} begins"));
+                    self.report(
+                        Rule::state,
+                        Some(i as u32),
+                        format!("{what} before the auto precharge of bank {i} begins"),
+                    );
                 } else {
                     self.need(Rule::tRP, Some(p), trp, Some(i as u32), what);
                 }
             }
             if busy > now {
-                self.report(Rule::state, Some(i as u32), format!("{what} while a burst of bank {i} is in progress"));
+                self.report(
+                    Rule::state,
+                    Some(i as u32),
+                    format!("{what} while a burst of bank {i} is in progress"),
+                );
             }
         }
         if self.bus_busy_until > now {
-            self.report(Rule::state, None, format!("{what} while a data burst is in progress"));
+            self.report(
+                Rule::state,
+                None,
+                format!("{what} while a data burst is in progress"),
+            );
         }
     }
 
@@ -1109,15 +1304,29 @@ impl Device {
             // reported by common_checks
         }
         if self.banks[i].row.is_some() {
-            self.report(Rule::state, Some(ba), "ACT to a bank with an open row".into());
+            self.report(
+                Rule::state,
+                Some(ba),
+                "ACT to a bank with an open row".into(),
+            );
         } else if let Some(p) = self.banks[i].pre {
             if p > now {
-                self.report(Rule::state, Some(ba), "ACT before the auto precharge of the bank begins".into());
+                self.report(
+                    Rule::state,
+                    Some(ba),
+                    "ACT before the auto precharge of the bank begins".into(),
+                );
             } else if self.banks[i].pre_from_wra {
                 // tDAL = WR + RU(tRP / tCK) from the end of the write data (Table 68; the precharge begin is WR after it, tRAS permitting).
                 let n = self.lat.wr + self.tm.t("tRP").nck;
                 let e = self.banks[i].last_wr_end;
-                self.need(Rule::tDAL, e, n, Some(ba), "end of write data to ACT after WRA");
+                self.need(
+                    Rule::tDAL,
+                    e,
+                    n,
+                    Some(ba),
+                    "end of write data to ACT after WRA",
+                );
             } else {
                 let n = self.tm.t("tRP").nck;
                 self.need(Rule::tRP, Some(p), n, Some(ba), "PRE to ACT");
@@ -1157,12 +1366,22 @@ impl Device {
         let ba = i as u32;
         let what = if write { "WR" } else { "RD" };
         if self.banks[i].row.is_none() {
-            self.report(Rule::state, Some(ba), format!("{what} to a bank without an open row"));
+            self.report(
+                Rule::state,
+                Some(ba),
+                format!("{what} to a bank without an open row"),
+            );
             return false;
         }
         let trcd = self.tm.t("tRCD").nck - self.lat.al;
         let act = self.banks[i].act;
-        self.need(Rule::tRCD, act, trcd.max(1), Some(ba), &format!("ACT to {what}"));
+        self.need(
+            Rule::tRCD,
+            act,
+            trcd.max(1),
+            Some(ba),
+            &format!("ACT to {what}"),
+        );
         true
     }
 
@@ -1175,7 +1394,13 @@ impl Device {
         if let Some(r) = lr {
             if write {
                 let ccd = if r.bc4 { tccd / 2 } else { tccd };
-                self.need(Rule::tRTW, Some(r.cycle), rl + ccd + 2 - wl, Some(ba), "RD to WR");
+                self.need(
+                    Rule::tRTW,
+                    Some(r.cycle),
+                    rl + ccd + 2 - wl,
+                    Some(ba),
+                    "RD to WR",
+                );
             } else {
                 self.need(Rule::tCCD, Some(r.cycle), tccd, Some(ba), "RD to RD");
             }
@@ -1185,7 +1410,13 @@ impl Device {
                 self.need(Rule::tCCD, Some(w.cycle), tccd, Some(ba), "WR to WR");
             } else {
                 let twtr = self.tm.t("tWTR").nck;
-                self.need(Rule::tWTR, Some(w.end), twtr, Some(ba), "end of write data to RD");
+                self.need(
+                    Rule::tWTR,
+                    Some(w.end),
+                    twtr,
+                    Some(ba),
+                    "end of write data to RD",
+                );
             }
         }
     }
@@ -1267,7 +1498,15 @@ impl Device {
         let base = col & !7 & ((1 << self.geo.col_bits) - 1);
         let mask = self.dq_mask() as u16;
         for off in order.iter().flatten() {
-            self.mem.write(crate::memory::Addr { ba, row, col: base | off }, Bits::x(16).masked(mask as u32), mask);
+            self.mem.write(
+                crate::memory::Addr {
+                    ba,
+                    row,
+                    col: base | off,
+                },
+                Bits::x(16).masked(mask as u32),
+                mask,
+            );
         }
     }
 
@@ -1298,14 +1537,25 @@ impl Device {
         }
         let t = self.t;
         self.refresh.window.push_back(t);
-        while self.refresh.window.front().is_some_and(|&w| t - w >= 2 * trefi as u64) {
+        while self
+            .refresh
+            .window
+            .front()
+            .is_some_and(|&w| t - w >= 2 * trefi as u64)
+        {
             self.refresh.window.pop_front();
         }
         if self.refresh.window.len() as i64 > lit("tREFI_burst", 16) {
-            self.report(Rule::tREFI_burst, None, format!("{} REF within 2 x tREFI (max 16)", self.refresh.window.len()));
+            self.report(
+                Rule::tREFI_burst,
+                None,
+                format!(
+                    "{} REF within 2 x tREFI (max 16)",
+                    self.refresh.window.len()
+                ),
+            );
         }
     }
-
 }
 
 pub(crate) fn ck_state(p: &PinsIn) -> Option<bool> {
@@ -1317,10 +1567,24 @@ pub(crate) fn ck_state(p: &PinsIn) -> Option<bool> {
 
 // The RD / WR command paths and the data capture live in `data.rs`.
 impl Device {
-    pub(crate) fn cmd_rd(&mut self, ba: u32, col: u32, ap: bool, burst: command::BurstSel, x_addr: bool) {
+    pub(crate) fn cmd_rd(
+        &mut self,
+        ba: u32,
+        col: u32,
+        ap: bool,
+        burst: command::BurstSel,
+        x_addr: bool,
+    ) {
         self.do_rd(ba, col, ap, burst, x_addr);
     }
-    pub(crate) fn cmd_wr(&mut self, ba: u32, col: u32, ap: bool, burst: command::BurstSel, x_addr: bool) {
+    pub(crate) fn cmd_wr(
+        &mut self,
+        ba: u32,
+        col: u32,
+        ap: bool,
+        burst: command::BurstSel,
+        x_addr: bool,
+    ) {
         self.do_wr(ba, col, ap, burst, x_addr);
     }
     pub(crate) fn rw_checks(&mut self, ba: u32, write: bool) -> bool {

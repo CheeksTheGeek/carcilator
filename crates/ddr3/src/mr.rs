@@ -199,11 +199,23 @@ pub fn wr_encode(wr: u32) -> u32 {
 
 /// Compose an MR0 op code. `bl`: 0 BL8, 1 OTF, 2 BC4.
 pub fn mr0(bl: u32, interleave: bool, cl: u32, wr: u32, dll_reset: bool, ppd_fast: bool) -> u32 {
-    bl | (interleave as u32) << 3 | cl_encode(cl) | wr_encode(wr) | (dll_reset as u32) << 8 | (ppd_fast as u32) << 12
+    bl | (interleave as u32) << 3
+        | cl_encode(cl)
+        | wr_encode(wr)
+        | (dll_reset as u32) << 8
+        | (ppd_fast as u32) << 12
 }
 
 /// MR1: DLL enable, output driver code, Rtt_Nom code, AL code, write leveling, TDQS, Qoff.
-pub fn mr1(dll_enable: bool, dic: u32, rtt_nom_code: u32, al_code: u32, wl: bool, tdqs: bool, qoff: bool) -> u32 {
+pub fn mr1(
+    dll_enable: bool,
+    dic: u32,
+    rtt_nom_code: u32,
+    al_code: u32,
+    wl: bool,
+    tdqs: bool,
+    qoff: bool,
+) -> u32 {
     (!dll_enable) as u32
         | ((dic >> 1) & 1) << 5
         | (dic & 1) << 1
@@ -226,13 +238,16 @@ pub fn mr3(mpr: bool, loc: u32) -> u32 {
     (mpr as u32) << 2 | loc
 }
 
-/// Decode a register into (field name, field value) as the generated MR table names them (used by the KAT).
-pub fn field_value(mr: usize, op: u32, bit_names: &[&str]) -> u32 {
-    bit_names.iter().fold(0, |a, n| {
-        let b = match *n {
-            "BA2" => 99,
-            s => s[1..].parse::<u32>().expect("address bit"),
-        };
-        (a << 1) | if b == 99 { 0 } else { (op >> b) & 1 }
-    }) + (mr as u32 * 0)
+/// Banks that keep their contents through self refresh for a PASR code (MR2 A2:A0, §3.4.4.1 Figure 11).
+pub fn pasr_retained_banks(code: u32) -> Vec<u32> {
+    match code & 7 {
+        0 => (0..8).collect(),
+        1 => (0..4).collect(),
+        2 => (0..2).collect(),
+        3 => vec![0],
+        4 => (2..8).collect(),
+        5 => (4..8).collect(),
+        6 => (6..8).collect(),
+        _ => vec![7],
+    }
 }

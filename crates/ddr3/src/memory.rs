@@ -54,7 +54,10 @@ impl Memory {
         let mask = self.mask;
         for (k, p) in self.pages.iter_mut() {
             if k.0 == ba {
-                *p = Page { val: vec![0; n], unk: vec![mask; n] };
+                *p = Page {
+                    val: vec![0; n],
+                    unk: vec![mask; n],
+                };
             }
         }
     }

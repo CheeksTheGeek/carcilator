@@ -41,7 +41,9 @@ pub enum Variant {
     /// tRFC rows: density in Mb.
     Density(u32),
     /// tREFI rows: `hot` = 85 C < Tcase <= 95 C.
-    Temp { hot: bool },
+    Temp {
+        hot: bool,
+    },
     /// tIS/tIH/tDS/tDH base values: the reference level.
     Level(Level),
     /// tWRPDEN / tWRAPDEN burst-mode variants.
@@ -53,7 +55,9 @@ pub enum Variant {
 pub enum Formula {
     TckAbsMin,
     TckAbsMax,
-    TerrNper { max: bool },
+    TerrNper {
+        max: bool,
+    },
     /// WR + roundup(tRP / tCK(avg)).
     Tdal,
     TrfcPlus10ns,
@@ -63,9 +67,13 @@ pub enum Formula {
     NineTrefi,
     RlPlus4Plus1,
     /// WL + burst + roundup(tWR / tCK).
-    WlPlusBurstPlusTwr { burst: u32 },
+    WlPlusBurstPlusTwr {
+        burst: u32,
+    },
     /// WL + burst + WR + 1.
-    WlPlusBurstPlusWrPlus1 { burst: u32 },
+    WlPlusBurstPlusWrPlus1 {
+        burst: u32,
+    },
     Tmod,
     WlMinus2,
     WlMinus1,
@@ -77,11 +85,20 @@ pub enum Lim {
     /// Dash or not printed: no limit.
     Absent,
     /// A number in the row's unit, in thousandths (`exclusive` = printed with '<').
-    Value { milli: i64, exclusive: bool },
+    Value {
+        milli: i64,
+        exclusive: bool,
+    },
     /// max(nck nCK, ns ns).
-    MaxNckNs { nck: u32, ns_milli: i64 },
+    MaxNckNs {
+        nck: u32,
+        ns_milli: i64,
+    },
     /// max(nck nCK, formula).
-    MaxNckFormula { nck: u32, formula: Formula },
+    MaxNckFormula {
+        nck: u32,
+        formula: Formula,
+    },
     Formula(Formula),
     /// "See 12.3 Standard Speed Bins".
     SpeedBin,
@@ -100,7 +117,14 @@ pub struct TimingRow {
     pub src: &'static str,
 }
 
-pub const GRADES: [&str; 6] = ["DDR3-800", "DDR3-1066", "DDR3-1333", "DDR3-1600", "DDR3-1866", "DDR3-2133"];
+pub const GRADES: [&str; 6] = [
+    "DDR3-800",
+    "DDR3-1066",
+    "DDR3-1333",
+    "DDR3-1600",
+    "DDR3-1866",
+    "DDR3-2133",
+];
 
 #[derive(Clone, Copy, Debug)]
 pub struct SpeedBin {

@@ -49,11 +49,21 @@ fn act(h: &mut Harness, ba: u32) -> u64 {
 }
 
 fn rd(ba: u32) -> Cmd {
-    Cmd::Rd { ba, col: 0, ap: false, bc4: Some(false) }
+    Cmd::Rd {
+        ba,
+        col: 0,
+        ap: false,
+        bc4: Some(false),
+    }
 }
 
 fn wr(ba: u32) -> Cmd {
-    Cmd::Wr { ba, col: 0, ap: false, bc4: Some(false) }
+    Cmd::Wr {
+        ba,
+        col: 0,
+        ap: false,
+        bc4: Some(false),
+    }
 }
 
 const D8: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -96,7 +106,10 @@ fn pdx(h: &mut Harness) -> u64 {
 }
 
 fn mrs_same(h: &Harness, m: u32) -> Cmd {
-    Cmd::Mrs { mr: m, op: h.dev.mode_registers().op[m as usize] }
+    Cmd::Mrs {
+        mr: m,
+        op: h.dev.mode_registers().op[m as usize],
+    }
 }
 
 fn refresh_n(h: &mut Harness, n: u32) {
@@ -174,7 +187,13 @@ fn cases() -> Vec<Case> {
         let rrd = nck(&h, "tRRD");
         let a = act(&mut h, 0);
         for k in 1..4u64 {
-            h.at_cycle(a + k * rrd, Cmd::Act { ba: k as u32, row: 1 });
+            h.at_cycle(
+                a + k * rrd,
+                Cmd::Act {
+                    ba: k as u32,
+                    row: 1,
+                },
+            );
         }
         let t = nck(&h, "tFAW");
         assert!(t > 4 * rrd);
@@ -229,7 +248,16 @@ fn cases() -> Vec<Case> {
     });
     case!(Rule::tDAL, &[], |bad| {
         let (mut h, _) = opened(&d(), 0);
-        let w = h.write(Cmd::Wr { ba: 0, col: 0, ap: true, bc4: Some(false) }, &D8, &WriteOpts::default());
+        let w = h.write(
+            Cmd::Wr {
+                ba: 0,
+                col: 0,
+                ap: true,
+                bc4: Some(false),
+            },
+            &D8,
+            &WriteOpts::default(),
+        );
         let end = w + h.dev.latency().wl() as u64 + 4;
         let t = nckl(&h, "tDAL(min)");
         h.at_cycle(gap(end, t, bad), Cmd::Act { ba: 0, row: 2 });
@@ -256,21 +284,32 @@ fn cases() -> Vec<Case> {
     case!(Rule::mr_reserved, &[], |bad| {
         let mut h = ready(&d());
         let op = h.dev.mode_registers().op[2];
-        h.tick(Cmd::Mrs { mr: if bad { 4 | 2 } else { 2 }, op });
+        h.tick(Cmd::Mrs {
+            mr: if bad { 4 | 2 } else { 2 },
+            op,
+        });
         h.des(20);
         h
     });
     case!(Rule::mr_cl, &[], |bad| {
         let mut h = ready(&d());
         let wr = h.wr;
-        let op = if bad { mr::mr0(1, false, 5, wr, true, true) } else { h.dev.mode_registers().op[0] };
+        let op = if bad {
+            mr::mr0(1, false, 5, wr, true, true)
+        } else {
+            h.dev.mode_registers().op[0]
+        };
         h.tick(Cmd::Mrs { mr: 0, op });
         h.des(20);
         h
     });
     case!(Rule::mr_cwl, &[], |bad| {
         let mut h = ready(&d());
-        let op = if bad { mr::mr2(0, 5, false, false, 0) } else { h.dev.mode_registers().op[2] };
+        let op = if bad {
+            mr::mr2(0, 5, false, false, 0)
+        } else {
+            h.dev.mode_registers().op[2]
+        };
         h.tick(Cmd::Mrs { mr: 2, op });
         h.des(20);
         h
@@ -286,7 +325,10 @@ fn cases() -> Vec<Case> {
     case!(Rule::mr_combination, &[], |bad| {
         let mut h = ready(&d());
         let cwl = h.cwl;
-        h.tick(Cmd::Mrs { mr: 2, op: mr::mr2(0, cwl, bad, true, 0) });
+        h.tick(Cmd::Mrs {
+            mr: 2,
+            op: mr::mr2(0, cwl, bad, true, 0),
+        });
         h.des(20);
         h
     });
@@ -439,7 +481,10 @@ fn cases() -> Vec<Case> {
         h
     });
     case!(Rule::tXPDLL, &[], |bad| {
-        let mut h = ready(&MrSetup { ppd_fast: false, ..d() });
+        let mut h = ready(&MrSetup {
+            ppd_fast: false,
+            ..d()
+        });
         let e = pde(&mut h);
         let p = nck(&h, "tPD");
         h.until(e + p);
@@ -455,7 +500,11 @@ fn cases() -> Vec<Case> {
         let mut h = ready(&d());
         h.cke = false;
         h.tick(Cmd::Des);
-        h.tick(if bad { Cmd::Act { ba: 0, row: 1 } } else { Cmd::Des });
+        h.tick(if bad {
+            Cmd::Act { ba: 0, row: 1 }
+        } else {
+            Cmd::Des
+        });
         h.des(4);
         h
     });
@@ -487,10 +536,25 @@ fn cases() -> Vec<Case> {
             rule,
             &[],
             Box::new(move |bad| {
-                let (mut h, _) = opened(&MrSetup { bl: if fixed { 2 } else { 1 }, ..d() }, 0);
+                let (mut h, _) = opened(
+                    &MrSetup {
+                        bl: if fixed { 2 } else { 1 },
+                        ..d()
+                    },
+                    0,
+                );
                 let data: &[u32] = if fixed { &D8[..4] } else { &D8 };
                 let bc4 = if fixed { None } else { Some(false) };
-                let w = h.write(Cmd::Wr { ba: 0, col: 0, ap, bc4 }, data, &WriteOpts::default());
+                let w = h.write(
+                    Cmd::Wr {
+                        ba: 0,
+                        col: 0,
+                        ap,
+                        bc4,
+                    },
+                    data,
+                    &WriteOpts::default(),
+                );
                 let t = nckl(&h, name);
                 h.until(gap(w, t, bad));
                 pde(&mut h);
@@ -502,7 +566,13 @@ fn cases() -> Vec<Case> {
     // ------------------------------------------------------------ ZQ
     case!(Rule::tZQinit, &[], |bad| {
         let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
-        let z = h.init_with(&d(), &InitKnobs { stop_at_zqcl: true, ..InitKnobs::default() });
+        let z = h.init_with(
+            &d(),
+            &InitKnobs {
+                stop_at_zqcl: true,
+                ..InitKnobs::default()
+            },
+        );
         let t = nck(&h, "tZQinit");
         h.at_cycle(gap(z, t, bad), Cmd::Act { ba: 0, row: 1 });
         h.des(4);
@@ -528,7 +598,13 @@ fn cases() -> Vec<Case> {
     case!(Rule::init_no_reset, &[], |bad| {
         let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
         if bad {
-            h.init_with(&d(), &InitKnobs { no_reset: true, ..InitKnobs::default() });
+            h.init_with(
+                &d(),
+                &InitKnobs {
+                    no_reset: true,
+                    ..InitKnobs::default()
+                },
+            );
         } else {
             h.init(&d());
         }
@@ -537,20 +613,42 @@ fn cases() -> Vec<Case> {
     case!(Rule::init_reset_pulse, &[], |bad| {
         let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
         let need = h.cfg.options.reset_power_up_ps;
-        h.init_with(&d(), &InitKnobs { reset_low_ps: Some(need - bad as u64), ..InitKnobs::default() });
+        h.init_with(
+            &d(),
+            &InitKnobs {
+                reset_low_ps: Some(need - bad as u64),
+                ..InitKnobs::default()
+            },
+        );
         h.des(2);
         h
     });
     case!(Rule::init_cke_before_reset, &[], |bad| {
         let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
         let need = h.cfg.options.cke_low_before_reset_ps;
-        h.init_with(&d(), &InitKnobs { cke_low_before_reset: Some(need - bad as u64), ..InitKnobs::default() });
+        h.init_with(
+            &d(),
+            &InitKnobs {
+                cke_low_before_reset: Some(need - bad as u64),
+                ..InitKnobs::default()
+            },
+        );
         h.des(2);
         h
     });
     case!(Rule::init_reset_to_cke, &[], |bad| {
         let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
-        let k = if bad { InitKnobs { reset_to_cke_short: true, ..InitKnobs::default() } } else { InitKnobs { reset_to_cke_exact: true, ..InitKnobs::default() } };
+        let k = if bad {
+            InitKnobs {
+                reset_to_cke_short: true,
+                ..InitKnobs::default()
+            }
+        } else {
+            InitKnobs {
+                reset_to_cke_exact: true,
+                ..InitKnobs::default()
+            }
+        };
         h.init_with(&d(), &k);
         h.des(2);
         h
@@ -558,26 +656,51 @@ fn cases() -> Vec<Case> {
     case!(Rule::init_clock, &[], |bad| {
         let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
         let need = 5u64.max(10_000u64.div_ceil(h.tck));
-        h.init_with(&d(), &InitKnobs { stable_periods: Some(need - bad as u64), ..InitKnobs::default() });
+        h.init_with(
+            &d(),
+            &InitKnobs {
+                stable_periods: Some(need - bad as u64),
+                ..InitKnobs::default()
+            },
+        );
         h.des(2);
         h
     });
     case!(Rule::tXPR, &[], |bad| {
         let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
-        h.init_with(&d(), &InitKnobs { txpr_delta: -(bad as i64), ..InitKnobs::default() });
+        h.init_with(
+            &d(),
+            &InitKnobs {
+                txpr_delta: -(bad as i64),
+                ..InitKnobs::default()
+            },
+        );
         h.des(2);
         h
     });
     case!(Rule::init_mrs_order, &[], |bad| {
         let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
         let order = if bad { [3, 2, 1, 0] } else { [2, 3, 1, 0] };
-        h.init_with(&d(), &InitKnobs { order: Some(order), ..InitKnobs::default() });
+        h.init_with(
+            &d(),
+            &InitKnobs {
+                order: Some(order),
+                ..InitKnobs::default()
+            },
+        );
         h.des(2);
         h
     });
     case!(Rule::init_incomplete, &[], |bad| {
         let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
-        let k = InitKnobs { before_zqcl: if bad { Some(Cmd::Act { ba: 0, row: 1 }) } else { None }, ..InitKnobs::default() };
+        let k = InitKnobs {
+            before_zqcl: if bad {
+                Some(Cmd::Act { ba: 0, row: 1 })
+            } else {
+                None
+            },
+            ..InitKnobs::default()
+        };
         h.init_with(&d(), &k);
         h.des(2);
         h
@@ -585,7 +708,13 @@ fn cases() -> Vec<Case> {
     case!(Rule::init_cke, &[], |bad| {
         let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
         if bad {
-            h.init_with(&d(), &InitKnobs { stop_after_cke: true, ..InitKnobs::default() });
+            h.init_with(
+                &d(),
+                &InitKnobs {
+                    stop_after_cke: true,
+                    ..InitKnobs::default()
+                },
+            );
             h.cke = false;
             h.tick(Cmd::Des);
             h.des(2);
@@ -599,14 +728,24 @@ fn cases() -> Vec<Case> {
         let mut h = ready(&d());
         let a = act(&mut h, 0);
         let t = nck(&h, "tRC");
-        h.at_cycle(a + t, Cmd::Act { ba: if bad { 0 } else { 1 }, row: 2 });
+        h.at_cycle(
+            a + t,
+            Cmd::Act {
+                ba: if bad { 0 } else { 1 },
+                row: 2,
+            },
+        );
         h.des(4);
         h
     });
     case!(Rule::cmd_illegal, &[], |bad| {
         let mut h = ready(&d());
         h.cke = false;
-        h.tick(if bad { Cmd::Act { ba: 0, row: 1 } } else { Cmd::Des });
+        h.tick(if bad {
+            Cmd::Act { ba: 0, row: 1 }
+        } else {
+            Cmd::Des
+        });
         h
     });
     case!(Rule::x_cmd, &[], |bad| {
@@ -689,7 +828,14 @@ fn cases() -> Vec<Case> {
         let (mut h, _) = opened(&d(), 0);
         let m = h.dev.timings().frac("tDQSS").1.unwrap();
         let lim = (m * h.tck as i64) / 1_000_000;
-        h.write(wr(0), &D8, &WriteOpts { shift_all: lim + bad as i64, ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                shift_all: lim + bad as i64,
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
@@ -700,7 +846,15 @@ fn cases() -> Vec<Case> {
         let tck = h.tck as i64;
         let s0 = h.dev.timings().frac("tDQSS").1.unwrap() * tck / 1_000_000;
         let hi = h.dev.timings().frac("tDQSH").1.unwrap() * tck / 1_000_000;
-        h.write(wr(0), &D8, &WriteOpts { shift_all: s0, shift_odd: hi - tck / 2 + 2 * bad as i64, ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                shift_all: s0,
+                shift_odd: hi - tck / 2 + 2 * bad as i64,
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
@@ -709,7 +863,15 @@ fn cases() -> Vec<Case> {
         let tck = h.tck as i64;
         let s0 = h.dev.timings().frac("tDQSS").1.unwrap() * tck / 1_000_000;
         let lo = (h.dev.timings().frac("tDQSH").0.unwrap() * tck + 999_999) / 1_000_000;
-        h.write(wr(0), &D8, &WriteOpts { shift_all: -s0, shift_odd: lo - tck / 2 - 2 * bad as i64, ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                shift_all: -s0,
+                shift_odd: lo - tck / 2 - 2 * bad as i64,
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
@@ -718,7 +880,14 @@ fn cases() -> Vec<Case> {
         let m = h.dev.timings().frac("tDQSH").1.unwrap();
         let tck = h.tck as i64;
         let lim = (m * tck) / 1_000_000;
-        h.write(wr(0), &D8, &WriteOpts { shift_from: Some((1, lim - tck / 2 + bad as i64)), ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                shift_from: Some((1, lim - tck / 2 + bad as i64)),
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
@@ -727,7 +896,14 @@ fn cases() -> Vec<Case> {
         let m = h.dev.timings().frac("tDQSL").1.unwrap();
         let tck = h.tck as i64;
         let lim = (m * tck) / 1_000_000;
-        h.write(wr(0), &D8, &WriteOpts { shift_from: Some((2, lim - tck / 2 + bad as i64)), ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                shift_from: Some((2, lim - tck / 2 + bad as i64)),
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
@@ -735,7 +911,14 @@ fn cases() -> Vec<Case> {
         let (mut h, _) = opened(&d(), 0);
         let m = h.dev.timings().frac("tWPRE").0.unwrap();
         let pre = (m * h.tck as i64 + 999_999) / 1_000_000 - bad as i64;
-        h.write(wr(0), &D8, &WriteOpts { preamble_ps: Some(pre), ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                preamble_ps: Some(pre),
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
@@ -743,25 +926,53 @@ fn cases() -> Vec<Case> {
         let (mut h, _) = opened(&d(), 0);
         let m = h.dev.timings().frac("tWPST").0.unwrap();
         let post = (m * h.tck as i64 + 999_999) / 1_000_000 - bad as i64;
-        h.write(wr(0), &D8, &WriteOpts { postamble_ps: Some(post), ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                postamble_ps: Some(post),
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
     case!(Rule::wr_strobe, &[], |bad| {
         let (mut h, _) = opened(&d(), 0);
-        h.write(wr(0), &D8, &WriteOpts { no_dqs: bad, ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                no_dqs: bad,
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
     case!(Rule::x_data, &[], |bad| {
         let (mut h, _) = opened(&d(), 0);
-        h.write(wr(0), &D8, &WriteOpts { x_beat: if bad { Some(3) } else { None }, ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                x_beat: if bad { Some(3) } else { None },
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
     case!(Rule::dq_setup_hold, &[], |bad| {
         let (mut h, _) = opened(&d(), 0);
-        h.write(wr(0), &D8, &WriteOpts { dq_at_edge: if bad { Some(3) } else { None }, ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                dq_at_edge: if bad { Some(3) } else { None },
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
@@ -769,7 +980,14 @@ fn cases() -> Vec<Case> {
         let (mut h, _) = opened(&d(), 0);
         h.dev.set_eye(EyeCfg::reference(h.cfg.grade)).unwrap();
         let (tds, _) = h.dev.eye_window().unwrap();
-        h.write(wr(0), &D8, &WriteOpts { dq_lead_ps: Some(tds - bad as i64), ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                dq_lead_ps: Some(tds - bad as i64),
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
@@ -779,7 +997,14 @@ fn cases() -> Vec<Case> {
         let (_, tdh) = h.dev.eye_window().unwrap();
         // the next beat's DQ change comes (tCK/2 - lead) after this beat's DQS edge
         let lead = h.tck as i64 / 2 - (tdh - bad as i64);
-        h.write(wr(0), &D8, &WriteOpts { dq_lead_ps: Some(lead), ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                dq_lead_ps: Some(lead),
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
@@ -791,7 +1016,15 @@ fn cases() -> Vec<Case> {
         // beat 1 changes (tCK/2 + lead0 - lead1) after beat 0's change
         let l0 = 150;
         let l1 = tck / 2 + l0 - dipw + bad as i64;
-        h.write(wr(0), &D8, &WriteOpts { dq_lead_ps: Some(l0), lead_beat: Some((1, l1)), ..WriteOpts::default() });
+        h.write(
+            wr(0),
+            &D8,
+            &WriteOpts {
+                dq_lead_ps: Some(l0),
+                lead_beat: Some((1, l1)),
+                ..WriteOpts::default()
+            },
+        );
         h.des(30);
         h
     });
@@ -857,22 +1090,44 @@ fn cases() -> Vec<Case> {
     });
     case!(Rule::mpr_usage, &[], |bad| {
         let mut h = ready(&d());
-        let m = h.tick(Cmd::Mrs { mr: 3, op: mr::mr3(true, 0) });
+        let m = h.tick(Cmd::Mrs {
+            mr: 3,
+            op: mr::mr3(true, 0),
+        });
         let t = nck(&h, "tMOD");
         h.until(m + t);
-        h.tick(Cmd::Rd { ba: 0, col: bad as u32, ap: false, bc4: Some(false) });
+        h.tick(Cmd::Rd {
+            ba: 0,
+            col: bad as u32,
+            ap: false,
+            bc4: Some(false),
+        });
         h.des(40);
         h
     });
     case!(Rule::tMPRR, &[Rule::state], |bad| {
         let mut h = ready(&d());
-        let m = h.tick(Cmd::Mrs { mr: 3, op: mr::mr3(true, 0) });
+        let m = h.tick(Cmd::Mrs {
+            mr: 3,
+            op: mr::mr3(true, 0),
+        });
         let t = nck(&h, "tMOD");
         h.until(m + t);
-        let r = h.tick(Cmd::Rd { ba: 0, col: 0, ap: false, bc4: Some(false) });
+        let r = h.tick(Cmd::Rd {
+            ba: 0,
+            col: 0,
+            ap: false,
+            bc4: Some(false),
+        });
         let end = r + h.dev.latency().rl() as u64 + 4;
         let t = nck(&h, "tMPRR");
-        h.at_cycle(gap(end, t, bad) + 0, Cmd::Mrs { mr: 3, op: mr::mr3(false, 0) });
+        h.at_cycle(
+            gap(end, t, bad),
+            Cmd::Mrs {
+                mr: 3,
+                op: mr::mr3(false, 0),
+            },
+        );
         h.des(10);
         h
     });
@@ -920,9 +1175,23 @@ fn cases() -> Vec<Case> {
         h.des(60);
         h
     });
+    // DLL off needs tCK >= tCK(DLL_OFF) (8 ns) and no ODT (§3.4.3.1, §4.5).
     case!(Rule::dll_off, &[], |bad| {
-        let mut h = Harness::fast(Width::X8, Density::Gb2, "DDR3-1600K");
-        h.init_with(&MrSetup { dll_enable: false, rtt_nom: bad as u32, ..d() }, &InitKnobs::default());
+        let cfg = Config::new_dll_off(Width::X8, Density::Gb2, "DDR3-1600K", 8000)
+            .unwrap()
+            .with_options(ddr3::Options {
+                reset_to_cke_ps: 200_000,
+                ..fast_options()
+            });
+        let mut h = Harness::new(cfg);
+        h.init_with(
+            &MrSetup {
+                dll_enable: false,
+                rtt_nom: bad as u32,
+                ..d()
+            },
+            &InitKnobs::default(),
+        );
         h.des(2);
         h
     });
@@ -947,7 +1216,11 @@ fn wl_enter(h: &mut Harness) -> u64 {
 }
 
 /// Rules whose limit is 1 nCK: the earlier edge is the command itself, so no negative test exists.
-const POSITIVE_ONLY: [(Rule, &str); 3] = [(Rule::tACTPDEN, "tACTPDEN"), (Rule::tPRPDEN, "tPRPDEN"), (Rule::tREFPDEN, "tREFPDEN")];
+const POSITIVE_ONLY: [(Rule, &str); 3] = [
+    (Rule::tACTPDEN, "tACTPDEN"),
+    (Rule::tPRPDEN, "tPRPDEN"),
+    (Rule::tREFPDEN, "tREFPDEN"),
+];
 
 fn run_chk() {
     let cases = cases();
@@ -955,22 +1228,50 @@ fn run_chk() {
     for (rule, shadow, f) in &cases {
         let pos = f(false);
         if !pos.rules().is_empty() {
-            failures.push(format!("{} positive (at the limit) reported:\n{}", rule.name(), pos.fmt_viol()));
+            failures.push(format!(
+                "{} positive (at the limit) reported:\n{}",
+                rule.name(),
+                pos.fmt_viol()
+            ));
         }
         let neg = f(true);
         let mut want: BTreeSet<Rule> = BTreeSet::from([*rule]);
         want.extend(shadow.iter().copied());
         if neg.rules() != want {
-            failures.push(format!("{} negative (one step inside) reported {:?}, want {:?}:\n{}", rule.name(), neg.rules(), want, neg.fmt_viol()));
+            failures.push(format!(
+                "{} negative (one step inside) reported {:?}, want {:?}:\n{}",
+                rule.name(),
+                neg.rules(),
+                want,
+                neg.fmt_viol()
+            ));
         }
     }
-    assert!(failures.is_empty(), "{} CHK failures:\n{}", failures.len(), failures.join("\n"));
-    eprintln!("CHK: {} rules, {} positive + {} negative tests", cases.len(), cases.len(), cases.len());
+    assert!(
+        failures.is_empty(),
+        "{} CHK failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    eprintln!(
+        "CHK: {} rules, {} positive + {} negative tests",
+        cases.len(),
+        cases.len(),
+        cases.len()
+    );
 }
 
 #[test]
 fn chk_every_core_rule() {
     run_chk();
+}
+
+/// The CHK suite again under the stressed `eval` contract (split CK legs, repeated calls, output loopback).
+#[test]
+fn chk_every_core_rule_under_eval_stress() {
+    set_stress(true);
+    run_chk();
+    set_stress(false);
 }
 
 /// Positive-only rules: the limit is 1 nCK (so the violation is the same edge) and the command at the limit is clean.
@@ -1013,7 +1314,11 @@ fn trc_equals_tras_plus_trp() {
         for _ in 0..60 {
             if let Ok(cfg) = Config::new(Width::X8, Density::Gb2, b.name, tck) {
                 let tm = ddr3::Timings::resolve(&cfg);
-                assert!(tm.t("tRC").nck <= tm.t("tRAS").nck + tm.t("tRP").nck, "{} tCK {tck}", b.name);
+                assert!(
+                    tm.t("tRC").nck <= tm.t("tRAS").nck + tm.t("tRP").nck,
+                    "{} tCK {tck}",
+                    b.name
+                );
             }
             tck += 25;
         }
@@ -1022,20 +1327,44 @@ fn trc_equals_tras_plus_trp() {
 
 #[test]
 fn chk_covers_every_core_rule() {
-    let covered: Vec<Rule> = cases().iter().map(|c| c.0).chain(POSITIVE_ONLY.iter().map(|p| p.0)).collect();
+    let covered: Vec<Rule> = cases()
+        .iter()
+        .map(|c| c.0)
+        .chain(POSITIVE_ONLY.iter().map(|p| p.0))
+        .collect();
     let set: BTreeSet<Rule> = covered.iter().copied().collect();
     assert_eq!(set.len(), covered.len(), "duplicate CHK case");
-    let core: BTreeSet<Rule> = Rule::ALL.iter().copied().filter(|r| r.owner() == Owner::Core).collect();
+    let core: BTreeSet<Rule> = Rule::ALL
+        .iter()
+        .copied()
+        .filter(|r| r.owner() == Owner::Core)
+        .collect();
     let missing: Vec<&str> = core.difference(&set).map(|r| r.name()).collect();
-    assert!(missing.is_empty(), "core rules without a CHK case: {missing:?}");
-    eprintln!("{} core rules, {} produced rules", core.len(), Rule::ALL.len() - core.len());
+    assert!(
+        missing.is_empty(),
+        "core rules without a CHK case: {missing:?}"
+    );
+    eprintln!(
+        "{} core rules, {} produced rules",
+        core.len(),
+        Rule::ALL.len() - core.len()
+    );
 }
 
 #[test]
 fn every_timing_param_is_classified() {
-    let mut names: Vec<&str> = ddr3::generated::TIMING_ROWS.iter().map(|r| r.name).collect();
+    let mut names: Vec<&str> = ddr3::generated::TIMING_ROWS
+        .iter()
+        .map(|r| r.name)
+        .collect();
     names.sort();
     names.dedup();
-    let unknown: Vec<&&str> = names.iter().filter(|n| ddr3::rules::classify_param(n).is_none()).collect();
-    assert!(unknown.is_empty(), "unclassified timing.toml parameters: {unknown:?}");
+    let unknown: Vec<&&str> = names
+        .iter()
+        .filter(|n| ddr3::rules::classify_param(n).is_none())
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "unclassified timing.toml parameters: {unknown:?}"
+    );
 }

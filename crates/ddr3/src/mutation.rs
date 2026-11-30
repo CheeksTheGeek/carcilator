@@ -24,10 +24,23 @@ pub struct Spec {
 fn parse() -> Option<Spec> {
     let v = std::env::var("DDR3_MUTATE").ok()?;
     let f: Vec<&str> = v.split(':').collect();
-    let d = |s: &str| s.parse::<i64>().unwrap_or_else(|_| panic!("bad DDR3_MUTATE delta: {v}"));
+    let d = |s: &str| {
+        s.parse::<i64>()
+            .unwrap_or_else(|_| panic!("bad DDR3_MUTATE delta: {v}"))
+    };
     Some(match f.as_slice() {
-        [kind @ ("param" | "paramk"), name, side, delta] => Spec { kind: (*kind).into(), name: (*name).into(), max: *side == "max", delta: d(delta) },
-        [kind @ ("rule" | "lit"), name, delta] => Spec { kind: (*kind).into(), name: (*name).into(), max: false, delta: d(delta) },
+        [kind @ ("param" | "paramk"), name, side, delta] => Spec {
+            kind: (*kind).into(),
+            name: (*name).into(),
+            max: *side == "max",
+            delta: d(delta),
+        },
+        [kind @ ("rule" | "lit"), name, delta] => Spec {
+            kind: (*kind).into(),
+            name: (*name).into(),
+            max: false,
+            delta: d(delta),
+        },
         _ => panic!("bad DDR3_MUTATE: {v}"),
     })
 }

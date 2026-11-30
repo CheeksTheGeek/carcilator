@@ -31,7 +31,18 @@ pub struct CaFrame {
 
 impl CaFrame {
     pub fn sample(t_ps: u64, cycle: u64, p: &PinsIn) -> CaFrame {
-        CaFrame { t_ps, cycle, cke: p.cke, cs_n: p.cs_n, ras_n: p.ras_n, cas_n: p.cas_n, we_n: p.we_n, ba: p.ba, a: p.a, odt: p.odt }
+        CaFrame {
+            t_ps,
+            cycle,
+            cke: p.cke,
+            cs_n: p.cs_n,
+            ras_n: p.ras_n,
+            cas_n: p.cas_n,
+            we_n: p.we_n,
+            ba: p.ba,
+            a: p.a,
+            odt: p.odt,
+        }
     }
 }
 
@@ -39,26 +50,50 @@ impl CaFrame {
 pub enum Command {
     Des,
     Nop,
-    Act { ba: u32, row: u32 },
-    Rd { ba: u32, col: u32, ap: bool, burst: BurstSel },
-    Wr { ba: u32, col: u32, ap: bool, burst: BurstSel },
-    Pre { ba: u32 },
+    Act {
+        ba: u32,
+        row: u32,
+    },
+    Rd {
+        ba: u32,
+        col: u32,
+        ap: bool,
+        burst: BurstSel,
+    },
+    Wr {
+        ba: u32,
+        col: u32,
+        ap: bool,
+        burst: BurstSel,
+    },
+    Pre {
+        ba: u32,
+    },
     Prea,
     Ref,
-    Mrs { mr: u32, op: u32 },
+    Mrs {
+        mr: u32,
+        op: u32,
+    },
     Zqcl,
     Zqcs,
     Sre,
     /// SRX / PDX with the command on the bus (false = DES form).
-    Srx { nop: bool },
+    Srx {
+        nop: bool,
+    },
     Pde,
     Pdx,
     /// CKE low on both edges (inside power down / self refresh).
     CkeLow,
     /// A pin the command needs is X/Z.
-    Unknown { pin: &'static str },
+    Unknown {
+        pin: &'static str,
+    },
     /// An encoding outside the truth tables.
-    Illegal { why: &'static str },
+    Illegal {
+        why: &'static str,
+    },
 }
 
 impl Command {
@@ -136,8 +171,11 @@ pub fn decode(f: &CaFrame, ctx: DecodeCtx) -> Command {
             (false, false) => Command::CkeLow,
         };
     }
-    let (Some(ras), Some(cas), Some(we)) = (f.ras_n.level(), f.cas_n.level(), f.we_n.level()) else {
-        return Command::Unknown { pin: "RAS#/CAS#/WE#" };
+    let (Some(ras), Some(cas), Some(we)) = (f.ras_n.level(), f.cas_n.level(), f.we_n.level())
+    else {
+        return Command::Unknown {
+            pin: "RAS#/CAS#/WE#",
+        };
     };
     let code = (ras as u32) << 2 | (cas as u32) << 1 | we as u32;
     // CKE transitions: only NOP (PDE / PDX / SRX) or REF with CKE falling (SRE) exist.
@@ -145,45 +183,66 @@ pub fn decode(f: &CaFrame, ctx: DecodeCtx) -> Command {
         (true, false) => {
             return match code {
                 0b111 => Command::Pde, // 111 = NOP
-                0b001 => Command::Sre,     // 001 = REF
-                _ => Command::Illegal { why: "CKE falling with a command other than NOP or REF (Table 6, Table 7)" },
+                0b001 => Command::Sre, // 001 = REF
+                _ => Command::Illegal {
+                    why: "CKE falling with a command other than NOP or REF (Table 6, Table 7)",
+                },
             };
         }
         (false, true) => {
             return match code {
                 0b111 => Command::Srx { nop: true },
-                _ => Command::Illegal { why: "CKE rising with a command other than NOP or DES (Table 7 notes 11, 12)" },
+                _ => Command::Illegal {
+                    why: "CKE rising with a command other than NOP or DES (Table 7 notes 11, 12)",
+                },
             };
         }
         _ => {}
     }
     let a = f.a;
-    let ba = match f.ba.all(3) {
-        Some(v) => v,
-        None => 8,
+    let ba = f.ba.all(3).unwrap_or(8);
+    let need_ba = |c: Command| {
+        if ba == 8 {
+            Command::Unknown { pin: "BA" }
+        } else {
+            c
+        }
     };
-    let need_ba = |c: Command| if ba == 8 { Command::Unknown { pin: "BA" } } else { c };
     match code {
         0b000 => {
             // MRS
             if ba == 8 || !a.is_known(0xffff) {
-                return Command::Unknown { pin: "BA/A (MRS op code)" };
+                return Command::Unknown {
+                    pin: "BA/A (MRS op code)",
+                };
             }
-            Command::Mrs { mr: ba & 3, op: a.val & 0xffff }.with_ba2(ba)
+            Command::Mrs {
+                mr: ba & 3,
+                op: a.val & 0xffff,
+            }
+            .with_ba2(ba)
         }
         0b001 => Command::Ref,
         0b010 => {
             // PRE / PREA
-            let Some(a10) = a.get(10) else { return Command::Unknown { pin: "A10" } };
-            if a10 { Command::Prea } else { need_ba(Command::Pre { ba }) }
+            let Some(a10) = a.get(10) else {
+                return Command::Unknown { pin: "A10" };
+            };
+            if a10 {
+                Command::Prea
+            } else {
+                need_ba(Command::Pre { ba })
+            }
         }
-        0b011 => {
-            need_ba(Command::Act { ba, row: a.val })
-        }
+        0b011 => need_ba(Command::Act { ba, row: a.val }),
         0b100 | 0b101 => {
             // 100 = WR (RAS# H, CAS# L, WE# L); 101 = RD
-            let Some(a10) = a.get(10) else { return Command::Unknown { pin: "A10" } };
-            let Some(a12) = a.get(12) else { return Command::Unknown { pin: "A12" } };
+            let Some(a10) = a.get(10) else {
+                return Command::Unknown { pin: "A10" };
+            };
+            let Some(a12) = a.get(12) else {
+                return Command::Unknown { pin: "A12" };
+            };
             let burst = if !ctx.otf {
                 BurstSel::Fixed
             } else if a12 {
@@ -192,12 +251,28 @@ pub fn decode(f: &CaFrame, ctx: DecodeCtx) -> Command {
                 BurstSel::Bc4
             };
             let col = column_of(a.val);
-            let c = if code == 0b101 { Command::Rd { ba, col, ap: a10, burst } } else { Command::Wr { ba, col, ap: a10, burst } };
+            let c = if code == 0b101 {
+                Command::Rd {
+                    ba,
+                    col,
+                    ap: a10,
+                    burst,
+                }
+            } else {
+                Command::Wr {
+                    ba,
+                    col,
+                    ap: a10,
+                    burst,
+                }
+            };
             need_ba(c)
         }
         0b110 => {
             // ZQ (RAS# H, CAS# H, WE# L)
-            let Some(a10) = a.get(10) else { return Command::Unknown { pin: "A10" } };
+            let Some(a10) = a.get(10) else {
+                return Command::Unknown { pin: "A10" };
+            };
             if a10 { Command::Zqcl } else { Command::Zqcs }
         }
         0b111 => Command::Nop,
@@ -209,7 +284,10 @@ impl Command {
     /// BA2 of an MRS must be 0 (RFU): flag it by turning the command into an MRS of the register with bit 2 kept in `mr` bit 2.
     fn with_ba2(self, ba: u32) -> Command {
         match self {
-            Command::Mrs { mr, op } => Command::Mrs { mr: (mr & 3) | (ba & 4), op },
+            Command::Mrs { mr, op } => Command::Mrs {
+                mr: (mr & 3) | (ba & 4),
+                op,
+            },
             c => c,
         }
     }

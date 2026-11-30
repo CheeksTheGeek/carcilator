@@ -15,21 +15,31 @@ pub fn bin_of(cfg: &Config) -> &'static SpeedBin {
 
 /// The (bin, CL, CWL) cell.
 pub fn cl_row(bin: &str, cl: u32, cwl: u32) -> Option<&'static ClRow> {
-    CL_ROWS.iter().find(|r| r.bin == bin && r.cl == cl && r.cwl == cwl)
+    CL_ROWS
+        .iter()
+        .find(|r| r.bin == bin && r.cl == cl && r.cwl == cwl)
 }
 
 fn in_band(r: &ClRow, tck: i64) -> bool {
-    !r.reserved && tck >= r.tck_min_ps && (tck < r.tck_max_ps || (r.max_incl && tck == r.tck_max_ps))
+    !r.reserved
+        && tck >= r.tck_min_ps
+        && (tck < r.tck_max_ps || (r.max_incl && tck == r.tck_max_ps))
 }
 
 /// Smallest tCK(avg) of any non-reserved cell of the bin (ps).
 pub fn bin_min_tck(bin: &str) -> Option<i64> {
-    CL_ROWS.iter().filter(|r| r.bin == bin && !r.reserved).map(|r| r.tck_min_ps).min()
+    CL_ROWS
+        .iter()
+        .filter(|r| r.bin == bin && !r.reserved)
+        .map(|r| r.tck_min_ps)
+        .min()
 }
 
 /// Is `cfg.tck_ps` inside a non-reserved band of the bin (any CL/CWL, optional cells included)?
 pub fn clock_in_bin(cfg: &Config) -> bool {
-    CL_ROWS.iter().any(|r| r.bin == cfg.bin && in_band(r, cfg.tck_ps as i64))
+    CL_ROWS
+        .iter()
+        .any(|r| r.bin == cfg.bin && in_band(r, cfg.tck_ps as i64))
 }
 
 /// Is (CL, CWL) allowed at the configured clock: both the CL row and the CWL row of the matrix accept tCK(avg)
@@ -47,13 +57,17 @@ pub fn pair_legal_at(cfg: &Config, cl: u32, cwl: u32, tck: i64) -> bool {
 
 /// Legal CL values at the clock (some CWL accepts it).
 pub fn legal_cls(cfg: &Config) -> Vec<u32> {
-    let mut v: Vec<u32> = (5..=14).filter(|&cl| (5..=10).any(|cwl| pair_legal(cfg, cl, cwl))).collect();
+    let mut v: Vec<u32> = (5..=14)
+        .filter(|&cl| (5..=10).any(|cwl| pair_legal(cfg, cl, cwl)))
+        .collect();
     v.dedup();
     v
 }
 
 pub fn legal_cwls(cfg: &Config) -> Vec<u32> {
-    (5..=10).filter(|&cwl| (5..=14).any(|cl| pair_legal(cfg, cl, cwl))).collect()
+    (5..=10)
+        .filter(|&cwl| (5..=14).any(|cl| pair_legal(cfg, cl, cwl)))
+        .collect()
 }
 
 /// The CL / CWL a controller would pick: the smallest legal pair (CL first, then CWL).

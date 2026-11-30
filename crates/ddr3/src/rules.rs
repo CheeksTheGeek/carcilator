@@ -188,9 +188,11 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tCKE_before_RESET" => rule(Rule::init_cke_before_reset),
         "tCK_stable" => rule(Rule::init_clock),
         "tCK(DLL_OFF)" => rule(Rule::dll_off),
-        "tCK(avg)" | "tCH(avg)" | "tCL(avg)" | "tJIT(per)" | "tJIT(per,lck)" | "tJIT(cc)" | "tJIT(cc,lck)" | "tERR(nper)" => Some(ClockStatistic),
+        "tCK(avg)" | "tCH(avg)" | "tCL(avg)" | "tJIT(per)" | "tJIT(per,lck)" | "tJIT(cc)"
+        | "tJIT(cc,lck)" | "tERR(nper)" => Some(ClockStatistic),
         n if n.starts_with("tERR(") => Some(ClockStatistic),
-        "tDQSQ" | "tQH" | "tLZ(DQ)" | "tHZ(DQ)" | "tRPRE" | "tRPST" | "tQSH" | "tQSL" | "tLZ(DQS)" | "tHZ(DQS)" | "tDQSCK" => Some(DeviceOutput),
+        "tDQSQ" | "tQH" | "tLZ(DQ)" | "tHZ(DQ)" | "tRPRE" | "tRPST" | "tQSH" | "tQSL"
+        | "tLZ(DQS)" | "tHZ(DQS)" | "tDQSCK" => Some(DeviceOutput),
         n => Rule::by_name(n).map(ParamUse::Rule),
     }
 }
@@ -214,7 +216,13 @@ pub struct Violation {
 
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "DDR3 {} violated at {} ps (cycle {})", self.rule.name(), self.t_ps, self.cycle)?;
+        write!(
+            f,
+            "DDR3 {} violated at {} ps (cycle {})",
+            self.rule.name(),
+            self.t_ps,
+            self.cycle
+        )?;
         if let Some(c) = self.command {
             write!(f, " by {c}")?;
         }

@@ -153,6 +153,9 @@ pub enum RxErr {
     UnknownK,
     /// Gen 2: a framing ordered set with one corrupt symbol of four (tolerated, 7.3.4; counts towards the Soft Error Count).
     FramingTolerated,
+    /// Gen 2: the data symbols after an SDS are idle (5Ah) in the other scrambling mode than the Disable Scrambling bits of the TS2 ordered sets say (rule `U3-G10`); the receiver
+    /// follows the line and switches mode.
+    ScrMode,
     /// Gen 2: a control block symbol inside a data block or the reverse (the block alignment is lost).
     BlockAlign,
     /// Gen 2: a SKP ordered set that is not 4N SKP symbols, SKPEND and the three seed symbols of the LFSR state.

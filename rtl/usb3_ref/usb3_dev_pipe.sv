@@ -23,7 +23,7 @@
 // Endpoint 4 OUT (isochronous OUT, never answered, report by vendor request C0h 52h) is implemented. Loopback slave (7.5.11: Gen 1 BERT, Gen 2 / Gen 2x2 block retransmission per lane), Compliance Mode CP0..CP8 (CP9..CP16 at 10 GT/s of a
 // Gen 2 capable port), lane polarity inversion and Gen 2 block header errors (7.3.12) are implemented. Not implemented: a loopback master, stream OUT, a SuperSpeed (non-SSP) partner in NEG mode, Gen 2 isochronous / streams.
 //
-// fault[6:0] (each is caught by one rule of the host-side checkers, tools/usb3/run_all.sh and run_ext.sh; the list below is the first part, the later faults are named at their code):
+// fault[6:0] (each is caught by one rule of the host-side checkers, tools/usb3/run_all.sh; the list below is the first part, the later faults are named at their code):
 //  58..63 lane faults of the dual-lane port (U3-W1..W5)    64..66 loopback slave faults (U3-B1, B3, B4)    67 no polarity correction (U3-PIPE-12)
 //  68 Recovery after a corrected block header, 69 an uncorrectable header read as data (U3-PIPE-13)    70 / 74 a loopback symbol altered on lane 0 / lane 1 (U3-B6)
 //  71 / 72 / 73 Compliance Mode CP9: a wrong scrambled symbol / CP10 skipped / SYNC only once (U3-Q1 / Q2 / Q1)    75 / 77 the LAU 14,000 / 7,000 clocks late (U3-P1)
@@ -58,6 +58,9 @@
 //  23 the first Gen 2 data packet header carries a wrong length replica                  U3-G6   (Gen 2)
 //  24 the first Gen 2 bulk IN payload ends in DPPABORT although its CRC-32 is good        U3-G7   (Gen 2)
 //  26 two SKP ordered sets within 128 TSEQ in Polling.RxEQ                                U3-G9   (Gen 2)
+//  78 after answering a host-initiated Ux exit the device sends nothing in Recovery          U3-P13  (host: +USB3_NOUXTIMER +USB3_UXEXIT=us)
+//  79 the device keeps scrambling its data blocks although the host's TS2 had Disable Scrambling  U3-G10 (Gen 2, host: +USB3_NOSCR)
+//  80 the device (LAU sender) answers an exit LFPS before its PM_ENTRY_TIMER ran out         U3-P14  (host: +USB3_NOLPMA)
 //  27 an extra TxStartBlock in the middle of a data block                                  U3-PIPE-9 (Gen 2)
 //  28 TxElecIdle is deasserted before the PhyStatus of the rate change                    U3-PIPE-10
 //  30 an SCD1 unit of three logic values                                                  U3-N1   (NEG)
@@ -233,6 +236,8 @@ module usb3_dev_pipe #(
   integer rx_act_t, last_tx_t, pend_t;
   integer pm_state, pm_ux, pm_t;
   integer traffic_t, lb_ready_t, pend_go_ux;
+  logic   tx_scr_off, rx_scr_off, rx_scr_off1;   // Gen 2: data blocks are not scrambled from the end of the SDS when the host's TS2 had Disable Scrambling (TS2 link function bit 3, 7.5.4.10.1); fault 79 keeps scrambling the TX
+  logic   stuck_rec;   // fault 78: after answering a host-initiated Ux exit the device sends nothing in Recovery (a stuck partner, U3-P13)
   logic   pend_go, func_wake_en, wake_init, exit_peer_seen, wake_notif_pend, dev_pm_done, u1_en, u2_en;
   logic   fault6_done, fault7_done, fault8_done, fault9_done, fault10_done;
   integer hot_sent, hot_clean_seen, hot_clean_sent;
@@ -777,9 +782,10 @@ module usb3_dev_pipe #(
       ctl = sy[12]; md = sy[11:8]; d = sy[7:0];
       tsl = (u_type == U_TS1 || u_type == U_TS2 || u_type == U_TSEQ);
       if (u_type == U_SDS && u_idx == 0) tx_dc = 0;
+      if (u_type == U_SDS && u_idx == 15) tx_scr_off = ts_last_lf[3] && (fault != 7'd79);
       w = d;
       case (md)
-        M_DATA: begin w = d ^ scr2_mask(t_scr); t_scr = scr2_adv8(t_scr); end
+        M_DATA: begin w = (tx_scr_off && !tsl) ? d : d ^ scr2_mask(t_scr); t_scr = scr2_adv8(t_scr); end
         M_RAW: w = d;
         M_RAWADV: begin w = d; t_scr = scr2_adv8(t_scr); end
         M_TS14: begin
@@ -886,9 +892,10 @@ module usb3_dev_pipe #(
       sc = lane ? t_scr1 : t_scr; dc = lane ? tx_dc1 : tx_dc; bal = lane ? tx_bal1 : tx_bal;
       md = sy[11:8]; d = sy[7:0];
       if (ut == U_SDS && idx == 0) dc = 0;
+      if (ut == U_SDS && idx == 15) tx_scr_off = ts_last_lf[3] && (fault != 7'd79);
       w = d;
       case (md)
-        M_DATA: begin w = d ^ scr2_mask(sc); sc = scr2_adv8(sc); end
+        M_DATA: begin w = (tx_scr_off && ut != U_TS1 && ut != U_TS2 && ut != U_TSEQ) ? d : d ^ scr2_mask(sc); sc = scr2_adv8(sc); end
         M_RAW: w = d;
         M_RAWADV: begin w = d; sc = scr2_adv8(sc); end
         M_TS14: begin
@@ -1847,11 +1854,12 @@ module usb3_dev_pipe #(
           end
         end else if (rg_kind == 8'he1) begin
           r_scr = scr2_adv8(r_scr);
+          if (rg_idx == 15) rx_scr_off = ts_last_lf[3];
           if (rg_idx == 15 && st == S_U0) want_rec = 1;
         end
         rg_idx = rg_idx + 1;
       end else begin
-        dv = d ^ scr2_mask(r_scr);
+        dv = rx_scr_off ? d : d ^ scr2_mask(r_scr);
         r_scr = scr2_adv8(r_scr);
         parse2(dv);
       end
@@ -2038,10 +2046,13 @@ module usb3_dev_pipe #(
           if (rg_idx1 < 16) r_scr1 = scr2_adv8(r_scr1);
         end else if (rg_kind1 == 8'h00) begin
           if (rg_idx1 == 15) r_scr1 = G2_SEED1;
-        end else if (rg_kind1 == 8'he1) r_scr1 = scr2_adv8(r_scr1);
+        end else if (rg_kind1 == 8'he1) begin
+          r_scr1 = scr2_adv8(r_scr1);
+          if (rg_idx1 == 15) rx_scr_off1 = ts_last_lf[3];
+        end
         rg_idx1 = rg_idx1 + 1;
       end else begin
-        dv = d ^ scr2_mask(r_scr1);
+        dv = rx_scr_off1 ? d : d ^ scr2_mask(r_scr1);
         r_scr1 = scr2_adv8(r_scr1);
         parse2(dv);
       end
@@ -2144,7 +2155,9 @@ module usb3_dev_pipe #(
           st = S_UX_ENTER; t_st = cyc; pd_wait = 0; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
           nxt = U_IDLE;
         end else if (pm_state == 1) begin
-          if (cyc - pm_t > 4000) pm_state = 3;   // PM_ENTRY_TIMER: LPMA lost, enter anyway
+          // PM_ENTRY_TIMER (Table 7-8: 8 us, 16 us in x2 operation, started after the last symbol of the LAU, 7.2.4.2.1): LPMA lost, enter anyway
+          // fault 80: the LAU sender answers an exit LFPS before its PM_ENTRY_TIMER ran out (U3-P14, needs the host's +USB3_NOLPMA)
+          if (cyc - pm_t > (((g2 ? 9697 : 4000) * (x2_on ? 2 : 1)) + 40) || (fault == 7'd80 && lfps_now && lf_rx_len >= 150)) pm_state = 3;
         end else if (pm_state == 0 && (((DEV_PM_UX == 2) ? u2_en : u1_en) || fault == 6'd14) && !dev_pm_done && DEV_PM_IDLE != 0 && configured
                      && ((q_n == 0 && !out_valid && !tx_pend && lcq_n == 0 && cred_full(0) && got_adv && cyc - traffic_t >= DEV_PM_IDLE)
                          || (fault == 6'd10 && !fault10_done && out_valid && got_adv && lcq_n == 0))) begin
@@ -2488,7 +2501,7 @@ module usb3_dev_pipe #(
     ncred = 4; remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
     out_dw0 = 0; out_dw1 = 0; out_dw2 = 0; lc_lo = 0; lc_hi = 0; ts_last_lf = 0; ts_last_two = 0; rx_dpp_n = 0;
-    traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0;
+    traffic_t = 0; lb_ready_t = 0; pend_go_ux = 0; pend_go = 0; func_wake_en = 0; wake_init = 0; exit_peer_seen = 0; wake_notif_pend = 0; dev_pm_done = 0; u1_en = 0; u2_en = 0; stuck_rec = 0; tx_scr_off = 0; rx_scr_off = 0; rx_scr_off1 = 0;
     fault6_done = 0; fault7_done = 0; fault8_done = 0; fault9_done = 0; fault10_done = 0;
     hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0; warm_armed = 1;
     g2 = 0; o_rate = 0; o_sb = 0; o_dv = 1; o_sh = 4'b0011; skp_int = 354; smask = 7; t_scr = G2_SEED; r_scr = G2_SEED; blk_pos = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
@@ -2757,13 +2770,13 @@ module usb3_dev_pipe #(
       end
       S_POLL_IDLE, S_REC_IDLE, S_HOT_EXIT: begin
         o_txei = 0;
-        if (u_idx >= u_len && idle_consec >= 8 && after_first >= 16 && !(st == S_POLL_IDLE && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on) && cyc - t_st < LOOP_LATE)) begin
+        if (u_idx >= u_len && idle_consec >= 8 && after_first >= 16 && !((st == S_POLL_IDLE || st == S_REC_IDLE) && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on) && cyc - t_st < LOOP_LATE)) begin
           if (st == S_HOT_EXIT) begin
             reset_function();
             enter_u0(0);
             emit_u0();
-          end else if (st == S_POLL_IDLE && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on)) begin
-            // the TS2 ordered sets of the Configuration substate carried the Loopback bit: this port is the loopback slave (7.5.4.10.2, 7.5.11)
+          end else if ((st == S_POLL_IDLE || st == S_REC_IDLE) && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on)) begin
+            // the TS2 ordered sets of the Configuration substate (Polling or Recovery, 7.5.10.5.2) carried the Loopback bit: this port is the loopback slave (7.5.4.10.2, 7.5.11)
             st = S_LOOP; t_st = cyc; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
             o_txei = 1;   // no symbol this clock (the data is ignored): electrical idle until the first symbol to retransmit
             l_ec = 0; l_berc_ec = 0; l_bert = 0; l_pend_com = 0; l_lock = 0; l_berc_i = 0; l_lfsr = 16'hffff; l_bdat = 0; l_bcnt = 0; l_brst = 0;
@@ -2821,9 +2834,10 @@ module usb3_dev_pipe #(
         end
       end
       S_REC_ACT: begin
-        o_txei = 0; o_txdet = 0;
+        o_txei = stuck_rec; o_txdet = 0;
         tx_linkfn = 0;
-        if (u_idx >= u_len && ts_consec >= 8) begin
+        if (stuck_rec) begin end
+        else if (u_idx >= u_len && ts_consec >= 8) begin
           go_state(S_REC_CFG);
           emit(U_TS2);
         end else if (u_idx >= u_len && skp_y >= skp_int) begin skp_y = skp_y - skp_int; emit(U_SKP); end
@@ -2975,6 +2989,7 @@ module usb3_dev_pipe #(
         if (lfps_now) exit_peer_seen = 1;
         if (cyc - t_st >= ux_exit_len && (!wake_init || exit_peer_seen)) begin
           o_txdet = 0; o_txei = 0;
+          stuck_rec = (fault == 7'd78 && !wake_init);
           wake_init = 0;
           skp_y = 0;
           go_state(S_REC_ACT);

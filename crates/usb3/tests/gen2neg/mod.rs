@@ -29,6 +29,9 @@ pub struct W2 {
     pub inj: [VecDeque<Sym>; 2],
     /// Data symbols sent since the last control block (block position as the receiver counts it).
     pub pos: [usize; 2],
+    /// The TS2 link function of each direction (bit 3: Disable Scrambling) and whether each direction stops scrambling its data blocks after its SDS.
+    pub lf2: [u8; 2],
+    pub scr_off: [bool; 2],
 }
 
 impl W2 {
@@ -45,6 +48,8 @@ impl W2 {
             cred: [[0; 2]; 2],
             inj: [VecDeque::new(), VecDeque::new()],
             pos: [0; 2],
+            lf2: [0; 2],
+            scr_off: [false; 2],
         }
     }
 
@@ -120,6 +125,7 @@ impl W2 {
             self.t += 12121;
         }
         for d in 0..2 {
+            self.tx[d].want_scr_off(self.scr_off[d]);
             self.tx[d].sync();
             for _ in 0..TSEQ_SETS {
                 self.tx[d].tseq();
@@ -128,7 +134,7 @@ impl W2 {
                 if i % 32 == 0 {
                     self.tx[d].sync();
                 }
-                self.tx[d].ts(i >= 12, 0);
+                self.tx[d].ts(i >= 12, if i >= 12 { self.lf2[d] } else { 0 });
             }
             self.tx[d].sds();
             for _ in 0..24 {
@@ -260,6 +266,15 @@ pub fn neg2(rule: Rule) -> Vec<&'static str> {
             w.tx[0].dph(&b, 5);
             w.tx[0].dpp(&[1, 2, 3, 4], crc32(&[1, 2, 3, 4]), false);
             w.ack(0, 0, 1);
+            w.end()
+        }
+        Rule::ScramblingMode => {
+            // the downstream port asserts Disable Scrambling in its TS2 and stops scrambling after its SDS; the upstream port keeps scrambling although the bit was asserted (G10, once:
+            // the checker's receiver follows the line afterwards)
+            w.lf2 = [8, 0];
+            w.scr_off = [true, false];
+            w.to_u0();
+            w.run(200);
             w.end()
         }
         Rule::NullCrc => {

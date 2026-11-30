@@ -79,3 +79,40 @@ fn a_port_that_stops_at_cp8_is_not_judged_against_cp9() {
     g.healthy();
     assert_eq!(g.end(), Vec::<&str>::new());
 }
+
+// ---- the bit-level content of CP10 .. CP16 (Table 6-14; defined here: LSb first, `comp::cp_bit`) ----
+
+#[test]
+fn the_unencoded_patterns_have_the_bits_of_table_6_14() {
+    use usb3::comp::cp_bit;
+    let bits = |n: u8, k: u64| -> Vec<u8> { (0..k).map(|i| u8::from(cp_bit(n, i))).collect() };
+    // AAh LSb first: 0, 1, 0, 1 ...; CCh: 0, 0, 1, 1 ...
+    assert_eq!(bits(10, 8), vec![0, 1, 0, 1, 0, 1, 0, 1]);
+    assert_eq!(bits(11, 8), vec![0, 0, 1, 1, 0, 0, 1, 1]);
+    // CP13 .. CP16: 64 ones, then 64 zeros, repeated
+    for n in 13..=16u8 {
+        assert!((0..64).all(|i| cp_bit(n, i)) && (64..128).all(|i| !cp_bit(n, i)) && (128..192).all(|i| cp_bit(n, i)), "CP{n}");
+    }
+    // CP12: x^15 + x^14 + 1 is maximal length: 32,767 bits per period with 16,384 ones, and it repeats
+    let ones = (0..32_767u64).filter(|&i| cp_bit(12, i)).count();
+    assert_eq!(ones, 16_384);
+    assert!((0..1000u64).all(|i| cp_bit(12, i) == cp_bit(12, i + 32_767)));
+    assert!((0..15).all(|i| cp_bit(12, i)), "all-ones seed: the first 15 output bits are ones");
+}
+
+#[test]
+fn a_bit_of_an_unencoded_pattern_that_is_wrong_is_q1_for_every_pattern() {
+    for pat in 10..=16u8 {
+        let mut g = Gen::new_g2();
+        g.go_cp9();
+        g.cp9(500);
+        g.ping();
+        // the pattern of the sequence that is due: CP10 after CP9, one ping later CP11 ...
+        for p in 10..pat {
+            g.pat(p, 40);
+            g.ping();
+        }
+        g.pat_flip(pat, 200, 100, 3);
+        assert_eq!(g.end(), vec!["U3-Q1"], "CP{pat}");
+    }
+}

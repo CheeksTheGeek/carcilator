@@ -101,6 +101,11 @@ impl TxAny {
     pub fn sync(&mut self) {
         if self.x2 { self.lt2.sync() } else { self.g2.sync() }
     }
+    /// Gen 2: data scrambling off / on from the end of the next SDS ordered set (7.5.4.10.1, Disable Scrambling).
+    pub fn want_scr_off(&mut self, off: bool) {
+        self.g2.want_scr_off(off);
+        self.lt2.want_scr_off(off);
+    }
     /// An SDS ordered set (Gen 2 only).
     pub fn sds(&mut self) {
         if self.x2 { self.lt2.sds() } else { self.g2.sds() }
@@ -141,6 +146,11 @@ impl RxAny {
         let mut r = RxAny { g1: SymRx::default(), g2: SymRx2::default(), gen2, x2, lr: LaneRx::default(), lr2: LaneRx2::new() };
         r.lr.rx.ssp = x2;
         r
+    }
+    /// Gen 2: the data scrambling expected from the next SDS ordered set on.
+    pub fn want_scr_off(&mut self, off: bool) {
+        self.g2.want_scr_off(off);
+        self.lr2.want_scr_off(off);
     }
     pub fn reset(&mut self) {
         if self.x2 && self.gen2 {
@@ -290,6 +300,8 @@ pub struct Timing {
     pub lb_wait_slave: bool,
     /// Loopback slave: stay in Polling.Idle this many ticks longer before entering Loopback (a slave that is late: the race the entry handshake covers).
     pub lb_slave_late: u64,
+    /// A master directed to enter Loopback from Recovery (`Mac::set_loopback_master_from_recovery`) goes to Recovery this long after it entered U0.
+    pub lb_rec_delay: u64,
     pub skp_interval: u32,
     /// SuperSpeedPlus Gen 2x1 operation (128b/132b, 4-bit sequence numbers, Type 1 / Type 2 credits).
     pub gen2: bool,
@@ -353,6 +365,7 @@ impl Timing {
             u2_exit_burst: us2(81),
             lb_wait_slave: true,
             lb_slave_late: 0,
+            lb_rec_delay: 0,
             skp_interval: 640,
             gen2: true,
             tick_ps: G2_TICK_PS,
@@ -413,6 +426,7 @@ impl Default for Timing {
             u2_exit_burst: 40_500,
             lb_wait_slave: true,
             lb_slave_late: 0,
+            lb_rec_delay: 0,
             skp_interval: 354,
             gen2: false,
             tick_ps: TICK_PS,
@@ -475,6 +489,18 @@ pub enum Fault {
     NoPmTimeout,
     /// Dual-lane operation: lane 1 never carries a symbol (a failed lane: Polling.Active cannot complete, the port falls back, Table 7-15).
     LaneDead,
+    /// A port that initiated a U1 / U2 exit ignores its Ux_EXIT_TIMER (7.2.4.2.1, 7.2.4.2.7): it stays in Recovery until the Recovery timers expire (rule `U3-P13`).
+    NoUxExitTimer,
+    /// A downstream port that requested U3 ignores the LAU it receives (a receiver-side drop: the LAU is on the line, the requester times out and goes on, 7.2.4.2.4).
+    IgnoreLau,
+    /// A port in Recovery sends nothing (a stuck partner: the other port's Ux_EXIT_TIMER is the only bound on its exit, rule `U3-P13`).
+    MuteRecovery,
+    /// A requester that accepted the LAU enters Ux without sending LPMA (the LPMA is lost: the LAU sender enters Ux at PM_ENTRY_TIMER, 7.2.4.2.3).
+    NoLpma,
+    /// Gen 1: the port does not correct a lane whose pair is swapped (it never drives `RxPolarity`: the link does not come up).
+    NoPolarity,
+    /// Gen 2: the port keeps scrambling its data blocks although scrambling was disabled (rule `U3-G10`; its receiver follows the specification).
+    KeepScrambling,
 }
 
 /// A packet received from the link partner.
@@ -492,6 +518,10 @@ pub struct RxPkt {
 /// Counters the testbenches print.
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
+    /// Gen 2 idle states entered with data scrambling disabled (this port stops scrambling after its SDS).
+    pub scr_off: u32,
+    /// Lanes whose polarity this port found inverted and corrected (`rx_pol`).
+    pub polarity_fixes: u32,
     pub u0_entries: u32,
     pub recoveries: u32,
     pub hp_tx: u32,
@@ -532,6 +562,9 @@ struct Slot {
     /// Sent as a deferred header packet (DF = 1, hub depth 1, no data packet payload): the stand-in for a hub's deferred packet (`Mac::df_next`).
     df: bool,
 }
+
+/// Symbols of a link command on the line (LCSTART: 4, two words of 2 symbols: 8; here counted per lane tick, rounded up).
+const LC_SYMS: u64 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pm {
@@ -659,6 +692,18 @@ pub struct Mac {
     hp_fail: u32,
     pm: Pm,
     pm_req: Option<Ux>,
+    /// Ux_EXIT_TIMER (7.2.4.2.1): the tick a U1 / U2 exit this port initiated started (cleared when the port is no longer exiting: U0 or any other state).
+    ux_exit_start: Option<u64>,
+    /// Directed to disable scrambling (the Disable Scrambling bit of the TS2 link function, Table 6-6 bit 3; Gen 2: both ports stop scrambling their data blocks after the SDS when
+    /// either TS2 had the bit, 7.5.4.10.1 / 7.5.10.5.1; **defined here**: the port directed asserts it, the partner disables on reception).
+    pub disable_scrambling: bool,
+    /// `RxPolarity` per lane (PIPE 8.17): the lane's pair arrives swapped, found from the D21.5 symbols a swapped TSEQ shows instead of D10.2 (6.4.2.1, 6.13.7); cleared in Rx.Detect.
+    pub rx_pol: [bool; 2],
+    pol_run: [u32; 2],
+    /// Consecutive failed U3 entry attempts of a downstream port (7.2.4.2.4: the third failure is eSS.Inactive).
+    u3_fails: u8,
+    /// Defect (rule `U3-P15`): a downstream port that goes on trying U3 entry after three consecutive failed attempts instead of going to eSS.Inactive.
+    pub no_u3_limit: bool,
     pm_pending_go: Option<Ux>,
     force_pm_accept: bool,
     /// Test hook (a slow responder): the LAU that accepts a low power request is sent this many ticks after the request arrived (0: at once). `lau_due` is the tick it is due.
@@ -790,6 +835,12 @@ impl Mac {
             hp_fail: 0,
             pm: Pm::Idle,
             pm_req: None,
+            ux_exit_start: None,
+            rx_pol: [false; 2],
+            disable_scrambling: false,
+            pol_run: [0; 2],
+            u3_fails: 0,
+            no_u3_limit: false,
             pm_pending_go: None,
             force_pm_accept: false,
             lau_delay: 0,
@@ -877,6 +928,21 @@ impl Mac {
             self.log.push(format!("t={} {:?} {:?} -> {:?}", self.now, self.role, self.st, s));
         }
         self.st = s;
+        if matches!(s, L::RxDetectQuiet | L::Inactive | L::Disabled) {
+            self.rx_pol = [false; 2];
+        }
+        if matches!(s, L::PollIdle | L::RecIdle) && self.cfg.gen2 {
+            // Gen 2: the Disable Scrambling bit of the TS2 sent or received decides the scrambling of the data blocks that follow the SDS (7.5.4.10.1, 7.5.10.5.1)
+            let off = self.disable_scrambling || self.rx_linkfn & 8 != 0;
+            self.tx.want_scr_off(off && self.fault != Fault::KeepScrambling);
+            self.rx.want_scr_off(off);
+            if off {
+                self.stats.scr_off += 1;
+            }
+        }
+        if !matches!(s, L::U1 | L::U2 | L::RecActive | L::RecConfig | L::RecIdle) {
+            self.ux_exit_start = None;
+        }
         self.t_st = self.now;
         self.ts_consec = 0;
         self.ts_last = None;
@@ -1014,6 +1080,7 @@ impl Mac {
         self.awaiting_dpp = None;
         self.pm = Pm::Idle;
         self.pm_req = None;
+        self.u3_fails = 0;
         self.pm_pending_go = None;
         self.hot_reset_attempt = false;
         self.want_recovery = None;
@@ -1055,6 +1122,8 @@ impl Mac {
         if self.ux_state().is_some() && self.lf == Lf::None {
             let (min, _) = self.exit_params();
             self.stats.exits_initiated += 1;
+            // Ux_EXIT_TIMER starts with the exit LFPS of a U1 / U2 exit; it is not applied to a U3 wakeup (7.2.4.2.7)
+            self.ux_exit_start = (self.st != L::U3).then_some(self.now);
             self.lf = Lf::Init { start: self.now, min };
         }
     }
@@ -1126,6 +1195,32 @@ impl Mac {
         self.poll_timeout_count = 0;
     }
 
+    /// Lane polarity (6.4.2.1, 6.13.7): in Polling.RxEQ the sixteen D10.2 symbols of a TSEQ arrive as D21.5 (B5h) when the lane's pair is swapped; a run of eight of them makes the
+    /// port drive `RxPolarity` for that lane (per lane at Gen 1x2). Gen 2 finds it from the SYNC ordered set in the PHY / RTL (README 7.17).
+    fn pol_note(&mut self, rx: Item) {
+        if self.st != L::PollRxEq || self.cfg.gen2 {
+            return;
+        }
+        let lanes = match rx {
+            Item::Sym(s) => [Some(s), None],
+            Item::Sym2(a, b) => [Some(a), Some(b)],
+            Item::Sym2One(l, s) => if l == 0 { [Some(s), None] } else { [None, Some(s)] },
+            _ => return,
+        };
+        for (l, s) in lanes.into_iter().enumerate() {
+            let Some(s) = s else { continue };
+            if !s.k && s.d == 0xb5 {
+                self.pol_run[l] += 1;
+                if self.pol_run[l] >= 8 && !self.rx_pol[l] && self.fault != Fault::NoPolarity {
+                    self.rx_pol[l] = true;
+                    self.stats.polarity_fixes += 1;
+                }
+            } else {
+                self.pol_run[l] = 0;
+            }
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------------------------------------
     /// One tick: consume the item received this tick, produce the item to transmit.
     pub fn tick(&mut self, rx: Item, far_term: bool) -> Item {
@@ -1134,6 +1229,7 @@ impl Mac {
             self.rx_hold = false;
             self.hold_until = 0;
         }
+        self.pol_note(rx);
         // receive side
         match rx {
             Item::Sym(s) if self.st == L::LoopActive => {
@@ -1568,7 +1664,7 @@ impl Mac {
                 }
             }
             Lc::Lau => {
-                if let Pm::Requested(ux, _) = self.pm {
+                if let (Pm::Requested(ux, _), true) = (self.pm, self.fault != Fault::IgnoreLau || !matches!(self.pm, Pm::Requested(Ux::U3, _))) {
                     self.lc_q.push_back(Lc::Lpma);
                     self.pm = Pm::Entering(ux);
                 }
@@ -1596,7 +1692,8 @@ impl Mac {
             self.lc_q.clear();
             self.lc_q.push_back(Lc::Lau);
             self.lau_due = self.now + self.lau_delay;
-            self.pm = Pm::Accepted(ux, self.now + self.cfg.pm_entry * self.x2f());
+            // PM_ENTRY_TIMER starts after the last symbol of the LAU is sent (7.2.4.2.1): the deadline is set when the LAU goes out (`u0_next_unit`)
+            self.pm = Pm::Accepted(ux, u64::MAX);
         } else {
             self.lc_q.push_back(Lc::Lxu);
         }
@@ -1616,6 +1713,7 @@ impl Mac {
             }
             Ux::U3 => {
                 self.stats.u3_entries += 1;
+                self.u3_fails = 0;
                 self.set(L::U3);
             }
         }
@@ -1730,12 +1828,13 @@ impl Mac {
                 self.idle_tx();
                 self.tx_pop()
             }
+            L::RecActive | L::RecConfig | L::RecIdle if self.fault == Fault::MuteRecovery => Item::Idle,
             L::RecActive => {
                 if self.ts_consec >= 8 && self.tx.is_empty() {
                     self.set(L::RecConfig);
                     return self.run(far_term);
                 }
-                if age >= self.cfg.rec_active_timeout {
+                if age >= self.cfg.rec_active_timeout || self.ux_exit_expired() {
                     self.set(L::Inactive);
                     return Item::Idle;
                 }
@@ -1747,7 +1846,7 @@ impl Mac {
                     self.set(L::RecIdle);
                     return self.run(far_term);
                 }
-                if age >= self.cfg.rec_config_timeout {
+                if age >= self.cfg.rec_config_timeout || self.ux_exit_expired() {
                     self.set(L::Inactive);
                     return Item::Idle;
                 }
@@ -1758,7 +1857,7 @@ impl Mac {
                 if self.idle_exit(true) {
                     return self.run(far_term);
                 }
-                if age >= self.cfg.rec_idle_timeout {
+                if age >= self.cfg.rec_idle_timeout || self.ux_exit_expired() {
                     self.set(L::Inactive);
                     return Item::Idle;
                 }
@@ -2118,7 +2217,9 @@ impl Mac {
             // a TS2 whose identifier symbols are TS1's D10.2
             self.send_ts(false, self.tx_linkfn);
         } else {
-            self.send_ts(two, self.tx_linkfn);
+            let lb = two && self.lb.master_req && (self.cfg.gen2 || !self.x2_on);
+            let lf = self.tx_linkfn | if two && self.disable_scrambling { 8 } else { 0 } | if lb { 4 } else { 0 };
+            self.send_ts(two, lf);
         }
         if self.first_seen {
             self.after_first += 1;
@@ -2166,8 +2267,8 @@ impl Mac {
                 self.replay_pre_u0();
                 return true;
             }
-            if !from_rec && (self.cfg.gen2 || !self.x2_on) && lf & 1 == 0 {
-                // Polling.Idle exits to Loopback: as the master when directed, as the slave when the partner's TS2 had the Loopback bit (7.5.4.10.2)
+            if (self.cfg.gen2 || !self.x2_on) && lf & 1 == 0 {
+                // Polling.Idle and Recovery.Idle (7.5.10.5.2) exit to Loopback: as the master when directed, as the slave when the partner's TS2 had the Loopback bit (7.5.4.10.2)
                 if self.lb.master_req {
                     self.lb_enter(true);
                     return true;
@@ -2298,6 +2399,12 @@ impl Mac {
     // ---------------- U0 ----------------
     fn run_u0(&mut self) -> Item {
         if self.tx.is_empty() {
+            if self.lb.rec_program.is_some() && self.now - self.t_st >= self.cfg.lb_rec_delay {
+                // directed to be the loopback master from Recovery (7.5.10.5.2): Recovery, with the Loopback bit in the TS2 of Recovery.Configuration
+                self.lb.master_req = true;
+                self.lb.program = self.lb.rec_program.take().unwrap_or_default();
+                self.want_recovery = Some("directed (Loopback)");
+            }
             if let Some(w) = self.want_recovery.take() {
                 self.recovery(w);
                 return Item::Idle;
@@ -2322,8 +2429,19 @@ impl Mac {
                     }
                 }
             }
-            if let Pm::Requested(_, d) = self.pm {
+            if let Pm::Requested(ux, d) = self.pm {
                 if self.now > d && self.fault != Fault::NoPmTimeout {
+                    if ux == Ux::U3 && self.role == Role::Down {
+                        // 7.2.4.2.4: no LAU -> Recovery and U3 entry is initiated again after re-entry to U0, unless this was the third consecutive failed attempt (eSS.Inactive)
+                        self.u3_fails += 1;
+                        if self.u3_fails >= 3 && !self.no_u3_limit {
+                            self.u3_fails = 0;
+                            self.pm = Pm::Idle;
+                            self.set(L::Inactive);
+                            return Item::Idle;
+                        }
+                        self.pm_req = Some(Ux::U3);
+                    }
                     self.recovery("PM_LC_TIMER");
                     return Item::Idle;
                 }
@@ -2362,6 +2480,14 @@ impl Mac {
             return;
         }
         if let Some(c) = self.lc_q.pop_front() {
+            if let (Lc::Lpma, Fault::NoLpma) = (c, self.fault) {
+                if let Pm::Entering(ux) = self.pm {
+                    self.enter_ux(ux);
+                } else {
+                    self.enter_ux(Ux::U1);
+                }
+                return;
+            }
             if let Lc::Lpma = c {
                 self.push_lc(c);
                 self.pm = Pm::Entering(match self.pm {
@@ -2372,6 +2498,10 @@ impl Mac {
             }
             self.push_lc(c);
             if let Lc::Lau = c {
+                if let Pm::Accepted(ux, _) = self.pm {
+                    // the symbols of the link command take `LC_SYMS` ticks; the timer starts after the last one
+                    self.pm = Pm::Accepted(ux, self.now + LC_SYMS + self.cfg.pm_entry * self.x2f());
+                }
                 // nothing further is sent after LAU until LPMA
             }
             return;
@@ -2559,6 +2689,11 @@ impl Mac {
                 Item::Lfps
             }
         }
+    }
+
+    /// Ux_EXIT_TIMER of a U1 / U2 exit this port initiated has run out before the link is back in U0: the port goes to eSS.Inactive (7.2.4.2.7).
+    fn ux_exit_expired(&self) -> bool {
+        self.fault != Fault::NoUxExitTimer && self.ux_exit_start.is_some_and(|s| self.now - s >= self.cfg.ux_exit)
     }
 
     fn recover_from_ux(&mut self) {

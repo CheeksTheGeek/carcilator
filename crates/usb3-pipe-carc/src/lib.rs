@@ -8,7 +8,11 @@
 //!
 //! Parameters: `ADDR` (device address the host assigns), `SEED`, `TSEQ_SETS` (TSEQ ordered sets in Polling.RxEQ, spec 65536), `QUIET` (Rx.Detect.Quiet in cycles, spec 6000000),
 //! `UX` (1: run the U1 / U2 phase after the bulk transfers), `NEG` / `HCAP2` (the host negotiates SuperSpeedPlus: SCD / LBPM, Gen 2x1 capable unless `HCAP2` is 0). Plusargs: `+USB3_SIZES=1,64,1024,3000` (bulk loopback sizes), `+USB3_SEED=n`, `+USB3_SETTLE=n` (cycles to run
-//! after the first violation before ending a fault run, default 20000), `+USB3_QUIET` (do not print each violation), `+USB3_NOUX`.
+//! after the first violation before ending a fault run, default 20000), `+USB3_QUIET` (do not print each violation), `+USB3_NOUX`. Host-side knobs of the power management / reset / training
+//! work (docs/ref/usb3/README.md 7.20 .. 7.24): `+USB3_NOLPMA` (the host enters Ux without sending the LPMA), `+USB3_U3FAULT=1 / 2` (the host ignores the LAU of its U3 requests / and does not stop
+//! after three failures), `+USB3_NOUXTIMER` and `+USB3_UXEXIT=us` (the host ignores Ux_EXIT_TIMER; the timer of host and checker in microseconds), `+USB3_HOSTPOL=m` (the host's receive pair of
+//! lane 0 / 1 is swapped on the board), `+USB3_NOSCR` (the host is directed to disable scrambling, Gen 2), `+USB3_LOOPREC` (the loopback master goes to Loopback from Recovery),
+//! `+USB3_PHYFAULT=5` (one bit of an unencoded compliance pattern is inverted). Counters in the PASS line: `hpol scr_off`.
 //!
 //! Output lines: `USB3 VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` and `PIPE VIOLATION [..] ...` per violation (at most 40 printed per checker);
 //! at the end `USB3 E2E PASS [<instance>] <counters>` or `USB3 E2E FAIL [<instance>]: <reason>` followed by `USB3 RULES [<instance>] <sorted ids>`, then `$finish`.
@@ -84,6 +88,8 @@ struct Ports {
 
 /// Decoder of the host's receive side (8b/10b with the free first disparity after idle).
 struct LineDec {
+    /// Gen 1: the net inversion of lane 0 / lane 1 at the host's receiver (board swap XOR the host MAC's `RxPolarity`, `+USB3_HOSTPOL`): the groups arrive complemented.
+    inv: [bool; 2],
     rd: Rd,
     free: bool,
     /// Gen 1x2: running disparity of lane 0 and lane 1 and their free first groups.
@@ -105,7 +111,7 @@ impl LineDec {
                 Item::Lfps
             }
             // an unencoded compliance pattern (CP10..CP16): the host is a compliance tester and never decodes it
-            LineItem::Pat(_) => Item::Idle,
+            LineItem::Pat(_) | LineItem::PatBits(..) => Item::Idle,
             LineItem::LfpsBoth => {
                 self.free = true;
                 self.free2 = [true; 2];
@@ -114,6 +120,7 @@ impl LineDec {
             LineItem::Code2(g) => {
                 let mut o = [Sym::d(0); 2];
                 for l in 0..2 {
+                    let g = [if self.inv[0] { !g[0] & 0x3ff } else { g[0] }, if self.inv[1] { !g[1] & 0x3ff } else { g[1] }];
                     let (mut d, mut rd) = decode(g[l], self.rd2[l]);
                     if self.free2[l] && !matches!(d, Dec::Ok { .. }) {
                         let alt = if self.rd2[l] == Rd::Minus { Rd::Plus } else { Rd::Minus };
@@ -145,6 +152,7 @@ impl LineDec {
                 Item::Sym2One(l, s)
             }
             LineItem::Code(g) => {
+                let g = if self.inv[0] { !g & 0x3ff } else { g };
                 let (mut d, mut rd) = decode(g, self.rd);
                 if self.free && !matches!(d, Dec::Ok { .. }) {
                     let o = if self.rd == Rd::Minus { Rd::Plus } else { Rd::Minus };
@@ -245,6 +253,10 @@ pub struct Usb3PipeHost {
     /// `+USB3_POLARITY=m`: the device's receive pair of lane 0 / lane 1 (bit 0 / bit 1) is swapped on the board (`Phy::pair_swapped`: every bit arrives complemented until the RTL asserts RxPolarity; the
     /// line checker taps the line before it, so it sees the logical stream; Gen 1: the 10-bit groups, Gen 2: the 132-bit blocks).
     pol_mask: u8,
+    /// `+USB3_LOOPREC`: the loopback master is directed from Recovery.
+    loop_rec: bool,
+    /// `+USB3_HOSTPOL=m`: the host's receive pair of lane 0 / lane 1 (bit 0 / bit 1) is swapped on the board; the host MAC corrects it with `RxPolarity` (Gen 1, README 7.21).
+    host_pol: [bool; 2],
     /// `+USB3_BHERR=m[,lane]`: once the host has sent its first bulk OUT data at 10 GT/s the header bits of the next data block that reaches the device's PHY (lane `lane`, default 0; 2 = both lanes of a Gen 2x2 link) are XORed with `m`
     /// (README 7.18). Cleared once injected.
     bh_mask: u8,
@@ -311,8 +323,41 @@ impl Foreign for Usb3PipeHost {
                 alt.t_reset = timing.t_reset * TICK_PS / G2_TICK_PS;
             }
         }
+        // +USB3_UXEXIT=us: Ux_EXIT_TIMER of the host and of the checker in microseconds instead of 6000 (scaled run, Gen 1 timing set); +USB3_NOUXTIMER: the host ignores it (U3-P13 with the
+        // RTL's fault 78, which keeps the device silent in Recovery after a host-initiated exit); +USB3_U3FAULT=1: the host ignores the LAU of its U3 requests, =2: and goes on after three
+        // failed attempts (U3-P15)
+        // +USB3_LOOPREC: the loopback master is directed from Recovery (7.5.10.5.2): the ports train to U0, 40 us later the host goes to Recovery with the Loopback bit in its TS2 (README 7.16)
+        let loop_rec = init.test_plusarg("USB3_LOOPREC");
+        if loop_rec {
+            timing.lb_rec_delay = 20_000;
+            if let Some(alt) = timing.alt.as_mut() {
+                alt.lb_rec_delay = 20_000 * TICK_PS / G2_TICK_PS;
+            }
+        }
+        let ux_exit_us = init.plusarg("USB3_UXEXIT=").and_then(|v| v.parse::<u64>().ok());
+        if let Some(u) = ux_exit_us {
+            timing.ux_exit = usb3::mac::us(u);
+        }
         let mut host = Host::new(timing);
         host.mac.verbose = init.test_plusarg("USB3_TRACE");
+        if init.test_plusarg("USB3_NOUXTIMER") {
+            host.mac.fault = Fault::NoUxExitTimer;
+        }
+        // +USB3_NOSCR: the host is directed to disable scrambling (Gen 2: the Disable Scrambling bit in its TS2; both ports stop scrambling their data blocks after the SDS, README 7.23);
+        // the RTL's +FAULT=79 keeps scrambling its own data blocks (rule U3-G10)
+        host.mac.disable_scrambling = init.test_plusarg("USB3_NOSCR");
+        // +USB3_NOLPMA: the host enters Ux without sending the LPMA (it was lost): the LAU sender enters Ux at its PM_ENTRY_TIMER (7.2.4.2.3, rule U3-P14 watches its exit answer)
+        if init.test_plusarg("USB3_NOLPMA") {
+            host.mac.fault = Fault::NoLpma;
+        }
+        match init.plusarg("USB3_U3FAULT=").and_then(|v| v.parse::<u8>().ok()) {
+            Some(1) => host.mac.fault = Fault::IgnoreLau,
+            Some(2) => {
+                host.mac.fault = Fault::IgnoreLau;
+                host.mac.no_u3_limit = true;
+            }
+            _ => {}
+        }
         // +USB3_DNHOLD=n: the host stops releasing Rx header buffers for n ticks once the first device notification has arrived (credits are not returned; used with the RTL's NOTIFY_BURST)
         host.mac.dn_hold = init.plusarg("USB3_DNHOLD=").and_then(|v| v.parse().ok()).unwrap_or(0);
         let seed = init.plusarg("USB3_SEED=").and_then(|v| v.parse().ok()).unwrap_or(init.param_int("SEED").unwrap_or(1) as u64);
@@ -326,7 +371,12 @@ impl Foreign for Usb3PipeHost {
         let looped = init.param_int("LOOP").unwrap_or(0) != 0;
         if looped {
             // the Loopback bit in the host's Polling.Configuration TS2: BRST, BDAT, BERC (the slave answers BCNT), BDAT, BERC, exit (README 7.16)
-            host.mac.set_loopback_master(&[LbCmd::Brst, LbCmd::Bdat(500), LbCmd::Berc, LbCmd::Bdat(400), LbCmd::Berc, LbCmd::Exit]);
+            let prog = [LbCmd::Brst, LbCmd::Bdat(500), LbCmd::Berc, LbCmd::Bdat(400), LbCmd::Berc, LbCmd::Exit];
+            if loop_rec {
+                host.mac.set_loopback_master_from_recovery(&prog);
+            } else {
+                host.mac.set_loopback_master(&prog);
+            }
             // +USB3_LOOPFAULT=n: the master's nth BDAT symbol has a bit flipped (U3-B2); +USB3_NOWAIT: the program starts at once, without the entry handshake
             if let Some(n) = init.plusarg("USB3_LOOPFAULT=").and_then(|v| v.parse::<u32>().ok()) {
                 host.mac.fault = Fault::LoopBdat(n);
@@ -345,7 +395,8 @@ impl Foreign for Usb3PipeHost {
                 let data: Vec<u8> = (0..100u32).map(|i| (i as u8).wrapping_add(fill)).collect();
                 host.jobs.push_back(Job::GoUx(ux));
                 // stay in the low power state long enough for the PHY to reach P1 / P2 (the host would otherwise wake the link at once)
-                host.jobs.push_back(Job::Delay(5000));
+                // +USB3_UXDELAY=n: the delay in ticks (default 5000 = 10 us; a delay under 8 us puts the host's exit inside the LAU sender's PM_ENTRY_TIMER, U3-P14)
+                host.jobs.push_back(Job::Delay(init.plusarg("USB3_UXDELAY=").and_then(|v| v.parse().ok()).unwrap_or(5000)));
                 host.jobs.push_back(Job::BulkOut(data.clone()));
                 host.jobs.push_back(Job::BulkIn { expect: data });
             }
@@ -478,6 +529,7 @@ impl Foreign for Usb3PipeHost {
                     Some(2) => PhyFault::RxStartEveryByte,
                     Some(3) => PhyFault::TxBlockMix,
                     Some(4) => PhyFault::TxBlockMixCtl,
+                    Some(5) => PhyFault::TxPatBit,
                     _ => PhyFault::None,
                 };
                 p
@@ -506,6 +558,9 @@ impl Foreign for Usb3PipeHost {
                     c.comp_max = if neg { 16 } else { 8 };
                     // +USB3_BERTERR=n: line errors the harness declares (U3-B4 allows this many differing BDAT symbols in the slave's retransmission)
                     c.bert_channel_errors = berr;
+                    if let Some(u) = ux_exit_us {
+                        c.ux_exit_ps = u * 1_000_000;
+                    }
                     c.act_timeout = act_to * TICK_PS / ticks_ps;
                     if warm != 0 {
                         // scaled Warm Reset limits (defined here): tReset 0.8..1.2 x WARM, the upstream declares the detection within 0.1..0.5 x WARM, bursts of at least WARM / 12 are read as Warm Reset
@@ -520,7 +575,7 @@ impl Foreign for Usb3PipeHost {
                 if neg { CheckCfg::auto(g1, mk(CheckCfg::gen2(), G2_TICK_PS)) } else { g1 }
             }),
             enc: Encoder::default(),
-            dec: LineDec { rd: Rd::Minus, free: true, rd2: [Rd::Minus; 2], free2: [true; 2] },
+            dec: LineDec { inv: [false; 2], rd: Rd::Minus, free: true, rd2: [Rd::Minus; 2], free2: [true; 2] },
             h2d: LWire::default(),
             d2h: LWire::default(),
             host_next: 0,
@@ -547,6 +602,8 @@ impl Foreign for Usb3PipeHost {
             looped,
             loop_end: None,
             pol_mask: init.plusarg("USB3_POLARITY=").and_then(|v| v.parse().ok()).unwrap_or(0),
+            loop_rec,
+            host_pol: { let m = init.plusarg("USB3_HOSTPOL=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0); [m & 1 != 0, m & 2 != 0] },
             bh_mask: init.plusarg("USB3_BHERR=").and_then(|v| v.split(',').next().and_then(|x| x.parse().ok())).unwrap_or(0),
             bh_lane: init.plusarg("USB3_BHERR=").and_then(|v| v.split(',').nth(1).and_then(|x| x.parse().ok())).unwrap_or(0),
             comp: init.test_plusarg("USB3_COMPLIANCE").then(|| CompTester { dwell: init.plusarg("USB3_DWELL=").and_then(|v| v.parse().ok()).unwrap_or(8000), started: None, pings: 0, next_ping: 0, ping_until: 0, done: false }),
@@ -690,6 +747,13 @@ impl Usb3PipeHost {
     fn host_step(&mut self) {
         let th = self.host_next;
         let rx_line = self.d2h.sample(th);
+        let inv = [self.host_pol[0] ^ self.host.mac.rx_pol[0], self.host_pol[1] ^ self.host.mac.rx_pol[1]];
+        if inv != self.dec.inv {
+            // the groups change polarity here: the next group may start at either disparity
+            self.dec.inv = inv;
+            self.dec.free = true;
+            self.dec.free2 = [true; 2];
+        }
         let rx_item = self.dec.dec(rx_line);
         if self.trace
             && let Item::Sym(sy) = rx_item
@@ -783,7 +847,9 @@ impl Usb3PipeHost {
         let violated = self.first_violation.is_some();
         // a loopback run goes on for 60000 cycles after the host's exit handshake so that the slave's exit burst is measured too (U3-B5), and has a limit of its own
         if self.looped {
-            if self.host.stats.done && self.loop_end.is_none() {
+            // from Recovery (+USB3_LOOPREC) the host program is "done" at the U0 entry: the run waits for the host's Loopback exit (or 6,000,000 cycles)
+            let exited = !self.loop_rec || self.host.mac.stats.lb_exits > 0 || self.cyc > 6_000_000;
+            if self.host.stats.done && exited && self.loop_end.is_none() {
                 self.loop_end = Some(self.cyc + 60_000);
             }
             if self.cyc > 6_000_000 && !self.host.stats.done {
@@ -836,9 +902,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} lb_blk={} lb_berr={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} hpol={} scr_off={} lb_blk={} lb_berr={} cycles={} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, m.polarity_fixes, m.scr_off, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

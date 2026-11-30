@@ -124,6 +124,12 @@ pub struct CtlCycle {
     pub wrlvl_strobe: bool,
     pub rdlvl_en: bool,
     pub rdlvl_gate_en: bool,
+    /// `dfi_freq_ratio` (DFI 4.0 Table 15: 0 = 1:1, 1 = 1:2, 2 = 1:4); checked only when `DfiCfg::freq_ratio_signal`.
+    pub freq_ratio: u8,
+    /// `dfi_frequency` (5 bits, Table 15); checked only when `DfiCfg::freq_range > 0`.
+    pub frequency: u8,
+    /// `dfi_lvl_pattern` (DDR4 encoding, Table 42), valid while a read leveling enable is asserted.
+    pub lvl_pattern: u8,
     /// An unknown (X/Z) bit on a control signal of this cycle (set by the simulator glue, PLAN.md D4).
     pub ctl_unknown: bool,
 }
@@ -142,6 +148,9 @@ impl CtlCycle {
             wrlvl_strobe: false,
             rdlvl_en: false,
             rdlvl_gate_en: false,
+            freq_ratio: 0,
+            frequency: 0,
+            lvl_pattern: 0,
             ctl_unknown: false,
         }
     }
@@ -169,6 +178,8 @@ pub struct PhyCycle {
     /// Read leveling / gate response, one bit per byte lane.
     pub rdlvl_resp: u16,
     pub err: bool,
+    /// `dfi_error_info` (4 bits, Tables 23 and 46), valid while `err` is set.
+    pub err_info: u8,
 }
 
 impl Default for PhyCycle {
@@ -186,34 +197,69 @@ impl Default for PhyCycle {
             wrlvl_resp: 0,
             rdlvl_resp: 0,
             err: false,
+            err_info: 0,
         }
     }
 }
 
-/// DFI timing parameters. The latencies are in memory clocks (= phases), see docs/ref/dfi/README.md; the update / low power
-/// windows are in DFI clocks.
+/// DFI timing parameters (DFI 4.0 Tables 6, 8, 11, 14, 16, 19, 22). The latencies `tctrl_delay`, `wr_path`, `tphy_*`, `trddata_en` are in
+/// DFI PHY clocks = memory clocks = phases (Table 8 note b: "defined in terms of DFI PHY clock cycles for frequency ratio systems"); every other
+/// parameter is in DFI clocks, as the specification defines it. Values the specification leaves to the MC, PHY or system are "defined here"
+/// (docs/ref/dfi/README.md, parameter table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DfiTiming {
-    /// Command latency: DFI control bus to DRAM pins.
+    /// Command latency: DFI control bus to DRAM pins (Table 6).
     pub tctrl_delay: u32,
     /// Write data latency: `dfi_wrdata_en` to the data on DQ (R, at least 2 so the DQS preamble can start in time).
     pub wr_path: u32,
-    /// Write command to `dfi_wrdata_en`.
+    /// Write command to `dfi_wrdata_en` (Table 8).
     pub tphy_wrlat: u32,
-    /// `dfi_wrdata_en` to the data (0: data is in the enabled phase).
+    /// `dfi_wrdata_en` to the data (Table 8; 0: data is in the enabled phase).
     pub tphy_wrdata: u32,
-    /// Read command to `dfi_rddata_en`.
+    /// Read command to `dfi_rddata_en` (Table 11).
     pub trddata_en: u32,
-    /// `dfi_rddata_en` to `dfi_rddata_valid`.
+    /// `dfi_rddata_en` to `dfi_rddata_valid`, maximum (Table 11).
     pub tphy_rdlat: u32,
-    /// DFI clocks the PHY takes between `dfi_init_start` and `dfi_init_complete`.
+    /// Write data enable to the end of the write transfer on the DRAM bus (Table 8), DFI clocks.
+    pub twrdata_delay: u32,
+    /// Maximum DFI clocks from `dfi_init_start` (after a frequency change request) deassert to `dfi_init_complete` assert (Table 16).
     pub tinit_complete: u32,
+    /// DFI clocks `dfi_init_start` is held to give the PHY time to answer a frequency change request (Table 16, MC defined).
+    pub tinit_start: u32,
     pub tctrlupd_min: u32,
     pub tctrlupd_max: u32,
+    /// `dfi_phyupd_req` to `dfi_phyupd_ack`, maximum (Table 14).
     pub tphyupd_resp: u32,
+    /// `dfi_phyupd_ack` to `dfi_phyupd_req` de-assertion, maximum, per `dfi_phyupd_type` 0..3 (Table 14).
+    pub tphyupd_type: [u32; 4],
+    /// `dfi_lp_*_req` to `dfi_lp_ack`, maximum (Table 22: 1..=7).
     pub tlp_resp: u32,
-    /// DFI clocks the PHY takes to answer a leveling enable with its response.
+    /// DFI clocks the PHY takes to answer a leveling enable with its response (model PHY).
     pub tphy_lvl_resp: u32,
+    /// Maximum DFI clocks between a parity-bearing command and `dfi_alert_n` (Table 16, min supportable 4).
+    pub tphy_paritylat: u32,
+    /// Window of DFI clocks between the CRC-bearing `dfi_wrdata_en` and the alert (Table 8: crcmin >= 0, crcmax >= 1).
+    pub tphy_crcmin_lat: u32,
+    pub tphy_crcmax_lat: u32,
+    /// Read training: `dfi_rdlvl_en` / `dfi_rdlvl_gate_en` to the first read command; read to read (Table 19), DFI clocks.
+    pub trdlvl_en: u32,
+    pub trdlvl_rr: u32,
+    /// Maximum DFI clocks the MC waits for `dfi_rdlvl_resp` (Table 19).
+    pub trdlvl_max: u32,
+    /// Write leveling: `dfi_wrlvl_en` to the first `dfi_wrlvl_strobe`; the wait for `dfi_wrlvl_resp` (Table 19), DFI clocks.
+    pub twrlvl_en: u32,
+    pub twrlvl_max: u32,
+}
+
+/// Write CRC placement (DFI 4.0 Table 9 `phycrc_mode`, section 4.5.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crc {
+    /// No write CRC.
+    Off,
+    /// `phycrc_mode = 0`: the MC generates the CRC and extends `dfi_wrdata_en` by one DFI PHY clock of CRC data.
+    Mc,
+    /// `phycrc_mode = 1`: the PHY generates it; `dfi_wrdata_en` covers the data only.
+    Phy,
 }
 
 /// Configuration of one DFI link.
@@ -228,6 +274,17 @@ pub struct DfiCfg {
     /// Burst length in beats (8).
     pub bl: u32,
     pub timing: DfiTiming,
+    /// The system uses CA parity (`dfi_parity_in` is driven, `dfi_alert_n` reports parity errors; Table 3).
+    pub ca_parity: bool,
+    /// Write CRC placement.
+    pub crc: Crc,
+    /// `dfi_freq_ratio` is implemented (optional for single-ratio systems, Table 3).
+    pub freq_ratio_signal: bool,
+    /// `phyfreq_range` when `dfi_frequency` is implemented (1..=32), else 0 (Table 17).
+    pub freq_range: u32,
+    /// Read data words are returned in the rolling order of section 4.9.4 (the checker enforces it only then; the model PHY returns word `w`
+    /// at the memory-clock phase `w`, which is the rolling order when every READ starts on phase 0: docs/ref/dfi/README.md, deviations).
+    pub rolling_read: bool,
 }
 
 impl DfiCfg {
@@ -249,14 +306,43 @@ impl DfiCfg {
                 tphy_wrdata: 0,
                 trddata_en: rl,
                 tphy_rdlat: 3 * r,
+                twrdata_delay: 16,
                 tinit_complete: 8,
+                tinit_start: 8,
                 tctrlupd_min: 4,
                 tctrlupd_max: 64,
                 tphyupd_resp: 16,
-                tlp_resp: 8,
+                tphyupd_type: [16, 32, 64, 128],
+                tlp_resp: 7,
                 tphy_lvl_resp: 4,
+                tphy_paritylat: 4,
+                tphy_crcmin_lat: 0,
+                tphy_crcmax_lat: 16,
+                trdlvl_en: 1,
+                trdlvl_rr: 8,
+                trdlvl_max: 1 << 20,
+                twrlvl_en: 2,
+                twrlvl_max: 1 << 20,
             },
+            ca_parity: false,
+            crc: Crc::Off,
+            freq_ratio_signal: false,
+            freq_range: 0,
+            rolling_read: false,
         }
+    }
+    /// The parameter ranges of the specification (Tables 14, 16, 19, 22), `Err` names the first one violated.
+    pub fn validate(&self) -> Result<(), String> {
+        let t = &self.timing;
+        let chk = |ok: bool, what: &str| if ok { Ok(()) } else { Err(what.to_string()) };
+        chk((1..=7).contains(&t.tlp_resp), "tlp_resp must be 1..=7 (Table 22)")?;
+        chk(t.tctrlupd_min >= 1 && t.tctrlupd_max >= t.tctrlupd_min, "tctrlupd_min >= 1 and tctrlupd_max >= tctrlupd_min (Tables 13, 14)")?;
+        chk(t.tphyupd_resp >= 1 && t.tphyupd_type.iter().all(|x| *x >= 1), "tphyupd_resp and tphyupd_typeX >= 1 (Table 14)")?;
+        chk(t.tphy_paritylat >= 4, "tphy_paritylat >= 4 (Table 16)")?;
+        chk(t.tphy_crcmax_lat >= 1 && t.tphy_crcmax_lat >= t.tphy_crcmin_lat, "tphy_crcmax_lat >= 1 and >= tphy_crcmin_lat (Table 8)")?;
+        chk(t.trdlvl_en >= 1 && t.trdlvl_rr >= 1 && t.trdlvl_max >= 1 && t.twrlvl_en >= 1 && t.twrlvl_max >= 1, "training timing parameters >= 1 (Table 19)")?;
+        chk(self.freq_range <= 32, "phyfreq_range 1..=32 (Table 17)")?;
+        Ok(())
     }
     /// The same link with `ranks` ranks (1, 2 or 4).
     pub fn with_ranks(mut self, ranks: usize) -> DfiCfg {

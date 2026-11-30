@@ -34,3 +34,46 @@ fn write_read_back_s4_x16() {
         assert_eq!(b[i], (exp[i], 0), "beat {i}");
     }
 }
+
+/// Back to back reads (tCCD = BL/2): the strobe keeps toggling through the second burst's preamble window.
+#[test]
+fn back_to_back_reads_keep_the_strobe_toggling() {
+    let (mut tb, n) = ready(Kind::S4, Width::X16, Density::Gb1, 800);
+    let tm = tb.tm();
+    tb.act(n, 0, 3);
+    let r = n + tm.trcd as u64;
+    tb.rd(r, 0, 0, false);
+    tb.rd(r + 2, 0, 4, false);
+    tb.finish(r + 30, 30);
+    assert!(tb.clean(), "{}", tb.fmt_viol());
+    let rl = tb.rl();
+    for k in 0..8u64 {
+        let o = tb.out_at(r + rl, k).unwrap();
+        assert_eq!(o.dqs_oe & 1, 1, "DQS driven at half clock {k}");
+        assert_eq!(o.dqs_t.val & 1, u32::from(k % 2 == 0), "DQS_t at half clock {k}");
+    }
+}
+
+/// A bank closed by auto precharge is idle once the precharge has begun (5.9.3): the Activate at the earliest legal clock is clean,
+/// one clock earlier is a tRC / tRPpb error but never "active bank".
+#[test]
+fn auto_precharge_closes_the_bank() {
+    for early in [false, true] {
+        let (mut tb, n) = ready(Kind::S4, Width::X16, Density::Gb1, 800);
+        let tm = tb.tm();
+        tb.act(n, 2, 5);
+        let r = n + tm.trcd as u64;
+        tb.rd(r, 2, 0, true);
+        let off = tb.bl / 2 + u64::from(tm.trtp.max(2)) - 2;
+        let a = (r + off + tm.trppb as u64).max(n + tm.trc_pb as u64) - u64::from(early);
+        tb.act(a, 2, 6);
+        tb.finish(a + 10, 20);
+        let rules = tb.rules();
+        if early {
+            assert!(rules.contains(&lpddr2::Rule::tRC) || rules.contains(&lpddr2::Rule::tRPpb), "{rules:?}");
+            assert!(!rules.contains(&lpddr2::Rule::bank_state), "{rules:?}");
+        } else {
+            assert!(tb.clean(), "{}", tb.fmt_viol());
+        }
+    }
+}

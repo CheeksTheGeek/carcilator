@@ -266,6 +266,7 @@ module lpddr2_ref_ctrl #(
       wq_d[32 * j +: 32] = wd_buf[j];
       wq_m[4 * j +: 4] = wm_buf[j];
     end
+    #1;                                    // the payload reaches the PHY before the toggle that announces it
     wq_tgl = ~wq_tgl;
   endtask
   task automatic phy_rd(input int bl, input bit mrr);
@@ -277,6 +278,7 @@ module lpddr2_ref_ctrl #(
       rq_exp[32 * j +: 32] = exp_buf[j];
       rq_msk[32 * j +: 32] = msk_buf[j];
     end
+    #1;
     rq_tgl = ~rq_tgl;
   endtask
   task automatic ignore_buf();
@@ -366,13 +368,15 @@ module lpddr2_ref_ctrl #(
     emit(e_rd(b, col, ap));
     ic = cyc;
     g_col_c = ic; g_col_bl = bl; g_rd_c = ic; g_rd_bl = bl;
+    if (trace > 1) $display("LPDDR2 CTRL RD c%0d t=%0t b%0d col%0d ap%0d bl%0d n%0d exp0=%h msk0=%h", ic, $time, b, col, ap, bl, nbeats, exp_buf[0], msk_buf[0]);
     phy_rd(nbeats, 0);
     n_reads = n_reads + 1;
     if (!P_NVM) begin
       b_pre_ok[b] = mx(b_pre_ok[b], ic + rd_off(bl));
       if (ap) begin
         b_open[b] = 0;
-        b_pre_done[b] = ic + rd_off(bl) + v_trppb;
+        // auto precharge waits for tRAS(min) of the activate (Tables 51 / 52)
+        b_pre_done[b] = mx(ic + rd_off(bl), b_act_c[b] + v_tras) + v_trppb;
         b_rc_ok[b] = b_act_c[b] + v_trc_pb;
       end
     end else begin
@@ -387,13 +391,14 @@ module lpddr2_ref_ctrl #(
     ic = cyc;
     t0 = longint'($time) + longint'(cur_wl) * tck + (longint'(tck) * tdqss_pct) / 100;
     g_col_c = ic; g_col_bl = bl; g_wr_c = ic; g_wr_bl = bl; g_wr_ap = ap;
+    if (trace > 1) $display("LPDDR2 CTRL WR c%0d t=%0t b%0d col%0d ap%0d bl%0d n%0d d0=%h m0=%h t0=%0d", ic, $time, b, col, ap, bl, nbeats, wd_buf[0], wm_buf[0], t0);
     phy_wr(t0, nbeats);
     n_writes = n_writes + 1;
     if (!P_NVM) begin
       b_pre_ok[b] = mx(b_pre_ok[b], ic + cur_wl + bl / 2 + P_TWR + 1);
       if (ap) begin
         b_open[b] = 0;
-        b_pre_done[b] = ic + cur_wl + bl / 2 + P_TWR + 1 + v_trppb;
+        b_pre_done[b] = mx(ic + cur_wl + bl / 2 + P_TWR + 1, b_act_c[b] + v_tras) + v_trppb;
         b_rc_ok[b] = b_act_c[b] + v_trc_pb;
       end
     end else begin
@@ -455,7 +460,8 @@ module lpddr2_ref_ctrl #(
   task automatic c_prea();
     int e;
     e = g_cmd_ok;
-    for (int b = 0; b < NB; b++) if (b_open[b]) e = mx(e, b_pre_ok[b]);
+    // a bank still closing by auto precharge is part of the command too (Tables 51 / 52 note 2: nothing inside its minimum delay)
+    for (int b = 0; b < NB; b++) if (b_open[b] || b_pre_done[b] > cyc) e = mx(e, b_pre_ok[b]);
     at(e);
     x_prea();
   endtask
@@ -653,6 +659,7 @@ module lpddr2_ref_ctrl #(
       polls = polls + 1;
       idle(2);
     end
+    idle(12);                // the last MRR's data and recovery come back before CKE goes low (5.14)
     chk(rv[0] === 1'b0, "DAI never completed");
     if (trace > 0) say($sformatf("DAI complete after %0d polls at %0t", polls, $time));
     // clock change to the target period (CKE low, 5.16)

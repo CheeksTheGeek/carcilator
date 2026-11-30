@@ -458,8 +458,11 @@ impl Device {
     fn nbanks(&self) -> usize {
         self.cfg.geo.banks as usize
     }
+    /// RU(tDQSCKmax / tCK) at the clock period in use: the slow boot clock (3.4.1) while it runs, else the operating tCK.
     fn ru_dqsck(&self) -> u32 {
-        self.tm().ru(self.tm().tdqsck_max_ps)
+        let tck = self.tm().tck_ps as u64;
+        let per = if self.prev_period > 4 * tck { self.prev_period } else { tck };
+        self.tm().tdqsck_max_ps.div_ceil(per) as u32
     }
 
     // ------------------------------------------------------------------ pin tracking
@@ -611,7 +614,10 @@ impl Device {
                     }
                 }
             }
-            if period > 4 * self.tm().tck_ps as u64 {
+            // a constant boot clock (tCKb, 3.4.1) counts as stable like the operating clock
+            let (bmin, bmax) = (self.tm().tckb_min_ps, self.tm().tckb_max_ps);
+            let steady_boot = (bmin..=bmax).contains(&period) && period.abs_diff(self.prev_period) * 50 <= period;
+            if period > 4 * self.tm().tck_ps as u64 && !steady_boot {
                 self.stable = 0;
             } else {
                 self.stable += 1;
@@ -634,6 +640,14 @@ impl Device {
         // write bursts whose data never arrived expire
         let (wl, tck) = (self.rl_wl().1 as u64, self.tm().tck_ps as u64);
         self.wr.retain(|w| t <= w.t_rise + (wl + w.bl_eff as u64 / 2 + 6) * tck);
+        // a bank with auto precharge is idle once the precharge has begun (5.9.3: tRP counts from there; tRC is checked at the Activate)
+        let cyc = self.cycle;
+        for bk in self.banks.iter_mut() {
+            if bk.ap && bk.open && bk.pre_start.is_some_and(|ps| cyc >= ps) {
+                bk.open = false;
+                bk.ap = false;
+            }
+        }
         self.sample_ctl(p);
         self.refresh_accounting();
         self.drive_out();
@@ -2037,51 +2051,53 @@ impl Device {
         let mut out = PinsOut::default();
         let dnv = self.cfg.opt.nvm.dnv && self.cfg.kind == Kind::Nvm;
         let mut done: Vec<usize> = Vec::new();
+        // priority: the data beats of a burst, then the postamble of a burst (low), then the preamble of the next one (low): back to
+        // back bursts keep the strobe toggling through the second burst's preamble window
+        let mut data_active = false;
         for (ri, r) in self.rd.iter().enumerate() {
             let end = r.start + r.bl_eff as u64;
             if n > end {
                 done.push(ri);
                 continue;
             }
-            // preamble one clock before the first beat, postamble to the next rising edge after the last beat
-            let pre = r.start.saturating_sub(2);
-            if n >= pre && n < r.start {
-                for l in 0..lanes {
-                    out.dqs_oe |= 1 << l;
-                    out.dqs_t.val &= !(1 << l);
-                    out.dqs_c.val |= 1 << l;
-                }
-            } else if n >= r.start && n <= end {
+            if n >= r.start && n < end {
+                data_active = true;
                 for l in 0..lanes {
                     out.dqs_oe |= 1 << l;
                 }
-                if n < end {
-                    let beat = (n - r.start) as u32;
-                    let high = beat.is_multiple_of(2);
-                    for l in 0..lanes {
-                        if high {
-                            out.dqs_t.val |= 1 << l;
-                            out.dqs_c.val &= !(1 << l);
-                        } else {
-                            out.dqs_t.val &= !(1 << l);
-                            out.dqs_c.val |= 1 << l;
-                        }
-                        let (v, u) = match r.mrr {
-                            Some(MrrData::Val(x)) => if l == 0 && beat == 0 { (x, 0) } else { (0, 0) },
-                            Some(MrrData::Undef) => if l == 0 && beat == 0 { (0, 0xFF) } else { (0, 0) },
-                            Some(MrrData::Pattern(p)) => (if p[beat as usize & 3] == 1 { 0xFF } else { 0 }, 0),
-                            None => if r.bad { (0, 0xFF) } else { self.read_lane_byte(l, r, beat) },
-                        };
-                        out.dq.val |= (v as u32 & !(u as u32)) << (8 * l);
-                        out.dq.unk |= (u as u32) << (8 * l);
-                        out.dq_oe |= 0xFF << (8 * l);
-                        if dnv {
-                            out.dm_oe |= 1 << l;
-                        }
+                let beat = (n - r.start) as u32;
+                let high = beat.is_multiple_of(2);
+                for l in 0..lanes {
+                    if high {
+                        out.dqs_t.val |= 1 << l;
+                        out.dqs_c.val &= !(1 << l);
+                    } else {
+                        out.dqs_t.val &= !(1 << l);
+                        out.dqs_c.val |= 1 << l;
                     }
-                } else {
-                    // postamble: strobe low
+                    let (v, u) = match r.mrr {
+                        Some(MrrData::Val(x)) => if l == 0 && beat == 0 { (x, 0) } else { (0, 0) },
+                        Some(MrrData::Undef) => if l == 0 && beat == 0 { (0, 0xFF) } else { (0, 0) },
+                        Some(MrrData::Pattern(p)) => (if p[beat as usize & 3] == 1 { 0xFF } else { 0 }, 0),
+                        None => if r.bad { (0, 0xFF) } else { self.read_lane_byte(l, r, beat) },
+                    };
+                    out.dq.val |= (v as u32 & !(u as u32)) << (8 * l);
+                    out.dq.unk |= (u as u32) << (8 * l);
+                    out.dq_oe |= 0xFF << (8 * l);
+                    if dnv {
+                        out.dm_oe |= 1 << l;
+                    }
+                }
+            }
+        }
+        if !data_active {
+            for r in self.rd.iter() {
+                let end = r.start + r.bl_eff as u64;
+                // preamble one clock before the first beat, postamble to the next rising edge after the last beat: strobe low
+                let pre = r.start.saturating_sub(2);
+                if (n >= pre && n < r.start) || n == end {
                     for l in 0..lanes {
+                        out.dqs_oe |= 1 << l;
                         out.dqs_t.val &= !(1 << l);
                         out.dqs_c.val |= 1 << l;
                     }

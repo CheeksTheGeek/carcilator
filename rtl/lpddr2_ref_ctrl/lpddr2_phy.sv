@@ -60,6 +60,8 @@ module lpddr2_phy #(
   inout  wire  [LANES-1:0]  dm
 );
   localparam int CAPN = 4096;
+  int dbg = 0;
+  initial if ($value$plusargs("PHYDBG=%d", dbg)) ;
 
   // ------------------------------------------------------------------ command launch
   initial begin cke = 0; cs_n = 1; ca = 10'h000; end
@@ -172,6 +174,7 @@ module lpddr2_phy #(
     rq_mrrq[rq_wr % RQN] = rq_mrr;
     rq_expq[rq_wr % RQN] = rq_exp;
     rq_mskq[rq_wr % RQN] = rq_msk;
+    if (dbg > 1) $display("LPDDR2 PHY QUEUE t=%0t exp#%0d bl=%0d mrr=%0d", $time, rq_wr, rq_bl, rq_mrr);
     rq_wr = rq_wr + 1;
     rd_pend = rq_wr - rq_rd;
   end
@@ -196,8 +199,10 @@ module lpddr2_phy #(
         for (int l = 0; l < LANES; l++) got[8 * l +: 8] = cap_b[l][(cons + b) % CAPN];
         ex = rq_expq[i][32 * b +: 32];
         mk = rq_mskq[i][32 * b +: 32];
+        if (dbg > 1) $display("LPDDR2 PHY t=%0t exp#%0d beat %0d/%0d got %h expected %h mask %h", $time, rd_checked, b, bl, got, ex, mk);
         if ((got & mk) !== (ex & mk)) begin
           if (!bad) bad_first = b;
+          if (dbg > 0) $display("LPDDR2 PHY BAD t=%0t exp#%0d beat %0d/%0d got %h expected %h mask %h", $time, rd_checked, b, bl, got, ex, mk);
           bad = 1;
         end
         if (rq_mrrq[i] && b == 0) begin
@@ -221,11 +226,15 @@ module lpddr2_phy #(
       if (dqs_t[gl] === 1'b1 && dqs_c[gl] === 1'b0) cur = 1;
       else if (dqs_t[gl] === 1'b0 && dqs_c[gl] === 1'b1) cur = 0;
       else cur = -1;
-      if (cur >= 0) begin
+      if (dqs_en) begin
+        // the controller itself drives the strobes (a write burst): not read data
+        have[gl] = 0;
+      end else if (cur >= 0) begin
         if (have[gl] && (cur == 1) != last[gl]) begin
           // a DQS edge: the beat is valid (and stable) a quarter clock later
           #(tck / 4);
           cap_b[gl][cap_n[gl] % CAPN] = dq[8 * gl +: 8];
+          if (dbg > 2) $display("LPDDR2 PHY CAP t=%0t lane %0d beat# %0d dq %h", $time, gl, cap_n[gl], dq[8 * gl +: 8]);
           cap_n[gl] = cap_n[gl] + 1;
           beats_total = beats_total + 1;
           try_check();

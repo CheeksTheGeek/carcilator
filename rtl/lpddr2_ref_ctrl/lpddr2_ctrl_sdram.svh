@@ -158,6 +158,7 @@
     int code;
     mrr(4, v, u);
     chk(!u && (v[2:0] == 3'b010 || v[2:0] == 3'b011 || v[2:0] == 3'b001), $sformatf("MR4 = %02h at the start temperature", v));
+    quiesce();                      // nothing in flight when the case temperature (and with it the de-rating of the core timings) changes
     temp_c = 8'd100;
     idle(4);
     mrr(4, v, u);
@@ -176,13 +177,14 @@
     end
     quiesce();
     traffic(120);
+    quiesce();
     temp_c = 8'd25;
     idle(4);
-    mrr(4, v, u);
-    chk(!u && v[7] === 1'b1 && (v[2:0] == 3'b010 || v[2:0] == 3'b011), $sformatf("MR4 = %02h after cooling down", v));
     mr4_der = 0;
     v_trcd = P_TRCD; v_trppb = P_TRPPB; v_trpab = P_TRPAB; v_tras = P_TRAS; v_trc_pb = P_TRC_PB; v_trc_ab = P_TRC_AB; v_trrd = P_TRRD;
     v_ru_dqsck = P_RU_DQSCK;
+    mrr(4, v, u);
+    chk(!u && v[7] === 1'b1 && (v[2:0] == 3'b010 || v[2:0] == 3'b011), $sformatf("MR4 = %02h after cooling down", v));
     quiesce();
     next_ref = cyc + P_TREFI;
   endtask

@@ -2,6 +2,7 @@
 //! CHK-GDDR6: for every checked rule a negative scenario (one clock / one UI over the limit) that the checker reports with exactly that rule, and a positive
 //! scenario at exactly the limit in which that rule is absent. `rule_catalogue_gate` fails when a registered rule is neither covered here nor declared
 //! unchecked with a reason.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default)]
 mod common;
 use common::ctl::*;
 use common::ctl2::*;
@@ -481,7 +482,7 @@ fn rule_matrix() {
         b.issue_cke(0, Cmd::Nop, false);
         b.issue_at(0, act(0), e + n * b.tck);
     });
-    chk(c, Rule::tCKESR, (nck_g16("tCKESR")), |b, n| {
+    chk(c, Rule::tCKESR, nck_g16("tCKESR"), |b, n| {
         b.issue_cke(0, Cmd::Sre, true);
         b.nops_cke(0, n - 1, true);
         b.issue_cke(0, Cmd::Nop, false);

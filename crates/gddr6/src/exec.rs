@@ -66,7 +66,7 @@ impl Device {
     fn decode_cadt(&mut self, _c: usize, r: u16, f: u16, ctx: Ctx) -> Cmd {
         // second CKE_n HIGH cycle of CA training: an MR15 MRS (R-edge evaluated only: §6.15)
         if ctx.cke_prev && ctx.cke {
-            if (r >> 9) & 3 == 3 && (r >> 4) & 0xF == 15 {
+            if (r >> 8) & 3 == 3 && (r >> 4) & 0xF == 15 {
                 return Cmd::Mrs { mr: 15, op: r & 0xF };
             }
             return Cmd::Nop;
@@ -902,7 +902,6 @@ impl Device {
         let wrnck = self.wr_nck(c) as u64;
         let row = self.ch[c].banks[b].row;
         let bk = self.ch[c].banks[b];
-        let tainted = tainted;
         // bus: write data must not start while read data is still on the bus
         self.write_bus_check(c, cycle + wl);
         if ce {

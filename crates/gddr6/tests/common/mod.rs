@@ -3,6 +3,7 @@
 //! (DDR: toggling every UI, QDR: every 2 UI plus WCK90), write data one beat per UI centred on the sample point, and a ring of the device outputs per step.
 #![allow(dead_code)]
 
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default)]
 use gddr6::command::{encode, Cmd};
 use gddr6::{Bits, CheckMode, Config, Density, Device, Options, PinsIn, PinsOut, Rule};
 use std::collections::VecDeque;

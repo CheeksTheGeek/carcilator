@@ -5,6 +5,7 @@
 //!
 //! Symbol values returned here are unscrambled; the lane codec (`block.rs` for 128b/130b, the 1b/1b lane of `trainnode.rs`)
 //! scrambles, adds DC Balance Symbols and maps to the wire.
+#![allow(clippy::collapsible_if, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
 
 use super::os::{self, Ts};
 

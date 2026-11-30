@@ -17,6 +17,7 @@
 //! that breaks rule 4.b of 4.2.4.1 and must come back with Reject Coefficient Values set. The score of a preset is [`score`] (defined
 //! here). The coefficient values of the presets of Chapter 8 are not in the extract this was written from: [`preset_coef`] is defined here
 //! (full swing 24, low frequency 8; every row satisfies the rules a to d of 4.2.4.1).
+#![allow(clippy::collapsible_if, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
 
 use super::os;
 use super::tsx::{ModTs, TsKind, TsMsg};
@@ -219,6 +220,9 @@ pub struct Cfg {
     pub redo_eq: bool,
     /// SRIS clocking bit (symbol 4 bit 7 in Configuration of a Downstream Port).
     pub sris: bool,
+    /// Modified TS training control (Table 4-27 symbol 5 bits 0, 1): Equalization Bypass to Highest NRZ Rate Support, No Equalization Needed.
+    pub mod_bypass: bool,
+    pub mod_noeq: bool,
 }
 
 impl Cfg {
@@ -238,6 +242,8 @@ impl Cfg {
             target: max_rate,
             redo_eq: false,
             sris: false,
+            mod_bypass: false,
+            mod_noeq: false,
         }
     }
 }
@@ -333,6 +339,7 @@ pub struct Ltssm {
     pub remote_rate_id: u8,
     remote_adv: RateIx,
     remote_eq_adv: u8,
+    remote_mod_ctl: u8,
     /// Highest rate this visit to Recovery advertises.
     adv_rate: RateIx,
     pub flit_neg: bool,
@@ -406,6 +413,7 @@ impl Ltssm {
             remote_rate_id: 0,
             remote_adv: 0,
             remote_eq_adv: 0,
+            remote_mod_ctl: 0,
             adv_rate: 0,
             flit_neg: false,
             eq_bypass: false,
@@ -717,6 +725,9 @@ impl Ltssm {
                 self.remote_adv = adv_max(t.rate_id);
                 if !self.linkup && matches!(self.st, St::PollActive | St::PollConfig | St::CfgLwStart | St::CfgLwAccept | St::CfgLnWait | St::CfgLnAccept | St::CfgComplete) {
                     self.remote_eq_adv = t.ctl >> 6;
+                    if t.modts.is_some() {
+                        self.remote_mod_ctl = t.ctl & 3;
+                    }
                 }
                 return;
             }
@@ -779,7 +790,7 @@ impl Ltssm {
             (false, _) => (0, 0, 0, [0; 3], 0),
             (true, None) => (0, 0, 0, [0; 3], 0),
         };
-        t.ctl = (t.ctl & 0x3F) | 0xC0;
+        t.ctl = 0xC0 | u8::from(self.cfg.mod_bypass || self.cfg.mod_noeq) | u8::from(self.cfg.mod_noeq) << 1;
         let _ = ts2;
         t.modts = Some(ModTs { usage, info1: status | details << 2, vendor, info2 });
         t
@@ -887,10 +898,19 @@ impl Ltssm {
         let _ = rx;
         self.flit_neg = self.cfg.flit && self.remote_rate_id & 1 != 0;
         let (a, b) = (self.cfg.eq_adv & 3, self.remote_eq_adv & 3);
-        // 4.2.4: one side NoEq (10b) and the other Bypass (01b) operates as Bypass; Modified TS (11b) options are in the Modified TS
+        // 4.2.4: one side NoEq (10b) and the other Bypass (01b) operates as Bypass; with Modified TS (11b) the options are in symbol 5 of the Modified TS
         let hi = |x: u8| x == 1 || x == 2;
-        self.eq_bypass = self.cfg.max_rate >= 4 && self.remote_adv >= 4 && hi(a) && hi(b);
-        self.no_eq = self.eq_bypass && a == 2 && b == 2;
+        let (mut by_l, mut by_r, mut ne_l, mut ne_r) = (hi(a), hi(b), a == 2, b == 2);
+        if a == 3 {
+            by_l = self.cfg.mod_bypass || self.cfg.mod_noeq;
+            ne_l = self.cfg.mod_noeq;
+        }
+        if b == 3 {
+            by_r = self.remote_mod_ctl & 3 != 0;
+            ne_r = self.remote_mod_ctl & 2 != 0;
+        }
+        self.eq_bypass = self.cfg.max_rate >= 4 && self.remote_adv >= 4 && by_l && by_r;
+        self.no_eq = self.eq_bypass && ne_l && ne_r;
     }
 
     fn alt_negotiate_start(&mut self, rx: &[Option<RxOs>]) {
@@ -976,8 +996,9 @@ impl Ltssm {
             // 4.2.4: equalization starts at the highest NRZ rate; 8.0 and 16.0 GT/s are skipped
             return t.min(4).max(self.rate + 1);
         }
+        // 5.0 GT/s needs no equalization: when a rate above it is the goal the first hop goes straight to 8.0 GT/s (4.2.4)
         let mut r = self.rate + 1;
-        while r < t && eqd(r) {
+        while r < t && (r < 2 || eqd(r)) {
             r += 1;
         }
         r.min(t)
@@ -1081,6 +1102,7 @@ impl Ltssm {
         if self.in_st > 24 * MS {
             self.stats.timeouts += 1;
             self.stats.fallbacks += 1;
+            self.want = None;
             if self.changed_speed_recovery || self.rate > 0 {
                 return self.enter_speed(false);
             }
@@ -1511,6 +1533,7 @@ impl Ltssm {
     fn eq_fail(&mut self) -> Vec<TxOs> {
         self.stats.timeouts += 1;
         self.eq_log.push(format!("{:?} equalization timeout in phase {}", self.cfg.role, self.eq.phase));
+        self.want = None;
         self.enter_speed(false)
     }
 
@@ -1784,13 +1807,7 @@ impl Ltssm {
     fn idle_sent(&self) -> u32 {
         let lead = match coding(self.rate) {
             Coding::B8b10b => 0,
-            Coding::B128 if !self.flit_neg => {
-                if self.rate == 2 {
-                    1
-                } else {
-                    2
-                }
-            }
+            Coding::B128 if !self.flit_neg => 1 + u32::from(self.rate != 2),
             _ => 2,
         };
         self.idle_tx.saturating_sub(lead)
@@ -1880,6 +1897,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn gen2_speed_change_without_equalization() {
+        let (mut d, mut u) = pair(1, 2);
+        d.request_speed(1);
+        let n = run_pair(&mut d, &mut u, 100_000, &|d, u| d.is_l0() && u.is_l0() && d.rate() == 1 && u.rate() == 1);
+        assert!(n < 100_000, "{:?} {:?} {:?}", d.state(), u.state(), d.log);
+        assert_eq!((d.stats.fallbacks, d.stats.timeouts), (0, 0));
+    }
+
+    #[test]
     fn gen3_equalizes_and_reaches_l0() {
         let (mut d, mut u) = pair(2, 4);
         d.request_speed(2);
@@ -1917,5 +1943,113 @@ mod tests2 {
             assert_eq!(d.tx_precode, target >= 4, "tx precode at {target}");
             assert_eq!(u.tx_precode, target >= 4);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests3 {
+    use super::tests::*;
+    use super::*;
+
+    fn l0_at(r: RateIx) -> impl Fn(&Ltssm, &Ltssm) -> bool {
+        move |d, u| d.is_l0() && u.is_l0() && d.rate() == r && u.rate() == r && d.stats.speed_changes > 0 || (r == 0 && d.is_l0() && u.is_l0())
+    }
+
+    #[test]
+    fn equalization_bypass_to_the_highest_nrz_rate_skips_8_and_16() {
+        let (mut d, mut u) = pair(5, 2);
+        d.cfg.eq_adv = 1;
+        u.cfg.eq_adv = 2; // No Equalization Needed on one side, Bypass on the other: Bypass (4.2.4)
+        d.request_speed(4);
+        let n = run_pair(&mut d, &mut u, 2_000_000, &l0_at(4));
+        assert!(n < 2_000_000, "{:?} {:?}", d.state(), u.state());
+        assert!(d.eq_bypass && u.eq_bypass && !d.no_eq);
+        assert!(!d.eq_done(2) && !d.eq_done(3) && d.eq_done(4), "equalization only at the highest NRZ rate");
+        assert_eq!(d.stats.speed_changes, 1, "one hop from 2.5 GT/s");
+    }
+
+    #[test]
+    fn no_equalization_needed_goes_straight_to_64() {
+        let (mut d, mut u) = pair(5, 2);
+        d.cfg.eq_adv = 2;
+        u.cfg.eq_adv = 2;
+        d.request_speed(5);
+        let n = run_pair(&mut d, &mut u, 2_000_000, &l0_at(5));
+        assert!(n < 2_000_000, "{:?} {:?}", d.state(), u.state());
+        assert!(d.no_eq && u.no_eq);
+        assert_eq!(d.stats.eq_phases, [0; 4], "no equalization phase");
+        assert_eq!(d.stats.speed_changes, 1);
+    }
+
+    #[test]
+    fn modified_ts_negotiates_an_alternate_protocol_and_the_bypass_options() {
+        let (mut d, mut u) = pair(5, 2);
+        for c in [&mut d.cfg, &mut u.cfg] {
+            c.eq_adv = 3;
+            c.mod_bypass = true;
+        }
+        let alt = AltCfg { vendor: 0x1234, details: 0x2A5, info2: [1, 2, 3] };
+        d.cfg.alt = Some(alt);
+        u.cfg.alt = Some(alt);
+        d.request_speed(4);
+        let n = run_pair(&mut d, &mut u, 2_000_000, &l0_at(4));
+        assert!(n < 2_000_000, "{:?} {:?}", d.state(), u.state());
+        assert_eq!(d.alt_result, Some((0x1234, 0x2A5)));
+        assert_eq!(u.alt_result, Some((0x1234, 0x2A5)));
+        assert!(d.eq_bypass, "Modified TS symbol 5 bit 0 negotiates the bypass");
+        // an Upstream Port that does not know the protocol answers 01b and no protocol is selected
+        let (mut d, mut u) = pair(5, 2);
+        for c in [&mut d.cfg, &mut u.cfg] {
+            c.eq_adv = 3;
+        }
+        d.cfg.alt = Some(alt);
+        u.cfg.alt = Some(AltCfg { vendor: 0x9999, ..alt });
+        let n = run_pair(&mut d, &mut u, 20_000, &|d, u| d.is_l0() && u.is_l0());
+        assert!(n < 20_000);
+        assert_eq!(d.alt_result, None);
+        assert_eq!(u.alt_result, None);
+    }
+
+    /// A lane that cannot work at `bad`: the Upstream Port sees nothing and drives nothing there.
+    fn run_blind(d: &mut Ltssm, u: &mut Ltssm, bad: RateIx, max: u64, done: &dyn Fn(&Ltssm, &Ltssm) -> bool) -> u64 {
+        let n = d.cfg.lanes;
+        let mut dtx: Vec<TxOs> = vec![TxOs::Quiet; n];
+        let mut utx: Vec<TxOs> = vec![TxOs::Quiet; n];
+        for s in 0..max {
+            let blind = u.rx_rate() == bad;
+            let drx: Vec<Option<RxOs>> = utx.iter().map(|t| Some(to_rx(t))).collect();
+            let urx: Vec<Option<RxOs>> = dtx.iter().map(|t| Some(if blind { RxOs::Quiet } else { to_rx(t) })).collect();
+            dtx = d.step(&drx, true);
+            utx = u.step(&urx, true);
+            if u.rate() == bad {
+                utx = vec![TxOs::Quiet; n];
+            }
+            if done(d, u) {
+                return s;
+            }
+        }
+        max
+    }
+
+    #[test]
+    fn a_failing_new_rate_falls_back_to_the_old_rate() {
+        // 4.2.7.4.1 / 4.2.7.4.3: RcvrLock times out at the new rate, Recovery.Speed reverts to the rate Recovery was entered at
+        let (mut d, mut u) = pair(3, 2);
+        d.request_speed(3);
+        let n = run_blind(&mut d, &mut u, 2, 400_000, &|d, u| d.stats.fallbacks > 0 && d.is_l0() && u.is_l0() && d.stats.slots > 20_000);
+        assert!(n < 400_000, "{:?} {:?} {:?}", d.state(), u.state(), d.log.iter().rev().take(10).collect::<Vec<_>>());
+        assert_eq!((d.rate(), u.rate()), (0, 0), "both ends are back at 2.5 GT/s");
+        assert!(d.stats.timeouts >= 1 && u.stats.timeouts >= 1);
+    }
+
+    #[test]
+    fn precoding_is_requested_in_eq_ts2_and_announced_in_ts1() {
+        let (mut d, mut u) = pair(4, 2);
+        d.cfg.precode_req = true; // the Downstream Port's receiver asks the Upstream Port's transmitter to precode
+        d.request_speed(4);
+        let n = run_pair(&mut d, &mut u, 2_000_000, &l0_at(4));
+        assert!(n < 2_000_000);
+        assert!(u.tx_precode && !d.tx_precode, "only the requested direction precodes");
+        assert!(d.rx_precode && !u.rx_precode);
     }
 }

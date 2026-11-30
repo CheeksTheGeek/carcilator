@@ -158,6 +158,27 @@ impl LaneEncoder {
         pack_levels(self.pam[l].symbol(b, false))
     }
 
+    /// A scrambled ordered-set symbol (TS1 / TS2 symbols 1..6, 9..14 and the parity symbols 7, 15; 4.2.3.1.2): scrambled, Gray coded and
+    /// precoded. `half`: a TS0 symbol, NRZ based: only the odd bits carry data, each even bit repeats the odd bit above it, and
+    /// precoding is bypassed.
+    pub fn scr_symbol(&mut self, l: usize, b: u8, half: bool) -> u8 {
+        let ks = self.lfsr[l].step();
+        if half {
+            let s = b ^ ks;
+            let mut f = 0u8;
+            for k in 0..4 {
+                if s >> (2 * k + 1) & 1 != 0 {
+                    f |= 3 << (2 * k);
+                }
+            }
+            let o = pack_levels(Pam4Tx::new(false).symbol(f, true));
+            self.pam[l].symbol(0, false);
+            o
+        } else {
+            pack_levels(self.pam[l].symbol(b ^ ks, true))
+        }
+    }
+
     /// Re-initialise every lane's LFSR (after an EIEOS).
     pub fn reset_lfsr(&mut self) {
         for l in &mut self.lfsr {
@@ -202,6 +223,18 @@ impl LaneDecoder {
             self.lfsr[l].step();
         }
         self.pam[l].symbol(unpack_levels(w), false)
+    }
+
+    /// The inverse of [`LaneEncoder::scr_symbol`] (for `half` the even bits of the result are not meaningful).
+    pub fn scr_symbol(&mut self, l: usize, w: u8, half: bool) -> u8 {
+        let ks = self.lfsr[l].step();
+        if half {
+            let g = Pam4Rx::new(false).symbol(unpack_levels(w), true);
+            self.pam[l].symbol([0; 4], false);
+            g ^ ks
+        } else {
+            self.pam[l].symbol(unpack_levels(w), true) ^ ks
+        }
     }
 
     pub fn reset_lfsr(&mut self) {

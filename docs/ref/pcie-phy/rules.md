@@ -15,7 +15,7 @@ and assert zero violations.
 | PHY-SYNC-01 | 4.2.2.1 p.319 | A block starts with sync header 10b (Data) or 01b (Ordered Set); 00b / 11b are undefined |
 | PHY-SYNC-02 | 4.2.2.1 p.320 | All lanes carry the same sync header in the same block time |
 | PHY-BLK-01 | 4.2.2.1 p.320-321 | A data stream starts with an EIEOS block (alignment) |
-| PHY-BLK-02 | 4.2.2.3 p.439 | SDS follows an EIEOS or TS block, never a Data Block |
+| PHY-BLK-02 | 4.2.2.3 p.439 | SDS follows an EIEOS, a TS or (16.0 GT/s and above) a Control SKP block, never a Data Block |
 | PHY-BLK-03 | 4.2.2.1 p.321 | No Data Block before the SDS |
 | PHY-EDS-01 | 4.2.2.3.2 p.327 | An Ordered Set block after a Data Block needs an EDS token in the last DW of that Data Block |
 | PHY-EDS-02 | 4.2.2.3.2 p.329 | No Data Block directly after an EDS |
@@ -35,6 +35,12 @@ and assert zero violations.
 | PHY-SKP-05 | Table 4-53 p.534 | A Control SKP OS carries a valid Margin CRC and Margin Parity |
 | PHY-TS-01 | Table 4-25 p.415 | TS1 symbols 6, 7, 8, 9[6:0] have even parity with symbol 9 bit 7 |
 | PHY-TS-02 | Tables 4-25, 4-26 pp.412-420 | TS1/TS2 identifier symbols and DC Balance Symbols are well formed |
+| PHY-TS-03 | Table 4-25 p.416 | A TS1 with Equalization Control 01b has Reject Coefficient Values clear (it is only set in the phases that answer a request) |
+| PHY-TS-04 | Table 4-25 p.415, 4.2.2.5 p.337 | Transmitter Precoding On (TS1 symbol 7 bit 6) is clear below 32.0 GT/s |
+| PHY-TS-05 | Table 4-25 p.415 | Retimer Equalization Extend (TS1 symbol 7 bit 7) is clear at 8.0 GT/s |
+| PHY-EQ-01 | 4.2.7.4.2 pp.490-502 | Equalization Control steps 00b, 01b, 10b, 11b, 00b: a TS1 stream never skips a phase or goes back |
+| PHY-SDS-02 | 4.2.7.4.5 p.512 | At 16.0 GT/s and above (non-flit) the SDS directly follows a Control SKP OS |
+| PHY-EI-01 | 4.2.5.3 p.433, 4.2.7.4.3 p.502 | A Data Stream or training sequence ends with an EIOS before the lane goes to electrical idle |
 | PHY6-OS-01 | Table 4-38 p.432 | An EIEOS at 64 GT/s is 8 x 00h then 8 x FFh |
 | PHY6-OS-02 | Table 4-43 p.439-440 | The SDS at 64 GT/s is B1h C6h C6h C6h repeated, sent twice back to back |
 | PHY6-SKP-01 | 4.2.3.4.5 p.391 | A Control SKP OS follows the SDS sequence |
@@ -46,6 +52,12 @@ and assert zero violations.
 | PHY6-DLP-02 | Table 4-16 p.360 | A Payload flit with Replay Command 00b has a non-zero Flit Sequence Number |
 | PHY6-DLP-03 | Table 4-17 p.360 | Flit Usage 10b / 11b is reserved |
 | PHY6-DLP-04 | Table 4-16 p.360 | No IDLE flit after the first valid non-IDLE flit |
+| PHY6-TS-01 | 4.2.5.1 p.426 | A 1b/1b TS0 / TS1 / TS2 repeats symbols 0..6 in symbols 8..14 |
+| PHY6-TS-02 | Tables 4-28, 4-29 pp.425-426 | TS symbol 7 (15) is the byte-level even parity of symbols 0..6 (8..14) unless it is a DC Balance Symbol |
+| PHY6-TS-03 | 4.2.3.1.2 p.343 | The scrambled symbols of a TS0 use only the NRZ levels 0 and 3 (units 00b and 10b) |
+| PHY6-EQ-01 | Table 4-51 p.489 | At 64.0 GT/s Equalization Control 01b is carried by TS0, not TS1 (phases 0 and 1 use TS0) |
+| PHY6-EQ-02 | 4.2.7.4.2 pp.490-502 | Equalization Control steps 00b, 01b, 10b, 11b, 00b across the TS0 / TS1 of one lane at 64.0 GT/s |
+| PHY6-EI-01 | 4.2.5.3 p.433 | The 1b/1b stream ends with an EIOS before electrical idle |
 
-Scope: 8.0 / 16.0 / 32.0 GT/s rules are `PHY-*`, 64.0 GT/s flit-mode rules are `PHY6-*`. Not covered (gaps): Recovery.Equalization
-content, TS0, Modified TS, retimer parity, Loopback / Compliance patterns, Flit Mode at 8/16/32 GT/s.
+Scope: 8.0 / 16.0 / 32.0 GT/s rules are `PHY-*`, 64.0 GT/s flit-mode rules are `PHY6-*`. Not covered (gaps): the 8b/10b training sets, Modified TS at
+the lane level, retimer parity, Loopback / Compliance patterns.

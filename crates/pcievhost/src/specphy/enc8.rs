@@ -2,6 +2,7 @@
 //! (copy of crates/pcie-pipe/src/enc.rs for the lane-pin level of the spec-mode training node) 8b/10b as the PIPE PHY does it (no scrambling: PIPE puts scrambling in the MAC, Rev 7.1 Figure 2-1 p.17). The tables are the
 //! pcieVhost codec's (`pcievhost::codec::encode` with scrambling off); decoding is a lookup table built from the encoder, which
 //! also yields decode errors (RxStatus 100) and disparity errors (RxStatus 111).
+#![allow(clippy::collapsible_if, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
 
 use crate::codec::{CodecState, encode};
 use std::sync::OnceLock;

@@ -8,6 +8,7 @@
 //! One core step is one slot of 16 symbol times; SKP Ordered Sets are inserted between slots on their schedule (4.2.8.4) and are not
 //! seen by the core. Data traffic is not carried here: in L0 the node sends idle data (Data Blocks of IDL tokens / IDLE flits); the data
 //! path of a model that has traffic is `link.rs` (engine) or the PIPE MAC.
+#![allow(clippy::collapsible_if, clippy::field_reassign_with_default, clippy::manual_memcpy, clippy::needless_range_loop)]
 
 use super::checker::{Checker128, Checker64, OsStats, Violation};
 use super::block::{LaneCfg, LaneRx, LaneTx, SYNC_DATA, SYNC_OS};
@@ -138,7 +139,13 @@ impl Lane1 {
         let ks = self.lfsr.step();
         match m {
             Sym1::Plain => self.rx.symbol(unpack_levels(w), false),
-            _ => self.rx.symbol(unpack_levels(w), true) ^ ks,
+            Sym1::Scrambled => self.rx.symbol(unpack_levels(w), true) ^ ks,
+            // TS0 bypasses precoding (4.2.3.1.4): Gray coding only
+            Sym1::Half => {
+                let g = Pam4Rx::new(false).symbol(unpack_levels(w), true);
+                self.rx.symbol([0; 4], false);
+                g ^ ks
+            }
         }
     }
 
@@ -537,8 +544,31 @@ impl TrainNode {
 
     fn gen_slot(&mut self) {
         // what each lane received in the last slot
-        let rx: Vec<Option<RxOs>> = (0..self.w).map(|l| self.pending[l].pop_front()).collect();
+        // one OS per lane and slot; a SKP OS the partner inserted takes no slot of its own (4.2.8.4: it is not part of the TS count)
+        let rx: Vec<Option<RxOs>> = (0..self.w)
+            .map(|l| {
+                let mut o = self.pending[l].pop_front();
+                while matches!(o, Some(RxOs::Skp)) && !self.pending[l].is_empty() {
+                    o = self.pending[l].pop_front();
+                }
+                o
+            })
+            .collect();
         let tx = self.core.step(&rx, self.clock > 4);
+        if std::env::var("T_DBG2").is_ok() && self.core.state() == super::train::St::Speed && self.core.stats.slots < 1400 {
+            eprintln!("{:?} slot {} Speed rx {:?} tx {:?} pend {}", self.core.cfg.role, self.core.stats.slots, rx[0], tx[0], self.pending[0].len());
+        }
+        if std::env::var("T_DBG").is_ok() && self.rate == 5 && self.core.state() == super::train::St::Equalization {
+            let f = |o: &Option<RxOs>| match o {
+                Some(RxOs::Ts(t)) => format!("{:?}/ec{}/rj{}", t.kind, t.ec, t.reject),
+                other => format!("{:?}", other),
+            };
+            let g = |o: &TxOs| match o {
+                TxOs::Ts(t) => format!("{:?}/ec{}", t.kind, t.ec),
+                other => format!("{:?}", other),
+            };
+            eprintln!("{:?} rx {} tx {}", self.core.cfg.role, f(&rx[0]), g(&tx[0]));
+        }
         let o = tx[0].clone();
         if self.core.rate() != self.rate {
             self.tx_init(self.core.rate());
@@ -925,7 +955,7 @@ impl TrainNode {
 
     fn check(&mut self, row: &Row, ei: bool) {
         let (rate, w) = (self.rate, self.w);
-        let pre = self.core.tx_precode;
+        let (pre, flit) = (self.core.tx_precode, self.core.flit());
         let Some(c) = &mut self.chk else { return };
         if ei {
             if let Some((_, _, k)) = &mut c.c128 {
@@ -947,7 +977,7 @@ impl TrainNode {
                         c.stats.add(&old.stats);
                         c.blocks += old.blocks;
                     }
-                    c.c128 = Some((r, p, Checker128::new(w, r, p)));
+                    c.c128 = Some((r, p, Checker128::new(w, r, p).with_flit(flit)));
                 }
                 c.c128.as_mut().unwrap().2.clock(row);
             }
@@ -1033,6 +1063,13 @@ mod tests {
     }
 
     #[test]
+    fn gen2_pins_speed_change_without_equalization() {
+        let (d, u, ok) = bench_p(1, 4, 1, 3_000_000, false, false);
+        assert!(ok, "{:?} {:?} {:?} {:?}\n{:?}\n{:?}", d.core.state(), u.core.state(), d.stats, u.stats, d.core.log, u.core.log);
+        assert_eq!((d.core.stats.fallbacks, u.core.stats.fallbacks), (0, 0));
+    }
+
+    #[test]
     fn gen1_pins_train_to_l0() {
         let (d, u, ok) = bench(0, 4, 0, 400_000);
         assert!(ok, "{:?} {:?} {:?}", d.core.state(), u.core.state(), d.stats);
@@ -1044,6 +1081,7 @@ mod tests {
             let (d, u, ok) = bench(4, 4, target, 6_000_000);
             assert!(ok, "target {target}: {:?} {:?} {:?} {:?}", d.core.state(), u.core.state(), d.stats, u.stats);
             for n in [&d, &u] {
+                assert_eq!((n.core.stats.timeouts, n.core.stats.fallbacks), (0, 0), "target {target} {:?}\n{:?}\n{:?}", n.core.stats, n.core.log, n.core.eq_log);
                 let v = n.violations();
                 assert!(v.is_empty(), "target {target}: {:?}", v.iter().take(5).collect::<Vec<_>>());
                 let (s, blocks, _) = n.checked();
@@ -1062,7 +1100,24 @@ mod tests {
 
     #[test]
     fn gen6_pins_train_to_l0() {
-        let (d, u, ok) = bench_p(5, 4, 5, 30_000_000, true, false);
-        assert!(ok, "{:?} {:?} {:?} {:?}\n{:?}", d.core.state(), u.core.state(), d.stats, u.stats, d.core.log);
+        let (d, u, ok) = bench_p(5, 4, 5, 3_000_000, true, true);
+        if !ok {
+            for l in d.core.eq_log.iter().chain(u.core.eq_log.iter()).filter(|l| l.contains("(rate 5)") || l.contains("rate 5") || l.contains("timeout")).take(40) {
+                eprintln!("{l}");
+            }
+        }
+        assert!(ok, "{:?} {:?} {:?} {:?}", d.core.state(), u.core.state(), d.stats, u.stats);
+        for n in [&d, &u] {
+            let v = n.violations();
+            assert!(v.is_empty(), "{:?}", v.iter().take(8).collect::<Vec<_>>());
+            let (s, blocks, flits) = n.checked();
+            assert!(blocks > 100 && flits >= 2, "{blocks} blocks {flits} flits");
+            assert!(s.ts0_ec.iter().all(|&c| c > 0) || s.ts0_ec[0] > 0, "TS0 on the 1b/1b wire: {s:?}");
+            assert!(s.ts1_ec[1] > 0 && s.ts1_ec[2] > 0 && s.ts1_ec[3] > 0, "{s:?}");
+            assert!(s.sds >= 3 && s.skp_ctl > 0, "{s:?}");
+            assert_eq!((n.core.stats.timeouts, n.core.stats.fallbacks), (0, 0), "no step of the ladder fell back: {:?}", n.core.stats);
+            assert!(n.core.eq_done(5) && n.core.eq_done(4), "equalization at 32 and 64 GT/s");
+            assert!(n.core.tx_precode, "precoding was requested at 64 GT/s");
+        }
     }
 }

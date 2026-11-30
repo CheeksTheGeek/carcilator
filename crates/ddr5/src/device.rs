@@ -143,7 +143,6 @@ pub struct Device {
     reset_rise: i64,
     cs_low_since: i64,
     cs_exit: i64,
-    cs_exit_edges: u64,
     init_done: bool,
     // clock
     ck_lv: Option<bool>,
@@ -257,7 +256,6 @@ impl Device {
             reset_rise: NONE,
             cs_low_since: NONE,
             cs_exit: NONE,
-            cs_exit_edges: 0,
             init_done: false,
             ck_lv: None,
             last_rise: NONE,
@@ -437,7 +435,6 @@ impl Device {
                         self.v(Rule::tINIT3, format!("CS_n high {} ps after RESET_n high (min {} ps)", t - self.reset_rise, lim));
                     }
                     self.cs_exit = t;
-                    self.cs_exit_edges = self.edge_n;
                 }
                 self.cs_low_since = NONE;
             }
@@ -486,10 +483,11 @@ impl Device {
         let keep_mem = std::mem::replace(&mut self.mem, Memory::new(self.geo.cols, self.cfg.width.bits()));
         // Array contents survive a reset in practice only if the host re-initialises; the model keeps them (DRAM cells are not cleared by RESET_n).
         self.mem = keep_mem;
-        let (cfg, opt, powered, viol, nviol) = (self.cfg, self.opt, self.powered, std::mem::take(&mut self.viol), self.nviol);
+        let (cfg, opt, powered, viol, nviol, cs_low) = (self.cfg, self.opt, self.powered, std::mem::take(&mut self.viol), self.nviol, self.cs_low_since);
         let mem = std::mem::take(&mut self.mem);
         *self = Device::with_options(cfg, opt);
         self.powered = powered;
+        self.cs_low_since = cs_low; // a pin history, not device state: tINIT2 counts across a reset
         self.viol = viol;
         self.nviol = nviol;
         self.mem = mem;
@@ -519,6 +517,9 @@ impl Device {
         self.last_rise = t;
         if self.state == RankState::InitWait && self.cs_exit != NONE {
             // first command window tracking is done in dispatch
+        }
+        if self.state == RankState::InitWait && self.cs_exit == NONE {
+            return; // CS_n is held low for tINIT3: the CA pins are don't care
         }
         let cs = p.cs_n;
         let ca = p.ca;
@@ -618,16 +619,16 @@ impl Device {
                     return; // CS_n low during the tINIT3 hold: everything is ignored
                 }
                 if self.low_run == 1 && !matches!(first, First::Nop) || matches!(first, First::Mpc { .. } | First::Mrw { .. }) {
-                    let (e4, e5) = (2_000_000 / self.opt.init_div.max(1), 3);
-                    if t - self.cs_exit < e4 {
+                    // Table 11 + steps 5-6: tINIT4 after CS_n high (Te), NOPs for tINIT5 (Te..Tf), then tXPR from Tf
+                    let e4 = self.lit("tINIT4_ps", 2_000_000 / self.opt.init_div.max(1));
+                    let te = self.cs_exit + e4;
+                    let n5 = self.nck("tINIT5");
+                    let tx = self.nck("tXPR");
+                    if t < te {
                         self.v(Rule::tINIT4, format!("command {} ps after CS_n exit (min {e4})", t - self.cs_exit));
                     }
-                    if self.edge_n - self.cs_exit_edges < e5 as u64 {
-                        self.v(Rule::tINIT5, "fewer than 3 clocks between CS_n exit and the first command".to_string());
-                    }
-                    let tx = self.nck("tXS");
-                    let since = self.cs_exit;
-                    self.need(Rule::tXPR, since, tx, "first command after reset exit");
+                    self.need(Rule::tINIT5, te, n5, "first command after the tINIT4 wait");
+                    self.need(Rule::tXPR, te + n5 * self.tck, tx, "first command after the tINIT5 NOPs");
                     self.state = RankState::Idle;
                     self.init_done = true;
                     self.dispatch(t, frame);

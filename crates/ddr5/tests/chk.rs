@@ -60,3 +60,8 @@ fn refresh() {
 fn power() {
     run_cases(chk_cases::power::cases());
 }
+
+#[test]
+fn init() {
+    run_cases(chk_cases::init::cases());
+}

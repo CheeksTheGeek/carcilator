@@ -112,6 +112,16 @@ impl Bench {
         }
     }
 
+    /// Schedule RESET_n at an absolute time (ps) for the initialization tests.
+    pub fn reset_at(&mut self, t: i64, level: bool) {
+        self.sched(t, Ev::Reset(level));
+    }
+
+    /// Schedule CS_n at an absolute time (ps): `low` = asserted.
+    pub fn cs_at(&mut self, t: i64, low: bool) {
+        self.sched(t, Ev::Cs(low));
+    }
+
     // ------------------------------------------------------------------ frames
     /// Drive one cycle: CS_n low/high and the CA frame (`None` holds the previous CA value).
     pub fn cycle(&mut self, cs_low: bool, ca: Option<u16>) {
@@ -271,7 +281,7 @@ impl Bench {
         }
         // CS_n high = exit
         self.idle(n4);
-        let nx = self.dev.nck("tXPR");
+        let nx = self.dev.nck("tXPR") + self.dev.nck("tINIT5");
         self.idle(nx + 2);
         self.run_until(self.rise(self.cyc) - self.tck);
     }

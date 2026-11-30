@@ -27,6 +27,13 @@ fn reference(prog: &[u32]) -> Debugger<Bench> {
     dbg(DmCfg::reference(), DtmCfg::reference(), prog)
 }
 
+/// The rule checker must have seen nothing wrong (the defects some tests provoke on purpose are asserted by `negatives.rs`).
+fn clean(d: &Debugger<Bench>) {
+    let v: Vec<String> = d.j.chk.violations.iter().take(5).map(|v| v.to_string()).collect();
+    assert!(v.is_empty(), "rule violations:\n{}", v.join("\n"));
+    assert_eq!(d.j.pin_violations(), 0);
+}
+
 /// A hart that is halted at its reset vector before executing anything (hart reset with halt-on-reset).
 fn halted_at_reset(prog: &[u32]) -> Debugger<Bench> {
     let mut d = reference(prog);
@@ -47,6 +54,7 @@ fn examine_reports_the_reference_configuration() {
     assert_eq!((i.datacount, i.progbufsize, i.impebreak), (2, 4, false));
     assert_eq!((i.sbasize, i.sb_access_mask), (32, 0b111));
     assert!(i.hasel && i.hasresethaltreq && i.hartreset && i.abstractauto && i.authenticated);
+    clean(&d);
 }
 
 #[test]
@@ -72,6 +80,7 @@ fn halt_read_registers_resume() {
     assert!(!d.halted().unwrap());
     d.halt().unwrap();
     assert_eq!(d.read_gpr(10).unwrap(), 0xdead_beef, "registers survive a resume");
+    clean(&d);
 }
 
 #[test]
@@ -94,6 +103,7 @@ fn unsupported_and_failing_commands_set_cmderr() {
     // a running hart cannot be accessed
     d.resume().unwrap();
     assert_eq!(d.read_gpr(5), Err(DbgError::Cmd(cmderr::HALT_RESUME)));
+    clean(&d);
 }
 
 #[test]
@@ -131,6 +141,7 @@ fn memory_through_the_three_mechanisms() {
     // while sberror is set nothing is started; clearing it re-enables the bus
     d.dmi_write(addr::SBCS, 7 << 12).unwrap();
     assert_eq!(d.read_mem(base, 2, 1, MemVia::SystemBus).unwrap(), vec![words[0]]);
+    clean(&d);
 }
 
 #[test]
@@ -141,6 +152,7 @@ fn memory_is_reachable_while_the_hart_runs_through_the_system_bus() {
     d.write_mem(a, 2, &[1, 2, 3], MemVia::SystemBus).unwrap();
     assert_eq!(d.read_mem(a, 2, 3, MemVia::SystemBus).unwrap(), vec![1, 2, 3]);
     assert_eq!(d.read_gpr(5), Err(DbgError::Cmd(cmderr::HALT_RESUME)));
+    clean(&d);
 }
 
 #[test]
@@ -160,6 +172,7 @@ fn single_step_executes_exactly_one_instruction() {
     // step cleared: a resume now runs freely
     d.resume().unwrap();
     assert!(!d.halted().unwrap());
+    clean(&d);
 }
 
 #[test]
@@ -179,6 +192,7 @@ fn ebreak_enters_debug_mode_when_dcsr_ebreakm_is_set() {
     d.halt().unwrap();
     assert_eq!(d.read_csr(csr::MCAUSE).unwrap(), 3);
     assert_eq!(d.read_csr(csr::MEPC).unwrap(), MEM_BASE + 4);
+    clean(&d);
 }
 
 #[test]
@@ -193,6 +207,7 @@ fn csr_access_falls_back_to_the_program_buffer() {
     assert_eq!(d.read_csr(csr::MSCRATCH).unwrap(), 0x1357_9bdf);
     assert_eq!(d.read_gpr(8).unwrap(), 0xcafe, "s0 is restored");
     assert_eq!(d.read_csr(csr::MISA).unwrap() >> 30, 1);
+    clean(&d);
 }
 
 #[test]
@@ -207,6 +222,7 @@ fn program_buffer_of_one_word_with_implicit_ebreak() {
     d.halt().unwrap();
     d.write_csr(csr::MSCRATCH, 77).unwrap();
     assert_eq!(d.read_csr(csr::MSCRATCH).unwrap(), 77);
+    clean(&d);
 }
 
 #[test]
@@ -224,6 +240,7 @@ fn quick_access_halts_runs_the_program_and_resumes() {
     assert!(!d.halted().unwrap(), "the hart is running again");
     d.halt().unwrap();
     assert_eq!(d.read_gpr(6).unwrap(), 99);
+    clean(&d);
 }
 
 #[test]
@@ -249,6 +266,7 @@ fn abstractauto_streams_registers_and_memory() {
     let v: Vec<u32> = (0..12).collect();
     d.write_mem(a, 2, &v, MemVia::SystemBus).unwrap();
     assert_eq!(d.read_mem(a, 2, 12, MemVia::Abstract).unwrap(), v);
+    clean(&d);
 }
 
 #[test]
@@ -265,6 +283,7 @@ fn writes_while_busy_set_cmderr_busy_and_do_not_change_data() {
     let _ = cs;
     assert_eq!(d.wait_cmd(), Err(DbgError::Cmd(cmderr::BUSY)));
     assert_eq!(d.read_gpr(9).unwrap(), 0x77);
+    clean(&d);
 }
 
 #[test]
@@ -284,6 +303,7 @@ fn system_reset_and_hart_reset_with_halt() {
     d.ack_havereset().unwrap();
     assert_eq!(Dcsr(d.read_csr(csr::DCSR).unwrap()).cause(), cause::RESETHALTREQ);
     assert_eq!(d.read_pc().unwrap(), MEM_BASE);
+    clean(&d);
 }
 
 #[test]
@@ -316,6 +336,7 @@ fn hart_arrays_halt_and_resume_several_harts() {
     d.select_hart(9).unwrap();
     assert!(d.status().unwrap().anynonexistent());
     assert_eq!(d.halt(), Err(DbgError::Timeout("halt")));
+    clean(&d);
 }
 
 #[test]
@@ -328,6 +349,7 @@ fn unavailable_harts_are_reported() {
     let s = d.status().unwrap();
     assert!(s.allunavail() && !s.anyrunning() && !s.anynonexistent());
     assert_eq!(d.read_gpr(1), Err(DbgError::Cmd(cmderr::HALT_RESUME)));
+    clean(&d);
 }
 
 #[test]
@@ -348,6 +370,7 @@ fn authentication_locks_the_dm() {
     // dmactive = 0 locks it again
     d.dmi_write(addr::DMCONTROL, 0).unwrap();
     assert!(!d.status().unwrap().authenticated());
+    clean(&d);
 }
 
 #[test]
@@ -374,6 +397,7 @@ fn dmi_errors_are_sticky_until_dmireset() {
     // dmi_op cleared the sticky status with dmireset: the next access works
     assert_eq!(d.dmi_read(addr::DMSTATUS).unwrap() & 0xf, 2);
     assert_eq!(d.dtmcs().dmistat(), 0);
+    clean(&d);
 }
 
 #[test]

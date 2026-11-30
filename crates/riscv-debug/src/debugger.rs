@@ -18,6 +18,8 @@ pub enum DbgError {
     Sb(u32),
     Timeout(&'static str),
     Unsupported(&'static str),
+    /// A scoreboard check of a scenario failed.
+    Check(String),
     AuthRequired,
 }
 
@@ -629,7 +631,9 @@ impl<J: Jtag> Debugger<J> {
     pub fn ack_havereset(&mut self) -> Res<()> {
         self.poll_status("havereset", |s| s.anyhavereset())?;
         self.dmi_write(addr::DMCONTROL, DmControl { ackhavereset: true, ..self.ctl() }.pack())?;
-        self.poll_status("havereset cleared", |s| !s.anyhavereset())
+        let r = self.poll_status("havereset cleared", |s| !s.anyhavereset());
+        self.dmi_write(addr::DMCONTROL, self.ctl().pack())?;
+        r
     }
 
     pub fn haltsum0(&mut self) -> Res<u32> {

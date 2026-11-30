@@ -14,8 +14,11 @@
 #![allow(clippy::result_unit_err)]
 
 pub mod bench;
+pub mod checker;
 pub mod debugger;
 pub mod dm;
 pub mod dtm;
 pub mod hart;
 pub mod regs;
+pub mod scenario;
+pub mod scan;

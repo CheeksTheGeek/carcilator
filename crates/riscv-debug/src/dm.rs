@@ -87,7 +87,7 @@ pub enum Fault {
     VersionZero,
     /// haltreq reads back as written.
     WoReadback,
-    /// hartsel bits above HARTSELLEN read back as written.
+    /// hartsel reads back with bit 19 set.
     HartselNotMasked,
     /// An unauthenticated DM still reads data0.
     AuthLeak,
@@ -95,6 +95,18 @@ pub enum Fault {
     DmactiveNoReset,
     /// hawindow reads back bits that were never written.
     HawindowJunk,
+    /// A system bus access is started although sberror / sbbusyerror is set.
+    SbIgnoresError,
+    /// A hart leaving reset ignores its halt-on-reset request.
+    NoResetHalt,
+    /// resumereq is ignored.
+    ResumeIgnored,
+    /// ackhavereset is ignored.
+    AckIgnored,
+    /// sbversion reads 5 (reserved).
+    SbVersionWrong,
+    /// dcsr.xdebugver reads 0 while the hart is halted.
+    XdebugverWrong,
     /// progbufsize = 1 but impebreak = 0.
     ImpebreakWrong,
     /// datacount reads 13.
@@ -200,6 +212,12 @@ pub struct Probe {
     pub resumeack: u64,
     pub havereset: u64,
     pub available: u64,
+    /// Bit h: hart h exists (is not "nonexistent").
+    pub exists: u64,
+    /// The selection: hartsel, hasel and the hart array mask (first 64 harts).
+    pub hartsel: u32,
+    pub hasel: bool,
+    pub hamask: u64,
     pub dmactive: bool,
     pub authenticated: bool,
 }
@@ -407,13 +425,19 @@ impl DebugModule {
             sbaddr: u64::from(self.sbaddr[0]) | u64::from(self.sbaddr[1]) << 32,
             dmactive: self.dmactive,
             authenticated: self.authenticated,
+            hartsel: self.ctl.hartsel,
+            hasel: self.ctl.hasel,
             ..Probe::default()
         };
+        for (w, m) in self.hamask.iter().enumerate().take(2) {
+            p.hamask |= u64::from(*m) << (32 * w);
+        }
         for (i, s) in self.slots.iter().enumerate().take(64) {
             p.halted |= u64::from(s.hart.halted && !s.in_reset) << i;
             p.resumeack |= u64::from(s.resumeack) << i;
             p.havereset |= u64::from(s.havereset) << i;
             p.available |= u64::from(!s.in_reset && !s.unavailable) << i;
+            p.exists |= 1 << i;
         }
         p
     }
@@ -538,7 +562,7 @@ impl DebugModule {
 
     fn sbcs(&self) -> u32 {
         let Some(sb) = &self.cfg.sb else { return 0 };
-        1 << 29
+        (if self.f(Fault::SbVersionWrong) { 5 } else { 1 }) << 29
             | u32::from(self.sbbusyerror) << 22
             | u32::from(self.sb_op.is_some()) << 21
             | u32::from(self.sb_readonaddr) << 20
@@ -578,7 +602,7 @@ impl DebugModule {
             return match a {
                 addr::DMSTATUS => self.status(),
                 addr::DMCONTROL => u32::from(self.dmactive),
-                addr::DATA0 if self.f(Fault::AuthLeak) => self.data[0],
+                addr::DATA0 if self.f(Fault::AuthLeak) => self.data[0] | 0xa5a5,
                 _ => 0,
             };
         }
@@ -593,7 +617,10 @@ impl DebugModule {
                 v
             }
             addr::DMCONTROL => {
-                let c = self.ctl;
+                let mut c = self.ctl;
+                if self.f(Fault::HartselNotMasked) {
+                    c.hartsel |= 0x8_0000;
+                }
                 let mut v = DmControl { haltreq: false, resumereq: false, ackhavereset: false, setresethaltreq: false, clrresethaltreq: false, ..c }.pack();
                 if self.f(Fault::WoReadback) {
                     v |= u32::from(self.slots.get(self.ctl.hartsel as usize).is_some_and(|s| s.haltreq)) << 31;
@@ -882,7 +909,7 @@ impl DebugModule {
                     }
                     return;
                 }
-                if self.sberror != 0 || self.sbbusyerror {
+                if (self.sberror != 0 || self.sbbusyerror) && !self.f(Fault::SbIgnoresError) {
                     return;
                 }
                 self.sbdata[0] = v;
@@ -976,9 +1003,10 @@ impl DebugModule {
         let keep_cause = self.slots[h].hart.dcsr;
         self.slots[h].hart.reset();
         let s = &mut self.slots[h];
-        if s.haltreq || s.resethaltreq || was_halted {
-            let reason = if s.resethaltreq { Reason::ResetHalt } else { Reason::HaltReq };
-            let why = if s.resethaltreq { cause::RESETHALTREQ } else if was_halted { (keep_cause >> 6) & 7 } else { cause::HALTREQ };
+        if s.haltreq || (s.resethaltreq && self.cfg.fault != Fault::NoResetHalt) || was_halted {
+            let rhr = s.resethaltreq && self.cfg.fault != Fault::NoResetHalt;
+            let reason = if rhr { Reason::ResetHalt } else { Reason::HaltReq };
+            let why = if rhr { cause::RESETHALTREQ } else if was_halted { (keep_cause >> 6) & 7 } else { cause::HALTREQ };
             let pc = s.hart.pc;
             s.hart.enter_debug(why, pc);
             let (dcsr, dpc, instret) = (s.hart.dcsr, s.hart.dpc, s.hart.instret);
@@ -998,7 +1026,7 @@ impl DebugModule {
             return;
         }
         let _ = was_active;
-        let mask = if self.f(Fault::HartselNotMasked) { 0xfffff } else { self.hartsel_mask() };
+        let mask = self.hartsel_mask();
         self.ctl.hartsel = w.hartsel & mask;
         self.ctl.hasel = w.hasel && self.cfg.hawindow;
         let sel = self.selected();
@@ -1008,7 +1036,7 @@ impl DebugModule {
                 if !self.f(Fault::NoHalt) {
                     self.slots[h].haltreq = w.haltreq;
                 }
-                if w.ackhavereset {
+                if w.ackhavereset && !self.f(Fault::AckIgnored) {
                     self.slots[h].havereset = false;
                 }
                 if self.cfg.hasresethaltreq {
@@ -1024,7 +1052,7 @@ impl DebugModule {
             for &h in &sel {
                 if h < n && !self.slots[h].in_reset {
                     self.slots[h].resumeack = false;
-                    if self.slots[h].hart.halted {
+                    if self.slots[h].hart.halted && !self.f(Fault::ResumeIgnored) {
                         self.slots[h].resume_wait = 1;
                     }
                 }
@@ -1063,6 +1091,13 @@ impl DebugModule {
     // ------------------------------------------------------------------------------------------------------ abstract commands
 
     fn start_command(&mut self, cmd: u32) {
+        if self.cmderr != 0 && self.f(Fault::CmderrOverwrite) {
+            // the defect: a failing command overwrites the old error (valid commands are still inhibited)
+            if let Some(e) = self.check_command(cmd, self.ctl.hartsel as usize) {
+                self.cmderr = e;
+            }
+            return;
+        }
         if self.cmderr != 0 && !self.f(Fault::CmdWhileCmderr) {
             return;
         }
@@ -1281,6 +1316,9 @@ impl DebugModule {
         let dpc = if self.cfg.fault == Fault::DpcWrong && reason == Reason::HaltReq { pc.wrapping_add(4) } else { pc };
         let why = if self.cfg.fault == Fault::WrongCause && reason == Reason::HaltReq { cause::TRIGGER } else { why };
         s.hart.enter_debug(why, dpc);
+        if self.cfg.fault == Fault::XdebugverWrong {
+            s.hart.dcsr &= 0x0fff_ffff;
+        }
         s.stepping = false;
         let (dcsr, dpc, instret) = (s.hart.dcsr, s.hart.dpc, s.hart.instret);
         self.events.push(Event::Halt { t: self.now, hart: h as u32, reason, cause: why, dcsr, dpc, pc, instret });

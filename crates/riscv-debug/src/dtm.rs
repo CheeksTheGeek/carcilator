@@ -36,6 +36,16 @@ pub enum DtmFault {
     ReservedNotBypass,
     /// abits = 3.
     AbitsSmall,
+    /// No IDCODE register: the instruction register resets to BYPASS.
+    NoIdcode,
+    /// IDCODE bit 0 reads 0.
+    IdcodeBit0Zero,
+    /// dtmcs.dmistat always reads 0.
+    DmistatMismatch,
+    /// The data of a completed read is returned with bit 0 flipped.
+    DataCorrupt,
+    /// A DMI write is acknowledged but never reaches the DM.
+    WriteLost,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -89,7 +99,7 @@ impl JtagDtm {
 
     fn dtmcs(&self) -> u64 {
         let idle = if self.cfg.fault == DtmFault::IdleLie { 0 } else { self.cfg.idle };
-        let st = if self.cfg.fault == DtmFault::OpReserved && self.sticky == 0 { 1 } else { self.sticky };
+        let st = if self.cfg.fault == DtmFault::DmistatMismatch { 0 } else { self.sticky };
         let mut v = idle << 12 | st << 10 | self.abits() << 4 | 1;
         if self.cfg.fault == DtmFault::DtmcsReserved {
             v |= 1 << 20;
@@ -98,6 +108,10 @@ impl JtagDtm {
     }
 
     fn perform(&mut self, p: Pending) {
+        if p.write && self.cfg.fault == DtmFault::WriteLost {
+            self.result = Some(Ok(0));
+            return;
+        }
         let mut dm = self.dm.lock().unwrap();
         self.result = Some(if p.write { dm.dmi_write(p.addr, p.data).map(|()| 0) } else { dm.dmi_read(p.addr) });
     }
@@ -128,6 +142,7 @@ impl TapExt for JtagDtm {
                     }
                     if self.cfg.fault == DtmFault::NopBusy && self.nop_busy_armed {
                         op = 3;
+                        self.sticky = 3;
                     }
                     if self.cfg.fault == DtmFault::OpReserved {
                         op = 1;
@@ -135,7 +150,7 @@ impl TapExt for JtagDtm {
                 } else if self.cfg.fault == DtmFault::BusyNotSticky && self.sticky == 3 {
                     self.sticky = 0;
                 }
-                let data = if op == 0 { self.last_data } else { 0 };
+                let data = if op == 0 { self.last_data ^ u32::from(self.cfg.fault == DtmFault::DataCorrupt) } else { 0 };
                 (n, u64::from(self.last_addr) << 34 | u64::from(data) << 2 | u64::from(op))
             }
             _ => (5, 0b00101),
@@ -191,7 +206,12 @@ impl TapExt for JtagDtm {
 /// The TAP of the DTM: IR of 5 bits, IDCODE selected after reset (`01`), BYPASS = 0x1f, the boundary-scan and user registers of
 /// the model TAP are moved onto the BYPASS code so that every code except IDCODE / `dtmcs` / `dmi` selects BYPASS (spec 6.1.2).
 pub fn dtm_tap(cfg: DtmCfg, dm: Arc<Mutex<DebugModule>>) -> Tap {
-    let tc = TapCfg { ir_len: 5, idcode: Some(cfg.idcode), bsr_len: 1, extest: ir::BYPASS, sample: ir::BYPASS, idcode_code: ir::IDCODE, user: ir::BYPASS, tdo_delay: 0 };
+    let id = match cfg.fault {
+        DtmFault::NoIdcode => None,
+        DtmFault::IdcodeBit0Zero => Some(cfg.idcode & !1),
+        _ => Some(cfg.idcode),
+    };
+    let tc = TapCfg { ir_len: 5, idcode: id, bsr_len: 1, extest: ir::BYPASS, sample: ir::BYPASS, idcode_code: ir::IDCODE, user: ir::BYPASS, tdo_delay: 0 };
     Tap::with_ext(tc, Box::new(JtagDtm::new(cfg, dm)))
 }
 

@@ -91,6 +91,8 @@ pub struct SpecLink {
     since_skp: u32,
     /// Blocks between SKP Ordered Sets (default [`SKP_INTERVAL`]; tests lower it).
     pub skp_interval: u32,
+    /// Idle rows are dropped on transmit while the packet queue holds more than this many symbols (`usize::MAX`: never).
+    pub drop_limit: Option<usize>,
     skp_n: u32,
     eds_prev: bool,
     acc: Option<OsAcc>,
@@ -157,6 +159,7 @@ impl SpecLink {
             fifo: vec![VecDeque::new(); w],
             since_skp: 0,
             skp_interval: SKP_INTERVAL,
+            drop_limit: None,
             skp_n: 0,
             eds_prev: false,
             acc: None,
@@ -314,7 +317,7 @@ impl SpecLink {
             self.acc = Some(OsAcc { rows: vec![*row], need: 0 });
             return;
         }
-        let backlog = self.pk.q.len() > 32 * w;
+        let backlog = self.pk.q.len() > self.drop_limit.unwrap_or(32 * w);
         let before = self.pk.q.len();
         self.pk.push_row(&row[..w], backlog);
         if backlog && self.pk.q.len() == before {

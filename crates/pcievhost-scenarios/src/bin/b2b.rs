@@ -65,6 +65,7 @@ fn main() {
     let mut tap = false;
     let mut pipe = false;
     let mut skp: Option<u32> = None;
+    let mut drop_limit: Option<usize> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--edges" => edges = args.next().unwrap().parse().unwrap(),
@@ -75,6 +76,7 @@ fn main() {
             "--tap" => tap = true,
             "--pipe" => pipe = true,
             "--skp" => skp = args.next().and_then(|v| v.parse().ok()),
+            "--drop-limit" => drop_limit = args.next().and_then(|v| v.parse().ok()),
             _ => panic!("unknown argument {a}"),
         }
     }
@@ -94,6 +96,7 @@ fn main() {
                 sn.link.skp_interval = k;
                 sn.link.f6.skp_interval = k;
             }
+            sn.link.drop_limit = drop_limit;
             N::S(Box::new(sn))
         } else { N::R(r) }
     };

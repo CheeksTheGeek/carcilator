@@ -138,6 +138,21 @@ fn all() -> Vec<Ex> {
         }),
     });
     v.push(Ex {
+        label: "tDFE",
+        rule: Rule::tDFE,
+        f: Box::new(|bad| {
+            let mut b = start(Width::X8);
+            let c0 = b.cyc;
+            b.mrw(0x81, 0x85);
+            b.idle(b.dev.nck("tMRD") + 1);
+            b.act(bank(0, 0), 5);
+            let k = b.dev.nck("tDFE");
+            gap_exact(&mut b, c0, k, -bad);
+            b.rd(bank(0, 0), 0, false, false);
+            finish(b)
+        }),
+    });
+    v.push(Ex {
         label: "tRFM",
         rule: Rule::tRFM,
         f: Box::new(|bad| {

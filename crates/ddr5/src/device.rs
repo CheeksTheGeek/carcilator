@@ -231,6 +231,8 @@ pub struct Device {
     pd_odt: bool,
     /// The rule the first command after the last MRW owes: tMRD, or tMPSMX / tPGMPST_sPPR after the MPSM / sPPR exit MRW.
     mrw_rule: Rule,
+    /// Time of the last MRW to a DFE register (MR111, MR112..MR255): the new setting is active tDFE later (Table 20 note 2).
+    last_dfe_mrw: i64,
     faults: Vec<Fault>,
     ecc_corrected: u64,
     ecc_due: u64,
@@ -369,6 +371,7 @@ impl Device {
             odt_dqs: vec![],
             pd_odt: false,
             mrw_rule: Rule::tMRD,
+            last_dfe_mrw: NONE,
             faults: vec![],
             ecc_corrected: 0,
             ecc_due: 0,
@@ -941,6 +944,11 @@ impl Device {
             let (r, name) = if self.train_exit_cats { (Rule::tCATM_Exit_Delay, "tCATM_Exit_Delay") } else { (Rule::tCSTM_Exit_Delay, "tCSTM_Exit_Delay") };
             let (n, tx) = (self.nck(name), self.t_train_exit);
             self.need(r, tx, n, "command after training mode exit");
+        }
+        if matches!(first, First::Rd { .. } | First::Wr { .. } | First::Wrp { .. }) {
+            // Table 20 note 2: a new DFE setting is active tDFE after the MRW; a data burst before it would use an undefined equalizer (defined here)
+            let (d, n) = (self.last_dfe_mrw, self.nck("tDFE"));
+            self.need(Rule::tDFE, d, n, "RD / WR after an MRW to a DFE register");
         }
         let srx = self.t_srx;
         if srx != NONE {
@@ -1592,6 +1600,12 @@ impl Device {
                     self.v(Rule::mr_combination, "write CRC with DM enabled".to_string());
                 }
             }
+            0x6f..=0xff => {
+                if !self.dfe_register_ok(ma, op) {
+                    return;
+                }
+                self.last_dfe_mrw = self.now;
+            }
             33 => {
                 self.v(Rule::mr_reserved, "MR33 (CA ODT, DQS_RTT_PARK) is programmed via an explicit MPC command only (Table 89 note 1)".to_string());
                 return;
@@ -1677,6 +1691,38 @@ impl Device {
         if ma == 2 && op & 2 == 0 {
             self.wl_dq = [None; 2];
         }
+    }
+
+    /// DFE registers (3.5.74-3.5.79): MR111 global enables, and per DM / DQ pin MA = 0x70 + 8 x pin + {0 gain bias, 1..4 tap bias}.
+    /// Only the pins the component has exist (x4: DQL0-3; x8: DML, DQL0-7; x16: all); steps beyond the table, RFU bits and the unused
+    /// addresses MA[2:0] = 5..7 are reserved. The settings have no datapath effect in the model (the eye is not modelled): they are state.
+    fn dfe_register_ok(&mut self, ma: u8, op: u8) -> bool {
+        if ma == 111 {
+            if op & 0xe0 != 0 {
+                self.v(Rule::mr_reserved, "MR111 OP[7:5] are RFU".to_string());
+                return false;
+            }
+            return true;
+        }
+        let (pin, k) = ((ma - 0x70) / 8, ma & 7);
+        let exists = match self.cfg.width {
+            Width::X4 => (2..=5).contains(&pin),
+            Width::X8 => pin == 0 || (2..=9).contains(&pin),
+            Width::X16 => true,
+        };
+        if !exists {
+            self.v(Rule::mr_reserved, format!("MR{ma}: the DFE register of a DQ / DM pin this component does not have"));
+            return false;
+        }
+        let ok = match k {
+            0 => op & 7 <= 3 && op & 0xf0 == 0,
+            1..=4 => (op & 0x3f) <= [40, 15, 12, 9][k as usize - 1],
+            _ => false,
+        };
+        if !ok {
+            self.v(Rule::mr_reserved, format!("MR{ma} {op:#04x}: reserved DFE code or unused register address"));
+        }
+        ok
     }
 
     fn mrr(&mut self, t: i64, ma: u8, s: Second) {

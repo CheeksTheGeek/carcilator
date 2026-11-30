@@ -203,3 +203,46 @@ fn mpsm_device_15_bit_needs_pda_enumerate_id_15() {
     b.idle(80);
     assert!(b.dev.in_mpsm(), "enumerate ID 15 (default)");
 }
+
+// ---------------------------------------------------------------------------------------------------------------- DFE registers (3.5.74-3.5.79)
+#[test]
+fn dfe_registers_store_and_read_back_and_reject_reserved_codes() {
+    let mut b = ready(x8());
+    // MR111 global enables, per pin gain (MA 0x80 DQL0) and taps 1..4 (0x81..0x84): the largest legal steps
+    for (ma, op) in [(111u8, 0x1fu8), (0x80, 0x0b), (0x81, 0xe8), (0x82, 0xcf), (0x83, 0xcc), (0x84, 0x89), (0x70, 0x03), (0xb8, 0x02)] {
+        b.mrw(ma, op);
+        b.idle(60);
+        assert_eq!(mr_read(&mut b, ma), op, "MR{ma}");
+    }
+    assert!(b.dev.take_violations().is_empty());
+    // reserved: gain step 4, tap steps beyond 40 / 15 / 12 / 9, RFU bits, the unused addresses MA[2:0] = 5..7, MR111 OP[7:5]
+    for (ma, op) in [(0x80u8, 0x04u8), (0x81, 41), (0x82, 16), (0x83, 13), (0x84, 10), (0x80, 0x10), (0x85, 0x01), (0x87, 0x00), (111, 0x20)] {
+        b.mrw(ma, op);
+        b.idle(60);
+        let v = b.dev.take_violations();
+        assert!(v.len() == 1 && v[0].rule == ddr5::Rule::mr_reserved, "MR{ma:#x} {op:#x}: {}", dump(&v));
+    }
+    assert_eq!(mr_read(&mut b, 0x81), 0xe8, "a rejected MRW keeps the old value");
+    // the registers of pins the component does not have: x8 has DML and DQL0-7 only (no DMU = 0x78, no DQU = 0xc0..)
+    for ma in [0x78u8, 0xc0, 0xf8] {
+        b.mrw(ma, 0);
+        b.idle(60);
+        let v = b.dev.take_violations();
+        assert!(v.len() == 1 && v[0].rule == ddr5::Rule::mr_reserved, "MR{ma:#x}: {}", dump(&v));
+    }
+    // x4: DQL0-3 only; x16: everything
+    let mut b = ready(cfg(ddr5::Width::X4, 4800, 'B'));
+    b.mrw(0x98, 0x00); // DQL3
+    b.idle(60);
+    b.mrw(0xa0, 0x00); // DQL4
+    b.idle(60);
+    b.mrw(0x70, 0x00); // DML
+    b.idle(60);
+    assert_eq!(b.dev.take_violations().len(), 2);
+    let mut b = ready(cfg(ddr5::Width::X16, 4800, 'B'));
+    b.mrw(0xf8, 0x03);
+    b.idle(60);
+    b.mrw(0x78, 0x03);
+    b.idle(60);
+    assert!(b.dev.take_violations().is_empty());
+}

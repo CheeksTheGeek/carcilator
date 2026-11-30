@@ -7,18 +7,23 @@ use usb3::checker::{CheckCfg, Checker};
 use usb3::mac::*;
 
 /// A negotiating port of highest capability `(gen2, x2)` with the long timers shortened and the fallback on.
-fn ssp(gen2: bool, x2: bool) -> Timing {
-    let alt = Timing { rxdetect_quiet: 50, tseq_sets: 40, active_timeout: ms2(1) / 4, config_timeout: ms2(1) / 4, idle_timeout: ms2(1) / 4, ..Timing::gen2() };
-    Timing { rxdetect_quiet: 50, tseq_sets: 40, ssp: true, cap_gen2: gen2, cap_x2: x2, fb: true, active_timeout: ms(1) / 4, config_timeout: ms(1) / 4, idle_timeout: ms(1) / 4, alt: Some(Box::new(alt)), ..Timing::default() }
+/// The same with the Polling timers `div` times shorter than a millisecond.
+fn ssp_t(gen2: bool, x2: bool, div: u64) -> Timing {
+    let alt = Timing { rxdetect_quiet: 50, tseq_sets: 40, active_timeout: ms2(1) / div, config_timeout: ms2(1) / div, idle_timeout: ms2(1) / div, ..Timing::gen2() };
+    Timing { rxdetect_quiet: 50, tseq_sets: 40, ssp: true, cap_gen2: gen2, cap_x2: x2, fb: true, active_timeout: ms(1) / div, config_timeout: ms(1) / div, idle_timeout: ms(1) / div, alt: Some(Box::new(alt)), ..Timing::default() }
 }
 
-fn auto_checker() -> Checker {
+fn auto_checker(act: u64) -> Checker {
     let mk = |c: CheckCfg, act: u64| CheckCfg { tseq_sets: 40, act_timeout: act, ..c };
-    Checker::new(CheckCfg::auto(mk(CheckCfg::default(), ms(1) / 4), mk(CheckCfg::gen2(), ms2(1) / 4)))
+    Checker::new(CheckCfg::auto(mk(CheckCfg::default(), act), mk(CheckCfg::gen2(), act * TICK_PS / G2_TICK_PS)))
 }
 
 fn run(host: (bool, bool), dev: (bool, bool), dead: Option<(bool, bool)>) -> (Bench, Checker) {
-    let mut b = Bench::new(ssp(host.0, host.1), ssp(dev.0, dev.1));
+    run_t(host, dev, dead, 4, 4)
+}
+
+fn run_t(host: (bool, bool), dev: (bool, bool), dead: Option<(bool, bool)>, hdiv: u64, ddiv: u64) -> (Bench, Checker) {
+    let mut b = Bench::new(ssp_t(host.0, host.1, hdiv), ssp_t(dev.0, dev.1, ddiv));
     if let Some((h, d)) = dead {
         // lane 1 of one port never carries a symbol
         if h {
@@ -32,7 +37,7 @@ fn run(host: (bool, bool), dev: (bool, bool), dead: Option<(bool, bool)>) -> (Be
     assert!(b.run_to_done(60_000_000), "{:?} host {:?} dev {:?}", b.host.stats.failed, b.host.mac.st, b.dev.mac.st);
     assert_eq!(b.host.stats.failed, None);
     assert_eq!(b.host.stats.mismatches, 0);
-    let mut c = auto_checker();
+    let mut c = auto_checker(ms(1) / hdiv.min(ddiv));
     c.feed_taps(&b.down, &b.up, b.t);
     (b, c)
 }
@@ -49,6 +54,22 @@ fn gen2x2_falls_back_to_gen2x1_when_a_lane_fails() {
         assert_eq!((b.dev.mac.cfg.gen2, b.dev.mac.x2_on()), (true, false));
         assert!(c.v.is_empty(), "{} violations", c.v.len());
         assert!(c.is_gen2() && !c.is_x2());
+    }
+}
+
+#[test]
+fn the_ports_need_not_time_out_together() {
+    // the device gives up four times earlier than the host (as the RTL does): it sits in Polling.PortMatch announcing Gen 2x1 while the host still trains at Gen 2x2
+    // (the opposite order, the host giving up first with the failed lane on the device, trains and enumerates too but its checker run reports device response times of 1.3 us after
+    // the fallback: README section 9)
+    for (h, d) in [(1, 4), (4, 4)] {
+        let (b, c) = run_t((true, true), (true, true), Some((false, true)), h, d);
+        for v in c.v.iter().take(8) {
+            eprintln!("{} {} t={}", v.rule.id(), v.msg, v.t);
+        }
+        eprintln!("div {h}/{d}: recoveries host {} dev {} u0 {} {} t={}", b.host.mac.stats.recoveries, b.dev.mac.stats.recoveries, b.host.mac.stats.u0_entries, b.dev.mac.stats.u0_entries, b.t);
+        assert_eq!((b.host.mac.cfg.gen2, b.host.mac.x2_on()), (true, false), "host div {h} dev div {d}");
+        assert!(c.v.is_empty(), "host div {h} dev div {d}: {} violations", c.v.len());
     }
 }
 

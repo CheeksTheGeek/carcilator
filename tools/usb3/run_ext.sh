@@ -17,6 +17,7 @@ SUMMARY="$OUT_ROOT/summary_ext.txt"
 
 CONFIGS=(
   "x22|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2"
+  "x22fb|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2 -G FB=1 -G ACT_TO=1200000"
 )
 
 NEED="controls,bulk_out,bulk_in,u1_entries,u2_entries,ux_exits,itps,hp_tx,hp_rx"
@@ -29,6 +30,8 @@ RUNS=(
   "x22|FAIL:U3-W3|+FAULT=60 +USB3_SIZES=64"
   "x22|FAIL:U3-W4|+FAULT=61 +USB3_SIZES=64"
   "x22|FAIL:U3-W5|+FAULT=63 +USB3_SIZES=64"
+  "x22fb|PASS|+USB3_SIZES=64|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen2,x2"
+  "x22fb|PASS|+FAULT=49 +USB3_SIZES=64,300|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen2,x2,fb,x1_end"
 )
 
 want=("$@")

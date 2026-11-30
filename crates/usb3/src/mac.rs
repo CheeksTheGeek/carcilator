@@ -13,6 +13,9 @@ use crate::lanes2::{LaneRx2, LaneTx2};
 use crate::sym2::{SymRx2, SymTx2};
 use std::collections::VecDeque;
 
+mod loopback;
+pub use loopback::{Cmd as LbCmd, LoopState};
+
 /// Symbol time: 10 bits at 5 Gb/s (ps).
 pub const TICK_PS: u64 = 2000;
 /// Convert nanoseconds / microseconds / milliseconds to ticks.
@@ -233,6 +236,9 @@ pub enum L {
     RecIdle,
     HotActive,
     HotExit,
+    /// Loopback.Active / Loopback.Exit (7.5.11, Gen 1x1): `mac/loopback.rs`.
+    LoopActive,
+    LoopExit,
 }
 
 /// A low-power link state.
@@ -443,6 +449,14 @@ pub enum Fault {
     LaneLfps(u32),
     /// Gen 2x2: the header of the `n`th data block of lane 1 reads "control" while lane 0 sends "data" (rule `U3-W5`).
     LaneHeader(u32),
+    /// Loopback master: the `n`th BDAT symbol is sent with one bit flipped (rule `U3-B2`).
+    LoopBdat(u32),
+    /// Loopback slave: a BERC is looped back as received instead of being replaced by a BCNT (rule `U3-B1`).
+    LoopBerc,
+    /// Loopback slave: the BCNT carries EC + 1 (rule `U3-B3`).
+    LoopEc,
+    /// Loopback slave: the `n`th BDAT symbol is sent back corrupted (and counted in EC, so that only the retransmission rule `U3-B4` fires).
+    LoopCorrupt(u32),
     /// Dual-lane operation: lane 1 never carries a symbol (a failed lane: Polling.Active cannot complete, the port falls back, Table 7-15).
     LaneDead,
 }
@@ -486,6 +500,8 @@ pub struct Stats {
     pub warm_resets: u32,
     /// Polling.Active / Configuration / Idle failures that sent the port to Polling.PortMatch with the next PHY capability (Table 7-15).
     pub fallbacks: u32,
+    /// Loopback exit handshakes completed (7.5.11.4).
+    pub lb_exits: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -612,6 +628,7 @@ pub struct Mac {
     local_free: [u8; 2],
     /// Rx buffers per credit class and the credit letters in use: 4 (A..D), 7 (A..G) in Gen 2x2 (7.2.4.1, Table 7-5).
     ncred: u8,
+    lb: LoopState,
     /// `Timing::fb` of the port as built (the timing set in `cfg` is exchanged at each rate change).
     fb: bool,
     got_adv: bool,
@@ -741,6 +758,7 @@ impl Mac {
             rx_cred_idx: [0; 2],
             local_free: [4; 2],
             ncred: 4,
+            lb: LoopState::default(),
             fb: false,
             got_adv: false,
             got_cred: [false; 2],
@@ -1091,6 +1109,10 @@ impl Mac {
         }
         // receive side
         match rx {
+            Item::Sym(s) if self.st == L::LoopActive => {
+                self.lfps_rx_note(false);
+                self.lb_rx(s);
+            }
             Item::Sym(s) => {
                 self.lfps_rx_note(false);
                 self.rx.push(s, self.now);
@@ -1629,7 +1651,8 @@ impl Mac {
             }
             L::PollActive => {
                 if self.ts_consec >= 8 && self.tx.is_empty() {
-                    self.tx_linkfn = 0;
+                    // the Loopback bit of the TS2 link function (Table 6-6 bit 2) of a port directed to be the loopback master (7.5.11)
+                    self.tx_linkfn = if self.lb.master_req && !self.cfg.gen2 && !self.x2_on { 4 } else { 0 };
                     self.set(L::PollConfig);
                     return self.run(far_term);
                 }
@@ -1700,6 +1723,8 @@ impl Mac {
                 self.tx_pop()
             }
             L::HotActive => self.run_hot_active(age),
+            L::LoopActive => self.run_loop_active(),
+            L::LoopExit => self.run_loop_exit(),
             L::HotExit => {
                 if self.idle_exit(false) {
                     return self.run(far_term);
@@ -2097,6 +2122,17 @@ impl Mac {
                 self.enter_u0(false);
                 self.replay_pre_u0();
                 return true;
+            }
+            if !from_rec && !self.cfg.gen2 && !self.x2_on && lf & 1 == 0 {
+                // Polling.Idle exits to Loopback: as the master when directed, as the slave when the partner's TS2 had the Loopback bit (7.5.4.10.2)
+                if self.lb.master_req {
+                    self.lb_enter(true);
+                    return true;
+                }
+                if lf & 4 != 0 {
+                    self.lb_enter(false);
+                    return true;
+                }
             }
             if lf & 1 == 1 && self.role == Role::Up {
                 self.stats.hot_resets += 1;

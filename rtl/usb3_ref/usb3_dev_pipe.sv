@@ -79,7 +79,8 @@ module usb3_dev_pipe #(
   parameter integer ACT_TO   = 6000000,    // tPollingActiveTimeout / tPollingConfigurationTimeout in PCLK cycles (12 ms); tPollingIdleTimeout is a sixth of it (2 ms)
   parameter integer NOTIFY_BURST = 0,      // after SET_CONFIGURATION send this many Device Notification (BUS_INTERVAL_ADJUSTMENT) header packets back to back: that many header packets are outstanding, bounded by the host's credits
   parameter integer CAP2     = 1,          // with NEG: highest PHY capability is Gen 2x1 (0: Gen 1x1, falls back to Gen 1)
-  parameter integer X2       = 0           // with NEG: the highest PHY capability is dual-lane (Table 7-13 b6): with CAP2 0 Gen 1x2
+  parameter integer X2       = 0,          // with NEG: the highest PHY capability is dual-lane (Table 7-13 b6): with CAP2 0 Gen 1x2
+  parameter integer FB       = 0           // with NEG: a Polling.Active / Configuration / Idle timeout of a Gen 2x2 port goes to Polling.PortMatch with the next capability of Table 7-15 (Gen 2x1)
 ) (
   input  logic        pclk,
   // PIPE: MAC to PHY
@@ -178,7 +179,7 @@ module usb3_dev_pipe #(
   // Gen 2x2: lane 1 scrambler / DC balance (seed 0607BBh), receive descrambler and block state, header fault bookkeeping
   logic [22:0] t_scr1, r_scr1;
   integer      tx_dc1, tx_bal1, rg_idx1, hb_n, hdr_left;
-  logic        rg_ctl1, x_sb1;
+  logic        rg_ctl1, x_sb1, fb_pend;
   logic [7:0]  rg_kind1;
   logic [3:0]  x_sh1;
   logic [3:0]  o_pd1;
@@ -2303,7 +2304,7 @@ module usb3_dev_pipe #(
           if (end_scd_due) begin end_scd_due = 0; push_end_scd(); end
           if (pm_rx_match >= 2 && pm_tx_after >= 4 && sg_cnt == 0 && sg_left == 0) begin
             cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0; hold_on = 0; own_q_on = 0; lbpm_open = 0; ng = 3;
-            x2_pwr = cap_x2;   // lane 1 follows lane 0 to P0 now (the PHY takes a few cycles; the 60 us of quiet follow)
+            if (cap_x2) x2_pwr = 1;   // lane 1 follows lane 0 to P0 now (after a fallback it simply stays in P0) (the PHY takes a few cycles; the 60 us of quiet follow)
           end else begin
             if (sg_cnt == 0 && sg_left == 0) begin
               cb = (cap_g2 ? 8'h04 : 8'h00) | (cap_x2 ? 8'h40 : 8'h00);
@@ -2390,7 +2391,7 @@ module usb3_dev_pipe #(
     scd1c = 0; scd2c = 0; scd_tx_units = 0; scd_tx_after_rx = 0; scd2_tx_after_rx = 0; lb_n = 0; lb_acc = 0; lb_synced = 0; pm_rx_match = 0; pm_tx_after = 0; cfg_rx_run = 0; cfg_tx_after = 0; cfg_extra = 0;
     remote_credit1 = 0; local_free1 = 4; tx_cred_idx1 = 0; rx_cred_idx1 = 0; got_cred1 = 0;
     t_scr1 = G2_SEED1; r_scr1 = G2_SEED1; tx_dc1 = 0; tx_bal1 = 0; rg_ctl1 = 0; rg_idx1 = 0; rg_kind1 = 0; hb_n = 0; hdr_left = 0; x_sb1 = 0; x_sh1 = 4'b0011;
-    x2_on = 0; x2_pwr = 0; rx_aligned = 0; rx_in_os = 0; w2_unit = 0; o_txdet_prev = 0; t_lfsr1 = 16'h8000; skp_nth = 0; idle_nth = 0; lf1_n = 0; x_d1 = 0; x_k1 = 0; o_pd1 = 4'd2; o_txei1 = 1; o_txdet1 = 0;
+    fb_pend = 0; x2_on = 0; x2_pwr = 0; rx_aligned = 0; rx_in_os = 0; w2_unit = 0; o_txdet_prev = 0; t_lfsr1 = 16'h8000; skp_nth = 0; idle_nth = 0; lf1_n = 0; x_d1 = 0; x_k1 = 0; o_pd1 = 4'd2; o_txei1 = 1; o_txdet1 = 0;
     x2_rx_reset();
     for (k_i = 0; k_i < 8; k_i = k_i + 1) dl1[k_i] = 15'h0200;
     fault25_done = 0; fault26_done = 0; fault27_done = 0; fault30_done = 0; fault31_done = 0; fault33_done = 0; fault34_done = 0; fault35_done = 0; fault20_done = 0; fault23_done = 0; fault24_done = 0; fault28_done = 0;
@@ -2441,7 +2442,7 @@ module usb3_dev_pipe #(
     // out enters Compliance Mode (7.5.4.3.2, Gen 1 only); every other timeout returns to Rx.Detect. Faults: 40 no Polling.LFPS timeout, 42 Compliance Mode after a quarter of the timer.
     to_hit = 1'b0;
     if ((st == S_POLL_LFPS || st == S_PNEG) && fault != 6'd40 && cyc - t_st >= ((fault == 6'd42 && !ever_poll_ok) ? POLL_TO / 4 : POLL_TO)) to_hit = 1'b1;
-    if ((st == S_POLL_ACT || st == S_POLL_CFG) && cyc - t_st >= ACT_TO && fault != 6'd48) to_hit = 1'b1;   // fault 48: no Polling.Active timer (and the port stays deaf, below)
+    if ((st == S_POLL_ACT || st == S_POLL_CFG) && cyc - t_st >= (x2_on ? 2 * ACT_TO : ACT_TO) && fault != 6'd48) to_hit = 1'b1;   // x2 operation: 24 ms (Table 7-12)   // fault 48: no Polling.Active timer (and the port stays deaf, below)
     if (st == S_POLL_IDLE && cyc - t_st >= ACT_TO / 6) to_hit = 1'b1;
     if (to_hit) begin
       n_timeouts = n_timeouts + 1;
@@ -2449,6 +2450,8 @@ module usb3_dev_pipe #(
       if ((st == S_POLL_LFPS || st == S_PNEG) && !ever_poll_ok && !g2) begin
         st = S_COMP; t_st = cyc; comp_idx = 0; comp_n = 0; comp_ping = 0; t_lfsr = 16'hffff; sg_h = 0; sg_t = 0; sg_cnt = 0; sg_left = 0;
       end else begin
+        // Table 7-15: a Gen 2x2 port that fails its training (Polling.Active / Configuration / Idle) goes back to 5 GT/s and to Polling.PortMatch announcing Gen 2x1
+        if (FB != 0 && NEG != 0 && g2 && x2_on && (st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE)) fb_pend = 1;
         st = S_TO; t_st = cyc;
       end
     end
@@ -2501,7 +2504,18 @@ module usb3_dev_pipe #(
           else if (g2) begin o_rate = 4'd0; rate_wait = 1; to_ph = 1; end
           else begin o_pd = 4'd2; pd_wait = 1; to_ph = 2; end
         end else if (to_ph == 1) begin
-          if (rate_wait && phy_status) begin rate_wait = 0; g2 = 0; skp_int = 354; smask = 7; o_pd = 4'd2; pd_wait = 1; to_ph = 2; end
+          if (rate_wait && phy_status) begin
+            rate_wait = 0; g2 = 0; skp_int = 354; smask = 7;
+            if (fb_pend) begin
+              // Polling.PortMatch with the next capability (Gen 2x1: the Configuration Lane only, lane 1 is idle)
+              fb_pend = 0; to_ph = 0;
+              neg_init(); cap_g2 = 1'b1; cap_x2 = 1'b0; ng = 2; end_scd_due = 0;
+              x2_on = 0; x2_rx_reset();   // lane 1 stays in P0 (idle): the Rate pin is shared, so lane 1 must be in P0 for the rate change back to 10 GT/s too
+              n_fallbacks = n_fallbacks + 1;
+              go_state(S_PNEG);
+              o_txei = 1; o_txdet = 0;
+            end else begin o_pd = 4'd2; pd_wait = 1; to_ph = 2; end
+          end
         end else if (pd_wait && phy_status) begin
           pd_wait = 0; to_ph = 0;
           st = S_RXD_Q; t_st = cyc;
@@ -2779,6 +2793,7 @@ module usb3_dev_pipe #(
     o_txei1 = (x2_on && o_pd != 4'd1) ? o_txei : 1'b1;
     o_txdet1 = 1'b0;
     if (fault == 6'd61 && o_pd == 4'd0 && lf1_n >= 1 && lf1_n <= 3 && !x2_on) begin o_txei1 = o_txei; o_txdet1 = o_txdet; end
+    if (fault == 6'd49 && x2_on) o_txei1 = 1'b1;   // fault 49: lane 1 of the x2 link never carries a symbol (a failed lane: the partner's Polling.Active cannot complete, fallback of Table 7-15)
     // fault 58 / 62: lane 1 trails lane 0 by four / three lane ticks (8000 ps / 6000 ps against the 6400 ps of Table 6-34; U3-W1 for the first, a legal run for the second)
     for (di = 7; di > 0; di = di - 1) dl1[di] = dl1[di - 1];
     dl1[0] = {x_sh1, x_sb1, o_txei1, x_k1, x_d1};

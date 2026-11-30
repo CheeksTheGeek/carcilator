@@ -119,13 +119,15 @@ pub struct CheckCfg {
     pub compliance: bool,
     /// tPollingActiveTimeout (12 ms, Table 7-12) in ticks of this configuration's rate; rule `U3-T6` allows 1.5 times. Scaled runs lower it.
     pub act_timeout: u64,
+    /// Loopback BERT: the number of BDAT symbols the channel between the master and the slave is known to corrupt (the harness injects them; rule `U3-B4`).
+    pub bert_channel_errors: u32,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, act_timeout: k(ms(12)) }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, act_timeout: k(ms(12)), bert_channel_errors: 0 }
     }
 }
 
@@ -150,7 +152,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, act_timeout: ms(12) }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, act_timeout: ms(12), bert_channel_errors: 0 }
     }
 }
 
@@ -342,8 +344,30 @@ struct NegDir {
     rate_flagged: bool,
 }
 
+/// The checker's per-direction view of a Loopback BERT (`U3-B1..B4`).
+#[derive(Default)]
+struct BertDir {
+    active: bool,
+    lfsr: Scr1,
+    pending_com: bool,
+    /// Position in a BERC / BCNT (0..3) and the first count symbol of a BCNT.
+    seq: u8,
+    ec0: u8,
+    /// BDAT symbols that differ from the sequence since the last BRST, symbols compared.
+    mism: u32,
+    bdat: u64,
+    flagged_loop: bool,
+}
+
 pub struct Checker {
     neg: [NegDir; 2],
+    /// A TS2 with the Loopback bit was seen: the link is entering Loopback (Gen 1x1).
+    lb_seen: bool,
+    bert: [BertDir; 2],
+    lb_exit: Option<(usize, u64)>,
+    /// BCNT ordered sets and BERC ordered sets the checker saw (counters for the harness).
+    pub bcnt_seen: u32,
+    pub berc_seen: u32,
     /// The matched capability (`true` = Gen 2x1) once the PHY Ready handshake started, and whether the checker has applied it.
     negotiated: Option<bool>,
     /// The negotiated width is two lanes (Table 7-14).
@@ -423,7 +447,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default() }
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default(), lb_seen: false, bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -590,6 +614,9 @@ impl Checker {
                         Sym { d: SUB, k: true }
                     }
                 };
+                if self.lb_seen && self.bert_sym(dir, sym, t) {
+                    return;
+                }
                 if self.d[dir].phase == Ph::Quiet {
                     self.d[dir].phase = Ph::Train;
                 }
@@ -709,6 +736,126 @@ impl Checker {
                 self.d[dir].rx.reset();
             }
         }
+    }
+
+    /// A symbol of direction `dir` in a link that entered Loopback (Gen 1x1): from the K28.7 of a BRST on, the BERT tracker takes the symbols instead of the packet parser (the looped
+    /// BDAT is not logical idle in the sense of the packet rules). Returns whether the symbol was consumed.
+    fn bert_sym(&mut self, dir: usize, sym: Sym, t: u64) -> bool {
+        const K28_3: u8 = 0x7c;
+        const K28_7: u8 = 0xfc;
+        if sym.k && sym.d == COM {
+            self.bert[dir].pending_com = true;
+            self.bert[dir].lfsr.lfsr = 0xffff;
+            return self.bert[dir].active;
+        }
+        let pend = std::mem::take(&mut self.bert[dir].pending_com);
+        if sym.k && sym.d == K28_7 && pend {
+            // BRST: EC = 0, LFSR = FFFFh at the first BDAT symbol (the K28.7 does not advance it, defined here)
+            let b = &mut self.bert[dir];
+            b.active = true;
+            b.lfsr.lfsr = 0xffff;
+            b.seq = 0;
+            b.mism = 0;
+            b.bdat = 0;
+            b.flagged_loop = false;
+            return true;
+        }
+        if !self.bert[dir].active {
+            return false;
+        }
+        self.d[dir].y = 0;
+        self.d[dir].last_act = t;
+        let role = ["master", "slave"][dir];
+        if sym.k && sym.d == SKP {
+            return true;
+        }
+        let in_seq = self.bert[dir].seq;
+        if in_seq >= 2 {
+            // the count symbols of a BCNT (slave) / the third and fourth K28.3 of a BERC (master)
+            self.bert[dir].lfsr.step(0, true, false);
+            if dir == 1 {
+                if sym.k {
+                    self.flag(Rule::BertFormat, t, format!("{role}: {} after K28.3 K28.3 of a BCNT (a BERC is replaced, never looped back)", if sym.d == K28_3 { "K28.3" } else { "K symbol" }));
+                    self.bert[dir].seq = 0;
+                } else if in_seq == 2 {
+                    self.bert[dir].ec0 = sym.d;
+                    self.bert[dir].seq = 3;
+                } else {
+                    if sym.d != self.bert[dir].ec0 {
+                        self.flag(Rule::BertFormat, t, format!("BCNT with two different error counts {:02x}h / {:02x}h", self.bert[dir].ec0, sym.d));
+                    }
+                    let want = self.bert[dir].mism.min(255) as u8;
+                    if self.bert[dir].ec0 != want {
+                        self.flag(Rule::BertCount, t, format!("BCNT error count {:02x}h, {want} BDAT symbols differ from the sequence", self.bert[dir].ec0));
+                    }
+                    self.bcnt_seen += 1;
+                    self.bert[dir].seq = 0;
+                }
+            } else if sym.k && sym.d == K28_3 {
+                self.bert[dir].seq = if in_seq == 3 { 0 } else { 3 };
+                if in_seq == 3 {
+                    self.berc_seen += 1;
+                }
+            } else {
+                self.flag(Rule::BertFormat, t, "master: a BERC is four K28.3".into());
+                self.bert[dir].seq = 0;
+            }
+            return true;
+        }
+        if sym.k && sym.d == K28_3 {
+            self.bert[dir].lfsr.step(0, true, false);
+            self.bert[dir].seq = in_seq + 1;
+            return true;
+        }
+        if in_seq == 1 {
+            self.flag(Rule::BertFormat, t, format!("{role}: a single K28.3 inside the BERT"));
+            self.bert[dir].seq = 0;
+        }
+        if sym.k {
+            self.flag(Rule::BertFormat, t, format!("{role}: K symbol {:02x}h inside the BERT", sym.d));
+            self.bert[dir].lfsr.step(0, true, false);
+            return true;
+        }
+        let want = self.bert[dir].lfsr.step(0, false, true);
+        self.bert[dir].bdat += 1;
+        if sym.d != want {
+            if dir == 0 {
+                self.flag(Rule::BertData, t, format!("BDAT symbol {:02x}h, the sequence has {want:02x}h", sym.d));
+            } else {
+                self.bert[dir].mism += 1;
+                if self.bert[dir].mism > self.cfg.bert_channel_errors && !self.bert[dir].flagged_loop {
+                    self.bert[dir].flagged_loop = true;
+                    self.flag(Rule::BertLoop, t, format!("the slave sent {} BDAT symbols that differ from the sequence, the channel corrupted {}", self.bert[dir].mism, self.cfg.bert_channel_errors));
+                }
+            }
+        }
+        true
+    }
+
+    /// An LFPS burst of a link in Loopback: the Loopback LFPS exit handshake (80 us .. 2 ms, `U3-B5`). Returns whether it was one.
+    fn lb_burst(&mut self, dir: usize, s: u64, len: u64) -> bool {
+        if !self.lb_seen || !(self.bert[0].active || self.bert[1].active) {
+            return false;
+        }
+        // the port that started the handshake may be back in Polling.LFPS while the other port's burst still goes on: its next burst is not part of the handshake
+        if matches!(self.lb_exit, Some((d0, _)) if d0 == dir) {
+            return false;
+        }
+        // the exit burst is not a Polling.LFPS burst: the repeat of the next Polling.LFPS burst is not measured against it
+        self.d[dir].lfps_last_start = None;
+        if len < self.k(us(80)) || len > self.k(ms(2)) {
+            self.flag(Rule::LoopExit, s, format!("Loopback exit LFPS burst of {} ns", len * self.tick_ps() / 1000));
+        }
+        match self.lb_exit {
+            None => self.lb_exit = Some((dir, s)),
+            Some(_) => {
+                // answered: the handshake is done, both ports go to Rx.Detect
+                self.lb_exit = None;
+                self.lb_seen = false;
+                self.bert = [BertDir::default(), BertDir::default()];
+            }
+        }
+        true
     }
 
     /// What every Gen 2x2 lane tick does before the symbols reach the lane layer: the symbol counters, the end of an LFPS burst, the silence after LPMA, the SKP interval.
@@ -1010,7 +1157,19 @@ impl Checker {
         self.negotiated = None;
         self.negotiated_x2 = false;
         self.applied = false;
-        self.neg = [NegDir::default(), NegDir::default()];
+        // the semantic state of the negotiation starts afresh; the LBPM framing (the delimiter that opens a message stream, the bits so far) is kept, so that a reset in the middle of a
+        // partner's LBPM stream (it fell back before the other port did) does not make the bursts that follow look like Polling.LFPS
+        for n in &mut self.neg {
+            n.train.clear();
+            n.end_t = None;
+            n.scd_units = 0;
+            n.scd2_seen = false;
+            n.first_cap = None;
+            n.last_cap = None;
+            n.ready = false;
+            n.sym_ps = None;
+            n.rate_flagged = false;
+        }
         if self.cfg.gen2 || self.cfg.x2 {
             self.set_gen2(false, t * old);
             self.set_x2(false, t * old);
@@ -1221,6 +1380,9 @@ impl Checker {
             }
             return;
         }
+        if self.lb_burst(dir, s, len) {
+            return;
+        }
         match self.ux {
             None => {
                 // Polling.LFPS (Table 6-30): 0.6..1.4 us bursts, repeat 6..14 us
@@ -1311,6 +1473,9 @@ impl Checker {
                         self.flag(Rule::SyncInterval, t0, "more than 32 TS1/TS2 ordered sets without SYNC".into());
                     }
                     self.after_ctl(dir, t0);
+                }
+                if two && linkfn & 0b101 == 0b100 && !self.cfg.gen2 && !self.cfg.x2 {
+                    self.lb_seen = true;
                 }
                 self.on_training(dir, t0);
                 // U3-T6: the TS1 train of one attempt (Polling.Active, Recovery.Active) ends with the first TS2 within 1.5 x the 12 ms timer

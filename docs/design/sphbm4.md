@@ -16,7 +16,7 @@ plus the shared RESET_n / IEEE 1500 / CATTRIP pins.
 
 ## Decisions
 
-**SD1. Crates.** `sphbm4` and `sphbm4-carc` (not a workspace member, Cargo.toml generated from `Cargo.toml.in` like ddr4-carc). The core has no
+**SD1. Crates.** Decision (2026-11-30, evidence in docs/ref/sphbm4/deltas-vs-hbm4.md): SPHBM4 is NOT a configuration of `crates/hbm4`. `hbm4::Device::eval` takes HBM4 channel pins only (CK, R/C, APAR, DQ, WDQS/RDQS, DBI, DPAR); it has no entry for decoded row/column words, its limits are the HBM4 ones, and parity/DBI cannot be removed from the rule set, so reuse would mean regenerating four channels of HBM4 pins per UI from the FEC bus and then re-deriving every limit. `crates/hbm4` stays unchanged (its E2E and mutation results cannot move); its `Sphbm4Hbi` variant keeps modelling the internal channel for a user RTL of the SPHBM4 buffer die. `sphbm4` and `sphbm4-carc` (not a workspace member, Cargo.toml generated from `Cargo.toml.in` like ddr4-carc). The core has no
 simulator dependency and exposes `Quad::eval(t_fs, &PinsIn) -> PinsOut`.
 
 **SD2. Time.** The API time unit is **femtoseconds** (`t_fs: u64`), a documented deviation from DDR4's picoseconds: a UI is tWCK/2 = 31.25 ps at 32 Gbps and 21.75 ps at 46 Gbps, so ps would round every

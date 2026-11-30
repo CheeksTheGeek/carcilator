@@ -39,10 +39,13 @@ fn main() {
         ("TRCDRD", "tRCDRD"), ("TRCDWR", "tRCDWR"), ("TRAS", "tRAS"), ("TRP", "tRP"), ("TRC", "tRC"), ("TRRDS", "tRRDS"), ("TRRDL", "tRRDL"),
         ("TFAW", "tFAW"), ("TCCDS", "tCCDS"), ("TCCDL", "tCCDL4"), ("TWTRS", "tWTRS"), ("TWTRL", "tWTRL"), ("TRTPL", "tRTPL"), ("TWR", "tWR"),
         ("TRFCAB", "tRFCab"), ("TMOD", "tMOD"), ("TMRD", "tMRD"), ("TKO", "tKO"), ("TXS", "tXS"), ("TXP", "tXP"), ("TCPDED", "tCPDED"),
-        ("TINIT3", "tINIT3"), ("TLK", "tLK"),
+        ("TINIT3", "tINIT3"), ("TLK", "tLK"), ("TPPD", "tPPD"), ("TCCDMW", "tCCDMW"), ("TRREFD", "tRREFD"), ("TRFCPB", "tRFCpb"),
+        ("TACTPDE", "tACTPDE"), ("TPREPDE", "tPREPDE"), ("TCKSRE", "tCKSRE"), ("TCKSRX", "tCKSRX"),
     ] {
         println!("localparam int P_{sv} = {};", n(name));
     }
+    // REF to PDE / SRE: max(tREFPDE, 4 tCK) rounded up (the checker's formula, exec.rs low_power_entry_checks)
+    println!("localparam int P_TREFPDE = {};", n("tREFPDE").max(t.ru(t.ps("tREFPDE").max(4 * tck as u64))));
     println!("localparam int P_TREFI = {};", t.max("tREFI").ps / tck as u64);
     println!("localparam int P_TCKESR = {};", t.ps("tCKESR") / tck as u64 + 1);
     println!("localparam int P_RL = {rl};");

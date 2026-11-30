@@ -430,7 +430,7 @@ fn rule_matrix() {
             b.drain();
             if pll_reset {
                 b.mrs_both(1, (1 << 8) | (1 << 9) | (1 << 7) | (1 << 11));
-                b.nops_both(nck(&b, "tLK"));
+                b.nops_both(nck(&b, "tLK") - 1);
             }
             b.mrs(0, 10, 0);
             b.drain();
@@ -535,6 +535,47 @@ fn rule_matrix() {
         assert!(b.rules().contains(&Rule::init_no_clock));
         c.insert(Rule::init_no_clock);
     }
+    // ---- boundary pairs added after the first mutation run
+    chk(c, Rule::tRFC, nck_g16("tRFCab"), |b, n| {
+        let a = b.issue(0, Cmd::Ref { bank: None, rfm: false });
+        b.issue_at(0, Cmd::Ref { bank: None, rfm: false }, a + n * b.tck);
+    });
+    chk(c, Rule::tREFPDE, nck_g16("tREFPDE"), |b, n| {
+        let a = b.issue(0, Cmd::Ref { bank: None, rfm: false });
+        let p = a + n * b.tck;
+        b.pad_to(0, p);
+        b.issue_cke(0, Cmd::Pde, true);
+        b.nops_cke(0, 30, true);
+        b.issue_cke(0, Cmd::Nop, false);
+    });
+    chk(c, Rule::tWTR, 9 + 2 + nck_g16("tWTRL"), |b, n| {
+        let a = b.issue(0, act(0));
+        b.issue_at(0, act(1), a + 14 * b.tck);
+        let w = b.issue_at(0, wr(0), a + 70 * b.tck);
+        b.issue_at(0, rd(1), w + n * b.tck);
+    });
+    chk(c, Rule::tCCD, nck_g16("tCCDS"), |b, n| {
+        let a = b.issue(0, act(0));
+        b.issue_at(0, act(4), a + 10 * b.tck);
+        let r = b.issue_at(0, rd(0), a + 70 * b.tck);
+        b.issue_at(0, rd(4), r + n * b.tck);
+    });
+    chk(c, Rule::tRFC, nck_g16("tRFCpb"), |b, n| {
+        let a = b.issue(0, Cmd::Ref { bank: Some(3), rfm: false });
+        b.issue_at(0, act(3), a + n * b.tck);
+    });
+    chk(c, Rule::tREFTR, nck_g16("tREFTR"), |b, n| {
+        let a = b.issue(0, Cmd::Ref { bank: None, rfm: false });
+        b.issue_at(0, Cmd::Ldff { burst: 0, d: 0 }, a + n * b.tck);
+    });
+    // WR programmed below RU(tWR / tCK): MR0 with WR = limit and limit - 1
+    for (wr_v, present) in [(nck_g16("tWR") as u32, false), (nck_g16("tWR") as u32 - 1, true)] {
+        let mut b = fresh();
+        let [(_, mr0), (_, _), (_, _)] = lat_ops(RL, WL, wr_v);
+        b.mrs(0, 0, mr0);
+        b.drain();
+        assert_eq!(b.rules().contains(&Rule::MR_WR), present, "WR {wr_v}");
+    }
     // ---- initialization
     init_rules(c);
     let declared = declared_unchecked();
@@ -575,8 +616,8 @@ fn init_rules(c: &mut Cov) {
     let (l, s) = (run(PowerOpts { ck_after: 1_000_000 + 2 * ui, ..Default::default() }), run(PowerOpts { ck_after: 1_000_000 - 6 * ui, ..Default::default() }));
     assert!(!l.contains(&Rule::tINIT2) && s.contains(&Rule::tINIT2), "{l:?} {s:?}");
     c.insert(Rule::tINIT2);
-    let (l, s) = (run(PowerOpts { clocks: 102, ..Default::default() }), run(PowerOpts { clocks: 90, ..Default::default() }));
-    assert!(!l.contains(&Rule::tINIT3) && s.contains(&Rule::tINIT3), "{l:?} {s:?}");
+    let first_ok = (90u64..=110).find(|&n| !run(PowerOpts { clocks: n, ..Default::default() }).contains(&Rule::tINIT3)).unwrap();
+    assert_eq!(first_ok, 99, "smallest NOP count before the first MRS that satisfies tINIT3 (100 clocks after the first CK edge)");
     c.insert(Rule::tINIT3);
     // straps: CA6 of the two channels must agree (here channel A only is mis-strapped by changing the pattern)
     let mut b = Bench::new(cfg("G16", Density::Gb16));

@@ -23,7 +23,7 @@ for v in dev.take_violations() { println!("{v}"); }                // named rule
 ## Rules
 
 126 named rules (`Rule::ALL`), each with a citation and the origin of its number (`Basis`: Spec / Formula / Defined here / Protocol). `tests/rules.rs`
-covers 74 of them with a negative scenario (one clock below the limit, reported with exactly that rule) and a positive one at the limit; the other 52 are
+covers 75 of them with a negative scenario (one clock below the limit, reported with exactly that rule) and a positive one at the limit; the other 51 are
 declared with a reason in `declared_unchecked()` (not checkable at the pins, folded into another rule, or a gap: the checker implements them but no negative
 test exists yet).
 

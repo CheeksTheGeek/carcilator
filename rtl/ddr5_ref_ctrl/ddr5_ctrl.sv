@@ -552,6 +552,8 @@ module ddr5_ctrl #(
     int mi;
     mi = midx(nb, 0, (nui == 32) ? 2 : 1);
     quiesce();
+    ec_begin(); ec(0, last_wr_end + T_tWTR_L); ec(0, last_rd + T_tCCD_L);
+    go(ec_tgt());
     cmd2(f_col1(1, nb / P_BPG, nb % P_BPG, alt), f_rd2((nui == 32) ? 32 : 16, 0));
     for (int k = 0; k < nui; k++) begin
       ebuf[rslot * 36 + k] = mem[mi * 16 + k]; ebx[rslot * 36 + k] = mv[mi] ? 16'h0 : 16'hffff;

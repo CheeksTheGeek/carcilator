@@ -29,8 +29,8 @@ fn main() {
     println!("localparam int P_ROW_BITS = {};", geo.row_bits);
     println!("localparam int P_COLS = {};", geo.cols);
     println!("localparam int P_PAGE_KB = {};", geo.page_kb);
-    println!("localparam int P_RL = {};", dev.rl());
-    println!("localparam int P_WL = {};", dev.wl());
+    println!("localparam int P_RL = {};", cfg.bin_cl());
+    println!("localparam int P_WL = {};", cfg.bin_cl() - 2);
     println!("localparam int P_TDLLK = {};", dev.tdllk());
     let names = [
         "tRCD", "tRP", "tRAS", "tRC", "tRRD_S(1K)", "tRRD_L(1K)", "tRRD_S(2K)", "tRRD_L(2K)", "tFAW_1K", "tFAW_2K", "tCCD_S", "tCCD_L",

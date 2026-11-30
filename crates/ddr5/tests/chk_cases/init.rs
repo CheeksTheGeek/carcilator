@@ -77,6 +77,18 @@ pub fn cases() -> Cases {
         // first command inside the tINIT5 NOPs: the tXPR timer has not started either
         run(P { cmd_gap: 2_000_000 / DIV + (n5 + tx) * tck - bad * (tx + 1) * tck, ..base }, &b)
     });
+    // the same limits at 1 ps / exactly tINIT5 resolution (RESET and CS_n edges are not on the clock grid, the command is)
+    case!(v, "tINIT4 (1 ps)", [Rule::tINIT4, Rule::tINIT5, Rule::tXPR], |bad| {
+        let b = Bench::new(x8());
+        let q = limits(tck, &b);
+        run(P { cmd_gap: if bad == 1 { 2_000_000 / DIV - 1 } else { q.cmd_gap }, ..q }, &b)
+    });
+    case!(v, "tINIT5 (at limit, tXPR owed)", [Rule::tXPR], |bad| {
+        let b = Bench::new(x8());
+        let n5 = b.dev.nck("tINIT5");
+        let q = limits(tck, &b);
+        run(P { cmd_gap: if bad == 1 { 2_000_000 / DIV + n5 * tck } else { q.cmd_gap }, ..q }, &b)
+    });
     case!(v, "tXPR", [Rule::tXPR], |bad| {
         let b = Bench::new(x8());
         run(P { cmd_gap: base.cmd_gap - bad * tck, ..base }, &b)

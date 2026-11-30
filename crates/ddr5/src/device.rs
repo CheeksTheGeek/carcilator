@@ -539,7 +539,7 @@ impl Device {
         let low = cs.level() == Some(false);
         self.sweep(t);
         if !low {
-            if self.state == RankState::SelfRefresh && (1..3).contains(&self.srx_count) {
+            if self.state == RankState::SelfRefresh && (1..self.lit("tCSL_SRexit_nck", 3) as u32).contains(&self.srx_count) {
                 self.v(Rule::tCSL_SRexit, format!("SRX with only {} NOP cycles with CS_n low (min 3 nCK)", self.srx_count));
                 self.srx_count = 0;
             }
@@ -642,7 +642,7 @@ impl Device {
             RankState::SelfRefresh => {
                 if matches!(first, First::Nop) {
                     self.srx_count += 1;
-                    if self.srx_count >= 3 {
+                    if self.srx_count >= self.lit("tCSL_SRexit_nck", 3) as u32 {
                         self.srx_exit(t);
                     }
                 } else {
@@ -664,7 +664,7 @@ impl Device {
             RankState::Cstm => {
                 // each CK edge with CS_n low is sampled and returned; exit by MPC 0000 0000
                 self.cstm_out = Bits::known(0);
-                let e = self.nck("tCSTM_Entry");
+                let e = self.lit("tCSTM_Entry_nck", self.nck("tCSTM_Entry"));
                 if let First::Mpc { op: 0 } = first {
                     self.exit_train(t);
                 } else if self.train_t0 != NONE && t - self.train_t0 < e * self.tck && self.low_run == 1 {
@@ -854,10 +854,19 @@ impl Device {
             }
             First::RefAb { .. } | First::RfmAb => self.refab(t, matches!(first, First::RfmAb)),
             First::RefSb { ba, .. } | First::RfmSb { ba } => self.refsb(t, ba, matches!(first, First::RfmSb { .. })),
-            First::PreAb => self.pre_all(t),
-            First::PreSb { ba } => self.pre_sb(t, ba),
+            First::PreAb => {
+                self.ppd_check();
+                self.pre_all(t)
+            }
+            First::PreSb { ba } => {
+                self.ppd_check();
+                self.pre_sb(t, ba)
+            }
             First::PrePb { bank } => match self.bank_idx(bank) {
-                Some(i) => self.pre_bank(t, i),
+                Some(i) => {
+                    self.ppd_check();
+                    self.pre_bank(t, i)
+                }
                 None => self.v(Rule::state, format!("PRE to a bank that does not exist: {bank:?}")),
             },
             First::Sre | First::Sref => self.sre(t),
@@ -987,7 +996,7 @@ impl Device {
         if !self.ref_started {
             return;
         }
-        let lim = self.tm.trefi_ps(self.mr.fgr(), false) * if self.mr.fgr() { 9 } else { 5 }; // 4.13.6: 5 x tREFI1 normal, 9 x tREFI2 FGR (revision 2020)
+        let lim = self.tm.trefi_ps(self.mr.fgr(), false) * self.lit("tREFI_mult", if self.mr.fgr() { 9 } else { 5 }); // 4.13.6: 5 x tREFI1 normal, 9 x tREFI2 FGR (revision 2020)
         if self.last_ref_any != NONE && self.now - self.last_ref_any > lim && !self.ref_warned {
             self.ref_warned = true;
             let m = format!("no refresh for {} ps (limit 5 x tREFI = {} ps)", self.now - self.last_ref_any, lim);
@@ -1435,11 +1444,15 @@ impl Device {
     }
 
     // ------------------------------------------------------------------ precharge / refresh
-    fn pre_bank(&mut self, t: i64, i: usize) {
+    /// tPPD once per precharge command (PREab / PREsb act on several banks at the same instant).
+    fn ppd_check(&mut self) {
         if let Some(p) = self.last_pre_pb() {
             let n = self.nck("tPPD");
             self.need(Rule::tPPD, p, n, "PRE to PRE");
         }
+    }
+
+    fn pre_bank(&mut self, t: i64, i: usize) {
         self.last_pre_any = t;
         let b = self.banks[i];
         if !b.open {
@@ -1513,7 +1526,7 @@ impl Device {
         let rfc = if self.mr.fgr() { self.nck("tRFC2") } else { self.nck("tRFC1") };
         if !rfm {
             // burst: at most 5 REFab in one tREFI1
-            let (win, maxn) = (self.tm.trefi_ps(self.mr.fgr(), false), if self.mr.fgr() { 9 } else { 5 });
+            let (win, maxn) = (self.tm.trefi_ps(self.mr.fgr(), false), self.lit("tREFI_burst_n", if self.mr.fgr() { 9 } else { 5 }) as usize);
             while self.ref_times.front().is_some_and(|&x| t - x >= win) {
                 self.ref_times.pop_front();
             }
@@ -1521,7 +1534,7 @@ impl Device {
             if self.ref_times.len() > maxn {
                 self.v(Rule::tREFI_burst, format!("{} REFab inside one tREFI1", self.ref_times.len()));
             }
-            if self.ref_started && self.last_ref_any != NONE && t - self.last_ref_any > self.tm.trefi_ps(self.mr.fgr(), false) * if self.mr.fgr() { 9 } else { 5 } {
+            if self.ref_started && self.last_ref_any != NONE && t - self.last_ref_any > self.tm.trefi_ps(self.mr.fgr(), false) * self.lit("tREFI_mult", if self.mr.fgr() { 9 } else { 5 }) {
                 let m = format!("REFab {} ps after the previous refresh (limit 5 x tREFI)", t - self.last_ref_any);
                 self.v(Rule::tREFI_postpone, m);
             }
@@ -1674,7 +1687,7 @@ impl Device {
                 if !state_ok {
                     self.v(Rule::state, "manual ECS with a bank open".to_string());
                 }
-                let n = self.nck("tECSc");
+                let n = self.lit("tECSc_nck", self.nck("tECSc"));
                 let until = t + n * self.tck;
                 let busy = self.manual_ecs_until;
                 if busy != NONE && t < busy {
@@ -1720,9 +1733,9 @@ impl Device {
 
     fn catm_sample(&mut self, t: i64, frame: u16, first: First) {
         // Table 313: output XOR(CA[13:0]) at each CS_n assertion; exit with CS_n low for 2..8 cycles (NOP decode)
-        let e = self.nck("tCATM_Entry");
+        let e = self.lit("tCATM_Entry_nck", self.nck("tCATM_Entry"));
         let s = self.train_t0;
-        if s != NONE && t - s < (20_000_i64).max(e * self.tck) && self.low_run == 1 {
+        if s != NONE && t - s < self.lit("tCATM_Entry_ps", 20_000).max(e * self.tck) && self.low_run == 1 {
             self.v(Rule::tCATM_Entry, "CA sampled inside tCATM_Entry".to_string());
         }
         let mut f = frame as u32;
@@ -1772,7 +1785,7 @@ impl Device {
             }
         }
         // discard write expectations whose window has passed without a strobe
-        let half = self.tck / 2;
+        let half = self.lit("tDQSS_half_ps", self.tck / 2);
         while let Some(e) = self.wr_q.front() {
             let pre = self.mr.wpre_tck().unwrap_or(2) * self.tck;
             if self.wr.is_none() && t > e.exp + half + 2 * self.tck && t > e.exp + pre {
@@ -1822,7 +1835,7 @@ impl Device {
         }
         // a rising edge outside a burst: the start of a write burst when a write is expected
         let Some(e) = self.wr_q.front().cloned() else { return };
-        let half = self.tck / 2;
+        let half = self.lit("tDQSS_half_ps", self.tck / 2);
         let off = t - e.exp;
         let pre = self.mr.wpre_tck().unwrap_or(2);
         // preamble pulses precede the data start by 2 UI (a '1' bit): a rising edge more than 1 UI before the window is a preamble pulse

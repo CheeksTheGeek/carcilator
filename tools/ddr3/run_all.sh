@@ -8,6 +8,8 @@
 # Usage: tools/ddr3/run_all.sh <scratch dir> [matrix entries <width>:<bin> ...]
 # Env: NTXN (random transactions, default 3000), PD_EVERY (default 300), SR_EVERY (default 500), BL (0 BL8 | 1 OTF | 2 BC4, default 1),
 #      NEG_MODEL (width:bin of the negative runs, default 16:DDR3-1600K), SKIP_NEG=1, NEG_ONLY=1, RUN_TIMEOUT (s, default 900).
+#      LONG=1: also a soak run of every built model (+NTXN=${LONG_NTXN:-300000}, default PD / SR cadence, LONG_TIMEOUT s default 14400) that must PASS with
+#      VIOLATIONS: 0, and a +REFPD=1 / +REFPD=2 run (power down / self refresh straight after a refresh: the tRFC coincidence the soak found).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1; shift
@@ -41,6 +43,11 @@ run_pass() {
   fi
 }
 
+run_long() {
+  local label=$1 d=$2
+  RUN_TIMEOUT=${LONG_TIMEOUT:-14400} run_pass "$label long" "$d" "+NTXN=${LONG_NTXN:-300000}"
+}
+
 run_neg() {
   local label=$1 d=$2 n=$3 rule=$4 rules
   timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n +NTXN=100 > "$d.neg$n.log" 2>&1
@@ -58,6 +65,11 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     d=$S/x${w}_${b#DDR3-}
     if ! build "$d" "$w" "$b"; then echo "x$w $b: BUILD FAILED (see $d.build.log)"; fail=1; continue; fi
     run_pass "x$w $b" "$d"
+    if [ "${LONG:-0}" = 1 ]; then
+      run_pass "x$w $b REFPD=1" "$d" "+REFPD=1 +NTXN=400"
+      run_pass "x$w $b REFPD=2" "$d" "+REFPD=2 +NTXN=400"
+      run_long "x$w $b" "$d"
+    fi
   done
 fi
 if [ "${SKIP_NEG:-0}" != 1 ]; then

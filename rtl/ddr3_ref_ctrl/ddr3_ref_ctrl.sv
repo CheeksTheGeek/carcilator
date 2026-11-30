@@ -131,6 +131,7 @@ module ddr3_ref_ctrl #(
 
   int neg = NEG;
   int ntxn = NTXN;
+  int refpd = 0;
   int ovr = -1;                         // one-shot override of the next command's edge (negative runs)
   int act_t [0:7], pre_t [0:7], rd_t [0:7], wr_end_t [0:7];
   int open_row [0:7];
@@ -221,6 +222,8 @@ module ddr3_ref_ctrl #(
     int ce, e;
     e = 0;
     for (int b = 0; b < 8; b++) if (open_row[b] >= 0) e = mx(e, mx(mx(act_t[b] + P_TRAS, rd_t[b] + P_TRTP + P_AL), wr_end_t[b] + P_TWRN));
+    // no command inside tRFC / tZQCS / tMOD of an earlier REF / ZQ / MRS (JESD79-3F 4.15): a PREA right after a REF is a violation
+    e = mx(e, mx(ref_end, mx(zq_end, mrs_t + P_TMOD)));
     e = edge_of(mx(e, mx(pdx_t + P_TXP, srx_t + P_TXS)));
     wait_edge(e);
     n_ras = 0; n_cas = 1; n_we = 0; n_ba = 0; n_a = 16'h0400;
@@ -655,6 +658,7 @@ module ddr3_ref_ctrl #(
     seed_s = 64'h9E3779B97F4A7C15 ^ (SEED * 64'h1000193);
     if ($value$plusargs("NEG=%d", v)) neg = v;
     if ($value$plusargs("NTXN=%d", v)) ntxn = v;
+    if ($value$plusargs("REFPD=%d", v)) refpd = v;
     for (int i = 0; i < NROW * 8 * NGRP * 8; i++) sb[i] = 17'd0;
     rowval[0] = 16'h0000; rowval[1] = 16'h0155; rowval[2] = 16'h02aa; rowval[3] = 16'h07ff;
     for (int i = 0; i < 4; i++) mr_cur[i] = 0;
@@ -669,7 +673,12 @@ module ddr3_ref_ctrl #(
     c_mrs(2, P_MR2);
     wait_edge(mrs_t + P_TMOD);
     for (nt = 0; nt < ntxn; nt++) begin
-      if (cyc + 1 >= next_ref) do_refresh();
+      if (cyc + 1 >= next_ref) begin
+        do_refresh();
+        // +REFPD=1 / 2: power down / self refresh straight after a refresh (the coincidence PD_EVERY / SR_EVERY hit only rarely in a long run)
+        if (refpd == 1) do_power_down(rnd(2));
+        if (refpd == 2) do_self_refresh();
+      end
       if (PD_EVERY != 0 && nt % PD_EVERY == PD_EVERY - 1) do_power_down(rnd(2));
       if (SR_EVERY != 0 && nt % SR_EVERY == SR_EVERY - 1) do_self_refresh();
       b = rnd(8); rs = rnd(NROW); grp = rnd(NGRP);

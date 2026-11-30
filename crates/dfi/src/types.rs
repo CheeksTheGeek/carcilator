@@ -120,6 +120,10 @@ pub struct Timing {
     /// Table 48: `dfi_ctrlmsg_req` to `dfi_ctrlmsg_ack`, and the longest `dfi_ctrlmsg_ack`.
     pub tctrlmsg_resp: u32,
     pub tctrlmsg_max: u32,
+    /// Defined here (DFI6-WCK-3): data clocks between an enabled data clock of `dfi_wrdata_en` / `dfi_rddata_en` and the same data at the DRAM pins, the clock in which
+    /// the WCK must be on. 0 for a PHY that passes the data at once (the specification leaves the relation to the PHY: `tphy_wcklat` has no minimum, T35).
+    pub wck_wr_lead: u32,
+    pub wck_rd_lead: u32,
 }
 
 impl Timing {
@@ -144,6 +148,8 @@ impl Timing {
             tphymngd_type: [16, 32, 64, 128],
             tctrlmsg_resp: 8,
             tctrlmsg_max: 8,
+            wck_wr_lead: 0,
+            wck_rd_lead: 0,
         }
     }
 }

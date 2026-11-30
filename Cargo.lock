@@ -50,6 +50,8 @@ version = "0.1.0"
 dependencies = [
  "ddr5",
  "dfi",
+ "lpddr5",
+ "lpddr6",
 ]
 
 [[package]]

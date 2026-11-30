@@ -17,11 +17,11 @@ use crate::rules::{self, Violation};
 use crate::types::{CmdKind, LinkCfg, McCycle, PhyCycle};
 
 /// Maps the `dfi_cmdaddr` words of one command (one per command clock, `cmd_phases` of them) to its kind.
-pub trait Classifier {
+pub trait Classifier: Send {
     fn classify(&self, mem: MemType, words: &[u32]) -> CmdKind;
 }
 
-impl<F: Fn(MemType, &[u32]) -> CmdKind> Classifier for F {
+impl<F: Fn(MemType, &[u32]) -> CmdKind + Send> Classifier for F {
     fn classify(&self, mem: MemType, words: &[u32]) -> CmdKind {
         self(mem, words)
     }
@@ -191,6 +191,8 @@ pub struct Checker {
     n_cmds: u64,
     n_wr: u64,
     n_rd: u64,
+    /// Data clocks (ticks) in which the WCK must be enabled for a data transfer.
+    wck_need: HashSet<u64>,
 }
 
 impl Checker {
@@ -240,6 +242,7 @@ impl Checker {
             n_cmds: 0,
             n_wr: 0,
             n_rd: 0,
+            wck_need: HashSet::new(),
         })
     }
 
@@ -364,6 +367,7 @@ impl Checker {
 
         self.status(mc, phy);
 
+        let mut valids: Vec<u64> = Vec::new();
         for t in 0..self.l {
             let abs = n * self.l + t;
             if t % self.cc == 0 {
@@ -384,8 +388,15 @@ impl Checker {
                     if let Some(b) = self.building.as_mut() {
                         b.words.push(ph.cmdaddr);
                         let idx = b.words.len() - 1;
-                        if ph.cs != 0 {
-                            self.v("DFI6-CA-1", format!("dfi_cs asserted in clock {idx} of a {span}-clock command"));
+                        let started = b.cs;
+                        let bad = if matches!(mem, MemType::Lpddr6 { .. }) {
+                            // LPDDR6: "CS is driven high for the 2 (4) DFI command cycles" (s4.3.5.2, F31 to F38): every clock of the command carries the chip select
+                            (ph.cs != started).then(|| format!("dfi_cs {:#x} in clock {idx} of a {span}-clock command that started with {started:#x}", ph.cs))
+                        } else {
+                            (ph.cs != 0).then(|| format!("dfi_cs asserted in clock {idx} of a {span}-clock command"))
+                        };
+                        if let Some(d) = bad {
+                            self.v("DFI6-CA-1", d);
                         }
                     } else {
                         self.busy(mc, phy, true, "command");
@@ -408,11 +419,18 @@ impl Checker {
                 let d = mc.data[q];
                 if d.wrdata_en || d.rddata_en {
                     self.busy(mc, phy, false, "data enable");
-                    if !mem.has_wck() {
-                        // no WCK interface: nothing to require
-                    } else if !d.wck_en {
-                        self.v("DFI6-WCK-3", format!("data enable at tick {abs} with dfi_wck_en low"));
+                    if mem.has_wck() {
+                        // the WCK is needed in the data clock in which the data of this enable clock is at the pins (the PHY's own lead, defined here)
+                        if d.wrdata_en {
+                            self.wck_need.insert(abs + self.cfg.timing.wck_wr_lead as u64 * self.dc);
+                        }
+                        if d.rddata_en {
+                            self.wck_need.insert(abs + self.cfg.timing.wck_rd_lead as u64 * self.dc);
+                        }
                     }
+                }
+                if self.wck_need.remove(&abs) && !d.wck_en {
+                    self.v("DFI6-WCK-3", format!("dfi_wck_en low at tick {abs}, the data clock of a data transfer at the pins"));
                 }
                 if d.wck_en {
                     if !mem.has_wck() {
@@ -428,14 +446,19 @@ impl Checker {
                     self.rd_en_q.push_back(abs);
                 }
                 if phy.rddata_valid[q] {
-                    match self.rd_en_q.pop_front() {
-                        None => self.v("DFI6-RD-5", format!("dfi_rddata_valid at tick {abs} with no enable outstanding")),
-                        Some(te) => {
-                            let lim = te + self.cfg.timing.tphy_rdlat as u64 * self.dc;
-                            if abs > lim {
-                                self.v("DFI6-RD-4", format!("dfi_rddata_valid at tick {abs}, enable at {te}, limit {lim}"));
-                            }
-                        }
+                    valids.push(abs);
+                }
+            }
+        }
+        // valid words are paired with the enables in order after the enables of the whole DFI clock are known: with the rolling order (s4.8.4) the first word of
+        // a read that starts in data phase p comes back on the word of the pointer, which can be a lower word than p in the same DFI clock
+        for abs in valids {
+            match self.rd_en_q.pop_front() {
+                None => self.v("DFI6-RD-5", format!("dfi_rddata_valid at tick {abs} with no enable outstanding")),
+                Some(te) => {
+                    let lim = te + self.cfg.timing.tphy_rdlat as u64 * self.dc;
+                    if abs > lim {
+                        self.v("DFI6-RD-4", format!("dfi_rddata_valid at tick {abs}, enable at {te}, limit {lim}"));
                     }
                 }
             }

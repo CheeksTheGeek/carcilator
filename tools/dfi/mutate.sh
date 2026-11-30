@@ -6,6 +6,9 @@
 #
 #   tools/dfi/mutate.sh <out.tsv> [worker core list, default "1 2"]
 #   CARGO_TARGET_DIR must point outside the repository.
+#   BIN_FILTER=<regex>  only the test binaries whose file name matches (e.g. "_e2e": which mutants the PHY E2E runs decide on their own: without the filter the
+#                       first failing binary is reported and the boundary tests, which run first, take the credit)
+#   TARGETS_ONLY="a b"  only these limits (a name that is no limit is a control: it must come out `na`)
 set -u
 OUT=${1:?out file}
 CORES=${2:-"1 2"}
@@ -20,9 +23,15 @@ fi
 
 declare -a BINS
 while read -r path; do BINS+=("$path"); done < <($PKGS --no-run 2>&1 | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
+if [ -n "${BIN_FILTER:-}" ]; then
+  KEEP=()
+  for b in "${BINS[@]}"; do if [[ "$(basename "$b")" =~ $BIN_FILTER ]]; then KEEP+=("$b"); fi; done
+  BINS=("${KEEP[@]}")
+fi
 [ "${#BINS[@]}" -ge 1 ] || { echo "no test binaries"; exit 1; }
 
 TARGETS=$(sed -n '/pub const TARGETS/,/^];/p' "$SRC" | sed -n 's/^ *"\(.*\)",$/\1/p')
+[ -n "${TARGETS_ONLY:-}" ] && TARGETS=$TARGETS_ONLY
 MARK=$OUT.mark
 
 one() {

@@ -28,6 +28,7 @@ STRADDLE=${STRADDLE:-0}
 PSEL=${PCIE4_PATH:-composed}
 case "$PSEL" in composed) SFX="" ;; fast) SFX=_fast ;; *) echo "PCIE4_PATH=$PSEL: want fast or composed"; exit 2 ;; esac
 PARGS="+PCIE4_PATH=$PSEL ${PCIE4_ARGS:-}"
+# PCIE4_NO_SELF_PROFILE=1: build with --no-self-profile instead of training on the run (same model, no PGO)
 # job = app:config:program:tag[:options]; options (comma separated): reuse=<tag> (run the binary of that tag's job, which must have
 # run before), tb=<gen_tb args> (a different testbench: its own build), args=<plusargs for the run>, cov=cc|rq|ccrq (output straddle
 # coverage required), fail=<text> (the run must fail with `PCIE4: FAIL` and the text in the log; the FLR guard job gives the guard
@@ -64,11 +65,13 @@ for t in "${JOBS[@]}"; do
     log=$S/$prog$w$SFX.run.log
   else
     DIRS[$w]=$d
+    SPARGS=(--self-profile-args "+PCIE4_HOST=$prog $PARGS")
+    [ -n "${PCIE4_NO_SELF_PROFILE:-}" ] && SPARGS=(--no-self-profile)
     log=$d/run.log
     [ -n "${PCIE4_BUILD_TARGET:-}" ] && export CARCILATOR_TARGET_DIR=$PCIE4_BUILD_TARGET-$prog$w$SFX
     [ -n "${PCIE4_TMPDIR:-}" ] && { mkdir -p "$PCIE4_TMPDIR"; export TMPDIR=$PCIE4_TMPDIR; }
     if ! TB_ARGS="$tb" timeout 3000 "$HERE/tools/pcie4/build.sh" "$HERE/tools/pcie4/samples/$cfg" "$app" "$d" \
-        --self-profile-args "+PCIE4_HOST=$prog $PARGS" > "$d.build.log" 2>&1; then
+        "${SPARGS[@]}" > "$d.build.log" 2>&1; then
       echo "[$prog $w $PSEL] BUILD FAILED (see $d.build.log)"; fail=1; continue
     fi
   fi

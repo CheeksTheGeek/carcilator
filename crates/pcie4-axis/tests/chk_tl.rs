@@ -251,7 +251,7 @@ fn pos_cq(tb: &mut Tb, c: AxiConfig) -> u64 {
     }
     // zero-length write (1-DW payload, byte enables 0) and a non-contiguous 2-DW request
     tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x40, 1, &[0x1234], 0, 0));
-    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x44, 2, &words(2, 9), 0b1010, 0b0101));
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x48, 2, &words(2, 9), 0b1010, 0b0101));
     // atomic (all-ones enables) and a discontinued write (flag on the last beat)
     tb.send(Interface::Cq, &cq_pkt(c, RequestType::FetchAdd, 0x80, 1, &[5], 0xf, 0xf));
     let it = CqItem {
@@ -914,6 +914,265 @@ fn neg_unterminated_packet() {
     tb.clean();
     tb.c.finish();
     tb.only(Rule::UnterminatedPacket);
+}
+
+// ------------------------------------------------------------------ PCIe Base Specification 6.0 rules (audit 2026-11)
+
+/// CC completion with TC and Attr[1:0] (the `cc_pkt` builder leaves both 0).
+#[allow(clippy::too_many_arguments)]
+fn cc_pkt_x(c: AxiConfig, lower: u32, bc: u32, dc: usize, tag: u8, status: u8, payload: &[u32], tc: u8, attr: u8) -> Vec<Beat> {
+    let d = CcDesc {
+        lower_addr: lower as u8,
+        byte_count: bc as u16,
+        dword_count: dc as u16,
+        status,
+        requester_id: 0x0100,
+        tag,
+        tc,
+        attr,
+        ..CcDesc::default()
+    };
+    CcPacker::new(c).unwrap().pack(&CcItem { desc: d.pack(), payload: payload.to_vec(), discontinue: false }).unwrap()
+}
+
+/// CQ request with the descriptor DW3 or'ed with `d3` (TC bits 27:25, attr 30:28, message code 15:8, routing 18:16).
+#[allow(clippy::too_many_arguments)]
+fn cq_pkt_d3(c: AxiConfig, rt: RequestType, addr: u64, count: usize, payload: &[u32], first: u8, last: u8, d3: u32) -> Vec<Beat> {
+    let mut desc = req_desc(rt.bits(), addr, count, 0);
+    desc[3] |= d3;
+    let it = CqItem { desc, payload: payload.to_vec(), first_be: first, last_be: last, ..CqItem::default() };
+    CqPacker::new(c).unwrap().pack(&it).unwrap()
+}
+
+#[test]
+fn neg_be_not_contiguous_2dw_not_qw_aligned() {
+    // 2.2.5.1: non-contiguous byte enables are allowed on a 2-DW request only when it is QW aligned
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x1000, 2, &words(2, 9), 0b1010, 0b0101));
+    tb.clean();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x1004, 2, &words(2, 9), 0b1010, 0b0101));
+    tb.only(Rule::BeNotContiguous);
+    // a 1-DW request may have any first_be
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x1004, 1, &[3], 0b1010, 0));
+    tb.clean();
+}
+
+#[test]
+fn neg_io_cfg_length_tc_attr_addr() {
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::IoRead, 0x40, 1, &[], 0xf, 0));
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::Cfg0Read, 0x40, 1, &[], 0xf, 0));
+    tb.clean();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::IoRead, 0x40, 2, &[], 0xf, 0));
+    tb.only(Rule::IoCfgLength);
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::IoRead, 0x40, 1, &[], 0xf, 0, 1 << 25));
+    tb.only(Rule::IoCfgTcAttr);
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::Cfg1Read, 0x40, 1, &[], 0xf, 0, 1 << 28));
+    tb.only(Rule::IoCfgTcAttr);
+    // IDO (Attr[2]) is not restricted by the I/O rules
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::IoRead, 0x40, 1, &[], 0xf, 0, 4 << 28));
+    tb.clean();
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::IoRead, 0x1_0000_0040, 1, &[], 0xf, 0));
+    tb.only(Rule::IoAddr32);
+}
+
+#[test]
+fn neg_atomic_length_and_alignment() {
+    let (mut tb, c) = w128();
+    for (rt, addr, n) in [
+        (RequestType::FetchAdd, 0x1004u64, 1usize),
+        (RequestType::Swap, 0x1008, 2),
+        (RequestType::CompareSwap, 0x1008, 2),
+        (RequestType::CompareSwap, 0x1010, 4),
+        (RequestType::CompareSwap, 0x1020, 8),
+    ] {
+        tb.send(Interface::Cq, &cq_pkt(c, rt, addr, n, &words(n, 5), 0xf, 0xf));
+    }
+    tb.clean();
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::FetchAdd, 0x1000, 3, &words(3, 5), 0xf, 0xf));
+    tb.only(Rule::AtomicLength);
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::CompareSwap, 0x1000, 1, &words(1, 5), 0xf, 0xf));
+    tb.only(Rule::AtomicLength);
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::Swap, 0x1004, 2, &words(2, 5), 0xf, 0xf));
+    tb.only(Rule::AtomicAlign);
+    // CAS of two 8-byte operands (Length 4 DW) needs 8-byte alignment, not 16
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::CompareSwap, 0x1004, 4, &words(4, 5), 0xf, 0xf));
+    tb.only(Rule::AtomicAlign);
+}
+
+#[test]
+fn neg_message_rules() {
+    let msg = |code: u32, route: u32, tc: u32| (code << 8) | (route << 16) | (tc << 25);
+    let (mut tb, c) = w128();
+    for d3 in [msg(0x20, 4, 0), msg(0x18, 0, 0), msg(0x19, 3, 0), msg(0x1b, 5, 0), msg(0x30, 0, 0), msg(0x00, 3, 0), msg(0x10, 4, 0), msg(0x7f, 4, 5)] {
+        tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::Message, 0, 0, &[], 0xf, 0xf, d3));
+    }
+    tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::Message, 0, 1, &[0x28], 0xf, 0xf, msg(0x50, 4, 0)));
+    tb.clean();
+    for d3 in [msg(0x20, 4, 1), msg(0x24, 0, 0), msg(0x30, 4, 0)] {
+        let (mut tb, c) = w128();
+        tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::Message, 0, 0, &[], 0xf, 0xf, d3));
+        tb.only(Rule::MsgRule);
+    }
+    // Set_Slot_Power_Limit is exactly one DW; INTx has no payload
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::Message, 0, 2, &words(2, 1), 0xf, 0xf, msg(0x50, 4, 0)));
+    tb.only(Rule::MsgRule);
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::Message, 0, 1, &[1], 0xf, 0xf, msg(0x21, 4, 0)));
+    tb.only(Rule::MsgRule);
+}
+
+#[test]
+fn neg_completion_status_and_no_data_fields() {
+    for st in [3u8, 5, 6, 7] {
+        let (mut tb, c) = w128();
+        tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 0, 1, st, &words(5, 1)));
+        tb.only(Rule::CplStatusReserved);
+    }
+    let (mut tb, c) = w128();
+    for st in [1u8, 2, 4] {
+        tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 0, 1, st, &words(5, 1)));
+    }
+    tb.clean();
+    // a write completion has Byte Count 4 and Lower Address 0
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 8, 0, 1, 0, &[]));
+    tb.only(Rule::CplNoDataFields);
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 0x10, 4, 0, 1, 0, &[]));
+    tb.only(Rule::CplNoDataFields);
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rc, &rc_pkt(c, 0, 8, 0, 1, true, 0, &[]));
+    tb.only(Rule::CplNoDataFields);
+}
+
+#[test]
+fn neg_split_rcb() {
+    // 128 B read: 96 B then 32 B: the first completion does not end on a 64 B boundary
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 128, 24, 9, 0, &words(24, 1)));
+    tb.send(Interface::Cc, &cc_pkt(c, 0x60, 32, 8, 9, 0, &words(8, 2)));
+    tb.only(Rule::SplitRcb);
+    // 64 B + 64 B is fine at RCB 64, a violation at RCB 128
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 128, 16, 9, 0, &words(16, 1)));
+    tb.send(Interface::Cc, &cc_pkt(c, 0x40, 64, 16, 9, 0, &words(16, 2)));
+    tb.clean();
+    let (mut tb, c) = w128();
+    tb.c.set_rcb(128);
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 128, 16, 9, 0, &words(16, 1)));
+    tb.send(Interface::Cc, &cc_pkt(c, 0x40, 64, 16, 9, 0, &words(16, 2)));
+    tb.only(Rule::SplitRcb);
+    // the same on the RC interface (the core delivers what the link partner sent)
+    let (mut tb, c) = w128();
+    tb.send(Interface::Rc, &rc_pkt(c, 0, 128, 24, 9, false, 0, &words(24, 1)));
+    tb.send(Interface::Rc, &rc_pkt(c, 0x60, 32, 8, 9, true, 0, &words(8, 2)));
+    tb.only(Rule::SplitRcb);
+}
+
+#[test]
+fn completion_is_checked_against_the_cq_request() {
+    // read of 4 DW at 0x1004 with first_be 1100, last_be 0011: Table 2-40 gives 12 bytes, Table 2-41 lower address 0x04 | 2
+    let rd = |c| cq_pkt(c, RequestType::MemRead, 0x1004, 4, &[], 0b1100, 0b0011);
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &rd(c));
+    tb.send(Interface::Cc, &cc_pkt(c, 0x06, 12, 4, 0, 0, &words(4, 1)));
+    tb.clean();
+    // lower address
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &rd(c));
+    tb.send(Interface::Cc, &cc_pkt(c, 0x26, 12, 4, 0, 0, &words(4, 1)));
+    tb.only(Rule::CplFirstLowerAddr);
+    // zero-length read (1 DW, first_be 0): Byte Count 1, Lower Address 0
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemRead, 0x1000, 1, &[], 0, 0));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 1, 1, 0, 0, &words(1, 1)));
+    tb.clean();
+    // byte count of a 128 B read answered by a first 64 B completion
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemRead, 0x1000, 32, &[], 0xf, 0xf));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 192, 16, 0, 0, &words(16, 1)));
+    tb.only(Rule::CplFirstByteCount);
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemRead, 0x1000, 32, &[], 0xf, 0xf));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 128, 16, 0, 0, &words(16, 1)));
+    tb.send(Interface::Cc, &cc_pkt(c, 0x40, 64, 16, 0, 0, &words(16, 2)));
+    tb.clean();
+    // TC / Attr[1:0] must be copied
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::MemRead, 0x1000, 4, &[], 0xf, 0xf, 2 << 25 | 1 << 28));
+    tb.send(Interface::Cc, &cc_pkt_x(c, 0, 16, 4, 0, 0, &words(4, 1), 2, 1));
+    tb.clean();
+    tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::MemRead, 0x1000, 4, &[], 0xf, 0xf, 2 << 25 | 1 << 28));
+    tb.send(Interface::Cc, &cc_pkt_x(c, 0, 16, 4, 0, 0, &words(4, 1), 0, 1));
+    tb.only(Rule::CplTcAttr);
+    // I/O and Configuration: Byte Count 4, Lower Address 0, one DW for a read and none for a write
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::IoRead, 0x40, 1, &[], 0xf, 0));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 1, 0, 0, &words(1, 1)));
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::Cfg0Write, 0x40, 1, &[3], 0xf, 0));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 0, 0, 0, &[]));
+    tb.clean();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::IoWrite, 0x40, 1, &[3], 0xf, 0));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 1, 0, 0, &words(1, 1)));
+    tb.only(Rule::CplKind);
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::IoRead, 0x40, 1, &[], 0xf, 0));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 8, 1, 0, 0, &words(1, 1)));
+    // (the wrong Byte Count also reads as a split chain that stops short of an RCB boundary)
+    assert!(tb.rules().contains(&Rule::CplFirstByteCount), "{:?}", tb.rules());
+    // AtomicOp completion: Byte Count = operand size; CAS of 2 x 8 B (Length 4 DW) -> 8
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::CompareSwap, 0x1008, 4, &words(4, 1), 0xf, 0xf));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 8, 2, 0, 0, &words(2, 1)));
+    tb.clean();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::CompareSwap, 0x1008, 4, &words(4, 1), 0xf, 0xf));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 16, 4, 0, 0, &words(4, 1)));
+    tb.only(Rule::CplFirstByteCount);
+    // an error completion of a read carries the byte count the read implies
+    let (mut tb, c) = w128();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemRead, 0x1000, 4, &[], 0xf, 0xf));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 16, 0, 0, 1, &words(5, 1)));
+    tb.clean();
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemRead, 0x1000, 4, &[], 0xf, 0xf));
+    tb.send(Interface::Cc, &cc_pkt(c, 0, 4, 0, 0, 1, &words(5, 1)));
+    tb.only(Rule::CplFirstByteCount);
+}
+
+#[test]
+fn rc_completion_is_checked_against_the_rq_request_with_client_tags() {
+    let mut cc = CheckerConfig::uniform(cfg(Width::W128, Alignment::DwordAligned, false));
+    cc.client_tags = true;
+    let c = cc.rq;
+    let mut tb = Tb::with(cc);
+    tb.send(Interface::Rq, &rq_read4(c, 5));
+    tb.send(Interface::Rc, &rc_pkt(c, 0, 16, 4, 5, true, 0, &words(4, 1)));
+    tb.clean();
+    tb.send(Interface::Rq, &rq_read4(c, 6));
+    tb.send(Interface::Rc, &rc_pkt(c, 0x20, 16, 4, 6, true, 0, &words(4, 1)));
+    tb.only(Rule::CplFirstLowerAddr);
+}
+
+#[test]
+fn neg_rx_too_large() {
+    let (mut tb, c) = w128();
+    tb.side.cfg_max_payload = 0; // 128 B
+    tb.send(Interface::Cq, &cq_pkt(c, RequestType::MemWrite, 0x1000, 40, &words(40, 1), 0xf, 0xf));
+    tb.only(Rule::RxTooLarge);
+    let (mut tb, c) = w128();
+    tb.side.cfg_max_payload = 0;
+    tb.send(Interface::Rc, &rc_pkt(c, 0, 160, 40, 1, true, 0, &words(40, 1)));
+    tb.only(Rule::RxTooLarge);
 }
 
 // ------------------------------------------------------------------ API

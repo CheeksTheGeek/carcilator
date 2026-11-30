@@ -23,6 +23,7 @@ use std::fmt;
 
 use crate::bits::{desc_bits, get_bits};
 use crate::straddle::{BadKind, Decoder};
+use crate::tlprules::{edge_first, edge_last, first_lower_bits, msg_rule, read_byte_count};
 use crate::tuser::{field, tuser_width};
 use crate::{
     Alignment, AxiConfig, Beat, CcDesc, Error, Interface, RcDesc, RequestType, Width, payload_start, rq_descriptor_tag,
@@ -112,8 +113,26 @@ pub enum Rule {
     /// Memory request of 3 or more DWs whose `first_be`/`last_be` are not contiguous edge patterns (3.2 "otherwise they must
     /// be contiguous"). 1- and 2-DW requests may be non-contiguous.
     BeNotContiguous,
-    /// CQ atomic or message-with-payload without `first_be = last_be = 1111` (table 1.2).
+    /// CQ atomic or message-with-payload without `first_be = last_be = 1111` (table 1.2). Vendor rule: the Base Specification
+    /// (2.2.7.1) makes the AtomicOp byte enables Reserved, so any value is legal on the wire.
     AtomicMsgBeNotOnes,
+    /// I/O or Configuration request whose Dword Count is not 1: "Length[9:0] must be 00 0000 0001b" (PCIe Base 6.0, 2.2.7.1).
+    IoCfgLength,
+    /// I/O or Configuration request with TC other than 0 or Attr[1:0] other than 00: "TC[2:0] must be 000b", "Attr[1:0] must be
+    /// 00b" (PCIe Base 6.0, 2.2.7.1).
+    IoCfgTcAttr,
+    /// I/O request with an address above 4 GB: I/O requests "use 32-bit Addressing" (PCIe Base 6.0, 2.2.7.1, Figure 2-32).
+    IoAddr32,
+    /// AtomicOp Dword Count not an architected operand size: FetchAdd/Swap 1 or 2 DW, CAS 2, 4 or 8 DW (PCIe Base 6.0, 2.2.7.1,
+    /// Table 2-15; a Completer treats any other length as a Malformed TLP).
+    AtomicLength,
+    /// AtomicOp address not naturally aligned to the operand size (CAS: half the Length): "must be naturally aligned with the
+    /// operand size" (PCIe Base 6.0, 2.2.7.1).
+    AtomicAlign,
+    /// Message request breaking a rule of its message code: TC other than 0 (INTx, PM, error, Unlock, Set_Slot_Power_Limit, LTR,
+    /// OBFF: 2.2.8.1-2.2.8.5, 2.2.8.8, 2.2.8.9), routing r[2:0] other than the code's (Tables 2-21, 2-23, 2-24, 2-26, 2-27), or a payload
+    /// where the message has none / not exactly 1 DW (Set_Slot_Power_Limit).
+    MsgRule,
     /// `byte_en` (CQ/RC) set for a descriptor, gap or beyond-`tkeep` byte: "not set for descriptor bytes" (tables 1.2, 1.5;
     /// 3.2).
     ByteEnOnNonPayload,
@@ -140,6 +159,32 @@ pub enum Rule {
     SplitByteCount,
     /// A Split Completion of a tag whose Lower Address is not the previous completion's address plus its bytes (3.3).
     SplitLowerAddr,
+    /// Completion Status is a Reserved encoding: only 000 SC, 001 UR, 010 RRS (the former CRS) and 100 CA are defined (PCIe Base
+    /// 6.0, 2.2.9.1, Table 2-37).
+    CplStatusReserved,
+    /// Completion without data and Successful status (the completion of an I/O or Configuration write) whose Byte Count is not 4
+    /// or whose Lower Address is not 0: "For all other types of Completions, the Byte Count value must be 4" and the Lower Address
+    /// "is set to all 0's for all remaining types" (PCIe Base 6.0, 2.2.9.1).
+    CplNoDataFields,
+    /// Split Completion of a Memory Read that does not end on an RCB boundary although more data follows: "The first Completion
+    /// must ... end at ... an integer multiple of RCB bytes", all Completions between are an integer multiple of RCB (PCIe Base 6.0,
+    /// 2.3.1.1). The checker uses RCB 64 B (the smallest RCB; [`Checker::set_rcb`] raises it to 128 B).
+    SplitRcb,
+    /// First Completion of a request the checker saw whose Byte Count differs from what the request implies: Table 2-40 for Memory
+    /// Reads (Length and byte enables), 4 for I/O and Configuration, the operand size for AtomicOps (PCIe Base 6.0, 2.2.9.1, 2.3.1.1).
+    CplFirstByteCount,
+    /// First Completion of a Memory Read whose Lower Address differs from request address[6:2] ++ Table 2-41(First DW BE), or
+    /// of an I/O/Configuration request whose Lower Address is not 0 (PCIe Base 6.0, 2.2.9.1, 2.3.1.1).
+    CplFirstLowerAddr,
+    /// Completion whose TC or Attr[1:0] differs from the request's: "Completion headers must supply the same values for the ...
+    /// Traffic Class [and] Attribute" (PCIe Base 6.0, 2.2.9.1; IDO may differ, Attr[1:0] RO only for ATS).
+    CplTcAttr,
+    /// Completion whose type does not fit the request: data returned for an I/O or Configuration write, no data for a read or
+    /// AtomicOp completed Successfully, or other than 1 DW for an I/O or Configuration read (PCIe Base 6.0, 2.3.1, Table 2-45).
+    CplKind,
+    /// A received data payload (CQ write or message data, RC completion) larger than the configured Max_Payload_Size: "must not
+    /// exceed ... Rx_MPS_Limit" (PCIe Base 6.0, 2.2.2).
+    RxTooLarge,
     /// RC `request_completed` (descriptor bit 30) inconsistent with the Byte Count: set exactly on the completion that
     /// delivers the last byte (3.7: "marks the final completion of a request"). Normal, status-OK data completions only.
     RcRequestCompleted,
@@ -422,14 +467,6 @@ fn fv(i: Interface, w: Width, tuser: &[u64], name: &str) -> u64 {
     field(i, w, name).map_or(0, |f| get_bits(tuser, f.lo, f.width))
 }
 
-fn edge_first(be: u8) -> bool {
-    matches!(be, 0b1111 | 0b1110 | 0b1100 | 0b1000)
-}
-
-fn edge_last(be: u8) -> bool {
-    matches!(be, 0b1111 | 0b0111 | 0b0011 | 0b0001)
-}
-
 #[derive(Clone, Debug)]
 struct Stall {
     tdata: Vec<u64>,
@@ -499,6 +536,28 @@ impl Chan {
     }
 }
 
+/// What a non-posted request the checker saw implies for its completion(s) (PCIe Base 6.0, 2.2.9.1, 2.3.1, 2.3.1.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PKind {
+    /// Memory (or locked) read: Table 2-40 byte count, Table 2-41 lower address, Split Completions allowed.
+    MemRead,
+    IoCfgRead,
+    IoCfgWrite,
+    Atomic,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Pend {
+    kind: PKind,
+    /// Byte Count of the first Completion.
+    total: u32,
+    /// Lower Address of the first Completion (bits 6:0; unused for atomics).
+    lower: u32,
+    tc: u8,
+    /// Attr[1:0].
+    attr: u8,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Split {
     remaining: u32,
@@ -521,6 +580,11 @@ pub struct Checker {
     seq_pending: BTreeMap<u8, u32>,
     /// Split-completion chains keyed by (requester id, tag): index 0 CC, 1 RC.
     split: [BTreeMap<(u16, u8), Split>; 2],
+    /// Read Completion Boundary in bytes (64 or 128).
+    rcb: u32,
+    /// Non-posted requests whose completion is still expected: index 0 CQ requests (key requester id, tag; completed on CC),
+    /// 1 RQ requests with client-managed tags (key (0, tag); completed on RC).
+    pend: [BTreeMap<(u16, u8), Pend>; 2],
 }
 
 impl Checker {
@@ -548,7 +612,16 @@ impl Checker {
             outstanding: BTreeSet::new(),
             seq_pending: BTreeMap::new(),
             split: [BTreeMap::new(), BTreeMap::new()],
+            rcb: 64,
+            pend: [BTreeMap::new(), BTreeMap::new()],
         })
+    }
+
+    /// Read Completion Boundary of the link partner / root complex, 64 or 128 bytes (default 64, the smallest and so never
+    /// a false report; PCIe Base 6.0 2.3.1.1).
+    pub fn set_rcb(&mut self, bytes: u32) {
+        assert!(bytes == 64 || bytes == 128, "RCB is 64 or 128 bytes");
+        self.rcb = bytes;
     }
 
     /// An idle sample (all interfaces `tvalid` low, `tready` high, quiet sideband) sized for this checker.
@@ -576,6 +649,7 @@ impl Checker {
         self.outstanding.clear();
         self.seq_pending.clear();
         self.split = [BTreeMap::new(), BTreeMap::new()];
+        self.pend = [BTreeMap::new(), BTreeMap::new()];
     }
 
     pub fn violations(&self) -> &[Violation] {
@@ -1028,7 +1102,9 @@ impl Checker {
         }
     }
 
-    fn check_be(&mut self, i: Interface, beat: usize, rt: RequestType, count: usize, first: u8, last: u8) {
+    /// Byte-enable rules of PCIe Base 6.0 2.2.5.1. `addr` is the request address (bit 2 decides "QW aligned").
+    #[allow(clippy::too_many_arguments)]
+    fn check_be(&mut self, i: Interface, beat: usize, rt: RequestType, count: usize, first: u8, last: u8, addr: u64) {
         let atomic = matches!(rt, RequestType::FetchAdd | RequestType::Swap | RequestType::CompareSwap);
         let msg_data = rt.is_message() && count > 0;
         if i == Interface::Cq && (atomic || msg_data) {
@@ -1048,8 +1124,109 @@ impl Checker {
         } else if memlike {
             if first == 0 || last == 0 {
                 self.report(Rule::BeZeroOnMultiDw, i, beat, format!("{count}-DW request, first_be {first:#x}, last_be {last:#x}"));
-            } else if count >= 3 && (!edge_first(first) || !edge_last(last)) {
+            } else if (count >= 3 || (count == 2 && addr & 4 != 0)) && (!edge_first(first) || !edge_last(last)) {
                 self.report(Rule::BeNotContiguous, i, beat, format!("{count}-DW request, first_be {first:#x}, last_be {last:#x}"));
+            }
+        }
+    }
+
+    /// Request-header rules of PCIe Base 6.0 2.2.7.1 / 2.2.8 that the descriptor shows, and the pending-completion bookkeeping.
+    fn check_request_fields(&mut self, ch: &Chan, beat: usize, rt: RequestType, count: usize, d: &[u32; 4], addr: u64) {
+        let i = ch.iface;
+        let (tc, attr) = (((d[3] >> 25) & 7) as u8, ((d[3] >> 28) & 3) as u8);
+        let io = matches!(rt, RequestType::IoRead | RequestType::IoWrite);
+        if io || rt.is_config() {
+            if count != 1 {
+                self.report(Rule::IoCfgLength, i, beat, format!("{rt:?} with Dword Count {count}"));
+            }
+            if tc != 0 || attr != 0 {
+                self.report(Rule::IoCfgTcAttr, i, beat, format!("{rt:?} with TC {tc}, Attr[1:0] {attr:#b}"));
+            }
+        }
+        if io && addr >> 32 != 0 {
+            self.report(Rule::IoAddr32, i, beat, format!("I/O request at {addr:#x}"));
+        }
+        let atomic = matches!(rt, RequestType::FetchAdd | RequestType::Swap | RequestType::CompareSwap);
+        if atomic {
+            let cas = rt == RequestType::CompareSwap;
+            if (cas && !matches!(count, 2 | 4 | 8)) || (!cas && !matches!(count, 1 | 2)) {
+                self.report(Rule::AtomicLength, i, beat, format!("{rt:?} with Dword Count {count}"));
+            } else {
+                let op = if cas { count * 2 } else { count * 4 } as u64;
+                if !addr.is_multiple_of(op) {
+                    self.report(Rule::AtomicAlign, i, beat, format!("{rt:?} operand of {op} B at {addr:#x}"));
+                }
+            }
+        }
+        if rt == RequestType::Message {
+            let (code, route) = (((d[3] >> 8) & 0xff) as u8, ((d[3] >> 16) & 7) as u8);
+            if let Some((want_route, want_dws)) = msg_rule(code) {
+                if tc != 0 {
+                    self.report(Rule::MsgRule, i, beat, format!("message {code:#04x} with TC {tc}"));
+                }
+                if route != want_route {
+                    self.report(Rule::MsgRule, i, beat, format!("message {code:#04x} routed {route:#05b}, want {want_route:#05b}"));
+                }
+                if count != want_dws {
+                    self.report(Rule::MsgRule, i, beat, format!("message {code:#04x} with {count} payload DW(s), want {want_dws}"));
+                }
+            }
+        }
+        // ---- expected completion
+        let np_read = matches!(rt, RequestType::MemRead | RequestType::LockedRead);
+        let kind = match rt {
+            _ if np_read => Some(PKind::MemRead),
+            RequestType::IoRead | RequestType::Cfg0Read | RequestType::Cfg1Read => Some(PKind::IoCfgRead),
+            RequestType::IoWrite | RequestType::Cfg0Write | RequestType::Cfg1Write => Some(PKind::IoCfgWrite),
+            _ if atomic => Some(PKind::Atomic),
+            _ => None,
+        };
+        let Some(kind) = kind else { return };
+        let (first, last) = {
+            let nib = |name: &str| field(i, ch.cfg.width, name).map_or(0, |f| get_bits(&ch.first_tuser, f.lo + 4 * ch.slot, 4)) as u8;
+            (nib("first_be"), nib("last_be"))
+        };
+        let (total, lower) = match kind {
+            PKind::MemRead => (read_byte_count(count, first, last), ((addr as u32) & 0x7c) | first_lower_bits(first)),
+            PKind::IoCfgRead | PKind::IoCfgWrite => (4, 0),
+            PKind::Atomic => ((if rt == RequestType::CompareSwap { count * 2 } else { count * 4 }) as u32, 0),
+        };
+        let (rid, tag) = ((d[2] >> 16) as u16, d[3] as u8);
+        match i {
+            Interface::Cq => {
+                self.pend[0].insert((rid, tag), Pend { kind, total, lower, tc, attr });
+            }
+            _ if self.cfg.client_tags && !ch.disc => {
+                self.pend[1].insert((0, tag), Pend { kind, total, lower, tc, attr });
+            }
+            _ => {}
+        }
+    }
+
+    /// First completion of a request the checker saw: the fields it implies (PCIe Base 6.0 2.2.9.1, 2.3.1.1, Tables 2-40/2-41).
+    #[allow(clippy::too_many_arguments)]
+    fn check_first(&mut self, i: Interface, beat: usize, p: Pend, status: u8, dc: u32, bc: u32, lower: u32, tc: u8, attr: u8) {
+        let bc = if bc == 0 { 4096 } else { bc };
+        if tc != p.tc || attr & 3 != p.attr {
+            self.report(Rule::CplTcAttr, i, beat, format!("completion TC {tc}, Attr {:#b}; request TC {}, Attr {:#b}", attr & 3, p.tc, p.attr));
+        }
+        if status == 0 {
+            let bad = match p.kind {
+                PKind::IoCfgWrite => dc != 0,
+                PKind::IoCfgRead => dc != 1,
+                PKind::Atomic | PKind::MemRead => dc == 0,
+            };
+            if bad {
+                self.report(Rule::CplKind, i, beat, format!("{:?} request answered by a successful completion of {dc} DW", p.kind));
+            }
+        }
+        // Error completions of a read must carry the remaining bytes as if successful (2.3.1.1); other kinds: Table 2-45 values.
+        if p.kind == PKind::MemRead || status == 0 {
+            if bc != p.total {
+                self.report(Rule::CplFirstByteCount, i, beat, format!("first completion Byte Count {bc}, the request implies {}", p.total));
+            }
+            if p.kind != PKind::Atomic && lower & 0x7f != p.lower {
+                self.report(Rule::CplFirstLowerAddr, i, beat, format!("first completion Lower Address {:#x}, the request implies {:#x}", lower & 0x7f, p.lower));
             }
         }
     }
@@ -1079,10 +1256,48 @@ impl Checker {
             }
         }
         let rem = bc - valid;
+        if rem != 0 && (lower + valid) & (self.rcb - 1) != 0 {
+            self.report(
+                Rule::SplitRcb,
+                i,
+                beat,
+                format!("tag {:#x}: completion ends at address offset {:#x}, not on an RCB ({} B) boundary, {rem} B still to come", key.1, (lower + valid) & 0x7f, self.rcb),
+            );
+        }
         if rem == 0 {
             self.split[m].remove(&key);
         } else {
             self.split[m].insert(key, Split { remaining: rem, next_lower: (lower + valid) & 0x7f });
+        }
+    }
+
+    /// Rules every completion shares, plus the comparison with the request when the checker saw it. Call before `split_track`.
+    #[allow(clippy::too_many_arguments)]
+    fn completion_common(&mut self, i: Interface, beat: usize, key: (u16, u8), status: u8, dc: u32, bc: u32, lower: u32, tc: u8, attr: u8) {
+        if !matches!(status, 0 | 1 | 2 | 4) {
+            self.report(Rule::CplStatusReserved, i, beat, format!("Completion Status {status:#05b}"));
+        }
+        if status == 0 && dc == 0 && (bc != 4 || lower & 0x7f != 0) {
+            self.report(Rule::CplNoDataFields, i, beat, format!("completion without data: Byte Count {bc}, Lower Address {:#x}", lower & 0x7f));
+        }
+        let m = usize::from(i == Interface::Rc);
+        let pk = if m == 1 { (0, key.1) } else { key };
+        if let Some(p) = self.pend[m].get(&pk).copied()
+            && !self.split[m].contains_key(&key)
+        {
+            self.check_first(i, beat, p, status, dc, bc, lower, tc, attr);
+        }
+    }
+
+    /// After `split_track`: forget the request once its last completion has been seen.
+    fn completion_done(&mut self, i: Interface, key: (u16, u8), status: u8) {
+        let m = usize::from(i == Interface::Rc);
+        let pk = if m == 1 { (0, key.1) } else { key };
+        let chain = self.split[m].contains_key(&key);
+        if let Some(p) = self.pend[m].get(&pk)
+            && (p.kind != PKind::MemRead || status != 0 || !chain)
+        {
+            self.pend[m].remove(&pk);
         }
     }
 
@@ -1163,9 +1378,18 @@ impl Checker {
             field(i, w, name).map_or(0, |f| get_bits(&ch.first_tuser, f.lo + 4 * ch.slot, 4)) as u8
         };
         let (first, last) = (nib("first_be"), nib("last_be"));
-        self.check_be(i, beat, rt, count, first, last);
+        let addr = if rt.has_address() { (u64::from(d[1]) << 32) | u64::from(d[0] & !3) } else { 0 };
+        self.check_be(i, beat, rt, count, first, last, addr);
+        self.check_request_fields(ch, beat, rt, count, &d, addr);
 
         let np = !(rt == RequestType::MemWrite || rt.is_message());
+        if i == Interface::Cq
+            && plen > 0
+            && let Some(m) = ch.snap.mps
+            && plen as u32 * 4 > m
+        {
+            self.report(Rule::RxTooLarge, i, beat, format!("{} B {rt:?} payload, cfg_max_payload {m} B", plen * 4));
+        }
         if i == Interface::Cq {
             if np {
                 if ch.snap.credit == 0 {
@@ -1248,11 +1472,14 @@ impl Checker {
             }
         }
         self.check_length(ch, beat, 3, &cands);
+        let key = (cd.requester_id, cd.tag);
+        self.completion_common(i, beat, key, cd.status, dc as u32, u32::from(cd.byte_count), u32::from(cd.lower_addr), cd.tc, cd.attr);
         if cd.status == 0 && dc > 0 {
             let (bc, lower) = (u32::from(cd.byte_count), u32::from(cd.lower_addr));
             self.check_cpl_dc(i, beat, bc, lower, dc as u32);
-            self.split_track(i, beat, (cd.requester_id, cd.tag), bc, lower & 0x7f, dc as u32);
+            self.split_track(i, beat, key, bc, lower & 0x7f, dc as u32);
         }
+        self.completion_done(i, key, cd.status);
     }
 
     fn end_rc(&mut self, ch: &mut Chan, beat: usize) {
@@ -1275,6 +1502,18 @@ impl Checker {
                 self.check_byte_en(ch, beat, lb, plen, true);
             }
         }
+        if rd.error_code == 0 {
+            let key = (rd.requester_id, rd.tag);
+            self.completion_common(i, beat, key, rd.status, dc as u32, u32::from(rd.byte_count), u32::from(rd.lower_addr), rd.tc, rd.attr);
+            if rd.status != 0 || dc == 0 {
+                self.completion_done(i, key, rd.status);
+            }
+        }
+        if let Some(m) = ch.snap.mps
+            && dc as u32 * 4 > m
+        {
+            self.report(Rule::RxTooLarge, i, beat, format!("{} B completion payload, cfg_max_payload {m} B", dc * 4));
+        }
         if rd.error_code == 0 && rd.status == 0 && dc > 0 {
             let (bc, lower) = (u32::from(rd.byte_count), u32::from(rd.lower_addr));
             self.check_cpl_dc(i, beat, bc, lower, dc as u32);
@@ -1289,6 +1528,7 @@ impl Checker {
                 );
             }
             self.split_track(i, beat, (rd.requester_id, rd.tag), bc, lower & 0x7f, dc as u32);
+            self.completion_done(i, (rd.requester_id, rd.tag), 0);
         }
         if rd.request_completed && !ch.disc {
             self.outstanding.remove(&rd.tag);

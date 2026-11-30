@@ -12,6 +12,7 @@ pub mod desc;
 pub mod reqtype;
 pub(crate) mod straddle;
 pub mod tlp;
+pub mod tlprules;
 pub mod tuser;
 
 pub use beats::*;

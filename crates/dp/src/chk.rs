@@ -3,6 +3,7 @@
 //! It does not know the DUT: a rule is checked on what is on the wires. Events are delivered in time order, times in ps.
 
 use crate::aux::{self, Burst, Rep, Req, Side};
+use crate::mutation::{limu, off};
 use crate::c128::{Rx128, W};
 use crate::rx::LinkRx;
 use crate::rules::Rule;
@@ -146,6 +147,9 @@ impl Checker {
     }
 
     fn v(&mut self, rule: Rule, msg: impl Into<String>) {
+        if off(rule.id()) {
+            return;
+        }
         self.viol.push(Violation { rule, t: self.t, msg: msg.into() });
     }
 
@@ -228,15 +232,15 @@ impl Checker {
             self.after_hpd = true;
             return;
         }
-        if (MS / 2..=MS).contains(&w) {
+        if (limu("H_irq_min", MS / 2)..=limu("H_irq_max", MS)).contains(&w) {
             if let Some(p) = self.last_irq_rise
-                && self.fall - p < 2 * MS
+                && self.fall - p < limu("H_irq_space", 2 * MS)
             {
                 self.v(Rule::IrqSpacing, format!("IRQ_HPD {} us after the previous one", (self.fall - p) / US));
             }
             self.last_irq_rise = Some(t);
             self.need_status = true;
-        } else if w > 2 * MS {
+        } else if w > limu("H_disc", 2 * MS) {
             self.need_caps = true;
             self.after_hpd = true;
             self.tps = 0;
@@ -265,7 +269,7 @@ impl Checker {
         if d.ui_bad {
             self.v(Rule::UiBounds, "a Manchester bit time outside 0.4..0.6 us");
         }
-        if !(26..=32).contains(&d.zeros) {
+        if !(limu("A_zeros_min", 26) as usize..=limu("A_zeros_max", 32) as usize).contains(&d.zeros) {
             self.v(Rule::PreSync, format!("{} zeros before the sync end (26..32)", d.zeros));
         }
         let ok = d.sync_end && d.stop && d.bits.is_multiple_of(8);
@@ -277,7 +281,7 @@ impl Checker {
             self.v(Rule::ByteAligned, format!("{} body bits", d.bits));
         }
         if let Some((_, _, e)) = self.last
-            && b.start < e + 10_000
+            && b.start < e + limu("A_park", 10_000)
         {
             self.v(Rule::BusPark, format!("bus parked {} ps", b.start.saturating_sub(e)));
         }
@@ -285,7 +289,7 @@ impl Checker {
         match b.side {
             Side::Source => {
                 if let Some((e, hot)) = self.unanswered.take() {
-                    let lim = if hot { 3200 * US } else { 400 * US };
+                    let lim = if hot { limu("A_spacing_hot", 3200 * US) } else { limu("A_spacing", 400 * US) };
                     if b.start - e < lim {
                         self.v(Rule::RequestSpacing, format!("request {} us after an unanswered one (>= {} us)", (b.start - e) / US, lim / US));
                     }
@@ -310,7 +314,7 @@ impl Checker {
                 let Some((req, rs, re)) = self.pending.take() else {
                     return;
                 };
-                if b.start - re > 300 * US {
+                if b.start - re > limu("A_reply", 300 * US) {
                     self.v(Rule::ReplyLatency, format!("reply {} us after the request", (b.start - re) / US));
                 }
                 let rep = if ok { Rep::parse(&d.body) } else { None };
@@ -392,7 +396,7 @@ impl Checker {
             }
             if rep.native == 2 {
                 self.defers += 1;
-                if self.tps != 0 && self.defers > 7 {
+                if self.tps != 0 && self.defers > limu("X_defers", 7) as u32 {
                     self.v(Rule::DeferLimit, format!("{} AUX_DEFERs in a row", self.defers));
                 }
             } else {
@@ -411,7 +415,7 @@ impl Checker {
                         self.v(Rule::ReadReplyLength, "data in a DEFER");
                     }
                     self.defers += 1;
-                    if self.tps != 0 && self.defers > 7 {
+                    if self.tps != 0 && self.defers > limu("X_defers", 7) as u32 {
                         self.v(Rule::DeferLimit, format!("{} AUX_DEFERs in a row", self.defers));
                     }
                 }
@@ -598,12 +602,12 @@ impl Checker {
         // waits
         let wait = t_req.saturating_sub(self.t_write);
         if self.phase == Phase::Cr {
-            if wait < 100 * US {
+            if wait < limu("L_cr_wait", 100 * US) {
                 self.v(Rule::CrWait, format!("status read {} us after the pattern / lane write", wait / US));
             }
         } else if self.phase == Phase::Eq {
             let iv = self.caps[0x0e] & 0x7f;
-            let need = if iv == 0 { 400 * US } else { u64::from(iv) * 4 * MS };
+            let need = if iv == 0 { limu("L_eq_base", 400 * US) } else { u64::from(iv) * limu("L_eq_unit", 4 * MS) };
             if wait < need {
                 self.v(Rule::EqWait, format!("status read {} us after the pattern / lane write (interval {} us)", wait / US, need / US));
             }
@@ -626,7 +630,7 @@ impl Checker {
                 }
                 self.last_adj = Some(a);
                 let max_vs = self.coding != 2 && (0..n).any(|l| self.lane_set[l] & 3 == 3);
-                if self.same_cnt >= 5 || max_vs || self.cr_reads >= 10 {
+                if self.same_cnt >= limu("L_cr_same", 5) as u32 || max_vs || self.cr_reads >= limu("L_cr_reads", 10) as u32 {
                     self.cr_must_exit = true;
                     let locked = (0..n).take_while(|&l| lane_bits(l).is_some_and(|b| b & 1 != 0)).count();
                     self.failed = Some((Phase::Cr, self.bw, self.nlanes, locked as u8));
@@ -642,7 +646,7 @@ impl Checker {
                     return;
                 }
                 self.eq_reads += 1;
-                if self.eq_reads >= 6 {
+                if self.eq_reads >= limu("L_eq_reads", 6) as u32 {
                     self.eq_must_exit = true;
                     self.failed = Some((Phase::Eq, self.bw, self.nlanes, 0));
                 }

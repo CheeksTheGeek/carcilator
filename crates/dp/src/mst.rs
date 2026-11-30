@@ -3,6 +3,7 @@
 //! arithmetic and the sideband message framing with its two CRCs. A time slot is one link symbol cycle (one symbol per lane); the model works on the logical slot content
 //! (symbols before data scrambling, control index Cx before index scrambling: DP2 2.6.9.2, defined here as the model boundary).
 
+use crate::mutation::limu;
 use crate::rules::Rule;
 
 pub const SR_INTERVAL_MTPS: u64 = 1024;
@@ -21,12 +22,12 @@ pub enum Slot {
 
 /// Is MTPH position `p` (MTPs after the SR, 0..1023) in an ACT keep-out (DP2 2.6.5)?
 pub fn keepout(p: u64) -> bool {
-    p == 0 || (1..=34).contains(&p) || (SR_INTERVAL_MTPS - 36..=SR_INTERVAL_MTPS - 5).contains(&p)
+    p == 0 || (1..=limu("T_keep_after", 34)).contains(&p) || (SR_INTERVAL_MTPS - limu("T_keep_before_far", 36)..=SR_INTERVAL_MTPS - limu("T_keep_before_near", 5)).contains(&p)
 }
 
 /// May an ACT sequence start at MTPH position `p`?
 pub fn act_start_ok(p: u64) -> bool {
-    (0..4).all(|i| !keepout((p + i) % SR_INTERVAL_MTPS))
+    (0..4).all(|i| !keepout((p + i) % limu("T_sr_mtps", SR_INTERVAL_MTPS)))
 }
 
 /// Time slots needed by a VC payload (DP2 2.6.4): one PBN = 54/64 MBps, one slot = link bandwidth / 64, link bandwidth = lanes x rate x 0.8 / 8.
@@ -77,6 +78,8 @@ pub fn table_of(a: &[Alloc]) -> [u8; 64] {
 /// The DPTX side: generates MTPs.
 pub struct MstEnc {
     pub fault: MstFault,
+    /// MTPs between two SRs (1024, DP2 2.6.2; a test hook).
+    pub sr_interval: u64,
     /// MTPs since the last SR (the MTPH position).
     pub pos: u64,
     pub active: [u8; 64],
@@ -97,7 +100,7 @@ impl Default for MstEnc {
 
 impl MstEnc {
     pub fn new() -> MstEnc {
-        MstEnc { fault: MstFault::None, pos: 0, active: [0; 64], staged: [0; 64], programmed: vec![], act_left: 0, act_want: false, sr_sent: false, n: 0 }
+        MstEnc { fault: MstFault::None, sr_interval: SR_INTERVAL_MTPS, pos: 0, active: [0; 64], staged: [0; 64], programmed: vec![], act_left: 0, act_want: false, sr_sent: false, n: 0 }
     }
 
     /// Program the staged table (what the DPTX writes to DPCD 001C0h..001C2h).
@@ -126,7 +129,7 @@ impl MstEnc {
     pub fn next_mtp(&mut self, data: &mut dyn FnMut(u8, usize) -> Slot) -> [Slot; 64] {
         let mut m = [Slot::Data(0); 64];
         // MTPH
-        let sr_at = if self.fault == MstFault::SrEarly { 1000 } else { SR_INTERVAL_MTPS };
+        let sr_at = if self.fault == MstFault::SrEarly { 1000 } else { self.sr_interval };
         let at_sr = !self.sr_sent || self.pos >= sr_at;
         if at_sr {
             self.pos = 0;
@@ -236,7 +239,7 @@ impl MstChk {
             }
             next += u32::from(n);
         }
-        if next > 64 {
+        if next > limu("T_slots", 64) as u32 {
             self.v(Rule::PayloadCompact, format!("allocations end at slot {} (63 slots at most)", next - 1));
         }
     }
@@ -257,7 +260,7 @@ impl MstChk {
         if i == 0 {
             match s {
                 Slot::Sr => {
-                    if self.locked && self.pos != SR_INTERVAL_MTPS {
+                    if self.locked && self.pos != limu("T_sr_mtps", SR_INTERVAL_MTPS) {
                         self.v(Rule::SrInterval, format!("SR after {} MTPs (1024 expected)", self.pos));
                     }
                     self.locked = true;
@@ -292,7 +295,7 @@ impl MstChk {
                     }
                 }
             }
-            if self.locked && self.pos >= SR_INTERVAL_MTPS && s != Slot::Sr {
+            if self.locked && self.pos >= limu("T_sr_mtps", SR_INTERVAL_MTPS) && s != Slot::Sr {
                 self.v(Rule::SrInterval, format!("no SR in MTPH position {}", self.pos));
                 self.pos = 0;
             }
@@ -446,7 +449,7 @@ pub fn check(p: &[u8]) -> Vec<(Rule, String)> {
     }
     let blen = (p[hl - 2] & 0x3f) as usize;
     let body = &p[hl..];
-    if lct == 0 || lcr > lct || blen != body.len() || p.len() > 48 || p[hl - 1] & 0x20 != 0 {
+    if lct == 0 || lcr > lct || blen != body.len() || p.len() > limu("T_sb_max", 48) as usize || p[hl - 1] & 0x20 != 0 {
         v.push((Rule::SidebandFraming, format!("LCT {lct} LCR {lcr} body length {blen} (body is {} bytes, packet {} bytes)", body.len(), p.len())));
     }
     if !body.is_empty() {

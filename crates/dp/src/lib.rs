@@ -9,6 +9,7 @@ pub mod dpcd_table;
 pub mod link;
 pub mod lt;
 pub mod ml;
+pub mod mutation;
 pub mod mst;
 pub mod rules;
 pub mod rx;

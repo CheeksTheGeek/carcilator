@@ -231,7 +231,7 @@ pub fn decode(b: &Burst) -> Decoded {
         let n = ((dur + half / 2) / half).max(1);
         // the unit interval of this run: a run of n halves lasts n unit intervals
         let ui = dur / n;
-        if !(UI_MIN_PS..=UI_MAX_PS).contains(&ui) && !(i == b.runs.len() - 1) {
+        if !(crate::mutation::limu("A_ui_min", UI_MIN_PS)..=crate::mutation::limu("A_ui_max", UI_MAX_PS)).contains(&ui) && !(i == b.runs.len() - 1) {
             d.ui_bad = true;
         }
         h.extend(std::iter::repeat_n(lv, n as usize));

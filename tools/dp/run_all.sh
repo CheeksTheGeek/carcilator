@@ -1,0 +1,168 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build and run every DisplayPort end-to-end configuration under Carcilator and check the outcome lines.
+# Usage: tools/dp/run_all.sh [config-name ...]        (default: all configs and all their runs)
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/dp2/out), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1.
+# One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
+#   PASS            the final "DP E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
+#   FAIL:<IDS>      "DP E2E FAIL" and the line "DP RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted): the injected defect was caught by its own
+#                   rule and by nothing else; a watchdog line is never a pass of a fault run
+# Every run prints "match" or "MISMATCH" with both sets, and the script ends with a count.
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/dp2/out}
+RUN_TIMEOUT=${RUN_TIMEOUT:-900}
+CPUS=${CPUS:-1-15,17-31}
+PAR=${PAR:-6}
+mkdir -p "$OUT_ROOT"
+SUMMARY="$OUT_ROOT/summary.txt"
+: > "$SUMMARY"
+
+# name | build-time parameters. SYM_PS is the symbol clock period (ps) of the rate: 6173 RBR, 3704 HBR, 1852 HBR2, 1235 HBR3 (one symbol per lane per clock)
+CONFIGS=(
+  "l4h3|-G LANES=4 -G RATE=30 -G SYM_PS=1235"
+  "l4h2|-G LANES=4 -G RATE=20 -G SYM_PS=1852 -G SINK_RATE=20"
+  "l4h|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10"
+  "l4r|-G LANES=4 -G RATE=6 -G SYM_PS=6173 -G SINK_RATE=6"
+  "l2h2|-G LANES=2 -G SINK_LANES=2 -G RATE=20 -G SYM_PS=1852 -G SINK_RATE=20"
+  "l2r|-G LANES=2 -G SINK_LANES=2 -G RATE=6 -G SYM_PS=6173 -G SINK_RATE=6"
+  "l1h|-G LANES=1 -G SINK_LANES=1 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10"
+  "l1h3|-G LANES=1 -G SINK_LANES=1 -G RATE=30 -G SYM_PS=1235"
+  "fb|-G LANES=4 -G RATE=30 -G SYM_PS=1852 -G SINK_RATE=30 -G CR_MAX_RATE=10 -G EQ_MAX_RATE=10"
+  "tps3|-G LANES=4 -G RATE=20 -G SYM_PS=1852 -G SINK_RATE=20 -G TPS4=0"
+  "tps2|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G TPS4=0 -G TPS3=0"
+  "rd|-G LANES=4 -G RATE=20 -G SYM_PS=1852 -G SINK_RATE=20 -G RD_INTERVAL=1"
+  "g10|-G CODING=1 -G LANES=4 -G RATE=1 -G SYM_PS=3200 -G SINK_RATE=20"
+  "g20|-G CODING=1 -G LANES=4 -G RATE=2 -G SYM_PS=1600 -G SINK_RATE=20"
+  "g13x2|-G CODING=1 -G LANES=2 -G SINK_LANES=2 -G RATE=4 -G SYM_PS=2370 -G SINK_RATE=20"
+  "g10x1|-G CODING=1 -G LANES=1 -G SINK_LANES=1 -G RATE=1 -G SYM_PS=3200 -G SINK_RATE=20"
+  "g20fb|-G CODING=1 -G LANES=4 -G RATE=2 -G SYM_PS=1600 -G SINK_RATE=20 -G CR_MAX_RATE=1 -G EQ_MAX_RATE=1"
+)
+
+# config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
+NEED="frames,lines,idle_seqs,aux_bursts"
+NEEDG="aux_bursts,syncs,data_syms,ctl_syms"
+RUNS=(
+  "l4h3|PASS||$NEED"
+  "l4h2|PASS||$NEED"
+  "l4h|PASS||$NEED"
+  "l4r|PASS||$NEED"
+  "l2h2|PASS||$NEED"
+  "l2r|PASS||$NEED"
+  "l1h|PASS||$NEED"
+  "l1h3|PASS||$NEED"
+  "fb|PASS||$NEED"
+  "tps3|PASS||$NEED"
+  "tps2|PASS||$NEED"
+  "rd|PASS||$NEED"
+  "l4h|PASS|+DP_IRQ=50|$NEED"
+  "g10|PASS||$NEEDG"
+  "g20|PASS||$NEEDG"
+  "g13x2|PASS||$NEEDG"
+  "g10x1|PASS||$NEEDG"
+  "g20fb|PASS||$NEEDG"
+  "l4h|FAIL:DP-L1|+FAULT=1"
+  "l4h|FAIL:DP-L3|+FAULT=2"
+  "l4h|FAIL:DP-L4|+FAULT=3"
+  "l4h|FAIL:DP-L5|+FAULT=4"
+  "l4h|FAIL:DP-L12|+FAULT=5"
+  "l4h|FAIL:DP-L13|+FAULT=6"
+  "l4h|FAIL:DP-D5|+FAULT=7"
+  "l4h|FAIL:DP-L11|+FAULT=8"
+  "l4h|FAIL:DP-H3|+FAULT=9"
+  "l4h|FAIL:DP-D4|+FAULT=10"
+  "l4h|FAIL:DP-L7|+FAULT=11"
+  "l4h|FAIL:DP-M2|+FAULT=16"
+  "l4h|FAIL:DP-M5|+FAULT=17"
+  "l4h|FAIL:DP-M6|+FAULT=18"
+  "l4h|FAIL:DP-M7|+FAULT=19"
+  "l4h|FAIL:DP-M9|+FAULT=21"
+  "l4h|FAIL:DP-M11|+FAULT=22"
+  "l4h|FAIL:DP-M12|+FAULT=23"
+  "l4h|FAIL:DP-M13|+FAULT=24"
+  "l4h|FAIL:DP-M6|+FAULT=25"
+  "l4h|FAIL:DP-M1|+FAULT=26"
+  "l4h|FAIL:DP-M3|+FAULT=27"
+  "l4h|FAIL:DP-A2|+FAULT=32"
+  "l4h|FAIL:DP-A4|+FAULT=33"
+  "l4h|FAIL:DP-A1|+FAULT=34"
+  "l4h|FAIL:DP-D6|+DP_SINKFAULT=3"
+  "l4h|FAIL:DP-D2|+DP_SINKFAULT=4"
+  "l4h|FAIL:DP-D7|+DP_SINKFAULT=5 +DP_SETTLE=8000"
+  "l4h|FAIL:DP-X12|+DP_SINKFAULT=7"
+  "l4h|FAIL:DP-X6|+DP_SINKFAULT=9"
+  "l4h|FAIL:DP-A7|+DP_SLOWREPLY"
+  "l4h|FAIL:DP-H1|+DP_HPDGLITCH"
+  "g10|FAIL:DP-G3|+FAULT=48"
+  "g10|FAIL:DP-G4|+FAULT=49"
+  "g10|FAIL:DP-G7|+FAULT=50"
+  "g10|FAIL:DP-G8|+FAULT=51"
+  "g10|FAIL:DP-G1|+FAULT=52"
+  "g10|FAIL:DP-G2|+FAULT=53"
+  "g10|FAIL:DP-G5|+FAULT=54"
+  "g10|FAIL:DP-G6|+FAULT=55"
+  "g10|FAIL:DP-G9|+FAULT=56"
+  "g10|FAIL:DP-G10|+FAULT=57"
+)
+
+want=("$@")
+selected() {
+  [ ${#want[@]} -eq 0 ] && return 0
+  for w in "${want[@]}"; do [ "$w" = "$1" ] && return 0; done
+  return 1
+}
+
+# one run: writes "<line>" and the PASS / FAIL line to "$log.res"
+do_run() {
+  local name=$1 expect=$2 pargs=$3 need=$4 log=$5
+  # shellcheck disable=SC2086
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs > "$log" 2>&1
+  local rules pass fail dog res
+  rules=$(grep -m1 '^DP RULES' "$log" | sed 's/^DP RULES \[[^]]*\] *//')
+  pass=$(grep -c '^DP E2E PASS' "$log"); fail=$(grep -c '^DP E2E FAIL' "$log"); dog=$(grep -c 'watchdog\|gave up' "$log")
+  case "$expect" in
+    PASS)
+      if [ "$pass" = 1 ] && [ "$fail" = 0 ] && ! grep -q 'VIOLATION' "$log"; then
+        res="match"
+        local k min v
+        for k in $(echo "$need" | tr ',' ' '); do
+          min=1
+          case "$k" in *'>='*) min=${k#*>=}; k=${k%%>=*} ;; esac
+          v=$(grep -m1 '^DP E2E PASS' "$log" | grep -o " $k=[0-9]*" | head -1 | cut -d= -f2)
+          if [ -z "$v" ] || [ "$v" -lt "$min" ]; then res="MISMATCH (counter $k='$v', must be >= $min)"; break; fi
+        done
+      else res="MISMATCH (expected PASS: pass=$pass fail=$fail rules='$rules')"; fi ;;
+    FAIL:*)
+      local ids=${expect#FAIL:}; ids=$(echo "$ids" | tr ',' ' ')
+      if [ "$fail" = 1 ] && [ "$dog" = 0 ] && [ "$rules" = "$ids" ]; then res="match"; else res="MISMATCH (expected FAIL with rules '$ids': fail=$fail watchdog=$dog rules='$rules')"; fi ;;
+  esac
+  { echo "$name $pargs -> expect $expect: $res"; grep -m2 -E '^DP E2E (PASS|FAIL)' "$log" | sed 's/^/    /'; } > "$log.res"
+}
+
+n_ok=0; n_bad=0
+for c in "${CONFIGS[@]}"; do
+  name=${c%%|*}; args=${c#*|}
+  selected "$name" || continue
+  if [ -z "${SKIP_BUILD:-}" ]; then
+    echo "== build $name ($args)" | tee -a "$SUMMARY"
+    # shellcheck disable=SC2086
+    CPUS=$CPUS "$HERE/tools/dp/build.sh" "$name" "$OUT_ROOT/$name" $args > "$OUT_ROOT/$name.build.log" 2>&1 || { echo "BUILD FAILED $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"; n_bad=$((n_bad+1)); continue; }
+  fi
+  logs=()
+  for r in "${RUNS[@]}"; do
+    IFS='|' read -r rc expect pargs need <<< "$r"
+    [ "$rc" = "$name" ] || continue
+    log="$OUT_ROOT/$name.$(echo "$pargs" | tr -c 'A-Za-z0-9=\n' '_').log"
+    rm -f "$log.res"
+    do_run "$name" "$expect" "$pargs" "$need" "$log" &
+    logs+=("$log")
+    while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do wait -n; done
+  done
+  wait
+  for log in "${logs[@]}"; do
+    cat "$log.res" | tee -a "$SUMMARY"
+    if head -1 "$log.res" | grep -q ': match$'; then n_ok=$((n_ok+1)); else n_bad=$((n_bad+1)); fi
+  done
+done
+echo "runs matching their expectation: $n_ok, not: $n_bad" | tee -a "$SUMMARY"
+[ "$n_bad" = 0 ]

@@ -103,6 +103,8 @@ pub struct Enc128 {
     ending: bool,
     post: bool,
     pub fault: Fault128,
+    /// The PHY logical frame length in link symbols (384, DP2 3.5.2.4; a test hook).
+    pub frame: u64,
     delay: [Option<W>; 4],
     q: std::collections::VecDeque<[W; 4]>,
     fault_done: bool,
@@ -122,6 +124,7 @@ impl Enc128 {
             ending: false,
             post: false,
             fault: Fault128::None,
+            frame: 384,
             delay: [None; 4],
             q: Default::default(),
             fault_done: false,
@@ -188,7 +191,7 @@ impl Enc128 {
     /// Generate one super symbol (four cycles) and queue it.
     #[allow(clippy::needless_range_loop)]
     fn super_symbol(&mut self) {
-        let sync_here = if self.fault == Fault128::ShortFrame && self.pos >= 384 { (self.pos - 384).is_multiple_of(380) } else { self.pos.is_multiple_of(384) };
+        let sync_here = if self.fault == Fault128::ShortFrame && self.pos >= 384 { (self.pos - 384).is_multiple_of(380) } else { self.pos.is_multiple_of(self.frame) };
         let post_lt = self.post;
         let mut rows: Vec<[W; 4]> = Vec::new();
         let mut ctl_super = false;
@@ -401,7 +404,7 @@ impl Rx128 {
             self.super_lt = !self.post;
         }
         // sync symbols per lane
-        let at_sync = self.pos.is_multiple_of(384);
+        let at_sync = self.pos.is_multiple_of(crate::mutation::limu("G_frame", 384));
         self.sd_sync[(self.pos % 4) as usize] = false;
         let syncs: Vec<bool> = (0..n).map(|l| looks_sync(c[l].v)).collect();
         let sync_like_any = (0..n).any(|l| sync_like(c[l].v));
@@ -430,7 +433,7 @@ impl Rx128 {
                 self.handle_sync(c);
             }
         } else if all {
-            self.v(Rule::SyncInterval, format!("sync symbol {v0:08x} at symbol {} of the frame", self.pos % 384));
+            self.v(Rule::SyncInterval, format!("sync symbol {v0:08x} at symbol {} of the frame", self.pos % crate::mutation::limu("G_frame", 384)));
             self.handle_sync(c);
         } else {
             self.symbol(c);

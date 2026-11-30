@@ -136,11 +136,13 @@ pub struct SstCfg {
     pub fault: MlFault,
     pub idle_period: usize,
     pub skew: usize,
+    /// BS sequences between two SR sequences (512, DP2 3.1.6; a test hook).
+    pub sr_period: u64,
 }
 
 impl Default for SstCfg {
     fn default() -> Self {
-        SstCfg { lanes: 4, tu: 32, valid: 20, hblank: 40, video: Video::default(), fault: MlFault::None, idle_period: 8192, skew: 2 }
+        SstCfg { lanes: 4, tu: 32, valid: 20, hblank: 40, video: Video::default(), fault: MlFault::None, idle_period: 8192, skew: 2, sr_period: 512 }
     }
 }
 
@@ -259,7 +261,7 @@ impl SstEnc {
         let sr = match self.cfg.fault {
             MlFault::NoFirstSr => n > 0 && n.is_multiple_of(512),
             MlFault::EarlySr => n.is_multiple_of(100),
-            _ => n.is_multiple_of(512),
+            _ => n.is_multiple_of(self.cfg.sr_period),
         };
         self.bs_count += 1;
         let a = Sym::k(if sr { SR } else { BS });

@@ -118,6 +118,13 @@ slots before an SR, in the SR slot, nor 1..34 slots after it, and not straddling
 LCT(4) LCR(4) RAD[LCT-1](4 each, padded), Broadcast(1) Path(1) body length(6) SMT(1) EMT(1) 0(1) MSN(1) CRC-4 (x^4 + x + 1), body data + CRC-8 (x^8 + x^7 + x^6 + x^4 + x^2 + 1); LCT <= 15; written to DOWN_REQ (01000h) /
 UP_REP (01200h) in AUX bursts, read from DOWN_REP (01400h) / UP_REQ (01600h); ALLOCATE_PAYLOAD (2.14.9.1) carries port, VC payload ID, PBN. PBN to time slots: one PBN = 54/64 MBps, one time slot = link bandwidth / 64 (2.6.4).
 
+**Modelled** (`crates/dp/src/mst.rs`): the 8b/10b MST stream at the time slot level, one slot = one link symbol cycle (the content before data scrambling, and a control link symbol as its index Cx before
+index scrambling: defined here, the E2E interface is logical anyway). `MstEnc` generates MTPs (SR in the MTPH every 1024th MTP, ACT = C0 C1 C1 C0 in four consecutive MTPHs at the first position outside
+the keep-out, VC payload ID table staged and applied at the ACT, unallocated slots 00h); `MstChk` is the DPRX view (rules DP-T1..T7); `crc4` / `crc8` / `encode` / `check` / `check_transaction` /
+`packets` the sideband message framing (DP-T8..T10, the CRC routines are the specification's C code, tested against an independent polynomial division); `pbn_slots` / `check_alloc` the PBN arithmetic
+(HBR2 x4: 40 PBN per slot, DP-T11). Not modelled: the 32-slot Encryption Control Field before an ACT (2.6.11), the 4-symbol index sequences' LFSR scrambling, the downstream branch device (message routing, RAD
+update), the sideband message bodies beyond the framing, MST over 128b/132b (the MTP header is replaced by the VCPF / Link Layer Control symbols, 2.7).
+
 ## 9. HPD (DP2 3.3, Table 3-4)
 
 Hot plug detect: high >= 2.0 V. **IRQ_HPD** = a low pulse of 0.5..1.0 ms driven by the sink; the source ignores pulses shorter than 0.25 ms (glitch); minimum spacing between IRQ_HPD pulses 2.0 ms; an HPD low longer than 2.0 ms is
@@ -136,5 +143,17 @@ Implementations de-bounce 100 ms for HPD connect (not for IRQ_HPD).
 
 ## 11. Gaps (not modelled)
 
-FEC (RS(254,250) and RS(198,194)), DSC, HDCP, audio and the other SDPs beyond the codec, eDP alternate scrambler, LTTPR link training, Panel Replay, interlaced MSA, DP++ dual-mode, PHY compliance patterns, 128b/132b pre-coding, and
-the analogue electrical specifications (Chapters 3.4.2, 3.5.4, 3.5.5).
+FEC (RS(254,250) and RS(198,194)), DSC, HDCP, audio and the other SDPs beyond the codec, eDP alternate scrambler, LTTPR link training, Panel Replay, interlaced MSA, DP++ dual-mode, PHY compliance patterns, 128b/132b pre-coding, the
+128b/132b video mapping (link layer frames, 2.7), the MST Encryption Control Field, MST branch devices, MST in the E2E source, lane reduction in the E2E 8b/10b source, the analogue electrical specifications (Chapters 3.4.2, 3.5.4, 3.5.5). Limits that the
+mutation run (`tools/dp/mutate.sh`) does not shift because they are not hooked: the lock level model of the sink (README section 10), the 128b/132b sync symbol pattern periods (16 / 64), the Rx run length of a training pattern (12).
+
+## 12. End-to-end under Carcilator (`crates/dp-carc`, `rtl/dp_ref`, `tools/dp`)
+
+`rtl/dp_ref/dp_src.sv` is a DPTX written for the E2E runs: an AUX_CH master (Manchester-II half bits at 1 Mbit/s in absolute time, native transactions, retry after a missing reply, DEFER
+handling), the 8b/10b link training of 3.5.1.2 (TPS1 clock recovery with adjust requests, TPS2 / TPS3 / TPS4 channel equalization, rate fallback), the SST video stream of a 32 x 6 test pattern
+(48 x 9 total timing, BE, TUs of 32 symbols with FS / FE stuffing, BS sequences, VB-ID / Mvid / Maud, MSA, per-lane scrambler, two-symbol lane skew, Idle Pattern) and, with `CODING = 1`, the 128b/132b flow
+of 3.5.2.16 (coding select, rate and lane count, 128b/132b_TPS1, 128b/132b_TPS2 with TX FFE presets, idle stream after training with the PHY sync symbols, CDI and the 23-bit scrambler), for 1, 2 and 4 lanes.
+It does not do lane reduction in the 8b/10b flow (rate fallback only), link maintenance beyond reading the status after an IRQ_HPD, MST, SDPs. `dp_sink` (`crates/dp-carc`) is the sink and the checker;
+the sink compares every received frame (MSA and every pixel) with the pattern. `tools/dp/run_all.sh` builds the configurations (lane count x rate, sink without TPS4 / TPS3, TRAINING_AUX_RD_INTERVAL,
+fallback, 128b/132b at UHBR10 / 13.5 / 20 and with fallback), runs the clean programs and the fault runs and requires `DP RULES` to be exactly the rule of the injected defect.
+The symbol clock periods (6173 / 3704 / 1852 / 1235 ps for RBR / HBR / HBR2 / HBR3, 3200 / 2370 / 1600 ps for UHBR10 / 13.5 / 20, one logical symbol per lane per clock) are defined here.

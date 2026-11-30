@@ -320,7 +320,8 @@ impl LinkRx {
             St::Train => {
                 self.st = St::Train;
                 if c[0] == Sym::k(BF) && self.lanes_same(&c) && (prev[0] == Sym::k(BS) || prev[0] == Sym::k(SR)) && self.lanes_same(&prev) {
-                    self.seq_start = self.t - 1;
+                    // the sequence began one cycle ago (its second symbol is this BF)
+                    self.seq_start = self.t - 2;
                     self.st = St::Seq { first: prev[0].d, idx: 2 };
                 }
             }
@@ -335,7 +336,7 @@ impl LinkRx {
                 } else if idx < 3 {
                     self.st = St::Seq { first, idx: idx + 1 };
                 } else {
-                    let want_sr = self.seq_n.is_multiple_of(512);
+                    let want_sr = self.seq_n.is_multiple_of(crate::mutation::limu("M_sr_period", 512));
                     if (first == SR) != want_sr {
                         self.v(Rule::ScramblerReset, format!("BS sequence {} is {}", self.seq_n, if first == SR { "SR" } else { "BS" }));
                     }
@@ -454,7 +455,7 @@ impl LinkRx {
             self.b_idx = 0;
             self.prev_blank = true;
             if let Some(p) = self.last_seq_start
-                && self.seq_start - p != 8192
+                && self.seq_start - p != crate::mutation::limu("M_idle_period", 8192)
             {
                 self.v(Rule::IdlePattern, format!("Idle Pattern BS sequences {} symbols apart (8192)", self.seq_start - p));
             }
@@ -566,7 +567,7 @@ impl LinkRx {
             }
             FE => {
                 self.tu_len += 1;
-                if !(32..=64).contains(&self.tu_len) {
+                if !(crate::mutation::limu("M_tu_min", 32) as usize..=crate::mutation::limu("M_tu_max", 64) as usize).contains(&self.tu_len) {
                     self.v(Rule::TuStuffing, format!("transfer unit of {} symbols (32..64)", self.tu_len));
                 }
                 self.tu_len = 0;

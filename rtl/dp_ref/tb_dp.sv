@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//
+// E2E-DP testbench: the RTL DisplayPort source (dp_src.sv: AUX master, link training, SST video of a test pattern) <-> the DisplayPort sink and checker (dp_sink, a Carcilator
+// foreign module of crates/dp-carc). The sink answers on AUX, observes the main link at the logical-symbol level, receives the video frames and compares them bit-exactly with the
+// test pattern; the rule checker watches AUX, HPD and the main link.
+//   +FAULT=n         source fault (see the header of dp_src.sv)       +DP_SINKFAULT=n   sink fault (crates/dp/src/sink.rs SinkFault, 1-based)
+//   +DP_SETTLE=n     us to keep running after the first violation (default 1500)   +DP_QUIET   +DP_IRQ=us +DP_IRQW=us   +DP_SLOWREPLY   +DP_HPDGLITCH
+// Output: "DP E2E PASS" or "DP E2E FAIL ..." and "DP RULES <ids>" (printed by the foreign module, which then calls $finish); a watchdog failure if nothing ends the run.
+`timescale 1ps/1ps
+
+module tb;
+  parameter integer LANES     = 4;
+  parameter integer CODING    = 0;          // 0: 8b/10b, 1: 128b/132b
+  parameter integer RATE      = 30;         // LINK_BW_SET the source drives (06h 0Ah 14h 1Eh); 128b/132b: 1 (UHBR10), 2 (UHBR20), 4 (UHBR13.5)
+  parameter integer SYM_PS    = 3704;       // lclk period in ps: 6173 (RBR) 3704 (HBR) 1852 (HBR2) 1235 (HBR3); 128b/132b: 3200 (10 Gbps) 2370 (13.5) 1600 (20)
+  parameter integer SINK_RATE = 30;
+  parameter integer SINK_LANES = 4;
+  parameter integer CR_MAX_RATE = 30;
+  parameter integer EQ_MAX_RATE = 30;
+  parameter integer EQ_MAX_LANES = 4;
+  parameter integer NEED_VS   = 1;
+  parameter integer NEED_PE   = 1;
+  parameter integer RD_INTERVAL = 0;
+  parameter integer TPS3      = 1;
+  parameter integer TPS4      = 1;
+  parameter integer FRAMES    = 3;
+  parameter integer HPD_US    = 200;
+  parameter integer REPLY_US  = 60;
+  parameter integer IDLE_SYNCS = 1000;
+  parameter integer RATES128  = 7;
+  parameter integer IDLE_LEN  = 8192;
+  parameter longint WATCH_CYC = 400000000;
+
+  logic lclk = 1'b0;
+  always begin
+    #(SYM_PS / 2) lclk = 1'b1;
+    #(SYM_PS - SYM_PS / 2) lclk = 1'b0;
+  end
+
+  logic [7:0] fault;
+  integer fv;
+  initial begin
+    fault = 8'd0;
+    if ($value$plusargs("FAULT=%d", fv)) fault = fv[7:0];
+  end
+
+  wire ml_on;
+  wire [31:0] ml_d, ml_w0, ml_w1, ml_w2, ml_w3;
+  wire [3:0] ml_k, ml_cdiv;
+  wire [15:0] ml_cdi;
+  wire [15:0] tx_vs, tx_pe;
+  wire aux_o, aux_oe, aux_rx, aux_rx_oe, hpd, failed;
+
+  dp_sink #(.LANES(LANES), .CODING(CODING), .SINK_RATE(SINK_RATE), .SINK_LANES(SINK_LANES), .CR_MAX_RATE(CR_MAX_RATE), .EQ_MAX_RATE(EQ_MAX_RATE), .EQ_MAX_LANES(EQ_MAX_LANES),
+            .NEED_VS(NEED_VS), .NEED_PE(NEED_PE), .RD_INTERVAL(RD_INTERVAL), .TPS3(TPS3), .TPS4(TPS4), .FRAMES(FRAMES), .HPD_US(HPD_US), .REPLY_US(REPLY_US),
+            .IDLE_SYNCS(IDLE_SYNCS), .RATES128(RATES128)) sink (
+    .lclk(lclk), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv),
+    .tx_vs(tx_vs), .tx_pe(tx_pe), .aux_tx(aux_o), .aux_tx_oe(aux_oe), .aux_rx(aux_rx), .aux_rx_oe(aux_rx_oe), .hpd(hpd));
+
+  dp_src #(.LANES(LANES), .CODING(CODING), .MAXRATE(RATE), .SYM_PS(SYM_PS), .IDLE_LEN(IDLE_LEN)) src (
+    .lclk(lclk), .fault(fault), .hpd(hpd), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv),
+    .tx_vs(tx_vs), .tx_pe(tx_pe), .aux_o(aux_o), .aux_oe(aux_oe), .aux_i(aux_rx), .aux_ie(aux_rx_oe), .failed(failed));
+
+  longint cycles = 0;
+  always @(posedge lclk) begin
+    cycles <= cycles + 1;
+    if (failed) begin
+      $display("DP E2E FAIL: the source gave up (training failed or an AUX request got no reply)");
+      $finish;
+    end
+    if (cycles == WATCH_CYC) begin
+      $display("DP E2E FAIL: watchdog (%0d cycles) without the run ending", WATCH_CYC);
+      $finish;
+    end
+  end
+endmodule

@@ -76,7 +76,6 @@ name = "tCK high-level width"
 kind = "defined"
 unit = "tck"
 min = 400
-max = 600
 src = "3.11.5.8 R16.01 s9.2 Table 21 (tCH, tCK units, no value printed), note 30"
 
 [[param]]
@@ -85,7 +84,6 @@ name = "tCK low-level width"
 kind = "defined"
 unit = "tck"
 min = 400
-max = 600
 src = "3.11.5.8 R16.01 s9.2 Table 21 (tCL, tCK units, no value printed), note 30"
 
 [[param]]
@@ -125,9 +123,9 @@ id = "tRC"
 name = "ACTIVE to ACTIVE, same bank"
 kind = "defined"
 unit = "ps"
-min = 40000
+min = 42000
 src = "3.11.5.8 R16.01 s9.2 Table 21 (tRC); 6.4"
-note = "tRAS + tRP"
+note = "tRAS + tRP + 2 ns"
 
 [[param]]
 id = "tRRD"
@@ -142,7 +140,7 @@ id = "tFAW"
 name = "four activate window"
 kind = "defined"
 unit = "ps"
-min = 30000
+min = 32000
 src = "3.11.5.8 R16.01 s9.2 Table 21 (tFAW); 6.6 (no more than 4 banks in a rolling tFAW; eight-bank devices)"
 
 [[param]]
@@ -256,10 +254,11 @@ src = "3.11.5.8 R16.01 s9.2 Table 21 (tDL, ns); 4.2.4; 6.8; 7.3.2 Steps 6a-6b"
 [[param]]
 id = "tSRE_NOP"
 name = "NOP commands after SELF REFRESH / POWER DOWN entry"
-kind = "spec"
+kind = "note"
 unit = "nck"
 min = 2
 src = "6.13 Figure 22 note 3; 6.14 Figure 23 note 2 (two more NOPs after the entry command)"
+note = "subsumed by tCKE (CKE# must stay high at least 3 clocks, defined here), which is checked"
 
 [[param]]
 id = "tCMD"
@@ -714,8 +713,6 @@ max_ps = 90
 bin = "GDDR4-2000"
 id = "tCH"
 kind = "defined"
-max_nck = 1
-max_ps = 600
 min_nck = 1
 min_ps = 400
 
@@ -723,8 +720,6 @@ min_ps = 400
 bin = "GDDR4-2000"
 id = "tCL"
 kind = "defined"
-max_nck = 1
-max_ps = 600
 min_nck = 1
 min_ps = 400
 
@@ -760,8 +755,8 @@ min_ps = 28000
 bin = "GDDR4-2000"
 id = "tRC"
 kind = "defined"
-min_nck = 40
-min_ps = 40000
+min_nck = 42
+min_ps = 42000
 
 [[resolved]]
 bin = "GDDR4-2000"
@@ -774,8 +769,8 @@ min_ps = 7000
 bin = "GDDR4-2000"
 id = "tFAW"
 kind = "defined"
-min_nck = 30
-min_ps = 30000
+min_nck = 32
+min_ps = 32000
 
 [[resolved]]
 bin = "GDDR4-2000"
@@ -866,13 +861,6 @@ id = "tDL"
 kind = "defined"
 min_nck = 500
 min_ps = 500000
-
-[[resolved]]
-bin = "GDDR4-2000"
-id = "tSRE_NOP"
-kind = "spec"
-min_nck = 2
-min_ps = 2000
 
 [[resolved]]
 bin = "GDDR4-2000"
@@ -1192,8 +1180,6 @@ max_ps = 90
 bin = "GDDR4-2400"
 id = "tCH"
 kind = "defined"
-max_nck = 1
-max_ps = 499
 min_nck = 1
 min_ps = 333
 
@@ -1201,8 +1187,6 @@ min_ps = 333
 bin = "GDDR4-2400"
 id = "tCL"
 kind = "defined"
-max_nck = 1
-max_ps = 499
 min_nck = 1
 min_ps = 333
 
@@ -1238,8 +1222,8 @@ min_ps = 28000
 bin = "GDDR4-2400"
 id = "tRC"
 kind = "defined"
-min_nck = 49
-min_ps = 40000
+min_nck = 51
+min_ps = 42000
 
 [[resolved]]
 bin = "GDDR4-2400"
@@ -1252,8 +1236,8 @@ min_ps = 7000
 bin = "GDDR4-2400"
 id = "tFAW"
 kind = "defined"
-min_nck = 37
-min_ps = 30000
+min_nck = 39
+min_ps = 32000
 
 [[resolved]]
 bin = "GDDR4-2400"
@@ -1344,13 +1328,6 @@ id = "tDL"
 kind = "defined"
 min_nck = 601
 min_ps = 500000
-
-[[resolved]]
-bin = "GDDR4-2400"
-id = "tSRE_NOP"
-kind = "spec"
-min_nck = 2
-min_ps = 1666
 
 [[resolved]]
 bin = "GDDR4-2400"
@@ -1670,8 +1647,6 @@ max_ps = 90
 bin = "GDDR4-2800"
 id = "tCH"
 kind = "defined"
-max_nck = 1
-max_ps = 428
 min_nck = 1
 min_ps = 285
 
@@ -1679,8 +1654,6 @@ min_ps = 285
 bin = "GDDR4-2800"
 id = "tCL"
 kind = "defined"
-max_nck = 1
-max_ps = 428
 min_nck = 1
 min_ps = 285
 
@@ -1716,8 +1689,8 @@ min_ps = 28000
 bin = "GDDR4-2800"
 id = "tRC"
 kind = "defined"
-min_nck = 57
-min_ps = 40000
+min_nck = 59
+min_ps = 42000
 
 [[resolved]]
 bin = "GDDR4-2800"
@@ -1730,8 +1703,8 @@ min_ps = 7000
 bin = "GDDR4-2800"
 id = "tFAW"
 kind = "defined"
-min_nck = 43
-min_ps = 30000
+min_nck = 45
+min_ps = 32000
 
 [[resolved]]
 bin = "GDDR4-2800"
@@ -1822,13 +1795,6 @@ id = "tDL"
 kind = "defined"
 min_nck = 701
 min_ps = 500000
-
-[[resolved]]
-bin = "GDDR4-2800"
-id = "tSRE_NOP"
-kind = "spec"
-min_nck = 2
-min_ps = 1428
 
 [[resolved]]
 bin = "GDDR4-2800"
@@ -2148,8 +2114,6 @@ max_ps = 90
 bin = "GDDR4-3200"
 id = "tCH"
 kind = "defined"
-max_nck = 1
-max_ps = 375
 min_nck = 1
 min_ps = 250
 
@@ -2157,8 +2121,6 @@ min_ps = 250
 bin = "GDDR4-3200"
 id = "tCL"
 kind = "defined"
-max_nck = 1
-max_ps = 375
 min_nck = 1
 min_ps = 250
 
@@ -2194,8 +2156,8 @@ min_ps = 28000
 bin = "GDDR4-3200"
 id = "tRC"
 kind = "defined"
-min_nck = 64
-min_ps = 40000
+min_nck = 68
+min_ps = 42000
 
 [[resolved]]
 bin = "GDDR4-3200"
@@ -2208,8 +2170,8 @@ min_ps = 7000
 bin = "GDDR4-3200"
 id = "tFAW"
 kind = "defined"
-min_nck = 48
-min_ps = 30000
+min_nck = 52
+min_ps = 32000
 
 [[resolved]]
 bin = "GDDR4-3200"
@@ -2300,13 +2262,6 @@ id = "tDL"
 kind = "defined"
 min_nck = 800
 min_ps = 500000
-
-[[resolved]]
-bin = "GDDR4-3200"
-id = "tSRE_NOP"
-kind = "spec"
-min_nck = 2
-min_ps = 1250
 
 [[resolved]]
 bin = "GDDR4-3200"

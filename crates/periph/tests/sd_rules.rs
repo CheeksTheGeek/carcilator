@@ -68,14 +68,14 @@ pub fn build(sc: &Sc, fault: Fault) -> Rig {
     learned.cid = cfg.cid.encode();
     learned.high_capacity = cfg.high_capacity;
     let rw = RwScript::new(&learned, 100, cfg.v2);
-    let mut hcfg = HostCfg::default();
-    hcfg.bad_crc_at = sc.bad_crc_cmd.map(|i| {
+    let bad_crc_at = sc.bad_crc_cmd.map(|i| {
         // the number of the first command with this index after the initialisation, found with a clean run
         let mut clean = Sc { bad_crc_cmd: None, ..sc.clone() };
         clean.scaled = false;
         let r = run(Fault::None, &clean);
         r.card.log.iter().enumerate().skip(10).find(|(_, c)| c.0 == i).map(|(n, _)| n as u32).expect("command not found")
     });
+    let mut hcfg = HostCfg { bad_crc_at, ..HostCfg::default() };
     if let Some(n) = sc.ncc {
         hcfg.ncc = n;
     }

@@ -522,7 +522,7 @@ impl Core {
                     let r = resp(self, 0);
                     return Reply::new(r);
                 }
-                if addr % 512 != 0 {
+                if !addr.is_multiple_of(512) {
                     self.status |= status::ADDRESS_ERROR;
                     let r = resp(self, 0);
                     return Reply::new(r);
@@ -668,19 +668,16 @@ impl Core {
             6 => {
                 let mode_switch = arg >> 31 != 0;
                 let func = (arg & 15) as u8;
-                let mut sel = 0u8;
-                if func != 15 {
-                    if func <= 1 {
-                        sel = func;
-                        if mode_switch {
-                            self.high_speed = func == 1;
-                        }
-                    } else {
-                        sel = 15;
+                let sel = if func == 15 {
+                    u8::from(self.high_speed)
+                } else if func <= 1 {
+                    if mode_switch {
+                        self.high_speed = func == 1;
                     }
+                    func
                 } else {
-                    sel = u8::from(self.high_speed);
-                }
+                    15
+                };
                 let mut b = vec![0u8; 64];
                 b[13] = 0x03;
                 b[16] = sel;
@@ -816,7 +813,7 @@ impl Core {
             return Reply::new(Rsp::S1(r));
         }
         let (def, app) = self.def_for(idx);
-        let Some(def) = def.filter(|d| d.supported && d.spi.is_some()) else {
+        let Some(_def) = def.filter(|d| d.supported && d.spi.is_some()) else {
             self.status |= status::ILLEGAL_COMMAND;
             let r = self.spi_r1();
             return Reply::new(Rsp::S1(r));

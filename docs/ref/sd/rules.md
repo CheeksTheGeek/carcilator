@@ -65,7 +65,7 @@ Rules `SDP-*`: the byte oriented SPI protocol (CS = DAT3, DI = CMD, DO = DAT0).
 | SDP-C2 | SpiCmdEnd | SD-PM 5.2.1 | the end bit (bit 0) of the CRC byte of an SPI command is 1 |
 | SDP-C3 | SpiCmdCrc | SD-PM 5.1.1, 5.1.2 | the CRC7 of an SPI command is correct for CMD0 (always) and whenever CRC protection is on (CMD59) |
 | SDP-C4 | SpiRejectsBadCrc | SD-PM 5.1.9.1 | with CRC protection on, a command with a bad CRC is rejected: its R1 has the communication CRC error bit set |
-| SDP-C5 | SpiEntry | SD-PM 5.1.1 | CMD0 sent with chip select low switches the card to SPI mode and is answered with the R1 response 01h |
+| SDP-C5 | SpiEntry | SD-PM 5.1.1 | CMD0 sent with chip select low switches the card to SPI mode: it answers with an R1 within NCR |
 | SDP-C6 | SpiIdleCommands | SD-PM 5.1.7 | while the card is in the idle state only CMD0, CMD1, ACMD41 (with CMD55), CMD58 and CMD59 are sent |
 | SDP-C7 | SpiCmdWhileRead | SD-PM 5.1.9.1 | no command other than CMD12 is sent while a read operation is in progress |
 | SDP-C8 | SpiCmdWhileBusy | SD-PM 5.1.9.1, 5.1.4 | no command is sent while the card holds DO low (busy) |

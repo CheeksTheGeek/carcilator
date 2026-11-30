@@ -49,7 +49,6 @@ struct Frame {
 #[derive(Clone)]
 struct Pend {
     idx: u8,
-    app: bool,
     is_acmd: bool,
     arg: u32,
     crc_ok: bool,
@@ -77,10 +76,7 @@ struct DatExp {
     len: usize,
     multi: bool,
     left: Option<u32>,
-    idx: u8,
-    app: bool,
     cmd_end_n: u64,
-    cmd_end_t: Ps,
     resp_end_n: u64,
     first: bool,
 }
@@ -88,7 +84,6 @@ struct DatExp {
 struct DatRx {
     cycles: Vec<u8>,
     need: usize,
-    start_n: u64,
     host: bool,
 }
 
@@ -262,7 +257,6 @@ pub struct Checker {
     last_period: Option<Ps>,
     spi: bool,
     sp: SpiCtx,
-    reported_edge: Vec<Rule>,
     edge_t: Ps,
     last_wr_good: bool,
     blk_count: Option<u32>,
@@ -309,7 +303,6 @@ impl Checker {
             last_period: None,
             spi: false,
             sp: SpiCtx::new(),
-            reported_edge: Vec::new(),
             edge_t: 0,
             last_wr_good: true,
             blk_count: None,
@@ -496,7 +489,7 @@ impl Checker {
             && !p.resp_seen
             && !p.resp_started
             && !p.missing_reported
-            && self.n > p.end_n + u64::from(lim("ncr_max", u64::from(NCR_MAX))) + 1
+            && self.n > p.end_n + lim("ncr_max", u64::from(NCR_MAX)) + 1
         {
             p.missing_reported = true;
             let idx = p.idx;
@@ -606,7 +599,6 @@ impl Checker {
         };
         let mut p = Pend {
             idx,
-            app: app_prefix,
             is_acmd,
             arg,
             crc_ok: crc_good,
@@ -687,7 +679,7 @@ impl Checker {
                 // a read starts on DAT as soon as the command has ended (it may overlap the response)
                 if let Some((Dir::Read, len, multi)) = self.data_kind(idx, is_acmd) {
                     let left = if idx == 18 { self.blk_count.take() } else { None };
-                    self.dat_exp = Some(DatExp { dir: Dir::Read, len, multi, left, idx, app: is_acmd, cmd_end_n: end_n, cmd_end_t: t, resp_end_n: end_n, first: true });
+                    self.dat_exp = Some(DatExp { dir: Dir::Read, len, multi, left, cmd_end_n: end_n, resp_end_n: end_n, first: true });
                     self.rd_t0 = Some(t);
                 }
                 self.finish_track(p, true);
@@ -755,10 +747,10 @@ impl Checker {
         // delay
         let ncr = f.start_n.saturating_sub(p.end_n + 1);
         if p.ident && p.legal {
-            if ncr != u64::from(lim("nid", u64::from(NID))) {
+            if ncr != lim("nid", u64::from(NID)) {
                 self.rep(Rule::Ncr, t, format!("NID = {ncr}"));
             }
-        } else if ncr < u64::from(lim("ncr_min", u64::from(NCR_MIN))) || ncr > u64::from(lim("ncr_max", u64::from(NCR_MAX))) {
+        } else if ncr < lim("ncr_min", u64::from(NCR_MIN)) || ncr > lim("ncr_max", u64::from(NCR_MAX)) {
             self.rep(Rule::Ncr, t, format!("NCR = {ncr}"));
         }
         let mut st_report = None;
@@ -888,7 +880,7 @@ impl Checker {
     }
 
     /// After a response: the data phase that follows, or the state change of a data-less command.
-    fn start_data(&mut self, p: &Pend, s: u32, end_n: u64, t: Ps) {
+    fn start_data(&mut self, p: &Pend, s: u32, end_n: u64, _t: Ps) {
         if !p.legal {
             return;
         }
@@ -914,7 +906,7 @@ impl Checker {
             }
             if dir == Dir::Write {
                 let left = if p.idx == 25 { self.blk_count.take() } else { None };
-                self.dat_exp = Some(DatExp { dir, len, multi, left, idx: p.idx, app: p.is_acmd, cmd_end_n: p.end_n, cmd_end_t: t, resp_end_n: end_n, first: true });
+                self.dat_exp = Some(DatExp { dir, len, multi, left, cmd_end_n: p.end_n, resp_end_n: end_n, first: true });
             } else if let Some(e) = self.dat_exp.as_mut() {
                 e.resp_end_n = end_n;
             }
@@ -944,8 +936,8 @@ impl Checker {
         let wide = self.bus4;
         let mask = if wide { 0xf } else { 1 };
         // a read stream that should have stopped (SD-D11)
-        if let Some(e) = self.stop_watch {
-            if self.n >= e + u64::from(lim("stop_gap", 3)) && !self.stop_reported {
+        if let Some(e) = self.stop_watch
+            && self.n >= e + lim("stop_gap", 3) && !self.stop_reported {
                 if c.dat_oe & 1 != 0 && b.dat & mask != mask {
                     self.stop_reported = true;
                     self.rep(Rule::StopRead, t, "the card still sends data after CMD12".into());
@@ -954,7 +946,6 @@ impl Checker {
                     self.stop_watch = None;
                 }
             }
-        }
         // busy after an R1b response / after the CRC status
         if let Some(e) = self.busy_wait {
             if self.n > e {
@@ -977,7 +968,7 @@ impl Checker {
             let off = self.n - e;
             if c.dat_oe & 1 != 0 && b.dat & 1 == 0 && self.status_rx.is_none() && off >= 1 {
                 let gap = off - 1;
-                if gap != u64::from(lim("crcst_gap", 2)) {
+                if gap != lim("crcst_gap", 2) {
                     self.rep(Rule::CrcStatusPos, t, format!("CRC status {gap} clocks after the data end bit"));
                 }
                 self.status_rx = Some((vec![false], self.n));
@@ -1032,12 +1023,12 @@ impl Checker {
                     }
                     if exp.first {
                         let nac = self.n - exp.cmd_end_n - 1;
-                        if nac < u64::from(lim("nac_min", u64::from(NAC_MIN))) {
+                        if nac < lim("nac_min", u64::from(NAC_MIN)) {
                             self.rep(Rule::Nac, t, format!("NAC = {nac}"));
                         }
                     }
                     self.rd_t0 = None;
-                    self.dat_rx = Some(DatRx { cycles: Vec::new(), need, start_n: self.n, host: false });
+                    self.dat_rx = Some(DatRx { cycles: Vec::new(), need, host: false });
                     if let Some(e) = self.dat_exp.as_mut() {
                         e.first = false;
                     }
@@ -1053,11 +1044,11 @@ impl Checker {
                     }
                     if exp.first {
                         let nwr = self.n - exp.resp_end_n - 1;
-                        if nwr < u64::from(lim("nwr_min", u64::from(NWR_MIN))) {
+                        if nwr < lim("nwr_min", u64::from(NWR_MIN)) {
                             self.rep(Rule::Nwr, t, format!("NWR = {nwr}"));
                         }
                     }
-                    self.dat_rx = Some(DatRx { cycles: Vec::new(), need, start_n: self.n, host: true });
+                    self.dat_rx = Some(DatRx { cycles: Vec::new(), need, host: true });
                     if let Some(e) = self.dat_exp.as_mut() {
                         e.first = false;
                     }
@@ -1162,7 +1153,7 @@ impl Checker {
         }
         let cs_low = b.dat & 8 == 0;
         if !cs_low {
-            if self.sp.cs_prev_low && self.sp.bits % 8 != 0 {
+            if self.sp.cs_prev_low && !self.sp.bits.is_multiple_of(8) {
                 self.rep(Rule::SpiCsAligned, t, format!("chip select rose after {} clocks", self.sp.bits));
             }
             self.sp.cs_prev_low = false;
@@ -1181,7 +1172,7 @@ impl Checker {
         self.sp.h_sh = (self.sp.h_sh << 1) | u8::from(b.cmd);
         self.sp.c_sh = (self.sp.c_sh << 1) | (b.dat & 1);
         self.sp.bits += 1;
-        if self.sp.bits % 8 == 0 {
+        if self.sp.bits.is_multiple_of(8) {
             let (hb, cb) = (self.sp.h_sh, self.sp.c_sh);
             self.sp.slot += 1;
             self.spi_slot(t, hb, cb);
@@ -1245,7 +1236,7 @@ impl Checker {
                 let want = if self.sp.wr_multi { 0xfc } else { 0xfe };
                 if self.sp.first_token {
                     let nwr = slot - self.sp.r1_slot - 1;
-                    if nwr < u64::from(lim("spi_nwr_min", u64::from(SPI_NWR_MIN))) {
+                    if nwr < lim("spi_nwr_min", u64::from(SPI_NWR_MIN)) {
                         self.rep(Rule::SpiNwr, t, format!("NWR = {nwr} bytes"));
                     }
                     self.sp.first_token = false;

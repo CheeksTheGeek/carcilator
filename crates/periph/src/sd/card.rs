@@ -578,11 +578,10 @@ impl Card {
         let mut d = Drive::default();
         let spi = self.core.mode == Mode::Spi;
         // the busy signal starts in the clock after the response and the data frames are out
-        if self.busy_left == 0 && self.cmd_q.is_empty() && self.dat_q.is_empty() && !(spi && !cs_low) {
-            if let Some(b) = self.busy_pending.take() {
+        if self.busy_left == 0 && self.cmd_q.is_empty() && self.dat_q.is_empty() && !(spi && !cs_low)
+            && let Some(b) = self.busy_pending.take() {
                 self.busy_left = b;
             }
-        }
         if let Some(Some(v)) = self.cmd_q.pop_front() {
             d.cmd = v;
             d.cmd_oe = true;
@@ -653,7 +652,7 @@ impl Card {
         for _ in 0..fill {
             self.push_byte(0xff);
         }
-        let mut r1_fix = |b: u8, me: &mut Card| -> u8 {
+        let r1_fix = |b: u8, me: &mut Card| -> u8 {
             let mut b = b;
             if me.hit(Fault::SpiR1Msb1) {
                 b |= 0x80;

@@ -1,0 +1,121 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# LPDDR4 command truth table: JESD209-4E §4.46.1 Table 175 (p.268-269). Every command is 2 clock cycles except DES (1).
+# CS is HIGH at the first rising CK edge (r1) and LOW at the second (r2). r1/r2 list CA0..CA5 at that edge.
+# Operands: H/L literal, V = a defined level, X = don't care, AB all-bank, BL burst length (on-the-fly), AP auto-precharge,
+# BAn bank, Cn column bit, Rn row bit, OPn / MAn mode-register operand / address, RFM = refresh management request.
+revision = "JESD209-4E (June 2024)"
+
+[[cmd]]
+name = "DES"
+abbr = "DES"
+cs = ["L"]
+r1 = ["X", "X", "X", "X", "X", "X"]
+src = "Table 175 (p.268), note 1: 1 clock cycle"
+
+[[cmd]]
+name = "Multi-Purpose Command"
+abbr = "MPC"
+r1 = ["L", "L", "L", "L", "L", "OP6"]
+r2 = ["OP0", "OP1", "OP2", "OP3", "OP4", "OP5"]
+src = "Table 175 (p.268), notes 1, 9; Table 156 (p.238): OP6 = 0 NOP, OP6 = 1 training command"
+needs_cas2 = "only for RD FIFO, RD DQ Calibration, WR FIFO (note 9); Start/Stop DQS Osc, ZQCal Start/Latch need 2 further DES"
+
+[[cmd]]
+name = "Precharge"
+abbr = "PRE"
+r1 = ["L", "L", "L", "L", "H", "AB"]
+r2 = ["BA0", "BA1", "BA2", "V", "V", "V"]
+src = "Table 175 (p.268), notes 3, 4"
+
+[[cmd]]
+name = "Refresh"
+abbr = "REF"
+r1 = ["L", "L", "L", "H", "L", "AB"]
+r2 = ["BA0", "BA1", "BA2", "RFM", "V", "V"]
+src = "Table 175 (p.268), notes 3, 4, 14, 15; §4.19 (AB = 0 per bank, AB = 1 all bank)"
+
+[[cmd]]
+name = "Self Refresh Entry"
+abbr = "SRE"
+r1 = ["L", "L", "L", "H", "H", "V"]
+r2 = ["V", "V", "V", "V", "V", "V"]
+src = "Table 175 (p.268)"
+
+[[cmd]]
+name = "Write-1"
+abbr = "WR-1"
+r1 = ["L", "L", "H", "L", "L", "BL"]
+r2 = ["BA0", "BA1", "BA2", "V", "C9", "AP"]
+needs_cas2 = true
+src = "Table 175 (p.268), notes 3, 6, 7, 9"
+
+[[cmd]]
+name = "Self Refresh Exit"
+abbr = "SRX"
+r1 = ["L", "L", "H", "L", "H", "V"]
+r2 = ["V", "V", "V", "V", "V", "V"]
+src = "Table 175 (p.268)"
+
+[[cmd]]
+name = "Mask Write-1"
+abbr = "MWR-1"
+r1 = ["L", "L", "H", "H", "L", "L"]
+r2 = ["BA0", "BA1", "BA2", "V", "C9", "AP"]
+needs_cas2 = true
+src = "Table 175 (p.268), notes 5, 6, 9: BL16 only; CA5 LOW at the first edge"
+
+[[cmd]]
+name = "Read-1"
+abbr = "RD-1"
+r1 = ["L", "H", "L", "L", "L", "BL"]
+r2 = ["BA0", "BA1", "BA2", "V", "C9", "AP"]
+needs_cas2 = true
+src = "Table 175 (p.268), notes 3, 6, 7, 9"
+
+[[cmd]]
+name = "CAS-2"
+abbr = "CAS-2"
+r1 = ["L", "H", "L", "L", "H", "C8"]
+r2 = ["C2", "C3", "C4", "C5", "C6", "C7"]
+src = "Table 175 (p.268), notes 8, 9: completes Write-1, Mask Write-1, Read-1, MRR-1 and the MPC read/write training commands; C[1:0] are zero, C[3:2] must be LOW for writes"
+
+[[cmd]]
+name = "Mode Register Write-1"
+abbr = "MRW-1"
+r1 = ["L", "H", "H", "L", "L", "OP7"]
+r2 = ["MA0", "MA1", "MA2", "MA3", "MA4", "MA5"]
+src = "Table 175 (p.268), note 11"
+
+[[cmd]]
+name = "Mode Register Write-2"
+abbr = "MRW-2"
+r1 = ["L", "H", "H", "L", "H", "OP6"]
+r2 = ["OP0", "OP1", "OP2", "OP3", "OP4", "OP5"]
+src = "Table 175 (p.268), note 11"
+
+[[cmd]]
+name = "Mode Register Read-1"
+abbr = "MRR-1"
+r1 = ["L", "H", "H", "H", "L", "V"]
+r2 = ["MA0", "MA1", "MA2", "MA3", "MA4", "MA5"]
+needs_cas2 = true
+src = "Table 175 (p.268), notes 2, 12"
+
+[[cmd]]
+name = "Activate-1"
+abbr = "ACT-1"
+r1 = ["H", "L", "R12", "R13", "R14", "R15"]
+r2 = ["BA0", "BA1", "BA2", "R16", "R10", "R11"]
+src = "Table 175 (p.269), notes 3, 10"
+
+[[cmd]]
+name = "Activate-2"
+abbr = "ACT-2"
+r1 = ["R17", "R18", "R6", "R7", "R8", "R9"]
+r2 = ["R0", "R1", "R2", "R3", "R4", "R5"]
+src = "Table 175 (p.269), notes 10, 13; §4.1 (p.74): ACT-2 is recognised by CA0 = H, CA1 = H, which are R17/R18 driven high for densities that do not use them"
+
+[[rfu]]
+# Table 175 (p.268): three RFU rows, each decodes as DES-like "reserved": CA[4:0] of the first edge = L H L H L, L H L H H, L H H H H and L L H H H (the last with CA5 = V)
+patterns = ["L H L H L V", "L H L H H V", "L H H H H V", "L L H H H V"]
+src = "Table 175 (p.268), note 2: RFU commands are not defined; the model reports CMD(RFU)"

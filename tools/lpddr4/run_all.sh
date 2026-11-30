@@ -1,0 +1,73 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# E2E-LPDDR4 gate under Carcilator. For every configuration of the matrix one model is built (tools/lpddr4/build.sh) and run with the reference
+# controller: initialization with ZQ calibration, command bus training, write leveling, RD DQ calibration, DQS oscillator, random traffic with
+# refresh (REFab and REFpb), power-down, self refresh with data retention, frequency set point switch. Every run must print `LPDDR4: PASS (...)`
+# and `LPDDR4 VIOLATIONS: 0`. Then the negative runs: one deliberate one-step violation per controller rule (+NEG=<n> of one already built model)
+# must report exactly its rule(s) (the `LPDDR4 RULE-COUNT` lines), no other.
+# Usage: tools/lpddr4/run_all.sh <scratch dir>
+# Env: CONFIGS ("rate:density:channels ..."), NTXN (default 400), NEG_CONFIG (default 3200:8:1), SKIP_NEG=1, NEG_ONLY=1, RUN_TIMEOUT (s, default 1500).
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+S=$1
+mkdir -p "$S"
+CONFIGS=${CONFIGS:-"533:8:1 1600:4:1 2133:16:1 3200:8:2 3733:8:1 4267:8:1 3200:1:1"}
+NTXN=${NTXN:-400}
+NEG_CONFIG=${NEG_CONFIG:-3200:8:1}
+RUN_TIMEOUT=${RUN_TIMEOUT:-1500}
+# id:expected rules (comma separated, as printed by the device)
+NEG_RULES=${NEG_RULES:-"1:tRCD 2:tRPpb 3:tRAS 4:tRRD 5:tCCD 6:tWTR 7:tRFCab 9:tWR 11:tMRD 12:tMRW 13:tZQCAL 14:tZQLAT 15:tZQRESET 16:tMRR 17:STATE 18:CMD(sequence) 19:MR(reserved) 20:tPPD 21:tRFCpb 22:tpbR2pbR 23:tFC 24:tVRCG 25:tCKE 26:tXSR 27:tRTP 28:tRPab 29:tRTW"}
+fail=0
+
+build() {
+  local d=$1 rate=$2 dens=$3 ch=$4
+  [ -x "$d/obj/Vtb" ] && return 0
+  timeout 3000 "$HERE/tools/lpddr4/build.sh" "$rate" "$dens" "$ch" "$d" -G NTXN=$NTXN > "$d.build.log" 2>&1
+}
+
+if [ -z "${NEG_ONLY:-}" ]; then
+  for c in $CONFIGS; do
+    IFS=: read -r rate dens ch <<< "$c"
+    d="$S/r${rate}_d${dens}_c${ch}"
+    build "$d" "$rate" "$dens" "$ch"
+    timeout "$RUN_TIMEOUT" "$d/obj/Vtb" > "$d.run.log" 2>&1
+    pass=$(grep -m1 '^LPDDR4: PASS' "$d.run.log")
+    viol=$(grep -m1 '^LPDDR4 VIOLATIONS:' "$d.run.log")
+    if [ -n "$pass" ] && [ "$viol" = "LPDDR4 VIOLATIONS: 0" ]; then
+      echo "LPDDR4-$rate ${dens}Gb x$ch: $pass; $viol"
+    else
+      echo "LPDDR4-$rate ${dens}Gb x$ch: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fail=1
+    fi
+  done
+fi
+
+if [ -z "${SKIP_NEG:-}" ]; then
+  IFS=: read -r rate dens ch <<< "$NEG_CONFIG"
+  d="$S/r${rate}_d${dens}_c${ch}"
+  build "$d" "$rate" "$dens" "$ch"
+  for e in $NEG_RULES; do
+    n=${e%%:*}; want=${e#*:}
+    timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG="$n" > "$d.neg$n.log" 2>&1
+    got=$(grep '^LPDDR4 RULE-COUNT' "$d.neg$n.log" | sed 's/^LPDDR4 RULE-COUNT \[[^]]*\] //; s/: [0-9]*$//' | sort -u | paste -sd, -)
+    want_s=$(echo "$want" | tr ',' '\n' | sort -u | paste -sd, -)
+    if grep -q '^LPDDR4 NEG-UNKNOWN' "$d.neg$n.log"; then
+      echo "NEG $n: FAILED: the controller has no such deliberate violation (see $d.neg$n.log)"; fail=1
+    elif [ "$got" = "$want_s" ]; then
+      echo "NEG $n: reports exactly $got"
+    else
+      echo "NEG $n: FAILED: reported '$got', expected '$want_s' (see $d.neg$n.log)"; fail=1
+    fi
+  done
+fi
+if [ -z "${SKIP_NEG:-}" ]; then
+  # gate self-test: a bogus NEG id must be rejected by the controller, report no rule, and so fail an expectation naming a rule
+  NEG_BOGUS=${NEG_BOGUS:-99}
+  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG="$NEG_BOGUS" > "$d.neg$NEG_BOGUS.log" 2>&1
+  if grep -q '^LPDDR4 NEG-UNKNOWN' "$d.neg$NEG_BOGUS.log" && ! grep -q '^LPDDR4 RULE-COUNT' "$d.neg$NEG_BOGUS.log"; then
+    echo "NEG $NEG_BOGUS (bogus id): rejected as expected"
+  else
+    echo "NEG $NEG_BOGUS (bogus id): FAILED: the gate accepted an id that does not exist (see $d.neg$NEG_BOGUS.log)"; fail=1
+  fi
+fi
+[ $fail = 0 ] && echo "E2E-LPDDR4: ALL PASS" || echo "E2E-LPDDR4: FAILURES"
+exit $fail

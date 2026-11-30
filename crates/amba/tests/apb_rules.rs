@@ -319,3 +319,37 @@ fn catalogue_matches_checker() {
     }
     eprintln!("apb catalogue: {} checked rules matched against {} Rule variants, {} not-checkable rows", rows.len(), Rule::all().count(), nc.len());
 }
+
+/// Report-site test (site-level mutation run, tools/mutate/run.sh): RST-1 is also reported at the first edge that samples PRESETn HIGH.
+#[test]
+fn site_psel_high_at_the_first_edge_after_reset() {
+    let mut ck = Checker::new(a4());
+    let idle = ApbM::default();
+    let s = ApbS { pready: true, ..Default::default() };
+    ck.sample(false, &idle, &s, &ApbXf::default());
+    let m = ApbM { psel: true, ..Default::default() };
+    ck.sample(true, &m, &s, &ApbXf::default());
+    assert!(ck.violations.iter().any(|v| v.rule == Rule::ResetNotIdle && v.msg.contains("first edge after reset")), "{:?}", ck.violations);
+    // the same trace with PSEL LOW at that edge is clean
+    let mut ck = Checker::new(a4());
+    ck.sample(false, &idle, &s, &ApbXf::default());
+    ck.sample(true, &idle, &s, &ApbXf::default());
+    assert!(ck.violations.is_empty(), "{:?}", ck.violations);
+}
+
+/// An ACCESS phase longer than `timeout` cycles is reported on the (timeout + 1)-th wait and not before.
+#[test]
+fn site_access_watchdog_fires_on_exactly_the_cycle_after_the_limit() {
+    let fired = |waits: u32| {
+        let mut c = a4();
+        c.timeout = 10;
+        let mut t = Tb::new(c);
+        t.setup(true, 0x10, 1);
+        for _ in 0..waits {
+            t.access(false);
+        }
+        t.ck.fired(Rule::Timeout)
+    };
+    assert!(!fired(10), "reported at the limit itself");
+    assert!(fired(11), "not reported one cycle after the limit");
+}

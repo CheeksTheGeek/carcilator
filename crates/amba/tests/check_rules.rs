@@ -867,3 +867,139 @@ fn axi3_early_write_response_is_legal() {
     t.aw(&r);
     assert!(t.ck.fired(Rule::BBeforeAw), "AXI4 early BVALID was not flagged as B-2");
 }
+
+/// Report-site tests: a rule that is reported from several places must be caught at each of them (found by the site-level mutation run,
+/// tools/mutate/run.sh: a site whose report is dropped must make a test fail). Each asserts the site's own message text.
+fn said(ck: &Checker, rule: Rule, text: &str) -> bool {
+    ck.violations.iter().any(|v| v.rule == rule && v.msg.contains(text))
+}
+
+#[test]
+fn site_non_atomic_id_while_an_atomic_is_outstanding() {
+    let mut t = Tb::new(Cfg::axi5(8));
+    t.aw(&swap(5, 0x1000));
+    t.ar(&rq(5, 0x2000, 0, 3, INCR));
+    assert!(said(&t.ck, Rule::AtopIdNonAtomic, "non-atomic id 5 used by an outstanding atomic"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_unique_id_response_mismatch_on_b() {
+    let mut c = Cfg::axi5(8);
+    c.unique_id = true;
+    let mut t = Tb::new(c);
+    let r = Req { idunq: true, ..rq(1, 0x100, 0, 3, INCR) };
+    t.aw(&r);
+    t.wburst(&r);
+    t.b_full(BResp { id: 1, resp: OKAY, idunq: false, ..Default::default() });
+    assert!(said(&t.ck, Rule::UnqRespMismatch, "BIDUNQ"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_lite_exokay_on_b() {
+    let mut t = Tb::new(Cfg::lite(4));
+    let r = rq(0, 0x100, 0, 2, INCR);
+    t.aw(&r);
+    t.wburst(&r);
+    t.b(0, EXOKAY);
+    assert!(said(&t.ck, Rule::LiteExokay, "EXOKAY on a Lite interface"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_axi5_lite_size_wider_than_the_bus() {
+    let mut t = Tb::new(Cfg::new(Proto::Axi5Lite, 4));
+    t.ar(&rq(0, 0x100, 0, 3, INCR));
+    assert!(said(&t.ck, Rule::SizeExceedsBus, "wider than the bus"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_quiet_timeout_with_a_transaction_outstanding() {
+    let mut cfg = a4();
+    cfg.timeout = 10;
+    let mut t = Tb::new(cfg);
+    t.ar(&rq(1, 0x100, 0, 3, INCR));
+    t.idle(12);
+    assert!(said(&t.ck, Rule::Timeout, "outstanding with no handshake for 10 cycles"), "{:?}", t.ck.violations);
+    // exactly once (the check fires on the cycle the quiet counter reaches the limit, not after)
+    assert_eq!(t.ck.violations.iter().filter(|v| v.rule == Rule::Timeout).count(), 1);
+}
+
+// ---- limits found by the limit mutants (tools/mutate/run.sh, `lit:` kind): the boundary itself, not one step inside it
+
+#[test]
+fn site_quiet_timeout_fires_on_exactly_the_configured_cycle() {
+    let mut cfg = a4();
+    cfg.timeout = 10;
+    let mut t = Tb::new(cfg);
+    t.ar(&rq(1, 0x100, 0, 3, INCR));
+    t.idle(9);
+    assert!(!t.ck.fired(Rule::Timeout), "{:?}", t.ck.violations);
+    t.idle(1);
+    assert!(said(&t.ck, Rule::Timeout, "no handshake for 10 cycles"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn size_wider_than_a_one_byte_bus_is_flagged() {
+    // the boundary of AxSIZE against the bus width is visible only where the bus is one byte (2 > 1, but not 2 > 2)
+    let mut t = Tb::new(Cfg::axi4(1));
+    t.ar(&rq(1, 0x100, 0, 0, INCR));
+    assert!(!t.ck.fired(Rule::SizeExceedsBus), "{:?}", t.ck.violations);
+    let mut t = Tb::new(Cfg::axi4(1));
+    t.ar(&rq(1, 0x100, 0, 1, INCR));
+    assert!(said(&t.ck, Rule::SizeExceedsBus, "2 bytes per beat on a 1-byte bus"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn an_exclusive_access_of_129_bytes_exceeds_128() {
+    // 129 one-byte beats: not a power of two, so only the exact limit (128) tells ExclMax128 from the sizes around it
+    let mut t = Tb::new(a4());
+    t.ar(&ex(rq(1, 0x1000, 128, 0, INCR)));
+    assert!(said(&t.ck, Rule::ExclMax128, "exclusive access of 129 bytes"), "{:?}", t.ck.violations);
+    let mut t = Tb::new(a4());
+    t.ar(&ex(rq(1, 0x1000, 127, 0, INCR)));
+    assert!(!t.ck.fired(Rule::ExclMax128), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn axi_region_is_constant_per_4k_page_not_per_2k() {
+    let mut t = Tb::new(a4());
+    t.ar(&Req { region: 1, ..rq(1, 0x1000, 0, 3, INCR) });
+    t.ar(&Req { region: 2, ..rq(2, 0x1800, 0, 3, INCR) });
+    assert!(said(&t.ck, Rule::RegionPer4K, "in 4 KB page"), "{:?}", t.ck.violations);
+    let mut t = Tb::new(a4());
+    t.ar(&Req { region: 1, ..rq(1, 0x1000, 0, 3, INCR) });
+    t.ar(&Req { region: 2, ..rq(2, 0x2000, 0, 3, INCR) });
+    assert!(!t.ck.fired(Rule::RegionPer4K), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn an_exclusive_access_may_have_16_beats_and_not_17() {
+    let mut t = Tb::new(a4());
+    t.ar(&ex(rq(1, 0x1000, 15, 0, INCR)));
+    assert!(!t.ck.fired(Rule::ExclLen16), "{:?}", t.ck.violations);
+    let mut t = Tb::new(a4());
+    t.ar(&ex(rq(1, 0x1000, 16, 0, INCR)));
+    assert!(said(&t.ck, Rule::ExclLen16, "exclusive access of 17 beats"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn size_wider_than_a_one_byte_axi5_lite_bus_is_flagged() {
+    let mut t = Tb::new(Cfg::new(Proto::Axi5Lite, 1));
+    t.ar(&rq(0, 0x100, 0, 0, INCR));
+    assert!(!t.ck.fired(Rule::SizeExceedsBus), "{:?}", t.ck.violations);
+    let mut t = Tb::new(Cfg::new(Proto::Axi5Lite, 1));
+    t.ar(&rq(0, 0x100, 0, 1, INCR));
+    assert!(said(&t.ck, Rule::SizeExceedsBus, "wider than the bus"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn valid_waiting_for_ready_times_out_on_exactly_the_configured_cycle() {
+    let mut cfg = a4();
+    cfg.timeout = 10;
+    let mut t = Tb::new(cfg);
+    t.m.arvalid = true;
+    t.m.ar = rq(1, 0x100, 0, 3, INCR);
+    t.idle(9);
+    assert!(!t.ck.fired(Rule::Timeout), "{:?}", t.ck.violations);
+    t.idle(1);
+    assert!(said(&t.ck, Rule::Timeout, "VALID waited 10 cycles for READY"), "{:?}", t.ck.violations);
+}

@@ -176,7 +176,10 @@ fn flit_without_a_credit_at_the_pins_is_caught_by_lnk1() {
 fn stale_data_is_caught_by_the_data_scoreboard() {
     let (bad, good) = (bench(4, fault::STALE_DATA, 3000, 0, false), bench(4, 0, 3000, 0, false));
     assert!(good.clean(), "{}", good.report());
-    assert!(bad.w.errors.iter().any(|e| e.contains("stale")), "{}", bad.report());
+    // each scoreboard site that reports a stale value is pinned by its own text (site-level mutation run, tools/mutate/run.sh)
+    for text in ["received stale data", "holds stale copy of line"] {
+        assert!(bad.w.errors.iter().any(|e| e.contains(text)), "no `{text}`: {}", bad.report());
+    }
 }
 
 #[test]
@@ -400,6 +403,7 @@ fn a_wrong_atomic_result_is_caught_by_the_data_scoreboard() {
     let (bad, good) = (bench_w(6, fault::ATM_WRONG, 3000, (0, 30, 0)), bench_w(6, 0, 3000, (0, 30, 0)));
     assert!(good.clean(), "{}", good.report());
     assert!(bad.w.errors.iter().any(|e| e.contains("stale") || e.contains("atomic") || e.contains("holds")), "{}", bad.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("the Home's copy")), "{}", bad.report());
 }
 
 #[test]
@@ -421,6 +425,7 @@ fn direct_data_for_an_exclusive_read_is_caught_by_exc2() {
     let (bad, good) = (bench_w(4, fault::EXCL_DMT, 3000, (30, 0, 0)), bench_w(4, 0, 3000, (30, 0, 0)));
     assert!(good.clean(), "{}", good.report());
     assert!(bad.fired(Rule::ExclDirect), "{}", bad.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("answered with Normal Okay")), "{}", bad.report());
 }
 
 #[test]
@@ -428,6 +433,7 @@ fn a_monitor_that_forgets_reservations_is_caught_by_the_exclusive_scoreboard() {
     let (bad, good) = (bench_w(5, fault::EXCL_NO_SET, 3000, (30, 0, 0)), bench_w(5, 0, 3000, (30, 0, 0)));
     assert!(good.clean(), "{}", good.report());
     assert!(bad.w.errors.iter().any(|e| e.contains("exclusive monitor")), "{}", bad.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("the reservation is")), "{}", bad.report());
 }
 
 #[test]
@@ -481,4 +487,26 @@ fn unknown_data_bits_travel_through_home_and_memory_unchanged() {
         assert!(b.clean(), "seed {seed}: {}", b.report());
         assert!(b.rni.checked > 50, "seed {seed}: too few read-backs ({})", b.rni.checked);
     }
+}
+
+// report-site tests (site-level mutation run, tools/mutate/run.sh): scoreboard lines that the seeds above do not reach inside their first 50 errors
+#[test]
+fn stale_data_is_also_seen_by_a_load_hit() {
+    let (bad, good) = (bench(5, fault::STALE_DATA, 3000, 0, false), bench(5, 0, 3000, 0, false));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("load hit on line")), "{}", bad.report());
+}
+
+#[test]
+fn a_missing_snoop_can_end_in_two_dirty_owners() {
+    let (bad, good) = (bench(2, fault::MISSING_SNOOP, 3000, 0, false), bench(2, 0, 3000, 0, false));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("two dirty owners of line")), "{}", bad.report());
+}
+
+#[test]
+fn a_wrong_atomic_result_is_also_seen_in_the_subordinate_memory() {
+    let (bad, good) = (bench_w(1, fault::ATM_WRONG, 3000, (0, 30, 0)), bench_w(1, 0, 3000, (0, 30, 0)));
+    assert!(good.clean(), "{}", good.report());
+    assert!(bad.w.errors.iter().any(|e| e.contains("the Subordinate's memory")), "{}", bad.report());
 }

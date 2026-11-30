@@ -104,7 +104,10 @@ fn injected_stale_data_is_caught_by_the_data_scoreboard() {
     let (bad, good) = faulty(AceFault::StaleData, 4);
     assert!(good.errors.is_empty() && good.ck.violations.is_empty(), "{}", report(&good));
     assert!(bad.fault_consumed(), "the fault never triggered");
-    assert!(bad.errors.iter().any(|e| e.contains("stale")), "{}", report(&bad));
+    // each scoreboard site that reports a stale value is pinned by its own text (site-level mutation run, tools/mutate/run.sh)
+    for text in ["received stale data", "holds stale copy of line"] {
+        assert!(bad.errors.iter().any(|e| e.contains(text)), "no `{text}`: {}", report(&bad));
+    }
 }
 
 #[test]
@@ -130,4 +133,21 @@ fn injected_missing_rack_is_caught_by_ack4() {
     assert!(good.errors.is_empty() && good.ck.violations.is_empty(), "{}", report(&good));
     assert!(bad.fault_consumed(), "the fault never triggered");
     assert!(bad.ck.fired(Rule::AckMissing), "{}", report(&bad));
+}
+
+// report-site tests (site-level mutation run, tools/mutate/run.sh): scoreboard lines that the seeds above do not reach inside their first 50 errors
+#[test]
+fn injected_stale_data_is_also_seen_by_a_load_hit_and_a_lite_read_once() {
+    let (bad, good) = faulty(AceFault::StaleData, 1);
+    assert!(good.errors.is_empty() && good.ck.violations.is_empty(), "{}", report(&good));
+    for text in ["load hit on line", "lite mgr", "received stale data"] {
+        assert!(bad.errors.iter().any(|e| e.contains(text)), "no `{text}`: {}", report(&bad));
+    }
+}
+
+#[test]
+fn injected_illegal_state_ends_in_two_dirty_owners() {
+    let (bad, good) = faulty(AceFault::IllegalState, 7);
+    assert!(good.errors.is_empty() && good.ck.violations.is_empty(), "{}", report(&good));
+    assert!(bad.errors.iter().any(|e| e.contains("two dirty owners of line")), "{}", report(&bad));
 }

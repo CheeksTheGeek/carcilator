@@ -70,7 +70,10 @@ fn faulty(f: PinFault, seed: u64) -> (AceBench, AceBench) {
 fn stale_data_is_caught_by_the_data_scoreboard() {
     let (bad, good) = faulty(PinFault::StaleData, 4);
     assert_eq!(good.mon.violations(), 0, "{}", report(&good));
-    assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains("stale")), "{}", report(&bad));
+    // each scoreboard site that reports a stale value is pinned by its own text (site-level mutation run, tools/mutate/run.sh)
+    for text in ["received stale data", "holds stale copy of line", "load hit on line", "interconnect: ReadOnce of line"] {
+        assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains(text)), "no `{text}`: {}", report(&bad));
+    }
 }
 
 #[test]
@@ -132,6 +135,9 @@ fn lost_unknown_bits_are_caught_by_the_data_scoreboard() {
     let (bad, good) = (xbench(3, Some(PinFault::XLost), 3000, false), xbench(3, None, 3000, false));
     assert_eq!(good.mon.violations(), 0, "{}", report(&good));
     assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains("X-MASK MISMATCH")), "{}", report(&bad));
+    for text in ["X-MASK MISMATCH: interconnect: ReadOnce", "X-MASK MISMATCH: lite mgr"] {
+        assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains(text)), "no `{text}`: {}", report(&bad));
+    }
 }
 
 fn dvm_bench(seed: u64, fault: Option<PinFault>, ops: u64) -> AceBench {
@@ -268,4 +274,12 @@ fn evaluation_order_does_not_matter() {
     assert!(bad.mon.ck.fired(Rule::ReadEndState), "{}", report(&bad));
     let bad = bench_dir(6, Some(PinFault::MissingSnoop), 3000, true);
     assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains("single-writer")), "{}", report(&bad));
+}
+
+// report-site test (site-level mutation run, tools/mutate/run.sh): the scoreboard's two-dirty-owners line, which the seed above does not reach
+#[test]
+fn a_missing_snoop_can_end_in_two_dirty_owners() {
+    let (bad, good) = faulty(PinFault::MissingSnoop, 8);
+    assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+    assert!(bad.w.lock().unwrap().errors.iter().any(|e| e.contains("two dirty owners of line")), "{}", report(&bad));
 }

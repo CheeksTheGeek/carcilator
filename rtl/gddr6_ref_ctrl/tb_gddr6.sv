@@ -11,15 +11,20 @@
 //  * Directed scenarios (run when neg == 0 or neg >= 9), every one issued exactly AT the limit of the rules it exercises: bank groups (ACT to the other
 //    / the same group at tRRDS / tRRDL, five ACT in tFAW), back-to-back column commands at tCCDS / tCCDL, WRITE to READ at tWTRS / tWTRL, PREcharge at
 //    tPPD, RDA / WRA, masked writes WDM / WSM at tCCDMW, REFpb / tRREFD, tMRD / tMOD, MRS inside tKO, power-down (tACTPDE, tPREPDE, tCPDED, tXP) and
-//    self refresh (tCKESR, tXS, WCK2CK retraining). Reads and writes are compared as above.
+//    self refresh (tCKESR, tXS, WCK2CK retraining), PDE tREFPDE after REFpb. In +PC=1 also a CE = H write, a CE = L garbage write, a CE = L read (DQ idle,
+//    EDC at the hold pattern) and a CE = H read that must return the first data. Reads and writes are compared as above. The MRS to MR3 of the tKO scenario
+//    relies on the model letting a temperature-readout MRS inside tRFCab (MR5 OP2 = 0), so every positive run has an MRS inside a REFab.
 //  * Modes (run time plusargs, one built model serves all): +X8=1 (clamshell straps: EDC low at RESET_n; only byte b of channel b is wired and
 //    enabled), +PC=1 (pseudo-channel strap CA6 low; commands with CE = L carry no data and must leave DQ idle and the EDC at the hold pattern),
 //    +QDR=1 (MR10 OP9: WCK at 2 x CK plus the simulation-only WCK90 pins a UI later; WCK2CK training in QDR).
 //  * neg (+NEG=<n> at run time): one deliberate one-clock violation of exactly one rule. 1 tRCDRD, 2 tRCDWR, 3 tRAS, 4 tRP, 5 tWR, 6 tRTP, 7 tRFC,
 //    8 no WCK2CK training (these five lines of random traffic violate on every transaction); 9 tRRDS, 10 tRRDL, 11 tFAW, 12 tPPD, 13 tCCD (other bank
 //    group), 14 tCCD (same bank group), 15 tWTR (S), 16 tWTR (L), 17 tMRD, 18 tMOD, 19 tKO, 20 tRREFD, 21 tCCDMW, 22 tACTPDE, 23 tPREPDE,
-//    24 tCPDED, 25 tXP, 26 tXS (one violation each, at one place of the directed scenarios). 27 is a probe, not a gate run: PDE tREFPDE - 1 after REFab.
-//    tRC cannot be isolated (tRAS + tRP >= tRC at every grade), tREFPDE cannot (REFab then PDE inside tKO / tRFC also reports those rules).
+//    24 tCPDED, 25 tXP, 26 tXS, 27 tREFPDE (PDE after REFpb) (one violation each, at one place of the directed scenarios). 28 and 29 are probes, not
+//    negatives: 28 PDE exactly tREFPDE after REFab (reports tKO and tRFC although legal for tREFPDE), 29 REFab after a completed auto precharge without a
+//    PRECHARGE (reports STATE: the model keeps the bank open).
+//    tRC cannot be isolated: tRAS + tRP >= tRC at every tCK, since tRC = 44 ns = 32 ns (tRAS) + 12 ns (tRP) and rounding each part up to whole clocks
+//    can only enlarge the sum; an ACTIVATE one clock before tRC is therefore also before the end of tRP (tRP is reported too).
 // Prints `GDDR6: PASS (...)` or `GDDR6: FAIL (...)`; the device prints `GDDR6 VIOLATIONS: <n>`.
 `timescale 1ps/1ps
 module tb;
@@ -237,7 +242,7 @@ module tb;
   logic         sb_v [0:511];
   initial for (int i = 0; i < 512; i++) sb_v[i] = 0;
   int n_rd = 0, n_wr = 0, n_ref = 0, n_mism = 0, n_edc_bad = 0, n_edc_chk = 0;
-  int n_idle_chk = 0, n_idle_bad = 0, n_sc_chk = 0, n_sched_err = 0, n_ce0 = 0, n_ap = 0, n_msk = 0;
+  int n_idle_chk = 0, n_idle_bad = 0, n_sc_chk = 0, n_sched_err = 0, n_ce0 = 0, n_ap = 0, n_msk = 0, n_train_fail = 0;
   logic [31:0] rng;
   function automatic [31:0] nxt(input [31:0] x);
     logic [31:0] y;
@@ -426,14 +431,18 @@ module tb;
     mrs(10, mqdr != 0 ? 12'h300 : 12'h100);
     seen_hi = 0;
     found = 0;
-    for (int s = 0; s < 80 && !found; s++) begin
+    // up to a full tCK of phase (the second training starts at the trained phase and passes LOW, wrap, HIGH, back to the transition) plus a margin
+    for (int s = 0; s < TCK / 8 + 16 && !found; s++) begin
       wadj = 8;
       nop(3);
       if (s < 12) $display("GDDR6: sweep %0d edc %b", s, edc_a);
       if (edc_a[0] === 1'b1) seen_hi = 1;
       else if (edc_a[0] === 1'b0 && seen_hi) found = 1;
     end
-    if (!found) $display("GDDR6: FAIL no early/late transition found in the WCK2CK training sweep");
+    if (!found) begin
+      n_train_fail++;
+      $display("GDDR6: FAIL no early/late transition found in the WCK2CK training sweep");
+    end
     nop(3);
     // align the WCK crossings to the UI grid (the data grid of the controller)
     begin
@@ -464,6 +473,7 @@ module tb;
   int orow [0:15];
   int last_pre_c = -100000;
   int sc_id = 0;
+  logic sc_ce = 1;   // CE of the column commands of s_wr / s_rd (pseudo-channel scenario only)
   initial for (int i = 0; i < 16; i++) begin act_c[i] = -100000; rd_c[i] = -100000; wr_c[i] = -100000; orow[i] = 0; end
 
   // wait for the cycle `target` (a scenario schedule that is already past is a testbench error: the limit would not be exercised)
@@ -508,7 +518,7 @@ module tb;
     end
     slot = next_rise_ui();
     c = cycn;
-    colcmd(bank, col, 0, kind, ap, 1);
+    colcmd(bank, col, 0, kind, ap, sc_ce);
     if (kind == 1) mask_cyc(m0);
     if (kind == 2) begin mask_cyc(m0); mask_cyc(m1); end
     sched_write(slot + P_WL * 8, da, db);
@@ -522,11 +532,17 @@ module tb;
         if (!(kind == 1 ? m0[k] : m1[k])) begin ea[16 * k + 8 +: 8] = da[16 * k + 8 +: 8]; eb[16 * k + 8 +: 8] = db[16 * k + 8 +: 8]; end
       end
     end
-    sb_a[idx] = ea; sb_b[idx] = eb; sb_v[idx] = 1;
     wr_c[bank] = c;
-    n_wr++;
     if (ap) n_ap++;
-    pk_add(2, slot, da, db);
+    if (sc_ce) begin
+      sb_a[idx] = ea; sb_b[idx] = eb; sb_v[idx] = 1;
+      n_wr++;
+      pk_add(2, slot, da, db);
+    end else begin
+      // CE = L: the data on the bus is garbage the device must ignore; the array keeps its old burst, the EDC stays at the hold pattern
+      n_ce0++;
+      pk_add(4, slot, da, db);
+    end
   endtask
   task automatic s_rd(input int bank, input int col, input bit ap);
     int idx;
@@ -538,10 +554,15 @@ module tb;
     end
     slot = next_rise_ui();
     rd_c[bank] = cycn;
-    colcmd(bank, col, 1, 0, ap, 1);
-    n_rd++;
+    colcmd(bank, col, 1, 0, ap, sc_ce);
     if (ap) n_ap++;
-    pk_add(1, slot, sb_a[idx], sb_b[idx]);
+    if (sc_ce) begin
+      n_rd++;
+      pk_add(1, slot, sb_a[idx], sb_b[idx]);
+    end else begin
+      n_ce0++;
+      pk_add(3, slot, 0, 0);
+    end
   endtask
   // idle gap after a scenario: everything precharged and settled, deferred checks run, REFab when due
   task automatic quiet();
@@ -562,7 +583,9 @@ module tb;
     ckehi = 1;
     if (sr) refab(); else cyc(11'h300, 11'h300);
     nop(P_TCPDED - cp_dev);
-    for (int i = 0; i < 3; i++) begin
+    // the first cycle after the window is a PRECHARGE encoding (never NOP), so that the tCPDED negative cannot depend on the random pattern
+    cyc(11'h200, 11'h000);
+    for (int i = 0; i < 2; i++) begin
       rng = nxt(rng);
       cyc(rng[10:0], rng[21:11]);
     end
@@ -807,22 +830,64 @@ module tb;
     s_close(2, 0);
   endtask
 
-  // probe (neg 27, not a gate run): PDE tREFPDE - 1 after REFab. The checker also reports tKO and tRFC for it (README of the run_all.sh gate)
-  task automatic sc_refpde_probe();
+  // power-down tREFPDE after a per-bank refresh (neg 27 one less). REFpb sets neither tKO nor tRFCab, so it isolates tREFPDE (REFab does not: neg 28)
+  task automatic sc_pd_ref();
     int r0;
     sc_id = 14;
+    quiet();
+    refpb(6);
+    r0 = cycn - 1;
+    n_ref++;
+    at(r0 + P_TREFPDE - dv(27));
+    pd_seq(0, 0, cycn + P_TCPDED + 8);
+    nop(P_TRFCPB + 4);
+  endtask
+
+  // pseudo-channel: CE = L commands move no data. WRITE (CE = H), WRITE of garbage (CE = L, same location), READ (CE = L, DQ idle, EDC at the hold
+  // pattern), READ (CE = H, must return the first data)
+  task automatic sc_ce_low();
+    sc_id = 15;
+    quiet();
+    s_act(0, 2);
+    at(act_c[0] + P_TRCDWR); s_wr(0, 7, 0, 0, 0, 0);
+    sc_ce = 0;
+    at(wr_c[0] + P_TCCDL); s_wr(0, 7, 0, 0, 0, 0);
+    at(wr_c[0] + P_WL + 2 + P_TWTRL); s_rd(0, 7, 0);
+    sc_ce = 1;
+    at(rd_c[0] + P_TCCDL); s_rd(0, 7, 0);
+    s_close(0, 0);
+  endtask
+
+  // probe (neg 28, not a gate run): PDE exactly tREFPDE after REFab, which is legal for tREFPDE, still reports tKO and tRFC (suspected model bug)
+  task automatic sc_refpde_probe();
+    int r0;
+    sc_id = 16;
     quiet();
     refab();
     r0 = cycn - 1;
     last_ref = cycn;
-    at(r0 + P_TREFPDE - 1);
+    at(r0 + P_TREFPDE);
     pd_seq(0, 0, cycn + P_TCPDED + 8);
     nop(P_TRFCAB + 1);
   endtask
 
+  // probe (neg 29, not a gate run): WRA, wait until the bank is long idle, REFab with no PRECHARGE: reports STATE because the model keeps the bank open
+  task automatic sc_ap_probe();
+    sc_id = 17;
+    quiet();
+    s_act(2, 2);
+    at(act_c[2] + P_TRCDWR); s_wr(2, 3, 0, 1, 0, 0);
+    at(mx(wr_c[2] + P_WL + 2 + P_WR, act_c[2] + P_TRAS) + P_TRP + 20);
+    refab();
+    last_ref = cycn;
+    nop(P_TRFCAB + 1);
+  endtask
+
   task automatic run_scenarios();
-    if (neg == 27) begin
+    if (neg == 28) begin
       sc_refpde_probe();
+    end else if (neg == 29) begin
+      sc_ap_probe();
     end else begin
       sc_acts();
       sc_rrdl();
@@ -836,6 +901,8 @@ module tb;
       sc_ko();
       sc_pd_act();
       sc_pd_pre();
+      sc_pd_ref();
+      if (pcm != 0) sc_ce_low();
       sc_sr();
     end
     quiet();
@@ -888,12 +955,12 @@ module tb;
     if (neg == 0 || neg >= 9) run_scenarios();
     nop(40);
     flush_pk();
-    if (n_mism == 0 && n_edc_bad == 0 && n_idle_bad == 0 && n_sched_err == 0 && n_rd > 0 && n_wr > 0 && neg == 0)
+    if (n_mism == 0 && n_edc_bad == 0 && n_idle_bad == 0 && n_sched_err == 0 && n_train_fail == 0 && n_rd > 0 && n_wr > 0 && neg == 0)
       $display("GDDR6: PASS (x8 %0d, pseudo-channel %0d, WCK QDR %0d: %0d reads checked, %0d writes, %0d refreshes, %0d EDC beats checked, %0d CE=L beats idle-checked, %0d scenario checks, %0d masked writes, %0d auto precharges, tCK %0d ps)",
                x8m, pcm, qdrm, n_rd, n_wr, n_ref, n_edc_chk, n_idle_chk, n_sc_chk, n_msk, n_ap, TCK);
     else
-      $display("GDDR6: %s (%0d reads, %0d writes, %0d refreshes, %0d mismatching beats, %0d EDC beats wrong of %0d, %0d idle beats wrong of %0d, %0d schedule errors)",
-               neg == 0 ? "FAIL" : "DONE", n_rd, n_wr, n_ref, n_mism, n_edc_bad, n_edc_chk, n_idle_bad, n_idle_chk, n_sched_err);
+      $display("GDDR6: %s (%0d reads, %0d writes, %0d refreshes, %0d mismatching beats, %0d EDC beats wrong of %0d, %0d idle beats wrong of %0d, %0d schedule errors, %0d training failures)",
+               neg == 0 ? "FAIL" : "DONE", n_rd, n_wr, n_ref, n_mism, n_edc_bad, n_edc_chk, n_idle_bad, n_idle_chk, n_sched_err, n_train_fail);
     $finish;
   end
   initial begin

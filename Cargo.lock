@@ -33,6 +33,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ddr5"
+version = "0.1.0"
+
+[[package]]
 name = "gddr7"
 version = "0.1.0"
 

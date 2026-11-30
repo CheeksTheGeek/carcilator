@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! JESD79-5 DDR5 SDRAM device model at the pins (docs/design/ddr5.md). See docs/ref/ddr5 for the cited reference data.
+
+pub mod bench;
+pub mod command;
+pub mod config;
+pub mod crc;
+pub mod device;
+#[rustfmt::skip]
+pub mod generated;
+pub mod memory;
+pub mod mr;
+#[cfg(feature = "mutation")]
+pub mod mutation;
+pub mod pins;
+pub mod rules;
+pub mod spec;
+pub mod timing;
+
+pub use command::{BankAddr, BlSel, First};
+pub use config::{CheckMode, Config, ConfigError, Geometry, Width};
+pub use device::{BankState, Device, Options, RankState};
+pub use pins::{Bits, PinsIn, PinsOut};
+pub use rules::{Owner, Rule, Violation};
+pub use timing::{Time, Timings};

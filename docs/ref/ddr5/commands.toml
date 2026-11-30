@@ -1,0 +1,155 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-5 for internal use; the specification itself is not reproduced.
+# Command truth table: JESD79-5 (2020 Jul) 4.1 Table 241 (pp.103-104). CA0 is the first character of each pattern string.
+# Pattern characters: '0' = L, '1' = H, 'x' = V (any defined level, operand bit or don't care), letters name the operand carried on that CA pin.
+# A two-cycle command is registered with CS_n LOW in the first cycle (CA0 = pattern c1) and the next CK rising edge samples c2 (CS_n is
+# normally HIGH there; CS_n LOW in the second cycle controls ODT in non-target ranks for WR/RD/MRR and cancels ACT/MRW/WRP, note 8, note 11).
+# CA1 (second character) is 0 for two-cycle commands (and ACT, CA0=0) and 1 for one-cycle commands (4.1 intro).
+
+[meta]
+source = "JESD79-5 (2020 Jul) 4.1 Table 241 (pp.103-104)"
+cs_n = "L = command selected; H = DES (all CA X)"
+two_cycle_note = "CA1 identifies one-cycle (H) vs two-cycle (L) commands; ACT is the only command with CA0 = L"
+dec_order = "ACT CA0=0 | CA0=1: CA1=0 two-cycle {CA2..CA4: 000 RFU, 001 RFU, 010 WRP/WRPA, 011 RFU, 100 MRW, 101 MRR, 110 WR/WRA, 111 RD/RDA} ; CA1=1 one-cycle {CA2..CA4: 000 VrefCA/CS, 001 REF/RFM, 010 PREab/PREsb, 011 PREpb, 100 RFU, 101 SRE/SREF/PDE, 110 MPC, 111 NOP/PDX}"
+cs_hi = "CS_n HIGH = DES"
+bl_star = "CA5 of the first cycle of WR/WRA/RD/RDA: BL* = L selects the alternate burst of MR0[1:0] (BC8 OTF / BL32 OTF) instead of BL16 (note 15)"
+notes = [
+ "1: V means H or L (a defined logic level). X means don't care (may float).",
+ "2/4/5/6/7: BG[2:0]/BA[1:0] select the bank; REFsb/RFMsb/PREsb act on the same bank in all bank groups; PREab on all banks; REFab/RFMab on all banks.",
+ "8: CS_n = LOW during the 2nd cycle of WR/RD/MRR controls ODT in non-target ranks.",
+ "11: ACT, MRW, WRP have no ODT control: the DRAM does not execute the command if CS_n is LOW in the 2nd cycle.",
+ "12: WR with CA11 (WR_Partial) = L is a partial write (internal read-modify-write).",
+ "13: MRW CW (CA10 of 2nd cycle) = L executes; CW = H ignores the MRW. MRR ignores CW.",
+ "15/18/19: WRP supports only BL16/BL32; BL* = L selects the MR0 alternate burst.",
+ "16: PDE ODT=L (CA11) lets ODT persist in power down.",
+ "17/19/20/21/22/23/24: CID/DDPID/R17 pins are 3DS/DDP/high-density usage; monolithic devices decode CID = L (note 20).",
+ "25: MRR 2nd cycle CA[0:1] = L:L for burst ordering.",
+ "27: if MR58 OP[0] (Refresh Management Required) = 0, CA9 of REFab/REFsb is only required to be V.",
+ "28: if MR4 OP[3] (Refresh Interval Rate indicator) = 1, CA8 = H for 1x interval REF and L for 2x; else CA8 = V.",
+]
+
+[[cmd]]
+name = "ACT"
+cycles = 2
+c1 = "00RRRRbbGGGiiid"  # CA2..CA5 = R0..R3, CA6..7 = BA0..1, CA8..10 = BG0..2, CA11..12 = CID0..1, CA13 = CID2/DDPID
+c2 = "RRRRRRRRRRRRRR"   # CA0..CA13 = R4..R17 (R16 on CA12, R17/CID3 on CA13)
+notes = "CA13 of cycle 2 is R17 for high-density monolithic parts (note 17)"
+
+[[cmd]]
+name = "RFU_a"
+cycles = 2
+c1 = "10000xxxxxxxxx"
+[[cmd]]
+name = "RFU_b"
+cycles = 2
+c1 = "10001xxxxxxxxx"
+[[cmd]]
+name = "WRP"
+cycles = 2
+c1 = "10010 1bbGGGiiid"  # CA5 = H; CA6..7 BA0..1; CA8..10 BG0..2; CA11..12 CID0..1; CA13 CID2/DDPID
+c2 = "xCCCCCCCCx11xx"    # CA1..CA8 = C3..C10; CA10 = H, CA11 = H (write pattern marker)
+notes = "Write Pattern: no DQ data; the pattern is MR48 OP[7:0] (4.34); BL16/BL32 only (note 18)"
+[[cmd]]
+name = "WRPA"
+cycles = 2
+c1 = "10010 1bbGGGiiid"
+c2 = "xCCCCCCCCx01xx"    # CA10 = AP = L, CA11 = H
+[[cmd]]
+name = "RFU_c"
+cycles = 2
+c1 = "10011xxxxxxxxx"
+[[cmd]]
+name = "MRW"
+cycles = 2
+c1 = "1010 0AAAAAAAAD"   # CA5..CA12 = MRA0..7; CA13 = V/DDPID
+c2 = "OOOOOOOOxxWxxx"    # CA0..CA7 = OP0..7; CA10 = CW (L executes, H ignores)
+[[cmd]]
+name = "MRR"
+cycles = 2
+c1 = "1010 1AAAAAAAAD"
+c2 = "00xxxxxxxxWxxx"    # CA0:1 = L:L (note 25); CA10 = CW ignored
+[[cmd]]
+name = "WR"
+cycles = 2
+c1 = "1011 0Bbb GGGiiid" # CA5 = BL*; CA6..7 BA; CA8..10 BG; CA11..12 CID; CA13 CID2
+c2 = "xCCCCCCCCx1Pxx"    # CA1..CA8 = C3..C10; CA10 = H (no AP); CA11 = WR_Partial (L = partial)
+[[cmd]]
+name = "WRA"
+cycles = 2
+c1 = "1011 0Bbb GGGiiid"
+c2 = "xCCCCCCCCx0Pxx"    # CA10 = AP = L
+[[cmd]]
+name = "RD"
+cycles = 2
+c1 = "1011 1Bbb GGGiiid"
+c2 = "CCCCCCCCCx1xxx"    # CA0..CA8 = C2..C10; CA10 = H
+[[cmd]]
+name = "RDA"
+cycles = 2
+c1 = "1011 1Bbb GGGiiid"
+c2 = "CCCCCCCCCx0xxx"    # CA10 = AP = L
+
+[[cmd]]
+name = "VrefCA"
+cycles = 1
+c1 = "11000 OOOOOOO 0 d"   # CA5..CA11 = OP0..6; CA12 = L; CA13 DDPID
+[[cmd]]
+name = "VrefCS"
+cycles = 1
+c1 = "11000 OOOOOOO 1 d"
+[[cmd]]
+name = "REFab"
+cycles = 1
+c1 = "11001 Cxxr 1 0 iid"  # CA5 CID3; CA8 = RIR (note 28); CA9 = H (note 27: RM-required bit); CA10 = L
+[[cmd]]
+name = "RFMab"
+cycles = 1
+c1 = "11001 Cxxx 0 0 iid"  # CA9 = L, CA10 = L
+[[cmd]]
+name = "REFsb"
+cycles = 1
+c1 = "11001 Cbbr 1 1 iid"  # CA6..7 = BA0..1; CA9 = H; CA10 = H
+[[cmd]]
+name = "RFMsb"
+cycles = 1
+c1 = "11001 Cbbx 0 1 iid"
+[[cmd]]
+name = "PREab"
+cycles = 1
+c1 = "11010 Cxxxx 0 iid"   # CA10 = L
+[[cmd]]
+name = "PREsb"
+cycles = 1
+c1 = "11010 Cbbxx 1 iid"   # CA10 = H
+[[cmd]]
+name = "PREpb"
+cycles = 1
+c1 = "11011 Cbb GGG iiid"  # CA5 CID3; CA6..7 BA; CA8..10 BG; CA11..12 CID0..1; CA13
+[[cmd]]
+name = "RFU_d"
+cycles = 1
+c1 = "11100xxxxxxxxx"
+[[cmd]]
+name = "SRE"
+cycles = 1
+c1 = "11101 xxxx 1 0 xxx"   # CA9 = H, CA10 = L
+[[cmd]]
+name = "SREF"
+cycles = 1
+c1 = "11101 xxxx 0 0 xxx"   # self refresh entry with frequency change: CA9 = L, CA10 = L
+[[cmd]]
+name = "PDE"
+cycles = 1
+c1 = "11101 xxxx x 1 Oxx"   # CA10 = H; CA11 = ODT (L = ODT persists)
+[[cmd]]
+name = "MPC"
+cycles = 1
+c1 = "11110 OOOOOOOO d"     # CA5..CA12 = OP0..7; CA13 = V/DDPID
+[[cmd]]
+name = "NOP"
+cycles = 1
+c1 = "11111xxxxxxxxx"
+notes = "also the Power Down Exit encoding (PDX) when the device is in power down; and SRX (3 NOPs) during self refresh exit (Table 353)"
+[[cmd]]
+name = "DES"
+cycles = 1
+c1 = "CS_n = H"

@@ -1,0 +1,441 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-5 for internal use; the specification itself is not reproduced.
+[meta]
+source = "JESD79-5 (2020 Jul) 10.1-10.9 Tables 467-475"
+cwl_rule = "CWL = CL - 2 (every bin row; 3.5.2 Table 26 note 2: WL = RL - 2)"
+tras = "32 ns min, 5 x tREFI1 max"
+trc = "tRAS + tRP"
+cl_codes = "MR0 OP[6:2]: 00000=22, step 2 up to 10110=66 (Table 26)"
+down_bins = "each bin also supports the lower data rates listed in its table (Supported Frequency Down Bins); not transcribed per row: a lower grade is checked as its own table (the device is configured with one grade and one bin)"
+
+[[bin]]
+grade = 3200
+bin = "A"
+name = "DDR5-3200A"
+cl = 22
+nrcd = 22
+nrp = 22
+cwl = 20
+tck_min_ps = 625
+taa_ps = 13750
+trcd_ps = 13750
+trp_ps = 13750
+tras_ps = 32000
+trc_ps = 45750
+src = "JESD79-5 (2020 Jul) 10 Table 467"
+
+[[bin]]
+grade = 3200
+bin = "B"
+name = "DDR5-3200B"
+cl = 26
+nrcd = 26
+nrp = 26
+cwl = 24
+tck_min_ps = 625
+taa_ps = 16250
+trcd_ps = 16250
+trp_ps = 16250
+tras_ps = 32000
+trc_ps = 48250
+src = "JESD79-5 (2020 Jul) 10 Table 467"
+
+[[bin]]
+grade = 3200
+bin = "C"
+name = "DDR5-3200C"
+cl = 28
+nrcd = 28
+nrp = 28
+cwl = 26
+tck_min_ps = 625
+taa_ps = 17500
+trcd_ps = 17500
+trp_ps = 17500
+tras_ps = 32000
+trc_ps = 49500
+src = "JESD79-5 (2020 Jul) 10 Table 467"
+
+[[bin]]
+grade = 3600
+bin = "A"
+name = "DDR5-3600A"
+cl = 26
+nrcd = 26
+nrp = 26
+cwl = 24
+tck_min_ps = 555
+taa_ps = 14430
+trcd_ps = 14430
+trp_ps = 14430
+tras_ps = 32000
+trc_ps = 46430
+src = "JESD79-5 (2020 Jul) 10 Table 468"
+
+[[bin]]
+grade = 3600
+bin = "B"
+name = "DDR5-3600B"
+cl = 30
+nrcd = 30
+nrp = 30
+cwl = 28
+tck_min_ps = 555
+taa_ps = 16650
+trcd_ps = 16650
+trp_ps = 16650
+tras_ps = 32000
+trc_ps = 48650
+src = "JESD79-5 (2020 Jul) 10 Table 468"
+
+[[bin]]
+grade = 3600
+bin = "C"
+name = "DDR5-3600C"
+cl = 32
+nrcd = 32
+nrp = 32
+cwl = 30
+tck_min_ps = 555
+taa_ps = 17760
+trcd_ps = 17760
+trp_ps = 17760
+tras_ps = 32000
+trc_ps = 49760
+src = "JESD79-5 (2020 Jul) 10 Table 468"
+
+[[bin]]
+grade = 4000
+bin = "A"
+name = "DDR5-4000A"
+cl = 28
+nrcd = 28
+nrp = 28
+cwl = 26
+tck_min_ps = 500
+taa_ps = 14000
+trcd_ps = 14000
+trp_ps = 14000
+tras_ps = 32000
+trc_ps = 46000
+src = "JESD79-5 (2020 Jul) 10 Table 469"
+
+[[bin]]
+grade = 4000
+bin = "B"
+name = "DDR5-4000B"
+cl = 32
+nrcd = 32
+nrp = 32
+cwl = 30
+tck_min_ps = 500
+taa_ps = 16000
+trcd_ps = 16000
+trp_ps = 16000
+tras_ps = 32000
+trc_ps = 48000
+src = "JESD79-5 (2020 Jul) 10 Table 469"
+
+[[bin]]
+grade = 4000
+bin = "C"
+name = "DDR5-4000C"
+cl = 36
+nrcd = 36
+nrp = 36
+cwl = 34
+tck_min_ps = 500
+taa_ps = 18000
+trcd_ps = 18000
+trp_ps = 18000
+tras_ps = 32000
+trc_ps = 50000
+src = "JESD79-5 (2020 Jul) 10 Table 469"
+
+[[bin]]
+grade = 4400
+bin = "A"
+name = "DDR5-4400A"
+cl = 32
+nrcd = 32
+nrp = 32
+cwl = 30
+tck_min_ps = 454
+taa_ps = 14528
+trcd_ps = 14528
+trp_ps = 14528
+tras_ps = 32000
+trc_ps = 46528
+src = "JESD79-5 (2020 Jul) 10 Table 470"
+
+[[bin]]
+grade = 4400
+bin = "B"
+name = "DDR5-4400B"
+cl = 36
+nrcd = 36
+nrp = 36
+cwl = 34
+tck_min_ps = 454
+taa_ps = 16344
+trcd_ps = 16344
+trp_ps = 16344
+tras_ps = 32000
+trc_ps = 48344
+src = "JESD79-5 (2020 Jul) 10 Table 470"
+
+[[bin]]
+grade = 4400
+bin = "C"
+name = "DDR5-4400C"
+cl = 40
+nrcd = 40
+nrp = 40
+cwl = 38
+tck_min_ps = 454
+taa_ps = 18160
+trcd_ps = 18160
+trp_ps = 18160
+tras_ps = 32000
+trc_ps = 50160
+src = "JESD79-5 (2020 Jul) 10 Table 470"
+
+[[bin]]
+grade = 4800
+bin = "A"
+name = "DDR5-4800A"
+cl = 34
+nrcd = 34
+nrp = 34
+cwl = 32
+tck_min_ps = 416
+taa_ps = 14144
+trcd_ps = 14144
+trp_ps = 14144
+tras_ps = 32000
+trc_ps = 46144
+src = "JESD79-5 (2020 Jul) 10 Table 471"
+
+[[bin]]
+grade = 4800
+bin = "B"
+name = "DDR5-4800B"
+cl = 40
+nrcd = 40
+nrp = 40
+cwl = 38
+tck_min_ps = 416
+taa_ps = 16640
+trcd_ps = 16640
+trp_ps = 16640
+tras_ps = 32000
+trc_ps = 48640
+src = "JESD79-5 (2020 Jul) 10 Table 471"
+
+[[bin]]
+grade = 4800
+bin = "C"
+name = "DDR5-4800C"
+cl = 42
+nrcd = 42
+nrp = 42
+cwl = 40
+tck_min_ps = 416
+taa_ps = 17472
+trcd_ps = 17472
+trp_ps = 17472
+tras_ps = 32000
+trc_ps = 49472
+src = "JESD79-5 (2020 Jul) 10 Table 471"
+
+[[bin]]
+grade = 5200
+bin = "A"
+name = "DDR5-5200A"
+cl = 38
+nrcd = 38
+nrp = 38
+cwl = 36
+tck_min_ps = 384
+taa_ps = 14592
+trcd_ps = 14592
+trp_ps = 14592
+tras_ps = 32000
+trc_ps = 46592
+src = "JESD79-5 (2020 Jul) 10 Table 472"
+
+[[bin]]
+grade = 5200
+bin = "B"
+name = "DDR5-5200B"
+cl = 42
+nrcd = 42
+nrp = 42
+cwl = 40
+tck_min_ps = 384
+taa_ps = 16128
+trcd_ps = 16128
+trp_ps = 16128
+tras_ps = 32000
+trc_ps = 48128
+src = "JESD79-5 (2020 Jul) 10 Table 472"
+
+[[bin]]
+grade = 5200
+bin = "C"
+name = "DDR5-5200C"
+cl = 46
+nrcd = 46
+nrp = 46
+cwl = 44
+tck_min_ps = 384
+taa_ps = 17664
+trcd_ps = 17664
+trp_ps = 17664
+tras_ps = 32000
+trc_ps = 49664
+src = "JESD79-5 (2020 Jul) 10 Table 472"
+
+[[bin]]
+grade = 5600
+bin = "A"
+name = "DDR5-5600A"
+cl = 40
+nrcd = 40
+nrp = 40
+cwl = 38
+tck_min_ps = 357
+taa_ps = 14280
+trcd_ps = 14280
+trp_ps = 14280
+tras_ps = 32000
+trc_ps = 46280
+src = "JESD79-5 (2020 Jul) 10 Table 473"
+
+[[bin]]
+grade = 5600
+bin = "B"
+name = "DDR5-5600B"
+cl = 46
+nrcd = 46
+nrp = 46
+cwl = 44
+tck_min_ps = 357
+taa_ps = 16422
+trcd_ps = 16422
+trp_ps = 16422
+tras_ps = 32000
+trc_ps = 48422
+src = "JESD79-5 (2020 Jul) 10 Table 473"
+
+[[bin]]
+grade = 5600
+bin = "C"
+name = "DDR5-5600C"
+cl = 50
+nrcd = 50
+nrp = 50
+cwl = 48
+tck_min_ps = 357
+taa_ps = 17850
+trcd_ps = 17850
+trp_ps = 17850
+tras_ps = 32000
+trc_ps = 49850
+src = "JESD79-5 (2020 Jul) 10 Table 473"
+
+[[bin]]
+grade = 6000
+bin = "A"
+name = "DDR5-6000A"
+cl = 42
+nrcd = 42
+nrp = 42
+cwl = 40
+tck_min_ps = 333
+taa_ps = 13986
+trcd_ps = 13986
+trp_ps = 13986
+tras_ps = 32000
+trc_ps = 45986
+src = "JESD79-5 (2020 Jul) 10 Table 474"
+
+[[bin]]
+grade = 6000
+bin = "B"
+name = "DDR5-6000B"
+cl = 50
+nrcd = 50
+nrp = 50
+cwl = 48
+tck_min_ps = 333
+taa_ps = 16650
+trcd_ps = 16650
+trp_ps = 16650
+tras_ps = 32000
+trc_ps = 48650
+src = "JESD79-5 (2020 Jul) 10 Table 474"
+
+[[bin]]
+grade = 6000
+bin = "C"
+name = "DDR5-6000C"
+cl = 54
+nrcd = 54
+nrp = 54
+cwl = 52
+tck_min_ps = 333
+taa_ps = 17982
+trcd_ps = 17982
+trp_ps = 17982
+tras_ps = 32000
+trc_ps = 49982
+src = "JESD79-5 (2020 Jul) 10 Table 474"
+
+[[bin]]
+grade = 6400
+bin = "A"
+name = "DDR5-6400A"
+cl = 46
+nrcd = 46
+nrp = 46
+cwl = 44
+tck_min_ps = 312
+taa_ps = 14352
+trcd_ps = 14352
+trp_ps = 14352
+tras_ps = 32000
+trc_ps = 46352
+src = "JESD79-5 (2020 Jul) 10 Table 475"
+
+[[bin]]
+grade = 6400
+bin = "B"
+name = "DDR5-6400B"
+cl = 52
+nrcd = 52
+nrp = 52
+cwl = 50
+tck_min_ps = 312
+taa_ps = 16224
+trcd_ps = 16224
+trp_ps = 16224
+tras_ps = 32000
+trc_ps = 48224
+src = "JESD79-5 (2020 Jul) 10 Table 475"
+
+[[bin]]
+grade = 6400
+bin = "C"
+name = "DDR5-6400C"
+cl = 56
+nrcd = 56
+nrp = 56
+cwl = 54
+tck_min_ps = 312
+taa_ps = 17472
+trcd_ps = 17472
+trp_ps = 17472
+tras_ps = 32000
+trc_ps = 49472
+src = "JESD79-5 (2020 Jul) 10 Table 475"
+

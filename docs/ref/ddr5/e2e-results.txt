@@ -1,0 +1,36 @@
+4:4800B: DDR5: PASS (749 reads checked, 763 writes, 9 refreshes, 9 directed tests, 42 directed checks); DDR5 VIOLATIONS: 0; detected errors == injected (CRC(error) 2)
+8:3200A: DDR5: PASS (749 reads checked, 764 writes, 8 refreshes, 9 directed tests, 42 directed checks); DDR5 VIOLATIONS: 0; detected errors == injected (CRC(error) 2)
+8:4800B: DDR5: PASS (749 reads checked, 764 writes, 9 refreshes, 9 directed tests, 42 directed checks); DDR5 VIOLATIONS: 0; detected errors == injected (CRC(error) 2)
+8:6400C: DDR5: PASS (749 reads checked, 764 writes, 9 refreshes, 9 directed tests, 42 directed checks); DDR5 VIOLATIONS: 0; detected errors == injected (CRC(error) 2)
+16:4800B: DDR5: PASS (774 reads checked, 739 writes, 9 refreshes, 9 directed tests, 42 directed checks); DDR5 VIOLATIONS: 0; detected errors == injected (CRC(error) 2)
+16:5600B: DDR5: PASS (774 reads checked, 739 writes, 9 refreshes, 9 directed tests, 42 directed checks); DDR5 VIOLATIONS: 0; detected errors == injected (CRC(error) 2)
+8:3200A FGR REFab: DDR5: PASS (749 reads checked, 764 writes, 15 refreshes, 9 directed tests, 42 directed checks); DDR5 VIOLATIONS: 0; detected errors == injected (CRC(error) 2)
+8:3200A FGR REFsb: DDR5: PASS (749 reads checked, 764 writes, 57 refreshes, 9 directed tests, 42 directed checks); DDR5 VIOLATIONS: 0; detected errors == injected (CRC(error) 2)
+8:4800B: NEG 1 (tRCD) caught by exactly its rule: [tRCD]
+8:4800B: NEG 2 (tRP) caught by exactly its rule: [tRP]
+8:4800B: NEG 3 (tRAS) caught by exactly its rule: [tRAS]
+8:4800B: NEG 4 (tRRD_L) caught by exactly its rule: [tRRD_L]
+8:4800B: NEG 5 (tRRD_S) caught by exactly its rule: [tRRD_S]
+8:4800B: NEG 6 (tCCD_L) caught by exactly its rule: [tCCD_L]
+8:4800B: NEG 7 (tCCD_S) caught by exactly its rule: [tCCD_S]
+8:4800B: NEG 8 (tWTR_L) caught by exactly its rule: [tWTR_L]
+8:4800B: NEG 9 (tWTR_S) caught by exactly its rule: [tWTR_S]
+8:4800B: NEG 11 (tWR) caught by exactly its rule: [tWR]
+8:4800B: NEG 12 (tRTP) caught by exactly its rule: [tRTP]
+8:4800B: NEG 13 (tRFC1) caught by exactly its rule: [tRFC1]
+8:4800B: NEG 14 (tRTW) caught by exactly its rule: [tRTW]
+8:4800B: NEG 15 (tCCD_L_WR2) caught by exactly its rule: [tCCD_L_WR2]
+8:4800B: NEG 16 (tXS+SR_EVERY=40) caught by exactly its rule: [tXS]
+8:4800B: NEG 17 (tXS_DLL+SR_EVERY=40) caught by exactly its rule: [tXS_DLL]
+8:4800B: NEG 18 (tXP+PD_EVERY=40) caught by exactly its rule: [tXP]
+8:4800B: NEG 19 (tPD+PD_EVERY=40) caught by exactly its rule: [tPD]
+8:4800B: NEG 20 (tZQCAL+NTXN=20 +TESTMASK=200) caught by exactly its rule: [tZQCAL]
+8:4800B: NEG 21 (tZQLAT+NTXN=20 +TESTMASK=200) caught by exactly its rule: [tZQLAT]
+8:4800B: NEG 23 (tCSL+SR_EVERY=40) caught by exactly its rule: [tCSL]
+8:4800B: NEG 13 (tRFC2+FGR=1) caught by exactly its rule: [tRFC2]
+8:4800B: NEG 24 (tREFSBRD+FGR=2) caught by exactly its rule: [tREFSBRD]
+bogus NEG 99: no NEG-FIRED line, the gate rejects it (as intended)
+16:4800B: NEG 10 (tFAW) caught by exactly its rule: [tFAW]
+4:4800B: NEG 15 (tCCD_L_WR) caught by exactly its rule: [tCCD_L_WR]
+E2E-DDR5: ALL PASS
+exit 0

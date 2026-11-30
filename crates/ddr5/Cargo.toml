@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "ddr5"
+description = "JESD79-5 DDR5 SDRAM device model at the pins: event-driven pin interface, command decode, bank/rank state, mode registers, data path, memory and the full timing checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/ddr5/mutate.sh): offsets one named limit of the checker by +-1 nCK
+# when DDR5_MUTATE names it. Off by default; never enable it in a normal build.
+mutation = []

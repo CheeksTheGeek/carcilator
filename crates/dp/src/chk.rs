@@ -1,0 +1,827 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The DisplayPort rule checker: it watches the AUX_CH (bursts), HPD and the main link (raw symbol cycles per lane) and reports every violation with its rule (`Rule`).
+//! It does not know the DUT: a rule is checked on what is on the wires. Events are delivered in time order, times in ps.
+
+use crate::aux::{self, Burst, Rep, Req, Side};
+use crate::rx::LinkRx;
+use crate::rules::Rule;
+use crate::sink::Pat;
+use crate::sym::Sym;
+use periph::rules::Violation;
+use std::collections::BTreeSet;
+
+const US: u64 = 1_000_000;
+const MS: u64 = 1_000_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    Cr,
+    Eq,
+}
+
+pub struct Checker {
+    pub viol: Vec<Violation<Rule>>,
+    pub rx: LinkRx,
+    pub lanes: usize,
+    /// The DUT is a DPRX tested with a reference source that injects illegal requests (CTS-LL 5.2.1.9): the DPTX line / syntax rules are not reported on the source's bursts.
+    pub dut_is_sink: bool,
+    t: u64,
+    // AUX
+    last: Option<(Side, u64, u64)>,
+    pending: Option<(Req, u64, u64)>,
+    expect_no_reply: bool,
+    unanswered: Option<(u64, bool)>,
+    after_hpd: bool,
+    defers: u32,
+    i2c_status_ok: Option<u8>,
+    // HPD
+    hpd_high: bool,
+    fall: u64,
+    last_irq_rise: Option<u64>,
+    need_caps: bool,
+    need_status: bool,
+    // DPCD view
+    caps: [u8; 256],
+    caps_known: bool,
+    bw: u8,
+    nlanes: usize,
+    enh: bool,
+    coding: u8,
+    tps: u8,
+    scr_dis: bool,
+    lane_set: [u8; 4],
+    lane_mask: u8,
+    // training
+    phase: Phase,
+    t_write: u64,
+    cr_reads: u32,
+    same_cnt: u32,
+    last_adj: Option<[u8; 2]>,
+    eq_reads: u32,
+    cr_must_exit: bool,
+    eq_must_exit: bool,
+    pending_adj: Option<[(u8, u8); 4]>,
+    check_start: bool,
+    train_ok: bool,
+    failed: Option<(Phase, u8, usize, u8)>,
+    pat_checked: bool,
+    pub txns: u64,
+    pub trainings_ok: u64,
+    post_cnt: u64,
+    post_rep: bool,
+    cleared_ok: bool,
+    ever_tps: u32,
+}
+
+fn rate_idx(b: u8) -> i32 {
+    match b {
+        0x06 => 0,
+        0x0a => 1,
+        0x14 => 2,
+        0x1e => 3,
+        _ => -1,
+    }
+}
+
+impl Checker {
+    pub fn new(lanes: usize) -> Checker {
+        Checker {
+            viol: vec![],
+            rx: LinkRx::new(lanes),
+            lanes,
+            dut_is_sink: false,
+            t: 0,
+            last: None,
+            pending: None,
+            expect_no_reply: false,
+            unanswered: None,
+            after_hpd: false,
+            defers: 0,
+            i2c_status_ok: None,
+            hpd_high: false,
+            fall: 0,
+            last_irq_rise: None,
+            need_caps: true,
+            need_status: false,
+            caps: [0; 256],
+            caps_known: false,
+            bw: 0,
+            nlanes: 0,
+            enh: false,
+            coding: 1,
+            tps: 0,
+            scr_dis: false,
+            lane_set: [0; 4],
+            lane_mask: 0,
+            phase: Phase::Idle,
+            t_write: 0,
+            cr_reads: 0,
+            same_cnt: 0,
+            last_adj: None,
+            eq_reads: 0,
+            cr_must_exit: false,
+            eq_must_exit: false,
+            pending_adj: None,
+            check_start: false,
+            train_ok: false,
+            failed: None,
+            pat_checked: false,
+            txns: 0,
+            trainings_ok: 0,
+            post_cnt: 0,
+            post_rep: false,
+            cleared_ok: false,
+            ever_tps: 0,
+        }
+    }
+
+    pub fn rules(&self) -> BTreeSet<Rule> {
+        self.viol.iter().map(|v| v.rule).collect()
+    }
+
+    fn v(&mut self, rule: Rule, msg: impl Into<String>) {
+        self.viol.push(Violation { rule, t: self.t, msg: msg.into() });
+    }
+
+    // ---- main link -----------------------------------------------------------------------------------------------------
+
+    /// One raw main-link symbol cycle (lane `l` = `c[l]`) at time `t`.
+    pub fn ml(&mut self, t: u64, c: [Sym; 4]) {
+        self.t = t;
+        self.rx.push(c);
+        self.drain_rx();
+        if self.cleared_ok && self.tps == 0 {
+            self.post_cnt += 1;
+            if self.post_cnt > 4096 && !self.post_rep && matches!(self.rx.pattern(0), Pat::Tps2 | Pat::Tps3 | Pat::Tps4) {
+                self.post_rep = true;
+                self.v(Rule::EndOfTraining, "a training pattern is still on the link after TRAINING_PATTERN_SET was cleared");
+            }
+        }
+    }
+
+    fn drain_rx(&mut self) {
+        let vs = self.rx.take_viol();
+        for (rule, m) in vs {
+            self.v(rule, m);
+        }
+    }
+
+    // ---- HPD -----------------------------------------------------------------------------------------------------------
+
+    pub fn hpd(&mut self, t: u64, level: bool) {
+        self.t = t;
+        if level == self.hpd_high {
+            return;
+        }
+        if !level {
+            self.fall = t;
+            self.hpd_high = false;
+            return;
+        }
+        let w = t - self.fall;
+        self.hpd_high = true;
+        if self.fall == 0 && self.last_irq_rise.is_none() && self.need_caps && w == t {
+            // the first assertion after reset: a plug
+            self.after_hpd = true;
+            return;
+        }
+        if (MS / 2..=MS).contains(&w) {
+            if let Some(p) = self.last_irq_rise
+                && self.fall - p < 2 * MS
+            {
+                self.v(Rule::IrqSpacing, format!("IRQ_HPD {} us after the previous one", (self.fall - p) / US));
+            }
+            self.last_irq_rise = Some(t);
+            self.need_status = true;
+        } else if w > 2 * MS {
+            self.need_caps = true;
+            self.after_hpd = true;
+            self.tps = 0;
+            self.phase = Phase::Idle;
+        } else {
+            self.v(Rule::HpdPulse, format!("HPD low for {} us (IRQ_HPD 500..1000 us, disconnect > 2000 us)", w / US));
+        }
+    }
+
+    // ---- AUX -----------------------------------------------------------------------------------------------------------
+
+    pub fn burst(&mut self, b: &Burst) {
+        self.t = b.start;
+        let d = aux::decode(b);
+        let quiet = self.dut_is_sink && b.side == Side::Source;
+        if quiet {
+            self.last = Some((b.side, b.start, b.end));
+            self.pending = None;
+            self.unanswered = None;
+            self.expect_no_reply = !(d.sync_end && d.stop && d.bits.is_multiple_of(8)) || Req::parse(&d.body).is_none();
+            if !self.expect_no_reply {
+                self.pending = Req::parse(&d.body).map(|r| (r, b.start, b.end));
+            }
+            return;
+        }
+        if d.ui_bad {
+            self.v(Rule::UiBounds, "a Manchester bit time outside 0.4..0.6 us");
+        }
+        if !(26..=32).contains(&d.zeros) {
+            self.v(Rule::PreSync, format!("{} zeros before the sync end (26..32)", d.zeros));
+        }
+        let ok = d.sync_end && d.stop && d.bits.is_multiple_of(8);
+        if !d.sync_end {
+            self.v(Rule::SyncEnd, "no sync end pattern");
+        } else if !d.stop {
+            self.v(Rule::StopPattern, "no STOP condition");
+        } else if !d.bits.is_multiple_of(8) {
+            self.v(Rule::ByteAligned, format!("{} body bits", d.bits));
+        }
+        if let Some((_, _, e)) = self.last
+            && b.start < e + 10_000
+        {
+            self.v(Rule::BusPark, format!("bus parked {} ps", b.start.saturating_sub(e)));
+        }
+        self.last = Some((b.side, b.start, b.end));
+        match b.side {
+            Side::Source => {
+                if let Some((e, hot)) = self.unanswered.take() {
+                    let lim = if hot { 3200 * US } else { 400 * US };
+                    if b.start - e < lim {
+                        self.v(Rule::RequestSpacing, format!("request {} us after an unanswered one (>= {} us)", (b.start - e) / US, lim / US));
+                    }
+                }
+                self.pending = None;
+                self.expect_no_reply = false;
+                match if ok { Req::parse(&d.body) } else { None } {
+                    None => self.expect_no_reply = true,
+                    Some(req) => {
+                        self.check_req(&req);
+                        self.pending = Some((req, b.start, b.end));
+                        self.unanswered = Some((b.end, self.after_hpd));
+                    }
+                }
+            }
+            Side::Sink => {
+                if self.expect_no_reply {
+                    self.expect_no_reply = false;
+                    self.v(Rule::MalformedRequest, "reply to a request without STOP / with bad syntax");
+                    return;
+                }
+                let Some((req, rs, re)) = self.pending.take() else {
+                    return;
+                };
+                if b.start - re > 300 * US {
+                    self.v(Rule::ReplyLatency, format!("reply {} us after the request", (b.start - re) / US));
+                }
+                let rep = if ok { Rep::parse(&d.body) } else { None };
+                let Some(rep) = rep else {
+                    // an invalid reply: the DPTX retries after at least 400 us
+                    self.unanswered = Some((re, self.after_hpd));
+                    return;
+                };
+                self.unanswered = None;
+                self.after_hpd = false;
+                self.check_rep(&req, &rep);
+                self.txns += 1;
+                self.txn(&req, &rep, rs, b.end);
+            }
+        }
+    }
+
+    fn check_req(&mut self, req: &Req) {
+        if !req.comm_defined() {
+            self.v(Rule::RequestCommand, format!("request command {:04b}", req.comm));
+        }
+        match req.len {
+            None => {
+                if req.is_native() {
+                    self.v(Rule::AddressOnly, "address-only native request");
+                }
+            }
+            Some(l) => {
+                if l > 15 {
+                    self.v(Rule::RequestLength, format!("LEN byte {l}"));
+                } else if req.is_write() && req.data.len() != req.count() {
+                    self.v(Rule::RequestBody, format!("write of {} bytes with LEN {l}", req.data.len()));
+                } else if !req.is_write() && !req.data.is_empty() {
+                    self.v(Rule::RequestBody, "data bytes in a read / status request");
+                }
+            }
+        }
+        if req.is_status() {
+            let a7 = req.addr as u8 & 0x7f;
+            if self.i2c_status_ok != Some(a7) {
+                self.v(Rule::StatusUpdate, "Write_Status_Update_Request without a deferred I2C write");
+            }
+        }
+    }
+
+    fn check_rep(&mut self, req: &Req, rep: &Rep) {
+        let mut bad = vec![];
+        if rep.low != 0 {
+            bad.push("low nibble not zero");
+        }
+        if rep.native == 3 {
+            bad.push("reserved native reply");
+        }
+        if rep.i2c == 3 {
+            bad.push("reserved I2C reply");
+        }
+        if rep.native != 0 && rep.i2c != 0 {
+            bad.push("I2C reply field set without native ACK");
+        }
+        if !bad.is_empty() {
+            self.v(Rule::ReplyCommand, bad.join(", "));
+            return;
+        }
+        let n = req.count();
+        if req.is_native() && req.is_write() {
+            let ok = match rep.native {
+                0 => rep.data.is_empty(),
+                1 => rep.data.len() == 1 && usize::from(rep.data[0]) < n,
+                _ => rep.data.is_empty(),
+            };
+            if !ok {
+                self.v(Rule::ReplyKind, format!("write reply {:?}", rep));
+            }
+            if rep.native == 0 && req.addr <= 0xff {
+                self.v(Rule::ReadOnlyWrite, format!("write to read-only DPCD {:05x} acknowledged", req.addr));
+            }
+            if rep.native == 1 && req.addr <= 0xff && rep.data.first() != Some(&0) {
+                self.v(Rule::UnsupportedAccess, "NACK of a read-only write with M != 0");
+            }
+            if rep.native == 2 {
+                self.defers += 1;
+                if self.tps != 0 && self.defers > 7 {
+                    self.v(Rule::DeferLimit, format!("{} AUX_DEFERs in a row", self.defers));
+                }
+            } else {
+                self.defers = 0;
+            }
+        } else if req.is_native() && req.is_read() {
+            match rep.native {
+                0 => {
+                    if rep.data.is_empty() || rep.data.len() > n || rep.data.len() > 16 {
+                        self.v(Rule::ReadReplyLength, format!("read ACK with {} bytes for {n} requested", rep.data.len()));
+                    }
+                }
+                1 => self.v(Rule::UnsupportedAccess, "NACK of a native read (an unsupported address is ACKed with zero data)"),
+                _ => {
+                    if !rep.data.is_empty() {
+                        self.v(Rule::ReadReplyLength, "data in a DEFER");
+                    }
+                    self.defers += 1;
+                    if self.tps != 0 && self.defers > 7 {
+                        self.v(Rule::DeferLimit, format!("{} AUX_DEFERs in a row", self.defers));
+                    }
+                }
+            }
+            if rep.native == 0 {
+                self.defers = 0;
+            }
+        } else if !req.is_native() {
+            let a7 = req.addr as u8 & 0x7f;
+            let mut ok = true;
+            if req.is_write() {
+                ok = match (rep.native, rep.i2c) {
+                    (0, 0) => rep.data.is_empty() || (rep.data.len() == 1 && usize::from(rep.data[0]) < n),
+                    (0, 1) => rep.data.len() <= 1,
+                    (0, 2) => rep.data.is_empty(),
+                    _ => rep.data.is_empty(),
+                };
+                self.i2c_status_ok = if rep.native == 0 && (rep.i2c == 2 || (rep.i2c == 0 && !rep.data.is_empty())) { Some(a7) } else { None };
+            } else if req.is_read() {
+                ok = rep.data.len() <= n && (rep.i2c == 0 || rep.data.is_empty());
+            }
+            if !ok {
+                self.v(Rule::I2cReply, format!("I2C reply {:?} to {} request", rep, if req.is_write() { "write" } else { "read" }));
+            }
+        }
+    }
+
+    // ---- DPCD / link training --------------------------------------------------------------------------------------------
+
+    fn txn(&mut self, req: &Req, rep: &Rep, t_req: u64, t_end: u64) {
+        if !req.is_native() || rep.native != 0 {
+            return;
+        }
+        let n = req.count();
+        if req.is_read() && rep.data.len() == n {
+            self.on_read(req.addr, &rep.data, t_req);
+        } else if req.is_write() {
+            self.on_write(req.addr, &req.data, t_req, t_end);
+        }
+    }
+
+    fn on_read(&mut self, addr: u32, data: &[u8], t_req: u64) {
+        let mut st = [None::<u8>; 8]; // 0x200..0x207
+        let mut esi = [None::<u8>; 4]; // 0x200c..0x200f
+        for (i, &b) in data.iter().enumerate() {
+            let a = addr + i as u32;
+            if a <= 0xff {
+                self.caps[a as usize] = b;
+            }
+            if (0x200..0x208).contains(&a) {
+                st[(a - 0x200) as usize] = Some(b);
+            }
+            if (0x200c..0x2010).contains(&a) {
+                esi[(a - 0x200c) as usize] = Some(b);
+            }
+        }
+        if addr == 0 || addr == 0x2200 {
+            self.need_caps = false;
+            self.caps_known = true;
+            self.check_caps();
+        }
+        if addr == 0x200 || addr == 0x2002 {
+            self.need_status = false;
+        }
+        let ls = [st[2].or(esi[0]), st[3].or(esi[1]), st[4].or(esi[2])];
+        let adj = [st[6], st[7]];
+        if ls[0].is_some() || adj[0].is_some() {
+            self.status_read(ls, adj, t_req);
+        }
+    }
+
+    fn check_caps(&mut self) {
+        let rev = self.caps[0];
+        let ml = self.caps[2] & 0x1f;
+        let rate = self.caps[1];
+        if rev < 0x10 || !matches!(ml, 1 | 2 | 4) || !matches!(rate, 0x06 | 0x0a | 0x14 | 0x1e) {
+            self.v(Rule::CapabilityValues, format!("DPCD_REV {rev:02x}, MAX_LANE_COUNT {ml}, MAX_LINK_RATE {rate:02x}"));
+        }
+    }
+
+    fn adj_lane(adj: [Option<u8>; 2], l: usize) -> Option<(u8, u8)> {
+        let b = adj[l / 2]?;
+        let sh = 4 * (l % 2);
+        Some(((b >> sh) & 3, (b >> (sh + 2)) & 3))
+    }
+
+    /// The drive setting the DPRX asks for (an illegal request is clamped as the DPTX does: the requested pre-emphasis and the highest swing it allows), `None` when it is the current one.
+    fn want_adj(adj: [Option<u8>; 2], cur: &[(u8, u8)]) -> Option<[(u8, u8); 4]> {
+        let mut want = [(0, 0); 4];
+        let mut differs = false;
+        for (l, c) in cur.iter().enumerate() {
+            if let Some(mut x) = Self::adj_lane(adj, l) {
+                if x.0 + x.1 > 3 {
+                    x.0 = 3 - x.1;
+                }
+                want[l] = x;
+                differs |= x != *c;
+            }
+        }
+        differs.then_some(want)
+    }
+
+    fn status_read(&mut self, ls: [Option<u8>; 3], adj: [Option<u8>; 2], t_req: u64) {
+        let n = self.nlanes.min(4);
+        // D2 reserved bits, D6 consistency
+        for (i, b) in ls.iter().take(2).enumerate() {
+            if let Some(b) = *b
+                && b & 0x88 != 0
+            {
+                self.v(Rule::ReservedBits, format!("LANE{}_{}_STATUS = {b:02x}", 2 * i, 2 * i + 1));
+            }
+        }
+        if let Some(b) = ls[2]
+            && b & 0x3c != 0
+        {
+            self.v(Rule::ReservedBits, format!("LANE_ALIGN_STATUS_UPDATED = {b:02x}"));
+        }
+        let lane_bits = |l: usize| -> Option<u8> { ls[l / 2].map(|b| (b >> (4 * (l % 2))) & 7) };
+        self.check_start = false;
+        if ls[0].is_some() && n > 0 {
+            let mut all = true;
+            let mut bad = false;
+            for l in 0..4 {
+                let Some(bits) = lane_bits(l) else { continue };
+                if l >= n {
+                    if bits != 0 {
+                        bad = true;
+                    }
+                    continue;
+                }
+                if (bits & 6 != 0) && bits & 1 == 0 {
+                    bad = true;
+                }
+                if bits != 7 {
+                    all = false;
+                }
+            }
+            if let Some(a) = ls[2]
+                && a & 1 != 0
+                && !all
+            {
+                bad = true;
+            }
+            if bad {
+                self.v(Rule::StatusConsistency, format!("status {:02x?}", ls));
+            }
+        }
+        if self.tps == 0 && !self.train_ok && self.phase == Phase::Idle && self.trainings_ok == 0 && self.ever_tps == 0 && (0..4).any(|l| lane_bits(l).is_some_and(|b| b & 1 != 0)) {
+            self.v(Rule::SinkCrDone, "CR_DONE reported before any training pattern was selected");
+        }
+        for l in 0..4 {
+            if let Some((vs, pe)) = Self::adj_lane(adj, l)
+                && vs + pe > 3
+            {
+                self.v(Rule::AdjustRequestLimits, format!("ADJUST_REQUEST lane {l}: VS {vs} PE {pe}"));
+            }
+        }
+        if self.tps == 0 || n == 0 {
+            return;
+        }
+        // L1: lane registers written
+        let want = (1u8 << n) - 1;
+        if self.lane_mask & want != want {
+            self.v(Rule::LaneSetWithPattern, "status read before the TRAINING_LANEx_SET of every enabled lane was written");
+            self.lane_mask = want;
+        }
+        // L14: the pattern on the main link
+        let exp = match self.tps {
+            1 => Pat::Tps1,
+            2 => Pat::Tps2,
+            3 => Pat::Tps3,
+            _ => Pat::Tps4,
+        };
+        for l in 0..n {
+            if self.rx.pattern(l) != exp {
+                self.v(Rule::MainLinkPattern, format!("lane {l} carries {:?} while TRAINING_PATTERN_SET selects {:?}", self.rx.pattern(l), exp));
+                break;
+            }
+        }
+        // waits
+        let wait = t_req.saturating_sub(self.t_write);
+        if self.phase == Phase::Cr {
+            if wait < 100 * US {
+                self.v(Rule::CrWait, format!("status read {} us after the pattern / lane write", wait / US));
+            }
+        } else if self.phase == Phase::Eq {
+            let iv = self.caps[0x0e] & 0x7f;
+            let need = if iv == 0 { 400 * US } else { u64::from(iv) * 4 * MS };
+            if wait < need {
+                self.v(Rule::EqWait, format!("status read {} us after the pattern / lane write (interval {} us)", wait / US, need / US));
+            }
+        }
+        let all_cr = (0..n).all(|l| lane_bits(l).is_some_and(|b| b & 1 != 0));
+        let all_ok = (0..n).all(|l| lane_bits(l) == Some(7)) && ls[2].is_some_and(|a| a & 1 != 0);
+        let cur: Vec<(u8, u8)> = (0..n).map(|l| (self.lane_set[l] & 3, (self.lane_set[l] >> 3) & 3)).collect();
+        match self.phase {
+            Phase::Cr => {
+                if all_cr {
+                    self.pending_adj = None;
+                    return;
+                }
+                self.cr_reads += 1;
+                let a: [u8; 2] = [adj[0].unwrap_or(0), adj[1].unwrap_or(0)];
+                if self.last_adj == Some(a) {
+                    self.same_cnt += 1;
+                } else {
+                    self.same_cnt = 1;
+                }
+                self.last_adj = Some(a);
+                let max_vs = (0..n).any(|l| self.lane_set[l] & 3 == 3);
+                if self.same_cnt >= 5 || max_vs || self.cr_reads >= 10 {
+                    self.cr_must_exit = true;
+                    let locked = (0..n).take_while(|&l| lane_bits(l).is_some_and(|b| b & 1 != 0)).count();
+                    self.failed = Some((Phase::Cr, self.bw, self.nlanes, locked as u8));
+                }
+                self.pending_adj = Self::want_adj(adj, &cur);
+            }
+            Phase::Eq => {
+                if all_ok {
+                    self.train_ok = true;
+                    self.trainings_ok += 1;
+                    self.failed = None;
+                    self.pending_adj = None;
+                    return;
+                }
+                self.eq_reads += 1;
+                if self.eq_reads >= 6 {
+                    self.eq_must_exit = true;
+                    self.failed = Some((Phase::Eq, self.bw, self.nlanes, 0));
+                }
+                self.pending_adj = Self::want_adj(adj, &cur);
+            }
+            Phase::Idle => {}
+        }
+    }
+
+    fn on_write(&mut self, addr: u32, data: &[u8], t_req: u64, t_end: u64) {
+        let _ = t_req;
+        let cfg_write = (0x100..=0x108).contains(&addr) || (addr..addr + data.len() as u32).any(|a| (0x100..=0x108).contains(&a));
+        if cfg_write {
+            if self.need_caps {
+                self.v(Rule::CapsAfterPlug, "link configuration written before the receiver capability field was read");
+                self.need_caps = false;
+            }
+            if self.need_status {
+                self.v(Rule::StatusAfterIrq, "link configuration written before the status was read after IRQ_HPD");
+                self.need_status = false;
+            }
+        }
+        let mut lane_written = false;
+        let mut tps_written: Option<u8> = None;
+        let mut burst_lanes: Vec<(usize, u8)> = vec![];
+        for (i, &b) in data.iter().enumerate() {
+            let a = addr + i as u32;
+            match a {
+                0x100 => {
+                    if self.tps != 0 && b != self.bw {
+                        self.v(Rule::ConfigBeforeTraining, "LINK_BW_SET changed while a training pattern is selected");
+                    }
+                    let ok = if self.coding == 2 { matches!(b, 1 | 2 | 4) } else { matches!(b, 0x06 | 0x0a | 0x14 | 0x1e) };
+                    let max = self.caps[1];
+                    if !ok || (self.coding != 2 && self.caps_known && rate_idx(b) > rate_idx(max)) {
+                        self.v(Rule::LinkConfigValues, format!("LINK_BW_SET {b:02x}"));
+                    }
+                    self.bw = b;
+                }
+                0x101 => {
+                    let n = (b & 0x1f) as usize;
+                    if self.tps != 0 && n != self.nlanes {
+                        self.v(Rule::ConfigBeforeTraining, "LANE_COUNT_SET changed while a training pattern is selected");
+                    }
+                    if !matches!(n, 1 | 2 | 4) || (self.caps_known && n > (self.caps[2] & 0x1f) as usize) {
+                        self.v(Rule::LinkConfigValues, format!("LANE_COUNT_SET {n}"));
+                    }
+                    if self.caps_known && self.caps[2] & 0x80 != 0 && b & 0x80 == 0 {
+                        self.v(Rule::EnhancedFraming, "ENHANCED_FRAME_EN not set");
+                    }
+                    self.nlanes = n;
+                    self.enh = b & 0x80 != 0;
+                }
+                0x102 => tps_written = Some(b),
+                0x103..=0x106 => {
+                    let l = (a - 0x103) as usize;
+                    burst_lanes.push((l, b));
+                    lane_written = true;
+                }
+                0x108 => self.coding = b,
+                _ => {}
+            }
+        }
+        if let Some(b) = tps_written {
+            self.write_tps(b, &burst_lanes, t_end);
+        }
+        if lane_written {
+            for &(l, b) in &burst_lanes {
+                self.lane_write(l, b);
+            }
+            if tps_written.is_none() && self.tps != 0 {
+                self.t_write = t_end;
+                if self.cr_must_exit && self.phase == Phase::Cr {
+                    self.v(Rule::CrLoopLimit, "another clock recovery iteration after the loop limit");
+                    self.cr_must_exit = false;
+                }
+                if self.eq_must_exit && self.phase == Phase::Eq {
+                    self.v(Rule::EqLoopLimit, "a seventh equalization read cycle (the sixth failed)");
+                    self.eq_must_exit = false;
+                }
+                if let Some(want) = self.pending_adj.take() {
+                    let n = self.nlanes.min(4);
+                    for (l, wl) in want.iter().enumerate().take(n) {
+                        let w = (self.lane_set[l] & 3, (self.lane_set[l] >> 3) & 3);
+                        if w != *wl {
+                            self.v(Rule::HonourAdjust, format!("lane {l}: wrote VS {} PE {}, the sink asked for VS {} PE {}", w.0, w.1, wl.0, wl.1));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn lane_write(&mut self, l: usize, b: u8) {
+        self.lane_set[l] = b;
+        self.lane_mask |= 1 << l;
+        if l >= self.nlanes.max(1) && l >= 4 {
+            return;
+        }
+        let (vs, pe) = (b & 3, (b >> 3) & 3);
+        let max_sw = b & 4 != 0;
+        let max_pe = b & 0x20 != 0;
+        if l < self.nlanes && (vs + pe > 3 || max_sw != (vs == 3) || max_pe != (pe == 3) || b & 0xc0 != 0) {
+            self.v(Rule::DriveCombination, format!("TRAINING_LANE{l}_SET {b:02x}"));
+        }
+        if self.check_start && l < self.nlanes && (vs != 0 || pe != 0) {
+            self.v(Rule::StartLevel, format!("training starts at VS {vs} PE {pe} on lane {l}"));
+        }
+        if self.check_start && l + 1 >= self.nlanes {
+            self.check_start = false;
+        }
+    }
+
+    fn write_tps(&mut self, b: u8, lanes: &[(usize, u8)], t_end: u64) {
+        let p = b & 0xf;
+        let scr_dis = b & 0x20 != 0;
+        if p == 0 {
+            if self.tps != 0 {
+                // the end of training: a successful one leaves the Idle Pattern on the link
+                if self.train_ok {
+                    self.failed = None;
+                    self.cleared_ok = true;
+                    self.post_cnt = 0;
+                    self.post_rep = false;
+                }
+            }
+            self.tps = 0;
+            self.phase = Phase::Idle;
+            self.cr_must_exit = false;
+            self.eq_must_exit = false;
+            self.pending_adj = None;
+            self.train_ok = false;
+            self.pat_checked = false;
+            return;
+        }
+        if self.train_ok {
+            self.v(Rule::EndOfTraining, "training succeeded but TRAINING_PATTERN_SET was not cleared");
+            self.train_ok = false;
+        }
+        if matches!(p, 1..=3) && !scr_dis || p == 7 && scr_dis {
+            self.v(Rule::ScramblingBit, format!("TRAINING_PATTERN_SET {b:02x}"));
+        }
+        self.ever_tps += 1;
+        let start = self.tps == 0;
+        if p != 1 {
+            let best = if self.caps[3] & 0x80 != 0 { 7 } else if self.caps[2] & 0x40 != 0 { 3 } else { 2 };
+            if p != best && self.caps_known {
+                self.v(Rule::PatternSelect, format!("equalization with pattern {p}, {best} expected"));
+            }
+        }
+        if start {
+            self.cr_reads = 0;
+            self.same_cnt = 0;
+            self.last_adj = None;
+            self.eq_reads = 0;
+            self.lane_mask = 0;
+            self.check_start = p == 1;
+            if let Some((ph, bw, n, locked)) = self.failed.take() {
+                self.check_fallback(ph, bw, n, locked);
+            }
+        }
+        if p == 1 {
+            self.phase = Phase::Cr;
+            self.eq_reads = 0;
+        } else {
+            if self.phase != Phase::Eq {
+                self.eq_reads = 0;
+                self.cr_must_exit = false;
+            }
+            self.phase = Phase::Eq;
+        }
+        self.tps = p;
+        self.scr_dis = scr_dis;
+        self.t_write = t_end;
+        let _ = lanes;
+    }
+
+    fn check_fallback(&mut self, ph: Phase, bw: u8, n: usize, locked: u8) {
+        let (nbw, nn) = (self.bw, self.nlanes);
+        let ok = match ph {
+            Phase::Cr => {
+                if rate_idx(bw) > 0 {
+                    nbw != bw && rate_idx(nbw) == rate_idx(bw) - 1 && nn == n
+                } else {
+                    nbw != 0 && nn <= (locked as usize).max(1) && nn < n
+                }
+            }
+            _ => {
+                if n > 1 {
+                    nbw == bw && nn < n
+                } else {
+                    rate_idx(nbw) < rate_idx(bw)
+                }
+            }
+        };
+        if !ok {
+            self.v(Rule::FallbackOrder, format!("after a {ph:?} failure at {bw:02x} x{n} (locked {locked}) training restarted at {nbw:02x} x{nn}"));
+        }
+    }
+
+    /// A secondary data packet (header / payload with their ECC parity).
+    pub fn sdp(&mut self, t: u64, p: &crate::sdp::Sdp) {
+        self.t = t;
+        for i in 0..4 {
+            if p.hpar[i] != crate::sdp::parity_byte(&p.header[i..i + 1]) {
+                self.v(Rule::EccHeader, format!("header byte {i} parity {:02x}", p.hpar[i]));
+                break;
+            }
+        }
+        let good = p.payload.chunks(4).map(crate::sdp::parity_byte).collect::<Vec<_>>();
+        if p.ppar != good || !p.payload.len().is_multiple_of(8) {
+            self.v(Rule::EccPayload, format!("payload parity {:02x?} (expected {:02x?})", p.ppar, good));
+        }
+    }
+
+    /// End of the run (time `t`).
+    pub fn end(&mut self, t: u64) {
+        self.t = t;
+        for (rule, m) in self.rx.flush_viol() {
+            self.v(rule, m);
+        }
+        if self.tps != 0 && self.train_ok {
+            self.v(Rule::EndOfTraining, "training succeeded but TRAINING_PATTERN_SET was never cleared");
+        }
+        self.drain_rx();
+    }
+}

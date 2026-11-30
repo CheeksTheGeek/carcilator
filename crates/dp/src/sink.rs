@@ -1,0 +1,368 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The DPRX side: the DPCD of a sink (DP2 2.12.3), the AUX replier (native and I2C-over-AUX with an EDID EEPROM) and the link training status logic (DP2 3.5.1.2, 3.5.1.3).
+//! What the sink sees of the main link is handed in as `LinkObs` (per lane: the detected pattern and the drive level of the transmitter, the "drive-level model" of README section 10).
+
+use crate::aux::{Rep, Req};
+use crate::dpcd_table as r;
+
+pub const EDID_ADDR: u8 = 0x50;
+const MEM: usize = 0x3000;
+
+/// The pattern a lane receives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Pat {
+    #[default]
+    None,
+    Tps1,
+    Tps2,
+    Tps3,
+    Tps4,
+    /// Idle pattern / video / anything else that is not a training pattern.
+    Normal,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LaneObs {
+    pub pat: Pat,
+    pub vs: u8,
+    pub pe: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinkObs {
+    pub lanes: [LaneObs; 4],
+    /// The lanes' commas line up within the receiver's alignment range.
+    pub aligned: bool,
+}
+
+/// The sink's capabilities (receiver capability field).
+#[derive(Clone, Debug)]
+pub struct SinkCfg {
+    pub dpcd_rev: u8,
+    pub max_rate: u8,
+    pub max_lanes: u8,
+    pub tps3: bool,
+    pub tps4: bool,
+    pub enh_frame: bool,
+    pub rd_interval: u8,
+    /// The channel the sink models (README section 10): lanes physically connected, the highest rate code at which clock recovery / equalization can work, the minimum voltage
+    /// swing level for clock recovery and pre-emphasis level for equalization, the largest lane count at which equalization works.
+    pub ch: Channel,
+    pub edid: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Channel {
+    pub lanes: u8,
+    pub cr_max_rate: u8,
+    pub eq_max_rate: u8,
+    pub eq_max_lanes: u8,
+    pub need_vs: u8,
+    pub need_pe: u8,
+}
+
+impl Default for Channel {
+    fn default() -> Self {
+        Channel { lanes: 4, cr_max_rate: 0x1e, eq_max_rate: 0x1e, eq_max_lanes: 4, need_vs: 1, need_pe: 1 }
+    }
+}
+
+impl Default for SinkCfg {
+    fn default() -> Self {
+        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, ch: Channel::default(), edid: edid_block() }
+    }
+}
+
+/// A valid 128-byte EDID base block (header, version 1.4, checksum), a 1920x1080 style placeholder with defined-here content.
+pub fn edid_block() -> Vec<u8> {
+    let mut e = vec![0u8; 128];
+    e[..8].copy_from_slice(&[0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0]);
+    e[8] = 0x10;
+    e[9] = 0xac;
+    e[18] = 1;
+    e[19] = 4;
+    for (i, b) in e.iter_mut().enumerate().take(126).skip(20) {
+        *b = (i as u8).wrapping_mul(3);
+    }
+    let s: u32 = e[..127].iter().map(|&x| u32::from(x)).sum();
+    e[127] = (256 - (s & 255)) as u8;
+    e
+}
+
+/// Faults a sink can be told to have (negative runs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SinkFault {
+    #[default]
+    None,
+    /// Accepts writes to the read-only capability field (D1).
+    WriteRo,
+    /// NACKs a read of an unsupported address (X8).
+    NackUnsupportedRead,
+    /// Reports EQ_DONE / SYMBOL_LOCKED without CR_DONE (D6).
+    EqWithoutCr,
+    /// Sets reserved bits in LANEx_y_STATUS (D2).
+    ReservedStatusBit,
+    /// Asks for VS + PE > 3 (D7).
+    BadAdjustRequest,
+    /// Reports CR_DONE with no training pattern selected (L16).
+    CrDoneEarly,
+    /// Defers more than seven times in a row during training (X12).
+    DeferTooMuch,
+    /// Advertises a lane count of 3 (D3).
+    BadLaneCap,
+    /// A write ACK carrying a data byte (X6).
+    WriteAckData,
+    /// A reply with a reserved native reply field (X5).
+    ReservedReply,
+    /// A read ACK with more bytes than requested (X7).
+    LongReadReply,
+    /// I2C write answered with an I2C DEFER carrying data (X9).
+    I2cDeferData,
+    /// Replies to a request that had no STOP (X11).
+    ReplyToMalformed,
+}
+
+pub struct Sink {
+    pub cfg: SinkCfg,
+    pub mem: Vec<u8>,
+    pub fault: SinkFault,
+    pub obs: LinkObs,
+    /// EDID read pointer and the I2C transaction state.
+    ptr: usize,
+    last_i2c_write: Option<(u8, usize, Option<u8>)>,
+    defers: u32,
+    /// Training state of the sink: the DPCD status registers have been set since TRAINING_PATTERN_SET was written.
+    pub trained: bool,
+    pub irq_pending: bool,
+    pub writes: Vec<(u32, Vec<u8>)>,
+}
+
+pub fn rate_idx(code: u8) -> u8 {
+    match code {
+        0x06 => 0,
+        0x0a => 1,
+        0x14 => 2,
+        0x1e => 3,
+        _ => 255,
+    }
+}
+
+impl Sink {
+    pub fn new(cfg: SinkCfg) -> Sink {
+        let mut s = Sink { cfg, mem: vec![0; MEM], fault: SinkFault::None, obs: LinkObs::default(), ptr: 0, last_i2c_write: None, defers: 0, trained: false, irq_pending: false, writes: vec![] };
+        s.init_caps();
+        s
+    }
+
+    pub fn init_caps(&mut self) {
+        let c = self.cfg.clone();
+        self.mem[r::DPCD_REV as usize] = c.dpcd_rev;
+        self.mem[r::R_8B_10B_MAX_LINK_RATE as usize] = c.max_rate;
+        let lanes = if self.fault == SinkFault::BadLaneCap { 3 } else { c.max_lanes };
+        self.mem[r::MAX_LANE_COUNT as usize] = lanes | if c.tps3 { 0x40 } else { 0 } | if c.enh_frame { 0x80 } else { 0 };
+        self.mem[r::MAX_DOWNSPREAD as usize] = if c.tps4 { 0x80 } else { 0 } | 1;
+        self.mem[r::R_8B_10B_TRAINING_AUX_RD_INTERVAL as usize] = c.rd_interval;
+        self.mem[r::SINK_COUNT as usize] = 1;
+    }
+
+    fn supported(addr: u32) -> bool {
+        (addr as usize) < MEM
+    }
+
+    fn read_only(addr: u32) -> bool {
+        matches!(addr, 0x00000..=0x000ff | 0x00200..=0x002ff | 0x01400..=0x017ff | 0x02000..=0x022ff) && !Self::rc(addr)
+    }
+
+    fn rc(addr: u32) -> bool {
+        matches!(addr, 0x00201 | 0x002c0 | 0x02003..=0x02005)
+    }
+
+    /// Link status / sink status registers are computed from the observation when read.
+    fn refresh(&mut self) {
+        let n = (self.mem[r::LANE_COUNT_SET as usize] & 0x1f) as usize;
+        let pat = self.mem[r::TRAINING_PATTERN_SET as usize] & 0xf;
+        let rate = self.mem[r::LINK_BW_SET as usize];
+        let ch = self.cfg.ch;
+        let trained_before = self.trained;
+        let mut st = [0u8; 2];
+        let mut adj = [0u8; 2];
+        let mut all_eq = n > 0;
+        let mut any = false;
+        for lane in 0..4usize {
+            let en = lane < n;
+            let o = self.obs.lanes[lane];
+            let mut bits = 0u8;
+            let (mut avs, mut ape) = (o.vs, o.pe);
+            if en && pat != 0 {
+                any = true;
+                let rate_ok = rate_idx(rate) <= rate_idx(ch.cr_max_rate);
+                let cr = o.pat != Pat::None && o.pat != Pat::Normal && (lane as u8) < ch.lanes && rate_ok && o.vs >= ch.need_vs;
+                if cr {
+                    bits |= 1;
+                }
+                let eq_pat = matches!(o.pat, Pat::Tps2 | Pat::Tps3 | Pat::Tps4);
+                let eq = cr && eq_pat && rate_idx(rate) <= rate_idx(ch.eq_max_rate) && n as u8 <= ch.eq_max_lanes && o.pe >= ch.need_pe && self.obs.aligned;
+                if eq {
+                    bits |= 2 | 4;
+                } else {
+                    all_eq = false;
+                }
+                // adjust request: raise the swing until clock recovery works, then the pre-emphasis for equalization
+                if !cr {
+                    avs = (o.vs + 1).min(3);
+                    ape = 0;
+                    if o.vs >= ch.need_vs {
+                        avs = o.vs;
+                    }
+                } else if !eq && eq_pat {
+                    ape = (o.pe + 1).min(3 - o.vs.min(3));
+                }
+            } else if en && matches!(o.pat, Pat::Normal) && self.trained {
+                bits = 7;
+            } else if en {
+                all_eq = false;
+            }
+            if self.fault == SinkFault::EqWithoutCr && en && pat >= 2 {
+                bits = 6;
+            }
+            if self.fault == SinkFault::CrDoneEarly && lane == 0 && pat == 0 && !self.trained {
+                bits |= 1;
+            }
+            if self.fault == SinkFault::BadAdjustRequest && en && pat != 0 {
+                avs = 3;
+                ape = 2;
+            }
+            if self.fault == SinkFault::ReservedStatusBit && lane == 0 {
+                bits |= 8;
+            }
+            st[lane / 2] |= bits << (4 * (lane % 2));
+            adj[lane / 2] |= (avs & 3) << (4 * (lane % 2)) | (ape & 3) << (4 * (lane % 2) + 2);
+        }
+        let aligned = n > 0 && ((pat != 0 && any && all_eq) || (pat == 0 && self.trained && matches!(self.obs.lanes[0].pat, Pat::Normal) && self.obs.aligned));
+        if pat != 0 && aligned && !trained_before {
+            self.trained = true;
+        }
+        if pat == 0 && !matches!(self.obs.lanes[0].pat, Pat::Normal) && self.trained && self.obs.lanes[0].pat == Pat::None {
+            // lost the link: clear the status
+            self.trained = false;
+        }
+        if pat == 0 && self.trained && matches!(self.obs.lanes[0].pat, Pat::Normal) {
+            for lane in 0..n.min(4) {
+                st[lane / 2] |= 7 << (4 * (lane % 2));
+            }
+        }
+        self.mem[r::LANE0_1_STATUS as usize] = st[0];
+        self.mem[r::LANE2_3_STATUS as usize] = st[1];
+        self.mem[r::ADJUST_REQUEST_LANE0_1 as usize] = adj[0];
+        self.mem[r::ADJUST_REQUEST_LANE2_3 as usize] = adj[1];
+        self.mem[r::LANE_ALIGN_STATUS_UPDATED as usize] = u8::from(aligned);
+        self.mem[r::SINK_STATUS as usize] = u8::from(aligned && pat == 0);
+        for (a, b) in [(0x0200c, 0x00202), (0x0200d, 0x00203), (0x0200e, 0x00204), (0x0200f, 0x00205)] {
+            self.mem[a] = self.mem[b];
+        }
+    }
+
+    /// Handle one request; `None` = no reply (a malformed request is passed as `malformed`).
+    pub fn aux(&mut self, req: &Req, malformed: bool) -> Option<Rep> {
+        if malformed && self.fault != SinkFault::ReplyToMalformed {
+            return None;
+        }
+        let training = self.mem[r::TRAINING_PATTERN_SET as usize] & 0xf != 0;
+        if self.fault == SinkFault::DeferTooMuch && training && self.defers < 8 {
+            self.defers += 1;
+            return Some(Rep::defer());
+        }
+        self.defers = 0;
+        let mut rep = if req.is_native() { self.native(req) } else { self.i2c(req) };
+        if self.fault == SinkFault::ReservedReply && req.is_native() && req.is_read() && req.addr == 0x00200 {
+            rep.native = 3;
+        }
+        Some(rep)
+    }
+
+    fn native(&mut self, req: &Req) -> Rep {
+        let n = req.count();
+        if req.is_read() {
+            self.refresh();
+            if !Self::supported(req.addr) {
+                if self.fault == SinkFault::NackUnsupportedRead {
+                    return Rep::nack(Some(0));
+                }
+                return Rep::ack(&vec![0; n]);
+            }
+            let mut d = Vec::with_capacity(n);
+            for i in 0..n {
+                let a = req.addr as usize + i;
+                d.push(if a < MEM { self.mem[a] } else { 0 });
+            }
+            if self.fault == SinkFault::LongReadReply && req.addr == r::SINK_COUNT {
+                d.push(0);
+            }
+            return Rep::ack(&d);
+        }
+        if !req.is_write() {
+            return Rep::nack(Some(0));
+        }
+        let mut done = 0usize;
+        for (i, &b) in req.data.iter().enumerate() {
+            let a = req.addr + i as u32;
+            if !Self::supported(a) || (Self::read_only(a) && self.fault != SinkFault::WriteRo) {
+                break;
+            }
+            if Self::rc(a) {
+                self.mem[a as usize] &= !b;
+            } else {
+                self.mem[a as usize] = match a {
+                    0x00103..=0x00106 => b & 0x3f,
+                    _ => b,
+                };
+            }
+            done += 1;
+        }
+        self.writes.push((req.addr, req.data[..done].to_vec()));
+        if done == req.data.len() {
+            if self.fault == SinkFault::WriteAckData {
+                return Rep::ack(&[done as u8]);
+            }
+            Rep::ack(&[])
+        } else {
+            Rep::nack(Some(done as u8))
+        }
+    }
+
+    fn i2c(&mut self, req: &Req) -> Rep {
+        let a7 = req.addr as u8 & 0x7f;
+        let mut rep = Rep::default();
+        if a7 != EDID_ADDR {
+            rep.i2c = 1;
+            return rep;
+        }
+        if req.is_status() {
+            // the status of the last write: all bytes written
+            return rep;
+        }
+        if req.is_write() {
+            if let Some(&o) = req.data.first() {
+                self.ptr = o as usize;
+            }
+            self.last_i2c_write = Some((a7, req.data.len(), None));
+            if self.fault == SinkFault::I2cDeferData {
+                rep.i2c = 2;
+                rep.data = vec![0];
+            }
+            return rep;
+        }
+        if req.is_read() {
+            let n = req.count();
+            let e = &self.cfg.edid;
+            let d: Vec<u8> = (0..n).map(|i| e.get(self.ptr + i).copied().unwrap_or(0xff)).collect();
+            self.ptr += n;
+            rep.data = d;
+        }
+        rep
+    }
+
+    pub fn reg(&self, a: u32) -> u8 {
+        self.mem[a as usize]
+    }
+}

@@ -1,0 +1,163 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! An in-memory DisplayPort link for tests and negative scenarios: a DPTX (link training source, main-link encoder), a DPRX (`sink`) and the rule checker watching the AUX_CH, HPD and
+//! the main link. Time is in ps; the main-link symbol clock is scaled (`sym_ps`, 1 us by default: only ordering and counts matter, the AUX timing is real).
+
+use crate::aux::{Burst, Rep, Req, Side, UI_PS};
+use crate::chk::Checker;
+use crate::lt::{Io, LtResult, SourceLt, SrcCfg};
+use crate::ml::{Mode, SstCfg, SstEnc};
+use crate::rx::LinkRx;
+use crate::sink::{LaneObs, Sink, SinkCfg};
+
+pub struct Link {
+    pub now: u64,
+    pub enc: SstEnc,
+    pub chk: Checker,
+    pub sink: Sink,
+    pub sink_rx: LinkRx,
+    ml_t: u64,
+    pub sym_ps: u64,
+    pub reply_delay: u64,
+    last_end: u64,
+    vs: [u8; 4],
+    pe: [u8; 4],
+    pub zeros: usize,
+    pub ui: u64,
+    /// Drop the STOP of the next request (a malformed request).
+    pub bad_stop: bool,
+    /// The sink does not answer the next request (the reply is dropped).
+    pub drop_reply: bool,
+    pub lanes: usize,
+}
+
+impl Link {
+    pub fn new(scfg: SinkCfg, sst: SstCfg) -> Link {
+        let lanes = sst.lanes;
+        Link {
+            now: 0,
+            enc: SstEnc::new(sst),
+            chk: Checker::new(lanes),
+            sink: Sink::new(scfg),
+            sink_rx: LinkRx::new(lanes),
+            ml_t: 0,
+            sym_ps: 1_000_000,
+            reply_delay: 60_000_000,
+            last_end: 0,
+            vs: [0; 4],
+            pe: [0; 4],
+            zeros: 28,
+            ui: UI_PS,
+            bad_stop: false,
+            drop_reply: false,
+            lanes,
+        }
+    }
+
+    /// Run the main link up to time `t`.
+    pub fn run_to(&mut self, t: u64) {
+        while self.ml_t < t {
+            let c = self.enc.next();
+            self.chk.ml(self.ml_t, c);
+            self.sink_rx.push(c);
+            self.ml_t += self.sym_ps;
+        }
+        if self.now < t {
+            self.now = t;
+        }
+    }
+
+    fn sink_obs(&mut self) {
+        for l in 0..4 {
+            self.sink.obs.lanes[l] = LaneObs { pat: self.sink_rx.pattern(l), vs: self.vs[l], pe: self.pe[l] };
+        }
+        self.sink.obs.aligned = self.sink_rx.aligned && self.sink_rx.align_ok;
+    }
+
+    /// HPD: low at time 0, high at `t` (a plug).
+    pub fn plug(&mut self, t: u64) {
+        self.chk.hpd(0, false);
+        self.run_to(t);
+        self.chk.hpd(t, true);
+    }
+
+    /// An IRQ_HPD pulse of `w` ps starting at `t`.
+    pub fn irq(&mut self, t: u64, w: u64) {
+        self.run_to(t);
+        self.chk.hpd(t, false);
+        self.chk.hpd(t + w, true);
+        self.run_to(t + w);
+    }
+
+    /// One AUX transaction: the request burst, the sink's reply burst. `body_override` replaces the request bytes (malformed syntax tests).
+    pub fn aux(&mut self, req: &Req) -> Option<Rep> {
+        self.run_to(self.now);
+        let start = self.now.max(self.last_end + 10_000_000);
+        let bytes = req.to_bytes();
+        let mut b = Burst::new(Side::Source, start, &bytes, self.zeros, self.ui);
+        if self.bad_stop {
+            self.bad_stop = false;
+            // cut the STOP: the burst ends after the last body bit
+            let n = b.runs.len();
+            b.runs.truncate(n - 2);
+            b.end = start + b.runs.iter().map(|r| r.1).sum::<u64>();
+        }
+        let malformed = b.runs.len() < 3 || decode_malformed(&b);
+        self.chk.burst(&b);
+        self.now = b.end;
+        self.last_end = b.end;
+        self.run_to(self.now);
+        self.sink_obs();
+        let rep = self.sink.aux(req, malformed)?;
+        if self.drop_reply {
+            self.drop_reply = false;
+            return None;
+        }
+        let rs = self.now + self.reply_delay;
+        let rb = Burst::new(Side::Sink, rs, &rep.to_bytes(), self.zeros, self.ui);
+        self.chk.burst(&rb);
+        self.now = rb.end;
+        self.last_end = rb.end;
+        self.run_to(self.now);
+        Some(rep)
+    }
+
+    /// Link training with the given source configuration.
+    pub fn train(&mut self, cfg: SrcCfg) -> LtResult {
+        let lt = SourceLt::new(cfg);
+        lt.run(self)
+    }
+
+    pub fn finish(&mut self) {
+        self.chk.end(self.now);
+    }
+}
+
+fn decode_malformed(b: &Burst) -> bool {
+    let d = crate::aux::decode(b);
+    !(d.sync_end && d.stop && d.bits.is_multiple_of(8))
+}
+
+impl Io for Link {
+    fn xfer(&mut self, req: &Req) -> Option<Rep> {
+        self.aux(req)
+    }
+
+    fn wait_us(&mut self, us: u64) {
+        let t = self.now + us * 1_000_000;
+        self.run_to(t);
+    }
+
+    fn pattern(&mut self, p: Option<u8>) {
+        self.enc.set_mode(match p {
+            Some(p) => Mode::Tps(p),
+            None => Mode::Idle,
+        });
+    }
+
+    fn drive(&mut self, vs: [u8; 4], pe: [u8; 4]) {
+        self.vs = vs;
+        self.pe = pe;
+    }
+
+    fn config(&mut self, _bw: u8, _lanes: usize) {}
+}

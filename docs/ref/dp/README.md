@@ -36,7 +36,7 @@ Rule sources not modelled (gaps, listed again in README section 11): FEC (RS(254
 
 ## 3. AUX_CH (DP2 3.4, 2.11, 2.3)
 
-Line coding (3.4, Figure 3-6): Manchester-II, bit time (UI) 0.4..0.6 us (Table 3-5, nominal 1 us = 1 Mbps). Bit 1 = high then low half, bit 0 = low then high half (self-clocking figure).
+Line coding (3.4, Figure 3-6): Manchester-II, unit interval (UI, one half bit) 0.4..0.6 us (Table 3-5 UIMAN; nominal 0.5 us, a bit is two UI = 1 us = 1 Mbps). Bit 1 = high then low half, bit 0 = low then high half (self-clocking figure).
 A transaction on the wire (3.4.1, Figure 3-7): active **pre-charge** 10..16 zeros, then the **AUX_SYNC** pattern = 16 zeros (26..32 consecutive zeros including the pre-charge), then the sync end =
 the line high for 2 bit periods then low for 2 bit periods (illegal in Manchester-II), then the **body** (bytes, most significant bit first), then **STOP** = high 2 bit periods then low 2 bit periods and release.
 The driver of the reply parks the bus at least 10 ns after the STOP (`TAUX-BUS-PARK`, Table 3-5). The requester is always the DPTX.

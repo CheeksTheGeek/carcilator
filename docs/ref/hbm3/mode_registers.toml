@@ -1,0 +1,399 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD238B.01 for internal use; the specification itself is not reproduced.
+# HBM3 mode registers MR0..MR15 (eight bits each, common to both pseudo channels). MRS: MA[4:0] = {MA4,MA3..MA0} (MA4 must be 0), OP[7:0].
+# No defaults except where the field says so (§5): all registers must be written after power-up or reset.
+
+[meta]
+src = "JESD238B.01 §5 Tables 10-27 (p.17-26)"
+mrs_encoding = "C-bus beat R: C3 = MA4, C4 = OP5, C5 = OP6, C6 = OP7, C7 = MA0; beat F: C0..C2 = MA1..MA3, C3..C7 = OP0..OP4 (Table 31)"
+
+[[field]]
+register = "MR0"
+ma = 0
+field = "TM"
+bits = "7"
+desc = "0 normal; 1 vendor test mode"
+src = "JESD238B.01 §5 Table 11 (p.19)"
+
+[[field]]
+register = "MR0"
+ma = 0
+field = "CAPAR"
+bits = "6"
+desc = "0 off (default); 1 CA parity"
+src = "JESD238B.01 §5 Table 11 (p.19)"
+
+[[field]]
+register = "MR0"
+ma = 0
+field = "WPAR"
+bits = "5"
+desc = "write data parity"
+src = "JESD238B.01 §5 Table 11 (p.19)"
+
+[[field]]
+register = "MR0"
+ma = 0
+field = "RPAR"
+bits = "4"
+desc = "read data parity"
+src = "JESD238B.01 §5 Table 11 (p.19)"
+
+[[field]]
+register = "MR0"
+ma = 0
+field = "RFU"
+bits = "3"
+desc = "0"
+src = "JESD238B.01 §5 Table 11 (p.19)"
+
+[[field]]
+register = "MR0"
+ma = 0
+field = "TCSR"
+bits = "2"
+desc = "temperature compensated self refresh; 1 = enabled (default)"
+src = "JESD238B.01 §5 Table 11 (p.19)"
+
+[[field]]
+register = "MR0"
+ma = 0
+field = "WDBI"
+bits = "1"
+desc = "write DBI"
+src = "JESD238B.01 §5 Table 11 (p.19)"
+
+[[field]]
+register = "MR0"
+ma = 0
+field = "RDBI"
+bits = "0"
+desc = "read DBI"
+src = "JESD238B.01 §5 Table 11 (p.19)"
+
+[[field]]
+register = "MR1"
+ma = 1
+field = "PL"
+bits = "7:5"
+desc = "0..4 nCK (000..100), others reserved"
+src = "JESD238B.01 §5 Table 12 (p.19)"
+
+[[field]]
+register = "MR1"
+ma = 1
+field = "WL"
+bits = "4:0"
+desc = "4..19 nCK (00100..10011), others reserved"
+src = "JESD238B.01 §5 Table 12 (p.19)"
+
+[[field]]
+register = "MR2"
+ma = 2
+field = "RL"
+bits = "7:0"
+desc = "4..90 nCK (00000100..01011010), others reserved"
+src = "JESD238B.01 §5 Table 13 (p.20)"
+
+[[field]]
+register = "MR3"
+ma = 3
+field = "WR"
+bits = "7:0"
+desc = "4..63 nCK; must be >= RU(tWR/tCK)"
+src = "JESD238B.01 §5 Table 14 (p.20)"
+
+[[field]]
+register = "MR4"
+ma = 4
+field = "RAS"
+bits = "7:0"
+desc = "4..63 nCK; must be >= RU(tRAS/tCK)"
+src = "JESD238B.01 §5 Table 15 (p.20)"
+
+[[field]]
+register = "MR5"
+ma = 5
+field = "RFU"
+bits = "7:4"
+desc = "0000"
+src = "JESD238B.01 §5 Table 16 (p.21)"
+
+[[field]]
+register = "MR5"
+ma = 5
+field = "RTP"
+bits = "3:0"
+desc = "2..15 nCK (0010..1111); must be >= RU(tRTP/tCK)"
+src = "JESD238B.01 §5 Table 16 (p.21)"
+
+[[field]]
+register = "MR6"
+ma = 6
+field = "RFU"
+bits = "7:6"
+desc = "00"
+src = "JESD238B.01 §5 Table 17 (p.21)"
+
+[[field]]
+register = "MR6"
+ma = 6
+field = "PULLUP"
+bits = "5:3"
+desc = "000 8 mA, 001 10, 010 12 (default), 011 14"
+src = "JESD238B.01 §5 Table 17 (p.21)"
+
+[[field]]
+register = "MR6"
+ma = 6
+field = "PULLDOWN"
+bits = "2:0"
+desc = "same encoding"
+src = "JESD238B.01 §5 Table 17 (p.21)"
+
+[[field]]
+register = "MR7"
+ma = 7
+field = "CATTRIP"
+bits = "7"
+desc = "1 = CATTRIP pin static HIGH"
+src = "JESD238B.01 §5 Table 18 (p.22)"
+
+[[field]]
+register = "MR7"
+ma = 7
+field = "RFU"
+bits = "6"
+desc = "0"
+src = "JESD238B.01 §5 Table 18 (p.22)"
+
+[[field]]
+register = "MR7"
+ma = 7
+field = "DWORD_MISR_CTRL"
+bits = "5:3"
+desc = "000 preset, 001 LFSR, 010 register, 011 MISR, 100 LFSR compare"
+src = "JESD238B.01 §5 Table 18 (p.22)"
+
+[[field]]
+register = "MR7"
+ma = 7
+field = "RFU"
+bits = "2"
+desc = "0"
+src = "JESD238B.01 §5 Table 18 (p.22)"
+
+[[field]]
+register = "MR7"
+ma = 7
+field = "DWORD_READ_MUX"
+bits = "1"
+desc = "0 MISR, 1 sticky bits"
+src = "JESD238B.01 §5 Table 18 (p.22)"
+
+[[field]]
+register = "MR7"
+ma = 7
+field = "DWORD_LOOPBACK"
+bits = "0"
+desc = "1 = enabled"
+src = "JESD238B.01 §5 Table 18 (p.22)"
+
+[[field]]
+register = "MR8"
+ma = 8
+field = "RFU"
+bits = "7:6"
+desc = "00"
+src = "JESD238B.01 §5 Table 20 (p.23)"
+
+[[field]]
+register = "MR8"
+ma = 8
+field = "RFML"
+bits = "5:4"
+desc = "00 default, 01 A, 10 B, 11 C"
+src = "JESD238B.01 §5 Table 20 (p.23)"
+
+[[field]]
+register = "MR8"
+ma = 8
+field = "WDQS2CK"
+bits = "3"
+desc = "WDQS-to-CK training"
+src = "JESD238B.01 §5 Table 20 (p.23)"
+
+[[field]]
+register = "MR8"
+ma = 8
+field = "ECSLOG"
+bits = "2"
+desc = "ECS error log auto reset"
+src = "JESD238B.01 §5 Table 20 (p.23)"
+
+[[field]]
+register = "MR8"
+ma = 8
+field = "DCM"
+bits = "1"
+desc = "duty cycle monitor"
+src = "JESD238B.01 §5 Table 20 (p.23)"
+
+[[field]]
+register = "MR8"
+ma = 8
+field = "DA_LOCKOUT"
+bits = "0"
+desc = "channels a and e only; set only by power cycle"
+src = "JESD238B.01 §5 Table 20 (p.23)"
+
+[[field]]
+register = "MR9"
+ma = 9
+field = "ECSRES"
+bits = "7"
+desc = "reset ECS log (self clearing)"
+src = "JESD238B.01 §5 Table 21 (p.24)"
+
+[[field]]
+register = "MR9"
+ma = 9
+field = "ECSCEM"
+bits = "6"
+desc = "CEm correction during ECS"
+src = "JESD238B.01 §5 Table 21 (p.24)"
+
+[[field]]
+register = "MR9"
+ma = 9
+field = "ECSSRF"
+bits = "5"
+desc = "auto ECS in self refresh"
+src = "JESD238B.01 §5 Table 21 (p.24)"
+
+[[field]]
+register = "MR9"
+ma = 9
+field = "ECSREF"
+bits = "4"
+desc = "auto ECS via REFab"
+src = "JESD238B.01 §5 Table 21 (p.24)"
+
+[[field]]
+register = "MR9"
+ma = 9
+field = "ECCVEC"
+bits = "3"
+desc = "error vector pattern CW0/CW1"
+src = "JESD238B.01 §5 Table 21 (p.24)"
+
+[[field]]
+register = "MR9"
+ma = 9
+field = "ECCTM"
+bits = "2"
+desc = "ECC engine test mode"
+src = "JESD238B.01 §5 Table 21 (p.24)"
+
+[[field]]
+register = "MR9"
+ma = 9
+field = "SEVR"
+bits = "1"
+desc = "severity reporting"
+src = "JESD238B.01 §5 Table 21 (p.24)"
+
+[[field]]
+register = "MR9"
+ma = 9
+field = "MD"
+bits = "0"
+desc = "meta data on ECC pins"
+src = "JESD238B.01 §5 Table 21 (p.24)"
+
+[[field]]
+register = "MR10"
+ma = 10
+field = "VENDOR"
+bits = "7:0"
+desc = "vendor specific"
+src = "JESD238B.01 §5 Table 22 (p.24)"
+
+[[field]]
+register = "MR11"
+ma = 11
+field = "DCA1"
+bits = "7:4"
+desc = "WDQS1 (PC1) duty cycle code: 0 none, 0001..0111 -1..-7, 1001..1111 +1..+7, 1000 reserved"
+src = "JESD238B.01 §5 Table 23 (p.25)"
+
+[[field]]
+register = "MR11"
+ma = 11
+field = "DCA0"
+bits = "3:0"
+desc = "WDQS0 (PC0), same"
+src = "JESD238B.01 §5 Table 23 (p.25)"
+
+[[field]]
+register = "MR12"
+ma = 12
+field = "VENDOR"
+bits = "7:0"
+desc = "vendor specific"
+src = "JESD238B.01 §5 Table 24 (p.25)"
+
+[[field]]
+register = "MR13"
+ma = 13
+field = "RFU"
+bits = "7:0"
+desc = "0"
+src = "JESD238B.01 §5 Table 25 (p.25)"
+
+[[field]]
+register = "MR14"
+ma = 14
+field = "RFU"
+bits = "7"
+desc = "0"
+src = "JESD238B.01 §5 Table 26 (p.26)"
+
+[[field]]
+register = "MR14"
+ma = 14
+field = "VREFCA"
+bits = "6:1"
+desc = "0.18 x VDDQL + code x 0.01 x VDDQL (100000 = 0.50, default)"
+src = "JESD238B.01 §5 Table 26 (p.26)"
+
+[[field]]
+register = "MR14"
+ma = 14
+field = "RFU"
+bits = "0"
+desc = "0"
+src = "JESD238B.01 §5 Table 26 (p.26)"
+
+[[field]]
+register = "MR15"
+ma = 15
+field = "RFU"
+bits = "7"
+desc = "0"
+src = "JESD238B.01 §5 Table 27 (p.26)"
+
+[[field]]
+register = "MR15"
+ma = 15
+field = "VREFD"
+bits = "6:1"
+desc = "same encoding as MR14"
+src = "JESD238B.01 §5 Table 27 (p.26)"
+
+[[field]]
+register = "MR15"
+ma = 15
+field = "RFU"
+bits = "0"
+desc = "0"
+src = "JESD238B.01 §5 Table 27 (p.26)"

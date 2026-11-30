@@ -719,7 +719,7 @@ impl Checker {
                     self.end_burst(dir, t);
                 }
                 if let Some(t0) = self.silent_after {
-                    if t > t0 + 50 && self.ux.is_some() {
+                    if t > t0 + self.k(50) && self.ux.is_some() {
                         self.flag(Rule::UxSilence, t, format!("symbol on the {} line after LPMA, before any LFPS exit", ["downstream", "upstream"][dir]));
                         self.silent_after = None;
                     }

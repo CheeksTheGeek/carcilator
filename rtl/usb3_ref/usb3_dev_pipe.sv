@@ -23,7 +23,7 @@
 // Endpoint 4 OUT (isochronous OUT, never answered, report by vendor request C0h 52h) is implemented. Loopback slave (7.5.11: Gen 1 BERT, Gen 2 / Gen 2x2 block retransmission per lane), Compliance Mode CP0..CP8 (CP9..CP16 at 10 GT/s of a
 // Gen 2 capable port), lane polarity inversion and Gen 2 block header errors (7.3.12) are implemented. Not implemented: a loopback master, stream OUT, a SuperSpeed (non-SSP) partner in NEG mode, Gen 2 isochronous / streams.
 //
-// fault[6:0] (each is caught by one rule of the host-side checkers, tools/usb3/run_all.sh and run_ext.sh; the list below is the first part, the later faults are named at their code):
+// fault[6:0] (each is caught by one rule of the host-side checkers, tools/usb3/run_all.sh; the list below is the first part, the later faults are named at their code):
 //  58..63 lane faults of the dual-lane port (U3-W1..W5)    64..66 loopback slave faults (U3-B1, B3, B4)    67 no polarity correction (U3-PIPE-12)
 //  68 Recovery after a corrected block header, 69 an uncorrectable header read as data (U3-PIPE-13)    70 / 74 a loopback symbol altered on lane 0 / lane 1 (U3-B6)
 //  71 / 72 / 73 Compliance Mode CP9: a wrong scrambled symbol / CP10 skipped / SYNC only once (U3-Q1 / Q2 / Q1)    75 / 77 the LAU 14,000 / 7,000 clocks late (U3-P1)

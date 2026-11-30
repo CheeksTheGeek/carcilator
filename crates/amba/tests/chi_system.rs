@@ -107,7 +107,10 @@ fn injected_stale_data_is_caught_by_the_data_scoreboard() {
     let (bad, good) = faulty(ChiFault::StaleData, 4);
     assert!(good.errors.is_empty() && good.ck.violations.is_empty(), "{}", report(&good));
     assert!(bad.fault_consumed(), "the fault never triggered");
-    assert!(bad.errors.iter().any(|e| e.contains("stale")), "{}", report(&bad));
+    // each scoreboard site that reports a stale value is pinned by its own text (site-level mutation run, tools/mutate/run.sh)
+    for text in ["received stale data", "holds stale copy of line", "load hit on line"] {
+        assert!(bad.errors.iter().any(|e| e.contains(text)), "no `{text}`: {}", report(&bad));
+    }
 }
 
 #[test]
@@ -144,3 +147,11 @@ fn injected_missing_compack_is_caught_by_rsp6() {
 }
 
 
+
+// report-site test (site-level mutation run, tools/mutate/run.sh): the scoreboard's two-dirty-owners line, which the seeds above do not reach
+#[test]
+fn injected_illegal_state_ends_in_two_dirty_owners() {
+    let (bad, good) = faulty(ChiFault::IllegalState, 15);
+    assert!(good.errors.is_empty() && good.ck.violations.is_empty(), "{}", report(&good));
+    assert!(bad.errors.iter().any(|e| e.contains("two dirty owners of line")), "{}", report(&bad));
+}

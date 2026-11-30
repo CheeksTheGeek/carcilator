@@ -324,7 +324,12 @@ impl ChiSystem {
         }
         self.ck.event(self.now, e);
     }
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn error(&mut self, msg: String) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &format_args!("error"), std::panic::Location::caller()) {
+            return;
+        }
         if self.errors.len() < 50 {
             self.errors.push(format!("cycle {}: {msg}", self.now));
         }

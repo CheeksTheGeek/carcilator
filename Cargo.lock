@@ -5,13 +5,21 @@ version = 4
 [[package]]
 name = "amba"
 version = "0.1.0"
+dependencies = [
+ "busmut",
+]
 
 [[package]]
 name = "avalon"
 version = "0.1.0"
 dependencies = [
  "amba",
+ "busmut",
 ]
+
+[[package]]
+name = "busmut"
+version = "0.1.0"
 
 [[package]]
 name = "ddr3"
@@ -227,6 +235,7 @@ name = "tilelink"
 version = "0.1.0"
 dependencies = [
  "amba",
+ "busmut",
 ]
 
 [[package]]
@@ -260,4 +269,5 @@ name = "wishbone"
 version = "0.1.0"
 dependencies = [
  "amba",
+ "busmut",
 ]

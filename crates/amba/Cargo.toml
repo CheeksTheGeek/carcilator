@@ -6,3 +6,10 @@ license = "LicenseRef-Proprietary"
 publish = false
 edition.workspace = true
 version.workspace = true
+
+[dependencies]
+busmut = { path = "../busmut", optional = true }
+
+[features]
+# Test-only mutation hook (crates/busmut, tools/mutate/run.sh): off by default, never enable it in a normal build.
+mutation = ["dep:busmut"]

@@ -213,7 +213,12 @@ impl World {
         }))
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     pub fn error(&mut self, cyc: u64, msg: String) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &format_args!("error"), std::panic::Location::caller()) {
+            return;
+        }
         if self.errors.len() < 50 {
             self.errors.push(format!("cycle {cyc}: {msg}"));
         }

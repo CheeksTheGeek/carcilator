@@ -194,7 +194,12 @@ impl StreamChecker {
         StreamChecker { cfg, violations: Vec::new(), stats: StreamStats::default(), cycle: 0, in_reset: true, seen_reset: false, prev: None, last_hs: None }
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn v(&mut self, rule: StreamRule, msg: impl Into<String>) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(StreamViolation { cycle: self.cycle, rule, msg: msg.into() });
     }
 

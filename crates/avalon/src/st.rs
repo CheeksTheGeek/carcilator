@@ -101,13 +101,13 @@ impl Tracker {
             return (false, true);
         }
         if c.ready_latency == 0 {
-            let xfer = ready || (self.armed && self.tail < c.ready_allowance);
+            let xfer = ready || (self.armed && u64::from(self.tail) < crate::lim("st_ready_allowance", u64::from(c.ready_allowance)));
             if !ready && xfer {
                 self.tail += 1;
             }
             (xfer, true)
         } else {
-            let legal = rc || (!ready && self.armed && self.tail < c.ready_allowance);
+            let legal = rc || (!ready && self.armed && u64::from(self.tail) < crate::lim("st_ready_allowance", u64::from(c.ready_allowance)));
             if !ready {
                 self.tail += 1;
             }
@@ -207,7 +207,12 @@ impl Checker {
         &self.cfg
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn v(&mut self, rule: Rule, msg: impl Into<String>) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(Violation { cycle: self.cycle, rule, msg: msg.into() });
     }
 
@@ -229,10 +234,10 @@ impl Checker {
         if !self.cfg_checked {
             self.cfg_checked = true;
             let c = self.cfg.clone();
-            if c.ready_latency > 0 && c.ready_allowance < c.ready_latency {
+            if c.ready_latency > 0 && u64::from(c.ready_allowance) < crate::lim("st_ready_latency", u64::from(c.ready_latency)) {
                 self.v(Rule::ReadyLatencyAllowance, format!("readyAllowance {} is below readyLatency {}", c.ready_allowance, c.ready_latency));
             }
-            if c.ready_latency > 8 || c.ready_allowance > 8 {
+            if u64::from(c.ready_latency) > crate::lim("st_ready_max", 8) || u64::from(c.ready_allowance) > crate::lim("st_ready_max", 8) {
                 self.v(Rule::ReadyParams, "readyLatency / readyAllowance above 8");
             }
         }
@@ -262,7 +267,7 @@ impl Checker {
         if !xfer {
             if m.valid && c.ready {
                 self.stall += 1;
-                if c.timeout > 0 && self.stall == c.timeout + 1 {
+                if c.timeout > 0 && u64::from(self.stall) == crate::lim("st_timeout", u64::from(c.timeout)) + 1 {
                     self.v(Rule::Timeout, format!("valid held for {} cycles without a transfer", c.timeout));
                 }
             } else {
@@ -275,7 +280,7 @@ impl Checker {
         if x.payload {
             self.v(Rule::XPayload, "data / packet / channel / error signals are X/Z on a transfer");
         }
-        if c.max_channel > 0 && m.channel > c.max_channel {
+        if c.max_channel > 0 && u64::from(m.channel) > crate::lim("st_max_channel", u64::from(c.max_channel)) {
             self.v(Rule::ChannelRange, format!("channel {} exceeds maxChannel {}", m.channel, c.max_channel));
         }
         if c.packets {
@@ -286,7 +291,7 @@ impl Checker {
                 self.v(Rule::DataOutsidePacket, "a beat outside a packet (no startofpacket)");
             }
             if m.eop {
-                if c.symbols > 1 && m.empty as usize >= c.symbols {
+                if c.symbols > 1 && m.empty as u64 >= crate::lim("st_symbols", c.symbols as u64) {
                     self.v(Rule::EmptyTooLarge, format!("empty {} with {} symbols per beat", m.empty, c.symbols));
                 }
                 if m.empty > 0 {

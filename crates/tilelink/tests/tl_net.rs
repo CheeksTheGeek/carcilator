@@ -300,6 +300,31 @@ fn every_net_rule_has_a_clean_trace_and_a_triggering_mutation() {
     }
 }
 
+/// N-7, the forwarding site: a request at an unmapped address that reaches an outer link (the scenario above reaches the response site).
+#[test]
+fn unmapped_request_forwarded_to_an_outer_link_is_a_decode_error() {
+    for (addr, bad) in [(0x08u64, false), (0x5000, true)] {
+        let mut n = NetMon::new(xcfg());
+        let mut ins = links(2);
+        ins[0].a = fire(get(4, addr));
+        n.sample(false, &ins, &links(2));
+        let mut outs = links(2);
+        outs[0].a = fire(get(4, addr));
+        n.sample(false, &links(2), &outs);
+        assert_eq!(n.fired(NetRule::DecodeError), bad, "address {addr:#x}: {:?}", n.violations);
+    }
+}
+
+/// N-5, the GrantAck site: an outer GrantAck needs an inner GrantAck whose sink maps to it.
+#[test]
+fn outer_grant_ack_without_an_inner_one_is_a_sink_remap_violation() {
+    let mut n = NetMon::new(xcfg());
+    let mut outs = links(2);
+    outs[1].e = fire(Beat { sink: 5, ..Default::default() });
+    n.sample(false, &links(2), &outs);
+    assert!(n.fired(NetRule::SinkRemap), "{:?}", n.violations);
+}
+
 #[test]
 fn net_scenario_table_covers_every_rule_exactly_once() {
     let sc = scenarios();

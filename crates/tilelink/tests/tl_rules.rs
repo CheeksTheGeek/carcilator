@@ -516,3 +516,147 @@ fn burst_message_is_legal_and_a_message_with_a_pause_too() {
     assert!(t.ck.violations.is_empty(), "{:?}", t.ck.violations);
     assert_eq!(t.ck.stats.bursts[0], 1);
 }
+
+// ---- report sites that the one-per-rule scenario table reaches only together with another site (tools/mutate/run.sh: the sibling site hid
+// them, or they were never reached; docs/ref/tilelink/mutation-report.md). Each test isolates ONE site and has a clean twin.
+
+#[test]
+fn a_size_range_link_maximum_and_tl_ul_single_beat_are_separate_checks() {
+    // (1) TL-UH: a size above the link maximum (the single-beat clause does not apply)
+    for (size, bad) in [(6u8, false), (7, true)] {
+        let mut t = Tb::new(cfg(Level::Uh, 4));
+        let mut b = t.req(A_GET, 1, 0);
+        b.size = size;
+        t.a(b);
+        assert_eq!(t.ck.fired(Rule::ASizeRange), bad, "TL-UH size {size}: {:?}", t.ck.violations);
+    }
+    // (2) TL-UL on a link whose maximum is above the bus width: a multi-beat size is still illegal
+    for (size, bad) in [(2u8, false), (3, true)] {
+        let mut c = cfg(Level::Ul, 4);
+        c.max_size = 4;
+        let mut t = Tb::new(c);
+        let mut b = t.req(A_GET, 1, 0);
+        b.size = size;
+        t.a(b);
+        assert_eq!(t.ck.fired(Rule::ASizeRange), bad, "TL-UL size {size}: {:?}", t.ck.violations);
+    }
+}
+
+// ---- limits (`lit:` mutants of tools/mutate/run.sh: each limit is offset by one and a test must notice)
+
+#[test]
+fn timeout_is_reported_on_the_cycle_after_the_limit() {
+    // SYS-1: more than `timeout` idle cycles with an operation outstanding
+    for n in [3u32, 10] {
+        for idles in [n - 1, n, n + 1, n + 2] {
+            let mut c = blk();
+            c.timeout = n;
+            let mut t = Tb::new(c);
+            let b = t.req(A_GET, 1, 0);
+            t.a(b);
+            for _ in 0..idles {
+                t.idle();
+            }
+            assert_eq!(t.ck.fired(Rule::Timeout), idles > n, "timeout {n}, {idles} idle cycles: {:?}", t.ck.violations);
+        }
+    }
+}
+
+#[test]
+fn reset_must_last_at_least_100_cycles() {
+    for (cycles, bad) in [(99u32, true), (100, false), (101, false)] {
+        let mut ck = Checker::new(cfg(Level::Ul, 4));
+        for _ in 0..cycles {
+            ck.sample(true, &Link::default(), &TlXf::default());
+        }
+        ck.sample(false, &Link::default(), &TlXf::default());
+        assert_eq!(ck.fired(Rule::ResetTooShort), bad, "{cycles} reset cycles: {:?}", ck.violations);
+    }
+}
+
+#[test]
+fn grant_param_ranges_up_to_cap_ton_and_every_other_response_has_param_zero() {
+    // D param: Grant / GrantData carry a cap (toT 0, toB 1, toN 2); anything above is out of range; the other D messages carry 0
+    for (param, bad) in [(CAP_TOT, false), (CAP_TOB, false), (CAP_TON, false), (3u8, true)] {
+        let mut t = Tb::new(blk());
+        let mut q = t.req(A_ACQUIRE_BLOCK, 1, 0);
+        q.param = GROW_NTOT;
+        t.a(q);
+        let mut g = t.resp(D_GRANT_DATA, 1);
+        g.param = param;
+        g.sink = 1;
+        t.d(g);
+        assert_eq!(t.ck.fired(Rule::DParam), bad, "GrantData param {param}: {:?}", t.ck.violations);
+    }
+    for (param, bad) in [(0u8, false), (1, true)] {
+        let mut t = Tb::new(blk());
+        let b = t.req(A_GET, 1, 0);
+        t.a(b);
+        let mut r = t.resp(D_ACCESS_ACK_DATA, 1);
+        r.param = param;
+        t.d(r);
+        assert_eq!(t.ck.fired(Rule::DParam), bad, "AccessAckData param {param}: {:?}", t.ck.violations);
+    }
+}
+
+#[test]
+fn valid_in_the_first_reset_sample_is_the_drive_of_the_cycle_before() {
+    // A-1: the first sample with reset asserted still shows the registers of the cycle before the reset edge; from the second one valid is LOW
+    for (in_first, in_second, bad) in [(true, false, false), (false, true, true), (true, true, true)] {
+        let mut ck = Checker::new(cfg(Level::Ul, 4));
+        let mut busy = Link::default();
+        busy.a.valid = true;
+        let idle = Link::default();
+        ck.sample(true, if in_first { &busy } else { &idle }, &TlXf::default());
+        ck.sample(true, if in_second { &busy } else { &idle }, &TlXf::default());
+        assert_eq!(ck.fired(Rule::ValidInReset), bad, "first {in_first} second {in_second}: {:?}", ck.violations);
+    }
+}
+
+#[test]
+fn reset_released_with_valid_asserted_at_the_first_edge() {
+    for mutate in [false, true] {
+        let mut ck = Checker::new(cfg(Level::Ul, 4));
+        for _ in 0..100 {
+            ck.sample(true, &Link::default(), &TlXf::default());
+        }
+        let mut l = Link::default();
+        l.a.valid = mutate;
+        ck.sample(false, &l, &TlXf::default());
+        assert_eq!(ck.fired(Rule::ValidInReset), mutate, "{:?}", ck.violations);
+    }
+}
+
+#[test]
+fn release_ack_needs_a_release_of_the_same_size() {
+    // D ReleaseAck without a Release
+    let mut t = Tb::new(blk());
+    let r = t.resp(D_RELEASE_ACK, 9);
+    t.d(r);
+    assert!(t.ck.fired(Rule::ResponseNoRequest), "{:?}", t.ck.violations);
+    // with a Release in flight: the right size is clean, another size is a mismatch
+    for (size, bad) in [(6u8, false), (5, true)] {
+        let mut t = Tb::new(blk());
+        let rel = Beat { opcode: C_RELEASE, param: PRUNE_BTON, size: 6, source: 9, address: 0, data: vec![0; 64], ..Default::default() };
+        t.send(Chan::C, rel, true);
+        let mut r = t.resp(D_RELEASE_ACK, 9);
+        r.size = size;
+        t.d(r);
+        assert_eq!(t.ck.fired(Rule::ResponseMismatch), bad, "ReleaseAck size {size}: {:?}", t.ck.violations);
+        assert!(!t.ck.fired(Rule::ResponseNoRequest), "{:?}", t.ck.violations);
+    }
+}
+
+#[test]
+fn response_size_must_match_the_request_size() {
+    // the opcode is right (AccessAckData answers Get); only the size differs
+    for (size, bad) in [(6u8, false), (5, true)] {
+        let mut t = Tb::new(blk());
+        let b = t.req(A_GET, 1, 0);
+        t.a(b);
+        let mut r = t.resp(D_ACCESS_ACK_DATA, 1);
+        r.size = size;
+        t.d(r);
+        assert_eq!(t.ck.fired(Rule::ResponseMismatch), bad, "AccessAckData size {size}: {:?}", t.ck.violations);
+    }
+}

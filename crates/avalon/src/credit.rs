@@ -154,7 +154,12 @@ impl Checker {
         &self.cfg
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn v(&mut self, rule: Rule, msg: impl Into<String>) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(Violation { cycle: self.cycle, rule, msg: msg.into() });
     }
 
@@ -202,15 +207,15 @@ impl Checker {
         }
         if snk.update {
             self.stats.updates += 1;
-            if u64::from(snk.credit) > max {
+            if u64::from(snk.credit) > crate::lim("cr_max", max) {
                 self.v(Rule::CreditRange, format!("credit value {} exceeds maxCredit {}", snk.credit, max));
             }
-            if src.beat.valid && before == max {
+            if src.beat.valid && before == crate::lim("cr_max_update", max) {
                 self.v(Rule::UpdateWithData, "update asserted in the cycle that carries data while maxCredit credits were outstanding");
             }
             self.outstanding += u64::from(snk.credit);
             self.stats.credits_granted += u64::from(snk.credit);
-            if self.outstanding > max {
+            if self.outstanding > crate::lim("cr_max_overflow", max) {
                 self.v(Rule::CreditOverflow, format!("{} credits outstanding after the update, maxCredit is {}", self.outstanding, max));
             }
         }
@@ -223,7 +228,7 @@ impl Checker {
                 self.idle = 0;
             } else {
                 self.idle += 1;
-                if self.idle == self.cfg.timeout {
+                if u64::from(self.idle) == crate::lim("cr_timeout", u64::from(self.cfg.timeout)) {
                     self.v(Rule::Timeout, format!("no data and no update for {} cycles", self.idle));
                 }
             }

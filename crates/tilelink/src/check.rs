@@ -202,7 +202,12 @@ impl Checker {
         &self.cfg
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn v(&mut self, rule: Rule, msg: impl Into<String>) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(Violation { cycle: self.cycle, rule, msg: msg.into() });
     }
 
@@ -248,7 +253,7 @@ impl Checker {
         self.stats.samples += 1;
         if rst {
             // the first reset sample shows the drive of the cycle before the reset edge
-            if self.rst_samples >= 1 && Chan::ALL.iter().any(|&c| l.ch(c).valid) {
+            if u64::from(self.rst_samples) >= crate::lim("reset_first_sample", 1) && Chan::ALL.iter().any(|&c| l.ch(c).valid) {
                 self.v(Rule::ValidInReset, "valid asserted while reset is asserted");
             }
             self.rst_samples += 1;
@@ -258,7 +263,7 @@ impl Checker {
             return;
         }
         if self.in_reset && self.seen_reset {
-            if self.rst_samples < 100 {
+            if u64::from(self.rst_samples) < crate::lim("rst_min", 100) {
                 self.v(Rule::ResetTooShort, format!("reset was asserted for {} cycles, valid must be LOW for at least 100", self.rst_samples));
             }
             if Chan::ALL.iter().any(|&c| l.ch(c).valid) {
@@ -274,7 +279,7 @@ impl Checker {
         self.stats.max_inflight = self.stats.max_inflight.max(self.inflight() as u64);
         if self.inflight() > 0 && !progress {
             self.stall += 1;
-            if self.cfg.timeout > 0 && self.stall == self.cfg.timeout + 1 {
+            if self.cfg.timeout > 0 && u64::from(self.stall) == crate::lim("timeout", u64::from(self.cfg.timeout)) + 1 {
                 self.v(Rule::Timeout, format!("no beat exchanged for {} cycles with operations outstanding", self.cfg.timeout));
             }
         } else {
@@ -363,19 +368,19 @@ impl Checker {
                     A_ACQUIRE_BLOCK | A_ACQUIRE_PERM => 2,
                     _ => 0,
                 };
-                if b.param > pmax {
+                if u64::from(b.param) > crate::lim("pmax_ab", u64::from(pmax)) {
                     self.v(if c == Chan::A { Rule::AParam } else { Rule::BParam }, format!("param {} of opcode {} is out of range (max {pmax})", b.param, b.opcode));
                 }
                 if b.address & ((1u64 << b.size) - 1) != 0 {
                     self.v(if c == Chan::A { Rule::AAlign } else { Rule::BAlign }, format!("address {:#x} is not aligned to size {}", b.address, b.size));
                 }
-                if c == Chan::A && b.size > cfg.max_size {
+                if c == Chan::A && u64::from(b.size) > crate::lim("a_max_size", u64::from(cfg.max_size)) {
                     self.v(Rule::ASizeRange, format!("size {} exceeds the link maximum {}", b.size, cfg.max_size));
                 }
-                if c == Chan::B && b.size > cfg.max_size {
+                if c == Chan::B && u64::from(b.size) > crate::lim("b_max_size", u64::from(cfg.max_size)) {
                     self.v(Rule::BSizeRange, format!("size {} exceeds the link maximum {}", b.size, cfg.max_size));
                 }
-                if c == Chan::A && b.size > cfg.log2w() && level == Level::Ul {
+                if c == Chan::A && u64::from(b.size) > crate::lim("ul_single_beat", u64::from(cfg.log2w())) && level == Level::Ul {
                     self.v(Rule::ASizeRange, "TL-UL messages are single beat");
                 }
                 if !has_data(c, b.opcode) && b.corrupt {
@@ -388,7 +393,7 @@ impl Checker {
                     self.v(Rule::COpcode, format!("opcode {} is not legal on channel C", b.opcode));
                 }
                 let pmax = if matches!(b.opcode, C_PROBE_ACK | C_PROBE_ACK_DATA | C_RELEASE | C_RELEASE_DATA) { REPORT_NTON } else { 0 };
-                if b.param > pmax {
+                if u64::from(b.param) > crate::lim("pmax_c", u64::from(pmax)) {
                     self.v(Rule::CParam, format!("param {} of opcode {} is out of range (max {pmax})", b.param, b.opcode));
                 }
                 if b.address & ((1u64 << b.size) - 1) != 0 {
@@ -408,7 +413,7 @@ impl Checker {
                     self.v(Rule::DOpcode, format!("opcode {} is not legal on channel D of a {level:?} link", b.opcode));
                 }
                 let pmax = if matches!(b.opcode, D_GRANT | D_GRANT_DATA) { CAP_TON } else { 0 };
-                if b.param > pmax {
+                if u64::from(b.param) > crate::lim("pmax_d", u64::from(pmax)) {
                     self.v(Rule::DParam, format!("param {} of opcode {} is out of range (max {pmax})", b.param, b.opcode));
                 }
                 if !has_data(c, b.opcode) && b.corrupt {

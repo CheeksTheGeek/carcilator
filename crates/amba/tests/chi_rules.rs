@@ -808,3 +808,269 @@ fn write_unique_ptl_packetization_follows_addr_and_size() {
     assert!(ptl(A + 0x10, 4, 0, FULL).fired(Rule::ByteEnables));
     assert!(ptl(A, 4, 0, 0xFFFF_0000).fired(Rule::ByteEnables));
 }
+
+// ---- report-site tests: a rule reported from several places must be caught at each of them (site-level mutation run, tools/mutate/run.sh);
+// each asserts the text of the site's own report.
+
+fn said(ck: &Checker, rule: Rule, text: &str) -> bool {
+    ck.violations.iter().any(|v| v.rule == rule && v.msg.contains(text))
+}
+
+#[test]
+fn site_first_attempt_with_a_pcrdtype() {
+    let mut t = Tb::up();
+    let mut f = rq(READ_ONCE, RN, 1, A);
+    f.pcrd = 3;
+    t.put_hn(f);
+    assert!(said(&t.ck, Rule::AllowRetryFirst, "first attempt with PCrdType 3"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_resend_before_retryack() {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_ONCE, RN, 1, A));
+    let mut f = rq(READ_ONCE, RN, 2, A);
+    f.allow_retry = false;
+    t.put_hn(f);
+    assert!(said(&t.ck, Rule::ResendBeforeCredit, "resent before its RetryAck"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_retryack_for_a_request_with_allowretry_low() {
+    let mut t = Tb::up();
+    let mut f = rq(READ_ONCE, RN, 1, A);
+    f.allow_retry = false;
+    t.put_hn(f);
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: RETRY_ACK, pcrd: 1, ..Default::default() });
+    assert!(said(&t.ck, Rule::RespNotForReq, "RetryAck for"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_read_receipt_for_a_write() {
+    let mut t = Tb::up();
+    t.put_hn(rq(WRITE_NO_SNP_FULL, RN, 1, A));
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: READ_RECEIPT, ..Default::default() });
+    assert!(said(&t.ck, Rule::RespNotForReq, "ReadReceipt for"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_compdata_for_a_write() {
+    let mut t = Tb::up();
+    t.put_hn(rq(WRITE_NO_SNP_FULL, RN, 1, A));
+    t.data(RN, 1, 7, COMP_DATA, 0, [0, 2]);
+    assert!(said(&t.ck, Rule::RespNotForReq, "opcode 0x4 for"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_response_opcode_that_no_request_class_takes() {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_ONCE, RN, 1, A));
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP_ACK, ..Default::default() });
+    assert!(said(&t.ck, Rule::RespNotForReq, "Rsp opcode 0x2 for"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_rsp_opcode_sent_by_a_requester() {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_ONCE, RN, 1, A));
+    t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn: 1, opcode: COMP, ..Default::default() });
+    assert!(said(&t.ck, Rule::RespNotForReq, "RSP opcode 0x4 sent by a Requester"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_dat_opcode_sent_by_a_requester() {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 1, A));
+    t.data(RN, 1, 7, COMP_DATA, 0b001, [0, 2]);
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 7, opcode: DATA_SEP_RESP, ..Default::default() });
+    assert!(said(&t.ck, Rule::RespNotForReq, "DAT opcode 0xb sent by a Requester"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_write_data_opcode_not_for_the_request() {
+    let mut t = Tb::up();
+    t.put_hn(rq(WRITE_NO_SNP_FULL, RN, 1, A));
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: COMP_DBID_RESP, dbid: 3, ..Default::default() });
+    t.wdata(RN, 3, COPY_BACK_WR_DATA, 0, FULL);
+    assert!(said(&t.ck, Rule::RespNotForReq, "write data opcode"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_write_data_sent_twice() {
+    let mut t = Tb::up();
+    t.put_hn(rq(WRITE_NO_SNP_FULL, RN, 1, A));
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: DBID_RESP, dbid: 3, ..Default::default() });
+    t.wdata(RN, 3, NON_COPY_BACK_WR_DATA, 0, FULL);
+    t.wdata(RN, 3, NON_COPY_BACK_WR_DATA, 0, FULL);
+    assert!(said(&t.ck, Rule::WriteDataId, "sent twice"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_compack_with_expcompack_low_and_twice() {
+    let mut t = Tb::up();
+    t.put_hn(rq(WRITE_NO_SNP_FULL, RN, 1, A));
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: DBID_RESP, dbid: 3, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn: 3, opcode: COMP_ACK, ..Default::default() });
+    assert!(said(&t.ck, Rule::CompAckUnexpected, "with ExpCompAck=0"), "{:?}", t.ck.violations);
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 1, A));
+    t.put_rn(Flit { ch: Ch::Dat, src: HN, tgt: RN, txn: 1, opcode: COMP_DATA, resp: 0b001, dbid: 7, home_nid: HN, data_id: 0, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn: 7, opcode: COMP_ACK, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Rsp, src: RN, tgt: HN, txn: 7, opcode: COMP_ACK, ..Default::default() });
+    assert!(said(&t.ck, Rule::DuplicateResp, "second CompAck"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_data_beats_change_resp() {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 1, A));
+    for (id, resp) in [(0u8, 0b001u8), (2, 0b010)] {
+        t.put_rn(Flit { ch: Ch::Dat, src: HN, tgt: RN, txn: 1, opcode: COMP_DATA, resp, dbid: 7, home_nid: HN, data_id: id, ..Default::default() });
+    }
+    assert!(said(&t.ck, Rule::DataBeats, "Resp changes between beats"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_dbid_live_twice() {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 1, A));
+    t.put_hn(rq(READ_SHARED, RN, 2, B));
+    t.data(RN, 1, 7, COMP_DATA, 0b001, [0, 2]);
+    t.data(RN, 2, 7, COMP_DATA, 0b001, [0, 2]);
+    assert!(said(&t.ck, Rule::DbidUnique, "already live"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_dvm_payload_beat() {
+    let mut t = Tb::up();
+    t.ck.set_dvm_links(0b100);
+    t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 0x400, opcode: DVM_OP, addr: 0x4_0000_0000 | (0x12 << 4), size: 3, allow_retry: true, snp_attr: true, ..Default::default() });
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0x400, opcode: DBID_RESP, dbid: 0x800, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 0x800, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be: 0xFFFF, ..Default::default() });
+    assert!(said(&t.ck, Rule::DvmReq, "payload DataID 0 BE 0xffff"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_atomic_completed_with_comp() {
+    let mut t = Tb::up();
+    t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 5, opcode: ATOMIC_LOAD_ADD, addr: A + 8, size: 3, allow_retry: true, mem_attr: 0b0101, snp_attr: true, ..Default::default() });
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 5, opcode: COMP, dbid: 3, ..Default::default() });
+    assert!(said(&t.ck, Rule::AtomicResp, "completed with Comp"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_atomic_return_fields_name_a_node_that_is_not_the_home() {
+    let mut t = Tb::up();
+    t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 5, opcode: ATOMIC_LOAD_ADD, addr: A + 8, size: 3, allow_retry: true, mem_attr: 0b0101, snp_attr: true, ..Default::default() });
+    t.on_link(1, Dir::AtoB, Flit { ch: Ch::Req, src: HN, tgt: SN, txn: 100, opcode: ATOMIC_LOAD_ADD, addr: A + 8, size: 3, allow_retry: true, mem_attr: 0b0101, snp_attr: true, ret_nid: 99, ret_txn: 5, ..Default::default() });
+    assert!(said(&t.ck, Rule::RetFields, "must be the Home's own SrcID / TxnID"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_dwt_completion_with_compdbidresp() {
+    // at the Subordinate link: the Home's WriteNoSnp with DoDWT = 1 answered by CompDBIDResp
+    let mut t = Tb::up();
+    let mut f = rq(WRITE_UNIQUE_FULL, RN, 5, A);
+    f.exp_ack = false;
+    t.put_hn(f);
+    t.on_link(1, Dir::AtoB, Flit { ch: Ch::Req, src: HN, tgt: SN, txn: 100, opcode: WRITE_NO_SNP_FULL, addr: A, size: 6, allow_retry: true, mem_attr: 0b0101, snp_attr: true, ret_nid: RN, ret_txn: 5, ..Default::default() });
+    t.on_link(1, Dir::BtoA, Flit { ch: Ch::Rsp, src: SN, tgt: HN, txn: 100, opcode: COMP_DBID_RESP, dbid: 3, ..Default::default() });
+    assert!(said(&t.ck, Rule::DwtResponses, "with DoDWT = 1 answered by CompDBIDResp"), "{:?}", t.ck.violations);
+    // at the Requester side: the same answer sent to the ReturnNID
+    let ck = dwt_flow(1);
+    assert!(said(&ck, Rule::DwtResponses, "to the ReturnNID"), "{:?}", ck.violations);
+}
+
+#[test]
+fn site_exclusive_read_snooped_with_a_forwarding_snoop() {
+    let mut t = Tb::up();
+    let mut f = rq(READ_SHARED, RN, 5, A);
+    f.excl = true;
+    t.put_hn(f);
+    t.on_link(2, Dir::BtoA, Flit { ch: Ch::Snp, src: HN, txn: 30, opcode: SNP_SHARED_FWD, addr: A, fwd_nid: RN, fwd_txn: 5, ..Default::default() });
+    assert!(said(&t.ck, Rule::ExclDirect, "for an Exclusive read"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_forwarded_data_names_no_snoop_or_a_non_forwarding_one() {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 5, A));
+    t.on_link(2, Dir::AtoB, Flit { ch: Ch::Dat, src: RN2, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b001, dbid: 99, home_nid: HN, data_id: 0, ..Default::default() });
+    assert!(said(&t.ck, Rule::FwdDataIds, "names no snoop"), "{:?}", t.ck.violations);
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 5, A));
+    t.on_link(2, Dir::BtoA, Flit { ch: Ch::Snp, src: HN, txn: 30, opcode: SNP_SHARED, addr: A, ..Default::default() });
+    t.on_link(2, Dir::AtoB, Flit { ch: Ch::Dat, src: RN2, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0b001, dbid: 30, home_nid: HN, data_id: 0, ..Default::default() });
+    assert!(said(&t.ck, Rule::FwdDataIds, "not a Forwarding snoop"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_forwarded_response_with_a_row_that_is_in_no_table() {
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_SHARED, RN, 5, A));
+    t.on_link(2, Dir::BtoA, Flit { ch: Ch::Snp, src: HN, txn: 30, opcode: SNP_SHARED_FWD, addr: A, fwd_nid: RN, fwd_txn: 5, ..Default::default() });
+    t.on_link(2, Dir::AtoB, Flit { ch: Ch::Rsp, src: RN2, tgt: HN, txn: 30, opcode: SNP_RESP_FWDED, resp: 0b111, fwd_state: 0b111, ..Default::default() });
+    assert!(said(&t.ck, Rule::FwdRespRow, "is no row of Tables"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_outstanding_at_the_end_retries_snoops_credits() {
+    // a RetryAck whose request is never resent
+    let mut t = Tb::up();
+    t.put_hn(rq(READ_ONCE, RN, 1, A));
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 1, opcode: RETRY_ACK, pcrd: 1, ..Default::default() });
+    let ck = t.done();
+    assert!(said(&ck, Rule::OutstandingAtEnd, "retried requests never resent"), "{:?}", ck.violations);
+    // a snoop never answered
+    let mut t = Tb::up();
+    t.put_rn(Flit { ch: Ch::Snp, src: HN, tgt: RN, txn: 30, opcode: SNP_SHARED, addr: A, ..Default::default() });
+    let ck = t.done();
+    assert!(said(&ck, Rule::OutstandingAtEnd, "snoops never answered"), "{:?}", ck.violations);
+    // a PCrdGrant never used
+    let mut t = Tb::up();
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0, opcode: PCRD_GRANT, pcrd: 1, ..Default::default() });
+    let ck = t.done();
+    assert!(said(&ck, Rule::OutstandingAtEnd, "PCrdGrant credits never used or returned"), "{:?}", ck.violations);
+}
+
+#[test]
+fn site_credits_held_when_the_link_stops() {
+    // a credit still held when the link reaches STOP
+    let mut t = Tb::up();
+    t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+    t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: false, ack: true });
+    t.ev(Ev::Active { link: 0, dir: Dir::AtoB, req: false, ack: false });
+    assert!(said(&t.ck, Rule::CreditLeak, "link reached STOP with credits held"), "{:?}", t.ck.violations);
+    // a credit that arrives on a link that is not running stays held to the end
+    let mut t = Tb::raw();
+    t.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+    let ck = t.done();
+    assert!(said(&ck, Rule::CreditLeak, "stopped link holds credits at the end"), "{:?}", ck.violations);
+}
+
+// ---- limits found by the limit mutants (tools/mutate/run.sh, `lit:` kind): the boundary itself, not one step inside it
+
+#[test]
+fn dvmop_type_5_is_reserved_and_type_4_is_the_last_defined() {
+    let dvm = |ty: u64| {
+        let mut t = Tb::up();
+        t.ck.set_dvm_links(0b100);
+        t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 0x400, opcode: DVM_OP, addr: 0x4_0000_0000 | (ty << 11), size: 3, allow_retry: true, snp_attr: true, ..Default::default() });
+        t.ck
+    };
+    assert!(!said(&dvm(4), Rule::DvmReq, "is reserved"), "type 4 (Sync) is defined");
+    assert!(said(&dvm(5), Rule::DvmReq, "DVMOp type 5 is reserved"), "type 5 is reserved");
+}
+
+#[test]
+fn request_size_encoding_7_is_over_the_64_byte_maximum() {
+    let rd = |size: u8| {
+        let mut t = Tb::up();
+        let mut f = rq(READ_NO_SNP, RN, 1, A);
+        f.size = size;
+        t.put_hn(f);
+        t.ck
+    };
+    assert!(!said(&rd(6), Rule::ReqSize, "Size 6"), "Size 6 (64 bytes) is the maximum");
+    assert!(said(&rd(7), Rule::ReqSize, "Size 7"), "Size 7 is reserved");
+}

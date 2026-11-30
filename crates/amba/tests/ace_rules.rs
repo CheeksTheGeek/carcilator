@@ -749,3 +749,168 @@ fn catalogue_matches_checker() {
     }
     eprintln!("ace catalogue: {} checked rules matched against {} Rule variants, {} not-checkable rows", rows.len(), Rule::all().count(), nc.len());
 }
+
+// ---- report-site tests: a rule reported from several places must be caught at each of them (site-level mutation run, tools/mutate/run.sh);
+// each asserts the text of the site's own report.
+
+fn said(ck: &Checker, rule: Rule, text: &str) -> bool {
+    ck.violations.iter().any(|v| v.rule == rule && v.msg.contains(text))
+}
+
+#[test]
+fn site_write_clean_with_awunique() {
+    let mut t = Tb::new();
+    t.rd(0, Kind::ReadUnique, A, 1, 4);
+    let mut r = areq(0, Kind::WriteClean, A, 2);
+    r.unique = true;
+    t.req(r);
+    t.ev(Ev::B { mgr: 0, id: 2, resp: 0 });
+    t.ev(Ev::Wack { mgr: 0 });
+    let ck = t.done();
+    assert!(said(&ck, Rule::AwUniqueValue, "WriteClean with AWUNIQUE"), "{:?}", ck.violations);
+}
+
+#[test]
+fn site_snoop_data_before_a_cr_without_datatransfer() {
+    let mut t = Tb::new();
+    t.ev(Ev::Ac { mgr: 0, addr: A, snoop: encode_snoop(Kind::ReadOnce) });
+    t.ev(Ev::Cd { mgr: 0, last: false });
+    t.ev(Ev::Cr { mgr: 0, resp: 0 });
+    assert!(said(&t.ck, Rule::CdMismatch, "snoop data sent but DataTransfer is LOW"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_clean_shared_from_a_dirty_line() {
+    let mut t = Tb::new();
+    t.rd(0, Kind::ReadUnique, A, 1, 4);
+    t.rd(0, Kind::CleanShared, A, 2, 0);
+    let ck = t.done();
+    assert!(said(&ck, Rule::CmoStart, "CleanShared from a Dirty line"), "{:?}", ck.violations);
+}
+
+#[test]
+fn site_evict_from_a_line_that_cannot_be_clean_valid() {
+    let mut t = Tb::new();
+    t.wr(0, Kind::Evict, A, 1);
+    let ck = t.done();
+    assert!(said(&ck, Rule::EvictStart, "Evict line"), "{:?}", ck.violations);
+}
+
+#[test]
+fn site_dvm_complete_on_ac_with_an_address() {
+    let mut t = Tb::new();
+    t.req(dvm_req(0, Kind::DvmMessage, SYNC, 5, 0b0010));
+    t.ev(Ev::Ac { mgr: 1, addr: SYNC, snoop: 0b1111 });
+    t.ev(Ev::Cr { mgr: 1, resp: 0 });
+    t.ev(Ev::R { mgr: 0, id: 5, last: true, resp: 0 });
+    t.ev(Ev::Rack { mgr: 0 });
+    t.req(dvm_req(1, Kind::DvmComplete, 0, 9, 0b0010));
+    t.ev(Ev::R { mgr: 1, id: 9, last: true, resp: 0 });
+    t.ev(Ev::Rack { mgr: 1 });
+    t.ev(Ev::Ac { mgr: 0, addr: 0x40, snoop: 0b1110 });
+    t.ev(Ev::Cr { mgr: 0, resp: 0 });
+    let ck = t.done();
+    assert!(said(&ck, Rule::DvmFields, "DVM Complete on AC with ACADDR 0x40"), "{:?}", ck.violations);
+}
+
+#[test]
+fn site_exokay_on_b_for_a_write_that_is_not_write_no_snoop() {
+    let mut t = Tb::new();
+    let mut r = areq(0, Kind::WriteUnique, A, 1);
+    r.lock = true;
+    t.req(r);
+    t.ev(Ev::B { mgr: 0, id: 1, resp: 1 });
+    t.ev(Ev::Wack { mgr: 0 });
+    let ck = t.done();
+    assert!(said(&ck, Rule::ExokayKind, "EXOKAY for WriteUnique"), "{:?}", ck.violations);
+}
+
+#[test]
+fn site_exokay_on_b_without_awlock() {
+    let mut t = Tb::new();
+    t.req(areq(0, Kind::WriteNoSnoop, A, 1));
+    t.ev(Ev::B { mgr: 0, id: 1, resp: 1 });
+    t.ev(Ev::Wack { mgr: 0 });
+    let ck = t.done();
+    assert!(said(&ck, Rule::ExokayNeedsLock, "with AWLOCK deasserted"), "{:?}", ck.violations);
+}
+
+#[test]
+fn site_snoop_response_fits_no_possible_state() {
+    let mut t = Tb::new();
+    t.rd(0, Kind::ReadUnique, A, 1, 0);
+    t.trans(0, A, St::I, St::UC, rd_why(Kind::ReadUnique, false, false));
+    t.snoop(0, Kind::ReadUnique, A, 0x9);
+    let ck = t.done();
+    assert!(said(&ck, Rule::RespVsState, "fits none of the possible states"), "{:?}", ck.violations);
+}
+
+#[test]
+fn site_silent_drop_of_a_dirty_line() {
+    let mut t = Tb::new();
+    t.rd(0, Kind::ReadUnique, A, 1, 4);
+    t.trans(0, A, St::I, St::UD, rd_why(Kind::ReadUnique, false, true));
+    t.trans(0, A, St::UD, St::I, Why::Drop);
+    let ck = t.done();
+    assert!(said(&ck, Rule::LocalTransition, "silent drop"), "{:?}", ck.violations);
+}
+
+#[test]
+fn site_rack_before_the_response_completed() {
+    let mut t = Tb::new();
+    t.req(areq(0, Kind::ReadShared, A, 1));
+    t.ev(Ev::R { mgr: 0, id: 1, last: false, resp: 0 });
+    t.ev(Ev::Rack { mgr: 0 });
+    assert!(said(&t.ck, Rule::RackTiming, "RACK before the response completed"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_dvm_complete_without_a_sync_before_its_ac_and_incomplete() {
+    // no Sync at all
+    let mut t = Tb::new();
+    t.req(dvm_req(1, Kind::DvmComplete, 0, 9, 0b0010));
+    assert!(said(&t.ck, Rule::DvmSyncComplete, "no DVM Sync to complete"), "{:?}", t.ck.violations);
+    // three ACE managers: the Sync reached manager 1 only, manager 2 completes before its AC handshake
+    let mut c = AceCfg::new(vec![Class::Ace, Class::Ace, Class::Ace], 16, 64);
+    c.barriers = true;
+    let mut t = Tb::with(c);
+    t.req(dvm_req(0, Kind::DvmMessage, SYNC, 5, 0b0010));
+    t.ev(Ev::Ac { mgr: 1, addr: SYNC, snoop: 0b1111 });
+    t.ev(Ev::Cr { mgr: 1, resp: 0 });
+    t.req(dvm_req(2, Kind::DvmComplete, 0, 9, 0b0010));
+    assert!(said(&t.ck, Rule::DvmSyncComplete, "before the Sync's AC handshake"), "{:?}", t.ck.violations);
+    // the Complete reaches the initiator before the recipients' Completes
+    let ck = dvm_flow(5);
+    assert!(said(&ck, Rule::DvmSyncComplete, "DVM Complete to the initiator with Completes"), "{:?}", ck.violations);
+}
+
+// ---- limits found by the limit mutants (tools/mutate/run.sh, `lit:` kind): the boundary itself, not one step inside it
+
+#[test]
+fn write_back_incr_may_have_16_beats_and_not_17() {
+    let wb = |len: u8| {
+        let mut t = Tb::new();
+        let mut r = areq(0, Kind::WriteBack, A, 2);
+        r.len = len;
+        r.size = 0;
+        t.req(r);
+        t.ck
+    };
+    assert!(!wb(15).fired(Rule::WbWithinLine), "16 one-byte beats inside a line are legal");
+    assert!(wb(16).fired(Rule::WbWithinLine), "17 beats are over the 16-beat limit");
+}
+
+#[test]
+fn write_back_wrap_may_fill_the_line_and_not_more() {
+    let wb = |len: u8| {
+        let mut t = Tb::new();
+        let mut r = areq(0, Kind::WriteBack, A, 2);
+        r.burst = amba::types::WRAP;
+        r.len = len;
+        r.size = 4;
+        t.req(r);
+        t.ck
+    };
+    assert!(!wb(3).fired(Rule::WbWithinLine), "4 beats of 16 bytes fill a 64-byte line exactly");
+    assert!(wb(7).fired(Rule::WbWithinLine), "8 beats of 16 bytes are two lines");
+}

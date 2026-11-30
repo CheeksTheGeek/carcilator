@@ -217,7 +217,12 @@ impl Checker {
         &self.cfg
     }
 
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn v(&mut self, rule: Rule, msg: impl Into<String>) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(Violation { cycle: self.cycle, rule, msg: msg.into() });
     }
 
@@ -251,7 +256,7 @@ impl Checker {
         if !self.cfg_checked {
             self.cfg_checked = true;
             let b = self.cfg.data_bytes;
-            if !(b.is_power_of_two() && b <= 128) {
+            if !(b.is_power_of_two() && b as u64 <= crate::lim("ahb_max_bytes", 128)) {
                 self.v(Rule::CfgDataWidth, format!("data bus is {} bits", b * 8));
             }
         }
@@ -348,7 +353,7 @@ impl Checker {
         }
         if !s.hready {
             self.stall += 1;
-            if self.cfg.timeout > 0 && self.stall == self.cfg.timeout + 1 {
+            if self.cfg.timeout > 0 && u64::from(self.stall) == crate::lim("ahb_timeout", u64::from(self.cfg.timeout)) + 1 {
                 self.v(Rule::Timeout, format!("HREADY LOW for more than {} cycles", self.cfg.timeout));
             }
         } else {
@@ -447,7 +452,7 @@ impl Checker {
                 if m.haddr & (size - 1) != 0 {
                     self.v(Rule::Unaligned, format!("{:#x} is not aligned to {} bytes", m.haddr, size));
                 }
-                if size > self.cfg.data_bytes as u64 {
+                if size > crate::lim("ahb_size_bus", self.cfg.data_bytes as u64) {
                     self.v(Rule::SizeExceedsBus, format!("HSIZE {} exceeds the {}-byte bus", m.hsize, self.cfg.data_bytes));
                 }
                 let beats = addr::beats(m.hburst);
@@ -488,7 +493,7 @@ impl Checker {
                         if m.haddr & (addr::size_bytes(b.size) - 1) != 0 {
                             self.v(Rule::Unaligned, format!("{:#x} is not aligned", m.haddr));
                         }
-                        if b.kind == INCR && b.start >> 10 != m.haddr >> 10 {
+                        if b.kind == INCR && b.start >> crate::lim("ahb_1k_shift", 10) != m.haddr >> crate::lim("ahb_1k_shift", 10) {
                             self.v(Rule::Cross1K, format!("INCR burst from {:#x} reached {:#x}, across a 1KB boundary", b.start, m.haddr));
                         }
                         if b.excl || (self.cfg.excl && m.hexcl) {

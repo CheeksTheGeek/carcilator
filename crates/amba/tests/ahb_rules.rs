@@ -548,3 +548,103 @@ fn catalogue_matches_checker() {
     }
     eprintln!("ahb catalogue: {} checked rules matched against {} Rule variants, {} not-checkable rows", rows.len(), Rule::all().count(), nc.len());
 }
+
+/// Report-site tests: a rule reported from several places must be caught at each of them (site-level mutation run, tools/mutate/run.sh).
+fn said(ck: &Checker, rule: Rule, text: &str) -> bool {
+    ck.violations.iter().any(|v| v.rule == rule && v.msg.contains(text))
+}
+
+#[test]
+fn site_incr_burst_crosses_1k_on_a_seq_beat() {
+    let mut t = Tb::new(lite());
+    t.ctl(false, W, INCR);
+    t.cyc(NONSEQ, 0x3fc);
+    t.cyc(SEQ, 0x400);
+    t.cyc(IDLE, 0);
+    assert!(said(&t.ck, Rule::Cross1K, "reached 0x400, across a 1KB boundary"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_busy_in_an_exclusive_transfer() {
+    let mut t = Tb::new(a5());
+    t.m.hexcl = true;
+    t.ctl(false, W, INCR);
+    t.cyc(NONSEQ, 0x100);
+    t.m.hexcl = false;
+    t.cyc(BUSY, 0x104);
+    t.cyc(IDLE, 0);
+    assert!(said(&t.ck, Rule::ExclMultiBeat, "BUSY in an exclusive transfer"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_fixed_burst_abandoned_by_nonseq() {
+    let mut t = Tb::new(lite());
+    t.ctl(false, W, INCR4);
+    t.cyc(NONSEQ, 0x100);
+    t.cyc(SEQ, 0x104);
+    t.cyc(NONSEQ, 0x200);
+    t.cyc(IDLE, 0);
+    assert!(said(&t.ck, Rule::FixedBurstEarlyEnd, "abandoned after 2 of 4 beats by NONSEQ"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_fixed_burst_unfinished_at_the_end() {
+    let mut t = Tb::new(lite());
+    t.ctl(false, W, INCR4);
+    t.cyc(NONSEQ, 0x100);
+    t.cyc(SEQ, 0x104);
+    t.cyc(BUSY, 0x108);
+    t.cyc(BUSY, 0x108);
+    t.ck.finish();
+    assert!(said(&t.ck, Rule::OutstandingAtEnd, "fixed-length burst is unfinished"), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn site_unaligned_seq_beat() {
+    let mut t = Tb::new(lite());
+    t.ctl(false, W, INCR4);
+    t.cyc(NONSEQ, 0x100);
+    t.cyc(SEQ, 0x105);
+    t.cyc(IDLE, 0);
+    assert!(t.ck.violations.iter().any(|v| v.rule == Rule::Unaligned && v.msg.ends_with("0x105 is not aligned")), "{:?}", t.ck.violations);
+}
+
+/// HREADY LOW for more than `timeout` cycles is reported on the (timeout + 1)-th cycle and not before.
+#[test]
+fn watchdog_fires_on_exactly_the_cycle_after_the_limit() {
+    let first = |waits: u32| {
+        let mut c = lite();
+        c.timeout = 10;
+        let mut t = Tb::new(c);
+        t.ctl(false, W, SINGLE);
+        t.cyc(NONSEQ, 0x100);
+        for _ in 0..waits {
+            t.wait(IDLE, 0);
+        }
+        t.ck.fired(Rule::Timeout)
+    };
+    assert!(!first(10), "reported at the limit itself");
+    assert!(first(11), "not reported one cycle after the limit");
+}
+
+#[test]
+fn data_bus_of_128_bytes_is_the_widest_and_256_is_not_allowed() {
+    let t = Tb::new(AhbCfg::lite(128));
+    assert!(!t.ck.fired(Rule::CfgDataWidth), "{:?}", t.ck.violations);
+    let t = Tb::new(AhbCfg::lite(256));
+    assert!(t.ck.fired(Rule::CfgDataWidth), "{:?}", t.ck.violations);
+}
+
+#[test]
+fn size_wider_than_a_one_byte_ahb_bus_is_flagged() {
+    let mut t = Tb::new(AhbCfg::lite(1));
+    t.ctl(false, 0, SINGLE);
+    t.cyc(NONSEQ, 0x100);
+    t.cyc(IDLE, 0);
+    assert!(!t.ck.fired(Rule::SizeExceedsBus), "{:?}", t.ck.violations);
+    let mut t = Tb::new(AhbCfg::lite(1));
+    t.ctl(false, 1, SINGLE);
+    t.cyc(NONSEQ, 0x100);
+    t.cyc(IDLE, 0);
+    assert!(said(&t.ck, Rule::SizeExceedsBus, "exceeds the 1-byte bus"), "{:?}", t.ck.violations);
+}

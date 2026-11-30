@@ -810,7 +810,12 @@ impl Checker {
     pub fn fired_count(&self, r: Rule) -> usize {
         self.violations.iter().filter(|v| v.rule == r).count()
     }
+    #[cfg_attr(feature = "mutation", track_caller)]
     fn viol(&mut self, rule: Rule, link: Option<usize>, msg: String) {
+        #[cfg(feature = "mutation")]
+        if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+            return;
+        }
         self.violations.push(Violation { cycle: self.cycle, rule, link, msg });
     }
     fn bump(&mut self, k: &'static str) {
@@ -846,7 +851,7 @@ impl Checker {
         if !running && !(d.ack && !d.req) {
             self.viol(Rule::CreditInactive, Some(link), format!("L-credit on {ch:?} while the link is not RUN"));
         }
-        if held > 15 {
+        if u64::from(held) > crate::lim("chi_credit_max", 15) {
             self.viol(Rule::CreditOverflow, Some(link), format!("{held} credits outstanding on {ch:?}"));
         }
     }
@@ -1007,7 +1012,7 @@ impl Checker {
         }
         self.dvm_snoops.remove(&key);
         let n = self.active.keys().filter(|k| k.0 == link && k.1 == f.src).count();
-        if n >= 1024 {
+        if n as u64 >= crate::lim("chi_max_outstanding", 1024) {
             self.viol(Rule::MaxOutstanding, Some(link), format!("{} outstanding transactions", n + 1));
         }
         let dwt = f.snp_attr && matches!(f.opcode, op::WRITE_NO_SNP_PTL | op::WRITE_NO_SNP_FULL);
@@ -1082,7 +1087,7 @@ impl Checker {
         if f.addr >> 3 & 1 != 0 {
             bad.push("Addr[3] set".to_string());
         }
-        if ty > 4 {
+        if ty > crate::lim("chi_dvm_type_max", 4) {
             bad.push(format!("DVMOp type {ty} is reserved"));
         }
         if f.exp_ack || f.excl || f.mem_attr != 0 {
@@ -1104,7 +1109,7 @@ impl Checker {
         }
         let atomic = is_atomic(o);
         let line_sized = !atomic && !matches!(o, READ_NO_SNP | WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL | WRITE_BACK_PTL | 0x11);
-        if f.size > 6 || (line_sized && f.size != 6) {
+        if u64::from(f.size) > crate::lim("chi_size_max", 6) || (line_sized && f.size != 6) {
             self.viol(Rule::ReqSize, Some(link), format!("{} Size {}", req_name(o), f.size));
         }
         // an atomic from the Home to a Subordinate has SnpAttr 0 (E.b 2.9.4)
@@ -1794,10 +1799,10 @@ impl Checker {
             self.reported.insert((node, line), to);
         }
         let holders: Vec<(u16, St)> = self.reported.iter().filter(|((_, l), _)| *l == line).map(|((n, _), s)| (*n, *s)).collect();
-        if holders.len() > 1 && holders.iter().any(|(_, s)| s.unique()) {
+        if holders.len() as u64 > crate::lim("chi_swmr_holders", 1) && holders.iter().any(|(_, s)| s.unique()) {
             self.viol(Rule::UniqueNotExclusive, None, format!("line {line:#x} held {holders:?}"));
         }
-        if holders.iter().filter(|(_, s)| s.dirty()).count() > 1 {
+        if holders.iter().filter(|(_, s)| s.dirty()).count() as u64 > crate::lim("chi_dirty_max", 1) {
             self.viol(Rule::TwoDirtyOwners, None, format!("line {line:#x} held {holders:?}"));
         }
     }

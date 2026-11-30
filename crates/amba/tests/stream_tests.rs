@@ -414,3 +414,17 @@ fn lite_driver_against_register_block() {
         assert!(drv.errors().is_empty(), "{:?}", drv.errors());
     }
 }
+
+/// Report-site test (site-level mutation run, tools/mutate/run.sh): the continuous-packet rule is also reported on the last beat (null bytes below data bytes).
+#[test]
+fn site_continuous_last_beat_null_below_data() {
+    let mut cfg = base();
+    cfg.continuous = true;
+    cfg.has_strb = false;
+    let mut s = Sc::new(cfg.clone());
+    s.xfer(beat(&cfg, false));
+    let mut b = beat(&cfg, true);
+    b.keep = 0b1011;
+    s.xfer(b);
+    assert!(s.ck.violations.iter().any(|v| v.rule == StreamRule::ContinuousNull && v.msg.contains("null bytes below data bytes")), "{:?}", s.ck.violations);
+}

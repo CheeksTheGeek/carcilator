@@ -6,6 +6,7 @@
 
 use crate::credit::{self, AppCredits, INIT_GAP};
 use crate::{has_data, tlp, Cycle, Mode, Tlp, SEG_DWS};
+use pcie4_axis::tlprules::{self, Class, CplTracker};
 use std::collections::{HashMap, HashSet};
 
 /// (rule ID, who: `A` application, `M` model, `AM` both).
@@ -20,7 +21,23 @@ pub const RULES: &[(&str, &str)] = &[
     ("RT-IN-01", "A"), ("RT-IN-02", "A"), ("RT-IN-03", "A"), ("RT-IN-04", "A"), ("RT-IN-05", "A"),
     ("RT-RC-01", "A"), ("RT-RC-02", "A"), ("RT-RC-03", "M"),
     ("RT-FL-01", "A"), ("RT-FL-02", "M"), ("RT-FL-03", "A"), ("RT-FL-04", "A"),
+    ("RT-TL-01", "AM"), ("RT-TL-02", "AM"), ("RT-TL-03", "AM"), ("RT-TL-04", "AM"), ("RT-TL-05", "AM"), ("RT-TL-06", "AM"),
+    ("RT-TL-07", "AM"), ("RT-TL-08", "AM"),
 ];
+
+/// The RT-TL rule of a PCIe Base Specification finding (`pcie4_axis::tlprules`).
+fn tl_rule(c: Class) -> &'static str {
+    match c {
+        Class::Be => "RT-TL-01",
+        Class::Addr => "RT-TL-02",
+        Class::IoCfg => "RT-TL-03",
+        Class::Atomic => "RT-TL-04",
+        Class::Msg => "RT-TL-05",
+        Class::CplFields => "RT-TL-06",
+        Class::Split => "RT-TL-07",
+        Class::CplVsReq => "RT-TL-08",
+    }
+}
 
 /// Rules whose statement rests on an `[I]` in the document.
 pub const INFERRED: &[&str] = &["RT-FR-03", "RT-FR-10", "RT-CR-03", "RT-CR-04", "RT-CR-08", "RT-RD-02", "RT-FL-02", "RT-FL-03", "RT-FL-04", "RT-ID-04"];
@@ -125,11 +142,14 @@ pub struct CheckCfg {
     /// Credits the IP's TX FIFO lets the application overdraw (the guide gives no size, `[I]`).
     pub credit_slack: [u64; 2],
     pub max_violations: usize,
+    /// Read Completion Boundary (bytes) of the completer, 64 or 128: RT-TL-07 flags a Split Completion that ends off it (64 is the
+    /// smallest legal RCB and never reports a conforming completer).
+    pub rcb: u32,
 }
 
 impl CheckCfg {
     pub fn new(mode: Mode) -> Self {
-        CheckCfg { mode, funcs: 1, min_grant: 32, flr_limit: 25_000_000, flr_pulse_max: 8, flr_done_max: 2, credit_slack: [0, 0], max_violations: 64 }
+        CheckCfg { mode, funcs: 1, min_grant: 32, flr_limit: 25_000_000, flr_pulse_max: 8, flr_done_max: 2, credit_slack: [0, 0], max_violations: 64, rcb: 64 }
     }
 }
 
@@ -183,6 +203,10 @@ pub struct Checker {
     flr_rcvd_since: [u64; 8],
     flr_open: [bool; 8],
     outstanding: HashMap<u16, u32>,
+    /// Requests the application sent -> completions delivered on RX (key: 10-bit tag; the IP rewrites the Requester ID).
+    trk_tx: CplTracker,
+    /// Requests delivered on RX -> completions the application sends (key: Requester ID and tag).
+    trk_rx: CplTracker,
     last_cfg: CfgSnap,
 }
 
@@ -192,6 +216,7 @@ fn bit(v: u32, i: u32) -> bool {
 
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
+        let rcb = cfg.rcb;
         Checker {
             cfg,
             cycle: 0,
@@ -229,6 +254,8 @@ impl Checker {
             flr_rcvd_since: [0; 8],
             flr_open: [false; 8],
             outstanding: HashMap::new(),
+            trk_tx: CplTracker::new(rcb, false),
+            trk_rx: CplTracker::new(rcb, true),
             last_cfg: CfgSnap::default(),
         }
     }
@@ -384,6 +411,10 @@ impl Checker {
     }
 
     fn rx_eop(&mut self, t: &Tlp) {
+        self.tl_checks(t, true);
+        if has_data(t.hdr[0]) && t.data.len() * 4 > self.cfg_mps() {
+            self.v("RT-ID-03", format!("RX payload {} bytes exceeds Max Payload Size {}", t.data.len() * 4, self.cfg_mps()));
+        }
         // completions free their tag (the application owns the table; a completion nobody waits for is the application's concern)
         if tlp::typ(t.hdr[0]) == 0b01010 && t.hdr.len() >= 3 {
             let key = tag10(t.hdr[0], t.hdr[2] >> 8);
@@ -396,6 +427,23 @@ impl Checker {
                     self.outstanding.remove(&key);
                 }
             }
+        }
+    }
+
+    /// The PCIe Base Specification TLP rules (RT-TL-01..08) on a completed TLP: requests are checked on their own and recorded
+    /// for the completions that answer them; completions are checked against the request and as a Split Completion chain.
+    fn tl_checks(&mut self, t: &Tlp, rx: bool) {
+        let dw0 = t.hdr[0];
+        let mut found = tlprules::check_request(&t.hdr);
+        if matches!(tlp::typ(dw0), 0b01010 | 0b01011) {
+            found.extend(if rx { self.trk_tx.on_completion(&t.hdr) } else { self.trk_rx.on_completion(&t.hdr) });
+        } else if rx {
+            self.trk_rx.on_request(&t.hdr);
+        } else {
+            self.trk_tx.on_request(&t.hdr);
+        }
+        for f in found {
+            self.v(tl_rule(f.class), format!("{} TLP {:08x?}: {}", if rx { "RX" } else { "TX" }, t.hdr, f.msg));
         }
     }
 
@@ -412,8 +460,12 @@ impl Checker {
         let dw0 = t.hdr[0];
         let ty = tlp::typ(dw0);
         let len = usize::from(tlp::length_dw(dw0));
-        if has_data(dw0) && self.cfg.mode.segs() > 0 && len * 4 > self.cfg_mps() && ty != 0b01010 {
+        self.tl_checks(t, false);
+        if has_data(dw0) && len * 4 > self.cfg_mps() {
             self.v("RT-ID-03", format!("TX payload {} bytes exceeds Max Payload Size {}", len * 4, self.cfg_mps()));
+        }
+        if (ty == 0b00000 || ty == 0b00001) && !has_data(dw0) && len * 4 > self.last_cfg.mrrs.max(128) {
+            self.v("RT-ID-03", format!("read request of {} bytes exceeds Max Read Request Size {}", len * 4, self.last_cfg.mrrs.max(128)));
         }
         // credits
         if !self.app.consume(dw0, t.data.len()) {

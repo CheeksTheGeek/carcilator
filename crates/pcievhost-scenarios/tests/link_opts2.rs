@@ -246,7 +246,8 @@ async fn program(port: Port, node: u32, c: Cfg, log: Log) {
             Step::WidthAuto(n) => {
                 if node == 1 {
                     accepted = e.ltssm_autonomous_width(n).await;
-                } else if !c.hawd {
+                } else if !(c.hawd && n < i32::from(e.ltssm_x.obs.width.get())) {
+                    // (node 1 refuses a narrowing under Hardware Autonomous Width Disable, so its partner has no half to run; a widening runs)
                     e.ltssm_change_width(n, false).await;
                 }
             }
@@ -502,6 +503,9 @@ fn the_electrical_idle_minimum_is_800_ns_of_the_rate_left() {
     let t = |g: u32| speed_ei_ticks(ts(g));
     assert_eq!((t(1), t(2), t(3), t(4), t(5)), (200, 400, 800, 1600, 3200));
     assert_eq!((t(6), t(7), t(8)), (6400, 12800, 25600));
+    // the fallback minimum is 6 us (successful_speed_negotiation = 0b), 7.5 times as long
+    let f = |g: u32| speed_ei_ticks_ns(ts(g), SPEED_EI_MIN_FALLBACK_NS);
+    assert_eq!((f(1), f(2), f(3), f(4)), (1500, 3000, 6000, 12000));
 }
 
 /// A speed change whose RcvrLock fails at the new rate returns both ends to the previous rate: the failure is injected at one end
@@ -524,6 +528,10 @@ fn a_failed_lock_at_the_new_rate_falls_back_to_the_previous_one() {
             assert_eq!(log[1].bw & BW_AUTONOMOUS, 0);
             assert!(log[1].traffic_ok, "gen{train} -> gen{bad} node {node}: traffic after the fallback {:?}", log[1]);
             assert_eq!(log[1].eios_sent - log[0].eios_sent, 2, "EIOS for the change and again for the fallback");
+            // PCIe Base 6.0 4.2.7.4.3: the fallback entry to Recovery.Speed (successful_speed_negotiation = 0b) idles for at least
+            // 6 us of the rate being left, which is the failed new rate
+            let fb = speed_ei_ticks_ns(ts(bad), SPEED_EI_MIN_FALLBACK_NS) as u32;
+            assert!(r.pins[node].max_ei_run >= fb, "gen{train} -> gen{bad} node {node}: longest idle {} < the {} of the 6 us fallback minimum", r.pins[node].max_ei_run, fb);
             expect_coding(&log[2], then);
             assert_eq!(log[2].fallbacks, 1, "the later change did not fall back");
             assert!(log[2].traffic_ok, "gen{train} -> gen{then} node {node}: {:?}", log[2]);
@@ -625,6 +633,18 @@ fn an_autonomous_width_change_narrows_and_widens_the_link() {
     let refused = run(&Cfg { widths: [8, 8], train: 1, steps: vec![Step::WidthAuto(2)], autonomous: true, hawd: true, ..Cfg::default() });
     assert!(!refused.snaps[1][1].accepted, "Hardware Autonomous Width Disable is respected");
     assert_eq!(refused.snaps[0][1].obs_width, 8);
+}
+
+/// PCIe Base 6.0 4.2.7.5: Hardware Autonomous Width Disable forbids reducing the width for non-reliability reasons; an up-size to the
+/// configured width stays allowed (the L0p rules even require it). Narrowed by a requested change, the link widens autonomously
+/// with the bit set, and a further autonomous narrowing is refused.
+#[test]
+fn hardware_autonomous_width_disable_forbids_only_a_reduction() {
+    let r = run(&Cfg { widths: [16, 16], train: 1, steps: vec![Step::Width(4), Step::WidthAuto(16), Step::WidthAuto(8)], autonomous: true, hawd: true, ..Cfg::default() });
+    assert!(r.snaps[1][2].accepted, "an autonomous widening is allowed with Hardware Autonomous Width Disable set");
+    assert_eq!((r.snaps[0][2].obs_width, r.snaps[1][2].obs_width), (16, 16));
+    assert!(!r.snaps[1][3].accepted, "an autonomous narrowing is refused");
+    assert_eq!(r.snaps[0][3].obs_width, 16);
 }
 
 #[test]

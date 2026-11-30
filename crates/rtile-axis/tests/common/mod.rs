@@ -11,17 +11,22 @@ pub fn dw0(fmt: u8, ty: u8, len: usize) -> u32 {
     (u32::from(fmt) << 29) | (u32::from(ty) << 24) | (len as u32 & 0x3ff)
 }
 
+/// First/Last DW BE of an n-DW request: 1111 / 0000 for one DW, 1111 / 1111 for more (PCIe Base 2.2.5.1).
+fn be_of(n: usize) -> u32 {
+    if n == 1 { 0x0f } else { 0xff }
+}
+
 pub fn mwr(addr: u64, n: usize) -> Tlp {
     let data: Vec<u32> = (0..n as u32).map(|i| 0x1000_0000 + i).collect();
     if addr >> 32 != 0 {
-        Tlp { hdr: vec![dw0(3, 0, n), 0xf, (addr >> 32) as u32, addr as u32 & !3], data, ..Default::default() }
+        Tlp { hdr: vec![dw0(3, 0, n), be_of(n), (addr >> 32) as u32, addr as u32 & !3], data, ..Default::default() }
     } else {
-        Tlp { hdr: vec![dw0(2, 0, n), 0xf, addr as u32 & !3], data, ..Default::default() }
+        Tlp { hdr: vec![dw0(2, 0, n), be_of(n), addr as u32 & !3], data, ..Default::default() }
     }
 }
 
 pub fn mrd(addr: u64, n: usize, tag: u8) -> Tlp {
-    Tlp { hdr: vec![dw0(0, 0, n), u32::from(tag) << 8 | 0xf, addr as u32 & !3], ..Default::default() }
+    Tlp { hdr: vec![dw0(0, 0, n), u32::from(tag) << 8 | be_of(n), addr as u32 & !3], ..Default::default() }
 }
 
 pub fn cpld(tag: u8, n: usize) -> Tlp {

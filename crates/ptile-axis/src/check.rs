@@ -5,7 +5,8 @@
 //! `tests/rules_gate.rs` ties [`RULES`], the document's tables and the negative tests together.
 
 use crate::credit::{self, AppCredits};
-use crate::{bus_to_hdr, has_data, tlp, Cycle, Mode, Seg, Tlp};
+use crate::{bus_to_hdr, has_data, tlp, Cycle, Mode, Seg, Tlp, SEG_DWS};
+use pcie4_axis::tlprules::{self, Class, CplTracker};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// (rule ID, who: `A` application, `M` model, `AM` both).
@@ -24,6 +25,8 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-FL-05", "M"), ("PT-FL-06", "A"), ("PT-FL-07", "A"), ("PT-FL-08", "M"),
     ("PT-MP-01", "A"), ("PT-MP-02", "M"),
     ("PT-CI-01", "M"), ("PT-CI-02", "M"), ("PT-CI-03", "M"), ("PT-CI-04", "A"), ("PT-CI-05", "A"), ("PT-CI-06", "M"),
+    ("PT-TL-01", "AM"), ("PT-TL-02", "AM"), ("PT-TL-03", "AM"), ("PT-TL-04", "AM"), ("PT-TL-05", "AM"), ("PT-TL-06", "AM"),
+    ("PT-TL-07", "AM"), ("PT-TL-08", "AM"),
 ];
 
 /// Configuration intercept interface timing of the model (`[I]`: the guide's Fig. 41 gives no numbers): `cii_req_o` is high at least this many cycles,
@@ -31,6 +34,20 @@ pub const RULES: &[(&str, &str)] = &[
 pub const CII_MIN: u32 = 6;
 pub const CII_LAT: u32 = 3;
 pub const CII_GAP: u32 = 2;
+
+/// The PT-TL rule of a PCIe Base Specification finding (`pcie4_axis::tlprules`).
+fn tl_rule(c: Class) -> &'static str {
+    match c {
+        Class::Be => "PT-TL-01",
+        Class::Addr => "PT-TL-02",
+        Class::IoCfg => "PT-TL-03",
+        Class::Atomic => "PT-TL-04",
+        Class::Msg => "PT-TL-05",
+        Class::CplFields => "PT-TL-06",
+        Class::Split => "PT-TL-07",
+        Class::CplVsReq => "PT-TL-08",
+    }
+}
 
 /// Rules whose statement rests on an `[I]` in the document.
 pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06"];
@@ -191,6 +208,9 @@ pub struct CheckCfg {
     pub credit_slack: [u32; 2],
     /// Stop reporting after this many violations.
     pub max_violations: usize,
+    /// Read Completion Boundary (bytes) of the completer, 64 or 128: PT-TL-07 flags a Split Completion that ends off it (64 is the
+    /// smallest legal RCB and never reports a conforming completer).
+    pub rcb: u32,
 }
 
 impl CheckCfg {
@@ -216,6 +236,7 @@ impl CheckCfg {
             dl_timer_window: 64,
             credit_slack: [0, 0],
             max_violations: 100,
+            rcb: 64,
         }
     }
 }
@@ -250,6 +271,10 @@ pub struct Checker {
     rxbuf_first: [bool; 3],
     outstanding: HashMap<u16, (u32, u8)>,
     tag10_en: bool,
+    /// Requests the application sent -> completions delivered on RX (key: 10-bit tag; the IP rewrites the Requester ID).
+    trk_tx: CplTracker,
+    /// Requests delivered on RX -> completions the application sends (key: Requester ID and tag).
+    trk_rx: CplTracker,
     np_hdr_out: u32,
     tl: HashMap<(u8, u8), u16>,
     prev_add: Option<(u8, u8)>,
@@ -310,6 +335,7 @@ fn supported(dw0: u32) -> bool {
 
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Self {
+        let rcb = cfg.rcb;
         Checker {
             cfg,
             cycle: 0,
@@ -329,6 +355,8 @@ impl Checker {
             rxbuf_first: [false; 3],
             outstanding: HashMap::new(),
             tag10_en: false,
+            trk_tx: CplTracker::new(rcb, false),
+            trk_rx: CplTracker::new(rcb, true),
             np_hdr_out: 0,
             tl: HashMap::new(),
             prev_add: None,
@@ -557,10 +585,10 @@ impl Checker {
     }
 
     fn rx_eop(&mut self, t: &Tlp) {
+        self.tl_checks(t, true);
         if let Some(m) = self.mps()
             && t.data.len() * 4 > m
             && has_data(t.hdr[0])
-            && tlp::typ(t.hdr[0]) != 0b01010
         {
             self.v("PT-RX-04", format!("RX payload {} bytes exceeds Max Payload Size {m}", t.data.len() * 4));
         }
@@ -596,6 +624,23 @@ impl Checker {
         }
     }
 
+    /// The PCIe Base Specification TLP rules (PT-TL-01..08) on a completed TLP: requests are checked on their own and recorded
+    /// for the completions that answer them; completions are checked against the request and as a Split Completion chain.
+    fn tl_checks(&mut self, t: &Tlp, rx: bool) {
+        let dw0 = t.hdr[0];
+        let mut found = tlprules::check_request(&t.hdr);
+        if matches!(tlp::typ(dw0), 0b01010 | 0b01011) {
+            found.extend(if rx { self.trk_tx.on_completion(&t.hdr) } else { self.trk_rx.on_completion(&t.hdr) });
+        } else if rx {
+            self.trk_rx.on_request(&t.hdr);
+        } else {
+            self.trk_tx.on_request(&t.hdr);
+        }
+        for f in found {
+            self.v(tl_rule(f.class), format!("{} TLP {:08x?}: {}", if rx { "RX" } else { "TX" }, t.hdr, f.msg));
+        }
+    }
+
     fn tx_sop(&mut self, t: &Tlp, sg: &Seg) {
         // PT-ID-01: function numbers in the ID field of the header bus
         let id = sg.hdr[2] >> 16;
@@ -617,10 +662,11 @@ impl Checker {
         let dw0 = t.hdr[0];
         let ty = tlp::typ(dw0);
         let len = usize::from(tlp::length_dw(dw0));
-        if has_data(dw0) && let Some(m) = self.mps() && len * 4 > m && ty != 0b01010 {
+        self.tl_checks(t, false);
+        if has_data(dw0) && let Some(m) = self.mps() && len * 4 > m {
             self.v("PT-ID-03", format!("TX payload {} bytes exceeds Max Payload Size {m}", len * 4));
         }
-        if ty == 0b00000 && !has_data(dw0) && let Some(m) = self.mrrs() && len * 4 > m {
+        if (ty == 0b00000 || ty == 0b00001) && !has_data(dw0) && let Some(m) = self.mrrs() && len * 4 > m {
             self.v("PT-ID-03", format!("read request of {} bytes exceeds Max Read Request Size {m}", len * 4));
         }
         // credits

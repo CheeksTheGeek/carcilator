@@ -56,6 +56,11 @@ pub struct LoopState {
     pub bdat_rx: u64,
     pub bcnt_tx: u32,
     pub exits: u32,
+    /// Master: BRST probes sent before the slave's echo came back (the entry handshake); the echo of a BRST has been seen.
+    pub probes: u32,
+    synced: bool,
+    /// Slave: the first COM arrived (symbol lock): nothing is retransmitted before it.
+    locked: bool,
 }
 
 impl Mac {
@@ -90,6 +95,9 @@ impl Mac {
                 self.lb.hist.pop_front();
             }
             let h: Vec<Sym> = self.lb.hist.iter().copied().collect();
+            if h.len() >= 2 && h[h.len() - 2] == Sym::k(COM) && h[h.len() - 1] == Sym::k(K28_7) {
+                self.lb.synced = true;
+            }
             if h.len() == 4 && h[0] == Sym::k(K28_3) && h[1] == Sym::k(K28_3) && !h[2].k && !h[3].k && h[2].d == h[3].d && self.lb.berc_tx as usize > self.lb.reports.len() {
                 self.lb.reports.push(h[2].d);
             }
@@ -97,6 +105,12 @@ impl Mac {
         }
         let fault = self.fault;
         let lb = &mut self.lb;
+        if s.k && s.d == COM {
+            lb.locked = true;
+        }
+        if !lb.locked {
+            return;
+        }
         let out = if s.k && s.d == COM {
             lb.scr.lfsr = 0xffff;
             lb.pending_com = true;
@@ -160,7 +174,14 @@ impl Mac {
                 None => Item::Idle,
             };
         }
-        if self.lb.out.is_empty() {
+        if self.lb.out.is_empty() && !self.lb.synced && self.cfg.lb_wait_slave {
+            // Loopback entry (defined here: 7.5.11 has no handshake, the two ports leave Polling.Idle independently and a BRST sent before the slave is in Loopback.Active is lost): the master
+            // sends BRST ordered sets ("any number of consecutive BRST may be received", 6.8.4.1) until one comes back, which only a slave in Loopback.Active retransmits (7.5.11.3.1)
+            self.lb.scr.lfsr = 0xffff;
+            self.lb.out.push_back(Sym::k(COM));
+            self.lb.out.push_back(Sym::k(K28_7));
+            self.lb.probes += 1;
+        } else if self.lb.out.is_empty() {
             // the master's next command; after a BERC it goes on with BDAT until the BCNT came back (or 4000 ticks passed)
             let waiting = self.lb.reports.len() < self.lb.berc_tx as usize && self.lb.wait < 4000;
             if waiting {

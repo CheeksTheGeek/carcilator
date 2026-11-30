@@ -135,7 +135,22 @@ impl CheckCfg {
     /// A Gen 1x2 line: the Gen 1 limits with the SKP interval counted per lane (2 x 354 symbols plus half a maximum data packet, 1258 lane ticks, defined here; the
     /// specification states only the transmitter algorithm Y / 354 per lane, README 8).
     pub fn gen1x2() -> CheckCfg {
-        CheckCfg { x2: true, skp_limit: 1258, ..CheckCfg::default() }
+        let mut c = CheckCfg { x2: true, skp_limit: 1258, ..CheckCfg::default() };
+        c.scale_ticks(2, 1);
+        c
+    }
+
+    /// The limits counted in ticks, times `num / den`: a Gen 1x2 checker ticks once per striped symbol (1000 ps, half a lane tick), so a limit of the x1 line (2000 ps ticks)
+    /// doubles when the width is two lanes and halves again when it falls back; Gen 2x2 keeps its 825 ps tick (README 7.14).
+    pub fn scale_ticks(&mut self, num: u64, den: u64) {
+        let f = |v: u64| v * num / den;
+        self.portcap_timeout = f(self.portcap_timeout);
+        self.warm_class = f(self.warm_class);
+        self.treset = (f(self.treset.0), f(self.treset.1));
+        self.treset_delay = (f(self.treset_delay.0), f(self.treset_delay.1));
+        self.treset_end_slack = f(self.treset_end_slack);
+        self.poll_timeout = f(self.poll_timeout);
+        self.act_timeout = f(self.act_timeout);
     }
 
     /// A Gen 2x2 line: the Gen 2 limits counted in 825 ps lane ticks (one tick carries one symbol of each lane). The SKP limit stays 2352 lane ticks (2 x 40 blocks plus one maximum
@@ -412,6 +427,9 @@ pub struct Checker {
     pub attempts: [u32; 2],
     pub u0_entries: u32,
     pub hp: [u32; 2],
+    /// Largest header sequence number sent per direction (7 on a SuperSpeed link, 15 on a SuperSpeedPlus link: Gen 1x2, Gen 2) and LCRD2_x (Type 2 credit) commands per direction.
+    pub max_seq: [u8; 2],
+    pub lcrd2: [u32; 2],
     next_adv: u64,
     /// Polling.LFPS attempt of each direction: start of its first burst, start of its last burst, whether `U3-T5` was reported, the start of the attempt that a symbol ended.
     poll0: [Option<u64>; 2],
@@ -447,7 +465,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default(), lb_seen: false, bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
+        Checker { neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], comp: CompSt::default(), lb_seen: false, bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -492,12 +510,18 @@ impl Checker {
         }
     }
 
+    /// SuperSpeedPlus link layer: Gen 2 and Gen 1x2 (USB 3.2 7.1.1: "The Gen 1x2 operation shall be based on SuperSpeedPlus USB"). Header sequence numbers are modulo 16 (7.2.2.1, 7.2.4.1),
+    /// credits are Type 1 / Type 2 (7.2.4.1.8, LCRD1_x / LCRD2_x), the Link Control Word is the SuperSpeedPlus one (Figure 7-6), and the Port Capability LMP reserves speed / buffers (Table 8-7).
+    fn splus(&self) -> bool {
+        self.cfg.gen2 || self.cfg.x2
+    }
+
     fn smask(&self) -> u8 {
-        if self.cfg.gen2 { 15 } else { 7 }
+        if self.splus() { 15 } else { 7 }
     }
 
     fn ncls(&self) -> usize {
-        if self.cfg.gen2 { 2 } else { 1 }
+        if self.splus() { 2 } else { 1 }
     }
 
     /// Header buffer credits per class: four, seven in Gen 2x2 (LCRD1_A..G, LCRD2_A..G, 7.2.4.1.2, Table 7-5).
@@ -512,7 +536,7 @@ impl Checker {
 
     fn class_of(&self, p: &Result<Pkt, BadHdr>) -> usize {
         match p {
-            Ok(Pkt::Dp(d)) if self.cfg.gen2 && d.tt != TT_ISO && d.tt != TT_INT => 1,
+            Ok(Pkt::Dp(d)) if self.splus() && d.tt != TT_ISO && d.tt != TT_INT => 1,
             _ => 0,
         }
     }
@@ -1693,7 +1717,7 @@ impl Checker {
             self.flag(Rule::Reserved, t0, format!("reserved type / sub-type / field in header {:08x?}", p.dw));
         }
         let class = self.class_of(&pkt);
-        if !self.cfg.gen2 && matches!(pkt, Ok(Pkt::Dp(Dph { tt, .. })) | Ok(Pkt::Tp(Tp { tt, .. })) if tt != 0) {
+        if !self.splus() && matches!(pkt, Ok(Pkt::Dp(Dph { tt, .. })) | Ok(Pkt::Tp(Tp { tt, .. })) if tt != 0) {
             self.flag(Rule::Reserved, t0, "transfer type field set in a SuperSpeed header packet (reserved)".into());
         }
         if self.cfg.gen2 {
@@ -1731,6 +1755,7 @@ impl Checker {
             }
         }
         let m = self.smask();
+        self.max_seq[dir] = self.max_seq[dir].max(seq);
         let d = &mut self.d[dir];
         if d.unacked.contains(&seq) {
             if !p.lcw.dl {
@@ -1823,7 +1848,7 @@ impl Checker {
             self.flag(Rule::LcWords, t0, "link command words differ".into());
         }
         let x22 = self.cfg.gen2 && self.cfg.x2;
-        let (r0, r1) = (Lc::from_word_x(w0, self.cfg.gen2, x22), Lc::from_word_x(w1, self.cfg.gen2, x22));
+        let (r0, r1) = (Lc::from_word_x(w0, self.splus(), x22), Lc::from_word_x(w1, self.splus(), x22));
         for r in [r0, r1] {
             match r {
                 Err(false) => self.flag(Rule::Crc5Lc, t0, "link command CRC-5".into()),
@@ -1896,6 +1921,7 @@ impl Checker {
         match c {
             Lc::Lcrd(x) | Lc::Lcrd2(x) => {
                 let c = matches!(c, Lc::Lcrd2(_)) as usize;
+                self.lcrd2[dir] += c as u32;
                 if x != self.d[dir].cred_next[c] {
                     self.flag(Rule::CreditIndex, t0, format!("LCRD{}_{} where LCRD{0}_{} was due", c + 1, (b'A' + x) as char, (b'A' + self.d[dir].cred_next[c]) as char));
                 }
@@ -1999,7 +2025,7 @@ impl Checker {
                 if l.sub == LMP_PORT_CAP {
                     self.d[dir].portcap = true;
                     // Gen 1x1: speed bit 0 and four buffers; otherwise both fields are reserved (zero) (Table 8-7)
-                    let (speed, bufs) = if self.cfg.gen2 { (0, 0) } else { (1, 4) };
+                    let (speed, bufs) = if self.splus() { (0, 0) } else { (1, 4) };
                     let bad = (l.w0 & 0x7f) != speed || (l.dw1 & 0xff) != bufs || l.dir() == 0;
                     if bad {
                         self.flag(Rule::LmpFormat, t0, format!("Port Capability LMP speed {:02x} buffers {} direction {}", l.w0 & 0x7f, l.dw1 & 0xff, l.dir()));
@@ -2645,6 +2671,7 @@ impl Checker {
         self.cfg.x2 = x2;
         if !self.cfg.gen2 {
             self.cfg.skp_limit = if x2 { 1258 } else { 1808 };
+            if x2 { self.cfg.scale_ticks(2, 1) } else { self.cfg.scale_ticks(1, 2) }
         }
         let g = self.cfg.gen2;
         self.restart(g, t_ps);

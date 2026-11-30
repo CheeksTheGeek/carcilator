@@ -141,6 +141,22 @@ fn dmistat_reset_flag_lifetime() {
 }
 
 #[test]
+fn read_data_is_judged_only_against_a_dm_read() {
+    let go = |dm_read: Option<u32>| {
+        run(move |c| {
+            dr(c, ir::DMI, 41, u64::from(addr::HARTINFO) << 34 | 1, 0, 0);
+            if let Some(v) = dm_read {
+                r(c, addr::HARTINFO, v);
+            }
+            dr(c, ir::DMI, 41, 0, 0x55 << 2, 0);
+        })
+    };
+    assert_eq!(go(None), []);
+    assert_eq!(go(Some(0x55)), []);
+    assert_eq!(go(Some(0x56)), [Rule::ReadDataMatchesDm]);
+}
+
+#[test]
 fn busy_honours_idle_boundary() {
     let busy_after = |idle: u64, rti: u32| {
         run(move |c| {

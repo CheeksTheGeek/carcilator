@@ -109,7 +109,8 @@ def setup(w):
     os.makedirs(f'{d}/crates', exist_ok=True)
     if os.path.exists(f'{d}/crates/riscv-debug'):
         shutil.rmtree(f'{d}/crates/riscv-debug')
-    shutil.copytree(SRC, f'{d}/crates/riscv-debug', ignore=shutil.ignore_patterns('target'))
+    # copy_function=shutil.copy: the copies get a fresh mtime (copy2 keeps the old one, and cargo then trusts a stale artifact of an earlier mutant)
+    shutil.copytree(SRC, f'{d}/crates/riscv-debug', ignore=shutil.ignore_patterns('target'), copy_function=shutil.copy)
     for link, target in (('crates/periph', '/crates/periph'), ('docs', '/docs')):
         if not os.path.exists(f'{d}/{link}'):
             os.symlink(HERE + target, f'{d}/{link}')

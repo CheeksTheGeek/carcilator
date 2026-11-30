@@ -45,10 +45,10 @@ expect_fail() {  # label rule-regex
   if [ "$rc" -ne 0 ] && grep -aq "^PCIE4: FAIL.*$2" "$log" && ! grep -aq '^PCIE4: PASS' "$log"; then echo "    (expected failure naming '$2': seen)"
   else echo "    (expected a failure naming '$2': NOT seen)"; fail=1; fi
 }
-expect_vf_probe() {  # label: VF configuration read through hip_reconfig: the two VFs the program enabled read their Device ID, the one it never enabled and the one beyond TotalVFs read 0 (no probe line)
+expect_vf_probe() {  # label: VF configuration read through hip_reconfig: the two VFs the program enabled read Vendor ID and Device ID FFFFh (PCIe Base 9.3.4.1.1 / 9.3.4.1.2), the one it never enabled and the one beyond TotalVFs read 0 (no probe line)
   local log=$S/$1.run.log
-  if grep -aq 'probe (port 0, pf 0, vf 0, vf_active): configuration DW0 e0f0ffff' "$log" && grep -aq 'probe (port 0, pf 0, vf 1, vf_active): configuration DW0 e0f0ffff' "$log" \
-     && ! grep -aqE 'probe \(port 0, pf 0, vf (3|4),' "$log"; then echo "    (VF configuration through hip_reconfig: VF 0 and 1 read e0f0ffff, VF 3 (not enabled) and VF 4 (beyond TotalVFs) read 0)"
+  if grep -aq 'probe (port 0, pf 0, vf 0, vf_active): configuration DW0 ffffffff' "$log" && grep -aq 'probe (port 0, pf 0, vf 1, vf_active): configuration DW0 ffffffff' "$log" \
+     && ! grep -aqE 'probe \(port 0, pf 0, vf (3|4),' "$log"; then echo "    (VF configuration through hip_reconfig: VF 0 and 1 read ffffffff, VF 3 (not enabled) and VF 4 (beyond TotalVFs) read 0)"
   else echo "    (VF configuration reads through hip_reconfig: NOT as expected)"; fail=1; fi
 }
 expect_pass_n() {  # label ports: every port ends with PCIE4: PASS and RTILE-CHK: PASS

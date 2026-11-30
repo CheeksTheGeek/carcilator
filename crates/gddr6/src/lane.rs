@@ -329,7 +329,7 @@ impl Device {
                             lw.taken += 1;
                             erep = hit && lw.resolved & 1 == 0;
                             xrep = !hit && (u != 0 || du) && lw.resolved & 2 == 0;
-                            if erep {
+                        if erep {
                                 lw.resolved |= 1;
                             }
                             if xrep {

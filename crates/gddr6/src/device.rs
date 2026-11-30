@@ -914,6 +914,20 @@ impl Device {
                 }
             }
         }
+        // a row may stay active at most 9 x tREFI (Table 73 tRAS max)
+        let max_cyc = 9 * trefi / self.tck();
+        for c in 0..2 {
+            for b in 0..16 {
+                let bk = self.ch[c].banks[b];
+                if bk.open
+                    && let Some(a) = bk.last_act
+                    && self.cycle > a + max_cyc
+                {
+                    self.viol(c, Rule::tRAS_max, format!("bank {b} active for {} clocks, 9 x tREFI = {max_cyc}", self.cycle - a));
+                    self.ch[c].banks[b].last_act = Some(self.cycle);
+                }
+            }
+        }
         // power-down duration
         for c in 0..2 {
             if let Mode::PowerDown { .. } = self.ch[c].mode {
@@ -933,5 +947,12 @@ impl Device {
     #[allow(dead_code)]
     pub(crate) fn cmd_name(c: &Cmd) -> &'static str {
         c.abbr()
+    }
+}
+
+impl Device {
+    /// Test hook: (phase detector reading in ps, trained reading) of lane `b` of channel `c`.
+    pub fn lane_dbg(&self, c: usize, b: usize) -> (Option<i64>, i64) {
+        (self.lanes[c][b].eps, self.lanes[c][b].sync_eps)
     }
 }

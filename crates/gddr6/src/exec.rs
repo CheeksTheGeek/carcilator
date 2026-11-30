@@ -318,16 +318,11 @@ impl Device {
                 if (op >> 7) & 1 == 1 {
                     self.viol(c, Rule::MR_reserved, "MR0 OP7 test mode");
                 }
-                if m.rl().is_none() {
-                    self.viol(c, Rule::MR_RL, format!("RL code {} is RFU", m.rl_code()));
-                }
                 if let Some(wr) = m.wr() {
                     let need = self.tim.nck("tWR");
                     if wr < need {
                         self.viol(c, Rule::MR_WR, format!("WR = {wr} < RU(tWR/tCK) = {need}"));
                     }
-                } else {
-                    self.viol(c, Rule::MR_WR, format!("WR code {} is RFU", m.wr_code()));
                 }
             }
             3 => {
@@ -386,9 +381,6 @@ impl Device {
                 }
             }
             12 => {
-                if m.rl().is_none() {
-                    self.viol(c, Rule::MR_RL, format!("RL code {} is RFU", m.rl_code()));
-                }
                 if m.crcwl().is_none() {
                     self.viol(c, Rule::MR_CRCWL, "CRCWL code is RFU");
                 }
@@ -565,8 +557,6 @@ impl Device {
                         break;
                     }
                 }
-                let n = self.tim.nck("tRFC");
-                let _ = n;
                 let rfc = self.tim.row("tRFCab").and_then(|r| r.min).map_or(1, |x| x.nck);
                 self.need(c, Rule::tRFC, self.ch[c].last_refab, rfc, "REFab to REFab");
                 let rr = self.tim.nck("tRREFD");
@@ -668,7 +658,7 @@ impl Device {
         if cycle < wr_end {
             self.viol(c, Rule::tWRSRE, format!("{what} {} clocks before write data is in the array and CRC is out", wr_end - cycle));
         }
-        let (a, p, r, m) = (self.tim.nck("tACTPDE"), self.tim.nck("tPREPDE"), self.tim.nck("tREFPDE"), self.tim.nck("tMRSPDE"));
+        let (a, p, r, m) = (self.tim.nck("tACTPDE"), self.tim.nck("tPREPDE"), self.tim.nck("tREFPDE"), self.tim.nck("tMOD"));
         let tref = self.tim.ps("tREFPDE").max(4 * self.tck());
         let rn = self.tim.ru(tref).max(r);
         self.need(c, Rule::tACTPDE, self.ch[c].last_act_any, a, "ACTIVATE to PDE/SRE");
@@ -864,6 +854,10 @@ impl Device {
             self.viol(c, Rule::ce_2ch, "CE = L in two channel mode");
         }
         let b = bank as usize;
+        if self.ch[c].mr.rl().is_none() {
+            let code = self.ch[c].mr.rl_code();
+            self.viol(c, Rule::MR_RL, format!("READ with RL code {code} (RFU)"));
+        }
         let rl = self.ch[c].mr.rl().unwrap_or(9) as u64;
         let crcrl = self.ch[c].mr.crcrl() as u64;
         let crc = self.ch[c].mr.rdcrc() && !self.ch[c].mr.rdqs();
@@ -899,6 +893,10 @@ impl Device {
             self.viol(c, Rule::ce_2ch, "CE = L in two channel mode");
         }
         let b = bank as usize;
+        if self.ch[c].mr.wr().is_none() {
+            let code = self.ch[c].mr.wr_code();
+            self.viol(c, Rule::MR_WR, format!("WRITE with WR code {code} (RFU)"));
+        }
         let wl = self.ch[c].mr.wl() as u64;
         let crcwl = self.ch[c].mr.crcwl().unwrap_or(10) as u64;
         let wrnck = self.wr_nck(c) as u64;

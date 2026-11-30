@@ -57,6 +57,6 @@ LPDDR4X: see features.md (JESD209-4E has no digital 4X difference; JESD209-4-1 i
 
 ## Not modelled (gaps)
 
-Post package repair (MR4 OP4 and Table 178), CBT mode 2 of byte mode, analog ODT turn-on/off timing (tODTon/tODToff) and the Rx eye beyond TdIVW (TdIPW, slew),
+Post package repair (MR4 OP4 and Table 178), CBT mode 2 of byte mode (MR12 OP7; a separate protocol, not started), analog ODT turn-on/off timing (tODTon/tODToff: device outputs, no controller-side rule; ODT stays a recorded setting) and the Rx eye beyond TdIVW (TdIPW, slew),
 tCKPRDQS / tCKPSTDQS / tWLWPRE (controller side detail of write leveling), the device outputs tADR / tMRZ / tSDO / tWLO / tCKEHDQS, the power sequencing of
 Table 9 (tINIT0, tCKb). The 4X electrical differences (JESD209-4-1) are not in the specification text at hand.

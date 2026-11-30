@@ -24,6 +24,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-FL-05", "M"), ("PT-FL-06", "A"), ("PT-FL-07", "A"), ("PT-FL-08", "M"),
     ("PT-MP-01", "A"), ("PT-MP-02", "M"),
     ("PT-CI-01", "M"), ("PT-CI-02", "M"), ("PT-CI-03", "M"), ("PT-CI-04", "A"), ("PT-CI-05", "A"), ("PT-CI-06", "M"),
+    ("PT-RP-01", "A"), ("PT-RP-02", "A"), ("PT-RP-03", "A"),
 ];
 
 /// Configuration intercept interface timing of the model (`[I]`: the guide's Fig. 41 gives no numbers): `cii_req_o` is high at least this many cycles,
@@ -33,7 +34,7 @@ pub const CII_LAT: u32 = 3;
 pub const CII_GAP: u32 = 2;
 
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06"];
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06", "PT-RP-02", "PT-RP-03"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -100,6 +101,10 @@ pub struct Sample {
     pub cii_dout: u32,
     pub cii_halt: bool,
     pub cii_override_en: bool,
+    /// Root Port mode: the Secondary Bus Number and the Memory Base / Limit registers of the Root Port's own configuration space (Type 1 header 0x19, 0x20, 0x22).
+    pub rp_sec_bus: u8,
+    pub rp_mem_base: u16,
+    pub rp_mem_limit: u16,
 }
 
 impl Sample {
@@ -147,6 +152,9 @@ impl Sample {
             cii_dout: 0,
             cii_halt: false,
             cii_override_en: false,
+            rp_sec_bus: 0,
+            rp_mem_base: 0,
+            rp_mem_limit: 0,
         }
     }
 }
@@ -161,6 +169,8 @@ pub struct CheckCfg {
     pub cii: bool,
     /// PT-CI-04 `[I]`: cycles the application may hold `cii_halt_i` (a configuration request that waits longer is hung).
     pub cii_halt_limit: u64,
+    /// Root Port mode (the user's logic is the root port): PT-RP-01..03; the function / VF / interrupt / FLR rules of the endpoint have nothing to check.
+    pub rp: bool,
     /// Which port of a bifurcated IP this is (0..3); ports 1..3 are the x8 / x4 controllers.
     pub port: u8,
     /// Lanes of this port (0 = not checked).
@@ -201,6 +211,7 @@ impl CheckCfg {
             sriov: false,
             cii: false,
             cii_halt_limit: 100_000,
+            rp: false,
             port: 0,
             lanes: 0,
             vfs: [0; 8],
@@ -280,6 +291,8 @@ pub struct Checker {
     cii_idle: u32,
     cii_seen: bool,
     cii_halt_run: u64,
+    rp_sec: u8,
+    rp_mem: (u16, u16),
 }
 
 fn bit(v: u32, i: u32) -> bool {
@@ -355,6 +368,8 @@ impl Checker {
             cii_idle: 0,
             cii_seen: false,
             cii_halt_run: 0,
+            rp_sec: 0,
+            rp_mem: (0, 0),
         }
     }
 
@@ -391,6 +406,8 @@ impl Checker {
         self.cycle += 1;
         self.tag10_en = s.tag10_en;
         self.vf_en = s.vf_enabled;
+        self.rp_sec = s.rp_sec_bus;
+        self.rp_mem = (s.rp_mem_base, s.rp_mem_limit);
         self.tx_done.clear();
         self.rx_done.clear();
         // ready history (index 0 = this cycle after the push)
@@ -599,6 +616,9 @@ impl Checker {
     fn tx_sop(&mut self, t: &Tlp, sg: &Seg) {
         // PT-ID-01: function numbers in the ID field of the header bus
         let id = sg.hdr[2] >> 16;
+        if self.cfg.rp && id != 0 {
+            self.v("PT-RP-01", format!("tx_st_hdr_i[95:80] = {id:#06x}: in Root Port mode the requester / completer ID field is 0 (the IP supplies the Root Port's ID)"));
+        }
         let (func, vfa, vfn) = fn_of_id(id);
         if func >= self.cfg.funcs || (vfa && !self.cfg.sriov) {
             self.v("PT-ID-01", format!("tx_st_hdr_i[95:80] = {id:#06x}: function {func} vf_active {vfa} (enabled functions {}, SR-IOV {})", self.cfg.funcs, self.cfg.sriov));
@@ -639,8 +659,21 @@ impl Checker {
         // MSI / interrupt rules
         self.check_msi(t);
         // non-posted requests: tag rules and the completion buffer
+        if self.cfg.rp {
+            // PT-RP-02: a Type 0 configuration request is for the bus below the Root Port; PT-RP-03: a memory request is inside the Memory Base / Limit window
+            if ty == 0b00100 && t.hdr.len() >= 3 && (t.hdr[2] >> 24) as u8 != self.rp_sec {
+                self.v("PT-RP-02", format!("a Type 0 configuration request for bus {} while the Secondary Bus Number is {}", t.hdr[2] >> 24, self.rp_sec));
+            }
+            if ty == 0b00000 && t.hdr.len() >= 3 {
+                let addr = if t.hdr.len() == 4 { u64::from(t.hdr[2]) << 32 | u64::from(t.hdr[3]) } else { u64::from(t.hdr[2]) };
+                let (base, limit) = (u64::from(self.rp_mem.0 & 0xfff0) << 16, u64::from(self.rp_mem.1 & 0xfff0) << 16 | 0xf_ffff);
+                if addr < base || addr > limit {
+                    self.v("PT-RP-03", format!("a memory request for {addr:#x} outside the Root Port's Memory Base / Limit window {base:#x}..{limit:#x}"));
+                }
+            }
+        }
         let np = credit::class(dw0) == Some(1);
-        if np && ty != 0b00100 {
+        if np && (ty != 0b00100 || self.cfg.rp) {
             let t8 = (t.hdr[1] >> 8 & 0xff) as u16;
             let t10 = if bit(dw0, 23) || bit(dw0, 19) { u16::from(bit(dw0, 23)) << 9 | u16::from(bit(dw0, 19)) << 8 | t8 } else { t8 };
             if t10 >= 256 && self.cfg.port > 0 {

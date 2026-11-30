@@ -187,7 +187,119 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             }
         }),
         ("RT-FL-04", |s, _| s[100].flr_completed = 1),
+        ("RT-VF-01", |s, c| {
+            sriov(s, c);
+            place_tx(s, 150, &from_fn(mwr(0x4000, 1), 0, Some(5))); // VF 5 of PF 0, which has 4 VFs
+        }),
+        ("RT-VF-02", |s, c| {
+            sriov(s, c);
+            place_tx(s, 150, &from_fn(mwr(0x4000, 1), 0, Some(3))); // VF 3 exists, only VFs 0 and 1 are enabled
+        }),
+        ("RT-VF-03", |s, c| {
+            sriov(s, c);
+            let mut t = mwr(0xA000, 1);
+            t.bar = 0;
+            t.vf_active = true;
+            t.vf_num = 3;
+            place_rx(s, 220, &[t]);
+        }),
+        ("RT-VF-04", |s, c| {
+            sriov(s, c);
+            // a read of tag 7 is sent by VF 1; its completion names function 0
+            place_tx(s, 150, &from_fn(mrd(0x1000, 4, 7), 0, Some(1)));
+            place_rx(s, 260, &[cpld(7, 4)]);
+        }),
+        ("RT-FL-05", |s, c| {
+            sriov(s, c);
+            for x in s[100..111].iter_mut() {
+                x.flr_rcvd_vf = true; // eleven cycles: not a pulse
+            }
+        }),
+        ("RT-FL-06", |s, c| {
+            sriov(s, c);
+            c.flr_limit_vf = 10;
+            s[100].flr_rcvd_vf = true;
+        }),
+        ("RT-FL-07", |s, c| {
+            sriov(s, c);
+            s[100].flr_completed_vf = true;
+        }),
+        ("RT-FL-08", |s, c| {
+            sriov(s, c);
+            c.flr_discard = true;
+            s[100].flr_rcvd_vf = true;
+            let mut t = mwr(0xA000, 1);
+            t.bar = 0;
+            t.vf_active = true;
+            t.vf_num = 0;
+            place_rx(s, 200, &[t]);
+        }),
+        ("RT-MP-01", |s, c| {
+            c.lanes = 8;
+            for x in s[100..].iter_mut() {
+                x.cfg.neg_width = 16; // x16 reported by an x8 port
+            }
+        }),
+        ("RT-CI-01", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 116, 0x40);
+            s[105].cii_dout = 0x1234; // the data changes while the request is held
+        }),
+        ("RT-CI-02", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 103, 0x40); // three cycles: shorter than the least
+        }),
+        ("RT-CI-03", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 116, 0x40);
+            for x in s[100..116].iter_mut() {
+                x.cii_func = 3; // one function is enabled
+            }
+        }),
+        ("RT-CI-04", |s, c| {
+            c.cii = true;
+            c.cii_halt_limit = 10;
+            for x in s[100..130].iter_mut() {
+                x.cii_halt = true;
+            }
+        }),
+        ("RT-CI-05", |s, c| {
+            c.cii = true;
+            s[100].cii_override_en = true; // no request
+        }),
+        ("RT-CI-06", |s, c| {
+            c.cii = true;
+            cii_req(s, 100, 116, 0x40);
+            cii_req(s, 117, 133, 0x44); // one idle cycle between the two
+        }),
     ]
+}
+
+/// A well-formed CII request in cycles `from..to`: the fields of a write of 0x5a to dword `addr`.
+fn cii_req(s: &mut [Sample], from: usize, to: usize, addr: u16) {
+    for x in s[from..to].iter_mut() {
+        x.cii_req = true;
+        x.cii_first_be = 0xf;
+        x.cii_wr = true;
+        x.cii_addr = addr;
+        x.cii_dout = 0x5a;
+    }
+}
+
+/// SR-IOV on: PF 0 with 4 VFs, 2 of them enabled.
+fn sriov(s: &mut [Sample], c: &mut CheckCfg) {
+    c.sriov = true;
+    c.vfs[0] = 4;
+    for x in s.iter_mut() {
+        x.vf_enabled[0] = 2;
+    }
+}
+
+/// The header's ID field names function `pf` (and VF `vf` when given): `tx_st_hdr_i[95:80]` = {vf_num, vf_active, func_num}.
+fn from_fn(mut t: Tlp, pf: u32, vf: Option<u32>) -> Tlp {
+    let id = vf.map_or(pf, |v| v << 4 | 8 | pf);
+    t.hdr[1] = t.hdr[1] & 0xffff | id << 16;
+    t
 }
 
 use rtile_axis::Tlp;

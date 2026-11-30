@@ -38,6 +38,12 @@ APP_SR.update({
     'cii_wr_vf_active': 'p0_cii_wr_vf_active_o', 'cii_vf_num': 'p0_cii_vf_num_o', 'cii_wr': 'p0_cii_wr_o', 'cii_addr': 'p0_cii_addr_o',
     'cii_dout': 'p0_cii_dout_o', 'cii_override_en': 'p0_cii_override_en_i', 'cii_override_din': 'p0_cii_override_din_i', 'cii_halt': 'p0_cii_halt_i',
 })
+# the Root Port application (rtl/ptile_rp_ref, the x4 ports of the 4x4 mode): the ports of an endpoint application minus the EP-only ones, plus the Hard IP reconfiguration interface
+APP_RP = {k: v for k, v in APP.items() if k not in ('app_int', 'flr_rcvd_pf', 'flr_completed_pf', 'tx_st_err', 'rx_st_bar_range')}
+APP_RP.update({
+    'hip_address': 'p0_hip_reconfig_address_i', 'hip_read': 'p0_hip_reconfig_read_i', 'hip_write': 'p0_hip_reconfig_write_i', 'hip_writedata': 'p0_hip_reconfig_writedata_i',
+    'hip_readdata': 'p0_hip_reconfig_readdata_o', 'hip_readdatavalid': 'p0_hip_reconfig_readdatavalid_o', 'hip_waitrequest': 'p0_hip_reconfig_waitrequest_o',
+})
 # application ports that are inputs of the application and may be missing in the shell (tied then); the rest of a missing port is left open
 APP_SR_IN = {'cii_req': 1, 'cii_hdr_first_be': 4, 'cii_func_num': 3, 'cii_wr_vf_active': 1, 'cii_vf_num': 11, 'cii_wr': 1, 'cii_addr': 10, 'cii_dout': 32}
 
@@ -74,6 +80,9 @@ def main():
     cii = any(gen_shell.is_cii(p) for p in plist)
     if nports > 1 and (x_ns is not None or no_flr):
         raise SystemExit('gen_tb: --x-tx-valid-ns / --no-flr-done are single-port options')
+    rp = P.ROLE[mode] == 'rp'
+    if rp:
+        app = 'rp'
     if app is None:
         app = 'sr' if (sriov or nports > 1 or any(p.get('FUNCS', 1) > 1 or p['X4'] for p in plist)) else 'ref'
     rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii)]
@@ -85,7 +94,7 @@ def main():
     L.append("  reg perst_r = 1'b0;")
     L.append("  initial #100000 perst_r = 1'b1;")
     L.append(f'  initial if (!$test$plusargs("PCIE4_VFIO_SOCK")) begin #({limit_ns}000); $display("PCIE4: FAIL (testbench time limit {limit_ns} ns)"); $fatal(1); end')
-    base = APP if app == 'ref' else APP_SR
+    base = APP_RP if app == 'rp' else APP if app == 'ref' else APP_SR
     amaps = [{k: gen_shell.pk(v, port) for k, v in base.items()} for port in range(nports)]
     used = {v for m in amaps for v in m.values() if v in width}
     for n, d, w in rows:
@@ -106,7 +115,9 @@ def main():
         nseg = 2 if cls == 'x16' else 1
         msix = f".MSIX_NV({min(p['MSIX_TABLE_SIZE'], 256)}), .MSIX_TBL_OFF({p['MSIX_TABLE_OFFSET'] if p['MSIX_ENABLE'] else 0}), .MSIX_PBA_OFF({p['MSIX_PBA_OFFSET'] if p['MSIX_ENABLE'] else 0})"
         inst = 'app' if nports == 1 else f'app_p{port}'
-        if app == 'ref':
+        if app == 'rp':
+            L.append(f"  ptile_rp_ref #(.SDW({4 if cls == 'x4' else 8}), .PORTID({port})) {inst} (")
+        elif app == 'ref':
             L.append(f"  ptile_ref #(.NSEG({nseg}), {msix}) {inst} (")
         else:
             vfs = ', '.join(f'.V{k}({p.get(f"VF_COUNT_{k}", 0)})' for k in range(4))
@@ -130,7 +141,7 @@ def main():
         L.append("  assign p0_flr_completed_pf_i = 8'd0;")
     L.append('endmodule')
     open(a[1], 'w').write('\n'.join(L) + '\n')
-    print(f'gen_tb: {a[1]}: tb with {name} ({mode}{", SR-IOV" if sriov else ""}) + {nports} x {"ptile_ref" if app == "ref" else "ptile_ref_sr"}')
+    print(f'gen_tb: {a[1]}: tb with {name} ({mode}{", SR-IOV" if sriov else ""}) + {nports} x {"ptile_rp_ref" if app == "rp" else "ptile_ref" if app == "ref" else "ptile_ref_sr"}')
 
 
 if __name__ == '__main__':

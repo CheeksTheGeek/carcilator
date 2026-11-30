@@ -17,9 +17,20 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+/// The tunnel of a Root Port shell (`ptile-carc`'s `rp`): the user's logic is the root port, so the host program serves nothing; the shell queues the TLPs the
+/// application sends in `tx` (header DWs, payload DWs in wire order) and takes the TLPs the link delivered from `rx`. Disabled (the default) it changes nothing.
+#[derive(Default)]
+pub struct RpTunnel {
+    pub enabled: bool,
+    pub tx: VecDeque<(Vec<u32>, Vec<u32>)>,
+    pub rx: VecDeque<(Vec<u32>, Vec<u32>)>,
+}
+
 /// The shell core <-> host program mailbox.
 #[derive(Default)]
 pub struct HostMail {
+    /// A Root Port shell's tunnel ([`Host::rp_pump`]).
+    pub rp: RpTunnel,
     /// TLPs received from the endpoint (TL callback).
     pub rx: VecDeque<TlTlp>,
     /// Lines for the simulator's output (printed by the core through `Io::print`).
@@ -419,6 +430,19 @@ impl Host {
             None => Tick::default().await,
         }
         self.clocks += self.step;
+        if self.mail.borrow().rp.enabled {
+            // a Root Port shell: nothing is served here; what the link delivered goes to the shell, what the shell queued goes onto the link
+            let tx: Vec<(Vec<u32>, Vec<u32>)> = {
+                let mut m = self.mail.borrow_mut();
+                let rx: Vec<(Vec<u32>, Vec<u32>)> = m.rx.drain(..).map(|t| (t.hdr, t.payload)).collect();
+                m.rp.rx.extend(rx);
+                m.rp.tx.drain(..).collect()
+            };
+            for (h, p) in tx {
+                self.send_tlp(&h, &p).await;
+            }
+            return;
+        }
         let rx: Vec<TlTlp> = self.mail.borrow_mut().rx.drain(..).collect();
         let mut replies: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
         for t in rx {
@@ -459,6 +483,17 @@ impl Host {
                 }
                 let t = TlTlp { hdr: h.to_vec(), payload: p.to_vec(), digest: None, status: PKT_STATUS_GOOD as i32 };
                 self.mail.borrow_mut().tx.push_back(t);
+            }
+        }
+    }
+
+    /// A Root Port shell's host program: tunnel the application's TLPs onto the link and the link's TLPs to the application until the run ends.
+    pub async fn rp_pump(&mut self) -> Result<(), String> {
+        self.mail.borrow_mut().rp.enabled = true;
+        loop {
+            self.tick().await;
+            if self.port.stopped() {
+                return Ok(());
             }
         }
     }

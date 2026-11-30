@@ -314,7 +314,12 @@ pub fn build_core(init: &Init<'_>, cfg: cfg::CoreCfg) -> Core {
 
 /// [`build_core`] for one of several cores behind one shell (a bifurcated Intel tile: one core per port): a plusarg `+<prefix>NAME` (for
 /// port 1 `+PORT1_PCIE4_HOST=<program>`) overrides the common `+NAME` for this core only; an empty prefix is [`build_core`].
-pub fn build_core_with(init: &Init<'_>, mut cfg: cfg::CoreCfg, prefix: &str) -> Core {
+pub fn build_core_with(init: &Init<'_>, cfg: cfg::CoreCfg, prefix: &str) -> Core {
+    build_core_host(init, cfg, prefix, None)
+}
+
+/// [`build_core_with`] with the host program named by the caller (`Some(name)`: `+PCIE4_HOST=` is not needed nor read; a Root Port shell's tunnel program).
+pub fn build_core_host(init: &Init<'_>, mut cfg: cfg::CoreCfg, prefix: &str, forced_host: Option<&str>) -> Core {
     let pa = |n: &str| -> Option<&str> {
         if !prefix.is_empty()
             && let Some(v) = init.plusarg(&format!("{prefix}{n}"))
@@ -373,7 +378,7 @@ pub fn build_core_with(init: &Init<'_>, mut cfg: cfg::CoreCfg, prefix: &str) -> 
             let g = v.parse::<u32>().ok().filter(|g| (1..=8).contains(g));
             host::set_retrain_to(g.unwrap_or_else(|| panic!("pcie4: {}: +PCIE4_RETRAIN_TO={v}: want 1..8", init.instance)));
         }
-        let host = pa("PCIE4_HOST=").unwrap_or_else(|| {
+        let host = forced_host.or_else(|| pa("PCIE4_HOST=")).unwrap_or_else(|| {
             panic!("pcie4: {}: no host program: run with +PCIE4_HOST=<name> (known: {})", init.instance, host::names().join(", "))
         });
         if let Some(p) = pa("PCIE4_VFIO_SOCK=") {

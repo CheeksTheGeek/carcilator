@@ -1,0 +1,403 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+// ptile_rp_ref: a ROOT PORT application for the Intel P-tile Avalon-ST IP for PCI Express in Root Port mode (the x4 ports of the 4x4 bifurcation, guide 683059
+// Tbl 10 Configuration Mode 2: "RP/BP"), docs/ref/intel_ptile_ports.md, rules docs/ref/intel_ptile_rules.md. Written from scratch from the guide's port and rule
+// tables; no vendor model, example design or IP file was used. A SIMULATION reference: the user's logic is the root port, the IP model is the device behind it
+// (crates/ptile-carc/src/rp.rs: a 64 KiB BAR0 RAM, a DMA engine behind the register window at BAR0 + 0xF000).
+//
+// What it does, in order (every step is a check):
+//  1. waits for the link, then programs its own configuration space through the Hard IP reconfiguration interface (guide 4.12: "in Root Port mode the
+//     application logic uses the Hard IP reconfiguration interface to access its PCIe configuration space"): primary / secondary / subordinate bus, Memory
+//     Base / Limit (a 1 MB window per port), Command, Max Payload Size; reads them back; tl_cfg_ctl_o must report the Max Payload Size (guide Tbl 74);
+//  2. enumerates the device with Type 0 configuration requests on the TX interface (requester ID 0: the IP supplies the Root Port's): Vendor ID, class code,
+//     BAR0 sizing and assignment (inside the window), Command (memory space, bus master), Device Control (MPS, MRRS);
+//  3. BAR0 access: a 24-DW memory write and read back (the device completes at 64-byte boundaries: two completions);
+//  4. DMA, twice (256 and 2048 bytes): it fills "system memory" (64 KiB: the address space of the device's DMA is memory[addr[15:0]]), programs SRC / LEN / DST /
+//     the interrupt address and starts the device; the device's memory reads are answered with completions split at 64 bytes, its memory writes land in the memory
+//     model, the message-signalled interrupt is a memory write to the programmed address; it checks the written-back data, the data in the device's RAM and
+//     the status;
+//  5. writes TEST_DONE (errors [15:0], checks [31:16]): the shell prints the verdict.
+// Faults (+PTILE_FAULT=<n>, +PTILE_FAULT_PORT=<port>): 4 a write above Max Payload Size (PT-ID-03), 5 a tag reused while outstanding (PT-ID-02),
+// 40 a non-zero requester ID field (PT-RP-01), 41 a configuration request for the wrong bus (PT-RP-02), 42 a memory write outside the Memory Base / Limit window (PT-RP-03).
+`timescale 1ps/1ps
+
+module ptile_rp_ref #(
+  parameter integer SDW = 4,                 // data DWs per segment: 4 (the x4 core's 128-bit bus), 8
+  parameter integer PORTID = 0,
+  parameter integer TLCFG = 1,               // 1: the tl_cfg_* bus reports the Max Payload Size and bus master enable (P-tile Tbl 74); 0: no such bus (the R-tile: rtl/rtile_rp_ref)
+  parameter integer RID = -1                 // >= 0: the requester ID every completion the root port receives must carry (the R-tile IP's 00:0<port>.0 translation, 8 * port)
+) (
+  input  wire clk,
+  input  wire reset_status_n,
+  input  wire link_up,
+  // RX (from the IP)
+  input  wire [SDW*32-1:0] rx_st_data,
+  input  wire [127:0]      rx_st_hdr,
+  input  wire              rx_st_sop,
+  input  wire              rx_st_eop,
+  input  wire              rx_st_valid,
+  input  wire [(SDW == 8 ? 3 : 2)-1:0] rx_st_empty,
+  output wire              rx_st_ready,
+  // TX (to the IP)
+  output reg  [SDW*32-1:0] tx_st_data,
+  output reg  [127:0]      tx_st_hdr,
+  output reg  [31:0]       tx_st_tlp_prfx,
+  output reg               tx_st_sop,
+  output reg               tx_st_eop,
+  output reg               tx_st_valid,
+  input  wire              tx_st_ready,
+  // configuration output
+  input  wire [15:0] tl_cfg_ctl,
+  input  wire [4:0]  tl_cfg_add,
+  input  wire [2:0]  tl_cfg_func,
+  // Hard IP reconfiguration interface (Avalon-MM, 8-bit)
+  output reg  [20:0] hip_address,
+  output reg         hip_read,
+  output reg         hip_write,
+  output reg  [7:0]  hip_writedata,
+  input  wire [7:0]  hip_readdata,
+  input  wire        hip_readdatavalid,
+  input  wire        hip_waitrequest
+);
+  localparam integer SW = SDW * 32;
+  localparam [63:0] BAR = 64'h8000_0000 + (PORTID << 20);
+  localparam [63:0] SYS = 64'h1000_1000;      // the device's DMA source in "system memory"
+  localparam [63:0] MSI_ADDR = 64'hFEE0_0000;
+
+  integer FAULT, FPORT;
+  initial begin
+    if (!$value$plusargs("PTILE_FAULT=%d", FAULT)) FAULT = 0;
+    if (!$value$plusargs("PTILE_FAULT_PORT=%d", FPORT)) FPORT = 0;
+    if (FPORT != PORTID) FAULT = 0;
+  end
+
+  assign rx_st_ready = 1'b1;
+  wire rst = ~reset_status_n | ~link_up;
+
+  integer checks, errors;
+  initial begin checks = 0; errors = 0; end
+  task automatic chk(input ok, input [1023:0] what);
+    begin
+      checks = checks + 1;
+      if (!ok) begin errors = errors + 1; $display("PCIE4: ***Error --- rp_ref (port %0d): %0s", PORTID, what); end
+    end
+  endtask
+
+  // ---------------------------------------------------------------- memory model of the root port ("system memory")
+  reg [31:0] mem [0:16383];
+  integer mi;
+  initial for (mi = 0; mi < 16384; mi = mi + 1) mem[mi] = 32'h0;
+
+  // ---------------------------------------------------------------- tl_cfg values
+  reg [15:0] cfgv [0:31];
+  integer ci;
+  initial for (ci = 0; ci < 32; ci = ci + 1) cfgv[ci] = 16'h0;
+  always @(posedge clk) if (tl_cfg_func == 3'd0) cfgv[tl_cfg_add] <= tl_cfg_ctl;
+
+  // ---------------------------------------------------------------- RX: assemble the TLPs the device sent
+  localparam [1:0] K_IGN = 2'd0, K_MWR = 2'd1, K_MRD = 2'd2, K_CPL = 2'd3;
+  reg [1:0]  r_kind;
+  reg [13:0] r_idx;            // memory DW index of the first data DW
+  reg [10:0] r_got;
+  reg [63:0] r_addr;
+  reg [11:0] r_bc;
+  reg [1:0]  r_low;
+  reg        r_hd, c_hd;
+  reg [9:0]  r_len;
+  integer    msi_cnt, cpl_cnt, rid_bad;
+  initial begin msi_cnt = 0; cpl_cnt = 0; rid_bad = 0; end
+  reg [31:0] msi_data_seen;
+  // completion jobs for the device's reads (a FIFO of chunks of at most 64 bytes)
+  reg [13:0] j_idx [0:31];
+  reg [4:0]  j_ndw [0:31];
+  reg [7:0]  j_tag [0:31];
+  reg [15:0] j_rid [0:31];
+  reg [11:0] j_bc  [0:31];
+  reg [6:0]  j_low [0:31];
+  reg [5:0]  j_wp, j_rp;
+  // the application's own reads: completions land here
+  reg [31:0] rdbuf [0:255];
+  integer    rd_n;
+  reg        rd_done;
+  integer    k, nvalid, rem, ch, got_b;
+  reg [9:0]  c_len;
+  reg [63:0] c_addr;
+  reg [13:0] c_idx;
+  reg [1:0]  c_kind;
+  reg [6:0]  lo;
+  reg [11:0] c_bc;
+  reg [1:0]  c_low;
+  reg [10:0] g0;
+  reg [13:0] i0;
+  reg [5:0]  wp_v;
+
+  wire [2:0] h_fmt = rx_st_hdr[127:125];
+  wire [4:0] h_typ = rx_st_hdr[124:120];
+  always @(posedge clk) begin
+    if (rst) begin
+      r_kind <= K_IGN; j_wp <= 6'd0; rd_n = 0; rd_done <= 1'b0; r_got <= 11'd0;
+    end else if (rx_st_valid) begin
+      nvalid = rx_st_eop ? (SDW - rx_st_empty) : SDW;
+      if (rx_st_sop) begin
+        c_len = rx_st_hdr[105:96];
+        c_addr = h_fmt[0] ? {rx_st_hdr[63:32], rx_st_hdr[31:0]} : {32'h0, rx_st_hdr[63:32]};
+        c_bc = rx_st_hdr[75:64];
+        c_low = rx_st_hdr[33:32];
+        c_hd = h_fmt[1];
+        c_kind = (h_typ == 5'b00000 && h_fmt[1]) ? K_MWR : (h_typ == 5'b00000) ? K_MRD : (h_typ == 5'b01010) ? K_CPL : K_IGN;
+        g0 = 11'd0;
+        i0 = c_addr[15:2];
+        r_hd <= c_hd; r_kind <= c_kind; r_addr <= c_addr; r_len <= c_len; r_bc <= c_bc; r_low <= c_low; r_idx <= i0;
+        if (c_kind == K_MRD) begin
+          // a memory read of the device: completions of at most 64 bytes, split at 64-byte boundaries
+          rem = (c_len == 10'd0) ? 4096 : int'({c_len, 2'b00});
+          lo = c_addr[6:0];
+          wp_v = j_wp;
+          while (rem > 0) begin
+            ch = 64 - lo[5:0];
+            if (ch > rem) ch = rem;
+            j_idx[wp_v[4:0]] <= i0; j_ndw[wp_v[4:0]] <= 5'(ch / 4); j_tag[wp_v[4:0]] <= rx_st_hdr[79:72]; j_rid[wp_v[4:0]] <= rx_st_hdr[95:80];
+            j_bc[wp_v[4:0]] <= (rem == 4096) ? 12'd0 : rem[11:0]; j_low[wp_v[4:0]] <= lo;
+            wp_v = wp_v + 6'd1;
+            rem = rem - ch; i0 = i0 + 14'(ch / 4); lo = 7'd0;
+          end
+          j_wp <= wp_v;
+          i0 = c_addr[15:2];
+        end
+      end else begin
+        c_hd = r_hd; c_kind = r_kind; c_addr = r_addr; c_len = r_len; c_bc = r_bc; c_low = r_low; g0 = r_got; i0 = r_idx;
+      end
+      if (c_kind == K_MWR) begin
+        for (k = 0; k < SDW; k = k + 1) if (k < nvalid) mem[i0 + g0 + k] <= rx_st_data[32*k +: 32];
+        if (rx_st_eop && c_addr == MSI_ADDR) begin msi_cnt = msi_cnt + 1; msi_data_seen <= rx_st_data[31:0]; end
+      end
+      if (c_kind == K_CPL) begin
+        if (rx_st_sop && RID >= 0 && rx_st_hdr[63:48] != RID) rid_bad = rid_bad + 1;
+        for (k = 0; k < SDW; k = k + 1) if (k < nvalid && c_hd) begin rdbuf[rd_n] = rx_st_data[32*k +: 32]; rd_n = rd_n + 1; end
+        // the last completion of a read: its Byte Count is what this completion carries
+        got_b = {c_len, 2'b00} - c_low;
+        if (rx_st_eop && ((c_bc == 12'd0 ? 4096 : int'(c_bc)) <= got_b)) rd_done <= 1'b1;
+        if (rx_st_eop) cpl_cnt = cpl_cnt + 1;
+      end
+      r_got <= rx_st_eop ? 11'd0 : 11'(g0 + nvalid);
+    end
+  end
+
+  // ---------------------------------------------------------------- TX engine: the script's TLPs and the completions for the device's reads
+  reg [127:0] txh;
+  reg [31:0]  txd [0:1023];
+  integer     txn;
+  reg         txgo;
+  reg         txbusy;
+  reg [2:0]   rdy_sh;
+  reg         t_open, t_job;
+  integer     t_ndw, t_slot, tn;
+  reg [127:0] t_hdr;
+  reg [13:0]  t_jidx;
+  initial begin txgo = 1'b0; txbusy = 1'b0; t_open = 1'b0; t_job = 1'b0; j_rp = 6'd0; tx_st_valid = 1'b0; tx_st_sop = 1'b0; tx_st_eop = 1'b0; tx_st_tlp_prfx = 32'h0; end
+  always @(posedge clk) begin
+    rdy_sh <= {rdy_sh[1:0], tx_st_ready};
+    tx_st_valid <= 1'b0; tx_st_sop <= 1'b0; tx_st_eop <= 1'b0;
+    if (rst) begin
+      t_open <= 1'b0; txbusy <= 1'b0; j_rp <= 6'd0; rdy_sh <= 3'b0;
+    end else begin
+      if (!t_open) begin
+        if (txgo && !txbusy) begin
+          txbusy <= 1'b1; t_open <= 1'b1; t_job <= 1'b0; t_hdr <= txh; t_ndw = txn; t_slot = 0;
+        end else if (j_rp != j_wp && !txbusy) begin
+          // a completion for a read of the device
+          t_open <= 1'b1; t_job <= 1'b1; t_jidx <= j_idx[j_rp[4:0]]; t_ndw = int'(j_ndw[j_rp[4:0]]); t_slot = 0;
+          t_hdr <= {32'h4a00_0000 | {27'h0, j_ndw[j_rp[4:0]]}, {16'h0, 3'b000, 1'b0, j_bc[j_rp[4:0]]}, j_rid[j_rp[4:0]], j_tag[j_rp[4:0]], 1'b0, j_low[j_rp[4:0]], 32'h0};
+          j_rp <= j_rp + 6'd1;
+        end
+      end else if (rdy_sh[1]) begin
+        // one slot per cycle, valid only in ready cycles
+        tx_st_valid <= 1'b1; tx_st_sop <= (t_slot == 0); tx_st_hdr <= (t_slot == 0) ? t_hdr : 128'h0;
+        for (tn = 0; tn < SDW; tn = tn + 1)
+          tx_st_data[32*tn +: 32] <= (t_slot * SDW + tn < t_ndw) ? (t_job ? mem[t_jidx + t_slot * SDW + tn] : txd[t_slot * SDW + tn]) : 32'h0;
+        if ((t_slot + 1) * SDW >= t_ndw) begin tx_st_eop <= 1'b1; t_open <= 1'b0; txbusy <= 1'b0; end
+        t_slot = t_slot + 1;
+      end
+    end
+    if (txgo && txbusy) txgo <= 1'b0;
+  end
+
+  // ---------------------------------------------------------------- the script
+  reg [7:0] tag;
+  initial tag = 8'd0;
+  task automatic wait_clk(input integer n);
+    integer q;
+    begin for (q = 0; q < n; q = q + 1) @(posedge clk); end
+  endtask
+  // a TLP on the TX interface; waits until the engine has sent it
+  task automatic post(input [127:0] h, input integer ndw);
+    begin
+      txh = h; txn = ndw;
+      @(posedge clk); txgo = 1'b1;
+      @(posedge clk);
+      while (txgo) @(posedge clk);
+      while (txbusy) @(posedge clk);
+    end
+  endtask
+  function [127:0] mwr_hdr(input [63:0] a, input integer ndw);
+    mwr_hdr = {(a >> 32 != 0 ? 3'b011 : 3'b010), 5'b00000, 14'h0, ndw[9:0],
+               16'h0, 8'h0, (ndw == 1 ? 4'h0 : 4'hf), 4'hf,
+               (a >> 32 != 0 ? a[63:32] : a[31:0]), (a >> 32 != 0 ? a[31:0] : 32'h0)};
+  endfunction
+  function [127:0] mrd_hdr(input [63:0] a, input integer ndw, input [7:0] tg);
+    mrd_hdr = {(a >> 32 != 0 ? 3'b001 : 3'b000), 5'b00000, 14'h0, ndw[9:0],
+               16'h0, tg, (ndw == 1 ? 4'h0 : 4'hf), 4'hf,
+               (a >> 32 != 0 ? a[63:32] : a[31:0]), (a >> 32 != 0 ? a[31:0] : 32'h0)};
+  endfunction
+  // a Type 0 configuration request to bus `bus`, device 0, function 0, register (byte offset) `reg_`
+  function [127:0] cfg_hdr(input wr, input [7:0] bus, input [11:0] reg_, input [7:0] tg);
+    cfg_hdr = {(wr ? 3'b010 : 3'b000), 5'b00100, 14'h0, 10'd1,
+               16'h0, tg, 4'h0, 4'hf,
+               bus, 5'b0, 3'b0, 4'h0, reg_[11:2], 2'b00, 32'h0};
+  endfunction
+  // wait for the completion(s) of the read just posted: `n` DWs in rdbuf
+  task automatic wait_read(input integer n);
+    integer to;
+    begin
+      to = 0;
+      while (!rd_done && to < 200000) begin @(posedge clk); to = to + 1; end
+      chk(rd_done, "read completion timeout");
+      chk(rd_n == n, "read completion data count");
+    end
+  endtask
+  task automatic cfg_read(input [7:0] bus, input [11:0] reg_, output [31:0] v);
+    begin
+      rd_n = 0; rd_done = 1'b0;
+      tag = tag + 8'd1;
+      post(cfg_hdr(1'b0, bus, reg_, tag), 0);
+      wait_read(1);
+      v = rdbuf[0];
+    end
+  endtask
+  task automatic cfg_write(input [7:0] bus, input [11:0] reg_, input [31:0] v);
+    integer c0, to;
+    begin
+      txd[0] = v;
+      tag = tag + 8'd1;
+      c0 = cpl_cnt; to = 0;
+      post(cfg_hdr(1'b1, bus, reg_, tag), 1);
+      while (cpl_cnt == c0 && to < 200000) begin @(posedge clk); to = to + 1; end
+      chk(cpl_cnt != c0, "configuration write completion timeout");
+    end
+  endtask
+  task automatic mem_read(input [63:0] a, input integer ndw);
+    begin
+      rd_n = 0; rd_done = 1'b0;
+      tag = tag + 8'd1;
+      post(mrd_hdr(a, ndw, tag), 0);
+      wait_read(ndw);
+    end
+  endtask
+  task automatic bar_write(input [15:0] off, input [31:0] v);
+    begin txd[0] = v; post(mwr_hdr(BAR + off, 1), 1); end
+  endtask
+  task automatic rc_write(input [11:0] a, input [7:0] d);
+    begin
+      hip_address = {9'h0, a}; hip_writedata = d; hip_write = 1'b1;
+      @(posedge clk); while (hip_waitrequest) @(posedge clk);
+      hip_write = 1'b0;
+      @(posedge clk); while (hip_waitrequest) @(posedge clk);
+    end
+  endtask
+  task automatic rc_read(input [11:0] a, output [7:0] d);
+    integer to;
+    begin
+      hip_address = {9'h0, a}; hip_read = 1'b1;
+      @(posedge clk); while (hip_waitrequest) @(posedge clk);
+      hip_read = 1'b0;
+      to = 0;
+      while (!hip_readdatavalid && to < 100) begin @(posedge clk); to = to + 1; end
+      d = hip_readdata;
+      chk(hip_readdatavalid, "hip_reconfig_readdatavalid");
+      @(posedge clk);
+    end
+  endtask
+
+  integer i, n, dma_len, rounds, nrd;
+  reg [31:0] v;
+  reg [7:0] b8;
+  integer msi0;
+  initial begin
+    hip_read = 1'b0; hip_write = 1'b0; hip_address = 21'h0; hip_writedata = 8'h0; rd_n = 0; rd_done = 1'b0;
+    wait (!rst);
+    wait_clk(40);
+    // ---- 1. the Root Port's own configuration space
+    rc_write(12'h18, 8'h00); rc_write(12'h19, 8'h01); rc_write(12'h1a, 8'h01);   // primary 0, secondary 1, subordinate 1
+    rc_write(12'h20, {BAR[23:20], 4'h0}); rc_write(12'h21, BAR[31:24]);            // Memory Base (a 1 MB window)
+    rc_write(12'h22, {BAR[23:20], 4'h0}); rc_write(12'h23, BAR[31:24]);            // Memory Limit
+    rc_write(12'h68, 8'h20); rc_write(12'h69, 8'h10);                              // Device Control: Max Payload Size 256 bytes, Max Read Request Size 256
+    rc_write(12'h04, 8'h07);                                                       // Command: I/O, memory space, bus master
+    rc_read(12'h19, b8); chk(b8 == 8'h01, "secondary bus number reads back");
+    rc_read(12'h0e, b8); chk(b8 == 8'h01, "header type 1");
+    rc_read(12'h0b, b8); chk(b8 == 8'h06, "class code: bridge");
+    rc_read(12'h04, b8); chk(b8 == 8'h07, "command reads back");
+    wait_clk(80);
+    if (TLCFG != 0) begin
+      chk(cfgv[0][2:0] == 3'd1, "tl_cfg_ctl 0x00 reports Max Payload Size 256");
+      chk(cfgv[0][7] == 1'b1, "tl_cfg_ctl 0x00 reports bus master enable");
+    end else begin
+      rc_read(12'h68, b8); chk(b8 == 8'h20, "Device Control reads back Max Payload Size 256 (no tl_cfg bus)");
+      rc_read(12'h04, b8); chk(b8[2] == 1'b1, "Command reads back bus master enable (no tl_cfg bus)");
+    end
+    // ---- 2. enumerate the device
+    cfg_read((FAULT == 41) ? 8'h03 : 8'h01, 12'h000, v);
+    chk(v[15:0] == 16'h1172, "device vendor ID");
+    cfg_read(8'h01, 12'h008, v); chk(v[31:8] == 24'h058000, "device class code");
+    cfg_write(8'h01, 12'h010, 32'hffff_ffff);
+    cfg_read(8'h01, 12'h010, v); chk(v == 32'hffff_0000, "BAR0 reads back its size mask (64 KiB, 32-bit memory)");
+    cfg_write(8'h01, 12'h010, BAR[31:0]);
+    cfg_read(8'h01, 12'h010, v); chk(v == BAR[31:0], "BAR0 assigned");
+    cfg_write(8'h01, 12'h068, 32'h0000_1020);                   // Device Control: MPS 256, MRRS 256 (PCI Express capability at 0x60)
+    cfg_write(8'h01, 12'h004, 32'h0000_0006);                   // Command: memory space, bus master
+    cfg_read(8'h01, 12'h004, v); chk(v[2:1] == 2'b11, "device command reads back");
+    wait_clk(40);
+    // ---- 3. BAR0 access
+    for (i = 0; i < 24; i = i + 1) txd[i] = 32'hA5A5_0000 + (PORTID << 12) + i;
+    post(mwr_hdr(BAR + 64'h120, 24), 24);
+    mem_read(BAR + 64'h120, 24);
+    for (i = 0; i < 24; i = i + 1) chk(rdbuf[i] == 32'hA5A5_0000 + (PORTID << 12) + i, "BAR0 read back");
+    if (FAULT == 4) begin for (i = 0; i < 96; i = i + 1) txd[i] = i; post(mwr_hdr(BAR + 64'h400, 96), 96); end
+    if (FAULT == 5) begin post(mrd_hdr(BAR + 64'h120, 4, 8'd77), 0); post(mrd_hdr(BAR + 64'h124, 4, 8'd77), 0); wait_clk(2000); end
+    if (FAULT == 40) begin txd[0] = 32'h1; post(mwr_hdr(BAR + 64'h40, 1) | (128'h1 << 92), 1); wait_clk(500); end
+    if (FAULT == 42) begin txd[0] = 32'h1; post(mwr_hdr(64'h9000_0000, 1), 1); wait_clk(500); end
+    // ---- 4. DMA through the device: read system memory, write it back behind it, interrupt
+    for (rounds = 0; rounds < 2; rounds = rounds + 1) begin
+      dma_len = (rounds == 0) ? 256 : 2048;
+      for (i = 0; i < dma_len / 4; i = i + 1) mem[SYS[15:2] + i] = 32'hC0DE_0000 + (PORTID << 12) + (rounds << 10) + i;
+      for (i = 0; i < dma_len / 4; i = i + 1) mem[SYS[15:2] + dma_len / 4 + i] = 32'h0;
+      bar_write(16'hF000, SYS[31:0]);                 // SRC_LO
+      bar_write(16'hF004, SYS[63:32]);                // SRC_HI
+      bar_write(16'hF008, dma_len);                   // LEN
+      bar_write(16'hF00C, 32'h0000_0400);             // DST in BAR0
+      bar_write(16'hF018, MSI_ADDR[31:0]);            // IRQ_ADDR_LO
+      bar_write(16'hF01C, MSI_ADDR[63:32]);           // IRQ_ADDR_HI
+      bar_write(16'hF020, 32'h4000 + PORTID);         // IRQ_DATA
+      msi0 = msi_cnt;
+      bar_write(16'hF010, 32'h1);                     // GO
+      n = 0;
+      while (msi_cnt == msi0 && n < 400000) begin @(posedge clk); n = n + 1; end
+      chk(msi_cnt != msi0, "the device's interrupt (a memory write to the programmed address) arrived");
+      chk(msi_data_seen == 32'h4000 + PORTID, "interrupt data");
+      nrd = 0;
+      for (i = 0; i < dma_len / 4; i = i + 1) if (mem[SYS[15:2] + dma_len / 4 + i] != mem[SYS[15:2] + i]) begin
+        if (nrd == 0) $display("PCIE4: rp_ref (port %0d): round %0d: write-back word %0d is %h, the source %h", PORTID, rounds, i, mem[SYS[15:2] + dma_len / 4 + i], mem[SYS[15:2] + i]);
+        nrd = nrd + 1;
+      end
+      chk(nrd == 0, "the data the device wrote back differs from its source");
+      mem_read(BAR + 64'h400, dma_len / 4 > 64 ? 64 : dma_len / 4);
+      nrd = 0;
+      for (i = 0; i < (dma_len / 4 > 64 ? 64 : dma_len / 4); i = i + 1) if (rdbuf[i] != mem[SYS[15:2] + i]) nrd = nrd + 1;
+      chk(nrd == 0, "the device's RAM holds the data it read");
+      mem_read(BAR + 64'hF014, 1);
+      chk(rdbuf[0][1:0] == 2'b01, "device STATUS: done, no error");
+    end
+    if (RID >= 0) chk(rid_bad == 0, "every completion carries the requester ID the IP gave this port");
+    // ---- 5. verdict
+    bar_write(16'hF024, ((checks + 1) << 16) | errors);
+    wait_clk(100000);
+  end
+endmodule

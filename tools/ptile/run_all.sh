@@ -102,15 +102,17 @@ if [[ " $MODES " == *" x8 "* ]]; then
     l="cii8-ptile_sriov-$path"; run "$l" cii8 ptile_sriov +PCIE4_PATH=$path +PTILE_TX_STALL=7,3; expect_pass "$l"
   done
 fi
-# bifurcation: 2x8 and 4x4, a host program per port (+PORT<n>_PCIE4_HOST), traffic on every port, TX jitter and RX readyLatency at both extremes
+# bifurcation: 2x8 (endpoints) and 4x4 (Root Ports), a host program per port of the 2x8 (+PORT<n>_PCIE4_HOST), traffic on every port, TX jitter and RX readyLatency at both extremes
 if [[ " $MODES " == *" x8 "* ]]; then
   build mp2x8 "$HERE/tools/ptile/samples/ptile_2x8.json" && for path in composed fast; do
     l="mp2x8-$path"; run "$l" mp2x8 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 2
     l="mp2x8-$path-flr-msix"; run "$l" mp2x8 ptile_flr +PORT1_PCIE4_HOST=msix_pba +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=7,3; expect_pass_n "$l" 2
   done
+  # 4x4 = four ROOT PORTS (guide Tbl 10, Configuration Mode 2): the root port application of rtl/ptile_rp_ref on every port, the model is the device behind it
+  # (no host program: the application ends the run with the device's TEST_DONE register, the verdict is the device's)
   build mp4x4 "$HERE/tools/ptile/samples/ptile_4x4.json" && for path in composed fast; do
-    l="mp4x4-$path"; run "$l" mp4x4 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=msix_pba +PORT3_PCIE4_HOST=ptile_intx +PCIE4_PATH=$path; expect_pass_n "$l" 4
-    l="mp4x4-$path-stall"; run "$l" mp4x4 dma_e2e +PORT1_PCIE4_HOST=pio_smoke +PORT2_PCIE4_HOST=ptile_flr +PORT3_PCIE4_HOST=ptile_msix_vec +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 4
+    l="mp4x4-$path"; run "$l" mp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4
+    l="mp4x4-$path-stall"; run "$l" mp4x4 rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 4
   done
 fi
 if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then

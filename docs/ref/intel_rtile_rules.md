@@ -9,7 +9,7 @@ negative test per rule together. The P-tile deltas are in `docs/ref/intel_ptile_
 Who: **A** the application must do this, a violation is an application bug; **M** the hard IP (our model) must do this, a violation is a
 model bug; **AM** both sides. **I** = the guide leaves the point open: the checker enforces our reading and the rule is flagged `[I]`.
 
-Modelled: EP, one port, 1, 2 or 4 segments (`X8`, `X16`, `X16W`), 256-bit data / 128-bit header / 32-bit prefix per segment, header layout of the
+Modelled: EP, one port or the ports of a 2x8 / 4x4 bifurcation (single-width: one 256-bit segment per x8 port, one 128-bit segment per x4 port, `X4`), 1, 2 or 4 segments (`X8`, `X16`, `X16W`), 256-bit data / 128-bit header / 32-bit prefix per segment, header layout of the
 P-tile (DW0 in bits [127:96]; the guide's "PCIe Header format" option, Fig. 27/28, is not modelled `[I]`). `slow_clk` is `coreclkout_hip`/2: the
 slow-domain ports (`app_int*`, `flr_*`, `hip_reconfig_*`) are sampled and changed on every second edge; an application on `coreclkout_hip` holds
 its values for at least two cycles (guide: "should be held until ready").
@@ -88,17 +88,55 @@ Completions without a request seen on the interface are not reported here (unexp
 | RT-RC-01 | A | `hip_reconfig_read_i` is held until `hip_reconfig_waitrequest_o` is low (the request is accepted then) | 4.3.5 Tbl 69 |
 | RT-RC-02 | A | the reconfiguration interface is not pipelined: no new read before `readdatavalid` of the last one | 4.3.5 `read_i` |
 | RT-RC-03 | M | `hip_reconfig_readdatavalid_o` only for an accepted read | 4.3.5 |
+| RT-RC-04 | A | `hip_reconfig_write_i` (with its address and data) is held until `hip_reconfig_waitrequest_o` is low (the write is accepted then) | 4.3.5 Tbl 69 |
 | RT-FL-01 | A | after `flr_rcvd_pf_o[f]` the application pulses `flr_completed_pf_i[f]` within 100 ms | 4.3.12 Tbl 78 (P-tile Tbl 49: 100 ms) |
 | RT-FL-02 | M | `flr_rcvd_pf_o[f]` is a pulse (not held) `[I: at most 8 cycles; the guide says "pulse-based" without a width]` | 4.3.12 |
 | RT-FL-03 | A | `flr_completed_pf_i[f]` is a one-cycle pulse of `slow_clk` `[I: at most 2 coreclkout_hip cycles]` | 4.3.12 |
 | RT-FL-04 | A | `[I]` no `flr_completed_pf_i` without an FLR pending | 4.3.12 |
+
+## SR-IOV, per-function FLR, bifurcation, CII (guide 3.2.1, 3.1, 4.3.8, 4.3.12)
+
+Ports 0 and 1 are the SR-IOV capable controllers (up to 8 PFs and 2048 VFs in the guide; the model has up to 4 PFs and 60 VFs on Port 0 / 1), Ports 2 and 3
+(x4) have one PF and no SR-IOV (3.2.1, Tbl 15). The VF numbering is that of the P-tile (`[I]`: counted from 0 within its PF).
+
+| ID | who | rule | source |
+|---|---|---|---|
+| RT-VF-01 | A | a TX header with `vf_active` (`tx_st<N>_hdr_i[83]`) names a VF number (`[95:84]`) below TotalVFs of the PF in `[82:80]` (SR-IOV on, an enabled PF) | 3.2.1 BDF Assignments |
+| RT-VF-02 | A | `[I]` the VF a TX TLP names is enabled (the PF's VF Enable set and the VF below NumVFs): a function that does not exist cannot send | 3.2.1 |
+| RT-VF-03 | M | `[I]` an RX TLP names an enabled function: `rx_st<N>_pfnum_o` below the number of PFs, with `vfactive` a VF number below the VFs enabled in that PF | 3.2.1 Accessing VF PCIe Information, 4.3.1.3 |
+| RT-VF-04 | M | a completion delivered to the application carries the function (PF, `vfactive`, VF number) that sent the request; all PFs and VFs share one tag space | 3.2.1, 4.3.1.5 |
+| RT-FL-05 | M | `[I]` `flr_rcvd_vf_o` is a pulse (at most 8 cycles) and `flr_rcvd_pf_num_o` / `flr_rcvd_vf_num_o` name an existing VF | 4.3.12 Tbl 78 |
+| RT-FL-06 | A | after `flr_rcvd_vf_o` the application pulses `flr_completed_vf_i` within 100 ms | 4.3.12 Tbl 78 |
+| RT-FL-07 | A | `[I]` `flr_completed_vf_i` is a pulse of at most 2 cycles (one `slow_clk` cycle) with `flr_completed_pf_num_i` / `flr_completed_vf_num_i` naming the VF whose FLR is pending | 4.3.12 Tbl 78 |
+| RT-FL-08 | M | `[I]` between the FLR notification of a function and the application's completion the IP delivers no TLP for it (posted requests discarded, non-posted answered Unsupported Request, completions discarded); the checker allows 64 cycles for TLPs already queued | 3.2.1.4 (P-tile 683059) |
+| RT-MP-01 | M | the negotiated link width a port reports (Link Status, read through `hip_reconfig`) does not exceed the lanes of the port (x8 ports 8, x4 ports 4) | 3.1 Tbl 14 |
+| RT-CI-01 | M | the `cii_*` fields (first_be, func, vf_active, vf_num, wr, addr, dout) are valid and stable while `cii_req_o` is high and zero while it is low | 4.3.8 Tbl 72 |
+| RT-CI-02 | M | `[I]` `cii_req_o` is high at least 12 `coreclkout_hip` cycles (6 `slow_clk`) and falls only once `cii_halt_i` has been low for 6 consecutive cycles | 4.3.8 |
+| RT-CI-03 | M | `cii_func_num_o` names an enabled PF; `cii_wr_vf_active_o` only with SR-IOV and `cii_vf_num_o` below that PF's VFs | 4.3.8 Tbl 72 |
+| RT-CI-04 | A | `[I]` `cii_halt_i` is not held longer than the limit (the configuration request would be hung; default 100000 cycles) | 4.3.8 |
+| RT-CI-05 | A | `cii_override_en_i` only while `cii_req_o` is high (two idle cycles of grace for an application that registers it) | 4.3.8 Tbl 72 |
+| RT-CI-06 | M | `[I]` two requests are separated by at least 4 cycles with `cii_req_o` low | 4.3.8 |
+
+## Root Port mode (`rtile_port_mode` = `root_port`; guide Tbl 2: every R-tile topology is EP / RP / BP)
+
+In Root Port mode the user's logic is the root port: it sends configuration requests, memory requests to the device's BARs and completions of the device's upstream requests; the IP model is the device behind it. The
+ports follow the EP / RP column of each table (docs/ref/intel_rtile_ports.md, "Root Port mode"): `app_int_*`, `msi_pnd_*`, `flr_*`, the CII and the VF error flags (EP only) are absent, `irq_status_o`, `apps_pm_xmt_turnoff_i`
+and `app_init_rst_i` are present, and the Hard IP reconfiguration interface (read and write) is the way the application reaches the Root Port's own configuration space (guide 4.3.5: "In Root Port mode, the
+application logic uses this interface to access its PCIe configuration space"). The endpoint rules about functions, VFs, interrupts and FLR have nothing to check. RT-ID-02 / RT-ID-04 also cover the configuration requests of the
+root port (their completions come back with the tag). The IP translates the zero requester ID to the port's fixed B:D.F (Tbl of 4.3.1.4: ports 0..3 are 00:00.0, 00:01.0, 00:02.0, 00:03.0).
+
+| ID | who | rule | source |
+|---|---|---|---|
+| RT-RP-01 | A | in Root Port mode the requester / completer ID field of a TX header (`tx_st<N>_hdr_i[95:80]`) is 0 | 4.3.1.4 `pX_tx_stN_hdr_i` ("must be set to 0x0") |
+| RT-RP-02 | A | `[I]` a Type 0 configuration request is for the bus below the Root Port: its bus number equals the Secondary Bus Number the application programmed (Type 1 header 0x19) | Root Port Enumeration (appendix B), 4.3.5 |
+| RT-RP-03 | A | `[I]` a memory request goes downstream only inside the Root Port's Memory Base / Limit window (Type 1 header 0x20 / 0x22, bits 31:20) | Root Port Enumeration (appendix B) |
 
 ## Open points of the R-tile guide the model resolves (`[I]`)
 
 * The MSI / MSI-X configuration (enable, mask, address, data, MME), MPS and MRRS are read through the Hard IP reconfiguration interface
   (Avalon-MM, 8-bit data, `pX_hip_reconfig_*`, offsets of the endpoint's configuration space; the guide's own offsets (0xB0 / 0x050) differ between
   its examples; the shell serves the offsets of the configuration space the inner core implements and the application walks the capability list).
-  The Configuration Intercept Interface (CII) needs per-write events of the configuration engine: not modelled (`cii_req_o` stays low).
+  The Configuration Intercept Interface (CII) is built on the host-side event queue (`pcie4_carc::cii`) and enabled by `cii_enabled` (below).
 * A configuration read through `hip_reconfig` answers `readdatavalid` 4 slow-clock cycles after the accepted read `[I]`.
 * The segment in which an RX TLP starts after an idle cycle is the one after the previous TLP's last slot (the guide's Fig. 31 shows starts in segment 1).
 * Credits: the TX counters start 128 cycles after the inner link came up (flow-control initialisation); infinite credits (limit 0 of the engine)

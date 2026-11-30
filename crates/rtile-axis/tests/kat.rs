@@ -7,13 +7,13 @@ use rtile_axis::{Cycle, Mode, RxPacker, Unpacker};
 
 #[test]
 fn rx_pack_unpack_round_trip_all_modes() {
-    for mode in [Mode::X8, Mode::X16, Mode::X16W] {
+    for mode in [Mode::X8, Mode::X16, Mode::X16W, Mode::X4] {
         let tlps = vec![cpld(1, 3), mwr(0xA000, 40), mrd(0x1000, 4, 2), mwr(0xB000, 8), cpld(3, 64)];
         let mut p = RxPacker::new(mode);
         for t in &tlps {
             p.push(t.clone());
         }
-        let mut u = Unpacker::rx();
+        let mut u = Unpacker::for_mode(mode, false);
         let mut got = Vec::new();
         let mut guard = 0;
         while !p.is_empty() && guard < 1000 {

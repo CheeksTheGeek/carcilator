@@ -260,6 +260,17 @@ impl MultiFn {
         }
     }
 
+    /// The DW at byte offset `byte` of the configuration space of function `f` (a PF or an enabled VF; function 0 is the mirror of the engine's
+    /// words); 0 for a function that does not exist now or an offset beyond the space.
+    pub fn fn_word(&self, f: usize, byte: u32) -> u32 {
+        let i = (byte / 4) as usize;
+        match self.spaces.get(f).and_then(|s| s.as_ref()) {
+            Some(s) => s.w.get(i).copied().unwrap_or(0),
+            None if f == 0 => self.pf0.get(i).copied().unwrap_or(0),
+            None => 0,
+        }
+    }
+
     /// VFs of PF `pf` that are enabled now (VF Enable set, below NumVFs).
     pub fn vfs_enabled(&self, pf: usize) -> usize {
         let (en, _, n) = self.sriov(pf);

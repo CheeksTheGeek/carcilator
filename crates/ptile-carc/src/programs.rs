@@ -37,6 +37,7 @@ pub const NAMES: &[&str] = &["ptile_intx", "ptile_flr", "ptile_msi", "ptile_msi_
 /// Register the programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
     crate::programs_sr::register_all();
+    crate::rp::register_all();
     for (n, f) in [
         ("ptile_intx", intx_entry as ExtraFn),
         ("ptile_flr", flr_entry),

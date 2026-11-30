@@ -11,7 +11,9 @@
 use pcie4_carc::cfg::CoreCfg;
 use pcie4_carc::core::{Core, Outputs};
 use ptile_axis::Tlp;
-use ptile_carc::bridge::{trace_line, Bridge};
+use ptile_carc::bridge::{trace_line, Bridge, FlrIn};
+use ptile_carc::cii::{CiiOut, CiiPort};
+use std::collections::VecDeque;
 use rtile_axis::check::{CfgSnap, CheckCfg, Checker, Sample};
 use rtile_axis::credit::{RxGrant, TxGen};
 use rtile_axis::{Cycle, Mode, RxPacker, Unpacker};
@@ -37,11 +39,21 @@ pub struct RtileCfg {
     pub tx_backlog: usize,
     pub trace: bool,
     pub dsn: u64,
+    /// Which port of a bifurcated IP this core is (0 for a single-port IP).
+    pub port: u8,
+    /// The configuration intercept interface is enabled (`CII` parameter).
+    pub cii: bool,
+    /// `+RTILE_CII_HALT_LIMIT=<cycles>` (RT-CI-04) and `+RTILE_FLR_LIMIT=<cycles>` (RT-FL-01 / RT-FL-06): the checker's bounds.
+    pub cii_halt_limit: Option<u64>,
+    pub flr_limit: Option<u64>,
+    /// Root Port mode (`RP` parameter, the guide's Port Mode = Root Port): see [`crate::rp::RtileRpCore`].
+    pub rp: bool,
 }
 
 impl RtileCfg {
     pub fn new(mut core: CoreCfg, mode: Mode) -> RtileCfg {
         core.width = match mode {
+            Mode::X4 => pcie4_axis::Width::W128,
             Mode::X8 => pcie4_axis::Width::W256,
             _ => pcie4_axis::Width::W512,
         };
@@ -49,7 +61,7 @@ impl RtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0 }
+        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false }
     }
 }
 
@@ -67,7 +79,18 @@ pub struct RtileIn {
     pub flr_completed_pf: u8,
     pub rc_read: bool,
     pub rc_addr: u32,
+    /// `hip_reconfig_write_i` / `hip_reconfig_writedata_i` (a Root Port programs its own configuration space through them).
+    pub rc_write: bool,
+    pub rc_wdata: u8,
     pub x_tx_ctl: bool,
+    /// `flr_completed_vf_i` with `flr_completed_pf_num_i` and `flr_completed_vf_num_i`.
+    pub flr_completed_vf: bool,
+    pub flr_completed_pf_num: u8,
+    pub flr_completed_vf_num: u16,
+    /// `cii_halt_i`, `cii_override_en_i`, `cii_override_din_i`.
+    pub cii_halt: bool,
+    pub cii_override_en: bool,
+    pub cii_override_din: u32,
 }
 
 impl RtileIn {
@@ -84,7 +107,15 @@ impl RtileIn {
             flr_completed_pf: 0,
             rc_read: false,
             rc_addr: 0,
+            rc_write: false,
+            rc_wdata: 0,
             x_tx_ctl: false,
+            flr_completed_vf: false,
+            flr_completed_pf_num: 0,
+            flr_completed_vf_num: 0,
+            cii_halt: false,
+            cii_override_en: false,
+            cii_override_din: 0,
         }
     }
 }
@@ -107,6 +138,12 @@ pub struct RtileOut {
     pub rc_valid: bool,
     pub rc_data: u8,
     pub flr_rcvd_pf: u8,
+    /// `flr_rcvd_vf_o` (a pulse of [`FLR_PULSE`] cycles) with the parent PF and the VF number.
+    pub flr_rcvd_vf: bool,
+    pub flr_rcvd_pf_num: u8,
+    pub flr_rcvd_vf_num: u16,
+    /// `cii_*_o`.
+    pub cii: CiiOut,
     pub log: Vec<String>,
     pub done: Option<bool>,
     pub fatal: Option<String>,
@@ -130,6 +167,10 @@ impl RtileOut {
             rc_valid: false,
             rc_data: 0,
             flr_rcvd_pf: 0,
+            flr_rcvd_vf: false,
+            flr_rcvd_pf_num: 0,
+            flr_rcvd_vf_num: 0,
+            cii: CiiOut::default(),
             log: Vec::new(),
             done: None,
             fatal: None,
@@ -154,10 +195,17 @@ pub struct RtileCore {
     // legacy interrupt
     int_prev: u8,
     int_busy: u32,
-    // FLR pulse
-    flr_prev: bool,
-    flr_pulse: u64,
-    flr_pending: bool,
+    // FLR pulses: the inner core's per-PF levels (bit = PF), notifications waiting for the link, the remaining cycles of each PF's pulse
+    flr_prev: u8,
+    flr_pulse: [u64; 8],
+    flr_pending: u8,
+    // VF FLR pulses: queued, the one in progress (PF, VF, cycles left), the idle cycle between two
+    vf_q: VecDeque<(u8, u16)>,
+    vf_cur: Option<(u8, u16, u64)>,
+    vf_gap: bool,
+    vf_flrs: u64,
+    cii: Option<CiiPort>,
+    neg_w: u8,
     pub violations: usize,
     pub tx_tlps: u64,
     pub rx_tlps: u64,
@@ -170,11 +218,28 @@ impl RtileCore {
         let mut ck = CheckCfg::new(cfg.mode);
         ck.funcs = 1;
         ck.credit_slack = [0, 0];
+        ck.lanes = c.link_width as u8;
+        if let Some(m) = &c.multi {
+            ck.funcs = m.pfs;
+            ck.sriov = m.total_vfs() > 0;
+            for (k, v) in m.vfs.iter().enumerate() {
+                ck.vfs[k] = *v;
+            }
+            ck.flr_discard = true;
+        }
+        ck.cii = cfg.cii;
+        if let Some(l) = cfg.cii_halt_limit {
+            ck.cii_halt_limit = l;
+        }
+        if let Some(l) = cfg.flr_limit {
+            ck.flr_limit = l;
+            ck.flr_limit_vf = l;
+        }
         let br = Bridge::new(c, core)?;
         let mut p = RtileCore {
             br,
             check: cfg.check.then(|| Checker::new(ck)),
-            tx_unpack: Unpacker::tx(),
+            tx_unpack: Unpacker::for_mode(cfg.mode, true),
             packer: RxPacker::new(cfg.mode),
             grant: RxGrant::default(),
             txgen: TxGen::default(),
@@ -185,19 +250,46 @@ impl RtileCore {
             rc_wait_left: 0,
             int_prev: 0,
             int_busy: 0,
-            flr_prev: false,
-            flr_pulse: 0,
-            flr_pending: false,
+            flr_prev: 0,
+            flr_pulse: [0; 8],
+            flr_pending: 0,
+            vf_q: VecDeque::new(),
+            vf_cur: None,
+            vf_gap: false,
+            vf_flrs: 0,
+            cii: None,
+            neg_w: 0,
             violations: 0,
             tx_tlps: 0,
             rx_tlps: 0,
             finished: false,
             cfg,
         };
+        if p.cfg.cii {
+            // the CII runs on slow_clk = coreclkout_hip / 2 [I]: twice the cycle counts of the P-tile's
+            p.cii = Some(CiiPort::with_scale(p.br.core().host_mail().clone(), p.br.fm.clone(), 2));
+        }
         p.br.trace = p.cfg.trace;
         p.br.dsn = p.cfg.dsn;
         p.br.tag = "RTILE-TRACE";
         Ok(p)
+    }
+
+    /// Number of PFs of the configuration (1 without `multi`).
+    fn pfs(&self) -> usize {
+        self.cfg.core.multi.as_ref().map_or(1, |m| usize::from(m.pfs))
+    }
+
+    /// VFs enabled per PF now.
+    fn vf_enabled(&self) -> [u16; 8] {
+        let mut v = [0u16; 8];
+        if let Some(m) = self.br.core().multi_fn() {
+            let m = m.borrow();
+            for (pf, n) in v.iter_mut().enumerate().take(self.pfs()) {
+                *n = m.vfs_enabled(pf) as u16;
+            }
+        }
+        v
     }
 
     pub fn core(&self) -> &Core {
@@ -220,6 +312,7 @@ impl RtileCore {
             mps: 128usize << (dc >> 5 & 7).min(5),
             mrrs: 128usize << (dc >> 12 & 7).min(5),
             ten_bit_tag_en: w(0x60 + 0x28) >> 12 & 1 != 0,
+            neg_width: self.neg_w,
         }
     }
 
@@ -240,14 +333,25 @@ impl RtileCore {
         (!(v.inferred && self.cfg.infer_warn)).then(|| format!("RTILE-CHK {}", v.rule))
     }
 
-    /// One byte of the configuration space for a `hip_reconfig` address (PF 0 only).
+    /// One byte of the configuration space for a `hip_reconfig` address: `[31:21]` VF number, `[19:17]` PF number, `[16]` VF active, `[15:0]` offset
+    /// (guide Tbl 69). A function that does not exist (a VF that is not enabled) reads 0.
     fn cfg_byte(&self, addr: u32) -> u8 {
-        let pf_vf = (addr >> 17 & 7) != 0 || addr >> 16 & 1 != 0 || addr >> 21 != 0;
-        if pf_vf {
-            return 0;
-        }
+        let (vfa, pf, vf) = (addr >> 16 & 1 != 0, (addr >> 17 & 7) as u8, (addr >> 21) as u16);
         let off = addr & 0xffff;
-        (self.br.core().cfg_word(off & !3) >> (8 * (off & 3))) as u8
+        let word = match self.br.core().multi_fn() {
+            None => {
+                if vfa || pf != 0 {
+                    return 0;
+                }
+                self.br.core().cfg_word(off & !3)
+            }
+            Some(m) => match self.br.fm.join(pf, vfa, vf) {
+                Some(0) => self.br.core().cfg_word(off & !3),
+                Some(f) => m.borrow().fn_word(usize::from(f), off & !3),
+                None => 0,
+            },
+        };
+        (word >> (8 * (off & 3))) as u8
     }
 
     /// One `coreclkout_hip` edge.
@@ -278,10 +382,31 @@ impl RtileCore {
                 app_int: i.app_int,
                 app_int_ready: l.app_int_ready,
                 rc_read: i.rc_read,
+                rc_write: i.rc_write,
                 rc_wait: l.rc_wait,
                 rc_valid: l.rc_valid,
                 flr_rcvd: l.flr_rcvd_pf,
                 flr_completed: i.flr_completed_pf,
+                vf_enabled: self.vf_enabled(),
+                flr_rcvd_vf: l.flr_rcvd_vf,
+                flr_rcvd_pf_num: l.flr_rcvd_pf_num,
+                flr_rcvd_vf_num: l.flr_rcvd_vf_num,
+                flr_completed_vf: i.flr_completed_vf,
+                flr_completed_pf_num: i.flr_completed_pf_num,
+                flr_completed_vf_num: i.flr_completed_vf_num,
+                cii_req: l.cii.req,
+                cii_first_be: l.cii.first_be,
+                cii_func: l.cii.func,
+                cii_vf_active: l.cii.vf_active,
+                cii_vf_num: l.cii.vf_num,
+                cii_wr: l.cii.wr,
+                cii_addr: l.cii.addr,
+                cii_dout: l.cii.dout,
+                cii_halt: i.cii_halt,
+                cii_override_en: i.cii_override_en,
+                rp_sec_bus: 0,
+                rp_mem_base: 0,
+                rp_mem_limit: 0,
                 cfg: self.cfg_snap(),
             };
             let ck = self.check.as_mut().expect("checker");
@@ -314,8 +439,14 @@ impl RtileCore {
         let app_int_ready = if self.int_busy > 0 { 0 } else { 0xff };
         self.int_busy = self.int_busy.saturating_sub(1);
         // ---- the inner core: handshakes, FLR, one edge
-        let st = self.br.step(i.sys_reset_n, i.app_int & 1 != 0, i.flr_completed_pf & 1 != 0, self.packer.queued() * 4, &mut log, &mut fatal);
+        let flr_in = FlrIn { pf: i.flr_completed_pf, vf: i.flr_completed_vf.then_some((i.flr_completed_pf_num, i.flr_completed_vf_num)) };
+        let st = self.br.step_ex(i.sys_reset_n, i.app_int & 1 != 0, flr_in, self.packer.queued() * 4, &mut log, &mut fatal);
         let o = st.out;
+        self.neg_w = o.neg_width;
+        self.vf_flrs += u64::from(st.flr_vf.is_some());
+        if let Some(v) = st.flr_vf {
+            self.vf_q.push_back(v);
+        }
         for t in st.rx {
             self.rx_tlps += 1;
             self.packer.push(t);
@@ -357,21 +488,49 @@ impl RtileCore {
             self.rc_wait_left = RC_WAIT;
             rc_wait = true;
         }
-        // ---- FLR: flr_rcvd_pf_o is a pulse at the start of the FLR
+        // ---- FLR: flr_rcvd_pf_o[pf] is a pulse at the start of the PF's FLR
         // (the host may reset the function before the application has seen link-up: the pulse waits until it can be seen)
-        if st.flr_rcvd && !self.flr_prev {
-            self.flr_pending = true;
+        self.flr_pending |= st.flr_pf & !self.flr_prev;
+        self.flr_prev = st.flr_pf;
+        let mut flr_rcvd = 0u8;
+        for f in 0..8 {
+            if self.flr_pending >> f & 1 != 0 && o.lnk_up {
+                self.flr_pending &= !(1 << f);
+                self.flr_pulse[f] = FLR_PULSE;
+            }
+            flr_rcvd |= u8::from(self.flr_pulse[f] > 0) << f;
+            self.flr_pulse[f] = self.flr_pulse[f].saturating_sub(1);
         }
-        self.flr_prev = st.flr_rcvd;
-        if self.flr_pending && o.lnk_up {
-            self.flr_pending = false;
-            self.flr_pulse = FLR_PULSE;
+        // a VF's notification: a pulse of FLR_PULSE cycles with the numbers, one idle cycle between two
+        let mut vf_out: Option<(u8, u16)> = None;
+        match self.vf_cur {
+            Some((pf, vf, left)) => {
+                vf_out = Some((pf, vf));
+                self.vf_cur = (left > 1).then_some((pf, vf, left - 1));
+                self.vf_gap = left <= 1;
+            }
+            None if self.vf_gap => self.vf_gap = false,
+            None => {
+                if o.lnk_up && let Some((pf, vf)) = self.vf_q.pop_front() {
+                    vf_out = Some((pf, vf));
+                    self.vf_cur = Some((pf, vf, FLR_PULSE - 1));
+                }
+            }
         }
-        let flr_rcvd = u8::from(self.flr_pulse > 0);
-        self.flr_pulse = self.flr_pulse.saturating_sub(1);
+        // the configuration intercept interface
+        let cii_out = match self.cii.as_mut() {
+            Some(c) => c.tick(i.cii_halt, i.cii_override_en, i.cii_override_din),
+            None => CiiOut::default(),
+        };
+        if self.cfg.trace && cii_out.req && !self.last.cii.req {
+            log.push(format!(
+                "RTILE-TRACE: cyc {} cii_req_o func {} vf_active {} vf {} {} dword {:#x} be {:#x} data {:#010x}",
+                self.cyc, cii_out.func, cii_out.vf_active, cii_out.vf_num, if cii_out.wr { "write" } else { "read" }, cii_out.addr, cii_out.first_be, cii_out.dout
+            ));
+        }
         if self.cfg.trace {
             if flr_rcvd != self.last.flr_rcvd_pf {
-                log.push(format!("RTILE-TRACE: cyc {} flr_rcvd_pf_o -> {flr_rcvd}", self.cyc));
+                log.push(format!("RTILE-TRACE: cyc {} flr_rcvd_pf_o -> {flr_rcvd:#x}", self.cyc));
             }
             if i.flr_completed_pf != 0 {
                 log.push(format!("RTILE-TRACE: cyc {} flr_completed_pf_i = {:#x}", self.cyc, i.flr_completed_pf));
@@ -400,6 +559,10 @@ impl RtileCore {
             rc_valid,
             rc_data,
             flr_rcvd_pf: flr_rcvd,
+            flr_rcvd_vf: vf_out.is_some(),
+            flr_rcvd_pf_num: vf_out.map_or(0, |v| v.0),
+            flr_rcvd_vf_num: vf_out.map_or(0, |v| v.1),
+            cii: cii_out,
             log,
             done: o.done,
             fatal,
@@ -412,6 +575,15 @@ impl RtileCore {
                     "RTILE: bridge: {} request(s) with 10-bit tags (T9/T8 stripped and restored on the completions), {} TLP(s) with a prefix (prefix dropped)",
                     self.br.wide_tags, self.br.prefixes
                 ));
+            }
+            if self.br.fm.is_multi() {
+                res.log.push(format!(
+                    "RTILE: SR-IOV: {} VF FLR notification(s), {} TLP(s) of functions in FLR dropped, {} request(s) answered Unsupported Request",
+                    self.vf_flrs, self.br.flr_dropped, self.br.flr_ur
+                ));
+            }
+            if let Some(c) = &self.cii {
+                res.log.push(format!("RTILE: CII: {} configuration request(s) shown to the application, {} data override(s), {} cycle(s) held by cii_halt_i", c.requests, c.overrides, c.halted));
             }
             if let Some(ck) = self.check.as_mut() {
                 ck.finish();

@@ -85,6 +85,11 @@ pub struct PtileIn {
     pub x_tx_ctl: bool,
     pub x_rx_ctl: bool,
     pub x_err: bool,
+    /// Hard IP reconfiguration interface (Root Port mode: the Root Port's own configuration space; `rc_addr` the byte address).
+    pub rc_read: bool,
+    pub rc_write: bool,
+    pub rc_addr: u32,
+    pub rc_wdata: u8,
 }
 
 impl PtileIn {
@@ -105,6 +110,10 @@ impl PtileIn {
             x_tx_ctl: false,
             x_rx_ctl: false,
             x_err: false,
+            rc_read: false,
+            rc_write: false,
+            rc_addr: 0,
+            rc_wdata: 0,
         }
     }
 }
@@ -135,6 +144,10 @@ pub struct PtileOut {
     pub tag10_en: u8,
     /// `cii_*_o`.
     pub cii: CiiOut,
+    /// `hip_reconfig_readdata_o`, `_readdatavalid_o`, `_waitrequest_o` (Root Port mode).
+    pub rc_data: u8,
+    pub rc_valid: bool,
+    pub rc_wait: bool,
     pub log: Vec<String>,
     pub done: Option<bool>,
     pub fatal: Option<String>,
@@ -163,6 +176,9 @@ impl PtileOut {
             flr_rcvd_vf_num: 0,
             tag10_en: 0,
             cii: CiiOut::default(),
+            rc_data: 0,
+            rc_valid: false,
+            rc_wait: false,
             log: Vec::new(),
             done: None,
             fatal: None,
@@ -382,6 +398,9 @@ impl PtileCore {
                 cii_dout: l.cii.dout,
                 cii_halt: i.cii_halt,
                 cii_override_en: i.cii_override_en,
+                rp_sec_bus: 0,
+                rp_mem_base: 0,
+                rp_mem_limit: 0,
             };
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);
@@ -485,6 +504,9 @@ impl PtileCore {
             flr_rcvd_vf_num: flr_vf.map_or(0, |v| v.1),
             tag10_en: tag10,
             cii: cii_out,
+            rc_data: 0,
+            rc_valid: false,
+            rc_wait: false,
             log,
             done: o.done,
             fatal,

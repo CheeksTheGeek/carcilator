@@ -4,17 +4,40 @@
 //! [`RtileCore`] per instance at each rising edge of `coreclkout_hip`. Behind the ports: [`core::RtileCore`] on the pcie4 transaction core
 //! (through the bridge of `ptile-carc`). Plusargs: everything `pcie4_carc::build_core` reads (`+PCIE4_HOST=<program>`, `+PCIE4_PATH=fast|composed`,
 //! link options), plus `+RTILE_CHECK` (the Avalon-ST checker, every rule of `docs/ref/intel_rtile_rules.md`), `+RTILE_INFER_WARN`,
-//! `+RTILE_TX_STALL=<period>,<low>` (`tx_st_ready_o` low for `low` cycles of every `period`), `+RTILE_TRACE`.
+//! `+RTILE_TX_STALL=<period>,<low>` (`tx_st_ready_o` low for `low` cycles of every `period`), `+RTILE_TRACE`. A bifurcated IP (2x8, 4x4) has one
+//! foreign module and one [`RtileCore`] per port (parameters `PORT`, `NPORTS`): `+PORT<k>_<name>` gives a plusarg to port k only (`+PORT1_PCIE4_HOST=...`).
 
 pub mod core;
+pub mod rp;
 
-use crate::core::{RtileCfg, RtileCore as Shell, RtileIn, RtileOut};
+use crate::core::{RtileCfg, RtileCore as EpShell, RtileIn, RtileOut};
+use crate::rp::RtileRpCore;
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use pcie4_axis::bits::{get_bits, set_bits};
 use pcie4_carc::cfg::CoreCfg;
 use rtile_axis::{Cycle, Mode};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use crate::core::RtileCore as Core;
+
+/// The inner half of one port: an endpoint (the user's logic is the device) or a Root Port (the user's logic is the root port: `rp`).
+enum Shell {
+    Ep(Box<EpShell>),
+    Rp(Box<RtileRpCore>),
+}
+
+impl Shell {
+    fn tick(&mut self, i: &RtileIn) -> RtileOut {
+        match self {
+            Shell::Ep(s) => s.tick(i),
+            Shell::Rp(s) => s.tick(i),
+        }
+    }
+}
+
+/// Ports of this simulation (every foreign instance counts itself) and those whose host program has passed: the simulation ends with the last one.
+static TOTAL: AtomicUsize = AtomicUsize::new(0);
+static DONE: AtomicUsize = AtomicUsize::new(0);
 
 /// Per-segment port indices.
 #[derive(Default)]
@@ -61,11 +84,12 @@ struct Ports {
     tx_init: [usize; 2],
     tx_ack: [usize; 2],
     tx_ready: usize,
-    app_int: usize,
-    app_int_ready: usize,
-    msi_pnd_ready: usize,
+    /// The Endpoint's interrupt / FLR ports (absent in Root Port mode: guide Tbl 65, 66, 78 are EP / BP).
+    ep: Option<EpPorts>,
     rc_addr: usize,
     rc_read: usize,
+    /// `hip_reconfig_write_i` / `hip_reconfig_writedata_i` (read by a Root Port).
+    rc_write: Option<(usize, usize)>,
     rc_data: usize,
     rc_valid: usize,
     rc_wait: usize,
@@ -75,8 +99,37 @@ struct Ports {
     reset_status_n: usize,
     slow_reset_status_n: usize,
     ip_rst_n: usize,
+    cii: Option<CiiPorts>,
+}
+
+struct EpPorts {
+    app_int: usize,
+    app_int_ready: usize,
+    msi_pnd_ready: usize,
     flr_rcvd: usize,
     flr_completed: usize,
+    flr_rcvd_vf: usize,
+    flr_rcvd_pf_num: usize,
+    flr_rcvd_vf_num: usize,
+    flr_completed_vf: usize,
+    flr_completed_pf_num: usize,
+    flr_completed_vf_num: usize,
+}
+
+/// The CII ports (present when the configuration enables the interface).
+struct CiiPorts {
+    halt: usize,
+    ov_en: usize,
+    ov_din: usize,
+    req: usize,
+    poisoned: usize,
+    first_be: usize,
+    func: usize,
+    vf_active: usize,
+    vf_num: usize,
+    wr: usize,
+    addr: usize,
+    dout: usize,
 }
 
 pub struct RtileCore {
@@ -86,6 +139,8 @@ pub struct RtileCore {
     instance: String,
     stopped: bool,
     debug_x: bool,
+    port: usize,
+    multi: bool,
 }
 
 // SAFETY: as `pcie4_carc::Pcie4Core`: everything reachable through `Rc`/`RefCell` is created by and owned by this one value; no clone escapes it,
@@ -133,7 +188,7 @@ impl RtileCore {
             xflag |= !xs.is_empty();
             let d = planes(io, sp.data);
             let h = planes(io, sp.hdr);
-            for k in 0..8 {
+            for k in 0..self.mode.seg_dws() {
                 g.data[k] = get_bits(&d, 32 * k, 32) as u32;
             }
             for k in 0..4 {
@@ -154,7 +209,7 @@ impl RtileCore {
             let sp = &p.rx[s];
             let (mut d, mut h) = (vec![0u64; 4], vec![0u64; 2]);
             if g.valid() {
-                for k in 0..8 {
+                for k in 0..self.mode.seg_dws() {
                     set_bits(&mut d, 32 * k, 32, u64::from(g.data[k]));
                 }
                 if g.sop {
@@ -171,7 +226,7 @@ impl RtileCore {
             io.set_output(sp.dvalid, u64::from(g.dvalid));
             io.set_output(sp.hvalid, u64::from(g.hvalid));
             io.set_output(sp.pvalid, u64::from(g.pvalid));
-            io.set_output(sp.empty, u64::from(g.empty & 7));
+            io.set_output(sp.empty, u64::from(g.empty & if self.mode == Mode::X4 { 3 } else { 7 }));
             io.set_output(sp.bar, u64::from(g.bar & 7));
             io.set_output(sp.pfnum, u64::from(g.func & 7));
             io.set_output(sp.vfnum, u64::from(g.vf_num & 0x7ff));
@@ -187,8 +242,14 @@ impl RtileCore {
         io.set_output(p.tx_cnt[0], (0..3).fold(0u64, |a, k| a | u64::from(o.tx_cnt[k] & 3) << (2 * k)));
         io.set_output(p.tx_cnt[1], (0..3).fold(0u64, |a, k| a | u64::from(o.tx_cnt[3 + k] & 15) << (4 * k)));
         io.set_output(p.tx_ready, u64::from(o.tx_ready));
-        io.set_output(p.app_int_ready, u64::from(o.app_int_ready));
-        io.set_output(p.msi_pnd_ready, 1);
+        if let Some(e) = &p.ep {
+            io.set_output(e.app_int_ready, u64::from(o.app_int_ready));
+            io.set_output(e.msi_pnd_ready, 1);
+            io.set_output(e.flr_rcvd, u64::from(o.flr_rcvd_pf));
+            io.set_output(e.flr_rcvd_vf, u64::from(o.flr_rcvd_vf));
+            io.set_output(e.flr_rcvd_pf_num, u64::from(o.flr_rcvd_pf_num));
+            io.set_output(e.flr_rcvd_vf_num, u64::from(o.flr_rcvd_vf_num));
+        }
         io.set_output(p.rc_data, u64::from(o.rc_data));
         io.set_output(p.rc_valid, u64::from(o.rc_valid));
         io.set_output(p.rc_wait, u64::from(o.rc_wait));
@@ -198,7 +259,17 @@ impl RtileCore {
         io.set_output(p.reset_status_n, u64::from(o.reset_status_n));
         io.set_output(p.slow_reset_status_n, u64::from(o.reset_status_n));
         io.set_output(p.ip_rst_n, u64::from(o.reset_status_n));
-        io.set_output(p.flr_rcvd, u64::from(o.flr_rcvd_pf));
+        if let Some(c) = &p.cii {
+            io.set_output(c.req, u64::from(o.cii.req));
+            io.set_output(c.poisoned, u64::from(o.cii.poisoned));
+            io.set_output(c.first_be, u64::from(o.cii.first_be));
+            io.set_output(c.func, u64::from(o.cii.func));
+            io.set_output(c.vf_active, u64::from(o.cii.vf_active));
+            io.set_output(c.vf_num, u64::from(o.cii.vf_num));
+            io.set_output(c.wr, u64::from(o.cii.wr));
+            io.set_output(c.addr, u64::from(o.cii.addr));
+            io.set_output(c.dout, u64::from(o.cii.dout));
+        }
     }
 }
 
@@ -210,84 +281,128 @@ impl Foreign for RtileCore {
         let mode = match init.param_int("RT_MODE").unwrap_or(1) {
             0 => Mode::X8,
             1 => Mode::X16,
-            _ => Mode::X16W,
+            2 => Mode::X16W,
+            _ => Mode::X4,
         };
         let base = CoreCfg::from_params(&|n| init.param_int(n)).unwrap_or_else(|e| panic!("rtile: {}: unsupported IP configuration: {}", init.instance, e.0));
         let mut cfg = RtileCfg::new(base, mode);
-        let core = pcie4_carc::build_core(init, cfg.core.clone());
-        if let Some(v) = init.plusarg("RTILE_TX_STALL=") {
+        let port = init.param_int("PORT").unwrap_or(0);
+        let nports = init.param_int("NPORTS").unwrap_or(1);
+        let prefix = if nports > 1 { format!("PORT{port}_") } else { String::new() };
+        let pa = |n: &str| -> Option<&str> { if nports > 1 { init.plusarg(&format!("{prefix}{n}")).or_else(|| init.plusarg(n)) } else { init.plusarg(n) } };
+        cfg.port = port as u8;
+        let rp = init.param_int("RP").unwrap_or(0) != 0;
+        cfg.rp = rp;
+        TOTAL.fetch_add(1, Ordering::SeqCst);
+        // a Root Port: the user's logic is the root port, the inner core's root complex only tunnels its TLPs (`ptile_carc::rp`)
+        let core = if rp { pcie4_carc::build_core_host(init, cfg.core.clone(), &prefix, Some(ptile_carc::rp::PROGRAM)) } else { pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix) };
+        cfg.flr_limit = pa("RTILE_FLR_LIMIT=").map(|v| v.parse::<u64>().unwrap_or_else(|_| panic!("rtile: {}: +RTILE_FLR_LIMIT={v}: not an integer", init.instance)));
+        cfg.cii_halt_limit = pa("RTILE_CII_HALT_LIMIT=").map(|v| v.parse::<u64>().unwrap_or_else(|_| panic!("rtile: {}: +RTILE_CII_HALT_LIMIT={v}: not an integer", init.instance)));
+        let cfg_cii = init.param_int("CII").unwrap_or(0) != 0;
+        cfg.cii = cfg_cii;
+        if let Some(v) = pa("RTILE_TX_STALL=") {
             let (a, b) = v.split_once(',').unwrap_or_else(|| panic!("rtile: {}: +RTILE_TX_STALL={v}: want <period>,<low>", init.instance));
             cfg.tx_stall = (a.parse().expect("period"), b.parse().expect("low"));
         }
         cfg.dsn = (init.param_int("DSN_DW2").unwrap_or(0) as u64 & 0xffff_ffff) << 32 | (init.param_int("DSN_DW1").unwrap_or(0) as u64 & 0xffff_ffff);
-        cfg.check = init.plusarg("RTILE_CHECK").is_some_and(|v| v != "=0");
-        cfg.infer_warn = init.plusarg("RTILE_INFER_WARN").is_some_and(|v| v != "=0");
-        cfg.trace = init.plusarg("RTILE_TRACE").is_some_and(|v| v != "=0");
-        let shell = Shell::new(cfg, core).unwrap_or_else(|e| panic!("rtile: {}: {e}", init.instance));
+        cfg.check = pa("RTILE_CHECK").is_some_and(|v| v != "=0");
+        cfg.infer_warn = pa("RTILE_INFER_WARN").is_some_and(|v| v != "=0");
+        cfg.trace = pa("RTILE_TRACE").is_some_and(|v| v != "=0");
+        let shell = if rp {
+            Shell::Rp(Box::new(RtileRpCore::new(cfg, core).unwrap_or_else(|e| panic!("rtile: {}: {e}", init.instance))))
+        } else {
+            Shell::Ep(Box::new(EpShell::new(cfg, core).unwrap_or_else(|e| panic!("rtile: {}: {e}", init.instance))))
+        };
         let i = |n: &str| idx(init, false, n);
-        let o = |n: &str| idx(init, true, n);
+        // (the foreign modules of all ports share one signature, and the simulator may name the ports of every instance after the first of them:
+        // look the port up under this port's name, then under Port 0's)
+        let ip = |n: &str| init.input_index(&format!("p{port}_{n}")).unwrap_or_else(|| idx(init, false, &format!("p0_{n}")));
+        let o = |n: &str| init.output_index(&format!("p{port}_{n}")).unwrap_or_else(|| idx(init, true, &format!("p0_{n}")));
         let nseg = mode.segs();
         let tx = (0..nseg)
             .map(|s| SegIn {
-                data: i(&format!("p0_tx_st{s}_data_i")),
-                hdr: i(&format!("p0_tx_st{s}_hdr_i")),
-                prefix: i(&format!("p0_tx_st{s}_prefix_i")),
-                sop: init.input_index(&format!("p0_tx_st{s}_sop_i")),
-                eop: i(&format!("p0_tx_st{s}_eop_i")),
-                dvalid: i(&format!("p0_tx_st{s}_dvalid_i")),
-                hvalid: i(&format!("p0_tx_st{s}_hvalid_i")),
-                pvalid: i(&format!("p0_tx_st{s}_pvalid_i")),
+                data: ip(&format!("tx_st{s}_data_i")),
+                hdr: ip(&format!("tx_st{s}_hdr_i")),
+                prefix: ip(&format!("tx_st{s}_prefix_i")),
+                sop: init.input_index(&format!("p{port}_tx_st{s}_sop_i")).or_else(|| init.input_index(&format!("p0_tx_st{s}_sop_i"))),
+                eop: ip(&format!("tx_st{s}_eop_i")),
+                dvalid: ip(&format!("tx_st{s}_dvalid_i")),
+                hvalid: ip(&format!("tx_st{s}_hvalid_i")),
+                pvalid: ip(&format!("tx_st{s}_pvalid_i")),
             })
             .collect();
         let rx = (0..nseg)
             .map(|s| SegOut {
-                data: o(&format!("p0_rx_st{s}_data_o")),
-                hdr: o(&format!("p0_rx_st{s}_hdr_o")),
-                prefix: o(&format!("p0_rx_st{s}_prefix_o")),
-                sop: o(&format!("p0_rx_st{s}_sop_o")),
-                eop: o(&format!("p0_rx_st{s}_eop_o")),
-                dvalid: o(&format!("p0_rx_st{s}_dvalid_o")),
-                hvalid: o(&format!("p0_rx_st{s}_hvalid_o")),
-                pvalid: o(&format!("p0_rx_st{s}_pvalid_o")),
-                empty: o(&format!("p0_rx_st{s}_empty_o")),
-                bar: o(&format!("p0_rx_st{s}_bar_o")),
-                pfnum: o(&format!("p0_rx_st{s}_pfnum_o")),
-                vfnum: o(&format!("p0_rx_st{s}_vfnum_o")),
-                vfactive: o(&format!("p0_rx_st{s}_vfactive_o")),
+                data: o(&format!("rx_st{s}_data_o")),
+                hdr: o(&format!("rx_st{s}_hdr_o")),
+                prefix: o(&format!("rx_st{s}_prefix_o")),
+                sop: o(&format!("rx_st{s}_sop_o")),
+                eop: o(&format!("rx_st{s}_eop_o")),
+                dvalid: o(&format!("rx_st{s}_dvalid_o")),
+                hvalid: o(&format!("rx_st{s}_hvalid_o")),
+                pvalid: o(&format!("rx_st{s}_pvalid_o")),
+                empty: o(&format!("rx_st{s}_empty_o")),
+                bar: o(&format!("rx_st{s}_bar_o")),
+                pfnum: o(&format!("rx_st{s}_pfnum_o")),
+                vfnum: o(&format!("rx_st{s}_vfnum_o")),
+                vfactive: o(&format!("rx_st{s}_vfactive_o")),
             })
             .collect();
         let p = Ports {
             sys_reset_n: i("sys_reset_n"),
-            rx_ready: i("p0_rx_st_ready_i"),
+            rx_ready: ip("rx_st_ready_i"),
             tx,
             rx,
-            rx_upd: [i("p0_rx_st_hcrdt_update_i"), i("p0_rx_st_dcrdt_update_i")],
-            rx_cnt: [i("p0_rx_st_hcrdt_update_cnt_i"), i("p0_rx_st_dcrdt_update_cnt_i")],
-            rx_init: [i("p0_rx_st_hcrdt_init_i"), i("p0_rx_st_dcrdt_init_i")],
-            rx_ack: [o("p0_rx_st_hcrdt_init_ack_o"), o("p0_rx_st_dcrdt_init_ack_o")],
-            tx_upd: [o("p0_tx_st_hcrdt_update_o"), o("p0_tx_st_dcrdt_update_o")],
-            tx_cnt: [o("p0_tx_st_hcrdt_update_cnt_o"), o("p0_tx_st_dcrdt_update_cnt_o")],
-            tx_init: [o("p0_tx_st_hcrdt_init_o"), o("p0_tx_st_dcrdt_init_o")],
-            tx_ack: [i("p0_tx_st_hcrdt_init_ack_i"), i("p0_tx_st_dcrdt_init_ack_i")],
-            tx_ready: o("p0_tx_st_ready_o"),
-            app_int: i("p0_app_int_i"),
-            app_int_ready: o("p0_app_int_ready_o"),
-            msi_pnd_ready: o("p0_msi_pnd_ready_o"),
-            rc_addr: i("p0_hip_reconfig_address_i"),
-            rc_read: i("p0_hip_reconfig_read_i"),
-            rc_data: o("p0_hip_reconfig_readdata_o"),
-            rc_valid: o("p0_hip_reconfig_readdatavalid_o"),
-            rc_wait: o("p0_hip_reconfig_waitrequest_o"),
-            link_up: o("p0_link_up_o"),
-            dl_up: o("p0_dl_up_o"),
-            ltssm: o("p0_ltssm_state_delay_o"),
-            reset_status_n: o("p0_reset_status_n_o"),
-            slow_reset_status_n: o("p0_slow_reset_status_n_o"),
-            ip_rst_n: o("p0_ip_rst_n_o"),
-            flr_rcvd: o("p0_flr_rcvd_pf_o"),
-            flr_completed: i("p0_flr_completed_pf_i"),
+            rx_upd: [ip("rx_st_hcrdt_update_i"), ip("rx_st_dcrdt_update_i")],
+            rx_cnt: [ip("rx_st_hcrdt_update_cnt_i"), ip("rx_st_dcrdt_update_cnt_i")],
+            rx_init: [ip("rx_st_hcrdt_init_i"), ip("rx_st_dcrdt_init_i")],
+            rx_ack: [o("rx_st_hcrdt_init_ack_o"), o("rx_st_dcrdt_init_ack_o")],
+            tx_upd: [o("tx_st_hcrdt_update_o"), o("tx_st_dcrdt_update_o")],
+            tx_cnt: [o("tx_st_hcrdt_update_cnt_o"), o("tx_st_dcrdt_update_cnt_o")],
+            tx_init: [o("tx_st_hcrdt_init_o"), o("tx_st_dcrdt_init_o")],
+            tx_ack: [ip("tx_st_hcrdt_init_ack_i"), ip("tx_st_dcrdt_init_ack_i")],
+            tx_ready: o("tx_st_ready_o"),
+            ep: (!rp).then(|| EpPorts {
+                app_int: ip("app_int_i"),
+                app_int_ready: o("app_int_ready_o"),
+                msi_pnd_ready: o("msi_pnd_ready_o"),
+                flr_rcvd: o("flr_rcvd_pf_o"),
+                flr_completed: ip("flr_completed_pf_i"),
+                flr_rcvd_vf: o("flr_rcvd_vf_o"),
+                flr_rcvd_pf_num: o("flr_rcvd_pf_num_o"),
+                flr_rcvd_vf_num: o("flr_rcvd_vf_num_o"),
+                flr_completed_vf: ip("flr_completed_vf_i"),
+                flr_completed_pf_num: ip("flr_completed_pf_num_i"),
+                flr_completed_vf_num: ip("flr_completed_vf_num_i"),
+            }),
+            rc_addr: ip("hip_reconfig_address_i"),
+            rc_read: ip("hip_reconfig_read_i"),
+            rc_write: rp.then(|| (ip("hip_reconfig_write_i"), ip("hip_reconfig_writedata_i"))),
+            rc_data: o("hip_reconfig_readdata_o"),
+            rc_valid: o("hip_reconfig_readdatavalid_o"),
+            rc_wait: o("hip_reconfig_waitrequest_o"),
+            link_up: o("link_up_o"),
+            dl_up: o("dl_up_o"),
+            ltssm: o("ltssm_state_delay_o"),
+            reset_status_n: o("reset_status_n_o"),
+            slow_reset_status_n: o("slow_reset_status_n_o"),
+            ip_rst_n: o("ip_rst_n_o"),
+            cii: cfg_cii.then(|| CiiPorts {
+                halt: ip("cii_halt_i"),
+                ov_en: ip("cii_override_en_i"),
+                ov_din: ip("cii_override_din_i"),
+                req: o("cii_req_o"),
+                poisoned: o("cii_hdr_poisoned_o"),
+                first_be: o("cii_hdr_first_be_o"),
+                func: o("cii_func_num_o"),
+                vf_active: o("cii_wr_vf_active_o"),
+                vf_num: o("cii_vf_num_o"),
+                wr: o("cii_wr_o"),
+                addr: o("cii_addr_o"),
+                dout: o("cii_dout_o"),
+            }),
         };
-        RtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, debug_x: init.plusarg("RTILE_TRACE").is_some() }
+        RtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, debug_x: pa("RTILE_TRACE").is_some(), port: port as usize, multi: nports > 1 }
     }
 
     /// Time-0 outputs: link down, every interface idle (no output is ever left X).
@@ -323,16 +438,32 @@ impl Foreign for RtileCore {
             rx_update: join(bits(p.rx_upd[0]), bits(p.rx_upd[1])),
             rx_cnt,
             tx_ack: join(bits(p.tx_ack[0]), bits(p.tx_ack[1])),
-            app_int: io.input_u64(p.app_int) as u8,
-            flr_completed_pf: io.input_u64(p.flr_completed) as u8,
+            app_int: p.ep.as_ref().map_or(0, |e| io.input_u64(e.app_int) as u8),
+            flr_completed_pf: p.ep.as_ref().map_or(0, |e| io.input_u64(e.flr_completed) as u8),
+            flr_completed_vf: p.ep.as_ref().is_some_and(|e| io.input_u64(e.flr_completed_vf) & 1 != 0),
+            flr_completed_pf_num: p.ep.as_ref().map_or(0, |e| io.input_u64(e.flr_completed_pf_num) as u8 & 7),
+            flr_completed_vf_num: p.ep.as_ref().map_or(0, |e| io.input_u64(e.flr_completed_vf_num) as u16 & 0x7ff),
+            cii_halt: p.cii.as_ref().is_some_and(|c| io.input_u64(c.halt) & 1 != 0),
+            cii_override_en: p.cii.as_ref().is_some_and(|c| io.input_u64(c.ov_en) & 1 != 0 && !io.input_has_x(c.ov_en)),
+            cii_override_din: p.cii.as_ref().map_or(0, |c| io.input_u64(c.ov_din) as u32),
             rc_read: io.input_u64(p.rc_read) & 1 != 0,
             rc_addr: io.input_u64(p.rc_addr) as u32,
+            rc_write: p.rc_write.is_some_and(|(w, _)| io.input_u64(w) & 1 != 0),
+            rc_wdata: p.rc_write.map_or(0, |(_, d)| io.input_u64(d) as u8),
             x_tx_ctl,
         };
         let out = self.shell.tick(&inp);
         self.drive(io, &out);
         for l in &out.log {
-            io.print(&format!("{l}\n"));
+            // several ports: the verdict lines say which port they are (`PCIE4: PASS (port 1: dma_e2e: 20 checks)`)
+            if self.multi && (l.starts_with("PCIE4: PASS (") || l.starts_with("PCIE4: FAIL (")) {
+                let (head, rest) = l.split_at(13);
+                io.print(&format!("{head}port {}: {rest}\n", self.port));
+            } else if self.multi && l.starts_with("RTILE-CHK: PASS (") {
+                io.print(&format!("RTILE-CHK: PASS (port {}: {}\n", self.port, &l["RTILE-CHK: PASS (".len()..]));
+            } else {
+                io.print(&format!("{l}\n"));
+            }
         }
         if let Some(f) = &out.fatal {
             self.stopped = true;
@@ -341,7 +472,9 @@ impl Foreign for RtileCore {
         } else if let Some(pass) = out.done {
             self.stopped = true;
             if pass {
-                io.finish();
+                if DONE.fetch_add(1, Ordering::SeqCst) + 1 >= TOTAL.load(Ordering::SeqCst) {
+                    io.finish();
+                }
             } else {
                 io.fatal(&format!("rtile: {}: the host program failed", self.instance));
             }

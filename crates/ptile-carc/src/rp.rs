@@ -1,0 +1,721 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The P-tile shell in ROOT PORT mode (guide 683059 3.1 Tbl 10: Configuration Mode 2, four x4 cores, Root Port only): the user's logic is the root port, this
+//! model is the device behind it.
+//!
+//! * The Avalon-ST interface is the one of the endpoint shell with the roles reversed: the application's TX TLPs (configuration requests, memory
+//!   requests to the device's BARs, completions of the device's upstream requests) go out on the link through the root-complex engine of the inner
+//!   core, which runs the `rp_tunnel` host program: it forwards every TLP the application queues and hands every TLP the link delivers to the
+//!   shell instead of serving it ([`pcie4_carc::host::RpTunnel`]);
+//! * the device is a pcie4 endpoint engine (its own configuration space, BARs, link) behind the inner core's CQ / CC / RQ / RC streams, with a
+//!   simple endpoint function in Rust ([`RpDevice`]): a 64 KiB BAR0 RAM, a register window at 0xF000 with a DMA engine that reads memory of the
+//!   root port, writes it back and sends a message-signalled interrupt (a memory write to the address the root port programmed);
+//! * the Root Port's own configuration space (a Type 1 header and a PCI Express capability) is the one the application reaches through the Hard
+//!   IP reconfiguration interface ("In Root Port mode, the application logic uses the Hard IP reconfiguration interface to access its PCIe
+//!   configuration space", guide 4.12); `tl_cfg_*` reports it;
+//! * the verdict comes from the device: the application ends the test by writing the TEST_DONE register (errors in bits [15:0], checks in [31:16]).
+//!
+//! `[I]` points: the credit limits the application sees are infinite (the model does not track the device's receive credits: the engines flow-control
+//! the link); the Root Port's requester ID is inserted by the IP, the application sends 0 (PT-RP-01).
+
+use crate::bridge::{trace_line, Bridge};
+use crate::core::{PtileCfg, PtileIn, PtileOut};
+use pcie4_axis::tlp as t;
+use pcie4_carc::cfg::CoreCfg;
+use pcie4_carc::core::{Core, Outputs};
+use pcie4_carc::host::HostMail;
+use ptile_axis::check::{CheckCfg, Checker, Sample};
+use ptile_axis::credit::{cost, CdtsModel};
+use ptile_axis::{Cycle, Packer, Tlp};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+/// Name of the registered host program that tunnels the application's TLPs.
+pub const PROGRAM: &str = "rp_tunnel";
+
+fn tunnel_entry(h: &mut pcie4_carc::host::Host) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + '_>> {
+    Box::pin(h.rp_pump())
+}
+
+/// Register the tunnel program with the pcie4-carc program table (call before the core is built).
+pub fn register_all() {
+    pcie4_carc::programs::register(PROGRAM, tunnel_entry as pcie4_carc::programs::ExtraFn);
+}
+/// Register window of the device in BAR0 (dword index of 0xF000) and its registers.
+const REG0: usize = 0x3c00;
+pub const R_SRC_LO: usize = 0;
+pub const R_SRC_HI: usize = 1;
+pub const R_LEN: usize = 2;
+pub const R_DST: usize = 3;
+pub const R_CTRL: usize = 4;
+pub const R_STATUS: usize = 5;
+pub const R_IRQ_LO: usize = 6;
+pub const R_IRQ_HI: usize = 7;
+pub const R_IRQ_DATA: usize = 8;
+pub const R_TEST_DONE: usize = 9;
+pub const R_ID: usize = 10;
+/// Read completion boundary of the device's completions of the root port's reads (bytes).
+const RCB: u64 = 64;
+/// `coreclkout_hip` cycles from an accepted `hip_reconfig` access to its data / the end of waitrequest `[I]`.
+const RC_LATENCY: u32 = 4;
+const RC_WAIT: u32 = 2;
+
+fn dw0(fmt: u32, ty: u32, len: usize) -> u32 {
+    fmt << 29 | ty << 24 | (len as u32 & 0x3ff)
+}
+
+/// Wire-order payload DWs (byte 0 in bits 31:24) <-> the interface's (byte 0 in bits 7:0).
+fn swap(v: &[u32]) -> Vec<u32> {
+    v.iter().map(|d| d.swap_bytes()).collect()
+}
+
+fn byte_range(addr: u64, ndw: usize, fbe: u8, lbe: u8) -> (u64, u64) {
+    let first = if fbe == 0 { 0 } else { u64::from(fbe.trailing_zeros()) };
+    let lbe = if ndw == 1 { fbe } else { lbe };
+    let last_hi = if lbe == 0 { 0 } else { 3 - u64::from(lbe.leading_zeros().saturating_sub(4)) };
+    let start = addr + first;
+    let end = if ndw == 1 && fbe == 0 { addr + 1 } else { addr + 4 * (ndw as u64 - 1) + last_hi + 1 };
+    (start, end)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// the device
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ph {
+    Idle,
+    Read,
+    Write,
+    Irq,
+}
+
+/// The simple endpoint function behind the root port.
+pub struct RpDevice {
+    ram: Vec<u32>,
+    reg: [u32; 16],
+    ph: Ph,
+    src: u64,
+    len: u32,
+    dst: u32,
+    off: u32,
+    rd_pending: Option<(u64, u32, u32)>, // (address, bytes of the chunk, byte offset in RAM of the chunk's start)
+    rd_got: u32,
+    next_tag: u8,
+    pub out: VecDeque<Tlp>,
+    pub dma_reads: u64,
+    pub dma_writes: u64,
+    pub pio_reads: u64,
+    pub pio_writes: u64,
+    pub irqs: u64,
+    pub errors: u64,
+    pub done: Option<(u32, u32)>,
+    id: u32,
+}
+
+impl RpDevice {
+    pub fn new(port: u8) -> RpDevice {
+        let mut d = RpDevice {
+            ram: vec![0; 16384],
+            reg: [0; 16],
+            ph: Ph::Idle,
+            src: 0,
+            len: 0,
+            dst: 0,
+            off: 0,
+            rd_pending: None,
+            rd_got: 0,
+            next_tag: 0,
+            out: VecDeque::new(),
+            dma_reads: 0,
+            dma_writes: 0,
+            pio_reads: 0,
+            pio_writes: 0,
+            irqs: 0,
+            errors: 0,
+            done: None,
+            id: 0xd0e5_0000 | u32::from(port),
+        };
+        d.reg[R_ID] = d.id;
+        d
+    }
+
+    fn rd(&self, idx: usize) -> u32 {
+        if (REG0..REG0 + 16).contains(&idx) {
+            let r = idx - REG0;
+            match r {
+                R_STATUS => self.reg[R_STATUS],
+                R_ID => self.id,
+                R_TEST_DONE | R_CTRL => 0,
+                _ => self.reg[r],
+            }
+        } else {
+            self.ram.get(idx).copied().unwrap_or(0)
+        }
+    }
+
+    fn wr(&mut self, idx: usize, v: u32, be: u8) {
+        let m = (0..4).filter(|b| be >> b & 1 != 0).fold(0u32, |a, b| a | 0xff << (8 * b));
+        if (REG0..REG0 + 16).contains(&idx) {
+            let r = idx - REG0;
+            let v = v & m | self.reg[r] & !m;
+            match r {
+                R_CTRL => {
+                    if v & 1 != 0 && self.ph == Ph::Idle {
+                        self.start(&mut Vec::new());
+                    }
+                }
+                R_STATUS => self.reg[R_STATUS] &= !(v & 3),
+                R_TEST_DONE => self.done = Some((v & 0xffff, v >> 16)),
+                R_ID => {}
+                _ => self.reg[r] = v,
+            }
+        } else if let Some(w) = self.ram.get_mut(idx) {
+            *w = *w & !m | v & m;
+        }
+    }
+
+    fn start(&mut self, _log: &mut Vec<String>) {
+        self.src = u64::from(self.reg[R_SRC_HI]) << 32 | u64::from(self.reg[R_SRC_LO]);
+        self.len = self.reg[R_LEN];
+        self.dst = self.reg[R_DST];
+        self.off = 0;
+        self.reg[R_STATUS] = 4; // BUSY
+        self.ph = Ph::Read;
+        self.dma_reads = 0;
+    }
+
+    /// A TLP the root port sent to the device (or a completion for the device's reads).
+    pub fn on_tlp(&mut self, tl: &Tlp, out_cpl: &mut Vec<Tlp>) {
+        let dw = tl.hdr[0];
+        let ty = t::typ(dw);
+        let fmt = t::fmt(dw);
+        if matches!(ty, 0b01010 | 0b01011) {
+            // completion of the device's DMA read
+            let Some((addr, bytes, ram_off)) = self.rd_pending else {
+                self.errors += 1;
+                return;
+            };
+            let status = (tl.hdr[1] >> 13 & 7) as u8;
+            let bc = tl.hdr[1] & 0xfff;
+            let bc = if bc == 0 { 4096 } else { bc };
+            let lower = tl.hdr[2] & 3;
+            if status != 0 {
+                self.errors += 1;
+                self.reg[R_STATUS] = 2;
+                self.ph = Ph::Idle;
+                self.rd_pending = None;
+                return;
+            }
+            let n = (tl.data.len() as u32 * 4).saturating_sub(lower).min(bc);
+            let bytes_of: Vec<u8> = tl.data.iter().flat_map(|d| d.to_le_bytes()).skip(lower as usize).take(n as usize).collect();
+            for (i, b) in bytes_of.iter().enumerate() {
+                let at = ram_off + self.rd_got + i as u32;
+                if let Some(w) = self.ram.get_mut((at / 4) as usize) {
+                    let sh = 8 * (at % 4);
+                    *w = *w & !(0xff << sh) | u32::from(*b) << sh;
+                }
+            }
+            self.rd_got += n;
+            if bc == n && self.rd_got >= bytes {
+                self.off += bytes;
+                self.rd_pending = None;
+                self.rd_got = 0;
+                let _ = addr;
+            } else if bc == n {
+                self.rd_pending = None;
+                self.rd_got = 0;
+                self.errors += 1;
+            }
+            return;
+        }
+        // requests: only BAR0 (the core decoded `bar`); memory reads and writes
+        if ty != 0 || tl.bar != 0 {
+            if fmt & 2 == 0 && ty != 0b10000 {
+                // a non-posted request that is not a BAR0 memory read: Unsupported Request
+                let rid = tl.hdr[1] >> 16;
+                out_cpl.push(Tlp { hdr: vec![dw0(0, 0b01010, 0), 1 << 13 | 4, rid << 16 | (tl.hdr[1] >> 8 & 0xff) << 8], ..Default::default() });
+            }
+            self.errors += u64::from(ty != 0b10000);
+            return;
+        }
+        let addr = if t::fmt(dw) & 1 != 0 { u64::from(tl.hdr[2]) << 32 | u64::from(tl.hdr[3] & !3) } else { u64::from(tl.hdr[2] & !3) };
+        let ndw = if fmt & 2 != 0 { tl.data.len() } else { match (dw & 0x3ff) as usize { 0 => 1024, n => n } };
+        let (fbe, lbe) = ((tl.hdr[1] & 0xf) as u8, (tl.hdr[1] >> 4 & 0xf) as u8);
+        let base = (addr & 0xffff) as usize / 4;
+        if fmt & 2 != 0 {
+            self.pio_writes += 1;
+            for (i, d) in tl.data.iter().enumerate() {
+                let be = if i == 0 { fbe } else if i + 1 == ndw { lbe } else { 0xf };
+                self.wr(base + i, *d, be);
+            }
+        } else {
+            self.pio_reads += 1;
+            let (start, end) = byte_range(addr & 0xffff, ndw, fbe, lbe);
+            let rid = tl.hdr[1] >> 16;
+            let tag = tl.hdr[1] >> 8 & 0xff;
+            let mut a = start;
+            while a < end {
+                let lim = (a / RCB + 1) * RCB;
+                let b = lim.min(end);
+                let (ds, de) = (a & !3, (b + 3) & !3);
+                let words: Vec<u32> = (ds / 4..de / 4).map(|i| self.rd(i as usize)).collect();
+                let bc = (end - a) as u32;
+                out_cpl.push(Tlp {
+                    hdr: vec![dw0(2, 0b01010, words.len()), bc & 0xfff, rid << 16 | tag << 8 | (a & 0x7f) as u32],
+                    data: words,
+                    ..Default::default()
+                });
+                a = b;
+            }
+        }
+    }
+
+    fn mrd(&mut self, addr: u64, bytes: u32) -> Tlp {
+        let tag = self.next_tag;
+        self.next_tag = (self.next_tag + 1) % 16;
+        let a64 = addr >> 32 != 0;
+        let ndw = (bytes / 4) as usize;
+        let mut hdr = vec![dw0(u32::from(a64), 0, ndw), u32::from(tag) << 8 | 0xf | if ndw > 1 { 0xf0 } else { 0 }];
+        if a64 {
+            hdr.push((addr >> 32) as u32);
+        }
+        hdr.push(addr as u32 & !3);
+        Tlp { hdr, ..Default::default() }
+    }
+
+    fn mwr(&self, addr: u64, data: Vec<u32>) -> Tlp {
+        let a64 = addr >> 32 != 0;
+        let ndw = data.len();
+        let mut hdr = vec![dw0(2 | u32::from(a64), 0, ndw), 0xf | if ndw > 1 { 0xf0 } else { 0 }];
+        if a64 {
+            hdr.push((addr >> 32) as u32);
+        }
+        hdr.push(addr as u32 & !3);
+        Tlp { hdr, data, ..Default::default() }
+    }
+
+    /// One cycle of the DMA engine; `mps` / `mrrs` in bytes, `bme` the endpoint's Bus Master Enable.
+    pub fn step(&mut self, mps: u64, mrrs: u64, bme: bool, room: bool) {
+        if !room {
+            return;
+        }
+        match self.ph {
+            Ph::Idle => {}
+            Ph::Read => {
+                if !bme || self.len == 0 || !self.len.is_multiple_of(4) || !self.src.is_multiple_of(4) || !self.dst.is_multiple_of(4) || u64::from(self.dst) + u64::from(self.len) > 0x10000 {
+                    self.reg[R_STATUS] = 2;
+                    self.errors += 1;
+                    self.ph = Ph::Idle;
+                    return;
+                }
+                if self.rd_pending.is_none() {
+                    if self.off >= self.len {
+                        self.off = 0;
+                        self.ph = Ph::Write;
+                        return;
+                    }
+                    let a = self.src + u64::from(self.off);
+                    let chunk = u64::from(self.len - self.off).min(mrrs).min(4096 - (a & 0xfff)) as u32;
+                    let tl = self.mrd(a, chunk);
+                    self.out.push_back(tl);
+                    self.rd_pending = Some((a, chunk, self.dst + self.off));
+                    self.rd_got = 0;
+                    self.dma_reads += 1;
+                }
+            }
+            Ph::Write => {
+                if self.off >= self.len {
+                    self.ph = Ph::Irq;
+                    return;
+                }
+                let a = self.src + u64::from(self.len) + u64::from(self.off);
+                let chunk = u64::from(self.len - self.off).min(mps).min(4096 - (a & 0xfff)) as u32;
+                let first = ((self.dst + self.off) / 4) as usize;
+                let data: Vec<u32> = (0..(chunk / 4) as usize).map(|i| self.ram[first + i]).collect();
+                let tl = self.mwr(a, data);
+                self.out.push_back(tl);
+                self.off += chunk;
+                self.dma_writes += 1;
+            }
+            Ph::Irq => {
+                let a = u64::from(self.reg[R_IRQ_HI]) << 32 | u64::from(self.reg[R_IRQ_LO]);
+                if a != 0 {
+                    let tl = self.mwr(a, vec![self.reg[R_IRQ_DATA]]);
+                    self.out.push_back(tl);
+                    self.irqs += 1;
+                }
+                self.reg[R_STATUS] = 1; // DONE
+                self.ph = Ph::Idle;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// the Root Port's configuration space
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+/// Type 1 header and a PCI Express capability at 0x60, byte addressed (the Hard IP reconfiguration interface is 8 bits wide).
+pub struct RpCfg {
+    b: Vec<u8>,
+    rw: Vec<u8>,
+}
+
+impl RpCfg {
+    pub fn new(port: u8) -> RpCfg {
+        let mut c = RpCfg { b: vec![0; 4096], rw: vec![0; 4096] };
+        let set = |c: &mut RpCfg, off: usize, v: &[u8]| c.b[off..off + v.len()].copy_from_slice(v);
+        set(&mut c, 0x00, &[0x72, 0x11, port, 0xe1]); // vendor 0x1172, device 0xe1<port>
+        set(&mut c, 0x08, &[0x01, 0x00, 0x04, 0x06]); // revision 1, class 0x060400 PCI-to-PCI bridge
+        c.b[0x0e] = 0x01; // header type 1
+        c.b[0x34] = 0x60; // capability pointer
+        set(&mut c, 0x60, &[0x10, 0x00, 0x42, 0x00]); // PCI Express capability, version 2, Root Port
+        set(&mut c, 0x64, &[0x02, 0x00, 0x00, 0x00]); // Device Capabilities: MPS 512
+        set(&mut c, 0x6c, &[0x04, 0x00, 0x04, 0x00]); // Link Capabilities
+        for (off, m) in [
+            (0x04, 0x47u8), (0x05, 0x05), // Command: I/O, memory, bus master, parity / SERR; INTx disable
+            (0x0c, 0xff), (0x18, 0xff), (0x19, 0xff), (0x1a, 0xff), // cache line; primary, secondary, subordinate bus
+            (0x1c, 0xf0), (0x1d, 0xf0), (0x20, 0xf0), (0x21, 0xff), (0x22, 0xf0), (0x23, 0xff), // I/O base / limit, memory base / limit
+            (0x24, 0xf0), (0x25, 0xff), (0x26, 0xf0), (0x27, 0xff), // prefetchable base / limit
+            (0x68, 0xef), (0x69, 0x7f), // Device Control: MPS, MRRS, relaxed ordering ...
+            (0x70, 0x5b), (0x71, 0x0b), // Link Control
+        ] {
+            c.rw[off] = m;
+        }
+        c
+    }
+
+    pub fn read(&self, addr: u32) -> u8 {
+        self.b.get((addr & 0xfff) as usize).copied().unwrap_or(0)
+    }
+
+    pub fn write(&mut self, addr: u32, v: u8) {
+        let i = (addr & 0xfff) as usize;
+        self.b[i] = self.b[i] & !self.rw[i] | v & self.rw[i];
+    }
+
+    pub fn word(&self, off: usize) -> u32 {
+        u32::from_le_bytes([self.b[off], self.b[off + 1], self.b[off + 2], self.b[off + 3]])
+    }
+
+    /// Link Status (speed, width) from the link as it is.
+    pub fn set_link(&mut self, speed: u8, width: u8) {
+        let w = u16::from(width & 0x3f) << 4 | u16::from(speed & 0xf);
+        self.b[0x72] = w as u8;
+        self.b[0x73] = (w >> 8) as u8;
+    }
+
+    pub fn sec_bus(&self) -> u8 {
+        self.b[0x19]
+    }
+
+    /// Memory Base and Limit (bits 31:20 of the window ends, `0` limit < base = closed).
+    pub fn mem_window(&self) -> (u16, u16) {
+        (u16::from_le_bytes([self.b[0x20], self.b[0x21]]), u16::from_le_bytes([self.b[0x22], self.b[0x23]]))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// the shell core
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+pub struct RpCore {
+    pub cfg: PtileCfg,
+    br: Bridge,
+    mail: Rc<RefCell<HostMail>>,
+    pub dev: RpDevice,
+    pub rpcfg: RpCfg,
+    check: Option<Checker>,
+    tx_unpack: ptile_axis::Unpacker,
+    packer: Packer,
+    cdts: CdtsModel,
+    cons: [[u32; 4]; 3],
+    cyc: u64,
+    rx_hist: VecDeque<bool>,
+    last: PtileOut,
+    release: Option<u64>,
+    dl_obs: (u8, u8, u8),
+    rc_state: Option<(u32, u8)>,
+    rc_wait_left: u32,
+    pub violations: usize,
+    pub tx_tlps: u64,
+    pub rx_tlps: u64,
+    finished: bool,
+}
+
+impl RpCore {
+    pub fn new(cfg: PtileCfg, core: Core) -> Result<RpCore, String> {
+        let c: &CoreCfg = &cfg.core;
+        let mut ck = CheckCfg::new(cfg.mode);
+        ck.bars = 0x01;
+        ck.funcs = 1;
+        ck.port = cfg.port;
+        ck.lanes = c.link_width as u8;
+        ck.rp = true;
+        ck.cpl_hdr_depth = 286;
+        ck.credit_slack = [16, 1024];
+        ck.infinite_cpl = true;
+        let mail = core.host_mail().clone();
+        let mut p = RpCore {
+            br: Bridge::new(c, core)?,
+            mail,
+            dev: RpDevice::new(cfg.port),
+            rpcfg: RpCfg::new(cfg.port),
+            check: cfg.check.then(|| Checker::new(ck)),
+            tx_unpack: ptile_axis::Unpacker::for_mode(cfg.mode, true),
+            packer: Packer::new(cfg.mode),
+            cdts: CdtsModel::default(),
+            cons: [[0; 4]; 3],
+            cyc: 0,
+            rx_hist: VecDeque::new(),
+            last: PtileOut::idle(cfg.mode),
+            release: None,
+            dl_obs: (0, 0, 0),
+            rc_state: None,
+            rc_wait_left: 0,
+            violations: 0,
+            tx_tlps: 0,
+            rx_tlps: 0,
+            finished: false,
+            cfg,
+        };
+        p.br.trace = p.cfg.trace;
+        p.br.tag = "PTILE-TRACE";
+        Ok(p)
+    }
+
+    fn violation(&mut self, v: &ptile_axis::check::Violation, log: &mut Vec<String>) -> Option<String> {
+        self.violations += 1;
+        log.push(format!("PTILE-CHK: {v}"));
+        (!(v.inferred && self.cfg.infer_warn)).then(|| format!("PTILE-CHK {}", v.rule))
+    }
+
+    /// `tl_cfg_ctl_o` for address `add` (guide Tbl 74) from the Root Port's own configuration space.
+    fn tl_value(&self, add: u8, o: &Outputs) -> u16 {
+        let w = |off: usize| self.rpcfg.word(off);
+        let (cmd, devctl) = (w(0x04), w(0x68));
+        let bit = |v: u32, i: u32| u16::from(v >> i & 1 != 0);
+        match add {
+            0x00 => {
+                bit(cmd, 1) << 15 | bit(cmd, 6) << 13 | bit(cmd, 8) << 12 | bit(devctl, 2) << 11 | bit(devctl, 1) << 10 | bit(devctl, 0) << 9 | bit(devctl, 3) << 8
+                    | bit(cmd, 2) << 7 | bit(devctl, 8) << 6 | ((devctl >> 12 & 7) as u16) << 3 | (devctl >> 5 & 7) as u16
+            }
+            0x01 => u16::from(self.rpcfg.sec_bus()) | bit(devctl, 11) << 14 | bit(devctl, 4) << 13,
+            0x02 => bit(cmd, 10) << 13 | bit(w(0x70), 3) << 14,
+            0x05 => (1u16 << o.speed.min(3)) << 12,
+            0x18 => 0x30,
+            0x1c => 0x0100 | (1u16 << o.neg_width.min(4)),
+            _ => 0,
+        }
+    }
+
+    fn mps_mrrs(&self) -> (u64, u64) {
+        let dc = self.br.core().cfg_word(0x68);
+        (128u64 << (dc >> 5 & 7).min(5), 128u64 << (dc >> 12 & 7).min(5))
+    }
+
+    pub fn tick(&mut self, i: &PtileIn) -> PtileOut {
+        self.cyc += 1;
+        let mut log: Vec<String> = Vec::new();
+        let mut fatal: Option<String> = None;
+        let mode = self.cfg.mode;
+        let (sec, (mb, ml)) = (self.rpcfg.sec_bus(), self.rpcfg.mem_window());
+        // ---- the Avalon-ST checker on what is on the wires now
+        if self.check.is_some() {
+            let l = &self.last;
+            let mut s = Sample::idle(mode);
+            s.rx = l.rx.clone();
+            s.rx_ready = i.rx_ready;
+            s.tx = i.tx.clone();
+            s.tx_ready = l.tx_ready;
+            s.x_tx_ctl = i.x_tx_ctl && l.link_up;
+            s.x_rx_ctl = i.x_rx_ctl && l.link_up;
+            s.x_err = i.x_err && l.link_up;
+            s.cdts_limit = l.cdts_limit;
+            s.cdts_idx = l.cdts_idx;
+            s.link_up = l.link_up;
+            s.dl_up = l.dl_up;
+            s.reset_n = l.reset_status_n;
+            s.perst_n = i.sys_reset_n;
+            s.ltssm = l.ltssm;
+            s.tl_add = l.tl_add;
+            s.tl_ctl = l.tl_ctl;
+            s.tl_func = l.tl_func;
+            s.dl_timer_update = l.dl_timer_update;
+            s.err_valid = i.app_err_valid;
+            s.rp_sec_bus = sec;
+            s.rp_mem_base = mb;
+            s.rp_mem_limit = ml;
+            let ck = self.check.as_mut().expect("checker");
+            ck.edge(&s);
+            for v in ck.take() {
+                if let Some(f) = self.violation(&v, &mut log) {
+                    fatal.get_or_insert(f);
+                }
+            }
+        }
+        // ---- TLPs the application completed this edge go to the link through the tunnel
+        let sent: Vec<Tlp> = match self.check.as_ref() {
+            Some(ck) => ck.tx_done.clone(),
+            None => {
+                let mut u = std::mem::take(&mut self.tx_unpack);
+                let v = u.push(&i.tx);
+                self.tx_unpack = u;
+                v
+            }
+        };
+        for tl in sent {
+            self.tx_tlps += 1;
+            if self.cfg.trace {
+                log.push(trace_line("PTILE-TRACE", self.cyc, "TX app", &tl, &[]));
+            }
+            if tl.err {
+                continue;
+            }
+            if let Some((c, h, d)) = cost(tl.hdr[0], tl.data.len()) {
+                self.cons[c][1] = self.cons[c][1].wrapping_add(h);
+                self.cons[c][3] = self.cons[c][3].wrapping_add(d);
+            }
+            self.mail.borrow_mut().rp.tx.push_back((tl.hdr.clone(), swap(&tl.data)));
+        }
+        // ---- what the link delivered to the root port goes to the application
+        let arrived: Vec<(Vec<u32>, Vec<u32>)> = self.mail.borrow_mut().rp.rx.drain(..).collect();
+        for (h, p) in arrived {
+            self.rx_tlps += 1;
+            let tl = Tlp { hdr: h, data: swap(&p), ..Default::default() };
+            self.packer.push(&tl);
+        }
+        // ---- the device behind the link
+        let st = self.br.step_ex(i.sys_reset_n, false, Default::default(), 0, &mut log, &mut fatal);
+        let o = st.out;
+        let mut cpl = Vec::new();
+        for tl in st.rx {
+            self.dev.on_tlp(&tl, &mut cpl);
+        }
+        let (mps, mrrs) = self.mps_mrrs();
+        let bme = self.br.core().cfg_word(0x04) & 4 != 0;
+        let room = st.backlog < 16 && o.lnk_up;
+        self.dev.step(mps, mrrs, bme, room);
+        for tl in cpl.into_iter().chain(self.dev.out.drain(..)) {
+            if let Err(e) = self.br.queue_tx(&tl, &mut log) {
+                fatal.get_or_insert(format!("rp device: cannot send TLP {:08x?}: {e}", tl.hdr));
+            }
+        }
+        // ---- RX: segments, throttled by the application's ready
+        self.rx_hist.push_front(i.rx_ready);
+        self.rx_hist.truncate(32);
+        let lat = self.cfg.rx_lat.min(27) as usize;
+        let allowed = self.rx_hist.get(lat.saturating_sub(1)).copied().unwrap_or(false) && o.lnk_up;
+        let rx = self.packer.pop(if allowed { mode.segs() } else { 0 });
+        // ---- TX ready, credits (infinite: the engines flow-control the link), configuration output, status
+        let (period, low) = self.cfg.tx_stall;
+        let stalled = period != 0 && (self.cyc % u64::from(period)) < u64::from(low);
+        let tx_ready = o.lnk_up && self.mail.borrow().rp.tx.len() < self.cfg.tx_backlog && !stalled;
+        self.cdts.set_engine([[0, self.cons[0][1], 0, self.cons[0][3]], [0, self.cons[1][1], 0, self.cons[1][3]], [0, self.cons[2][1], 0, self.cons[2][3]]]);
+        let (cdts_limit, cdts_idx) = self.cdts.step();
+        self.rpcfg.set_link(o.speed, o.neg_width);
+        let sweep = self.cyc % 0x1e;
+        let (tl_add, tl_func) = (sweep as u8, 0u8);
+        let tl_ctl = self.tl_value(tl_add, &o);
+        let obs = ((self.rpcfg.word(0x68) >> 5 & 7) as u8, o.speed, o.neg_width);
+        let dl_timer_update = obs != self.dl_obs;
+        self.dl_obs = obs;
+        // ---- Hard IP reconfiguration: the Root Port's configuration space, one byte per access, not pipelined
+        let mut rc_valid = false;
+        let mut rc_data = 0u8;
+        if let Some((left, byte)) = self.rc_state {
+            if left <= 1 {
+                rc_valid = true;
+                rc_data = byte;
+                self.rc_state = None;
+            } else {
+                self.rc_state = Some((left - 1, byte));
+            }
+        }
+        let accepted = (i.rc_read || i.rc_write) && !self.last.rc_wait;
+        let mut rc_wait = self.rc_wait_left > 0;
+        self.rc_wait_left = self.rc_wait_left.saturating_sub(1);
+        if accepted {
+            if i.rc_write {
+                self.rpcfg.write(i.rc_addr, i.rc_wdata);
+            } else if self.rc_state.is_none() && !rc_valid {
+                self.rc_state = Some((RC_LATENCY, self.rpcfg.read(i.rc_addr)));
+            }
+            self.rc_wait_left = RC_WAIT;
+            rc_wait = true;
+        }
+        if i.sys_reset_n {
+            self.release.get_or_insert(self.cyc);
+        } else {
+            self.release = None;
+        }
+        let reset_status_n = self.release.is_some_and(|r| self.cyc - r >= 8);
+        let done = self.dev.done.map(|(e, _)| e == 0);
+        let mut res = PtileOut {
+            rx,
+            tx_ready,
+            cdts_limit,
+            cdts_idx,
+            link_up: o.lnk_up,
+            dl_up: o.lnk_up,
+            ltssm: if o.lnk_up { 0x11 } else if o.phy_link_status == 0 { 0 } else { 1 },
+            reset_status_n,
+            tl_add,
+            tl_ctl,
+            tl_func,
+            dl_timer_update,
+            pm_state: 0,
+            pm_dstate: 1,
+            rc_data,
+            rc_valid,
+            rc_wait,
+            log,
+            done,
+            fatal,
+            ..PtileOut::idle(mode)
+        };
+        if let Some(d) = done {
+            if !self.finished {
+                self.finished = true;
+                let (errs, checks) = self.dev.done.unwrap_or((0, 0));
+                res.log.push(format!(
+                    "PCIE4: {} (rp_ref: {checks} checks, {errs} error(s); device: {} PIO reads, {} PIO writes, {} DMA reads, {} DMA writes, {} interrupt(s))",
+                    if d { "PASS" } else { "FAIL" },
+                    self.dev.pio_reads,
+                    self.dev.pio_writes,
+                    self.dev.dma_reads,
+                    self.dev.dma_writes,
+                    self.dev.irqs
+                ));
+                if let Some(ck) = self.check.as_mut() {
+                    ck.finish();
+                    let vs = ck.take();
+                    for v in vs {
+                        if let Some(f) = self.violation(&v, &mut res.log) {
+                            res.fatal.get_or_insert(f);
+                        }
+                    }
+                    let n = self.violations;
+                    res.log.push(format!(
+                        "PTILE-CHK: {} ({} cycles, {} rules, {} violation(s), {} TLPs from the application, {} to it)",
+                        if n == 0 { "PASS" } else { "FAIL" },
+                        self.cyc,
+                        ptile_axis::check::RULES.len(),
+                        n,
+                        self.tx_tlps,
+                        self.rx_tlps
+                    ));
+                    if n != 0 {
+                        res.fatal.get_or_insert("PTILE-CHK: violations".to_string());
+                    }
+                }
+            } else {
+                res.done = None;
+            }
+        }
+        let _: Cycle = res.rx.clone();
+        self.last = res.clone();
+        res
+    }
+}

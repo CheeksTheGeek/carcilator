@@ -166,6 +166,20 @@ Completions without a request seen on the interface are not reported here (unexp
 | PT-TL-07 | AM | Split Completions of a read: Byte Count is the previous completion's minus the bytes it carried, Lower Address is the next byte address, the Length of the final completion covers Lower Address[1:0] plus the remaining bytes, and every non-final completion ends on an RCB boundary (CheckCfg `rcb`, default 64 B) | PCIe Base 6.0 2.3.1.1 |
 | PT-TL-08 | AM | the first completion of a request seen on the interface matches it: TC and Attr[1:0] equal; Byte Count and Lower Address as Tables 2-40 / 2-41 (Memory Read), 4 and 0 (I/O, Configuration), operand size (AtomicOp); data only for reads and AtomicOps, exactly 1 DW for an I/O or Configuration read | PCIe Base 6.0 2.2.9.1, 2.3.1, 2.3.1.1 |
 
+## Root Port mode (the 4x4 bifurcation, guide Tbl 10: Configuration Mode 2 "RP/BP")
+
+In Root Port mode the user's logic is the root port: it sends configuration requests, memory requests to the device's BARs and completions of the device's
+upstream requests; the IP model is the device behind it. The endpoint rules about functions, VFs, interrupts and FLR have nothing to check (the ports are absent). The
+Root Port's own configuration space is what the application reaches through the Hard IP reconfiguration interface (Type 1 header, `[I]` byte addresses as the
+configuration space offsets) and `tl_cfg_*` reports. `PT-ID-02` / `PT-ID-04` also cover the configuration requests of the root port (their completions come back
+with the tag).
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-RP-01 | A | in Root Port mode the requester / completer ID field of a TX header (`tx_st_hdr_i[95:80]`) is 0: the IP supplies the Root Port's ID | 4.4 Tbl 56 (R-tile 683501 4.3.1.4 spells it out for RP: "must be set to 0x0") |
+| PT-RP-02 | A | `[I]` a Type 0 configuration request is for the bus below the Root Port: the bus number of its Completer ID equals the Secondary Bus Number the application programmed (Type 1 header 0x19) | B (Root Port enumeration), 4.12 |
+| PT-RP-03 | A | `[I]` a memory request goes downstream only inside the Root Port's Memory Base / Limit window (Type 1 header 0x20 / 0x22, bits 31:20) | B (Root Port enumeration) |
+
 ## R-tile deltas (683501 v26.1.1): interface differences that make an R-tile shell a different shape
 
 Not implemented as a shell (gap); recorded so a later shell does not guess. All from `4.3.1` unless noted.

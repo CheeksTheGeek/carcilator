@@ -45,6 +45,8 @@ NEG_TABLE=${NEG_TABLE:-"
 20:tZQCAL::+NTXN=20 +TESTMASK=200
 21:tZQLAT::+NTXN=20 +TESTMASK=200
 23:tCSL::+SR_EVERY=40
+13:tRFC2::+FGR=1
+24:tREFSBRD::+FGR=2
 "}
 
 build() {
@@ -80,18 +82,19 @@ run_pass() {
 # run_neg <label> <dir> <id> <primary> <allowed> <extra plusargs>
 run_neg() {
   local label=$1 d=$2 id=$3 prim=$4 allowed=$5 extra=$6 fired rules ok r
+  local tag; tag=$(echo "$extra" | tr -c 'A-Za-z0-9\n' _)
   local base="+NEG=$id +NTXN=$NEG_NTXN +TESTMASK=0"
   case "$extra" in *NTXN*) base="+NEG=$id" ;; esac
-  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" $base $extra > "$d.neg$id.log" 2>&1
-  fired=$(grep -c '^DDR5 NEG-FIRED' "$d.neg$id.log")
-  rules=$(grep '^DDR5 RULE-COUNT' "$d.neg$id.log" | sed 's/^DDR5 RULE-COUNT \[[^]]*\] \(.*\): [0-9]*$/\1/' | sort -u | tr '\n' ' ')
+  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" $base $extra > "$d.neg$id$tag.log" 2>&1
+  fired=$(grep -c '^DDR5 NEG-FIRED' "$d.neg$id$tag.log")
+  rules=$(grep '^DDR5 RULE-COUNT' "$d.neg$id$tag.log" | sed 's/^DDR5 RULE-COUNT \[[^]]*\] \(.*\): [0-9]*$/\1/' | sort -u | tr '\n' ' ')
   ok=1
   [ "$fired" -ge 1 ] || ok=0
   echo " $rules" | grep -q " $prim " || ok=0
   for r in $rules; do
     if [ "$r" != "$prim" ] && ! echo ",$allowed," | grep -q ",$r,"; then ok=0; fi
   done
-  if [ $ok = 1 ]; then echo "$label: NEG $id ($prim) caught by exactly its rule: [${rules% }]"; else echo "$label: NEG $id ($prim) FAILED: fired=$fired rules=[${rules% }] (see $d.neg$id.log)"; fail=1; fi
+  if [ $ok = 1 ]; then echo "$label: NEG $id ($prim$extra) caught by exactly its rule: [${rules% }]"; else echo "$label: NEG $id ($prim$extra) FAILED: fired=$fired rules=[${rules% }] (see $d.neg$id$tag.log)"; fail=1; fi
 }
 
 if [ "${NEG_ONLY:-0}" != 1 ]; then

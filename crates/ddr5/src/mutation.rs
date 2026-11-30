@@ -4,7 +4,8 @@
 //! `DDR5_MUTATE` names ONE limit of the checker and offsets it by an integer:
 //! * `rule:<rule name>:<delta>`: the final nCK limit handed to `Device::need` (also `rule:tCK(avg):<delta>` in ps on the minimum).
 //! * `lit:<key>:<delta>`: a limit that is a literal in the checker (ps for the `*_ps` keys, cycles for the `tMC_*`/`tMPC_CS_*` keys).
-//! `DDR5_MUTATE_MARK` names a file written once when the mutated limit is first consulted (distinguishes a no-op from a survivor).
+//! * `lit:<key>:<delta>`: a limit that is a literal in the checker (ps for the `*_ps` keys, cycles or counts for the others).
+//!
 
 use std::sync::OnceLock;
 

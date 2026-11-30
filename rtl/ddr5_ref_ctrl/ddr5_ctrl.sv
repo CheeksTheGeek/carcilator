@@ -394,7 +394,7 @@ module ddr5_ctrl #(
   endtask
 
   task automatic do_sr();
-    int len;
+    int len, sr_c0;
     close_all();
     ec_begin();
     ec(2, last_pre + T_tRP); ec(0, ref_busy); ec(0, last_data_end + 2);
@@ -402,6 +402,7 @@ module ddr5_ctrl #(
     go(ec_tgt());
     len = T_tCSL + 1;
     if (neg == 23 && !neg_fired) begin len = T_tCSL - 1; neg_fired = 1; $display("DDR5 NEG-FIRED: rule id 23 at cycle %0d", cyc); end
+    sr_c0 = cyc;
     multi(one(5) | (14'h1 << 9), len);
     n_sr++;
     idle(60 + rnd(50));
@@ -410,7 +411,7 @@ module ddr5_ctrl #(
     dll_until = cyc + (T_tXS_DLL > P_TDLLK ? T_tXS_DLL : P_TDLLK);
     if (neg != 16 && neg != 17) begin go(dll_until + 1); end
     ref_cyc = NINF; ref_busy = 0;
-    next_ref = cyc + P_TREFI1_PS / TCK;
+    next_ref += cyc - sr_c0;   // 4.13.6: the time in self refresh does not age the refresh interval
   endtask
 
   // ---------------------------------------------------------------- directed tests

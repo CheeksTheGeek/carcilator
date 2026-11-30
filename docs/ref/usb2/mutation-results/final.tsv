@@ -1,0 +1,364 @@
+crates/usb/src/checker.rs:293:disable:disable HostChirpWidth	disable	HostChirpWidth	KILLED
+crates/usb/src/checker.rs:292:invert:invert guard@292	invert	HostChirpWidth	KILLED
+crates/usb/src/checker.rs:292:lit:40->41@292:25	lit	HostChirpWidth	KILLED
+crates/usb/src/checker.rs:292:lit:40->39@292:25	lit	HostChirpWidth	KILLED
+crates/usb/src/checker.rs:292:lit:60->61@292:35	lit	HostChirpWidth	KILLED
+crates/usb/src/checker.rs:292:lit:60->59@292:35	lit	HostChirpWidth	KILLED
+crates/usb/src/checker.rs:288:invert:invert arm@288	invert	HostChirpWidth	KILLED
+crates/usb/src/checker.rs:305:disable:disable ResumeHost	disable	ResumeHost	KILLED
+crates/usb/src/checker.rs:304:lit:20->21@304:33	lit	ResumeHost	KILLED
+crates/usb/src/checker.rs:304:invert:invert guard@304	invert	ResumeHost	KILLED
+crates/usb/src/checker.rs:304:cmp:<-><=@304:30	cmp	ResumeHost	KILLED
+crates/usb/src/checker.rs:304:lit:20->19@304:33	lit	ResumeHost	KILLED
+crates/usb/src/checker.rs:298:invert:invert arm@298	invert	ResumeDevice,ResumeHost,WakeIdle	KILLED
+crates/usb/src/checker.rs:298:lit:20->21@298:30	lit	ResumeDevice,ResumeHost,WakeIdle	KILLED
+crates/usb/src/checker.rs:298:lit:20->19@298:30	lit	ResumeDevice,ResumeHost,WakeIdle	KILLED
+crates/usb/src/checker.rs:311:disable:disable ResumeDevice	disable	ResumeDevice	KILLED
+crates/usb/src/checker.rs:298:cmp:>=->>@298:27	cmp	ResumeDevice,ResumeHost,WakeIdle	KILLED
+crates/usb/src/checker.rs:310:invert:invert guard@310	invert	ResumeDevice	KILLED
+crates/usb/src/checker.rs:310:lit:15->14@310:34	lit	ResumeDevice	KILLED
+crates/usb/src/checker.rs:314:invert:invert guard@314	invert	WakeIdle	KILLED
+crates/usb/src/checker.rs:310:lit:15->16@310:34	lit	ResumeDevice	KILLED
+crates/usb/src/checker.rs:315:disable:disable WakeIdle	disable	WakeIdle	KILLED
+crates/usb/src/checker.rs:314:lit:5->6@314:64	lit	WakeIdle	KILLED
+crates/usb/src/checker.rs:314:lit:5->4@314:64	lit	WakeIdle	KILLED
+crates/usb/src/checker.rs:339:disable:disable ResetLength	disable	ResetLength	KILLED
+crates/usb/src/checker.rs:314:cmp:<-><=@314:61	cmp	WakeIdle	KILLED
+crates/usb/src/checker.rs:338:invert:invert guard@338	invert	ResetLength	KILLED
+crates/usb/src/checker.rs:338:lit:10->11@338:17	lit	ResetLength	KILLED
+crates/usb/src/checker.rs:338:cmp:<-><=@338:14	cmp	ResetLength	KILLED
+crates/usb/src/checker.rs:338:lit:10->9@338:17	lit	ResetLength	KILLED
+crates/usb/src/checker.rs:342:invert:invert guard@342	invert	DeviceChirp	KILLED
+crates/usb/src/checker.rs:343:disable:disable DeviceChirp	disable	DeviceChirp	KILLED
+crates/usb/src/checker.rs:346:disable:disable DeviceChirp	disable	DeviceChirp	KILLED
+crates/usb/src/checker.rs:342:cmp:<-><=@342:20	cmp	DeviceChirp	KILLED
+crates/usb/src/checker.rs:345:lit:7->8@345:24	lit	DeviceChirp	KILLED
+crates/usb/src/checker.rs:345:invert:invert guard@345	invert	DeviceChirp	KILLED
+crates/usb/src/checker.rs:345:lit:7->6@345:24	lit	DeviceChirp	KILLED
+crates/usb/src/checker.rs:345:cmp:>->>=@345:21	cmp	DeviceChirp	KILLED
+crates/usb/src/checker.rs:350:disable:disable HostChirpStart	disable	HostChirpStart	KILLED
+crates/usb/src/checker.rs:349:lit:100->99@349:28	lit	HostChirpStart	KILLED
+crates/usb/src/checker.rs:349:lit:100->101@349:28	lit	HostChirpStart	KILLED
+crates/usb/src/checker.rs:349:invert:invert guard@349	invert	HostChirpStart	KILLED
+crates/usb/src/checker.rs:353:invert:invert guard@353	invert	HostChirpEnd	KILLED
+crates/usb/src/checker.rs:349:cmp:>->>=@349:25	cmp	HostChirpStart	KILLED
+crates/usb/src/checker.rs:354:disable:disable HostChirpEnd	disable	HostChirpEnd	KILLED
+crates/usb/src/checker.rs:353:lit:100->101@353:21	lit	HostChirpEnd	KILLED
+crates/usb/src/checker.rs:353:lit:100->99@353:21	lit	HostChirpEnd	KILLED
+crates/usb/src/checker.rs:353:lit:500->501@353:32	lit	HostChirpEnd	KILLED
+crates/usb/src/checker.rs:353:lit:500->499@353:32	lit	HostChirpEnd	KILLED
+crates/usb/src/checker.rs:381:disable:disable Sync	disable	Sync	KILLED
+crates/usb/src/checker.rs:380:invert:invert guard@380	invert	Sync	KILLED
+crates/usb/src/checker.rs:392:invert:invert guard@392	invert	DataRate	KILLED
+crates/usb/src/checker.rs:393:disable:disable DataRate	disable	DataRate	KILLED
+crates/usb/src/checker.rs:392:cmp:>->>=@392:18	cmp	DataRate	KILLED
+crates/usb/src/checker.rs:401:disable:disable ByteAlign	disable	ByteAlign	KILLED
+crates/usb/src/checker.rs:397:disable:disable BitStuff	disable	BitStuff	KILLED
+crates/usb/src/checker.rs:396:invert:invert guard@396	invert	BitStuff	KILLED
+crates/usb/src/checker.rs:400:invert:invert guard@400	invert	ByteAlign	KILLED
+crates/usb/src/checker.rs:408:disable:disable HsEop	disable	HsEop	KILLED
+crates/usb/src/checker.rs:407:invert:invert guard@407	invert	HsEop	KILLED
+crates/usb/src/checker.rs:407:cmp:!=->==@407:27	cmp	HsEop	KILLED
+crates/usb/src/checker.rs:406:lit:40->41@406:35	lit	HsEop	KILLED
+crates/usb/src/checker.rs:406:lit:40->39@406:35	lit	HsEop	KILLED
+crates/usb/src/checker.rs:406:lit:8->7@406:47	lit	HsEop	KILLED
+crates/usb/src/checker.rs:406:lit:8->9@406:47	lit	HsEop	KILLED
+crates/usb/src/checker.rs:405:invert:invert guard@405	invert	HsEop	KILLED
+crates/usb/src/checker.rs:405:cmp:==->!=@405:14	cmp	HsEop	KILLED
+crates/usb/src/checker.rs:404:cmp:==->!=@404:38	cmp	HsEop	KILLED
+crates/usb/src/checker.rs:414:disable:disable FsEop	disable	FsEop	KILLED
+crates/usb/src/checker.rs:413:lit:1->2@413:27	lit	FsEop	KILLED
+crates/usb/src/checker.rs:413:invert:invert guard@413	invert	FsEop	KILLED
+crates/usb/src/checker.rs:413:lit:1->0@413:27	lit	FsEop	KILLED
+crates/usb/src/checker.rs:413:lit:1->0@413:54	lit	FsEop	KILLED
+crates/usb/src/checker.rs:413:lit:1->2@413:54	lit	FsEop	KILLED
+crates/usb/src/checker.rs:413:cmp:<-><=@413:28	cmp	FsEop	KILLED
+crates/usb/src/checker.rs:413:cmp:>->>=@413:46	cmp	FsEop	KILLED
+crates/usb/src/checker.rs:413:logic:||->&&@413:34	logic	FsEop	KILLED
+crates/usb/src/checker.rs:411:lit:160_000->159999@411:49	lit	FsEop	KILLED
+crates/usb/src/checker.rs:411:lit:160_000->160001@411:49	lit	FsEop	KILLED
+crates/usb/src/checker.rs:411:lit:175_000->175001@411:58	lit	FsEop	KILLED
+crates/usb/src/checker.rs:411:lit:175_000->174999@411:58	lit	FsEop	KILLED
+crates/usb/src/checker.rs:411:lit:1_250_000->1250001@411:77	lit	FsEop	KILLED
+crates/usb/src/checker.rs:411:lit:1_250_000->1249999@411:77	lit	FsEop	KILLED
+crates/usb/src/checker.rs:411:lit:1_500_000->1500001@411:88	lit	FsEop	KILLED
+crates/usb/src/checker.rs:411:lit:1_500_000->1499999@411:88	lit	FsEop	KILLED
+crates/usb/src/checker.rs:411:cmp:==->!=@411:33	cmp	FsEop	KILLED
+crates/usb/src/checker.rs:422:disable:disable IpdHostPair	disable	IpdHostPair	KILLED
+crates/usb/src/checker.rs:421:invert:invert guard@421	invert	IpdHostPair	KILLED
+crates/usb/src/checker.rs:421:lit:1->2@421:25	lit	IpdHostPair	KILLED
+crates/usb/src/checker.rs:421:lit:1->0@421:25	lit	IpdHostPair	KILLED
+crates/usb/src/checker.rs:421:lit:88->89@421:40	lit	IpdHostPair	KILLED
+crates/usb/src/checker.rs:421:cmp:<-><=@421:26	cmp	IpdHostPair	KILLED
+crates/usb/src/checker.rs:421:lit:88->87@421:40	lit	IpdHostPair	KILLED
+crates/usb/src/checker.rs:420:cmp:==->!=@420:18	cmp	IpdHostPair	KILLED
+crates/usb/src/checker.rs:420:invert:invert guard@420	invert	IpdHostPair	KILLED
+crates/usb/src/checker.rs:420:cmp:==->!=@420:40	cmp	IpdHostPair	KILLED
+crates/usb/src/checker.rs:420:cmp:==->!=@420:63	cmp	IpdHostPair	KILLED
+crates/usb/src/checker.rs:420:logic:&&->||@420:31	logic	IpdHostPair	KILLED
+crates/usb/src/checker.rs:420:logic:&&->||@420:53	logic	IpdHostPair	KILLED
+crates/usb/src/checker.rs:428:disable:disable IpdMin	disable	IpdMin	KILLED
+crates/usb/src/checker.rs:427:invert:invert guard@427	invert	IpdMin	KILLED
+crates/usb/src/checker.rs:427:lit:1->0@427:25	lit	IpdMin	KILLED
+crates/usb/src/checker.rs:427:cmp:<-><=@427:26	cmp	IpdMin	KILLED
+crates/usb/src/checker.rs:427:lit:1->2@427:25	lit	IpdMin	KILLED
+crates/usb/src/checker.rs:426:lit:8->9@426:58	lit	IpdMin	KILLED
+crates/usb/src/checker.rs:426:lit:2->1@426:81	lit	IpdMin	KILLED
+crates/usb/src/checker.rs:426:lit:2->3@426:81	lit	IpdMin	KILLED
+crates/usb/src/checker.rs:426:lit:8->7@426:58	lit	IpdMin	KILLED
+crates/usb/src/checker.rs:426:cmp:==->!=@426:32	cmp	IpdMin	KILLED
+crates/usb/src/checker.rs:424:invert:invert guard@424	invert	IpdMin	KILLED
+crates/usb/src/checker.rs:424:cmp:==->!=@424:27	cmp	IpdMin	KILLED
+crates/usb/src/checker.rs:424:logic:&&->||@424:40	logic	IpdMin	KILLED
+crates/usb/src/checker.rs:445:invert:invert guard@445	invert	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:445:cmp:==->!=@445:37	cmp	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:445:cmp:==->!=@445:60	cmp	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:445:logic:&&->||@445:31	logic	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:444:lit:4->5@444:53	lit	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:445:logic:&&->||@445:50	logic	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:444:lit:0xF->14@444:39	lit	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:444:lit:0xF->16@444:39	lit	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:444:lit:4->3@444:53	lit	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:444:lit:0xF->16@444:58	lit	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:444:lit:0xF->16@444:92	lit	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:444:lit:0xF->14@444:58	lit	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:444:lit:0xF->14@444:92	lit	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:444:cmp:==->!=@444:43	cmp	PreambleGap,PreambleMissing	KILLED
+crates/usb/src/checker.rs:450:disable:disable PreambleGap	disable	PreambleGap	KILLED
+crates/usb/src/checker.rs:449:invert:invert guard@449	invert	PreambleGap	KILLED
+crates/usb/src/checker.rs:449:lit:4->5@449:65	lit	PreambleGap	KILLED
+crates/usb/src/checker.rs:449:lit:4->3@449:65	lit	PreambleGap	KILLED
+crates/usb/src/checker.rs:462:disable:disable PidCheck	disable	PidCheck	KILLED
+crates/usb/src/checker.rs:449:cmp:<-><=@449:44	cmp	PreambleGap	KILLED
+crates/usb/src/checker.rs:466:disable:disable TokenLength	disable	TokenLength	KILLED
+crates/usb/src/checker.rs:470:disable:disable Crc5	disable	Crc5	KILLED
+crates/usb/src/checker.rs:474:disable:disable HandshakeLength	disable	HandshakeLength	KILLED
+crates/usb/src/checker.rs:478:disable:disable DataLength	disable	DataLength	KILLED
+crates/usb/src/checker.rs:482:disable:disable Crc16	disable	Crc16	KILLED
+crates/usb/src/checker.rs:489:disable:disable PidSpeed	disable	PidSpeed	KILLED
+crates/usb/src/checker.rs:488:invert:invert guard@488	invert	PidSpeed	KILLED
+crates/usb/src/checker.rs:488:cmp:!=->==@488:33	cmp	PidSpeed	KILLED
+crates/usb/src/checker.rs:488:logic:&&->||@488:27	logic	PidSpeed	KILLED
+crates/usb/src/checker.rs:492:disable:disable TokenFromDevice	disable	TokenFromDevice	KILLED
+crates/usb/src/checker.rs:491:invert:invert guard@491	invert	TokenFromDevice	KILLED
+crates/usb/src/checker.rs:491:cmp:==->!=@491:22	cmp	TokenFromDevice	KILLED
+crates/usb/src/checker.rs:491:cmp:==->!=@491:59	cmp	TokenFromDevice	KILLED
+crates/usb/src/checker.rs:491:logic:&&->||@491:37	logic	TokenFromDevice	KILLED
+crates/usb/src/checker.rs:491:logic:||->&&@491:54	logic	TokenFromDevice	KILLED
+crates/usb/src/checker.rs:495:disable:disable HostNakStall	disable	HostNakStall	KILLED
+crates/usb/src/checker.rs:494:invert:invert guard@494	invert	HostNakStall	KILLED
+crates/usb/src/checker.rs:494:cmp:==->!=@494:22	cmp	HostNakStall	KILLED
+crates/usb/src/checker.rs:494:logic:&&->||@494:35	logic	HostNakStall	KILLED
+crates/usb/src/checker.rs:511:disable:disable MaxPayload	disable	MaxPayload	KILLED
+crates/usb/src/checker.rs:510:invert:invert guard@510	invert	MaxPayload	KILLED
+crates/usb/src/checker.rs:510:cmp:>->>=@510:22	cmp	MaxPayload	KILLED
+crates/usb/src/checker.rs:497:invert:invert guard@497	invert	MaxPayload	KILLED
+crates/usb/src/checker.rs:497:cmp:==->!=@497:25	cmp	MaxPayload	KILLED
+crates/usb/src/checker.rs:497:lit:3->2@497:61	lit	MaxPayload	KILLED
+crates/usb/src/checker.rs:497:lit:3->4@497:61	lit	MaxPayload	SURVIVED
+crates/usb/src/checker.rs:540:disable:disable SofInterval	disable	SofInterval	KILLED
+crates/usb/src/checker.rs:539:invert:invert guard@539	invert	SofInterval	KILLED
+crates/usb/src/checker.rs:497:cmp:>=->>@497:58	cmp	MaxPayload	SURVIVED
+crates/usb/src/checker.rs:497:logic:&&->||@497:40	logic	MaxPayload	KILLED
+crates/usb/src/checker.rs:537:lit:2->3@537:40	lit	SofInterval	KILLED
+crates/usb/src/checker.rs:537:lit:2->1@537:40	lit	SofInterval	KILLED
+crates/usb/src/checker.rs:534:invert:invert guard@534	invert	SofInterval	KILLED
+crates/usb/src/checker.rs:539:cmp:>->>=@539:22	cmp	SofInterval	KILLED
+crates/usb/src/checker.rs:534:lit:2->1@534:41	lit	SofInterval	KILLED
+crates/usb/src/checker.rs:534:lit:2->3@534:41	lit	SofInterval	KILLED
+crates/usb/src/checker.rs:534:cmp:>=->>@534:18	cmp	SofInterval	KILLED
+crates/usb/src/checker.rs:544:disable:disable SofInterval	disable	SofInterval	KILLED
+crates/usb/src/checker.rs:543:invert:invert guard@543	invert	SofInterval	KILLED
+crates/usb/src/checker.rs:543:lit:2->3@543:40	lit	SofInterval	KILLED
+crates/usb/src/checker.rs:543:lit:2->1@543:40	lit	SofInterval	KILLED
+crates/usb/src/checker.rs:543:cmp:<-><=@543:17	cmp	SofInterval	KILLED
+crates/usb/src/checker.rs:543:cmp:>->>=@543:65	cmp	SofInterval	KILLED
+crates/usb/src/checker.rs:543:logic:&&->||@543:42	logic	SofInterval	KILLED
+crates/usb/src/checker.rs:554:disable:disable SofNumber	disable	SofNumber	KILLED
+crates/usb/src/checker.rs:553:invert:invert guard@553	invert	SofNumber	KILLED
+crates/usb/src/checker.rs:553:lit:2->3@553:51	lit	SofNumber	KILLED
+crates/usb/src/checker.rs:553:lit:2->1@553:51	lit	SofNumber	KILLED
+crates/usb/src/checker.rs:553:cmp:<-><=@553:28	cmp	SofNumber	KILLED
+crates/usb/src/checker.rs:553:logic:&&->||@553:23	logic	SofNumber	KILLED
+crates/usb/src/checker.rs:593:disable:disable IpdResponse	disable	IpdResponse	KILLED
+crates/usb/src/checker.rs:592:invert:invert guard@592	invert	IpdResponse	KILLED
+crates/usb/src/checker.rs:592:cmp:>->>=@592:18	cmp	IpdResponse	KILLED
+crates/usb/src/checker.rs:583:invert:invert guard@583	invert	IpdResponse	KILLED
+crates/usb/src/checker.rs:583:cmp:==->!=@583:15	cmp	IpdResponse	KILLED
+crates/usb/src/checker.rs:583:logic:&&->||@583:30	logic	IpdResponse	KILLED
+crates/usb/src/checker.rs:583:cmp:<-><=@583:36	cmp	IpdResponse	KILLED
+crates/usb/src/checker.rs:600:disable:disable HostGaveUp	disable	HostGaveUp	KILLED
+crates/usb/src/checker.rs:599:invert:invert guard@599	invert	HostGaveUp	KILLED
+crates/usb/src/checker.rs:599:cmp:==->!=@599:26	cmp	HostGaveUp	KILLED
+crates/usb/src/checker.rs:599:cmp:<-><=@599:45	cmp	HostGaveUp	KILLED
+crates/usb/src/checker.rs:599:logic:&&->||@599:39	logic	HostGaveUp	KILLED
+crates/usb/src/checker.rs:684:disable:disable DataToggle	disable	DataToggle	KILLED
+crates/usb/src/checker.rs:682:invert:invert guard@682	invert	DataToggle	KILLED
+crates/usb/src/checker.rs:682:cmp:!=->==@682:15	cmp	DataToggle	KILLED
+crates/usb/src/checker.rs:695:disable:disable SetupData	disable	SetupData	KILLED
+crates/usb/src/checker.rs:694:invert:invert guard@694	invert	SetupData	KILLED
+crates/usb/src/checker.rs:694:lit:8->9@694:50	lit	SetupData	KILLED
+crates/usb/src/checker.rs:694:lit:8->7@694:50	lit	SetupData	KILLED
+crates/usb/src/checker.rs:694:cmp:!=->==@694:19	cmp	SetupData	KILLED
+crates/usb/src/checker.rs:694:cmp:!=->==@694:47	cmp	SetupData	KILLED
+crates/usb/src/checker.rs:693:invert:invert guard@693	invert	MissingHandshake,SetAddressStatus,SetupData	KILLED
+crates/usb/src/checker.rs:694:logic:||->&&@694:33	logic	SetupData	KILLED
+crates/usb/src/checker.rs:693:cmp:==->!=@693:18	cmp	MissingHandshake,SetAddressStatus,SetupData	KILLED
+crates/usb/src/checker.rs:703:disable:disable SetAddressStatus	disable	SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:invert:invert guard@702	invert	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:lit:0->1@702:66	lit	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:lit:0->1@702:86	lit	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:lit:127->128@702:103	lit	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:lit:127->126@702:103	lit	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:cmp:==->!=@702:31	cmp	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:lit:0->1@702:123	lit	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:cmp:==->!=@702:63	cmp	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:cmp:!=->==@702:83	cmp	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:cmp:!=->==@702:120	cmp	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:cmp:>->>=@702:100	cmp	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:logic:&&->||@702:51	logic	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:logic:&&->||@702:68	logic	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:logic:||->&&@702:107	logic	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:702:logic:||->&&@702:88	logic	MissingHandshake,SetAddressStatus	KILLED
+crates/usb/src/checker.rs:703:disable:disable MissingHandshake	disable	MissingHandshake	KILLED
+crates/usb/src/checker.rs:713:disable:disable IsoPid	disable	IsoPid	KILLED
+crates/usb/src/checker.rs:712:cmp:==->!=@712:26	cmp	IsoPid	KILLED
+crates/usb/src/checker.rs:712:invert:invert guard@712	invert	IsoPid	KILLED
+crates/usb/src/checker.rs:712:cmp:!=->==@712:46	cmp	IsoPid	KILLED
+crates/usb/src/checker.rs:712:logic:&&->||@712:39	logic	IsoPid	KILLED
+crates/usb/src/checker.rs:711:cmp:==->!=@711:14	cmp	IsoPid	KILLED
+crates/usb/src/checker.rs:711:invert:invert guard@711	invert	IsoPid	KILLED
+crates/usb/src/checker.rs:729:disable:disable IsoPid	disable	IsoPid	KILLED
+crates/usb/src/checker.rs:728:invert:invert guard@728	invert	IsoPid	KILLED
+crates/usb/src/checker.rs:728:cmp:==->!=@728:26	cmp	IsoPid	KILLED
+crates/usb/src/checker.rs:728:cmp:!=->==@728:46	cmp	IsoPid	KILLED
+crates/usb/src/checker.rs:728:logic:&&->||@728:39	logic	IsoPid	KILLED
+crates/usb/src/checker.rs:727:cmp:==->!=@727:14	cmp	IsoPid	KILLED
+crates/usb/src/checker.rs:727:invert:invert guard@727	invert	IsoPid	KILLED
+crates/usb/src/checker.rs:741:disable:disable GetDescriptorLength	disable	GetDescriptorLength	KILLED
+crates/usb/src/checker.rs:733:invert:invert guard@733	invert	GetDescriptorLength,HostNoAck	KILLED
+crates/usb/src/checker.rs:741:disable:disable HostNoAck	disable	HostNoAck	KILLED
+crates/usb/src/checker.rs:733:lit:0->1@733:17	lit	GetDescriptorLength,HostNoAck	KILLED
+crates/usb/src/checker.rs:733:cmp:==->!=@733:14	cmp	GetDescriptorLength,HostNoAck	KILLED
+crates/usb/src/checker.rs:758:disable:disable StatusStage	disable	StatusStage	KILLED
+crates/usb/src/checker.rs:757:invert:invert guard@757	invert	StatusStage	KILLED
+crates/usb/src/checker.rs:757:lit:0->1@757:32	lit	StatusStage	KILLED
+crates/usb/src/checker.rs:757:cmp:!=->==@757:29	cmp	StatusStage	KILLED
+crates/usb/src/checker.rs:757:cmp:!=->==@757:41	cmp	StatusStage	KILLED
+crates/usb/src/checker.rs:757:logic:&&->||@757:21	logic	StatusStage	KILLED
+crates/usb/src/checker.rs:757:logic:||->&&@757:34	logic	StatusStage	KILLED
+crates/usb/src/checker.rs:769:disable:disable IsoHandshake	disable	IsoHandshake	KILLED
+crates/usb/src/checker.rs:768:invert:invert guard@768	invert	IsoHandshake	KILLED
+crates/usb/src/checker.rs:767:invert:invert arm@767	invert	HandshakeKind,IsoHandshake,SetupHandshake	KILLED
+crates/usb/src/checker.rs:773:invert:invert guard@773	invert	SetupHandshake	KILLED
+crates/usb/src/checker.rs:774:disable:disable SetupHandshake	disable	SetupHandshake	KILLED
+crates/usb/src/checker.rs:773:cmp:!=->==@773:25	cmp	SetupHandshake	KILLED
+crates/usb/src/checker.rs:772:invert:invert guard@772	invert	SetupHandshake	KILLED
+crates/usb/src/checker.rs:772:cmp:==->!=@772:26	cmp	SetupHandshake	KILLED
+crates/usb/src/checker.rs:780:disable:disable HandshakeKind	disable	HandshakeKind	KILLED
+crates/usb/src/checker.rs:779:invert:invert guard@779	invert	HandshakeKind	KILLED
+crates/usb/src/checker.rs:778:cmp:==->!=@778:87	cmp	HandshakeKind	KILLED
+crates/usb/src/checker.rs:778:cmp:!=->==@778:106	cmp	HandshakeKind	KILLED
+crates/usb/src/checker.rs:778:logic:||->&&@778:75	logic	HandshakeKind	KILLED
+crates/usb/src/checker.rs:778:logic:&&->||@778:82	logic	HandshakeKind	KILLED
+crates/usb/src/checker.rs:791:disable:disable HandshakeKind	disable	HandshakeKind	KILLED
+crates/usb/src/checker.rs:778:logic:&&->||@778:100	logic	HandshakeKind	KILLED
+crates/usb/src/checker.rs:790:invert:invert guard@790	invert	HandshakeKind	KILLED
+crates/usb/src/checker.rs:796:disable:disable HandshakeKind	disable	HandshakeKind	KILLED
+crates/usb/src/checker.rs:794:invert:invert arm@794	invert	HandshakeKind	KILLED
+crates/usb/src/checker.rs:795:invert:invert guard@795	invert	HandshakeKind	KILLED
+crates/usb/src/checker.rs:801:disable:disable IsoHandshake	disable	IsoHandshake	KILLED
+crates/usb/src/checker.rs:800:invert:invert guard@800	invert	IsoHandshake	KILLED
+crates/usb/src/checker.rs:799:invert:invert arm@799	invert	HandshakeKind,IsoHandshake	KILLED
+crates/usb/src/checker.rs:805:disable:disable HandshakeKind	disable	HandshakeKind	KILLED
+crates/usb/src/checker.rs:804:invert:invert guard@804	invert	HandshakeKind	KILLED
+crates/usb/src/checker.rs:804:cmp:!=->==@804:21	cmp	HandshakeKind	KILLED
+crates/usb/src/checker.rs:886:disable:disable DeviceDescriptor	disable	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:invert:invert guard@885	invert	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:18->19@885:27	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:18->17@885:27	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:8->9@885:60	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:8->7@885:60	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:16->15@885:63	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:16->17@885:63	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:32->33@885:67	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:32->31@885:67	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:64->63@885:71	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:64->65@885:71	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:64->65@885:128	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:lit:64->63@885:128	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:cmp:!=->==@885:38	cmp	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:cmp:!=->==@885:24	cmp	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:cmp:==->!=@885:105	cmp	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:cmp:!=->==@885:125	cmp	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:logic:||->&&@885:30	logic	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:logic:||->&&@885:55	logic	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:logic:||->&&@885:90	logic	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:885:logic:&&->||@885:118	logic	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:883:invert:invert arm@883	invert	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:883:lit:8->9@883:40	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:883:cmp:>=->>@883:37	cmp	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:883:lit:8->7@883:40	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:890:disable:disable DeviceDescriptor	disable	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:889:invert:invert guard@889	invert	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:889:lit:18->17@889:30	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:889:lit:18->17@889:47	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:889:lit:18->19@889:47	lit	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:889:lit:18->19@889:30	lit	DeviceDescriptor	SURVIVED
+crates/usb/src/checker.rs:889:logic:&&->||@889:33	logic	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:889:cmp:!=->==@889:44	cmp	DeviceDescriptor	KILLED
+crates/usb/src/checker.rs:896:disable:disable ConfigTotalLength	disable	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:895:invert:invert guard@895	invert	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:895:lit:9->10@895:27	lit	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:889:cmp:>=->>@889:27	cmp	DeviceDescriptor	SURVIVED
+crates/usb/src/checker.rs:895:lit:9->8@895:27	lit	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:895:cmp:!=->==@895:24	cmp	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:895:cmp:!=->==@895:37	cmp	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:895:logic:||->&&@895:29	logic	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:894:lit:8->9@894:70	lit	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:893:invert:invert arm@893	invert	ConfigTotalLength,EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:893:lit:9->10@893:47	lit	ConfigTotalLength,EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:894:lit:8->7@894:70	lit	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:893:lit:9->8@893:47	lit	ConfigTotalLength,EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:898:invert:invert guard@898	invert	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:893:cmp:>=->>@893:44	cmp	ConfigTotalLength,EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:899:disable:disable ConfigTotalLength	disable	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:898:lit:0x80->127@898:43	lit	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:898:lit:8->9@898:30	lit	ConfigTotalLength	SURVIVED
+crates/usb/src/checker.rs:898:lit:0->1@898:51	lit	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:898:lit:8->7@898:30	lit	ConfigTotalLength	SURVIVED
+crates/usb/src/checker.rs:898:lit:0x80->129@898:43	lit	ConfigTotalLength	SURVIVED
+crates/usb/src/checker.rs:898:lit:0x1F->32@898:63	lit	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:898:lit:0->1@898:71	lit	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:898:lit:0x1F->30@898:63	lit	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:898:cmp:==->!=@898:48	cmp	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:898:logic:&&->||@898:32	logic	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:898:cmp:!=->==@898:68	cmp	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:898:cmp:>=->>@898:27	cmp	ConfigTotalLength	SURVIVED
+crates/usb/src/checker.rs:898:logic:||->&&@898:53	logic	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:903:disable:disable ConfigTotalLength	disable	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:902:invert:invert guard@902	invert	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:902:cmp:!=->==@902:27	cmp	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:916:invert:invert guard@916	invert	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:917:disable:disable ConfigTotalLength	disable	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:916:cmp:!=->==@916:32	cmp	ConfigTotalLength	KILLED
+crates/usb/src/checker.rs:904:cmp:==->!=@904:34	cmp	ConfigTotalLength,EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:904:invert:invert guard@904	invert	ConfigTotalLength,EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:929:disable:disable EndpointDescriptor	disable	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:928:invert:invert guard@928	invert	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:916:logic:||->&&@916:27	logic	ConfigTotalLength	SURVIVED
+crates/usb/src/checker.rs:928:lit:7->8@928:40	lit	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:928:lit:7->6@928:40	lit	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:928:lit:2->3@928:51	lit	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:928:lit:0x70->113@928:56	lit	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:928:lit:2->1@928:51	lit	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:928:lit:0x70->111@928:56	lit	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:928:lit:0->1@928:64	lit	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:928:cmp:!=->==@928:37	cmp	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:928:cmp:!=->==@928:61	cmp	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:928:logic:||->&&@928:42	logic	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:927:invert:invert guard@927	invert	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:927:lit:1->2@927:37	lit	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:927:lit:1->0@927:37	lit	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:927:cmp:==->!=@927:40	cmp	EndpointDescriptor	KILLED
+crates/usb/src/checker.rs:931:disable:disable EndpointDescriptor	disable	EndpointDescriptor	KILLED

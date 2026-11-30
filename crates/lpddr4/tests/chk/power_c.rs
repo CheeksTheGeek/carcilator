@@ -345,6 +345,15 @@ fn f_zq_pucal(bad: bool) -> Vec<Rule> {
     b.finish(100)
 }
 
+/// §4.38.2 notes 1, 6, 8: a ZQCal Start to one channel is latched by a Latch on the other channel (bad: no Start on either channel).
+fn f_zq_latch_other_channel(bad: bool) -> Vec<Rule> {
+    let mut b = ready2();
+    let s = if bad { b.now() } else { b.cmd(0, &mpc(MPC_ZQ_START)) };
+    let n = b.lim_ck("tZQCAL");
+    b.cmd_at(1, &mpc(MPC_ZQ_LATCH), s + n);
+    b.finish(100)
+}
+
 // ---------------------------------------------------------------- mode registers
 fn t_mrd(bad: bool) -> Vec<Rule> {
     let mut b = ready();
@@ -532,6 +541,7 @@ pub fn cases() -> Vec<Case> {
         case(tZQLAT, "ZQCal Latch to command", &["tZQLAT"], &[tZQLAT], t_zqlat),
         case(tZQRESET, "ZQ reset to command", &["tZQRESET"], &[tZQRESET], t_zqreset),
         case(zq_pucal, "different PU-CAL on the two channels", &[], &[zq_pucal], f_zq_pucal),
+        case(state, "ZQCal Latch on the channel that issued no Start", &[], &[state], f_zq_latch_other_channel),
         case(tMRD, "MRW to command", &["tMRD"], &[tMRD], t_mrd),
         case(tMRW, "MRW to MRW", &["tMRW"], &[tMRW], t_mrw),
         case(tMRR, "MRR to MRR", &["tMRR"], &[tMRR], t_mrr),

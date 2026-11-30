@@ -195,9 +195,8 @@ impl Device {
     }
 
     pub(crate) fn zq_latch_cmd(&mut self, c: usize, t: i64) {
-        let st = self.ch[c].zq_start;
-        let shared = (0..self.cfg.channels).map(|i| self.ch[i].zq_start).max().unwrap_or(NEVER);
-        let st = st.max(if self.ch[c].zq_start > NEVER / 2 { shared } else { NEVER });
+        // a Latch captures the result of the most recent ZQCal Start of the die, whichever channel it was issued to (§4.38.2 notes 1, 6, 8)
+        let st = (0..self.cfg.channels).map(|i| self.ch[i].zq_start).max().unwrap_or(NEVER);
         if st <= NEVER / 2 {
             self.v(c, Rule::state, t, Some("MPC"), None, "ZQCal Latch without a ZQCal Start".into());
         } else {

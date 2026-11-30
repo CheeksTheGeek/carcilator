@@ -202,7 +202,12 @@ module ddr4_ref_ctrl #(
   int           rd_out = 0;
 
   logic [63:0] rng;
-  initial rng = 64'h9e3779b97f4a7c15 ^ (64'(SEED) * 64'hd1342543de82ef95);
+  initial begin
+    int v, sd;
+    sd = SEED;
+    if ($value$plusargs("SEED=%d", v)) sd = v;      // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
+    rng = 64'h9e3779b97f4a7c15 ^ (64'(sd) * 64'hd1342543de82ef95);
+  end
   function automatic logic [63:0] nxt(input logic [63:0] s);
     logic [63:0] x;
     x = s;

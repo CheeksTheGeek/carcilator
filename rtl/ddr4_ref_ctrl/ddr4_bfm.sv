@@ -22,7 +22,8 @@ module ddr4_bfm #(
   parameter int SKEW_BASE = 150,      // component c: CK/CA arrive SKEW_BASE + FLYBY * lane(c) ps late (lane(c) = byte lane of c)
   parameter int FLYBY = 6,
   parameter int DQSQ_BASE = 0,        // component c: DQ trails DQS by DQSQ_BASE + DQSQ_STEP * lane(c) ps on reads
-  parameter int DQSQ_STEP = 4
+  parameter int DQSQ_STEP = 4,
+  parameter int SEED = 1              // base of the directed tests' data / address seeds (+SEED=<n> at run time; SEED itself = the fixed default)
 ) (
   input  logic        ck,
   input  logic        start,
@@ -528,9 +529,15 @@ module ddr4_bfm #(
     idle(t_rp + 2);
   endtask
 
+  logic [63:0] bmix = 64'd0;           // XORed into every directed-test seed: 0 unless +SEED=<n> differs from the parameter
+  initial begin
+    int v;
+    if ($value$plusargs("SEED=%d", v)) bmix = 64'(v - SEED) * 64'h9e3779b97f4a7c15;
+  end
+
   task automatic fill_data(input logic [63:0] seed, input int nb);
     logic [63:0] s;
-    s = seed;
+    s = seed ^ bmix;
     for (int i = 0; i < 10; i++) begin
       s = rnd(s);
       wd_l[i] = s;
@@ -587,7 +594,7 @@ module ddr4_bfm #(
     logic [63:0] s;
     int g, b, col;
     bit bc4;
-    s = seed;
+    s = seed ^ bmix;
     for (int i = 0; i < n; i++) begin
       s = rnd(s);
       g = (P_BANK_GROUPS == 2) ? int'(s[0]) : int'(s[1:0]);

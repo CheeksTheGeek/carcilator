@@ -99,6 +99,12 @@ rules![
     ("PHY-RT-02", "4.2.5.1 p.410, 4.3.7.2 p.588", "Retimer Equalization Extend (TS1 symbol 7 bit 7) is clear in the TS1 of a Downstream or Upstream Port at 16.0 GT/s and above: only a Retimer sets it"),
     ("PHY-RT-03", "4.3.6.7 p.578, Table 4-26 p.419", "A Retimer's TS2 at 2.5 GT/s has Retimer Present set, and Two Retimers Present only together with it"),
     ("PHY-RT-04", "Table 4-26 p.419, 4.3.6.7 p.578", "The TS2 of a Downstream or Upstream Port at 2.5 GT/s has Retimer Present and Two Retimers Present clear: only a Retimer sets them"),
+    ("PHY6-L0P-01", "4.2.6.7 p.447, 4.2.3.4.5 p.391", "L0p down-size: the lanes being turned off, a contiguous set at the top of the Link, send an EIOS in place of the SKP OS that the other lanes send in the same block time"),
+    ("PHY6-L0P-02", "4.2.6.7 pp.445-447", "L0p widths are x1, x2, x4, x8, x16 and at least one lane stays active in each direction"),
+    ("PHY6-L0P-03", "4.2.6.7 pp.445-446", "A lane turned off is in electrical idle (not driven with silent symbols) until it is activated again"),
+    ("PHY6-L0P-04", "4.2.6.7 p.446, Table 8-7", "A lane that goes to electrical idle for L0p stays idle for at least TTX-IDLE-MIN (20 ns)"),
+    ("PHY6-L0P-05", "4.2.6.7 p.447", "A lane being activated sends an EIEOS, then TS1, then TS2 (never TS1 after TS2), then the SDS, with its SKP OS in step with the active lanes"),
+    ("PHY6-L0P-06", "4.2.6.7 p.447, 4.2.3.4.5 p.391", "The SDS of the lanes being activated is immediately followed by the SKP OS across the wider Link; the wider Link is x2, x4, x8 or x16"),
     ("PHY6-TS-04", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding"),
     ("PHY6-TS-05", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear"),
     ("PHY6-TS-06", "Table 4-28 pp.423-424, 4.2.7.4.4 p.503", "Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear"),
@@ -314,6 +320,18 @@ fn comp128_per(rate_ix: u8) -> u32 {
     super::compl::comp128_period(rate_ix)
 }
 
+/// A lane above the active width (L0p): its block assembly and the activation sequence seen so far.
+#[derive(Clone, Debug, Default)]
+struct Act {
+    cur: Option<(u8, Vec<u8>)>,
+    /// 0 nothing yet, 1 EIEOS seen, 2 TS1 seen, 3 TS2 seen, 4 SDS seen, 5 SKP after the SDS.
+    st: u8,
+    /// A block started this row (a SKP OS ends at the next header).
+    sds_lane: bool,
+    /// The scrambler state the lane's joining SKP OS carried.
+    lfsr: Option<u32>,
+}
+
 /// The 128b/130b checker.
 pub struct Checker128 {
     w: usize,
@@ -339,6 +357,12 @@ pub struct Checker128 {
     cmp: Option<CmpState>,
     last_eios: bool,
     retimer_port: bool,
+    /// L0p: the physical width, the lanes above `w` (turned off or being activated), the joint SKP OS awaited, idle time per lane.
+    phys: usize,
+    act: Vec<Act>,
+    off: Vec<bool>,
+    ei_ps: Vec<u64>,
+    lfsr_unknown: Vec<bool>,
     pub flits: u64,
     pub violations: Vec<Violation>,
     pub blocks: u64,
@@ -381,6 +405,11 @@ impl Checker128 {
             cmp: None,
             last_eios: false,
             retimer_port: false,
+            phys: w,
+            act: vec![Act::default(); w],
+            off: vec![false; w],
+            ei_ps: vec![0; w],
+            lfsr_unknown: vec![false; w],
             flits: 0,
             violations: vec![],
             blocks: 0,
@@ -418,6 +447,171 @@ impl Checker128 {
     /// A Loopback Follower retransmits what it receives and is not checked: forget the open stream without a violation.
     pub fn restart(&mut self) {
         self.reset_stream();
+    }
+
+    /// L0p: the width the Data Stream is on (lanes above it are off or being activated).
+    pub fn active_width(&self) -> usize {
+        self.w
+    }
+
+    /// Change the width the Data Stream is checked on (lanes above are the L0p lanes; growing takes lanes back whose scrambler is learned from their SKP OS).
+    pub fn set_active_width(&mut self, aw: usize) {
+        let old = self.w;
+        if aw == old {
+            return;
+        }
+        if aw < old {
+            for l in aw..old {
+                self.off[l] = true;
+                self.ei_ps[l] = 0;
+            }
+            self.cur.truncate(aw);
+            self.done.truncate(aw);
+            self.lfsr.truncate(aw);
+            self.parity.truncate(aw);
+        } else {
+            for l in old..aw {
+                self.off[l] = false;
+                self.cur.push(self.act[l].cur.take());
+                self.done.push(None);
+                let mut lf = Lfsr::new(l);
+                self.lfsr_unknown[l] = true;
+                if let Some(v) = self.act[l].lfsr.take() {
+                    lf.state = v;
+                    self.lfsr_unknown[l] = false;
+                }
+                self.lfsr.push(lf);
+                self.parity.push(0);
+                self.act[l] = Act::default();
+            }
+        }
+        self.w = aw;
+        self.flbuf = vec![vec![]; aw];
+    }
+
+    /// One clock of the pins with the electrical idle mask of the lanes (L0p: lanes above the active width are idle or being activated).
+    pub fn clock_masked(&mut self, row: &Row, mask: u16) {
+        let sym_ps = match self.rate {
+            Rate::G3 => 1000,
+            Rate::G4 => 500,
+            _ => 250,
+        };
+        for l in self.w..self.phys {
+            let idle = (mask >> l) & 1 != 0;
+            if idle {
+                self.ei_ps[l] += sym_ps;
+                continue;
+            }
+            if self.off[l] && self.ei_ps[l] > 0 && self.act[l].cur.is_none() && row[l] != 0 {
+                // the lane starts again after its idle
+                if self.ei_ps[l] < 20_000 {
+                    self.v("PHY6-L0P-04", format!("lane {l}: {} ps of electrical idle", self.ei_ps[l]));
+                }
+            }
+            if self.off[l] && row[l] == 0 && self.act[l].cur.is_none() {
+                // a lane turned off that is not idle but sends nothing
+                self.v("PHY6-L0P-03", format!("lane {l}: not in electrical idle"));
+            }
+            if row[l] != 0 || self.act[l].cur.is_some() {
+                self.ei_ps[l] = self.ei_ps[l].max(1);
+                self.act_row(l, row[l]);
+            }
+        }
+        self.clock(row);
+        self.check_join();
+    }
+
+    /// One row of a lane above the active width.
+    fn act_row(&mut self, l: usize, pin: u16) {
+        let skp = self.rate.skp_symbol();
+        let (hdr, b) = pins::unpack(pin);
+        if hdr != 0 {
+            if let Some(c) = self.act[l].cur.take() {
+                self.act_block(l, c);
+            }
+            self.act[l].cur = Some((hdr, vec![b]));
+        } else if let Some(c) = self.act[l].cur.as_mut() {
+            c.1.push(b);
+        }
+        if let Some(c) = &self.act[l].cur {
+            let is_skp = c.0 == 1 && c.1.first() == Some(&skp);
+            if !is_skp && c.1.len() == 16 {
+                let c = self.act[l].cur.take().unwrap();
+                self.act_block(l, c);
+            }
+        }
+    }
+
+    /// A block of a lane being activated (4.2.6.7 p.447): EIEOS, TS1, TS2, SDS, then the SKP OS.
+    fn act_block(&mut self, l: usize, c: (u8, Vec<u8>)) {
+        let first = c.1[0];
+        let kind = if c.0 != 1 {
+            'D'
+        } else if first == 0x00 {
+            'E'
+        } else if first == os::TS1_ID {
+            '1'
+        } else if first == os::TS2_ID {
+            '2'
+        } else if first == 0xE1 {
+            'S'
+        } else if first == self.rate.skp_symbol() {
+            'K'
+        } else {
+            '?'
+        };
+        let st = self.act[l].st;
+        let bad = match (st, kind) {
+            (0, 'E') => false,
+            (0, _) => true,
+            (1 | 2, 'E') | (1, '1') | (2, '1') | (2, '2') | (3, '2') | (3, 'E') | (3, 'S') => false,
+            (_, 'K') if st != 4 => false,
+            (4, 'K') => false,
+            (4, _) => false,
+            _ => true,
+        };
+        if bad {
+            self.v("PHY6-L0P-05", format!("lane {l}: block '{kind}' after state {st}"));
+        }
+        if st == 4 && kind != 'K' {
+            self.v("PHY6-L0P-06", format!("lane {l}: block '{kind}' after the SDS, a SKP OS is due"));
+        }
+        if kind == 'K' && st == 4 && c.1.len() >= 8 {
+            // the joining SKP OS carries the lane's scrambler (Table 4-52): the SKP_END group is the last four symbols
+            let g = c.1.len() - 4;
+            if c.1[g] == os::SKP_END {
+                self.act[l].lfsr = Some(((c.1[g + 1] as u32 & 0x7F) << 16) | ((c.1[g + 2] as u32) << 8) | c.1[g + 3] as u32);
+            }
+        }
+        let a = &mut self.act[l];
+        a.st = match (st, kind) {
+            (_, 'E') if st == 0 => 1,
+            (1, '1') | (2, '1') => 2,
+            (2, '2') | (3, '2') => 3,
+            (3, 'S') => 4,
+            (4, 'K') => 5,
+            (s, _) => s,
+        };
+        if kind == 'S' {
+            a.sds_lane = true;
+        }
+    }
+
+    /// The SKP OS across the wider Link ends the activation: every lane being activated has sent its SDS and a SKP OS.
+    fn check_join(&mut self) {
+        let wide: Vec<usize> = (self.w..self.phys).filter(|&l| self.act[l].st == 5).collect();
+        if wide.is_empty() {
+            return;
+        }
+        let to = wide.iter().max().copied().unwrap() + 1;
+        let all = (self.w..to).all(|l| self.act[l].st == 5);
+        if !all {
+            return;
+        }
+        if !matches!(to, 2 | 4 | 8 | 16) {
+            self.v("PHY6-L0P-06", format!("the wider Link is x{to}"));
+        }
+        self.set_active_width(to);
     }
 
     /// The Link is a pre-6.0 one: x12 is a legal width (Base 5.0 4.2.4.11 p.310; Base 6.0 4.2.5.11 p.441 lists x1, x2, x4, x8, x16 only).
@@ -636,11 +830,35 @@ impl Checker128 {
         }
     }
 
-    fn block(&mut self, b: Vec<(u8, Vec<u8>)>) {
+    fn block(&mut self, mut b: Vec<(u8, Vec<u8>)>) {
         self.blocks += 1;
         if self.cmp.is_some() {
             self.cmp_block(b);
             return;
+        }
+        // L0p down-size (4.2.6.7 p.447): some lanes send an EIOS where the others send the SKP OS
+        if self.flit && self.lb.is_none() && b.len() > 1 {
+            let skp = self.rate.skp_symbol();
+            let is_eios = |x: &(u8, Vec<u8>)| x.0 == 1 && x.1.len() == 16 && x.1.iter().all(|&y| y == 0x66);
+            let n_eios = b.iter().filter(|x| is_eios(x)).count();
+            if n_eios > 0 && n_eios < b.len() {
+                let from = b.iter().position(is_eios).unwrap();
+                let contiguous = b[from..].iter().all(is_eios);
+                let others_skp = b[..from].iter().all(|x| x.0 == 1 && x.1.first() == Some(&skp));
+                if !contiguous || !others_skp {
+                    self.v("PHY6-L0P-01", format!("EIOS on {n_eios} of {} lanes (from lane {from}), the rest is not a SKP OS", b.len()));
+                }
+                if !matches!(from, 1 | 2 | 4 | 8 | 16) {
+                    self.v("PHY6-L0P-02", format!("a x{from} Link after the down-size"));
+                }
+                if !contiguous || !others_skp {
+                    // not a down-size that can be followed: drop the block
+                    return;
+                }
+                b.truncate(from);
+                self.set_active_width(from);
+                self.stats.eios += 1;
+            }
         }
         let sync = b[0].0;
         if b.iter().any(|x| x.0 != sync) {
@@ -972,6 +1190,11 @@ impl Checker128 {
             if end == Some(os::SKP_END) {
                 let hi = s[g + 1];
                 let carried = ((hi as u32 & 0x7F) << 16) | ((s[g + 2] as u32) << 8) | s[g + 3] as u32;
+                if self.lfsr_unknown[l] {
+                    // a lane that joined by L0p: its scrambler is whatever its SKP OS says
+                    self.lfsr[l].state = ((s[g + 1] as u32 & 0x7F) << 16) | ((s[g + 2] as u32) << 8) | s[g + 3] as u32;
+                    self.lfsr_unknown[l] = false;
+                }
                 let st = self.lfsr[l].state;
                 // bits 6:0 of the first byte are LFSR[22:16]; bit 7 is the Data Parity after a Data Block, else ~LFSR[22]
                 let bit7_bad = !matches!(prev, Prev::Data { .. }) && (hi >> 7) != u8::from((st >> 22) & 1 == 0);
@@ -1938,6 +2161,268 @@ mod tests {
             }
         });
         assert!(c.ids().contains(&"PHY6-CMP-02"), "{:?}", c.violations);
+    }
+
+    // ---- L0p (4.2.6.7), 128b/130b Flit Mode: a wire of `w` lanes whose blocks and electrical idle masks are built lane by lane
+
+    struct LW {
+        w: usize,
+        lanes: Vec<LaneTx>,
+        rows: Vec<(Row, u16)>,
+        rate: Rate,
+    }
+
+    impl LW {
+        fn new(w: usize) -> LW {
+            let rate = Rate::G3;
+            LW { w, lanes: (0..w).map(|l| LaneTx::new(l, LaneCfg { rate, flit: true, precode: false })).collect(), rows: vec![], rate }
+        }
+
+        /// One block time: `blocks[l]` (a lane that sends nothing: None) with its sync header, `idle` the mask of lanes in electrical idle.
+        fn time(&mut self, blocks: Vec<Option<(u8, Vec<u8>)>>, idle: u16) {
+            let n = blocks.iter().flatten().map(|b| b.1.len()).max().unwrap_or(16);
+            for t in 0..n {
+                let mut r = [0u16; 16];
+                for l in 0..self.w {
+                    if let Some((sy, by)) = &blocks[l] {
+                        r[l] = pins::pack(if t == 0 { *sy } else { 0 }, by.get(t).copied().unwrap_or(0));
+                    }
+                }
+                self.rows.push((r, idle));
+            }
+        }
+
+        fn flit(&mut self, aw: usize, seq: u16, idle: u16, act: &mut dyn FnMut(&mut LW, usize, usize) -> Option<(u8, Vec<u8>)>) {
+            let f = build_flit(&[7; 40], &Dlp { usage: 1, seq, ..Default::default() });
+            let lanes = super::super::flit::stripe(&f, aw);
+            let nb = lanes[0].len() / 16;
+            for blk in 0..nb {
+                let mut v: Vec<Option<(u8, Vec<u8>)>> = vec![];
+                for l in 0..self.w {
+                    if l < aw {
+                        let p: [u8; 16] = lanes[l][16 * blk..16 * blk + 16].try_into().unwrap();
+                        v.push(Some((SYNC_DATA, self.lanes[l].data_block(&p).to_vec())));
+                    } else {
+                        v.push(act(self, l, blk));
+                    }
+                }
+                self.time(v, idle);
+            }
+        }
+
+        fn os(&mut self, l: usize, s: &[u8]) -> Option<(u8, Vec<u8>)> {
+            Some((SYNC_OS, self.lanes[l].os_block(s)))
+        }
+
+        fn start(&mut self) {
+            let r = self.rate;
+            let v: Vec<_> = (0..self.w).map(|l| self.os(l, &os::eieos(r))).collect();
+            self.time(v, 0);
+            let v: Vec<_> = (0..self.w).map(|l| self.os(l, &os::sds(r))).collect();
+            self.time(v, 0);
+            let v: Vec<_> = (0..self.w).map(|l| Some((SYNC_OS, self.lanes[l].skp_ctl(3, 0)))).collect();
+            self.time(v, 0);
+        }
+
+        /// A SKP OS block time over the lanes below `skp_to`; the lanes from `eios_from` to `aw` send an EIOS instead.
+        fn skp(&mut self, aw: usize, eios_from: usize, extra: &dyn Fn(&mut LW, usize) -> Option<(u8, Vec<u8>)>, idle: u16) {
+            let v: Vec<_> = (0..self.w)
+                .map(|l| {
+                    if l < eios_from {
+                        Some((SYNC_OS, self.lanes[l].skp_std(3, true)))
+                    } else if l < aw {
+                        self.os(l, &os::EIOS)
+                    } else {
+                        extra(self, l)
+                    }
+                })
+                .collect();
+            self.time(v, idle);
+        }
+
+        fn run(&self) -> Checker128 {
+            let mut c = Checker128::new(self.w, self.rate, false).with_flit(true);
+            for (r, m) in &self.rows {
+                c.clock_masked(r, *m);
+            }
+            c
+        }
+    }
+
+    fn no_act(_: &mut LW, _: usize, _: usize) -> Option<(u8, Vec<u8>)> {
+        None
+    }
+
+    /// Down-size x4 -> x2 (the wire of a clean run; `eios_from`: the first lane that sends the EIOS) and what follows on the lanes that went off.
+    fn l0p_down(eios_from: usize, idle_ns: u32, idle_mask_during: u16, after: &dyn Fn(&mut LW)) -> Checker128 {
+        let mut w = LW::new(4);
+        w.start();
+        for i in 0..4 {
+            w.flit(4, 1 + 2 * i, 0, &mut no_act);
+        }
+        w.skp(4, eios_from, &|_, _| None, 0);
+        // the lanes that went off: electrical idle for `idle_ns` (one row = 1 ns at 8.0 GT/s)
+        let off_mask: u16 = 0b1100;
+        for i in 0..4 {
+            w.flit(eios_from.min(2), 9 + 2 * i, off_mask, &mut no_act);
+        }
+        let _ = (idle_ns, idle_mask_during);
+        after(&mut w);
+        w.run()
+    }
+
+    #[test]
+    fn neg_phy6_l0p_01_to_04_down_size() {
+        // clean
+        let c = l0p_down(2, 0, 0, &|_| {});
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        assert_eq!(c.active_width(), 2);
+        // L0P-01: lane 2 sends the EIOS, lane 3 a SKP OS (not a contiguous set from the top)
+        let mut w = LW::new(4);
+        w.start();
+        w.flit(4, 1, 0, &mut no_act);
+        let v: Vec<_> = (0..4)
+            .map(|l| if l == 2 { w.os(l, &os::EIOS) } else { Some((SYNC_OS, w.lanes[l].skp_std(3, true))) })
+            .collect();
+        w.time(v, 0);
+        let e: Vec<_> = (0..4).map(|l| w.os(l, &os::eieos(Rate::G3))).collect();
+        w.time(e, 0);
+        assert_eq!(w.run().ids(), vec!["PHY6-L0P-01"]);
+        // L0P-01: the EIOS lanes' neighbours send Data Blocks, not the SKP OS
+        let mut w = LW::new(4);
+        w.start();
+        w.flit(4, 1, 0, &mut no_act);
+        let f = build_flit(&[7; 40], &Dlp { usage: 1, seq: 3, ..Default::default() });
+        let ln = super::super::flit::stripe(&f, 4);
+        let v: Vec<_> = (0..4)
+            .map(|l| if l >= 2 { w.os(l, &os::EIOS) } else { Some((SYNC_DATA, w.lanes[l].data_block(&ln[l][..16].try_into().unwrap()).to_vec())) })
+            .collect();
+        w.time(v, 0);
+        w.flit(4, 5, 0, &mut no_act);
+        assert!(w.run().ids().contains(&"PHY6-L0P-01"));
+        // L0P-02: a x3 Link (only lane 3 sends the EIOS)
+        let mut w = LW::new(4);
+        w.start();
+        w.flit(4, 1, 0, &mut no_act);
+        w.skp(4, 3, &|_, _| None, 0);
+        let e: Vec<_> = (0..4).map(|l| if l < 3 { w.os(l, &os::eieos(Rate::G3)) } else { None }).collect();
+        w.time(e, 0b1000);
+        assert_eq!(w.run().ids(), vec!["PHY6-L0P-02"]);
+        // L0P-03: the lanes that went off are not marked idle (they sit silent) for a while
+        let mut w = LW::new(4);
+        w.start();
+        w.flit(4, 1, 0, &mut no_act);
+        w.skp(4, 2, &|_, _| None, 0);
+        for i in 0..2 {
+            w.flit(2, 3 + 2 * i, 0, &mut no_act);
+        }
+        assert!(w.run().ids().contains(&"PHY6-L0P-03"), "{:?}", w.run().violations);
+        // L0P-04: lane 2 starts again after 10 ns of electrical idle (an EIEOS): the lane carries nothing for 10 rows
+        let mut w = LW::new(4);
+        w.start();
+        w.flit(4, 1, 0, &mut no_act);
+        w.skp(4, 2, &|_, _| None, 0);
+        // lanes 0 and 1 go on (an EIEOS block time closes their SKP OS: 16 ns of idle on lanes 2 and 3), then lane 2 starts with an EIEOS
+        let e: Vec<_> = (0..4).map(|l| if l < 2 { w.os(l, &os::eieos(Rate::G3)) } else { None }).collect();
+        w.time(e, 0b1100);
+        let e: Vec<_> = (0..4).map(|l| if l == 2 { w.os(l, &os::eieos(Rate::G3)) } else { None }).collect();
+        w.time(e, 0b1000);
+        let c = w.run();
+        assert_eq!(c.ids(), vec!["PHY6-L0P-04"], "{:?}", c.violations);
+        // the same restart after the 20 ns of the minimum is clean
+        let mut w = LW::new(4);
+        w.start();
+        w.flit(4, 1, 0, &mut no_act);
+        w.skp(4, 2, &|_, _| None, 0);
+        let e: Vec<_> = (0..4).map(|l| if l < 2 { w.os(l, &os::eieos(Rate::G3)) } else { None }).collect();
+        w.time(e, 0b1100);
+        for _ in 0..5 {
+            w.rows.push(([0u16; 16], 0b1100));
+        }
+        let e: Vec<_> = (0..4).map(|l| if l == 2 { w.os(l, &os::eieos(Rate::G3)) } else { None }).collect();
+        w.time(e, 0b1000);
+        assert!(w.run().violations.is_empty(), "{:?}", w.run().violations);
+    }
+
+    /// Up-size x2 -> x4 (4.2.6.7 p.447): the lanes being activated send an EIEOS, TS1, TS2, the SDS just before the SKP OS that joins them.
+    fn l0p_up(seq: &[char], skp_follows: bool, width_after: usize) -> Checker128 {
+        let mut w = LW::new(4);
+        w.start();
+        w.flit(4, 1, 0, &mut no_act);
+        w.skp(4, 2, &|_, _| None, 0);
+        for i in 0..2 {
+            w.flit(2, 3 + 2 * i, 0b1100, &mut no_act);
+        }
+        // one block time per element of `seq` on lanes 2 and 3 while lanes 0 and 1 carry flits (two blocks per flit at x2 would be 8: use one flit per 8)
+        let rate = Rate::G3;
+        let mut i = 0usize;
+        while i < seq.len() {
+            let chunk: Vec<char> = seq[i..(i + 8).min(seq.len())].to_vec();
+            w.flit(2, 20 + 2 * (i / 8) as u16, 0b0000, &mut |w: &mut LW, l, blk| {
+                let c = chunk.get(blk).copied();
+                match c {
+                    Some('E') => w.os(l, &os::eieos(rate)),
+                    Some('1') => {
+                        let mut t = ts1(0);
+                        t.rate_id = 0x0E;
+                        w.os(l, &t.syms_128())
+                    }
+                    Some('2') => {
+                        let mut t = TsMsg::new(TsKind::Ts2);
+                        t.link = 0;
+                        t.lane = l as u8;
+                        t.rate_id = 0x0E;
+                        w.os(l, &t.syms_128())
+                    }
+                    Some('S') => w.os(l, &os::sds(rate)),
+                    _ => None,
+                }
+            });
+            i += 8;
+        }
+        if skp_follows {
+            let v: Vec<_> = (0..4).map(|l| Some((SYNC_OS, w.lanes[l].skp_std(3, true)))).collect();
+            w.time(v, 0);
+        } else {
+            // a TS2 where the SKP OS is due
+            w.flit(2, 41, 0, &mut |w: &mut LW, l, _| {
+                let mut t = TsMsg::new(TsKind::Ts2);
+                t.link = 0;
+                t.lane = l as u8;
+                t.rate_id = 0x0E;
+                w.os(l, &t.syms_128())
+            });
+        }
+        if width_after == 4 {
+            for i in 0..2 {
+                w.flit(4, 43 + 2 * i, 0, &mut no_act);
+            }
+        }
+        w.run()
+    }
+
+    #[test]
+    fn neg_phy6_l0p_05_and_06_up_size() {
+        // each element is one block time on lanes 2 and 3 (two per flit of x2: 8 elements per flit, one per two block times)
+        let seq = |a: usize, b: usize, tail: &str| -> Vec<char> { format!("E{}{}{}", "1".repeat(a), "2".repeat(b), tail).chars().collect() };
+        let clean = seq(9, 13, "S");
+        assert_eq!(clean.len() % 8, 0);
+        let c = l0p_up(&clean, true, 4);
+        assert!(c.violations.is_empty(), "{:?}", c.violations);
+        assert_eq!(c.active_width(), 4);
+        // L0P-05: the lane starts with a TS1 and no EIEOS; TS1 after TS2; the SDS before any TS2
+        let no_eieos: Vec<char> = format!("{}{}S", "1".repeat(10), "2".repeat(13)).chars().collect();
+        let c = l0p_up(&no_eieos, true, 4);
+        assert!(c.ids().contains(&"PHY6-L0P-05"), "{:?}", c.violations);
+        let ts1_after_ts2 = seq(9, 12, "12S");
+        let c = l0p_up(&ts1_after_ts2, true, 4);
+        assert!(c.ids().contains(&"PHY6-L0P-05"), "{:?}", c.violations);
+        let sds_early: Vec<char> = format!("E{}S{}", "1".repeat(9), "S".repeat(5)).chars().collect();
+        let c = l0p_up(&sds_early, true, 4);
+        assert!(c.ids().contains(&"PHY6-L0P-05"), "{:?}", c.violations);
+        // L0P-06: no SKP OS after the SDS
+        let c = l0p_up(&clean, false, 2);
+        assert!(c.ids().contains(&"PHY6-L0P-06"), "{:?}", c.violations);
     }
 
     fn lb128_run(b: &B, lead: bool, ei_rows: u32, then: Option<&B>) -> Checker128 {

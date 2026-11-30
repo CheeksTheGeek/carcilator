@@ -8,18 +8,19 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use pcie_flit::node::FlitNode;
+use pcie_flit::l0p::L0pEvent;
+use pcie_flit::node::{FlitNode, NodeEvent};
 use pcie_flit::phy::PhyRx;
 use pcievhost::specphy::trainnode::FlitPort;
 
 /// Shared handle: the test (or the model) keeps the other `Rc` to submit TLPs and read what arrived.
-pub struct NodePort(pub Rc<RefCell<FlitNode>>);
+pub struct NodePort(pub Rc<RefCell<FlitNode>>, usize);
 
 impl NodePort {
     pub fn new(n: FlitNode) -> (NodePort, Rc<RefCell<FlitNode>>) {
         let rc = Rc::new(RefCell::new(n));
         rc.borrow_mut().dll.enter_idle_handshake();
-        (NodePort(rc.clone()), rc)
+        (NodePort(rc.clone(), 0), rc)
     }
 }
 
@@ -34,5 +35,24 @@ impl FlitPort for NodePort {
 
     fn l0(&mut self) {
         self.0.borrow_mut().ltssm_l0();
+    }
+
+    /// The L0p engine of the Data Link Layer agreed a width (`L0pEvent::WidthChange`): hand it to the PHY, which turns the lanes off / on at the next
+    /// SKP Ordered Set (4.2.6.7).
+    fn l0p_width(&mut self) -> Option<(u8, bool)> {
+        let n = self.0.borrow();
+        let mut found = None;
+        for e in n.events.iter().skip(self.1) {
+            if let NodeEvent::L0p(L0pEvent::WidthChange { to, .. }) = e {
+                found = Some((*to, !n.l0p.last_resize_by_remote()));
+            }
+        }
+        self.1 = n.events.len();
+        found
+    }
+
+    /// An entry to Recovery brings the Link back to its configured width: the engine forgets what it negotiated (`L0pEngine::recovery`).
+    fn recovery(&mut self) {
+        self.0.borrow_mut().l0p.recovery();
     }
 }

@@ -202,7 +202,7 @@ DLP fields and lets `LaneEncoder` / `LaneDecoder` (or the stripe / scrambler of 
 
 ### Lane checker and PIPE
 
-`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 56 rules in [`rules.md`](rules.md), each with a citation and
+`checker.rs`: `Checker128` (8 / 16 / 32 GT/s pins) and `Checker64` (64 GT/s pins), 62 rules in [`rules.md`](rules.md), each with a citation and
 a negative test that must raise exactly its own id; `SpecNode::enable_check()` runs them on a node's transmit pins (`b2b --spec --check`).
 `pipeblk.rs`: PIPE Rev 7.1 block mode on the 32-bit original-PIPE data path (`StartBlock`, `SyncHeader`, words of four symbols, idle words as
 `ElecIdle`), `WordChecker` with `PIPE-BLK-02a..d`; `crates/pcie-pipe/tests/block.rs` runs Gen3 / Gen4 / Gen5 links over PIPE words
@@ -271,6 +271,25 @@ timeouts are the Retimer's (Phase 2 32 ms, Phase 3 2.5 ms at 8.0 GT/s and 22 ms 
 FS / LF / coefficient / parity overwrite, SKP length adjust, DC balance), the Retimer's own Link Equalization phases between its pseudo ports, Force Timeout, CompLoadBoard,
 Follower Loopback in Execution mode, Retimer Control SKP parity (PHY6-SKP-06 retimer bits are copies of the Port parity), Hot Reset / Disable rules, RT_LinkUp.
 Lane checker: PHY-RT-01..04 (Port versus Pseudo Port pins: `Checker128::with_retimer_port`, `Checker8::with_retimer_port`).
+
+L0p (4.2.6.7 pp.445-450, `trainnode.rs` `l0p_resize`, `train.rs` `l0p_capable`, `pcie-flit-phy` `NodePort`): L0p is negotiated in Configuration.Complete (the
+Link Upconfigure / L0p Capability bit, TS2 Data Rate Identifier bit 6, `Cfg::l0p`, Flit Mode only: `Ltssm::l0p_capable`). The width itself is negotiated by the
+Data Link Layer with the L0p Request / Ack / Nak DLLPs (`pcie_flit::l0p::L0pEngine`, which owns the 1 us / 2 us timers, the arbitration and the spacing rules);
+`FlitPort::l0p_width` hands the agreed width (and whether this Port requested it) to the node once per flit and `NodePort` takes it from the engine's
+`L0pEvent::WidthChange`. The node then carries it out on the lanes at the next SKP OS, in Flit Mode over 128b/130b (8.0 / 16.0 / 32.0 GT/s): down-size: the lanes
+above the new width send an EIOS in place of the SKP OS and go to electrical idle (the pins' per-lane electrical idle mask, `PinsOut::elec_idle_out`, now carries
+per-lane idle), the flit is striped over the remaining lanes, the SKP schedule follows the new flit time, the receiver takes the EIOS lanes as the new width;
+up-size: the requester starts the lanes to activate with an EIEOS and TS1 (an EIEOS every 32 sets), they move to TS2 after eight TS1 / TS2 received and send the
+SDS in the last block time before the SKP OS once all of them have received eight TS2 and sent sixteen after the first (4.2.6.7 p.447), the SKP OS then runs over the
+wider Link and flits follow on it; the Port that did not request waits for the electrical idle exit of those lanes (the per-lane idle mask) before it starts; 24 ms
+(scaled, `L0P_ACTIVATION_TIMEOUT_SLOTS`, defined here) without the lanes joining directs the LTSSM to Recovery, which, like any entry to Recovery, takes the Link back to
+its configured width. Lane checker (`Checker128::clock_masked`, `PHY6-L0P-01..06`): it finds the active width from the pins (the EIOS lanes of a SKP block time,
+the joining lanes' SKP OS), checks the down-size (contiguous top lanes, legal width, idle not silent, 20 ns minimum idle, TTX-IDLE-MIN) and the activating lanes'
+sequence (EIEOS, TS1, TS2, SDS, SKP), and learns a joining lane's scrambler from its SKP OS. Tests: `trainnode::tests::l0p_resizes_the_link_over_the_pins` (x8 ->
+x4 -> x8 -> x2 -> x8 at 8.0 / 16.0 / 32.0 GT/s with flits of a sequence port) and `crates/pcie-flit-phy/tests/l0p.rs` (the engines negotiate, TLPs cross the Link all
+the time, every TLP arrives once and in order). Not modelled: L0p at 64.0 GT/s (1b/1b), the Retimer side of L0p (mandatory for Retimers in Flit Mode), the
+receiver-side checks of the up-size handshake in the lane checker (it sees one direction), electrical idle exit detection other than the pins' mask, lanes that the
+Configuration state turned off, and the Hardware Autonomous Width Disable logic beyond the engine's.
 
 PIPE: `crates/pcie-pipe/src/phy.rs` has a block-mode PHY (`Partner::Spec`, `Phy::with_node`; TxStartBlock / SyncHeader, RxStartBlock /
 SyncHeader, the 8.27 TxDataValid / RxDataValid gap), `blockmac.rs` is the Rust reference MAC (reaches L0 at Gen3 / 4 / 5 against the

@@ -80,6 +80,12 @@ and assert zero violations.
 | PHY-RT-02 | 4.2.5.1 p.410, 4.3.7.2 p.588 | Retimer Equalization Extend (TS1 symbol 7 bit 7) is clear in the TS1 of a Downstream or Upstream Port at 16.0 GT/s and above: only a Retimer sets it |
 | PHY-RT-03 | 4.3.6.7 p.578, Table 4-26 p.419 | A Retimer's TS2 at 2.5 GT/s has Retimer Present set, and Two Retimers Present only together with it |
 | PHY-RT-04 | Table 4-26 p.419, 4.3.6.7 p.578 | The TS2 of a Downstream or Upstream Port at 2.5 GT/s has Retimer Present and Two Retimers Present clear: only a Retimer sets them |
+| PHY6-L0P-01 | 4.2.6.7 p.447, 4.2.3.4.5 p.391 | L0p down-size: the lanes being turned off, a contiguous set at the top of the Link, send an EIOS in place of the SKP OS that the other lanes send in the same block time |
+| PHY6-L0P-02 | 4.2.6.7 pp.445-447 | L0p widths are x1, x2, x4, x8, x16 and at least one lane stays active in each direction |
+| PHY6-L0P-03 | 4.2.6.7 pp.445-446 | A lane turned off is in electrical idle (not driven with silent symbols) until it is activated again |
+| PHY6-L0P-04 | 4.2.6.7 p.446, Table 8-7 | A lane that goes to electrical idle for L0p stays idle for at least TTX-IDLE-MIN (20 ns) |
+| PHY6-L0P-05 | 4.2.6.7 p.447 | A lane being activated sends an EIEOS, then TS1, then TS2 (never TS1 after TS2), then the SDS, with its SKP OS in step with the active lanes |
+| PHY6-L0P-06 | 4.2.6.7 p.447, 4.2.3.4.5 p.391 | The SDS of the lanes being activated is immediately followed by the SKP OS across the wider Link; the wider Link is x2, x4, x8 or x16 |
 | PHY6-TS-04 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding |
 | PHY6-TS-05 | Table 4-28 p.425 | A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear |
 | PHY6-TS-06 | Table 4-28 pp.423-424, 4.2.7.4.4 p.503 | Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear |

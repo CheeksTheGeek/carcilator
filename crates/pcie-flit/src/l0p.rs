@@ -175,6 +175,11 @@ impl L0pEngine {
         d
     }
 
+    /// The last width change was the remote Port's request (this Port acked it), not ours.
+    pub fn last_resize_by_remote(&self) -> bool {
+        self.last_resize_by_remote
+    }
+
     /// True while our own request is outstanding.
     pub fn pending(&self) -> bool {
         self.pending.is_some()

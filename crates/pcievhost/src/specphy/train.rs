@@ -224,6 +224,8 @@ pub struct Cfg {
     /// Per-lane candidate lists (lane index; an empty or missing entry uses `cands`): each Lane equalizes independently, its requests, the partner's
     /// reflections and the setting it ends with are its own (4.2.7.4.2: "per-Lane" EC, preset and coefficient fields).
     pub lane_cands: Vec<Vec<u8>>,
+    /// L0p capability (Link Upconfigure / L0p Capability, TS2 Data Rate Identifier bit 6, 4.2.7.3.5): advertised in Configuration.Complete in Flit Mode.
+    pub l0p: bool,
     /// This Ltssm is a Retimer Pseudo Port (4.3): at 2.5 GT/s its TS2 carry Retimer Present (symbol 5 bit 4) and, when the other Pseudo Port of the Retimer
     /// received a TS2 with that bit set, Two Retimers Present (bit 5) (4.3.6.7 p.578); at 16.0 GT/s and above its Phase 2 TS1 carry Retimer Equalization
     /// Extend (4.3.7.2.1.2 p.588) and its equalization timeouts are the Retimer's (Phase 2 32 ms, Phase 3 2.5 ms at 8.0 GT/s and 22 ms above, 4.3.7.2).
@@ -268,6 +270,7 @@ impl Cfg {
             usp_preset: [7; 6],
             cands: vec![7, 5, 4],
             lane_cands: vec![],
+            l0p: false,
             pseudo_port: false,
             retimer_detect: false,
             two_retimers_detect: false,
@@ -488,6 +491,7 @@ pub struct Ltssm {
     rt_rx: (bool, bool),
     rt_other: bool,
     ext0: Vec<u32>,
+    force_recovery: bool,
     /// Alternate protocol negotiation result.
     pub alt_result: Option<(u16, u16)>,
     alt_state: u8,
@@ -498,6 +502,8 @@ pub struct Ltssm {
     want: Option<RateIx>,
     req_eq_pending: bool,
     pub linkup: bool,
+    /// L0p was negotiated in Configuration.Complete (both Ports sent and received the L0p Capability bit, TS2 Data Rate Identifier bit 6, in Flit Mode).
+    pub l0p_capable: bool,
     /// Pre-recovery L0 flit state: Flit Mode is only known after Configuration.Complete.
     pub eq_log: Vec<String>,
     // ---- Loopback (4.2.7.10)
@@ -595,6 +601,7 @@ impl Ltssm {
             rt_rx: (false, false),
             rt_other: false,
             ext0: vec![0; l],
+            force_recovery: false,
             alt_result: None,
             alt_state: 0,
             modts_on: false,
@@ -603,6 +610,7 @@ impl Ltssm {
             want: None,
             req_eq_pending: false,
             linkup: false,
+            l0p_capable: false,
             eq_log: vec![],
             lb_lead: false,
             lb_stage: 0,
@@ -723,6 +731,29 @@ impl Ltssm {
         self.st == St::PollCompliance
     }
 
+    /// A TS1 / TS2 for a lane being activated by an L0p up-size (4.2.6.7 p.447): the requirements of the TS1 of Recovery.RcvrLock, this lane's link and lane
+    /// numbers and transmitter setting, `speed_change` clear.
+    pub fn l0p_ts(&self, l: usize, ts2: bool) -> TsMsg {
+        let mut t = self.base_ts(if ts2 { TsKind::Ts2 } else { TsKind::Ts1 }, l);
+        t.rate_id = self.rate_id(false);
+        if self.rate >= 2 && !ts2 {
+            let (preset, coef) = if l == 0 { (self.eq.tx_preset, self.eq.tx_coef) } else { (self.eq_l[l].tx_preset, self.eq_l[l].tx_coef) };
+            t.ec = 0;
+            t.preset = preset;
+            t.pre = coef.pre;
+            t.pre2 = coef.pre2;
+            t.cur = coef.cur;
+            t.post = coef.post;
+            t.precode_on = self.tx_precode && self.rate >= 4;
+        }
+        t
+    }
+
+    /// The lanes being activated did not join within 24 ms: the LTSSM is directed to Recovery (4.2.6.7 p.447).
+    pub fn l0p_recovery(&mut self) {
+        self.force_recovery = true;
+    }
+
     /// The other Pseudo Port of this Retimer last received a TS2 with Retimer Present set (it makes this port set Two Retimers Present).
     pub fn rt_other_side(&mut self, retimer_present: bool) {
         self.rt_other = retimer_present;
@@ -828,6 +859,10 @@ impl Ltssm {
         t.lane = self.lane_no[l];
         t.n_fts = 64;
         t.rate_id = self.rate_id(self.directed);
+        if kind == TsKind::Ts2 && self.st == St::CfgComplete && self.cfg.l0p && self.cfg.flit && !self.linkup {
+            // Link Upconfigure / L0p Capability (Table 4-26 symbol 4 bit 6, 4.2.7.3.5.1 pp.475-476)
+            t.rate_id |= RATE_AUTONOMOUS;
+        }
         t.ctl = self.ctl();
         if self.cfg.pseudo_port && self.rate == 0 && kind == TsKind::Ts2 {
             t.ctl |= CTL_RETIMER_PRESENT;
@@ -1012,6 +1047,7 @@ impl Ltssm {
         self.rx_preset = [None; 6];
         self.peer_precode_req = [false; 6];
         self.flit_neg = false;
+        self.l0p_capable = false;
         self.eq_bypass = false;
         self.no_eq = false;
         self.alt_result = None;
@@ -1236,6 +1272,7 @@ impl Ltssm {
             }
         }
         self.flit_neg = self.cfg.flit && self.remote_rate_id & 1 != 0;
+        self.l0p_capable = self.flit_neg && self.cfg.l0p && !self.linkup && self.remote_rate_id & RATE_AUTONOMOUS != 0;
         let (a, b) = (self.cfg.eq_adv & 3, self.remote_eq_adv & 3);
         // 4.2.4: one side NoEq (10b) and the other Bypass (01b) operates as Bypass; with Modified TS (11b) the options are in symbol 5 of the Modified TS
         let hi = |x: u8| x == 1 || x == 2;
@@ -1302,7 +1339,7 @@ impl Ltssm {
     fn l0(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
         let n = self.cfg.lanes;
         // a TS1 / TS2 or an EIEOS on any lane: the partner went to Recovery
-        let enter = rx.iter().flatten().any(|r| matches!(r, RxOs::Ts(_) | RxOs::Eieos));
+        let enter = rx.iter().flatten().any(|r| matches!(r, RxOs::Ts(_) | RxOs::Eieos)) || std::mem::take(&mut self.force_recovery);
         let mut start = false;
         if self.cfg.role == Role::Dsp {
             if let Some(w) = self.want {

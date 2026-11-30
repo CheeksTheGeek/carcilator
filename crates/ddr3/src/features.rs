@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 /// Nominal produced output timing (ps): RTT turn-on / turn-off at the programmed latency, write-leveling feedback at the DQS edge.
 pub const NOMINAL_TAON_PS: i64 = 0;
-pub const NOMINAL_TAOF_PS: i64 = 0;
+/// tAOF and tADC are printed in tCK(avg): 0.3 .. 0.7; the model turns off at mid-window (millionths of tCK).
+pub const NOMINAL_TAOF_MICRO: i64 = 500_000;
+pub const NOMINAL_TADC_MICRO: i64 = 500_000;
 pub const NOMINAL_TWLO_PS: i64 = 0;
 pub const NOMINAL_TWLOE_PS: i64 = 0;
 
@@ -43,7 +45,7 @@ pub struct OdtState {
     /// Sampled ODT of the current CK edge (for the write that is registered at it).
     pub sampled_high: bool,
     /// Read windows (first, last cycle) in which the termination must be off.
-    pub(crate) rd_windows: VecDeque<(u64, u64)>,
+    pub(crate) rd_windows: VecDeque<(u64, u64, bool)>,
     pub(crate) mrs_guard_until: Option<u64>,
 }
 
@@ -94,7 +96,7 @@ impl WlState {
 /// MPR state (§4.10).
 #[derive(Clone, Debug, Default)]
 pub struct MprState {
-    /// Cycle of the last MPR read (tMPRR).
+    /// Cycle at which the last MPR read burst ends (tMPRR is measured from it, §4.10.3).
     pub last_read: Option<u64>,
     pub reads: u64,
 }
@@ -123,12 +125,6 @@ impl Device {
 
     fn odt_sched(&mut self, at: u64, ev: OdtEv) {
         self.odt.sched.entry(at).or_default().push(ev);
-        if matches!(ev, OdtEv::NomOn | OdtEv::WrOn) && self.mr.rtt_nom().unwrap_or(0) + self.mr.rtt_wr().unwrap_or(0) != 0 {
-            let windows: Vec<(u64, u64)> = self.odt.rd_windows.iter().copied().collect();
-            if windows.iter().any(|&(a, b)| at >= a && at <= b) {
-                self.report(Rule::odt_read, None, format!("RTT turns on at cycle {at} inside a read window"));
-            }
-        }
     }
 
     /// Sample ODT at a CK rising edge: tIS/tIH are checked with the other pins; here the schedule, ODTH and the pin history.
@@ -153,8 +149,20 @@ impl Device {
                 }
             }
         }
-        while self.odt.rd_windows.front().is_some_and(|&(_, b)| b < now) {
+        while self.odt.rd_windows.front().is_some_and(|&(_, b, _)| b < now) {
             self.odt.rd_windows.pop_front();
+        }
+        if self.odt.nom_on || self.odt.wr_on {
+            let mut bad = None;
+            for w in self.odt.rd_windows.iter_mut() {
+                if now >= w.0 && now <= w.1 && !w.2 {
+                    w.2 = true;
+                    bad = Some((w.0, w.1));
+                }
+            }
+            if let Some((a, b)) = bad {
+                self.report(Rule::odt_read, None, format!("termination on at cycle {now} inside the read window [{a}, {b}]"));
+            }
         }
         let Some(h) = high else {
             if enabled {
@@ -224,40 +232,13 @@ impl Device {
         self.odt_sched(now + cwn.max(0) as u64, OdtEv::WrOff);
     }
 
-    /// A read was registered: the termination must be off from half a clock before the read preamble to the end of the postamble (§5.2.3).
+    /// A read was registered: the termination must be off from half a clock before the read preamble to the end of the postamble (§5.2.3);
+    /// checked per cycle in `odt_edge` while the window is open.
     pub(crate) fn odt_on_read(&mut self, rl: i64, nbeats: u32) {
         let now = self.cyc;
         let first = now + (rl - 1).max(0) as u64;
         let last = now + rl as u64 + (nbeats as u64).div_ceil(2);
-        if self.mr.rtt_nom().unwrap_or(0) + self.mr.rtt_wr().unwrap_or(0) != 0 {
-            let eff_on = |s: &Self, c: u64| -> bool {
-                let mut nom = s.odt.nom_on;
-                let mut wr = s.odt.wr_on;
-                for (&k, evs) in s.odt.sched.range(..=c) {
-                    let _ = k;
-                    for e in evs {
-                        match e {
-                            OdtEv::NomOn => nom = true,
-                            OdtEv::NomOff => nom = false,
-                            OdtEv::WrOn => wr = true,
-                            OdtEv::WrOff => wr = false,
-                        }
-                    }
-                }
-                nom || wr
-            };
-            let mut bad = None;
-            for c in first..=last {
-                if eff_on(self, c) {
-                    bad = Some(c);
-                    break;
-                }
-            }
-            if let Some(c) = bad {
-                self.report(Rule::odt_read, None, format!("termination on at cycle {c} inside the read window [{first}, {last}]"));
-            }
-        }
-        self.odt.rd_windows.push_back((first, last));
+        self.odt.rd_windows.push_back((first, last, false));
     }
 
     /// Publish the effective termination and drive the write-leveling feedback (called after every evaluation).
@@ -300,11 +281,10 @@ impl Device {
         if self.wl.entry.is_none() {
             return;
         }
-        let (tlh, _) = self.tm.frac("tWLH");
+        let tlh = self.tm.t("tWLH").ps + crate::mutation::rule_delta("tWLH");
         for l in 0..2 {
             if let Some(td) = self.wl.lanes[l].pending.take()
-                && let Some(m) = tlh
-                && self.frac_lt((t - td) as i64, m)
+                && ((t - td) as i64) < tlh
             {
                 self.wl.lanes[l].val = None;
                 self.report(Rule::tWLH, None, format!("CK crosses {} ps after the DQS rising edge of lane {l} < tWLH: the sample is X", t - td));
@@ -367,8 +347,9 @@ impl Device {
             _ => None,
         };
         let mut val = ck;
-        if let (Some(m), Some(c)) = (self.tm.frac("tWLS").0, self.wl.last_cross_t)
-            && self.frac_lt((t - c) as i64, m)
+        let tls = self.tm.t("tWLS").ps + crate::mutation::rule_delta("tWLS");
+        if let Some(c) = self.wl.last_cross_t
+            && ((t - c) as i64) < tls
         {
             val = None;
             self.report(Rule::tWLS, None, format!("DQS lane {lane} rises {} ps after the CK crossing < tWLS: the sample is X", t - c));

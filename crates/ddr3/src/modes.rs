@@ -124,8 +124,10 @@ impl Device {
                 false
             }
             _ => {
-                let in_zq = self.zq.is_some_and(|(u, _)| self.cyc < u);
-                if !in_zq {
+                let zq = self.zq.filter(|&(u, _)| self.cyc < u);
+                if let Some((_, rule)) = zq {
+                    self.report(rule, None, format!("{} inside ZQ calibration", cmd.abbr()));
+                } else {
                     self.report(Rule::init_incomplete, None, format!("{} before initialization completed", cmd.abbr()));
                 }
                 true

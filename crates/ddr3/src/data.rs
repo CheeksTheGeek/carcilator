@@ -47,7 +47,7 @@ impl Device {
             for k in 0..nbeats as usize {
                 dq.push(if self.cmd_viol.is_empty() { self.mpr_word(loc, k) } else { Bits::x(16).masked(mask) });
             }
-            self.mpr.last_read = Some(now);
+            self.mpr.last_read = Some(now + rl as u64 + nbeats as u64 / 2);
             self.mpr.reads += 1;
         } else {
             let order = read_order(col & 7, self.mr.interleave(), bc4);
@@ -253,7 +253,24 @@ impl Device {
                 changed.push(8);
             }
             for b in changed {
-                let prev = if b < 8 { self.lanes[l].bit_change[b] } else { self.lanes[l].dm_change };
+                // A bit going unknown (the driver turned off) is no data transition.
+                let (new_known, old_known) = if b < 8 {
+                    let bit = b as u32 + shift;
+                    (p.dq.get(bit).is_some(), self.pins.dq.get(bit).is_some())
+                } else {
+                    let bit = dmm.trailing_zeros();
+                    (p.dm.get(bit).is_some(), self.pins.dm.get(bit).is_some())
+                };
+                if !new_known {
+                    if b < 8 {
+                        self.lanes[l].bit_change[b] = None;
+                    } else {
+                        self.lanes[l].dm_change = None;
+                    }
+                    continue;
+                }
+                let prev = if old_known { if b < 8 { self.lanes[l].bit_change[b] } else { self.lanes[l].dm_change } } else { None };
+
                 if let Some(pv) = prev
                     && (t - pv) as i64 <= dipw - 1
                     && (t - pv) as i64 > 0

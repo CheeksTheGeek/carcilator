@@ -37,6 +37,8 @@ pub struct WriteOpts {
     pub shift_all: i64,
     pub shift_from: Option<(usize, i64)>,
     pub shift_one: Option<(usize, i64)>,
+    /// Extra shift of every odd (falling) edge.
+    pub shift_odd: i64,
     /// Preamble length (driven start to the beat-0 rising edge); default tCK.
     pub preamble_ps: Option<i64>,
     /// Time from the last falling edge to the release of DQS; default tCK/2.
@@ -51,6 +53,8 @@ pub struct WriteOpts {
     pub dq_lead_ps: Option<i64>,
     /// DQ stays valid this long after the last DQS edge (default tCK/4).
     pub dq_hold_ps: Option<i64>,
+    /// Override the DQ lead of one beat.
+    pub lead_beat: Option<(usize, i64)>,
 }
 
 pub struct Harness {
@@ -272,7 +276,7 @@ impl Harness {
     }
 
     pub fn rise_time(&self, cycle: u64) -> u64 {
-        self.next_rise + (cycle - (self.dev.cycle() + 1)) * self.tck
+        (self.next_rise as i64 + (cycle as i64 - (self.dev.cycle() as i64 + 1)) * self.tck as i64) as u64
     }
 
     pub fn stop_clock(&mut self, ps: u64) {
@@ -368,36 +372,26 @@ impl Harness {
             self.des(3);
             return 0;
         }
-        let mut release = k.reset_low_ps.unwrap_or(o.reset_power_up_ps).max(self.tck);
-        let need = o.reset_to_cke_ps;
-        let mut cke_cycle = self.dev.cycle() + 1;
-        while self.rise_time(cke_cycle) < release + need + self.tck {
-            cke_cycle += 1;
-        }
-        if k.reset_to_cke_short {
-            release = self.rise_time(cke_cycle) - need + 1;
-        } else if k.reset_to_cke_exact {
-            release = self.rise_time(cke_cycle) - need;
-        }
+        // RESET# and CKE edges are placed at exact times, with the clock idle; the clock starts `ncl` periods before the CKE-high edge.
+        let release = k.reset_low_ps.unwrap_or(o.reset_power_up_ps).max(1);
         if let Some(d) = k.cke_low_before_reset {
-            let t = self.clock_to(release - d);
-            self.at(t, |p| p.cke = Bits::known(0));
+            self.at(release - d, |p| p.cke = Bits::known(0));
             self.cke = false;
         }
-        let release = self.clock_to(release);
         self.at(release, |p| p.reset_n = Bits::known(1));
-        if let Some(n) = k.stable_periods {
-            self.until(cke_cycle - n);
-            self.stop_clock(3 * self.tck);
-            if k.stable_last_shave_ps > 0 {
-                self.des(n - 1);
-                self.shape_override = Some((self.tck - k.stable_last_shave_ps, self.tck / 2));
-                self.tick(Cmd::Des);
-            } else {
-                self.des(n);
-            }
+        let need = o.reset_to_cke_ps;
+        let tck = self.tck;
+        let ncl = k.stable_periods.unwrap_or_else(|| 12.min(need / tck - 1));
+        let edge = if k.reset_to_cke_short {
+            release + need - 1
+        } else if k.reset_to_cke_exact {
+            release + need
         } else {
-            self.until(cke_cycle);
+            release + need + tck
+        };
+        self.next_rise = edge - ncl * tck;
+        for _ in 0..ncl {
+            self.tick(Cmd::Des);
         }
         self.cke = true;
         let c0 = self.tick(Cmd::Des);
@@ -481,6 +475,9 @@ impl Harness {
         let mut edge: Vec<i64> = (0..n).map(half).collect();
         for (i, e) in edge.iter_mut().enumerate() {
             *e += o.shift_all;
+            if i % 2 == 1 {
+                *e += o.shift_odd;
+            }
             if let Some((from, by)) = o.shift_from
                 && i >= from
             {
@@ -508,7 +505,11 @@ impl Harness {
         let lead = o.dq_lead_ps.unwrap_or(tck / 4);
         let hold = o.dq_hold_ps.unwrap_or(tck / 4);
         for (i, &d) in data.iter().enumerate() {
-            let at = if o.dq_at_edge == Some(i) { edge[i] } else { edge[i] - lead };
+            let lead_i = match o.lead_beat {
+                Some((b, l)) if b == i => l,
+                _ => lead,
+            };
+            let at = if o.dq_at_edge == Some(i) { edge[i] } else { edge[i] - lead_i };
             let unk = if o.x_beat == Some(i) { dqmask } else { 0 };
             self.schedule(at as u64, Ev::Dq { val: d, unk, mask: dqmask });
             let dm = o.dm.as_ref().map_or(0, |v| v[i]);
@@ -518,6 +519,18 @@ impl Harness {
         self.schedule(end as u64, Ev::Dq { val: 0, unk: dqmask, mask: dqmask });
         self.schedule(end as u64, Ev::Dm { val: 0, unk: dmmask, mask: dmmask });
         self.tick(c)
+    }
+
+    /// `write` with the command sampled at `cycle`.
+    pub fn write_at(&mut self, cycle: u64, c: Cmd, data: &[u32], o: &WriteOpts) -> u64 {
+        self.until(cycle);
+        self.write(c, data, o)
+    }
+
+    /// Schedule a DQS level change (controller drive) at time `t` on every lane.
+    pub fn sched_dqs(&mut self, t: u64, state: Option<bool>) {
+        let lanes: u32 = if self.cfg.width == Width::X16 { 3 } else { 1 };
+        self.schedule(t, Ev::Dqs { lane_mask: lanes, state });
     }
 
     pub fn take_reads(&mut self) -> Vec<(u64, Bits)> {

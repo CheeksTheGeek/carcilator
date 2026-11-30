@@ -972,7 +972,9 @@ impl Device {
             self.cpded_none_check(f);
             return;
         }
-        self.common_checks(&cmd);
+        if cmd != Command::Pde {
+            self.common_checks(&cmd);
+        }
         let trace_cmd = cmd;
         self.trace_line(|| format!("{trace_cmd:?}"));
         match cmd {

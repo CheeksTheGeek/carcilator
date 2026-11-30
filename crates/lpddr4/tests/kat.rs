@@ -2,7 +2,6 @@
 //! Known-answer tests: the model's tables against the machine-readable references in docs/ref/lpddr4, the command encodings of the test bench
 //! against the truth table, the rule registry.
 
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::identity_op, clippy::manual_div_ceil, clippy::precedence, clippy::too_many_arguments, clippy::type_complexity)]
 mod common;
 use common::*;
 use lpddr4::spec::{LAT_X8, LAT_X16, PARAMS_COUNT, param_names};

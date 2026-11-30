@@ -99,11 +99,10 @@ impl Device {
             if et > t {
                 break;
             }
-            if let Some(p) = prev6 {
-                if d.masked(0x7F) != p {
+            if let Some(p) = prev6
+                && d.masked(0x7F) != p {
                     last_chg = et;
                 }
-            }
             prev6 = Some(d.masked(0x7F));
             dq = d;
         }

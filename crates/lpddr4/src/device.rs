@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(dead_code)]
 //! The die: state, the `eval` contract, clock / CKE / RESET_n handling. Command execution is in `exec.rs`, the data path in
 //! `data.rs`, the training modes in `train.rs`.
 //!
@@ -63,10 +62,6 @@ pub(crate) const ONLY_DES: u16 = 1;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ev {
     pub t: i64,
-    pub bank: u8,
-    pub bl: u32,
-    pub all: bool,
-    pub ap: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -111,13 +106,12 @@ impl Default for Bank {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Half {
     Act1 { bank: u8, r_hi: u32 },
-    Cas { kind: K, bank: u8, bl: u32, ap: bool, c9: u32, mpc: u8, t: i64 },
+    Cas { kind: K, bank: u8, bl: u32, ap: bool, c9: u32, mpc: u8 },
     Mrw1 { ma: u8, op7: u8 },
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Dec {
-    Des,
     Act1,
     Act2,
     Mpc,
@@ -143,7 +137,6 @@ pub(crate) struct RdBurst {
     /// One entry per beat: (dq value, dq unknown, dmi value 2 bits, dmi unknown), the beat's drive.
     pub beats: Vec<(u16, u16, u8, u8)>,
     pub dq_oe: u16,
-    pub dmi_oe: bool,
     pub toggle_pre: bool,
     pub post_half: u64,
 }
@@ -156,13 +149,10 @@ pub(crate) struct WrBurst {
     pub col: u32,
     pub bl: u32,
     pub mask: bool,
-    pub ap: bool,
     pub fifo: bool,
-    pub wl: u32,
     pub lo: i64,
     pub hi: i64,
     pub dbi: bool,
-    pub tck: i64,
     pub lane: [LaneCap; 2],
     pub row: u32,
 }
@@ -175,7 +165,6 @@ pub(crate) struct LaneCap {
     pub dq: Vec<(u8, u8)>,
     pub dmi: Vec<(u8, u8)>,
     pub done: bool,
-    pub pre_ok: bool,
 }
 
 /// Pending DQ sample (a DQS edge seen at `t`, sampled at `ts`).
@@ -183,14 +172,12 @@ pub(crate) struct LaneCap {
 pub(crate) struct Sample {
     pub ts: i64,
     pub lane: usize,
-    pub idx: u32,
     /// `t_cmd` of the write burst the sample belongs to.
     pub bt: i64,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Chan {
-    pub id: usize,
     pub cur: ChanIn,
     pub settled: ChanIn,
     pub cur_t: i64,
@@ -261,7 +248,6 @@ pub(crate) struct Chan {
     pub wr_q: VecDeque<WrBurst>,
     pub samples: VecDeque<Sample>,
     pub dq_hist: VecDeque<(i64, Bits, Bits)>,
-    pub dqs_prev: [(Option<bool>, i64); 2],
     pub dqs_fall_t: [i64; 2],
     pub dqs_rise_t: [i64; 2],
     pub wr_end_t: [i64; 2],
@@ -279,7 +265,6 @@ pub(crate) struct Chan {
     pub temp_code: u8,
     pub tuf: bool,
     pub ppr_protect: bool,
-    pub wl_dqs_low_t: i64,
     pub cbt_cs_t: i64,
     pub cbt_vref_t: i64,
     pub cbt_vref_wait: i64,
@@ -299,9 +284,8 @@ pub(crate) struct Chan {
 }
 
 impl Chan {
-    fn new(id: usize, tck: i64) -> Chan {
+    fn new(tck: i64) -> Chan {
         Chan {
-            id,
             cur: ChanIn::default(),
             settled: ChanIn::default(),
             cur_t: NEVER,
@@ -365,7 +349,6 @@ impl Chan {
             wr_q: VecDeque::new(),
             samples: VecDeque::new(),
             dq_hist: VecDeque::new(),
-            dqs_prev: [(None, NEVER); 2],
             dqs_fall_t: [NEVER; 2],
             dqs_rise_t: [NEVER; 2],
             wr_end_t: [NEVER; 2],
@@ -382,7 +365,6 @@ impl Chan {
             temp_code: 0b011,
             tuf: false,
             ppr_protect: false,
-            wl_dqs_low_t: NEVER,
             cbt_cs_t: NEVER,
             cbt_vref_t: NEVER,
             cbt_vref_wait: 0,
@@ -426,7 +408,7 @@ impl Device {
         let tm = cfg.timings();
         let tck = cfg.tck_ps;
         let mut d = Device {
-            ch: [Chan::new(0, tck), Chan::new(1, tck)],
+            ch: [Chan::new(tck), Chan::new(tck)],
             mem: [Mem::new(), Mem::new()],
             viol: Vec::new(),
             fatal_idx: None,
@@ -545,6 +527,7 @@ impl Device {
     }
 
     /// `now - since >= limit`, else a violation. `limit` is passed through the mutation hook under `name`.
+    #[allow(clippy::too_many_arguments)] // one rule check: the channel, rule, limit name, both timestamps, the limit and the report fields are all distinct inputs (the mutation hook keys on the name)
     pub(crate) fn need(&mut self, c: usize, rule: Rule, name: &str, since: i64, limit: i64, now: i64, cmd: Option<K>, bank: Option<u32>, what: &str) {
         if since <= NEVER / 2 {
             return;
@@ -608,7 +591,7 @@ impl Device {
                 for c in 0..2 {
                     let (temp, cke, fall) = (self.ch[c].temp_code, self.ch[c].cke, self.ch[c].cke_fall_t);
                     let (cur, cur_t, started) = (self.ch[c].cur, self.ch[c].cur_t, self.ch[c].started);
-                    self.ch[c] = Chan::new(c, cfg_tck);
+                    self.ch[c] = Chan::new(cfg_tck);
                     let n = &mut self.ch[c];
                     n.temp_code = temp;
                     n.init_done = was_init;
@@ -692,11 +675,10 @@ impl Device {
         match (prev.ck_t.level(), now.ck_t.level()) {
             (Some(false), Some(true)) => self.rise(c, t),
             (Some(true), Some(false)) => self.fall(c, t),
-            (_, None) => {
-                if self.ch[c].init_done || self.ch[c].cke {
+            (_, None)
+                if (self.ch[c].init_done || self.ch[c].cke) => {
                     self.v(c, Rule::x_clock, t, None, None, "CK_t is unknown".into());
                 }
-            }
             _ => {}
         }
         // data strobes and DQ (writes, write leveling, CBT, RPT)
@@ -882,12 +864,11 @@ impl Device {
             let lim = self.min_ps(c, "tMRWCKEL");
             self.need(c, Rule::tMRWCKEL, "tMRWCKEL", e.t, lim, t, Some(K::Mrw), None, "CKE low after an MRW");
         }
-        if let Some(e) = self.ch[c].last[K::Mpc as usize] {
-            if self.ch[c].zq_start == e.t {
+        if let Some(e) = self.ch[c].last[K::Mpc as usize]
+            && self.ch[c].zq_start == e.t {
                 let lim = self.min_ps(c, "tZQCKE");
                 self.need(c, Rule::tZQCKE, "tZQCKE", e.t, lim, t, Some(K::Mpc), None, "CKE low after ZQCal Start");
             }
-        }
         // a partially issued command, or CKE low inside the two-cycle sequences
         if self.ch[c].pend.is_some() || self.ch[c].expect.is_some() {
             self.v(c, Rule::cmd_seq, t, None, None, "CKE went low inside a multi-cycle command".into());
@@ -962,15 +943,5 @@ impl Device {
             let mrri = until + self.lim(c, "tMRRI", self.min_ps(c, "tRCD") + self.tm.min_ps("tMRRI_add", self.ch[c].tck));
             self.gate(c, Rule::tMRRI, mrri, ALL_K & !K::Mrr.bit(), "MRR after power-down exit (tXP + tMRRI)");
         }
-    }
-}
-
-/// tJIT(per) (ps) of the speed classes that have a value in Table 218 (p.317): 1600 -> 70, 2133/2400 -> 50, 3200 -> 40; None above.
-pub(crate) fn jitter_ps(rate: u32) -> Option<i64> {
-    match rate {
-        533 | 1066 | 1600 => Some(70),
-        2133 | 2667 => Some(50),
-        3200 => Some(40),
-        _ => None,
     }
 }

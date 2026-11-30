@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Initialization, reset, power-down, self refresh, ZQ, mode register and unknown-value rules.
 
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::identity_op, clippy::manual_div_ceil, clippy::precedence, clippy::too_many_arguments, clippy::type_complexity)]
 use crate::common::*;
 use lpddr4::Rule;
 use lpddr4::Rule::*;

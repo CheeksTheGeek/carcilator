@@ -3,7 +3,6 @@
 //! necessarily fire with it, listed per case), and a positive test at the limit that reports nothing. The catalogue gate pins that
 //! every rule has a case and every timing.toml row that maps to a rule is exercised by one.
 
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::identity_op, clippy::manual_div_ceil, clippy::precedence, clippy::too_many_arguments, clippy::type_complexity)]
 mod common;
 use common::*;
 use lpddr4::Rule;

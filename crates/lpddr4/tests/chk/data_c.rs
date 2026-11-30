@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Write strobe and data rules, clock pulse rules, and tRC (implied by tRAS + tRP).
 
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::identity_op, clippy::manual_div_ceil, clippy::precedence, clippy::too_many_arguments, clippy::type_complexity)]
 use crate::common::*;
 use lpddr4::Rule;
 use lpddr4::Rule::*;
@@ -166,7 +165,7 @@ fn t_ck_abs(bad: bool) -> Vec<Rule> {
     let mut b = ready();
     let lim = (b.dev.timings().min_ps("tCK(avg)", 625) - b.dev.timings().max_ps("tJIT(per)", 625)) as u64;
     b.idle(5);
-    b.set_tck(lim - bad as u64 + 0);
+    b.set_tck(lim - bad as u64);
     b.idle(10);
     b.finish(5)
 }

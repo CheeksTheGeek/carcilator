@@ -2,7 +2,6 @@
 //! Functional behaviour of the device at the pins: data path, DBI, mask, burst lengths, mode register read, calibration patterns,
 //! training feedback, temperature, power-down and self refresh with data retention, byte mode, every speed class.
 
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::identity_op, clippy::manual_div_ceil, clippy::precedence, clippy::too_many_arguments, clippy::type_complexity)]
 mod common;
 use common::*;
 use lpddr4::{Bits, Config};
@@ -130,7 +129,7 @@ fn masked_write() {
     let lat = b.latencies(0);
     let at2 = s + lat.wl as u64 + 1 + 8 + 40;
     let m = b.cmd_at(0, &mwr(0, 0, false), at2);
-    let new: Vec<(u16, u8)> = (0..16).map(|i| (0xAA00 | 0x55 + i, if i % 3 == 0 { 1 } else { 0 })).collect();
+    let new: Vec<(u16, u8)> = (0..16).map(|i| (0xAA00 | (0x55 + i), if i % 3 == 0 { 1 } else { 0 })).collect();
     b.drive_write(0, m, &new, 0);
     b.idle(80);
     for i in 0..16usize {

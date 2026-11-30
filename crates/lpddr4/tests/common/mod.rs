@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! A minimal LPDDR4 controller at the pins, in Rust: drives `PinsIn` waveforms (CK at tCK, CS/CA centred on CK rising edges, write DQS/DQ
 //! at WL with a 2 tCK preamble) and records the beats the device drives. Used by every test of this crate.
+
+// Shared by four separate test binaries (`mod common;`), each of which uses a subset of it.
 #![allow(dead_code)]
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::identity_op, clippy::manual_div_ceil, clippy::precedence, clippy::too_many_arguments, clippy::type_complexity)]
 
 use lpddr4::{Bits, ChanOut, Config, Device, Options, PinsIn, Rule, Violation};
 use std::collections::BTreeMap;
@@ -246,7 +247,7 @@ impl Bench {
     }
 
     pub fn nck(&self, ps: i64) -> u64 {
-        ((ps.max(0) as u64) + self.tck - 1) / self.tck
+        (ps.max(0) as u64).div_ceil(self.tck)
     }
 
     /// The limit `name` (min) in ps at this clock.
@@ -382,8 +383,8 @@ impl Bench {
     pub fn cycle(&mut self, s: [Option<(bool, u8)>; 2]) {
         let (t, tck) = (self.t, self.tck);
         let setup = t - tck / 4;
-        for c in 0..2 {
-            let (cs, ca) = s[c].unwrap_or((false, 0));
+        for (c, sc) in s.iter().enumerate() {
+            let (cs, ca) = sc.unwrap_or((false, 0));
             self.put(setup, c, Pin::Cs, Bits::known(cs as u32), 0);
             self.put(setup, c, Pin::Ca, Bits::known(ca as u32), 0);
             let ck = self.cke_next[c];
@@ -596,7 +597,7 @@ impl Bench {
     pub fn set_latency(&mut self, ch: usize) {
         let band = lpddr4::spec::band_of_tck(self.tck as i64).expect("clock band");
         let b = band as u32;
-        self.mrw_wait(ch, 1, (b << 4) | 0);
+        self.mrw_wait(ch, 1, b << 4);
         self.mrw_wait(ch, 2, (b << 3) | b);
     }
 
@@ -630,16 +631,14 @@ impl Bench {
         self.put(pre as u64, ch, Pin::DqsC, Bits::known(3), 3);
         let te = |i: usize| -> i64 {
             let mut t = first + (i as i64 * tck) / 2;
-            if let Some((f, d)) = o.shift_from {
-                if i >= f {
+            if let Some((f, d)) = o.shift_from
+                && i >= f {
                     t += d;
                 }
-            }
-            if let Some((f, d)) = o.shift_one {
-                if i == f {
+            if let Some((f, d)) = o.shift_one
+                && i == f {
                     t += d;
                 }
-            }
             t
         };
         let n = o.n_beats.unwrap_or(beats.len());
@@ -649,11 +648,10 @@ impl Bench {
             self.put(te(i) as u64, ch, Pin::DqsT, Bits::known(lvl), 3);
             self.put(te(i) as u64, ch, Pin::DqsC, Bits::known(3 - lvl), 3);
             let mut tq = te(i) - tck / 4;
-            if let Some((f, dd)) = o.dq_delay {
-                if f == i {
+            if let Some((f, dd)) = o.dq_delay
+                && f == i {
                     tq += dd;
                 }
-            }
             let v = if o.xbeat == Some(i) { Bits::x(16) } else { Bits::known(d as u32) };
             self.put(tq as u64, ch, Pin::Dq, v, 0xFFFF);
             self.put(tq as u64, ch, Pin::Dmi, Bits::known((m & 3) as u32), 3);
@@ -676,7 +674,7 @@ impl Bench {
 
     /// Index of the first cycle whose rising edge is at or after `ps` (cycles are already scheduled up to `self.cyc`).
     pub fn cycle_at_or_after(&self, ps: u64) -> u64 {
-        if ps <= self.t { self.cyc } else { self.cyc + (ps - self.t + self.tck - 1) / self.tck }
+        if ps <= self.t { self.cyc } else { self.cyc + (ps - self.t).div_ceil(self.tck) }
     }
 
     /// The read beats of channel `ch` since `from_t`.

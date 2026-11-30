@@ -167,7 +167,6 @@ impl Device {
                     ap: b(c2, 5) != 0,
                     c9: b(c2, 4),
                     mpc: if kind == K::Mrr { c2 & 0x3F } else { 0 },
-                    t,
                 });
             }
             Dec::Mpc => {
@@ -178,7 +177,7 @@ impl Device {
                 if op >> 6 == 0 {
                     self.on_cmd(c, t, Cmd::Mpc { op });
                 } else if matches!(op, MPC_RD_FIFO | MPC_RD_CAL | MPC_WR_FIFO) {
-                    self.ch[c].expect = Some(Half::Cas { kind: K::Mpc, bank: 0, bl: 0, ap: false, c9: 0, mpc: op, t });
+                    self.ch[c].expect = Some(Half::Cas { kind: K::Mpc, bank: 0, bl: 0, ap: false, c9: 0, mpc: op });
                 } else if matches!(op, MPC_DQS_START | MPC_DQS_STOP | MPC_ZQ_START | MPC_ZQ_LATCH) {
                     self.on_cmd(c, t, Cmd::Mpc { op });
                     self.ch[c].des_need = 2;
@@ -251,7 +250,6 @@ impl Device {
                 }
                 self.on_cmd(c, t, if matches!(dec, Dec::Sre) { Cmd::Sre } else { Cmd::Srx });
             }
-            Dec::Des => {}
             Dec::Rfu => {
                 if exp.is_some() {
                     bad_seq(self, "RFU command while another two-part command is incomplete");
@@ -265,9 +263,8 @@ impl Device {
     fn bl_of(&self, c: usize, bit: u32) -> u32 {
         match self.ch[c].mr.bl_mode() {
             1 => 32,
-            2 => {
-                if bit != 0 { 32 } else { 16 }
-            }
+            2
+                if bit != 0 => { 32 }
             _ => 16,
         }
     }
@@ -318,7 +315,7 @@ impl Device {
         }
         if k != K::Des {
             // MR4 temperature registers need no refresh-state tracking here
-            self.ch[c].last[k as usize] = Some(Ev { t, bank: 0, bl: 0, all: false, ap: false });
+            self.ch[c].last[k as usize] = Some(Ev { t });
         }
         match cmd {
             Cmd::Des => {}
@@ -408,11 +405,10 @@ impl Device {
             if bk.row.is_some() {
                 let tras = self.min_ps(c, "tRAS") + self.derate(c, "tRAS_derate");
                 self.need(c, Rule::tRAS, "tRAS", bk.t_act, tras, t, Some(K::Pre), Some(i as u32), "PRE after ACT");
-                if bk.rd.is_some() {
-                    if t < self.lim(c, "tRTP", bk.pre_ok_rd) {
+                if bk.rd.is_some()
+                    && t < self.lim(c, "tRTP", bk.pre_ok_rd) {
                         self.v(c, Rule::tRTP, t, Some("PRE"), Some(i as u32), format!("PRE {} ps before tRTP after the READ", bk.pre_ok_rd - t));
                     }
-                }
                 if bk.wr.is_some() && t < bk.pre_ok_wr {
                     self.v(c, Rule::tWR, t, Some("PRE"), Some(i as u32), format!("PRE {} ps before WL + 1 + BL/2 + tWR after the WRITE", bk.pre_ok_wr - t));
                 }
@@ -589,6 +585,7 @@ impl Device {
     }
 
     // ---------------------------------------------------------------- column commands
+    #[allow(clippy::too_many_arguments)] // the decoded fields of one column command, all distinct
     fn do_col(&mut self, c: usize, t: i64, k: K, b: usize, col: u32, bl: u32, ap: bool) {
         let kn = Some(k);
         let bk = self.ch[c].banks[b];
@@ -645,7 +642,7 @@ impl Device {
             let data_end = t + (wl + 1 + bl as i64 / 2) * tck;
             let pre_ok = data_end + twr;
             let bank = &mut self.ch[c].banks[b];
-            bank.wr = Some(Ev { t, bank: b as u8, bl, all: false, ap });
+            bank.wr = Some(Ev { t });
             bank.rd = None;
             bank.pre_ok_wr = pre_ok;
             if bank.row.is_some() {
@@ -657,7 +654,7 @@ impl Device {
             self.ch[c].last_wr_cmd = t;
             self.ch[c].last_wr_bl = bl;
             self.ch[c].last_wr_wl = wl;
-            self.sched_write(c, t, b, col, bl, k == K::Mwr, ap, false);
+            self.sched_write(c, t, b, col, bl, k == K::Mwr, false);
             if ap {
                 let tras_end = bk.t_act + self.min_ps(c, "tRAS");
                 let pre_start = (data_end + lat.nwr as i64 * tck).max(tras_end);
@@ -675,7 +672,7 @@ impl Device {
             }
             let trtp = self.min_ps(c, "tRTP") + if bl == 32 { 8 * tck } else { 0 };
             let bank = &mut self.ch[c].banks[b];
-            bank.rd = Some(Ev { t, bank: b as u8, bl, all: false, ap });
+            bank.rd = Some(Ev { t });
             bank.pre_ok_rd = t + trtp;
             self.ch[c].wr_ready = t + r2w * tck;
             self.ch[c].last_rd_cmd = t;
@@ -958,7 +955,7 @@ impl Device {
                 self.ch[c].fifo_dirty = false;
                 self.ch[c].fifo_pending = true;
                 self.ch[c].last_wr_cmd = NEVER; // the FIFO write is not an array write
-                self.sched_write(c, t, 0, 0, 16, false, false, true);
+                self.sched_write(c, t, 0, 0, 16, false, true);
             }
             MPC_DQS_START => {
                 self.ch[c].osc_start = Some(t);

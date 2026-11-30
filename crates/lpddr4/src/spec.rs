@@ -128,6 +128,7 @@ pub struct Lat {
     pub nrtp: u32,
 }
 
+#[allow(clippy::too_many_arguments)] // a row of Tables 100/101 has eight columns; a struct literal per row would obscure the table
 const fn l(lower: u32, upper: u32, rl: u32, rl_dbi: u32, wl_a: u32, wl_b: u32, nwr: u32, nrtp: u32) -> Lat {
     Lat { lower, upper, rl, rl_dbi, wl_a, wl_b, nwr, nrtp }
 }

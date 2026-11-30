@@ -82,7 +82,6 @@ impl Device {
             start: half + 2 * rl as u64,
             beats,
             dq_oe,
-            dmi_oe: true,
             toggle_pre: toggle,
             post_half: post,
         });
@@ -168,7 +167,8 @@ impl Device {
     }
 
     // ------------------------------------------------------------------ write side
-    pub(crate) fn sched_write(&mut self, c: usize, t: i64, b: usize, col: u32, bl: u32, mask: bool, ap: bool, fifo: bool) {
+    #[allow(clippy::too_many_arguments)] // the burst parameters of one WRITE/MWR/WR-FIFO command, all distinct
+    pub(crate) fn sched_write(&mut self, c: usize, t: i64, b: usize, col: u32, bl: u32, mask: bool, fifo: bool) {
         let tck = self.ch[c].tck;
         let wl = crate::mr::latencies(&self.ch[c].mr, self.cfg.byte_mode, band_of_tck(tck)).wl;
         let base = t + wl as i64 * tck;
@@ -182,13 +182,10 @@ impl Device {
             col,
             bl,
             mask,
-            ap,
             fifo,
-            wl,
             lo,
             hi,
             dbi,
-            tck,
             lane: [LaneCap::default(), LaneCap::default()],
             row,
         });
@@ -314,14 +311,13 @@ impl Device {
         if !rising {
             // tDSH: DQS falling edge hold from the CK rising edge
             let lr = self.ch[c].last_rise;
-            if lr > NEVER / 2 {
-                if let Some(m) = self.row_ps(c, "tDSH", false) {
+            if lr > NEVER / 2
+                && let Some(m) = self.row_ps(c, "tDSH", false) {
                     let m = self.lim(c, "tDSH", m);
                     if t - lr < m {
                         self.v(c, Rule::tDSH, t, Some("WR"), None, format!("DQS_t[{l}] falling edge {} ps after CK_t rising, minimum {m} ps", t - lr));
                     }
                 }
-            }
         }
         // sample point
         let sd = self.cfg.opts.tdqs2dq_ps;
@@ -337,7 +333,7 @@ impl Device {
                 cap.done = true;
             }
         }
-        self.ch[c].samples.push_back(Sample { ts, lane: l, idx: n, bt });
+        self.ch[c].samples.push_back(Sample { ts, lane: l, bt });
         self.ch[c].last_dqs_edge[l] = t;
         if self.ch[c].wr_q[k].lane[l].done {
             self.ch[c].wr_end_t[l] = t;
@@ -371,14 +367,13 @@ impl Device {
             // window scan: compare each entry inside (ts - w, ts + w) with its predecessor
             let mut pred: Option<(Bits, Bits)> = None;
             for &(et, d, m) in ch.dq_hist.iter() {
-                if et > s.ts - w && et < s.ts + w {
-                    if let Some((pd, pm)) = pred {
+                if et > s.ts - w && et < s.ts + w
+                    && let Some((pd, pm)) = pred {
                         let sh = 8 * l as u32;
                         if pd.masked(0xFF << sh) != d.masked(0xFF << sh) || pm.masked(1 << l) != m.masked(1 << l) {
                             viol_at = Some(et);
                         }
                     }
-                }
                 pred = Some((d, m));
             }
         }
@@ -492,24 +487,22 @@ impl Device {
         if t == self.ch[c].last_rise {
             for l in 0..self.lanes() {
                 let f = self.ch[c].dqs_fall_t[l];
-                if self.ch[c].last_dqs_edge[l] == f && f > NEVER / 2 && t > f && t - f < tck {
-                    if let Some(m) = self.row_ps(c, "tDSS", false) {
+                if self.ch[c].last_dqs_edge[l] == f && f > NEVER / 2 && t > f && t - f < tck
+                    && let Some(m) = self.row_ps(c, "tDSS", false) {
                         let m = self.lim(c, "tDSS", m);
                         if t - f < m {
                             self.ch[c].last_dqs_edge[l] = NEVER;
                             self.v(c, Rule::tDSS, t, Some("WR"), None, format!("DQS_t[{l}] falling edge {} ps before CK_t rising, minimum {m} ps", t - f));
                         }
                     }
-                }
             }
             self.wl_ck_rise(c, t);
         }
         // DQS interval oscillator with a programmed run time
-        if let (Some(st), Some(n)) = (self.ch[c].osc_start, self.ch[c].osc_run_clk) {
-            if t - st >= n * tck {
+        if let (Some(st), Some(n)) = (self.ch[c].osc_start, self.ch[c].osc_run_clk)
+            && t - st >= n * tck {
                 self.osc_finish(c, st + n * tck);
             }
-        }
         let half = self.ch[c].half;
         while let Some(b) = self.ch[c].rd_q.front() {
             if half > b.start + b.beats.len() as u64 + b.post_half + 2 {

@@ -80,7 +80,7 @@ impl Device {
     /// Limit relative to a picosecond reference (clock may have been stopped): elapsed whole nCK >= limit.
     fn chk_t(&mut self, rule: Rule, since_t: u64, limit: i64, now_t: u64, what: &str) {
         #[cfg(feature = "mutation")]
-        let limit = crate::mutation::rule_limit(rule.name(), limit, false);
+        let limit = crate::mutation::rule_limit(rule.name(), limit, None);
         let need_ps = limit.max(0) as u64 * self.cfg.tck_ps as u64;
         let el = now_t.saturating_sub(since_t);
         if el < need_ps {

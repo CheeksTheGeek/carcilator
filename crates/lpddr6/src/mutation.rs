@@ -45,12 +45,17 @@ pub fn hit() {
     });
 }
 
-/// Mutated nCK limit of `rule` given the pristine `limit`; `lattice` = the limit is on the even command grid.
-pub fn rule_limit(rule: &str, limit: i64, lattice: bool) -> i64 {
+/// Mutated nCK limit of `rule` given the pristine `limit`. `parity` = Some(p) when the measured value `now - since` can only take values of parity `p`
+/// (commands sit on a lattice: relative limits between two command R2 cycles are even, absolute limits compared against an odd R2 cycle are odd); the
+/// mutant is applied (marker written) only when the offset moves the limit past a reachable value.
+pub fn rule_limit(rule: &str, limit: i64, parity: Option<i64>) -> i64 {
     match spec() {
         Some(s) if s.kind == "rule" && s.name == rule => {
             let m = limit + s.delta;
-            let eff = |x: i64| if lattice { (x + 1) & !1 } else { x };
+            let eff = |x: i64| match parity {
+                Some(p) => x + ((x - p) & 1),
+                None => x,
+            };
             if eff(m) != eff(limit) {
                 hit();
             }
@@ -58,16 +63,4 @@ pub fn rule_limit(rule: &str, limit: i64, lattice: bool) -> i64 {
         }
         _ => limit,
     }
-}
-
-/// Offset to add to the literal limit `key`.
-pub fn lit_delta(key: &str) -> i64 {
-    spec().map_or(0, |s| {
-        if s.kind == "lit" && s.name == key {
-            hit();
-            s.delta
-        } else {
-            0
-        }
-    })
 }

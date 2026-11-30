@@ -221,6 +221,10 @@ pub fn enc_refsb(ba: u8, rir: bool, rm: bool) -> u16 {
 pub fn enc_rfmab() -> u16 {
     one(1)
 }
+/// RFMsb (Table 377): CA9 = L (RFM), CA10 = H (same bank), BA on CA6/CA7.
+pub fn enc_rfmsb(ba: u8) -> u16 {
+    one(1) | put(ba as u32, 6) | put(1, 10)
+}
 pub fn enc_preab() -> u16 {
     one(2)
 }

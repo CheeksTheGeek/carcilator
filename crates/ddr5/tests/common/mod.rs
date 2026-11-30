@@ -15,7 +15,16 @@ pub fn bank(bg: u8, ba: u8) -> BankAddr {
 /// Power up with the long waits divided by 1000 (defined here: simulation speed), run the mandatory init (DLL reset, ZQ calibration,
 /// CL/WR/tRTP programming) and switch to 1N command timing when `one_n`. Returns an idle device with no violations pending.
 pub fn ready_with(cfg: Config, one_n: bool, crc: bool) -> Bench {
-    let mut b = Bench::with_options(cfg, Options { init_div: 1000, ..Options::default() });
+    ready_full(cfg, one_n, crc, Options { init_div: 1000, ..Options::default() })
+}
+
+/// [`ready`] with explicit device options (`opt.init_div` should stay 1000).
+pub fn ready_opt(cfg: Config, opt: Options) -> Bench {
+    ready_full(cfg, true, false, Options { init_div: 1000, ..opt })
+}
+
+pub fn ready_full(cfg: Config, one_n: bool, crc: bool, opt: Options) -> Bench {
+    let mut b = Bench::with_options(cfg, opt);
     b.power_up();
     b.mpc(mpc::DLL_RESET);
     b.idle(50);
@@ -95,6 +104,18 @@ pub fn d16() -> Vec<u16> {
 /// The next command's cycle is `n` clocks after `c0` (the cycle of the earlier command, i.e. `b.cyc` taken just before it).
 pub fn gap(b: &mut Bench, c0: i64, n: i64) {
     b.idle_to(c0 + n);
+}
+
+/// `n` ACT / PRE cycles to one bank at the minimum spacing (tRAS, tRC).
+pub fn hammer(b: &mut Bench, bk: BankAddr, n: i64) {
+    let (ras, rc) = (b.dev.nck("tRAS"), b.dev.nck("tRC"));
+    for _ in 0..n {
+        let c0 = b.cyc;
+        b.act(bk, 5);
+        gap(b, c0, ras);
+        b.pre(bk);
+        gap(b, c0, rc);
+    }
 }
 
 /// Issue a read and return the DQ word of every UI (value, unknown mask, output-enable) after RL.

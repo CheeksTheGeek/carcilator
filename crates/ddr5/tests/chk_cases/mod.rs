@@ -18,3 +18,4 @@ pub mod mode;
 pub mod protocol;
 pub mod power;
 pub mod refresh;
+pub mod rfm;

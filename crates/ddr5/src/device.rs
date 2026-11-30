@@ -22,11 +22,16 @@ pub struct Options {
     pub crc_alert_delay_ps: i64,
     /// `defined here`: ALERT_n pulse width in nCK, inside CRC_ALERT_PW 12..20 nCK (Table 366).
     pub crc_alert_pw_nck: i64,
+    /// `defined here`: MR58 (read-only, vendor specific, 3.5.59 Tables 135/136): OP[0] RFM required, OP[4:1] RAAIMT code, OP[7:5] RAAMMT code.
+    /// Default 0x69: RFM required, RAAIMT = 32 (16 in FGR), RAAMMT = 3 x RAAIMT = 96.
+    pub mr58: u8,
+    /// `defined here`: MR59 (read-only, 3.5.60 Tables 137/138): OP[7:6] = RAA decrement per REF (00 = RAAIMT, 01 = RAAIMT x 0.5).
+    pub mr59: u8,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { init_div: 1, crc_alert_delay_ps: 8000, crc_alert_pw_nck: 16 }
+        Options { init_div: 1, crc_alert_delay_ps: 8000, crc_alert_pw_nck: 16, mr58: 0x69, mr59: 0x00 }
     }
 }
 
@@ -169,6 +174,11 @@ pub struct Device {
     refab_busy: i64,
     last_refsb: Vec<i64>,
     refsb_any: i64,
+    /// The last REFab / per-bank-address REFsb was an RFM command (its busy time is tRFM, Table 378).
+    refab_rfm: bool,
+    refsb_rfm: Vec<bool>,
+    /// Rolling accumulated ACT count per bank (4.41; the checker's shadow of the controller's RAA counter).
+    raa: Vec<u32>,
     last_ref_any: i64,
     ref_times: VecDeque<i64>,
     ref_started: bool,
@@ -239,13 +249,16 @@ impl Device {
         let tm = Timings::resolve(&cfg);
         let nb = geo.banks() as usize;
         let nbg = geo.bank_groups as usize;
+        let mut mr = ModeRegisters::default();
+        mr.r[58] = opt.mr58;
+        mr.r[59] = opt.mr59;
         Device {
             cfg,
             geo,
             opt,
             tm,
             tck: cfg.tck_ps,
-            mr: ModeRegisters::default(),
+            mr,
             mem: Memory::new(geo.cols, cfg.width.bits()),
             now: 0,
             viol: vec![],
@@ -278,6 +291,9 @@ impl Device {
             refab_busy: NONE,
             last_refsb: vec![NONE; geo.banks_per_group as usize],
             refsb_any: NONE,
+            refab_rfm: false,
+            refsb_rfm: vec![false; geo.banks_per_group as usize],
+            raa: vec![0; nb],
             last_ref_any: NONE,
             ref_times: VecDeque::new(),
             ref_started: false,
@@ -835,6 +851,12 @@ impl Device {
             self.v(Rule::cmd_rfu, format!("RFU command encoding {first:?}"));
             return;
         }
+        // Table 241 note 27: without MR58 OP[0] the CA9 bit of REF/RFM is only required to be valid: the command is a REF
+        let first = match first {
+            First::RfmAb if !self.rfm_required() => First::RefAb { rir: false, rm: false },
+            First::RfmSb { ba } if !self.rfm_required() => First::RefSb { ba, rir: false, rm: false },
+            f => f,
+        };
         self.common(first);
         match first {
             First::Nop | First::Rfu1 | First::Rfu2 => {}
@@ -968,14 +990,23 @@ impl Device {
         // refresh interaction
         let (lr, rbusy) = (self.last_refab, self.refab_busy);
         if lr != NONE {
-            let r = if self.refab_fgr { Rule::tRFC2 } else { Rule::tRFC1 };
+            let r = if self.refab_rfm { Rule::tRFM } else if self.refab_fgr { Rule::tRFC2 } else { Rule::tRFC1 };
             bad |= !self.need(r, lr, rbusy, "ACT after REFab");
         }
         let ba = bank.ba as usize;
         let (ls, lany) = (self.last_refsb[ba], self.refsb_any);
         if ls != NONE {
             let n = self.nck("tRFCsb");
-            bad |= !self.need(Rule::tRFCsb, ls, n, "ACT to a bank refreshed by REFsb");
+            let r = if self.refsb_rfm[ba] { Rule::tRFM } else { Rule::tRFCsb };
+            bad |= !self.need(r, ls, n, "ACT to a bank refreshed by REFsb");
+        }
+        // 4.41 Table 379: with RFM required the RAA count of the bank may not exceed RAAMMT
+        if self.rfm_required() {
+            let mmt = self.lit("RAAMMT_n", self.raa_mmt() as i64) as u32;
+            if self.raa[i] >= mmt {
+                self.v(Rule::RAAMMT, format!("ACT to bank {bank:?} with RAA = {} (RAAMMT = {mmt})", self.raa[i]));
+            }
+            self.raa[i] = (self.raa[i] + 1).min(mmt);
         }
         if lany != NONE {
             let n = self.nck("tREFSBRD");
@@ -1256,7 +1287,7 @@ impl Device {
     }
 
     fn write_mr(&mut self, ma: u8, op: u8) {
-        let ro = matches!(ma, 1 | 11 | 12 | 31);
+        let ro = matches!(ma, 1 | 11 | 12 | 31 | 58 | 59);
         if ro {
             self.v(Rule::mr_reserved, format!("MRW to read-only register MR{ma}"));
             return;
@@ -1522,7 +1553,8 @@ impl Device {
         self.need(Rule::tRP, tpre, nrp, "PRE to REFab");
         let (lr, rb) = (self.last_refab, self.refab_busy);
         if lr != NONE {
-            self.need(Rule::tRFC1, lr, rb, "REFab to REFab");
+            let r = if self.refab_rfm { Rule::tRFM } else { Rule::tRFC1 };
+            self.need(r, lr, rb, "REFab to REFab");
         }
         let ls = self.refsb_any;
         let nsb = self.nck("tRFCsb");
@@ -1546,6 +1578,8 @@ impl Device {
         self.last_refab = t;
         self.refab_busy = rfc;
         self.refab_fgr = self.mr.fgr();
+        self.refab_rfm = rfm;
+        self.raa_decrement(None, rfm);
         self.ref_common(t);
         // a refresh restarts the activity: first-time starts counting here
         for b in &mut self.banks {
@@ -1576,17 +1610,75 @@ impl Device {
             self.need(Rule::tRP, tp, nrp, "PRE to REFsb");
         }
         let (lr, rb) = (self.last_refab, self.refab_busy);
-        self.need(Rule::tRFC1, lr, rb, "REFsb after REFab");
+        let r = if self.refab_rfm { Rule::tRFM } else { Rule::tRFC1 };
+        self.need(r, lr, rb, "REFsb after REFab");
         let ls = self.last_refsb[ba as usize];
         let nsb = self.nck("tRFCsb");
-        self.need(Rule::tRFCsb, ls, nsb, "REFsb to the same bank again");
+        let r = if self.refsb_rfm[ba as usize] { Rule::tRFM } else { Rule::tRFCsb };
+        self.need(r, ls, nsb, "REFsb to the same bank again");
         let nrd = self.nck("tREFSBRD");
         let la = self.refsb_any;
         self.need(Rule::tREFSBRD, la, nrd, "REFsb to REFsb");
         self.last_refsb[ba as usize] = t;
+        self.refsb_rfm[ba as usize] = rfm;
         self.refsb_any = t;
+        self.raa_decrement(Some(ba), rfm);
         self.ref_common(t);
-        let _ = rfm;
+    }
+
+    // ------------------------------------------------------------------ refresh management (4.41)
+    /// MR58 OP[0]: the device requires RFM. Without it CA9 of REF/RFM is only required to be valid (Table 241 note 27) and the
+    /// command is a REF.
+    pub fn rfm_required(&self) -> bool {
+        self.mr.r[58] & 1 != 0
+    }
+
+    /// RAAIMT of MR58 OP[4:1] (Table 376): 32 + 8 x (code - 4) normal, half of it in FGR mode; `0` for the RFU codes.
+    pub fn raa_imt(&self) -> u32 {
+        let c = ((self.mr.r[58] >> 1) & 0xf) as u32;
+        if !(4..=10).contains(&c) {
+            return 0;
+        }
+        let n = 32 + 8 * (c - 4);
+        if self.mr.fgr() { n / 2 } else { n }
+    }
+
+    /// RAAMMT of MR58 OP[7:5] (Table 379): 3x..6x RAAIMT in normal mode, 6x..12x in FGR mode (the FGR RAAIMT is half).
+    pub fn raa_mmt(&self) -> u32 {
+        let c = ((self.mr.r[58] >> 5) & 7) as u32;
+        if !(3..=6).contains(&c) {
+            return 0;
+        }
+        let mult = if self.mr.fgr() { 2 * c } else { c };
+        mult * self.raa_imt()
+    }
+
+    /// RAA decrement of a REF command: MR59 OP[7:6] (Table 380).
+    fn raa_ref_dec(&self) -> u32 {
+        match self.mr.r[59] >> 6 {
+            0 => self.raa_imt(),
+            1 => self.raa_imt() / 2,
+            _ => 0,
+        }
+    }
+
+    /// The rolling accumulated ACT count of a bank (flat bank index).
+    pub fn raa(&self, flat_bank: usize) -> u32 {
+        self.raa[flat_bank]
+    }
+
+    /// REF / RFM decrement the RAA count of the banks they address (`None` = all banks, `Some(ba)` = bank `ba` of every group), never below 0.
+    fn raa_decrement(&mut self, ba: Option<u8>, rfm: bool) {
+        if !self.rfm_required() {
+            return;
+        }
+        let dec = if rfm { self.raa_imt() } else { self.raa_ref_dec() };
+        let bpg = self.geo.banks_per_group as usize;
+        for (i, c) in self.raa.iter_mut().enumerate() {
+            if ba.is_none_or(|b| i % bpg == b as usize) {
+                *c = c.saturating_sub(dec);
+            }
+        }
     }
 
     // ------------------------------------------------------------------ power
@@ -1598,7 +1690,8 @@ impl Device {
         let tpre = self.banks.iter().map(|b| b.t_pre).max().unwrap_or(NONE).max(self.last_pre_any);
         self.need(Rule::tRP, tpre, nrp, "PRE to SRE");
         let (lr, rb) = (self.last_refab, self.refab_busy);
-        self.need(Rule::tRFC1, lr, rb, "REFab to SRE");
+        let r = if self.refab_rfm { Rule::tRFM } else { Rule::tRFC1 };
+        self.need(r, lr, rb, "REFab to SRE");
         self.state = RankState::SelfRefresh;
         self.t_sre = t;
         self.srx_count = 0;

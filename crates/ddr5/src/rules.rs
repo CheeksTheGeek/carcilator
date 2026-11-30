@@ -72,6 +72,8 @@ rules! {
     refsb_mode => ("REFsb(mode)", Core, "JESD79-5 (2020 Jul) 4.13.3 (REFsb valid only in FGR mode, MR4 OP[4] = 1)"),
     tREFI_postpone => ("tREFI(postpone)", Core, "JESD79-5 (2020 Jul) 4.13.6 (at most 4 REFab postponed: 5 x tREFI1 between refreshes)"),
     tREFI_burst => ("tREFI(burst)", Core, "JESD79-5 (2020 Jul) 4.13.6 (at most 5 REFab within 1 x tREFI1)"),
+    RAAMMT => ("RAAMMT", Core, "JESD79-5 (2020 Jul) 4.41 Table 379 (no ACT to a bank whose RAA count has reached RAAMMT)"),
+    tRFM => ("tRFM", Core, "JESD79-5 (2020 Jul) 4.41 Table 378 (tRFM1/tRFM2/tRFMsb,min = tRFC1/tRFC2/tRFCsb,min)"),
     // ---- self refresh / power down
     tXS => ("tXS", Core, "JESD79-5 (2020 Jul) 4.9 Table 270 (tXS = tRFC1)"),
     tXS_DLL => ("tXS_DLL", Core, "JESD79-5 (2020 Jul) 4.9 Table 270 (tXS_DLL = tDLLK)"),

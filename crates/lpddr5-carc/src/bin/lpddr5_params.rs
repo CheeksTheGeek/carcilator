@@ -114,7 +114,7 @@ fn emit(p: &str, cfg: &Config, tck: u64, ckr: u8, org: Org, out: &mut String) {
     w("TCSL_PS", 4_000);
     w("TXP_PS", t.pristine("tXP") * tck);
     w("TCSPD_PS", t.pristine("tCSPD") * tck);
-    w("WCKPST", 1);
+    w("WCKPST", 5_u64.div_ceil(2 * ckr as u64));
     for (sv, bl32, same) in [("BLN16_SAME", false, true), ("BLN16_DIFF", false, false), ("BLN32_SAME", true, true), ("BLN32_DIFF", true, false)] {
         let (n, mn, mx) = bl_n(org, ckr, bl32, same);
         w(&format!("{sv}"), n);

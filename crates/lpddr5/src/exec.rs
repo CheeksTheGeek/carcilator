@@ -371,9 +371,14 @@ impl Device {
 
     /// tRAS(max) in nCK of the current clock: min(9 x tREFI, 70.2 us).
     pub fn tras_max_nck(&self) -> u64 {
+        lit("tRAS_max", self.tras_max_pristine())
+    }
+
+    /// The unmutated tRAS(max) (the test oracle).
+    pub fn tras_max_pristine(&self) -> u64 {
         let ps = 9 * self.tm_ps("tREFI").min(70_200_000 / 9);
         let ps = ps.min(70_200_000);
-        lit("tRAS_max", ru(ps as i64, self.tck_meas))
+        ru(ps as i64, self.tck_meas)
     }
 
     // ------------------------------------------------------------------ RD / WR / MWR

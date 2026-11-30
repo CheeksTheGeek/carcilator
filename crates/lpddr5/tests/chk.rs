@@ -109,7 +109,7 @@ fn s_tras_max(bad: bool) -> Vec<Rule> {
     refab(&mut b);
     b.clear();
     b.act(1, 5);
-    let tmax = b.dev.tras_max_nck();
+    let tmax = b.dev.tras_max_pristine();
     let g = tmax + bad as u64 - 1;
     b.cmd_after(g, Cmd::Pre { bank: Some(1) });
     done(b)

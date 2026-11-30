@@ -63,13 +63,17 @@ Quick Access removal, `progbuf` / `nextdm` clarifications) are **not** modelled;
 
 The host debugger (`crates/riscv-debug-carc::RvDbgHost`, the Rust debugger in lockstep with the simulation over the periph JTAG driver) drives the SV reference
 DTM + DM + two-hart stub (`rtl/riscv_dbg_ref`, testbench `tb_rvdbg.sv`), and `RvDbgMonitor` runs the same `riscv_debug::checker::Checker` on the JTAG pins, the DMI
-port, the probe pins and the hart events. `run_all.sh` builds two configurations (`full`, and `slow`: `CMD_LAT = SB_LAT = 3000` so that "busy" is observable) and runs
-46 plusarg runs: 9 clean scripts (full, basic, errors, run, harts, registers, dtm, bypass, busy) that must end `RVDBG E2E PASS` with no violation, and 37 defect runs
-(34 RTL faults `+FAULT=n` / `+DTM_FAULT=n` of `rv_dm.sv`, `rv_hart_stub.sv`, `rv_dtm.sv`, plus the debugger-obligation scripts h1-h4 on a correct DM) that must end
-`RVDBG E2E FAIL` with a violation of **exactly** the expected rule and of no other (a timeout or an unrelated failure never counts). One-step scripts `a1`, `a7`, `r6`,
-`r3` mirror the Rust negatives where the long scripts stop at the first scoreboard check. Rules with an end-to-end negative: D1 D2 D3 D4 D13 D14, M1 M4 M8 M10 M11 M13,
-A1 A4 A7 A10, S3 S5 S6 S7 S8 S9, R1 R2 R3 R4 R5 R6, C1 C2 C3 C4 C5, H1 H2 H3 H4 (37 of the 61); the other 24 have their negative in the Rust bench only because the SV
-reference DM has no program buffer, no authentication, no hart array and no abstractauto.
+port, the probe pins and the hart events. `run_all.sh` builds five configurations (`full`; `slow`: `CMD_LAT = SB_LAT = 3000` so that "busy" is observable; `dtmbusy`: `DMI_LAT = 25`, `DTM_IDLE = 7`, the DTM
+holds a request for 25 DM clocks so that a back-to-back dmi scan answers busy; `auth`: `AUTH_KEY` set, the DM is locked until the key is written to authdata;
+`pb1`: `PBS = 1` program buffer word and `CMD_LIMIT_PS = 50 us`) and runs 94 plusarg runs: 33 clean scripts that must end `RVDBG E2E PASS` with no violation, and
+61 defect runs, one per rule (56 RTL faults `+FAULT=n` / `+DTM_FAULT=n` of `rv_dm.sv`, `rv_hart_stub.sv`, `rv_dtm.sv`, plus the debugger-obligation / stimulus scripts h1-h4 and
+d12 on a correct DM / DTM) that must end `RVDBG E2E FAIL` with a violation of **exactly** the expected rule and of no other (a timeout or an unrelated failure never counts).
+One-step scripts (`a1 a2 a3 a5 a6 a8 a9 a7 r3 r6 s1 s2 s4 m2 m5 m6 m7 m9 m12 d5-d10 d12 pre progbuf`) mirror the Rust negatives of `crates/riscv-debug/tests/negatives.rs`;
+every new one has a clean twin run on the correct DM / DTM. **All 61 rules** now have a Carcilator end-to-end negative.
+The SV reference DM gained, for the 24 rules that first had only Rust negatives: the program buffer registers (`PBS` words: read back, busy-error guarded, `impebreak`
+when `PBS` is 1, abstractauto bits 16 + n; the execution of the buffer, `postexec`, is not implemented: cmderr 2), abstractauto on the program buffer words,
+authentication (`AUTH_KEY`: locked reads 0, writes ignored except dmcontrol.dmactive / authdata, authbusy for 4 clocks, relocked by dmactive = 0), and the hart array
+(`hasel` + `hawindow`, one 32-bit window, `hawindowsel` has no implemented bits for 2 harts); the DTM gained the `DMI_LAT` request delay and seven faults.
 
 ## What it deliberately does not cover (gaps)
 

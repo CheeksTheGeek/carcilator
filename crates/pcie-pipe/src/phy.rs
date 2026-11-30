@@ -18,7 +18,9 @@ use crate::partner::Make;
 use crate::pipe::*;
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::exec::Runner;
-use pcievhost::specphy::pipeblk::{PipeToWire, PipeWord, WireToPipe};
+use pcievhost::specphy::checker::{Checker128, Violation};
+use pcievhost::specphy::os::Rate;
+use pcievhost::specphy::pipeblk::{PipeToWire, PipeWord, WireToPipe, WordChecker};
 use pcievhost::specphy::trainnode::TrainNode;
 use std::collections::{HashMap, VecDeque};
 
@@ -368,6 +370,19 @@ pub struct Phy {
     /// Words / blocks seen, for the tests.
     pub blk_words_tx: u64,
     pub blk_words_rx: u64,
+    /// Checkers of what the MAC sends in block mode: the lane checker of the spec layer on the line pins the PHY serialises, and the
+    /// PIPE word checker on the TxStartBlock / TxSyncHeader words ([`Phy::enable_mac_check`]).
+    mac_chk: Option<MacChk>,
+}
+
+struct MacChk {
+    gap: crate::blockmac::GapChecker,
+    gap_rate: u8,
+    line: Option<(u8, Checker128)>,
+    words: Vec<WordChecker>,
+    word_rate: u8,
+    viol: Vec<Violation>,
+    word_ids: Vec<&'static str>,
 }
 
 impl Phy {
@@ -380,6 +395,25 @@ impl Phy {
     /// A PHY whose line side is a spec-mode training node (it trains from Detect, equalizes and changes rate on its own).
     pub fn with_node(cfg: PhyCfg, node: TrainNode) -> Self {
         Phy::build(cfg, Partner::Spec(Box::new(node)))
+    }
+
+    /// Watch what the MAC sends at 8.0 GT/s and above: the lane checker (`PHY-*`) on the PHY's line pins and the PIPE word rules
+    /// (`PIPE-BLK-02a..d`) on its TxStartBlock / TxSyncHeader words.
+    pub fn enable_mac_check(&mut self) {
+        self.mac_chk = Some(MacChk { gap: crate::blockmac::GapChecker::new(1), gap_rate: 255, line: None, words: vec![], word_rate: 255, viol: vec![], word_ids: vec![] });
+    }
+
+    /// Rule ids the checkers on the MAC's block-mode transmit side reported (sorted, unique) and the violations behind the lane ones.
+    pub fn mac_check_ids(&self) -> (Vec<&'static str>, Vec<Violation>) {
+        let Some(c) = &self.mac_chk else { return (vec![], vec![]) };
+        let mut v: Vec<Violation> = c.viol.clone();
+        if let Some((_, k)) = &c.line {
+            v.extend(k.violations.iter().cloned());
+        }
+        let mut ids: Vec<&'static str> = v.iter().map(|x| x.id).chain(c.word_ids.iter().copied()).chain(c.words.iter().flat_map(|w| w.ids())).chain(c.gap.ids()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        (ids, v)
     }
 
     /// The spec-mode partner, when there is one.
@@ -448,6 +482,7 @@ impl Phy {
             blk_active: false,
             blk_words_tx: 0,
             blk_words_rx: 0,
+            mac_chk: None,
             cfg,
         }
     }
@@ -692,6 +727,17 @@ impl Phy {
             });
         }
 
+        if self.rate >= 2 && !self.in_reset {
+            let n = self.n();
+            let r = self.rate;
+            if let Some(c) = self.mac_chk.as_mut() {
+                if c.gap_rate != r {
+                    c.gap_rate = r;
+                    c.gap = crate::blockmac::GapChecker::new(n);
+                }
+                c.gap.clock(m0.tx_data_valid, mac[0].tx_elec_idle);
+            }
+        }
         // ---- the symbol time base
         let n = self.n();
         let mut rx_word: Option<Vec<(u32, u8, u8, bool)>> = None;
@@ -741,7 +787,7 @@ impl Phy {
                     o.rx_sync_header = if o.rx_start_block { self.rx_blk[l].1 } else { 0 };
                 }
                 o.rx_data_valid = if self.rate >= 2 {
-                    !self.rx_dv_low
+                    o.rx_valid && !self.rx_dv_low
                 } else if n == 1 {
                     true
                 } else {
@@ -1105,6 +1151,18 @@ impl Phy {
             self.blk_words_tx += 1;
         }
         self.blk_active = word.as_ref().is_some_and(|w| !w.idle[0]);
+        if let (Some(c), Some(wd)) = (self.mac_chk.as_mut(), word.as_ref()) {
+            if c.word_rate != self.rate {
+                c.word_rate = self.rate;
+                let skp = if self.rate >= 4 { 0x99 } else { 0xAA };
+                c.word_ids.extend(c.words.iter().flat_map(|w| w.ids()));
+                c.words = (0..lanes).map(|_| WordChecker::new(skp)).collect();
+            }
+            for l in 0..lanes {
+                let s = &wd.sym[l];
+                c.words[l].word(&PipeWord { data: [s[0].0, s[1].0, s[2].0, s[3].0], start_block: wd.start[l], sync_header: if wd.start[l] { wd.sync[l] } else { 0 }, elec_idle: wd.idle[l] });
+            }
+        }
         for l in 0..lanes {
             let pw = match &word {
                 Some(wd) if !wd.idle[l] => {
@@ -1128,6 +1186,21 @@ impl Phy {
                 self.link_tx[l] = (p, idle);
             }
             pins.elec_idle_in = eidle;
+            if let Some(c) = self.mac_chk.as_mut() {
+                if eidle & 1 != 0 {
+                    if let Some((_, k)) = c.line.as_mut() {
+                        k.idle();
+                    }
+                } else if let Some(r) = Rate::from_gen(u32::from(self.rate) + 1) {
+                    if c.line.as_ref().is_none_or(|(rr, _)| *rr != self.rate) {
+                        if let Some((_, old)) = c.line.take() {
+                            c.viol.extend(old.violations.iter().cloned());
+                        }
+                        c.line = Some((self.rate, Checker128::new(lanes, r, false)));
+                    }
+                    c.line.as_mut().unwrap().1.clock(&pins.link_in);
+                }
+            }
             let po = self.runner.clock(pins);
             self.last_out = po;
             for l in 0..lanes {

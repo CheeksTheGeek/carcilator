@@ -412,7 +412,9 @@ impl Checker {
 
         // ---- TxDataValid cadence
         let in_rate_change = matches!(self.pend, Some((Pend::Rate, _)));
-        if !quiet_phase && !in_rate_change {
+        // at 8.0 GT/s and above the cadence has the block gap of section 8.27 (one strobe low after every 16 blocks): `PIPE-BLK-01`
+        // (`blockmac::GapChecker`) checks it there
+        if !quiet_phase && !in_rate_change && m.rate < 2 {
             if let Some(n) = self.n(m) {
                 if n == 1 {
                     self.check("PIPE-DV-01", !m.tx_data_valid, || "TxDataValid low in a mode that needs it constantly high".into());

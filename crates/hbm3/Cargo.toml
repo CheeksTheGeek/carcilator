@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "hbm3"
+description = "JESD238B.01 HBM3 DRAM device model at the pins: channels and pseudo channels, separate row/column command buses, WDQS/RDQS data path, refresh/RFM, ECC and severity reporting, parity, DBI, power modes, IEEE 1500 port and the full timing checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/hbm3/mutate.sh): offsets one named limit of the checker by +-1 half cycle when
+# HBM3_MUTATE names it. Off by default; never enable it in a normal build.
+mutation = []

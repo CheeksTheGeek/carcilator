@@ -49,6 +49,10 @@ name = "gddr7"
 version = "0.1.0"
 
 [[package]]
+name = "hbm3"
+version = "0.1.0"
+
+[[package]]
 name = "lpddr5"
 version = "0.1.0"
 

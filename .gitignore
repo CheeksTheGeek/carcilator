@@ -65,3 +65,5 @@ crates/gddr6-carc/Cargo.toml
 crates/gddr6-carc/Cargo.lock
 crates/lpddr5-carc/Cargo.toml
 crates/lpddr5-carc/Cargo.lock
+crates/hbm3-carc/Cargo.toml
+crates/hbm3-carc/Cargo.lock

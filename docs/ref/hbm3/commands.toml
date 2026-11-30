@@ -1,0 +1,262 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD238B.01 for internal use; the specification itself is not reproduced.
+# HBM3 command truth tables: SEPARATE row (R[9:0]) and column (C[7:0]) command buses; one [[row_command]] / [[column_command]] per clock beat
+# (R = rising CK edge, F = falling CK edge). Symbols: H/L levels, V valid (either, not floating), PC pseudo channel select, SID/BA bank, RA row,
+# CA column, MA/OP mode register address / opcode. ARFU and APAR are driven valid on every beat and omitted (note 2). All other encodings are RFU (note 4).
+
+[meta]
+src_row = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+src_col = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+src_pre = "JESD238B.01 §6.3.1 Table 32 (p.37)"
+row_notes = ["R[9:0] valid on every beat", "parity over all pins when MR0 OP6", "PC selects the pseudo channel, the other one performs RNOP", "SID bits act as bank address bits for ACT/PREpb/REFpb/RFMpb", "RFM executes RNOP on parts not requiring RFM", "PDX/SRX: no parity at exit; RNOP/CNOP with valid parity through tXP/tXS", "ACT is 1.5 cycles: only RNOP, PREpb to a different bank, or PREab to the other PC may follow on the falling edge of the second cycle"]
+
+[[row_command]]
+abbr = "RNOP"
+name = "Row No Operation"
+clock = "R or F"
+r0_r9 = ["H", "H", "H", "H", "V", "V", "V", "V", "V", "V"]
+note = ""
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "ACT"
+name = "Activate"
+clock = "R"
+r0_r9 = ["L", "H", "H", "PC", "SID0", "SID1", "BA0", "BA1", "BA2", "BA3"]
+note = "beat 1 of 3"
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "ACT"
+name = "Activate"
+clock = "F"
+r0_r9 = ["H", "H", "RA8", "RA9", "RA10", "RA11", "RA12", "RA13", "RA14", "V"]
+note = "beat 2 of 3"
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "ACT"
+name = "Activate"
+clock = "R"
+r0_r9 = ["H", "H", "RA0", "RA1", "RA2", "RA3", "RA4", "RA5", "RA6", "RA7"]
+note = "beat 3 of 3 (timing reference edge)"
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "PREpb"
+name = "Precharge"
+clock = "R or F"
+r0_r9 = ["H", "L", "L", "PC", "SID0", "SID1", "BA0", "BA1", "BA2", "BA3"]
+note = ""
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "PREab"
+name = "Precharge All"
+clock = "R or F"
+r0_r9 = ["H", "L", "H", "PC", "V", "V", "V", "V", "V", "V"]
+note = ""
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "REFpb"
+name = "Per-Bank Refresh"
+clock = "R"
+r0_r9 = ["L", "L", "L", "PC", "SID0", "SID1", "BA0", "BA1", "BA2", "BA3"]
+note = ""
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "REFab"
+name = "All-Bank Refresh"
+clock = "R"
+r0_r9 = ["H", "H", "L", "PC", "V", "V", "V", "V", "L", "V"]
+note = ""
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "RFMpb"
+name = "Per-Bank Refresh Management"
+clock = "R"
+r0_r9 = ["L", "L", "H", "PC", "SID0", "SID1", "BA0", "BA1", "BA2", "BA3"]
+note = "note 7"
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "RFMab"
+name = "All-Bank Refresh Management"
+clock = "R"
+r0_r9 = ["H", "H", "L", "PC", "V", "V", "V", "V", "H", "V"]
+note = "note 7"
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "PDE"
+name = "Power-Down Entry"
+clock = "R"
+r0_r9 = ["L", "H", "L", "H", "V", "V", "V", "V", "V", "V"]
+note = ""
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "PDE"
+name = "Power-Down Entry"
+clock = "F"
+r0_r9 = ["L", "H", "L", "H", "V", "V", "V", "V", "V", "V"]
+note = ""
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "SRE"
+name = "Self Refresh Entry"
+clock = "R"
+r0_r9 = ["L", "H", "L", "L", "V", "V", "V", "V", "V", "V"]
+note = ""
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "SRE"
+name = "Self Refresh Entry"
+clock = "F"
+r0_r9 = ["L", "H", "L", "L", "V", "V", "V", "V", "V", "V"]
+note = ""
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[row_command]]
+abbr = "PDX/SRX"
+name = "Power-Down / Self Refresh Exit"
+clock = "R"
+r0_r9 = ["H", "H", "H", "H", "V", "V", "V", "V", "V", "V"]
+note = "note 8; R0 registered HIGH"
+src = "JESD238B.01 §6.3.1 Table 30 (p.35)"
+
+[[column_command]]
+abbr = "CNOP"
+name = "Column No Operation"
+clock = "R"
+c0_c7 = ["H", "H", "H", "V", "V", "V", "V", "V"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "CNOP"
+name = "Column No Operation"
+clock = "F"
+c0_c7 = ["V", "V", "V", "V", "V", "V", "V", "V"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "RD"
+name = "Read"
+clock = "R"
+c0_c7 = ["H", "L", "H", "L", "PC", "SID0", "SID1", "BA0"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "RD"
+name = "Read"
+clock = "F"
+c0_c7 = ["BA1", "BA2", "BA3", "CA0", "CA1", "CA2", "CA3", "CA4"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "RDA"
+name = "Read with Auto Precharge"
+clock = "R"
+c0_c7 = ["H", "L", "H", "H", "PC", "SID0", "SID1", "BA0"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "RDA"
+name = "Read with Auto Precharge"
+clock = "F"
+c0_c7 = ["BA1", "BA2", "BA3", "CA0", "CA1", "CA2", "CA3", "CA4"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "WR"
+name = "Write"
+clock = "R"
+c0_c7 = ["H", "L", "L", "L", "PC", "SID0", "SID1", "BA0"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "WR"
+name = "Write"
+clock = "F"
+c0_c7 = ["BA1", "BA2", "BA3", "CA0", "CA1", "CA2", "CA3", "CA4"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "WRA"
+name = "Write with Auto Precharge"
+clock = "R"
+c0_c7 = ["H", "L", "L", "H", "PC", "SID0", "SID1", "BA0"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "WRA"
+name = "Write with Auto Precharge"
+clock = "F"
+c0_c7 = ["BA1", "BA2", "BA3", "CA0", "CA1", "CA2", "CA3", "CA4"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "MRS"
+name = "Mode Register Set"
+clock = "R"
+c0_c7 = ["L", "L", "L", "MA4", "OP5", "OP6", "OP7", "MA0"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[column_command]]
+abbr = "MRS"
+name = "Mode Register Set"
+clock = "F"
+c0_c7 = ["MA1", "MA2", "MA3", "OP0", "OP1", "OP2", "OP3", "OP4"]
+src = "JESD238B.01 §6.3.1 Table 31 (p.36)"
+
+[[pre_slot]]
+rising_edge_command = "RNOP"
+same_pc_different_bank = "PREab, PREpb"
+different_pc_any_bank = "PREab, PREpb"
+src = "JESD238B.01 §6.3.1 Table 32 (p.37)"
+
+[[pre_slot]]
+rising_edge_command = "ACT"
+same_pc_different_bank = "PREpb"
+different_pc_any_bank = "PREab, PREpb"
+src = "JESD238B.01 §6.3.1 Table 32 (p.37)"
+
+[[pre_slot]]
+rising_edge_command = "PREab"
+same_pc_different_bank = "--"
+different_pc_any_bank = "PREab, PREpb"
+src = "JESD238B.01 §6.3.1 Table 32 (p.37)"
+
+[[pre_slot]]
+rising_edge_command = "PREpb"
+same_pc_different_bank = "PREpb"
+different_pc_any_bank = "PREab, PREpb"
+src = "JESD238B.01 §6.3.1 Table 32 (p.37)"
+
+[[pre_slot]]
+rising_edge_command = "REFab"
+same_pc_different_bank = "--"
+different_pc_any_bank = "PREab, PREpb"
+src = "JESD238B.01 §6.3.1 Table 32 (p.37)"
+
+[[pre_slot]]
+rising_edge_command = "REFpb"
+same_pc_different_bank = "PREpb"
+different_pc_any_bank = "PREab, PREpb"
+src = "JESD238B.01 §6.3.1 Table 32 (p.37)"
+
+[[pre_slot]]
+rising_edge_command = "RFMab"
+same_pc_different_bank = "--"
+different_pc_any_bank = "PREab, PREpb"
+src = "JESD238B.01 §6.3.1 Table 32 (p.37)"
+
+[[pre_slot]]
+rising_edge_command = "RFMpb"
+same_pc_different_bank = "PREpb"
+different_pc_any_bank = "PREab, PREpb"
+src = "JESD238B.01 §6.3.1 Table 32 (p.37)"

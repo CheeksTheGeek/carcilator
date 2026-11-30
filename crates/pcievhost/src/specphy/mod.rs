@@ -11,6 +11,7 @@ pub mod flit;
 pub mod os;
 pub mod pam4;
 pub mod scrambler;
+pub mod stream;
 pub mod tokens;
 
 /// Pin encoding of the spec-mode lane interface (10 bits per lane and symbol time, like the legacy `LinkIn`/`LinkOut`): bits 7:0

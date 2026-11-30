@@ -5,7 +5,7 @@
 #![allow(dead_code)]
 
 use lpddr1::{Bits, CheckMode, Config, Density, Device, Grade, Options, PinsIn, PinsOut, Rule, Width};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub type Ev = Box<dyn FnOnce(&mut PinsIn)>;
 
@@ -91,6 +91,8 @@ pub struct Harness {
     pub hi: u64,
     /// The command pins are set this long before the rising edge (default half a period).
     pub cmd_setup: u64,
+    /// Clock periods that differ from `tck`: cycle k -> the time from rising edge k to rising edge k + 1 (the exact scenarios squeeze them).
+    pub periods: BTreeMap<u64, u64>,
 }
 
 pub fn cfg(width: Width, density: Density, grade: &str, tck: u32, o: Options) -> Config {
@@ -125,6 +127,7 @@ impl Harness {
             log_out: false,
             hi: tck / 2,
             cmd_setup: tck / 2,
+            periods: BTreeMap::new(),
         };
         // time 0: clock low, CKE low (power not yet stable); CKE goes high before the first edge
         let out = h.dev.eval(0, &h.pins);
@@ -139,7 +142,40 @@ impl Harness {
     }
 
     pub fn edge_time(&self, k: u64) -> u64 {
-        self.edge0 + k * self.tck
+        let mut t = self.edge0 + k * self.tck;
+        for (_, p) in self.periods.range(..k) {
+            t = t + p - self.tck;
+        }
+        t
+    }
+
+    /// The period from rising edge k to rising edge k + 1.
+    pub fn period(&self, k: u64) -> u64 {
+        *self.periods.get(&k).unwrap_or(&self.tck)
+    }
+
+    /// Spread `dist` ps over the `n` periods starting at rising edge `a`, so that edge a + n is exactly `dist` ps after edge a. Must be called before
+    /// edge a (or any later edge it changes) has been ticked. Panics when a period would leave [tCK minimum of the programmed CL, 1.1 x the configured
+    /// tCK]: the squeezed clock must stay a legal clock (tCK, tCH, tCL) so that the scenario isolates its own rule.
+    pub fn squeeze(&mut self, a: u64, n: u64, dist: u64) {
+        let (base, rem) = (dist / n, dist % n);
+        for i in 0..n {
+            let p = base + (i < rem) as u64;
+            assert!(p >= self.min_period() && p <= self.tck * 11 / 10, "squeezed period {p} outside [{}, {}]", self.min_period(), self.tck * 11 / 10);
+            self.periods.insert(a + i, p);
+        }
+    }
+
+    /// The smallest period that is a legal clock: the grade's tCK minimum for the programmed CL (CL 3 before the registers are written) and 0.9 x the configured tCK.
+    pub fn min_period(&self) -> u64 {
+        let tm = self.dev.timings();
+        (tm.tck_min_for(self.dev.mode_registers().cl()) as u64).max((self.tck * 9).div_ceil(10))
+    }
+
+    /// The number of periods n for which `dist` ps can be spread over n legal periods (the smallest such n), if any.
+    pub fn periods_for(&self, dist: u64) -> Option<u64> {
+        let (lo, hi) = (self.min_period(), self.tck * 11 / 10);
+        (1..=dist / lo.max(1) + 1).find(|&n| n * lo <= dist && dist <= n * hi)
     }
 
     pub fn at(&mut self, t: u64, f: impl FnOnce(&mut PinsIn) + 'static, clk: bool) {
@@ -218,7 +254,8 @@ impl Harness {
         let cke = self.cke;
         self.at(e - self.cmd_setup, Harness::pins_of(c, cke), false);
         self.at(e, |p| { p.ck = Bits::known(1); p.ck_n = Bits::known(0); }, true);
-        self.at(e + self.hi, |p| { p.ck = Bits::known(0); p.ck_n = Bits::known(1); }, true);
+        let hi = if self.periods.contains_key(&k) { self.period(k) / 2 } else { self.hi };
+        self.at(e + hi, |p| { p.ck = Bits::known(0); p.ck_n = Bits::known(1); }, true);
         self.flush_to(e);
         k
     }
@@ -277,8 +314,8 @@ impl Harness {
         let lm = (1u32 << lanes) - 1;
         let nb = data.len();
         let npairs = o.pairs.map_or(nb / 2, |p| (p as usize).min(nb / 2));
-        let (e0, tk) = (self.edge0, self.tck);
-        let t_rise = move |p: usize| (e0 + (n + 1 + p as u64) * tk) as i64 + o.off;
+        let rises: Vec<i64> = (0..=nb / 2).map(|p| self.edge_time(n + 1 + p as u64) as i64).collect();
+        let t_rise = move |p: usize| rises[p] + o.off;
         let t_beat = move |b: usize| t_rise(b / 2) + if b % 2 == 1 { tck / 2 + o.duty } else { 0 };
         // preamble
         let t0 = t_beat(0) - o.pre as i64;

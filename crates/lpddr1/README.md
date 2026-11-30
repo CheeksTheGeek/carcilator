@@ -59,5 +59,12 @@ two pulses of tXSR) count rising edges; ns limits are picoseconds on the real ed
 
 ## Tests
 
-`kat_tables` (13: the TOML files against the compiled tables and decoders, hand-typed Table 14 / Table 4), `chk` (62 rule cases), `features` (burst orders, CL/BL/type matrix, DM, truncation, auto precharge, SRR, PASR, deep power-down, clock stop, temperature,
+`kat_tables` (13: the TOML files against the compiled tables and decoders, hand-typed Table 14 / Table 4), `chk` (62 rule cases), `exact` (picosecond-exact boundaries of 15 limits plus the clock stop, BST and tTQ limits: see below), `features` (burst orders, CL/BL/type matrix, DM, truncation, auto precharge, SRR, PASR, deep power-down, clock stop, temperature,
 optional features, strict/panic modes), `api` (smoke).
+
+## Picosecond-exact limits and mutation
+
+`tests/exact.rs` separates the two events of a limit L by exactly L ps (legal) and by L - 1 ps (bad; L + 1 for a maximum) by spreading the clock periods between them
+(`Harness::squeeze`: every period stays a legal clock, so only the limit under test can fire). `tools/lpddr1/mutate.sh` offsets every limit the checker enforces
+(names passed to `lps` / `lclk` in `device.rs`, listed in `tools/lpddr1/mutation-targets.txt`) by +-1 ps or +-1 clock under the `mutation` cargo feature and runs the
+suites; the result is `docs/ref/lpddr1/mutation-report.md`.

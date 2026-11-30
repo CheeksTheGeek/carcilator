@@ -534,7 +534,7 @@ impl Device {
             return Bits::x(1);
         }
         match self.first_mrs_t {
-            Some(m) if t >= m + self.tm.ttq => Bits::bit(self.temp_c >= 85),
+            Some(m) if t >= m + lps("tTQ", self.tm.ttq) => Bits::bit(self.temp_c >= 85),
             _ => Bits::x(1),
         }
     }
@@ -1078,13 +1078,13 @@ impl Device {
                 return BankState::ApPending;
             }
             // the precharge began at `a`
-            return if now < a + self.tm.trp { BankState::Precharging } else { BankState::Idle };
+            return if now < a + lps("tRP", self.tm.trp) { BankState::Precharging } else { BankState::Idle };
         }
         if b.open.is_some() {
-            return if now < b.act_t + self.tm.trcd { BankState::Activating } else { BankState::Active };
+            return if now < b.act_t + lps("tRCD", self.tm.trcd) { BankState::Activating } else { BankState::Active };
         }
         match b.pre_t {
-            Some(p) if now < p + self.tm.trp => BankState::Precharging,
+            Some(p) if now < p + lps("tRP", self.tm.trp) => BankState::Precharging,
             _ => BankState::Idle,
         }
     }

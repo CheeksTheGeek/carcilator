@@ -1,0 +1,184 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD209-2F for internal use; the specification itself is not reproduced.
+# JESD209-2F 3.5.1 Tables 17-20 and the register definitions (printed p.34-45). Fields: [msb, lsb] bit positions inside OP7..OP0.
+[meta]
+width_bits = 8
+address = "{CA1f-CA0f, CA9r-CA4r} (MA7..MA0)"
+dai_note = "MR0.OP0 reads 1 (in progress) until Device Auto-Initialization completes"
+
+[[register]]
+num = 0
+name = "Device Info"
+access = "R"
+kinds = ["S2", "S4", "NVM"]
+fields = [
+  { name = "DAI",  bits = [0, 0], decode = "0 complete, 1 in progress" },
+  { name = "DI",   bits = [1, 1], decode = "0 SDRAM, 1 NVM" },
+  { name = "DNVI", bits = [2, 2], decode = "1 DNV supported (the SDRAM never)" },
+  { name = "RZQI", bits = [4, 3], decode = "00 not supported, 01 ZQ to VDDCA or floating, 10 ZQ shorted to GND, 11 self test completed" },
+]
+src = "3.5.1 MR0"
+
+[[register]]
+num = 1
+name = "Device Feature 1"
+access = "W"
+kinds = ["S2", "S4", "NVM"]
+reset = 0x22
+fields = [
+  { name = "BL",  bits = [2, 0], decode = "010 BL4, 011 BL8, 100 BL16" },
+  { name = "BT",  bits = [3, 3], decode = "0 sequential, 1 interleaved (SDRAM only)" },
+  { name = "WC",  bits = [4, 4], decode = "0 wrap, 1 no wrap (SDRAM BL4 only)" },
+  { name = "nWR", bits = [7, 5], decode = "001 3 (default), 010 4, 011 5, 100 6, 101 7, 110 8; reserved for NVM" },
+]
+note = "default value 0x22 | nWR 001 << 5 = 0x22: BL4 (010), sequential, wrap, nWR=3"
+src = "3.5.1 MR1, Tables 21/22 (burst orders)"
+
+[[register]]
+num = 2
+name = "Device Feature 2"
+access = "W"
+kinds = ["S2", "S4", "NVM"]
+reset = 0x01
+fields = [{ name = "RL_WL", bits = [3, 0], decode = "0001 RL3/WL1, 0010 4/2, 0011 5/2, 0100 6/3, 0101 7/4, 0110 8/4" }]
+src = "3.5.1 MR2"
+
+[[register]]
+num = 3
+name = "I/O Config-1"
+access = "W"
+kinds = ["S2", "S4", "NVM"]
+reset = 0x02
+fields = [{ name = "DS", bits = [3, 0], decode = "0001 34.3 ohm, 0010 40 (default), 0011 48, 0100 60, 0110 80, 0111 120 (optional)" }]
+src = "3.5.1 MR3"
+
+[[register]]
+num = 4
+name = "Device Temperature"
+access = "R"
+kinds = ["S2", "S4", "NVM"]
+fields = [
+  { name = "RATE", bits = [2, 0], decode = "SDRAM: 000 below range, 001 4x tREFI, 010 2x, 011 1x, 101 0.25x (no derating), 110 0.25x (derating), 111 above range; NVM: alert code" },
+  { name = "TUF",  bits = [7, 7], decode = "temperature update flag; cleared by an MR4 read" },
+]
+src = "3.5.1 MR4 and notes 1-9"
+
+[[register]]
+num = 8
+name = "Basic Config-4"
+access = "R"
+kinds = ["S2", "S4", "NVM"]
+fields = [
+  { name = "TYPE",    bits = [1, 0], decode = "00 S4, 01 S2, 10 NVM" },
+  { name = "DENSITY", bits = [5, 2], decode = "0000 64Mb ... 0111 8Gb, 1000 16Gb, 1001 32Gb, 1110 6Gb" },
+  { name = "WIDTH",   bits = [7, 6], decode = "00 x32, 01 x16, 10 x8" },
+]
+src = "3.5.1 MR8"
+
+[[register]]
+num = 10
+name = "Calibration"
+access = "W"
+kinds = ["S4", "NVM"]
+note = "S2 ignores the ZQ calibration commands (5.13.4)"
+codes = { "0xFF" = "ZQ init (tZQINIT)", "0xAB" = "ZQ long (tZQCL)", "0x56" = "ZQ short (tZQCS)", "0xC3" = "ZQ reset (tZQRESET)" }
+src = "3.5.1 MR10; 5.13.4"
+
+[[register]]
+num = 16
+name = "PASR bank mask / PASR (S2)"
+access = "W"
+kinds = ["S2", "S4"]
+fields = [{ name = "MASK", bits = [7, 0], decode = "S4: bit n = 1 masks bank n; S2: OP1:0 = 00 full, 01 1/2, 10 1/4, 11 1/8 array" }]
+src = "3.5.1 MR16; 5.11"
+
+[[register]]
+num = 17
+name = "PASR segment mask"
+access = "W"
+kinds = ["S4"]
+note = "1 Gb and larger"
+fields = [{ name = "SEG", bits = [7, 0], decode = "bit n = 1 masks segment n (row MSBs)" }]
+src = "3.5.1 MR17; 5.11.3"
+
+[[register]]
+num = 20
+name = "NVM Geometry"
+access = "R"
+kinds = ["NVM"]
+fields = [
+  { name = "RDB",    bits = [2, 0], decode = "000 32 B .. 111 4096 B" },
+  { name = "RB",     bits = [3, 3], decode = "0 four, 1 eight row buffers" },
+  { name = "DERATE", bits = [5, 4], decode = "00 0, 01 1.875, 10 3.75, 11 7.5 ns" },
+]
+src = "3.5.1 MR20"
+
+[[register]]
+num = 21
+name = "NVM tRCD"
+access = "R"
+kinds = ["NVM"]
+fields = [{ name = "FIRST", bits = [3, 0], decode = "ns" }, { name = "SECOND", bits = [7, 4], decode = "x 16 ns" }]
+src = "3.5.1 MR21"
+
+[[register]]
+num = 24
+name = "Overlay Window Enable"
+access = "R/W"
+kinds = ["NVM"]
+fields = [{ name = "OWE", bits = [0, 0], decode = "write 1 enable; read status" }, { name = "OWD", bits = [1, 1], decode = "write 1 disable; reads 0" }]
+src = "3.5.1 MR24; 4.7"
+
+[[register]]
+num = 25
+name = "OW Base Address 1"
+access = "R/W"
+kinds = ["NVM"]
+fields = [{ name = "a19_a13", bits = [7, 1], decode = "OWBA[19:13]" }]
+src = "3.5.1 MR25"
+
+[[register]]
+num = 26
+name = "OW Base Address 2"
+access = "R/W"
+kinds = ["NVM"]
+fields = [{ name = "a27_a20", bits = [7, 0], decode = "OWBA[27:20]" }]
+src = "3.5.1 MR26"
+
+[[register]]
+num = 27
+name = "OW Base Address 3"
+access = "R/W"
+kinds = ["NVM"]
+fields = [{ name = "a31_a28", bits = [3, 0], decode = "OWBA[31:28]" }]
+src = "3.5.1 MR27"
+
+[[register]]
+num = 29
+name = "NVM tDNV"
+access = "R"
+kinds = ["NVM"]
+fields = [{ name = "FIRST", bits = [3, 0], decode = "us" }, { name = "SECOND", bits = [7, 4], decode = "x 16 us" }]
+src = "3.5.1 MR29"
+
+[[register]]
+num = 32
+name = "DQ Calibration Pattern A"
+access = "R"
+kinds = ["S2", "S4", "NVM"]
+pattern = [1, 0, 1, 0]
+src = "3.5.1 MR32; 5.12.2 Table 58"
+
+[[register]]
+num = 40
+name = "DQ Calibration Pattern B"
+access = "R"
+kinds = ["S2", "S4", "NVM"]
+pattern = [0, 0, 1, 1]
+src = "3.5.1 MR40; 5.12.2 Table 58"
+
+[[register]]
+num = 63
+name = "Reset"
+access = "W"
+kinds = ["S2", "S4", "NVM"]
+src = "3.5.1 MR63; 5.13.3"

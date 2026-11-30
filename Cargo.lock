@@ -83,6 +83,10 @@ name = "hbm4"
 version = "0.1.0"
 
 [[package]]
+name = "lpddr2"
+version = "0.1.0"
+
+[[package]]
 name = "lpddr4"
 version = "0.1.0"
 

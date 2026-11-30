@@ -1,0 +1,152 @@
+# label|sense of the +1 offset (min: +1 = tighter, max: +1 = looser)|LPDDR2_MUTATE spec without the delta
+tINIT1|min|rule:tINIT1
+tINIT2|min|rule:tINIT2
+tINIT3|min|rule:tINIT3
+tINIT4|min|rule:tINIT4
+init_order|min|rule:init_order
+tCKb|min|rule:tCKb
+tCK(abs)|min|rule:tCK(abs)
+tCH(abs)|min|rule:tCH(abs)
+tCL(abs)|min|rule:tCL(abs)
+clock_stable|min|rule:clock_stable
+tCKE|min|rule:tCKE
+tISCKE|min|rule:tISCKE
+tIHCKE|min|rule:tIHCKE
+tIS|min|rule:tIS
+tIH|min|rule:tIH
+tIPW|min|rule:tIPW
+tMRW|min|rule:tMRW
+tMRR|min|rule:tMRR
+MRR_seq|min|rule:MRR_seq
+MRW_seq|min|rule:MRW_seq
+mr_state|min|rule:mr_state
+mr_value|min|rule:mr_value
+RL_WL|min|rule:RL_WL
+tZQINIT|min|rule:tZQINIT
+tZQCL|min|rule:tZQCL
+tZQCS|min|rule:tZQCS
+tZQRESET|min|rule:tZQRESET
+zq_state|min|rule:zq_state
+bank_state|min|rule:bank_state
+ap_busy|min|rule:ap_busy
+tRCD|min|rule:tRCD
+tRPpb|min|rule:tRPpb
+tRPab|min|rule:tRPab
+tRAS|min|rule:tRAS
+tRAS(max)|min|rule:tRAS(max)
+tRC|min|rule:tRC
+tRRD|min|rule:tRRD
+tFAW|min|rule:tFAW
+tCCD|min|rule:tCCD
+tRTP|min|rule:tRTP
+tWR|min|rule:tWR
+BST_PRE|min|rule:BST_PRE
+tWTR|min|rule:tWTR
+tRTW|min|rule:tRTW
+burst_interrupt|min|rule:burst_interrupt
+bst_state|min|rule:bst_state
+burst_nowrap|min|rule:burst_nowrap
+tRP(NVM)|min|rule:tRP(NVM)
+tRCD(NVM)|min|rule:tRCD(NVM)
+tRRD(NVM)|min|rule:tRRD(NVM)
+tRC(NVM)|min|rule:tRC(NVM)
+tRAS(NVM)|min|rule:tRAS(NVM)
+tWRA|min|rule:tWRA
+RD_ACT|min|rule:RD_ACT
+nvm_state|min|rule:nvm_state
+tRFCab|min|rule:tRFCab
+tRFCpb|min|rule:tRFCpb
+tREFW|min|rule:tREFW
+tREFBW|min|rule:tREFBW
+refpb_bank|min|rule:refpb_bank
+sr_reentry_refresh|min|rule:sr_reentry_refresh
+tXP|min|rule:tXP
+tXSR|min|rule:tXSR
+tCKESR|min|rule:tCKESR
+tDPD|min|rule:tDPD
+sr_entry|min|rule:sr_entry
+dpd_entry|min|rule:dpd_entry
+pd_nop|min|rule:pd_nop
+pd_entry|min|rule:pd_entry
+pd_exit_cs|min|rule:pd_exit_cs
+tDQSS|min|rule:tDQSS
+tDQSH|min|rule:tDQSH
+tDQSL|min|rule:tDQSL
+tDSS|min|rule:tDSS
+tDSH|min|rule:tDSH
+tWPRE|min|rule:tWPRE
+tWPST|min|rule:tWPST
+tDS|min|rule:tDS
+tDH|min|rule:tDH
+tDIPW|min|rule:tDIPW
+x_on_pin|min|rule:x_on_pin
+ow_busy|min|rule:ow_busy
+ow_command|min|rule:ow_command
+ow_state|min|rule:ow_state
+RL(NVM) min|min|param:RL(NVM):min
+WL(NVM) min|min|param:WL(NVM):min
+RL(SDRAM) min|min|param:RL(SDRAM):min
+WL(SDRAM) min|min|param:WL(SDRAM):min
+tMRW min|min|param:tMRW:min
+tMRR min|min|param:tMRR:min
+tCKE min|min|param:tCKE:min
+tINIT1 min|min|param:tINIT1:min
+tINIT2 min|min|param:tINIT2:min
+tINIT3 min|min|param:tINIT3:min
+tINIT4 min|min|param:tINIT4:min
+tIS min|min|param:tIS:min
+tIH min|min|param:tIH:min
+tISCKE min|min|param:tISCKE:min
+tIHCKE min|min|param:tIHCKE:min
+tISb min|min|param:tISb:min
+tIHb min|min|param:tIHb:min
+tISCKEb min|min|param:tISCKEb:min
+tIHCKEb min|min|param:tIHCKEb:min
+tIPW min|min|param:tIPW:min
+tDS min|min|param:tDS:min
+tDH min|min|param:tDH:min
+tDIPW min|min|param:tDIPW:min
+tDQSS min|min|param:tDQSS:min
+tDQSH min|min|param:tDQSH:min
+tDQSL min|min|param:tDQSL:min
+tDSS min|min|param:tDSS:min
+tDSH min|min|param:tDSH:min
+tWPRE min|min|param:tWPRE:min
+tWPST min|min|param:tWPST:min
+tCK(abs) min|min|param:tCK(abs):min
+tCH(abs) min|min|param:tCH(abs):min
+tCKb min|min|param:tCKb:min
+tCCD(NVM) min|min|param:tCCD(NVM):min
+tWRA min|min|param:tWRA:min
+tWTR(NVM) min|min|param:tWTR(NVM):min
+tRP(NVM) min|min|param:tRP(NVM):min
+tXP(NVM) min|min|param:tXP(NVM):min
+tZQINIT min|min|param:tZQINIT:min
+tZQCL min|min|param:tZQCL:min
+tZQCS min|min|param:tZQCS:min
+tZQRESET min|min|param:tZQRESET:min
+tRAS min|min|param:tRAS:min
+tRRD min|min|param:tRRD:min
+tFAW min|min|param:tFAW:min
+tCCD(S4) min|min|param:tCCD(S4):min
+tCCD(S2) min|min|param:tCCD(S2):min
+tRTP min|min|param:tRTP:min
+tWR min|min|param:tWR:min
+tWTR min|min|param:tWTR:min
+tXP min|min|param:tXP:min
+tCKESR min|min|param:tCKESR:min
+tDPD min|min|param:tDPD:min
+tDQSS max|max|param:tDQSS:max
+tCH(abs) max|max|param:tCH(abs):max
+tCKb max|max|param:tCKb:max
+tRAS max|max|param:tRAS:max
+tRCD(Typ) min|min|param:tRCD(Typ):min
+tRPpb(Typ) min|min|param:tRPpb(Typ):min
+tRPab4(Typ) min|min|param:tRPab4(Typ):min
+tRPab8(Typ) min|min|param:tRPab8(Typ):min
+tRCD(NVM) min|min|param:tRCD(NVM):min
+tRRD(NVM) min|min|param:tRRD(NVM):min
+tRC(NVM) min|min|param:tRC(NVM):min
+tRAS(NVM) min|min|param:tRAS(NVM):min
+lit R|min|lit:R
+lit REFBW|min|lit:REFBW

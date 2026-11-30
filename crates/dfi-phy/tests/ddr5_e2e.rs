@@ -41,9 +41,10 @@ impl Mc {
         let a = self.at(m / 2);
         a.mc.cmd[m % 2].cs = 1;
         a.mc.cmd[m % 2].cmdaddr = w.0 as u32;
-        let d = self.at((m + 1) / 2);
-        d.mc.cmd[(m + 1) % 2].cmdaddr = w.1 as u32;
-        d.mc.cmd[(m + 1) % 2].cs = cs2 as u32;
+        let k = m + 1;
+        let d = self.at(k / 2);
+        d.mc.cmd[k % 2].cmdaddr = w.1 as u32;
+        d.mc.cmd[k % 2].cs = cs2 as u32;
     }
     fn cmd1(&mut self, m: usize, w: u16) {
         self.cmd(m, (w, w), false);

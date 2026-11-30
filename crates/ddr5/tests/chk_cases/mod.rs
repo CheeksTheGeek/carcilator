@@ -20,5 +20,6 @@ pub mod protocol;
 pub mod power;
 pub mod ppr;
 pub mod mpsm;
+pub mod odt;
 pub mod refresh;
 pub mod rfm;

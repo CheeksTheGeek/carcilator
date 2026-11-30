@@ -90,4 +90,8 @@ pub struct PinsOut {
     pub dm_oe: u32,
     pub alert_n: Bits,
     pub alert_oe: bool,
+    /// Termination state of the DQ / DM pins and of the DQS pair (`odt::Odt` codes: 0 off, 1 RTT_PARK, 2 RTT_WR, 3 RTT_NOM_WR, 4 RTT_NOM_RD,
+    /// 5 driving). Not a pin of the device: the model reports its termination so that the ODT latencies can be observed (docs/design/ddr5.md D5-6).
+    pub odt_dq: u8,
+    pub odt_dqs: u8,
 }

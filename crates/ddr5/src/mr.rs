@@ -35,6 +35,11 @@ impl Default for ModeRegisters {
         r[11] = 0x2d;
         r[12] = 0x2d;
         r[15] = 0x03;
+        r[34] = 0x08; // RTT_PARK off (000), RTT_WR 240 ohm (001) (Table 9)
+        r[35] = 0x1b; // RTT_NOM_WR 80 ohm (011), RTT_NOM_RD 80 ohm (011)
+        r[37] = 0x2c; // ODTLon_WR_Offset -1 (100), ODTLoff_WR_Offset 0 (101)
+        r[38] = 0x2c;
+        r[39] = 0x2c;
         r[26] = 0x5a;
         r[27] = 0x3c;
         MR13_DEFAULT(&mut r);

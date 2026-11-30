@@ -72,6 +72,11 @@ fn ecc() {
 }
 
 #[test]
+fn odt() {
+    run_cases(chk_cases::odt::cases());
+}
+
+#[test]
 fn ppr() {
     run_cases(chk_cases::ppr::cases());
 }
@@ -106,6 +111,7 @@ fn all_cases() -> Vec<Case> {
     v.extend(chk_cases::mpsm::cases());
     v.extend(chk_cases::ecc::cases());
     v.extend(chk_cases::ppr::cases());
+    v.extend(chk_cases::odt::cases());
     v.extend(chk_cases::power::cases());
     v.extend(chk_cases::init::cases());
     v.extend(chk_cases::protocol::cases());

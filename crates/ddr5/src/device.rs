@@ -6,6 +6,7 @@ use crate::config::{CheckMode, Config, Geometry, Width};
 use crate::crc;
 use crate::memory::{EccEvent, Memory};
 use crate::mr::{ModeRegisters, MR13_TABLE, RTP_CODES, WR_CODES};
+use crate::odt::{self, Odt, Win};
 use crate::ppr::{self, Kind as PprKind, Phase as PprPhase, Ppr};
 use crate::pins::{Bits, PinsIn, PinsOut};
 use crate::rules::{Rule, Violation};
@@ -35,11 +36,15 @@ pub struct Options {
     pub ecs_interval_ps: i64,
     /// `defined here`: divides the hPPR programming time tPGMa / tPGMb (1 s / 2 s, Table 342) by this factor, like `init_div` (1 = spec).
     pub ppr_div: i64,
+    /// `defined here`: decode a CS_n pulse in the second-cycle position of a WR / RD / MRR as a non-target ODT command (the other rank's
+    /// command, Table 241 note 8). Off by default: with a single rank the held CA of the previous cycle cannot be told from the first cycle
+    /// of a command of this rank, so the E2E controller enables it only for its dedicated ODT test.
+    pub nt_odt: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { init_div: 1, crc_alert_delay_ps: 8000, crc_alert_pw_nck: 16, mr58: 0x69, mr59: 0x00, ecs_total_cw: 0, ecs_interval_ps: 0, ppr_div: 1 }
+        Options { init_div: 1, crc_alert_delay_ps: 8000, crc_alert_pw_nck: 16, mr58: 0x69, mr59: 0x00, ecs_total_cw: 0, ecs_interval_ps: 0, ppr_div: 1, nt_odt: false }
     }
 }
 
@@ -220,6 +225,10 @@ pub struct Device {
     raa: Vec<u32>,
     ecs: Ecs,
     ppr: Ppr,
+    odt_dq: Vec<Win>,
+    odt_dqs: Vec<Win>,
+    /// PDE with CA11 = L: ODT stays on in power down (Table 241 note 16).
+    pd_odt: bool,
     /// The rule the first command after the last MRW owes: tMRD, or tMPSMX / tPGMPST_sPPR after the MPSM / sPPR exit MRW.
     mrw_rule: Rule,
     faults: Vec<Fault>,
@@ -356,6 +365,9 @@ impl Device {
             raa: vec![0; nb],
             ecs: Ecs { last_auto: NONE, ..Ecs::default() },
             ppr: Ppr::new(nb, nbg),
+            odt_dq: vec![],
+            odt_dqs: vec![],
+            pd_odt: false,
             mrw_rule: Rule::tMRD,
             faults: vec![],
             ecc_corrected: 0,
@@ -686,6 +698,10 @@ impl Device {
         if self.is_2n() && consecutive && self.state == RankState::Idle && !self.mc_extends(frame) && self.low_run == 2 {
             self.v(Rule::cs_2n, "two consecutive CS_n low cycles in 2N mode".to_string());
         }
+        if self.opt.nt_odt && !consecutive && self.nt_odt(t) {
+            self.ca_hist_push(Some(frame));
+            return;
+        }
         self.dispatch(t, frame);
         self.ca_hist_push(Some(frame));
     }
@@ -1001,7 +1017,10 @@ impl Device {
                 None => self.v(Rule::state, format!("PRE to a bank that does not exist: {bank:?}")),
             },
             First::Sre | First::Sref => self.sre(t),
-            First::Pde { .. } => self.pde(t),
+            First::Pde { odt_persist } => {
+                self.pd_odt = odt_persist;
+                self.pde(t)
+            }
             First::Mpc { op } => {
                 if !self.pda_blocked_mpc(op) {
                     self.mpc(t, op);
@@ -1279,6 +1298,7 @@ impl Device {
             self.append_crc(&mut data, bc8);
         }
         self.start_read(t, data, false);
+        self.odt_read(t, n_ui as i64 / 2);
         if s.ap() {
             let end = t + (self.rl() + data_clocks(n_ui)) * self.tck;
             let _ = end;
@@ -1394,6 +1414,9 @@ impl Device {
             let (nw, nras) = (self.nck("tWR"), self.nck("tRAS"));
             let at = (data_end + nw * self.tck).max(self.banks[i].t_act + nras * self.tck);
             self.banks[i].ap_at = at;
+        }
+        if !ppr_wr {
+            self.odt_write(t, n_ui as i64 / 2);
         }
         self.wr_q.push_back(e);
     }
@@ -1569,6 +1592,53 @@ impl Device {
                     self.v(Rule::mr_combination, "write CRC with DM enabled".to_string());
                 }
             }
+            33 => {
+                self.v(Rule::mr_reserved, "MR33 (CA ODT, DQS_RTT_PARK) is programmed via an explicit MPC command only (Table 89 note 1)".to_string());
+                return;
+            }
+            34 => {
+                // OP[2:0] RTT_PARK is programmed via an explicit MPC command only (Table 91 note 1); OP[5:3] RTT_WR is R/W
+                if (op ^ self.mr.r[34]) & 7 != 0 {
+                    self.v(Rule::mr_reserved, "MR34 OP[2:0] (RTT_PARK) is programmed via an explicit MPC command only".to_string());
+                    self.mr.r[34] = (self.mr.r[34] & 7) | (op & 0x38);
+                    return;
+                }
+                if op & 0xc0 != 0 {
+                    self.v(Rule::mr_reserved, "MR34 OP[7:6] are RFU".to_string());
+                }
+            }
+            37 | 38 => {
+                // Tables 97 / 99: ODTLon / ODTLoff offsets (000 RFU); Table 386: ODTLoff - ODTLon >= BL/2, i.e. off offset >= on offset
+                match (odt::wr_on_offset(op), odt::wr_off_offset(op >> 3)) {
+                    (Some(on), Some(off)) => {
+                        if !odt::offsets_valid(on, off) {
+                            self.v(Rule::mr_odtl, format!("MR{ma}: ODTLon offset {on} with ODTLoff offset {off} violates ODTLoff - ODTLon >= BL/2"));
+                            return;
+                        }
+                    }
+                    _ => {
+                        self.v(Rule::mr_reserved, format!("MR{ma} {op:#04x}: RFU offset code"));
+                        return;
+                    }
+                }
+                if op & 0xc0 != 0 {
+                    self.v(Rule::mr_reserved, format!("MR{ma} OP[7:6] are RFU"));
+                }
+            }
+            39 => {
+                match (odt::rd_nt_on_offset(op), odt::rd_nt_off_offset(op >> 3)) {
+                    (Some(on), Some(off)) => {
+                        if !odt::offsets_valid(on, off) {
+                            self.v(Rule::mr_odtl, format!("MR39: ODTLon_RD_NT offset {on} with ODTLoff_RD_NT offset {off} violates ODTLoff - ODTLon >= BL/2"));
+                            return;
+                        }
+                    }
+                    _ => {
+                        self.v(Rule::mr_reserved, format!("MR39 {op:#04x}: RFU offset code"));
+                        return;
+                    }
+                }
+            }
             14 => {
                 // 4.36.1 Table 356: OP[7] manual ECS, OP[6] reset the ECS counters (0 -> 1 edge), OP[5] code word mode; OP[3:0] CID (single die: ignored)
                 let old = self.mr.r[14];
@@ -1644,6 +1714,7 @@ impl Device {
             self.append_crc(&mut ui, false);
         }
         self.start_read(t, ui, true);
+        self.odt_read(t, 8);
     }
 
     fn reg_read(&self, ma: u8) -> u8 {
@@ -1848,6 +1919,82 @@ impl Device {
             self.auto_ecs(t);
         }
         self.ref_common(t);
+    }
+
+    // ------------------------------------------------------------------ on-die termination (5.1-5.3)
+    /// The state of the DQ and DQS termination at `t` (the pins' termination, not an output pin of the device: see `PinsOut::odt_*`).
+    pub fn odt_at(&self, t: i64) -> (Odt, Odt) {
+        (odt::state_at(self.odt_base(false), &self.odt_dq, t), odt::state_at(self.odt_base(true), &self.odt_dqs, t))
+    }
+
+    /// RTT_PARK (MR34 OP[2:0]) / DQS_RTT_PARK (MR33 OP[5:3]) when termination is on: off in self refresh and in a power down without the ODT option.
+    fn odt_base(&self, dqs: bool) -> Odt {
+        let off = match self.state {
+            RankState::SelfRefresh | RankState::Reset => true,
+            RankState::PowerDown => !self.pd_odt,
+            _ => false,
+        };
+        let code = if dqs { (self.mr.r[33] >> 3) & 7 } else { self.mr.r[34] & 7 };
+        if off || code == 0 { Odt::Off } else { Odt::Park }
+    }
+
+    /// Target write (4.7): RTT_WR from WL + ODTLon_WR_Offset to WL + BL/2 + ODTLoff_WR_Offset when MR34 OP[5:3] enables it.
+    fn odt_write(&mut self, t: i64, bl2: i64) {
+        if (self.mr.r[34] >> 3) & 7 == 0 {
+            return;
+        }
+        let (on, off) = (odt::wr_on_offset(self.mr.r[37]), odt::wr_off_offset(self.mr.r[37] >> 3));
+        if let (Some(on), Some(off)) = (on, off) {
+            let wl = self.wl();
+            self.odt_dq.push(Win { t0: t + (wl + on) * self.tck, t1: t + (wl + bl2 + off) * self.tck, state: Odt::Wr });
+        }
+    }
+
+    /// Target read / MRR: the DRAM drives from RL - 1 (data) / RL - 1 - tRPRE (strobe) to RL + BL/2 (data) / RL + BL/2 + tRPST - 0.5 (strobe).
+    fn odt_read(&mut self, t: i64, bl2: i64) {
+        let rl = self.rl();
+        let tprpre = self.mr.rd_pre_bits().map_or(1, |b| (b.len() as i64 / 2).max(1));
+        let post = if self.mr.rd_post_15() { 1 } else { 0 };
+        self.odt_dq.push(Win { t0: t + (rl - 1) * self.tck, t1: t + (rl + bl2) * self.tck, state: Odt::Drive });
+        self.odt_dqs.push(Win { t0: t + (rl - 1 - tprpre) * self.tck, t1: t + (rl + bl2 + post) * self.tck, state: Odt::Drive });
+    }
+
+    /// A non-target ODT command: CS_n low in the second cycle of a WR / RD / MRR whose first cycle was not selected (Table 241 note 8).
+    /// Returns whether the CS_n pulse was decoded as one. The latencies count from the command's first cycle.
+    fn nt_odt(&mut self, t: i64) -> bool {
+        if !matches!(self.state, RankState::Idle | RankState::PowerDown) || (self.state == RankState::PowerDown && !self.pd_odt) {
+            return false;
+        }
+        let n = self.ca_hist.len();
+        let back = if self.is_2n() { 2 } else { 1 };
+        let Some(i) = n.checked_sub(back) else { return false };
+        let prev = self.ca_hist[i];
+        if prev == 0xffff {
+            return false;
+        }
+        let (write, bl2) = match decode_first(prev) {
+            First::Wr { bl, .. } => (true, self.burst_len(bl).0 as i64 / 2),
+            First::Rd { bl, .. } => (false, self.burst_len(bl).0 as i64 / 2),
+            First::Mrr { .. } => (false, 8),
+            _ => return false,
+        };
+        let t0 = t - back as i64 * self.tck;
+        if write {
+            let (on, off) = (odt::wr_on_offset(self.mr.r[38]), odt::wr_off_offset(self.mr.r[38] >> 3));
+            if let (Some(on), Some(off)) = (on, off) {
+                let wl = self.wl();
+                let state = if self.mr.r[35] & 7 == 0 { Odt::HiZ } else { Odt::NomWr };
+                self.odt_dq.push(Win { t0: t0 + (wl + on) * self.tck, t1: t0 + (wl + bl2 + off) * self.tck, state });
+            }
+        } else {
+            let (on, off) = (odt::rd_nt_on_offset(self.mr.r[39]), odt::rd_nt_off_offset(self.mr.r[39] >> 3));
+            if let (Some(on), Some(off)) = (on, off) {
+                let rl = self.rl();
+                let state = if (self.mr.r[35] >> 3) & 7 == 0 { Odt::HiZ } else { Odt::NomRd };
+                self.odt_dq.push(Win { t0: t0 + (rl + on) * self.tck, t1: t0 + (rl + bl2 + off) * self.tck, state });
+            }
+        }
+        true
     }
 
     // ------------------------------------------------------------------ post package repair (4.29)
@@ -2370,7 +2517,9 @@ impl Device {
                     self.shadow_mr13 = 0;
                 }
             }
-            0x20..=0x5f => {} // RTT settings: state only
+            0x50..=0x57 => self.mr.r[33] = (self.mr.r[33] & !0x38) | ((op & 7) << 3), // DQS_RTT_PARK (MR33 OP[5:3], Table 290)
+            0x58..=0x5f => self.mr.r[34] = (self.mr.r[34] & !7) | (op & 7),           // RTT_PARK (MR34 OP[2:0])
+            0x20..=0x4f => {} // RTT_CK / RTT_CS / RTT_CA: state only
             _ => self.v(Rule::cmd_rfu, format!("MPC opcode {op:#04x} is RFU")),
         }
     }
@@ -2661,6 +2810,14 @@ impl Device {
         if self.state == RankState::Reset {
             return o;
         }
+        if !self.odt_dq.is_empty() || !self.odt_dqs.is_empty() {
+            let keep = t - 64 * self.tck;
+            self.odt_dq.retain(|w| w.t1 >= keep);
+            self.odt_dqs.retain(|w| w.t1 >= keep);
+        }
+        let (dq, dqs) = self.odt_at(t);
+        o.odt_dq = dq.out_code();
+        o.odt_dqs = dqs.out_code();
         let w = self.cfg.width.bits();
         let full = (1u32 << w) - 1;
         let tck = self.tck;

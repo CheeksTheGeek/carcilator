@@ -63,6 +63,7 @@ rules! {
     mr_wr => ("MR(WR)", Core, "JESD79-5 (2020 Jul) 3.5.8 Table 38 (WR codes); tWR = 30 ns (note 1)"),
     mr_rtp => ("MR(tRTP)", Core, "JESD79-5 (2020 Jul) 3.5.8 Table 38 (tRTP codes; tRTP = 7.5 ns, note 2)"),
     mr_tccd_l => ("MR(tCCD_L)", Core, "JESD79-5 (2020 Jul) 3.5.15 Table 53 (MR13 must cover the AC-table tCCD_L)"),
+    mr_odtl => ("MR(ODTL)", Core, "JESD79-5 (2020 Jul) 5.3.1 Table 386 (ODTLoff - ODTLon >= BL/2: the ODTLoff offset may not be below the ODTLon offset of MR37 / MR38 / MR39)"),
     mr_combination => ("MR(combination)", Core, "JESD79-5 (2020 Jul) 3.5.7 Table 36 (DM only x8/x16, TDQS x8), 4.37.1 (write CRC and DM exclusive)"),
     tMPSMX => ("tMPSMX", Core, "JESD79-5 (2020 Jul) 4.12.4 Table 277 (tMPSMX = tMRD: MPSM exit to the first valid command)"),
     // ---- refresh

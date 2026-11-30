@@ -20,7 +20,7 @@ LITS = ['tCATM_CS_Exit_max', 'tCATM_Entry_nck', 'tCATM_Entry_ps', 'tCSL_nck', 't
 NO_NEED = {'cmd_rfu', 'crc_write', 'cs_2n', 'cs_second', 'mr_all_idle', 'mr_cl', 'mr_combination', 'mr_reserved', 'mr_rtp', 'mr_tccd_l',
            'mr_wr', 'pda_select', 'rd_train_mode', 'refsb_mode', 'state', 'wl_mode', 'x_clock', 'x_cmd', 'x_data', 'zq_order', 'tWPRE',
            'mpc_cs', 'tCATM_CS_Exit', 'tCATM_Entry', 'tCSL', 'tCSL_SRexit', 'tCSTM_Entry', 'tDQSS', 'tECSc', 'tINIT1', 'tINIT2', 'tINIT3',
-           'tINIT4', 'tMC_MPC_Hold', 'tMC_MPC_Setup', 'tPW_RESET', 'tRAS_max', 'tREFI_burst', 'tREFI_postpone', 'RAAMMT', 'ecs_manual', 'ecs_config', 'ppr_guard', 'ppr_entry', 'ppr_cmd', 'ppr_select'}
+           'tINIT4', 'tMC_MPC_Hold', 'tMC_MPC_Setup', 'tPW_RESET', 'tRAS_max', 'tREFI_burst', 'tREFI_postpone', 'RAAMMT', 'ecs_manual', 'ecs_config', 'ppr_guard', 'ppr_entry', 'ppr_cmd', 'ppr_select', 'mr_odtl'}
 
 
 def rules():
@@ -56,7 +56,7 @@ def run_one(bins, core, spec):
     mark = tempfile.mktemp(prefix='ddr5mut', dir=os.environ.get('TMPDIR', '/mnt/bulk/carc-scratch-models/ddr5'))
     killed, applied = [], False
     # the CHK suite first (kills nearly everything), then the others
-    order = ['chk', 'func', 'features', 'ecc', 'ppr', 'exact', 'kat', 'scenario', 'catalogue']
+    order = ['chk', 'func', 'features', 'ecc', 'ppr', 'odt', 'exact', 'kat', 'scenario', 'catalogue']
     for b in order:
         if b not in bins:
             continue

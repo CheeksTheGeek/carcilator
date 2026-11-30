@@ -12,6 +12,7 @@ pub mod generated;
 pub mod image;
 pub mod memory;
 pub mod mr;
+pub mod odt;
 #[cfg(feature = "mutation")]
 pub mod mutation;
 pub mod pins;

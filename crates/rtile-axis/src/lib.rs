@@ -21,15 +21,21 @@ pub enum Mode {
     X16,
     /// Four segments (x16 double-width; guide Tbl 49-51).
     X16W,
+    /// One 128-bit segment: the x4 ports of the 4x4 bifurcation (guide Tbl 50, single-width), four data DWs.
+    X4,
 }
 
 impl Mode {
     pub fn segs(self) -> usize {
         match self {
-            Mode::X8 => 1,
+            Mode::X8 | Mode::X4 => 1,
             Mode::X16 => 2,
             Mode::X16W => 4,
         }
+    }
+    /// Data DWs of one segment (8 = 256 bits; 4 = the x4 ports' 128 bits).
+    pub fn seg_dws(self) -> usize {
+        if self == Mode::X4 { 4 } else { SEG_DWS }
     }
     /// May a TLP start in segment `s` on the TX interface? The guide (4.3.1.4) allows `sop` only in segments 0 and 2 of the four-segment
     /// mode; the two- and one-segment modes are not spelled out: segment 0 only `[I]`.
@@ -78,20 +84,25 @@ impl Cycle {
     }
 }
 
-fn tail_dws(n: usize) -> usize {
-    if n == 0 { 0 } else { (n - 1) % SEG_DWS + 1 }
+fn tail_dws(n: usize, dws: usize) -> usize {
+    if n == 0 { 0 } else { (n - 1) % dws + 1 }
 }
 
-/// A TLP as consecutive segment slots: slot 0 carries header, prefix and the first 8 data DWs.
+/// A TLP as consecutive segment slots of 256 bits: slot 0 carries header, prefix and the first 8 data DWs.
 pub fn tlp_slots(t: &Tlp) -> Vec<Seg> {
-    let n = t.data.len().div_ceil(SEG_DWS).max(1);
+    tlp_slots_n(t, SEG_DWS)
+}
+
+/// [`tlp_slots`] for segments of `dws` data DWs (8, or 4 on the x4 ports).
+pub fn tlp_slots_n(t: &Tlp, dws: usize) -> Vec<Seg> {
+    let n = t.data.len().div_ceil(dws).max(1);
     let mut v = Vec::with_capacity(n);
     for k in 0..n {
         let mut s = Seg { sop: k == 0, eop: k + 1 == n, dvalid: !t.data.is_empty(), ..Default::default() };
-        let chunk = &t.data[(k * SEG_DWS).min(t.data.len())..((k + 1) * SEG_DWS).min(t.data.len())];
+        let chunk = &t.data[(k * dws).min(t.data.len())..((k + 1) * dws).min(t.data.len())];
         s.data[..chunk.len()].copy_from_slice(chunk);
         if s.eop && !t.data.is_empty() {
-            s.empty = (SEG_DWS - tail_dws(t.data.len())) as u8;
+            s.empty = (dws - tail_dws(t.data.len(), dws)) as u8;
         }
         if k == 0 {
             s.hvalid = true;
@@ -145,7 +156,7 @@ impl RxPacker {
                     break;
                 }
                 let t = self.q.pop_front().expect("head");
-                self.cur.extend(tlp_slots(&t));
+                self.cur.extend(tlp_slots_n(&t, self.mode.seg_dws()));
             }
             let slot = self.cur.pop_front().expect("slot");
             sops += usize::from(slot.sop);
@@ -160,18 +171,29 @@ impl RxPacker {
 }
 
 /// Decodes cycles into TLPs (TX: the Length field says where the data ends; RX: `empty` does).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Unpacker {
     open: Option<Tlp>,
     pub tx: bool,
+    dws: usize,
+}
+
+impl Default for Unpacker {
+    fn default() -> Self {
+        Unpacker::rx()
+    }
 }
 
 impl Unpacker {
     pub fn tx() -> Unpacker {
-        Unpacker { open: None, tx: true }
+        Unpacker { open: None, tx: true, dws: SEG_DWS }
     }
     pub fn rx() -> Unpacker {
-        Unpacker { open: None, tx: false }
+        Unpacker { open: None, tx: false, dws: SEG_DWS }
+    }
+    /// An unpacker for the segments of `mode` (x4 ports: four data DWs per segment).
+    pub fn for_mode(mode: Mode, tx: bool) -> Unpacker {
+        Unpacker { open: None, tx, dws: mode.seg_dws() }
     }
     pub fn push(&mut self, c: &Cycle) -> Vec<Tlp> {
         let mut out = Vec::new();
@@ -190,7 +212,7 @@ impl Unpacker {
             let Some(t) = self.open.as_mut() else { continue };
             if s.dvalid && has_data(t.hdr[0]) {
                 let rem = usize::from(tlp::length_dw(t.hdr[0])).saturating_sub(t.data.len());
-                let n = if self.tx { rem.min(SEG_DWS) } else if s.eop { SEG_DWS - usize::from(s.empty & 7) } else { SEG_DWS };
+                let n = if self.tx { rem.min(self.dws) } else if s.eop { self.dws - usize::from(s.empty & 7) } else { self.dws };
                 t.data.extend_from_slice(&s.data[..n]);
             }
             if s.eop {

@@ -3,10 +3,10 @@
 
 [[vendor_default]]
 name = "tRAS"
-value = 33.0
+value = 30.0
 unit = "ns"
 defined_here = true
-why = "min; must fit MR4 RAS (6..63 nCK)"
+why = "min; must fit MR4 RAS (4..63 nCK) at every data rate (63 x 0.5 ns = 31.5 ns at 8 Gb/s)"
 
 [[vendor_default]]
 name = "tRP"
@@ -17,7 +17,7 @@ why = ""
 
 [[vendor_default]]
 name = "tRC"
-value = 47.0
+value = 44.0
 unit = "ns"
 defined_here = true
 why = "= tRAS + tRP"

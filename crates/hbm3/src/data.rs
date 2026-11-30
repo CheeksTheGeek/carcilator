@@ -470,8 +470,8 @@ impl Channel {
             let b = &mut self.dp[d].bursts[bi];
             b.off.get_or_insert(res);
             b.seen |= 1u64 << su;
-            if (su % 2 == 0) != rising {
-                self.report(Rule::wdqs_edge, None, None, format!("DWORD{d} WDQS slot {su} polarity wrong (expected {})", if su % 2 == 0 { "rising" } else { "falling" }));
+            if su.is_multiple_of(2) != rising {
+                self.report(Rule::wdqs_edge, None, None, format!("DWORD{d} WDQS slot {su} polarity wrong (expected {})", if su.is_multiple_of(2) { "rising" } else { "falling" }));
             }
             let b = &self.dp[d].bursts[bi];
             if b.write {
@@ -627,7 +627,7 @@ impl Channel {
             {
                 rdqs = true;
             }
-            if su >= 8 && su < 16 {
+            if (8..16).contains(&su) {
                 data = Some((bi, su - 8));
             }
             if let Some(ps) = b.par_shift

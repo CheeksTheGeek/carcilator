@@ -53,9 +53,9 @@ pub struct Vendor {
 impl Default for Vendor {
     fn default() -> Self {
         Vendor {
-            tras_ps: 33_000,
+            tras_ps: 30_000,
             trp_ps: 14_000,
-            trc_ps: 47_000,
+            trc_ps: 44_000,
             trcdrd_ps: 14_000,
             trcdwr_ps: 10_000,
             trrdl_ps: 4_000,
@@ -190,7 +190,7 @@ impl Config {
         if tck_ps < rate.tck_min_ps {
             return Err(ConfigError::TckBelowMin { tck_ps, min_ps: rate.tck_min_ps });
         }
-        if tck_ps % 4 != 0 {
+        if !tck_ps.is_multiple_of(4) {
             return Err(ConfigError::TckNotMultipleOf4(tck_ps));
         }
         if tck_ps > 20_000 {

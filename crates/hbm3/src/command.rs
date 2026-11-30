@@ -223,7 +223,6 @@ pub fn encode_col(c: &ColCmd) -> (u16, u16) {
         ColCmd::Rd { bank, col, ap } | ColCmd::Wr { bank, col, ap } => {
             let rd = matches!(c, ColCmd::Rd { .. });
             let first = 1u16
-                | (!rd as u16 * 0) << 1
                 | (rd as u16) << 2
                 | (*ap as u16) << 3
                 | (bank.pc as u16) << 4
@@ -234,7 +233,7 @@ pub fn encode_col(c: &ColCmd) -> (u16, u16) {
             (first, second)
         }
         ColCmd::Mrs { ma, op } => {
-            let first = ((ma >> 4) & 1) as u16 * 8 | ((op >> 5) & 1) as u16 * 16 | ((op >> 6) & 1) as u16 * 32 | ((op >> 7) & 1) as u16 * 64 | (ma & 1) as u16 * 128;
+            let first = (((ma >> 4) & 1) as u16 * 8) | (((op >> 5) & 1) as u16 * 16) | (((op >> 6) & 1) as u16 * 32) | (((op >> 7) & 1) as u16 * 64) | ((ma & 1) as u16 * 128);
             let second = ((ma >> 1) & 7) as u16 | ((op & 0x1f) as u16) << 3;
             (first, second)
         }

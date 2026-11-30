@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! JESD238B.01 HBM3 DRAM channel model at the pins (docs/design/hbm3.md).
 
+#![allow(clippy::result_unit_err)]
+
 pub mod cmd;
 pub mod command;
 pub mod config;

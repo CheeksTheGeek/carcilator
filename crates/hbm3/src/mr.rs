@@ -197,11 +197,10 @@ pub fn reserved_problems(ma: u8, op: u8, channel: u8) -> Vec<String> {
                 p.push("MR13 is RFU (Table 25)".into());
             }
         }
-        14 | 15 => {
-            if f(7, 1) == 1 || f(0, 1) == 1 {
+        14 | 15
+            if (f(7, 1) == 1 || f(0, 1) == 1) => {
                 p.push(format!("MR{ma} OP7/OP0 RFU (Tables 26/27)"));
             }
-        }
         _ => {}
     }
     p

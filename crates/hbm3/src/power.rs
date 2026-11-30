@@ -77,11 +77,10 @@ impl Channel {
         if let Ok(lv) = ck_level(p) {
             let static_low = lv == Some(false);
             if static_low {
-                if self.pow.ck_static_since.is_none() || self.ck_level != Some(false) {
-                    if self.ck_level != Some(false) {
+                if (self.pow.ck_static_since.is_none() || self.ck_level != Some(false))
+                    && self.ck_level != Some(false) {
                         self.pow.ck_static_since = Some(t);
                     }
-                }
             } else if lv.is_some() {
                 self.pow.ck_static_since = None;
             }

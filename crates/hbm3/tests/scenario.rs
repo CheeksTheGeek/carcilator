@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Pin-level scenarios: initialization, write then read back, refresh.
+#![allow(clippy::field_reassign_with_default)]
 mod common;
 use common::*;
 

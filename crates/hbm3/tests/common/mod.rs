@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Pin-level test bench for the HBM3 channel: schedules R/C beats by half-cycle index, CK, WDQS and DQ events at absolute times and
 //! feeds every distinct event time to `Channel::eval`.
-#![allow(dead_code)]
+#![allow(dead_code, clippy::field_reassign_with_default)]
 
 use hbm3::command::{BankAddr, ColCmd, RowCmd, act_beat2, act_beat3, apar_for, encode_col, encode_row};
 use hbm3::{Bits, Channel, Config, PinsIn, PinsOut, Rule, Violation};
 use std::collections::BTreeMap;
 
 mod chk;
+#[allow(unused_imports)]
 pub use chk::*;
 
 type Mutator = Box<dyn Fn(&mut PinsIn)>;
@@ -242,7 +243,9 @@ impl Bench {
     // ----------------------------------------------------------------------------------------------- init
     /// RESET_n / CK sequence of §4.1 followed by MR1-MR5, MR0, MR8, MR9 and the wait for tMOD; leaves `cur` at the first free rising edge.
     pub fn init(&mut self) {
-        self.init_with(&InitKnobs::default());
+        let mut k = InitKnobs::default();
+        k.pattern_ps = 2 * self.tck;
+        self.init_with(&k);
     }
 
     pub fn init_with(&mut self, k: &InitKnobs) {
@@ -298,7 +301,7 @@ impl Bench {
         self.run_to(e + 60);
         if k.mrs_delay_ps == u64::MAX {
             self.cur = e + 61;
-            if self.cur % 2 == 0 {
+            if self.cur.is_multiple_of(2) {
                 self.cur += 1;
             }
             return;
@@ -309,11 +312,11 @@ impl Bench {
             while self.edge(h + 2) < t_e + k.mrs_delay_ps {
                 h += 2;
             }
-            if h % 2 == 0 {
+            if h.is_multiple_of(2) {
                 h += 1;
             }
         } else {
-            while self.edge(h) < t_e + k.mrs_delay_ps || h % 2 == 0 {
+            while self.edge(h) < t_e + k.mrs_delay_ps || h.is_multiple_of(2) {
                 h += 1;
             }
         }
@@ -335,7 +338,7 @@ impl Bench {
             h += 2 * 12;
         }
         h += 2 * 40;
-        if h % 2 == 0 {
+        if h.is_multiple_of(2) {
             h += 1;
         }
         self.run_to(h);
@@ -559,6 +562,7 @@ impl Default for InitKnobs {
     }
 }
 
+#[allow(unused_macros)]
 macro_rules! chk {
     ($name:ident, $rule:expr, [$($comp:expr),*], $f:expr) => {
         mod $name {

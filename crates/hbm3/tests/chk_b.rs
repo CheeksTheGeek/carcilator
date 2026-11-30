@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! CHK-HBM3 (b): power modes, clock and command/address pin timing, strobes and data, parity, initialization.
+#![allow(clippy::field_reassign_with_default)]
 #[macro_use]
 mod common;
 use common::*;

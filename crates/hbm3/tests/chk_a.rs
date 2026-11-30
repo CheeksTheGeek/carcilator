@@ -2,6 +2,7 @@
 //! CHK-HBM3 (a): row, column, refresh, RFM and mode-register rules. Each rule has a negative run one lattice step inside its limit
 //! (the limit comes from `Channel::limit_hc`) and a positive run at the limit; `[..]` lists rules that necessarily fire with the
 //! positive run (documented shadowing).
+#![allow(clippy::field_reassign_with_default)]
 #[macro_use]
 mod common;
 use common::*;
@@ -416,7 +417,7 @@ fn mrs_case(bad: bool, ma: u8, good: u8, wrong: u8) -> Bench {
 }
 chk!(mr_reserved, Rule::mr_reserved, [], |bad| mrs_case(bad, 1, 6, 3));
 chk!(mr_wr, Rule::mr_wr, [], |bad| mrs_case(bad, 3, 23, 22));
-chk!(mr_ras, Rule::mr_ras, [], |bad| mrs_case(bad, 4, 53, 52));
+chk!(mr_ras, Rule::mr_ras, [], |bad| mrs_case(bad, 4, 48, 47));
 chk!(mr_rtp, Rule::mr_rtp, [], |bad| mrs_case(bad, 5, 4, 3));
 chk!(mr_latency, Rule::mr_latency, [], |bad| mrs_case(bad, 2, 6, 5));
 chk!(mr_combination, Rule::mr_combination, [], |bad| mrs_case(bad, 9, 0b010, 0b100));

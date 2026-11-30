@@ -5,6 +5,7 @@
 Usage: test_check_ports.py <scratch dir>"""
 import glob
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,6 +34,9 @@ def main():
             'swap two ports': lambda ls: ls[:i_port + 1] + [ls[i_port + 2], ls[i_port + 1]] + ls[i_port + 3:],
             'drop a header tie entry': lambda ls: [l for l in ls if not l.startswith('//   p0_serr_out_o')],
         }
+        if 'p1_link_up_o' in text:
+            mutants['rename a port of Port 1'] = lambda ls: [l.replace('p1_link_up_o', 'p9_link_up_o') for l in ls]
+            mutants['drop the second foreign core'] = lambda ls: re.sub(r'module \w+_core_p1\s*#\(.*?endmodule', '', '\n'.join(ls), flags=re.S).split('\n')
         for k, m in mutants.items():
             mp = out + '.mut'
             open(mp, 'w').write('\n'.join(m(lines)))

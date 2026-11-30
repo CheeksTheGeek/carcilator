@@ -41,6 +41,8 @@ pub struct PtileCfg {
     pub dsn: u64,
     /// `+PTILE_FLR_LIMIT=<cycles>`: the checker's bound for an FLR completion (PT-FL-01 / PT-FL-06; default 100 ms at 250 MHz).
     pub flr_limit: Option<u64>,
+    /// Which port of a bifurcated IP this core is (0 for a single-port IP).
+    pub port: u8,
 }
 
 impl PtileCfg {
@@ -54,7 +56,7 @@ impl PtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None }
+        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, port: 0 }
     }
 }
 
@@ -180,6 +182,14 @@ impl PtileCore {
         let mut ck = CheckCfg::new(cfg.mode);
         ck.bars = c.bars.iter().enumerate().fold(0u8, |m, (i, b)| if b.size != 0 { m | 1 << i } else { m });
         ck.funcs = 1;
+        ck.port = cfg.port;
+        ck.lanes = c.link_width as u8;
+        // Completion buffer of the port (guide Tbl 59): Port 0 1144, Port 1 572, Ports 2 and 3 286 header credits
+        ck.cpl_hdr_depth = match cfg.port {
+            0 => 1144,
+            1 => 572,
+            _ => 286,
+        };
         if let Some(m) = &c.multi {
             ck.funcs = m.pfs;
             ck.sriov = m.total_vfs() > 0;

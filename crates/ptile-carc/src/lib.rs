@@ -18,6 +18,11 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use pcie4_axis::bits::{get_bits, set_bits};
 use pcie4_carc::cfg::CoreCfg;
 use ptile_axis::{Cycle, Mode, Seg};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Ports of this simulation (every foreign instance counts itself) and those whose host program has passed: the simulation ends with the last one.
+static TOTAL: AtomicUsize = AtomicUsize::new(0);
+static DONE: AtomicUsize = AtomicUsize::new(0);
 
 pub use crate::core::PtileCore as Core;
 
@@ -62,7 +67,7 @@ struct Ports {
     pm_state: usize,
     pm_dstate: usize,
     flr_rcvd: usize,
-    tag10: usize,
+    tag10: Option<usize>,
     flr_rcvd_vf: usize,
     flr_rcvd_pf_num: usize,
     flr_rcvd_vf_num: usize,
@@ -77,6 +82,8 @@ pub struct PtileCore {
     mode: Mode,
     instance: String,
     stopped: bool,
+    port: usize,
+    multi: bool,
 }
 
 // SAFETY: as `pcie4_carc::Pcie4Core`: everything reachable through `Rc`/`RefCell` (the engines, their programs and mailboxes) is created
@@ -194,7 +201,9 @@ impl PtileCore {
         io.set_output(p.pm_state, u64::from(o.pm_state));
         io.set_output(p.pm_dstate, u64::from(o.pm_dstate));
         io.set_output(p.flr_rcvd, u64::from(o.flr_rcvd_pf));
-        io.set_output(p.tag10, u64::from(o.tag10_en));
+        if let Some(t) = p.tag10 {
+            io.set_output(t, u64::from(o.tag10_en));
+        }
         io.set_output(p.flr_rcvd_vf, u64::from(o.flr_rcvd_vf));
         io.set_output(p.flr_rcvd_pf_num, u64::from(o.flr_rcvd_pf_num));
         io.set_output(p.flr_rcvd_vf_num, u64::from(o.flr_rcvd_vf_num));
@@ -210,26 +219,33 @@ impl Foreign for PtileCore {
         let base = CoreCfg::from_params(&|n| init.param_int(n))
             .unwrap_or_else(|e| panic!("ptile: {}: unsupported IP configuration: {}", init.instance, e.0));
         let mut cfg = PtileCfg::new(base, mode);
-        let core = pcie4_carc::build_core(init, cfg.core.clone());
-        let num = |n: &str| init.plusarg(n).map(|v| v.parse::<u32>().unwrap_or_else(|_| panic!("ptile: {}: +{n}{v}: not an integer", init.instance)));
+        let port = init.param_int("PORT").unwrap_or(0);
+        let nports = init.param_int("NPORTS").unwrap_or(1);
+        let prefix = if nports > 1 { format!("PORT{port}_") } else { String::new() };
+        let pa = |n: &str| -> Option<&str> { if nports > 1 { init.plusarg(&format!("{prefix}{n}")).or_else(|| init.plusarg(n)) } else { init.plusarg(n) } };
+        cfg.port = port as u8;
+        TOTAL.fetch_add(1, Ordering::SeqCst);
+        let core = pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix);
+        let num = |n: &str| pa(n).map(|v| v.parse::<u32>().unwrap_or_else(|_| panic!("ptile: {}: +{n}{v}: not an integer", init.instance)));
         if let Some(l) = num("PTILE_RX_LAT=") {
             assert!(l <= 27, "ptile: {}: +PTILE_RX_LAT={l}: the guide's readyLatency is at most 27", init.instance);
             cfg.rx_lat = l;
         }
-        if let Some(v) = init.plusarg("PTILE_TX_STALL=") {
+        if let Some(v) = pa("PTILE_TX_STALL=") {
             let (a, b) = v.split_once(',').unwrap_or_else(|| panic!("ptile: {}: +PTILE_TX_STALL={v}: want <period>,<low>", init.instance));
             cfg.tx_stall = (a.parse().expect("period"), b.parse().expect("low"));
         }
         cfg.dsn = (init.param_int("DSN_DW2").unwrap_or(0) as u64 & 0xffff_ffff) << 32 | (init.param_int("DSN_DW1").unwrap_or(0) as u64 & 0xffff_ffff);
-        cfg.check = init.plusarg("PTILE_CHECK").is_some_and(|v| v != "=0");
-        cfg.trace = init.plusarg("PTILE_TRACE").is_some_and(|v| v != "=0");
-        cfg.infer_warn = init.plusarg("PTILE_INFER_WARN").is_some_and(|v| v != "=0");
+        cfg.check = pa("PTILE_CHECK").is_some_and(|v| v != "=0");
+        cfg.trace = pa("PTILE_TRACE").is_some_and(|v| v != "=0");
+        cfg.infer_warn = pa("PTILE_INFER_WARN").is_some_and(|v| v != "=0");
         cfg.flr_limit = num("PTILE_FLR_LIMIT=").map(u64::from);
         let shell = Shell::new(cfg, core).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance));
-        let port = init.param_int("PORT").unwrap_or(0);
         let i = |n: &str| idx(init, false, n);
-        let ip = |n: &str| idx(init, false, &format!("p{port}_{n}"));
-        let op = |n: &str| idx(init, true, &format!("p{port}_{n}"));
+        // (the foreign modules of all ports share one signature, and the simulator may name the ports of every instance after the first of them:
+        // look the port up under this port's name, then under Port 0's)
+        let ip = |n: &str| init.input_index(&format!("p{port}_{n}")).unwrap_or_else(|| idx(init, false, &format!("p0_{n}")));
+        let op = |n: &str| init.output_index(&format!("p{port}_{n}")).unwrap_or_else(|| idx(init, true, &format!("p0_{n}")));
         let p = Ports {
             sys_reset_n: i("sys_reset_n"),
             rx_ready: ip("rx_st_ready_i"),
@@ -269,7 +285,7 @@ impl Foreign for PtileCore {
             pm_state: op("pm_state_o"),
             pm_dstate: op("pm_dstate_o"),
             flr_rcvd: op("flr_rcvd_pf_o"),
-            tag10: op("10bits_tag_req_en_o"),
+            tag10: init.output_index(&format!("p{port}_10bits_tag_req_en_o")).or_else(|| init.output_index("p0_10bits_tag_req_en_o")),
             flr_rcvd_vf: op("flr_rcvd_vf_o"),
             flr_rcvd_pf_num: op("flr_rcvd_pf_num_o"),
             flr_rcvd_vf_num: op("flr_rcvd_vf_num_o"),
@@ -277,7 +293,7 @@ impl Foreign for PtileCore {
             flr_completed_pf_num: ip("flr_completed_pf_num_i"),
             flr_completed_vf_num: ip("flr_completed_vf_num_i"),
         };
-        PtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false }
+        PtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, port: port as usize, multi: nports > 1 }
     }
 
     /// Time-0 outputs: link down, every interface idle (no output is ever left X).
@@ -317,7 +333,15 @@ impl Foreign for PtileCore {
         let out = self.shell.tick(&inp);
         self.drive(io, &out);
         for l in &out.log {
-            io.print(&format!("{l}\n"));
+            // several ports: the verdict lines say which port they are (`PCIE4: PASS (port 1: dma_e2e: 20 checks)`)
+            if self.multi && (l.starts_with("PCIE4: PASS (") || l.starts_with("PCIE4: FAIL (")) {
+                let (head, rest) = l.split_at(13);
+                io.print(&format!("{head}port {}: {rest}\n", self.port));
+            } else if self.multi && l.starts_with("PTILE-CHK: PASS (") {
+                io.print(&format!("PTILE-CHK: PASS (port {}: {}\n", self.port, &l["PTILE-CHK: PASS (".len()..]));
+            } else {
+                io.print(&format!("{l}\n"));
+            }
         }
         if let Some(f) = &out.fatal {
             self.stopped = true;
@@ -326,7 +350,9 @@ impl Foreign for PtileCore {
         } else if let Some(pass) = out.done {
             self.stopped = true;
             if pass {
-                io.finish();
+                if DONE.fetch_add(1, Ordering::SeqCst) + 1 >= TOTAL.load(Ordering::SeqCst) {
+                    io.finish();
+                }
             } else {
                 io.fatal(&format!("ptile: {}: the host program failed", self.instance));
             }

@@ -320,6 +320,18 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             t.vf_num = 0;
             place(s, 200, true, &[t], M);
         }),
+        ("PT-MP-01", |s, c| {
+            c.port = 1;
+            let mut r = mrd(0x1000, 4, 6);
+            r.hdr[0] |= 1 << 19; // T8 on Port 1
+            place(s, 150, false, &[r], M);
+        }),
+        ("PT-MP-02", |s, c| {
+            c.lanes = 8;
+            for x in s.iter_mut().filter(|x| x.tl_add == 0x1c) {
+                x.tl_ctl = 0x10; // x16 reported by an x8 port
+            }
+        }),
     ]
 }
 

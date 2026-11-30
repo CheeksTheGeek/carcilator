@@ -120,6 +120,18 @@ Hard IP reconfiguration interface.
 | PT-FL-07 | A | `flr_completed_vf_i` is a one-cycle pulse with `flr_completed_pf_num_i` / `flr_completed_vf_num_i` naming the VF whose FLR is pending | 4.2.2.2 Tbl 49 |
 | PT-FL-08 | M | `[I]` between the FLR notification of a function and the application's completion the IP delivers no TLP for it (posted requests discarded, non-posted answered Unsupported Request, completions discarded as unexpected); the checker allows 64 cycles for TLPs already queued | 3.2.1.4 |
 
+## Port bifurcation: 2x8 and 4x4 (683059 2.1, 3.1 Tbl 12, 4.1, 4.4 Tbl 51, 4.4.8 Tbl 58 / 59)
+
+Every port of a bifurcated IP is a complete, independent interface `p<n>_...` (own Avalon-ST, link, configuration space, FLR, interrupts, reset status); the clock
+`coreclkout_hip`, `refclk`, `pin_perst_n`, `ninit_done` and the serial lanes are shared (F.2 Constraint 1: all ports on the clock domain of Port 0). Port 0 of a 2x8 is the x16
+core running x8 (one 256-bit segment); Port 1 is the x8 core. `[I]` The guide offers the x4 ports (4x4) in Root Port mode only (Tbl 45, Tbl 51 note): the shell instantiates them
+as endpoints with the Port 0 EP sideband (a model extension). An x4 port carries 128-bit data, 128-bit header, 32-bit prefix; `[I]` `rx_st_empty_o` is 2 bits there.
+
+| ID | who | rule | source |
+|---|---|---|---|
+| PT-MP-01 | A | a port other than Port 0 has no 10-bit tag requester: its non-posted requests use tags 0..255 (T9 / T8 clear); Port 0's tags are checked by PT-ID-02 / PT-ID-06 | 4.4.8 Tbl 58 |
+| PT-MP-02 | M | the negotiated link width a port reports in `tl_cfg` 0x1C does not exceed the lanes of the port (x8 ports 8, x4 ports 4) | 3.1 Tbl 12, 4.10 Tbl 74 |
+
 ## R-tile deltas (683501 v26.1.1): interface differences that make an R-tile shell a different shape
 
 Not implemented as a shell (gap); recorded so a later shell does not guess. All from `4.3.1` unless noted.

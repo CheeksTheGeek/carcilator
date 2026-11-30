@@ -33,7 +33,8 @@ module ptile_ref_sr #(
   parameter integer MSIX_TBL_OFF = 32'hE000,
   parameter integer MSIX_PBA_OFF = 32'hF800,
   parameter integer CII = 0,                 // 1: follow the VFs' configuration through the CII
-  parameter integer VSEC = 0                 // 1: implement the Intel VSEC register window (config 0xD00..0xD3F) through the CII
+  parameter integer VSEC = 0,                // 1: implement the Intel VSEC register window (config 0xD00..0xD3F) through the CII
+  parameter integer PORTID = 0               // the port of a bifurcated IP this application serves: +PTILE_FAULT applies to port +PTILE_FAULT_PORT (default 0) only
 ) (
   input  wire clk,
   input  wire reset_status_n,
@@ -93,8 +94,12 @@ module ptile_ref_sr #(
   localparam integer IRQW = 30 * NPF + 20;   // tl_cfg sweeps every PF: wait one and a half sweeps before the enable / mask bits are looked at
 
   // fault injection for the checker tests (+PTILE_FAULT=<n>, tools/ptile/faults.py); 0 = a correct application
-  integer FAULT;
-  initial if (!$value$plusargs("PTILE_FAULT=%d", FAULT)) FAULT = 0;
+  integer FAULT, FPORT;
+  initial begin
+    if (!$value$plusargs("PTILE_FAULT=%d", FAULT)) FAULT = 0;
+    if (!$value$plusargs("PTILE_FAULT_PORT=%d", FPORT)) FPORT = 0;
+    if (FPORT != PORTID) FAULT = 0;
+  end
   // a fault 20..23 targets this context (default: the first VF)
   integer FCTX;
   initial if (!$value$plusargs("PTILE_FAULT_CTX=%d", FCTX)) FCTX = NPF;
@@ -259,7 +264,7 @@ module ptile_ref_sr #(
       wp_v = f_wp;
       for (s = 0; s < NSEG; s = s + 1) begin
         if (rx_st_valid[s]) begin
-          f_data[wp_v[7:0]] <= rx_st_data[s*SW +: SW];
+          f_data[wp_v[7:0]] <= 256'(rx_st_data[s*SW +: SW]);
           f_hdr[wp_v[7:0]]  <= rx_st_hdr[s*128 +: 128];
           f_flag[wp_v[7:0]] <= {rx_st_bar_range[s*3 +: 3], 3'(rx_st_empty[s*EW +: EW]), rx_st_eop[s], rx_st_sop[s], 1'b0};
           f_ctx[wp_v[7:0]]  <= ctx_of(rx_st_func_num[s*3 +: 3], rx_st_vf_active[s], rx_st_vf_num[s*11 +: 11]);
@@ -339,7 +344,7 @@ module ptile_ref_sr #(
   wire [7:0]   cur_ctx  = f_ctx[f_rp[7:0]];
   wire         cur_sop = cur_flag[1];
   wire         cur_eop = cur_flag[2];
-  wire [2:0]   cur_empty = {1'b0, cur_flag[4:3]} | (EW == 3 ? {cur_flag[5], 2'b00} : 3'b000);
+  wire [2:0]   cur_empty = cur_flag[5:3];
   wire [2:0]   cur_bar = cur_flag[8:6];
   wire [2:0]   h_fmt = cur_hdr[127:125];
   wire [4:0]   h_type = cur_hdr[124:120];

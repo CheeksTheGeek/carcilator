@@ -18,8 +18,8 @@ Per-port interfaces carry the bifurcation prefix `p0_` (x16 core), `p1_` (x8), `
 in two configurations: `x16` (1x16: two 256-bit segments, 512-bit data, 256-bit header, 64-bit prefix) and `x8` (1x8 on the x16 core:
 one segment, 256/128/32 bits). Gen3 x16 EP may also run a single 256-bit segment (guide Tbl 45 note 4): not generated (gap).
 The VF error flag interface (guide 3.2.1.2.1, SR-IOV only) is generated only for an SR-IOV configuration (its own table below).
-The x8 (Port 1) and x4 (Ports 2/3) cores have the same interface with `p1_`/`p2_`/`p3_`, 256/128-bit data and the widths of Tbl 51;
-multi-port (2x8, 4x4) shells are not generated (gap).
+The x8 (Port 1) and x4 (Ports 2/3) cores have the same interface with `p1_`/`p2_`/`p3_`, 256/128-bit data and the widths of Tbl 51; the
+`2x8` and `4x4` modes of `gen_shell.py` generate them (section "Port bifurcation" below).
 
 | port | dir | x16 | x8 | group | source | note |
 |---|---|---|---|---|---|---|
@@ -108,6 +108,22 @@ multi-port (2x8, 4x4) shells are not generated (gap).
 | `p0_hip_reconfig_write_i` | input | 1 | 1 | reconfig | 683059 v26.1.1 4.12 Tbl 77 |  |
 | `p0_hip_reconfig_writedata_i` | input | 8 | 8 | reconfig | 683059 v26.1.1 4.12 Tbl 77 |  |
 | `p0_hip_reconfig_waitrequest_o` | output | 1 | 1 | reconfig | 683059 v26.1.1 4.12 Tbl 77 |  |
+
+## Port bifurcation (guide 3.1 Tbl 12, 4.1, 4.4 Tbl 51, F.2)
+
+Modes (`ptile_mode`): `x16` (1x16), `x8` (1x8 on the x16 core), `2x8` (Ports 0 and 1 x8, 256-bit data), `4x4` (Ports 0..3 x4, 128-bit data). **[I]** The guide has
+the x4 ports in Root Port mode only (Tbl 45, Tbl 51 note); the shell instantiates them as endpoints with the Port 0 EP sideband. Shared ports: `coreclkout_hip`,
+`refclk`, `pin_perst_n`, `ninit_done`, the serial lanes (16 in `2x8` / `4x4`: the lane map of Tbl 12 is not modelled, the lanes are not read), `vf_err_overflow_o` and
+the `user_*` VF error inputs. Per port `p<k>_`: every row of the table above with `p0_` replaced; the exceptions: `p<k>_10bits_tag_req_en_o` only on Port 0 (the x8 and
+x4 controllers have no 10-bit tag requester), the VF error flag sets only on Port 0 (Port 1 has two sets in the guide: gap), x4 `rx_st_data_o` / `tx_st_data_i` 128 bit,
+`rx_st_empty_o` 2 bit (**I**). Per-port independent warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`, F.2) are not modelled: one PERST# resets every port.
+
+| mode | ports | width classes | serial lanes | ports in the generated shell |
+|---|---|---|---|---|
+| `x16` | 1 | x16 | 16 | 85 |
+| `x8` | 1 | x8 | 8 | 85 |
+| `2x8` | 2 | x8, x8 | 16 | 161 |
+| `4x4` | 4 | x4, x4, x4, x4 | 16 | 313 |
 
 ## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)
 

@@ -3,10 +3,10 @@
 """The fault table of the P-tile reference applications: each entry is a value of the FAULT parameter of rtl/ptile_ref (binary tag x8) or
 rtl/ptile_ref_sr (the other tags) that makes the application break one rule of docs/ref/intel_ptile_rules.md; a run with it must end with
 `PTILE-CHK <rule>` (never a timeout).
-Usage: faults.py --list | --id <name> | --rule <name> | --args <name> | --host <name> | --tag <name>"""
+Usage: faults.py --list | --id <name> | --rule <name> | --args <name> | --host <name> | --tag <name> | --port <name>"""
 import sys
 
-# name: (FAULT value, rule, extra run plusargs, host program, binary tag)
+# name: (FAULT value, rule, extra run plusargs, host program, binary tag[, port the fault is in])
 # binary tags: x8 = samples/ptile_x8.json with rtl/ptile_ref; sr8 = samples/ptile_x8_sriov.json (2 PFs, 4 + 2 VFs) with rtl/ptile_ref_sr
 FAULTS = {
     'extra-data-cycle': (1, 'PT-FR-07', '', 'dma_e2e', 'x8'),
@@ -27,15 +27,20 @@ FAULTS = {
     'vf-not-enabled': (21, 'PT-VF-02', '', 'ptile_sriov', 'sr8'),
     'vf-flr-never-completed': (22, 'PT-FL-06', '+PTILE_FLR_LIMIT=6000', 'ptile_vf_flr', 'sr8'),
     'vf-flr-wrong-vf': (23, 'PT-FL-07', '', 'ptile_vf_flr', 'sr8'),
+    # bifurcation: the fault is injected in the application of one port (+PTILE_FAULT_PORT), the run must end in THAT port's checker
+    'port1-valid-not-ready': (2, 'PT-RD-01', '+PTILE_TX_STALL=9,4 +PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1),
+    'port1-10bit-tag': (16, 'PT-MP-01', '+PTILE_FAULT_PORT=1', 'dma_e2e', 'mp2x8', 1),
+    'port2-over-mps': (4, 'PT-ID-03', '+PTILE_FAULT_PORT=2', 'dma_e2e', 'mp4x4', 2),
+    'port3-tag-reuse': (5, 'PT-ID-02', '+PTILE_FAULT_PORT=3', 'dma_e2e', 'mp4x4', 3),
 }
 
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a == ['--list']:
         print('\n'.join(FAULTS))
-    elif len(a) == 2 and a[1] in FAULTS and a[0] in ('--id', '--rule', '--args', '--host', '--tag'):
+    elif len(a) == 2 and a[1] in FAULTS and a[0] in ('--id', '--rule', '--args', '--host', '--tag', '--port'):
         f = FAULTS[a[1]]
-        print({'--id': f[0], '--rule': f[1], '--args': f'+PTILE_FAULT={f[0]} {f[2]}'.strip(), '--host': f[3], '--tag': f[4]}[a[0]])
+        print({'--id': f[0], '--rule': f[1], '--args': f'+PTILE_FAULT={f[0]} {f[2]}'.strip(), '--host': f[3], '--tag': f[4], '--port': f[5] if len(f) > 5 else 0}[a[0]])
     else:
         print(__doc__, file=sys.stderr)
         raise SystemExit(1)

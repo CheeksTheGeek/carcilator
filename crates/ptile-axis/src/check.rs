@@ -22,6 +22,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-FL-01", "A"), ("PT-FL-02", "M"), ("PT-FL-03", "A"), ("PT-FL-04", "M"), ("PT-ER-01", "A"),
     ("PT-VF-01", "A"), ("PT-VF-02", "A"), ("PT-VF-03", "M"), ("PT-VF-04", "M"),
     ("PT-FL-05", "M"), ("PT-FL-06", "A"), ("PT-FL-07", "A"), ("PT-FL-08", "M"),
+    ("PT-MP-01", "A"), ("PT-MP-02", "M"),
 ];
 
 /// Rules whose statement rests on an `[I]` in the document.
@@ -128,6 +129,10 @@ pub struct CheckCfg {
     /// Enabled physical functions.
     pub funcs: u8,
     pub sriov: bool,
+    /// Which port of a bifurcated IP this is (0..3); ports 1..3 are the x8 / x4 controllers.
+    pub port: u8,
+    /// Lanes of this port (0 = not checked).
+    pub lanes: u8,
     /// TotalVFs of each PF (SR-IOV).
     pub vfs: [u16; 8],
     /// The guide's 100 ms limit for a VF FLR completion, in `coreclkout_hip` cycles (same default as `flr_limit`).
@@ -162,6 +167,8 @@ impl CheckCfg {
             mode,
             funcs: 1,
             sriov: false,
+            port: 0,
+            lanes: 0,
             vfs: [0; 8],
             flr_limit_vf: 25_000_000,
             flr_discard: false,
@@ -587,7 +594,9 @@ impl Checker {
         if np && ty != 0b00100 {
             let t8 = (t.hdr[1] >> 8 & 0xff) as u16;
             let t10 = if bit(dw0, 23) || bit(dw0, 19) { u16::from(bit(dw0, 23)) << 9 | u16::from(bit(dw0, 19)) << 8 | t8 } else { t8 };
-            if t10 >= 256 && !self.tag10_en {
+            if t10 >= 256 && self.cfg.port > 0 {
+                self.v("PT-MP-01", format!("tag {t10:#x} on port {}: the x8 / x4 controllers of Ports 1..3 have no 10-bit tag requester, tags are 0..255", self.cfg.port));
+            } else if t10 >= 256 && !self.tag10_en {
                 self.v("PT-ID-06", format!("tag {t10:#x} uses the 10-bit tag bits while p0_10bits_tag_req_en_o is low"));
             }
             if t10 > 767 {
@@ -752,6 +761,9 @@ impl Checker {
         }
         if s.tl_add == 0x1c {
             let w = s.tl_ctl & 0x3f;
+            if self.cfg.lanes != 0 && w > u16::from(self.cfg.lanes) {
+                self.v("PT-MP-02", format!("tl_cfg 0x1C negotiated link width x{w} on a port of {} lane(s)", self.cfg.lanes));
+            }
             if !matches!(w, 1 | 2 | 4 | 8 | 16) {
                 self.v("PT-CF-02", format!("tl_cfg 0x1C negotiated link width {w:#x} is not x1/x2/x4/x8/x16"));
             }

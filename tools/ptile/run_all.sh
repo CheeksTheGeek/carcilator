@@ -38,6 +38,10 @@ expect_pass() {
   local log=$S/$1.run.log
   grep -q '^PCIE4: PASS' "$log" && grep -q '^PTILE-CHK: PASS' "$log" && [ "$rc" -eq 0 ] || fail=1
 }
+expect_pass_n() {  # label ports: every port ends with PCIE4: PASS and PTILE-CHK: PASS
+  local log=$S/$1.run.log
+  [ "$(grep -c '^PCIE4: PASS' "$log")" = "$2" ] && [ "$(grep -c '^PTILE-CHK: PASS' "$log")" = "$2" ] && [ "$rc" -eq 0 ] || { echo "    (expected $2 PASS lines of each kind)"; fail=1; }
+}
 expect_fail() {  # label rule-regex
   local log=$S/$1.run.log
   if [ "$rc" -ne 0 ] && grep -q "^PCIE4: FAIL.*$2" "$log" && ! grep -q '^PCIE4: PASS' "$log"; then echo "    (expected failure naming '$2': seen)"
@@ -91,6 +95,17 @@ if [[ " $MODES " == *" x16 "* ]]; then
     l="sr16-ptile_sriov-$path"; run "$l" sr16 ptile_sriov +PCIE4_PATH=$path; expect_pass "$l"
   done
 fi
+# bifurcation: 2x8 and 4x4, a host program per port (+PORT<n>_PCIE4_HOST), traffic on every port, TX jitter and RX readyLatency at both extremes
+if [[ " $MODES " == *" x8 "* ]]; then
+  build mp2x8 "$HERE/tools/ptile/samples/ptile_2x8.json" && for path in composed fast; do
+    l="mp2x8-$path"; run "$l" mp2x8 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 2
+    l="mp2x8-$path-flr-msix"; run "$l" mp2x8 ptile_flr +PORT1_PCIE4_HOST=msix_pba +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=7,3; expect_pass_n "$l" 2
+  done
+  build mp4x4 "$HERE/tools/ptile/samples/ptile_4x4.json" && for path in composed fast; do
+    l="mp4x4-$path"; run "$l" mp4x4 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=msix_pba +PORT3_PCIE4_HOST=ptile_intx +PCIE4_PATH=$path; expect_pass_n "$l" 4
+    l="mp4x4-$path-stall"; run "$l" mp4x4 dma_e2e +PORT1_PCIE4_HOST=pio_smoke +PORT2_PCIE4_HOST=ptile_flr +PORT3_PCIE4_HOST=ptile_msix_vec +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 4
+  done
+fi
 if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then
   cfg=$HERE/tools/ptile/samples/ptile_x8.json
   # TL7: X on the application's tx_st_valid_i
@@ -100,7 +115,10 @@ if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then
   # protocol faults of the application: each ends with its own rule ID (the reference application's +PTILE_FAULT=<n>, tools/ptile/faults.py; the x8 binary)
   for f in $(python3 -I "$HERE/tools/ptile/faults.py" --list); do
     tag=fault-$f
-    { run "$tag" "$(python3 -I "$HERE/tools/ptile/faults.py" --tag "$f")" "$(python3 -I "$HERE/tools/ptile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/ptile/faults.py" --args "$f"); expect_fail "$tag" "PTILE-CHK $(python3 -I "$HERE/tools/ptile/faults.py" --rule "$f")"; }
+    ftag=$(python3 -I "$HERE/tools/ptile/faults.py" --tag "$f")
+    { run "$tag" "$ftag" "$(python3 -I "$HERE/tools/ptile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/ptile/faults.py" --args "$f"); expect_fail "$tag" "PTILE-CHK $(python3 -I "$HERE/tools/ptile/faults.py" --rule "$f")"; }
+    # a fault of port <n> of a bifurcated IP ends in the checker of THAT port
+    case "$ftag" in mp*) fp=$(python3 -I "$HERE/tools/ptile/faults.py" --port "$f"); grep -q "instance tb.dut.core_p$fp)" "$S/$tag.run.log" && echo "    (in port $fp: seen)" || { echo "    (expected the failure in port $fp: NOT seen)"; fail=1; } ;; esac
   done
 fi
 exit $fail

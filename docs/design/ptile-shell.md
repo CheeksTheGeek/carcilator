@@ -56,6 +56,16 @@ the function's posted requests and completions and answers its non-posted reques
 unchanged). The VF error flag interface (guide 3.2.1.2.1) is generated for an SR-IOV configuration and tied 0. Rules PT-VF-01..04 and PT-FL-05..08.
 `rtl/ptile_ref_sr` is the function-aware reference application (a context per function: own BAR0 RAM, register window, MSI-X table; one DMA engine serving the contexts with a GO pending).
 
+**PS8. Bifurcation (2x8, 4x4).** `ptile_mode` `2x8` / `4x4` generates one foreign module per port (`<ip>_core_p<k>`, parameters `PORT`, `NPORTS`; `port<k>_<key>` in the configuration overrides `<key>` for
+port k, the Device ID defaults to base + k), each with its own `ptile_carc::PtileCore`: its own pcie4 core (own link, configuration space, root complex and host program), Avalon-ST checker
+(Completion buffer depth of the port, Tbl 59) and FLR / interrupt state; shared: `coreclkout_hip` (one clock for every port, guide F.2 Constraint 1), `pin_perst_n` (one PERST# resets every
+port), `ninit_done`, the serial lanes. Host programs per port: `+PORT<k>_PCIE4_HOST=<program>` (any `+NAME` of `pcie4_carc::build_core` can be given per port as `+PORT<k>_NAME`, the unprefixed
+one is the default of every port; `pcie4_carc::build_core_with`). The simulation ends when every port's host program has ended (the last one calls `$finish`; a failure on any port stops at once with
+`PCIE4: FAIL (..., instance tb.dut.core_p<k>)`); verdict lines say `PCIE4: PASS (port <k>: <program>: n checks)` and `PTILE-CHK: PASS (port <k>: ...)`. All foreign modules of one design share one signature
+(the simulator links them to one entry point), so Ports 1.. drive the 10-bit tag port Port 0 alone has in the guide into a wire of their own. The x4 port is a 128-bit segment
+(`ptile_axis::Mode::X4`, 4 data DWs, `empty` 2 bits `[I]`, the inner core's 128-bit interfaces). `[I]` The x4 ports are Root Port only in the guide; here they are endpoints. Rules PT-MP-01 (tags 0..255 on
+Ports 1..3) and PT-MP-02 (negotiated width within the port's lanes). Not modelled: independent per-port warm resets, the lane map, VF error flags of Port 1, vfio-user on several ports (one socket).
+
 ## Gates
 
 * `crates/ptile-axis/tests/rules_gate.rs`: rule IDs of the document = `RULES` = negative tests (counts printed), clean baseline in both modes,

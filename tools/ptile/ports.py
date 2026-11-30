@@ -17,8 +17,12 @@ import os
 import sys
 
 G = '683059 v26.1.1'
-MODES = ('x16', 'x8')
-LANES = {'x16': 16, 'x8': 8}
+# Modes: `x16` (1x16), `x8` (1x8 on the x16 core), `2x8` (two x8 endpoints), `4x4` (four x4 ports; the guide has them in Root Port mode only, [I] the shell
+# instantiates them as endpoints). BIF = the width class of each port. Widths of a row are (x16, x8); the x4 class derives from the x8 widths except X4_W.
+MODES = ('x16', 'x8', '2x8', '4x4')
+BIF = {'x16': ('x16',), 'x8': ('x8',), '2x8': ('x8', 'x8'), '4x4': ('x4',) * 4}
+LANES = {'x16': 16, 'x8': 8, '2x8': 16, '4x4': 16}
+X4_W = {'p0_rx_st_data_o': 128, 'p0_tx_st_data_i': 128, 'p0_rx_st_empty_o': 2}
 
 # (name, dir, (w_x16, w_x8), group, source, flag, note)   flag: '' = as the guide; 'I' = the guide leaves a detail open;
 # 'opt' = optional interface not in the shell's default port set (documented, not generated)
@@ -176,16 +180,43 @@ for n, d, w in (('cii_req_o', 'output', 1), ('cii_hdr_poisoned_o', 'output', 1),
                 ('cii_func_num_o', 'output', 3), ('cii_wr_vf_active_o', 'output', 1), ('cii_vf_num_o', 'output', 11),
                 ('cii_wr_o', 'output', 1), ('cii_addr_o', 'output', 10), ('cii_dout_o', 'output', 32),
                 ('cii_override_en_i', 'input', 1), ('cii_override_din_i', 'input', 32), ('cii_halt_i', 'input', 1)):
-    row('p0_' + n, d, w, 'cii', S, 'opt', 'Configuration Intercept Interface (EP only), optional')
+    row('p0_' + n, d, w, 'cii', S, 'cii', 'Configuration Intercept Interface (EP only), optional')
 S = f'{G} 4.14'
 for n, d, w in (('prs_event_valid_i', 'input', 1), ('prs_event_i', 'input', 2), ('prs_event_func_i', 'input', 3)):
     row('p0_' + n, d, w, 'prs', S, 'opt', 'Page Request Service event interface (EP only), optional')
 
 
-def ports(mode, sriov=False, include_opt=False):
-    """[(name, dir, width, row)] for `mode`; the VF error flag interface (flag `sr`) only with `sriov`; optional-interface rows only with include_opt."""
-    i = MODES.index(mode)
-    return [(r['name'], r['dir'], r['w'][i], r) for r in R if include_opt or (r['flag'] != 'opt' and (r['flag'] != 'sr' or sriov))]
+def _width(r, cls, mode):
+    if r['group'] == 'serial':
+        return LANES[mode]
+    if cls == 'x4':
+        return X4_W.get(r['name'], r['w'][1])
+    return r['w'][0 if cls == 'x16' else 1]
+
+
+def ports(mode, sriov=False, include_opt=False, cii=False):
+    """[(name, dir, width, row)] for `mode`: the shared ports (clock, reference clocks, PERST, serial lanes) then every port's own group `p<k>_...`. The VF error
+    flag interface (flag `sr`) only with `sriov` and on Port 0; the CII (flag `cii`) with `cii`; optional-interface rows only with include_opt."""
+    classes = BIF[mode]
+
+    def keep(r, k):
+        f = r['flag']
+        if f == 'opt':
+            return include_opt
+        if f == 'cii':
+            return cii or include_opt
+        if f == 'sr':
+            return (sriov or include_opt) and k == 0
+        return True
+
+    out = [(r['name'], r['dir'], _width(r, classes[0], mode), r) for r in R if not r['name'].startswith('p0_') and keep(r, 0)]
+    for k, cls in enumerate(classes):
+        for r in R:
+            n = r['name']
+            if not n.startswith('p0_') or not keep(r, k) or (k and n == 'p0_10bits_tag_req_en_o'):
+                continue
+            out.append((f'p{k}_{n[3:]}', r['dir'], _width(r, cls, mode), r))
+    return out
 
 
 def ports_json():
@@ -210,13 +241,23 @@ def gen_ports_md():
          'in two configurations: `x16` (1x16: two 256-bit segments, 512-bit data, 256-bit header, 64-bit prefix) and `x8` (1x8 on the x16 core:',
          'one segment, 256/128/32 bits). Gen3 x16 EP may also run a single 256-bit segment (guide Tbl 45 note 4): not generated (gap).',
          'The VF error flag interface (guide 3.2.1.2.1, SR-IOV only) is generated only for an SR-IOV configuration (its own table below).',
-         'The x8 (Port 1) and x4 (Ports 2/3) cores have the same interface with `p1_`/`p2_`/`p3_`, 256/128-bit data and the widths of Tbl 51;',
-         'multi-port (2x8, 4x4) shells are not generated (gap).', '',
+         'The x8 (Port 1) and x4 (Ports 2/3) cores have the same interface with `p1_`/`p2_`/`p3_`, 256/128-bit data and the widths of Tbl 51; the',
+         '`2x8` and `4x4` modes of `gen_shell.py` generate them (section "Port bifurcation" below).', '',
          '| port | dir | x16 | x8 | group | source | note |', '|---|---|---|---|---|---|---|']
     for r in R:
-        if r['flag'] in ('opt', 'sr'):
+        if r['flag'] in ('opt', 'sr', 'cii'):
             continue
         L.append(f"| `{r['name']}` | {r['dir']} | {r['w'][0]} | {r['w'][1]} | {r['group']} | {r['src']} | {('**I** ' if r['flag'] == 'I' else '') + r['note']} |")
+    L += ['', '## Port bifurcation (guide 3.1 Tbl 12, 4.1, 4.4 Tbl 51, F.2)', '',
+          'Modes (`ptile_mode`): `x16` (1x16), `x8` (1x8 on the x16 core), `2x8` (Ports 0 and 1 x8, 256-bit data), `4x4` (Ports 0..3 x4, 128-bit data). **[I]** The guide has',
+          'the x4 ports in Root Port mode only (Tbl 45, Tbl 51 note); the shell instantiates them as endpoints with the Port 0 EP sideband. Shared ports: `coreclkout_hip`,',
+          '`refclk`, `pin_perst_n`, `ninit_done`, the serial lanes (16 in `2x8` / `4x4`: the lane map of Tbl 12 is not modelled, the lanes are not read), `vf_err_overflow_o` and',
+          'the `user_*` VF error inputs. Per port `p<k>_`: every row of the table above with `p0_` replaced; the exceptions: `p<k>_10bits_tag_req_en_o` only on Port 0 (the x8 and',
+          'x4 controllers have no 10-bit tag requester), the VF error flag sets only on Port 0 (Port 1 has two sets in the guide: gap), x4 `rx_st_data_o` / `tx_st_data_i` 128 bit,',
+          '`rx_st_empty_o` 2 bit (**I**). Per-port independent warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`, F.2) are not modelled: one PERST# resets every port.', '',
+          '| mode | ports | width classes | serial lanes | ports in the generated shell |', '|---|---|---|---|---|']
+    for m in MODES:
+        L.append(f"| `{m}` | {len(BIF[m])} | {', '.join(BIF[m])} | {LANES[m]} | {len(ports(m))} |")
     L += ['', '## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)', '',
           'The VF error flag interface (guide 3.2.1.2.1). Tied 0 / not read by the shell (no VF error is generated: `[I]` the shell has no poisoned or aborted',
           'VF request path); the application may still use `p0_flr_*_vf*` (always present), `rx_st_vf_*` and the `tx_st_hdr_i` VF fields.', '',
@@ -228,7 +269,7 @@ def gen_ports_md():
           'Present only when the corresponding GUI option is enabled; the shell does not instantiate them (a design that enables one needs',
           'that group added to the shell: gap).', '', '| port | dir | width | source |', '|---|---|---|---|']
     for r in R:
-        if r['flag'] == 'opt':
+        if r['flag'] in ('opt', 'cii'):
             L.append(f"| `{r['name']}` | {r['dir']} | {r['w'][0] if r['w'][0] == r['w'][1] else str(r['w'][0]) + ' (x8: ' + str(r['w'][1]) + ')'} | {r['src']} |")
     n16 = len(ports('x16')); n8 = len(ports('x8'))
     s16 = len(ports('x16', True)) - n16

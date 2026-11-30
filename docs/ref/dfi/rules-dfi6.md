@@ -1,0 +1,80 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data summarised from the DFI specification with short cited references only; the specification text is not reproduced. -->
+
+# DFI 5.x / 6.0 protocol rules of the generic checker (catalogue)
+
+Version: **DFI 6.0.1** (DDR PHY Interface, Version 6.0.1, 10 June 2026, 229 pages; `/root/hw-specs/dfi/DDR_PHY_Interface_Specification_v6.0.1.pdf`).
+Citation form: `DFI 6.0.1 sX.Y` = section, `Tn` = table, `Fn` = figure of that document. Why 6.0.1: it is the only revision that defines LPDDR6, and it carries the
+DFI 5.x structure for DDR5 and LPDDR5 (separate command and data frequency ratios, independent control and data low power handshakes, WCK control interface)
+unchanged; it removed DDR1-4 and LPDDR1-4, so DDR4 stays in docs/ref/dfi/rules.md (DFI 4.0). `Side`: who must obey the rule (`C` controller / MC, `P` PHY).
+"Defined here" marks a value or a strengthening the specification leaves open. The table is machine-read by `crates/dfi/tests/catalogue.rs`: the first
+column must equal the registry `crates/dfi/src/rules.rs` exactly, in this order, and `crates/dfi/tests/negatives.rs` needs one negative run per rule.
+
+| id | side | rule | cite |
+|---|---|---|---|
+| DFI6-INIT-1 | C | no command and no data enable while `dfi_init_complete` is low: the command and status signals stay at their defaults until it asserts (also during a frequency change or sleep, when it is de-asserted) | DFI 6.0.1 s4.1, T36 (`dfi_init_complete`) |
+| DFI6-INIT-2 | C | while `dfi_init_start` is asserted `dfi_cmd_freq_ratio` and `dfi_data_freq_ratio` carry valid values: not the reserved 'b110 / 'b111 and encoding the ratios of the link | DFI 6.0.1 T36 (`dfi_cmd_freq_ratio`, `dfi_data_freq_ratio`, `dfi_init_start`), s3.5.3; the ratio of the link is the checker's configuration (defined here) |
+| DFI6-INIT-3 | P | after `dfi_init_start` rises with `dfi_init_complete` high (frequency change, or sleep when `dfi_sleep` is high) the PHY de-asserts `dfi_init_complete` within `tinit_start` (`tsleep_start`) clocks | DFI 6.0.1 T36 (`dfi_init_start`), T37 (`tinit_start`, `tsleep_start`), s3.5.4, s3.5.6 |
+| DFI6-INIT-4 | P | `dfi_init_complete` falls only as the acknowledge of such a request, not on its own | DFI 6.0.1 T36 (`dfi_init_complete`), s3.5.1 |
+| DFI6-INIT-5 | P | once de-asserted, `dfi_init_complete` is not re-asserted while `dfi_init_start` is still asserted | DFI 6.0.1 T36 (`dfi_init_complete`, `dfi_init_start`), s4.9.1 |
+| DFI6-INIT-6 | P | `dfi_init_complete` re-asserts within `tinit_complete` (`tsleep_complete`) clocks after `dfi_init_start` de-asserts | DFI 6.0.1 T36 (`dfi_init_complete`), T37 (`tinit_complete`, `tsleep_complete`) |
+| DFI6-INIT-7 | C | once `dfi_init_start` is asserted the MC does not change `dfi_frequency`, `dfi_cmd_freq_ratio`, `dfi_data_freq_ratio` or `dfi_freq_fsp` until it de-asserts | DFI 6.0.1 s4.9.1 (third paragraph), T36 (`dfi_frequency`) |
+| DFI6-CA-1 | C | a command occupies `cmd_phases` consecutive command clocks (DDR5 2, or 4 in 2N mode; LPDDR6 2 in DDR and 4 in SDR command mode; LPDDR5 1) with `dfi_cs` active in the first only; no `dfi_cs` assertion inside the span | DFI 6.0.1 s3.1.2.3, T54, s4.3.5.3 (F39: `dfi_cs` low on the first phase) |
+| DFI6-CA-2 | C | DDR5 2N mode without RCD: the MC holds the CA signals for at least one command clock after `dfi_cs` is active (each command word on two clocks) | DFI 6.0.1 T25 (`dfi_2n_mode`), s3.1.2.3, T54 |
+| DFI6-CA-3 | C | DDR5 with RCD in 2N mode: `dfi_cmdaddr[13:7]` carries a replica of `dfi_cmdaddr[6:0]` | DFI 6.0.1 s3.1.2.3, T20 |
+| DFI6-WR-1 | C | `dfi_wrdata_en` starts exactly `tphy_wrlat` data clocks after the write command, counted from the timing reference clock of T54 (the clock of CMD2 / CMD4, not of CMD1) | DFI 6.0.1 T29 (`tphy_wrlat`), T54, s4.4.1 |
+| DFI6-WR-2 | C | `dfi_wrdata_en` is asserted only for data of a WRITE command | DFI 6.0.1 T28 (`dfi_wrdata_en`), s4.4.1 |
+| DFI6-WR-3 | C | the enable of one write lasts `dfirw_length` data clocks (BL/2, plus the CRC clocks of the protocol) | DFI 6.0.1 T29 note c, s4.4.1 |
+| DFI6-WR-4 | C | `dfi_wrdata_cs` selects the rank of the WRITE during its enable (same polarity as `dfi_cs`) | DFI 6.0.1 T28 (`dfi_wrdata_cs`), s3.2.1 |
+| DFI6-RD-1 | C | `dfi_rddata_en` starts exactly `trddata_en` data clocks after the read command (reference clock of T54) | DFI 6.0.1 T31 (`dfi_rddata_en`), T32, T54, s4.5.1 |
+| DFI6-RD-2 | C | `dfi_rddata_en` is asserted only for data of a READ command | DFI 6.0.1 T31 (`dfi_rddata_en`), s4.5.1 |
+| DFI6-RD-3 | C | the enable of one read lasts `dfirw_length` data clocks | DFI 6.0.1 T31 (`dfi_rddata_en`), T29 note c (`dfirw_length`), s4.5.1 |
+| DFI6-RD-4 | P | each `dfi_rddata_valid` clock arrives no later than `tphy_rdlat` data clocks after its `dfi_rddata_en` clock (earlier is allowed) | DFI 6.0.1 T32 (`tphy_rdlat`), T31 (`dfi_rddata`), s3.3.6 |
+| DFI6-RD-5 | P | `dfi_rddata_valid` is a response to `dfi_rddata_en`: one valid clock per enable clock | DFI 6.0.1 T31 (`dfi_rddata_valid`), s3.3.6 |
+| DFI6-RD-6 | C | `dfi_rddata_cs` selects the rank of the READ during its enable | DFI 6.0.1 T31 (`dfi_rddata_cs`), s3.3.1 |
+| DFI6-WCK-1 | C | the WCK control interface is for LPDDR5 and LPDDR6 only: no `dfi_wck_en` on DDR5 | DFI 6.0.1 T13 (`dfi_wck_*`: "Required for LPDDR5 and LPDDR6"), T34, s3.4 |
+| DFI6-WCK-2 | C | when the DFI changes ownership between the MC and the PHY (initialization, frequency change, PHY managed, PHY update, controller update) the WCK is DISABLED; here checked for `dfi_init_start`, `dfi_ctrlupd_ack` and `dfi_phyupd_ack` | DFI 6.0.1 s4.6 (second paragraph), s4.9.1 (WCK disabled during a frequency change), T34 (`dfi_wck_en`) |
+| DFI6-WCK-3 | C | a data transfer needs the WCK: `dfi_wck_en` is asserted in the data clock of every `dfi_wrdata_en` / `dfi_rddata_en` (defined here: the specification leaves the WCK sequence to the memory protocol, s4.6 first paragraph, and the enable of the data comes after the WCK start-up) | DFI 6.0.1 s3.4 (first paragraph), s4.6, F86, F87 |
+| DFI6-LPC-1 | P | `dfi_lp_ctrl_ack` rises only while `dfi_lp_ctrl_req` is asserted | DFI 6.0.1 T39 (`dfi_lp_ctrl_ack`), s4.11 |
+| DFI6-LPC-2 | C | `dfi_lp_ctrl_req` stays asserted until the acknowledge or `tlp_resp` clocks (an ignored request is asserted for at least `tlp_resp` clocks) | DFI 6.0.1 T39 (`dfi_lp_ctrl_ack`, `dfi_lp_ctrl_req`) |
+| DFI6-LPC-3 | P | if the PHY acknowledges, `dfi_lp_ctrl_ack` asserts within `tlp_resp` clocks of the request (no acknowledge is legal) | DFI 6.0.1 T39 (`dfi_lp_ctrl_ack`), T40 (`tlp_resp`) |
+| DFI6-LPC-4 | P | once asserted `dfi_lp_ctrl_ack` remains asserted until `dfi_lp_ctrl_req` de-asserts | DFI 6.0.1 T39 (`dfi_lp_ctrl_ack`) |
+| DFI6-LPC-5 | P | `dfi_lp_ctrl_ack` de-asserts within `tlp_ctrl_wakeup` clocks after the request de-asserts; `tlp_ctrl_wakeup` is the option selected by `dfi_lp_ctrl_wakeup` at that time | DFI 6.0.1 T39 (`dfi_lp_ctrl_ack`, `dfi_lp_ctrl_wakeup`), T40 (`tlp_ctrl_wakeup_option`) |
+| DFI6-LPC-6 | C | `dfi_lp_ctrl_wakeup` is constant until `dfi_lp_ctrl_ack` asserts | DFI 6.0.1 T39 (`dfi_lp_ctrl_wakeup`, `dfi_lp_ctrl_req`) |
+| DFI6-LPC-7 | C | after the acknowledge the MC may increase `dfi_lp_ctrl_wakeup` but not decrease it | DFI 6.0.1 T39 (`dfi_lp_ctrl_wakeup`) |
+| DFI6-LPC-8 | C | no command while `dfi_lp_ctrl_req` is asserted | DFI 6.0.1 T39 (`dfi_lp_ctrl_req`) |
+| DFI6-LPD-1 | P | `dfi_lp_data_ack` rises only while `dfi_lp_data_req` is asserted | DFI 6.0.1 T39 (`dfi_lp_data_ack`), s4.11 |
+| DFI6-LPD-2 | C | `dfi_lp_data_req` stays asserted until the acknowledge or `tlp_resp` clocks | DFI 6.0.1 T39 (`dfi_lp_data_ack`, `dfi_lp_data_req`) |
+| DFI6-LPD-3 | P | if the PHY acknowledges, `dfi_lp_data_ack` asserts within `tlp_resp` clocks of the request | DFI 6.0.1 T39 (`dfi_lp_data_ack`), T40 (`tlp_resp`) |
+| DFI6-LPD-4 | P | once asserted `dfi_lp_data_ack` remains asserted until `dfi_lp_data_req` de-asserts | DFI 6.0.1 T39 (`dfi_lp_data_ack`) |
+| DFI6-LPD-5 | P | `dfi_lp_data_ack` de-asserts within `tlp_data_wakeup` clocks after the request de-asserts | DFI 6.0.1 T39 (`dfi_lp_data_ack`, `dfi_lp_data_wakeup`), T40 (`tlp_data_wakeup_option`) |
+| DFI6-LPD-6 | C | `dfi_lp_data_wakeup` is constant until `dfi_lp_data_ack` asserts | DFI 6.0.1 T39 (`dfi_lp_data_wakeup`, `dfi_lp_data_req`) |
+| DFI6-LPD-7 | C | after the acknowledge the MC may increase `dfi_lp_data_wakeup` but not decrease it | DFI 6.0.1 T39 (`dfi_lp_data_wakeup`) |
+| DFI6-LPD-8 | C | no data enable while `dfi_lp_data_req` is asserted | DFI 6.0.1 T39 (`dfi_lp_data_req`) |
+| DFI6-UPD-1 | P | `dfi_ctrlupd_ack` is asserted only for a `dfi_ctrlupd_req` | DFI 6.0.1 T42 (`dfi_ctrlupd_ack`) |
+| DFI6-UPD-2 | C | no command and no data enable while `dfi_ctrlupd_ack` is asserted (the DFI bus is idle) | DFI 6.0.1 T42 (`dfi_ctrlupd_ack`) |
+| DFI6-UPD-3 | C | `dfi_ctrlupd_req` is asserted for at least `tctrlupd_min` clocks | DFI 6.0.1 T42 (`dfi_ctrlupd_req`), T43 (`tctrlupd_min`) |
+| DFI6-UPD-4 | C | `dfi_ctrlupd_req` is asserted for at most `tctrlupd_max` clocks | DFI 6.0.1 T42 (`dfi_ctrlupd_req`), T43 (`tctrlupd_max`) |
+| DFI6-UPD-5 | C | `dfi_phyupd_ack` within `tphyupd_resp` clocks of `dfi_phyupd_req`, unless `dfi_ctrlupd_req` or `dfi_init_start` is asserted along with it (`dfi_phymngd_req` is not modelled) | DFI 6.0.1 T42 (`dfi_phyupd_ack`), T43 (`tphyupd_resp`), s4.12 |
+| DFI6-UPD-6 | C | no command and no data enable while `dfi_phyupd_ack` is asserted | DFI 6.0.1 T42 (`dfi_phyupd_ack`, `dfi_phyupd_req`) |
+
+45 rules.
+
+## Not covered by the generic checker (and why)
+
+The checker is an attach point, not a PHY: HBM4 and the MRDIMM mux mode (s3.1.2, T21, T22) have no device crate yet; the `dfi_cmd_en` / `tphy_cmd_en`
+(s3.1.4) and `dfi_cs_geardown` (s3.1.7) command-bus-enable and geardown protocols, the PHY managed interface (`dfi_phymngd_*`, s3.8), the MC to PHY message
+interface (s3.9), the error interface (s3.10), CA parity and write / read data CRC / ECC / parity timing (s3.1.3, s3.2.3, s3.2.5, s4.3.1, s4.4.5, s4.4.6),
+`dfi_alert` windows (s4.7), PHY-initiated update types (`tphyupd_typeX`, `dfi_phyupd_type` stability), the DFI Channel parameters of multi-channel memories
+(s3.14) and the rolling order of read data words (s4.8.4) are not checked; each needs the memory's own definition of the quantity (parity bits, CRC
+polynomial, the codeword reference point), which the device crates carry. A device crate adds its rules to this registry with the same ID pattern
+(`DFI6-<group>-<n>`) and a negative run. `tphy_wrlat` and `trddata_en` of 0 are rejected by `Checker::new` (a command is only known once its last
+word is sampled).
+
+## Unit conventions used by the checker (defined here)
+
+* Data-clock parameters (`tphy_wrlat`, `trddata_en`, `tphy_rdlat`, `dfirw_length`) are multiplied by the ticks of a data clock; command-clock quantities (the T54 reference
+  point) by the ticks of a command clock; a DFI clock has `lcm(Rc, Rd)` ticks. This is the reading of s3.1.1, s3.2.6, s3.3.8 and the "Data clock" unit
+  of T29 / T32.
+* Status, low power and update windows are "Control clock" cycles in T37, T40 and T43; the checker counts them in DFI clocks.
+* `dfi_cs` polarity is normalised (bit r set = rank r selected).
+* The meaning of a command (READ / WRITE / other) is supplied by the device crate through the `Classifier` trait.

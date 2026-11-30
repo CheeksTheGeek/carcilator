@@ -24,7 +24,9 @@
 // in this file), writes TxDeemph (PHY Tx Control 2 / 3 / 4 as one group) whenever its transmitter setting changes, and evaluates each preset it
 // requests in phase 3 with RxEqEval / RxEqInProgress and the PHY's Link Evaluation Feedback (the Figure of Merit picks the better of P7 and P4).
 // RxEqInProgress is cleared at the end of phase 3.
-// Simplifications (defined here): no SKP Ordered Sets are sent (the run stays in L0 for far fewer than 370 blocks), TS DC Balance Symbols are not
+// SKP Ordered Sets in L0 at 8.0 GT/s and above (4.2.8.4): after 371 Data Blocks the MAC sends a Data Block with the EDS token and a Standard SKP OS
+// (three groups of SKP symbols, SKP_END, Data Parity and LFSR of its scrambler); a +HOLD run stays in L0 for several intervals.
+// Simplifications (defined here): TS DC Balance Symbols are not
 // generated, idle data at 2.5 GT/s is recognised as "data symbols" without descrambling, one lane, 64.0 GT/s is not trained (the PHY's 64 GT/s
 // registers are exercised by the Rust tests), no InvalidRequest (the model requests only presets in phase 3).
 // `fault` selects a deliberate violation for the fault runs (0 = none; 8..11 act at 16.0 GT/s and above): 1 EC skips phase 1 (PHY-EQ-01), 2 Reject set in an EC 01b TS1 (PHY-TS-03),
@@ -35,7 +37,7 @@
 // RxEqInProgress (PIPE-REG-09), 13 the first write_ack of a PHY write 300 PCLK late (PIPE-REG-12), 14 an illegal TxDeemph (PIPE-REG-08),
 // 15 a second GetLocalPresetCoefficients before the answer to the first (PIPE-REG-04), 16 PHY Tx Control3 left out of the TxDeemph group
 // (PIPE-REG-05), 17 a reserved LocalPresetIndex (PIPE-REG-07), 18 RxEqInProgress left set after phase 3 (PIPE-REG-11), 19 a second write before the
-// write_ack of the first (PIPE-MB-02).
+// write_ack of the first (PIPE-MB-02); 20 a Standard SKP OS with the wrong LFSR (PHY-SKP-02), 21 no SKP OS in L0 (PHY-SKP-04).
 module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   input             pclk,
   output reg        reset_n,
@@ -83,7 +85,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   localparam [4:0] L_POLLA = 0, L_POLLC = 1, L_LWS = 2, L_LWA = 3, L_LNW = 4, L_LNA = 5, L_CMP = 6, L_CIDLE = 7, L_L0 = 8, L_RLOCK = 9,
                    L_RCFG = 10, L_SPEED = 11, L_RLOCK2 = 12, L_EQ1 = 13, L_EQ2 = 14, L_EQ3 = 15, L_RLOCK3 = 16, L_RCFG3 = 17, L_RIDLE = 18, L_L03 = 19,
                    L_RLOCKH = 20, L_RCFGH = 21;
-  localparam [2:0] U_EI = 0, U_TS = 1, U_EIOS = 2, U_IDLE = 3, U_EIEOS = 4, U_SDS = 5, U_CSKP = 6, U_EDS = 7;
+  localparam [3:0] U_EI = 0, U_TS = 1, U_EIOS = 2, U_IDLE = 3, U_EIEOS = 4, U_SDS = 5, U_CSKP = 6, U_EDS = 7, U_SKP = 8;
   localparam [22:0] LFSR_SEED = 23'h1dbfbc;      // lane 0 (Appendix C.2)
 
   // N of Table 3-1 for the 32-bit path: PCLKs per word (TxDataValid / RxDataValid strobe once every N PCLKs); 4 symbols per word
@@ -190,7 +192,12 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   reg [4:0]  cad, strobe_n;
   reg        strobe;
   // transmit unit
-  reg [2:0]  u_kind;
+  reg [3:0]  u_kind;
+  // SKP Ordered Sets in L0 (4.2.8.4, Table 4-21): data blocks since the last SKP OS, the SKP OS is due, the Data Parity of the scrambled Data Block payload
+  reg [10:0] sk_cnt;
+  reg        skp_pend;
+  reg        tx_par;
+  reg [15:0] n_skp;
   reg [1:0]  u_w;
   reg        u_ts2;
   reg [7:0]  u_link, u_lane, u_rate_id, u_s6, u_s7, u_s8, u_s9;
@@ -254,7 +261,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   integer    j;
 
   // the pre-scramble symbol j of the unit: {K, byte}
-  function [8:0] unit_sym(input [2:0] kind, input ts2, input [4:0] idx, input [3:0] rt,
+  function [8:0] unit_sym(input [3:0] kind, input ts2, input [4:0] idx, input [3:0] rt,
                           input [7:0] link, input [7:0] lane, input [7:0] rid, input [7:0] s6, input [7:0] s7, input [7:0] s8, input [7:0] s9,
                           input [7:0] flt);
     reg [7:0] id;
@@ -296,6 +303,8 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
         U_SDS: unit_sym = {1'b0, (idx == 0) ? 8'he1 : (rt == 4'd4 && flt != 8'd9) ? 8'h87 : 8'h55};
         // Control SKP OS (Table 4-53): three groups of SKP symbols, then 78h, {Data Parity, Retimer parities, Margin CRC}, margin bytes (all zero)
         U_CSKP: unit_sym = {1'b0, (idx < 12) ? ((rt == 4'd4) ? 8'h99 : 8'haa) : (idx == 12) ? 8'h78 : (idx == 13) ? ((flt == 8'd11) ? 8'h01 : 8'h00) : 8'h00};
+        U_SKP: unit_sym = {1'b0, (idx < 12) ? ((rt == 4'd4) ? 8'h99 : 8'haa) : (idx == 12) ? 8'he1 : (idx == 13) ? {tx_par, tx_lfsr[22:16]} :
+                            (idx == 14) ? ((flt == 8'd20) ? ~tx_lfsr[15:8] : tx_lfsr[15:8]) : tx_lfsr[7:0]};
         default: unit_sym = 9'h000;
       endcase
     end
@@ -344,6 +353,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
           rate_pend <= 1'b0;
           rx_lfsr <= LFSR_SEED;
           tx_lfsr <= LFSR_SEED;
+          tx_par <= 1'b0; skp_pend <= 1'b0; sk_cnt <= 11'd0;
           r_open <= 1'b0; r_kind <= 3'd0; rx_sync <= 1'b0;
           u_kind <= U_EI; u_w <= 2'd0;
           ls <= L_RLOCK2; units <= 16'd0;
@@ -627,12 +637,13 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
                 if (ev_ts) run <= (ev_ts2 && e_link == 8'h00 && e_lane == 8'h00 && !e_rid[7]) ? run + 8'd1 : 8'd0; else if (ev && !ev_eieos) run <= 8'd0;
                 if (ev_ts2 && !first_rx) first_rx <= 1'b1;
                 if (first_rx) sent_after <= sent_after + 16'd1;
-                if ((g8n || run >= 8) && sent_after >= 16) begin ls <= L_RIDLE; run <= 8'd0; idle_rx <= 16'd0; idle_tx <= 16'd0; end
+                if ((g8n || run >= 8) && sent_after >= 16) begin ls <= L_RIDLE; run <= 8'd0; idle_rx <= 16'd0; idle_tx <= 16'd0; sk_cnt <= 11'd0; end
               end
             end
             L_RIDLE: begin
               // Recovery.Idle at 8.0 GT/s: one SDS, then idle Data Blocks; from 16.0 GT/s a Control SKP OS first (4.2.7.4.5)
               idle_tx <= idle_tx + 16'd1;
+              sk_cnt <= sk_cnt + 11'd1;     // the Data Blocks since the SDS count towards the first SKP OS interval
               if (cur_rate >= 4'd3) begin
                 if (idle_tx == 0) u_kind <= (fault == 8'd8) ? U_SDS : U_CSKP;
                 else if (idle_tx == 1) u_kind <= (fault == 8'd8) ? U_IDLE : U_SDS;
@@ -641,12 +652,18 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
                 if (idle_tx == 0) u_kind <= U_SDS; else u_kind <= U_IDLE;
               end
               if (ev_idle) idle_rx <= idle_rx + 16'd1;
-              if (idle_rx >= 1 && idle_tx >= ((cur_rate >= 4'd3) ? 16'd3 : 16'd2)) begin ls <= L_L03; units <= 16'd0; end
+              if (idle_rx >= 1 && idle_tx >= ((cur_rate >= 4'd3) ? 16'd3 : 16'd2)) begin ls <= L_L03; units <= 16'd0; skp_pend <= 1'b0; end
             end
             L_L03: begin
               u_kind <= U_IDLE;
               l0_seen <= 1'b1;
-              if (cur_rate == MAX_RATE) begin
+              sk_cnt <= sk_cnt + 11'd1;
+              if (skp_pend) begin
+                u_kind <= U_SKP; skp_pend <= 1'b0; sk_cnt <= 11'd0; n_skp <= n_skp + 16'd1;
+              end else if (sk_cnt >= 11'd371 && fault != 8'd21) begin
+                // the Data Block before a SKP OS carries the EDS token (4.2.2.3.2); the stream continues after the SKP OS
+                u_kind <= U_EDS; skp_pend <= 1'b1;
+              end else if (cur_rate == MAX_RATE) begin
                 done <= 1'b1;
                 final_rate <= {4'd0, cur_rate};
                 if (fault == 8'd5 && units > 20) u_kind <= U_EI;
@@ -719,7 +736,10 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
               else kb = sb;
               wd[8*j +: 8] = kb;
             end
-            tx_lfsr <= (u_kind == U_EIEOS && u_w == 2'd3) ? LFSR_SEED : (u_kind == U_CSKP) ? tx_lfsr : lr;
+            tx_lfsr <= (u_kind == U_EIEOS && u_w == 2'd3) ? LFSR_SEED : (u_kind == U_CSKP || u_kind == U_SKP) ? tx_lfsr : lr;
+            // Data Parity (4.2.8.2): even parity of the scrambled Data Block payload since the SDS / the last Control SKP OS / the rate change
+            if (u_kind == U_IDLE || u_kind == U_EDS) tx_par <= tx_par ^ (^wd);
+            else if (u_kind == U_SDS || u_kind == U_CSKP || (u_kind == U_SKP && cur_rate == 4'd2 && u_w == 2'd3)) tx_par <= 1'b0;   // at 8.0 GT/s a Standard SKP OS initializes the parity too, after it carried it
           end
           tx_data <= wd; tx_data_k <= wk;
           tx_elec_idle <= (u_kind == U_EI);
@@ -896,6 +916,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   end
 
   initial begin
+    sk_cnt = 11'd0; skp_pend = 1'b0; tx_par = 1'b0; n_skp = 16'd0;
     reset_n = 1'b0; tx_data = 32'h0; tx_data_k = 4'h0; tx_data_valid = 1'b1; tx_elec_idle = 1'b1; tx_detect_rx = 1'b0; power_down = 4'd2; rate = 4'd0;
     rx_standby = 1'b1; tx_start_block = 1'b0; tx_sync_header = 4'd0; done = 1'b0; l0_seen = 1'b0; final_rate = 8'd0;
     ps = P_RSTA; ls = L_POLLA; cnt = 16'd0; cur_rate = 4'd0; new_rate = 4'd0; ps_prev = 1'b1; cad = 5'd0; strobe_n = (PCLK_MHZ >= 1000) ? 5'd16 : 5'd8;

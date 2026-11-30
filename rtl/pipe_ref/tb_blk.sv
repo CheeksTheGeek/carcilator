@@ -57,10 +57,10 @@ module tb;
     if (done) n_done = n_done + 1;
     if (!finished && n_done > 200 + hold) begin
       finished = 1;
-      if (viol == 0 && final_rate == MAXR && mac.n_get == (MAXR - 1) * 11 && mac.n_eval >= 2 && mac.n_dm >= 2 && (expect_fs == 0 || (mac.tx_pre + mac.tx_cur + mac.tx_post == expect_fs)))
-        $display("BLK E2E PASS: L0 at rate %0d (%s, 128b/130b) after equalization over the message bus (GetLocalPresetCoefficients %0d, RxEqEval %0d, TxDeemph %0d, final C-1/C0/C+1 %0d/%0d/%0d), %0d PCLK, checkers clean", final_rate, (MAXR == 2) ? "8.0 GT/s" : (MAXR == 3) ? "16.0 GT/s" : "32.0 GT/s", mac.n_get, mac.n_eval, mac.n_dm, mac.tx_pre, mac.tx_cur, mac.tx_post, edges);
+      if (viol == 0 && final_rate == MAXR && mac.n_get == (MAXR - 1) * 11 && mac.n_eval >= 2 && mac.n_dm >= 2 && (hold < 9000 || mac.n_skp >= 2) && (expect_fs == 0 || (mac.tx_pre + mac.tx_cur + mac.tx_post == expect_fs)))
+        $display("BLK E2E PASS: L0 at rate %0d (%s, 128b/130b) after equalization over the message bus (GetLocalPresetCoefficients %0d, RxEqEval %0d, TxDeemph %0d, final C-1/C0/C+1 %0d/%0d/%0d, SKP OS in L0 %0d), %0d PCLK, checkers clean", final_rate, (MAXR == 2) ? "8.0 GT/s" : (MAXR == 3) ? "16.0 GT/s" : "32.0 GT/s", mac.n_get, mac.n_eval, mac.n_dm, mac.tx_pre, mac.tx_cur, mac.tx_post, mac.n_skp, edges);
       else
-        $display("BLK E2E FAIL: viol=%0d final_rate=%0d l0_seen=%0d get=%0d eval=%0d dm=%0d coef=%0d/%0d/%0d", viol, final_rate, l0_seen, mac.n_get, mac.n_eval, mac.n_dm, mac.tx_pre, mac.tx_cur, mac.tx_post);
+        $display("BLK E2E FAIL: viol=%0d final_rate=%0d l0_seen=%0d get=%0d eval=%0d dm=%0d skp=%0d coef=%0d/%0d/%0d", viol, final_rate, l0_seen, mac.n_get, mac.n_eval, mac.n_dm, mac.n_skp, mac.tx_pre, mac.tx_cur, mac.tx_post);
       $finish;
     end
   end
@@ -72,6 +72,24 @@ module tb;
     dbg_m = dbg_m + 1;
     if ($test$plusargs("BLK_MB") && (dbg_m % 500 == 0) && dbg_m < 20000)
       $display("mb %0d: ps=%0d mjs=%0d wr_out=%0d req=%0d resp=%0d rb_need=%0d tx_busy=%0d ack_pend=%0d n_get=%0d m2p=%h p2m=%h ready=%0d", dbg_m, mac.ps, mac.mjs, mac.wr_out, mac.req_cnt, mac.resp_idx, mac.rb_need, mac.tx_busy, mac.ack_pend, mac.n_get, m2p, p2m, mac.mb_ready);
+  end
+
+  // +BLK_SKP: the Data Parity the MAC carries in each Standard SKP OS against the one the testbench computes from the words on the PIPE (debug)
+  reg dbg_par;
+  reg [1:0] dbg_sync;
+  integer dbg_sk;
+  initial begin dbg_par = 1'b0; dbg_sync = 2'd0; dbg_sk = 0; end
+  always @(posedge pclk) begin
+    if (tx_data_valid && !tx_elec_idle && MAXR >= 2 && mac.cur_rate >= 2) begin
+      if (tx_start_block) dbg_sync = tx_sync_header[1:0];
+      if (dbg_sync == 2'd2) dbg_par = dbg_par ^ (^tx_data);
+      if (tx_start_block && tx_sync_header[1:0] == 2'd1 && tx_data[7:0] == 8'haa && $test$plusargs("BLK_SKP") && dbg_sk < 12) begin
+        dbg_sk = dbg_sk + 1;
+        $display("skp %0d: tb parity %0d, mac tx_par %0d, sk_cnt %0d", dbg_sk, dbg_par, mac.tx_par, mac.sk_cnt);
+      end
+      if (tx_start_block && tx_sync_header[1:0] == 2'd1 && tx_data[7:0] == 8'haa) dbg_par = 1'b0;
+      if (tx_start_block && tx_sync_header[1:0] == 2'd1 && tx_data[7:0] == 8'he1) dbg_par = 1'b0;
+    end
   end
 
   integer dbg_n;

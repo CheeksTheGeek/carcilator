@@ -346,4 +346,8 @@ scenario timers count. `b2b --drop-limit N` raises the limit; with it off `--skp
 * PIPE message bus (7.1.16, 8.29, 9.7 .. 9.10): modelled for a PHY with dynamic preset coefficients (`PhyCfg::mb_eq`, `BlockMacCfg::mb_eq`, SV `+PIPE_MBEQ=1|alt`); the PHY's
   transmitter is not electrical (TxDeemph is recorded, `Phy::eq_lane`), 128 GT/s presets are not modelled, only presets (never a coefficient request) are requested in the SV MAC's phase 3 so its InvalidRequest path is not run,
   the Table 8-9 groups MAC Rx Status 0/1 and 2/3 are not identified unambiguously and not checked, the timing of a TxDeemph reaching the pins (128 ns) is not checked, there is no MAC-side Rx margining in the SV MAC (the Rust host drives it).
-  The SV MAC is x1, 32-bit, DSP role, 5.0 GT/s is skipped like the Rust MAC (2.5 -> 8.0 -> 16.0 -> 32.0 GT/s), no SKP OS in L0 (the runs stay below 370 blocks), no flit mode.
+  The SV MAC is x1, 32-bit, DSP role, 5.0 GT/s is skipped like the Rust MAC (2.5 -> 8.0 -> 16.0 -> 32.0 GT/s). In L0 at 8.0 GT/s and above it sends a Standard SKP OS every 372 blocks (an EDS Data Block, then the SKP OS with the Data Parity and the
+  LFSR of its scrambler: `PHY-SKP-02..04`; `run_blk.sh` holds L0 for 9000 PCLK and requires at least two, with faults 20 and 21 as the negatives); a Control SKP OS only at the start of the stream (16.0 GT/s and above).
+  No Flit Mode on the PIPE: PIPE Rev 7.1 does not use the word (no `Flit` anywhere in it) and Table 3-1 gives 64.0 GT/s no Original-PIPE data width ("N/A (20 / 40 / 80 bits)" are SerDes widths), so
+  the 1b/1b flit stream is a SerDes-architecture matter (the MAC does the coding) and out of this Original-PIPE model; a 128b/130b Flit Mode stream would be Data Blocks on the same PIPE words and needs no
+  new signal, but the SV MAC's TS / SDS / Control SKP order for Flit Mode (4.2.7.4.5) is not built.

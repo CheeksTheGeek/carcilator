@@ -329,15 +329,26 @@ module rtile_ref_sr #(
   wire [1:0]  h_cls = (h_typ == 5'b01010 || h_typ == 5'b01011) ? 2'd2 : ((h_typ == 5'b00000 && h_fmt[1]) || (h_typ[4:3] == 2'b10)) ? 2'd0 : 2'd1;
   wire        h_hasdata = h_fmt[1] && h_fmt != 3'b100;
   wire [10:0] h_dc = h_hasdata ? (h_len + 11'd3) >> 2 : 11'd0;
-  reg         e_open, e_data, gap_t, gap_done;
+  reg         e_open, e_data, gap_done;
   reg  [31:0] cs_v [0:5];
-  reg         send, c_ok;
-  integer     ci2;
+  reg  [8:0]  rp_v;
+  reg         open_v, ed_v, c_ok, gap_v;
+  reg  [1:0]  sl_cls;
+  wire [1:0]  h_cls_n = h_cls;
+  integer     ci2, sg;
+  reg  [127:0] hdr_v;
+  reg  [2:0]  fmt_v;
+  reg  [4:0]  typ_v;
+  reg  [9:0]  len_v;
+  reg  [10:0] dc_v;
+  reg  [1:0]  cl_v;
+  reg         hd_v;
+  integer     ns_v;
 
   always @(posedge clk) begin
     u_tx_ready <= (t_cnt < 9'd192) && !rst;
     if (rst) begin
-      t_wp <= 9'd0; t_rp <= 9'd0; e_open <= 1'b0; e_data <= 1'b0; gap_t <= 1'b0; gap_done <= 1'b0;
+      t_wp <= 9'd0; t_rp <= 9'd0; e_open <= 1'b0; e_data <= 1'b0; gap_done <= 1'b0;
       tx_st_dvalid <= {NSEG{1'b0}}; tx_st_hvalid <= {NSEG{1'b0}}; tx_st_pvalid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
       tx_st_data <= {NSEG*SW{1'b0}}; tx_st_hdr <= {NSEG*128{1'b0}}; tx_st_tlp_prfx <= {NSEG*32{1'b0}};
       for (ci2 = 0; ci2 < 6; ci2 = ci2 + 1) tx_cs[ci2] <= 32'h0;
@@ -351,35 +362,49 @@ module rtile_ref_sr #(
       end
       tx_st_dvalid <= {NSEG{1'b0}}; tx_st_hvalid <= {NSEG{1'b0}}; tx_st_pvalid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
       tx_st_tlp_prfx <= {NSEG*32{1'b0}};
-      send = 1'b0;
       if ((tx_st_ready || FAULT == 2) && t_cnt != 9'd0) begin   // FAULT 2: valid also while ready is low (with +RTILE_TX_STALL: for more than 16 cycles)
-        if (e_open) begin
-          if (FAULT == 3 && !gap_done) begin gap_done <= 1'b1; end   // FAULT 3: a pause inside a TLP
-          else send = 1'b1;
-        end else if (h_sop) begin
-          // a TLP starts when the credits are there: one header credit and one per 16 bytes of data (an infinite counter always)
-          c_ok = FAULT == 28 || ((tx_inf[h_cls] || (tx_gr[h_cls] - tx_cs[h_cls]) >= 32'd1) && (tx_inf[3 + h_cls] || (tx_gr[3 + h_cls] - tx_cs[3 + h_cls]) >= {21'h0, h_dc}));
-          if (c_ok) begin
-            tx_cs[h_cls] <= tx_cs[h_cls] + 32'd1; tx_cs[3 + h_cls] <= tx_cs[3 + h_cls] + {21'h0, h_dc};
-            e_data <= h_hasdata;
-            send = 1'b1;
+        rp_v = t_rp; open_v = e_open; ed_v = e_data; gap_v = 1'b0;
+        for (ci2 = 0; ci2 < 6; ci2 = ci2 + 1) cs_v[ci2] = tx_cs[ci2];
+        // the slots of one TLP follow in segment order, then segment 0 of the next cycle; a TLP starts in segment 0 (and 2 of four) only
+        for (sg = 0; sg < NSEG; sg = sg + 1) begin
+          if (t_wp != rp_v) begin
+            hdr_v = t_hdr[rp_v[7:0]];
+            fmt_v = hdr_v[127:125]; typ_v = hdr_v[124:120]; len_v = hdr_v[105:96];
+            hd_v = fmt_v[1] && fmt_v != 3'b100;
+            cl_v = (typ_v == 5'b01010 || typ_v == 5'b01011) ? 2'd2 : ((typ_v == 5'b00000 && fmt_v[1]) || (typ_v[4:3] == 2'b10)) ? 2'd0 : 2'd1;
+            dc_v = hd_v ? (((len_v == 10'd0) ? 11'd1024 : {1'b0, len_v}) + 11'd3) >> 2 : 11'd0;
+            ns_v = hd_v ? ((((len_v == 10'd0) ? 1024 : int'(len_v)) + SDW - 1) / SDW) : 1;   // the slots of this TLP: it starts only when all of them are queued (the segments of a TLP follow without a gap)
+            c_ok = 1'b0;
+            if (open_v) begin
+              // FAULT 3: a pause inside a TLP (one cycle without a valid segment)
+              if (FAULT == 3 && !gap_done && !(sg == 0 && 1'b0)) begin gap_v = 1'b1; end
+              else c_ok = 1'b1;
+            end else if (t_flag[rp_v[7:0]][0] && (sg == 0 || (NSEG == 4 && sg == 2)) && (t_wp - rp_v) >= ns_v) begin
+              // a TLP starts when the credits are there: one header credit and one per 16 bytes of data (an infinite counter always)
+              if (FAULT == 28 || ((tx_inf[cl_v] || (tx_gr[cl_v] - cs_v[cl_v]) >= 32'd1) && (tx_inf[3 + cl_v] || (tx_gr[3 + cl_v] - cs_v[3 + cl_v]) >= {21'h0, dc_v}))) begin
+                cs_v[cl_v] = cs_v[cl_v] + 32'd1; cs_v[3 + cl_v] = cs_v[3 + cl_v] + {21'h0, dc_v};
+                ed_v = hd_v;
+                c_ok = 1'b1;
+              end
+            end
+            if (c_ok) begin
+              tx_st_data[sg*SW +: SW] <= t_data[rp_v[7:0]][SW-1:0];
+              tx_st_hdr[sg*128 +: 128] <= t_flag[rp_v[7:0]][0] ? t_hdr[rp_v[7:0]] : 128'h0;
+              tx_st_tlp_prfx[sg*32 +: 32] <= t_flag[rp_v[7:0]][0] ? t_prfx[rp_v[7:0]] : 32'h0;
+              tx_st_hvalid[sg] <= t_flag[rp_v[7:0]][0];
+              tx_st_dvalid[sg] <= t_flag[rp_v[7:0]][0] ? hd_v : ed_v;
+              tx_st_pvalid[sg] <= t_flag[rp_v[7:0]][0] && t_prfx[rp_v[7:0]] != 32'h0;
+              tx_st_sop[sg] <= t_flag[rp_v[7:0]][0];
+              tx_st_eop[sg] <= t_flag[rp_v[7:0]][1];
+              open_v = !t_flag[rp_v[7:0]][1];
+              rp_v = rp_v + 9'd1;
+            end
           end
-        end else begin
-          send = 1'b1;   // a continuation slot without a start: sent as is (a fault of the device: the checker reports it)
         end
-      end
-      if (send) begin
-        tx_st_data[SW-1:0] <= t_data[t_rp[7:0]][SW-1:0];
-        tx_st_hdr[127:0] <= h_sop ? t_hdr[t_rp[7:0]] : 128'h0;
-        tx_st_tlp_prfx[31:0] <= h_sop ? t_prfx[t_rp[7:0]] : 32'h0;
-        tx_st_hvalid[0] <= h_sop;
-        tx_st_dvalid[0] <= h_sop ? h_hasdata : e_data;
-        tx_st_pvalid[0] <= h_sop && t_prfx[t_rp[7:0]] != 32'h0;
-        tx_st_sop[0] <= h_sop;
-        tx_st_eop[0] <= h_eop;
-        t_rp <= t_rp + 9'd1;
-        e_open <= !h_eop;
-        if (h_eop) gap_done <= 1'b0;
+        t_rp <= rp_v; e_open <= open_v; e_data <= ed_v;
+        for (ci2 = 0; ci2 < 6; ci2 = ci2 + 1) tx_cs[ci2] <= cs_v[ci2];
+        if (gap_v) gap_done <= 1'b1;
+        if (!open_v) gap_done <= 1'b0;
       end
     end
   end

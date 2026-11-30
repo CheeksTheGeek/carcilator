@@ -431,7 +431,7 @@ impl RtileCore {
         let flr_in = FlrIn { pf: i.flr_completed_pf, vf: i.flr_completed_vf.then_some((i.flr_completed_pf_num, i.flr_completed_vf_num)) };
         let st = self.br.step_ex(i.sys_reset_n, i.app_int & 1 != 0, flr_in, self.packer.queued() * 4, &mut log, &mut fatal);
         let o = st.out;
-        self.neg_w = o.neg_width as u8;
+        self.neg_w = o.neg_width;
         self.vf_flrs += u64::from(st.flr_vf.is_some());
         if let Some(v) = st.flr_vf {
             self.vf_q.push_back(v);
@@ -511,6 +511,12 @@ impl RtileCore {
             Some(c) => c.tick(i.cii_halt, i.cii_override_en, i.cii_override_din),
             None => CiiOut::default(),
         };
+        if self.cfg.trace && cii_out.req && !self.last.cii.req {
+            log.push(format!(
+                "RTILE-TRACE: cyc {} cii_req_o func {} vf_active {} vf {} {} dword {:#x} be {:#x} data {:#010x}",
+                self.cyc, cii_out.func, cii_out.vf_active, cii_out.vf_num, if cii_out.wr { "write" } else { "read" }, cii_out.addr, cii_out.first_be, cii_out.dout
+            ));
+        }
         if self.cfg.trace {
             if flr_rcvd != self.last.flr_rcvd_pf {
                 log.push(format!("RTILE-TRACE: cyc {} flr_rcvd_pf_o -> {flr_rcvd:#x}", self.cyc));

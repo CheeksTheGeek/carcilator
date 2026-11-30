@@ -468,6 +468,8 @@ module ptile_ref_sr #(
 
   localparam [2:0] D_IDLE = 3'd0, D_READ = 3'd1, D_DRAIN = 3'd2, D_WRITE = 3'd3, D_IRQ = 3'd4, D_IRQW = 3'd5, D_GOCFG = 3'd6;
   reg [15:0] sw_mark;
+  reg        d_ec_pend;
+  initial d_ec_pend = 1'b0;
   reg [2:0]  d_state;
   reg [63:0] d_addr, d_waddr;
   reg [31:0] d_rem, d_off, d_wrem, d_woff, d_chunk;
@@ -501,7 +503,7 @@ module ptile_ref_sr #(
   always @(posedge clk) begin
     pushed = 1'b0;
     if (rst) begin
-      o_wp <= 6'd0; q_rp <= 4'd0; cg_busy <= 1'b0; d_state <= D_IDLE; tg_act <= 32'h0; d_err <= 1'b0; d_ctx <= 8'd0;
+      o_wp <= 6'd0; q_rp <= 4'd0; cg_busy <= 1'b0; d_ec_pend <= 1'b0; d_state <= D_IDLE; tg_act <= 32'h0; d_err <= 1'b0; d_ctx <= 8'd0;
       st_done <= {NCTX{1'b0}}; st_err <= {NCTX{1'b0}}; st_busy <= {NCTX{1'b0}}; st_msifail <= {NCTX{1'b0}}; irq_status <= {NCTX{1'b0}};
       go_pend <= {NCTX{1'b0}}; dead <= {NCTX{1'b0}}; dead_cnt <= 7'd0; irq_ctx <= 8'd0; cg_ctx <= 8'd0;
       for (fi = 0; fi < NCTX; fi = fi + 1) begin
@@ -575,7 +577,8 @@ module ptile_ref_sr #(
         end
         D_GOCFG: if (cfg_sweeps >= sw_mark + 16'd2) begin
           if (r_len[d_ctx] == 32'h0 || r_len[d_ctx][1:0] != 2'b00 || r_src_lo[d_ctx][1:0] != 2'b00 || r_dst[d_ctx][1:0] != 2'b00 || (r_dst[d_ctx] + r_len[d_ctx]) > 32'h10000 || !bme_of(d_ctx)) begin
-            st_err[d_ctx] <= 1'b1; st_ec[d_ctx] <= 4'hD; d_err <= 1'b1; irq_wait <= 8'(IRQW); sw_mark <= cfg_sweeps; d_state <= D_IRQW;
+            // (the error is reported with DONE, at the end of the wait for the configuration: a host that sees ERROR must not see DONE a long time after)
+            d_ec_pend <= 1'b1; d_err <= 1'b1; irq_wait <= 8'(IRQW); sw_mark <= cfg_sweeps; d_state <= D_IRQW;
           end else begin
             d_addr <= {r_src_hi[d_ctx], r_src_lo[d_ctx]}; d_rem <= r_len[d_ctx]; d_off <= 32'h0;
             d_waddr <= {r_src_hi[d_ctx], r_src_lo[d_ctx]} + {32'd0, r_len[d_ctx]}; d_wrem <= r_len[d_ctx]; d_woff <= 32'h0;
@@ -629,6 +632,7 @@ module ptile_ref_sr #(
           if (CFGSYNC != 0 ? (cfg_sweeps >= sw_mark + 16'd2) : (irq_wait == 8'd0)) d_state <= D_IRQ; else irq_wait <= irq_wait - 8'd1;
         end
         D_IRQ: begin
+          if (d_ec_pend) begin st_err[d_ctx] <= 1'b1; st_ec[d_ctx] <= 4'hD; d_ec_pend <= 1'b0; end
           st_done[d_ctx] <= 1'b1; st_busy[d_ctx] <= 1'b0; irq_status[d_ctx] <= 1'b1;
           cf12 = (d_ctx < NPF) ? cfv(dpf[2:0], 5'd12) : 16'h0;
           cvm = (16'h1 << cf12[4:2]) - 16'h1;
@@ -726,7 +730,7 @@ module ptile_ref_sr #(
           if (fi < NPF) app_int[fi] <= 1'b0;
           if (CII != 0 && fi >= NPF) begin vf_bme[fi] <= 1'b0; vf_mxen[fi] <= 1'b0; vf_mxmask[fi] <= 1'b0; end
         end
-        if (fmask[d_ctx]) begin d_state <= D_IDLE; tg_act <= 32'h0; d_err <= 1'b0; end
+        if (fmask[d_ctx]) begin d_state <= D_IDLE; tg_act <= 32'h0; d_err <= 1'b0; d_ec_pend <= 1'b0; end
         if (fmask[cg_ctx]) cg_busy <= 1'b0;
         if (fmask[irq_ctx]) irq_go <= 1'b0;
       end

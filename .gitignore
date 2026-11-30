@@ -65,3 +65,6 @@ crates/gddr6-carc/Cargo.toml
 crates/gddr6-carc/Cargo.lock
 crates/lpddr5-carc/Cargo.toml
 crates/lpddr5-carc/Cargo.lock
+crates/lpddr4-carc/Cargo.toml
+crates/lpddr4-carc/Cargo.lock
+tools/lpddr4/__pycache__/

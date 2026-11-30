@@ -1,0 +1,289 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# LPDDR4 mode registers: JESD209-4E §3.4.1 Tables 13-87 (p.43-73). Values are paraphrased; the specification is not reproduced.
+# rw: R read-only, W write-only, RW both. fsp = true when two physical registers exist (FSP-WR selects the one written/read,
+# FSP-OP the one in use) per Table 139 (p.207). x16 = the x16 channel mode, x8 = byte mode (Table 100/101).
+revision = "JESD209-4E (June 2024)"
+
+[[mr]]
+n = 0
+name = "device feature 1"
+fields = [
+  { op = "0", name = "refresh mode", rw = "R", doc = "0 both legacy and modified refresh supported, 1 only modified" },
+  { op = "1", name = "latency mode", rw = "R", doc = "0 x16 mode latency, 1 byte mode latency" },
+  { op = "2", name = "RFM support", rw = "R", doc = "0 TRR supported, 1 RFM supported" },
+  { op = "4:3", name = "RZQI", rw = "R", doc = "00 not supported, 01 ZQ to VSSQ or floating, 10 ZQ short to VDDQ, 11 self test done no error" },
+  { op = "5", name = "RFU (Table 15) / SE mode (Table 13)", rw = "R", doc = "UNRESOLVED label conflict between Table 13 and Table 15" },
+  { op = "6", name = "SCLS", rw = "R", doc = "scaling level supported (vendor programmed)" },
+  { op = "7", name = "CATR", rw = "R", doc = "CA terminating rank (vendor specific)" },
+]
+src = "Tables 14-15 (p.44)"
+
+[[mr]]
+n = 1
+name = "burst, preamble, write recovery"
+fsp = true
+fields = [
+  { op = "1:0", name = "BL", rw = "W", doc = "00 BL16, 01 BL32, 10 on-the-fly 16/32 (command BL bit), 11 reserved", note = "note 7: optional two physical registers" },
+  { op = "2", name = "WR-PRE", rw = "W", doc = "0 reserved, 1 write preamble 2 tCK" },
+  { op = "3", name = "RD-PRE", rw = "W", doc = "0 static, 1 toggling read preamble" },
+  { op = "6:4", name = "nWR", rw = "W", doc = "x16 / MR26 SCL=0: 6 10 16 20 24 30 34 40; byte mode SCL=0: 6 12 16 22 28 32 38 44; x16 SCL=1: 11 19 29 38 46 56 64 75; byte SCL=1: 11 21 29 40 50 58 68 79" },
+  { op = "7", name = "RPST", rw = "W", doc = "0 read postamble 0.5 tCK, 1 1.5 tCK" },
+]
+src = "Tables 16-17 (p.45-46)"
+
+[[mr]]
+n = 2
+name = "latency"
+fsp = true
+fields = [
+  { op = "2:0", name = "RL / nRTP", rw = "W", doc = "x16 no DBI: RL 6 10 14 20 24 28 32 36, nRTP 8 8 8 8 10 12 14 16; DBI: RL 6 12 16 22 28 32 36 40; byte mode no DBI: 6 10 16 22 26 32 36 40, DBI: 6 12 18 24 30 36 40 44" },
+  { op = "5:3", name = "WL", rw = "W", doc = "set A: 4 6 8 10 12 14 16 18; set B: 4 8 12 18 22 26 30 34" },
+  { op = "6", name = "WLS", rw = "W", doc = "write latency set 0 = A, 1 = B" },
+  { op = "7", name = "WR LEV", rw = "W", doc = "write leveling enable (not an FSP register: note 2)" },
+]
+src = "Tables 20-21 (p.48-49); RL/WL/nWR/nRTP vs frequency: Tables 100/101 (p.97)"
+
+[[mr]]
+n = 3
+name = "I/O configuration"
+fsp = true
+fields = [
+  { op = "0", name = "PU-CAL", rw = "W", doc = "0 VDDQ/2.5, 1 VDDQ/3 (default); must be equal on both channels before ZQCal Start (note 4)" },
+  { op = "1", name = "WR PST", rw = "W", doc = "0 write postamble 0.5 tCK, 1 1.5 tCK (vendor specific, above 1.6 GHz)" },
+  { op = "2", name = "PPRP", rw = "W", doc = "PPR protection (sticky until power-on reset)", fsp_exempt = true },
+  { op = "5:3", name = "PDDS", rw = "W", doc = "pull-down drive strength: 000 RFU, 001 RZQ/1 .. 110 RZQ/6 (default), 111 reserved" },
+  { op = "6", name = "DBI-RD", rw = "W", doc = "read DBI enable" },
+  { op = "7", name = "DBI-WR", rw = "W", doc = "write DBI enable" },
+]
+src = "Tables 22-23 (p.50)"
+
+[[mr]]
+n = 4
+name = "device feature 2 / refresh rate"
+fields = [
+  { op = "2:0", name = "refresh rate", rw = "R", doc = "000 low temperature limit exceeded, 001 4x, 010 2x, 011 1x (default, 85 C), 100 0.5x, 101 0.25x no derating, 110 0.25x with derating, 111 high temperature limit exceeded" },
+  { op = "3", name = "SR abort", rw = "W", doc = "self refresh abort enable (12 Gb and above)" },
+  { op = "4", name = "PPRE", rw = "W", doc = "post package repair entry/exit" },
+  { op = "6:5", name = "thermal offset", rw = "W", doc = "vendor specific" },
+  { op = "7", name = "TUF", rw = "R", doc = "temperature update flag: refresh rate changed since the last MR4 read, cleared by an MR4 read" },
+]
+src = "Tables 24-25 (p.51)"
+
+[[mr]]
+n = 5
+name = "manufacturer ID"
+fields = [{ op = "7:0", name = "manufacturer ID", rw = "R", doc = "JEP166 code (vendor)" }]
+src = "Tables 26-27 (p.52)"
+
+[[mr]]
+n = 6
+name = "revision ID-1"
+fields = [{ op = "7:0", name = "revision ID-1", rw = "R", doc = "vendor specific" }]
+src = "Tables 28-29 (p.52)"
+
+[[mr]]
+n = 7
+name = "revision ID-2"
+fields = [{ op = "7:0", name = "revision ID-2", rw = "R", doc = "vendor specific" }]
+src = "Tables 30-31 (p.52)"
+
+[[mr]]
+n = 8
+name = "I/O width, density, type"
+fields = [
+  { op = "1:0", name = "type", rw = "R", doc = "00 S16 SDRAM" },
+  { op = "5:2", name = "density", rw = "R", doc = "0000 4Gb dual (2Gb single), 0001 6/3, 0010 8/4, 0011 12/6, 0100 16/8, 0101 24/12, 0110 32/16, 1100 2Gb dual (1Gb single)" },
+  { op = "7:6", name = "IO width", rw = "R", doc = "00 x16 per channel" },
+]
+src = "Tables 32-33 (p.53)"
+
+[[mr]]
+n = 9
+name = "vendor test register"
+fields = [{ op = "7:0", name = "test", rw = "W", doc = "only 00H may be written" }]
+src = "Table 34-35 (p.53)"
+
+[[mr]]
+n = 10
+name = "ZQ reset"
+fields = [{ op = "0", name = "ZQ-Reset", rw = "W", doc = "1 resets ZQ calibration to the default (tZQRESET)" }]
+src = "Tables 35-36 (p.53)"
+
+[[mr]]
+n = 11
+name = "ODT"
+fsp = true
+fields = [
+  { op = "2:0", name = "DQ ODT", rw = "W", doc = "000 disable, 001 RZQ/1 .. 110 RZQ/6, 111 RFU" },
+  { op = "6:4", name = "CA ODT", rw = "W", doc = "000 disable, 001 RZQ/1 .. 110 RZQ/6, 111 RFU" },
+]
+src = "Tables 37-38 (p.54)"
+
+[[mr]]
+n = 12
+name = "VREF(CA)"
+fsp = true
+fields = [
+  { op = "5:0", name = "VREF(CA)", rw = "RW", doc = "000000..110010 steps of 0.4 % of VDD2: range[0] 10.0..30.0 %, range[1] 22.0..42.0 %; others reserved; default 001101 range[1] = 27.2 %" },
+  { op = "6", name = "VR-CA", rw = "RW", doc = "0 range[0], 1 range[1] (default)" },
+  { op = "7", name = "CBT mode for byte mode", rw = "RW", doc = "0 mode 1, 1 mode 2 (byte mode devices only)" },
+]
+src = "Tables 39-41 (p.55-56)"
+
+[[mr]]
+n = 13
+name = "device feature 3"
+fields = [
+  { op = "0", name = "CBT", rw = "W", doc = "command bus training enable" },
+  { op = "1", name = "RPT", rw = "W", doc = "read preamble training enable" },
+  { op = "2", name = "VRO", rw = "W", doc = "VREF output on DQ" },
+  { op = "3", name = "VRCG", rw = "W", doc = "VREF current generator fast response" },
+  { op = "4", name = "RRO", rw = "W", doc = "refresh rate option: 0 MR4 codes 001/010 disabled, 1 all codes" },
+  { op = "5", name = "DMD", rw = "W", doc = "data mask disable (1: masked write illegal)" },
+  { op = "6", name = "FSP-WR", rw = "W", doc = "set point written / read by MRW / MRR (default 0)" },
+  { op = "7", name = "FSP-OP", rw = "W", doc = "set point in operation (default 0)" },
+]
+src = "Tables 42-43 (p.57)"
+
+[[mr]]
+n = 14
+name = "VREF(DQ)"
+fsp = true
+fields = [
+  { op = "5:0", name = "VREF(DQ)", rw = "RW", doc = "as MR12 (Table 46): range[0] 10.0..30.0 %, range[1] 22.0..42.0 % of VDDQ; default 001101 range[1] = 27.2 %" },
+  { op = "6", name = "VR(dq)", rw = "RW", doc = "0 range[0], 1 range[1] (default)" },
+]
+src = "Tables 44-46 (p.58-59)"
+
+[[mr]]
+n = 15
+name = "lower-byte invert for DQ calibration"
+fields = [{ op = "7:0", name = "invert DQ[7:0]", rw = "W", doc = "bit n inverts DQn (DMI0 is never inverted); default 55H" }]
+src = "Tables 47-49 (p.60)"
+
+[[mr]]
+n = 16
+name = "PASR bank mask"
+fields = [{ op = "7:0", name = "bank mask", rw = "W", doc = "1 disables refresh of bank n (self refresh)" }]
+src = "Tables 50-52 (p.61)"
+
+[[mr]]
+n = 17
+name = "PASR segment mask"
+fields = [{ op = "7:0", name = "segment mask", rw = "W", doc = "1 disables refresh of segment n (density dependent row range, Table 55)" }]
+src = "Tables 53-58 (p.62-63)"
+
+[[mr]]
+n = 18
+name = "DQS oscillator count LSB"
+fields = [{ op = "7:0", name = "count LSB", rw = "R", doc = "DQS interval oscillator count, low byte" }]
+src = "Tables 59-60 (p.64)"
+
+[[mr]]
+n = 19
+name = "DQS oscillator count MSB"
+fields = [{ op = "7:0", name = "count MSB", rw = "R", doc = "DQS interval oscillator count, high byte" }]
+src = "Tables 61-62 (p.64)"
+
+[[mr]]
+n = 20
+name = "upper-byte invert for DQ calibration"
+fields = [{ op = "7:0", name = "invert DQ[15:8]", rw = "W", doc = "bit n inverts DQ(8+n); default 55H" }]
+src = "Tables 63-65 (p.65)"
+
+[[mr]]
+n = 22
+name = "ODT control"
+fsp = true
+fields = [
+  { op = "2:0", name = "SoC ODT", rw = "W", doc = "controller ODT value for VOH calibration" },
+  { op = "3", name = "ODTE-CK", rw = "W", doc = "CK ODT override for a non-terminating rank" },
+  { op = "4", name = "ODTE-CS", rw = "W", doc = "CS ODT override" },
+  { op = "5", name = "ODTD-CA", rw = "W", doc = "1 disables CA ODT regardless of the ODT_CA pad" },
+  { op = "6", name = "x8ODTD[7:0]", rw = "W", doc = "byte mode: disable CS/CA/CK ODT of the lower byte device" },
+  { op = "7", name = "x8ODTD[15:8]", rw = "W", doc = "byte mode: upper byte device" },
+]
+src = "Tables 66-67 (p.66-67)"
+
+[[mr]]
+n = 23
+name = "DQS interval timer run time"
+fields = [{ op = "7:0", name = "run time", rw = "W", doc = "0 stop by MPC; 1..63 stop after n x 16 clocks; 01xxxxxx 2048, 10xxxxxx 4096, 11xxxxxx 8192 clocks" }]
+src = "Tables 68-69 (p.68)"
+
+[[mr]]
+n = 24
+name = "RFM parameters"
+fields = [
+  { op = "0", name = "RFM", rw = "R", doc = "RFM required" },
+  { op = "5:1", name = "RAAIMT", rw = "R", doc = "00001 = 8, 00010 = 16 .. 11111 = 248 (step 8); 00000 invalid" },
+  { op = "7:6", name = "RAAMMT", rw = "R", doc = "00 2x, 01 4x, 10 6x, 11 8x of RAAIMT" },
+]
+src = "Tables 70-71 (p.69)"
+
+[[mr]]
+n = 25
+name = "PPR resource"
+fields = [{ op = "7:0", name = "bank n PPR resource", rw = "R", doc = "1 = a PPR resource is available for bank n" }]
+src = "Tables 72-73 (p.69)"
+
+[[mr]]
+n = 26
+name = "scaling level"
+fields = [{ op = "1:0", name = "SCL", rw = "R", doc = "scaling level 0..3 (vendor programmed; valid when MR0 OP6 = 1); selects the nWR table of MR1" }]
+src = "Tables 74-75 (p.69-70)"
+
+[[mr]]
+n = 30
+name = "test (ignored)"
+fields = [{ op = "7:0", name = "test", rw = "W", doc = "ignored by the SDRAM; MR timings still apply" }]
+src = "Tables 76-77 (p.70)"
+
+[[mr]]
+n = 31
+name = "byte mode VREF selection"
+fields = [
+  { op = "6", name = "lower byte", rw = "W", doc = "1 = disable MR12/MR14 update for the lower byte" },
+  { op = "7", name = "upper byte", rw = "W", doc = "1 = disable MR12/MR14 update for the upper byte" },
+]
+src = "Tables 78-79 (p.71)"
+
+[[mr]]
+n = 32
+name = "DQ calibration pattern A"
+fields = [{ op = "7:0", name = "pattern A", rw = "W", doc = "default 5AH; first 8 UI of RD DQ calibration (bit 0 first)" }]
+src = "Tables 80-81 (p.71)"
+
+[[mr]]
+n = 36
+name = "RAADEC"
+fields = [{ op = "1:0", name = "RAADEC", rw = "R", doc = "RAA count multiplier per RFM: 00 x1, 01 x1.5, 10 x2" }]
+src = "Tables 82-83 (p.72); the table header prints MA = 1BH (UNRESOLVED: 1BH vs 24H)"
+
+[[mr]]
+n = 39
+name = "test (ignored)"
+fields = [{ op = "7:0", name = "test", rw = "W", doc = "ignored by the SDRAM" }]
+src = "Tables 84-85 (p.72)"
+
+[[mr]]
+n = 40
+name = "DQ calibration pattern B"
+fields = [{ op = "7:0", name = "pattern B", rw = "W", doc = "default 3CH; second 8 UI of RD DQ calibration" }]
+src = "Tables 86-87 (p.72-73)"
+
+[defaults]
+# Table 7 (p.39): defaults after power-up / RESET_n
+src = "Table 7 (p.39)"
+FSP_WR = 0
+FSP_OP = 0
+WLS = 0
+WL = 4
+RL = 6
+nRTP = 8
+nWR = 6
+DBI_WR_RD = "disabled"
+CA_ODT = "disabled"
+DQ_ODT = "disabled"
+VREF_CA = "range[1], 001101 = 27.2 % of VDD2"
+VREF_DQ = "range[1], 001101 = 27.2 % of VDDQ"

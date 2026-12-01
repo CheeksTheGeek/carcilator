@@ -36,6 +36,8 @@ pub enum LineItem {
     Pat(u8),
     /// The bits of one symbol time of the unencoded pattern CP`n` (8 or 9 of them, the first on the line in bit 0): the content is checked against `comp::cp_bit` (rule `U3-Q1`).
     PatBits(u8, u16, u8),
+    /// Gen 2x2: the two lanes' unencoded patterns of one symbol time, each as `PatBits` (6.13.9: "compliance patterns shall be transmitted independently on each lane": a defect of one lane is its own).
+    PatBits22([(u8, u16, u8); 2]),
 }
 
 /// 8b/10b encoder with running disparity: turns the MAC-domain items into line items.
@@ -133,13 +135,17 @@ pub struct CheckCfg {
     /// Extra time (ns) a device's response may take on this link because a hub sits between the tap and the device and forwards store-and-forward in both directions (10.7; the
     /// latency is implementation specific, `bHubHdrDecLat`): **defined here**, added to the 400 ns of `U3-X6`.
     pub resp_extra_ns: u64,
+    /// Record the events a hub checker needs (`Checker::take_hub_events`).
+    pub hub_events: bool,
+    /// Payload errors (CRC-32) the channel is known to cause on this link: `U3-K4` is not reported for that many data packet payloads.
+    pub payload_errors: u32,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0 }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, payload_errors: 0 }
     }
 }
 
@@ -179,7 +185,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0 }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, payload_errors: 0 }
     }
 }
 
@@ -438,6 +444,8 @@ pub struct Checker {
     g2l: [G2Loop; 2],
     /// A TS2 with the Loopback bit was seen: the link is entering Loopback (Gen 1x1).
     lb_seen: bool,
+    /// The direction of the loopback master (the port whose TS2 carried the Loopback bit): 0 the host, 1 the device.
+    lb_m: usize,
     bert: [BertDir; 2],
     lb_exit: Option<(usize, u64)>,
     /// BCNT ordered sets and BERC ordered sets the checker saw (counters for the harness).
@@ -450,6 +458,9 @@ pub struct Checker {
     applied: bool,
     pub cfg: CheckCfg,
     pub v: Vec<Violation<Rule>>,
+    hub_ev: Vec<crate::hubchk::HubEv>,
+    /// The device address of the last data packet per endpoint (`U3-X3` follows the sequence numbers of one device).
+    ep_addr: [u8; 16],
     d: [Dir; 2],
     ux: Option<UxK>,
     silent_after: Option<u64>,
@@ -511,21 +522,22 @@ struct CompSt {
     /// Ping.LFPS seen since the entry; the current pattern is `pings mod 9`.
     pings: u32,
     ping_end: u64,
-    cp0: Cp0,
-    cp0_locked: bool,
+    /// CP0 per lane (Gen 1x2: lane 1 starts its LFSR at 8000h, 6.13.5 / 6.13.9) and whether the lane's CP0 has started.
+    cp0: [Cp0; 2],
+    cp0_locked: [bool; 2],
     cp9: Cp9,
     /// Gen 2x2: lane 1 sends CP9 with its own scrambler seed (6.13.9, 6.13.5).
     cp9_1: Cp9,
-    rd: Rd,
-    rd_free: bool,
-    /// Current run of all-ones / all-zeros groups (CP7, CP8): (ones, length in groups, first run of the pattern).
-    run: Option<(bool, usize, bool)>,
+    rd: [Rd; 2],
+    rd_free: [bool; 2],
+    /// Current run of all-ones / all-zeros groups (CP7, CP8) per lane: (ones, length in groups, first run of the pattern).
+    run: [Option<(bool, usize, bool)>; 2],
     /// A violation of the rule index (0: Q1, 1: Q2) was reported in the ping epoch (the value is the epoch).
     flagged: [Option<u32>; 2],
     /// Patterns whose symbols (CP4: bursts) were seen as expected.
     seen: u32,
     /// Unencoded pattern bits: the pattern, the bit position of the next bit and the tick of the last item (contiguous items continue the pattern).
-    bits: Option<(u8, u64, u64)>,
+    bits: [Option<(u8, u64, u64)>; 2],
 }
 
 fn ps_of(t: u64, tick_ps: u64) -> u64 {
@@ -535,7 +547,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
+        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -543,6 +555,23 @@ impl Checker {
         s.sort_unstable();
         s.dedup();
         s
+    }
+
+    /// The events a hub checker needs since the last call (`CheckCfg::hub_events`).
+    pub fn take_hub_events(&mut self) -> Vec<crate::hubchk::HubEv> {
+        std::mem::take(&mut self.hub_ev)
+    }
+
+    fn hub_ux(&mut self, k: UxK, t: u64) {
+        if self.cfg.hub_events {
+            let tp = self.tick_ps();
+            let kind = match k {
+                UxK::U1 => crate::hubchk::LinkKind::U1,
+                UxK::U2 => crate::hubchk::LinkKind::U2,
+                UxK::U3 => crate::hubchk::LinkKind::U3,
+            };
+            self.hub_ev.push(crate::hubchk::HubEv::Link { t: ps_of(t, tp), kind });
+        }
     }
 
     fn flag(&mut self, r: Rule, t: u64, msg: String) {
@@ -626,8 +655,11 @@ impl Checker {
             LineItem::Sym22One(0, s) if !self.cfg.x2 => LineItem::Sym2(s),
             other => other,
         };
-        let it = if it == LineItem::LfpsBoth && self.cfg.compliance && self.cfg.x2 && dir == 1 {
+        let it = if it == LineItem::LfpsBoth && self.cfg.compliance && dir == 1 {
             // CP4 is transmitted on all lanes (6.13.9)
+            LineItem::Lfps
+        } else if matches!(it, LineItem::Lfps1 | LineItem::LfpsBoth) && self.cfg.compliance && dir == 0 {
+            // a Ping.LFPS of the tester on lane 1 (or on both lanes) advances the pattern of all lanes (6.13.9: "upon receiving a Ping.LFPS on either lane")
             LineItem::Lfps
         } else if it == LineItem::LfpsBoth {
             self.flag(Rule::ConfigLane, t, format!("LFPS on lane 1 of the {} port: the Configuration Lane is lane 0", ["downstream", "upstream"][dir]));
@@ -704,7 +736,7 @@ impl Checker {
                 }
                 self.d[dir].prev_code = true;
                 if self.cfg.compliance && dir == 1 {
-                    self.comp_code(t, g);
+                    self.comp_code(t, g, 0);
                     return;
                 }
                 let (mut dec, mut rd) = decode(g, self.d[dir].rd);
@@ -764,6 +796,12 @@ impl Checker {
                     }
                 }
                 self.d[dir].prev_code = true;
+                if self.cfg.compliance && dir == 1 {
+                    // Gen 1x2 Compliance Mode (6.13.9): every lane sends the same pattern, CP0 with the lane's own LFSR seed (6.13.5); one tick judges both lanes
+                    self.comp_code(t, g[0], 0);
+                    self.comp_code(t, g[1], 1);
+                    return;
+                }
                 let mut syms = [Sym::d(0); 2];
                 for lane in 0..2 {
                     let (mut dec, mut rd) = decode(g[lane], self.d[dir].rd2[lane]);
@@ -866,7 +904,7 @@ impl Checker {
                 }
                 self.d[dir].prev_code = true;
                 if self.cfg.compliance && dir == 1 && self.comp.entered {
-                    self.comp_pat(t, n);
+                    self.comp_pat(t, n, 0);
                 }
             }
             LineItem::PatBits(n, bits, len) => {
@@ -876,8 +914,21 @@ impl Checker {
                 }
                 self.d[dir].prev_code = true;
                 if self.cfg.compliance && dir == 1 && self.comp.entered {
-                    self.comp_pat(t, n);
-                    self.comp_bits(t, n, bits, len);
+                    self.comp_pat(t, n, 0);
+                    self.comp_bits(t, n, bits, len, 0);
+                }
+            }
+            LineItem::PatBits22(p) => {
+                self.symbols[dir] += 1;
+                if self.d[dir].lfps_start.is_some() {
+                    self.end_burst(dir, t);
+                }
+                self.d[dir].prev_code = true;
+                if self.cfg.compliance && dir == 1 && self.comp.entered {
+                    for (lane, (n, bits, len)) in p.into_iter().enumerate() {
+                        self.comp_pat(t, n, lane);
+                        self.comp_bits(t, n, bits, len, lane);
+                    }
                 }
             }
             LineItem::Lfps1 => {
@@ -938,7 +989,7 @@ impl Checker {
         }
         self.d[dir].y = 0;
         self.d[dir].last_act = t;
-        let role = ["master", "slave"][dir];
+        let role = ["master", "slave"][usize::from(dir != self.lb_m)];
         if sym.k && sym.d == SKP {
             return true;
         }
@@ -946,7 +997,7 @@ impl Checker {
         if in_seq >= 2 {
             // the count symbols of a BCNT (slave) / the third and fourth K28.3 of a BERC (master)
             self.bert[dir].lfsr.step(0, true, false);
-            if dir == 1 {
+            if dir != self.lb_m {
                 if sym.k {
                     self.flag(Rule::BertFormat, t, format!("{role}: {} after K28.3 K28.3 of a BCNT (a BERC is replaced, never looped back)", if sym.d == K28_3 { "K28.3" } else { "K symbol" }));
                     self.bert[dir].seq = 0;
@@ -992,7 +1043,7 @@ impl Checker {
         let want = self.bert[dir].lfsr.step(0, false, true);
         self.bert[dir].bdat += 1;
         if sym.d != want {
-            if dir == 0 {
+            if dir == self.lb_m {
                 self.flag(Rule::BertData, t, format!("BDAT symbol {:02x}h, the sequence has {want:02x}h", sym.d));
             } else {
                 self.bert[dir].mism += 1;
@@ -1019,7 +1070,12 @@ impl Checker {
         if run == 0 {
             return;
         }
-        if dir == 0 {
+        // Gen 2: a slave that enters Loopback.Active in the middle of the master's stream retransmits the tail of the ordered set it came in on (a short run of SKP symbols that is no
+        // clock tolerance compensation): the slave's runs count once its echo of the master's data blocks has been found (defined here)
+        if gen2 && dir != self.lb_m && g.pos.is_none() {
+            return;
+        }
+        if dir == self.lb_m {
             g.skp_m = run;
             return;
         }
@@ -1053,7 +1109,7 @@ impl Checker {
         let mut blk = [0u8; 16];
         blk.copy_from_slice(&g.acc[dir]);
         g.acc[dir].clear();
-        if dir == 0 {
+        if dir == self.lb_m {
             g.blocks.push(blk);
             return;
         }
@@ -1088,7 +1144,7 @@ impl Checker {
         let mut blk = [0u8; 16];
         blk.copy_from_slice(&g.acc[dir]);
         g.acc[dir].clear();
-        if dir == 0 {
+        if dir == self.lb_m {
             g.blocks.push(blk);
             return;
         }
@@ -1425,10 +1481,15 @@ impl Checker {
 
     // ---------------- LFPS ----------------
     fn begin_burst(&mut self, dir: usize, t: u64) {
+        if self.cfg.hub_events {
+            let tp = self.tick_ps();
+            self.hub_ev.push(crate::hubchk::HubEv::Lfps { dir, t0: ps_of(t, tp), t1: ps_of(t, tp) });
+        }
         if let (Some((k, lpma_ps)), true) = (self.pm2_burst(dir, ps_of(t, self.tick_ps())), self.ux.is_none()) {
             // the LPMA never came (lost): the ports are in Ux all the same (the requester after the LAU, the LAU sender at its PM_ENTRY_TIMER, 7.2.4.2.3)
             self.lpma_t = Some(lpma_ps / self.tick_ps());
             self.ux = Some(k);
+            self.hub_ux(k, t);
             self.silent_after = None;
             for d in &mut self.d {
                 d.done_silent = true;
@@ -1527,10 +1588,10 @@ impl Checker {
     }
 
     /// Compliance Mode: a code group of the upstream port. The pattern is `pings mod 9`; for a short time after a Ping.LFPS the previous pattern may still be on the line.
-    fn comp_code(&mut self, t: u64, g: u16) {
+    fn comp_code(&mut self, t: u64, g: u16, lane: usize) {
         if !self.comp.entered {
             self.comp.entered = true;
-            self.comp.rd_free = true;
+            self.comp.rd_free = [true; 2];
             self.comp.pings = 0;
             self.comp.cp9.restart();
             self.comp.cp9_1.restart();
@@ -1541,20 +1602,20 @@ impl Checker {
             }
         }
         let dec = if g == comp::GROUP_ONES || g == comp::GROUP_ZEROS {
-            self.comp.rd_free = true;
+            self.comp.rd_free[lane] = true;
             None
         } else {
-            let (mut dec, mut rd) = decode(g, self.comp.rd);
-            if self.comp.rd_free && !matches!(dec, Dec::Ok { .. }) {
-                let other = if self.comp.rd == Rd::Minus { Rd::Plus } else { Rd::Minus };
+            let (mut dec, mut rd) = decode(g, self.comp.rd[lane]);
+            if self.comp.rd_free[lane] && !matches!(dec, Dec::Ok { .. }) {
+                let other = if self.comp.rd[lane] == Rd::Minus { Rd::Plus } else { Rd::Minus };
                 let (d2, r2) = decode(g, other);
                 if matches!(d2, Dec::Ok { .. }) {
                     dec = d2;
                     rd = r2;
                 }
             }
-            self.comp.rd_free = false;
-            self.comp.rd = rd;
+            self.comp.rd_free[lane] = false;
+            self.comp.rd[lane] = rd;
             match dec {
                 Dec::Ok { d, k } => Some((d, k)),
                 _ => None,
@@ -1567,25 +1628,25 @@ impl Checker {
         let mask = comp::classify(g, dec);
         let mut cur_ok = mask & (1 << idx) != 0;
         if cur_ok && idx == 0 {
-            if !self.comp.cp0_locked {
-                self.comp.cp0.restart();
-                self.comp.cp0_locked = true;
+            if !self.comp.cp0_locked[lane] {
+                self.comp.cp0[lane].restart(if lane == 0 { 0xffff } else { 0x8000 });
+                self.comp.cp0_locked[lane] = true;
             }
-            cur_ok = dec.is_some_and(|(d, _)| d == self.comp.cp0.next_sym());
+            cur_ok = dec.is_some_and(|(d, _)| d == self.comp.cp0[lane].next_sym());
         }
         if cur_ok {
             self.comp.seen |= 1 << idx;
             if idx == 7 || idx == 8 {
                 let ones = g == comp::GROUP_ONES;
-                match self.comp.run {
-                    Some((o, n, first)) if o == ones => self.comp.run = Some((o, n + 1, first)),
+                match self.comp.run[lane] {
+                    Some((o, n, first)) if o == ones => self.comp.run[lane] = Some((o, n + 1, first)),
                     Some((_, n, first)) => {
                         if !first && !(5..=25).contains(&n) {
                             self.comp_flag(Rule::CompPattern, t, format!("a run of {} ones / zeros groups ({} bits; 50..250 bits allowed)", n, n * 10));
                         }
-                        self.comp.run = Some((ones, 1, false));
+                        self.comp.run[lane] = Some((ones, 1, false));
                     }
-                    None => self.comp.run = Some((ones, 1, true)),
+                    None => self.comp.run[lane] = Some((ones, 1, true)),
                 }
             }
         } else if grace && mask & (1 << prev) != 0 {
@@ -1608,8 +1669,8 @@ impl Checker {
         self.comp_sym2_lane(t, sym, 0);
     }
 
-    /// Gen 2x2 Compliance Mode (6.13.9): every lane sends the same pattern, CP9 with the lane's own scrambler seed (6.13.5), the unencoded patterns identically (one `Pat` / `PatBits` item
-    /// stands for both lanes); a Ping.LFPS on the Configuration Lane advances all lanes.
+    /// Gen 2x2 Compliance Mode (6.13.9): every lane sends the same pattern, CP9 with the lane's own scrambler seed (6.13.5), the unencoded patterns the same number on every lane (a `PatBits22` item carries each lane's own pattern
+    /// number and bits, so a defect of one lane is its own); a Ping.LFPS on the Configuration Lane advances all lanes.
     fn comp_sym22(&mut self, t: u64, a: Sym, b: Sym) {
         self.comp_sym2_lane(t, a, 0);
         self.comp_sym2_lane(t, b, 1);
@@ -1646,7 +1707,7 @@ impl Checker {
     }
 
     /// Compliance Mode at 10 GT/s: one symbol time of an unencoded pattern CP10..CP16.
-    fn comp_pat(&mut self, t: u64, pat: u8) {
+    fn comp_pat(&mut self, t: u64, pat: u8, lane: usize) {
         let n = self.comp_n();
         let idx = (self.comp.pings % n as u32) as usize;
         let prev = (idx + n - 1) % n;
@@ -1656,25 +1717,25 @@ impl Checker {
         } else if grace && usize::from(pat) == prev {
             // the previous pattern's symbols still on the line right after the Ping.LFPS
         } else {
-            self.comp_flag(Rule::CompSequence, t, format!("compliance pattern CP{pat} while CP{idx} is due after {} Ping.LFPS", self.comp.pings));
+            self.comp_flag(Rule::CompSequence, t, format!("lane {lane}: compliance pattern CP{pat} while CP{idx} is due after {} Ping.LFPS", self.comp.pings));
         }
     }
 
     /// The content of an unencoded pattern (CP10..CP16): every bit is `comp::cp_bit` of the pattern at its position; a pattern starts at bit 0 when its number changes or the
     /// stream is not contiguous.
-    fn comp_bits(&mut self, t: u64, n: u8, bits: u16, len: u8) {
-        let mut pos = match self.comp.bits {
+    fn comp_bits(&mut self, t: u64, n: u8, bits: u16, len: u8, lane: usize) {
+        let mut pos = match self.comp.bits[lane] {
             Some((m, p, last)) if m == n && last + 1 == t => p,
             _ => 0,
         };
         for j in 0..len {
             if ((bits >> j) & 1 == 1) != comp::cp_bit(n, pos + u64::from(j)) {
-                self.comp_flag(Rule::CompPattern, t, format!("CP{n}: bit {} of the pattern is {}, the pattern has {}", pos + u64::from(j), (bits >> j) & 1, u8::from(comp::cp_bit(n, pos + u64::from(j)))));
+                self.comp_flag(Rule::CompPattern, t, format!("lane {lane}: CP{n}: bit {} of the pattern is {}, the pattern has {}", pos + u64::from(j), (bits >> j) & 1, u8::from(comp::cp_bit(n, pos + u64::from(j)))));
                 break;
             }
         }
         pos += u64::from(len);
-        self.comp.bits = Some((n, pos, t));
+        self.comp.bits[lane] = Some((n, pos, t));
     }
 
     fn comp_flag(&mut self, r: Rule, t: u64, msg: String) {
@@ -1692,10 +1753,10 @@ impl Checker {
             if self.comp.entered && (self.k(20)..=self.k(100)).contains(&len) {
                 self.comp.pings += 1;
                 self.comp.ping_end = s + len;
-                self.comp.cp0_locked = false;
+                self.comp.cp0_locked = [false; 2];
                 self.comp.cp9.restart();
                 self.comp.cp9_1.restart();
-                self.comp.run = None;
+                self.comp.run = [None; 2];
                 return true;
             }
             return self.comp.entered;
@@ -1704,7 +1765,7 @@ impl Checker {
             return false;
         }
         // after electrical idle / LFPS the transmitter's running disparity starts afresh
-        self.comp.rd_free = true;
+        self.comp.rd_free = [true; 2];
         let n = self.comp_n();
         let idx = (self.comp.pings % n as u32) as usize;
         let prev = (idx + n - 1) % n;
@@ -1888,6 +1949,7 @@ impl Checker {
                 }
                 if two && linkfn & 0b101 == 0b100 {
                     self.lb_seen = true;
+                    self.lb_m = dir;
                 }
                 if two && self.cfg.gen2 {
                     // the Disable Scrambling bit of either port's TS2 decides the data scrambling after the next SDS (7.5.4.10.1)
@@ -1929,6 +1991,10 @@ impl Checker {
                     self.flag(Rule::TsFormat, t0, format!("malformed {} (link function {linkfn:02x})", if two { "TS2" } else { "TS1" }));
                 }
                 if two && linkfn & 1 == 1 {
+                    if self.cfg.hub_events && self.d[dir].reset_run == 0 {
+                        let tp = self.tick_ps();
+                        self.hub_ev.push(crate::hubchk::HubEv::Link { t: ps_of(t0, tp), kind: crate::hubchk::LinkKind::HotReset });
+                    }
                     self.d[dir].hot_seen = true;
                     self.d[dir].reset_run += 1;
                 } else if two && self.d[dir].reset_run > 0 {
@@ -2055,6 +2121,10 @@ impl Checker {
             return;
         }
         self.u0_entries += 1;
+        if self.cfg.hub_events {
+            let tp = self.tick_ps();
+            self.hub_ev.push(crate::hubchk::HubEv::Link { t: ps_of(t, tp), kind: crate::hubchk::LinkKind::U0 });
+        }
         let fresh = self.d[0].tseq_seen || self.d[1].tseq_seen || self.d[0].hot_seen || self.d[1].hot_seen;
         if self.d[0].hot_seen || self.d[1].hot_seen {
             self.post_reset = true;
@@ -2097,7 +2167,8 @@ impl Checker {
                 d.next_seq = 0;
                 d.unacked.clear();
                 d.entry_t = t;
-                d.portcap = false;
+                // 8.4.6: the Port Capability LMP is sent when a port enters U0 from Polling; a U0 entry after a Hot Reset needs none (the 20 ms of U3-X2 are not armed)
+                d.portcap = d.hot_seen && !d.tseq_seen;
                 d.portcap_flagged = false;
                 d.out_next = [None; 16];
                 d.in_expect = [None; 16];
@@ -2113,6 +2184,10 @@ impl Checker {
     fn on_hp(&mut self, dir: usize, t0: u64, t1: u64, b: HpBody) {
         let o = 1 - dir;
         let p = b.p;
+        if self.cfg.hub_events {
+            let tp = self.tick_ps();
+            self.hub_ev.push(crate::hubchk::HubEv::Hp { dir, t0: ps_of(t0, tp), t1: ps_of(t1, tp), dw: p.dw, df: p.lcw.df, dl: p.lcw.dl, depth: p.lcw.hub });
+        }
         self.hp[dir] += 1;
         self.d[dir].last_act = t1;
         if !p.crc16_ok {
@@ -2230,6 +2305,10 @@ impl Checker {
     }
 
     fn on_dpp(&mut self, dir: usize, t0: u64, t1: u64, data: Vec<u8>, crc_ok: bool, abort: bool, short: bool) {
+        if self.cfg.hub_events {
+            let tp = self.tick_ps();
+            self.hub_ev.push(crate::hubchk::HubEv::Dpp { dir, t0: ps_of(t0, tp), t1: ps_of(t1, tp), len: data.len(), good: crc_ok && !abort && !short, edb: abort, data: data.iter().copied().take(16).collect() });
+        }
         let Some((hp_t1, dph, good)) = self.d[dir].expect_dpp.take() else {
             self.flag(Rule::DppFollowsDph, t0, "data packet payload without a header".into());
             return;
@@ -2242,7 +2321,11 @@ impl Checker {
             self.flag(Rule::DppFollowsDph, t0, "gap between the data packet header and its payload".into());
         }
         if !crc_ok && !abort && !short {
-            self.flag(Rule::Crc32, t0, "data packet payload CRC-32".into());
+            if self.cfg.payload_errors > 0 {
+                self.cfg.payload_errors -= 1;
+            } else {
+                self.flag(Rule::Crc32, t0, "data packet payload CRC-32".into());
+            }
         }
         if short || (!abort && dph.len as usize != data.len()) || dph.len > 1024 {
             self.flag(Rule::DataLength, t0, format!("data length field {} but {} payload bytes", dph.len, data.len()));
@@ -2429,6 +2512,7 @@ impl Checker {
                     if self.d[o].lau_t.is_some() {
                         self.lpma_t = Some(t1);
                         self.ux = Some(k);
+                        self.hub_ux(k, t1);
                         self.pm2_lpma(k == UxK::U3);
                         self.silent_after = Some(t1);
                         self.d[dir].done_silent = true;
@@ -2549,7 +2633,7 @@ impl Checker {
                     // host ACK within 3 us of a device data packet
                     if t.sub == SUB_ACK {
                         if let Some(r) = self.d[1].reqs.pop_front() {
-                            if t0 - r.t1 > self.k(1500) {
+                            if t0 - r.t1 > self.k(1500) + self.cfg.resp_extra_ns * 1000 / self.tick_ps() {
                                 self.flag(Rule::ResponseTime, t0, format!("host ACK {} ns after the device data packet", (t0 - r.t1) * 2));
                             }
                         }
@@ -2596,6 +2680,11 @@ impl Checker {
                     }
                 }
                 let e = (d.ep & 15) as usize;
+                // the sequence numbers belong to the endpoint of one device: a data packet for another device address (a second device behind a hub) starts that endpoint afresh
+                if self.ep_addr[e] != d.addr {
+                    self.ep_addr[e] = d.addr;
+                    self.d[0].out_next[e] = None;
+                }
                 self.iso_stream_dp(dir, t0, &d);
                 if d.setup {
                     if dir == 1 {
@@ -3104,8 +3193,8 @@ impl Checker {
         if self.cfg.compliance && self.cfg.auto && dir == 1 && self.comp.entered {
             // Compliance Mode runs CP0..CP8 at 5 GT/s and CP9..CP16 at 10 GT/s (Table 6-14): the line rate follows the patterns
             match it {
-                LineItem::Sym2(_) | LineItem::Pat(_) | LineItem::PatBits(..) if !self.cfg.gen2 => self.set_gen2(true, t_ps),
-                LineItem::Code(_) if self.cfg.gen2 => self.set_gen2(false, t_ps),
+                LineItem::Sym2(_) | LineItem::Sym22(..) | LineItem::Sym22One(..) | LineItem::Pat(_) | LineItem::PatBits(..) | LineItem::PatBits22(..) if !self.cfg.gen2 => self.set_gen2(true, t_ps),
+                LineItem::Code(_) | LineItem::Code2(_) if self.cfg.gen2 => self.set_gen2(false, t_ps),
                 _ => {}
             }
         }

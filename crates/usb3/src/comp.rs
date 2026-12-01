@@ -109,8 +109,9 @@ pub struct Cp0 {
 }
 
 impl Cp0 {
-    pub fn restart(&mut self) {
-        self.scr = Scr1::default();
+    /// Start CP0 with the LFSR at `seed` (FFFFh on lane 0, 8000h on lane 1 of a Gen 1x2 port, 6.13.5).
+    pub fn restart(&mut self, seed: u16) {
+        self.scr = Scr1 { lfsr: seed, off: false };
     }
     /// The next symbol of CP0.
     pub fn next_sym(&mut self) -> u8 {

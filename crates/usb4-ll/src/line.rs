@@ -203,12 +203,17 @@ pub enum LlEvent {
     NegotiatedWidth { lanes: u8, asym: u8 },
 }
 
-/// The interface `crates/usb4` sits on. The Transport Layer owns the byte / bit stream; the Logical Layer pulls bytes when it needs them.
+/// The interface `crates/usb4` sits on. The Transport Layer hands over the bytes of its Packets in the order they are sent (B0 first, USB4 Figure 4-20); the Logical
+/// Layer sends them at Gen 2 / Gen 3 as Symbols alternating between the lanes of a Symmetric Link (4.3.1.1) and at Gen 4 as one bit stream of 11-bit Data Symbols,
+/// MSB first (4.3.2.2). Whenever no byte is queued the Logical Layer sends Idle Packets itself (`IDLE_PACKET`, 4.3.1.2 note), so the byte stream the Logical Layer
+/// delivers on the other side is the sent bytes with Idle Packets in between, in order; the Transport Layer discards the Idle Packets.
 pub trait LogicalLayer {
-    /// Provide the next Transport Layer byte (Gen 2 / Gen 3) or bits (Gen 4: the same bytes, MSB first). `None` = the Transport Layer has nothing (the
-    /// Logical Layer then asks for an Idle Packet through `idle_packet`).
-    fn pull_byte(&mut self, f: &mut dyn FnMut() -> Option<u8>);
+    /// Queue Transport Layer bytes for transmission.
+    fn push_tx(&mut self, bytes: &[u8]);
+    /// Take every Transport Layer byte received since the last call (Idle Packets included).
+    fn take_rx(&mut self) -> Vec<u8>;
     fn link_state(&self) -> LinkState;
+    /// Take the events (hot plug, link errors, recovery, adapter state changes) reported since the last call.
     fn drain_events(&mut self) -> Vec<LlEvent>;
 }
 

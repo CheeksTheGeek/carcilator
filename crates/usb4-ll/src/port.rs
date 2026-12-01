@@ -445,6 +445,21 @@ struct G4Flow {
     complete: bool,
 }
 
+impl LogicalLayer for Port {
+    fn push_tx(&mut self, bytes: &[u8]) {
+        self.tl_tx.extend(bytes.iter().copied());
+    }
+    fn take_rx(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.tl_rx)
+    }
+    fn link_state(&self) -> LinkState {
+        Port::link_state(self)
+    }
+    fn drain_events(&mut self) -> Vec<LlEvent> {
+        self.events.drain(..).collect()
+    }
+}
+
 impl Port {
     pub fn new(cfg: Cfg) -> Port {
         let regs = SbRegs::new(cfg.vendor, cfg.product, cfg.link_cfg());

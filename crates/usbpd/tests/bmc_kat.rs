@@ -64,3 +64,24 @@ fn a_flipped_bit_is_a_crc_or_symbol_defect() {
     let rx = bmc::decode(&e, end + US);
     assert!(rx.defects.contains(&Defect::Crc) || rx.defects.contains(&Defect::Symbol));
 }
+
+#[test]
+fn crc32_of_goodcrc_headers_against_zlib() {
+    // the CRC-32 of USB PD is the CRC-32 of zlib / USB 3 (values computed with zlib.crc32)
+    assert_eq!(bmc::crc32(&[0x41, 0x00]), 0xa8bb_6cbb);
+    assert_eq!(bmc::crc32(&[0x41, 0x06]), 0x41d8_c98e);
+    assert_eq!(bmc::crc32(&[0xa1, 0x2c, 0x2c, 0x91, 0x01, 0x08, 0xa4, 0x00]), 0xeb14_ef4e);
+}
+
+#[test]
+fn a_goodcrc_on_the_wire_bit_by_bit() {
+    // preamble 64 bits, Sync-1 Sync-1 Sync-1 Sync-2 (LSB first), then the 4b5b symbols of 41 00 and its CRC, then EOP: 64 + 20 + 6 * 10 + 5 bits
+    let b = bmc::bits(Sop::Sop, &[0x41, 0x00]);
+    assert_eq!(b.len(), 64 + 20 + 60 + 5);
+    let sym = |at: usize| (0..5).fold(0u8, |a, i| a | (u8::from(b[at + i]) << i));
+    assert_eq!([sym(64), sym(69), sym(74), sym(79)], [bmc::K_SYNC1, bmc::K_SYNC1, bmc::K_SYNC1, bmc::K_SYNC2]);
+    // the low nibble of 41h is 1, the high nibble 4
+    assert_eq!(sym(84), bmc::SYM4[1]);
+    assert_eq!(sym(89), bmc::SYM4[4]);
+    assert_eq!(sym(b.len() - 5), bmc::K_EOP);
+}

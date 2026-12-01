@@ -202,6 +202,8 @@ pub struct Port {
     pub hold: bool,
     /// Rp removed from the connected CC pin (a Source that drove VCONN during a Hard Reset, USB PD R3.3 4.4).
     pub rp_off: bool,
+    /// How long the ErrorRecovery being served lasts (tErrorRecovery, 240 ms after a Source that supplied VCONN).
+    er_dur: Ps,
 }
 
 impl Port {
@@ -235,6 +237,7 @@ impl Port {
             attached_swap: false,
             hold: false,
             rp_off: false,
+            er_dur: 0,
         }
     }
 
@@ -280,6 +283,7 @@ impl Port {
 
     pub fn direct_error_recovery(&mut self, t: Ps) {
         self.vbus_ovr = None;
+        self.er_dur = if self.vconn_pin.is_some() || self.vconn_off_at.is_some() { t::T_ERROR_RECOVERY_VCONN_MIN.max(self.cfg.timers.error_recovery) } else { self.cfg.timers.error_recovery.max(t::T_ERROR_RECOVERY_MIN) };
         self.goto(St::ErrorRecovery, t);
     }
 
@@ -388,8 +392,7 @@ impl Port {
         match self.st {
             St::Disabled => {}
             St::ErrorRecovery => {
-                let dur = if self.vconn_pin.is_some() || self.vconn_off_at.is_some() { t::T_ERROR_RECOVERY_VCONN_MIN.max(tm.error_recovery) } else { tm.error_recovery };
-                let due = self.entered + dur;
+                let due = self.entered + self.er_dur.max(tm.error_recovery);
                 if t >= due {
                     let next = match self.cfg.role {
                         PortRole::Source => St::UnattachedSrc,

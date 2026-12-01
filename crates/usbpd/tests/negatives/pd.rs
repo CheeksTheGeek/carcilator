@@ -628,6 +628,24 @@ fn hard_reset_vbus_limits() {
     assert_eq!(hr_vbus_off(Some(25 * MS - 1)), set(&[Rule::HardResetVbus]));
 }
 
+/// The VBUS removal reaches vSafe0V `d` after the Hard Reset (the rest of the run goes on from there).
+fn hr_zero_at(d: Ps) -> BTreeSet<Rule> {
+    let mut t = src_hr();
+    let hr = t.items.iter().position(|it| matches!(it, Item::F(f) if f.sop == Some(Sop::HardReset))).unwrap();
+    let hr_end = t.end(hr);
+    let off = first_vbus(&t, Side::Dut, |m| m == 0, hr_end);
+    let cur = t.start(off) as i64 - hr_end as i64;
+    t.shift_from(off, d as i64 - cur);
+    t.rules()
+}
+
+#[test]
+fn hard_reset_safe0v_limit() {
+    // tPSHardReset 35 ms + tSafe0V 650 ms
+    assert!(hr_zero_at(685 * MS).is_empty());
+    assert_eq!(hr_zero_at(685 * MS + 1), set(&[Rule::HardResetVbus]));
+}
+
 fn hr_recover(dt: i64) -> BTreeSet<Rule> {
     let mut t = src_hr();
     let hr = t.items.iter().position(|it| matches!(it, Item::F(f) if f.sop == Some(Sop::HardReset))).unwrap();

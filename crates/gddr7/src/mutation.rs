@@ -57,7 +57,7 @@ mod imp {
 macro_rules! fields {
     ($t:expr, $s:expr, $($f:ident),*) => {
         match $s.name.as_str() {
-            $(stringify!($f) => { $t.$f += $s.delta; imp::mark(); })*
+            $(stringify!($f) => { $t.$f = ($t.$f as i64 + $s.delta) as _; imp::mark(); })*
             _ => {}
         }
     };

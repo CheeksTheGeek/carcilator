@@ -1312,6 +1312,7 @@ pub fn item3(cov: &mut Cover) {
 // ---------------------------------------------------------------------------------------------------------------------- Auto ECS (§7.2.6)
 
 const ECS_ON: u16 = 1 << 11;
+const TCSP2IRD_BOUNDARY: u64 = 250; // ps: the phase of the IRD sample against the guard (a quarter WCK cycle at 250 ps), so a +-1 ps limit moves it
 
 /// 32 Gb channel (the shortest tECSint = 0.64 ms), tWCK 500 ps, Auto ECS on; 9 x tECSint after the last REFab with TR = L.
 fn tecsint(delta: i64) -> Vec<Rule> {
@@ -1389,9 +1390,15 @@ fn tslx_ecs(dp: i64) -> Vec<Rule> {
 
 /// The IRD of an ECS log register `k` CK4 cycles after the CSP frame of an ECS enabled self refresh sleep exit.
 fn tcsp2ird(k: i64) -> Vec<Rule> {
+    tcsp2ird_shift(k, 0)
+}
+
+/// As `tcsp2ird`, with the bench time shifted by `shift` ps before the IRD frames (ps resolution of the guard).
+fn tcsp2ird_shift(k: i64, shift: u64) -> Vec<Rule> {
     let mut b = srse_to_csp(0);
     let c_csp = b.cyc - 1;
     b.take_violations();
+    b.advance(shift);
     b.col(c_csp + k, ColCmd::Ird { ira: 24 });
     b.nop_frames(40);
     rules(&mut b)
@@ -1408,8 +1415,26 @@ pub fn ecs(cov: &mut Cover) {
     assert!(tcsp2ird(first_ok - 1).contains(&Rule::tCSP2IRD_ECS), "one cycle earlier is reported");
     let lim = Bench::new(cfg(250)).dev.timings().tcsp2ird_ecs_ps / 1000;
     assert!((lim..=lim + 2).contains(&first_ok), "first legal IRD {first_ok} cycles after the CSP, limit {lim} nCK4");
+    // ps resolution: the smallest shift (within one cycle) at which the IRD one cycle before is not reported (binary search)
+    let (mut lo, mut hi) = (0u64, 1000u64);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if tcsp2ird_shift(first_ok - 1, mid).contains(&Rule::tCSP2IRD_ECS) { lo = mid + 1 } else { hi = mid }
+    }
+    eprintln!("tCSP2IRD_ECS boundary shift {lo}");
+    assert_eq!(lo, TCSP2IRD_BOUNDARY, "the guard boundary moved: tCSP2IRD_ECS changed");
     cov.neg(Rule::tCSP2IRD_ECS);
     cov.pos(Rule::tCSP2IRD_ECS);
+    // tREF_ECS_PDE: REFab with TR = L and Auto ECS on, PDE 8 nCK4 later
+    pair(cov, Rule::tREFPDE, -1, &|d| {
+        let (mut b, _) = fresh(250, &[(22, ECS_ON)]);
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Refab { tr: false });
+        let lim = b.dev.timings().tref_ecs_pde;
+        b.row(c + lim + d, RowCmd::Pde);
+        b.nop_frames(14);
+        rules(&mut b)
+    });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------- hPPR (§7.7)

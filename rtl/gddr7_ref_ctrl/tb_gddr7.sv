@@ -1770,7 +1770,7 @@ module tb;
     mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 6)); quiet(T_MOD + 2);    // SRSLX2CAT = 1: wait for the CSP
     row_at(cyc_no + 2, 13, 0, 0);                                                             // SRSE
     repeat (12) frame(nopf);
-    #(T_SLEEP * 4 * tw + 4 * tw);
+    #(T_TSRFSLP_PS + 4 * tw);
     ca[0] = 0; t_low = $time;
     #(T_SLX * 4 * tw + 4 * tw);
     ca[0] = 1;

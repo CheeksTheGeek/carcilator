@@ -316,7 +316,8 @@ impl Device {
             #[allow(unused_mut)]
             let mut tosc = self.cfg.max_ns_nck(40.0, 8);
             #[cfg(feature = "mutation")]
-            {
+            if self.lg[lg].osc_mpc_c > i64::MIN / 4 {
+                // the limit is only compared after an oscillator MPC: a PDE without one cannot change a verdict
                 tosc = crate::mutation::rule_limit(Rule::osc_lost.name(), tosc, Some(since & 1));
             }
             for i in 0..2 {

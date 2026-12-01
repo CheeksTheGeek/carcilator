@@ -78,3 +78,24 @@ fn video_after_training() {
         }
     }
 }
+
+#[test]
+fn the_sdp_schedule_follows_the_line_numbers_derived_from_the_live_stream() {
+    // a frame starts at its first vertical blanking line and ends with its last active line; `active_start` is the number of blanking lines
+    let mut l = Link::new(SinkCfg::default(), SstCfg::default());
+    l.plug(100_000_000_000);
+    let r = l.train(SrcCfg::default());
+    assert!(r.ok);
+    l.enc.set_mode(Mode::Video);
+    l.run_to(l.now + 20_000_000_000);
+    let v = dp::ml::Video::default();
+    let want = usize::from(v.vtotal) - usize::from(v.vh);
+    assert!(l.chk.sched_frames >= 3, "{} frames", l.chk.sched_frames);
+    assert_eq!(l.chk.sched_last, Some((want as u32, vec![])));
+    // the schedule is judged on every frame: an audio stream without its SDPs is a violation of DP-Q3 once per frame
+    l.chk.sdp_audio = true;
+    l.run_to(l.now + 8_000_000_000);
+    l.finish();
+    let n = l.chk.viol.iter().filter(|x| x.rule == dp::Rule::SdpSchedule).count();
+    assert!(n >= 2, "{n} schedule violations");
+}

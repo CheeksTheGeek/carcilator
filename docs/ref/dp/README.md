@@ -198,8 +198,8 @@ write ACK), negatives in `tests/lttpr_neg`, exact limit tests in `tests/lttpr.rs
 (`sdp::infoframe` now follows it: HB2 1Bh, version 12h, 28 zero-padded bytes); `audio_ts_values` reproduces the Maud / Naud rows of Table 2-100 (Naud = f_LS / 16 / 28.8 / 48 kHz by sample rate family, which is not always the
 lowest-terms fraction); `check_frame` judges the per-frame schedule (one PPS per frame before the BS of the line before the active region with DSC; Audio_TimeStamp + audio INFOFRAME SDP of one packet ID in the vertical
 blanking with audio). `dsc` has the DSC capability registers 00060h..0006Fh, DSC_ENABLE (00160h) and the AUX rules DP-Q4 / DP-Q5. Rules DP-Q1 .. DP-Q5. **Gaps**: the PPS bytes (DSC standard, not in hand), the DSC codec,
-SDP schedule checking on the main-link symbol stream (`check_frame` takes the SDPs with their line numbers; only the header rule is applied inside `Checker::sdp`), audio sample payloads, camera / PSR / Adaptive-Sync SDPs,
-the Audio_Stream HB3 channel count versus the INFOFRAME, ACM / ISRC sequencing rules, SDPs in the SV source (the source does not generate SDPs), MST with DSC.
+audio sample payloads, camera / PSR / Adaptive-Sync SDPs, the Audio_Stream HB3 channel count versus the INFOFRAME, ACM / ISRC sequencing rules, MST with DSC, the PPS in the E2E (the PPS bytes
+are not in hand). The schedule on the live stream and SDPs in the SV source at 1, 2 and 4 lanes: section 24.
 
 ## 15. E2E additions (this section is extended per item)
 
@@ -307,3 +307,14 @@ are both accepted). `encode_frame` builds a frame's items, `check_frame` judges 
 lanes 0..3: P3..P0 = 9B 9B 83 E2, 47 EF B2 3C, F6 31 7D 69, 2A 45 4C B7) is reproduced for all four lanes only with the encoder registers (r0..r3) preset to CCh C6h BDh 8Ah; a search of the layouts (bit and byte order, CDI / padding positions, 2^16 CDI and padding
 assignments, one to three byte prefixes) did not turn up a layout that gives these values from zero registers. The model follows the text (zero registers) and keeps the preset as a configuration; the discrepancy of the 4 / 2 lane example is an open point of the
 specification as extracted here (`tests/fec128.rs`). The E2E does not run the 128b/132b FEC (`ml_w` carries the symbols before it; the FEC symbol stream would need a parity symbol port on top of the 32-bit lane words).
+
+## 24. SDP schedule on the live stream, SDPs at 1 / 2 / 4 lanes (`rx.rs`, `chk.rs`, `sdp.rs`, `dp_src.sv` with `SDP`)
+
+**Schedule.** `LinkRx` derives line numbers from the stream: a line is one BS sequence with its VB-ID; a frame starts at its first vertical blanking line (the first blanking BS after the active lines) and ends with its last active line; every decoded SDP is
+recorded with the line whose BS sequence it follows, and the frame's `active_start` is the number of blanking lines before its first active line (the Idle Pattern resets the frame). `Checker` judges every complete frame with `sdps::check_frame` (DP-Q3) when the harness says
+audio is transported (`sdp_audio`) or DSC is enabled (`DscChk::enabled`, DSC_ENABLE read from the AUX stream): an Audio_TimeStamp and an audio INFOFRAME SDP of the same packet ID in the vertical blanking. `Checker::sdp_audio_ts` applies DP-Q2.
+**Lanes.** `sdp::rows(lanes, sdp)` / `rx::decode_sdp(lanes, rows)`: SS, the header bytes (`4 / lanes` rows, byte `lanes j + l` on lane `l`), their parity, groups of four data rows with a parity row (lane `l` carries payload bytes `4 lanes g + 4 l ..`), SE: 14, 26 and 50 rows
+for a 32 byte payload on 4, 2 and 1 lane (the ECC is per lane: eight data nibbles and two parity nibbles, DP2 2.2.6.3). **Not modelled**: the nibble interleave of lane 0 with lane 1 and lane 2 with lane 3 (Figures 2-48 .. 2-51): the prose gives only the pairing, the figures are
+not extractable, so the wire bytes are the un-interleaved ones at every lane count (defined here, an open point). `SDP = 2` of `dp_src.sv`: the Audio_TimeStamp SDP (Maud 512, Naud = f_LS / 48 kHz of the trained rate, payload zero padded to 32 bytes) in the first blanking line after the MSA
+line and the audio INFOFRAME SDP in the next; faults 115 (no Audio_TimeStamp), 116 (different packet IDs), 117 (an INFOFRAME SDP in the blanking of an active line) are DP-Q3, 118 (INFOFRAME HB2) DP-Q1, 119 (Maud x 2) DP-Q2, 28 / 29 (header / payload parity) DP-S1 / DP-S2 at every lane count.
+Configurations `sdpa4`, `sdpa2`, `sdpa1`.

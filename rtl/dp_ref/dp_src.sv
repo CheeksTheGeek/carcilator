@@ -27,7 +27,7 @@ module dp_src #(
   parameter integer SYM_PS  = 3704,      // period of lclk in ps
   parameter integer IDLE_LEN = 8192,     // Idle Pattern BS interval
   parameter integer MST     = 0,         // 1: after link training two MST streams (VC payloads 1 and 2): sideband ALLOCATE_PAYLOAD, VC payload ID table, ACT, time slot stream on lane 0
-  parameter integer SDP     = 0,        // 1: a secondary data packet (Audio INFOFRAME SDP) in the blanking line after the MSA line (4 lanes, 8b/10b)
+  parameter integer SDP     = 0,        // 8b/10b, 1 / 2 / 4 lanes: 1: an Audio INFOFRAME SDP in the blanking line after the MSA line; 2: an Audio_TimeStamp SDP there and the INFOFRAME SDP in the next line
   parameter integer PROBE   = 0,        // 1: three DPCD probes after the capability read (write to the read-only field, read of an unsupported address, read of SINK_COUNT)
   parameter integer VIDEO   = 0,        // 1 (CODING = 1): after training the 128b/132b Link Layer frames of one 8 bpc RGB stream (crates/dp/src/v128.rs) are sent in the idle stream's place
   parameter integer VSLOTS  = 32,       // time slots (link symbol cycles per MTP) of that stream
@@ -1161,7 +1161,8 @@ module dp_src #(
   // ---------------------------------------------------------------------------------------------------------------------------------
   // The 8b/10b main link at the logical-symbol level (crates/dp/src/ml.rs SstEnc)
   // ---------------------------------------------------------------------------------------------------------------------------------
-  localparam integer HW = 32, VH = 6, VT = 9, VALID = 20, HBLANK = 40;
+  localparam integer HW = 32, VH = 6, VT = 9, VALID = 20, HBLANK = (SDP != 0) ? 56 : 40;
+  localparam integer SDPR = 1 + 2 * (4 / LANES) + 5 * (8 / LANES) + 1;     // rows of an SDP (14 / 26 / 50 on 4 / 2 / 1 lane)
   localparam integer NPX = (HW + LANES - 1) / LANES;
   localparam integer NDATA = NPX * 3;
   localparam integer NGRP = (NDATA - 1) / VALID;
@@ -1387,25 +1388,60 @@ module dp_src #(
     sdp_pl = (i < 28) ? ((7 * i + 3) & 255) : 8'd0;
   endfunction
 
-  function [8:0] sdp_sym(input integer ln, input integer rw);
-    reg [7:0] hb [0:3];
-    integer g, k;
+  // the header byte `i` of the SDP of kind 0 (Audio INFOFRAME SDP v1.2, HB = 00h 84h 1Bh 48h) or kind 1 (Audio_TimeStamp, 00h 01h 17h 48h); fault 116 changes the packet ID of
+  // the INFOFRAME SDP (DP-Q3), 118 its HB2 (DP-Q1)
+  function [7:0] sdp_hb(input integer kind, input integer i);
+    begin
+      case (i)
+        0: sdp_hb = (kind == 0 && fault == 8'd116) ? 8'h01 : 8'h00;
+        1: sdp_hb = (kind == 0) ? 8'h84 : 8'h01;
+        2: sdp_hb = (kind == 0) ? ((fault == 8'd118) ? 8'h1a : 8'h1b) : 8'h17;
+        default: sdp_hb = 8'h48;
+      endcase
+    end
+  endfunction
+
+  // payload byte `i` (32 bytes on the wire): kind 0 the bytes 7 i + 3, kind 1 Maud (512) and Naud (f_LS / 48 kHz = bw / 2 x 1125) as 24-bit big endian values followed by 00h (fault 119: Maud x 2)
+  function [7:0] sdp_pb(input integer kind, input integer i);
+    integer maud, naud;
+    begin
+      maud = (fault == 8'd119) ? 1024 : 512;
+      naud = (bw / 2) * 1125;
+      if (kind == 0) sdp_pb = sdp_pl(i);
+      else case (i)
+        0: sdp_pb = maud >> 16;
+        1: sdp_pb = maud >> 8;
+        2: sdp_pb = maud;
+        4: sdp_pb = naud >> 16;
+        5: sdp_pb = naud >> 8;
+        6: sdp_pb = naud;
+        default: sdp_pb = 8'd0;
+      endcase
+    end
+  endfunction
+
+  // row `rw` of an SDP on lane `ln` (SS, the header bytes 4 / LANES rows, their parity, groups of four data rows and a parity row with lane l carrying the bytes 4 LANES g + 4 l .. + 3, SE);
+  // crates/dp/src/rx.rs decode_sdp. Faults 28 / 29 break a header / payload parity byte (DP-S1 / DP-S2)
+  function [8:0] sdp_sym(input integer kind, input integer ln, input integer rw);
+    integer nh, ngrp, base, g, r;
     reg [31:0] w;
     begin
-      hb[0] = 8'h00; hb[1] = 8'h84; hb[2] = 8'h1b; hb[3] = 8'h48;
+      nh = 4 / LANES;
+      ngrp = 8 / LANES;
+      base = 1 + 2 * nh;
       sdp_sym = 9'd0;
       if (rw == 0) sdp_sym = {1'b1, K_SS};
-      else if (rw == 1) sdp_sym = {1'b0, hb[ln]};
-      else if (rw == 2) sdp_sym = {1'b0, pbyte({24'd0, hb[ln]}, 1) ^ ((fault == 8'd28 && ln == 0) ? 8'h01 : 8'h00)};
-      else if (rw < 13) begin
-        g = (rw - 3) / 5;
-        k = (rw - 3) % 5;
-        if (k < 4) sdp_sym = {1'b0, sdp_pl(16 * g + 4 * ln + k)};
+      else if (rw <= nh) sdp_sym = {1'b0, sdp_hb(kind, LANES * (rw - 1) + ln)};
+      else if (rw <= 2 * nh) sdp_sym = {1'b0, pbyte({24'd0, sdp_hb(kind, LANES * (rw - 1 - nh) + ln)}, 1) ^ ((fault == 8'd28 && ln == 0 && rw == nh + 1) ? 8'h01 : 8'h00)};
+      else if (rw < base + 5 * ngrp) begin
+        g = (rw - base) / 5;
+        r = (rw - base) % 5;
+        if (r < 4) sdp_sym = {1'b0, sdp_pb(kind, 4 * LANES * g + 4 * ln + r)};
         else begin
-          w = {sdp_pl(16 * g + 4 * ln + 3), sdp_pl(16 * g + 4 * ln + 2), sdp_pl(16 * g + 4 * ln + 1), sdp_pl(16 * g + 4 * ln)};
-          sdp_sym = {1'b0, pbyte(w, 4) ^ ((fault == 8'd29 && g == 0 && ln == 1) ? 8'h10 : 8'h00)};
+          w = {sdp_pb(kind, 4 * LANES * g + 4 * ln + 3), sdp_pb(kind, 4 * LANES * g + 4 * ln + 2), sdp_pb(kind, 4 * LANES * g + 4 * ln + 1), sdp_pb(kind, 4 * LANES * g + 4 * ln)};
+          sdp_sym = {1'b0, pbyte(w, 4) ^ ((fault == 8'd29 && g == 0 && ln == ((LANES > 1) ? 1 : 0)) ? 8'h10 : 8'h00)};
         end
-      end else if (rw == 13) sdp_sym = {1'b1, K_SE};
+      end else if (rw == base + 5 * ngrp) sdp_sym = {1'b1, K_SE};
     end
   endfunction
 
@@ -1514,8 +1550,14 @@ module dp_src #(
               sym[q] = msa_sym(q, lc - T_MSA);
             end else if (y == VH && fault == 8'd22 && lc - T_MSA < MSA_LEN - 1) begin
               sym[q] = (lc - T_MSA == MSA_LEN - 2) ? {1'b1, K_SE} : msa_sym(q, lc - T_MSA);
-            end else if (SDP != 0 && LANES == 4 && y == VH + 1 && lc - T_MSA < 14) begin
-              sym[q] = sdp_sym(q, lc - T_MSA);
+            end else if (SDP != 0 && y == VH + 1 && lc - T_MSA < SDPR && !(SDP == 2 && fault == 8'd115)) begin
+              // SDP = 1: the Audio INFOFRAME SDP; SDP = 2: the Audio_TimeStamp SDP here (fault 115 leaves it out, DP-Q3), the INFOFRAME SDP in the next line
+              sym[q] = sdp_sym((SDP == 2) ? 1 : 0, q, lc - T_MSA);
+            end else if (SDP == 2 && y == VH + 2 && lc - T_MSA < SDPR) begin
+              sym[q] = sdp_sym(0, q, lc - T_MSA);
+            end else if (SDP == 2 && fault == 8'd117 && y == VH - 2 && lc - T_MSA < SDPR) begin
+              // an INFOFRAME SDP in the horizontal blanking of an active line (DP-Q3: the audio SDPs belong in the vertical blanking)
+              sym[q] = sdp_sym(0, q, lc - T_MSA);
             end else if (fault == 8'd24 && y == VH + 1 && lc == T_MSA) begin
               sym[q] = {1'b1, K_SS};
             end

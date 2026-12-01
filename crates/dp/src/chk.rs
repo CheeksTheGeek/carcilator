@@ -36,6 +36,11 @@ pub struct Checker {
     pub lttpr: crate::lttprchk::LttprChk,
     /// A request to a PHY_REPEATERx register is being judged by the link training rules in the place of the DPRX's (Non-transparent mode): the per-hop reading of `hop_txn`.
     in_hop: bool,
+    /// The source transports an audio stream: every frame has to carry an Audio_TimeStamp and an audio INFOFRAME SDP of the same packet ID in the vertical blanking (DP-Q3).
+    pub sdp_audio: bool,
+    /// Frames whose SDP schedule was judged, and the last one's first active line and the lines of its SDPs.
+    pub sched_frames: u64,
+    pub sched_last: Option<(u32, Vec<u32>)>,
     pub dsc: crate::dsc::DscChk,
     pub lanes: usize,
     /// The DUT is a DPRX tested with a reference source that injects illegal requests (CTS-LL 5.2.1.9): the DPTX line / syntax rules are not reported on the source's bursts.
@@ -113,6 +118,9 @@ impl Checker {
             fec: crate::fecchk::FecChk::new(lanes),
             lttpr: crate::lttprchk::LttprChk::new(),
             in_hop: false,
+            sdp_audio: false,
+            sched_frames: 0,
+            sched_last: None,
             dsc: Default::default(),
             lanes,
             dut_is_sink: false,
@@ -264,6 +272,24 @@ impl Checker {
     fn drain_rx(&mut self) {
         let vs = self.rx.take_viol();
         for (rule, m) in vs {
+            self.v(rule, m);
+        }
+        // the SDP schedule of every complete frame (DP-Q3), with the line numbers of the live stream
+        for (active_start, sdps) in std::mem::take(&mut self.rx.frame_sdps) {
+            self.sched_frames += 1;
+            self.sched_last = Some((active_start, sdps.iter().map(|x| x.0).collect()));
+            if self.sdp_audio || self.dsc.enabled {
+                for (rule, m) in crate::sdps::check_frame(active_start, &sdps, self.dsc.enabled, self.sdp_audio) {
+                    self.v(rule, m);
+                }
+            }
+        }
+    }
+
+    /// The Audio_TimeStamp SDP `p` of an audio stream of `fs_hz` on a link of symbol clock `ls_hz` (DP-Q2).
+    pub fn sdp_audio_ts(&mut self, t: u64, p: &crate::sdp::Sdp, fs_hz: u64, ls_hz: u64) {
+        self.t = t;
+        for (rule, m) in crate::sdps::check_audio_ts(p, fs_hz, ls_hz) {
             self.v(rule, m);
         }
     }

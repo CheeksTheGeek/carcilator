@@ -32,6 +32,8 @@ pub struct DscChk {
     pub viol: Vec<(Rule, String)>,
     supported: Option<bool>,
     fec_ready: bool,
+    /// DSC_ENABLE (00160h bit 0) as last written.
+    pub enabled: bool,
 }
 
 impl DscChk {
@@ -45,7 +47,11 @@ impl DscChk {
             for (i, &b) in req.data.iter().enumerate() {
                 match req.addr + i as u32 {
                     0x120 => self.fec_ready = b & 1 != 0,
-                    DSC_ENABLE if b & 1 != 0 => {
+                    DSC_ENABLE => {
+                        self.enabled = b & 1 != 0;
+                        if b & 1 == 0 {
+                            continue;
+                        }
                         if self.supported == Some(false) {
                             self.viol.push((Rule::DscEnable, "DSC_ENABLE set for a DPRX without DSC_SUPPORT".into()));
                         } else if !self.fec_ready {

@@ -195,6 +195,7 @@ impl Foreign for DpSink {
         let mut chk = Checker::new(lanes);
         chk.hpd(0, false);
         chk.fec.collect_ll = g("FEC", 0) != 0;
+        chk.sdp_audio = g("SDP", 0) == 2;
         let video128 = if c128 && g("VIDEO", 0) != 0 {
             let cfg = dp::v128::Cfg { slots: g("VSLOTS", 32) as usize, ..Default::default() };
             chk.v128 = Some(cfg);
@@ -450,9 +451,16 @@ impl DpSink {
             let got: Vec<dp::sdp::Sdp> = self.chk.rx.sdp_out.drain(..).collect();
             for s in got {
                 self.chk.sdp(t, &s);
+                let ls = u64::from(self.sink.mem[0x100]) * 27_000_000;
                 if s == dp::sdps::e2e_sdp() {
                     self.sdp_ok += 1;
+                } else if s == dp::sdps::e2e_audio_ts(ls) {
+                    self.sdp_ok += 1;
+                    self.chk.sdp_audio_ts(t, &s, 48_000, ls);
                 } else {
+                    if s.header[1] == dp::sdps::ty::AUDIO_TIMESTAMP {
+                        self.chk.sdp_audio_ts(t, &s, 48_000, ls);
+                    }
                     self.frames_bad.push(format!("secondary data packet {:02x?} differs from the expected one", s.header));
                 }
             }

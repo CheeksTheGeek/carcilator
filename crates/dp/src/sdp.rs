@@ -69,3 +69,33 @@ pub fn infoframe(ty: u8, _ver: u8, body: &[u8]) -> Sdp {
     p.resize(28, 0);
     Sdp::new([0x00, 0x80 + (ty & 0x7f), 0x1b, 0x12 << 2], &p)
 }
+
+/// The symbol rows of an SDP on `lanes` lanes (1, 2 or 4): the SS row, the header bytes (`4 / lanes` rows, byte `lanes j + l` on lane `l` of row `j`), the header parity bytes in the
+/// same layout, groups of four data rows (lane `l` carries payload bytes `4 lanes g + 4 l ..`) with a parity row, the SE row. The nibble interleave of DP2 Figures 2-48 .. 2-51
+/// (lane 0 with lane 1, lane 2 with lane 3) is not modelled: its figures are not extractable (defined here, `decode_sdp` is the inverse).
+pub fn rows(lanes: usize, s: &Sdp) -> Vec<[crate::sym::Sym; 4]> {
+    use crate::sym::{SE, SS, Sym};
+    let mut rows = vec![[Sym::k(SS); 4]];
+    let nh = 4 / lanes;
+    let row = |f: &dyn Fn(usize) -> u8| -> [Sym; 4] {
+        let mut r = [Sym::d(0); 4];
+        for (l, x) in r.iter_mut().enumerate().take(lanes) {
+            *x = Sym::d(f(l));
+        }
+        r
+    };
+    for j in 0..nh {
+        rows.push(row(&|l| s.header[lanes * j + l]));
+    }
+    for j in 0..nh {
+        rows.push(row(&|l| s.hpar[lanes * j + l]));
+    }
+    for g in 0..s.payload.len() / (4 * lanes) {
+        for r in 0..4 {
+            rows.push(row(&|l| s.payload.get(4 * lanes * g + 4 * l + r).copied().unwrap_or(0)));
+        }
+        rows.push(row(&|l| s.ppar.get(lanes * g + l).copied().unwrap_or(0)));
+    }
+    rows.push([Sym::k(SE); 4]);
+    rows
+}

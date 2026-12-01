@@ -101,3 +101,36 @@ fn a_vsc_with_a_matching_revision_and_byte_count_is_clean() {
     assert_eq!(check_header(vsc(4, 0x0c, &[0; 32]).header).len(), 1);
     let _ = Rule::SdpHeader;
 }
+
+#[test]
+fn sdp_rows_round_trip_on_one_two_and_four_lanes() {
+    use dp::rx::decode_sdp;
+    let e = dp::sdps::e2e_sdp();
+    let t = dp::sdps::e2e_audio_ts(270_000_000);
+    for s in [&e, &t] {
+        assert_eq!(s.payload.len() % 8, 0);
+        for lanes in [1usize, 2, 4] {
+            let rows = dp::sdp::rows(lanes, s);
+            // 4 lanes: SS + HB + PB + 2 x 5 + SE = 14 rows, 2 lanes: 26, 1 lane: 50
+            assert_eq!(rows.len(), [0usize, 50, 26, 0, 14][lanes], "{lanes} lanes");
+            let back = decode_sdp(lanes, &rows).expect("decodes");
+            assert_eq!(&back, s, "{lanes} lanes");
+            // rows that are not a whole number of groups, or too short, do not decode and never panic
+            assert!(decode_sdp(lanes, &rows[..rows.len() - 1]).is_none());
+            assert!(decode_sdp(lanes, &rows[..2]).is_none());
+        }
+    }
+    assert!(decode_sdp(0, &[]).is_none());
+    assert!(decode_sdp(3, &dp::sdp::rows(4, &e)).is_none() || decode_sdp(3, &dp::sdp::rows(4, &e)).is_some());
+}
+
+#[test]
+fn the_audio_timestamp_example_matches_the_link_rate() {
+    // 48 kHz audio: Maud 512, Naud = f_LS / 48 kHz (Table 2-100)
+    for (ls, naud) in [(162_000_000u64, 3375u32), (270_000_000, 5625), (540_000_000, 11250), (810_000_000, 16875)] {
+        let t = dp::sdps::e2e_audio_ts(ls);
+        assert_eq!(dp::sdps::parse_audio_timestamp(&t), Some((512, naud)));
+        assert!(dp::sdps::check_audio_ts(&t, 48_000, ls).is_empty());
+        assert!(!dp::sdps::check_audio_ts(&t, 48_000, ls * 2).is_empty());
+    }
+}

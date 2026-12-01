@@ -927,8 +927,8 @@ impl RtShared {
             out
         };
         // 1b/1b: every lane carries the same kind of Ordered Set in a slot (the lanes of the model's codec are not skewed against each other): the lane that is a slot ahead or
-        // behind the others (the receivers of the lanes find their alignment at different times after a rate change) forwards what lane 0 forwards (defined here: a Retimer's
-        // lane-to-lane skew correction is not modelled)
+        // behind the others (the receivers of the lanes find their alignment at different times after a rate change) forwards what lane 0 forwards (defined here: the slot level works on aligned lanes, the Retimer's
+        // lane-to-lane de-skew is `retfwd::Deskew` on the pins)
         let out = if coding(rate) == Coding::B1b1b && out.len() > 1 {
             let lane0 = out[0].clone();
             out.iter()

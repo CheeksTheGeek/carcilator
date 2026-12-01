@@ -135,13 +135,17 @@ pub struct CheckCfg {
     /// Extra time (ns) a device's response may take on this link because a hub sits between the tap and the device and forwards store-and-forward in both directions (10.7; the
     /// latency is implementation specific, `bHubHdrDecLat`): **defined here**, added to the 400 ns of `U3-X6`.
     pub resp_extra_ns: u64,
+    /// Record the events a hub checker needs (`Checker::take_hub_events`).
+    pub hub_events: bool,
+    /// Payload errors (CRC-32) the channel is known to cause on this link: `U3-K4` is not reported for that many data packet payloads.
+    pub payload_errors: u32,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0 }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, payload_errors: 0 }
     }
 }
 
@@ -181,7 +185,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0 }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, payload_errors: 0 }
     }
 }
 
@@ -454,6 +458,7 @@ pub struct Checker {
     applied: bool,
     pub cfg: CheckCfg,
     pub v: Vec<Violation<Rule>>,
+    hub_ev: Vec<crate::hubchk::HubEv>,
     d: [Dir; 2],
     ux: Option<UxK>,
     silent_after: Option<u64>,
@@ -540,7 +545,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
+        Checker { hub_ev: Vec::new(), pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -548,6 +553,23 @@ impl Checker {
         s.sort_unstable();
         s.dedup();
         s
+    }
+
+    /// The events a hub checker needs since the last call (`CheckCfg::hub_events`).
+    pub fn take_hub_events(&mut self) -> Vec<crate::hubchk::HubEv> {
+        std::mem::take(&mut self.hub_ev)
+    }
+
+    fn hub_ux(&mut self, k: UxK, t: u64) {
+        if self.cfg.hub_events {
+            let tp = self.tick_ps();
+            let kind = match k {
+                UxK::U1 => crate::hubchk::LinkKind::U1,
+                UxK::U2 => crate::hubchk::LinkKind::U2,
+                UxK::U3 => crate::hubchk::LinkKind::U3,
+            };
+            self.hub_ev.push(crate::hubchk::HubEv::Link { t: ps_of(t, tp), kind });
+        }
     }
 
     fn flag(&mut self, r: Rule, t: u64, msg: String) {
@@ -1457,10 +1479,15 @@ impl Checker {
 
     // ---------------- LFPS ----------------
     fn begin_burst(&mut self, dir: usize, t: u64) {
+        if self.cfg.hub_events {
+            let tp = self.tick_ps();
+            self.hub_ev.push(crate::hubchk::HubEv::Lfps { dir, t0: ps_of(t, tp), t1: ps_of(t, tp) });
+        }
         if let (Some((k, lpma_ps)), true) = (self.pm2_burst(dir, ps_of(t, self.tick_ps())), self.ux.is_none()) {
             // the LPMA never came (lost): the ports are in Ux all the same (the requester after the LAU, the LAU sender at its PM_ENTRY_TIMER, 7.2.4.2.3)
             self.lpma_t = Some(lpma_ps / self.tick_ps());
             self.ux = Some(k);
+            self.hub_ux(k, t);
             self.silent_after = None;
             for d in &mut self.d {
                 d.done_silent = true;
@@ -1962,6 +1989,10 @@ impl Checker {
                     self.flag(Rule::TsFormat, t0, format!("malformed {} (link function {linkfn:02x})", if two { "TS2" } else { "TS1" }));
                 }
                 if two && linkfn & 1 == 1 {
+                    if self.cfg.hub_events && self.d[dir].reset_run == 0 {
+                        let tp = self.tick_ps();
+                        self.hub_ev.push(crate::hubchk::HubEv::Link { t: ps_of(t0, tp), kind: crate::hubchk::LinkKind::HotReset });
+                    }
                     self.d[dir].hot_seen = true;
                     self.d[dir].reset_run += 1;
                 } else if two && self.d[dir].reset_run > 0 {
@@ -2088,6 +2119,10 @@ impl Checker {
             return;
         }
         self.u0_entries += 1;
+        if self.cfg.hub_events {
+            let tp = self.tick_ps();
+            self.hub_ev.push(crate::hubchk::HubEv::Link { t: ps_of(t, tp), kind: crate::hubchk::LinkKind::U0 });
+        }
         let fresh = self.d[0].tseq_seen || self.d[1].tseq_seen || self.d[0].hot_seen || self.d[1].hot_seen;
         if self.d[0].hot_seen || self.d[1].hot_seen {
             self.post_reset = true;
@@ -2146,6 +2181,10 @@ impl Checker {
     fn on_hp(&mut self, dir: usize, t0: u64, t1: u64, b: HpBody) {
         let o = 1 - dir;
         let p = b.p;
+        if self.cfg.hub_events {
+            let tp = self.tick_ps();
+            self.hub_ev.push(crate::hubchk::HubEv::Hp { dir, t0: ps_of(t0, tp), t1: ps_of(t1, tp), dw: p.dw, df: p.lcw.df, dl: p.lcw.dl, depth: p.lcw.hub });
+        }
         self.hp[dir] += 1;
         self.d[dir].last_act = t1;
         if !p.crc16_ok {
@@ -2263,6 +2302,10 @@ impl Checker {
     }
 
     fn on_dpp(&mut self, dir: usize, t0: u64, t1: u64, data: Vec<u8>, crc_ok: bool, abort: bool, short: bool) {
+        if self.cfg.hub_events {
+            let tp = self.tick_ps();
+            self.hub_ev.push(crate::hubchk::HubEv::Dpp { dir, t0: ps_of(t0, tp), t1: ps_of(t1, tp), len: data.len(), good: crc_ok && !abort && !short, edb: abort, data: data.iter().copied().take(16).collect() });
+        }
         let Some((hp_t1, dph, good)) = self.d[dir].expect_dpp.take() else {
             self.flag(Rule::DppFollowsDph, t0, "data packet payload without a header".into());
             return;
@@ -2275,7 +2318,11 @@ impl Checker {
             self.flag(Rule::DppFollowsDph, t0, "gap between the data packet header and its payload".into());
         }
         if !crc_ok && !abort && !short {
-            self.flag(Rule::Crc32, t0, "data packet payload CRC-32".into());
+            if self.cfg.payload_errors > 0 {
+                self.cfg.payload_errors -= 1;
+            } else {
+                self.flag(Rule::Crc32, t0, "data packet payload CRC-32".into());
+            }
         }
         if short || (!abort && dph.len as usize != data.len()) || dph.len > 1024 {
             self.flag(Rule::DataLength, t0, format!("data length field {} but {} payload bytes", dph.len, data.len()));
@@ -2462,6 +2509,7 @@ impl Checker {
                     if self.d[o].lau_t.is_some() {
                         self.lpma_t = Some(t1);
                         self.ux = Some(k);
+                        self.hub_ux(k, t1);
                         self.pm2_lpma(k == UxK::U3);
                         self.silent_after = Some(t1);
                         self.d[dir].done_silent = true;

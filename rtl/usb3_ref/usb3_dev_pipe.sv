@@ -91,6 +91,7 @@ module usb3_dev_pipe #(
   parameter integer LOOP_LATE = 0,        // a loopback slave stays in Polling.Idle this many cycles longer before Loopback.Active (the race of README 7.16)
   parameter integer ISO_PKTS = 2,          // data packets per isochronous IN service interval (8.12.6.1: more than two take several ACK TPs; the last packet is 40 bytes, the others 1024)
   parameter integer LOOP_SKP = 0,          // Gen 1x1 loopback slave: clock tolerance compensation, 1 adds a SKP ordered set to every one received, 2 removes it, 3 alternates (6.8.4, 7.5.11.3.1; README 7.32)
+  parameter integer NDP      = 1,          // HUB: number of downstream ports of the hub (1..8, README 7.43 / 7.47)
   parameter integer LOOP_M   = 0,          // loopback master (README 7.38): the Loopback bit in the Polling.Configuration TS2, a BERT program at Gen 1x1 (BRST, 500 BDAT, BERC, 400 BDAT, BERC, exit)
   parameter integer BH_ASSOC = 0,          // Gen 2x2: BH0 and BH1 are associated (7.3.13): one invalid header is replaced by the other lane's valid one (no Recovery), two invalid ones are Recovery (README 7.44)
   parameter integer HUB      = 0,          // README 7.43: the upstream port of a hub: hub controller on endpoint 0 (descriptors, class requests), header packets routed to a downstream port are handed to the forwarder
@@ -151,9 +152,13 @@ module usb3_dev_pipe #(
   output logic [10:0] fw_len,
   output logic        fw_df, fw_dl,
   output logic [2:0]  fw_depth,
+  output logic [3:0]  fw_port,           // the downstream port (1..NDP) the held packet is routed to (HUB); 0 for the upstream port (DSP)
+  output logic [10:0] fw_avail,          // payload bytes of the held data packet received so far (cut-through: the forwarder copies behind the receiver), CRC-32 included
+  output logic        fw_end, fw_err,    // the held packet's payload is complete (or it has none) / was received in error (CRC-32, length, EDB: forwarded as an aborted payload, 10.9.4.2)
   output logic [7:0]  fw_data,           // payload byte fw_addr of the held packet, one clock after fw_addr
   input  logic [10:0] fw_addr,
   input  logic        fw_done,
+  input  logic        fi_abort,          // the payload being written ended in error at the source: this port ends it with EDB (10.9.2.4)
   input  logic        fi_valid,
   input  logic [95:0] fi_hdr,
   input  logic [10:0] fi_len,
@@ -164,8 +169,28 @@ module usb3_dev_pipe #(
   input  logic [7:0]  fi_wr_data,
   output logic        fi_ready,
   // hub controller (HUB) / downstream port (DSP): link state of the downstream port in, port power / reset out, this port's link state out
-  input  logic        hub_conn, hub_en, hub_pen,
-  output logic        hub_power, hub_reset,
+  input  logic [7:0]  hub_conn, hub_en, hub_pen,
+  input  logic [31:0] hub_pls,           // HUB: PLS of each downstream port (4 bits per port, 10.16.2.6.1)
+  input  logic [7:0]  hub_rdone,         // HUB: the Hot Reset of a downstream link is complete
+  output logic [7:0]  hub_power, hub_reset,   // HUB: port power / reset request (level) per downstream port
+  input  logic        hub_hot,           // DSP: initiate a Hot Reset on this link (pulse)
+  input  logic [2:0]  hub_go,            // DSP: link state to put the link into by an LGO (1 U1, 2 U2, 3 U3; 0 U0: leave U1 / U2 / U3), valid with hub_go_v (pulse)
+  input  logic        hub_go_v,
+  input  logic        hub_wake,          // DSP: a header packet is waiting for this link (it is in U1 / U2): initiate U0 entry; HUB: a packet is waiting for the upstream link
+  input  logic        itp_v,             // DSP: an ITP received by the upstream port (pulse) to regenerate on this link
+  input  logic [26:0] itp_ts,
+  input  logic [13:0] itp_corr,
+  input  logic [31:0] itp_rxc,
+  output logic        itp_o_v,           // HUB: the upstream port received an ITP (pulse): its fields and the cycle of its last symbol
+  output logic [26:0] itp_o_ts,
+  output logic [13:0] itp_o_corr,
+  output logic [31:0] itp_o_rxc,
+  output logic [2:0]  hub_depth_o,       // HUB: the depth set by SET_HUB_DEPTH
+  output logic [23:0] hub_go_o,          // HUB: PORT_LINK_STATE request per downstream port (3 bits each) with the pulses in hub_go_vo
+  output logic [7:0]  hub_go_vo,
+  output logic        rdone_o,           // DSP: the Hot Reset it initiated is complete (the link is back in U0)
+  output logic [3:0]  pls_o,             // DSP: PLS of this link
+  output logic        conn_o, en_o,      // DSP: the link left Rx.Detect / is enabled (U0, U1, U2, U3, Recovery after U0)
   output logic [4:0]  st_o
 );
   // ---- constants ----
@@ -181,6 +206,8 @@ module usb3_dev_pipe #(
   localparam [22:0] G2_SEED = 23'h1DBFBC, G2_SEED1 = 23'h0607BB;
   // the last Compliance Mode pattern (7.5.5.1): a Gen 2 capable port runs CP0..CP16 (CP9..CP16 at 10 GT/s), a Gen 1 port CP0..CP8
   localparam integer COMP_MAX = (NEG != 0 && CAP2 != 0) ? 16 : 8;
+  localparam integer HUB_PHY_CYC = 10;
+  localparam integer WHUB_UNITS = 50;   // wHubDelay 400 ns in units of 8 ns
   localparam [10:0] LC_GO1 = 11'h201, LC_LPMA = 11'h380;
   localparam [10:0] LC_GOOD0 = 11'h000, LC_LCRD0 = 11'h080, LC_LRTY = 11'h100, LC_LBAD = 11'h180, LC_LAU = 11'h280, LC_LXU = 11'h300, LC_LUP = 11'h400;
 
@@ -326,12 +353,30 @@ module usb3_dev_pipe #(
   logic [31:0] io_pk, io_sum;
   // multi-packet IN stream of README 7.42 (vendor request 55h: the one Active stream spb_sid = 4 or 5, spb_sid - 1 packets); sp_state 4 is INMvData Burst End
   // hub (README 7.43): forwarder handshake, hub depth, port status of the one downstream port, marks (Deferred, Hub Depth) of the next header packet sent, ITP timer of a downstream port
-  logic        fw_wait, fw_done_s, fw_req_r, fw_df_r, fw_dl_r, hub_power_r;
+  logic        fw_wait, fw_done_s, fw_req_r, fw_df_r, fw_dl_r;
+  logic [7:0]  hub_power_r;
   logic [95:0] fw_hdr_r;
   logic [10:0] fw_len_r;
   logic [2:0]  fw_depth_r;
   logic [2:0]  hub_depth, tx_depth;
-  logic        hub_depth_set, tx_df, pc_conn, pc_reset, pc_link, hp_pconn, hp_pen, hp_resetb;
+  logic        hub_depth_set, tx_df, hp_resetb;
+  logic [7:0]  pc_conn, pc_reset, pc_link, hp_pconn, hp_pen, ps_rst;   // HUB: per downstream port: change bits, previous status, PORT_RESET in progress
+  logic [3:0]  fw_port_r;
+  integer      hp_port;                                                    // HUB: the port of the GET_PORT_STATUS in progress (0-based)
+  logic        q_fwd [0:7];                                                // the queued packet is forwarded by the hub (HUB / DSP)
+  logic        q_dend [0:7];                                               // its payload is complete (received)
+  logic        hot_init, hot_pend, rdone_r;                                         // DSP: Hot Reset initiated by this port / requested and not yet started
+  logic [31:0] fi_crc;
+  logic        tx_abort_f, fault104_done;
+  logic        tx_dl, itp_pend, itp_pulse, wake_go0;
+  logic [26:0] itp_p_ts, itp_f_ts;
+  logic [13:0] itp_p_corr, itp_f_corr;
+  logic [31:0] itp_p_rxc, itp_f_rxc;
+  integer      itp_min_c, itp_wc, itp_d, itp_delta, itp_cor;
+  logic [2:0]  go_pend;
+  logic [23:0] hub_go_r;
+  logic [7:0]  hub_go_vr;
+  logic        fi_abort_s;
   logic [2:0]  q_hub [0:7];
   integer      itp_next, itp_n, hp_rst_t;
   logic       spb_on, spb_ready;
@@ -483,14 +528,14 @@ module usb3_dev_pipe #(
       end else if (which == 6) begin
         // the SuperSpeed hub descriptor (10.15.2.1) of a hub with one port: 12, 2Ah, 1 port, wHubCharacteristics 0009h, bPwrOn2PwrGood 50, wHubDelay 0
         case (i)
-          0: desc_byte = 12; 1: desc_byte = 8'h2a; 2: desc_byte = 1; 3: desc_byte = 8'h09; 5: desc_byte = 50;
+          0: desc_byte = 12; 1: desc_byte = 8'h2a; 2: desc_byte = NDP; 3: desc_byte = 8'h09; 5: desc_byte = 50; 8: desc_byte = 8'h90; 9: desc_byte = 8'h01;   // wHubDelay 400 ns (tHubDelay)
           default: desc_byte = 0;
         endcase
       end else if (which == 7) begin
         // GET_PORT_STATUS: wPortStatus (PORT_CONNECTION b0, PORT_ENABLE b1, PORT_RESET b4, PORT_LINK_STATE b8:5, PORT_POWER b9), wPortChange (C_PORT_CONNECTION b0, C_PORT_RESET b4, C_PORT_LINK_STATE b6)
-        pls4 = hub_en ? 4'd0 : (hub_conn ? 4'd7 : 4'd5);
-        st16 = {6'd0, hub_power_r, pls4, 1'b0, 2'b00, hub_en, hub_conn};
-        ch16 = {9'd0, pc_link, 1'b0, pc_reset, 3'b000, pc_conn};
+        pls4 = hub_pls[4 * hp_port +: 4];
+        st16 = {6'd0, hub_power_r[hp_port], pls4, ps_rst[hp_port], 2'b00, hub_en[hp_port], hub_conn[hp_port]};
+        ch16 = {9'd0, pc_link[hp_port], 1'b0, pc_reset[hp_port], 3'b000, pc_conn[hp_port]};
         case (i)
           0: desc_byte = st16[7:0];
           1: desc_byte = st16[15:8];
@@ -590,7 +635,7 @@ module usb3_dev_pipe #(
           else if (idx == 3) begin d = K_EPF; k = 1'b1; end
           else if (idx < 4 + tx_dpp_len) begin sc = 1'b1; d = tx_dpp[idx - 4]; end
           else if (idx < 8 + tx_dpp_len) begin sc = 1'b1; j = idx - 4 - tx_dpp_len; d = tx_dpp_crc >> (8 * j); end
-          else if (idx < 11 + tx_dpp_len) begin d = K_END; k = 1'b1; end
+          else if (idx < 11 + tx_dpp_len) begin d = (fi_abort_s || tx_abort_f) ? K_EDB : K_END; k = 1'b1; end
           else begin d = K_EPF; k = 1'b1; end
         end
         default: ;
@@ -669,6 +714,15 @@ module usb3_dev_pipe #(
     end
   endfunction
   // a received header packet in rxh: CRC-16 and CRC-5 good
+  // the route string nibble of this hub's depth (10.1.3.1): the downstream port a header packet is routed to (0: the hub controller)
+  function automatic [3:0] fwd_nib(input [31:0] d0);
+    logic [19:0] nb;
+    begin
+      nb = d0[24:5] >> (4 * hub_depth);
+      fwd_nib = nb[3:0];
+    end
+  endfunction
+
   function automatic rxh_good(input integer dummy);
     logic [15:0] c, w;
     integer k;
@@ -1124,7 +1178,7 @@ module usb3_dev_pipe #(
       out_dw0 = {dev_addr, 20'h0, 5'b00100};
       out_dw1 = d1; out_dw2 = 32'h0;
       out_has_dpp = 0;
-      tx_df = 1'b0; tx_depth = 3'd0;
+      tx_df = 1'b0; tx_depth = 3'd0; tx_dl = 1'b0;
       tx_pend = 1;
     end
   endtask
@@ -1134,7 +1188,7 @@ module usb3_dev_pipe #(
       out_dw0 = {w0, sub, 5'b00000};
       out_dw1 = dw1; out_dw2 = 32'h0;
       out_has_dpp = 0;
-      tx_df = 1'b0; tx_depth = 3'd0;
+      tx_df = 1'b0; tx_depth = 3'd0; tx_dl = 1'b0;
       tx_pend = 1;
     end
   endtask
@@ -1148,7 +1202,7 @@ module usb3_dev_pipe #(
       out_dw2 = 32'h0;
       out_has_dpp = 1;
       tx_dpp_len = len;
-      tx_df = 1'b0; tx_depth = 3'd0;
+      tx_df = 1'b0; tx_depth = 3'd0; tx_dl = 1'b0;
       tx_pend = 1;
     end
   endtask
@@ -1180,6 +1234,8 @@ module usb3_dev_pipe #(
       for (k = 0; k < n; k = k + 1) tx_dpp[k] = lb[(in_inflight_off + k) & 4095];
       queue_dp(seq, 1, 1, n, 0);
       finish_dpp_crc();
+      // fault 104: the CRC-32 of the first IN data packet payload of a device is wrong (a payload error a hub above it has to forward aborted, U3-H6 with fault 101 of the hub)
+      if (fault == 7'd104 && !resend && !fault104_done && DSP == 0 && HUB == 0) begin tx_dpp_crc = tx_dpp_crc ^ 32'h1; fault104_done = 1; end
     end
   endtask
 
@@ -1466,25 +1522,18 @@ module usb3_dev_pipe #(
       sub = d1[3:0]; ep = d1[11:8]; dir = d1[7]; rty = d1[6]; nump = d1[20:16]; seq = d1[25:21];
       setup = d1[15];
       bad = q_bad[q_rd];
-      // hub: a transaction packet routed to the other port (HUB: the route string nibble of this hub's depth names a downstream port, 10.1.3.1; the hub ignores the route string until its depth is
-      // set; DSP: every transaction packet the device sends) is held until the forwarder has copied it (store and forward, 10.7); a packet with a payload error is dropped
+      // hub (10.7, 10.9.4.4): a transaction packet routed to another port (HUB: the route string nibble of this hub's depth names a downstream port, 10.1.3.1, once SET_HUB_DEPTH was
+      // seen; DSP: every transaction packet the device sends) is handed to the forwarder at its header. The entry stays at the head of the queue (no credit is returned) until the forwarder
+      // has copied the whole payload behind the receiver (cut-through, the payload begins at the destination right after its header, 10.9.2.3) and the payload is received.
       fwd = 1'b0; hold = 1'b0;
-      if ((HUB != 0 || DSP != 0) && (ty == 5'b00100 || ty == 5'b01000)) begin
-        if (DSP != 0) fwd = 1'b1;
-        else if (hub_depth_set) begin
-          nib = d0[24:5] >> (4 * hub_depth);
-          fwd = (nib[3:0] != 4'h0);
-        end
-      end
-      if (fwd) begin
+      if (q_fwd[q_rd]) begin
+        fwd = 1'b1;
         if (!fw_wait) begin
           fw_wait = 1; fw_done_s = 0; hold = 1;
-          if (dbg) $display("DBG %m fwd cyc=%0d ty=%0d len=%0d bad=%b", cyc, ty, d1[26:16], bad);
-          if (bad) begin fw_wait = 0; hold = 0; end
-          else begin
-            fw_hdr_r = {d2, d1, d0}; fw_len_r = (ty == 5'b01000) ? d1[26:16] : 11'd0; fw_df_r = q_df[q_rd]; fw_dl_r = 1'b0; fw_depth_r = q_hub[q_rd]; fw_req_r = 1;
-          end
-        end else if (!fw_done_s) hold = 1;
+          if (dbg) $display("DBG %m fwd cyc=%0d ty=%0d len=%0d", cyc, ty, d1[26:16]);
+          fw_hdr_r = {d2, d1, d0}; fw_len_r = (ty == 5'b01000 && !q_df[q_rd]) ? d1[26:16] : 11'd0; fw_df_r = q_df[q_rd]; fw_dl_r = 1'b0; fw_depth_r = q_hub[q_rd];
+          fw_port_r = (DSP != 0) ? 4'd0 : fwd_nib(d0); fw_req_r = 1;
+        end else if (!fw_done_s || !q_dend[q_rd]) hold = 1;
         else begin fw_wait = 0; fw_req_r = 0; end
       end
       if (fwd) begin end
@@ -1538,7 +1587,8 @@ module usb3_dev_pipe #(
             if (HUB != 0 && rx_dpp[0] == 8'ha0 && req == 8'd6 && wval[15:8] == 8'h2a) begin
               // GET_DESCRIPTOR(SuperSpeed hub, 10.15.2.1): 12 bytes
               ctl_which = 6; ctl_len = 12; if (ctl_len > wlen) ctl_len = wlen;
-            end else if (HUB != 0 && rx_dpp[0] == 8'ha3 && req == 8'd0 && widx == 16'd1) begin
+            end else if (HUB != 0 && rx_dpp[0] == 8'ha3 && req == 8'd0 && widx[7:0] >= 8'd1 && widx[7:0] <= NDP) begin
+              hp_port = widx[7:0] - 1;
               // GET_PORT_STATUS (10.16.2.6): wPortStatus, wPortChange
               ctl_which = 7; ctl_len = 4; if (ctl_len > wlen) ctl_len = wlen;
             end else if (HUB != 0 && rx_dpp[0] == 8'ha0 && req == 8'd0) begin
@@ -1546,16 +1596,25 @@ module usb3_dev_pipe #(
             end else if (HUB != 0 && rx_dpp[0] == 8'h20 && req == 8'd12) begin
               // SET_HUB_DEPTH (10.16.2.9): a depth above 4 is a request error
               if (wval <= 16'd4) begin hub_depth = wval[2:0]; hub_depth_set = 1; end else ok = 0;
-            end else if (HUB != 0 && rx_dpp[0] == 8'h23 && req == 8'd3 && widx == 16'd1) begin
-              // SET_PORT_FEATURE: PORT_POWER (8); PORT_RESET (4): the downstream link is not reset here (defined here, README 7.43): C_PORT_RESET is set at once, the port stays enabled
-              if (wval == 16'd8) hub_power_r = 1;
-              else if (wval == 16'd4) pc_reset = 1;
-              else ok = 0;
-            end else if (HUB != 0 && rx_dpp[0] == 8'h23 && req == 8'd1 && widx == 16'd1) begin
+            end else if (HUB != 0 && rx_dpp[0] == 8'h23 && req == 8'd3 && widx[7:0] >= 8'd1 && widx[7:0] <= NDP) begin
+              // SET_PORT_FEATURE (10.16.2.10): PORT_POWER (8); PORT_RESET (4): a Hot Reset on the downstream link of a powered, connected port (a functional no-operation otherwise), C_PORT_RESET
+              // is set when the link is back in U0 (hub_rdone); the port is in the reset state (PORT_RESET status bit) meanwhile
+              hp_port = widx[7:0] - 1;
+              if (wval == 16'd8) hub_power_r[hp_port] = 1;
+              else if (wval == 16'd5 && widx[15:8] <= 8'd3) begin
+                // PORT_LINK_STATE (10.16.2.10): U0 (leave U1 / U2 / U3), U1, U2, U3 (the link goes to U0 first when it is not there): handled by the downstream port
+                if (hub_en[hp_port]) begin hub_go_r[3 * hp_port +: 3] = widx[10:8]; hub_go_vr[hp_port] = 1; end
+              end else if (wval == 16'd4) begin
+                // fault 102: the old shortcut, C_PORT_RESET at once and the downstream link not reset (U3-H7)
+                if (fault == 7'd102) pc_reset[hp_port] = 1;
+                else if (hub_power_r[hp_port] && hub_conn[hp_port] && !ps_rst[hp_port]) ps_rst[hp_port] = 1;
+              end else ok = 0;
+            end else if (HUB != 0 && rx_dpp[0] == 8'h23 && req == 8'd1 && widx[7:0] >= 8'd1 && widx[7:0] <= NDP) begin
               // CLEAR_PORT_FEATURE: C_PORT_CONNECTION (16), C_PORT_RESET (20), C_PORT_LINK_STATE (25)
-              if (wval == 16'd16) pc_conn = 0;
-              else if (wval == 16'd20) pc_reset = 0;
-              else if (wval == 16'd25) pc_link = 0;
+              hp_port = widx[7:0] - 1;
+              if (wval == 16'd16) pc_conn[hp_port] = 0;
+              else if (wval == 16'd20) pc_reset[hp_port] = 0;
+              else if (wval == 16'd25) pc_link[hp_port] = 0;
               else ok = 0;
             end else if (rx_dpp[0] == 8'h80 && req == 8'd6) begin
               if (wval[15:8] == 8'd1) begin ctl_which = (HUB != 0) ? 5 : 1; ctl_len = 18; end
@@ -1792,7 +1851,17 @@ module usb3_dev_pipe #(
           q_df[q_wr] = w[10];
           q_hub[q_wr] = w[8:6];   // the Deferred bit of the link control word (a hub marked the packet): data packet headers (no payload) and ACK TPs (ACK(Deferred))
           q_dp[q_wr] = (rxh[0][4:0] == 5'b01000) && !w[10];
-          q_ready[q_wr] = !((rxh[0][4:0] == 5'b01000) && !w[10]);
+          // a packet the hub forwards (HUB: a transaction packet whose route string nibble of this hub's depth is not zero, once SET_HUB_DEPTH was seen; DSP: every transaction packet) is
+          // processed at its header: the payload follows into the held rx buffer while the forwarder copies it behind the receiver (10.7: header packets store and forward, payload repeater)
+          q_fwd[q_wr] = ((HUB != 0 && hub_depth_set && (rxh[0][4:0] == 5'b00100 || rxh[0][4:0] == 5'b01000) && fwd_nib({rxh[3], rxh[2], rxh[1], rxh[0]}) != 4'h0)
+                         || (DSP != 0 && (rxh[0][4:0] == 5'b00100 || rxh[0][4:0] == 5'b01000)));
+          q_dend[q_wr] = !q_dp[q_wr];
+          if (q_fwd[q_wr] && q_dp[q_wr]) rx_dpp_n = 0;   // the payload of this packet is counted from here (the forwarder reads it behind the receiver)
+          q_ready[q_wr] = q_fwd[q_wr] || !((rxh[0][4:0] == 5'b01000) && !w[10]);
+          if (HUB != 0 && rxh[0][4:0] == 5'b01100) begin
+            // an ITP at the hub's upstream port: regenerated for every downstream port in U0 (10.9.4.4.1, 8.4.8.7)
+            itp_pulse = 1; itp_f_ts = {rxh[3], rxh[2], rxh[1], rxh[0]} >> 5; itp_f_corr = ({rxh[7], rxh[6], rxh[5], rxh[4]} >> 7) & 32'h3fff; itp_f_rxc = cyc;
+          end
           q_bad[q_wr] = 0;
           q_cls[q_wr] = cls;
           q_wr = (q_wr + 1) & 7;
@@ -1807,8 +1876,8 @@ module usb3_dev_pipe #(
     logic [31:0] c;
     begin
       p_i = (q_wr + 7) & 7;
-      if (q_n > 0 && q_dp[p_i] && !q_ready[p_i]) begin
-        q_ready[p_i] = 1;
+      if (q_n > 0 && q_dp[p_i] && (!q_ready[p_i] || q_fwd[p_i])) begin
+        q_ready[p_i] = 1; q_dend[p_i] = 1;
         n = rx_dpp_n - 4;
         q_bad[p_i] = !rx_dpp_end_ok || (rx_dpp_n < 4) || (n != q1[p_i][31:16]);
         if (!q_bad[p_i]) begin
@@ -2440,6 +2509,11 @@ module usb3_dev_pipe #(
           pm_ux = (fault == 6'd6) ? 3 : (fault == 6'd10) ? 1 : (fault == 6'd14) ? 2 : DEV_PM_UX;
           push_lc(LC_GO1 + pm_ux - 1);
           pm_state = 4; pm_t = cyc;
+        end else if (DSP != 0 && go_pend != 3'd0 && pm_state == 0 && q_n == 0 && !out_valid && !tx_pend && lcq_n == 0 && cred_full(0) && got_adv) begin
+          // the hub puts this downstream link into U1 / U2 / U3 (SetPortFeature(PORT_LINK_STATE), 10.16.2.10): LGO_Ux, the partner answers LAU, LPMA follows (7.2.4.2.2)
+          pm_ux = go_pend; go_pend = 3'd0;
+          push_lc(LC_GO1 + pm_ux - 1);
+          pm_state = 4; pm_t = cyc;
         end else if (pm_state == 4) begin
           if (cyc - pm_t > 3000) want_rec = 1;   // PM_LC_TIMER
         end else if (iso_more && !tx_pend && !out_valid && got_adv && remote_credit > 0) begin
@@ -2476,7 +2550,7 @@ module usb3_dev_pipe #(
           tx_pend = 0;
           bad = (fault == 6'd1 && !fault1_done && configured && out_dw0[4:0] == 5'b01000 && out_dw1[7]);
           if (bad) fault1_done = 1;
-          build_hp(out_dw0, out_dw1, out_dw2, sq, 1'b0, bad);
+          build_hp(out_dw0, out_dw1, out_dw2, sq, tx_dl, bad);
           rep_len = out_dw1[31:16];
           if (fault == 6'd23 && !fault23_done && g2 && out_dw0[4:0] == 5'b01000 && configured) begin rep_len = rep_len + 16'd1; fault23_done = 1; end
           tx_abort = 0;
@@ -2778,8 +2852,9 @@ module usb3_dev_pipe #(
     st = S_RST; cyc = 0; t_st = 0; o_rst = 0; o_pd = 4'd2; o_txei = 1; o_txdet = 0; o_term = 0; pd_wait = 0; det_state = 0;
     u_type = U_NONE; u_idx = 0; u_len = 0; t_lfsr = 16'hffff; r_lfsr = 16'hffff; skp_y = 0; rp_st = 0; rp_cnt = 0; rp_kind = 0;
     spb_on = 0; spb_ready = 0; spb_sid = 0; spb_prog = 0;
-    fw_wait = 0; fw_done_s = 0; fw_req_r = 0; fw_df_r = 0; fw_dl_r = 0; fw_hdr_r = 0; fw_len_r = 0; fw_depth_r = 0; hub_power_r = 0; hub_depth = 0; hub_depth_set = 0; tx_df = 0; tx_depth = 0;
-    pc_conn = 0; pc_reset = 0; pc_link = 0; hp_pconn = 0; hp_pen = 0; itp_next = 0; itp_n = 0;
+    fw_wait = 0; fw_done_s = 0; fw_req_r = 0; fw_df_r = 0; fw_dl_r = 0; fw_hdr_r = 0; fw_len_r = 0; fw_depth_r = 0; hub_power_r = 8'd0; hub_depth = 0; hub_depth_set = 0; tx_df = 0; tx_depth = 0;
+    pc_conn = 0; pc_reset = 0; pc_link = 0; hp_pconn = 0; hp_pen = 0; itp_next = 0; itp_n = 0; ps_rst = 0; hp_port = 0; fw_port_r = 0; hot_init = 0; hot_pend = 0; rdone_r = 0; fi_crc = 32'hffffffff; fi_abort_s = 0; tx_abort_f = 0; fault104_done = 0; tx_dl = 0; itp_pend = 0; itp_pulse = 0; wake_go0 = 0; itp_p_ts = 0; itp_f_ts = 0; itp_p_corr = 0; itp_f_corr = 0; itp_p_rxc = 0; itp_f_rxc = 0; itp_min_c = 1000000; go_pend = 0; hub_go_r = 0; hub_go_vr = 0;
+    for (k_i = 0; k_i < 8; k_i = k_i + 1) begin q_fwd[k_i] = 0; q_dend[k_i] = 0; end
     c_x2 = 0; lfps1_now = 0; lf1_prev = 0; lf1_len = 0;
     m_com_sent = 0; m_k1 = 0; m_d1 = 0; m_done = 0; lx_master = 0; m_cmd = 0; m_seq = 0; m_cnt = 0; m_y = 0; m_skp = 0; m_atomic = 0; m_berc = 0; m_bcnt = 0; m_wait = 0; m_nb = 0; m_probes = 0; m_sync = 0; m_pc = 0; m_kc = 0; m_dc = 0; m_lfsr = 16'hffff; m_d = 0; m_k = 0; m_ph = 0;
     dev_addr = 0; new_addr = 0; addr_pending = 0; configured = 0; ctl_stage = 0; ctl_which = 0; ctl_len = 0;
@@ -2822,12 +2897,25 @@ module usb3_dev_pipe #(
     ev_hp = 0; ev_lc = 0; ev_dpp = 0;
     // hub (README 7.43): forwarder handshake, payload written by the forwarder, port status changes of the downstream port
     if (fw_done) fw_done_s = 1;
-    if (fi_wr_en) tx_dpp[fi_wr_addr] = fi_wr_data;
+    if (fi_wr_en) begin tx_dpp[fi_wr_addr] = fi_wr_data; fi_crc = crc32_byte(fi_crc, fi_wr_data); tx_dpp_crc = rev32(~fi_crc); end
+    if (fi_abort) fi_abort_s = 1'b1;
     if (HUB != 0) begin
-      if (hub_conn && !hp_pconn) pc_conn = 1;
-      if (hub_en && !hp_pen) pc_link = 1;
+      for (k_i = 0; k_i < NDP; k_i = k_i + 1) begin
+        if (hub_conn[k_i] != hp_pconn[k_i]) pc_conn[k_i] = 1;
+        if (hub_en[k_i] && !hp_pen[k_i]) pc_link[k_i] = 1;
+        if (hub_rdone[k_i] && ps_rst[k_i]) begin ps_rst[k_i] = 0; pc_reset[k_i] = 1; end
+      end
       hp_pconn = hub_conn; hp_pen = hub_en;
     end
+    if (DSP != 0 && hub_hot) hot_pend = 1;
+    if (DSP != 0 && hub_go_v) begin
+      if (hub_go == 3'd0) wake_go0 = 1; else go_pend = hub_go;
+    end
+    if (DSP != 0 && itp_v) begin
+      // Table 10-3: an ITP is queued for a downstream port in U0 or Recovery, silently discarded in the other states
+      if (st == S_U0 || st == S_REC_ACT || st == S_REC_CFG || st == S_REC_IDLE) begin itp_pend = 1; itp_p_ts = itp_ts; itp_p_corr = itp_corr; itp_p_rxc = itp_rxc; end
+    end
+    rdone_o <= rdone_r; rdone_r = 0;
     if (lau_at != 0 && cyc >= lau_at && st == S_U0) begin
       lau_at = 0; push_lc(LC_LAU); pm_state = 1; pm_t = cyc; pm_ux = lau_ux;
     end
@@ -2920,7 +3008,7 @@ module usb3_dev_pipe #(
       S_RST: begin
         o_rst = (cyc >= 16);
         o_pd = 4'd2; o_txei = 1; o_txdet = 0; o_term = 1;
-        if (cyc >= 40 && (DSP == 0 || hub_pen)) begin st = S_RXD_A; t_st = cyc; det_state = 0; end
+        if (cyc >= 40 && (DSP == 0 || hub_pen[0])) begin st = S_RXD_A; t_st = cyc; det_state = 0; end
       end
       S_RXD_Q: begin
         x2_on = 0; x2_pwr = 0; pol0 = 0; pol1 = 0;
@@ -3104,6 +3192,7 @@ module usb3_dev_pipe #(
           if (st == S_HOT_EXIT) begin
             reset_function();
             enter_u0(0);
+            if (hot_init) begin hot_init = 0; rdone_r = 1; end
             emit_u0();
           end else if (st == S_POLL_IDLE && LOOP_M != 0 && !m_done) begin
             // directed to be the loopback master (7.5.4.10.2): Loopback.Active, BRST probes until one comes back
@@ -3119,8 +3208,8 @@ module usb3_dev_pipe #(
             l_lock2 = 0; l_lock2b = 0; l_txei1 = 1; l_blk_n = 0; l_blk_n1 = 0;
             lf_n = 0; lf_h = 0; lf_t = 0; sk_n = 0; sk_os = 0; sk_act = 0; lf_pre = 0;
             for (di = 0; di < 2; di = di + 1) begin gfl_n[di] = 0; gfl_h[di] = 0; gfl_t[di] = 0; gfl_ex[di] = 0; gfl_act[di] = 0; gfl_os[di] = 0; gfl_go[di] = 0; gfl_f[di] = 0; end
-          end else if (ts_last_lf[0] && ever_u0) begin
-            // the TS2 ordered sets of the Configuration substate carried the Reset bit: Hot Reset (7.5.12)
+          end else if ((ts_last_lf[0] || (hot_init && st == S_REC_IDLE)) && ever_u0) begin
+            // the TS2 ordered sets of the Configuration substate carried the Reset bit (or this downstream port initiated the Hot Reset): Hot Reset (7.5.12)
             hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0;
             go_state(S_HOT_ACT);
             tx_linkfn = 8'h01;
@@ -3183,7 +3272,7 @@ module usb3_dev_pipe #(
       end
       S_REC_CFG: begin
         o_txei = 0;
-        tx_linkfn = 0;
+        tx_linkfn = hot_init ? 8'h01 : 8'h00;   // a downstream port that initiates a Hot Reset (PORT_RESET, 10.3.1.6) sets the Reset bit in its Recovery.Configuration TS2 (7.5.12)
         if (u_idx >= u_len && ts_consec >= 8 && after_first >= 16) begin
           go_state(S_REC_IDLE);
           if (g2) begin sds_sent = 1; emit(U_SDS); end else emit(U_IDLE);
@@ -3200,16 +3289,17 @@ module usb3_dev_pipe #(
         if (fi_valid && !tx_pend && !out_valid) begin
           // a packet the other port received for this one: sent with its own sequence number and credits; DF / Hub Depth as the forwarder gives them (fault 92: Hub Depth 1 without DF, U3-S8)
           out_dw0 = fi_hdr[31:0]; out_dw1 = fi_hdr[63:32]; out_dw2 = fi_hdr[95:64];
-          out_has_dpp = (fi_hdr[4:0] == 5'b01000);
+          out_has_dpp = (fi_hdr[4:0] == 5'b01000) && !fi_df;
+          tx_dl = fi_dl;
           if (dbg) $display("DBG %m fi cyc=%0d dw0=%h len=%0d", cyc, fi_hdr[31:0], fi_len);
-          tx_dpp_len = fi_len;
-          if (out_has_dpp) finish_dpp_crc();
+          tx_dpp_len = fi_len; fi_crc = 32'hffffffff; tx_dpp_crc = 32'h0; fi_abort_s = 1'b0;
           tx_df = (fault == 7'd92) ? 1'b0 : fi_df; tx_depth = (fault == 7'd92) ? 3'd1 : fi_depth;
           // fault 94: the ACK that ends a stream's Move Data (IN stream endpoint 2, NumP 0, PP 0) is forwarded with the Retry bit set (U3-S7 on the link below the hub)
           if (fault == 7'd94 && DSP != 0 && out_dw0[4:0] == 5'b00100 && out_dw1[3:0] == 4'd1 && out_dw1[11:8] == 4'd2 && out_dw1[7] && out_dw1[20:16] == 5'd0 && !out_dw2[27]) out_dw1[6] = 1'b1;
           if (dbg && DSP != 0) $display("DBG %m fi dw1=%h dw2=%h", out_dw1, out_dw2);
           tx_pend = 1;
         end
+        if (DSP != 0 && hot_pend && u_idx >= u_len && !tx_pend && !out_valid && q_n == 0 && lcq_n == 0 && pm_state == 0 && cred_full(0)) begin hot_pend = 0; hot_init = 1; want_rec = 1; end
         if (u_idx >= u_len && want_rec) begin
           want_rec = 0;
           go_state(S_REC_ACT);
@@ -3228,12 +3318,23 @@ module usb3_dev_pipe #(
               out_dw2 = 32'h0;
               out_has_dpp = 0;
               tx_pend = 1;
-            end else if (DSP != 0 && cyc >= itp_next && !tx_pend && !out_valid && got_adv && got_cred && lcq_n == 0) begin
-              // a downstream port sends an ITP every 125 us (8.4.8, Table 8-?): delta = bus interval count, no correction
-              out_dw0 = {2'b00, itp_n[10:0], 14'd0, 5'b01100}; out_dw1 = 32'h0; out_dw2 = 32'h0;
-              out_has_dpp = 0; tx_df = 1'b0; tx_depth = 3'd0; tx_pend = 1;
-              itp_n = itp_n + 1; itp_next = itp_next + 62500;
-            end else if (q_n > 0 && q_ready[q_rd] && !tx_pend && !out_valid) proto_one();
+            end else if (DSP != 0 && itp_pend && st == S_U0 && !tx_pend && !out_valid && got_adv && got_cred && lcq_n == 0) begin
+              // the ITP regenerated for this downstream port (8.4.8.7): Delta (TxITP) = link delay (0, no LDM here) + Delta (RxITP) + (ITP Delay - wHubDelay) - Correction (RxITP) in units of 8 ns, the ITP
+              // Delay being the time since its last symbol was received; marked delayed when it spent more than the fastest ITP of this port plus 8 ns (tPropagationDelayJitterLimit, 10.9.4.4.1).
+              // Fault 100: the fields go on unchanged (U3-H5).
+              itp_pend = 0;
+              itp_wc = cyc - itp_p_rxc + HUB_PHY_CYC;   // the PIPE receive and transmit paths of the ports add a fixed latency between the line and the registers here (calibrated against the line measurement of U3-H5)
+              if (dbg) $display("DBG %m itp wc=%0d min=%0d", itp_wc, itp_min_c);
+              if (itp_wc < itp_min_c) itp_min_c = itp_wc;
+              itp_d = itp_p_ts[26:14] + (itp_wc / 4) - WHUB_UNITS - itp_p_corr;
+              if (fault == 7'd100) begin itp_delta = itp_p_ts[26:14]; itp_cor = itp_p_corr; end
+              else if (itp_d < 0) begin itp_delta = 0; itp_cor = -itp_d; end
+              else begin itp_delta = itp_d; itp_cor = 0; end
+              if (itp_d < 7500 || fault == 7'd100) begin
+                out_dw0 = {itp_delta[12:0], itp_p_ts[13:0], 5'b01100}; out_dw1 = {11'd0, itp_cor[13:0], 7'd0}; out_dw2 = 32'h0;
+                out_has_dpp = 0; tx_df = 1'b0; tx_depth = 3'd0; tx_dl = (itp_wc > itp_min_c + 4); tx_pend = 1;
+              end
+            end else if (q_n > 0 && q_ready[q_rd] && ((!tx_pend && !out_valid) || q_fwd[q_rd])) proto_one();
             else if (LDM != 0 && configured && ldm_n < LDM_MAX && cyc >= ldm_next && got_adv && got_cred && !tx_pend && !out_valid && q_n == 0 && lcq_n == 0 && pm_state == 0) begin
               // Link Delay Measurement Requester (8.4.8.3.1, Table 8-11): an LDM TS Request LMP (type 0), sequence number + 1 mod 4 per request; fault 82 repeats number 0 (U3-M2)
               queue_lmp(4'd7, {18'h0, (fault == 7'd82) ? 2'd0 : ldm_seq, 3'd0}, 32'h0);
@@ -3291,6 +3392,10 @@ module usb3_dev_pipe #(
           if ((DEV_WAKE != 0 && ux_kind != 3 && in_nrdy && lb_cnt != 0 && cyc >= lb_ready_t && (ux_kind != 1 || cyc - ux_t >= 1500))
               || (fault == 6'd7 && !fault7_done && DEV_WAKE != 0 && ux_kind == 1)) begin
             if (fault == 6'd7) fault7_done = 1;
+            o_pd = 4'd0; pd_wait = 1; wake_init = 1;
+          end else if (((DSP != 0 || HUB != 0) && hub_wake && ux_kind != 3) || (DSP != 0 && wake_go0)) begin
+            // a hub that has a packet for this link (or the PORT_LINK_STATE U0 request) initiates the exit (7.2.4.2.7, 10.9.4.4.1: U0 entry within tDownLinkStateChange)
+            wake_go0 = 0;
             o_pd = 4'd0; pd_wait = 1; wake_init = 1;
           end else if (U3_WAKE != 0 && ux_kind == 3 && (func_wake_en || fault == 6'd9) && cyc - ux_t >= U3_WAKE) begin
             o_pd = 4'd0; pd_wait = 1; wake_init = 1; wake_notif_pend = 1;
@@ -3562,10 +3667,15 @@ module usb3_dev_pipe #(
     // fault 81: the port's transmitter is silent in the training of a 10 GT/s link and lane 1 of a two-lane 5 GT/s link never carries a symbol (the whole fallback chain of Table 7-15)
     if (fault == 7'd81 && g2 && (st == S_POLL_EQ || st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE)) o_txei = 1'b1;
     // hub forwarder interface and port outputs (NBA: the forwarder samples them at the same edge)
-    fw_req <= fw_req_r; fw_hdr <= fw_hdr_r; fw_len <= fw_len_r; fw_df <= fw_df_r; fw_dl <= fw_dl_r; fw_depth <= fw_depth_r;
+    fw_req <= fw_req_r; fw_hdr <= fw_hdr_r; fw_len <= fw_len_r; fw_df <= fw_df_r; fw_dl <= fw_dl_r; fw_depth <= fw_depth_r; fw_port <= fw_port_r;
+    fw_avail <= (rx_dpp_n > 2047) ? 11'd2047 : rx_dpp_n[10:0]; fw_end <= fw_wait && q_n > 0 && q_dend[q_rd]; fw_err <= fw_wait && q_n > 0 && q_bad[q_rd];
     fw_data <= rx_dpp[fw_addr];
     fi_ready <= (st == S_U0) && !tx_pend && !out_valid && got_adv && got_cred;
-    hub_power <= hub_power_r; hub_reset <= pc_reset;
+    hub_power <= hub_power_r; hub_reset <= ps_rst;
+    itp_o_v <= itp_pulse; itp_o_ts <= itp_f_ts; itp_o_corr <= itp_f_corr; itp_o_rxc <= itp_f_rxc; itp_pulse = 0;
+    hub_depth_o <= hub_depth; hub_go_o <= hub_go_r; hub_go_vo <= hub_go_vr; hub_go_vr = 0;
+    conn_o <= (st >= 4 && st != S_TO); en_o <= (st == S_U0 || st == S_UX || st == S_UX_ENTER || st == S_UX_EXIT || st == S_REC_ACT || st == S_REC_CFG || st == S_REC_IDLE || st == S_HOT_ACT || st == S_HOT_EXIT);
+    pls_o <= (st == S_U0) ? 4'd0 : (st == S_UX || st == S_UX_ENTER || st == S_UX_EXIT) ? ((ux_kind == 1) ? 4'd1 : (ux_kind == 2) ? 4'd2 : 4'd3) : (st == S_REC_ACT || st == S_REC_CFG || st == S_REC_IDLE) ? 4'd8 : (st == S_HOT_ACT || st == S_HOT_EXIT) ? 4'd9 : (st == S_COMP) ? 4'd10 : (st == S_LOOP || st == S_LOOPM || st == S_LOOP_X) ? 4'd11 : (st >= S_POLL_LFPS && st <= S_POLL_IDLE) ? 4'd7 : (st == S_INACT) ? 4'd6 : 4'd5;
     st_o <= st[4:0];
     if (o_txei) blk_pos = 0;   // the next stream starts on a block boundary
     reset_n <= o_rst;

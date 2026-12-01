@@ -9,9 +9,11 @@ read by the Rust side with Init::param_int). Port names are exactly the ones the
 """
 import argparse
 
-PARAMS = {'ADDR': 5, 'SEED': 1, 'TSEQ_SETS': 65536, 'QUIET': 6000000, 'UX': 1, 'PM': 0, 'WARM': 0, 'ISO': 0, 'NEG': 0, 'HCAP2': 1, 'HX2': 0, 'FB': 0, 'LANES': 1, 'POLL_TO': 180000000, 'ACT_TO': 6000000, 'LOOP': 0, 'LOOPM': 0, 'HUBR': 0, 'BHASSOC': 0, 'SINB': 0, 'HUB': 0}
+PARAMS = {'HUBUX': 0, 'NDP': 1, 'DEV2': 0, 'ADDR': 5, 'SEED': 1, 'TSEQ_SETS': 65536, 'QUIET': 6000000, 'UX': 1, 'PM': 0, 'WARM': 0, 'ISO': 0, 'NEG': 0, 'HCAP2': 1, 'HX2': 0, 'FB': 0, 'LANES': 1, 'POLL_TO': 180000000, 'ACT_TO': 6000000, 'LOOP': 0, 'LOOPM': 0, 'HUBR': 0, 'BHASSOC': 0, 'SINB': 0, 'HUB': 0}
 
 # (direction, name, width): MAC to PHY are inputs of the foreign module, PHY to MAC outputs
+NLINKS = 6
+
 PORTS = [
     ('input', 'pclk', 1), ('input', 'reset_n', 1), ('input', 'power_down', 4), ('input', 'tx_data', 8), ('input', 'tx_data_k', 1),
     ('input', 'tx_elec_idle', 1), ('input', 'tx_detect_rx', 1), ('input', 'rx_termination', 1), ('input', 'rx_polarity', 1),
@@ -23,8 +25,8 @@ PORTS = [
     ('input', 'rx_termination1', 1), ('input', 'rx_polarity1', 1), ('input', 'tx_start_block1', 1), ('input', 'tx_sync_header1', 4),
     ('output', 'phy_status1', 1), ('output', 'rx_valid1', 1), ('output', 'rx_data1', 8), ('output', 'rx_data_k1', 1), ('output', 'rx_elec_idle1', 1), ('output', 'rx_status1', 3),
     ('output', 'rx_start_block1', 1), ('output', 'rx_sync_header1', 4), ('output', 'rx_data_valid1', 1),
-    # the hub's downstream port (d_) and the RTL device behind it (v_): two more PHYs (lane 0, 5 GT/s) inside the foreign module (README 7.43)
-    *[(('input' if d == 'MAC' else 'output'), pre + n, w) for pre in ('d_', 'v_') for (d, n, w) in [
+    # the links below the RTL hubs (README 7.43, 7.47): link i is the hub downstream port (d<i>_) and what is behind it (v<i>_, a device or the next hub's upstream port): two more PHYs (lane 0, 5 GT/s) inside the foreign module
+    *[(('input' if d == 'MAC' else 'output'), f'{pre}{i}_' + n, w) for i in range(NLINKS) for pre in ('d', 'v') for (d, n, w) in [
         ('MAC', 'reset_n', 1), ('MAC', 'power_down', 4), ('MAC', 'tx_data', 8), ('MAC', 'tx_data_k', 1), ('MAC', 'tx_elec_idle', 1), ('MAC', 'tx_detect_rx', 1),
         ('MAC', 'rx_termination', 1), ('MAC', 'rx_polarity', 1), ('MAC', 'rate', 4),
         ('PHY', 'phy_status', 1), ('PHY', 'rx_valid', 1), ('PHY', 'rx_data', 8), ('PHY', 'rx_data_k', 1), ('PHY', 'rx_elec_idle', 1), ('PHY', 'rx_status', 3)]],

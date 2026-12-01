@@ -4,6 +4,7 @@
 
 mod bhneg;
 mod common;
+mod hubneg;
 mod compneg;
 mod gen2neg;
 mod lanesneg;
@@ -643,6 +644,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             so_tp(&mut w, SUB_NRDY, SID_PRIME, 0, 0, false);
             w.end()
         }
+        Rule::HubDelay | Rule::HubRoute | Rule::DownLinkStateChange | Rule::DeferredHeader | Rule::ItpRegen | Rule::PayloadAbort | Rule::PortReset => hubneg::run(rule),
         Rule::DeferredDepth => {
             // a deferred transaction packet (a hub is part of the topology) with Hub Depth 5
             iso_stream_cfg(&mut w);

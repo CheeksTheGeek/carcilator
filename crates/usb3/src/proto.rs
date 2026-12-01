@@ -1075,6 +1075,8 @@ pub enum Job {
     ExpectIn(Vec<u8>),
     /// The route string of the packets to come and the device address (0: not yet assigned): the host goes on to the device behind the hub it has just configured (README 7.43).
     SetRoute(u32),
+    /// The route string of the packets to come and the address of the device or hub they are for (it was enumerated before: README 7.47).
+    SetTarget { route: u32, addr: u8 },
     /// Bulk IN as `BulkIn`, but when the device answers NRDY the host abandons the transfer and issues a Hot Reset (as `Job::HotReset`).
     BulkInHotReset { expect: Vec<u8> },
     /// Bulk IN as `BulkIn`, but when the device answers NRDY the host puts the link into this low power state and waits for the device's ERDY (which wakes the link).
@@ -1548,7 +1550,8 @@ impl Host {
                     self.cur = None;
                 }
                 (SUB_STALL, _) => {
-                    self.fail("control STALL".into());
+                    let sb = *setup;
+                    self.fail(format!("control STALL (setup {sb:02x?})"));
                 }
                 _ => {}
             },
@@ -1888,6 +1891,10 @@ impl Host {
                 Job::SetRoute(r) => {
                     self.mac.tx_route = r;
                     self.addr = 0;
+                }
+                Job::SetTarget { route, addr } => {
+                    self.mac.tx_route = route;
+                    self.addr = addr;
                 }
             }
             return;

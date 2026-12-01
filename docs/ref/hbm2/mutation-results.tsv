@@ -1,210 +1,222 @@
 tCK	tCK:+1	killed	chk::chk_every_rule 
-tCL	tCL:+1	killed	chk::chk_every_rule 
-tIH	tIH:+1	killed	chk::chk_every_rule 
-tDQSS	tDQSS:+1	killed	chk::chk_every_rule 
-tDQSL	tDQSL:+1	killed	chk::chk_every_rule 
-tDSH	tDSH:+1	killed	chk::chk_every_rule 
-tDH	tDH:+1	killed	chk::chk_every_rule 
-wdqs_missing	wdqs_missing:+1	na	
-tRC	tRC:+1	killed	chk::chk_every_rule 
-tRAS_max	tRAS_max:+1	killed	chk::chk_every_rule 
-tRCDRD	tRCDRD:+1	killed	chk::chk_every_rule 
-tRRDS	tRRDS:+1	killed	chk::chk_every_rule 
-tFAW	tFAW:+1	killed	chk::chk_every_rule 
-tRTPL	tRTPL:+1	killed	chk::chk_every_rule 
-tAPRP	tAPRP:+1	killed	chk::chk_every_rule 
-tRRD_imPRE	tRRD_imPRE:+1	killed	chk::chk_every_rule 
-imPRE_conc	imPRE_conc:+1	killed	chk::chk_every_rule 
-tCCDL	tCCDL:+1	killed	chk::chk_every_rule 
-tWTRS	tWTRS:+1	killed	chk::chk_every_rule 
-tRTW	tRTW:+1	killed	chk::chk_every_rule 
-tRFCSB	tRFCSB:+1	killed	chk::chk_every_rule 
-tREFI_postpone	tREFI_postpone:+1	killed	chk::chk_every_rule 
-tREFI_temp	tREFI_temp:+1	killed	chk::chk_every_rule 
-ref_not_idle	ref_not_idle:+1	na	
-tMRD	tMRD:+1	killed	chk::chk_every_rule 
-mrs_state	mrs_state:+1	na	
-dm_ecc_combo	dm_ecc_combo:+1	na	
-bg_bl2_legacy	bg_bl2_legacy:+1	na	
-tXP	tXP:+1	killed	chk::chk_every_rule 
-tCPDED	tCPDED:+1	killed	chk::chk_every_rule 
-tPD_max	tPD_max:+1	killed	chk::chk_every_rule 
-tIMPREPDE	tIMPREPDE:+1	killed	chk::chk_every_rule 
-tREFPDE	tREFPDE:+1	killed	chk::chk_every_rule 
-tMRSPDE	tMRSPDE:+1	killed	chk::chk_every_rule 
-tWRPDE	tWRPDE:+1	killed	chk::chk_every_rule 
-tCKESR	tCKESR:+1	killed	chk::chk_every_rule 
-tCKSRX	tCKSRX:+1	killed	chk::chk_every_rule 
-tXS	tXS:+1	killed	chk::chk_every_rule 
-cke_cnop	cke_cnop:+1	na	
-srx_extra_ref	srx_extra_ref:+1	na	
-rdwr_idle	rdwr_idle:+1	na	
-bus_pairing	bus_pairing:+1	na	
-x_pin	x_pin:+1	na	
-trr_ref	trr_ref:+1	na	
-tPW_RESET	tPW_RESET:+1	killed	chk::chk_every_rule 
-tINIT3	tINIT3:+1	killed	chk::chk_every_rule 
-tINIT5	tINIT5:+1	killed	chk::chk_every_rule 
-tCKTPH	tCKTPH:+1	killed	chk::chk_every_rule 
-tWRSTL	tWRSTL:+1	killed	chk::chk_every_rule 
-tRES	tRES:+1	killed	chk::chk_every_rule 
-tUPDMRS	tUPDMRS:+1	killed	chk::chk_every_rule 
-wsp_protocol	wsp_protocol:+1	na	
-dq_parity_error	dq_parity_error:+1	na	
-tCK	tCK:-1	killed	chk::chk_every_rule 
-tCL	tCL:-1	killed	chk::chk_every_rule 
-tIH	tIH:-1	killed	chk::chk_every_rule 
-tDQSS	tDQSS:-1	killed	chk::chk_every_rule 
-tDQSL	tDQSL:-1	killed	chk::chk_every_rule 
-tDSH	tDSH:-1	killed	chk::chk_every_rule 
-tDH	tDH:-1	killed	chk::chk_every_rule 
-wdqs_missing	wdqs_missing:-1	na	
-tRC	tRC:-1	killed	chk::chk_every_rule 
-tRAS_max	tRAS_max:-1	killed	chk::chk_every_rule 
-tRCDRD	tRCDRD:-1	killed	chk::chk_every_rule 
-tRRDS	tRRDS:-1	killed	chk::chk_every_rule 
-tFAW	tFAW:-1	killed	chk::chk_every_rule 
-tRTPL	tRTPL:-1	killed	chk::chk_every_rule 
-tAPRP	tAPRP:-1	killed	chk::chk_every_rule 
-tRRD_imPRE	tRRD_imPRE:-1	killed	chk::chk_every_rule 
-imPRE_conc	imPRE_conc:-1	killed	chk::chk_every_rule 
-tCCDL	tCCDL:-1	killed	chk::chk_every_rule 
-tWTRS	tWTRS:-1	killed	chk::chk_every_rule 
-tRTW	tRTW:-1	killed	chk::chk_every_rule 
-tRFCSB	tRFCSB:-1	killed	chk::chk_every_rule 
-tREFI_postpone	tREFI_postpone:-1	killed	chk::chk_every_rule 
-tREFI_temp	tREFI_temp:-1	killed	chk::chk_every_rule 
-ref_not_idle	ref_not_idle:-1	na	
-tMRD	tMRD:-1	killed	chk::chk_every_rule 
-mrs_state	mrs_state:-1	na	
-dm_ecc_combo	dm_ecc_combo:-1	na	
-bg_bl2_legacy	bg_bl2_legacy:-1	na	
-tXP	tXP:-1	killed	chk::chk_every_rule 
-tCPDED	tCPDED:-1	killed	chk::chk_every_rule 
-tPD_max	tPD_max:-1	killed	chk::chk_every_rule 
-tIMPREPDE	tIMPREPDE:-1	killed	chk::chk_every_rule 
-tREFPDE	tREFPDE:-1	survived	
-tMRSPDE	tMRSPDE:-1	killed	chk::chk_every_rule 
-tWRPDE	tWRPDE:-1	killed	chk::chk_every_rule 
-tCKESR	tCKESR:-1	killed	chk::chk_every_rule 
-tCKSRX	tCKSRX:-1	killed	chk::chk_every_rule 
-tXS	tXS:-1	killed	chk::chk_every_rule 
-cke_cnop	cke_cnop:-1	na	
-srx_extra_ref	srx_extra_ref:-1	na	
-rdwr_idle	rdwr_idle:-1	na	
-bus_pairing	bus_pairing:-1	na	
-x_pin	x_pin:-1	na	
-trr_ref	trr_ref:-1	na	
-tPW_RESET	tPW_RESET:-1	killed	chk::chk_every_rule 
-tINIT3	tINIT3:-1	killed	chk::chk_every_rule 
-tINIT5	tINIT5:-1	killed	chk::chk_every_rule 
-tCKTPH	tCKTPH:-1	killed	chk::chk_every_rule 
-tWRSTL	tWRSTL:-1	killed	chk::chk_every_rule 
-tRES	tRES:-1	killed	chk::chk_every_rule 
-tUPDMRS	tUPDMRS:-1	killed	chk::chk_every_rule 
-wsp_protocol	wsp_protocol:-1	na	
-dq_parity_error	dq_parity_error:-1	na	
-tCH	tCH:+1	killed	chk::chk_every_rule 
 tIS	tIS:+1	killed	chk::chk_every_rule 
-tIPW	tIPW:+1	killed	chk::chk_every_rule 
-tDQSH	tDQSH:+1	killed	chk::chk_every_rule 
+tDQSS	tDQSS:+1	killed	chk::chk_every_rule 
 tDSS	tDSS:+1	killed	chk::chk_every_rule 
-tDS	tDS:+1	killed	chk::chk_every_rule 
-tDPW	tDPW:+1	killed	chk::chk_every_rule 
+tDH	tDH:+1	killed	chk::chk_every_rule 
 dq_unknown	dq_unknown:+1	na	
-tRAS	tRAS:+1	killed	chk::chk_every_rule 
-tRP	tRP:+1	killed	chk::chk_every_rule 
+tRAS_max	tRAS_max:+1	killed	chk::chk_every_rule 
 tRCDWR	tRCDWR:+1	killed	chk::chk_every_rule 
-tRRDL	tRRDL:+1	killed	chk::chk_every_rule 
-tRTPS	tRTPS:+1	killed	chk::chk_every_rule 
+tFAW	tFAW:+1	killed	chk::chk_every_rule 
 tWR	tWR:+1	killed	chk::chk_every_rule 
-tRP_imPRE	tRP_imPRE:+1	killed	chk::chk_every_rule 
-tRRD_toImPRE	tRRD_toImPRE:+1	killed	chk::chk_every_rule 
+tRRD_imPRE	tRRD_imPRE:+1	killed	chk::chk_every_rule 
 tCCDS	tCCDS:+1	killed	chk::chk_every_rule 
-tCCDR	tCCDR:+1	killed	chk::chk_every_rule 
-tWTRL	tWTRL:+1	killed	chk::chk_every_rule 
+tWTRS	tWTRS:+1	killed	chk::chk_every_rule 
 tRFC	tRFC:+1	killed	chk::chk_every_rule 
-tRREFD	tRREFD:+1	killed	chk::chk_every_rule 
-tREFI_burst	tREFI_burst:+1	killed	chk::chk_every_rule 
+tREFI_postpone	tREFI_postpone:+1	killed	chk::chk_every_rule 
 refsb_cycle	refsb_cycle:+1	na	
-refsb_not_idle	refsb_not_idle:+1	na	
-tMOD	tMOD:+1	killed	chk::chk_every_rule 
+tMRD	tMRD:+1	killed	chk::chk_every_rule 
 mrs_reserved	mrs_reserved:+1	na	
-pc_bl4	pc_bl4:+1	na	
-fckbg	fckbg:+1	na	
+bg_bl2_legacy	bg_bl2_legacy:+1	na	
 tCKE	tCKE:+1	killed	chk::chk_every_rule 
-tPD	tPD:+1	killed	chk::chk_every_rule 
-tACTPDE	tACTPDE:+1	killed	chk::chk_every_rule 
+tPD_max	tPD_max:+1	killed	chk::chk_every_rule 
 tPRPDE	tPRPDE:+1	killed	chk::chk_every_rule 
-tREFSBPDE	tREFSBPDE:+1	killed	chk::chk_every_rule 
-tRDPDE	tRDPDE:+1	killed	chk::chk_every_rule 
+tMRSPDE	tMRSPDE:+1	killed	chk::chk_every_rule 
 tWRAPDE	tWRAPDE:+1	killed	chk::chk_every_rule 
-tCKSRE	tCKSRE:+1	killed	chk::chk_every_rule 
-tRDSRE	tRDSRE:+1	killed	chk::chk_every_rule 
+tCKSRX	tCKSRX:+1	killed	chk::chk_every_rule 
 tXSMRS	tXSMRS:+1	killed	chk::chk_every_rule 
-sre_not_idle	sre_not_idle:+1	na	
-act_open	act_open:+1	na	
+srx_extra_ref	srx_extra_ref:+1	na	
 prea_impre	prea_impre:+1	na	
-reserved_cmd	reserved_cmd:+1	na	
-trr_seq	trr_seq:+1	killed	chk::chk_every_rule 
+x_pin	x_pin:+1	na	
 tINIT1	tINIT1:+1	killed	chk::chk_every_rule 
-tINIT2	tINIT2:+1	killed	chk::chk_every_rule 
-tINIT4	tINIT4:+1	killed	chk::chk_every_rule 
+tINIT3	tINIT3:+1	killed	chk::chk_every_rule 
 tCKTP	tCKTP:+1	killed	chk::chk_every_rule 
-tCKTPL	tCKTPL:+1	killed	chk::chk_every_rule 
-tWINIT1	tWINIT1:+1	killed	chk::chk_every_rule 
+tWRSTL	tWRSTL:+1	killed	chk::chk_every_rule 
 tMRSS	tMRSS:+1	killed	chk::chk_every_rule 
-tSLREP	tSLREP:+1	killed	chk::chk_every_rule 
+tSMISR	tSMISR:+1	killed	chk::chk_every_rule 
+lb_both	lb_both:+1	na	
+wsp_protocol	wsp_protocol:+1	na	
+tCK	tCK:-1	killed	chk::chk_every_rule 
+tIS	tIS:-1	killed	chk::chk_every_rule 
+tDQSS	tDQSS:-1	killed	chk::chk_every_rule 
+tDSS	tDSS:-1	killed	chk::chk_every_rule 
+tDH	tDH:-1	killed	chk::chk_every_rule 
+dq_unknown	dq_unknown:-1	na	
+tRAS_max	tRAS_max:-1	killed	chk::chk_every_rule 
+tRCDWR	tRCDWR:-1	killed	chk::chk_every_rule 
+tFAW	tFAW:-1	killed	chk::chk_every_rule 
+tWR	tWR:-1	killed	chk::chk_every_rule 
+tRRD_imPRE	tRRD_imPRE:-1	killed	chk::chk_every_rule 
+tCCDS	tCCDS:-1	killed	chk::chk_every_rule 
+tWTRS	tWTRS:-1	killed	chk::chk_every_rule 
+tRFC	tRFC:-1	killed	chk::chk_every_rule 
+tREFI_postpone	tREFI_postpone:-1	killed	chk::chk_every_rule 
+refsb_cycle	refsb_cycle:-1	na	
+tMRD	tMRD:-1	killed	chk::chk_every_rule 
+mrs_reserved	mrs_reserved:-1	na	
+bg_bl2_legacy	bg_bl2_legacy:-1	na	
+tCKE	tCKE:-1	killed	chk::chk_every_rule 
+tPD_max	tPD_max:-1	killed	chk::chk_every_rule 
+tPRPDE	tPRPDE:-1	survived	
+tMRSPDE	tMRSPDE:-1	killed	chk::chk_every_rule 
+tWRAPDE	tWRAPDE:-1	killed	chk::chk_every_rule 
+tCKSRX	tCKSRX:-1	killed	chk::chk_every_rule 
+tXSMRS	tXSMRS:-1	killed	chk::chk_every_rule 
+srx_extra_ref	srx_extra_ref:-1	na	
+prea_impre	prea_impre:-1	na	
+x_pin	x_pin:-1	na	
+tINIT1	tINIT1:-1	killed	chk::chk_every_rule 
+tINIT3	tINIT3:-1	killed	chk::chk_every_rule 
+tCKTP	tCKTP:-1	killed	chk::chk_every_rule 
+tWRSTL	tWRSTL:-1	killed	chk::chk_every_rule 
+tMRSS	tMRSS:-1	killed	chk::chk_every_rule 
+tSMISR	tSMISR:-1	killed	chk::chk_every_rule 
+lb_both	lb_both:-1	na	
+wsp_protocol	wsp_protocol:-1	na	
+tCH	tCH:+1	killed	chk::chk_every_rule 
+tIH	tIH:+1	killed	chk::chk_every_rule 
+tDQSH	tDQSH:+1	killed	chk::chk_every_rule 
+tDSH	tDSH:+1	killed	chk::chk_every_rule 
+tDPW	tDPW:+1	killed	chk::chk_every_rule 
+tRC	tRC:+1	killed	chk::chk_every_rule 
+tRP	tRP:+1	killed	chk::chk_every_rule 
+tRRDS	tRRDS:+1	killed	chk::chk_every_rule 
+tRTPS	tRTPS:+1	killed	chk::chk_every_rule 
+tAPRP	tAPRP:+1	killed	chk::chk_every_rule 
+tRRD_toImPRE	tRRD_toImPRE:+1	killed	chk::chk_every_rule 
+tCCDL	tCCDL:+1	killed	chk::chk_every_rule 
+tWTRL	tWTRL:+1	killed	chk::chk_every_rule 
+tRFCSB	tRFCSB:+1	killed	chk::chk_every_rule 
+tREFI_burst	tREFI_burst:+1	killed	chk::chk_every_rule 
+ref_not_idle	ref_not_idle:+1	na	
+tMOD	tMOD:+1	killed	chk::chk_every_rule 
+dm_ecc_combo	dm_ecc_combo:+1	na	
+fckbg	fckbg:+1	na	
+tCPDED	tCPDED:+1	killed	chk::chk_every_rule 
+tACTPDE	tACTPDE:+1	killed	chk::chk_every_rule 
+tREFPDE	tREFPDE:+1	killed	chk::chk_every_rule 
+tRDPDE	tRDPDE:+1	killed	chk::chk_every_rule 
+tCKESR	tCKESR:+1	killed	chk::chk_every_rule 
+tRDSRE	tRDSRE:+1	killed	chk::chk_every_rule 
+cke_cnop	cke_cnop:+1	na	
+act_open	act_open:+1	na	
+bus_pairing	bus_pairing:+1	na	
+trr_seq	trr_seq:+1	killed	chk::chk_every_rule 
+tPW_RESET	tPW_RESET:+1	killed	chk::chk_every_rule 
+tINIT4	tINIT4:+1	killed	chk::chk_every_rule 
+tCKTPH	tCKTPH:+1	killed	chk::chk_every_rule 
+tWINIT1	tWINIT1:+1	killed	chk::chk_every_rule 
+tUPDMRS	tUPDMRS:+1	killed	chk::chk_every_rule 
+tCMISR	tCMISR:+1	killed	chk::chk_every_rule 
+aword_entry	aword_entry:+1	na	
 ca_parity_error	ca_parity_error:+1	na	
 tCH	tCH:-1	killed	chk::chk_every_rule 
-tIS	tIS:-1	killed	chk::chk_every_rule 
-tIPW	tIPW:-1	killed	chk::chk_every_rule 
+tIH	tIH:-1	killed	chk::chk_every_rule 
 tDQSH	tDQSH:-1	killed	chk::chk_every_rule 
-tDSS	tDSS:-1	killed	chk::chk_every_rule 
-tDS	tDS:-1	killed	chk::chk_every_rule 
+tDSH	tDSH:-1	killed	chk::chk_every_rule 
 tDPW	tDPW:-1	killed	chk::chk_every_rule 
-dq_unknown	dq_unknown:-1	na	
-tRAS	tRAS:-1	killed	chk::chk_every_rule 
+tRC	tRC:-1	killed	chk::chk_every_rule 
 tRP	tRP:-1	killed	chk::chk_every_rule 
-tRCDWR	tRCDWR:-1	killed	chk::chk_every_rule 
-tRRDL	tRRDL:-1	killed	chk::chk_every_rule 
+tRRDS	tRRDS:-1	killed	chk::chk_every_rule 
 tRTPS	tRTPS:-1	killed	chk::chk_every_rule 
-tWR	tWR:-1	killed	chk::chk_every_rule 
-tRP_imPRE	tRP_imPRE:-1	killed	chk::chk_every_rule 
+tAPRP	tAPRP:-1	killed	chk::chk_every_rule 
 tRRD_toImPRE	tRRD_toImPRE:-1	killed	chk::chk_every_rule 
-tCCDS	tCCDS:-1	killed	chk::chk_every_rule 
-tCCDR	tCCDR:-1	killed	chk::chk_every_rule 
+tCCDL	tCCDL:-1	killed	chk::chk_every_rule 
 tWTRL	tWTRL:-1	killed	chk::chk_every_rule 
-tRFC	tRFC:-1	killed	chk::chk_every_rule 
-tRREFD	tRREFD:-1	killed	chk::chk_every_rule 
+tRFCSB	tRFCSB:-1	killed	chk::chk_every_rule 
 tREFI_burst	tREFI_burst:-1	killed	chk::chk_every_rule 
-refsb_cycle	refsb_cycle:-1	na	
-refsb_not_idle	refsb_not_idle:-1	na	
+ref_not_idle	ref_not_idle:-1	na	
 tMOD	tMOD:-1	killed	chk::chk_every_rule 
-mrs_reserved	mrs_reserved:-1	na	
-pc_bl4	pc_bl4:-1	na	
+dm_ecc_combo	dm_ecc_combo:-1	na	
 fckbg	fckbg:-1	na	
-tCKE	tCKE:-1	killed	chk::chk_every_rule 
-tPD	tPD:-1	killed	chk::chk_every_rule 
+tCPDED	tCPDED:-1	killed	chk::chk_every_rule 
 tACTPDE	tACTPDE:-1	survived	
-tPRPDE	tPRPDE:-1	survived	
-tREFSBPDE	tREFSBPDE:-1	survived	
+tREFPDE	tREFPDE:-1	survived	
 tRDPDE	tRDPDE:-1	killed	chk::chk_every_rule 
-tWRAPDE	tWRAPDE:-1	killed	chk::chk_every_rule 
-tCKSRE	tCKSRE:-1	killed	chk::chk_every_rule 
+tCKESR	tCKESR:-1	killed	chk::chk_every_rule 
 tRDSRE	tRDSRE:-1	killed	chk::chk_every_rule 
-tXSMRS	tXSMRS:-1	killed	chk::chk_every_rule 
-sre_not_idle	sre_not_idle:-1	na	
+cke_cnop	cke_cnop:-1	na	
 act_open	act_open:-1	na	
-prea_impre	prea_impre:-1	na	
-reserved_cmd	reserved_cmd:-1	na	
+bus_pairing	bus_pairing:-1	na	
 trr_seq	trr_seq:-1	killed	chk::chk_every_rule 
-tINIT1	tINIT1:-1	killed	chk::chk_every_rule 
-tINIT2	tINIT2:-1	killed	chk::chk_every_rule 
+tPW_RESET	tPW_RESET:-1	killed	chk::chk_every_rule 
 tINIT4	tINIT4:-1	killed	chk::chk_every_rule 
-tCKTP	tCKTP:-1	killed	chk::chk_every_rule 
-tCKTPL	tCKTPL:-1	killed	chk::chk_every_rule 
+tCKTPH	tCKTPH:-1	killed	chk::chk_every_rule 
 tWINIT1	tWINIT1:-1	killed	chk::chk_every_rule 
-tMRSS	tMRSS:-1	killed	chk::chk_every_rule 
-tSLREP	tSLREP:-1	killed	chk::chk_every_rule 
+tUPDMRS	tUPDMRS:-1	killed	chk::chk_every_rule 
+tCMISR	tCMISR:-1	killed	chk::chk_every_rule 
+aword_entry	aword_entry:-1	na	
 ca_parity_error	ca_parity_error:-1	na	
+tCL	tCL:+1	killed	chk::chk_every_rule 
+tIPW	tIPW:+1	killed	chk::chk_every_rule 
+tDQSL	tDQSL:+1	killed	chk::chk_every_rule 
+tDS	tDS:+1	killed	chk::chk_every_rule 
+wdqs_missing	wdqs_missing:+1	na	
+tRAS	tRAS:+1	killed	chk::chk_every_rule 
+tRCDRD	tRCDRD:+1	killed	chk::chk_every_rule 
+tRRDL	tRRDL:+1	killed	chk::chk_every_rule 
+tRTPL	tRTPL:+1	killed	chk::chk_every_rule 
+tRP_imPRE	tRP_imPRE:+1	killed	chk::chk_every_rule 
+imPRE_conc	imPRE_conc:+1	killed	chk::chk_every_rule 
+tCCDR	tCCDR:+1	killed	chk::chk_every_rule 
+tRTW	tRTW:+1	killed	chk::chk_every_rule 
+tRREFD	tRREFD:+1	killed	chk::chk_every_rule 
+tREFI_temp	tREFI_temp:+1	killed	chk::chk_every_rule 
+refsb_not_idle	refsb_not_idle:+1	na	
+mrs_state	mrs_state:+1	na	
+pc_bl4	pc_bl4:+1	na	
+tXP	tXP:+1	killed	chk::chk_every_rule 
+tPD	tPD:+1	killed	chk::chk_every_rule 
+tIMPREPDE	tIMPREPDE:+1	killed	chk::chk_every_rule 
+tREFSBPDE	tREFSBPDE:+1	killed	chk::chk_every_rule 
+tWRPDE	tWRPDE:+1	killed	chk::chk_every_rule 
+tCKSRE	tCKSRE:+1	killed	chk::chk_every_rule 
+tXS	tXS:+1	killed	chk::chk_every_rule 
+sre_not_idle	sre_not_idle:+1	na	
+rdwr_idle	rdwr_idle:+1	na	
+reserved_cmd	reserved_cmd:+1	na	
+trr_ref	trr_ref:+1	na	
+tINIT2	tINIT2:+1	killed	chk::chk_every_rule 
+tINIT5	tINIT5:+1	killed	chk::chk_every_rule 
+tCKTPL	tCKTPL:+1	killed	chk::chk_every_rule 
+tRES	tRES:+1	killed	chk::chk_every_rule 
+tSLREP	tSLREP:+1	killed	chk::chk_every_rule 
+lb_cmd	lb_cmd:+1	na	
+lb_pl	lb_pl:+1	na	
+dq_parity_error	dq_parity_error:+1	na	
+tCL	tCL:-1	killed	chk::chk_every_rule 
+tIPW	tIPW:-1	killed	chk::chk_every_rule 
+tDQSL	tDQSL:-1	killed	chk::chk_every_rule 
+tDS	tDS:-1	killed	chk::chk_every_rule 
+wdqs_missing	wdqs_missing:-1	na	
+tRAS	tRAS:-1	killed	chk::chk_every_rule 
+tRCDRD	tRCDRD:-1	killed	chk::chk_every_rule 
+tRRDL	tRRDL:-1	killed	chk::chk_every_rule 
+tRTPL	tRTPL:-1	killed	chk::chk_every_rule 
+tRP_imPRE	tRP_imPRE:-1	killed	chk::chk_every_rule 
+imPRE_conc	imPRE_conc:-1	killed	chk::chk_every_rule 
+tCCDR	tCCDR:-1	killed	chk::chk_every_rule 
+tRTW	tRTW:-1	killed	chk::chk_every_rule 
+tRREFD	tRREFD:-1	killed	chk::chk_every_rule 
+tREFI_temp	tREFI_temp:-1	killed	chk::chk_every_rule 
+refsb_not_idle	refsb_not_idle:-1	na	
+mrs_state	mrs_state:-1	na	
+pc_bl4	pc_bl4:-1	na	
+tXP	tXP:-1	killed	chk::chk_every_rule 
+tPD	tPD:-1	killed	chk::chk_every_rule 
+tIMPREPDE	tIMPREPDE:-1	killed	chk::chk_every_rule 
+tREFSBPDE	tREFSBPDE:-1	survived	
+tWRPDE	tWRPDE:-1	killed	chk::chk_every_rule 
+tCKSRE	tCKSRE:-1	killed	chk::chk_every_rule 
+tXS	tXS:-1	killed	chk::chk_every_rule 
+sre_not_idle	sre_not_idle:-1	na	
+rdwr_idle	rdwr_idle:-1	na	
+reserved_cmd	reserved_cmd:-1	na	
+trr_ref	trr_ref:-1	na	
+tINIT2	tINIT2:-1	killed	chk::chk_every_rule 
+tINIT5	tINIT5:-1	killed	chk::chk_every_rule 
+tCKTPL	tCKTPL:-1	killed	chk::chk_every_rule 
+tRES	tRES:-1	killed	chk::chk_every_rule 
+tSLREP	tSLREP:-1	killed	chk::chk_every_rule 
+lb_cmd	lb_cmd:-1	na	
+lb_pl	lb_pl:-1	na	
+dq_parity_error	dq_parity_error:-1	na	

@@ -25,7 +25,7 @@ impl ModeRegisters {
         r[15] = 0b100000 << 1;
         ModeRegisters { r, written: 0 }
     }
-    fn f(&self, mr: usize, lo: u32, n: u32) -> u32 {
+    pub(crate) fn f(&self, mr: usize, lo: u32, n: u32) -> u32 {
         ((self.r[mr] as u32) >> lo) & ((1 << n) - 1)
     }
     pub fn tm(&self) -> bool {

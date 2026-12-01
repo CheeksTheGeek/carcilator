@@ -341,6 +341,12 @@ impl Channel {
         let (cke_prev, cke) = (self.cke_prev, self.cke_cur);
         self.cur_taint = false;
         let (nr, nc) = self.bus_widths();
+        // the AWORD MISR modes: command decode and CKE are off, every cycle is data (§6.9.2 d, f)
+        if self.lb.aw_en && (self.pwr != Pwr::Active || self.life == Life::Init) {
+            self.lb_aword_cycle(&rr, &fr, &rc, &fc, cke);
+            self.cke_prev = cke;
+            return;
+        }
         if self.life == Life::Init && !cke && !cke_prev {
             self.cke_prev = cke;
             return;
@@ -354,6 +360,8 @@ impl Channel {
             }
             if n <= self.pd_entry_cyc + self.need(Rule::tCPDED, self.c.tcpded).max(0) as u64 {
                 self.tcpded_window(&rr, &rc, &fr, &fc);
+            } else if self.lb_dword() {
+                self.lb_pd_cmds(&rr, &fr, &rc, &fc);
             }
             self.cke_prev = cke;
             return;

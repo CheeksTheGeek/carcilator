@@ -42,4 +42,4 @@ Electrical chapters (§7-§9 operating conditions, Rx/Tx levels, IDD) and the mi
 * The IEEE 1500 AC cells tSWRST, tSR, tHR, tSF, tHF, tOVWSO, tSEXT, tHEXT, tOVEXT ... are blank in Table 134.
 * DEVICE_ID model part number / serial / manufacturer: configuration inputs.
 * Modelled through the IEEE 1500 port (ieee1500.md): lane repair, EXTEST_RX / EXTEST_TX boundary scan, CHANNEL_ID, CHANNEL_DISABLE, CHANNEL_TEMPERATURE, WOSC_RUN / WOSC_COUNT, ECS_ERROR_LOG, HS_REP_CAP, SOFT_ / HARD_REPAIR, SELF_REP / SELF_REP_RESULTS, MBIST (vendor register defined here).
-* Not modelled (gaps): the loopback MISR / LFSR engines and their instructions DWORD_MISR, AWORD_MISR, AWORD_MISR_CONFIG, READ_LFSR_COMPARE_STICKY (MR7 DWORD modes), DCA / DCM.
+* Loopback test modes (§6.8, `crates/hbm3/src/loopback.rs`): the MR7 DWORD modes, the AWORD modes and the instructions DWORD_MISR, AWORD_MISR, AWORD_MISR_CONFIG, READ_LFSR_COMPARE_STICKY are modelled (ieee1500.md). DCA (MR11) and DCM (MR8 OP1) are modelled (`crates/hbm3/src/dcm.rs`, features.md).

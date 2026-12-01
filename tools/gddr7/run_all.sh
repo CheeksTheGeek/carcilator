@@ -25,6 +25,7 @@ NEG_RULES="1:tRCDRD 2:tRCDWR 3:tRAS 4:tRP 5:tRRD 6:tRTPSB 7:tWR 8:tWTRSB 9:tRTW 
 # (tb_gddr7.sv: it sees only RCK_t and its own command times) must report exactly that rule; the nominal run must not make either report anything)
 DEFECT_RULES="1:tRCK2LZ 2:tRCK_ST 3:RCK(ls) 4:tRCK_HS 5:tRCKPST 6:tRCK2HZ 7:tRCK_AON_CATX 8:tRCK_AON_SLX 9:tCATE2RCK 10:tSLXCAT2RCK 11:RCK(catx_stop) 12:RCK(sleep)"
 fail=0
+DPP_ARGS="+DPP +GDDR7_FEAT=dpp=1"
 
 build() {
   local d=$1; shift
@@ -69,6 +70,17 @@ run_defect() {
   fi
 }
 
+run_feat_neg() {
+  local tag=$1 args=$2 d=$3 n=$4 rule=$5 rules
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n $args > "$d.${tag}neg$n.log" 2>&1
+  rules=$(grep -o 'GDDR7 [A-Za-z_()0-9]* violated' "$d.${tag}neg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
+  if [ "$rules" = "$rule " ]; then
+    echo "negative $tag NEG=$n $rule: reported exactly $rules: $(grep -m1 'GDDR7 VIOLATION' "$d.${tag}neg$n.log" | cut -c1-200)"
+  else
+    echo "negative $tag NEG=$n $rule: WRONG rule set: '$rules' (see $d.${tag}neg$n.log)"; fail=1
+  fi
+}
+
 first=""
 for m in $MATRIX; do
   dens=${m%%:*}; tw=${m##*:}
@@ -83,6 +95,12 @@ if [ "${SKIP_NRZ:-0}" != 1 ]; then
   d=$S/nrz_d16_w500
   if [ -x "$d/obj/Vtb" ] || { CPUS=$CPUS timeout 3000 "$HERE/tools/gddr7/build.sh" 16 500 "$d" -G PD_EVERY=$PD_EVERY -G SR_EVERY=$SR_EVERY -G NRZ=1 > "$d.build.log" 2>&1; }; then
     run_pass "NRZ 16 Gb tWCK 500 ps" "$d"
+    # SEV2ERR / DQE_HZ (MR5 OP9 / OP10, 2.11): the uncorrectable code word of the injected error is read in NRZ mode with the severity on ERR and DQE in High-Z
+    run_pass "NRZ SEV2ERR / DQE_HZ" "$d" "+SEV2ERR +GDDR7_FEAT=inject=7:48:2:2"
+    run_pass "DPP (NRZ)" "$d" "$DPP_ARGS"
+    if [ "${SKIP_NEG:-0}" != 1 ]; then
+      for r in "71:MR(combination)" "72:MR(combination)"; do run_feat_neg sev2err "+SEV2ERR +GDDR7_FEAT=inject=7:48:2:2" "$d" "${r%%:*}" "${r##*:}"; done
+    fi
   else echo "NRZ 16 Gb tWCK 500 ps: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
 # SEED_REGRESS=1: seeds that found controller bugs of the seed sweep (+SEED=<n>, default 1500 transactions, the 12 Gb / tWCK 167 ps model): REFpb followed
@@ -92,6 +110,74 @@ if [ "${SEED_REGRESS:-0}" = 1 ]; then
   if [ -x "$d/obj/Vtb" ] || build "$d" 12 167; then
     for sd in ${REGRESS_SEEDS:-2 20 23 28 34}; do run_pass "seed regression +SEED=$sd" "$d" "+SEED=$sd"; done
   else echo "seed regression: BUILD FAILED (see $d.build.log)"; fail=1; fi
+fi
+# Auto ECS (JESD239F 7.2.6): one run with the ECS scenario of tb_gddr7.sv (+ECS) on the first model; the device is told to log UE count / column, to scrub banks 0-5 x rows 0-3 and a
+# tECSint of 20 us (test scale of Table 112), and to carry the injected array errors (bank 5: 9 single bit errors in row 0, 2 double bit errors in rows 1 and 2). The channel's ECC summary
+# must show exactly the 9 corrected and the 2 uncorrectable code words the scrub found.
+ECS_FEAT="ecs_ue_count=1,ecs_ue_col=1,ecs_scan=6x4,ecs_interval=20000000,inject=5:0:0:1+5:0:1:1+5:0:2:1+5:0:3:1+5:0:4:1+5:0:5:1+5:0:6:1+5:0:7:1+5:0:8:1+5:1:5:2+5:2:9:2"
+ECS_ARGS="+ECS +ECS_INT_PS=20000000 +GDDR7_FEAT=$ECS_FEAT"
+ECS_NEG_RULES="41:tECSint 42:ECS(mr) 43:tSLX_ECS 44:tCSP2IRD_ECS 45:tREFPDE"
+run_ecs_neg() {
+  local d=$1 n=$2 rule=$3 rules
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n $ECS_ARGS > "$d.ecsneg$n.log" 2>&1
+  rules=$(grep -o 'GDDR7 [A-Za-z_()0-9]* violated' "$d.ecsneg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
+  if [ "$rules" = "$rule " ]; then
+    echo "negative ECS NEG=$n $rule: reported exactly $rules: $(grep -m1 'GDDR7 VIOLATION' "$d.ecsneg$n.log" | cut -c1-200)"
+  else
+    echo "negative ECS NEG=$n $rule: WRONG rule set: '$rules' (see $d.ecsneg$n.log)"; fail=1
+  fi
+}
+if [ "${SKIP_ECS:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "Auto ECS" "$first" "$ECS_ARGS"
+  if grep -q '^GDDR7 ECC: corrected 9 uncorrectable 2$' "$first.run.log"; then echo "Auto ECS: the scrub corrected 9 and found 2 uncorrectable code words (ECC summary)"; else echo "Auto ECS: WRONG ECC summary: $(grep -m1 '^GDDR7 ECC' "$first.run.log") (see $first.run.log)"; fail=1; fi
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in $ECS_NEG_RULES; do run_ecs_neg "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# hPPR (JESD239F 7.7): a run with +HPPR (the repair at the initialisation rate, then RESET_n and a new power-up whose IRA 25 / 26 show the used resource): the device has
+# resources in every bank but bank 9 and tPGM = 10 us (test scale of the 2 s).
+HPPR_ARGS="+HPPR +HPPR_TPGM_PS=10000000 +GDDR7_FEAT=hppr=fdff,hppr_tpgm=10000000"
+HPPR_NEG_RULES="46:tPGM 47:tPGM_Exit 48:tPGMPST 49:hPPR(guard) 50:hPPR(seq) 51:hPPR(state) 52:hPPR(resource) 53:hPPR(reset) 54:fWCKPGM"
+if [ "${SKIP_HPPR:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "hPPR" "$first" "$HPPR_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in $HPPR_NEG_RULES; do run_feat_neg hppr "$HPPR_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# Refresh management (JESD239F 6.13): RAA counts, RAAMMT, ARFM levels, DRFM, tABREF (+RFM), the device with the adaptive levels A - C
+RFM_ARGS="+RFM +GDDR7_FEAT=arfm=0:0:0+3:1:1+6:3:0"
+RFM_NEG_RULES="61:RAAMMT 62:RAA(arfm) 63:tDRFM 64:DRFM(rate) 65:tABREF"
+if [ "${SKIP_RFM:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "refresh management" "$first" "$RFM_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in $RFM_NEG_RULES; do run_feat_neg rfm "$RFM_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# CSP feedback (7.6): a sleep exit with ERR = 0 until the CSP is acknowledged, a CSP with a parity error and its retry (+CSPFB)
+CSPFB_ARGS="+CSPFB"
+if [ "${SKIP_CSPFB:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "CSP feedback" "$first" "$CSPFB_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "73:CSP(retry)" "74:tCAPAR2CSP"; do run_feat_neg cspfb "$CSPFB_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# ECC engine test mode (7.3): error vectors and the outcome of the engine (+ECCTM)
+ECCTM_ARGS="+ECCTM"
+if [ "${SKIP_ECCTM:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "ECC engine test mode" "$first" "$ECCTM_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "81:ECC_TM(cmd)" "82:ECC_TM(seq)" "83:ECC_TM(addr)"; do run_feat_neg ecctm "$ECCTM_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# CA interval oscillator (5.2 / 5.5.2): start, stop, the count through IRA 40 - 42 (+CAOSC)
+CAOSC_ARGS="+CAOSC"
+if [ "${SKIP_CAOSC:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "CAOSC" "$first" "$CAOSC_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "91:tCAOSCO" "92:tCAOSCINT"; do run_feat_neg caosc "$CAOSC_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# Hibernate, Self Refresh Sleep time, sleep exit after a WCK frequency change (retune), DVS (+SLEEPX)
+SLEEPX_ARGS="+SLEEPX"
+if [ "${SKIP_SLEEPX:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "sleep refinements" "$first" "$SLEEPX_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "101:tHSLEEP" "102:tXHP" "103:tXSH" "104:tSRFSLP" "105:tSLXFC" "106:tVS"; do run_feat_neg sleepx "$SLEEPX_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# Data Path Protection (7.8): the device with dpp=1 (+DPP) in the PAM3 model and in the NRZ model; NEG 111 / 112 without the feature
+if [ "${SKIP_DPP:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "DPP (PAM3)" "$first" "$DPP_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then
+    run_feat_neg dpp "$DPP_ARGS" "$first" 111 "MR(combination)"
+    run_feat_neg dpp "+DPP" "$first" 112 "MR(combination)"
+  fi
 fi
 if [ "${SKIP_NEG:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   d=${NEG_MODEL:-$first}

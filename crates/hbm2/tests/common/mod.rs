@@ -7,6 +7,8 @@ use hbm2::command::{self, ColCmd, RowCmd, Target};
 use hbm2::{Addr, Bits, Channel, Config, Mode, Options, PinsIn, PinsOut, Rule, Variant, Violation};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod lbh;
+
 type PinFn = Box<dyn FnOnce(&mut PinsIn)>;
 
 /// Write data of one burst: per beat the data bytes of the active lanes (16 legacy, 8 per pseudo channel).

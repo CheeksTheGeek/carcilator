@@ -29,7 +29,10 @@ struct P {
 impl P {
     fn new() -> P {
         let o = hbm3::Options { fast_init: Some((1_000, 1_000)), ..hbm3::Options::default() };
-        P { ch: Channel::new(Config::with_options(64, 628, 16, 8, o).unwrap()), pins: PinsIn::default(), rules: Vec::new() }
+        P::with(Config::with_options(64, 628, 16, 8, o).unwrap())
+    }
+    fn with(cfg: Config) -> P {
+        P { ch: Channel::new(cfg), pins: PinsIn::default(), rules: Vec::new() }
     }
     fn at(&mut self, t: u64, f: impl FnOnce(&mut PinsIn)) -> PinsOut {
         f(&mut self.pins);
@@ -72,7 +75,9 @@ struct D {
 
 impl D {
     fn new() -> D {
-        let mut p = P::new();
+        D::from(P::new())
+    }
+    fn from(mut p: P) -> D {
         p.release_wrst(1_000_000);
         D { p, t: 1_200_000 }
     }
@@ -521,4 +526,74 @@ fn channel_disable_sequence() {
     d.read(op::TEMPERATURE, 9);
     d.write(op::CHANNEL_DISABLE, 1, 1);
     assert_eq!(d.p.rules, vec![Rule::wsp_protocol]);
+}
+
+/// DEVICE_ID (Table 120): every field of the register against a layout written field by field from the MSB (independent of the positions the model uses).
+fn cat(fields: &[(u32, u128)]) -> Vec<bool> {
+    let mut msb_first = Vec::new();
+    for (w, v) in fields {
+        for i in (0..*w).rev() {
+            msb_first.push(v >> i & 1 == 1);
+        }
+    }
+    msb_first.reverse();
+    msb_first
+}
+
+/// Capture and shift out `len` bits of the current instruction (LSB first).
+fn read_bits(d: &mut D, len: usize) -> Vec<bool> {
+    let mut v = vec![d.cyc(false, true, false, false, false)];
+    for _ in 1..len {
+        v.push(d.cyc(false, false, true, false, false));
+    }
+    v
+}
+
+#[test]
+fn device_id_follows_table_120() {
+    let level = |imt: u32, mmt: u32, half: bool| hbm3::config::RfmLevel { raaimt: 32 + 8 * imt, raammt: (32 + 8 * imt) * (3 + mmt), raadec_half: half };
+    let id = hbm3::IdOpts { year: 4, week: 0x34, serial: 0x0123_4567_89ab_cdef, manufacturer: 0xf, part: 0xa5, channels: 0xfffd, shared_rep: true };
+    let o = hbm3::Options {
+        fast_init: Some((1_000, 1_000)),
+        rfm_required: true,
+        arfm: true,
+        rfm_levels: [level(2, 2, true), level(0, 1, false), level(5, 3, true), level(6, 0, false)],
+        id,
+        ..hbm3::Options::default()
+    };
+    // 24 Gb dies, 12-high: density 1010b
+    let mut d = D::from(P::with(Config::with_options(64, 628, 24, 12, o).unwrap()));
+    d.wir(ALL | op::DEVICE_ID as u16);
+    let got = read_bits(&mut d, 160);
+    let want = cat(&[
+        (5, 0),                    // [159:155] OPT_FEATURES
+        (1, 1),                    // [154] SHARED_REP_RES
+        (1, 0),                    // [153] PPR_RSVD
+        (15, 0),                   // [152:138] PPR_RA
+        (1, 0), (2, 0b00), (3, 6), // [137:132] level C: RAADEC 1.0 x, RAAMMT 3 x, RAAIMT = 80
+        (1, 1), (2, 0b11), (3, 5), // level B: 0.5 x, 6 x, 72
+        (1, 0), (2, 0b01), (3, 0), // [125:120] level A
+        (1, 1), (2, 0b10), (3, 2), // [119:114] default: half, 5 x, 48
+        (1, 1),                    // [113] ARFM
+        (1, 1),                    // [112] RFM
+        (8, 4),                    // [111:104] year
+        (8, 0x34),                 // [103:96] week
+        (64, 0x0123_4567_89ab_cdef), // [95:32] serial
+        (4, 0xf),                  // [31:28] manufacturer
+        (4, 0b1010),               // [27:24] density: 24 Gb 12-high
+        (16, 0xfffd),              // [23:8] channel available
+        (8, 0xa5),                 // [7:0] part
+    ]);
+    assert_eq!(got, want);
+}
+
+#[test]
+fn device_id_density_codes() {
+    for (die, high, code) in [(8, 4, 0u128), (8, 8, 1), (8, 16, 3), (16, 4, 4), (16, 8, 5), (16, 12, 6), (16, 16, 7), (24, 4, 8), (24, 8, 9), (24, 16, 11), (32, 4, 12), (32, 8, 13), (32, 12, 14), (32, 16, 15)] {
+        let o = hbm3::Options { fast_init: Some((1_000, 1_000)), ..hbm3::Options::default() };
+        let mut d = D::from(P::with(Config::with_options(64, 628, die, high, o).unwrap()));
+        d.wir(ALL | op::DEVICE_ID as u16);
+        let got = read_bits(&mut d, 160);
+        assert_eq!(got[24..28].iter().enumerate().fold(0u128, |a, (i, x)| a | (*x as u128) << i), code, "{die} Gb dies, {high}-high");
+    }
 }

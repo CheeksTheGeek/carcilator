@@ -37,6 +37,12 @@ rules! {
     tWRSTL => ("tWRSTL", Core, "JESD270-4A §13.7 Table 146 (WRST_n low >= 100 ns)"),
     tWINIT1 => ("tWINIT1", Core, "JESD270-4A §13.7 Table 146 (port operation >= 3 tCKTP after WRST_n high)"),
     tSLREP => ("tSLREP", Core, "JESD270-4A §13.7 Table 146 note 17 (SOFT_LANE_REPAIR minimum waiting time, blank in the table: 1 us defined here)"),
+    tSMISR => ("tSMISR", Core, "JESD270-4A §13.7 Table 146 note 11 (DWORD / AWORD MISR data capture to WDR capture delay, blank in the table: 100 ns defined here)"),
+    tCMISR => ("tCMISR", Core, "JESD270-4A §13.5.10 / Table 146 note 16 (AWORD MISR configuration to MISR operation delay, blank in the table: 100 ns defined here)"),
+    lb_cmd => ("LB(command)", Core, "JESD270-4A §6.8.2 c (in the DWORD MISR modes only RD, WR, CNOP and the MR6 / 7 / 10 / 11 / 14 / 15 / 18 MRS are issued on the column bus)"),
+    lb_both => ("LB(both)", Core, "JESD270-4A §6.8.2 a (AWORD and DWORD MISR modes cannot be used simultaneously)"),
+    aword_entry => ("AWORD(entry)", Core, "JESD270-4A §6.8.2 b (the AWORD MISR modes are entered in precharge power-down / self refresh with CK stopped)"),
+    lb_par => ("LB(parity)", Core, "JESD270-4A §6.8.2 Table 62 (a write with WPAR on needs WDBI and ECC (MD) on in the loopback modes: other combinations are Not Allowed)"),
     wsp_protocol => ("WSP(protocol)", Core, "JESD270-4A §13.2.3 (CaptureWR and ShiftWR are not asserted together)"),
     // ---- clock and pin timing
     tCK => ("tCK", Core, "JESD270-4A §10 Table 107 (tCK min per data rate, max 20 ns), note 4"),
@@ -99,7 +105,7 @@ rules! {
     mr_wr => ("MR(WR)", Core, "JESD270-4A §5 Table 13 note 2 (WR >= RU(tWR/tCK))"),
     mr_ras => ("MR(RAS)", Core, "JESD270-4A §5 Table 14 note 2 (RAS >= RU(tRAS/tCK))"),
     mr_rtp => ("MR(RTP)", Core, "JESD270-4A §5 Table 15 note 2 (RTP >= RU(tRTP/tCK))"),
-    mr_combination => ("MR(combination)", Core, "JESD270-4A §6.4 (parity latency vs parity enables), §6.9.6 (ECC test needs SEVR), §6.11.3 (DCM needs fCK >= fCKDCA), JESD330-4 §2 (SPHBM4 has no DBIac/DPAR)"),
+    mr_combination => ("MR(combination)", Core, "JESD270-4A §6.4 (parity latency vs parity enables), §6.9.6 (ECC test needs SEVR), JESD330-4 §2 (SPHBM4 has no DBIac/DPAR)"),
     // ---- power down and self refresh
     tPD => ("tPD", Core, "JESD270-4A §10 Table 108 (tPD = tCPDED + 6 tCK min)"),
     tPD_max => ("tPD(max)", Core, "JESD270-4A §10 Table 108 (tPD max 9 x tREFI)"),
@@ -152,6 +158,7 @@ rules! {
     // ---- ECC, training, monitoring
     ecs_order => ("ECS(config)", Core, "JESD270-4A §6.9.4 (ECSCEM before or with ECSREF/ECSSRF, not changed after the first ECS operation; MR9 ECS flag on a device without it)"),
     tOSCAL => ("tOSCAL", Core, "JESD270-4A §6.12.2 Table 79 (tOSCAL <= 6 us, DQ floated by the host; commands only after the stop MRS)"),
+    fCKDCA => ("fCKDCA", Core, "JESD270-4A §6.11.1 / §6.11.3, §10 Table 108 note 36 (a DCA code other than 0000 or the DCM needs fCK >= fCKDCA = 1200 MHz)"),
     tDCMM => ("tDCMM", Core, "JESD270-4A §10 Table 108 (tDCMM >= 1 us after enabling the duty cycle monitor)"),
     sphbm4_pins => ("SPHBM4(DBI/DPAR)", Core, "JESD330-4 §2 (DBIac and DPAR are not supported by SPHBM4)"),
 }

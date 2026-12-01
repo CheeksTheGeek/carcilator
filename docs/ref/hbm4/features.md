@@ -36,10 +36,15 @@ PDE/PDX (tCPDED, tCKPDE, tCKPDX, tXP, tPD, tACTPDE, tPRPDER/F, tREFPDE, tREFPBPD
 272-bit user word per PC access: 256 data + 16 metadata (ECC pins) per BL8; on-die symbol ECC with SEC at symbol granularity (symbol size and H-matrix are implementation specific: **defined here**, 16-bit symbols, HD7). SEV pins report NE/CEs/CEm/UE (Table 68) when MR9 OP1; CEs reported only after ERRCNT > ERRTH (Table 69). Auto-ECS in REFab (MR9 OP4) and SRE (MR9 OP5) with the ECS flag (R4, Table 66), CEm correction MR9 OP6, error log priority NE < CEs < CEm < UE (Table 65), log reset by RESET_n, MR9 OP7 (self clearing within tMOD) or MR8 OP2 on read-out; ECC engine test mode MR9 OP[3:2] (WR = error injection, RD = outcome, no ACT needed, Tables 70-71). Fault injection backdoor for tests.
 
 ## 8. Training and monitoring
-WDQS-to-CK alignment training (MR8 OP3, §6.1.1, Table 31): phase detector result on DERR0/1 (early -> HIGH, late -> LOW); only REFab/REFpb/RFMab/RFMpb/RNOP/CNOP/MRS allowed. DCM (MR6 OP7:6, §6.11.3, Table 75): DERR carries duty >= 50% after tDCMM, requires fCK >= fCKDCA. Rx offset calibration (MR8 OP1, tOSCAL <= 6 us, optional, §6.12). DCA codes (MR10, MR11) stored; fCKDCA. WDQS interval oscillator (WOSC, IEEE1500), loopback modes (§6.8), lane/self repair (§6.7, §6.13), boundary scan: IEEE1500 only, not modeled (README gaps).
+WDQS-to-CK alignment training (MR8 OP3, §6.1.1, Table 31): phase detector result on DERR0/1 (early -> HIGH, late -> LOW); only REFab/REFpb/RFMab/RFMpb/RNOP/CNOP/MRS allowed. DCM (MR6 OP7:6, §6.11.3, Table 75): DERR carries duty >= 50% after tDCMM, requires fCK >= fCKDCA. Rx offset calibration (MR8 OP1, tOSCAL <= 6 us, optional, §6.12). DCA codes (MR10, MR11) stored; fCKDCA. The loopback modes (§6.8) are modelled (`loopback.rs`, ieee1500.md). WDQS interval oscillator (WOSC, IEEE1500), lane/self repair (§6.7, §6.13), boundary scan: IEEE1500 only (ieee1500.md).
 
 ## 9. CATTRIP (§6.6)
 CATTRIP output is sticky HIGH when the junction temperature exceeds the trip point, forced by MR7 OP7 = 1 (a test), not cleared by RESET_n (only by power-off; MR7 OP7 = 0 sets it back LOW, §6.6 text).
 
 ## 10. Not electrically simulated
 Chapters 7-9 (operating conditions, Rx/Tx electrical, IDD) and 11-12 (bump map, assembly) are out of scope (digital model).
+
+## DCA and DCM refinements (§6.11, rules fCKDCA / tDCMM)
+* The DCM measures only the WDQS pulses since the enabling MRS (MR6 OP6); DERR carries the result tDCMM after it (Table 75). The monitor has a hysteresis (**defined here**: 0.8 %, with the 0.5 % DCA step and a 50 % duty cycle it reproduces Table 76 exactly): the no flip
+  measurement (MR6 OP7 = 0) switches 0.8 % early, the flipped one (OP7 = 1) 0.8 % late (Table 78), so the average of the two results points at the DCA code that centres the duty cycle.
+* Rule `fCKDCA` (new): a DCA code other than 0000 in MR10 / MR11 or the DCM start needs tCK <= 833.333 ps (fCK >= 1200 MHz, Table 108 note 36). tDCMM: Table 77 says 2 us and Table 108 says 1 us for the same parameter; the model uses the Table 108 value (1 us).

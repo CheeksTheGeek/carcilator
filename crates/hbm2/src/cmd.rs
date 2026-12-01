@@ -446,7 +446,9 @@ impl Channel {
             self.trr_other(what, t);
         }
         let bk = self.pcs[pc].banks[b];
-        let Some(row) = bk.row else {
+        // the DWORD loopback modes need no row activation (Table 18)
+        let lbm = self.lb_dword();
+        let Some(row) = bk.row.or(if lbm { Some(0) } else { None }) else {
             self.viol(Rule::rdwr_idle, format!("{what} to bank {b} with no open row{}", if bk.closing { " (auto precharge in progress)" } else { "" }));
             self.record_col(pc, is_rd, t.bank);
             // the access has no defined result
@@ -457,7 +459,8 @@ impl Channel {
         let bl = self.bl();
         // tRCD (imPRE: tRP + tRCD)
         let (rcd_rule, rcd) = if is_rd { (Rule::tRCDRD, self.c.trcdrd) } else { (Rule::tRCDWR, self.c.trcdwr) };
-        if bk.impre {
+        if lbm {
+        } else if bk.impre {
             let need = self.mr.impre_trp() as i64 + rcd;
             self.gap(Rule::tRP_imPRE, bk.act_cyc.unwrap_or(0), need, &format!("{what} after imPRE: tRP + tRCD"));
         } else if let Some(a) = bk.act_cyc {
@@ -600,6 +603,9 @@ impl Channel {
             } else if !new_par {
                 self.par_start_cyc = u64::MAX;
             }
+        }
+        if mr == 7 {
+            self.lb_mr7_written();
         }
         if mr == 5 {
             let en = self.mr.trr_enabled();

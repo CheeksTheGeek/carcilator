@@ -260,6 +260,9 @@ impl Device {
             self.report_cmd(rule, Some(cmd), b, format!("MR{ma} = {op:#04x}: {why}"));
         } else {
             self.apply_mr(ma, op, old);
+            if ma == 7 {
+                self.lb_mr7_written();
+            }
         }
         self.last_mrs_hc = Some(hc);
         self.mod_until_hc = hc + self.t.tmod;
@@ -317,6 +320,12 @@ impl Device {
             6 => {
                 if self.mr.dcm() && !old.dcm() {
                     self.dcm_since = Some(self.now);
+                    for pc in 0..2 {
+                        let d = &mut self.pcs[pc].d;
+                        d.duty_hi = 0;
+                        d.duty_lo = 0;
+                        d.duty_n = 0;
+                    }
                 }
                 if !self.mr.dcm() {
                     if let Some(s) = self.dcm_since {

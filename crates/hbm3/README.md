@@ -28,5 +28,5 @@ Tests: `tests/kat.rs` (tables), `tests/chk_a.rs` / `chk_b.rs` (every rule negati
 ## Not modelled (gaps)
 
 Lane repair, self repair, hard/soft repair, MBIST, boundary scan and the IEEE 1500 data registers beyond the listing in `docs/ref/hbm3/ieee1500.md`,
-DWORD/AWORD MISR and loopback, DCA/DCM, WOSC, the ECC engine test mode data path, the temperature-compensated self-refresh rate inside self refresh,
+DCA/DCM, WOSC, the ECC engine test mode data path, the temperature-compensated self-refresh rate inside self refresh,
 RFM execution beyond RAA counting (RFM commands are accepted and reduce the counters), direct access (DA) pins, electrical levels, the microbump map.

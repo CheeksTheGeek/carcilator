@@ -346,6 +346,7 @@ pub struct Channel {
     pub(crate) det_ca: u64,
     pub(crate) det_dq: u64,
     // ---- data path
+    pub(crate) lb: crate::loopback::Loopback,
     pub(crate) rd: Vec<crate::data::ReadBurst>,
     pub(crate) wr: Vec<crate::data::WriteBurst>,
     pub(crate) last_out: crate::data::BusState,
@@ -465,6 +466,7 @@ impl Channel {
             last_dqs_for_hold: [i64::MIN / 2; 4],
             last_wdqs_fall_t: [i64::MIN / 2; 4],
             last_ck_rise_t: i64::MIN / 2,
+            lb: crate::loopback::Loopback::default(),
             last_ck_edge_t: i64::MIN / 2,
             temp_c,
             cattrip_sticky: false,

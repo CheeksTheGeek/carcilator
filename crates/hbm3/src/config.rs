@@ -100,6 +100,31 @@ impl RfmLevel {
     }
 }
 
+/// The DEVICE_ID fields (Table 120) that identify the part and are not derived from the configuration: all **defined here** (vendor / production values).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdOpts {
+    /// MANUFACTURING_YEAR: binary encoded, 2020 = 0 (default 2024 = 4).
+    pub year: u8,
+    /// MANUFACTURING_WEEK (default WW01).
+    pub week: u8,
+    /// SERIAL_NO[63:0].
+    pub serial: u64,
+    /// MANUFACTURER_ID[3:0]: 0001 Samsung, 0110 SK Hynix, 1100 CXMT, 1111 Micron, all others reserved (default 0000: no vendor).
+    pub manufacturer: u8,
+    /// MODEL_PART_NUMBER[7:0]: vendor reserved.
+    pub part: u8,
+    /// CHANNEL_AVAILABLE[15:0]: bit per channel a..p (default all present).
+    pub channels: u16,
+    /// SHARED_REP_RES: self repair resources shared with the hard / soft repair resources.
+    pub shared_rep: bool,
+}
+
+impl Default for IdOpts {
+    fn default() -> Self {
+        IdOpts { year: 4, week: 1, serial: 0x5eed_0000_c0de_0001, manufacturer: 0, part: 0, channels: 0xffff, shared_rep: false }
+    }
+}
+
 /// Model options.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
@@ -123,6 +148,8 @@ pub struct Options {
     pub channel: u8,
     /// Case temperature at power-up.
     pub temp_c: i32,
+    /// The identification fields of DEVICE_ID.
+    pub id: IdOpts,
 }
 
 impl Default for Options {
@@ -139,6 +166,7 @@ impl Default for Options {
             trip_c: [85, 95, 120],
             channel: 0,
             temp_c: 25,
+            id: IdOpts::default(),
         }
     }
 }

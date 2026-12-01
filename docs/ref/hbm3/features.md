@@ -37,7 +37,15 @@ Citation: `§clause Table/Figure (p.N)` with N the printed page. Waveforms are n
 
 ## Training and test (§6.1.1, §6.8, §6.10, §6.11)
 * WDQS-to-CK alignment training: MR8 OP3; the phase detector shows the sampled internal WDQS/2 (0 degrees) on DERR0/DERR1 after tWDQS2PD (Table 28). Only REFab, REFpb, RFMab, RFMpb, RNOP, CNOP and MRS allowed while enabled.
-* WOSC (WOSC_RUN / WOSC_COUNT), lane repair, self repair, hard / soft repair, boundary scan: IEEE 1500 instructions of ieee1500.md (modelled). DWORD loopback / MISR (MR7), DCA (MR11) / DCM (MR8 OP1): not modelled.
+* WOSC (WOSC_RUN / WOSC_COUNT), lane repair, self repair, hard / soft repair, boundary scan: IEEE 1500 instructions of ieee1500.md (modelled). The loopback test modes (§6.8: MR7 DWORD preset / register / MISR / LFSR / LFSR compare / sticky read, the AWORD modes, DWORD_MISR, AWORD_MISR, AWORD_MISR_CONFIG, READ_LFSR_COMPARE_STICKY) are modelled (`loopback.rs`, ieee1500.md). DCA / DCM: see §6.11 below.
 
 ## Initialization (§4.1, Table 7, p.9-11)
 RESET_n low with power stable tINIT1; CK static LOW/HIGH tINIT2 before RESET_n high; R[3:0] = PDE and C[2:0] = CNOP tINIT7 before CK toggles; the device resets into precharged power-down; tINIT3 (4 ms) internal configuration; CK stable tINIT4 before R[3:0] go HIGH; tINIT5 before the first MRS; all MR written before use. Stable-power reset: RESET_n low tPW_RESET (§4.3).
+
+## DCA and DCM (§6.11, `crates/hbm3/src/dcm.rs`)
+* DCA: MR11 OP[3:0] (WDQS0) / OP[7:4] (WDQS1): 0000 = 0, 0001 - 0111 = -1 .. -7 steps, 1001 - 1111 = +1 .. +7, 1000 reserved (Table 23). A step is 0.5 % of the duty cycle (**defined here**: Table 64 gives 2 - 5 ps per step).
+* DCM: MR8 OP1 measures the WDQS duty cycle of each DWORD; DERR0 / DERR1 show the result (< 50 % LOW, >= 50 % HIGH, Table 65) from tDCMM (1 us, Table 134 note 37) after the enabling MRS until the monitor is disabled; the monitor sees the controller's
+  WDQS pulses (also outside bursts, which are otherwise a violation) plus the DCA step. Rules: `DCM(mode)` (only REFab, REFpb, RFMab, RFMpb, RNOP, CNOP, MRS while on), `fCKDCA` (a DCA code or the DCM needs tCK <= 833 ps, i.e. fCK >= 1200 MHz), `tDCMM`
+  (disabling before tDCMM has elapsed is a violation: **defined here**, §6.11.2 says the measurement cycle lasts until tDCMM is met).
+
+Mutation note (fCKDCA, lit:fCKDCA_tck_ps +-1): the two survivors are equivalent mutants. tCK is built on a half-cycle lattice and the closest valid values either side of the 833 ps limit are 832 ps and 836 ps (833 - 835 do not construct a configuration at rate 52); a limit of 832 or 834 ps classifies both alike.

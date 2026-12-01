@@ -211,6 +211,8 @@ pub struct Channel {
     pub(crate) remap: crate::remap::Remap,
     pub(crate) lane_hard: crate::remap::LaneRepair,
     pub(crate) tr: crate::testregs::TestRegs,
+    pub(crate) lb: crate::loopback::Loopback,
+    pub(crate) dcm: crate::dcm::Dcm,
 }
 
 impl Channel {
@@ -257,6 +259,8 @@ impl Channel {
             trace: None,
             first_eval: true,
             tr: crate::testregs::TestRegs::default(),
+            lb: crate::loopback::Loopback::default(),
+            dcm: crate::dcm::Dcm::default(),
             wsp: crate::port1500::Wsp::new(cfg.opts.channel),
             remap: crate::remap::Remap::default(),
             lane_hard: crate::remap::LaneRepair::default(),
@@ -365,8 +369,16 @@ impl Channel {
     }
     /// Write a mode register as the IEEE 1500 MODE_REGISTER_DUMP_SET update does (no command-bus timing, no checks).
     pub fn set_mode_register(&mut self, ma: usize, op: u8) {
+        let old = self.mr.r[ma & 15];
         self.mr.r[ma & 15] = op;
         self.mr.written |= 1 << (ma & 15);
+        if ma & 15 == 7 {
+            self.lb_mr7_written();
+        }
+        if matches!(ma & 15, 8 | 11) {
+            let t = self.now;
+            self.dcm_mrs((ma & 15) as u8, old, t);
+        }
         self.dbi_reset();
     }
     /// Functional reset of the state (RESET_n low or HBM_RESET): mode registers, banks, data path. The memory array is kept.
@@ -375,6 +387,8 @@ impl Channel {
         self.pcs = [Pc::new(&self.cfg), Pc::new(&self.cfg)];
         self.hist = History::default();
         self.tr_reset();
+        self.lb_reset();
+        self.dcm = crate::dcm::Dcm::default();
         self.act = None;
         self.rctx = Ctx::None;
         self.col_first = None;

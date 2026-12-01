@@ -192,7 +192,7 @@ module tb;
   // ---- the remaining instructions (PORT = 3): every expected value below comes from the tables of JESD238B.01 §13.5, not from the model
   logic [255:0] rw;
   int n_ext = 0;
-  localparam int N_EXT = 22;
+  localparam int N_EXT = 23;
   localparam int SIDS = (HIGH / 4 < 1) ? 1 : (HIGH / 4 > 4) ? 4 : HIGH / 4;
   task automatic wdr_xferw(input int len, input logic [255:0] wv, input bit cap, input bit upd, output logic [255:0] rv);
     logic d, o;
@@ -218,6 +218,14 @@ module tb;
     logic [255:0] w;
     logic [255:0] hs_exp;
     int c0, c1, c2;
+    // DEVICE_ID (Table 132): every expected field follows from the table, the default feature set of the model and the build parameters
+    xread(8'h0e, 182);
+    xchk(rw[181:0] == {1'b1, 1'b1, 1'b0, 1'b1, 1'b1, 1'b0,          // PROG_RDQS_PST SRE_ECS_FLAG EXTENDED_MR READ_DCA RXoffC LOW_TEMP
+                       3'b000, 1'b1, 1'b0, 1'b0, 14'h0,           // OPT_FEATURES PER_PC_VREFD SHARED_REP_RES PPR_RSVD PPR_RA
+                       6'b000000, 6'b000001, 6'b000010, 6'b000100, // RFM levels C, B, A and the default level (RAADEC, RAAMMT, RAAIMT)
+                       2'b10, 1'b1, 1'b1,                          // DRFM_BRC ARFM RFM
+                       8'h04, 8'h01, 64'h5eed0000c0de0004, 4'h0,   // year week serial manufacturer
+                       4'(((P_DIE_GB == 32) ? 1 : 0) + 2 * (HIGH / 4 - 1)), 32'hffffffff, 8'h00}, "DEVICE_ID fields (Table 132)");
     // CHANNEL_TEMPERATURE (Table 126): 25 C = 8'h41 + VALID for every supported SID, unsupported SIDs zero
     xread(8'h15, 36);
     xchk(rw[0] == 1 && rw[8:1] == 8'h41 && (SIDS < 2 || (rw[9] == 1 && rw[17:10] == 8'h41)) && (SIDS >= 3 || rw[35:19] == 0), "CHANNEL_TEMPERATURE");

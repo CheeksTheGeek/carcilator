@@ -177,7 +177,7 @@ module tb;
   // ---- the remaining instructions (PORT = 3): every expected value below comes from the tables of JESD238B.01 §13.5, not from the model
   logic [255:0] rw;
   int n_ext = 0;
-  localparam int N_EXT = 22;
+  localparam int N_EXT = 23;
   localparam int SIDS = (P_STACK_HIGH / 4 < 1) ? 1 : (P_STACK_HIGH / 4 > 4) ? 4 : P_STACK_HIGH / 4;
   task automatic wdr_xferw(input int len, input logic [255:0] wv, input bit cap, input bit upd, output logic [255:0] rv);
     logic d, o;
@@ -203,6 +203,11 @@ module tb;
     logic [255:0] w;
     logic [255:0] hs_exp;
     int c0, c1, c2;
+    // DEVICE_ID (Table 120): the identification fields of the build (every expected value follows from the table and the build parameters, not from the model)
+    xread(8'h0e, 160);
+    xchk(rw[159:138] == 22'h0 && rw[137:112] == 26'h0 && rw[111:104] == 8'h04 && rw[103:96] == 8'h01 && rw[95:32] == 64'h5eed0000c0de0001 && rw[31:28] == 4'h0
+         && rw[27:24] == {(P_DIE_GB == 8) ? 2'd0 : (P_DIE_GB == 16) ? 2'd1 : (P_DIE_GB == 24) ? 2'd2 : 2'd3, 2'(P_STACK_HIGH / 4 - 1)} && rw[23:8] == 16'hffff && rw[7:0] == 8'h00,
+         "DEVICE_ID fields (Table 120)");
     // CHANNEL_TEMPERATURE (Table 126): 25 C = 8'h41 + VALID for every supported SID, unsupported SIDs zero
     xread(8'h15, 36);
     xchk(rw[0] == 1 && rw[8:1] == 8'h41 && (SIDS < 2 || (rw[9] == 1 && rw[17:10] == 8'h41)) && (SIDS >= 3 || rw[35:19] == 0), "CHANNEL_TEMPERATURE");

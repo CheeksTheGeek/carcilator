@@ -27,6 +27,8 @@ ONLY = {
     'tWTRL': {'pc', 'legacy'}, 'tWTRS': {'pc', 'legacy'},
     # the IEEE 1500 port negatives are driven by the testbench (`PORT = 1` build)
     'tCKTP': {'port'}, 'tCKTPH': {'port'}, 'tCKTPL': {'port'}, 'tWRSTL': {'port'}, 'tWINIT1': {'port'}, 'tSLREP': {'port'}, 'wsp_protocol': {'port'},
+    # the loopback negatives are driven by tb_hbm2_lb.sv (`lb` build; LB(PL) needs the write parity build `lblp`)
+    'tSMISR': {'lb'}, 'tCMISR': {'lb'}, 'lb_cmd': {'lb'}, 'lb_both': {'lb'}, 'aword_entry': {'lb'}, 'lb_pl': {'lblp'},
 }
 
 

@@ -266,6 +266,19 @@ fn scenario(rule: Rule, bad: bool) -> Wire {
             let d: &[u8] = if bad { &[0] } else { &[] };
             t.inn(0, Pid::Data1, d, true);
         }
+        NakRate => {
+            // a high-speed bulk OUT endpoint with bInterval 4 NAKs at most once per 4 microframes
+            let mut c = cfg(Speed::Hs);
+            c.eps[2].interval = 4;
+            t = T { w: Wire::new(c), hs: true };
+            let second = if bad { 3 } else { 4 };
+            for uf in 0..=4u64 {
+                t.w.send_at(H, &Packet::Sof { frame: 1 }, 100 * US + uf * 125 * US);
+                if uf == 0 || uf == second {
+                    t.out(1, Pid::Data0, &[1], Some(Pid::Nak));
+                }
+            }
+        }
         // ---- D
         DeviceDescriptor => {
             let mut d = Descriptors::bulk_loopback(64, false).device();
@@ -295,6 +308,24 @@ fn scenario(rule: Rule, bad: bool) -> Wire {
         }
         SetAddressStatus => {
             t.setup(Setup::new(0, 5, if bad { 200 } else { 7 }, 0, 0), Pid::Data0, Pid::Ack);
+        }
+        BcdUsb => {
+            let mut d = Descriptors::bulk_loopback(64, false).device();
+            if bad {
+                d[3] = 0x01; // bcdUSB 0100H
+            }
+            t.ctl_read(Setup::get_descriptor(dtype::DEVICE, 0, 18), &d, 8);
+        }
+        IadDescriptor => {
+            let mut c = Descriptors::bulk_loopback(64, false).configuration();
+            let iad = [8, 0x0B, 0, if bad { 0 } else { 2 }, 0xEF, 2, 1, 0];
+            c.splice(9..9, iad);
+            c[2] = c.len() as u8;
+            t.ctl_read(Setup::get_descriptor(dtype::CONFIGURATION, 0, 255), &c, 8);
+        }
+        StringDescriptor => {
+            let d: &[u8] = if bad { &[4, 3, 0x00, 0xD8] } else { &[6, 3, b'U', 0, b'S', 0] };
+            t.ctl_read(Setup::get_descriptor(dtype::STRING, 1, 255), d, 8);
         }
         // ---- L
         Sync => {

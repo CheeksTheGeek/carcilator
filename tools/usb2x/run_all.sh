@@ -1,0 +1,117 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build and run every usb2x configuration (USB 2.0 extension protocols) under Carcilator and check the outcome lines.
+# Usage: tools/usb2x/run_all.sh [config-name ...]        (default: all configs and all their runs)
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usb2x/out), CPUS (default 1-15,17-31), RUN_TIMEOUT (per run, default 900 s),
+#      JOBS (parallel runs, default 8), SKIP_BUILD=1 (use the built models in OUT_ROOT), SEEDS=n (also run the seed sweep, n seeds),
+#      USB_TARGET_ROOT, CARC, CARC_SRC (see build.sh).
+# One build per CONFIG (a testbench with its mode and tick); the RUNS of a config differ only by plusargs. Outcomes:
+#   PASS            the final "USB2X E2E PASS" line, no VIOLATION line, and every named counter of the PASS line positive
+#   FAIL:<IDS>      "USB2X E2E FAIL" and the line "USB2X RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted):
+#                   the injected defect was caught by its own rule and by nothing else; a watchdog line is never a pass of a fault run
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/usb2x/out}
+RUN_TIMEOUT=${RUN_TIMEOUT:-900}
+CPUS=${CPUS:-1-15,17-31}
+JOBS=${JOBS:-8}
+mkdir -p "$OUT_ROOT"
+SUMMARY="$OUT_ROOT/summary.txt"
+: > "$SUMMARY"
+
+# name | MODE | TICK_PS | rtl module | rtl file
+CONFIGS=(
+  "lpm|1|100000|lpm_dev|lpm_dev.sv"
+)
+
+# config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
+RUNS=(
+  "lpm|PASS||entries,exits"
+  "lpm|PASS|+LPM_WAKE|entries,exits,dev_exits"
+  "lpm|PASS|+LPM_NYET|nyet"
+  "lpm|PASS|+LPM_LS=2|"
+  "lpm|FAIL:LPM-1|+HFAULT=1|"
+  "lpm|FAIL:LPM-2|+HFAULT=2|"
+  "lpm|FAIL:LPM-3|+HFAULT=3|"
+  "lpm|FAIL:LPM-4|+HFAULT=4|"
+  "lpm|FAIL:LPM-5|+HFAULT=5|"
+  "lpm|FAIL:LPM-6|+FAULT=7|"
+  "lpm|FAIL:LPM-7|+LPM_LS=2 +FAULT=4|"
+  "lpm|FAIL:LPM-8|+FAULT=5|"
+  "lpm|FAIL:LPM-9|+FAULT=1|"
+  "lpm|FAIL:LPM-10|+LPM_NYET +FAULT=6|"
+  "lpm|FAIL:LPM-11|+HFAULT=6|"
+  "lpm|FAIL:LPM-12|+LPM_WAKE +LPM_NORW +FAULT=2|"
+  "lpm|FAIL:LPM-13|+LPM_WAKE +FAULT=3|"
+  "lpm|FAIL:LPM-14|+HFAULT=7|"
+  "lpm|FAIL:LPM-15|+LPM_WAKE +HFAULT=8|"
+  "lpm|FAIL:LPM-16|+LPM_WAKE +HFAULT=9|"
+  "lpm|FAIL:LPM-17|+HFAULT=10|"
+  "lpm|FAIL:LPM-18|+LPM_WAKE +HFAULT=11|"
+  "lpm|FAIL:LPM-19|+HFAULT=12|"
+  "lpm|FAIL:LPM-20|+HFAULT=13|"
+  "lpm|FAIL:LPM-21|+HFAULT=14|"
+)
+
+want=("$@")
+selected() {
+  [ ${#want[@]} -eq 0 ] && return 0
+  for w in "${want[@]}"; do [ "$w" = "$1" ] && return 0; done
+  return 1
+}
+
+# one run: prints its two summary lines to a per-run file
+run_one() {
+  local name=$1 expect=$2 pargs=$3 need=$4 idx=$5
+  local log="$OUT_ROOT/$name.$idx.log" res
+  # shellcheck disable=SC2086
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs > "$log" 2>&1
+  local rules pass fail dog
+  rules=$(grep -m1 '^USB2X RULES' "$log" | sed 's/^USB2X RULES \[[^]]*\] *//')
+  pass=$(grep -c '^USB2X E2E PASS' "$log"); fail=$(grep -c '^USB2X E2E FAIL' "$log"); dog=$(grep -c 'watchdog' "$log")
+  case "$expect" in
+    PASS)
+      if [ "$pass" = 1 ] && [ "$fail" = 0 ] && ! grep -q 'VIOLATION' "$log"; then
+        res="match"
+        for k in $(echo "$need" | tr ',' ' '); do
+          v=$(grep -m1 '^USB2X E2E PASS' "$log" | grep -o " $k=[0-9]*" | head -1 | cut -d= -f2)
+          if [ -z "$v" ] || [ "$v" -le 0 ]; then res="MISMATCH (counter $k='$v', must be > 0)"; break; fi
+        done
+      else res="MISMATCH (expected PASS: pass=$pass fail=$fail rules='$rules')"; fi ;;
+    FAIL:*)
+      local ids=${expect#FAIL:}; ids=$(echo "$ids" | tr ',' ' ')
+      if [ "$fail" = 1 ] && [ "$dog" = 0 ] && [ "$rules" = "$ids" ]; then res="match"; else res="MISMATCH (expected FAIL with rules '$ids': fail=$fail watchdog=$dog rules='$rules')"; fi ;;
+  esac
+  { echo "$name $pargs -> expect $expect: $res"; grep -m2 -E '^USB2X E2E (PASS|FAIL)' "$log" | sed 's/^/    /'; } > "$OUT_ROOT/$name.$idx.res"
+}
+
+n_ok=0; n_bad=0
+for c in "${CONFIGS[@]}"; do
+  IFS='|' read -r name mode tick dut rtlf <<< "$c"
+  selected "$name" || continue
+  if [ -z "${SKIP_BUILD:-}" ]; then
+    echo "== build $name (MODE=$mode TICK_PS=$tick)" | tee -a "$SUMMARY"
+    CPUS=$CPUS "$HERE/tools/usb2x/build.sh" "$name" "$OUT_ROOT/$name" "$dut" "$rtlf" -G "MODE=$mode" -G "TICK_PS=$tick" > "$OUT_ROOT/$name.build.log" 2>&1 \
+      || { echo "BUILD FAILED $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"; n_bad=$((n_bad+1)); continue; }
+  fi
+  idx=0
+  for r in "${RUNS[@]}"; do
+    IFS='|' read -r rc expect pargs need <<< "$r"
+    [ "$rc" = "$name" ] || continue
+    idx=$((idx+1))
+    rm -f "$OUT_ROOT/$name.$idx.res"
+    run_one "$name" "$expect" "$pargs" "$need" "$idx" &
+    while [ "$(jobs -r | wc -l)" -ge "$JOBS" ]; do wait -n; done
+  done
+  wait
+  for ((i=1; i<=idx; i++)); do
+    if [ -f "$OUT_ROOT/$name.$i.res" ]; then
+      cat "$OUT_ROOT/$name.$i.res" | tee -a "$SUMMARY"
+      head -1 "$OUT_ROOT/$name.$i.res" | grep -q ': match$' && n_ok=$((n_ok+1)) || n_bad=$((n_bad+1))
+    else
+      echo "$name run $i: NO RESULT" | tee -a "$SUMMARY"; n_bad=$((n_bad+1))
+    fi
+  done
+done
+echo "runs matching their expectation: $n_ok, not: $n_bad" | tee -a "$SUMMARY"
+[ "$n_bad" = 0 ]

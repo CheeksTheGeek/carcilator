@@ -1,13 +1,13 @@
 <!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
 # USB rule catalogue
 
-Generated from the `Rule` / `UtmiRule` enums by `tests/catalogue.rs` (`USB_WRITE_CATALOGUE=1`); the test fails if this file and the enums disagree.
+Generated from the rule enums by `tests/catalogue.rs` (`USB_WRITE_CATALOGUE=1`); the test fails if this file and the enums disagree.
 `ID` is stable. `Source` is the document and section, or `defined here` (see README.md for the reasoning behind each such choice).
-Every row has a negative test (`tests/negatives.rs`) that must report exactly that ID; what the models do not check is listed in README.md under "Not checked".
+Every row has a negative test (`tests/negatives.rs` and the per-protocol test files) that must report exactly that ID; what the models do not check is listed in README.md under "Not checked".
 
 ## USB 2.0 protocol rules
 
-`usb::Rule`: P = packet fields, X = transactions and data toggle, D = standard requests and descriptors, L = line signalling and timing. Source: `usb_20.pdf` (USB 2.0 base text, 2025-06-03 package; errata applied: README section 0) by section / table; `defined here` marks a choice the specification leaves open.
+`usb::Rule`: P = packet fields, X = transactions and data toggle, D = standard requests and descriptors, L = line signalling and timing. Source: `usb_20.pdf` (USB 2.0 base text, 2025-06-03 package; errata applied: README section 0) by section / table; `defined here` marks a choice the specification leaves open. Rules whose text depends on the revision are in `versions.md`.
 
 | ID | Name | Source | Rule |
 |----|------|--------|------|
@@ -34,11 +34,15 @@ Every row has a negative test (`tests/negatives.rs`) that must report exactly th
 | USB-X8 | SetupHandshake | USB 2.0 8.4.6.4 | a function answers the data of a SETUP transaction with ACK only (never NAK or STALL) |
 | USB-X9 | HandshakeKind | USB 2.0 8.4.5, 8.4.6, Tables 8-4 to 8-6, 8.5.1, 8.5.2, 8.5.4 | the handshake is one the sender may return in that phase: function after OUT data ACK, NAK, STALL, and NYET only at high speed on a bulk or control endpoint (not an interrupt endpoint); after PING ACK, NAK, STALL (PING and NYET exist at high speed only); after IN token data, NAK, STALL; host after IN data ACK only |
 | USB-X10 | StatusStage | USB 2.0 8.5.3, Table 8-7 | the status stage of a control transfer is a zero-length DATA1 packet in the direction opposite to the data stage (device to host when there is no data stage) |
+| USB-X11 | NakRate | USB 2.0 8.5.1.1, Table 9-13; errata 2000-12-07 and 2002-05-28 (versioned: docs/ref/usb2/versions.md) | a high-speed bulk or control OUT endpoint NAKs an OUT at most once per bInterval microframes and never when bInterval is 0 (before the errata a NAK to a PING counted too; windows slide, counted in SOFs, defined here) |
 | USB-D1 | DeviceDescriptor | USB 2.0 9.6.1, Table 9-8 | a device descriptor is 18 bytes long with bDescriptorType 1 and bMaxPacketSize0 of 8, 16, 32 or 64 (64 at high speed) |
 | USB-D2 | ConfigTotalLength | USB 2.0 9.6.3, Table 9-10 | a configuration descriptor has bLength 9, bDescriptorType 2, bmAttributes with D7 set and D4..0 clear, and a wTotalLength equal to the length of the descriptor set the device returns |
 | USB-D3 | EndpointDescriptor | USB 2.0 9.6.6, Tables 9-13 and 9-14, 5.6.3 | an endpoint descriptor has bLength 7, bDescriptorType 5, bEndpointAddress with bits 6..4 zero, bmAttributes with bits 7..6 zero (bits 5..2 zero unless isochronous; usage type 11 reserved), wMaxPacketSize with bits 15..13 zero and bits 12..11 (additional transactions, Table 9-14) only on a high-speed isochronous or interrupt endpoint, bInterval 1..16 for isochronous and high-speed interrupt endpoints and 1..255 for full-/low-speed interrupt endpoints, and no isochronous endpoint with a non-zero wMaxPacketSize in alternate setting 0 (5.6.3) |
 | USB-D4 | GetDescriptorLength | USB 2.0 9.4.3 | the data returned to a GET_DESCRIPTOR request is the descriptor truncated to wLength bytes (never longer than wLength) |
 | USB-D5 | SetAddressStatus | USB 2.0 9.4.6 | a SET_ADDRESS request has wValue (the device address) of at most 127, wIndex 0 and wLength 0 (no data stage) |
+| USB-D6 | BcdUsb | USB 2.0 9.6.1; errata 2002-05-28; LPM ECN section 3; Double Isochronous IN ECN (Table 9-1) | bcdUSB is 0200H (every device designed to 2.0), 0201H (device returns a BOS descriptor), 0210H (also USB 3.x) or 0220H (directly connected inbox native eUSB2 device with Double Isochronous IN); a BOS descriptor is returned only with bcdUSB of at least 0201H (before the errata: 0200H for a high-speed capable device) |
+| USB-D7 | IadDescriptor | Interface Association Descriptor ECN (descriptor type 0BH) | an interface association descriptor is 8 bytes with a non-zero bInterfaceCount, and a device that uses one has device class / subclass / protocol EFH / 02H / 01H |
+| USB-D8 | StringDescriptor | Unicode ECN of 2005-02-21 (UTF-16LE), USB 2.0 9.6.7 | a string descriptor is of type 3 with bLength 2 + 2n and carries well-formed UTF-16LE (no unpaired surrogate) |
 | USB-L1 | Sync | USB 2.0 7.1.10 | a packet starts with the SYNC pattern: KJKJKJKK (low- and full-speed) or fifteen KJ pairs and KK (high-speed, 32 symbols as sent by the source) |
 | USB-L2 | DataRate | USB 2.0 7.1.11 | the data rate measured over the SYNC pattern is within the tolerance of the nominal rate: 1.5 Mb/s, 12 Mb/s, 480 Mb/s (tolerances defined here, see README) |
 | USB-L3 | BitStuff | USB 2.0 7.1.9, 7.1.9.1, 7.1.9.2 | no more than six consecutive ones in the NRZ data of a packet (a zero is stuffed after six), except in the high-speed EOP |
@@ -78,3 +82,44 @@ Every row has a negative test (`tests/negatives.rs`) that must report exactly th
 | UTMI-U9 | ValidHWithoutValid | UTMI 1.05 4.4 Tables 4, 5, 7 (TXValidH, RXValidH) | in 16-bit mode TXValidH is high only while TXValid is high, and RXValidH only while RXValid is high |
 | UTMI-U10 | BusWidthChange | UTMI 1.05 4.4 Table 7 (DataBus16_8) | the 8/16-bit selection changes only while Reset is asserted |
 | UTMI-U11 | RxValidOutsidePacket | UTMI 1.05 4.4 Table 5 (RXValid, RXActive) | RXValid is high only while RXActive is high |
+
+## Connect timing and suspend current rules
+
+`usb::connect::ConnRule`: the Connect Timing ECN with its Update, the Suspend Current ECN. Digital events carry the analog quantities (VBUS crossing VSESS_VLD, the current in uA as a step function): defined here.
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| USB-C1 | SvldToConnect | Connect Timing ECN Table 7-14 (TSVLD_CON_PWD, was TSIGATT 100 ms), 7.1.7.3 | a powered up peripheral connects (pulls D+ or D- high) within 1 s of VBUS crossing VSESS_VLD (100 ms from power good before the ECN) |
+| USB-C2 | WeakBatteryConnect | Connect Timing ECN Table 7-14 (TSVLD_CON_WKB), BC 1.2 Table 5-5 | a device with a dead or weak battery connects within TSVLD_CON_WKB of VBUS valid (45 minutes; 2 minutes with the Connect Timing Update; 100 ms before the ECN) |
+| USB-C3 | UnitBeforeConnect | Connect Timing ECN section 7.1.7.3 (TSVLD_UNIT, TUNIT_CON), Figure 7-29 | before it connects a device draws at most ISUSP (2.5 mA), and at most IUNIT (100 mA) for the last TUNIT_CON (100 ms) before connecting; a dead / weak battery device may draw IUNIT from VBUS valid on |
+| USB-C4 | ConnectDebounce | Connect Timing ECN Table 7-14 (TCON_RST, was TATTDB), 7.1.7.3 | the host starts reset not earlier than 100 ms after the connect event (the interval restarts on a disconnect) |
+| USB-C5 | PostConnectCurrent | Connect Timing ECN section 7.1.7.3 (TCON_ISUSP), Figure 7-29 | after connecting a device draws at most IUNIT (five times IUNIT for a dead / weak battery device) for TCON_ISUSP (1 s); not configured by then it draws at most ISUSP |
+| USB-C6 | SuspendCurrent | Suspend Current ECN 7.2.3, Table 7-7 (ICCS); USB 2.0 7.1.7.6 (T2SUSP) | a device on an idle bus draws at most 2.5 mA (12.5 mA for a configured bus-powered hub; 500 uA before the ECN for a low-power device) 10 ms after the bus went idle, and not before TCON_ISUSP after connecting |
+
+## Link Power Management (L1) rules
+
+`usb::lpm::LpmRule`: the LPM ECN (`USB2_LinkPowerMangement_ECN[final]`) and its errata (`USB2-LPM-Errata-final`, BESL), the Phase-locked SOFs ECN. Limits are the ECN's Table 4-6 unless the text says `defined here`; revisions in `versions.md`.
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| LPM-1 | TokenFormat | LPM ECN 2.1.1 Figure 2-1, 2.2.1 Figure 2-2; USB 2.0 8.3.1, 8.3.5.1 | the EXT token and the extended token are well-formed token packets: PID check bits, exactly three bytes, CRC5 over the 11 bits between the PID and the CRC5 |
+| LPM-2 | ExtEndp | LPM errata (section 2.2.1 paragraph added after Figure 2-2) | the ENDP field of the EXT token is zero |
+| LPM-3 | ExtGap | LPM ECN 2.1.1 (standard back-to-back inter-packet timing), USB 2.0 7.1.18.2 (THSIPDSD) | the extended token follows the EXT token from the same host after at least 88 high-speed bit times |
+| LPM-4 | SubPid | LPM ECN Table 2-2 | the SubPID of an extended token the host sends is LPM (0011B); the other values are reserved |
+| LPM-5 | Attributes | LPM ECN Table 2-3 ("Reserved for future use") | bmAttributes bits 10:9 of an LPM token the host sends are zero (a bLinkState other than L1 is a legal stimulus: the device answers STALL, LPM-7) |
+| LPM-6 | Handshake | LPM ECN 2.2.2 Figure 2-3; errata (STALL completion) | the answer to a good LPM token is ACK, NYET or STALL |
+| LPM-7 | UnsupportedState | LPM ECN 2.2.2 | a device answers STALL when the requested link state is not supported (bLinkState other than 0001B); it never answers ACK or NYET |
+| LPM-8 | ResponseTime | USB 2.0 7.1.18.2 (THSIPDOD, THSRSPIPD1); LPM ECN 2.2.2 | the handshake to an LPM token starts 8 to 192 high-speed bit times after the end of the extended token |
+| LPM-9 | EntryDelay | LPM ECN 4.1.1, Figure 4-2, Table 4-6 (TL1TokenRetry) | after the ACK the device starts the transition to L1 (removes its high-speed termination) not before 8 us and not later than 10 us after the ACK |
+| LPM-10 | EntryWithoutAck | LPM ECN 4.1.1 (the transition occurs only when a device responds with an ACK) | a port enters L1 only after an ACK to an LPM token (no transition after NYET, STALL or no answer) |
+| LPM-11 | Residency | LPM ECN 4.1.1, Table 4-6 (TL1Residency) | resume signalling (host or device) does not start earlier than 50 us after the ACK |
+| LPM-12 | RemoteWake | LPM ECN 4.2.1 (a device is not allowed to assert remote wake from L1 unless enabled in the LPM transaction), Table 2-3 bRemoteWake | a device drives resume from L1 only when the LPM token that put it into L1 had bRemoteWake set |
+| LPM-13 | DeviceResume | LPM ECN 4.2.1, Table 4-6 (TL1DevDrvResume) | a device drives resume signalling for at least 50 us |
+| LPM-14 | HostResume | LPM ECN 4.1, 4.2.2, Table 4-6 (TL1HubDrvResume1); errata Table X-X1 (HIRD) and Table 4-6 change | a host-initiated exit drives K for at least the time the HIRD of the LPM token encodes and within TL1HubDrvResume1 (50 - 1200 us; 75 - 9960 us with the errata) |
+| LPM-15 | Reflect | LPM ECN 4.2.1, Figure 4-3, Table 4-6 (TL1HubReflect) | the host drives resume within 48 us of the start of a device-initiated resume |
+| LPM-16 | ReflectDrive | LPM ECN 4.2.1, Table 4-6 (TL1HubDrvResume2) | after reflecting a device resume the host drives K for 60 to 990 us |
+| LPM-17 | ExitRecovery | LPM ECN 4.2.1 ("at least TL1ExitDevRecovery before addressing any transactions"), Table 4-6 | the host sends no transaction to the device within 10 us of the end of resume signalling |
+| LPM-18 | ExitLatency | LPM ECN 4.2.1, 4.2.2, Table 4-6 (TL1ExitLatency1 / 2) | the L1 to L0 latency (start of resume to end of resume plus recovery) is at most 1000 us for a device-initiated and 1210 us (errata: 9970 us, defined here) for a host-initiated exit |
+| LPM-19 | BeslService | LPM errata section 4.1 ("within two micro-frames after BESL") | the first transaction to the device after a resume starts within BESL plus two microframes of the start of resume |
+| LPM-20 | SofPhase | USB 2.0 Phase-Locked SOFs ECN (7.1.7.7, 10.2.3; "suspend or L1") | the SOFs after L1 stay on the 125 us grid of the SOFs before it (each interval allowed 62.5 ns) |
+| LPM-21 | ExtDescriptor | LPM ECN Table 3-1; errata Table 3-1 | the USB 2.0 Extension descriptor is 7 bytes of type 10H / capability 02H; bmAttributes bit 0 and bits 31:16 are zero, the LPM bit is one when the BESL bit is, and the baseline BESL is below the deep BESL when both are valid |

@@ -1,0 +1,26 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# USB 2.0 rule revisions
+
+Generated from `usb::rev::HISTORY` by `tests/catalogue.rs`. A checker holds the bus to a `Rev` (`CheckerCfg::rev`, `LpmChecker::new(rev)`, ...): `Rev::BASE` is the
+unamended text of 2000-04-27, `Rev::LATEST` (the default) applies every errata / ECN of the 2025-06-03 package; one document at a time can be added with `Rev::with`.
+The table lists the rules whose text or limit differs between revisions, oldest first; every other rule is identical in all of them.
+Each row has a test that runs the same bus under the revision that accepts it and the one that does not (`tests/versions.rs`, `tests/lpm.rs`).
+
+| Rule | Revision history |
+|------|------------------|
+| USB-X9 | base: after PING the function answers ACK or NAK (8.5.1, 8.5.1.1); errata-2000-12-07: STALL is also allowed after PING |
+| USB-X11 | base: a high-speed bulk / control OUT endpoint NAKs at most once per bInterval period, any NAK counts, PING NAKs included (8.5.1.1); errata-2000-12-07: only a NAK to an OUT counts; a NAK to a PING does not; errata-2002-05-28: Table 9-13: bInterval is the spacing of the OUT retry after a NAK to an OUT |
+| USB-D6 | base: bcdUSB is not constrained for a device that is not high-speed capable; errata-2002-05-28: any peripheral designed to 2.0 reports 0200H; LPM-ECN: a device that returns a BOS descriptor reports 0201H or more; Double-Isochronous-IN-ECN: 0220H for a directly connected inbox native eUSB2 device with Double Isochronous IN |
+| USB-D7 | base: no interface association descriptor (type 0BH is reserved); IAD-ECN: type 0BH, 8 bytes, device class EFH / 02H / 01H |
+| USB-D8 | base: string descriptors carry 'UNICODE' (encoding unspecified); Unicode-ECN: UTF-16LE |
+| USB-L10 | base: SOF packets 1.000 ms (FS) / 125.0 us (HS) apart; Phase-locked-SOFs-ECN: SOFs after a selective suspend (or L1) stay on the frame grid of the SOFs before |
+| USB-C1 | base: TSIGATT: 100 ms from internal power good to pulling D+ / D- (7.1.7.3, Table 7-14); Connect-Timing-ECN: TSVLD_CON_PWD: 1 s from VBUS crossing VSESS_VLD |
+| USB-C2 | base: no dead / weak battery provision: connect within TSIGATT; Connect-Timing-ECN: TSVLD_CON_WKB: 45 minutes (BC 1.2 Table 5-5); Connect-Timing-Update: TSVLD_CON_WKB maximum 2 minutes (Table 7-14); five unit loads for the short time after connect |
+| USB-C3 | base: no pre-connect current rule; Connect-Timing-ECN: TUNIT_CON 100 ms of unit load before connecting; ISUSP before that |
+| USB-C5 | base: a device drops to suspend current within T2SUSP of bus idle, also right after connect; Connect-Timing-ECN: TCON_ISUSP: unit load (five for dead / weak battery with the Update) for 1 s after the connect |
+| USB-C6 | base: suspend current 500 uA (low power) / 2.5 mA (high power with remote wake enabled), Table 7-7 ICCSL / ICCSH; Connect-Timing-ECN: the suspend rules bind only TCON_ISUSP after the connect; Suspend-Current-ECN: 2.5 mA for all devices (12.5 mA configured bus-powered hub) |
+| LPM-2 | base: n/a (no LPM); LPM-ECN: no constraint on the ENDP of the EXT token; LPM-errata-2011-09-28: ENDP of the EXT token is zero |
+| LPM-14 | base: n/a (no LPM); LPM-ECN: TL1HubDrvResume1 50 - 1200 us, HIRD = 50 + 75 n us (4.1); LPM-errata-2011-09-28: TL1HubDrvResume1 75 - 9960 us, HIRD per Table X-X1 (75 - 9950 us) |
+| LPM-19 | base: n/a (no LPM); LPM-ECN: no service-latency bound (the field is HIRD, the resume duration); LPM-errata-2011-09-28: BESL: transactions resume within BESL plus two microframes |
+| LPM-21 | base: n/a (no LPM); LPM-ECN: USB 2.0 Extension descriptor: only the LPM bit; LPM-errata-2011-09-28: BESL / baseline / deep bits (Table 3-1) |
+| LPM-20 | base: n/a (no LPM); Phase-locked-SOFs-ECN: the SOFs after L1 stay in phase with those before |

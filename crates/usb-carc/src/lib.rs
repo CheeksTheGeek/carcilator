@@ -217,3 +217,107 @@ impl UtmiHost {
         io.finish();
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The USB 2.0 extension protocols (LPM, test modes, HSIC, eUSB2, BC 1.2, OTG): a tick bench as a foreign module.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+use usb::bench::{Args, TickBench, make};
+
+struct InitArgs<'a, 'b>(&'a Init<'b>);
+
+impl Args for InitArgs<'_, '_> {
+    fn num(&self, name: &str) -> Option<u64> {
+        self.0.plusarg(&format!("{name}=")).and_then(|v| v.parse().ok())
+    }
+    fn flag(&self, name: &str) -> bool {
+        self.0.test_plusarg(name)
+    }
+}
+
+/// `usb2x_bench`: CLOCKED by the tick clock `clk`; ports `rst`, `b_in[31:0]` (the RTL's word), `a_out[31:0]` (the bench's word).
+/// Parameters: `MODE` (1 LPM, 2 test modes, 3 HSIC, 4 eUSB2, 5 BC 1.2, 6 OTG), `TICK_PS` (the period of `clk`: the bench's time base,
+/// `now = n * TICK_PS`). Plusargs are per mode (`tools/usb2x/run_all.sh`); `+USB2X_QUIET`.
+///
+/// Output lines: `USB2X VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>`; at the end `USB2X E2E PASS [<instance>] <summary>`
+/// or `USB2X E2E FAIL [<instance>]: <reason>`, then `USB2X RULES [<instance>] <ids>` (sorted, deduplicated), then `$finish`.
+pub struct X2Bench {
+    bench: Box<dyn TickBench + Send>,
+    rst: usize,
+    b_in: usize,
+    a_out: usize,
+    name: String,
+    n: u64,
+    tick: u64,
+    quiet: bool,
+    reported: bool,
+    a_word: u32,
+}
+
+impl Foreign for X2Bench {
+    const CLOCKED: bool = true;
+
+    fn new(init: &Init<'_>) -> Self {
+        let mode = init.param_int("MODE").unwrap_or(0) as u64;
+        let tick = init.param_int("TICK_PS").unwrap_or(100_000) as u64;
+        let bench = make(mode, tick, &InitArgs(init)).unwrap_or_else(|| panic!("usb-carc: instance {} has unknown MODE {mode}", init.instance));
+        X2Bench {
+            bench,
+            rst: idx_in(init, "rst"),
+            b_in: idx_in(init, "b_in"),
+            a_out: idx_out(init, "a_out"),
+            name: init.instance.to_string(),
+            n: 0,
+            tick,
+            quiet: init.test_plusarg("USB2X_QUIET"),
+            reported: false,
+            a_word: 0,
+        }
+    }
+
+    fn reset(&mut self, io: &mut Io<'_>) {
+        io.set_output(self.a_out, 0);
+    }
+
+    fn eval(&mut self, io: &mut Io<'_>) {
+        if self.reported {
+            return;
+        }
+        let in_reset = io.input_has_x(self.rst) || io.input_u64(self.rst) & 1 != 0;
+        if in_reset {
+            io.set_output(self.a_out, u64::from(self.a_word));
+            return;
+        }
+        // X from the RTL is a defect of the RTL: it reads as 0 here and the rule that depends on it fires
+        let b = if io.input_has_x(self.b_in) { 0 } else { (io.input_u64(self.b_in) & 0xFFFF_FFFF) as u32 };
+        let now = self.n * self.tick;
+        self.n += 1;
+        self.a_word = self.bench.tick(now, b);
+        io.set_output(self.a_out, u64::from(self.a_word));
+        if self.bench.done() {
+            self.report(io);
+        }
+    }
+}
+
+impl X2Bench {
+    fn report(&mut self, io: &mut Io<'_>) {
+        self.reported = true;
+        let v = self.bench.finish();
+        for (i, x) in v.iter().enumerate() {
+            if !self.quiet && i < PRINT_LIMIT {
+                io.print(&format!("USB2X VIOLATION [{}] {} {} t={} ps: {}\n", self.name, x.id, x.name, x.t, x.msg));
+            }
+        }
+        let mut ids: Vec<&str> = v.iter().map(|x| x.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        match self.bench.outcome() {
+            Ok(s) if v.is_empty() => io.print(&format!("USB2X E2E PASS [{}] {s} cycles={} violations=0\n", self.name, self.n)),
+            Ok(s) => io.print(&format!("USB2X E2E FAIL [{}]: the scenario ran ({s}) but the checker reported {} violations\n", self.name, v.len())),
+            Err(e) => io.print(&format!("USB2X E2E FAIL [{}]: {e} (violations {})\n", self.name, v.len())),
+        }
+        io.print(&format!("USB2X RULES [{}] {}\n", self.name, ids.join(" ")));
+        io.finish();
+    }
+}

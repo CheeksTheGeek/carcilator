@@ -26,6 +26,10 @@ pub mod dtype {
     pub const ENDPOINT: u8 = 5;
     pub const DEVICE_QUALIFIER: u8 = 6;
     pub const OTHER_SPEED: u8 = 7;
+    /// Binary device Object Store (LPM ECN section 3; USB 3.x chapter 9).
+    pub const BOS: u8 = 15;
+    /// Interface Association Descriptor (IAD ECN).
+    pub const IAD: u8 = 11;
 }
 
 /// The eight bytes of a SETUP data stage (Table 9-2).

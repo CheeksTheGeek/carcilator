@@ -9,6 +9,7 @@
 //! Parameters: `LANES` (lanes of the DPTX), `CODING` (0: 8b/10b, 1: 128b/132b), `SINK_RATE` / `SINK_LANES` (receiver capability field), `CR_MAX_RATE`, `EQ_MAX_RATE`,
 //! `EQ_MAX_LANES`, `NEED_VS`, `NEED_PE` (the channel of README section 10), `RD_INTERVAL`, `TPS3`, `TPS4`, `FRAMES` (video frames compared bit-exactly before PASS; 8b/10b),
 //! `HPD_US` (HPD rises after this many us), `REPLY_US` (reply delay), `IDLE_SYNCS` (PHY sync symbols after training before PASS; 128b/132b), `RATES128`.
+//! `FEC128` (128b/132b: after training the main link is the RS(198,194) FEC serial bit stream, 32 bits per lane per clock on `ml_sb0..3` / `ml_sbv`, README section 25).
 //! Plusargs: `+DP_SINKFAULT=n` (a `dp::sink::SinkFault`, 1-based), `+DP_SETTLE=n` (us to run after the first violation, default 1500), `+DP_QUIET`, `+DP_IRQ=us`
 //! (an IRQ_HPD pulse of 600 us once the first frame has been received, after `us`), `+DP_IRQW=us` (its width), `+DP_SLOWREPLY` (the reply starts 400 us late),
 //! `+DP_HPDGLITCH` (a 300 us HPD low pulse).
@@ -45,6 +46,9 @@ struct Ports {
     ml_cdiv: usize,
     ml_c: usize,
     ml_cv: usize,
+    ml_sb: [usize; 4],
+    ml_sbv: usize,
+    ml_wv: usize,
     tx_vs: usize,
     tx_pe: usize,
     mst_mtp: usize,
@@ -81,6 +85,9 @@ pub struct DpSink {
     /// FEC (parameter `FEC`, 8b/10b): the main link arrives as 10-bit code groups per lane (after the lane skew); `fskew` removes the skew for the FEC rules (`dp::fecchk`), the link layer
     /// symbols that come out of the FEC receiver are skewed again (`rskew`) for the main-link checker.
     fec: bool,
+    /// FEC128 (128b/132b): after link training the main link is the serial bit stream of the RS(198,194) FEC (`dp::fec128::Rx` inside the checker), 32 bits per lane per clock;
+    /// the word port carries the training patterns only (`ml_wv`).
+    fec128: bool,
     fskew: [std::collections::VecDeque<u16>; 4],
     rskew: [std::collections::VecDeque<Sym>; 4],
     fec_en_n: u64,
@@ -183,6 +190,9 @@ impl Foreign for DpSink {
             ml_cdiv: idx_in(init, "ml_cdiv"),
             ml_c: idx_in(init, "ml_c"),
             ml_cv: idx_in(init, "ml_cv"),
+            ml_sb: [idx_in(init, "ml_sb0"), idx_in(init, "ml_sb1"), idx_in(init, "ml_sb2"), idx_in(init, "ml_sb3")],
+            ml_sbv: idx_in(init, "ml_sbv"),
+            ml_wv: idx_in(init, "ml_wv"),
             tx_vs: idx_in(init, "tx_vs"),
             tx_pe: idx_in(init, "tx_pe"),
             mst_mtp: idx_in(init, "mst_mtp"),
@@ -195,6 +205,10 @@ impl Foreign for DpSink {
         let mut chk = Checker::new(lanes);
         chk.hpd(0, false);
         chk.fec.collect_ll = g("FEC", 0) != 0;
+        let fec128 = c128 && g("FEC128", 0) != 0;
+        if fec128 {
+            chk.enable_fec128();
+        }
         chk.sdp_audio = g("SDP", 0) == 2;
         let video128 = if c128 && g("VIDEO", 0) != 0 {
             let cfg = dp::v128::Cfg { slots: g("VSLOTS", 32) as usize, ..Default::default() };
@@ -214,6 +228,7 @@ impl Foreign for DpSink {
             lttpr,
             lttpr_us: init.plusarg("DP_LTTPR_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("LTTPR_US", 100) as u64),
             fec: g("FEC", 0) != 0,
+            fec128,
             fskew: Default::default(),
             rskew: Default::default(),
             fec_en_n: 0,
@@ -414,6 +429,20 @@ impl DpSink {
             return;
         }
         if self.c128 {
+            if self.fec128 {
+                if !io.input_has_x(self.p.ml_sbv) && io.input_u64(self.p.ml_sbv) & 1 != 0 {
+                    let mut w = [0u32; 4];
+                    for (l, x) in w.iter_mut().enumerate().take(self.lanes) {
+                        *x = io.input_u64(self.p.ml_sb[l]) as u32;
+                    }
+                    self.chk.fec128_cycle(t, w);
+                    self.check_video128();
+                    return;
+                }
+                if io.input_has_x(self.p.ml_wv) || io.input_u64(self.p.ml_wv) & 1 == 0 {
+                    return;
+                }
+            }
             let cdiv = io.input_u64(self.p.ml_cdiv);
             let cdi = io.input_u64(self.p.ml_cdi);
             let mut c = [W::default(); 4];
@@ -679,8 +708,8 @@ impl DpSink {
             let rx = &self.chk.rx;
             let r128 = &self.chk.rx128;
             io.print(&format!(
-                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} cycles={} link_violations=0\n",
-                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.cyc
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} rs_blocks={} rs_frames={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.chk.fec128.as_ref().map_or(0, |r| r.blocks), self.chk.fec128.as_ref().map_or(0, |r| r.frames), self.cyc
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));

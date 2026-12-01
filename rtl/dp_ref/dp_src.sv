@@ -18,6 +18,7 @@
 //   line has byte 3 changed (DP-V3)   68 VB-ID of line 0 with bit 8 set (DP-V4)   69 SDP RS(15,13) parity position non-zero (DP-V5)   70 AFREQ 2 % off, 71 VFREQ 2 % off (DP-V6)
 //   72 type vector of one super symbol that starts with a control symbol claims the next data symbol is control too (DP-G6)   73 CDI 0 on one super symbol that starts with a control
 //   symbol (DP-G4)   74 byte 1 of the first symbol of the first super symbol of four control symbols is wrong (DP-G5)   75 lane 1 carries a data symbol in an Active Video Fill cycle (DP-G11)
+//   128b/132b RS(198,194) FEC (FEC128 = 1): 90 one parity bit of block 20 flipped (DP-F12)   91 the encoder of block 20 works on inverted CDIs (DP-F12)   92 padded bits 0010b in block 20 (DP-F13)
 `timescale 1ps/1ps
 
 module dp_src #(
@@ -35,7 +36,8 @@ module dp_src #(
   parameter integer FECBLKS = 512,      // interleaved FEC blocks sent before FEC_DECODE_DIS (a multiple of 256, 128 on one lane)
   parameter integer LTTPR   = 0,        // 1: the source is LTTPR-aware (DP2 3.6): recognition at F0000h, Non-transparent mode, every link trained in turn from the DPTX side
   parameter integer MSTVID  = 0,        // 1 (MST = 1): the two VC payloads carry video (crates/dp/src/mstvid.rs) instead of the counter pattern
-  parameter integer MSTECF  = 0         // MST: 1 four ECFs in the fixed location of every Link Frame, 2 and in front of the ACT as well (DP2 2.6.11.1)
+  parameter integer MSTECF  = 0,        // MST: 1 four ECFs in the fixed location of every Link Frame, 2 and in front of the ACT as well (DP2 2.6.11.1)
+  parameter integer FEC128  = 0         // 1 (CODING = 1): after link training the RS(198,194) FEC framer of DP2 3.5.2.11 puts the lane streams out as 32 serial bits per lane per clock (ml_sb0..3) with the pre-coding of 3.5.2.12
 ) (
   input  wire        lclk,
   input  wire [7:0]  fault,
@@ -48,6 +50,9 @@ module dp_src #(
   output reg  [3:0]  ml_cdiv,
   output reg  [39:0] ml_c,                  // FEC = 1: the 10-bit code group of lane q in bits 10 q + 9 : 10 q (after the FEC encoder and the lane skew)
   output reg         ml_cv,                 // FEC = 1: the main link carries code groups
+  output reg  [31:0] ml_sb0, ml_sb1, ml_sb2, ml_sb3,   // FEC128 = 1: 32 serial bits of lane q (bit 0 first), pre-coded, RS(198,194) framed
+  output reg         ml_sbv,                // FEC128 = 1: ml_sb0..3 carry bits (the word port ml_w0..3 does not)
+  output reg         ml_wv,                 // FEC128 = 1: the word port ml_w0..3 carries a link symbol (training patterns)
   output reg  [15:0] tx_vs,                 // four bits per lane (8b/10b: the voltage swing level in bits 1:0; 128b/132b: the TX FFE preset)
   output reg  [15:0] tx_pe,
   output reg         mst_mtp,               // MST: the first time slot (MTP header) of an MTP is on lane 0 in this cycle
@@ -1811,6 +1816,150 @@ module dp_src #(
   reg         gbadxy;
   integer     gi, gl, gb;
 
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // The RS(198,194) FEC framer of the 128b/132b PHY layer (FEC128 = 1; DP2 3.5.2.11, 3.5.2.12, 3.5.2.13.1, 3.5.2.14, Table 3-27, crates/dp/src/fec128.rs). Per physical lane
+  // it works bit by bit: the stream of the generator (the 1-bit CDI of a super symbol and its four 32-bit link symbols, bit 0 first) becomes the serial bits of an RS data block
+  // (12 super symbols of 129 bits and four padded bits 0011b = 194 bytes; one lane: 24 super symbols, eight padded bits 33h, two interleaved encoders over the even and the odd
+  // bytes), followed by the parity symbol, and the whole stream is pre-coded (btx[n] = a[n] xor btx[n-1], btx[-1] = 0). The CDI of the first super symbol of a block is XORed with
+  // bit 0 of 333h, and so on (Table 3-25). The framer starts with the 1-bit CDI of the first super symbol after link training (RS Block[0] of PHY logical frame 0) and puts out 32
+  // bits per lane per clock on ml_sb0..3 (ml_sbv = 1); a link symbol the generator has ready is taken only when there is room in the bit buffer, the FEC overhead (the padded bits
+  // and the parity symbol) is what the link layer does not get (the generator stalls).
+  //   90 one parity bit of block 20 flipped (DP-F12)   91 the encoder of block 20 gets the CDIs inverted (the CDI XOR pattern is not applied before encoding; DP-F12)
+  //   92 the padded bits of block 20 are 0010b (DP-F13)
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  localparam integer FSSB = (LANES == 1) ? 24 : 12;           // super symbols of a block (an interleaved block on one lane)
+  localparam integer FBUF = 256;
+  localparam integer FTARGET = 20;                            // the block (counted from the first one after link training) the faults 90 .. 92 are applied to
+  reg  [4*FBUF-1:0] fr_buf;                                   // per lane FBUF bits, the next bit to put out at bit 0
+  integer     fr_n [0:3];                                     // bits in the buffer
+  reg  [7:0]  fr_re0 [0:3], fr_re1 [0:3], fr_re2 [0:3], fr_re3 [0:3];    // the encoder registers r0..r3 (even encoder)
+  reg  [7:0]  fr_ro0 [0:3], fr_ro1 [0:3], fr_ro2 [0:3], fr_ro3 [0:3];    // the odd encoder (one lane)
+  reg  [7:0]  fr_byte [0:3];
+  integer     fr_bc [0:3];                                    // bits of the current RS data byte
+  integer     fr_bi [0:3];                                    // RS data bytes of the block so far
+  integer     fr_ss [0:3];                                    // super symbols of the block so far
+  integer     fr_blk [0:3];                                   // blocks completed
+  reg  [3:0]  fr_prev;                                        // btx of the last bit put out, per lane
+  reg         fr_active, fr_want;
+  reg  [31:0] fr_a;
+  reg  [31:0] fr_o [0:3];
+  reg         fp;
+  reg  [7:0]  fr_g0, fr_g1, fr_g2, fr_g3;
+
+  function [7:0] gf8m(input [7:0] a, input [7:0] b);
+    integer i;
+    reg [7:0] x, r;
+    begin
+      x = a; r = 8'd0;
+      for (i = 0; i < 8; i = i + 1) begin
+        if (b[i]) r = r ^ x;
+        x = x[7] ? ((x << 1) ^ 8'h1d) : (x << 1);
+      end
+      gf8m = r;
+    end
+  endfunction
+
+  // one RS data byte into the encoder of lane l (even or odd by the byte index on one lane)
+  task automatic fr_enc(input integer l, input [7:0] d);
+    reg [7:0] fb, n0, n1, n2, n3;
+    begin
+      if (LANES == 1 && fr_bi[l] % 2 == 1) begin
+        fb = d ^ fr_ro3[l];
+        n3 = fr_ro2[l] ^ gf8m(fr_g3, fb); n2 = fr_ro1[l] ^ gf8m(fr_g2, fb); n1 = fr_ro0[l] ^ gf8m(fr_g1, fb); n0 = gf8m(fr_g0, fb);
+        fr_ro0[l] = n0; fr_ro1[l] = n1; fr_ro2[l] = n2; fr_ro3[l] = n3;
+      end else begin
+        fb = d ^ fr_re3[l];
+        n3 = fr_re2[l] ^ gf8m(fr_g3, fb); n2 = fr_re1[l] ^ gf8m(fr_g2, fb); n1 = fr_re0[l] ^ gf8m(fr_g1, fb); n0 = gf8m(fr_g0, fb);
+        fr_re0[l] = n0; fr_re1[l] = n1; fr_re2[l] = n2; fr_re3[l] = n3;
+      end
+      fr_bi[l] = fr_bi[l] + 1;
+    end
+  endtask
+
+  // one bit of the RS data block: `wb` goes to the wire, `eb` to the encoder (they differ only in fault 91)
+  task automatic fr_dbit(input integer l, input wb, input eb);
+    begin
+      fr_buf[FBUF * l + fr_n[l]] = wb;
+      fr_n[l] = fr_n[l] + 1;
+      fr_byte[l][fr_bc[l]] = eb;
+      fr_bc[l] = fr_bc[l] + 1;
+      if (fr_bc[l] == 8) begin fr_enc(l, fr_byte[l]); fr_bc[l] = 0; end
+    end
+  endtask
+
+  // a bit that only goes to the wire (parity)
+  task automatic fr_wbit(input integer l, input wb);
+    begin
+      fr_buf[FBUF * l + fr_n[l]] = wb;
+      fr_n[l] = fr_n[l] + 1;
+    end
+  endtask
+
+  task automatic fr_wbyte(input integer l, input [7:0] v);
+    integer i;
+    begin
+      for (i = 0; i < 8; i = i + 1) fr_wbit(l, v[i]);
+    end
+  endtask
+
+  // one link symbol of lane l (`first`: it opens a super symbol, `cdi` its raw CDI bit; `last`: it closes the RS data block)
+  task automatic fr_word(input integer l, input [31:0] w, input first, input cdi, input last);
+    integer i;
+    reg cw, ce;
+    reg [7:0] pb3, pb2, pb1, pb0;
+    reg [3:0] pad4;
+    reg [7:0] pad8;
+    begin
+      if (first) begin
+        // the transmitted CDI: the raw one XORed with the 333h pattern (Table 3-25); fault 91: the encoder works on the inverted CDI
+        cw = cdi ^ ((12'h333 >> (fr_ss[l] % 12)) & 1'b1);
+        ce = (fault == 8'd91 && fr_blk[l] == FTARGET) ? ~cw : cw;
+        fr_dbit(l, cw, ce);
+      end
+      for (i = 0; i < 32; i = i + 1) fr_dbit(l, w[i], w[i]);
+      if (last) begin
+        fr_ss[l] = fr_ss[l] + 1;
+        if (fr_ss[l] == FSSB) begin
+          pad4 = (fault == 8'd92 && fr_blk[l] == FTARGET) ? 4'b0010 : 4'b0011;
+          pad8 = (fault == 8'd92 && fr_blk[l] == FTARGET) ? 8'h32 : 8'h33;
+          if (LANES == 1) begin for (i = 0; i < 8; i = i + 1) fr_dbit(l, pad8[i], pad8[i]); end
+          else begin for (i = 0; i < 4; i = i + 1) fr_dbit(l, pad4[i], pad4[i]); end
+          // the parity symbol: P3 first (one lane: PE3 PO3 PE2 PO2 / PE1 PO1 PE0 PO0), bit 0 of each byte first
+          if (LANES == 1) begin
+            fr_wbyte(l, fr_re3[l]); fr_wbyte(l, fr_ro3[l]); fr_wbyte(l, fr_re2[l]); fr_wbyte(l, fr_ro2[l]);
+            pb1 = fr_re1[l];
+            if (fault == 8'd90 && fr_blk[l] == FTARGET) pb1 = pb1 ^ 8'h10;
+            fr_wbyte(l, pb1); fr_wbyte(l, fr_ro1[l]); fr_wbyte(l, fr_re0[l]); fr_wbyte(l, fr_ro0[l]);
+          end else begin
+            pb3 = fr_re3[l]; pb2 = fr_re2[l]; pb1 = fr_re1[l]; pb0 = fr_re0[l];
+            if (fault == 8'd90 && fr_blk[l] == FTARGET) pb1 = pb1 ^ 8'h10;
+            fr_wbyte(l, pb3); fr_wbyte(l, pb2); fr_wbyte(l, pb1); fr_wbyte(l, pb0);
+          end
+          // the next block starts with cleared registers (3.5.2.11)
+          fr_re0[l] = 8'd0; fr_re1[l] = 8'd0; fr_re2[l] = 8'd0; fr_re3[l] = 8'd0;
+          fr_ro0[l] = 8'd0; fr_ro1[l] = 8'd0; fr_ro2[l] = 8'd0; fr_ro3[l] = 8'd0;
+          fr_bi[l] = 0; fr_bc[l] = 0; fr_ss[l] = 0; fr_blk[l] = fr_blk[l] + 1;
+        end
+      end
+    end
+  endtask
+
+  task automatic fr_reset;
+    integer l;
+    begin
+      for (l = 0; l < 4; l = l + 1) begin
+        fr_n[l] = 0; fr_bc[l] = 0; fr_bi[l] = 0; fr_ss[l] = 0; fr_blk[l] = 0;
+        fr_re0[l] = 8'd0; fr_re1[l] = 8'd0; fr_re2[l] = 8'd0; fr_re3[l] = 8'd0;
+        fr_ro0[l] = 8'd0; fr_ro1[l] = 8'd0; fr_ro2[l] = 8'd0; fr_ro3[l] = 8'd0;
+        fr_byte[l] = 8'd0;
+      end
+      fr_buf = {(4 * FBUF){1'b0}};
+      fr_prev = 4'd0;
+      fr_active = 1'b0;
+      fr_want = 1'b0;
+    end
+  endtask
+
   function [22:0] g_seed(input integer lane);
     g_seed = 23'h1dbfbc + lane[22:0];
   endfunction
@@ -2025,6 +2174,9 @@ module dp_src #(
   initial begin
     g_gmode = 0; gpos = 0; gsync_k = 0; gss_n = 0; gending = 0; gpost = 0; gfired = 0; gfault_done = 0; gdly = 0; ml_on128 = 0;
     ml_w0 = 0; ml_w1 = 0; ml_w2 = 0; ml_w3 = 0; ml_cdi = 0; ml_cdiv = 0;
+    ml_sb0 = 0; ml_sb1 = 0; ml_sb2 = 0; ml_sb3 = 0; ml_sbv = 0; ml_wv = 0;
+    fr_g0 = 8'd64; fr_g1 = 8'd120; fr_g2 = 8'd54; fr_g3 = 8'd15;
+    fr_reset;
     for (gl = 0; gl < 4; gl = gl + 1) glfsr[gl] = g_seed(gl);
   end
 
@@ -2043,14 +2195,43 @@ module dp_src #(
         end
       end
       ml_on128 <= (g_gmode != 4'd0);
+      ml_wv <= 1'b0;
+      if (FEC128 != 0) begin
+        // ---- the FEC framer: 32 bits per lane per clock from the bit buffer (pre-coded), the generator is asked for a link symbol when there is room
+        if (g_gmode < 4'd9) begin
+          fr_reset;
+          ml_sbv <= 1'b0;
+        end else begin
+          fr_active = 1'b1;
+          if (fr_n[0] >= 32) begin
+            for (gl = 0; gl < 4; gl = gl + 1) begin
+              if (gl < LANES) begin
+                fr_a = fr_buf[FBUF * gl +: 32];
+                fp = fr_prev[gl];
+                for (gb = 0; gb < 32; gb = gb + 1) begin
+                  fp = fp ^ fr_a[gb];
+                  fr_o[gl][gb] = fp;
+                end
+                fr_prev[gl] = fp;
+                fr_buf[FBUF * gl +: FBUF] = fr_buf[FBUF * gl +: FBUF] >> 32;
+                fr_n[gl] = fr_n[gl] - 32;
+              end else fr_o[gl] = 32'd0;
+            end
+            ml_sb0 <= fr_o[0]; ml_sb1 <= fr_o[1]; ml_sb2 <= fr_o[2]; ml_sb3 <= fr_o[3];
+            ml_sbv <= 1'b1;
+          end else ml_sbv <= 1'b0;
+          fr_want = (fr_n[0] <= 100);
+        end
+      end
       if (g_gmode == 4'd7) begin
+        ml_wv <= 1'b1;
         ml_w0 <= (fault == 8'd57) ? 32'h55555557 : 32'h55555555;
         ml_w1 <= (fault == 8'd57) ? 32'h55555557 : 32'h55555555;
         ml_w2 <= (fault == 8'd57) ? 32'h55555557 : 32'h55555555;
         ml_w3 <= (fault == 8'd57) ? 32'h55555557 : 32'h55555555;
         ml_cdiv <= 4'd0;
         gqcdi = 4'd15;                            // no super symbol under way
-      end else if (g_gmode >= 4'd8) begin
+      end else if (g_gmode >= 4'd8 && (FEC128 == 0 || g_gmode == 4'd8 || fr_want)) begin
         // ---- build the super symbol at its first cycle
         if (gpos % 4 == 0 && g_gmode == 4'd11) begin
           // ---- video: the link symbols of the four slots (the sync symbol takes slot 0 of the first super symbol of a PHY logical frame)
@@ -2155,14 +2336,22 @@ module dp_src #(
           end
         end
         gi = gpos % 4;
-        ml_w0 <= gq[gi][0];
-        // fault 56: lane 1 one symbol late
-        ml_w1 <= (fault == 8'd56) ? gdly : gq[gi][1];
+        if (FEC128 != 0 && g_gmode >= 4'd9) begin
+          // the link symbol goes to the FEC framer (per lane: the CDI bit of a super symbol and 32 bits)
+          for (gl = 0; gl < 4; gl = gl + 1) begin
+            if (gl < LANES) fr_word(gl, gq[gi][gl], gi == 0, (g_gmode == 4'd11) ? gcl[gl] : gqcdi[0], gi == 3);
+          end
+        end else begin
+          ml_wv <= 1'b1;
+          ml_w0 <= gq[gi][0];
+          // fault 56: lane 1 one symbol late
+          ml_w1 <= (fault == 8'd56) ? gdly : gq[gi][1];
+          ml_w2 <= gq[gi][2];
+          ml_w3 <= gq[gi][3];
+          ml_cdiv <= (gi == 0) ? ((LANES == 4) ? 4'hf : (LANES == 2) ? 4'h3 : 4'h1) : 4'd0;
+          ml_cdi <= (g_gmode == 4'd11) ? {3'd0, gcl[3], 3'd0, gcl[2], 3'd0, gcl[1], 3'd0, gcl[0]} : {4{gqcdi}};
+        end
         gdly = gq[gi][1];
-        ml_w2 <= gq[gi][2];
-        ml_w3 <= gq[gi][3];
-        ml_cdiv <= (gi == 0) ? ((LANES == 4) ? 4'hf : (LANES == 2) ? 4'h3 : 4'h1) : 4'd0;
-        ml_cdi <= (g_gmode == 4'd11) ? {3'd0, gcl[3], 3'd0, gcl[2], 3'd0, gcl[1], 3'd0, gcl[0]} : {4{gqcdi}};
         gpos = gpos + 1;
         // the training pattern ends at the next sync position with POST_LT_SCRAMBLER_RESET
         if (gpos % 4 == 0 && gsync_now && g_gmode == 4'd8 && gending) begin

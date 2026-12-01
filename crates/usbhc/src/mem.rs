@@ -86,6 +86,14 @@ pub trait HostIf {
     fn mwrite(&mut self, addr: u64, data: &[u8]);
     /// Let `n` controller clocks pass (the controller works while the driver waits).
     async fn wait(&mut self, n: u64);
+    /// 16-bit register accesses (UHCI I/O registers are word registers).
+    async fn r16(&mut self, off: u64) -> Result<u16, String> {
+        let v = self.r32(off & !3).await?;
+        Ok((v >> (8 * (off & 2))) as u16)
+    }
+    async fn w16(&mut self, _off: u64, _v: u16) -> Result<(), String> {
+        Err("16-bit register writes are not supported by this host interface".into())
+    }
     /// A test hook of the model's BAR (offset `0xf00 + 4 * code`, defined here): code 0 = the endpoint number the device stalls.
     async fn hook(&mut self, code: u64, v: u32) -> Result<(), String> {
         self.w32(0xf00 + 4 * code, v).await

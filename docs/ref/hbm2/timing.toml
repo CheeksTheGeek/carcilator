@@ -8780,3 +8780,87 @@ nck_at_tck_min = 181
 provenance = "defined-here"
 src = "JESD235D §13.2.5 Table 105 (p.193) note 16"
 note = "blank in the specification"
+
+[[param]]
+id = "tSMISR.1.0G"
+name = "tSMISR"
+group = "ieee1500"
+bin = "1.0G"
+variant = "both"
+min = "ps:100000"
+nck_at_tck_min = 50
+provenance = "defined-here"
+src = "JESD235D §13.2.5 Table 105 (p.193) note 11"
+note = "blank in the specification"
+
+[[param]]
+id = "tSMISR.1.6G"
+name = "tSMISR"
+group = "ieee1500"
+bin = "1.6G"
+variant = "both"
+min = "ps:100000"
+nck_at_tck_min = 80
+provenance = "defined-here"
+src = "JESD235D §13.2.5 Table 105 (p.193) note 11"
+note = "blank in the specification"
+
+[[param]]
+id = "tSMISR.2.0G"
+name = "tSMISR"
+group = "ieee1500"
+bin = "2.0G"
+variant = "both"
+min = "ps:100000"
+nck_at_tck_min = 100
+provenance = "defined-here"
+src = "JESD235D §13.2.5 Table 105 (p.193) note 11"
+note = "blank in the specification"
+
+[[param]]
+id = "tSMISR.2.4G"
+name = "tSMISR"
+group = "ieee1500"
+bin = "2.4G"
+variant = "both"
+min = "ps:100000"
+nck_at_tck_min = 121
+provenance = "defined-here"
+src = "JESD235D §13.2.5 Table 105 (p.193) note 11"
+note = "blank in the specification"
+
+[[param]]
+id = "tSMISR.2.8G"
+name = "tSMISR"
+group = "ieee1500"
+bin = "2.8G"
+variant = "both"
+min = "ps:100000"
+nck_at_tck_min = 141
+provenance = "defined-here"
+src = "JESD235D §13.2.5 Table 105 (p.193) note 11"
+note = "blank in the specification"
+
+[[param]]
+id = "tSMISR.3.2G"
+name = "tSMISR"
+group = "ieee1500"
+bin = "3.2G"
+variant = "both"
+min = "ps:100000"
+nck_at_tck_min = 160
+provenance = "defined-here"
+src = "JESD235D §13.2.5 Table 105 (p.193) note 11"
+note = "blank in the specification"
+
+[[param]]
+id = "tSMISR.3.6G"
+name = "tSMISR"
+group = "ieee1500"
+bin = "3.6G"
+variant = "both"
+min = "ps:100000"
+nck_at_tck_min = 181
+provenance = "defined-here"
+src = "JESD235D §13.2.5 Table 105 (p.193) note 11"
+note = "blank in the specification"

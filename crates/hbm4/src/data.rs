@@ -22,6 +22,7 @@ pub struct Snap {
     pub dbi: Bits,
     pub ecc: Bits,
     pub dpar: Bits,
+    pub sev: Bits,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -58,6 +59,8 @@ pub struct RdBurst {
     pub pl_fs: u64,
     pub post_pulses: u32,
     pub expect_checked: bool,
+    /// A DWORD loopback read (§6.8): the beats come from the MISR / LFSR / sticky registers, DPAR carries DQ2 without the parity latency.
+    pub lb: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +80,14 @@ pub struct WrBurst {
     pub div_reported: bool,
     pub strobe_checked: bool,
     pub test_mode: bool,
+    /// A DWORD loopback write: the raw pin values per beat (no DBI decode, ECC / SEV as received) go to the MISR registers.
+    pub lb: bool,
+    pub raw_dq: [u32; 8],
+    pub raw_dbi: [u8; 8],
+    pub raw_ecc: [u8; 8],
+    pub raw_sev: [u8; 8],
+    /// Time (fs) the last beat was sampled at (the DWORD loopback registers count it as the last data capture, tSMISR).
+    pub t_last: u64,
 }
 
 #[derive(Debug, Default)]
@@ -117,9 +128,9 @@ impl Device {
     // ---------------------------------------------------------------- history of DQ-class pins
     pub(crate) fn record_history(&mut self, p: &PinsIn) {
         let l = &self.last_in;
-        let (dq, dbi, ecc, dpar) = (p.dq.diff(&l.dq, !0), p.dbi.diff(&l.dbi, 0xff), p.ecc.diff(&l.ecc, 0xf), p.dpar.diff(&l.dpar, 3));
-        if dq | dbi | ecc | dpar != 0 {
-            let snap = Snap { dq: p.dq, dbi: p.dbi, ecc: p.ecc, dpar: p.dpar };
+        let (dq, dbi, ecc, dpar, sev) = (p.dq.diff(&l.dq, !0), p.dbi.diff(&l.dbi, 0xff), p.ecc.diff(&l.ecc, 0xf), p.dpar.diff(&l.dpar, 3), p.sev.diff(&l.sev, 0xf));
+        if dq | dbi | ecc | dpar | sev != 0 {
+            let snap = Snap { dq: p.dq, dbi: p.dbi, ecc: p.ecc, dpar: p.dpar, sev: p.sev };
             self.hist.push_back(crate::data::Change { t: self.now, dq, dbi, ecc, dpar, snap });
             // tDIPW: a pulse narrower than 0.55 UI on a data pin inside a write window (time since the previous change of any of the same pins)
             let w = self.t.tdipw_fs;
@@ -152,7 +163,7 @@ impl Device {
     }
 
     fn snap_at(&self, t: u64) -> Snap {
-        let mut s = Snap { dq: Bits::x(64), dbi: Bits::x(8), ecc: Bits::x(4), dpar: Bits::x(2) };
+        let mut s = Snap { dq: Bits::x(64), dbi: Bits::x(8), ecc: Bits::x(4), dpar: Bits::x(2), sev: Bits::x(4) };
         for c in self.hist.iter() {
             if c.t <= t {
                 s = c.snap;
@@ -341,6 +352,12 @@ impl Device {
             div_reported: false,
             strobe_checked: false,
             test_mode,
+            lb: self.lb_dword() && !test_mode,
+            raw_dq: [0; 8],
+            raw_dbi: [0; 8],
+            raw_ecc: [0; 8],
+            raw_sev: [0; 8],
+            t_last: 0,
         };
         self.pcs[pc].d.wr.push_back(b);
         self.pcs[pc].d.last_was_write = true;
@@ -433,7 +450,7 @@ impl Device {
             }
             // DBI on writes: a byte is inverted when DBI is sampled HIGH (§6.2.1)
             let mut dbi_unk = 0u32;
-            if b.wdbi && !violated {
+            if b.wdbi && !violated && !b.lb {
                 for j in 0..4u32 {
                     match dbi.get(j) {
                         Some(true) => val ^= 0xffu64 << (8 * j),
@@ -467,6 +484,15 @@ impl Device {
             }
             let bb = &mut self.pcs[pc].d.wr[i];
             bb.word = w_;
+            if b.lb {
+                // the raw pin values: unknown bits count as 0 (the X data are reported above), DBI is assumed 0 with WDBI off (§6.8.2 f)
+                bb.raw_dq[k] = (dq.val & !dq.unk) as u32;
+                bb.raw_dbi[k] = if b.wdbi { (dbi.val & !dbi.unk) as u8 & 0xf } else { 0 };
+                bb.raw_ecc[k] = (ecc.val & !ecc.unk) as u8 & 3;
+                let sv = snap.sev.field(2 * pc as u32, 2);
+                bb.raw_sev[k] = (sv.val & !sv.unk) as u8 & 3;
+                bb.t_last = s;
+            }
             bb.next += 1;
         }
     }
@@ -485,7 +511,9 @@ impl Device {
             }
         }
         self.strobe_chk.push((pc, b.n0));
-        if b.test_mode {
+        if b.lb {
+            self.lb_commit_write(pc, &b);
+        } else if b.test_mode {
             self.ecc_test_vec[pc] = Some(b.word);
         } else {
             self.mem.write(b.addr, b.word);
@@ -504,19 +532,26 @@ impl Device {
             self.report_cmd(Rule::mr_latency, Some(cmd), b, "WRITE before MR1 (WL) is programmed".into());
         }
         let ecs_test = self.mr.ecctm();
+        let lbm = self.lb_dword() && !ecs_test;
+        if lbm && self.mr.wpar() && !(self.mr.wdbi() && self.mr.md()) {
+            self.report_cmd(Rule::lb_par, Some(cmd), b, "write parity on without WDBI and ECC (MD) in a DWORD loopback mode (Table 62: Not Allowed)".into());
+        }
         let wl = self.mr.wl() as u64;
         let (open, row, act_hc, bap) = {
             let bk = &self.pcs[pc].banks[bank as usize];
             (bk.open, bk.row, bk.act_hc, bk.ap)
         };
         if !ecs_test {
-            if bap {
-                self.report_cmd(Rule::ap_illegal, Some(cmd), b, "WRITE to a bank in auto-precharge".into());
-            } else if !open {
-                self.report_cmd(Rule::state, Some(cmd), b, "WRITE to a bank without an open row".into());
+            // the DWORD loopback modes need no row activation (Table 17 note a)
+            if !lbm {
+                if bap {
+                    self.report_cmd(Rule::ap_illegal, Some(cmd), b, "WRITE to a bank in auto-precharge".into());
+                } else if !open {
+                    self.report_cmd(Rule::state, Some(cmd), b, "WRITE to a bank without an open row".into());
+                }
+                let trcd = self.t.trcdwr;
+                self.need_hc_c(Rule::tRCDWR, cmd, act_hc, trcd, b, "ACT to WRITE");
             }
-            let trcd = self.t.trcdwr;
-            self.need_hc_c(Rule::tRCDWR, cmd, act_hc, trcd, b, "ACT to WRITE");
             self.cas_spacing(pc, bank, hc, false, cmd);
         }
         let end = hc + 2 * (wl + 2);
@@ -591,18 +626,21 @@ impl Device {
             self.report_cmd(Rule::mr_latency, Some(cmd), b, "READ before MR2 (RL) is programmed".into());
         }
         let test = self.mr.ecctm();
+        let lbm = self.lb_dword() && !test;
         let (open, row, act_hc, bap) = {
             let bk = &self.pcs[pc].banks[bank as usize];
             (bk.open, bk.row, bk.act_hc, bk.ap)
         };
         if !test {
-            if bap {
-                self.report_cmd(Rule::ap_illegal, Some(cmd), b, "READ to a bank in auto-precharge".into());
-            } else if !open {
-                self.report_cmd(Rule::state, Some(cmd), b, "READ to a bank without an open row".into());
+            if !lbm {
+                if bap {
+                    self.report_cmd(Rule::ap_illegal, Some(cmd), b, "READ to a bank in auto-precharge".into());
+                } else if !open {
+                    self.report_cmd(Rule::state, Some(cmd), b, "READ to a bank without an open row".into());
+                }
+                let trcd = self.t.trcdrd;
+                self.need_hc_c(Rule::tRCDRD, cmd, act_hc, trcd, b, "ACT to READ");
             }
-            let trcd = self.t.trcdrd;
-            self.need_hc_c(Rule::tRCDRD, cmd, act_hc, trcd, b, "ACT to READ");
             self.cas_spacing(pc, bank, hc, true, cmd);
         }
         {
@@ -619,7 +657,7 @@ impl Device {
             self.pcs[pc].d.dbi_reset();
         }
         let addr: Addr = (pc as u32, bank, row, col);
-        let (word, sev) = if test { self.ecc_test_read(pc) } else { self.mem_read(addr) };
+        let (word, sev) = if test { self.ecc_test_read(pc) } else if lbm { (Word::zero(), Severity::Ne) } else { self.mem_read(addr) };
         self.build_burst(t_r, pc, word, sev);
     }
 
@@ -669,6 +707,25 @@ impl Device {
 
     #[allow(clippy::needless_range_loop)]
     fn build_burst(&mut self, t_r: u64, pc: usize, word: Word, sev: Severity) {
+        if self.lb_dword() && !self.mr.ecctm() {
+            let beats = self.lb_read_outs(pc);
+            let rl = self.mr.rl() as u64;
+            let b = RdBurst {
+                t0: t_r + rl * self.t.tck_fs,
+                beats,
+                pre: Beat::default(),
+                rdbi: self.mr.rdbi(),
+                md: true,
+                sevr: true,
+                rpar: false,
+                pl_fs: 0,
+                post_pulses: self.mr.rpst_pulses(),
+                expect_checked: false,
+                lb: true,
+            };
+            self.pcs[pc].d.rd.push_back(b);
+            return;
+        }
         let rdbi = self.mr.rdbi();
         let md = self.mr.md();
         let sevr = self.mr.sevr();
@@ -731,6 +788,7 @@ impl Device {
             pl_fs: pl * self.t.tck_fs,
             post_pulses: self.mr.rpst_pulses(),
             expect_checked: false,
+            lb: false,
         };
         self.pcs[pc].d.rd.push_back(b);
     }
@@ -896,8 +954,11 @@ impl Device {
             }
             if let Some(since) = self.dcm_since
                 && now >= since + self.t.tdcmm_fs {
+                    // Table 75: >= 50 % HIGH; the monitor has a hysteresis of +-0.8 % (defined here: with the 0.5 % DCA step and a 50 % duty cycle it reproduces Table 76): the no flip
+                    // measurement switches 0.8 % early, the flipped one 0.8 % late (Table 78)
                     let duty = self.duty_pct_x10(pc);
-                    dv = (duty >= 500) ^ self.mr.dcm_flip();
+                    let h = self.lit("dcm_hyst_x10", 8) as i64;
+                    dv = if self.mr.dcm_flip() { duty >= 500 + h } else { duty + h >= 500 };
                 }
             derr |= (dv as u64) << pc;
             let mut strobe = false;
@@ -948,7 +1009,7 @@ impl Device {
                         o.sev_oe |= 3u64 << sh;
                     }
                 }
-                if bst.rpar {
+                if bst.rpar || bst.lb {
                     let ts = t0 + bst.pl_fs;
                     if ts - 2 * ui <= now && now < ts + 8 * ui {
                         let bt = if now < ts { bst.pre } else { bst.beats[((now - ts) / ui).min(7) as usize] };

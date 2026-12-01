@@ -89,5 +89,28 @@ fn main() {
     p("T_DQE_POST_PS", t.tdqe_post_ps);
     p("T_SLX", t.tslx);
     p("T_CSP_PRE", t.tcsp_pre);
+    p("T_SLX_ECS_PS", t.tslx_ecs_ps);
+    p("T_CSP2IRD_ECS_PS", t.tcsp2ird_ecs_ps);
+    p("T_REF_ECS_PDE", t.tref_ecs_pde);
+    p("T_RP_PS", t.trp_ps as i64);
+    p("T_RFMPB", t.trfmpb);
+    p("T_RFMAB", t.trfmab);
+    p("T_DRFM", t.tdrfm_per_brc * 2);
+    p("T_CSP_ACK_PRE_PS", t.tcsp_ack_pre_ps);
+    p("T_THSLEEP_PS", t.thsleep_ps);
+    p("T_TXHP_PS", t.txhp_ps);
+    p("T_TXSH_PS", t.txsh_ps);
+    p("T_TSRFSLP_PS", t.tsrfslp_ps);
+    p("T_TSLXFC_PS", t.tslxfc_ps);
+    p("T_TVS_PS", t.tvs_ps);
+    p("T_TCPDED_PS", 10 * t.tck4_ps as i64);
+    // an alternative WCK rate (about 14 % slower) for the frequency change through sleep
+    let alt = (twck as u64 * 114 / 100) as u32;
+    let acfg = Config::new(alt, density).unwrap();
+    p("P_ALT_TWCK_PS", alt as i64);
+    p("P_ALT_MR12_OP", ((acfg.mr12_code() as u32) << 4) as i64);
+    p("T_CAOSC", (t.tcaosc_ps + t.tck4_ps as i64 - 1) / t.tck4_ps as i64);
+    p("P_CAOSC_PERIOD_PS", t.caosc_period_ps as i64);
+    p("T_CSP_ACK_POST_PS", t.tcsp_ack_post_ps);
     print!("{o}");
 }

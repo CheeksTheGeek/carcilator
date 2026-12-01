@@ -33,6 +33,9 @@ pub struct ReadBurst {
     pub par_en: bool,
     /// Parity bit per beat and DWORD (bit d), filled when the beat is driven.
     pub par_bits: Vec<u8>,
+    /// A DWORD loopback read (§6.9): raw beats from the MISR registers, `lb_dbi` the raw DBI bits per beat; DPAR carries DQ2 of each DWORD.
+    pub lb: bool,
+    pub lb_dbi: Vec<u32>,
 }
 
 /// One captured write beat.
@@ -70,6 +73,8 @@ pub struct WriteBurst {
     pub ecc_en: bool,
     pub dbi_en: bool,
     pub par_en: bool,
+    /// A DWORD loopback write: the raw beats go to the MISR registers.
+    pub lb: bool,
 }
 
 impl WriteBurst {
@@ -139,12 +144,20 @@ impl Channel {
             ecc_en: self.mr.ecc_enabled(),
             dbi_en: self.mr.dbi_write(),
             par_en: self.mr.dq_parity_write(),
+            lb: self.lb_dword(),
         };
         self.wr.push(b);
     }
 
     fn start_read(&mut self, t: Target, row: u32, col: u32, tainted: bool) {
         let n = self.cyc;
+        if self.lb_dword() {
+            let bl = self.bl() as usize;
+            let (beats, lb_dbi) = self.lb_read_beats(bl, self.cfg.dwords_of(t.pc));
+            let rl = self.rl() as u64;
+            self.rd.push(ReadBurst { pc: t.pc, k0: 2 * (n + rl).saturating_sub(1), bl: bl as u32, pl: 0, beats, dbi_en: self.mr.dbi_read(), ecc_en: true, par_en: false, par_bits: vec![0; bl], lb: true, lb_dbi });
+            return;
+        }
         let bl = self.bl() as usize;
         let lanes = self.lanes();
         let fb = self.first_byte(t.pc);
@@ -187,6 +200,8 @@ impl Channel {
             ecc_en: self.mr.ecc_enabled(),
             par_en: self.mr.dq_parity_read(),
             par_bits: vec![0; bl],
+            lb: false,
+            lb_dbi: Vec::new(),
         });
     }
 
@@ -224,11 +239,14 @@ impl Channel {
                     let prev_dq = (self.last_out.dq.val >> sh) as u8;
                     let prev_dbi = (self.last_out.dbi >> g) & 1 == 1;
                     let mut invert = false;
-                    if b.dbi_en {
+                    if b.lb {
+                        // the DBI logic is not functional in the DWORD loopback modes: the raw DBI bit is sent with the raw data (§6.9.2 h)
+                        invert = b.lb_dbi[(k - 2) as usize] >> g & 1 == 1;
+                    } else if b.dbi_en {
                         let trans = ((v ^ prev_dq) & !u).count_ones();
                         invert = trans > 4 || (trans == 4 && prev_dbi);
                     }
-                    let ov = if invert { !v & !u } else { v };
+                    let ov = if invert && !b.lb { !v & !u } else { v };
                     out.dq.val |= (ov as u128) << sh;
                     out.dq.unk |= (u as u128) << sh;
                     out.dq_oe |= 0xffu128 << sh;
@@ -259,6 +277,13 @@ impl Channel {
                         out.dm.unk |= self.last_out.dm.unk & (1 << g);
                         out.dm_oe |= 1 << g;
                     }
+                }
+            }
+            if in_data && b.lb {
+                // DPAR carries a copy of DQ2 of its DWORD without the parity latency (§6.9.2 j)
+                for d in self.cfg.dwords_of(b.pc) {
+                    out.par.val |= (out.dq.val >> (32 * d + 2) & 1) << d;
+                    out.par_oe |= 1 << d;
                 }
             }
             if in_data && b.par_en {
@@ -554,6 +579,10 @@ impl Channel {
     }
 
     fn commit_write(&mut self, b: &WriteBurst) {
+        if b.lb {
+            self.lb_commit(b);
+            return;
+        }
         let lanes = self.lanes();
         let fb = self.first_byte(b.pc);
         let legacy4 = self.cfg.mode == Mode::Legacy && b.bl == 4;

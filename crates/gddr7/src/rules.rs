@@ -107,6 +107,38 @@ rules! {
     tXS => ("tXS", Core, "JESD239F §10 Table 150 (p.300); §6.14"),
     tSLEEP => ("tSLEEP", Core, "JESD239F §10 Table 150 (p.301); §6.15"),
     tSLX => ("tSLX", Core, "JESD239F §10 Table 150 (p.301); §6.15 (CA0 low pulse width)"),
+    ECS_mr => ("ECS(mr)", Feature, "JESD239F §7.2.6 (p.228): Auto ECS (MR22 OP11) is programmed during initialisation and not changed once the first ECS operation occurred unless followed by an ECS reset (MR22 OP10)"),
+    tECSint => ("tECSint", Feature, "JESD239F §6.12.1 (p.195), §7.2.6 Table 112 (p.229), Table 150 note 78: with Auto ECS on the host issues REFab with TR = L at an average interval of tECSint (the window is 9 x tECSint, DEFINED HERE like the refresh postponement of 9 x tREFI)"),
+    tSLX_ECS => ("tSLX_ECS", Feature, "JESD239F §6.15 (p.211) note 7, Table 150 (p.301): Self Refresh Sleep exit or CATX to the CSP command with Auto ECS on (vendor cell, DEFINED HERE)"),
+    tCSP2IRD_ECS => ("tCSP2IRD_ECS", Feature, "JESD239F §7.2.6 (p.231), Table 150 (p.303): the ECS logs read before tCSP2IRD_ECS after the CSP of an ECS enabled Self Refresh Sleep exit may be stale (vendor cell, DEFINED HERE)"),
+    hppr_guard => ("hPPR(guard)", Feature, "JESD239F §7.7 (p.257-258), Table 126, Figures 151-152: the guard key is four MR31 MRS commands in the order of Table 126 with only RNOP2 / CNOP2 between them; no other command may interrupt it"),
+    hppr_seq => ("hPPR(seq)", Feature, "JESD239F §7.7.1 (p.259) steps 3-7: after the guard key only the ACT with the failing address, the PRE, and the MR31 OP11 = 0 exit may follow, in this order, with RNOP2 / CNOP2 in between; no RD / WR / refresh"),
+    hppr_state => ("hPPR(state)", Feature, "JESD239F §7.7.1 (p.259) step 2: before hPPR all banks are precharged and idle and RCK is stopped"),
+    hppr_resource => ("hPPR(resource)", Feature, "JESD239F §7.7.1 (p.259) step 1, §6.6.3 Table 86: hPPR is only issued for a bank whose hPPR resource IRA 25 / 26 shows available"),
+    hppr_reset => ("hPPR(reset)", Feature, "JESD239F §7.7.1 (p.260) step 9, Figure 153 note 2: RESET_n follows every hPPR procedure (only a further guard key may precede it)"),
+    tPGM => ("tPGM", Feature, "JESD239F §7.7.2 Table 128 (p.260), Table 150 (p.303): the PRE comes at least tPGM = 2 s after the ACT"),
+    tPGM_Exit => ("tPGM_Exit", Feature, "JESD239F §7.7.2 Table 128, Table 150 (p.303): the exit MR31 OP11 = 0 comes at least tPGM_Exit = tRP after the PRE"),
+    tPGMPST => ("tPGMPST", Feature, "JESD239F §7.7.2 Table 128, Table 150 (p.303): at least tPGMPST = 500 us after the exit MR31 OP11 = 0"),
+    fWCKPGM => ("fWCKPGM", Feature, "JESD239F §7.7.1 (p.260), Table 128: hPPR is performed with WCK between 200 MHz and 2000 MHz"),
+    RAAMMT => ("RAAMMT", Feature, "JESD239F §6.13 (p.201), Table 96: the RAA count of a bank never exceeds RAAMMT: no ACT to a bank whose RAA count reached it before REF / RFM reduced it"),
+    RAA_arfm => ("RAA(arfm)", Feature, "JESD239F §6.13.1 (p.203): the RAA counts are brought to 0 (RFM / REF) before MR8 OP[1:0] changes the ARFM level"),
+    tDRFM => ("tDRFM", Feature, "JESD239F §6.13.2 (p.205), Table 102, Table 150 (p.299) note 65: after a DRFMpb no ACT, REF or RFM command is supported for tDRFM = 2 x BRC x tRRF"),
+    DRFM_rate => ("DRFM(rate)", Feature, "JESD239F §6.13.2 (p.205): no more than 1024 DRFMpb commands to the same bank / row combination within tREF (window DEFINED HERE: 32 ms)"),
+    tABREF => ("tABREF", Feature, "JESD239F Table 150 (p.300) note 66: REFab is issued at least every tABREF = 1 ms for the impedance updates of the auto-calibration engine (MR5 OP[8:7] not off)"),
+    CSP_retry => ("CSP(retry)", Feature, "JESD239F §7.6 (p.251-252) Figure 148: a CSP retry needs both CAPAR2ERR + 1 tCK4 and tCSP_ACK_POST after the CSP that was not acknowledged, and CAPARBLK disabled"),
+    ecctm_cmd => ("ECC_TM(cmd)", Feature, "JESD239F §7.3 (p.238): in the ECC engine test mode the only commands are WR, RD and the MRS that disables the mode"),
+    ecctm_seq => ("ECC_TM(seq)", Feature, "JESD239F §7.3 (p.238) step 4A: a single WR is followed by a single RD"),
+    ecctm_addr => ("ECC_TM(addr)", Feature, "JESD239F §7.3 (p.238) Figure 131 note 1: the WRITE and READ address must be the same in the ECC engine test mode"),
+    tCAOSCO => ("tCAOSCO", Feature, "JESD239F §5.5.2 Table 71 (p.122): the CAOSC_COUNT_VALUE Info Read comes at least MAX(40 ns, 8 nCK4) after the Stop CAOSC MRS"),
+    tCAOSCINT => ("tCAOSCINT", Feature, "JESD239F §5.5.2 Table 71 (p.122): the Start CAOSC MRS comes at least MAX(40 ns, 8 nCK4) after the Stop CAOSC MRS"),
+    tHSLEEP => ("tHSLEEP", Feature, "JESD239F §6.15.1 (p.213), Table 150 (p.301): Hibernate Self Refresh Sleep is held at least tHSLEEP (vendor cell, defined here) before the CA0 low pulse that starts the exit"),
+    tXHP => ("tXHP", Feature, "JESD239F §6.15.1 (p.213), Table 150 (p.301): the CA0 low pulse that exits Hibernate Self Refresh Sleep is at least tXHP = 10 ns wide"),
+    tXSH => ("tXSH", Feature, "JESD239F §6.15.1 (p.213), Table 150 (p.301): after the hibernate exit the channel stays in Self Refresh Sleep for at least tXSH = 500 us before the Self Refresh Sleep exit sequence"),
+    tSRFSLP => ("tSRFSLP", Feature, "JESD239F §6.15 (p.211), Table 150 (p.301): Self Refresh Sleep is held at least tSRFSLP (vendor cell, defined here) from the SRSE to the first WCK edge after CA0 is sampled low"),
+    tSLXFC => ("tSLXFC", Feature, "JESD239F §6.15 (p.212), Table 150 (p.301) notes 69 and 70: after a WCK frequency change (MR12 OP[8:4]) tSLXFC (vendor cell, defined here) follows tSLX before the CSP / CA training, RNOP2 / CNOP2 meanwhile"),
+    tVS => ("tVS", Feature, "JESD239F §6.18 (p.218), Table 150 (p.303) note 79: after a supply voltage change in sleep (tCPDED after the entry) tVS passes before the sleep exit (DEFINED HERE: seen through a VDD / VDDQ range change in MR12 OP[3:0])"),
+    tCAPAR2CSP => ("tCAPAR2CSP", Feature, "JESD239F §7.6 Table 125 (p.256) note 4, Table 150: a CSP is recognised for sure only CAPAR2ERR + 2 tCK4 after a CA parity error in the wait for the CSP"),
+    dpp_error => ("DPP(parity)", Feature, "JESD239F §7.8.1 (p.264), Table 132: the write DPP parity bit does not match the parity of the received data (ERR 0 after WRCRC2ERR, IRA 15 DQ7)"),
     tCSP_PRE => ("tCSP_PRE", Core, "JESD239F §10 Table 150 (p.301); §6.4, §6.15"),
     tPRESLE => ("tPRESLE", Core, "JESD239F §10 Table 150 (p.301); §6.15"),
     tREFabSLE => ("tREFabSLE", Core, "JESD239F §10 Table 150 (p.301) note 88; §6.15"),
@@ -203,8 +235,7 @@ pub enum ParamUse {
     NotChecked(&'static str),
 }
 
-const NC_SLEEP: &str = "hibernate / sleep-exit details (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT, tSRFSLP) are not checked";
-const NC_ECS: &str = "error check and scrub (ECS) scheduling, hPPR and the per-bank refresh budget are not modelled";
+const NC_SLEEP: &str = "commands in Self Refresh with TR = H (MRS, IRD, data training, CATE: Table 103) are not modelled, so the delays from SRE to them are not checked";
 const NC_VREF: &str = "VREFCA / VREFD settling is an analog quantity";
 const NC_TRAIN: &str = "CAOSC and the CSP feedback timings are not checked";
 
@@ -217,7 +248,7 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
     let base = name.split('(').next().unwrap_or(name);
     let r = |x: Rule| Some(ParamUse::Rule(x));
     if name == "tRCK_AON_SLX(frequency change)" {
-        return Some(NotChecked(NC_SLEEP));
+        return r(Rule::tRCK_AON_SLX);
     }
     match base {
         "tRCK_AON_SLX" => r(Rule::tRCK_AON_SLX),
@@ -236,12 +267,32 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tWRASRSE" => r(Rule::tWRASLE),
         "tRTRMRS" => r(Rule::tRDMRS),
         "tCSP_PRE" => r(Rule::tCSP_PRE),
-        "tSLX_CAT" | "tSLXFC" | "tSLX_ECS" | "tHSLEEP" | "tSRFSLP" | "tXHP" | "tXSH" | "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" => Some(NotChecked(NC_SLEEP)),
-        "tECSint" | "tECSC" | "tCSP2IRD_ECS" | "tPGM" | "tPGM_EXIT" | "tPGMPST" | "tABREF" | "tREFIPB" | "tRAASRF" => Some(NotChecked(NC_ECS)),
-        "tVREFCA" | "tVREFCA2" | "tVREFD" | "tVREFD2" | "tVREFD_mode" | "tVS" => Some(NotChecked(NC_VREF)),
-        "tCAOSCO" | "tCAOSCINT" | "tCSP_ACK_PRE" | "tCSP_ACK_POST" | "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
-        "tINIT0" | "tINIT4" | "tVALTEMP" | "tRRF" | "tDRFM" | "tBTT" | "tCAPAR_UNKNOWN" | "tCAPAR_UNKNOWN_WR" => Some(Definition),
-        "tCK4" | "tWCK" | "fWCK" | "fWCKNRZ" | "fWCKSERCK" | "fWCKHRCK" | "fWCKPGM" => Some(Definition),
+        "tSLX_ECS" => r(Rule::tSLX_ECS),
+        "tECSint" => r(Rule::tECSint),
+        "tCSP2IRD_ECS" => r(Rule::tCSP2IRD_ECS),
+        "tECSC" => Some(DeviceOutput),
+        "tSLXFC" => r(Rule::tSLXFC),
+        "tHSLEEP" => r(Rule::tHSLEEP),
+        "tSRFSLP" => r(Rule::tSRFSLP),
+        "tXHP" => r(Rule::tXHP),
+        "tXSH" => r(Rule::tXSH),
+        "tSLX_CAT" => Some(DeviceOutput),
+        "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" => Some(NotChecked(NC_SLEEP)),
+        "tPGM" => r(Rule::tPGM),
+        "tPGM_EXIT" => r(Rule::tPGM_Exit),
+        "tPGMPST" => r(Rule::tPGMPST),
+        "fWCKPGM" => r(Rule::fWCKPGM),
+        "tABREF" => r(Rule::tABREF),
+        "tREFIPB" => r(Rule::tREFI_postpone),
+        "tVS" => r(Rule::tVS),
+        "tVREFCA" | "tVREFCA2" | "tVREFD" | "tVREFD2" | "tVREFD_mode" => Some(NotChecked(NC_VREF)),
+        "tCSP_ACK_PRE" | "tCSP_ACK_POST" => Some(DeviceOutput),
+        "tCAPAR2CSP" => r(Rule::tCAPAR2CSP),
+        "tCAOSCO" => r(Rule::tCAOSCO),
+        "tCAOSCINT" => r(Rule::tCAOSCINT),
+         "tPRECSP_NOP2" => Some(NotChecked(NC_TRAIN)),
+        "tINIT0" | "tINIT4" | "tVALTEMP" | "tRRF" | "tBTT" | "tCAPAR_UNKNOWN" | "tCAPAR_UNKNOWN_WR" | "tRAASRF" => Some(Definition),
+        "tCK4" | "tWCK" | "fWCK" | "fWCKNRZ" | "fWCKSERCK" | "fWCKHRCK" => Some(Definition),
         "tWCKH" | "tWCKL" | "tWCK2CA" | "tCA2CA" | "tCAPW" | "tWCK2CA_VOLT" | "tWCK2CA_TEMP" | "tRCKHnD" | "tRCKLnD" | "tRCKH" | "tRCKL" | "tWCK2RCK" | "tWCK2RCK_VOLT" | "tWCK2RCK_TEMP"
         | "tWCK2DQI" | "tDQ2DQI" | "tWCK2DQI_VOLT" | "tWCK2DQI_TEMP" => Some(Analog),
         "tCATE" | "tWCK2DQO" | "tDQ2DQO" | "tWCK2DQO_VOLT" | "tWCK2DQO_TEMP" | "tSEV2ERR" | "tWCK2ERRINT" | "tWCK2ERRO" | "tWCK2ERRO_VOLT" | "tWCK2ERRO_TEMP" | "tADR" | "tCAT_RCK2DQ" | "tCAT_DQ2DQ"

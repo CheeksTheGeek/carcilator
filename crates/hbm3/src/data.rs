@@ -28,12 +28,16 @@ impl Channel {
         self.settle_to(hc);
         let (pc, idx, g) = (b.pc as usize, b.index(), b.group());
         let bk = self.pcs[pc].banks[idx].clone();
-        if bk.state != BankState::Active {
+        // the DWORD loopback modes need no row activation (Table 18 note a)
+        let lbm = self.lb_dword();
+        if bk.state != BankState::Active && !lbm {
             self.report(Rule::state, Some(name), bi, format!("{name} to a bank with no open row"));
             return None;
         }
-        let (rule, l) = if write { (Rule::tRCDWR, self.lim(Rule::tRCDWR)) } else { (Rule::tRCDRD, self.lim(Rule::tRCDRD)) };
-        self.gap(rule, bk.act_hc, hc, l, name, bi);
+        if !lbm {
+            let (rule, l) = if write { (Rule::tRCDWR, self.lim(Rule::tRCDWR)) } else { (Rule::tRCDRD, self.lim(Rule::tRCDRD)) };
+            self.gap(rule, bk.act_hc, hc, l, name, bi);
+        }
         let (lg, la, wg, wa, rg, ra) = {
             let p = &self.pcs[pc];
             (p.last_rd_group[g], p.last_rd_any, p.last_wr_group[g], p.last_wr_any, p.last_rd_group.clone(), p.last_rd_any)
@@ -110,10 +114,11 @@ impl Channel {
         let (rl, ui) = (self.mr.rl() as u64, self.cfg.ui_ps());
         let _ = ui;
         let a: CellAddr = (b.pc, b.index() as u16, row, col);
-        let (word, sev) = self.read_word(a);
+        let lbm = self.lb_dword();
+        let (word, sev) = if lbm { (Word::known([0; 4], 0), Severity::Ne) } else { self.read_word(a) };
         let md = self.mr.md();
         let rdbi = self.mr.rdbi();
-        let rpar = self.mr.rpar();
+        let rpar = self.mr.rpar() && !lbm;
         let mut out = [OutUi::default(); 8];
         for (k, o) in out.iter_mut().enumerate() {
             let (dq, dqx) = word.ui(k);
@@ -162,6 +167,9 @@ impl Channel {
                 o.dparx = !known;
             }
         }
+        if lbm {
+            out = self.lb_read_outs(pc);
+        }
         let base = 20usize;
         let burst = Burst {
             write: false,
@@ -194,6 +202,8 @@ impl Channel {
             md,
             wdbi: false,
             rdbi,
+            lb: lbm,
+            sevin: [0; 8],
         };
         self.dp[pc].bursts.push(burst);
         let k = &mut self.pcs[pc];
@@ -249,6 +259,8 @@ impl Channel {
             md: self.mr.md(),
             wdbi: self.mr.wdbi(),
             rdbi: false,
+            lb: self.lb_dword(),
+            sevin: [0; 8],
         };
         self.dp[pc].bursts.push(burst);
         self.dp[pc].dbi_reset();
@@ -402,6 +414,7 @@ impl Channel {
     }
 
     fn wdqs_edge(&mut self, d: usize, t: u64, rising: bool, p: &PinsIn) {
+        self.dcm_edge(d, t, rising);
         let ui = self.cfg.ui_ps() as i64;
         let tck = self.cfg.tck_ps as u64;
         // period and duty
@@ -434,7 +447,8 @@ impl Channel {
         self.dp[d].obs.push(t);
         let keep = t.saturating_sub(64 * ui as u64);
         self.dp[d].obs.retain(|x| *x >= keep);
-        if self.mr.wdqs2ck() {
+        // the controller supplies WDQS pulses outside the bursts in the WDQS-to-CK training and while the duty cycle monitor measures (§6.11.2)
+        if self.mr.wdqs2ck() || self.mr.dcm() {
             return;
         }
         let tol = self.lit("tdqss_ps", 200u64.min(tck / 5)) as i64;
@@ -532,6 +546,8 @@ impl Channel {
         let dbu = ((p.dbi.unk >> (4 * d)) & 0xf) as u8;
         let ev = ((p.ecc.val >> (2 * d)) & 3) as u8;
         let eu = ((p.ecc.unk >> (2 * d)) & 3) as u8;
+        let sv = ((p.sev.val >> (2 * d)) & 3) as u8;
+        let su_unk = ((p.sev.unk >> (2 * d)) & 3) as u8;
         let pv = (p.dpar.val >> d) & 1 == 1;
         let pu = (p.dpar.unk >> d) & 1 == 1;
         if su >= d0 && su < d0 + 8 {
@@ -544,7 +560,9 @@ impl Channel {
             b.ecc[k] = ev;
             b.eccx[k] = if md { eu } else { 0 };
             b.got |= 1 << k;
-            if dqu != 0 || (wdbi && dbu != 0) || (md && eu != 0) {
+            b.sevin[k] = sv & !su_unk;
+            let lbx = b.lb && (eu != 0 || su_unk != 0);
+            if dqu != 0 || (wdbi && dbu != 0) || (md && eu != 0) || lbx {
                 self.report(Rule::x_data, None, None, format!("DWORD{d} write UI {k}: DQ/DBI/ECC unknown at the WDQS edge"));
             }
             if self.dp[d].bursts[bi].got == 0xff {
@@ -580,6 +598,11 @@ impl Channel {
 
     fn commit_write(&mut self, d: usize, bi: usize) {
         let b = self.dp[d].bursts[bi].clone();
+        if b.lb {
+            self.lb_commit_write(d, &b);
+            self.dp[d].bursts[bi].got = 0xff;
+            return;
+        }
         let a: CellAddr = (b.bank.pc, b.bank.index() as u16, b.row, b.col);
         let mut w = Word::known([0; 4], 0);
         for k in 0..8 {
@@ -635,6 +658,11 @@ impl Channel {
                 par = Some((bi, su - ps - 8));
             }
         }
+        if let Some((bi, k)) = data
+            && self.dp[d].bursts[bi].lb
+        {
+            par = Some((bi, k));
+        }
         let dp = &mut self.dp[d];
         dp.rdqs = rdqs && rising;
         match data {
@@ -647,7 +675,7 @@ impl Channel {
                 dp.o_dbix = o.dbix;
                 dp.o_ecc = o.ecc;
                 dp.o_eccx = o.eccx;
-                dp.o_sev = if b.sev_on && k >= 4 { b.sev.sev_bits() } else { 0 };
+                dp.o_sev = if b.lb { o.sev } else if b.sev_on && k >= 4 { b.sev.sev_bits() } else { 0 };
                 dp.oe_data = true;
             }
             None => dp.oe_data = false,
@@ -740,9 +768,12 @@ impl Channel {
         let mut o = self.idle_outputs();
         let md = self.mr.md();
         let rdbi = self.mr.rdbi();
-        let sevr = self.mr.sevr();
+        // the DWORD loopback enables the ECC / SEV buffers whatever MR9 says (§6.8.2 f)
+        let lbm = self.lb_dword();
+        let sevr = self.mr.sevr() || lbm;
+        let md = md || lbm;
         let mut aerr = self.aerr_win.iter().any(|w| w.0 <= hc && hc < w.1) && self.mode == Mode::Normal;
-        if self.mode != Mode::Normal {
+        if self.mode != Mode::Normal && !self.lb.aw_en {
             aerr = false;
         }
         o.aerr = Bits::bit(aerr);
@@ -781,6 +812,7 @@ impl Channel {
             }
         }
         o.rdqs_c = Bits::known(!o.rdqs_t.val & 3);
+        derr |= self.dcm_derr();
         o.derr = Bits::known(derr);
         o
     }

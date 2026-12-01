@@ -46,7 +46,7 @@ All limits are read through one accessor (`Limits::ck`/`ps`), which is also the 
 REFSB, RD/RDA, WR/WRA, MRS, PDE/PDX, SRE/SRX), PC and legacy mode with per-PC bank state, bank groups, imPRE, auto-precharge, refresh with postponement and
 per-bank sequence, TRR mode, power-down and self refresh, DBIac with the preconditioning rules, DM, ECC bits, command/address parity (AERR), DQ parity
 (DERR, PL), TEMP/CATTRIP, lane repair at the pins (AWORD row/column, DWORD modes 1 and 2), IEEE 1500 WSP with the instruction set of Table 84, DWORD
-loopback (MR7). "Training" in HBM2 means those loopback modes: there is no write-leveling or MPR. Behavioural vs stub IEEE 1500 instructions are listed in
+and AWORD loopback (MR7, AWORD_MISR_CONFIG, MISR / LFSR engines, MISR_MASK, sticky compare). "Training" in HBM2 means those loopback modes: there is no write-leveling or MPR. Behavioural vs stub IEEE 1500 instructions are listed in
 `docs/ref/hbm2/features.md`: MBIST, SOFT_REPAIR, HARD_REPAIR, INTEST_* have vendor-specific lengths and are stubs without array effect; EXTEST is
 behavioural at a defined-here chain length. Electrical chapters (7-9, 11-13.3) are out of scope for a digital model.
 

@@ -5,7 +5,7 @@
 Usage: gen_shell.py <rate x10, e.g. 64> <tck_ps> <die Gb> <stack high> [--name NAME] [-o out.sv]
 
 Pins of one channel (JESD238B.01 Table 94): CK_t CK_c RESET_n R[9:0] C[7:0] APAR ARFU AERR, DQ[63:0] DBI[7:0] ECC[3:0] DPAR[1:0] (inout),
-SEV[3:0] DERR[1:0] RDQS0_t RDQS0_c RDQS1_t RDQS1_c TEMP[1:0] CATTRIP (outputs), WDQS0_t WDQS0_c WDQS1_t WDQS1_c (inputs). PC0 owns DQ[31:0],
+DERR[1:0] RDQS0_t RDQS0_c RDQS1_t RDQS1_c TEMP[1:0] CATTRIP (outputs), SEV[3:0] (output, bidirectional in the DWORD loopback modes, JESD238B.01 6.8.2 f), WDQS0_t WDQS0_c WDQS1_t WDQS1_c (inputs). PC0 owns DQ[31:0],
 DBI[3:0], ECC[1:0], SEV[1:0], DPAR[0], WDQS0, RDQS0, DERR[0]; PC1 the upper halves. Extra simulation control: `input [7:0] TEMP_C` (case temperature,
 255 = not controlled).
 
@@ -36,7 +36,7 @@ module hbm3_core #(
   parameter int ARFM = 0, parameter int ERR_TH = 0
 ) (
   input ck_t, input ck_c, input reset_n, input [9:0] r, input [7:0] c, input apar, input arfu,
-  input [63:0] dq, input [7:0] dbi, input [3:0] ecc, input [1:0] dpar, input [1:0] wdqs_t, input [1:0] wdqs_c, input [7:0] temp_c,
+  input [63:0] dq, input [7:0] dbi, input [3:0] ecc, input [3:0] sev, input [1:0] dpar, input [1:0] wdqs_t, input [1:0] wdqs_c, input [7:0] temp_c,
   input ra, input [3:0] rd, input wrck, input wrst_n, input wsi, input select_wir, input capture_wr, input shift_wr, input update_wr,
   // outputs: dq value / unknown / output enable, and misc = {{cattrip, temp[1:0], derr[1:0], aerr, rdqs_c[1:0], rdqs_t[1:0], dpar_oe[1:0],
   // dpar_unk[1:0], dpar_val[1:0], sev_oe[3:0], sev_val[3:0], ecc_oe[3:0], ecc_unk[3:0], ecc_val[3:0], dbi_oe[7:0], dbi_unk[7:0], dbi_val[7:0]}}
@@ -52,7 +52,7 @@ module {a.name} #(
   parameter int RFM = 0, parameter int ARFM = 0, parameter int ERR_TH = 0
 ) (
   input CK_t, input CK_c, input RESET_n, input [9:0] R, input [7:0] C, input APAR, input ARFU, output AERR,
-  inout [63:0] DQ, inout [7:0] DBI, inout [3:0] ECC, output [3:0] SEV, inout [1:0] DPAR, output [1:0] DERR,
+  inout [63:0] DQ, inout [7:0] DBI, inout [3:0] ECC, inout [3:0] SEV, inout [1:0] DPAR, output [1:0] DERR,
   input WDQS0_t, input WDQS0_c, input WDQS1_t, input WDQS1_c,
   output RDQS0_t, output RDQS0_c, output RDQS1_t, output RDQS1_c,
   output [1:0] TEMP, output CATTRIP, input [7:0] TEMP_C,
@@ -61,7 +61,7 @@ module {a.name} #(
   wire [63:0] dq_v, dq_x, dq_oe, misc, misc2;
   hbm3_core #(.RATE_X10(RATE_X10), .TCK_PS(TCK_PS), .DIE_GB(DIE_GB), .STACK_HIGH(STACK_HIGH), .CHANNEL(CHANNEL),
     .TIME_UNIT_FS(TIME_UNIT_FS), .FAST_RESET_PS(FAST_RESET_PS), .FAST_TINIT3_PS(FAST_TINIT3_PS), .RFM(RFM), .ARFM(ARFM), .ERR_TH(ERR_TH)) core (
-    .ck_t(CK_t), .ck_c(CK_c), .reset_n(RESET_n), .r(R), .c(C), .apar(APAR), .arfu(ARFU), .dq(DQ), .dbi(DBI), .ecc(ECC), .dpar(DPAR),
+    .ck_t(CK_t), .ck_c(CK_c), .reset_n(RESET_n), .r(R), .c(C), .apar(APAR), .arfu(ARFU), .dq(DQ), .dbi(DBI), .ecc(ECC), .sev(SEV), .dpar(DPAR),
     .wdqs_t({{WDQS1_t, WDQS0_t}}), .wdqs_c({{WDQS1_c, WDQS0_c}}), .temp_c(TEMP_C), .ra(RA), .rd(RD), .wrck(WRCK), .wrst_n(WRST_n), .wsi(WSI), .select_wir(SelectWIR), .capture_wr(CaptureWR), .shift_wr(ShiftWR), .update_wr(UpdateWR),
     .dq_v(dq_v), .dq_x(dq_x), .dq_oe(dq_oe), .misc(misc), .misc2(misc2));
 

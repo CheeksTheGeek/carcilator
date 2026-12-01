@@ -57,7 +57,7 @@ mod imp {
 macro_rules! fields {
     ($t:expr, $s:expr, $($f:ident),*) => {
         match $s.name.as_str() {
-            $(stringify!($f) => { $t.$f += $s.delta; imp::mark(); })*
+            $(stringify!($f) => { $t.$f = ($t.$f as i64 + $s.delta) as _; imp::mark(); })*
             _ => {}
         }
     };
@@ -71,7 +71,7 @@ pub fn timings(t: &mut Timings) {
         fields!(
             t, s, trcdrd, trcdwr, trcdtr, tras_min, tras_max, trp, trrd, trrefd, trtpsb, twr, twtr, twtrsb, trfcab, trfcpb, tko, trfmab, trfmpb, tref_i, tmrd, tmod,
             txp, tpd_max, tsr, tsleep, tslx, tcsp_pre, tcsp_post, tcatx, tdrfm_per_brc, tltltr, tltrtr, tird2ird, rck_hs_min, rck2lz, rck2hz, tmodrck,
-            tdcc, tdqe_post_ps, tcate_ps, tslx_cat_ps, rck_lz_ps, rck_hz_ps, cate2rck_ps, slxcat2rck_ps, aon_catx_ps, aon_slx_ps, catx_stop_ps
+            tdcc, tdqe_post_ps, tcate_ps, tslx_cat_ps, rck_lz_ps, rck_hz_ps, cate2rck_ps, slxcat2rck_ps, aon_catx_ps, aon_slx_ps, catx_stop_ps, tslx_ecs_ps, tcsp2ird_ecs_ps, tsrfslp_ps, thsleep_ps, tslxfc_ps, tvs_ps, txhp_ps, txsh_ps, tpgm_ps, tpgmpst_ps, tref_ecs_pde
         );
     }
 }

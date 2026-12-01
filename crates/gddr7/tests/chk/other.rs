@@ -636,7 +636,21 @@ pub fn mode_registers(cov: &mut Cover) {
         };
         assert!(run(c.clone(), 1 << 9).contains(&Rule::mr_combination));
         cov.neg(Rule::mr_combination);
-        assert!(!run(cfg(143), 1 << 9).contains(&Rule::mr_combination));
+        // the control: a supporting device in NRZ mode with Severity on, no CRC / poison (MR5 note 5)
+        let ok = {
+            let mut b = Bench::new(cfg(143));
+            let l = Bench::default_lats(b.dev.timings());
+            b.bring_up(&l, &[]);
+            b.take_violations();
+            let cy = b.cyc + 3;
+            b.row(cy, RowCmd::Mrs { mr: 0, op: 1 << 9 });
+            b.row(cy + 40, RowCmd::Mrs { mr: 5, op: 1 << 9 });
+            b.nop_frames(2);
+            rules(&mut b)
+        };
+        assert!(!ok.contains(&Rule::mr_combination), "SEV2ERR with its prerequisites: {:?}", ok.iter().map(|r| r.name()).collect::<Vec<_>>());
+        // and the prerequisites are checked: SEV2ERR in PAM3 mode with CRC on
+        assert!(run(cfg(143), 1 << 9).contains(&Rule::mr_combination));
         cov.pos(Rule::mr_combination);
     }
 }
@@ -1293,4 +1307,619 @@ pub fn item3(cov: &mut Cover) {
     assert_eq!(e188, e189, "a sample on or after the limit is echoed");
     assert_eq!(e187, e188 + 4, "a sample 1 ps before tSLX_CAT is not echoed: the next group is the first");
     cov.pos(Rule::tDCC);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- Auto ECS (§7.2.6)
+
+const ECS_ON: u16 = 1 << 11;
+const TCSP2IRD_BOUNDARY: u64 = 250; // ps: the phase of the IRD sample against the guard (a quarter WCK cycle at 250 ps), so a +-1 ps limit moves it
+
+/// 32 Gb channel (the shortest tECSint = 0.64 ms), tWCK 500 ps, Auto ECS on; 9 x tECSint after the last REFab with TR = L.
+fn tecsint(delta: i64) -> Vec<Rule> {
+    let mut c = cfg(500);
+    c = Config::new(500, Density::Gb32).unwrap_or(c);
+    let mut b = Bench::new(c);
+    let lats = Bench::default_lats(b.dev.timings());
+    b.bring_up(&lats, &[(22, ECS_ON)]);
+    b.take_violations();
+    let base = refresh_base(&mut b);
+    let tm = b.dev.timings().clone();
+    let m = 9 * tm.tecsint_ps / tm.tck4_ps as i64;
+    b.idle_to(base + m + delta + 1);
+    rules(&mut b)
+}
+
+/// A REFab with TR = H does not count as an ECS credit.
+fn tecsint_tr_high() -> Vec<Rule> {
+    let c = Config::new(500, Density::Gb32).unwrap();
+    let mut b = Bench::new(c);
+    let lats = Bench::default_lats(b.dev.timings());
+    b.bring_up(&lats, &[(22, ECS_ON)]);
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let m = 9 * tm.tecsint_ps / tm.tck4_ps as i64;
+    let base = b.cyc + 3;
+    b.row(base + m - 4, RowCmd::Refab { tr: true });
+    b.idle_to(base + m + 8);
+    rules(&mut b)
+}
+
+/// MR22 written with a different ECS_ON after the first ECS operation: only legal together with the ECS reset.
+fn ecs_mr(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(22, ECS_ON)]);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Refab { tr: false });
+    let trfc = b.dev.timings().trfcab;
+    b.idle_to(c + trfc + 4);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Mrs { mr: 22, op: if delta == 0 { 1 << 10 } else { 0 } });
+    b.nop_frames(40);
+    rules(&mut b)
+}
+
+/// SRSE with Auto ECS on and SRSLX2CAT = 1: the CSP comes tSLX_ECS (+ `dp` ps) after the first WCK edge of the CA0 low pulse.
+fn srse_to_csp(dp: i64) -> Bench {
+    let (mut b, _) = fresh(250, &[(22, ECS_ON), (0, 1 << 6)]);
+    let tm = b.dev.timings().clone();
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Srse);
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    let tck4 = tm.tck4_ps;
+    let start = enter + tm.tsleep as u64 * tck4;
+    b.advance(start - b.t);
+    b.pins.ca[0] = Level::M1;
+    b.eval();
+    b.advance(tm.tslx as u64 * tck4);
+    b.pins.ca[0] = Level::P1;
+    b.eval();
+    b.advance((tm.tslx_ecs_ps - tm.tslx * tck4 as i64 + dp - (b.twck / 4) as i64) as u64);
+    let csp = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
+    for c in 0..4 {
+        b.cycle(csp[c].map(Level::from_bit));
+    }
+    b.cyc = b.n / 4;
+    b
+}
+
+fn tslx_ecs(dp: i64) -> Vec<Rule> {
+    let mut b = srse_to_csp(dp);
+    b.nop_frames(4);
+    rules(&mut b)
+}
+
+/// The IRD of an ECS log register `k` CK4 cycles after the CSP frame of an ECS enabled self refresh sleep exit.
+fn tcsp2ird(k: i64) -> Vec<Rule> {
+    tcsp2ird_shift(k, 0)
+}
+
+/// As `tcsp2ird`, with the bench time shifted by `shift` ps before the IRD frames (ps resolution of the guard).
+fn tcsp2ird_shift(k: i64, shift: u64) -> Vec<Rule> {
+    let mut b = srse_to_csp(0);
+    let c_csp = b.cyc - 1;
+    b.take_violations();
+    b.advance(shift);
+    b.col(c_csp + k, ColCmd::Ird { ira: 24 });
+    b.nop_frames(40);
+    rules(&mut b)
+}
+
+pub fn ecs(cov: &mut Cover) {
+    pair(cov, Rule::tECSint, 1, &tecsint);
+    let tr_high = tecsint_tr_high();
+    assert!(tr_high.contains(&Rule::tECSint), "REFab with TR = H gives no ECS credit: {tr_high:?}");
+    pair(cov, Rule::ECS_mr, 1, &ecs_mr);
+    pair(cov, Rule::tSLX_ECS, -1, &tslx_ecs);
+    // tCSP2IRD_ECS = 200 ns = 200 nCK4 at tWCK 250 ps: the first IRD that is not reported is the one at the limit (within the frame phase of the CSP)
+    let first_ok = (150..260).find(|&k| !tcsp2ird(k).contains(&Rule::tCSP2IRD_ECS)).expect("an IRD far enough after the CSP");
+    assert!(tcsp2ird(first_ok - 1).contains(&Rule::tCSP2IRD_ECS), "one cycle earlier is reported");
+    let lim = Bench::new(cfg(250)).dev.timings().tcsp2ird_ecs_ps / 1000;
+    assert!((lim..=lim + 2).contains(&first_ok), "first legal IRD {first_ok} cycles after the CSP, limit {lim} nCK4");
+    // ps resolution: the smallest shift (within one cycle) at which the IRD one cycle before is not reported (binary search)
+    let (mut lo, mut hi) = (0u64, 1000u64);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if tcsp2ird_shift(first_ok - 1, mid).contains(&Rule::tCSP2IRD_ECS) { lo = mid + 1 } else { hi = mid }
+    }
+    eprintln!("tCSP2IRD_ECS boundary shift {lo}");
+    assert_eq!(lo, TCSP2IRD_BOUNDARY, "the guard boundary moved: tCSP2IRD_ECS changed");
+    cov.neg(Rule::tCSP2IRD_ECS);
+    cov.pos(Rule::tCSP2IRD_ECS);
+    // tREF_ECS_PDE: REFab with TR = L and Auto ECS on, PDE 8 nCK4 later
+    pair(cov, Rule::tREFPDE, -1, &|d| {
+        let (mut b, _) = fresh(250, &[(22, ECS_ON)]);
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Refab { tr: false });
+        let lim = b.dev.timings().tref_ecs_pde;
+        b.row(c + lim + d, RowCmd::Pde);
+        b.nop_frames(14);
+        rules(&mut b)
+    });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- hPPR (§7.7)
+
+use gddr7::mgmt::{HPPR_KEYS, Feat};
+
+/// Variants of the hPPR procedure; every field is the one deviation from the legal procedure.
+#[derive(Clone, Copy, Default)]
+struct Hp {
+    /// ps added to the ACT -> PRE time (tPGM), the PRE -> exit time in nCK4 (tPGM_Exit), the exit -> next command time in ps (tPGMPST)
+    d_pgm: i64,
+    d_exit: i64,
+    d_pst: i64,
+    /// an REFab inside the guard key sequence
+    interrupt: bool,
+    /// a RD instead of the ACT after the guard key
+    rd_after_key: bool,
+    /// a bank open at the entry
+    open_bank: bool,
+    /// no hPPR resource in the bank
+    no_resource: bool,
+    /// a normal ACT after the exit instead of the next guard key (tPGMPST waited)
+    act_after: bool,
+    /// the wrong second key
+    wrong_key: bool,
+    /// WCK period (ps)
+    twck: u32,
+}
+
+fn hppr_run(h: Hp) -> Vec<Rule> {
+    let twck = if h.twck == 0 { 500 } else { h.twck };
+    let mut c = cfg(twck);
+    c.options.feat = Feat { hppr_mask: if h.no_resource { 0 } else { 0xffff }, ..Feat::default() };
+    let mut b = Bench::new(c);
+    let lats = Bench::default_lats(b.dev.timings());
+    b.bring_up(&lats, &[]);
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let tck4 = tm.tck4_ps as i64;
+    let mut cy = b.cyc + 4;
+    if h.open_bank {
+        b.row(cy, RowCmd::Act { bank: 2, row: 9 });
+        cy += tm.trcdrd + 2;
+    }
+    for k in 0..4 {
+        let op = if h.wrong_key && k == 1 { HPPR_KEYS[2] } else { HPPR_KEYS[k] };
+        b.row(cy, RowCmd::Mrs { mr: 31, op });
+        if h.interrupt && k == 1 {
+            b.row(cy + tm.tmrd + 1, RowCmd::Refab { tr: false });
+            cy += tm.trfcab;
+        }
+        cy += if k == 3 { tm.tmod } else { tm.tmrd } + 1;
+        if h.interrupt && k == 1 || h.wrong_key && k == 1 {
+            return rules(&mut b);
+        }
+    }
+    if h.rd_after_key {
+        b.col(cy, ColCmd::Rd { bank: 5, col: 0, ap: false });
+        b.nop_frames(8);
+        return rules(&mut b);
+    }
+    b.row(cy, RowCmd::Act { bank: 5, row: 0x123 });
+    let m = 40;
+    let x = tm.tpgm_ps as i64 - m * tck4 + h.d_pgm;
+    b.advance(x as u64);
+    let c_pre = cy + m;
+    b.row(c_pre, RowCmd::Preab);
+    let c_exit = c_pre + tm.trp + h.d_exit;
+    b.row(c_exit, RowCmd::Mrs { mr: 31, op: 0 });
+    // tPGMPST (500 us): the next command
+    let m2 = 8;
+    let x2 = tm.tpgmpst_ps as i64 - m2 * tck4 + h.d_pst;
+    b.advance(x2 as u64);
+    if h.act_after {
+        b.row(c_exit + m2, RowCmd::Act { bank: 1, row: 4 });
+    } else {
+        b.row(c_exit + m2, RowCmd::Mrs { mr: 31, op: HPPR_KEYS[0] });
+    }
+    b.nop_frames(6);
+    rules(&mut b)
+}
+
+pub fn hppr(cov: &mut Cover) {
+    let legal = hppr_run(Hp::default());
+    assert!(legal.is_empty(), "the legal hPPR procedure reports {:?}", legal.iter().map(|r| r.name()).collect::<Vec<_>>());
+    let need = |name: &str, r: Rule, bad: Vec<Rule>, ok: Vec<Rule>, cov: &mut Cover| {
+        assert!(bad.contains(&r), "{name}: not reported on the violating side: {:?}", bad.iter().map(|x| x.name()).collect::<Vec<_>>());
+        assert!(!ok.contains(&r), "{name}: reported at the limit: {:?}", ok.iter().map(|x| x.name()).collect::<Vec<_>>());
+        cov.neg(r);
+        cov.pos(r);
+    };
+    need("tPGM", Rule::tPGM, hppr_run(Hp { d_pgm: -1, ..Hp::default() }), legal.clone(), cov);
+    need("tPGM_Exit", Rule::tPGM_Exit, hppr_run(Hp { d_exit: -1, ..Hp::default() }), legal.clone(), cov);
+    need("tPGMPST", Rule::tPGMPST, hppr_run(Hp { d_pst: -1, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(guard) interrupt", Rule::hppr_guard, hppr_run(Hp { interrupt: true, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(guard) key", Rule::hppr_guard, hppr_run(Hp { wrong_key: true, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(seq)", Rule::hppr_seq, hppr_run(Hp { rd_after_key: true, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(state)", Rule::hppr_state, hppr_run(Hp { open_bank: true, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(resource)", Rule::hppr_resource, hppr_run(Hp { no_resource: true, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(reset)", Rule::hppr_reset, hppr_run(Hp { act_after: true, ..Hp::default() }), legal.clone(), cov);
+    // fWCKPGM: WCK at 250 ps (4 GHz) is outside 200 - 2000 MHz
+    need("fWCKPGM", Rule::fWCKPGM, hppr_run(Hp { twck: 250, ..Hp::default() }), legal.clone(), cov);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- refresh management (§6.13)
+
+fn act_pre_d(b: &mut Bench, bank: u8, row: u32, drfm_bit: bool) {
+    let tm = b.dev.timings().clone();
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Act { bank, row });
+    let c2 = c + tm.tras_min.max(20) + 4;
+    b.row(c2, RowCmd::Prepb { bank, drfm: drfm_bit });
+    b.idle_to(c2 + tm.trp + 4);
+}
+
+fn rfm_bench(feat: gddr7::mgmt::Feat, extra: &[(u8, u16)]) -> Bench {
+    let mut c = cfg(250);
+    c.options.feat = feat;
+    let mut b = Bench::new(c);
+    let lats = Bench::default_lats(b.dev.timings());
+    b.bring_up(&lats, extra);
+    b.take_violations();
+    b
+}
+
+/// RAAMMT = 6 x 16 = 96 (generic device): the 96th ACT reaches it, the 97th would exceed it.
+fn raammt(delta: i64) -> Vec<Rule> {
+    let mut b = rfm_bench(Default::default(), &[]);
+    for i in 0..(96 + delta) {
+        act_pre_d(&mut b, 3, i as u32, true);
+    }
+    rules(&mut b)
+}
+
+/// The ARFM level changes only with all RAA counts at 0.
+fn raa_arfm(delta: i64) -> Vec<Rule> {
+    let mut b = rfm_bench(gddr7::mgmt::Feat::parse("arfm=0:0:0+3:1:1+6:3:0").unwrap(), &[]);
+    act_pre_d(&mut b, 0, 1, true);
+    if delta == 0 {
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Rfmab);
+        b.idle_to(c + b.dev.timings().trfmab + 4);
+    }
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Mrs { mr: 8, op: 2 });
+    b.nop_frames(40);
+    rules(&mut b)
+}
+
+/// tDRFM = 2 x BRC x tRRF = 4 x 60 ns after a DRFMpb: an ACT to another bank at tDRFM + `delta` nCK4.
+fn tdrfm(delta: i64) -> Vec<Rule> {
+    let mut b = rfm_bench(Default::default(), &[(8, 4)]);
+    act_pre_d(&mut b, 6, 0x42, false);
+    let tm = b.dev.timings().clone();
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Rfmpb { bank: 6, drfm: false });
+    let lim = tm.tdrfm_per_brc * 2;
+    b.row(c + lim + delta, RowCmd::Act { bank: 1, row: 1 });
+    b.nop_frames(40);
+    rules(&mut b)
+}
+
+/// At most 1024 DRFMpb to one bank / row within tREF.
+fn drfm_rate(delta: i64) -> Vec<Rule> {
+    let mut b = rfm_bench(Default::default(), &[(8, 4)]);
+    let tm = b.dev.timings().clone();
+    let mut all = Vec::new();
+    for i in 0..(1024 + delta) {
+        act_pre_d(&mut b, 6, 0x42, false);
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Rfmpb { bank: 6, drfm: false });
+        b.idle_to(c + tm.tdrfm_per_brc * 2 + 2);
+        if i % 8 == 7 {
+            let c = b.cyc + 3;
+            b.row(c, RowCmd::Rfmpb { bank: 6, drfm: true });
+            b.idle_to(c + tm.trfmpb + 2);
+        }
+        all.extend(rules(&mut b));
+    }
+    all
+}
+
+/// REFab at least every tABREF = 1 ms while the auto calibration is on.
+fn tabref(delta: i64) -> Vec<Rule> {
+    let mut b = rfm_bench(Default::default(), &[]);
+    let base = refresh_base(&mut b);
+    let tm = b.dev.timings().clone();
+    let m = 1_000_000_000 / tm.tck4_ps as i64;
+    b.idle_to(base + m + delta + 1);
+    rules(&mut b)
+}
+
+pub fn rfm(cov: &mut Cover) {
+    pair(cov, Rule::RAAMMT, 1, &raammt);
+    pair(cov, Rule::RAA_arfm, 1, &raa_arfm);
+    pair(cov, Rule::tDRFM, -1, &tdrfm);
+    pair(cov, Rule::DRFM_rate, 1, &drfm_rate);
+    pair(cov, Rule::tABREF, 1, &tabref);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- ERR users, CSP feedback (§2.11, §7.6)
+
+/// A CSP with a CA parity error after a sleep exit (CAPAR on, CAPAR2ERR = 3, CAPARBLK as given), then a retry `delta` ps after the limit
+/// max(CAPAR2ERR + 1 tCK4, tCSP_ACK_POST).
+fn csp_retry(delta: i64, blk: bool) -> Vec<Rule> {
+    let op = 1 | (blk as u16) << 1 | 3 << 8 | 1 << 2;
+    let (mut b, _) = fresh(250, &[(0, 1 << 5), (15, op)]);
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sle);
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    let tck4 = tm.tck4_ps;
+    let start = enter + tm.tsleep as u64 * tck4;
+    b.advance(start - b.t);
+    b.pins.ca[0] = Level::M1;
+    b.eval();
+    b.advance(tm.tslx as u64 * tck4);
+    b.pins.ca[0] = Level::P1;
+    b.eval();
+    b.advance(tm.tcsp_pre as u64 * tck4 - (b.twck / 4) + 4 * tck4);
+    // the CSP with a parity error: the last cycle carries CA4 low instead of high
+    let bad = [[true, false, true, false, true], [true; 5], [true; 5], [true, true, true, true, false]];
+    for c in 0..4 {
+        b.cycle(bad[c].map(Level::from_bit));
+    }
+    if blk {
+        assert_eq!(b.dev.state(), St::CaTrain, "CAPARBLK on: the CSP with the parity error sends the device into CA training");
+        return vec![Rule::CSP_retry];
+    }
+    let lim = ((3 + 1) * tck4 as i64).max(tm.tcsp_ack_post_ps);
+    b.advance((lim + delta - 4 * b.twck as i64) as u64);
+    let good = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
+    for c in 0..4 {
+        b.cycle(good[c].map(Level::from_bit));
+    }
+    b.nop_frames(4);
+    rules(&mut b)
+}
+
+/// A NOP2 frame with a CA parity error while waiting for the CSP, then the CSP `delta` ps from the limit CAPAR2ERR + 2 tCK4.
+fn capar2csp(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(0, 1 << 5), (15, 1 | 3 << 8)]);
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let tck4 = tm.tck4_ps;
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sle);
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    b.advance(enter + tm.tsleep as u64 * tck4 - b.t);
+    b.pins.ca[0] = Level::M1;
+    b.eval();
+    b.advance(tm.tslx as u64 * tck4);
+    b.pins.ca[0] = Level::P1;
+    b.eval();
+    b.advance(tm.tcsp_pre as u64 * tck4 + 8 * tck4);
+    while b.n % 4 != 0 {
+        b.cycle([Level::P1; 5]);
+    }
+    let bad = [[true; 5], [true; 5], [true; 5], [true, true, true, true, false]];
+    for c in 0..4 {
+        b.cycle(bad[c].map(Level::from_bit));
+    }
+    let t_err = b.t - b.twck + b.twck / 4; // the rising edge of the last cycle of the frame
+    let lim = ((3 + 2) * tck4) as i64;
+    let target = t_err as i64 + lim + delta;
+    // the CSP samples its first cycle at the rising edge: the cycle of the CSP starts a quarter before it
+    let wait = target - b.t as i64 - (b.twck / 4) as i64;
+    b.advance(wait.max(0) as u64);
+    let csp = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
+    for c in 0..4 {
+        b.cycle(csp[c].map(Level::from_bit));
+    }
+    b.nop_frames(4);
+    rules(&mut b)
+}
+
+pub fn csp_fb(cov: &mut Cover) {
+    pair(cov, Rule::tCAPAR2CSP, -1, &capar2csp);
+    pair(cov, Rule::CSP_retry, -1, &|d| csp_retry(d, false));
+    // CAPARBLK on: the device entered CA training itself, a retry is not allowed
+    assert!(csp_retry(0, true).contains(&Rule::CSP_retry));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- ECC engine test mode (§7.3)
+
+/// A bench in the test mode (Severity on).
+fn ecctm_bench() -> (Bench, Lats) {
+    let (mut b, l) = fresh(143, &[]);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Mrs { mr: 0, op: (1 << 8) | (1 << 9) });
+    b.idle_to(c + b.dev.timings().tmod + 2);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Mrs { mr: 30, op: 1 });
+    b.idle_to(c + b.dev.timings().tmod + 2);
+    b.take_violations();
+    (b, l)
+}
+
+/// One WR and one RD (column `rd_col`), optionally without the WR.
+fn ecctm_run(with_wr: bool, rd_col: u8, act: bool) -> Vec<Rule> {
+    let (mut b, l) = ecctm_bench();
+    let tm = b.dev.timings().clone();
+    if act {
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Act { bank: 1, row: 1 });
+        b.idle_to(c + 30);
+    }
+    let mut cr = b.cyc + 3;
+    if with_wr {
+        let cw = b.cyc + 3;
+        b.col(cw, ColCmd::Wr { bank: 2, col: 3, ap: false });
+        b.plan_pam3(cw + l.wl as i64, &encode_pam3(&[0; 8], Md::default(), false));
+        cr = cw + l.wl as i64 + 2 + tm.twtrsb + 4;
+    }
+    b.col(cr, ColCmd::Rd { bank: 2, col: rd_col, ap: false });
+    b.idle_to(cr + (l.rl + l.dqerl) as i64 + 8);
+    rules(&mut b)
+}
+
+pub fn ecctm(cov: &mut Cover) {
+    pair(cov, Rule::ecctm_cmd, 1, &|d| ecctm_run(true, 3, d != 0));
+    pair(cov, Rule::ecctm_seq, 1, &|d| ecctm_run(d == 0, 3, false));
+    pair(cov, Rule::ecctm_addr, 1, &|d| ecctm_run(true, 3 + d as u8, false));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- CAOSC (§5.5.2)
+
+fn caosc_run(second_start: bool, delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[]);
+    let lim = b.dev.timings().tcaosc_ps / b.dev.timings().tck4_ps as i64;
+    let c0 = b.cyc + 3;
+    b.row(c0, RowCmd::Mrs { mr: 23, op: 1 << 6 });
+    let c1 = c0 + 60;
+    b.row(c1, RowCmd::Mrs { mr: 23, op: 0 });
+    if second_start {
+        b.row(c1 + lim + delta, RowCmd::Mrs { mr: 23, op: 1 << 6 });
+    } else {
+        b.col(c1 + lim + delta, ColCmd::Ird { ira: 40 });
+    }
+    b.nop_frames(40);
+    rules(&mut b)
+}
+
+pub fn caosc(cov: &mut Cover) {
+    pair(cov, Rule::tCAOSCO, -1, &|d| caosc_run(false, d));
+    pair(cov, Rule::tCAOSCINT, -1, &|d| caosc_run(true, d));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- hibernate, sleep exit refinements, DVS (§6.15, §6.18)
+
+#[derive(Clone, Copy, Default)]
+struct Sl {
+    /// SRSE with the Hibernate bit / SLE issued in self refresh
+    hib: bool,
+    from_sr: bool,
+    /// ps added to tHSLEEP (SRSE -> first CA0 low), tXHP (pulse width), tXSH (hibernate exit -> second CA0 low), tSRFSLP (plain SRSE exit), tSLXFC (CSP position), tVS
+    d_hs: i64,
+    d_xhp: i64,
+    d_xsh: i64,
+    d_srf: i64,
+    d_fc: i64,
+    d_vs: i64,
+    /// a WCK frequency change (MR12 code) / a VDD range change before the entry
+    fchange: bool,
+    vchange: bool,
+}
+
+fn sleep_variant(v: Sl) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(0, 1 << 6)]);
+    if v.fchange {
+        let c = b.cyc + 3;
+        let code = b.dev.mode_regs().r[12] & 0xff0;
+        b.row(c, RowCmd::Mrs { mr: 12, op: code + (1 << 4) });
+        b.idle_to(c + b.dev.timings().tmod + 4);
+    }
+    if v.vchange {
+        let c = b.cyc + 3;
+        let cur = b.dev.mode_regs().r[12];
+        b.row(c, RowCmd::Mrs { mr: 12, op: cur | 1 });
+        b.idle_to(c + b.dev.timings().tmod + 4);
+    }
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let tck4 = tm.tck4_ps;
+    if v.hib {
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Mrs { mr: 8, op: 1 << 11 });
+        b.idle_to(c + tm.tmod + 4);
+    }
+    let t0 = b.cyc + 4;
+    if v.from_sr {
+        b.row(t0, RowCmd::Sre { tr: true });
+        b.row(t0 + tm.tsr + 2, RowCmd::Sle);
+    } else {
+        b.row(t0, RowCmd::Srse);
+    }
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    let pulse = |b: &mut Bench, at: u64, w: u64| {
+        b.advance(at - b.t);
+        b.pins.ca[0] = Level::M1;
+        b.eval();
+        b.advance(w);
+        b.pins.ca[0] = Level::P1;
+        b.eval();
+    };
+    if v.hib {
+        let hs = tm.thsleep_ps;
+        pulse(&mut b, (enter as i64 + hs + v.d_hs) as u64, (tm.txhp_ps + v.d_xhp) as u64);
+        let t_hi = b.t;
+        pulse(&mut b, (t_hi as i64 + tm.txsh_ps + v.d_xsh) as u64, tm.tslx as u64 * tck4);
+    } else {
+        let srf = tm.tsrfslp_ps;
+        let vs = if v.vchange { b.dev.cpded_ps() + tm.tvs_ps } else { 0 };
+        let at = (enter as i64 + srf.max(vs) + if v.vchange { v.d_vs } else { v.d_srf }) as u64;
+        pulse(&mut b, at, tm.tslx as u64 * tck4);
+    }
+    let extra = if v.fchange { tm.tslxfc_ps + v.d_fc } else { 0 };
+    b.advance((tm.tcsp_pre as u64 * tck4) + extra.max(0) as u64 - (b.twck / 4));
+    let csp = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
+    for c in 0..4 {
+        b.cycle(csp[c].map(Level::from_bit));
+    }
+    b.nop_frames(4);
+    rules(&mut b)
+}
+
+pub fn sleeps(cov: &mut Cover) {
+    let hib = Sl { hib: true, ..Sl::default() };
+    let legal = sleep_variant(hib);
+    assert!(legal.is_empty(), "the legal hibernate sequence reports {:?}", legal.iter().map(|r| r.name()).collect::<Vec<_>>());
+    let need = |r: Rule, bad: Vec<Rule>, cov: &mut Cover| {
+        assert!(bad.contains(&r), "{}: not reported: {:?}", r.name(), bad.iter().map(|x| x.name()).collect::<Vec<_>>());
+        cov.neg(r);
+        cov.pos(r);
+    };
+    need(Rule::tHSLEEP, sleep_variant(Sl { d_hs: -1, ..hib }), cov);
+    need(Rule::tXHP, sleep_variant(Sl { d_xhp: -1, ..hib }), cov);
+    need(Rule::tXSH, sleep_variant(Sl { d_xsh: -1, ..hib }), cov);
+    // SLE issued in self refresh also hibernates
+    let from_sr = Sl { from_sr: true, ..hib };
+    let fr = sleep_variant(from_sr);
+    assert!(fr.is_empty(), "SLE in self refresh: {:?}", fr.iter().map(|r| r.name()).collect::<Vec<_>>());
+    assert!(sleep_variant(Sl { d_xsh: -1, ..from_sr }).contains(&Rule::tXSH));
+    // tSRFSLP of a plain self refresh sleep
+    let plain = Sl::default();
+    assert!(sleep_variant(plain).is_empty(), "{:?}", sleep_variant(plain).iter().map(|r| r.name()).collect::<Vec<_>>());
+    need(Rule::tSRFSLP, sleep_variant(Sl { d_srf: -1, ..plain }), cov);
+    // tSLXFC after a WCK frequency change
+    let fc = Sl { fchange: true, ..plain };
+    assert!(!sleep_variant(fc).contains(&Rule::tSLXFC));
+    need(Rule::tSLXFC, sleep_variant(Sl { d_fc: -1, ..fc }), cov);
+    // tVS after a supply range change
+    let vs = Sl { vchange: true, ..plain };
+    assert!(!sleep_variant(vs).contains(&Rule::tVS));
+    need(Rule::tVS, sleep_variant(Sl { d_vs: -1, ..vs }), cov);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- Data Path Protection (§7.8)
+
+fn dpp_write(bad: bool) -> Vec<Rule> {
+    let mut c = cfg(143);
+    c.options.feat = gddr7::mgmt::Feat::parse("dpp=1").unwrap();
+    let mut b = Bench::new(c);
+    let l = Bench::default_lats(b.dev.timings());
+    b.bring_up(&l, &[]);
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let c0 = b.cyc + 3;
+    b.row(c0, RowCmd::Mrs { mr: 0, op: (1 << 8) | (1 << 9) | (1 << 4) });
+    b.row(c0 + tm.tmod + 2, RowCmd::Mrs { mr: 8, op: 1 << 8 });
+    let c1 = c0 + 2 * tm.tmod + 6;
+    b.row(c1, RowCmd::Act { bank: 3, row: 7 });
+    let cw = c1 + tm.trcdwr + 2;
+    b.col(cw, ColCmd::Wr { bank: 3, col: 5, ap: false });
+    let d: [u32; 8] = std::array::from_fn(|i| 0x0f0f_1234u32.wrapping_mul(i as u32 + 3));
+    let par = dpp_parity(&d, false, true) ^ bad;
+    b.plan_pam3(cw + l.wl as i64, &encode_pam3_dpp(&d, false, false, Some(par), true));
+    b.idle_to(cw + l.wl as i64 + 2 + l.wrcrc2err as i64 + 6);
+    rules(&mut b)
+}
+
+pub fn dpp(cov: &mut Cover) {
+    pair(cov, Rule::dpp_error, 1, &|d| dpp_write(d != 0));
 }

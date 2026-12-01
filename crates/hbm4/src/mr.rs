@@ -95,6 +95,9 @@ impl ModeRegisters {
 }
 
 /// Is `a` a legal MR0..19 write for this device? Returns the violated rule and why (the first problem found). `old` is the register file before.
+/// fCKDCA = 1200 MHz: the largest tCK (fs, rounded down from 833.33 ps) at which a DCA code or the DCM may be used.
+pub const FCKDCA_TCK_MAX_FS: u64 = 833_333;
+
 pub fn check_write(cfg: &Config, id: &DeviceId, t: &Timings, old: &ModeRegisters, ma: u8, op: u8) -> Option<(Rule, String)> {
     let r = |m: String| Some((Rule::mr_reserved, m));
     if ma > 19 {
@@ -160,8 +163,8 @@ pub fn check_write(cfg: &Config, id: &DeviceId, t: &Timings, old: &ModeRegisters
             if (op >> 3) & 7 > 3 || op & 7 > 3 {
                 return r("MR6 driver strength code reserved".into());
             }
-            if op & 0x40 != 0 && t.tck_fs > 1_000_000_000_000_000 / 1_200_000_000 {
-                return Some((Rule::mr_combination, "DCM needs fCK >= fCKDCA (1200 MHz)".into()));
+            if op & 0x40 != 0 && t.tck_fs > FCKDCA_TCK_MAX_FS {
+                return Some((Rule::fCKDCA, "DCM needs fCK >= fCKDCA (1200 MHz)".into()));
             }
         }
         7 => {
@@ -205,10 +208,18 @@ pub fn check_write(cfg: &Config, id: &DeviceId, t: &Timings, old: &ModeRegisters
             if op & 0xf == 8 || op >> 4 == 8 {
                 return r("DCA code 1000 reserved".into());
             }
+            // a DCA code other than 0000 needs fCK >= fCKDCA (Table 108 note 36)
+            if op != old.raw[ma as usize] && op != 0 && t.tck_fs > FCKDCA_TCK_MAX_FS {
+                return Some((Rule::fCKDCA, format!("MR{ma} DCA code {op:#04x} needs fCK >= fCKDCA (1200 MHz)")));
+            }
         }
         11 => {
             if op & 0xf == 8 || op >> 4 == 8 {
                 return r("DCA code 1000 reserved".into());
+            }
+            // a DCA code other than 0000 needs fCK >= fCKDCA (Table 108 note 36)
+            if op != old.raw[ma as usize] && op != 0 && t.tck_fs > FCKDCA_TCK_MAX_FS {
+                return Some((Rule::fCKDCA, format!("MR{ma} DCA code {op:#04x} needs fCK >= fCKDCA (1200 MHz)")));
             }
         }
         13 | 14 | 18 => {

@@ -116,7 +116,9 @@ CFG
     add lg16 "16 DIR -m legacy -o tRC=56000 $C"
     add lg10 "10 DIR -m legacy -f '--nobg --bl 4' -o tRC=56000 $C"
     add pc20_faw "20 DIR -m pc -o 'tRC=56000;tRRDS=2000;tRRDL=3000' $C"
-    add pc20_port "20 DIR -m pc -f '--dbi-w 0 --dbi-r 0' -G PORT=1 -G HP=12000 -G INIT3_PS=120000000 -o tRC=56000 $C" ;;
+    add pc20_port "20 DIR -m pc -f '--dbi-w 0 --dbi-r 0' -G PORT=1 -G HP=12000 -G INIT3_PS=120000000 -o tRC=56000 $C"
+    # the loopback testbench (rtl/hbm2_ref_ctrl/tb_hbm2_lb.sv): deterministic, the seed does not change it
+    add pc20_lb "20 DIR -m pc -T rtl/hbm2_ref_ctrl/tb_hbm2_lb.sv -o tRC=56000" ;;
   hbm4)
     # as tools/hbm4/run_all.sh: die, height, rate, then the build arguments; every run is +NTXN=4000
     C="-G PD_EVERY=3 -G SR_EVERY=4"
@@ -126,7 +128,10 @@ CFG
     add feat_6400 "24 8 6400 DIR $C -G WDBI=1 -G RDBI=1 -G WPAR=1 -G RPAR=1 -G MD=1" "feat_6400|+NTXN=4000"
     add port_6400 "24 8 6400 DIR $C -G PORT=1 -G INIT3_US=40" "port_6400|+NTXN=4000"
     add port_row_6400 "24 8 6400 DIR $C -G PORT=2 -G INIT3_US=40" "port_row_6400|+NTXN=4000"
-    add sphbm4_6400 "24 8 6400 DIR -s $C" "sphbm4_6400|+NTXN=4000" ;;
+    add sphbm4_6400 "24 8 6400 DIR -s $C" "sphbm4_6400|+NTXN=4000"
+    # the loopback / DCM testbench (rtl/hbm4_ref_ctrl/tb_hbm4_lb.sv): deterministic, the seed does not change it
+    add lb_6400 "24 8 6400 DIR -T tb_hbm4_lb.sv" "lb_6400|+NTXN=4000"
+    add lbp_6400 "24 8 6400 DIR -T tb_hbm4_lb.sv -G WPAR=1 -G MD=1 -G PL=2" "lbp_6400|+NTXN=4000" ;;
   hbm3)
     C="-G NTXN=1500 -G PD_EVERY=7 -G SR_EVERY=11 -G MRS_EVERY=9"
     for r in 48 52 56 60 64 68 72 76 80; do add "r$r" "$r DIR $C"; done
@@ -134,7 +139,9 @@ CFG
     add r80_feat4 "80 DIR $C -f '--wdbi --rdbi --wpar --rpar --pl 4 --capar --md --sevr'"
     add r64_h4 "64 DIR $C -s 4 -d 8"; add r64_h12 "64 DIR $C -s 12 -d 16"; add r64_h16 "64 DIR $C -s 16 -d 32"
     add r72_pl "72 DIR $C -f '--wpar --rpar --pl 1 --wl 8 --rl 22'"
-    add r64_port "64 DIR $C -G PORT=1 -G INIT3_PS=80000000"; add r64_port_row "64 DIR $C -G PORT=2 -G INIT3_PS=80000000" ;;
+    add r64_port "64 DIR $C -G PORT=1 -G INIT3_PS=80000000"; add r64_port_row "64 DIR $C -G PORT=2 -G INIT3_PS=80000000"
+    # the loopback / DCM testbench (rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv): deterministic, the seed does not change it
+    add lb "64 DIR -T rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv -f '--wdbi --rdbi'"; add lb_par "64 DIR -T rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv -f '--wdbi --rdbi --wpar --rpar --pl 2 --md'" ;;
   *) echo "unknown family $FAM (ddr3 ddr4 ddr5 lpddr4 lpddr5 lpddr6 gddr6 gddr7 hbm2 hbm3 hbm4)"; exit 2 ;;
 esac
 FU=$(echo "$FAM" | tr a-z A-Z)

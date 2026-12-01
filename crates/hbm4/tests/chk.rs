@@ -281,7 +281,7 @@ fn unreachable_limits_are_silent_at_the_earliest_legal_position() {
 fn catalogue() {
     let have: BTreeSet<Rule> = cases().iter().map(|c| c.0).chain(pd::unreachable().iter().map(|c| c.0)).chain(refr::unreachable().iter().map(|c| c.0)).collect();
     // the IEEE 1500 port rules are run at the picosecond in chk_port.rs (`chk!(Rule::X, ...)`: one picosecond inside the limit and at the limit)
-    let port = include_str!("chk_port.rs");
+    let port = concat!(include_str!("chk_port.rs"), include_str!("chk_lb.rs"));
     let in_port = |r: &Rule| port.lines().any(|l| l.starts_with("chk!(") && l.contains(&format!("Rule::{r:?},")));
     let missing: Vec<&str> = Rule::ALL.iter().filter(|r| r.owner() == Owner::Core && !have.contains(r) && !in_port(r)).map(|r| r.name()).collect();
     assert!(missing.is_empty(), "rules without a case ({}): {:?}", missing.len(), missing);

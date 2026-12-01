@@ -184,6 +184,10 @@ impl Device {
         let in_pd = matches!(self.mode, Mode::PowerDown | Mode::SelfRefresh);
         let shallow = in_pd && self.hc >= self.pd_cmds_until_hc;
         self.pd_clock_edges += 1;
+        // the AWORD MISR modes turn the command decode off (§6.8.2 d)
+        if in_pd && self.lb.aw_en {
+            return self.lb_aword_edge(rising, p);
+        }
         // clock restart after a stop inside power-down / self refresh: valid clocks needed (tCKPDE / tCKSRE checked at stop, tCKPDX / tCKSRX at exit)
         if self.mode == Mode::Normal || !shallow {
             // setup
@@ -201,11 +205,28 @@ impl Device {
         }
         if shallow {
             // only R0 matters: LOW holds the mode, HIGH exits
+            let mut exited = false;
             if rising {
                 match p.r.get(0) {
-                    Some(true) => self.exit_pd(p),
+                    Some(true) => {
+                        self.exit_pd(p);
+                        exited = true;
+                    }
                     Some(false) => {}
                     None => self.report(Rule::x_cmd, None, "R0 is X/Z in power-down / self refresh".into()),
+                }
+            }
+            // the DWORD loopback modes read the column bus here (§6.8.2 c): RD, WR, CNOP and a few MRS
+            if self.lb_dword() && !exited {
+                if !p.c.is_known(0xff) {
+                    self.report(Rule::x_cmd, None, "column bus unknown at a CK edge in a DWORD loopback mode".into());
+                    self.col_r = None;
+                } else if rising {
+                    self.col_r = Some((now, p.c.val, 0, 0));
+                    self.col_hc = self.hc;
+                } else if let Some((t_r, c_r, _, _)) = self.col_r.take() {
+                    let col_hc = self.col_hc;
+                    self.lb_col_slot(t_r, col_hc, c_r, p.c.val);
                 }
             }
             return;
@@ -227,7 +248,7 @@ impl Device {
         }
     }
 
-    fn check_ca_parity(&mut self, rising: bool, p: &PinsIn) {
+    pub(crate) fn check_ca_parity(&mut self, rising: bool, p: &PinsIn) {
         if !self.parity_active() || p.r.unk != 0 || p.c.unk != 0 || p.apar.unk != 0 || p.arfu.unk != 0 {
             return;
         }
@@ -518,7 +539,7 @@ impl Device {
         }
     }
 
-    fn col_gate(&mut self, cmd: &'static str, hc_r: u64, _rd: bool) -> bool {
+    pub(crate) fn col_gate(&mut self, cmd: &'static str, hc_r: u64, _rd: bool) -> bool {
         if self.mode == Mode::InitPd {
             self.report_cmd(Rule::init_incomplete, Some(cmd), None, "command during initialization power-down".into());
             return false;

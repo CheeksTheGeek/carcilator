@@ -33,7 +33,7 @@ checked against the printed tables by KAT-GDDR7 (all 2048 rows of Table 8).
 profile DEFINED HERE (`gddr7::Profile`): one self-consistent set of ns values legal in every MR range; numbers the specification prints (tREFI 1.9 us, tRRF, tINIT*, tATS, ...)
 and every printed formula (tRC, tCCD = BL/8, tRTW, tWR / tWTR sums, tCPDED, tCATX, ...) are used exactly. A rule that depends on a profile value says so (`Rule::basis`).
 
-**GD5. Timing checker.** Every `timing.toml` parameter is classified (`rules::classify_param`): checked by a named rule (98 rules, each with its JESD239F citation), a device
+**GD5. Timing checker.** Every `timing.toml` parameter is classified (`rules::classify_param`): checked by a named rule (158 rules, each with its JESD239F citation), a device
 output, an analog quantity, a definition, or NOT checked (listed below). Violations are reported (default) or fatal (+GDDR7_STRICT); an access that violated a rule returns / stores X.
 The command-to-command delays are one table (`gap.rs`, Table 90 + Table 150 rows).
 
@@ -64,20 +64,62 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   tCATE2RCK = tCATE + tADR - tCK4, tSLXCAT2RCK = tSLX_CAT + tADR - tCK4, RCK(catx_stop) = the CK4-rate RCK stops within tCATX, RCK(sleep) = an always-on RCK is High-Z within tCPDED of SLE / SRSE) observe the
   generated waveform at its exact times; tRCK_ST and tRCK_HS found on the waveform are not reported again when the command-time rule of the same command already fired (one fault, one report).
   `Options::rck_defect` (`+GDDR7_RCK_DEFECT=<n>` under Carcilator) builds a device whose waveform is one step beyond one limit; CHK and E2E require exactly the rule of that limit and nothing at the limit.
-  Not modelled: the tRCKPST maximum (vendor, Table 88), tRCK_AON_SLX after a self refresh sleep exit with a frequency change (tSLXFC), tCAT_RCK2DQ.
+  Not modelled: the tRCKPST maximum (vendor, Table 88), tCAT_RCK2DQ. tRCK_AON_SLX after a sleep exit with a WCK frequency change is tSLX + tSLXFC + tCSP_PRE + tCSP_POST (Table 150 note 83).
 * DCC (MR8 OP[6:5], §5.6): rule tDCC (the hold MRS at least tDCC nCK4 after the start MRS; tDCC is a vendor cell, 20 nCK4 defined here); the correction itself is analog and not simulated.
 * CA training timing (§5.2): tDQE_POST = MAX(10 ns, 10 nCK4) is a checked rule (CA must stay valid after a DQE change); tCATE / tSLX_CAT (10 ns / 20 ns, vendor cells, defined here) are device outputs: the echo of the CA samples on DQ starts only from the first sample at or after the entry + tCATE.
-* ECC internals (the H-matrix is vendor specific, §7), ECS scheduling, hPPR, RFM / DRFM counters, SEV2ERR / DQE_HZ / DPP / CSP feedback, ECC engine test mode, CAOSC: not modelled.
-* Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
-* Frequency change through sleep is possible but the nCK4 limits are resolved for the configured rate only; DVS is not modelled.
-* Info Read: every IRA is decoded per Tables 76-87. Optional features the model does not implement read "not supported"; ECS logs, hPPR resources and CAOSC counts read "nothing logged" / "no resource"
-  (ECS, hPPR and CAOSC are not modelled); the manufacturer ID is the reserved code 0000B and the serial ID 0 unless set through `Options`.
+* ECC internals (the H-matrix is vendor specific, §7): the code is not modelled, a cell carries the number of injected array bit errors (1 corrected, 2 or more uncorrectable).
+* Auto ECS (§7.2.6, `crates/gddr7/src/mgmt.rs`): one ECS operation = one 272b code word (one stored burst) at an address counter that runs column, row, bank (a full wrap = one tECS period; DEFINED HERE: the
+  operation granule and, for the simulation, `Feat::ecs_scan` shrinks the counter's range and `Feat::ecs_interval_ps` scales tECSint). REFab with TR = L runs one operation; a self refresh with TR = L or a self refresh
+  sleep runs one per tECSint of its duration (defined here). A code word that was never written has no valid check bits and is skipped. Correctable = written back; uncorrectable = not written back (UEAL, CEAL
+  with the two ECS_LOG_RULES settings, UECL up to 15 rows per tECS period, flags and logs of IRA 16 / 18-24 with the IRA 24 read-out clearing the flags; unsupported UE count / column read 1111B / 11111111B).
+  Rules: tECSint (9 x tECSint without a REFab TR = L, the window DEFINED HERE like the refresh postponement; Table 112 says "average"), ECS(mr) (ECS_ON / ECS_LOG_RULES unchanged after the first operation unless
+  ECS_RESET), tSLX_ECS (CSP after an ECS enabled self refresh sleep exit; vendor cell, 100 ns defined here), tCSP2IRD_ECS (the ECS logs read earlier read X; vendor cell, 200 ns defined here), tREF_ECS_PDE
+  (REFab TR = L to PDE, 8 nCK4 defined here). tECSC is a device output (the log is updated by the REFab itself; tRFCab covers it).
+* hPPR (§7.7): the guard key of Table 126 (rules hPPR(guard)), ACT / PRE / MR31 OP11 = 0 in order (hPPR(seq)), banks idle and RCK stopped at the entry (hPPR(state)), a resource in the bank (hPPR(resource), IRA 25 / 26),
+  tPGM (2 s), tPGM_Exit (= tRP in time), tPGMPST (500 us), WCK 200 - 2000 MHz (fWCKPGM, measured from the WCK edges), RESET_n after the procedure (hPPR(reset)). A repair that observed tPGM and tPGM_Exit uses
+  the e-fuse of its bank (permanent: it survives RESET_n, IRA 25 / 26 and `Device::hppr().repaired`); an incomplete one does not (the specification leaves it open: defined here). The array is not retained during hPPR
+  (defined here: the whole array becomes unknown at the ACT) and no refresh deadline applies. The other channels of the chip are not modelled (one channel per device model). `Feat::hppr_tpgm_ps` scales tPGM for simulations.
+* Refresh management (§6.13, `device_mgmt.rs`): the generic device REQUIRES RFM (RAAIMT 16, RAAMMT 6 x, RAADEC 1.0 x, IRA 4 = 40H; defined here, `Feat::rfm` changes it, `rfm=0:..` = a device that executes RFM as
+  RNOP). Per-bank RAA count the host is held to: ACT +1, REFpb / RFMpb the bank and REFab / RFMab all banks -RAADEC x RAAIMT / -RAAIMT (floor 0), a bank with a DRFM sample gets no credit, self refresh
+  (sleep) of at least tRAASRF (100 ns, vendor cell defined here) resets the counts, entering / leaving gives no credit. Rules RAAMMT (no ACT at RAAMMT), RAA(arfm) (the ARFM level changes only with all counts 0; levels A - C
+  through `Feat::arfm`, IRA 4 - 7), tDRFM (2 x BRC x tRRF after a DRFMpb: no ACT / REF / RFM), DRFM(rate) (1024 DRFMpb to one bank / row per tREF; the window is DEFINED HERE as 32 ms, §6.13.2 names tREF without a
+  value), tABREF (a REFab at least every 1 ms while the calibration updates are on; classified from Table 150 note 66). DRFM: PREpb with the DRFM bit 0B and MR8 OP2 on samples the row (one per bank, kept in self refresh,
+  dropped when DRFM is disabled or by reset); an RFMpb with DRFM bit 0B and a sample is a DRFMpb (gives no RAA credit), without a sample a regular RFMpb. tREFIPB is the tREFI(postpone) rule.
+* ERR users (§2.11 Tables 12-14): SEV2ERR (MR5 OP9: the uncorrectable error of a read burst on ERR, trit 0, RL nCK4 after the read, tSEV2ERR = RL DEFINED HERE after Figure 103; DQE no longer carries it), DQE_HZ (MR5 OP10:
+  DQE High-Z), their combination rules (MR(combination): NRZ, no RDCRC / WRCRC / Poison / DPP, Severity on, DQE_HZ also with Severity off), ERR High-Z while none of CAPAR / WRCRC / SEV2ERR / DPP / CSP feedback uses it
+  and in sleep (released tMOD after the last feature is disabled). CSP feedback (§7.6): ERR = 0 from tCSP_ACK_PRE after a CATX / sleep exit until tCSP_ACK_POST after the acknowledged CSP (vendor cells, 20 ns
+  each, defined here), a CSP with a CA parity error is not recognised (ERR -1 after CAPAR2ERR; CAPARBLK sends the device into CA training), rule CSP(retry) = max(CAPAR2ERR + 1 tCK4, tCSP_ACK_POST) and CAPARBLK off.
+  A CSP that is lost without a parity error cannot be produced at the pins and is not modelled.
+* ECC engine test mode (§7.3, MR30 OP0 / OP1 / OP[7:2], `device_mgmt.rs`): WR is the error vector (the burst is not stored: the core is not accessed), RD after the WR of the same bank / column returns the outcome:
+  no error or one error (a data bit differing from CW0 / CW1, or the injected parity bit) the code word and NE / CE severity, two or more the input pattern and UE (Tables 116 / 117); CE is the trit 0 of the 2b1S
+  symbol (IRA 2 DQ2 = 0B, `Feat::ecc_eng_ce`, otherwise +1). Rules ECC_TM(cmd) (only WR / RD / MRS), ECC_TM(seq) (a single WR then a single RD), ECC_TM(addr) (same address); the entry needs Severity on, Poison and DPP
+  off (MR(combination)); ECC_PAR_SEL 10XXXXB is RFU (MR(reserved)). No ACT is needed (and none is legal). The two pass (ECC_2CH) variant is not required by this device (IRA 3 DQ4 = 1B). The symbol boundary
+  of the code word is vendor specific: the vector is the 256 data bits as written (defined here).
+* CAOSC (§5.5.2, MR23 OP6, IRA 40 - 42): Start CAOSC resets the count and runs the oscillator, Stop CAOSC latches it: count = elapsed time / the oscillator period (250 ps, vendor specific: DEFINED HERE), 23 bits
+  saturating, IRA 42 DQ7 = valid (not valid before the first run, while running and until tCAOSCO has passed). tCAOSCO and tCAOSCINT = MAX(40 ns, 8 nCK4) are checked.
+* Data Path Protection (§7.8, MR8 OP8, MR5 OP11, IRA 3 DQ7, IRA 15 DQ7; `pam3.rs` `encode_*_dpp` / `decode_*_dpp`): the device supports it with `Feat::dpp` (IRA 3 DQ7 = 0B, default off = DQ7 1B and MR8 OP8
+  is MR(combination)). The parity bit is the XOR of the 256 data bits (before the scrambler) and the poison bit, with the 3 remainder bits as 000B on a PAM3 poison transfer. PAM3: metadata symbol = Table 130
+  (SEV -1, parity 1 -> 0, parity 0 -> +1), poison = the invalid (0, 0) pair of the remainder 3b2S encoder on DQ4 (Table 131); NRZ: DQE beat 0 = SEV, 1 = parity, 2 = PSN (L = set, Table 133), beats 3 - 7 +1, the CRC covers the PSN beat
+  as input 161. Reads carry the corrected data's parity (inverted in DPP test mode); a write whose parity bit does not match is dropped, reported as ERR 0 after WRCRC2ERR (the code of a write CRC
+  error, Table 132; `Event::DppParity` is counted with the CRC errors by the Carcilator shell), rule DPP(parity), and sets IRA 15 DQ7 until it is read. The host codec (`Gddr7Codec`) has the DPP ports `enc_dpp`
+  and dec_f[7:6]. DPP is not combined with SEV2ERR (MR(combination)) and not with the ECC engine test mode. NRZ poison does not invalidate data bits (defined here: Table 131 is PAM3 only).
+* Hibernate and the sleep exit (§6.15, §6.15.1, §6.18, `device_mgmt.rs`): MR8 OP11 (self clearing) makes an SRSE, or an SLE issued in self refresh, a Hibernate Self Refresh Sleep; the first CA0 low pulse
+  (>= tXHP = 10 ns, after >= tHSLEEP, vendor cell 100 us defined here) leaves it for plain Self Refresh Sleep, which must last tXSH = 500 us before the exit pulse of tSLX; tSRFSLP (vendor cell, 200 ns
+  defined here) is the minimum of the plain Self Refresh Sleep. WCK frequency change: with MR12 OP[8:4] different from the clock the device runs at, tSLXFC (vendor cell, 100 ns defined here) follows tSLX before the CSP
+  / CA training and the always-on RCK restart limit grows by it; the device retunes all its nCK4 limits to the WCK period measured from the first two edges after the exit (the configured rate is the
+  rate at power-up only). DVS: a change of the VDD / VDDQ range (MR12 OP[3:0], the only trace a supply change leaves at the pins) between two CSPs needs tCPDED + tVS (vendor cell, 10 us) between the sleep
+  entry and its exit pulse (rule tVS, defined here). A WCK frequency change outside sleep is not reported (the initialisation switches from the 1 GHz rate to the operating rate after MR12 without a
+  sleep: the rule would need the §3.1 state machine). FD_FLAG postponement of MR10 - MR15 is not modelled. tSLX_CAT is a device output (the CA training echo start).
+* CA-training entry time (tCATE) and tDQE_POST are checked as before; Self Refresh with TR = H commands (MRS, IRD, data training, CATE: Table 103) are not modelled, so tSRE2LDFF / tSRE2RDTR / tSRE2WRTR stay unchecked.
+* Info Read: every IRA is decoded per Tables 76-87. The optional features are advertised as the options of `Options` / `Feat` have them (SEV2ERR, CSP feedback, scramble, DPP, ECS UE count / column logging,
+  RFM / ARFM, ECC_ENG_CE, hPPR resources per bank); defaults: not supported, except RFM which the generic device requires. ECS logs (IRA 16 / 18-24), the hPPR resources (IRA 25 / 26), the CAOSC count (IRA 40 - 42),
+  the write DPP parity error flag (IRA 15) and the RFM registers (IRA 4 - 7) read the state of the functions above; the manufacturer ID is the reserved code 0000B and the serial ID 0 unless set through `Options`.
 * tCCD / BL/8 cannot be violated through the pins (CA bus occupancy); its positive run executes, the negative one is listed (`NEG_UNREACHABLE`).
 
 ## Gates
 
 * KAT-GDDR7 (`crates/gddr7/tests/kat_pam3.rs`, `kat_ca.rs`): the PAM3 codes against pam3.toml, Table 75 against commands.toml, CABI / CAPAR.
-* CHK-GDDR7 (`tests/chk.rs`): for every one of the 98 rules a negative run (one nCK4 on the violating side: that rule is reported) and a positive run at exactly the limit; the delay
+* CHK-GDDR7 (`tests/chk.rs`): for every one of the 158 rules a negative run (one nCK4 on the violating side: that rule is reported) and a positive run at exactly the limit; the delay
   matrix at three data rates; the catalogue gate fails if a rule has no run or a timing.toml parameter is unclassified.
 * Device scenarios (`tests/features.rs`), mutation (`tools/gddr7/mutate.sh`, tools/gddr7/mutation-report.md).
 * E2E-GDDR7 (`tools/gddr7/run_all.sh`): a reference controller in SV drives the channel under Carcilator at several data rates / densities: init, training, random traffic with refresh,

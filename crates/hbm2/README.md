@@ -26,6 +26,8 @@ Tests: `tests/kat.rs` (tables), `tests/chk.rs` (every rule: negative one step in
 
 ## Not modelled (gaps)
 
+Every item below is vendor specific in JESD235D (cited in `docs/ref/hbm2/features.md`, "Items the specification leaves undefined"). The loopback modes (§6.9) are modelled.
+
 MBIST / SOFT_REPAIR / HARD_REPAIR / INTEST instructions (vendor specific lengths: stubs without array effect, see `docs/ref/hbm2/features.md`),
 the TRR data path beyond the command sequence rules, electrical levels, the microbump map. Defined-here values (JESD235D leaves the cell blank) are
 listed in `docs/ref/hbm2/timing.toml` and overridable.

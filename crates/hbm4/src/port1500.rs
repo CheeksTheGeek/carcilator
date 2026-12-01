@@ -21,6 +21,10 @@ pub mod op {
     pub const EXTEST_RX: u8 = 0x01;
     pub const EXTEST_TX: u8 = 0x02;
     pub const HBM_RESET: u8 = 0x05;
+    pub const DWORD_MISR: u8 = 0x09;
+    pub const AWORD_MISR: u8 = 0x0a;
+    pub const AWORD_MISR_CONFIG: u8 = 0x0d;
+    pub const READ_LFSR_COMPARE_STICKY: u8 = 0x11;
     pub const MBIST: u8 = 0x06;
     pub const SOFT_REPAIR: u8 = 0x07;
     pub const HARD_REPAIR: u8 = 0x08;
@@ -74,6 +78,10 @@ impl Wsp {
             | op::EXTEST_RX
             | op::EXTEST_TX
             | op::HBM_RESET
+            | op::DWORD_MISR
+            | op::AWORD_MISR
+            | op::AWORD_MISR_CONFIG
+            | op::READ_LFSR_COMPARE_STICKY
             | op::MBIST
             | op::SOFT_REPAIR
             | op::HARD_REPAIR
@@ -105,6 +113,10 @@ impl Wsp {
     pub fn wdr_len(&self, instr: u8) -> usize {
         match instr {
             op::DEVICE_ID => 182,
+            op::DWORD_MISR => 320,
+            op::AWORD_MISR => 38,
+            op::AWORD_MISR_CONFIG => 8,
+            op::READ_LFSR_COMPARE_STICKY => 99,
             op::TEMPERATURE => 9,
             op::MODE_REGISTER_DUMP_SET => 1607,
             op::SOFT_LANE_REPAIR | op::HARD_LANE_REPAIR => {
@@ -137,17 +149,49 @@ fn value_of(b: &[bool]) -> u128 {
 }
 
 impl Device {
-    /// The 182-bit DEVICE_ID (defined here: a fixed pattern of the configuration and the channel; never all zero or all one).
+    /// The 182-bit DEVICE_ID (Table 132): the feature bits, the RFM / ARFM / DRFM fields and the RAA thresholds of the default level and of the levels A - C from `DeviceId` (the
+    /// values the RFM logic uses), the density code of the stack (3.2), CHANNEL_AVAILABLE and the production data of `DeviceId`. Defined here: the production data (year, week, serial,
+    /// manufacturer, part number) and PPR_RA = 0.
     pub(crate) fn device_id_bits(&self) -> Vec<bool> {
-        let mut s = 0x9e37_79b9_7f4a_7c15u64 ^ (self.wsp.channel as u64) << 48 ^ self.cfg.tck_fs;
-        (0..182)
-            .map(|_| {
-                s ^= s << 13;
-                s ^= s >> 7;
-                s ^= s << 17;
-                s & 1 == 1
-            })
-            .collect()
+        let id = &self.cfg.options.dev_id;
+        let mut b = vec![false; 182];
+        let mut put = |lo: usize, n: usize, v: u64| {
+            for i in 0..n {
+                b[lo + i] = v >> i & 1 == 1;
+            }
+        };
+        put(181, 1, id.prog_rdqs_pst as u64);
+        put(180, 1, id.sre_ecs_flag as u64);
+        put(179, 1, id.extended_mr as u64);
+        put(178, 1, id.read_dca as u64);
+        put(177, 1, id.rxoffc as u64);
+        put(176, 1, id.low_temp as u64);
+        put(173, 3, id.opt_features as u64);
+        put(172, 1, id.per_pc_vrefd as u64);
+        put(171, 1, id.shared_rep_res as u64);
+        put(170, 1, id.ppr_rsvd as u64);
+        put(156, 14, id.ppr_ra as u64);
+        // levels C, B, A at [155:138] (RAADEC, RAAMMT[1:0], RAAIMT[2:0] each); `level[0]` is level A (MR8 OP[5:4] = 01)
+        for (k, base) in [(2usize, 150usize), (1, 144), (0, 138)] {
+            let (imt, mmt, dec) = id.level[k];
+            put(base, 3, imt as u64);
+            put(base + 3, 2, mmt as u64);
+            put(base + 5, 1, dec as u64);
+        }
+        put(132, 3, id.raaimt as u64);
+        put(135, 2, id.raammt as u64);
+        put(137, 1, id.raadec as u64);
+        put(130, 2, id.drfm_brc as u64);
+        put(129, 1, id.arfm as u64);
+        put(128, 1, id.rfm as u64);
+        put(120, 8, id.year as u64);
+        put(112, 8, id.week as u64);
+        put(48, 64, id.serial);
+        put(44, 4, id.manufacturer as u64);
+        put(40, 4, self.cfg.stack.density_code() as u64);
+        put(8, 32, id.channels as u64);
+        put(0, 8, id.part as u64);
+        b
     }
 
     /// Watch the port pins at the current `now` (called by `eval` with the raw pins).
@@ -157,6 +201,7 @@ impl Device {
             if !w {
                 self.wsp.wrst_fall = Some(now);
                 self.wsp.reset();
+                self.lb_wrst();
                 self.tr.bscan_tx = false;
                 self.tr.bscan_rx = false;
                 self.tr.chan_id = false;
@@ -282,6 +327,10 @@ impl Device {
     fn wdr_capture(&mut self, p: &PinsIn) {
         let i = self.wsp.instruction();
         let n = self.wsp.wdr_len(i);
+        if Device::lb_len(i).is_some() {
+            self.wsp.wdr = self.lb_capture(i);
+            return;
+        }
         if let Some(b) = self.capture_ext(i, p) {
             self.wsp.wdr = b;
             return;
@@ -318,6 +367,7 @@ impl Device {
                 self.lane_hard = LaneRepair::from_wdr(v as u64);
                 self.hard_wso_field = if self.wsp.wdr.len() > 40 { (v >> 40 & 0x1f) as u8 } else { 0x1f };
             }
+            op::DWORD_MISR | op::AWORD_MISR_CONFIG => self.lb_update(i),
             op::MBIST | op::SOFT_REPAIR | op::HARD_REPAIR | op::CHANNEL_ID | op::CHANNEL_DISABLE | op::WOSC_RUN | op::SELF_REP => self.update_ext(i),
             op::MODE_REGISTER_DUMP_SET => {
                 for k in 0..self.mr.raw.len() {
@@ -328,6 +378,9 @@ impl Device {
                     if self.mr.raw[k] != m {
                         self.mr.raw[k] = m;
                         self.mr.written[k] = true;
+                        if k == 7 {
+                            self.lb_mr7_written();
+                        }
                     }
                 }
             }

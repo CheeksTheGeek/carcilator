@@ -821,6 +821,54 @@ cite = "JESD235D §13.2.5 Table 105 note 17 (blank value)"
 neg = 206
 
 [[rule]]
+id = "tSMISR"
+name = "tSMISR"
+group = "ieee1500"
+provenance = "defined-here"
+cite = "JESD235D §13.2.5 Table 105 note 11 (DWORD / AWORD MISR data capture to WDR capture delay, blank value: 100 ns)"
+neg = 301
+
+[[rule]]
+id = "tCMISR"
+name = "tCMISR"
+group = "ieee1500"
+provenance = "defined-here"
+cite = "JESD235D §13.2.5 Table 105 note 16 (AWORD MISR configuration to MISR operation delay, blank value: 100 ns)"
+neg = 302
+
+[[rule]]
+id = "lb_cmd"
+name = "LB(command)"
+group = "ieee1500"
+provenance = "cited"
+cite = "JESD235D §6.9.2 c (in the DWORD MISR modes only RD, WR, CNOP and the MR7 MRS are issued, RNOP on the row bus)"
+neg = 303
+
+[[rule]]
+id = "lb_both"
+name = "LB(both)"
+group = "ieee1500"
+provenance = "cited"
+cite = "JESD235D §6.9.2 a (AWORD and DWORD MISR modes cannot be used simultaneously)"
+neg = 304
+
+[[rule]]
+id = "aword_entry"
+name = "AWORD(entry)"
+group = "ieee1500"
+provenance = "cited"
+cite = "JESD235D §6.9.2 b (the AWORD MISR modes are entered in precharge power-down / self refresh with CK stopped)"
+neg = 305
+
+[[rule]]
+id = "lb_pl"
+name = "LB(PL)"
+group = "ieee1500"
+provenance = "cited"
+cite = "JESD235D §6.9.4.2 (in DWORD Write Register mode only PL = 0 is allowed)"
+neg = 306
+
+[[rule]]
 id = "wsp_protocol"
 name = "WSP(protocol)"
 group = "ieee1500"

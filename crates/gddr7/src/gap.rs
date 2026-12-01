@@ -158,8 +158,9 @@ pub fn gaps(prev: K, prev_tr: bool, next: K, same: bool, tm: &Timings, l: &Lat) 
             K::Refpb | K::Rfmpb if same || prev == K::Preab => v.push((Rule::tRP, tm.trp)),
             K::Refab | K::Rfmab => v.push((Rule::tRP, tm.trp)),
             K::Pre | K::Preab if !prev_tr => v.push((Rule::tPPD, 2)),
-            K::Act | K::Refpb if !same && prev == K::Pre => v.push((Rule::tRPD, 2)),
-            K::Mrs if prev == K::Pre => v.push((Rule::tRPD, 2)),
+            // an auto precharge (recorded with `prev_tr`, no CA command) is exempt like it is from tPPD
+            K::Act | K::Refpb if !same && prev == K::Pre && !prev_tr => v.push((Rule::tRPD, 2)),
+            K::Mrs if prev == K::Pre && !prev_tr => v.push((Rule::tRPD, 2)),
             K::Sle => v.push((Rule::tPRESLE, tm.trp + 2)),
             K::Pde => v.push((Rule::tPREPDE, 2)),
             _ => {}

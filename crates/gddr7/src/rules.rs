@@ -154,7 +154,7 @@ rules! {
     tIRD2IRD => ("tIRD2IRD", Feature, "JESD239F §10 Table 150 (p.298); §6.6"),
     lfsr_mode => ("LFSR(mode)", Feature, "JESD239F §5.4 (p.87), §5.4.1.4 (p.91), §5.4.3.3: LDFF is not allowed with DT_LFSR = 1 (MR23 OP0), RDWTEC is not allowed with DT_LFSR = 0"),
     lfsr_seed => ("LFSR(seed)", Feature, "JESD239F §5.4.1.4 (p.95), MR25 note (p.70): the seeds of all three LFSRs must be programmed after reset and after an LFSR_TYPE change; seed bits [14:11] are 0 for PRBS11"),
-    lfsr_eye => ("LFSR(eye mask)", Feature, "JESD239F §5.4.3.5 (p.116): dual 6-bit burst error counters (MR23 OP7 = 1) need DT_EYE_MASK = 00B"),
+    lfsr_eye => ("LFSR(eyemask)", Feature, "JESD239F §5.4.3.5 (p.116): dual 6-bit burst error counters (MR23 OP7 = 1) need DT_EYE_MASK = 00B"),
     train_seq => ("TRAIN(sequence)", Feature, "JESD239F §5.4 (p.87-118): LDFF / RDTR in FIFO mode, WRTR / RDTR / RDWTEC in LFSR mode, TR = H windows"),
     // ---- encodings, states, MRS legality
     state => ("STATE", Core, "JESD239F §2.12 Figure 11 (p.31); §6.7-§6.16 (command not legal in the bank / channel state)"),

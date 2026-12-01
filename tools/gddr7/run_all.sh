@@ -20,7 +20,7 @@ PD_EVERY=${PD_EVERY:-250}
 SR_EVERY=${SR_EVERY:-400}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 CPUS=${CPUS:-1-15,17-31}
-NEG_RULES="1:tRCDRD 2:tRCDWR 3:tRAS 4:tRP 5:tRRD 6:tRTPSB 7:tWR 8:tWTRSB 9:tRTW 10:tRFCab 11:tRFCpb 12:tCCDSB 13:tMRD 14:tXP 15:tXS 16:tRREFD"
+NEG_RULES="1:tRCDRD 2:tRCDWR 3:tRAS 4:tRP 5:tRRD 6:tRTPSB 7:tWR 8:tWTRSB 9:tRTW 10:tRFCab 11:tRFCpb 12:tCCDSB 13:tMRD 14:tXP 15:tXS 16:tRREFD 17:LFSR(seed) 18:LFSR(mode) 19:LFSR(mode) 20:LFSR(eyemask) 21:tRCKST2SP 22:tRD2RCKSTOP 23:tRCKSP2ST 24:tRCKSTOP2MRS 25:tRCKSTRT2MRS 26:tRCKSTOP2PDE 27:tRCKSTRT2PDE 28:tRCKSTOP2MR9_12 29:tRCK_ST 30:tRCK_HS 31:tMODRCK 32:tMOD15 33:tRPD"
 fail=0
 
 build() {
@@ -63,6 +63,13 @@ for m in $MATRIX; do
   run_pass "$dens Gb tWCK $tw ps" "$d"
   if [ "${LONG:-0}" = 1 ]; then RUN_TIMEOUT=${LONG_TIMEOUT:-14400} run_pass "$dens Gb tWCK $tw ps long" "$d" "+SEED=7 +NTXN=${LONG_NTXN:-100000}"; fi
 done
+# NRZ data (tWCK 500 ps = 2 GHz, the NRZ limit): Info Read, FIFO and LFSR data training, random traffic with the 32 beat bursts and the scoreboard
+if [ "${SKIP_NRZ:-0}" != 1 ]; then
+  d=$S/nrz_d16_w500
+  if [ -x "$d/obj/Vtb" ] || { CPUS=$CPUS timeout 3000 "$HERE/tools/gddr7/build.sh" 16 500 "$d" -G PD_EVERY=$PD_EVERY -G SR_EVERY=$SR_EVERY -G NRZ=1 > "$d.build.log" 2>&1; }; then
+    run_pass "NRZ 16 Gb tWCK 500 ps" "$d"
+  else echo "NRZ 16 Gb tWCK 500 ps: BUILD FAILED (see $d.build.log)"; fail=1; fi
+fi
 # SEED_REGRESS=1: seeds that found controller bugs of the seed sweep (+SEED=<n>, default 1500 transactions, the 12 Gb / tWCK 167 ps model): REFpb followed
 # by an early PREab (tRFCpb), PDE soon after WRA (tWRPDE), REFab / PDE / SRE while an auto precharge was still running (tRP, STATE). Each must PASS cleanly.
 if [ "${SEED_REGRESS:-0}" = 1 ]; then

@@ -724,8 +724,9 @@ pub fn sequences(cov: &mut Cover) {
         assert!(!run(3, false, 0).contains(&Rule::lfsr_seed));
         assert!(!run(3, true, 0).contains(&Rule::lfsr_seed));
         assert!(!run(3, false, 0xf).contains(&Rule::lfsr_seed), "PRBS15 uses all 15 seed bits");
-        assert!(run(3, true, 0x1).contains(&Rule::lfsr_seed), "PRBS11 seed bit 11 set");
-        assert!(run(3, true, 0x8).contains(&Rule::lfsr_seed), "PRBS11 seed bit 14 set");
+        assert!(!run(3, true, 0x1).contains(&Rule::lfsr_seed), "PRBS11 uses seed bit 10 (MR25 OP0)");
+        assert!(run(3, true, 0x2).contains(&Rule::lfsr_seed), "PRBS11 seed bit 11 set");
+        assert!(run(3, true, 0x10).contains(&Rule::lfsr_seed), "PRBS11 seed bit 14 set");
         cov.pos(Rule::lfsr_seed);
     }
     // lfsr_eye: dual 6-bit counters need DT_EYE_MASK = 00B

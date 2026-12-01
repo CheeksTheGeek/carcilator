@@ -246,6 +246,10 @@ struct CodecPorts {
     dec_w: usize,
     dec_d: usize,
     dec_f: usize,
+    enc_nw: usize,
+    dec_nw: usize,
+    dec_nd: usize,
+    dec_nf: usize,
     row_kind: usize,
     row_a0: usize,
     row_a1: usize,
@@ -312,6 +316,10 @@ impl Foreign for Gddr7Codec {
                 dec_w: idx_in(init, "dec_w"),
                 dec_d: idx_out(init, "dec_d"),
                 dec_f: idx_out(init, "dec_f"),
+                enc_nw: idx_out(init, "enc_nw"),
+                dec_nw: idx_in(init, "dec_nw"),
+                dec_nd: idx_out(init, "dec_nd"),
+                dec_nf: idx_out(init, "dec_nf"),
                 row_kind: idx_in(init, "fr_row_kind"),
                 row_a0: idx_in(init, "fr_row_a0"),
                 row_a1: idx_in(init, "fr_row_a1"),
@@ -371,6 +379,48 @@ impl Foreign for Gddr7Codec {
             | (md.map(|m| m.psn).unwrap_or(false) as u64) << 4
             | (md.is_some() as u64) << 5;
         io.set_output(p.dec_f, f);
+        // NRZ burst encoder / decoder (DQ0..DQ7 = pins 0..7, DQE = pin 8; pin p beat u = bits [2(32p+u)+1:2(32p+u)], H = 11, L = 00)
+        let emd = plane(io, p.enc_md).0;
+        let nw = encode_nrz(&d, Md { sev: emd & 1 != 0, psn: emd & 2 != 0 }, plane(io, p.enc_crc).0 & 1 != 0);
+        let mut nout = [0u64; 9];
+        for pin in 0..9 {
+            for u in 0..32 {
+                let bit = 2 * (32 * pin + u);
+                let l = if pin < 8 { nw.dq[pin][u] } else { nw.dqe[u] };
+                nout[bit / 64] |= lvl_code(l) << (bit % 64);
+            }
+        }
+        io.set_output_planes(p.enc_nw, &nout, &[0; 9]);
+        let nww = words(io, p.dec_nw, 9);
+        let nun = io.input(p.dec_nw).unk_plane().to_vec();
+        let mut nwire = NrzWire { dq: [[Level::X; NRZ_BEATS]; 8], dqe: [Level::X; NRZ_BEATS] };
+        for pin in 0..9 {
+            for u in 0..32 {
+                let bit = 2 * (32 * pin + u);
+                let v = (nww[bit / 64] >> (bit % 64)) as u8 & 3;
+                let uk = (nun.get(bit / 64).copied().unwrap_or(0) >> (bit % 64)) as u8 & 3;
+                let l = Level::from_planes(v, uk);
+                if pin < 8 {
+                    nwire.dq[pin][u] = l;
+                } else {
+                    nwire.dqe[u] = l;
+                }
+            }
+        }
+        let nrx = decode_nrz(&nwire);
+        let mut ndd = [0u64; 4];
+        for l in 0..8 {
+            ndd[l / 2] |= (nrx.data[l] as u64) << (32 * (l % 2));
+        }
+        io.set_output_planes(p.dec_nd, &ndd, &[0; 4]);
+        let nmd = nrx.md;
+        let nf = nrx.data_ok as u64
+            | (nrx.crc_ok() as u64) << 1
+            | (nrx.crc_rx.is_some() as u64) << 2
+            | (nmd.map(|m| m.sev).unwrap_or(false) as u64) << 3
+            | (nmd.map(|m| m.psn).unwrap_or(false) as u64) << 4
+            | (nmd.is_some() as u64) << 5;
+        io.set_output(p.dec_nf, nf);
         // frames
         let row = row_of(plane(io, p.row_kind).0, plane(io, p.row_a0).0, plane(io, p.row_a1).0);
         let col = col_of(plane(io, p.col_kind).0, plane(io, p.col_a0).0, plane(io, p.col_a1).0);

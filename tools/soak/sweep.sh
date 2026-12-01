@@ -99,7 +99,8 @@ CFG
       else add $g "16 $g DIR -G NTXN=400"; fi
     done ;;
   gddr7)
-    for m in 16:143 12:167 8:200 32:250; do add "d${m%%:*}_w${m##*:}" "${m%%:*} ${m##*:} DIR -G PD_EVERY=250 -G SR_EVERY=400" "d${m%%:*}_w${m##*:}|+NTXN=1500"; done ;;
+    for m in 16:143 12:167 8:200 32:250; do add "d${m%%:*}_w${m##*:}" "${m%%:*} ${m##*:} DIR -G PD_EVERY=250 -G SR_EVERY=400" "d${m%%:*}_w${m##*:}|+NTXN=1500"; done
+    add nrz_d16_w500 "16 500 DIR -G PD_EVERY=250 -G SR_EVERY=400 -G NRZ=1" "nrz_d16_w500|+NTXN=1500" ;;
   hbm2)
     # as tools/hbm2/run_all.sh: name, grade, build arguments (default model override -o tRC=56000)
     C="-G NTXN=1500 -G PD_EVERY=7 -G SR_EVERY=41 -G MRS_EVERY=9"

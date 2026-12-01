@@ -4,7 +4,10 @@
 //   1. power-up per JESD239F section 3.1: RESET_n and straps, WCK at 1 GHz (<= 2 GHz), CA training, CATX, CSP, MR1-4, MR12, MR15 (CAPAR), MR0 (PAM3,
 //      read and write CRC), then WCK at the operating rate;
 //   2. data training: LDFF x 32 + RDTR through the read FIFO, compared symbol by symbol;
-//   3. one "limit sequence" per controller rule (ids 1-16): the command pair at EXACTLY the rule's limit; +NEG=<id> shortens that one wait by one nCK4;
+//   2b. LFSR data training (PRBS15 / PRBS11, per-lane shift / inversion / mask, eye mask, burst error counters, RDWTEC; reference generator of
+//       lfsr_ref.svh) and the Info Read table;
+//   3. one "limit sequence" per controller rule (ids 1-16 and 21-33 the command pairs at EXACTLY the rule's limit, ids 17-20 the LFSR rules); +NEG=<id>
+//      shortens that one wait by one nCK4 (or breaks that one rule);
 //   4. random traffic (NTXN transactions) with a scoreboard over every read burst, auto precharge, REFab / REFpb, power-down and self refresh
 //      excursions, write CRC and CA parity with one injected error each (the device must report exactly the injected ones, on ERR).
 // Prints `GDDR7: PASS (...)` or `GDDR7: FAIL ...`; the channel prints `GDDR7 VIOLATIONS: <n>`.
@@ -19,6 +22,9 @@ module tb;
   parameter int PD_EVERY = 400;
   parameter int SR_EVERY = 700;
   parameter int MAXCYC = 20000000;
+  parameter int NRZ = 0;         // 1: NRZ data (tWCK <= 2 GHz): the traffic, training and Info Read run on 32 beat bursts, no PAM3 limit sequences
+  localparam int BL8 = NRZ ? 4 : 2;
+  localparam int NUI = NRZ ? 32 : 16;
 
   // ------------------------------------------------------------------------------------------------------------------ pins
   logic reset_n = 0, wck_t = 0, wck_c = 1;
@@ -45,12 +51,16 @@ module tb;
   logic [351:0] dec_w = '0;
   wire [255:0] dec_d;
   wire [7:0] dec_f;
+  wire [575:0] enc_nw;
+  logic [575:0] dec_nw = '0;
+  wire [255:0] dec_nd;
+  wire [7:0] dec_nf;
   logic [4:0] fr_row_kind = 0, fr_col_kind = 0;
   logic [31:0] fr_row_a0 = 0, fr_row_a1 = 0, fr_col_a0 = 0, fr_col_a1 = 0;
   logic fr_cabi = 1, fr_par = 0;
   wire [39:0] fr_out;
   wire [1:0] fr_n;
-  gddr7_codec_core cdc (.enc_d(enc_d), .enc_md(enc_md), .enc_crc(enc_crc), .enc_w(enc_w), .dec_w(dec_w), .dec_d(dec_d), .dec_f(dec_f),
+  gddr7_codec_core cdc (.enc_d(enc_d), .enc_md(enc_md), .enc_crc(enc_crc), .enc_w(enc_w), .dec_w(dec_w), .dec_d(dec_d), .dec_f(dec_f), .enc_nw(enc_nw), .dec_nw(dec_nw), .dec_nd(dec_nd), .dec_nf(dec_nf),
     .fr_row_kind(fr_row_kind), .fr_row_a0(fr_row_a0), .fr_row_a1(fr_row_a1), .fr_col_kind(fr_col_kind), .fr_col_a0(fr_col_a0), .fr_col_a1(fr_col_a1),
     .fr_cabi(fr_cabi), .fr_par(fr_par), .fr_out(fr_out), .fr_n(fr_n));
 
@@ -121,6 +131,7 @@ module tb;
   // ------------------------------------------------------------------------------------------------------------------ frames and commands
   logic [19:0] nopf;
   int last_c;          // last frame index of the most recent command
+  bit tb_trace = 0;    // +TB_TRACE prints every command
 
   task automatic frame(input logic [19:0] f);
     for (int c = 0; c < 4; c++) wcyc(f[5*c +: 5]);
@@ -152,6 +163,7 @@ module tb;
       st = cyc_no;
     end
     idle_to(st);
+    if (tb_trace) $display("GDDR7 TB CMD row %0d col %0d a0 %0d/%0d last frame %0d", rk, ck, ra0, ca0, c_last);
     if (nf == 2) begin
       frame(fo[19:0]);
       frame(badpar ? (fo[39:20] ^ 20'h80000) : fo[39:20]);
@@ -182,28 +194,47 @@ module tb;
   // plan a PAM3 burst whose first symbol is at CK4 cycle `start`; `corrupt` flips one CRC symbol (DQE UI 5)
   task automatic plan_burst(input int start, input logic [255:0] d, input bit corrupt);
     logic [351:0] w;
+    logic [575:0] nw;
     logic [21:0] v;
     encode(d);
     w = enc_w;
-    if (corrupt) w[2*(16*10+5) +: 2] = (w[2*(16*10+5) +: 2] == 2'b11) ? 2'b00 : 2'b11;
-    for (int u = 0; u < 16; u++) begin
-      for (int p = 0; p < 11; p++) v[2*p +: 2] = w[2*(16*p+u) +: 2];
-      plan_set(8 * start + u, v, 11'h7ff);
+    nw = enc_nw;
+    if (NRZ) begin
+      // NRZ: DQ0..DQ7 and DQE carry the 32 beats, DQ8 / DQ9 are driven high like the bench of the crate does; `corrupt` flips CRC beat 10 of DQE
+      if (corrupt) nw[2*(32*8+10) +: 2] = (nw[2*(32*8+10) +: 2] == 2'b11) ? 2'b00 : 2'b11;
+      for (int u = 0; u < 32; u++) begin
+        v = '0;
+        for (int p = 0; p < 8; p++) v[2*p +: 2] = nw[2*(32*p+u) +: 2];
+        v[17:16] = 2'b11; v[19:18] = 2'b11;
+        v[21:20] = nw[2*(32*8+u) +: 2];
+        plan_set(8 * start + u, v, 11'h7ff);
+      end
+    end else begin
+      if (corrupt) w[2*(16*10+5) +: 2] = (w[2*(16*10+5) +: 2] == 2'b11) ? 2'b00 : 2'b11;
+      for (int u = 0; u < 16; u++) begin
+        for (int p = 0; p < 11; p++) v[2*p +: 2] = w[2*(16*p+u) +: 2];
+        plan_set(8 * start + u, v, 11'h7ff);
+      end
     end
   endtask
 
   // gather the 16 UIs of a read burst that started at cycle `start` (DQE `dqerl` cycles later) and decode
   task automatic capture(input int start, output logic [255:0] d, output logic [7:0] f);
     logic [21:0] a, b;
-    for (int u = 0; u < 16; u++) begin
+    for (int u = 0; u < NUI; u++) begin
       a = logv(8 * start + u);
       b = logv(8 * (start + P_DQERL) + u);
-      for (int p = 0; p < 10; p++) dec_w[2*(16*p+u) +: 2] = a[2*p +: 2];
-      dec_w[2*(16*10+u) +: 2] = b[21:20];
+      if (NRZ) begin
+        for (int p = 0; p < 8; p++) dec_nw[2*(32*p+u) +: 2] = a[2*p +: 2];
+        dec_nw[2*(32*8+u) +: 2] = b[21:20];
+      end else begin
+        for (int p = 0; p < 10; p++) dec_w[2*(16*p+u) +: 2] = a[2*p +: 2];
+        dec_w[2*(16*10+u) +: 2] = b[21:20];
+      end
     end
     #1;
-    d = dec_d;
-    f = dec_f;
+    d = NRZ ? dec_nd : dec_d;
+    f = NRZ ? dec_nf : dec_f;
   endtask
 
   function automatic logic [31:0] rnd(input logic [31:0] s);
@@ -253,9 +284,9 @@ module tb;
     // MR15: CAPAR on, CAPAR2ERR = 3; from the next frame on every frame carries even parity
     mrs_at(cyc_no + 1, 15, 1 | (3 << 8));
     fr_row_kind = 0; fr_col_kind = 0; fr_par = 1; #1; nopf = fr_out[19:0];
-    repeat (T_MOD + 2) frame(nopf);
-    // MR0: PAM3 (OP8), RDCRC (OP3), WRCRC (OP4)
-    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4));
+    repeat (2 * T_MOD + 2) frame(nopf);       // a CAPAR update takes tMOD15 = 2 x tMOD (Table 150)
+    // MR0: PAM3 (OP8, not in the NRZ build), RDCRC (OP3), WRCRC (OP4)
+    mrs_at(cyc_no + 1, 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4));
     repeat (T_MOD + 2) frame(nopf);
     tw = P_TWCK_PS;
     repeat (4) frame(nopf);
@@ -272,7 +303,7 @@ module tb;
   int e_any_act, e_rd_any, e_wr_any, e_cmd, last_pre_c, e_all, e_preab, e_pdx;   // e_pdx: earliest PDE / SRE / REFab after the last burst (tRDPDE, tWRPDE)
   logic [255:0] smem [4096];
   bit sval [4096];
-  int n_reads, n_writes, n_refab, n_refpb, n_pd, n_sr, n_mism, n_crc_inj, n_par_inj, n_ap;
+  int n_reads, n_writes, n_refab, n_refpb, n_pd, n_sr, n_mism, n_crc_inj, n_par_inj, n_ap, n_ird;
 
   task automatic trk_reset();
     for (int b = 0; b < 16; b++) begin
@@ -301,7 +332,7 @@ module tb;
 
   task automatic t_act(input int b, input int row);
     int c;
-    c = mx(bus_c(2), mx(e_act[b], e_any_act));
+    c = mx(bus_c(2), mx(e_act[b], mx(e_any_act, last_pre_c + 2)));      // tRPD = tPPD after a PREpb to another bank
     row_at(c, 1, b, row);
     open_row[b] = row; act_c[b] = last_c;
     e_pre[b] = last_c + T_RASMIN;
@@ -334,11 +365,11 @@ module tb;
     c = mx(bus_c(2), mx(e_rd[b], e_rd_any));
     col_at(c, ap ? 8 : 7, b, col);
     cs = last_c;
-    e_rd_any = cs + 2;
+    e_rd_any = cs + BL8;
     e_rd[b] = cs + 4;
     e_pre[b] = mx(e_pre[b], cs + T_RTPSB);
-    e_wr_any = mx(e_wr_any, cs + P_RL + P_DQERL + 2 + 3 - P_WL);
-    e_pdx = mx(e_pdx, cs + P_RL + P_DQERL + 2 + 2);          // tRDPDE = RL + DQERL + BL/8 + 2
+    e_wr_any = mx(e_wr_any, cs + P_RL + P_DQERL + BL8 + 3 - P_WL);
+    e_pdx = mx(e_pdx, cs + P_RL + P_DQERL + BL8 + 2);          // tRDPDE = RL + DQERL + BL/8 + 2
     if (ap) begin
       open_row[b] = -1;
       e_act[b] = mx(act_c[b] + P_RAS, cs + P_RTPSB) + T_RP;
@@ -361,16 +392,16 @@ module tb;
     col_at(c, ap ? 10 : 9, b, col);
     cs = last_c;
     plan_burst(cs + P_WL, d, corrupt);
-    e_wr_any = cs + 2;
+    e_wr_any = cs + BL8;
     e_wr[b] = cs + 4;
-    e_pdx = mx(e_pdx, cs + P_WL + 2 + P_WRCRC2ERR);           // tWRPDE = WL + 2 + WRCRC2ERR
-    e_pre[b] = mx(e_pre[b], cs + P_WL + 2 + T_WRNS);
-    e_rd_any = mx(e_rd_any, cs + P_WL + 2 + T_WTR);
-    e_rd[b] = mx(e_rd[b], cs + P_WL + 2 + T_WTRSB);
+    e_pdx = mx(e_pdx, cs + P_WL + BL8 + P_WRCRC2ERR);           // tWRPDE = WL + BL/8 + WRCRC2ERR
+    e_pre[b] = mx(e_pre[b], cs + P_WL + BL8 + T_WRNS);
+    e_rd_any = mx(e_rd_any, cs + P_WL + BL8 + T_WTR);
+    e_rd[b] = mx(e_rd[b], cs + P_WL + BL8 + T_WTRSB);
     if (ap) begin
       open_row[b] = -1;
-      e_act[b] = mx(act_c[b] + P_RAS, cs + P_WL + 2 + P_WR) + T_RP;
-      e_preab = mx(e_preab, cs + P_WL + 2 + T_WRNS);
+      e_act[b] = mx(act_c[b] + P_RAS, cs + P_WL + BL8 + P_WR) + T_RP;
+      e_preab = mx(e_preab, cs + P_WL + BL8 + T_WRNS);
       n_ap++;
     end
     n_writes++;
@@ -412,18 +443,19 @@ module tb;
     c = last_c + T_LTRTR;
     col_at(c, 2, 0, 0);
     idle_to(last_c + P_RL + P_DQERL + 4);
-    for (int u = 0; u < 16; u++) begin
+    for (int u = 0; u < NUI; u++) begin
       logic [21:0] a, b;
       a = logv(8 * (last_c + P_RL) + u);
       b = logv(8 * (last_c + P_RL + P_DQERL) + u);
       for (int p = 0; p < 11; p++) begin
         logic [1:0] want, got;
-        want = {pat[2*u+1][p], pat[2*u][p]};
+        // PAM3: symbol u = {entry 2u + 1, entry 2u} bit p; NRZ: beat u = entry u bit p
+        want = NRZ ? {2{pat[u][p]}} : {pat[2*u+1][p], pat[2*u][p]};
         got = (p == 10) ? b[21:20] : a[2*p +: 2];
         if (got === want) ok++;
       end
     end
-    chk(ok == 16 * 11, "read FIFO training pattern differs from the LDFF pattern");
+    chk(ok == NUI * 11, "read FIFO training pattern differs from the LDFF pattern");
     t_preab();
     quiet(T_RP + 4);
     say("FIFO data training done");
@@ -490,12 +522,411 @@ module tb;
     // 16 tRREFD
     fresh(); c = cyc_no + 4; row_at(c, 6, 1, 0); row_at(last_c + T_RREFD + d_of(16), 6, 2, 0);
     fresh();
+    rck_sequences();
     say("limit sequences done");
   endtask
 
   // let the burst of a read issued with last frame `c` pass (no scoreboard: the data of these sequences are not the point)
   task automatic t_rd_wait(input int c);
     idle_to(c + P_RL + P_DQERL + 8);
+  endtask
+
+
+  // ------------------------------------------------------------------------------------------------------------------ Info Read (JESD239F 6.6)
+  // one IRD: DQ[7:0] hold one static level each for the whole burst (+1 / -1, H / L), DQ[9:8] and DQE drive +1 / H, no CRC; returns the byte
+  task automatic ird_read(input int ira, output logic [7:0] byte_v);
+    int c, cs;
+    logic [21:0] a, b;
+    bit ok;
+    c = bus_c(2) + 2;
+    col_at(c, 1, ira, 0);
+    cs = last_c;
+    idle_to(cs + P_RL + P_DQERL + 4);
+    ok = 1;
+    byte_v = '0;
+    for (int u = 0; u < NUI; u++) begin
+      a = logv(8 * (cs + P_RL) + u);
+      b = logv(8 * (cs + P_RL + P_DQERL) + u);
+      for (int p = 0; p < 8; p++) begin
+        if (u == 0) byte_v[p] = a[2*p];
+        if (a[2*p +: 2] !== (byte_v[p] ? 2'b11 : 2'b00)) ok = 0;
+      end
+      if (a[19:16] !== 4'b1111) ok = 0;
+      if (b[21:20] !== 2'b11) ok = 0;
+    end
+    chk(ok, $sformatf("IRD of IRA %0d: DQ[7:0] must hold one level per pin for the whole burst, DQ[9:8] and DQE +1", ira));
+    quiet(P_RL + P_DQERL + BL8 + 4);
+  endtask
+
+  task automatic ird_expect(input int ira, input logic [7:0] want);
+    logic [7:0] v;
+    ird_read(ira, v);
+    chk(v === want, $sformatf("IRA %0d reads %h, Tables 76-87 give %h", ira, v, want));
+    n_ird++;
+  endtask
+
+  function automatic logic [7:0] ird_density();
+    case (P_DENSITY_GB)
+      4: return 8'd1;
+      6: return 8'd2;
+      8: return 8'd3;
+      12: return 8'd4;
+      16: return 8'd5;
+      default: return 8'd0;
+    endcase
+  endfunction
+
+  // the Info Read table of the default device (the generic profile of the model: Tables 76-87)
+  task automatic ird_check();
+    quiet(40);
+    ird_expect(0, 8'h00);                                  // revision 0, manufacturer 0 (generic)
+    ird_expect(1, 8'h18 | ird_density());                  // PAM3 FIFO depth 8, NRZ same, ECS UE count / column not supported, density (4 channels)
+    ird_expect(2, 8'b1101_0010);                           // ERR offset / CTLE / DCC / DFE not supported, DQE_HZ, 32-bit scramble, ECC_ENG_CE, SEV2ERR supported
+    ird_expect(3, 8'b1111_1101);                           // DPP, TS range 1, half-CK4 ERR training, 2-channel ECC test not supported; implicit CAPARBLK_LAT; CSP feedback; BRC 2/3/4
+    ird_expect(4, 8'h00);                                  // no ARFM, RFM not required
+    ird_expect(5, 8'hc0);
+    ird_expect(7, 8'hc0);
+    ird_expect(8, 8'hff);                                  // RFU reads 1
+    ird_expect(15, 8'h7f);
+    ird_expect(16, 8'd40);                                 // 40 C: code (40 + 40) / 2
+    ird_expect(17, 8'h80 | 8'd40);                         // maximum temperature log (RFU bit 7 = 1), reset by the readout
+    ird_expect(24, 8'h10);
+    ird_expect(32, 8'h00);                                 // serial ID (vendor specific)
+    ird_expect(43, 8'b1111_1110);                          // extended coding off, sleep during refresh not supported
+    ird_expect(96, 8'h00);
+    // back-to-back IRD to the same IRA (IRA 1: supported) after BL/8, to different IRAs after tIRD2IRD: no rule may fire
+    col_at(bus_c(2) + 2, 1, 1, 0);
+    col_at(last_c + BL8, 1, 1, 0);
+    col_at(last_c + T_IRD2IRD, 1, 16, 0);
+    quiet(P_RL + P_DQERL + BL8 + 10);
+    say("Info Read table done");
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ LFSR data training (5.4.1.4, 5.4.3.4-6)
+`include "lfsr_ref.svh"
+  bit lf_p11, lf_dual, lf_manual;
+  logic [14:0] lf_cur [3];
+  logic [1:0] lf_eye;
+  logic [1:0] ln_sh [11];
+  bit ln_inv [11];
+  bit ln_msk [11];
+  int cnt12 [11];
+  int cntU [11];
+  int cntL [11];
+  logic [31:0] lf_tx [11];
+
+  function automatic logic [31:0] lf_word(input int lane);
+    logic [41:0] b;
+    logic [55:0] sy;
+    int g;
+    g = (lane < 4) ? 0 : (lane < 8) ? 1 : 2;
+    b = lf_stream(lf_cur[g], lf_p11);
+    sy = lf_sym56(b);
+    return lf_lane(sy, ln_sh[lane], ln_inv[lane], ln_msk[lane], NRZ ? 2'b00 : lf_eye);
+  endfunction
+
+  task automatic lf_advance();
+    logic [41:0] b;
+    for (int g = 0; g < 3; g++) begin
+      b = lf_stream(lf_cur[g], lf_p11);
+      lf_cur[g] = b[38:24];
+    end
+  endtask
+
+  task automatic lf_clear_counters();
+    for (int l = 0; l < 11; l++) begin cnt12[l] = 0; cntU[l] = 0; cntL[l] = 0; end
+  endtask
+
+  task automatic mrs_wait(input int mr, input int op);
+    mrs_at(cyc_no + 1, mr, op);
+    quiet(T_MOD + 2);
+  endtask
+
+  // MR24 / MR25 of the three groups; `omit`: the high half of group 2 is left out (NEG 17)
+  task automatic lf_seeds(input logic [14:0] s0, input logic [14:0] s1, input logic [14:0] s2, input bit omit);
+    logic [14:0] sd [3];
+    sd[0] = s0; sd[1] = s1; sd[2] = s2;
+    for (int g = 0; g < 3; g++) begin
+      mrs_wait(24, (g << 10) | sd[g][9:0]);
+      if (!(omit && g == 2)) mrs_wait(25, (g << 10) | sd[g][14:10]);
+      lf_cur[g] = sd[g];
+    end
+  endtask
+
+  // MR26 of the 11 lanes: shifts 1 0 3 2 1 0 3 2 ..., DQ1 / DQ4 / DQ7 / DQE inverted, DQ6 masked
+  task automatic lf_lanes();
+    for (int l = 0; l < 11; l++) begin
+      ln_sh[l] = (l * 3 + 1) % 4;
+      ln_inv[l] = (l % 3 == 1);
+      ln_msk[l] = (l == 6);
+      mrs_wait(26, (l << 8) | (int'(ln_msk[l]) << 3) | (int'(ln_inv[l]) << 2) | int'(ln_sh[l]));
+    end
+  endtask
+
+  task automatic lf_check_rd(input int cs);
+    logic [21:0] a, b;
+    logic [31:0] w;
+    logic [1:0] want, got;
+    int bad;
+    bad = 0;
+    for (int u = 0; u < NUI; u++) begin
+      a = logv(8 * (cs + P_RL) + u);
+      b = logv(8 * (cs + P_RL + P_DQERL) + u);
+      for (int p = 0; p < 11; p++) begin
+        if (!(NRZ && (p == 8 || p == 9))) begin
+          w = lf_word(p);
+          want = NRZ ? {2{w[u]}} : w[2*u +: 2];
+          got = (p == 10) ? b[21:20] : a[2*p +: 2];
+          if (got !== want) bad++;
+        end
+      end
+    end
+    chk(bad == 0, $sformatf("RDTR LFSR burst: %0d lane symbols differ from the reference generator", bad));
+  endtask
+
+  task automatic lf_rdtr(input bit check);
+    int cs;
+    col_at(bus_c(2) + 2, 2, 0, 0);
+    cs = last_c;
+    idle_to(cs + P_RL + P_DQERL + 4);
+    if (check) lf_check_rd(cs);
+    lf_advance();
+    quiet(P_RL + P_DQERL + BL8 + 6);
+  endtask
+
+  // a WRTR burst: the reference pattern with one wrong symbol / beat in the lanes where (k + lane) % 4 == 1; the counters of the model follow
+  task automatic lf_wrtr(input int k);
+    int cs, sy;
+    logic [21:0] v;
+    logic [1:0] code, ncode;
+    col_at(bus_c(2) + 2, 4, 0, 0);
+    cs = last_c;
+    for (int l = 0; l < 11; l++) begin
+      lf_tx[l] = lf_word(l);
+      if (((k + l) % 4 == 1) && !(NRZ && (l == 8 || l == 9))) begin
+        sy = (k * 3 + l) % NUI;
+        if (NRZ) begin
+          lf_tx[l][sy] = ~lf_tx[l][sy];
+        end else begin
+          code = lf_tx[l][2*sy +: 2];
+          ncode = (code == 2'b00) ? 2'b01 : (code == 2'b01) ? 2'b11 : 2'b00;
+          lf_tx[l][2*sy +: 2] = ncode;
+          if (cntU[l] < 63 && (code ^ ncode) & 2'b10) cntU[l]++;
+          if (cntL[l] < 63 && (code ^ ncode) & 2'b01) cntL[l]++;
+        end
+        if (cnt12[l] < 4095) cnt12[l]++;
+      end
+    end
+    for (int u = 0; u < NUI; u++) begin
+      v = '0;
+      for (int p = 0; p < 11; p++) begin
+        if (NRZ && (p == 8 || p == 9)) v[2*p +: 2] = 2'b11;
+        else v[2*p +: 2] = NRZ ? {2{lf_tx[p][u]}} : lf_tx[p][2*u +: 2];
+      end
+      plan_set(8 * (cs + P_WL) + u, v, 11'h7ff);
+    end
+    lf_advance();
+    quiet(P_WL + BL8 + P_WRCRC2ERR + 6);
+  endtask
+
+  // RDWTEC: 12 bits per lane, least significant first (+1 = 1, 0 = 0; NRZ H / L), the rest of the burst +1 / H; dual mode: upper eye 6 bits, lower eye 6 bits
+  task automatic lf_rdwtec();
+    int cs, val, want, bad;
+    logic [21:0] a, b;
+    logic [1:0] code;
+    col_at(bus_c(2) + 2, 3, 0, 0);
+    cs = last_c;
+    idle_to(cs + P_RL + P_DQERL + 4);
+    bad = 0;
+    for (int p = 0; p < 11; p++) begin
+      if (!(NRZ && (p == 8 || p == 9))) begin
+        val = 0;
+        for (int u = 0; u < NUI; u++) begin
+          a = logv(8 * (cs + P_RL) + u);
+          b = logv(8 * (cs + P_RL + P_DQERL) + u);
+          code = (p == 10) ? b[21:20] : a[2*p +: 2];
+          if (u < 12) begin
+            if (code === 2'b11) val |= 1 << u;
+            else if (code !== (NRZ ? 2'b00 : 2'b01)) bad++;
+          end else if (code !== 2'b11) bad++;
+        end
+        want = lf_dual ? ((cntU[p] & 63) | ((cntL[p] & 63) << 6)) : cnt12[p];
+        if (val != want) begin bad++; $display("GDDR7 TB: RDWTEC lane %0d reads %0d, the reference counted %0d", p, val, want); end
+      end
+    end
+    chk(bad == 0, "RDWTEC burst error counters differ from the reference count");
+    if (!lf_manual) lf_clear_counters();
+    quiet(P_RL + P_DQERL + BL8 + 6);
+  endtask
+
+  task automatic lfsr_training();
+    lf_p11 = 0; lf_eye = 0; lf_dual = 0; lf_manual = 0;
+    lf_clear_counters();
+    t_act(0, 1);
+    quiet(T_RCDTR + 6);
+    mrs_wait(23, 1);                                      // DT_LFSR = 1, PRBS15, automatic counter reset, one 12-bit counter per lane
+    lf_seeds(15'h21ff, 15'h2d17, 15'h3a73, 0);
+    lf_lanes();
+    for (int k = 0; k < 3; k++) lf_rdtr(1);
+    for (int k = 0; k < 6; k++) lf_wrtr(k);
+    lf_rdwtec();                                          // counts, then the automatic reset
+    lf_rdwtec();                                          // all zero
+    mrs_wait(23, 1 | (1 << 3)); lf_manual = 1;            // LFSR_RST_MODE = 1: only LFSR_CNT_RESET clears the counters
+    for (int k = 6; k < 9; k++) lf_wrtr(k);
+    lf_rdwtec();
+    lf_rdwtec();                                          // unchanged
+    mrs_wait(23, 1 | (1 << 3) | (1 << 2));                // LFSR_CNT_RESET (self clearing)
+    lf_clear_counters();
+    lf_rdwtec();
+    lf_manual = 0;
+    mrs_wait(23, 1);
+    if (!NRZ) begin
+      mrs_wait(23, 1 | (1 << 7)); lf_dual = 1;            // two 6-bit counters per lane
+      for (int k = 9; k < 14; k++) lf_wrtr(k);
+      lf_rdwtec();
+      lf_dual = 0;
+      mrs_wait(23, 1 | (1 << 4)); lf_eye = 2'b01; lf_rdtr(1);   // upper eye active: -1 reads as 0
+      mrs_wait(23, 1 | (2 << 4)); lf_eye = 2'b10; lf_rdtr(1);   // lower eye active: +1 reads as 0
+      mrs_wait(23, 1); lf_eye = 0;
+    end
+    // PRBS11 (the type change invalidates the seeds); NEG 17 leaves the high half of the group 2 seed unprogrammed
+    mrs_wait(23, 1 | 2); lf_p11 = 1;
+    lf_seeds(15'h01ff, 15'h02d1, 15'h03a7, neg_i == 17);
+    lf_rdtr(neg_i != 17);
+    lf_rdtr(neg_i != 17);
+    // 18: RDWTEC needs DT_LFSR = 1; 19: LDFF needs DT_LFSR = 0; 20: dual 6-bit counters need DT_EYE_MASK = 00B
+    mrs_wait(23, (neg_i == 18) ? 0 : 1);
+    col_at(bus_c(2) + 2, 3, 0, 0);
+    quiet(P_RL + P_DQERL + BL8 + 6);
+    mrs_wait(23, (neg_i == 19) ? 1 : 0);
+    row_at(bus_c(2) + 2, 3, 0, 5);
+    quiet(T_LTLTR + 8);
+    mrs_wait(23, (neg_i == 20) ? ((1 << 7) | (1 << 4)) : (1 << 7));
+    mrs_wait(23, 0);
+    t_preab();
+    quiet(T_RP + 6);
+    say("LFSR data training done");
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ RCK sequences (6.9)
+  localparam int RCKEN_N = (4 + T_RCK2LZ > 6) ? 4 + T_RCK2LZ : 6;   // RCKEN of the sequences: the tRCK_ST limit
+  localparam int RSTOP = 12;                                       // RCKSTOP_LAT (MR9 OP[11:9] = 001B)
+  localparam int RLS = 2;                                          // RCK_LS (MR9 OP2)
+
+  function automatic int mr9v(input int mode, input int rcken);
+    return mode | (1 << 2) | ((rcken - 6) << 3) | (1 << 9);
+  endfunction
+
+  task automatic rck_set(input int mode, input int rcken);
+    mrs_at(cyc_no + 1, 9, mr9v(mode, rcken));
+    quiet(T_MOD + 2);
+  endtask
+
+  // MR9 back to 0 after the RCKSTOP at c_stop (tRCKSTOP2MR9_12 = RCKSTOP_LAT + 4 + tRCK2HZ(max))
+  task automatic rck_clear(input int c_stop);
+    mrs_at(mx(c_stop + RSTOP + 4 + T_RCK2HZ + 2, cyc_no + 1), 9, 0);
+    quiet(T_MOD + 2);
+  endtask
+
+  task automatic rck_sequences();
+    int cs, rv;
+    // 21 tRCKST2SP: RCKSTRT to RCKSTOP = RCKEN + RCK_LS + tRCK_HS(min)
+    fresh(); rck_set(2, RCKEN_N);
+    col_at(cyc_no + 2, 5, 0, 0);
+    col_at(last_c + RCKEN_N + RLS + T_RCK_HS_MIN + d_of(21), 6, 0, 0);
+    rck_clear(last_c);
+    // 22 tRD2RCKSTOP: Read to RCKSTOP = RL + DQERL + BL/8 + tRCKPST(min) - RCKSTOP_LAT (mode 01B: the Read starts the RCK)
+    fresh(); rck_set(1, RCKEN_N);
+    col_at(cyc_no + 2, 1, 1, 0);
+    col_at(last_c + P_RL + P_DQERL + BL8 + 2 - RSTOP + d_of(22), 6, 0, 0);
+    rck_clear(last_c);
+    // 23 tRCKSP2ST: RCKSTOP to the next RCKSTRT
+    fresh(); rck_set(2, RCKEN_N);
+    col_at(cyc_no + 2, 5, 0, 0);
+    col_at(last_c + RCKEN_N + RLS + T_RCK_HS_MIN + 4, 6, 0, 0);
+    cs = last_c;
+    col_at(cs + T_RCKSP2ST + d_of(23), 5, 0, 0);
+    col_at(last_c + RCKEN_N + RLS + T_RCK_HS_MIN + 4, 6, 0, 0);
+    rck_clear(last_c);
+    // 24 tRCKSTOP2MRS: RCKSTOP to any MRS = RCKSTOP_LAT + 2
+    fresh(); rck_set(2, RCKEN_N);
+    col_at(cyc_no + 2, 5, 0, 0);
+    col_at(last_c + RCKEN_N + RLS + T_RCK_HS_MIN + 4, 6, 0, 0);
+    cs = last_c;
+    mrs_at(cs + RSTOP + 2 + d_of(24), 5, 0);
+    rck_clear(cs);
+    // 25 tRCKSTRT2MRS: RCKSTRT to any MRS = RCKEN + 2
+    fresh(); rck_set(2, RCKEN_N);
+    col_at(cyc_no + 2, 5, 0, 0);
+    cs = last_c;
+    mrs_at(cs + RCKEN_N + 2 + d_of(25), 5, 0);
+    col_at(last_c + T_MOD + RCKEN_N + RLS + T_RCK_HS_MIN, 6, 0, 0);
+    rck_clear(last_c);
+    // 26 tRCKSTOP2PDE: RCKSTOP to PDE = RCKSTOP_LAT + 2
+    fresh(); rck_set(2, RCKEN_N);
+    col_at(cyc_no + 2, 5, 0, 0);
+    col_at(last_c + RCKEN_N + RLS + T_RCK_HS_MIN + 4, 6, 0, 0);
+    cs = last_c;
+    row_at(cs + RSTOP + 2 + d_of(26), 10, 0, 0);
+    repeat (6) frame(nopf);
+    row_at(cyc_no + 1, 14, 0, 0);
+    quiet(T_XP + 4);
+    rck_clear(cs);
+    // 27 tRCKSTRT2PDE: RCKSTRT to PDE = RCKEN + RCK_LS + 2
+    fresh(); rck_set(2, RCKEN_N);
+    col_at(cyc_no + 2, 5, 0, 0);
+    cs = last_c;
+    row_at(cs + RCKEN_N + RLS + 2 + d_of(27), 10, 0, 0);
+    repeat (6) frame(nopf);
+    row_at(cyc_no + 1, 14, 0, 0);
+    quiet(T_XP + 4);
+    col_at(cyc_no + 2, 6, 0, 0);
+    rck_clear(last_c);
+    // 28 tRCKSTOP2MR9_12: RCKSTOP to an MR9 / MR12 write = RCKSTOP_LAT + 4 + tRCK2HZ(max)
+    fresh(); rck_set(2, RCKEN_N);
+    col_at(cyc_no + 2, 5, 0, 0);
+    col_at(last_c + RCKEN_N + RLS + T_RCK_HS_MIN + 4, 6, 0, 0);
+    cs = last_c;
+    mrs_at(cs + RSTOP + 4 + T_RCK2HZ + d_of(28), 9, 0);
+    quiet(T_MOD + 2);
+    // 29 tRCK_ST: RCKEN - tRCK2LZ >= 4 nCK4 (checked at RCKSTRT)
+    rv = RCKEN_N + d_of(29);
+    fresh(); rck_set(2, (rv < 6) ? 6 : rv);
+    col_at(cyc_no + 2, 5, 0, 0);
+    col_at(last_c + rv + RLS + T_RCK_HS_MIN + 4, 6, 0, 0);
+    rck_clear(last_c);
+    // 30 tRCK_HS: RL - RCKEN - RCK_LS >= tRCK_HS(min) at the Read that starts the RCK (mode 01B)
+    rv = P_RL - RLS - T_RCK_HS_MIN - d_of(30);
+    fresh(); rck_set(1, rv);
+    col_at(cyc_no + 2, 1, 1, 0);
+    col_at(last_c + P_RL + P_DQERL + BL8 + 2 - RSTOP + 4, 6, 0, 0);
+    rck_clear(last_c);
+    // 31 tMODRCK: RCKMODE 00B -> 11B settles in tMODRCK (any command earlier is reported)
+    fresh();
+    mrs_at(cyc_no + 1, 9, mr9v(3, RCKEN_N));
+    mrs_at(last_c + T_MODRCK + d_of(31), 5, 0);
+    mrs_at(last_c + T_MODRCK + 2, 9, mr9v(0, RCKEN_N));
+    quiet(T_MODRCK + 2);
+    // 32 tMOD15: an MR15 CAPAR2ERR update settles in 2 x tMOD (any command earlier is reported)
+    fresh();
+    mrs_at(cyc_no + 1, 15, 1 | (4 << 8));
+    mrs_at(last_c + 2 * T_MOD + d_of(32), 5, 0);
+    mrs_at(last_c + 2 * T_MOD + 2, 15, 1 | (3 << 8));
+    quiet(2 * T_MOD + 2);
+    // 33 tRPD: PREpb to REFpb (other bank) = tPPD
+    fresh();
+    row_at(cyc_no + 4, 1, 0, 5);
+    row_at(last_c + T_RASMIN, 4, 0, 0);
+    row_at(last_c + 2 + d_of(33), 6, 1, 0);
+    // at the limit where one nCK4 early cannot be driven (the CA bus is busy): tIRD2IRDSA (checked in ird_check) and tRCKSTRT2RD
+    fresh(); rck_set(2, RCKEN_N);
+    col_at(cyc_no + 2, 5, 0, 0);
+    cs = last_c;
+    col_at(cs + 2, 1, 1, 0);
+    col_at(mx(cs + RCKEN_N + RLS + T_RCK_HS_MIN, last_c + P_RL + P_DQERL + BL8 + 2 - RSTOP) + 4, 6, 0, 0);
+    rck_clear(last_c);
+    fresh();
+    say("RCK sequences done");
   endtask
 
   // ------------------------------------------------------------------------------------------------------------------ random traffic
@@ -514,7 +945,7 @@ module tb;
     end else begin
       int c;
       for (int b = 0; b < 16; b++) begin
-        c = mx(bus_c(1), mx(e_act[b], e_any_act));
+        c = mx(bus_c(1), mx(e_act[b], mx(e_any_act, last_pre_c + 2)));
         row_at(c, 6, b, 0);
         e_act[b] = mx(e_act[b], last_c + T_RFCPB);
         e_preab = mx(e_preab, last_c + T_RFCPB);       // PREab (close_all) waits tRFCpb after the last REFpb
@@ -598,6 +1029,7 @@ module tb;
   // ------------------------------------------------------------------------------------------------------------------ main
   initial begin
     if (!$value$plusargs("NEG=%d", neg_i)) neg_i = NEG;
+    tb_trace = $test$plusargs("TB_TRACE");
     if (!$value$plusargs("NTXN=%d", ntxn_i)) ntxn_i = NTXN;
     begin : seed_arg   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
       int v;
@@ -605,14 +1037,16 @@ module tb;
     end
     for (int i = 0; i < RING; i++) begin plan_h[i] = -1; log_h[i] = -1; end
     for (int i = 0; i < 4096; i++) sval[i] = 0;
-    n_reads = 0; n_writes = 0; n_refab = 0; n_refpb = 0; n_pd = 0; n_sr = 0; n_mism = 0; n_crc_inj = 0; n_par_inj = 0; n_ap = 0;
+    n_reads = 0; n_writes = 0; n_refab = 0; n_refpb = 0; n_pd = 0; n_sr = 0; n_mism = 0; n_crc_inj = 0; n_par_inj = 0; n_ap = 0; n_ird = 0;
     trk_reset();
     power_up();
     last_ref_c = cyc_no;
     trk_reset();
     e_all = cyc_no;
     fifo_training();
-    limit_sequences();
+    ird_check();
+    lfsr_training();
+    if (!NRZ) limit_sequences();
     if (neg_i == 0) begin
       trk_reset();
       e_all = cyc_no;
@@ -620,8 +1054,8 @@ module tb;
     end
     quiet(20);
     if (n_fail == 0 && n_mism == 0)
-      $display("GDDR7: PASS (%0d reads checked, %0d writes, %0d REFab, %0d REFpb sets, %0d power-down, %0d self refresh, %0d auto precharge, %0d CRC / %0d parity injected)",
-        n_reads, n_writes, n_refab, n_refpb / 16, n_pd, n_sr, n_ap, n_crc_inj, n_par_inj);
+      $display("GDDR7: PASS (%0d reads checked, %0d writes, %0d REFab, %0d REFpb sets, %0d power-down, %0d self refresh, %0d auto precharge, %0d CRC / %0d parity injected, %0d Info Read registers%s)",
+        n_reads, n_writes, n_refab, n_refpb / 16, n_pd, n_sr, n_ap, n_crc_inj, n_par_inj, n_ird, NRZ ? ", NRZ" : "");
     else
       $display("GDDR7: FAIL (%0d checks failed, %0d read mismatches)", n_fail, n_mism);
     $display("GDDR7 BFM EXPECTED-DETECTIONS: CRC(error) %0d PARITY(error) %0d", n_crc_inj, n_par_inj);

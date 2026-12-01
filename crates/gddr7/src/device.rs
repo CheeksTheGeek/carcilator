@@ -1407,8 +1407,8 @@ impl Device {
             self.viol(Rule::mr_combination, Some(name), None, "CSP feedback is not supported by this device".into());
         }
         if mr == 24 || mr == 25 {
-            if mr == 25 && self.mr.lfsr_prbs11() && op & 0xf != 0 {
-                self.viol(Rule::lfsr_seed, Some(name), None, "MR25 seed bits [14:11] must be 0000B when PRBS11 is selected".into());
+            if mr == 25 && self.mr.lfsr_prbs11() && op & 0x1e != 0 {
+                self.viol(Rule::lfsr_seed, Some(name), None, "MR25 OP[4:1] (seed bits [14:11]) must be 0000B when PRBS11 is selected".into());
             }
             self.lf.write_seed(mr, op);
         }

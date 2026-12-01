@@ -413,11 +413,133 @@ pub struct FwdLanes {
     in_data: [u8; 16],
     pub ctl_skp_rewritten: u64,
     pub parity_fault: bool,
+    /// 1b/1b (64.0 GT/s, `FwdLanes::new_1b`): the Retimer's Receiver per lane (the rows are four packed PAM4 levels, a plain symbol is its own byte, a scrambled one is Gray coded;
+    /// defined here: a Link without precoding). The Control SKP OS (Table 4-54) is found by its first eight symbols, its PHY Payload carries the parity bits of Table 4-55.
+    one_b: bool,
+    b1: [OneB; 16],
+}
+
+/// The per-lane receive state of the 1b/1b forwarder.
+#[derive(Clone, Copy, Debug, Default)]
+struct OneB {
+    win: [u8; 8],
+    n: u32,
+    par: u8,
+    /// Parity before each of the last eight symbols (the first eight symbols of a Control SKP OS were counted before it was known to be one).
+    hist: [u8; 8],
+    /// Symbols of the Control SKP OS consumed (0 = not in one) and the parity the Receiver had when it started.
+    skp: u8,
+    skp_par: u8,
+    /// Symbols of an SDS still to skip.
+    sds: u8,
+    /// EIOS fault: symbols of the EIOS still to send on this lane.
+    eios: u8,
+}
+
+/// The first eight symbols of a Control SKP OS (F0h 0Fh ...), of an EIOS (0Fh F0h ...) and of an SDS (B1h C6h C6h C6h, twice) as plain 1b/1b symbols.
+const SKP8_1B: [u8; 8] = [0xF0, 0x0F, 0xF0, 0x0F, 0xF0, 0x0F, 0xF0, 0x0F];
+const EIOS8_1B: [u8; 8] = [0x0F, 0xF0, 0x0F, 0xF0, 0x0F, 0xF0, 0x0F, 0xF0];
+const SDS8_1B: [u8; 8] = [0xB1, 0xC6, 0xC6, 0xC6, 0xB1, 0xC6, 0xC6, 0xC6];
+
+/// The scrambled symbol of a pin byte of a data symbol (four Gray coded levels, no precoding).
+fn ungray_byte(pin: u8) -> u8 {
+    (0..4).fold(0u8, |a, k| a | super::pam4::ungray((pin >> (2 * k)) & 3) << (2 * k))
+}
+
+/// The nibble of PHY Payload byte `k` (0..8) that holds the Retimer parity bits of Table 4-55 (bits 3:0, 23:20, 43:40, 63:60 of the payload) and the
+/// mask of the bit of `which` in the byte (bit 2 of the nibble: Retimer 1 Parity, bit 3: Retimer 2 Parity).
+fn payload_bit_1b(k: usize, which: RtParity) -> Option<u8> {
+    let sh = match k {
+        0 | 5 => 0,
+        2 | 7 => 4,
+        _ => return None,
+    };
+    Some((match which {
+        RtParity::First => 0x4u8,
+        RtParity::Second => 0x8,
+    }) << sh)
+}
+
+/// The Control SKP OS parity bits of a lane's 1b/1b symbol stream: for every Control SKP OS the Port Parity, Retimer 1 Parity and Retimer 2 Parity bit of its PHY Payload
+/// and the even parity of the scrambled symbols since the previous Control SKP OS / SDS (computed here from the stream, `PHY-RTF-13`'s observation at 1b/1b).
+pub fn ctl_skp_parity_1b(lane: &[u8]) -> Vec<(usize, u8, u8, u8, u8)> {
+    let mut v = vec![];
+    let (mut par, mut i) = (0u8, 0usize);
+    while i < lane.len() {
+        if i + 8 <= lane.len() && lane[i..i + 8] == SDS8_1B {
+            par = 0;
+            i += 8;
+            continue;
+        }
+        if i + 40 <= lane.len() && lane[i..i + 8] == SKP8_1B {
+            let pl = &lane[i + 32..i + 40];
+            let bit = |k: usize, sh: u32, m: u8| (pl[k] >> sh) & m & 1;
+            // (symbol index of the Control SKP OS, Port Parity, Retimer 1 Parity, Retimer 2 Parity, the parity the stream had)
+            v.push((i, bit(0, 1, 1), bit(0, 2, 1), bit(0, 3, 1), par));
+            par = 0;
+            i += 40;
+            continue;
+        }
+        par ^= (ungray_byte(lane[i]).count_ones() & 1) as u8;
+        i += 1;
+    }
+    v
+}
+
+/// Rule 13 at 1b/1b: the Retimer bit `which` of every Control SKP OS a Retimer forwarded is the parity the Retimer's Receiver computed from the Data it received
+/// (`rx_lane`: the lane's symbols into the Retimer; `tx_lane`: out of it), and no other bit of the PHY Payload changed.
+pub fn check_ctl_skp_1b(rx_lane: &[u8], tx_lane: &[u8], which: RtParity) -> Found {
+    let (rx, tx) = (ctl_skp_parity_1b(rx_lane), ctl_skp_parity_1b(tx_lane));
+    let mut f = Found::new();
+    if rx.len() != tx.len() {
+        f.push(("PHY-RTF-13", format!("{} Control SKP OS in, {} out", rx.len(), tx.len())));
+        return f;
+    }
+    for (a, b) in rx.iter().zip(&tx) {
+        let (_, port_rx, r1_rx, r2_rx, par_rx) = *a;
+        let (_, port_tx, r1_tx, r2_tx, _) = *b;
+        let (r_own, r_other, r_own_tx, r_other_tx) = match which {
+            RtParity::First => (r1_rx, r2_rx, r1_tx, r2_tx),
+            RtParity::Second => (r2_rx, r1_rx, r2_tx, r1_tx),
+        };
+        let _ = r_own;
+        if r_own_tx != par_rx || r_other_tx != r_other || port_tx != port_rx {
+            f.push(("PHY-RTF-13", format!("Control SKP OS at symbol {}: Retimer bit {r_own_tx} (Receiver parity {par_rx}), other Retimer bit {r_other_tx} (was {r_other}), Port Parity {port_tx} (was {port_rx})", a.0)));
+        }
+    }
+    f
+}
+
+/// The lanes of a 1b/1b L0p slot (4.2.6.7 p.447, 4.2.3.4.5 p.391): at a row where some lanes start an EIOS (16 symbols) the others start the Control SKP OS (40 symbols).
+/// Returns `(row, eios lanes, skp lanes)` of every such slot of one direction's rows (`rows`: pin row and electrical idle mask per symbol time).
+pub fn eios_slots_1b(rows: &[([u16; 16], u16)], w: usize) -> Vec<(usize, Vec<bool>, Vec<bool>)> {
+    let mut v = vec![];
+    let lane = |l: usize| -> Vec<Option<u8>> { rows.iter().map(|(r, m)| ((m >> l) & 1 == 0).then_some(r[l] as u8)).collect() };
+    let lanes: Vec<Vec<Option<u8>>> = (0..w).map(lane).collect();
+    let mut i = 0;
+    while i + 8 <= rows.len() {
+        let is = |l: usize, pat: &[u8; 8]| (0..8).all(|k| lanes[l][i + k] == Some(pat[k]));
+        let eios: Vec<bool> = (0..w).map(|l| is(l, &EIOS8_1B)).collect();
+        let skp: Vec<bool> = (0..w).map(|l| is(l, &SKP8_1B)).collect();
+        if eios.iter().any(|&e| e) && skp.iter().any(|&k| k) {
+            v.push((i, eios, skp));
+            i += 16;
+        } else {
+            i += 1;
+        }
+    }
+    v
 }
 
 impl FwdLanes {
+    pub fn new_1b(w: usize, delay: usize) -> FwdLanes {
+        let mut f = FwdLanes::new(w, delay);
+        f.one_b = true;
+        f
+    }
+
     pub fn new(w: usize, delay: usize) -> FwdLanes {
-        FwdLanes { delay, q: std::collections::VecDeque::new(), fault: false, w, ovr: [0; 16], dead: 0, l0p_slots: 0, parity: None, rxp: [RxParity::default(); 16], skp_stage: [0; 16], in_data: [0; 16], ctl_skp_rewritten: 0, parity_fault: false }
+        FwdLanes { delay, q: std::collections::VecDeque::new(), fault: false, w, ovr: [0; 16], dead: 0, l0p_slots: 0, parity: None, rxp: [RxParity::default(); 16], skp_stage: [0; 16], in_data: [0; 16], ctl_skp_rewritten: 0, parity_fault: false, one_b: false, b1: [OneB::default(); 16] }
     }
 
     /// Overwrite the Retimer Data Parity bit `which` of the Control SKP OS this forwarder passes on (`skp`: the SKP symbol of the data rate, AAh at 8.0 / 16.0 GT/s, 99h above).
@@ -469,7 +591,114 @@ impl FwdLanes {
     }
 
     /// One symbol time in, one out (electrical idle until the delay line is full).
+    /// One symbol time of the 1b/1b forwarder: the Receiver per lane follows the stream (data parity, SDS, Control SKP OS), the Retimer bit of the Control SKP OS payload
+    /// is overwritten as the symbols pass, the L0p slot passes unchanged unless `fault` (the EIOS is then sent on the lanes that received the SKP OS).
+    fn clock_1b(&mut self, row: &[u16; 16], mask: u16) -> ([u16; 16], u16) {
+        let (mut r, mut m) = (*row, mask);
+        let live: Vec<usize> = (0..self.w).filter(|&l| (mask >> l) & 1 == 0).collect();
+        // symbols of a lane that is in electrical idle restart its Receiver
+        for l in 0..self.w {
+            if (mask >> l) & 1 != 0 {
+                self.b1[l] = OneB::default();
+            }
+        }
+        let (par_cfg, par_fault) = (self.parity, self.parity_fault);
+        for &l in &live {
+            let pin = row[l] as u8;
+            let mut st = self.b1[l];
+            if st.eios > 0 {
+                // the faulty Retimer's EIOS on a lane that received the SKP OS
+                let k = 16 - st.eios as usize;
+                r[l] = u16::from(EIOS8_1B[k % 2]);
+                st.eios -= 1;
+                if st.eios == 0 {
+                    self.dead |= 1 << l;
+                }
+                self.b1[l] = st;
+                continue;
+            }
+            if st.skp > 0 {
+                let idx = st.skp as usize;
+                let mut out = pin;
+                if idx >= 32 {
+                    if let Some((which, _)) = par_cfg {
+                        if let Some(bit) = payload_bit_1b(idx - 32, which) {
+                            let p = st.skp_par ^ u8::from(par_fault);
+                            out = (pin & !bit) | if p & 1 != 0 { bit } else { 0 };
+                        }
+                        if idx == 39 {
+                            self.ctl_skp_rewritten += 1;
+                        }
+                    }
+                }
+                st.skp += 1;
+                if st.skp == 40 {
+                    st.skp = 0;
+                    st.par = 0;
+                    st.hist = [0; 8];
+                }
+                r[l] = (r[l] & 0xFF00) | u16::from(out);
+                self.b1[l] = st;
+                continue;
+            }
+            st.win.rotate_left(1);
+            st.win[7] = pin;
+            st.hist.rotate_left(1);
+            st.hist[7] = st.par;
+            st.n += 1;
+            if st.sds > 0 {
+                st.sds -= 1;
+            } else {
+                st.par ^= (ungray_byte(pin).count_ones() & 1) as u8;
+            }
+            if st.n >= 8 && st.win == SDS8_1B && st.sds == 0 {
+                st.par = 0;
+                st.sds = 8;
+            } else if st.n >= 8 && st.win == SKP8_1B {
+                st.skp_par = st.hist[0];
+                st.skp = 8;
+                st.par = st.hist[0];
+            }
+            self.b1[l] = st;
+        }
+        // an L0p slot: the lanes starting an EIOS and the lanes starting the SKP OS in the same symbol time; a faulty Retimer puts the EIOS on every lane
+        let hit: Vec<(usize, bool)> = live.iter().filter(|&&l| self.b1[l].n >= 8 && self.b1[l].skp == 8 || self.b1[l].win == EIOS8_1B && self.b1[l].sds == 0 && self.b1[l].n >= 8).map(|&l| (l, self.b1[l].win == EIOS8_1B)).collect();
+        if hit.iter().any(|h| h.1) && hit.iter().any(|h| !h.1) {
+            self.l0p_slots += 1;
+            if self.fault {
+                for &(l, e) in &hit {
+                    if !e {
+                        // the symbols of the SKP OS already queued become EIOS symbols, the rest follow
+                        let n = self.q.len();
+                        for k in 0..7.min(n) {
+                            let idx = n - 1 - k;
+                            self.q[idx].0[l] = u16::from(EIOS8_1B[(7 - k) % 2]);
+                        }
+                        r[l] = u16::from(EIOS8_1B[7 % 2]);
+                        self.b1[l].skp = 0;
+                        self.b1[l].eios = 8;
+                    }
+                }
+            }
+        }
+        for l in 0..self.w {
+            if self.dead >> l & 1 != 0 {
+                r[l] = 0;
+                m |= 1 << l;
+            }
+        }
+        self.q.push_back((r, m));
+        if self.q.len() > self.delay {
+            self.q.pop_front().unwrap()
+        } else {
+            ([0; 16], 0xffff)
+        }
+    }
+
     pub fn clock(&mut self, row: &[u16; 16], mask: u16) -> ([u16; 16], u16) {
+        if self.one_b {
+            return self.clock_1b(row, mask);
+        }
         let (mut r, mut m) = (*row, mask);
         if self.parity.is_some() {
             for l in 0..self.w {

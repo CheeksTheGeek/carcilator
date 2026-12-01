@@ -2885,6 +2885,118 @@ mod tests {
         }
     }
 
+    /// The same at 64.0 GT/s (1b/1b, Flit Mode): the forwarder on the pins (`FwdLanes::new_1b`) rewrites the First Retimer Data Parity bit of every Control SKP OS the Downstream
+    /// Port sent (the four replicated copies in the PHY Payload, Table 4-55) with the parity of the scrambled flit symbols it received since the previous one, the L0p slots
+    /// (a 16-symbol EIOS where the other lanes send the 40-symbol Control SKP OS) leave on the lanes they entered on, flits arrive once and in order, both lane checkers are
+    /// silent. `fault` 1: the forwarder puts the EIOS on every lane (`PHY-RTF-12`), 2: it writes the inverse parity (`PHY-RTF-13`).
+    #[test]
+    fn l0p_and_control_skp_parity_through_a_forwarding_retimer_at_64_gts() {
+        use super::super::retfwd::{check_ctl_skp_1b, check_eios, eios_slots_1b, FwdLanes, RtParity};
+        for fault in [0u8, 1, 2] {
+            let target = 5u8;
+            let (mut d, mut u, rd, ru, bad) = flit_pair(target);
+            let mut down = FwdLanes::new_1b(8, 24).with_ctl_skp_parity(RtParity::First, 0);
+            let mut up = FwdLanes::new_1b(8, 24);
+            down.fault = fault == 1;
+            down.parity_fault = fault == 2;
+            let (mut dp, mut up_pins) = (PinsOut { elec_idle_out: 0xffff, ..Default::default() }, PinsOut { elec_idle_out: 0xffff, ..Default::default() });
+            let (mut in_rows, mut out_rows): (Vec<(Row, u16)>, Vec<(Row, u16)>) = (vec![], vec![]);
+            let mut step = |d: &mut TrainNode, u: &mut TrainNode, record: bool, down: &mut FwdLanes| {
+                let a = d.clock(PinsIn { link_in: up_pins.link_out, elec_idle_in: up_pins.elec_idle_out, rx_detect: 0, not_reset: true });
+                let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out, rx_detect: 0, not_reset: true });
+                let (r1, m1) = down.clock(&a.link_out, a.elec_idle_out);
+                let (r2, m2) = up.clock(&b.link_out, b.elec_idle_out);
+                if record {
+                    in_rows.push((a.link_out, a.elec_idle_out));
+                    out_rows.push((r1, m1));
+                }
+                dp = PinsOut { link_out: r1, elec_idle_out: m1, ..Default::default() };
+                up_pins = PinsOut { link_out: r2, elec_idle_out: m2, ..Default::default() };
+            };
+            let mut l0 = false;
+            for _ in 0..6_000_000u64 {
+                step(&mut d, &mut u, false, &mut down);
+                if d.core.is_l0() && u.core.is_l0() && d.core.rate() == target && u.core.rate() == target && d.core.stats.slots > 100 {
+                    l0 = true;
+                    break;
+                }
+            }
+            assert!(l0, "fault {fault}: {:?} {:?}", d.core.state(), u.core.state());
+            for _ in 0..60_000 {
+                step(&mut d, &mut u, true, &mut down);
+            }
+            for (to, lead) in [(4usize, true), (8, false), (2, false), (8, true)] {
+                let (a, b) = if lead { (&mut d, &mut u) } else { (&mut u, &mut d) };
+                a.l0p_resize(to, true).unwrap_or_else(|e| panic!("resize {to}: {e}"));
+                b.l0p_resize(to, false).unwrap_or_else(|e| panic!("resize {to}: {e}"));
+                let mut done = false;
+                for _ in 0..600_000u64 {
+                    step(&mut d, &mut u, true, &mut down);
+                    if d.l0p_width() == (to, to) && u.l0p_width() == (to, to) {
+                        done = true;
+                        break;
+                    }
+                    if fault == 1 && down.l0p_slots > 0 {
+                        for _ in 0..400 {
+                            step(&mut d, &mut u, true, &mut down);
+                        }
+                        break;
+                    }
+                }
+                if fault == 1 {
+                    break;
+                }
+                assert!(done, "fault {fault}: resize to {to}: {:?} {:?} {:?} {:?}", d.l0p_width(), u.l0p_width(), d.l0p_log, u.l0p_log);
+                for _ in 0..60_000 {
+                    step(&mut d, &mut u, true, &mut down);
+                }
+            }
+            // PHY-RTF-13 on lane 0 (the Control SKP OS the forwarder rewrote)
+            let lane = |rows: &Vec<(Row, u16)>| -> Vec<u8> { rows.iter().filter(|(_, m)| m & 1 == 0).map(|(r, _)| r[0] as u8).collect() };
+            let f13 = if fault == 1 { vec![] } else { check_ctl_skp_1b(&lane(&in_rows), &lane(&out_rows), RtParity::First) };
+            assert!(down.ctl_skp_rewritten > 4, "fault {fault}: {} Control SKP OS rewritten", down.ctl_skp_rewritten);
+            if fault == 1 {
+                // the EIOS fault breaks the Control SKP OS of the slot: only PHY-RTF-12 is looked at
+            } else if fault == 2 {
+                assert!(!f13.is_empty() && f13.iter().all(|x| x.0 == "PHY-RTF-13"), "a forwarder that writes the inverse parity: {f13:?}");
+                continue;
+            } else {
+                assert!(f13.is_empty(), "fault {fault}: {:?}", f13.iter().take(3).collect::<Vec<_>>());
+            }
+            // PHY-RTF-12 on the pins
+            let (si, so) = (eios_slots_1b(&in_rows, 8), eios_slots_1b(&out_rows, 8));
+            let mut found: Vec<&'static str> = vec![];
+            let mut slots = 0;
+            for (row, eios_in, skp_in) in &si {
+                slots += 1;
+                let active: Vec<bool> = (0..8).map(|l| eios_in[l] || skp_in[l]).collect();
+                let sent: Vec<bool> = so.iter().find(|(r, ..)| *r == row + 24).map(|x| x.1.clone()).unwrap_or(vec![false; 8]);
+                found.extend(check_eios(eios_in, &active, false, true, &sent).iter().map(|x| x.0));
+            }
+            assert!(slots >= 1, "fault {fault}: no L0p slot went through the forwarder");
+            if fault == 1 {
+                assert!(found.contains(&"PHY-RTF-12"), "a forwarder that sends the EIOS on every lane: {found:?}");
+                continue;
+            }
+            assert!(found.is_empty(), "clean forwarder: {found:?}");
+            assert!(slots >= 2, "{slots} L0p down-size slots");
+            for (n, log) in [("DSP", &rd), ("USP", &ru)] {
+                let v = log.borrow();
+                assert!(v.len() > 200, "{n} received only {} flits", v.len());
+                for w2 in v.windows(2) {
+                    let next = if w2[0] == 1021 { 1 } else { w2[0] + 2 };
+                    assert!(w2[1] == next, "{n}: flit {} then {}", w2[0], w2[1]);
+                }
+            }
+            assert_eq!(*bad.borrow(), 0, "bad flits");
+            for n in [&d, &u] {
+                let v = n.violations();
+                assert!(v.is_empty(), "{} violations {:?} {:?}", v.len(), v.iter().take(4).collect::<Vec<_>>(), n.l0p_log);
+                assert_eq!(n.core.stats.timeouts, 0);
+            }
+        }
+    }
+
     /// L0p through a Retimer in Forwarding mode (4.3.6.5, 4.2.6.7): the Link DSP - FwdLanes - USP (every lane's symbols and electrical idle forwarded after 24 symbol
     /// times in each direction) trains to L0 in Flit Mode over 128b/130b and resizes x8 -> x4 -> x8 -> x2 -> x8; the L0p slots (EIOS on the lanes being
     /// turned off, the SKP OS on the others) come out of the forwarder on the lanes they went in on (`PHY-RTF-12`, `retfwd::check_eios`), the lane checkers of both Ports are

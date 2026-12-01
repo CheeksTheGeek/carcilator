@@ -994,7 +994,9 @@ impl TrainNode {
                     continue;
                 }
             }
-            let rx = &self.up_rx.as_ref().unwrap().1[i];
+            // (a partner that was quicker has finished the receive side of the activation already (`up_rx` is gone): its Training Sequences and SDS were all seen)
+            let rx_done = UpRx { run: 16, run2: 16, sds: 2 };
+            let rx = self.up_rx.as_ref().map_or(&rx_done, |r| &r.1[i]);
             let ts = |s: &Self, two: bool| -> Vec<u8> {
                 let t = s.core.l0p_ts(l, two);
                 t.syms_128().to_vec()
@@ -1082,7 +1084,7 @@ impl TrainNode {
                     continue;
                 }
             }
-            let rx = self.up_rx.as_ref().unwrap().1[i].clone();
+            let rx = self.up_rx.as_ref().map_or(UpRx { run: 16, run2: 16, sds: 2 }, |r| r.1[i].clone());
             let mut bytes: Vec<u8> = Vec::with_capacity(16 * nb as usize);
             let mut b = 0;
             while b < nb {

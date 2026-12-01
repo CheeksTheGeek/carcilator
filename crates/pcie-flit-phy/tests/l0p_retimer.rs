@@ -8,7 +8,8 @@
 use pcie_flit::node::{FlitNode, NodeConfig, NodeEvent};
 use pcie_flit::tlp::{Base, FmTlp};
 use pcie_flit_phy::port::NodePort;
-use pcie_flit_phy::retimer::retimer;
+use pcie_flit_phy::retimer::{fill_for, flit_symbols, l0p_round_trip_ns, retimer_for, sris_extra_symbols, store_latency_symbols};
+use pcievhost::specphy::retfwd::{latency_limit, LATENCY_LIMIT_SRIS};
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::specphy::train::{Cfg, Role};
 use pcievhost::specphy::trainnode::TrainNode;
@@ -31,7 +32,8 @@ fn cfg(role: Role, lanes: usize, rate: u8, pseudo: bool) -> Cfg {
 fn l0p_resizes_both_segments_of_an_execution_mode_retimer() {
     for target in [3u8, 5] {
         let lanes = 8usize;
-        let (ppu_port, ppd_port, core) = retimer(64);
+        // the elastic store sized from the specification (Tables 4-66 / 4-67, Equation 4-3), not a round number
+        let (ppu_port, ppd_port, core) = retimer_for(target, lanes, None).expect("a store that fits Table 4-66");
         let mut nodes = vec![
             TrainNode::new(cfg(Role::Dsp, lanes, target, false)),
             TrainNode::new(cfg(Role::Usp, lanes, target, true)),
@@ -118,6 +120,9 @@ fn l0p_resizes_both_segments_of_an_execution_mode_retimer() {
             let n = n.borrow();
             let bad: Vec<_> = n.events.iter().filter(|e| matches!(e, NodeEvent::Dll(_) | NodeEvent::Malformed(_))).collect();
             assert!(bad.is_empty(), "target {target}: {nm}: {:?}", bad.iter().take(3).collect::<Vec<_>>());
+            // the 2 us request timer: no request was abandoned for want of an answer through the Retimer, no response came later than 1 us (L0pEngine::advance)
+            let l0p_bad: Vec<_> = n.l0p.log.iter().filter(|e| !matches!(e, pcie_flit::l0p::L0pEvent::WidthChange { .. })).collect();
+            assert!(l0p_bad.is_empty(), "target {target}: {nm}: {l0p_bad:?}");
         }
         for (i, n) in nodes.iter().enumerate() {
             let v = n.violations();
@@ -125,4 +130,46 @@ fn l0p_resizes_both_segments_of_an_execution_mode_retimer() {
             assert_eq!((n.core.stats.timeouts, n.core.stats.fallbacks), (0, 0), "target {target}: node {i} {:?}", n.core.stats);
         }
     }
+}
+
+/// The elastic store sized from the specification and the 2 us L0p request timer it must not break (4.2.6.7 p.446: a Port answers within 1 us of the flit with the request, the
+/// requester waits 2 us for the answer).
+#[test]
+fn the_elastic_store_is_sized_from_tables_4_66_and_4_67_and_the_l0p_timer_holds() {
+    // Equation 4-3 at x1 is what Table 4-67 adds to Table 4-66 (rounded to the nearest); the 32.0 GT/s column is 256 + that
+    for (mps, add) in [(128u32, 2usize), (256, 4), (512, 7), (1024, 14), (2048, 27), (4096, 54)] {
+        assert_eq!(sris_extra_symbols(mps, 1), add, "{mps}");
+        assert_eq!(latency_limit(4, Some(mps)), Some(256 + add), "{mps}");
+    }
+    let mut sized = 0;
+    for rate in 2u8..=5 {
+        for lanes in [1usize, 2, 4, 8, 16] {
+            for mps in std::iter::once(None).chain(LATENCY_LIMIT_SRIS.iter().map(|(m, _)| Some(*m))) {
+                let limit = latency_limit(rate, mps).unwrap();
+                match fill_for(rate, lanes, mps) {
+                    Ok(fill) => {
+                        sized += 1;
+                        // the store's own latency is inside the limit, and at most one flit of nominal fill
+                        assert!(fill <= 1, "rate {rate} x{lanes} {mps:?}: fill {fill}");
+                        assert!(store_latency_symbols(fill, lanes) < limit, "rate {rate} x{lanes} {mps:?}: {} against {limit}", store_latency_symbols(fill, lanes));
+                        // the L0p handshake through two Retimers in both directions leaves the 2 us timer (1 us for the responder) untouched
+                        let rt = l0p_round_trip_ns(rate, lanes, fill, 2);
+                        assert!(rt < 1000.0, "rate {rate} x{lanes} {mps:?}: round trip {rt} ns");
+                    }
+                    Err(e) => {
+                        // the precise argument: one flit alone is not below the limit
+                        assert!(flit_symbols(lanes) >= limit, "rate {rate} x{lanes} {mps:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(sized > 60, "{sized}");
+    // the figures the argument rests on: x1 at 32.0 GT/s needs 256 Symbol Times for a flit, the limit is less than 256 (Table 4-66)
+    assert!(fill_for(4, 1, None).is_err());
+    assert_eq!(fill_for(5, 8, None), Ok(1));
+    assert_eq!(fill_for(3, 8, None), Ok(1));
+    assert_eq!(fill_for(2, 8, None), Ok(0), "8.0 GT/s x8: 32 Symbol Times for a flit, 64 for the store with one flit, the limit is less than 64");
+    // the 64 flits the first version of this model used: x8 at 64.0 GT/s they are 2080 Symbol Times, four times the 512 of Table 4-66
+    assert!(store_latency_symbols(64, 8) > 4 * latency_limit(5, None).unwrap());
 }

@@ -64,6 +64,7 @@ struct SbObs {
     edges: Vec<(u64, bool)>,
     pub high_since: Option<u64>,
     first_high: Option<u64>,
+    pend_s1: Option<(u64, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -117,6 +118,8 @@ struct Lane4 {
     lfps_first_t: u64,
     pub share: Option<Vec<(u16, bool)>>,
     ei_since: Option<u64>,
+    /// The last unit of the lane was electrical idle.
+    ei_now: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -132,7 +135,6 @@ struct DirState {
     reg12: Option<u32>,
     resume: [bool; 3],
     tx_ever: [bool; 3],
-    tx_first_t: [u64; 3],
     lanes_active_first: Option<u64>,
     gate_checked: bool,
 }
@@ -156,6 +158,20 @@ pub struct Checker {
     cyc_at: [u32; 2],
     cl: [ClDir; 2],
     pc: [[Option<crate::comp::PatCheck>; 3]; 2],
+    rc: RecChk,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RecChk {
+    active: bool,
+    init: usize,
+    elt: [Option<u64>; 2],
+    txoff_checked: [bool; 2],
+    abort_checked: [bool; 2],
+    low: [bool; 2],
+    restarted: bool,
+    reset: [bool; 2],
+    pub done: u32,
 }
 
 fn new_l23(l: usize) -> Lane23 {
@@ -210,6 +226,7 @@ fn new_l4(l: usize) -> Lane4 {
         lfps_first_t: 0,
         share: None,
         ei_since: None,
+        ei_now: false,
     }
 }
 
@@ -235,6 +252,7 @@ impl Checker {
             cyc_at: [0; 2],
             cl: [ClDir::default(), ClDir::default()],
             pc: Default::default(),
+            rc: RecChk::default(),
         }
     }
 
@@ -268,6 +286,7 @@ impl Checker {
             }
             self.feed_ssc(d, t, p.ssc);
         }
+        self.rec_step(t);
         // both lines high long enough: Phase 2 is complete (4.1.2.2)
         let both = self.d[0].sb.level == Some(true) && self.d[1].sb.level == Some(true);
         if both {
@@ -277,6 +296,80 @@ impl Checker {
             }
         } else {
             self.both_high_since = None;
+        }
+    }
+
+    // ---- Gen 4 Link Recovery ------------------------------------------------------------------------------------------------------------------
+
+    /// An ELT_Recovery Transaction of direction `d` ended at `t`.
+    fn rec_elt(&mut self, d: usize, t: u64) {
+        let g4_cl0 = self.gnr[d] == Some(Gen::G4) && (self.l4[d][0].rx.scrambling() || self.rc.active);
+        if !g4_cl0 {
+            self.flag(Rule::RecoveryGen, t, format!("dir {d}: ELT_Recovery outside a Gen 4 Link in CL0"));
+        }
+        if !self.rc.active {
+            self.rc = RecChk { active: true, init: d, elt: [None; 2], ..RecChk::default() };
+            self.rc.elt[d] = Some(t);
+        } else if self.rc.elt[d].is_none() {
+            self.rc.elt[d] = Some(t);
+            let init = self.rc.init;
+            if d != init {
+                // the response is bounded to the first bit (a Transaction of three Symbols is 30 UI long, defined here)
+                let first_bit = t.saturating_sub(30 * SB_UI_NOM);
+                let t0 = self.rc.elt[init].unwrap_or(t);
+                if first_bit > t0 + T_RECOVERY_RESPONSE_MAX + self.cfg.tol {
+                    self.flag(Rule::RecoveryTiming, t, format!("dir {d}: ELT_Recovery response {} ps after the first one (max {} ps)", first_bit - t0, T_RECOVERY_RESPONSE_MAX));
+                }
+            }
+        }
+    }
+
+    fn rec_step(&mut self, t: u64) {
+        if !self.rc.active {
+            return;
+        }
+        let tol = self.cfg.tol;
+        for x in 0..2 {
+            // a long low on SBTX (longer than any Symbol can be low) is a Disconnect
+            let sb = &self.d[x].sb;
+            if sb.level == Some(false) && t.saturating_sub(sb.edge_t) >= 30 * US && self.rc.elt[x].is_some() {
+                self.rc.low[x] = true;
+            }
+            if let Some(te) = self.rc.elt[1 - x] {
+                if !self.rc.txoff_checked[x] && t > te + T_RECOVERY_TX_OFF_MAX + tol {
+                    self.rc.txoff_checked[x] = true;
+                    if !self.l4[x][0].ei_now {
+                        self.flag(Rule::RecoveryTiming, t, format!("dir {x}: transmitter still on {} ps after the partner's ELT_Recovery (max {} ps)", t - te, T_RECOVERY_TX_OFF_MAX));
+                    }
+                }
+            }
+        }
+        for x in 0..2 {
+            if !self.rc.reset[x] && self.rc.elt.iter().all(|e| e.is_some()) && self.l4[x][0].ei_now {
+                // this direction restarts Lane Initialization from Phase 4: no tLTPhase4 wait, the Broadcast RT sequence starts anew
+                self.rc.reset[x] = true;
+                self.l4[x] = [new_l4(0), new_l4(1), new_l4(2)];
+                self.d[x].bcast.clear();
+                self.d[x].gate_checked = true;
+            }
+        }
+        if self.rc.reset == [true, true] {
+            self.rc.restarted = true;
+        }
+        if self.rc.restarted && (0..2).all(|x| self.l4[x][0].rx.scrambling()) {
+            self.rc.done += 1;
+            self.rc = RecChk { done: self.rc.done, ..RecChk::default() };
+            return;
+        }
+        for x in 0..2 {
+            if let Some(te) = self.rc.elt[x] {
+                if !self.rc.abort_checked[x] && t > te + self.cfg.scaled(T_RECOVERY_ABORT_MAX) + 150 * US + tol {
+                    self.rc.abort_checked[x] = true;
+                    if !self.rc.low[x] {
+                        self.flag(Rule::RecoveryAbort, t, format!("dir {x}: not in CL0 {} ps after ELT_Recovery and no Disconnect", t - te));
+                    }
+                }
+            }
         }
     }
 
@@ -319,6 +412,13 @@ impl Checker {
             } else {
                 self.d[d].sb.high_since = None;
             }
+            if l {
+                if let Some((tp, m)) = self.d[d].sb.pend_s1.take() {
+                    if t.saturating_sub(self.d[d].sb.sym_t0) <= 10 * SB_UI_MAX + tol {
+                        self.flag(Rule::SbFraming, tp, m);
+                    }
+                }
+            }
             // start of a symbol: falling edge with the receiver idle
             if !l && !self.d[d].sb.in_sym && prev == Some(true) {
                 let gap = t.saturating_sub(self.d[d].sb.last_end);
@@ -342,6 +442,12 @@ impl Checker {
             }
         }
         self.d[d].sb.level = Some(l);
+        // a low longer than any Symbol can be low (start bit + eight 0 bits = 9 UI) is a Disconnect (SBTX low for tDisconnectTx), not a Symbol
+        if !l && self.d[d].sb.in_sym && t.saturating_sub(self.d[d].sb.edge_t) > 10 * SB_UI_MAX {
+            self.d[d].sb.in_sym = false;
+            self.d[d].sb.last_end = 0;
+            self.d[d].rx = None;
+        }
         // sample bits at mid-bit
         if self.d[d].sb.in_sym {
             let t0 = self.d[d].sb.sym_t0;
@@ -354,7 +460,10 @@ impl Checker {
                     let stop = (self.d[d].sb.bits >> 9) & 1;
                     self.d[d].sb.in_sym = false;
                     self.d[d].sb.last_end = t0 + 10 * SB_UI_NOM;
-                    if stop == 0 {
+                    if stop == 0 && b == 0 && self.d[d].sb.bits == 0 {
+                        // all ten bits low: a Disconnect that has not yet lasted long enough to tell; judged at the next rising edge
+                        self.d[d].sb.pend_s1 = Some((t, format!("dir {d}: stop bit of Symbol {b:02x} is 0")));
+                    } else if stop == 0 {
                         self.flag(Rule::SbFraming, t, format!("dir {d}: stop bit of Symbol {b:02x} is 0"));
                     } else {
                         self.sb_symbol(d, t, b);
@@ -408,6 +517,9 @@ impl Checker {
             }
             Txn::Elt { els } => {
                 let k = (els >> 4) & 3;
+                if k == EltKind::Recovery as u8 && els & 7 == 0 {
+                    self.rec_elt(d, t);
+                }
                 if els & 7 != 0 || (k != EltKind::OpDone as u8 && k != EltKind::Recovery as u8) {
                     self.flag(Rule::SbLtFields, t, format!("dir {d}: ELT with ELSE {els:02x}"));
                 }
@@ -573,6 +685,7 @@ impl Checker {
             self.check_gate(d, t);
         }
         let gn = self.gnr[d];
+        self.l4[d][l].ei_now = w.kind == Kind::Ei;
         match w.kind {
             Kind::Ei => {
                 if l == 0 {
@@ -697,9 +810,6 @@ impl Checker {
                 ln.active = true;
                 ln.first_active_t = t;
             }
-        }
-        if !self.d[d].tx_ever[l] {
-            self.d[d].tx_first_t[l] = t;
         }
         self.d[d].tx_ever[l] = true;
         if w.kind == Kind::Blk {
@@ -1221,9 +1331,7 @@ impl Checker {
                 for l in 0..2 {
                     let active = self.l23[d][l].active || self.d[d].tx_ever[l];
                     let res = self.d[d].resume[l];
-                    // LT_Resume follows the first valid signal; a run that ends sooner than 500 us (defined here, five sideband Transactions) after it started is not judged
-                    let young = t.saturating_sub(self.d[d].tx_first_t[l]) < 500 * US;
-                    if active != res && !(active && young) {
+                    if active != res {
                         self.flag(Rule::InitLtResume, t, format!("dir {d} lane {l}: transmits {active}, LT_Resume sent {res}"));
                     }
                 }

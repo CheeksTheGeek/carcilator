@@ -231,7 +231,7 @@ impl Foreign for Usb4LlHost {
             started_port: false,
             t_first_viol: None,
             trace: init.test_plusarg("U4L_TRACE"),
-            settle_ps: init.plusarg("U4L_SETTLE_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(150) * US,
+            settle_ps: init.plusarg("U4L_SETTLE_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(500) * US,
         }
     }
 
@@ -291,7 +291,7 @@ impl Foreign for Usb4LlHost {
             self.t_first_viol = Some(t);
         }
         if let Some(tv) = self.t_first_viol {
-            // a fault run ends a settle window after its first violation (+U4L_SETTLE_US, default 150 us): its rule IDs are the verdict, never a timeout
+            // a fault run ends a settle window after its first violation (+U4L_SETTLE_US, default 500 us, longer than the 390 us from the start of the lanes to LT_Resume): its rule IDs are the verdict, never a timeout
             if t > tv + self.settle_ps {
                 self.finish(io, t, None);
                 return;

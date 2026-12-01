@@ -15,6 +15,8 @@ use crate::t::*;
 use std::collections::VecDeque;
 
 mod clx;
+mod rec;
+pub use rec::Rec;
 pub use clx::{Clx, ClxSt};
 
 /// Fault injection used by the negative tests and the fault runs (`+FAULT=n` of the testbench); each fault is local to one behaviour.
@@ -93,6 +95,14 @@ pub mod fault {
     pub const G4_BAD_CTRL: u32 = 32;
     /// LOCK2 is left as soon as 2 SLOS2 were received, before 2 complete SLOS2 were sent (U4L-T2).
     pub const LOCK2_FAST: u32 = 33;
+    /// The responder of a Gen 4 Link Recovery sends its ELT_Recovery after 400 us (U4L-R1).
+    pub const REC_SLOW_RESP: u32 = 34;
+    /// The transmitters of a Gen 4 Link Recovery go off 300 us after the partner's ELT_Recovery (U4L-R1).
+    pub const REC_TXOFF_LATE: u32 = 35;
+    /// No Disconnect when the Link is not in CL0 tRecoveryAbort after the ELT_Recovery (U4L-R2).
+    pub const REC_NO_ABORT: u32 = 36;
+    /// The Port never restarts Lane Initialization after the ELT_Recovery exchange.
+    pub const REC_STALL: u32 = 37;
 }
 
 #[derive(Clone, Debug)]
@@ -416,6 +426,9 @@ pub struct Port {
     clx_slow: Option<(u64, ClxSt)>,
     clx_cnt: u32,
     clx_slow_off: Option<(u64, ClxSt)>,
+    pub rec: Option<Rec>,
+    rec_restarted: bool,
+    pub recoveries: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -487,6 +500,9 @@ impl Port {
             clx_slow: None,
             clx_cnt: 0,
             clx_slow_off: None,
+            rec: None,
+            rec_restarted: false,
+            recoveries: 0,
         };
         p.sb.idle_level = false; // Phase 1: SBTX is driven low (4.1.2.1)
         p
@@ -602,7 +618,11 @@ impl Port {
         }
     }
 
-    fn on_elt(&mut self, _els: u8) {}
+    fn on_elt(&mut self, els: u8) {
+        if (els >> 4) & 3 == EltKind::Recovery as u8 {
+            self.on_elt_recovery();
+        }
+    }
 
     fn after_reg_write(&mut self, data: &[u8], _before: Option<Vec<u8>>) {
         if data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4 {
@@ -782,8 +802,10 @@ impl Port {
         if g == Gen::G4 {
             self.gen4_phase5 = true;
             // Start TxFFE in the partner's Tx Status byte of each enabled lane (4.1.2.4 step 4a), LFPS on Lane 0 follows
-            for l in 0..n {
-                self.write_partner14(2 + l as u8, 0x80);
+            if !self.rec_restarted {
+                for l in 0..n {
+                    self.write_partner14(2 + l as u8, 0x80);
+                }
             }
         } else {
             for l in 0..n {
@@ -1357,7 +1379,9 @@ impl Port {
     fn eval4(&mut self) {
         let sub = self.lane[0].sub;
         let need = if self.cfg.fault == fault::G4_FEW_TS1 && self.lane[0].sub == 0 { 4 } else { 16 };
-        let sent_ok = self.lane[0].sent_ind >= need && self.lane[0].ts_indication == self.sub4_ind();
+        let ind = self.sub4_ind();
+        // every enabled lane has sent its 16 Training Sequences of this Indication (Table 4-34)
+        let sent_ok = (0..self.n_lanes()).all(|l| self.lane[l].sent_ind >= need && self.lane[l].ts_indication == ind);
         match sub {
             0 => {
                 if self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 || x.run[2] >= 1) {
@@ -1493,6 +1517,9 @@ impl Port {
         }
         self.events.push_back(LlEvent::AdapterState { lane: l as u8, state: AdapterState::Cl0 });
         self.note(&format!("gen4 lane {l} CL0"));
+        if l + 1 == self.n_lanes() {
+            self.rec_done();
+        }
         if self.cfg.dfp {
             self.events.push_back(LlEvent::HotPlug { lane: l as u8, upg: false });
         }
@@ -1613,6 +1640,7 @@ impl Port {
             }
         }
         self.step_init(sbl);
+        self.rec_tick();
         if matches!(self.phase, Phase::Lanes) {
             self.pump_at();
         }

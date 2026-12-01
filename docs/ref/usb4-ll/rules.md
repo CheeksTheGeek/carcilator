@@ -67,3 +67,7 @@ Every row has a negative test (`crates/usb4-ll/tests/neg*.rs`) that must report 
 | U4L-L6 | ClTxOff | USB4 4.2.1.6.1.2, Table 4-73 (tTxOff) | the transmitter is in electrical idle within tTxOff (100 ns Gen 2 / Gen 3, 150 ns Gen 4) after the last CL_OFF / ACK |
 | U4L-L7 | ClRetry | USB4 4.2.1.6.1.2, Table 4-73 (tCLxRetry) | after a CL_NACK no new request for tCLxRetry (1.5 us) |
 | U4L-L9 | ClLfpsExit | USB4 4.2.1.6.5, Table 4-73 (tLFPSDuration, tPreData) | a Gen 2 / Gen 3 exit LFPS burst has at least 16 cycles from the initiator and at least 5 cycles (at most tLFPSDuration) as a response |
+| U4L-R1 | RecoveryTiming | USB4 4.4.7, Table 4-73 (tRecoveryResponse, tRecoveryTxOff) | after the first ELT_Recovery the other Port sends its ELT_Recovery within tRecoveryResponse (200 us, measured to the first bit) and each Port turns its transmitters off within tRecoveryTxOff (150 us) of the last bit of the partner's ELT_Recovery |
+| U4L-R2 | RecoveryAbort | USB4 4.4.7, Table 4-73 (tRecoveryAbort) | a Port whose Link is not in CL0 tRecoveryAbort (10 ms) after it sent ELT_Recovery drives SBTX low (Disconnect) |
+| U4L-R3 | RecoveryGen | USB4 4.4.7 | ELT_Recovery is sent only on a Gen 4 Link in CL0 (Gen 4 Link Recovery is not applicable to Gen 2 / Gen 3 Links) |
+| U4L-K1 | CompPattern | USB4 8.3.2.2.1 Table 8-66 | after SET_TX_COMPLIANCE the transmitter sends the pattern the Pattern field names (PRBS31 / 15 / 9 / 7, SQ2 / 4 / 32 / 128, PRBS11, PRTS7, PRTS19, STAIRS112, SQ224): every value obeys the recurrence / period of the pattern |

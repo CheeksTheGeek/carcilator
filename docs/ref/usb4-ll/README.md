@@ -41,7 +41,7 @@ absorb (they are 970 ns .. 1030 ns). The electrical layer (voltage levels, rise 
 
 ## 2. Interface the transport / router layer sits on
 
-The other lane (`crates/usb4`) builds the Transport Layer; it uses `usb4_ll::iface` (this crate) and nothing else of the Logical Layer:
+The other lane (`crates/usb4`) builds the Transport Layer; it uses `usb4_ll::line` (this crate) and nothing else of the Logical Layer:
 
 ```rust
 pub trait LogicalLayer {
@@ -57,7 +57,7 @@ Lane Bonding, Target Asymmetric Link, StartAsymmetricFlow, PORT_CS_19 Enable Gen
 **reports**: `HotPlug{lane, upg}`, `ErrLink{kind: ALE|OSE|TE|EBE|DBE|RDE|RST}`, `LinkRecovery`, `AsymLink`, `AdapterState`, `NegotiatedWidth`). Byte-stream conventions: bytes of a
 Transport Layer Packet are delivered B0 first (`USB4 Figure 4-20`); in a Symmetric Link they alternate between lanes (`4.3.1.1`); Gen 4 consumes the same bytes as a bit stream, MSB of byte
 0 first, grouped into 11-bit Data Symbols (`4.3.2.2`).
-(The `iface` module is committed together with the port model, section 5.)
+(The `line` module holds these types; the Port model of section 7 implements `LogicalLayer`.)
 
 ## 3. Scope
 

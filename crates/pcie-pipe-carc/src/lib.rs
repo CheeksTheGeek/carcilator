@@ -451,7 +451,7 @@ impl Drop for PipePhyCore {
                 let e = self.phy.eq_lane(0);
                 let last = e.applied.last().map(|a| a.2);
                 eprintln!(
-                    "pcie-pipe: mbeq get={} eval={} applied={} margin_status={} acked={} final_txdeemph={:?} reg_groups mac={} phy={}",
+                    "pcie-pipe: mbeq get={} eval={} applied={} margin_status={} acked={} final_txdeemph={:?} reg_groups mac={} phy={} invalid={} second_eval={}",
                     e.n_get,
                     e.n_eval,
                     e.applied.len(),
@@ -459,8 +459,13 @@ impl Drop for PipePhyCore {
                     e.n_acked,
                     last,
                     self.reg[0].groups_mac,
-                    self.reg[0].groups_phy
+                    self.reg[0].groups_phy,
+                    self.reg[0].n_invalid,
+                    self.reg[0].n_second_eval
                 );
+            }
+            if let Some(nd) = self.phy.node() {
+                eprintln!("pcie-pipe: partner final: {:?} rate {} speed_changes {}", nd.core.state(), nd.core.rate(), nd.core.stats.speed_changes);
             }
             eprintln!("pcie-pipe: bytes tx_sym={:?} tx_k={:?} rx_sym={:?} rx_k={:?}", p.tx_sym, p.tx_k, p.rx_sym, p.rx_k);
         }

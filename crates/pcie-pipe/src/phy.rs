@@ -20,6 +20,7 @@ use crate::pipe::*;
 use pcievhost::bus::{PinsIn, PinsOut};
 use pcievhost::exec::Runner;
 use pcievhost::specphy::checker::{Checker128, Violation};
+use pcievhost::specphy::checker8::Checker8;
 use pcievhost::specphy::os::Rate;
 use pcievhost::specphy::pipeblk::{PipeToWire, PipeWord, WireToPipe, WordChecker};
 use pcievhost::specphy::trainnode::TrainNode;
@@ -390,6 +391,8 @@ struct MacChk {
     gap: crate::blockmac::GapChecker,
     gap_rate: u8,
     line: Option<(u8, Checker128)>,
+    /// The 8b/10b lane checker (`Checker8`, 2.5 / 5.0 GT/s) on the same pins.
+    line8: Option<(u8, Checker8)>,
     words: Vec<WordChecker>,
     word_rate: u8,
     viol: Vec<Violation>,
@@ -411,7 +414,7 @@ impl Phy {
     /// Watch what the MAC sends at 8.0 GT/s and above: the lane checker (`PHY-*`) on the PHY's line pins and the PIPE word rules
     /// (`PIPE-BLK-02a..d`) on its TxStartBlock / TxSyncHeader words.
     pub fn enable_mac_check(&mut self) {
-        self.mac_chk = Some(MacChk { gap: crate::blockmac::GapChecker::new(1), gap_rate: 255, line: None, words: vec![], word_rate: 255, viol: vec![], word_ids: vec![] });
+        self.mac_chk = Some(MacChk { gap: crate::blockmac::GapChecker::new(1), gap_rate: 255, line: None, line8: None, words: vec![], word_rate: 255, viol: vec![], word_ids: vec![] });
     }
 
     /// Rule ids the checkers on the MAC's block-mode transmit side reported (sorted, unique) and the violations behind the lane ones.
@@ -419,6 +422,9 @@ impl Phy {
         let Some(c) = &self.mac_chk else { return (vec![], vec![]) };
         let mut v: Vec<Violation> = c.viol.clone();
         if let Some((_, k)) = &c.line {
+            v.extend(k.violations.iter().cloned());
+        }
+        if let Some((_, k)) = &c.line8 {
             v.extend(k.violations.iter().cloned());
         }
         let mut ids: Vec<&'static str> = v.iter().map(|x| x.id).chain(c.word_ids.iter().copied()).chain(c.words.iter().flat_map(|w| w.ids())).chain(c.gap.ids()).collect();
@@ -993,6 +999,24 @@ impl Phy {
                 self.link_tx[l] = (pins.link_in[l], idle[l]);
             }
             pins.elec_idle_in = eidle;
+            // the 8b/10b lane checker (2.5 / 5.0 GT/s: `PHY-RT-04` and the Loopback / Compliance entry rules) on what the MAC sends
+            if self.rate < 2 {
+                if let Some(c) = self.mac_chk.as_mut() {
+                    if eidle & 1 != 0 {
+                        if let Some((_, k)) = c.line8.as_mut() {
+                            k.idle();
+                        }
+                    } else {
+                        if c.line8.as_ref().is_none_or(|(rr, _)| *rr != self.rate) {
+                            if let Some((_, old)) = c.line8.take() {
+                                c.viol.extend(old.violations.iter().cloned());
+                            }
+                            c.line8 = Some((self.rate, Checker8::new(lanes, self.rate)));
+                        }
+                        c.line8.as_mut().unwrap().1.clock(&pins.link_in);
+                    }
+                }
+            }
             let po = self.runner.clock(pins);
             self.last_out = po;
             for l in 0..lanes {

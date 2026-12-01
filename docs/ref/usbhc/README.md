@@ -94,6 +94,13 @@ No open-source xHCI, EHCI or OHCI controller RTL runnable under Carcilator with 
 * xHCI: one segment per event ring in the driver (the model handles several), no streams, no bandwidth / latency commands, no hub topology,
   no BEI / ENT / PAE, no hardware LPM, no U1 / U2 / U3 power management, no Debug Capability operation (its registers are modelled), isochronous
   scheduling by Frame ID is not modelled, Stop Endpoint generates no Stopped event, transactions complete atomically per TD.
-* The model device (`usb::device`) resets the data toggles of both directions on CLEAR_FEATURE(ENDPOINT_HALT): after a halt recovery the
-  session does no IN transfer on that endpoint. High-speed halt recovery is exercised only through the control request path.
+* Halt recovery and data toggles (item closed 2026-12). The `usb` device model is **not** deviating: `usb::device` resets the data toggle of
+  exactly the addressed direction on CLEAR_FEATURE(ENDPOINT_HALT) (USB 2.0 9.4.5: "a ClearFeature(ENDPOINT_HALT) request always results in the
+  data toggle being reinitialized to DATA0", for the endpoint the request names). The old statement that it reset both directions was wrong, and
+  the missing IN transfer after the recovery was a controller-model gap: after SET_INTERFACE the device resets the toggles of its endpoints
+  (9.4.10, 9.1.1.5) but the xHC model kept its host-side toggles, and it answered Parameter Error to a Configure Endpoint with Drop = Add = 1 for
+  an endpoint. xHCI 2.0 4.6.6 defines Drop = 1 and Add = 1 (release and re-add; the note on alternate settings says reused endpoints "shall be
+  reset ... the Add and Drop flags for the reused EP shall be set to '1'") and 4.6.8 the data toggle reset. Fixed in `Xhc::cmd_configure` (D = A = 1
+  is accepted, every added endpoint starts at DATA0) and in the driver's `set_alt` (reused endpoints are dropped and added); the scenario now does
+  a bulk IN after the halt recovery on every speed.
 * Timing numbers (clocks per microframe, reset durations, IMOD unit) are defined here and marked where used.

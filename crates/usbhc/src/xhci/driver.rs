@@ -846,6 +846,10 @@ impl<H: HostIf> XhciDriver<H> {
             }
             ic.set_ep(d, e);
             ctl.add |= 1 << d;
+            // an endpoint of the previous setting that is used again is dropped and added (xHCI 2.0 4.6.6 note: reused endpoints are reset)
+            if s.eps.get(usize::from(d)).is_some_and(|e| e.is_some()) {
+                ctl.drop |= 1 << d;
+            }
             rings.push((d, EpInfo { ring, mps, ep_type: et, interval, addr }));
         }
         if self.fire(DrvFault::ConfigDropEp0) {

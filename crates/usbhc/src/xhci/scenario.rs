@@ -208,7 +208,10 @@ pub async fn session<H: HostIf>(d: &mut XhciDriver<H>, o: Opts) -> Result<Counts
         if r.code != cc::SUCCESS {
             return Err("bulk OUT after recovery".into());
         }
-        // (the model device resets both directions' toggles on CLEAR_FEATURE(ENDPOINT_HALT), so no IN transfer follows)
+        let r = d.bulk_in(slot, 1, 64).await?;
+        if r.code != cc::SUCCESS || r.data != [4, 5, 6] && d.fault == DrvFault::None {
+            return Err(format!("bulk IN after recovery: code {} data {:02x?}", r.code, r.data));
+        }
         d.drop_endpoints(slot, &[5]).await?;
         c.commands += 1;
     }

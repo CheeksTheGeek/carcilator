@@ -1185,7 +1185,8 @@ impl Xhc {
         }
         let ic = Xhc::read_input(x, dma, t.param & !0x3f, 33).await;
         let ctl = ic.ctl();
-        if ctl.drop & 3 != 0 || ctl.add & ctl.drop & !3 != 0 {
+        // D = A = 1 re-initialises the endpoint (4.6.6: release the old resources, copy the new context)
+        if ctl.drop & 3 != 0 {
             return (cc::PARAMETER, slot, 0);
         }
         // validate the endpoints to add (6.2.3): a valid EP Type matching the DCI direction, nonzero Max Packet Size
@@ -1204,6 +1205,7 @@ impl Xhc {
             }
         }
         let mut eps_for_usb = Vec::new();
+        let mut added = Vec::new();
         let port;
         {
             let mut s = x.borrow_mut();
@@ -1223,6 +1225,7 @@ impl Xhc {
                     e.state = st::EP_RUNNING;
                     sl.dev.set_ep(d, e);
                     sl.eps[usize::from(d)] = Some(EpRt { ctx: e, deq: e.tr_deq, dcs: e.dcs, dirty: true, pending: false });
+                    added.push(ctx::dci_to_addr(d));
                 }
             }
             if ctl.add & 1 != 0 {
@@ -1257,6 +1260,10 @@ impl Xhc {
             }
         }
         usb.configure(port, &eps_for_usb);
+        // an added endpoint starts with data toggle DATA0 / sequence number 0 (xHCI 2.0 4.6.6 note on alternate settings, 4.6.8)
+        for a in added {
+            usb.clear_toggle(port, a);
+        }
         Xhc::flush_slot(x, dma, slot).await;
         (cc::SUCCESS, slot, 0)
     }

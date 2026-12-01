@@ -156,6 +156,12 @@ pub enum Fault {
     SoftResetAcceptId,
     /// An unchunked extended message above 26 bytes.
     UnchunkedLong,
+    /// The Source does not send PS_RDY after the Accept of a Request (the Sink's PSTransitionTimer expires).
+    NoPsRdy,
+    /// The first GoodCRC the node receives is ignored (the node retries: the partner sees a duplicate).
+    IgnoreFirstGoodCrc,
+    /// The Source never sends Source_Capabilities after the first (a retry of the Source_Capabilities after a Hard Reset is not sent either).
+    NoSourceCapAfterReset,
 }
 
 /// An Atomic Message Sequence the node starts by itself.
@@ -415,6 +421,7 @@ pub struct Node {
     hr_low_at: Option<Ps>,
     bist_carrier_at: Option<Ps>,
     bist_td: bool,
+    ignored_gc: bool,
 }
 
 fn pos_of(sop: Sop) -> usize {
@@ -492,6 +499,7 @@ impl Node {
             hr_low_at: None,
             bist_carrier_at: None,
             bist_td: false,
+            ignored_gc: false,
             cfg,
         }
     }

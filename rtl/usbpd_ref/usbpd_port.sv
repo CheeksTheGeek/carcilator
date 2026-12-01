@@ -1,0 +1,648 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//
+// A USB Type-C + USB PD port for the E2E runs (the reference device under test): the Type-C state machine of a Source, a Sink or a DRP (Rp / Rd terminations, CC debounce, VBUS /
+// VCONN supply), the BMC physical layer (preamble, 4b5b, CRC-32, SOP / Hard Reset ordered sets; a transmitter and a receiver that decodes the line transitions), the protocol layer
+// (MessageID, GoodCRC, retries, duplicates) and a policy engine for contract negotiation (Source: Source_Capabilities, Accept, PS_RDY; Sink: Request), Hard Reset, Soft Reset, DR_Swap,
+// VCONN_Swap, Discover Identity, Get_Source_Cap / Get_Sink_Cap and BIST carrier mode. The analog side of CC is the digital interface defined in docs/ref/usbpd/README.md section 3:
+// the terminations and the strong driver out (rp[1:0], rd, ra, oe, tx per pin), what the pin senses in (snk / src / line), VBUS in mV, VCONN per pin. The clock period is 333333 ps:
+// three clocks are a microsecond, ten a BMC unit interval (3.333 us). All internal state is updated with blocking assignments in one process; only the outputs are registered.
+//
+// +fault codes (input `fault`), each one defect that exactly one rule of crates/usbpd reports (once = the first occurrence only):
+//   1 VBUS 20 ms after the Sink's Rd (UPD-C7)   2 no VBUS (UPD-C8)   3 VBUS stays after the Sink is gone (UPD-C9)   4 VCONN on the connected pin (UPD-C11)   5 VCONN 3 ms late (UPD-C10)
+//   6 VCONN stays after the Sink is gone (UPD-C12)   7 Sink presents Rp on CC2 (UPD-C2)   8 DRP sources 80 % of tDRP (UPD-C5)   9 DRP period 120 ms (UPD-C4)   10 DRP role gap 3 ms (UPD-C6)
+//   11 bad CRC, once (UPD-P7)   13 unit interval 4 us, once (UPD-P1)   14 line released 40 us late, once (UPD-P10)   15 no inter-frame gap, once (UPD-P12)
+//   16 GoodCRC 400 us late, once (UPD-L1)   17 GoodCRC with the wrong MessageID, once (UPD-L3)   18 MessageID does not increment (UPD-L5)   19 wrong power role bit (UPD-L12)
+//   21 first Source_Capabilities 400 ms late (UPD-E1)   22 Source_Capabilities with a repeated voltage (UPD-E2)   23 Accept 40 ms late (UPD-E4)   24 PS_RDY 10 ms after the Accept (UPD-E7)
+//   25 Request for object position 9 (UPD-E5)   26 Request 45 ms late (UPD-E9)   27 no Hard Reset after the PS_RDY timeout (UPD-E10)   28 Soft_Reset with MessageID 1 (UPD-L9)
+//   29 no Not_Supported for a reserved message (UPD-E23)   31 VBUS not removed at a Hard Reset (UPD-E11)   32 VBUS back 300 ms after vSafe0V at a Hard Reset (UPD-E12)
+//   33 Discover Identity ACK 40 ms late (UPD-V1)   34 Discover Identity ACK with one VDO (UPD-V3)   35 a response to a BIST with a deprecated mode (UPD-B2)   36 BIST carrier of 70 ms (UPD-B4)
+//   37 a duplicate message processed again (UPD-L11)   40 DR_Swap response 40 ms late (UPD-E14)   41 Request with Maximum Operating Current changed (UPD-E5)
+`timescale 1ps/1ps
+
+module usbpd_port #(
+  parameter integer ROLE = 0                // 0 Source, 1 Sink, 2 DRP
+) (
+  input  wire        clk,
+  input  wire [7:0]  fault,
+  input  wire [7:0]  ract,                  // an AMS the port starts after the first contract: 1 Get_Source_Cap 2 Soft_Reset 3 Hard_Reset 4 DR_Swap 5 VCONN_Swap 6 Discover Identity 7 Get_Sink_Cap 8 BIST carrier
+  input  wire [15:0] ract_ms,
+  input  wire [15:0] snk_mv,                // the highest fixed voltage a Sink asks for (mV)
+  output reg  [1:0]  c1_rp, output reg c1_rd, output reg c1_ra, output reg c1_oe, output reg c1_tx,
+  output reg  [1:0]  c2_rp, output reg c2_rd, output reg c2_ra, output reg c2_oe, output reg c2_tx,
+  input  wire [1:0]  s1_snk, input wire [1:0] s1_src, input wire s1_line,
+  input  wire [1:0]  s2_snk, input wire [1:0] s2_src, input wire s2_line,
+  output reg  [15:0] vbus_out,
+  input  wire [15:0] l_vbus,
+  output reg  [1:0]  vconn_out,
+  input  wire [1:0]  l_vconn,
+  output reg         ready
+);
+  localparam [4:0] P_OFF = 0, P_SRC_STARTUP = 1, P_CAPS_SENT = 2, P_WAIT_REQ = 3, P_ACCEPT_SENT = 4, P_TRANS = 5, P_PSRDY_SENT = 6, P_READY = 7, P_SNK_WAIT_CAPS = 8, P_REQ_SENT = 9,
+                   P_WAIT_ACCEPT = 10, P_WAIT_PSRDY = 11, P_HR_SENT = 12, P_HR_SRC_WAIT = 13, P_HR_SRC_OFF = 14, P_HR_SRC_ON = 15, P_HR_SNK = 16, P_WAIT_RESP = 17, P_REPLY_SENT = 18,
+                   P_SOFT_SENT = 19, P_CAPS_RETRY = 20, P_VC_WAIT = 21, P_VC_PSRDY = 22;
+  localparam [2:0] T_USNK = 0, T_AWSNK = 1, T_ASNK = 2, T_USRC = 3, T_AWSRC = 4, T_ASRC = 5, T_GAP = 6;
+  localparam integer UI = 10;
+
+  function [4:0] enc5(input [3:0] n);
+    case (n)
+      4'h0: enc5 = 5'b11110; 4'h1: enc5 = 5'b01001; 4'h2: enc5 = 5'b10100; 4'h3: enc5 = 5'b10101;
+      4'h4: enc5 = 5'b01010; 4'h5: enc5 = 5'b01011; 4'h6: enc5 = 5'b01110; 4'h7: enc5 = 5'b01111;
+      4'h8: enc5 = 5'b10010; 4'h9: enc5 = 5'b10011; 4'hA: enc5 = 5'b10110; 4'hB: enc5 = 5'b10111;
+      4'hC: enc5 = 5'b11010; 4'hD: enc5 = 5'b11011; 4'hE: enc5 = 5'b11100; default: enc5 = 5'b11101;
+    endcase
+  endfunction
+
+  function [4:0] dec5(input [4:0] s);       // {valid, nibble}
+    case (s)
+      5'b11110: dec5 = 5'h10; 5'b01001: dec5 = 5'h11; 5'b10100: dec5 = 5'h12; 5'b10101: dec5 = 5'h13;
+      5'b01010: dec5 = 5'h14; 5'b01011: dec5 = 5'h15; 5'b01110: dec5 = 5'h16; 5'b01111: dec5 = 5'h17;
+      5'b10010: dec5 = 5'h18; 5'b10011: dec5 = 5'h19; 5'b10110: dec5 = 5'h1A; 5'b10111: dec5 = 5'h1B;
+      5'b11010: dec5 = 5'h1C; 5'b11011: dec5 = 5'h1D; 5'b11100: dec5 = 5'h1E; 5'b11101: dec5 = 5'h1F;
+      default: dec5 = 5'h00;
+    endcase
+  endfunction
+
+  function [31:0] crc_byte(input [31:0] c0, input [7:0] b);
+    reg [31:0] c; integer k;
+    begin
+      c = c0 ^ {24'd0, b};
+      for (k = 0; k < 8; k = k + 1) c = c[0] ? ((c >> 1) ^ 32'hEDB88320) : (c >> 1);
+      crc_byte = c;
+    end
+  endfunction
+
+  // ---------------------------------------------------------------------------------------------------------------------------------------------
+  integer    t3, now;
+  // Type-C
+  reg [2:0]  tc_st;  reg [2:0] tc_to;  integer tc_t0, tc_since;  reg [3:0] tc_key;
+  reg        orient, att, att_src, tc_hold, rp_off, vbus_on, vbus_hr_off, pe_vbus_ovr, vconn_en, vconn_swap_on, vconn_hr_off, vbus_hold_fault;
+  integer    vbus_due, vconn_due, off_due, vconn_off_due;
+  reg        vbus_pend, vconn_pend, off_pend, vconn_off_pend;
+  reg [15:0] pe_vbus_mv;
+  reg [1:0]  rp_lvl;
+  integer    drp_src_us, drp_snk_us, gap_us, cc_us, n_rd, n_rp, vbus_delay;
+  reg        r1, r2, o1, o2, a1, a2;
+  reg [15:0] bus;
+  // transmitter
+  reg        tx_busy, tx_carrier, tx_oe, tx_cur, tx_lvl, tx_reset, tx_done, tx_gc;
+  integer    txn, txi, uic, ui_len, tx_hold, carrier_end, tx_end_us;
+  reg        txbits [0:1023];
+  reg [7:0]  txb [0:79];
+  // receiver
+  reg        lvl_d, half, rx_act, rx_hi, rx_err, rx_msg, rx_hr;
+  integer    ic, idle_c, rsb, rxn, rx_end_us, last_busy_us;
+  reg [19:0] win;
+  reg [4:0]  rsym;
+  reg [3:0]  rx_lo;
+  reg [7:0]  rxb [0:79];
+  reg [31:0] rcrc;
+  // protocol layer
+  reg [2:0]  tx_id, rid, gc_id;
+  reg        rid_v, gc_pend, pl_req, pl_sent, pl_ok, pl_fail, ca_wait, fault_used, pm_ext, rm_p, hr_tx_p;
+  integer    gc_at, pl_not_before, pl_deadline, pl_retry;
+  reg [15:0] pm_hdr, rm_hdr;
+  reg [2:0]  pm_ndo;
+  reg [31:0] pm_obj [0:6];
+  reg [31:0] rm_obj [0:6];
+  // policy engine
+  reg [4:0]  pe_st;
+  integer    pe_due, caps_n, hr_cnt, ract_at, low_at, bist_at, carrier_len_us;
+  reg        pr_src, dfp, have_contract, ract_arm, ract_done, saw_low, bist_td, bist_pend, pe_att_d, low_seen, flip_pend, vc_i_on;
+  reg [3:0]  act;
+  reg [15:0] c_mv;
+  reg [31:0] ob;
+  reg [15:0] hdr_t;
+  reg [4:0]  rty;
+  reg [2:0]  rnd;
+  integer    i, k, q;
+  reg dbg;
+  initial dbg = $test$plusargs("RTLDBG");
+  reg [15:0] cand_mv, best_mv;
+  reg [3:0]  best_pos;
+  reg        ok_rq;
+  reg [3:0]  rq_pos;
+  reg [9:0]  rq_op, rq_max;
+  reg [4:0]  dd;
+  reg [31:0] vh;
+
+  initial begin
+    t3 = 0; now = 0; tc_st = (ROLE == 0) ? T_USRC : T_USNK; tc_to = 0; tc_t0 = 0; tc_since = 0; tc_key = 4'hf; orient = 0; att = 0; att_src = 0; tc_hold = 0; rp_off = 0; vbus_on = 0;
+    vbus_hr_off = 0; pe_vbus_ovr = 0; vconn_en = 0; vconn_swap_on = 0; vconn_hr_off = 0; vbus_pend = 0; vconn_pend = 0; off_pend = 0; vconn_off_pend = 0; pe_vbus_mv = 0; rp_lvl = 3;
+    tx_busy = 0; tx_carrier = 0; tx_oe = 0; tx_cur = 0; tx_lvl = 0; tx_reset = 0; tx_done = 0; tx_gc = 0; txn = 0; txi = 0; uic = 0; ui_len = UI; tx_hold = 0; carrier_end = 0; tx_end_us = 0;
+    lvl_d = 0; half = 0; rx_act = 0; rx_hi = 0; rx_err = 0; rx_msg = 0; rx_hr = 0; ic = 255; idle_c = 0; rsb = 0; rxn = 0; rx_end_us = 0; last_busy_us = 0; win = 0; rsym = 0; rx_lo = 0; rcrc = 0;
+    tx_id = 0; rid = 0; gc_id = 0; rid_v = 0; gc_pend = 0; pl_req = 0; pl_sent = 0; pl_ok = 0; pl_fail = 0; ca_wait = 0; fault_used = 0; pm_ext = 0; rm_p = 0; hr_tx_p = 0;
+    gc_at = 0; pl_not_before = 0; pl_deadline = 0; pl_retry = 0; pm_hdr = 0; rm_hdr = 0; pm_ndo = 0;
+    pe_st = P_OFF; pe_due = 0; caps_n = 0; hr_cnt = 0; ract_at = 0; low_at = 0; bist_at = 0; pr_src = 0; dfp = 0; have_contract = 0; ract_arm = 0; ract_done = 0; saw_low = 0; bist_td = 0;
+    bist_pend = 0; pe_att_d = 0; low_seen = 0; flip_pend = 0; vc_i_on = 0; act = 0; c_mv = 0;
+    for (i = 0; i < 7; i = i + 1) begin pm_obj[i] = 0; rm_obj[i] = 0; end
+    c1_rp = 0; c1_rd = 0; c1_ra = 0; c1_oe = 0; c1_tx = 0; c2_rp = 0; c2_rd = 0; c2_ra = 0; c2_oe = 0; c2_tx = 0; vbus_out = 0; vconn_out = 0; ready = 0;
+  end
+
+  // ---------------------------------------------------------------------------------------------------------------------------------------------
+  task build_tx(input integer n, input reset_sig);
+    integer a, b2, s, nb;
+    reg [31:0] c;
+    reg [4:0] sym;
+    begin
+      nb = 0;
+      for (a = 0; a < 64; a = a + 1) begin txbits[nb] = a[0]; nb = nb + 1; end
+      for (s = 0; s < 4; s = s + 1) begin
+        if (reset_sig) sym = (s == 3) ? 5'b11001 : 5'b00111; else sym = (s == 3) ? 5'b10001 : 5'b11000;
+        for (b2 = 0; b2 < 5; b2 = b2 + 1) begin txbits[nb] = sym[b2]; nb = nb + 1; end
+      end
+      if (!reset_sig) begin
+        c = 32'hFFFFFFFF;
+        for (a = 0; a < n; a = a + 1) c = crc_byte(c, txb[a]);
+        c = ~c;
+        txb[n] = c[7:0]; txb[n+1] = c[15:8]; txb[n+2] = c[23:16]; txb[n+3] = c[31:24];
+        if (fault == 8'd11 && !fault_used && !tx_gc) txb[n] = txb[n] ^ 8'h10;
+        for (a = 0; a < n + 4; a = a + 1) begin
+          sym = enc5(txb[a][3:0]);
+          for (b2 = 0; b2 < 5; b2 = b2 + 1) begin txbits[nb] = sym[b2]; nb = nb + 1; end
+          sym = enc5(txb[a][7:4]);
+          for (b2 = 0; b2 < 5; b2 = b2 + 1) begin txbits[nb] = sym[b2]; nb = nb + 1; end
+        end
+        sym = 5'b01101;
+        for (b2 = 0; b2 < 5; b2 = b2 + 1) begin txbits[nb] = sym[b2]; nb = nb + 1; end
+      end
+      txn = nb;
+    end
+  endtask
+
+  task start_phy(input integer n, input reset_sig, input is_gc);
+    begin
+      tx_gc = is_gc;
+      build_tx(n, reset_sig);
+      tx_busy = 1; tx_carrier = 0; txi = 0; uic = 0; tx_lvl = 0; tx_oe = 1; tx_reset = reset_sig;
+      ui_len = (fault == 8'd13 && !fault_used && !is_gc) ? 12 : UI;
+      if (!is_gc && !reset_sig && (fault == 8'd11 || fault == 8'd13) && !fault_used) fault_used = 1;
+    end
+  endtask
+
+  // the message pm_* with the MessageID and the role bits
+  task send_pm;
+    reg [15:0] h;
+    integer qq;
+    begin
+      h = pm_hdr;
+      h[15] = pm_ext; h[14:12] = pm_ndo; h[11:9] = tx_id; h[8] = (fault == 8'd19) ? ~pr_src : pr_src; h[7:6] = 2'd2; h[5] = dfp;
+      txb[0] = h[7:0]; txb[1] = h[15:8];
+      for (qq = 0; qq < 7; qq = qq + 1) if (qq < pm_ndo) begin
+        txb[2 + 4*qq] = pm_obj[qq][7:0]; txb[3 + 4*qq] = pm_obj[qq][15:8]; txb[4 + 4*qq] = pm_obj[qq][23:16]; txb[5 + 4*qq] = pm_obj[qq][31:24];
+      end
+      start_phy(2 + 4 * pm_ndo, 1'b0, 1'b0);
+    end
+  endtask
+
+  task pe_msg(input [4:0] ty, input [2:0] ndo, input [31:0] o0, input [31:0] o1, input [31:0] o2, input [31:0] o3, input ams, input integer delay_us);
+    begin
+      pm_hdr = {11'd0, ty}; pm_ndo = ndo; pm_ext = 0;
+      pm_obj[0] = o0; pm_obj[1] = o1; pm_obj[2] = o2; pm_obj[3] = o3;
+      pl_req = 1; pl_retry = 0; pl_sent = 0; pl_not_before = now + delay_us; ca_wait = ams;
+    end
+  endtask
+
+  task pe_reset_link;
+    begin
+      tx_id = 0; rid_v = 0; pl_req = 0; pl_sent = 0; gc_pend = 0; have_contract = 0; ready = 0; act = 0; ract_arm = 0;
+    end
+  endtask
+
+  task send_hard_reset;
+    begin
+      if (hr_cnt >= 2) begin pe_st = P_OFF; end
+      else begin
+        hr_cnt = hr_cnt + 1; pl_req = 0; pl_sent = 0; gc_pend = 0;
+        start_phy(0, 1'b1, 1'b0);
+        pe_st = P_HR_SENT;
+      end
+    end
+  endtask
+
+  task hr_event;
+    begin
+      pe_reset_link;
+      bist_td = 0;
+      if (pr_src) begin pe_st = P_HR_SRC_WAIT; pe_due = now + 30000; end
+      else begin tc_hold = 1; saw_low = 0; pe_st = P_HR_SNK; pe_due = now + 3000000; end
+    end
+  endtask
+
+  task pe_start_src;
+    begin
+      pe_reset_link; pe_st = P_SRC_STARTUP; pe_due = now + ((fault == 8'd21) ? 400000 : 40000); caps_n = 0;
+    end
+  endtask
+
+  task send_caps;
+    reg [31:0] p3;
+    begin
+      p3 = (400 << 10) | 325;
+      if (fault == 8'd22) p3 = (300 << 10) | 300;
+      pe_msg(5'd1, 3'd4, (100 << 10) | 300, (180 << 10) | 300, (300 << 10) | 300, p3, 1'b0, 0);
+      caps_n = caps_n + 1; pe_st = P_CAPS_SENT;
+    end
+  endtask
+
+  task send_request(input [3:0] pos, input [9:0] op);
+    reg [31:0] rdo;
+    begin
+      rdo = ({28'd0, pos} << 28) | ({22'd0, op} << 10) | ((fault == 8'd41) ? op + 1 : op);
+      pe_msg(5'd2, 3'd1, rdo, 0, 0, 0, 1'b0, (fault == 8'd26) ? 45000 : 0);
+    end
+  endtask
+
+  // ---------------------------------------------------------------------------------------------------------------------------------------------
+  always @(posedge clk) begin
+    // ---- time ----------------------------------------------------------------------------------------------------------------------------------
+    t3 = t3 + 1;
+    if (t3 == 3) begin t3 = 0; now = now + 1; end
+    tx_done = 0; pl_ok = 0; pl_fail = 0; rm_p = 0; rx_msg = 0; rx_hr = 0; hr_tx_p = 0;
+    r1 = (s1_src == 2); r2 = (s2_src == 2); o1 = (s1_src == 0); o2 = (s2_src == 0); a1 = (s1_src == 1); a2 = (s2_src == 1);
+    bus = (vbus_out > l_vbus) ? vbus_out : l_vbus;
+
+    // ---- PHY transmitter -----------------------------------------------------------------------------------------------------------------------
+    if (tx_busy) begin
+      if (uic == 0) begin tx_cur = tx_carrier ? txi[0] : txbits[txi]; tx_lvl = ~tx_lvl; end
+      else if (uic == (ui_len / 2) && tx_cur) tx_lvl = ~tx_lvl;
+      uic = uic + 1;
+      if (uic == ui_len) begin
+        uic = 0; txi = txi + 1;
+        if (tx_carrier ? (now >= carrier_end) : (txi >= txn)) begin
+          tx_busy = 0; tx_hold = (fault == 8'd14 && !fault_used && !tx_gc && !tx_carrier) ? 120 : 15;
+          if (fault == 8'd14 && !tx_gc && !tx_carrier) fault_used = 1;
+        end
+      end
+    end else if (tx_oe) begin
+      if (tx_hold == 0) begin tx_oe = 0; tx_lvl = 0; tx_done = 1; tx_end_us = now; last_busy_us = now; end
+      else tx_hold = tx_hold - 1;
+    end
+
+    // ---- PHY receiver ----------------------------------------------------------------------------------------------------------------------------
+    if (tx_oe) begin
+      half = 0; rx_act = 0; win = 0; ic = 0; lvl_d = (orient ? s2_line : s1_line); idle_c = 0; last_busy_us = now;
+    end else begin
+      if (ic < 255) ic = ic + 1;
+      if ((orient ? s2_line : s1_line) != lvl_d) begin
+        lvl_d = orient ? s2_line : s1_line; idle_c = 0; last_busy_us = now;
+        if (ic < 8) begin
+          if (half) begin half = 0; push_bit(1'b1); end else half = 1;
+        end else begin half = 0; push_bit(1'b0); end
+        ic = 0;
+      end else begin
+        if (idle_c < 255) idle_c = idle_c + 1;
+        // the last cell of a transmission has no edge after it: a mid-cell edge waits at most half a unit interval for its partner, a cell without one is a 0
+        if (rx_act && half && idle_c == 7) begin half = 0; push_bit(1'b1); end
+        if (rx_act && !half && idle_c == 12) push_bit(1'b0);
+        if (idle_c == 70) begin rx_act = 0; half = 0; win = 0; end
+      end
+    end
+
+    // ---- protocol layer ------------------------------------------------------------------------------------------------------------------------
+    if (rx_hr) begin hr_event; end
+    if (rx_msg) begin
+      hdr_t = {rxb[1], rxb[0]};
+      if (dbg) $display("RTL %0d us rx hdr=%h pl_sent=%0d tx_id=%0d pe_st=%0d", now, hdr_t, pl_sent, tx_id, pe_st);
+      if (hdr_t[15] == 0 && hdr_t[14:12] == 0 && hdr_t[4:0] == 5'd1) begin
+        if (pl_sent && hdr_t[11:9] == tx_id) begin pl_sent = 0; if (fault != 8'd18) tx_id = tx_id + 1; pl_ok = 1; end
+      end else begin
+        gc_pend = 1; gc_at = rx_end_us + ((fault == 8'd16 && !fault_used) ? 400 : 40); gc_id = hdr_t[11:9];
+        if (fault == 8'd16) fault_used = 1;
+        if (fault == 8'd17 && !fault_used) begin gc_id = gc_id + 1; fault_used = 1; end
+        if (!(rid_v && rid == hdr_t[11:9] && !(hdr_t[4:0] == 5'd13 && hdr_t[14:12] == 0)) || fault == 8'd37) begin
+          rid_v = 1; rid = hdr_t[11:9];
+          rm_hdr = hdr_t; rm_p = 1;
+          for (q = 0; q < 7; q = q + 1) rm_obj[q] = {rxb[5 + 4*q], rxb[4 + 4*q], rxb[3 + 4*q], rxb[2 + 4*q]};
+        end
+      end
+    end
+    if (tx_done) begin
+      if (tx_reset) hr_tx_p = 1;
+      else if (!tx_gc) begin pl_sent = 1; pl_deadline = tx_end_us + 1000; end
+    end
+    if (gc_pend && now >= gc_at && !tx_busy && !tx_oe && (now - last_busy_us) >= 5) begin
+      gc_pend = 0;
+      hdr_t = 16'd1; hdr_t[11:9] = gc_id; hdr_t[8] = pr_src; hdr_t[7:6] = 2'd2; hdr_t[5] = dfp;
+      txb[0] = hdr_t[7:0]; txb[1] = hdr_t[15:8];
+      start_phy(2, 1'b0, 1'b1);
+    end else if (pl_req && !pl_sent && !gc_pend && now >= pl_not_before && !tx_busy && !tx_oe && !rx_act && (now - last_busy_us) >= ((fault == 8'd15 && !fault_used) ? 10 : 30)
+                 && !(bist_td) && !(ca_wait && !pr_src && att && !pr_src && (orient ? s2_snk : s1_snk) != 3)) begin
+      if (fault == 8'd15) fault_used = 1;
+      pl_req = 0;
+      send_pm;
+    end
+    if (pl_sent && now >= pl_deadline) begin
+      if (pl_retry < 2) begin pl_retry = pl_retry + 1; pl_sent = 0; pl_req = 1; pl_not_before = now + 50; ca_wait = 0; end
+      else begin pl_sent = 0; if (fault != 8'd18) tx_id = tx_id + 1; pl_fail = 1; end
+    end
+
+    // ---- policy engine ---------------------------------------------------------------------------------------------------------------------------
+    if (att && !pe_att_d) begin
+      pr_src = att_src; dfp = att_src; hr_cnt = 0; ract_done = 0; ract_arm = 0; saw_low = 0; vconn_swap_on = 0;
+      if (att_src) pe_st = P_OFF; else begin pe_reset_link; pe_st = P_SNK_WAIT_CAPS; pe_due = now + 465000; end
+    end
+    if (!att && pe_att_d) begin pe_reset_link; pe_st = P_OFF; tc_hold = 0; vbus_hr_off = 0; vconn_hr_off = 0; rp_off = 0; pe_vbus_ovr = 0; end
+    pe_att_d = att;
+    ready = (pe_st == P_READY);
+    if (att_src && att && pe_st == P_OFF && bus >= 4750 && vbus_out != 0) pe_start_src;
+
+    case (pe_st)
+      P_SRC_STARTUP: if (now >= pe_due) send_caps;
+      P_CAPS_SENT: begin
+        if (pl_ok) begin pe_st = P_WAIT_REQ; pe_due = now + 30000; end
+        else if (pl_fail) begin if (caps_n < 50) begin pe_st = P_CAPS_RETRY; pe_due = now + 150000; end else pe_st = P_OFF; end
+      end
+      P_CAPS_RETRY: if (now >= pe_due) send_caps;
+      P_WAIT_REQ: if (now >= pe_due && !rm_p) send_hard_reset;
+      P_ACCEPT_SENT: if (pl_ok) begin pe_st = P_TRANS; pe_due = now + ((fault == 8'd24) ? 10000 : 30000); end
+      P_TRANS: if (now >= pe_due) begin
+        pe_vbus_ovr = 1; pe_vbus_mv = c_mv;
+        pe_msg(5'd6, 3'd0, 0, 0, 0, 0, 1'b0, 0); pe_st = P_PSRDY_SENT;
+      end
+      P_PSRDY_SENT: if (pl_ok) begin have_contract = 1; pe_st = P_READY; ract_arm = 0; end
+      P_SNK_WAIT_CAPS: if (now >= pe_due && !rm_p) send_hard_reset;
+      P_REQ_SENT: if (pl_ok) begin pe_st = P_WAIT_ACCEPT; pe_due = now + 30000; end else if (pl_fail) begin pe_st = P_READY; end
+      P_WAIT_ACCEPT: if (now >= pe_due && !rm_p) send_hard_reset;
+      P_WAIT_PSRDY: if (now >= pe_due && !rm_p) begin if (fault == 8'd27) pe_due = now + 100000000; else send_hard_reset; end
+      P_HR_SENT: if (hr_tx_p) hr_event;
+      P_HR_SRC_WAIT: if (now >= pe_due) begin
+        if (vconn_out != 0) begin vconn_hr_off = 1; rp_off = 1; end
+        if (fault != 8'd31) vbus_hr_off = 1;
+        pe_st = P_HR_SRC_OFF; low_seen = 0;
+      end
+      P_HR_SRC_OFF: begin
+        if (bus <= 800 || fault == 8'd31) begin
+          if (!low_seen) begin low_seen = 1; low_at = now; end
+          if (now - low_at >= ((fault == 8'd32) ? 300000 : 800000)) begin
+            pe_vbus_ovr = 0; vbus_hr_off = 0; vconn_hr_off = 0; rp_off = 0; pe_st = P_HR_SRC_ON;
+          end
+        end
+      end
+      P_HR_SRC_ON: if (bus >= 4750) begin hr_cnt = 0; pe_start_src; end
+      P_HR_SNK: begin
+        if (bus <= 800) saw_low = 1;
+        if (saw_low && bus >= 4750) begin tc_hold = 0; pe_st = P_SNK_WAIT_CAPS; pe_due = now + 465000; end
+        else if (now >= pe_due) tc_hold = 0;
+      end
+      P_SOFT_SENT: if (pl_ok) begin pe_due = now + 30000; end
+      P_REPLY_SENT: if (pl_ok) begin
+        case (act)
+          1: begin pe_st = P_READY; end
+          2: begin pe_start_src_or_wait; end
+          3: begin dfp = ~dfp; pe_st = P_READY; end
+          4: begin
+            // VCONN_Swap, responder: the one that is not the VCONN Source turns VCONN on and sends PS_RDY, the other waits for it
+            if (vconn_en || vconn_swap_on) begin pe_st = P_VC_WAIT; pe_due = now + 150000; end
+            else begin vconn_swap_on = 1; vc_i_on = 1; pe_st = P_VC_PSRDY; pe_due = now + 3000; end
+          end
+          5: begin pe_st = P_TRANS; pe_due = now + ((fault == 8'd24) ? 10000 : 30000); end
+          default: pe_st = P_READY;
+        endcase
+        act = 0;
+      end else if (pl_fail) pe_st = P_READY;
+      P_VC_PSRDY: if (now >= pe_due && vc_i_on) begin pe_msg(5'd6, 3'd0, 0, 0, 0, 0, 1'b0, 0); vc_i_on = 0; end else if (!vc_i_on && pl_ok) pe_st = P_READY;
+      P_VC_WAIT: if (now >= pe_due) pe_st = P_READY;
+      P_WAIT_RESP: if (now >= pe_due && !rm_p) pe_st = P_READY;
+      P_READY: begin
+        if (!ract_arm) begin ract_arm = 1; ract_at = now + 1000 * ract_ms; end
+        if (!pl_req && !pl_sent && ract != 0 && !ract_done && now >= ract_at && have_contract && !bist_td) begin
+          ract_done = 1;
+          case (ract)
+            1: begin pe_msg(5'd7, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
+            2: begin pe_msg(5'd13, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; tx_id = (fault == 8'd28) ? 3'd1 : 3'd0; rid_v = 0; pe_st = P_SOFT_SENT; pe_due = now + 2000000; end
+            3: send_hard_reset;
+            4: begin pe_msg(5'd9, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; act = 3; end
+            5: begin pe_msg(5'd11, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; act = 4; end
+            6: begin pe_msg(5'd15, 3'd1, 32'hFF00A801, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
+            7: begin pe_msg(5'd8, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
+            8: begin pe_msg(5'd3, 3'd1, 32'h50000000, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
+            9: begin pe_msg(5'd7, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
+            default: begin end
+          endcase
+        end
+        if (rp_lvl == 2 && !pl_req && !pl_sent && !tx_busy && pe_st == P_READY && ract_done && now > ract_at + 100000) rp_lvl = 3;
+      end
+      default: begin end
+    endcase
+
+    // received messages
+    if (rm_p) rx_dispatch;
+
+    // BIST carrier
+    if (bist_pend && now >= bist_at && !tx_busy && !tx_oe && !gc_pend) begin
+      bist_pend = 0; tx_carrier = 1; tx_busy = 1; tx_oe = 1; txi = 0; uic = 0; tx_lvl = 0; ui_len = UI; tx_gc = 0; tx_reset = 0;
+      carrier_end = now + ((fault == 8'd36) ? 70000 : 45000);
+    end
+
+    // ---- Type-C ------------------------------------------------------------------------------------------------------------------------------------
+    drp_snk_us = (fault == 8'd9) ? 60000 : (fault == 8'd8 ? 15000 : 37500);
+    drp_src_us = (fault == 8'd9) ? 60000 : (fault == 8'd8 ? 60000 : 37500);
+    gap_us = (fault == 8'd10) ? 3000 : 100;
+    cc_us = (fault == 8'd1) ? 30000 : 150000;
+    n_rd = r1 + r2; n_rp = snk_rp_n(s1_snk) + snk_rp_n(s2_snk);
+    case (tc_st)
+      T_USNK: begin
+        if (n_rp > 0) begin tc_st = T_AWSNK; tc_since = now; tc_key = 4'hf; end
+        else if (ROLE == 2 && now - tc_t0 >= drp_snk_us) begin tc_st = T_GAP; tc_to = T_USRC; tc_t0 = now; end
+      end
+      T_AWSNK: begin
+        if ({2'b0, n_rp[1:0]} != tc_key) begin tc_key = {2'b0, n_rp[1:0]}; tc_since = now; end
+        if (n_rp == 0 && now - tc_since >= 15000) begin if (ROLE == 2) begin tc_st = T_GAP; tc_to = T_USRC; tc_t0 = now; end else begin tc_st = T_USNK; tc_t0 = now; end end
+        else if (n_rp == 1 && now - tc_since >= cc_us && bus >= 4000) begin
+          orient = (snk_rp_n(s2_snk) != 0); tc_st = T_ASNK; att = 1; att_src = 0; tc_hold = 0;
+        end
+      end
+      T_ASNK: begin
+        if (bus < 3670 && !tc_hold) begin att = 0; tc_st = T_USNK; tc_t0 = now; end
+      end
+      T_USRC: begin
+        if (n_rd > 0) begin tc_st = T_AWSRC; tc_since = now; tc_key = 4'hf; end
+        else if (ROLE == 2 && now - tc_t0 >= drp_src_us) begin tc_st = T_GAP; tc_to = T_USNK; tc_t0 = now; end
+      end
+      T_AWSRC: begin
+        if ({s2_src, s1_src} != tc_key) begin tc_key = {s2_src, s1_src}; tc_since = now; end
+        if ((o1 && o2) || (o1 && a2) || (a1 && o2)) begin
+          if (now - tc_since >= 10000) begin if (ROLE == 2) begin tc_st = T_GAP; tc_to = T_USNK; tc_t0 = now; end else begin tc_st = T_USRC; tc_t0 = now; end end
+        end else if (n_rd == 1 && bus <= 800 && now - tc_since >= cc_us) begin
+          orient = r2; tc_st = T_ASRC; att = 1; att_src = 1;
+          vbus_pend = 1; vbus_due = now + ((fault == 8'd1) ? 20000 : 100000); tc_since = now;
+        end
+      end
+      T_ASRC: begin
+        if (((orient ? s2_src : s1_src) == 0)) begin
+          if ({s2_src, s1_src} != tc_key) begin tc_key = {s2_src, s1_src}; tc_since = now; end
+          if (now - tc_since >= 10000 && att) begin
+            att = 0; vbus_pend = 0; vconn_pend = 0;
+            if (fault != 8'd3) begin off_pend = 1; off_due = now + 200000; end
+            if (fault != 8'd6) begin vconn_off_pend = 1; vconn_off_due = now + 20000; end
+            if (ROLE == 2) begin tc_st = T_GAP; tc_to = T_USNK; tc_t0 = now; end else begin tc_st = T_USRC; tc_t0 = now; end
+          end
+        end else tc_key = 4'hf;
+      end
+      T_GAP: if (now - tc_t0 >= gap_us) begin tc_st = tc_to; tc_t0 = now; end
+      default: begin end
+    endcase
+    if (vbus_pend && now >= vbus_due) begin
+      vbus_pend = 0; if (fault != 8'd2) vbus_on = 1;
+      vconn_pend = 1; vconn_due = now + ((fault == 8'd5) ? 3000 : 1000);
+    end
+    if (vconn_pend && now >= vconn_due) begin vconn_pend = 0; vconn_en = 1; end
+    if (off_pend && now >= off_due) begin off_pend = 0; vbus_on = 0; pe_vbus_ovr = 0; end
+    if (vconn_off_pend && now >= vconn_off_due) begin vconn_off_pend = 0; vconn_en = 0; vconn_swap_on = 0; end
+
+    // ---- outputs ---------------------------------------------------------------------------------------------------------------------------------
+    c1_rp <= 0; c1_rd <= 0; c1_ra <= 0; c2_rp <= 0; c2_rd <= 0; c2_ra <= 0;
+    case (tc_st)
+      T_USNK, T_AWSNK: begin c1_rd <= 1; c2_rd <= 1; end
+      T_USRC, T_AWSRC: begin c1_rp <= 3; c2_rp <= 3; end
+      T_ASNK: begin if (!orient) c1_rd <= 1; else c2_rd <= 1; end
+      T_ASRC: begin if (!rp_off) begin if (!orient) c1_rp <= rp_lvl; else c2_rp <= rp_lvl; end end
+      default: begin end
+    endcase
+    if (fault == 8'd7 && tc_st == T_ASNK) begin c2_rp <= 3; end
+    c1_oe <= tx_oe && !orient; c2_oe <= tx_oe && orient; c1_tx <= tx_lvl; c2_tx <= tx_lvl;
+    vbus_out <= (vbus_on && !vbus_hr_off) ? (pe_vbus_ovr ? pe_vbus_mv : 16'd5000) : 16'd0;
+    vconn_out <= ((vconn_en || vconn_swap_on) && !vconn_hr_off) ? ((fault == 8'd4) ? (orient ? 2'b10 : 2'b01) : (orient ? 2'b01 : 2'b10)) : 2'b00;
+  end
+
+  function integer snk_rp_n(input [1:0] s);
+    snk_rp_n = (s != 0) ? 1 : 0;
+  endfunction
+
+  // ---------------------------------------------------------------------------------------------------------------------------------------------
+  task push_bit(input b);
+    begin
+      win = {b, win[19:1]};
+      if (rx_act) begin
+        rsym = {b, rsym[4:1]};
+        rsb = rsb + 1;
+        if (rsb == 5) begin
+          rsb = 0;
+          if (dbg) $display("RTL %0d us sym %b rxn=%0d", now, rsym, rxn);
+          if (rsym == 5'b01101) begin
+            if (dbg) $display("RTL %0d us eop err=%0d hi=%0d n=%0d crc=%h", now, rx_err, rx_hi, rxn, rcrc);
+            if (!rx_err && !rx_hi && rxn >= 6 && rcrc == 32'hDEBB20E3) begin rx_msg = 1; rx_end_us = now; end
+            rx_act = 0; win = 0;
+          end else begin
+            dd = dec5(rsym);
+            if (!dd[4] || rxn >= 70) rx_err = 1;
+            else if (!rx_hi) begin rx_lo = dd[3:0]; rx_hi = 1; end
+            else begin rxb[rxn] = {dd[3:0], rx_lo}; rxn = rxn + 1; rx_hi = 0; rcrc = crc_byte(rcrc, {dd[3:0], rx_lo}); end
+          end
+        end
+      end else if (win == {5'b10001, 5'b11000, 5'b11000, 5'b11000}) begin
+        if (dbg) $display("RTL %0d us sop", now);
+        rx_act = 1; rsb = 0; rxn = 0; rx_hi = 0; rx_err = 0; rcrc = 32'hFFFFFFFF; win = 0;
+      end else if (win == {5'b11001, 5'b00111, 5'b00111, 5'b00111}) begin
+        rx_hr = 1; rx_end_us = now; win = 0;
+      end
+    end
+  endtask
+
+  task pe_start_src_or_wait;
+    begin
+      if (pr_src) pe_start_src; else begin pe_st = P_SNK_WAIT_CAPS; pe_due = now + 465000; end
+    end
+  endtask
+
+  // the PE reacts to a message
+  task rx_dispatch;
+    reg [4:0] ty;
+    reg [2:0] nd;
+    reg       ex;
+    reg [31:0] o0;
+    reg [3:0] cp;
+    begin
+      ty = rm_hdr[4:0]; nd = rm_hdr[14:12]; ex = rm_hdr[15]; o0 = rm_obj[0];
+      if (ex) begin
+        pe_msg(5'd16, 3'd0, 0, 0, 0, 0, 1'b0, 0);
+      end else if (nd == 0) begin
+        case (ty)
+          5'd3: begin  // Accept
+            if (pe_st == P_WAIT_ACCEPT) begin pe_st = P_WAIT_PSRDY; pe_due = now + 500000; end
+            else if (pe_st == P_SOFT_SENT) begin rid_v = 0; pe_start_src_or_wait; end
+            else if (pe_st == P_WAIT_RESP && act == 3) begin dfp = ~dfp; act = 0; pe_st = P_READY; end
+            else if (pe_st == P_WAIT_RESP && act == 4) begin
+              act = 0;
+              if (vconn_en || vconn_swap_on) begin pe_st = P_VC_WAIT; pe_due = now + 150000; end
+              else begin vconn_swap_on = 1; vc_i_on = 1; pe_st = P_VC_PSRDY; pe_due = now + 3000; end
+            end
+          end
+          5'd4, 5'd12, 5'd16: begin  // Reject, Wait, Not_Supported
+            if (pe_st == P_WAIT_ACCEPT) begin if (have_contract) pe_st = P_READY; else begin pe_st = P_SNK_WAIT_CAPS; pe_due = now + 465000; end end
+            else if (pe_st == P_WAIT_RESP) begin act = 0; pe_st = P_READY; end
+          end
+          5'd6: begin  // PS_RDY
+            if (pe_st == P_WAIT_PSRDY) begin have_contract = 1; pe_st = P_READY; end
+            else if (pe_st == P_VC_WAIT) begin vconn_en = 0; vconn_swap_on = 0; pe_st = P_READY; end
+          end
+          5'd7: begin  // Get_Source_Cap
+            if (pr_src || ROLE == 2) begin send_caps; pe_st = P_READY; caps_n = 0; end else pe_msg(5'd4, 3'd0, 0, 0, 0, 0, 1'b0, 0);
+          end
+          5'd8: begin  // Get_Sink_Cap
+            if (ROLE != 0) pe_msg(5'd4, 3'd3, (100 << 10) | 90, (180 << 10) | 200, (400 << 10) | 300, 0, 1'b0, 0);
+            else pe_msg(5'd4, 3'd0, 0, 0, 0, 0, 1'b0, 0);
+          end
+          5'd9: begin  // DR_Swap
+            pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, (fault == 8'd40) ? 40000 : 0); act = 3; act = 3; flip_pend = 1; pe_st = P_REPLY_SENT;
+          end
+          5'd11: begin  // VCONN_Swap
+            pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, 0); act = 4; pe_st = P_REPLY_SENT;
+          end
+          5'd13: begin  // Soft_Reset
+            tx_id = 0; rid_v = 1; rid = 0; pl_req = 0; pl_sent = 0; have_contract = 0; pe_vbus_ovr = pe_vbus_ovr;
+            pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, 0); act = 2; pe_st = P_REPLY_SENT;
+          end
+          5'd10: pe_msg(5'd4, 3'd0, 0, 0, 0, 0, 1'b0, 0);  // PR_Swap: this port does not swap power roles
+          default: begin
+            if (!(fault == 8'd29)) pe_msg(5'd16, 3'd0, 0, 0, 0, 0, 1'b0, 0);
+          end
+        endcase
+      end else begin
+        case (ty)
+          5'd1: begin  // Source_Capabilities
+            if (!pr_src && (pe_st == P_SNK_WAIT_CAPS || pe_st == P_READY || pe_st == P_WAIT_RESP)) begin
+              best_mv = 0; best_pos = 0;
+              for (k = 0; k < 7; k = k + 1) if (k < nd && rm_obj[k][31:30] == 2'b00) begin
+                cand_mv = rm_obj[k][19:10] * 50;
+                if (cand_mv <= snk_mv && cand_mv > best_mv) begin best_mv = cand_mv; best_pos = k + 1; end
+              end
+              if (fault == 8'd25) best_pos = 9;
+              c_mv = best_mv;
+              send_request(best_pos, 10'd100);
+              pe_st = P_REQ_SENT;
+            end else pe_msg(5'd16, 3'd0, 0, 0, 0, 0, 1'b0, 0);
+          end
+          5'd2: begin  // Request
+            rq_pos = o0[31:28]; rq_op = o0[19:10]; rq_max = o0[9:0];
+            ok_rq = pr_src && rq_pos >= 1 && rq_pos <= 4 && rq_op == rq_max && rq_op <= ((rq_pos == 4) ? 325 : 300);
+            if (ok_rq) begin
+              c_mv = (rq_pos == 1) ? 5000 : (rq_pos == 2) ? 9000 : (rq_pos == 3) ? 15000 : 20000;
+              pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, (fault == 8'd23) ? 40000 : 0); act = 5; pe_st = P_REPLY_SENT;
+            end else begin
+              pe_msg(5'd4, 3'd0, 0, 0, 0, 0, 1'b0, 0); act = 1; pe_st = have_contract ? P_REPLY_SENT : P_WAIT_REQ;
+              if (!have_contract) pe_due = now + 100000000;
+            end
+          end
+          5'd15: begin  // Vendor_Defined
+            vh = o0;
+            if (vh[15] && vh[7:6] == 2'b00 && vh[4:0] == 5'd1 && !dfp) begin
+              if (fault == 8'd34) pe_msg(5'd15, 3'd2, {vh[31:16], 16'hA840} | 5'd1, 32'h600018d1, 0, 0, 1'b0, 0);
+              else pe_msg(5'd15, 3'd4, {vh[31:16], 16'hA840} | 5'd1, 32'h600018d1, 32'h0, 32'h00010000, 1'b0, (fault == 8'd33) ? 40000 : 0);
+              act = 1; pe_st = P_REPLY_SENT;
+            end else if (vh[15] && vh[7:6] == 2'b00) pe_msg(5'd16, 3'd0, 0, 0, 0, 0, 1'b0, 0);
+            else if (vh[15]) begin if (pe_st == P_WAIT_RESP) pe_st = P_READY; end
+          end
+          5'd3: begin  // BIST
+            case (o0[31:28])
+              4'd5: begin bist_pend = 1; bist_at = now + 20000; end
+              4'd8: bist_td = 1;
+              default: begin if (fault == 8'd35) pe_msg(5'd16, 3'd0, 0, 0, 0, 0, 1'b0, 0); end
+            endcase
+          end
+          default: pe_msg(5'd16, 3'd0, 0, 0, 0, 0, 1'b0, 0);
+        endcase
+      end
+    end
+  endtask
+endmodule

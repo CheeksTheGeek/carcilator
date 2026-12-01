@@ -12,7 +12,11 @@ impl Node {
     pub(super) fn on_msg_frame(&mut self, t: Ps, t_end: Ps, m: Msg) {
         let pos = pos_of(m.sop);
         if m.hdr.is_control() && m.hdr.mtype == ctl::GOOD_CRC {
-            let hit = self.infl.as_ref().is_some_and(|i| i.id == m.hdr.id && i.msg.sop == m.sop && i.timer.is_some());
+            let mut hit = self.infl.as_ref().is_some_and(|i| i.id == m.hdr.id && i.msg.sop == m.sop && i.timer.is_some());
+            if hit && self.has(Fault::IgnoreFirstGoodCrc) && !self.ignored_gc {
+                self.ignored_gc = true;
+                hit = false;
+            }
             if hit {
                 let inf = self.infl.take().unwrap();
                 if !self.has(Fault::IdStuck) {
@@ -320,7 +324,9 @@ impl Node {
                     self.vbus_pinned = true;
                     self.contract = Some(c);
                     self.contract_t = Some(t);
-                    self.ctl(t, ctl::PS_RDY, false);
+                    if !self.has(Fault::NoPsRdy) {
+                        self.ctl(t, ctl::PS_RDY, false);
+                    }
                     self.s = S::SrcPsRdy(Ps::MAX);
                 } else {
                     self.arm(at);

@@ -13,6 +13,8 @@
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use pcie_pipe::partner;
+use pcie_pipe::phyeq::MbEqCfg;
+use pcie_pipe::regrules::{RegCfg, RegChecker};
 use pcie_pipe::phy::{Phy, PhyCfg, PhyFaults};
 use pcie_pipe::pipe::{MacSigs, PhySigs};
 use pcie_pipe::rules::{CheckCfg, Checker, LinkChecker};
@@ -56,6 +58,9 @@ struct LanePorts {
 pub struct PipePhyCore {
     phy: Phy,
     chk: Vec<Checker>,
+    /// Register-level rules of the message bus (PHY with dynamic preset coefficients, `+PIPE_MBEQ=1|alt`).
+    reg: Vec<RegChecker>,
+    mbeq: bool,
     link: LinkChecker,
     check: bool,
     stop_on_violation: bool,
@@ -163,6 +168,19 @@ impl Foreign for PipePhyCore {
             cfg.beacon_rx = Some((a.parse().expect("from"), b.parse().expect("to")));
         }
         cfg.async_power = init.plusarg("PIPE_ASYNC_POWER=") == Some("1");
+        // a PHY that "requires dynamic preset coefficient updates" (7.1.16): `1` the model's presets, FS 24 / LF 8; `alt` a PHY with FS 20 / LF 6 and
+        // other preset rows (what a MAC that took its coefficients from `train.rs` would get wrong)
+        let mbeq = match init.plusarg("PIPE_MBEQ=") {
+            Some("1") => {
+                cfg.mb_eq = Some(MbEqCfg::default());
+                true
+            }
+            Some("alt") => {
+                cfg.mb_eq = Some(MbEqCfg::alt());
+                true
+            }
+            _ => false,
+        };
         let lp: Vec<LanePorts> = (0..lanes)
             .map(|l| {
                 let i = |n: &str| idx(init, false, &format!("{n}_{l}"));
@@ -215,7 +233,9 @@ impl Foreign for PipePhyCore {
             phy,
             spec,
             spec_cursor: (0, 0),
-            chk: (0..lanes).map(|l| Checker::new(CheckCfg { async_power: cfg_async, ..CheckCfg::new(pclk_mhz, max_rate, l) })).collect(),
+            chk: (0..lanes).map(|l| Checker::new(CheckCfg { async_power: cfg_async, dynamic_presets: mbeq, ..CheckCfg::new(pclk_mhz, max_rate, l) })).collect(),
+            reg: if mbeq { (0..lanes).map(|l| RegChecker::new(RegCfg::new(pclk_mhz, l, true))).collect() } else { Vec::new() },
+            mbeq,
             link: LinkChecker::new(),
             check: init.plusarg("PIPE_CHECK=") != Some("0"),
             stop_on_violation: init.plusarg("PIPE_STOP_ON_VIOLATION=") != Some("0"),
@@ -226,7 +246,7 @@ impl Foreign for PipePhyCore {
             lanes: lp,
             edges: 0,
             reported: 0,
-            cursor: vec![0; lanes + 1],
+            cursor: vec![0; 2 * lanes + 1],
             x_reports: 0,
             stop_at: None,
             violations: Vec::new(),
@@ -301,6 +321,9 @@ impl Foreign for PipePhyCore {
                 c.step(&mac[l], &self.last[l]);
             }
             self.link.step(&mac);
+            for (l, r) in self.reg.iter_mut().enumerate() {
+                r.step(&mac[l], &self.last[l]);
+            }
             // print what is new, per source (lane checkers, then the link checker), so that a violation on a low lane found after
             // one on a high lane is not lost
             let mut printed = 0usize;
@@ -310,6 +333,14 @@ impl Foreign for PipePhyCore {
                     printed += 1;
                 }
                 self.cursor[i] = c.violations.len();
+            }
+            for (i, r) in self.reg.iter().enumerate() {
+                let c = self.chk.len() + 1 + i;
+                for v in r.violations.iter().skip(self.cursor[c]) {
+                    io.print(&format!("{v}\n"));
+                    printed += 1;
+                }
+                self.cursor[c] = r.violations.len();
             }
             let lc = self.chk.len();
             for v in self.link.violations.iter().skip(self.cursor[lc]) {
@@ -397,7 +428,7 @@ impl PipePhyCore {
 impl Drop for PipePhyCore {
     fn drop(&mut self) {
         if self.check {
-            let n: usize = self.chk.iter().map(|c| c.violations.len()).sum::<usize>() + self.link.violations.len();
+            let n: usize = self.chk.iter().map(|c| c.violations.len()).sum::<usize>() + self.link.violations.len() + self.reg.iter().map(|c| c.violations.len()).sum::<usize>();
             let compl: u64 = self.chk.iter().map(|c| c.completions).sum();
             eprintln!("pcie-pipe: checker: {n} violation(s), {} X report(s), {compl} PhyStatus completions over {} PCLK edges", self.x_reports, self.edges);
             // symbols carried per byte position of the data-path word (all lanes): a byte position above 0 that stays 0 never carried one
@@ -416,6 +447,21 @@ impl Drop for PipePhyCore {
                 self.phy.beacon_rx_cycles,
                 self.phy.eb_com_pos
             );
+            if self.mbeq {
+                let e = self.phy.eq_lane(0);
+                let last = e.applied.last().map(|a| a.2);
+                eprintln!(
+                    "pcie-pipe: mbeq get={} eval={} applied={} margin_status={} acked={} final_txdeemph={:?} reg_groups mac={} phy={}",
+                    e.n_get,
+                    e.n_eval,
+                    e.applied.len(),
+                    e.n_margin_status,
+                    e.n_acked,
+                    last,
+                    self.reg[0].groups_mac,
+                    self.reg[0].groups_phy
+                );
+            }
             eprintln!("pcie-pipe: bytes tx_sym={:?} tx_k={:?} rx_sym={:?} rx_k={:?}", p.tx_sym, p.tx_k, p.rx_sym, p.rx_k);
         }
     }

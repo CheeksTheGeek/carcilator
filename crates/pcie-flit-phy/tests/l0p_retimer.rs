@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved.
+//! L0p through a Retimer in Execution mode (PCI Express Base 6.0 4.2.6.7 p.445, 4.3): DSP - Upstream Pseudo Port | Downstream Pseudo Port - USP, every
+//! segment a spec-mode training node pair, the two Pseudo Ports sharing the Flit Mode data path of `pcie_flit_phy::retimer`. The Data Link Layers of the end
+//! Ports negotiate the width with L0p Request / Ack DLLPs that cross the Retimer, the Retimer sees the Ack and resizes both its segments; TLPs cross all the
+//! time, every one arrives once and in order, and the lane checkers of all four nodes are silent.
+
+use pcie_flit::node::{FlitNode, NodeConfig, NodeEvent};
+use pcie_flit::tlp::{Base, FmTlp};
+use pcie_flit_phy::port::NodePort;
+use pcie_flit_phy::retimer::retimer;
+use pcievhost::bus::{PinsIn, PinsOut};
+use pcievhost::specphy::train::{Cfg, Role};
+use pcievhost::specphy::trainnode::TrainNode;
+
+fn tags(n: &FlitNode) -> Vec<u16> {
+    n.rx.iter().filter_map(|r| if let Base::Mem { tag, .. } = r.tlp.base { Some(tag) } else { None }).collect()
+}
+
+fn cfg(role: Role, lanes: usize, rate: u8, pseudo: bool) -> Cfg {
+    let mut c = Cfg::new(role, lanes, rate);
+    c.flit = true;
+    c.l0p = true;
+    c.pseudo_port = pseudo;
+    c.retimer_detect = !pseudo;
+    c.two_retimers_detect = !pseudo;
+    c
+}
+
+#[test]
+fn l0p_resizes_both_segments_of_an_execution_mode_retimer() {
+    for target in [3u8, 5] {
+        let lanes = 8usize;
+        let (ppu_port, ppd_port, core) = retimer(64);
+        let mut nodes = vec![
+            TrainNode::new(cfg(Role::Dsp, lanes, target, false)),
+            TrainNode::new(cfg(Role::Usp, lanes, target, true)),
+            TrainNode::new(cfg(Role::Dsp, lanes, target, true)),
+            TrainNode::new(cfg(Role::Usp, lanes, target, false)),
+        ];
+        let (pa, a) = NodePort::new(FlitNode::new("A", NodeConfig::default()));
+        let (pb, b) = NodePort::new(FlitNode::new("B", NodeConfig::default()));
+        for n in [&a, &b] {
+            n.borrow_mut().l0p.max_width = lanes as u8;
+            n.borrow_mut().l0p.width = lanes as u8;
+        }
+        a.borrow_mut().l0p.downstream = true;
+        nodes[0].set_flit_port(Box::new(pa));
+        nodes[1].set_flit_port(Box::new(ppu_port));
+        nodes[2].set_flit_port(Box::new(ppd_port));
+        nodes[3].set_flit_port(Box::new(pb));
+        for n in &mut nodes {
+            n.enable_check();
+            if n.core.cfg.role == Role::Dsp {
+                n.request_speed(target);
+            }
+        }
+        let mut out: Vec<PinsOut> = vec![PinsOut { elec_idle_out: 0xffff, ..Default::default() }; 4];
+        let mut step = |nodes: &mut Vec<TrainNode>| {
+            let prev = out.clone();
+            for i in 0..4 {
+                let peer = if i % 2 == 0 { i + 1 } else { i - 1 };
+                out[i] = nodes[i].clock(PinsIn { link_in: prev[peer].link_out, elec_idle_in: prev[peer].elec_idle_out, rx_detect: 0, not_reset: true });
+            }
+            let (ra, rb) = (nodes[1].core.rt_received().0, nodes[2].core.rt_received().0);
+            nodes[1].core.rt_other_side(rb);
+            nodes[2].core.rt_other_side(ra);
+        };
+        let mut up_ok = false;
+        for _ in 0..60_000_000u64 {
+            step(&mut nodes);
+            if nodes.iter().all(|n| n.core.is_l0() && n.rate() == target) && a.borrow().active() && b.borrow().active() {
+                up_ok = true;
+                break;
+            }
+        }
+        assert!(up_ok, "target {target}: {:?}", nodes.iter().map(|n| (n.core.state(), n.rate())).collect::<Vec<_>>());
+        assert!(nodes.iter().all(|n| n.core.l0p_capable), "target {target}: L0p negotiated on every segment");
+        let mut next_tag = 0u16;
+        let submit = |n: u16, next: &mut u16| {
+            for _ in 0..n {
+                let i = *next;
+                *next += 1;
+                let dw = 2 + (i as usize % 12);
+                a.borrow_mut().submit(0, FmTlp::mem_write(0x0100, i, 0x1000 + 64 * u64::from(i), &vec![i as u8; 4 * dw], 0xf, 0xf));
+                b.borrow_mut().submit(0, FmTlp::mem_write(0x0200, 1000 + i, 0x8000 + 64 * u64::from(i), &vec![!(i as u8); 4 * dw], 0xf, 0xf));
+            }
+        };
+        submit(20, &mut next_tag);
+        for (to, by_a) in [(4u8, true), (8, false), (2, true), (8, false)] {
+            for _ in 0..400_000 {
+                step(&mut nodes);
+            }
+            let req = if by_a { &a } else { &b };
+            req.borrow_mut().l0p.request(to, false).unwrap_or_else(|e| panic!("target {target}: request x{to}: {e:?}"));
+            let mut done = false;
+            for _ in 0..3_000_000u64 {
+                step(&mut nodes);
+                if nodes.iter().all(|n| n.l0p_width() == (usize::from(to), usize::from(to))) {
+                    done = true;
+                    break;
+                }
+            }
+            assert!(done, "target {target} x{to}: {:?} logs {:?}", nodes.iter().map(|n| n.l0p_width()).collect::<Vec<_>>(), nodes.iter().map(|n| n.l0p_log.clone()).collect::<Vec<_>>());
+            assert_eq!((a.borrow().l0p.width, b.borrow().l0p.width), (to, to), "target {target}");
+            submit(10, &mut next_tag);
+        }
+        for _ in 0..600_000 {
+            step(&mut nodes);
+        }
+        assert_eq!(tags(&b.borrow()), (0..next_tag).collect::<Vec<u16>>(), "target {target}: A -> B");
+        assert_eq!(tags(&a.borrow()), (1000..1000 + next_tag).collect::<Vec<u16>>(), "target {target}: B -> A");
+        let c = core.borrow();
+        assert_eq!(c.widths_seen, vec![4, 8, 2, 8], "target {target}");
+        // while the two segments run at different widths the elastic store can run dry: the Pseudo Port sends a NOP flit (counted); the Data Link Layers
+        // see no protocol error, no replay and no invalid flit
+        for (n, nm) in [(&a, "A"), (&b, "B")] {
+            let n = n.borrow();
+            let bad: Vec<_> = n.events.iter().filter(|e| matches!(e, NodeEvent::Dll(_) | NodeEvent::Malformed(_))).collect();
+            assert!(bad.is_empty(), "target {target}: {nm}: {:?}", bad.iter().take(3).collect::<Vec<_>>());
+        }
+        for (i, n) in nodes.iter().enumerate() {
+            let v = n.violations();
+            assert!(v.is_empty(), "target {target}: node {i}: {} violations, first {:?}", v.len(), v.iter().take(3).collect::<Vec<_>>());
+            assert_eq!((n.core.stats.timeouts, n.core.stats.fallbacks), (0, 0), "target {target}: node {i} {:?}", n.core.stats);
+        }
+    }
+}

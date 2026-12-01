@@ -6,6 +6,7 @@
 //! lanes, runs the FEC correction and the CRC check with `flitio::parse_flit` and reports an uncorrectable flit as invalid.
 
 pub mod port;
+pub mod retimer;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

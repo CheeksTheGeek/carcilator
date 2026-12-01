@@ -19,7 +19,7 @@ fn tags(n: &FlitNode) -> Vec<u16> {
 
 #[test]
 fn the_data_link_layers_negotiate_l0p_and_the_lanes_follow() {
-    for target in [2u8, 3, 4] {
+    for target in [2u8, 3, 4, 5] {
         let (mut cd, mut cu) = (Cfg::new(Role::Dsp, 8, target), Cfg::new(Role::Usp, 8, target));
         for c in [&mut cd, &mut cu] {
             c.flit = true;

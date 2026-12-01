@@ -69,6 +69,13 @@ impl Checker8 {
         self
     }
 
+    /// Tell the Loopback rules about the Lane under test procedure (see [`LbState::set_lut`]).
+    pub fn lb_flags(&mut self, lut: bool, from_eq: bool) {
+        if let Some(lb) = self.lb.as_mut() {
+            lb.set_lut(lut, from_eq);
+        }
+    }
+
     /// Check the transmit pins of a Retimer Pseudo Port (PHY-RT-03) instead of a Port's (PHY-RT-04).
     pub fn with_retimer_port(mut self) -> Self {
         self.retimer = true;
@@ -234,7 +241,7 @@ impl Checker8 {
                 if l == 0 {
                     self.ts += 1;
                     if let Some(lb) = self.lb.as_mut() {
-                        let ids = lb.ts(t.kind == TsKind::Ts1, t.ctl & 0x04 != 0);
+                        let ids = lb.ts_t(t.kind == TsKind::Ts1, t.ctl, t.ec);
                         self.lbv(ids);
                     }
                 }

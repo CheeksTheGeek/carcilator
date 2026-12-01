@@ -96,6 +96,8 @@ struct Ports {
     /// Root Port: `irq_status_o`, and the hot plug inputs (atten button, power fault, command completed, presence, MRL, interlock) when the interface is generated.
     irq_status: Option<usize>,
     hp: Option<[usize; 6]>,
+    /// Root Port: `apps_pm_xmt_turnoff_i`, `app_init_rst_i`.
+    pm: Option<[usize; 2]>,
     /// PTM: manual update input; context valid, clk updated and local clock outputs.
     ptm: Option<(usize, usize, usize, usize)>,
     rc_data: usize,
@@ -433,6 +435,7 @@ impl Foreign for RtileCore {
             rc_valid: o("hip_reconfig_readdatavalid_o"),
             rc_wait: o("hip_reconfig_waitrequest_o"),
             irq_status: rp.then(|| o("irq_status_o")),
+            pm: rp.then(|| [ip("apps_pm_xmt_turnoff_i"), ip("app_init_rst_i")]),
             ptm: cfg_ptm.then(|| (ip("ptm_manual_update_i"), o("ptm_context_valid_o"), o("clk_updated_o"), o("ptm_local_clock_o"))),
             hp: cfg_hp.then(|| {
                 [ip("sys_atten_button_pressed_i"), ip("sys_pwr_fault_det_i"), ip("sys_cmd_cpled_int_i"), ip("sys_pre_det_state_i"), ip("sys_mrl_sensor_state_i"), ip("sys_eml_interlock_engaged_i")]
@@ -513,6 +516,8 @@ impl Foreign for RtileCore {
             x_tx_ctl,
             tx_par_bad,
             ptm_manual: p.ptm.is_some_and(|(m, ..)| io.input_u64(m) & 1 != 0),
+            pm_turnoff: p.pm.is_some_and(|q| io.input_u64(q[0]) & 1 != 0),
+            init_rst: p.pm.is_some_and(|q| io.input_u64(q[1]) & 1 != 0),
         };
         let out = self.shell.tick(&inp);
         self.drive(io, &out);

@@ -170,11 +170,11 @@ def params(c, port=0):
         p['VF_MSIX_PBA_OFFSET'] = num(c.get('vf_msix_pba_offset'), 0xF800)
     if truthy(c.get('cii_enabled', 'false')):
         p['CII'] = 1   # the Configuration Intercept Interface (guide 4.11) on every port
-    if truthy(c.get('hot_plug_enabled', 'false')):
+    if 'rtile_mode' not in c and truthy(c.get('hot_plug_enabled', 'false')):
         if not rp_role:
             raise SystemExit('gen_shell: hot_plug_enabled: the hot plug interface is Root Port only (guide 4.8)')
         p['HOT_PLUG'] = 1
-    if truthy(c.get('parity_enabled', 'false')):
+    if 'rtile_mode' not in c and truthy(c.get('parity_enabled', 'false')):
         p['PARITY'] = 1
     return c.get('Component_Name', 'ptile_pcie_0'), mode, int(round(half)), mhz, p
 

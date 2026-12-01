@@ -68,6 +68,15 @@ FAULTS = {
     'rp-hotplug-not-serviced': (45, 'RT-HP-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
     'rp-aer-not-serviced': (46, 'RT-AE-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
     'rp-tx-without-credits': (28, 'RT-CR-10', '', 'rp', 'rp8', 0, 'RTILE_FAULT'),
+    # Root Port: the Slot Control hot plug command that is never completed, an uncorrectable error nobody services, PME_Turn_Off held / repeated, the hot reset request held, a TLP while the link is down
+    'rp-ue-not-serviced': (49, 'RT-AE-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
+    'rp-slot-command-not-completed': (50, 'RT-HP-02', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
+    'rp-turnoff-held': (51, 'RT-PM-01', '', 'rp', 'rp8', 0, 'PTILE_FAULT'),
+    'rp-turnoff-twice': (52, 'RT-PM-02', '', 'rp', 'rp8', 0, 'PTILE_FAULT'),
+    'rp-hot-reset-held': (53, 'RT-RS-01', '', 'rp', 'rp8', 0, 'PTILE_FAULT'),
+    'rp-tlp-during-hot-reset': (54, 'RT-RS-02', '+RTILE_FAULT=54', 'rp', 'rp8', 0, 'PTILE_FAULT'),
+    # PTM: a manual update request before software enabled PTM (the PTM Control register)
+    'ptm-update-before-enable': (0, 'RT-PT-02', '+RTILE_PTM_EARLY', 'dma_e2e', 'ptm16', 0, 'RTILE_FAULT'),
     'rp-id-field-nonzero': (40, 'RT-RP-01', '+PTILE_FAULT_PORT=1', 'rp', 'mprp4x4', 1, 'PTILE_FAULT'),
     'rp-config-wrong-bus': (41, 'RT-RP-02', '+PTILE_FAULT_PORT=0', 'rp', 'mprp4x4', 0, 'PTILE_FAULT'),
     'rp-memory-outside-window': (42, 'RT-RP-03', '+PTILE_FAULT_PORT=2', 'rp', 'mprp4x4', 2, 'PTILE_FAULT'),

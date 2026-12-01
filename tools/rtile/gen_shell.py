@@ -40,7 +40,7 @@ CII_OUT = ['p0_cii_req_o', 'p0_cii_hdr_poisoned_o', 'p0_cii_hdr_first_be_o', 'p0
            'p0_cii_wr_o', 'p0_cii_addr_o', 'p0_cii_dout_o']
 # Root Port mode (guide Tbl 2: EP / RP / BP): the EP-only ports are absent (P.EP_ONLY), the Hard IP reconfiguration interface's write side is read (the application programs the
 # Root Port's own configuration space through it), `irq_status_o` is tied 0 (the device behind the Root Port never raises a legacy interrupt), the RP-only inputs are not read
-CORE_IN_RP = [n for n in CORE_IN_T if n not in P.EP_ONLY] + ['p0_hip_reconfig_write_i', 'p0_hip_reconfig_writedata_i']
+CORE_IN_RP = [n for n in CORE_IN_T if n not in P.EP_ONLY] + ['p0_hip_reconfig_write_i', 'p0_hip_reconfig_writedata_i', 'p0_apps_pm_xmt_turnoff_i', 'p0_app_init_rst_i']
 CORE_OUT_RP = [n for n in CORE_OUT_T if n not in P.EP_ONLY] + ['p0_irq_status_o']
 HP_IN = ['p0_sys_atten_button_pressed_i', 'p0_sys_pwr_fault_det_i', 'p0_sys_cmd_cpled_int_i', 'p0_sys_pre_det_state_i', 'p0_sys_mrl_sensor_state_i', 'p0_sys_eml_interlock_engaged_i']
 PAR_IN = [f'p0_tx_st<N>_{s}_par_i' for s in ('data', 'hdr', 'prefix')]
@@ -59,8 +59,6 @@ UNREAD = {
 }
 TIED_RP = dict(TIED)
 UNREAD_RP = {n: v for n, v in UNREAD.items() if n not in ('p0_hip_reconfig_write_i', 'p0_hip_reconfig_writedata_i') and n not in P.EP_ONLY}
-UNREAD_RP['p0_apps_pm_xmt_turnoff_i'] = 'PME_Turn_Off is not modelled'
-UNREAD_RP['p0_app_init_rst_i'] = 'hot reset by the application is not modelled'
 SV_IN = {'pin_perst_n': 'PERST# (active low); with ninit_done low it releases the engines', 'ninit_done': 'active low "FPGA not configured"'}
 
 

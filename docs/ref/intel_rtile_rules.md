@@ -141,6 +141,7 @@ root port (their completions come back with the tag). The IP translates the zero
 | RT-RS-01 | A | `app_init_rst_i` is a single-cycle pulse ("The hot reset request is sent when a single-cycle pulse is applied to this signal") | 4.3.9 |
 | RT-RS-02 | A | no TLP is started on the TX interface while the hot reset the application requested with `app_init_rst_i` is in progress (the link is down: the IP does not take traffic) | 4.3.9 [I] |
 | RT-PT-02 | A | `ptm_manual_update_i` is asserted only while PTM Enable of the PTM Control register (PTM extended capability, PCIe Base 6.0 7.9.15) is set | 4.3.2 Tbl 63 |
+| RT-PT-04 | M | the master time `ptm_local_clock_o` reports after a PTM dialogue (PTM Request, PTM ResponseD with the previous dialogue's t2' and t3' - t2', Equation 6-2: master time at t1 = t2' - ((t4 - t1) - (t3 - t2)) / 2) is within +-50 ns of the PTM Root's master time ("PTM accuracy in the common clock scheme is +/-50 ns") | 4.3.2 |
 | RT-PT-03 | M | a PTM dialog: `ptm_context_valid_o` is low from the request until `clk_updated_o`, a one-cycle pulse, completes it (guide Tbl 63: "Hardware deasserts this bit whenever a PTM dialogue is requested and an update is in progress"; "one clock pulse") | 4.3.2 Tbl 63 |
 
 ## Open points of the R-tile guide the model resolves (`[I]`)

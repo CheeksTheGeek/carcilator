@@ -579,6 +579,7 @@ impl Foreign for Pcie4Core {
             flr_done_mask: 0,
             flr_done_hi: Vec::new(),
             dsn: io.input_u64(i.dsn),
+            ptm_req: false,
             x_cc: sx(io, &i.cc),
             x_rq: sx(io, &i.rq),
             x_cq_tready: io.input_has_x(i.cq_tready),

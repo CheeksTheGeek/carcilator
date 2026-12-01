@@ -79,6 +79,8 @@ pub struct Inputs {
     pub flr_done_hi: Vec<u64>,
     /// `cfg_dsn`.
     pub dsn: u64,
+    /// A PTM Request message is sent (a single-cycle pulse: the shell's PTM requester).
+    pub ptm_req: bool,
     /// Unknown (X/Z) bits seen on the inputs, for the CHK-TL checker (the glue fills these).
     pub x_cc: AxisX,
     pub x_rq: AxisX,
@@ -91,6 +93,8 @@ pub struct Inputs {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outputs {
     pub cq: Option<Beat>,
+    /// A PTM Response / ResponseD message arrived (PCIe Base 6.0 2.2.8.10): (carries timing, PTM Master Time, Propagation Delay).
+    pub ptm_resp: Option<(bool, u64, u32)>,
     /// Sideband of `cq`: bits 15:8 of the function offset of the request in flight (0 below 256 functions; one TLP at a time: the core of a
     /// configuration with more than 256 functions has no CQ straddle).
     pub cq_fn_hi: u8,
@@ -283,6 +287,8 @@ pub struct Core {
     /// The CQ beats being driven, each with the credits of the TLPs that end in it (returned when it transfers).
     cq_cur: BeatsWithCredits,
     cq_cur_hi: u8,
+    ptm_resp_q: VecDeque<(bool, u64, u32)>,
+    ptm_req_prev: bool,
     np_credit: u8,
     // CC
     cc_unpacker: CcUnpacker,
@@ -406,6 +412,10 @@ impl Core {
         }
         let ep = Rc::new(RefCell::new(EpMail::default()));
         let hm = Rc::new(RefCell::new(HostMail::default()));
+        hm.borrow_mut().ptm_cap = cfg.ptm;
+        if cfg.ptm {
+            ep.borrow_mut().snap_words = cfgspace::SNAPSHOT_WORDS_MULTI; // the PTM capability is above 0x100
+        }
         let multi = cfg.multi.as_ref().map(|_| Rc::new(RefCell::new(crate::multifn::MultiFn::new(&cfg))));
         if multi.is_some() {
             ep.borrow_mut().snap_words = cfgspace::SNAPSHOT_WORDS_MULTI;
@@ -483,6 +493,8 @@ impl Core {
             arrival: 0,
             cq_cur: VecDeque::new(),
             cq_cur_hi: 0,
+            ptm_resp_q: VecDeque::new(),
+            ptm_req_prev: false,
             np_credit: 0,
             cc_tready: false,
             cc_mid: false,
@@ -1172,6 +1184,12 @@ impl Core {
                 None => o.msi_fail = true,
             }
         }
+        // PTM Request (message code 0x52, Msg, Type 10100: local, terminates at the receiver; PCIe Base 6.0 Table 2-35): one per pulse of `ptm_req`
+        if i.ptm_req && !self.ptm_req_prev && lnk_up {
+            let hdr = vec![0x3400_0000, u32::from(self.cpl_id()) << 16 | 0x52, 0, 0];
+            self.ep.borrow_mut().tx.push_back(TxReq { hdr, payload: vec![], kind: TxKind::Cc });
+        }
+        self.ptm_req_prev = i.ptm_req;
         let devctl = self.cfg_word(cfgspace::DEV_CTL);
         // function-level reset (PG213 `cfg_flr_in_process` / `cfg_flr_done`): Device Control bit 15 written 1 starts it; the
         // application resets its function and pulses `cfg_flr_done`; the engine then writes the seeded configuration space
@@ -1305,6 +1323,7 @@ impl Core {
         o.rq_tready = self.rq_tready;
         o.cq = self.cq_cur.front().map(|b| b.0.clone());
         o.cq_fn_hi = self.cq_cur_hi;
+        o.ptm_resp = self.ptm_resp_q.pop_front();
         o.rc = self.rc_cur.front().map(|b| b.0.clone());
         o.rq_tag0 = self.tag_reports.pop_front();
         o.rq_seq0 = self.seq_reports.pop_front();
@@ -1471,7 +1490,12 @@ impl Core {
                 Ok(())
             }
             Some(TlpClass::Posted) if f.type_ >> 3 == 0b10 => {
-                // messages: the receive-message interface is not enabled, so the core consumes them
+                // messages: the receive-message interface is not enabled, so the core consumes them (a PTM Response / ResponseD goes to the shell's PTM requester)
+                if f.msg_code == 0x53 && self.cfg.ptm {
+                    let data = t.hdr[0] >> 30 & 1 != 0;
+                    let master = u64::from(t.hdr.get(2).copied().unwrap_or(0)) << 32 | u64::from(t.hdr.get(3).copied().unwrap_or(0));
+                    self.ptm_resp_q.push_back((data, master, t.payload.first().copied().unwrap_or(0)));
+                }
                 self.give_credits([fc(0)]);
                 Ok(())
             }

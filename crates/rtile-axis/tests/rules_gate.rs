@@ -243,7 +243,8 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             }
             s[150].ptm_manual = true;
         }),
-        ("RT-PT-03", |s, _| {
+        ("RT-PT-03", |s, c| {
+            c.ptm = true;
             for x in s.iter_mut() {
                 x.ptm_en = true;
             }
@@ -252,6 +253,7 @@ fn negatives() -> Vec<(&'static str, Neg)> {
                 x.ptm_valid = true;
             }
         }),
+        ("RT-PT-04", |s, _| s[150].ptm_err = 51),
         ("RT-RP-01", |s, c| {
             c.rp = true;
             let mut t = mwr(0x4000, 1);

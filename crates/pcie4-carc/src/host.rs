@@ -78,7 +78,15 @@ pub struct HostMail {
     pub ep_width_changes: u64,
     /// The configuration intercept interface of an Intel shell (`crate::cii`): every configuration request is posted here before it is sent.
     pub cii: crate::cii::Cii,
+    /// PTM (PCIe Base 6.0 6.21): the endpoint has the PTM capability (the host enables it when it enumerates) and the root complex is the PTM Root: `ptm_now_ns` is its
+    /// master time now (the shell sets it every edge); `ptm_dialogs` counts the PTM Requests it answered.
+    pub ptm_cap: bool,
+    pub ptm_now_ns: u64,
+    pub ptm_dialogs: u64,
 }
+
+/// The PTM responder's turnaround, t3 - t2, in ns `[I]`.
+pub const PTM_TURNAROUND_NS: u64 = 8;
 
 /// TLPs the host may have queued toward the modelled link (fast path) before its sends wait.
 const HOST_TXQ: usize = 4;
@@ -251,6 +259,8 @@ pub struct Host {
     pub cfg_fn: u16,
     /// Next free addresses of the enumeration: 32-bit memory, 64-bit memory, I/O (shared by every function enumerated).
     alloc: (u64, u64, u64),
+    /// The previous PTM dialog's (t2, t3) at this root complex.
+    ptm_prev: Option<(u64, u64)>,
 }
 
 fn dw0(fmt: u32, ty: u32, len_dw: usize) -> u32 {
@@ -629,6 +639,16 @@ impl Host {
                 } else if (0x20..=0x27).contains(&f.msg_code) {
                     self.intx_log.push((f.msg_code < 0x24, f.msg_code & 3));
                     self.intx_rid_log.push(f.requester_id);
+                } else if f.msg_code == 0x52 && self.mail.borrow().ptm_cap {
+                    // PTM Request: t2 = the master time now, t3 = t2 + the responder's turnaround; the response carries the timestamps of the PREVIOUS dialog (t2', t3' - t2') (6.21.3.2):
+                    // the first dialog is answered without timing (a PTM Response)
+                    let (t2, t3) = (self.mail.borrow().ptm_now_ns, self.mail.borrow().ptm_now_ns + PTM_TURNAROUND_NS);
+                    let h = match self.ptm_prev.replace((t2, t3)) {
+                        Some((p2, p3)) => (vec![0x7400_0001, u32::from(HOST_ID) << 16 | 0x53, (p2 >> 32) as u32, p2 as u32], vec![(p3 - p2) as u32]),
+                        None => (vec![0x3400_0000, u32::from(HOST_ID) << 16 | 0x53, 0, 0], vec![]),
+                    };
+                    self.mail.borrow_mut().ptm_dialogs += 1;
+                    replies.push(h);
                 } else {
                     self.log(format!("PCIE4: {}: message code {:#04x} from the endpoint (ignored)", self.name, f.msg_code));
                 }
@@ -1123,6 +1143,19 @@ impl Host {
         self.cfg_write(0x04, io_en | 0x2 | 0x4, 0x3).await?;
         let cmd = self.cfg_read(0x04).await?;
         self.check(cmd & 6 == 6, &format!("memory space + bus master enabled (command {cmd:#06x})"));
+        // PTM: software enables the Requester through the PTM Control register of the extended capability (found by walking the list from 0x100; only when the core has one)
+        if self.mail.borrow().ptm_cap && self.cfg_fn == 0 {
+            let (mut off, mut guard) = (0x100u32, 0);
+            while off != 0 && guard < 16 {
+                let h = self.cfg_read(off).await?;
+                if h & 0xffff == 0x001f {
+                    self.cfg_write(off + 8, 1 | 4 << 8, 0x3).await?; // PTM Enable, Effective Granularity 4 ns
+                    break;
+                }
+                off = (h >> 20) & 0xffc;
+                guard += 1;
+            }
+        }
         if self.msix_table
             && let Some((_, n, bir, off)) = self.en.msix
         {
@@ -1353,6 +1386,7 @@ async fn run_program(e: Option<Engine>, port: Port, mail: Rc<RefCell<HostMail>>,
         backend: None,
         msix_table: false,
         cfg_fn: 0,
+        ptm_prev: None,
         alloc: (0x8000_0000, 0x1_0000_0000, 0x1000),
     };
     // a short settle so the endpoint's first UpdateFCs are in

@@ -68,11 +68,16 @@ expect_vf_max() {  # label: the 2048-VF device (8 PFs, function offsets up to 20
 }
 expect_rp_irq() {  # label: the Root Port received the device's three error messages (AER steps) and the hot plug interface was on
   local log=$S/$1.run.log
-  grep -aq 'RTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 1 ERR_FATAL 1, hot plug interface on' "$log" || { echo "    (expected the error messages ERR_COR / NONFATAL / FATAL and the hot plug interface: NOT seen)"; fail=1; }
+  grep -aq 'RTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 3 ERR_FATAL 1, hot plug interface on' "$log" || { echo "    (expected the error messages ERR_COR / NONFATAL / FATAL and the hot plug interface: NOT seen)"; fail=1; }
+}
+expect_rp_events() {  # label hp [ports]: the Root Port's own events: PME_Turn_Off acknowledged, one hot reset, the Slot Control commands (6 with the hot plug interface), the errors it detected (2 uncorrectable, 1 correctable)
+  local log=$S/$1.run.log n=${3:-1} cmds=0 ctl=0x0000
+  [ "$2" = 1 ] && { cmds=6; ctl=0x001f; }
+  [ "$(grep -ac "RTILE: Root Port events: PME_Turn_Off sent 1 acknowledged 1, hot resets 1, hot plug commands $cmds (Slot Control $ctl), uncorrectable errors logged 2, correctable 1" "$log")" = "$n" ] || { echo "    (expected the Root Port's PME_Turn_Off / hot reset / Slot Control / error events on $n port(s): NOT seen)"; fail=1; }
 }
 expect_ptm() {  # label n: n ports ran the testbench's PTM test (three manual updates, one clk_updated_o pulse each, the local clock advancing)
   local log=$S/$1.run.log
-  [ "$(grep -aEc '^RTILE: PTM port [0-9]+: 3 manual update' "$log")" = "$2" ] || { echo "    (expected the PTM test on $2 port(s): NOT seen)"; fail=1; }
+  [ "$(grep -aEc '^RTILE: PTM port [0-9]+: 3 manual update' "$log")" = "$2" ] && [ "$(grep -aEc '^RTILE: PTM: enabled true, [0-9]+ dialogue.*largest error of the master time ([0-9]|[1-4][0-9]|50) ns' "$log")" = "$2" ] || { echo "    (expected the PTM test on $2 port(s): NOT seen)"; fail=1; }
 }
 expect_st1() {  # label ports: every port of a double-width bifurcated IP started TLPs in segment 1 (Tbl 60: the combinations the application is allowed to use)
   local log=$S/$1.run.log
@@ -156,16 +161,16 @@ if [[ " $MODES " == *" bif "* ]]; then
   # Root Port mode (rtl/rtile_rp_ref around rtl/ptile_rp_ref: the user's logic is the root port, the model the device behind it; no host program: the application writes the
   # device's TEST_DONE register and the verdict is the device's): x8 (one segment), x16w (four segments) and four Root Ports (4x4: the requester ID on the link is 00:0<port>.0)
   build rp8 "$HERE/tools/rtile/samples/rtile_x8_rp.json" && for path in composed fast; do
-    l="rp8-$path"; run "$l" rp8 rp +PCIE4_PATH=$path; expect_pass "$l"
-    l="rp8-$path-stall"; run "$l" rp8 rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
+    l="rp8-$path"; run "$l" rp8 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_events "$l" 0
+    l="rp8-$path-stall"; run "$l" rp8 rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"; expect_rp_events "$l" 0
   done
   build rp16w "$HERE/tools/rtile/samples/rtile_x16w_rp.json" && for path in composed fast; do
-    l="rp16w-$path"; run "$l" rp16w rp +PCIE4_PATH=$path; expect_pass "$l"
+    l="rp16w-$path"; run "$l" rp16w rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_events "$l" 0
     l="rp16w-$path-stall"; run "$l" rp16w rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
   done
   # Root Port with the hot plug interface (sys_* inputs, Slot Status, irq_status_o) and the AER / legacy interrupt steps (every Root Port build has them)
   build rphp8 "$HERE/tools/rtile/samples/rtile_x8_rp_hp.json" && for path in composed fast; do
-    l="rphp8-$path"; run "$l" rphp8 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_irq "$l"
+    l="rphp8-$path"; run "$l" rphp8 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_irq "$l"; expect_rp_events "$l" 1
     l="rphp8-$path-stall"; run "$l" rphp8 rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
   done
   # PTM (Ports 0 and 1, EP) and the parity ports: the testbench drives the application's TX parity and checks the IP's RX parity, and runs the PTM manual-update test
@@ -179,7 +184,7 @@ if [[ " $MODES " == *" bif "* ]]; then
     l="par4x4-$path"; run "$l" par4x4 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=msix_pba +PORT3_PCIE4_HOST=ptile_intx +PCIE4_PATH=$path; expect_pass_n "$l" 4
   done
   build mprp4x4 "$HERE/tools/rtile/samples/rtile_4x4_rp.json" && for path in composed fast; do
-    l="mprp4x4-$path"; run "$l" mprp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4
+    l="mprp4x4-$path"; run "$l" mprp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_rp_events "$l" 0 4
     l="mprp4x4-$path-stall"; run "$l" mprp4x4 rp +PCIE4_PATH=$path +RTILE_TX_STALL=5,2; expect_pass_n "$l" 4
   done
 fi

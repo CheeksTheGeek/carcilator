@@ -94,6 +94,8 @@ pub struct CoreCfg {
     pub intx_pin: u8,
     /// Device Serial Number extended capability at 0x100 (`pf0_dsn_cap_enable`); the value is the `cfg_dsn` port.
     pub dsn_enabled: bool,
+    /// PTM Requester capability (PCIe Base 6.0 7.9.15) after the DSN: single-function cores only (the R-tile guide: PTM on Ports 0 and 1, Endpoint).
+    pub ptm: bool,
     /// Device Capabilities Max_Payload_Size Supported (0 = 128 B .. 3 = 1024 B).
     pub max_payload_cap: u8,
     /// `extended_tag_field`.
@@ -236,6 +238,7 @@ impl Default for CoreCfg {
             msix_pba_off: 0,
             intx_pin: 0,
             dsn_enabled: false,
+            ptm: false,
             max_payload_cap: 3,
             ext_tag: true,
             straddle: 0,
@@ -429,6 +432,7 @@ impl CoreCfg {
             msix_pba_off: g(param::MSIX_PBA_OFFSET, 0) as u32,
             intx_pin: g(param::INTX_PIN, 0) as u8,
             dsn_enabled: g(param::DSN_ENABLE, 0) != 0,
+            ptm: g("PTM", 0) != 0,
             max_payload_cap: g(param::MAX_PAYLOAD_CAP, i64::from(d.max_payload_cap)) as u8,
             ext_tag: g(param::EXT_TAG, 1) != 0,
             straddle: g(param::STRADDLE, 0) as u8,
@@ -563,6 +567,9 @@ impl CoreCfg {
                 }
             }
             i += if b.is64 { 2 } else { 1 };
+        }
+        if self.ptm && self.multi.is_some() {
+            return e("PTM with several functions is not modelled (the PTM capability sits after the DSN of a single-function core)".to_string());
         }
         if let Some(m) = &self.multi {
             if !(1..=8).contains(&m.pfs) {

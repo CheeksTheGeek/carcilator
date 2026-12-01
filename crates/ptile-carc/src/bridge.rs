@@ -126,6 +126,8 @@ pub struct Bridge {
     pub flr_ur: u64,
     /// Legacy INTA level of PFs 1..7 (the R-tile's `app_int_i[7:1]`), forwarded to the inner core.
     pub intx_pf: u8,
+    /// Send a PTM Request message on the next edge (the shell's PTM requester; consumed).
+    pub ptm_req: bool,
 }
 
 impl Bridge {
@@ -165,6 +167,7 @@ impl Bridge {
             flr_dropped: 0,
             flr_ur: 0,
             intx_pf: 0,
+            ptm_req: false,
         };
         b.next_in = b.idle_inputs();
         Ok(b)
@@ -391,6 +394,7 @@ impl Bridge {
             rq: stream(self.rq_q.front(), self.words, self.uwords[1]),
             intx_int: u8::from(intx),
             intx_pf: self.intx_pf,
+            ptm_req: std::mem::take(&mut self.ptm_req),
             dsn: self.dsn,
             flr_done: u8::from(flr_done),
             flr_done_mask: done_mask[0],

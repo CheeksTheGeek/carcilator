@@ -19,6 +19,33 @@ struct LaneOs {
     data: u32,
 }
 
+/// SKP Ordered Set scheduling at 8b/10b (4.2.8.4 p.540): "a SKP Ordered Set must be scheduled for transmission at an interval between 1180 and 1538
+/// Symbol Times" (Link not in SRIS), "transmitted if a packet or Ordered Set is not already in progress, otherwise they are accumulated and then inserted
+/// consecutively at the next packet or Ordered Set boundary". Armed by the first run of 16 data symbols on Lane 0 (the Data Stream of L0 or Recovery.Idle;
+/// defined here: no Training Sequence has 16 data symbols in a row) and disarmed by electrical idle ("time spent ... electrically idle does not count").
+/// One row is one Symbol Time.
+#[derive(Clone, Debug, Default)]
+struct SkpSched {
+    armed: bool,
+    run: u32,
+    /// Row of the last SKP Ordered Set's COM (or of the arming).
+    last: u64,
+    /// Row of the first SKP Ordered Set after the arming and how many there have been.
+    first: u64,
+    n: u64,
+    in_pkt: bool,
+    late: bool,
+}
+
+/// 1538 Symbol Times plus three: a 32-bit PIPE MAC sends symbols in words of four, so a scheduled SKP Ordered Set waits for the next word (defined here).
+const SKP_MAX: u64 = 1538 + 3;
+/// The minimum scheduling interval of 4.2.8.4 p.540.
+const SKP_MIN: u64 = 1180;
+/// What a maximum payload packet in flight can delay a SKP Ordered Set by: 4096 B payload, 16 B header, 4 B ECRC, 4 B LCRC, 2 B sequence number, STP and
+/// END (4.2.8 p.531 "the extra time it may take to schedule a SKP Ordered Set if the latter falls immediately after a maximum payload sized packet"; the
+/// number is defined here).
+const SKP_DELAY: u64 = 4096 + 16 + 4 + 4 + 2 + 2;
+
 /// The 8b/10b checker.
 pub struct Checker8 {
     w: usize,
@@ -36,6 +63,8 @@ pub struct Checker8 {
     retimer: bool,
     n: Vec<u64>,
     err_pair: Vec<Option<u8>>,
+    /// SKP Ordered Set shape and scheduling rules ([`Checker8::with_l0_skp`]).
+    skp: Option<SkpSched>,
     pub violations: Vec<Violation>,
     pub symbols: u64,
     pub ts: u64,
@@ -56,6 +85,7 @@ impl Checker8 {
             retimer: false,
             n: vec![0; w],
             err_pair: vec![None; w],
+            skp: None,
             violations: vec![],
             symbols: 0,
             ts: 0,
@@ -85,6 +115,13 @@ impl Checker8 {
     /// Polling.Compliance: the Compliance Pattern (`modified` false) or the Modified Compliance Pattern from the first row on.
     pub fn with_compliance(mut self, modified: bool) -> Self {
         self.cmp = Some(modified);
+        self
+    }
+
+    /// The SKP Ordered Set rules of 4.2.8.1 / 4.2.8.4 (`PHY-SKP-06..08`): the shape of every SKP Ordered Set (not on a Retimer's pins or a Loopback
+    /// Follower's, which may lengthen or shorten it) and, once a Data Stream started, the scheduling interval (Link not in SRIS).
+    pub fn with_l0_skp(mut self) -> Self {
+        self.skp = Some(SkpSched::default());
         self
     }
 
@@ -122,6 +159,9 @@ impl Checker8 {
         self.n = vec![0; self.w];
         self.err_pair = vec![None; self.w];
         self.ending = vec![false; self.w];
+        if let Some(s) = self.skp.as_mut() {
+            *s = SkpSched::default();
+        }
     }
 
     /// One clock of wire pins.
@@ -135,6 +175,7 @@ impl Checker8 {
                 Rx::DecodeErr => (0, false, true),
             };
             self.symbols += 1;
+            self.skp_symbol(l, b, kk, bad);
             if let Some(modified) = self.cmp {
                 self.compliance_symbol(l, modified, b, kk, bad);
                 continue;
@@ -143,6 +184,60 @@ impl Checker8 {
                 continue;
             }
             self.os_symbol(l, b, kk);
+        }
+    }
+
+    // ---- SKP Ordered Set scheduling (4.2.8.4)
+
+    /// One symbol of lane `l`: the packet framing, the arming of the schedule and, on lane 0, the late rule: a Symbol Time that starts more than 1538 (+3)
+    /// after the previous SKP Ordered Set, outside a packet and an Ordered Set and as something other than a COM, is late (`PHY-SKP-07`).
+    fn skp_symbol(&mut self, l: usize, b: u8, kk: bool, bad: bool) {
+        let clk = self.clk;
+        let open = !self.lane[0].cur.is_empty();
+        let Some(s) = self.skp.as_mut() else { return };
+        if l == 0 && s.armed && !s.late && !s.in_pkt && !open && clk - s.last > SKP_MAX && !(kk && b == K_COM as u8) {
+            s.late = true;
+            let d = format!("{} Symbol Times since the last SKP Ordered Set, none in progress", clk - s.last);
+            self.v("PHY-SKP-07", d);
+            return;
+        }
+        if bad {
+            return;
+        }
+        if kk && (b == k::STP || b == k::SDP) {
+            s.in_pkt = true;
+        } else if kk && (b == k::END || b == k::EDB) {
+            s.in_pkt = false;
+        }
+        if l == 0 && !s.armed {
+            if kk {
+                s.run = 0;
+            } else {
+                s.run += 1;
+                if s.run >= 16 {
+                    s.armed = true;
+                    s.last = clk;
+                    s.n = 0;
+                }
+            }
+        }
+    }
+
+    /// A complete SKP Ordered Set on lane 0 (its COM was three rows ago): the interval since the first one (`PHY-SKP-08`).
+    fn skp_seen(&mut self) {
+        let start = self.clk - 3;
+        let Some(s) = self.skp.as_mut() else { return };
+        if !s.armed {
+            return;
+        }
+        s.last = start;
+        s.late = false;
+        s.n += 1;
+        if s.n == 1 {
+            s.first = start;
+        } else if (s.n - 1) * SKP_MIN > start - s.first + SKP_DELAY {
+            let d = format!("SKP Ordered Set #{} {} Symbol Times after the first: more than one per {SKP_MIN}", s.n, start - s.first);
+            self.v("PHY-SKP-08", d);
         }
     }
 
@@ -207,7 +302,12 @@ impl Checker8 {
         let v = std::mem::take(&mut o.cur);
         let second = v[1];
         if second == 0x100 | u16::from(k::SKP) {
+            // 4.2.8.1 p.531: a transmitted SKP Ordered Set is a COM followed by three SKP Symbols
+            if self.skp.is_some() && !self.retimer && self.lb.is_none() && (v[2] != second || v[3] != second) {
+                self.v("PHY-SKP-06", format!("lane {l}: SKP Ordered Set {v:03x?}"));
+            }
             if l == 0 {
+                self.skp_seen();
                 if let Some(lb) = self.lb.as_mut() {
                     let ids = lb.other_os(false);
                     self.lbv(ids);

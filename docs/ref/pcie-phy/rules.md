@@ -33,6 +33,9 @@ and assert zero violations.
 | PHY-SKP-03 | 4.2.8.2 pp.531-532 | A Standard SKP OS after a Data Block carries the Data Parity (8 GT/s) |
 | PHY-SKP-04 | 4.2.8.4 pp.540-541 | SKP Ordered Sets are scheduled at most every 375 blocks |
 | PHY-SKP-05 | Table 4-53 p.534 | A Control SKP OS carries a valid Margin CRC and Margin Parity |
+| PHY-SKP-06 | 4.2.8.1 p.531 | At 8b/10b a transmitted SKP OS is a COM followed by three SKP Symbols (`Checker8::with_l0_skp`; not on a Retimer's pins or a Loopback Follower's; negative `neg_phy_skp_06_to_08`, SV MAC fault 29) |
+| PHY-SKP-07 | 4.2.8.4 p.540 | At 8b/10b (Link not in SRIS) a SKP OS is scheduled every 1180 to 1538 Symbol Times and sent unless a packet or Ordered Set is in progress: none is more than 1538 Symbol Times (plus 3 for the 32-bit word alignment, defined here) after the previous one; counted from the first run of 16 data symbols, electrical idle disarms (SV MAC fault 27) |
+| PHY-SKP-08 | 4.2.8.4 p.540, 4.2.8 p.531 | At 8b/10b (Link not in SRIS) SKP OS are not scheduled more often than every 1180 Symbol Times: the n-th is at least (n-1) x 1180 after the first less one maximum-payload packet time (4124 Symbol Times, defined here: 4.2.8 p.531 "the extra time it may take to schedule a SKP Ordered Set if the latter falls immediately after a maximum payload sized packet") (SV MAC fault 28) |
 | PHY-TS-01 | Table 4-25 p.415 | TS1 symbols 6, 7, 8, 9[6:0] have even parity with symbol 9 bit 7 |
 | PHY-TS-02 | Tables 4-25, 4-26 pp.412-420 | TS1/TS2 identifier symbols and DC Balance Symbols are well formed |
 | PHY-TS-03 | Table 4-25 p.416 | A TS1 with Equalization Control 01b has Reject Coefficient Values clear (it is only set in the phases that answer a request) |

@@ -29,7 +29,7 @@
 // Simplifications (defined here): TS DC Balance Symbols are not
 // generated, idle data at 2.5 GT/s is recognised as "data symbols" without descrambling, one lane, 64.0 GT/s is not trained (the PHY's 64 GT/s
 // registers are exercised by the Rust tests). MAX_RATE = 1 builds the 5.0 GT/s hop (2.5 -> 5.0 GT/s, 8b/10b on both sides, no equalization at 5.0 GT/s, Recovery.RcvrLock /
-// RcvrCfg / Idle at 5.0 GT/s after the speed change, no SKP OS in the model's L0 at 8b/10b); with MAX_RATE >= 2 the hop goes straight from 2.5 to 8.0 GT/s like the Rust
+// RcvrCfg / Idle at 5.0 GT/s after the speed change; at 8b/10b a SKP OS (COM + three SKP) every 1316 Symbol Times in Configuration.Idle / Recovery.Idle / L0, 4.2.8.4); with MAX_RATE >= 2 the hop goes straight from 2.5 to 8.0 GT/s like the Rust
 // MAC. The InvalidRequest path (7.1.7, Figure 9-14) runs once at the end of phase 3 of every rate: after the preset search a coefficient request that cannot be legal
 // (the whole of FS as pre-cursor, cursor 0) is sent; the Link partner reflects it with Reject Coefficient Values, the MAC writes Rx Control3 = RxEqInProgress | InvalidRequest,
 // then RxEqEval | RxEqInProgress (InvalidRequest cleared in the same write) for the second evaluation of the last valid setting.
@@ -43,7 +43,7 @@
 // (PIPE-REG-05), 17 a reserved LocalPresetIndex (PIPE-REG-07), 18 RxEqInProgress left set after phase 3 (PIPE-REG-11), 19 a second write before the
 // write_ack of the first (PIPE-MB-02); 20 a Standard SKP OS with the wrong LFSR (PHY-SKP-02), 21 no SKP OS in L0 (PHY-SKP-04);
 // with the 5.0 GT/s hop (MAX_RATE = 1, 8b/10b): 23 RxStandby deasserted before the rate change's PhyStatus (PIPE-RATE-03), 24 the rate changes with TxElecIdle
-// low (PIPE-RATE-01), 25 the 8.0 GT/s TxDataValid cadence at 5.0 GT/s (PIPE-DV-01), 26 Retimer Present in the TS2 of a Port at 2.5 GT/s (PHY-RT-04).
+// low (PIPE-RATE-01), 25 the 8.0 GT/s TxDataValid cadence at 5.0 GT/s (PIPE-DV-01), 26 Retimer Present in the TS2 of a Port at 2.5 GT/s (PHY-RT-04); at 8b/10b (acts at 2.5 and 5.0 GT/s): 27 no SKP OS (PHY-SKP-07), 28 a SKP OS every 100 Symbol Times (PHY-SKP-08), 29 a data symbol in place of the third SKP symbol (PHY-SKP-06).
 module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   input             pclk,
   output reg        reset_n,
@@ -74,6 +74,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   input      [3:0]  rx_sync_header,
   input      [7:0]  p2m_message_bus,
   input      [7:0]  fault,
+  input      [15:0] l0_units,   // 16-symbol units held in L0 at 2.5 GT/s before the speed change (the testbench's +L0UNITS, default 40)
   output reg        done,
   output reg        l0_seen,
   output reg [7:0]  final_rate
@@ -207,6 +208,8 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   reg        skp_pend;
   reg        tx_par;
   reg [15:0] n_skp;
+  reg [15:0] n_skp25, n_skp50;    // SKP OS sent in L0 at 2.5 / 5.0 GT/s (8b/10b)
+  reg [10:0] sk_n8;
   reg [1:0]  u_w;
   reg        u_ts2;
   reg [7:0]  u_link, u_lane, u_rate_id, u_s6, u_s7, u_s8, u_s9;
@@ -313,7 +316,9 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
         U_SDS: unit_sym = {1'b0, (idx == 0) ? 8'he1 : (rt == 4'd4 && flt != 8'd9) ? 8'h87 : 8'h55};
         // Control SKP OS (Table 4-53): three groups of SKP symbols, then 78h, {Data Parity, Retimer parities, Margin CRC}, margin bytes (all zero)
         U_CSKP: unit_sym = {1'b0, (idx < 12) ? ((rt == 4'd4) ? 8'h99 : 8'haa) : (idx == 12) ? 8'h78 : (idx == 13) ? ((flt == 8'd11) ? 8'h01 : 8'h00) : 8'h00};
-        U_SKP: unit_sym = {1'b0, (idx < 12) ? ((rt == 4'd4) ? 8'h99 : 8'haa) : (idx == 12) ? 8'he1 : (idx == 13) ? {tx_par, tx_lfsr[22:16]} :
+        // at 8b/10b (rt <= 1) a SKP OS is four symbols (4.2.8.1): COM, SKP, SKP, SKP (fault 29: the last one is a data symbol)
+        U_SKP: if (rt <= 4'd1) unit_sym = (idx == 0) ? {1'b1, K_COM} : (idx == 3 && flt == 8'd29) ? {1'b0, 8'h00} : {1'b1, K_SKP};
+               else unit_sym = {1'b0, (idx < 12) ? ((rt == 4'd4) ? 8'h99 : 8'haa) : (idx == 12) ? 8'he1 : (idx == 13) ? {tx_par, tx_lfsr[22:16]} :
                             (idx == 14) ? ((flt == 8'd20) ? ~tx_lfsr[15:8] : tx_lfsr[15:8]) : tx_lfsr[7:0]};
         default: unit_sym = 9'h000;
       endcase
@@ -444,7 +449,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
       end
       if (do_word) begin
         // ---- at a unit boundary: the LTSSM chooses the next unit
-        if (u_w == 2'd3 || (u_kind == U_EIOS && cur_rate <= 4'd1)) begin
+        if (u_w == 2'd3 || ((u_kind == U_EIOS || u_kind == U_SKP) && cur_rate <= 4'd1)) begin
           ev_ts = (s_ts != c_ts); ev_ts2 = e_ts2; ev_eios = (s_eios != c_eios); ev_idle = (s_idle != c_idle); ev_eieos = (s_eieos != c_eieos); ev_sds = (s_sds != c_sds);
           ev = ev_ts | ev_eios | ev_idle | ev_eieos | ev_sds;
           c_ts <= s_ts; c_eios <= s_eios; c_idle <= s_idle; c_eieos <= s_eieos; c_sds <= s_sds;
@@ -497,23 +502,39 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
               if (ev_ts) run <= (ev_ts2 && e_link == 8'h00 && e_lane == 8'h00) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (ev_ts2 && !first_rx) first_rx <= 1'b1;
               if (first_rx) sent_after <= sent_after + 16'd1;
-              if ((g8n || run >= 8) && sent_after >= 16) begin ls <= L_CIDLE; run <= 8'd0; idle_rx <= 16'd0; idle_tx <= 16'd0; end
+              if ((g8n || run >= 8) && sent_after >= 16) begin ls <= L_CIDLE; run <= 8'd0; idle_rx <= 16'd0; idle_tx <= 16'd0; sk_cnt <= 11'd0; end
             end
             L_CIDLE: begin
+              // Recovery.Idle / Configuration.Idle: the idle data of the Data Stream, with the same SKP OS schedule as L0 (4.2.8.4 applies in every state)
               u_kind <= U_IDLE;
               idle_tx <= idle_tx + 16'd1;
               if (ev_idle) idle_rx <= idle_rx + 16'd1;
               if (idle_rx >= 1 && idle_tx >= 4) begin ls <= L_L0; units <= 16'd0; end
+              sk_n8 = sk_cnt + ((u_kind == U_SKP) ? 11'd4 : 11'd16);
+              if (fault != 8'd27 && sk_n8 >= ((fault == 8'd28) ? 11'd100 : 11'd1316)) begin
+                u_kind <= U_SKP; sk_cnt <= 11'd0; n_skp <= n_skp + 16'd1;
+                if (cur_rate == 4'd0) n_skp25 <= n_skp25 + 16'd1; else n_skp50 <= n_skp50 + 16'd1;
+              end else sk_cnt <= (sk_n8 > 11'd1900) ? 11'd1900 : sk_n8;
             end
             L_L0: begin
               u_kind <= U_IDLE;
               l0_seen <= 1'b1;
+              // SKP Ordered Sets in L0 at 8b/10b (4.2.8.4 p.540: one scheduled every 1180 to 1538 Symbol Times; here one every 1316, start to start). A unit is 16 symbols,
+              // a SKP OS four (the unit boundary above); sk_cnt counts the Symbol Times since the start of the last SKP OS at the start of the next unit.
+              // Faults: 27 none is sent (PHY-SKP-07), 28 one every 100 Symbol Times (PHY-SKP-08), 29 the third SKP symbol is a data symbol (PHY-SKP-06).
+              sk_n8 = sk_cnt + ((u_kind == U_SKP) ? 11'd4 : 11'd16);
+              if (fault != 8'd27 && sk_n8 >= ((fault == 8'd28) ? 11'd100 : 11'd1316)) begin
+                u_kind <= U_SKP; sk_cnt <= 11'd0; n_skp <= n_skp + 16'd1;
+                if (cur_rate == 4'd0) n_skp25 <= n_skp25 + 16'd1; else n_skp50 <= n_skp50 + 16'd1;
+              end else begin
+              sk_cnt <= (sk_n8 > 11'd1900) ? 11'd1900 : sk_n8;
               if (cur_rate == MAX_RATE) begin
                 // 5.0 GT/s is the last rate of this build (8b/10b, no equalization at 5.0 GT/s)
                 done <= 1'b1; final_rate <= {4'd0, cur_rate};
               end else
               // the Downstream Port asks for the next rate after a while in L0 (directed_speed_change)
-              if (units >= 40) begin directed <= 1'b1; ls <= L_RLOCK; run <= 8'd0; run2 <= 8'd0; end
+              if (units >= l0_units) begin directed <= 1'b1; ls <= L_RLOCK; run <= 8'd0; run2 <= 8'd0; end
+              end
             end
             L_RLOCK: begin
               // Recovery.RcvrLock at 2.5 GT/s: TS1 with speed_change advertising the target rate; at 5.0 GT/s after the change (8b/10b): no speed_change
@@ -532,7 +553,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
               if (ev_ts2 && (cur_rate != 0 || e_rid[7]) && !first_rx) first_rx <= 1'b1;
               if (first_rx) sent_after <= sent_after + 16'd1;
               if (cur_rate != 0) begin
-                if ((g8n || run >= 8) && sent_after >= 16) begin ls <= L_CIDLE; run <= 8'd0; idle_rx <= 16'd0; idle_tx <= 16'd0; end
+                if ((g8n || run >= 8) && sent_after >= 16) begin ls <= L_CIDLE; run <= 8'd0; idle_rx <= 16'd0; idle_tx <= 16'd0; sk_cnt <= 11'd0; end
               end else if ((g8n || run >= 8) && (sent_after >= 32 || ev_eios)) begin
                 ls <= L_SPEED; sp <= 4'd0; sp_cnt <= 16'd0; quiet_seen <= 1'b0; new_rate <= TGT1;
               end
@@ -788,7 +809,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
           tx_sync_header <= (u_kind == U_IDLE || u_kind == U_EDS) ? 4'd2 : 4'd1;
           if (u_kind == U_EI) begin in_stream <= 1'b0; wsg <= 16'd0; end
           else begin in_stream <= 1'b1; wsg <= wsg + 16'd1; end
-          u_w <= (u_kind == U_EIOS && cur_rate <= 4'd1) ? 2'd0 : u_w + 2'd1;
+          u_w <= ((u_kind == U_EIOS || u_kind == U_SKP) && cur_rate <= 4'd1) ? 2'd0 : u_w + 2'd1;
         end
       end
     end
@@ -963,7 +984,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   end
 
   initial begin
-    sk_cnt = 11'd0; skp_pend = 1'b0; tx_par = 1'b0; n_skp = 16'd0;
+    sk_cnt = 11'd0; skp_pend = 1'b0; tx_par = 1'b0; n_skp = 16'd0; n_skp25 = 16'd0; n_skp50 = 16'd0; sk_n8 = 11'd0;
     reset_n = 1'b0; tx_data = 32'h0; tx_data_k = 4'h0; tx_data_valid = 1'b1; tx_elec_idle = 1'b1; tx_detect_rx = 1'b0; power_down = 4'd2; rate = 4'd0;
     rx_standby = 1'b1; tx_start_block = 1'b0; tx_sync_header = 4'd0; done = 1'b0; l0_seen = 1'b0; final_rate = 8'd0;
     ps = P_RSTA; ls = L_POLLA; cnt = 16'd0; cur_rate = 4'd0; new_rate = 4'd0; ps_prev = 1'b1; cad = 5'd0; strobe_n = (PCLK_MHZ >= 1000) ? 5'd16 : 5'd8;

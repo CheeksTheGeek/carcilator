@@ -7,6 +7,9 @@
 # PHY with dynamic preset coefficients (+PIPE_MBEQ=1), and a second positive run per build against a PHY whose FS / LF / presets are not the model's
 # (+PIPE_MBEQ=alt, FS 20 / LF 6: the MAC's final C-1 + C0 + C+1 must sum to 20, which a MAC that used the tables of train.rs cannot do). The positive runs also
 # require non-zero message bus counts on both sides (PASS line of the testbench, 'pcie-pipe: mbeq' line of the PHY).
+# In L0 at 2.5 / 5.0 GT/s (8b/10b) the MAC sends a SKP OS (COM, three SKP) every 1316 Symbol Times (4.2.8.4: scheduled every 1180 to 1538): the lane checker's
+# PHY-SKP-06..08 (Checker8::with_l0_skp); the positive runs hold L0 at 2.5 GT/s for +L0UNITS and at the last rate for +HOLD and require the counts (testbench);
+# faults 27 (none), 28 (one per 100 Symbol Times), 29 (a data symbol in place of the third SKP) are the negative runs.
 # In L0 at 8.0 GT/s and above the MAC sends a Standard SKP OS every 372 blocks (Data Parity and LFSR of its scrambler; the lane checker's PHY-SKP-02..04);
 # the positive runs hold L0 for +HOLD (default 9000 PCLK) and require at least two of them; faults 20 (wrong LFSR) and 21 (none sent) are the negative runs.
 # Four builds: <root>/r1 (5.0 GT/s, 8b/10b, PCLK 500 MHz, no equalization: the hop 2.5 -> 5.0 GT/s of the Downstream Port), <root>/r2 (8.0 GT/s, PCLK 500 MHz), <root>/r3 (16.0 GT/s, 500 MHz), <root>/r4 (32.0 GT/s, 1000 MHz: Table 3-1 on the 32-bit path).
@@ -19,14 +22,15 @@ ROOT=${1:?usage: run_blk.sh <out root>}
 CPUS=${CPUS:-2-3}
 RUN_TIMEOUT=${RUN_TIMEOUT:-600}
 RATES=${RATES:-1 2 3 4}
+L0U=${L0U:-800}       # 16-symbol units held in L0 at 2.5 GT/s (12800 symbols: nine SKP OS intervals of 1316)
 HOLD=${HOLD:-9000}    # PCLKs held in L0 after the last rate (>= 2 SKP OS intervals at every rate: 372 blocks x 4 words x N PCLK)
 mkdir -p "$ROOT"
 fail=0
 # fault -> rule id, per build (a fault is a no-op below the rate it acts at, so each build lists the faults that act there)
 faults_for() {
   case "$1" in
-    1) echo "23:PIPE-RATE-03 24:PIPE-RATE-01 25:PIPE-DV-01 26:PHY-RT-04" ;;
-    2) echo "22:PIPE-REG-16 26:PHY-RT-04 20:PHY-SKP-02 21:PHY-SKP-04 1:PHY-EQ-01 2:PHY-TS-03 3:PHY-TS-04 4:PHY-TS-05 5:PHY-EI-01 6:PIPE-BLK-02a 7:PIPE-BLK-01 12:PIPE-REG-09 13:PIPE-REG-12 14:PIPE-REG-08 15:PIPE-REG-04 16:PIPE-REG-05 17:PIPE-REG-07 19:PIPE-MB-02" ;;
+    1) echo "23:PIPE-RATE-03 24:PIPE-RATE-01 25:PIPE-DV-01 26:PHY-RT-04 27:PHY-SKP-07 28:PHY-SKP-08 29:PHY-SKP-06" ;;
+    2) echo "22:PIPE-REG-16 26:PHY-RT-04 27:PHY-SKP-07 28:PHY-SKP-08 29:PHY-SKP-06 20:PHY-SKP-02 21:PHY-SKP-04 1:PHY-EQ-01 2:PHY-TS-03 3:PHY-TS-04 4:PHY-TS-05 5:PHY-EI-01 6:PIPE-BLK-02a 7:PIPE-BLK-01 12:PIPE-REG-09 13:PIPE-REG-12 14:PIPE-REG-08 15:PIPE-REG-04 16:PIPE-REG-05 17:PIPE-REG-07 19:PIPE-MB-02" ;;
     3) echo "22:PIPE-REG-16 20:PHY-SKP-02 21:PHY-SKP-04 8:PHY-SDS-02 10:PHY-OS-01 11:PHY-SKP-05 18:PIPE-REG-11" ;;
     4) echo "22:PIPE-REG-16 20:PHY-SKP-02 21:PHY-SKP-04 8:PHY-SDS-02 9:PHY-SDS-01 10:PHY-OS-01 11:PHY-SKP-05 18:PIPE-REG-11" ;;
   esac
@@ -42,9 +46,8 @@ for R in $RATES; do
   for mode in $modes; do
     log="$ROOT/r$R.positive.$mode.log"
     extra=""; [ "$mode" = alt ] && extra="+EXPECT_FS=20"
-    # 5.0 GT/s (r1): 8b/10b, no equalization, no SKP OS in the model's L0 at 8b/10b: nothing to hold for
-    hold_r=$HOLD; [ "$R" = 1 ] && hold_r=0
-    taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$V" +PIPE_SPEC=1 +PIPE_MBEQ=$mode +HOLD=$hold_r $extra > "$log" 2>&1
+    # L0 at 2.5 GT/s is held for $L0U units of 16 symbols (several SKP OS intervals of 1316 symbols: 4.2.8.4) and L0 at the last rate for $HOLD PCLK
+    taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$V" +PIPE_SPEC=1 +PIPE_MBEQ=$mode +HOLD=$HOLD +L0UNITS=$L0U $extra > "$log" 2>&1
     # both sides counted the flow: the PHY's GetLocalPresetCoefficients (11 per rate trained) and RxEqEval answers, non-zero
     cnt=$(sed -n 's/.*pcie-pipe: mbeq get=\([0-9]*\) eval=\([0-9]*\).*/\1 \2/p' "$log" | head -1)
     g=${cnt%% *}; e=${cnt##* }
@@ -64,8 +67,9 @@ for R in $RATES; do
     n=${pair%%:*}; id=${pair#*:}
     log="$ROOT/r$R.fault$n.log"
     # the SKP faults need a hold in L0 of several SKP OS intervals (372 blocks); the others end soon after L0
-    hold=0; [ "$n" = 20 ] || [ "$n" = 21 ] && hold=$HOLD
-    taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$V" +PIPE_SPEC=1 +PIPE_MBEQ=1 +HOLD=$hold +BLK_FAULT="$n" > "$log" 2>&1
+    hold=0; l0u=40
+    case "$n" in 20|21) hold=$HOLD ;; 27|28|29) hold=$HOLD; l0u=$L0U ;; esac
+    taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$V" +PIPE_SPEC=1 +PIPE_MBEQ=1 +HOLD=$hold +L0UNITS=$l0u +BLK_FAULT="$n" > "$log" 2>&1
     m=$(grep -c "PIPE VIOLATION.* $id\b\|PIPE VIOLATION: $id" "$log")
     if [ "$m" -gt 0 ] && ! grep -q "E2E TIMEOUT" "$log"; then
       echo "PASS  r$R fault $n -> $id ($m matches): $(grep -m1 "$id" "$log" | cut -c1-120)"

@@ -58,6 +58,7 @@ case "$FAM" in
     for w in 8 16; do for g in DDR4-1600K DDR4-2400R DDR4-3200AA; do add "x${w}_${g#DDR4-}" "$w $g DIR $C" "x${w}_${g#DDR4-}|+TESTMASK=7ffff"; done; done
     add x4_2400R "4 DDR4-2400R DIR $C" "x4_2400R|+TESTMASK=7ffff"
     add x8_3200AA_freq "8 DDR4-3200AA DIR $C -t 938 -t2 625" "x8_3200AA_freq|+TESTMASK=7ffff"
+    # (hot devices need a refresh every tREFI / 2 that the random traffic does not give: only a short run is valid, so do not combine with a long +NTXN: ONLY='^(?!x8_2400R_hot)' needs PCRE; use a list of names)
     add x8_2400R_hot "8 DDR4-2400R DIR $C -G HOT=1" "x8_2400R_hot|+TESTMASK=2000 +NTXN=300"
     add x8_1600K_r2 "8 DDR4-1600K DIR $C -R 2" "x8_1600K_r2|+TESTMASK=0 +NTXN=3000"
     add x8_2400R_r4 "8 DDR4-2400R DIR $C -R 4" "x8_2400R_r4|+TESTMASK=0 +NTXN=3000"

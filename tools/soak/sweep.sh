@@ -116,7 +116,9 @@ CFG
     add lg16 "16 DIR -m legacy -o tRC=56000 $C"
     add lg10 "10 DIR -m legacy -f '--nobg --bl 4' -o tRC=56000 $C"
     add pc20_faw "20 DIR -m pc -o 'tRC=56000;tRRDS=2000;tRRDL=3000' $C"
-    add pc20_port "20 DIR -m pc -f '--dbi-w 0 --dbi-r 0' -G PORT=1 -G HP=12000 -G INIT3_PS=120000000 -o tRC=56000 $C" ;;
+    add pc20_port "20 DIR -m pc -f '--dbi-w 0 --dbi-r 0' -G PORT=1 -G HP=12000 -G INIT3_PS=120000000 -o tRC=56000 $C"
+    # the loopback testbench (rtl/hbm2_ref_ctrl/tb_hbm2_lb.sv): deterministic, the seed does not change it
+    add pc20_lb "20 DIR -m pc -T rtl/hbm2_ref_ctrl/tb_hbm2_lb.sv -o tRC=56000" ;;
   hbm4)
     # as tools/hbm4/run_all.sh: die, height, rate, then the build arguments; every run is +NTXN=4000
     C="-G PD_EVERY=3 -G SR_EVERY=4"

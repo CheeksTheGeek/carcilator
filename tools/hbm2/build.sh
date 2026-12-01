@@ -14,7 +14,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 GRADE=$1; OUT=$2; shift 2
-TCK=""; MODE=pc; ORG=2; VAR=2; FLAGS=""; OVR=""; FEAT=""; GARGS=()
+TCK=""; MODE=pc; ORG=2; VAR=2; FLAGS=""; OVR=""; FEAT=""; GARGS=(); TBF=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -m) MODE=$2; shift 2 ;;
@@ -25,6 +25,7 @@ while [ $# -gt 0 ]; do
     -o) OVR=$2; shift 2 ;;
     -F) FEAT=$2; shift 2 ;;
     -G) GARGS+=("-G$2"); shift 2 ;;
+    -T) TBF=$2; shift 2 ;;
     --) shift; break ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
@@ -57,6 +58,7 @@ unset CARGO_TARGET_DIR
 export CARCILATOR_CODEGEN=native
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/${CARC_TAG:-hbm2b}-$(basename "$OUT")}
 cd "$OUT"
+if [ -n "$TBF" ]; then SRCS=("$OUT/shell.sv" "$HERE/$TBF"); else SRCS=("$OUT/shell.sv" "$HERE/rtl/hbm2_ref_ctrl/hbm2_ref_ctrl.sv" "$HERE/rtl/hbm2_ref_ctrl/tb_hbm2.sv"); fi
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal -I"$OUT" -I"$HERE/rtl/hbm2_ref_ctrl" "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" "$HERE/rtl/hbm2_ref_ctrl/hbm2_ref_ctrl.sv" "$HERE/rtl/hbm2_ref_ctrl/tb_hbm2.sv" \
+  "${SRCS[@]}" \
   --rust-dep hbm2-carc="$HERE/crates/hbm2-carc"

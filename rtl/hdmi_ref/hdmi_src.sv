@@ -30,11 +30,15 @@ module hdmi_src #(
   parameter int VSI_ARG = 0,
   parameter int VSI_EXT = 0,
   parameter int GAMUT = 0,               // 1: a Gamut Metadata packet (5.3.12) per frame
-  parameter int SPD = 0                  // 1: a Source Product Descriptor InfoFrame per frame
+  parameter int SPD = 0,                 // 1: a Source Product Descriptor InfoFrame per frame
+  parameter int MPEG = 0,                // 1: an MPEG Source InfoFrame per frame (type 85h, body layout defined here: crates/hdmi/src/source.rs default_mpeg)
+  parameter int ACP = 0,                 // 1: an Audio Content Protection packet (ACP_Type 2) per frame, only to a sink with Supports_AI (ai_en)
+  parameter int ISRC = 0                 // 1: an ISRC1 packet (ISRC_Cont set) and the ISRC2 packet that follows it per frame, only to a sink with Supports_AI
 ) (
   input  logic       clk,
   input  logic       rst_n,
   input  logic       hdmi_en,
+  input  logic       ai_en,       // the sink's HDMI VSDB has Supports_AI = 1 (8.8: ACP and ISRC packets only go to such a sink)
   input  logic [7:0] fault,
   output logic [9:0] ch0,
   output logic [9:0] ch1,
@@ -186,7 +190,7 @@ module hdmi_src #(
 
   // ---------------------------------------------------------------- state
   int x, y;
-  logic f_vsi, f_spd, f_gamut;
+  logic f_vsi, f_spd, f_gamut, f_mpeg, f_acp, f_isrc, f_isrc2;
   logic [63:0] ac0, ac1, ac2;
   logic [31:0] frame;
   integer ec0, ec1, ec2;
@@ -299,6 +303,33 @@ module hdmi_src #(
         body = 224'h0;
         for (j = 0; j < 28; j++) body[8*j+:8] = 8'(j * 5 + 3);
         put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_mpeg) begin
+        f_mpeg = 1'b0;
+        dd = 216'h0;
+        dd[0+:8] = 8'h01; dd[8+:8] = 8'h31; dd[16+:8] = 8'h2d; dd[24+:8] = 8'h00;      // MPEG bit rate 20 000 000 Hz = 01312D00h, most significant byte first
+        dd[32+:8] = 8'h11;                                                           // MF1 MF0 = 01 (I picture), FR = 1
+        build_if(8'h85, (fault == 8'd25) ? 8'h02 : 8'h01, 10, dd, hb, body);
+        put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_acp) begin
+        f_acp = 1'b0;
+        hb = (fault == 8'd26) ? 24'h000504 : 24'h000204;                                          // HB0 = 04h, HB1 = ACP_Type (2: DVD-Audio; fault 26: the undefined 5)
+        body = 224'h0;
+        body[7:0] = 8'h01;                                                                      // PB0 = 1 (generation), PB1 = Copy_Permission 01, Copy_Number 010, Quality 01
+        body[15:8] = 8'h52;
+        put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_isrc) begin
+        f_isrc = 1'b0;
+        f_isrc2 = (fault != 8'd28);                                                             // fault 28: ISRC_Cont set but no ISRC2 packet follows
+        hb = {8'h00, (fault == 8'd27) ? 8'hc3 : 8'hc2, 8'h05};                                  // HB1 = ISRC_Cont, ISRC_Valid, ISRC_Status 010 (fault 27: 011)
+        body = 224'h0;
+        for (j = 0; j < 16; j++) body[8*j+:8] = 8'(3 * j + 1);
+        put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_isrc2) begin
+        f_isrc2 = 1'b0;
+        hb = 24'h000006;
+        body = 224'h0;
+        for (j = 0; j < 16; j++) body[8*j+:8] = 8'(3 * (j + 16) + 1);
+        put(s, hb, body, 8'h0, 8'h0);
       end else if (is_vsl && f_null) begin
         f_null = 1'b0;
         if (fault == 8'd3) begin
@@ -377,7 +408,7 @@ module hdmi_src #(
       frame <= 32'hFFFFFFFF;
       ec0 = 0; ec1 = 0; ec2 = 0;
       acc = 0; pend = 0; aidx = 0; acr_t = 0; acr_pend = (FS != 0);
-      f_avi = 1'b0; f_aif = 1'b0; f_gcp = 1'b0; f_null = 1'b0; f_vsi = 1'b0; f_spd = 1'b0; f_gamut = 1'b0;
+      f_avi = 1'b0; f_aif = 1'b0; f_gcp = 1'b0; f_null = 1'b0; f_vsi = 1'b0; f_spd = 1'b0; f_gamut = 1'b0; f_mpeg = 1'b0; f_acp = 1'b0; f_isrc = 1'b0; f_isrc2 = 1'b0;
       isl_np = 0;
       ch0 <= ctl_char(vs_lvl(VSL), hs_char(0));
       ch1 <= ctl_char(1'b0, 1'b0);
@@ -410,6 +441,10 @@ module hdmi_src #(
         f_vsi = (VSI != 0);
         f_spd = (SPD != 0);
         f_gamut = (GAMUT != 0);
+        f_mpeg = (MPEG != 0);
+        f_acp = (ACP != 0) && (ai_en || fault == 8'd29);                                    // fault 29: sent to a sink without Supports_AI (HDMI-M4)
+        f_isrc = (ISRC != 0) && (ai_en || fault == 8'd29);
+        f_isrc2 = 1'b0;
         f_null = (fault == 8'd10) || (fault == 8'd3);
       end
       // default: control characters carrying HSYNC / VSYNC

@@ -28,6 +28,7 @@ module ddc_edid_reader #(
   output logic        done,
   output logic        fail,
   output logic        hdmi,
+  output logic        ai,                // Supports_AI of the HDMI VSDB (8.3.2: bit 7 of the first byte after the physical address)
   output logic [15:0] phys,
   output logic [2:0]  nblk,
   output logic        sums_ok,
@@ -99,6 +100,7 @@ module ddc_edid_reader #(
       done <= 1'b0;
       fail <= 1'b0;
       hdmi <= 1'b0;
+      ai <= 1'b0;
       phys <= 16'h0000;
       nblk <= 3'd1;
       sums_ok <= 1'b0;
@@ -230,6 +232,7 @@ module ddc_edid_reader #(
             abort <= 1'b0;
             fail <= 1'b0;
             hdmi <= 1'b0;
+            ai <= 1'b0;
             phys <= 16'h0000;
             sums_ok <= 1'b0;
           end else if (to_c >= HPD_TIMEOUT_US * CYC_PER_US) begin
@@ -316,6 +319,7 @@ module ddc_edid_reader #(
                 if (mem[128+i][7:5] == 3'd3 && mem[128+i][4:0] >= 5'd5 && mem[128+i+1] == 8'h03 && mem[128+i+2] == 8'h0C && mem[128+i+3] == 8'h00) begin
                   hdmi <= 1'b1;
                   phys <= {mem[128+i+4], mem[128+i+5]};
+                  if (mem[128+i][4:0] >= 5'd6) ai <= mem[128+i+6][7];
                 end
                 i = i + 1 + int'(mem[128+i][4:0]);
               end

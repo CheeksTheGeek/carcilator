@@ -200,6 +200,21 @@ impl Packet {
         Packet::from_body(hb, &body)
     }
 
+    /// Audio Content Protection packet (5.3.7, Tables 5-18 / 5-19): HB1 = ACP_Type, HB2 = 0, PB0..PB27 = the ACP_Type_Dependent bytes.
+    pub fn acp(acp_type: u8, body: &[u8]) -> Packet {
+        Packet::from_body([ty::ACP, acp_type, 0], body)
+    }
+
+    /// ISRC1 packet (5.3.8, Tables 5-20 / 5-21): HB1 = ISRC_Cont (bit 7), ISRC_Valid (bit 6), ISRC_Status (bits 2:0); PB0..PB15 = UPC_EAN_ISRC_0..15.
+    pub fn isrc1(cont: bool, valid: bool, status: u8, data: &[u8; 16]) -> Packet {
+        Packet::from_body([ty::ISRC1, u8::from(cont) << 7 | u8::from(valid) << 6 | (status & 7), 0], data)
+    }
+
+    /// ISRC2 packet (5.3.8, Tables 5-22 / 5-23): PB0..PB15 = UPC_EAN_ISRC_16..31.
+    pub fn isrc2(data: &[u8; 16]) -> Packet {
+        Packet::from_body([ty::ISRC2, 0, 0], data)
+    }
+
     /// For an InfoFrame packet: `(version, length, bytes PB0..=PB(length))` (PB0 is the checksum).
     pub fn infoframe_bytes(&self) -> (u8, usize, Vec<u8>) {
         let len = (self.hb[2] & 0x1F) as usize;

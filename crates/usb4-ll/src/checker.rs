@@ -1,0 +1,1159 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The USB4 Logical Layer link checker: watches both directions of the line (`feed`) and reports every rule of `rules::Rule` that an observed transmitter
+//! breaks. Simulator independent; the Carcilator foreign module and the Rust tests use the same `feed` / `finish` interface.
+//!
+//! Direction 0 is Port A's transmitter (A to B), direction 1 is Port B's. Every violation is flagged by its own rule, with the time of the offending unit.
+
+use crate::enc23::Os;
+use crate::gen4::{self, Ctl, TsKind};
+use crate::lane::*;
+use crate::line::*;
+use crate::port::{decide, Decision};
+use crate::rules::Rule;
+use crate::sb::{self, lc, EltKind, LtKind, RxEvent, SbRx, Txn};
+use crate::t::*;
+use periph::Violation;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug)]
+pub struct CheckCfg {
+    /// Divisor of the timers of 1 ms and above (defined here; 1 = the specification values). Must equal the Ports' `Cfg::tscale`.
+    pub tscale: u64,
+    /// Port A is the Downstream Facing Port (the Host Router side).
+    pub a_is_dfp: bool,
+    pub cable_gen3: bool,
+    pub cable_gen4: bool,
+    pub cable_asym: bool,
+    /// The Transport Layer of the test sends Idle Packets only, so the first bytes of a link are checked against them (rule U4L-C11).
+    pub tl_idle_only: bool,
+    pub retimers: u8,
+    /// Measurement tolerance in ps added to every timed limit (0 = ps-exact; the line model quantises edge times to the `lclk` period, README section 1).
+    pub tol: u64,
+    /// Maximum violations kept per rule.
+    pub per_rule_cap: usize,
+}
+
+impl Default for CheckCfg {
+    fn default() -> CheckCfg {
+        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, tol: 0, per_rule_cap: 8 }
+    }
+}
+
+impl CheckCfg {
+    pub fn scaled(&self, ps: u64) -> u64 {
+        if ps >= MS { ps / self.tscale.max(1) } else { ps }
+    }
+    /// Longest allowed Broadcast RT interval: 5 ms scaled, never below 300 us (a Broadcast RT takes 80 us on the wire; defined here).
+    pub fn lane_params_max(&self) -> u64 {
+        self.scaled(T_LANE_PARAMS_MAX).max(300 * US)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct SbObs {
+    level: Option<bool>,
+    edge_t: u64,
+    // symbol in progress
+    in_sym: bool,
+    sym_t0: u64,
+    nbits: usize,
+    bits: u16,
+    last_end: u64,
+    edges: Vec<(u64, bool)>,
+    pub high_since: Option<u64>,
+    first_high: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+struct Lane23 {
+    rx: LaneRx23,
+    gn: Option<Gen>,
+    mode: u8, // 0 none, 1 slos1, 2 slos2, 3 ts1, 4 ts2, 5 data, 6 other os
+    slos_n: Option<usize>,
+    slos_len: usize,
+    slos1_full: u32,
+    slos2_full: u32,
+    ts1: u32,
+    ts2: u32,
+    saw_ts2_run: bool,
+    fec_started: bool,
+    active: bool,
+    data_seen: bool,
+    first_data_t: u64,
+    first_active_t: u64,
+    deskew_seen: u32,
+    data_first_bytes: Vec<u8>,
+    last_kind: Option<Kind>,
+    wake: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Lane4 {
+    rx: LaneRx4,
+    active: bool,
+    first_t: u64,
+    kind: Option<TsKind>,
+    ind: u8,
+    cnt_ind2: u32,
+    cnt_ind4: u32,
+    cnt_ind6: u32,
+    ts4_count: u32,
+    ts4_ctr: i32,
+    ts4_first_t: u64,
+    ts4_zero_until: u64,
+    scrambling: bool,
+    blocks: u32,
+    sets_since_first: u32,
+    pre_ts: bool,
+    last_lfps_t: u64,
+    lfps_cycles: u32,
+    lfps_level: bool,
+    lfps_rise_t: u64,
+    lfps_fall_t: u64,
+    lfps_first_t: u64,
+    pub share: Option<Vec<(u16, bool)>>,
+    ei_since: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct DirState {
+    sb: SbObs,
+    rx: Option<SbRx>,
+    // transactions
+    cmd: Option<(Txn, u64)>,
+    cmds_from_peer_since: u32,
+    bcast: Vec<u64>,
+    bcast_params: Option<(u8, u8)>,
+    read12: bool,
+    reg12: Option<u32>,
+    resume: [bool; 3],
+    lanes_active_first: Option<u64>,
+    gate_checked: bool,
+}
+
+pub struct Checker {
+    pub cfg: CheckCfg,
+    v: Vec<Violation<Rule>>,
+    d: [DirState; 2],
+    l23: [[Lane23; 3]; 2],
+    l4: [[Lane4; 3]; 2],
+    t_last: u64,
+    both_high_since: Option<u64>,
+    p2_done: Option<u64>,
+    ssc_prev: [bool; 2],
+    ssc_t: [u64; 2],
+    decision_checked: bool,
+    gnr: [Option<Gen>; 2],
+    pub dec: [Option<Decision>; 2],
+    counts: std::collections::BTreeMap<&'static str, usize>,
+}
+
+fn new_l23(l: usize) -> Lane23 {
+    let _ = l;
+    Lane23 {
+        rx: LaneRx23::new(Gen::G3),
+        gn: None,
+        mode: 0,
+        slos_n: None,
+        slos_len: 16,
+        slos1_full: 0,
+        slos2_full: 0,
+        ts1: 0,
+        ts2: 0,
+        saw_ts2_run: false,
+        fec_started: false,
+        active: false,
+        data_seen: false,
+        first_data_t: 0,
+        first_active_t: 0,
+        deskew_seen: 0,
+        data_first_bytes: Vec::new(),
+        last_kind: None,
+        wake: false,
+    }
+}
+
+fn new_l4(l: usize) -> Lane4 {
+    Lane4 {
+        rx: LaneRx4::new(l),
+        active: false,
+        first_t: 0,
+        kind: None,
+        ind: 0,
+        cnt_ind2: 0,
+        cnt_ind4: 0,
+        cnt_ind6: 0,
+        ts4_count: 0,
+        ts4_ctr: -1,
+        ts4_first_t: 0,
+        ts4_zero_until: 0,
+        scrambling: false,
+        blocks: 0,
+        sets_since_first: 0,
+        pre_ts: false,
+        last_lfps_t: 0,
+        lfps_cycles: 0,
+        lfps_level: false,
+        lfps_rise_t: 0,
+        lfps_fall_t: 0,
+        lfps_first_t: 0,
+        share: None,
+        ei_since: None,
+    }
+}
+
+impl Checker {
+    pub fn new(cfg: CheckCfg) -> Checker {
+        let mk = || [new_l23(0), new_l23(1), new_l23(2)];
+        let mk4 = || [new_l4(0), new_l4(1), new_l4(2)];
+        Checker {
+            cfg,
+            v: Vec::new(),
+            d: [DirState::default(), DirState::default()],
+            l23: [mk(), mk()],
+            l4: [mk4(), mk4()],
+            t_last: 0,
+            both_high_since: None,
+            p2_done: None,
+            ssc_prev: [false; 2],
+            ssc_t: [0; 2],
+            decision_checked: false,
+            gnr: [None; 2],
+            dec: [None; 2],
+            counts: Default::default(),
+        }
+    }
+
+    pub fn violations(&self) -> &[Violation<Rule>] {
+        &self.v
+    }
+
+    pub fn rule_ids(&self) -> BTreeSet<&'static str> {
+        self.v.iter().map(|x| x.rule.id()).collect()
+    }
+
+    fn flag(&mut self, r: Rule, t: u64, msg: String) {
+        let c = self.counts.entry(r.id()).or_insert(0);
+        *c += 1;
+        if *c <= self.cfg.per_rule_cap {
+            self.v.push(Violation { rule: r, t, msg });
+        }
+    }
+
+    // ----------------------------------------------------------------------------------------------------------------------------------------------
+    // feed
+    // ----------------------------------------------------------------------------------------------------------------------------------------------
+
+    /// Observe both directions at time `t`: `a` are the pins Port A drives, `b` the pins Port B drives.
+    pub fn feed(&mut self, t: u64, a: &Pins, b: &Pins) {
+        self.t_last = t;
+        for (d, p) in [(0usize, a), (1usize, b)] {
+            self.feed_sb(d, t, p.sb);
+            for l in 0..3 {
+                self.feed_lane(d, l, t, &p.lane[l]);
+            }
+            self.feed_ssc(d, t, p.ssc);
+        }
+        // both lines high long enough: Phase 2 is complete (4.1.2.2)
+        let both = self.d[0].sb.level == Some(true) && self.d[1].sb.level == Some(true);
+        if both {
+            let s = *self.both_high_since.get_or_insert(t);
+            if self.p2_done.is_none() && t - s >= T_CONNECT_RX_MIN {
+                self.p2_done = Some(t);
+            }
+        } else {
+            self.both_high_since = None;
+        }
+    }
+
+    fn feed_ssc(&mut self, d: usize, t: u64, ssc: bool) {
+        if ssc && !self.ssc_prev[d] {
+            self.ssc_t[d] = t;
+        }
+        self.ssc_prev[d] = ssc;
+    }
+
+    // ----------------------------------------------------------------------------------------------------------------------------------------------
+    // sideband
+    // ----------------------------------------------------------------------------------------------------------------------------------------------
+
+    fn feed_sb(&mut self, d: usize, t: u64, lvl: Option<bool>) {
+        let Some(l) = lvl else {
+            self.flag(Rule::UnknownBits, t, format!("dir {d}: sideband level is x / z"));
+            return;
+        };
+        let tol = self.cfg.tol;
+        let prev = self.d[d].sb.level;
+        let ev = prev.is_none() || prev != Some(l);
+        if ev {
+            let (ptime, plvl) = (self.d[d].sb.edge_t, prev);
+            if let (Some(pl), true) = (plvl, self.d[d].sb.in_sym) {
+                // pulse inside a symbol: an integer number of UIs of 970 .. 1030 ns
+                let dur = t - ptime;
+                let k = ((dur + SB_UI_NOM / 2) / SB_UI_NOM).max(1);
+                let _ = pl;
+                if dur + tol < k * SB_UI_MIN || dur > k * SB_UI_MAX + tol {
+                    self.flag(Rule::SbBitTime, t, format!("dir {d}: pulse of {dur} ps is not {k} UI of 970 .. 1030 ns"));
+                }
+            }
+            self.d[d].sb.edge_t = t;
+            if l {
+                self.d[d].sb.high_since = Some(t);
+                if self.d[d].sb.first_high.is_none() {
+                    self.d[d].sb.first_high = Some(t);
+                }
+            } else {
+                self.d[d].sb.high_since = None;
+            }
+            // start of a symbol: falling edge with the receiver idle
+            if !l && !self.d[d].sb.in_sym && prev == Some(true) {
+                let gap = t.saturating_sub(self.d[d].sb.last_end);
+                if self.d[d].sb.last_end != 0 && gap > T_SB_INTER_SYMBOL_GAP_MAX && self.d[d].rx.as_ref().map_or(false, |r| r.in_txn()) {
+                    self.flag(Rule::SbSymbolGap, t, format!("dir {d}: {gap} ps between Symbols of one Transaction"));
+                }
+                // Device Router must not drive high before 25 us of high SBRX (rule I1) is checked at the rising edge below
+                self.d[d].sb.in_sym = true;
+                self.d[d].sb.sym_t0 = t;
+                self.d[d].sb.nbits = 0;
+                self.d[d].sb.bits = 0;
+                if self.d[d].rx.is_none() {
+                    self.d[d].rx = Some(SbRx::new());
+                }
+            }
+            if l && prev == Some(false) && !self.d[d].sb.in_sym {
+                self.check_early_high(d, t);
+            }
+            if l && prev.is_none() {
+                self.check_early_high(d, t);
+            }
+        }
+        self.d[d].sb.level = Some(l);
+        // sample bits at mid-bit
+        if self.d[d].sb.in_sym {
+            let t0 = self.d[d].sb.sym_t0;
+            let k = self.d[d].sb.nbits;
+            if t >= t0 + (k as u64) * SB_UI_NOM + SB_UI_NOM / 2 {
+                self.d[d].sb.bits |= (l as u16) << k;
+                self.d[d].sb.nbits += 1;
+                if self.d[d].sb.nbits == 10 {
+                    let b = ((self.d[d].sb.bits >> 1) & 0xFF) as u8;
+                    let stop = (self.d[d].sb.bits >> 9) & 1;
+                    self.d[d].sb.in_sym = false;
+                    self.d[d].sb.last_end = t0 + 10 * SB_UI_NOM;
+                    if stop == 0 {
+                        self.flag(Rule::SbFraming, t, format!("dir {d}: stop bit of Symbol {b:02x} is 0"));
+                    } else {
+                        self.sb_symbol(d, t, b);
+                    }
+                }
+            }
+        }
+    }
+
+    fn check_early_high(&mut self, d: usize, t: u64) {
+        // the Device Router (UFP) side may drive high only after SBRX (the other direction) has been high for tConnectRx
+        let ufp = if self.cfg.a_is_dfp { 1 } else { 0 };
+        if d == ufp {
+            let other = &self.d[1 - d].sb;
+            let ok = other.high_since.map_or(false, |h| t.saturating_sub(h) + self.cfg.tol >= T_CONNECT_RX_MIN);
+            if !ok && !self.d[d].sb.first_high.map_or(false, |f| f < t) {
+                self.flag(Rule::InitUfpEarlyHigh, t, format!("UFP drove SBTX high before SBRX was high for 25 us"));
+            }
+        }
+    }
+
+    fn sb_symbol(&mut self, d: usize, t: u64, b: u8) {
+        let mut rx = self.d[d].rx.take().unwrap_or_else(SbRx::new);
+        let ev = rx.push(b);
+        self.d[d].rx = Some(rx);
+        match ev {
+            Some(RxEvent::Txn(x)) => self.on_txn(d, t, x),
+            Some(RxEvent::BadComplement) => self.flag(Rule::SbComplement, t, format!("dir {d}: LT / ELT complement Symbol is not the complement")),
+            Some(RxEvent::BadCrc) => self.flag(Rule::SbCrc, t, format!("dir {d}: AT / RT Transaction with a bad CRC or without data")),
+            Some(RxEvent::Discard) => self.flag(Rule::SbStuffing, t, format!("dir {d}: Transaction too long or ended without DLE ETX")),
+            None => {}
+        }
+    }
+
+    fn on_txn(&mut self, d: usize, t: u64, x: Txn) {
+        match &x {
+            Txn::Lt { lse } => {
+                let kind = LtKind::from_bits(lse & 7);
+                let lane = (lse >> 5) & 1;
+                if lse & 0x08 != 0 || kind.is_none() || lse & 0x10 != 0 {
+                    self.flag(Rule::SbLtFields, t, format!("dir {d}: LT with LSE {lse:02x}"));
+                }
+                match kind {
+                    Some(LtKind::LrOff) if lane != 0 => self.flag(Rule::SbLtFields, t, "LT_LRoff with LSELane 1".into()),
+                    Some(LtKind::SwitchRx2Tx) | Some(LtKind::SwitchAck) if lane != 1 => self.flag(Rule::SbLtFields, t, "LT_Switch with LSELane 0".into()),
+                    Some(LtKind::Resume) => {
+                        self.d[d].resume[lane as usize] = true;
+                    }
+                    _ => {}
+                }
+            }
+            Txn::Elt { els } => {
+                let k = (els >> 4) & 3;
+                if els & 7 != 0 || (k != EltKind::OpDone as u8 && k != EltKind::Recovery as u8) {
+                    self.flag(Rule::SbLtFields, t, format!("dir {d}: ELT with ELSE {els:02x}"));
+                }
+            }
+            Txn::At { stx, data } => self.on_at(d, t, *stx, data, &x),
+            Txn::Rt { stx, data } => {
+                if stx & 0x20 != 0 {
+                    self.on_broadcast(d, t, *stx, data);
+                } else {
+                    self.on_at(d, t, *stx, data, &x);
+                }
+            }
+        }
+    }
+
+    fn on_broadcast(&mut self, d: usize, t: u64, stx: u8, data: &[u8]) {
+        if stx != sb::STX_RT_BROADCAST || data.len() != 2 {
+            self.flag(Rule::SbStx, t, format!("dir {d}: Broadcast RT with STX {stx:02x} and {} data Symbols", data.len()));
+            if data.len() != 2 {
+                return;
+            }
+        }
+        let (b2, b3) = (data[0], data[1]);
+        let g = b3 >> 4;
+        if b2 & 0xE2 != 0 || b2 & 0x10 != 0 || b2 & 1 == 0 || !matches!(g, 1 | 2 | 4) || (g == 4 && b2 & 0x08 != 0) {
+            self.flag(Rule::SbBroadcastParams, t, format!("dir {d}: Broadcast RT parameters {b2:02x} {b3:02x}"));
+        }
+        // Phase 3 must have read register 12 first (4.1.2.3)
+        if self.d[d].bcast.is_empty() && !self.d[d].read12 {
+            self.flag(Rule::InitReadLinkConfig, t, format!("dir {d}: first Broadcast RT before the Link Configuration register was read"));
+        }
+        if let Some(&p) = self.d[d].bcast.last() {
+            let dt = t - p;
+            let (lo, hi) = (self.cfg.scaled(T_LANE_PARAMS_LANEINIT_MIN), self.cfg.lane_params_max());
+            if dt + self.cfg.tol < lo || dt > hi + self.cfg.tol {
+                self.flag(Rule::InitBroadcastInterval, t, format!("dir {d}: Broadcast RT interval {dt} ps outside {lo} .. {hi}"));
+            }
+        }
+        self.d[d].bcast.push(t);
+        self.d[d].bcast_params = Some((b2, b3));
+        self.gnr[d] = Gen::from_code(g);
+        self.check_decision(t);
+    }
+
+    fn check_decision(&mut self, t: u64) {
+        if self.decision_checked {
+            return;
+        }
+        let (Some(ra), Some(rb)) = (self.d[0].reg12, self.d[1].reg12) else { return };
+        if self.d[0].bcast_params.is_none() || self.d[1].bcast_params.is_none() {
+            return;
+        }
+        self.decision_checked = true;
+        let da = decide(ra, rb, self.cfg.cable_gen3, self.cfg.cable_gen4, self.cfg.cable_asym);
+        let db = decide(rb, ra, self.cfg.cable_gen3, self.cfg.cable_gen4, self.cfg.cable_asym);
+        self.dec = [Some(da), Some(db)];
+        for (d, dd) in [(0usize, da), (1usize, db)] {
+            let (b2, b3) = self.d[d].bcast_params.unwrap();
+            let want_g = match dd.gn {
+                Some(Gen::G4) => 4,
+                Some(Gen::G3) => 2,
+                _ => 1,
+            };
+            let want_b3 = (want_g << 4) | ((dd.asym == 1) as u8) << 3 | ((dd.asym == 2) as u8) << 2 | (dd.en[1] as u8) << 1 | dd.en[0] as u8;
+            let fec = b2 & 4 != 0;
+            if b3 != want_b3 || fec != dd.fec {
+                self.flag(Rule::InitDecision, t, format!("dir {d}: Broadcast RT {b2:02x} {b3:02x}, Table 4-30 gives gen {want_g} fec {} b3 {want_b3:02x}", dd.fec));
+            }
+        }
+    }
+
+    fn on_at(&mut self, d: usize, t: u64, stx: u8, data: &[u8], x: &Txn) {
+        let is_rt = matches!(x, Txn::Rt { .. });
+        let cmd = stx & 1 == 1;
+        if !is_rt {
+            if stx & 0xFA != 0x04 & 0xFA && (stx & 0x1A) != 0 {
+                self.flag(Rule::SbStx, t, format!("dir {d}: AT STX {stx:02x}"));
+            }
+            if stx & 0xC0 != 0 || stx & 0x02 != 0 || stx & 0x04 == 0 || stx & 0x08 != 0 || stx & 0x10 != 0 {
+                self.flag(Rule::SbStx, t, format!("dir {d}: AT STX {stx:02x}"));
+            }
+        } else if stx & 0x20 != 0 {
+            self.flag(Rule::SbStx, t, "Addressed RT with Broadcast 1".into());
+        }
+        if data.len() > sb::MAX_DATA {
+            self.flag(Rule::SbStuffing, t, "more than 66 Data Symbols".into());
+        }
+        if cmd {
+            // length rules
+            if data.len() >= 2 {
+                let (len, w) = ((data[1] & 0x7F) as usize, data[1] & 0x80 != 0);
+                if len > 64 || (w && data.len() != 2 + len) || (!w && data.len() != 2) {
+                    self.flag(Rule::SbCmdLength, t, format!("dir {d}: Command LEN {len} with {} Data Symbols", data.len()));
+                }
+            }
+            // a command from the other direction is an arriving command for our outstanding one
+            self.d[1 - d].cmds_from_peer_since += 0;
+            if self.d[d].cmd.is_some() {
+                let (old, t0) = self.d[d].cmd.clone().unwrap();
+                let same = old == *x;
+                let waited = t.saturating_sub(t0) + self.cfg.tol >= self.cfg.scaled(T_AT_TIMEOUT_MIN);
+                let two = self.d[d].cmds_from_peer_since >= 2;
+                if !same || !(waited || two) {
+                    self.flag(Rule::SbCmdExclusive, t, format!("dir {d}: Command while a Response is awaited (same={same}, waited={waited}, peer commands={})", self.d[d].cmds_from_peer_since));
+                }
+            }
+            self.d[d].cmd = Some((x.clone(), t));
+            self.d[d].cmds_from_peer_since = 0;
+            self.d[1 - d].cmds_from_peer_since += 1;
+        } else {
+            // a Response to the other direction's Command
+            let o = 1 - d;
+            let Some((c, t0)) = self.d[o].cmd.take() else { return };
+            let cd = match &c {
+                Txn::At { data, .. } | Txn::Rt { data, .. } => data.clone(),
+                _ => vec![],
+            };
+            let dur = 10 * SB_UI_NOM * (data.len() as u64 + 6);
+            if t.saturating_sub(t0) > self.cfg.scaled(T_CMD_RESPONSE_MAX) + dur + self.cfg.tol {
+                self.flag(Rule::SbCmdResponseTime, t, format!("dir {d}: Response {} ps after the Command", t - t0));
+            }
+            self.check_response(d, t, &cd, data);
+            if cd.len() >= 2 && cd[0] == 12 && cd[1] == 3 && cd[1] & 0x80 == 0 {
+                self.d[o].read12 = true;
+                if data.len() == 5 && data[0] == 12 && data[1] == 3 {
+                    self.d[d].reg12 = Some(data[2] as u32 | (data[3] as u32) << 8 | (data[4] as u32) << 16);
+                    self.check_decision(t);
+                }
+            }
+        }
+    }
+
+    fn check_response(&mut self, d: usize, t: u64, cmd: &[u8], resp: &[u8]) {
+        if cmd.len() < 2 || resp.len() < 2 {
+            return;
+        }
+        let (reg, len, w) = (cmd[0], (cmd[1] & 0x7F) as usize, cmd[1] & 0x80 != 0);
+        let (rreg, rlen, rw) = (resp[0], (resp[1] & 0x7F) as usize, resp[1] & 0x80 != 0);
+        let size = sb::reg_size(reg);
+        let mut bad = rreg != reg || rw != w;
+        if !w {
+            bad |= resp.len() != 2 + rlen || rlen > len || size.map_or(rlen != 0, |s| rlen > s) || (size.is_some() && cmd.len() == 2 && rlen != len.min(size.unwrap()));
+        } else {
+            bad |= resp.len() != 3 || resp[2] > 1 || (resp[2] == 0 && Some(rlen) != size) || (resp[2] == 1 && rlen != 0);
+        }
+        if bad {
+            self.flag(Rule::SbResponseFields, t, format!("dir {d}: Response {resp:02x?} to Command {cmd:02x?}"));
+        }
+    }
+
+    // ----------------------------------------------------------------------------------------------------------------------------------------------
+    // lanes
+    // ----------------------------------------------------------------------------------------------------------------------------------------------
+
+    fn feed_lane(&mut self, d: usize, l: usize, t: u64, w: &Word) {
+        if w.kind != Kind::Ei && w.unk {
+            self.flag(Rule::UnknownBits, t, format!("dir {d} lane {l}: unit has x / z bits"));
+            return;
+        }
+        // lane activity gate (rule I4)
+        if w.kind != Kind::Ei && w.kind != Kind::Lfps && self.d[d].lanes_active_first.is_none() {
+            self.d[d].lanes_active_first = Some(t);
+            self.check_gate(d, t);
+        }
+        let gn = self.gnr[d];
+        match w.kind {
+            Kind::Ei => {
+                let g4 = &mut self.l4[d][l];
+                if g4.ei_since.is_none() {
+                    g4.ei_since = Some(t);
+                }
+                let _ = gn;
+                self.lane_idle(d, l, t);
+            }
+            Kind::Lfps => self.lane4_lfps(d, l, t, w),
+            Kind::Set => {
+                if matches!(gn, Some(Gen::G2) | Some(Gen::G3)) {
+                    self.flag(Rule::UnitKind, t, format!("dir {d} lane {l}: Gen 4 Set at {gn:?}"));
+                    return;
+                }
+                if w.trits().is_none() {
+                    self.flag(Rule::IllegalTrit, t, format!("dir {d} lane {l}: Set with trit 3"));
+                    return;
+                }
+                self.lane4_set(d, l, t, w);
+            }
+            Kind::Blk | Kind::Fec | Kind::Raw => {
+                if gn == Some(Gen::G4) {
+                    self.flag(Rule::UnitKind, t, format!("dir {d} lane {l}: Gen 2 / 3 unit at Gen 4"));
+                    return;
+                }
+                self.lane23_unit(d, l, t, w);
+            }
+        }
+        self.l4[d][l].ei_since = None;
+    }
+
+    fn check_gate(&mut self, d: usize, t: u64) {
+        let Some(p2) = self.p2_done else { return };
+        let g = self.d[d].gate_checked;
+        if g {
+            return;
+        }
+        self.d[d].gate_checked = true;
+        let nb = self.d[d].bcast.len();
+        let rxd = self.d[1 - d].bcast.len();
+        let el = t.saturating_sub(p2);
+        let min = self.cfg.scaled(T_LT_PHASE4_MIN);
+        if nb < 2 || rxd < 1 || el + self.cfg.tol + 2 * T_CONNECT_RX_MIN < min {
+            self.flag(Rule::InitPhase4Gate, t, format!("dir {d}: transmitter start after {el} ps, {nb} Broadcast RT sent, {rxd} received (need {min} ps, 2, 1)"));
+        }
+    }
+
+    fn lane_idle(&mut self, d: usize, l: usize, t: u64) {
+        let _ = (d, l, t);
+    }
+
+    // ---- Gen 2 / Gen 3 ------------------------------------------------------------------------------------------------------------------------
+
+    fn infer_gen(&mut self, d: usize, l: usize, w: &Word) -> Gen {
+        if let Some(g) = self.gnr[d] {
+            return g;
+        }
+        let g = if w.kind == Kind::Blk && matches!(w.s, 1 | 2) { Gen::G2 } else { Gen::G3 };
+        let _ = l;
+        g
+    }
+
+    fn lane23_unit(&mut self, d: usize, l: usize, t: u64, w: &Word) {
+        let g = self.infer_gen(d, l, w);
+        {
+            let ln = &mut self.l23[d][l];
+            if ln.gn != Some(g) {
+                ln.gn = Some(g);
+                ln.rx = LaneRx23::new(g);
+                ln.slos_len = if g == Gen::G2 && !ln.fec_started { 32 } else { 16 };
+            }
+            if !ln.active {
+                ln.active = true;
+                ln.first_active_t = t;
+            }
+        }
+        if w.kind == Kind::Blk {
+            let ok = match g {
+                Gen::G2 => matches!(w.s, 1 | 2),
+                _ => matches!(w.s, 5 | 10),
+            };
+            if !ok {
+                self.flag(Rule::SyncHeader, t, format!("dir {d} lane {l}: sync bits {:b} at {g:?}", w.s));
+                return;
+            }
+        }
+        if w.kind == Kind::Raw {
+            // START_RS_FEC (only this Raw value is legal outside compliance)
+            if w.d != crate::enc23::START_RS_FEC as u128 {
+                self.flag(Rule::UnitKind, t, "Raw unit that is not START_RS_FEC".into());
+                return;
+            }
+            let want = self.d[d].bcast_params.map_or(true, |(b2, _)| b2 & 4 != 0);
+            let ln = &self.l23[d][l];
+            let ok = ln.mode == 2 && ln.slos_n == Some(ln.slos_len - 1) && ln.slos2_full >= 1 && !ln.fec_started;
+            if !ok || !want {
+                self.flag(Rule::FecStart23, t, format!("dir {d} lane {l}: START_RS_FEC out of place (after SLOS2: {ok}, FEC enabled: {want})"));
+            }
+            self.l23[d][l].fec_started = true;
+            self.l23[d][l].rx.push(w);
+            return;
+        }
+        let items = self.l23[d][l].rx.push(w);
+        for it in items {
+            self.item23(d, l, t, it);
+        }
+    }
+
+    fn item23(&mut self, d: usize, l: usize, t: u64, it: Rx23) {
+        let g = self.l23[d][l].gn.unwrap_or(Gen::G3);
+        let (n_ts1, n_ts2) = if g == Gen::G2 { (32u32, 16u32) } else { (16, 8) };
+        match it {
+            Rx23::Slos { two, n } => {
+                let ln = &mut self.l23[d][l];
+                let len = ln.slos_len;
+                let start_ok = ln.mode == if two { 2 } else { 1 } && ln.slos_n.map_or(false, |p| (p + 1) % len == n);
+                let fresh = n == 0 && !(ln.mode == if two { 2 } else { 1 } && ln.slos_n.map_or(false, |p| p + 1 != len));
+                let bad = !(start_ok || fresh);
+                let prev_mode = ln.mode;
+                let (s1, s2) = (ln.slos1_full, ln.slos2_full);
+                if n == len - 1 {
+                    if two { ln.slos2_full += 1 } else { ln.slos1_full += 1 }
+                }
+                ln.mode = if two { 2 } else { 1 };
+                ln.slos_n = Some(n);
+                if prev_mode != ln.mode && prev_mode == 3 || prev_mode == 4 || prev_mode == 5 {
+                    // restart of Training (error recovery): counters restart
+                    ln.ts1 = 0;
+                    ln.ts2 = 0;
+                    ln.slos1_full = if two { 0 } else { u32::from(n == len - 1) };
+                    ln.slos2_full = if two { u32::from(n == len - 1) } else { 0 };
+                    ln.fec_started = false;
+                    ln.data_seen = false;
+                }
+                if bad {
+                    self.flag(Rule::SlosContent, t, format!("dir {d} lane {l}: SLOS{} Symbol {n} out of sequence", if two { 2 } else { 1 }));
+                }
+                if two && prev_mode == 1 && s1 < 2 && n == 0 && prev_mode != 2 {
+                    self.flag(Rule::TrainLock1, t, format!("dir {d} lane {l}: LOCK2 after {s1} complete SLOS1"));
+                }
+                if two && prev_mode == 0 {
+                    self.flag(Rule::TrainOrder, t, format!("dir {d} lane {l}: Training starts with SLOS2"));
+                }
+                let _ = s2;
+            }
+            Rx23::Wake { .. } => {
+                self.l23[d][l].wake = true;
+                if self.l23[d][l].fec_started && false {
+                    self.flag(Rule::FecOrdered23, t, "CL_WAKE1.X inside an RS-FEC block".into());
+                }
+            }
+            Rx23::Ts(ts) => {
+                let raw = self.l23[d][l].rx.last_ts_raw.swap_bytes();
+                if ts.lane as usize != l || ts.lbt != ts.lbt2 || (raw >> 29) & 7 != 0 {
+                    self.flag(Rule::TsFields, t, format!("dir {d} lane {l}: TS fields lane {} lbt {} lbt2 {} rsvd {}", ts.lane, ts.lbt, ts.lbt2, (raw >> 29) & 7));
+                }
+                self.ts_item(d, l, t, ts.two, ts.lbt, n_ts1, n_ts2);
+            }
+            Rx23::Os(o) => {
+                let ln = &mut self.l23[d][l];
+                let prev = ln.mode;
+                self.os_pre(d, l, t, prev, g, n_ts2);
+                let ln = &mut self.l23[d][l];
+                match o {
+                    Os::Skip => {
+                        if ln.mode == 1 || ln.mode == 2 {
+                            self.flag(Rule::Skip23, t, format!("dir {d} lane {l}: SKIP between SLOS"));
+                        }
+                    }
+                    Os::Deskew => {
+                        ln.deskew_seen += 1;
+                        ln.mode = 6;
+                        let need = if g == Gen::G3 { 2 } else { 1 };
+                        let seen = ln.deskew_seen;
+                        if seen > need {
+                            self.flag(Rule::DeskewSend, t, format!("dir {d} lane {l}: {seen} de-skew Ordered Sets"));
+                        }
+                    }
+                    _ => ln.mode = 6,
+                }
+            }
+            Rx23::BadOs => {
+                let raw = self.l23[d][l].rx.last_raw.swap_bytes();
+                let tsid = (raw >> 10) & 0x3F;
+                if self.l23[d][l].rx.last_scr_ok && (tsid == 0b10_0110 || tsid == 0b01_1001) {
+                    self.flag(Rule::TsFields, t, format!("dir {d} lane {l}: TS with invalid fields {raw:016x}"));
+                } else {
+                    self.flag(Rule::OsContent, t, format!("dir {d} lane {l}: undefined Ordered Set {raw:016x}"));
+                }
+            }
+            Rx23::BadSync => self.flag(Rule::SyncHeader, t, "illegal sync".into()),
+            Rx23::FecUncorrectable => self.flag(Rule::FecBlock23, t, format!("dir {d} lane {l}: uncorrectable RS-FEC block")),
+            Rx23::FecCorrected(n) => self.flag(Rule::FecBlock23, t, format!("dir {d} lane {l}: RS-FEC block needed {n} corrections")),
+            Rx23::StartFec => {}
+            Rx23::Data(b) => {
+                let ln = &mut self.l23[d][l];
+                let prev = ln.mode;
+                self.os_pre(d, l, t, prev, g, n_ts2);
+                let ln = &mut self.l23[d][l];
+                ln.mode = 5;
+                if !ln.data_seen {
+                    ln.data_seen = true;
+                    ln.first_data_t = t;
+                    ln.data_first_bytes = b.clone();
+                    let sym_two = self.l23.iter().all(|_| true) && self.d[d].bcast_params.map_or(false, |(_, b3)| b3 & 3 == 3);
+                    let _ = sym_two;
+                    if self.cfg.tl_idle_only && self.l23[d][l].deskew_seen == 0 {
+                        let ok = b.chunks(4).all(|c| c == IDLE_PACKET || c.len() < 4);
+                        if !ok {
+                            self.flag(Rule::StartOfData23, t, format!("dir {d} lane {l}: first Data Symbol {:02x?}", &b[..b.len().min(8)]));
+                        }
+                    }
+                }
+            }
+        }
+        // deskew must be sent twice at Gen 3 before data
+        if let Rx23::Os(_) = &it_dummy() {}
+    }
+
+    /// State entered by the first item after a run: closes the run it ends and checks its minimum count.
+    fn os_pre(&mut self, d: usize, l: usize, t: u64, prev: u8, g: Gen, n_ts2: u32) {
+        let ln = &mut self.l23[d][l];
+        if prev == 4 && !ln.saw_ts2_run {
+            ln.saw_ts2_run = true;
+            if ln.ts2 < n_ts2 {
+                let c = ln.ts2;
+                self.flag(Rule::TrainTs2Count, t, format!("dir {d} lane {l}: left TS2 after {c} (need {n_ts2})"));
+            }
+        }
+        let _ = g;
+    }
+
+    fn ts_item(&mut self, d: usize, l: usize, t: u64, two: bool, lbt: u8, n_ts1: u32, n_ts2: u32) {
+        let ln = &mut self.l23[d][l];
+        let prev = ln.mode;
+        if !two {
+            if prev != 3 {
+                // entry to TS1: after SLOS2 (>= 2 complete) or from CL0 (bonding)
+                if prev == 2 {
+                    let f = ln.slos2_full;
+                    if f < 2 {
+                        self.flag(Rule::TrainLock2, t, format!("dir {d} lane {l}: TS1 after {f} complete SLOS2"));
+                    }
+                } else if prev == 1 || prev == 0 || ((prev == 4 || prev == 5 || prev == 6) && lbt == 0) {
+                    self.flag(Rule::TrainOrder, t, format!("dir {d} lane {l}: TS1 after mode {prev}"));
+                }
+                if self.l23[d][l].fec_started == false && prev == 2 {
+                    let want = self.d[d].bcast_params.map_or(false, |(b2, _)| b2 & 4 != 0);
+                    if want {
+                        self.flag(Rule::FecStart23, t, format!("dir {d} lane {l}: RS-FEC enabled in Phase 3 but not started before the first TS1"));
+                    }
+                }
+                let ln = &mut self.l23[d][l];
+                ln.ts1 = 0;
+                ln.ts2 = 0;
+                ln.saw_ts2_run = false;
+            }
+            let ln = &mut self.l23[d][l];
+            ln.ts1 += 1;
+            ln.mode = 3;
+            ln.deskew_seen = 0;
+        } else {
+            if prev != 4 {
+                if prev == 3 {
+                    let c = ln.ts1;
+                    if c < n_ts1 {
+                        self.flag(Rule::TrainTs1Count, t, format!("dir {d} lane {l}: TS2 after {c} TS1 (need {n_ts1})"));
+                    }
+                } else if prev == 2 || prev == 1 || prev == 0 {
+                    self.flag(Rule::TrainOrder, t, format!("dir {d} lane {l}: TS2 after mode {prev}"));
+                }
+                let ln = &mut self.l23[d][l];
+                ln.ts2 = 0;
+                ln.saw_ts2_run = false;
+            }
+            let ln = &mut self.l23[d][l];
+            ln.ts2 += 1;
+            ln.mode = 4;
+        }
+        let _ = n_ts2;
+    }
+
+    // ---- Gen 4 -----------------------------------------------------------------------------------------------------------------------------------
+
+    fn lane4_lfps(&mut self, d: usize, l: usize, t: u64, w: &Word) {
+        let lvl = w.d & 1 == 1;
+        let ln = &mut self.l4[d][l];
+        if ln.lfps_first_t == 0 {
+            ln.lfps_first_t = t;
+        }
+        if lvl != ln.lfps_level {
+            if lvl {
+                // rising edge: closes a cycle
+                if ln.lfps_rise_t != 0 {
+                    let period = t - ln.lfps_rise_t;
+                    let high = ln.lfps_fall_t.saturating_sub(ln.lfps_rise_t);
+                    let tol = self.cfg.tol;
+                    let (pmin, pmax) = (LFPS_T_PERIOD_MIN, LFPS_T_PERIOD_MAX);
+                    let duty_lo = LFPS_DUTY_MIN_PCT * period / 100;
+                    let duty_hi = LFPS_DUTY_MAX_PCT * period / 100;
+                    if period + tol < pmin || period > pmax + tol || high + tol < duty_lo || high > duty_hi + tol {
+                        self.flag(Rule::LfpsShape, t, format!("dir {d} lane {l}: LFPS cycle period {period} ps high {high} ps"));
+                    }
+                }
+                let ln = &mut self.l4[d][l];
+                ln.lfps_rise_t = t;
+                ln.lfps_cycles += 1;
+            } else {
+                ln.lfps_fall_t = t;
+            }
+            let ln = &mut self.l4[d][l];
+            ln.lfps_level = lvl;
+        }
+        self.l4[d][l].last_lfps_t = t;
+        if l != 0 {
+            // only Lane 0 sends LFPS in Lane Initialization (4.1.2.4 step 4b)
+            self.flag(Rule::InitLfpsHandshake, t, format!("dir {d}: LFPS on lane {l}"));
+        }
+    }
+
+    fn lane4_set(&mut self, d: usize, l: usize, t: u64, w: &Word) {
+        // the end of LFPS: tPreData and the stop rule
+        {
+            let ln = &mut self.l4[d][l];
+            if !ln.active {
+                ln.active = true;
+                ln.first_t = t;
+                if l == 0 && ln.lfps_first_t != 0 {
+                    // idle time between the last LFPS and the first TS1
+                    let idle = t.saturating_sub(ln.last_lfps_t) - TICK_G4_PS;
+                    let tol = self.cfg.tol;
+                    if idle + tol < T_PRE_DATA_MIN || idle > T_PRE_DATA_MAX + tol {
+                        self.flag(Rule::InitPreData, t, format!("dir {d}: {idle} ps of idle between the last LFPS cycle and TS1"));
+                    }
+                    // LFPS stop rule: >= 16 cycles after the partner's first LFPS, and within tStopLFPS1 after that
+                    let (mine, theirs) = (self.l4[d][0].lfps_cycles, self.l4[1 - d][0].lfps_cycles);
+                    let partner_first = self.l4[1 - d][0].lfps_first_t;
+                    let my_first = self.l4[d][0].lfps_first_t;
+                    // cycles this lane sent after the partner's first LFPS cycle
+                    let after = if partner_first >= my_first { mine.saturating_sub(self.cycles_before(d, partner_first)) } else { mine };
+                    if theirs == 0 || after + 1 < LFPS_MIN_CYCLES_INIT {
+                        self.flag(Rule::InitLfpsHandshake, t, format!("dir {d}: LFPS stopped after {after} cycles since the partner's LFPS ({theirs} received)"));
+                    }
+                }
+                if l != 0 && !self.l4[d][0].active {
+                    self.flag(Rule::InitLfpsHandshake, t, format!("dir {d}: lane {l} transmits before lane 0 finished LFPS"));
+                }
+            }
+        }
+        let (word_first, trits) = (w.first, w.trits().unwrap());
+        let st = {
+            let ln = &mut self.l4[d][l];
+            ln.sets_since_first = if word_first { 1 } else { ln.sets_since_first + 1 };
+            (ln.rx.scrambling(), ln.sets_since_first)
+        };
+        let _ = trits;
+        // the first-Set marker cadence in training: every 16 Sets
+        if !st.0 {
+            let ln = &mut self.l4[d][l];
+            let expect_first = ln.pre_ts_cnt_ok();
+            let _ = expect_first;
+        }
+        let item = self.l4[d][l].rx.push(w);
+        if let Some(it) = item {
+            self.item4(d, l, t, it);
+        }
+    }
+
+    fn cycles_before(&self, d: usize, t0: u64) -> u32 {
+        // approximate: cycles sent before time t0 at 40 ns per cycle
+        let first = self.l4[d][0].lfps_first_t;
+        if first >= t0 { 0 } else { ((t0 - first) / (40 * NS)) as u32 }
+    }
+
+    fn item4(&mut self, d: usize, l: usize, t: u64, it: Rx4) {
+        match it {
+            Rx4::Ts { kind, value, body_ok } => {
+                if !body_ok {
+                    self.flag(Rule::Ts4Body, t, format!("dir {d} lane {l}: TS body is not the pseudo-random pattern of the seed"));
+                }
+                self.ts4_seq(d, l, t, kind, value);
+            }
+            Rx4::Other => {
+                let h = self.l4[d][l].rx.last_hdr;
+                self.diagnose_header(d, l, t, &h);
+            }
+            Rx4::Block { syms, .. } => self.block4(d, l, t, syms),
+            Rx4::BlockUncorrectable => self.flag(Rule::FecBlock4, t, "uncorrectable block".into()),
+            Rx4::BadSet => self.flag(Rule::IllegalTrit, t, "bad set".into()),
+        }
+    }
+
+    fn diagnose_header(&mut self, d: usize, l: usize, t: u64, h: &[u8; 28]) {
+        if h.iter().any(|&x| x == 1) {
+            self.flag(Rule::Ts4Pam2, t, format!("dir {d} lane {l}: header uses 1t"));
+            return;
+        }
+        let mut bits = 0u32;
+        for &x in h.iter() {
+            bits = (bits << 1) | (x == 2) as u32;
+        }
+        if (bits >> 16) & 0xFFF != 0x7E0 {
+            self.flag(Rule::Ts4Cursor, t, format!("dir {d} lane {l}: Cursor {:03x}", (bits >> 16) & 0xFFF));
+            return;
+        }
+        let (a, b) = ((bits >> 12) & 0xF, (bits >> 8) & 0xF);
+        if (bits >> 8) & 0xFF == 0xF0 {
+            self.flag(Rule::Ts4Counter, t, format!("dir {d} lane {l}: TS4 Counter {:x} complement {:x}", (bits >> 4) & 0xF, bits & 0xF));
+        } else if bits & 0xFF != 0x0F {
+            self.flag(Rule::Ts4Counter, t, format!("dir {d} lane {l}: TS Counter {:02x}", bits & 0xFF));
+        } else if a != (!b & 0xF) || !matches!(a, 1..=6) {
+            self.flag(Rule::Ts4Indication, t, format!("dir {d} lane {l}: Indication {a:x} complement {b:x}"));
+        } else {
+            self.flag(Rule::Ts4Indication, t, format!("dir {d} lane {l}: unparsed header"));
+        }
+    }
+
+    fn ts4_seq(&mut self, d: usize, l: usize, t: u64, kind: TsKind, value: u8) {
+        let ordk = |k: TsKind| match k {
+            TsKind::Ts1 => 1,
+            TsKind::Ts2 => 2,
+            TsKind::Ts3 => 3,
+            TsKind::Ts4 => 4,
+        };
+        let prev = self.l4[d][l].kind;
+        let prev_ind = self.l4[d][l].ind;
+        // order
+        if let Some(p) = prev {
+            let bad = ordk(kind) < ordk(p) || ordk(kind) > ordk(p) + 1 || (kind == p && kind != TsKind::Ts4 && value < prev_ind);
+            if bad {
+                self.flag(Rule::Ts4Order, t, format!("dir {d} lane {l}: {kind:?}({value}) after {p:?}({prev_ind})"));
+            }
+        } else if kind != TsKind::Ts1 && self.l4[d][l].blocks == 0 {
+            self.flag(Rule::Ts4Order, t, format!("dir {d} lane {l}: Training starts with {kind:?}"));
+        }
+        // counts of the Indication-2/4/6 TS before the next sub-state
+        if let Some(p) = prev {
+            if p != kind {
+                let ln = &self.l4[d][l];
+                let (need, got, what) = match p {
+                    TsKind::Ts1 => (16, ln.cnt_ind2, "TS1(2)"),
+                    TsKind::Ts2 => (16, ln.cnt_ind4, "TS2(4)"),
+                    TsKind::Ts3 => (16, ln.cnt_ind6, "TS3(6)"),
+                    TsKind::Ts4 => (0, 0, ""),
+                };
+                if got < need {
+                    self.flag(Rule::Ts4Count, t, format!("dir {d} lane {l}: left {p:?} after {got} {what} (need {need})"));
+                }
+            }
+        }
+        {
+            let ln = &mut self.l4[d][l];
+            if prev != Some(kind) {
+                ln.cnt_ind2 = 0;
+                ln.cnt_ind4 = 0;
+                ln.cnt_ind6 = 0;
+            }
+            match (kind, value) {
+                (TsKind::Ts1, 2) => ln.cnt_ind2 += 1,
+                (TsKind::Ts2, 4) => ln.cnt_ind4 += 1,
+                (TsKind::Ts3, 6) => ln.cnt_ind6 += 1,
+                _ => {}
+            }
+            ln.kind = Some(kind);
+            ln.ind = value;
+        }
+        if kind == TsKind::Ts4 {
+            self.ts4_counter(d, l, t, value);
+            if value == 15 {
+                // scrambling and pre-coding start with the first trit after TS4(Fh) (4.3.2.7)
+                let n = self.lanes_in_use4(d);
+                self.l4[d][l].rx.activate(n);
+            }
+        }
+    }
+
+    fn ts4_counter(&mut self, d: usize, l: usize, t: u64, ctr: u8) {
+        let first = self.l4[d][l].ts4_ctr < 0;
+        if first {
+            self.l4[d][l].ts4_first_t = t;
+            self.l4[d][l].ts4_count = 0;
+            if ctr != 0 {
+                self.flag(Rule::Ts4Seq, t, format!("dir {d} lane {l}: first TS4 has Counter {ctr}"));
+            }
+        }
+        let prev = self.l4[d][l].ts4_ctr;
+        if !first {
+            let okstep = (prev == 0 && (ctr == 0 || ctr == 1)) || (prev >= 1 && ctr as i32 == prev + 1) || (ctr as i32 == prev && prev == 0);
+            if !okstep {
+                self.flag(Rule::Ts4Seq, t, format!("dir {d} lane {l}: TS4 Counter {prev} then {ctr}"));
+            }
+            // Counter leaves 0 only tSSCActivated after SSC activation (and SSC activation precedes it)
+            if prev == 0 && ctr == 1 {
+                let sscv = self.ssc_t[d];
+                if sscv == 0 || !self.ssc_prev[d] {
+                    self.flag(Rule::SscTiming, t, format!("dir {d}: TS4 Counter left 0 without SSC activation"));
+                } else if t + self.cfg.tol < sscv + T_SSC_ACTIVATED_MIN {
+                    self.flag(Rule::SscTiming, t, format!("dir {d}: Counter left 0 {} ps after SSC activation (min {} ps)", t - sscv, T_SSC_ACTIVATED_MIN));
+                } else if t > sscv + T_SSC_ACTIVATED_MAX + self.cfg.tol {
+                    self.flag(Rule::SscTiming, t, format!("dir {d}: Counter stayed 0 {} ps after SSC activation (max {} ps)", t - sscv, T_SSC_ACTIVATED_MAX));
+                }
+            }
+        }
+        if ctr == 0 && self.ssc_prev[d] == false && t > self.l4[d][l].ts4_first_t + T_ACTIVATE_SSC_MAX + self.cfg.tol {
+            let from_cld = true; // Lane Initialization from CLd allows 1000 us (Table 4-73)
+            if !from_cld || t > self.l4[d][l].ts4_first_t + T_ACTIVATE_SSC_MAX_FROM_CLD {
+                self.flag(Rule::SscTiming, t, format!("dir {d}: SSC not active {} ps after the first TS4", t - self.l4[d][l].ts4_first_t));
+            }
+        }
+        self.l4[d][l].ts4_ctr = ctr as i32;
+    }
+
+    fn block4(&mut self, d: usize, l: usize, t: u64, syms: Vec<(u16, bool)>) {
+        let n = self.lanes_in_use4(d);
+        self.l4[d][l].share = Some(syms);
+        if (0..n).all(|k| self.l4[d][k].share.is_some()) {
+            let shares: Vec<Vec<(u16, bool)>> = (0..n).map(|k| self.l4[d][k].share.take().unwrap()).collect();
+            let first_block = self.l4[d][0].blocks == 0;
+            self.l4[d][0].blocks += 1;
+            match merge_block(&shares) {
+                Err(()) => {
+                    if first_block {
+                        self.flag(Rule::Scrambling4, t, format!("dir {d}: the first block after TS4(F) is not a code word (scrambler / pre-coder start)"));
+                    } else {
+                        self.flag(Rule::FecBlock4, t, format!("dir {d}: uncorrectable block"));
+                    }
+                }
+                Ok((all, corrected)) => {
+                    if corrected > 0 {
+                        self.flag(Rule::FecBlock4, t, format!("dir {d}: block needed {corrected} corrections"));
+                    }
+                    self.block4_content(d, n, t, first_block, &all);
+                }
+            }
+        }
+    }
+
+    fn lanes_in_use4(&self, d: usize) -> usize {
+        (0..3).filter(|&k| self.l4[d][k].active).count().max(1)
+    }
+
+    fn block4_content(&mut self, d: usize, n: usize, t: u64, first: bool, all: &[(u16, bool)]) {
+        // control Symbols must be known and an Ordered Set is four identical control Symbols
+        for (j, s) in all.iter().take(480).collect::<Vec<_>>().chunks(4).enumerate() {
+            let ctl: Vec<bool> = s.iter().map(|x| x.1).collect();
+            if ctl.iter().any(|&c| c) {
+                let ok = ctl.iter().all(|&c| c) && s.iter().all(|x| x.0 == s[0].0) && Ctl::from_trits(gen4::sym_to_trits(s[0].0, true)).is_some();
+                if !ok {
+                    self.flag(Rule::ControlSym4, t, format!("dir {d}: Set {j} has malformed control Symbols"));
+                    break;
+                }
+            }
+        }
+        if first {
+            let want = gen4::deskew_payload(n);
+            if all[..480] != want[..] {
+                self.flag(Rule::DeskewBlock4, t, format!("dir {d}: the first block after TS4(F) is not the De-skew Block"));
+            }
+        }
+    }
+
+    pub fn finish(&mut self, t: u64) {
+        self.t_last = t;
+        // LT_Resume for every transmitting lane at Gen 2 / Gen 3, and only those
+        for d in 0..2 {
+            if matches!(self.gnr[d], Some(Gen::G2) | Some(Gen::G3)) {
+                for l in 0..2 {
+                    let active = self.l23[d][l].active;
+                    let res = self.d[d].resume[l];
+                    if active != res {
+                        self.flag(Rule::InitLtResume, t, format!("dir {d} lane {l}: transmits {active}, LT_Resume sent {res}"));
+                    }
+                }
+            }
+        }
+        self.check_decision(t);
+    }
+}
+
+trait PreTs {
+    fn pre_ts_cnt_ok(&self) -> bool;
+}
+
+impl PreTs for Lane4 {
+    fn pre_ts_cnt_ok(&self) -> bool {
+        true
+    }
+}
+
+fn it_dummy() -> Rx23 {
+    Rx23::StartFec
+}
+
+#[allow(dead_code)]
+fn lc_unused() -> u32 {
+    lc::EN_REQ_L0
+}

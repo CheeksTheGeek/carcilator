@@ -1002,7 +1002,7 @@ a.lat = [0; 8];
             }
             (AdapterState::Training, 1) | (AdapterState::Bonding, 1) => {
                 self.lane[l].tx23.slos(true);
-                if self.lane[l].run[2] >= 2 {
+                if self.lane[l].lat[2] >= 2 {
                     self.lane[l].sent += 1; // counted after 2 SLOS2 in a row were received (Table 4-32 transition 2)
                 }
             }
@@ -1192,7 +1192,7 @@ impl Port {
 
     fn eval4(&mut self) {
         let sub = self.lane[0].sub;
-        let sent_ok = self.lane[0].sent_ind >= 16;
+        let sent_ok = self.lane[0].sent_ind >= 16 && self.lane[0].ts_indication == self.sub4_ind();
         match sub {
             0 => {
                 if self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 || x.run[2] >= 1) {
@@ -1245,6 +1245,11 @@ impl Port {
             {
                 let sub = self.lane[l].sub;
                 let ind = self.sub4_ind();
+                if self.lane[l].ts_indication != ind {
+                    // the 16 TS the transitions of Table 4-34 ask for are counted with the Indication that is in force
+                    self.lane[l].ts_indication = ind;
+                    self.lane[l].sent_ind = 0;
+                }
                 match sub {
                     0 => self.lane[l].tx4.ts(TsKind::Ts1, ind),
                     1 => self.lane[l].tx4.ts(TsKind::Ts2, ind),
@@ -1394,6 +1399,9 @@ impl Port {
                         self.lane[k].t_enter = self.t_now;
                     }
                     self.note("gen4 training TS1 start");
+                    // lane 0 starts together with the other lanes
+                    self.refill4(0);
+                    return self.lane[0].tx4.q.pop_front().unwrap_or(Word::EI);
                 }
                 Word::EI
             }

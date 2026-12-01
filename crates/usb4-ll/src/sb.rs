@@ -172,6 +172,11 @@ impl SbRx {
         SbRx { st: St::Idle, stored: Vec::new(), count: 0 }
     }
 
+    /// Whether a Transaction is open (Symbols received after a DLE and not yet complete).
+    pub fn in_txn(&self) -> bool {
+        self.st != St::Idle
+    }
+
     fn max(&self) -> usize {
         if self.stored.first().map_or(false, |&s| s & 0xE0 == 0x60) { MAX_TXN_BROADCAST } else { MAX_TXN_ADDRESSED }
     }

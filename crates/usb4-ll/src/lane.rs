@@ -220,6 +220,10 @@ pub struct LaneRx23 {
     pub deskew_seed: Option<u32>,
     pub deskew_need: u32,
     pub deskew_cnt: u32,
+    /// The last Ordered Set copy classified (descrambled), wire order, for diagnostics.
+    pub last_raw: u64,
+    pub last_scr_ok: bool,
+    pub last_ts_raw: u64,
 }
 
 impl LaneRx23 {
@@ -236,6 +240,9 @@ impl LaneRx23 {
             deskew_seed: None,
             deskew_need: 1,
             deskew_cnt: 0,
+            last_raw: 0,
+            last_scr_ok: true,
+            last_ts_raw: 0,
         }
     }
 
@@ -259,8 +266,12 @@ impl LaneRx23 {
                 }
             }
         }
+        self.last_scr_ok = scr23::scr_of(w).is_some();
         match scr23::scr_of(w) {
-            None => Rx23::BadOs,
+            None => {
+                self.last_raw = w;
+                Rx23::BadOs
+            }
             Some(scrambled) => {
                 let v = if scrambled {
                     if !self.seeded {
@@ -270,7 +281,9 @@ impl LaneRx23 {
                 } else {
                     w
                 };
+                self.last_raw = v;
                 if let Some(t) = Ts::parse(v) {
+                    self.last_ts_raw = v;
                     Rx23::Ts(t)
                 } else if let Some(o) = Os::from_wire(v) {
                     Rx23::Os(o)
@@ -485,11 +498,12 @@ pub struct LaneRx4 {
     trk_prbs: gen4::PnTrack,
     trk_prts: gen4::PnTrack,
     pub sets_per_block: usize,
+    pub last_hdr: [Trit; 28],
 }
 
 impl LaneRx4 {
     pub fn new(rx: usize) -> LaneRx4 {
-        LaneRx4 { rx, scr: None, pre: Precode::default(), ts_sets: Vec::new(), blk_sets: Vec::new(), trk_prbs: gen4::PnTrack::new(true, rx), trk_prts: gen4::PnTrack::new(false, rx), sets_per_block: gen4::BLOCK_SETS }
+        LaneRx4 { rx, scr: None, pre: Precode::default(), ts_sets: Vec::new(), blk_sets: Vec::new(), trk_prbs: gen4::PnTrack::new(true, rx), trk_prts: gen4::PnTrack::new(false, rx), sets_per_block: gen4::BLOCK_SETS, last_hdr: [0; 28] }
     }
 
     pub fn activate(&mut self, lanes: usize) {
@@ -545,6 +559,7 @@ impl LaneRx4 {
             self.ts_sets.clear();
             let mut hdr = [0u8; 28];
             hdr.copy_from_slice(&t[..28]);
+            self.last_hdr = hdr;
             return match gen4::parse_ts_header(&hdr) {
                 Some((kind, value)) => {
                     let body_ok = self.check_body(kind, &t);

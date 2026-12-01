@@ -2,6 +2,7 @@
 //! A pair of `Port`s on a wire, stepped by the line time of the generation in force.
 #![allow(dead_code)]
 use usb4_ll::line::*;
+use usb4_ll::checker::{CheckCfg, Checker};
 use usb4_ll::port::*;
 
 pub struct Pair {
@@ -12,6 +13,7 @@ pub struct Pair {
     pub pb: Pins,
     /// Optional hook applied to what A sends to B / B sends to A.
     pub tap: Option<Box<dyn FnMut(u64, usize, &mut Pins)>>,
+    pub chk: Checker,
 }
 
 impl Pair {
@@ -20,7 +22,8 @@ impl Pair {
         let mut b = Port::new(cb);
         a.start(0);
         b.start(0);
-        Pair { a, b, t: 0, pa: Pins::IDLE, pb: Pins::IDLE, tap: None }
+        let cc = CheckCfg { tscale: a.cfg.tscale, a_is_dfp: a.cfg.dfp, cable_gen3: a.cfg.cable_gen3, cable_gen4: a.cfg.cable_gen4, cable_asym: a.cfg.cable_asym, tol: 4 * 6600, ..CheckCfg::default() };
+        Pair { a, b, t: 0, pa: Pins::IDLE, pb: Pins::IDLE, tap: None, chk: Checker::new(cc) }
     }
 
     pub fn default_cfgs(tscale: u64) -> (Cfg, Cfg) {
@@ -41,6 +44,7 @@ impl Pair {
             h(self.t, 0, &mut na);
             h(self.t, 1, &mut nb);
         }
+        self.chk.feed(self.t, &na, &nb);
         self.pa = na;
         self.pb = nb;
         self.t += self.a.tick_ps().min(self.b.tick_ps());
@@ -66,5 +70,11 @@ impl Pair {
             s.push_str(&format!("{n} phase={:?} lanes={:?}\n", p.phase, p.lane.iter().map(|l| (l.st, l.sub, l.sent, l.run)).collect::<Vec<_>>()));
         }
         s
+    }
+}
+
+impl Pair {
+    pub fn violations(&self) -> String {
+        self.chk.violations().iter().map(|v| format!("{} t={} {}\n", v.rule.id(), v.t, v.msg)).collect()
     }
 }

@@ -1514,6 +1514,22 @@ impl Xhc {
         if f == ModelFault::XferEventPtr {
             ptr = 0x10;
         }
+        // the endpoint's new state is in the Output Endpoint Context before the event is visible (4.10.2.1)
+        if matches!(code, cc::STALL | cc::USB_TRANSACTION | cc::BABBLE | cc::TRB_ERROR) {
+            {
+                let mut s = x.borrow_mut();
+                let fault = s.fault;
+                if let Some(e) = s.slots[usize::from(slot)].eps[usize::from(dci)].as_mut() {
+                    if code == cc::TRB_ERROR {
+                        e.ctx.state = st::EP_ERROR;
+                    } else if fault != ModelFault::HaltNotRecorded {
+                        e.ctx.state = st::EP_HALTED;
+                    }
+                    e.dirty = true;
+                }
+            }
+            Xhc::flush_slot(x, dma, slot).await;
+        }
         let mut ev = Trb::transfer_event(ptr, code, res, slot, dci, false);
         if let Some(d) = ed {
             ev.param = d;

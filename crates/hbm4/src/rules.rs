@@ -37,6 +37,12 @@ rules! {
     tWRSTL => ("tWRSTL", Core, "JESD270-4A §13.7 Table 146 (WRST_n low >= 100 ns)"),
     tWINIT1 => ("tWINIT1", Core, "JESD270-4A §13.7 Table 146 (port operation >= 3 tCKTP after WRST_n high)"),
     tSLREP => ("tSLREP", Core, "JESD270-4A §13.7 Table 146 note 17 (SOFT_LANE_REPAIR minimum waiting time, blank in the table: 1 us defined here)"),
+    tSMISR => ("tSMISR", Core, "JESD270-4A §13.7 Table 146 note 11 (DWORD / AWORD MISR data capture to WDR capture delay, blank in the table: 100 ns defined here)"),
+    tCMISR => ("tCMISR", Core, "JESD270-4A §13.5.10 / Table 146 note 16 (AWORD MISR configuration to MISR operation delay, blank in the table: 100 ns defined here)"),
+    lb_cmd => ("LB(command)", Core, "JESD270-4A §6.8.2 c (in the DWORD MISR modes only RD, WR, CNOP and the MR6 / 7 / 10 / 11 / 14 / 15 / 18 MRS are issued on the column bus)"),
+    lb_both => ("LB(both)", Core, "JESD270-4A §6.8.2 a (AWORD and DWORD MISR modes cannot be used simultaneously)"),
+    aword_entry => ("AWORD(entry)", Core, "JESD270-4A §6.8.2 b (the AWORD MISR modes are entered in precharge power-down / self refresh with CK stopped)"),
+    lb_par => ("LB(parity)", Core, "JESD270-4A §6.8.2 Table 62 (a write with WPAR on needs WDBI and ECC (MD) on in the loopback modes: other combinations are Not Allowed)"),
     wsp_protocol => ("WSP(protocol)", Core, "JESD270-4A §13.2.3 (CaptureWR and ShiftWR are not asserted together)"),
     // ---- clock and pin timing
     tCK => ("tCK", Core, "JESD270-4A §10 Table 107 (tCK min per data rate, max 20 ns), note 4"),

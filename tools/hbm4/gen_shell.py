@@ -50,7 +50,7 @@ if not a.no_core:
     P('  parameter int WDQS2DQ_I_PS = 375, parameter int ERRTH = 0')
     P(') (')
     P('  input ck_t, input ck_c, input reset_n, input [9:0] r, input [7:0] c, input apar, input arfu,')
-    P('  input [63:0] dq, input [7:0] dbi, input [3:0] ecc, input [1:0] dpar, input [1:0] wdqs_t, input [1:0] wdqs_c, input [7:0] temp_c,')
+    P('  input [63:0] dq, input [7:0] dbi, input [3:0] ecc, input [3:0] sev, input [1:0] dpar, input [1:0] wdqs_t, input [1:0] wdqs_c, input [7:0] temp_c,')
     P('  // outputs packed (crates/hbm4-carc/src/lib.rs): po_dq_{v,u,oe} = DQ value / unknown / enable; po_m = {dbi,ecc,sev,dpar (v,u,oe),')
     P('  // ctl_drv, aerr, cattrip}; po_s = {rdqs_t, rdqs_c, derr}')
     if not sp:
@@ -66,7 +66,7 @@ if not sp:
 ports += ['inout [3:0] ECC']
 if not sp:
     ports += ['inout [1:0] DPAR']
-ports += ['input [1:0] WDQS_t', 'input [1:0] WDQS_c', 'output [1:0] RDQS_t', 'output [1:0] RDQS_c', 'output [3:0] SEV',
+ports += ['input [1:0] WDQS_t', 'input [1:0] WDQS_c', 'output [1:0] RDQS_t', 'output [1:0] RDQS_c', 'inout [3:0] SEV',
           'output AERR', 'output [1:0] DERR', 'output CATTRIP', 'input [7:0] TEMP_C']
 if not sp:
     ports += ['input RA', 'inout [3:0] RD', 'input WRCK', 'input WRST_n', 'input WSI', 'input SelectWIR', 'input CaptureWR', 'input ShiftWR', 'input UpdateWR', 'output WSO']
@@ -102,7 +102,7 @@ else:
 P('')
 P('  hbm4_core #(.DIE_GB(DIE_GB), .HEIGHT(HEIGHT), .RATE_MBPS(RATE_MBPS), .TCK_FS(TCK_FS), .TIME_UNIT_FS(TIME_UNIT_FS),')
 P(f'    .FAST_RESET_FS(FAST_RESET_FS), .FAST_INIT3_FS(FAST_INIT3_FS), .SPHBM4({1 if sp else 0}), .WDQS2DQ_I_PS(WDQS2DQ_I_PS), .ERRTH(ERRTH)) core (')
-P('    .ck_t(CK_t), .ck_c(CK_c), .reset_n(RESET_n), .r(R), .c(C), .apar(APAR), .arfu(ARFU), .dq(DQ), .dbi(dbi_i), .ecc(ECC), .dpar(dpar_i),')
+P('    .ck_t(CK_t), .ck_c(CK_c), .reset_n(RESET_n), .r(R), .c(C), .apar(APAR), .arfu(ARFU), .dq(DQ), .dbi(dbi_i), .ecc(ECC), .sev(SEV), .dpar(dpar_i),')
 if sp:
     P('    .wdqs_t(WDQS_t), .wdqs_c(WDQS_c), .temp_c(TEMP_C), .po_dq_v(dq_v), .po_dq_u(dq_u), .po_dq_oe(dq_oe), .po_m(po_m), .po_s(po_s));')
 else:

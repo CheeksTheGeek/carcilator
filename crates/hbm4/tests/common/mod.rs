@@ -4,6 +4,7 @@
 
 pub mod ctx;
 pub mod extra;
+pub mod lbh;
 
 use hbm4::*;
 use std::collections::BTreeMap;
@@ -26,6 +27,15 @@ pub enum Chg {
     Dpar(u64, u64),
     Wdqs(usize, bool),
     DqX(u64),
+    Sev(u64, u64),
+    SevX(u64),
+    Wrck(bool),
+    WrstN(bool),
+    Wsi(bool),
+    SelWir(bool),
+    CapWr(bool),
+    ShfWr(bool),
+    UpdWr(bool),
 }
 
 pub const R_RNOP: u64 = 0b1111;
@@ -104,6 +114,8 @@ pub struct H {
     pub bad_par: Vec<u64>,
     /// Phase steps of the clock grid: from half cycle `.0` on every edge is `.1` fs later than before (see [`H::phase_from`]).
     pub offs: Vec<(u64, i64)>,
+    /// Half cycles at which ARFU is driven HIGH (default LOW).
+    pub arfu_hi: std::collections::BTreeSet<u64>,
 }
 
 pub fn cfg(stack: Stack, rate: u32) -> Config {
@@ -144,6 +156,7 @@ impl H {
             ca_lead: None,
             bad_par: vec![],
             offs: vec![],
+            arfu_hi: Default::default(),
         }
     }
 
@@ -210,6 +223,15 @@ impl H {
             Chg::Dq(v, m) => self.p.dq = Bits::new((self.p.dq.val & !m) | (v & m), self.p.dq.unk & !m),
             Chg::DqX(m) => self.p.dq = Bits::new(self.p.dq.val & !m, self.p.dq.unk | m),
             Chg::Dbi(v, m) => self.p.dbi = Bits::new((self.p.dbi.val & !m) | (v & m), self.p.dbi.unk & !m),
+            Chg::Sev(v, m) => self.p.sev = Bits::new((self.p.sev.val & !m) | (v & m), self.p.sev.unk & !m),
+            Chg::SevX(m) => self.p.sev = Bits::new(self.p.sev.val & !m, self.p.sev.unk | m),
+            Chg::Wrck(v) => self.p.wrck = Bits::bit(v),
+            Chg::WrstN(v) => self.p.wrst_n = Bits::bit(v),
+            Chg::Wsi(v) => self.p.wsi = Bits::bit(v),
+            Chg::SelWir(v) => self.p.select_wir = Bits::bit(v),
+            Chg::CapWr(v) => self.p.capture_wr = Bits::bit(v),
+            Chg::ShfWr(v) => self.p.shift_wr = Bits::bit(v),
+            Chg::UpdWr(v) => self.p.update_wr = Bits::bit(v),
             Chg::Ecc(v, m) => self.p.ecc = Bits::new((self.p.ecc.val & !m) | (v & m), self.p.ecc.unk & !m),
             Chg::Dpar(v, m) => self.p.dpar = Bits::new((self.p.dpar.val & !m) | (v & m), self.p.dpar.unk & !m),
             Chg::Wdqs(pc, h) => {
@@ -265,7 +287,7 @@ impl H {
                 let ap = if self.parity { (r.count_ones() + cc.count_ones()) % 2 == 1 } else { false };
                 let ap = if self.bad_par.contains(&hc) { !ap } else { ap };
                 self.at(tp, Chg::Apar(ap));
-                self.at(tp, Chg::Arfu(false));
+                self.at(tp, Chg::Arfu(self.arfu_hi.contains(&hc)));
             }
             let ek = match (hc % 2, self.high_fs) {
                 (1, Some(hi)) => self.edge(hc - 1) + hi,

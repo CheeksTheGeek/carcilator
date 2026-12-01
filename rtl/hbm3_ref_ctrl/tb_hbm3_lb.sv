@@ -21,6 +21,7 @@ module tb;
   localparam int PSH = (P_WPAR != 0) ? 4 * P_PL : 0;    // the write parity copy follows PL clocks after the data
   localparam int WSLOTS = 16 + PSH;
   int neg = NEG;
+  bit neg_bad = 0;                       // an unknown +NEG id must fail, never pass silently
   initial begin int v; if ($value$plusargs("NEG=%d", v)) neg = v; end
 
   // ---- pins
@@ -657,6 +658,7 @@ module tb;
         aword_send();
         aword_leave();
       end
+      default: neg_bad = 1;
     endcase
   endtask
 
@@ -692,8 +694,9 @@ module tb;
     end
     idle(80);
     #1000;
-    if (n_err == 0 && n_derr == n_par) $display("HBM3: PASS (%0d checks, %0d reads, %0d writes, %0d port transfers)", n_chk, n_rd, n_wr, n_port);
+    if (n_err == 0 && n_derr == n_par && !neg_bad) $display("HBM3: PASS (%0d checks, %0d reads, %0d writes, %0d port transfers)", n_chk, n_rd, n_wr, n_port);
     else $display("HBM3: FAIL (%0d check errors, %0d DERR pulses for %0d injected parity errors)", n_err, n_derr, n_par);
+    if (neg_bad) $display("HBM3: FAIL (unknown NEG id %0d)", neg);
     $display("HBM3 BFM EXPECTED-DETECTIONS: CA_PARITY 0 DATA_PARITY %0d", n_par);
     $finish;
   end

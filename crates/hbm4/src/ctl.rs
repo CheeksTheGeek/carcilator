@@ -260,6 +260,9 @@ impl Device {
             self.report_cmd(rule, Some(cmd), b, format!("MR{ma} = {op:#04x}: {why}"));
         } else {
             self.apply_mr(ma, op, old);
+            if ma == 7 {
+                self.lb_mr7_written();
+            }
         }
         self.last_mrs_hc = Some(hc);
         self.mod_until_hc = hc + self.t.tmod;

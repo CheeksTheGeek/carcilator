@@ -9,7 +9,7 @@ read by the Rust side with Init::param_int). Port names are exactly the ones the
 """
 import argparse
 
-PARAMS = {'ADDR': 5, 'SEED': 1, 'TSEQ_SETS': 65536, 'QUIET': 6000000, 'UX': 1, 'PM': 0, 'WARM': 0, 'ISO': 0, 'NEG': 0, 'HCAP2': 1, 'HX2': 0, 'FB': 0, 'LANES': 1, 'POLL_TO': 180000000, 'ACT_TO': 6000000, 'LOOP': 0, 'LOOPM': 0, 'HUB': 0}
+PARAMS = {'ADDR': 5, 'SEED': 1, 'TSEQ_SETS': 65536, 'QUIET': 6000000, 'UX': 1, 'PM': 0, 'WARM': 0, 'ISO': 0, 'NEG': 0, 'HCAP2': 1, 'HX2': 0, 'FB': 0, 'LANES': 1, 'POLL_TO': 180000000, 'ACT_TO': 6000000, 'LOOP': 0, 'LOOPM': 0, 'SINB': 0, 'HUB': 0}
 
 # (direction, name, width): MAC to PHY are inputs of the foreign module, PHY to MAC outputs
 PORTS = [

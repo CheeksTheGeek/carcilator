@@ -467,7 +467,16 @@ impl Foreign for Usb3PipeHost {
         host.iso_burst = init.plusarg("USB3_ISOBURST=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(2);
         host.fault_iso_seq = init.test_plusarg("USB3_ISOSEQFAULT");
         let iso = init.param_int("ISO").unwrap_or(0) != 0;
-        let hub = iso && !init.test_plusarg("USB3_NOHUB");
+        // SINB: multi-packet bulk IN streams (README 7.34, 7.42): four programs (bursts, a retry inside a burst, a retry at a burst end with a Deferred restart); the Deferred ACK is the stand-in for a hub
+        let sinb = init.param_int("SINB").unwrap_or(0) != 0;
+        host.fault_sin_retry = init.test_plusarg("USB3_SINFAULT");
+        let hub = (iso || sinb) && !init.test_plusarg("USB3_NOHUB");
+        if sinb {
+            host.streams_burst_program(4, 2, None, false, false);
+            host.streams_burst_program(5, 2, Some(2), true, true);
+            host.streams_burst_program(4, 2, Some(1), false, false);
+            host.streams_burst_program(5, 1, None, false, false);
+        }
         if iso {
             // bulk IN streams (device-started streams, then a rejected proposal followed by a host initiated Move Data) and isochronous IN service intervals (PING first)
             host.streams_program(3, false);
@@ -1009,9 +1018,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} hpol={} scr_off={} lb_blk={} lb_berr={} hubfwd={} ldm={} sl_bcnt={} sl_bdat={} sl_brst={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} hpol={} scr_off={} lb_blk={} lb_berr={} hubfwd={} ldm={} sin_streams={} sin_pkts={} sin_bursts={} sin_retries={} sin_deferred={} sl_bcnt={} sl_bdat={} sl_brst={} cycles={} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, m.polarity_fixes, m.scr_off, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.rig.as_ref().map_or(0, |r| r.hub.stats.down_forwarded + r.hub.stats.up_forwarded), self.host.ldm_resp.answered, self.host.mac.loopback().bcnt_tx, self.host.mac.loopback().bdat_rx, self.host.mac.loopback().brst_rx, self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, m.polarity_fixes, m.scr_off, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.rig.as_ref().map_or(0, |r| r.hub.stats.down_forwarded + r.hub.stats.up_forwarded), self.host.ldm_resp.answered, s.sin_streams, s.sin_pkts, s.sin_bursts, s.sin_retries, s.sin_deferred, self.host.mac.loopback().bcnt_tx, self.host.mac.loopback().bdat_rx, self.host.mac.loopback().brst_rx, self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

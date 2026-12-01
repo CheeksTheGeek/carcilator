@@ -295,6 +295,9 @@ module usb3_dev_pipe #(
   logic [4:0] io_expect;
   logic       io_skip;
   logic [31:0] io_pk, io_sum;
+  // multi-packet IN stream of README 7.42 (vendor request 55h: the one Active stream spb_sid = 4 or 5, spb_sid - 1 packets); sp_state 4 is INMvData Burst End
+  logic       spb_on, spb_ready;
+  integer     spb_sid, spb_prog;
   logic [2:0] sp_ready;
   logic [4:0] sp_seq;
   logic       sp_erdy_due, iso_more, iso_two;
@@ -1122,12 +1125,60 @@ module usb3_dev_pipe #(
     end
   endtask
 
+  // packet spb_prog of the multi-packet IN stream spb_sid: 1024 bytes but the last (40 + sid), byte i = sid * 17 + p * 5 + i * 3 (crates/usb3/src/proto.rs `sin_data`), EOB on the last
+  task automatic stream_dp_b();
+    integer k, n;
+    logic last;
+    begin
+      last = (spb_prog + 1 == spb_sid - 1);
+      n = last ? 40 + spb_sid : 1024;
+      for (k = 0; k < n; k = k + 1) tx_dpp[k] = spb_sid * 17 + spb_prog * 5 + k * 3;
+      queue_dp(sp_seq, 2, 1, n, last);
+      out_dw2[15:0] = spb_sid;
+      finish_dpp_crc();
+    end
+  endtask
+
+  // the Device IN Stream Protocol State Machine of the multi-packet stream (8.12.1.4.2, Figures 8-39, 8-40; README 7.34): an ACK TP of the host. d1: DW1 (Rty b6, NumP b20:16, Seq b25:21), d2: DW2 (PP b27,
+  // Stream ID b15:0)
+  task automatic stream_ack_b(input [31:0] d1, input [31:0] d2);
+    logic [15:0] sid;
+    begin
+      sid = d2[15:0];
+      if (q_df[q_rd]) begin
+        // ACK(Deferred): Disabled / Idle / Start Stream -> Deferred Prime Pipe -> Idle (the stream is Ready, no NRDY(Prime)); Burst End -> Idle; not defined in Move Data
+        if (sp_state == 4) begin sp_state = 1; sp_erdy_due = 1; end
+        else if (sp_state != 3) begin spb_ready = 1; sp_state = 1; sp_erdy_due = 1; end
+      end else if (sid == 16'hfffe && d1[20:16] != 0 && !d2[27]) begin
+        spb_ready = 1; sp_state = 1; sp_erdy_due = 1;
+        queue_tp(4'd2, 2, 1, 0, 0, 0);
+        out_dw2[15:0] = 16'hfffe;
+      end else if (sp_state == 3 && sid == spb_sid) begin
+        // INMvData Host / Device Terminate: the ACK answers the DP just sent; Retry: send it again, else the packet is done
+        if (!d1[6]) spb_prog = spb_prog + 1;
+        sp_seq = d1[25:21];
+        if (d1[20:16] == 0 && !d2[27]) begin spb_ready = 0; sp_state = 1; sp_erdy_due = 1; end   // exits Move Data: Not Ready, Idle
+        else if (d1[20:16] == 0) sp_state = 4;                                                       // ACK(NumP 0, PP 1): Burst End
+        else stream_dp_b();
+      end else if (sp_state == 4 && sid == spb_sid && d1[20:16] != 0 && d2[27]) begin
+        sp_state = 3; sp_seq = d1[25:21];
+        stream_dp_b();
+      end else if (sp_state == 2 && sid == 16'hffff && d1[20:16] == 0 && !d2[27]) begin
+        spb_ready = 0; sp_state = 1; sp_erdy_due = 1;
+      end else if ((sp_state == 1 || sp_state == 2) && sid == spb_sid && d1[20:16] != 0) begin
+        spb_ready = 1; sp_state = 3; sp_seq = d1[25:21];
+        stream_dp_b();
+      end
+    end
+  endtask
+
   // an ACK TP of the host on the stream endpoint (8.12.1.4.2)
   task automatic stream_ack(input [31:0] d1, input [31:0] d2);
     logic [15:0] sid;
     begin
       sid = d2[15:0];
       if (!configured) begin end
+      else if (spb_on) stream_ack_b(d1, d2);
       else if (sid == 16'hfffe && d1[20:16] != 0 && !d2[27]) begin
         // Prime Pipe: every Active stream is Ready; NRDY(Prime) -> Idle, then a stream is proposed with an ERDY
         sp_ready = (sp_n == 1) ? 3'b001 : (sp_n == 2) ? 3'b011 : 3'b111;
@@ -1151,7 +1202,13 @@ module usb3_dev_pipe #(
   task automatic stream_propose();
     begin
       sp_erdy_due = 0;
-      if (fault == 6'd19) begin
+      if (spb_on) begin
+        if (spb_ready) begin
+          sp_cs = spb_sid; sp_state = 2;
+          queue_tp(4'd3, 2, 1, 5'd1, 0, 0);
+          out_dw2[15:0] = spb_sid;
+        end
+      end else if (fault == 6'd19) begin
         // defect: a data packet of Stream 1 although no stream was started (Idle)
         sp_cs = 1;
         stream_dp(1);
@@ -1403,7 +1460,10 @@ module usb3_dev_pipe #(
               so_n = wval; so_ready = (fault == 6'd55) ? 3'b001 : 3'b000; so_state = 0; so_erdy_due = (fault == 6'd55); so_pk = 0; so_sum = 0;
             end else if (rx_dpp[0] == 8'h40 && req == 8'h51 && wval >= 16'd1 && wval <= 16'd3) begin
               // vendor request 51h (defined here): the Active streams 1..wValue of endpoint 2
-              sp_n = wval; sp_ready = 0; sp_state = 0; sp_erdy_due = 0;
+              sp_n = wval; sp_ready = 0; sp_state = 0; sp_erdy_due = 0; spb_on = 0;
+            end else if (rx_dpp[0] == 8'h40 && req == 8'h55 && (wval == 16'd4 || wval == 16'd5)) begin
+              // vendor request 55h (defined here, README 7.34 / 7.42): the one Active stream is the multi-packet stream wValue
+              spb_on = 1; spb_sid = wval; spb_ready = 0; spb_prog = 0; sp_state = 0; sp_erdy_due = 0;
             end else if (rx_dpp[0] == 8'h00 && req == 8'd5) begin
               addr_pending = 1; new_addr = wval[6:0];
             end else if (rx_dpp[0] == 8'h00 && req == 8'd9) begin
@@ -1568,7 +1628,7 @@ module usb3_dev_pipe #(
           q1[q_wr] = {rxh[7], rxh[6], rxh[5], rxh[4]};
           q2[q_wr] = {rxh[11], rxh[10], rxh[9], rxh[8]};
           // a data packet header with the Deferred bit (LCW bit 10) has no payload (8.12.1.4.3)
-          q_df[q_wr] = (rxh[0][4:0] == 5'b01000) && w[10];
+          q_df[q_wr] = w[10];   // the Deferred bit of the link control word (a hub marked the packet): data packet headers (no payload) and ACK TPs (ACK(Deferred))
           q_dp[q_wr] = (rxh[0][4:0] == 5'b01000) && !w[10];
           q_ready[q_wr] = !((rxh[0][4:0] == 5'b01000) && !w[10]);
           q_bad[q_wr] = 0;
@@ -2534,6 +2594,7 @@ module usb3_dev_pipe #(
     reset_n = 1'b0; power_down = 4'd2; tx_data = 8'h00; tx_data_k = 1'b0; tx_elec_idle = 1'b1; tx_detect_rx = 1'b0; rx_termination = 1'b0; rx_polarity = 1'b0;
     st = S_RST; cyc = 0; t_st = 0; o_rst = 0; o_pd = 4'd2; o_txei = 1; o_txdet = 0; o_term = 0; pd_wait = 0; det_state = 0;
     u_type = U_NONE; u_idx = 0; u_len = 0; t_lfsr = 16'hffff; r_lfsr = 16'hffff; skp_y = 0; rp_st = 0; rp_cnt = 0; rp_kind = 0;
+    spb_on = 0; spb_ready = 0; spb_sid = 0; spb_prog = 0;
     c_x2 = 0; lfps1_now = 0; lf1_prev = 0; lf1_len = 0;
     m_com_sent = 0; m_k1 = 0; m_d1 = 0; m_done = 0; lx_master = 0; m_cmd = 0; m_seq = 0; m_cnt = 0; m_y = 0; m_skp = 0; m_atomic = 0; m_berc = 0; m_bcnt = 0; m_wait = 0; m_nb = 0; m_probes = 0; m_sync = 0; m_pc = 0; m_kc = 0; m_dc = 0; m_lfsr = 16'hffff; m_d = 0; m_k = 0; m_ph = 0;
     dev_addr = 0; new_addr = 0; addr_pending = 0; configured = 0; ctl_stage = 0; ctl_which = 0; ctl_len = 0;

@@ -2,6 +2,11 @@
 //! One negative test per rule: a deliberately defective stream must be reported by exactly that rule's ID and by nothing else. `neg` is an exhaustive `match` over `Rule`, so a rule
 //! without a negative test cannot exist.
 
+mod fec_neg;
+mod lttpr_neg;
+mod sdps_neg;
+mod v128neg;
+
 use dp::Rule;
 use dp::aux::{self, Burst, Req, Side, UI_PS};
 use dp::c128::Fault128;
@@ -402,6 +407,34 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
             c.alloc(0, 2000, 10, 5400, 4);
             c.rules()
         }
+        Rule::FecParity
+        | Rule::FecPm
+        | Rule::FecCdAdj
+        | Rule::FecEnableSeq
+        | Rule::FecDisableSeq
+        | Rule::FecEnableGuard
+        | Rule::FecReady
+        | Rule::FecDuringTraining
+        | Rule::FecRunning
+        | Rule::FecCapability
+        | Rule::FecCountRead => fec_neg::neg(r),
+        Rule::LttprRecognition
+        | Rule::LttprMode
+        | Rule::LttprTransparent
+        | Rule::LttprHopOrder
+        | Rule::LttprDprxWait
+        | Rule::LttprPatterns
+        | Rule::LttprCapsFirst
+        | Rule::LttprRdInterval
+        | Rule::LttprCapValues
+        | Rule::LttprAck => lttpr_neg::neg(r),
+        Rule::LinkFrame128
+        | Rule::UnallocatedZero128
+        | Rule::PixelPacking128
+        | Rule::VbidMapping128
+        | Rule::SdpMapping128
+        | Rule::FreqAccuracy128 => v128neg::neg(r),
+        Rule::SdpHeader | Rule::AudioTimestampRatio | Rule::SdpSchedule | Rule::DscEnable | Rule::DscCaps => sdps_neg::neg(r),
     }
 }
 

@@ -102,6 +102,29 @@ pub fn default_pixel(x: u32, y: u32, frame: u32) -> [u16; 3] {
     [(x.wrapping_mul(7) ^ y.wrapping_mul(13) ^ frame) as u16, x.wrapping_add(y.wrapping_mul(5)).wrapping_add(frame.wrapping_mul(3)) as u16, (x ^ (y << 3) ^ (frame << 5)) as u16]
 }
 
+/// The Source Product Descriptor InfoFrame of the reference source (HB0 0x83, version 1, length 25; the layout vendor name 8 bytes, product description 16 bytes, source device
+/// information 1 byte is CEA-861-D's, not HDMI's: defined here, together with the text: vendor `CARCMODL`, product `HDMI-SV-REF-SRC`, device information 09h "PC general").
+pub fn default_spd() -> Packet {
+    let mut d = [0u8; 25];
+    d[..8].copy_from_slice(b"CARCMODL");
+    d[8..23].copy_from_slice(b"HDMI-SV-REF-SRC");
+    d[24] = 9;
+    Packet::infoframe(crate::packet::ty::IF_SPD, 1, &d)
+}
+
+/// The Gamut Metadata packet of the reference source (defined here): profile P0, Affected_Gamut_Seq_Num = Current_Gamut_Seq_Num = 1, Packet_Seq = 3 (5.3.12), body bytes `5 i + 3`.
+pub fn default_gamut() -> Packet {
+    let body: Vec<u8> = (0..28u32).map(|i| (i * 5 + 3) as u8).collect();
+    Packet::gamut(false, false, 0, 1, 3, 1, &body)
+}
+
+/// The three channel bytes of pixel `(x, y)` of frame `frame` in YCbCr 4:2:2 (6.5.4, Figure 6-2; the 12-bit Y and C values are `default_pixel`'s G and R components, defined here).
+pub fn default_pixel_422(x: u32, y: u32, frame: u32) -> [u16; 3] {
+    let p = default_pixel(x, y, frame);
+    let c = deepcolor::ycbcr422_channels(p[1] & 0xFFF, p[2] & 0xFFF);
+    [u16::from(c[0]), u16::from(c[1]), u16::from(c[2])]
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SourceCfg {
     pub raster: Raster,
@@ -116,6 +139,9 @@ pub struct SourceCfg {
     pub avi: Option<Avi>,
     pub audio_if: Option<AudioIf>,
     pub vsi: Option<Vsi>,
+    /// A Source Product Descriptor InfoFrame (type 0x83) and a Gamut Metadata packet sent once per frame after the Vendor Specific InfoFrame.
+    pub spd: Option<Packet>,
+    pub gamut: Option<Packet>,
     /// Send a General Control packet each frame (CD / PP / Default_Phase when `depth` is not 24 bit; with 24 bit CD = 4 only if `gcp_cd24`).
     pub gcp: bool,
     pub gcp_cd24: bool,
@@ -135,6 +161,8 @@ impl SourceCfg {
             avi: Some(Avi::default()),
             audio_if: None,
             vsi: None,
+            spd: None,
+            gamut: None,
             gcp: false,
             gcp_cd24: false,
             audio: None,
@@ -320,6 +348,12 @@ impl Source {
         }
         if let Some(v) = c.vsi {
             q.push_back(v.to_packet());
+        }
+        if let Some(p) = c.spd {
+            q.push_back(p);
+        }
+        if let Some(p) = c.gamut {
+            q.push_back(p);
         }
         q
     }

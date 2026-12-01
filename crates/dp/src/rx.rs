@@ -93,6 +93,8 @@ pub struct LinkRx {
     prev_blank: bool,
     pub lines: u64,
     pub sdps: u64,
+    /// The secondary data packets received on a 4-lane link, decoded from the Figure 2-42 lane mapping (header, its parity, payload groups of 16 bytes with 4 parity bytes).
+    pub sdp_out: Vec<crate::sdp::Sdp>,
     pub idle_seqs: u64,
     /// Number of symbols the descrambler of lane 0 considers valid data (statistics).
     pub data_checked: u64,
@@ -159,6 +161,7 @@ impl LinkRx {
             prev_blank: true,
             lines: 0,
             sdps: 0,
+            sdp_out: vec![],
             idle_seqs: 0,
             data_checked: 0,
             quiet: 0,
@@ -365,6 +368,11 @@ impl LinkRx {
                             self.msa_done(&rows);
                         } else {
                             self.sdps += 1;
+                            if n == 4
+                                && let Some(s) = decode_sdp4(&rows)
+                            {
+                                self.sdp_out.push(s);
+                            }
                         }
                         self.st = St::Blank;
                     } else if c[0] == Sym::k(SS) && rows.len() == 1 {
@@ -659,4 +667,25 @@ impl LinkRx {
             self.msa = Some(v);
         }
     }
+}
+
+/// Decode a 4-lane secondary data packet from its symbol rows (SS row, HB0..HB3 row, parity row PB0..PB3, then groups of four data rows + one parity row, SE row; DP2 Figure
+/// 2-42: lane `l` carries payload bytes `16 g + 4 l .. +3` of group `g` and the parity byte of those four). `None` if the rows do not have that shape.
+fn decode_sdp4(rows: &[[Sym; 4]]) -> Option<crate::sdp::Sdp> {
+    if rows.len() < 4 || !(rows.len() - 4).is_multiple_of(5) {
+        return None;
+    }
+    let body = &rows[1..rows.len() - 1];
+    let hdr: Vec<u8> = body[0].iter().map(|s| s.d).collect();
+    let hp: Vec<u8> = body[1].iter().map(|s| s.d).collect();
+    let (mut payload, mut ppar) = (vec![], vec![]);
+    for g in body[2..].chunks(5) {
+        for l in 0..4 {
+            for r in &g[..4] {
+                payload.push(r[l].d);
+            }
+            ppar.push(g[4][l].d);
+        }
+    }
+    Some(crate::sdp::Sdp { header: [hdr[0], hdr[1], hdr[2], hdr[3]], hpar: [hp[0], hp[1], hp[2], hp[3]], payload, ppar })
 }

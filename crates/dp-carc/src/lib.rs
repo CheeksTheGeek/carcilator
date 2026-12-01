@@ -44,6 +44,7 @@ struct Ports {
     ml_cdiv: usize,
     tx_vs: usize,
     tx_pe: usize,
+    mst_mtp: usize,
     aux_tx: usize,
     aux_tx_oe: usize,
     aux_rx: usize,
@@ -58,6 +59,19 @@ pub struct DpSink {
     c128: bool,
     frames_want: usize,
     idle_syncs: u64,
+    /// Idle Pattern sequences seen when the first training succeeded (FRAMES = 0 runs).
+    idle_at_train: Option<u64>,
+    /// Secondary data packets equal to `dp::sdps::e2e_sdp()` received; `want_sdp` (parameter `SDP`): the source sends one per frame.
+    sdp_ok: u64,
+    want_sdp: bool,
+    /// MST (parameter `MST`): the receiver state of the time slot stream.
+    mst: bool,
+    mst_started: bool,
+    mbuf: Vec<dp::mst::Slot>,
+    mst_active: [u8; 64],
+    mtp_n: u64,
+    mst_ok: u64,
+    acts_seen: u64,
     chk: Checker,
     sink: Sink,
     rx: Rx,
@@ -126,6 +140,7 @@ impl Foreign for DpSink {
             ml_cdiv: idx_in(init, "ml_cdiv"),
             tx_vs: idx_in(init, "tx_vs"),
             tx_pe: idx_in(init, "tx_pe"),
+            mst_mtp: idx_in(init, "mst_mtp"),
             aux_tx: idx_in(init, "aux_tx"),
             aux_tx_oe: idx_in(init, "aux_tx_oe"),
             aux_rx: idx_out(init, "aux_rx"),
@@ -141,6 +156,16 @@ impl Foreign for DpSink {
             c128,
             frames_want: g("FRAMES", 3) as usize,
             idle_syncs: g("IDLE_SYNCS", 1000) as u64,
+            idle_at_train: None,
+            sdp_ok: 0,
+            want_sdp: g("SDP", 0) != 0,
+            mst: g("MST", 0) != 0,
+            mst_started: false,
+            mbuf: vec![],
+            mst_active: [0; 64],
+            mtp_n: 0,
+            mst_ok: 0,
+            acts_seen: 0,
             chk,
             sink,
             rx: Rx::default(),
@@ -269,6 +294,14 @@ impl DpSink {
         if self.trace {
             io.print(&format!("DP TRACE t={} {:?} -> {:?}\n", b.end, req, rep));
         }
+        // MST: the sideband messages written to DOWN_REQ and the allocations written to the VC payload ID table go to the checker (T8..T11)
+        for p in std::mem::take(&mut self.sink.sideband_in) {
+            self.chk.sideband(b.end, &p);
+        }
+        let (rate, nl) = (u32::from(self.sink.mem[0x100]) * 270, u32::from(self.sink.mem[0x101] & 0x1f));
+        for (pbn, slots) in std::mem::take(&mut self.sink.allocs) {
+            self.chk.alloc(b.end, pbn, slots, rate, nl);
+        }
         let delay = if self.slow_reply { 400 * US } else { self.reply_us * US };
         let start = b.end + delay;
         let body = rep.to_bytes();
@@ -294,6 +327,17 @@ impl DpSink {
             if self.chk.rx128.pat == Pat::N128 && self.n128_syncs0.is_none() {
                 self.n128_syncs0 = Some(self.chk.rx128.syncs);
             }
+        } else if self.mst && (self.mst_started || io.input_u64(self.p.mst_mtp) & 1 != 0) {
+            // MST: lane 0 carries one time slot per cycle; `mst_mtp` marks the first slot of an MTP
+            self.mst_started = true;
+            if io.input_u64(self.p.mst_mtp) & 1 != 0 {
+                if self.mbuf.len() == 64 {
+                    self.mst_mtp_done(t);
+                }
+                self.mbuf.clear();
+            }
+            let s = dp::mst::sym_slot((io.input_u64(self.p.ml_d) & 0xff) as u8, io.input_u64(self.p.ml_k) & 1 != 0);
+            self.mbuf.push(s);
         } else {
             let d = io.input_u64(self.p.ml_d);
             let k = io.input_u64(self.p.ml_k);
@@ -303,7 +347,51 @@ impl DpSink {
             }
             self.chk.ml(t, c);
             self.check_frames(t);
+            let got: Vec<dp::sdp::Sdp> = self.chk.rx.sdp_out.drain(..).collect();
+            for s in got {
+                self.chk.sdp(t, &s);
+                if s == dp::sdps::e2e_sdp() {
+                    self.sdp_ok += 1;
+                } else {
+                    self.frames_bad.push(format!("secondary data packet {:02x?} differs from the expected one", s.header));
+                }
+            }
         }
+    }
+
+    /// One complete MTP: the time slot rules (T1..T7), the ACT handling of the sink (002C0h bit 1) and the payload of every allocated slot against `dp::mst::stream_byte`.
+    fn mst_mtp_done(&mut self, t: u64) {
+        let mut m = [dp::mst::Slot::Data(0); 64];
+        m.copy_from_slice(&self.mbuf);
+        self.chk.mtp(t, &m);
+        if self.chk.mst.acts > self.acts_seen {
+            self.acts_seen = self.chk.mst.acts;
+            self.sink.mem[0x2c0] |= 2;
+            for s in 1..64 {
+                self.mst_active[s] = self.sink.mem[0x2c0 + s];
+            }
+        }
+        let mut kc = [0usize; 256];
+        let mut bad = None;
+        for (s, slot) in m.iter().enumerate().skip(1) {
+            let id = self.mst_active[s];
+            let want = if id == 0 {
+                dp::mst::Slot::Data(0)
+            } else {
+                let k = kc[id as usize];
+                kc[id as usize] += 1;
+                dp::mst::Slot::Data(dp::mst::stream_byte(id, k, self.mtp_n))
+            };
+            if *slot != want && bad.is_none() {
+                bad = Some(format!("MTP {} slot {s}: {slot:?}, VC payload {id} expects {want:?}", self.mtp_n));
+            }
+        }
+        match bad {
+            Some(b) => self.frames_bad.push(b),
+            None if self.mst_active.iter().any(|&i| i != 0) => self.mst_ok += 1,
+            None => {}
+        }
+        self.mtp_n += 1;
     }
 
     fn check_frames(&mut self, t: u64) {
@@ -354,7 +442,18 @@ impl DpSink {
         if self.reported {
             return;
         }
-        let done = if self.c128 { self.n128_syncs0.is_some_and(|s0| self.chk.rx128.syncs >= s0 + self.idle_syncs) } else { self.frames_ok >= self.frames_want };
+        let done = if self.mst {
+            self.mst_ok >= 300
+        } else if self.c128 { self.n128_syncs0.is_some_and(|s0| self.chk.rx128.syncs >= s0 + self.idle_syncs) } else if self.frames_want == 0 {
+            // `FRAMES = 0`: the run ends once a training succeeded and the Idle Pattern follows (link-training-only runs, e.g. the lane reduction: the video generator of the
+            // reference source has the lane count of its build)
+            if self.chk.trainings_ok > 0 && self.idle_at_train.is_none() {
+                self.idle_at_train = Some(self.cyc);
+            }
+            self.idle_at_train.is_some_and(|i| self.cyc >= i + 150_000)
+        } else {
+            self.frames_ok >= self.frames_want
+        };
         let settled = self.first_violation.is_some() && t > self.first_violation_t + self.settle_ps;
         if !(done || settled) {
             return;
@@ -368,6 +467,9 @@ impl DpSink {
         let mut ids: Vec<&str> = self.chk.viol.iter().map(|v| v.rule.id()).collect();
         ids.sort_unstable();
         ids.dedup();
+        if self.want_sdp && self.sdp_ok == 0 && nl == 0 && self.frames_bad.is_empty() {
+            self.frames_bad.push("no secondary data packet received".into());
+        }
         if nl > 0 || !self.frames_bad.is_empty() {
             let why = if let Some(m) = self.frames_bad.first() { format!("{m}; link violations {nl}") } else { format!("link violations {nl}") };
             io.print(&format!("DP E2E FAIL [{}]: {why}\n", self.name));
@@ -375,8 +477,8 @@ impl DpSink {
             let rx = &self.chk.rx;
             let r128 = &self.chk.rx128;
             io.print(&format!(
-                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} cycles={} link_violations=0\n",
-                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.cyc
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.cyc
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));

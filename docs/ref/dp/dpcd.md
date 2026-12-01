@@ -21,6 +21,14 @@ Only the registers the `dp` models use are listed. Access: RO read only, RW writ
 | 0000Eh | 1 | 8b/10b_TRAINING_AUX_RD_INTERVAL | RO | DP2 Table 2-183 | 6:0 interval in 4 ms units (0: 400 us) |
 | 00021h | 1 | MSTM_CAP | RO | DP2 Table 2-183 | 0 MST_CAP |
 | 00030h | 16 | GUID | RO | DP2 Table 2-183 |  |
+| 00060h | 1 | DSC SUPPORT | RO | DP2 Table 2-183 | 0 DSC support, 1 pass-through, 2 / 3 dynamic PPS update |
+| 00061h | 1 | DSC ALGORITHM REVISION | RO | DP2 Table 2-183 | 3:0 major, 7:4 minor |
+| 00065h | 1 | DSC LINE BUFFER BIT DEPTH | RO | DP2 Table 2-183 | 3:0 depth code (0 = 9 bits .. 7 = 16, 8 = 8) |
+| 00069h | 1 | DSC DECODER PIXEL ENCODING FORMAT CAPABILITY | RO | DP2 Table 2-183 | 0 RGB (mandatory), 1 YCbCr 4:4:4, 2 simple 4:2:2, 3 native 4:2:2, 4 native 4:2:0 |
+| 0006Ah | 1 | DSC DECODER COLOR DEPTH CAPABILITY | RO | DP2 Table 2-183 | 1 8 bpc (mandatory), 2 10 bpc, 3 12 bpc |
+| 00160h | 1 | DSC ENABLE | RW | DP2 Table 2-184 | 0 DSC enable |
+| 00090h | 1 | FEC_CAPABILITY_0 | RO | DP2 Table 2-183 | 0 FEC_CAPABLE, 1..5 the five error counter capabilities, 6 FEC_RUNNING_INDICATOR_SUPPORTED, 7 FEC_ERROR_REPORTING_POLICY_SUPPORTED |
+| 00091h | 1 | FEC_CAPABILITY_1 | RO | DP2 Table 2-183 | 0 AGGREGATED_ERROR_COUNTERS_CAPABLE |
 | 00100h | 1 | LINK_BW_SET | RW | DP2 Table 2-184 | 8b/10b 06h 0Ah 14h 1Eh; 128b/132b 01h UHBR10, 02h UHBR20, 04h UHBR13.5 |
 | 00101h | 1 | LANE_COUNT_SET | RW | DP2 Table 2-184 | 4:0 count, 5 POST_LT_ADJ_REQ_GRANTED, 7 ENHANCED_FRAME_EN |
 | 00102h | 1 | TRAINING_PATTERN_SET | RW | DP2 Table 2-184 | 3:0 pattern (00h none, 01h TPS1, 02h TPS2, 03h TPS3, 07h TPS4), 5 SCRAMBLING_DISABLE |
@@ -31,7 +39,7 @@ Only the registers the `dp` models use are listed. Access: RO read only, RW writ
 | 00107h | 1 | DOWNSPREAD_CTRL | RW | DP2 Table 2-184 |  |
 | 00108h | 1 | MAIN_LINK_CHANNEL_CODING_SET | RW | DP2 Table 2-184 | 01h 8b/10b, 02h 128b/132b |
 | 00111h | 1 | MSTM_CTRL | RW | DP2 Table 2-184 | 0 MST_EN, 1 UP_REQ_EN, 2 UPSTREAM_IS_SRC |
-| 00120h | 1 | FEC_CONFIGURATION | RW | DP2 Table 2-184 |  |
+| 00120h | 1 | FEC_CONFIGURATION | RW | DP2 Table 2-184 | 0 FEC_READY, 3:1 FEC_ERROR_COUNT_SEL, 5:4 LANE_DEC_SELECT, 6 AGGREGATED_ENABLED_LANES_ERRORS, 7 PRECODING_DISABLE |
 | 001C0h | 1 | PAYLOAD_ALLOCATE_SET | RW | DP2 Table 2-184 | 6:0 VC payload ID |
 | 001C1h | 1 | PAYLOAD_ALLOCATE_START_TIME_SLOT | RW | DP2 Table 2-184 | 5:0 |
 | 001C2h | 1 | PAYLOAD_ALLOCATE_TIME_SLOT_COUNT | RW | DP2 Table 2-184 | 6:0 |
@@ -44,6 +52,8 @@ Only the registers the `dp` models use are listed. Access: RO read only, RW writ
 | 00206h | 1 | ADJUST_REQUEST_LANE0_1 | RO | DP2 Table 2-185 | 1:0 VS lane 0, 3:2 PE lane 0, 5:4 VS lane 1, 7:6 PE lane 1 |
 | 00207h | 1 | ADJUST_REQUEST_LANE2_3 | RO | DP2 Table 2-185 |  |
 | 00210h | 8 | SYMBOL_ERROR_COUNT_LANE0 | RO | DP2 Table 2-185 | two bytes per lane; the lowest address of the group |
+| 00280h | 1 | FEC_STATUS | RC | DP2 Table 2-185 | 0 FEC_DECODE_EN_DETECTED, 1 FEC_DECODE_DIS_DETECTED (write 1 clears), 2 FEC_RUNNING_INDICATOR |
+| 00281h | 2 | FEC_ERROR_COUNT | RO | DP2 Table 2-185 | 00281h 7:0 and 00282h 6:0 the 15-bit count, 00282h bit 7 FEC_ERROR_COUNT_VALID |
 | 002C0h | 1 | PAYLOAD_TABLE_UPDATE_STATUS | RC | DP2 Table 2-185 | 0 VC payload ID table updated, 1 ACT handled |
 | 002C1h | 63 | VC_PAYLOAD_ID_SLOT1 | RO | DP2 Table 2-185 | time slots 1..63, 6:0 VC payload ID |
 | 00300h | 3 | IEEE_OUI | RW | DP2 Table 2-185 | sink OUI |
@@ -65,3 +75,23 @@ Only the registers the `dp` models use are listed. Access: RO read only, RW writ
 | 0220Eh | 1 | 8b/10b_TRAINING_AUX_RD_INTERVAL | RO | DP2 Table 2-193 |  |
 | 02215h | 1 | 128b/132b_SUPPORTED_LINK_RATES | RO | DP2 Table 2-193 | 0 UHBR10, 1 UHBR20, 2 UHBR13.5 |
 | 02216h | 1 | 128b/132b_TRAINING_AUX_RD_INTERVAL | RO | DP2 Table 2-193 | 7:0 interval, 05h 32 ms, 06h 64 ms |
+| F0000h | 1 | LT_TUNABLE_PHY_REPEATER_FIELD_DATA_STRUCTURE_REV | RO | DP2 Table 2-198 | 14h 8b/10b LTTPR, 20h 128b/132b-capable |
+| F0001h | 1 | 8b/10b_MAX_LINK_RATE_PHY_REPEATER | RO | DP2 Table 2-198 | 06h 0Ah 14h 1Eh |
+| F0002h | 1 | PHY_REPEATER_CNT | RO | DP2 Table 2-198 | 80h one LTTPR, 40h two, 20h three, ... 01h eight, FFh nine or more |
+| F0003h | 1 | PHY_REPEATER_MODE | RW | DP2 Table 2-198 | 55h Transparent (default), AAh Non-transparent |
+| F0004h | 1 | MAX_LANE_COUNT_PHY_REPEATER | RO | DP2 Table 2-198 | 4:0 lane count |
+| F0005h | 1 | PHY_REPEATER_EXTENDED_WAKE_TIMEOUT | RW | DP2 Table 2-198 | 6:0 request (10 ms units), 7 grant |
+| F0006h | 1 | MAIN_LINK_CHANNEL_CODING_PHY_REPEATER | RO | DP2 Table 2-198 | 0 128b/132b supported |
+| F0007h | 1 | PHY_REPEATER_128b/132b_RATES | RO | DP2 Table 2-198 | 0 10, 1 13.5, 2 20 Gbps/lane |
+| F0010h | 1 | TRAINING_PATTERN_SET_PHY_REPEATER1 | RW | DP2 Table 2-198 | as 00102h; the link into LTTPR1 |
+| F0011h | 1 | TRAINING_LANE0_SET_PHY_REPEATER1 | RW | DP2 Table 2-198 | as 00103h |
+| F0012h | 1 | TRAINING_LANE1_SET_PHY_REPEATER1 | RW | DP2 Table 2-198 |  |
+| F0013h | 1 | TRAINING_LANE2_SET_PHY_REPEATER1 | RW | DP2 Table 2-198 |  |
+| F0014h | 1 | TRAINING_LANE3_SET_PHY_REPEATER1 | RW | DP2 Table 2-198 |  |
+| F0020h | 1 | TRAINING_AUX_RD_INTERVAL_PHY_REPEATER1 | RO | DP2 Table 2-198 | 6:0 as 0220Eh |
+| F0022h | 1 | 128b/132b_TRAINING_AUX_RD_INTERVAL_PHY_REPEATER1 | RO | DP2 Table 2-198 | 6:0 as 02216h |
+| F0030h | 1 | LANE0_1_STATUS_PHY_REPEATER1 | RO | DP2 Table 2-198 | as 00202h |
+| F0031h | 1 | LANE2_3_STATUS_PHY_REPEATER1 | RO | DP2 Table 2-198 | as 00203h |
+| F0032h | 1 | LANE_ALIGN_STATUS_UPDATED_PHY_REPEATER1 | RO | DP2 Table 2-198 | as 00204h |
+| F0033h | 1 | ADJUST_REQUEST_LANE0_1_PHY_REPEATER1 | RO | DP2 Table 2-198 | as 00206h |
+| F0034h | 1 | ADJUST_REQUEST_LANE2_3_PHY_REPEATER1 | RO | DP2 Table 2-198 | as 00207h |

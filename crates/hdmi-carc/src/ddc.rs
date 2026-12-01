@@ -28,6 +28,8 @@ pub struct HdmiDdcSink {
     pulse_fault: bool,
     change_at: u64,
     changed: bool,
+    /// The EDID served after the change: the source physical address differs (`PHYS ^ 0x3000`), so a source that re-reads it after the Hot Plug Detect pulse sees it.
+    changed_edid: Vec<u8>,
     pending_edid: Vec<(String, String)>,
     printed_d: usize,
     printed_i: usize,
@@ -106,6 +108,7 @@ impl Foreign for HdmiDdcSink {
             pulse_fault: hpd_fault == Some("pulse"),
             change_at: param(init, "CHANGE_AT_PS", 0) as u64,
             changed: false,
+            changed_edid: build_edid(param(init, "KIND", 0), (param(init, "PHYS", 0x1000) as u16) ^ 0x3000, param(init, "DC", 0) != 0, 0).0,
             pending_edid,
             printed_d: 0,
             printed_i: 0,
@@ -140,6 +143,7 @@ impl Foreign for HdmiDdcSink {
         if self.change_at != 0 && !self.changed && t >= self.change_at {
             self.changed = true;
             self.hpd.edid_changed(t);
+            self.ddc = DdcSink::new(&self.changed_edid);
         }
         let hpd = self.hpd.eval(t, p5v);
         let d = if self.nack { Default::default() } else { self.ddc.eval(t, bus) };

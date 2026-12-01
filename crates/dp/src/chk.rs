@@ -27,6 +27,9 @@ pub struct Checker {
     pub rx: LinkRx,
     pub rx128: Rx128,
     pub mst: crate::mst::MstChk,
+    pub fec: crate::fecchk::FecChk,
+    pub lttpr: crate::lttprchk::LttprChk,
+    pub dsc: crate::dsc::DscChk,
     pub lanes: usize,
     /// The DUT is a DPRX tested with a reference source that injects illegal requests (CTS-LL 5.2.1.9): the DPTX line / syntax rules are not reported on the source's bursts.
     pub dut_is_sink: bool,
@@ -95,6 +98,9 @@ impl Checker {
             rx: LinkRx::new(lanes),
             rx128: Rx128::new(lanes),
             mst: crate::mst::MstChk::new(),
+            fec: crate::fecchk::FecChk::new(lanes),
+            lttpr: crate::lttprchk::LttprChk::new(),
+            dsc: Default::default(),
             lanes,
             dut_is_sink: false,
             t: 0,
@@ -178,6 +184,20 @@ impl Checker {
         }
     }
 
+    /// One 8b/10b symbol clock cycle as 10-bit code groups (one per lane, lane skew removed) for the FEC rules (`fecchk`).
+    pub fn fec_cycle(&mut self, t: u64, codes: &[u16]) {
+        self.t = t;
+        self.fec.push(t, codes);
+        self.drain_fec();
+    }
+
+    fn drain_fec(&mut self) {
+        let vs = std::mem::take(&mut self.fec.viol);
+        for (rule, m) in vs {
+            self.v(rule, m);
+        }
+    }
+
     /// One MTP of an 8b/10b MST link.
     pub fn mtp(&mut self, t: u64, m: &[crate::mst::Slot; 64]) {
         self.t = t;
@@ -243,6 +263,7 @@ impl Checker {
         } else if w > limu("H_disc", 2 * MS) {
             self.need_caps = true;
             self.after_hpd = true;
+            self.lttpr.reset();
             self.tps = 0;
             self.phase = Phase::Idle;
         } else {
@@ -446,13 +467,26 @@ impl Checker {
     // ---- DPCD / link training --------------------------------------------------------------------------------------------
 
     fn txn(&mut self, req: &Req, rep: &Rep, t_req: u64, t_end: u64) {
+        self.dsc.txn(req, rep);
+        let ds = std::mem::take(&mut self.dsc.viol);
+        for (rule, m) in ds {
+            self.v(rule, m);
+        }
+        self.lttpr.txn(req, rep, t_req, t_end, self.nlanes, self.coding);
+        let vs = std::mem::take(&mut self.lttpr.viol);
+        for (rule, m) in vs {
+            self.v(rule, m);
+        }
         if !req.is_native() || rep.native != 0 {
             return;
         }
         let n = req.count();
         if req.is_read() && rep.data.len() == n {
+            self.fec.aux_read(req.addr, &rep.data, t_req);
+            self.drain_fec();
             self.on_read(req.addr, &rep.data, t_req);
         } else if req.is_write() {
+            self.fec.aux_write(req.addr, &req.data);
             self.on_write(req.addr, &req.data, t_req, t_end);
         }
     }
@@ -774,6 +808,7 @@ impl Checker {
         let scr_dis = b & 0x20 != 0;
         if p == 0 {
             if self.tps != 0 {
+                self.fec.train_end();
                 // the end of training: a successful one leaves the Idle Pattern on the link
                 if self.train_ok {
                     self.failed = None;
@@ -804,6 +839,9 @@ impl Checker {
         }
         self.ever_tps += 1;
         let start = self.tps == 0;
+        if start {
+            self.fec.train_start();
+        }
         if p != 1 && self.coding != 2 {
             let best = if self.caps[3] & 0x80 != 0 { 7 } else if self.caps[2] & 0x40 != 0 { 3 } else { 2 };
             if p != best && self.caps_known {
@@ -876,6 +914,9 @@ impl Checker {
     /// A secondary data packet (header / payload with their ECC parity).
     pub fn sdp(&mut self, t: u64, p: &crate::sdp::Sdp) {
         self.t = t;
+        for (rule, m) in crate::sdps::check_header(p.header) {
+            self.v(rule, m);
+        }
         for i in 0..4 {
             if p.hpar[i] != crate::sdp::parity_byte(&p.header[i..i + 1]) {
                 self.v(Rule::EccHeader, format!("header byte {i} parity {:02x}", p.hpar[i]));
@@ -898,5 +939,6 @@ impl Checker {
             self.v(Rule::EndOfTraining, "training succeeded but TRAINING_PATTERN_SET was never cleared");
         }
         self.drain_rx();
+        self.drain_fec();
     }
 }

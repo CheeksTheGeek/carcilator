@@ -12,12 +12,12 @@ HPD is driven by the sink.
 import argparse
 
 PARAMS = {'LANES': 4, 'CODING': 0, 'SINK_RATE': 0x1e, 'SINK_LANES': 4, 'CR_MAX_RATE': 0x1e, 'EQ_MAX_RATE': 0x1e, 'EQ_MAX_LANES': 4, 'NEED_VS': 1, 'NEED_PE': 1,
-          'RD_INTERVAL': 0, 'TPS3': 1, 'TPS4': 1, 'FRAMES': 3, 'HPD_US': 200, 'REPLY_US': 60, 'IDLE_SYNCS': 1000, 'RATES128': 7}
+          'RD_INTERVAL': 0, 'TPS3': 1, 'TPS4': 1, 'FRAMES': 3, 'HPD_US': 200, 'REPLY_US': 60, 'IDLE_SYNCS': 1000, 'RATES128': 7, 'SDP': 0, 'MST': 0}
 
 PORTS = [
     ('input', 'lclk', 1), ('input', 'ml_on', 1), ('input', 'ml_d', 32), ('input', 'ml_k', 4),
     ('input', 'ml_w0', 32), ('input', 'ml_w1', 32), ('input', 'ml_w2', 32), ('input', 'ml_w3', 32), ('input', 'ml_cdi', 16), ('input', 'ml_cdiv', 4),
-    ('input', 'tx_vs', 16), ('input', 'tx_pe', 16),
+    ('input', 'tx_vs', 16), ('input', 'tx_pe', 16), ('input', 'mst_mtp', 1),
     ('input', 'aux_tx', 1), ('input', 'aux_tx_oe', 1),
     ('output', 'aux_rx', 1), ('output', 'aux_rx_oe', 1), ('output', 'hpd', 1),
 ]

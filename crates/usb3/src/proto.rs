@@ -1073,6 +1073,8 @@ pub enum Job {
     IsoOut { intervals: u32 },
     /// The data of the last control IN transfer (`HostStats::got_descriptor`) must equal this (a mismatch is counted and fails the program).
     ExpectIn(Vec<u8>),
+    /// The route string of the packets to come and the device address (0: not yet assigned): the host goes on to the device behind the hub it has just configured (README 7.43).
+    SetRoute(u32),
     /// Bulk IN as `BulkIn`, but when the device answers NRDY the host abandons the transfer and issues a Hot Reset (as `Job::HotReset`).
     BulkInHotReset { expect: Vec<u8> },
     /// Bulk IN as `BulkIn`, but when the device answers NRDY the host puts the link into this low power state and waits for the device's ERDY (which wakes the link).
@@ -1883,6 +1885,10 @@ impl Host {
                     self.cur = Some(Cur::Ux(u));
                 }
                 Job::Delay(n) => self.cur = Some(Cur::Delay(now + n)),
+                Job::SetRoute(r) => {
+                    self.mac.tx_route = r;
+                    self.addr = 0;
+                }
             }
             return;
         }

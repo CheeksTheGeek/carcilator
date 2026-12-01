@@ -34,5 +34,5 @@ mkdir -p "$TMPDIR"
 cd "$OUT"
 # shellcheck disable=SC2086
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" "$RTL/usb3_dev_pipe.sv" "$RTL/tb_usb3.sv" \
+  "$OUT/shell.sv" "$RTL/usb3_dev_pipe.sv" "$RTL/usb3_hub.sv" "$RTL/tb_usb3.sv" \
   --rust-dep usb3-pipe-carc="$HERE/crates/usb3-pipe-carc"

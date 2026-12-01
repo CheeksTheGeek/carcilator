@@ -9,6 +9,9 @@ use usb3::checker::LineItem;
 
 pub struct PipeChecker {
     pub v: Vec<Violation<PipeRule>>,
+    /// The MAC associates BH0 and BH1 (7.3.13, Gen 2x2): an uncorrectable header on one lane is no reason for Recovery by itself, so a pin-level checker of one lane cannot require it (the line
+    /// checker's `U3-W6` judges the pair); a corrected header still must not cause Recovery.
+    pub bh_assoc: bool,
     cyc: u64,
     prev: Option<MacSigs>,
     pd: u8,
@@ -90,6 +93,13 @@ impl Blk {
     }
 }
 
+impl PipeChecker {
+    /// A checker for a MAC that associates BH0 and BH1 (`bh_assoc`, README 7.44) or not.
+    pub fn with_bh_assoc(assoc: bool) -> Self {
+        PipeChecker { bh_assoc: assoc, ..Default::default() }
+    }
+}
+
 impl Default for PipeChecker {
     fn default() -> Self {
         PipeChecker {
@@ -108,6 +118,7 @@ impl Default for PipeChecker {
             tx_lfps_seen: false,
             detect_start: None,
             last_term: false,
+            bh_assoc: false,
             max_wait: 1000,
             rate_open: false,
             tx_blk: Blk::default(),
@@ -341,7 +352,7 @@ impl PipeChecker {
                 // 64 or more bytes later ignored it. Within 64 bytes the header may have belonged to the LPMA / LAU of the entry itself (7.2.4.2.1: a corrupted LPMA does not start
                 // Recovery, the port stays in U0 until PM_ENTRY_TIMER), so the error is moot there (defined here).
                 if let Some((true, n, false)) = self.bh {
-                    if n >= HEADER_MOOT_BYTES {
+                    if n >= HEADER_MOOT_BYTES && !self.bh_assoc {
                         self.flag(PipeRule::HeaderError, format!("the link left P0 {n} transmitted bytes after an uncorrectable block header without a Recovery (TS1 ordered set)"));
                     }
                 }
@@ -352,7 +363,7 @@ impl PipeChecker {
                     *n += 1;
                     if *n == HEADER_ERROR_BYTES {
                         let (bad, seen) = (*bad, *seen);
-                        if bad && !seen {
+                        if bad && !seen && !self.bh_assoc {
                             self.flag(PipeRule::HeaderError, format!("no Recovery (TS1 ordered set) within {HEADER_ERROR_BYTES} transmitted bytes of an uncorrectable block header"));
                         }
                         self.bh = None;

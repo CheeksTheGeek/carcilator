@@ -2562,7 +2562,7 @@ impl Checker {
                     // host ACK within 3 us of a device data packet
                     if t.sub == SUB_ACK {
                         if let Some(r) = self.d[1].reqs.pop_front() {
-                            if t0 - r.t1 > self.k(1500) {
+                            if t0 - r.t1 > self.k(1500) + self.cfg.resp_extra_ns * 1000 / self.tick_ps() {
                                 self.flag(Rule::ResponseTime, t0, format!("host ACK {} ns after the device data packet", (t0 - r.t1) * 2));
                             }
                         }

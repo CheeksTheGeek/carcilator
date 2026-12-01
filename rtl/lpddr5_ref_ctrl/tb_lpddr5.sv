@@ -673,7 +673,9 @@ module tb;
     if (kind != 1) wr_dc = 0;        // the data copy applies to plain writes only (Table 309)
     if (is_wr && wr_dc != 0) begin
       // write data copy hit flags: on the CAS(WS_WR) that synchronizes (Table 361 note 2), or a standalone CAS(DC0-3) while WCK2CK is synchronized
-      c_cas_ops(!sync_alive(0), wr_dc, 0, 0, 0);
+      // (the write lands one cycle after the CAS: with the synchronization ending at the next cycle a CAS(WS_WR) would still be a duplicate and a standalone CAS too late, so wait one cycle)
+      if (sync_alive(0) && cyc + 2 > sync_until) idle(1);
+      c_cas_ops(!(synced != 0 && cyc + 2 <= sync_until), wr_dc, 0, 0, 0);
       for (int g = 0; g < 4; g++) if (wr_dc[g] && g < n / 8) n_wdc = n_wdc + 1;
     end else if (!sync_alive(!is_wr)) begin
       // CAS(WS_WR / WS_RD) immediately before the command: keep CAS + command contiguous, so the command lands one cycle after
@@ -719,10 +721,10 @@ module tb;
     end
     if (P_WIDTH == 8) for (int k = 0; k < n; k++) begin wbuf[k][15:8] = 8'h00; wmask[k][1] = 1'b0; end
     // write data copy: some groups of eight UIs become a repeated pattern (every beat a constant byte per lane): a hit, carried as the reference byte on DQ0 / DQ8
-    if (f_wdc != 0) for (int g = 0; g < n / 8; g++) begin
+    if (f_wdc != 0 || f_rdc != 0) for (int g = 0; g < n / 8; g++) begin
       nextr();
       if (rs[2:0] < 3) begin
-        wr_dc[g] = 1'b1;
+        wr_dc[g] = (f_wdc != 0);
         for (int j = 0; j < 8; j++) begin
           nextr();
           wbuf[8 * g + j] = {{8{rs[1]}}, {8{rs[0]}}};
@@ -1145,11 +1147,13 @@ module tb;
   endtask
   task automatic cbt2_test();
     logic [6:0] pat [0:3];
+    longint dsh;
     pat[0] = 7'h2a; pat[1] = 7'h55; pat[2] = 7'h00; pat[3] = 7'h7f;
     cbt2_enter();
     check(dq[6:0] === 7'bz, "CBT mode 2: DQ[6:0] are inputs before the first CA command");
     #(260000);                       // tDQ72DQ = 250 ns
-    cbt2_vref(7'h20, 10000, 10000);  // tDStrain / tDHtrain = 5 ns
+    dsh = (12 * tck / ckr + 1000 > 10000) ? 12 * tck / ckr + 1000 : 10000;   // tDStrain / tDHtrain = max(5 ns, 12 nWCK) plus margin
+    cbt2_vref(7'h20, dsh, dsh);
     for (int i = 0; i < 2; i++) begin
       cbt2_ca(pat[i], 250000 + tck / 2 + 100, 0, 1);   // tVREFCA_long
       idle(P_TCACD);
@@ -1160,7 +1164,7 @@ module tb;
     check(dq[6:0] === 7'bz, "CBT mode 2: DMI[0] low turns the DQ[6:0] output off");
     // a one step update (tVREFCA_short), after tCBTRTW = 20 ns
     wait_ps(25000);
-    cbt2_vref(7'h21, 10000, 10000);
+    cbt2_vref(7'h21, dsh, dsh);
     for (int i = 2; i < 4; i++) begin
       cbt2_ca(pat[i], 200000 + tck / 2 + 100, 0, 1);   // tVREFCA_short
       idle(P_TCACD);

@@ -261,6 +261,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "usbhc"
+version = "0.1.0"
+dependencies = [
+ "periph",
+ "usb",
+ "usb3",
+]
+
+[[package]]
 name = "vfio-user"
 version = "0.1.0"
 

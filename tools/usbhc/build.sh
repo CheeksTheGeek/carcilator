@@ -1,0 +1,42 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build one usbhc testbench with Carcilator: the xdma AXI Bridge shell (tools/xdma/gen_shell.py, built from
+# tools/usbhc/samples/usbhc_bridge.json) with `usbhc_carc::Shell` as its foreign module, the AXI adapters (rtl/usbhc_ref/axi_adapt.sv) and
+# one xHCI user design: the Rust controller model (USER=model) or the SV reference controller (USER=ref, rtl/usbhc_ref/xhci_ref.sv).
+# Usage: tools/usbhc/build.sh <name> <out dir> [--user model|ref] [--plug 1=fs,3=ss] [-- extra carcilator args]
+# Run:   <out dir>/obj/Vtb +PCIE4_HOST=usbhc_xhci +PCIE4_CHECK [+USBHC_FAULT=.. +USBHC_MFAULT=.. +USBHC_SEED=n +USBHC_PORT=n +USBHC_IRQ]
+# Env: USBHC_TARGET_ROOT (parent of the Carcilator target dirs, default /mnt/bulk/carc-target; the dir is usbhc-<name>), CARC, CARC_SRC, CPUS, TMPDIR.
+set -eu
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+NAME=$1; OUT=$2; shift 2
+USER=model; PLUG=1=fs
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --user) USER=$2; shift 2 ;;
+    --plug) PLUG=$2; shift 2 ;;
+    --) shift; break ;;
+    *) echo "unknown option $1"; exit 2 ;;
+  esac
+done
+CARC=${CARC:-/mnt/bulk/carc-target/models-bin-e97c/release/carcilator}
+CARC_SRC=${CARC_SRC:-/mnt/bulk/carc-scratch-models/carc-e97c}
+CPUS=${CPUS:-1-15,17-31}
+[ -f "$CARC_SRC/crates/carcilator-rt/Cargo.toml" ] || { echo "CARC_SRC=$CARC_SRC has no crates/carcilator-rt"; exit 1; }
+for c in pcie4-carc xdma-carc usbhc-carc; do
+  sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/$c/Cargo.toml.in" > "$HERE/crates/$c/Cargo.toml"
+done
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+python3 -I "$HERE/tools/xdma/gen_shell.py" "$HERE/tools/usbhc/samples/usbhc_bridge.json" "$OUT/shell.sv"
+sed -i 's|xdma_carc::XdmaCore|usbhc_carc::Shell|' "$OUT/shell.sv"
+python3 -I "$HERE/tools/usbhc/gen_tb.py" --shell "$OUT/shell.sv" --user "$USER" --plug "$PLUG" --out "$OUT/tb.sv" ${TB_ARGS:-}
+FILES=("$OUT/shell.sv" "$HERE/rtl/usbhc_ref/axi_adapt.sv")
+[ "$USER" = ref ] && FILES+=("$HERE/rtl/usbhc_ref/xhci_ref.sv")
+FILES+=("$OUT/tb.sv")
+export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=4 CARCILATOR_CODEGEN=native CARGO_PROFILE_RELEASE_DEBUG=0
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${USBHC_TARGET_ROOT:-/mnt/bulk/carc-target}/usbhc-$NAME}
+export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/usbhc/tmp}
+mkdir -p "$TMPDIR"
+cd "$OUT"
+exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "$@" \
+  "${FILES[@]}" --rust-dep usbhc-carc="$HERE/crates/usbhc-carc"

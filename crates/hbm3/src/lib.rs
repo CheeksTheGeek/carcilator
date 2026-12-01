@@ -24,7 +24,7 @@ pub mod rules;
 pub mod testregs;
 pub mod timing;
 
-pub use config::{CheckMode, Config, ConfigError, Options, Uninit, Vendor};
+pub use config::{CheckMode, Config, ConfigError, IdOpts, Options, Uninit, Vendor};
 pub use device::{Bank, BankState, Channel, Mode};
 pub use pins::{Bits, PinsIn, PinsOut};
 pub use rules::{Owner, Rule, Violation};

@@ -121,6 +121,24 @@ pub struct DeviceId {
     pub read_dca: bool,
     pub per_pc_vrefd: bool,
     pub extended_mr: bool,
+    /// LOW_TEMP [176]: the low temperature code is supported.
+    pub low_temp: bool,
+    /// OPT_FEATURES[2:0] [175:173] (reserved: 000 default).
+    pub opt_features: u8,
+    /// SHARED_REP_RES [171]: self repair resources shared with the hard / soft resources.
+    pub shared_rep_res: bool,
+    /// PPR_RSVD [170] and PPR_RA[13:0] [169:156]: a set bit means the row address bit is ignored (0 = every bit is evaluated: a repair covers one row).
+    pub ppr_rsvd: bool,
+    pub ppr_ra: u16,
+    /// MANUFACTURING_YEAR [127:120] (2020 = 0), MANUFACTURING_WEEK [119:112], SERIAL_NO [111:48], MANUFACTURER_ID [47:44] (0001 Samsung, 0110 SK Hynix, 1100 CXMT,
+    /// 1111 Micron, others reserved), MODEL_PART_NUMBER [7:0]: production data, all **defined here**.
+    pub year: u8,
+    pub week: u8,
+    pub serial: u64,
+    pub manufacturer: u8,
+    pub part: u8,
+    /// CHANNEL_AVAILABLE[31:0] [39:8]: bit per channel 0 .. 31.
+    pub channels: u32,
 }
 
 impl Default for DeviceId {
@@ -139,6 +157,17 @@ impl Default for DeviceId {
             read_dca: true,
             per_pc_vrefd: true,
             extended_mr: false,
+            low_temp: false,
+            opt_features: 0,
+            shared_rep_res: false,
+            ppr_rsvd: false,
+            ppr_ra: 0,
+            year: 4,
+            week: 1,
+            serial: 0x5eed_0000_c0de_0004,
+            manufacturer: 0,
+            part: 0,
+            channels: u32::MAX,
         }
     }
 }

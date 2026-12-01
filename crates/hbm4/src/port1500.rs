@@ -149,17 +149,49 @@ fn value_of(b: &[bool]) -> u128 {
 }
 
 impl Device {
-    /// The 182-bit DEVICE_ID (defined here: a fixed pattern of the configuration and the channel; never all zero or all one).
+    /// The 182-bit DEVICE_ID (Table 132): the feature bits, the RFM / ARFM / DRFM fields and the RAA thresholds of the default level and of the levels A - C from `DeviceId` (the
+    /// values the RFM logic uses), the density code of the stack (3.2), CHANNEL_AVAILABLE and the production data of `DeviceId`. Defined here: the production data (year, week, serial,
+    /// manufacturer, part number) and PPR_RA = 0.
     pub(crate) fn device_id_bits(&self) -> Vec<bool> {
-        let mut s = 0x9e37_79b9_7f4a_7c15u64 ^ (self.wsp.channel as u64) << 48 ^ self.cfg.tck_fs;
-        (0..182)
-            .map(|_| {
-                s ^= s << 13;
-                s ^= s >> 7;
-                s ^= s << 17;
-                s & 1 == 1
-            })
-            .collect()
+        let id = &self.cfg.options.dev_id;
+        let mut b = vec![false; 182];
+        let mut put = |lo: usize, n: usize, v: u64| {
+            for i in 0..n {
+                b[lo + i] = v >> i & 1 == 1;
+            }
+        };
+        put(181, 1, id.prog_rdqs_pst as u64);
+        put(180, 1, id.sre_ecs_flag as u64);
+        put(179, 1, id.extended_mr as u64);
+        put(178, 1, id.read_dca as u64);
+        put(177, 1, id.rxoffc as u64);
+        put(176, 1, id.low_temp as u64);
+        put(173, 3, id.opt_features as u64);
+        put(172, 1, id.per_pc_vrefd as u64);
+        put(171, 1, id.shared_rep_res as u64);
+        put(170, 1, id.ppr_rsvd as u64);
+        put(156, 14, id.ppr_ra as u64);
+        // levels C, B, A at [155:138] (RAADEC, RAAMMT[1:0], RAAIMT[2:0] each); `level[0]` is level A (MR8 OP[5:4] = 01)
+        for (k, base) in [(2usize, 150usize), (1, 144), (0, 138)] {
+            let (imt, mmt, dec) = id.level[k];
+            put(base, 3, imt as u64);
+            put(base + 3, 2, mmt as u64);
+            put(base + 5, 1, dec as u64);
+        }
+        put(132, 3, id.raaimt as u64);
+        put(135, 2, id.raammt as u64);
+        put(137, 1, id.raadec as u64);
+        put(130, 2, id.drfm_brc as u64);
+        put(129, 1, id.arfm as u64);
+        put(128, 1, id.rfm as u64);
+        put(120, 8, id.year as u64);
+        put(112, 8, id.week as u64);
+        put(48, 64, id.serial);
+        put(44, 4, id.manufacturer as u64);
+        put(40, 4, self.cfg.stack.density_code() as u64);
+        put(8, 32, id.channels as u64);
+        put(0, 8, id.part as u64);
+        b
     }
 
     /// Watch the port pins at the current `now` (called by `eval` with the raw pins).

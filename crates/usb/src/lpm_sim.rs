@@ -34,6 +34,19 @@ pub struct LpmIn {
 }
 
 impl LpmIn {
+    pub fn from_word(w: u32) -> LpmIn {
+        LpmIn {
+            pkt_v: w & 1 != 0,
+            pkt_pid: ((w >> 1) & 0xF) as u8,
+            pkt_ok: w & 0x20 != 0,
+            pkt_field: ((w >> 6) & 0x7FF) as u16,
+            host_k: w & (1 << 17) != 0,
+            host_eor: w & (1 << 18) != 0,
+            wake_req: w & (1 << 19) != 0,
+            nyet_req: w & (1 << 20) != 0,
+        }
+    }
+
     /// The 32-bit port word of the Carcilator bench (`a_out`).
     pub fn to_word(&self) -> u32 {
         u32::from(self.pkt_v)
@@ -60,6 +73,10 @@ pub struct LpmOut {
 }
 
 impl LpmOut {
+    pub fn to_word(&self) -> u32 {
+        u32::from(self.hs_v) | (u32::from(self.hs_pid & 0xF) << 1) | (u32::from(self.fs_mode) << 5) | (u32::from(self.drive_k) << 6) | (u32::from(self.l1) << 7)
+    }
+
     pub fn from_word(w: u32) -> LpmOut {
         LpmOut { hs_v: w & 1 != 0, hs_pid: ((w >> 1) & 0xF) as u8, fs_mode: w & 0x20 != 0, drive_k: w & 0x40 != 0, l1: w & 0x80 != 0 }
     }
@@ -252,6 +269,26 @@ impl LpmScenario {
             bad_ext_crc: false,
             sof_slip: 0,
         }
+    }
+
+    /// A scenario whose every timed quantity is drawn (from `seed`) inside its limits: the seed sweep of the Carcilator run and of
+    /// `tests/lpm.rs`. `wake` selects a device-initiated exit.
+    pub fn random(rev: Rev, seed: u64, wake: bool) -> LpmScenario {
+        let mut r = periph::Rng::new(seed);
+        let mut pick = |lo: Ps, hi: Ps| lo + r.next_u64() % (hi - lo + 1);
+        let enc = if wake { 6 + pick(0, 9) as u8 } else { pick(0, 15) as u8 };
+        let mut sc = if wake { LpmScenario::remote_wake(rev) } else { LpmScenario::standard(rev) };
+        sc.attr = attr(LINK_L1, enc, true);
+        sc.start = 140 * US + pick(0, 60) * US;
+        sc.ext_gap = Speed::Hs.bits_f(88.0) + pick(0, 120) * 1_000;
+        sc.host_resume_after = pick(50, 400) * US;
+        let room = (host_drv_resume1(rev).1 - hird_us(enc, rev)).saturating_sub(3 * US);
+        sc.host_k = Some(hird_us(enc, rev) + pick(0, room.min(100 * US) / US) * US);
+        sc.wake_after = if wake { Some(pick(50, 300) * US) } else { None };
+        sc.reflect = pick(0, 48) * US;
+        sc.reflect_k = pick(60, 900 - 48) * US;
+        sc.txn_after = pick(10, 150) * US;
+        sc
     }
 
     /// A device-initiated exit.

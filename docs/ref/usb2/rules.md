@@ -96,6 +96,26 @@ Every row has a negative test (`tests/negatives.rs` and the per-protocol test fi
 | USB-C5 | PostConnectCurrent | Connect Timing ECN section 7.1.7.3 (TCON_ISUSP), Figure 7-29 | after connecting a device draws at most IUNIT (five times IUNIT for a dead / weak battery device) for TCON_ISUSP (1 s); not configured by then it draws at most ISUSP |
 | USB-C6 | SuspendCurrent | Suspend Current ECN 7.2.3, Table 7-7 (ICCS); USB 2.0 7.1.7.6 (T2SUSP) | a device on an idle bus draws at most 2.5 mA (12.5 mA for a configured bus-powered hub; 500 uA before the ECN for a low-power device) 10 ms after the bus went idle, and not before TCON_ISUSP after connecting |
 
+## Test mode and EHSET rules
+
+`usb::tm::TmRule`: USB 2.0 7.1.20 and 9.4.9 with the errata of 2000-12-07 / 2002-05-28 and the TEST_MODE selector ECN, and the Embedded Hi-speed Host Electrical Test procedure 1.01 (`EHSET_v1.01`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| TM-1 | Se0NakIn | USB 2.0 7.1.20 Test_SE0_NAK; errata 2000-12-07 and 2002-05-28 (7.1.20) | in Test_SE0_NAK an upstream facing port answers an IN token with a correct CRC directed to the device (a supported endpoint) with a NAK within the normal device response time, and never answers a token with a bad CRC (before the errata: any IN token) |
+| TM-2 | Selector | USB 2.0 9.4.9, Table 9-7; TEST_MODE selector ECN (06H - 07H) | SetFeature(TEST_MODE) is accepted (ACK status) for the selectors 01H - 05H (and 06H - 07H with the ECN, when the device implements the OTG / embedded host test functions) addressed to the device, and answered with a request error (STALL) for reserved or vendor selectors, a non-zero wIndex low byte or a recipient other than the device |
+| TM-3 | ForceEnable | USB 2.0 7.1.20 Test_Force_Enable | Test_Force_Enable is entered only by a downstream facing hub port; an upstream facing port or a host port that enters it violates the rule (it answers a request error) |
+| TM-4 | PacketGap | USB 2.0 7.1.20 Test_Packet; errata 2000-12-07 (upstream port: 8 bit times), 7.1.18.2 (THSIPDSD 88 bit times) | in Test_Packet the inter-packet gap is at least the minimum inter-packet gap (88 high-speed bit times; 8 for an upstream facing port from the errata on) and at most 125 us |
+| TM-5 | EntryTime | USB 2.0 7.1.20 (Test Mode Entry and Exit) | the port is in the test mode no later than 3 ms after the status stage of the SetFeature request |
+| TM-6 | ExitAction | USB 2.0 7.1.20 (Test Mode Entry and Exit) | a port leaves a test mode only by the exit action: a power cycle of the device (upstream facing port) or a hub reset (downstream facing port) |
+| TM-7 | PacketPattern | USB 2.0 7.1.20 Test_Packet (the table of the test packet) | every Test_Packet is the DATA0 packet of the 7.1.20 table: 53 data bytes (9 x 00, 8 x AA, 8 x EE, then the stuffing-stress pattern) and its CRC16 |
+| TM-8 | JkState | USB 2.0 7.1.20 Test_J, Test_K | in Test_J (Test_K) the port holds the high-speed J (K) state until the exit action |
+| TM-9 | EhsetMap | EHSET 1.01 3.3, 3.4 | a host that enumerates the fixture VID 0x1A0A with PID 0x0101 - 0x0108 enters the mode of the PID map (0x0105 is reserved and enters none) and no other mode |
+| TM-10 | EhsetDelay | EHSET 1.01 3.4 (SINGLE_STEP_*, HS_HOST_PORT_SUSPEND_RESUME), 4.2, 4.4 | after enumeration the host issues SOFs for 15 s before the first step (single-step request, suspend); the upper bound of 20 s is defined here |
+| TM-11 | EhsetSuspend | EHSET 1.01 4.4.1 (EL_39), USB 2.0 7.1.7.5 (TWTREV) | a suspending host port leaves high-speed 3.0 to 3.125 ms after its last SOF |
+| TM-12 | EhsetResume | EHSET 1.01 4.4.2 (EL_41) | the host sends its first SOF less than 3 ms after the end of its ResumeK |
+| TM-13 | EhsetGap | EHSET 1.01 4.2.1 (EL_23), 4.2.2 (EL_22) | the host sends the DATA packet of a SETUP 88 to 192 bit times after the SETUP token and its ACK 8 to 192 bit times after the device's data |
+
 ## Link Power Management (L1) rules
 
 `usb::lpm::LpmRule`: the LPM ECN (`USB2_LinkPowerMangement_ECN[final]`) and its errata (`USB2-LPM-Errata-final`, BESL), the Phase-locked SOFs ECN. Limits are the ECN's Table 4-6 unless the text says `defined here`; revisions in `versions.md`.

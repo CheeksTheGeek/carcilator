@@ -19,6 +19,9 @@ Each row has a test that runs the same bus under the revision that accepts it an
 | USB-C3 | base: no pre-connect current rule; Connect-Timing-ECN: TUNIT_CON 100 ms of unit load before connecting; ISUSP before that |
 | USB-C5 | base: a device drops to suspend current within T2SUSP of bus idle, also right after connect; Connect-Timing-ECN: TCON_ISUSP: unit load (five for dead / weak battery with the Update) for 1 s after the connect |
 | USB-C6 | base: suspend current 500 uA (low power) / 2.5 mA (high power with remote wake enabled), Table 7-7 ICCSL / ICCSH; Connect-Timing-ECN: the suspend rules bind only TCON_ISUSP after the connect; Suspend-Current-ECN: 2.5 mA for all devices (12.5 mA configured bus-powered hub) |
+| TM-1 | base: Test_SE0_NAK: the upstream port NAKs any IN token with a good CRC (7.1.20); errata-2000-12-07: must NAK an IN directed to the device (a supported endpoint); optionally any other IN; errata-2002-05-28: the host addresses the device with endpoint zero |
+| TM-2 | base: selectors 06H - 3FH reserved for standard test selectors (Table 9-7); TEST_MODE-selectors-ECN: 06H - 07H are the OTG / embedded host test functions |
+| TM-4 | base: Test_Packet: a gap of at least the minimum inter-packet gap (7.1.18) and at most 125 us; errata-2000-12-07: an upstream facing port keeps at least 8 bit times |
 | LPM-2 | base: n/a (no LPM); LPM-ECN: no constraint on the ENDP of the EXT token; LPM-errata-2011-09-28: ENDP of the EXT token is zero |
 | LPM-14 | base: n/a (no LPM); LPM-ECN: TL1HubDrvResume1 50 - 1200 us, HIRD = 50 + 75 n us (4.1); LPM-errata-2011-09-28: TL1HubDrvResume1 75 - 9960 us, HIRD per Table X-X1 (75 - 9950 us) |
 | LPM-19 | base: n/a (no LPM); LPM-ECN: no service-latency bound (the field is HIRD, the resume duration); LPM-errata-2011-09-28: BESL: transactions resume within BESL plus two microframes |

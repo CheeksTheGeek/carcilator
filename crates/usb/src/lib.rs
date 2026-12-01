@@ -24,6 +24,7 @@ pub mod lpm_sim;
 pub mod pkt;
 pub mod rev;
 pub mod rules;
+pub mod tm;
 pub mod utmi;
 pub mod utmi_rules;
 pub mod wire;

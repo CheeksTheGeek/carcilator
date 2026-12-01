@@ -423,3 +423,18 @@ fn the_rust_pair_covers_both_exit_kinds_and_every_entry_counts() {
     let c = pair(&LpmScenario::remote_wake(ERR), LpmDevFaults::default());
     assert_eq!((c.entries, c.exits, c.dev_exits), (1, 1, 1));
 }
+
+#[test]
+fn a_seed_sweep_inside_the_limits_never_raises_a_rule() {
+    for seed in 1..=400u64 {
+        for wake in [false, true] {
+            for rev in [ERR, ECN] {
+                let sc = LpmScenario::random(rev, seed, wake);
+                // before the errata the field is HIRD: the host K the generator draws is the HIRD of the (errata) encoding table too
+                let c = pair(&sc, LpmDevFaults::default());
+                assert!(c.violations().is_empty(), "seed {seed} wake {wake} {rev:?}: {}", fmt(&c));
+                assert_eq!(c.exits, 1);
+            }
+        }
+    }
+}

@@ -22,6 +22,8 @@ SUMMARY="$OUT_ROOT/summary.txt"
 # name | MODE | TICK_PS | rtl module | rtl file
 CONFIGS=(
   "lpm|1|100000|lpm_dev|lpm_dev.sv"
+  "tm|2|100000|tm_dev|tm_dev.sv"
+  "ehset|7|125000000|ehset_host|ehset_host.sv"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -51,7 +53,51 @@ RUNS=(
   "lpm|FAIL:LPM-19|+HFAULT=12|"
   "lpm|FAIL:LPM-20|+HFAULT=13|"
   "lpm|FAIL:LPM-21|+HFAULT=14|"
+  "tm|PASS|+TM_SEL=1|modes"
+  "tm|PASS|+TM_SEL=2|modes"
+  "tm|PASS|+TM_SEL=3|modes,naks"
+  "tm|PASS|+TM_SEL=4|modes,packets"
+  "tm|PASS|+TM_SEL=5 +TM_HUB|modes"
+  "tm|PASS|+TM_SEL=5|requests"
+  "tm|PASS|+TM_SEL=9|requests"
+  "tm|PASS|+TM_SEL=6|requests"
+  "tm|PASS|+TM_SEL=1 +TM_BUSRESET|modes"
+  "tm|PASS|+TM_EHSET|modes"
+  "tm|FAIL:TM-1|+TM_SEL=3 +FAULT=2|"
+  "tm|FAIL:TM-1|+TM_SEL=3 +FAULT=3|"
+  "tm|FAIL:TM-2|+TM_SEL=9 +FAULT=5|"
+  "tm|FAIL:TM-2|+TM_SEL=1 +FAULT=10|"
+  "tm|FAIL:TM-3|+TM_SEL=5 +FAULT=9|"
+  "tm|FAIL:TM-4|+TM_SEL=4 +FAULT=4|"
+  "tm|FAIL:TM-5|+TM_SEL=1 +FAULT=1|"
+  "tm|FAIL:TM-6|+TM_SEL=1 +TM_BUSRESET +FAULT=6|"
+  "tm|FAIL:TM-7|+TM_SEL=4 +FAULT=7|"
+  "tm|FAIL:TM-8|+TM_SEL=1 +FAULT=8|"
+  "tm|FAIL:TM-13|+TM_EHSET +HFAULT=6|"
+  "ehset|PASS|+EH_PID=257|modes"
+  "ehset|PASS|+EH_PID=258|modes"
+  "ehset|PASS|+EH_PID=259|modes"
+  "ehset|PASS|+EH_PID=260|modes"
+  "ehset|PASS|+EH_PID=261|"
+  "ehset|PASS|+EH_PID=262|steps,sofs"
+  "ehset|PASS|+EH_PID=263|steps,sofs"
+  "ehset|PASS|+EH_PID=264|steps,sofs"
+  "ehset|PASS|+EH_VID=4660|"
+  "ehset|FAIL:TM-9|+EH_PID=258 +FAULT=1|"
+  "ehset|FAIL:TM-10|+EH_PID=263 +FAULT=2|"
+  "ehset|FAIL:TM-11|+EH_PID=262 +FAULT=3|"
+  "ehset|FAIL:TM-12|+EH_PID=262 +FAULT=4|"
 )
+
+# the seed sweep: 20 seeds per configuration vary every timed quantity inside its limits (a gate that cannot fail is no gate:
+# crates/usb/tests/*.rs run the same generators against out-of-limit twins)
+SEEDS=${SEEDS:-20}
+for ((i=1; i<=SEEDS; i++)); do
+  RUNS+=("lpm|PASS|+SEED=$i|entries,exits")
+  RUNS+=("lpm|PASS|+LPM_WAKE +SEED=$i|entries,exits,dev_exits")
+  RUNS+=("tm|PASS|+SEED=$i|requests")
+  RUNS+=("ehset|PASS|+SEED=$i|")
+done
 
 want=("$@")
 selected() {

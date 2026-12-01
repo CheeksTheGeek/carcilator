@@ -2,6 +2,7 @@
 //! One negative test per rule: a deliberately defective stream must be reported by exactly that rule's ID and by nothing else. `neg` is an exhaustive `match` over
 //! `Rule`, so a rule without a negative test cannot exist.
 
+mod bhneg;
 mod common;
 mod compneg;
 mod gen2neg;
@@ -604,6 +605,22 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.ack(1, s);
             w.end()
         }
+        Rule::StreamRetry => {
+            // Prime, ERDY(Stream 1), ACK, a data packet (EOB 0), then the host's ACK has NumP 0, PP 0 (it exits Move Data) and Retry set
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            prime(&mut w, 1, false);
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ERDY, addr: 1, ep: 2, dir_in: true, nump: 1, sid: 1, ..Default::default() }));
+            w.ack(1, s);
+            let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 2, dir_in: true, nump: 1, pp: true, sid: 1, ..Default::default() }));
+            w.ack(0, s);
+            let s = w.dp(1, Dph { addr: 1, ep: 2, dir_in: true, seq: 0, eob: false, len: 4, sid: 1, ..Default::default() }, &[1, 2, 3, 4]);
+            w.ack(1, s);
+            let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 2, dir_in: true, seq: 0, nump: 0, pp: false, rty: true, sid: 1, ..Default::default() }));
+            w.ack(0, s);
+            w.flush();
+            w.end()
+        }
         Rule::PrimeAck => {
             // ACK(Prime) with NumP 0
             iso_stream_cfg(&mut w);
@@ -624,6 +641,19 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.to_u0();
             so_dp(&mut w, 0, SID_PRIME, 4, true);
             so_tp(&mut w, SUB_NRDY, SID_PRIME, 0, 0, false);
+            w.end()
+        }
+        Rule::DeferredDepth => {
+            // a deferred transaction packet (a hub is part of the topology) with Hub Depth 5
+            iso_stream_cfg(&mut w);
+            w.c.cfg.hub = true;
+            w.to_u0();
+            let s = w.seq[0];
+            w.seq[0] = (s + 1) & 7;
+            let t = Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 2, dir_in: true, nump: 0, sid: 1, ..Default::default() });
+            w.tx[0].hp(&hp_bytes(t.to_dw(), Lcw { seq: s, hub: 5, df: true, ..Default::default() }));
+            w.ack(0, s);
+            w.flush();
             w.end()
         }
         Rule::DeferredBit => {
@@ -803,8 +833,9 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         Rule::BlockHeader | Rule::SyncInterval | Rule::TsSymbols | Rule::SkpBlock | Rule::SdsOrder => return (gen2_neg(rule), w),
         Rule::ScdFormat | Rule::ScdEnd | Rule::ScdOrder | Rule::LbpmFormat | Rule::LbpmFields | Rule::CapMatch | Rule::NegRate => return (negneg::neg_rule(rule), w),
         Rule::DphReplica | Rule::NullCrc | Rule::BlockAlign | Rule::SkpRxEq | Rule::ScramblingMode => return (gen2neg::neg2(rule), w),
+        Rule::BhRecovery => return (bhneg::neg_rule(rule), w),
         Rule::LaneSkew | Rule::OsLanes | Rule::LaneSeed | Rule::ConfigLane | Rule::LaneHeader => return (lanesneg::neg_rule(rule), w),
-        Rule::BertFormat | Rule::BertData | Rule::BertCount | Rule::BertLoop | Rule::LoopExit | Rule::LoopBlocks => return (loopneg::neg_rule(rule), w),
+        Rule::BertFormat | Rule::BertData | Rule::BertCount | Rule::BertLoop | Rule::LoopExit | Rule::LoopBlocks | Rule::LoopSkp => return (loopneg::neg_rule(rule), w),
     };
     (ids, w)
 }

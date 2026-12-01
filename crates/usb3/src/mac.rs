@@ -229,6 +229,9 @@ pub enum Item {
     Lfps2,
     /// Gen 2x2: one lane carries a symbol, the other is in electrical idle (the head and the tail of a stream whose lanes are skewed, or the other lane's PHY still in P2).
     Sym2One(u8, Sym),
+    /// Gen 2: the first symbol of a block (`Sym2(a, b)`: Gen 2x2, only `a` at Gen 2x1) whose block header(s) a line error corrupted: `mask` bits 1:0 = errors in BH0, bits 3:2 in BH1 (0 none,
+    /// 1 a single-bit error that the PHY corrects, 2 an uncorrectable one: the header is invalid), USB3 7.3.12, 7.3.13. Only a channel produces it (`Link::chan`).
+    Sym2Bh(Sym, Sym, u8),
 }
 
 /// Link states (7.5). Substates of Polling / Recovery / Hot Reset are separate variants.
@@ -310,6 +313,11 @@ pub struct Timing {
     pub lb_wait_slave: bool,
     /// Loopback slave: stay in Polling.Idle this many ticks longer before entering Loopback (a slave that is late: the race the entry handshake covers).
     pub lb_slave_late: u64,
+    /// Loopback slave clock tolerance compensation (6.8.4, 7.5.11.3.1; optional): 0 = SKP ordered sets are retransmitted as received, 1 = every one gets one unit added (Gen 1: one SKP OS, Gen 2: four SKP
+    /// symbols), 2 = every one has one unit removed, 3 = alternately add and remove.
+    pub lb_skp: u8,
+    /// The PHY of this Gen 2x2 port associates BH0 and BH1 (7.3.13, optional): one invalid header next to a valid one is a valid header, not an error that takes the port to Recovery.
+    pub bh_assoc: bool,
     /// A master directed to enter Loopback from Recovery (`Mac::set_loopback_master_from_recovery`) goes to Recovery this long after it entered U0.
     pub lb_rec_delay: u64,
     pub skp_interval: u32,
@@ -375,6 +383,8 @@ impl Timing {
             u2_exit_burst: us2(81),
             lb_wait_slave: true,
             lb_slave_late: 0,
+            lb_skp: 0,
+            bh_assoc: false,
             lb_rec_delay: 0,
             skp_interval: 640,
             gen2: true,
@@ -436,6 +446,8 @@ impl Default for Timing {
             u2_exit_burst: 40_500,
             lb_wait_slave: true,
             lb_slave_late: 0,
+            lb_skp: 0,
+            bh_assoc: false,
             lb_rec_delay: 0,
             skp_interval: 354,
             gen2: false,
@@ -495,6 +507,12 @@ pub enum Fault {
     Ss3Bit,
     /// Gen 2 loopback slave: it never retransmits what it receives, every data symbol it sends is idle (rule `U3-B6`: none of its blocks is a block of the master's).
     LoopMute,
+    /// Loopback slave: an invalid SKP ordered set (Gen 1: a single extra SKP symbol, Gen 2: 20 extra SKP symbols, 40 in all) (rule `U3-B7`).
+    LoopSkp,
+    /// Gen 2: the port ignores a block header error that 7.3.12 / 7.3.13 send to Recovery (rule `U3-W6`).
+    BhIgnore,
+    /// Gen 2: the port goes to Recovery on a block header error that the PHY corrects (rule `U3-W6`).
+    BhOverreact,
     /// A port that requested a low power state and ignores its PM_LC_TIMER (it keeps waiting for the LAU / LXU instead of going to Recovery, 7.2.4.2.3; rule `U3-P1`).
     NoPmTimeout,
     /// Dual-lane operation: lane 1 never carries a symbol (a failed lane: Polling.Active cannot complete, the port falls back, Table 7-15).
@@ -523,6 +541,8 @@ pub struct RxPkt {
     pub dl: bool,
     /// The Deferred bit of the link control word (8.3.1: set only by a hub; a deferred data packet header has no payload, 8.12.1.4.3).
     pub df: bool,
+    /// The Hub Depth field of the link control word (valid with DF).
+    pub depth: u8,
 }
 
 /// Counters the testbenches print.
@@ -558,10 +578,25 @@ pub struct Stats {
     pub fallbacks: u32,
     /// Loopback exit handshakes completed (7.5.11.4).
     pub lb_exits: u32,
+    /// Block header errors a PHY corrected (single-bit, or one invalid header next to a valid one with BH0 / BH1 association) and those that took the port to Recovery (7.3.12, 7.3.13).
+    pub bh_soft: u32,
+    pub bh_recoveries: u32,
+}
+
+/// The link control word bits a hub sets on a header packet it forwards (USB3 8.3, Table 8-2, 10.9.4.4.1): Deferred, Delayed, and the Hub Depth field (only valid with DF).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mark {
+    pub df: bool,
+    pub dl: bool,
+    /// The hub depth written with DF (`None`: the stand-in `df_next` value 1).
+    pub depth: Option<u8>,
 }
 
 #[derive(Clone, Debug)]
 struct Slot {
+    /// Delayed bit set by a hub (kept on the first transmission; a resend sets it anyway) and the Hub Depth field written with DF.
+    dl0: bool,
+    depth: u8,
     seq: u8,
     dw: [u32; 3],
     dpp: Option<Vec<u8>>,
@@ -675,7 +710,7 @@ pub struct Mac {
     // skp
     skp_y: u32,
     // link layer
-    tx_pending: VecDeque<(Pkt, Option<Vec<u8>>)>,
+    tx_pending: VecDeque<(Pkt, Option<Vec<u8>>, Mark)>,
     /// Route string of the downstream directed packets a downstream facing port (the host) sends: the device is behind hubs (8.9, README 7.31).
     pub tx_route: u32,
     txbuf: VecDeque<Slot>,
@@ -1003,7 +1038,12 @@ impl Mac {
     }
 
     /// Queue a header packet (and a payload for a data packet header). `false` when the queue is full.
-    pub fn send(&mut self, mut p: Pkt, dpp: Option<Vec<u8>>) -> bool {
+    pub fn send(&mut self, p: Pkt, dpp: Option<Vec<u8>>) -> bool {
+        self.send_marked(p, dpp, Mark::default())
+    }
+
+    /// `send` with the Deferred / Delayed / Hub Depth bits of a hub that forwards the packet.
+    pub fn send_marked(&mut self, mut p: Pkt, dpp: Option<Vec<u8>>, mark: Mark) -> bool {
         if self.tx_pending.len() >= 8 {
             return false;
         }
@@ -1022,7 +1062,7 @@ impl Mac {
                 _ => {}
             }
         }
-        self.tx_pending.push_back((p, dpp));
+        self.tx_pending.push_back((p, dpp, mark));
         true
     }
 
@@ -1268,10 +1308,37 @@ impl Mac {
         }
     }
 
+    /// A block header error on the line (7.3.12 Gen 2x1, 7.3.13 Gen 2x2; `mask` as in `Item::Sym2Bh`). A single-bit error is corrected by the PHY and counted (Soft Error Count); at Gen 2x1 a
+    /// two-bit error, at Gen 2x2 both headers invalid, or one invalid header without BH0 / BH1 association (`Timing::bh_assoc`), takes a port in U0 to Recovery.
+    fn bh_rx(&mut self, mask: u8) {
+        let (e0, e1) = (mask & 3, (mask >> 2) & 3);
+        let x2 = self.rx.x2;
+        let recover = if x2 { e0 == 2 && e1 == 2 || (e0 == 2 || e1 == 2) && !self.cfg.bh_assoc } else { e0 == 2 };
+        let corrected = !recover && (e0 != 0 || (x2 && e1 != 0));
+        if corrected {
+            self.stats.bh_soft += 1;
+        }
+        let go = match self.fault {
+            Fault::BhIgnore => false,
+            Fault::BhOverreact => recover || corrected,
+            _ => recover,
+        };
+        if go && self.st == L::U0 && self.want_recovery.is_none() {
+            self.stats.bh_recoveries += 1;
+            self.want_recovery = Some("block header error");
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------------------------------------
     /// One tick: consume the item received this tick, produce the item to transmit.
     pub fn tick(&mut self, rx: Item, far_term: bool) -> Item {
         self.now += 1;
+        let rx = if let Item::Sym2Bh(a, b, m) = rx {
+            self.bh_rx(m);
+            if self.rx.x2 { Item::Sym2(a, b) } else { Item::Sym(a) }
+        } else {
+            rx
+        };
         if self.rx_hold && self.hold_until != 0 && self.now >= self.hold_until {
             self.rx_hold = false;
             self.hold_until = 0;
@@ -1283,13 +1350,13 @@ impl Mac {
                 self.lfps_rx_note(false);
                 self.lb_rx(s);
             }
-            // Gen 2x2 loopback: every lane is looped back on its own (7.5.11.2)
-            Item::Sym2(a, b) if self.st == L::LoopActive && self.cfg.gen2 => {
+            // Gen 2x2 and Gen 1x2 loopback: every lane is looped back on its own (7.5.11.2)
+            Item::Sym2(a, b) if self.st == L::LoopActive => {
                 self.lfps_rx_note(false);
                 self.lb_rx2(0, a);
                 self.lb_rx2(1, b);
             }
-            Item::Sym2One(l, s) if self.st == L::LoopActive && self.cfg.gen2 => {
+            Item::Sym2One(l, s) if self.st == L::LoopActive => {
                 self.lfps_rx_note(false);
                 self.lb_rx2(usize::from(l != 0), s);
             }
@@ -1310,6 +1377,7 @@ impl Mac {
                 self.lfps_rx_note(false);
                 self.rx.push_lane(l as usize, s, self.now);
             }
+            Item::Sym2Bh(..) => unreachable!("converted at the top of tick"),
             Item::Lfps | Item::Lfps2 => {
                 self.lfps_rx_note(true);
                 self.rx.reset();
@@ -1616,7 +1684,7 @@ impl Mac {
                     self.rx_hold = true;
                     self.hold_until = self.now + self.dn_hold;
                 }
-                self.rx_q.push_back(RxPkt { pkt, class: class as u8, dpp: None, dl: p.lcw.dl, df: p.lcw.df });
+                self.rx_q.push_back(RxPkt { pkt, class: class as u8, dpp: None, dl: p.lcw.dl, df: p.lcw.df, depth: p.lcw.hub });
                 if is_dp && !p.lcw.df {
                     self.awaiting_dpp = Some((pkt, true));
                 } else if let Pkt::Lmp(_) | Pkt::Itp { .. } = pkt {
@@ -1849,7 +1917,7 @@ impl Mac {
             L::PollActive => {
                 if self.ts_consec >= 8 && self.tx.is_empty() {
                     // the Loopback bit of the TS2 link function (Table 6-6 bit 2) of a port directed to be the loopback master (7.5.11)
-                    self.tx_linkfn = if self.lb.master_req && (self.cfg.gen2 || !self.x2_on) { 4 } else { 0 };
+                    self.tx_linkfn = if self.lb.master_req { 4 } else { 0 };
                     self.set(L::PollConfig);
                     return self.run(far_term);
                 }
@@ -2274,7 +2342,7 @@ impl Mac {
             // a TS2 whose identifier symbols are TS1's D10.2
             self.send_ts(false, self.tx_linkfn);
         } else {
-            let lb = two && self.lb.master_req && (self.cfg.gen2 || !self.x2_on);
+            let lb = two && self.lb.master_req;
             let lf = self.tx_linkfn | if two && self.disable_scrambling { 8 } else { 0 } | if lb { 4 } else { 0 };
             self.send_ts(two, lf);
         }
@@ -2324,7 +2392,7 @@ impl Mac {
                 self.replay_pre_u0();
                 return true;
             }
-            if (self.cfg.gen2 || !self.x2_on) && lf & 1 == 0 {
+            if lf & 1 == 0 {
                 // Polling.Idle and Recovery.Idle (7.5.10.5.2) exit to Loopback: as the master when directed, as the slave when the partner's TS2 had the Loopback bit (7.5.4.10.2)
                 if self.lb.master_req {
                     self.lb_enter(true);
@@ -2610,7 +2678,7 @@ impl Mac {
         if self.next_tx_idx >= self.txbuf.len() {
             // the first pending packet whose credit class has a free Tx header buffer (four unacknowledged per class)
             let mut pick = None;
-            for (i, (pkt, _)) in self.tx_pending.iter().enumerate() {
+            for (i, (pkt, _, _)) in self.tx_pending.iter().enumerate() {
                 let c = self.class_of(pkt) as usize;
                 if self.txbuf.iter().filter(|s| s.class as usize == c).count() < self.ncred as usize {
                     pick = Some(i);
@@ -2618,7 +2686,7 @@ impl Mac {
                 }
             }
             let Some(i) = pick else { return false };
-            let (pkt, dpp) = self.tx_pending.remove(i).unwrap();
+            let (pkt, dpp, mark) = self.tx_pending.remove(i).unwrap();
             let class = self.class_of(&pkt);
             let mut seq = self.tx_seq;
             self.n_hp += 1;
@@ -2626,8 +2694,10 @@ impl Mac {
             if self.fault == Fault::SeqSkip(self.n_hp) {
                 seq = (seq + 1) & self.smask;
             }
-            let df = std::mem::take(&mut self.df_next);
-            self.txbuf.push_back(Slot { seq, dw: pkt.to_dw(), dpp: if df { None } else { dpp }, resent: false, sent_u0: false, class, df });
+            let stand_in = std::mem::take(&mut self.df_next);
+            let df = stand_in || mark.df;
+            let depth = if stand_in { 1 } else { mark.depth.unwrap_or(1) };
+            self.txbuf.push_back(Slot { seq, dw: pkt.to_dw(), dpp: if df { None } else { dpp }, resent: false, sent_u0: false, class, df, dl0: mark.dl, depth });
             self.tx_seq = (seq + 1) & tm;
         }
         let i = self.next_tx_idx;
@@ -2645,7 +2715,7 @@ impl Mac {
         self.txbuf[i].sent_u0 = true;
         self.next_tx_idx += 1;
         let s = self.txbuf[i].clone();
-        let lcw = Lcw { seq: s.seq, hub: u8::from(s.df), dl: s.resent, df: s.df };
+        let lcw = Lcw { seq: s.seq, hub: if s.df { s.depth } else { 0 }, dl: s.resent || s.dl0, df: s.df };
         let mut b = if self.splus() { hp_bytes_ssp(s.dw, lcw) } else { hp_bytes(s.dw, lcw) };
         if !s.resent {
             if self.fault == Fault::BadCrc16(self.n_hp) {

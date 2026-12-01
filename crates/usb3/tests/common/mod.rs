@@ -26,6 +26,9 @@ pub struct W {
     pub corrupt: [Option<u16>; 2],
     /// Send LFPS on a direction instead of symbols (a Warm Reset burst while the other direction runs).
     pub force_lfps: [bool; 2],
+    /// Gen 1 Disable Scrambling: the link function of each direction's TS2, and whether the direction really sends its data symbols unscrambled.
+    pub lf1: [u8; 2],
+    pub scr1: [bool; 2],
 }
 
 pub const TSEQ_SETS: u32 = 3;
@@ -45,6 +48,8 @@ impl W {
             cred: [0; 2],
             corrupt: [None; 2],
             force_lfps: [false; 2],
+            lf1: [0; 2],
+            scr1: [false; 2],
         }
     }
 
@@ -132,8 +137,9 @@ impl W {
                 self.tx[d].ts(false, 0);
             }
             for _ in 0..24 {
-                self.tx[d].ts(true, 0);
+                self.tx[d].ts(true, self.lf1[d]);
             }
+            self.tx[d].set_scr_off(self.scr1[d]);
             for _ in 0..24 {
                 self.tx[d].idle();
             }

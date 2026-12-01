@@ -59,7 +59,7 @@
 //  24 the first Gen 2 bulk IN payload ends in DPPABORT although its CRC-32 is good        U3-G7   (Gen 2)
 //  26 two SKP ordered sets within 128 TSEQ in Polling.RxEQ                                U3-G9   (Gen 2)
 //  78 after answering a host-initiated Ux exit the device sends nothing in Recovery          U3-P13  (host: +USB3_NOUXTIMER +USB3_UXEXIT=us)
-//  79 the device keeps scrambling its data blocks although the host's TS2 had Disable Scrambling  U3-G10 (Gen 2, host: +USB3_NOSCR)
+//  79 the device keeps scrambling its data although the host's TS2 had Disable Scrambling      U3-G10 (Gen 1 and Gen 2, host: +USB3_NOSCR)
 //  80 the device (LAU sender) answers an exit LFPS before its PM_ENTRY_TIMER ran out         U3-P14  (host: +USB3_NOLPMA)
 //  27 an extra TxStartBlock in the middle of a data block                                  U3-PIPE-9 (Gen 2)
 //  28 TxElecIdle is deasserted before the PhyStatus of the rate change                    U3-PIPE-10
@@ -89,6 +89,7 @@ module usb3_dev_pipe #(
   parameter integer CAP2     = 1,          // with NEG: highest PHY capability is Gen 2x1 (0: Gen 1x1, falls back to Gen 1)
   parameter integer X2       = 0,          // with NEG: the highest PHY capability is dual-lane (Table 7-13 b6): with CAP2 0 Gen 1x2
   parameter integer LOOP_LATE = 0,        // a loopback slave stays in Polling.Idle this many cycles longer before Loopback.Active (the race of README 7.16)
+  parameter integer ISO_PKTS = 2,          // data packets per isochronous IN service interval (8.12.6.1: more than two take several ACK TPs; the last packet is 40 bytes, the others 1024)
   parameter integer FB       = 0           // with NEG: a Polling.Active / Configuration / Idle timeout of a Gen 2x2 port goes to Polling.PortMatch with the next capability of Table 7-15 (Gen 2x1)
 ) (
   input  logic        pclk,
@@ -263,7 +264,7 @@ module usb3_dev_pipe #(
   integer     lb_rd, lb_wr, lb_cnt, lb_wptr, lb_rptr;
   logic       in_inflight, out_nrdy, in_nrdy;
   // stream endpoint 2 (device IN Stream Protocol State Machine: 0 Disabled, 1 Idle, 2 Start Stream, 3 Move Data) and isochronous endpoint 3
-  integer     sp_state, sp_cs, sp_n, iso_n, iso_cur;
+  integer     sp_state, sp_cs, sp_n, iso_n, iso_cur, iso_left, iso_p, iso_nseq;   // iso_left: packets still to send for the ACK TP being served, iso_p: the next packet number, iso_nseq: Seq of the next ACK TP of the interval
   // isochronous OUT endpoint 4 (Table 8-35): next expected sequence number, discard the rest of the interval, packets accepted, byte sum
   logic [4:0] io_expect;
   logic       io_skip;
@@ -738,7 +739,7 @@ module usb3_dev_pipe #(
       if (s[9] && s[7:0] == K_COM) t_lfsr = 16'hffff;
       else if (s[9] && s[7:0] == K_SKP) begin end
       else begin
-        if (!s[9] && s[8]) o = s[7:0] ^ lfsr_mask(t_lfsr);
+        if (!s[9] && s[8] && !(ts_last_lf[3] && fault != 7'd79)) o = s[7:0] ^ lfsr_mask(t_lfsr);   // Gen 1 Disable Scrambling: the host's TS2 had bit 3 (7.5.4.10.1)
         t_lfsr = lfsr_adv(t_lfsr);
       end
       tx_data <= o;
@@ -861,14 +862,14 @@ module usb3_dev_pipe #(
       if (s[9] && s[7:0] == K_COM) t_lfsr = 16'hffff;
       else if (s[9] && s[7:0] == K_SKP) begin end
       else begin
-        if (!s[9] && s[8]) o = s[7:0] ^ lfsr_mask(t_lfsr);
+        if (!s[9] && s[8] && !(ts_last_lf[3] && fault != 7'd79)) o = s[7:0] ^ lfsr_mask(t_lfsr);
         t_lfsr = lfsr_adv(t_lfsr);
       end
       o1 = s1[7:0];
       if (s1[9] && s1[7:0] == K_COM) t_lfsr1 = 16'h8000;
       else if (s1[9] && s1[7:0] == K_SKP) begin end
       else begin
-        if (!s1[9] && s1[8]) o1 = s1[7:0] ^ lfsr_mask(t_lfsr1);
+        if (!s1[9] && s1[8] && !(ts_last_lf[3] && fault != 7'd79)) o1 = s1[7:0] ^ lfsr_mask(t_lfsr1);
         t_lfsr1 = lfsr_adv(t_lfsr1);
       end
       if (u_type == U_IDLE && fault == 6'd60) begin
@@ -1142,8 +1143,8 @@ module usb3_dev_pipe #(
     integer k, n;
     logic last;
     begin
-      last = !iso_two || p == 1;
-      n = (iso_two && p == 1) ? 40 : 1024;
+      last = (p + 1 == ISO_PKTS);
+      n = last ? 40 : 1024;
       for (k = 0; k < n; k = k + 1) tx_dpp[k] = iso_cur * 13 + k + (p << 7);
       queue_dp((fault == 6'd16 && p == 1) ? 5'd2 : p[4:0], 3, 1, n, (fault == 6'd17 && last) ? 1'b0 : last);
       finish_dpp_crc();
@@ -1332,9 +1333,13 @@ module usb3_dev_pipe #(
           stream_ack(d1, d2);
         end else if (sub == 4'd1 && ep == 3 && dir) begin
           // isochronous IN: the data packets of one service interval (8.12.6.1)
-          if (configured && nump != 0 && seq == 0 && !rty) begin
-            iso_cur = iso_n; iso_n = iso_n + 1; iso_two = (nump >= 2); iso_more = iso_two;
-            iso_make_dp(0);
+          if (configured && nump != 0 && seq == iso_nseq && !rty) begin
+            // the interval's ACK TPs: Seq Num[i+1] = Seq Num[i] + NumP[i]; this one asks for min(NumP, packets left) packets starting at its Seq
+            if (iso_nseq == 0) iso_cur = iso_n;
+            iso_p = seq;
+            iso_left = (nump < ISO_PKTS - seq) ? nump : ISO_PKTS - seq;
+            if (seq + iso_left == ISO_PKTS) begin iso_n = iso_n + 1; iso_nseq = 0; end else iso_nseq = seq + iso_left;
+            iso_make_dp(iso_p); iso_p = iso_p + 1; iso_left = iso_left - 1; iso_more = (iso_left > 0);
           end
         end else if (sub == 4'd7) begin
           // PING: PING_RESPONSE copying Direction and Endpoint Number (8.5.7)
@@ -1376,7 +1381,7 @@ module usb3_dev_pipe #(
             end else if (rx_dpp[0] == 8'h00 && req == 8'd5) begin
               addr_pending = 1; new_addr = wval[6:0];
             end else if (rx_dpp[0] == 8'h00 && req == 8'd9) begin
-              configured = (wval[7:0] != 0); so_state = 0; so_seq = 0; so_pk = 0; so_sum = 0; so_erdy_due = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
+              configured = (wval[7:0] != 0); so_state = 0; so_seq = 0; so_pk = 0; so_sum = 0; so_erdy_due = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; iso_left = 0; iso_nseq = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
               out_expect = 0; in_next = 0; in_inflight = 0; lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0; out_nrdy = 0; in_nrdy = 0;
             end else if (rx_dpp[0] == 8'h00 && (req == 8'h30 || req == 8'h31)) begin
             end else if (rx_dpp[0] == 8'h00 && req == 8'd3 && (wval == 16'd48 || wval == 16'd49)) begin
@@ -1575,7 +1580,7 @@ module usb3_dev_pipe #(
         lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0;
       end
       configured = 0; ctl_stage = 0; out_expect = 0; in_next = 0; in_inflight = 0; out_nrdy = 0;
-      func_wake_en = 0; wake_notif_pend = 0; u1_en = 0; u2_en = 0; so_state = 0; so_seq = 0; so_pk = 0; so_sum = 0; so_erdy_due = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
+      func_wake_en = 0; wake_notif_pend = 0; u1_en = 0; u2_en = 0; so_state = 0; so_seq = 0; so_pk = 0; so_sum = 0; so_erdy_due = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; iso_left = 0; iso_nseq = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
     end
   endtask
 
@@ -1874,7 +1879,7 @@ module usb3_dev_pipe #(
       if (k && d == K_COM) r_lfsr = 16'hffff;
       else if (k && d == K_SKP) begin end
       else begin
-        if (!k) dv = d ^ lfsr_mask(r_lfsr);
+        if (!k && !ts_last_lf[3]) dv = d ^ lfsr_mask(r_lfsr);
         r_lfsr = lfsr_adv(r_lfsr);
       end
       rx_core(k, d, dv);
@@ -1963,13 +1968,13 @@ module usb3_dev_pipe #(
       if (lane == 0) begin
         if (k && d == K_COM) r_lfsr0 = 16'hffff;
         else if (k && d == K_SKP) begin end
-        else begin if (!k) dv = d ^ lfsr_mask(r_lfsr0); r_lfsr0 = lfsr_adv(r_lfsr0); end
+        else begin if (!k && !ts_last_lf[3]) dv = d ^ lfsr_mask(r_lfsr0); r_lfsr0 = lfsr_adv(r_lfsr0); end
         if (rf0_n >= 16) begin rf0_r = (rf0_r + 1) % 16; rf0_n = rf0_n - 1; end
         rf0[rf0_w] = {k, d, dv}; rf0_w = (rf0_w + 1) % 16; rf0_n = rf0_n + 1;
       end else begin
         if (k && d == K_COM) r_lfsr1 = 16'h8000;
         else if (k && d == K_SKP) begin end
-        else begin if (!k) dv = d ^ lfsr_mask(r_lfsr1); r_lfsr1 = lfsr_adv(r_lfsr1); end
+        else begin if (!k && !ts_last_lf[3]) dv = d ^ lfsr_mask(r_lfsr1); r_lfsr1 = lfsr_adv(r_lfsr1); end
         if (rf1_n >= 16) begin rf1_r = (rf1_r + 1) % 16; rf1_n = rf1_n - 1; end
         rf1[rf1_w] = {k, d, dv}; rf1_w = (rf1_w + 1) % 16; rf1_n = rf1_n + 1;
       end
@@ -2170,8 +2175,7 @@ module usb3_dev_pipe #(
         end else if (pm_state == 4) begin
           if (cyc - pm_t > 3000) want_rec = 1;   // PM_LC_TIMER
         end else if (iso_more && !tx_pend && !out_valid && got_adv && remote_credit > 0) begin
-          iso_more = 0;
-          iso_make_dp(1);
+          iso_make_dp(iso_p); iso_p = iso_p + 1; iso_left = iso_left - 1; iso_more = (iso_left > 0);
         end else if (sp_erdy_due && sp_state == 1 && !tx_pend && !out_valid && got_adv && remote_credit > 0) begin
           stream_propose();
         end else if (so_erdy_due && (so_state == 1 || (fault == 6'd55 && so_state == 0)) && !tx_pend && !out_valid && got_adv && remote_credit > 0) begin
@@ -2491,7 +2495,7 @@ module usb3_dev_pipe #(
     in_inflight_seq = 0; in_inflight_len = 0; in_inflight_off = 0;
     so_state = 0; so_cs = 0; so_n = 0; so_ready = 0; so_seq = 0; so_erdy_due = 0; so_run = 0; so_pk = 0; so_sum = 0; so_retry_done = 0; so_f56 = 0;
     for (k_i = 0; k_i < 8; k_i = k_i + 1) q_df[k_i] = 0;
-    io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0; sp_state = 0; sp_cs = 0; sp_n = 0; iso_n = 0; iso_cur = 0; sp_ready = 0; sp_seq = 0; sp_erdy_due = 0; iso_more = 0; iso_two = 0;
+    io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0; sp_state = 0; sp_cs = 0; sp_n = 0; iso_n = 0; iso_cur = 0; sp_ready = 0; sp_seq = 0; sp_erdy_due = 0; iso_more = 0; iso_two = 0; iso_left = 0; iso_p = 0; iso_nseq = 0;
     fault1_done = 0; fault2_done = 0; fault3_done = 0; fault4_done = 0; fault5_done = 0; ever_u0 = 0;
     tx_linkfn = 0; tx_ts_bad = 0; tx_dpp_len = 0; tx_dpp_crc = 0; lcq_n = 0; ux_kind = 0; n_ts2 = 0;
     ev_hp = 0; ev_lc = 0; ev_dpp = 0; rx_dpp_end_ok = 0; ts_seen_any = 0; ts_consec = 0; first_seen = 0; after_first = 0; idle_consec = 0;

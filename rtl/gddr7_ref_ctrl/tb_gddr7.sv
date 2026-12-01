@@ -815,7 +815,7 @@ module tb;
   int RCKEN_N = (4 + T_RCK2LZ > 6) ? 4 + T_RCK2LZ : 6;   // RCKEN of the sequences: the tRCK_ST limit (+3 under +GDDR7_RCK_DEFECT: a late drive must not also eat the static preamble)
   localparam int RSTOP = 12;                                       // RCKSTOP_LAT (MR9 OP[11:9] = 001B)
   localparam int RLS = 2;                                          // RCK_LS (MR9 OP2)
-  localparam int RSP2ST = (T_RCKSP2ST > RSTOP - T_RCK2LZ_FLOOR) ? T_RCKSP2ST : RSTOP - T_RCK2LZ_FLOOR;   // tRCKSP2ST(min), Figure 87 notes 2 / 3 (defined here)
+  localparam int RSP2ST = RSTOP - T_RCK2LZ_FLOOR;   // tRCKSP2ST(min), Figure 87 notes 2 / 3 (defined here): the static postamble of the stopped RCK meets the static preamble of the next start
 
   function automatic int mr9v(input int mode, input int rcken);
     return mode | (1 << 2) | ((rcken - 6) << 3) | (1 << 9);

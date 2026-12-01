@@ -72,7 +72,6 @@ fn main() {
     p("T_LTRTR", t.tltrtr);
     p("T_IRD2IRD", t.tird2ird);
     p("T_RCK_HS_MIN", t.rck_hs_min);
-    p("T_RCKSP2ST", t.trcksp2st);
     p("T_RCK2LZ", t.rck2lz);
     p("T_RCK2LZ_FLOOR", t.rck_lz_ps / t.tck4_ps as i64);
     p("T_TCK4_PS", t.tck4_ps as i64);

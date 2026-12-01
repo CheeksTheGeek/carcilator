@@ -188,8 +188,7 @@ pub struct Profile {
     pub rcken_min: u32,
     /// tRCK_HS(min) in nCK4 (the high-speed preamble length the RCK needs)
     pub rck_hs_min: i64,
-    /// tRCKSP2ST(min) (nCK4), tRCK2LZ (ns), tRCK2HZ(max) (ns) and tMODRCK (nCK4): blank cells of Table 150 / Table 88, defined here.
-    pub trcksp2st: i64,
+    /// tRCK2LZ (ns), tRCK2HZ(max) (ns) and tMODRCK (nCK4): blank cells of Table 150 / Table 88, defined here.
     pub rck2lz_ns: f64,
     pub rck2hz_ns: f64,
     pub tmodrck: i64,
@@ -248,7 +247,6 @@ impl Profile {
             capar2err_min: 2,
             rcken_min: 6,
             rck_hs_min: 2,
-            trcksp2st: 4,
             rck2lz_ns: 2.0,
             rck2hz_ns: 2.0,
             tmodrck: 16,
@@ -354,7 +352,6 @@ pub struct Timings {
     pub tltrtr: i64,
     pub tird2ird: i64,
     pub rck_hs_min: i64,
-    pub trcksp2st: i64,
     pub rck2lz: i64,
     pub rck2hz: i64,
     pub tmodrck: i64,
@@ -424,7 +421,6 @@ impl Timings {
             tltrtr: p.tltrtr,
             tird2ird: p.tird2ird,
             rck_hs_min: p.rck_hs_min,
-            trcksp2st: p.trcksp2st,
             rck2lz: r(p.rck2lz_ns),
             rck2hz: r(p.rck2hz_ns),
             tmodrck: p.tmodrck,

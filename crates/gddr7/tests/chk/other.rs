@@ -1109,7 +1109,7 @@ fn rck_restart(delta: i64) -> RckRun {
     };
     let c0 = b.cyc + 3;
     let c2 = one(&mut b, c0);
-    let min = tm.trcksp2st.max(stop_lat - tm.rck_lz_ps / tm.tck4_ps as i64);
+    let min = stop_lat - tm.rck_lz_ps / tm.tck4_ps as i64;
     one(&mut b, c2 + min + delta);
     b.nop_frames(stop_lat + 20);
     (rules(&mut b), b.dev.rck_segments().to_vec())
@@ -1246,6 +1246,35 @@ fn tcate_echo(pause: u64) -> Option<usize> {
     (0..80).find(|&i| b.outlog.get(&(2 * (start + i as i64))).is_some_and(|o| o.dq_oe & 0x3ff != 0))
 }
 
+/// The echo of CA training after a sleep exit with SLX2CAT (MR0 OP5 = 0B) starts tSLX_CAT after the exit (§5.2, Figure 25): the idx = 3 samples are at
+/// exit + 62 ps (the first rising edge after the exit) + 250 ps x (4 j - 1) + `pause`.
+fn tslx_cat_echo(pause: u64) -> Option<usize> {
+    let mut b = fresh_d(250, &[], None);
+    b.nop_frames(10);
+    let tm = b.dev.timings().clone();
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sle);
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    let tck4 = tm.tck4_ps;
+    let start = enter + tm.tsleep as u64 * tck4;
+    b.advance(start - b.t);
+    b.pins.ca[0] = Level::M1;
+    b.eval();
+    b.advance((tm.tslx * tck4 as i64) as u64);
+    b.pins.ca[0] = Level::P1;
+    b.eval();
+    b.advance(pause);
+    let first = b.n;
+    for i in 0..140 {
+        let mut ca = [Level::M1; 5];
+        ca[i % 5] = Level::P1;
+        ca[(i + 2) % 5] = Level::P1;
+        b.cycle(ca);
+    }
+    (0..140).find(|&i| b.outlog.get(&(2 * (first + i as i64))).is_some_and(|o| o.dq_oe & 0x3ff != 0))
+}
+
 pub fn item3(cov: &mut Cover) {
     pair(cov, Rule::tDCC, -1, &tdcc);
     pair(cov, Rule::tDQE_POST, -1, &tdqe_post);
@@ -1258,5 +1287,10 @@ pub fn item3(cov: &mut Cover) {
     let expect = 39 + 4 * 4;
     assert!((expect..=expect + 2).contains(&at), "first echoed cycle {at}, expected about {expect}");
     assert_eq!(before, at, "a sample 1 ps before tCATE is not echoed: the first echoed group is the same one");
+    // tSLX_CAT = 20 ns: pause 188 puts the idx = 3 sample of j = 20 exactly on the limit (echoed), 187 one ps before it (not echoed: the next group is the first)
+    assert_eq!(Bench::new(cfg(250)).dev.timings().tslx_cat_ps, 20_000);
+    let (e187, e188, e189) = (tslx_cat_echo(187).unwrap(), tslx_cat_echo(188).unwrap(), tslx_cat_echo(189).unwrap());
+    assert_eq!(e188, e189, "a sample on or after the limit is echoed");
+    assert_eq!(e187, e188 + 4, "a sample 1 ps before tSLX_CAT is not echoed: the next group is the first");
     cov.pos(Rule::tDCC);
 }

@@ -137,7 +137,7 @@ rules! {
     tRCKSTRT2RD => ("tRCKSTRT2RD", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 notes 5, 8"),
     tRCKST2SP => ("tRCKST2SP", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88: RCKEN + RCK_LS + tRCK_HS(min)"),
     tRD2RCKSTOP => ("tRD2RCKSTOP", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 5: RL + DQERL + BL/8 + tRCKPST(min) - RCKSTOP_LAT, tRCKPST(min) = 2 nCK4"),
-    tRCKSP2ST => ("tRCKSP2ST", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 6, Table 77 note 4; Figure 87 notes 2 / 3 (p.172): the static postamble of the stopped RCK overlaps the static preamble of the next start at the minimum: max(profile, RCKSTOP_LAT - floor(tRCK2LZ / tCK4)) (vendor cell, defined here)"),
+    tRCKSP2ST => ("tRCKSP2ST", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 6, Table 77 note 4; Figure 87 notes 2 / 3 (p.172): the static postamble of the stopped RCK overlaps the static preamble of the next start at the minimum: RCKSTOP_LAT - floor(tRCK2LZ / tCK4) (the vendor cell is defined here by that figure; a fixed profile minimum would be dominated by it)"),
     tRCKSTOP2MRS => ("tRCKSTOP2MRS", Core, "JESD239F §10 Table 150 (p.302): RCKSTOP_LAT + 2"),
     tRCKSTRT2MRS => ("tRCKSTRT2MRS", Core, "JESD239F §10 Table 150 (p.302): RCKEN + 2"),
     tRCKSTOP2PDE => ("tRCKSTOP2PDE", Core, "JESD239F §10 Table 150 (p.296): RCKSTOP_LAT + 2"),

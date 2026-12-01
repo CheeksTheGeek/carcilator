@@ -32,7 +32,6 @@ param.tltltr|param:tltltr
 param.tltrtr|param:tltrtr
 param.tird2ird|param:tird2ird
 param.rck_hs_min|param:rck_hs_min
-param.trcksp2st|param:trcksp2st
 param.rck2lz|param:rck2lz
 param.rck2hz|param:rck2hz
 param.tmodrck|param:tmodrck

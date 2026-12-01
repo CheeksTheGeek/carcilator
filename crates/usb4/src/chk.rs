@@ -113,6 +113,7 @@ pub struct Stats {
     pub tunneled: u64,
     pub ctrl: u64,
     pub acks: u64,
+    pub followups: u64,
 }
 
 pub struct Checker {
@@ -255,6 +256,11 @@ impl Checker {
         self.proto.tmu_mode(link, m);
     }
 
+    /// Time synchronization of the Link is off (or never was enabled).
+    pub fn tmu_off(&mut self, link: usize) {
+        self.proto.tmu_off(link);
+    }
+
     pub fn declare_path(&mut self, link: usize, dir: Dir, hop: u8, p: Proto) {
         self.declared.insert((link, dir, hop), p);
         let h = self.hops.entry((link, dir, hop)).or_default();
@@ -330,6 +336,7 @@ impl Checker {
             }
             Class::Tunneled => self.tunneled(link, dir, &p),
             Class::Tmu => {
+                self.stats.followups += 1;
                 for (r, m) in self.proto.tmu_pkt(t, link, dir, &p) {
                     self.v(r, m);
                 }

@@ -194,3 +194,89 @@ fn follow_up_packet_roundtrip() {
     assert!(!tmu::tmu_enable_allowed(true, true, false));
     let _ = Tlp::idle();
 }
+
+#[test]
+fn time_sync_accumulates_over_three_hops() {
+    // host - r1 - r2 - r3: every Link runs Enhanced Uni-Directional; the Host Router time at r3 is its local time plus the offsets of the three Links (Equation 7-12), within the
+    // 8 ns resolution of each time stamp
+    let clocks = [clk(0.0, 0.0), clk(10.0, 1_000_000.0), clk(-12.0, -500_000.0), clk(3.0, 700_000.0)];
+    let mut offs = [0.0f64; 3];
+    for i in 0..3 {
+        let mut h = Handshake::new(clocks[i], clocks[i + 1], 80.0 + 10.0 * i as f64, Mode::Enhanced { dir_switch_n: 4 });
+        for k in 0..12u64 {
+            h.run(1_000_000 + k * 10_000_000);
+        }
+        // the offset was estimated at the last handshake time: express it at that instant
+        offs[i] = h.offset_est;
+    }
+    let t = 1_000_000 + 11 * 10_000_000;
+    let host = clocks[0].local_ns(t);
+    let est = clocks[3].local_ns(t) + offs.iter().sum::<f64>();
+    assert!((est - host).abs() <= 3.0 * 16.0, "estimate {est} host {host}");
+}
+
+#[test]
+fn nhi_frame_mode_padding_and_single_buffer() {
+    let mut n = nhi::Nhi::new(1);
+    n.tx[0] = nhi::TxRing { enabled: true, raw: false, hop: 12, base: 0x1000, size: 4, max_payload: 256, ..Default::default() };
+    n.rx[0] = nhi::RxRing { enabled: true, raw: false, hop: 12, base: 0x2000, size: 4, sof_mask: 1 << 1, eof_mask: 1 << 2, buf_size: 64, ..Default::default() };
+    n.mem.write(0x8000, &[1, 2, 3, 4, 5]);
+    n.post_tx(0, nhi::TxDesc { addr: 0x8000, len: 5, eof_pdf: 2, sof_pdf: 1, rs: true, ..Default::default() });
+    n.post_rx(0, nhi::RxDesc::posted(0x9000, 0));
+    let pk = n.tx_run(0);
+    assert_eq!(pk.len(), 1, "a Frame in one packet is an End of Frame packet");
+    assert_eq!(pk[0].pdf, 2);
+    assert_eq!(pk[0].payload.len(), 12, "5 bytes padded to 8 plus the CRC");
+    assert!(n.rx_packet(&pk[0]));
+    assert_eq!(n.mem.read(0x9000, 5), [1, 2, 3, 4, 5]);
+    // a Frame larger than the Data Buffer sets Buffer Overflow (12.4.2.1)
+    n.mem.write(0xa000, &vec![7u8; 100]);
+    n.post_tx(0, nhi::TxDesc { addr: 0xa000, len: 100, eof_pdf: 2, sof_pdf: 1, rs: true, ..Default::default() });
+    n.post_rx(0, nhi::RxDesc::posted(0xb000, 0));
+    for p in n.tx_run(0) {
+        n.rx_packet(&p);
+    }
+    let w2 = n.mem.read_dw(0x2000 + 16 + 8);
+    assert_eq!((w2 >> 22) & 1, 1, "Buffer Overflow");
+}
+
+#[test]
+fn nhi_interrupts_and_disabled_rings() {
+    let mut n = nhi::Nhi::new(1);
+    n.tx[0] = nhi::TxRing { enabled: true, raw: true, hop: 5, base: 0x1000, size: 4, ..Default::default() };
+    n.rx[0] = nhi::RxRing { enabled: true, raw: true, hop: 5, base: 0x2000, size: 4, buf_size: 256, ..Default::default() };
+    n.mem.write(0x8000, &[1, 2, 3, 4]);
+    n.post_tx(0, nhi::TxDesc { addr: 0x8000, len: 4, eof_pdf: 3, rs: true, ie: false, ..Default::default() });
+    let pk = n.tx_run(0);
+    assert_eq!(n.tx[0].irqs, 0, "no interrupt without the Interrupt Enable bit");
+    n.post_tx(0, nhi::TxDesc { addr: 0x8000, len: 4, eof_pdf: 3, rs: true, ie: true, ..Default::default() });
+    n.tx_run(0);
+    assert_eq!(n.tx[0].irqs, 1);
+    n.rx[0].enabled = false;
+    n.post_rx(0, nhi::RxDesc::posted(0x9000, 0));
+    assert!(!n.rx_packet(&pk[0]), "a disabled Receive Ring discards the packet");
+    n.rx[0].enabled = true;
+    assert!(n.rx_packet(&pk[0]));
+    assert_eq!(n.rx[0].irqs, 1);
+}
+
+#[test]
+fn nhi_several_rings_in_parallel() {
+    let mut n = nhi::Nhi::new(3);
+    for r in 0..3usize {
+        n.tx[r] = nhi::TxRing { enabled: true, raw: true, hop: 10 + r as u8, base: 0x1000 + 0x100 * r as u64, size: 4, ..Default::default() };
+        n.rx[r] = nhi::RxRing { enabled: true, raw: true, hop: 10 + r as u8, base: 0x2000 + 0x100 * r as u64, size: 4, buf_size: 256, ..Default::default() };
+        n.post_rx(r, nhi::RxDesc::posted(0x9000 + 0x100 * r as u64, 0));
+        n.mem.write(0x8000 + 0x100 * r as u64, &[r as u8 + 1; 8]);
+        n.post_tx(r, nhi::TxDesc { addr: 0x8000 + 0x100 * r as u64, len: 8, eof_pdf: 3, rs: true, ..Default::default() });
+    }
+    for r in 0..3usize {
+        for p in n.tx_run(r) {
+            assert_eq!(p.hop, 10 + r as u8);
+            assert!(n.rx_packet(&p));
+        }
+    }
+    for r in 0..3usize {
+        assert_eq!(n.mem.read(0x9000 + 0x100 * r as u64, 8), vec![r as u8 + 1; 8]);
+    }
+}

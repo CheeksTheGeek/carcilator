@@ -182,3 +182,18 @@ impl BwAlloc {
         self.allocated
     }
 }
+
+/// An AUX request as bytes: a native read of `n` bytes at `addr` (`dp::aux::Req`).
+pub fn aux_native_read(addr: u32, n: usize) -> Vec<u8> {
+    ::dp::aux::Req::native_read(addr, n).to_bytes()
+}
+
+/// The AUX request in the AUX payload bytes of an AUX Packet.
+pub fn aux_req(b: &[u8]) -> Option<::dp::aux::Req> {
+    ::dp::aux::Req::parse(b)
+}
+
+/// The reply a DPRX gives when it has nothing to say yet.
+pub fn aux_defer() -> ::dp::aux::Rep {
+    ::dp::aux::Rep::defer()
+}

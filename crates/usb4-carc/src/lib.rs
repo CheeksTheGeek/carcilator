@@ -22,6 +22,7 @@ use usb4::chk::{Checker, Proto};
 use usb4::cm::{Cm, CmIo, PathHop};
 use usb4::ctrl::{Body, Ctrl};
 use usb4::net::Dir;
+use usb4::nhi::{Nhi, RxDesc, RxRing, TxDesc, TxRing};
 use usb4::pcie;
 use usb4::router::{MS, Ps, US};
 use usb4::tlp::Tlp;
@@ -43,6 +44,8 @@ fn stream_of(router: usize, adp: u8) -> Option<usize> {
 /// Actions the Connection Manager thread asks of the environment.
 pub enum Act {
     Link(usize, bool),
+    /// Enhanced Uni-Directional time synchronization with this DirSwitchN is on for the Link.
+    Tmu(usize, u8),
     Traffic(Plan),
     /// Tell the checker a Path is gone.
     PathRemoved(Vec<(usize, Dir, u8)>),
@@ -167,31 +170,46 @@ pub struct Opts {
     pub noseq: bool,
     pub tmo: u8,
     pub credits: u8,
+    /// Tunnels to set up: bit 0 PCIe, bit 1 USB3, bit 2 DP.
+    pub tun: u32,
+    /// A defect of the traffic source (traffic.rs), 0: none.
+    pub tfault: u32,
+    pub notmu: bool,
 }
 
 fn plug_and_enumerate(cm: &mut Cm<ChanIo>, link: usize) -> Result<(), String> {
     cm.io.acts.push(Act::Link(link, true));
     cm.pump(3 * MS);
-    cm.enumerate_domain().map_err(|e| format!("enumeration behind link {link}: {e:?}"))?;
+    cm.enumerate_domain().map_err(|e| format!("enumeration behind link {link}: {e:?} ({:?})", cm.log.iter().rev().take(4).collect::<Vec<_>>()))?;
     cm.pump(MS);
     Ok(())
 }
 
-fn run_tunnel(cm: &mut Cm<ChanIo>, o: &Opts, dev: usize, id: u32, rng: &mut Rng, sum: &mut Summary) -> Result<(), String> {
-    let t_pcie = cm.setup_pcie(dev).map_err(|e| format!("PCIe tunnel: {e:?}"))?;
+fn run_tunnel(cm: &mut Cm<ChanIo>, o: &Opts, kind: traffic::Kind, dev: usize, id: u32, rng: &mut Rng, sum: &mut Summary) -> Result<(), String> {
+    let (t, name) = match kind {
+        traffic::Kind::Pcie => (cm.setup_pcie(dev), "PCIe"),
+        traffic::Kind::Usb3 => (cm.setup_usb3(dev), "USB3"),
+        traffic::Kind::Dp => (cm.setup_dp(dev), "DP"),
+    };
+    let t = t.map_err(|e| format!("{name} tunnel: {e:?}"))?;
     sum.tunnels += 1;
-    let plan = traffic::plan_of(&cm.tunnels[t_pcie], id, traffic::Kind::Pcie, o.pkts, o.seed ^ rng.next_u64());
+    let fault = match (kind, o.tfault) {
+        (traffic::Kind::Pcie, 1..=4) | (traffic::Kind::Usb3, 5..=7) | (traffic::Kind::Dp, 9..=13) => o.tfault,
+        _ => 0,
+    };
+    let count = if kind == traffic::Kind::Dp { o.pkts.max(12) } else { o.pkts };
+    let plan = traffic::plan_of(&cm.tunnels[t], id, kind, count, o.seed ^ rng.next_u64(), fault);
     let plan_links: Vec<(usize, Dir, u8)> = plan.declares().iter().map(|(l, d, h, _)| (*l, *d, *h)).collect();
     cm.io.acts.push(Act::Traffic(plan));
     if !cm.io.wait_traffic(id, 600 * MS) {
-        return Err("PCIe traffic did not finish".into());
+        return Err(format!("{name} traffic did not finish"));
     }
     if o.hold > 0 {
         cm.pump(o.hold);
     }
     cm.io.acts.push(Act::PathRemoved(plan_links));
     cm.io.hand_over(cm.io.now + 1);
-    cm.teardown_tunnel(t_pcie).map_err(|e| format!("teardown: {e:?}"))?;
+    cm.teardown_tunnel(t).map_err(|e| format!("teardown: {e:?}"))?;
     cm.pump(MS);
     Ok(())
 }
@@ -217,8 +235,23 @@ fn cm_main(io: ChanIo, o: Opts) -> Result<Summary, String> {
         return Err(format!("enumerated {} Routers, expected 3 ({:?})", cm.routers.len(), cm.log));
     }
     sum.drom_ok = cm.routers.iter().filter(|r| r.drom.is_some() && r.drom_defects.is_empty()).count();
+    if o.scen != 2 && !o.notmu {
+        for dev in 1..=2usize {
+            // the Link is declared before the Follow-Up Packets can start (the DFP is enabled last), and withdrawn when the Router does not take part
+            cm.io.acts.push(Act::Tmu(dev - 1, 4));
+            if !cm.enable_tmu(dev, 4, 16).map_err(|e| format!("TMU: {e:?}"))? {
+                cm.io.acts.push(Act::Tmu(dev - 1, 0));
+            }
+        }
+    }
     if o.scen != 2 {
-        run_tunnel(&mut cm, &o, 2, 1, &mut rng, &mut sum)?;
+        let mut id = 1;
+        for (bit, kind, dev) in [(1, traffic::Kind::Pcie, 2), (2, traffic::Kind::Usb3, 1), (4, traffic::Kind::Dp, 2)] {
+            if o.tun & bit != 0 {
+                run_tunnel(&mut cm, &o, kind, dev, id, &mut rng, &mut sum)?;
+                id += 1;
+            }
+        }
     }
     if o.scen == 1 {
         // hot unplug of the last Router and plug again, then a tunnel through it
@@ -232,7 +265,7 @@ fn cm_main(io: ChanIo, o: Opts) -> Result<Summary, String> {
         if cm.routers.len() != 3 {
             return Err("the Router behind the Link was not enumerated again".into());
         }
-        run_tunnel(&mut cm, &o, 2, 2, &mut rng, &mut sum)?;
+        run_tunnel(&mut cm, &o, traffic::Kind::Pcie, 2, 9, &mut rng, &mut sum)?;
     }
     if o.scen == 3 {
         cm.pump(o.hold.max(60 * MS));
@@ -313,6 +346,8 @@ impl In {
 }
 
 pub struct Usb4Env {
+    nhi: Nhi,
+    nhi_n: u64,
     name: String,
     p_hi_rx: usize,
     p_hi_tx: usize,
@@ -372,6 +407,9 @@ impl Foreign for Usb4Env {
             noseq: init.test_plusarg("USB4_NOSEQ"),
             tmo: num("USB4_TMO=", 10) as u8,
             credits: num("USB4_CREDITS=", 8) as u8,
+            tun: init.plusarg("USB4_TUN=").map_or(1, |v| v.split(',').fold(0, |a, t| a | match t { "pcie" => 1, "usb3" => 2, "dp" => 4, "all" => 7, _ => 0 })),
+            tfault: num("USB4_TFAULT=", 0) as u32,
+            notmu: init.test_plusarg("USB4_NOTMU"),
         };
         let burst = o.burst;
         let (to_cm, from_env) = channel::<ToCm>();
@@ -397,7 +435,15 @@ impl Foreign for Usb4Env {
         let mut chk = Checker::new();
         chk.dut_is_router = router_mode;
         chk.strict_paths = true;
+        let mut nhi = Nhi::new(1);
+        nhi.tx[0] = TxRing { enabled: true, raw: true, hop: 0, base: 0x1000, size: 16, max_payload: 256, ..Default::default() };
+        nhi.rx[0] = RxRing { enabled: true, raw: true, hop: 0, base: 0x2000, size: 64, buf_size: 256, ..Default::default() };
+        for i in 0..63u64 {
+            nhi.post_rx(0, RxDesc::posted(0x30000 + i * 0x100, 0));
+        }
         Usb4Env {
+            nhi,
+            nhi_n: 0,
             name: init.instance.to_string(),
             p_hi_rx: idx_out(init, "hi_rx"),
             p_hi_tx: idx_in(init, "hi_tx"),
@@ -445,8 +491,18 @@ impl Foreign for Usb4Env {
         // ---- what the Routers send
         if let Some(d) = self.hi_in.push(rd(io, self.p_hi_tx)) {
             self.chk.hi(t, Dir::Up, &d);
-            if let Ok((p, _)) = Tlp::from_dws(&d) {
-                let dec = usb4::ctrl::decode(&p);
+            if let Ok((p, _)) = Tlp::from_dws(&d)
+                && self.nhi.rx_packet(&p)
+            {
+                // Receive Ring 0 (Raw Mode): the Host reads the Data Buffer of the descriptor that was completed and gives the descriptor back
+                let ring = &self.nhi.rx[0];
+                let idx = (ring.cons + ring.size - 1) % ring.size;
+                let a = ring.base + 16 * idx as u64;
+                let (lo, hi, w2) = (self.nhi.mem.read_dw(a), self.nhi.mem.read_dw(a + 4), self.nhi.mem.read_dw(a + 8));
+                let (addr, len, pdf) = (lo as u64 | ((hi as u64) << 32), if w2 & 0xfff == 0 { 4096 } else { (w2 & 0xfff) as usize }, ((w2 >> 12) & 0xf) as u8);
+                let data = self.nhi.mem.read(addr, len);
+                self.nhi.post_rx(0, RxDesc::posted(addr, 0));
+                let dec = usb4::ctrl::decode(&Tlp::tunneled(pdf, 0, &data));
                 if let (true, Some(c)) = (dec.crc_ok, dec.ctrl) {
                     let _ = self.to_cm.send(ToCm::Pkt(c));
                     self.cm_pending = true;
@@ -461,7 +517,9 @@ impl Foreign for Usb4Env {
         }
         for s in 0..LOCALS.len() {
             if let Some(d) = self.loc_in[s].push(rd(io, self.p_loc_tx[s])) {
-                self.traffic.on_packet(t, s, &d);
+                for (st, dws) in self.traffic.on_packet(t, s, &d) {
+                    self.loc_out[st].push_packet(&dws);
+                }
             }
         }
         // ---- the Connection Manager
@@ -506,7 +564,14 @@ impl Usb4Env {
                 for c in send {
                     let tlp = c.to_tlp();
                     self.chk.hi(t, Dir::Down, &tlp.to_dws());
-                    self.hi_out.push_packet(&tlp.to_dws());
+                    // Transmit Ring 0 (Raw Mode): the Connection Manager writes the Control Packet into a Data Buffer and posts a descriptor with the PDF of the packet
+                    let buf = 0x10000 + (self.nhi_n % 16) * 0x100;
+                    self.nhi_n += 1;
+                    self.nhi.mem.write(buf, &tlp.payload);
+                    self.nhi.post_tx(0, TxDesc { addr: buf, len: tlp.payload.len() as u16, eof_pdf: tlp.pdf, rs: true, ie: true, ..Default::default() });
+                    for p in self.nhi.tx_run(0) {
+                        self.hi_out.push_packet(&p.to_dws());
+                    }
                 }
                 for a in acts {
                     match a {
@@ -518,6 +583,8 @@ impl Usb4Env {
                                 self.lu &= !(1 << l);
                             }
                         }
+                        Act::Tmu(l, 0) => self.chk.tmu_off(l),
+                        Act::Tmu(l, n) => self.chk.tmu_mode(l, usb4::tmu::Mode::Enhanced { dir_switch_n: n }),
                         Act::Traffic(plan) => {
                             for (link, dir, hop, proto) in plan.declares() {
                                 self.chk.declare_path(link, dir, hop, proto);
@@ -581,7 +648,7 @@ impl Usb4Env {
                     let s = self.summary.clone().unwrap().unwrap();
                     let st = &self.chk.stats;
                     io.print(&format!(
-                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={}\n",
+                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={}\n",
                         self.name,
                         s.routers,
                         s.drom_ok,
@@ -593,7 +660,8 @@ impl Usb4Env {
                         st.notif_retx,
                         st.hp_retx,
                         st.acks,
-                        st.tunneled
+                        st.tunneled,
+                        st.followups
                     ));
                 }
                 Some(f) => io.print(&format!("USB4 E2E FAIL [{}]: {} ({})\n", self.name, f, self.traffic.counters())),

@@ -14,6 +14,7 @@ sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/usb4-carc/Cargo.
 cd "$HERE"
 python3 -I tools/usb4/gen_shell.py --out "$TMPDIR/usb4_shell_check.sv"
 grep -q 'carc_foreign = "usb4_carc::Usb4Env"' "$TMPDIR/usb4_shell_check.sv"
+python3 -I tools/usb4/cts_check.py
 taskset -c "$CPUS" cargo test -j4 --release -p usb4 "$@"
 taskset -c "$CPUS" cargo clippy -j4 --release -p usb4 --all-targets -- -D warnings
 cd "$HERE/crates/usb4-carc"

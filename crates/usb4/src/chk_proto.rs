@@ -73,6 +73,10 @@ impl ProtoChk {
         *s = TmuSt { mode: Some(m), ..Default::default() };
     }
 
+    pub fn tmu_off(&mut self, link: usize) {
+        self.tmu.remove(&link);
+    }
+
     pub fn tmu_pkt(&mut self, t: Ps, link: usize, dir: Dir, p: &Tlp) -> Found {
         let mut f = vec![];
         match p.pdf {

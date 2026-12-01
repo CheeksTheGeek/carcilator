@@ -88,6 +88,8 @@ module usb4_router #(
   reg        eact [0:NADP*HS-1];                      // an enabled Path ends here (adapter = egress, hop = output HopID)
   reg        efcf [0:NADP*HS-1];
   reg [31:0] drr  [0:NADP*NADP*HS-1];
+  reg [63:0] fu_t [0:NADP-1];                          // time of the last Follow-Up Packet of a Downstream Facing Port
+  reg [31:0] fu_n [0:NADP-1];
 
   // ingress assembly
   reg [31:0] stg [0:NADP*SW-1];
@@ -729,6 +731,8 @@ module usb4_router #(
 
   // ---------------------------------------------------------------------------------------------------------------------------------
   integer lm_recs;
+  reg [63:0] tsv;
+  reg [31:0] crcv;
   reg lm_need;
   initial begin
     $readmemh(F_KINDS, kind);
@@ -742,7 +746,7 @@ module usb4_router #(
     for (i = 0; i < NSLOT; i = i + 1) begin s_v[i] = 0; s_kind[i] = 0; end
     for (i = 0; i < NADP * HS; i = i + 1) begin pt0[i] = 0; pt1[i] = 0; ipca[i] = 0; ipcr[i] = 0; gdue[i] = 0; glast[i] = 0; epcc[i] = 0; epcl[i] = 0; slast[i] = 0; eact[i] = 0; efcf[i] = 0; end
     for (i = 0; i < NADP * NADP * HS; i = i + 1) drr[i] = 0;
-    for (i = 0; i < NADP; i = i + 1) begin eg_b[i] = 0; sta[i] = 0; stn[i] = 0; eg_gap[i] = 0; end
+    for (i = 0; i < NADP; i = i + 1) begin eg_b[i] = 0; sta[i] = 0; stn[i] = 0; eg_gap[i] = 0; fu_t[i] = 0; fu_n[i] = 0; end
     for (i = 0; i < 8; i = i + 1) caps[i] = 0;
     // Path 0 of every Lane Adapter: 4 credits
     for (i = 1; i < NADP; i = i + 1) pt0[pidx(i, 0)] = 32'h0000_0000 | (32'd4 << 17);
@@ -868,6 +872,20 @@ module usb4_router #(
                 eg_n[e] = 2; lm_need = 1; slast[pidx(e, h)] = cyc; n_syncs = n_syncs + 1;
               end
           end
+        end
+        if (!lm_need && is_dfp(e) && is_lane0(e) && link_up[e] && acs[aidx(e, 20)][15] && acs[aidx(e, 21)][31:16] != 0 && cyc >= fu_t[e] + acs[aidx(e, 21)][31:16] * US) begin
+          // Time Sync: a Follow-Up Packet (7.3.3.2, Figure 7-22): HopID 3, PDF 1, 60 bytes; the time stamps are the Local Time (ns.16), S2U after DirSwitchN - 1 handshakes
+          tsv = (cyc * CLK_PS * 65536) / 1000;
+          fu_t[e] = cyc; fu_n[e] = fu_n[e] + 1;
+          eg_w[e*SW] = hdr(4'd1, 1'b0, 7'd3, 9'd60);
+          for (k = 0; k < 15; k = k + 1) eg_w[e*SW + 1 + k] = 32'h0;
+          eg_w[e*SW + 2] = tsv[63:32]; eg_w[e*SW + 3] = tsv[31:0];
+          eg_w[e*SW + 4] = tsv[63:32]; eg_w[e*SW + 5] = tsv[31:0];
+          eg_w[e*SW + 9] = {((fu_n[e] >= acs[aidx(e, 21)][15:8]) ? 1'b1 : 1'b0), 31'h0};
+          crcv = 32'hffffffff;
+          for (k = 0; k < 14; k = k + 1) crcv = crcdw(crcv, eg_w[e*SW + 1 + k]);
+          eg_w[e*SW + 15] = ~crcv;
+          eg_n[e] = 16; lm_need = 1;
         end
         if (lm_need) begin
           eg_b[e] = 1; eg_i[e] = 0;

@@ -202,9 +202,13 @@ impl<I: CmIo> Cm<I> {
         loop {
             let left = CM_TIMEOUT.saturating_sub(self.io.now() - start);
             if left == 0 {
+                self.log.push(format!("timeout: {:?} {:?} adp {want_adp} addr {want_addr:#x}", req.route, want_cs));
                 return Err(CmErr::Timeout);
             }
-            let Some(c) = self.io.recv(left) else { return Err(CmErr::Timeout) };
+            let Some(c) = self.io.recv(left) else {
+                self.log.push(format!("timeout: {:?} {:?} adp {want_adp} addr {want_addr:#x}", req.route, want_cs));
+                return Err(CmErr::Timeout);
+            };
             match &c.body {
                 Body::ReadResp { cs, adp, addr, sn, .. } if want_pdf == ctrl::PDF_READ && *cs == want_cs && *addr == want_addr && *sn == want_sn && (want_cs == Cs::Router || *adp == want_adp) => return Ok(c),
                 Body::WriteResp { cs, adp, addr, sn, .. } if want_pdf == ctrl::PDF_WRITE && *cs == want_cs && *addr == want_addr && *sn == want_sn && (want_cs == Cs::Router || *adp == want_adp) => return Ok(c),
@@ -597,8 +601,9 @@ impl<I: CmIo> Cm<I> {
         let dp_aux = *self.routers[dev].adapters_of(Kind::DpOutAux).first().ok_or(CmErr::NotSupported)?;
         // allocate the DP resource and discover (Query / Allocate DP Resource)
         self.router_op(&[], ops::OP_ALLOC_DP, dp_in as u32, &[])?;
-        let v_hop = self.alloc_hop(0, dp_in)?;
-        let aux_hop = 8u8; // AUX Tx / Rx HopID are 8 (ADP_DP_CS_1)
+        let aux_hop = 8u8; // AUX Tx / Rx HopID are 8 (ADP_DP_CS_1): the video HopID is the next one
+        self.routers[0].next_hop.insert(dp_in, 9);
+        let v_hop = self.alloc_hop(0, dp_in)?; // AUX Tx / Rx HopID are 8 (ADP_DP_CS_1)
         let main = self.plan_path(0, dp_in, v_hop, dev, dp_out, 8)?;
         let aux_fwd = self.plan_path(0, dp_in, aux_hop, dev, dp_aux, 8)?;
         let aux_rev = self.plan_path(dev, dp_aux, 8, 0, dp_in, aux_hop)?;
@@ -620,6 +625,27 @@ impl<I: CmIo> Cm<I> {
             self.teardown_path(p)?;
         }
         Ok(())
+    }
+
+    /// Enable Enhanced Uni-Directional time synchronization on the Link between a Router and the Router `child` below it (7.3.1.3, ECN "Configuration and Behavior When TMU is
+    /// Disabled"): not when the child reports Time Synchronization Protocol Not Supported or when either Router is Version 1; Upstream Facing Port first, then the Downstream Facing
+    /// Port. Returns whether it was enabled.
+    pub fn enable_tmu(&mut self, child: usize, dir_switch_n: u8, interval_us: u16) -> Res<bool> {
+        let cpath = self.routers[child].path.clone();
+        let parent_path = cpath[..cpath.len() - 1].to_vec();
+        let parent = self.router_idx(&parent_path).ok_or(CmErr::Other("no parent".into()))?;
+        let cs0 = self.read(&cpath, Cs::Router, 0, (rtr::TMU_CAP + tmur::CS_0) as u16, 1)?[0];
+        let both_v2 = self.routers[child].usb4_version >= 0x40 && self.routers[parent].usb4_version >= 0x40;
+        if !crate::tmu::tmu_enable_allowed(cs0 & tmur::NOT_SUPPORTED != 0, both_v2, true) {
+            return Ok(false);
+        }
+        let off = (adp::CAPS + lane::LEN + tmua::CS_8) as u16;
+        let data = [tmua::EUDM, ((interval_us as u32) << 16) | ((dir_switch_n as u32) << 8)];
+        let up = self.routers[child].upstream;
+        self.write(&cpath, Cs::Adapter, up, off, &data)?;
+        let dfp = *cpath.last().unwrap();
+        self.write(&parent_path, Cs::Adapter, dfp, off, &data)?;
+        Ok(true)
     }
 
     /// Handle the Hot Plug Events received so far: a Hot Unplug removes the Routers behind that Adapter from the Domain (and its tunnels), a Hot Plug is found by the next

@@ -136,8 +136,161 @@ impl Device {
         if ira == 25 { (self.hppr.avail & 0xff) as u8 } else { (self.hppr.avail >> 8) as u8 }
     }
 
+    /// The RAA count the host is held to, per bank (§6.13).
+    pub fn raa(&self) -> &[u32; 16] {
+        &self.raa
+    }
+
+    /// The row sampled for DRFM in `bank` (§6.13.2).
+    pub fn drfm_sample(&self, bank: u8) -> Option<u32> {
+        self.drfm_row[bank as usize]
+    }
+
     /// Backdoor access to the repair state.
     pub fn hppr(&self) -> &crate::mgmt::Hppr {
         &self.hppr
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ refresh management (§6.13)
+
+    /// (RAAIMT, RAAMMT, RAADEC) in activates of the active ARFM level; None when this device ignores RFM (§6.13, Table 100: RFM not required and the default level -> RNOP;
+    /// a level on a device without ARFM is illegal and also ignored).
+    pub(super) fn rfm_params(&self) -> Option<(u32, u32, u32)> {
+        let f = &self.cfg.options.feat;
+        match self.mr.arfm_level() {
+            0 => f.rfm_required.then(|| crate::mgmt::raa_values(f.raa)),
+            l => f.arfm.map(|a| crate::mgmt::raa_values(a[l as usize - 1])),
+        }
+    }
+
+    /// An ACT to `bank`: the RAA count rises; it may not pass RAAMMT.
+    pub(super) fn raa_act(&mut self, bank: u8, name: &'static str) {
+        if let Some((_, mmt, _)) = self.rfm_params() {
+            let n = self.raa[bank as usize];
+            if n >= mmt {
+                self.viol(Rule::RAAMMT, Some(name), Some(bank), format!("ACT to bank {bank} with RAA count {n} = RAAMMT {mmt}: REF or RFM first"));
+            } else {
+                self.raa[bank as usize] = n + 1;
+            }
+        }
+    }
+
+    /// REF / RFM decrements the RAA count of the refreshed bank(s) (to a minimum of 0). A bank holding a DRFM sample gets no credit (§6.13.2). Returns true when a
+    /// DRFMpb serviced a sampled address (it gives no RAA credit and runs tDRFM).
+    pub(super) fn raa_refresh(&mut self, rfm: bool, bank: Option<u8>, directed: bool, c: i64) -> bool {
+        let mut serviced = false;
+        if rfm && directed {
+            if let Some(b) = bank {
+                if let Some(r) = self.drfm_row[b as usize].take() {
+                    serviced = true;
+                    self.drfm_until_c = c + self.tm.tdrfm_per_brc * self.mr.brc() as i64;
+                    let w = crate::mgmt::TREF_WINDOW_PS;
+                    let t = self.t;
+                    let h = self.drfm_hist.entry((b, r)).or_default();
+                    while h.front().is_some_and(|&x| t.saturating_sub(x) > w) {
+                        h.pop_front();
+                    }
+                    h.push_back(t);
+                    let n = h.len();
+                    if n > crate::mgmt::DRFM_PER_ROW_MAX {
+                        self.viol(Rule::DRFM_rate, Some("RFMpb"), Some(b), format!("{n} DRFMpb commands to bank {b} row {r:#x} within tREF, at most {}", crate::mgmt::DRFM_PER_ROW_MAX));
+                    }
+                }
+            }
+        }
+        if serviced {
+            return true;
+        }
+        if let Some((imt, _, dec)) = self.rfm_params() {
+            let d = if rfm { imt } else { dec };
+            let banks: Vec<usize> = match bank {
+                Some(b) => vec![b as usize],
+                None => (0..16).collect(),
+            };
+            for b in banks {
+                if self.drfm_row[b].is_none() {
+                    self.raa[b] = self.raa[b].saturating_sub(d);
+                }
+            }
+        }
+        false
+    }
+
+    /// No ACT / REF / RFM command while a DRFMpb runs (tDRFM).
+    pub(super) fn drfm_busy_check(&mut self, c: i64, name: &'static str) {
+        if c < self.drfm_until_c {
+            self.viol(Rule::tDRFM, Some(name), None, format!("{name} {} nCK4 before the DRFMpb in progress ends (tDRFM)", self.drfm_until_c - c));
+        }
+    }
+
+    /// The RAA counts may be reset when the channel was held in self refresh (sleep) for at least tRAASRF (§6.13); entering / leaving gives no decrement.
+    pub(super) fn raa_sr_exit(&mut self, end: u64) {
+        if let Some(s) = self.sr_raa_t.take() {
+            if end.saturating_sub(s) >= (self.cfg.profile.traasrf * 1000.0) as u64 {
+                self.raa = [0; 16];
+            }
+        }
+    }
+
+    /// MR8 written: the ARFM level changes only with all RAA counts at 0 (§6.13.1); disabling DRFM drops the samples (§6.13.2: not guaranteed to be serviced).
+    pub(super) fn rfm_mr8(&mut self, old: u16, op: u16, name: &'static str) {
+        if (old ^ op) & 3 != 0 && self.raa.iter().any(|&n| n != 0) {
+            self.viol(Rule::RAA_arfm, Some(name), None, "MR8 OP[1:0] (ARFM level) changed while an RAA count is not 0".into());
+        }
+        if (op & 3) != 0 && self.cfg.options.feat.arfm.is_none() {
+            self.viol(Rule::mr_combination, Some(name), None, "ARFM level selected on a device without ARFM support (MR8 OP[1:0] must be 00B)".into());
+        }
+        if old & 4 != 0 && op & 4 == 0 {
+            self.drfm_row = [None; 16];
+        }
+        if (old ^ op) & 3 != 0 {
+            self.raa = [0; 16];
+        }
+    }
+
+    /// Info Read IRA 4 (RFM: ARFM, RFM required, RAADEC, RAAMMT, RAAIMT) and IRA 5 - 7 (the levels A - C).
+    pub(super) fn rfm_ird(&self, ira: u8) -> u8 {
+        let f = &self.cfg.options.feat;
+        let enc = |c: (u8, u8, bool)| (c.2 as u8) << 5 | (c.1 & 3) << 3 | (c.0 & 7);
+        if ira == 4 {
+            (f.arfm.is_some() as u8) << 7 | (f.rfm_required as u8) << 6 | enc(f.raa)
+        } else {
+            0b1100_0000 | f.arfm.map_or(0, |a| enc(a[ira as usize - 5]))
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ ERR users, SEV2ERR, DQE_HZ, CSP feedback
+
+    /// Does a feature use the ERR pin (Table 14): CAPAR, WRCRC, SEV2ERR, DPP, CSP feedback.
+    pub(super) fn err_features(&self) -> bool {
+        self.mr.capar() || self.mr.wrcrc() || self.mr.sev2err() || self.mr.csp_fb() || self.mr.dpp()
+    }
+
+    /// An MRS that can change the ERR users or their legal combinations (§2.11, MR5 notes 5 and 7).
+    pub(super) fn err_mr(&mut self, c: i64, mr: u8, name: &'static str) {
+        let now = self.err_features();
+        if self.err_prev_feat && !now {
+            // ERR is High-Z tMOD after the last feature that requires it is disabled
+            self.err_until_h = self.h_start(c + self.tm.tmod);
+        }
+        self.err_prev_feat = now;
+        if matches!(mr, 0 | 5 | 8) {
+            let nrz = !self.mr.pam3();
+            let plain = !self.mr.rdcrc() && !self.mr.wrcrc() && !self.mr.poison();
+            if self.mr.sev2err() && !(nrz && plain && self.mr.severity() && !self.mr.dpp()) {
+                self.viol(Rule::mr_combination, Some(name), None, "SEV2ERR needs NRZ mode, RDCRC / WRCRC / Poison / DPP off and Severity on (MR5 note 5)".into());
+            }
+            if self.mr.dqe_hz() && !(nrz && plain && (!self.mr.severity() || self.mr.sev2err())) {
+                self.viol(Rule::mr_combination, Some(name), None, "DQE_HZ needs NRZ mode, RDCRC / WRCRC / Poison off and Severity off or SEV2ERR on (MR5 note 7)".into());
+            }
+        }
+    }
+
+    /// CATX / sleep exit with CA training done: with CSP feedback ERR goes to 0 tCSP_ACK_PRE later and stays there until the CSP is acknowledged.
+    pub(super) fn csp_fb_start(&mut self, t: u64) {
+        if self.mr.csp_fb() {
+            self.csp_fb_from = Some(t + self.tm.tcsp_ack_pre_ps as u64);
+            self.csp_fb_until = None;
+        }
     }
 }

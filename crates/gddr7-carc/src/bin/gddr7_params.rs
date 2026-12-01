@@ -93,5 +93,10 @@ fn main() {
     p("T_CSP2IRD_ECS_PS", t.tcsp2ird_ecs_ps);
     p("T_REF_ECS_PDE", t.tref_ecs_pde);
     p("T_RP_PS", t.trp_ps as i64);
+    p("T_RFMPB", t.trfmpb);
+    p("T_RFMAB", t.trfmab);
+    p("T_DRFM", t.tdrfm_per_brc * 2);
+    p("T_CSP_ACK_PRE_PS", t.tcsp_ack_pre_ps);
+    p("T_CSP_ACK_POST_PS", t.tcsp_ack_post_ps);
     print!("{o}");
 }

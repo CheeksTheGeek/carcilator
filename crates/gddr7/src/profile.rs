@@ -174,6 +174,9 @@ pub struct Profile {
     pub tslx_ecs: f64,
     /// CSP to the IRD of the ECS logs after an ECS enabled Self Refresh Sleep exit (vendor cell, ns).
     pub tcsp2ird_ecs: f64,
+    /// CSP feedback (Table 125): CATX / sleep exit to ERR = 0, CSP to ERR = +1 (vendor cells, ns).
+    pub tcsp_ack_pre: f64,
+    pub tcsp_ack_post: f64,
     pub tcsp_pre: f64,
     pub tcsp_post: f64,
     pub tre2: f64,
@@ -236,6 +239,8 @@ impl Profile {
             tslx: 20.0,
             tslx_ecs: 100.0,
             tcsp2ird_ecs: 200.0,
+            tcsp_ack_pre: 20.0,
+            tcsp_ack_post: 20.0,
             tcsp_pre: 20.0,
             tcsp_post: 30.0,
             tre2: 2.0,
@@ -383,6 +388,8 @@ pub struct Timings {
     pub tecsint_ps: i64,
     pub tslx_ecs_ps: i64,
     pub tcsp2ird_ecs_ps: i64,
+    pub tcsp_ack_pre_ps: i64,
+    pub tcsp_ack_post_ps: i64,
     pub tref_ecs_pde: i64,
     /// hPPR (Table 128): tPGM, tPGM_Exit (nCK4 = tRP), tPGMPST (ps).
     pub tpgm_ps: u64,
@@ -466,6 +473,8 @@ impl Timings {
             } },
             tslx_ecs_ps: (p.tslx_ecs * 1000.0).round() as i64,
             tcsp2ird_ecs_ps: (p.tcsp2ird_ecs * 1000.0).round() as i64,
+            tcsp_ack_pre_ps: (p.tcsp_ack_pre * 1000.0).round() as i64,
+            tcsp_ack_post_ps: (p.tcsp_ack_post * 1000.0).round() as i64,
             tref_ecs_pde: p.tref_ecs_pde,
             tpgm_ps: if cfg.options.feat.hppr_tpgm_ps != 0 { cfg.options.feat.hppr_tpgm_ps } else { 2_000_000_000_000 },
             tpgmpst_ps: 500_000_000,

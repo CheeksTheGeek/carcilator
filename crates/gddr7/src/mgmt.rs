@@ -21,13 +21,17 @@ pub struct Feat {
     /// hPPR resources available per bank at power-up (IRA 25 / 26: bit n = bank n; 0 = none, the default) and tPGM in ps (0 = the 2 s of Table 150; test scale).
     pub hppr_mask: u16,
     pub hppr_tpgm_ps: u64,
+    /// Refresh management (§6.13): RFM required (IRA 4 DQ6), RAAIMT / RAAMMT / RAADEC codes (Tables 95-97), ARFM supported with the codes of the levels A - C (Table 101).
+    pub rfm_required: bool,
+    pub raa: (u8, u8, bool),
+    pub arfm: Option<[(u8, u8, bool); 3]>,
     /// Array bit errors applied when the stored burst (bank, row, column) is first written: (bank, row, col, bit errors).
     pub inject: Vec<(u8, u32, u8, u8)>,
 }
 
 impl Default for Feat {
     fn default() -> Self {
-        Feat { ecs_ue_count: false, ecs_ue_col: false, ecs_scan_banks: 0, ecs_scan_rows: 0, ecs_interval_ps: 0, hppr_mask: 0, hppr_tpgm_ps: 0, inject: Vec::new() }
+        Feat { ecs_ue_count: false, ecs_ue_col: false, ecs_scan_banks: 0, ecs_scan_rows: 0, ecs_interval_ps: 0, hppr_mask: 0, hppr_tpgm_ps: 0, rfm_required: true, raa: (0, 0, false), arfm: None, inject: Vec::new() }
     }
 }
 
@@ -47,6 +51,29 @@ impl Feat {
                     f.ecs_scan_rows = n(r)? as u32;
                 }
                 "ecs_interval" => f.ecs_interval_ps = n(v)?,
+                "rfm" => {
+                    let p: Vec<u64> = v.split(':').map(n).collect::<Result<_, _>>()?;
+                    if p.len() != 4 || p[1] > 6 || p[2] > 3 {
+                        return Err("rfm=<required>:<raaimt 0-6>:<raammt 0-3>:<raadec 0-1>".into());
+                    }
+                    f.rfm_required = p[0] != 0;
+                    f.raa = (p[1] as u8, p[2] as u8, p[3] != 0);
+                }
+                "arfm" => {
+                    let lv: Vec<&str> = v.split('+').collect();
+                    if lv.len() != 3 {
+                        return Err("arfm=<imt:mmt:dec>+<imt:mmt:dec>+<imt:mmt:dec> (levels A, B, C)".into());
+                    }
+                    let mut a = [(0u8, 0u8, false); 3];
+                    for (i, l) in lv.iter().enumerate() {
+                        let p: Vec<u64> = l.split(':').map(n).collect::<Result<_, _>>()?;
+                        if p.len() != 3 || p[0] > 6 || p[1] > 3 {
+                            return Err("arfm level: <raaimt 0-6>:<raammt 0-3>:<raadec 0-1>".into());
+                        }
+                        a[i] = (p[0] as u8, p[1] as u8, p[2] != 0);
+                    }
+                    f.arfm = Some(a);
+                }
                 "hppr" => f.hppr_mask = u16::from_str_radix(v.trim(), 16).map_err(|e| format!("hppr: {e}"))?,
                 "hppr_tpgm" => f.hppr_tpgm_ps = n(v)?,
                 "inject" => {
@@ -293,3 +320,16 @@ impl Hppr {
         Hppr { phase: HpprPhase::Idle, avail: f.hppr_mask, repaired: Vec::new(), pending_ok: None }
     }
 }
+
+/// RAAIMT, RAAMMT and RAADEC in activates (Tables 95-97) for the codes of an Info Read register.
+pub fn raa_values(code: (u8, u8, bool)) -> (u32, u32, u32) {
+    let imt = 16 + 4 * code.0 as u32;
+    let mmt = imt * [6, 8, 10, 12][code.1 as usize & 3];
+    let dec = if code.2 { imt / 2 } else { imt };
+    (imt, mmt, dec)
+}
+
+/// The refresh window the DRFM rate limit counts in (DEFINED HERE: JESD239F names tREF without a value in §6.13.2), ps.
+pub const TREF_WINDOW_PS: u64 = 32_000_000_000;
+/// DRFMpb commands to one bank / row combination per tREF window (§6.13.2).
+pub const DRFM_PER_ROW_MAX: usize = 1024;

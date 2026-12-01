@@ -636,7 +636,21 @@ pub fn mode_registers(cov: &mut Cover) {
         };
         assert!(run(c.clone(), 1 << 9).contains(&Rule::mr_combination));
         cov.neg(Rule::mr_combination);
-        assert!(!run(cfg(143), 1 << 9).contains(&Rule::mr_combination));
+        // the control: a supporting device in NRZ mode with Severity on, no CRC / poison (MR5 note 5)
+        let ok = {
+            let mut b = Bench::new(cfg(143));
+            let l = Bench::default_lats(b.dev.timings());
+            b.bring_up(&l, &[]);
+            b.take_violations();
+            let cy = b.cyc + 3;
+            b.row(cy, RowCmd::Mrs { mr: 0, op: 1 << 9 });
+            b.row(cy + 40, RowCmd::Mrs { mr: 5, op: 1 << 9 });
+            b.nop_frames(2);
+            rules(&mut b)
+        };
+        assert!(!ok.contains(&Rule::mr_combination), "SEV2ERR with its prerequisites: {:?}", ok.iter().map(|r| r.name()).collect::<Vec<_>>());
+        // and the prerequisites are checked: SEV2ERR in PAM3 mode with CRC on
+        assert!(run(cfg(143), 1 << 9).contains(&Rule::mr_combination));
         cov.pos(Rule::mr_combination);
     }
 }
@@ -1499,4 +1513,147 @@ pub fn hppr(cov: &mut Cover) {
     need("hPPR(reset)", Rule::hppr_reset, hppr_run(Hp { act_after: true, ..Hp::default() }), legal.clone(), cov);
     // fWCKPGM: WCK at 250 ps (4 GHz) is outside 200 - 2000 MHz
     need("fWCKPGM", Rule::fWCKPGM, hppr_run(Hp { twck: 250, ..Hp::default() }), legal.clone(), cov);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- refresh management (§6.13)
+
+fn act_pre_d(b: &mut Bench, bank: u8, row: u32, drfm_bit: bool) {
+    let tm = b.dev.timings().clone();
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Act { bank, row });
+    let c2 = c + tm.tras_min.max(20) + 4;
+    b.row(c2, RowCmd::Prepb { bank, drfm: drfm_bit });
+    b.idle_to(c2 + tm.trp + 4);
+}
+
+fn rfm_bench(feat: gddr7::mgmt::Feat, extra: &[(u8, u16)]) -> Bench {
+    let mut c = cfg(250);
+    c.options.feat = feat;
+    let mut b = Bench::new(c);
+    let lats = Bench::default_lats(b.dev.timings());
+    b.bring_up(&lats, extra);
+    b.take_violations();
+    b
+}
+
+/// RAAMMT = 6 x 16 = 96 (generic device): the 96th ACT reaches it, the 97th would exceed it.
+fn raammt(delta: i64) -> Vec<Rule> {
+    let mut b = rfm_bench(Default::default(), &[]);
+    for i in 0..(96 + delta) {
+        act_pre_d(&mut b, 3, i as u32, true);
+    }
+    rules(&mut b)
+}
+
+/// The ARFM level changes only with all RAA counts at 0.
+fn raa_arfm(delta: i64) -> Vec<Rule> {
+    let mut b = rfm_bench(gddr7::mgmt::Feat::parse("arfm=0:0:0+3:1:1+6:3:0").unwrap(), &[]);
+    act_pre_d(&mut b, 0, 1, true);
+    if delta == 0 {
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Rfmab);
+        b.idle_to(c + b.dev.timings().trfmab + 4);
+    }
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Mrs { mr: 8, op: 2 });
+    b.nop_frames(40);
+    rules(&mut b)
+}
+
+/// tDRFM = 2 x BRC x tRRF = 4 x 60 ns after a DRFMpb: an ACT to another bank at tDRFM + `delta` nCK4.
+fn tdrfm(delta: i64) -> Vec<Rule> {
+    let mut b = rfm_bench(Default::default(), &[(8, 4)]);
+    act_pre_d(&mut b, 6, 0x42, false);
+    let tm = b.dev.timings().clone();
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Rfmpb { bank: 6, drfm: false });
+    let lim = tm.tdrfm_per_brc * 2;
+    b.row(c + lim + delta, RowCmd::Act { bank: 1, row: 1 });
+    b.nop_frames(40);
+    rules(&mut b)
+}
+
+/// At most 1024 DRFMpb to one bank / row within tREF.
+fn drfm_rate(delta: i64) -> Vec<Rule> {
+    let mut b = rfm_bench(Default::default(), &[(8, 4)]);
+    let tm = b.dev.timings().clone();
+    let mut all = Vec::new();
+    for i in 0..(1024 + delta) {
+        act_pre_d(&mut b, 6, 0x42, false);
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Rfmpb { bank: 6, drfm: false });
+        b.idle_to(c + tm.tdrfm_per_brc * 2 + 2);
+        if i % 8 == 7 {
+            let c = b.cyc + 3;
+            b.row(c, RowCmd::Rfmpb { bank: 6, drfm: true });
+            b.idle_to(c + tm.trfmpb + 2);
+        }
+        all.extend(rules(&mut b));
+    }
+    all
+}
+
+/// REFab at least every tABREF = 1 ms while the auto calibration is on.
+fn tabref(delta: i64) -> Vec<Rule> {
+    let mut b = rfm_bench(Default::default(), &[]);
+    let base = refresh_base(&mut b);
+    let tm = b.dev.timings().clone();
+    let m = 1_000_000_000 / tm.tck4_ps as i64;
+    b.idle_to(base + m + delta + 1);
+    rules(&mut b)
+}
+
+pub fn rfm(cov: &mut Cover) {
+    pair(cov, Rule::RAAMMT, 1, &raammt);
+    pair(cov, Rule::RAA_arfm, 1, &raa_arfm);
+    pair(cov, Rule::tDRFM, -1, &tdrfm);
+    pair(cov, Rule::DRFM_rate, 1, &drfm_rate);
+    pair(cov, Rule::tABREF, 1, &tabref);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- ERR users, CSP feedback (§2.11, §7.6)
+
+/// A CSP with a CA parity error after a sleep exit (CAPAR on, CAPAR2ERR = 3, CAPARBLK as given), then a retry `delta` ps after the limit
+/// max(CAPAR2ERR + 1 tCK4, tCSP_ACK_POST).
+fn csp_retry(delta: i64, blk: bool) -> Vec<Rule> {
+    let op = 1 | (blk as u16) << 1 | 3 << 8 | 1 << 2;
+    let (mut b, _) = fresh(250, &[(0, 1 << 5), (15, op)]);
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sle);
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    let tck4 = tm.tck4_ps;
+    let start = enter + tm.tsleep as u64 * tck4;
+    b.advance(start - b.t);
+    b.pins.ca[0] = Level::M1;
+    b.eval();
+    b.advance(tm.tslx as u64 * tck4);
+    b.pins.ca[0] = Level::P1;
+    b.eval();
+    b.advance(tm.tcsp_pre as u64 * tck4 - (b.twck / 4) + 4 * tck4);
+    // the CSP with a parity error: the last cycle carries CA4 low instead of high
+    let bad = [[true, false, true, false, true], [true; 5], [true; 5], [true, true, true, true, false]];
+    for c in 0..4 {
+        b.cycle(bad[c].map(Level::from_bit));
+    }
+    if blk {
+        assert_eq!(b.dev.state(), St::CaTrain, "CAPARBLK on: the CSP with the parity error sends the device into CA training");
+        return vec![Rule::CSP_retry];
+    }
+    let lim = ((3 + 1) * tck4 as i64).max(tm.tcsp_ack_post_ps);
+    b.advance((lim + delta - 4 * b.twck as i64) as u64);
+    let good = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
+    for c in 0..4 {
+        b.cycle(good[c].map(Level::from_bit));
+    }
+    b.nop_frames(4);
+    rules(&mut b)
+}
+
+pub fn csp_fb(cov: &mut Cover) {
+    pair(cov, Rule::CSP_retry, -1, &|d| csp_retry(d, false));
+    // CAPARBLK on: the device entered CA training itself, a retry is not allowed
+    assert!(csp_retry(0, true).contains(&Rule::CSP_retry));
 }

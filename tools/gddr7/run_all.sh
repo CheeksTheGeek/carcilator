@@ -69,6 +69,17 @@ run_defect() {
   fi
 }
 
+run_feat_neg() {
+  local tag=$1 args=$2 d=$3 n=$4 rule=$5 rules
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n $args > "$d.${tag}neg$n.log" 2>&1
+  rules=$(grep -o 'GDDR7 [A-Za-z_()0-9]* violated' "$d.${tag}neg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
+  if [ "$rules" = "$rule " ]; then
+    echo "negative $tag NEG=$n $rule: reported exactly $rules: $(grep -m1 'GDDR7 VIOLATION' "$d.${tag}neg$n.log" | cut -c1-200)"
+  else
+    echo "negative $tag NEG=$n $rule: WRONG rule set: '$rules' (see $d.${tag}neg$n.log)"; fail=1
+  fi
+}
+
 first=""
 for m in $MATRIX; do
   dens=${m%%:*}; tw=${m##*:}
@@ -83,6 +94,11 @@ if [ "${SKIP_NRZ:-0}" != 1 ]; then
   d=$S/nrz_d16_w500
   if [ -x "$d/obj/Vtb" ] || { CPUS=$CPUS timeout 3000 "$HERE/tools/gddr7/build.sh" 16 500 "$d" -G PD_EVERY=$PD_EVERY -G SR_EVERY=$SR_EVERY -G NRZ=1 > "$d.build.log" 2>&1; }; then
     run_pass "NRZ 16 Gb tWCK 500 ps" "$d"
+    # SEV2ERR / DQE_HZ (MR5 OP9 / OP10, 2.11): the uncorrectable code word of the injected error is read in NRZ mode with the severity on ERR and DQE in High-Z
+    run_pass "NRZ SEV2ERR / DQE_HZ" "$d" "+SEV2ERR +GDDR7_FEAT=inject=7:48:2:2"
+    if [ "${SKIP_NEG:-0}" != 1 ]; then
+      for r in "71:MR(combination)" "72:MR(combination)"; do run_feat_neg sev2err "+SEV2ERR +GDDR7_FEAT=inject=7:48:2:2" "$d" "${r%%:*}" "${r##*:}"; done
+    fi
   else echo "NRZ 16 Gb tWCK 500 ps: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
 # SEED_REGRESS=1: seeds that found controller bugs of the seed sweep (+SEED=<n>, default 1500 transactions, the 12 Gb / tWCK 167 ps model): REFpb followed
@@ -118,19 +134,22 @@ fi
 # resources in every bank but bank 9 and tPGM = 10 us (test scale of the 2 s).
 HPPR_ARGS="+HPPR +HPPR_TPGM_PS=10000000 +GDDR7_FEAT=hppr=fdff,hppr_tpgm=10000000"
 HPPR_NEG_RULES="46:tPGM 47:tPGM_Exit 48:tPGMPST 49:hPPR(guard) 50:hPPR(seq) 51:hPPR(state) 52:hPPR(resource) 53:hPPR(reset) 54:fWCKPGM"
-run_feat_neg() {
-  local tag=$1 args=$2 d=$3 n=$4 rule=$5 rules
-  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n $args > "$d.${tag}neg$n.log" 2>&1
-  rules=$(grep -o 'GDDR7 [A-Za-z_()0-9]* violated' "$d.${tag}neg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
-  if [ "$rules" = "$rule " ]; then
-    echo "negative $tag NEG=$n $rule: reported exactly $rules: $(grep -m1 'GDDR7 VIOLATION' "$d.${tag}neg$n.log" | cut -c1-200)"
-  else
-    echo "negative $tag NEG=$n $rule: WRONG rule set: '$rules' (see $d.${tag}neg$n.log)"; fail=1
-  fi
-}
 if [ "${SKIP_HPPR:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   run_pass "hPPR" "$first" "$HPPR_ARGS"
   if [ "${SKIP_NEG:-0}" != 1 ]; then for r in $HPPR_NEG_RULES; do run_feat_neg hppr "$HPPR_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# Refresh management (JESD239F 6.13): RAA counts, RAAMMT, ARFM levels, DRFM, tABREF (+RFM), the device with the adaptive levels A - C
+RFM_ARGS="+RFM +GDDR7_FEAT=arfm=0:0:0+3:1:1+6:3:0"
+RFM_NEG_RULES="61:RAAMMT 62:RAA(arfm) 63:tDRFM 64:DRFM(rate) 65:tABREF"
+if [ "${SKIP_RFM:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "refresh management" "$first" "$RFM_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in $RFM_NEG_RULES; do run_feat_neg rfm "$RFM_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# CSP feedback (7.6): a sleep exit with ERR = 0 until the CSP is acknowledged, a CSP with a parity error and its retry (+CSPFB)
+CSPFB_ARGS="+CSPFB"
+if [ "${SKIP_CSPFB:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "CSP feedback" "$first" "$CSPFB_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then run_feat_neg cspfb "$CSPFB_ARGS" "$first" 73 "CSP(retry)"; fi
 fi
 if [ "${SKIP_NEG:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   d=${NEG_MODEL:-$first}

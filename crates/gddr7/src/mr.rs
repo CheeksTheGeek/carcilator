@@ -113,6 +113,14 @@ impl ModeRegs {
         self.field(5, 8, 7) == 0
     }
     // ---- MR8
+    /// MR8 OP[1:0]: the ARFM level (0 = default, 1 - 3 = A - C).
+    pub fn arfm_level(&self) -> u8 {
+        self.field(8, 1, 0) as u8
+    }
+    /// MR8 OP8: data path protection (§7.8).
+    pub fn dpp(&self) -> bool {
+        self.field(8, 8, 8) != 0
+    }
     pub fn drfm(&self) -> bool {
         self.field(8, 2, 2) != 0
     }

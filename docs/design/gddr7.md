@@ -79,10 +79,21 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   tPGM (2 s), tPGM_Exit (= tRP in time), tPGMPST (500 us), WCK 200 - 2000 MHz (fWCKPGM, measured from the WCK edges), RESET_n after the procedure (hPPR(reset)). A repair that observed tPGM and tPGM_Exit uses
   the e-fuse of its bank (permanent: it survives RESET_n, IRA 25 / 26 and `Device::hppr().repaired`); an incomplete one does not (the specification leaves it open: defined here). The array is not retained during hPPR
   (defined here: the whole array becomes unknown at the ACT) and no refresh deadline applies. The other channels of the chip are not modelled (one channel per device model). `Feat::hppr_tpgm_ps` scales tPGM for simulations.
+* Refresh management (§6.13, `device_mgmt.rs`): the generic device REQUIRES RFM (RAAIMT 16, RAAMMT 6 x, RAADEC 1.0 x, IRA 4 = 40H; defined here, `Feat::rfm` changes it, `rfm=0:..` = a device that executes RFM as
+  RNOP). Per-bank RAA count the host is held to: ACT +1, REFpb / RFMpb the bank and REFab / RFMab all banks -RAADEC x RAAIMT / -RAAIMT (floor 0), a bank with a DRFM sample gets no credit, self refresh
+  (sleep) of at least tRAASRF (100 ns, vendor cell defined here) resets the counts, entering / leaving gives no credit. Rules RAAMMT (no ACT at RAAMMT), RAA(arfm) (the ARFM level changes only with all counts 0; levels A - C
+  through `Feat::arfm`, IRA 4 - 7), tDRFM (2 x BRC x tRRF after a DRFMpb: no ACT / REF / RFM), DRFM(rate) (1024 DRFMpb to one bank / row per tREF; the window is DEFINED HERE as 32 ms, §6.13.2 names tREF without a
+  value), tABREF (a REFab at least every 1 ms while the calibration updates are on; classified from Table 150 note 66). DRFM: PREpb with the DRFM bit 0B and MR8 OP2 on samples the row (one per bank, kept in self refresh,
+  dropped when DRFM is disabled or by reset); an RFMpb with DRFM bit 0B and a sample is a DRFMpb (gives no RAA credit), without a sample a regular RFMpb. tREFIPB is the tREFI(postpone) rule.
+* ERR users (§2.11 Tables 12-14): SEV2ERR (MR5 OP9: the uncorrectable error of a read burst on ERR, trit 0, RL nCK4 after the read, tSEV2ERR = RL DEFINED HERE after Figure 103; DQE no longer carries it), DQE_HZ (MR5 OP10:
+  DQE High-Z), their combination rules (MR(combination): NRZ, no RDCRC / WRCRC / Poison / DPP, Severity on, DQE_HZ also with Severity off), ERR High-Z while none of CAPAR / WRCRC / SEV2ERR / DPP / CSP feedback uses it
+  and in sleep (released tMOD after the last feature is disabled). CSP feedback (§7.6): ERR = 0 from tCSP_ACK_PRE after a CATX / sleep exit until tCSP_ACK_POST after the acknowledged CSP (vendor cells, 20 ns
+  each, defined here), a CSP with a CA parity error is not recognised (ERR -1 after CAPAR2ERR; CAPARBLK sends the device into CA training), rule CSP(retry) = max(CAPAR2ERR + 1 tCK4, tCSP_ACK_POST) and CAPARBLK off.
+  A CSP that is lost without a parity error cannot be produced at the pins and is not modelled.
 * Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
 * Frequency change through sleep is possible but the nCK4 limits are resolved for the configured rate only; DVS is not modelled.
 * Info Read: every IRA is decoded per Tables 76-87. Optional features the model does not implement read "not supported"; ECS logs, hPPR resources and CAOSC counts read "nothing logged" / "no resource"
-  (ECS, hPPR and CAOSC are not modelled); the manufacturer ID is the reserved code 0000B and the serial ID 0 unless set through `Options`.
+  (CAOSC is not modelled); the manufacturer ID is the reserved code 0000B and the serial ID 0 unless set through `Options`.
 * tCCD / BL/8 cannot be violated through the pins (CA bus occupancy); its positive run executes, the negative one is listed (`NEG_UNREACHABLE`).
 
 ## Gates

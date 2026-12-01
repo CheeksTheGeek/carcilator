@@ -120,6 +120,12 @@ rules! {
     tPGM_Exit => ("tPGM_Exit", Feature, "JESD239F §7.7.2 Table 128, Table 150 (p.303): the exit MR31 OP11 = 0 comes at least tPGM_Exit = tRP after the PRE"),
     tPGMPST => ("tPGMPST", Feature, "JESD239F §7.7.2 Table 128, Table 150 (p.303): at least tPGMPST = 500 us after the exit MR31 OP11 = 0"),
     fWCKPGM => ("fWCKPGM", Feature, "JESD239F §7.7.1 (p.260), Table 128: hPPR is performed with WCK between 200 MHz and 2000 MHz"),
+    RAAMMT => ("RAAMMT", Feature, "JESD239F §6.13 (p.201), Table 96: the RAA count of a bank never exceeds RAAMMT: no ACT to a bank whose RAA count reached it before REF / RFM reduced it"),
+    RAA_arfm => ("RAA(arfm)", Feature, "JESD239F §6.13.1 (p.203): the RAA counts are brought to 0 (RFM / REF) before MR8 OP[1:0] changes the ARFM level"),
+    tDRFM => ("tDRFM", Feature, "JESD239F §6.13.2 (p.205), Table 102, Table 150 (p.299) note 65: after a DRFMpb no ACT, REF or RFM command is supported for tDRFM = 2 x BRC x tRRF"),
+    DRFM_rate => ("DRFM(rate)", Feature, "JESD239F §6.13.2 (p.205): no more than 1024 DRFMpb commands to the same bank / row combination within tREF (window DEFINED HERE: 32 ms)"),
+    tABREF => ("tABREF", Feature, "JESD239F Table 150 (p.300) note 66: REFab is issued at least every tABREF = 1 ms for the impedance updates of the auto-calibration engine (MR5 OP[8:7] not off)"),
+    CSP_retry => ("CSP(retry)", Feature, "JESD239F §7.6 (p.251-252) Figure 148: a CSP retry needs both CAPAR2ERR + 1 tCK4 and tCSP_ACK_POST after the CSP that was not acknowledged, and CAPARBLK disabled"),
     tCSP_PRE => ("tCSP_PRE", Core, "JESD239F §10 Table 150 (p.301); §6.4, §6.15"),
     tPRESLE => ("tPRESLE", Core, "JESD239F §10 Table 150 (p.301); §6.15"),
     tREFabSLE => ("tREFabSLE", Core, "JESD239F §10 Table 150 (p.301) note 88; §6.15"),
@@ -217,7 +223,6 @@ pub enum ParamUse {
 }
 
 const NC_SLEEP: &str = "hibernate / sleep-exit details (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT, tSRFSLP) are not checked";
-const NC_ECS: &str = "error check and scrub (ECS) scheduling, hPPR and the per-bank refresh budget are not modelled";
 const NC_VREF: &str = "VREFCA / VREFD settling is an analog quantity";
 const NC_TRAIN: &str = "CAOSC and the CSP feedback timings are not checked";
 
@@ -258,10 +263,12 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tPGM_EXIT" => r(Rule::tPGM_Exit),
         "tPGMPST" => r(Rule::tPGMPST),
         "fWCKPGM" => r(Rule::fWCKPGM),
-        "tABREF" | "tREFIPB" | "tRAASRF" => Some(NotChecked(NC_ECS)),
+        "tABREF" => r(Rule::tABREF),
+        "tREFIPB" => r(Rule::tREFI_postpone),
         "tVREFCA" | "tVREFCA2" | "tVREFD" | "tVREFD2" | "tVREFD_mode" | "tVS" => Some(NotChecked(NC_VREF)),
-        "tCAOSCO" | "tCAOSCINT" | "tCSP_ACK_PRE" | "tCSP_ACK_POST" | "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
-        "tINIT0" | "tINIT4" | "tVALTEMP" | "tRRF" | "tDRFM" | "tBTT" | "tCAPAR_UNKNOWN" | "tCAPAR_UNKNOWN_WR" => Some(Definition),
+        "tCSP_ACK_PRE" | "tCSP_ACK_POST" => Some(DeviceOutput),
+        "tCAOSCO" | "tCAOSCINT" | "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
+        "tINIT0" | "tINIT4" | "tVALTEMP" | "tRRF" | "tBTT" | "tCAPAR_UNKNOWN" | "tCAPAR_UNKNOWN_WR" | "tRAASRF" => Some(Definition),
         "tCK4" | "tWCK" | "fWCK" | "fWCKNRZ" | "fWCKSERCK" | "fWCKHRCK" => Some(Definition),
         "tWCKH" | "tWCKL" | "tWCK2CA" | "tCA2CA" | "tCAPW" | "tWCK2CA_VOLT" | "tWCK2CA_TEMP" | "tRCKHnD" | "tRCKLnD" | "tRCKH" | "tRCKL" | "tWCK2RCK" | "tWCK2RCK_VOLT" | "tWCK2RCK_TEMP"
         | "tWCK2DQI" | "tDQ2DQI" | "tWCK2DQI_VOLT" | "tWCK2DQI_TEMP" => Some(Analog),

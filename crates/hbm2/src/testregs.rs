@@ -210,16 +210,8 @@ impl Channel {
             // MBIST: START (W) with the R/W scratch bits; START = 1 runs the (instantaneous, defined here) self test: DONE, no FAIL
             op::MBIST => self.tr.mbist = (val & !0b111) | if val & 1 == 1 { 0b10 } else { self.tr.mbist & 0b10 },
             // SOFT_REPAIR / HARD_REPAIR: START initiates the repair sequence of the vector (no array model: the vector is recorded, soft ones revert on a reset)
-            op::SOFT_REPAIR => {
-                if val & 1 == 1 {
-                    self.tr.soft.push(val >> 1);
-                }
-            }
-            op::HARD_REPAIR => {
-                if val & 1 == 1 {
-                    self.tr.hard.push(val >> 1);
-                }
-            }
+            op::SOFT_REPAIR if val & 1 == 1 => self.tr.soft.push(val >> 1),
+            op::HARD_REPAIR if val & 1 == 1 => self.tr.hard.push(val >> 1),
             _ => {}
         }
     }

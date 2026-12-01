@@ -362,10 +362,10 @@ impl Channel {
                     self.tr.wosc_start = Some(now);
                     self.tr.wosc_ever = true;
                     self.tr.wosc_frozen = 0;
-                } else if !w[0] {
-                    if let Some(s) = self.tr.wosc_start.take() {
-                        self.tr.wosc_frozen = (((now - s) / T_WOSC_PS).min((1 << 24) - 1)) as u32;
-                    }
+                } else if !w[0]
+                    && let Some(s) = self.tr.wosc_start.take()
+                {
+                    self.tr.wosc_frozen = (((now - s) / T_WOSC_PS).min((1 << 24) - 1)) as u32;
                 }
             }
             op::SOFT_REPAIR => {

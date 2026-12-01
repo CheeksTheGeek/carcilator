@@ -368,7 +368,7 @@ fn wosc_run_and_count() {
     assert_eq!(val(&d.read(op::WOSC_COUNT, 25), 0, 25), 0);
     d.write(op::WOSC_RUN, 1, 1);
     d.wir(ALL | op::WOSC_COUNT as u16);
-    let a = d.wdr_bits(&vec![false; 25], true, false);
+    let a = d.wdr_bits(&[false; 25], true, false);
     assert!(a[0], "valid once the oscillator has run");
     let ca = val(&a, 1, 24);
     assert!(ca > 0);

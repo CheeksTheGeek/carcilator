@@ -290,7 +290,7 @@ fn extest_boundary_scan_register() {
         p.dbi = Bits::new(1 << 3, 0);
     });
     h.wsp_wir(per, 0x0f00 | op::EXTEST_RX as u16);
-    let r = dr_bits(&mut h, per, true, &vec![false; 215], false);
+    let r = dr_bits(&mut h, per, true, &[false; 215], false);
     assert_eq!(r.len(), 215);
     assert!(r[0] && r[1], "DM0 (bit 0), DQ0 (bit 1)");
     assert!(r[46] && r[47], "DQ31 (bit 46), DBI3 (bit 47)");
@@ -354,7 +354,7 @@ fn channel_id_and_vendor_registers() {
     h.wsp_wir(per, 0x0f00 | op::MBIST as u16);
     let w: Vec<bool> = (0..32).map(|i| i == 0 || (3..19).contains(&i) && (0xabcdu32 >> (i - 3)) & 1 == 1).collect();
     dr_bits(&mut h, per, false, &w, true);
-    let r = dr_bits(&mut h, per, true, &vec![false; 32], false);
+    let r = dr_bits(&mut h, per, true, &[false; 32], false);
     assert_eq!(val(&r, 0, 3), 0b010);
     assert_eq!(val(&r, 3, 16), 0xabcd);
     // HARD_REPAIR / SOFT_REPAIR: START = 1 records the vector; INTEST_RX stores the shifted vector
@@ -363,7 +363,7 @@ fn channel_id_and_vendor_registers() {
     h.wsp_wir(per, 0x0f00 | op::SOFT_REPAIR as u16);
     dr_bits(&mut h, per, false, &(0..32).map(|i| i == 0 || i == 7).collect::<Vec<_>>(), true);
     h.wsp_wir(per, 0x0f00 | op::INTEST_TX as u16);
-    let r = dr_bits(&mut h, per, true, &vec![false; 215], false);
+    let r = dr_bits(&mut h, per, true, &[false; 215], false);
     assert_eq!(r.len(), 215, "INTEST_TX captures the output values in Table 86 order");
     h.assert_clean();
 }

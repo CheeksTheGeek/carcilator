@@ -373,10 +373,10 @@ impl Device {
                     self.tr.wosc_start = Some(now);
                     self.tr.wosc_ever = true;
                     self.tr.wosc_frozen = 0;
-                } else if !w[0] {
-                    if let Some(s) = self.tr.wosc_start.take() {
-                        self.tr.wosc_frozen = (((now - s) / T_WOSC_FS).min((1 << 24) - 1)) as u32;
-                    }
+                } else if !w[0]
+                    && let Some(s) = self.tr.wosc_start.take()
+                {
+                    self.tr.wosc_frozen = (((now - s) / T_WOSC_FS).min((1 << 24) - 1)) as u32;
                 }
             }
             op::SOFT_REPAIR => {
@@ -438,8 +438,6 @@ impl Device {
         let bank = ((r.sid as u32) << 4) | r.bank as u32;
         self.mem.erase_row(r.pc as u32, bank, r.row);
     }
-
-    #[allow(dead_code)]
 
     /// Test hook: log an ECS error as the scrub would (Table 141).
     pub fn log_ecs_error(&mut self, pc: usize, sid: usize, bank: u32, row: u32, col: u32, sev: Severity) {

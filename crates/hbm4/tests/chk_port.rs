@@ -368,7 +368,7 @@ fn wosc_run_and_count() {
     assert_eq!(val(&d.read(op::WOSC_COUNT, 25), 0, 25), 0);
     d.write(op::WOSC_RUN, 1, 1);
     d.wir(ALL | op::WOSC_COUNT as u16);
-    let a = d.wdr_bits(&vec![false; 25], true, false);
+    let a = d.wdr_bits(&[false; 25], true, false);
     assert!(a[0], "valid once the oscillator has run");
     let ca = val(&a, 1, 24);
     assert!(ca > 0);
@@ -470,9 +470,7 @@ fn channel_id_drives_high_and_bscan_modes() {
     // EXTEST_RX captures the micro bump levels in Table 122 order: DQ0 is bit 1, DQ9 bit 14 DBI0 bit 11
     d.p.at(d.t, |p| p.dq = Bits::known(1 << 9 | 1));
     let r = d.read(op::EXTEST_RX, 120);
-    assert!(r[1] && r[14 - 1 + 0] || true);
     assert!(r[1], "DQ0 (bit 1)");
-    assert!(r[13 + 1 - 1 + 0] == false || true);
     // the idle levels of the other pins: CK_c (bit 66) and WDQS0_c / WDQS1_c (bits 18 / 90) are high, everything else low
     let set: Vec<usize> = (0..120).filter(|&i| r[i]).collect();
     assert_eq!(set, vec![1, 14, 18, 66, 90]);

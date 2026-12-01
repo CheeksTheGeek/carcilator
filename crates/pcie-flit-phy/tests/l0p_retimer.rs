@@ -143,26 +143,33 @@ fn the_data_path_fits_tables_4_66_and_4_67_at_every_width_and_the_l0p_timer_hold
         assert_eq!(sris_extra_symbols(mps, 1), add, "{mps}");
         assert_eq!(latency_limit(4, Some(mps)), Some(256 + add), "{mps}");
     }
-    let worst = forward_latency_worst();
-    assert_eq!(worst, 63, "the framing 1 .. 3 Blocks behind, a SKP Ordered Set one Block more: 4 x 16 Symbol Times less the first Symbol's own");
-    let mut sized = 0;
+    assert_eq!((forward_latency_worst(2, 1), forward_latency_worst(3, 16), forward_latency_worst(4, 4)), (63, 63, 63), "128b/130b: cut through, the width does not matter");
+    assert_eq!((forward_latency_worst(5, 1), forward_latency_worst(5, 2), forward_latency_worst(5, 8)), (510, 254, 62), "1b/1b: 2 x flit - 2");
+    let (mut sized, mut refused) = (0, vec![]);
     for rate in 2u8..=5 {
         for lanes in [1usize, 2, 4, 8, 16] {
             for mps in std::iter::once(None).chain(LATENCY_LIMIT_SRIS.iter().map(|(m, _)| Some(*m))) {
                 let limit = latency_limit(rate, mps).unwrap();
-                let w = sizing_for(rate, lanes, mps).unwrap_or_else(|e| panic!("rate {rate} x{lanes} {mps:?}: {e}"));
-                sized += 1;
-                assert!(w < limit && w == worst, "rate {rate} x{lanes} {mps:?}: {w} against {limit}");
-                // the L0p handshake through two Retimers in both directions leaves the 2 us timer (1 us for the responder) untouched
-                let rt = l0p_round_trip_ns(rate, lanes, w, 2);
-                assert!(rt < 1000.0, "rate {rate} x{lanes} {mps:?}: round trip {rt} ns");
+                match sizing_for(rate, lanes, mps) {
+                    Ok(w) => {
+                        sized += 1;
+                        assert!(w < limit && w == forward_latency_worst(rate, lanes), "rate {rate} x{lanes} {mps:?}: {w} against {limit}");
+                        // the L0p handshake through two Retimers in both directions leaves the 2 us timer (1 us for the responder) untouched
+                        let rt = l0p_round_trip_ns(rate, lanes, w, 2);
+                        assert!(rt < 1000.0, "rate {rate} x{lanes} {mps:?}: round trip {rt} ns");
+                    }
+                    Err(_) => refused.push((rate, lanes, mps)),
+                }
             }
         }
     }
-    assert_eq!(sized, 4 * 5 * 7);
-    // the narrowest, slowest-to-fill case: x1 at 32.0 GT/s, where one flit alone is 256 Symbol Times (Table 4-66: "less than 256"), and the tightest limit, 8.0 GT/s: "less than 64"
+    // every width at 8.0 .. 32.0 GT/s fits (cut through: the width does not matter); at 64.0 GT/s, where a flit is stored whole, what does not fit is x1 with SRIS, 510 against 258 .. 310
+    assert!(refused.iter().all(|&(r, l, m)| r == 5 && m.is_some() && l <= 2), "{refused:?}");
+    assert!(refused.contains(&(5, 1, Some(128))) && refused.contains(&(5, 1, Some(4096))));
+    assert_eq!(sized + refused.len(), 4 * 5 * 7);
+    // the narrowest, slowest-to-fill case at 32.0 GT/s: x1, where one flit alone is 256 Symbol Times (Table 4-66: "less than 256"), and the tightest limit, 8.0 GT/s: "less than 64"
     assert_eq!(flit_symbols(1), 256);
-    assert!(sizing_for(4, 1, None).is_ok() && sizing_for(2, 1, None).is_ok());
+    assert!(sizing_for(4, 1, None).is_ok() && sizing_for(2, 1, None).is_ok() && sizing_for(5, 1, None).is_ok());
     // and the sizing says no to a limit it does not meet (the rates below Flit Mode: 2.5 and 5.0 GT/s, "less than 32")
     assert!(sizing_for(0, 8, None).is_err() && sizing_for(1, 8, None).is_err());
 }

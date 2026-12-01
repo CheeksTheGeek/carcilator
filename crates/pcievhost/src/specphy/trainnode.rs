@@ -299,6 +299,8 @@ pub trait FlitPort {
     fn cut_through(&self) -> bool {
         false
     }
+    /// The Link reached L0 using 128b/130b (`true`) or another coding: whether [`FlitPort::cut_through`] applies.
+    fn set_cut(&mut self, _on: bool) {}
     /// A Block of the flit being received arrived on `lanes` Lanes: the next 16 x `lanes` bytes of the flit as it is on the wire (256 bytes with its CRC and FEC, striped over the Lanes
     /// as Tables 4-10 .. 4-14: byte k is Symbol k / `lanes` of Lane k mod `lanes`), the Block's last Symbol arrived at node clock `clock`.
     fn rx_chunk(&mut self, _bytes: &[u8], _clock: u64) {}
@@ -331,7 +333,7 @@ pub trait FlitPort {
     fn rx_flit_mark(&mut self, _clock: u64, _symbols: usize) {}
     /// Asked once per slot of Recovery.RcvrCfg before the Port leaves it (the SDS of the Data Stream follows): whether to send TS2 for one more slot, to move the flit framing of the
     /// Data Stream by a slot of 16 Symbols.
-    fn hold_sds(&mut self, _clock: u64, _lanes: usize) -> bool {
+    fn hold_sds(&mut self, _clock: u64, _lead: u64) -> bool {
         false
     }
 }
@@ -1451,8 +1453,8 @@ impl TrainNode {
             })
             .collect();
         // a Flit Mode port may hold the Port in Recovery.RcvrCfg for a slot (the SDS then leaves one slot later): `FlitPort::hold_sds`
-        self.core.rt_sds_hold = match (&mut self.port, self.core.state() == St::RcvrCfg && self.core.flit() && self.core.rate() >= 2) {
-            (Some(p), true) => p.hold_sds(self.clock, self.w),
+        self.core.rt_sds_hold = match (&mut self.port, self.core.state() == St::RcvrCfg && self.core.flit() && coding(self.core.rate()) == Coding::B128) {
+            (Some(p), true) => p.hold_sds(self.clock, if coding(self.core.rate()) == Coding::B1b1b { 72 } else { 32 }),
             _ => false,
         };
         let tx = match self.tap.as_mut() {
@@ -1460,8 +1462,10 @@ impl TrainNode {
             None => self.core.step(&rx, self.clock > 4),
         };
         if self.core.is_l0() && !self.was_l0 {
+            let cut = coding(self.rate) == Coding::B128;
             if let Some(p) = &mut self.port {
                 p.l0();
+                p.set_cut(cut);
             }
         }
         if self.was_l0 && !self.core.is_l0() {
@@ -1580,7 +1584,7 @@ impl TrainNode {
         // time in blocks of 16 symbols: a flit slot of a 128b/130b or 1b/1b data stream spans 256 / w / 16 of them
         let flit_blocks = |s: &Self| if matches!(o, TxOs::Idle) && (c == Coding::B1b1b || (c == Coding::B128 && s.core.flit())) { (256 / (if s.core.lb_lut_lane().is_some() { 1 } else { s.aw }) as u32 / 16).max(1) } else { 1 };
         let mut nb = flit_blocks(self);
-        if matches!(o, TxOs::Sds) && self.port.as_ref().is_some_and(|p| p.cut_through()) {
+        if matches!(o, TxOs::Sds) && c == Coding::B128 && self.core.cfg.pseudo_port && self.port.is_some() {
             // the Data Stream starts: its SKP Ordered Sets are counted from here (the Control SKP OS after the SDS is the first)
             self.since_skp = 0;
         }
@@ -1615,7 +1619,7 @@ impl TrainNode {
             self.last_skp = true;
             // the Control SKP OS that starts a Data Stream is the last SKP Ordered Set sent: the interval to the next is counted from it (a cut-through port lines its flit framing up
             // for the flits that follow, `FlitPort::hold_sds`, which a SKP Ordered Set of its own in front of them would move)
-            if self.port.as_ref().is_some_and(|p| p.cut_through()) {
+            if c == Coding::B128 && self.core.cfg.pseudo_port && self.port.is_some() {
                 self.since_skp = 0;
             }
         } else {
@@ -1845,7 +1849,7 @@ impl TrainNode {
                         if have == 16 {
                             self.cut_rx = true;
                         }
-                        if self.cut_rx && have % 16 == 0 && self.flbuf[..aw].iter().all(|v| v.len() == have) {
+                        if self.cut_rx && have.is_multiple_of(16) && self.flbuf[..aw].iter().all(|v| v.len() == have) {
                             let chunk: Vec<u8> = (have - 16..have).flat_map(|p| (0..aw).map(move |ln| (ln, p))).map(|(ln, p)| self.flbuf[ln][p]).collect();
                             let clock = self.clock;
                             if let Some(p) = &mut self.port {

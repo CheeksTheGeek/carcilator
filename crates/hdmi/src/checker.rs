@@ -38,11 +38,13 @@ pub struct CheckCfg {
     pub sink_depths: Option<[bool; 3]>,
     /// The source must send AVI InfoFrames (8.2.1: a source that is ever capable of sending them or any listed feature); false for a plain RGB source.
     pub avi_required: bool,
+    /// Supports_AI of the Sink's HDMI VSDB when known (`Some(false)`: ACP / ISRC packets are a violation, HDMI-M4).
+    pub supports_ai: Option<bool>,
 }
 
 impl CheckCfg {
     pub fn new(tmds_hz: u64) -> CheckCfg {
-        CheckCfg { mode: LinkMode::Unknown, tmds_hz, ext_gap_chars: tmds_hz / 20, fs_hz: None, nominal_n: None, vs_active_high: false, sink_depths: None, avi_required: true }
+        CheckCfg { mode: LinkMode::Unknown, tmds_hz, ext_gap_chars: tmds_hz / 20, fs_hz: None, nominal_n: None, vs_active_high: false, sink_depths: None, avi_required: true, supports_ai: None }
     }
 }
 
@@ -86,6 +88,7 @@ pub struct Checker {
     pr: u8,
     pixels: Vec<[u8; 3]>,
     gamut_cur: Option<u8>,
+    isrc_cont_open: bool,
 }
 
 impl Checker {
@@ -125,6 +128,7 @@ impl Checker {
             pr: 0,
             pixels: Vec::new(),
             gamut_cur: None,
+            isrc_cont_open: false,
         }
     }
 
@@ -365,8 +369,60 @@ impl Checker {
             Kind::AudioSample => self.audio_sample(&p),
             Kind::Gcp => self.gcp(&p),
             Kind::Gamut => self.gamut(&p),
+            Kind::Acp => self.acp(&p),
+            Kind::Isrc1 | Kind::Isrc2 => self.isrc(&p),
             Kind::InfoFrame(t) => self.infoframe(&p, t),
             _ => {}
+        }
+        if !matches!(p.kind(), Kind::Isrc2) && self.isrc_cont_open && !matches!(p.kind(), Kind::Isrc1) {
+            // an ISRC1 packet with ISRC_Cont set had to be followed by its ISRC2 packet in the next packet of the island
+            self.flag(Rule::IsrcSequence, "ISRC1 with ISRC_Cont set not followed by an ISRC2 packet".into());
+            self.isrc_cont_open = false;
+        }
+    }
+
+    fn needs_ai(&mut self, what: &str) {
+        if self.cfg.supports_ai == Some(false) {
+            self.flag(Rule::AiRequired, format!("{what} packet sent to a Sink with Supports_AI = 0"));
+        }
+    }
+
+    fn acp(&mut self, p: &Packet) {
+        self.needs_ai("ACP");
+        let body = p.body();
+        let ok = p.hb[1] <= 3 && p.hb[2] == 0 && match p.hb[1] {
+            0 | 1 => body.iter().all(|b| *b == 0),
+            2 => body[0] == 1 && body[2..].iter().all(|b| *b == 0),
+            _ => true,
+        };
+        if !ok {
+            self.flag(Rule::AcpFormat, format!("ACP_Type {}, HB2 {:#04x}, PB0 {:#04x}", p.hb[1], p.hb[2], body[0]));
+        }
+    }
+
+    fn isrc(&mut self, p: &Packet) {
+        self.needs_ai("ISRC");
+        let first = p.kind() == Kind::Isrc1;
+        let ok = if first {
+            let (cont, valid, status) = (p.hb[1] & 0x80 != 0, p.hb[1] & 0x40 != 0, p.hb[1] & 7);
+            let _ = cont;
+            p.hb[1] & 0x38 == 0 && p.hb[2] == 0 && (!valid || matches!(status, 1 | 2 | 4))
+        } else {
+            p.hb[1] == 0 && p.hb[2] == 0
+        };
+        if !ok {
+            self.flag(Rule::IsrcFormat, format!("{} HB1 {:#04x}, HB2 {:#04x}", if first { "ISRC1" } else { "ISRC2" }, p.hb[1], p.hb[2]));
+        }
+        if first {
+            if self.isrc_cont_open {
+                self.flag(Rule::IsrcSequence, "ISRC1 with ISRC_Cont set followed by another ISRC1 packet".into());
+            }
+            self.isrc_cont_open = p.hb[1] & 0x80 != 0;
+        } else {
+            if !self.isrc_cont_open {
+                self.flag(Rule::IsrcSequence, "ISRC2 packet without a preceding ISRC1 packet with ISRC_Cont set".into());
+            }
+            self.isrc_cont_open = false;
         }
     }
 
@@ -538,6 +594,12 @@ impl Checker {
                 let ok = p.hb[1] == Avi::VERSION && len == lim("K5.avi_len", Avi::LENGTH as i64) as usize && body[1] & 0x80 == 0 && body[4] & 0x80 == 0 && tail_zero(14);
                 if !ok {
                     self.flag(Rule::AviFormat, format!("version {}, length {len}", p.hb[1]));
+                }
+            }
+            5 => {
+                let ok = p.hb[1] == 1 && len == 10 && body[5] & 0xEC == 0 && tail_zero(6);
+                if !ok {
+                    self.flag(Rule::MpegIfFormat, format!("version {}, length {len}, PB5 {:#04x}", p.hb[1], body[5]));
                 }
             }
             4 => {

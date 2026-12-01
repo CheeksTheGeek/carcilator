@@ -199,18 +199,27 @@ implemented by the EDID target (a read of it is not acknowledged).
   (the same contract as `crates/periph`); fault injection uses two wake periods.
 * The end-to-end video raster is a tiny VIC-0 frame (see `rtl/hdmi_ref`), the blanking just large enough for 12 control + 8 preamble + 2 guard + 32 + 2 + control.
 * The 50 ms extended-control interval and the 100 ms HPD pulse are parameters of the checker (spec values by default; scaled by the testbench and reported).
+* The MPEG Source InfoFrame (type 85h) is listed in Table 5-8 but its body is CEA-861-D's: version 1, length 10, PB1..PB4 bit rate, PB5 MF1 MF0 (bits 1:0) and FR (bit 4), bits 7:5 and 3:2 and PB6..PB10 zero (HDMI-K12, defined here).
+* "Subsequent" for an ISRC1 packet with ISRC_Cont set is read as the very next packet (HDMI-K15, defined here).
 * Rule limits quoted from tables are as printed; limits marked "defined here" in [rules.md](rules.md) are the model author's choice with the reason given there.
 
 ## 9. Gaps (known, listed so they are not mistaken for coverage)
 
 * No CEA-861-D timing/VIC table: VIC 0 and the numbers in the spec's own tables only; Source/Sink format-support requirements (6.2.1) are not checked.
 * IEC 60958 / IEC 61937 stream content is carried, not interpreted (only parity and fS in channel status).
-* One-bit audio, DST, HBR packets are recognised and BCH-checked but their payload rules are not checked; ACP and ISRC handling (9.3, 8.8) are not modelled.
+* One-bit audio, DST, HBR packets are recognised and BCH-checked but their payload rules are not checked. ACP and ISRC (9.3, 8.8) are modelled for the formats the specification fixes (HDMI-K13 .. K15, HDMI-M4) but not the content protection
+  semantics of the ACP types (the bytes of types 0, 1 and 3 beyond Table 5-19 are all-zero here: defined here) or the copy-control meaning of the ACP_Type 2 fields.
 * TMDS electrical (4.2.4..4.2.7), HEC/ARC, CEC Supplement 2 (CDC), 3D timing tables (Table 8-14), E-EDID base-block internals other than what HDMI constrains.
 * HDCP (see section 7).
-* The reference RTL (section 10) does not generate deep colour (CD > 24 bit), YCbCr, 3D / HDMI_VIC Vendor Specific InfoFrames, Gamut Metadata or SPD / MPEG InfoFrames (the Rust `Source`
-  and the checker do, with unit tests); it reads the E-EDID once and does not re-read it after a Hot Plug Detect pulse (the pulse and its length rule HDMI-H2 are exercised at the sink).
-* Of the 76 rules, 44 distinct ones are also hit by an end-to-end fault run under Carcilator; the others are covered by the Rust negatives (one per rule, `tests/*`) only.
+* The reference RTL (section 10) generates deep colour (30 / 36 / 48 bit with the GCP, pixel groups of 4 / 2 / 1 pixels), YCbCr 4:4:4 and 4:2:2 (AVI Y, Figure 6-2 packing), 3D and HDMI_VIC Vendor Specific
+  InfoFrames, Gamut Metadata and the SPD InfoFrame (parameters `DEPTH`, `CSP`, `VSI`, `GAMUT`, `SPD`; configs dc30, dc36y, dc48, y422, vsi3d, vsi4k of `tools/hdmi/run_all.sh`, the Rust sink compares pixels, AVI Y, the
+  colour depth, the Vendor Specific InfoFrame, the SPD InfoFrame and the Gamut packets bit-exactly). The MPEG Source InfoFrame (`MPEG=1`), the ACP packet (`ACP=1`, ACP_Type 2) and an ISRC1 + ISRC2 pair (`ISRC=1`) are generated, the ACP / ISRC ones only when the E-EDID has Supports_AI
+  (`ddc_edid_reader` parses it: output `ai`; configs `ai`, `noai`). Not generated: the 30 bit remnant bridge states (6.5.2, the Rust `Source` has none either),
+  YCbCr 4:2:2 deep colour. The SV source reads the E-EDID again after a Hot Plug Detect low pulse (`reads` of `ddc_edid_reader`; the sink serves a changed EDID, physical address 1.0.0.0 -> 2.0.0.0, after the pulse of config
+  `hpd`); when the re-read E-EDID is of the other kind (HDMI <-> DVI: `CHANGE_KIND`, configs `h2d` and `d2h`) the testbench holds the source in reset for 8 system clocks, restarts it with the mode of the new E-EDID and the link
+  sink (`epoch` input) starts a fresh checker and sink in the new mode; the run passes only when the epoch left behind had >= 2 frames in the old mode and the final one is in the new mode (counter `switches`). Fault 30 (the source keeps
+  the HDMI mode towards the DVI sink) is HDMI-M1 + HDMI-M2. `d2h` has no fault run: a source that stays DVI towards an HDMI sink is legal (C.3: a sink assumes a DVI source until it sees a guard band or data island), so no rule applies.
+* Of the 81 rules, 49 distinct ones are also hit by an end-to-end fault run under Carcilator; the others are covered by the Rust negatives (one per rule, `tests/*`) only.
 
 ## 10. End-to-end under Carcilator (`crates/hdmi-carc`, `rtl/hdmi_ref`, `tools/hdmi`)
 
@@ -232,11 +241,17 @@ times are the nominal values of the Supplement. A low pulse of at most 1.05 ms i
 A real bug found by the end-to-end run: the DDC checker took a data byte driven by the sink (CEA byte 3 = 0x60) for the segment pointer address; it now only looks at the first byte after
 a START / repeated START as an address (regression test `read_data_that_looks_like_an_address_is_not_a_segment_pointer`).
 
+Changes of this revision: the stream starts at the VSYNC line of a blanking-only frame before frame 0 (so the General Control packet with the colour depth precedes the first video period; before, frame 0 of a deep colour
+stream was unpacked with 24 bit packing); the CEC RTL follower answers a spurious pulse (a falling edge less than 2.05 ms after the previous one inside a frame) with an error notification of 3.6 ms (CEC 7.4), `+CEC_GLITCH=1`
+injects such a spike in the first frame the TV initiates and `+CECSRC_FAULT=15` makes the notification 4.2 ms long: that run is `CEC-T3` (the spike itself, a bit period violation, as in the unit test) plus `CEC-T7`.
+The spike is placed after data bit 3 of the TV's first header (the next bit is a 1): the TV's sample of it sees the error notification low (a collision) and retransmits, so the clean glitch run (`+CEC_GLITCH=1`) completes the script
+and reports exactly `CEC-T3`. (Placed before a 0 bit the initiator cannot notice the notification before the acknowledge; the protocol model then carries on.)
+
 ## 11. Mutation of the checkers (`tools/hdmi/mutate.sh`)
 
 `crates/hdmi/src/mutation.rs` (feature `mutation`, never default): every numeric limit goes through `lim(key, value)` (the CEC times through `within()`), every report through
 `enabled(rule id)`. `tools/hdmi/gen_mutation_targets.py` lists the targets from the source (`--check` fails when `mutation-targets.txt` is out of date, and `mutate.sh` runs it first):
-40 limits (each +1 and -1) and 76 rules (each switched off) = 156 mutants. A mutant is killed when any test of the crate fails. Result: 154 killed, 0 not reached, 2 survivors, both
+40 limits (each +1 and -1) and 81 rules (each switched off) = 161 mutants. A mutant is killed when any test of the crate fails. Result: 159 killed, 0 not reached, 2 survivors, both
 equivalent mutants (explained): `E6.max` + 1 (the VSDB length field has 5 bits: 32 cannot be written) and `E6.min` - 1 (N = 4 is also flagged by the cross-check against the
 fields the VSDB announces, so the lower edge of the range is redundant; kept because the specification states it). Limits that are not hooked (enumeration values such as the defined
 CD / PP codes, InfoFrame types, VIC ranges) are covered by the rule negatives, not by the mutation run.

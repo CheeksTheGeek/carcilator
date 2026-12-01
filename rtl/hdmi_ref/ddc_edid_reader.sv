@@ -28,9 +28,11 @@ module ddc_edid_reader #(
   output logic        done,
   output logic        fail,
   output logic        hdmi,
+  output logic        ai,                // Supports_AI of the HDMI VSDB (8.3.2: bit 7 of the first byte after the physical address)
   output logic [15:0] phys,
   output logic [2:0]  nblk,
-  output logic        sums_ok
+  output logic        sums_ok,
+  output logic [7:0]  reads                // number of complete E-EDID reads: after a Hot Plug Detect low pulse (HDMI 1.4 8.5: the sink signals a changed E-EDID) the source reads it again
 );
   localparam int LOW_C = 5 * CYC_PER_US;       // 5.0 us
   localparam int SET_C = 1 * CYC_PER_US;       // data changes 1.0 us after SCL falls (tHD;DAT >= 0, tSU;DAT >= 250 ns)
@@ -63,6 +65,7 @@ module ddc_edid_reader #(
   logic [7:0] rb;
   logic [8:0] raddr;
   logic abort;
+  logic hpd_low;                        // HPD went low since the last read finished: the next rising edge starts a new read
   logic [7:0] mem [0:511];
   logic [7:0] ext;
 
@@ -97,10 +100,13 @@ module ddc_edid_reader #(
       done <= 1'b0;
       fail <= 1'b0;
       hdmi <= 1'b0;
+      ai <= 1'b0;
       phys <= 16'h0000;
       nblk <= 3'd1;
       sums_ok <= 1'b0;
       ext <= 8'h00;
+      reads <= 8'd0;
+      hpd_low <= 1'b0;
     end else begin
       scl_s <= {scl_s[0], scl_i};
       sda_s <= {sda_s[0], sda_i};
@@ -223,6 +229,12 @@ module ddc_edid_reader #(
             st <= S_STEP;
             sq <= 0;
             blk <= 0;
+            abort <= 1'b0;
+            fail <= 1'b0;
+            hdmi <= 1'b0;
+            ai <= 1'b0;
+            phys <= 16'h0000;
+            sums_ok <= 1'b0;
           end else if (to_c >= HPD_TIMEOUT_US * CYC_PER_US) begin
             fail <= 1'b1;                       // no Hot Plug Detect: the sink is not (yet) there; the source goes on without an EDID
             st <= S_DONE;
@@ -307,14 +319,26 @@ module ddc_edid_reader #(
                 if (mem[128+i][7:5] == 3'd3 && mem[128+i][4:0] >= 5'd5 && mem[128+i+1] == 8'h03 && mem[128+i+2] == 8'h0C && mem[128+i+3] == 8'h00) begin
                   hdmi <= 1'b1;
                   phys <= {mem[128+i+4], mem[128+i+5]};
+                  if (mem[128+i][4:0] >= 5'd6) ai <= mem[128+i+6][7];
                 end
                 i = i + 1 + int'(mem[128+i][4:0]);
               end
             end
           end
           st <= S_DONE;
+          reads <= reads + 8'd1;
         end
-        default: done <= 1'b1;
+        S_DONE: begin
+          // a Hot Plug Detect low pulse (a changed E-EDID, 8.5; or an unplug): wait for HPD again and read the E-EDID again
+          if (!hpd) hpd_low <= 1'b1;
+          else if (hpd_low) begin
+            hpd_low <= 1'b0;
+            st <= S_WAIT_HPD;
+            hpd_c <= 0;
+            to_c <= 0;
+          end
+        end
+        default: ;
       endcase
       if (st == S_DONE) done <= 1'b1;
     end

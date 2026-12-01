@@ -72,6 +72,11 @@ off|HDMI-K8
 off|HDMI-K9
 off|HDMI-K10
 off|HDMI-K11
+off|HDMI-K12
+off|HDMI-K13
+off|HDMI-K14
+off|HDMI-K15
+off|HDMI-M4
 off|HDMI-A1
 off|HDMI-A2
 off|HDMI-A3

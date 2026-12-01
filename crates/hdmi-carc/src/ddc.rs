@@ -28,6 +28,8 @@ pub struct HdmiDdcSink {
     pulse_fault: bool,
     change_at: u64,
     changed: bool,
+    /// The EDID served after the change: the source physical address differs (`PHYS ^ 0x3000`), so a source that re-reads it after the Hot Plug Detect pulse sees it.
+    changed_edid: Vec<u8>,
     pending_edid: Vec<(String, String)>,
     printed_d: usize,
     printed_i: usize,
@@ -41,9 +43,9 @@ pub struct HdmiDdcSink {
     o_viol: usize,
 }
 
-fn build_edid(kind: i64, phys: u16, dc: bool, fault: i64) -> (Vec<u8>, bool) {
+fn build_edid(kind: i64, phys: u16, dc: bool, ai: bool, fault: i64) -> (Vec<u8>, bool) {
     let p = [(phys >> 12) as u8 & 0xF, (phys >> 8) as u8 & 0xF, (phys >> 4) as u8 & 0xF, phys as u8 & 0xF];
-    let mut v = Vsdb { phys: p, dc_30: dc, dc_36: dc, max_tmds: if dc { 34 } else { 0 }, ..Default::default() };
+    let mut v = Vsdb { phys: p, dc_30: dc, dc_36: dc, supports_ai: ai, max_tmds: if dc { 34 } else { 0 }, ..Default::default() };
     let mut cea = CeaExt { vsdb: Some(v.clone()), ..Default::default() };
     match fault {
         3 => cea.revision = 2,
@@ -90,7 +92,7 @@ impl Foreign for HdmiDdcSink {
     const CLOCKED: bool = false;
 
     fn new(init: &Init<'_>) -> Self {
-        let (edid_bytes, claims_hdmi) = build_edid(param(init, "KIND", 0), param(init, "PHYS", 0x1000) as u16, param(init, "DC", 0) != 0, init.plusarg("EDID_FAULT=").and_then(|v| v.parse::<i64>().ok()).unwrap_or_else(|| param(init, "EDID_FAULT", 0)));
+        let (edid_bytes, claims_hdmi) = build_edid(param(init, "KIND", 0), param(init, "PHYS", 0x1000) as u16, param(init, "DC", 0) != 0, param(init, "AI", 0) != 0, init.plusarg("EDID_FAULT=").and_then(|v| v.parse::<i64>().ok()).unwrap_or_else(|| param(init, "EDID_FAULT", 0)));
         let pending_edid = edid::check(&edid_bytes, claims_hdmi).into_iter().map(|v| (v.rule.id().to_string(), format!("{v}"))).collect();
         let pulse = param(init, "HPD_PULSE_PS", 100_000_000_000) as u64;
         let hpd_fault = init.plusarg("HPD_FAULT=");
@@ -106,6 +108,7 @@ impl Foreign for HdmiDdcSink {
             pulse_fault: hpd_fault == Some("pulse"),
             change_at: param(init, "CHANGE_AT_PS", 0) as u64,
             changed: false,
+            changed_edid: build_edid(if param(init, "CHANGE_KIND", -1) >= 0 { param(init, "CHANGE_KIND", -1) } else { param(init, "KIND", 0) }, (param(init, "PHYS", 0x1000) as u16) ^ 0x3000, param(init, "DC", 0) != 0, param(init, "AI", 0) != 0, 0).0,
             pending_edid,
             printed_d: 0,
             printed_i: 0,
@@ -140,6 +143,7 @@ impl Foreign for HdmiDdcSink {
         if self.change_at != 0 && !self.changed && t >= self.change_at {
             self.changed = true;
             self.hpd.edid_changed(t);
+            self.ddc = DdcSink::new(&self.changed_edid);
         }
         let hpd = self.hpd.eval(t, p5v);
         let d = if self.nack { Default::default() } else { self.ddc.eval(t, bus) };

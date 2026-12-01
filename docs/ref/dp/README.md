@@ -24,12 +24,12 @@ Layout of this directory: `README.md` (this file), `rules.md` (generated from `c
 the DPCD of a sink, HPD, 8b/10b link training (source and sink state machines), the 8b/10b SST main link at the logical-symbol level (9-bit symbols: data byte + K flag, per
 lane; the 8b/10b *code groups* are implemented and known-answer tested but the E2E interface is the logical symbol), the 128b/132b channel coding at the 32-bit link symbol level
 (PHY sync symbols, CDI, scrambler; no RS FEC parity, no pre-coding), and MST (MTP time slots, VC payload ID table, ACT, sideband message framing).
-Rule sources not modelled (gaps, listed again in README section 11): FEC (RS(254,250) 8b/10b FEC), DSC, HDCP, audio SDPs beyond the codec, eDP, LTTPR, Panel Replay, PHY test modes.
+Rule sources not modelled (gaps, listed again in README section 11): DSC codec, HDCP, audio sample payloads, eDP, Panel Replay, PHY test modes. FEC, LTTPR, SDP types, the 128b/132b video mapping and MST have their own sections (8, 14 .. 19).
 
 ## 2. Extraction traps
 
 * The text dump keeps page headers (`Copyright ... Page n of 1143`, `DISTRIBUTION TO NON-MEMBERS IS PROHIBITED`) inside tables; every table was read across them.
-* Figures (Figure 3-12 / 3-13 flow charts, nibble interleave figures 2-48 .. 2-51) are pictures whose text order is scrambled; the flows were taken from the prose that
+* Figures (Figure 3-12 / 3-13 flow charts) are pictures whose text order is scrambled; the flows were taken from the prose that
   accompanies them (3.5.1.2.2, 3.5.1.2.3).
 * The micro sign survives (`300us`), "0.5 ms" style numbers were all re-read in Table 3-4 / Table 3-5.
 * DPCD tables (Table 2-183 .. 2-193) are 7000 lines of text; `tools/dp/gen_dpcd.py` checks each registered address and name against them.
@@ -106,7 +106,7 @@ byte 1 = byte 0 bitwise inverted; byte 2 = byte 0 repeated, byte 3 = byte 2 inve
 reloaded by the two reset sync symbols, advanced (not applied) by PHY_SYNC_ONLY, advanced by every control and data link symbol; the first LFSR output bit is bit 0 of byte 0 of the symbol. CDI bits are not scrambled and do not advance it. Known
 answers: `kat_scr128.txt`. No inter-lane skew in 128b/132b (3.5.2.15), unlike 8b/10b. LT (3.5.2.13, 3.5.2.16): 128b/132b_TPS1 (alternating bits), 128b/132b_TPS2 (4-bit CDI, scrambled zero data, sync symbols as above);
 register flow as 8b/10b (`MAIN_LINK_CHANNEL_CODING_SET` = 02h first), `TRAINING_LANEx_SET` bits 3:0 carry the TX FFE preset. RS(198,194) FEC and pre-coding start with the 1-bit CDI after LT: **not modelled** (gap).
-Link layer (2.7): the 128b/132b link layer maps streams to MTPs and link layer frames on a 4-lane 32-bit symbol grid (MSA / VB-ID / SDP mapping 2.7.4, 2.7.5, place holder symbols 2.7.8); the E2E here runs the 128b/132b *link training and idle / data symbol stream* only (gap: full video mapping).
+Link layer (2.7): the 128b/132b link layer maps streams to MTPs and link layer frames on a 4-lane 32-bit symbol grid (MSA / VB-ID / SDP mapping 2.7.4, 2.7.5, place holder symbols 2.7.8); the Rust model of this mapping is section 18, its PHY mapping (lane conversion, intra-super-symbol shifting) and the E2E under Carcilator are section 19.
 
 ## 8. MST (DP2 2.6, 2.14)
 
@@ -122,8 +122,8 @@ UP_REP (01200h) in AUX bursts, read from DOWN_REP (01400h) / UP_REQ (01600h); AL
 index scrambling: defined here, the E2E interface is logical anyway). `MstEnc` generates MTPs (SR in the MTPH every 1024th MTP, ACT = C0 C1 C1 C0 in four consecutive MTPHs at the first position outside
 the keep-out, VC payload ID table staged and applied at the ACT, unallocated slots 00h); `MstChk` is the DPRX view (rules DP-T1..T7); `crc4` / `crc8` / `encode` / `check` / `check_transaction` /
 `packets` the sideband message framing (DP-T8..T10, the CRC routines are the specification's C code, tested against an independent polynomial division); `pbn_slots` / `check_alloc` the PBN arithmetic
-(HBR2 x4: 40 PBN per slot, DP-T11). Not modelled: the 32-slot Encryption Control Field before an ACT (2.6.11), the 4-symbol index sequences' LFSR scrambling, the downstream branch device (message routing, RAD
-update), the sideband message bodies beyond the framing, MST over 128b/132b (the MTP header is replaced by the VCPF / Link Layer Control symbols, 2.7).
+(HBR2 x4: 40 PBN per slot, DP-T11). Not modelled: the 4-symbol index sequences' LFSR scrambling, the sideband message bodies beyond the framing and ALLOCATE_PAYLOAD, MST over 128b/132b (the MTP header is replaced by the VCPF / Link
+Layer Control symbols, 2.7), LVP content. The Encryption Control Field, video in the VC payloads and the branch device: section 22.
 
 ## 9. HPD (DP2 3.3, Table 3-4)
 
@@ -143,8 +143,10 @@ Implementations de-bounce 100 ms for HPD connect (not for IRQ_HPD).
 
 ## 11. Gaps (not modelled)
 
-FEC (RS(254,250) and RS(198,194)), DSC, HDCP, audio and the other SDPs beyond the codec, eDP alternate scrambler, LTTPR link training, Panel Replay, interlaced MSA, DP++ dual-mode, PHY compliance patterns, 128b/132b pre-coding, the
-128b/132b video mapping (link layer frames, 2.7), the MST Encryption Control Field, MST branch devices, MST in the E2E source, lane reduction in the E2E 8b/10b source, the analogue electrical specifications (Chapters 3.4.2, 3.5.4, 3.5.5). Limits that the
+HDCP, eDP alternate scrambler, Panel Replay, interlaced MSA, DP++ dual-mode, PHY compliance patterns, the 128b/132b video mapping (link layer frames, 2.7), the MST Encryption Control Field, MST branch devices,
+**MST and SDPs in the E2E SV source** (not done in this revision), the RS(198,194) block mapping on the PHY logical frame and 128b/132b FEC streams, FEC in the E2E (the logical-symbol interface carries no 10-bit codes), the DSC codec and PPS
+contents, 128b/132b LTTPR chains and LTTPRs in the E2E, the analogue electrical specifications (Chapters 3.4.2, 3.5.4, 3.5.5). Done since: FEC (section 14), LTTPR (16), SDP types / DSC transport signalling (17), lane reduction in the
+E2E 8b/10b source (15). Limits that the
 mutation run (`tools/dp/mutate.sh`) does not shift because they are not hooked: the lock level model of the sink (README section 10), the 128b/132b sync symbol pattern periods (16 / 64), the Rx run length of a training pattern (12).
 
 ## 12. End-to-end under Carcilator (`crates/dp-carc`, `rtl/dp_ref`, `tools/dp`)
@@ -163,5 +165,155 @@ The symbol clock periods (6173 / 3704 / 1852 / 1235 ps for RBR / HBR / HBR2 / HB
 With the cargo feature `mutation` the checker's numeric limits (30 hooks `lim("<name>", v)`: AUX unit interval, preamble zeros, bus park, reply latency, request spacing, HPD pulse widths and spacing, DEFER count,
 clock recovery / equalization waits and loop limits, TU length, SR and Idle Pattern intervals, the PHY frame length, the MTP SR interval, ACT keep-out edges, sideband packet size, payload slot count) can be shifted by
 +1 / -1 in their unit, and every rule can be switched off (`off:<id>`), selected by `DP_MUTATE`. Every mutant is run against all test binaries of the crate (negatives, boundary, link, aux, mst, g128, kats, ...):
-**143 mutants (60 limit shifts, 83 rule-off), 143 killed, 0 survived, 0 not reached.** The boundary tests (`tests/boundary.rs`) put each limit at its exact last good and first bad value. Limits not hooked:
+**210 mutants (88 limit shifts, 122 rule-off; the FEC, LTTPR, SDP, 128b/132b-mapping hooks included), 210 killed, 0 survived, 0 not reached.** The boundary tests (`tests/boundary.rs`) put each limit at its exact last good and first bad value. Limits not hooked:
 the sink's lock level model (section 10), the 16th / 64th sync symbol of the 128b/132b training pattern and idle stream, the Rx run length of a training pattern (12), the 4096 symbols of the post-training check.
+
+## 14. Forward error correction (`crates/dp/src/fec.rs`, `fecchk.rs`; DP2 3.5.1.5, 3.5.2.11, 3.5.3.3)
+
+**Codec** (`fec.rs`): RS(254,250) over GF(2^10) (primitive x^10 + x^3 + 1, G(x) = x^4 + 15x^3 + 54x^2 + 120x + 64) and RS(198,194) over GF(2^8) (x^8 + x^4 + x^3 + x^2 + 1, same G coefficients), a systematic encoder
+and a decoder that corrects up to two symbols; the four test vectors of Table 3-12 and the four of Table 3-24 are known-answer tests (`tests/fec.rs`). 8b/10b interleaving (3.5.1.5.4): a 2- or 4-lane
+link forms an interleaved FEC block of 250 LL codes per lane (lanes 0/1 and 2/3 are the pairs), two encoders E and O take the codes `c[i]` of lane `i mod 2` (E) and lane `(i+1) mod 2` (O) at position `i`;
+the single lane forms 500 codes (E = even, O = odd). Parity symbols are split into five (eleven) parity bytes and four extra bits exactly as Tables 3-14 / 3-15 list, 8b/10b encoded starting at the
+disparity of the last LL code, followed by the CD_ADJ code of Table 3-16 chosen by the case of Table 3-17 (it restores the disparity). FEC_PM (K28.1) follows every 256th (128th) block (65537 codes);
+FEC_DECODE_EN / FEC_DECODE_DIS are the control symbol sequences of Table 3-18 in the place of the six (twelve) FEC_PARITY_PH symbols plus FEC_PM. The decoder and the five 15-bit saturating error counters
+follow 3.5.3.3 (per lane / decoder, uncorrected, corrected block, corrected bit, parity block, parity bit). The pre-coding of 3.5.2.12 is a function with the Figure 3-46 example as a KAT.
+**Defined here**: which of the two interleaved encoders is "even" (E holds lane 0's code at position 0), the bit order of an RS symbol (code group bit-reversed: bit j is the most significant,
+3.5.1.5.1), `FecFault` (stream generator defects for negative tests).
+**DPCD**: FEC_CAPABILITY_0/1 (00090h / 00091h), FEC_CONFIGURATION (00120h), FEC_STATUS (00280h, detection bits clearable, running indicator), FEC_ERROR_COUNT (00281h/00282h with the VALID bit) in the sink model.
+**Rules** DP-F1 .. DP-F11 (`fecchk.rs`, plus AUX hooks in `chk.rs`); `Checker::fec_cycle` takes one 10-bit code group per lane per cycle (lane skew removed). Not modelled: 128b/132b FEC running continuously in the E2E, the 97.6 % bandwidth cap. The RS(198,194) block mapping on the PHY logical frame: section 23. The E2E under Carcilator for 2 and 4 lanes: section 20.
+
+## 16. LTTPR (`crates/dp/src/lttpr.rs`, `lttprchk.rs`; DP2 3.6, Table 2-198)
+
+`Lttpr` models a chain of `n` (1..8) LT-tunable PHY repeaters between a DPTX and a DPRX at the AUX / DPCD level: the capability and ID field F0000h..F000Fh in both modes (revision 14h / 20h, link rate, PHY_REPEATER_CNT = 80h >> (n-1),
+PHY_REPEATER_MODE 55h / AAh, lanes, 128b/132b registers), the PHY_REPEATERx fields F0010h + 50h (x-1) in Non-transparent mode (TRAINING_PATTERN_SET, TRAINING_LANEx_SET, AUX read interval, transmitter capability, status,
+adjust requests) mapped onto one pseudo DPRX per hop (`Sink`, so the status logic and the drive-level channel model are the DPRX's), the snooped DPRX registers (00100h, 00101h, 00108h), pass-through of everything else (Transparent
+mode passes F0010h.. through: the DPRX answers reserved space) and the reset to Transparent mode. `train_chain` is the DPTX side: LTTPR recognition (the 5-byte read of F0000h..F0004h), the 55h / AAh mode writes, then every link
+trained fully nearest to the DPTX first with `lt::SourceLt` behind `HopIo` (which presents the PHY_REPEATERx registers under the DPRX's addresses), last the link into the DPRX with the DPRX's registers. Clean chains of 1, 2, 3 and 8
+repeaters train without a violation. Rules DP-R1 .. DP-R10 (recognition, mode, Transparent-mode misuse, hop order, DPRX only after the repeaters, patterns TPS1 / TPS4, capability reads first, status read interval, capability values,
+write ACK), negatives in `tests/lttpr_neg`, exact limit tests in `tests/lttpr.rs`. **Gaps**: the LTTPR power-saving state and extended wake timeout (3.6.10), HPD pass-through timing (200 us), the electrical mandates. Done since: per-hop drive-level rules, 128b/132b chains, AUX delays and LTTPRs in the E2E: section 21.
+
+## 17. SDP types, audio timestamp, DSC transport (`crates/dp/src/sdps.rs`, `dsc.rs`; DP2 2.2.5, Tables 2-98 .. 2-125)
+
+`sdps` builds and checks the SDP headers of Audio_TimeStamp, Audio_Stream, Audio_CopyManagement, ISRC, VSC (revision / valid byte count pairs of Table 2-116), PPS, VSC_EXT_VESA / CTA and the CTA INFOFRAME SDP v1.2
+(`sdp::infoframe` now follows it: HB2 1Bh, version 12h, 28 zero-padded bytes); `audio_ts_values` reproduces the Maud / Naud rows of Table 2-100 (Naud = f_LS / 16 / 28.8 / 48 kHz by sample rate family, which is not always the
+lowest-terms fraction); `check_frame` judges the per-frame schedule (one PPS per frame before the BS of the line before the active region with DSC; Audio_TimeStamp + audio INFOFRAME SDP of one packet ID in the vertical
+blanking with audio). `dsc` has the DSC capability registers 00060h..0006Fh, DSC_ENABLE (00160h) and the AUX rules DP-Q4 / DP-Q5. Rules DP-Q1 .. DP-Q5. **Gaps**: the PPS bytes (DSC standard, not in hand), the DSC codec,
+audio sample payloads, camera / PSR / Adaptive-Sync SDPs, the Audio_Stream HB3 channel count versus the INFOFRAME, ACM / ISRC sequencing rules, MST with DSC, the PPS in the E2E (the PPS bytes
+are not in hand). The schedule on the live stream and SDPs in the SV source at 1, 2 and 4 lanes: section 24.
+
+## 15. E2E additions (this section is extended per item)
+
+* **DPCD probes** (`PROBE = 1` of `dp_src` / `tb_dp`, config `probe` of `tools/dp/run_all.sh`): after the capability read the source writes the read-only receiver capability field (00000h), reads an unsupported address
+  (07000h) and reads SINK_COUNT (00200h). A conforming sink NACKs with M = 0, ACKs zero data and replies normally (PASS); the sink faults of `crates/dp/src/sink.rs` are reached by this source traffic
+  and each is caught by exactly its own rule: `+DP_SINKFAULT=1` DP-D1 (the write is acknowledged), `=2` DP-X8 (NACK of the unsupported read), `=10` DP-X5 (reserved reply command), `=11` DP-X7 (a read ACK longer than requested).
+* **Lane-count reduction** in the 8b/10b flow of `dp_src` (DP2 3.5.1.2.2.1, 3.5.1.2.3): a clock recovery failure at RBR halves the lane count and raises the rate again; a channel equalization failure halves the lane count at the
+  same rate, only a failure with one lane lowers the rate. Configs `lr` (equalization works up to 2 lanes: 4 -> 2) and `lr1` (clock recovery fails above RBR, equalization only with one lane: 4 lanes at HBR -> RBR -> 2 -> 1).
+  With `FRAMES = 0` the `dp_sink` run ends 150000 symbol cycles after the first successful training (the video of the 4-lane build keeps running on all four lanes; the DPCD lane count is the reduced one).
+* **SDP** (`SDP = 1`, 4 lanes, config `sdp`): the source sends an Audio INFOFRAME SDP v1.2 (`sdps::e2e_sdp`) per frame in the blanking line after the MSA line, with the RS(15,13) parity of Figure 2-42 (lane `l` carries
+  payload bytes 16 g + 4 l .. +3 and their parity byte); `LinkRx` decodes the rows into an `Sdp` and the checker applies DP-S1 / DP-S2 / DP-Q1; the PASS line counts `sdp_ok`. `+FAULT=28` (header parity) is DP-S1, `+FAULT=29` (payload parity) DP-S2.
+* **MST** (`MST = 1`, config `mst`): after training the source writes MSTM_CTRL, sends two ALLOCATE_PAYLOAD sideband messages (LCT 1, CRC-4 / CRC-8, 9 bytes) to DOWN_REQ and reads the replies (DOWN_REP, ESI DOWN_REP_MSG_RDY), writes the
+  VC payload ID table (VC 1: 20 slots, VC 2: 10 slots), polls "table updated", requests the ACT, which the generator places at an allowed MTPH position, and polls "ACT handled". The MTP time slot stream (SR every 1024 MTPs, ACT
+  C0 C1 C1 C0, payload bytes `mst::stream_byte`) is on lane 0 with the `mst_mtp` marker; the sink (`dp-carc`) feeds `MstChk`, `sideband` and `alloc` of the checker, serves the table registers and the replies (`sink.rs mst_write`),
+  sets ACT handled when it sees the ACT and verifies every allocated slot; PASS = 300 verified MTPs. `+FAULT=36` (ACT C0 C1 C0 C0) DP-T3, `=38` (gap in the table) DP-T6, `=39` (bad CRC-8) DP-T9, `=40` (21 slots for PBN 400) DP-T11.
+
+## 18. 128b/132b video mapping (`crates/dp/src/v128.rs`; DP2 2.7)
+
+A Rust model (encoder + checker; the SV source of section 19 generates the same frame): the Link Layer frame (LLCP of Table 2-148 + 1024 MTPs of 64 link symbol cycles), one stream with `slots` allocated cycles per MTP (zero data link symbols elsewhere, Active Video Fill in an idle allocated
+slot: defined here), 8 bpc RGB pixels packed four bytes per lane per 32-bit symbol (Figure 2-107), BE / BS control symbols, the VB-ID symbol (Figure 2-110), the MSA packet (Figure 2-109; the data symbol geometry is **defined here**, the
+extraction of the figure is scrambled), SDPs with zero RS(15,13) parity positions (Figure 2-111) and the Audio_TimeStamp AFREQ SDP (Figure 2-112); VFREQ / AFREQ within 1 %. Rules DP-V1 .. DP-V6, negatives via `v128::Fault`,
+tests in `tests/v128.rs`. Gaps: multi-stream 128b/132b allocation / ECF / LVP content, FEC of the video symbols (section 14 gap, item 5 of the roadmap), pixel formats other than 8 bpc RGB. The PHY layer (scrambling, shifting, sync) of the video stream and the E2E: section 19.
+
+## 19. 128b/132b video, PHY mapping and E2E (`crates/dp/src/c128.rs`, `link128.rs`, `rtl/dp_ref/dp_src.sv` with `VIDEO = 1`; DP2 3.5.2.3 .. 3.5.2.10, 2.7)
+
+**PHY mapping (Rust golden).** `Enc128` has a `Video` mode that takes link layer cycles (`v128::C`) and does what 3.5.2.7 .. 3.5.2.10 describe: conversion to the physical lanes (1, 2, 4: physical lane `p` carries
+link layer lanes `p`, `p + n`, .. in turn, so a cycle takes 4 / n symbols per lane), one PHY sync symbol in the first slot of every 96th super symbol (it takes no link symbol: 383 link symbols per PHY logical frame; the
+coding overhead place holders of 2.7.8 are no symbols on the physical lane when FEC is off), the intra-super-symbol shift of 3.5.2.9 (a super symbol with control link symbols but no sync symbol and a data symbol first
+leaves with the nearest control symbol moved to the front, the type vector, bit `i` = type of symbol `i` before the shift, in the control symbols of the super symbol; **defined here**: every control symbol of the
+super symbol carries the vector, the receiver reads the one in the first), the CDI bit, the per-lane scrambler. The sync XY comes from the types of the next three symbols (Table 3-22). `Rx128` types every symbol after
+training from the CDI, the vector or the XY (not from the symbol's format, which a data word may happen to have: `tests/v128.rs` asserts the test stream has no such word) and reverse-shifts; `link128::Link128Rx` removes the
+sync symbols, converts back to four link layer lanes, groups cycles, cuts Link Layer frames at the LLCP_MARKER and judges every frame with `v128::check_frame`. New rule `DP-G11`: the symbols of one cycle are all control
+(the same one, **defined here**) or all data. Rules G4 (CDI), G5 (control symbol format), G6 (vector / XY against the symbol formats) now also apply to the shifted super symbols; a vector that disagrees with the formats is
+reported once and the types then follow the formats. `check_frame` and `packet` use `.get` on the observed stream (a truncated stream is a violation, never a panic; `tests/v128.rs`).
+
+**E2E.** `dp_src.sv` with `CODING = 1`, `VIDEO = 1`, `VSLOTS` (default 32) sends, once training and the 100 us idle stream are over, Link Layer frames: the LLCP and 1024 MTPs of 64 cycles, the 78 cycles of the
+video frame (`v128::frame_cycles`: 6 active lines of 32 pixels, BE, six pixel symbols per line, BS, VB-ID, MSA packet, Audio_TimeStamp SDP, 32 byte SDP) in the first 32 cycles of the first MTPs, Active Video Fill in the rest of the
+allocated cycles and zero data symbols in the unallocated ones. The generator (a table built at time 0, mirrored on `frame_cycles`) feeds the PHY mapping above for 1, 2 and 4 lanes. The sink (`dp-carc`, parameters `VIDEO`,
+`VSLOTS`, `LFRAMES` = 3) compares every recovered frame with `v128::link_frame` cycle by cycle (so the pixels, the MSA, both SDPs, the LLCP and the filler are bit-exact) and the checker judges it. Configurations `v10`
+(UHBR10 x4), `v135` (UHBR13.5 x4), `v20` (UHBR20 x4), `v135x2` (UHBR13.5 x2: the lane conversion) and `v10x1` (UHBR10 x1). Fault runs (`+FAULT=n`, each ends with exactly its own rule): 64 LLCP data symbol bit 7 (V1),
+65 non-zero data symbol in an unallocated slot (V2), 66 pixel symbol changed (V3), 68 VB-ID bit 8 (V4), 69 SDP parity position non-zero (V5), 70 AFREQ and 71 VFREQ 2 % off (V6), 72 type vector claims a data symbol is control
+(G6), 73 CDI 0 on a super symbol with control symbols (G4), 74 first symbol of an all-control super symbol with a wrong byte 1 (G5), 75 lane 1 data in an Active Video Fill cycle (G11); 72 and 73 also at two lanes.
+Not generated: the FEC of the video stream (section 14, RS(198,194) mapping item), MST over 128b/132b, ACT / ECF / VCPF.
+
+## 20. FEC end to end (`rtl/dp_ref/dp_src.sv` with `FEC = 1`, `crates/dp-carc`, `crates/dp/src/fecchk.rs`; DP2 3.5.1.5)
+
+**Interface.** The logical-symbol port stays for everything else; with `FEC = 1` the source drives the 10-bit code groups instead (`ml_c`, 4 x 10 bits, `ml_cv`), after the FEC encoder and the lane skew (a lane is delayed by two
+cycles per lane: the FEC encoder sits before the skew insertion, Figure 3-17). The sink removes the skew again for the FEC receiver (`Checker::fec_cycle`: parity, CD_ADJ, FEC_PM, the EN / DIS sequences), takes the link layer
+symbols out of it (`FecChk::ll_out`: the cycles that carried link layer codes, the FEC control codes are not link layer symbols; a lone K28.1 is the CP symbol until the next cycle says otherwise, an invalid code group is K28.4)
+and skews them again for the main-link checker, so the same 8b/10b checks and the same bit-exact frame comparison run on the stream as without FEC. The decoder counters of 3.5.3.3 (`fec::decode_block`) follow every block into the
+sink's FEC_ERROR_COUNT.
+
+**Source.** `dp_src.sv`: an 8b/10b encoder with running disparity per lane (`enc8`, the tables of `c8b10b.rs`), two interleaved RS(254,250) encoders per lane pair over GF(2^10) (G(x) = x^4 + 15x^3 + 54x^2 + 120x + 64,
+x^10 + x^3 + 1; E takes the code of lane `pos mod 2` of the pair, O the other: the choice of section 14), the parity bytes of Table 3-14 (generated from the Rust table), their 8b/10b codes, CD_ADJ (Tables 3-16 / 3-17, an ordinary
+data code at the running disparity after the parity), FEC_PM after every 256th block, FEC_DECODE_EN in front of the first block and FEC_DECODE_DIS in place of the parity of block `FECBLKS`; while a control code goes out the link layer
+stalls (the generator does not advance). DPCD: FEC_CAPABILITY_0 (00090h) is read and FEC_READY written (00120h) before link training, FEC_DECODE_EN is asked for 100 us after the training, 5.2 ms later FEC_STATUS (00280h) is read
+(FEC_RUNNING_INDICATOR within 5 ms), the error counter is selected (00120h) and FEC_ERROR_COUNT read with one two-byte burst at 00281h. Configurations `fec4` (4 lanes HBR), `fec2` (2 lanes) and `fec1` (one lane: 500 LL codes per block, Table 3-15, 12 parity codes, E / O = even / odd codes) with `FECBLKS` = 5888 (23 intervals of 256
+blocks, 5.4 ms at HBR: longer than the running indicator wait; 2944 = 23 x 128 on one lane). The run passes when FEC_DECODE_EN and _DIS were seen, 5800 blocks verified, the frames bit-exact
+and FEC_ERROR_COUNT was read.
+
+**Fault runs** (`+FAULT=n`, exactly the rule of the defect): 80 parity symbol changed in a block after the first (F1), 81 K28.5 for the first FEC_PM (F2), 82 CD_ADJ replaced by a code outside Table 3-16 (F3), 83 FEC_DECODE_EN with
+a wrong fifth symbol (F4), 84 FEC_DECODE_DIS likewise (F5), 85 FEC_DECODE_EN 50 LL codes after the training (F6), 86 FEC_READY never written (F7), 87 FEC_DECODE_EN while TRAINING_PATTERN_SET is still selected (F8), 88 FEC_ERROR_COUNT read
+as the single byte 00282h (F11); sink faults `+DP_SINKFAULT=14` (FEC_CAPABLE without the counter bits, F10), `=15` / `=16` (running indicator never / 6 ms after the sequence, F9). After a wrong EN / DIS sequence the checker goes on
+as if the sequence had been right, so the stream behind it is still read as FEC blocks and one defect gives one report. All eleven FEC rules are reached by a run from the source (F10 and F9 through a sink defect the source's reads expose).
+
+## 21. LTTPR chains end to end (`rtl/dp_ref/dp_src.sv` with `LTTPR = 1`, `crates/dp-carc` with `LTTPR = n`, `crates/dp/src/chk.rs hop_txn`; DP2 3.6)
+
+**Main link model.** DP2 3.6.6.1 / 3.6.6.2: "DPTX shall drive the training patterns" and an LTTPR "does not create training patterns. The LTTPR shall pass training patterns that are received on its UFP to its DFP": so the main link of the DPTX
+carries, for every hop, the pattern of the link under training. `tx_vs` / `tx_pe` (defined here) are the drive levels the receiver of that link sees (the DPTX's own for the first link, the upstream repeater's for the others: the DPTX
+commands those through TRAINING_LANEx_SET_PHY_REPEATERx, 3.6.6.2). The sink (`DpSink`, parameter `LTTPR` = n) puts `dp::lttpr::Lttpr` in front of the DPRX model and shows every repeater's receiver pseudo sink that pattern and level on
+each AUX request; replies are delayed by `LTTPR_US` (default 100 us, at most 350 us) per repeater (a request to the LTTPR field by one, any other by all of them).
+
+**Checker.** In Non-transparent mode a request to a PHY_REPEATERx register is judged by the link training rules as the DPRX register it stands for (`Checker::hop_txn`: F0010h.. -> 00102h.., F0030h.. -> 00202h.., F0033h / F0034h ->
+00206h / 00207h, the status read as the 6-byte image with 00205h inserted): pattern and lane settings together (L1), start level (L3), clock recovery wait (L4), adjust requests honoured (L6), drive combinations (L7), loop limits
+(L8, L9), SCRAMBLING_DISABLE (L12), the pattern on the main link (L14) apply to every hop. Not applied to a hop because an LTTPR rule owns it: `EqWait` (R8: the interval is the repeater's) and the equalization pattern choice (R6: TPS4 for
+an LTTPR link). R6 no longer judges the SCRAMBLING_DISABLE bit (that is L12 on every link). A7 allows 300 us + 350 us per LTTPR (one for a request to the LTTPR field, defined here) and A8 requires 3.2 ms (not 400 us) after an unanswered
+request once LTTPRs were recognised (2.11.2). `HopIo` of the Rust `Link` now drives the pattern on the main link as well, as the specification says. 128b/132b: the interval and capability register is F0022h (`+12h`), a 128b/132b link reads that
+one (R7 / R8 follow it); the DPTX writes MAIN_LINK_CHANNEL_CODING_SET first and drives 128b/132b_TPS1 / TPS2 for every hop, FFE presets from the ADJUST_REQUEST_PHY_REPEATERx of the hop.
+
+**Source.** `LTTPR = 1`: HPD, the 5-byte read of F0000h (recognition), PHY_REPEATER_MODE 55h then AAh, the DPRX capabilities, the configuration (LINK_BW_SET / LANE_COUNT_SET, 128b/132b: coding first), then for the repeaters n .. 1 and the DPRX
+the same training state machine with the addresses of the link (TRAINING_PATTERN_SET, TRAINING_LANEx_SET, status, read interval registers selected by `hop`), TPS1 then TPS4 (128b/132b: TPS1 then TPS2) per repeater, the status read after the
+repeater's own read interval; video follows on the DPRX link. Configurations `lt2` (2 repeaters x4 HBR), `lt1` (one repeater, 2 lanes HBR2), `lt3r` (3 repeaters with a 4 ms read interval), `lg2` (2 repeaters, UHBR10 x4 with video), `lg1r` (one
+repeater, UHBR13.5 x2, 4 ms interval). Fault runs: 100 eight-byte recognition read (R1), 101 mode 11h (R2), 102 no mode change (R3), 105 links trained nearest the DPRX first (R4), 103 link of repeater 1 skipped (R5), 106 TPS2 on a repeater link
+(R6), 104 capability registers not read (R7), 107 status read 10 us after the pattern (R8, 8b/10b and 128b/132b), sink faults `+DP_LTTPRFAULT=2/3` (R9), `=1` (R10), `+DP_LTTPR_US=900` (A7); 128b/132b R4, R5, R7, R8.
+
+## 22. MST: video in the VC payloads, Encryption Control Field, branch device (`mstvid.rs`, `mst.rs`, `branch.rs`; DP2 2.6.9, 2.6.11, 2.14.5)
+
+**Video.** `mstvid` defines (defined here) the stream layout of a VC payload at the time slot level: per line BE (C1), the pixels as R G B bytes, BS (C0), VB-ID; 600 symbols per frame; stream `id` shows the test pattern shifted by `8 (id - 1)` pixels. `StreamRx`
+judges every frame (DP-T13). In the E2E (`MSTVID = 1`) the two streams (20 and 10 time slots) carry it; the sink counts bit-exact frames per stream from the ACT on (config `mstv`).
+**ECF.** `MstEnc::ecf` sends four ECFs (the eight bytes of the 64-bit word, ECF0 = Data[7:0], four times, 32 MTPHs) in the fixed location 36 MTPHs before the SR of every Link Frame, and with `ecf_before_act` (`MSTECF = 2` in the SV) in front of every ACT
+(starting 32 MTPHs before it); `MstChk` (DP-T12) requires identical copies, one fixed ECF per Link Frame once ECFs are in use (an all-zero word cannot be told from the fill: defined here) and an ACT right behind a complete ECF outside the fixed
+location; a lone non-zero MTPH data symbol stays DP-T1. Fault runs 110 (a byte of the third copy), 111 (no ECF in the second Link Frame), 112 (a complete ECF at MTPH 100 without ACT) are T12; 113 (a pixel of stream 1), 114 (a VB-ID) are T13.
+**Branch.** `branch::Branch` (Rust only): one upstream port, two downstream ports; ALLOCATE_PAYLOAD for the branch itself names the VC payload of each port; the payloads of the upstream table go out on their port, re-packed into slots 1.. with the
+downstream link's own SR / ACT (`MstEnc`), after the upstream ACT, symbol for symbol (DP-T14; `PortSink`); messages for a device behind it are forwarded on `RAD[0]` with `forward_header` (2.14.5: LCR - 1, RAD shifted, the input port appended;
+the Figure 2-140 numbers are a test) judged by `check_forward` (DP-T15). Faults: WrongPort, DropSymbol (T14), DownstreamGap (T6 on the downstream link), RadNotShifted, LcrNotDecremented, InputPortMissing (T15).
+
+## 23. RS(198,194) block mapping on the PHY logical frame (`crates/dp/src/fec128.rs`; DP2 3.5.2.11, 3.5.2.12, 3.5.2.13.2, Table 3-27)
+
+Per lane, with FEC: eight RS blocks of 12 x (1-bit CDI + four 32-bit symbols), four padded bits 0011b and one 32-bit parity symbol (P3 first, bit 0 of the most significant byte first); a block's 194 RS data bytes are its serial bits, bit 0 of a field first, the first bit
+being bit 0 of byte 0. The transmitted CDI is the raw CDI XORed with 333h (bit 0 with the CDI of the first super symbol); the PHY sync symbol replaces Symbol[44] (the first symbol of the last super symbol) of the last block; one lane: four interleaved
+blocks of 24 super symbols, eight padded bits (33h) and two parity symbols, even bytes to the even encoder, odd bytes to the odd one, PE3 PO3 PE2 PO2 / PE1 PO1 PE0 PO0 (a one-lane frame's sync position is only partly in the extracted text: Symbol[44] and Symbol[92]
+are both accepted). `encode_frame` builds a frame's items, `check_frame` judges them (DP-F12 parity, DP-F13 structure and sync position; every access to the observed items checked), `serialize` / `precode` give the bits as they leave the lane (the pre-coding of
+3.5.2.12 starts with the first CDI after link training). Faults: BadParity, CdiNotXored (F12), BadPad, ShortBlock, SyncMisplaced (F13). The block parity limits `F128_blocks`, `F128_ss`, `F128_sync` are mutation hooks.
+**Examples of the specification as known answers** (the data is the scrambler output, derived, not copied): Table 3-32 (one lane: PE3..PO0 = 85 BD 8D 7C D2 AB 7D 92 for lane 0) is reproduced exactly with zero registers, which is what 3.5.2.11 says. Table 3-31 (four / two lanes,
+lanes 0..3: P3..P0 = 9B 9B 83 E2, 47 EF B2 3C, F6 31 7D 69, 2A 45 4C B7) is reproduced for all four lanes only with the encoder registers (r0..r3) preset to CCh C6h BDh 8Ah; a search of the layouts (bit and byte order, CDI / padding positions, 2^16 CDI and padding
+assignments, one to three byte prefixes) did not turn up a layout that gives these values from zero registers. The model follows the text (zero registers) and keeps the preset as a configuration; the discrepancy of the 4 / 2 lane example is an open point of the
+specification as extracted here (`tests/fec128.rs`). The E2E does not run the 128b/132b FEC (`ml_w` carries the symbols before it; the FEC symbol stream would need a parity symbol port on top of the 32-bit lane words).
+
+## 24. SDP schedule on the live stream, SDPs at 1 / 2 / 4 lanes (`rx.rs`, `chk.rs`, `sdp.rs`, `dp_src.sv` with `SDP`)
+
+**Schedule.** `LinkRx` derives line numbers from the stream: a line is one BS sequence with its VB-ID; a frame starts at its first vertical blanking line (the first blanking BS after the active lines) and ends with its last active line; every decoded SDP is
+recorded with the line whose BS sequence it follows, and the frame's `active_start` is the number of blanking lines before its first active line (the Idle Pattern resets the frame). `Checker` judges every complete frame with `sdps::check_frame` (DP-Q3) when the harness says
+audio is transported (`sdp_audio`) or DSC is enabled (`DscChk::enabled`, DSC_ENABLE read from the AUX stream): an Audio_TimeStamp and an audio INFOFRAME SDP of the same packet ID in the vertical blanking. `Checker::sdp_audio_ts` applies DP-Q2.
+**Lanes.** `sdp::rows(lanes, sdp)` / `rx::decode_sdp(lanes, rows)`: SS, the header bytes (`4 / lanes` rows, byte `lanes j + l` on lane `l`), their parity, groups of four data rows with a parity row (lane `l` carries payload bytes `4 lanes g + 4 l ..`), SE: 14, 26 and 50 rows
+for a 32 byte payload on 4, 2 and 1 lane (the ECC is per lane: eight data nibbles and two parity nibbles, DP2 2.2.6.3). **Nibble interleave** (DP2 2.2.6.3, Figures 2-48 .. 2-51, read from the specification PDF's page images): 4 / 2 lanes, the high nibbles of lanes 0 / 1 and 2 / 3 are exchanged in every code-word symbol (lane 0 `{lane 1 high, lane 0 low}`, lane 1 `{lane 0 high, lane 1 low}`); 1 lane, two consecutive code-words a, b of n symbols (header n = 2, payload n = 5) leave as n symbols `{b low, a low}` then n symbols `{a high, b high}` (`sdp::interleave`, `sdp_sym` of `dp_src.sv`, `decode_sdp` de-interleaves). The 1-lane figures do not say which nibble of a link symbol is sent first: the first is the low nibble, defined here. `SDP = 2` of `dp_src.sv`: the Audio_TimeStamp SDP (Maud 512, Naud = f_LS / 48 kHz of the trained rate, payload zero padded to 32 bytes) in the first blanking line after the MSA
+line and the audio INFOFRAME SDP in the next; faults 115 (no Audio_TimeStamp), 116 (different packet IDs), 117 (an INFOFRAME SDP in the blanking of an active line) are DP-Q3, 118 (INFOFRAME HB2) DP-Q1, 119 (Maud x 2) DP-Q2, 28 / 29 (header / payload parity) DP-S1 / DP-S2 at every lane count.
+Configurations `sdpa4`, `sdpa2`, `sdpa1`.

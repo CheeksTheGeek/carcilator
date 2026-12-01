@@ -42,6 +42,11 @@ Link checker (`hdmi::rules::Rule`, `hdmi::checker`): coding C, periods P, guard 
 | HDMI-K9 | AudioSampleFormat | 5.3.4, 7.6, Table 7-7 | an Audio Sample packet has HB1[7:5] = 0, a layout 0 sample_present pattern of Table 7-7, and B / sample_flat bits only for present subpackets |
 | HDMI-K10 | GcpFormat | 5.3.6, Tables 5-16 and 5-17 | a General Control packet has four identical subpackets, reserved bits zero and not both Set_AVMUTE and Clear_AVMUTE |
 | HDMI-K11 | GamutFormat | 5.3.12, Table 5-30 | a Gamut Metadata packet has GBD_profile 0..3, Affected_Gamut_Seq_Num equal to Current_Gamut_Seq_Num or one more (mod 16), and Packet_Seq = 3 for profile P0 |
+| HDMI-K12 | MpegIfFormat | 5.3.5, Table 5-8 (type 85h; the body layout of CEA-861-D is defined here) | an MPEG Source InfoFrame has version 1, length 10, the reserved bits of PB5 (bits 7:5, 3:2) and PB6..PB10 zero |
+| HDMI-K13 | AcpFormat | 5.3.7, 9.3.3 .. 9.3.5, Tables 5-18, 5-19, 9-1 | an ACP packet has ACP_Type 0..3 and HB2 = 0; types 0 and 1 have all of PB0..PB27 zero, type 2 (DVD-Audio) PB0 = 1 and PB2..PB27 zero |
+| HDMI-K14 | IsrcFormat | 5.3.8, 8.8, Tables 5-20 .. 5-23 | an ISRC1 packet has reserved HB1 bits 5:3 and HB2 zero and ISRC_Status 001b, 010b or 100b when ISRC_Valid is set, an ISRC2 packet has HB1 and HB2 zero |
+| HDMI-K15 | IsrcSequence | 5.3.8, 8.8 | an ISRC1 packet with ISRC_Cont set is followed by an ISRC2 packet as the very next packet (the specification says subsequent, read here as the next packet: defined here) and an ISRC2 packet follows only an ISRC1 packet with ISRC_Cont set |
+| HDMI-M4 | AiRequired | 8.8, 9.3 | a Source does not send ACP, ISRC1 or ISRC2 packets to a Sink whose HDMI VSDB has Supports_AI = 0 |
 | HDMI-A1 | AudioParity | 5.3.4, Table 5-13 | the PL and PR bits of an audio sample subpacket are the even parity bits of the IEC 60958 sub-frames |
 | HDMI-A2 | AcrN | 7.2.1 | N satisfies 128 fS / 1500 Hz <= N <= 128 fS / 300 Hz |
 | HDMI-A3 | AcrCts | 7.2.2, tolerance defined here | CTS is 0 or within 2 of f_TMDS * N / (128 fS) |

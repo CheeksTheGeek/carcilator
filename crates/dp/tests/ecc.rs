@@ -19,7 +19,7 @@ fn rs_15_13_known_answers() {
 #[test]
 fn sdp_encoding_is_systematic_and_padded() {
     let s = infoframe(0x82, 2, &[1, 2, 3, 4, 5]);
-    assert_eq!(s.payload.len(), 8);
-    assert_eq!(s.ppar.len(), 2);
+    assert_eq!(s.payload.len(), 32, "28 data bytes padded to a multiple of 8");
+    assert_eq!(s.ppar.len(), 8);
     assert_eq!(s.hpar[0], parity_byte(&[0x00]));
 }

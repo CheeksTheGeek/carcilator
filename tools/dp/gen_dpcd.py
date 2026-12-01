@@ -18,6 +18,7 @@ T183 = "DP2 Table 2-183"
 T184 = "DP2 Table 2-184"
 T185 = "DP2 Table 2-185"
 T193 = "DP2 Table 2-193"
+T198 = "DP2 Table 2-198"
 REGS = [
     (0x00000, 1, "DPCD_REV", "RO", T183, "bits 7:4 major, 3:0 minor; 10h 12h 13h 14h"),
     (0x00001, 1, "8b/10b_MAX_LINK_RATE", "RO", T183, "06h RBR, 0Ah HBR, 14h HBR2, 1Eh HBR3"),
@@ -34,6 +35,14 @@ REGS = [
     (0x0000E, 1, "8b/10b_TRAINING_AUX_RD_INTERVAL", "RO", T183, "6:0 interval in 4 ms units (0: 400 us)"),
     (0x00021, 1, "MSTM_CAP", "RO", T183, "0 MST_CAP"),
     (0x00030, 16, "GUID", "RO", T183, ""),
+    (0x00060, 1, "DSC SUPPORT", "RO", T183, "0 DSC support, 1 pass-through, 2 / 3 dynamic PPS update"),
+    (0x00061, 1, "DSC ALGORITHM REVISION", "RO", T183, "3:0 major, 7:4 minor"),
+    (0x00065, 1, "DSC LINE BUFFER BIT DEPTH", "RO", T183, "3:0 depth code (0 = 9 bits .. 7 = 16, 8 = 8)"),
+    (0x00069, 1, "DSC DECODER PIXEL ENCODING FORMAT CAPABILITY", "RO", T183, "0 RGB (mandatory), 1 YCbCr 4:4:4, 2 simple 4:2:2, 3 native 4:2:2, 4 native 4:2:0"),
+    (0x0006A, 1, "DSC DECODER COLOR DEPTH CAPABILITY", "RO", T183, "1 8 bpc (mandatory), 2 10 bpc, 3 12 bpc"),
+    (0x00160, 1, "DSC ENABLE", "RW", T184, "0 DSC enable"),
+    (0x00090, 1, "FEC_CAPABILITY_0", "RO", T183, "0 FEC_CAPABLE, 1..5 the five error counter capabilities, 6 FEC_RUNNING_INDICATOR_SUPPORTED, 7 FEC_ERROR_REPORTING_POLICY_SUPPORTED"),
+    (0x00091, 1, "FEC_CAPABILITY_1", "RO", T183, "0 AGGREGATED_ERROR_COUNTERS_CAPABLE"),
     (0x00100, 1, "LINK_BW_SET", "RW", T184, "8b/10b 06h 0Ah 14h 1Eh; 128b/132b 01h UHBR10, 02h UHBR20, 04h UHBR13.5"),
     (0x00101, 1, "LANE_COUNT_SET", "RW", T184, "4:0 count, 5 POST_LT_ADJ_REQ_GRANTED, 7 ENHANCED_FRAME_EN"),
     (0x00102, 1, "TRAINING_PATTERN_SET", "RW", T184, "3:0 pattern (00h none, 01h TPS1, 02h TPS2, 03h TPS3, 07h TPS4), 5 SCRAMBLING_DISABLE"),
@@ -44,7 +53,7 @@ REGS = [
     (0x00107, 1, "DOWNSPREAD_CTRL", "RW", T184, ""),
     (0x00108, 1, "MAIN_LINK_CHANNEL_CODING_SET", "RW", T184, "01h 8b/10b, 02h 128b/132b"),
     (0x00111, 1, "MSTM_CTRL", "RW", T184, "0 MST_EN, 1 UP_REQ_EN, 2 UPSTREAM_IS_SRC"),
-    (0x00120, 1, "FEC_CONFIGURATION", "RW", T184, ""),
+    (0x00120, 1, "FEC_CONFIGURATION", "RW", T184, "0 FEC_READY, 3:1 FEC_ERROR_COUNT_SEL, 5:4 LANE_DEC_SELECT, 6 AGGREGATED_ENABLED_LANES_ERRORS, 7 PRECODING_DISABLE"),
     (0x001C0, 1, "PAYLOAD_ALLOCATE_SET", "RW", T184, "6:0 VC payload ID"),
     (0x001C1, 1, "PAYLOAD_ALLOCATE_START_TIME_SLOT", "RW", T184, "5:0"),
     (0x001C2, 1, "PAYLOAD_ALLOCATE_TIME_SLOT_COUNT", "RW", T184, "6:0"),
@@ -57,6 +66,8 @@ REGS = [
     (0x00206, 1, "ADJUST_REQUEST_LANE0_1", "RO", T185, "1:0 VS lane 0, 3:2 PE lane 0, 5:4 VS lane 1, 7:6 PE lane 1"),
     (0x00207, 1, "ADJUST_REQUEST_LANE2_3", "RO", T185, ""),
     (0x00210, 8, "SYMBOL_ERROR_COUNT_LANE0", "RO", T185, "two bytes per lane; the lowest address of the group"),
+    (0x00280, 1, "FEC_STATUS", "RC", T185, "0 FEC_DECODE_EN_DETECTED, 1 FEC_DECODE_DIS_DETECTED (write 1 clears), 2 FEC_RUNNING_INDICATOR"),
+    (0x00281, 2, "FEC_ERROR_COUNT", "RO", T185, "00281h 7:0 and 00282h 6:0 the 15-bit count, 00282h bit 7 FEC_ERROR_COUNT_VALID"),
     (0x002C0, 1, "PAYLOAD_TABLE_UPDATE_STATUS", "RC", T185, "0 VC payload ID table updated, 1 ACT handled"),
     (0x002C1, 63, "VC_PAYLOAD_ID_SLOT1", "RO", T185, "time slots 1..63, 6:0 VC payload ID"),
     (0x00300, 3, "IEEE_OUI", "RW", T185, "sink OUI"),
@@ -78,6 +89,27 @@ REGS = [
     (0x0220E, 1, "8b/10b_TRAINING_AUX_RD_INTERVAL", "RO", T193, ""),
     (0x02215, 1, "128b/132b_SUPPORTED_LINK_RATES", "RO", T193, "0 UHBR10, 1 UHBR20, 2 UHBR13.5"),
     (0x02216, 1, "128b/132b_TRAINING_AUX_RD_INTERVAL", "RO", T193, "7:0 interval, 05h 32 ms, 06h 64 ms"),
+    # LTTPR field (Table 2-198): the capability and ID field, then the registers of PHY_REPEATER1 (PHY_REPEATERx is at + 50h * (x - 1))
+    (0xF0000, 1, "LT_TUNABLE_PHY_REPEATER_FIELD_DATA_STRUCTURE_REV", "RO", T198, "14h 8b/10b LTTPR, 20h 128b/132b-capable"),
+    (0xF0001, 1, "8b/10b_MAX_LINK_RATE_PHY_REPEATER", "RO", T198, "06h 0Ah 14h 1Eh"),
+    (0xF0002, 1, "PHY_REPEATER_CNT", "RO", T198, "80h one LTTPR, 40h two, 20h three, ... 01h eight, FFh nine or more"),
+    (0xF0003, 1, "PHY_REPEATER_MODE", "RW", T198, "55h Transparent (default), AAh Non-transparent"),
+    (0xF0004, 1, "MAX_LANE_COUNT_PHY_REPEATER", "RO", T198, "4:0 lane count"),
+    (0xF0005, 1, "PHY_REPEATER_EXTENDED_WAKE_TIMEOUT", "RW", T198, "6:0 request (10 ms units), 7 grant"),
+    (0xF0006, 1, "MAIN_LINK_CHANNEL_CODING_PHY_REPEATER", "RO", T198, "0 128b/132b supported"),
+    (0xF0007, 1, "PHY_REPEATER_128b/132b_RATES", "RO", T198, "0 10, 1 13.5, 2 20 Gbps/lane"),
+    (0xF0010, 1, "TRAINING_PATTERN_SET_PHY_REPEATER1", "RW", T198, "as 00102h; the link into LTTPR1"),
+    (0xF0011, 1, "TRAINING_LANE0_SET_PHY_REPEATER1", "RW", T198, "as 00103h"),
+    (0xF0012, 1, "TRAINING_LANE1_SET_PHY_REPEATER1", "RW", T198, ""),
+    (0xF0013, 1, "TRAINING_LANE2_SET_PHY_REPEATER1", "RW", T198, ""),
+    (0xF0014, 1, "TRAINING_LANE3_SET_PHY_REPEATER1", "RW", T198, ""),
+    (0xF0020, 1, "TRAINING_AUX_RD_INTERVAL_PHY_REPEATER1", "RO", T198, "6:0 as 0220Eh"),
+    (0xF0022, 1, "128b/132b_TRAINING_AUX_RD_INTERVAL_PHY_REPEATER1", "RO", T198, "6:0 as 02216h"),
+    (0xF0030, 1, "LANE0_1_STATUS_PHY_REPEATER1", "RO", T198, "as 00202h"),
+    (0xF0031, 1, "LANE2_3_STATUS_PHY_REPEATER1", "RO", T198, "as 00203h"),
+    (0xF0032, 1, "LANE_ALIGN_STATUS_UPDATED_PHY_REPEATER1", "RO", T198, "as 00204h"),
+    (0xF0033, 1, "ADJUST_REQUEST_LANE0_1_PHY_REPEATER1", "RO", T198, "as 00206h"),
+    (0xF0034, 1, "ADJUST_REQUEST_LANE2_3_PHY_REPEATER1", "RO", T198, "as 00207h"),
 ]
 
 

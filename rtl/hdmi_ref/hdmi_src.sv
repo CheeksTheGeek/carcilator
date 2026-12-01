@@ -23,18 +23,37 @@ module hdmi_src #(
   parameter int FS = 0,                  // audio sample rate in Hz (0: no audio): 32000, 44100, 48000, 96000
   parameter longint TMDS_HZ = 25000000,
   parameter int NOM_N = 6144,            // ACR N (7.2.1: 128 fs / 1500 <= N <= 128 fs / 300)
-  parameter int GCP = 0                  // 1: a General Control packet (CD = 4, 24 bit colour) in every frame
+  parameter int GCP = 0,                 // 1: a General Control packet (CD = 4, 24 bit colour) in every frame
+  parameter int DEPTH = 24,              // colour depth: 24, 30, 36, 48 bits per pixel (6.5). HACT / HFP / HSW / HBP are in pixels (multiples of the pixel group: 1, 4, 2, 1)
+  parameter int CSP = 0,                 // 0 RGB, 1 YCbCr 4:4:4 (AVI Y = 2, channels Cb Y Cr), 2 YCbCr 4:2:2 (AVI Y = 1, 24 bit packing, Figure 6-2)
+  parameter int VSI = 0,                 // Vendor Specific InfoFrame (8.2.3): 0 none, 1 HDMI_VIC = VSI_ARG, 2 3D_Structure = VSI_ARG (3D_Ext_Data = VSI_EXT from structure 8), 3 HDMI_Video_Format 0
+  parameter int VSI_ARG = 0,
+  parameter int VSI_EXT = 0,
+  parameter int GAMUT = 0,               // 1: a Gamut Metadata packet (5.3.12) per frame
+  parameter int SPD = 0,                 // 1: a Source Product Descriptor InfoFrame per frame
+  parameter int MPEG = 0,                // 1: an MPEG Source InfoFrame per frame (type 85h, body layout defined here: crates/hdmi/src/source.rs default_mpeg)
+  parameter int ACP = 0,                 // 1: an Audio Content Protection packet (ACP_Type 2) per frame, only to a sink with Supports_AI (ai_en)
+  parameter int ISRC = 0                 // 1: an ISRC1 packet (ISRC_Cont set) and the ISRC2 packet that follows it per frame, only to a sink with Supports_AI
 ) (
   input  logic       clk,
   input  logic       rst_n,
   input  logic       hdmi_en,
+  input  logic       ai_en,       // the sink's HDMI VSDB has Supports_AI = 1 (8.8: ACP and ISRC packets only go to such a sink)
   input  logic [7:0] fault,
   output logic [9:0] ch0,
   output logic [9:0] ch1,
   output logic [9:0] ch2
 );
-  localparam int HT = HACT + HFP + HSW + HBP;
+  localparam int HT = HACT + HFP + HSW + HBP;       // pixels
   localparam int VT = VACT + VFP + VSW + VBP;
+  // deep colour (6.5.2): a pixel group of P pixels takes L TMDS characters; x counts characters
+  localparam int P   = (DEPTH == 30) ? 4 : (DEPTH == 36) ? 2 : 1;
+  localparam int L   = (DEPTH == 30) ? 5 : (DEPTH == 36) ? 3 : (DEPTH == 48) ? 2 : 1;
+  localparam int BPC = DEPTH / 3;
+  localparam int HTC = HT / P * L;                   // characters per line
+  localparam int ACTC = HACT / P * L;                // active characters per line
+  localparam logic [31:0] BMASK = (32'd1 << BPC) - 32'd1;
+  localparam logic [3:0] CDV = (DEPTH == 30) ? 4'd5 : (DEPTH == 36) ? 4'd6 : (DEPTH == 48) ? 4'd7 : 4'd4;
   localparam int VSL = VACT + VFP;        // the VSYNC line: the frame's InfoFrames go into its first island
   localparam longint CTSV = (FS == 0) ? 0 : (TMDS_HZ * NOM_N) / (128 * FS);
 
@@ -145,8 +164,34 @@ module hdmi_src #(
     vs_lvl = a ? (VPOL != 0) : (VPOL == 0);
   endfunction
 
+  // HSYNC carried by character xc of a line in blanking (6.5.2: 24 bit S; 30 bit S T U V V; 36 bit S T T; 48 bit S S: the sync of pixel 0, 1, 2, 3, 3 / 0, 1, 1 / 0, 0 of the group)
+  function automatic logic hs_char(input int xc);
+    int g, ph, idx;
+    g = xc / L;
+    ph = xc % L;
+    case (DEPTH)
+      30: idx = (ph < 3) ? ph : 3;
+      36: idx = (ph < 1) ? ph : 1;
+      default: idx = 0;
+    endcase
+    hs_char = hs_lvl(g * P + idx);
+  endfunction
+
+  // the byte of the vendor / product text of the SPD InfoFrame ("CARCMODL", "HDMI-SV-REF-SRC", zero, device information 09h: crates/hdmi/src/source.rs default_spd)
+  function automatic logic [7:0] spd_byte(input int i);
+    case (i)
+      0: spd_byte = "C"; 1: spd_byte = "A"; 2: spd_byte = "R"; 3: spd_byte = "C"; 4: spd_byte = "M"; 5: spd_byte = "O"; 6: spd_byte = "D"; 7: spd_byte = "L";
+      8: spd_byte = "H"; 9: spd_byte = "D"; 10: spd_byte = "M"; 11: spd_byte = "I"; 12: spd_byte = "-"; 13: spd_byte = "S"; 14: spd_byte = "V"; 15: spd_byte = "-";
+      16: spd_byte = "R"; 17: spd_byte = "E"; 18: spd_byte = "F"; 19: spd_byte = "-"; 20: spd_byte = "S"; 21: spd_byte = "R"; 22: spd_byte = "C";
+      24: spd_byte = 8'h09;
+      default: spd_byte = 8'h00;
+    endcase
+  endfunction
+
   // ---------------------------------------------------------------- state
   int x, y;
+  logic f_vsi, f_spd, f_gamut, f_mpeg, f_acp, f_isrc, f_isrc2;
+  logic [63:0] ac0, ac1, ac2;
   logic [31:0] frame;
   integer ec0, ec1, ec2;
   longint acc;
@@ -207,11 +252,15 @@ module hdmi_src #(
         f_gcp = 1'b0;
         hb = 24'h000003;
         body = 224'h0;
-        for (j = 0; j < 4; j++) body[56*j+8+:8] = 8'h04;      // CD = 4 (24 bit), PP = 0
+        for (j = 0; j < 4; j++) begin
+          body[56*j+8+:8] = (fault == 8'd23) ? 8'h03 : (fault == 8'd24) ? {4'h2, CDV} : {4'h0, CDV};                     // CD (4: 24 bit, 5 / 6 / 7: 30 / 36 / 48 bit), PP = 0 (the last phase of the group: Table 6-2)
+          body[56*j+16+:8] = (DEPTH != 24) ? 8'h01 : 8'h00;    // Default_Phase
+        end
         put(s, hb, body, 8'h0, 8'h0);
       end else if (is_vsl && f_avi) begin
         f_avi = 1'b0;
         dd = 216'h0;
+        dd[0+:8] = (CSP == 1) ? 8'h40 : (CSP == 2) ? 8'h20 : 8'h00;   // Y1 Y0 = 10 (YCbCr 4:4:4) / 01 (YCbCr 4:2:2)
         dd[24+:8] = VIC[7:0];
         dd[32+:8] = (fault == 8'd15) ? 8'h01 : PR[7:0];
         build_if(8'h82, 8'h02, (fault == 8'd4) ? 12 : 13, dd, hb, body);
@@ -221,6 +270,65 @@ module hdmi_src #(
         dd = 216'h0;
         dd[0+:8] = 8'h01;                                       // CC = 1: 2 channels
         build_if(8'h84, (fault == 8'd12) ? 8'h02 : 8'h01, 10, dd, hb, body);
+        put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_vsi) begin
+        f_vsi = 1'b0;
+        dd = 216'h0;
+        dd[0+:8] = 8'h03; dd[8+:8] = 8'h0c; dd[16+:8] = 8'h00;     // IEEE registration identifier 000C03h, LSB first
+        n = 4;
+        if (VSI == 1) begin
+          dd[24+:8] = 8'h20;                                        // HDMI_Video_Format = 001 (extended resolution)
+          dd[32+:8] = VSI_ARG[7:0];                                 // HDMI_VIC
+          n = 5;
+        end else if (VSI == 2) begin
+          dd[24+:8] = 8'h40;                                        // HDMI_Video_Format = 010 (3D)
+          dd[32+:8] = {VSI_ARG[3:0], 4'h0};                         // 3D_Structure
+          n = 5;
+          if (VSI_ARG >= 8) begin
+            dd[40+:8] = {VSI_EXT[3:0], 4'h0};                       // 3D_Ext_Data
+            n = 6;
+          end
+        end
+        build_if(8'h81, 8'h01, n, dd, hb, body);
+        put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_spd) begin
+        f_spd = 1'b0;
+        dd = 216'h0;
+        for (j = 0; j < 25; j++) dd[8*j+:8] = spd_byte(j);
+        build_if(8'h83, 8'h01, 25, dd, hb, body);
+        put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_gamut) begin
+        f_gamut = 1'b0;
+        hb = (fault == 8'd22) ? 24'h01010a : 24'h31010a;                                         // HB0 = 0Ah, HB1 = 01h (P0, Affected = 1), HB2 = 31h (Packet_Seq = 3, Current = 1)
+        body = 224'h0;
+        for (j = 0; j < 28; j++) body[8*j+:8] = 8'(j * 5 + 3);
+        put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_mpeg) begin
+        f_mpeg = 1'b0;
+        dd = 216'h0;
+        dd[0+:8] = 8'h01; dd[8+:8] = 8'h31; dd[16+:8] = 8'h2d; dd[24+:8] = 8'h00;      // MPEG bit rate 20 000 000 Hz = 01312D00h, most significant byte first
+        dd[32+:8] = 8'h11;                                                           // MF1 MF0 = 01 (I picture), FR = 1
+        build_if(8'h85, (fault == 8'd25) ? 8'h02 : 8'h01, 10, dd, hb, body);
+        put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_acp) begin
+        f_acp = 1'b0;
+        hb = (fault == 8'd26) ? 24'h000504 : 24'h000204;                                          // HB0 = 04h, HB1 = ACP_Type (2: DVD-Audio; fault 26: the undefined 5)
+        body = 224'h0;
+        body[7:0] = 8'h01;                                                                      // PB0 = 1 (generation), PB1 = Copy_Permission 01, Copy_Number 010, Quality 01
+        body[15:8] = 8'h52;
+        put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_isrc) begin
+        f_isrc = 1'b0;
+        f_isrc2 = (fault != 8'd28);                                                             // fault 28: ISRC_Cont set but no ISRC2 packet follows
+        hb = {8'h00, (fault == 8'd27) ? 8'hc3 : 8'hc2, 8'h05};                                  // HB1 = ISRC_Cont, ISRC_Valid, ISRC_Status 010 (fault 27: 011)
+        body = 224'h0;
+        for (j = 0; j < 16; j++) body[8*j+:8] = 8'(3 * j + 1);
+        put(s, hb, body, 8'h0, 8'h0);
+      end else if (is_vsl && f_isrc2) begin
+        f_isrc2 = 1'b0;
+        hb = 24'h000006;
+        body = 224'h0;
+        for (j = 0; j < 16; j++) body[8*j+:8] = 8'(3 * (j + 16) + 1);
         put(s, hb, body, 8'h0, 8'h0);
       end else if (is_vsl && f_null) begin
         f_null = 1'b0;
@@ -282,7 +390,8 @@ module hdmi_src #(
     end
   endtask
 
-  int c, seg_len, n_, k_, slot, islc, xr;
+  int c, seg_len, n_, k_, slot, islc, xr, pi;
+  logic [31:0] vb, vg, vr;
   logic hs, vs, active_line, in_video, next_active, vtail, is_vsl;
   logic [7:0] pxr, pxg, pxb;
   logic [41:0] e0, e1, e2;
@@ -292,21 +401,23 @@ module hdmi_src #(
 
   always @(posedge clk) begin
     if (!rst_n) begin
-      x <= HT - (hdmi_en ? 22 : 12);
-      y <= VT - 1;
+      // the stream starts at the VSYNC line of the frame before frame 0 (a blanking-only first frame), so the first islands (GCP with the colour depth, the InfoFrames) precede the
+      // first video data period: a deep colour sink needs the General Control packet before it unpacks pixel groups (6.5.3)
+      x <= 0;
+      y <= VSL;
       frame <= 32'hFFFFFFFF;
       ec0 = 0; ec1 = 0; ec2 = 0;
       acc = 0; pend = 0; aidx = 0; acr_t = 0; acr_pend = (FS != 0);
-      f_avi = 1'b0; f_aif = 1'b0; f_gcp = 1'b0; f_null = 1'b0;
+      f_avi = 1'b0; f_aif = 1'b0; f_gcp = 1'b0; f_null = 1'b0; f_vsi = 1'b0; f_spd = 1'b0; f_gamut = 1'b0; f_mpeg = 1'b0; f_acp = 1'b0; f_isrc = 1'b0; f_isrc2 = 1'b0;
       isl_np = 0;
-      ch0 <= ctl_char(vs_lvl(VT - 1), hs_lvl(0));
+      ch0 <= ctl_char(vs_lvl(VSL), hs_char(0));
       ch1 <= ctl_char(1'b0, 1'b0);
       ch2 <= ctl_char(1'b0, 1'b0);
     end else begin
-      hs = hs_lvl(x);
+      hs = hs_char(x);
       vs = vs_lvl(y);
       active_line = (y < VACT);
-      in_video = active_line && (x < HACT);
+      in_video = active_line && (x < ACTC);
       next_active = (y == VT - 1) ? (VACT > 0) : (y + 1 < VACT);
       vtail = hdmi_en && next_active;
       is_vsl = (y == VSL);
@@ -326,7 +437,14 @@ module hdmi_src #(
       if (x == 0 && is_vsl && hdmi_en) begin
         f_avi = (fault != 8'd13);
         f_aif = (FS != 0) && (fault != 8'd14);
-        f_gcp = (GCP != 0);
+        f_gcp = (GCP != 0) || (DEPTH != 24);
+        f_vsi = (VSI != 0);
+        f_spd = (SPD != 0);
+        f_gamut = (GAMUT != 0);
+        f_mpeg = (MPEG != 0);
+        f_acp = (ACP != 0) && (ai_en || fault == 8'd29);                                    // fault 29: sent to a sink without Supports_AI (HDMI-M4)
+        f_isrc = (ISRC != 0) && (ai_en || fault == 8'd29);
+        f_isrc2 = 1'b0;
         f_null = (fault == 8'd10) || (fault == 8'd3);
       end
       // default: control characters carrying HSYNC / VSYNC
@@ -335,16 +453,35 @@ module hdmi_src #(
       o2 = ctl_char(1'b0, 1'b0);
       if (in_video) begin
         if (x == 0) begin ec0 = 0; ec1 = 0; ec2 = 0; end
-        xr = x / (PR + 1);
-        pxb = 8'((xr * 7) ^ (y * 13) ^ int'(frame));
-        pxg = 8'(xr + y * 5 + int'(frame) * 3);
-        pxr = 8'(xr ^ (y << 3) ^ (int'(frame) << 5));
+        if (x % L == 0) begin
+          // the pixel group of this fragment run: components packed LSB first across the L fragments of each channel (6.5.2); YCbCr 4:2:2 (P = 1): ch0 = Y[3:0] | C[3:0] << 4,
+          // ch1 = Y[11:4], ch2 = C[11:4] with Y, C the G and R pattern values of 12 bits (defined here)
+          ac0 = 64'h0; ac1 = 64'h0; ac2 = 64'h0;
+          for (pi = 0; pi < P; pi++) begin
+            xr = ((x / L) * P + pi) / (PR + 1);
+            vb = 32'((xr * 7) ^ (y * 13) ^ int'(frame));
+            vg = 32'(xr + y * 5 + int'(frame) * 3);
+            vr = 32'(xr ^ (y << 3) ^ (int'(frame) << 5));
+            if (CSP == 2) begin
+              ac0 = 64'((vg & 32'hf) | ((vr & 32'hf) << 4));
+              ac1 = 64'((vg & 32'hfff) >> 4);
+              ac2 = 64'((vr & 32'hfff) >> 4);
+            end else begin
+              ac0 = ac0 | (64'(vb & BMASK) << (pi * BPC));
+              ac1 = ac1 | (64'(vg & BMASK) << (pi * BPC));
+              ac2 = ac2 | (64'(vr & BMASK) << (pi * BPC));
+            end
+          end
+        end
+        pxb = ac0[8 * (x % L) +: 8];
+        pxg = ac1[8 * (x % L) +: 8];
+        pxr = ac2[8 * (x % L) +: 8];
         e0 = enc(pxb, ec0); ec0 = int'(e0[41:10]); o0 = e0[9:0];
         e1 = enc(pxg, ec1); ec1 = int'(e1[41:10]); o1 = e1[9:0];
         e2 = enc(pxr, ec2); ec2 = int'(e2[41:10]); o2 = e2[9:0];
       end else begin
-        c = active_line ? (x - HACT) : x;
-        seg_len = active_line ? (HT - HACT) : HT;
+        c = active_line ? (x - ACTC) : x;
+        seg_len = active_line ? (HTC - ACTC) : HTC;
         islc = (fault == 8'd17 && active_line) ? 24 : ISLC_N;
         if (hdmi_en && c == islc) plan_island(seg_len, vtail, is_vsl);
         if (hdmi_en && isl_np > 0 && c >= islc && c < islc + 12 + 32 * isl_np) begin
@@ -386,7 +523,7 @@ module hdmi_src #(
       ch0 <= o0;
       ch1 <= o1;
       ch2 <= o2;
-      if (x == HT - 1) begin
+      if (x == HTC - 1) begin
         x <= 0;
         if (y == VT - 1) begin
           y <= 0;

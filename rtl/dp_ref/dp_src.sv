@@ -30,7 +30,9 @@ module dp_src #(
   parameter integer SDP     = 0,        // 1: a secondary data packet (Audio INFOFRAME SDP) in the blanking line after the MSA line (4 lanes, 8b/10b)
   parameter integer PROBE   = 0,        // 1: three DPCD probes after the capability read (write to the read-only field, read of an unsupported address, read of SINK_COUNT)
   parameter integer VIDEO   = 0,        // 1 (CODING = 1): after training the 128b/132b Link Layer frames of one 8 bpc RGB stream (crates/dp/src/v128.rs) are sent in the idle stream's place
-  parameter integer VSLOTS  = 32        // time slots (link symbol cycles per MTP) of that stream
+  parameter integer VSLOTS  = 32,       // time slots (link symbol cycles per MTP) of that stream
+  parameter integer FEC     = 0,        // 1 (8b/10b): the 10-bit code groups go out on ml_c with the FEC of DP2 3.5.1.5 (FEC_READY, FEC_DECODE_EN, RS(254,250) blocks, FEC_DECODE_DIS)
+  parameter integer FECBLKS = 512       // interleaved FEC blocks sent before FEC_DECODE_DIS (a multiple of 256, 128 on one lane)
 ) (
   input  wire        lclk,
   input  wire [7:0]  fault,
@@ -41,6 +43,8 @@ module dp_src #(
   output reg  [31:0] ml_w0, ml_w1, ml_w2, ml_w3,
   output reg  [15:0] ml_cdi,
   output reg  [3:0]  ml_cdiv,
+  output reg  [39:0] ml_c,                  // FEC = 1: the 10-bit code group of lane q in bits 10 q + 9 : 10 q (after the FEC encoder and the lane skew)
+  output reg         ml_cv,                 // FEC = 1: the main link carries code groups
   output reg  [15:0] tx_vs,                 // four bits per lane (8b/10b: the voltage swing level in bits 1:0; 128b/132b: the TX FFE preset)
   output reg  [15:0] tx_pe,
   output reg         mst_mtp,               // MST: the first time slot (MTP header) of an MTP is on lane 0 in this cycle
@@ -235,6 +239,10 @@ module dp_src #(
   localparam [6:0] S_M0 = 64, S_M1 = 65, S_M2 = 66, S_M3 = 67, S_M3W = 68, S_M4 = 69, S_M5 = 70, S_M6 = 71, S_M7 = 72, S_M8 = 73, S_M9 = 74, S_M10 = 75, S_M10W = 76,
                    S_M11 = 77, S_M12 = 78, S_M13 = 79, S_M14 = 80, S_M14W = 81, S_M15 = 82, S_M16 = 83;
   reg  [6:0]  st, ret;
+  localparam [6:0] S_F0 = 88, S_F1 = 89;
+  reg  [6:0]  fec_next;
+  integer     fphase, fcnt;
+  reg  [7:0]  fcap;
   integer     mi;
   reg         act_req;
   reg  [7:0]  stag [0:63];
@@ -335,6 +343,11 @@ module dp_src #(
   endtask
 
   initial begin
+    fec_st = FS_OFF; fec_pos = 0; fec_blk = 0; fec_tot = 0; fec_req = 0; fec_started = 0; fec_hold = 0; fec_done = 0; f80 = 0; f81 = 0; f82 = 0; rdq = 4'd0; rd_ll = 4'd0; ml_c = 40'd0; ml_cv = 1'b0;
+    fphase = 0; fcnt = 0; fcap = 8'd0;
+    for (fr = 0; fr < 16; fr = fr + 1) rsr[fr] = 10'd0;
+    for (fq = 0; fq < 4; fq = fq + 1) begin for (fr = 0; fr < 8; fr = fr + 1) cdly[fq][fr] = 10'd0; fcode[fq] = 10'd0; end
+    fpe[0] = 0; fpe[1] = 0; fpo[0] = 0; fpo[1] = 0;
     ml_on8 = 0; st = S_RST; ret = S_RST; ax = AX_IDLE; op_go = 0; op_done = 0; failed = 0; m_mode = 0; vs = 0; pe = 0; tx_vs = 0; tx_pe = 0; aux_o = 0; aux_oe = 0;
     mi = 0; act_req = 0; mst_mtp = 0;
     afault_done = 0; op_first = 0; hpd_cnt = 0; hpd_d = 0; irq_pend = 0; wt = 0; first_cfg = 1; retries = 0;
@@ -379,7 +392,21 @@ module dp_src #(
           tps4 <= caps[3][7];
           rdi <= caps[14][6:0];
         end
+        if (FEC != 0) begin
+          fec_next <= (PROBE != 0) ? S_PR0 : (CODING != 0) ? S_G_RATES : S_CFG;
+          st <= S_F0;
+        end else
         st <= (PROBE != 0) ? S_PR0 : (CODING != 0) ? S_G_RATES : S_CFG;
+      end
+      // ---- FEC (FEC = 1): FEC_CAPABILITY_0 is read, FEC_READY written before link training starts (DP2 3.5.1.5.5); fault 86 never writes it
+      S_F0: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h00090; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_F1;
+      end
+      S_F1: begin
+        fcap <= op_rd[0];
+        if (op_rd[0][0] && fault != 8'd86) begin
+          op_cmd <= 4'b1000; op_addr <= 20'h00120; op_n <= 5'd1; op_wd[0] <= 8'h01; op_go <= 1'b1; st <= S_OP; ret <= fec_next;
+        end else st <= fec_next;
       end
       // ---- DPCD probes (PROBE = 1): the accesses of DP2 2.11.1.2 / 2.12.3.2 a conforming DPRX answers in a defined way; with a defective DPRX (+DP_SINKFAULT) the rules
       //      DP-D1 (write to the read-only capability field acknowledged), DP-X8 (NACK of a read of an unsupported address), DP-X5 (reserved reply command) and DP-X7
@@ -528,6 +555,7 @@ module dp_src #(
         for (l = 0; l < 4; l = l + 1) if (l < nl && s202[l / 2][4 * (l % 2) +: 3] != 3'd7) eqok = 1'b0;
         if (eqok) begin
           m_mode <= 4'd5;
+          if (FEC != 0 && fault == 8'd87) fec_req <= 1'b1;      // FEC_DECODE_EN while the training pattern is still selected (DP-F8)
           if (fault == 8'd6) st <= S_EQ_DONE; else begin
             op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= S_EQ_DONE;
           end
@@ -558,6 +586,7 @@ module dp_src #(
       S_EQ_DONE: begin
         m_mode <= 4'd5;
         wcnt <= wcnt + 1;
+        if (FEC != 0 && fault == 8'd85 && wcnt == 50) fec_req <= 1'b1;   // FEC_DECODE_EN fewer than 1000 LL codes after the training (DP-F6)
         if (wcnt > 20 * US) begin
           m_mode <= (MST != 0) ? 4'd10 : 4'd6;
           st <= (MST != 0) ? S_M0 : S_VIDEO;
@@ -636,6 +665,24 @@ module dp_src #(
       end
       S_VIDEO: begin
         if (CODING != 0 && VIDEO != 0) m_mode <= 4'd11;
+        // FEC: the DPCD side of the run. Phase 0: the idle / video stream runs for 100 us, FEC_DECODE_EN is asked for; 1: 5.2 ms later FEC_STATUS is read (the running indicator
+        // must be set within 5 ms of the sequence); 2: the error counter select is written and FEC_ERROR_COUNT read (fault 88 reads only 00282h); 3: done
+        if (FEC != 0 && !(irq_pend && hpd && hpd_cnt > 10 * US)) begin
+          fcnt <= fcnt + 1;
+          case (fphase)
+            0: if (fcnt > 100 * US) begin fec_req <= 1'b1; fphase <= 1; fcnt <= 0; end
+            1: if (fcnt > 5200 * US && fec_started) begin
+                 op_cmd <= 4'b1001; op_addr <= 20'h00280; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO; fphase <= 2;
+               end
+            2: begin
+                 op_cmd <= 4'b1000; op_addr <= 20'h00120; op_n <= 5'd1; op_wd[0] <= 8'h03; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO; fphase <= 3;
+               end
+            3: begin
+                 op_cmd <= 4'b1001; op_addr <= (fault == 8'd88) ? 20'h00282 : 20'h00281; op_n <= (fault == 8'd88) ? 5'd1 : 5'd2; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO; fphase <= 4;
+               end
+            default: ;
+          endcase
+        end
         // an IRQ_HPD: read the link / sink status (DP2 2.12.4.4) once HPD is back
         if (irq_pend && hpd && hpd_cnt > 10 * US) begin
           irq_pend <= 1'b0;
@@ -795,6 +842,250 @@ module dp_src #(
       default: if (CODING == 0) st <= S_RST;
     endcase
   end
+
+  // ---- 8b/10b encoder of DP2 3.1.7 (the tables of crates/dp/src/c8b10b.rs, ANSI INCITS 230 Annex A): {running disparity after, code group} of symbol (d, k) at running disparity rd
+  // (0 = RD-, 1 = RD+); bit 9 of the group is `a` (sent first). An undefined K symbol encodes to the group 0.
+  function [10:0] enc8(input [7:0] d, input k, input rd);
+    reg [5:0] s6;
+    reg [3:0] s4;
+    reg       rd1, a7, rdn;
+    reg [9:0] kc, g;
+    integer   x, y, n6, n4, i;
+    begin
+      x = d[4:0];
+      y = d[7:5];
+      s6 = 6'd0; s4 = 4'd0; rd1 = rd; a7 = 1'b0; kc = 10'd0; g = 10'd0; rdn = rd;
+      if (k) begin
+        case ({y[2:0], x[4:0]})
+          {3'd0, 5'd28}: kc = rd ? 10'b1100001011 : 10'b0011110100;
+          {3'd1, 5'd28}: kc = rd ? 10'b1100000110 : 10'b0011111001;
+          {3'd2, 5'd28}: kc = rd ? 10'b1100001010 : 10'b0011110101;
+          {3'd3, 5'd28}: kc = rd ? 10'b1100001100 : 10'b0011110011;
+          {3'd4, 5'd28}: kc = rd ? 10'b1100001101 : 10'b0011110010;
+          {3'd5, 5'd28}: kc = rd ? 10'b1100000101 : 10'b0011111010;
+          {3'd6, 5'd28}: kc = rd ? 10'b1100001001 : 10'b0011110110;
+          {3'd7, 5'd28}: kc = rd ? 10'b1100000111 : 10'b0011111000;
+          {3'd7, 5'd23}: kc = rd ? 10'b0001010111 : 10'b1110101000;
+          {3'd7, 5'd27}: kc = rd ? 10'b0010010111 : 10'b1101101000;
+          {3'd7, 5'd29}: kc = rd ? 10'b0100010111 : 10'b1011101000;
+          {3'd7, 5'd30}: kc = rd ? 10'b1000010111 : 10'b0111101000;
+          default: kc = 10'd0;
+        endcase
+        g = kc;
+        n6 = 0;
+        for (i = 0; i < 10; i = i + 1) n6 = n6 + kc[i];
+        rdn = (n6 == 5) ? rd : ~rd;
+      end else begin
+        case (x)
+          0: s6 = rd ? 6'b011000 : 6'b100111;
+          1: s6 = rd ? 6'b100010 : 6'b011101;
+          2: s6 = rd ? 6'b010010 : 6'b101101;
+          3: s6 = rd ? 6'b110001 : 6'b110001;
+          4: s6 = rd ? 6'b001010 : 6'b110101;
+          5: s6 = rd ? 6'b101001 : 6'b101001;
+          6: s6 = rd ? 6'b011001 : 6'b011001;
+          7: s6 = rd ? 6'b000111 : 6'b111000;
+          8: s6 = rd ? 6'b000110 : 6'b111001;
+          9: s6 = rd ? 6'b100101 : 6'b100101;
+          10: s6 = rd ? 6'b010101 : 6'b010101;
+          11: s6 = rd ? 6'b110100 : 6'b110100;
+          12: s6 = rd ? 6'b001101 : 6'b001101;
+          13: s6 = rd ? 6'b101100 : 6'b101100;
+          14: s6 = rd ? 6'b011100 : 6'b011100;
+          15: s6 = rd ? 6'b101000 : 6'b010111;
+          16: s6 = rd ? 6'b100100 : 6'b011011;
+          17: s6 = rd ? 6'b100011 : 6'b100011;
+          18: s6 = rd ? 6'b010011 : 6'b010011;
+          19: s6 = rd ? 6'b110010 : 6'b110010;
+          20: s6 = rd ? 6'b001011 : 6'b001011;
+          21: s6 = rd ? 6'b101010 : 6'b101010;
+          22: s6 = rd ? 6'b011010 : 6'b011010;
+          23: s6 = rd ? 6'b000101 : 6'b111010;
+          24: s6 = rd ? 6'b001100 : 6'b110011;
+          25: s6 = rd ? 6'b100110 : 6'b100110;
+          26: s6 = rd ? 6'b010110 : 6'b010110;
+          27: s6 = rd ? 6'b001001 : 6'b110110;
+          28: s6 = rd ? 6'b001110 : 6'b001110;
+          29: s6 = rd ? 6'b010001 : 6'b101110;
+          30: s6 = rd ? 6'b100001 : 6'b011110;
+          31: s6 = rd ? 6'b010100 : 6'b101011;
+          default: s6 = 6'd0;
+        endcase
+        n6 = 0;
+        for (i = 0; i < 6; i = i + 1) n6 = n6 + s6[i];
+        rd1 = (n6 == 3) ? rd : ~rd;
+        a7 = (y == 7) && ((!rd1 && (x == 17 || x == 18 || x == 20)) || (rd1 && (x == 11 || x == 13 || x == 14)));
+        case (y)
+          0: s4 = rd1 ? 4'b0100 : 4'b1011;
+          1: s4 = rd1 ? 4'b1001 : 4'b1001;
+          2: s4 = rd1 ? 4'b0101 : 4'b0101;
+          3: s4 = rd1 ? 4'b0011 : 4'b1100;
+          4: s4 = rd1 ? 4'b0010 : 4'b1101;
+          5: s4 = rd1 ? 4'b1010 : 4'b1010;
+          6: s4 = rd1 ? 4'b0110 : 4'b0110;
+          7: s4 = a7 ? (rd1 ? 4'b1000 : 4'b0111) : (rd1 ? 4'b0001 : 4'b1110);
+          default: s4 = 4'd0;
+        endcase
+        n4 = 0;
+        for (i = 0; i < 4; i = i + 1) n4 = n4 + s4[i];
+        rdn = (n4 == 2) ? rd1 : ~rd1;
+        g = {s6, s4};
+      end
+      enc8 = {rdn, g};
+    end
+  endfunction
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // FEC (FEC = 1, 8b/10b, DP2 3.5.1.5, crates/dp/src/fec.rs): between the scrambler and the lane skew the logical symbols are 8b/10b encoded (running disparity per lane); after the
+  // enable request FEC_DECODE_EN is sent in the place of the six (twelve) FEC_PARITY_PH symbols and the FEC_PM, then every 250 (500) LL codes per lane the parity codes of two interleaved
+  // RS(254,250) encoders (Tables 3-14 / 3-15 split, CD_ADJ of Tables 3-16 / 3-17), an FEC_PM after every 256th (128th) block; after FECBLKS blocks FEC_DECODE_DIS replaces the parity of
+  // the last block. While FEC control codes are sent the link layer stalls (the generator does not advance).
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  localparam integer FLL  = (LANES == 1) ? 500 : 250;     // LL codes per lane in an interleaved FEC block
+  localparam integer FNP  = (LANES == 1) ? 12 : 6;        // parity codes + CD_ADJ per lane after the LL codes
+  localparam integer FPER = (LANES == 1) ? 128 : 256;     // blocks between two FEC_PM
+  localparam integer FSEQ = (LANES == 1) ? 13 : 7;        // symbols of FEC_DECODE_EN / FEC_DECODE_DIS
+  localparam [2:0] FS_OFF = 0, FS_EN = 1, FS_LL = 2, FS_PAR = 3, FS_PM = 4, FS_DIS = 5;
+  reg  [2:0]  fec_st;
+  integer     fec_pos, fec_blk, fec_tot;
+  reg         fec_req, fec_started, fec_hold, fec_done, f80, f81, f82;   // fec_req: the main FSM asks for FEC_DECODE_EN
+  reg  [3:0]  rdq, rd_ll;                                  // running disparity per lane (1 = RD+)
+  reg  [9:0]  rsr [0:15];                                  // RS encoder registers r0..r3 of the encoders E0, O0, E1, O1 (pair 0 = lanes 0 / 1, pair 1 = lanes 2 / 3)
+  reg  [39:0] fpe [0:1];                                   // final parity symbols P0..P3 (10 bits each) of the E and O encoder of each pair
+  reg  [39:0] fpo [0:1];
+  reg  [9:0]  fcode [0:3];
+  reg  [9:0]  cdly [0:3][0:7];
+  reg  [7:0]  fcd [0:3];
+  reg         fck [0:3];
+  reg  [10:0] fenc;
+  integer     fq, fa, fr;
+  reg  [7:0]  fby;
+  reg  [3:0]  fex;
+  reg  [9:0]  fs0, fs1;
+
+  // GF(2^10), primitive polynomial x^10 + x^3 + 1
+  function [9:0] gm10(input [9:0] a, input [9:0] b);
+    reg [9:0] x, r;
+    integer n;
+    begin
+      x = a; r = 10'd0;
+      for (n = 0; n < 10; n = n + 1) begin
+        if (b[n]) r = r ^ x;
+        x = {x[8:0], 1'b0} ^ (x[9] ? 10'h009 : 10'h000);
+      end
+      gm10 = r;
+    end
+  endfunction
+
+  function [9:0] rev10(input [9:0] g);
+    integer n;
+    begin
+      for (n = 0; n < 10; n = n + 1) rev10[n] = g[9 - n];
+    end
+  endfunction
+
+  // one RS(254,250) encoder step: G(x) = x^4 + 15 x^3 + 54 x^2 + 120 x + 64
+  task automatic rs_step(input integer e, input [9:0] s);
+    reg [9:0] fb;
+    begin
+      fb = s ^ rsr[4 * e + 3];
+      rsr[4 * e + 3] = rsr[4 * e + 2] ^ gm10(10'd15, fb);
+      rsr[4 * e + 2] = rsr[4 * e + 1] ^ gm10(10'd54, fb);
+      rsr[4 * e + 1] = rsr[4 * e + 0] ^ gm10(10'd120, fb);
+      rsr[4 * e + 0] = gm10(10'd64, fb);
+    end
+  endtask
+
+  // the FEC_DECODE_EN / FEC_DECODE_DIS sequence symbol idx (DP2 Table 3-18; K28.1 3Ch, K30.7 FEh, K23.7 F7h); faults 83 / 84 change the fifth symbol
+  function [7:0] fseq_d(input en, input integer idx);
+    reg [7:0] a, b;
+    begin
+      a = en ? 8'hfe : 8'hf7;
+      b = en ? 8'hf7 : 8'hfe;
+      if (LANES == 1) begin
+        case (idx)
+          0, 6, 9, 12: fseq_d = 8'h3c;
+          1, 2, 3, 7, 8: fseq_d = a;
+          default: fseq_d = b;
+        endcase
+      end else begin
+        case (idx)
+          0, 6: fseq_d = 8'h3c;
+          1, 2, 3: fseq_d = a;
+          default: fseq_d = b;
+        endcase
+      end
+      if (idx == 4 && ((en && fault == 8'd83) || (!en && fault == 8'd84))) fseq_d = a;
+    end
+  endfunction
+
+  // the CD_ADJ symbol (Tables 3-16, 3-17) for the extra four bits, the disparity after the last LL code and the one after the last parity code
+  function [7:0] cdadj_d(input [3:0] extra, input same);
+    reg [1:0] hg, dc;
+    reg [7:0] x, xx, y;
+    begin
+      hg = extra[3:2]; dc = extra[1:0];
+      x = (dc == 2'd0) ? 8'd3 : (dc == 2'd1) ? 8'd5 : (dc == 2'd2) ? 8'd10 : 8'd12;
+      if (same) begin
+        xx = x;
+        y = (hg == 2'd0) ? 8'd1 : (hg == 2'd1) ? 8'd2 : (hg == 2'd2) ? 8'd5 : 8'd6;
+      end else begin
+        case (hg)
+          2'd0: begin xx = x; y = 8'd0; end
+          2'd1: begin xx = (dc == 2'd0) ? 8'd2 : (dc == 2'd1) ? 8'd4 : (dc == 2'd2) ? 8'd8 : 8'd15; y = 8'd3; end
+          2'd2: begin xx = x; y = 8'd4; end
+          default: begin xx = x; y = 8'd7; end
+        endcase
+      end
+      cdadj_d = (y << 5) | xx;
+    end
+  endfunction
+
+  function [7:0] fec_pb_l0(input integer idx, input [39:0] pe, input [39:0] po);
+    begin
+      case (idx)
+        0: fec_pb_l0 = (8'd0 | pe[39:32]);
+        1: fec_pb_l0 = (8'd0 | po[29:23]);
+        2: fec_pb_l0 = ((8'd0 | pe[19:15]) << 3) | (8'd0 | po[22:20]);
+        3: fec_pb_l0 = ((8'd0 | pe[14:10]) << 3);
+        4: fec_pb_l0 = (8'd0 | po[7:0]);
+        5: fec_pb_l0 = ((8'd0 | po[9:8]) << 2) | (8'd0 | pe[31:30]);
+        default: fec_pb_l0 = 8'd0;
+      endcase
+    end
+  endfunction
+  function [7:0] fec_pb_l1(input integer idx, input [39:0] pe, input [39:0] po);
+    begin
+      case (idx)
+        0: fec_pb_l1 = (8'd0 | po[39:32]);
+        1: fec_pb_l1 = (8'd0 | pe[29:23]);
+        2: fec_pb_l1 = ((8'd0 | po[19:15]) << 3) | (8'd0 | pe[22:20]);
+        3: fec_pb_l1 = ((8'd0 | po[14:10]) << 3);
+        4: fec_pb_l1 = (8'd0 | pe[7:0]);
+        5: fec_pb_l1 = ((8'd0 | pe[9:8]) << 2) | (8'd0 | po[31:30]);
+        default: fec_pb_l1 = 8'd0;
+      endcase
+    end
+  endfunction
+  function [7:0] fec_pb_1l(input integer idx, input [39:0] pe, input [39:0] po);
+    begin
+      case (idx)
+        0: fec_pb_1l = (8'd0 | pe[39:32]);
+        1: fec_pb_1l = ((8'd0 | po[39:35]) << 3) | ((8'd0 | pe[31:30]) << 1);
+        2: fec_pb_1l = ((8'd0 | po[34:30]) << 3);
+        3: fec_pb_1l = (8'd0 | pe[29:22]);
+        4: fec_pb_1l = ((8'd0 | po[29:25]) << 3) | ((8'd0 | pe[21:20]) << 1);
+        5: fec_pb_1l = ((8'd0 | po[24:20]) << 3);
+        6: fec_pb_1l = (8'd0 | pe[19:12]);
+        7: fec_pb_1l = (8'd0 | po[19:13]);
+        8: fec_pb_1l = ((8'd0 | pe[9:5]) << 3) | (8'd0 | po[12:10]);
+        9: fec_pb_1l = ((8'd0 | pe[4:0]) << 3);
+        10: fec_pb_1l = (8'd0 | po[7:0]);
+        11: fec_pb_1l = ((8'd0 | po[9:8]) << 2) | (8'd0 | pe[11:10]);
+        default: fec_pb_1l = 8'd0;
+      endcase
+    end
+  endfunction
 
   // ---------------------------------------------------------------------------------------------------------------------------------
   // The 8b/10b main link at the logical-symbol level (crates/dp/src/ml.rs SstEnc)
@@ -1044,6 +1335,9 @@ module dp_src #(
       end
     end
     if (CODING == 0) begin
+      // FEC: while the FEC control codes (EN / DIS sequence, parity, FEC_PM) go out the link layer stalls: the generator does not advance
+      fec_hold = (FEC != 0) && fec_st != FS_OFF && fec_st != FS_LL;
+      if (!fec_hold) begin
       // ---- the logical symbol of each lane for this cycle
       for (q = 0; q < 4; q = q + 1) sym[q] = 9'd0;
       case (g_mode)
@@ -1182,6 +1476,8 @@ module dp_src #(
         if (scr_on && srsym && hist[q][2]) lfsr[q] = 16'hffff;
         hist[q] = {hist[q][1:0], srsym};
       end
+      end
+      if (FEC == 0) begin
       // lane q is delayed by 2 q cycles
       for (q = 0; q < 4; q = q + 1) begin
         dly[q][0] = outs[q];
@@ -1191,6 +1487,95 @@ module dp_src #(
         ml_d[8 * q +: 8] <= (q == 0) ? outs[q][7:0] : dly[q][2 * q][7:0];
         ml_k[q] <= (q == 0) ? outs[q][8] : dly[q][2 * q][8];
         for (r2 = 7; r2 > 0; r2 = r2 - 1) dly[q][r2] = dly[q][r2 - 1];
+      end
+      end else begin
+      // ---- the FEC encoder: the symbols of this cycle are the generator's (an LL position) or FEC control symbols
+      for (fq = 0; fq < 4; fq = fq + 1) begin
+        fcd[fq] = outs[fq][7:0];
+        fck[fq] = outs[fq][8];
+        case (fec_st)
+          FS_EN: begin fcd[fq] = fseq_d(1'b1, fec_pos); fck[fq] = 1'b1; end
+          FS_DIS: begin fcd[fq] = fseq_d(1'b0, fec_pos); fck[fq] = 1'b1; end
+          FS_PM: begin fcd[fq] = (fault == 8'd81 && !f81) ? 8'hbc : 8'h3c; fck[fq] = 1'b1; end
+          FS_PAR: begin
+            fa = fq / 2;
+            fck[fq] = 1'b0;
+            if (fec_pos < FNP - 1) fcd[fq] = (LANES == 1) ? fec_pb_1l(fec_pos, fpe[0], fpo[0]) : (fq % 2 == 0) ? fec_pb_l0(fec_pos, fpe[fa], fpo[fa]) : fec_pb_l1(fec_pos, fpe[fa], fpo[fa]);
+            else begin
+              fby = (LANES == 1) ? fec_pb_1l(FNP - 1, fpe[0], fpo[0]) : (fq % 2 == 0) ? fec_pb_l0(FNP - 1, fpe[fa], fpo[fa]) : fec_pb_l1(FNP - 1, fpe[fa], fpo[fa]);
+              fex = fby[3:0];
+              fcd[fq] = cdadj_d(fex, rd_ll[fq] == rdq[fq]);
+              if (fault == 8'd82 && !f82 && fq == 0 && fec_tot >= 1) begin fcd[fq] = 8'h63; f82 = 1'b1; end
+            end
+          end
+          default: ;
+        endcase
+        if (fq < LANES) begin
+          fenc = enc8(fcd[fq], fck[fq], rdq[fq]);
+          rdq[fq] = fenc[10];
+          fcode[fq] = fenc[9:0];
+        end else fcode[fq] = 10'd0;
+      end
+      if (fec_st == FS_PM && fault == 8'd81) f81 = 1'b1;
+      // the RS encoders take the codes of an LL position: encoder E of a pair the code of lane (pos mod 2) of the pair, O the code of the other lane
+      if (fec_st == FS_LL && LANES == 1) begin
+        // one lane (Table 3-13): E takes the even-numbered codes, O the odd-numbered ones
+        fs0 = rev10(fcode[0]);
+        rs_step(fec_pos % 2, fs0);
+      end
+      if (fec_st == FS_LL && LANES != 1) begin
+        for (fa = 0; fa < LANES / 2; fa = fa + 1) begin
+          fs0 = rev10(fcode[2 * fa + (fec_pos % 2)]);
+          fs1 = rev10(fcode[2 * fa + ((fec_pos + 1) % 2)]);
+          rs_step(2 * fa, fs0);
+          rs_step(2 * fa + 1, fs1);
+        end
+      end
+      // the state of the FEC encoder after this cycle
+      case (fec_st)
+        FS_OFF: if (fec_req && !fec_started) begin fec_st = FS_EN; fec_pos = 0; fec_started = 1'b1; end
+        FS_EN: begin
+          fec_pos = fec_pos + 1;
+          if (fec_pos == FSEQ) begin
+            fec_st = FS_LL; fec_pos = 0; fec_blk = 0; fec_tot = 0;
+            for (fr = 0; fr < 16; fr = fr + 1) rsr[fr] = 10'd0;
+          end
+        end
+        FS_LL: begin
+          fec_pos = fec_pos + 1;
+          if (fec_pos == FLL) begin
+            rd_ll = rdq;
+            for (fa = 0; fa < 2; fa = fa + 1) begin
+              fpe[fa] = {rsr[8 * fa + 3], rsr[8 * fa + 2], rsr[8 * fa + 1], rsr[8 * fa + 0]};
+              fpo[fa] = {rsr[8 * fa + 7], rsr[8 * fa + 6], rsr[8 * fa + 5], rsr[8 * fa + 4]};
+            end
+            if (fault == 8'd80 && !f80 && fec_tot >= 1) begin fpe[0] = fpe[0] ^ 40'h0000000400; f80 = 1'b1; end
+            fec_pos = 0;
+            fec_st = (fec_tot + 1 == FECBLKS) ? FS_DIS : FS_PAR;
+          end
+        end
+        FS_PAR: begin
+          fec_pos = fec_pos + 1;
+          if (fec_pos == FNP) begin
+            fec_tot = fec_tot + 1; fec_blk = fec_blk + 1; fec_pos = 0;
+            for (fr = 0; fr < 16; fr = fr + 1) rsr[fr] = 10'd0;
+            if (fec_blk == FPER) begin fec_st = FS_PM; fec_blk = 0; end else fec_st = FS_LL;
+          end
+        end
+        FS_PM: begin fec_st = FS_LL; fec_pos = 0; end
+        FS_DIS: begin
+          fec_pos = fec_pos + 1;
+          if (fec_pos == FSEQ) begin fec_st = FS_OFF; fec_done = 1'b1; fec_pos = 0; end
+        end
+        default: fec_st = FS_OFF;
+      endcase
+      // lane q is delayed by 2 q cycles (the FEC encoder sits before the skew insertion, DP2 Figure 3-17)
+      for (q = 0; q < 4; q = q + 1) cdly[q][0] = fcode[q];
+      for (q = 0; q < 4; q = q + 1) begin
+        ml_c[10 * q +: 10] <= (q == 0) ? fcode[q] : cdly[q][2 * q];
+        for (r2 = 7; r2 > 0; r2 = r2 - 1) cdly[q][r2] = cdly[q][r2 - 1];
+      end
+      ml_cv <= (g_mode != 4'd0) && (st != S_RST);
       end
       ml_on8 <= (g_mode != 4'd0) && (st != S_RST);
     end

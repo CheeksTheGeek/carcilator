@@ -42,6 +42,8 @@ struct Ports {
     ml_w: [usize; 4],
     ml_cdi: usize,
     ml_cdiv: usize,
+    ml_c: usize,
+    ml_cv: usize,
     tx_vs: usize,
     tx_pe: usize,
     mst_mtp: usize,
@@ -69,6 +71,16 @@ pub struct DpSink {
     lframes_ok: usize,
     lframes_want: usize,
     lframes_checked: usize,
+    /// FEC (parameter `FEC`, 8b/10b): the main link arrives as 10-bit code groups per lane (after the lane skew); `fskew` removes the skew for the FEC rules (`dp::fecchk`), the link layer
+    /// symbols that come out of the FEC receiver are skewed again (`rskew`) for the main-link checker.
+    fec: bool,
+    fskew: [std::collections::VecDeque<u16>; 4],
+    rskew: [std::collections::VecDeque<Sym>; 4],
+    fec_en_n: u64,
+    fec_dis_n: u64,
+    fec_blocks_n: u64,
+    /// Reads of FEC_ERROR_COUNT (00281h / 00282h) answered.
+    fec_reads: u64,
     /// MST (parameter `MST`): the receiver state of the time slot stream.
     mst: bool,
     mst_started: bool,
@@ -111,7 +123,7 @@ pub struct DpSink {
 
 fn fault_of(n: u32) -> SinkFault {
     use SinkFault::*;
-    [None, WriteRo, NackUnsupportedRead, EqWithoutCr, ReservedStatusBit, BadAdjustRequest, CrDoneEarly, DeferTooMuch, BadLaneCap, WriteAckData, ReservedReply, LongReadReply, I2cDeferData, ReplyToMalformed]
+    [None, WriteRo, NackUnsupportedRead, EqWithoutCr, ReservedStatusBit, BadAdjustRequest, CrDoneEarly, DeferTooMuch, BadLaneCap, WriteAckData, ReservedReply, LongReadReply, I2cDeferData, ReplyToMalformed, FecCapPartial, FecNoRunning, FecSlowRunning, DscNoRgb]
         .get(n as usize)
         .copied()
         .unwrap_or(None)
@@ -143,6 +155,8 @@ impl Foreign for DpSink {
             ml_w: [idx_in(init, "ml_w0"), idx_in(init, "ml_w1"), idx_in(init, "ml_w2"), idx_in(init, "ml_w3")],
             ml_cdi: idx_in(init, "ml_cdi"),
             ml_cdiv: idx_in(init, "ml_cdiv"),
+            ml_c: idx_in(init, "ml_c"),
+            ml_cv: idx_in(init, "ml_cv"),
             tx_vs: idx_in(init, "tx_vs"),
             tx_pe: idx_in(init, "tx_pe"),
             mst_mtp: idx_in(init, "mst_mtp"),
@@ -154,6 +168,7 @@ impl Foreign for DpSink {
         };
         let mut chk = Checker::new(lanes);
         chk.hpd(0, false);
+        chk.fec.collect_ll = g("FEC", 0) != 0;
         let video128 = if c128 && g("VIDEO", 0) != 0 {
             let cfg = dp::v128::Cfg { slots: g("VSLOTS", 32) as usize, ..Default::default() };
             chk.v128 = Some(cfg);
@@ -169,6 +184,13 @@ impl Foreign for DpSink {
             frames_want: g("FRAMES", 3) as usize,
             idle_syncs: g("IDLE_SYNCS", 1000) as u64,
             idle_at_train: None,
+            fec: g("FEC", 0) != 0,
+            fskew: Default::default(),
+            rskew: Default::default(),
+            fec_en_n: 0,
+            fec_dis_n: 0,
+            fec_blocks_n: 0,
+            fec_reads: 0,
             video128,
             lframes_ok: 0,
             lframes_want: g("LFRAMES", 3) as usize,
@@ -301,6 +323,10 @@ impl DpSink {
             aligned = self.chk.rx.aligned && self.chk.rx.align_ok;
         }
         self.sink.obs.aligned = aligned;
+        self.sink.now = b.end;
+        if req.is_native() && req.is_read() && matches!(req.addr, 0x281 | 0x282) {
+            self.fec_reads += 1;
+        }
         let Some(rep) = self.sink.aux(&req, malformed) else {
             if self.trace {
                 io.print(&format!("DP TRACE t={} {:?} -> no reply\n", b.end, req));
@@ -327,6 +353,10 @@ impl DpSink {
 
     fn main_link(&mut self, t: u64, io: &mut Io<'_>) {
         if io.input_has_x(self.p.ml_on) || io.input_u64(self.p.ml_on) & 1 == 0 {
+            return;
+        }
+        if self.fec {
+            self.main_link_fec(t, io);
             return;
         }
         if self.c128 {
@@ -373,6 +403,59 @@ impl DpSink {
                     self.frames_bad.push(format!("secondary data packet {:02x?} differs from the expected one", s.header));
                 }
             }
+        }
+    }
+
+    /// The FEC build: 10-bit code groups per lane (lane `l` delayed by `2 l` cycles). The skew is removed for the FEC receiver (parity, CD_ADJ, FEC_PM, the EN / DIS sequences:
+    /// `Checker::fec_cycle`), whose link layer symbols (the FEC control codes are not link layer symbols) are skewed again and handed to the main-link checker, so the same
+    /// checks and the same bit-exact frame comparison as without FEC run on the stream.
+    fn main_link_fec(&mut self, t: u64, io: &mut Io<'_>) {
+        if io.input_has_x(self.p.ml_cv) || io.input_u64(self.p.ml_cv) & 1 == 0 || io.input_has_x(self.p.ml_c) {
+            return;
+        }
+        let v = io.input_u64(self.p.ml_c);
+        let n = self.lanes;
+        let mut codes = [0u16; 4];
+        let mut ready = true;
+        for (l, code) in codes.iter_mut().enumerate().take(n) {
+            let d = 2 * (n - 1 - l);
+            let q = &mut self.fskew[l];
+            q.push_back(((v >> (10 * l)) & 0x3ff) as u16);
+            if q.len() > d {
+                *code = q.pop_front().unwrap_or(0);
+            } else {
+                ready = false;
+            }
+        }
+        if !ready {
+            return;
+        }
+        self.chk.fec_cycle(t, &codes[..n]);
+        let f = &self.chk.fec;
+        if f.enables > self.fec_en_n {
+            self.fec_en_n = f.enables;
+            self.sink.fec_enable(f.en_t.unwrap_or(t));
+        }
+        if f.disables > self.fec_dis_n {
+            self.fec_dis_n = f.disables;
+            self.sink.fec_disable();
+        }
+        if f.blocks > self.fec_blocks_n {
+            self.fec_blocks_n = f.blocks;
+            self.sink.fec_cnt = f.counters;
+        }
+        while let Some(cyc) = self.chk.fec.ll_out.pop_front() {
+            let mut c = [Sym::default(); 4];
+            for (l, sym) in c.iter_mut().enumerate().take(n) {
+                let d = 2 * l;
+                let q = &mut self.rskew[l];
+                q.push_back(Sym { d: cyc[l].0, k: cyc[l].1 });
+                if q.len() > d {
+                    *sym = q.pop_front().unwrap_or_default();
+                }
+            }
+            self.chk.ml(t, c);
+            self.check_frames(t);
         }
     }
 
@@ -477,6 +560,9 @@ impl DpSink {
         }
         let done = if self.mst {
             self.mst_ok >= 300
+        } else if self.fec {
+            // the reply of the last read is part of the run (its burst reaches the checker one reply time after the request)
+            self.chk.fec.disables >= 1 && self.frames_ok >= self.frames_want && self.fec_reads >= 1 && self.reply.is_none()
         } else if self.video128.is_some() {
             self.lframes_ok >= self.lframes_want
         } else if self.c128 {
@@ -514,8 +600,8 @@ impl DpSink {
             let rx = &self.chk.rx;
             let r128 = &self.chk.rx128;
             io.print(&format!(
-                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} cycles={} link_violations=0\n",
-                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.cyc
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.cyc
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));

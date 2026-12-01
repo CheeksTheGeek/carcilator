@@ -181,7 +181,7 @@ follow 3.5.3.3 (per lane / decoder, uncorrected, corrected block, corrected bit,
 3.5.1.5.1), `FecFault` (stream generator defects for negative tests).
 **DPCD**: FEC_CAPABILITY_0/1 (00090h / 00091h), FEC_CONFIGURATION (00120h), FEC_STATUS (00280h, detection bits clearable, running indicator), FEC_ERROR_COUNT (00281h/00282h with the VALID bit) in the sink model.
 **Rules** DP-F1 .. DP-F11 (`fecchk.rs`, plus AUX hooks in `chk.rs`); `Checker::fec_cycle` takes one 10-bit code group per lane per cycle (lane skew removed). Not modelled: the RS(198,194) block mapping on the
-PHY logical frame (super symbols, 12 CDI bits, padding), 128b/132b FEC running continuously, the 97.6 % bandwidth cap, the E2E under Carcilator (the logical-symbol interface carries no 10-bit codes).
+PHY logical frame (super symbols, 12 CDI bits, padding), 128b/132b FEC running continuously, the 97.6 % bandwidth cap. The E2E under Carcilator for 2 and 4 lanes: section 20.
 
 ## 16. LTTPR (`crates/dp/src/lttpr.rs`, `lttprchk.rs`; DP2 3.6, Table 2-198)
 
@@ -245,3 +245,24 @@ allocated cycles and zero data symbols in the unallocated ones. The generator (a
 65 non-zero data symbol in an unallocated slot (V2), 66 pixel symbol changed (V3), 68 VB-ID bit 8 (V4), 69 SDP parity position non-zero (V5), 70 AFREQ and 71 VFREQ 2 % off (V6), 72 type vector claims a data symbol is control
 (G6), 73 CDI 0 on a super symbol with control symbols (G4), 74 first symbol of an all-control super symbol with a wrong byte 1 (G5), 75 lane 1 data in an Active Video Fill cycle (G11); 72 and 73 also at two lanes.
 Not generated: the FEC of the video stream (section 14, RS(198,194) mapping item), MST over 128b/132b, ACT / ECF / VCPF.
+
+## 20. FEC end to end (`rtl/dp_ref/dp_src.sv` with `FEC = 1`, `crates/dp-carc`, `crates/dp/src/fecchk.rs`; DP2 3.5.1.5)
+
+**Interface.** The logical-symbol port stays for everything else; with `FEC = 1` the source drives the 10-bit code groups instead (`ml_c`, 4 x 10 bits, `ml_cv`), after the FEC encoder and the lane skew (a lane is delayed by two
+cycles per lane: the FEC encoder sits before the skew insertion, Figure 3-17). The sink removes the skew again for the FEC receiver (`Checker::fec_cycle`: parity, CD_ADJ, FEC_PM, the EN / DIS sequences), takes the link layer
+symbols out of it (`FecChk::ll_out`: the cycles that carried link layer codes, the FEC control codes are not link layer symbols; a lone K28.1 is the CP symbol until the next cycle says otherwise, an invalid code group is K28.4)
+and skews them again for the main-link checker, so the same 8b/10b checks and the same bit-exact frame comparison run on the stream as without FEC. The decoder counters of 3.5.3.3 (`fec::decode_block`) follow every block into the
+sink's FEC_ERROR_COUNT.
+
+**Source.** `dp_src.sv`: an 8b/10b encoder with running disparity per lane (`enc8`, the tables of `c8b10b.rs`), two interleaved RS(254,250) encoders per lane pair over GF(2^10) (G(x) = x^4 + 15x^3 + 54x^2 + 120x + 64,
+x^10 + x^3 + 1; E takes the code of lane `pos mod 2` of the pair, O the other: the choice of section 14), the parity bytes of Table 3-14 (generated from the Rust table), their 8b/10b codes, CD_ADJ (Tables 3-16 / 3-17, an ordinary
+data code at the running disparity after the parity), FEC_PM after every 256th block, FEC_DECODE_EN in front of the first block and FEC_DECODE_DIS in place of the parity of block `FECBLKS`; while a control code goes out the link layer
+stalls (the generator does not advance). DPCD: FEC_CAPABILITY_0 (00090h) is read and FEC_READY written (00120h) before link training, FEC_DECODE_EN is asked for 100 us after the training, 5.2 ms later FEC_STATUS (00280h) is read
+(FEC_RUNNING_INDICATOR within 5 ms), the error counter is selected (00120h) and FEC_ERROR_COUNT read with one two-byte burst at 00281h. Configurations `fec4` (4 lanes HBR), `fec2` (2 lanes) and `fec1` (one lane: 500 LL codes per block, Table 3-15, 12 parity codes, E / O = even / odd codes) with `FECBLKS` = 5888 (23 intervals of 256
+blocks, 5.4 ms at HBR: longer than the running indicator wait; 2944 = 23 x 128 on one lane). The run passes when FEC_DECODE_EN and _DIS were seen, 5800 blocks verified, the frames bit-exact
+and FEC_ERROR_COUNT was read.
+
+**Fault runs** (`+FAULT=n`, exactly the rule of the defect): 80 parity symbol changed in a block after the first (F1), 81 K28.5 for the first FEC_PM (F2), 82 CD_ADJ replaced by a code outside Table 3-16 (F3), 83 FEC_DECODE_EN with
+a wrong fifth symbol (F4), 84 FEC_DECODE_DIS likewise (F5), 85 FEC_DECODE_EN 50 LL codes after the training (F6), 86 FEC_READY never written (F7), 87 FEC_DECODE_EN while TRAINING_PATTERN_SET is still selected (F8), 88 FEC_ERROR_COUNT read
+as the single byte 00282h (F11); sink faults `+DP_SINKFAULT=14` (FEC_CAPABLE without the counter bits, F10), `=15` / `=16` (running indicator never / 6 ms after the sequence, F9). After a wrong EN / DIS sequence the checker goes on
+as if the sequence had been right, so the stream behind it is still read as FEC blocks and one defect gives one report. All eleven FEC rules are reached by a run from the source (F10 and F9 through a sink defect the source's reads expose).

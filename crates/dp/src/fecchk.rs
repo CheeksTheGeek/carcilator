@@ -36,11 +36,20 @@ pub struct FecChk {
     ready: bool,
     ready_at_lt: bool,
     in_training: bool,
-    en_t: Option<u64>,
+    pub en_t: Option<u64>,
     /// Blocks checked, enable / disable sequences seen (statistics for the E2E summary).
     pub blocks: u64,
     pub enables: u64,
     pub disables: u64,
+    /// The link layer symbols (data byte, K flag) of every cycle that carried link layer codes, in order: the FEC control codes (sequences, parity, FEC_PM) are not in it. The
+    /// receiver of the E2E feeds the symbol stream to the main-link checker from here (an invalid code group is K28.4: 6.3.1.4).
+    pub ll_out: std::collections::VecDeque<Vec<(u8, bool)>>,
+    /// Fill `ll_out` (off by default: the unit tests push millions of cycles and never read it).
+    pub collect_ll: bool,
+    /// A cycle of K28.1 on every lane that may start an EN / DIS sequence, held back until the next cycle tells (K28.1 alone is the CP symbol of Table 3-9).
+    pend: Option<Vec<(u8, bool)>>,
+    /// The five error counters per lane of the decoders after every block (DP2 3.5.3.3, `fec::decode_block`).
+    pub counters: [fec::Counters; 4],
 }
 
 impl FecChk {
@@ -62,11 +71,21 @@ impl FecChk {
             blocks: 0,
             enables: 0,
             disables: 0,
+            ll_out: Default::default(),
+            collect_ll: false,
+            pend: None,
+            counters: Default::default(),
         }
     }
 
     fn v(&mut self, r: Rule, m: impl Into<String>) {
         self.viol.push((r, m.into()));
+    }
+
+    fn emit(&mut self, c: Vec<(u8, bool)>) {
+        if self.collect_ll {
+            self.ll_out.push_back(c);
+        }
     }
 
     pub fn enabled(&self) -> bool {
@@ -134,6 +153,7 @@ impl FecChk {
             return;
         }
         let syms: Vec<Option<(u8, bool)>> = (0..n).map(|l| self.sym(l, c[l])).collect();
+        let cyc: Vec<(u8, bool)> = syms.iter().map(|x| x.unwrap_or((0x9c, true))).collect();
         let all_k = |s: u8| syms.iter().all(|x| *x == Some((s, true)));
         let any_k281 = syms.contains(&Some((K28_1, true)));
         let ll_n = lim("F_ll", fec::ll_per_block(n) as i64) as usize;
@@ -142,18 +162,22 @@ impl FecChk {
         match self.st {
             St::Off => {
                 if all_k(K28_1) {
+                    self.pend = Some(cyc);
                     self.st = St::Cand { from_on: false, b: 0 };
                     return;
                 }
+                self.emit(cyc);
                 self.ll_since = self.ll_since.saturating_add(1);
             }
             St::Cand { from_on, b } => {
                 if all_k(K23_7) {
+                    self.pend = None;
                     if !from_on {
                         self.v(Rule::FecDisableSeq, "FEC_DECODE_DIS while FEC encoding is not enabled");
                     }
                     self.st = St::Seq { en: false, idx: 2 };
                 } else if all_k(K30_7) && !from_on {
+                    self.pend = None;
                     self.begin_en();
                     self.st = St::Seq { en: true, idx: 2 };
                 } else if from_on {
@@ -162,6 +186,10 @@ impl FecChk {
                     self.ll_since = 0;
                 } else {
                     // K28.1 followed by anything else: the non-FEC control symbol CP (Table 3-9), not a sequence
+                    if let Some(p) = self.pend.take() {
+                        self.emit(p);
+                    }
+                    self.emit(cyc);
                     self.st = St::Off;
                     self.ll_since = self.ll_since.saturating_add(2);
                 }
@@ -169,11 +197,10 @@ impl FecChk {
             St::Seq { en, idx } => {
                 let seq = fec::sequence(en, n);
                 if !all_k(seq[idx]) {
+                    // reported once; the checker goes on as if the sequence had been right (defined here), so the stream behind it is still read as the FEC blocks the
+                    // transmitter meant and one defect is one report
                     let rule = if en { Rule::FecEnableSeq } else { Rule::FecDisableSeq };
                     self.v(rule, format!("symbol {idx} of the {} sequence is {:?}", if en { "FEC_DECODE_EN" } else { "FEC_DECODE_DIS" }, syms));
-                    self.st = St::Off;
-                    self.ll_since = 0;
-                    return;
                 }
                 if idx + 1 == seq.len() {
                     if en {
@@ -199,6 +226,7 @@ impl FecChk {
                     for (l, &g) in c.iter().enumerate().take(n) {
                         self.ll[l].push(g);
                     }
+                    self.emit(cyc);
                     if pos + 1 == ll_n {
                         self.rd_ll[..n].copy_from_slice(&self.rd[..n]);
                     }
@@ -256,6 +284,16 @@ impl FecChk {
             let refs: Vec<&[u16]> = (a..z).map(|l| &self.ll[l][..]).collect();
             let rds: Vec<Rd> = (a..z).map(|l| self.rd_ll[l]).collect();
             let exp = fec::encode_block_ex(&refs, &rds);
+            let prefs: Vec<&[u16]> = (a..z).map(|l| &self.par[l][..]).collect();
+            let dec = fec::decode_block(&refs, &prefs, &rds);
+            for (i, cn) in dec.counters.iter().enumerate() {
+                let t = &mut self.counters[a + i];
+                fec::sat15(&mut t.uncorrected_block, u32::from(cn.uncorrected_block));
+                fec::sat15(&mut t.corrected_block, u32::from(cn.corrected_block));
+                fec::sat15(&mut t.corrected_bit, u32::from(cn.corrected_bit));
+                fec::sat15(&mut t.parity_block, u32::from(cn.parity_block));
+                fec::sat15(&mut t.parity_bit, u32::from(cn.parity_bit));
+            }
             for (i, l) in (a..z).enumerate() {
                 let (ref pc, extra, _) = exp[i];
                 let got = &self.par[l];

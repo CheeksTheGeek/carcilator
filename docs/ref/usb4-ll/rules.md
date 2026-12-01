@@ -1,0 +1,69 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# USB4 Logical Layer rule catalogue
+
+Generated from the `usb4_ll::Rule` enum by `crates/usb4-ll/tests/catalogue.rs` (`USB4LL_WRITE_CATALOGUE=1`); the test fails if this file and the enum disagree.
+`ID` is stable. `Source` is `USB4 <section>` = USB4 Specification 2.0 (November 2025), `RT <section>` = USB4 Re-Timer Specification 2.0, or `defined here` (README.md section 8).
+Every row has a negative test (`crates/usb4-ll/tests/neg*.rs`) that must report that ID.
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| U4L-E1 | UnknownBits | defined here (README 1); USB4 4.3 | no pin of an active lane (kind other than electrical idle) and no sideband level is x or z |
+| U4L-E2 | UnitKind | defined here (README 1) | a lane unit has a kind the generation in force allows: Gen 2 / Gen 3 blocks, chunks and the START_RS_FEC marker, Gen 4 Sets, LFPS; never a Gen 4 Set at Gen 2 / Gen 3 or the reverse |
+| U4L-E3 | IllegalTrit | USB4 4.3.2.5; defined here (README 1) | a Gen 4 Set carries only the trits 0t, 1t and 2t (the encoding 11b is not a trit) |
+| U4L-S1 | SbFraming | USB4 4.1.1.1 | every sideband Symbol is a start bit (0b), eight payload bits and a stop bit (1b) |
+| U4L-S2 | SbBitTime | USB4 3.3 Table 3-32 (SBX_UI) | the sideband unit interval is 970 ns .. 1030 ns: every pulse is an integer number of UIs of that size |
+| U4L-S3 | SbSymbolGap | USB4 4.1.1.2 (tSBInterSymbolGap), Table 4-73 | the gap between the stop bit of a Symbol and the start bit of the next Symbol of the same Transaction is at most 1 ms |
+| U4L-S4 | SbComplement | USB4 4.1.1.2.1, 4.1.1.2.2 | the Complement LSE / CELSE Symbol of an LT / ELT Transaction is the bitwise complement of the LSE / ELSE Symbol |
+| U4L-S5 | SbCrc | USB4 4.1.1.2.5, App. A.3 | the 16-bit CRC of an AT / RT Transaction covers the STX and Data Symbols (poly 8005h, init FFFFh, reflected) and the Transaction has data |
+| U4L-S6 | SbStuffing | USB4 4.1.1.2.5, 4.1.1.2.6.4 | a Data or CRC Symbol equal to DLE (FEh) is preceded by an extra FEh; a Transaction ends with DLE ETX (40h); no Transaction exceeds 66 Data Symbols (5 Symbols for a Broadcast RT) |
+| U4L-S7 | SbStx | USB4 Tables 4-7, 4-9, 4-13 | the STX Symbol fields: AT ReturnBounce 0, Recipient 1, Bounce 0, Responder 0; Broadcast RT Broadcast 1, Index 0, CmdNotResp 1; Addressed RT Broadcast 0 |
+| U4L-S8 | SbLtFields | USB4 Tables 4-3, 4-5, 4.1.1.2.1 | LT: ELT bit 0, LSESymbol one of the defined values, LSELane 0 for LT_LRoff and 1 for LT_SwitchRx2Tx / LT_SwitchAck; ELT: only OpDone and Recovery |
+| U4L-S9 | SbBroadcastParams | USB4 Tables 4-10, 4-11 | Broadcast RT parameters: reserved bits 0, TBT3-CompatibleSpeed 0, USB4 1, SelectedGen one of Gen 2 / Gen 3 / Gen 4, SSCAlwaysOn 0 for Gen 4 |
+| U4L-S10 | SbCmdResponseTime | USB4 4.1.1.2.6.1, 4.1.1.2.6.2, Table 4-73 (tCmdResponse) | an AT / Addressed RT Command is answered within tCmdResponse (50 ms) |
+| U4L-S11 | SbResponseFields | USB4 Tables 4-15, 4-16, 4-17 | an AT / RT Response echoes REG and WnR of its Command, a read returns LEN bytes with LEN no larger than requested or the register size, a write response carries one result code (00h / 01h) and LEN = register size or 0 |
+| U4L-S12 | SbCmdExclusive | USB4 4.1.1.2.6, Table 4-73 (tATTimeout) | no new AT Command is sent while a Response is awaited; an unanswered Command is repeated no earlier than tATTimeout (100 ms) unless two Commands arrived from its target |
+| U4L-S13 | SbCmdLength | USB4 Table 4-15 | a Command reads / writes at most 64 bytes and a write carries exactly LEN Data Symbols |
+| U4L-I1 | InitUfpEarlyHigh | USB4 4.1.2.2, Table 4-73 (tConnectRx) | a Device Router drives SBTX high only after SBRX has been high for tConnectRx (25 us) |
+| U4L-I2 | InitReadLinkConfig | USB4 4.1.2.3 | a Router reads the Link Configuration register (register 12) of its Link Partner in Phase 3 before it sends the Broadcast RT of Phase 4 |
+| U4L-I3 | InitBroadcastInterval | USB4 4.1.2.4 step 2, Table 4-73 (tLaneParams) | Broadcast RT Transactions are sent every tLaneParams (1 ms .. 5 ms in Lane Initialization) |
+| U4L-I4 | InitPhase4Gate | USB4 4.1.2.4 step 2, Table 4-73 (tLTPhase4) | a transmitter starts only after at least tLTPhase4 (25 ms) of Broadcast RT Transactions, at least two sent and one received |
+| U4L-I5 | InitDecision | USB4 4.1.2.3 Table 4-30, 4.1.2.4 Tables 4-10, 4-11 | the Broadcast RT parameters (SelectedGen, RS-FEC, Lane Enabled, Enable3Tx / Enable3Rx) are the decision of Table 4-30 for the two Link Configuration registers |
+| U4L-I6 | InitLtResume | USB4 4.1.2.4 step 3b | at Gen 2 / Gen 3 an LT_Resume Transaction with the lane number is sent for every lane that transmits, and for no other lane |
+| U4L-I7 | InitLfpsHandshake | USB4 4.1.2.4 step 4, Table 4-73 (tStopLFPS1) | at Gen 4 Lane 0 sends LFPS and stops within tStopLFPS1 after it received LFPS and sent at least 16 LFPS cycles after that detection; no other lane transmits before the TS1 phase |
+| U4L-I8 | InitPreData | USB4 3.4.1 Table 3-33 (tPreData), 4.1.2.4 step 4d | after the last LFPS cycle the transmitter is in electrical idle for tPreData (80 ns .. 120 ns) before the first Gen 4 TS1 |
+| U4L-I9 | LfpsShape | USB4 3.4.1 Table 3-33 | an LFPS cycle has tPeriod 20 ns .. 80 ns and a duty cycle of 45 % .. 55 % |
+| U4L-C1 | SyncHeader | USB4 4.3.1.2, 4.4.2 (ALE) | a Gen 2 Symbol starts with sync bits 01b (data) or 10b (Ordered Set), a Gen 3 Symbol with 0101b or 1010b |
+| U4L-C2 | SlosContent | USB4 4.2.1.3.4.1 Tables 4-35 .. 4-38 | SLOS1 / SLOS2 carry the PRBS11 bit pattern of their tables, are never scrambled and are sent in their entirety (32 Symbols at Gen 2, 16 at Gen 3) |
+| U4L-C3 | TsFields | USB4 4.2.1.3.4.2 Table 4-39 | TS1 / TS2: TSID 10 0110b / 01 1001b, SCR 00 1111 0010b, Lane Bonding Target and Target 2 equal and 000b / 001b, Lane Number equal to the lane, reserved bits 31:29 zero |
+| U4L-C4 | OsContent | USB4 4.3.1.3 Tables 4-47 .. 4-56, 4-68, 4-69 | every other Ordered Set has the contents of its table (SCR 0F2h / 30Dh as defined) and no other Ordered Set value is sent (OSE) |
+| U4L-C6 | FecBlock23 | USB4 4.3.1.6 | an RS-FEC block is a code word of RS(198,194): 12 Symbol payloads, 12 sync bits XORed with 333h and four redundancy bytes; the transmitter does not send blocks the decoder has to correct |
+| U4L-C7 | FecStart23 | USB4 4.3.1.6.1 Table 4-58 | RS-FEC encoding starts after the START_RS_FEC bit sequence 0F0F0F0Fh, directly after the last SLOS2 and before the first TS1; RS-FEC is on at Gen 4 always and at Gen 2 / Gen 3 only when Phase 3 enabled it |
+| U4L-C9 | Skip23 | USB4 4.4.3 Table 4-68 | no SKIP Ordered Set is sent in Training.LOCK1 or Training.LOCK2 |
+| U4L-C10 | DeskewSend | USB4 4.4.4 Table 4-69, 4.4.1.1 | on a Symmetric Link the first thing after the last TS2 is the de-skew Ordered Set (once at Gen 2, twice at Gen 3) on both lanes in the same place, followed by Transport Layer bytes |
+| U4L-C11 | StartOfData23 | USB4 4.4.1.1 | the first bytes after the last TS2 of a Gen 2 / Gen 3 link are an Idle Packet (this model's Transport Layer sends Idle Packets only, defined here), a Transport Layer header or an Ordered Set other than SLOS, TS1, TS2 |
+| U4L-T1 | TrainLock1 | USB4 4.2.1.3.2.1 Table 4-32 transitions 1, 4, 5 | a lane sends at least two complete SLOS1 before it leaves Training.LOCK1 for LOCK2 |
+| U4L-T2 | TrainLock2 | USB4 Table 4-32 transition 2 | a lane sends at least two complete SLOS2 before it sends its first TS1 |
+| U4L-T3 | TrainTs1Count | USB4 Table 4-32 transition 3 | a lane sends at least 32 TS1 (Gen 2) / 16 TS1 (Gen 3) before its first TS2 |
+| U4L-T4 | TrainTs2Count | USB4 Table 4-32 transition 6 | a lane sends at least 16 TS2 (Gen 2) / 8 TS2 (Gen 3) before it leaves Training.TS2 for CL0 |
+| U4L-T5 | TrainOrder | USB4 Figure 4-11, Table 4-32 | the Training sub-states follow LOCK1, LOCK2, TS1, TS2, CL0: a lane that starts Training sends SLOS1 first; TS1 follows SLOS2; TS2 follows TS1 |
+| U4L-G1 | Ts4Cursor | USB4 Tables 4-41 .. 4-44 (Cursor) | the Gen 4 Training Sequence header starts with Cursor 7E0h in PAM2 |
+| U4L-G2 | Ts4Indication | USB4 Tables 4-41 .. 4-44 | the Indication of a Gen 4 TS is a defined value (TS1 1h / 2h, TS2 3h / 4h, TS3 5h / 6h, TS4 F0h) and the field after it is its bitwise complement |
+| U4L-G3 | Ts4Counter | USB4 Tables 4-41 .. 4-44 (Counter) | the Counter of TS1 .. TS3 is 0Fh; the Counter of TS4 is followed by its bitwise complement |
+| U4L-G4 | Ts4Pam2 | USB4 4.2.1.3.5 | the header of a Gen 4 TS uses PAM2 only (0t and 2t) |
+| U4L-G5 | Ts4Body | USB4 4.2.1.3.5 Table 4-40, Table 4-66, Figure 4-15 | the TS body is PRBS11 (TS1, PAM2) / PRTS7 (TS2 .. TS4, PAM3) of the transmitter's seed, advancing 448 positions per Training Sequence and loaded at TS1 / TS2 entry |
+| U4L-G6 | Ts4Order | USB4 4.2.1.3.2.2 Figure 4-12, Table 4-34 | Gen 4 Training goes TS1, TS2, TS3, TS4, CL0, with Indications 1h / 2h, 3h / 4h, 5h / 6h and only increasing |
+| U4L-G7 | Ts4Count | USB4 Table 4-34 transitions 1 .. 3 | a transmitter sends at least 16 TS1 with Indication 2h, 16 TS2 with Indication 4h and 16 TS3 with Indication 6h before it leaves each sub-state |
+| U4L-G8 | Ts4Seq | USB4 Table 4-44, 4.2.1.3.2.2 Table 4-33 | the TS4 Counter is 0h until tSSCActivated after SSC activation, then 1h, 2h, ... Fh one per TS4 on every enabled lane at once; CL0 starts after TS4 with Counter Fh |
+| U4L-G9 | SscTiming | USB4 Table 4-33, Table 4-73 (tActivateSSC, tSSCActivated) | SSC is activated within tActivateSSC of the first trit of the first TS4 and the Counter stays 0h for tSSCActivated (2 us .. 5 us) after activation |
+| U4L-G10 | DeskewBlock4 | USB4 4.4.1.2, 4.4.4 Table 4-70 | the first RS-FEC block after TS4(Fh) is the De-skew Block: DESKEW.0 .. DESKEW.17 per transmitter then DESKEW.17 |
+| U4L-G11 | FecBlock4 | USB4 4.3.2.3, 4.3.2.4 | a Gen 4 RS-FEC block is a code word of RS(504,480) over GF(2^11), distributed Set by Set over the active transmitters; the transmitter does not send blocks the decoder has to correct |
+| U4L-G12 | ControlSym4 | USB4 4.3.2.5 step 4, 4.3.2.6, App. F | a control Symbol is one of the Symbols of Table F-1 (trits 6:4 = 111t); every Ordered Set of a block is four identical control Symbols |
+| U4L-G13 | Scrambling4 | USB4 4.3.2.7, 4.3.2.8 Table 4-66 | Gen 4 CL0 traffic is scrambled (PRTS19 and PRBS11 of the transmitter's seed) and pre-coded from the first trit after TS4(Fh) |
+| U4L-L1 | ClReqBackToBack | USB4 4.2.1.6.1.2 | a requesting Adapter sends CL1_REQ / CL2_REQ back to back until a response Ordered Set arrives; CL2_REQ only when no CL2 objection, CL1_REQ otherwise |
+| U4L-L2 | ClAckCount | USB4 4.2.1.6.1.2 | a responding Adapter sends CL2_ACK / CL1_ACK 375 times, CL0s_ACK and CL_NACK 16 times, back to back |
+| U4L-L3 | ClOffCount | USB4 4.2.1.6.1.2 | after a CLx_ACK the requester sends 375 CL_OFF back to back and then shuts its transmitter down |
+| U4L-L4 | ClRequestTime | USB4 4.2.1.6.1.2, Table 4-73 (tCLxRequest) | the first CLx_ACK / CL_NACK is sent within tCLxRequest (14 us Host Router, 2 us Device Router) of the request |
+| U4L-L5 | ClResponseTime | USB4 4.2.1.6.1.2, Table 4-73 (tCLxResponse) | the first CL_OFF is sent within tCLxResponse (800 ns) of the ACK |
+| U4L-L6 | ClTxOff | USB4 4.2.1.6.1.2, Table 4-73 (tTxOff) | the transmitter is in electrical idle within tTxOff (100 ns Gen 2 / Gen 3, 150 ns Gen 4) after the last CL_OFF / ACK |
+| U4L-L7 | ClRetry | USB4 4.2.1.6.1.2, Table 4-73 (tCLxRetry) | after a CL_NACK no new request for tCLxRetry (1.5 us) |
+| U4L-L9 | ClLfpsExit | USB4 4.2.1.6.5, Table 4-73 (tLFPSDuration, tPreData) | a Gen 2 / Gen 3 exit LFPS burst has at least 16 cycles from the initiator and at least 5 cycles (at most tLFPSDuration) as a response |

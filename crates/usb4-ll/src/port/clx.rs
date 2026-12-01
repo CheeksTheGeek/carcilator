@@ -113,7 +113,11 @@ impl Port {
         if self.clx.st != ClxSt::None {
             return;
         }
-        if self.t_now < self.clx.t_cl0 + delay || self.t_now < self.clx.nack_t + T_CLX_RETRY_MIN {
+        let fast = self.cfg.fault == fault::RETRY_FAST && self.clx.nack_t != 0;
+        if !fast && (self.t_now < self.clx.t_cl0 + delay || self.t_now < self.clx.nack_t + T_CLX_RETRY_MIN) {
+            return;
+        }
+        if fast && self.t_now < self.clx.nack_t + 300 * NS {
             return;
         }
         let kind = if !self.objects(2) {
@@ -262,6 +266,12 @@ impl Port {
                     };
                     self.clx_note(format!("{} rx", o.name()));
                     // CLx_ACK: stop requesting, send 375 CL_OFF at once and shut the receiver down (CL1 / CL2)
+                    if self.cfg.fault == fault::SLOW_OFF {
+                        if self.clx_slow_off.is_none() {
+                            self.clx_slow_off = Some((self.t_now + 2 * US, ClxSt::Off { left, kind: k }));
+                        }
+                        return;
+                    }
                     self.clx.st = ClxSt::Off { left, kind: k };
                     if k != 0 {
                         for ll in 0..self.lanes_en() {

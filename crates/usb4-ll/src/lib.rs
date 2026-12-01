@@ -25,6 +25,7 @@ pub mod port;
 pub mod line;
 pub mod rs;
 pub mod rules;
+pub use rules::Rule;
 pub mod sbp;
 pub mod t;
 pub mod sb;

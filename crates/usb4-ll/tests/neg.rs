@@ -64,8 +64,10 @@ fn finish_checks() {
 
 #[test]
 fn port_fault_rules_gen3() {
-    let cases: [(&str, u32, bool, bool); 9] = [
+    let cases: [(&str, u32, bool, bool); 11] = [
         ("U4L-C3", fault::TS1_WRONG_LANE, false, true),
+        ("U4L-C11", fault::BAD_START_DATA, false, true),
+        ("U4L-T5", fault::TS2_FIRST, false, true),
         ("U4L-T3", fault::FEW_TS1, false, true),
         ("U4L-T4", fault::FEW_TS2, false, true),
         ("U4L-I6", fault::NO_LT_RESUME, false, true),
@@ -73,7 +75,7 @@ fn port_fault_rules_gen3() {
         ("U4L-C9", fault::SKIP_IN_LOCK, false, true),
         ("U4L-C7", fault::NO_FEC_START, true, true),
         ("U4L-T1", fault::LOCK_FAST, false, false),
-        ("U4L-T2", fault::LOCK_FAST, false, false),
+        ("U4L-T2", fault::LOCK2_FAST, false, false),
     ];
     for (rule, f, fec, on_a) in cases {
         let (mut a, mut b) = g3(fec, 1);
@@ -111,7 +113,7 @@ macro_rules! g4_fault_test {
         fn $name() {
             let (mut a, b) = g4();
             a.fault = $fault;
-            let s = run(a, b, 3 * MS, None);
+            let s = run(a, b, 5 * MS, None);
             has(&s, $rule);
             finish_checks();
         }
@@ -126,6 +128,34 @@ g4_fault_test!(gen4_g8_ts4_skip, "U4L-G8", fault::G4_TS4_SKIP);
 g4_fault_test!(gen4_g9_ssc_early, "U4L-G9", fault::G4_SSC_EARLY);
 g4_fault_test!(gen4_g13_no_scramble, "U4L-G13", fault::G4_NO_SCRAMBLE);
 g4_fault_test!(gen4_g10_no_deskew, "U4L-G10", fault::G4_NO_DESKEW);
+g4_fault_test!(gen4_g12_bad_control_symbol, "U4L-G12", fault::G4_BAD_CTRL);
+
+#[test]
+fn gen4_e3_g11_observation_faults() {
+    // E3: a Set with the trit encoding 11b
+    let (a, b) = g4();
+    let s = run(a, b, 2 * MS, once(0, 1_400_000_000, |p| if p.lane[0].kind == Kind::Set { p.lane[0].d |= 0b11; true } else { false }));
+    has(&s, "U4L-E3");
+    // G11: a trit of a scrambled Set in CL0 changed: the RS decoder corrects it, a transmitter must not send it
+    let (a, b) = g4();
+    let mut last_first = 0u64;
+    let mut k = 0u32;
+    let s = run(a, b, 5 * MS, Some(Box::new(move |t, d, p| {
+        if d == 0 && p.lane[0].kind == Kind::Set {
+            if p.lane[0].first {
+                if t > 1_400_000_000 && t - last_first > 50 * 1094 && t - last_first < 80 * 1094 {
+                    k += 1;
+                }
+                last_first = t;
+            } else if k == 3 {
+                p.lane[0].d ^= 0b01 << 10;
+                k += 1;
+            }
+        }
+    })));
+    has(&s, "U4L-G11");
+    finish_checks();
+}
 
 // ---- mutation of what the checker sees --------------------------------------------------------------------------------------------------------
 
@@ -227,6 +257,19 @@ fn obs_gen4_headers_and_body() {
         })));
         has(&s, rule);
     }
+    // G6: a TS3 header in the middle of the TS1 sequence
+    let (a, b) = g4();
+    let mut count = 0;
+    let hdr = usb4_ll::gen4::pack_set(&usb4_ll::gen4::ts_header(usb4_ll::gen4::TsKind::Ts3, 5)) as u128;
+    let s = run(a, b, 2_600 * US, Some(Box::new(move |t, d, p| {
+        if d == 0 && t > 1_400_000_000 && p.lane[0].kind == Kind::Set && p.lane[0].first {
+            count += 1;
+            if count == 5 {
+                p.lane[0].d = hdr;
+            }
+        }
+    })));
+    has(&s, "U4L-G6");
     // body trit of the second Set of a TS
     let (a, b) = g4();
     let mut seen_first = false;

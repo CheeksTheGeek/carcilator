@@ -754,9 +754,6 @@ impl Checker {
             }
             Rx23::Wake { .. } => {
                 self.l23[d][l].wake = true;
-                if self.l23[d][l].fec_started && false {
-                    self.flag(Rule::FecOrdered23, t, "CL_WAKE1.X inside an RS-FEC block".into());
-                }
             }
             Rx23::Ts(ts) => {
                 let raw = self.l23[d][l].rx.last_ts_raw.swap_bytes();

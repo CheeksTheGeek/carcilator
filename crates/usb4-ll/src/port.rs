@@ -67,7 +67,7 @@ pub mod fault {
     pub const SKIP_IN_LOCK: u32 = 19;
     /// No de-skew Ordered Set on a Symmetric Link (U4L-C10).
     pub const NO_DESKEW: u32 = 20;
-    /// LOCK1 / LOCK2 are left as soon as 2 SLOS were received, before 2 complete SLOS were sent (U4L-T1, U4L-T2).
+    /// LOCK1 is left as soon as 2 SLOS were received, before 2 complete SLOS1 were sent (U4L-T1).
     pub const LOCK_FAST: u32 = 21;
     /// CL1_ACK / CL2_ACK sent 300 times instead of 375 (U4L-L2).
     pub const ACK_SHORT: u32 = 22;
@@ -81,6 +81,18 @@ pub mod fault {
     pub const SHORT_RESP_LFPS: u32 = 26;
     /// A data Symbol between the request Ordered Sets (U4L-L1).
     pub const REQ_DATA: u32 = 27;
+    /// The first CL_OFF follows the CLx_ACK after 2 us (U4L-L5).
+    pub const SLOW_OFF: u32 = 28;
+    /// A new CLx request 300 ns after a CL_NACK (U4L-L7).
+    pub const RETRY_FAST: u32 = 29;
+    /// The first Data Symbol after TS2 is not an Idle Packet (U4L-C11).
+    pub const BAD_START_DATA: u32 = 30;
+    /// TS2 right after SLOS2 (U4L-T5).
+    pub const TS2_FIRST: u32 = 31;
+    /// One control Symbol of the De-skew Block is sent as a data Symbol (U4L-G12).
+    pub const G4_BAD_CTRL: u32 = 32;
+    /// LOCK2 is left as soon as 2 SLOS2 were received, before 2 complete SLOS2 were sent (U4L-T2).
+    pub const LOCK2_FAST: u32 = 33;
 }
 
 #[derive(Clone, Debug)]
@@ -398,6 +410,7 @@ pub struct Port {
     clx_hold: Option<(u64, u8)>,
     clx_slow: Option<(u64, ClxSt)>,
     clx_cnt: u32,
+    clx_slow_off: Option<(u64, ClxSt)>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -468,6 +481,7 @@ impl Port {
             clx_hold: None,
             clx_slow: None,
             clx_cnt: 0,
+            clx_slow_off: None,
         };
         p.sb.idle_level = false; // Phase 1: SBTX is driven low (4.1.2.1)
         p
@@ -936,7 +950,7 @@ a.lat = [0; 8];
                 }
             }
             (AdapterState::Training, 1) => {
-                if a.lat[2] >= 2 && (a.sent >= 2 || self.cfg.fault == fault::LOCK_FAST) {
+                if a.lat[2] >= 2 && (a.sent >= 2 || (self.cfg.fault == fault::LOCK2_FAST && a.sent >= 1)) {
                     self.set_sub23(l, 2);
                 }
             }
@@ -1116,7 +1130,7 @@ a.lat = [0; 8];
             }
             (AdapterState::Training, 2) | (AdapterState::Bonding, 2) => {
                 let ln = if self.cfg.fault == fault::TS1_WRONG_LANE { 1 - l as u8 } else { l as u8 };
-                self.lane[l].tx23.ts(Ts::new(false, lbt, ln));
+                self.lane[l].tx23.ts(Ts::new(self.cfg.fault == fault::TS2_FIRST, lbt, ln));
                 self.lane[l].sent += 1;
             }
             (AdapterState::Training, 3) | (AdapterState::Bonding, 3) => {
@@ -1155,7 +1169,11 @@ a.lat = [0; 8];
                         self.lane[1].tx23.data_sym(&b);
                     }
                 } else {
-                    let bytes = self.idle_bytes(sym);
+                    let mut bytes = self.idle_bytes(sym);
+                    if self.cfg.fault == fault::BAD_START_DATA && !self.lane[l].data_started {
+                        bytes = vec![0x55; sym];
+                    }
+                    self.lane[l].data_started = true;
                     self.lane[l].tx23.data_sym(&bytes);
                 }
             }
@@ -1416,7 +1434,11 @@ impl Port {
                 if self.cfg.fault == fault::G4_NO_DESKEW {
                     (0..480u16).map(|i| ((i * 5 + 1) & 0x7FF, false)).collect()
                 } else {
-                    gen4::deskew_payload(n)
+                    let mut p = gen4::deskew_payload(n);
+                    if self.cfg.fault == fault::G4_BAD_CTRL {
+                        p[5].1 = false;
+                    }
+                    p
                 }
             } else {
                 let b = self.idle_bytes(660);
@@ -1597,6 +1619,15 @@ impl Port {
 
     fn clx_step(&mut self, rx: &Pins) {
         let now = self.t_now;
+        if let Some((t, st)) = self.clx_slow_off {
+            if now >= t {
+                self.clx_slow_off = None;
+                self.clx.st = st;
+                for k in 0..self.lanes_en() {
+                    self.lane[k].rx_on = self.lane[k].rx_on && !matches!(st, ClxSt::Off { kind, .. } if kind != 0);
+                }
+            }
+        }
         if let Some((t, st)) = self.clx_slow {
             if now >= t && self.clx.st == ClxSt::None {
                 self.clx_slow = None;

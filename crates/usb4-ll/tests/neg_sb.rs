@@ -212,3 +212,23 @@ fn s11_s12_s13_command_rules() {
     let s = run(&w, 700 * US, cfg());
     assert!(!s.contains("U4L-S12"), "{s:?}");
 }
+
+#[test]
+fn s11_response_fields() {
+    // a read of register 12 answered with the data of register 13 (the REG echo is wrong)
+    let mut w0 = Wave::new();
+    let t_cmd_end = w0.txn(start(), SB_UI_NOM, &Txn::at_read(12, 3).encode());
+    let mut w1 = Wave::new();
+    let resp = Txn::At { stx: stx_at(false), data: vec![13, 3, 1, 2, 3] };
+    w1.txn(t_cmd_end + 10 * US, SB_UI_NOM, &resp.encode());
+    let mut chk = Checker::new(cfg());
+    let end = t_cmd_end + 400 * US;
+    let mut t = 0;
+    while t < end {
+        let a = Pins { lane: [Word::EI; 3], sb: Some(w0.level(t)), ssc: false };
+        let b = Pins { lane: [Word::EI; 3], sb: Some(t >= 40 * US && w1.level(t)), ssc: false };
+        chk.feed(t, &a, &b);
+        t += STEP;
+    }
+    expect(&chk.rule_ids(), "U4L-S11");
+}

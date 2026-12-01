@@ -72,3 +72,23 @@ fn l9_response_lfps() {
     let (a, b) = cfgs(true, false);
     expect("U4L-L9", a, b, false, fault::SHORT_RESP_LFPS);
 }
+
+#[test]
+fn l5_first_off_time() {
+    let (a, b) = cfgs(true, false);
+    expect("U4L-L5", a, b, true, fault::SLOW_OFF);
+}
+
+#[test]
+fn l7_retry_after_nack() {
+    let (mut a, mut b) = cfgs(true, false);
+    b.ll.cl1_enable = false;
+    b.ll.cl0s_enable = false;
+    a.clx_exit_delay = None;
+    a.fault = fault::RETRY_FAST;
+    let mut p = Pair::new(a, b);
+    p.run_until(|_| false, 1_800 * US);
+    p.chk.finish(p.t);
+    let s = p.chk.rule_ids();
+    assert!(s.contains("U4L-L7"), "expected U4L-L7, got {s:?}");
+}

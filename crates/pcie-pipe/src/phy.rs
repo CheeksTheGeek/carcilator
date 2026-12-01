@@ -1011,7 +1011,7 @@ impl Phy {
                             if let Some((_, old)) = c.line8.take() {
                                 c.viol.extend(old.violations.iter().cloned());
                             }
-                            c.line8 = Some((self.rate, Checker8::new(lanes, self.rate)));
+                            c.line8 = Some((self.rate, Checker8::new(lanes, self.rate).with_l0_skp()));
                         }
                         c.line8.as_mut().unwrap().1.clock(&pins.link_in);
                     }

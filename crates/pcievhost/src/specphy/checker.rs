@@ -52,6 +52,9 @@ rules![
     ("PHY-SKP-03", "4.2.8.2 pp.531-532", "A Standard SKP OS after a Data Block carries the Data Parity (8 GT/s)"),
     ("PHY-SKP-04", "4.2.8.4 pp.540-541", "SKP Ordered Sets are scheduled at most every 375 blocks"),
     ("PHY-SKP-05", "Table 4-53 p.534", "A Control SKP OS carries a valid Margin CRC and Margin Parity"),
+    ("PHY-SKP-06", "4.2.8.1 p.531", "At 8b/10b a transmitted SKP OS is a COM followed by three SKP Symbols"),
+    ("PHY-SKP-07", "4.2.8.4 p.540", "At 8b/10b (Link not in SRIS) a SKP OS is scheduled every 1180 to 1538 Symbol Times and sent unless a packet or Ordered Set is in progress: none is more than 1538 Symbol Times (plus the 3 of the word alignment) after the previous one"),
+    ("PHY-SKP-08", "4.2.8.4 p.540, 4.2.8 p.531", "At 8b/10b (Link not in SRIS) SKP OS are not scheduled more often than every 1180 Symbol Times (accumulated ones may follow each other after a packet of maximum payload)"),
     ("PHY-TS-01", "Table 4-25 p.415", "TS1 symbols 6, 7, 8, 9[6:0] have even parity with symbol 9 bit 7"),
     ("PHY-TS-02", "Tables 4-25, 4-26 pp.412-420", "TS1/TS2 identifier symbols and DC Balance Symbols are well formed"),
     ("PHY-TS-03", "Table 4-25 p.416", "A TS1 with Equalization Control 01b has Reject Coefficient Values clear (it is only set in the phases that answer a request)"),
@@ -3203,6 +3206,77 @@ mod tests {
         assert_eq!(run8(&ts2(0), true).ids(), vec!["PHY-RT-03"]);
         assert_eq!(run8(&ts2(0x20), true).ids(), vec!["PHY-RT-03"]);
         assert_eq!(run8(&ts2(0x10), false).ids(), vec!["PHY-RT-04"]);
+    }
+
+    #[test]
+    fn neg_phy_skp_06_to_08() {
+        use super::super::checker8::Checker8;
+        use super::super::enc8::{k, Encoder};
+        // one lane of 8b/10b symbols through the encoder into a Checker8 with the SKP rules on
+        let run = |syms: &[(u8, bool)]| {
+            let mut enc = Encoder::new(0);
+            let mut c = Checker8::new(1, 1).with_l0_skp();
+            for &(b, kk) in syms {
+                let mut r = [0u16; 16];
+                r[0] = enc.encode(b, kk);
+                c.clock(&r);
+            }
+            c
+        };
+        let skp = [(k::COM, true), (k::SKP, true), (k::SKP, true), (k::SKP, true)];
+        let d = |n: usize| vec![(0u8, false); n];
+        // the stream: 16 data symbols (the Data Stream starts), then n SKP OS, one per `period` Symbol Times (start to start)
+        let stream = |n: usize, period: usize, skp: &[(u8, bool)]| {
+            let mut s = d(16);
+            for _ in 0..n {
+                s.extend_from_slice(skp);
+                s.extend(d(period - 4));
+            }
+            s
+        };
+        // positive: the interval is in 1180 .. 1538 (1316 as the SV MAC sends them)
+        assert!(run(&stream(8, 1316, &skp)).violations.is_empty());
+        assert!(run(&stream(8, 1180, &skp)).violations.is_empty());
+        assert!(run(&stream(8, 1538, &skp)).violations.is_empty());
+        // 06: a COM with two SKP Symbols and a data symbol
+        let bad = [(k::COM, true), (k::SKP, true), (k::SKP, true), (0u8, false)];
+        assert_eq!(run(&stream(4, 1316, &bad)).ids(), vec!["PHY-SKP-06"]);
+        // 07: no SKP OS (or one 1700 Symbol Times late)
+        assert_eq!(run(&d(2000)).ids(), vec!["PHY-SKP-07"]);
+        assert_eq!(run(&stream(4, 1700, &skp)).ids(), vec!["PHY-SKP-07"]);
+        // a packet in flight over the limit delays it (accumulated, inserted at the boundary), a packet that ends and is not followed by it does not
+        let mut s = d(16);
+        s.extend(d(1400));
+        s.push((k::STP, true));
+        s.extend(d(600));
+        s.push((k::END, true));
+        s.extend_from_slice(&skp);
+        s.extend(d(200));
+        assert!(run(&s).violations.is_empty(), "{:?}", run(&s).violations);
+        let mut s = d(16);
+        s.extend(d(1400));
+        s.push((k::STP, true));
+        s.extend(d(600));
+        s.push((k::END, true));
+        s.extend(d(8));
+        assert_eq!(run(&s).ids(), vec!["PHY-SKP-07"]);
+        // 08: one every 100 Symbol Times
+        assert_eq!(run(&stream(12, 100, &skp)).ids(), vec!["PHY-SKP-08"]);
+        // electrical idle disarms: 2000 data symbols, idle, 16 data symbols are fine
+        let mut enc = Encoder::new(0);
+        let mut c = Checker8::new(1, 1).with_l0_skp();
+        for _ in 0..1000 {
+            let mut r = [0u16; 16];
+            r[0] = enc.encode(0, false);
+            c.clock(&r);
+        }
+        c.idle();
+        for _ in 0..1000 {
+            let mut r = [0u16; 16];
+            r[0] = enc.encode(0, false);
+            c.clock(&r);
+        }
+        assert!(c.violations.is_empty());
     }
 
     #[test]

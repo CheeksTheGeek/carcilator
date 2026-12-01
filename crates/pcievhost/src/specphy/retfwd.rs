@@ -211,6 +211,9 @@ pub const RULES: &[FwdRule] = &[
     FwdRule { id: "PHY-RTF-11", cite: "4.3.6.7 p.577", text: "the Transmitter Preset of an EQ TS2 is not modified in the Upstream direction" },
     FwdRule { id: "PHY-RTF-12", cite: "4.3.6.5 pp.573-574, 4.2.6.7 p.447", text: "an EIOS is forwarded on the lanes the rules name: its own lane (training sets, and the L0p slot of a down-size), every forwarding lane (other non-training sets)" },
     FwdRule { id: "PHY-RTF-13", cite: "4.3.6.7 p.578, 4.2.8.2 p.534", text: "a Retimer forwarding a Control SKP OS at 16.0 GT/s or above overwrites the First (Retimer Present was clear in the 2.5 GT/s TS2) or Second Retimer Data Parity bit with the even parity of the Data Block payload bits it received since the last Control SKP OS, and no other bit" },
+    FwdRule { id: "PHY-RTF-15", cite: "4.3.8.1 p.592, 4.3.8.2 p.592 Table 4-66", text: "Forwarding mode latency (last bit of a Symbol at the input pins of one Pseudo Port to the equivalent bit on the output pins of the other, Link in L0) is less than 32, 32, 64, 128, 256, 512 Symbol Times at 2.5 .. 64.0 GT/s when the Link is not in SRIS (`latency_limit`, `measure_latency`, `check_latency`)" },
+    FwdRule { id: "PHY-RTF-16", cite: "4.3.8.2 p.593 Table 4-67", text: "With SRIS the latency is less than the Table 4-67 limit of the Max_Payload_Size the Retimer is programmed to (34 .. 86 Symbol Times at 2.5 GT/s for 128 .. 4096 bytes, up to 310 at 32.0 / 64.0 GT/s)" },
+    FwdRule { id: "PHY-RTF-14", cite: "4.3.1 p.565, 4.3.6.5 p.573, 4.2.5.12 pp.441-442", text: "the symbols a Retimer forwards are de-skewed when more than one Lane forwards: the markers of 4.2.5.12 (COM at 8b/10b; EIEOS, SDS, SKP block at 128b/130b; EIEOS, SDS, Control SKP OS at 1b/1b) leave every forwarding Lane in the same Symbol Time, the input skew up to LRX-SKEW of Table 8-11 (`Deskew`, `check_deskew`)" },
 ];
 
 /// What `check_ts` found: rule ids with a detail.
@@ -413,6 +416,8 @@ pub struct FwdLanes {
     in_data: [u8; 16],
     pub ctl_skp_rewritten: u64,
     pub parity_fault: bool,
+    /// The Lane-to-Lane de-skew stage ([`FwdLanes::with_deskew`]).
+    dsk: Option<Deskew>,
     /// 1b/1b (64.0 GT/s, `FwdLanes::new_1b`): the Retimer's Receiver per lane (the rows are four packed PAM4 levels, a plain symbol is its own byte, a scrambled one is Gray coded;
     /// defined here: a Link without precoding). The Control SKP OS (Table 4-54) is found by its first eight symbols, its PHY Payload carries the parity bits of Table 4-55.
     one_b: bool,
@@ -616,7 +621,310 @@ pub fn eios_slots_1b(rows: &[([u16; 16], u16)], w: usize) -> Vec<(usize, Vec<boo
     v
 }
 
+/// The largest Lane-to-Lane skew a Receiver must de-skew, LRX-SKEW of Table 8-11 (20, 8, 6, 5, 5, 5 ns at 2.5 .. 64.0 GT/s), in Symbol Times of the rate
+/// (4 ns, 2 ns, 1 ns, 0.5 ns, 0.25 ns, 0.125 ns per Symbol): 5, 4, 6, 10, 20, 40.
+pub fn lrx_skew_symbols(rate: RateIx) -> usize {
+    [5, 4, 6, 10, 20, 40][usize::from(rate).min(5)]
+}
+
+/// The Lane-to-Lane de-skew of a Retimer's Receivers (4.3.1 p.565 "Forwarded Symbols must always be de-skewed when more than one Lane is forwarding Symbols
+/// (including upconfigure cases)", 4.3.6.5 p.573 forwarding starts when "Lane De-skew is achieved on all Lanes that received two consecutive TS1 or two
+/// consecutive TS2 Ordered Sets", 4.2.5.12 pp.441-442): each Lane has a delay line of its own; the markers of 4.2.5.12 (the COM of an Ordered Set at 8b/10b;
+/// an EIEOS, SDS or SKP Ordered Set block at 128b/130b; an EIEOS, SDS or Control SKP Ordered Set at 1b/1b) found on each Lane set its delay so that the same marker leaves
+/// every Lane in the same Symbol Time. The first marker of a group of Lanes opens a window of `max` Symbol Times (LRX-SKEW, [`lrx_skew_symbols`]); the Lanes whose marker
+/// came inside it form the group and forward from their marker; a Lane that comes later (an upconfigure Lane, an L0p up-size) is aligned on the marker the forwarding
+/// Lanes show nearest to its own, and not forwarded when that is more than `max` Symbol Times away (a Lane De-skew error, counted in `errors`). Every Lane has at least `max`
+/// Symbol Times of delay (the decision comes `max` Symbol Times after the marker). Defined here: the delay lines (`hist`) hold what the Lane received, newest last.
+pub struct Deskew {
+    coding: Coding,
+    max: usize,
+    t: u64,
+    hist: Vec<std::collections::VecDeque<(u16, bool)>>,
+    /// The delay of an aligned Lane and the Symbol Time its forwarding starts (its first marker leaves then).
+    d: Vec<Option<(usize, u64)>>,
+    /// A Lane that went to electrical idle keeps its delay for that many Symbol Times, so that what it received before (an EIOS) leaves it.
+    tail: Vec<Option<(usize, u64, usize)>>,
+    /// The Symbol Times of the last markers of a Lane and the one waiting for its decision.
+    mk: Vec<std::collections::VecDeque<u64>>,
+    pend: Vec<Option<u64>>,
+    dec: Vec<Decoder>,
+    win: Vec<[u8; 16]>,
+    nwin: Vec<usize>,
+    /// 1b/1b: the Symbol Time up to which a lane's detections are those of the marker found already (the patterns repeat inside an SDS and a Control SKP OS).
+    quiet: Vec<u64>,
+    /// Lanes that were not aligned within the window of the marker they showed.
+    pub errors: u64,
+    /// Lanes aligned (a group counts each of its Lanes; a Lane aligned again after an electrical idle counts again).
+    pub aligned: u64,
+}
+
+impl Deskew {
+    pub fn new(w: usize, coding: Coding, max: usize) -> Deskew {
+        Deskew { coding, max, t: 0, hist: vec![Default::default(); w], d: vec![None; w], tail: vec![None; w], mk: vec![Default::default(); w], pend: vec![None; w], dec: (0..w).map(|_| Decoder::default()).collect(), win: vec![[0; 16]; w], nwin: vec![0; w], quiet: vec![0; w], errors: 0, aligned: 0 }
+    }
+
+    /// Does this lane's row start a marker? (`pin`: the lane's row, the 1b/1b detector needs eight rows: it reports the marker at its first row's time `t - 7`).
+    fn marker(&mut self, l: usize, pin: u16) -> Option<u64> {
+        match self.coding {
+            Coding::B8b10b => match self.dec[l].decode(pin) {
+                Dx::Sym { byte, k } | Dx::DispErr { byte, k } if k && byte == k8::COM => Some(self.t),
+                _ => None,
+            },
+            Coding::B128 => (((pin >> 8) & 3) == 1 && matches!(pin as u8, 0x00 | 0xE1 | 0xAA | 0x99)).then_some(self.t),
+            Coding::B1b1b => {
+                self.win[l].rotate_left(1);
+                self.win[l][15] = pin as u8;
+                self.nwin[l] += 1;
+                let w = self.win[l];
+                let eieos = super::flit::eieos_1b();
+                let tail = &w[8..];
+                let hit = self.nwin[l] >= 16 && self.t >= self.quiet[l] && (tail == SDS8_1B || tail == SKP8_1B || w == eieos);
+                hit.then(|| {
+                    self.quiet[l] = self.t + 40;
+                    if w == eieos { self.t - 15 } else { self.t - 7 }
+                })
+            }
+        }
+    }
+
+    /// One symbol time in (the rows of `row`, `mask`: electrical idle per lane), one out (the lanes de-skewed: electrical idle on a lane that is not forwarding).
+    pub fn clock(&mut self, row: &[u16; 16], mask: u16) -> ([u16; 16], u16) {
+        let w = self.hist.len();
+        self.t += 1;
+        let t = self.t;
+        let cap = 4 * self.max + 4;
+        for l in 0..w {
+            let idle = (mask >> l) & 1 != 0;
+            if idle {
+                if let Some((dl, st)) = self.d[l].take() {
+                    self.tail[l] = Some((dl, st, dl + 1));
+                }
+                self.pend[l] = None;
+                self.mk[l].clear();
+                self.dec[l].reset();
+                self.nwin[l] = 0;
+                self.quiet[l] = 0;
+            } else if let Some(m) = self.marker(l, row[l]) {
+                if self.mk[l].len() >= 6 {
+                    self.mk[l].pop_front();
+                }
+                self.mk[l].push_back(m);
+                if self.d[l].is_none() && self.pend[l].is_none() {
+                    self.pend[l] = Some(m);
+                }
+            }
+            self.hist[l].push_back((row[l], idle));
+            if self.hist[l].len() > cap {
+                self.hist[l].pop_front();
+            }
+        }
+        // a Lane whose marker is `max` Symbol Times old is decided: against the forwarding Lanes if there are any, else as the first of a group
+        let base = 2 * self.max;
+        let due = |p: Option<u64>| p.is_some_and(|a| t >= a + self.max as u64);
+        if self.d.iter().all(|d| d.is_none()) {
+            let first = (0..w).filter(|&l| due(self.pend[l])).filter_map(|l| self.pend[l]).min();
+            if let Some(f) = first {
+                let group: Vec<usize> = (0..w).filter(|&l| self.pend[l].is_some_and(|a| a <= f + self.max as u64)).collect();
+                let last = group.iter().filter_map(|&l| self.pend[l]).max().unwrap();
+                for &l in &group {
+                    let a = self.pend[l].unwrap();
+                    self.d[l] = Some((base + (last - a) as usize, last + base as u64));
+                    self.pend[l] = None;
+                    self.aligned += 1;
+                }
+            }
+        }
+        for l in 0..w {
+            if !due(self.pend[l]) || self.d[l].is_some() {
+                continue;
+            }
+            let a = self.pend[l].take().unwrap();
+            // the nearest marker of the forwarding Lanes (the Lane with it, its delay and the marker's time)
+            let mut pick: Option<(u64, usize, u64)> = None;
+            for r in 0..w {
+                if self.d[r].is_none() {
+                    continue;
+                }
+                for &m in &self.mk[r] {
+                    let dist = a.abs_diff(m);
+                    if dist <= self.max as u64 && pick.is_none_or(|(bd, _, _)| dist < bd) {
+                        pick = Some((dist, r, m));
+                    }
+                }
+            }
+            match pick {
+                Some((_, r, m)) => {
+                    let dr = self.d[r].unwrap().0 as i64;
+                    let dl = dr + m as i64 - a as i64;
+                    if dl >= self.max as i64 && (dl as usize) < cap - 1 {
+                        self.d[l] = Some((dl as usize, m + dr as u64));
+                        self.aligned += 1;
+                    } else {
+                        self.errors += 1;
+                    }
+                }
+                None => self.errors += 1,
+            }
+        }
+        let (mut out, mut m) = ([0u16; 16], 0xffffu16);
+        for l in 0..w {
+            if let Some((dl, start, left)) = self.tail[l] {
+                self.tail[l] = (left > 1).then_some((dl, start, left - 1));
+            }
+            let cur = self.d[l].or(self.tail[l].map(|(dl, st, _)| (dl, st)));
+            if let Some((dl, start)) = cur {
+                let n = self.hist[l].len();
+                if t >= start && n > dl {
+                    let (r, idle) = self.hist[l][n - 1 - dl];
+                    if !idle {
+                        out[l] = r;
+                        m &= !(1 << l);
+                    }
+                }
+            }
+        }
+        (out, m)
+    }
+}
+
+/// Table 4-66 (4.3.8.2 p.592): the Retimer latency limit when the Link is not in SRIS, in Symbol Times, at 2.5, 5.0, 8.0, 16.0, 32.0 and 64.0 GT/s.
+pub const LATENCY_LIMIT: [usize; 6] = [32, 32, 64, 128, 256, 512];
+
+/// Table 4-67 (4.3.8.2 p.593): the limit with SRIS for the Max_Payload_Size the Retimer is programmed to (128 .. 4096 bytes), per data rate.
+pub const LATENCY_LIMIT_SRIS: [(u32, [usize; 6]); 6] = [
+    (128, [34, 34, 66, 130, 258, 258]),
+    (256, [36, 36, 68, 132, 260, 260]),
+    (512, [39, 39, 71, 135, 263, 263]),
+    (1024, [46, 46, 78, 142, 270, 270]),
+    (2048, [59, 59, 91, 155, 283, 283]),
+    (4096, [86, 86, 118, 182, 310, 310]),
+];
+
+/// The Retimer latency limit of the rate in Symbol Times: Table 4-66, or with SRIS (`sris_mps`: the Max_Payload_Size) Table 4-67; `None` for an MPS the table does not have.
+pub fn latency_limit(rate: RateIx, sris_mps: Option<u32>) -> Option<usize> {
+    let r = usize::from(rate).min(5);
+    match sris_mps {
+        None => Some(LATENCY_LIMIT[r]),
+        Some(m) => LATENCY_LIMIT_SRIS.iter().find(|(mps, _)| *mps == m).map(|(_, l)| l[r]),
+    }
+}
+
+/// The latency of one Lane of a forwarder (4.3.8.1 p.592: "the time from when the last bit of a Symbol is received at the input pins of one Pseudo Port to when the equivalent bit
+/// is transmitted on the output pins of the other Pseudo Port"), in Symbol Times: the smallest lag at which every Symbol the Lane received (a live row of `rows_in`, the first quarter left out) comes out
+/// again, identical, on the same Lane (`rows_out`). `None` when no lag up to 4096 does it, or fewer than 64 Symbols went through.
+pub fn measure_latency(rows_in: &[([u16; 16], u16)], rows_out: &[([u16; 16], u16)], lane: usize) -> Option<usize> {
+    let all: Vec<usize> = (0..rows_in.len()).filter(|&t| (rows_in[t].1 >> lane) & 1 == 0).collect();
+    // (a de-skewing forwarder starts at the first marker: the first quarter of what went in is left out of the comparison)
+    let live = &all[all.len() / 4..];
+    if live.len() < 64 {
+        return None;
+    }
+    (0..4096usize).find(|&lag| {
+        let mut n = 0;
+        for &t in live {
+            let Some(o) = rows_out.get(t + lag) else { break };
+            if (o.1 >> lane) & 1 != 0 || o.0[lane] != rows_in[t].0[lane] {
+                return false;
+            }
+            n += 1;
+        }
+        n >= 64
+    })
+}
+
+/// `PHY-RTF-15` / `PHY-RTF-16` (4.3.8.2 pp.592-593): "Retimer latency shall be less than the following limit" (Table 4-66), and with SRIS "less than the following limit for the current
+/// supported Max_Payload_Size" (Table 4-67, `sris_mps`). `lags`: the latency of each Lane ([`measure_latency`]), in Symbol Times of `rate`.
+pub fn check_latency(lags: &[Option<usize>], rate: RateIx, sris_mps: Option<u32>) -> Found {
+    let id = if sris_mps.is_some() { "PHY-RTF-16" } else { "PHY-RTF-15" };
+    let Some(limit) = latency_limit(rate, sris_mps) else {
+        return vec![(id, format!("Max_Payload_Size {sris_mps:?} is not in Table 4-67"))];
+    };
+    let mut f = Found::new();
+    for (l, lag) in lags.iter().enumerate() {
+        match lag {
+            Some(n) if *n >= limit => f.push((id, format!("lane {l}: latency {n} Symbol Times at rate {rate}, the limit is less than {limit} (SRIS Max_Payload_Size {sris_mps:?})"))),
+            None => f.push((id, format!("lane {l}: no latency found: the symbols that went in did not come out"))),
+            _ => {}
+        }
+    }
+    f
+}
+
+/// `PHY-RTF-14` (4.3.1 p.565, 4.3.6.5 p.573): on the pins a Retimer forwards, the markers of 4.2.5.12 leave every forwarding Lane in the same Symbol Time. `rows`: the pin row
+/// and electrical idle mask of every Symbol Time of one direction. Its own detector (the COM of an Ordered Set at 8b/10b; an EIEOS, SDS or SKP block start at 128b/130b; an SDS,
+/// Control SKP OS or EIEOS at 1b/1b), not [`Deskew`]'s; a Lane that sends an EIOS in the Symbol Time (an L0p slot) is not asked for a marker.
+pub fn check_deskew(rows: &[([u16; 16], u16)], w: usize, coding: Coding) -> Found {
+    let n = rows.len();
+    let live = |l: usize, t: usize| (rows[t].1 >> l) & 1 == 0;
+    let mut mk = vec![vec![false; n]; w];
+    let mut eios = vec![vec![false; n]; w];
+    for l in 0..w {
+        match coding {
+            Coding::B8b10b => {
+                let mut d = Decoder::default();
+                for t in 0..n {
+                    if !live(l, t) {
+                        d.reset();
+                        continue;
+                    }
+                    if let Dx::Sym { byte, k } | Dx::DispErr { byte, k } = d.decode(rows[t].0[l]) {
+                        mk[l][t] = k && byte == k8::COM;
+                    }
+                }
+            }
+            Coding::B128 => {
+                for t in 0..n {
+                    if live(l, t) && (rows[t].0[l] >> 8) & 3 == 1 {
+                        let b = rows[t].0[l] as u8;
+                        mk[l][t] = matches!(b, 0x00 | 0xE1 | 0xAA | 0x99);
+                        eios[l][t] = b == 0x66;
+                    }
+                }
+            }
+            Coding::B1b1b => {
+                let eieos = super::flit::eieos_1b();
+                let mut quiet = 0;
+                for t in 0..n {
+                    let sym = |k: usize| (t + k < n && live(l, t + k)).then(|| rows[t + k].0[l] as u8);
+                    let at = |pat: &[u8]| pat.iter().enumerate().all(|(k, &p)| sym(k) == Some(p));
+                    if t >= quiet && (at(&SDS8_1B) || at(&SKP8_1B) || at(&eieos)) {
+                        mk[l][t] = true;
+                        quiet = t + 40;
+                    }
+                    eios[l][t] = at(&EIOS8_1B);
+                }
+            }
+        }
+    }
+    let mut f = Found::new();
+    for t in 0..n {
+        let part: Vec<usize> = (0..w).filter(|&l| live(l, t)).collect();
+        if part.len() < 2 || !part.iter().any(|&l| mk[l][t]) {
+            continue;
+        }
+        let missing: Vec<usize> = part.iter().copied().filter(|&l| !mk[l][t] && !eios[l][t]).collect();
+        if !missing.is_empty() {
+            f.push(("PHY-RTF-14", format!("symbol time {t}: a marker on lanes {:?} but not on {missing:?}", part.iter().filter(|&&l| mk[l][t]).collect::<Vec<_>>())));
+            break;
+        }
+    }
+    f
+}
+
 impl FwdLanes {
+    /// De-skew the lanes (4.3.1, 4.3.6.5) with the markers of `coding` and `max` Symbol Times of allowed skew ([`lrx_skew_symbols`]) before anything else is done to them.
+    pub fn with_deskew(mut self, coding: Coding, max: usize) -> FwdLanes {
+        // the de-skew delay lines add 2 x LRX-SKEW .. 3 x LRX-SKEW Symbol Times to a Lane: the forwarder's own delay line is what is left of the latency it was given
+        self.delay = self.delay.saturating_sub(3 * max);
+        self.dsk = Some(Deskew::new(self.w, coding, max));
+        self
+    }
+
+    /// The de-skew stage, if any (`errors`, `aligned`).
+    pub fn deskew(&self) -> Option<&Deskew> {
+        self.dsk.as_ref()
+    }
+
     pub fn new_1b(w: usize, delay: usize) -> FwdLanes {
         let mut f = FwdLanes::new(w, delay);
         f.one_b = true;
@@ -624,7 +932,7 @@ impl FwdLanes {
     }
 
     pub fn new(w: usize, delay: usize) -> FwdLanes {
-        FwdLanes { delay, q: std::collections::VecDeque::new(), fault: false, w, ovr: [0; 16], dead: 0, l0p_slots: 0, parity: None, rxp: [RxParity::default(); 16], skp_stage: [0; 16], in_data: [0; 16], ctl_skp_rewritten: 0, parity_fault: false, one_b: false, b1: [OneB::default(); 16], rtp: None, rtp_fault: false }
+        FwdLanes { delay, q: std::collections::VecDeque::new(), fault: false, w, ovr: [0; 16], dead: 0, l0p_slots: 0, parity: None, rxp: [RxParity::default(); 16], skp_stage: [0; 16], in_data: [0; 16], ctl_skp_rewritten: 0, parity_fault: false, dsk: None, one_b: false, b1: [OneB::default(); 16], rtp: None, rtp_fault: false }
     }
 
     /// 2.5 GT/s: set Retimer Present (and, when it was set already and the Retimer supports 16.0 GT/s or more, Two Retimers Present) in the Training Control symbol of every TS2
@@ -794,6 +1102,13 @@ impl FwdLanes {
     }
 
     pub fn clock(&mut self, row: &[u16; 16], mask: u16) -> ([u16; 16], u16) {
+        let (row_d, mask_d);
+        let (row, mask) = if let Some(d) = self.dsk.as_mut() {
+            (row_d, mask_d) = d.clock(row, mask);
+            (&row_d, mask_d)
+        } else {
+            (row, mask)
+        };
         if self.one_b {
             return self.clock_1b(row, mask);
         }
@@ -1157,6 +1472,276 @@ mod tests {
         v.push(0x00);
         v.push(0x00);
         v
+    }
+
+    /// The pin rows of one lane of a 128b/130b stream: EIEOS, TS1 x3, SDS, data blocks, a SKP OS, data blocks, repeated `rep` times (the Ordered Set blocks of the markers of 4.2.5.12 and
+    /// the TS1 between them), `pre` rows of the tail of a data block in front (what the lane carried before the stream).
+    fn stream_128(rep: usize, pre: usize) -> Vec<u16> {
+        let mut v: Vec<u16> = (0..pre).map(|i| (i as u16 * 37 + 11) & 0xFF).collect();
+        let mut seed = 0x1234_5678u32;
+        let mut rnd = move || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        };
+        let block = |v: &mut Vec<u16>, sync: u8, first: u8, rest: &mut dyn FnMut() -> u8| {
+            v.push(super::super::pins::pack(sync, first));
+            for _ in 1..16 {
+                v.push(u16::from(rest()));
+            }
+        };
+        for _ in 0..rep {
+            let mut ei = || 0xFF;
+            block(&mut v, 1, 0x00, &mut ei);
+            for _ in 0..3 {
+                block(&mut v, 1, 0x1E, &mut rnd);
+            }
+            let mut sds = || 0x55;
+            block(&mut v, 1, 0xE1, &mut sds);
+            for _ in 0..10 {
+                block(&mut v, 2, 0x31, &mut rnd);
+            }
+            let mut skp = || 0xAA;
+            block(&mut v, 1, 0xAA, &mut skp);
+            for _ in 0..10 {
+                block(&mut v, 2, 0x47, &mut rnd);
+            }
+        }
+        v
+    }
+
+    /// One lane of an 8b/10b stream: 200 TS1-like sets (COM, 15 data symbols), a SKP OS and 12 data symbols each, through the encoder (what the other tests of this file build inline).
+    fn stream_8b(rep: usize) -> Vec<u16> {
+        let mut enc = Encoder::new(0);
+        let mut s: Vec<u16> = vec![];
+        for i in 0..rep {
+            let mut syms: Vec<(u8, bool)> = vec![(k8::COM, true)];
+            syms.extend((1..16).map(|j| ((j * 7 + i) as u8, false)));
+            syms.extend([(k8::COM, true), (k8::SKP, true), (k8::SKP, true), (k8::SKP, true)]);
+            syms.extend((0..12).map(|j| ((j * 3 + i) as u8, false)));
+            for (b, k) in syms {
+                s.push(enc.encode(b, k));
+            }
+        }
+        s
+    }
+
+    /// The same for 1b/1b: plain bytes, SDS (B1 C6 C6 C6 x4), a Control SKP OS (F0 0F x12, then 16 bytes of payload) and an EIEOS between random symbols.
+    fn stream_1b(rep: usize, pre: usize) -> Vec<u16> {
+        let mut seed = 0x9e37_79b9u32;
+        let mut rnd = move || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            u16::from((seed >> 24) as u8 | 1)
+        };
+        let mut v: Vec<u16> = (0..pre).map(|_| rnd() | 0x20).collect();
+        for _ in 0..rep {
+            v.extend(super::super::flit::eieos_1b().iter().map(|&b| u16::from(b)));
+            v.extend(super::super::flit::sds_1b().iter().map(|&b| u16::from(b)));
+            for _ in 0..90 {
+                v.push(rnd());
+            }
+            for i in 0..24 {
+                v.push(if i % 2 == 0 { 0xF0 } else { 0x0F });
+            }
+            for _ in 0..16 {
+                v.push(rnd());
+            }
+            for _ in 0..90 {
+                v.push(rnd());
+            }
+        }
+        v
+    }
+
+    /// Four lanes of `stream` skewed by `skew[l]` Symbol Times (lane `l` at row `t` shows the stream at `t - skew[l]`; a lane in `late` carries its stream from row `from` on, electrical
+    /// idle before) through `f`; returns the rows out (and the pin rows in, for the comparison).
+    fn skewed(f: &mut FwdLanes, stream: &[u16], skew: [usize; 4], late: Option<(usize, usize)>, rows: usize) -> Vec<([u16; 16], u16)> {
+        let mut out = vec![];
+        for t in 0..rows {
+            let (mut r, mut m) = ([0u16; 16], 0u16);
+            for l in 0..4 {
+                let off = t as i64 - skew[l] as i64;
+                if off < 0 || off as usize >= stream.len() || late.is_some_and(|(ll, from)| ll == l && t < from) {
+                    m |= 1 << l;
+                } else {
+                    r[l] = stream[off as usize];
+                }
+            }
+            out.push(f.clock(&r, m));
+        }
+        out
+    }
+
+    /// The forwarder output of every lane must be the stream shifted by one constant common to the lanes (the de-skew), and the markers must leave together.
+    fn aligned_stream(out: &[([u16; 16], u16)], stream: &[u16], lanes: &[usize], from: usize) -> bool {
+        // the constant: lane 0's output at row t is stream[t - k]
+        let k = (0..200usize).find(|&k| (from..from + 64).all(|t| t >= k && t - k < stream.len() && out[t].1 & 1 == 0 && out[t].0[lanes[0]] == stream[t - k]));
+        let Some(k) = k else {
+            eprintln!("no k: lane {} out[400..420] = {:03x?} mask {:x?} stream[300..320]={:03x?}", lanes[0], (from..from + 20).map(|t| out[t].0[lanes[0]]).collect::<Vec<_>>(), (from..from + 20).map(|t| out[t].1).collect::<Vec<_>>(), &stream[300..320]);
+            return false;
+        };
+        for &l in lanes {
+            for t in from..out.len().min(stream.len() + k) {
+                if !(out[t].1 >> l & 1 == 0 && out[t].0[l] == stream[t - k]) {
+                    eprintln!("k {k} lane {l} row {t}: out {:03x} mask {:x} want {:03x}", out[t].0[l], out[t].1, stream[t - k]);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn negative_phy_rtf_14() {
+        let rows = 3000;
+        for (coding, stream, max) in [(Coding::B128, stream_128(4, 20), 6usize), (Coding::B1b1b, stream_1b(8, 20), 20)] {
+            let skew = [0, max - 1, 2, max];
+            // a Retimer that de-skews: the markers leave together and the lanes carry the same stream shifted by one constant
+            let mut good = FwdLanes::new(4, 24).with_deskew(coding, max);
+            let out = skewed(&mut good, &stream, skew, None, rows);
+            assert_eq!(good.deskew().unwrap().errors, 0);
+            assert_eq!(good.deskew().unwrap().aligned, 4);
+            let f = check_deskew(&out, 4, coding);
+            assert!(f.is_empty(), "{coding:?} {f:?}");
+            assert!(aligned_stream(&out, &stream, &[0, 1, 2, 3], 400), "{coding:?}: the forwarded lanes are not the stream with one common delay");
+            // a Retimer that does not (a plain delay line): the skew comes out as it came in
+            let mut bad = FwdLanes::new(4, 24);
+            let out = skewed(&mut bad, &stream, skew, None, rows);
+            let f = check_deskew(&out, 4, coding);
+            assert_eq!(f.iter().map(|x| x.0).collect::<Vec<_>>(), vec!["PHY-RTF-14"], "{coding:?} {f:?}");
+        }
+        // 8b/10b: the lanes through the encoder, the COM of the Ordered Sets
+        {
+            let mut enc: Vec<Encoder> = (0..4).map(Encoder::new).collect();
+            let mut s: Vec<u16> = vec![];
+            for i in 0..200 {
+                // TS1-like sets (COM, 15 symbols), a SKP OS and idle data between
+                let mut syms: Vec<(u8, bool)> = vec![(k8::COM, true)];
+                syms.extend((1..16).map(|j| ((j * 7 + i) as u8, false)));
+                syms.extend([(k8::COM, true), (k8::SKP, true), (k8::SKP, true), (k8::SKP, true)]);
+                syms.extend((0..12).map(|j| ((j * 3 + i) as u8, false)));
+                for (b, k) in syms {
+                    s.push(enc[0].encode(b, k));
+                }
+            }
+            let mut good = FwdLanes::new(4, 24).with_deskew(Coding::B8b10b, 5);
+            let out = skewed(&mut good, &s, [0, 4, 1, 5], None, 2500);
+            assert_eq!(good.deskew().unwrap().errors, 0);
+            assert!(check_deskew(&out, 4, Coding::B8b10b).is_empty());
+            let mut bad = FwdLanes::new(4, 24);
+            let out = skewed(&mut bad, &s, [0, 4, 1, 5], None, 2500);
+            assert_eq!(check_deskew(&out, 4, Coding::B8b10b).iter().map(|x| x.0).collect::<Vec<_>>(), vec!["PHY-RTF-14"]);
+        }
+    }
+
+    /// Upconfigure (4.3.1 "including upconfigure cases"): a Lane that starts forwarding while the others do is aligned on their markers and joins the stream with the same delay; a
+    /// Lane with more skew than LRX-SKEW is not forwarded (a Lane De-skew error).
+    #[test]
+    fn a_lane_that_joins_later_is_aligned_with_the_forwarding_lanes() {
+        let stream = stream_128(6, 20);
+        let mut f = FwdLanes::new(4, 24).with_deskew(Coding::B128, 6);
+        let out = skewed(&mut f, &stream, [0, 3, 1, 5], Some((3, 700)), 4000);
+        assert_eq!((f.deskew().unwrap().errors, f.deskew().unwrap().aligned), (0, 4));
+        assert!(check_deskew(&out, 4, Coding::B128).is_empty());
+        assert!(aligned_stream(&out, &stream, &[0, 1, 2], 400), "the three lanes");
+        // the joiner shows the same stream with the same delay from its first marker on
+        assert!(aligned_stream(&out, &stream, &[0, 1, 2, 3], 1500), "the four lanes after the joiner");
+        assert!(out[1500].1 & 0xf == 0, "all four forward");
+        // 5 symbol times more skew than the Receivers must handle: not aligned, not forwarded, the others unharmed
+        let mut f = FwdLanes::new(4, 24).with_deskew(Coding::B128, 6);
+        let out = skewed(&mut f, &stream, [0, 3, 1, 14], Some((3, 700)), 4000);
+        assert!(f.deskew().unwrap().errors >= 1, "no de-skew error");
+        assert!(out[3500].1 >> 3 & 1 == 1, "the lane that cannot be de-skewed is forwarded");
+        assert!(check_deskew(&out, 4, Coding::B128).is_empty());
+        assert!(aligned_stream(&out, &stream, &[0, 1, 2], 400));
+    }
+
+    /// The rows a forwarder was given (`skew` 0: the stream on every lane) and the rows it gave back.
+    type Rows = Vec<([u16; 16], u16)>;
+
+    fn through_forwarder(f: &mut FwdLanes, stream: &[u16], rows: usize) -> (Rows, Rows) {
+        let mut rin = vec![];
+        let mut rout = vec![];
+        for t in 0..rows {
+            let (mut r, mut m) = ([0u16; 16], 0xfff0u16);
+            for l in 0..4 {
+                if t < stream.len() {
+                    r[l] = stream[t];
+                    m &= !(1 << l);
+                } else {
+                    m |= 1 << l;
+                }
+            }
+            rin.push((r, m));
+            rout.push(f.clock(&r, m));
+        }
+        (rin, rout)
+    }
+
+    #[test]
+    fn the_forwarders_latency_is_below_table_4_66_at_every_rate() {
+        // the pins forwarder as the other tests build it (24 Symbol Times of delay), with and without the de-skew stage, at each coding
+        for rate in 0u8..=5 {
+            let (coding, stream) = match rate {
+                0 | 1 => (Coding::B8b10b, stream_8b(60)),
+                2..=4 => (Coding::B128, stream_128(2, 20)),
+                _ => (Coding::B1b1b, stream_1b(4, 20)),
+            };
+            for deskew in [false, true] {
+                let mut f = FwdLanes::new(4, 24);
+                if deskew {
+                    f = f.with_deskew(coding, lrx_skew_symbols(rate));
+                }
+                let (rin, rout) = through_forwarder(&mut f, &stream, stream.len() + 400);
+                let lags: Vec<Option<usize>> = (0..4).map(|l| measure_latency(&rin, &rout, l)).collect();
+                assert!(lags.iter().all(|l| l.is_some()), "rate {rate} deskew {deskew}: {lags:?}");
+                let f = check_latency(&lags, rate, None);
+                assert!(f.is_empty(), "rate {rate} deskew {deskew}: {lags:?} {f:?}");
+                // the same with SRIS at every Max_Payload_Size
+                for (mps, _) in LATENCY_LIMIT_SRIS {
+                    let f = check_latency(&lags, rate, Some(mps));
+                    assert!(f.is_empty(), "rate {rate} SRIS {mps}: {lags:?} {f:?}");
+                }
+                let bound = if deskew { 24.max(3 * lrx_skew_symbols(rate)) } else { 24 };
+                assert!(lags.iter().all(|l| l.unwrap() <= bound), "{lags:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn negative_phy_rtf_15() {
+        // 40 Symbol Times at 2.5 GT/s (limit: less than 32) and exactly the limit (not less)
+        let stream = stream_8b(60);
+        for (delay, rate, bad) in [(40usize, 0u8, true), (32, 0, true), (31, 0, false), (127, 3, false), (128, 3, true), (24, 5, false)] {
+            let mut f = FwdLanes::new(4, delay);
+            let (rin, rout) = through_forwarder(&mut f, &stream, stream.len() + 600);
+            let lags: Vec<Option<usize>> = (0..4).map(|l| measure_latency(&rin, &rout, l)).collect();
+            assert_eq!(lags[0], Some(delay));
+            let found = check_latency(&lags, rate, None);
+            assert_eq!(!found.is_empty(), bad, "delay {delay} rate {rate}: {found:?}");
+            assert!(found.iter().all(|x| x.0 == "PHY-RTF-15"));
+        }
+        // a lane that never comes out: no latency
+        assert_eq!(check_latency(&[None], 0, None)[0].0, "PHY-RTF-15");
+    }
+
+    #[test]
+    fn negative_phy_rtf_16() {
+        // with SRIS Table 4-67 applies: at 16.0 GT/s 130 Symbol Times are fine for 128 bytes? no: less than 130; and 4096 bytes allow up to 181
+        let stream = stream_128(2, 20);
+        for (delay, mps, bad) in [(129usize, 128u32, false), (130, 128, true), (181, 4096, false), (182, 4096, true), (140, 256, true), (140, 512, true), (140, 1024, false)] {
+            let mut f = FwdLanes::new(4, delay);
+            let (rin, rout) = through_forwarder(&mut f, &stream, stream.len() + 600);
+            let lags: Vec<Option<usize>> = (0..4).map(|l| measure_latency(&rin, &rout, l)).collect();
+            let found = check_latency(&lags, 3, Some(mps));
+            assert_eq!(!found.is_empty(), bad, "delay {delay} MPS {mps}: {found:?}");
+            assert!(found.iter().all(|x| x.0 == "PHY-RTF-16"));
+        }
+        // Table 4-67 is Table 4-66 plus 2 x (MPS + 28) / 154 (Equation 4-3, x1) rounded to the nearest, 256 at 32.0 GT/s
+        for (mps, add) in [(128u32, 2usize), (256, 4), (512, 7), (1024, 14), (2048, 27), (4096, 54)] {
+            assert_eq!(latency_limit(4, Some(mps)), Some(256 + add), "{mps}");
+            assert_eq!(add, (2 * (mps as usize + 28) + 77) / 154, "{mps}");
+        }
+        assert_eq!(latency_limit(3, Some(100)), None);
     }
 
     #[test]

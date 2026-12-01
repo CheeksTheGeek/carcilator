@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Gen 4 Lane Initialization: LFPS handshake, TS1 .. TS4, scrambling and RS-FEC in CL0.
 mod common;
 use common::Pair;

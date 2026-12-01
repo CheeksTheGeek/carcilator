@@ -220,10 +220,18 @@ impl PatCheck {
     }
 
     pub fn push_unit23(&mut self, d: u128) -> bool {
-        (0..128).fold(true, |a, i| self.push(((d >> i) & 1) as u8) && a)
+        let mut ok = true;
+        for i in 0..128 {
+            ok &= self.push(((d >> i) & 1) as u8);
+        }
+        ok
     }
 
     pub fn push_set(&mut self, s: &SetTrits) -> bool {
-        s.iter().fold(true, |a, &t| self.push(t) && a)
+        let mut ok = true;
+        for &t in s.iter() {
+            ok &= self.push(t);
+        }
+        ok
     }
 }

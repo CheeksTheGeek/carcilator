@@ -158,6 +158,7 @@ impl Usb4LlHost {
 impl Foreign for Usb4LlHost {
     const CLOCKED: bool = true;
 
+    #[allow(clippy::field_reassign_with_default)]
     fn new(init: &Init<'_>) -> Self {
         let pi = |n: &str, d: i64| init.param_int(n).unwrap_or(d);
         let mut cfg = Cfg::default();
@@ -205,7 +206,7 @@ impl Foreign for Usb4LlHost {
             }
             cfg.t_lane_params = 2 * MS + mix(seed + 5) * 2 * MS / 1000;
         }
-        let mut port = Port::new(cfg.clone());
+        let port = Port::new(cfg.clone());
         let watch_ms = init.plusarg("U4L_WATCH_MS=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(60);
         Usb4LlHost {
             inst: init.instance.to_string(),
@@ -292,7 +293,7 @@ impl Foreign for Usb4LlHost {
             // in a CLx flow the clock of the run is the line time of the generation in force
         }
         let g4 = self.port.gn == usb4_ll::line::Gen::G4;
-        if self.rec_us != 0 && !self.rec_started && all_cl0 && self.t_cl0.map_or(false, |t0| t >= t0 + self.rec_us * US) {
+        if self.rec_us != 0 && !self.rec_started && all_cl0 && self.t_cl0.is_some_and(|t0| t >= t0 + self.rec_us * US) {
             self.rec_started = true;
             self.port.cfg.ll.initiate_gen4_recovery = true;
         }
@@ -308,9 +309,9 @@ impl Foreign for Usb4LlHost {
         }
         // a CLx scenario ends 100 us after the first completed exit (the Port enters the low power state again and again, so CL0 never lasts run_us)
         let settled = if self.scen_clx || self.rec_us != 0 {
-            self.t_scen.map_or(false, |ts| t >= ts + 100 * US)
+            self.t_scen.is_some_and(|ts| t >= ts + 100 * US)
         } else {
-            scen_done && self.t_cl0.map_or(false, |t0| t.saturating_sub(self.port.lane[0].t_enter) >= self.run_ps && t >= t0)
+            scen_done && self.t_cl0.is_some_and(|t0| t.saturating_sub(self.port.lane[0].t_enter) >= self.run_ps && t >= t0)
         };
         let out = a;
         let tick = self.cur_tick;

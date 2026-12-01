@@ -95,9 +95,7 @@ impl Retimer {
                         v.push(Out { to: side.other(), txn: tx.clone() });
                     }
                     v
-                } else if mine {
-                    vec![]
-                } else if self.fault == fault::NO_FWD {
+                } else if mine || self.fault == fault::NO_FWD {
                     vec![]
                 } else {
                     vec![Out { to: side.other(), txn: tx.clone() }]

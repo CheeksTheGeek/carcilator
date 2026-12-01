@@ -122,9 +122,7 @@ impl Port {
         }
         let kind = if !self.objects(2) {
             2
-        } else if !self.objects(1) {
-            1
-        } else if self.cfg.ll.cl0s_enable {
+        } else if !self.objects(1) || self.cfg.ll.cl0s_enable {
             1
         } else {
             return;
@@ -279,7 +277,7 @@ impl Port {
                         }
                     }
                     // drop pending request words so that the first CL_OFF goes out within tCLxResponse
-                    for ll in 0..self.lanes_en() {
+                    for _ll in 0..self.lanes_en() {
                         
                     }
                 }
@@ -290,7 +288,7 @@ impl Port {
                     self.clx.st = ClxSt::None;
                     self.clx.t_cl0 = self.t_now;
                     self.clx.nack_t = self.t_now;
-                    for ll in 0..self.lanes_en() {
+                    for _ll in 0..self.lanes_en() {
                         
                     }
                 }
@@ -351,17 +349,14 @@ impl Port {
                 };
                 if let ClxSt::Ack { ack, .. } = st {
                     if self.cfg.fault == fault::SLOW_ACK {
-                        match self.clx_slow {
-                            None => self.clx_slow = Some((self.t_now + 20 * US, st)),
-                            Some(_) => {}
-                        }
+                        if self.clx_slow.is_none() { self.clx_slow = Some((self.t_now + 20 * US, st)) }
                         return;
                     }
                     self.clx_note(format!("REQ rx -> {}", ack.name()));
                     self.clx.requested = Some(255);
                 }
                 // the first ACK goes out within tCLxRequest: drop the idle data already queued
-                for ll in 0..self.lanes_en() {
+                for _ll in 0..self.lanes_en() {
                     
                 }
                 self.clx.st = st;

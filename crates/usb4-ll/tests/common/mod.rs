@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! A pair of `Port`s on a wire, stepped by the line time of the generation in force.
 #![allow(dead_code)]
 use usb4_ll::line::*;

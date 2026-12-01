@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Sideband codec known answers (USB4 App. A.3 Tables A-2 / A-3), the receive state machine of Table 4-14 and the register processing of Table 4-17.
 use usb4_ll::sb::*;
 

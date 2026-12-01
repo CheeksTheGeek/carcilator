@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Negative tests of the low power rules (Gen 2 / Gen 3): a fault in one Port, the checker must report the rule of the fault.
 mod common;
 use common::Pair;

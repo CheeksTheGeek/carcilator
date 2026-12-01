@@ -123,7 +123,7 @@ impl Port {
         for l in 0..n {
             self.lane[l] = LaneAd::new(l);
         }
-        self.g4_flow = [G4Flow { start_seen: true, req_sent: true, done_seen: true, complete: true, tx_req_seen: true, tx_done_sent: true }; 3];
+        self.g4_flow = [G4Flow { req_sent: true, done_seen: true, complete: true }; 3];
         self.g4_lfps = 0;
         self.g4_lfps_t = 0;
         self.g4_rx_lfps_end = None;

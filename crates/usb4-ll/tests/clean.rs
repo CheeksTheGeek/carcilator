@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! A compliant link between two reference Ports raises no violation (every generation, with and without RS-FEC, single lane and bonded).
 mod common;
 use common::Pair;

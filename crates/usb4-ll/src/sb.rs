@@ -178,7 +178,7 @@ impl SbRx {
     }
 
     fn max(&self) -> usize {
-        if self.stored.first().map_or(false, |&s| s & 0xE0 == 0x60) { MAX_TXN_BROADCAST } else { MAX_TXN_ADDRESSED }
+        if self.stored.first().is_some_and(|&s| s & 0xE0 == 0x60) { MAX_TXN_BROADCAST } else { MAX_TXN_ADDRESSED }
     }
 
     fn start_atrt(&mut self, stx: u8) {

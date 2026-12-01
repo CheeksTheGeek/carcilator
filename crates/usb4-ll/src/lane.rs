@@ -486,7 +486,7 @@ pub enum Rx4 {
     BadSet,
     /// A CL_OFF Ordered Set (four identical control Symbols) with its CLx State and Index fields (4.3.2.6.1); it is never part of an RS-FEC block.
     ClOff { state: u8, index: u8 },
-    /// A Set in the pre-FEC phase that is not part of a Training Sequence header alignment.
+    /// A Training Sequence whose header is not one of the defined ones.
     Other,
 }
 
@@ -609,6 +609,7 @@ fn cl_off_of(s: &SetTrits) -> Option<(u8, u8)> {
 /// Merge the per-lane shares of a block (Set `j` of the block came from lane `j % n`) and run the RS decoder; `Err` when the decoder reports an
 /// uncorrectable block. Control flags travel with the Symbols and are not protected (the receiver uses the majority rule, 4.3.2.5 note); here they are
 /// taken from the Symbols as received.
+#[allow(clippy::result_unit_err)]
 pub fn merge_block(shares: &[Vec<(u16, bool)>]) -> Result<(Vec<(u16, bool)>, usize), ()> {
     let n = shares.len();
     let per = shares[0].len() / 4;

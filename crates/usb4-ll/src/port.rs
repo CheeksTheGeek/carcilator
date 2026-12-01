@@ -373,7 +373,6 @@ enum Purpose {
     ReadLc,
     PollTxffe(u8),
     Gen4Write(u8),
-    Other,
 }
 
 pub struct Port {
@@ -399,13 +398,11 @@ pub struct Port {
     pub rsfec: bool,
     pub bonded: bool,
     t_p4_enter: u64,
-    p4_tx_started: bool,
     lanes_started: bool,
     pub log: Vec<(u64, String)>,
     ssc: bool,
     gen4_phase5: bool,
     g4_flow: [G4Flow; 3],
-    ts_headers_rx: u32,
     pub g4_out: [u8; 4],
     poll_due: [Option<u64>; 3],
     pub tl_tx: VecDeque<u8>,
@@ -443,12 +440,9 @@ pub struct Port {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct G4Flow {
-    start_seen: bool,
     req_sent: bool,
     done_seen: bool,
     complete: bool,
-    tx_req_seen: bool,
-    tx_done_sent: bool,
 }
 
 impl Port {
@@ -477,13 +471,11 @@ impl Port {
             rsfec: false,
             bonded: false,
             t_p4_enter: 0,
-            p4_tx_started: false,
             lanes_started: false,
             log: Vec::new(),
             ssc: false,
             gen4_phase5: false,
             g4_flow: [G4Flow::default(); 3],
-            ts_headers_rx: 0,
             g4_out: [0; 4],
             poll_due: [None; 3],
             tl_tx: VecDeque::new(),
@@ -658,7 +650,7 @@ impl Port {
                 }
             }
             Purpose::PollTxffe(l) => self.on_txffe_poll(l as usize, data),
-            Purpose::Gen4Write(_) | Purpose::Other => {}
+            Purpose::Gen4Write(_) => {}
         }
     }
 
@@ -751,19 +743,16 @@ impl Port {
     }
 
     fn on_connect(&mut self) {
-        match self.phase {
-            Phase::P2 => {
-                if !self.cfg.dfp && !self.sb_hi_sent {
-                    self.sb.idle_level = true;
-                    self.sb_hi_sent = true;
-                    // SBRX has been high for tConnectRx already; the UFP waits two more tConnectRx before its first Transaction so that the DFP,
-                    // which only now sees SBTX of the UFP high, is not still in Phase 2 (a Transaction received in Phase 2 may be dropped, 4.1.2.2)
-                    self.p3_at = Some(self.t_now + 2 * self.sb.connect_rx_time);
-                    return;
-                }
-                self.enter_p3();
+        if self.phase == Phase::P2 {
+            if !self.cfg.dfp && !self.sb_hi_sent {
+                self.sb.idle_level = true;
+                self.sb_hi_sent = true;
+                // SBRX has been high for tConnectRx already; the UFP waits two more tConnectRx before its first Transaction so that the DFP,
+                // which only now sees SBTX of the UFP high, is not still in Phase 2 (a Transaction received in Phase 2 may be dropped, 4.1.2.2)
+                self.p3_at = Some(self.t_now + 2 * self.sb.connect_rx_time);
+                return;
             }
-            _ => {}
+            self.enter_p3();
         }
     }
 
@@ -790,8 +779,6 @@ impl Port {
         let n = self.lanes_en();
         let g = self.gn;
         for l in 0..n {
-            let t = if g == Gen::G4 { 0 } else { 0 };
-            let _ = t;
             let a = &mut self.lane[l];
             a.tx23 = LaneTx23::new(g.min(Gen::G3));
             a.rx23 = LaneRx23::new(g.min(Gen::G3));

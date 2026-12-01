@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Gen 4 Link Recovery (USB4 4.4.7): the flow end to end, and rules U4L-R1 .. U4L-R3.
 mod common;
 use common::Pair;

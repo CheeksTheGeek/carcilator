@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Gen 4 CL1 / CL2 entry and exit (USB4 4.2.1.6.2.2, 4.2.1.6.5.4) and rules U4L-H1, U4L-H2.
 mod common;
 use common::Pair;

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Sideband rules of the checker driven by synthetic waveforms with a 1 ns grid, so that limits are tested exactly at the limit and one step beyond it.
 use std::collections::BTreeSet;
 use usb4_ll::checker::{CheckCfg, Checker};
@@ -18,7 +19,7 @@ impl Wave {
         Wave { e: Vec::new() }
     }
     fn level(&self, t: u64) -> bool {
-        self.e.iter().rev().find(|x| x.0 <= t).map_or(true, |x| x.1)
+        self.e.iter().rev().find(|x| x.0 <= t).is_none_or(|x| x.1)
     }
     /// One Symbol: start bit, 8 data bits (bit 0 first), stop bit; returns the end time. `ui` in ps; `stop` the level of the stop bit.
     fn sym(&mut self, t0: u64, ui: u64, b: u8, stop: bool) -> u64 {
@@ -173,7 +174,7 @@ fn s10_response_time_at_the_limit() {
         let (w0, t_cmd_end) = cmd_resp(0, &Txn::at_read(0, 0));
         let mut w1 = Wave::new();
         let resp = Txn::At { stx: stx_at(false), data: vec![12, 3, 1, 2, 3] };
-        w1.txn(t_cmd_end + delay - 0, SB_UI_NOM, &resp.encode());
+        w1.txn(t_cmd_end + delay, SB_UI_NOM, &resp.encode());
         let mut chk = Checker::new(cfg());
         let end = t_cmd_end + delay + 400 * US;
         let mut t = 0;

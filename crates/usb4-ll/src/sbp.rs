@@ -42,7 +42,6 @@ pub struct SbPort {
     // receive
     rx: SbRx,
     rx_level: bool,
-    rx_edge_t: u64,
     rx_active: bool,
     rx_sym_t0: u64,
     rx_bits: u16,
@@ -76,7 +75,6 @@ impl SbPort {
             sym_gap: 0,
             rx: SbRx::new(),
             rx_level: true,
-            rx_edge_t: 0,
             rx_active: false,
             rx_sym_t0: 0,
             rx_bits: 0,

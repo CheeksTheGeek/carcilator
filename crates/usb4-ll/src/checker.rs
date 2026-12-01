@@ -61,7 +61,6 @@ struct SbObs {
     nbits: usize,
     bits: u16,
     last_end: u64,
-    edges: Vec<(u64, bool)>,
     pub high_since: Option<u64>,
     first_high: Option<u64>,
     pend_s1: Option<(u64, String)>,
@@ -86,7 +85,6 @@ struct Lane23 {
     first_active_t: u64,
     deskew_seen: u32,
     data_first_bytes: Vec<u8>,
-    last_kind: Option<Kind>,
     wake: bool,
     /// The lane saw LFPS before this sequence (a CLx exit): TS2 may follow SLOS1 directly (CL0s exit, 4.2.1.6.5.1.1 step 4).
     after_lfps: bool,
@@ -105,11 +103,8 @@ struct Lane4 {
     ts4_count: u32,
     ts4_ctr: i32,
     ts4_first_t: u64,
-    ts4_zero_until: u64,
-    scrambling: bool,
     blocks: u32,
     sets_since_first: u32,
-    pre_ts: bool,
     last_lfps_t: u64,
     lfps_cycles: u32,
     lfps_level: bool,
@@ -199,7 +194,6 @@ fn new_l23(l: usize) -> Lane23 {
         first_active_t: 0,
         deskew_seen: 0,
         data_first_bytes: Vec::new(),
-        last_kind: None,
         wake: false,
         after_lfps: false,
     }
@@ -218,11 +212,8 @@ fn new_l4(l: usize) -> Lane4 {
         ts4_count: 0,
         ts4_ctr: -1,
         ts4_first_t: 0,
-        ts4_zero_until: 0,
-        scrambling: false,
         blocks: 0,
         sets_since_first: 0,
-        pre_ts: false,
         last_lfps_t: 0,
         lfps_cycles: 0,
         lfps_level: false,
@@ -432,7 +423,7 @@ impl Checker {
             // start of a symbol: falling edge with the receiver idle
             if !l && !self.d[d].sb.in_sym && prev == Some(true) {
                 let gap = t.saturating_sub(self.d[d].sb.last_end);
-                if self.d[d].sb.last_end != 0 && gap > T_SB_INTER_SYMBOL_GAP_MAX && self.d[d].rx.as_ref().map_or(false, |r| r.in_txn()) {
+                if self.d[d].sb.last_end != 0 && gap > T_SB_INTER_SYMBOL_GAP_MAX && self.d[d].rx.as_ref().is_some_and(|r| r.in_txn()) {
                     self.flag(Rule::SbSymbolGap, t, format!("dir {d}: {gap} ps between Symbols of one Transaction"));
                 }
                 // Device Router must not drive high before 25 us of high SBRX (rule I1) is checked at the rising edge below
@@ -488,9 +479,9 @@ impl Checker {
         let ufp = if self.cfg.a_is_dfp { 1 } else { 0 };
         if d == ufp {
             let other = &self.d[1 - d].sb;
-            let ok = other.high_since.map_or(false, |h| t.saturating_sub(h) + self.cfg.tol >= T_CONNECT_RX_MIN);
-            if !ok && !self.d[d].sb.first_high.map_or(false, |f| f < t) {
-                self.flag(Rule::InitUfpEarlyHigh, t, format!("UFP drove SBTX high before SBRX was high for 25 us"));
+            let ok = other.high_since.is_some_and(|h| t.saturating_sub(h) + self.cfg.tol >= T_CONNECT_RX_MIN);
+            if !ok && !self.d[d].sb.first_high.is_some_and(|f| f < t) {
+                self.flag(Rule::InitUfpEarlyHigh, t, "UFP drove SBTX high before SBRX was high for 25 us".to_string());
             }
         }
     }
@@ -854,7 +845,7 @@ impl Checker {
                 self.flag(Rule::UnitKind, t, "Raw unit that is not START_RS_FEC".into());
                 return;
             }
-            let want = self.d[d].bcast_params.map_or(true, |(b2, _)| b2 & 4 != 0);
+            let want = self.d[d].bcast_params.is_none_or(|(b2, _)| b2 & 4 != 0);
             let ln = self.l23[d][l].clone();
             let ok = ((ln.mode == 2 && ln.slos2_full >= 1) || (ln.mode == 1 && ln.after_lfps && ln.slos1_full >= 1)) && ln.slos_n == Some(ln.slos_len - 1) && !ln.fec_started;
             if !ok || !want {
@@ -888,8 +879,8 @@ impl Checker {
             Rx23::Slos { two, n } => {
                 let ln = &mut self.l23[d][l];
                 let len = ln.slos_len;
-                let start_ok = ln.mode == if two { 2 } else { 1 } && ln.slos_n.map_or(false, |p| (p + 1) % len == n);
-                let fresh = n == 0 && !(ln.mode == if two { 2 } else { 1 } && ln.slos_n.map_or(false, |p| p + 1 != len));
+                let start_ok = ln.mode == if two { 2 } else { 1 } && ln.slos_n.is_some_and(|p| (p + 1) % len == n);
+                let fresh = n == 0 && !(ln.mode == if two { 2 } else { 1 } && ln.slos_n.is_some_and(|p| p + 1 != len));
                 let bad = !(start_ok || fresh);
                 let prev_mode = ln.mode;
                 let (s1, s2) = (ln.slos1_full, ln.slos2_full);
@@ -987,7 +978,7 @@ impl Checker {
                     ln.data_seen = true;
                     ln.first_data_t = t;
                     ln.data_first_bytes = b.clone();
-                    let sym_two = self.l23.iter().all(|_| true) && self.d[d].bcast_params.map_or(false, |(_, b3)| b3 & 3 == 3);
+                    let sym_two = self.l23.iter().all(|_| true) && self.d[d].bcast_params.is_some_and(|(_, b3)| b3 & 3 == 3);
                     let _ = sym_two;
                     if self.cfg.tl_idle_only {
                         let sym = self.l23[d][l].deskew_seen > 0;
@@ -999,8 +990,6 @@ impl Checker {
                 }
             }
         }
-        // deskew must be sent twice at Gen 3 before data
-        if let Rx23::Os(_) = &it_dummy() {}
     }
 
     /// State entered by the first item after a run: closes the run it ends and checks its minimum count.
@@ -1030,8 +1019,8 @@ impl Checker {
                 } else if prev == 1 || prev == 0 || ((prev == 4 || prev == 5 || prev == 6) && lbt == 0) {
                     self.flag(Rule::TrainOrder, t, format!("dir {d} lane {l}: TS1 after mode {prev}"));
                 }
-                if self.l23[d][l].fec_started == false && prev == 2 {
-                    let want = self.d[d].bcast_params.map_or(false, |(b2, _)| b2 & 4 != 0);
+                if !self.l23[d][l].fec_started && prev == 2 {
+                    let want = self.d[d].bcast_params.is_some_and(|(b2, _)| b2 & 4 != 0);
                     if want {
                         self.flag(Rule::FecStart23, t, format!("dir {d} lane {l}: RS-FEC enabled in Phase 3 but not started before the first TS1"));
                     }
@@ -1137,29 +1126,14 @@ impl Checker {
                 }
             }
         }
-        let (word_first, trits) = (w.first, w.trits().unwrap());
-        let st = {
+        {
             let ln = &mut self.l4[d][l];
-            ln.sets_since_first = if word_first { 1 } else { ln.sets_since_first + 1 };
-            (ln.rx.scrambling(), ln.sets_since_first)
-        };
-        let _ = trits;
-        // the first-Set marker cadence in training: every 16 Sets
-        if !st.0 {
-            let ln = &mut self.l4[d][l];
-            let expect_first = ln.pre_ts_cnt_ok();
-            let _ = expect_first;
+            ln.sets_since_first = if w.first { 1 } else { ln.sets_since_first + 1 };
         }
         let item = self.l4[d][l].rx.push(w);
         if let Some(it) = item {
             self.item4(d, l, t, it);
         }
-    }
-
-    fn cycles_before(&self, d: usize, t0: u64) -> u32 {
-        // approximate: cycles sent before time t0 at 40 ns per cycle
-        let first = self.l4[d][0].lfps_first_t;
-        if first >= t0 { 0 } else { ((t0 - first) / (40 * NS)) as u32 }
     }
 
     fn item4(&mut self, d: usize, l: usize, t: u64, it: Rx4) {
@@ -1193,7 +1167,7 @@ impl Checker {
     }
 
     fn diagnose_header(&mut self, d: usize, l: usize, t: u64, h: &[u8; 28]) {
-        if h.iter().any(|&x| x == 1) {
+        if h.contains(&1) {
             self.flag(Rule::Ts4Pam2, t, format!("dir {d} lane {l}: header uses 1t"));
             return;
         }
@@ -1303,7 +1277,7 @@ impl Checker {
                 }
             }
         }
-        if ctr == 0 && self.ssc_prev[d] == false && t > self.l4[d][l].ts4_first_t + T_ACTIVATE_SSC_MAX + self.cfg.tol {
+        if ctr == 0 && !self.ssc_prev[d] && t > self.l4[d][l].ts4_first_t + T_ACTIVATE_SSC_MAX + self.cfg.tol {
             let from_cld = true; // Lane Initialization from CLd allows 1000 us (Table 4-73)
             if !from_cld || t > self.l4[d][l].ts4_first_t + T_ACTIVATE_SSC_MAX_FROM_CLD {
                 self.flag(Rule::SscTiming, t, format!("dir {d}: SSC not active {} ps after the first TS4", t - self.l4[d][l].ts4_first_t));
@@ -1390,7 +1364,6 @@ struct ClDir {
     ack_first: u64,
     nack_last: u64,
     off_first: u64,
-    last_was_req: bool,
     in_burst: bool,
     burst_c0: u32,
     burst_t0: u64,
@@ -1455,7 +1428,7 @@ impl Checker {
                 }
             }
         }
-        if matches!(o, Os::Cl1Req | Os::Cl2Req) && cur.map_or(true, |(ro, _, _)| ro != o) {
+        if matches!(o, Os::Cl1Req | Os::Cl2Req) && cur.is_none_or(|(ro, _, _)| ro != o) {
             self.cl[d].req_last = t; // the start of a request run: tCLxRequest counts from the request, not from every repeat (defined here)
         }
         self.cl[d].last_t = t;
@@ -1546,19 +1519,6 @@ impl Checker {
     }
 }
 
-trait PreTs {
-    fn pre_ts_cnt_ok(&self) -> bool;
-}
-
-impl PreTs for Lane4 {
-    fn pre_ts_cnt_ok(&self) -> bool {
-        true
-    }
-}
-
-fn it_dummy() -> Rx23 {
-    Rx23::StartFec
-}
 
 #[allow(dead_code)]
 fn lc_unused() -> u32 {

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Negative tests of the link checker: every rule of the catalogue is broken on purpose and must be reported under its own ID.
 //! Two kinds of defect: a fault in a reference Port (`Cfg::fault`, `usb4_ll::port::fault`) and a mutation of what the checker sees (`Pair::obs_tap`),
 //! which leaves the Ports undisturbed so that exactly the one defect is observed.

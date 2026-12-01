@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Reed-Solomon known answers: USB4 App. A.5.1 Example 1 (RS(198,194)), the Gen 4 generator polynomial of 4.3.2.3, correction limits t and t+1.
 use usb4_ll::rs::{Decode, Rs};
 

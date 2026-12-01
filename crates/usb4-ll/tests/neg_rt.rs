@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Re-timer sideband behaviour (Re-Timer Specification 2.0, 4.1.1.4): Index assignment and Addressed RT handling; rules U4L-X1, U4L-X2.
 use usb4_ll::retimer::*;
 use usb4_ll::sb::Txn;

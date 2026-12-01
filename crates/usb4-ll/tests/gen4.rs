@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Gen 4 coding known answers: the binary / ternary conversion (USB4 4.3.2.5 and its two worked examples), the control Symbols of App. F Table F-1, the
 //! pseudo-random patterns of App. A.9, scrambler / pre-coder, Training Sequence headers, RS-FEC block and De-skew Block structure.
 use usb4_ll::gen4::*;

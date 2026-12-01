@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! The rule catalogue gate: `docs/ref/usb4-ll/rules.md` lists exactly the rules of the `Rule` enum, and every rule has a negative test: its ID appears in
 //! a negative test source (`tests/neg*.rs`). `USB4LL_WRITE_CATALOGUE=1 cargo test -p usb4-ll --test catalogue` regenerates the file.
 

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Compliance patterns (USB4 8.3.2.2.1 Table 8-66): generators, the pattern checker and rule U4L-K1.
 mod common;
 use common::Pair;

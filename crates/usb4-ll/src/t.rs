@@ -30,7 +30,6 @@ pub const T_POLL_TXFFE_MAX: u64 = 5 * MS;
 pub const T_WAKE_BITS_MIN: u64 = 1;
 pub const T_WAKE_BITS_MAX: u64 = 9;
 pub const T_DISABLED_MIN: u64 = 10 * MS;
-pub const T_LRoff_RESPONSE_MAX: u64 = 20 * MS;
 pub const T_SET_SR_MAX: u64 = 50 * MS;
 pub const T_LOCAL_SB_ACCESS_MAX: u64 = 50 * MS;
 pub const T_REMOTE_SB_ACCESS_MAX: u64 = 150 * MS;

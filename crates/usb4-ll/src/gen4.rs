@@ -161,6 +161,7 @@ impl Prbs11 {
         Prbs11::new(PRBS11_SEED[tx])
     }
     /// The next output bit: the seed values come out first, then the recurrence.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> u8 {
         let o = self.h[0];
         let n = self.h[2] ^ self.h[0]; // a[n] = a[n-9] ^ a[n-11]; h[0] = a[n-11], h[2] = a[n-9]
@@ -186,6 +187,7 @@ impl Prts {
     pub fn prts19(tx: usize) -> Prts {
         Prts::new(PRTS19_SEED[tx])
     }
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Trit {
         let n = self.h.len();
         let o = self.h[0];
@@ -330,7 +332,7 @@ pub fn ts_header(kind: TsKind, value: u8) -> [Trit; 28] {
 /// Parsed header of a received TS: `(kind, indication or counter)`. TS1 .. TS3 share the layout and are told apart by the Indication value
 /// (1, 2: TS1; 3, 4: TS2; 5, 6: TS3); a header whose complement or fixed fields are wrong is `None` (a receiver ignores it, 4.2.1.3.5).
 pub fn parse_ts_header(t: &[Trit; 28]) -> Option<(TsKind, u8)> {
-    if t.iter().any(|&x| x == 1) {
+    if t.contains(&1) {
         return None;
     }
     let mut bits = 0u32;

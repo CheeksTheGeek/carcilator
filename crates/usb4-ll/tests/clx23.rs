@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! CL0s / CL1 / CL2 entry and exit at Gen 2 / Gen 3 between two reference Ports.
 mod common;
 use common::Pair;
@@ -22,7 +23,7 @@ fn cfgs(fec: bool, cl2: bool, cl1: bool, cl0s: bool) -> (usb4_ll::port::Cfg, usb
 fn run_clx(fec: bool, cl2: bool, cl1: bool, cl0s: bool, name: &str) -> Pair {
     let (a, b) = cfgs(fec, cl2, cl1, cl0s);
     let mut p = Pair::new(a, b);
-    assert!(p.run_until(|p| p.a.clx.exited >= 1 && p.a.lane[0].st == AdapterState::Cl0 && p.b.lane[0].st == AdapterState::Cl0 && p.a.tl_rx.len() > 0 && p.b.clx.exited >= 0, 80 * MS), "{name}: no exit\n{}", p.dump());
+    assert!(p.run_until(|p| p.a.clx.exited >= 1 && p.a.lane[0].st == AdapterState::Cl0 && p.b.lane[0].st == AdapterState::Cl0 && !p.a.tl_rx.is_empty(), 80 * MS), "{name}: no exit\n{}", p.dump());
     p.run_until(|_| false, 30 * US);
     p
 }

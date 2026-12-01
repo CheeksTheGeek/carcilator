@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Gen 2 / Gen 3 symbol encoding: Ordered Set values, TS1 / TS2, CL_WAKE, RS-FEC block (App. A.5.1 Example 1), pre-coder.
 use usb4_ll::enc23::*;
 use usb4_ll::rs::Decode;

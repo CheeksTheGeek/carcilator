@@ -108,6 +108,8 @@ struct OutBurst {
 
 #[derive(Clone, Debug)]
 struct WrWin {
+    /// LFSR mode WRTR: the expected burst word of every lane.
+    exp: Option<[u32; 11]>,
     h0: i64,
     ui: Vec<[Level; 11]>,
     bank: u8,
@@ -143,6 +145,7 @@ pub struct Device {
     tm: Timings,
     tm_pub: Timings,
     mr: ModeRegs,
+    lf: crate::lfsr::Training,
     mem: Memory,
     viols: Vec<Violation>,
     fatal: Option<Violation>,
@@ -233,6 +236,7 @@ impl Device {
             tm,
             tm_pub,
             mr: ModeRegs::reset(),
+            lf: crate::lfsr::Training::default(),
             mem,
             viols: Vec::new(),
             fatal: None,
@@ -479,6 +483,7 @@ impl Device {
         self.st = St::Init;
         self.reset_low_since = None;
         self.mr = ModeRegs::reset();
+        self.lf = crate::lfsr::Training::default();
     }
 
     fn wck_lvl_is_high_at_reset(&self, pins: &PinsIn) -> bool {
@@ -823,6 +828,16 @@ impl Device {
             }
             if !w.bad && !self.mr.dt_lfsr() {
                 self.fifo_push(e);
+            }
+            if let Some(exp) = w.exp {
+                let (pam3, eye, dual) = (self.mr.pam3(), self.mr.dt_eye_mask(), self.mr.lfsr_dual());
+                for p in 0..11 {
+                    if !pam3 && (p == 8 || p == 9) {
+                        continue; // DQ[9:8] are disabled in NRZ mode (§5.4.1.6)
+                    }
+                    let rx: Vec<Level> = w.ui.iter().map(|ui| ui[p]).collect();
+                    self.lf.count(p, exp[p], &rx, pam3, eye, dual);
+                }
             }
             return;
         }
@@ -1215,7 +1230,7 @@ impl Device {
                     self.viol(Rule::train_seq, Some(name), None, "LDFF needs an open bank (§5.4)".into());
                 }
                 if self.mr.dt_lfsr() {
-                    self.viol(Rule::train_seq, Some(name), None, "LDFF in LFSR mode (MR23 OP0 = 1) is not modelled".into());
+                    self.viol(Rule::lfsr_mode, Some(name), None, "LDFF is not allowed with DT_LFSR = 1 (MR23 OP0)".into());
                 } else {
                     self.fifo_cur[b as usize & 31] = d & 0x7ff;
                     if b == 31 {
@@ -1331,6 +1346,27 @@ impl Device {
         if mr == 15 && self.mr.csp_fb() && !self.cfg.options.opt_csp_fb {
             self.viol(Rule::mr_combination, Some(name), None, "CSP feedback is not supported by this device".into());
         }
+        if mr == 24 || mr == 25 {
+            if mr == 25 && self.mr.lfsr_prbs11() && op & 0xf != 0 {
+                self.viol(Rule::lfsr_seed, Some(name), None, "MR25 seed bits [14:11] must be 0000B when PRBS11 is selected".into());
+            }
+            self.lf.write_seed(mr, op);
+        }
+        if mr == 26 {
+            self.lf.write_lane(op);
+        }
+        if mr == 23 {
+            if (old ^ op) & 2 != 0 {
+                self.lf.invalidate();
+            }
+            if op & 4 != 0 {
+                self.lf.reset_counters();
+                self.mr.r[23] &= !(1 << 2); // LFSR_CNT_RESET is self clearing
+            }
+            if self.mr.lfsr_dual() && self.mr.dt_eye_mask() != 0 {
+                self.viol(Rule::lfsr_eye, Some(name), None, "dual 6-bit burst error counters need DT_EYE_MASK = 00B".into());
+            }
+        }
         if mr == 23 && self.mr.field(23, 8, 8) != 0 {
             self.fifo.clear();
             self.fifo_w = 0;
@@ -1405,7 +1441,7 @@ impl Device {
                     }
                 } else {
                     let h0 = self.h_start(c + lat.wl);
-                    self.wr_q.push(WrWin { h0, ui: vec![[Level::X; 11]; n_ui], bank, row, col, cmd_c: c, kind: WrKind::Wr, bad });
+                    self.wr_q.push(WrWin { exp: None, h0, ui: vec![[Level::X; 11]; n_ui], bank, row, col, cmd_c: c, kind: WrKind::Wr, bad });
                     if ap {
                         let at = (bk.act_c + lat.ras).max(c + lat.wl + lat.bl8 + lat.wr);
                         self.banks[b].ap_at = Some(at);
@@ -1433,10 +1469,26 @@ impl Device {
                 if !self.banks.iter().any(|b| b.row.is_some()) {
                     self.viol(Rule::train_seq, Some(name), None, "training read needs an open bank (§5.4)".into());
                 }
-                if self.mr.dt_lfsr() || k == K::Rdwtec {
-                    self.viol(Rule::train_seq, Some(name), None, format!("{name} in LFSR training mode is not modelled"));
+                if k == K::Rdwtec && !self.mr.dt_lfsr() {
+                    self.viol(Rule::lfsr_mode, Some(name), None, "RDWTEC is not allowed with DT_LFSR = 0 (MR23 OP0)".into());
                     let h0 = self.h_start(c + lat.rl);
                     let ui = self.x_burst(n_ui);
+                    self.rd_q.push_back(OutBurst { h0, ui, dqe_delay: 8 * lat.dqerl });
+                } else if self.mr.dt_lfsr() {
+                    let ui = if bad {
+                        self.x_burst(n_ui)
+                    } else if k == K::Rdtr {
+                        let w = self.lfsr_words(name);
+                        self.lane_burst(&(0..11).map(|p| crate::lfsr::lane_levels(w[p], pam3)).collect::<Vec<_>>(), n_ui)
+                    } else {
+                        let dual = self.mr.lfsr_dual();
+                        let lv: Vec<Vec<Level>> = (0..11).map(|p| self.lf.rdwtec_levels(p, pam3, dual)).collect();
+                        if !self.mr.lfsr_manual_reset() {
+                            self.lf.reset_counters();
+                        }
+                        self.lane_burst(&lv, n_ui)
+                    };
+                    let h0 = self.h_start(c + lat.rl);
                     self.rd_q.push_back(OutBurst { h0, ui, dqe_delay: 8 * lat.dqerl });
                 } else {
                     let ui = self.fifo_burst(n_ui);
@@ -1450,11 +1502,12 @@ impl Device {
                 if !self.banks.iter().any(|b| b.row.is_some()) {
                     self.viol(Rule::train_seq, Some(name), None, "WRTR needs an open bank (§5.4)".into());
                 }
-                if self.mr.dt_lfsr() {
-                    self.viol(Rule::train_seq, Some(name), None, "WRTR in LFSR training mode is not modelled".into());
+                let mut exp = None;
+                if self.mr.dt_lfsr() && !bad {
+                    exp = Some(self.lfsr_words(name));
                 }
                 let h0 = self.h_start(c + lat.wl);
-                self.wr_q.push(WrWin { h0, ui: vec![[Level::X; 11]; n_ui], bank: 0, row: 0, col: 0, cmd_c: c, kind: WrKind::Wrtr, bad });
+                self.wr_q.push(WrWin { exp, h0, ui: vec![[Level::X; 11]; n_ui], bank: 0, row: 0, col: 0, cmd_c: c, kind: WrKind::Wrtr, bad });
                 self.record(c, K::Wrtr, None, false);
             }
             ColCmd::Rckstrt | ColCmd::Rckstop => {
@@ -1465,6 +1518,25 @@ impl Device {
                 }
             }
         }
+    }
+
+    /// The expected lane words of the next LFSR burst (RDTR or WRTR); advances the generators. Reports a missing seed.
+    fn lfsr_words(&mut self, name: &'static str) -> [u32; 11] {
+        if !self.lf.seeds_valid() {
+            self.viol(Rule::lfsr_seed, Some(name), None, "the LFSR seeds were not programmed (MR24 / MR25, all three groups) since reset or the last LFSR_TYPE change".into());
+        }
+        let prbs11 = self.mr.lfsr_prbs11();
+        let w = self.lf.words(prbs11, if self.mr.pam3() { self.mr.dt_eye_mask() } else { 0 });
+        self.lf.advance(prbs11);
+        w
+    }
+
+    /// A burst from per-lane level sequences; NRZ drives DQ[9:8] high like every NRZ read of this model.
+    fn lane_burst(&self, lanes: &[Vec<Level>], n: usize) -> Vec<[Level; 11]> {
+        let pam3 = self.mr.pam3();
+        (0..n)
+            .map(|u| std::array::from_fn(|p| if !pam3 && (p == 8 || p == 9) { Level::P1 } else { lanes[p][u] }))
+            .collect()
     }
 
     fn x_burst(&self, n: usize) -> Vec<[Level; 11]> {

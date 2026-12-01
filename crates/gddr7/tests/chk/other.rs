@@ -656,7 +656,7 @@ pub fn sequences(cov: &mut Cover) {
         assert!(!run(&[(9, 2)]).contains(&Rule::rck_mode));
         cov.pos(Rule::rck_mode);
     }
-    // train_seq: LDFF needs an open bank (FIFO mode); LFSR mode is not modelled
+    // train_seq: LDFF needs an open bank (FIFO mode); lfsr_mode: LDFF is not allowed with DT_LFSR = 1, RDWTEC not with DT_LFSR = 0
     {
         let run = |open: bool, lfsr: bool| {
             let (mut b, _) = fresh(143, &[(23, lfsr as u16)]);
@@ -670,10 +670,79 @@ pub fn sequences(cov: &mut Cover) {
             rules(&mut b)
         };
         assert!(run(false, false).contains(&Rule::train_seq));
-        assert!(run(true, true).contains(&Rule::train_seq));
         cov.neg(Rule::train_seq);
         assert!(!run(true, false).contains(&Rule::train_seq));
         cov.pos(Rule::train_seq);
+        assert!(run(true, true).contains(&Rule::lfsr_mode));
+        assert!(!run(true, false).contains(&Rule::lfsr_mode));
+        cov.neg(Rule::lfsr_mode);
+        cov.pos(Rule::lfsr_mode);
+        // RDWTEC: legal with DT_LFSR = 1 (all seeds programmed), not with DT_LFSR = 0
+        let rd = |lfsr: bool| {
+            let (mut b, _) = fresh(143, &[]);
+            let mut c = b.cyc + 3;
+            b.row(c, RowCmd::Act { bank: 0, row: 1 });
+            c += 60;
+            if lfsr {
+                b.row(c, RowCmd::Mrs { mr: 23, op: 1 });
+                c += 60;
+            }
+            b.col(c, ColCmd::Rdwtec);
+            b.nop_frames(2);
+            rules(&mut b)
+        };
+        assert!(rd(false).contains(&Rule::lfsr_mode));
+        assert!(!rd(true).contains(&Rule::lfsr_mode));
+    }
+    // lfsr_seed: RDTR before the seeds of all three LFSRs (MR24 low and MR25 high half each) were programmed; PRBS11 seed bits [14:11] are 0
+    {
+        let run = |halves: u16, prbs11: bool, hi: u16| {
+            let (mut b, _) = fresh(143, &[]);
+            let mut c = b.cyc + 3;
+            b.row(c, RowCmd::Act { bank: 0, row: 1 });
+            c += 60;
+            b.row(c, RowCmd::Mrs { mr: 23, op: 1 | (prbs11 as u16) << 1 });
+            c += 60;
+            for g in 0..3u16 {
+                if halves & 1 != 0 || g < 2 {
+                    b.row(c, RowCmd::Mrs { mr: 24, op: g << 10 | 0x11 });
+                    c += 60;
+                }
+                if halves & 2 != 0 || g < 2 {
+                    b.row(c, RowCmd::Mrs { mr: 25, op: g << 10 | hi });
+                    c += 60;
+                }
+            }
+            b.col(c, ColCmd::Rdtr);
+            b.nop_frames(2);
+            rules(&mut b)
+        };
+        assert!(run(0, false, 0).contains(&Rule::lfsr_seed), "group 2 not programmed");
+        assert!(run(1, false, 0).contains(&Rule::lfsr_seed), "group 2 high half missing");
+        assert!(run(2, false, 0).contains(&Rule::lfsr_seed), "group 2 low half missing");
+        cov.neg(Rule::lfsr_seed);
+        assert!(!run(3, false, 0).contains(&Rule::lfsr_seed));
+        assert!(!run(3, true, 0).contains(&Rule::lfsr_seed));
+        assert!(!run(3, false, 0xf).contains(&Rule::lfsr_seed), "PRBS15 uses all 15 seed bits");
+        assert!(run(3, true, 0x1).contains(&Rule::lfsr_seed), "PRBS11 seed bit 11 set");
+        assert!(run(3, true, 0x8).contains(&Rule::lfsr_seed), "PRBS11 seed bit 14 set");
+        cov.pos(Rule::lfsr_seed);
+    }
+    // lfsr_eye: dual 6-bit counters need DT_EYE_MASK = 00B
+    {
+        let run = |op: u16| {
+            let (mut b, _) = fresh(143, &[]);
+            let c = b.cyc + 3;
+            b.row(c, RowCmd::Mrs { mr: 23, op });
+            b.nop_frames(2);
+            rules(&mut b)
+        };
+        assert!(run(1 << 7 | 1 << 4).contains(&Rule::lfsr_eye));
+        assert!(run(1 << 7 | 2 << 4).contains(&Rule::lfsr_eye));
+        cov.neg(Rule::lfsr_eye);
+        assert!(!run(1 << 7).contains(&Rule::lfsr_eye));
+        assert!(!run(1 << 4).contains(&Rule::lfsr_eye), "single 12-bit counters accept eye masks");
+        cov.pos(Rule::lfsr_eye);
     }
     // state: ACT to an open bank, RD to a closed bank
     {

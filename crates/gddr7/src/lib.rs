@@ -10,6 +10,7 @@ pub mod ca;
 pub mod device;
 pub mod gap;
 pub mod level;
+pub mod lfsr;
 pub mod memory;
 pub mod mr;
 pub mod mutation;

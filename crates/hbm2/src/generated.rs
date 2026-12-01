@@ -5,7 +5,7 @@
 use crate::spec::*;
 
 /// FNV-1a 64 of each generated reference file (checked by the `generated_tables_match_docs` test).
-pub const SOURCE_HASHES: &[(&str, u64)] = &[("timing.toml", 0xe728ac9d3e951695), ("speed_bins.toml", 0xf2df37f63021604d), ("rules.toml", 0x6058d7f7b269b0d6)];
+pub const SOURCE_HASHES: &[(&str, u64)] = &[("timing.toml", 0x7cd5e051a96242e5), ("speed_bins.toml", 0xf2df37f63021604d), ("rules.toml", 0x18658aff3ebdbbad)];
 
 pub static BINS: &[BinRow] = &[
     BinRow { id: "1.0G", gbps_x10: 10, tck_min_ps: 2000, tck_max_ps: 20000, fck_max_mhz: 500, rl: 8, wl: 3, wr: 8, ras: 17, imprp: 8 },
@@ -788,6 +788,13 @@ pub static TIMING_ROWS: &[TimingRow] = &[
     TimingRow { name: "tCMISR", key: "", group: "ieee1500", bin: 4, var: V::Both, min: L::Ps(100000), max: L::None, defined_here: true, src: "JESD235D §13.2.5 Table 105 (p.193) note 16" },
     TimingRow { name: "tCMISR", key: "", group: "ieee1500", bin: 5, var: V::Both, min: L::Ps(100000), max: L::None, defined_here: true, src: "JESD235D §13.2.5 Table 105 (p.193) note 16" },
     TimingRow { name: "tCMISR", key: "", group: "ieee1500", bin: 6, var: V::Both, min: L::Ps(100000), max: L::None, defined_here: true, src: "JESD235D §13.2.5 Table 105 (p.193) note 16" },
+    TimingRow { name: "tSMISR", key: "", group: "ieee1500", bin: 0, var: V::Both, min: L::Ps(100000), max: L::None, defined_here: true, src: "JESD235D §13.2.5 Table 105 (p.193) note 11" },
+    TimingRow { name: "tSMISR", key: "", group: "ieee1500", bin: 1, var: V::Both, min: L::Ps(100000), max: L::None, defined_here: true, src: "JESD235D §13.2.5 Table 105 (p.193) note 11" },
+    TimingRow { name: "tSMISR", key: "", group: "ieee1500", bin: 2, var: V::Both, min: L::Ps(100000), max: L::None, defined_here: true, src: "JESD235D §13.2.5 Table 105 (p.193) note 11" },
+    TimingRow { name: "tSMISR", key: "", group: "ieee1500", bin: 3, var: V::Both, min: L::Ps(100000), max: L::None, defined_here: true, src: "JESD235D §13.2.5 Table 105 (p.193) note 11" },
+    TimingRow { name: "tSMISR", key: "", group: "ieee1500", bin: 4, var: V::Both, min: L::Ps(100000), max: L::None, defined_here: true, src: "JESD235D §13.2.5 Table 105 (p.193) note 11" },
+    TimingRow { name: "tSMISR", key: "", group: "ieee1500", bin: 5, var: V::Both, min: L::Ps(100000), max: L::None, defined_here: true, src: "JESD235D §13.2.5 Table 105 (p.193) note 11" },
+    TimingRow { name: "tSMISR", key: "", group: "ieee1500", bin: 6, var: V::Both, min: L::Ps(100000), max: L::None, defined_here: true, src: "JESD235D §13.2.5 Table 105 (p.193) note 11" },
 ];
 
 pub static RULE_ROWS: &[RuleRow] = &[
@@ -893,6 +900,12 @@ pub static RULE_ROWS: &[RuleRow] = &[
     RuleRow { id: "tMRSS", name: "tMRSS", group: "ieee1500", defined_here: false, src: "JESD235D §13.2.5 Table 105 note 15 (last MRS to MODE_REGISTER_DUMP_SET capture >= tMOD)" },
     RuleRow { id: "tUPDMRS", name: "tUPDMRS", group: "ieee1500", defined_here: true, src: "JESD235D §13.2.5 Table 105 note 14 (blank value)" },
     RuleRow { id: "tSLREP", name: "tSLREP", group: "ieee1500", defined_here: true, src: "JESD235D §13.2.5 Table 105 note 17 (blank value)" },
+    RuleRow { id: "tSMISR", name: "tSMISR", group: "ieee1500", defined_here: true, src: "JESD235D §13.2.5 Table 105 note 11 (DWORD / AWORD MISR data capture to WDR capture delay, blank value: 100 ns)" },
+    RuleRow { id: "tCMISR", name: "tCMISR", group: "ieee1500", defined_here: true, src: "JESD235D §13.2.5 Table 105 note 16 (AWORD MISR configuration to MISR operation delay, blank value: 100 ns)" },
+    RuleRow { id: "lb_cmd", name: "LB(command)", group: "ieee1500", defined_here: false, src: "JESD235D §6.9.2 c (in the DWORD MISR modes only RD, WR, CNOP and the MR7 MRS are issued, RNOP on the row bus)" },
+    RuleRow { id: "lb_both", name: "LB(both)", group: "ieee1500", defined_here: false, src: "JESD235D §6.9.2 a (AWORD and DWORD MISR modes cannot be used simultaneously)" },
+    RuleRow { id: "aword_entry", name: "AWORD(entry)", group: "ieee1500", defined_here: false, src: "JESD235D §6.9.2 b (the AWORD MISR modes are entered in precharge power-down / self refresh with CK stopped)" },
+    RuleRow { id: "lb_pl", name: "LB(PL)", group: "ieee1500", defined_here: false, src: "JESD235D §6.9.4.2 (in DWORD Write Register mode only PL = 0 is allowed)" },
     RuleRow { id: "wsp_protocol", name: "WSP(protocol)", group: "ieee1500", defined_here: false, src: "JESD235D §13.2.1 Fig 95 (SelectWIR stable; capture/shift/update strobes not simultaneous); §13.2.2.1 (reserved WIR channel codes)" },
     RuleRow { id: "ca_parity_error", name: "CA parity error (detected)", group: "detect", defined_here: false, src: "JESD235D §6.4.1 Table 36 (AERR high for 1 tCK, tPARAC after the cycle)" },
     RuleRow { id: "dq_parity_error", name: "DQ parity error (detected)", group: "detect", defined_here: false, src: "JESD235D §6.4.2 Table 37 (DERR high for 1 tCK, tPARDQ after the cycle)" },
@@ -1004,6 +1017,12 @@ pub enum Rule {
     tMRSS,
     tUPDMRS,
     tSLREP,
+    tSMISR,
+    tCMISR,
+    lb_cmd,
+    lb_both,
+    aword_entry,
+    lb_pl,
     wsp_protocol,
     ca_parity_error,
     dq_parity_error,
@@ -1113,6 +1132,12 @@ impl Rule {
         Rule::tMRSS,
         Rule::tUPDMRS,
         Rule::tSLREP,
+        Rule::tSMISR,
+        Rule::tCMISR,
+        Rule::lb_cmd,
+        Rule::lb_both,
+        Rule::aword_entry,
+        Rule::lb_pl,
         Rule::wsp_protocol,
         Rule::ca_parity_error,
         Rule::dq_parity_error,

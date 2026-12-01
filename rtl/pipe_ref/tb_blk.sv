@@ -24,6 +24,7 @@ module tb;
   wire [7:0]  final_rate;
   reg  [7:0]  fault;
   integer     f, n_done, finished, hold, expect_fs;
+  reg  [15:0] l0u;
 
   pipe_phy phy (
     .pclk(pclk), .reset_n(reset_n),
@@ -43,12 +44,14 @@ module tb;
     .tx_start_block(tx_start_block), .tx_sync_header(tx_sync_header),
     .rx_data(rx_data), .rx_data_k(rx_data_k), .rx_valid(rx_valid), .rx_data_valid(rx_data_valid), .rx_status(rx_status),
     .rx_elec_idle(rx_elec_idle), .phy_status(phy_status), .rx_start_block(rx_start_block), .rx_sync_header(rx_sync_header), .p2m_message_bus(p2m),
-    .fault(fault), .done(done), .l0_seen(l0_seen), .final_rate(final_rate));
+    .fault(fault), .l0_units(l0u), .done(done), .l0_seen(l0_seen), .final_rate(final_rate));
 
   initial begin
     fault = 8'd0; n_done = 0; finished = 0; hold = 0;
     if ($value$plusargs("BLK_FAULT=%d", f)) fault = f[7:0];
     if ($value$plusargs("HOLD=%d", f)) hold = f;
+    l0u = 16'd40;
+    if ($value$plusargs("L0UNITS=%d", f)) l0u = f[15:0];
     expect_fs = 0;
     if ($value$plusargs("EXPECT_FS=%d", f)) expect_fs = f;
   end
@@ -57,8 +60,8 @@ module tb;
     if (done) n_done = n_done + 1;
     if (!finished && n_done > 200 + hold) begin
       finished = 1;
-      if (viol == 0 && final_rate == MAXR && mac.n_get == (MAXR - 1) * 11 && (MAXR == 1 || (mac.n_eval >= 3 && mac.n_dm >= 2 && mac.n_inv >= 1)) && (hold < 9000 || mac.n_skp >= 2) && (expect_fs == 0 || (mac.tx_pre + mac.tx_cur + mac.tx_post == expect_fs)))
-        $display("BLK E2E PASS: L0 at rate %0d (%s) after equalization over the message bus (GetLocalPresetCoefficients %0d, RxEqEval %0d, TxDeemph %0d, final C-1/C0/C+1 %0d/%0d/%0d, SKP OS in L0 %0d, InvalidRequest %0d), %0d PCLK, checkers clean", final_rate, (MAXR == 1) ? "5.0 GT/s, 8b/10b, no equalization" : (MAXR == 2) ? "8.0 GT/s, 128b/130b" : (MAXR == 3) ? "16.0 GT/s, 128b/130b" : "32.0 GT/s, 128b/130b", mac.n_get, mac.n_eval, mac.n_dm, mac.tx_pre, mac.tx_cur, mac.tx_post, mac.n_skp, mac.n_inv, edges);
+      if (viol == 0 && final_rate == MAXR && mac.n_get == (MAXR - 1) * 11 && (MAXR == 1 || (mac.n_eval >= 3 && mac.n_dm >= 2 && mac.n_inv >= 1)) && (hold < 9000 || mac.n_skp >= 2) && (MAXR != 1 || hold < 9000 || mac.n_skp50 >= 4) && (l0u < 400 || mac.n_skp25 >= 8) && (expect_fs == 0 || (mac.tx_pre + mac.tx_cur + mac.tx_post == expect_fs)))
+        $display("BLK E2E PASS: L0 at rate %0d (%s) after equalization over the message bus (GetLocalPresetCoefficients %0d, RxEqEval %0d, TxDeemph %0d, final C-1/C0/C+1 %0d/%0d/%0d, SKP OS in L0 %0d (8b/10b: %0d at 2.5, %0d at 5.0 GT/s), InvalidRequest %0d), %0d PCLK, checkers clean", final_rate, (MAXR == 1) ? "5.0 GT/s, 8b/10b, no equalization" : (MAXR == 2) ? "8.0 GT/s, 128b/130b" : (MAXR == 3) ? "16.0 GT/s, 128b/130b" : "32.0 GT/s, 128b/130b", mac.n_get, mac.n_eval, mac.n_dm, mac.tx_pre, mac.tx_cur, mac.tx_post, mac.n_skp, mac.n_skp25, mac.n_skp50, mac.n_inv, edges);
       else
         $display("BLK E2E FAIL: viol=%0d final_rate=%0d l0_seen=%0d get=%0d eval=%0d dm=%0d skp=%0d coef=%0d/%0d/%0d", viol, final_rate, l0_seen, mac.n_get, mac.n_eval, mac.n_dm, mac.n_skp, mac.tx_pre, mac.tx_cur, mac.tx_post);
       $finish;

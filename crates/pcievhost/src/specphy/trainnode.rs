@@ -994,7 +994,9 @@ impl TrainNode {
                     continue;
                 }
             }
-            let rx = &self.up_rx.as_ref().unwrap().1[i];
+            // (a partner that was quicker has finished the receive side of the activation already (`up_rx` is gone): its Training Sequences and SDS were all seen)
+            let rx_done = UpRx { run: 16, run2: 16, sds: 2 };
+            let rx = self.up_rx.as_ref().map_or(&rx_done, |r| &r.1[i]);
             let ts = |s: &Self, two: bool| -> Vec<u8> {
                 let t = s.core.l0p_ts(l, two);
                 t.syms_128().to_vec()
@@ -1082,7 +1084,7 @@ impl TrainNode {
                     continue;
                 }
             }
-            let rx = self.up_rx.as_ref().unwrap().1[i].clone();
+            let rx = self.up_rx.as_ref().map_or(UpRx { run: 16, run2: 16, sds: 2 }, |r| r.1[i].clone());
             let mut bytes: Vec<u8> = Vec::with_capacity(16 * nb as usize);
             let mut b = 0;
             while b < nb {
@@ -2088,6 +2090,7 @@ impl TrainNode {
     pub fn clock(&mut self, pins: PinsIn) -> PinsOut {
         self.clock += 1;
         self.rx_ei_mask = pins.elec_idle_in;
+        self.core.rx_idle_mask = pins.elec_idle_in;
         let lut = self.core.lb_lut_lane();
         self.rx_clock(&pins.link_in, (pins.elec_idle_in >> lut.unwrap_or(0)) & 1 != 0);
         if self.core.lb_echo() {
@@ -2474,6 +2477,77 @@ mod tests {
         let (d, u, ids, rw) = retimers_on_the_pins_at_8b10b(2, false);
         assert!(d.core.retimer_present_detected && u.core.retimer_present_detected && d.core.two_retimers_detected && u.core.two_retimers_detected, "two Retimers");
         assert!(rw.iter().all(|&n| n > 8) && ids.iter().all(|i| i.is_empty()), "{rw:?} {ids:?}");
+    }
+
+    /// A x4 Link at 2.5 GT/s through one Retimer on the pins (`FwdLanes`, with or without Lane-to-Lane de-skew) whose input lanes arrive `skew[l]` Symbol Times late (the
+    /// channel skew on the Retimer's Receivers, within LRX-SKEW = 5 Symbol Times at 2.5 GT/s). Returns whether both Ports reached L0 and the forwarded rows of each direction
+    /// (`PHY-RTF-14` is checked on them).
+    fn skewed_lanes_through_a_retimer(skew: [usize; 4], deskew: bool) -> (bool, Vec<([u16; 16], u16)>, Vec<([u16; 16], u16)>) {
+        use super::super::retfwd::{Coding, FwdLanes};
+        use std::collections::VecDeque;
+        let w = 4;
+        let (mut d, mut u) = (TrainNode::new(Cfg::new(Role::Dsp, w, 0)), TrainNode::new(Cfg::new(Role::Usp, w, 0)));
+        let mk = || {
+            let f = FwdLanes::new(w, 24);
+            if deskew { f.with_deskew(Coding::B8b10b, 5) } else { f }
+        };
+        let (mut down, mut up) = (mk(), mk());
+        // the channel: lane l is delayed `skew[l]` Symbol Times on its way into the Retimer
+        let line = |skew: [usize; 4]| -> Vec<VecDeque<(u16, bool)>> { (0..w).map(|l| std::iter::repeat_n((0u16, true), skew[l]).collect()).collect() };
+        let (mut ld, mut lu) = (line(skew), line(skew));
+        let through = |ln: &mut Vec<VecDeque<(u16, bool)>>, p: &PinsOut| -> ([u16; 16], u16) {
+            let (mut r, mut m) = ([0u16; 16], 0u16);
+            for l in 0..w {
+                ln[l].push_back((p.link_out[l], (p.elec_idle_out >> l) & 1 != 0));
+                let (c, i) = ln[l].pop_front().unwrap();
+                r[l] = c;
+                if i {
+                    m |= 1 << l;
+                }
+            }
+            (r, m | 0xfff0)
+        };
+        let (mut dp, mut upn) = (PinsOut { elec_idle_out: 0xffff, ..Default::default() }, PinsOut { elec_idle_out: 0xffff, ..Default::default() });
+        let (mut rd, mut ru) = (vec![], vec![]);
+        let mut ok = false;
+        for _ in 0..200_000u64 {
+            let a = d.clock(PinsIn { link_in: upn.link_out, elec_idle_in: upn.elec_idle_out, rx_detect: 0, not_reset: true });
+            let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out, rx_detect: 0, not_reset: true });
+            let (r, m) = through(&mut ld, &a);
+            let (r1, m1) = down.clock(&r, m);
+            let (r, m) = through(&mut lu, &b);
+            let (r2, m2) = up.clock(&r, m);
+            rd.push((r1, m1));
+            ru.push((r2, m2));
+            dp = PinsOut { link_out: r1, elec_idle_out: m1, ..Default::default() };
+            upn = PinsOut { link_out: r2, elec_idle_out: m2, ..Default::default() };
+            if d.core.is_l0() && u.core.is_l0() && d.core.stats.slots > 400 && u.core.stats.slots > 400 {
+                ok = true;
+                break;
+            }
+        }
+        (ok, rd, ru)
+    }
+
+    #[test]
+    fn skewed_lanes_train_through_a_deskewing_retimer_on_the_pins() {
+        use super::super::retfwd::{check_deskew, Coding};
+        let skew = [0, 5, 2, 4];
+        let (ok, rd, ru) = skewed_lanes_through_a_retimer(skew, true);
+        assert!(ok, "the Link did not reach L0 through the de-skewing Retimer");
+        for rows in [&rd, &ru] {
+            let f = check_deskew(rows, 4, Coding::B8b10b);
+            assert!(f.is_empty(), "{f:?}");
+        }
+        // without the de-skew the Retimer passes the skew on: PHY-RTF-14 in both directions
+        let (_, rd, ru) = skewed_lanes_through_a_retimer(skew, false);
+        for rows in [&rd, &ru] {
+            let ids: Vec<_> = check_deskew(rows, 4, Coding::B8b10b).iter().map(|x| x.0).collect();
+            assert_eq!(ids, vec!["PHY-RTF-14"]);
+        }
+        // no skew, no difference: the Link trains with and without
+        assert!(skewed_lanes_through_a_retimer([0; 4], false).0);
+        assert!(skewed_lanes_through_a_retimer([0; 4], true).0);
     }
 
     #[test]

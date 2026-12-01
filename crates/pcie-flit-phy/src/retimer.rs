@@ -8,8 +8,8 @@
 //! both of its segments (defined here: each Pseudo Port carries the change out at the next SKP OS of its own segment, like any Port; the Pseudo Port
 //! on the segment that faces the requester waits for the electrical idle exit of the lanes to be activated, the other starts at once, 4.2.6.7 p.447).
 //!
-//! Defined here: the elastic store sends IDLE flits until it holds `fill` flits (the retimer latency is not the 64 ns of Table 4-67), and a store that
-//! runs dry afterwards counts `starved` and sends a NOP flit that repeats the last explicit Flit Sequence Number.
+//! The elastic store sends IDLE flits until it holds `fill` flits; `fill` is sized from Tables 4-66 / 4-67 and Equation 4-3 by [`fill_for`] (one flit of nominal fill, 0 when even
+//! that is too much for the limit), and a store that runs dry afterwards counts `starved` and sends a NOP flit that repeats the last explicit Flit Sequence Number (defined here).
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -64,6 +64,60 @@ pub struct PseudoPort {
     core: Rc<RefCell<RetimerCore>>,
     side: Side,
     ready: bool,
+}
+
+/// Symbol Times (per Lane) one flit takes on a Link `lanes` wide: a flit is 256 bytes and a Symbol is a byte on a Lane.
+pub fn flit_symbols(lanes: usize) -> usize {
+    256usize.div_ceil(lanes.max(1))
+}
+
+/// Equation 4-3 of 4.3.9 p.594: the additional latency in Symbol Times the elastic store has for SRIS clock compensation, `2 x ((MPS + 28) / width) / 154` (28 Symbols of TLP overhead,
+/// 154 Symbol Times between SKP Ordered Sets), rounded to the nearest; at x1 it is what Table 4-67 adds to Table 4-66.
+pub fn sris_extra_symbols(mps: u32, width: usize) -> usize {
+    let w = width.max(1);
+    (2 * (mps as usize + 28) + 77 * w) / (154 * w)
+}
+
+/// The latency of the elastic store when it holds `fill` flits: the flit being received completes, and `fill` flits go out before it (Symbol Times).
+pub fn store_latency_symbols(fill: usize, lanes: usize) -> usize {
+    (fill + 1) * flit_symbols(lanes)
+}
+
+/// The nominal fill of the elastic store, in flits, for a Link `lanes` wide at data rate `rate` (index, 2 = 8.0 GT/s .. 5 = 64.0 GT/s, the rates of Flit Mode), with SRIS for `sris_mps`
+/// bytes of Max_Payload_Size or without. Sized from the specification:
+///
+/// * 4.3.8.2 pp.592-593: "Retimer latency shall be less than the following limit" (Table 4-66: 64, 128, 256, 512 Symbol Times at 8.0 .. 64.0 GT/s; with SRIS Table 4-67, 66 .. 310 for
+///   128 .. 4096 bytes). The store may add `fill` whole flits to the one being received: [`store_latency_symbols`] stays below the limit.
+/// * 4.3.9 p.594: "The nominal latency would be 1/2 of the SRIS additional latency, and is the nominal fill of the elastic store" ([`sris_extra_symbols`] at x1, "by default Retimers
+///   configure their nominal fill based on x1 link width, regardless of the actual current link width"): at most 27 Symbol Times, a small part of one flit, so the nominal fill is
+///   one flit for a store that forwards whole flits, and it is not less than that: a store that starts empty runs dry between two flits of a transmitter that is a little faster.
+///
+/// Returns 1 when that fits under the limit, 0 (the flit is forwarded as soon as it is complete) when only that does, and `Err` with the figures when even one flit does not: a
+/// flit of 256 bytes is 256 / `lanes` Symbol Times, a Retimer that waits for it complete cannot be below a limit it reaches (x1 at 32.0 GT/s: 256 against "less than 256").
+pub fn fill_for(rate: u8, lanes: usize, sris_mps: Option<u32>) -> Result<usize, String> {
+    use pcievhost::specphy::retfwd::latency_limit;
+    let limit = latency_limit(rate, sris_mps).ok_or_else(|| format!("Max_Payload_Size {sris_mps:?} is not in Table 4-67"))?;
+    let nominal = sris_mps.map_or(1, |m| (sris_extra_symbols(m, 1) / 2).div_ceil(256).max(1));
+    for fill in (0..=nominal).rev() {
+        if store_latency_symbols(fill, lanes) < limit {
+            return Ok(fill);
+        }
+    }
+    Err(format!("one flit is {} Symbol Times at x{lanes}, the limit at rate {rate} (SRIS {sris_mps:?}) is less than {limit}", flit_symbols(lanes)))
+}
+
+/// A Retimer sized by [`fill_for`].
+pub fn retimer_for(rate: u8, lanes: usize, sris_mps: Option<u32>) -> Result<(PseudoPort, PseudoPort, Rc<RefCell<RetimerCore>>), String> {
+    Ok(retimer(fill_for(rate, lanes, sris_mps)?))
+}
+
+/// The round trip of an L0p Request and its response through `retimers` Retimers with `fill` flits in each elastic store, in nanoseconds: "The round trip delay is 4 times the
+/// specified latency when two Retimers are present" (4.3.8.3 p.592), here 2 x retimers x latency, plus the two flit times of the DLLPs. A Port answers within 1 us, the requester waits 2 us
+/// (4.2.6.7 p.446): the rest, 1 us, is what the Retimers and the flits may take.
+pub fn l0p_round_trip_ns(rate: u8, lanes: usize, fill: usize, retimers: usize) -> f64 {
+    // Symbol Time in ns: 8b/10b 4, 2 ns at 2.5, 5.0 GT/s; 8 bits per Symbol at 8.0 .. 64.0 GT/s: 1, 0.5, 0.25, 0.125
+    let symbol_ns = [4.0, 2.0, 1.0, 0.5, 0.25, 0.125][usize::from(rate).min(5)];
+    2.0 * retimers as f64 * store_latency_symbols(fill, lanes) as f64 * symbol_ns + 2.0 * flit_symbols(lanes) as f64 * symbol_ns
 }
 
 /// A Retimer's two Pseudo Ports and the shared state.

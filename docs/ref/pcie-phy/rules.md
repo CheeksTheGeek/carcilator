@@ -113,3 +113,12 @@ and assert zero violations.
 
 Scope: 8.0 / 16.0 / 32.0 GT/s rules are `PHY-*`, 64.0 GT/s flit-mode rules are `PHY6-*`. Not covered (gaps): the 8b/10b training sets, Modified TS at
 the lane level, retimer parity, Loopback / Compliance patterns.
+| PHY-RTX-01 | 4.3.6 p.569 | A Retimer enters Execution mode Link Equalization only after the Upstream Pseudo Port received two consecutive TS1 (EC = 10b) (`retltssm.rs`: the Retimer's own log, checked by `retltssm::check`) |
+| PHY-RTX-02 | 4.3.7.2.1.2 p.588, 4.3.7.2.2.5 p.590 | At 16.0 GT/s and above the Downstream Pseudo Port sends Retimer Equalization Extend = 1 in its TS1 while the Upstream Pseudo Port is in Phase 2 Active, the Upstream Pseudo Port while the Downstream Pseudo Port is in Phase 3 Active, and 0 otherwise |
+| PHY-RTX-03 | 4.3.7.2.2.4 p.590 | The Upstream Pseudo Port leaves Phase 2 (Passive) for Phase 3 only when the Downstream Pseudo Port has completed (8.0 GT/s) / started (16.0 GT/s and above) Phase 3 Active |
+| PHY-RTX-04 | 4.3.7.2.1.4 p.589, 4.3.7.2.2.5 p.590 | The Downstream Pseudo Port stays in Phase 3 (Passive) and both Pseudo Ports go to Forwarding mode when the Upstream Pseudo Port exits Phase 3 |
+| PHY-RTX-05 | 4.3.7.2.1.2-3 pp.588-589, 4.3.7.2.2.3 and 4.3.7.2.2.5 pp.589-590 | A Pseudo Port times out after 32 ms (Downstream: Phase 2; Upstream: Phase 3) or after 2.5 ms at 8.0 GT/s / 22 ms above (Downstream: Phase 3 Active; Upstream: Phase 2 Active), tolerance -0 / +4 ms, +0.1 ms, +1.0 ms; milliseconds are the model's scaled ones (`MS` slots, defined here) |
+| PHY-RTX-06 | 4.3.7.2.3 p.590 | Force Timeout: both Pseudo Ports send the Electrical Idle Exit pattern for at least 1.0 ms (real time) before the EIOSQ |
+| PHY-RTX-07 | 4.3.7.2.3 p.590 | Force Timeout: when a Receiver of a Pseudo Port receives an EIOS or infers Electrical Idle, the Transmitters of all Lanes of the opposite Pseudo Port send an EIOSQ and go to Electrical Idle |
+| PHY-RTX-08 | 4.3.7.2.3 p.590 | Force Timeout: both Transmitters are in Electrical Idle for at least 6 us before data is forwarded |
+| PHY-RTX-09 | 4.3.7.2.3 p.590, 4.3.3 pp.567-568 | Force Timeout: RT_next_data_rate becomes RT_error_data_rate (2.5 GT/s after the 48 ms timeout) and RT_error_data_rate becomes 2.5 GT/s |

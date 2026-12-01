@@ -336,6 +336,9 @@ pub struct TrainNode {
     /// A deliberate defect of the receiving side of an L0p up-size, for the handshake checker's negative tests: 1 a Port that did not request starts the lanes
     /// without waiting for the electrical idle exit, 2 TS2 before eight TS1 / TS2 were received, 0 none.
     pub l0p_fault: u8,
+    /// A Retimer's controller (`specphy::retltssm`) that decides what this Pseudo Port transmits each slot instead of its own LTSSM stepping on its own: it is given the
+    /// Ordered Sets the lanes received and the core (to adopt into Recovery.Equalization, to set the rate of the codec).
+    pub tap: Option<Box<dyn FnMut(&[Option<RxOs>], &mut Ltssm) -> Vec<TxOs>>>,
 }
 
 /// A width change the node is carrying out at the next SKP Ordered Set (4.2.6.7).
@@ -452,6 +455,7 @@ impl TrainNode {
             up_rx: None,
             l0p_log: vec![],
             l0p_fault: 0,
+            tap: None,
         };
         n.tx_init(0);
         n.rx_init(0);
@@ -1207,7 +1211,10 @@ impl TrainNode {
                 o
             })
             .collect();
-        let tx = self.core.step(&rx, self.clock > 4);
+        let tx = match self.tap.as_mut() {
+            Some(t) => t(&rx, &mut self.core),
+            None => self.core.step(&rx, self.clock > 4),
+        };
         if self.core.is_l0() && !self.was_l0 {
             if let Some(p) = &mut self.port {
                 p.l0();

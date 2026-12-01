@@ -579,6 +579,18 @@ pub struct Ltssm {
     ei_exit: bool,
     ei_exit_seen: bool,
     pub comp_log: Vec<String>,
+    // ---- Retimer Execution mode (4.3.7, `specphy::retltssm`): this Ltssm is a Pseudo Port adopted into Recovery.Equalization
+    /// The Retimer holds this Pseudo Port's Phase 2 Passive / Phase 3 Passive: its request search is done but the phase does not end (4.3.7.2.2.4, 4.3.7.2.1.4).
+    pub rt_hold: bool,
+    /// Retimer Equalization Extend of the TS1 this Pseudo Port transmits (set by the Retimer from the other Pseudo Port's phase, 4.3.7.2.1.2, 4.3.7.2.2.5).
+    pub rt_ree: Option<bool>,
+    /// Adopted by a Retimer: the equalization timeouts are 4.3.7.2's per role, and a timeout is Force Timeout (`rt_timeout`), not Recovery.Speed.
+    pub rt_adopted: bool,
+    /// A deliberate defect for the Retimer's negative tests (`PHY-RTX-05`): the Active phases use the other role's timeout.
+    pub rt_wrong_timeout: bool,
+    pub rt_timeout: bool,
+    rt_done: bool,
+    rt_timeout_slots: u32,
 }
 
 impl Ltssm {
@@ -695,6 +707,13 @@ impl Ltssm {
             ei_exit: false,
             ei_exit_seen: false,
             comp_log: vec![],
+            rt_hold: false,
+            rt_ree: None,
+            rt_adopted: false,
+            rt_wrong_timeout: false,
+            rt_timeout: false,
+            rt_done: false,
+            rt_timeout_slots: 0,
             cfg,
         };
         s.adv_rate = s.cfg.max_rate;
@@ -823,6 +842,56 @@ impl Ltssm {
     /// The other Pseudo Port of this Retimer last received a TS2 with Retimer Present set (it makes this port set Two Retimers Present).
     pub fn rt_other_side(&mut self, retimer_present: bool) {
         self.rt_other = retimer_present;
+    }
+
+    /// A Retimer in Forwarding mode keeps the codec of this Pseudo Port at the rate of the Link (the rate the Ports are at, 4.3.6).
+    pub fn rt_set_rate(&mut self, r: RateIx, flit: bool) {
+        self.rate = r;
+        self.rx_rate = r;
+        self.cfg.flit = flit;
+        self.flit_neg = flit;
+    }
+
+    /// The Retimer enters Execution mode Link Equalization (4.3.5, 4.3.7.2): this Pseudo Port starts Recovery.Equalization in `phase` at `rate` with the Link and
+    /// Lane numbers the Retimer captured (RT_captured_link_number / RT_captured_lane_number) and the FS / LF of the Port it will adjust (stored in Phase 1).
+    pub fn rt_adopt_eq(&mut self, rate: RateIx, link: u8, lanes: &[u8], phase: u8, peer: (u8, u8)) {
+        self.rate = rate;
+        self.rx_rate = rate;
+        self.link_no = link;
+        self.lane_no = lanes.to_vec();
+        self.rt_adopted = true;
+        self.rt_timeout = false;
+        self.rt_hold = false;
+        self.linkup = true;
+        self.enter_eq();
+        self.eq.peer_fs = peer.0;
+        self.eq.peer_lf = peer.1;
+        for e in &mut self.eq_l {
+            e.peer_fs = peer.0;
+            e.peer_lf = peer.1;
+        }
+        if phase != self.eq.phase {
+            self.eq_phase_to(phase);
+        }
+    }
+
+    /// The request search of the phase is complete (the Active phase is over, the Passive one may follow), the Pseudo Port timed out (Force Timeout of the Retimer)
+    /// and the slots it had spent in the phase when it did.
+    pub fn rt_search_done(&self) -> bool {
+        self.rt_done
+    }
+
+    pub fn rt_timed_out(&self) -> bool {
+        self.rt_timeout
+    }
+
+    pub fn rt_slots_in_state(&self) -> u32 {
+        self.rt_timeout_slots
+    }
+
+    /// Recovery.Equalization of an adopted Pseudo Port: its phase.
+    pub fn rt_eq_phase(&self) -> Option<u8> {
+        self.eq_phase()
     }
 
     /// Retimer Present / Two Retimers Present of the last TS2 this port received at 2.5 GT/s.
@@ -2222,7 +2291,10 @@ impl Ltssm {
         t.ec = ec;
         t.precode_on = self.tx_precode && self.rate >= 4;
         // a Pseudo Port in Phase 2 Active (4.3.7.2.1.2): the Retimer's partners wait for two TS1 with the bit clear
-        t.retimer_ext = self.cfg.pseudo_port && self.rate >= 3 && self.rate < 5 && self.cfg.role == Role::Usp && self.eq.phase == 2;
+        t.retimer_ext = match self.rt_ree {
+            Some(v) => v,
+            None => self.cfg.pseudo_port && self.rate >= 3 && self.rate < 5 && self.cfg.role == Role::Usp && self.eq.phase == 2,
+        };
         let cur = self.eq.tx_coef;
         let set = |t: &mut TsMsg, c: Coef| {
             t.pre = c.pre;
@@ -2483,6 +2555,7 @@ impl Ltssm {
         self.runs.iter_mut().for_each(|r| *r = 0);
         self.runs2.iter_mut().for_each(|r| *r = 0);
         self.in_st = 0;
+        self.rt_done = false;
         self.stats.eq_phases[ph as usize] += 1;
         self.eq_log.push(format!("{:?} -> Phase {} (rate {})", self.cfg.role, ph, self.rate));
     }
@@ -2555,15 +2628,17 @@ impl Ltssm {
                 self.runs_from(rx, &|t, _| is_ts(t) && t.ec == 3);
                 if self.runs.iter().all(|&x| x >= 2) {
                     self.eq_phase_to(3);
-                } else if self.in_st > lim2(self) {
+                } else if self.in_st > if self.rt_wrong_timeout { lim3(self) } else { lim2(self) } {
                     return self.eq_fail();
                 }
             }
             (true, _) => {
-                if self.eq_each_request(3, rx) && ext_ok {
+                let done = self.eq_each_request(3, rx) && ext_ok;
+                self.rt_done = done;
+                if done && !self.rt_hold {
                     return self.eq_end();
                 }
-                if self.in_st > lim3(self) {
+                if !(done && self.rt_hold) && self.in_st > if self.rt_wrong_timeout { lim2(self) } else { lim3(self) } {
                     return self.eq_fail();
                 }
             }
@@ -2595,9 +2670,11 @@ impl Ltssm {
                 }
             }
             (false, 2) => {
-                if self.eq_each_request(2, rx) && ext_ok {
+                let done = self.eq_each_request(2, rx) && ext_ok;
+                self.rt_done = done;
+                if done && !self.rt_hold {
                     self.eq_phase_to(3);
-                } else if self.in_st > lim2(self) {
+                } else if !(done && self.rt_hold) && self.in_st > if self.rt_adopted != self.rt_wrong_timeout { lim3(self) } else { lim2(self) } {
                     return self.eq_fail();
                 }
             }
@@ -2619,7 +2696,7 @@ impl Ltssm {
                 self.runs_from(rx, &|t, _| t.kind == TsKind::Ts1 && t.ec == 0);
                 if self.runs.iter().all(|&x| x >= 2) {
                     return self.eq_end();
-                } else if self.in_st > lim3(self) {
+                } else if self.in_st > if self.rt_adopted != self.rt_wrong_timeout { lim2(self) } else { lim3(self) } {
                     return self.eq_fail();
                 }
             }
@@ -2692,6 +2769,13 @@ impl Ltssm {
     fn eq_fail(&mut self) -> Vec<TxOs> {
         self.stats.timeouts += 1;
         self.eq_log.push(format!("{:?} equalization timeout in phase {}", self.cfg.role, self.eq.phase));
+        if self.rt_adopted {
+            // a Retimer's Pseudo Port: the Retimer goes to Force Timeout (4.3.7.2.3); this port keeps its last transmission until it does
+            self.rt_timeout = true;
+            self.rt_timeout_slots = self.in_st;
+            self.in_st = 0;
+            return self.eq_tx();
+        }
         if self.lb_in_eq {
             // "Next state is Loopback.Entry after a 12 / 24 / 48 ms timeout if perform_equalization_for_loopback is 1b"
             return self.lb_eq_exit();

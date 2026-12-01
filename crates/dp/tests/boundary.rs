@@ -124,6 +124,42 @@ fn reply_latency() {
     edge(Rule::ReplyLatency, &[299 * US, 300 * US], &[300 * US + 1], &f);
 }
 
+/// A checker that has read the LTTPR capability field of `n` repeaters (PHY_REPEATER_CNT = 80h >> (n - 1)).
+fn with_lttpr(n: usize) -> T {
+    let mut t = T::new();
+    t.caps(0);
+    let cap = [0x14, 0x1e, 0x80u8 >> (n - 1), 0x55, 4];
+    t.xact(&Req::native_read(0xf0000, 5), &Rep::ack(&cap));
+    t
+}
+
+#[test]
+fn reply_latency_with_lttprs_is_300_us_plus_350_us_per_repeater() {
+    for n in [1usize, 2, 8] {
+        let f = |d: u64| {
+            let mut t = with_lttpr(n);
+            let a = Burst::new(Side::Source, t.t + 20 * US, &Req::native_read(0, 1).to_bytes(), 28, UI_PS);
+            t.c.burst(&a);
+            t.c.burst(&Burst::new(Side::Sink, a.end + d, &Rep::ack(&[0]).to_bytes(), 28, UI_PS));
+            t.has(Rule::ReplyLatency)
+        };
+        let lim = (300 + 350 * n as u64) * US;
+        edge(Rule::ReplyLatency, &[300 * US, lim - 1, lim], &[lim + 1], &f);
+    }
+}
+
+#[test]
+fn request_spacing_with_lttprs_is_3_2_ms_not_400_us() {
+    let f = |gap: u64| {
+        let mut t = with_lttpr(2);
+        let a = Burst::new(Side::Source, t.t + 20 * US, &Req::native_read(0, 1).to_bytes(), 28, UI_PS);
+        t.c.burst(&a);
+        t.c.burst(&Burst::new(Side::Source, a.end + gap, &Req::native_read(0, 1).to_bytes(), 28, UI_PS));
+        t.has(Rule::RequestSpacing)
+    };
+    edge(Rule::RequestSpacing, &[3200 * US, 3200 * US + 1], &[400 * US, 3200 * US - 1], &f);
+}
+
 #[test]
 fn request_spacing() {
     // an unanswered request, the next one `gap` later; after a hot plug the limit is 3.2 ms, afterwards 400 us

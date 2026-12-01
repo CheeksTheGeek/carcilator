@@ -95,6 +95,13 @@ pub struct LinkRx {
     pub sdps: u64,
     /// The secondary data packets received on a 4-lane link, decoded from the Figure 2-42 lane mapping (header, its parity, payload groups of 16 bytes with 4 parity bytes).
     pub sdp_out: Vec<crate::sdp::Sdp>,
+    /// The SDPs of every frame with the scan line they were sent in, for the schedule rules (`sdps::check_frame`): a frame starts at its first vertical blanking line and ends with its
+    /// last active line; line 0 is the first blanking line, the entry's first element the line of the first active line (`active_start`). Derived from the stream: a line is
+    /// one BS sequence, an SDP belongs to the line whose BS sequence it follows.
+    pub frame_sdps: Vec<(u32, Vec<(u32, crate::sdp::Sdp)>)>,
+    fr_lines: u32,
+    fr_active_start: Option<u32>,
+    fr_sdps: Vec<(u32, crate::sdp::Sdp)>,
     pub idle_seqs: u64,
     /// Number of symbols the descrambler of lane 0 considers valid data (statistics).
     pub data_checked: u64,
@@ -162,6 +169,10 @@ impl LinkRx {
             lines: 0,
             sdps: 0,
             sdp_out: vec![],
+            frame_sdps: vec![],
+            fr_lines: 0,
+            fr_active_start: None,
+            fr_sdps: vec![],
             idle_seqs: 0,
             data_checked: 0,
             quiet: 0,
@@ -368,9 +379,8 @@ impl LinkRx {
                             self.msa_done(&rows);
                         } else {
                             self.sdps += 1;
-                            if n == 4
-                                && let Some(s) = decode_sdp4(&rows)
-                            {
+                            if let Some(s) = decode_sdp(n, &rows) {
+                                self.fr_sdps.push((self.fr_lines.saturating_sub(1), s.clone()));
                                 self.sdp_out.push(s);
                             }
                         }
@@ -400,9 +410,30 @@ impl LinkRx {
         self.cur_rows.clear();
     }
 
+    /// A line ended (its BS sequence and VB-ID were received): the frame bookkeeping of the SDP schedule.
+    fn frame_line(&mut self) {
+        match self.kind {
+            Kind::Blank => {
+                if self.fr_active_start.is_some() {
+                    // the first blanking line after the active lines: the frame is complete
+                    let a = self.fr_active_start.take().unwrap_or(0);
+                    self.frame_sdps.push((a, std::mem::take(&mut self.fr_sdps)));
+                    self.fr_lines = 0;
+                }
+            }
+            Kind::Active => {
+                if self.fr_active_start.is_none() {
+                    self.fr_active_start = Some(self.fr_lines);
+                }
+            }
+        }
+        self.fr_lines += 1;
+    }
+
     fn vbid_done(&mut self, cyc: &[[Sym; 4]]) {
         self.st = St::Blank;
         self.prev_blank = self.kind == Kind::Blank;
+        self.frame_line();
         if !self.all_valid() {
             return;
         }
@@ -458,6 +489,10 @@ impl LinkRx {
             self.v(Rule::VbidBits, format!("VB-ID {vb:02x}: {}", m5.join(", ")));
         }
         if nvs {
+            // the Idle Pattern: no frame is under way
+            self.fr_lines = 0;
+            self.fr_active_start = None;
+            self.fr_sdps.clear();
             self.idle_seqs += 1;
             self.a_idx = 0;
             self.b_idx = 0;
@@ -669,23 +704,34 @@ impl LinkRx {
     }
 }
 
-/// Decode a 4-lane secondary data packet from its symbol rows (SS row, HB0..HB3 row, parity row PB0..PB3, then groups of four data rows + one parity row, SE row; DP2 Figure
-/// 2-42: lane `l` carries payload bytes `16 g + 4 l .. +3` of group `g` and the parity byte of those four). `None` if the rows do not have that shape.
-fn decode_sdp4(rows: &[[Sym; 4]]) -> Option<crate::sdp::Sdp> {
-    if rows.len() < 4 || !(rows.len() - 4).is_multiple_of(5) {
+/// Decode a secondary data packet of `n` lanes from its symbol rows: the SS row, the header bytes (`4 / n` rows, byte `n j + l` on lane `l` of row `j`), the header parity bytes
+/// (the same layout), groups of four data rows and one parity row (lane `l` carries payload bytes `4 n g + 4 l .. +3` of group `g` and the parity byte of those four), the SE
+/// row (DP2 Figure 2-42 for four lanes; the 2 and 1 lane rows are the same layout with fewer lanes, defined here), after the nibble de-interleave of Figures 2-48 .. 2-51.
+/// `None` if the rows do not have that shape.
+pub fn decode_sdp(n: usize, rows: &[[Sym; 4]]) -> Option<crate::sdp::Sdp> {
+    let nh = 4 / n.max(1);
+    if n == 0 || n > 4 || rows.len() < 2 + 2 * nh + 5 || !(rows.len() - 2 - 2 * nh).is_multiple_of(5) {
         return None;
     }
-    let body = &rows[1..rows.len() - 1];
-    let hdr: Vec<u8> = body[0].iter().map(|s| s.d).collect();
-    let hp: Vec<u8> = body[1].iter().map(|s| s.d).collect();
+    // undo the nibble interleave of Figures 2-48 .. 2-51 first
+    let mut plain = rows[1..rows.len() - 1].to_vec();
+    crate::sdp::interleave(n, &mut plain, true);
+    let body = &plain[..];
+    let (mut hdr, mut hp) = ([0u8; 4], [0u8; 4]);
+    for j in 0..nh {
+        for l in 0..n {
+            hdr[n * j + l] = body[j][l].d;
+            hp[n * j + l] = body[nh + j][l].d;
+        }
+    }
     let (mut payload, mut ppar) = (vec![], vec![]);
-    for g in body[2..].chunks(5) {
-        for l in 0..4 {
+    for g in body[2 * nh..].chunks(5) {
+        for l in 0..n {
             for r in &g[..4] {
                 payload.push(r[l].d);
             }
             ppar.push(g[4][l].d);
         }
     }
-    Some(crate::sdp::Sdp { header: [hdr[0], hdr[1], hdr[2], hdr[3]], hpar: [hp[0], hp[1], hp[2], hp[3]], payload, ppar })
+    Some(crate::sdp::Sdp { header: hdr, hpar: hp, payload, ppar })
 }

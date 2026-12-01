@@ -27,6 +27,55 @@ fn clean_streams_report_nothing_for_every_lane_count_over_a_pm_interval() {
 }
 
 #[test]
+fn the_link_layer_symbols_come_out_in_order_without_the_fec_codes() {
+    // what the E2E receiver hands to the main-link checker: every cycle that carried link layer codes (the unprotected cycles and the LL codes of the blocks), none of the
+    // sequence, parity, CD_ADJ or FEC_PM cycles
+    for lanes in [1usize, 2, 4] {
+        let mut c = Checker::new(lanes);
+        c.fec.collect_ll = true;
+        trained(&mut c);
+        let mut rd = vec![Rd::Minus; lanes];
+        let p = pad(lanes, 1100, &mut rd);
+        let ll = gen_ll(lanes, blocks_per_pm(lanes) + 2, 9);
+        let st = build_stream(lanes, &ll, true, false, &mut rd, FecFault::None);
+        push(&mut c, &concat(p, st), 0);
+        let out: Vec<Vec<(u8, bool)>> = c.fec.ll_out.drain(..).collect();
+        assert_eq!(out.len(), 1100 + ll[0].len(), "{lanes} lanes");
+        assert!(out[..1100].iter().all(|cy| cy.iter().all(|&s| s == (0, false))));
+        for (i, cy) in out[1100..].iter().enumerate() {
+            for l in 0..lanes {
+                assert_eq!(cy[l], ll[l][i], "{lanes} lanes, lane {l}, LL code {i}");
+            }
+        }
+        assert_eq!(c.fec.blocks as usize, blocks_per_pm(lanes) + 2);
+        assert_eq!(c.fec.counters, [Counters::default(); 4], "clean");
+        assert_eq!(finish(c), none());
+    }
+}
+
+#[test]
+fn a_bit_error_in_an_ll_code_is_counted_as_corrected_by_the_decoder_of_its_lane() {
+    for lanes in [2usize, 4] {
+        let mut c = Checker::new(lanes);
+        trained(&mut c);
+        let mut rd = vec![Rd::Minus; lanes];
+        let p = pad(lanes, 1100, &mut rd);
+        let ll = gen_ll(lanes, 3, 5);
+        let mut st = build_stream(lanes, &ll, true, false, &mut rd, FecFault::None);
+        // block 1, LL code 10 of lane 0: one bit of the code group changes on the wire
+        let at = sequence_len(lanes) + ll_per_block(lanes) + par_per_block(lanes) + 10;
+        st[0][at] ^= 1 << 4;
+        push(&mut c, &concat(p, st), 0);
+        let k = c.fec.counters;
+        assert_eq!(k[0].corrected_bit, 1, "{lanes} lanes");
+        assert_eq!(k[0].corrected_block, 1);
+        assert_eq!((k[0].uncorrected_block, k[0].parity_block, k[0].parity_bit), (0, 0, 0));
+        assert_eq!(k[1], Counters::default(), "the other lane of the pair");
+        assert_eq!(finish(c), [Rule::FecParity].into_iter().collect(), "the parity the receiver derives from the changed code differs from the one sent");
+    }
+}
+
+#[test]
 fn an_enable_disable_enable_cycle_with_the_guard_between_is_clean() {
     let lanes = 2;
     let mut c = Checker::new(lanes);

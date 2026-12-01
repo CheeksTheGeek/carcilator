@@ -14,7 +14,7 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use hdmi::checker::{CheckCfg, Checker, LinkMode};
 use hdmi::sink::Sink;
 use hdmi::infoframe::Vsi;
-use hdmi::source::{default_gamut, default_pixel, default_pixel_422, default_sample, default_spd};
+use hdmi::source::{default_acp, default_gamut, default_isrc, default_mpeg, default_pixel, default_pixel_422, default_sample, default_spd};
 
 pub struct HdmiLinkSink {
     sink: Sink,
@@ -45,6 +45,17 @@ pub struct HdmiLinkSink {
     vsi_ext: u8,
     gamut: bool,
     spd: bool,
+    /// MPEG Source InfoFrame, ACP and ISRC packets the source is configured to send; `ai`: the Sink's Supports_AI (the ACP / ISRC packets are expected only then).
+    mpeg: bool,
+    acp: bool,
+    isrc: bool,
+    ai: bool,
+    /// 1: the sink's E-EDID changes to a DVI sink at the epoch step, 2: to an HDMI sink (the source restarts: `epoch` input); `prev`: (hdmi_mode, frames) of the epochs left behind.
+    switch: u8,
+    epoch: u64,
+    i_epoch: usize,
+    cfg: CheckCfg,
+    prev: Vec<(bool, usize)>,
     clocks: u64,
 }
 
@@ -66,10 +77,13 @@ impl Foreign for HdmiLinkSink {
             cc.nominal_n = Some(param(init, "NOM_N", 4096) as u32);
         }
         cc.avi_required = param(init, "AVI_REQ", 1) != 0;
+        let ai = param(init, "AI", 0) != 0;
+        cc.supports_ai = Some(ai);
         let ev = param(init, "EXPECT_VIC", -1);
         HdmiLinkSink {
             sink: Sink::new(),
-            chk: Checker::new(cc),
+            chk: Checker::new(cc.clone()),
+            cfg: cc,
             rep: Reporter::new(init),
             started: false,
             done: false,
@@ -94,6 +108,14 @@ impl Foreign for HdmiLinkSink {
             vsi_ext: param(init, "VSI_EXT", 0) as u8,
             gamut: param(init, "GAMUT", 0) != 0,
             spd: param(init, "SPD", 0) != 0,
+            mpeg: param(init, "MPEG", 0) != 0,
+            acp: param(init, "ACP", 0) != 0,
+            isrc: param(init, "ISRC", 0) != 0,
+            ai,
+            switch: param(init, "SWITCH", 0) as u8,
+            epoch: 0,
+            i_epoch: idx_in(init, "epoch"),
+            prev: Vec::new(),
             clocks: 0,
         }
     }
@@ -113,6 +135,22 @@ impl Foreign for HdmiLinkSink {
             if self.started {
                 let t = [(io.input_u64(self.ch[0]) & 0x3FF) as u16, (io.input_u64(self.ch[1]) & 0x3FF) as u16, (io.input_u64(self.ch[2]) & 0x3FF) as u16];
                 let t = if x { [0x155, 0x155, 0x155] } else { t };
+                let ep = io.input_u64(self.i_epoch);
+                if self.switch != 0 && ep & 8 != 0 {
+                    // the source is held in reset for the restart: nothing to judge
+                    io.set_output(self.o_viol, self.rep.total.min(0xFFFF_FFFF));
+                    return;
+                }
+                if ep != self.epoch && self.switch != 0 {
+                    // the source restarted for the other kind of sink: judge the epoch left behind, then start a fresh checker and sink in the new mode
+                    self.epoch = ep;
+                    self.prev.push((self.sink.hdmi_mode, self.sink.frames_done()));
+                    self.cfg.mode = if self.switch == 1 { LinkMode::Dvi } else { LinkMode::Hdmi };
+                    self.cfg.avi_required = self.switch == 2;
+                    self.chk = Checker::new(self.cfg.clone());
+                    self.sink = Sink::new();
+                    self.printed = 0;
+                }
                 let now = io.time();
                 self.chk.step(now, t);
                 self.sink.step(t);
@@ -125,7 +163,7 @@ impl Foreign for HdmiLinkSink {
                     self.rep.violation(io, "HDMI", id, &line);
                     let _ = &name;
                 }
-                if self.sink.frames_done() >= self.frames_wanted {
+                if self.sink.frames_done() >= self.frames_wanted && (self.switch == 0 || self.epoch != 0) {
                     self.done = true;
                     self.conclude(io);
                 }
@@ -206,6 +244,7 @@ impl HdmiLinkSink {
             }
         }
         if let Some(v) = self.expect_vic
+            && s.hdmi_mode
             && s.avi.map(|a| a.vic) != Some(v)
         {
             why.push(format!("AVI VIC {:?}, expected {v}", s.avi.map(|a| a.vic)));
@@ -232,6 +271,25 @@ impl HdmiLinkSink {
         if self.spd && (spd_n == 0 || s.infoframes.iter().filter(|p| p.hb[0] == 0x83).any(|p| *p != default_spd())) {
             why.push(format!("SPD InfoFrame: {spd_n} received, none or not the expected one"));
         }
+        let mpeg_n = s.infoframes.iter().filter(|p| p.hb[0] == 0x85).count();
+        if self.mpeg && (mpeg_n == 0 || s.infoframes.iter().filter(|p| p.hb[0] == 0x85).any(|p| *p != default_mpeg())) {
+            why.push(format!("MPEG Source InfoFrame: {mpeg_n} received, none or not the expected one"));
+        }
+        let (isrc_a, isrc_b) = default_isrc();
+        let want_acp = self.acp && self.ai;
+        let want_isrc = self.isrc && self.ai;
+        if (want_acp && (s.acp.is_empty() || s.acp.iter().any(|p| *p != default_acp()))) || (!want_acp && !s.acp.is_empty()) {
+            why.push(format!("ACP: {} packets, expected {}", s.acp.len(), if want_acp { "the default ones" } else { "none" }));
+        }
+        if (want_isrc && (s.isrc.len() < 2 || s.isrc.chunks(2).any(|c| c.len() == 2 && (c[0] != isrc_a || c[1] != isrc_b)))) || (!want_isrc && !s.isrc.is_empty()) {
+            why.push(format!("ISRC: {} packets, expected {}", s.isrc.len(), if want_isrc { "ISRC1 / ISRC2 pairs" } else { "none" }));
+        }
+        if self.switch != 0 {
+            let ok = self.prev.len() == 1 && self.prev[0].1 >= 2 && self.prev[0].0 == (self.switch == 1) && s.hdmi_mode == (self.switch == 2);
+            if !ok {
+                why.push(format!("mode switch {}: epochs left behind (hdmi_mode, frames) {:?}, final hdmi_mode {}", self.switch, self.prev, s.hdmi_mode));
+            }
+        }
         if self.gamut && (s.gamut.is_empty() || s.gamut.iter().any(|p| *p != default_gamut())) {
             why.push(format!("Gamut Metadata: {} packets, none or not the expected one", s.gamut.len()));
         }
@@ -242,7 +300,7 @@ impl HdmiLinkSink {
             // reported as rules by the checker; counted here for the line
         }
         let counters = format!(
-            "frames={} islands={} packets={} audio_pk={} audio_samples={} acr={} gcp={} infoframes={} hdmi_mode={} pix_compared={} pix_mismatch={} spd={} gamut={} depth={} clocks={}",
+            "frames={} islands={} packets={} audio_pk={} audio_samples={} acr={} gcp={} infoframes={} hdmi_mode={} pix_compared={} pix_mismatch={} spd={} gamut={} mpeg={} acp={} isrc={} switches={} depth={} clocks={}",
             s.frames_done(),
             s.counts.islands,
             s.counts.packets,
@@ -256,6 +314,10 @@ impl HdmiLinkSink {
             bad_px,
             spd_n,
             s.gamut.len(),
+            mpeg_n,
+            s.acp.len(),
+            s.isrc.len(),
+            self.prev.len(),
             s.depth().bpc() * 3,
             self.clocks
         );

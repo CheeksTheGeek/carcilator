@@ -31,6 +31,11 @@ pub enum C {
 
 pub const MTP_LEN: usize = 64;
 pub const MTPS_PER_FRAME: usize = 1024;
+
+/// Link symbol cycles of one Link Layer frame: the LLCP (four cycles) and the MTPs (DP2 2.7.2).
+pub fn frame_len() -> usize {
+    4 + crate::mutation::limu("V_mtps", MTPS_PER_FRAME as u64) as usize * crate::mutation::limu("V_mtp_len", MTP_LEN as u64) as usize
+}
 pub const HW: usize = 32;
 pub const VH: usize = 6;
 pub const VT: usize = 9;
@@ -214,8 +219,8 @@ pub fn check_frame(c: &[C], slots: usize, pixel_rate_hz: u64, audio_fs_hz: u64) 
         }
     };
     // V1: the LLCP and the frame length
-    if c.len() != 4 + MTPS_PER_FRAME * MTP_LEN {
-        add(Rule::LinkFrame128, format!("a Link Layer frame has {} link symbol cycles, expected {}", c.len(), 4 + MTPS_PER_FRAME * MTP_LEN));
+    if c.len() != frame_len() {
+        add(Rule::LinkFrame128, format!("a Link Layer frame has {} link symbol cycles, expected {}", c.len(), frame_len()));
         return v;
     }
     match (c[0], c[1], c[2], c[3]) {
@@ -229,26 +234,27 @@ pub fn check_frame(c: &[C], slots: usize, pixel_rate_hz: u64, audio_fs_hz: u64) 
     let body = &c[4..];
     // V2: unallocated time slots carry zero data link symbols
     for (i, s) in body.iter().enumerate() {
-        if i % MTP_LEN >= slots && *s != C::Data([0; 4]) {
+        if i % crate::mutation::limu("V_mtp_len", MTP_LEN as u64) as usize >= slots && *s != C::Data([0; 4]) {
             add(Rule::UnallocatedZero128, format!("MTP {} slot {}: {s:08x?} in an unallocated time slot", i / MTP_LEN, i % MTP_LEN));
             break;
         }
     }
     // the stream: the allocated slots in order
     let st: Vec<C> = body.iter().enumerate().filter(|(i, _)| i % MTP_LEN < slots).map(|(_, s)| *s).collect();
+    let ctl_at = |i: usize| st.get(i).copied();
     let mut i = 0;
     let mut y = 0usize;
     while i < st.len() && st[i] != C::Ctl(ctl::AVF) && y < VT {
         if y < VH {
-            if st[i] != C::Ctl(ctl::BE) {
-                add(Rule::PixelPacking128, format!("line {y} does not start with BE: {:?}", st[i]));
+            if ctl_at(i) != Some(C::Ctl(ctl::BE)) {
+                add(Rule::PixelPacking128, format!("line {y} does not start with BE: {:?}", ctl_at(i)));
                 return v;
             }
             i += 1;
             let n = (HW / 4 * 3).div_ceil(4);
             for s in 0..n {
-                let C::Data(w) = st[i] else {
-                    add(Rule::PixelPacking128, format!("line {y}: control symbol {:?} in the pixel data (symbol {s} of {n})", st[i]));
+                let Some(C::Data(w)) = ctl_at(i) else {
+                    add(Rule::PixelPacking128, format!("line {y}: no data link symbol in the pixel data (symbol {s} of {n}): {:?}", ctl_at(i)));
                     return v;
                 };
                 for (l, wl) in w.iter().enumerate() {
@@ -274,7 +280,7 @@ pub fn check_frame(c: &[C], slots: usize, pixel_rate_hz: u64, audio_fs_hz: u64) 
         }
         i += 1;
         // packets in the blanking
-        while i < st.len() && st[i] == C::Ctl(ctl::SS) {
+        while ctl_at(i) == Some(C::Ctl(ctl::SS)) {
             let j = st[i..].iter().position(|s| *s == C::Ctl(ctl::SE)).map_or(st.len(), |p| i + p);
             packet(&st[i..=j.min(st.len() - 1)], pixel_rate_hz, audio_fs_hz, &mut add);
             i = j + 1;
@@ -288,7 +294,7 @@ pub fn check_frame(c: &[C], slots: usize, pixel_rate_hz: u64, audio_fs_hz: u64) 
 }
 
 fn packet(p: &[C], pixel_rate_hz: u64, audio_fs_hz: u64, add: &mut dyn FnMut(Rule, String)) {
-    let within = |got: u64, want: u64| got.abs_diff(want) * 100 <= want * u64::from(crate::mutation::limu("V_pct", 1) as u32);
+    let within = |got: u64, want: u64| got.abs_diff(want) * 100 <= want * crate::mutation::limu("V_pct", 1);
     if p.len() == 6 && p[1] == C::Ctl(ctl::SS) {
         // MSA: VFREQ[47:0] within 1 %
         if let (C::Data(d0), C::Data(d1)) = (p[2], p[3]) {
@@ -323,7 +329,7 @@ fn packet(p: &[C], pixel_rate_hz: u64, audio_fs_hz: u64, add: &mut dyn FnMut(Rul
         return;
     }
     // data symbols come in (data, parity) pairs; the parity symbol is zero
-    for (k, s) in p[2..p.len() - 1].iter().enumerate() {
+    for (k, s) in p.get(2..p.len().saturating_sub(1)).unwrap_or(&[]).iter().enumerate() {
         if k % 2 == 1 && *s != C::Data([0; 4]) {
             add(Rule::SdpMapping128, format!("RS(15,13) parity position symbol {k} is {s:08x?}, not zero"));
         }

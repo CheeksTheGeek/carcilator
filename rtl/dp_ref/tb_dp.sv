@@ -32,6 +32,17 @@ module tb;
   parameter integer SDP       = 0;          // 1: the source sends a secondary data packet per frame (4 lanes)
   parameter integer MST       = 0;          // 1: two MST streams after training (sideband, VC payload table, ACT, time slots)
   parameter integer PROBE     = 0;         // 1: the source probes the DPCD (read-only write, unsupported read, SINK_COUNT read)
+  parameter integer VIDEO     = 0;         // 1 (CODING = 1): the source sends 128b/132b Link Layer frames of video after training; the sink compares every frame bit-exactly
+  parameter integer VSLOTS    = 32;        // time slots of that stream per MTP
+  parameter integer LFRAMES   = 3;         // Link Layer frames the sink verifies before PASS
+  parameter integer FEC       = 0;         // 1 (8b/10b): the source sends 10-bit code groups with the FEC of DP2 3.5.1.5; the sink checks parity, FEC_PM and the sequences
+  parameter integer FECBLKS   = 512;       // interleaved FEC blocks before FEC_DECODE_DIS
+  parameter integer MSTVID    = 0;         // 1 (MST = 1): the VC payloads carry video
+  parameter integer MSTECF    = 0;         // MST: ECFs (1: fixed location, 2: and in front of the ACT)
+  parameter integer MSTMTPS   = 300;       // verified MTPs before PASS
+  parameter integer LTTPR     = 0;         // LTTPRs in the chain between the source (LTTPR-aware when > 0) and the sink; 0: none
+  parameter integer LTTPR_US  = 100;       // AUX delay every repeater adds (us)
+  parameter integer LTTPR_RDI = 0;         // TRAINING_AUX_RD_INTERVAL_PHY_REPEATERx of every repeater (4 ms units)
   parameter longint WATCH_CYC = 400000000;
 
   logic lclk = 1'b0;
@@ -51,18 +62,20 @@ module tb;
   wire [31:0] ml_d, ml_w0, ml_w1, ml_w2, ml_w3;
   wire [3:0] ml_k, ml_cdiv;
   wire [15:0] ml_cdi;
+  wire [39:0] ml_c;
+  wire ml_cv;
   wire [15:0] tx_vs, tx_pe;
   wire mst_mtp;
   wire aux_o, aux_oe, aux_rx, aux_rx_oe, hpd, failed;
 
   dp_sink #(.LANES(LANES), .CODING(CODING), .SINK_RATE(SINK_RATE), .SINK_LANES(SINK_LANES), .CR_MAX_RATE(CR_MAX_RATE), .EQ_MAX_RATE(EQ_MAX_RATE), .EQ_MAX_LANES(EQ_MAX_LANES),
             .NEED_VS(NEED_VS), .NEED_PE(NEED_PE), .RD_INTERVAL(RD_INTERVAL), .TPS3(TPS3), .TPS4(TPS4), .FRAMES(FRAMES), .HPD_US(HPD_US), .REPLY_US(REPLY_US),
-            .IDLE_SYNCS(IDLE_SYNCS), .RATES128(RATES128), .SDP(SDP), .MST(MST)) sink (
-    .lclk(lclk), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv),
+            .IDLE_SYNCS(IDLE_SYNCS), .RATES128(RATES128), .SDP(SDP), .MST(MST), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .LFRAMES(LFRAMES), .FEC(FEC), .FECBLKS(FECBLKS), .LTTPR(LTTPR), .LTTPR_US(LTTPR_US), .LTTPR_RDI(LTTPR_RDI), .MSTVID(MSTVID), .MSTMTPS(MSTMTPS)) sink (
+    .lclk(lclk), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv), .ml_c(ml_c), .ml_cv(ml_cv),
     .tx_vs(tx_vs), .tx_pe(tx_pe), .mst_mtp(mst_mtp), .aux_tx(aux_o), .aux_tx_oe(aux_oe), .aux_rx(aux_rx), .aux_rx_oe(aux_rx_oe), .hpd(hpd));
 
-  dp_src #(.LANES(LANES), .CODING(CODING), .MAXRATE(RATE), .SYM_PS(SYM_PS), .IDLE_LEN(IDLE_LEN), .SDP(SDP), .MST(MST), .PROBE(PROBE)) src (
-    .lclk(lclk), .fault(fault), .hpd(hpd), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv),
+  dp_src #(.LANES(LANES), .CODING(CODING), .MAXRATE(RATE), .SYM_PS(SYM_PS), .IDLE_LEN(IDLE_LEN), .SDP(SDP), .MST(MST), .PROBE(PROBE), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .FEC(FEC), .FECBLKS(FECBLKS), .LTTPR(LTTPR), .MSTVID(MSTVID), .MSTECF(MSTECF)) src (
+    .lclk(lclk), .fault(fault), .hpd(hpd), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv), .ml_c(ml_c), .ml_cv(ml_cv),
     .tx_vs(tx_vs), .tx_pe(tx_pe), .mst_mtp(mst_mtp), .aux_o(aux_o), .aux_oe(aux_oe), .aux_i(aux_rx), .aux_ie(aux_rx_oe), .failed(failed));
 
   longint cycles = 0;

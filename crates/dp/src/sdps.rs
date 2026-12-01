@@ -110,6 +110,16 @@ pub fn e2e_sdp() -> Sdp {
     infoframe_v12(0, 4, &p.try_into().expect("28 bytes"))
 }
 
+/// The Audio_TimeStamp SDP of the E2E source for 48 kHz audio on a link of symbol clock `ls_hz` (Maud / Naud of Table 2-100): the 24 payload bytes zero padded to 32 so that the
+/// SDP fills whole four-lane groups of rows (defined here).
+pub fn e2e_audio_ts(ls_hz: u64) -> Sdp {
+    let (maud, naud) = audio_ts_values(48_000, ls_hz);
+    let mut p = vec![0u8; 32];
+    p[..3].copy_from_slice(&[(maud >> 16) as u8, (maud >> 8) as u8, maud as u8]);
+    p[4..7].copy_from_slice(&[(naud >> 16) as u8, (naud >> 8) as u8, naud as u8]);
+    Sdp::new([0, ty::AUDIO_TIMESTAMP, 0x17, 0x12 << 2], &p)
+}
+
 /// The header of an SDP against Tables 2-97 .. 2-125 (DP-Q1): defined type, the fixed header fields of the type and zero reserved bits.
 pub fn check_header(h: [u8; 4]) -> Vec<(Rule, String)> {
     let mut bad = vec![];

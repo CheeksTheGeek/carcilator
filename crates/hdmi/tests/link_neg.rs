@@ -283,7 +283,7 @@ fn build(r: Rule, bad: bool) -> (Vec<Triple>, CheckCfg) {
             }
             one(p)
         }
-        Rule::InfoFrameType => one(Packet::infoframe(if bad { 0x86 } else { 0x85 }, 1, &[1, 2, 3])),
+        Rule::InfoFrameType => one(if bad { Packet::infoframe(0x87, 1, &[1, 2, 3]) } else { Packet::infoframe(0x83, 1, &[1, 2, 3]) }),
         Rule::InfoFrameChecksum => {
             let mut p = avi_pkt();
             if bad {
@@ -292,7 +292,7 @@ fn build(r: Rule, bad: bool) -> (Vec<Triple>, CheckCfg) {
             one(p)
         }
         Rule::InfoFrameLength => {
-            let mut p = Packet::infoframe(0x85, 1, &[7; 27]);
+            let mut p = Packet::infoframe(0x83, 1, &[7; 27]);
             if bad {
                 p.hb[2] = 28;
             }
@@ -317,6 +317,21 @@ fn build(r: Rule, bad: bool) -> (Vec<Triple>, CheckCfg) {
             one(p)
         }
         Rule::GamutFormat => one(Packet::gamut(false, true, if bad { 5 } else { 0 }, 3, 3, 3, &[1; 28])),
+        Rule::MpegIfFormat => one(if bad { Packet::infoframe(hdmi::packet::ty::IF_MPEG, 2, &[0, 0, 0, 0, 0x11, 0, 0, 0, 0, 0]) } else { hdmi::source::default_mpeg() }),
+        Rule::AcpFormat => one(if bad { Packet::acp(1, &[0, 7, 0]) } else { hdmi::source::default_acp() }),
+        Rule::IsrcFormat => {
+            let (a, b) = hdmi::source::default_isrc();
+            let a = if bad { Packet::isrc1(true, true, 3, &[0; 16]) } else { a };
+            pk_stream(&[a, b])
+        }
+        Rule::IsrcSequence => {
+            let (a, b) = hdmi::source::default_isrc();
+            if bad { pk_stream(&[a, avi_pkt()]) } else { pk_stream(&[a, b]) }
+        }
+        Rule::AiRequired => {
+            cc.supports_ai = Some(!bad);
+            one(hdmi::source::default_acp())
+        }
         Rule::AudioParity => {
             let mut p = audio_pkt(false, [false; 4], 2);
             if bad {

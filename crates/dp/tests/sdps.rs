@@ -101,3 +101,75 @@ fn a_vsc_with_a_matching_revision_and_byte_count_is_clean() {
     assert_eq!(check_header(vsc(4, 0x0c, &[0; 32]).header).len(), 1);
     let _ = Rule::SdpHeader;
 }
+
+#[test]
+fn sdp_rows_round_trip_on_one_two_and_four_lanes() {
+    use dp::rx::decode_sdp;
+    let e = dp::sdps::e2e_sdp();
+    let t = dp::sdps::e2e_audio_ts(270_000_000);
+    for s in [&e, &t] {
+        assert_eq!(s.payload.len() % 8, 0);
+        for lanes in [1usize, 2, 4] {
+            let rows = dp::sdp::rows(lanes, s);
+            // 4 lanes: SS + HB + PB + 2 x 5 + SE = 14 rows, 2 lanes: 26, 1 lane: 50
+            assert_eq!(rows.len(), [0usize, 50, 26, 0, 14][lanes], "{lanes} lanes");
+            let back = decode_sdp(lanes, &rows).expect("decodes");
+            assert_eq!(&back, s, "{lanes} lanes");
+            // rows that are not a whole number of groups, or too short, do not decode and never panic
+            assert!(decode_sdp(lanes, &rows[..rows.len() - 1]).is_none());
+            assert!(decode_sdp(lanes, &rows[..2]).is_none());
+        }
+    }
+    assert!(decode_sdp(0, &[]).is_none());
+    assert!(decode_sdp(3, &dp::sdp::rows(4, &e)).is_none() || decode_sdp(3, &dp::sdp::rows(4, &e)).is_some());
+}
+
+/// DP2 Figures 2-48 .. 2-51: the nibble interleave, from the figures' own nibble names (nbXY: nibble Y of code-word X, the low nibble of a byte is the even one).
+#[test]
+fn nibble_interleave_follows_the_figures() {
+    use dp::sdp::interleave;
+    use dp::sym::Sym;
+    let row = |v: u8| [Sym::d(v), Sym::d(0), Sym::d(0), Sym::d(0)];
+    // Figures 2-48 / 2-50 (4 and 2 lanes): lane 0 sends nb00 low + nb11 high, lane 1 sends nb10 low + nb01 high
+    let mut b = vec![[Sym::d(0x4A), Sym::d(0x7C), Sym::d(0x12), Sym::d(0x34)]];
+    interleave(4, &mut b, false);
+    assert_eq!([b[0][0].d, b[0][1].d, b[0][2].d, b[0][3].d], [0x7A, 0x4C, 0x32, 0x14]);
+    interleave(4, &mut b, true);
+    assert_eq!([b[0][0].d, b[0][1].d, b[0][2].d, b[0][3].d], [0x4A, 0x7C, 0x12, 0x34]);
+    // Figure 2-51 (header, 1 lane): HB0 = nb01 nb00, p00 p01, HB1 = nb09 nb08, p02 p03 leave as nb00 nb08 p00 p02 nb09 nb01 p03 p01
+    // nb00 = 1, nb01 = 2, nb08 = 3, nb09 = 4, p00 = 5, p01 = 6, p02 = 7, p03 = 8; rows: HB0 HB1 HB2 HB3 P0 P1 P2 P3
+    let mut b: Vec<[Sym; 4]> = [0x21u8, 0x43, 0, 0, 0x65, 0x87, 0, 0].iter().map(|v| row(*v)).collect();
+    let orig = b.clone();
+    interleave(1, &mut b, false);
+    let nibbles: Vec<u8> = b[..4].iter().flat_map(|r| [r[0].d & 0xF, r[0].d >> 4]).collect();
+    assert_eq!(nibbles, [1, 3, 5, 7, 4, 2, 8, 6]);
+    interleave(1, &mut b, true);
+    assert_eq!(b, orig);
+    // Figure 2-49 (payload, 1 lane): two code-words of five bytes (header rows first) leave as lo(a0) lo(b0) .. lo(a4) lo(b4) lo..: nibble order lo(a) lo(b) x5, then hi(b) hi(a) x5
+    let mut b: Vec<[Sym; 4]> = (0..18u8).map(|i| row(i.wrapping_mul(0x11).wrapping_add(0x03) ^ 0x5A)).collect();
+    let orig = b.clone();
+    interleave(1, &mut b, false);
+    let (a, bb) = (|k: usize| orig[8 + k][0].d, |k: usize| orig[13 + k][0].d);
+    let nib: Vec<u8> = b[8..18].iter().flat_map(|r| [r[0].d & 0xF, r[0].d >> 4]).collect();
+    let mut want = vec![];
+    for k in 0..5 {
+        want.extend([a(k) & 0xF, bb(k) & 0xF]);
+    }
+    for k in 0..5 {
+        want.extend([bb(k) >> 4, a(k) >> 4]);
+    }
+    assert_eq!(nib, want);
+    interleave(1, &mut b, true);
+    assert_eq!(b, orig);
+}
+
+#[test]
+fn the_audio_timestamp_example_matches_the_link_rate() {
+    // 48 kHz audio: Maud 512, Naud = f_LS / 48 kHz (Table 2-100)
+    for (ls, naud) in [(162_000_000u64, 3375u32), (270_000_000, 5625), (540_000_000, 11250), (810_000_000, 16875)] {
+        let t = dp::sdps::e2e_audio_ts(ls);
+        assert_eq!(dp::sdps::parse_audio_timestamp(&t), Some((512, naud)));
+        assert!(dp::sdps::check_audio_ts(&t, 48_000, ls).is_empty());
+        assert!(!dp::sdps::check_audio_ts(&t, 48_000, ls * 2).is_empty());
+    }
+}

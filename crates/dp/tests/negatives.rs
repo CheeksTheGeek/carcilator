@@ -2,6 +2,7 @@
 //! One negative test per rule: a deliberately defective stream must be reported by exactly that rule's ID and by nothing else. `neg` is an exhaustive `match` over `Rule`, so a rule
 //! without a negative test cannot exist.
 
+mod branch_neg;
 mod fec_neg;
 mod lttpr_neg;
 mod sdps_neg;
@@ -10,6 +11,7 @@ mod v128neg;
 use dp::Rule;
 use dp::aux::{self, Burst, Req, Side, UI_PS};
 use dp::c128::Fault128;
+use dp::branch::BranchFault;
 use dp::chk::Checker;
 use dp::link::Link;
 use dp::lt::{Io, LtFault, SrcCfg};
@@ -129,6 +131,7 @@ fn mstf(f: MstFault, program: bool) -> BTreeSet<Rule> {
     let mut c = hpd_chk();
     let mut e = MstEnc::new();
     e.fault = f;
+    e.ecf = Some(0x1122_3344_5566_7788);
     e.stage(&[(1, 1, 10), (2, 11, 5)]);
     if program {
         for a in e.programmed.clone() {
@@ -402,6 +405,24 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         Rule::SidebandCrc4 => sb(1),
         Rule::SidebandCrc8 => sb(2),
         Rule::SidebandFraming => sb(3),
+        Rule::RsParity128 | Rule::RsBlockLayout => {
+            use dp::fec128::{Cfg, Fec128Fault, Item, check_frame, encode_frame};
+            let f = if r == Rule::RsParity128 { Fec128Fault::BadParity } else { Fec128Fault::BadPad };
+            let cfg = Cfg { fault: f, ..Default::default() };
+            let mut syms: Vec<u32> = (0..384u32).map(|i| i.wrapping_mul(0x9e37_79b9)).collect();
+            syms[380] = 0x5444_4444;
+            let items: Vec<Item> = encode_frame(&cfg, &[false; 96], &syms);
+            check_frame(&cfg, &items, &|w| w == 0x5444_4444).0.into_iter().map(|x| x.0).collect()
+        }
+        Rule::EcfFraming => mstf(MstFault::EcfCopy, true),
+        Rule::MstVideo => {
+            let mut f = dp::mstvid::frame(1);
+            f[40] = Slot::Data(0xff);
+            let v = dp::mstvid::check_frame(1, &f);
+            v.into_iter().map(|x| x.0).collect()
+        }
+        Rule::BranchPayload => branch_neg::run(BranchFault::WrongPort).0,
+        Rule::BranchRad => branch_neg::run(BranchFault::RadNotShifted).0,
         Rule::PbnSlots => {
             let mut c = hpd_chk();
             c.alloc(0, 2000, 10, 5400, 4);
@@ -434,6 +455,7 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::VbidMapping128
         | Rule::SdpMapping128
         | Rule::FreqAccuracy128 => v128neg::neg(r),
+        Rule::LinkCycleTypes128 => v128neg::phy(4, Fault128::VidLaneMix, dp::v128::Fault::None, 1).0,
         Rule::SdpHeader | Rule::AudioTimestampRatio | Rule::SdpSchedule | Rule::DscEnable | Rule::DscCaps => sdps_neg::neg(r),
     }
 }

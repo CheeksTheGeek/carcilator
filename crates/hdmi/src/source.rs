@@ -112,6 +112,32 @@ pub fn default_spd() -> Packet {
     Packet::infoframe(crate::packet::ty::IF_SPD, 1, &d)
 }
 
+/// The MPEG Source InfoFrame of the reference source (HB0 0x85, version 1, length 10): PB1..PB4 the MPEG bit rate in Hz (big endian: 20 Mbit/s), PB5 = MF1 MF0 (bits 1:0) = 01b
+/// (I picture) and FR (bit 4) = 1. The body layout is CEA-861-D's, not HDMI's (Table 5-8 only has the type 85h): defined here.
+pub fn default_mpeg() -> Packet {
+    let mut d = [0u8; 10];
+    d[..4].copy_from_slice(&20_000_000u32.to_be_bytes());
+    d[4] = 0x11;
+    Packet::infoframe(crate::packet::ty::IF_MPEG, 1, &d)
+}
+
+/// The Audio Content Protection packet of the reference source: ACP_Type 2 (DVD-Audio, 9.3.5, Table 9-1): PB0 = 1 (generation), PB1 = Copy_Permission 01b, Copy_Number 010b, Quality
+/// 01b, Transaction 0 (defined here), the rest reserved zero.
+pub fn default_acp() -> Packet {
+    let mut b = [0u8; 28];
+    b[0] = 1;
+    b[1] = 1 << 6 | 2 << 3 | 1 << 1;
+    Packet::acp(2, &b)
+}
+
+/// The ISRC1 and ISRC2 packets of the reference source (8.8): UPC_EAN_ISRC_0..31 = `3 i + 1` (defined here), fields 16..31 carry effective data so ISRC_Cont is set; ISRC_Valid,
+/// ISRC_Status 010b (the bulk of a track).
+pub fn default_isrc() -> (Packet, Packet) {
+    let a: [u8; 16] = std::array::from_fn(|i| (3 * i + 1) as u8);
+    let b: [u8; 16] = std::array::from_fn(|i| (3 * (i + 16) + 1) as u8);
+    (Packet::isrc1(true, true, 2, &a), Packet::isrc2(&b))
+}
+
 /// The Gamut Metadata packet of the reference source (defined here): profile P0, Affected_Gamut_Seq_Num = Current_Gamut_Seq_Num = 1, Packet_Seq = 3 (5.3.12), body bytes `5 i + 3`.
 pub fn default_gamut() -> Packet {
     let body: Vec<u8> = (0..28u32).map(|i| (i * 5 + 3) as u8).collect();
@@ -142,6 +168,10 @@ pub struct SourceCfg {
     /// A Source Product Descriptor InfoFrame (type 0x83) and a Gamut Metadata packet sent once per frame after the Vendor Specific InfoFrame.
     pub spd: Option<Packet>,
     pub gamut: Option<Packet>,
+    /// An MPEG Source InfoFrame, an ACP packet and an ISRC1 + ISRC2 pair, once per frame after the Gamut Metadata packet.
+    pub mpeg: Option<Packet>,
+    pub acp: Option<Packet>,
+    pub isrc: Option<(Packet, Packet)>,
     /// Send a General Control packet each frame (CD / PP / Default_Phase when `depth` is not 24 bit; with 24 bit CD = 4 only if `gcp_cd24`).
     pub gcp: bool,
     pub gcp_cd24: bool,
@@ -163,6 +193,9 @@ impl SourceCfg {
             vsi: None,
             spd: None,
             gamut: None,
+            mpeg: None,
+            acp: None,
+            isrc: None,
             gcp: false,
             gcp_cd24: false,
             audio: None,
@@ -354,6 +387,16 @@ impl Source {
         }
         if let Some(p) = c.gamut {
             q.push_back(p);
+        }
+        if let Some(p) = c.mpeg {
+            q.push_back(p);
+        }
+        if let Some(p) = c.acp {
+            q.push_back(p);
+        }
+        if let Some((a, b)) = c.isrc {
+            q.push_back(a);
+            q.push_back(b);
         }
         q
     }

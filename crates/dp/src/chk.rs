@@ -26,9 +26,21 @@ pub struct Checker {
     pub viol: Vec<Violation<Rule>>,
     pub rx: LinkRx,
     pub rx128: Rx128,
+    /// The link layer receiver of the 128b/132b main link (frames of video, LLCP, link symbol cycles).
+    pub link128: crate::link128::Link128Rx,
+    /// Set by the harness that sends 128b/132b video: the stream's allocation and the expected VFREQ / AFREQ; every complete Link Layer frame is then judged by `v128::check_frame` and kept in `v128_frames`.
+    pub v128: Option<crate::v128::Cfg>,
+    pub v128_frames: Vec<Vec<crate::v128::C>>,
     pub mst: crate::mst::MstChk,
     pub fec: crate::fecchk::FecChk,
     pub lttpr: crate::lttprchk::LttprChk,
+    /// A request to a PHY_REPEATERx register is being judged by the link training rules in the place of the DPRX's (Non-transparent mode): the per-hop reading of `hop_txn`.
+    in_hop: bool,
+    /// The source transports an audio stream: every frame has to carry an Audio_TimeStamp and an audio INFOFRAME SDP of the same packet ID in the vertical blanking (DP-Q3).
+    pub sdp_audio: bool,
+    /// Frames whose SDP schedule was judged, and the last one's first active line and the lines of its SDPs.
+    pub sched_frames: u64,
+    pub sched_last: Option<(u32, Vec<u32>)>,
     pub dsc: crate::dsc::DscChk,
     pub lanes: usize,
     /// The DUT is a DPRX tested with a reference source that injects illegal requests (CTS-LL 5.2.1.9): the DPTX line / syntax rules are not reported on the source's bursts.
@@ -93,13 +105,22 @@ fn rate_idx(b: u8) -> i32 {
 
 impl Checker {
     pub fn new(lanes: usize) -> Checker {
+        let mut rx128 = Rx128::new(lanes);
+        rx128.collect = true;
         Checker {
             viol: vec![],
             rx: LinkRx::new(lanes),
-            rx128: Rx128::new(lanes),
+            rx128,
+            link128: crate::link128::Link128Rx::new(lanes),
+            v128: None,
+            v128_frames: vec![],
             mst: crate::mst::MstChk::new(),
             fec: crate::fecchk::FecChk::new(lanes),
             lttpr: crate::lttprchk::LttprChk::new(),
+            in_hop: false,
+            sdp_audio: false,
+            sched_frames: 0,
+            sched_last: None,
             dsc: Default::default(),
             lanes,
             dut_is_sink: false,
@@ -182,6 +203,20 @@ impl Checker {
         for (rule, m) in self.rx128.take_viol() {
             self.v(rule, m);
         }
+        for so in self.rx128.take_out() {
+            self.link128.push(&so);
+        }
+        for (rule, m) in std::mem::take(&mut self.link128.viol) {
+            self.v(rule, m);
+        }
+        if let Some(cfg) = self.v128 {
+            for f in std::mem::take(&mut self.link128.frames) {
+                for (rule, m) in crate::v128::check_frame(&f, cfg.slots, cfg.pixel_rate_hz, cfg.audio_fs_hz) {
+                    self.v(rule, m);
+                }
+                self.v128_frames.push(f);
+            }
+        }
     }
 
     /// One 8b/10b symbol clock cycle as 10-bit code groups (one per lane, lane skew removed) for the FEC rules (`fecchk`).
@@ -206,6 +241,14 @@ impl Checker {
     }
 
     /// A sideband message packet written to DOWN_REQ / UP_REP or read from DOWN_REP / UP_REQ.
+    /// Violations of the MST video mapping (`mstvid::StreamRx`) found by the receiver of a stream.
+    pub fn mst_video(&mut self, t: u64, v: Vec<(Rule, String)>) {
+        self.t = t;
+        for (rule, m) in v {
+            self.v(rule, m);
+        }
+    }
+
     pub fn sideband(&mut self, t: u64, p: &[u8]) {
         self.t = t;
         self.mst.viol.extend(crate::mst::check(p));
@@ -229,6 +272,24 @@ impl Checker {
     fn drain_rx(&mut self) {
         let vs = self.rx.take_viol();
         for (rule, m) in vs {
+            self.v(rule, m);
+        }
+        // the SDP schedule of every complete frame (DP-Q3), with the line numbers of the live stream
+        for (active_start, sdps) in std::mem::take(&mut self.rx.frame_sdps) {
+            self.sched_frames += 1;
+            self.sched_last = Some((active_start, sdps.iter().map(|x| x.0).collect()));
+            if self.sdp_audio || self.dsc.enabled {
+                for (rule, m) in crate::sdps::check_frame(active_start, &sdps, self.dsc.enabled, self.sdp_audio) {
+                    self.v(rule, m);
+                }
+            }
+        }
+    }
+
+    /// The Audio_TimeStamp SDP `p` of an audio stream of `fs_hz` on a link of symbol clock `ls_hz` (DP-Q2).
+    pub fn sdp_audio_ts(&mut self, t: u64, p: &crate::sdp::Sdp, fs_hz: u64, ls_hz: u64) {
+        self.t = t;
+        for (rule, m) in crate::sdps::check_audio_ts(p, fs_hz, ls_hz) {
             self.v(rule, m);
         }
     }
@@ -310,7 +371,9 @@ impl Checker {
         match b.side {
             Side::Source => {
                 if let Some((e, hot)) = self.unanswered.take() {
-                    let lim = if hot { limu("A_spacing_hot", 3200 * US) } else { limu("A_spacing", 400 * US) };
+                    // the reduced 400 us timeout is allowed only when no LTTPR is present (DP2 2.11.2)
+                    let lttpr = self.lttpr.count().is_some_and(|n| n > 0);
+                    let lim = if hot || lttpr { limu("A_spacing_hot", 3200 * US) } else { limu("A_spacing", 400 * US) };
                     if b.start - e < lim {
                         self.v(Rule::RequestSpacing, format!("request {} us after an unanswered one (>= {} us)", (b.start - e) / US, lim / US));
                     }
@@ -335,8 +398,13 @@ impl Checker {
                 let Some((req, rs, re)) = self.pending.take() else {
                     return;
                 };
-                if b.start - re > limu("A_reply", 300 * US) {
-                    self.v(Rule::ReplyLatency, format!("reply {} us after the request", (b.start - re) / US));
+                // the DPRX replies within 300 us; every LTTPR on the way adds its AUX request and response delays, together at most 350 us (DP2 3.6.5.3)
+                // (a request to the LTTPR field F0000h .. F02FFh is answered by an LTTPR, which may be the first sign of one: one delay is allowed there, defined here)
+                let in_field = req.addr >= crate::lttpr::CAP && req.addr < crate::lttpr::END;
+                let n_lttpr = self.lttpr.count().unwrap_or(0).max(usize::from(in_field)) as u64;
+                let lim = limu("A_reply", 300 * US) + n_lttpr * limu("A_lttpr", 350 * US);
+                if b.start - re > lim {
+                    self.v(Rule::ReplyLatency, format!("reply {} us after the request (limit {} us)", (b.start - re) / US, lim / US));
                 }
                 let rep = if ok { Rep::parse(&d.body) } else { None };
                 let Some(rep) = rep else {
@@ -481,6 +549,10 @@ impl Checker {
             return;
         }
         let n = req.count();
+        if self.lttpr.nontransparent() && req.addr >= crate::lttpr::rep_reg(1, 0) && req.addr < crate::lttpr::END {
+            self.hop_txn(req, rep, t_req, t_end);
+            return;
+        }
         if req.is_read() && rep.data.len() == n {
             self.fec.aux_read(req.addr, &rep.data, t_req);
             self.drain_fec();
@@ -489,6 +561,35 @@ impl Checker {
             self.fec.aux_write(req.addr, &req.data);
             self.on_write(req.addr, &req.data, t_req, t_end);
         }
+    }
+
+    /// Link training of an LTTPR link (DP2 3.6.6): in Non-transparent mode the PHY_REPEATERx fields stand in for the DPRX's registers of the link into repeater x
+    /// (TRAINING_PATTERN_SET_PHY_REPEATERx F0010h.. for 00102h, TRAINING_LANEx_SET for 00103h.., the status at F0030h.. for 00202h.., ADJUST_REQUEST at F0033h for 00206h), so the
+    /// training rules (pattern, lane settings, waits, loop limits, adjust requests, drive levels, main-link pattern) are applied to every hop. The read interval is the repeater's
+    /// (rule DP-R8 judges it: `EqWait` is not applied to a hop).
+    fn hop_txn(&mut self, req: &Req, rep: &Rep, t_req: u64, t_end: u64) {
+        let rel = req.addr - crate::lttpr::rep_reg(1, 0);
+        let off = rel % 0x50;
+        let n = req.count();
+        self.in_hop = true;
+        if req.is_write() && off + n as u32 <= 5 && req.data.len() == n {
+            self.on_write(0x102 + off, &req.data, t_req, t_end);
+        } else if req.is_read() && rep.data.len() == n && (0x20..=0x24).contains(&off) {
+            // the status bytes F0030h .. F0032h read like 00202h .. 00204h, the adjust requests F0033h / F0034h like 00206h / 00207h (00205h, SINK_STATUS, has no repeater counterpart)
+            let mut v = vec![];
+            for (i, &b) in rep.data.iter().enumerate() {
+                if off + i as u32 == 0x23 {
+                    v.push(0);
+                }
+                v.push(b);
+            }
+            if off < 0x23 {
+                self.on_read(0x202 + (off - 0x20), &v, t_req);
+            } else {
+                self.on_read(0x206 + (off - 0x23), &rep.data, t_req);
+            }
+        }
+        self.in_hop = false;
     }
 
     fn on_read(&mut self, addr: u32, data: &[u8], t_req: u64) {
@@ -639,7 +740,7 @@ impl Checker {
             if wait < limu("L_cr_wait", 100 * US) {
                 self.v(Rule::CrWait, format!("status read {} us after the pattern / lane write", wait / US));
             }
-        } else if self.phase == Phase::Eq {
+        } else if self.phase == Phase::Eq && !self.in_hop {
             let iv = self.caps[0x0e] & 0x7f;
             let need = if iv == 0 { limu("L_eq_base", 400 * US) } else { u64::from(iv) * limu("L_eq_unit", 4 * MS) };
             if wait < need {
@@ -842,7 +943,7 @@ impl Checker {
         if start {
             self.fec.train_start();
         }
-        if p != 1 && self.coding != 2 {
+        if p != 1 && self.coding != 2 && !self.in_hop {
             let best = if self.caps[3] & 0x80 != 0 { 7 } else if self.caps[2] & 0x40 != 0 { 3 } else { 2 };
             if p != best && self.caps_known {
                 self.v(Rule::PatternSelect, format!("equalization with pattern {p}, {best} expected"));

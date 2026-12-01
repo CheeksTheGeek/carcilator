@@ -58,6 +58,9 @@ pub struct Sink {
     pub infoframes: Vec<crate::packet::Packet>,
     /// Gamut Metadata packets received (BCH correct), in order.
     pub gamut: Vec<crate::packet::Packet>,
+    /// Audio Content Protection and ISRC1 / ISRC2 packets received (BCH correct), in order.
+    pub acp: Vec<crate::packet::Packet>,
+    pub isrc: Vec<crate::packet::Packet>,
 }
 
 impl Default for Sink {
@@ -91,6 +94,8 @@ impl Sink {
             counts: Counts::default(),
             infoframes: Vec::new(),
             gamut: Vec::new(),
+            acp: Vec::new(),
+            isrc: Vec::new(),
         }
     }
 
@@ -228,6 +233,14 @@ impl Sink {
             Kind::Gamut => {
                 self.counts.other += 1;
                 self.gamut.push(p);
+            }
+            Kind::Acp => {
+                self.counts.other += 1;
+                self.acp.push(p);
+            }
+            Kind::Isrc1 | Kind::Isrc2 => {
+                self.counts.other += 1;
+                self.isrc.push(p);
             }
             _ => self.counts.other += 1,
         }

@@ -242,7 +242,7 @@ fn every_timing_parameter_is_classified_and_tbd_is_never_checked() {
 
 #[test]
 fn every_rule_is_cited_and_named_in_a_test() {
-    let srcs = [include_str!("rules_core.rs"), include_str!("rules_state.rs"), include_str!("features.rs"), include_str!("clockstop.rs"), include_str!("vref.rs")].join("\n");
+    let srcs = [include_str!("rules_core.rs"), include_str!("rules_state.rs"), include_str!("features.rs"), include_str!("clockstop.rs"), include_str!("vref.rs"), include_str!("train.rs"), include_str!("train2.rs")].join("\n");
     let mut missing = Vec::new();
     for r in Rule::ALL {
         assert!(r.src().starts_with("JESD209-6"), "{r:?} has no citation");

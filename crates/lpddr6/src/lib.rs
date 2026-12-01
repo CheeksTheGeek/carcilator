@@ -21,6 +21,7 @@ pub mod mr;
 pub mod packet;
 pub mod pins;
 pub mod rules;
+pub mod train;
 
 pub use command::{Cmd, Frame};
 pub use config::{CheckMode, Config, ConfigError, Latency, Options, Uninit, Variant};

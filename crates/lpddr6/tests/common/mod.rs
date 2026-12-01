@@ -28,6 +28,22 @@ pub struct Tb {
     pub band: u8,
     pub cur: u64,
     pub aon: bool,
+    /// Picosecond-exact pin events (training tests): sorted by time, applied between the grid steps.
+    ps_ev: Vec<(u64, PsEv)>,
+    ps_pos: usize,
+    dq_force: Option<Bits>,
+    wck_force: Option<bool>,
+    wck_x: bool,
+    last_pins: PinsIn,
+    /// Output of DQ on sub-channel 0, recorded whenever it changes: (ps, value, output-enable mask).
+    pub outs: Vec<(u64, Bits, u32)>,
+}
+
+#[derive(Clone, Copy)]
+pub enum PsEv {
+    Dq(Option<Bits>),
+    Wck(Option<bool>),
+    WckX(bool),
 }
 
 impl Tb {
@@ -52,6 +68,13 @@ impl Tb {
             band: 0,
             cur: 0,
             aon: false,
+            ps_ev: Vec::new(),
+            ps_pos: 0,
+            dq_force: None,
+            wck_force: None,
+            wck_x: false,
+            last_pins: PinsIn::default(),
+            outs: Vec::new(),
         }
     }
 
@@ -93,6 +116,14 @@ impl Tb {
         self.rise.insert(cycle + 1, (f.cs2, f.r2));
         self.fall.insert(cycle + 1, f.f2);
     }
+    /// A raw command slot with CS high at both edges: a CBT PRBS word (R1 = bits [3:0], F1 [7:4], R2 [11:8], F2 [15:12]).
+    pub fn pat(&mut self, cycle: u64, word: u16) {
+        let r = |v: u16| Bits::known((v & 15) as u32);
+        self.rise.insert(cycle, (Bits::known(1), r(word)));
+        self.fall.insert(cycle, r(word >> 4));
+        self.rise.insert(cycle + 1, (Bits::known(1), r(word >> 8)));
+        self.fall.insert(cycle + 1, r(word >> 12));
+    }
     pub fn mrw(&mut self, cycle: u64, ma: u8, op: u8) {
         self.cmd(cycle, Cmd::Mrw1 { ma, bc: false });
         self.cmd(cycle + 2, Cmd::Mrw2 { op });
@@ -127,6 +158,51 @@ impl Tb {
         self.reset_n.sort();
     }
 
+    /// Drive DQ to `v` (None = release to the default) from `t_ps` on.
+    pub fn dq_at(&mut self, t_ps: u64, v: Option<Bits>) {
+        self.ps_ev.push((t_ps, PsEv::Dq(v)));
+        self.ps_ev.sort_by_key(|e| e.0);
+    }
+    /// Drive WCK_t to `level` (WCK_c complementary) from `t_ps` on (None = back to the burst windows).
+    pub fn wck_at(&mut self, t_ps: u64, level: Option<bool>) {
+        self.ps_ev.push((t_ps, PsEv::Wck(level)));
+        self.ps_ev.sort_by_key(|e| e.0);
+    }
+    /// WCK_t / WCK_c unknown (X) from `t_ps` on while `x`.
+    pub fn wck_x_at(&mut self, t_ps: u64, x: bool) {
+        self.ps_ev.push((t_ps, PsEv::WckX(x)));
+        self.ps_ev.sort_by_key(|e| e.0);
+    }
+    /// The DQ output (value, output-enable mask) of sub-channel 0 at `t_ps`.
+    pub fn dq_out(&self, t_ps: u64) -> (Bits, u32) {
+        self.outs.iter().rev().find(|o| o.0 <= t_ps).map(|o| (o.1, o.2)).unwrap_or((Bits::x(12), 0))
+    }
+    fn apply_force(&self, mut pins: PinsIn) -> PinsIn {
+        for sc in pins.sc.iter_mut() {
+            if let Some(d) = self.dq_force {
+                sc.dq = d;
+            }
+            if let Some(w) = self.wck_force {
+                sc.wck_t = Bits::known(w as u32);
+                sc.wck_c = Bits::known(!w as u32);
+            }
+            if self.wck_x {
+                sc.wck_t = Bits::x(1);
+                sc.wck_c = Bits::x(1);
+            }
+        }
+        pins
+    }
+    fn eval_rec(&mut self, t: u64, pins: PinsIn) {
+        let o = self.dev.eval(t, &pins);
+        self.viol.extend(self.dev.take_violations());
+        let (v, oe) = (o.sc[0].dq, o.sc[0].dq_oe);
+        if self.outs.last().map(|l| (l.1, l.2)) != Some((v, oe)) {
+            self.outs.push((t, v, oe));
+        }
+        self.last_pins = pins;
+    }
+
     pub fn run_to(&mut self, cycle: u64) {
         let end = cycle * 4;
         while self.step < end {
@@ -136,6 +212,20 @@ impl Tb {
 
     fn one(&mut self) {
         let s = self.step;
+        let t0 = s * self.ui;
+        while self.ps_pos < self.ps_ev.len() && self.ps_ev[self.ps_pos].0 <= t0 {
+            let (t, ev) = self.ps_ev[self.ps_pos];
+            self.ps_pos += 1;
+            match ev {
+                PsEv::Dq(v) => self.dq_force = v,
+                PsEv::Wck(w) => self.wck_force = w,
+                PsEv::WckX(x) => self.wck_x = x,
+            }
+            if t < t0 && t > 0 {
+                let pins = self.apply_force(self.last_pins);
+                self.eval_rec(t, pins);
+            }
+        }
         let (cycle, ph) = (s / 4, s % 4);
         let mut pins = PinsIn::default();
         let stopped = self.ck_stop.iter().any(|(a, b)| s >= *a && s < *b);
@@ -175,11 +265,17 @@ impl Tb {
             sc.ca = ca;
             sc.dq = dq;
         }
+        let pins = self.apply_force(pins);
         let o = self.dev.eval(s * self.ui, &pins);
         self.viol.extend(self.dev.take_violations());
         if o.sc[0].dq_oe != 0 {
             self.reads.insert(s, (o.sc[0].dq, o.sc[0].dq_oe));
         }
+        let (v, oe) = (o.sc[0].dq, o.sc[0].dq_oe);
+        if self.outs.last().map(|l| (l.1, l.2)) != Some((v, oe)) {
+            self.outs.push((s * self.ui, v, oe));
+        }
+        self.last_pins = pins;
         self.alert.insert(s, o.alert);
         self.step += 1;
     }

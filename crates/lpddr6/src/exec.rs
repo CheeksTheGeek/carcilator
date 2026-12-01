@@ -165,6 +165,9 @@ impl Device {
         };
         self.lg[lg].prev_cmd_c = self.lg[lg].last_cmd_c;
         self.lg[lg].last_cmd_c = c2;
+        if !matches!(cmd, Cmd::Nop) {
+            self.lvl_write_gap(p, tm.lat.wl, c2);
+        }
         match cmd {
             Cmd::Des | Cmd::Nop => {}
             Cmd::Rfu => self.flag(Rule::cmd_rfu, "RFU command encoding".into()),
@@ -234,8 +237,13 @@ impl Device {
         let pdx = self.lg[lg].pdx_t;
         if pdx != 0 && !self.lg[lg].pdx_checked {
             self.lg[lg].pdx_checked = true;
-            let tx = self.cfg.max_ns_nck(7.0, 4);
-            self.chk_t(Rule::tXP, pdx, tx, r1_t, Some(0), "PDX to the first command");
+            if let Some(pc) = self.lg[lg].pdxnt_c.take() {
+                let tx = self.cfg.max_ns_nck(10.0, 4);
+                self.chk(Rule::tXPNT, pc, tx, c2, "PDX-NT (R2 edge) to the first command");
+            } else {
+                let tx = self.cfg.max_ns_nck(7.0, 4);
+                self.chk_t(Rule::tXP, pdx, tx, r1_t, Some(0), "PDX to the first command");
+            }
         }
         let (zq, vr, fsp, mrw, mrr, rfm) = (self.lg[lg].zqlat_until, self.lg[lg].vrcg_until, self.lg[lg].fsp_busy_until, self.lg[lg].mrw_done_c, self.lg[lg].mrr_c, self.lg[lg].rfm_until);
         if !matches!(cmd, Cmd::Pde) {
@@ -301,6 +309,18 @@ impl Device {
             self.chk(Rule::PDE_write, w.c2, lim, c2, "WRITE to PDE");
         }
         let _ = bmax;
+        {
+            // 7.7.1: a PDE while the oscillator runs, or sooner than tOSCPD after its MPC, loses the count (and stops the oscillator)
+            self.osc_tick(lg, c2);
+            let tosc = self.lit("tOSCPD", self.cfg.max_ns_nck(40.0, 8), 1);
+            let since = c2 - self.lg[lg].osc_mpc_c;
+            for i in 0..2 {
+                if self.lg[lg].osc_run[i].is_some() || (since < tosc && self.lg[lg].osc_mpc_c > i64::MIN / 4 && self.lg[lg].osc_c[i] > 0) {
+                    self.lg[lg].osc_lost[i] = true;
+                    self.lg[lg].osc_run[i] = None;
+                }
+            }
+        }
         let tcmd = self.cfg.max_ns_nck(1.75, 4);
         self.chk(Rule::PDE_pre, last_pre, tcmd + tm.lat.nacu, c2, "PRE to PDE (nACU + tCMDPD)");
         let prev_cmd = self.lg[lg].prev_cmd_c;
@@ -932,6 +952,10 @@ impl Device {
 
     fn do_mrr(&mut self, p: usize, lg: usize, tm: &Tm, ws: bool, ma: u8, c2: i64, r2_t: u64) {
         self.init5(lg, r2_t);
+        self.osc_tick(lg, c2);
+        if (matches!(ma, 35 | 36) && self.lg[lg].osc_lost[0]) || (matches!(ma, 38 | 39) && self.lg[lg].osc_lost[1]) {
+            self.flag(Rule::osc_lost, format!("MRR of MR{ma}: the oscillator count was lost by a power-down entry"));
+        }
         self.ws_check(p, lg, ws, c2, "MRR");
         let val = if mr::readable(ma & 127) && ma < 128 { self.lg[lg].mr.op(ma) } else { 0 };
         if ma >= 128 || !mr::readable(ma) {
@@ -1018,7 +1042,9 @@ impl Device {
                 }
             }
             16 => {
+                let old16 = self.lg[lg].mr.raw(16, 0);
                 self.lg[lg].mr.set_raw(16, 0, op);
+                self.train_mr16(lg, op, old16);
                 let en = (op >> 4) & 3;
                 let cst = op & 0x40 != 0;
                 self.lg[lg].cbt = en != 0 && !cst;
@@ -1055,6 +1081,28 @@ impl Device {
     }
 
     // ---------------------------------------------------------------------------------------------------- MPC / training
+    /// The interval timer (MR37 / MR40) stops a running oscillator by itself: the count is the number of clocks (16 x n for OP[5:0], 2048 / 4096 / 8192 for OP[7:6] = 01 / 10 / 11).
+    pub(crate) fn osc_tick(&mut self, lg: usize, c2: i64) {
+        for i in 0..2 {
+            let Some(start) = self.lg[lg].osc_run[i] else { continue };
+            let (mr_t, mr_hi) = if i == 0 { (37u8, 35u8) } else { (40, 38) };
+            let sp = self.lg[lg].mr.fsp_op();
+            let t = self.lg[lg].mr.raw(mr_t, sp);
+            let n: i64 = match t >> 6 {
+                0 => (t & 0x3f) as i64 * 16,
+                1 => 2048,
+                2 => 4096,
+                _ => 8192,
+            };
+            if n > 0 && c2 - start >= n {
+                self.lg[lg].osc_run[i] = None;
+                let n = n.clamp(0, 65535) as u16;
+                self.lg[lg].mr.set_raw(mr_hi, 0, n as u8);
+                self.lg[lg].mr.set_raw(mr_hi + 1, 0, (n >> 8) as u8);
+            }
+        }
+    }
+
     fn do_mpc(&mut self, p: usize, lg: usize, tm: &Tm, op: u8, c2: i64, r2_t: u64) {
         let _ = tm;
         match op {
@@ -1073,19 +1121,39 @@ impl Device {
             }
             0x81..=0x84 => {
                 let i = ((op - 0x81) / 2) as usize;
+                self.osc_tick(lg, c2);
+                self.lg[lg].osc_mpc_c = c2;
+                let (mr_t, mr_hi) = if i == 0 { (37u8, 35u8) } else { (40, 38) };
+                let nm = if i == 0 { "WCK2DQI" } else { "WCK2DQO" };
                 if (op - 0x81).is_multiple_of(2) {
+                    if self.lg[lg].osc_run.iter().any(|r| r.is_some()) {
+                        self.flag(Rule::osc_state, format!("MPC start {nm} while an oscillator runs (WCK2DQI and WCK2DQO cannot run simultaneously)"));
+                    }
+                    self.lg[lg].osc_run[i] = Some(c2);
                     self.lg[lg].osc_c[i] = c2;
+                    self.lg[lg].osc_lost[i] = false;
                 } else {
+                    let sp = self.lg[lg].mr.fsp_op();
+                    let timer = self.lg[lg].mr.raw(mr_t, sp);
+                    if self.lg[lg].osc_run[i].is_none() {
+                        self.flag(Rule::osc_state, format!("MPC stop {nm} without a running oscillator"));
+                    } else if timer != 0 {
+                        self.flag(Rule::osc_state, format!("MPC stop {nm} with a non-zero interval timer MR{mr_t} = {timer:#04x}"));
+                    }
                     let n = (c2 - self.lg[lg].osc_c[i]).clamp(0, 65535) as u16;
-                    let (lo, hi) = (n as u8, (n >> 8) as u8);
-                    let (a, b) = if i == 0 { (35, 36) } else { (38, 39) };
-                    self.lg[lg].mr.set_raw(a, 0, lo);
-                    self.lg[lg].mr.set_raw(b, 0, hi);
+                    self.lg[lg].osc_run[i] = None;
+                    self.lg[lg].mr.set_raw(mr_hi, 0, n as u8);
+                    self.lg[lg].mr.set_raw(mr_hi + 1, 0, (n >> 8) as u8);
                 }
             }
             _ => self.flag(Rule::cmd_illegal, format!("MPC with reserved OP[7:0] = {op:#04x}")),
         }
         let _ = r2_t;
+    }
+
+    pub(crate) fn dyn_nt_odt(&self, lg: usize) -> bool {
+        let sp = self.lg[lg].mr.fsp_op();
+        (self.lg[lg].mr.raw(20, sp) >> 3) & 7 != 0
     }
 
     fn do_wff(&mut self, p: usize, lg: usize, tm: &Tm, ws: bool, target: bool, c2: i64, r2_t: u64) {
@@ -1097,6 +1165,11 @@ impl Device {
         let t = tm.lat.rl + bmax + self.cfg.max_ns_nck(7.5, 6);
         self.chk(Rule::tRTRRD, rt, t, c2, "RD/RFF/RDC to WFF");
         self.lg[lg].wff_c = c2;
+        if self.tr[p].lvl {
+            // WCK2CK leveling: no data burst, only the internal WLV pulse and the first WCK toggle
+            self.train_wff(p, tm.lat.wl, r2_t, c2);
+            return;
+        }
         self.lg[lg].in_fifo_seq = true;
         let t_first = r2_t + tm.lat.wl as u64 * self.cfg.tck_ps as u64;
         self.wr.push(WrBurst { pin: p, lg, t_first, beats: vec![0; 24], unk: vec![0; 24], next: 0, n: 24, kind: WrKind::Fifo, nbl: 1 });

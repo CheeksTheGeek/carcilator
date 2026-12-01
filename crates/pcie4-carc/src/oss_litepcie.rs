@@ -90,8 +90,10 @@ pub async fn litepcie_usp(h: &mut Host) -> Result<(), String> {
     let seen = h.pending_msis();
     h.check(!seen.is_empty(), "no MSI from the DMA interrupts");
     h.print(&format!("PCIE4: litepcie_usp: {} MSI(s): {:x?}", seen.len(), seen.iter().map(|m| m.1).collect::<Vec<_>>()));
-    // a user interrupt line through the MSI path: msi_irqs[2]
+    // a user interrupt line through the MSI path: msi_irqs[2] is MSI source 16 + 2 = 18 (litepcie gen.py: user IRQs from bit 16),
+    // enabled in pcie_msi_enable like any other source
     while h.wait_msi(0, 200).await.is_ok() {}
+    w32(h, b0 + MSI, 0x3 | 1 << 18).await?;
     let before = h.served.2;
     w32(h, b0 + MMAP + 0x3fc, 1 << 2).await?;
     h.wait_until("the MSI of user interrupt line 2", move |h| h.served.2 > before).await?;

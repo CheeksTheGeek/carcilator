@@ -14,6 +14,8 @@
 //! Output lines: `USBPD VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>`, at the end `USBPD E2E PASS [<instance>] <counters>` or `USBPD E2E FAIL [<instance>]: <reason>`,
 //! then `USBPD RULES [<instance>] <sorted ids>`, then `$finish`.
 
+#![allow(clippy::needless_range_loop, clippy::collapsible_if)]
+
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use usbpd::cc::{Cable, Line, MS, PinDrive, Ps, Snk, Src};
 use usbpd::chk::{Cfg, Checker, Class};

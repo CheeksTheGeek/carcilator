@@ -357,7 +357,7 @@ impl DpSink {
         let done = if self.c128 { self.n128_syncs0.is_some_and(|s0| self.chk.rx128.syncs >= s0 + self.idle_syncs) } else if self.frames_want == 0 {
             // `FRAMES = 0`: the run ends once a training succeeded and the Idle Pattern follows (link-training-only runs, e.g. the lane reduction: the video generator of the
             // reference source has the lane count of its build)
-            self.chk.trainings_ok > 0 && self.chk.rx.idle_seqs > 2
+            self.chk.trainings_ok > 0 && self.chk.rx.idle_seqs > 40
         } else {
             self.frames_ok >= self.frames_want
         };

@@ -158,7 +158,7 @@ pub fn check_header(h: [u8; 4]) -> Vec<(Rule, String)> {
 }
 
 /// DP-Q2: the Maud / Naud of an Audio_TimeStamp SDP equal `512 Fs / f_LS_Clk` within 0.5 % (2.2.5.1).
-pub fn check_audio_ts(s: &Sdp, fs_hz: u64, ls_hz: u64) -> Vec<(Rule, String)> {
+fn check_audio_ts_raw(s: &Sdp, fs_hz: u64, ls_hz: u64) -> Vec<(Rule, String)> {
     let Some((m, n)) = parse_audio_timestamp(s) else {
         return vec![];
     };
@@ -177,7 +177,7 @@ pub fn check_audio_ts(s: &Sdp, fs_hz: u64, ls_hz: u64) -> Vec<(Rule, String)> {
 
 /// What a frame carried: SDPs with the scan line they were sent in (line 0 = first active line; lines before it are the vertical blanking before the frame's active region,
 /// `active_start` the first active line, so the "scan line prior to the active region" is `active_start - 1`), whether DSC is enabled and whether an audio stream is transported.
-pub fn check_frame(active_start: u32, sdps: &[(u32, Sdp)], dsc: bool, audio: bool) -> Vec<(Rule, String)> {
+fn check_frame_raw(active_start: u32, sdps: &[(u32, Sdp)], dsc: bool, audio: bool) -> Vec<(Rule, String)> {
     let mut v = vec![];
     let n_pps = sdps.iter().filter(|(_, s)| s.header[1] == ty::PPS).count();
     if dsc {
@@ -205,4 +205,18 @@ pub fn check_frame(active_start: u32, sdps: &[(u32, Sdp)], dsc: bool, audio: boo
         }
     }
     v
+}
+
+fn keep(v: Vec<(Rule, String)>) -> Vec<(Rule, String)> {
+    v.into_iter().filter(|(r, _)| !crate::mutation::off(r.id())).collect()
+}
+
+/// DP-Q2 (Maud / Naud against 512 Fs / f_LS).
+pub fn check_audio_ts(s: &Sdp, fs_hz: u64, ls_hz: u64) -> Vec<(Rule, String)> {
+    keep(check_audio_ts_raw(s, fs_hz, ls_hz))
+}
+
+/// DP-Q3: the per-frame SDP schedule.
+pub fn check_frame(active_start: u32, sdps: &[(u32, Sdp)], dsc: bool, audio: bool) -> Vec<(Rule, String)> {
+    keep(check_frame_raw(active_start, sdps, dsc, audio))
 }

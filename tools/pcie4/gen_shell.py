@@ -46,6 +46,7 @@ CORE_OUTPUTS = [
     'cfg_mgmt_read_data', 'cfg_mgmt_read_write_done',
     'cfg_interrupt_msi_enable', 'cfg_interrupt_msi_mmenable', 'cfg_interrupt_msi_sent', 'cfg_interrupt_msi_fail',
     'cfg_interrupt_sent', 'cfg_flr_in_process',
+    'cfg_fc_ph', 'cfg_fc_pd', 'cfg_fc_nph', 'cfg_fc_npd', 'cfg_fc_cplh', 'cfg_fc_cpld',
 ]
 # Inputs the core reads.
 CORE_INPUTS = [
@@ -55,7 +56,7 @@ CORE_INPUTS = [
     'pcie_cq_np_req',
     'cfg_mgmt_addr', 'cfg_mgmt_write', 'cfg_mgmt_write_data', 'cfg_mgmt_byte_enable', 'cfg_mgmt_read',
     'cfg_mgmt_debug_access', 'cfg_interrupt_msi_int',
-    'cfg_interrupt_int', 'cfg_flr_done', 'cfg_dsn',
+    'cfg_interrupt_int', 'cfg_flr_done', 'cfg_dsn', 'cfg_fc_sel',
 ]
 # The MSI-X external-table interface (PG213 section 5.6). The Vivado-generated port table has no MSI-X ports (it was generated with
 # MSI-X off), so the shell adds this group, in this order after the table's 137 ports, only when pf0_msix_enabled is true.
@@ -108,12 +109,6 @@ TIED = {
     'cfg_msg_received_data': 'receive-message interface disabled',
     'cfg_msg_received_type': 'receive-message interface disabled',
     'cfg_msg_transmit_done': 'the transmit-message interface is not modelled (a request never completes)',
-    'cfg_fc_ph': 'flow-control status not modelled',
-    'cfg_fc_pd': 'flow-control status not modelled',
-    'cfg_fc_nph': 'flow-control status not modelled',
-    'cfg_fc_npd': 'flow-control status not modelled',
-    'cfg_fc_cplh': 'flow-control status not modelled',
-    'cfg_fc_cpld': 'flow-control status not modelled',
     'cfg_power_state_change_interrupt': 'power management not modelled',
     'cfg_vf_flr_in_process': 'no SR-IOV',
     'cfg_interrupt_msi_mask_update': 'MSI per-vector masking is not offered',
@@ -125,7 +120,7 @@ UNREAD = {
     'pci_exp_rxn': 'the link is inside the core', 'pci_exp_rxp': 'the link is inside the core',
     'sys_clk': 'user_clk is generated from axisten_freq', 'sys_clk_gt': 'no GT model',
     'cfg_msg_transmit': 'transmit-message interface not modelled', 'cfg_msg_transmit_type': '-',
-    'cfg_msg_transmit_data': '-', 'cfg_fc_sel': 'flow-control status not modelled',
+    'cfg_msg_transmit_data': '-',
     'cfg_power_state_change_ack': 'power management not modelled', 'cfg_err_cor_in': 'AER not modelled',
     'cfg_err_uncor_in': 'AER not modelled', 'cfg_vf_flr_func_num': 'no SR-IOV',
     'cfg_vf_flr_done': 'no SR-IOV', 'cfg_link_training_enable': 'the link always trains',
@@ -222,7 +217,9 @@ def config(c):
     if w == 256 and truthy(c.get('AXISTEN_IF_RC_STRADDLE', 'false')):
         straddle |= 8
     msix = truthy(c.get('pf0_msix_enabled', 'false'))
-    bir = lambda k: int(re.sub(r'\D', '', str(c.get(k, '0'))) or 0)
+    # (the IP names a BIR "BAR_0" or, for a 64-bit BAR pair, "BAR_5:4": the BIR is the lower BAR of the pair; stripping the
+    # non-digits gave 54 for the latter, found running verilog-pcie's AU250 example, whose MSI-X table is in BAR_5:4)
+    bir = lambda k: min(int(x) for x in re.findall(r'\d+', str(c.get(k, '0'))) or ['0'])
     al = lambda k: 1 if 'address' in str(c.get(k, 'DWORD_Aligned')).lower() else 0
     if 'PF0_CLASS_CODE' in c:
         cls = hexv(c['PF0_CLASS_CODE'], 0x058000)

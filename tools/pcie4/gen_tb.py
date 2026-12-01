@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate a top-level testbench: the generated shell + an application connected by port name.
 
-Usage: gen_tb.py <config.json|.xci> <app> <out.sv> [--limit-ns N] [--x-cc-tvalid-ns N] [--no-flr-done]
+Usage: gen_tb.py <config.json|.xci> <app> <out.sv> [--limit-ns N] [--x-cc-tvalid-ns N] [--no-flr-done] [--float PORT]...
   app: pio     rtl/pcie4_pio/pcie4_pio.sv (CQ/CC only)
        ref_ep  rtl/pcie4_ref_ep/pcie4_ref_ep.sv (CQ/CC/RQ/RC + sideband + MSI), alignment of both pairs and every straddle option
                from the config, USE_SEQ_NUM=1 (both apps also need rtl/pcie4_ref_ep/ep_strad.sv, as tools/pcie4/build.sh passes)
@@ -44,6 +44,11 @@ def main():
     a = sys.argv[1:]
     limit_ns = 2_000_000
     x_ns = None
+    floats = []
+    while '--float' in a:
+        k = a.index('--float')
+        floats.append(a[k + 1])
+        del a[k:k + 2]
     no_flr_done = '--no-flr-done' in a
     if no_flr_done:
         a.remove('--no-flr-done')
@@ -80,7 +85,7 @@ def main():
              f'$display("PCIE4: FAIL (testbench time limit {limit_ns} ns)"); $fatal(1); end')
     tied_app = [n for n in app if not (no_flr_done and n == 'cfg_flr_done')]
     for n, d, _ in rows:
-        if d == 'input' and n not in tied_app:
+        if d == 'input' and n not in tied_app and n not in floats:
             v = 'sys_reset_r' if n == 'sys_reset' else TIE1.get(n, f"{width[n]}'d0")
             L.append(f'  assign {n} = {v};')
     L.append(f'  {name} dut (')

@@ -7,6 +7,7 @@
 # prints each run's PCIE4/CHK-TL result lines and exits non-zero if any run did not PASS (or, for the FLR guard, did not FAIL as
 # expected).
 # Usage: tools/pcie4/run_all.sh <scratch dir> [widths...]   (default widths: 64 128 256)
+# Env: PCIE4_EXTRA=1 adds the job `64nomsi` (width 64; MSI capability off, cfg_interrupt_msi_int left unconnected: no TL7 error).
 # Env: STRADDLE=1 adds the straddled runs (pcie4_w512_straddle_refep.json: CQ + RC 4-TLP straddle,
 #      pcie4_w512_straddle2_refep.json: CQ + RC 2-TLP + CC/RQ straddle, pcie4_w512_outstrad_refep.json: CC/RQ output straddle only,
 #      pcie4_w256_straddle_refep.json: RC 256 straddle; pio_smoke on pcie4_w512_straddle.json: CQ straddle decode, and on
@@ -39,6 +40,8 @@ if [ "$STRADDLE" != only ]; then
     JOBS+=("pio:pcie4_w$w.json:pio_smoke:$w" "ref_ep:pcie4_w${w}_refep.json:dma_e2e:$w")
     [ -f "$HERE/tools/pcie4/samples/pcie4_w${w}_addr_refep.json" ] && JOBS+=("ref_ep:pcie4_w${w}_addr_refep.json:dma_e2e:${w}a")
     [ "$w" = 512 ] && JOBS+=("ref_ep:pcie4_w512_cqaddr_rcst_refep.json:dma_e2e:512ar")
+    # MSI capability off and cfg_interrupt_msi_int left unconnected (Z), as verilog-pcie's MSI-X-only example leaves it: no TL7 error
+    [ "$w" = 64 ] && [ "${PCIE4_EXTRA:-0}" = 1 ] && JOBS+=("pio:pcie4_w64_nomsi.json:pio_smoke:64nomsi:tb=--float cfg_interrupt_msi_int")
     [ "$w" = 64 ] && JOBS+=("ref_ep:pcie4_w64_refep.json:msix_pba:64m:reuse=64"
                             "ref_ep:pcie4_w64_refep.json:flr_only:64f:tb=--no-flr-done,args=+PCIE4_FLR_TIMEOUT=5000,fail=within 5000 user_clk")
   done

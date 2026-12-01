@@ -48,6 +48,13 @@ def main():
         errs = check_ties(bad, w, lw, msix)
         assert errs, f'tie-off check did not notice: {what}'
         print(f'test_check_ports: {what}: caught ({errs[0][:90]})')
+    # MSI-X BIR names: BAR_0, and BAR_5:4 for a 64-bit BAR pair (the BIR is the lower BAR; digit-stripping read it as 54)
+    base = load(os.path.join(HERE, 'samples', 'pcie4_w64.json'))
+    for name, want in (('BAR_0', 0), ('BAR_2', 2), ('BAR_1:0', 0), ('BAR_3:2', 2), ('BAR_5:4', 4)):
+        c = dict(base, pf0_msix_enabled='true', PF0_MSIX_CAP_TABLE_BIR=name, PF0_MSIX_CAP_PBA_BIR=name)
+        p = config(c)[4]
+        assert (p['MSIX_TABLE_BIR'], p['MSIX_PBA_BIR']) == (want, want), f'BIR {name}: {p["MSIX_TABLE_BIR"]}, {p["MSIX_PBA_BIR"]}, want {want}'
+    print('test_check_ports: MSI-X BIR names BAR_0 / BAR_2 / BAR_1:0 / BAR_3:2 / BAR_5:4 parsed')
     print(f'test_check_ports: {n} sample shells: ports and tie-offs OK; {len(mut)} mutations caught')
 
 

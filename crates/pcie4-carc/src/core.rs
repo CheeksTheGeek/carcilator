@@ -98,6 +98,9 @@ pub struct Outputs {
     pub rq_tag_av: u8,
     pub tfc_nph_av: u8,
     pub tfc_npd_av: u8,
+    /// `cfg_fc_*` with `cfg_fc_sel` = 100 (transmit credits available), per class P / NP / Cpl: (header, data) in the PG213 encoding
+    /// (infinite credit 8'h80 / 12'h800).
+    pub fc_tx_avail: [(u16, u16); 3],
     pub cq_np_req_count: u8,
     pub lnk_up: bool,
     pub phy_link_status: u8,
@@ -1289,6 +1292,8 @@ impl Core {
         let av = |x: Option<u32>| x.map_or(15, |v| v.min(15) as u8);
         o.tfc_nph_av = if lnk_up { av(tc[1].hdr) } else { 0 };
         o.tfc_npd_av = if lnk_up { av(tc[1].data) } else { 0 };
+        let fc = |c: &crate::ep::TxCredit| (c.hdr.map_or(0x80, |v| v.min(0x7f) as u16), c.data.map_or(0x800, |v| v.min(0x7ff) as u16));
+        o.fc_tx_avail = if lnk_up { [fc(&tc[0]), fc(&tc[1]), fc(&tc[2])] } else { [(0, 0); 3] };
         o.cq_np_req_count = self.np_credit;
         o.lnk_up = lnk_up;
         o.phy_link_status = if lnk_up {
@@ -1611,7 +1616,12 @@ impl Core {
                 self.log.push(format!("pcie4: s_axis_rq reused outstanding tag {tag:#x}"));
             }
         }
-        self.ep.borrow_mut().tx.push_back(TxReq { hdr, payload, kind: TxKind::Rq { seq: posted.then_some(item.seq_num) } });
+        // A posted request always echoes its sequence number. A non-posted one echoes a non-zero number too: verilog-pcie's DMA
+        // engine tags its reads seq_num = 32 | n, counts them in flight and stalls at its limit of 32 without the echo, and it
+        // runs on the real hard block, so that echoes reads. PG213 only says posted; zero stays "not tracked"
+        // (docs/ref/oss-verilog-pcie.md).
+        let echo = posted || item.seq_num != 0;
+        self.ep.borrow_mut().tx.push_back(TxReq { hdr, payload, kind: TxKind::Rq { seq: echo.then_some(item.seq_num) } });
         Ok(())
     }
 

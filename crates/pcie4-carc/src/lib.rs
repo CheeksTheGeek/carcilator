@@ -17,6 +17,8 @@ pub mod ep;
 pub mod fast;
 pub mod host;
 pub mod multifn;
+pub mod oss_litepcie;
+pub mod oss_programs;
 pub mod programs;
 pub mod vfio;
 
@@ -49,6 +51,7 @@ struct InPorts {
     intx_int: usize,
     flr_done: usize,
     dsn: usize,
+    fc_sel: usize,
     /// The MSI-X ports exist only when the IP has MSI-X enabled.
     msix_addr: Option<usize>,
     msix_data: Option<usize>,
@@ -70,6 +73,7 @@ struct OutPorts {
     tfc_nph_av: usize,
     tfc_npd_av: usize,
     np_req_count: usize,
+    fc: [usize; 6],
     phy_link_down: usize,
     phy_link_status: usize,
     neg_width: usize,
@@ -220,6 +224,9 @@ impl Pcie4Core {
             (i.intx_int, "cfg_interrupt_int", 4),
             (i.flr_done, "cfg_flr_done", 4),
         ] {
+            if p == i.msi_int && !self.core.cfg.msi_enabled {
+                continue; // (not read without the MSI capability)
+            }
             if let Some(b) = x_bit(io, p, w) {
                 return Some(format!("{n} bit {b}"));
             }
@@ -273,6 +280,13 @@ impl Pcie4Core {
         io.set_output(o.tfc_nph_av, u64::from(out.tfc_nph_av));
         io.set_output(o.tfc_npd_av, u64::from(out.tfc_npd_av));
         io.set_output(o.np_req_count, u64::from(out.cq_np_req_count));
+        // cfg_fc_*: cfg_fc_sel = 100 selects the transmit credits available (PG213 5.5); the other selections (receive credits
+        // available / consumed, transmit limit / consumed) are not modelled and read 0 (an infinite credit reads 0 there anyway)
+        let avail = io.input_u64(self.i.fc_sel) & 7 == 4;
+        for (k, &p) in o.fc.iter().enumerate() {
+            let (h, d) = out.fc_tx_avail[k / 2];
+            io.set_output(p, if !avail { 0 } else if k % 2 == 0 { u64::from(h) } else { u64::from(d) });
+        }
         io.set_output(o.user_lnk_up, u64::from(out.lnk_up));
         io.set_output(o.user_reset, u64::from(!out.lnk_up));
         io.set_output(o.phy_link_down, u64::from(!out.lnk_up));
@@ -445,6 +459,7 @@ impl Foreign for Pcie4Core {
             intx_int: idx(init, false, "cfg_interrupt_int"),
             flr_done: idx(init, false, "cfg_flr_done"),
             dsn: idx(init, false, "cfg_dsn"),
+            fc_sel: idx(init, false, "cfg_fc_sel"),
             msix_addr: opt_idx(init, false, "cfg_interrupt_msix_address"),
             msix_data: opt_idx(init, false, "cfg_interrupt_msix_data"),
             msix_int: opt_idx(init, false, "cfg_interrupt_msix_int"),
@@ -464,6 +479,7 @@ impl Foreign for Pcie4Core {
             tfc_nph_av: idx(init, true, "pcie_tfc_nph_av"),
             tfc_npd_av: idx(init, true, "pcie_tfc_npd_av"),
             np_req_count: idx(init, true, "pcie_cq_np_req_count"),
+            fc: ["cfg_fc_ph", "cfg_fc_pd", "cfg_fc_nph", "cfg_fc_npd", "cfg_fc_cplh", "cfg_fc_cpld"].map(|n| idx(init, true, n)),
             phy_link_down: idx(init, true, "cfg_phy_link_down"),
             phy_link_status: idx(init, true, "cfg_phy_link_status"),
             neg_width: idx(init, true, "cfg_negotiated_width"),
@@ -549,7 +565,9 @@ impl Foreign for Pcie4Core {
             mgmt_wdata: io.input_u64(i.mgmt_wdata) as u32,
             mgmt_be: (io.input_u64(i.mgmt_be) & 0xf) as u8,
             mgmt_debug: io.input_u64(i.mgmt_debug) & 1 != 0,
-            msi_int: io.input_u64(i.msi_int) as u32,
+            // (no MSI capability: the port is not read, whatever drives or leaves it open; verilog-pcie's MSI-X-only example
+            // leaves cfg_interrupt_msi_int unconnected, an undriven input, Z in simulation)
+            msi_int: if self.core.cfg.msi_enabled { io.input_u64(i.msi_int) as u32 } else { 0 },
             intx_int: (io.input_u64(i.intx_int) & 0xf) as u8,
             intx_pf: 0,
             msix_int: i.msix_int.is_some_and(|p| io.input_u64(p) & 1 != 0),

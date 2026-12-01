@@ -1426,6 +1426,11 @@ impl Checker {
             }
             return;
         }
+        let seq = if w == Width::W512 {
+            fv(i, w, &ch.first_tuser, if ch.slot == 0 { "seq_num0" } else { "seq_num1" })
+        } else {
+            fv(i, w, &ch.first_tuser, "seq_num_lo") | fv(i, w, &ch.first_tuser, "seq_num_hi") << 4
+        };
         if np {
             if self.cfg.client_tags {
                 let tag = rq_descriptor_tag(&d);
@@ -1435,12 +1440,11 @@ impl Checker {
             } else if ch.snap.tag_av == Some(0) {
                 self.report(Rule::RqNpWhileTagAvZero, i, beat, format!("{rt:?} started with pcie_rq_tag_av = 0"));
             }
+            // a non-zero sequence number on a non-posted request is echoed too (the shell's documented choice, see core.rs)
+            if seq != 0 {
+                *self.seq_pending.entry(seq as u8).or_default() += 1;
+            }
         } else {
-            let seq = if w == Width::W512 {
-                fv(i, w, &ch.first_tuser, if ch.slot == 0 { "seq_num0" } else { "seq_num1" })
-            } else {
-                fv(i, w, &ch.first_tuser, "seq_num_lo") | fv(i, w, &ch.first_tuser, "seq_num_hi") << 4
-            };
             *self.seq_pending.entry(seq as u8).or_default() += 1;
         }
     }

@@ -26,7 +26,7 @@ pub fn register(name: &str, f: ExtraFn) {
 
 /// Is `name` a built-in or registered program?
 pub fn is_known(name: &str) -> bool {
-    NAMES.contains(&name) || EXTRA.with(|e| e.borrow().iter().any(|(n, _)| n == name))
+    NAMES.contains(&name) || crate::oss_programs::NAMES.contains(&name) || EXTRA.with(|e| e.borrow().iter().any(|(n, _)| n == name))
 }
 
 /// Run program `name` on `h`.
@@ -34,6 +34,9 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
     let extra = EXTRA.with(|e| e.borrow().iter().find(|(n, _)| n == name).map(|(_, f)| *f));
     if let Some(f) = extra {
         return f(h).await;
+    }
+    if let Some(r) = crate::oss_programs::run(name, h).await {
+        return r;
     }
     match name {
         "pio_smoke" => pio_smoke(h).await,

@@ -138,6 +138,7 @@ rules! {
     tSLXFC => ("tSLXFC", Feature, "JESD239F §6.15 (p.212), Table 150 (p.301) notes 69 and 70: after a WCK frequency change (MR12 OP[8:4]) tSLXFC (vendor cell, defined here) follows tSLX before the CSP / CA training, RNOP2 / CNOP2 meanwhile"),
     tVS => ("tVS", Feature, "JESD239F §6.18 (p.218), Table 150 (p.303) note 79: after a supply voltage change in sleep (tCPDED after the entry) tVS passes before the sleep exit (DEFINED HERE: seen through a VDD / VDDQ range change in MR12 OP[3:0])"),
     tCAPAR2CSP => ("tCAPAR2CSP", Feature, "JESD239F §7.6 Table 125 (p.256) note 4, Table 150: a CSP is recognised for sure only CAPAR2ERR + 2 tCK4 after a CA parity error in the wait for the CSP"),
+    dpp_error => ("DPP(parity)", Feature, "JESD239F §7.8.1 (p.264), Table 132: the write DPP parity bit does not match the parity of the received data (ERR 0 after WRCRC2ERR, IRA 15 DQ7)"),
     tCSP_PRE => ("tCSP_PRE", Core, "JESD239F §10 Table 150 (p.301); §6.4, §6.15"),
     tPRESLE => ("tPRESLE", Core, "JESD239F §10 Table 150 (p.301); §6.15"),
     tREFabSLE => ("tREFabSLE", Core, "JESD239F §10 Table 150 (p.301) note 88; §6.15"),

@@ -1872,3 +1872,31 @@ pub fn sleeps(cov: &mut Cover) {
     assert!(!sleep_variant(vs).contains(&Rule::tVS));
     need(Rule::tVS, sleep_variant(Sl { d_vs: -1, ..vs }), cov);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------- Data Path Protection (§7.8)
+
+fn dpp_write(bad: bool) -> Vec<Rule> {
+    let mut c = cfg(143);
+    c.options.feat = gddr7::mgmt::Feat::parse("dpp=1").unwrap();
+    let mut b = Bench::new(c);
+    let l = Bench::default_lats(b.dev.timings());
+    b.bring_up(&l, &[]);
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let c0 = b.cyc + 3;
+    b.row(c0, RowCmd::Mrs { mr: 0, op: (1 << 8) | (1 << 9) | (1 << 4) });
+    b.row(c0 + tm.tmod + 2, RowCmd::Mrs { mr: 8, op: 1 << 8 });
+    let c1 = c0 + 2 * tm.tmod + 6;
+    b.row(c1, RowCmd::Act { bank: 3, row: 7 });
+    let cw = c1 + tm.trcdwr + 2;
+    b.col(cw, ColCmd::Wr { bank: 3, col: 5, ap: false });
+    let d: [u32; 8] = std::array::from_fn(|i| 0x0f0f_1234u32.wrapping_mul(i as u32 + 3));
+    let par = dpp_parity(&d, false, true) ^ bad;
+    b.plan_pam3(cw + l.wl as i64, &encode_pam3_dpp(&d, false, false, Some(par), true));
+    b.idle_to(cw + l.wl as i64 + 2 + l.wrcrc2err as i64 + 6);
+    rules(&mut b)
+}
+
+pub fn dpp(cov: &mut Cover) {
+    pair(cov, Rule::dpp_error, 1, &|d| dpp_write(d != 0));
+}

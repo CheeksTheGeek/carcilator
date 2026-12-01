@@ -25,6 +25,7 @@ NEG_RULES="1:tRCDRD 2:tRCDWR 3:tRAS 4:tRP 5:tRRD 6:tRTPSB 7:tWR 8:tWTRSB 9:tRTW 
 # (tb_gddr7.sv: it sees only RCK_t and its own command times) must report exactly that rule; the nominal run must not make either report anything)
 DEFECT_RULES="1:tRCK2LZ 2:tRCK_ST 3:RCK(ls) 4:tRCK_HS 5:tRCKPST 6:tRCK2HZ 7:tRCK_AON_CATX 8:tRCK_AON_SLX 9:tCATE2RCK 10:tSLXCAT2RCK 11:RCK(catx_stop) 12:RCK(sleep)"
 fail=0
+DPP_ARGS="+DPP +GDDR7_FEAT=dpp=1"
 
 build() {
   local d=$1; shift
@@ -96,6 +97,7 @@ if [ "${SKIP_NRZ:-0}" != 1 ]; then
     run_pass "NRZ 16 Gb tWCK 500 ps" "$d"
     # SEV2ERR / DQE_HZ (MR5 OP9 / OP10, 2.11): the uncorrectable code word of the injected error is read in NRZ mode with the severity on ERR and DQE in High-Z
     run_pass "NRZ SEV2ERR / DQE_HZ" "$d" "+SEV2ERR +GDDR7_FEAT=inject=7:48:2:2"
+    run_pass "DPP (NRZ)" "$d" "$DPP_ARGS"
     if [ "${SKIP_NEG:-0}" != 1 ]; then
       for r in "71:MR(combination)" "72:MR(combination)"; do run_feat_neg sev2err "+SEV2ERR +GDDR7_FEAT=inject=7:48:2:2" "$d" "${r%%:*}" "${r##*:}"; done
     fi
@@ -168,6 +170,14 @@ SLEEPX_ARGS="+SLEEPX"
 if [ "${SKIP_SLEEPX:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   run_pass "sleep refinements" "$first" "$SLEEPX_ARGS"
   if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "101:tHSLEEP" "102:tXHP" "103:tXSH" "104:tSRFSLP" "105:tSLXFC" "106:tVS"; do run_feat_neg sleepx "$SLEEPX_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# Data Path Protection (7.8): the device with dpp=1 (+DPP) in the PAM3 model and in the NRZ model; NEG 111 / 112 without the feature
+if [ "${SKIP_DPP:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "DPP (PAM3)" "$first" "$DPP_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then
+    run_feat_neg dpp "$DPP_ARGS" "$first" 111 "MR(combination)"
+    run_feat_neg dpp "+DPP" "$first" 112 "MR(combination)"
+  fi
 fi
 if [ "${SKIP_NEG:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   d=${NEG_MODEL:-$first}

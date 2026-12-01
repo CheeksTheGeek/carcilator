@@ -47,6 +47,8 @@ module tb;
   logic [255:0] enc_d = '0;
   logic [1:0] enc_md = '0;
   logic enc_crc = 0;
+  logic [1:0] enc_md_user = 2'b00;      // severity / poison the codec encodes into write bursts (the DPP scenario)
+  logic [1:0] enc_dpp = 2'b00;          // DPP coding of the codec (bit 0) and the parity inversion (bit 1)
   wire [351:0] enc_w;
   logic [351:0] dec_w = '0;
   wire [255:0] dec_d;
@@ -60,7 +62,7 @@ module tb;
   logic fr_cabi = 1, fr_par = 0;
   wire [39:0] fr_out;
   wire [1:0] fr_n;
-  gddr7_codec_core cdc (.enc_d(enc_d), .enc_md(enc_md), .enc_crc(enc_crc), .enc_w(enc_w), .dec_w(dec_w), .dec_d(dec_d), .dec_f(dec_f), .enc_nw(enc_nw), .dec_nw(dec_nw), .dec_nd(dec_nd), .dec_nf(dec_nf),
+  gddr7_codec_core cdc (.enc_d(enc_d), .enc_md(enc_md), .enc_crc(enc_crc), .enc_dpp(enc_dpp), .enc_w(enc_w), .dec_w(dec_w), .dec_d(dec_d), .dec_f(dec_f), .enc_nw(enc_nw), .dec_nw(dec_nw), .dec_nd(dec_nd), .dec_nf(dec_nf),
     .fr_row_kind(fr_row_kind), .fr_row_a0(fr_row_a0), .fr_row_a1(fr_row_a1), .fr_col_kind(fr_col_kind), .fr_col_a0(fr_col_a0), .fr_col_a1(fr_col_a1),
     .fr_cabi(fr_cabi), .fr_par(fr_par), .fr_out(fr_out), .fr_n(fr_n));
 
@@ -190,7 +192,7 @@ module tb;
 
   // ------------------------------------------------------------------------------------------------------------------ data
   task automatic encode(input logic [255:0] d);
-    enc_d = d; enc_md = 0; enc_crc = 1;
+    enc_d = d; enc_md = enc_md_user; enc_crc = 1;
     #1;
   endtask
 
@@ -593,7 +595,7 @@ module tb;
     ird_expect(0, 8'h00);                                  // revision 0, manufacturer 0 (generic)
     ird_expect(1, ($test$plusargs("ECS") ? 8'h00 : 8'h18) | ird_density());                  // PAM3 FIFO depth 8, NRZ same, ECS UE count / column not supported, density (4 channels)
     ird_expect(2, 8'b1101_0010);                           // ERR offset / CTLE / DCC / DFE not supported, DQE_HZ, 32-bit scramble, ECC_ENG_CE, SEV2ERR supported
-    ird_expect(3, 8'b1111_1101);                           // DPP, TS range 1, half-CK4 ERR training, 2-channel ECC test not supported; implicit CAPARBLK_LAT; CSP feedback; BRC 2/3/4
+    ird_expect(3, $test$plusargs("DPP") ? 8'b0111_1101 : 8'b1111_1101);                           // DPP, TS range 1, half-CK4 ERR training, 2-channel ECC test not supported; implicit CAPARBLK_LAT; CSP feedback; BRC 2/3/4
     ird_expect(4, $test$plusargs("RFM") ? 8'hc0 : 8'h40);   // RFM required (RAAIMT 16, RAAMMT 6 x, RAADEC 1.0 x), ARFM only in the +RFM run
     ird_expect(5, 8'hc0);
     ird_expect(7, $test$plusargs("RFM") ? 8'hde : 8'hc0);  // ARFM level C of the +RFM run: RAAIMT 40, RAAMMT 12 x, RAADEC 1.0 x
@@ -1653,6 +1655,73 @@ module tb;
     say("sleep refinements done");
   endtask
 
+  // ------------------------------------------------------------------------------------------------------------------ Data Path Protection (7.8), run with +DPP (device +GDDR7_FEAT=dpp=1; PAM3 build and NRZ build)
+  // MR8 OP8 on, with Severity and Poison: the codec adds the DPP parity bit to every write (enc_dpp[0]) and the read decode returns the received parity bit and whether it
+  // matches the data (dec_f[7:6]). A write with the parity bit inverted (enc_dpp[1]) is reported on ERR (0 after WRCRC2ERR) and flagged in IRA 15 DQ7, DPP test mode (MR5 OP11)
+  // returns the read parity inverted. NEG 111 DPP test mode without DPP, NEG 112 DPP on a device without it (run without dpp=1): MR(combination).
+  task automatic dpp_pair(input logic [255:0] vec, input bit rd_only, output logic [255:0] dout, output logic [7:0] f);
+    int cs, cr;
+    if (!rd_only) begin
+      col_at(mx(bus_c(2) + 2, act_c[3] + T_RCDWR + 2), 9, 3, 5); cs = last_c;
+      plan_burst(cs + P_WL, vec, 0);
+      col_at(cs + P_WL + BL8 + T_WTRSB + 4, 7, 3, 5);
+    end else col_at(mx(bus_c(2) + 2, act_c[3] + T_RCDRD + 2), 7, 3, 5);
+    cr = last_c;
+    idle_to(cr + P_RL + P_DQERL + 4);
+    capture(cr + P_RL, dout, f);
+    quiet(BL8 + 6);
+  endtask
+
+  task automatic dpp_sequences();
+    logic [255:0] v, dout;
+    logic [7:0] f;
+    int cs;
+    v = rnd_data(77);
+    fresh();
+    if (neg_i == 111) begin
+      mrs_at(bus_c(1), 5, 12'h800); quiet(T_MOD + 2);
+      mrs_at(bus_c(1), 5, 12'h000); quiet(T_MOD + 2);
+      return;
+    end
+    mrs_at(bus_c(1), 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4) | (1 << 9) | (1 << 10)); quiet(T_MOD + 2);     // Severity and Poison on
+    mrs_at(bus_c(1), 8, 12'h100); quiet(T_MOD + 2);                                                            // DPP
+    if (neg_i == 112) begin
+      mrs_at(bus_c(1), 8, 12'h000); quiet(T_MOD + 2);
+      mrs_at(bus_c(1), 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+      return;
+    end
+    enc_dpp = 2'b01;
+    t_act(3, 12'h20);
+    enc_md_user = 2'b00;
+    dpp_pair(v, 0, dout, f);
+    chk(dout === v && f[7], "DPP: a write with the parity bit reads back with a matching parity bit");
+    chk(errv(8 * (last_c - 8) + 2) !== 2'b01, "DPP: no ERR report for a correct parity bit");
+    enc_md_user = 2'b10;                                                                                        // poison
+    dpp_pair(v, 0, dout, f);
+    chk(f[4] === 1'b1 && f[7], "DPP: poison is transmitted (remainder pair / DQE beat 2) and covered by the parity bit");
+    enc_md_user = 2'b00;
+    enc_dpp = 2'b11;                                                                                            // inverted parity bit
+    col_at(bus_c(2) + 2, 9, 3, 7); cs = last_c;
+    plan_burst(cs + P_WL, v, 0);
+    idle_to(cs + P_WRCRC2ERR + 4);
+    chk(errv(8 * (cs + P_WRCRC2ERR) + 2) == 2'b01, "DPP: ERR shows 0 for a write DPP parity error at WRCRC2ERR");
+    n_crc_inj++;                                                                                                // the device counts it with the write CRC errors
+    enc_dpp = 2'b01;
+    ird_expect(15, 8'hff);                                                                                      // Write DPP Parity Error Flag
+    ird_expect(15, 8'h7f);                                                                                      // cleared by the read-out
+    mrs_at(bus_c(1), 5, 12'h800); quiet(T_MOD + 2);                                                            // DPP test mode: the parity bit is read inverted
+    dpp_pair(v, 1, dout, f);
+    chk(!f[7], "DPP test mode: the read returns the parity bit inverted");
+    mrs_at(bus_c(1), 5, 12'h000); quiet(T_MOD + 2);
+    dpp_pair(v, 1, dout, f);
+    chk(f[7], "DPP: the parity bit is correct again after the test mode");
+    close_all();
+    mrs_at(bus_c(1), 8, 12'h000); quiet(T_MOD + 2);
+    mrs_at(bus_c(1), 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+    enc_dpp = 2'b00;
+    say("DPP done");
+  endtask
+
   // ------------------------------------------------------------------------------------------------------------------ Auto ECS (7.2.6), run with +ECS
   // The device is started with +GDDR7_FEAT=ecs_ue_count=1,ecs_ue_col=1,ecs_scan=6x4,ecs_interval=<ps>,inject=5:0:0:1+...+5:0:8:1+5:1:5:2+5:2:9:2 and the testbench with
   // +ECS +ECS_INT_PS=<ps> (tools/gddr7/run_all.sh): the scrub covers banks 0-5, rows 0-3 (one tECS period = 6 x 4 x 64 code words); in bank 5 row 0 holds 9 code words with one
@@ -1798,6 +1867,7 @@ module tb;
     if ($test$plusargs("ECCTM")) ecctm_sequences();
     if ($test$plusargs("CAOSC")) caosc_sequences();
     if ($test$plusargs("SLEEPX")) sleepx_sequences();
+    if ($test$plusargs("DPP")) dpp_sequences();
     if ($test$plusargs("CSPFB")) cspfb_sequences();
     if (neg_i == 0) begin
       trk_reset();

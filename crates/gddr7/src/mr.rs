@@ -121,6 +121,10 @@ impl ModeRegs {
     pub fn dpp(&self) -> bool {
         self.field(8, 8, 8) != 0
     }
+    /// MR5 OP11: DPP test mode (§7.8.3): a read returns the DPP parity bit inverted.
+    pub fn dpp_tm(&self) -> bool {
+        self.field(5, 11, 11) != 0
+    }
     pub fn drfm(&self) -> bool {
         self.field(8, 2, 2) != 0
     }

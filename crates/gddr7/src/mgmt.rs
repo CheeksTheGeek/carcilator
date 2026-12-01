@@ -25,6 +25,8 @@ pub struct Feat {
     pub rfm_required: bool,
     pub raa: (u8, u8, bool),
     pub arfm: Option<[(u8, u8, bool); 3]>,
+    /// IRA 3 DQ7 = 0B: Data Path Protection supported (§7.8).
+    pub dpp: bool,
     /// IRA 2 DQ2 = 0B: the device reports a corrected error of the ECC engine test mode as trit 0 (Table 115); false = it reports +1 (DQ2 = 1B).
     pub ecc_eng_ce: bool,
     /// Array bit errors applied when the stored burst (bank, row, column) is first written: (bank, row, col, bit errors).
@@ -33,7 +35,7 @@ pub struct Feat {
 
 impl Default for Feat {
     fn default() -> Self {
-        Feat { ecs_ue_count: false, ecs_ue_col: false, ecs_scan_banks: 0, ecs_scan_rows: 0, ecs_interval_ps: 0, hppr_mask: 0, hppr_tpgm_ps: 0, ecc_eng_ce: true, rfm_required: true, raa: (0, 0, false), arfm: None, inject: Vec::new() }
+        Feat { ecs_ue_count: false, ecs_ue_col: false, ecs_scan_banks: 0, ecs_scan_rows: 0, ecs_interval_ps: 0, hppr_mask: 0, hppr_tpgm_ps: 0, dpp: false, ecc_eng_ce: true, rfm_required: true, raa: (0, 0, false), arfm: None, inject: Vec::new() }
     }
 }
 
@@ -52,6 +54,7 @@ impl Feat {
                     f.ecs_scan_banks = n(b)? as u8;
                     f.ecs_scan_rows = n(r)? as u32;
                 }
+                "dpp" => f.dpp = n(v)? != 0,
                 "ecc_eng_ce" => f.ecc_eng_ce = n(v)? != 0,
                 "ecs_interval" => f.ecs_interval_ps = n(v)?,
                 "rfm" => {

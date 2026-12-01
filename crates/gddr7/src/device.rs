@@ -143,6 +143,8 @@ pub enum Event {
     EccCorrected,
     /// A read returned an uncorrectable burst.
     EccUncorrectable,
+    /// Write DPP parity error (reported like a write CRC error: Table 132).
+    DppParity,
 }
 
 /// A device model of one channel.
@@ -245,6 +247,8 @@ pub struct Device {
     /// SEV2ERR / ERR: the last read burst reported an uncorrectable error; ERR is driven only while a feature uses it (Table 14), `err_until_h` = the end of the tMOD hold after
     /// the last feature was disabled; CSP feedback: ERR = 0 from `csp_fb_from` until `csp_fb_until` (ps); the CSP that was not acknowledged (parity error) for the retry rule.
     last_sev: bool,
+    /// IRA 15 DQ7: a write DPP parity error is logged.
+    dpp_flag: bool,
     /// Hibernate: 0 = none, 1 = in Hibernate Self Refresh Sleep, 2 = after the hibernate exit pulse (the end time in `hib_t`); the WCK frequency code and the VDD / VDDQ range at the
     /// sleep entry; a pending retune to the WCK period measured after a frequency change.
     hib: u8,
@@ -408,6 +412,7 @@ impl Device {
             hppr,
             wck_period_ps: 0,
             last_sev: false,
+            dpp_flag: false,
             hib: 0,
             hib_t: 0,
             vrange_ref: 0,
@@ -1090,6 +1095,7 @@ impl Device {
         let pam3 = self.mr.pam3();
         let mut cell = Cell { data: [0; 8], x: false, psn: false, flips: 0 };
         let mut crc_err = false;
+        let mut dpp_err = false;
         if pam3 {
             let mut wire: Pam3Wire = [[Level::X; PAM3_UI]; 11];
             let mut unk = false;
@@ -1099,7 +1105,11 @@ impl Device {
                     unk |= ui[p] == Level::X;
                 }
             }
-            let rx = decode_pam3(&wire);
+            let dx = if self.mr.dpp() { Some(decode_pam3_dpp(&wire)) } else { None };
+            let rx = match &dx {
+                Some(d) => d.rx.clone(),
+                None => decode_pam3(&wire),
+            };
             if unk {
                 self.viol(Rule::x_data, Some(name), Some(w.bank), "write burst has unknown symbols".into());
                 cell.x = true;
@@ -1112,7 +1122,19 @@ impl Device {
                 scramble(&mut d, u32::from_le_bytes(self.scr));
                 cell.data = d;
             }
-            if let Some(md) = rx.md {
+            if let Some(d) = &dx {
+                if d.sev == Some(true) {
+                    self.viol(Rule::wr_data_enc, Some(name), Some(w.bank), "severity symbol on a write burst".into());
+                }
+                cell.psn = d.psn && self.mr.poison();
+                if !cell.x && !unk {
+                    let mut raw = rx.data;
+                    scramble(&mut raw, u32::from_le_bytes(self.scr));
+                    if d.parity != Some(dpp_parity(&raw, d.psn, true)) && d.sev != Some(true) {
+                        dpp_err = true;
+                    }
+                }
+            } else if let Some(md) = rx.md {
                 if md.sev {
                     self.viol(Rule::wr_data_enc, Some(name), Some(w.bank), "severity symbol on a write burst".into());
                 }
@@ -1132,7 +1154,11 @@ impl Device {
                 nw.dqe[u] = ui[10];
                 unk |= ui[10] == Level::X;
             }
-            let rx = decode_nrz(&nw);
+            let dx = if self.mr.dpp() { Some(decode_nrz_dpp(&nw)) } else { None };
+            let rx = match &dx {
+                Some(d) => d.rx.clone(),
+                None => decode_nrz(&nw),
+            };
             if unk || !rx.data_ok {
                 self.viol(Rule::x_data, Some(name), Some(w.bank), "NRZ write burst has unknown beats".into());
                 cell.x = true;
@@ -1141,10 +1167,27 @@ impl Device {
                 let mut d = cell.data;
                 scramble(&mut d, u32::from_le_bytes(self.scr));
                 cell.data = d;
+                if let Some(d) = &dx {
+                    cell.psn = d.psn == Some(true) && self.mr.poison();
+                    if d.sev == Some(true) {
+                        self.viol(Rule::wr_data_enc, Some(name), Some(w.bank), "severity beat on a write burst".into());
+                    } else if d.parity != Some(dpp_parity(&cell.data, d.psn == Some(true), false)) {
+                        dpp_err = true;
+                    }
+                }
             }
             if self.mr.wrcrc() && !unk && !rx.crc_ok() {
                 crc_err = true;
             }
+        }
+        if dpp_err && !crc_err {
+            // the ERR code of a write DPP parity error is the one of a write CRC error (Table 132), IRA 15 DQ7 tells them apart
+            cell.x = true;
+            self.dpp_flag = true;
+            self.events.push(Event::DppParity);
+            self.viol(Rule::dpp_error, Some(name), Some(w.bank), "write DPP parity mismatch (reported on ERR)".into());
+            let l2e = self.mr.wrcrc2err(self.cfg.options.ext_wrcrc2err) as i64;
+            self.err_push(w.cmd_c + l2e, Level::Z0);
         }
         if crc_err {
             cell.x = true;
@@ -1742,6 +1785,14 @@ impl Device {
         if mr == 8 {
             self.rfm_mr8(old, op, name);
         }
+        if matches!(mr, 5 | 8) {
+            if self.mr.dpp() && !self.cfg.options.feat.dpp {
+                self.viol(Rule::mr_combination, Some(name), None, "DPP is not supported by this device (IRA 3 DQ7 = 1B)".into());
+            }
+            if self.mr.dpp_tm() && !self.mr.dpp() {
+                self.viol(Rule::mr_combination, Some(name), None, "DPP test mode (MR5 OP11) needs DPP on (MR8 OP8, §7.8.3)".into());
+            }
+        }
         if mr == 30 {
             self.ecctm_mr30(old, op, name);
         }
@@ -2145,8 +2196,32 @@ impl Device {
             }
         }
         md.psn = cell.psn && self.mr.poison();
+        let raw = d;
         scramble(&mut d, u32::from_le_bytes(self.scr));
         let crc = self.mr.rdcrc();
+        if self.mr.dpp() {
+            // Data Path Protection (§7.8): the parity of the corrected data (before the scrambler) rides in the metadata symbol, the poison bit in the remainder pair / DQE beat 2;
+            // the test mode returns the parity inverted
+            let pam3 = self.mr.pam3();
+            let par = dpp_parity(&raw, md.psn, pam3) ^ self.mr.dpp_tm();
+            if pam3 {
+                let w = encode_pam3_dpp(&d, md.sev, md.psn, Some(par), crc);
+                return (0..PAM3_UI).map(|u| std::array::from_fn(|p| w[p][u])).collect();
+            }
+            let w = encode_nrz_dpp(&d, md.sev, md.psn, Some(par), crc);
+            return (0..NRZ_BEATS)
+                .map(|u| {
+                    let mut r = [Level::X; 11];
+                    for p in 0..8 {
+                        r[p] = w.dq[p][u];
+                    }
+                    r[8] = Level::P1;
+                    r[9] = Level::P1;
+                    r[10] = w.dqe[u];
+                    r
+                })
+                .collect();
+        }
         if self.mr.pam3() {
             let w = encode_pam3(&d, md, crc);
             (0..PAM3_UI).map(|u| std::array::from_fn(|p| w[p][u])).collect()
@@ -2231,11 +2306,16 @@ impl Device {
                 // DPP not supported, TS range 1 not supported, half-CK4 ERR training not implemented, ECC engine 2-channel test not required,
                 // CAPARBLK_LAT type (explicit only 10B / implicit only 11B), CSP feedback, BRC 2 / 3 / 4
                 let ty: u8 = if o.explicit_caparblk { 0b10 } else { 0b11 };
-                nb(true, 7) | nb(true, 6) | nb(true, 5) | nb(true, 4) | ty << 2 | nb(!o.opt_csp_fb, 1) | nb(true, 0)
+                nb(!o.feat.dpp, 7) | nb(true, 6) | nb(true, 5) | nb(true, 4) | ty << 2 | nb(!o.opt_csp_fb, 1) | nb(true, 0)
             }
             4 => self.rfm_ird(4),
             5..=7 => self.rfm_ird(ira),
-            15 => 0x7f, // write DPP parity error flag 0 (DPP not supported)
+            15 => {
+                // Write DPP Parity Error Flag (DQ7), cleared by the read-out (Table 83)
+                let v = 0x7f | nb(self.dpp_flag, 7);
+                self.dpp_flag = false;
+                v
+            }
             16 => {
                 self.sample_temperature();
                 nb(self.ecs.any_flag(), 7) | self.temp_code()

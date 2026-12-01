@@ -97,6 +97,12 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   of the code word is vendor specific: the vector is the 256 data bits as written (defined here).
 * CAOSC (§5.5.2, MR23 OP6, IRA 40 - 42): Start CAOSC resets the count and runs the oscillator, Stop CAOSC latches it: count = elapsed time / the oscillator period (250 ps, vendor specific: DEFINED HERE), 23 bits
   saturating, IRA 42 DQ7 = valid (not valid before the first run, while running and until tCAOSCO has passed). tCAOSCO and tCAOSCINT = MAX(40 ns, 8 nCK4) are checked.
+* Data Path Protection (§7.8, MR8 OP8, MR5 OP11, IRA 3 DQ7, IRA 15 DQ7; `pam3.rs` `encode_*_dpp` / `decode_*_dpp`): the device supports it with `Feat::dpp` (IRA 3 DQ7 = 0B, default off = DQ7 1B and MR8 OP8
+  is MR(combination)). The parity bit is the XOR of the 256 data bits (before the scrambler) and the poison bit, with the 3 remainder bits as 000B on a PAM3 poison transfer. PAM3: metadata symbol = Table 130
+  (SEV -1, parity 1 -> 0, parity 0 -> +1), poison = the invalid (0, 0) pair of the remainder 3b2S encoder on DQ4 (Table 131); NRZ: DQE beat 0 = SEV, 1 = parity, 2 = PSN (L = set, Table 133), beats 3 - 7 +1, the CRC covers the PSN beat
+  as input 161. Reads carry the corrected data's parity (inverted in DPP test mode); a write whose parity bit does not match is dropped, reported as ERR 0 after WRCRC2ERR (the code of a write CRC
+  error, Table 132; `Event::DppParity` is counted with the CRC errors by the Carcilator shell), rule DPP(parity), and sets IRA 15 DQ7 until it is read. The host codec (`Gddr7Codec`) has the DPP ports `enc_dpp`
+  and dec_f[7:6]. DPP is not combined with SEV2ERR (MR(combination)) and not with the ECC engine test mode. NRZ poison does not invalidate data bits (defined here: Table 131 is PAM3 only).
 * Hibernate and the sleep exit (§6.15, §6.15.1, §6.18, `device_mgmt.rs`): MR8 OP11 (self clearing) makes an SRSE, or an SLE issued in self refresh, a Hibernate Self Refresh Sleep; the first CA0 low pulse
   (>= tXHP = 10 ns, after >= tHSLEEP, vendor cell 100 us defined here) leaves it for plain Self Refresh Sleep, which must last tXSH = 500 us before the exit pulse of tSLX; tSRFSLP (vendor cell, 200 ns
   defined here) is the minimum of the plain Self Refresh Sleep. WCK frequency change: with MR12 OP[8:4] different from the clock the device runs at, tSLXFC (vendor cell, 100 ns defined here) follows tSLX before the CSP

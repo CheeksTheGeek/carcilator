@@ -63,7 +63,9 @@ impl LttprChk {
         let (a, n) = (req.addr, req.count() as u32);
         let in_field = a < END && a + n > CAP;
         if req.is_write() && a <= 0x102 && a + req.data.len() as u32 > 0x102 && rep.native == 0 {
-            self.dprx_pattern(req.data[(0x102 - a) as usize]);
+            if let Some(&b) = req.data.get((0x102 - a) as usize) {
+                self.dprx_pattern(b);
+            }
         }
         if !in_field {
             return;
@@ -156,8 +158,9 @@ impl LttprChk {
         if a >= rep_reg(1, 0) && rel0 % 0x50 == 0x20 && d.len() >= 3 {
             let rx = (rel0 / 0x50) as usize;
             if rx < 8 {
-                let lanes = self.lanes_hint.max(1);
-                let ok = (0..lanes).all(|l| (d[l / 2] >> (4 * (l % 2))) & 7 == 7) && d[2] & 1 != 0;
+                let lanes = self.lanes_hint.clamp(1, 4);
+                // a missing byte is "not achieved"
+                let ok = (0..lanes).all(|l| d.get(l / 2).is_some_and(|b| (b >> (4 * (l % 2))) & 7 == 7)) && d.get(2).is_some_and(|b| b & 1 != 0);
                 if ok {
                     self.done[rx] = true;
                 }

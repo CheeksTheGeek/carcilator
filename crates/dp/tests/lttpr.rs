@@ -93,6 +93,24 @@ fn three_and_eight_repeaters_train_in_order_without_a_violation() {
 }
 
 #[test]
+fn short_replies_and_odd_lane_counts_do_not_panic_the_checker() {
+    use dp::lttprchk::LttprChk;
+    let mut c = LttprChk::new();
+    c.txn(&Req::native_read(CAP, 5), &Rep::ack(&[0x14, 0x1e, 0x80, 0x55, 0x04]), 0, 1, 4, 1);
+    c.txn(&Req::native_write(CAP + 3, &[0xAA]), &Rep::ack(&[]), 2, 3, 4, 1);
+    // a one-byte status reply for a 5-byte read (short), with absurd lane counts
+    for lanes in [0usize, 4, 9] {
+        c.txn(&Req::native_read(rep_reg(1, 0x20), 5), &Rep::ack(&[0x77]), 4, 5, lanes, 1);
+        c.txn(&Req::native_read(rep_reg(1, 0x20), 1), &Rep::ack(&[]), 4, 5, lanes, 1);
+    }
+    // a write request whose data is shorter than its length byte
+    let mut w = Req::native_write(0x100, &[1, 2, 3]);
+    w.data.truncate(1);
+    c.txn(&w, &Rep::ack(&[]), 6, 7, 4, 1);
+    assert!(c.viol.is_empty(), "{:?}", c.viol);
+}
+
+#[test]
 fn a_128b_capable_chain_reports_the_128b_capability_registers() {
     let mut l = link(1);
     l.lttpr.as_mut().unwrap().rev = 0x20;

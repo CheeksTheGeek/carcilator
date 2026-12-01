@@ -128,7 +128,11 @@ impl FecChk {
     /// One symbol clock cycle: the code group of every lane.
     pub fn push(&mut self, t: u64, c: &[u16]) {
         self.t = t;
-        let n = self.lanes;
+        let n = self.lanes.min(c.len());
+        if n != self.lanes {
+            // fewer lane groups than lanes: nothing to judge
+            return;
+        }
         let syms: Vec<Option<(u8, bool)>> = (0..n).map(|l| self.sym(l, c[l])).collect();
         let all_k = |s: u8| syms.iter().all(|x| *x == Some((s, true)));
         let any_k281 = syms.contains(&Some((K28_1, true)));

@@ -10,6 +10,8 @@ pub mod fec;
 pub mod fecchk;
 pub mod link;
 pub mod lt;
+pub mod lttpr;
+pub mod lttprchk;
 pub mod ml;
 pub mod mutation;
 pub mod mst;

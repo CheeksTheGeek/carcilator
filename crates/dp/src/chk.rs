@@ -28,6 +28,7 @@ pub struct Checker {
     pub rx128: Rx128,
     pub mst: crate::mst::MstChk,
     pub fec: crate::fecchk::FecChk,
+    pub lttpr: crate::lttprchk::LttprChk,
     pub lanes: usize,
     /// The DUT is a DPRX tested with a reference source that injects illegal requests (CTS-LL 5.2.1.9): the DPTX line / syntax rules are not reported on the source's bursts.
     pub dut_is_sink: bool,
@@ -97,6 +98,7 @@ impl Checker {
             rx128: Rx128::new(lanes),
             mst: crate::mst::MstChk::new(),
             fec: crate::fecchk::FecChk::new(lanes),
+            lttpr: crate::lttprchk::LttprChk::new(),
             lanes,
             dut_is_sink: false,
             t: 0,
@@ -259,6 +261,7 @@ impl Checker {
         } else if w > limu("H_disc", 2 * MS) {
             self.need_caps = true;
             self.after_hpd = true;
+            self.lttpr.reset();
             self.tps = 0;
             self.phase = Phase::Idle;
         } else {
@@ -462,6 +465,11 @@ impl Checker {
     // ---- DPCD / link training --------------------------------------------------------------------------------------------
 
     fn txn(&mut self, req: &Req, rep: &Rep, t_req: u64, t_end: u64) {
+        self.lttpr.txn(req, rep, t_req, t_end, self.nlanes, self.coding);
+        let vs = std::mem::take(&mut self.lttpr.viol);
+        for (rule, m) in vs {
+            self.v(rule, m);
+        }
         if !req.is_native() || rep.native != 0 {
             return;
         }

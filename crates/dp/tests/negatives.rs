@@ -3,6 +3,7 @@
 //! without a negative test cannot exist.
 
 mod fec_neg;
+mod lttpr_neg;
 
 use dp::Rule;
 use dp::aux::{self, Burst, Req, Side, UI_PS};
@@ -415,6 +416,16 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::FecRunning
         | Rule::FecCapability
         | Rule::FecCountRead => fec_neg::neg(r),
+        Rule::LttprRecognition
+        | Rule::LttprMode
+        | Rule::LttprTransparent
+        | Rule::LttprHopOrder
+        | Rule::LttprDprxWait
+        | Rule::LttprPatterns
+        | Rule::LttprCapsFirst
+        | Rule::LttprRdInterval
+        | Rule::LttprCapValues
+        | Rule::LttprAck => lttpr_neg::neg(r),
     }
 }
 

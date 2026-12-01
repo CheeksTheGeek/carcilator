@@ -33,6 +33,8 @@ pub struct Link {
     pub use128: bool,
     pub enc128: Enc128,
     pub sink_rx128: Rx128,
+    /// LT-tunable PHY repeaters between the DPTX and the DPRX (`lttpr.rs`): the chain answers its own DPCD field and snoops the link configuration.
+    pub lttpr: Option<crate::lttpr::Lttpr>,
 }
 
 impl Link {
@@ -58,6 +60,7 @@ impl Link {
             use128: false,
             enc128: Enc128::new(lanes),
             sink_rx128: Rx128::new(lanes),
+            lttpr: None,
         }
     }
 
@@ -131,7 +134,10 @@ impl Link {
         self.run_to(self.now);
         self.sink_obs();
         self.sink.now = self.now;
-        let rep = self.sink.aux(req, malformed)?;
+        let rep = match self.lttpr.as_mut() {
+            Some(t) => t.aux(req, malformed, &mut self.sink)?,
+            None => self.sink.aux(req, malformed)?,
+        };
         if self.drop_reply {
             self.drop_reply = false;
             return None;

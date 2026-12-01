@@ -18,6 +18,7 @@ T183 = "DP2 Table 2-183"
 T184 = "DP2 Table 2-184"
 T185 = "DP2 Table 2-185"
 T193 = "DP2 Table 2-193"
+T198 = "DP2 Table 2-198"
 REGS = [
     (0x00000, 1, "DPCD_REV", "RO", T183, "bits 7:4 major, 3:0 minor; 10h 12h 13h 14h"),
     (0x00001, 1, "8b/10b_MAX_LINK_RATE", "RO", T183, "06h RBR, 0Ah HBR, 14h HBR2, 1Eh HBR3"),
@@ -82,6 +83,27 @@ REGS = [
     (0x0220E, 1, "8b/10b_TRAINING_AUX_RD_INTERVAL", "RO", T193, ""),
     (0x02215, 1, "128b/132b_SUPPORTED_LINK_RATES", "RO", T193, "0 UHBR10, 1 UHBR20, 2 UHBR13.5"),
     (0x02216, 1, "128b/132b_TRAINING_AUX_RD_INTERVAL", "RO", T193, "7:0 interval, 05h 32 ms, 06h 64 ms"),
+    # LTTPR field (Table 2-198): the capability and ID field, then the registers of PHY_REPEATER1 (PHY_REPEATERx is at + 50h * (x - 1))
+    (0xF0000, 1, "LT_TUNABLE_PHY_REPEATER_FIELD_DATA_STRUCTURE_REV", "RO", T198, "14h 8b/10b LTTPR, 20h 128b/132b-capable"),
+    (0xF0001, 1, "8b/10b_MAX_LINK_RATE_PHY_REPEATER", "RO", T198, "06h 0Ah 14h 1Eh"),
+    (0xF0002, 1, "PHY_REPEATER_CNT", "RO", T198, "80h one LTTPR, 40h two, 20h three, ... 01h eight, FFh nine or more"),
+    (0xF0003, 1, "PHY_REPEATER_MODE", "RW", T198, "55h Transparent (default), AAh Non-transparent"),
+    (0xF0004, 1, "MAX_LANE_COUNT_PHY_REPEATER", "RO", T198, "4:0 lane count"),
+    (0xF0005, 1, "PHY_REPEATER_EXTENDED_WAKE_TIMEOUT", "RW", T198, "6:0 request (10 ms units), 7 grant"),
+    (0xF0006, 1, "MAIN_LINK_CHANNEL_CODING_PHY_REPEATER", "RO", T198, "0 128b/132b supported"),
+    (0xF0007, 1, "PHY_REPEATER_128b/132b_RATES", "RO", T198, "0 10, 1 13.5, 2 20 Gbps/lane"),
+    (0xF0010, 1, "TRAINING_PATTERN_SET_PHY_REPEATER1", "RW", T198, "as 00102h; the link into LTTPR1"),
+    (0xF0011, 1, "TRAINING_LANE0_SET_PHY_REPEATER1", "RW", T198, "as 00103h"),
+    (0xF0012, 1, "TRAINING_LANE1_SET_PHY_REPEATER1", "RW", T198, ""),
+    (0xF0013, 1, "TRAINING_LANE2_SET_PHY_REPEATER1", "RW", T198, ""),
+    (0xF0014, 1, "TRAINING_LANE3_SET_PHY_REPEATER1", "RW", T198, ""),
+    (0xF0020, 1, "TRAINING_AUX_RD_INTERVAL_PHY_REPEATER1", "RO", T198, "6:0 as 0220Eh"),
+    (0xF0022, 1, "128b/132b_TRAINING_AUX_RD_INTERVAL_PHY_REPEATER1", "RO", T198, "6:0 as 02216h"),
+    (0xF0030, 1, "LANE0_1_STATUS_PHY_REPEATER1", "RO", T198, "as 00202h"),
+    (0xF0031, 1, "LANE2_3_STATUS_PHY_REPEATER1", "RO", T198, "as 00203h"),
+    (0xF0032, 1, "LANE_ALIGN_STATUS_UPDATED_PHY_REPEATER1", "RO", T198, "as 00204h"),
+    (0xF0033, 1, "ADJUST_REQUEST_LANE0_1_PHY_REPEATER1", "RO", T198, "as 00206h"),
+    (0xF0034, 1, "ADJUST_REQUEST_LANE2_3_PHY_REPEATER1", "RO", T198, "as 00207h"),
 ]
 
 

@@ -90,6 +90,16 @@ Every row has a negative test (`crates/dp/tests/negatives.rs`) that must report 
 | DP-F9 | FecRunning | DP2 3.5.1.5.5, Table 2-185 (00280h) | an FEC-capable DPRX sets FEC_RUNNING_INDICATOR (00280h bit 2) within 5 ms of the FEC_DECODE_EN sequence and holds it until FEC_DECODE_DIS |
 | DP-F10 | FecCapability | DP2 Table 2-183 (00090h), 3.5.3.3 | an FEC_CAPABLE DPRX (00090h bit 0) sets the five error counter capability bits (5:1) and FEC_ERROR_REPORTING_POLICY_SUPPORTED (bit 7) |
 | DP-F11 | FecCountRead | DP2 3.5.3.3, Table 2-185 (00281h) | the two bytes of FEC_ERROR_COUNT (00281h, 00282h) are read with a single AUX burst starting at 00281h |
+| DP-R1 | LttprRecognition | DP2 3.6.6.6.1 | an LTTPR-aware DPTX recognises the repeaters with a 5-byte native read of F0000h..F0004h before it writes PHY_REPEATER_MODE (F0003h) or uses a PHY_REPEATERx register |
+| DP-R2 | LttprMode | DP2 3.6, 3.6.6.1, 3.6.6.3, Table 2-198 (F0003h) | PHY_REPEATER_MODE is written with 55h or AAh only, AAh only when PHY_REPEATER_CNT reads 80h, 40h, 20h, 10h, 08h, 04h, 02h or 01h, and a 128b/132b link uses AAh |
+| DP-R3 | LttprTransparent | DP2 3.6.1.3 | the PHY_REPEATERx registers (F0010h and above) are used only while the LTTPRs are in Non-transparent mode: in Transparent mode their replies are invalid |
+| DP-R4 | LttprHopOrder | DP2 3.6.6.1, 3.6.6.6.2 | the DPTX trains one link at a time starting at the repeater nearest to itself: the training of the next repeater starts only after the previous link achieved CR_DONE, SYMBOL_LOCKED, CHANNEL_EQ_DONE and INTERLANE_ALIGN_DONE on all lanes and its TRAINING_PATTERN_SET_PHY_REPEATERx was cleared |
+| DP-R5 | LttprDprxWait | DP2 3.6.6.1, 3.6.6.3 | the DPRX's TRAINING_PATTERN_SET (00102h) is written with a pattern only after the repeater nearest to the DPRX (and every other one) achieved all its link status bits |
+| DP-R6 | LttprPatterns | DP2 3.6.6.1 | an LTTPR link is trained with TPS1 (21h) for clock recovery and TPS4 (07h) for equalization |
+| DP-R7 | LttprCapsFirst | DP2 3.6.6.6.3 | the DPTX reads TRAINING_AUX_RD_INTERVAL_PHY_REPEATERx and TRANSMITTER_CAPABILITY_PHY_REPEATERx of a repeater before it starts to train the link into it |
+| DP-R8 | LttprRdInterval | DP2 3.6.6.1, Table 2-198 (F0020h) | after the equalization pattern of an LTTPR link the DPTX reads that repeater's status no sooner than its TRAINING_AUX_RD_INTERVAL_PHY_REPEATERx (4 ms units, 400 us for 0) |
+| DP-R9 | LttprCapValues | DP2 Table 2-198 (F0000h..F000Fh) | the LTTPR capability field reads: revision 14h or 20h, a link rate 06h / 0Ah / 14h / 1Eh, PHY_REPEATER_CNT 80h..01h or FFh, PHY_REPEATER_MODE 55h or AAh, 1, 2 or 4 lanes, and zero in F0008h..F000Fh |
+| DP-R10 | LttprAck | DP2 3.6.5.3 | an AUX write to an LTTPR register in Non-transparent mode is answered with AUX_ACK |
 | DP-T1 | MtpStructure | DP2 2.6.3 | an MTP is 64 time slots of four symbols, slot 0 is the MTPH (SR, ACT or fill) and the other 63 carry VC payload or 00h fill |
 | DP-T2 | SrInterval | DP2 3.1.6, 2.6.9.1 | the MTPH carries SR once every 1024 MTPs (65536 symbols) |
 | DP-T3 | ActSequence | DP2 2.6.5, Table 2-143 | ACT is C0 C1 C1 C0 in four consecutive MTPH time slots |

@@ -181,6 +181,17 @@ follow 3.5.3.3 (per lane / decoder, uncorrected, corrected block, corrected bit,
 **Rules** DP-F1 .. DP-F11 (`fecchk.rs`, plus AUX hooks in `chk.rs`); `Checker::fec_cycle` takes one 10-bit code group per lane per cycle (lane skew removed). Not modelled: the RS(198,194) block mapping on the
 PHY logical frame (super symbols, 12 CDI bits, padding), 128b/132b FEC running continuously, the 97.6 % bandwidth cap, the E2E under Carcilator (the logical-symbol interface carries no 10-bit codes).
 
+## 16. LTTPR (`crates/dp/src/lttpr.rs`, `lttprchk.rs`; DP2 3.6, Table 2-198)
+
+`Lttpr` models a chain of `n` (1..8) LT-tunable PHY repeaters between a DPTX and a DPRX at the AUX / DPCD level: the capability and ID field F0000h..F000Fh in both modes (revision 14h / 20h, link rate, PHY_REPEATER_CNT = 80h >> (n-1),
+PHY_REPEATER_MODE 55h / AAh, lanes, 128b/132b registers), the PHY_REPEATERx fields F0010h + 50h (x-1) in Non-transparent mode (TRAINING_PATTERN_SET, TRAINING_LANEx_SET, AUX read interval, transmitter capability, status,
+adjust requests) mapped onto one pseudo DPRX per hop (`Sink`, so the status logic and the drive-level channel model are the DPRX's), the snooped DPRX registers (00100h, 00101h, 00108h), pass-through of everything else (Transparent
+mode passes F0010h.. through: the DPRX answers reserved space) and the reset to Transparent mode. `train_chain` is the DPTX side: LTTPR recognition (the 5-byte read of F0000h..F0004h), the 55h / AAh mode writes, then every link
+trained fully nearest to the DPTX first with `lt::SourceLt` behind `HopIo` (which presents the PHY_REPEATERx registers under the DPRX's addresses), last the link into the DPRX with the DPRX's registers. Clean chains of 1, 2, 3 and 8
+repeaters train without a violation. Rules DP-R1 .. DP-R10 (recognition, mode, Transparent-mode misuse, hop order, DPRX only after the repeaters, patterns TPS1 / TPS4, capability reads first, status read interval, capability values,
+write ACK), negatives in `tests/lttpr_neg`, exact limit tests in `tests/lttpr.rs`. **Gaps**: 128b/132b chains (same per-hop structure, rule R6 not applied to 128b/132b patterns), per-lane drive-level adjust of the DPTX against ADJUST_REQUEST_PHY_REPEATERx
+(the existing DP-L6 / DP-L7 judge the DPRX link only), the LTTPR power-saving state and extended wake timeout (3.6.10), AUX request / response delays (350 us), HPD pass-through timing, LTTPRs in the E2E (SV source, Carcilator sink).
+
 ## 15. E2E additions (this section is extended per item)
 
 * **DPCD probes** (`PROBE = 1` of `dp_src` / `tb_dp`, config `probe` of `tools/dp/run_all.sh`): after the capability read the source writes the read-only receiver capability field (00000h), reads an unsupported address

@@ -1,0 +1,103 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! LTTPR: the capability field, the mode register, per-hop link training through one to eight repeaters, the register map of Table 2-198 and the exact limit of the status read
+//! interval (kills the +1 / -1 mutants of the LTTPR limits).
+
+use dp::aux::{Rep, Req};
+use dp::link::Link;
+use dp::lt::SrcCfg;
+use dp::lttpr::*;
+use dp::ml::SstCfg;
+use dp::sink::SinkCfg;
+
+const MS: u64 = 1_000_000_000;
+
+fn link(n: usize) -> Link {
+    let mut l = Link::new(SinkCfg::default(), SstCfg { lanes: 4, ..Default::default() });
+    l.lttpr = Some(Lttpr::new(n, SinkCfg::default()));
+    l.plug(100 * MS);
+    l
+}
+
+#[test]
+fn the_capability_field_reads_in_both_modes() {
+    let mut l = link(2);
+    let r = l.aux(&Req::native_read(CAP, 8)).unwrap();
+    assert_eq!(r.data, [0x14, 0x1e, 0x40, 0x55, 0x04, 0, 0, 0]);
+    l.aux(&Req::native_write(CAP + 3, &[0xAA]));
+    assert_eq!(l.aux(&Req::native_read(CAP + 3, 1)).unwrap().data, [0xAA]);
+    // a value other than 55h / AAh is not accepted
+    let r = l.aux(&Req::native_write(CAP + 3, &[0x11])).unwrap();
+    assert_eq!(r.native, 1);
+    assert_eq!(l.aux(&Req::native_read(CAP + 3, 1)).unwrap().data, [0xAA]);
+}
+
+#[test]
+fn per_hop_training_through_one_and_two_repeaters() {
+    for n in [1usize, 2] {
+        let mut l = link(n);
+        let r = train_chain(&mut l, SrcCfg::default());
+        assert!(r.ok, "{n} repeaters: {:?}", r.hops.iter().map(|h| &h.log).collect::<Vec<_>>());
+        assert_eq!(r.hops.len(), n + 1);
+        l.run_to(l.now + 3 * MS);
+        l.finish();
+        assert!(l.chk.rules().is_empty(), "{n}: {:?}", l.chk.rules());
+    }
+}
+
+#[test]
+fn transparent_mode_passes_the_repeater_registers_through_to_the_dprx() {
+    let mut l = link(1);
+    // F0010h.. in Transparent mode is DPRX space: ACK with zero data, a write is NACKed
+    let r = l.aux(&Req::native_read(rep_reg(1, 0), 1)).unwrap();
+    assert_eq!((r.native, r.data), (0, vec![0]));
+    let r = l.aux(&Req::native_write(rep_reg(1, 0), &[0x21])).unwrap();
+    assert_eq!(r.native, 1);
+}
+
+fn feed(c: &mut dp::lttprchk::LttprChk, req: &Req, rep: &Rep, t_req: u64, t_end: u64) {
+    c.txn(req, rep, t_req, t_end, 4, 1);
+}
+
+#[test]
+fn the_status_read_interval_of_a_repeater_is_exact() {
+    use dp::lttprchk::LttprChk;
+    for (rd, need) in [(0u8, 400_000_000u64), (1, 4 * MS), (3, 12 * MS)] {
+        for (dt, bad) in [(need, false), (need - 1, true)] {
+            let mut c = LttprChk::new();
+            feed(&mut c, &Req::native_read(CAP, 5), &Rep::ack(&[0x14, 0x1e, 0x80, 0x55, 0x04]), 0, 1);
+            feed(&mut c, &Req::native_write(CAP + 3, &[0xAA]), &Rep::ack(&[]), 2, 3);
+            feed(&mut c, &Req::native_read(rep_reg(1, 0x10), 1), &Rep::ack(&[rd]), 4, 5);
+            feed(&mut c, &Req::native_read(rep_reg(1, 0x11), 1), &Rep::ack(&[3]), 6, 7);
+            feed(&mut c, &Req::native_write(rep_reg(1, 0), &[0x21, 0, 0, 0, 0]), &Rep::ack(&[]), 8, 9);
+            let t = 10 * MS;
+            feed(&mut c, &Req::native_write(rep_reg(1, 0), &[0x07, 0, 0, 0, 0]), &Rep::ack(&[]), t - 1000, t);
+            feed(&mut c, &Req::native_read(rep_reg(1, 0x20), 5), &Rep::ack(&[0x77, 0x77, 1, 0, 0]), t + dt, t + dt + 1000);
+            let got: Vec<_> = c.viol.iter().map(|v| v.0).collect();
+            assert_eq!(got, if bad { vec![dp::Rule::LttprRdInterval] } else { vec![] }, "TRAINING_AUX_RD_INTERVAL {rd}, read {dt} ps after the write");
+        }
+    }
+}
+
+#[test]
+fn three_and_eight_repeaters_train_in_order_without_a_violation() {
+    for n in [3usize, 8] {
+        let mut l = link(n);
+        let r = train_chain(&mut l, SrcCfg::default());
+        assert!(r.ok, "{n} repeaters");
+        assert_eq!(r.hops.len(), n + 1);
+        l.run_to(l.now + 3 * MS);
+        l.finish();
+        assert!(l.chk.rules().is_empty(), "{n}: {:?}", l.chk.rules());
+        assert_eq!(l.chk.lttpr.hops_trained, n as u64);
+    }
+}
+
+#[test]
+fn a_128b_capable_chain_reports_the_128b_capability_registers() {
+    let mut l = link(1);
+    l.lttpr.as_mut().unwrap().rev = 0x20;
+    let r = l.aux(&Req::native_read(CAP, 8)).unwrap();
+    assert_eq!(r.data[0], 0x20);
+    assert_eq!(r.data[6], 1);
+    assert_eq!(r.data[7], 7);
+}

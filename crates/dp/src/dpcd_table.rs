@@ -85,6 +85,26 @@ pub const REGS: &[Reg] = &[
     Reg { addr: 0x0220E, len: 1, name: "8b/10b_TRAINING_AUX_RD_INTERVAL", access: Access::Ro, table: "DP2 Table 2-193" },
     Reg { addr: 0x02215, len: 1, name: "128b/132b_SUPPORTED_LINK_RATES", access: Access::Ro, table: "DP2 Table 2-193" },
     Reg { addr: 0x02216, len: 1, name: "128b/132b_TRAINING_AUX_RD_INTERVAL", access: Access::Ro, table: "DP2 Table 2-193" },
+    Reg { addr: 0xF0000, len: 1, name: "LT_TUNABLE_PHY_REPEATER_FIELD_DATA_STRUCTURE_REV", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0001, len: 1, name: "8b/10b_MAX_LINK_RATE_PHY_REPEATER", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0002, len: 1, name: "PHY_REPEATER_CNT", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0003, len: 1, name: "PHY_REPEATER_MODE", access: Access::Rw, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0004, len: 1, name: "MAX_LANE_COUNT_PHY_REPEATER", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0005, len: 1, name: "PHY_REPEATER_EXTENDED_WAKE_TIMEOUT", access: Access::Rw, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0006, len: 1, name: "MAIN_LINK_CHANNEL_CODING_PHY_REPEATER", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0007, len: 1, name: "PHY_REPEATER_128b/132b_RATES", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0010, len: 1, name: "TRAINING_PATTERN_SET_PHY_REPEATER1", access: Access::Rw, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0011, len: 1, name: "TRAINING_LANE0_SET_PHY_REPEATER1", access: Access::Rw, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0012, len: 1, name: "TRAINING_LANE1_SET_PHY_REPEATER1", access: Access::Rw, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0013, len: 1, name: "TRAINING_LANE2_SET_PHY_REPEATER1", access: Access::Rw, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0014, len: 1, name: "TRAINING_LANE3_SET_PHY_REPEATER1", access: Access::Rw, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0020, len: 1, name: "TRAINING_AUX_RD_INTERVAL_PHY_REPEATER1", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0022, len: 1, name: "128b/132b_TRAINING_AUX_RD_INTERVAL_PHY_REPEATER1", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0030, len: 1, name: "LANE0_1_STATUS_PHY_REPEATER1", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0031, len: 1, name: "LANE2_3_STATUS_PHY_REPEATER1", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0032, len: 1, name: "LANE_ALIGN_STATUS_UPDATED_PHY_REPEATER1", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0033, len: 1, name: "ADJUST_REQUEST_LANE0_1_PHY_REPEATER1", access: Access::Ro, table: "DP2 Table 2-198" },
+    Reg { addr: 0xF0034, len: 1, name: "ADJUST_REQUEST_LANE2_3_PHY_REPEATER1", access: Access::Ro, table: "DP2 Table 2-198" },
 ];
 
 pub const DPCD_REV: u32 = 0x00000;
@@ -150,3 +170,23 @@ pub const MAIN_LINK_CHANNEL_CODING_CAP_X02206: u32 = 0x02206;
 pub const R_8B_10B_TRAINING_AUX_RD_INTERVAL_X0220E: u32 = 0x0220E;
 pub const R_128B_132B_SUPPORTED_LINK_RATES: u32 = 0x02215;
 pub const R_128B_132B_TRAINING_AUX_RD_INTERVAL: u32 = 0x02216;
+pub const LT_TUNABLE_PHY_REPEATER_FIELD_DATA_STRUCTURE_REV: u32 = 0xF0000;
+pub const R_8B_10B_MAX_LINK_RATE_PHY_REPEATER: u32 = 0xF0001;
+pub const PHY_REPEATER_CNT: u32 = 0xF0002;
+pub const PHY_REPEATER_MODE: u32 = 0xF0003;
+pub const MAX_LANE_COUNT_PHY_REPEATER: u32 = 0xF0004;
+pub const PHY_REPEATER_EXTENDED_WAKE_TIMEOUT: u32 = 0xF0005;
+pub const MAIN_LINK_CHANNEL_CODING_PHY_REPEATER: u32 = 0xF0006;
+pub const PHY_REPEATER_128B_132B_RATES: u32 = 0xF0007;
+pub const TRAINING_PATTERN_SET_PHY_REPEATER1: u32 = 0xF0010;
+pub const TRAINING_LANE0_SET_PHY_REPEATER1: u32 = 0xF0011;
+pub const TRAINING_LANE1_SET_PHY_REPEATER1: u32 = 0xF0012;
+pub const TRAINING_LANE2_SET_PHY_REPEATER1: u32 = 0xF0013;
+pub const TRAINING_LANE3_SET_PHY_REPEATER1: u32 = 0xF0014;
+pub const TRAINING_AUX_RD_INTERVAL_PHY_REPEATER1: u32 = 0xF0020;
+pub const R_128B_132B_TRAINING_AUX_RD_INTERVAL_PHY_REPEATER1: u32 = 0xF0022;
+pub const LANE0_1_STATUS_PHY_REPEATER1: u32 = 0xF0030;
+pub const LANE2_3_STATUS_PHY_REPEATER1: u32 = 0xF0031;
+pub const LANE_ALIGN_STATUS_UPDATED_PHY_REPEATER1: u32 = 0xF0032;
+pub const ADJUST_REQUEST_LANE0_1_PHY_REPEATER1: u32 = 0xF0033;
+pub const ADJUST_REQUEST_LANE2_3_PHY_REPEATER1: u32 = 0xF0034;

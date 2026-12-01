@@ -4,7 +4,7 @@
 //! the periodic schedule, port ownership, async advance doorbell), a driver and the driver-visible rule checker (`EHCI-*`).
 //! Isochronous (iTD / siTD) and split-transaction structures are codec-level only (no controller behaviour).
 
-use crate::legacy::{LegacyHc, LegacySim, Observed, Observer};
+use crate::legacy::{Counts, LegacyHc, LegacySim, Observed, Observer, parse_fault, rnd};
 use crate::mem::{Dma, HostIf, yield_now};
 use crate::xhci::backend::{Kind, Plug, UsbBackend, UsbErr};
 use crate::{Ps, Violation};
@@ -110,6 +110,10 @@ pub enum EhciModelFault {
 }
 
 impl EhciModelFault {
+    /// The controller defect named `s` (its variant name; "" and `None` are no defect).
+    pub fn parse(s: &str) -> Option<EhciModelFault> {
+        parse_fault(EhciModelFault::ALL, EhciModelFault::None, s)
+    }
     pub const ALL: &'static [EhciModelFault] = &[EhciModelFault::TotalBytesGrew, EhciModelFault::HaltedKeepsActive];
 }
 
@@ -522,6 +526,10 @@ pub enum EhciFault {
 }
 
 impl EhciFault {
+    /// The driver defect named `s` (its variant name; "" and `None` are no defect).
+    pub fn parse(s: &str) -> Option<EhciFault> {
+        parse_fault(EhciFault::ALL, EhciFault::None, s)
+    }
     pub const ALL: &'static [EhciFault] = &[
         EhciFault::PeriodicBaseMisaligned, EhciFault::AsyncAddrMisaligned, EhciFault::AseBeforeAsyncAddr, EhciFault::ResetWhileRunning, EhciFault::ShortPortReset,
         EhciFault::PortscClearsUnseen, EhciFault::QtdMisaligned, EhciFault::TotalBytesTooBig, EhciFault::HeadWithoutH, EhciFault::SetupLen9, EhciFault::StaleStatus,
@@ -771,6 +779,14 @@ impl<H: HostIf> EhciDriver<H> {
     }
 
     pub async fn session(&mut self, port: u8) -> Res<()> {
+        self.session_seeded(port, 0).await.map(|_| ())
+    }
+
+    /// The session with a seed (0 = the fixed session of the unit tests): the bulk loopback length and pattern follow the seed.
+    pub async fn session_seeded(&mut self, port: u8, seed: u64) -> Res<Counts> {
+        let mut c = Counts::default();
+        let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let (n, mul) = if seed == 0 { (300usize, 7u32) } else { (8 + (rnd(&mut s) % 500) as usize, (rnd(&mut s) % 251) as u32 | 1) };
         self.init().await?;
         self.reset_port(port).await?;
         let d8 = self.control(0, 64, [0x80, 6, 0, 1, 0, 0, 8, 0], true, 8, &[]).await?;
@@ -783,20 +799,26 @@ impl<H: HostIf> EhciDriver<H> {
             return Err("short device descriptor".into());
         }
         self.control(7, 64, [0, 9, 1, 0, 0, 0, 0, 0], false, 0, &[]).await?;
-        let data: Vec<u8> = (0..300u32).map(|i| (i * 7) as u8).collect();
+        c.control += 4;
+        let data: Vec<u8> = (0..n as u32).map(|i| (i * mul) as u8).collect();
         self.bulk(7, 1, false, &data, 0).await?;
-        let back = self.bulk(7, 1, true, &[], 400).await?;
+        c.bulk_out += n as u64;
+        let back = self.bulk(7, 1, true, &[], n + 100).await?;
         if back != data {
             return Err(format!("bulk loopback differs ({} bytes back)", back.len()));
         }
+        c.bulk_in += back.len() as u64;
         // a halted endpoint stalls: the qTD retires Halted (3.5.3); CLEAR_FEATURE(ENDPOINT_HALT) recovers it
         self.control(7, 64, [0x02, 3, 0, 0, 1, 0, 0, 0], false, 0, &[]).await?;
         match self.bulk(7, 1, false, &data[..8], 0).await {
             Err(e) if e.contains("token") => {}
             other => return Err(format!("a halted endpoint did not stall: {other:?}")),
         }
+        c.stalls += 1;
         self.control(7, 64, [0x02, 1, 0, 0, 1, 0, 0, 0], false, 0, &[]).await?;
-        Ok(())
+        c.control += 2;
+        c.recoveries += 1;
+        Ok(c)
     }
 }
 
@@ -1037,6 +1059,16 @@ pub fn sim(plugs: &[(u8, Plug)], fault: EhciModelFault) -> EhciSim {
             Ehci::run(&x, &mut dma, &mut hub).await;
         })
     })
+}
+
+/// The seeded session (`session_seeded`) with devices on both root ports, the driver on `port`: rules raised, the result and the counters.
+pub fn run_session_seeded(df: EhciFault, mf: EhciModelFault, seed: u64, port: u8) -> (Vec<EhciRule>, Result<Counts, String>) {
+    let chk = Rc::new(RefCell::new(EhciChecker::new()));
+    let mut d = EhciDriver::new(Observed::new(sim(&[(1, Plug::Hs), (2, Plug::Hs)], mf), chk.clone()), 0x10_0000);
+    d.fault = df;
+    let r = crate::mem::block_on(d.session_seeded(port, seed));
+    let rules = chk.borrow().rules();
+    (rules, r)
 }
 
 pub fn run_session(df: EhciFault, mf: EhciModelFault) -> (Vec<EhciRule>, Result<(), String>) {

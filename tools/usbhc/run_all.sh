@@ -23,6 +23,9 @@ SUMMARY="$OUT_ROOT/summary.txt"
 CONFIGS=(
   "model|--user model --plug 1=fs,2=hs,3=ss"
   "ref|--user ref --plug 1=fs"
+  "ehci|--user ehci --plug 1=hs,2=hs"
+  "ohci|--user ohci --plug 1=fs,2=fs"
+  "uhci|--user uhci --plug 1=fs,2=fs"
 )
 
 FSFEAT="commands,control,bulk_out,bulk_in,interrupt,iso_out,iso_in,stalls,recoveries,stops,resets,cmd_stops"
@@ -59,6 +62,27 @@ for f in $REF_FAULTS; do
   RUNS+=("ref|FAIL:$rule|+USBHC_SCEN=cmd +USBHC_PORT=1 +USBHC_SEED=$seed +USBHC_FAULT=$f|")
 done
 
+# the legacy controllers (EHCI, OHCI, UHCI): each controller model is a foreign module behind the PCIe / xdma shell and its driver is the host
+# program usbhc_<name>; 20 seeds (the seed varies the loopback length and pattern, the device sits on port 1 + seed % 2), then one run per
+# driver and per controller defect of tools/usbhc/faults_<name>.tsv
+LEGFEAT_ehci="control,bulk_out,bulk_in,stalls,recoveries"
+LEGFEAT_ohci="control,bulk_out,bulk_in"
+LEGFEAT_uhci="control,bulk_out,bulk_in,interrupt,stalls,recoveries"
+for lc in ehci ohci uhci; do
+  feat=LEGFEAT_$lc
+  for s in $(seq 1 "$SEEDS"); do RUNS+=("$lc|PASS|+USBHC_PORT=$((1 + s % 2)) +USBHC_SEED=$s|${!feat}"); done
+  n=0
+  while IFS=$'\t' read -r kind name rule; do
+    case "$kind" in '#'*|'') continue ;; esac
+    n=$((n + 1)); seed=$(( (n % SEEDS) + 1 ))
+    if [ "$kind" = driver ]; then
+      RUNS+=("$lc|FAIL:$rule|+USBHC_PORT=$((1 + seed % 2)) +USBHC_SEED=$seed +USBHC_FAULT=$name|")
+    else
+      RUNS+=("$lc|FAIL:$rule|+USBHC_PORT=$((1 + seed % 2)) +USBHC_SEED=$seed +USBHC_MFAULT=$name|")
+    fi
+  done < "$HERE/tools/usbhc/faults_$lc.tsv"
+done
+
 want=("$@")
 selected() {
   [ ${#want[@]} -eq 0 ] && return 0
@@ -71,6 +95,7 @@ for c in "${CONFIGS[@]}"; do
   name=${c%%|*}; args=${c#*|}
   selected "$name" || continue
   [ -f "$HERE/rtl/usbhc_ref/xhci_ref.sv" ] || [ "$name" != ref ] || continue
+  case "$name" in ehci|ohci|uhci) prog=usbhc_$name ;; *) prog=usbhc_xhci ;; esac
   if [ -z "${SKIP_BUILD:-}" ]; then
     echo "== build $name ($args)" | tee -a "$SUMMARY"
     # shellcheck disable=SC2086
@@ -81,7 +106,7 @@ for c in "${CONFIGS[@]}"; do
     [ "$rc" = "$name" ] || continue
     log="$OUT_ROOT/$name.$(echo "$pargs" | tr -c 'A-Za-z0-9=\n' '_').log"
     # shellcheck disable=SC2086
-    taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" +PCIE4_HOST=usbhc_xhci +PCIE4_CHECK +PCIE4_PATH=composed $pargs > "$log" 2>&1
+    taskset -c "$CPUS" prlimit --as=17179869184 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" +PCIE4_HOST=$prog +PCIE4_CHECK +PCIE4_PATH=composed $pargs > "$log" 2>&1
     rules=$(grep -m1 '^USBHC RULES' "$log" | sed 's/^USBHC RULES \[[^]]*\] *//')
     pass=$(grep -c '^USBHC E2E PASS' "$log"); fail=$(grep -c '^USBHC E2E FAIL' "$log"); tmo=$(grep -c 'TIMEOUT\|time limit\|watchdog' "$log")
     case "$expect" in

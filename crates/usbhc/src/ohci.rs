@@ -3,7 +3,7 @@
 //! descriptor / general transfer descriptor codecs, a behavioural controller (control, bulk and interrupt lists, done queue,
 //! root hub), a driver and the driver-visible rule checker (`OHCI-*`). Sections cited are those of release 1.0a.
 
-use crate::legacy::{LegacyHc, LegacySim, Observed, Observer};
+use crate::legacy::{Counts, LegacyHc, LegacySim, Observed, Observer, parse_fault, rnd};
 use crate::mem::{Dma, HostIf, yield_now};
 use crate::xhci::backend::{Kind, Plug, UsbBackend, UsbErr};
 use crate::{Ps, Violation};
@@ -117,6 +117,10 @@ pub enum OhciModelFault {
 }
 
 impl OhciModelFault {
+    /// The controller defect named `s` (its variant name; "" and `None` are no defect).
+    pub fn parse(s: &str) -> Option<OhciModelFault> {
+        parse_fault(OhciModelFault::ALL, OhciModelFault::None, s)
+    }
     pub const ALL: &'static [OhciModelFault] = &[OhciModelFault::FrameNumberStale, OhciModelFault::CcNotWritten];
 }
 
@@ -551,6 +555,10 @@ pub enum OhciFault {
 }
 
 impl OhciFault {
+    /// The driver defect named `s` (its variant name; "" and `None` are no defect).
+    pub fn parse(s: &str) -> Option<OhciFault> {
+        parse_fault(OhciFault::ALL, OhciFault::None, s)
+    }
     pub const ALL: &'static [OhciFault] = &[
         OhciFault::HccaMisaligned, OhciFault::FsmpsWrong, OhciFault::PeriodicStartHigh, OhciFault::OperationalBeforeHcca, OhciFault::ClfWithoutHead,
         OhciFault::StatusClearsUnseen, OhciFault::TdMisaligned, OhciFault::MpsZero, OhciFault::SetupToggle, OhciFault::BufferSpan, OhciFault::ChainMissesTail,
@@ -820,6 +828,14 @@ impl<H: HostIf> OhciDriver<H> {
     }
 
     pub async fn session(&mut self, port: u8) -> Res<()> {
+        self.session_seeded(port, 0).await.map(|_| ())
+    }
+
+    /// The session with a seed (0 = the fixed session of the unit tests): the bulk loopback length and pattern follow the seed.
+    pub async fn session_seeded(&mut self, port: u8, seed: u64) -> Res<Counts> {
+        let mut c = Counts::default();
+        let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let (n, mul) = if seed == 0 { (40usize, 11u8) } else { (1 + (rnd(&mut s) % 64) as usize, (rnd(&mut s) % 251) as u8 | 1) };
         self.init().await?;
         self.reset_port(port).await?;
         let d8 = self.control(0, 8, [0x80, 6, 0, 1, 0, 0, 8, 0], true, 8, &[]).await?;
@@ -832,13 +848,16 @@ impl<H: HostIf> OhciDriver<H> {
             return Err("bad device descriptor".into());
         }
         self.control(7, 8, [0, 9, 1, 0, 0, 0, 0, 0], false, 0, &[]).await?;
-        let data: Vec<u8> = (0..40u8).map(|i| i.wrapping_mul(11)).collect();
+        c.control += 4;
+        let data: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(mul)).collect();
         self.bulk(7, 1, false, &data, 0).await?;
-        let back = self.bulk(7, 1, true, &[], data.len()).await?;
+        c.bulk_out += n as u64;
+        let back = self.bulk(7, 1, true, &[], n).await?;
         if back != data {
             return Err(format!("bulk loopback differs: {back:02x?}"));
         }
-        Ok(())
+        c.bulk_in += back.len() as u64;
+        Ok(c)
     }
 }
 
@@ -1103,6 +1122,16 @@ pub fn sim(plugs: &[(u8, Plug)], fault: OhciModelFault) -> OhciSim {
             Ohci::run(&x, &mut dma, &mut hub).await;
         })
     })
+}
+
+/// The seeded session (`session_seeded`) with devices on both root ports, the driver on `port`: rules raised, the result and the counters.
+pub fn run_session_seeded(df: OhciFault, mf: OhciModelFault, seed: u64, port: u8) -> (Vec<OhciRule>, Result<Counts, String>) {
+    let chk = Rc::new(RefCell::new(OhciChecker::new()));
+    let mut d = OhciDriver::new(Observed::new(sim(&[(1, Plug::Fs), (2, Plug::Fs)], mf), chk.clone()), 0x10_0000);
+    d.fault = df;
+    let r = crate::mem::block_on(d.session_seeded(port, seed));
+    let rules = chk.borrow().rules();
+    (rules, r)
 }
 
 pub fn run_session(df: OhciFault, mf: OhciModelFault) -> (Vec<OhciRule>, Result<(), String>) {

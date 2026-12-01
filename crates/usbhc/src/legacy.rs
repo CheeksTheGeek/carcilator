@@ -78,6 +78,34 @@ impl<M: LegacyHc + 'static> HostIf for LegacySim<M> {
     }
 }
 
+/// What a legacy driver session did (the Carcilator runs print it; every counter of a run must be positive where the run exercises it).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub control: u64,
+    pub bulk_out: u64,
+    pub bulk_in: u64,
+    pub interrupt: u64,
+    pub stalls: u64,
+    pub recoveries: u64,
+}
+
+/// splitmix-style generator of the seeded sessions (defined here).
+pub fn rnd(s: &mut u64) -> u64 {
+    *s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *s;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// The fault named `s` among `all` (its variant name; the empty string and `None` are no fault: `default`).
+pub fn parse_fault<T: Copy + std::fmt::Debug>(all: &[T], default: T, s: &str) -> Option<T> {
+    if s.is_empty() || s == "None" {
+        return Some(default);
+    }
+    all.iter().copied().find(|f| format!("{f:?}") == s)
+}
+
 /// Bit helpers.
 pub fn bit(v: u32, n: u32) -> bool {
     v >> n & 1 != 0

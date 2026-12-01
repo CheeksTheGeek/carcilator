@@ -227,6 +227,8 @@ pub struct XhciDriver<H: HostIf> {
     /// Wait for the interrupt (MSI) between event polls instead of just letting time pass.
     pub use_irq: bool,
     pub irqs: u32,
+    /// Do not update ERDP while polling events (a test of the Event Ring Full condition, 4.9.4.1).
+    pub defer_erdp: bool,
     /// Interrupt moderation interval written to IMOD (250 ns units).
     pub imod: u32,
 }
@@ -284,6 +286,7 @@ impl<H: HostIf> XhciDriver<H> {
             events_seen: 0,
             use_irq: false,
             irqs: 0,
+            defer_erdp: false,
             imod: 0,
         }
     }
@@ -576,7 +579,7 @@ impl<H: HostIf> XhciDriver<H> {
                 _ => {}
             }
         }
-        if n > 0 {
+        if n > 0 && !self.defer_erdp {
             let mut p = self.ev_base + 16 * self.ev_deq as u64;
             if self.fire(DrvFault::ErdpAhead) {
                 p += 16;

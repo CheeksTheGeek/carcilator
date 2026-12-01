@@ -215,7 +215,7 @@ impl Xhc {
             uf_acc: 0,
             slots,
             dbq: VecDeque::new(),
-            legsup: 1 | legsup::BIOS_OWNED,
+            legsup: 1 | (4 << 8) | legsup::BIOS_OWNED,
             legctl: 0,
             bios_release_cnt: 0,
             dbc: [0; 16],

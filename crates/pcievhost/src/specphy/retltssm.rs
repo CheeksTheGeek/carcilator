@@ -1782,7 +1782,7 @@ mod tests {
         let (mut t_in, mut t_out) = (None::<u64>, None::<u64>);
         for _ in 0..400_000u64 {
             b.step();
-            let mut dec = |d: &mut Decoder, h: &mut Vec<(u8, bool)>, code: u16, idle: bool| -> bool {
+            let dec = |d: &mut Decoder, h: &mut Vec<(u8, bool)>, code: u16, idle: bool| -> bool {
                 if idle {
                     d.reset();
                     h.clear();
@@ -1797,7 +1797,7 @@ mod tests {
                 // a TS2: COM, link, lane, N_FTS, rate, control, then ten D5.2 (45h); the data rate symbol tells a TS2 with the speed change bit from none (any is fine)
                 h.len() == 16 && h[0] == (k::COM, true) && h[6..].iter().all(|&s| s == (0x45, false))
             };
-            let (p0, p2) = (b.out[0].clone(), b.out[2].clone());
+            let (p0, p2) = (b.out[0], b.out[2]);
             // the TS2's COM is fifteen symbols back when its last D5.2 completes the pattern
             if dec(&mut din, &mut hin, p0.link_out[0], p0.elec_idle_out & 1 != 0) && t_in.is_none() {
                 t_in = Some(b.clk - 15);

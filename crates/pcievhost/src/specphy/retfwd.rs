@@ -1656,7 +1656,9 @@ mod tests {
     }
 
     /// The rows a forwarder was given (`skew` 0: the stream on every lane) and the rows it gave back.
-    fn through_forwarder(f: &mut FwdLanes, stream: &[u16], rows: usize) -> (Vec<([u16; 16], u16)>, Vec<([u16; 16], u16)>) {
+    type Rows = Vec<([u16; 16], u16)>;
+
+    fn through_forwarder(f: &mut FwdLanes, stream: &[u16], rows: usize) -> (Rows, Rows) {
         let mut rin = vec![];
         let mut rout = vec![];
         for t in 0..rows {

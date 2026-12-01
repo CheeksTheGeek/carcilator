@@ -97,7 +97,7 @@ pub fn store_latency_symbols(fill: usize, lanes: usize) -> usize {
 pub fn fill_for(rate: u8, lanes: usize, sris_mps: Option<u32>) -> Result<usize, String> {
     use pcievhost::specphy::retfwd::latency_limit;
     let limit = latency_limit(rate, sris_mps).ok_or_else(|| format!("Max_Payload_Size {sris_mps:?} is not in Table 4-67"))?;
-    let nominal = if sris_mps.is_some() { (sris_extra_symbols(sris_mps.unwrap(), 1) / 2).div_ceil(256).max(1) } else { 1 };
+    let nominal = sris_mps.map_or(1, |m| (sris_extra_symbols(m, 1) / 2).div_ceil(256).max(1));
     for fill in (0..=nominal).rev() {
         if store_latency_symbols(fill, lanes) < limit {
             return Ok(fill);

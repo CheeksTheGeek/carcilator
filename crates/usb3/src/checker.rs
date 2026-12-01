@@ -738,7 +738,8 @@ impl Checker {
                 if self.d[dir].phase == Ph::Quiet {
                     self.d[dir].phase = Ph::Train;
                 }
-                if self.d[dir].phase != Ph::Tseq && !(sym.k && sym.d == SKP) {
+                // a one-lane stream on a line the checker believes two lanes wide is a port that fell back (Table 7-15) or whose lane 1 failed: it is training, not counting SKP intervals
+                if self.d[dir].phase != Ph::Tseq && !self.cfg.x2 && !(sym.k && sym.d == SKP) {
                     self.d[dir].y += 1;
                     if self.d[dir].y > self.cfg.skp_limit && !self.d[dir].y_flagged {
                         self.d[dir].y_flagged = true;
@@ -3196,7 +3197,9 @@ impl Checker {
         if self.cfg.x2 {
             self.cfg.x2 = false;
             if !gen2 {
+                // a Gen 1x2 configuration parked by a fallback: back to the one-lane limits (the width change of `set_x2`)
                 self.cfg.skp_limit = 1808;
+                self.cfg.scale_ticks(1, 2);
             }
         }
         self.restart(gen2, t_ps);

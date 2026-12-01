@@ -243,6 +243,7 @@ RUNS=(
   "x22nb|FAIL:U3-L4|+FAULT=36 +USB3_DNHOLD=3000 +USB3_SIZES=64"
   "x22fb|PASS|+USB3_SIZES=64|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen2,x2"
   "x22fb|PASS|+FAULT=49 +USB3_SIZES=64,300|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen2,x2,fb,x1_end"
+  "x22fb|PASS|+FAULT=81 +USB3_SIZES=64,300|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,fb>=3,x1_end"
   "loop|PASS||lb_exits,bcnt>=2,bdat>=900,probes"
   "loop|PASS|+USB3_LOOPREC|lb_exits,bcnt>=2,bdat>=900,recoveries"
   "loop|FAIL:U3-B1|+USB3_LOOPREC +FAULT=64"

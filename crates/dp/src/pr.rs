@@ -34,7 +34,7 @@ pub struct Vsc {
 
 /// The VSC SDP of Panel Replay: HB = 00h, 07h, revision, 10h (13h for revision 07h), DB0 = 0 (no stereo).
 pub fn build(v: &Vsc) -> Sdp {
-    let mut p = vec![0u8; 19];
+    let mut p = [0u8; 19];
     p[1] = u8::from(v.pr_state) | u8::from(v.crc_valid) << 2 | u8::from(v.su_valid) << 3 | v.db1_reserved;
     for (i, c) in v.crc.iter().enumerate() {
         p[2 + 2 * i] = (c & 0xff) as u8;
@@ -251,13 +251,13 @@ impl PrChk {
             if v.w == 0 || v.h == 0 {
                 bad.push(format!("an SU region of {} x {} pixels", v.w, v.h));
             }
-            if v.x % xg != 0 {
+            if !v.x.is_multiple_of(xg) {
                 bad.push(format!("X-coordinate {} not divisible by {xg}", v.x));
             }
-            if v.w % wg != 0 {
+            if !v.w.is_multiple_of(wg) {
                 bad.push(format!("width {} not divisible by {wg}", v.w));
             }
-            if v.y % gy != 0 || v.h % gy != 0 {
+            if !v.y.is_multiple_of(gy) || !v.h.is_multiple_of(gy) {
                 bad.push(format!("Y-coordinate {} / height {} not divisible by {gy}", v.y, v.h));
             }
             if c.hw != 0 && (u32::from(v.x) + u32::from(v.w) > u32::from(c.hw) || u32::from(v.y) + u32::from(v.h) > u32::from(c.vh)) {

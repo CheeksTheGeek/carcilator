@@ -1002,10 +1002,10 @@ impl Checker {
         }
         if let Some(b) = tps_written
             && b & 0xf != 0
+            && self.retrain_due.take().is_none()
+            && t_req < self.quiet_until
         {
-            if self.retrain_due.take().is_none() && t_req < self.quiet_until {
-                self.v(Rule::LinkMaintenance, "link training restarted although every lock was set after the IRQ_HPD");
-            }
+            self.v(Rule::LinkMaintenance, "link training restarted although every lock was set after the IRQ_HPD");
         }
         if let Some(b) = tps_written {
             self.write_tps(b, &burst_lanes, t_end);

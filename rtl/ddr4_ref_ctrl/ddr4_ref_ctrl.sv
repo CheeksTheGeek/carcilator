@@ -149,6 +149,8 @@ module ddr4_ref_ctrl #(
   int   ref_cnt [0:NRANK-1];
   logic ref_due [0:NRANK-1];
   logic ref_due_any = 0;
+  int   srx_cyc = 0;                    // cycle of the self refresh exit
+  int   ref_cnt_sre [0:NRANK-1];       // refresh debt (cycles) of each rank at the self refresh entry
   // JESD79-4C 4.27: one extra REF after SRX before the next SRE, per rank (the staggered post-SRX refresh can leave a rank without one)
   logic ref_since_srx [0:NRANK-1];
   int   ev_rk = 0;                      // rank of the refresh / precharge-all in progress
@@ -588,6 +590,7 @@ module ddr4_ref_ctrl #(
           end
           E_SRE: begin   // self-refresh entry: REF command with CKE low (every rank at once)
             n_cke = 0; n_cs = '0; n_a[16:14] = 3'b001;
+            for (int i = 0; i < NRANK; i++) ref_cnt_sre[i] = ref_cnt[i];   // the die's refresh debt stands still in self refresh and the SRE does not credit a REF
             hold_until = cyc + 3 * P_TREFI / 2; ev = E_SRHOLD; n_sr = n_sr + 1;
             if (TRACE) $display("%0d SRE", cyc);
           end
@@ -595,6 +598,7 @@ module ddr4_ref_ctrl #(
             n_cke = 0;
             if (cyc >= hold_until) begin
               n_cke = 1;
+              srx_cyc = cyc;
               hold_until = cyc + ((P_TXSDLL > P_TXS) ? P_TXSDLL : P_TXS) + 4; ev = E_SRX;
               if (TRACE) $display("%0d SRX", cyc);
             end
@@ -602,7 +606,12 @@ module ddr4_ref_ctrl #(
           E_SRX: begin
             if (cyc >= hold_until) begin
               ev = E_NONE;
-              for (int i = 0; i < NRANK; i++) begin ref_cnt[i] = -(i * P_TREFI / NRANK); ref_due[i] = 0; ref_since_srx[i] = 0; end
+              // the die's refresh debt (JESD79-4C 4.26) is not cleared by self refresh (it stands still during it, and the SRE is no REF): this controller's debt
+              // carries on from the SRE. Restarting it at 0 here made the die's debt ratchet up by ~0.85 x tREFI per self refresh round (9 x tREFI after 10 rounds)
+              for (int i = 0; i < NRANK; i++) begin
+                ref_cnt[i] = ref_cnt_sre[i] + (cyc - srx_cyc);   // the die accrues again from the SRX, i.e. through the exit hold
+                ref_due[i] = 0; ref_since_srx[i] = 0;
+              end
               for (int i = 0; i < NK; i++) if (bk_act_ok[i] < cyc) bk_act_ok[i] = cyc;
               ev_sr_at = ev_sr_at + SR_EVERY;
               if (ev_pd_at == ev_sr_at) ev_sr_at = ev_sr_at + 1;

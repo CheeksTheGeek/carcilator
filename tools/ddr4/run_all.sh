@@ -101,6 +101,15 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     else echo "x8 hand: BUILD FAILED (see $d.build.log)"; fail=1; fi
   fi
 fi
+# SEED_REGRESS=1: the controller restarted its refresh debt at 0 after every self refresh while the die's debt (JESD79-4C 4.26) stands still in self refresh and is not
+# cleared by it, so the die's debt ratcheted up by ~0.85 x tREFI per self refresh round and reported tREFI(postpone) after ~10 rounds (+SEED=7, 15000 transactions,
+# traffic only). Single rank and two ranks must PASS with VIOLATIONS: 0.
+if [ "${SEED_REGRESS:-0}" = 1 ]; then
+  d=$S/x16_1600K
+  if build "$d" 16 DDR4-1600K; then run_pass "x16 DDR4-1600K refresh debt regression" "$d" 0 "+SEED=7 +NTXN=15000"; else echo "refresh debt regression: BUILD FAILED (see $d.build.log)"; fail=1; fi
+  d=$S/x8_1600K_r2
+  if build "$d" 8 DDR4-1600K -R 2; then run_pass "x8 DDR4-1600K 2 ranks refresh debt regression" "$d" 0 "+SEED=7 +NTXN=15000"; else echo "2-rank refresh debt regression: BUILD FAILED (see $d.build.log)"; fail=1; fi
+fi
 if [ "${SKIP_NEG:-0}" != 1 ]; then
   d=$S/x16_2400R
   if build "$d" 16 DDR4-2400R; then

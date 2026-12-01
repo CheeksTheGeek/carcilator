@@ -1235,10 +1235,14 @@ impl Port {
 
     fn refill4(&mut self, l: usize) {
         let n = self.n_lanes();
+        if l == 0 && self.lane[0].st == AdapterState::Training && self.lane[0].sub == 3 && self.lane[0].ts4_last {
+            // TS4 with Counter Fh has been sent on every enabled lane: scrambling, pre-coding and RS-FEC start together (4.2.1.3.2.2, 4.4.1.2)
+            for k in 0..n {
+                self.g4_to_cl0(k);
+            }
+        }
         if self.lane[l].st == AdapterState::Training {
-            if self.lane[l].sub == 3 && self.lane[l].ts4_last {
-                self.g4_to_cl0(l);
-            } else {
+            {
                 let sub = self.lane[l].sub;
                 let ind = self.sub4_ind();
                 match sub {

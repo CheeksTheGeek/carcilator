@@ -482,15 +482,14 @@ pub struct LaneRx4 {
     pre: Precode,
     ts_sets: Vec<SetTrits>,
     blk_sets: Vec<SetTrits>,
-    ts_chk: TsGen,
-    ts_ts1_started: bool,
-    ts_prts_started: bool,
+    trk_prbs: gen4::PnTrack,
+    trk_prts: gen4::PnTrack,
     pub sets_per_block: usize,
 }
 
 impl LaneRx4 {
     pub fn new(rx: usize) -> LaneRx4 {
-        LaneRx4 { rx, scr: None, pre: Precode::default(), ts_sets: Vec::new(), blk_sets: Vec::new(), ts_chk: TsGen::new(rx), ts_ts1_started: false, ts_prts_started: false, sets_per_block: gen4::BLOCK_SETS }
+        LaneRx4 { rx, scr: None, pre: Precode::default(), ts_sets: Vec::new(), blk_sets: Vec::new(), trk_prbs: gen4::PnTrack::new(true, rx), trk_prts: gen4::PnTrack::new(false, rx), sets_per_block: gen4::BLOCK_SETS }
     }
 
     pub fn activate(&mut self, lanes: usize) {
@@ -512,9 +511,8 @@ impl LaneRx4 {
 
     /// Reset the receive-side TS body checker to the seeds of Table 4-66 (a new Training sub-state).
     pub fn reset_ts_checker(&mut self) {
-        self.ts_chk = TsGen::new(self.rx);
-        self.ts_ts1_started = false;
-        self.ts_prts_started = false;
+        self.trk_prbs.reset();
+        self.trk_prts.reset();
     }
 
     pub fn push(&mut self, w: &Word) -> Option<Rx4> {
@@ -559,18 +557,7 @@ impl LaneRx4 {
     }
 
     fn check_body(&mut self, kind: TsKind, t: &[Trit]) -> bool {
-        // the body must equal the continuing pseudo-random sequence of the transmitter (seed of Table 4-66 loaded at the start of TS1 / TS2)
-        if kind == TsKind::Ts1 {
-            if !self.ts_ts1_started {
-                self.ts_chk.load_prbs(self.rx);
-                self.ts_ts1_started = true;
-            }
-        } else if !self.ts_prts_started {
-            self.ts_chk.load_prts(self.rx);
-            self.ts_prts_started = true;
-        }
-        let want = self.ts_chk.ts(kind, 0);
-        want[28..] == t[28..]
+        if kind == TsKind::Ts1 { self.trk_prbs.check(&t[28..]) } else { self.trk_prts.check(&t[28..]) }
     }
 
     fn finish_block(&mut self, sets: Vec<SetTrits>) -> Rx4 {

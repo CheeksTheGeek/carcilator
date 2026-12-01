@@ -173,7 +173,7 @@ impl Prbs11 {
 /// PRTS7 / PRTS19, G(x) = 1 + x^2 + 2x^N over GF(3): a[n] = a[n-2] + 2 a[n-N] (mod 3), N = 7 or 19.
 #[derive(Clone, Debug)]
 pub struct Prts {
-    h: Vec<u8>, // h[0] = oldest = a[n-N]
+    pub h: Vec<u8>, // h[0] = oldest = a[n-N]
 }
 
 impl Prts {
@@ -454,4 +454,70 @@ pub fn os_block(c: Ctl, count: usize, fill: (u16, bool)) -> FecBlock {
         }
     }
     fec_block(&v)
+}
+
+/// Follows a pseudo-random pattern a receiver joined in the middle: finds the position of the first received body in the sequence of one transmitter
+/// (the sequence of Table 4-66 repeats with its period) and then checks every following Training Sequence against it (448 values per Sequence).
+#[derive(Clone, Debug)]
+pub struct PnTrack {
+    seq: Vec<u8>,
+    pos: Option<usize>,
+}
+
+impl PnTrack {
+    /// `prbs`: the PRBS11 of TS1 (values 0t / 2t), else the PRTS7 of TS2 .. TS4.
+    pub fn new(prbs: bool, tx: usize) -> PnTrack {
+        let mut seq = Vec::new();
+        if prbs {
+            let mut g = Prbs11::for_tx(tx);
+            for _ in 0..2047 {
+                seq.push(2 * g.next());
+            }
+        } else {
+            let mut g = Prts::prts7(tx);
+            let seed = g.clone();
+            for i in 0..(3usize.pow(7)) {
+                seq.push(g.next());
+                if i > 0 && g.h == seed.h {
+                    break;
+                }
+            }
+        }
+        PnTrack { seq, pos: None }
+    }
+
+    pub fn period(&self) -> usize {
+        self.seq.len()
+    }
+
+    pub fn reset(&mut self) {
+        self.pos = None;
+    }
+
+    /// Check a received Training Sequence body (trits 419:0, after the 28 header trits at positions 0..28 of the 448).
+    pub fn check(&mut self, body: &[Trit]) -> bool {
+        let n = self.seq.len();
+        let at = |p: usize| (0..body.len()).all(|i| self.seq[(p + 28 + i) % n] == body[i]);
+        match self.pos {
+            Some(p) => {
+                let q = (p + 448) % n;
+                if at(q) {
+                    self.pos = Some(q);
+                    true
+                } else {
+                    self.pos = None;
+                    false
+                }
+            }
+            None => {
+                for p in 0..n {
+                    if at(p) {
+                        self.pos = Some(p);
+                        return true;
+                    }
+                }
+                false
+            }
+        }
+    }
 }

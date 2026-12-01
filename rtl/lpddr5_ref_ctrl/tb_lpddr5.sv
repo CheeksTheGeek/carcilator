@@ -36,9 +36,10 @@ module tb;
   int ck_hi = P_TCK_PS - P_TCK_PS / 2;
   int ck_lo = P_TCK_PS / 2;
   logic ck = 0;
+  logic ck_run = 1;                  // 0 stops the clock (CK_t low, CK_c high) at the end of the cycle in progress (clock stop windows, `ck_gap`)
   initial begin
     #(1000);
-    forever begin ck = 1; #(ck_hi); ck = 0; #(ck_lo); end
+    forever begin ck = 1; #(ck_hi); ck = 0; #(ck_lo); while (!ck_run) #(100); end
   end
 
   logic reset_n = 0;
@@ -981,8 +982,55 @@ module tb;
     do_refab();
     n_dsm = n_dsm + 1;
     synced = 0;
+    clock_stop_flows();
     n_tests = n_tests + 1;
     say("power states done");
+  endtask
+
+  // ------------------------------------------------------------------ clock stop in self refresh and power-down (§7.5.4.3-4 Table 242, §7.5.7.1 Table 245)
+  // stop the clock after the edge of the slot just issued, hold it stopped for `ps`, restart it (the next slot then takes the restart edge)
+  task automatic ck_gap(input longint ps);
+    ck_run = 0;
+    #(ps);
+    ck_run = 1;
+  endtask
+  // `miss` = 1: the one-step violation of the window of that rule (id 1..4: tSRECK, tCKSSR, tCSLCK, tCKCSH); 0 = legal
+  task automatic clock_stop_cycle(input int which, input bit miss);
+    int m;
+    // self refresh with the clock stopped
+    refresh_round();
+    wait_to(sre_ok() + 2);
+    cmd(7'b1101000, 7'h00);                                    // SRE: the edge of this slot is the reference of tSRECK
+    m = int'((P_TSRECK_PS + tck - 1) / tck) - ((which == 1 && miss) ? 1 : 0);
+    idle(m);                                                   // the last edge before the stop is m clocks after SRE
+    ck_gap(300000);
+    m = int'((P_TCKSSR_PS + tck - 1) / tck) - ((which == 2 && miss) ? 1 : 0);
+    idle(m);                                                   // the restart edge is the first of these slots; SRX is m clocks after it
+    cmd(7'b0101000, 0);                                        // SRX
+    ref_last_ps = $time;
+    gate_cy = cyc + P_TXSR + 2;
+    wait_to(gate_cy);
+    do_refab();
+    n_sr = n_sr + 1;
+    synced = 0;
+    // power-down with the clock stopped
+    do_act(1, rowv(0));
+    wait_to(cyc + 1 + P_TCMDPD + 1);
+    cmd(7'h40, 0);                                             // PDE
+    idle(1);
+    m = int'((P_TCSLCK_PS + tck - 1) / tck) - 1 - ((which == 3 && miss) ? 1 : 0);
+    idle(m);                                                   // the last edge before the stop is ceil(tCSLCK / tCK) clocks after PDE
+    ck_gap(300000);
+    idle((which == 4 && miss) ? 2 : 3);                        // restart: CS goes high 1.625 tCK (miss) or 2.625 tCK after the restart edge (tCKCSH = 2 tCK)
+    cs_pulse_exit(4);
+    wait_to(cyc + 1 + P_TXP + 3);
+    gate_cy = cyc + 1;
+    synced = 0;
+    do_prea();
+    n_pd = n_pd + 1;
+  endtask
+  task automatic clock_stop_flows();
+    clock_stop_cycle(0, 0);
   endtask
 
   // ------------------------------------------------------------------ frequency set point switch
@@ -1101,6 +1149,10 @@ module tb;
       20: return "tRCD_WR";
       21: return "tCMDPD";
       22: return "tSR";
+      23: return "tSRECK";
+      24: return "tCKSSR";
+      25: return "tCSLCK";
+      26: return "tCKCSH";
       default: return "none";
     endcase
   endfunction
@@ -1161,6 +1213,7 @@ module tb;
       20: begin c_act1(1, 0); c_act2(5); wait_to(cyc + P_TRCD_WR - 2); c_cas(1, 0, 0, 0); fill_wbuf(16); c_col(1, 1, 0, 0); drive_burst(16, 0, 0); end
       21: begin c_pre(1); wait_to(cyc + P_TCMDPD - 1); cmd(7'h40, 0); idle(1); end
       22: begin cmd(7'b1101000, 7'h00); wait_to(cyc + P_TSR - 1); cmd(7'b0101000, 0); end
+      23, 24, 25, 26: clock_stop_cycle(n - 22, 1);
       default: begin end
     endcase
     idle(300);

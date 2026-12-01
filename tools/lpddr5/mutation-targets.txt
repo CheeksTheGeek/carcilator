@@ -115,6 +115,10 @@ SRX_ref|rule:SRX_ref
 tPDN|rule:tPDN
 tPDN_DSM|rule:tPDN_DSM
 tXSR_DSM|rule:tXSR_DSM
+tSRECK|rule:tSRECK
+tCKSSR|rule:tCKSSR
+tCSLCK|rule:tCSLCK
+tCKCSH|rule:tCKCSH
 tXDSM_XP|rule:tXDSM_XP
 tZQCAL|rule:tZQCAL
 tZQLAT|rule:tZQLAT

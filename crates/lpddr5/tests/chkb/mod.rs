@@ -8,6 +8,9 @@ use lpddr5::generated::SYNC_FS;
 use lpddr5::timing::rate_mbps;
 use lpddr5::Bits;
 
+mod clockstop;
+pub use clockstop::{s_tcslck, s_tckcsh, s_tckcsh_stopped, s_tckssr, s_tsreck};
+
 fn cfg() -> Config {
     cfg_for(Kind::L5, Width::X16, 1250)
 }

@@ -10,7 +10,7 @@ shell, a reference controller and an E2E gate.
 ## Decisions
 
 **LD1. Event-driven pins.** `Device::eval(t_ps, &PinsIn) -> PinsOut` is called on every input change (CK, WCK and data crossings), monotonic in time.
-No clock is assumed: the device measures the CK period itself (a gap of more than four periods is a clock stop and is not a period).
+No clock is assumed: the device measures the CK period itself (a gap of more than four periods is a clock stop and is not a period; with `Options::clock_stop` the stop and the restart are checked against tSRECK, tCSLCK, tCKCSH and tCKSSR, docs/ref/lpddr5/features.md).
 
 **LD2. Command sampling.** CS and CA[6:0] are sampled at the CK_t rising crossing (R1) and CA at the next falling crossing (F1); the command is
 decoded and executed at F1 (`command::decode`, Table 201). The command's *cycle* is that of its R1 edge and every nCK limit is the difference between

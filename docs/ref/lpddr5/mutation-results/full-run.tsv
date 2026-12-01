@@ -298,3 +298,11 @@ tPDN_DSM	rule:tPDN_DSM:-1	na
 tCACD	rule:tCACD:-1	killed	chk::every_registered_rule_negative_and_at_limit 
 REF_postpone	lit:REF_postpone:-1	killed	chk::every_registered_rule_negative_and_at_limit 
 tXDSM_XP	lit:tXDSM_XP:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+tSRECK	rule:tSRECK:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCSLCK	rule:tCSLCK:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tSRECK	rule:tSRECK:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCSLCK	rule:tCSLCK:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCKSSR	rule:tCKSSR:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCKCSH	rule:tCKCSH:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCKSSR	rule:tCKSSR:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCKCSH	rule:tCKCSH:-1	killed	chk::every_registered_rule_negative_and_at_limit 

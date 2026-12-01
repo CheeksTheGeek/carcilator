@@ -114,7 +114,12 @@ fn emit(p: &str, cfg: &Config, tck: u64, ckr: u8, org: Org, out: &mut String) {
     w("TCSL_PS", 4_000);
     w("TXP_PS", t.pristine("tXP") * tck);
     w("TCSPD_PS", t.pristine("tCSPD") * tck);
-    w("WCKPST", 5_u64.div_ceil(2 * ckr as u64));
+    // clock stop windows (Tables 242 / 245): the valid-clock times after SRE / PDE, before SRX and before CS goes high at power-down exit
+    w("TSRECK_PS", 5_000_u64.max(3 * tck));
+    w("TCSLCK_PS", 5_000_u64.max(3 * tck));
+    w("TCKSSR_PS", 2 * tck + 7_000_u64.max(3 * tck));
+    w("TCKCSH_PS", 2 * tck);
+    w("WCKPST",5_u64.div_ceil(2 * ckr as u64));
     for (sv, bl32, same) in [("BLN16_SAME", false, true), ("BLN16_DIFF", false, false), ("BLN32_SAME", true, true), ("BLN32_DIFF", true, false)] {
         let (n, mn, mx) = bl_n(org, ckr, bl32, same);
         w(sv, n);

@@ -518,3 +518,18 @@ fn mps_bounds_completions_and_mrrs_bounds_locked_reads() {
     place(&mut s, 150, false, &[Tlp { hdr: vec![dw0(0, 0b00001, 128), 0xff | 3 << 8, 0x1000], ..Default::default() }], M);
     assert!(!fired(&run(&s, cfg), "PT-ID-03"));
 }
+
+/// PT-FR-01 says sop / eop are meaningful only with valid: on TX a cycle without valid ignores them (an application that holds sop / eop
+/// high while idle is legal, verilog-pcie's `pcie_ptile_if_tx`), on RX the model must keep them low.
+#[test]
+fn tx_sop_eop_without_valid_are_ignored_rx_ones_are_not() {
+    let (mut s, cfg) = baseline(M);
+    let mut idle_tx = idle(M);
+    idle_tx.0[0].sop = true;
+    idle_tx.0[0].eop = true;
+    s[5].tx = idle_tx;
+    assert!(!fired(&run(&s, cfg), "PT-FR-01"), "TX sop/eop without valid must be ignored");
+    let (mut s, cfg) = baseline(M);
+    s[5].rx.0[0].sop = true;
+    assert!(fired(&run(&s, cfg), "PT-FR-01"), "RX sop without valid must still be reported");
+}

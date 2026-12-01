@@ -477,8 +477,10 @@ impl Checker {
         // RX: valid is allowed unless ready has been low for the last 28 cycles (readyAllowance 27); TX: valid only in ready cycles
         let rx_stalled = rx && self.rx_ready_hist.iter().take(28).count() >= 28 && !self.rx_ready_hist.iter().take(28).any(|&r| r);
         for (k, sg) in cyc.0.iter().enumerate() {
-            // PT-FR-01
-            if !sg.valid && (sg.sop || sg.eop) {
+            // PT-FR-01: sop / eop are meaningful only with valid. The RX interface is driven by the model, which must keep them low without
+            // valid; on TX they are the application's, a cycle without valid ignores them (verilog-pcie's pcie_ptile_if_tx keeps sop / eop
+            // of the last TLP high while idle and runs on the hardware, docs/ref/oss-verilog-pcie-ptile.md), so they are not a violation.
+            if rx && !sg.valid && (sg.sop || sg.eop) {
                 self.v("PT-FR-01", format!("{pfx}_st_{}[{k}] asserted without valid[{k}]", if sg.sop { "sop" } else { "eop" }));
             }
             if !rx && sg.valid && !tx_ready_cycle {

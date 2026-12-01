@@ -97,6 +97,8 @@ fn main() {
     p("T_RFMAB", t.trfmab);
     p("T_DRFM", t.tdrfm_per_brc * 2);
     p("T_CSP_ACK_PRE_PS", t.tcsp_ack_pre_ps);
+    p("T_CAOSC", (t.tcaosc_ps + t.tck4_ps as i64 - 1) / t.tck4_ps as i64);
+    p("P_CAOSC_PERIOD_PS", t.caosc_period_ps as i64);
     p("T_CSP_ACK_POST_PS", t.tcsp_ack_post_ps);
     print!("{o}");
 }

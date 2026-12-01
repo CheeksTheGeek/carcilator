@@ -1532,6 +1532,43 @@ module tb;
     say("ECC engine test mode done");
   endtask
 
+  // ------------------------------------------------------------------------------------------------------------------ CA interval oscillator (5.5.2), run with +CAOSC
+  // MR23 OP6 starts / stops the oscillator; the count (elapsed time / the oscillator period, vendor specific: defined here) is read through IRA 40 - 42 (IRA 42 DQ7 = valid) at
+  // tCAOSCO = MAX(40 ns, 8 nCK4) after the stop; a new start needs tCAOSCINT (the same time) after the stop. NEG 91 tCAOSCO (the IRD one nCK4 early), 92 tCAOSCINT.
+  task automatic caosc_sequences();
+    int c_start, c_stop, c;
+    longint cnt;
+    logic [7:0] v;
+    fresh();
+    ird_expect(40, 8'h00); ird_expect(41, 8'h00); ird_expect(42, 8'h00);              // no run yet: not valid
+    mrs_at(bus_c(1), 23, 12'h040); c_start = last_c;
+    quiet(1500);
+    mrs_at(bus_c(1), 23, 12'h000); c_stop = last_c;
+    // the device times the commands at the rising WCK edge of their last cycle
+    cnt = (rise_ps[(4 * c_stop + 3) % 16384] - rise_ps[(4 * c_start + 3) % 16384]) / P_CAOSC_PERIOD_PS;
+    if (neg_i == 92) begin
+      mrs_at(last_c + T_CAOSC - 1, 23, 12'h040);
+      quiet(40);
+      mrs_at(bus_c(1), 23, 12'h000); quiet(T_CAOSC + 4);
+      return;
+    end
+    if (neg_i == 91) begin
+      col_at(last_c + T_CAOSC - 1, 1, 40, 0);
+      quiet(P_RL + P_DQERL + BL8 + 10);
+      return;
+    end
+    quiet(T_CAOSC);
+    ird_expect(40, cnt[7:0]);
+    ird_expect(41, cnt[15:8]);
+    ird_expect(42, 8'h80 | cnt[22:16]);
+    // restart: the count is not valid while the oscillator runs
+    mrs_at(bus_c(1), 23, 12'h040); c_start = last_c;
+    quiet(40);
+    ird_expect(42, 8'h00);
+    mrs_at(bus_c(1), 23, 12'h000); quiet(T_CAOSC + 4);
+    say("CAOSC done");
+  endtask
+
   // ------------------------------------------------------------------------------------------------------------------ Auto ECS (7.2.6), run with +ECS
   // The device is started with +GDDR7_FEAT=ecs_ue_count=1,ecs_ue_col=1,ecs_scan=6x4,ecs_interval=<ps>,inject=5:0:0:1+...+5:0:8:1+5:1:5:2+5:2:9:2 and the testbench with
   // +ECS +ECS_INT_PS=<ps> (tools/gddr7/run_all.sh): the scrub covers banks 0-5, rows 0-3 (one tECS period = 6 x 4 x 64 code words); in bank 5 row 0 holds 9 code words with one
@@ -1675,6 +1712,7 @@ module tb;
     if ($test$plusargs("RFM")) rfm_sequences();
     if ($test$plusargs("SEV2ERR")) sev2err_sequences();
     if ($test$plusargs("ECCTM")) ecctm_sequences();
+    if ($test$plusargs("CAOSC")) caosc_sequences();
     if ($test$plusargs("CSPFB")) cspfb_sequences();
     if (neg_i == 0) begin
       trk_reset();

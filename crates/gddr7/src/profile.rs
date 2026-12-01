@@ -176,6 +176,8 @@ pub struct Profile {
     pub tcsp2ird_ecs: f64,
     /// CSP feedback (Table 125): CATX / sleep exit to ERR = 0, CSP to ERR = +1 (vendor cells, ns).
     pub tcsp_ack_pre: f64,
+    /// The free running CA interval oscillator of CAOSC (§5.5.2): its period (ps; vendor specific, defined here).
+    pub caosc_period_ps: u64,
     pub tcsp_ack_post: f64,
     pub tcsp_pre: f64,
     pub tcsp_post: f64,
@@ -240,6 +242,7 @@ impl Profile {
             tslx_ecs: 100.0,
             tcsp2ird_ecs: 200.0,
             tcsp_ack_pre: 20.0,
+            caosc_period_ps: 250,
             tcsp_ack_post: 20.0,
             tcsp_pre: 20.0,
             tcsp_post: 30.0,
@@ -389,6 +392,9 @@ pub struct Timings {
     pub tslx_ecs_ps: i64,
     pub tcsp2ird_ecs_ps: i64,
     pub tcsp_ack_pre_ps: i64,
+    /// tCAOSCO = tCAOSCINT = MAX(40 ns, 8 nCK4) (Table 71), ps; the oscillator period.
+    pub tcaosc_ps: i64,
+    pub caosc_period_ps: u64,
     pub tcsp_ack_post_ps: i64,
     pub tref_ecs_pde: i64,
     /// hPPR (Table 128): tPGM, tPGM_Exit (nCK4 = tRP), tPGMPST (ps).
@@ -474,6 +480,8 @@ impl Timings {
             tslx_ecs_ps: (p.tslx_ecs * 1000.0).round() as i64,
             tcsp2ird_ecs_ps: (p.tcsp2ird_ecs * 1000.0).round() as i64,
             tcsp_ack_pre_ps: (p.tcsp_ack_pre * 1000.0).round() as i64,
+            tcaosc_ps: 40_000i64.max(8 * t as i64),
+            caosc_period_ps: p.caosc_period_ps,
             tcsp_ack_post_ps: (p.tcsp_ack_post * 1000.0).round() as i64,
             tref_ecs_pde: p.tref_ecs_pde,
             tpgm_ps: if cfg.options.feat.hppr_tpgm_ps != 0 { cfg.options.feat.hppr_tpgm_ps } else { 2_000_000_000_000 },

@@ -1699,3 +1699,26 @@ pub fn ecctm(cov: &mut Cover) {
     pair(cov, Rule::ecctm_seq, 1, &|d| ecctm_run(d == 0, 3, false));
     pair(cov, Rule::ecctm_addr, 1, &|d| ecctm_run(true, 3 + d as u8, false));
 }
+
+// ---------------------------------------------------------------------------------------------------------------------- CAOSC (§5.5.2)
+
+fn caosc_run(second_start: bool, delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[]);
+    let lim = b.dev.timings().tcaosc_ps / b.dev.timings().tck4_ps as i64;
+    let c0 = b.cyc + 3;
+    b.row(c0, RowCmd::Mrs { mr: 23, op: 1 << 6 });
+    let c1 = c0 + 60;
+    b.row(c1, RowCmd::Mrs { mr: 23, op: 0 });
+    if second_start {
+        b.row(c1 + lim + delta, RowCmd::Mrs { mr: 23, op: 1 << 6 });
+    } else {
+        b.col(c1 + lim + delta, ColCmd::Ird { ira: 40 });
+    }
+    b.nop_frames(40);
+    rules(&mut b)
+}
+
+pub fn caosc(cov: &mut Cover) {
+    pair(cov, Rule::tCAOSCO, -1, &|d| caosc_run(false, d));
+    pair(cov, Rule::tCAOSCINT, -1, &|d| caosc_run(true, d));
+}

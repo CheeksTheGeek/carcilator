@@ -192,6 +192,10 @@ impl ModeRegs {
     pub fn dt_lfsr(&self) -> bool {
         self.field(23, 0, 0) != 0
     }
+    /// MR23 OP6: start (1B) / stop (0B) the CA interval oscillator (§5.5.2 Table 69).
+    pub fn caosc(&self) -> bool {
+        self.field(23, 6, 6) != 0
+    }
     pub fn lfsr_prbs11(&self) -> bool {
         self.field(23, 1, 1) != 0
     }

@@ -95,6 +95,8 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   symbol (IRA 2 DQ2 = 0B, `Feat::ecc_eng_ce`, otherwise +1). Rules ECC_TM(cmd) (only WR / RD / MRS), ECC_TM(seq) (a single WR then a single RD), ECC_TM(addr) (same address); the entry needs Severity on, Poison and DPP
   off (MR(combination)); ECC_PAR_SEL 10XXXXB is RFU (MR(reserved)). No ACT is needed (and none is legal). The two pass (ECC_2CH) variant is not required by this device (IRA 3 DQ4 = 1B). The symbol boundary
   of the code word is vendor specific: the vector is the 256 data bits as written (defined here).
+* CAOSC (§5.5.2, MR23 OP6, IRA 40 - 42): Start CAOSC resets the count and runs the oscillator, Stop CAOSC latches it: count = elapsed time / the oscillator period (250 ps, vendor specific: DEFINED HERE), 23 bits
+  saturating, IRA 42 DQ7 = valid (not valid before the first run, while running and until tCAOSCO has passed). tCAOSCO and tCAOSCINT = MAX(40 ns, 8 nCK4) are checked.
 * Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
 * Frequency change through sleep is possible but the nCK4 limits are resolved for the configured rate only; DVS is not modelled.
 * Info Read: every IRA is decoded per Tables 76-87. Optional features the model does not implement read "not supported"; ECS logs, hPPR resources and CAOSC counts read "nothing logged" / "no resource"

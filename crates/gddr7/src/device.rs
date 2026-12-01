@@ -245,6 +245,9 @@ pub struct Device {
     /// SEV2ERR / ERR: the last read burst reported an uncorrectable error; ERR is driven only while a feature uses it (Table 14), `err_until_h` = the end of the tMOD hold after
     /// the last feature was disabled; CSP feedback: ERR = 0 from `csp_fb_from` until `csp_fb_until` (ps); the CSP that was not acknowledged (parity error) for the retry rule.
     last_sev: bool,
+    /// CAOSC: the start time while running, the stop time and the count of the last run.
+    caosc_start: Option<u64>,
+    caosc_stop: Option<(u64, u32)>,
     /// ECC engine test mode: the error vector of the last WR (bank, column, the 8 x 32 bits as written) waiting for its RD.
     ecc_pend: Option<(u8, u8, [u32; 8])>,
     err_prev_feat: bool,
@@ -391,6 +394,8 @@ impl Device {
             hppr,
             wck_period_ps: 0,
             last_sev: false,
+            caosc_start: None,
+            caosc_stop: None,
             ecc_pend: None,
             err_prev_feat: false,
             err_until_h: -1,
@@ -1679,6 +1684,9 @@ impl Device {
         if mr == 30 {
             self.ecctm_mr30(old, op, name);
         }
+        if mr == 23 {
+            self.caosc_mr23(old, op, name);
+        }
         if matches!(mr, 0 | 5 | 8 | 15) {
             self.err_mr(c, mr, name);
         }
@@ -2177,6 +2185,7 @@ impl Device {
                 self.max_temp_code = 0; // reset by the readout
                 v
             }
+            40..=42 => self.caosc_ird(ira),
             18 => ((self.ecs.ce_log.0 & 0xf) << 4) | (self.ecs.ue_log.0 & 0xf),
             19 => (self.ecs.ce_log.1 >> 8) as u8,
             20 => self.ecs.ce_log.1 as u8,
@@ -2197,7 +2206,6 @@ impl Device {
             }
             25 | 26 => self.hppr_ird(ira),
             32..=39 => (o.serial_id >> (8 * (ira - 32) as u32)) as u8,
-            40..=42 => 0,
             43 => 0xf0 | nb(!o.ext_wrcrc2err, 3) | nb(!o.ext_rtpsb, 2) | nb(!o.sleep_during_refresh, 1),
             96..=127 => 0,
             _ => 0xff, // 8-14, 27-31, 44-95 RFU

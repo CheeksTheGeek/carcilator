@@ -157,6 +157,12 @@ if [ "${SKIP_ECCTM:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   run_pass "ECC engine test mode" "$first" "$ECCTM_ARGS"
   if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "81:ECC_TM(cmd)" "82:ECC_TM(seq)" "83:ECC_TM(addr)"; do run_feat_neg ecctm "$ECCTM_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
 fi
+# CA interval oscillator (5.2 / 5.5.2): start, stop, the count through IRA 40 - 42 (+CAOSC)
+CAOSC_ARGS="+CAOSC"
+if [ "${SKIP_CAOSC:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "CAOSC" "$first" "$CAOSC_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "91:tCAOSCO" "92:tCAOSCINT"; do run_feat_neg caosc "$CAOSC_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
 if [ "${SKIP_NEG:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   d=${NEG_MODEL:-$first}
   for r in $NEG_RULES; do run_neg "controller" "$d" "${r%%:*}" "${r##*:}"; done

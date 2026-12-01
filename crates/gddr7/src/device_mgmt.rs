@@ -370,4 +370,48 @@ impl Device {
                 .collect()
         }
     }
+
+    // ------------------------------------------------------------------------------------------------------------------ CA interval oscillator (§5.5.2)
+
+    /// MR23 OP6: Start CAOSC resets the count and runs the oscillator; Stop CAOSC latches the count (the elapsed time in oscillator periods, saturating at 23 bits: the
+    /// count is vendor specific, defined here).
+    pub(super) fn caosc_mr23(&mut self, old: u16, op: u16, name: &'static str) {
+        let t = self.t;
+        match (old >> 6 & 1, op >> 6 & 1) {
+            (0, 1) => {
+                if let Some((stop_t, _)) = self.caosc_stop {
+                    let lim = self.tm.tcaosc_ps as u64 + crate::mutation::lit("tcaosc_add", 0) as u64;
+                    if t - stop_t < lim {
+                        self.viol(Rule::tCAOSCINT, Some(name), None, format!("Start CAOSC {} ps after the Stop CAOSC MRS, tCAOSCINT = {lim} ps", t - stop_t));
+                    }
+                }
+                self.caosc_start = Some(t);
+                self.caosc_stop = None;
+            }
+            (1, 0) => {
+                if let Some(s) = self.caosc_start.take() {
+                    let n = ((t - s) / self.tm.caosc_period_ps).min((1 << 23) - 1) as u32;
+                    self.caosc_stop = Some((t, n));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// IRA 40 - 42: CAOSC_COUNT_VALUE[7:0], [15:8], {VALID, [22:16]}. Not valid while the oscillator runs or before a run; read too early after the Stop MRS: tCAOSCO.
+    pub(super) fn caosc_ird(&mut self, ira: u8) -> u8 {
+        let Some((stop_t, n)) = self.caosc_stop else {
+            return 0;
+        };
+        let lim = self.tm.tcaosc_ps as u64 + crate::mutation::lit("tcaosco_add", 0) as u64;
+        if self.t - stop_t < lim {
+            self.viol(Rule::tCAOSCO, Some("IRD"), None, format!("IRD of the CAOSC count {} ps after the Stop CAOSC MRS, tCAOSCO = {lim} ps", self.t - stop_t));
+            return 0;
+        }
+        match ira {
+            40 => n as u8,
+            41 => (n >> 8) as u8,
+            _ => 0x80 | (n >> 16) as u8,
+        }
+    }
 }

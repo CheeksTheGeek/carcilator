@@ -254,10 +254,10 @@ impl<I: CmIo> Cm<I> {
         self.write(path, Cs::Router, 0, rtr::DATA0 as u16, &w)?;
         let r = Route::to_router(path);
         let got = self.wait_event(CM_TIMEOUT, |c| c.route.topo == r.topo && matches!(c.body, Body::Notif { code: ev::ROP_CMPLT, info: 0, .. }));
+        let rd = self.read(path, Cs::Router, 0, rtr::DATA0 as u16, 18)?;
         if got.is_none() {
             return Err(CmErr::Timeout);
         }
-        let rd = self.read(path, Cs::Router, 0, rtr::DATA0 as u16, 18)?;
         let opw = rd[17];
         if opw & rtr::ONS != 0 {
             return Err(CmErr::NotSupported);
@@ -275,7 +275,9 @@ impl<I: CmIo> Cm<I> {
 
     /// Enumerate the Host Router and everything below it.
     pub fn enumerate_domain(&mut self) -> Res<()> {
-        self.enumerate_router(&[], 0)?;
+        if self.routers.is_empty() {
+            self.enumerate_router(&[], 0)?;
+        }
         let mut i = 0;
         while i < self.routers.len() {
             let ri = self.routers[i].clone();
@@ -528,6 +530,15 @@ impl<I: CmIo> Cm<I> {
     pub fn setup_pcie(&mut self, dev: usize) -> Res<usize> {
         let host_adp = self.paired_host_adapter(dev, Kind::PcieDown)?;
         let dev_adp = *self.routers[dev].adapters_of(Kind::PcieUp).first().ok_or(CmErr::NotSupported)?;
+        // Extended Encapsulation when both Routers are Version 2 (11.1.1.1.3 CM note)
+        if self.routers[0].usb4_version >= 0x40 && self.routers[dev].usb4_version >= 0x40 {
+            for (r, ad) in [(0usize, host_adp), (dev, dev_adp)] {
+                let path = self.routers[r].path.clone();
+                let off = adp::CAPS as u16 + pcie::CS_1 as u16;
+                let v = self.read(&path, Cs::Adapter, ad, off, 1)?[0];
+                self.write(&path, Cs::Adapter, ad, off, &[v | pcie::EE])?;
+            }
+        }
         self.setup_bidir("pcie", 0, host_adp, dev, dev_adp, 8)
     }
 

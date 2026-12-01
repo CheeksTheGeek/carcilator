@@ -217,7 +217,7 @@ impl Checker {
     pub fn declare_path(&mut self, link: usize, dir: Dir, hop: u8, p: Proto) {
         self.declared.insert((link, dir, hop), p);
         let h = self.hops.entry((link, dir, hop)).or_default();
-        h.removed = false;
+        *h = HopSt::default();
     }
 
     /// The Path is gone (the harness saw the Connection Manager tear it down): its Credit Grant and Sync obligations end.
@@ -362,7 +362,6 @@ impl Checker {
         }
         let received = self.hops.get(&(link, ddir, r.hop)).map(|h| h.sent).unwrap_or(0);
         let hs = self.hops.entry((link, ddir, r.hop)).or_default();
-        hs.removed = false;
         let was_first = hs.first_grant.is_none();
         if was_first {
             hs.first_grant = Some((r.credits, t));

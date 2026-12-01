@@ -283,6 +283,11 @@ impl LaneDecoder {
             l.reset();
         }
     }
+
+    /// The scrambler of one lane starts over (the EIEOS of a lane that L0p activates).
+    pub fn reset_lane_lfsr(&mut self, l: usize) {
+        self.lfsr[l].reset();
+    }
 }
 
 #[cfg(test)]

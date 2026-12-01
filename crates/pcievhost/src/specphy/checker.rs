@@ -84,6 +84,8 @@ rules![
     ("PHY-LBK-01", "4.2.7.10.1 p.524, Table 4-25 p.414", "A TS1 sent in Loopback.Entry has the Loopback bit (symbol 5 bit 2) asserted"),
     ("PHY-LBK-02", "4.2.7.10.1 pp.522-523", "A Loopback Lead that is about to change the data rate sends 16 consecutive TS1 (Loopback bit asserted) before the EIOS that starts the electrical idle"),
     ("PHY-LBK-03", "4.2.7.10.2 p.527, 4.2.7.10.3 p.528", "A Loopback Lead sends no EIOS as data in Loopback.Active; at Loopback.Exit it sends eight consecutive EIOS (a Port that supports more than 2.5 GT/s)"),
+    ("PHY-LBK-05", "4.2.7.10.1 pp.522-524", "A Loopback Lead directed to the Lane under test procedure sends the 16 consecutive TS1 before the EIOSQ of its rate change to 32.0 / 64.0 GT/s with Enhanced Link Behavior Control 01b"),
+    ("PHY-LBK-06", "4.2.7.10.1 p.524", "The TS1 sent in a Loopback.Entry entered from Recovery.Equalization have the Equalization Control field 00b"),
     ("PHY-LBK-04", "4.2.7.10.1 pp.522-523, 4.2.7.10.3 p.528", "After the EIOS of a Loopback Lead's rate change the Lane stays in electrical idle for 1 ms, after the eight EIOS of Loopback.Exit for 2 ms"),
     ("PHY-CMP-01", "4.2.11 pp.545-546", "Blocks 1..3 of the 128b/130b Compliance Pattern (64 ones and 64 zeros; the two lane / preset tables by Lane number modulo 8) and their sync header 01b"),
     ("PHY-CMP-02", "4.2.11 p.545", "Symbol 7 of blocks 2 and 3 of the Compliance Pattern is {P, ~P} with the same preset 0..10 in both blocks"),
@@ -105,6 +107,9 @@ rules![
     ("PHY6-L0P-04", "4.2.6.7 p.446, Table 8-7", "A lane that goes to electrical idle for L0p stays idle for at least TTX-IDLE-MIN (20 ns)"),
     ("PHY6-L0P-05", "4.2.6.7 p.447", "A lane being activated sends an EIEOS, then TS1, then TS2 (never TS1 after TS2), then the SDS, with its SKP OS in step with the active lanes"),
     ("PHY6-L0P-06", "4.2.6.7 p.447, 4.2.3.4.5 p.391", "The SDS of the lanes being activated is immediately followed by the SKP OS across the wider Link; the wider Link is x2, x4, x8 or x16"),
+    ("PHY6-L0P-10", "4.2.3.2 pp.349-350, 4.2.6.7 p.447", "1b/1b L0p down-size: the lanes that send an EIOS where the others send the 40-symbol Control SKP OS are a contiguous set at the top of the Link, the others all send the SKP OS"),
+    ("PHY6-L0P-11", "4.2.5.3 p.433, Table 4-33", "The EIOS a lane being turned off sends at 64.0 GT/s is the 16-symbol 1b/1b EIOS (symbols 0Fh F0h repeated)"),
+    ("PHY6-L0P-12", "4.2.6.7 p.447, Table 4-43", "1b/1b: the SDS of a lane being activated is the pair of Table 4-43 (two back-to-back 16-symbol sets) and is followed by nothing but the Control SKP OS"),
     ("PHY6-TS-04", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Data Rate Identifier (symbol 5) has bit 0 clear and a defined Supported Link Speeds encoding"),
     ("PHY6-TS-05", "Table 4-28 p.425", "A 1b/1b TS1 / TS2 Training Control (symbol 6) is one of the defined codes 0000b, 0001b, 0010b, 0100b, 0101b, 0110b, 1000b, 1100b with bits 7:4 clear"),
     ("PHY6-TS-06", "Table 4-28 pp.423-424, 4.2.7.4.4 p.503", "Symbol 1 of a 1b/1b TS2 is PAD (F7h) or Equalization Byte 0 with the reserved bits 2:0 clear"),
@@ -217,11 +222,16 @@ pub struct LbState {
     ei_min_ps: Option<u64>,
     ei_ps: u64,
     in_ei: bool,
+    /// The Lane under test procedure is part of this Loopback (4.2.7.10.1 pp.522-526): the TS1 before a rate change carry Enhanced Link Behavior Control 01b
+    /// (consecutive ones counted in `elbc_run`), and the TS1 of a Loopback.Entry entered from Recovery.Equalization have Equalization Control 00b.
+    lut: bool,
+    from_eq: bool,
+    elbc_run: u32,
 }
 
 impl LbState {
     pub fn new(lead: bool) -> LbState {
-        LbState { lead, data_seen: false, ts_run: 0, eios_run: 0, chain: false, ei_min_ps: None, ei_ps: 0, in_ei: false }
+        LbState { lead, data_seen: false, ts_run: 0, eios_run: 0, chain: false, ei_min_ps: None, ei_ps: 0, in_ei: false, lut: false, from_eq: false, elbc_run: 0 }
     }
 
     /// A block / set that is neither EIOS: ends a chain of EIOS.
@@ -246,6 +256,26 @@ impl LbState {
             }
             self.ei_ps = 0;
         }
+    }
+
+    /// The Lane under test procedure applies (`lut`) / Loopback.Entry was entered from Recovery.Equalization (`from_eq`).
+    pub fn set_lut(&mut self, lut: bool, from_eq: bool) {
+        self.lut = lut;
+        self.from_eq = from_eq;
+    }
+
+    /// A TS1 / TS2 with its Training Control byte (symbol 5) and Equalization Control: [`LbState::ts`] and the Lane under test rules `PHY-LBK-05`, `PHY-LBK-06`.
+    pub fn ts_t(&mut self, ts1: bool, ctl: u8, ec: u8) -> Vec<&'static str> {
+        let mut o = self.ts(ts1, ctl & 0x04 != 0);
+        if ts1 && ctl & 0x04 != 0 && ctl & 0xC0 == 0x40 {
+            self.elbc_run += 1;
+        } else if ts1 {
+            self.elbc_run = 0;
+        }
+        if self.from_eq && ts1 && ec != 0 {
+            o.push("PHY-LBK-06");
+        }
+        o
     }
 
     /// A TS1 / TS2 (`loopback`: its Loopback bit).
@@ -290,6 +320,9 @@ impl LbState {
         if self.lead && !self.data_seen && !self.chain && self.ts_run < 16 {
             o.push("PHY-LBK-02");
         }
+        if self.lead && self.lut && !self.data_seen && !self.chain && self.ts_run >= 16 && self.elbc_run < 16 {
+            o.push("PHY-LBK-05");
+        }
         self.chain = true;
         self.eios_run += 1;
         // the idle that follows: 2 ms after Loopback.Exit (data was sent), 1 ms after a rate change
@@ -332,6 +365,22 @@ struct Act {
     lfsr: Option<u32>,
 }
 
+/// One row of a 1b/1b lane (8 UI at 64 GT/s, 125 ps) and the minimum electrical idle time of an L0p lane (TTX-IDLE-MIN, 20 ns, Table 8-7).
+const ROW_PS: u64 = 125;
+const TTX_IDLE_MIN_PS: u64 = 20_000;
+
+/// A lane above the active width at 1b/1b (L0p): its symbols since the lane started and the activation sequence seen so far.
+#[derive(Clone, Debug, Default)]
+struct Act64 {
+    buf: Vec<u8>,
+    /// 0 nothing yet, 1 EIEOS seen, 2 TS1 seen, 3 TS2 seen, 4 SDS seen, 5 SKP after the SDS.
+    st: u8,
+    /// SDS units seen (the 1b/1b SDS is sent twice).
+    sds: u8,
+    /// The lane left electrical idle (its minimum idle time was checked).
+    begun: bool,
+}
+
 /// The 128b/130b checker.
 pub struct Checker128 {
     w: usize,
@@ -360,6 +409,9 @@ pub struct Checker128 {
     /// L0p: the physical width, the lanes above `w` (turned off or being activated), the joint SKP OS awaited, idle time per lane.
     phys: usize,
     act: Vec<Act>,
+    /// The blocks of the lanes being activated by an L0p up-size, as they were seen: (lane, row of the block's first symbol, kind: E EIEOS, 1 TS1, 2 TS2,
+    /// S SDS, K SKP OS, D Data Block, ? other). The input of the two-direction handshake rules of `l0plink.rs`.
+    pub act_log: Vec<(usize, u64, char)>,
     off: Vec<bool>,
     ei_ps: Vec<u64>,
     lfsr_unknown: Vec<bool>,
@@ -407,6 +459,7 @@ impl Checker128 {
             retimer_port: false,
             phys: w,
             act: vec![Act::default(); w],
+            act_log: Vec::new(),
             off: vec![false; w],
             ei_ps: vec![0; w],
             lfsr_unknown: vec![false; w],
@@ -436,6 +489,18 @@ impl Checker128 {
     pub fn with_loopback(mut self, lead: bool) -> Self {
         self.lb = Some(LbState::new(lead));
         self
+    }
+
+    /// Tell the Loopback rules about the Lane under test procedure (see [`LbState::set_lut`]).
+    pub fn lb_flags(&mut self, lut: bool, from_eq: bool) {
+        if let Some(lb) = self.lb.as_mut() {
+            lb.set_lut(lut, from_eq);
+        }
+    }
+
+    /// The Port became a Loopback Lead / Follower in the middle of a stream (entered from Recovery with the Link up: no electrical idle, no rate change).
+    pub fn set_loopback(&mut self, lead: bool) {
+        self.lb = Some(LbState::new(lead));
     }
 
     fn lbv(&mut self, ids: Vec<&'static str>) {
@@ -561,6 +626,8 @@ impl Checker128 {
             '?'
         };
         let st = self.act[l].st;
+        // the block ended `len` rows ago (a SKP OS is of any length, the others 16 symbols)
+        self.act_log.push((l, self.clk.saturating_sub(c.1.len() as u64), kind));
         let bad = match (st, kind) {
             (0, 'E') => false,
             (0, _) => true,
@@ -1256,7 +1323,7 @@ impl Checker128 {
                         if l == 0 {
                             self.stats.ts(&t);
                             if let Some(lb) = self.lb.as_mut() {
-                                let ids = lb.ts(t.kind == TsKind::Ts1, t.ctl & 0x04 != 0);
+                                let ids = lb.ts_t(t.kind == TsKind::Ts1, t.ctl, t.ec);
                                 self.lbv(ids);
                             }
                         }
@@ -1303,6 +1370,12 @@ pub struct Checker64 {
     last_eios: bool,
     /// Polling.Compliance: (modified, special lanes, block index, UI index of the jitter pattern).
     cmp: Option<(bool, Option<(super::compl::Pat, Option<u8>)>, u32, u64)>,
+    /// L0p at 1b/1b: the physical width (`w` is the active width), the lanes above it, their idle time in ps and the log of their units for `l0plink`.
+    phys: usize,
+    off: Vec<bool>,
+    ei_ps: Vec<u64>,
+    act: Vec<Act64>,
+    pub act_log: Vec<(usize, u64, char)>,
     pub violations: Vec<Violation>,
     pub flits: u64,
     pub stats: OsStats,
@@ -1335,10 +1408,195 @@ impl Checker64 {
             lb: None,
             last_eios: false,
             cmp: None,
+            phys: w,
+            off: vec![false; w],
+            ei_ps: vec![0; w],
+            act: vec![Act64::default(); w],
+            act_log: vec![],
             violations: vec![],
             flits: 0,
             stats: OsStats::default(),
         }
+    }
+
+    /// L0p: the width the Data Stream is checked on (the lanes above it are off or being activated).
+    pub fn active_width(&self) -> usize {
+        self.w
+    }
+
+    /// Change the active width. Lanes taken back keep the scrambler and precoder state their activation units built.
+    pub fn set_active_width(&mut self, aw: usize) {
+        let old = self.w;
+        if aw < old {
+            for l in aw..old {
+                self.off[l] = true;
+                self.act[l] = Act64::default();
+                // the rows of the SKP OS time after the 16 symbols of the EIOS were idle
+                self.ei_ps[l] = (self.q[l].len().saturating_sub(16) as u64) * ROW_PS;
+                self.q[l].clear();
+            }
+        } else {
+            for l in old..aw {
+                self.off[l] = false;
+                self.act[l] = Act64::default();
+                self.q[l].clear();
+            }
+        }
+        self.w = aw;
+    }
+
+    /// One clock of the pins with the electrical idle mask of the lanes (L0p: lanes above the active width are idle or being activated).
+    pub fn clock_masked(&mut self, row: &Row, mask: u16) {
+        for l in self.w..self.phys {
+            if (mask >> l) & 1 != 0 {
+                self.ei_ps[l] += ROW_PS;
+                continue;
+            }
+            if self.off[l] && !self.act[l].begun {
+                self.act[l].begun = true;
+                if self.ei_ps[l] < TTX_IDLE_MIN_PS {
+                    self.v("PHY6-L0P-04", format!("lane {l}: {} ps of electrical idle", self.ei_ps[l]));
+                }
+            }
+            self.ei_ps[l] = self.ei_ps[l].max(1);
+            self.act[l].buf.push(row[l] as u8);
+            self.act_units(l);
+        }
+        self.clock(row);
+        self.check_join();
+    }
+
+    /// The units of a lane above the active width: 16 symbols (EIEOS, TS1, TS2, one SDS) or the 40 of a Control SKP OS.
+    fn act_units(&mut self, l: usize) {
+        loop {
+            let n = self.act[l].buf.len();
+            if n < 8 {
+                return;
+            }
+            let first8: [u8; 8] = self.act[l].buf[..8].try_into().unwrap();
+            let k = infer_os(&first8);
+            let need = if k == Os1b::Skp { 40 } else { 16 };
+            if n < need {
+                return;
+            }
+            let u: Vec<u8> = self.act[l].buf.drain(..need).collect();
+            self.act_unit(l, &u, k);
+        }
+    }
+
+    /// A unit of a lane being activated (4.2.6.7 p.447): EIEOS, TS1, TS2, SDS (twice), then the SKP OS.
+    fn act_unit(&mut self, l: usize, u: &[u8], k: Os1b) {
+        let first = u[0];
+        let mut kind = match k {
+            Os1b::Eieos => 'E',
+            Os1b::Skp => 'K',
+            Os1b::Eios => '?',
+            Os1b::Other if first == 0xB1 => 'S',
+            Os1b::Other if first == 0x1B => '1',
+            Os1b::Other if first == 0x39 => '2',
+            _ => '?',
+        };
+        if kind == 'E' && u != super::flit::eieos_1b() {
+            if u.iter().all(|&x| x == 0) {
+                self.v("PHY6-L0P-03", format!("lane {l}: driven with silent symbols, not in electrical idle"));
+                kind = '?';
+            } else {
+                self.v("PHY6-OS-01", format!("lane {l}: EIEOS {u:02x?}"));
+            }
+        }
+        // the lane's scrambler and precoder follow what the lane carried
+        match kind {
+            'E' => {
+                for &b in u {
+                    self.dec.os_symbol(l, b, true);
+                }
+                self.dec.reset_lane_lfsr(l);
+            }
+            'S' => {
+                for &b in u {
+                    self.dec.os_symbol(l, b, true);
+                }
+            }
+            '1' | '2' => {
+                for (i, &b) in u.iter().enumerate() {
+                    if i % 8 == 0 {
+                        self.dec.os_symbol(l, b, true);
+                    } else {
+                        self.dec.scr_symbol(l, b, false);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let st = self.act[l].st;
+        self.act_log.push((l, self.clk.saturating_sub(u.len() as u64), kind));
+        if kind == 'S' {
+            if u != super::flit::sds_1b() {
+                self.v("PHY6-L0P-12", format!("lane {l}: SDS {:02x?}", &u[..8]));
+            }
+            self.act[l].sds += 1;
+        }
+        let sds = self.act[l].sds;
+        let bad = match (st, kind) {
+            (0, 'E') => false,
+            (0, _) => true,
+            (1 | 2, 'E') | (1, '1') | (2, '1') | (2, '2') | (3, '2') | (3, 'E') | (3, 'S') => false,
+            (4, 'S') => sds != 2,
+            (4, 'K') => false,
+            (5, _) => false,
+            _ => true,
+        };
+        if bad {
+            self.v("PHY6-L0P-05", format!("lane {l}: unit '{kind}' after state {st}"));
+        }
+        if st == 4 && !matches!(kind, 'K' | 'S') {
+            self.v("PHY6-L0P-06", format!("lane {l}: unit '{kind}' after the SDS, a SKP OS is due"));
+        }
+        if kind == 'K' && st == 4 && sds != 2 {
+            self.v("PHY6-L0P-12", format!("lane {l}: SKP OS after {sds} SDS unit(s), the pair is due"));
+        }
+        if kind == 'K' && u[..32] != super::flit::skp_1b([0; 8])[..32] {
+            self.v("PHY6-SKP-03", format!("lane {l}: joining SKP OS {:02x?}", &u[..8]));
+        }
+        if kind == 'K' {
+            // the joining SKP OS carries the lane's scrambler (Table 4-55) like every Control SKP OS
+            match super::flit::SkpPayload::from_bytes(u[32..40].try_into().unwrap()) {
+                Err(e) => self.v("PHY6-SKP-04", format!("lane {l}: {e}")),
+                Ok(p) if p.lfsr_type => {
+                    let sl = self.dec.lfsr_state(l) & 0x7F_FFFF;
+                    if p.payload != (sl | ((sl.count_ones() & 1) << 23)) {
+                        self.v("PHY6-SKP-05", format!("lane {l}: carries {:06x}, scrambler {sl:06x}", p.payload));
+                    }
+                }
+                Ok(_) => {}
+            }
+        }
+        let a = &mut self.act[l];
+        a.st = match (st, kind) {
+            (0, 'E') => 1,
+            (1, '1') | (2, '1') => 2,
+            (2, '2') | (3, '2') => 3,
+            (3, 'S') => 4,
+            (4, 'K') => 5,
+            (s, _) => s,
+        };
+    }
+
+    /// The SKP OS across the wider Link ends the activation: every lane being activated has sent its SDS and a SKP OS.
+    fn check_join(&mut self) {
+        let wide: Vec<usize> = (self.w..self.phys).filter(|&l| self.act[l].st == 5).collect();
+        let Some(&top) = wide.last() else { return };
+        let to = top + 1;
+        if !(self.w..to).all(|l| self.act[l].st == 5) {
+            return;
+        }
+        if !matches!(to, 2 | 4 | 8 | 16) {
+            self.v("PHY6-L0P-06", format!("the wider Link is x{to}"));
+        }
+        self.set_active_width(to);
+        // the SKP OS across the wider Link ends a Control SKP interval
+        self.flits_since_os = 0;
+        self.dec.restart_parity();
     }
 
     /// Check a Polling.Compliance pattern from the first block on (4.2.14 .. 4.2.17), see [`Checker128::with_compliance`].
@@ -1423,6 +1681,18 @@ impl Checker64 {
         self
     }
 
+    /// Tell the Loopback rules about the Lane under test procedure (see [`LbState::set_lut`]).
+    pub fn lb_flags(&mut self, lut: bool, from_eq: bool) {
+        if let Some(lb) = self.lb.as_mut() {
+            lb.set_lut(lut, from_eq);
+        }
+    }
+
+    /// The Port became a Loopback Lead / Follower in the middle of a stream (entered from Recovery with the Link up: no electrical idle, no rate change).
+    pub fn set_loopback(&mut self, lead: bool) {
+        self.lb = Some(LbState::new(lead));
+    }
+
     fn lbv(&mut self, ids: Vec<&'static str>) {
         for id in ids {
             self.v(id, "Loopback".into());
@@ -1454,7 +1724,7 @@ impl Checker64 {
             for q in &mut self.q {
                 q.clear();
             }
-            self.dec = LaneDecoder::new(self.w, self.precode);
+            self.dec = LaneDecoder::new(self.phys, self.precode);
             return;
         }
         if let Some(lb) = self.lb.as_mut() {
@@ -1478,7 +1748,10 @@ impl Checker64 {
         self.state = S6::Hunt;
         self.saw_non_idle = false;
         self.flits_since_os = 0;
-        self.dec = LaneDecoder::new(self.w, self.precode);
+        self.w = self.phys;
+        self.off = vec![false; self.phys];
+        self.act = vec![Act64::default(); self.phys];
+        self.dec = LaneDecoder::new(self.phys, self.precode);
     }
 
     pub fn clock(&mut self, row: &Row) {
@@ -1615,6 +1888,51 @@ impl Checker64 {
                 match infer_os(&first8) {
                     Os1b::Skp => {
                         let Some(h) = self.head(40) else { return false };
+                        // L0p down-size (4.2.6.7 p.447): the lanes being turned off send a 16-symbol EIOS where the others send the 40-symbol SKP OS
+                        if self.w > 1 && self.lb.is_none() {
+                            let kinds: Vec<Os1b> = (0..self.w)
+                                .map(|l| {
+                                    let h8: [u8; 8] = self.q[l].iter().take(8).copied().collect::<Vec<_>>().try_into().unwrap();
+                                    infer_os(&h8)
+                                })
+                                .collect();
+                            if let Some(from) = kinds.iter().position(|k| *k == Os1b::Eios) {
+                                let contiguous = kinds[from..].iter().all(|k| *k == Os1b::Eios);
+                                let others_skp = kinds[..from].iter().all(|k| *k == Os1b::Skp);
+                                if !contiguous || !others_skp {
+                                    self.v("PHY6-L0P-10", format!("EIOS from lane {from} of {} lanes: {kinds:?}", self.w));
+                                    self.reset();
+                                    return true;
+                                }
+                                if !matches!(from, 1 | 2 | 4 | 8 | 16) {
+                                    self.v("PHY6-L0P-02", format!("a x{from} Link after the down-size"));
+                                }
+                                for l in from..self.w {
+                                    let e: Vec<u8> = self.q[l].iter().take(16).copied().collect();
+                                    if e != super::flit::eios_1b() {
+                                        self.v("PHY6-L0P-11", format!("lane {l}: EIOS {:02x?}", &e[..8]));
+                                    }
+                                }
+                                self.control_skp_lanes(&h, from);
+                                for l in 0..from {
+                                    for _ in 0..40 {
+                                        let b = self.q[l].pop_front().unwrap();
+                                        self.dec.os_symbol(l, b, false);
+                                    }
+                                }
+                                for l in from..self.w {
+                                    for _ in 0..16 {
+                                        let b = self.q[l].pop_front().unwrap();
+                                        self.dec.os_symbol(l, b, true);
+                                    }
+                                }
+                                self.dec.restart_parity();
+                                self.stats.eios += 1;
+                                self.set_active_width(from);
+                                self.flits_since_os = 0;
+                                return true;
+                            }
+                        }
                         self.control_skp(&h);
                         self.eat(40, false);
                         self.flits_since_os = 0;
@@ -1711,7 +2029,7 @@ impl Checker64 {
             let Some(t) = TsMsg::from_half_1b(half.try_into().unwrap()) else { continue };
             self.stats.ts(&t);
             if let Some(lb) = self.lb.as_mut() {
-                let ids = lb.ts(t.kind == TsKind::Ts1, t.ctl & 0x04 != 0);
+                let ids = lb.ts_t(t.kind == TsKind::Ts1, t.ctl, t.ec);
                 self.lbv(ids);
             }
             if t.kind != TsKind::Ts2 {
@@ -1731,12 +2049,17 @@ impl Checker64 {
     /// A Control SKP OS (`h`: lane 0's 40 bytes; the payload of every lane is read from the queues): pattern of Table 4-54, then the PHY
     /// Payload of Table 4-55 per lane against this lane's scrambler and data parity.
     fn control_skp(&mut self, h: &[u8]) {
+        self.control_skp_lanes(h, self.w);
+    }
+
+    /// [`Checker64::control_skp`] on the first `nl` lanes (the others of an L0p down-size send an EIOS).
+    fn control_skp_lanes(&mut self, h: &[u8], nl: usize) {
         let want = super::flit::skp_1b([0; 8]);
         if h[..32] != want[..32] {
             self.v("PHY6-SKP-03", format!("{:02x?}", &h[..32]));
         }
         self.stats.skp_ctl += 1;
-        for l in 0..self.w {
+        for l in 0..nl {
             let pb: Vec<u8> = self.q[l].iter().skip(32).take(8).copied().collect();
             if pb.len() < 8 {
                 continue;
@@ -3350,6 +3673,61 @@ mod tests {
             c.idle();
         }
         c
+    }
+
+    /// The Lane under test procedure (4.2.7.10.1 pp.522-526) on the Loopback rules: the Lead's 16 TS1 before the EIOSQ of its rate change carry Enhanced Link
+    /// Behavior Control 01b (`PHY-LBK-05`), the TS1 of a Loopback.Entry entered from Recovery.Equalization have Equalization Control 00b (`PHY-LBK-06`).
+    #[test]
+    fn neg_phy_lbk_05_and_06_lane_under_test() {
+        let run = |ctl: u8, n: usize| {
+            let mut lb = LbState::new(true);
+            lb.set_lut(true, false);
+            let mut ids = vec![];
+            for _ in 0..n {
+                ids.extend(lb.ts_t(true, ctl, 0));
+            }
+            ids.extend(lb.eios());
+            ids
+        };
+        // clean: 16 TS1 with the Loopback bit and ELBC 01b, then the EIOS
+        assert!(run(0x44, 16).is_empty());
+        // LBK-05: the TS1 do not carry ELBC 01b / only 15 of the 16 do
+        assert_eq!(run(0x04, 16), vec!["PHY-LBK-05"]);
+        assert_eq!(run(0xC4, 16), vec!["PHY-LBK-05"]);
+        let mut lb = LbState::new(true);
+        lb.set_lut(true, false);
+        let mut ids = lb.ts_t(true, 0x04, 0);
+        for _ in 0..16 {
+            ids.extend(lb.ts_t(true, 0x44, 0));
+        }
+        ids.extend(lb.eios());
+        assert!(ids.is_empty(), "16 TS1 with ELBC 01b after a TS1 without: {ids:?}");
+        let mut lb = LbState::new(true);
+        lb.set_lut(true, false);
+        let mut ids = vec![];
+        for _ in 0..15 {
+            ids.extend(lb.ts_t(true, 0x44, 0));
+        }
+        ids.extend(lb.ts_t(true, 0x04, 0));
+        ids.extend(lb.eios());
+        assert_eq!(ids, vec!["PHY-LBK-05"]);
+        // a Lead that was not directed to the procedure sends no ELBC and is not flagged
+        let mut lb = LbState::new(true);
+        let mut ids = vec![];
+        for _ in 0..16 {
+            ids.extend(lb.ts_t(true, 0x04, 0));
+        }
+        ids.extend(lb.eios());
+        assert!(ids.is_empty());
+        // LBK-06: Equalization Control 01b in the TS1 of a Loopback.Entry entered from Recovery.Equalization
+        let mut lb = LbState::new(true);
+        lb.set_lut(true, true);
+        assert!(lb.ts_t(true, 0x04, 0).is_empty());
+        assert_eq!(lb.ts_t(true, 0x04, 1), vec!["PHY-LBK-06"]);
+        // before the Entry it is the Equalization's own business
+        let mut lb = LbState::new(true);
+        lb.set_lut(true, false);
+        assert!(lb.ts_t(true, 0x04, 1).is_empty());
     }
 
     #[test]

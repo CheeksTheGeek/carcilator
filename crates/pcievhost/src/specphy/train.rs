@@ -173,6 +173,24 @@ pub fn preset_coef(p: u8) -> Option<Coef> {
     t.get(p as usize).map(|&(pre, cur, post)| Coef { pre, pre2: 0, cur, post })
 }
 
+/// What a PHY says about its transmitter at one rate: the coefficients of presets P0..P10, and FS / LF (PIPE Rev 7.1 LocalFS / LocalLF,
+/// LocalTxPresetCoefficients).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalRate {
+    pub presets: [Coef; 11],
+    pub fs: u8,
+    pub lf: u8,
+}
+
+/// The local transmitter source of an [`Ltssm`]: per rate, the table a PHY reported, or nothing (the tables of this file, [`FS`], [`LF`]).
+/// With `ext_eval` the evaluation of the partner's settings is not [`score`] but the Figure of Merit a PHY reports (the equalization
+/// requester holds its search until [`Ltssm::eval_response`]).
+#[derive(Clone, Debug, Default)]
+pub struct LocalEq {
+    pub rates: [Option<LocalRate>; 6],
+    pub ext_eval: bool,
+}
+
 /// The rules a to d of 4.2.4.1 for a coefficient request against the receiver's own FS / LF.
 pub fn coef_legal(c: Coef, fs: u8, lf: u8) -> bool {
     let a = c.pre <= fs / 4;
@@ -298,11 +316,17 @@ pub struct LbCfg {
     pub compliance_receive: bool,
     /// Transmit Modified Compliance Pattern in Loopback (symbol 5 bit 5); only meaningful with 32.0 GT/s or higher support (carried, not acted on).
     pub modified: bool,
+    /// The 'Lane under test' (4.2.7.10.1 pp.522-523): the Lead is directed to perform the 32.0 / 64.0 GT/s equalization procedure on this one active Lane before
+    /// Loopback.Active (`perform_equalization_for_loopback`; defined for LinkUp = 0 only). The 16 TS1 before the rate change carry Enhanced Link Behavior
+    /// Control 01b on it, the Follower finds the lane by them.
+    pub lut: Option<u8>,
 }
 
 /// Training Control bits of a Loopback.Entry TS1 (Table 4-25 symbol 5): Loopback bit 2, Compliance Receive bit 4, Transmit Modified Compliance
 /// Pattern in Loopback bit 5.
 pub const CTL_LOOPBACK: u8 = 0x04;
+/// Training Control bits 7:6 of a TS1 / TS2: Enhanced Link Behavior Control (Table 4-25 symbol 5); 01b in the TS1 that start the Lane under test procedure.
+pub const CTL_ELBC_01: u8 = 0x40;
 pub const CTL_COMPLIANCE_RX: u8 = 0x10;
 pub const CTL_MODIFIED_LB: u8 = 0x20;
 /// TS2 Training Control (Table 4-26 symbol 5) at 2.5 GT/s: Retimer Present, Two Retimers Present.
@@ -465,6 +489,14 @@ pub struct Ltssm {
     pub flit_neg: bool,
     pub eq_bypass: bool,
     pub no_eq: bool,
+    /// Where the local transmitter's presets, FS / LF and the evaluation of the partner's settings come from (a PIPE PHY behind the message bus,
+    /// `crates/pcie-pipe`); the defaults are the tables of this file.
+    pub local: LocalEq,
+    /// Lane `l`'s pending evaluation request (the accepted setting of the partner's transmitter to be evaluated by the receiver) and its answer.
+    eval_req: Vec<Option<Coef>>,
+    eval_val: Vec<Option<(Coef, i32)>>,
+    /// Count of requests the partner answered with Reject Coefficient Values, per lane (an `InvalidRequest` for a MAC).
+    eval_rej: Vec<u32>,
     /// Presets recorded from the received EQ TS2 (per rate).
     rx_preset: [Option<u8>; 6],
     /// Peer asked us to precode at this rate / we precode at this rate.
@@ -518,8 +550,21 @@ pub struct Ltssm {
     lb_eios: u32,
     lb_start: u32,
     lb_exit_req: bool,
+    /// Loopback entered from Recovery (LinkUp = 1, 4.2.7.10.1 "entered from Recovery"): the Lead armed by [`Ltssm::request_loopback`], and the run of consecutive
+    /// TS1 with the Loopback bit the Follower received in Recovery.Idle.
+    loop_req: Option<LbCfg>,
+    lb_from_rec: bool,
+    lb_ts1_run: u32,
     lb_rate_done: bool,
     lb_quiet_seen: bool,
+    /// The 'Lane under test' procedure (4.2.7.10.1 pp.522-526): the lane, the rates the equalization is performed at (32.0, then 64.0 GT/s), how many are done,
+    /// Recovery.Equalization entered from Loopback.Entry (`perform_equalization_for_loopback` = 1b), Loopback.Entry entered from Recovery.Equalization.
+    lb_lut: Option<usize>,
+    lb_eq_rates: Vec<RateIx>,
+    lb_eq_idx: usize,
+    lb_in_eq: bool,
+    lb_from_eq: bool,
+    lb_lut_hint: Option<usize>,
     // ---- Polling.Compliance (4.2.7.2.2)
     comp_idx: usize,
     comp_entry: ComplEntry,
@@ -582,6 +627,10 @@ impl Ltssm {
             flit_neg: false,
             eq_bypass: false,
             no_eq: false,
+            local: LocalEq::default(),
+            eval_req: vec![None; l],
+            eval_val: vec![None; l],
+            eval_rej: vec![0; l],
             rx_preset: [None; 6],
             peer_precode_req: [false; 6],
             tx_precode: false,
@@ -622,8 +671,17 @@ impl Ltssm {
             lb_eios: 0,
             lb_start: 0,
             lb_exit_req: false,
+            loop_req: None,
+            lb_from_rec: false,
+            lb_ts1_run: 0,
             lb_rate_done: false,
             lb_quiet_seen: false,
+            lb_lut: None,
+            lb_eq_rates: vec![],
+            lb_eq_idx: 0,
+            lb_in_eq: false,
+            lb_from_eq: false,
+            lb_lut_hint: None,
             comp_idx: 0,
             comp_entry: ComplEntry::Sequence,
             comp_stage: 0,
@@ -676,6 +734,14 @@ impl Ltssm {
     /// Downstream Port: drive the link to `rate` (one equalized hop at a time, 4.2.4); Upstream: ignored.
     pub fn request_speed(&mut self, rate: RateIx) {
         self.want = Some(rate);
+    }
+
+    /// Direct this Port to be the Loopback Lead from L0 (4.2.7.4.7 "Next state is Loopback if directed"): it goes through Recovery with the Loopback bit set in its TS1 / TS2
+    /// (4.2.7.4.4 p.503 "the Loopback bit of the TS2 must be set if the Port intends to drive the Link to Loopback") and leaves Recovery.Idle for Loopback.Entry at the data
+    /// rate it is at (`l.rate` is clamped to it); the Follower takes the Lead's Loopback.Entry TS1 in Recovery.Idle (Non-Flit Mode only: "Next state is Loopback if any configured
+    /// Lane has the Loopback bit asserted in two consecutive TS1").
+    pub fn request_loopback(&mut self, l: LbCfg) {
+        self.loop_req = Some(LbCfg { rate: self.rate, ..l });
     }
 
     pub fn flit(&self) -> bool {
@@ -846,6 +912,9 @@ impl Ltssm {
 
     /// Training control symbol: Enhanced Link Behavior Control only while LinkUp = 0 (Polling, Configuration) at 32 GT/s and above.
     fn ctl(&self) -> u8 {
+        if self.loop_req.is_some() && matches!(self.st, St::RcvrLock | St::RcvrCfg | St::RecIdle) {
+            return CTL_LOOPBACK;
+        }
         if !self.linkup && self.cfg.max_rate >= 4 && matches!(self.st, St::PollActive | St::PollConfig | St::CfgLwStart | St::CfgLwAccept | St::CfgLnWait | St::CfgLnAccept | St::CfgComplete) {
             (self.cfg.eq_adv & 3) << 6
         } else {
@@ -918,8 +987,41 @@ impl Ltssm {
 
     // ------------------------------------------------------------------ step
 
+    /// The Lane under test while only it takes part (Recovery.Equalization of the Loopback procedure and what follows it, 4.2.7.10.1 p.526: "the equalization
+    /// procedure is only performed on the Lane under test"; 4.2.7.10.2: the other Lanes are in electrical idle in Loopback.Active).
+    pub fn lb_lut_lane(&self) -> Option<usize> {
+        self.lb_lut.filter(|_| self.lb_in_eq || self.lb_from_eq)
+    }
+
+    /// Recovery.Equalization or Loopback.Entry entered from it, for the Lane under test procedure.
+    pub fn lb_from_eq(&self) -> bool {
+        self.lb_from_eq
+    }
+
+    /// The Lane under test procedure is part of this Loopback (the Lead was directed, the Follower found it in the TS1 of Configuration.Linkwidth.Start).
+    pub fn lb_lut(&self) -> Option<usize> {
+        self.lb_lut
+    }
+
     /// One slot. `rx[l]`: what lane `l` received (`None`: nothing new); `detected`: a receiver was detected on every lane.
     pub fn step(&mut self, rx: &[Option<RxOs>], detected: bool) -> Vec<TxOs> {
+        // only the Lane under test takes part: the others are idle and their state follows its (every lane sees what the Lane under test receives)
+        let r: Vec<Option<RxOs>> = match self.lb_lut_lane() {
+            Some(lut) => vec![rx[lut].clone(); rx.len()],
+            None => rx.to_vec(),
+        };
+        let mut tx = self.step_inner(&r, detected);
+        if let Some(lut) = self.lb_lut_lane() {
+            for (l, t) in tx.iter_mut().enumerate() {
+                if l != lut {
+                    *t = TxOs::Quiet;
+                }
+            }
+        }
+        tx
+    }
+
+    fn step_inner(&mut self, rx: &[Option<RxOs>], detected: bool) -> Vec<TxOs> {
         assert_eq!(rx.len(), self.cfg.lanes);
         if self.rate == 0 {
             for r in rx.iter().flatten() {
@@ -1161,8 +1263,11 @@ impl Ltssm {
                         None => {}
                     }
                 }
-                if let Some(l) = (0..n).find(|&l| self.runs2[l] >= 2) {
+                // the Lane under test is the one that received two TS1 with Enhanced Link Behavior Control 01b (4.2.7.10.1 p.526)
+                let elbc = |l: usize| Self::ts_of(rx, l).is_some_and(|t| t.ctl & 0xC0 == CTL_ELBC_01);
+                if let Some(l) = (0..n).find(|&l| self.runs2[l] >= 2 && elbc(l)).or_else(|| (0..n).find(|&l| self.runs2[l] >= 2)) {
                     if let Some(t) = Self::ts_of(rx, l).copied() {
+                        self.lb_lut_hint = Some(l);
                         return self.enter_loopback(false, None, Some(t));
                     }
                 }
@@ -1341,6 +1446,15 @@ impl Ltssm {
         // a TS1 / TS2 or an EIEOS on any lane: the partner went to Recovery
         let enter = rx.iter().flatten().any(|r| matches!(r, RxOs::Ts(_) | RxOs::Eieos)) || std::mem::take(&mut self.force_recovery);
         let mut start = false;
+        if self.loop_req.is_some() {
+            // directed to Loopback: Recovery without a speed change (the TS carry the Loopback bit)
+            self.adv_rate = self.rate;
+            self.directed = false;
+            self.enter_recovery(false);
+            self.directed = false;
+            self.adv_rate = self.rate;
+            return self.rcvr_lock_tx();
+        }
         if self.cfg.role == Role::Dsp {
             if let Some(w) = self.want {
                 if w > self.rate && self.remote_adv > self.rate {
@@ -1555,14 +1669,37 @@ impl Ltssm {
         self.lb_quiet_seen = false;
         self.lb_comp_tx = false;
         self.lb_rx_comp = false;
+        self.lb_lut = None;
+        self.lb_eq_rates.clear();
+        self.lb_eq_idx = 0;
+        self.lb_in_eq = false;
+        self.lb_from_eq = false;
         if let (true, Some(l)) = (lead, l) {
             self.adv_rate = l.rate.min(self.cfg.max_rate);
             self.lb_common = l.rate.min(self.cfg.max_rate).min(self.remote_adv);
             self.lb_comp_tx = l.compliance_receive;
-            self.cfg.flit = self.cfg.flit && self.lb_common >= 5;
+            if !self.lb_from_rec {
+                self.cfg.flit = self.cfg.flit && self.lb_common >= 5;
+            }
+            // 4.2.7.10.1 p.522: the Lane under test procedure (LinkUp = 0 only): at 64.0 GT/s the equalization at 32.0 GT/s comes first
+            if let (Some(lut), false) = (l.lut, self.lb_from_rec) {
+                if self.lb_common >= 4 && usize::from(lut) < self.cfg.lanes {
+                    self.lb_lut = Some(usize::from(lut));
+                    self.lb_eq_rates = if self.lb_common >= 5 { vec![4, 5] } else { vec![4] };
+                    self.lb_common = self.lb_eq_rates[0];
+                }
+            }
         } else if let Some(t) = t {
             self.lb_common = adv_max(t.rate_id).min(self.cfg.max_rate);
             self.lb_rx_comp = t.ctl & CTL_COMPLIANCE_RX != 0;
+            // the TS1 that directed the Follower carried Enhanced Link Behavior Control 01b on the Lane under test (found by the caller)
+            if t.ctl & 0xC0 == CTL_ELBC_01 && self.lb_common >= 4 {
+                if let Some(l) = self.lb_lut_hint.take() {
+                    self.lb_lut = Some(l);
+                    self.lb_eq_rates = if self.lb_common >= 5 { vec![4, 5] } else { vec![4] };
+                    self.lb_common = self.lb_eq_rates[0];
+                }
+            }
         }
         self.goto(St::LoopEntry);
         self.lb_ts = 0;
@@ -1579,6 +1716,10 @@ impl Ltssm {
         t.link = PAD;
         t.lane = PAD;
         t.ctl = CTL_LOOPBACK;
+        // the 16 TS1 before a rate change to a rate the equalization is performed at carry Enhanced Link Behavior Control 01b on the Lane under test
+        if self.lb_lead && self.lb_lut == Some(l) && !self.lb_rate_done && self.lb_eq_idx < self.lb_eq_rates.len() && self.lb_eq_rates[self.lb_eq_idx] != self.rate {
+            t.ctl |= CTL_ELBC_01;
+        }
         if self.lb_lead {
             if self.lb_comp_tx {
                 t.ctl |= CTL_COMPLIANCE_RX;
@@ -1639,7 +1780,9 @@ impl Ltssm {
         match self.lb_stage {
             0 | 3 => {
                 // a rate change is due: the Lead after 16 consecutive TS1, the Follower at once (stage 1)
-                if lead && self.lb_common != self.rate && !self.lb_rate_done && self.lb_ts >= LB_TS1_BEFORE_RATE_CHANGE {
+                // the Lead sends 16 TS1 before the EIOSQ of a rate change; so does a Downstream Port Follower after Recovery.Equalization (p.525)
+                let sender = lead || (self.lb_from_eq && self.cfg.role == Role::Dsp);
+                if sender && self.lb_common != self.rate && !self.lb_rate_done && self.lb_ts >= LB_TS1_BEFORE_RATE_CHANGE {
                     self.lb_stage = 1;
                     return self.lb_stage_tx();
                 }
@@ -1696,6 +1839,11 @@ impl Ltssm {
                     self.lb_wait = 0;
                     self.lb_ts = 0;
                     self.eieos_first(true);
+                    // "Next state is Recovery.Equalization if the data rate was changed to 32.0 or 64.0 GT/s and 16 consecutive TS1 with Enhanced Link
+                    // Behavior Control 01b were sent" (the Follower: the same, p.526): perform_equalization_for_loopback = 1b
+                    if self.lb_lut.is_some() && self.lb_eq_idx < self.lb_eq_rates.len() && self.lb_eq_rates[self.lb_eq_idx] == self.rate {
+                        return self.lb_enter_eq();
+                    }
                     if !lead && self.lb_rx_comp {
                         return self.loop_to_active();
                     }
@@ -1798,7 +1946,46 @@ impl Ltssm {
         self.loop_exit_tx(rx)
     }
 
+    /// Recovery.Equalization from Loopback.Entry (4.2.7.10.1 pp.522-526): the equalization phases on the Lane under test at the rate just reached.
+    fn lb_enter_eq(&mut self) -> Vec<TxOs> {
+        self.lb_in_eq = true;
+        self.lb_from_eq = false;
+        self.lb_eq_idx += 1;
+        self.enter_eq();
+        self.eq_tx()
+    }
+
+    /// The end of the equalization of the Loopback procedure, successful or after its timeout: Loopback.Entry with TS1 of Equalization Control 00b; if the
+    /// procedure goes on at 64.0 GT/s the Lead sends 16 TS1 (Enhanced Link Behavior Control 01b), an EIOSQ and idles 1 ms before the rate change, the Follower
+    /// an EIOSQ and 2 ms (a Downstream Port Follower the 16 TS1 first), then Recovery.Equalization again.
+    fn lb_eq_exit(&mut self) -> Vec<TxOs> {
+        self.lb_in_eq = false;
+        self.lb_from_eq = true;
+        self.lb_rate_done = false;
+        self.lb_ts = 0;
+        self.lb_wait = 0;
+        self.lb_eios = 0;
+        self.goto(St::LoopEntry);
+        let lead = self.lb_lead;
+        if self.lb_eq_idx < self.lb_eq_rates.len() {
+            self.lb_common = self.lb_eq_rates[self.lb_eq_idx];
+            self.lb_stage = if lead || self.cfg.role == Role::Dsp { 0 } else { 1 };
+        } else {
+            self.lb_common = self.rate;
+            self.lb_stage = if lead { 0 } else { 3 };
+            if self.lb_rx_comp && !lead {
+                return self.loop_to_active();
+            }
+        }
+        self.lb_stage_tx()
+    }
+
     fn loop_done(&mut self) -> Vec<TxOs> {
+        self.lb_lut = None;
+        self.lb_eq_rates.clear();
+        self.lb_in_eq = false;
+        self.lb_from_eq = false;
+        self.lb_from_rec = false;
         self.stats.lb_exits += 1;
         self.cfg.loop_lead = None;
         self.goto(St::DetectQuiet);
@@ -1820,6 +2007,56 @@ impl Ltssm {
 
     fn any_quiet(rx: &[Option<RxOs>]) -> bool {
         rx.iter().any(|r| matches!(r, Some(RxOs::Quiet) | Some(RxOs::Eios)))
+    }
+
+    /// Coefficients of preset `p` at `rate` (the PHY's table when one was reported, else [`preset_coef`]).
+    fn pcoef_at(&self, rate: RateIx, p: u8) -> Option<Coef> {
+        match self.local.rates.get(rate as usize).copied().flatten() {
+            Some(r) => r.presets.get(p as usize).copied(),
+            None => preset_coef(p),
+        }
+    }
+
+    fn pcoef(&self, p: u8) -> Option<Coef> {
+        self.pcoef_at(self.rate, p)
+    }
+
+    /// The local FS / LF at the current rate.
+    fn fs(&self) -> u8 {
+        self.local.rates.get(self.rate as usize).copied().flatten().map_or(FS, |r| r.fs)
+    }
+
+    fn lf(&self) -> u8 {
+        self.local.rates.get(self.rate as usize).copied().flatten().map_or(LF, |r| r.lf)
+    }
+
+    /// Lane `l`'s evaluation request of the partner's transmitter setting, if the requester is waiting for an evaluation (`LocalEq::ext_eval`).
+    pub fn eval_request(&self, l: usize) -> Option<Coef> {
+        self.eval_req.get(l).copied().flatten()
+    }
+
+    /// The receiver's answer to [`Ltssm::eval_request`] (a Figure of Merit: higher is better).
+    pub fn eval_response(&mut self, l: usize, c: Coef, fom: i32) {
+        self.eval_val[l] = Some((c, fom));
+        self.eval_req[l] = None;
+    }
+
+    /// Requests lane `l`'s partner answered with Reject Coefficient Values so far.
+    pub fn eval_rejects(&self, l: usize) -> u32 {
+        self.eval_rej.get(l).copied().unwrap_or(0)
+    }
+
+    /// The equalization phase and, per lane, the setting of the local transmitter (what `TxDeemph` must carry) while in Recovery.Equalization.
+    pub fn eq_phase(&self) -> Option<u8> {
+        (self.st == St::Equalization).then_some(self.eq.phase)
+    }
+
+    /// Lane `l`'s current transmitter setting (preset, coefficients).
+    pub fn tx_setting(&mut self, l: usize) -> (u8, Coef) {
+        self.lane_in(l);
+        let o = (self.eq.tx_preset, self.eq.tx_coef);
+        self.lane_in(l);
+        o
     }
 
     /// Swap Lane `l`'s equalization state in (and, called again, out): between calls `self.eq` is Lane 0's.
@@ -1936,7 +2173,7 @@ impl Ltssm {
             None if dsp => self.cfg.dsp_preset[rate],
             None => self.cfg.usp_preset[rate],
         };
-        let tx_coef = preset_coef(preset).unwrap_or(preset_coef(4).unwrap());
+        let tx_coef = self.pcoef(preset).unwrap_or(self.pcoef(4).unwrap());
         self.eq = EqState { phase: if dsp { 1 } else { 0 }, tx_preset: preset, tx_coef, peer_fs: FS, peer_lf: LF, ..Default::default() };
         self.eq_l = vec![self.eq.clone(); self.cfg.lanes];
         self.ext0 = vec![0; self.cfg.lanes];
@@ -1996,14 +2233,14 @@ impl Ltssm {
         if ec <= 1 {
             t.preset = self.eq.tx_preset;
             set(&mut t, cur);
-            t.fs = FS;
-            t.lf = LF;
+            t.fs = self.fs();
+            t.lf = self.lf();
         } else if requester {
             match self.eq.cur {
                 Some(Req::Preset(p)) => {
                     t.use_preset = true;
                     t.preset = p;
-                    set(&mut t, preset_coef(p).unwrap_or_default());
+                    set(&mut t, self.pcoef(p).unwrap_or_default());
                 }
                 Some(Req::Coef(c)) => {
                     t.use_preset = false;
@@ -2020,7 +2257,7 @@ impl Ltssm {
                 Some((Req::Preset(p), ok)) => {
                     t.use_preset = true;
                     t.preset = p;
-                    set(&mut t, if ok { cur } else { preset_coef(p).unwrap_or(cur) });
+                    set(&mut t, if ok { cur } else { self.pcoef(p).unwrap_or(cur) });
                     t.reject = !ok;
                 }
                 Some((Req::Coef(c), ok)) => {
@@ -2072,8 +2309,8 @@ impl Ltssm {
         if self.key_run.1 >= 2 && self.eq.last_key != Some(key) {
             let req = if key.0 { Req::Preset(key.1) } else { Req::Coef(key.2) };
             let coef = match req {
-                Req::Preset(p) => preset_coef(p),
-                Req::Coef(c) => coef_legal(c, FS, LF).then_some(c),
+                Req::Preset(p) => self.pcoef(p),
+                Req::Coef(c) => coef_legal(c, self.fs(), self.lf()).then_some(c),
             };
             let ok = coef.is_some();
             if let Some(c) = coef {
@@ -2172,6 +2409,7 @@ impl Ltssm {
         }
         match resolved {
             Some((true, _)) => {
+                self.eval_rej[self.cur_lane] += 1;
                 self.eq.rejected += 1;
                 self.stats.eq_rejects += u32::from(self.cur_lane == 0);
                 if self.cur_lane == 0 {
@@ -2179,8 +2417,24 @@ impl Ltssm {
                 }
             }
             Some((false, c)) => {
+                let sc = if self.local.ext_eval && !self.eq.finishing {
+                    let l = self.cur_lane;
+                    match self.eval_val[l] {
+                        Some((cc, s)) if cc == c => {
+                            self.eval_val[l] = None;
+                            s
+                        }
+                        _ => {
+                            // the receiver's evaluation is not here yet: hold this request (its reflection stays on the wire)
+                            self.eval_val[l] = None;
+                            self.eval_req[l] = Some(c);
+                            return;
+                        }
+                    }
+                } else {
+                    score(c)
+                };
                 self.eq.accepted += 1;
-                let sc = score(c);
                 if !self.eq.finishing && self.eq.best.is_none_or(|(_, _, b)| sc > b) {
                     self.eq.best = Some((cur, c, sc));
                 }
@@ -2237,7 +2491,11 @@ impl Ltssm {
         let dsp = self.cfg.role == Role::Dsp;
         let ph = self.eq.phase;
         let is64 = self.rate == 5;
-        let lim = |ms: u32| ms * MS * if is64 { 2 } else { 1 };
+        // the equalization of the Lane under test procedure runs between nodes whose electrical idle times are real (1 ms / 2 ms of the rate change), so its
+        // timeouts are real time too (defined here: the model's scaled milliseconds are 600 slots)
+        let lb = self.lb_in_eq;
+        let msq: u32 = if lb { (1_000_000_000u64 / slot_ps(self.rate)) as u32 } else { MS };
+        let lim = |ms: u32| ms * msq * if is64 && !lb { 2 } else { 1 };
         if rx.iter().flatten().any(|o| matches!(o, RxOs::Ts(t) if t.reset_eieos)) {
             self.ts_since_eieos = 0;
         }
@@ -2254,6 +2512,7 @@ impl Ltssm {
         let pseudo = self.cfg.pseudo_port;
         let lim2 = |s: &Self| if pseudo { 32 * MS * if s.rate == 5 { 2 } else { 1 } } else { lim(24) };
         let lim3 = |s: &Self| if !pseudo { lim(24) } else if s.rate == 2 { 5 * MS / 2 } else { 22 * MS * if s.rate == 5 { 2 } else { 1 } };
+        let _ = lb;
         match (dsp, ph) {
             (true, 1) => {
                 // 64 GT/s: two consecutive TS0 with EC 00b (Retimer Equalization Extend clear) let the Downstream Port start EC 01b
@@ -2302,8 +2561,7 @@ impl Ltssm {
             }
             (true, _) => {
                 if self.eq_each_request(3, rx) && ext_ok {
-                    self.eq_finish();
-                    return self.rcvr_lock_tx();
+                    return self.eq_end();
                 }
                 if self.in_st > lim3(self) {
                     return self.eq_fail();
@@ -2331,8 +2589,7 @@ impl Ltssm {
                     self.eq_phase_to(2);
                 } else if self.runs2.iter().all(|&x| x >= 8) {
                     // the Downstream Port left the equalization: Recovery.RcvrLock
-                    self.eq_finish();
-                    return self.rcvr_lock_tx();
+                    return self.eq_end();
                 } else if self.in_st > lim(12) {
                     return self.eq_fail();
                 }
@@ -2361,8 +2618,7 @@ impl Ltssm {
                 }
                 self.runs_from(rx, &|t, _| t.kind == TsKind::Ts1 && t.ec == 0);
                 if self.runs.iter().all(|&x| x >= 2) {
-                    self.eq_finish();
-                    return self.rcvr_lock_tx();
+                    return self.eq_end();
                 } else if self.in_st > lim3(self) {
                     return self.eq_fail();
                 }
@@ -2411,6 +2667,15 @@ impl Ltssm {
         all
     }
 
+    /// The equalization of this state is done: Recovery.RcvrLock, or Loopback.Entry for the Lane under test procedure.
+    fn eq_end(&mut self) -> Vec<TxOs> {
+        self.eq_finish();
+        if self.lb_in_eq {
+            return self.lb_eq_exit();
+        }
+        self.rcvr_lock_tx()
+    }
+
     fn eq_finish(&mut self) {
         let rt = self.rate as usize;
         for l in 0..self.cfg.lanes {
@@ -2427,6 +2692,10 @@ impl Ltssm {
     fn eq_fail(&mut self) -> Vec<TxOs> {
         self.stats.timeouts += 1;
         self.eq_log.push(format!("{:?} equalization timeout in phase {}", self.cfg.role, self.eq.phase));
+        if self.lb_in_eq {
+            // "Next state is Loopback.Entry after a 12 / 24 / 48 ms timeout if perform_equalization_for_loopback is 1b"
+            return self.lb_eq_exit();
+        }
         self.want = None;
         self.enter_speed(false)
     }
@@ -2509,7 +2778,7 @@ impl Ltssm {
         if target >= 2 {
             let (p, c) = self.stored[target as usize].unwrap_or_else(|| {
                 let p = self.rx_preset[target as usize].unwrap_or(4);
-                (p, preset_coef(p).unwrap_or_default())
+                (p, self.pcoef_at(target, p).unwrap_or_default())
             });
             self.eq.tx_preset = p;
             self.eq.tx_coef = c;
@@ -2622,7 +2891,24 @@ impl Ltssm {
         if self.got8 && self.ts2_after_rx >= 16 {
             self.directed = false;
             self.changed_speed_recovery = false;
+            let lb_ts2 = self.seen_ts.iter().flatten().find(|t| t.kind == TsKind::Ts2 && t.ctl & CTL_LOOPBACK != 0).copied();
             self.goto(St::RecIdle);
+            // 4.2.7.4.5 p.511: "'if directed' also applies to a Port in Flit Mode that transitioned to this state with the Loopback bit set in the training control
+            // field in any configured Lane in the eight consecutive TS2 Ordered Sets that resulted in the transition to this state. This Port becomes the Loopback
+            // follower." (Non-Flit Mode: two consecutive TS1 with the Loopback bit in Recovery.Idle itself.)
+            if self.flit_neg && self.loop_req.is_none() {
+                if let Some(t) = lb_ts2 {
+                    self.lb_from_rec = true;
+                    self.runs2.iter_mut().for_each(|x| *x = 0);
+                    self.runs3.iter_mut().for_each(|x| *x = 0);
+                    return self.enter_loopback(false, None, Some(t));
+                }
+            }
+            if let Some(l) = self.loop_req.take() {
+                // directed to Loopback: Recovery.Idle is left at once, no idle data is sent (4.2.7.4.7: "If directed to other states, Idle Symbols do not have to be sent")
+                self.lb_from_rec = true;
+                return self.enter_loopback(true, Some(l), None);
+            }
             return self.rec_idle_tx();
         }
         // the partner left (EIOS / idle) before any TS2 arrived: revert (4.2.7.4.4)
@@ -2715,6 +3001,20 @@ impl Ltssm {
     fn rec_idle(&mut self, rx: &[Option<RxOs>]) -> Vec<TxOs> {
         let r = self.rate;
         let flit = self.flit_neg;
+        if !flit {
+            // two consecutive TS1 with the Loopback bit on any configured Lane
+            let t = (0..self.cfg.lanes).find_map(|l| Self::ts_of(rx, l).filter(|t| t.kind == TsKind::Ts1 && t.ctl & CTL_LOOPBACK != 0).copied());
+            if rx.iter().any(|x| matches!(x, Some(RxOs::Ts(_)))) {
+                self.lb_ts1_run = if t.is_some() { self.lb_ts1_run + 1 } else { 0 };
+            }
+            if self.lb_ts1_run >= 2 {
+                self.lb_ts1_run = 0;
+                self.lb_from_rec = true;
+                self.runs2.iter_mut().for_each(|x| *x = 0);
+                self.runs3.iter_mut().for_each(|x| *x = 0);
+                return self.enter_loopback(false, None, t);
+            }
+        }
         match &rx[0] {
             Some(RxOs::Idle) => self.idle_rx += 1,
             Some(RxOs::Ts(_)) | Some(RxOs::Quiet) | Some(RxOs::Eieos) => self.idle_rx = 0,
@@ -2794,6 +3094,19 @@ pub(crate) mod tests {
         assert_eq!((d.rate(), u.rate()), (0, 0));
         assert_eq!(d.lane_no, vec![0, 1]);
         assert_eq!(u.lane_no, vec![0, 1]);
+    }
+
+    /// Loopback entered from Recovery (LinkUp = 1) at the OS level: the Lead is directed from L0, both go through Recovery.RcvrLock / RcvrCfg / Idle and the
+    /// Follower takes the Lead's Loopback.Entry TS1.
+    #[test]
+    fn loopback_from_recovery_core() {
+        let (mut d, mut u) = pair(0, 2);
+        let n = run_pair(&mut d, &mut u, 20_000, &|d, u| d.is_l0() && u.is_l0());
+        assert!(n < 20_000);
+        d.request_loopback(LbCfg { rate: 0, compliance_receive: false, modified: false, lut: None });
+        // (the Follower's echo of the Lead's TS1 only exists on the pins: at the OS level the Lead stays in Loopback.Entry, see trainnode.rs)
+        let n = run_pair(&mut d, &mut u, 20_000, &|d, u| d.state() == St::LoopEntry && u.state() == St::LoopActive);
+        assert!(n < 20_000, "{:?} {:?}\nD {:?}\nU {:?}", d.state(), u.state(), d.log.iter().rev().take(12).collect::<Vec<_>>(), u.log.iter().rev().take(12).collect::<Vec<_>>());
     }
 
     #[test]

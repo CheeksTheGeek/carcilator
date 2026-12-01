@@ -333,6 +333,9 @@ pub struct TrainNode {
     /// Receive side of an up-size: the target width and the lanes' counters (index lane - `aw_rx`).
     up_rx: Option<(usize, Vec<UpRx>)>,
     pub l0p_log: Vec<String>,
+    /// A deliberate defect of the receiving side of an L0p up-size, for the handshake checker's negative tests: 1 a Port that did not request starts the lanes
+    /// without waiting for the electrical idle exit, 2 TS2 before eight TS1 / TS2 were received, 0 none.
+    pub l0p_fault: u8,
 }
 
 /// A width change the node is carrying out at the next SKP Ordered Set (4.2.6.7).
@@ -361,7 +364,8 @@ pub struct UpLane {
 pub struct UpRx {
     pub run: u32,
     pub run2: u32,
-    pub sds: bool,
+    /// SDS units received (1b/1b sends the SDS twice).
+    pub sds: u8,
 }
 
 /// Slots (flit times, scaled like the other timeouts of the model: 600 per model millisecond, defined here) in which the lanes being activated must
@@ -372,6 +376,8 @@ pub const L0P_ACTIVATION_TIMEOUT_SLOTS: u64 = 24 * 600;
 #[derive(Default)]
 struct Chk {
     c128: Option<(Rate, bool, Checker128)>,
+    /// The Lane under test procedure is on (the checkers see one lane).
+    lutm: bool,
     c64: Option<(bool, Checker64)>,
     /// The Loopback mode of the live checkers (`Some(lead)` inside Loopback) and the compliance pattern they check (modified, special lanes).
     lbm: Option<bool>,
@@ -445,6 +451,7 @@ impl TrainNode {
             rx_ei_mask: 0,
             up_rx: None,
             l0p_log: vec![],
+            l0p_fault: 0,
         };
         n.tx_init(0);
         n.rx_init(0);
@@ -677,9 +684,21 @@ impl TrainNode {
         }
     }
 
+    /// Rows of 1b/1b symbols, one vector per lane. L0p (4.2.6.7): a lane whose vector is shorter than the longest one is in electrical idle for the
+    /// rows it has no symbol (the EIOS lanes of a SKP OS time: 16 of the 40 symbols), and so is every lane turned off (`off_tx`).
     fn push_1b(&mut self, per_lane: Vec<Vec<u8>>) {
-        let cols: Vec<Vec<u16>> = per_lane.into_iter().map(|v| v.into_iter().map(u16::from).collect()).collect();
-        self.push_rows(cols, false);
+        let n = per_lane.iter().map(Vec::len).max().unwrap_or(0);
+        for t in 0..n {
+            let mut row = [0u16; 16];
+            let mut mask = self.off_tx;
+            for l in 0..self.w {
+                match per_lane[l].get(t) {
+                    Some(&b) => row[l] = u16::from(b),
+                    None => mask |= 1 << l,
+                }
+            }
+            self.txq.push_back((row, mask));
+        }
     }
 
     /// An unscrambled OS of 16 symbols on every lane (the LFSR steps over it).
@@ -721,9 +740,21 @@ impl TrainNode {
             TxOs::CtlSkp => self.skp1(),
             TxOs::Idle => {
                 let f = self.flit_wire();
-                let lanes = stripe(&f, self.w);
-                let v: Vec<Vec<u8>> = lanes.iter().enumerate().map(|(l, bytes)| bytes.iter().map(|&b| self.l1tx[l].tx_flit_sym(b)).collect()).collect();
+                // L0p: the flit is striped over the active lanes only (Tables 4-10..4-14 by width), the lanes above it are off or being activated
+                // (the Lane under test procedure of Loopback: the Lead's valid data is on that one Lane, a x1 stripe)
+                let lutl = self.core.lb_lut_lane();
+                let aw = if lutl.is_some() { 1 } else { self.aw };
+                let lanes = stripe(&f, aw);
+                let mut v: Vec<Vec<u8>> = (0..self.w)
+                    .map(|l| match lutl {
+                        Some(t) if l == t => lanes[0].iter().map(|&b| self.l1tx[l].tx_flit_sym(b)).collect(),
+                        Some(_) => vec![],
+                        None if l < aw => lanes[l].iter().map(|&b| self.l1tx[l].tx_flit_sym(b)).collect(),
+                        None => vec![],
+                    })
+                    .collect();
                 // a flit steps the LFSR per symbol exactly like a scrambled data symbol
+                self.l0p_up_units1b(&mut v, (256 / aw / 16) as u32);
                 self.push_1b(v);
             }
             TxOs::Quiet | TxOs::Loop | TxOs::Comp { .. } => {}
@@ -732,8 +763,24 @@ impl TrainNode {
 
     fn skp1(&mut self) {
         // SKP: no LFSR advance, symbols not scrambled; the PHY Payload carries the lane's LFSR and the Port Parity (Table 4-55)
+        // L0p (4.2.6.7 p.447, 4.2.3.4.5 p.391): at the scheduled SKP OS the lanes being turned off send an EIOS (16 symbols) where the others send the
+        // Control SKP OS (40 symbols) and are idle for the rest of its time; the lanes being activated join the SKP OS after their SDS
+        let (down_to, up_to) = match &self.l0p {
+            Some(L0pOp::Down { to }) => (Some(*to), None),
+            Some(L0pOp::Up { to, lanes, .. }) if lanes.iter().all(|u| u.stage == 4) => (None, Some(*to)),
+            _ => (None, None),
+        };
+        let aw = self.aw;
+        let sending = up_to.unwrap_or(aw);
         let v: Vec<Vec<u8>> = (0..self.w)
             .map(|l| {
+                if l >= sending {
+                    return vec![];
+                }
+                if down_to.is_some_and(|to| l >= to) {
+                    self.l1tx[l].par = 0;
+                    return eios_1b().iter().map(|&b| self.l1tx[l].tx_sym(b, Sym1::Plain)).collect();
+                }
                 let p = SkpPayload::lfsr(self.l1tx[l].lfsr.state, self.l1tx[l].par);
                 self.l1tx[l].par = 0;
                 skp_1b(p.to_bytes()).iter().map(|&b| pack_levels(self.l1tx[l].tx.symbol(b, false))).collect()
@@ -741,6 +788,21 @@ impl TrainNode {
             .collect();
         self.push_1b(v);
         self.stats.tx_skp += 1;
+        if let Some(to) = down_to {
+            for l in to..aw {
+                self.off_tx |= 1 << l;
+            }
+            self.l0p_log.push(format!("[{}] down-size {} -> {} lanes at the SKP OS", self.clock, aw, to));
+            self.aw = to;
+            self.l0p = None;
+        } else if let Some(to) = up_to {
+            for l in aw..to {
+                self.off_tx &= !(1 << l);
+            }
+            self.l0p_log.push(format!("[{}] up-size {} -> {} lanes at the SKP OS", self.clock, aw, to));
+            self.aw = to;
+            self.l0p = None;
+        }
     }
 
     /// Attach the Flit Mode Port the L0 data stream carries (64.0 GT/s, and Flit Mode at 8.0 / 16.0 / 32.0 GT/s).
@@ -824,8 +886,8 @@ impl TrainNode {
         if !self.core.l0p_capable {
             return Err("L0p was not negotiated in Configuration.Complete");
         }
-        if coding(self.rate) != Coding::B128 {
-            return Err("L0p is carried out at 8.0 / 16.0 / 32.0 GT/s Flit Mode (128b/130b) in this model");
+        if !matches!(coding(self.rate), Coding::B128 | Coding::B1b1b) {
+            return Err("L0p is carried out in Flit Mode at 8.0 / 16.0 / 32.0 GT/s (128b/130b) and 64.0 GT/s (1b/1b)");
         }
         if !matches!(to, 1 | 2 | 4 | 8 | 16) || to > self.w {
             return Err("not a legal L0p width");
@@ -843,8 +905,16 @@ impl TrainNode {
             self.l0p = Some(L0pOp::Up { to, initiator, lanes: vec![UpLane::default(); n], slots: 0 });
             self.up_rx = Some((to, vec![UpRx::default(); n]));
             for l in self.aw..to {
-                self.lrx[l] = LaneRx::new(l, self.lane_cfg(self.rate, false));
-                self.brx[l] = BlkRx::default();
+                if coding(self.rate) == Coding::B1b1b {
+                    // the lane keeps its PAM4 precoder state (the transmitter's goes on from where the lane stopped); the scrambler restarts with its EIEOS
+                    self.l1rx[l].reset();
+                    self.q1[l].clear();
+                    self.l1tx[l].reset();
+                    self.l1tx[l].par = 0;
+                } else {
+                    self.lrx[l] = LaneRx::new(l, self.lane_cfg(self.rate, false));
+                    self.brx[l] = BlkRx::default();
+                }
             }
         }
         Ok(())
@@ -876,12 +946,12 @@ impl TrainNode {
         }
         let ready = lanes.iter().all(|u| u.stage >= 3);
         // the next flit time starts with a SKP OS: the SDS goes in this last block time
-        let skp_next = self.since_skp + nb > skp_interval(Coding::B128);
+        let skp_next = self.since_skp + nb > skp_interval(coding(self.rate));
         for i in 0..lanes.len() {
             let l = aw + i;
             let up = &mut lanes[i];
             if !up.started {
-                if initiator || (self.rx_ei_mask >> l) & 1 == 0 {
+                if initiator || (self.rx_ei_mask >> l) & 1 == 0 || self.l0p_fault == 1 {
                     up.started = true;
                     self.off_tx &= !(1 << l);
                     self.ltx[l].exit_idle();
@@ -901,7 +971,7 @@ impl TrainNode {
                     self.ltx[l].os_block(&os::eieos(rate))
                 }
                 1 => {
-                    if rx.run >= 8 {
+                    if rx.run >= 8 || self.l0p_fault == 2 {
                         up.stage = 2;
                     }
                     if up.since_eieos >= 32 {
@@ -953,6 +1023,147 @@ impl TrainNode {
         self.l0p = Some(L0pOp::Up { to, initiator, lanes, slots });
     }
 
+    /// 1b/1b: the 16-symbol units of the lanes being activated in the flit time of `nb` units (4.2.6.7 p.447, 4.2.3.4.5 p.391). The lanes start at the first unit of
+    /// a flit time; the requester starts at once, the other Port when the electrical idle of the lane has ended. The SDS (sent twice, Table 4-43) takes the last two
+    /// units before the SKP OS that joins the lanes.
+    fn l0p_up_units1b(&mut self, per: &mut [Vec<u8>], nb: u32) {
+        if coding(self.rate) != Coding::B1b1b || !matches!(self.l0p, Some(L0pOp::Up { .. })) {
+            return;
+        }
+        let Some(L0pOp::Up { to, initiator, mut lanes, mut slots }) = self.l0p.take() else { return };
+        let aw = self.aw;
+        slots += 1;
+        let skp_next = self.since_skp + nb > skp_interval(Coding::B1b1b);
+        let ready = lanes.iter().all(|u| u.stage >= 3);
+        for i in 0..lanes.len() {
+            let l = aw + i;
+            let up = &mut lanes[i];
+            if !up.started {
+                if initiator || (self.rx_ei_mask >> l) & 1 == 0 || self.l0p_fault == 1 {
+                    up.started = true;
+                    self.off_tx &= !(1 << l);
+                    self.l1tx[l].reset();
+                } else {
+                    continue;
+                }
+            }
+            let rx = self.up_rx.as_ref().unwrap().1[i].clone();
+            let mut bytes: Vec<u8> = Vec::with_capacity(16 * nb as usize);
+            let mut b = 0;
+            while b < nb {
+                b += 1;
+                match up.stage {
+                    0 => {
+                        up.stage = 1;
+                        up.since_eieos = 0;
+                        bytes.extend(eieos_1b().iter().map(|&x| self.l1tx[l].tx_sym(x, Sym1::Plain)));
+                        self.l1tx[l].reset();
+                    }
+                    1 => {
+                        if rx.run >= 8 || self.l0p_fault == 2 {
+                            up.stage = 2;
+                        }
+                        if up.since_eieos >= 32 {
+                            up.since_eieos = 0;
+                            bytes.extend(eieos_1b().iter().map(|&x| self.l1tx[l].tx_sym(x, Sym1::Plain)));
+                            self.l1tx[l].reset();
+                        } else {
+                            up.since_eieos += 1;
+                            up.tx_ts += 1;
+                            let t = self.core.l0p_ts(l, false);
+                            bytes.extend(self.l1tx[l].ts(&t.bytes_1b(), false));
+                        }
+                    }
+                    _ => {
+                        if up.stage == 2 && rx.run2 >= 8 && up.ts2_after >= 16 {
+                            up.stage = 3;
+                        }
+                        if rx.run2 >= 1 {
+                            up.ts2_after += 1;
+                        }
+                        if up.stage >= 3 && ready && skp_next && b + 1 == nb {
+                            // the SDS pair in the last two units
+                            up.stage = 4;
+                            for _ in 0..2 {
+                                bytes.extend(sds_1b().iter().map(|&x| self.l1tx[l].tx_sym(x, Sym1::Plain)));
+                            }
+                            b += 1;
+                        } else if up.stage == 4 {
+                            break;
+                        } else if up.since_eieos >= 32 {
+                            up.since_eieos = 0;
+                            bytes.extend(eieos_1b().iter().map(|&x| self.l1tx[l].tx_sym(x, Sym1::Plain)));
+                            self.l1tx[l].reset();
+                        } else {
+                            up.since_eieos += 1;
+                            up.tx_ts += 1;
+                            let t = self.core.l0p_ts(l, true);
+                            bytes.extend(self.l1tx[l].ts(&t.bytes_1b(), false));
+                        }
+                    }
+                }
+            }
+            per[l] = bytes;
+        }
+        if slots > L0P_ACTIVATION_TIMEOUT_SLOTS {
+            self.l0p_log.push("up-size timed out: Recovery".into());
+            self.core.l0p_recovery();
+            self.up_rx = None;
+            for l in aw..to {
+                self.off_tx |= 1 << l;
+            }
+            return;
+        }
+        self.l0p = Some(L0pOp::Up { to, initiator, lanes, slots });
+    }
+
+    /// 1b/1b: the lanes being activated on the receive side take their 16-symbol units (EIEOS, TS1, TS2, the SDS pair) while the active lanes carry flits; the
+    /// SKP OS that follows the SDS is taken with the SKP OS of the active lanes.
+    fn l0p_up_rx1(&mut self) {
+        let Some((to, _)) = self.up_rx.as_ref() else { return };
+        let to = *to;
+        for l in self.aw_rx..to {
+            let i = l - self.aw_rx;
+            while self.q1[l].len() >= 16 && self.up_rx.as_ref().is_some_and(|(_, r)| r[i].sds < 2) {
+                let v: Vec<u8> = self.q1[l].drain(..16).collect();
+                let first8: [u8; 8] = v[..8].try_into().unwrap();
+                match infer_os(&first8) {
+                    Os1b::Eieos => {
+                        for &x in &v {
+                            self.l1rx[l].rx_sym(x, Sym1::Plain);
+                        }
+                        self.l1rx[l].reset();
+                    }
+                    Os1b::Other if v[0] == 0xB1 => {
+                        for &x in &v {
+                            self.l1rx[l].rx_sym(x, Sym1::Plain);
+                        }
+                        if let Some((_, r)) = self.up_rx.as_mut() {
+                            r[i].sds += 1;
+                        }
+                    }
+                    Os1b::Other => {
+                        let t = self.l1rx[l].rx_ts(&v);
+                        if let Some((_, r)) = self.up_rx.as_mut() {
+                            match t {
+                                Some(t) if t.kind == TsKind::Ts1 || t.kind == TsKind::Ts2 => {
+                                    r[i].run += 1;
+                                    if t.kind == TsKind::Ts2 {
+                                        r[i].run2 += 1;
+                                    } else {
+                                        r[i].run2 = 0;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     /// The receive side of a lane being activated saw a block.
     fn l0p_up_rx(&mut self, l: usize, b: &super::block::RxBlock) {
         let Some((to, rxs)) = self.up_rx.as_mut() else { return };
@@ -966,10 +1177,10 @@ impl TrainNode {
                     rxs[i].run2 = 0;
                 }
             }
-            Some(OsKind::Sds) => rxs[i].sds = true,
+            Some(OsKind::Sds) => rxs[i].sds = 2,
             Some(OsKind::Skp) => {
                 // the SKP OS across the wider Link, after the SDS on every lane being activated: flits follow on `to` lanes
-                if l + 1 == *to && rxs.iter().all(|r| r.sds) {
+                if l + 1 == *to && rxs.iter().all(|r| r.sds >= 2) {
                     let to = *to;
                     self.l0p_log.push(format!("[{}] receive width {} -> {}", self.clock, self.aw_rx, to));
                     self.aw_rx = to;
@@ -1024,8 +1235,36 @@ impl TrainNode {
         self.emit(tx);
     }
 
-    /// The rows of one slot of the core's output.
-    fn emit(&mut self, tx: Vec<TxOs>) {
+    /// The rows of one slot of the core's output. Lanes the core leaves quiet while others send (the Lane under test procedure of Loopback: only that Lane takes part,
+    /// 4.2.7.10.1 p.526) are in electrical idle for the rows of the slot.
+    fn emit(&mut self, mut tx: Vec<TxOs>) {
+        let mut qmask = 0u16;
+        if let Some(lead_ix) = tx.iter().position(|t| !matches!(t, TxOs::Quiet)) {
+            if tx.iter().any(|t| matches!(t, TxOs::Quiet)) {
+                let o = tx[lead_ix].clone();
+                for (l, t) in tx.iter_mut().enumerate() {
+                    if matches!(t, TxOs::Quiet) {
+                        qmask |= 1 << l;
+                        *t = o.clone();
+                    }
+                }
+            }
+        }
+        let n0 = self.txq.len();
+        self.emit_all(tx);
+        if qmask != 0 {
+            for r in self.txq.iter_mut().skip(n0) {
+                r.1 |= qmask;
+                for l in 0..self.w {
+                    if qmask >> l & 1 != 0 {
+                        r.0[l] = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    fn emit_all(&mut self, tx: Vec<TxOs>) {
         let o = tx[0].clone();
         if matches!(o, TxOs::Loop) {
             return;
@@ -1074,7 +1313,7 @@ impl TrainNode {
         }
         self.stats.tx_slots += 1;
         // time in blocks of 16 symbols: a flit slot of a 128b/130b or 1b/1b data stream spans 256 / w / 16 of them
-        let flit_blocks = |s: &Self| if matches!(o, TxOs::Idle) && (c == Coding::B1b1b || (c == Coding::B128 && s.core.flit())) { (256 / s.aw as u32 / 16).max(1) } else { 1 };
+        let flit_blocks = |s: &Self| if matches!(o, TxOs::Idle) && (c == Coding::B1b1b || (c == Coding::B128 && s.core.flit())) { (256 / (if s.core.lb_lut_lane().is_some() { 1 } else { s.aw }) as u32 / 16).max(1) } else { 1 };
         let mut nb = flit_blocks(self);
         if self.since_skp + nb > skp_interval(c) && !matches!(o, TxOs::Eios | TxOs::Sds) {
             self.since_skp = 0;
@@ -1350,16 +1589,28 @@ impl TrainNode {
     }
 
     fn rx1(&mut self, pins: &Row) {
+        // L0p: the active lanes and, once their partner left electrical idle, the lanes being activated
+        let joining_to = self.up_rx.as_ref().map_or(self.aw_rx, |(to, _)| *to);
         for l in 0..self.w {
-            self.q1[l].push_back(pins[l] as u8);
+            if l < self.aw_rx || (l < joining_to && (self.rx_ei_mask >> l) & 1 == 0) {
+                self.q1[l].push_back(pins[l] as u8);
+            }
         }
+        self.l0p_up_rx1();
+        // the Lane under test procedure: only that Lane carries symbols
+        let lut = self.core.lb_lut_lane();
+        let ix = lut.unwrap_or(0);
+        let lanes: Vec<usize> = match lut {
+            Some(l) => vec![l],
+            None => (0..self.w).collect(),
+        };
         loop {
             match self.r1 {
                 R1::Hunt => {
-                    if self.q1[0].len() < 16 {
+                    if self.q1[ix].len() < 16 {
                         return;
                     }
-                    let eios = (0..self.w).all(|l| self.q1[l].iter().take(16).copied().eq(eios_1b()));
+                    let eios = lanes.iter().all(|&l| self.q1[l].iter().take(16).copied().eq(eios_1b()));
                     if eios {
                         // consecutive EIOS (Loopback.Exit sends eight): each is an event
                         for l in 0..self.w {
@@ -1368,7 +1619,7 @@ impl TrainNode {
                         }
                         continue;
                     }
-                    let hit = (0..self.w).all(|l| self.q1[l].iter().take(16).copied().eq(eieos_1b()));
+                    let hit = lanes.iter().all(|&l| self.q1[l].iter().take(16).copied().eq(eieos_1b()));
                     if hit {
                         for l in 0..self.w {
                             for _ in 0..16 {
@@ -1394,14 +1645,14 @@ impl TrainNode {
                     }
                 }
                 R1::Os | R1::Flits => {
-                    if self.q1[0].len() < 16 {
+                    if self.q1[ix].len() < 16 {
                         return;
                     }
-                    let first8: [u8; 8] = self.q1[0].iter().take(8).copied().collect::<Vec<_>>().try_into().unwrap();
+                    let first8: [u8; 8] = self.q1[ix].iter().take(8).copied().collect::<Vec<_>>().try_into().unwrap();
                     let kind = infer_os(&first8);
                     let b0 = first8[0];
                     let unit16 = |s: &mut Self, f: &mut dyn FnMut(&mut Lane1, &[u8]) -> Option<RxOs>| {
-                        for l in 0..s.w {
+                        for l in 0..s.aw_rx {
                             let v: Vec<u8> = s.q1[l].drain(..16).collect();
                             if let Some(e) = f(&mut s.l1rx[l], &v) {
                                 s.pending[l].push_back(e);
@@ -1410,12 +1661,53 @@ impl TrainNode {
                     };
                     match kind {
                         Os1b::Skp => {
-                            if self.q1[0].len() < 40 {
+                            if self.q1[ix].len() < 40 {
                                 return;
                             }
-                            for l in 0..self.w {
+                            // L0p down-size (4.2.6.7 p.447): the lanes being turned off carry an EIOS where lane 0 carries the SKP OS
+                            if self.r1 == R1::Flits && self.aw_rx > 1 && self.core.l0p_capable {
+                                let eios: Vec<bool> = (0..self.aw_rx)
+                                    .map(|l| {
+                                        let h: Vec<u8> = self.q1[l].iter().take(8).copied().collect();
+                                        infer_os(&h.try_into().unwrap()) == Os1b::Eios
+                                    })
+                                    .collect();
+                                if let Some(from) = eios.iter().position(|&e| e) {
+                                    if eios[from..].iter().all(|&e| e) && matches!(from, 1 | 2 | 4 | 8) {
+                                        for l in 0..self.aw_rx {
+                                            self.q1[l].drain(..40);
+                                            if l < from {
+                                                self.pending[l].push_back(RxOs::Skp);
+                                            }
+                                        }
+                                        self.l0p_log.push(format!("[{}] receive width {} -> {}", self.clock, self.aw_rx, from));
+                                        self.aw_rx = from;
+                                        continue;
+                                    }
+                                }
+                            }
+                            // L0p up-size: the SKP OS across the wider Link joins the lanes that sent the SDS
+                            let joined = match &self.up_rx {
+                                Some((to, rxs)) if self.r1 == R1::Flits && rxs.iter().all(|r| r.sds >= 2) => Some(*to),
+                                _ => None,
+                            };
+                            if let Some(to) = joined {
+                                if (self.aw_rx..to).any(|l| self.q1[l].len() < 40) {
+                                    return;
+                                }
+                            }
+                            for l in 0..self.aw_rx {
                                 self.q1[l].drain(..40);
                                 self.pending[l].push_back(RxOs::Skp);
+                            }
+                            if let Some(to) = joined {
+                                for l in self.aw_rx..to {
+                                    self.q1[l].drain(..40);
+                                    self.pending[l].push_back(RxOs::Skp);
+                                }
+                                self.l0p_log.push(format!("[{}] receive width {} -> {}", self.clock, self.aw_rx, to));
+                                self.aw_rx = to;
+                                self.up_rx = None;
                             }
                             if self.r1 == R1::Os && self.after_sds {
                                 // the Control SKP OS after the SDS pair starts the data stream
@@ -1447,7 +1739,7 @@ impl TrainNode {
                             if self.r1 == R1::Os {
                                 if b0 == 0xB1 {
                                     // SDS: sent twice back to back
-                                    if self.q1[0].len() < 32 {
+                                    if self.q1[ix].len() < 32 {
                                         return;
                                     }
                                     unit16(self, &mut |l, v| {
@@ -1457,7 +1749,7 @@ impl TrainNode {
                                         Some(RxOs::Sds)
                                     });
                                     self.after_sds = true;
-                                    for l in 0..self.w {
+                                    for l in 0..self.aw_rx {
                                         // the second SDS of the pair: consumed without an event of its own
                                         let v: Vec<u8> = self.q1[l].drain(..16).collect();
                                         for &x in &v {
@@ -1466,19 +1758,36 @@ impl TrainNode {
                                     }
                                 } else {
                                     unit16(self, &mut |l, v| l.rx_ts(v).map(RxOs::Ts));
-                                    for l in 0..self.w {
+                                    for l in 0..self.aw_rx {
                                         if let Some(RxOs::Ts(_)) = self.pending[l].back() {
                                             self.stats.rx_ts += 1;
                                         }
                                     }
                                 }
                             } else {
-                                // a flit: 256 / w symbols per lane
-                                let n = 256 / self.w;
-                                if self.q1[0].len() < n {
+                                // a flit: 256 / w symbols per lane (the Lane under test procedure: the whole flit on that one Lane)
+                                let n = if lut.is_some() { 256 } else { 256 / self.aw_rx };
+                                if self.q1[ix].len() < n {
                                     return;
                                 }
-                                let lanes: Vec<Vec<u8>> = (0..self.w)
+                                if let Some(lut) = lut {
+                                    // the Lane under test procedure: the Lead's idle data comes back on that Lane only (the IDLE flit scrambles to zeros there)
+                                    let mut idle = true;
+                                    for l in 0..self.aw_rx {
+                                        let v: Vec<u8> = self.q1[l].drain(..n).collect();
+                                        if l == lut {
+                                            for &x in &v {
+                                                idle &= self.l1rx[l].rx_sym(x, Sym1::Scrambled) == 0;
+                                            }
+                                        }
+                                    }
+                                    self.stats.rx_idle += u64::from(idle);
+                                    for l in 0..self.aw_rx {
+                                        self.pending[l].push_back(if idle { RxOs::Idle } else { RxOs::Data });
+                                    }
+                                    continue;
+                                }
+                                let lanes: Vec<Vec<u8>> = (0..self.aw_rx)
                                     .map(|l| {
                                         let v: Vec<u8> = self.q1[l].drain(..n).collect();
                                         v.iter().map(|&x| self.l1rx[l].rx_sym(x, Sym1::Scrambled)).collect()
@@ -1486,7 +1795,7 @@ impl TrainNode {
                                     .collect();
                                 let f = unstripe(&lanes);
                                 let ev = self.flit_rx(&f);
-                                for l in 0..self.w {
+                                for l in 0..self.aw_rx {
                                     self.pending[l].push_back(ev.clone());
                                 }
                             }
@@ -1553,9 +1862,23 @@ impl TrainNode {
         self.chk = Some(Chk::default());
     }
 
+    /// What the 128b/130b lane checker saw on the lanes being activated by an L0p up-size (see `Checker128::act_log`).
+    pub fn l0p_act_log(&self) -> Vec<(usize, u64, char)> {
+        let Some(c) = self.chk.as_ref() else { return vec![] };
+        match (&c.c128, &c.c64) {
+            (Some((_, _, k)), _) if coding(self.rate) == Coding::B128 => k.act_log.clone(),
+            (_, Some((_, k))) => k.act_log.clone(),
+            _ => vec![],
+        }
+    }
+
     /// The active width the 128b/130b lane checker has found from the pins (L0p).
     pub fn checker_width(&self) -> Option<usize> {
-        self.chk.as_ref().and_then(|c| c.c128.as_ref()).map(|(_, _, k)| k.active_width())
+        let c = self.chk.as_ref()?;
+        if coding(self.rate) == Coding::B1b1b {
+            return c.c64.as_ref().map(|(_, k)| k.active_width());
+        }
+        c.c128.as_ref().map(|(_, _, k)| k.active_width())
     }
 
     /// Violations the checker found (all rates so far).
@@ -1597,8 +1920,17 @@ impl TrainNode {
         let pseudo = self.core.cfg.pseudo_port;
         let aw = self.aw;
         let lbm = self.core.in_loopback().then(|| self.core.lb_is_lead());
+        let lut = self.core.lb_lut_lane();
+        let (lut_mode, lut_from_eq) = (lut.is_some(), self.core.lb_from_eq());
+        // the lane checkers decode the training sets of lane 0: the rules about the Lane under test's TS1 apply when that is lane 0
+        let lutp = self.core.lb_lut() == Some(0);
+        // the lane checkers see a one-lane Link (the Lane under test, lane 0 only: the lane scrambler seed is the lane number)
+        let w = if lut_mode { 1 } else { w };
         let cmpm = self.core.compliance_checking().map(|(m, sp, _)| (m, sp));
         let Some(c) = &mut self.chk else { return };
+        if lut.is_some_and(|l| l != 0) {
+            return;
+        }
         if cmpm.is_some() && !ei {
             self.stats.cmp_rows += 1;
         }
@@ -1628,12 +1960,18 @@ impl TrainNode {
                     c.lbm = lbm;
                     c.cmpm = cmpm;
                 }
+                c.c8.as_mut().unwrap().1.lb_flags(lutp, lut_from_eq);
                 c.c8.as_mut().unwrap().1.clock(row);
             }
             Coding::B128 => {
                 let r = Rate::from_gen(u32::from(rate) + 1).unwrap();
                 let p = pre && rate == 4;
-                if c.c128.as_ref().is_none_or(|(rr, pp, _)| *rr != r || *pp != p) || c.lbm != lbm || c.cmpm != cmpm {
+                // Loopback entered from Recovery continues the stream (no idle, no rate change): the checker is told, not rebuilt
+                if let (Some(lead), None, true) = (lbm, c.lbm, c.cmpm == cmpm && c.lutm == lut_mode && c.c128.as_ref().is_some_and(|(rr, pp, _)| *rr == r && *pp == p)) {
+                    c.c128.as_mut().unwrap().2.set_loopback(lead);
+                    c.lbm = lbm;
+                }
+                if c.c128.as_ref().is_none_or(|(rr, pp, _)| *rr != r || *pp != p) || c.lbm != lbm || c.cmpm != cmpm || c.lutm != lut_mode {
                     if let Some((_, _, old)) = c.c128.take() {
                         c.viol.extend(old.violations.iter().cloned());
                         c.stats.add(&old.stats);
@@ -1647,12 +1985,19 @@ impl TrainNode {
                     c.c128 = Some((r, p, if let Some((m, sp)) = cmpm { k.with_compliance(m, sp) } else { k }));
                     c.lbm = lbm;
                     c.cmpm = cmpm;
+                    c.lutm = lut_mode;
                 }
                 let _ = aw;
+                c.c128.as_mut().unwrap().2.lb_flags(lutp, lut_from_eq);
                 c.c128.as_mut().unwrap().2.clock_masked(row, mask);
             }
             Coding::B1b1b => {
-                if c.c64.as_ref().is_none_or(|(pp, _)| *pp != pre) || c.lbm != lbm || c.cmpm != cmpm {
+                // Loopback entered from Recovery continues the stream (no idle, no rate change): the checker is told, not rebuilt
+                if let (Some(lead), None, true) = (lbm, c.lbm, c.cmpm == cmpm && c.lutm == lut_mode && c.c64.as_ref().is_some_and(|(pp, _)| *pp == pre)) {
+                    c.c64.as_mut().unwrap().1.set_loopback(lead);
+                    c.lbm = lbm;
+                }
+                if c.c64.as_ref().is_none_or(|(pp, _)| *pp != pre) || c.lbm != lbm || c.cmpm != cmpm || c.lutm != lut_mode {
                     if let Some((_, old)) = c.c64.take() {
                         c.viol.extend(old.violations.iter().cloned());
                         c.stats.add(&old.stats);
@@ -1663,8 +2008,10 @@ impl TrainNode {
                     c.c64 = Some((pre, if let Some((m, sp)) = cmpm { k.with_compliance(m, sp) } else { k }));
                     c.lbm = lbm;
                     c.cmpm = cmpm;
+                    c.lutm = lut_mode;
                 }
-                c.c64.as_mut().unwrap().1.clock(row);
+                c.c64.as_mut().unwrap().1.lb_flags(lutp, lut_from_eq);
+                c.c64.as_mut().unwrap().1.clock_masked(row, mask);
             }
         }
     }
@@ -1673,7 +2020,8 @@ impl TrainNode {
     pub fn clock(&mut self, pins: PinsIn) -> PinsOut {
         self.clock += 1;
         self.rx_ei_mask = pins.elec_idle_in;
-        self.rx_clock(&pins.link_in, pins.elec_idle_in & 1 != 0);
+        let lut = self.core.lb_lut_lane();
+        self.rx_clock(&pins.link_in, (pins.elec_idle_in >> lut.unwrap_or(0)) & 1 != 0);
         if self.core.lb_echo() {
             // Loopback Follower (4.2.7.10.2): the received bits go back unmodified, lane by lane; the core still steps once per slot to see the EIOS
             if !self.was_echo {
@@ -1697,9 +2045,11 @@ impl TrainNode {
                 self.echo_n = 0;
                 self.gen_slot();
             }
-            let ei = pins.elec_idle_in & 1 != 0;
+            let ei = (pins.elec_idle_in >> lut.unwrap_or(0)) & 1 != 0;
             self.last_quiet = ei;
-            return PinsOut { link_out: pins.link_in, elec_idle_out: if ei { 0xffff } else { 0 }, ..Default::default() };
+            // the Lane under test procedure: the other Lanes are idle, and stay so
+            let mask = if lut.is_some() { pins.elec_idle_in } else if ei { 0xffff } else { 0 };
+            return PinsOut { link_out: pins.link_in, elec_idle_out: mask, ..Default::default() };
         }
         if self.was_echo {
             self.was_echo = false;
@@ -1843,7 +2193,7 @@ mod tests {
     fn bench_lb(max_rate: RateIx, lanes: usize, target: RateIx, comp_rx: bool, hold: u64) -> (TrainNode, TrainNode, bool) {
         let mut cd = Cfg::new(Role::Dsp, lanes, max_rate);
         let cu = Cfg::new(Role::Usp, lanes, max_rate);
-        cd.loop_lead = Some(LbCfg { rate: target, compliance_receive: comp_rx, modified: false });
+        cd.loop_lead = Some(LbCfg { rate: target, compliance_receive: comp_rx, modified: false, lut: None });
         let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
         d.enable_check();
         let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
@@ -1882,6 +2232,139 @@ mod tests {
             assert!(d.stats.rx_idle > 20, "target {target} {comp}: the Lead saw {} idle slots come back", d.stats.rx_idle);
             let v = d.violations();
             assert!(v.is_empty(), "target {target} {comp}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+        }
+    }
+
+    /// The Lane under test procedure (4.2.7.10.1 pp.522-526): a Loopback Lead directed to equalize one Lane (`lut`) at 32.0 GT/s (and, for `target` 5, at 64.0 GT/s
+    /// after it). From Detect through Polling and Configuration.Linkwidth.Start the Lead sends 16 TS1 (Loopback bit, Enhanced Link Behavior Control 01b on that
+    /// Lane), an EIOSQ, idles 1 ms and changes the rate; Recovery.Equalization runs on the Lane under test only (the other Lanes idle); Loopback.Entry follows with TS1 of
+    /// Equalization Control 00b and Loopback.Active when the Lane under test received two TS1 with the Loopback bit. Returns the nodes, whether both reached Active at
+    /// `target` and left through Loopback.Exit.
+    fn bench_lb_lut(lanes: usize, target: RateIx, lut: usize, hold: u64) -> (TrainNode, TrainNode, bool) {
+        let mut cd = Cfg::new(Role::Dsp, lanes, 5);
+        let cu = Cfg::new(Role::Usp, lanes, 5);
+        cd.loop_lead = Some(LbCfg { rate: target, compliance_receive: false, modified: false, lut: Some(lut as u8) });
+        let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+        d.enable_check();
+        u.enable_check();
+        let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let mut up = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let (mut active_at, mut exited) = (None, false);
+        for clk in 0..60_000_000u64 {
+            let a = d.clock(PinsIn { link_in: up.link_out, elec_idle_in: up.elec_idle_out, rx_detect: 0, not_reset: true });
+            let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out, rx_detect: 0, not_reset: true });
+            dp = a;
+            up = b;
+            if active_at.is_none() && d.core.state() == St::LoopActive && u.core.state() == St::LoopActive && d.rate() == target && u.rate() == target {
+                active_at = Some(clk);
+            }
+            if let Some(t0) = active_at {
+                if clk == t0 + hold {
+                    d.core.request_loop_exit();
+                }
+                if d.core.stats.lb_exits >= 1 && u.core.stats.lb_exits >= 1 {
+                    exited = true;
+                    break;
+                }
+            }
+        }
+        (d, u, active_at.is_some() && exited)
+    }
+
+    #[test]
+    fn loopback_equalizes_the_lane_under_test_at_32_and_64_gts() {
+        for (target, lut) in [(4u8, 0usize), (4, 2), (5, 0), (5, 3)] {
+            let (d, u, ok) = bench_lb_lut(4, target, lut, 40_000);
+            assert!(ok, "target {target} lane {lut}: {:?} {:?}\nD {:?}\nU {:?}", d.core.state(), u.core.state(), d.core.eq_log.iter().rev().take(12).collect::<Vec<_>>(), u.core.eq_log.iter().rev().take(12).collect::<Vec<_>>());
+            for n in [&d, &u] {
+                assert_eq!(n.core.lb_lut(), None, "the procedure state is cleared by Loopback.Exit");
+                assert!(n.core.eq_done(4), "target {target}: equalization at 32.0 GT/s");
+                assert_eq!(n.core.eq_done(5), target == 5, "target {target}: equalization at 64.0 GT/s");
+                assert_eq!((n.core.stats.lb_entered, n.core.stats.lb_active), (1, 1), "target {target}");
+                // 2.5 -> 32.0 (-> 64.0): rate changes inside Loopback.Entry
+                assert_eq!(n.core.stats.lb_rate_changes, if target == 5 { 2 } else { 1 }, "target {target}");
+            }
+            assert!(d.stats.rx_idle > 20, "target {target} lane {lut}: the Lead saw {} idle slots come back on the Lane under test", d.stats.rx_idle);
+            assert!(d.core.eq_log.iter().any(|l| l.contains("equalization at rate 4 done")), "D {:?}\nU {:?}\n{:?} {:?}\n{:?} {:?}", d.core.eq_log, u.core.eq_log, d.stats, u.stats, d.core.stats, u.core.stats);
+            let v = d.violations();
+            assert!(v.is_empty(), "target {target} lane {lut}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+        }
+    }
+
+    /// Loopback entered from Recovery with LinkUp = 1 (4.2.7.4.7 / 4.2.7.10.1): a Link trains to L0 at `target`, the DSP is directed to be the Loopback Lead,
+    /// goes through Recovery with the Loopback bit in its TS1 / TS2 and leaves Recovery.Idle for Loopback.Entry at the rate it is at, the USP follows on two TS1 with
+    /// the Loopback bit; `hold` clocks of Loopback.Active, then the Lead is directed out. Returns the nodes and whether both reached Active at `target` (no rate
+    /// change) and left through Loopback.Exit.
+    fn bench_lb_from_recovery(target: RateIx, hold: u64) -> (TrainNode, TrainNode, bool) {
+        bench_lb_from_recovery_f(target, hold, false)
+    }
+
+    /// `flit`: a Flit Mode Link (8.0 .. 64.0 GT/s): the Follower is directed by the Loopback bit of the eight consecutive TS2 that took it to Recovery.Idle.
+    fn bench_lb_from_recovery_f(target: RateIx, hold: u64, flit: bool) -> (TrainNode, TrainNode, bool) {
+        let (mut cd, mut cu) = (Cfg::new(Role::Dsp, 2, if flit { 5 } else { 4 }), Cfg::new(Role::Usp, 2, if flit { 5 } else { 4 }));
+        cd.flit = flit;
+        cu.flit = flit;
+        let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+        d.core.request_speed(target);
+        d.enable_check();
+        let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let mut up = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+        let (mut l0_at, mut active_at, mut exited) = (None, None, false);
+        for clk in 0..40_000_000u64 {
+            let a = d.clock(PinsIn { link_in: up.link_out, elec_idle_in: up.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out & 1, rx_detect: 0, not_reset: true });
+            dp = a;
+            up = b;
+            if l0_at.is_none() && d.core.is_l0() && u.core.is_l0() && d.rate() == target && u.rate() == target && d.core.stats.slots > 100 {
+                l0_at = Some(clk);
+            }
+            if let Some(t0) = l0_at {
+                if clk == t0 + 20_000 {
+                    d.core.request_loopback(LbCfg { rate: 0, compliance_receive: false, modified: false, lut: None });
+                }
+            }
+            if active_at.is_none() && d.core.state() == St::LoopActive && u.core.state() == St::LoopActive {
+                active_at = Some(clk);
+            }
+            if let Some(t0) = active_at {
+                if clk == t0 + hold {
+                    d.core.request_loop_exit();
+                }
+                if d.core.stats.lb_exits >= 1 && u.core.stats.lb_exits >= 1 {
+                    exited = true;
+                    break;
+                }
+            }
+        }
+        (d, u, l0_at.is_some() && active_at.is_some() && exited)
+    }
+
+    #[test]
+    fn loopback_entry_from_recovery_at_every_non_flit_rate() {
+        for target in [0u8, 1, 2, 3, 4] {
+            let (d, u, ok) = bench_lb_from_recovery(target, 60_000);
+            assert!(ok, "target {target}: {:?} {:?}\nD {:?}\nU {:?}", d.core.state(), u.core.state(), d.core.log.iter().rev().take(24).collect::<Vec<_>>(), u.core.log.iter().rev().take(24).collect::<Vec<_>>());
+            assert_eq!((d.core.stats.lb_entered, u.core.stats.lb_entered, d.core.stats.lb_active, u.core.stats.lb_active), (1, 1, 1, 1), "target {target}");
+            assert_eq!((d.core.stats.lb_rate_changes, u.core.stats.lb_rate_changes), (0, 0), "no rate change when entered from Recovery at the current rate");
+            assert!(d.stats.rx_idle > 20, "target {target}: the Lead saw {} idle slots come back", d.stats.rx_idle);
+            let v = d.violations();
+            assert!(v.is_empty(), "target {target}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+        }
+    }
+
+    /// Flit Mode: the Lead goes through Recovery with the Loopback bit in its TS2, the Follower leaves Recovery.RcvrCfg for Loopback on the eight consecutive TS2 that carry it
+    /// (4.2.7.4.5 p.511) and does not send IDLE flits first; Loopback.Active at the rate the Link is at, at 8.0 .. 64.0 GT/s.
+    #[test]
+    fn loopback_entry_from_recovery_in_flit_mode() {
+        for target in [2u8, 3, 4, 5] {
+            let (d, u, ok) = bench_lb_from_recovery_f(target, 60_000, true);
+            assert!(ok, "target {target}: {:?} {:?}\nD {:?}\nU {:?}", d.core.state(), u.core.state(), d.core.log.iter().skip_while(|e| e.1 != St::L0).take(14).collect::<Vec<_>>(), u.core.log.iter().skip_while(|e| e.1 != St::L0).take(14).collect::<Vec<_>>());
+            assert!(d.core.flit() || u.core.lb_lut().is_none());
+            assert_eq!((d.core.stats.lb_entered, u.core.stats.lb_entered, d.core.stats.lb_active, u.core.stats.lb_active), (1, 1, 1, 1), "target {target}");
+            assert_eq!((d.core.stats.lb_rate_changes, u.core.stats.lb_rate_changes), (0, 0), "target {target}: no rate change when entered from Recovery");
+            assert!(d.stats.rx_idle > 20, "target {target}: the Lead saw {} idle slots come back", d.stats.rx_idle);
+            let v = d.violations();
+            assert!(v.is_empty(), "target {target}: {:?}", v.iter().take(5).collect::<Vec<_>>());
         }
     }
 
@@ -2174,8 +2657,12 @@ mod tests {
 
     /// Two 8-lane Flit Mode nodes at `target` (8.0 / 16.0 / 32.0 GT/s) with sequence ports; `steps` returns the nodes and their receive logs.
     fn flit_pair(target: RateIx) -> (TrainNode, TrainNode, Rxlog, Rxlog, std::rc::Rc<std::cell::RefCell<u32>>) {
-        let mut cd = Cfg::new(Role::Dsp, 8, target);
-        let mut cu = Cfg::new(Role::Usp, 8, target);
+        flit_pair_w(target, 8)
+    }
+
+    fn flit_pair_w(target: RateIx, lanes: usize) -> (TrainNode, TrainNode, Rxlog, Rxlog, std::rc::Rc<std::cell::RefCell<u32>>) {
+        let mut cd = Cfg::new(Role::Dsp, lanes, target);
+        let mut cu = Cfg::new(Role::Usp, lanes, target);
         cd.flit = true;
         cu.flit = true;
         cd.l0p = true;
@@ -2217,7 +2704,8 @@ mod tests {
     /// intact, and the lane checker (which finds the widths from the pins) is silent.
     #[test]
     fn l0p_resizes_the_link_over_the_pins() {
-        for target in [2u8, 3, 4] {
+        // 2..4 are 128b/130b Flit Mode, 5 is 64.0 GT/s 1b/1b (the EIOS lanes of a SKP OS time are 16 symbols, the SKP OS lanes 40)
+        for target in [2u8, 3, 4, 5] {
             let (mut d, mut u, rd, ru, bad) = flit_pair(target);
             let mut w = Wire::new();
             let mut clk = 0u64;
@@ -2267,6 +2755,228 @@ mod tests {
             for n in [&d, &u] {
                 let v = n.violations();
                 assert!(v.is_empty(), "target {target}: {} violations, first {:?} last {:?} {:?}", v.len(), v.iter().take(12).map(|x| x.clock).collect::<Vec<_>>(), v.last(), n.l0p_log);
+                assert_eq!(n.core.stats.timeouts, 0);
+            }
+        }
+    }
+
+    /// The up-size handshake checked from both directions (`l0plink`): a clean x4 -> x8 -> x2 -> x8 sequence raises nothing, and a Port that starts the lanes
+    /// without waiting for the electrical idle exit (`l0p_fault` 1) or sends TS2 before it received eight TS1 / TS2 (`l0p_fault` 2) is caught by its own rule id.
+    #[test]
+    fn l0p_up_size_handshake_is_checked_from_both_directions() {
+        use super::super::l0plink::check_up_size;
+        for (rate, fault, want) in [(2u8, 0u8, None), (2, 1, Some("PHY6-L0P-07")), (2, 2, Some("PHY6-L0P-08")), (5, 0, None), (5, 1, Some("PHY6-L0P-07")), (5, 2, Some("PHY6-L0P-08"))] {
+            let (mut d, mut u, _rd, _ru, _bad) = flit_pair(rate);
+            let mut w = Wire::new();
+            let mut l0 = false;
+            for _ in 0..6_000_000u64 {
+                w.clock(&mut d, &mut u);
+                if d.core.is_l0() && u.core.is_l0() && d.core.rate() == rate && u.core.rate() == rate && d.core.stats.slots > 100 {
+                    l0 = true;
+                    break;
+                }
+            }
+            assert!(l0);
+            for _ in 0..20_000 {
+                w.clock(&mut d, &mut u);
+            }
+            let mut found: Vec<&'static str> = vec![];
+            let mut episodes = 0;
+            // the DSP down-sizes to x4 (nothing to check), then up-sizes: once requested by the DSP (the USP responds), once by the USP
+            for (to, dsp_requests) in [(4usize, true), (8, true), (4, false), (8, false)] {
+                let (a, b) = if dsp_requests { (&mut d, &mut u) } else { (&mut u, &mut d) };
+                let (la, lb) = (a.l0p_act_log().len(), b.l0p_act_log().len());
+                if to == 8 {
+                    b.l0p_fault = fault;
+                }
+                a.l0p_resize(to, true).unwrap();
+                b.l0p_resize(to, false).unwrap();
+                let mut done = false;
+                for _ in 0..400_000u64 {
+                    w.clock(&mut d, &mut u);
+                    if d.l0p_width() == (to, to) && u.l0p_width() == (to, to) {
+                        done = true;
+                        break;
+                    }
+                }
+                assert!(done, "rate {rate} fault {fault} resize to {to}: {:?} {:?}", d.l0p_log, u.l0p_log);
+                for _ in 0..30_000 {
+                    w.clock(&mut d, &mut u);
+                }
+                let (a, b) = if dsp_requests { (&d, &u) } else { (&u, &d) };
+                if to == 8 {
+                    episodes += 1;
+                    let (ea, eb): (Vec<_>, Vec<_>) = (a.l0p_act_log()[la..].to_vec(), b.l0p_act_log()[lb..].to_vec());
+                    assert!(!ea.is_empty() && !eb.is_empty(), "both Ports' lanes were seen activating");
+                    found.extend(check_up_size(&ea, &eb).iter().map(|x| x.0));
+                }
+                if to == 8 {
+                    // the Port that was the responder this time is clean again for the next one
+                    (if dsp_requests { &mut u } else { &mut d }).l0p_fault = 0;
+                }
+            }
+            found.sort_unstable();
+            found.dedup();
+            assert_eq!(episodes, 2);
+            match want {
+                None => assert!(found.is_empty(), "rate {rate} clean run: {found:?}"),
+                Some(id) => assert!(found.contains(&id), "rate {rate} fault {fault}: {found:?}"),
+            }
+        }
+    }
+
+    /// L0p at 64.0 GT/s (1b/1b) on a x16 Link: x16 -> x8 -> x4 -> x8 -> x16 -> x2 -> x16 -> x1 -> x16. A flit is striped over the active lanes (256 / width
+    /// symbols per lane), the Control SKP OS interval follows the width (Table 4-21), the turned-off lanes send a 16-symbol EIOS where the others send the
+    /// 40-symbol Control SKP OS; every flit arrives once, in order, and the 1b/1b lane checker (`Checker64`, which finds the width from the pins) is silent.
+    #[test]
+    fn l0p_at_64_gts_resizes_a_x16_link() {
+        let (mut d, mut u, rd, ru, bad) = flit_pair_w(5, 16);
+        let mut w = Wire::new();
+        let mut l0 = false;
+        for _ in 0..8_000_000u64 {
+            w.clock(&mut d, &mut u);
+            if d.core.is_l0() && u.core.is_l0() && d.core.rate() == 5 && u.core.rate() == 5 && d.core.stats.slots > 100 {
+                l0 = true;
+                break;
+            }
+        }
+        assert!(l0, "{:?} {:?}", d.core.state(), u.core.state());
+        for _ in 0..20_000 {
+            w.clock(&mut d, &mut u);
+        }
+        for (to, lead) in [(8usize, true), (4, false), (8, true), (16, false), (2, true), (16, false), (1, false), (16, true)] {
+            let (a, b) = if lead { (&mut d, &mut u) } else { (&mut u, &mut d) };
+            a.l0p_resize(to, true).unwrap_or_else(|e| panic!("resize {to}: {e}"));
+            b.l0p_resize(to, false).unwrap_or_else(|e| panic!("resize {to}: {e}"));
+            let mut done = false;
+            for _ in 0..600_000u64 {
+                w.clock(&mut d, &mut u);
+                if d.l0p_width() == (to, to) && u.l0p_width() == (to, to) {
+                    done = true;
+                    break;
+                }
+            }
+            assert!(done, "resize to {to}: {:?} {:?} {:?} {:?}", d.l0p_width(), u.l0p_width(), d.l0p_log, u.l0p_log);
+            assert_eq!((d.checker_width(), u.checker_width()), (Some(to), Some(to)), "resize to {to}");
+            for _ in 0..30_000 {
+                w.clock(&mut d, &mut u);
+            }
+        }
+        for (n, log) in [("DSP", &rd), ("USP", &ru)] {
+            let v = log.borrow();
+            assert!(v.len() > 200, "{n} received only {} flits", v.len());
+            for w2 in v.windows(2) {
+                let next = if w2[0] == 1021 { 1 } else { w2[0] + 2 };
+                assert!(w2[1] == next, "{n}: flit {} then {}", w2[0], w2[1]);
+            }
+        }
+        assert_eq!(*bad.borrow(), 0, "bad flits");
+        for n in [&d, &u] {
+            let v = n.violations();
+            assert!(v.is_empty(), "{} violations {:?} {:?}", v.len(), v.iter().take(6).collect::<Vec<_>>(), n.l0p_log);
+            assert_eq!(n.core.stats.timeouts, 0);
+        }
+    }
+
+    /// L0p through a Retimer in Forwarding mode (4.3.6.5, 4.2.6.7): the Link DSP - FwdLanes - USP (every lane's symbols and electrical idle forwarded after 24 symbol
+    /// times in each direction) trains to L0 in Flit Mode over 128b/130b and resizes x8 -> x4 -> x8 -> x2 -> x8; the L0p slots (EIOS on the lanes being
+    /// turned off, the SKP OS on the others) come out of the forwarder on the lanes they went in on (`PHY-RTF-12`, `retfwd::check_eios`), the lane checkers of both Ports are
+    /// silent and every flit arrives once, in order. A forwarder that sends the EIOS of an L0p slot on every lane (`fault`) is caught by `PHY-RTF-12`.
+    #[test]
+    fn l0p_through_a_forwarding_retimer_on_the_pins() {
+        use super::super::retfwd::{check_eios, eios_slots, FwdLanes};
+        for fault in [false, true] {
+            let target = 3u8;
+            let (mut d, mut u, rd, ru, bad) = flit_pair(target);
+            let (mut down, mut up) = (FwdLanes::new(8, 24), FwdLanes::new(8, 24));
+            down.fault = fault;
+            let (mut dp, mut up_pins) = (PinsOut { elec_idle_out: 0xffff, ..Default::default() }, PinsOut { elec_idle_out: 0xffff, ..Default::default() });
+            let (mut in_rows, mut out_rows): (Vec<(Row, u16)>, Vec<(Row, u16)>) = (vec![], vec![]);
+            let mut step = |d: &mut TrainNode, u: &mut TrainNode, record: bool, down: &mut FwdLanes| {
+                let a = d.clock(PinsIn { link_in: up_pins.link_out, elec_idle_in: up_pins.elec_idle_out, rx_detect: 0, not_reset: true });
+                let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out, rx_detect: 0, not_reset: true });
+                // the Retimer: what the DSP sent goes to the USP and the other way
+                let (r1, m1) = down.clock(&a.link_out, a.elec_idle_out);
+                let (r2, m2) = up.clock(&b.link_out, b.elec_idle_out);
+                if record {
+                    in_rows.push((a.link_out, a.elec_idle_out));
+                    out_rows.push((r1, m1));
+                }
+                dp = PinsOut { link_out: r1, elec_idle_out: m1, ..Default::default() };
+                up_pins = PinsOut { link_out: r2, elec_idle_out: m2, ..Default::default() };
+            };
+            let mut l0 = false;
+            for _ in 0..6_000_000u64 {
+                step(&mut d, &mut u, false, &mut down);
+                if d.core.is_l0() && u.core.is_l0() && d.core.rate() == target && u.core.rate() == target && d.core.stats.slots > 100 {
+                    l0 = true;
+                    break;
+                }
+            }
+            assert!(l0, "fault {fault}: {:?} {:?}", d.core.state(), u.core.state());
+            for _ in 0..20_000 {
+                step(&mut d, &mut u, true, &mut down);
+            }
+            for (to, lead) in [(4usize, true), (8, false), (2, false), (8, true)] {
+                let (a, b) = if lead { (&mut d, &mut u) } else { (&mut u, &mut d) };
+                a.l0p_resize(to, true).unwrap_or_else(|e| panic!("resize {to}: {e}"));
+                b.l0p_resize(to, false).unwrap_or_else(|e| panic!("resize {to}: {e}"));
+                let mut done = false;
+                for _ in 0..400_000u64 {
+                    step(&mut d, &mut u, true, &mut down);
+                    if d.l0p_width() == (to, to) && u.l0p_width() == (to, to) {
+                        done = true;
+                        break;
+                    }
+                    if fault && down.l0p_slots > 0 {
+                        // the first L0p slot went through the faulty forwarder: enough
+                        for _ in 0..200 {
+                            step(&mut d, &mut u, true, &mut down);
+                        }
+                        break;
+                    }
+                }
+                if fault {
+                    break;
+                }
+                assert!(done, "resize to {to}: {:?} {:?} {:?} {:?}", d.l0p_width(), u.l0p_width(), d.l0p_log, u.l0p_log);
+                for _ in 0..30_000 {
+                    step(&mut d, &mut u, true, &mut down);
+                }
+            }
+            // PHY-RTF-12 on the forwarder's pins: every L0p slot of the input comes out on the same lanes
+            let (si, so) = (eios_slots(&in_rows, 8), eios_slots(&out_rows, 8));
+            let mut found: Vec<&'static str> = vec![];
+            let mut slots = 0;
+            for (row, eios_in, skp_in) in &si {
+                let l0p_slot = skp_in.iter().any(|&k| k) && eios_in.iter().any(|&e| e);
+                if !l0p_slot {
+                    continue;
+                }
+                slots += 1;
+                let active: Vec<bool> = (0..8).map(|l| eios_in[l] || skp_in[l]).collect();
+                let sent: Vec<bool> = so.iter().find(|(r, ..)| *r == row + 24).map(|x| x.1.clone()).unwrap_or(vec![false; 8]);
+                found.extend(check_eios(eios_in, &active, false, true, &sent).iter().map(|x| x.0));
+            }
+            assert!(slots >= 1, "fault {fault}: no L0p slot went through the forwarder");
+            if fault {
+                assert!(found.contains(&"PHY-RTF-12"), "a forwarder that sends the EIOS on every lane: {found:?}");
+                continue;
+            }
+            assert!(found.is_empty(), "clean forwarder: {found:?}");
+            assert!(slots >= 2, "{slots} L0p down-size slots");
+            for (n, log) in [("DSP", &rd), ("USP", &ru)] {
+                let v = log.borrow();
+                assert!(v.len() > 200, "{n} received only {} flits", v.len());
+                for w2 in v.windows(2) {
+                    let next = if w2[0] == 1021 { 1 } else { w2[0] + 2 };
+                    assert!(w2[1] == next, "{n}: flit {} then {}", w2[0], w2[1]);
+                }
+            }
+            assert_eq!(*bad.borrow(), 0, "bad flits");
+            for n in [&d, &u] {
+                let v = n.violations();
+                assert!(v.is_empty(), "{} violations {:?} {:?}", v.len(), v.iter().take(4).collect::<Vec<_>>(), n.l0p_log);
                 assert_eq!(n.core.stats.timeouts, 0);
             }
         }

@@ -1,0 +1,1000 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A Retimer in Forwarding mode (PCI Express Base 6.0 4.3.6): the Ordered Set modification rules of 4.3.6.7 (pp.577-579) as a function on the logical
+//! training set ([`forward_ts`]) and on the wire symbols of a 128b/130b TS1 ([`forward_wire_128`]), the SKP Ordered Set length rule ([`skp_len_after`]),
+//! and a checker of what a forwarder did ([`check_ts`], rules `PHY-RTF-01..11`).
+//!
+//! Forwarding mode forwards everything unmodified except the fields the specification lists; Execution mode (the Retimer's Pseudo Ports acting as Ports:
+//! `Cfg::pseudo_port`, `train.rs`) is what runs Recovery.Equalization, so in this model the Equalization Control 10b / 11b training sets (requests and their
+//! reflection) are forwarded unmodified (defined here: 4.3.6.7 lists the Pre-Cursor / Cursor / Post-Cursor fields without naming the Equalization Control
+//! value; they carry the transmitter setting when EC = 00b and a request / reflection when EC = 10b / 11b). With EC = 01b symbols 7 and 8 are FS / LF and
+//! symbol 9 the post-cursor. TS0 (64.0 GT/s, `TsKind::Ts0`) is forwarded unmodified except for the rules that apply to every training set.
+//!
+//! Not modelled: Control SKP Ordered Set parity (First / Second Retimer Data Parity, needs the per-lane received parity of the Data Blocks), DC Balance
+//! (the lane codec's), the Selectable De-emphasis value beyond an overwrite, 8b/10b decode error replacement (4.3.6.9), Enter Compliance rules.
+
+use super::train::{speeds_bits, Coef, RateIx, CTL_LOOPBACK, CTL_RETIMER_PRESENT, CTL_TWO_RETIMERS};
+use super::tsx::{TsKind, TsMsg};
+
+/// The direction a training set is forwarded in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    /// From the Downstream Port side towards the Upstream Port ("Downstream direction").
+    Down,
+    /// From the Upstream Port side towards the Downstream Port.
+    Up,
+}
+
+impl Dir {
+    fn ix(self) -> usize {
+        self as usize
+    }
+}
+
+/// The datasheet of a Retimer as far as Forwarding mode needs it.
+#[derive(Clone, Debug)]
+pub struct FwdCfg {
+    /// Highest data rate (the Retimer determines it once, after fundamental reset: 4.3.6.7 "The Data Rate Identifier").
+    pub max_rate: RateIx,
+    pub flit: bool,
+    /// FS / LF the Retimer advertises in the TS1 it forwards (implementation specific values).
+    pub fs: u8,
+    pub lf: u8,
+    /// The setting of the Transmitter of the Pseudo Port that sends in each direction (index [`Dir`]): the preset in use and the coefficients.
+    pub preset: [u8; 2],
+    pub coef: [Coef; 2],
+    /// Enhanced Link Behavior Control capabilities (32.0 GT/s and above): Modified TS1/TS2, no equalization, Equalization Bypass to Highest NRZ Rate.
+    pub modified_ts: bool,
+    pub no_eq: bool,
+    pub eq_bypass: bool,
+    /// Follower Loopback in Execution mode is supported: the Loopback bit(s) are cleared in forwarded training sets.
+    pub follower_loopback: bool,
+}
+
+impl FwdCfg {
+    pub fn new(max_rate: RateIx, flit: bool) -> FwdCfg {
+        let c = Coef { pre: 0, pre2: 0, cur: 24, post: 0 };
+        FwdCfg { max_rate, flit, fs: 24, lf: 8, preset: [4, 4], coef: [c, c], modified_ts: false, no_eq: false, eq_bypass: false, follower_loopback: true }
+    }
+}
+
+/// Table 4-25 symbol 4 bit 0.
+const RID_FLIT: u8 = 0x01;
+/// Training Control bits 7:6: Enhanced Link Behavior Control.
+const CTL_ELBC: u8 = 0xC0;
+
+/// The Retimer's rewrite of one training set (4.3.6.7) at data rate `rate`, forwarded in direction `dir`.
+pub fn forward_ts(rx: &TsMsg, c: &FwdCfg, dir: Dir, rate: RateIx) -> TsMsg {
+    let mut t = *rx;
+    let d = dir.ix();
+    // the Data Rate Identifier: the Supported Link Speeds are what was received and the Retimer supports; Flit Mode only if the Retimer supports it
+    let supported = speeds_bits(c.max_rate) << 1;
+    t.rate_id = (rx.rate_id & !0x3E) | (rx.rate_id & 0x3E & supported);
+    if !c.flit {
+        t.rate_id &= !RID_FLIT;
+    }
+    if rate == 0 && rx.kind == TsKind::Ts2 {
+        // 2.5 GT/s: Retimer Present in every forwarded OS with the bit (TS2); Two Retimers Present when one was seen and the Retimer supports 16.0 GT/s
+        t.ctl |= CTL_RETIMER_PRESENT;
+        if c.max_rate >= 3 && rx.ctl & CTL_RETIMER_PRESENT != 0 {
+            t.ctl |= CTL_TWO_RETIMERS;
+        }
+    }
+    if c.follower_loopback && matches!(rx.kind, TsKind::Ts1 | TsKind::Ts2) {
+        t.ctl &= !CTL_LOOPBACK;
+    }
+    if rate == 0 && c.max_rate >= 4 {
+        // Enhanced Link Behavior Control: what the Retimer supports and what was received
+        let got = rx.ctl & CTL_ELBC;
+        let ok = (got == 0xC0 && c.modified_ts) || (got == 0x80 && c.no_eq) || (got == 0x40 && c.eq_bypass);
+        t.ctl = (t.ctl & !CTL_ELBC) | if ok { got } else { 0 };
+    }
+    if rx.kind == TsKind::Ts1 && rate >= 2 {
+        match rx.ec & 3 {
+            0 => {
+                t.preset = c.preset[d];
+                t.pre = c.coef[d].pre;
+                t.pre2 = c.coef[d].pre2;
+                t.cur = c.coef[d].cur;
+                t.post = c.coef[d].post;
+            }
+            1 => {
+                t.fs = c.fs;
+                t.lf = c.lf;
+                t.preset = c.preset[d];
+                t.post = c.coef[d].post;
+            }
+            _ => {}
+        }
+    }
+    t
+}
+
+/// The even parity bit of a 128b/130b TS1 (Table 4-25): symbols 6, 7, 8 and bits 6:0 of symbol 9 (the wire value, before scrambling).
+pub fn parity_128(s: &[u8; 16]) -> bool {
+    (s[6].count_ones() + s[7].count_ones() + s[8].count_ones() + (s[9] & 0x7F).count_ones()) % 2 == 1
+}
+
+/// Does symbol 9 bit 7 of a 128b/130b TS1 carry the even parity of the other bits.
+pub fn parity_ok_128(s: &[u8; 16]) -> bool {
+    (s[9] >> 7 == 1) == parity_128(s)
+}
+
+/// The wire form: the Retimer decodes a 128b/130b TS, rewrites it and encodes it again (the parity bit is recomputed: "the Retimer shall overwrite the
+/// Parity bit"). `keep_parity` is a fault (a forwarder that rewrites fields in the symbols and copies the received parity: `PHY-RTF-09`).
+pub fn forward_wire_128(rx: &[u8; 16], c: &FwdCfg, dir: Dir, rate: RateIx, keep_parity: bool) -> Option<[u8; 16]> {
+    let m = TsMsg::from_syms_128(rx).ok()?;
+    let mut out = forward_ts(&m, c, dir, rate).syms_128();
+    if keep_parity && m.kind == TsKind::Ts1 {
+        out[9] = (out[9] & 0x7F) | (rx[9] & 0x80);
+    }
+    Some(out)
+}
+
+/// Symbols of a SKP Ordered Set after the Retimer adjusted its length by `delta` steps (4.3.6.7 "SKP Ordered Set"): one SKP Symbol per step at 8b/10b,
+/// four at 128b/130b, eight bytes at 1b/1b (only Control SKP Ordered Sets). `None` when the step is not one of the permitted adjustments (one step of the
+/// coding's size in either direction) or would leave the Ordered Set outside the legal lengths.
+pub fn skp_len_after(len: usize, coding: Coding, delta: i32) -> Option<usize> {
+    let step = coding.step();
+    let n = len as i32 + delta * step as i32;
+    let (lo, hi) = coding.range();
+    (delta.abs() <= 1 && n >= lo as i32 && n <= hi as i32).then_some(n as usize)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coding {
+    B8b10b,
+    B128,
+    B1b1b,
+}
+
+impl Coding {
+    fn step(self) -> usize {
+        match self {
+            Coding::B8b10b => 1,
+            Coding::B128 => 4,
+            Coding::B1b1b => 8,
+        }
+    }
+
+    /// Legal SKP OS lengths in symbols (Tables 4-52, 4-53, 4-55): COM + 2..5 SKP at 8b/10b (3..6), 8..24 at 128b/130b ("a SKP OS 8..24"), 24..56 bytes
+    /// at 1b/1b (4.3.3.1.5: 24, 32, 40, 48, 56 are received).
+    fn range(self) -> (usize, usize) {
+        match self {
+            Coding::B8b10b => (3, 6),
+            Coding::B128 => (8, 24),
+            Coding::B1b1b => (24, 56),
+        }
+    }
+}
+
+/// What a Retimer in Forwarding mode does with an EIOS (4.3.6.5, pp.573-574): the lanes that send an EIOSQ now and the lanes that are in electrical
+/// idle afterwards. `eios[l]`: an EIOS was received on lane `l`; `active[l]`: lane `l` is forwarding symbols; `training`: the Retimer is forwarding
+/// training sets; `l0p_slot`: the lanes that did not receive the EIOS received a SKP Ordered Set in the same slot, which is how an L0p down-size shows
+/// (4.2.6.7 p.447: the lanes being turned off send an EIOSQ in place of the SKP OS; 4.2.2.3.3: "a combination of EIEOS/EIOS and SKP OS for L0p").
+/// Training sets: only the lane that received the EIOS forwards it and goes idle. Non-training sets: an EIOS on any lane is forwarded on every lane that is
+/// forwarding symbols and all of them go idle, except in an L0p slot, where only the lanes that received it do (the others keep forwarding the flit stream).
+pub fn forward_eios(eios: &[bool], active: &[bool], training: bool, l0p_slot: bool) -> (Vec<bool>, Vec<bool>) {
+    let any = eios.iter().zip(active).any(|(&e, &a)| e && a);
+    let sent: Vec<bool> = (0..eios.len())
+        .map(|l| {
+            if !active[l] || !any {
+                false
+            } else if training || l0p_slot {
+                eios[l]
+            } else {
+                true
+            }
+        })
+        .collect();
+    (sent.clone(), sent)
+}
+
+/// The rules of the forwarding checker; every rule has a negative test in this file.
+pub struct FwdRule {
+    pub id: &'static str,
+    pub cite: &'static str,
+    pub text: &'static str,
+}
+
+pub const RULES: &[FwdRule] = &[
+    FwdRule { id: "PHY-RTF-01", cite: "4.3.6.7 p.577", text: "a forwarded training set differs from the received one only in the fields 4.3.6.7 lists" },
+    FwdRule { id: "PHY-RTF-02", cite: "4.3.6.7 p.577", text: "FS and LF of a forwarded TS1 (EC 01b) are the Retimer's" },
+    FwdRule { id: "PHY-RTF-03", cite: "4.3.6.7 p.577", text: "Transmitter Preset and Pre-Cursor / Cursor / Post-Cursor of a forwarded TS1 (EC 00b) are the Retimer Transmitter's current setting" },
+    FwdRule { id: "PHY-RTF-04", cite: "4.3.6.7 p.578", text: "the Data Rate Identifier of a forwarded set names only rates received and supported; Flit Mode only if supported" },
+    FwdRule { id: "PHY-RTF-05", cite: "4.3.6.7 p.578", text: "at 2.5 GT/s the Retimer sets Retimer Present in every forwarded TS2" },
+    FwdRule { id: "PHY-RTF-06", cite: "4.3.6.7 p.578", text: "a Retimer that supports 16.0 GT/s sets Two Retimers Present when the received TS2 had Retimer Present set" },
+    FwdRule { id: "PHY-RTF-07", cite: "4.3.6.7 p.578-579", text: "the Loopback bit of a forwarded training set is clear (Follower Loopback in Execution mode)" },
+    FwdRule { id: "PHY-RTF-08", cite: "4.3.6.7 p.579", text: "Enhanced Link Behavior Control of a forwarded set at 2.5 GT/s is what the Retimer supports and the set requested (32.0 GT/s and above)" },
+    FwdRule { id: "PHY-RTF-09", cite: "4.3.6.7 p.577, Table 4-25", text: "the Parity bit of a forwarded 128b/130b TS1 is the even parity of its own symbols 6..9" },
+    FwdRule { id: "PHY-RTF-10", cite: "4.3.6.7 p.578", text: "a SKP Ordered Set is lengthened or shortened by one step of its coding (one SKP Symbol, four, eight bytes) and by the same on all Lanes" },
+    FwdRule { id: "PHY-RTF-11", cite: "4.3.6.7 p.577", text: "the Transmitter Preset of an EQ TS2 is not modified in the Upstream direction" },
+    FwdRule { id: "PHY-RTF-12", cite: "4.3.6.5 pp.573-574, 4.2.6.7 p.447", text: "an EIOS is forwarded on the lanes the rules name: its own lane (training sets, and the L0p slot of a down-size), every forwarding lane (other non-training sets)" },
+    FwdRule { id: "PHY-RTF-13", cite: "4.3.6.7 p.578, 4.2.8.2 p.534", text: "a Retimer forwarding a Control SKP OS at 16.0 GT/s or above overwrites the First (Retimer Present was clear in the 2.5 GT/s TS2) or Second Retimer Data Parity bit with the even parity of the Data Block payload bits it received since the last Control SKP OS, and no other bit" },
+];
+
+/// What `check_ts` found: rule ids with a detail.
+pub type Found = Vec<(&'static str, String)>;
+
+/// Compare what a Retimer received with what it forwarded (`tx`): the rules of 4.3.6.7 for the Retimer described by `c`.
+pub fn check_ts(rx: &TsMsg, tx: &TsMsg, c: &FwdCfg, dir: Dir, rate: RateIx) -> Found {
+    let mut f: Found = Vec::new();
+    let d = dir.ix();
+    // 01: everything but the listed fields is as received
+    let mut norm = *tx;
+    let listed = |n: &mut TsMsg| {
+        n.rate_id = rx.rate_id;
+        n.ctl = rx.ctl;
+        n.fs = rx.fs;
+        n.lf = rx.lf;
+        n.pre = rx.pre;
+        n.pre2 = rx.pre2;
+        n.cur = rx.cur;
+        n.post = rx.post;
+        n.preset = rx.preset;
+        // the EQ TS2 Transmitter Preset and Receiver Preset Hint fields (a change in the Upstream direction is rule 11, not rule 01)
+        n.ts2_preset = rx.ts2_preset;
+        n.ts2_hint = rx.ts2_hint;
+    };
+    listed(&mut norm);
+    if norm != *rx {
+        f.push(("PHY-RTF-01", format!("a field outside the permitted list changed: {rx:?} -> {tx:?}")));
+    }
+    // 04: Data Rate Identifier
+    let supported = speeds_bits(c.max_rate) << 1;
+    if tx.rate_id & 0x3E & !(rx.rate_id & 0x3E & supported) != 0 || (!c.flit && tx.rate_id & RID_FLIT != 0) {
+        f.push(("PHY-RTF-04", format!("Data Rate Identifier {:#04x} -> {:#04x}", rx.rate_id, tx.rate_id)));
+    }
+    if rate == 0 && rx.kind == TsKind::Ts2 {
+        if tx.ctl & CTL_RETIMER_PRESENT == 0 {
+            f.push(("PHY-RTF-05", "Retimer Present not set at 2.5 GT/s".into()));
+        }
+        if c.max_rate >= 3 && rx.ctl & CTL_RETIMER_PRESENT != 0 && tx.ctl & CTL_TWO_RETIMERS == 0 {
+            f.push(("PHY-RTF-06", "Two Retimers Present not set".into()));
+        }
+    }
+    if c.follower_loopback && matches!(tx.kind, TsKind::Ts1 | TsKind::Ts2) && tx.ctl & CTL_LOOPBACK != 0 {
+        f.push(("PHY-RTF-07", "Loopback bit still set".into()));
+    }
+    if rate == 0 && c.max_rate >= 4 {
+        let got = rx.ctl & CTL_ELBC;
+        let ok = (got == 0xC0 && c.modified_ts) || (got == 0x80 && c.no_eq) || (got == 0x40 && c.eq_bypass);
+        if tx.ctl & CTL_ELBC != if ok { got } else { 0 } {
+            f.push(("PHY-RTF-08", format!("Enhanced Link Behavior Control {:#04x} -> {:#04x}", got, tx.ctl & CTL_ELBC)));
+        }
+    }
+    if rx.kind == TsKind::Ts1 && rate >= 2 {
+        match rx.ec & 3 {
+            0 => {
+                if tx.preset != c.preset[d] || tx.pre != c.coef[d].pre || tx.cur != c.coef[d].cur || tx.post != c.coef[d].post || tx.pre2 != c.coef[d].pre2 {
+                    f.push(("PHY-RTF-03", "setting is not the Transmitter's".into()));
+                }
+            }
+            1 if tx.fs != c.fs || tx.lf != c.lf => {
+                f.push(("PHY-RTF-02", format!("FS / LF {} / {} are not the Retimer's {} / {}", tx.fs, tx.lf, c.fs, c.lf)));
+            }
+            _ => {}
+        }
+    }
+    // 11: the EQ TS2 preset (8.0 GT/s Transmitter Preset, 128b/130b Transmitter Preset) only changes Downstream
+    if rx.kind == TsKind::Ts2 && dir == Dir::Up && (tx.ts2_preset != rx.ts2_preset || tx.eq_ts != rx.eq_ts) {
+        f.push(("PHY-RTF-11", "EQ TS2 Transmitter Preset modified in the Upstream direction".into()));
+    }
+    f
+}
+
+/// Rule 12: did the Retimer send the EIOSQ on the lanes `forward_eios` names (and no others)?
+pub fn check_eios(eios: &[bool], active: &[bool], training: bool, l0p_slot: bool, sent: &[bool]) -> Found {
+    let (want, _) = forward_eios(eios, active, training, l0p_slot);
+    if want != sent {
+        vec![("PHY-RTF-12", format!("EIOSQ sent on {sent:?}, expected {want:?} (received {eios:?}, training {training}, L0p slot {l0p_slot})"))]
+    } else {
+        vec![]
+    }
+}
+
+/// Parity of a forwarded wire-format TS1 (rule 09).
+pub fn check_wire_parity_128(tx: &[u8; 16]) -> Found {
+    // symbol 0 of a 128b/130b TS1 is 1Eh (a TS2: 2Dh); a TS with a bad parity does not decode, so the identifier is read directly
+    if tx[0] == 0x1E && !parity_ok_128(tx) {
+        vec![("PHY-RTF-09", "the Parity bit does not match symbols 6..9".into())]
+    } else {
+        vec![]
+    }
+}
+
+/// The SKP Ordered Set length change on every lane (rule 10): `before` and `after` per lane.
+pub fn check_skp(before: &[usize], after: &[usize], coding: Coding) -> Found {
+    let mut f = Found::new();
+    let delta = |b: usize, a: usize| (a as i32 - b as i32) / coding.step() as i32;
+    let step_ok = |b: usize, a: usize| (a as i32 - b as i32) % coding.step() as i32 == 0 && delta(b, a).abs() <= 1;
+    if before.iter().zip(after).any(|(&b, &a)| !step_ok(b, a)) {
+        f.push(("PHY-RTF-10", format!("SKP OS length {before:?} -> {after:?}: not one step of the coding")));
+    } else if before.iter().zip(after).map(|(&b, &a)| delta(b, a)).collect::<std::collections::HashSet<_>>().len() > 1 {
+        f.push(("PHY-RTF-10", format!("SKP OS lengths {before:?} -> {after:?} differ between Lanes")));
+    }
+    f
+}
+
+/// Which Retimer Data Parity bit of a Control SKP OS a Pseudo Port overwrites (4.3.6.7 p.578): the First when the Retimer Present bit was clear in the most recently
+/// received two consecutive TS2 at 2.5 GT/s, else the Second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RtParity {
+    First,
+    Second,
+}
+
+impl RtParity {
+    pub fn of(retimer_present_rx: bool) -> RtParity {
+        if retimer_present_rx { RtParity::Second } else { RtParity::First }
+    }
+
+    /// The bit in symbol 4N+1 of a 128b/130b Control SKP OS (Table 4-53): bit 6 First Retimer Data Parity, bit 5 Second.
+    fn mask(self) -> u8 {
+        match self {
+            RtParity::First => 0x40,
+            RtParity::Second => 0x20,
+        }
+    }
+}
+
+/// The parity a Retimer's Receiver computes per Lane (4.3.6.7 p.578): even parity of the payload bits of the Data Blocks received since the last Control SKP OS,
+/// before de-scrambling; initialised by a data rate change, an SDS and a Control SKP OS (not by a Standard SKP OS).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RxParity {
+    par: u8,
+}
+
+impl RxParity {
+    pub fn data_block(&mut self, payload: &[u8]) {
+        self.par ^= payload.iter().fold(0u8, |a, &b| a ^ (b.count_ones() & 1) as u8);
+    }
+
+    pub fn sds(&mut self) {
+        self.par = 0;
+    }
+
+    pub fn rate_change(&mut self) {
+        self.par = 0;
+    }
+
+    pub fn current(&self) -> u8 {
+        self.par
+    }
+
+    /// A Control SKP OS was received: its parity, and the parity starts over.
+    pub fn control_skp(&mut self) -> u8 {
+        std::mem::take(&mut self.par)
+    }
+}
+
+/// The symbols of a 128b/130b Control SKP OS (SKP symbols, SKP_END_CTL 78h, three symbols) as a Retimer forwards them: the bit of `which` of symbol 4N+1 is the
+/// parity it received, everything else is as received. `None` when `skp` is not a Control SKP OS.
+pub fn forward_ctl_skp_128(skp: &[u8], rx_parity: u8, which: RtParity) -> Option<Vec<u8>> {
+    let n = skp.len();
+    if n < 8 || !(n - 4).is_multiple_of(4) || skp[n - 4] != 0x78 {
+        return None;
+    }
+    let mut v = skp.to_vec();
+    v[n - 3] = (v[n - 3] & !which.mask()) | if rx_parity & 1 != 0 { which.mask() } else { 0 };
+    Some(v)
+}
+
+/// Rule 13: compare a forwarded Control SKP OS with the one received.
+pub fn check_ctl_skp(rx: &[u8], tx: &[u8], rx_parity: u8, which: RtParity) -> Found {
+    let want = forward_ctl_skp_128(rx, rx_parity, which);
+    if want.as_deref() != Some(tx) {
+        vec![("PHY-RTF-13", format!("Control SKP OS {rx:02x?} forwarded as {tx:02x?} with received parity {rx_parity} ({which:?})"))]
+    } else {
+        vec![]
+    }
+}
+
+/// One direction of a Retimer in Forwarding mode on the lane pins of a 128b/130b Flit Mode Link (4.3.6): every lane's symbols go to the other side after
+/// `delay` symbol times, together with the lane's electrical idle. An EIOS received on a lane is forwarded on that lane (4.3.6.5: in an L0p slot only the
+/// lanes that received it, 4.2.6.7 p.447); the lanes that received the SKP OS keep forwarding the flit stream. Training sets go through unmodified at this
+/// level (defined here: their field rewriting is [`forward_ts`] at the Ordered Set level and Retimer Present needs the 8b/10b rewriting of the 2.5 GT/s
+/// sets, which is not done on the pins). `fault`: a Retimer that does not know L0p, it forwards the EIOS of an L0p slot on every lane (`PHY-RTF-12`).
+pub struct FwdLanes {
+    delay: usize,
+    q: std::collections::VecDeque<([u16; 16], u16)>,
+    pub fault: bool,
+    w: usize,
+    /// The EIOS a fault sends on a lane: symbols still to send, and the lane is idle when they are done.
+    ovr: [u8; 16],
+    dead: u16,
+    /// L0p slots forwarded.
+    pub l0p_slots: u64,
+    /// Control SKP OS parity rewrite (16.0 GT/s and above, `PHY-RTF-13`): the Retimer Data Parity bit this Pseudo Port overwrites, the SKP symbol of the rate, the Receiver's parity
+    /// per lane, where each lane is in a Control SKP OS (0: not in one, 1: SKP symbols, 2: the symbol 4N+1 is next) and the number of Control SKP OS rewritten. `parity_fault`:
+    /// a Retimer that writes the inverse of what it received.
+    parity: Option<(RtParity, u8)>,
+    rxp: [RxParity; 16],
+    skp_stage: [u8; 16],
+    in_data: [u8; 16],
+    pub ctl_skp_rewritten: u64,
+    pub parity_fault: bool,
+}
+
+impl FwdLanes {
+    pub fn new(w: usize, delay: usize) -> FwdLanes {
+        FwdLanes { delay, q: std::collections::VecDeque::new(), fault: false, w, ovr: [0; 16], dead: 0, l0p_slots: 0, parity: None, rxp: [RxParity::default(); 16], skp_stage: [0; 16], in_data: [0; 16], ctl_skp_rewritten: 0, parity_fault: false }
+    }
+
+    /// Overwrite the Retimer Data Parity bit `which` of the Control SKP OS this forwarder passes on (`skp`: the SKP symbol of the data rate, AAh at 8.0 / 16.0 GT/s, 99h above).
+    pub fn with_ctl_skp_parity(mut self, which: RtParity, skp: u8) -> FwdLanes {
+        self.parity = Some((which, skp));
+        self
+    }
+
+    /// The Receiver side of the parity rewrite: one row of `lane` in; the row that goes on (the bit of symbol 4N+1 rewritten).
+    fn parity_row(&mut self, l: usize, pin: u16) -> u16 {
+        let Some((which, skp)) = self.parity else { return pin };
+        let (hdr, b) = ((pin >> 8) & 3, pin as u8);
+        // Data Block payload: 16 symbols after a sync header 10b
+        if hdr == 2 {
+            self.in_data[l] = 15;
+            self.rxp[l].data_block(&[b]);
+            return pin;
+        }
+        if self.in_data[l] > 0 && hdr == 0 {
+            self.in_data[l] -= 1;
+            self.rxp[l].data_block(&[b]);
+            return pin;
+        }
+        if hdr == 1 {
+            self.skp_stage[l] = if b == skp { 1 } else { 0 };
+            if b == 0xE1 {
+                self.rxp[l].sds();
+            }
+            return pin;
+        }
+        match self.skp_stage[l] {
+            1 => {
+                if b == 0x78 {
+                    self.skp_stage[l] = 2;
+                } else if b != skp {
+                    self.skp_stage[l] = 0;
+                }
+                pin
+            }
+            2 => {
+                self.skp_stage[l] = 0;
+                let p = self.rxp[l].control_skp() ^ u8::from(self.parity_fault);
+                self.ctl_skp_rewritten += 1;
+                let nb = (b & !which.mask()) | if p & 1 != 0 { which.mask() } else { 0 };
+                (pin & 0xFF00) | u16::from(nb)
+            }
+            _ => pin,
+        }
+    }
+
+    /// One symbol time in, one out (electrical idle until the delay line is full).
+    pub fn clock(&mut self, row: &[u16; 16], mask: u16) -> ([u16; 16], u16) {
+        let (mut r, mut m) = (*row, mask);
+        if self.parity.is_some() {
+            for l in 0..self.w {
+                if (mask >> l) & 1 == 0 {
+                    r[l] = self.parity_row(l, r[l]);
+                }
+            }
+        }
+        // an L0p slot starts in this row: an Ordered Set block (sync 01b) on the lanes, EIOS (66h) on some and a SKP OS (not 66h) on the others
+        let hdr = |l: usize| (row[l] >> 8) & 3;
+        let live: Vec<usize> = (0..self.w).filter(|&l| (mask >> l) & 1 == 0).collect();
+        if live.len() > 1 && live.iter().all(|&l| hdr(l) == 1) {
+            let eios: Vec<bool> = live.iter().map(|&l| row[l] as u8 == 0x66).collect();
+            let n = eios.iter().filter(|&&e| e).count();
+            if n > 0 && n < live.len() {
+                self.l0p_slots += 1;
+                if self.fault {
+                    for (k, &l) in live.iter().enumerate() {
+                        if !eios[k] {
+                            self.ovr[l] = 16;
+                        }
+                    }
+                }
+            }
+        }
+        for l in 0..self.w {
+            if self.ovr[l] > 0 {
+                r[l] = if self.ovr[l] == 16 { super::pins::pack(1, 0x66) } else { 0x66 };
+                self.ovr[l] -= 1;
+                if self.ovr[l] == 0 {
+                    self.dead |= 1 << l;
+                }
+            } else if self.dead >> l & 1 != 0 {
+                r[l] = 0;
+                m |= 1 << l;
+            }
+        }
+        self.q.push_back((r, m));
+        if self.q.len() > self.delay {
+            self.q.pop_front().unwrap()
+        } else {
+            ([0; 16], 0xffff)
+        }
+    }
+}
+
+/// The lanes that carry an EIOS and the lanes that carry a SKP OS in every Ordered Set block time of one direction's pins (128b/130b): the observation
+/// `PHY-RTF-12` is checked on, in and out of a forwarder. Returns `(row, eios per lane, skp per lane)` for each block time with at least one EIOS lane.
+pub fn eios_slots(rows: &[([u16; 16], u16)], w: usize) -> Vec<(usize, Vec<bool>, Vec<bool>)> {
+    let mut v = vec![];
+    for (i, (r, m)) in rows.iter().enumerate() {
+        let hdr = |l: usize| (r[l] >> 8) & 3;
+        let live: Vec<usize> = (0..w).filter(|&l| (m >> l) & 1 == 0 && hdr(l) == 1).collect();
+        if live.is_empty() {
+            continue;
+        }
+        let eios: Vec<bool> = (0..w).map(|l| live.contains(&l) && r[l] as u8 == 0x66).collect();
+        let skp: Vec<bool> = (0..w).map(|l| live.contains(&l) && matches!(r[l] as u8, 0x99 | 0xAA)).collect();
+        if eios.iter().any(|&e| e) {
+            v.push((i, eios, skp));
+        }
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::specphy::train::tests::to_rx;
+    use crate::specphy::train::{Cfg, Ltssm, Role, RxOs, TxOs};
+
+    fn ts1(ec: u8) -> TsMsg {
+        let mut t = TsMsg::new(TsKind::Ts1);
+        t.link = 0;
+        t.lane = 0;
+        t.rate_id = 0x3F | 0x80;
+        t.ec = ec;
+        t.preset = 7;
+        t.pre = 3;
+        t.cur = 18;
+        t.post = 3;
+        t.fs = 24;
+        t.lf = 8;
+        t
+    }
+
+    fn cfg() -> FwdCfg {
+        let mut c = FwdCfg::new(3, false);
+        c.fs = 22;
+        c.lf = 7;
+        c.preset = [5, 6];
+        c.coef = [Coef { pre: 2, pre2: 0, cur: 21, post: 1 }, Coef { pre: 0, pre2: 0, cur: 20, post: 4 }];
+        c
+    }
+
+    #[test]
+    fn rewrites_follow_4_3_6_7() {
+        let c = cfg();
+        // EC 00b: the Transmitter's preset and coefficients of the direction it is forwarded in
+        let t = forward_ts(&ts1(0), &c, Dir::Down, 2);
+        assert_eq!((t.preset, t.pre, t.cur, t.post), (5, 2, 21, 1));
+        let t = forward_ts(&ts1(0), &c, Dir::Up, 2);
+        assert_eq!((t.preset, t.pre, t.cur, t.post), (6, 0, 20, 4));
+        // EC 01b: FS and LF
+        let t = forward_ts(&ts1(1), &c, Dir::Down, 2);
+        assert_eq!((t.fs, t.lf), (22, 7));
+        // EC 10b / 11b (requests and reflections): untouched
+        let mut r = ts1(2);
+        r.rate_id = 0x9E; // what this Retimer lets through of the Data Rate Identifier
+        assert_eq!(forward_ts(&r, &c, Dir::Down, 2), r);
+        // Data Rate Identifier: 32.0 GT/s and Flit Mode removed (this Retimer supports 16.0 GT/s, no Flit Mode); speed_change stays
+        let t = forward_ts(&ts1(0), &c, Dir::Down, 2);
+        assert_eq!(t.rate_id, 0x80 | 0x1E);
+        // 2.5 GT/s TS2: Retimer Present, and Two Retimers Present when it came in set
+        let mut t2 = TsMsg::new(TsKind::Ts2);
+        t2.rate_id = 0x1E;
+        let f = forward_ts(&t2, &c, Dir::Down, 0);
+        assert_eq!(f.ctl & (CTL_RETIMER_PRESENT | CTL_TWO_RETIMERS), CTL_RETIMER_PRESENT);
+        let f2 = forward_ts(&f, &c, Dir::Down, 0);
+        assert_eq!(f2.ctl & (CTL_RETIMER_PRESENT | CTL_TWO_RETIMERS), CTL_RETIMER_PRESENT | CTL_TWO_RETIMERS);
+        // Loopback cleared
+        let mut lb = ts1(0);
+        lb.ctl = CTL_LOOPBACK;
+        assert_eq!(forward_ts(&lb, &c, Dir::Down, 0).ctl & CTL_LOOPBACK, 0);
+        // a Retimer without Follower Loopback in Execution mode leaves it
+        let mut c2 = c.clone();
+        c2.follower_loopback = false;
+        assert_eq!(forward_ts(&lb, &c2, Dir::Down, 0).ctl & CTL_LOOPBACK, CTL_LOOPBACK);
+    }
+
+    #[test]
+    fn enhanced_link_behavior_control_at_2_5_gt_s() {
+        let mut c = FwdCfg::new(4, false);
+        c.eq_bypass = true;
+        for (got, want) in [(0x40u8, 0x40u8), (0x80, 0), (0xC0, 0), (0, 0)] {
+            let mut t = TsMsg::new(TsKind::Ts1);
+            t.ctl = got;
+            assert_eq!(forward_ts(&t, &c, Dir::Down, 0).ctl & CTL_ELBC, want, "{got:#x}");
+        }
+    }
+
+    #[test]
+    fn the_wire_parity_is_recomputed() {
+        let c = cfg();
+        let rx = ts1(0).syms_128();
+        assert!(parity_ok_128(&rx));
+        let ok = forward_wire_128(&rx, &c, Dir::Down, 2, false).unwrap();
+        assert!(parity_ok_128(&ok));
+        assert_ne!(ok[6..9], rx[6..9], "the setting was rewritten");
+        assert!(check_wire_parity_128(&ok).is_empty());
+        // a forwarder that copies the received parity is caught whenever the rewrite flips it (the new setting has the other parity)
+        let mut caught = 0;
+        for preset in 0..11u8 {
+            let mut t = ts1(0);
+            t.preset = preset;
+            let rx = t.syms_128();
+            let bad = forward_wire_128(&rx, &c, Dir::Down, 2, true).unwrap();
+            if !check_wire_parity_128(&bad).is_empty() {
+                caught += 1;
+                assert_eq!(check_wire_parity_128(&bad)[0].0, "PHY-RTF-09");
+            }
+            assert!(check_wire_parity_128(&forward_wire_128(&rx, &c, Dir::Down, 2, false).unwrap()).is_empty());
+        }
+        assert!(caught > 0, "no received parity differed from the rewritten one");
+    }
+
+    #[test]
+    fn skp_length_changes_by_one_step() {
+        assert_eq!(skp_len_after(4, Coding::B8b10b, 1), Some(5));
+        assert_eq!(skp_len_after(16, Coding::B128, -1), Some(12));
+        assert_eq!(skp_len_after(40, Coding::B1b1b, 1), Some(48));
+        assert_eq!(skp_len_after(40, Coding::B1b1b, 2), None, "one step at a time");
+        assert_eq!(skp_len_after(24, Coding::B1b1b, -1), None, "below the shortest");
+        assert_eq!(skp_len_after(16, Coding::B128, 0), Some(16));
+    }
+
+    // ---- the negative tests: each commits one defect and must raise exactly its rule
+
+    fn only(f: Found, id: &str) {
+        let ids: Vec<&str> = f.iter().map(|x| x.0).collect();
+        assert_eq!(ids, vec![id], "{f:?}");
+    }
+
+    #[test]
+    fn a_correct_forward_raises_nothing() {
+        let c = cfg();
+        for (rx, dir, rate) in [(ts1(0), Dir::Down, 2), (ts1(1), Dir::Up, 3), (ts1(2), Dir::Down, 2), (TsMsg::new(TsKind::Ts2), Dir::Down, 0), (TsMsg::new(TsKind::Ts2), Dir::Up, 0)] {
+            let tx = forward_ts(&rx, &c, dir, rate);
+            assert!(check_ts(&rx, &tx, &c, dir, rate).is_empty(), "{:?}", check_ts(&rx, &tx, &c, dir, rate));
+        }
+    }
+
+    #[test]
+    fn negative_phy_rtf_01() {
+        let c = cfg();
+        let rx = ts1(0);
+        let mut tx = forward_ts(&rx, &c, Dir::Down, 2);
+        tx.lane = 3;
+        only(check_ts(&rx, &tx, &c, Dir::Down, 2), "PHY-RTF-01");
+    }
+    #[test]
+    fn negative_phy_rtf_02() {
+        let c = cfg();
+        let rx = ts1(1);
+        let mut tx = forward_ts(&rx, &c, Dir::Down, 2);
+        tx.fs = rx.fs;
+        only(check_ts(&rx, &tx, &c, Dir::Down, 2), "PHY-RTF-02");
+    }
+    #[test]
+    fn negative_phy_rtf_03() {
+        let c = cfg();
+        let rx = ts1(0);
+        let mut tx = forward_ts(&rx, &c, Dir::Down, 2);
+        tx.cur = rx.cur;
+        only(check_ts(&rx, &tx, &c, Dir::Down, 2), "PHY-RTF-03");
+    }
+    #[test]
+    fn negative_phy_rtf_04() {
+        let c = cfg();
+        let rx = ts1(0);
+        let mut tx = forward_ts(&rx, &c, Dir::Down, 2);
+        tx.rate_id |= 0x20; // 32.0 GT/s, which this Retimer does not support
+        only(check_ts(&rx, &tx, &c, Dir::Down, 2), "PHY-RTF-04");
+    }
+    #[test]
+    fn negative_phy_rtf_05() {
+        let c = cfg();
+        let mut rx = TsMsg::new(TsKind::Ts2);
+        rx.rate_id = 0x1E;
+        let mut tx = forward_ts(&rx, &c, Dir::Down, 0);
+        tx.ctl &= !CTL_RETIMER_PRESENT;
+        only(check_ts(&rx, &tx, &c, Dir::Down, 0), "PHY-RTF-05");
+    }
+    #[test]
+    fn negative_phy_rtf_06() {
+        let c = cfg();
+        let mut rx = TsMsg::new(TsKind::Ts2);
+        rx.rate_id = 0x1E;
+        rx.ctl = CTL_RETIMER_PRESENT;
+        let mut tx = forward_ts(&rx, &c, Dir::Down, 0);
+        tx.ctl &= !CTL_TWO_RETIMERS;
+        only(check_ts(&rx, &tx, &c, Dir::Down, 0), "PHY-RTF-06");
+    }
+    #[test]
+    fn negative_phy_rtf_07() {
+        let c = cfg();
+        let mut rx = ts1(0);
+        rx.ctl = CTL_LOOPBACK;
+        let mut tx = forward_ts(&rx, &c, Dir::Down, 2);
+        tx.ctl |= CTL_LOOPBACK;
+        only(check_ts(&rx, &tx, &c, Dir::Down, 2), "PHY-RTF-07");
+    }
+    #[test]
+    fn negative_phy_rtf_08() {
+        let mut c = FwdCfg::new(4, false);
+        c.follower_loopback = false;
+        let mut rx = TsMsg::new(TsKind::Ts1);
+        rx.ctl = 0xC0; // Modified TS requested, which this Retimer does not support
+        let mut tx = forward_ts(&rx, &c, Dir::Down, 0);
+        tx.ctl |= 0xC0;
+        only(check_ts(&rx, &tx, &c, Dir::Down, 0), "PHY-RTF-08");
+    }
+    #[test]
+    fn negative_phy_rtf_09() {
+        let c = cfg();
+        let mut found = false;
+        for preset in 0..11u8 {
+            let mut t = ts1(0);
+            t.preset = preset;
+            let bad = forward_wire_128(&t.syms_128(), &c, Dir::Down, 2, true).unwrap();
+            let f = check_wire_parity_128(&bad);
+            if !f.is_empty() {
+                only(f, "PHY-RTF-09");
+                found = true;
+                break;
+            }
+        }
+        assert!(found);
+    }
+    #[test]
+    fn negative_phy_rtf_10() {
+        only(check_skp(&[16, 16], &[12, 16], Coding::B128), "PHY-RTF-10");
+        only(check_skp(&[16, 16], &[14, 14], Coding::B128), "PHY-RTF-10");
+        assert!(check_skp(&[16, 16], &[12, 12], Coding::B128).is_empty());
+        assert!(check_skp(&[40], &[48], Coding::B1b1b).is_empty());
+    }
+    #[test]
+    fn negative_phy_rtf_11() {
+        let c = cfg();
+        let mut rx = TsMsg::new(TsKind::Ts2);
+        rx.eq_ts = true;
+        rx.ts2_preset = 7;
+        let mut tx = forward_ts(&rx, &c, Dir::Up, 2);
+        tx.ts2_preset = 4;
+        only(check_ts(&rx, &tx, &c, Dir::Up, 2), "PHY-RTF-11");
+        // Downstream it is permitted
+        let mut tx = forward_ts(&rx, &c, Dir::Down, 2);
+        tx.ts2_preset = 4;
+        assert!(check_ts(&rx, &tx, &c, Dir::Down, 2).is_empty());
+    }
+
+    #[test]
+    fn eios_forwarding_follows_4_3_6_5() {
+        let act = [true, true, true, true];
+        // training sets: only the lane that received it
+        assert_eq!(forward_eios(&[false, true, false, false], &act, true, false).0, vec![false, true, false, false]);
+        // data: an EIOS on any lane goes out on every forwarding lane, all of them idle
+        assert_eq!(forward_eios(&[false, true, false, false], &act, false, false).0, vec![true; 4]);
+        // an L0p down-size slot of a x4 link to x2: the two top lanes carry the EIOS, the others a SKP OS
+        let (s, idle) = forward_eios(&[false, false, true, true], &act, false, true);
+        assert_eq!((s, idle), (vec![false, false, true, true], vec![false, false, true, true]));
+        // lanes that were not forwarding are not touched
+        assert_eq!(forward_eios(&[true, true, false, false], &[true, true, false, false], false, false).0, vec![true, true, false, false]);
+        // no EIOS, nothing
+        assert_eq!(forward_eios(&[false; 4], &act, false, false).0, vec![false; 4]);
+    }
+
+    #[test]
+    fn negative_phy_rtf_12() {
+        let act = [true; 4];
+        let eios = [false, false, true, true];
+        // a forwarder that treats the L0p slot like any data EIOS idles the whole Link
+        only(check_eios(&eios, &act, false, true, &[true; 4]), "PHY-RTF-12");
+        // one that forwards only the lane that received it in a plain data stream leaves the others running
+        only(check_eios(&[false, true, false, false], &act, false, false, &[false, true, false, false]), "PHY-RTF-12");
+        assert!(check_eios(&eios, &act, false, true, &[false, false, true, true]).is_empty());
+    }
+
+    #[test]
+    fn the_rx_parity_follows_4_3_6_7() {
+        let mut p = RxParity::default();
+        p.data_block(&[0x01, 0x03]);
+        assert_eq!(p.current(), 1);
+        p.data_block(&[0x07]);
+        assert_eq!(p.current(), 0);
+        p.data_block(&[0x80]);
+        assert_eq!(p.control_skp(), 1);
+        assert_eq!(p.current(), 0, "a Control SKP OS initialises the parity");
+        p.data_block(&[0x01]);
+        p.rate_change();
+        assert_eq!(p.current(), 0);
+        p.data_block(&[0x01]);
+        p.sds();
+        assert_eq!(p.current(), 0);
+        assert_eq!(RtParity::of(false), RtParity::First);
+        assert_eq!(RtParity::of(true), RtParity::Second);
+    }
+
+    fn ctl_skp(par: u8, r1: u8, r2: u8) -> Vec<u8> {
+        let mut v = vec![0x99u8; 12];
+        v.push(0x78);
+        v.push((par << 7) | (r1 << 6) | (r2 << 5) | 0x0b);
+        v.push(0x00);
+        v.push(0x00);
+        v
+    }
+
+    #[test]
+    fn negative_phy_rtf_13() {
+        let rx = ctl_skp(1, 1, 1);
+        // the First Retimer rewrites bit 6 with the parity it received (0) and nothing else
+        let ok = forward_ctl_skp_128(&rx, 0, RtParity::First).unwrap();
+        assert_eq!(ok[13], (1 << 7) | (1 << 5) | 0x0b);
+        assert!(check_ctl_skp(&rx, &ok, 0, RtParity::First).is_empty());
+        let second = forward_ctl_skp_128(&rx, 0, RtParity::Second).unwrap();
+        assert_eq!(second[13], (1 << 7) | (1 << 6) | 0x0b);
+        assert!(check_ctl_skp(&rx, &second, 0, RtParity::Second).is_empty());
+        // forwarded unmodified (a Retimer that copies the Port parity) / wrong value / the other Retimer's bit / the Port's own Data Parity bit / the Margin CRC
+        assert_eq!(check_ctl_skp(&rx, &rx, 0, RtParity::First).len(), 1);
+        let mut bad = ok.clone();
+        bad[13] ^= 0x40;
+        assert_eq!(check_ctl_skp(&rx, &bad, 0, RtParity::First).len(), 1);
+        let mut bad = ok.clone();
+        bad[13] ^= 0x20;
+        assert_eq!(check_ctl_skp(&rx, &bad, 0, RtParity::First).len(), 1);
+        let mut bad = ok.clone();
+        bad[13] ^= 0x80;
+        assert_eq!(check_ctl_skp(&rx, &bad, 0, RtParity::First)[0].0, "PHY-RTF-13");
+        let mut bad = ok;
+        bad[13] ^= 0x01;
+        assert_eq!(check_ctl_skp(&rx, &bad, 0, RtParity::First).len(), 1);
+        // a Standard SKP OS (SKP_END 66h) is not a Control SKP OS
+        assert!(forward_ctl_skp_128(&[0x99, 0x99, 0x99, 0x99, 0x78 ^ 0x1e, 0, 0, 0], 0, RtParity::First).is_none());
+    }
+
+    /// A Control SKP OS forwarded on the pins (`FwdLanes::with_ctl_skp_parity`): SDS, Data Blocks on a lane, the Control SKP OS the Port sent with its own parity in all three
+    /// bits (4.2.8.2 p.534): the Retimer's bit leaves with the parity of the Data Block bits it received since the SDS, the other bits as they were; a Retimer that writes the inverse
+    /// is caught by `PHY-RTF-13`.
+    #[test]
+    fn the_pins_forwarder_rewrites_the_retimer_parity_of_a_control_skp_os() {
+        use crate::specphy::pins;
+        for (fault, which) in [(false, RtParity::First), (false, RtParity::Second), (true, RtParity::First)] {
+            let mut rows: Vec<[u16; 16]> = vec![];
+            let mut push = |sync: u8, bytes: &[u8], off: bool| {
+                for (i, &b) in bytes.iter().enumerate() {
+                    let mut r = [0u16; 16];
+                    for l in 0..2 {
+                        r[l] = pins::pack(if i == 0 { sync } else { 0 }, if off { b.wrapping_add(l as u8) } else { b });
+                    }
+                    rows.push(r);
+                }
+            };
+            let mut sds = vec![0xE1];
+            sds.extend([0x55u8; 15]);
+            push(1, &sds, false);
+            // three Data Blocks: lane 0 carries bytes b, lane 1 b + 1
+            let blocks: Vec<Vec<u8>> = (0..3u8).map(|k| (0..16u8).map(|i| 0x10 * k + i + 1).collect()).collect();
+            for b in &blocks {
+                push(2, b, true);
+            }
+            // the Control SKP OS the Port sent: Data Parity, First and Second Retimer Data Parity all set to the Port's own parity (here 1)
+            let skp = ctl_skp(1, 1, 1);
+            push(1, &skp, false);
+            for _ in 0..40 {
+                rows.push([0; 16]);
+            }
+            let mut fl = FwdLanes::new(2, 24).with_ctl_skp_parity(which, 0x99);
+            fl.parity_fault = fault;
+            let out: Vec<[u16; 16]> = rows.iter().map(|r| fl.clock(r, 0).0).collect();
+            assert_eq!(fl.ctl_skp_rewritten, 2, "one Control SKP OS on each of the two lanes");
+            // find the forwarded symbol 4N+1 of each lane: 24 rows later than it came in
+            let at = rows.iter().position(|r| r[0] as u8 == 0x78).unwrap() + 1;
+            for l in 0..2usize {
+                // the parity the Retimer received on this lane: even parity of the payload bits since the SDS
+                let par = blocks.iter().flatten().fold(0u8, |a, &b| a ^ (b.wrapping_add(l as u8).count_ones() & 1) as u8);
+                let sent = out[at + 24][l] as u8;
+                let rx_sym = rows[at][l] as u8;
+                let want_bit = par ^ u8::from(fault);
+                let (m_which, m_other) = match which {
+                    RtParity::First => (0x40u8, 0x20u8),
+                    RtParity::Second => (0x20u8, 0x40u8),
+                };
+                assert_eq!(u8::from(sent & m_which != 0), want_bit, "lane {l} {which:?} fault {fault}");
+                assert_eq!(sent & !m_which, rx_sym & !m_which, "lane {l}: every other bit (the Port's Data Parity, the other Retimer's, the Margin CRC) is as received");
+                assert_eq!(sent & m_other, rx_sym & m_other);
+                let mut rxs = rows.iter().skip(at - 13).take(16).map(|r| r[l] as u8).collect::<Vec<_>>();
+                let mut txs = out.iter().skip(at - 13 + 24).take(16).map(|r| r[l] as u8).collect::<Vec<_>>();
+                rxs.truncate(16);
+                txs.truncate(16);
+                let f = check_ctl_skp(&rxs, &txs, par, which);
+                assert_eq!(f.is_empty(), !fault, "lane {l} fault {fault}: {f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_rule_has_a_named_negative_test() {
+        let src = include_str!("retfwd.rs");
+        let md = include_str!("../../../../docs/ref/pcie-phy/rules.md");
+        for r in RULES {
+            assert!(md.contains(r.id), "{} missing from rules.md", r.id);
+            let f = format!("fn negative_{}()", r.id.to_lowercase().replace('-', "_"));
+            assert!(src.contains(&f), "{}: no test {f}", r.id);
+            assert!(!r.cite.is_empty());
+        }
+    }
+
+    // ---- two cores through a Retimer in Forwarding mode, one slot of latency per hop
+
+    /// DSP - n Retimers (Forwarding mode) - USP at the OS level; every training set a Retimer forwards is checked against its rules.
+    fn through(retimers: usize, target: RateIx, rcfg: &FwdCfg) -> (Ltssm, Ltssm, Vec<(&'static str, String)>) {
+        let mut cd = Cfg::new(Role::Dsp, 1, 4);
+        let mut cu = Cfg::new(Role::Usp, 1, 4);
+        cd.retimer_detect = true;
+        cu.retimer_detect = true;
+        cd.two_retimers_detect = true;
+        cu.two_retimers_detect = true;
+        cd.target = target;
+        let (mut d, mut u) = (Ltssm::new(cd), Ltssm::new(cu));
+        d.request_speed(target);
+        let mut found = Vec::new();
+        let mut dtx = vec![TxOs::Quiet];
+        let mut utx = vec![TxOs::Quiet];
+        // one pipeline stage per Retimer in each direction
+        let mut down: Vec<Vec<RxOs>> = vec![vec![RxOs::Quiet]; retimers];
+        let mut up: Vec<Vec<RxOs>> = vec![vec![RxOs::Quiet]; retimers];
+        let fwd = |o: &RxOs, dir: Dir, rate: RateIx, found: &mut Vec<(&'static str, String)>| -> RxOs {
+            match o {
+                RxOs::Ts(m) => {
+                    let t = forward_ts(m, rcfg, dir, rate);
+                    found.extend(check_ts(m, &t, rcfg, dir, rate));
+                    RxOs::Ts(t)
+                }
+                x => x.clone(),
+            }
+        };
+        for _ in 0..400_000u64 {
+            let rate = d.rate().min(u.rate());
+            // what each end receives: the last Retimer's output towards it
+            let drx = if retimers == 0 { to_rx(&utx[0]) } else { up[0][0].clone() };
+            let urx = if retimers == 0 { to_rx(&dtx[0]) } else { down[retimers - 1][0].clone() };
+            dtx = d.step(&[Some(drx)], true);
+            utx = u.step(&[Some(urx)], true);
+            // the pipelines move: Down: DSP -> R0 -> R1 ... -> USP; Up: USP -> R(n-1) -> ... -> R0 -> DSP
+            for r in (0..retimers).rev() {
+                let input_down = if r == 0 { to_rx(&dtx[0]) } else { down[r - 1][0].clone() };
+                down[r][0] = fwd(&input_down, Dir::Down, rate, &mut found);
+                let input_up = if r == retimers - 1 { to_rx(&utx[0]) } else { up[r + 1][0].clone() };
+                up[r][0] = fwd(&input_up, Dir::Up, rate, &mut found);
+            }
+            if d.is_l0() && u.is_l0() && d.rate() == target && u.rate() == target {
+                break;
+            }
+        }
+        (d, u, found)
+    }
+
+    #[test]
+    fn a_link_through_a_forwarding_retimer_trains_and_both_ports_see_the_retimer() {
+        let c = FwdCfg::new(4, false);
+        for target in [0u8, 2, 3, 4] {
+            let (d, u, found) = through(1, target, &c);
+            assert!(d.is_l0() && u.is_l0() && d.rate() == target, "target {target}: {:?} {:?} rate {} {}", d.state(), u.state(), d.rate(), u.rate());
+            assert!(found.is_empty(), "target {target}: {found:?}");
+            assert!(d.retimer_present_detected && u.retimer_present_detected, "target {target}: both Ports saw Retimer Present");
+            assert!(!d.two_retimers_detected && !u.two_retimers_detected, "target {target}: one Retimer");
+        }
+    }
+
+    #[test]
+    fn two_forwarding_retimers_set_two_retimers_present() {
+        let c = FwdCfg::new(4, false);
+        let (d, u, found) = through(2, 3, &c);
+        assert!(d.is_l0() && u.is_l0() && d.rate() == 3, "{:?} {:?}", d.state(), u.state());
+        assert!(found.is_empty(), "{found:?}");
+        assert!(d.two_retimers_detected && u.two_retimers_detected);
+    }
+}

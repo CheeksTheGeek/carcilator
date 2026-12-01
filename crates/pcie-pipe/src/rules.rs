@@ -101,11 +101,14 @@ pub struct CheckCfg {
     pub lane: usize,
     /// The PHY has PCLK-less PHY-specific power states with the AsyncPowerChangeAck handshake (PhyCfg::async_power).
     pub async_power: bool,
+    /// The PHY requires dynamic preset coefficient updates (PIPE 7.1.16): after Reset# it writes LocalFS / LF before PhyStatus deasserts and the MAC
+    /// acknowledges (8.29.1: the one exception to the idle bus), and it writes them again before the PhyStatus pulse of a rate change (8.29.2).
+    pub dynamic_presets: bool,
 }
 
 impl CheckCfg {
     pub fn new(pclk_mhz: u32, max_rate: u8, lane: usize) -> Self {
-        CheckCfg { pclk_mhz, max_rate, status_bound: 1024, mb_bound: 256, lane, async_power: false }
+        CheckCfg { pclk_mhz, max_rate, status_bound: 1024, mb_bound: 256, lane, async_power: false, dynamic_presets: false }
     }
 }
 
@@ -510,8 +513,9 @@ impl Checker {
     fn mbus(&mut self, m: &MacSigs, p: &PhySigs, quiet: bool) {
         let cyc = self.cycle;
         // bus activity during reset / until PhyStatus deasserts
-        self.check("PIPE-MB-06", quiet && (m.m2p != 0 || p.p2m != 0), || "message bus active during reset / before PhyStatus deasserted".into());
-        if quiet {
+        let exempt = quiet && !self.in_reset && self.cfg.dynamic_presets;
+        self.check("PIPE-MB-06", quiet && !exempt && (m.m2p != 0 || p.p2m != 0), || "message bus active during reset / before PhyStatus deasserted".into());
+        if quiet && !exempt {
             self.m2p = Mon::default();
             self.p2m = Mon::default();
             return;
@@ -561,6 +565,19 @@ impl Checker {
                 Dec::Msg(Msg::WriteAck) | Dec::Msg(Msg::ReadCpl { .. }) | Dec::None => {}
             }
             let _ = init_is_mac;
+            if exempt {
+                // 8.29.1 / 9.8: only the PHY's LocalFS / LF writes and the MAC's write_ack of them may appear before PhyStatus deasserts
+                let fs_lf = |a: u16| (2..=5u8).filter_map(crate::mbreg::fs_lf_addr).any(|(f, l)| f == a || l == a);
+                let ok = match (dir, d) {
+                    (_, Dec::None) => true,
+                    (1, Dec::Msg(Msg::WriteU { addr, .. })) | (1, Dec::Msg(Msg::WriteC { addr, .. })) => fs_lf(addr),
+                    (0, Dec::Msg(Msg::WriteAck)) => true,
+                    _ => false,
+                };
+                if !ok {
+                    evs.push(("PIPE-MB-06", "message bus traffic other than LocalFS / LF and their write_ack before PhyStatus deasserted".into()));
+                }
+            }
             // responses travel in the opposite direction
             let resp = d;
             for (r, mm) in evs {
@@ -1055,6 +1072,30 @@ mod tests {
         });
     }
     #[test]
+    fn negative_mb_06_with_dynamic_presets_allows_only_fs_lf() {
+        // the exemption: LocalFS / LF writes of the PHY and the MAC's write_ack are legal before PhyStatus deasserts ...
+        let mut t = Tb::new();
+        t.c = Checker::new(CheckCfg { dynamic_presets: true, ..CheckCfg::new(500, 1, 0) });
+        t.ticks(4);
+        t.m.reset_n = true;
+        t.tick();
+        mb_send(&mut t, false, Msg::WriteU { addr: crate::mbreg::mac::LOCAL_FS, data: 24 });
+        mb_send(&mut t, false, Msg::WriteC { addr: crate::mbreg::mac::LOCAL_LF, data: 8 });
+        mb_send(&mut t, true, Msg::WriteAck);
+        assert!(t.rules().is_empty(), "{:?}", t.c.violations);
+        // ... anything else is not
+        mb_send(&mut t, false, Msg::WriteC { addr: crate::mbreg::mac::TX_ST0, data: 1 });
+        assert_eq!(t.rules(), vec!["PIPE-MB-06"]);
+        // and a MAC request is not
+        let mut t = Tb::new();
+        t.c = Checker::new(CheckCfg { dynamic_presets: true, ..CheckCfg::new(500, 1, 0) });
+        t.ticks(4);
+        t.m.reset_n = true;
+        t.tick();
+        mb_send(&mut t, true, Msg::Read { addr: 3 });
+        assert_eq!(t.rules(), vec!["PIPE-MB-06"]);
+    }
+    #[test]
     fn negative_mb_07() {
         expect("PIPE-MB-07", |t| {
             t.boot();
@@ -1275,6 +1316,7 @@ mod tests {
     fn catalogue() {
         let md = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/pipe/rules.md")).expect("rules.md");
         let mut checked = Vec::new();
+        let mut reg_checked = Vec::new();
         let mut extracted = 0;
         for line in md.lines() {
             let cells: Vec<&str> = line.split('|').map(str::trim).collect();
@@ -1282,6 +1324,8 @@ mod tests {
                 assert!(!cells[4].is_empty(), "{}: no citation", cells[1]);
                 match cells[5] {
                     "checked" => checked.push(cells[1].to_string()),
+                    // the register-level rules of `regrules.rs` (their own catalogue gate lives there)
+                    "checked-reg" => reg_checked.push(cells[1].to_string()),
                     "extracted" => extracted += 1,
                     // word-level rules of `specphy::pipeblk` (their negative tests live there)
                     "derived" => {}
@@ -1294,6 +1338,10 @@ mod tests {
         code.sort();
         checked.sort();
         assert_eq!(checked, code, "rules.md `checked` rows and RULES differ");
+        let mut reg_code: Vec<String> = crate::regrules::REG_RULES.iter().map(|r| r.id.to_string()).collect();
+        reg_code.sort();
+        reg_checked.sort();
+        assert_eq!(reg_checked, reg_code, "rules.md `checked-reg` rows and REG_RULES differ");
         for r in RULES {
             assert!(!r.cite.is_empty(), "{}", r.id);
             assert!(CASES.contains(&r.id), "{}: no negative test registered", r.id);

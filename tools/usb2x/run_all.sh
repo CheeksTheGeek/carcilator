@@ -26,6 +26,7 @@ CONFIGS=(
   "ehset|7|125000000|ehset_host|ehset_host.sv"
   "hsic_ns|3|2083|hsic_dev|hsic_dev.sv"
   "hsic_ms|3|1000000|hsic_dev|hsic_dev.sv"
+  "bc|5|1000000000|bc_pd|bc_pd.sv"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -109,6 +110,30 @@ RUNS=(
   "hsic_ms|FAIL:HSIC-16|+HFAULT=14|"
   "hsic_ms|FAIL:HSIC-17|+HFAULT=15|"
   "hsic_ms|FAIL:HSIC-18|+HFAULT=16|"
+  "bc|PASS|+BC_KIND=1|detections,declares,connects"
+  "bc|PASS|+BC_KIND=2|detections,declares,connects"
+  "bc|PASS|+BC_KIND=3|detections,declares,connects"
+  "bc|PASS|+BC_KIND=1 +BC_NOCONTACT|detections,declares,connects"
+  "bc|PASS|+BC_KIND=3 +BC_CONTACT_AT=0|detections,declares,connects"
+  "bc|PASS|+BC_KIND=3 +BC_RESTART|detections,restarts,connects"
+  "bc|PASS|+BC_KIND=2 +BC_RESTART|detections,restarts,connects"
+  "bc|FAIL:BC-1|+BC_KIND=1 +FAULT=1|"
+  "bc|FAIL:BC-2|+BC_KIND=1 +BC_NOCONTACT +FAULT=2|"
+  "bc|FAIL:BC-3|+BC_KIND=1 +FAULT=3|"
+  "bc|FAIL:BC-4|+BC_KIND=2 +FAULT=4|"
+  "bc|FAIL:BC-5|+BC_KIND=2 +HFAULT=1|"
+  "bc|FAIL:BC-6|+BC_KIND=2 +HFAULT=2|"
+  "bc|FAIL:BC-7|+BC_KIND=2 +HFAULT=3|"
+  "bc|FAIL:BC-8|+BC_KIND=3 +FAULT=5|"
+  "bc|FAIL:BC-9|+BC_KIND=3 +FAULT=6|"
+  "bc|FAIL:BC-10|+BC_KIND=2 +FAULT=7|"
+  "bc|FAIL:BC-11|+BC_KIND=3 +BC_RESTART +FAULT=8|"
+  "bc|FAIL:BC-12|+BC_KIND=1 +FAULT=9|"
+  "bc|FAIL:USB-C1|+BC_KIND=1 +FAULT=10|"
+  "bc|FAIL:USB-C3|+BC_KIND=1 +BC_NOCONTACT +FAULT=12|"
+  "bc|FAIL:USB-C4|+BC_KIND=1 +HFAULT=4|"
+  "bc|FAIL:USB-C5|+BC_KIND=1 +FAULT=11|"
+  "bc|FAIL:USB-C6|+BC_KIND=1 +FAULT=13|"
 )
 
 # the seed sweep: 20 seeds per configuration vary every timed quantity inside its limits (a gate that cannot fail is no gate:
@@ -120,6 +145,7 @@ for ((i=1; i<=SEEDS; i++)); do
   RUNS+=("tm|PASS|+SEED=$i|requests")
   RUNS+=("ehset|PASS|+SEED=$i|")
   RUNS+=("hsic_ns|PASS|+SEED=$i|connects,packets")
+  RUNS+=("bc|PASS|+SEED=$i|detections,declares")
 done
 
 want=("$@")

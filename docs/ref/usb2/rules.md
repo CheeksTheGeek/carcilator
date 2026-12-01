@@ -141,6 +141,25 @@ Every row has a negative test (`tests/negatives.rs` and the per-protocol test fi
 | HSIC-17 | Residency | Disconnect Supplement Table 1 (TDISCONNECT_RESIDENCY) | link bring-up (AUX asserted again) is requested not earlier than 5 ms after the deassertion of AUX that ended the disconnect |
 | HSIC-18 | AuxDeassert | Disconnect Supplement Table 1 (TDEASSERT) and 2.2 step 8 | after the peripheral has signalled CONNECT in a reconnect, AUX is deasserted within 3 ms |
 
+## Battery Charging 1.2 detection rules
+
+`usb::bc::BcRule`: Data Contact Detect, Primary and Secondary Detection of a portable device and the charging port side (CDP), from `BC1.2_plus_errata_2012-3-15` (3.2, 3.4, Table 5-5). The analog quantities are comparator and source on / off events: defined here. The PD connect timing is `USB-C1` (Connect Timing ECN).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| BC-1 | DcdDebounce | BC 1.2 3.2.3.1, 3.4.1 (TDCD_DBNC 10 ms), Figures 3-16, 3-17 | after Data Contact Detect the PD starts Primary Detection (VDP_SRC) only when D+ has been low for 10 ms, or when TDCD_TIMEOUT has run out |
+| BC-2 | DcdTimeout | BC 1.2 3.2.3.1, Table 5-5 (TDCD_TIMEOUT 300 - 900 ms), Figure 3-18 | when no data contact is detected the PD waits at least 300 ms and at most 900 ms from VBUS valid before Primary Detection |
+| BC-3 | PrimaryOn | BC 1.2 3.2.4, 3.4.2 (TVDPSRC_ON 40 ms) | the PD checks D- no earlier than 40 ms after enabling VDP_SRC |
+| BC-4 | SecondaryOn | BC 1.2 3.2.5, 3.4.2 (TVDMSRC_ON 40 ms) | the PD checks D+ no earlier than 40 ms after enabling VDM_SRC |
+| BC-5 | CdpEnable | BC 1.2 3.4.2 (TVDMSRC_EN 20 ms), 3.2.4.2 | a CDP enables VDM_SRC on D- within 20 ms of D+ going above VDAT_REF |
+| BC-6 | CdpDisable | BC 1.2 3.4.2 (TVDMSRC_DIS 20 ms), 3.2.4.2 | a CDP removes VDM_SRC within 20 ms of D+ going below VDAT_REF |
+| BC-7 | SinkDisable | BC 1.2 3.4.2 (TCON_IDPSNK_DIS 10 ms) | a CDP disables IDP_SINK within 10 ms of detecting the connect of the PD |
+| BC-8 | SourceExclusive | BC 1.2 3.2.5 ("the PD shall disable VDP_SRC, enable VDM_SRC") | the PD never drives VDP_SRC and VDM_SRC at the same time during detection |
+| BC-9 | DcpKeepsDp | BC 1.2 3.2 ("when a PD is attached to a DCP, it shall maintain D+ greater than VDAT_REF while VBUS is asserted"), 3.2.4 | from the moment Secondary Detection finds a DCP, D+ stays above VDAT_REF (VDM_SRC, VDP_SRC or the D+ pull-up on, with no gap) until VBUS drops; the 1 s connect deadline of the PD is rule USB-C1 |
+| BC-10 | Classify | BC 1.2 Figure 3-15 (Good Battery Algorithm) | the PD classifies the port from its comparisons: D- below VDAT_REF at Primary Detection is an SDP, D+ above VDAT_REF at Secondary Detection a DCP, below it a CDP |
+| BC-11 | RestartWait | BC 1.2 4.6.3 (TCP_VDM_EN) | a PD that disconnected waits at least 200 ms before it restarts the charger detection process |
+| BC-12 | SecondaryOrder | BC 1.2 3.2 (Figure 3-15: Secondary Detection after a positive Primary Detection) | Secondary Detection starts only after a Primary Detection that saw a charging port (D- above VDAT_REF) |
+
 ## Link Power Management (L1) rules
 
 `usb::lpm::LpmRule`: the LPM ECN (`USB2_LinkPowerMangement_ECN[final]`) and its errata (`USB2-LPM-Errata-final`, BESL), the Phase-locked SOFs ECN. Limits are the ECN's Table 4-6 unless the text says `defined here`; revisions in `versions.md`.

@@ -227,7 +227,7 @@ pub const AUDIT: &[Audit] = &[
         "CONNECT at least 2 strobe periods (a host detects 1); STROBE frequency 239.88 - 240.12 MHz; receiver setup 365 ps; keeper rules with the always-on alternative; adaptive receiver"),
     row!("Disconnect_Supplement_HSIC_v1.0_18Sep2013", "Disconnect supplement to HSIC", A, Some(Ecn::HsicDisconnect), ["HSIC-14", "HSIC-15", "HSIC-16", "HSIC-17", "HSIC-18"],
         "AUX sideband: TDISCONNECT 1 ms, TDISCONNECT_TO_RESET 1 ms, TDISCONNECT_RESIDENCY 5 ms, TDEASSERT 3 ms"),
-    row!("BC1.2_plus_errata_2012-3-15", "Battery Charging 1.2 with errata", A, None, [],
+    row!("BC1.2_plus_errata_2012-3-15", "Battery Charging 1.2 with errata", A, None, ["BC-1", "BC-2", "BC-3", "BC-4", "BC-5", "BC-6", "BC-7", "BC-8", "BC-9", "BC-10", "BC-11", "BC-12"],
         "DCD, primary and secondary detection as digital comparator events; ACA ID resistance and charging-port current limits are analog and not modelled"),
     row!("USB_OTG_and_EH_2-0-version_1_1a", "On-The-Go and Embedded Host supplement 2.0 (1.1a)", A, None, [],
         "SRP, HNP and ADP state machines and their Table 5-1 timing (own checker)"),

@@ -8,6 +8,7 @@
 //! * [`desc`]: standard requests and descriptors. [`device`], [`host`], [`link`]: the device model, the (async) host controller
 //!   model and the model-to-model bus at LS / FS / HS. [`utmi`]: the UTMI+ PHY + host model and the UTMI interface checker.
 
+pub mod bc;
 pub mod bench;
 pub mod bus;
 pub mod checker;

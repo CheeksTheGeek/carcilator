@@ -47,6 +47,7 @@ pub fn make(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn TickBench + Sen
         2 => Some(Box::new(TmBench::new(tick, a))),
         7 => Some(Box::new(EhsetBench::new(tick, a))),
         3 => Some(Box::new(HsicBench::new(tick, a))),
+        5 => Some(Box::new(BcBench::new(tick, a))),
         _ => None,
     }
 }
@@ -533,6 +534,10 @@ pub fn twin(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn FnMut(u32) -> u
         3 => {
             let mut dev = crate::hsic_sim::HsicDevice::new(tick, fault);
             Some(Box::new(move |w| dev.tick(&crate::hsic_sim::HsIn::from_word(w)).to_word()))
+        }
+        5 => {
+            let mut dev = crate::bc::BcDevice::new(fault);
+            Some(Box::new(move |w| dev.tick(&crate::bc::BcIn::from_word(w)).to_word()))
         }
         7 => {
             let mut dev = EhsetHost::new(fault);
@@ -1098,3 +1103,256 @@ impl HsicBench {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Battery Charging 1.2 detection
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+use crate::bc::{BcChecker, BcEv, BcIn, BcOut, PortKind};
+use crate::connect::{Battery, ConnCfg, ConnChecker, ConnEv};
+
+/// The charging port (SDP / CDP / DCP) around the RTL portable device `bc_pd.sv`; tick = 1 ms. Plusargs: `+BC_KIND=n` (1 SDP, 2 CDP, 3
+/// DCP; default 2), `+BC_NOCONTACT`, `+BC_CONTACT_AT=ms`, `+BC_RESTART` (the PD disconnects and detects again), `+SEED=n`, `+HFAULT=n`
+/// (1 CDP VDM_SRC 30 ms late, 2 CDP removes VDM_SRC 30 ms late, 3 CDP drops IDP_SINK 15 ms after the connect, 4 the host resets the PD 50
+/// ms after the connect).
+pub struct BcBench {
+    bc: BcChecker,
+    cc: ConnChecker,
+    tick: Ps,
+    kind: u8,
+    contact: bool,
+    contact_at: u64,
+    restart: bool,
+    hf: u64,
+    n: u64,
+    vbus_at: u64,
+    last: BcOut,
+    last_in: BcIn,
+    cdp_vdm: bool,
+    vdp_since: Option<u64>,
+    vdp_off_since: Option<u64>,
+    sink_off_at: Option<u64>,
+    sink_on: bool,
+    connect_n: Option<u64>,
+    reset_sent: bool,
+    configured: bool,
+    idle: bool,
+    restart_sent: bool,
+    restart_hold: bool,
+    done_n: Option<u64>,
+    declared: Option<u8>,
+    finished: bool,
+}
+
+impl BcBench {
+    pub fn new(tick: Ps, a: &dyn Args) -> BcBench {
+        let mut r = periph::Rng::new(a.num("SEED").unwrap_or(1));
+        let seeded = a.num("SEED").is_some();
+        let kind = match (a.num("BC_KIND"), seeded) {
+            (Some(k), _) => k as u8,
+            (None, true) => 1 + (r.next_u64() % 3) as u8,
+            _ => 2,
+        };
+        let contact_at = a.num("BC_CONTACT_AT").unwrap_or(if seeded { r.next_u64() % 60 } else { 3 });
+        BcBench {
+            bc: BcChecker::new(),
+            cc: ConnChecker::new(ConnCfg::new(Rev::LATEST, Battery::Good)),
+            tick,
+            kind,
+            contact: !a.flag("BC_NOCONTACT"),
+            contact_at,
+            restart: a.flag("BC_RESTART"),
+            hf: a.num("HFAULT").unwrap_or(0),
+            n: 0,
+            vbus_at: 5,
+            last: BcOut::default(),
+            last_in: BcIn::default(),
+            cdp_vdm: false,
+            vdp_since: None,
+            vdp_off_since: None,
+            sink_off_at: None,
+            sink_on: false,
+            connect_n: None,
+            reset_sent: false,
+            configured: false,
+            idle: false,
+            restart_sent: false,
+            restart_hold: false,
+            done_n: None,
+            declared: None,
+            finished: false,
+        }
+    }
+
+    fn ms(&self, n: u64) -> Ps {
+        n * self.tick
+    }
+}
+
+impl TickBench for BcBench {
+    fn tick(&mut self, now: Ps, b: u32) -> u32 {
+        let out = BcOut::from_word(b);
+        let n = self.n;
+        self.n += 1;
+        let dev_t = now.saturating_sub(self.tick);
+        let vbus = n >= self.vbus_at;
+        if n == self.vbus_at {
+            self.bc.ev(&BcEv::Vbus { t: now, valid: true });
+            self.cc.ev(&ConnEv::Vbus { t: now, valid: true });
+            self.cc.ev(&ConnEv::Draw { t: now, ua: 1_000 });
+        }
+        // the PD's outputs of the previous tick
+        let l = self.last;
+        // simultaneous changes: sources going off come before sources going on
+        let mut ch: Vec<(bool, u8)> = Vec::new();
+        if out.dcd != l.dcd {
+            ch.push((out.dcd, 0));
+        }
+        if out.vdp != l.vdp {
+            ch.push((out.vdp, 1));
+        }
+        if out.vdm != l.vdm {
+            ch.push((out.vdm, 2));
+        }
+        ch.sort_by_key(|c| c.0);
+        for (on, which) in ch {
+            match which {
+                0 => self.bc.ev(&BcEv::Dcd { t: dev_t, on }),
+                1 => {
+                    self.bc.ev(&BcEv::Vdp { t: dev_t, on });
+                    self.bc.ev(&BcEv::PortDpAbove { t: dev_t, above: on });
+                    if on {
+                        self.vdp_since = Some(n);
+                        self.vdp_off_since = None;
+                    } else {
+                        self.vdp_since = None;
+                        self.vdp_off_since = Some(n);
+                    }
+                }
+                _ => {
+                    self.bc.ev(&BcEv::Vdm { t: dev_t, on });
+                    if on && self.kind == 2 {
+                        self.sink_on = true;
+                        self.bc.ev(&BcEv::PortIdpSink { t: dev_t, on: true });
+                    }
+                }
+            }
+        }
+        if out.sample_dm {
+            self.bc.ev(&BcEv::SampleDm { t: dev_t, hi: self.last_in.dm_above });
+        }
+        if out.sample_dp {
+            self.bc.ev(&BcEv::SampleDp { t: dev_t, hi: self.last_in.dp_above });
+        }
+        if out.decl_v {
+            let kind = match out.decl {
+                1 => PortKind::Sdp,
+                2 => PortKind::Cdp,
+                _ => PortKind::Dcp,
+            };
+            self.declared = Some(out.decl);
+            self.bc.ev(&BcEv::Declare { t: dev_t, kind });
+        }
+        if out.pullup != l.pullup {
+            self.bc.ev(&BcEv::Pullup { t: dev_t, on: out.pullup });
+            if out.pullup {
+                self.cc.ev(&ConnEv::Connect { t: dev_t });
+                self.connect_n = Some(n);
+                self.configured = false;
+                self.idle = false;
+                self.reset_sent = false;
+                if self.kind == 2 {
+                    self.sink_off_at = Some(n + if self.hf == 3 { 15 } else { 5 });
+                }
+            } else {
+                // the PD starts a new session: the connect clocks restart
+                self.cc.ev(&ConnEv::Disconnect { t: dev_t });
+                self.cc.ev(&ConnEv::Vbus { t: dev_t, valid: true });
+                self.connect_n = None;
+                self.restart_hold = false;
+            }
+        }
+        if out.draw != l.draw {
+            let ua = [1_000, 100_000, 400_000, 400_000][usize::from(out.draw & 3)];
+            self.cc.ev(&ConnEv::Draw { t: dev_t, ua });
+        }
+        self.last = out;
+        // the CDP's VDM_SRC: after TVDMSRC_EN (10 ms; 30 ms with the fault) of D+ above VDAT_REF, removed TVDMSRC_DIS after
+        if self.kind == 2 {
+            let en = if self.hf == 1 { 30 } else { 10 };
+            let dis = if self.hf == 2 { 30 } else { 10 };
+            if !self.cdp_vdm && self.vdp_since.is_some_and(|s| n >= s + en) {
+                self.cdp_vdm = true;
+                self.bc.ev(&BcEv::PortVdm { t: now, on: true });
+            }
+            if self.cdp_vdm && self.vdp_off_since.is_some_and(|s| n >= s + dis) {
+                self.cdp_vdm = false;
+                self.bc.ev(&BcEv::PortVdm { t: now, on: false });
+            }
+            if let Some(t) = self.sink_off_at {
+                if n >= t && self.sink_on {
+                    self.sink_on = false;
+                    self.sink_off_at = None;
+                    self.bc.ev(&BcEv::PortIdpSink { t: now, on: false });
+                }
+            }
+        }
+        // the host's side after the connect: debounce, reset, configure, idle
+        if let Some(c) = self.connect_n {
+            let dt = n - c;
+            if !self.reset_sent && dt >= if self.hf == 4 { 50 } else { 100 } {
+                self.reset_sent = true;
+                self.cc.ev(&ConnEv::ResetStart { t: now });
+            }
+            if !self.configured && dt >= 300 {
+                self.configured = true;
+                self.cc.ev(&ConnEv::Configured { t: now });
+            }
+            if !self.idle && dt >= 1_100 {
+                self.idle = true;
+                self.cc.ev(&ConnEv::BusIdle { t: now });
+            }
+            if self.restart && !self.restart_sent && dt >= 150 && !self.idle {
+                self.restart_sent = true;
+                self.restart_hold = true;
+            }
+            if dt >= 1_200 && self.done_n.is_none() && !(self.restart && !self.restart_sent) {
+                self.done_n = Some(n);
+            }
+        }
+        // restart: the PD disconnects, detects again; after the second connect the run ends the same way
+        if self.n > 6_000 && self.done_n.is_none() {
+            self.done_n = Some(n);
+        }
+        // the port's comparators for the next tick
+        let dp_low = self.contact && n >= self.vbus_at + self.contact_at && out.dcd;
+        let dm_above = out.vdp && (self.kind == 3 || (self.kind == 2 && self.cdp_vdm));
+        let dp_above = out.vdm && self.kind == 3;
+        let inp = BcIn { vbus, dp_low, dm_above, dp_above, configured: self.configured, idle: self.idle, restart: self.restart_hold };
+        if dp_low != self.last_in.dp_low {
+            self.bc.ev(&BcEv::DpLow { t: now, low: dp_low });
+        }
+        self.last_in = inp;
+        inp.to_word()
+    }
+    fn done(&self) -> bool {
+        self.done_n.is_some_and(|d| self.n > d + 3)
+    }
+    fn finish(&mut self) -> Vec<Viol> {
+        self.finished = true;
+        let end = self.n * self.tick;
+        self.bc.finish(end);
+        self.cc.finish(end);
+        let mut v: Vec<Viol> = self.bc.violations().iter().map(viol).collect();
+        v.extend(self.cc.violations().iter().map(viol));
+        v
+    }
+    fn outcome(&self) -> Result<String, String> {
+        let _ = self.ms(0);
+        match self.declared {
+            None => Err("the PD never declared a port type".into()),
+            Some(d) => Ok(format!("mode=bc kind={d} detections={} declares={} restarts={} connects={}", self.bc.detections, self.bc.declares, self.bc.restarts, self.cc.connects)),
+        }
+    }
+}
+

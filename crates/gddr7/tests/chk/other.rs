@@ -1172,3 +1172,91 @@ pub fn rck_wave(cov: &mut Cover) {
     let (_, b1) = rck_cmd_run(Some((RckDefect::Hz, 1)));
     assert_eq!(last_hiz(&b1), last_hiz(&a) + 1, "tRCK2HZ + 1 ps leaves High-Z 1 ps later");
 }
+
+// ---------------------------------------------------------------------------------------------------------------------- DCC, DQE_POST, tCATE (JESD239F §5.6, §5.2)
+
+/// tDCC (Table 72, Table 150 note 46): MR8 OP[6:5] = 01B starts the DCC, 11B holds it, at least tDCC nCK4 later.
+fn tdcc(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(143, &[]);
+    let tm = b.dev.timings().clone();
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Mrs { mr: 8, op: 1 << 5 });
+    b.row(c + tm.tdcc + delta, RowCmd::Mrs { mr: 8, op: 3 << 5 });
+    b.nop_frames(3);
+    rules(&mut b)
+}
+
+/// A CA training round after CATE (WCK 250 ps) in which DQE changes; the CA pins are unknown `10000 + delta` ps after the first sample that saw the new DQE
+/// (tDQE_POST = MAX(10 ns, 10 nCK4) = 10 ns at this rate). The sample instants are 250 ps apart; the 249 ps + (delta + 1) pause makes 9999 / 10000 ps reachable.
+fn tdqe_post(delta: i64) -> Vec<Rule> {
+    let mut b = fresh_d(250, &[], None);
+    b.nop_frames(10);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Cate);
+    b.take_violations();
+    let dq = |dqe: Level| -> [Level; 11] {
+        let mut d = [Level::X; 11];
+        d[10] = dqe;
+        d
+    };
+    // DQE high for a while, then low from cycle n0 on
+    for _ in 0..10 {
+        b.plan_dq(2 * b.n, dq(Level::P1));
+        b.plan_dq(2 * b.n + 1, dq(Level::P1));
+        let mut ca = [Level::M1; 5];
+        ca[(b.n % 5) as usize] = Level::P1;
+        ca[((b.n + 2) % 5) as usize] = Level::P1;
+        b.cycle(ca);
+    }
+    let low_from = b.n;
+    for k in 0..45 {
+        b.plan_dq(2 * b.n, dq(Level::M1));
+        b.plan_dq(2 * b.n + 1, dq(Level::M1));
+        let mut ca = [Level::M1; 5];
+        ca[(b.n % 5) as usize] = Level::P1;
+        ca[((b.n + 2) % 5) as usize] = Level::P1;
+        if k == 39 {
+            b.advance((249 + delta + 1) as u64);
+            ca = [Level::X; 5];
+        } else if k == 40 {
+            // after the X sample: the next samples are known again
+        }
+        b.cycle(ca);
+    }
+    let _ = low_from;
+    rules(&mut b)
+}
+
+/// The echo of CA training starts tCATE after the entry (§5.2): the first echoed group of 4 CA samples comes from the idx = 3 sample at or after entry + tCATE.
+/// `pause` shifts the sample phase so that a sample lands exactly on / one ps before the limit.
+fn tcate_echo(pause: u64) -> Option<usize> {
+    let mut b = fresh_d(250, &[], None);
+    b.nop_frames(10);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Cate);
+    b.advance(pause);
+    let start = b.n;
+    for i in 0..80 {
+        let mut ca = [Level::M1; 5];
+        ca[i % 5] = Level::P1;
+        ca[(i + 2) % 5] = Level::P1;
+        b.cycle(ca);
+    }
+    // the cycle whose DQ pins are first driven (the echo appears tADR later than its sample)
+    (0..80).find(|&i| b.outlog.get(&(2 * (start + i as i64))).is_some_and(|o| o.dq_oe & 0x3ff != 0))
+}
+
+pub fn item3(cov: &mut Cover) {
+    pair(cov, Rule::tDCC, -1, &tdcc);
+    pair(cov, Rule::tDQE_POST, -1, &tdqe_post);
+    // tCATE: 10 ns = 40 cycles at 250 ps. A sample 1 ps before the limit must not be echoed, one exactly on it must (pause 999 / 0 shift the idx = 3 samples to 9999 / 10000 ps)
+    let at = tcate_echo(0).expect("echo with the sample exactly at entry + tCATE");
+    let before = tcate_echo(999).expect("echo");
+    let tm = Bench::new(cfg(250)).dev.timings().clone();
+    assert_eq!(tm.tcate_ps, 10_000);
+    // the idx = 3 samples are at cycles 4 j - 1: j = 10 (cycle 39) is the first at or after 10000 ps; its echo appears 4 x tADR(nCK4) cycles later (+ 1 / + 2 of the output edge)
+    let expect = 39 + 4 * 4;
+    assert!((expect..=expect + 2).contains(&at), "first echoed cycle {at}, expected about {expect}");
+    assert_eq!(before, at, "a sample 1 ps before tCATE is not echoed: the first echoed group is the same one");
+    cov.pos(Rule::tDCC);
+}

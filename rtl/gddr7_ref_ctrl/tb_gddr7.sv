@@ -1072,12 +1072,20 @@ module tb;
   // The device's RCK waveform checks (tCATE2RCK, tSLXCAT2RCK, RCK(catx_stop), tRCK_AON_CATX) run during it; the controller needs only the pins.
   int n_catx;
   longint t_catx_g;
+  bit dqe_test = 0;                // CA training with a DQE change (JESD239F 5.2: CA must stay valid for tDQE_POST after it)
   task automatic ca_train_exit(input int n_train);
     for (int i = 0; i < n_train; i++) begin
       logic [4:0] x;
       x = 5'b00000;
       x[i % 5] = 1; x[(i + 2) % 5] = 1;
-      wcyc(x);
+      if (dqe_test && i >= 10 && i < 100) begin
+        // DQE high for 10 cycles, low from cycle 20 on (NRZ, always unterminated in CA training)
+        plan_set(2 * n, (i < 20) ? 22'h300000 : 22'h0, 11'h400);
+        plan_set(2 * n + 1, (i < 20) ? 22'h300000 : 22'h0, 11'h400);
+      end
+      // NEG 35: CA unknown one WCK cycle inside tDQE_POST = MAX(10 ns, 10 nCK4) after the first sample that saw DQE low
+      if (dqe_test && neg_i == 35 && i == 20 + (T_DQE_POST_PS - 1) / tw) wcyc(5'bxxxxx);
+      else wcyc(x);
     end
     repeat (16) wcyc(5'b00000);
     n_catx = n;
@@ -1095,12 +1103,14 @@ module tb;
   // CATE with the RCK mode `mode` (0 = disabled, 3 = always on): the CK4-rate RCK of CA training, the stop (mode 0) or the restart (mode 3) at CATX
   task automatic cat_round_trip(input int mode);
     longint t_cate;
+    dqe_test = (mode == 0);
     fresh();
     if (mode != 0) begin rck_set(mode, RCKEN_N); quiet(T_MODRCK + 2); end
     row_at(cyc_no + 2, 15, 0, 0);
     t_cate = rise_ps[(4 * last_c + 3) % 16384];
     ca_train_exit(160);
     mon_cat(mode, t_cate, t_catx_g);
+    dqe_test = 0;
     fresh();
     if (mode != 0) begin mrs_at(cyc_no + 1, 9, mr9v(0, RCKEN_N)); quiet(T_MODRCK + 2); end
   endtask
@@ -1136,7 +1146,18 @@ module tb;
     if (!slx2cat) begin mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2); end
   endtask
 
+  // 34 tDCC: MR8 OP[6:5] = 01B (DCC start) then 11B (hold) at least tDCC nCK4 later (§5.6 Table 72)
+  task automatic dcc_sequence();
+    fresh();
+    mrs_at(cyc_no + 1, 8, 12'h020);
+    mrs_at(last_c + T_DCC + d_of(34), 8, 12'h060);
+    mrs_at(last_c + T_MOD + 4, 8, 12'h000);
+    quiet(T_MOD + 2);
+    fresh();
+  endtask
+
   task automatic rck_wave_sequences();
+    dcc_sequence();
     cat_round_trip(0);
     cat_round_trip(3);
     sleep_round_trip(0);

@@ -186,6 +186,11 @@ pub struct Device {
     last_col_cnop: bool,
     ca_cnt: i64,
     dqe_at0: bool,
+    /// CA training: the DQE level seen at the last CA sample and the time it last changed; the time from which the CA samples are echoed (tCATE / tSLX_CAT after the entry).
+    dqe_prev: Option<bool>,
+    dqe_change_t: u64,
+    cat_ready_t: u64,
+    dcc_start_c: i64,
     ca_hist: [[bool; 5]; 4],
     low_run: i64,
     awaiting: Await,
@@ -300,6 +305,10 @@ impl Device {
             last_col_cnop: true,
             ca_cnt: 0,
             dqe_at0: true,
+            dqe_prev: None,
+            dqe_change_t: 0,
+            cat_ready_t: 0,
+            dcc_start_c: NEG,
             ca_hist: [[false; 5]; 4],
             low_run: 0,
             awaiting: Await::Catx,
@@ -568,6 +577,7 @@ impl Device {
                     self.init_wck_cnt += 1;
                     if self.init_wck_cnt >= 4 * crate::mutation::lit("tinit3_nck4", 100) {
                         self.st = St::CaTrain;
+                        self.cat_ready_t = t + self.tm.tcate_ps as u64;
                         self.rck.async_start(true, t, crate::rck::Trig::Cate);
                         self.ca_cnt = 0;
                         self.low_run = 0;
@@ -588,10 +598,21 @@ impl Device {
 
     /// CA handling of the states before the first CSP (§5.2, §6.4): training echo, CATX detection, CSP detection.
     fn ca_sample(&mut self, t: u64, pins: &PinsIn) {
+        if self.st == St::CaTrain {
+            let dq = pins.dq[10].bit();
+            if dq.is_some() && self.dqe_prev.is_some() && dq != self.dqe_prev {
+                self.dqe_change_t = t;
+            }
+            if dq.is_some() {
+                self.dqe_prev = dq;
+            }
+        }
         let bits = match lvl_bits(&pins.ca) {
             Some(b) => b,
             None => {
-                if self.st != St::Init {
+                if self.st == St::CaTrain && self.dqe_change_t != 0 && t - self.dqe_change_t < self.tm.tdqe_post_ps as u64 {
+                    self.viol(Rule::tDQE_POST, None, None, format!("CA unknown {} ps after DQE changed, tDQE_POST = {} ps", t - self.dqe_change_t, self.tm.tdqe_post_ps));
+                } else if self.st != St::Init {
                     self.viol(Rule::x_ca, None, None, "CA level unknown during CA training / CSP".into());
                 }
                 [true; 5]
@@ -613,7 +634,9 @@ impl Device {
                             lv[2 * k + 1] = Level::from_bit(self.ca_hist[b][k]);
                         }
                         let h_ready = 2 * self.ridx + 1 + 8 * self.cfg.profile.tadr_nck;
-                        self.ca_ret.push((h_ready, lv));
+                        if t >= self.cat_ready_t {
+                            self.ca_ret.push((h_ready, lv));
+                        }
                     }
                 }
                 self.ca_cnt += 1;
@@ -741,6 +764,7 @@ impl Device {
                     self.wck_lvl = None;
                     if slx2cat {
                         self.rck.async_start(true, t, crate::rck::Trig::SlxCat);
+                        self.cat_ready_t = t + self.tm.tslx_cat_ps as u64;
                         self.st = St::CaTrain;
                         self.ca_cnt = 0;
                         self.low_run = 0;
@@ -1319,6 +1343,7 @@ impl Device {
                     self.viol(Rule::state, Some(name), None, "CATE needs all banks precharged".into());
                 }
                 self.st = St::CaTrain;
+                self.cat_ready_t = t + self.tm.tcate_ps as u64;
                 self.rck.async_start(true, t, crate::rck::Trig::Cate);
                 self.ca_cnt = 0;
                 self.low_run = 0;
@@ -1384,6 +1409,18 @@ impl Device {
             }
             if mr == 9 && ((om == 0 && nm == 3) || (om == 3 && nm == 0)) {
                 self.modrck_until = c + self.tm.tmodrck;
+            }
+        }
+        if mr == 8 {
+            let (o, n) = ((old >> 5) & 3, (op >> 5) & 3);
+            if n == 1 && o != 1 {
+                self.dcc_start_c = c;
+            }
+            if n == 3 && o == 1 {
+                let lim = self.tm.tdcc;
+                if c - self.dcc_start_c < lim {
+                    self.viol(Rule::tDCC, Some(name), None, format!("DCC hold {} nCK4 after the DCC start (MR8 OP[6:5] = 01B -> 11B), tDCC = {lim} nCK4", c - self.dcc_start_c));
+                }
             }
         }
         if mr == 15 && (old ^ op) & (0b11 | 0xf00) != 0 {

@@ -65,7 +65,9 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   generated waveform at its exact times; tRCK_ST and tRCK_HS found on the waveform are not reported again when the command-time rule of the same command already fired (one fault, one report).
   `Options::rck_defect` (`+GDDR7_RCK_DEFECT=<n>` under Carcilator) builds a device whose waveform is one step beyond one limit; CHK and E2E require exactly the rule of that limit and nothing at the limit.
   Not modelled: the tRCKPST maximum (vendor, Table 88), tRCK_AON_SLX after a self refresh sleep exit with a frequency change (tSLXFC), tCAT_RCK2DQ.
-* ECC internals (the H-matrix is vendor specific), ECS scheduling, hPPR, RFM / DRFM counters, SEV2ERR / DQE_HZ / DPP / CSP feedback, ECC engine test mode, CAOSC, DCC: not modelled.
+* DCC (MR8 OP[6:5], §5.6): rule tDCC (the hold MRS at least tDCC nCK4 after the start MRS; tDCC is a vendor cell, 20 nCK4 defined here); the correction itself is analog and not simulated.
+* CA training timing (§5.2): tDQE_POST = MAX(10 ns, 10 nCK4) is a checked rule (CA must stay valid after a DQE change); tCATE / tSLX_CAT (10 ns / 20 ns, vendor cells, defined here) are device outputs: the echo of the CA samples on DQ starts only from the first sample at or after the entry + tCATE.
+* ECC internals (the H-matrix is vendor specific, §7), ECS scheduling, hPPR, RFM / DRFM counters, SEV2ERR / DQE_HZ / DPP / CSP feedback, ECC engine test mode, CAOSC: not modelled.
 * Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
 * Frequency change through sleep is possible but the nCK4 limits are resolved for the configured rate only; DVS is not modelled.
 * Info Read: every IRA is decoded per Tables 76-87. Optional features the model does not implement read "not supported"; ECS logs, hPPR resources and CAOSC counts read "nothing logged" / "no resource"

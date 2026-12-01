@@ -144,6 +144,8 @@ rules! {
     tRCKSTRT2PDE => ("tRCKSTRT2PDE", Core, "JESD239F §10 Table 150 (p.296): RCKEN + RCK_LS + 2"),
     tRCKSTOP2MR9_12 => ("tRCKSTOP2MR9_12", Feature, "JESD239F §10 Table 150 (p.296); §6.9 (p.164): RCKSTOP_LAT x tCK4 + 4 x tCK4 + tRCK2HZ(max) before an MR9 or MR12 write"),
     tRCK_ST => ("tRCK_ST", Feature, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 2: RCKEN must leave a static preamble of at least 4 nCK4 after tRCK2LZ"),
+    tDCC => ("tDCC", Feature, "JESD239F §5.6 Table 72 (p.125), Table 150 note 46 (p.307): the MRS that holds the DCC (MR8 OP6 = 1) comes at least tDCC nCK4 after the MRS that starts it (MR8 OP5 = 1)"),
+    tDQE_POST => ("tDQE_POST", Feature, "JESD239F §5.2 (p.79), Table 56 notes: in CA training the host holds CA[4:0] valid for tDQE_POST = MAX(10 ns, 10 nCK4) after DQE changes"),
     tRCK2LZ => ("tRCK2LZ", Feature, "JESD239F §6.9 Table 88 note 1 (p.170): the RCK leaves High-Z for the static levels within tRCK2LZ of the start command (vendor value, defined here)"),
     RCK_ls => ("RCK(ls)", Feature, "JESD239F §6.9 (p.168) item 2, MR9 OP2: the half-rate RCK_LS preamble lasts 2 CK4 cycles (4 RCK cycles) or is skipped"),
     tRCKPST => ("tRCKPST", Feature, "JESD239F §6.9 Table 88 (p.170) and item 6: the high-speed postamble after the last data UI is at least 2 nCK4"),
@@ -204,7 +206,7 @@ pub enum ParamUse {
 const NC_SLEEP: &str = "hibernate / sleep-exit details (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT, tSRFSLP) are not checked";
 const NC_ECS: &str = "error check and scrub (ECS) scheduling, hPPR and the per-bank refresh budget are not modelled";
 const NC_VREF: &str = "VREFCA / VREFD settling is an analog quantity";
-const NC_TRAIN: &str = "CA-training entry time, DQE post time, CAOSC and DCC are not checked";
+const NC_TRAIN: &str = "CAOSC and the CSP feedback timings are not checked";
 
 /// Classify every timing.toml parameter name; `None` = unknown (the catalogue gate fails).
 pub fn classify_param(name: &str) -> Option<ParamUse> {
@@ -237,12 +239,12 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tSLX_CAT" | "tSLXFC" | "tSLX_ECS" | "tHSLEEP" | "tSRFSLP" | "tXHP" | "tXSH" | "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" => Some(NotChecked(NC_SLEEP)),
         "tECSint" | "tECSC" | "tCSP2IRD_ECS" | "tPGM" | "tPGM_EXIT" | "tPGMPST" | "tABREF" | "tREFIPB" | "tRAASRF" => Some(NotChecked(NC_ECS)),
         "tVREFCA" | "tVREFCA2" | "tVREFD" | "tVREFD2" | "tVREFD_mode" | "tVS" => Some(NotChecked(NC_VREF)),
-        "tCATE" | "tDQE_POST" | "tCAOSCO" | "tCAOSCINT" | "tDCC" | "tCSP_ACK_PRE" | "tCSP_ACK_POST" | "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
+        "tCAOSCO" | "tCAOSCINT" | "tCSP_ACK_PRE" | "tCSP_ACK_POST" | "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
         "tINIT0" | "tINIT4" | "tVALTEMP" | "tRRF" | "tDRFM" | "tBTT" | "tCAPAR_UNKNOWN" | "tCAPAR_UNKNOWN_WR" => Some(Definition),
         "tCK4" | "tWCK" | "fWCK" | "fWCKNRZ" | "fWCKSERCK" | "fWCKHRCK" | "fWCKPGM" => Some(Definition),
         "tWCKH" | "tWCKL" | "tWCK2CA" | "tCA2CA" | "tCAPW" | "tWCK2CA_VOLT" | "tWCK2CA_TEMP" | "tRCKHnD" | "tRCKLnD" | "tRCKH" | "tRCKL" | "tWCK2RCK" | "tWCK2RCK_VOLT" | "tWCK2RCK_TEMP"
         | "tWCK2DQI" | "tDQ2DQI" | "tWCK2DQI_VOLT" | "tWCK2DQI_TEMP" => Some(Analog),
-        "tWCK2DQO" | "tDQ2DQO" | "tWCK2DQO_VOLT" | "tWCK2DQO_TEMP" | "tSEV2ERR" | "tWCK2ERRINT" | "tWCK2ERRO" | "tWCK2ERRO_VOLT" | "tWCK2ERRO_TEMP" | "tADR" | "tCAT_RCK2DQ" | "tCAT_DQ2DQ"
+        "tCATE" | "tWCK2DQO" | "tDQ2DQO" | "tWCK2DQO_VOLT" | "tWCK2DQO_TEMP" | "tSEV2ERR" | "tWCK2ERRINT" | "tWCK2ERRO" | "tWCK2ERRO_VOLT" | "tWCK2ERRO_TEMP" | "tADR" | "tCAT_RCK2DQ" | "tCAT_DQ2DQ"
         | "tDQMAPON" | "tDQMAPOFF" | "tODT_off" | "tODT_on" => Some(DeviceOutput),
         _ => None,
     }

@@ -86,6 +86,8 @@ fn main() {
     p("T_RCK2HZ", t.rck2hz);
     p("T_MODRCK", t.tmodrck);
     p("T_SLEEP", t.tsleep);
+    p("T_DCC", t.tdcc);
+    p("T_DQE_POST_PS", t.tdqe_post_ps);
     p("T_SLX", t.tslx);
     p("T_CSP_PRE", t.tcsp_pre);
     print!("{o}");

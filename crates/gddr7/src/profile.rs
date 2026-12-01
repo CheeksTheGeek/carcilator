@@ -360,6 +360,11 @@ pub struct Timings {
     pub tmodrck: i64,
     /// RCK waveform limits in ps: tRCK2LZ (max), tRCK2HZ (max), tCATE + tADR - tCK4, tSLX_CAT + tADR - tCK4, tCATX + tCSP_POST,
     /// tSLX + tCSP_PRE + tCSP_POST, tCATX.
+    /// tDCC (DCC start to hold MRS delay, nCK4), tDQE_POST = MAX(10 ns, 10 nCK4) (ps), tCATE / tSLX_CAT (ps): the first CA sample echoed on DQ in CA training.
+    pub tdcc: i64,
+    pub tdqe_post_ps: i64,
+    pub tcate_ps: i64,
+    pub tslx_cat_ps: i64,
     pub rck_lz_ps: i64,
     pub rck_hz_ps: i64,
     pub cate2rck_ps: i64,
@@ -423,6 +428,10 @@ impl Timings {
             rck2lz: r(p.rck2lz_ns),
             rck2hz: r(p.rck2hz_ns),
             tmodrck: p.tmodrck,
+            tdcc: p.tdcc,
+            tdqe_post_ps: (10_000i64).max(10 * t as i64),
+            tcate_ps: (p.tcate_ns * 1000.0).round() as i64,
+            tslx_cat_ps: (p.tslx_cat_ns * 1000.0).round() as i64,
             rck_lz_ps: (p.rck2lz_ns * 1000.0).round() as i64,
             rck_hz_ps: (p.rck2hz_ns * 1000.0).round() as i64,
             cate2rck_ps: (p.tcate_ns * 1000.0).round() as i64 + (p.tadr_nck - 1) * t as i64,

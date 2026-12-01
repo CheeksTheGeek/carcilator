@@ -151,6 +151,11 @@ impl Memory {
             Some(a) => self.cells.range((std::ops::Bound::Excluded(a), std::ops::Bound::Unbounded)).next().map(|(k, _)| *k).or_else(|| self.cells.keys().next().copied()),
         }
     }
+    /// Drop everything stored in one row of a bank (a repaired row is replaced by an empty spare row).
+    pub fn erase_row(&mut self, pc: u8, bank: u16, row: u32) {
+        self.cells.retain(|k, _| !(k.0 == pc && k.1 == bank && k.2 == row));
+        self.faults.retain(|k, _| !(k.0 == pc && k.1 == bank && k.2 == row));
+    }
     pub fn len(&self) -> usize {
         self.cells.len()
     }

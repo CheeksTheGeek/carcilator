@@ -15,12 +15,26 @@ use crate::rules::Rule;
 /// Instruction opcodes (Table 108).
 pub mod op {
     pub const BYPASS: u8 = 0x00;
+    pub const EXTEST_RX: u8 = 0x01;
+    pub const EXTEST_TX: u8 = 0x02;
     pub const HBM_RESET: u8 = 0x05;
+    pub const MBIST: u8 = 0x06;
+    pub const SOFT_REPAIR: u8 = 0x07;
+    pub const HARD_REPAIR: u8 = 0x08;
+    pub const CHANNEL_ID: u8 = 0x0b;
     pub const DEVICE_ID: u8 = 0x0e;
     pub const TEMPERATURE: u8 = 0x0f;
     pub const MODE_REGISTER_DUMP_SET: u8 = 0x10;
     pub const SOFT_LANE_REPAIR: u8 = 0x12;
     pub const HARD_LANE_REPAIR: u8 = 0x13;
+    pub const CHANNEL_DISABLE: u8 = 0x14;
+    pub const CHANNEL_TEMPERATURE: u8 = 0x15;
+    pub const WOSC_RUN: u8 = 0x16;
+    pub const WOSC_COUNT: u8 = 0x17;
+    pub const ECS_ERROR_LOG: u8 = 0x18;
+    pub const HS_REP_CAP: u8 = 0x19;
+    pub const SELF_REP: u8 = 0x1a;
+    pub const SELF_REP_RESULTS: u8 = 0x1b;
 }
 
 /// tCKTP minimum (ps) and the derived limits.
@@ -54,7 +68,27 @@ impl Wsp {
     /// The instruction in effect (unimplemented encodings are BYPASS).
     pub fn instruction(&self) -> u8 {
         match (self.wir & 0xff) as u8 {
-            o @ (op::BYPASS | op::HBM_RESET | op::DEVICE_ID | op::TEMPERATURE | op::MODE_REGISTER_DUMP_SET | op::SOFT_LANE_REPAIR | op::HARD_LANE_REPAIR) => o,
+            o @ (op::BYPASS
+            | op::EXTEST_RX
+            | op::EXTEST_TX
+            | op::HBM_RESET
+            | op::MBIST
+            | op::SOFT_REPAIR
+            | op::HARD_REPAIR
+            | op::CHANNEL_ID
+            | op::DEVICE_ID
+            | op::TEMPERATURE
+            | op::MODE_REGISTER_DUMP_SET
+            | op::SOFT_LANE_REPAIR
+            | op::HARD_LANE_REPAIR
+            | op::CHANNEL_DISABLE
+            | op::CHANNEL_TEMPERATURE
+            | op::WOSC_RUN
+            | op::WOSC_COUNT
+            | op::ECS_ERROR_LOG
+            | op::HS_REP_CAP
+            | op::SELF_REP
+            | op::SELF_REP_RESULTS) => o,
             _ => op::BYPASS,
         }
     }
@@ -72,6 +106,15 @@ impl Wsp {
             op::TEMPERATURE => 9,
             op::MODE_REGISTER_DUMP_SET => 128,
             op::SOFT_LANE_REPAIR | op::HARD_LANE_REPAIR => 40,
+            op::EXTEST_RX | op::EXTEST_TX => crate::bscan::WBR_LEN,
+            op::MBIST => crate::testregs::MBIST_LEN,
+            op::SOFT_REPAIR | op::HARD_REPAIR => 26,
+            op::CHANNEL_TEMPERATURE => 36,
+            op::WOSC_COUNT => 25,
+            op::ECS_ERROR_LOG => 216,
+            op::HS_REP_CAP => 256,
+            op::SELF_REP => 9,
+            op::SELF_REP_RESULTS => 8,
             _ => 1,
         }
     }
@@ -79,6 +122,10 @@ impl Wsp {
         self.wir_s = 0;
         self.wir = 0;
         self.wdr = vec![false];
+    }
+    /// The instruction that makes `ShiftWR` drive the boundary register outputs directly (no update stage, Table 110).
+    pub fn is_extest_tx(&self) -> bool {
+        self.instruction() == op::EXTEST_TX
     }
 }
 
@@ -110,6 +157,14 @@ impl Channel {
             if !w {
                 self.wsp.wrst_fall = Some(now);
                 self.wsp.reset();
+                self.tr.bscan_tx = false;
+                self.tr.bscan_rx = false;
+                self.tr.chan_id = false;
+                self.tr.other_instr = false;
+                // a disabled channel is enabled again by RESET_n AND WRST_n LOW (§13.5.16)
+                if p.reset_n.level() == Some(false) {
+                    self.disabled = false;
+                }
             } else {
                 if let Some(f) = self.wsp.wrst_fall {
                     let width = now - f;
@@ -173,7 +228,7 @@ impl Channel {
             return;
         }
         if cap {
-            self.wdr_capture();
+            self.wdr_capture(p);
         }
         if shift && !self.wsp.wdr.is_empty() {
             self.wsp.wdr.remove(0);
@@ -211,11 +266,26 @@ impl Channel {
         }
         self.wsp.wir = self.wsp.wir_s;
         self.wsp.wdr = vec![false; Wsp::wdr_len(self.wsp.instruction())];
+        let i = self.wsp.instruction();
+        let sel = self.wsp.selected();
+        if !matches!(i, op::BYPASS | op::DEVICE_ID | op::CHANNEL_DISABLE) && sel {
+            self.tr.other_instr = true;
+        }
+        // the boundary register takes the pins over as soon as EXTEST_x is the current instruction on a selected, enabled channel
+        self.tr.bscan_rx = i == op::EXTEST_RX && sel && !self.disabled;
+        self.tr.bscan_tx = i == op::EXTEST_TX && sel && !self.disabled;
+        if i != op::CHANNEL_ID {
+            self.tr.chan_id = false;
+        }
     }
 
-    fn wdr_capture(&mut self) {
+    fn wdr_capture(&mut self, p: &PinsIn) {
         let i = self.wsp.instruction();
         let n = Wsp::wdr_len(i);
+        if let Some(b) = self.capture_ext(i, p) {
+            self.wsp.wdr = b;
+            return;
+        }
         self.wsp.wdr = match i {
             op::DEVICE_ID => self.device_id_bits(),
             op::TEMPERATURE => bits_of(self.temp_c.clamp(0, 511) as u128, n),
@@ -235,6 +305,7 @@ impl Channel {
                 self.wsp.soft_ps = Some(self.now);
             }
             op::HARD_LANE_REPAIR => self.lane_hard = LaneRepair::from_wdr(v as u64),
+            op::MBIST | op::SOFT_REPAIR | op::HARD_REPAIR | op::CHANNEL_ID | op::CHANNEL_DISABLE | op::WOSC_RUN | op::SELF_REP => self.update_ext(i),
             op::MODE_REGISTER_DUMP_SET => {
                 for k in 0..16usize {
                     let m = (v >> (8 * k)) as u8;

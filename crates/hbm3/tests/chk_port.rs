@@ -302,3 +302,223 @@ fn data_byte_remap_table_51() {
     assert_eq!(q.dq.val >> 40 & 1, 0, "ECC3 is the broken lane");
     assert_eq!(m.map_in(&PinsIn { dq: Bits::known(1 << 40), ecc: Bits::known(0), ..PinsIn::default() }).ecc.val >> 3 & 1, 1, "DQ32+8 pin position 1 carries ECC3");
 }
+
+// ================================================================================================ the remaining instructions (§13.5, Table 108)
+impl D {
+    /// Like `wdr` for registers of any length: capture (if `cap`), shift `wv` (bit 0 first), update (if `upd`); returns the bits read.
+    fn wdr_bits(&mut self, wv: &[bool], cap: bool, upd: bool) -> Vec<bool> {
+        let len = wv.len();
+        let mut rv = vec![false; len];
+        if cap {
+            rv[0] = self.cyc(false, true, false, false, false);
+        }
+        for k in 1..=len {
+            let o = self.cyc(false, false, true, false, wv[k - 1]);
+            if cap && k < len {
+                rv[k] = o;
+            }
+        }
+        if upd {
+            self.cyc(false, false, false, true, false);
+        }
+        rv
+    }
+    fn read(&mut self, instr: u8, len: usize) -> Vec<bool> {
+        self.wir(ALL | instr as u16);
+        self.wdr_bits(&vec![false; len], true, false)
+    }
+    fn write(&mut self, instr: u8, v: u64, len: usize) {
+        self.wir(ALL | instr as u16);
+        let w: Vec<bool> = (0..len).map(|i| i < 64 && v >> i & 1 == 1).collect();
+        self.wdr_bits(&w, false, true);
+    }
+}
+
+fn val(b: &[bool], lo: usize, n: usize) -> u64 {
+    (0..n).fold(0u64, |a, i| a | (b[lo + i] as u64) << i)
+}
+
+fn d8() -> D {
+    // an 8-high stack: SID0 and SID1
+    let mut d = D::new();
+    d.p.ch.set_temperature_c(25);
+    d
+}
+
+#[test]
+fn channel_temperature_register() {
+    let mut d = d8();
+    let r = d.read(op::CHANNEL_TEMPERATURE, 36);
+    // Table 126: per SID {TEMP[7:0], VALID}; 25 C = 8'b0100_0001 (Table 126 example), unsupported SIDs read invalid and zero
+    assert_eq!(val(&r, 1, 8), 0x41);
+    assert!(r[0]);
+    assert_eq!(val(&r, 10, 8), 0x41);
+    assert!(r[9]);
+    assert_eq!(val(&r, 19, 17), 0, "SID2 / SID3 unsupported");
+    d.p.ch.set_temperature_c(127);
+    assert_eq!(val(&d.read(op::CHANNEL_TEMPERATURE, 36), 1, 8), 0xa7, "127 C");
+    d.p.ch.set_temperature_c(-40);
+    assert_eq!(val(&d.read(op::CHANNEL_TEMPERATURE, 36), 1, 8), 0x00, "-40 C");
+}
+
+#[test]
+fn wosc_run_and_count() {
+    let mut d = d8();
+    // WOSC_COUNT at reset: count 0, invalid (Table 128)
+    assert_eq!(val(&d.read(op::WOSC_COUNT, 25), 0, 25), 0);
+    d.write(op::WOSC_RUN, 1, 1);
+    d.wir(ALL | op::WOSC_COUNT as u16);
+    let a = d.wdr_bits(&vec![false; 25], true, false);
+    assert!(a[0], "valid once the oscillator has run");
+    let ca = val(&a, 1, 24);
+    assert!(ca > 0);
+    d.write(op::WOSC_RUN, 0, 1);
+    let b = d.read(op::WOSC_COUNT, 25);
+    let c = d.read(op::WOSC_COUNT, 25);
+    assert!(val(&b, 1, 24) > ca, "the count grows while it runs");
+    assert_eq!(val(&b, 1, 24), val(&c, 1, 24), "stopped: frozen");
+    // starting it again resets the count (Table 128 note 2)
+    d.write(op::WOSC_RUN, 1, 1);
+    let e = d.read(op::WOSC_COUNT, 25);
+    assert!(val(&e, 1, 24) < val(&b, 1, 24));
+}
+
+#[test]
+fn ecs_error_log_layout() {
+    let mut d = d8();
+    assert_eq!(val(&d.read(op::ECS_ERROR_LOG, 216)[..64], 0, 64), 0, "no error logged: every VALID bit 0");
+    // SID1 PC1 bank 5, row 0x1234, column 9: a UE; SID0 PC0: a CEs and then a CEm (priority: CEm over CEs)
+    d.p.ch.log_ecs_error((1, (1 << 4) | 5, 0x1234, 9), hbm3::memory::Severity::Ue);
+    d.p.ch.log_ecs_error((0, 3, 7, 1), hbm3::memory::Severity::Ces);
+    d.p.ch.log_ecs_error((0, 3, 8, 2), hbm3::memory::Severity::Cem);
+    let r = d.read(op::ECS_ERROR_LOG, 216);
+    let base = 54 + 27; // SID1, PC1
+    assert!(r[base]);
+    assert_eq!(val(&r, base + 1, 2), 0b10, "UE");
+    assert_eq!(val(&r, base + 3, 5), 9);
+    assert_eq!(val(&r, base + 8, 15), 0x1234);
+    assert_eq!(val(&r, base + 23, 4), 5);
+    assert!(r[0]);
+    assert_eq!(val(&r, 1, 2), 0b11, "CEm");
+    assert_eq!(val(&r, 8, 15), 8, "the CEm replaces the CEs");
+    assert_eq!(val(&r, 23, 4), 3);
+    assert!(!r[27] && !r[54], "SID0 PC1 and SID1 PC0 invalid");
+}
+
+#[test]
+fn hs_rep_cap_and_repairs() {
+    let mut d = d8();
+    let r = d.read(op::HS_REP_CAP, 256);
+    // SID0 / SID1: every bank "2 or more" (11b); SID2 / SID3 unsupported: 0
+    assert!((0..64).all(|i| r[i]) && (64..128).all(|i| r[i]));
+    assert!(!r[128..].iter().any(|&b| b));
+    // SOFT_REPAIR (Table 114): PC0, SID0, bank 3, row 0x55; the capacity is NOT decremented; UNDO restores; LOCK locks
+    let soft = |lock: u64, undo: u64, pc: u64, sid: u64, bk: u64, row: u64| lock << 25 | undo << 24 | pc << 23 | sid << 21 | bk << 17 | row << 1 | 1;
+    d.write(op::SOFT_REPAIR, soft(0, 0, 0, 0, 3, 0x55), 26);
+    assert_eq!(d.read(op::HS_REP_CAP, 256), r, "a soft repair does not decrement HS_REP_CAP");
+    // HARD_REPAIR (Table 115): two repairs in PC1 SID1 bank 7 use both resources: 11b -> 01b -> 00b
+    let hard = |pc: u64, sid: u64, bk: u64, row: u64| pc << 23 | sid << 21 | bk << 17 | row << 1 | 1;
+    d.write(op::HARD_REPAIR, hard(1, 1, 7, 0x10), 26);
+    let r1 = d.read(op::HS_REP_CAP, 256);
+    assert_eq!(val(&r1, 64 + 32 + 14, 2), 0b01, "one resource left");
+    d.write(op::HARD_REPAIR, hard(1, 1, 7, 0x11), 26);
+    assert_eq!(val(&d.read(op::HS_REP_CAP, 256), 64 + 32 + 14, 2), 0b00, "no resource left");
+    // START = 0 does nothing
+    d.write(op::HARD_REPAIR, hard(0, 0, 0, 1) & !1, 26);
+    assert_eq!(val(&d.read(op::HS_REP_CAP, 256), 0, 2), 0b11);
+}
+
+#[test]
+fn self_rep_registers() {
+    let mut d = d8();
+    assert_eq!(val(&d.read(op::SELF_REP, 9), 0, 2), 0, "not running (default)");
+    assert_eq!(val(&d.read(op::SELF_REP_RESULTS, 8), 0, 8), 0);
+    // REP_TYPE = 11b (self-test and auto-repair) on SID1, rate 0.5 x tREFI
+    d.write(op::SELF_REP, 0b11 << 2 | 1 << 4 | 1 << 6, 9);
+    let r = d.read(op::SELF_REP, 9);
+    assert_eq!(val(&r, 0, 2), 1, "self-test in progress");
+    assert_eq!(val(&r, 2, 2), 0b11);
+    assert_eq!(val(&r, 4, 2), 1, "SID_SELECT");
+    assert_eq!(val(&r, 6, 2), 1, "SELFR_REP_RATE");
+    // cancel while the self-test runs: SR_PROGRESS back to 00b
+    d.write(op::SELF_REP, 0, 9);
+    assert_eq!(val(&d.read(op::SELF_REP, 9), 0, 2), 0);
+    // a run left to finish (the model's self-test takes 10 us + 10 us of auto repair): Complete, results 00b (no fails)
+    d.write(op::SELF_REP, 0b11 << 2, 9);
+    for _ in 0..600 {
+        d.cyc(false, false, false, false, false);
+    }
+    assert_eq!(val(&d.read(op::SELF_REP, 9), 0, 2), 3, "complete");
+    assert_eq!(val(&d.read(op::SELF_REP_RESULTS, 8), 0, 8), 0);
+}
+
+#[test]
+fn mbist_register() {
+    let mut d = d8();
+    assert_eq!(val(&d.read(op::MBIST, 32), 0, 32), 0);
+    // START (bit 0) with scratch bits: DONE (bit 1) afterwards, no FAIL, the scratch bits kept; START reads back 0 (W)
+    d.write(op::MBIST, 1 | 0xabcd << 3, 32);
+    let r = d.read(op::MBIST, 32);
+    assert_eq!(val(&r, 0, 3), 0b010);
+    assert_eq!(val(&r, 3, 16), 0xabcd);
+}
+
+#[test]
+fn channel_id_drives_high_and_bscan_modes() {
+    let mut d = d8();
+    d.p.ch.set_temperature_c(25);
+    // EXTEST_RX captures the micro bump levels in Table 110 order: DQ0 is bit 1, DQ8 bit 13, DQ9 bit 14, DBI0 bit 11
+    d.p.at(d.t, |p| p.dq = Bits::known(1 << 9 | 1));
+    let r = d.read(op::EXTEST_RX, 122);
+    assert!(r[1] && r[14], "DQ0 (bit 1) and DQ9 (bit 14)");
+    // the idle levels of the other pins: CK_c (bit 66) and WDQS0_c / WDQS1_c (bits 18 / 90) are high, everything else low
+    let set: Vec<usize> = (0..122).filter(|&i| r[i]).collect();
+    assert_eq!(set, vec![1, 14, 18, 66, 90]);
+    // EXTEST_RX: every functional pin High-Z
+    let o = d.p.at(d.t + 1, |_| {});
+    assert!(o.misc_hiz && o.dq_oe == 0);
+    // EXTEST_TX: the shift stage drives the outputs straight away (no update stage); DQ0 = bit 1 and DBI0 = bit 11
+    d.wir(ALL | op::EXTEST_TX as u16);
+    let mut w = vec![false; 122];
+    w[1] = true;
+    w[11] = true;
+    d.wdr_bits(&w, false, false);
+    let o = d.p.at(d.t + 1, |_| {});
+    assert!(!o.misc_hiz);
+    assert_eq!(o.dq.val & 0xffff_ffff, 1);
+    assert_eq!(o.dq_oe, u64::MAX);
+    assert_eq!(o.dbi.val & 1, 1);
+    // CHANNEL_ID: ENABLE = 1 drives every TX IO high; another instruction returns them to the default state
+    d.write(op::BYPASS, 0, 1);
+    d.write(op::CHANNEL_ID, 1, 1);
+    let o = d.p.at(d.t + 1, |_| {});
+    assert_eq!(o.dq.val, u64::MAX);
+    assert_eq!(o.dq_oe, u64::MAX);
+    d.write(op::BYPASS, 0, 1);
+    let o = d.p.at(d.t + 1, |_| {});
+    assert_eq!(o.dq_oe, 0);
+}
+
+#[test]
+fn channel_disable_sequence() {
+    // allowed before the CK clock starts and with only BYPASS / DEVICE_ID loaded before
+    let mut d = d8();
+    d.read(op::DEVICE_ID, 160);
+    d.write(op::CHANNEL_DISABLE, 1, 1);
+    assert!(d.p.ch.is_disabled());
+    assert!(d.p.rules.is_empty(), "{:?}", d.p.rules);
+    // the WSO of a disabled channel drives low
+    let r = d.read(op::DEVICE_ID, 160);
+    assert!(r.iter().all(|&b| !b));
+    // RESET_n and WRST_n LOW enable it again (the reset releases the channel)
+    d.p.at(d.t, |p| {
+        p.reset_n = Bits::known(0);
+        p.wrst_n = Bits::known(0);
+    });
+    assert!(!d.p.ch.is_disabled());
+    // another instruction loaded before: reported
+    let mut d = d8();
+    d.read(op::TEMPERATURE, 9);
+    d.write(op::CHANNEL_DISABLE, 1, 1);
+    assert_eq!(d.p.rules, vec![Rule::wsp_protocol]);
+}

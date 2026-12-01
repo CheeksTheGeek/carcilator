@@ -344,7 +344,7 @@ impl Hbm3Channel {
             | ct << 59;
         io.set_output(self.o.misc, misc);
         let (rdv, rdu) = m(out.rd, 4);
-        io.set_output(self.o.misc2, rdv | rdu << 4 | (out.rd_oe & 0xf) << 8 | (out.wso.val & 1) << 12);
+        io.set_output(self.o.misc2, rdv | rdu << 4 | (out.rd_oe & 0xf) << 8 | (out.wso.val & 1) << 12 | (out.misc_hiz as u64) << 13);
         self.last_out = Some(*out);
     }
 }

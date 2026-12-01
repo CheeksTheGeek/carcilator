@@ -210,6 +210,7 @@ pub struct Channel {
     pub(crate) wsp: crate::port1500::Wsp,
     pub(crate) remap: crate::remap::Remap,
     pub(crate) lane_hard: crate::remap::LaneRepair,
+    pub(crate) tr: crate::testregs::TestRegs,
 }
 
 impl Channel {
@@ -255,6 +256,7 @@ impl Channel {
             disabled: false,
             trace: None,
             first_eval: true,
+            tr: crate::testregs::TestRegs::default(),
             wsp: crate::port1500::Wsp::new(cfg.opts.channel),
             remap: crate::remap::Remap::default(),
             lane_hard: crate::remap::LaneRepair::default(),
@@ -372,6 +374,7 @@ impl Channel {
         self.mr = ModeRegisters::reset();
         self.pcs = [Pc::new(&self.cfg), Pc::new(&self.cfg)];
         self.hist = History::default();
+        self.tr_reset();
         self.act = None;
         self.rctx = Ctx::None;
         self.col_first = None;
@@ -420,6 +423,11 @@ impl Channel {
         let prev = self.prev;
         self.watch_wsp(p);
         let wso = self.wsp.wso();
+        if let Some(mut o) = self.bscan_outputs() {
+            self.prev = Some(*p);
+            o.wso = wso;
+            return o;
+        }
         let mapped = self.remap.map_in(p);
         let p = &mapped;
         if self.disabled {
@@ -441,6 +449,9 @@ impl Channel {
         let o = self.outputs();
         let mut o = self.remap.map_out(&o);
         o.wso = wso;
+        if self.tr.chan_id {
+            o = PinsOut { wso, ..self.chan_id_outputs() };
+        }
         o
     }
 

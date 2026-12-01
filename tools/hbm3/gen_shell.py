@@ -41,7 +41,7 @@ module hbm3_core #(
   // outputs: dq value / unknown / output enable, and misc = {{cattrip, temp[1:0], derr[1:0], aerr, rdqs_c[1:0], rdqs_t[1:0], dpar_oe[1:0],
   // dpar_unk[1:0], dpar_val[1:0], sev_oe[3:0], sev_val[3:0], ecc_oe[3:0], ecc_unk[3:0], ecc_val[3:0], dbi_oe[7:0], dbi_unk[7:0], dbi_val[7:0]}}
   output [63:0] dq_v, output [63:0] dq_x, output [63:0] dq_oe, output [63:0] misc,
-  // misc2 = {{wso, rd_oe[3:0], rd_unk[3:0], rd_val[3:0]}} at bits 12, 11:8, 7:4, 3:0
+  // misc2 = {{hiz, wso, rd_oe[3:0], rd_unk[3:0], rd_val[3:0]}} at bits 13 (every output-only pin High-Z: EXTEST_RX), 12, 11:8, 7:4, 3:0
   output [63:0] misc2
 );
 endmodule
@@ -78,12 +78,12 @@ module {a.name} #(
   generate for (genvar k = 0; k < 2; k = k + 1) begin : g_dpar
     assign DPAR[k] = misc[48 + k] ? (misc[46 + k] ? 1'bx : misc[44 + k]) : 1'bz;
   end endgenerate
-  assign {{RDQS1_t, RDQS0_t}} = misc[51:50];
-  assign {{RDQS1_c, RDQS0_c}} = misc[53:52];
-  assign AERR = misc[54];
-  assign DERR = misc[56:55];
-  assign TEMP = misc[58:57];
-  assign CATTRIP = misc[59];
+  assign {{RDQS1_t, RDQS0_t}} = misc2[13] ? 2'bzz : misc[51:50];
+  assign {{RDQS1_c, RDQS0_c}} = misc2[13] ? 2'bzz : misc[53:52];
+  assign AERR = misc2[13] ? 1'bz : misc[54];
+  assign DERR = misc2[13] ? 2'bzz : misc[56:55];
+  assign TEMP = misc2[13] ? 2'bzz : misc[58:57];
+  assign CATTRIP = misc2[13] ? 1'bz : misc[59];
   generate for (genvar k = 0; k < 4; k = k + 1) begin : g_rd
     assign RD[k] = misc2[8 + k] ? (misc2[4 + k] ? 1'bx : misc2[k]) : 1'bz;
   end endgenerate

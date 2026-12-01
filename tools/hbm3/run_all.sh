@@ -78,6 +78,11 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     if build "$d" 64 -G PORT=1 -G INIT3_PS=80000000; then run_pass "6.4 Gb/s IEEE 1500 port + column lane repair C3 + DQ3" "$d"; else echo "port: BUILD FAILED (see $d.build.log)"; fail=1; fi
     d=$S/r64_port_row
     if build "$d" 64 -G PORT=2 -G INIT3_PS=80000000; then run_pass "6.4 Gb/s IEEE 1500 port + row lane repair R2 + DQ3" "$d"; else echo "port_row: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    # every other IEEE 1500 instruction of 13.5 (boundary scan EXTEST_RX / EXTEST_TX, CHANNEL_ID, CHANNEL_TEMPERATURE, WOSC, HS_REP_CAP, HARD / SOFT_REPAIR, SELF_REP, MBIST, ECS_ERROR_LOG; PORT=3 checks every expected value against the tables) and CHANNEL_DISABLE (PORT=4)
+    d=$S/r64_port3
+    if build "$d" 64 -G PORT=3 -G INIT3_PS=300000000; then run_pass "6.4 Gb/s IEEE 1500: all test instructions" "$d"; else echo "port3: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    d=$S/r64_port4
+    if build "$d" 64 -G PORT=4 -G INIT3_PS=80000000; then run_pass "6.4 Gb/s IEEE 1500: CHANNEL_DISABLE" "$d"; else echo "port4: BUILD FAILED (see $d.build.log)"; fail=1; fi
     # parity latency 0 / 1 / 3 and a different write latency
     d=$S/r72_pl
     if build "$d" 72 -f "--wpar --rpar --pl 1 --wl 8 --rl 22"; then run_pass "7.2 Gb/s PL 1, WL 8, RL 22" "$d"; else echo "pl: BUILD FAILED (see $d.build.log)"; fail=1; fi
@@ -93,5 +98,7 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
   if build "$d" 64 -G PORT=1 -G INIT3_PS=80000000; then
     for r in 201:tCKTP 202:tCKTPH 203:tCKTPL 204:tWRSTL 205:tWINIT1 206:tSLREP 207:WSP\(protocol\); do n=${r%%:*}; rule=$(echo "${r##*:}" | tr -d '\\'); run_neg "port" "$d" "$n" "$rule"; done
   else echo "negative port runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
+  d=$S/r64_port4
+  if build "$d" 64 -G PORT=4 -G INIT3_PS=80000000; then run_neg "port" "$d" 208 "WSP(protocol)"; else echo "negative port4 run: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
 exit $fail

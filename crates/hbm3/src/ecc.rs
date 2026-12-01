@@ -18,6 +18,8 @@ pub struct Ecc {
     pub errcnt: u32,
     pub log: EcsLog,
     pub(crate) scan: [Option<CellAddr>; 2],
+    /// The highest-priority error per {SID, PC} for the ECS_ERROR_LOG instruction (Table 129): index `sid * 2 + pc`.
+    pub per: [Option<(CellAddr, Severity)>; 8],
 }
 
 impl Ecc {
@@ -26,6 +28,7 @@ impl Ecc {
     }
     pub fn reset_log(&mut self) {
         self.log = EcsLog::default();
+        self.per = [None; 8];
     }
     pub(crate) fn record(&mut self, a: CellAddr, s: Severity) {
         match s {
@@ -36,6 +39,10 @@ impl Ecc {
         }
         if self.log.worst.is_none_or(|(_, w)| s >= w) {
             self.log.worst = Some((a, s));
+        }
+        let slot = ((a.1 >> 4) as usize & 3) * 2 + a.0 as usize;
+        if self.per[slot].is_none_or(|(_, w)| s >= w) {
+            self.per[slot] = Some((a, s));
         }
     }
 }

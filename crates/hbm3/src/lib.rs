@@ -14,11 +14,13 @@ pub mod memory;
 pub mod mr;
 #[cfg(feature = "mutation")]
 pub mod mutation;
+pub mod bscan;
 pub mod pins;
 pub mod port1500;
 pub mod power;
 pub mod remap;
 pub mod rules;
+pub mod testregs;
 pub mod timing;
 
 pub use config::{CheckMode, Config, ConfigError, Options, Uninit, Vendor};

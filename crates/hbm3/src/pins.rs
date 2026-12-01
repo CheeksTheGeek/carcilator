@@ -138,4 +138,6 @@ pub struct PinsOut {
     pub rd: Bits,
     pub rd_oe: u64,
     pub wso: Bits,
+    /// Every functional pin is High-Z, the output-only ones included (EXTEST_RX, §13.5.2).
+    pub misc_hiz: bool,
 }

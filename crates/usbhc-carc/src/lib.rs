@@ -237,7 +237,7 @@ impl Foreign for XhciUser {
             panic!("usbhc-carc: the controller engine returned");
         }
         // ---- drive the DMA bus
-        let req = *&self.dma.borrow().req;
+        let req = self.dma.borrow().req;
         if self.dm_gap > 0 {
             self.dm_gap -= 1;
             self.set_dm(io, None);

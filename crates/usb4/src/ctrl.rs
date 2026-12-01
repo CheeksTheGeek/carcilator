@@ -232,7 +232,7 @@ pub fn decode(t: &Tlp) -> Decoded {
             [d] => {
                 let (a, s, p, c, sn, r) = rw(*d);
                 rsvd_ok &= r == 0;
-                (Some(Body::ReadReq { addr: a, size: s, adp: p, cs: c, sn }), n == 5)
+                (Some(Body::ReadReq { addr: a, size: s, adp: p, cs: c, sn }), n == 4)
             }
             _ => (None, false),
         },
@@ -256,14 +256,14 @@ pub fn decode(t: &Tlp) -> Decoded {
             [d] => {
                 let (a, s, p, c, sn, r) = rw(*d);
                 rsvd_ok &= r == 0;
-                (Some(Body::WriteResp { addr: a, size: s, adp: p, cs: c, sn }), n == 5)
+                (Some(Body::WriteResp { addr: a, size: s, adp: p, cs: c, sn }), n == 4)
             }
             _ => (None, false),
         },
         PDF_NOTIF => match body_dws {
             [d] => {
                 rsvd_ok &= (d >> 15) & 0x7fff == 0;
-                (Some(Body::Notif { code: (*d & 0xff) as u8, info: ((d >> 8) & 0x3f) as u8, sq: (d >> 14) & 1 == 1, pg: (d >> 30) as u8 }), n == 5)
+                (Some(Body::Notif { code: (*d & 0xff) as u8, info: ((d >> 8) & 0x3f) as u8, sq: (d >> 14) & 1 == 1, pg: (d >> 30) as u8 }), n == 4)
             }
             _ => (None, false),
         },
@@ -271,14 +271,14 @@ pub fn decode(t: &Tlp) -> Decoded {
         PDF_ENH_ACK => match body_dws {
             [d] => {
                 rsvd_ok &= d >> 1 == 0;
-                (Some(Body::EnhNotifAck { sq: d & 1 == 1 }), n == 5)
+                (Some(Body::EnhNotifAck { sq: d & 1 == 1 }), n == 4)
             }
             _ => (None, false),
         },
         PDF_HOTPLUG => match body_dws {
             [d] => {
                 rsvd_ok &= (d >> 6) & 0x01ff_ffff == 0;
-                (Some(Body::HotPlug { adp: (d & 0x3f) as u8, unplug: d >> 31 == 1 }), n == 5)
+                (Some(Body::HotPlug { adp: (d & 0x3f) as u8, unplug: d >> 31 == 1 }), n == 4)
             }
             _ => (None, false),
         },

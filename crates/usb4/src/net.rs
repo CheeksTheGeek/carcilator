@@ -41,6 +41,9 @@ pub struct Domain {
     pub step: Ps,
     /// Control Packets that reached the Connection Manager through the Host Interface Adapter.
     pub cm_rx: Vec<(Ps, Tlp)>,
+    /// Every Control Packet at the boundary to the Connection Manager (`Down`: from it, `Up`: to it) and Link up / down events, for the checker.
+    pub hi_log: Vec<(Ps, Dir, Vec<u32>)>,
+    pub link_log: Vec<(Ps, usize, bool)>,
     /// Fault injection: flip these header bits (mask) of the next `n` packets sent by `(router, adapter)`.
     pub corrupt: Option<(usize, u8, u32, u32)>,
     /// Drop the next `n` packets sent by `(router, adapter)` when the HopID is `hop` (a lost packet, to exercise credit sync).
@@ -51,7 +54,7 @@ impl Domain {
     pub fn new(host: RouterSpec) -> Domain {
         let mut host = host;
         host.host = true;
-        Domain { routers: vec![Router::new(host)], links: vec![], now: 0, wire: vec![], step: US, cm_rx: vec![], corrupt: None, lose: None }
+        Domain { routers: vec![Router::new(host)], links: vec![], now: 0, wire: vec![], step: US, cm_rx: vec![], hi_log: vec![], link_log: vec![], corrupt: None, lose: None }
     }
 
     /// Plug a Device Router into Lane 0 Adapter `dfp` (an Adapter Number) of Router `parent`; returns its index. The Link reaches CL0 in both Routers.
@@ -63,7 +66,7 @@ impl Domain {
         let up = self.routers[idx].upstream;
         let lid = self.links.len();
         self.links.push(Link { down: (parent, dfp), up: (idx, up), connected: true });
-        let _ = lid;
+        self.link_log.push((self.now, lid, true));
         let now = self.now;
         self.routers[idx].link_event(up, true, now);
         self.routers[parent].link_event(dfp, true, now);
@@ -74,6 +77,7 @@ impl Domain {
     pub fn unplug(&mut self, lid: usize) {
         let l = self.links[lid];
         self.links[lid].connected = false;
+        self.link_log.push((self.now, lid, false));
         let now = self.now;
         self.routers[l.up.0].link_event(l.up.1, false, now);
         self.routers[l.down.0].link_event(l.down.1, false, now);
@@ -136,6 +140,7 @@ impl Domain {
         let up = self.routers[0].upstream;
         let _ = up;
         for t in self.routers[0].host_take() {
+            self.hi_log.push((now, Dir::Up, t.to_dws()));
             self.cm_rx.push((now, t));
         }
     }
@@ -151,6 +156,7 @@ impl Domain {
     pub fn cm_send(&mut self, c: &Ctrl) {
         let up = self.routers[0].upstream;
         let now = self.now;
+        self.hi_log.push((now, Dir::Down, c.to_tlp().to_dws()));
         self.routers[0].inject(up, c.to_tlp(), now);
     }
 
@@ -171,3 +177,33 @@ impl Domain {
 
 /// 10 ms: the Connection Manager timeout for a Control Packet within a Domain recommended by 6.4.4.
 pub const CM_TIMEOUT: Ps = 10 * MS;
+
+impl Domain {
+    /// Feed everything this Domain did to a checker, in time order.
+    pub fn replay(&self, chk: &mut crate::chk::Checker) {
+        enum E<'a> {
+            Link(usize, bool),
+            Wire(&'a Wire),
+            Hi(Dir, &'a [u32]),
+        }
+        let mut ev: Vec<(Ps, u8, E)> = vec![];
+        for (t, l, up) in &self.link_log {
+            ev.push((*t, 0, E::Link(*l, *up)));
+        }
+        for w in &self.wire {
+            ev.push((w.t, 1, E::Wire(w)));
+        }
+        for (t, d, w) in &self.hi_log {
+            ev.push((*t, 2, E::Hi(*d, w)));
+        }
+        ev.sort_by_key(|e| (e.0, e.1));
+        for (t, _, e) in ev {
+            match e {
+                E::Link(l, up) => chk.link_active(t, l, up),
+                E::Wire(w) => chk.pkt(t, w.link, w.dir, &w.dws),
+                E::Hi(d, w) => chk.hi(t, d, w),
+            }
+        }
+        chk.finish(self.now);
+    }
+}

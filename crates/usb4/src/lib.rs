@@ -12,3 +12,11 @@ pub mod tlp;
 pub mod cm;
 pub mod drom;
 pub mod net;
+pub mod chk;
+pub mod chk_proto;
+pub mod iface;
+pub mod mutation;
+pub mod rules;
+
+pub use chk::Checker;
+pub use rules::Rule;

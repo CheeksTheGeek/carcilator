@@ -55,6 +55,9 @@ pub fn check_forward(inp: &SbHeader, out: &SbHeader, input_port: u8) -> Vec<(Rul
     let lct = usize::from(inp.lct);
     let n = lct.saturating_sub(1);
     let rad_of = |h: &SbHeader| -> Vec<u8> { (0..n).map(|i| h.rad.get(i).copied().unwrap_or(0) & 15).collect() };
+    if crate::mutation::off(Rule::BranchRad.id()) {
+        return vec![];
+    }
     if out.lct != want.lct || out.lcr != want.lcr || rad_of(out) != rad_of(&want) || out.broadcast != want.broadcast || out.path != want.path {
         vec![(Rule::BranchRad, format!("forwarded header LCT {} LCR {} RAD {:?}, expected LCT {} LCR {} RAD {:?} (arrived LCR {} RAD {:?}, input port {input_port})", out.lct, out.lcr, rad_of(out), want.lct, want.lcr, rad_of(&want), inp.lcr, rad_of(inp)))]
     } else {
@@ -218,7 +221,7 @@ impl PortSink {
         let want = crate::mstvid::symbol(self.want_vc, self.n);
         if s == want {
             self.ok += 1;
-        } else if self.viol.is_empty() {
+        } else if self.viol.is_empty() && !crate::mutation::off(Rule::BranchPayload.id()) {
             self.viol.push((Rule::BranchPayload, format!("symbol {} of the stream on this port is {s:?}, stream {} has {want:?}", self.n, self.want_vc)));
         }
         self.n += 1;

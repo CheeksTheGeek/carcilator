@@ -54,7 +54,11 @@ pub fn symbol(id: u8, n: u64) -> Slot {
 /// The rules judge one received frame: every line has its framing symbols, the pixels of the stream and the VB-ID (DP-T13). The observed symbols are never indexed unchecked.
 pub fn check_frame(id: u8, s: &[Slot]) -> Vec<(Rule, String)> {
     let mut v = vec![];
-    let mut bad = |m: String| v.push((Rule::MstVideo, m));
+    let mut bad = |m: String| {
+        if !crate::mutation::off(Rule::MstVideo.id()) {
+            v.push((Rule::MstVideo, m));
+        }
+    };
     let mut i = 0;
     for y in 0..VT {
         if y < VH {

@@ -77,6 +77,74 @@ rule_enum! {
     }
 }
 
+use super::driver::DrvFault;
+use super::model::ModelFault;
+
+impl Rule {
+    /// The rule a driver defect breaks (every `DrvFault` but `None` breaks exactly one; exhaustive on purpose).
+    pub fn of_driver_fault(f: DrvFault) -> Option<Rule> {
+        use DrvFault as D;
+        Some(match f {
+            D::None => return None,
+            D::RunBeforeInit => Rule::RunBeforeInit,
+            D::WriteDuringReset => Rule::WriteWhileNotReady,
+            D::MaxSlotsEnTooBig => Rule::MaxSlotsEn,
+            D::DcbaapMisaligned => Rule::DcbaapAlign,
+            D::CrcrMisaligned => Rule::CrcrAlign,
+            D::ErstszTooBig => Rule::ErstszMax,
+            D::ErstbaFirst => Rule::ErstbaOrder,
+            D::ErstbaMisaligned => Rule::ErstbaAlign,
+            D::ErstSegSmall => Rule::ErstSegment,
+            D::ErdpAhead => Rule::ErdpPastEvents,
+            D::DoorbellTarget | D::SlotDoorbellTarget0 => Rule::DoorbellTarget,
+            D::DoorbellUnenabledSlot => Rule::DoorbellSlot,
+            D::CmdCycleBad | D::XferCycleBad => Rule::CycleBit,
+            D::LinkNoToggle => Rule::LinkToggle,
+            D::Buf64kCross => Rule::Boundary64k,
+            D::TrbLenTooBig => Rule::TrbLength,
+            D::TdSizeWrong => Rule::TdSize,
+            D::SetupNotIdt => Rule::SetupStage,
+            D::TrtWrong => Rule::TransferType,
+            D::StatusDirWrong => Rule::StatusDirection,
+            D::SetAddressOnRing => Rule::SetAddressOnRing,
+            D::AddrDevNoA1 => Rule::AddressFlags,
+            D::ConfigDropEp0 => Rule::DropFlags,
+            D::EntriesTooSmall => Rule::ContextEntries,
+            D::EpTypeWrongDir => Rule::EpTypeDirection,
+            D::EpMpsZero => Rule::EpMaxPacket,
+            D::RootPortZero => Rule::RootPort,
+            D::Ep0MpsIllegal => Rule::Ep0Mps,
+            D::InCtxMisaligned => Rule::InputCtxAlign,
+            D::SlotIdZero => Rule::SlotIdValid,
+            D::ResetEpNotHalted => Rule::ResetEpState,
+            D::SetTrDeqRunning => Rule::SetTrDeqState,
+            D::ConfigBeforeAddress => Rule::SlotStateConfig,
+            D::CrcrWhileRunning => Rule::CrcrWhileRunning,
+            D::PortscClearsUnseen => Rule::PortscChangeBits,
+            D::AddressBeforeEnable => Rule::AddressPortEnabled,
+        })
+    }
+
+    /// The rule a controller defect breaks.
+    pub fn of_model_fault(f: ModelFault) -> Option<Rule> {
+        use ModelFault as M;
+        Some(match f {
+            M::None => return None,
+            M::CmdEventPtr => Rule::CmdEventPointer,
+            M::BadCode => Rule::EventCode,
+            M::SlotIdZero => Rule::EnableSlotId,
+            M::SlotStateWrong => Rule::AddressState,
+            M::ResidualTooBig => Rule::ResidualLength,
+            M::PortIdBad => Rule::PortEventId,
+            M::DroppedStillRunning => Rule::ConfigState,
+            M::DboffMisaligned => Rule::CapOffsets,
+            M::MaxSlotsZero => Rule::CapSanity,
+            M::HaltNotRecorded => Rule::HaltState,
+            M::XferEventPtr => Rule::XferEventPointer,
+        })
+    }
+}
+
 /// A numeric limit of a rule; `name` identifies it for the mutation run, which can shift it by +1 / -1.
 pub fn lim(name: &'static str, v: i64) -> i64 {
     #[cfg(feature = "mutation")]

@@ -36,6 +36,10 @@ param.trcksp2st|param:trcksp2st
 param.rck2lz|param:rck2lz
 param.rck2hz|param:rck2hz
 param.tmodrck|param:tmodrck
+param.tdcc|param:tdcc
+param.tdqe_post_ps|param:tdqe_post_ps
+param.tcate_ps|param:tcate_ps
+param.tslx_cat_ps|param:tslx_cat_ps
 param.rck_lz_ps|param:rck_lz_ps
 param.rck_hz_ps|param:rck_hz_ps
 param.cate2rck_ps|param:cate2rck_ps

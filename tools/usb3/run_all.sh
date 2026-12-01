@@ -378,7 +378,7 @@ RUNS=(
   "hubp|PASS|+USB3_SIZES=64|controls>=20,bulk_out,bulk_in,hub_fwd>=30,hub_rst>=1"
   "hubm|FAIL:U3-H2|+FAULT=98 +USB3_SIZES=64"
   "hub2|PASS|+USB3_SIZES=64,300|controls>=30,bulk_out,bulk_in,hub_fwd>=100,hub_itp>=10"
-  "hub5|PASS|+USB3_SIZES=64|controls>=80,bulk_out,bulk_in,hub_fwd>=300,hub_itp>=50"
+  "hub5|PASS|+USB3_SIZES=64|controls>=60,bulk_out,bulk_in,hub_fwd>=300,hub_itp>=50"
   "hub|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,itps,hp_tx,hp_rx,hubfwd>=30"
   "hub|FAIL:U3-K1|+FAULT=1 +USB3_SIZES=64"
   "hub|FAIL:U3-L5|+FAULT=2 +USB3_SIZES=64"

@@ -120,6 +120,10 @@ struct Lane4 {
     ei_since: Option<u64>,
     /// The last unit of the lane was electrical idle.
     ei_now: bool,
+    cl_off_n: u32,
+    cl_off_state: u8,
+    cl_off_last: u64,
+    cl_off_bad: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -159,6 +163,7 @@ pub struct Checker {
     cl: [ClDir; 2],
     pc: [[Option<crate::comp::PatCheck>; 3]; 2],
     rc: RecChk,
+    cl4_state: [u8; 2],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -227,6 +232,10 @@ fn new_l4(l: usize) -> Lane4 {
         share: None,
         ei_since: None,
         ei_now: false,
+        cl_off_n: 0,
+        cl_off_state: 0,
+        cl_off_last: 0,
+        cl_off_bad: false,
     }
 }
 
@@ -253,6 +262,7 @@ impl Checker {
             cl: [ClDir::default(), ClDir::default()],
             pc: Default::default(),
             rc: RecChk::default(),
+            cl4_state: [0; 2],
         }
     }
 
@@ -690,6 +700,22 @@ impl Checker {
             Kind::Ei => {
                 if l == 0 {
                     self.cl_ei(d, t);
+                }
+                if self.l4[d][l].cl_off_n > 0 {
+                    // the end of a Gen 4 CLx entry run on this lane
+                    let (n, last, st, bad) = (self.l4[d][l].cl_off_n, self.l4[d][l].cl_off_last, self.l4[d][l].cl_off_state, self.l4[d][l].cl_off_bad);
+                    if n != 126 || bad {
+                        self.flag(Rule::Cl4OffCount, t, format!("dir {d} lane {l}: {n} CL_OFF Ordered Sets (126 required), CLx State {st}, fields consistent: {}", !bad));
+                    }
+                    if l == 0 {
+                        self.cl4_state[d] = st;
+                    } else if self.cl4_state[d] != 0 && self.cl4_state[d] != st {
+                        self.flag(Rule::Cl4OffCount, t, format!("dir {d}: CLx State differs between lanes"));
+                    }
+                    if t > last + TICK_G4_PS + T_TX_OFF_MAX_G4 + self.cfg.tol {
+                        self.flag(Rule::Cl4TxOff, t, format!("dir {d} lane {l}: transmitter off {} ps after the last CL_OFF (max {} ps)", t - last - TICK_G4_PS, T_TX_OFF_MAX_G4));
+                    }
+                    self.l4[d][l] = new_l4(l);
                 }
                 let g4 = &mut self.l4[d][l];
                 if g4.ei_since.is_none() {
@@ -1151,6 +1177,18 @@ impl Checker {
             Rx4::Block { syms, .. } => self.block4(d, l, t, syms),
             Rx4::BlockUncorrectable => self.flag(Rule::FecBlock4, t, "uncorrectable block".into()),
             Rx4::BadSet => self.flag(Rule::IllegalTrit, t, "bad set".into()),
+            Rx4::ClOff { state, index } => {
+                let ln = &mut self.l4[d][l];
+                if ln.cl_off_n > 0 && (ln.cl_off_state != state || index != 0) {
+                    ln.cl_off_bad = true;
+                }
+                if ln.cl_off_n == 0 {
+                    ln.cl_off_state = state;
+                    ln.cl_off_bad = index != 0;
+                }
+                ln.cl_off_n += 1;
+                ln.cl_off_last = t;
+            }
         }
     }
 

@@ -484,6 +484,8 @@ pub enum Rx4 {
     BlockUncorrectable,
     /// A Set with an illegal trit value (11b) / unparsable.
     BadSet,
+    /// A CL_OFF Ordered Set (four identical control Symbols) with its CLx State and Index fields (4.3.2.6.1); it is never part of an RS-FEC block.
+    ClOff { state: u8, index: u8 },
     /// A Set in the pre-FEC phase that is not part of a Training Sequence header alignment.
     Other,
 }
@@ -539,6 +541,10 @@ impl LaneRx4 {
                 let x = self.pre.decode(*t);
                 *t = sc.descramble(x);
             }
+            if let Some((state, index)) = cl_off_of(&s) {
+                self.blk_sets.clear();
+                return Some(Rx4::ClOff { state, index });
+            }
             if w.first {
                 self.blk_sets.clear();
             }
@@ -586,6 +592,18 @@ impl LaneRx4 {
         }
         Rx4::Block { syms, corrected: 0 }
     }
+}
+
+/// A Set of four identical CL_OFF control Symbols: `(CLx State, Index)`.
+fn cl_off_of(s: &SetTrits) -> Option<(u8, u8)> {
+    let h = &s[0..7];
+    if h[0..4] != [1, 1, 1, 2] || !(1..=2).contains(&h[4]) || h[5] * 3 + h[6] > 6 {
+        return None;
+    }
+    if (1..4).any(|k| s[7 * k..7 * k + 7] != *h) {
+        return None;
+    }
+    Some((h[4], h[5] * 3 + h[6]))
 }
 
 /// Merge the per-lane shares of a block (Set `j` of the block came from lane `j % n`) and run the RS decoder; `Err` when the decoder reports an

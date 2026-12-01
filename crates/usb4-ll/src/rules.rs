@@ -88,6 +88,14 @@ rule_enum! {
         RecoveryAbort => ("U4L-R2", "USB4 4.4.7, Table 4-73 (tRecoveryAbort)", "a Port whose Link is not in CL0 tRecoveryAbort (10 ms) after it sent ELT_Recovery drives SBTX low (Disconnect)"),
         RecoveryGen => ("U4L-R3", "USB4 4.4.7", "ELT_Recovery is sent only on a Gen 4 Link in CL0 (Gen 4 Link Recovery is not applicable to Gen 2 / Gen 3 Links)"),
 
+        // ---- H: Gen 4 low power -----------------------------------------------------------------------------------------------------------------
+        Cl4OffCount => ("U4L-H1", "USB4 4.2.1.6.2.2, 4.3.2.6.1", "a Gen 4 CLx entry sends 126 CL_OFF Ordered Sets with Index 0t and a CLx State of 1t or 2t, the same on every active transmitter, before the transmitter goes off"),
+        Cl4TxOff => ("U4L-H2", "USB4 4.2.1.6.2.2, Table 4-73 (tTxOff)", "every Gen 4 transmitter is in electrical idle within tTxOff (150 ns) after its last CL_OFF Ordered Set"),
+
+        // ---- X: Re-timer sideband ----------------------------------------------------------------------------------------------------------------
+        RetimerIndex => ("U4L-X1", "Re-Timer Specification 2.0, 4.1.1.4.1", "a Re-timer forwards a Broadcast RT Transaction to its other USB4 Port with the Index field incremented by one and the parameters unchanged, and stores the incremented Index for the receiving Port"),
+        RetimerAddressed => ("U4L-X2", "Re-Timer Specification 2.0, 4.1.1.4.2", "an Addressed RT Command with Index 0 or the Index of the receiving Port is answered and not forwarded; any other Index is forwarded unchanged without a response; a Response with Index 0 is consumed, any other is forwarded"),
+
         // ---- K: compliance -----------------------------------------------------------------------------------------------------------------------
         CompPattern => ("U4L-K1", "USB4 8.3.2.2.1 Table 8-66", "after SET_TX_COMPLIANCE the transmitter sends the pattern the Pattern field names (PRBS31 / 15 / 9 / 7, SQ2 / 4 / 32 / 128, PRBS11, PRTS7, PRTS19, STAIRS112, SQ224): every value obeys the recurrence / period of the pattern"),
     }

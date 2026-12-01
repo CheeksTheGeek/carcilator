@@ -17,6 +17,8 @@ use std::collections::VecDeque;
 mod clx;
 mod rec;
 pub use rec::Rec;
+mod clx4;
+pub use clx4::C4St;
 pub use clx::{Clx, ClxSt};
 
 /// Fault injection used by the negative tests and the fault runs (`+FAULT=n` of the testbench); each fault is local to one behaviour.
@@ -103,6 +105,10 @@ pub mod fault {
     pub const REC_NO_ABORT: u32 = 36;
     /// The Port never restarts Lane Initialization after the ELT_Recovery exchange.
     pub const REC_STALL: u32 = 37;
+    /// 125 instead of 126 CL_OFF Ordered Sets on a Gen 4 CLx entry (U4L-H1).
+    pub const CLX4_FEW_OFF: u32 = 38;
+    /// Three more RS-FEC blocks after the last CL_OFF of a Gen 4 CLx entry before the transmitters go off (U4L-H2).
+    pub const CLX4_TXOFF_LATE: u32 = 39;
 }
 
 #[derive(Clone, Debug)]
@@ -429,6 +435,10 @@ pub struct Port {
     pub rec: Option<Rec>,
     rec_restarted: bool,
     pub recoveries: u32,
+    pub c4: C4St,
+    c4_tx_done: bool,
+    pub c4_entries: u32,
+    pub c4_exits: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -503,6 +513,10 @@ impl Port {
             rec: None,
             rec_restarted: false,
             recoveries: 0,
+            c4: C4St::None,
+            c4_tx_done: false,
+            c4_entries: 0,
+            c4_exits: 0,
         };
         p.sb.idle_level = false; // Phase 1: SBTX is driven low (4.1.2.1)
         p
@@ -1332,6 +1346,11 @@ impl Port {
             Rx4::BlockUncorrectable => {
                 self.err_log.push(LlErr::Rde);
             }
+            Rx4::ClOff { state, index } => {
+                if l == 0 && index == 0 {
+                    self.clx4_rx_cl_off(state);
+                }
+            }
             _ => {}
         }
         self.eval4();
@@ -1519,6 +1538,7 @@ impl Port {
         self.note(&format!("gen4 lane {l} CL0"));
         if l + 1 == self.n_lanes() {
             self.rec_done();
+            self.clx4_done();
         }
         if self.cfg.dfp {
             self.events.push_back(LlEvent::HotPlug { lane: l as u8, upg: false });
@@ -1553,7 +1573,7 @@ impl Port {
         if !self.lane[l].tx_on {
             return Word::EI;
         }
-        if self.lane[l].tx4.q.is_empty() {
+        if self.lane[l].tx4.q.is_empty() && !matches!(self.c4, C4St::Entering { tx_sent: true, .. }) {
             self.refill4(l);
         }
         self.lane[l].tx4.q.pop_front().unwrap_or(Word::EI)
@@ -1641,6 +1661,7 @@ impl Port {
         }
         self.step_init(sbl);
         self.rec_tick();
+        self.clx4_tick(rx);
         if matches!(self.phase, Phase::Lanes) {
             self.pump_at();
         }

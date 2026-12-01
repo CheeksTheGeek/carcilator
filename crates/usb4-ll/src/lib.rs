@@ -24,6 +24,7 @@ pub mod gen4;
 pub mod lane;
 pub mod port;
 pub mod line;
+pub mod retimer;
 pub mod rs;
 pub mod rules;
 pub use rules::Rule;

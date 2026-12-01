@@ -84,7 +84,7 @@ impl Port {
         self.log.push((self.t_now, s));
     }
 
-    fn objects(&self, kind: u8) -> bool {
+    pub(super) fn objects(&self, kind: u8) -> bool {
         match kind {
             2 => self.cfg.ll.object_cl2 || !self.cfg.ll.cl2_enable,
             1 => self.cfg.ll.object_cl1 || !self.cfg.ll.cl1_enable,

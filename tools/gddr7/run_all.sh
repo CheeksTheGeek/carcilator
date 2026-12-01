@@ -171,6 +171,18 @@ if [ "${SKIP_SLEEPX:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   run_pass "sleep refinements" "$first" "$SLEEPX_ARGS"
   if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "101:tHSLEEP" "102:tXHP" "103:tXSH" "104:tSRFSLP" "105:tSLXFC" "106:tVS"; do run_feat_neg sleepx "$SLEEPX_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
 fi
+# Self Refresh with TR = H (6.14 Table 103): MRS, Info Read, FIFO data training, CATE in Self Refresh, tSRE2LDFF / tSRE2RDTR / tSRE2WRTR (+SRTR)
+SRTR_ARGS="+SRTR"
+if [ "${SKIP_SRTR:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "Self Refresh TR = H" "$first" "$SRTR_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "131:SR(TR)" "132:tSRE2LDFF" "133:tSRE2RDTR" "134:tSRE2WRTR"; do run_feat_neg srtr "$SRTR_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# FD_FLAG / postponed MR10 - MR15 / WCK frequency stability outside sleep (+FDWCK)
+FDWCK_ARGS="+FDWCK"
+if [ "${SKIP_FDWCK:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "FD_FLAG / WCK" "$first" "$FDWCK_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "121:WCK(fchange)" "122:FD_FLAG(pending)" "123:FD_FLAG(MR12)" "124:FD_FLAG(CAPAR)"; do run_feat_neg fdwck "$FDWCK_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
 # Data Path Protection (7.8): the device with dpp=1 (+DPP) in the PAM3 model and in the NRZ model; NEG 111 / 112 without the feature
 if [ "${SKIP_DPP:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   run_pass "DPP (PAM3)" "$first" "$DPP_ARGS"

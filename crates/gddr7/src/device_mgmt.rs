@@ -527,7 +527,9 @@ impl Device {
     /// The WCK frequency changed in the sleep: the timings of the new rate apply from the first measured period (the device cannot know it before the clock runs again).
     pub(super) fn retune(&mut self, period: u64) {
         self.retune_pending = false;
-        if !(100..=5000).contains(&period) || period as u32 == self.cfg.twck_ps {
+        // a period within 1/32 of the configured one (the tolerance of the WCK monitor) is the configured rate: the wave is not a perfect multiple of the nominal period
+        let cur = self.cfg.twck_ps as u64;
+        if !(100..=5000).contains(&period) || period.abs_diff(cur) <= cur / crate::mutation::lit("fchange_div", 32) as u64 {
             return;
         }
         self.cfg.twck_ps = period as u32;

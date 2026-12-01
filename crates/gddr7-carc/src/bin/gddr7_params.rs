@@ -65,6 +65,9 @@ fn main() {
     p("T_MOD", t.tmod);
     p("T_XP", t.txp);
     p("T_SR", t.tsr);
+    p("T_SRE2LDFF", t.tsre2ldff);
+    p("T_SRE2RDTR", t.tsre2rdtr);
+    p("T_SRE2WRTR", t.tsre2wrtr);
     p("T_CATX", t.tcatx);
     p("T_CSP_POST", t.tcsp_post);
     p("T_REFI", t.tref_i);

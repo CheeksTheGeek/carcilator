@@ -1635,6 +1635,8 @@ module tb;
     ca[0] = 1;
     sleepx_csp(T_CSP_PRE * 4 * tw_old + ((fc && neg_here != 105) ? T_TSLXFC_PS + 4 * tw : 0));
     mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+    row_at(cyc_no + 2, 14, 0, 0);                                                              // SRX: a Self Refresh Sleep exit returns to Self Refresh (6.15), tXS follows
+    quiet(T_RFCAB + 6);
   endtask
 
   task automatic sleepx_sequences();
@@ -1665,6 +1667,8 @@ module tb;
       ca[0] = 1;
       sleepx_csp(T_CSP_PRE * 4 * tw + T_TSLXFC_PS + 4 * tw);
       mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+      row_at(cyc_no + 2, 14, 0, 0);                                                              // SRX: a Self Refresh Sleep exit returns to Self Refresh (6.15), tXS follows
+      quiet(T_RFCAB + 6);
     end
     ird_expect(1, ird_density() | (($test$plusargs("ECS")) ? 8'h00 : 8'h18));
     say("sleep refinements done");
@@ -1806,6 +1810,8 @@ module tb;
     ird_read(24, v);
     quiet(8);
     mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+    row_at(cyc_no + 2, 14, 0, 0);                                                              // SRX: a Self Refresh Sleep exit returns to Self Refresh (6.15), tXS follows
+    quiet(T_RFCAB + 6);
   endtask
 
   task automatic ecs_sequences();
@@ -1854,6 +1860,147 @@ module tb;
     say("Auto ECS done");
   endtask
 
+
+  // ------------------------------------------------------------------------------------------------------------------ Self Refresh with TR = H (6.14 Table 103), run with +SRTR
+  // SRE with TR = H, then MRS, Info Read, FIFO data training (LDFF x 32, RDTR with the read back checked), CATE and the CA training round trip (the CSP returns the channel to Self
+  // Refresh), SRX. NEG 131 SR(TR): an MRS in a Self Refresh entered with TR = L; NEG 132 / 133 / 134: the first LDFF / RDTR / WRTR one nCK4 before tSRE2LDFF / tSRE2RDTR / tSRE2WRTR.
+  task automatic sr_enter(input bit tr);
+    close_all();
+    row_at(mx(mx(bus_c(1), mx(last_pre_c + T_RP, 0)), all_idle_c()), 12, tr ? 1 : 0, 0);
+  endtask
+
+  task automatic sr_exit(input int t0);
+    if (last_c < t0 + T_SR + 2) idle_to(t0 + T_SR + 2);
+    row_at(cyc_no + 1, 14, 0, 0);
+    e_all = mx(e_all, last_c + T_RFCAB);
+    for (int b = 0; b < 16; b++) e_act[b] = mx(e_act[b], e_all);
+    last_ref_c = cyc_no;
+    next_ref = cyc_no + T_REFI * 3 / 4;
+    quiet(T_RFCAB + 4);
+  endtask
+
+  task automatic srtr_sequences();
+    int t0, c, cs;
+    logic [10:0] pat [32];
+    logic [7:0] v;
+    int bad;
+    fresh();
+    if (neg_i == 131) begin
+      sr_enter(0); t0 = last_c;
+      mrs_at(t0 + 14, 3, MR3_OP); quiet(T_MOD + 2);
+      sr_exit(t0);
+      return;
+    end
+    if (neg_i == 132) begin
+      sr_enter(1); t0 = last_c;
+      row_at(t0 + T_SRE2LDFF - 1, 3, 0, 5); quiet(T_LTLTR + 4);
+      sr_exit(t0);
+      return;
+    end
+    if (neg_i == 133) begin
+      sr_enter(1); t0 = last_c;
+      col_at(t0 + T_SRE2RDTR - 1, 2, 0, 0); quiet(P_RL + P_DQERL + BL8 + 6);
+      sr_exit(t0);
+      return;
+    end
+    if (neg_i == 134) begin
+      sr_enter(1); t0 = last_c;
+      col_at(t0 + T_SRE2WRTR - 1, 4, 0, 0);
+      plan_burst(last_c + P_WL, rnd_data(5), 0);
+      quiet(P_WL + BL8 + P_WRCRC2ERR + 6);
+      sr_exit(t0);
+      return;
+    end
+    // the legal flow: MRS, IRD, FIFO training with the read back, CATE round trip, SRX
+    sr_enter(1); t0 = last_c;
+    mrs_at(t0 + 14, 3, MR3_OP); quiet(T_MOD + 2);
+    ird_read(1, v);
+    c = mx(t0 + T_SRE2LDFF, bus_c(2)) + 2;
+    for (int i = 0; i < 32; i++) begin
+      pat[i] = (i * 41 + 9) & 11'h7ff;
+      row_at(c, 3, i, pat[i]);
+      c = last_c + T_LTLTR;
+    end
+    c = mx(last_c + T_LTRTR, t0 + T_SRE2RDTR);
+    col_at(c, 2, 0, 0);
+    cs = last_c;
+    idle_to(cs + P_RL + P_DQERL + 4);
+    bad = 0;
+    for (int u = 0; u < NUI; u++) begin
+      logic [21:0] a, b;
+      a = logv(8 * (cs + P_RL) + u);
+      b = logv(8 * (cs + P_RL + P_DQERL) + u);
+      for (int p = 0; p < 11; p++) begin
+        logic [1:0] want, got;
+        want = NRZ ? {2{pat[u][p]}} : {pat[2*u+1][p], pat[2*u][p]};
+        got = (p == 10) ? b[21:20] : a[2*p +: 2];
+        if (got !== want) bad++;
+      end
+    end
+    chk(bad == 0, $sformatf("RDTR in Self Refresh (TR = H): %0d symbols differ from the LDFF pattern", bad));
+    quiet(P_RL + P_DQERL + BL8 + 6);
+    c = mx(bus_c(2) + 2, t0 + T_SRE2WRTR);              // WRTR (writes the FIFO) after tSRE2WRTR
+    col_at(c, 4, 0, 0);
+    plan_burst(last_c + P_WL, rnd_data(5), 0);
+    quiet(P_WL + BL8 + P_WRCRC2ERR + 6);
+    row_at(cyc_no + 2, 15, 0, 0);                       // CATE regardless of TR; the CSP after the CATX returns the channel to Self Refresh
+    ca_train_exit(160);
+    sr_exit(t0);
+    say("Self Refresh TR = H done");
+  endtask
+
+
+  // ------------------------------------------------------------------------------------------------------------------ FD_FLAG and the WCK frequency (4, 3.1 step 7, 6.17), run with +FDWCK
+  // The WCK period may deviate by tWCK / 32 (defined here) outside sleep; MR10 - MR15 writes with FD_FLAG = 0B are postponed to the next sleep (and cancelled by the old code),
+  // FD_FLAG goes to 1B only without pending changes, MR12 is written with FD_FLAG = 0B, with FD_FLAG = 1B CAPAR2ERR stays while CAPAR is on.
+  // NEG 121 WCK(fchange): one WCK period tolerance + 1 ps long; 122 FD_FLAG(pending); 123 FD_FLAG(MR12); 124 FD_FLAG(CAPAR).
+  task automatic wcyc_glitch(input logic [4:0] cav, input int extra);
+    int q, hr;
+    q = tw / 4;
+    hr = 2 * n;
+    ca = cav;
+    apply_plan(hr);
+    #(q + extra);
+    wck_t = 1; wck_c = 0;
+    rise_ps[n % 16384] = $time;
+    #(tw / 8);
+    log_h[hr % RING] = hr; log_v[hr % RING] = {DQE_LV, DQ_LV}; err_v[hr % RING] = ERR_LV;
+    #(tw / 2 - q - tw / 8);
+    apply_plan(hr + 1);
+    #(q);
+    wck_t = 0; wck_c = 1;
+    #(tw / 8);
+    log_h[(hr + 1) % RING] = hr + 1; log_v[(hr + 1) % RING] = {DQE_LV, DQ_LV}; err_v[(hr + 1) % RING] = ERR_LV;
+    #(tw - 3 * q - tw / 8);
+    n++;
+  endtask
+
+  task automatic fdwck_sequences();
+    int mr0v, tol;
+    mr0v = (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4);
+    tol = tw / 32;
+    fresh();
+    // WCK(fchange): one period tolerance (legal) or tolerance + 1 ps long (NEG 121)
+    wcyc_glitch(nopf[4:0], tol + ((neg_i == 121) ? 1 : 0));
+    wcyc(nopf[9:5]); wcyc(nopf[14:10]); wcyc(nopf[19:15]);
+    cyc_no++;
+    quiet(8);
+    if (neg_i == 121) return;
+    // FD_FLAG(pending): MR14 changed and not cancelled, then FD_FLAG = 1B (NEG 122); cancelled by writing the old code back (legal)
+    mrs_at(cyc_no + 1, 14, 12'h030); quiet(T_MOD + 2);
+    if (neg_i != 122) begin mrs_at(cyc_no + 1, 14, 12'h02f); quiet(T_MOD + 2); end
+    mrs_at(cyc_no + 1, 0, mr0v | (1 << 11)); quiet(T_MOD + 2);
+    if (neg_i == 122) return;
+    // FD_FLAG = 1B: MR12 may not be written (NEG 123), CAPAR2ERR may not change while CAPAR is on (NEG 124), the same code is no change
+    if (neg_i == 123) begin mrs_at(cyc_no + 1, 12, MR12_OP); quiet(T_MOD + 2); return; end
+    if (neg_i == 124) begin mrs_at(cyc_no + 1, 15, 1 | (4 << 8)); quiet(2 * T_MOD + 2); return; end
+    mrs_at(cyc_no + 1, 15, 1 | (3 << 8)); quiet(2 * T_MOD + 2);
+    mrs_at(cyc_no + 1, 14, 12'h030); quiet(T_MOD + 2);          // an immediate FDMR write (FD_FLAG = 1B)
+    mrs_at(cyc_no + 1, 14, 12'h02f); quiet(T_MOD + 2);
+    mrs_at(cyc_no + 1, 0, mr0v); quiet(T_MOD + 2);
+    say("FD_FLAG / WCK done");
+  endtask
+
   // ------------------------------------------------------------------------------------------------------------------ main
   initial begin
     if (!$value$plusargs("NEG=%d", neg_i)) neg_i = NEG;
@@ -1882,6 +2029,8 @@ module tb;
     if ($test$plusargs("ECCTM")) ecctm_sequences();
     if ($test$plusargs("CAOSC")) caosc_sequences();
     if ($test$plusargs("SLEEPX")) sleepx_sequences();
+    if ($test$plusargs("SRTR")) srtr_sequences();
+    if ($test$plusargs("FDWCK")) fdwck_sequences();
     if ($test$plusargs("DPP")) dpp_sequences();
     if ($test$plusargs("CSPFB")) cspfb_sequences();
     if (neg_i == 0) begin

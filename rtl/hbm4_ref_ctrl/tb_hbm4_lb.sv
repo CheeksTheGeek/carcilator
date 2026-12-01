@@ -774,7 +774,6 @@ module tb;
     if (n_err == 0 && n_derr_par == n_par && !neg_bad) $display("HBM4: PASS (%0d checks, %0d reads, %0d writes, %0d port transfers)", n_chk, n_rd, n_wr, n_port);
     else $display("HBM4: FAIL (%0d check errors, %0d DERR pulses for %0d injected parity errors)", n_err, n_derr, n_par);
     if (neg_bad) $display("HBM4: FAIL (unknown NEG id %0d)", neg);
-    $display("HBM4 BFM EXPECTED-DETECTIONS: CA_PARITY 0 DATA_PARITY %0d", n_par);
     $finish;
   end
   initial begin

@@ -643,6 +643,19 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             so_tp(&mut w, SUB_NRDY, SID_PRIME, 0, 0, false);
             w.end()
         }
+        Rule::DeferredDepth => {
+            // a deferred transaction packet (a hub is part of the topology) with Hub Depth 5
+            iso_stream_cfg(&mut w);
+            w.c.cfg.hub = true;
+            w.to_u0();
+            let s = w.seq[0];
+            w.seq[0] = (s + 1) & 7;
+            let t = Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 2, dir_in: true, nump: 0, sid: 1, ..Default::default() });
+            w.tx[0].hp(&hp_bytes(t.to_dw(), Lcw { seq: s, hub: 5, df: true, ..Default::default() }));
+            w.ack(0, s);
+            w.flush();
+            w.end()
+        }
         Rule::DeferredBit => {
             // a deferred header in a topology without a hub
             iso_stream_cfg(&mut w);

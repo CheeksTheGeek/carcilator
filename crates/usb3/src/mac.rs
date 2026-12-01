@@ -541,6 +541,8 @@ pub struct RxPkt {
     pub dl: bool,
     /// The Deferred bit of the link control word (8.3.1: set only by a hub; a deferred data packet header has no payload, 8.12.1.4.3).
     pub df: bool,
+    /// The Hub Depth field of the link control word (valid with DF).
+    pub depth: u8,
 }
 
 /// Counters the testbenches print.
@@ -581,8 +583,20 @@ pub struct Stats {
     pub bh_recoveries: u32,
 }
 
+/// The link control word bits a hub sets on a header packet it forwards (USB3 8.3, Table 8-2, 10.9.4.4.1): Deferred, Delayed, and the Hub Depth field (only valid with DF).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mark {
+    pub df: bool,
+    pub dl: bool,
+    /// The hub depth written with DF (`None`: the stand-in `df_next` value 1).
+    pub depth: Option<u8>,
+}
+
 #[derive(Clone, Debug)]
 struct Slot {
+    /// Delayed bit set by a hub (kept on the first transmission; a resend sets it anyway) and the Hub Depth field written with DF.
+    dl0: bool,
+    depth: u8,
     seq: u8,
     dw: [u32; 3],
     dpp: Option<Vec<u8>>,
@@ -696,7 +710,7 @@ pub struct Mac {
     // skp
     skp_y: u32,
     // link layer
-    tx_pending: VecDeque<(Pkt, Option<Vec<u8>>)>,
+    tx_pending: VecDeque<(Pkt, Option<Vec<u8>>, Mark)>,
     /// Route string of the downstream directed packets a downstream facing port (the host) sends: the device is behind hubs (8.9, README 7.31).
     pub tx_route: u32,
     txbuf: VecDeque<Slot>,
@@ -1024,7 +1038,12 @@ impl Mac {
     }
 
     /// Queue a header packet (and a payload for a data packet header). `false` when the queue is full.
-    pub fn send(&mut self, mut p: Pkt, dpp: Option<Vec<u8>>) -> bool {
+    pub fn send(&mut self, p: Pkt, dpp: Option<Vec<u8>>) -> bool {
+        self.send_marked(p, dpp, Mark::default())
+    }
+
+    /// `send` with the Deferred / Delayed / Hub Depth bits of a hub that forwards the packet.
+    pub fn send_marked(&mut self, mut p: Pkt, dpp: Option<Vec<u8>>, mark: Mark) -> bool {
         if self.tx_pending.len() >= 8 {
             return false;
         }
@@ -1043,7 +1062,7 @@ impl Mac {
                 _ => {}
             }
         }
-        self.tx_pending.push_back((p, dpp));
+        self.tx_pending.push_back((p, dpp, mark));
         true
     }
 
@@ -1665,7 +1684,7 @@ impl Mac {
                     self.rx_hold = true;
                     self.hold_until = self.now + self.dn_hold;
                 }
-                self.rx_q.push_back(RxPkt { pkt, class: class as u8, dpp: None, dl: p.lcw.dl, df: p.lcw.df });
+                self.rx_q.push_back(RxPkt { pkt, class: class as u8, dpp: None, dl: p.lcw.dl, df: p.lcw.df, depth: p.lcw.hub });
                 if is_dp && !p.lcw.df {
                     self.awaiting_dpp = Some((pkt, true));
                 } else if let Pkt::Lmp(_) | Pkt::Itp { .. } = pkt {
@@ -2659,7 +2678,7 @@ impl Mac {
         if self.next_tx_idx >= self.txbuf.len() {
             // the first pending packet whose credit class has a free Tx header buffer (four unacknowledged per class)
             let mut pick = None;
-            for (i, (pkt, _)) in self.tx_pending.iter().enumerate() {
+            for (i, (pkt, _, _)) in self.tx_pending.iter().enumerate() {
                 let c = self.class_of(pkt) as usize;
                 if self.txbuf.iter().filter(|s| s.class as usize == c).count() < self.ncred as usize {
                     pick = Some(i);
@@ -2667,7 +2686,7 @@ impl Mac {
                 }
             }
             let Some(i) = pick else { return false };
-            let (pkt, dpp) = self.tx_pending.remove(i).unwrap();
+            let (pkt, dpp, mark) = self.tx_pending.remove(i).unwrap();
             let class = self.class_of(&pkt);
             let mut seq = self.tx_seq;
             self.n_hp += 1;
@@ -2675,8 +2694,10 @@ impl Mac {
             if self.fault == Fault::SeqSkip(self.n_hp) {
                 seq = (seq + 1) & self.smask;
             }
-            let df = std::mem::take(&mut self.df_next);
-            self.txbuf.push_back(Slot { seq, dw: pkt.to_dw(), dpp: if df { None } else { dpp }, resent: false, sent_u0: false, class, df });
+            let stand_in = std::mem::take(&mut self.df_next);
+            let df = stand_in || mark.df;
+            let depth = if stand_in { 1 } else { mark.depth.unwrap_or(1) };
+            self.txbuf.push_back(Slot { seq, dw: pkt.to_dw(), dpp: if df { None } else { dpp }, resent: false, sent_u0: false, class, df, dl0: mark.dl, depth });
             self.tx_seq = (seq + 1) & tm;
         }
         let i = self.next_tx_idx;
@@ -2694,7 +2715,7 @@ impl Mac {
         self.txbuf[i].sent_u0 = true;
         self.next_tx_idx += 1;
         let s = self.txbuf[i].clone();
-        let lcw = Lcw { seq: s.seq, hub: u8::from(s.df), dl: s.resent, df: s.df };
+        let lcw = Lcw { seq: s.seq, hub: if s.df { s.depth } else { 0 }, dl: s.resent || s.dl0, df: s.df };
         let mut b = if self.splus() { hp_bytes_ssp(s.dw, lcw) } else { hp_bytes(s.dw, lcw) };
         if !s.resent {
             if self.fault == Fault::BadCrc16(self.n_hp) {

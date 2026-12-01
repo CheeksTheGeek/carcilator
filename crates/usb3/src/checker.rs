@@ -2203,6 +2203,12 @@ impl Checker {
             self.d[dir].seen_ok[(seq & m) as usize] = true;
         }
         let good = good && !resend;
+        if good && p.lcw.df && !self.cfg.hub && matches!(pkt, Ok(k) if !matches!(k, Pkt::Dp(_))) {
+            self.flag(Rule::DeferredBit, t0, "Deferred bit set on a transaction packet in a link with no hub (only a hub may set it, 8.3)".into());
+        }
+        if good && ((!p.lcw.df && p.lcw.hub != 0) || p.lcw.hub > 4) {
+            self.flag(Rule::DeferredDepth, t0, format!("Hub Depth {} with DF {} (valid only with DF, 0 through 4)", p.lcw.hub, u8::from(p.lcw.df)));
+        }
         if let Ok(k) = pkt {
             match k {
                 Pkt::Dp(dph) if p.lcw.df => {
@@ -2709,6 +2715,10 @@ impl Checker {
         let valid = |s: u16| (1..=SID_MAX).contains(&s);
         let st = self.sp[e];
         match (dir, t.sub) {
+            (1, SUB_ACK) if self.pkt_df => {
+                // a hub sends a copy of the host's deferred ACK back to the host (10.9.4.4.1): the device took it as ACK(Deferred), so the pipe is Idle (the device sends no NRDY(Prime))
+                self.sp[e] = Sps::Idle;
+            }
             (0, SUB_ACK) if self.pkt_df => {
                 // ACK(Deferred) (8.12.1.4.2.1, .4, .5, .10): Disabled / Idle / Start Stream -> Deferred Prime Pipe -> Idle, Burst End -> Idle; not defined in Move Data
                 match st {

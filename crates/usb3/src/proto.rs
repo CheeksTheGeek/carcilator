@@ -253,6 +253,8 @@ pub struct Device {
     pub sp_deferred: u32,
     pub sp_bursts: u32,
     pub sp_retries: u32,
+    /// Header packets received with the Delayed bit set.
+    pub dl_rx: u32,
     iso_n: u32,
     /// Isochronous IN: data packets per service interval (default 2; more than two take several ACK TPs of at most bMaxBurst + 1 packets, 8.12.6.1) and the sequence number of
     /// the next ACK TP of the interval in progress (0 when a new interval starts).
@@ -339,6 +341,7 @@ impl Device {
             sp_deferred: 0,
             sp_bursts: 0,
             sp_retries: 0,
+            dl_rx: 0,
             iso_n: 0,
             iso_pkts: 2,
             iso_next: 0,
@@ -475,6 +478,9 @@ impl Device {
 
     fn handle(&mut self, p: RxPkt) {
         self.rx_df = p.df;
+        if p.dl {
+            self.dl_rx += 1;
+        }
         match p.pkt {
             Pkt::Lmp(l) => {
                 if l.sub == LMP_PORT_CFG {
@@ -1105,6 +1111,9 @@ pub struct HostStats {
     pub sin_bursts: u32,
     pub sin_retries: u32,
     pub sin_deferred: u32,
+    /// Deferred header packets that arrived from a hub (DF set) and the Hub Depth of the last one.
+    pub deferred_rx: u32,
+    pub df_depth: u8,
 }
 
 /// Host side of a stream OUT job (Host OUT Stream Protocol, 8.12.1.4.6 read as far as the device's view needs it).
@@ -1451,6 +1460,10 @@ impl Host {
     }
 
     fn on_rx(&mut self, p: RxPkt) {
+        if p.df {
+            self.stats.deferred_rx += 1;
+            self.stats.df_depth = p.depth;
+        }
         match p.pkt {
             Pkt::Lmp(l) => {
                 if l.sub == LMP_PTM {
@@ -1520,7 +1533,7 @@ impl Host {
                 (SUB_ACK, CtlSt::Status) => {
                     let (s, req) = (*setup, setup[1]);
                     let rxd = std::mem::take(rx);
-                    if (s[0] == 0x80 && req == 6) || (s[0] == 0xc0 && (req == 0x52 || req == 0x54)) {
+                    if (s[0] == 0x80 && req == 6) || (s[0] == 0xc0 && (req == 0x52 || req == 0x54)) || s[0] & 0xe0 == 0xa0 {
                         self.stats.got_descriptor = rxd;
                     }
                     if s[0] == 0x00 && req == 5 {
@@ -1577,7 +1590,7 @@ impl Host {
             },
             Some(Cur::StreamsBurst(j)) if t.ep == EP_STREAM && t.dir_in => match (t.sub, j.ph) {
                 (SUB_NRDY, SbPh::Prime) if t.sid == SID_PRIME => j.ph = SbPh::Erdy,
-                (SUB_ERDY, SbPh::Erdy) if t.nump > 0 && t.sid == j.sid => {
+                (SUB_ERDY, SbPh::Erdy | SbPh::Prime) if t.nump > 0 && t.sid == j.sid => {
                     self.stats.erdy += 1;
                     j.ph = SbPh::Data;
                     j.left = j.burst;

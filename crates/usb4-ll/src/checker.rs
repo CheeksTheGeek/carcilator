@@ -85,6 +85,8 @@ struct Lane23 {
     data_first_bytes: Vec<u8>,
     last_kind: Option<Kind>,
     wake: bool,
+    /// The lane saw LFPS before this sequence (a CLx exit): TS2 may follow SLOS1 directly (CL0s exit, 4.2.1.6.5.1.1 step 4).
+    after_lfps: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -170,6 +172,7 @@ fn new_l23(l: usize) -> Lane23 {
         data_first_bytes: Vec::new(),
         last_kind: None,
         wake: false,
+        after_lfps: false,
     }
 }
 
@@ -568,7 +571,11 @@ impl Checker {
                 let _ = gn;
                 self.lane_idle(d, l, t);
             }
-            Kind::Lfps => self.lane4_lfps(d, l, t, w),
+            Kind::Lfps => {
+                self.lane_idle(d, l, t);
+                self.l23[d][l].after_lfps = true;
+                self.lane4_lfps(d, l, t, w)
+            }
             Kind::Set => {
                 if matches!(gn, Some(Gen::G2) | Some(Gen::G3)) {
                     self.flag(Rule::UnitKind, t, format!("dir {d} lane {l}: Gen 4 Set at {gn:?}"));
@@ -607,8 +614,20 @@ impl Checker {
         }
     }
 
+    /// Electrical idle or LFPS on a lane ends whatever sequence ran there: a new Training (or CLx exit) starts from a clean slate.
     fn lane_idle(&mut self, d: usize, l: usize, t: u64) {
-        let _ = (d, l, t);
+        let ln = &mut self.l23[d][l];
+        if ln.mode != 0 || ln.active {
+            let g = ln.gn.unwrap_or(Gen::G3);
+            if std::env::var_os("U4L_DBG").is_some() {
+                eprintln!("lane_idle reset d={d} l={l} t={t} mode={}", ln.mode);
+            }
+            *ln = new_l23(l);
+            ln.after_lfps = false;
+            ln.gn = Some(g);
+            ln.rx = LaneRx23::new(g);
+            ln.slos_len = if g == Gen::G2 { 32 } else { 16 };
+        }
     }
 
     // ---- Gen 2 / Gen 3 ------------------------------------------------------------------------------------------------------------------------
@@ -653,10 +672,10 @@ impl Checker {
                 return;
             }
             let want = self.d[d].bcast_params.map_or(true, |(b2, _)| b2 & 4 != 0);
-            let ln = &self.l23[d][l];
-            let ok = ln.mode == 2 && ln.slos_n == Some(ln.slos_len - 1) && ln.slos2_full >= 1 && !ln.fec_started;
+            let ln = self.l23[d][l].clone();
+            let ok = ((ln.mode == 2 && ln.slos2_full >= 1) || (ln.mode == 1 && ln.after_lfps && ln.slos1_full >= 1)) && ln.slos_n == Some(ln.slos_len - 1) && !ln.fec_started;
             if !ok || !want {
-                self.flag(Rule::FecStart23, t, format!("dir {d} lane {l}: START_RS_FEC out of place (after SLOS2: {ok}, FEC enabled: {want})"));
+                self.flag(Rule::FecStart23, t, format!("dir {d} lane {l}: START_RS_FEC out of place (after SLOS2: {ok}, FEC enabled: {want}, mode {} n {:?} full {} started {})", ln.mode, ln.slos_n, ln.slos2_full, ln.fec_started));
             }
             self.l23[d][l].fec_started = true;
             self.l23[d][l].rx.push(w);
@@ -669,6 +688,9 @@ impl Checker {
     }
 
     fn item23(&mut self, d: usize, l: usize, t: u64, it: Rx23) {
+        if std::env::var_os("U4L_DBG2").is_some() && d == 0 && l == 1 && t > 1_815_000_000 && t < 1_822_000_000 && !matches!(it, Rx23::Ts(_) | Rx23::Slos { .. }) {
+            eprintln!("item d={d} l={l} t={t} {:?}", match &it { Rx23::Data(b) => format!("Data {:02x?}", &b[..4.min(b.len())]), x => format!("{x:?}") });
+        }
         let g = self.l23[d][l].gn.unwrap_or(Gen::G3);
         let (n_ts1, n_ts2) = if g == Gen::G2 { (32u32, 16u32) } else { (16, 8) };
         match it {
@@ -715,6 +737,13 @@ impl Checker {
                 let raw = self.l23[d][l].rx.last_ts_raw.swap_bytes();
                 if ts.lane as usize != l || ts.lbt != ts.lbt2 || (raw >> 29) & 7 != 0 {
                     self.flag(Rule::TsFields, t, format!("dir {d} lane {l}: TS fields lane {} lbt {} lbt2 {} rsvd {}", ts.lane, ts.lbt, ts.lbt2, (raw >> 29) & 7));
+                }
+                if ts.lbt == 1 {
+                    // Lane Bonding: after the de-skew Ordered Set(s) the lane seeds are used (4.3.1.5 item 3)
+                    let rx = &mut self.l23[d][l].rx;
+                    rx.deskew_seed = Some(if l == 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 });
+                    rx.deskew_need = if g == Gen::G3 { 2 } else { 1 };
+                    rx.deskew_cnt = 0;
                 }
                 self.ts_item(d, l, t, ts.two, ts.lbt, n_ts1, n_ts2);
             }
@@ -766,10 +795,11 @@ impl Checker {
                     ln.data_first_bytes = b.clone();
                     let sym_two = self.l23.iter().all(|_| true) && self.d[d].bcast_params.map_or(false, |(_, b3)| b3 & 3 == 3);
                     let _ = sym_two;
-                    if self.cfg.tl_idle_only && self.l23[d][l].deskew_seen == 0 {
-                        let ok = b.chunks(4).all(|c| c == IDLE_PACKET || c.len() < 4);
+                    if self.cfg.tl_idle_only {
+                        let sym = self.l23[d][l].deskew_seen > 0;
+                        let ok = if sym { b.iter().enumerate().all(|(i, &x)| x == IDLE_PACKET[(2 * i + l) % 4]) } else { b.chunks(4).all(|c| c == IDLE_PACKET || c.len() < 4) };
                         if !ok {
-                            self.flag(Rule::StartOfData23, t, format!("dir {d} lane {l}: first Data Symbol {:02x?}", &b[..b.len().min(8)]));
+                            self.flag(Rule::StartOfData23, t, format!("dir {d} lane {l}: first Data Symbol {:02x?} (deskew seen {}, sym {sym})", &b[..b.len().min(8)], self.l23[d][l].deskew_seen));
                         }
                     }
                 }
@@ -828,7 +858,7 @@ impl Checker {
                     if c < n_ts1 {
                         self.flag(Rule::TrainTs1Count, t, format!("dir {d} lane {l}: TS2 after {c} TS1 (need {n_ts1})"));
                     }
-                } else if prev == 2 || prev == 1 || prev == 0 {
+                } else if prev == 2 || (prev == 1 && !self.l23[d][l].after_lfps) || prev == 0 {
                     self.flag(Rule::TrainOrder, t, format!("dir {d} lane {l}: TS2 after mode {prev}"));
                 }
                 let ln = &mut self.l23[d][l];
@@ -874,7 +904,7 @@ impl Checker {
             ln.lfps_level = lvl;
         }
         self.l4[d][l].last_lfps_t = t;
-        if l != 0 {
+        if l != 0 && self.gnr[d] == Some(Gen::G4) {
             // only Lane 0 sends LFPS in Lane Initialization (4.1.2.4 step 4b)
             self.flag(Rule::InitLfpsHandshake, t, format!("dir {d}: LFPS on lane {l}"));
         }

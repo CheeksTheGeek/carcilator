@@ -5,7 +5,7 @@
 //!
 //! Time contract (as `periph`): `step(t_ps, rx_pins) -> tx_pins` is called once per `lclk` and the result depends on the pins and on `t`.
 
-use crate::enc23::{Os, Ts};
+use crate::enc23::{self, Os, Ts};
 use crate::gen4::{self, Ctl, TsKind};
 use crate::lane::*;
 use crate::line::*;
@@ -13,6 +13,9 @@ use crate::sb::{self, lc, EltKind, LtKind, SbRegs, Txn};
 use crate::sbp::{SbEv, SbPort};
 use crate::t::*;
 use std::collections::VecDeque;
+
+mod clx;
+pub use clx::{Clx, ClxSt};
 
 /// Fault injection used by the negative tests and the fault runs (`+FAULT=n` of the testbench); each fault is local to one behaviour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -51,6 +54,10 @@ pub struct Cfg {
     pub ll: LlConfig,
     pub retimers: u8,
     pub fault: u32,
+    /// CL0 residency after which this Port requests a CLx state (None: never; defined here, the Connection Manager / Transport Layer decide in a real Router).
+    pub clx_delay: Option<u64>,
+    /// Time in a low power state after which this Port initiates the exit (None: only in answer to the partner).
+    pub clx_exit_delay: Option<u64>,
 }
 
 impl Default for Cfg {
@@ -77,6 +84,8 @@ impl Default for Cfg {
             ll: LlConfig::default(),
             retimers: 0,
             fault: 0,
+            clx_delay: None,
+            clx_exit_delay: None,
         }
     }
 }
@@ -328,6 +337,10 @@ pub struct Port {
     was_bonding: bool,
     t_bond: u64,
     p3_at: Option<u64>,
+    pub clx: Clx,
+    clx_lfps_seen_t: u64,
+    clx_rx_enable_at: Option<u64>,
+    clx_rx_off: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -391,6 +404,10 @@ impl Port {
             was_bonding: false,
             t_bond: 0,
             p3_at: None,
+            clx: Clx::new(),
+            clx_lfps_seen_t: 0,
+            clx_rx_enable_at: None,
+            clx_rx_off: false,
         };
         p.sb.idle_level = false; // Phase 1: SBTX is driven low (4.1.2.1)
         p
@@ -904,6 +921,8 @@ self.lane[l].lat = [0; 8];
     }
 
     fn on_rx23(&mut self, l: usize, it: Rx23) {
+        let it_copy = it.clone();
+        self.clx_on_item23(l, &it);
         let a = &mut self.lane[l];
         let r = &mut a.run;
         // run counters: 0 any SLOS, 1 unused, 2 SLOS2, 3 SLOS1, 4 TS1, 5 TS2
@@ -949,7 +968,7 @@ self.lane[l].lat = [0; 8];
             _ => {}
         }
         // CL0: two SLOS in a row start Training (4.2.1.4); three TS1 in a row start Lane Bonding (4.2.1.5)
-        if self.lane[l].st == AdapterState::Cl0 {
+        if self.lane[l].st == AdapterState::Cl0 && self.clx.x0s == 0 {
             if self.lane[l].run[0] >= 2 {
                 let two = self.lane[l].run[2] >= 2;
                 self.go_lock1(l);
@@ -959,6 +978,9 @@ self.lane[l].lat = [0; 8];
             } else if self.lane[l].run[4] >= 3 && self.lanes_en() == 2 && self.dec.bonding && !self.bonded && !self.was_bonding {
                 self.begin_bonding();
             }
+        }
+        if self.clx.x0s != 0 {
+            self.clx_x0s_on_item(l, &it_copy);
         }
         self.eval23(l);
     }
@@ -989,6 +1011,12 @@ a.lat = [0; 8];
 
     /// Fill the transmit queue of Gen 2 / Gen 3 lane `l` with the next unit of the current sub-state.
     fn refill23(&mut self, l: usize) {
+        if self.clx.x0s != 0 && self.clx_x0s_refill(l) {
+            return;
+        }
+        if self.clx.st != ClxSt::None && !matches!(self.clx.st, ClxSt::Low { .. }) && self.clx_refill23(l) {
+            return;
+        }
         let g = self.gn;
         let (st, sub) = (self.lane[l].st, self.lane[l].sub);
         let lbt = self.bonding_target(l);
@@ -1014,7 +1042,7 @@ a.lat = [0; 8];
                 self.lane[l].tx23.ts(Ts::new(true, lbt, l as u8));
                 self.lane[l].sent += 1;
             }
-            (AdapterState::Cl0, _) => {
+            (AdapterState::Cl0, _) | (AdapterState::Cl0s, _) => {
                 if self.was_bonding && !self.bonded {
                     // keep sending TS2 until the other Adapter is in CL0 as well (4.2.1.5)
                     self.lane[l].tx23.ts(Ts::new(true, 1, l as u8));
@@ -1022,15 +1050,17 @@ a.lat = [0; 8];
                 }
                 let sym = self.lane[l].tx23.data_bytes();
                 let bonded = self.bonded && self.lanes_en() == 2;
-                if bonded && !self.lane[l].deskew_sent {
-                    // the De-skew Ordered Set (twice at Gen 3) is the first thing after the last TS2 (4.4.4)
+                if bonded && !self.lane[0].deskew_sent {
+                    // the De-skew Ordered Set (twice at Gen 3) is the first thing after the last TS2 on both lanes at once (4.4.4); new lane seeds follow it
                     let times = if g == Gen::G3 { 2 } else { 1 };
-                    for _ in 0..times {
-                        self.lane[l].tx23.os(Os::Deskew);
+                    for k in 0..2 {
+                        for _ in 0..times {
+                            self.lane[k].tx23.os(Os::Deskew);
+                        }
+                        self.lane[k].deskew_sent = true;
+                        let seed = if k == 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 };
+                        self.lane[k].tx23.load_seed(seed);
                     }
-                    self.lane[l].deskew_sent = true;
-                    let seed = if l == 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 };
-                    self.lane[l].tx23.load_seed(seed);
                     return;
                 }
                 if bonded {
@@ -1057,11 +1087,18 @@ a.lat = [0; 8];
                 self.on_rx23(l, it);
             }
         }
-        if !self.lane[l].tx_on {
-            return Word::EI;
+        let exiting = matches!(self.clx.st, ClxSt::ExitLfps { .. } | ClxSt::ExitIdle { .. } | ClxSt::RespLfps { .. });
+        if !self.lane[l].tx_on && !exiting {
+            // words already queued (the padding of the last RS-FEC block) still go out before the transmitter idles (within tTxOff)
+            return self.lane[l].tx23.q.pop_front().unwrap_or(Word::EI);
         }
-        if self.lane[l].tx23.q.is_empty() {
-            self.refill23(l);
+        // with RS-FEC a block is only released when its 12th Symbol is in: keep producing until a unit is ready
+        let mut guard = 0;
+        let pair = self.bonded && self.lanes_en() == 2 && self.lane[0].st == AdapterState::Cl0 && self.lane[1].st == AdapterState::Cl0 && self.clx.st == ClxSt::None && self.clx.x0s == 0;
+        while self.lane[l].tx23.q.is_empty() && guard < 2 * enc23::FEC_SYMS + 2 {
+            // a bonded pair is produced together by lane 0 (the byte stream alternates between the lanes, 4.3.1.1)
+            self.refill23(if pair { 0 } else { l });
+            guard += 1;
         }
         self.lane[l].tx23.q.pop_front().unwrap_or(Word::EI)
     }
@@ -1445,6 +1482,7 @@ impl Port {
             if self.gn != Gen::G4 {
                 self.merge_rx();
                 self.bonding_trigger();
+                self.clx_step(rx);
             }
         }
         out.ssc = self.ssc;
@@ -1461,6 +1499,28 @@ impl Port {
             // Lane Bonding did not complete within tBonding: disconnect (4.2.2.2)
             self.note("tBonding expired");
             self.disconnect();
+        }
+    }
+
+    fn clx_step(&mut self, rx: &Pins) {
+        let now = self.t_now;
+        if self.lane[0].st == AdapterState::Cl0 {
+            self.clx_tick();
+        }
+        if matches!(self.clx.st, ClxSt::Low { .. } | ClxSt::ExitLfps { .. } | ClxSt::RespWarm { .. } | ClxSt::RespLfps { .. } | ClxSt::ExitIdle { .. }) || (self.clx.x0s == 0 && false) {
+            self.clx_low_tick(rx);
+        }
+        if self.clx.x0s == 5 && now >= self.clx.x0s_t {
+            self.clx.x0s = 2;
+            self.clx.x0s_sent = 0;
+        }
+        if let Some(at) = self.clx_rx_enable_at {
+            if now >= at {
+                for l in 0..self.lanes_en() {
+                    self.lane[l].rx_on = true;
+                }
+                self.clx_rx_enable_at = None;
+            }
         }
     }
 

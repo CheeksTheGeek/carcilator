@@ -354,6 +354,28 @@ pub fn source_cap_order(p: &[Pdo]) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The ECN rules of a Source_Capabilities message (R3.3 Table 3-1 notes, 6.4.1.3.10): an SPR AVS APDO is offered whenever a PPS APDO is, only together with the 15 V fixed PDO, and
+/// its Maximum Current fields equal the Maximum Current of the 15 V and 20 V fixed PDOs (the 20 V field is 0 when the Source has no 20 V fixed PDO). `Err` names the violation.
+pub fn source_cap_ecn(p: &[Pdo]) -> Result<(), &'static str> {
+    let fixed = |mv: u32| p.iter().find_map(|x| if let Pdo::Fixed { mv50, ma10, .. } = x { (u32::from(*mv50) * 50 == mv).then_some(*ma10) } else { None });
+    let has_pps = p.iter().any(|x| matches!(x, Pdo::Pps { .. }));
+    let avs = p.iter().find_map(|x| if let Pdo::SprAvs { ma10_15v, ma10_20v, .. } = x { Some((*ma10_15v, *ma10_20v)) } else { None });
+    if has_pps && avs.is_none() {
+        return Err("a PPS APDO without the SPR AVS APDO (required for a non-EPS Source that supports PPS)");
+    }
+    if let Some((a15, a20)) = avs {
+        let Some(f15) = fixed(15000) else { return Err("an SPR AVS APDO without the 15 V fixed PDO") };
+        if a15 != f15 {
+            return Err("SPR AVS Maximum Current 15 V differs from the 15 V fixed PDO");
+        }
+        let want20 = fixed(20000).unwrap_or(0);
+        if a20 != want20 {
+            return Err("SPR AVS Maximum Current 20 V differs from the 20 V fixed PDO (0 without one)");
+        }
+    }
+    Ok(())
+}
+
 // ---- request data objects ----------------------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

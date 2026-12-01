@@ -384,6 +384,43 @@ pub fn neg_caps_content() -> BTreeSet<Rule> {
     t.rules()
 }
 
+fn avs_pdos(a15: u16, a20: u16, pps: bool, fixed15: bool) -> Vec<usbpd::msg::Pdo> {
+    use usbpd::msg::Pdo;
+    let mut v = vec![Pdo::fixed(5000, 3000), Pdo::fixed(9000, 3000)];
+    if fixed15 {
+        v.push(Pdo::fixed(15000, 3000));
+    }
+    v.push(Pdo::fixed(20000, 3250));
+    v.push(Pdo::SprAvs { peak: 0, ma10_15v: a15, ma10_20v: a20 });
+    if pps {
+        v.push(Pdo::Pps { limited: false, max_mv100: 210, min_mv100: 33, ma50: 60 });
+    }
+    v
+}
+
+fn avs_case(p: Vec<usbpd::msg::Pdo>) -> BTreeSet<Rule> {
+    Setup { src_pdos: Some(p), ..Setup::src(vec![], 1500) }.trace_raw().rules()
+}
+
+#[test]
+fn caps_content_ecn_rules() {
+    // the AVS APDO fields equal the fixed PDOs' currents; a PPS APDO needs the AVS APDO; the AVS APDO needs the 15 V PDO
+    assert!(avs_case(avs_pdos(300, 325, true, true)).is_empty());
+    assert_eq!(avs_case(avs_pdos(299, 325, true, true)), set(&[Rule::CapsContent]));
+    assert_eq!(avs_case(avs_pdos(300, 0, true, true)), set(&[Rule::CapsContent]));
+    assert_eq!(avs_case(avs_pdos(300, 325, true, false)), set(&[Rule::CapsContent, Rule::CapsContent]));
+    let mut no_avs = avs_pdos(300, 325, true, true);
+    no_avs.remove(4);
+    assert_eq!(avs_case(no_avs), set(&[Rule::CapsContent]));
+    // the deprecated SPR AVS Sink APDO in Sink_Capabilities
+    let mut t = src_misc();
+    let g = dut(&t, 0, is_dat(dat::SINK_CAP));
+    t.edit(g, |m| {
+        m.objs[2] = usbpd::msg::Pdo::SprAvs { peak: 0, ma10_15v: 300, ma10_20v: 300 }.to_u32();
+    });
+    assert_eq!(t.rules(), set(&[Rule::CapsContent]));
+}
+
 pub fn neg_caps_content_invalid_pdo() -> BTreeSet<Rule> {
     let mut t = src_nego();
     let c = dut(&t, 0, is_dat(dat::SOURCE_CAP));

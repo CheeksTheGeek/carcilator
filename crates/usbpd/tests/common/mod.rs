@@ -52,17 +52,18 @@ pub struct Setup {
     pub lp_faults: Vec<Fault>,
     pub dut_faults: Vec<Fault>,
     pub unplug_at: Option<u64>,
+    pub src_pdos: Option<Vec<usbpd::msg::Pdo>>,
 }
 
 impl Setup {
     pub fn src(lp_script: Vec<(u64, Act)>, ms: u64) -> Setup {
-        Setup { dut: PortRole::Source, lp: PortRole::Sink, class: Class::Source, dut_script: vec![], lp_script, epr: false, ms, seed: 1, lp_faults: vec![], dut_faults: vec![], unplug_at: None }
+        Setup { dut: PortRole::Source, lp: PortRole::Sink, class: Class::Source, dut_script: vec![], lp_script, epr: false, ms, seed: 1, lp_faults: vec![], dut_faults: vec![], unplug_at: None, src_pdos: None }
     }
     pub fn snk(lp_script: Vec<(u64, Act)>, dut_script: Vec<(u64, Act)>, ms: u64) -> Setup {
-        Setup { dut: PortRole::Sink, lp: PortRole::Source, class: Class::Sink, dut_script, lp_script, epr: false, ms, seed: 2, lp_faults: vec![], dut_faults: vec![], unplug_at: None }
+        Setup { dut: PortRole::Sink, lp: PortRole::Source, class: Class::Sink, dut_script, lp_script, epr: false, ms, seed: 2, lp_faults: vec![], dut_faults: vec![], unplug_at: None, src_pdos: None }
     }
     pub fn drp(lp_script: Vec<(u64, Act)>, dut_script: Vec<(u64, Act)>, ms: u64) -> Setup {
-        Setup { dut: PortRole::Drp, lp: PortRole::Drp, class: Class::Drp, dut_script, lp_script, epr: false, ms, seed: 3, lp_faults: vec![], dut_faults: vec![], unplug_at: None }
+        Setup { dut: PortRole::Drp, lp: PortRole::Drp, class: Class::Drp, dut_script, lp_script, epr: false, ms, seed: 3, lp_faults: vec![], dut_faults: vec![], unplug_at: None, src_pdos: None }
     }
     pub fn sim(&self) -> PdSim {
         let mut a = NodeCfg::new(self.dut, self.seed);
@@ -72,6 +73,9 @@ impl Setup {
         a.epr = self.epr;
         b.epr = self.epr;
         a.faults = self.dut_faults.clone();
+        if let Some(p) = &self.src_pdos {
+            a.src_pdos = p.clone();
+        }
         b.faults = self.lp_faults.clone();
         if self.dut == PortRole::Drp && self.lp == PortRole::Drp {
             a.tc.timers.drp = 61 * MS;

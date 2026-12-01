@@ -407,6 +407,15 @@ impl Checker {
         if m.hdr.is_data() {
             match ty {
                 dat::SOURCE_CAP => self.dut_source_cap(idx, f),
+                dat::SINK_CAP => {
+                    // the SPR AVS Sink APDO is deprecated (PD-ECN SPR Sink AVS deprecation)
+                    let pdos: Vec<Pdo> = m.objs.iter().map(|&o| Pdo::from_u32(o)).collect();
+                    if pdos.iter().any(|p| matches!(p, Pdo::SprAvs { .. })) {
+                        self.flag(Rule::CapsContent, f.start, "an SPR AVS APDO in Sink_Capabilities (deprecated)");
+                    } else if let Some(w) = pdos.iter().find_map(|p| p.valid().err()) {
+                        self.flag(Rule::CapsContent, f.start, w);
+                    }
+                }
                 dat::REQUEST | dat::EPR_REQUEST => self.dut_request(idx, f),
                 dat::EPR_MODE => self.dut_epr_mode(idx, f),
                 dat::VENDOR_DEFINED => self.dut_vdm(idx, f),
@@ -579,6 +588,8 @@ impl Checker {
         if let Err(w) = msg::source_cap_order(&pdos) {
             self.flag(Rule::CapsContent, f.start, w);
         } else if let Some(w) = pdos.iter().find_map(|p| p.valid().err()) {
+            self.flag(Rule::CapsContent, f.start, w);
+        } else if let Err(w) = msg::source_cap_ecn(&pdos) {
             self.flag(Rule::CapsContent, f.start, w);
         }
         self.pe.caps = pdos;

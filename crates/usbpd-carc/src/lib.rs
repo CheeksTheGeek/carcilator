@@ -68,6 +68,8 @@ pub struct UsbpdLp {
     events: Vec<Event>,
     fed: usize,
     nfed: usize,
+    unplug_ps: Option<Ps>,
+    plugged: bool,
     run_ps: Ps,
     expect: u64,
     printed: usize,
@@ -84,6 +86,7 @@ pub struct UsbpdLp {
     saw_epr: bool,
     saw_carrier: bool,
     dfp0: bool,
+    dfp_known: bool,
     vconn0: bool,
     pr0: bool,
     saw_vconn_swap: bool,
@@ -154,7 +157,7 @@ impl Foreign for UsbpdLp {
             1 => Class::Sink,
             _ => Class::Drp,
         };
-        let seed = g("SEED", 1) as u64;
+        let seed = init.plusarg("SEED=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("SEED", 1) as u64);
         let clk_ps = g("CLK_PS", 333_333) as u64;
         let mut cfg = NodeCfg::new(role, seed + 100);
         cfg.ui = 10 * clk_ps;
@@ -185,6 +188,8 @@ impl Foreign for UsbpdLp {
             events: vec![],
             fed: 0,
             nfed: 0,
+            unplug_ps: init.plusarg("UNPLUG_MS=").and_then(|v| v.parse::<u64>().ok()).map(|m| m * MS),
+            plugged: true,
             run_ps: init.plusarg("RUN_MS=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("RUN_MS", 3000) as u64) * MS,
             expect: init.plusarg("EXPECT=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("EXPECT", 1) as u64),
             printed: 0,
@@ -201,6 +206,7 @@ impl Foreign for UsbpdLp {
             saw_epr: false,
             saw_carrier: false,
             dfp0: false,
+            dfp_known: false,
             vconn0: false,
             pr0: false,
             saw_vconn_swap: false,
@@ -238,17 +244,23 @@ impl Foreign for UsbpdLp {
         self.dut_vbus = if io.input_has_x(self.p.vbus) { 0 } else { io.input_u64(self.p.vbus) as u32 & 0xffff };
         let dv = if io.input_has_x(self.p.vconn) { 0 } else { io.input_u64(self.p.vconn) as u8 };
         let dut_vconn = [dv & 1 != 0, dv & 2 != 0];
-        let vbus = self.dut_vbus.max(self.lp_vbus);
-        // the partner
-        let (_, sense_lp) = self.cable.sense(&self.dut, &self.lp);
+        self.plugged = self.unplug_ps.is_none_or(|u| t < u);
+        let vbus = if self.plugged { self.dut_vbus.max(self.lp_vbus) } else { 0 };
+        // the partner (an unplugged cable: both ends see open pins)
+        let open = [PinDrive::open(); 2];
+        let (_, sense_lp) = if self.plugged { self.cable.sense(&self.dut, &self.lp) } else { self.cable.sense(&open, &self.lp) };
         let out = self.node.eval(t, &sense_lp, vbus);
         self.lp = out.drive;
         self.lp_vbus = out.vbus_mv;
         self.lp_vconn = out.vconn;
-        // events for the checker
+        // events for the checker: an unplugged partner drives nothing and supplies nothing
         let mut evs = std::mem::take(&mut self.events);
         self.tr_dut.push(&mut evs, t, Side::Dut, &self.dut, self.dut_vbus, &dut_vconn);
-        self.tr_lp.push(&mut evs, t, Side::Lp, &self.lp, self.lp_vbus, &self.lp_vconn);
+        if self.plugged {
+            self.tr_lp.push(&mut evs, t, Side::Lp, &self.lp, self.lp_vbus, &self.lp_vconn);
+        } else {
+            self.tr_lp.push(&mut evs, t, Side::Lp, &open, 0, &[false; 2]);
+        }
         for e in &evs {
             self.chk.event(e);
         }
@@ -274,7 +286,8 @@ impl Foreign for UsbpdLp {
 
 impl UsbpdLp {
     fn drive(&mut self, io: &mut Io<'_>) {
-        let (s_dut, _) = self.cable.sense(&self.dut, &self.lp);
+        let open = [PinDrive::open(); 2];
+        let (s_dut, _) = if self.plugged { self.cable.sense(&self.dut, &self.lp) } else { self.cable.sense(&self.dut, &open) };
         for i in 0..2 {
             let pp = &self.p.pins[i];
             let s = s_dut[i];
@@ -289,8 +302,9 @@ impl UsbpdLp {
             });
             io.set_output(pp.line, u64::from(s.line == Line::Hi));
         }
-        io.set_output(self.p.l_vbus, u64::from(self.lp_vbus));
-        io.set_output(self.p.l_vconn, u64::from(self.lp_vconn[0]) | (u64::from(self.lp_vconn[1]) << 1));
+        let (lv, lc) = if self.plugged { (self.lp_vbus, self.lp_vconn) } else { (0, [false; 2]) };
+        io.set_output(self.p.l_vbus, u64::from(lv));
+        io.set_output(self.p.l_vconn, u64::from(lc[0]) | (u64::from(lc[1]) << 1));
     }
 
     fn track(&mut self, t: Ps) {
@@ -306,7 +320,11 @@ impl UsbpdLp {
             self.seen_no_contract_after = true;
         }
         self.last_contract = c;
-        if self.node.ready() && self.dfp0 != self.node.dfp && self.seen_contract {
+        if c && self.contract_n == 1 && !self.dfp_known {
+            self.dfp_known = true;
+            self.dfp0 = self.node.dfp;
+        }
+        if self.node.ready() && self.dfp_known && self.dfp0 != self.node.dfp {
             self.saw_dfp_flip = true;
         }
         if !self.node.pr_src && !self.node.dfp {

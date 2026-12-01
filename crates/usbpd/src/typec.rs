@@ -447,7 +447,7 @@ impl Port {
                 if self.hold || (self.attached_swap && self.vbus_ovr == Some(false)) {
                     // a power role swap or a hard reset in progress: VBUS is allowed to be gone
                 } else if inp.vbus_mv < t::VSINK_DISCONNECT_MV {
-                    let to = if self.drp() { St::UnattachedSnk } else { St::UnattachedSnk };
+                    let to = St::UnattachedSnk;
                     self.vconn_off_at = self.vconn_pin.map(|_| t + tm.vconn_off);
                     self.goto(to, t);
                 }

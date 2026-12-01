@@ -202,17 +202,12 @@ impl ConnectorStatus {
 }
 
 /// A PPM of one connector: it answers the commands a program running on an OPM sends through the mailbox.
+#[derive(Default)]
 pub struct Ppm {
     pub status: ConnectorStatus,
     pub notifications: u32,
     in_reset: bool,
     pub pending_change: bool,
-}
-
-impl Default for Ppm {
-    fn default() -> Ppm {
-        Ppm { status: ConnectorStatus::default(), notifications: 0, in_reset: false, pending_change: false }
-    }
 }
 
 impl Ppm {

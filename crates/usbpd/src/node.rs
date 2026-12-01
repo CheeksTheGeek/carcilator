@@ -5,7 +5,7 @@
 //! rule checker is tested with. `eval(t, inputs)` acts on an input change when it sees it and on a timer when `t` reaches its deadline (`wake`).
 
 use crate::bmc::{self, Sop};
-use crate::cc::{Line, MS, PinDrive, Ps, RpLevel, Sense, Term, US};
+use crate::cc::{MS, PinDrive, Ps, RpLevel, Sense, US};
 use crate::msg::{self, Hdr, Msg, Pdo, Rdo, ctl, dat, ext};
 use crate::typec::{self, In, Port, PortRole, St};
 use std::collections::VecDeque;
@@ -315,7 +315,6 @@ struct Tx {
     end: Ps,
     release: Ps,
     is_good_crc: bool,
-    id: u8,
     msg: Option<Msg>,
 }
 
@@ -384,7 +383,6 @@ pub struct Node {
     pub vbus_out: u32,
     vbus_seen: u32,
     next_wake: Option<Ps>,
-    after_tx: Option<S>,
     /// The state to enter when the GoodCRC of the message just queued arrives.
     pub log: Vec<Ev>,
     src_caps_rx: Vec<Pdo>,
@@ -402,9 +400,7 @@ pub struct Node {
     accept_gc_t: Ps,
     vbus_ready_t: Option<Ps>,
     attached_at: Option<Ps>,
-    pending_new_src_ps_rdy: bool,
     partner_rev: u8,
-    ps_rdy_wait_vbus: Option<Ps>,
     pub hr_sent: Option<Ps>,
     chunk_tx: Vec<Msg>,
     chunk_hdr: Hdr,
@@ -463,7 +459,6 @@ impl Node {
             vbus_out: 0,
             vbus_seen: 0,
             next_wake: None,
-            after_tx: None,
             log: vec![],
             src_caps_rx: vec![],
             req_pos: 0,
@@ -480,9 +475,7 @@ impl Node {
             accept_gc_t: 0,
             vbus_ready_t: None,
             attached_at: None,
-            pending_new_src_ps_rdy: false,
             partner_rev: 2,
-            ps_rdy_wait_vbus: None,
             hr_sent: None,
             chunk_tx: vec![],
             chunk_hdr: Hdr::default(),
@@ -595,9 +588,7 @@ impl Node {
         let pos = pos_of(msg.sop);
         let is_gc = msg.hdr.is_control() && msg.hdr.mtype == ctl::GOOD_CRC;
         let is_reset = msg.sop.is_reset();
-        let id = if is_gc || is_reset {
-            msg.hdr.id
-        } else if job.retry {
+        let id = if is_gc || is_reset || job.retry {
             msg.hdr.id
         } else {
             let id = self.txid[pos];
@@ -635,7 +626,7 @@ impl Node {
         if !is_gc && !is_reset && self.infl.is_none() {
             self.infl = Some(Inflight { msg: msg.clone(), id, retries: 0, timer: None });
         }
-        self.tx = Some(Tx { edges, end, release, is_good_crc: is_gc, id, msg: Some(msg) });
+        self.tx = Some(Tx { edges, end, release, is_good_crc: is_gc, msg: Some(msg) });
     }
 
     // ---- the eval -----------------------------------------------------------------------------------------------------------------

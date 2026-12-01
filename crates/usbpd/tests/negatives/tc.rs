@@ -42,6 +42,11 @@ pub fn neg_command() -> BTreeSet<Rule> {
     rules(&c)
 }
 
+#[test]
+fn sink_vbus_while_sourcing_is_an_invalid_command() {
+    assert_eq!(neg_command_state(), [Rule::TcpciCommand].into_iter().collect());
+}
+
 pub fn neg_command_state() -> BTreeSet<Rule> {
     let mut c = fresh();
     wr(&mut c, US, &[reg::COMMAND, cmd::SOURCE_VBUS_DEFAULT]);

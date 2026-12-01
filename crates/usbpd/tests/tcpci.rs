@@ -4,7 +4,7 @@ use periph::i2c::target::Behavior;
 use std::collections::BTreeSet;
 use usbpd::bmc::{Sop, UI_NOM};
 use usbpd::cc::{Cable, MS, PinDrive, Ps, US};
-use usbpd::msg::{Hdr, Msg, Rdo, ctl, dat};
+use usbpd::msg::{Hdr, Msg, Rdo, dat};
 use usbpd::node::{Node, NodeCfg};
 use usbpd::rules::Rule;
 use usbpd::tcpci::{Tcpc, alert, cmd, reg};

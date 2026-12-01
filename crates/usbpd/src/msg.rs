@@ -180,12 +180,7 @@ impl Msg {
         match self.ext {
             None => true,
             Some(eh) => {
-                if eh.chunked {
-                    let want = (self.bytes.len() + 2).div_ceil(4);
-                    self.hdr.ndo as usize == want || eh.req_chunk
-                } else {
-                    true
-                }
+                !eh.chunked || self.hdr.ndo as usize == (self.bytes.len() + 2).div_ceil(4) || eh.req_chunk
             }
         }
     }

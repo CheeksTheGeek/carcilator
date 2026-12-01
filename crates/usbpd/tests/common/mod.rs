@@ -169,20 +169,16 @@ impl Trace {
     pub fn find(&self, side: Side, nth: usize, p: impl Fn(&Msg) -> bool) -> usize {
         let mut n = 0;
         for (i, it) in self.items.iter().enumerate() {
-            if let Item::F(f) = it {
-                if f.side == side && f.defects.is_empty() && !f.carrier {
-                    if let Some(sop) = f.sop {
-                        if let Some(m) = Msg::parse(sop, &f.payload) {
-                            if p(&m) {
+            if let Item::F(f) = it
+                && f.side == side && f.defects.is_empty() && !f.carrier
+                    && let Some(sop) = f.sop
+                        && let Some(m) = Msg::parse(sop, &f.payload)
+                            && p(&m) {
                                 if n == nth {
                                     return i;
                                 }
                                 n += 1;
                             }
-                        }
-                    }
-                }
-            }
         }
         panic!("no such frame ({side:?}, {nth})");
     }

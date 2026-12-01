@@ -9,7 +9,6 @@ use crate::msg::{self, Msg, Pdo, Rdo, ctl, dat, ext, svdm};
 use crate::rules::Rule;
 use crate::typec::t as tc;
 
-const T_RECV_RESP: Ps = 15 * MS;
 
 #[derive(Clone, Default)]
 struct PlTx {
@@ -27,9 +26,7 @@ struct Roles {
 
 #[derive(Clone)]
 struct PendingReq {
-    idx: usize,
     valid: bool,
-    mv: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -88,7 +85,6 @@ pub(crate) struct PeSt {
     lp_dup_resp_from: Option<usize>,
     last_dut_response_payload: Option<Vec<u8>>,
     dut_msgs_since_lp: Vec<Vec<u8>>,
-    soft_pending: bool,
     carrier_after: Option<Ps>,
     swap_pending: [Option<(u8, usize)>; 2],
     prs_caps_gc: Option<Ps>,
@@ -489,7 +485,7 @@ impl Checker {
             }
             let ng = self.rp_level_since(Side::Dut, f.start);
             match ng {
-                Some((level, since)) if level == 2 => {
+                Some((2, since)) => {
                     if f.start < since + limu("tSinkTx_ms", 16) * MS {
                         self.flag(Rule::SourceSinkTx, f.start, format!("AMS (type {ty}) started {} us after Rp became SinkTxNG", (f.start - since) / US));
                     }
@@ -925,7 +921,7 @@ impl Checker {
                 _ => u32::from(rdo.out_raw) * 20,
             };
         }
-        self.pe.pending_req = Some(PendingReq { idx, valid, mv });
+        self.pe.pending_req = Some(PendingReq { valid });
         self.pe.contract_mv = mv;
         self.expect(Key::Resp(idx), t + limu("tReceiverResponse_ms", 15) * MS, 2 * MS, Rule::RequestResponse, "no Accept / Reject / Wait within tReceiverResponse of the Request");
     }

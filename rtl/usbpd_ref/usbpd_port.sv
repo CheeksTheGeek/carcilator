@@ -10,13 +10,13 @@
 // +fault codes (input `fault`), each one defect that exactly one rule of crates/usbpd reports (once = the first occurrence only):
 //   1 VBUS 20 ms after the Sink's Rd (UPD-C7)   2 no VBUS (UPD-C8)   3 VBUS stays after the Sink is gone (UPD-C9)   4 VCONN on the connected pin (UPD-C11)   5 VCONN 3 ms late (UPD-C10)
 //   6 VCONN stays after the Sink is gone (UPD-C12)   7 Sink presents Rp on CC2 (UPD-C2)   8 DRP sources 80 % of tDRP (UPD-C5)   9 DRP period 120 ms (UPD-C4)   10 DRP role gap 3 ms (UPD-C6)
-//   11 bad CRC, once (UPD-P7)   13 unit interval 4 us, once (UPD-P1)   14 line released 40 us late, once (UPD-P10)   15 no inter-frame gap, once (UPD-P12)
-//   16 GoodCRC 400 us late, once (UPD-L1)   17 GoodCRC with the wrong MessageID, once (UPD-L3)   18 MessageID does not increment (UPD-L5)   19 wrong power role bit (UPD-L12)
-//   21 first Source_Capabilities 400 ms late (UPD-E1)   22 Source_Capabilities with a repeated voltage (UPD-E2)   23 Accept 40 ms late (UPD-E4)   24 PS_RDY 10 ms after the Accept (UPD-E7)
-//   25 Request for object position 9 (UPD-E5)   26 Request 45 ms late (UPD-E9)   27 no Hard Reset after the PS_RDY timeout (UPD-E10)   28 Soft_Reset with MessageID 1 (UPD-L9)
+//   11 bad CRC, once (UPD-P7)   13 unit interval 4 us, once (UPD-P1)   14 line released 40 us late, once (UPD-P10)   15 the Accept follows the GoodCRC after 10 us, once (UPD-P12)
+//   16 GoodCRC 400 us late, once (UPD-L1)   17 GoodCRC with the wrong MessageID, once (UPD-L3)   18 MessageID jumps by two once (UPD-L5)   19 wrong power role bit (UPD-L12)
+//   21 first Source_Capabilities 400 ms late (UPD-E1)   22 Source_Capabilities with a repeated voltage (UPD-E2)   23 Accept 16 ms late (UPD-E4)   24 PS_RDY 10 ms after the Accept (UPD-E7)
+//   25 Request for object position 9 (UPD-E5)   26 Request 28 ms late (UPD-E9)   27 no Hard Reset after the PS_RDY timeout (UPD-E10)   28 Soft_Reset with MessageID 1 (UPD-L9)
 //   29 no Not_Supported for a reserved message (UPD-E23)   31 VBUS not removed at a Hard Reset (UPD-E11)   32 VBUS back 300 ms after vSafe0V at a Hard Reset (UPD-E12)
 //   33 Discover Identity ACK 40 ms late (UPD-V1)   34 Discover Identity ACK with one VDO (UPD-V3)   35 a response to a BIST with a deprecated mode (UPD-B2)   36 BIST carrier of 70 ms (UPD-B4)
-//   37 a duplicate message processed again (UPD-L11)   40 DR_Swap response 40 ms late (UPD-E14)   41 Request with Maximum Operating Current changed (UPD-E5)
+//   37 a duplicate message processed again (UPD-L11)   40 DR_Swap response 16 ms late (UPD-E14)   41 Request with Maximum Operating Current changed (UPD-E5)
 `timescale 1ps/1ps
 
 module usbpd_port #(
@@ -97,7 +97,9 @@ module usbpd_port #(
   reg [7:0]  rxb [0:79];
   reg [31:0] rcrc;
   // protocol layer
-  reg [2:0]  tx_id, rid, gc_id;
+  reg [2:0]  tx_id, rid, gc_id, sent_id;
+  reg [4:0]  sent_ty;
+  reg        jump_used;
   reg        rid_v, gc_pend, pl_req, pl_sent, pl_ok, pl_fail, ca_wait, fault_used, pm_ext, rm_p, hr_tx_p;
   integer    gc_at, pl_not_before, pl_deadline, pl_retry;
   reg [15:0] pm_hdr, rm_hdr;
@@ -130,7 +132,7 @@ module usbpd_port #(
     vbus_hr_off = 0; pe_vbus_ovr = 0; vconn_en = 0; vconn_swap_on = 0; vconn_hr_off = 0; vbus_pend = 0; vconn_pend = 0; off_pend = 0; vconn_off_pend = 0; pe_vbus_mv = 0; rp_lvl = 3;
     tx_busy = 0; tx_carrier = 0; tx_oe = 0; tx_cur = 0; tx_lvl = 0; tx_reset = 0; tx_done = 0; tx_gc = 0; txn = 0; txi = 0; uic = 0; ui_len = UI; tx_hold = 0; carrier_end = 0; tx_end_us = 0;
     lvl_d = 0; half = 0; rx_act = 0; rx_hi = 0; rx_err = 0; rx_msg = 0; rx_hr = 0; ic = 255; idle_c = 0; rsb = 0; rxn = 0; rx_end_us = 0; last_busy_us = 0; win = 0; rsym = 0; rx_lo = 0; rcrc = 0;
-    tx_id = 0; rid = 0; gc_id = 0; rid_v = 0; gc_pend = 0; pl_req = 0; pl_sent = 0; pl_ok = 0; pl_fail = 0; ca_wait = 0; fault_used = 0; pm_ext = 0; rm_p = 0; hr_tx_p = 0;
+    tx_id = 0; rid = 0; gc_id = 0; sent_id = 0; sent_ty = 0; jump_used = 0; rid_v = 0; gc_pend = 0; pl_req = 0; pl_sent = 0; pl_ok = 0; pl_fail = 0; ca_wait = 0; fault_used = 0; pm_ext = 0; rm_p = 0; hr_tx_p = 0;
     gc_at = 0; pl_not_before = 0; pl_deadline = 0; pl_retry = 0; pm_hdr = 0; rm_hdr = 0; pm_ndo = 0;
     pe_st = P_OFF; pe_due = 0; caps_n = 0; hr_cnt = 0; ract_at = 0; low_at = 0; bist_at = 0; pr_src = 0; dfp = 0; have_contract = 0; ract_arm = 0; ract_done = 0; saw_low = 0; bist_td = 0;
     bist_pend = 0; pe_att_d = 0; low_seen = 0; flip_pend = 0; vc_i_on = 0; act = 0; c_mv = 0;
@@ -185,7 +187,9 @@ module usbpd_port #(
     integer qq;
     begin
       h = pm_hdr;
-      h[15] = pm_ext; h[14:12] = pm_ndo; h[11:9] = tx_id; h[8] = (fault == 8'd19) ? ~pr_src : pr_src; h[7:6] = 2'd2; h[5] = dfp;
+      sent_id = tx_id; sent_ty = pm_hdr[4:0];
+      if (fault == 8'd28 && pm_hdr[4:0] == 5'd13) sent_id = 3'd1;
+      h[15] = pm_ext; h[14:12] = pm_ndo; h[11:9] = sent_id; h[8] = (fault == 8'd19) ? ~pr_src : pr_src; h[7:6] = 2'd2; h[5] = dfp;
       txb[0] = h[7:0]; txb[1] = h[15:8];
       for (qq = 0; qq < 7; qq = qq + 1) if (qq < pm_ndo) begin
         txb[2 + 4*qq] = pm_obj[qq][7:0]; txb[3 + 4*qq] = pm_obj[qq][15:8]; txb[4 + 4*qq] = pm_obj[qq][23:16]; txb[5 + 4*qq] = pm_obj[qq][31:24];
@@ -248,7 +252,7 @@ module usbpd_port #(
     reg [31:0] rdo;
     begin
       rdo = ({28'd0, pos} << 28) | ({22'd0, op} << 10) | ((fault == 8'd41) ? op + 1 : op);
-      pe_msg(5'd2, 3'd1, rdo, 0, 0, 0, 1'b0, (fault == 8'd26) ? 45000 : 0);
+      pe_msg(5'd2, 3'd1, rdo, 0, 0, 0, 1'b0, (fault == 8'd26) ? 28000 : 0);
     end
   endtask
 
@@ -292,7 +296,7 @@ module usbpd_port #(
       end else begin
         if (idle_c < 255) idle_c = idle_c + 1;
         // the last cell of a transmission has no edge after it: a mid-cell edge waits at most half a unit interval for its partner, a cell without one is a 0
-        if (rx_act && half && idle_c == 7) begin half = 0; push_bit(1'b1); end
+        if (half && idle_c == 7) begin half = 0; push_bit(1'b1); end
         if (rx_act && !half && idle_c == 12) push_bit(1'b0);
         if (idle_c == 70) begin rx_act = 0; half = 0; win = 0; end
       end
@@ -304,7 +308,11 @@ module usbpd_port #(
       hdr_t = {rxb[1], rxb[0]};
       if (dbg) $display("RTL %0d us rx hdr=%h pl_sent=%0d tx_id=%0d pe_st=%0d", now, hdr_t, pl_sent, tx_id, pe_st);
       if (hdr_t[15] == 0 && hdr_t[14:12] == 0 && hdr_t[4:0] == 5'd1) begin
-        if (pl_sent && hdr_t[11:9] == tx_id) begin pl_sent = 0; if (fault != 8'd18) tx_id = tx_id + 1; pl_ok = 1; end
+        if (pl_sent && hdr_t[11:9] == sent_id) begin
+          pl_sent = 0; pl_ok = 1;
+          tx_id = (fault == 8'd28 && sent_ty == 5'd13) ? 3'd1 : sent_id + 1;
+          if (fault == 8'd18 && !jump_used) begin tx_id = tx_id + 1; jump_used = 1; end
+        end
       end else begin
         gc_pend = 1; gc_at = rx_end_us + ((fault == 8'd16 && !fault_used) ? 400 : 40); gc_id = hdr_t[11:9];
         if (fault == 8'd16) fault_used = 1;
@@ -325,15 +333,15 @@ module usbpd_port #(
       hdr_t = 16'd1; hdr_t[11:9] = gc_id; hdr_t[8] = pr_src; hdr_t[7:6] = 2'd2; hdr_t[5] = dfp;
       txb[0] = hdr_t[7:0]; txb[1] = hdr_t[15:8];
       start_phy(2, 1'b0, 1'b1);
-    end else if (pl_req && !pl_sent && !gc_pend && now >= pl_not_before && !tx_busy && !tx_oe && !rx_act && (now - last_busy_us) >= ((fault == 8'd15 && !fault_used) ? 10 : 30)
+    end else if (pl_req && !pl_sent && !gc_pend && now >= pl_not_before && !tx_busy && !tx_oe && !rx_act && (now - last_busy_us) >= ((fault == 8'd15 && !fault_used && pm_hdr[4:0] == 5'd3) ? 10 : 30)
                  && !(bist_td) && !(ca_wait && !pr_src && att && !pr_src && (orient ? s2_snk : s1_snk) != 3)) begin
-      if (fault == 8'd15) fault_used = 1;
+      if (fault == 8'd15 && pm_hdr[4:0] == 5'd3) fault_used = 1;
       pl_req = 0;
       send_pm;
     end
     if (pl_sent && now >= pl_deadline) begin
       if (pl_retry < 2) begin pl_retry = pl_retry + 1; pl_sent = 0; pl_req = 1; pl_not_before = now + 50; ca_wait = 0; end
-      else begin pl_sent = 0; if (fault != 8'd18) tx_id = tx_id + 1; pl_fail = 1; end
+      else begin pl_sent = 0; tx_id = sent_id + 1; pl_fail = 1; end
     end
 
     // ---- policy engine ---------------------------------------------------------------------------------------------------------------------------
@@ -409,7 +417,7 @@ module usbpd_port #(
           ract_done = 1;
           case (ract)
             1: begin pe_msg(5'd7, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
-            2: begin pe_msg(5'd13, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; tx_id = (fault == 8'd28) ? 3'd1 : 3'd0; rid_v = 0; pe_st = P_SOFT_SENT; pe_due = now + 2000000; end
+            2: begin pe_msg(5'd13, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; tx_id = 3'd0; rid_v = 0; pe_st = P_SOFT_SENT; pe_due = now + 2000000; end
             3: send_hard_reset;
             4: begin pe_msg(5'd9, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; act = 3; end
             5: begin pe_msg(5'd11, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; act = 4; end
@@ -469,7 +477,7 @@ module usbpd_port #(
         end
       end
       T_ASRC: begin
-        if (((orient ? s2_src : s1_src) == 0)) begin
+        if (((orient ? s2_src : s1_src) == 0) && !rp_off) begin
           if ({s2_src, s1_src} != tc_key) begin tc_key = {s2_src, s1_src}; tc_since = now; end
           if (now - tc_since >= 10000 && att) begin
             att = 0; vbus_pend = 0; vconn_pend = 0;
@@ -539,9 +547,11 @@ module usbpd_port #(
     end
   endtask
 
+  // after a Soft_Reset the MessageID counters go on from the Accept (the Soft_Reset and its Accept carry 0)
   task pe_start_src_or_wait;
     begin
-      if (pr_src) pe_start_src; else begin pe_st = P_SNK_WAIT_CAPS; pe_due = now + 465000; end
+      if (pr_src) begin pe_st = P_SRC_STARTUP; pe_due = now + 40000; caps_n = 0; have_contract = 0; ready = 0; end
+      else begin pe_st = P_SNK_WAIT_CAPS; pe_due = now + 465000; end
     end
   endtask
 
@@ -584,7 +594,7 @@ module usbpd_port #(
             else pe_msg(5'd4, 3'd0, 0, 0, 0, 0, 1'b0, 0);
           end
           5'd9: begin  // DR_Swap
-            pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, (fault == 8'd40) ? 40000 : 0); act = 3; act = 3; flip_pend = 1; pe_st = P_REPLY_SENT;
+            pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, (fault == 8'd40) ? 16000 : 0); act = 3; act = 3; flip_pend = 1; pe_st = P_REPLY_SENT;
           end
           5'd11: begin  // VCONN_Swap
             pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, 0); act = 4; pe_st = P_REPLY_SENT;
@@ -618,7 +628,7 @@ module usbpd_port #(
             ok_rq = pr_src && rq_pos >= 1 && rq_pos <= 4 && rq_op == rq_max && rq_op <= ((rq_pos == 4) ? 325 : 300);
             if (ok_rq) begin
               c_mv = (rq_pos == 1) ? 5000 : (rq_pos == 2) ? 9000 : (rq_pos == 3) ? 15000 : 20000;
-              pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, (fault == 8'd23) ? 40000 : 0); act = 5; pe_st = P_REPLY_SENT;
+              pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, (fault == 8'd23) ? 16000 : 0); act = 5; pe_st = P_REPLY_SENT;
             end else begin
               pe_msg(5'd4, 3'd0, 0, 0, 0, 0, 1'b0, 0); act = 1; pe_st = have_contract ? P_REPLY_SENT : P_WAIT_REQ;
               if (!have_contract) pe_due = now + 100000000;

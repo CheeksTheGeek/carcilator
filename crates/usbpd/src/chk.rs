@@ -9,7 +9,7 @@ mod pe;
 use crate::bmc::{self, Defect, Sop};
 use crate::cc::{Cable, MS, PinDrive, Ps, US};
 use crate::ev::{Event, Side};
-use crate::msg::{Hdr, Msg, ctl, dat};
+use crate::msg::{Msg, ctl, dat};
 pub use crate::rules::Rule;
 use periph::rules::Violation;
 use std::collections::BTreeSet;
@@ -73,7 +73,6 @@ pub struct Entry {
 }
 
 struct Burst {
-    start: Ps,
     edges: Vec<(Ps, bool)>,
     level: bool,
 }
@@ -88,12 +87,10 @@ pub(crate) enum Key {
     GoodCrc(usize),
     Resp(usize),
     PsRdy,
-    Hr,
     HrVbusOff,
     HrRecover,
     PrsOld,
     PrsNew,
-    PrsCaps,
     VcsPsRdy,
     VcsOff,
     EprAck(usize),
@@ -101,7 +98,6 @@ pub(crate) enum Key {
     EprCaps,
     Chunk(usize),
     Bist(usize),
-    CapsNext,
     SoftCaps,
     Req(usize),
     PsTrans,
@@ -173,26 +169,6 @@ impl Checker {
     /// Does `side` supply VCONN on any pin at `t`?
     pub fn vconn_at(&self, side: Side, t: Ps) -> bool {
         (0..2).any(|p| self.vconn_hist[side.idx()][p].iter().rev().find(|e| e.0 <= t).is_some_and(|e| e.1))
-    }
-
-    pub(crate) fn vconn_on_time(&self, side: Side, upto: Ps) -> Option<Ps> {
-        let mut best: Option<Ps> = None;
-        for p in 0..2 {
-            if let Some(e) = self.vconn_hist[side.idx()][p].iter().rev().find(|e| e.0 <= upto && e.1) {
-                best = Some(best.map_or(e.0, |b| b.max(e.0)));
-            }
-        }
-        best
-    }
-
-    pub(crate) fn vconn_off_time(&self, side: Side, after: Ps) -> Option<Ps> {
-        let mut best: Option<Ps> = None;
-        for p in 0..2 {
-            if let Some(e) = self.vconn_hist[side.idx()][p].iter().find(|e| e.0 >= after && !e.1) {
-                best = Some(best.map_or(e.0, |b| b.min(e.0)));
-            }
-        }
-        best
     }
 
     pub fn event(&mut self, e: &Event) {
@@ -276,7 +252,7 @@ impl Checker {
         // the strong driver: a burst from oe rising to oe falling
         let (s, p) = (side.idx(), pin);
         if d.oe && !prev.oe {
-            let mut b = Burst { start: t, edges: vec![], level: false };
+            let mut b = Burst { edges: vec![], level: false };
             if d.tx {
                 b.edges.push((t, true));
                 b.level = true;
@@ -415,9 +391,6 @@ impl Checker {
         }
     }
 
-    pub(crate) fn hdr_of(m: &Msg) -> Hdr {
-        m.hdr
-    }
 }
 
 /// A burst that is purely alternating 1 / 0 BMC bits: the BIST carrier (intervals UI, UI/2, UI/2, UI, ...).

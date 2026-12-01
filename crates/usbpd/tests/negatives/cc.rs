@@ -139,7 +139,7 @@ fn drp_limits() {
     assert_eq!(drp(37 * MS, 37 * MS, MS + 1, 4).rules(), set(&[Rule::RoleGap]));
     // tErrorRecovery 25 ms: a gap of at least that is an error recovery
     assert!(drp(37 * MS, 37 * MS, 25 * MS, 2).rules().is_empty() || drp(37 * MS, 37 * MS, 25 * MS, 2).rules().iter().all(|r| *r == Rule::DrpPeriod));
-    assert_eq!(drp(37 * MS, 37 * MS, 25 * MS - 1, 2).rules().contains(&Rule::RoleGap), true);
+    assert!(drp(37 * MS, 37 * MS, 25 * MS - 1, 2).rules().contains(&Rule::RoleGap));
 }
 
 #[test]
@@ -251,9 +251,7 @@ fn phy_base() -> Trace {
 
 /// An unsolicited GoodCRC of the DUT at `start` (it acknowledges nothing, the protocol layer ignores it): the vehicle for coding and timing defects.
 fn vehicle(start: Ps) -> usbpd::chk::Frame {
-    let mut h = Hdr::default();
-    h.mtype = ctl::GOOD_CRC;
-    h.rev = 2;
+    let h = Hdr { mtype: ctl::GOOD_CRC, rev: 2, ..Default::default() };
     frame_of(Side::Dut, &Msg::control(Sop::Sop, h), start)
 }
 
@@ -354,7 +352,7 @@ fn inter_frame_gap_limit() {
     // the frame ends 5 us before its release: a start 25 us after the end of the last bit is the limit
     assert!(two_frames(25 * US as i64).is_empty());
     assert_eq!(two_frames(25 * US as i64 - 1), set(&[Rule::InterFrameGap]));
-    assert!(two_frames(5 * US as i64).is_empty() == false);
+    assert!(!two_frames(5 * US as i64).is_empty());
 }
 
 #[test]

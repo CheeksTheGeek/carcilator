@@ -23,15 +23,12 @@ fn next_gc(t: &Trace, i: usize) -> usize {
         _ => panic!(),
     };
     for j in i + 1..t.items.len() {
-        if let Item::F(f) = &t.items[j] {
-            if f.side != side && f.defects.is_empty() {
-                if let Some(m) = Msg::parse(f.sop.unwrap(), &f.payload) {
-                    if m.hdr.is_control() && m.hdr.mtype == ctl::GOOD_CRC {
+        if let Item::F(f) = &t.items[j]
+            && f.side != side && f.defects.is_empty()
+                && let Some(m) = Msg::parse(f.sop.unwrap(), &f.payload)
+                    && m.hdr.is_control() && m.hdr.mtype == ctl::GOOD_CRC {
                         return j;
                     }
-                }
-            }
-        }
     }
     panic!("no GoodCRC after {i}");
 }
@@ -498,7 +495,7 @@ fn request_valid_variants() {
     // more current than the PDO offers, an unequal deprecated Maximum Operating Current
     let mut t = snk_nego();
     let r = dut(&t, 0, is_dat(dat::REQUEST));
-    t.edit(r, |m| m.objs[0] = (m.objs[0] & !0xffff_ffff) | msg::Rdo::fixed(2, 400).to_u32_fixed());
+    t.edit(r, |m| m.objs[0] = msg::Rdo::fixed(2, 400).to_u32_fixed());
     assert_eq!(t.rules(), set(&[Rule::RequestValid]));
     let mut t = snk_nego();
     let r = dut(&t, 0, is_dat(dat::REQUEST));

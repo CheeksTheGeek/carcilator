@@ -808,7 +808,7 @@ impl Tcpc {
         let w = std::mem::take(&mut self.write_buf);
         self.first_write = true;
         // accesses of undefined or write-only registers are judged on the address byte
-        if w.len() >= 1 {
+        if !w.is_empty() {
             let a = w[0];
             if Self::known_reg(a).is_none() && w.len() == 1 {
                 self.flag(Rule::TcpciRegister, format!("read pointer set to the undefined register {a:#04x}"));

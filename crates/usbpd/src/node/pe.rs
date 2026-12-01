@@ -452,7 +452,7 @@ impl Node {
         let data: Vec<bool> = (0..n).map(|i| i % 2 == 1).collect();
         let (edges, end) = bmc::edges(&data, t, ui);
         self.note(t, "BIST carrier");
-        self.tx = Some(Tx { edges, end, release: end + 5 * US, is_good_crc: false, id: 0, msg: None });
+        self.tx = Some(Tx { edges, end, release: end + 5 * US, is_good_crc: false, msg: None });
     }
 
     fn tc_vbus_on(&self) -> bool {
@@ -618,7 +618,7 @@ impl Node {
         if m.hdr.is_control() {
             self.on_control(t, t_end, m);
         } else {
-            self.on_data(t, t_end, m);
+            self.on_data(t, m);
         }
     }
 
@@ -648,9 +648,7 @@ impl Node {
                         }
                     }
                     S::WaitResp(..) | S::SoftWait(_) => {
-                        if mt == ctl::NOT_SUPPORTED || mt == ctl::REJECT || mt == ctl::WAIT {
-                            self.become_ready(t);
-                        }
+                        self.become_ready(t);
                     }
                     _ => {}
                 }
@@ -821,7 +819,6 @@ impl Node {
             S::PrOldSrcWaitOn(_) => {
                 // the new source is up: we are a sink now
                 self.pr_src = false;
-                self.dfp = self.dfp;
                 self.contract = None;
                 self.tc.hold = false;
                 self.swap_kind = None;
@@ -855,7 +852,7 @@ impl Node {
         }
     }
 
-    fn on_data(&mut self, t: Ps, t_end: Ps, m: Msg) {
+    fn on_data(&mut self, t: Ps, m: Msg) {
         match m.hdr.mtype {
             dat::SOURCE_CAP => {
                 self.src_caps_rx = m.objs.iter().map(|&o| Pdo::from_u32(o)).collect();

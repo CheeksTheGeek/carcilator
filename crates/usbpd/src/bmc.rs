@@ -261,8 +261,7 @@ pub fn decode(e: &[(Ps, bool)], release: Ps) -> Rx {
         if n >= 8 {
             let span = cell_start[cell_start.len() - 1] - cell_start[64];
             let per = span / n as u64;
-            let diff = per.abs_diff(ui) * 10000 / ui.max(1);
-            if diff > crate::mutation::limu("pBitRate_x1e4", 25) {
+            if per.abs_diff(ui) * 1_000_000 > ui.max(1) * crate::mutation::limu("pBitRate_ppm", 2500) {
                 d(Defect::BitRate, &mut rx);
             }
         }

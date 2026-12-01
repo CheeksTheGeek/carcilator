@@ -411,6 +411,8 @@ pub struct Node {
     hr_pending_tx: bool,
     saw_low: bool,
     hr_low_at: Option<Ps>,
+    bist_carrier_at: Option<Ps>,
+    bist_td: bool,
 }
 
 fn pos_of(sop: Sop) -> usize {
@@ -486,6 +488,8 @@ impl Node {
             hr_pending_tx: false,
             saw_low: false,
             hr_low_at: None,
+            bist_carrier_at: None,
+            bist_td: false,
             cfg,
         }
     }
@@ -545,6 +549,10 @@ impl Node {
     fn queue(&mut self, t: Ps, sop: Sop, m: Msg, ams_start: bool, delay: Ps) {
         let mut m = m;
         m.sop = sop;
+        if self.bist_td && sop != Sop::HardReset {
+            // BIST Test Data Mode: no message but GoodCRC until Hard Reset
+            return;
+        }
         self.txq.push_back(Job { msg: m, earliest: t + delay, ams_start, retry: false });
     }
 
@@ -809,11 +817,14 @@ impl Node {
             self.start_hard_reset(t, tx.end, true);
             return;
         }
+        if tx.msg.is_none() {
+            return;
+        }
         let tr = self.pick(t::T_RECEIVE);
         if let Some(inf) = &mut self.infl {
             inf.timer = Some(tx.end + tr);
         }
-        let m = tx.msg.unwrap();
+        let Some(m) = tx.msg else { return };
         if m.hdr.mtype == ctl::SOFT_RESET && m.hdr.is_control() {
             // a Soft_Reset restarts the counters on transmission
         }

@@ -261,6 +261,14 @@ impl Node {
         if !self.attached() {
             return;
         }
+        if let Some(at) = self.bist_carrier_at {
+            if t >= at && self.tx.is_none() && self.pending_gc.is_none() {
+                self.bist_carrier_at = None;
+                self.start_carrier(t);
+            } else {
+                self.arm(at);
+            }
+        }
         // Rp back to SinkTxOK at the end of an AMS (Source)
         if self.pr_src && self.tc.rp() == RpLevel::A15 && self.s == S::Ready && self.txq.is_empty() && self.infl.is_none() && self.tx.is_none() && !self.has(Fault::NoSinkTxOk) {
             self.tc.set_rp(self.cfg.tc.rp);
@@ -429,6 +437,16 @@ impl Node {
             }
             _ => {}
         }
+    }
+
+    /// BIST Carrier Mode: a continuous alternating 1 / 0 BMC bit stream, not a packet, for 45 ms (tBISTContMode 30 .. 60 ms).
+    fn start_carrier(&mut self, t: Ps) {
+        let ui = self.cfg.ui;
+        let n = (45 * MS / ui) as usize;
+        let data: Vec<bool> = (0..n).map(|i| i % 2 == 1).collect();
+        let (edges, end) = bmc::edges(&data, t, ui);
+        self.note(t, "BIST carrier");
+        self.tx = Some(Tx { edges, end, release: end + 5 * US, is_good_crc: false, id: 0, msg: None });
     }
 
     fn tc_vbus_on(&self) -> bool {
@@ -904,8 +922,12 @@ impl Node {
             }
             dat::VENDOR_DEFINED => self.on_vdm(t, m),
             dat::BIST => {
-                // modes other than carrier / test data are deprecated or unsupported here
-                self.not_supported(t);
+                // 0101b BIST Carrier Mode, 1000b BIST Test Data; deprecated and invalid modes are ignored (PD Table 6.23)
+                match m.objs.first().map_or(0, |o| (o >> 28) as u8) {
+                    5 => self.bist_carrier_at = Some(t + 20 * MS),
+                    8 => self.bist_td = true,
+                    _ => {}
+                }
             }
             dat::SINK_CAP => {
                 if matches!(self.s, S::WaitResp(Ams::GetSinkCap, _)) {
@@ -1027,6 +1049,7 @@ impl Node {
             return;
         }
         self.hr_count += 1;
+        self.bist_td = false;
         let m = Msg { sop: Sop::HardReset, hdr: Hdr::default(), ext: None, objs: vec![], bytes: vec![] };
         self.txq.clear();
         self.infl = None;
@@ -1038,6 +1061,7 @@ impl Node {
     pub(super) fn start_hard_reset(&mut self, t: Ps, t_end: Ps, mine: bool) {
         let _ = t;
         self.reset_link();
+        self.bist_td = false;
         self.contract = None;
         self.epr_mode = false;
         self.script = self.cfg.script.iter().cloned().collect();

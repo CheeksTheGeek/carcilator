@@ -3,6 +3,7 @@
 //! UCSI 3.2; `docs/ref/usbpd/README.md`).
 
 pub mod bmc;
+pub mod chk;
 pub mod cc;
 pub mod ev;
 pub mod msg;
@@ -10,3 +11,4 @@ pub mod mutation;
 pub mod node;
 pub mod typec;
 pub mod harness;
+pub mod rules;

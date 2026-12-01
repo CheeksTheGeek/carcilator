@@ -87,6 +87,8 @@ rules![
     ("PHY-LBK-05", "4.2.7.10.1 pp.522-524", "A Loopback Lead directed to the Lane under test procedure sends the 16 consecutive TS1 before the EIOSQ of its rate change to 32.0 / 64.0 GT/s with Enhanced Link Behavior Control 01b"),
     ("PHY-LBK-06", "4.2.7.10.1 p.524", "The TS1 sent in a Loopback.Entry entered from Recovery.Equalization have the Equalization Control field 00b"),
     ("PHY-LBK-04", "4.2.7.10.1 pp.522-523, 4.2.7.10.3 p.528", "After the EIOS of a Loopback Lead's rate change the Lane stays in electrical idle for 1 ms, after the eight EIOS of Loopback.Exit for 2 ms"),
+    ("PHY-LBK-07", "4.2.7.10.2 p.527, 4.2.7.10.1 p.525", "A Loopback Follower that entered Loopback.Active from Recovery.Equalization with transmit_modified_compliance_pattern_in_loopback = 0b keeps the Lanes that are not under test in Electrical Idle (`trainnode.rs`, checked on the Follower's pins)"),
+    ("PHY-LBK-08", "4.2.7.10.2 p.527, 4.2.7.10.1 p.525", "With transmit_modified_compliance_pattern_in_loopback = 1b (the Lead's TS1 carried Transmit Modified Compliance Pattern in Loopback) those Lanes transmit the Modified Compliance Pattern (the pattern itself is checked by `PHY-CMP-*`) and are not idle (`trainnode.rs`)"),
     ("PHY-CMP-01", "4.2.11 pp.545-546", "Blocks 1..3 of the 128b/130b Compliance Pattern (64 ones and 64 zeros; the two lane / preset tables by Lane number modulo 8) and their sync header 01b"),
     ("PHY-CMP-02", "4.2.11 p.545", "Symbol 7 of blocks 2 and 3 of the Compliance Pattern is {P, ~P} with the same preset 0..10 in both blocks"),
     ("PHY-CMP-03", "4.2.11 p.546, 4.2.12 p.547", "The block sequence of the 128b/130b Compliance Pattern (36 blocks, 37 at 32.0 GT/s: three blocks, an EIEOSQ, 32 Data Blocks) and Modified Compliance Pattern (EIEOSQ, 256 Data Blocks, 255 x SKP OS + 256 Data Blocks)"),
@@ -732,6 +734,12 @@ impl Checker128 {
             self.v("PHY-EI-01", "electrical idle without an EIOS".into());
         }
         self.reset_stream();
+    }
+
+    /// The Equalization Control chain starts again (a Retimer's Pseudo Port switched between Forwarding and Execution mode: 4.3.5 lets the stream change over between two
+    /// Ordered Sets, so the chain of the previous mode is not the chain of the next one).
+    pub fn eq_restart(&mut self) {
+        self.last_ec = None;
     }
 
     fn reset_stream(&mut self) {
@@ -1737,6 +1745,11 @@ impl Checker64 {
             self.v("PHY6-EI-01", "electrical idle without an EIOS".into());
         }
         self.reset();
+    }
+
+    /// See [`Checker128::eq_restart`].
+    pub fn eq_restart(&mut self) {
+        self.last_ec = None;
     }
 
     fn reset(&mut self) {

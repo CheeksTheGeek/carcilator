@@ -57,8 +57,8 @@ module tb;
     if (done) n_done = n_done + 1;
     if (!finished && n_done > 200 + hold) begin
       finished = 1;
-      if (viol == 0 && final_rate == MAXR && mac.n_get == (MAXR - 1) * 11 && mac.n_eval >= 2 && mac.n_dm >= 2 && (hold < 9000 || mac.n_skp >= 2) && (expect_fs == 0 || (mac.tx_pre + mac.tx_cur + mac.tx_post == expect_fs)))
-        $display("BLK E2E PASS: L0 at rate %0d (%s, 128b/130b) after equalization over the message bus (GetLocalPresetCoefficients %0d, RxEqEval %0d, TxDeemph %0d, final C-1/C0/C+1 %0d/%0d/%0d, SKP OS in L0 %0d), %0d PCLK, checkers clean", final_rate, (MAXR == 2) ? "8.0 GT/s" : (MAXR == 3) ? "16.0 GT/s" : "32.0 GT/s", mac.n_get, mac.n_eval, mac.n_dm, mac.tx_pre, mac.tx_cur, mac.tx_post, mac.n_skp, edges);
+      if (viol == 0 && final_rate == MAXR && mac.n_get == (MAXR - 1) * 11 && (MAXR == 1 || (mac.n_eval >= 3 && mac.n_dm >= 2 && mac.n_inv >= 1)) && (hold < 9000 || mac.n_skp >= 2) && (expect_fs == 0 || (mac.tx_pre + mac.tx_cur + mac.tx_post == expect_fs)))
+        $display("BLK E2E PASS: L0 at rate %0d (%s) after equalization over the message bus (GetLocalPresetCoefficients %0d, RxEqEval %0d, TxDeemph %0d, final C-1/C0/C+1 %0d/%0d/%0d, SKP OS in L0 %0d, InvalidRequest %0d), %0d PCLK, checkers clean", final_rate, (MAXR == 1) ? "5.0 GT/s, 8b/10b, no equalization" : (MAXR == 2) ? "8.0 GT/s, 128b/130b" : (MAXR == 3) ? "16.0 GT/s, 128b/130b" : "32.0 GT/s, 128b/130b", mac.n_get, mac.n_eval, mac.n_dm, mac.tx_pre, mac.tx_cur, mac.tx_post, mac.n_skp, mac.n_inv, edges);
       else
         $display("BLK E2E FAIL: viol=%0d final_rate=%0d l0_seen=%0d get=%0d eval=%0d dm=%0d skp=%0d coef=%0d/%0d/%0d", viol, final_rate, l0_seen, mac.n_get, mac.n_eval, mac.n_dm, mac.n_skp, mac.tx_pre, mac.tx_cur, mac.tx_post);
       $finish;
@@ -100,6 +100,15 @@ module tb;
       $display("dbg %0d: ps=%0d ls=%0d rate=%0d run=%0d run2=%0d first_rx=%0d sent_after=%0d e_link=%h e_lane=%h e_ts2=%0d s_ts=%0d units=%0d", dbg_n, mac.ps, mac.ls, mac.cur_rate, mac.run, mac.run2, mac.first_rx, mac.sent_after, mac.e_link, mac.e_lane, mac.e_ts2, mac.s_ts, mac.units);
   end
 
+  // +BLK_DV=<from>: PCLK-level view of the data valid cadence and the rate change, 120 PCLK from <from> (debug)
+  integer dbg_dv, dbg_dvc;
+  initial begin dbg_dv = -1; dbg_dvc = 0; if ($value$plusargs("BLK_DV=%d", f)) dbg_dv = f; end
+  always @(posedge pclk) begin
+    dbg_dvc = dbg_dvc + 1;
+    if (dbg_dv >= 0 && dbg_dvc >= dbg_dv && dbg_dvc < dbg_dv + 120)
+      $display("dv %0d: ps=%0d ls=%0d rate=%0d cur=%0d new=%0d tdv=%0d cad=%0d sn=%0d phy_status=%0d standby=%0d idle=%0d", dbg_dvc, mac.ps, mac.ls, rate, mac.cur_rate, mac.new_rate, tx_data_valid, mac.cad, mac.strobe_n, phy_status, rx_standby, tx_elec_idle);
+  end
+
   integer dbg_p;
   initial dbg_p = 0;
   always @(negedge pclk) begin
@@ -129,7 +138,7 @@ module tb;
   end
 
   initial begin
-    #(400000000 * (MAXR - 1));
+    #(400000000 * ((MAXR > 1) ? (MAXR - 1) : 1));
     $display("BLK E2E TIMEOUT: l0_seen=%0d done=%0d viol=%0d edges=%0d ps=%0d ls=%0d cur_rate=%0d units=%0d", l0_seen, done, viol, edges, mac.ps, mac.ls, mac.cur_rate, mac.units);
     $finish;
   end

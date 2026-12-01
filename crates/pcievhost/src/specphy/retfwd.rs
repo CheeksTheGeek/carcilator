@@ -12,7 +12,8 @@
 //! Not modelled: Control SKP Ordered Set parity (First / Second Retimer Data Parity, needs the per-lane received parity of the Data Blocks), DC Balance
 //! (the lane codec's), the Selectable De-emphasis value beyond an overwrite, 8b/10b decode error replacement (4.3.6.9), Enter Compliance rules.
 
-use super::train::{speeds_bits, Coef, RateIx, CTL_LOOPBACK, CTL_RETIMER_PRESENT, CTL_TWO_RETIMERS};
+use super::enc8::{k as k8, Decoder, Encoder, Rx as Dx};
+use super::train::{adv_max, speeds_bits, Coef, RateIx, CTL_LOOPBACK, CTL_RETIMER_PRESENT, CTL_TWO_RETIMERS};
 use super::tsx::{TsKind, TsMsg};
 
 /// The direction a training set is forwarded in.
@@ -67,8 +68,8 @@ pub fn forward_ts(rx: &TsMsg, c: &FwdCfg, dir: Dir, rate: RateIx) -> TsMsg {
     let mut t = *rx;
     let d = dir.ix();
     // the Data Rate Identifier: the Supported Link Speeds are what was received and the Retimer supports; Flit Mode only if the Retimer supports it
-    let supported = speeds_bits(c.max_rate) << 1;
-    t.rate_id = (rx.rate_id & !0x3E) | (rx.rate_id & 0x3E & supported);
+    // (by rate, not bit by bit: the Supported Link Speeds code of 64.0 GT/s, 10111b, does not contain the 16.0 GT/s bit that the code of a 16.0 GT/s Port has)
+    t.rate_id = (rx.rate_id & !0x3E) | (speeds_bits(adv_max(rx.rate_id).min(c.max_rate)) << 1);
     if !c.flit {
         t.rate_id &= !RID_FLIT;
     }
@@ -240,8 +241,7 @@ pub fn check_ts(rx: &TsMsg, tx: &TsMsg, c: &FwdCfg, dir: Dir, rate: RateIx) -> F
         f.push(("PHY-RTF-01", format!("a field outside the permitted list changed: {rx:?} -> {tx:?}")));
     }
     // 04: Data Rate Identifier
-    let supported = speeds_bits(c.max_rate) << 1;
-    if tx.rate_id & 0x3E & !(rx.rate_id & 0x3E & supported) != 0 || (!c.flit && tx.rate_id & RID_FLIT != 0) {
+    if adv_max(tx.rate_id) > adv_max(rx.rate_id).min(c.max_rate) || (!c.flit && tx.rate_id & RID_FLIT != 0) {
         f.push(("PHY-RTF-04", format!("Data Rate Identifier {:#04x} -> {:#04x}", rx.rate_id, tx.rate_id)));
     }
     if rate == 0 && rx.kind == TsKind::Ts2 {
@@ -417,6 +417,91 @@ pub struct FwdLanes {
     /// defined here: a Link without precoding). The Control SKP OS (Table 4-54) is found by its first eight symbols, its PHY Payload carries the parity bits of Table 4-55.
     one_b: bool,
     b1: [OneB; 16],
+    /// 2.5 GT/s (8b/10b, `FwdLanes::with_retimer_present`): the lanes are decoded, the Retimer Present / Two Retimers Present bits of the TS2 that pass are set (4.3.6.7 p.578)
+    /// and the symbols are encoded again with the Retimer's own running disparity; `rtp_fault`: a Retimer that leaves the bits as they were (`PHY-RT-03`).
+    rtp: Option<Rtp8>,
+    pub rtp_fault: bool,
+}
+
+/// One symbol time of one lane in the 8b/10b forwarder's buffer.
+#[derive(Clone, Copy, Debug)]
+enum Item8 {
+    Sym(u8, bool),
+    Idle,
+    Raw(u16),
+}
+
+/// The 8b/10b Retimer Present rewrite: a 16 symbol time buffer per lane, so that a whole TS2 is known when its COM leaves.
+struct Rtp8 {
+    max_rate: RateIx,
+    dec: Vec<Decoder>,
+    enc: Vec<Encoder>,
+    buf: Vec<std::collections::VecDeque<Item8>>,
+    /// Symbols until the Training Control symbol of the TS2 that is leaving (0: not in one).
+    mod_at: Vec<u8>,
+    fresh: Vec<bool>,
+    rewritten: u64,
+}
+
+impl Rtp8 {
+    fn new(w: usize, max_rate: RateIx) -> Rtp8 {
+        Rtp8 { max_rate, dec: (0..w).map(|_| Decoder::default()).collect(), enc: (0..w).map(Encoder::new).collect(), buf: vec![Default::default(); w], mod_at: vec![0; w], fresh: vec![true; w], rewritten: 0 }
+    }
+
+    fn row(&mut self, w: usize, row: &[u16; 16], mask: u16, fault: bool) -> ([u16; 16], u16) {
+        let (mut out, mut m) = ([0u16; 16], 0u16);
+        for l in 0..w {
+            let it = if (mask >> l) & 1 != 0 {
+                self.dec[l].reset();
+                Item8::Idle
+            } else {
+                match self.dec[l].decode(row[l]) {
+                    Dx::Sym { byte, k } | Dx::DispErr { byte, k } => Item8::Sym(byte, k),
+                    Dx::DecodeErr => Item8::Raw(row[l]),
+                }
+            };
+            self.buf[l].push_back(it);
+            if self.buf[l].len() <= 16 {
+                m |= 1 << l;
+                continue;
+            }
+            match self.buf[l].pop_front().unwrap() {
+                Item8::Idle => {
+                    m |= 1 << l;
+                    self.mod_at[l] = 0;
+                    self.fresh[l] = true;
+                }
+                Item8::Raw(c) => {
+                    out[l] = c;
+                    self.mod_at[l] = 0;
+                }
+                Item8::Sym(mut b, kk) => {
+                    if self.fresh[l] {
+                        // the Retimer's Transmitter starts again after an electrical idle
+                        self.enc[l].reset();
+                        self.fresh[l] = false;
+                    }
+                    if kk && b == k8::COM {
+                        // a TS2: COM, link, lane, N_FTS, data rate, training control, ten times D5.2 (45h)
+                        let ts2 = self.buf[l].len() >= 15 && self.buf[l].iter().skip(5).take(10).all(|i| matches!(i, Item8::Sym(0x45, false)));
+                        self.mod_at[l] = if ts2 && !fault { 5 } else { 0 };
+                    } else if self.mod_at[l] > 0 {
+                        self.mod_at[l] -= 1;
+                        if self.mod_at[l] == 0 && !kk {
+                            let had = b & 0x10 != 0;
+                            b |= 0x10;
+                            if had && self.max_rate >= 3 {
+                                b |= 0x20;
+                            }
+                            self.rewritten += 1;
+                        }
+                    }
+                    out[l] = self.enc[l].encode(b, kk);
+                }
+            }
+        }
+        (out, m)
+    }
 }
 
 /// The per-lane receive state of the 1b/1b forwarder.
@@ -539,7 +624,19 @@ impl FwdLanes {
     }
 
     pub fn new(w: usize, delay: usize) -> FwdLanes {
-        FwdLanes { delay, q: std::collections::VecDeque::new(), fault: false, w, ovr: [0; 16], dead: 0, l0p_slots: 0, parity: None, rxp: [RxParity::default(); 16], skp_stage: [0; 16], in_data: [0; 16], ctl_skp_rewritten: 0, parity_fault: false, one_b: false, b1: [OneB::default(); 16] }
+        FwdLanes { delay, q: std::collections::VecDeque::new(), fault: false, w, ovr: [0; 16], dead: 0, l0p_slots: 0, parity: None, rxp: [RxParity::default(); 16], skp_stage: [0; 16], in_data: [0; 16], ctl_skp_rewritten: 0, parity_fault: false, one_b: false, b1: [OneB::default(); 16], rtp: None, rtp_fault: false }
+    }
+
+    /// 2.5 GT/s: set Retimer Present (and, when it was set already and the Retimer supports 16.0 GT/s or more, Two Retimers Present) in the Training Control symbol of every TS2
+    /// that passes, on the pins (4.3.6.7 p.578). The lanes go through a decoder and an encoder, 16 symbol times of buffer.
+    pub fn with_retimer_present(mut self, max_rate: RateIx) -> FwdLanes {
+        self.rtp = Some(Rtp8::new(self.w, max_rate));
+        self
+    }
+
+    /// TS2 whose Training Control symbol the 8b/10b forwarder rewrote.
+    pub fn ts2_rewritten(&self) -> u64 {
+        self.rtp.as_ref().map_or(0, |r| r.rewritten)
     }
 
     /// Overwrite the Retimer Data Parity bit `which` of the Control SKP OS this forwarder passes on (`skp`: the SKP symbol of the data rate, AAh at 8.0 / 16.0 GT/s, 99h above).
@@ -699,6 +796,11 @@ impl FwdLanes {
     pub fn clock(&mut self, row: &[u16; 16], mask: u16) -> ([u16; 16], u16) {
         if self.one_b {
             return self.clock_1b(row, mask);
+        }
+        if let Some(rt) = self.rtp.as_mut() {
+            let (r, m) = rt.row(self.w, row, mask, self.rtp_fault);
+            self.q.push_back((r, m));
+            return if self.q.len() > self.delay { self.q.pop_front().unwrap() } else { ([0; 16], 0xffff) };
         }
         let (mut r, mut m) = (*row, mask);
         if self.parity.is_some() {

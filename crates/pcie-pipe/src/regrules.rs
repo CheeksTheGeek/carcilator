@@ -131,6 +131,9 @@ pub struct RegChecker {
     eval_grace: u32,
     inprogress: bool,
     invalid_pending: bool,
+    /// InvalidRequest (Rx Control3 bit 2) asserted by the MAC this often, and RxEqEval asserted again after it (7.1.7: "must subsequently ask the PHY to perform an RxEQ evaluation using the last valid setting a second time").
+    pub n_invalid: u32,
+    pub n_second_eval: u32,
     regs: HashMap<u16, u8>,
     pub groups_mac: u64,
     pub groups_phy: u64,
@@ -163,6 +166,8 @@ impl RegChecker {
             eval_grace: 0,
             inprogress: false,
             invalid_pending: false,
+            n_invalid: 0,
+            n_second_eval: 0,
             regs: HashMap::new(),
             groups_mac: 0,
             groups_phy: 0,
@@ -395,6 +400,9 @@ impl RegChecker {
                 }
                 self.p2p_open("RxEqEval");
                 self.eval_open = true;
+                if self.invalid_pending {
+                    self.n_second_eval += 1;
+                }
                 self.invalid_pending = false;
             }
             if o & phy::RXEQ_EVAL != 0 && n & phy::RXEQ_EVAL == 0 && self.eval_open {
@@ -408,6 +416,7 @@ impl RegChecker {
             }
             if o & phy::INVALID_REQUEST == 0 && n & phy::INVALID_REQUEST != 0 {
                 self.invalid_pending = true;
+                self.n_invalid += 1;
             }
             if o & phy::RXEQ_INPROGRESS != 0 && n & phy::RXEQ_INPROGRESS == 0 {
                 if self.invalid_pending {

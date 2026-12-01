@@ -28,7 +28,11 @@
 // (three groups of SKP symbols, SKP_END, Data Parity and LFSR of its scrambler); a +HOLD run stays in L0 for several intervals.
 // Simplifications (defined here): TS DC Balance Symbols are not
 // generated, idle data at 2.5 GT/s is recognised as "data symbols" without descrambling, one lane, 64.0 GT/s is not trained (the PHY's 64 GT/s
-// registers are exercised by the Rust tests), no InvalidRequest (the model requests only presets in phase 3).
+// registers are exercised by the Rust tests). MAX_RATE = 1 builds the 5.0 GT/s hop (2.5 -> 5.0 GT/s, 8b/10b on both sides, no equalization at 5.0 GT/s, Recovery.RcvrLock /
+// RcvrCfg / Idle at 5.0 GT/s after the speed change, no SKP OS in the model's L0 at 8b/10b); with MAX_RATE >= 2 the hop goes straight from 2.5 to 8.0 GT/s like the Rust
+// MAC. The InvalidRequest path (7.1.7, Figure 9-14) runs once at the end of phase 3 of every rate: after the preset search a coefficient request that cannot be legal
+// (the whole of FS as pre-cursor, cursor 0) is sent; the Link partner reflects it with Reject Coefficient Values, the MAC writes Rx Control3 = RxEqInProgress | InvalidRequest,
+// then RxEqEval | RxEqInProgress (InvalidRequest cleared in the same write) for the second evaluation of the last valid setting.
 // `fault` selects a deliberate violation for the fault runs (0 = none; 8..11 act at 16.0 GT/s and above): 1 EC skips phase 1 (PHY-EQ-01), 2 Reject set in an EC 01b TS1 (PHY-TS-03),
 // 3 Transmitter Precoding On at 8.0 GT/s (PHY-TS-04), 4 Retimer Equalization Extend at 8.0 GT/s (PHY-TS-05), 5 TxElecIdle without an EIOS after L0
 // (PHY-EI-01), 6 TxStartBlock inside a block (PIPE-BLK-02a), 7 no TxDataValid gap (PIPE-BLK-01),
@@ -37,7 +41,9 @@
 // RxEqInProgress (PIPE-REG-09), 13 the first write_ack of a PHY write 300 PCLK late (PIPE-REG-12), 14 an illegal TxDeemph (PIPE-REG-08),
 // 15 a second GetLocalPresetCoefficients before the answer to the first (PIPE-REG-04), 16 PHY Tx Control3 left out of the TxDeemph group
 // (PIPE-REG-05), 17 a reserved LocalPresetIndex (PIPE-REG-07), 18 RxEqInProgress left set after phase 3 (PIPE-REG-11), 19 a second write before the
-// write_ack of the first (PIPE-MB-02); 20 a Standard SKP OS with the wrong LFSR (PHY-SKP-02), 21 no SKP OS in L0 (PHY-SKP-04).
+// write_ack of the first (PIPE-MB-02); 20 a Standard SKP OS with the wrong LFSR (PHY-SKP-02), 21 no SKP OS in L0 (PHY-SKP-04);
+// with the 5.0 GT/s hop (MAX_RATE = 1, 8b/10b): 23 RxStandby deasserted before the rate change's PhyStatus (PIPE-RATE-03), 24 the rate changes with TxElecIdle
+// low (PIPE-RATE-01), 25 the 8.0 GT/s TxDataValid cadence at 5.0 GT/s (PIPE-DV-01), 26 Retimer Present in the TS2 of a Port at 2.5 GT/s (PHY-RT-04).
 module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   input             pclk,
   output reg        reset_n,
@@ -87,6 +93,9 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
                    L_RLOCKH = 20, L_RCFGH = 21;
   localparam [3:0] U_EI = 0, U_TS = 1, U_EIOS = 2, U_IDLE = 3, U_EIEOS = 4, U_SDS = 5, U_CSKP = 6, U_EDS = 7, U_SKP = 8;
   localparam [22:0] LFSR_SEED = 23'h1dbfbc;      // lane 0 (Appendix C.2)
+  // the rate the Downstream Port directs the speed change from 2.5 GT/s to: 5.0 GT/s (8b/10b, no equalization) when that is the maximum, otherwise
+  // 8.0 GT/s (no 5.0 GT/s hop on the way, like the Rust MAC and the rate ladder of train.rs)
+  localparam [3:0] TGT1 = (MAX_RATE >= 2) ? 4'd2 : 4'd1;
 
   // N of Table 3-1 for the 32-bit path: PCLKs per word (TxDataValid / RxDataValid strobe once every N PCLKs); 4 symbols per word
   function [4:0] sn_of(input [3:0] r);
@@ -235,6 +244,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   reg        applied_any;
   reg [15:0] req_since, eq_units;
   reg [1:0]  req_n;
+  reg [1:0]  inv_sub;
   reg        eq3_sub;
   reg [7:0]  fom_a;
   reg [1:0]  ec_send;
@@ -270,14 +280,14 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
       unit_sym = 9'h000;
       case (kind)
         U_TS: begin
-          if (rt == 0) begin
+          if (rt <= 4'd1) begin
             case (idx)
               0: unit_sym = {1'b1, K_COM};
               1: unit_sym = (link == PADB) ? {1'b1, PADB} : {1'b0, link};
               2: unit_sym = (lane == PADB) ? {1'b1, PADB} : {1'b0, lane};
               3: unit_sym = {1'b0, 8'h40};
               4: unit_sym = {1'b0, rid};
-              5: unit_sym = {1'b0, 8'h00};
+              5: unit_sym = {1'b0, (ts2 && flt == 8'd26) ? 8'h10 : 8'h00};
               6: unit_sym = {1'b0, s6};
               default: unit_sym = {1'b0, id};
             endcase
@@ -297,7 +307,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
             endcase
           end
         end
-        U_EIOS: unit_sym = (rt != 0) ? {1'b0, 8'h66} : (idx == 0) ? {1'b1, K_COM} : {1'b1, K_IDL};
+        U_EIOS: unit_sym = (rt >= 4'd2) ? {1'b0, 8'h66} : (idx == 0) ? {1'b1, K_COM} : {1'b1, K_IDL};
         // EIEOS (Tables 4-35..4-37): 8.0 GT/s 00 FF alternating, 16.0 GT/s 00 00 FF FF, 32.0 GT/s 00 00 00 00 FF FF FF FF
         U_EIEOS: unit_sym = {1'b0, ((rt == 4'd2 || (flt == 8'd10 && rt >= 4'd3)) ? idx[0] : (rt == 4'd3) ? idx[1] : idx[2]) ? 8'hff : 8'h00};
         U_SDS: unit_sym = {1'b0, (idx == 0) ? 8'he1 : (rt == 4'd4 && flt != 8'd9) ? 8'h87 : 8'h55};
@@ -340,14 +350,17 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
         // electrical idle words leave first, then RxStandby and the new Rate (section 8.4.1)
         tx_data_valid <= strobe;
         if (strobe) cnt <= cnt + 16'd1;
+        if (fault == 8'd24 && cnt == 16'd12 && strobe) tx_elec_idle <= 1'b0;
         if (cnt > 12 && strobe) begin rx_standby <= 1'b1; rate <= new_rate; ps <= P_RATEA; cnt <= 16'd0; end
       end
       P_RATEA: begin
-        tx_data_valid <= strobe;
+        // no strobe of the old cadence once the rate pins changed to 5.0 GT/s: the checker takes the first strobe after PhyStatus as the start of the new cadence
+        tx_data_valid <= (new_rate >= 4'd2) ? strobe : 1'b0;
         cnt <= cnt + 16'd1;
+        if (fault == 8'd23 && cnt == 16'd0) rx_standby <= 1'b0;
         if (phy_status && !ps_prev && cnt > 1) begin
           cur_rate <= new_rate;
-          strobe_n <= sn_of(new_rate);
+          strobe_n <= (fault == 8'd25 && new_rate == 4'd1) ? sn_of(4'd2) : sn_of(new_rate);
           cad <= 5'd0;
           rx_standby <= 1'b0;
           rate_pend <= 1'b0;
@@ -356,7 +369,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
           tx_par <= 1'b0; skp_pend <= 1'b0; sk_cnt <= 11'd0;
           r_open <= 1'b0; r_kind <= 3'd0; rx_sync <= 1'b0;
           u_kind <= U_EI; u_w <= 2'd0;
-          ls <= L_RLOCK2; units <= 16'd0;
+          ls <= (new_rate <= 4'd1) ? L_RLOCK : L_RLOCK2; units <= 16'd0;
           eieos_burst <= (new_rate == 4'd4) ? 2'd2 : 2'd1; rlock2_ts <= 4'd0; ts_since_eieos <= 8'd0;
           tx_preset <= 4'd4; tx_pre <= pre_at(new_rate, 4'd4); tx_cur <= cur_at(new_rate, 4'd4); tx_post <= post_at(new_rate, 4'd4);
           directed <= 1'b0; run <= 8'd0; run2 <= 8'd0;
@@ -370,7 +383,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
 
     // -------------------------------------------------------------------------------------------- receive words
     if (ps == P_RUN && rx_valid && !rx_elec_idle && rx_data_valid) begin
-      if (cur_rate == 0) begin
+      if (cur_rate <= 4'd1) begin
         if (!r_open) begin
           if (rx_data_k[0] && rx_data[7:0] == K_COM) begin
             if (rx_data_k[1] && rx_data[15:8] == K_SKP) begin
@@ -423,7 +436,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
     // -------------------------------------------------------------------------------------------- transmit: one word at a strobe
     if (ps == P_RUN && strobe) begin
       do_word = 1'b1;
-      if (cur_rate != 0 && in_stream && wsg >= 16'd64 && fault != 8'd7) begin
+      if (cur_rate >= 4'd2 && in_stream && wsg >= 16'd64 && fault != 8'd7) begin
         // section 8.27: one TxDataValid gap after every 16 blocks
         tx_data_valid <= 1'b0;
         wsg <= 16'd0;
@@ -431,7 +444,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
       end
       if (do_word) begin
         // ---- at a unit boundary: the LTSSM chooses the next unit
-        if (u_w == 2'd3 || (u_kind == U_EIOS && cur_rate == 0)) begin
+        if (u_w == 2'd3 || (u_kind == U_EIOS && cur_rate <= 4'd1)) begin
           ev_ts = (s_ts != c_ts); ev_ts2 = e_ts2; ev_eios = (s_eios != c_eios); ev_idle = (s_idle != c_idle); ev_eieos = (s_eieos != c_eieos); ev_sds = (s_sds != c_sds);
           ev = ev_ts | ev_eios | ev_idle | ev_eieos | ev_sds;
           c_ts <= s_ts; c_eios <= s_eios; c_idle <= s_idle; c_eieos <= s_eieos; c_sds <= s_sds;
@@ -495,23 +508,33 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
             L_L0: begin
               u_kind <= U_IDLE;
               l0_seen <= 1'b1;
-              // the Downstream Port asks for 8.0 GT/s after a while in L0 (directed_speed_change)
+              if (cur_rate == MAX_RATE) begin
+                // 5.0 GT/s is the last rate of this build (8b/10b, no equalization at 5.0 GT/s)
+                done <= 1'b1; final_rate <= {4'd0, cur_rate};
+              end else
+              // the Downstream Port asks for the next rate after a while in L0 (directed_speed_change)
               if (units >= 40) begin directed <= 1'b1; ls <= L_RLOCK; run <= 8'd0; run2 <= 8'd0; end
             end
             L_RLOCK: begin
-              // Recovery.RcvrLock at 2.5 GT/s: TS1 with speed_change advertising 8.0 GT/s
-              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h80 | rid_of(4'd2); u_s6 <= 8'h4a;
-              if (ev_ts) run <= (e_link == 8'h00 && e_lane == 8'h00 && e_rid[7]) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
+              // Recovery.RcvrLock at 2.5 GT/s: TS1 with speed_change advertising the target rate; at 5.0 GT/s after the change (8b/10b): no speed_change
+              u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_s6 <= 8'h4a;
+              u_rate_id <= (cur_rate == 0) ? (8'h80 | rid_of(TGT1)) : rid_of(cur_rate);
+              if (ev_ts) run <= (e_link == 8'h00 && e_lane == 8'h00 && (cur_rate != 0 || e_rid[7])) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
               if (run >= 8) begin ls <= L_RCFG; run <= 8'd0; run2 <= 8'd0; first_rx <= 1'b0; sent_after <= 16'd0; end
             end
             L_RCFG: begin
-              // EQ TS2 (symbol 6 bit 7) with the starting preset P7 for the Upstream Port (4.2.7.4.4)
-              u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= 8'h80 | rid_of(4'd2); u_s6 <= {1'b1, 4'd7, 3'b000};
-              if (ev_ts) run <= (ev_ts2 && e_link == 8'h00 && e_lane == 8'h00 && e_rid[7]) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
-              if (ev_ts2 && e_rid[7] && !first_rx) first_rx <= 1'b1;
+              // at 2.5 GT/s towards 8.0 GT/s: EQ TS2 (symbol 6 bit 7) with the starting preset P7 for the Upstream Port (4.2.7.4.4); towards 5.0 GT/s a plain TS2
+              // (no equalization at 5.0 GT/s); at 5.0 GT/s after the change: TS2 without speed_change, then Recovery.Idle
+              u_kind <= U_TS; u_ts2 <= 1'b1; u_link <= 8'h00; u_lane <= 8'h00;
+              u_rate_id <= (cur_rate == 0) ? (8'h80 | rid_of(TGT1)) : rid_of(cur_rate);
+              u_s6 <= (cur_rate == 0 && TGT1 >= 4'd2) ? {1'b1, 4'd7, 3'b000} : 8'h45;
+              if (ev_ts) run <= (ev_ts2 && e_link == 8'h00 && e_lane == 8'h00 && (cur_rate != 0 || e_rid[7])) ? run + 8'd1 : 8'd0; else if (ev) run <= 8'd0;
+              if (ev_ts2 && (cur_rate != 0 || e_rid[7]) && !first_rx) first_rx <= 1'b1;
               if (first_rx) sent_after <= sent_after + 16'd1;
-              if ((g8n || run >= 8) && (sent_after >= 32 || ev_eios)) begin
-                ls <= L_SPEED; sp <= 4'd0; sp_cnt <= 16'd0; quiet_seen <= 1'b0; new_rate <= 4'd2;
+              if (cur_rate != 0) begin
+                if ((g8n || run >= 8) && sent_after >= 16) begin ls <= L_CIDLE; run <= 8'd0; idle_rx <= 16'd0; idle_tx <= 16'd0; end
+              end else if ((g8n || run >= 8) && (sent_after >= 32 || ev_eios)) begin
+                ls <= L_SPEED; sp <= 4'd0; sp_cnt <= 16'd0; quiet_seen <= 1'b0; new_rate <= TGT1;
               end
             end
             L_SPEED: begin
@@ -598,10 +621,25 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
               if (ts_since_eieos >= 32) begin u_kind <= U_EIEOS; ts_since_eieos <= 8'd0; end
               else begin
                 u_kind <= U_TS; u_ts2 <= 1'b0; u_link <= 8'h00; u_lane <= 8'h00; u_rate_id <= rid_of(cur_rate);
-                u_s6 <= {1'b1, req_preset, 1'b0, 2'b11}; u_s7 <= {2'b0, pre_at(cur_rate, req_preset)}; u_s8 <= {2'b0, cur_at(cur_rate, req_preset)}; u_s9 <= {2'b0, post_at(cur_rate, req_preset)};
+                if (req_n == 2'd3 && inv_sub == 2'd0) begin
+                  // the InvalidRequest probe (7.1.7): a coefficient request (use preset 0) that breaks the legality rules of 4.2.4.1: the pre-cursor is the whole of FS
+                  // (above FS / 4) and the cursor is 0, so the three do not even add up to FS; the Link partner reflects it with Reject Coefficient Values
+                  u_s6 <= {1'b0, 4'd0, 1'b0, 2'b11}; u_s7 <= {2'b0, fs_at(cur_rate)}; u_s8 <= 8'h00; u_s9 <= 8'h00;
+                end else begin
+                  u_s6 <= {1'b1, req_preset, 1'b0, 2'b11}; u_s7 <= {2'b0, pre_at(cur_rate, req_preset)}; u_s8 <= {2'b0, cur_at(cur_rate, req_preset)}; u_s9 <= {2'b0, post_at(cur_rate, req_preset)};
+                end
                 ts_since_eieos <= ts_since_eieos + 8'd1;
               end
               if (!eq3_sub) begin
+                if (req_n == 2'd3) begin
+                  // the coefficient request came back with Reject: InvalidRequest = 1 (Figure 9-14 (4)), then the last valid setting is evaluated a second time
+                  if (inv_sub == 2'd0) begin
+                    if (ev_ts && !ev_ts2 && ec_rx == 2'b11 && e_b9[6] && req_since >= 63) begin inv_sub <= 2'd1; inv_req <= ~inv_req; end
+                  end else if (inv_ack == inv_req) begin
+                    if (fault != 8'd22) eval_req <= ~eval_req;      // (fault 22: no second RxEqEval, PIPE-REG-16)
+                    eq3_sub <= 1'b1;
+                  end
+                end else
                 // the request is reflected without Reject: the PHY evaluates the partner's transmitter (RxEqEval, Figure of Merit)
                 if (ev_ts && !ev_ts2 && ec_rx == 2'b11 && e_b6[6:3] == req_preset && !e_b9[6] && req_since >= 63) begin
                   eq3_sub <= 1'b1; eval_req <= ~eval_req;
@@ -610,7 +648,10 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
                 eq3_sub <= 1'b0;
                 if (req_n == 2'd0) begin fom_a <= fom_v; req_n <= 2'd1; req_preset <= 4'd4; req_since <= 16'd0; end
                 else if (req_n == 2'd1 && fom_v < fom_a) begin req_n <= 2'd2; req_preset <= 4'd7; req_since <= 16'd0; end
-                else begin
+                else if (req_n != 2'd3) begin
+                  // the best preset is chosen: probe the InvalidRequest path once with a coefficient request that cannot be legal
+                  req_n <= 2'd3; req_since <= 16'd0; inv_sub <= 2'd0;
+                end else begin
                   // the better setting is held: P4 unless P7 evaluated better, and phase 3 is over (RxEqInProgress ends)
                   ls <= L_RLOCK3; run <= 8'd0; first_rx <= 1'b0; sent_after <= 16'd0; tx_preset <= req_preset;
                   tx_pre <= pre_at(cur_rate, req_preset); tx_cur <= cur_at(cur_rate, req_preset); tx_post <= post_at(cur_rate, req_preset);
@@ -709,7 +750,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
         // ---- the word of the current unit
         begin
           wd = 32'h0; wk = 4'h0;
-          if (cur_rate == 0) begin
+          if (cur_rate <= 4'd1) begin
             scr_t = tx_scr;
             for (j = 0; j < 4; j = j + 1) begin
               sidx = {1'b0, u_w, 2'b00} + j[4:0];
@@ -743,11 +784,11 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
           end
           tx_data <= wd; tx_data_k <= wk;
           tx_elec_idle <= (u_kind == U_EI);
-          tx_start_block <= (cur_rate != 0) && (u_kind != U_EI) && (u_w == 2'd0 || (fault == 8'd6 && u_w == 2'd1 && units[5:0] == 6'd33));
+          tx_start_block <= (cur_rate >= 4'd2) && (u_kind != U_EI) && (u_w == 2'd0 || (fault == 8'd6 && u_w == 2'd1 && units[5:0] == 6'd33));
           tx_sync_header <= (u_kind == U_IDLE || u_kind == U_EDS) ? 4'd2 : 4'd1;
           if (u_kind == U_EI) begin in_stream <= 1'b0; wsg <= 16'd0; end
           else begin in_stream <= 1'b1; wsg <= wsg + 16'd1; end
-          u_w <= (u_kind == U_EIOS && cur_rate == 0) ? 2'd0 : u_w + 2'd1;
+          u_w <= (u_kind == U_EIOS && cur_rate <= 4'd1) ? 2'd0 : u_w + 2'd1;
         end
       end
     end
@@ -762,7 +803,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   // This engine: acknowledges every write_committed of the PHY (LocalFS / LF, coefficients, Link Evaluation Feedback) and files the registers;
   // sends GetLocalPresetCoefficients for every (rate, preset), one at a time (the answer ends in Tx Status2), then TxDeemph, RxEqEval and
   // RxEqInProgress as the LTSSM above asks (eval_req / prog_req toggles, answered by eval_ack / prog_ack).
-  localparam [3:0] M_OFF = 0, M_FREQ = 1, M_IDLE = 2, M_EV = 3, M_EVE = 4, M_PE = 5, M_DM = 6;
+  localparam [3:0] M_OFF = 0, M_FREQ = 1, M_IDLE = 2, M_EV = 3, M_EVE = 4, M_PE = 5, M_DM = 6, M_INV = 7;
   reg  [7:0]  txb [0:8];
   reg  [3:0]  tx_n, tx_i;
   reg         tx_busy, wr_out;
@@ -784,17 +825,18 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   reg         mb_ready, rsv_done, dm_dirty;
   reg  [3:0]  dm_rate;
   reg  [5:0]  dm_pre, dm_cur, dm_post;
-  reg         eval_req, prog_req, eval_ack, prog_ack, dm_first;
-  reg  [31:0] n_get, n_eval, n_dm, n_wr, n_acks;
+  reg         eval_req, prog_req, eval_ack, prog_ack, dm_first, inv_req, inv_ack;
+  reg  [31:0] n_get, n_eval, n_dm, n_wr, n_acks, n_inv;
   reg  [3:0]  fr, fp;
   reg         can_send;
   integer     mi;
-  localparam integer FETCH_TOTAL = (MAX_RATE - 1) * 11;
+  localparam integer FETCH_N = (MAX_RATE - 1) * 11;
+  reg [5:0] FETCH_TOTAL;     // a register, not a constant: with MAX_RATE = 1 (no presets to read) the comparisons would be constant
 
   always @(posedge pclk) begin
     if (!reset_n) begin
       tx_busy = 1'b0; wr_out = 1'b0; rb_need = 3'd0; wb_n = 3'd0; ack_pend = 1'b0; mjs = M_OFF; req_cnt = 6'd0; resp_idx = 6'd0; m2p_r <= 8'h00;
-      mb_ready <= 1'b0; eval_ack <= eval_req; prog_ack <= prog_req;
+      mb_ready <= 1'b0; eval_ack <= eval_req; prog_ack <= prog_req; inv_ack <= inv_req;
     end else begin
       // ---- receive: the PHY's transactions
       rb_done = 1'b0;
@@ -867,6 +909,9 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
           if (fault == 8'd17 && !rsv_done) begin
             // a reserved LocalPresetIndex (100010b is not an encoding of Table 7-17): the PHY does not answer
             txb[0] = 8'h24; txb[1] = 8'h05; txb[2] = 8'h80 | 8'h22; tx_n = 4'd3; tx_i = 4'd0; tx_busy = 1'b1; wr_out = 1'b1; rsv_done = 1'b1;
+          end else if (inv_req != inv_ack) begin
+            // InvalidRequest (Rx Control3 bit 2) with RxEqInProgress, RxEqEval low: the previous feedback was for an invalid request (Figure 9-14 (4))
+            txb[0] = 8'h20; txb[1] = 8'h06; txb[2] = 8'h06; tx_n = 4'd3; tx_i = 4'd0; tx_busy = 1'b1; wr_out = 1'b1; mjs = M_INV; n_inv <= n_inv + 32'd1;
           end else if (eval_req != eval_ack) begin
             txb[0] = 8'h20; txb[1] = 8'h06; txb[2] = (fault == 8'd12) ? 8'h01 : 8'h03; tx_n = 4'd3; tx_i = 4'd0; tx_busy = 1'b1; wr_out = 1'b1;
             eval_resp = 1'b0; mjs = M_EV; n_eval <= n_eval + 32'd1;
@@ -875,7 +920,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
             else begin
               txb[0] = 8'h20; txb[1] = 8'h06; txb[2] = 8'h00; tx_n = 4'd3; tx_i = 4'd0; tx_busy = 1'b1; wr_out = 1'b1; mjs = M_PE;
             end
-          end else if (dm_first || dm_rate != cur_rate || dm_pre != tx_pre || dm_cur != tx_cur || dm_post != tx_post) begin
+          end else if (cur_rate >= 4'd2 && (dm_first || dm_rate != cur_rate || dm_pre != tx_pre || dm_cur != tx_cur || dm_post != tx_post)) begin
             // TxDeemph: PHY Tx Control 2 (C-1), 3 (C0), 4 (C+1) as one group (Table 8-9): two write_uncommitted and the write_committed
             dm_first = 1'b0; dm_rate = cur_rate; dm_pre = tx_pre; dm_cur = tx_cur; dm_post = tx_post;
             txb[0] = 8'h14; txb[1] = 8'h02; txb[2] = {2'b00, tx_pre};
@@ -894,6 +939,7 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
         end
         M_EVE: if (!wr_out) begin eval_ack <= eval_req; mjs = M_IDLE; end
         M_PE: if (!wr_out) begin prog_ack <= prog_req; mjs = M_IDLE; end
+        M_INV: if (!wr_out) begin inv_ack <= inv_req; mjs = M_IDLE; end
         M_DM: if (!wr_out) mjs = M_IDLE;
         default: mjs = M_IDLE;
       endcase
@@ -908,8 +954,9 @@ module pipe_blkmac #(parameter MAX_RATE = 2, parameter PCLK_MHZ = 500) (
   initial begin
     tx_busy = 1'b0; wr_out = 1'b0; rb_need = 3'd0; rb_have = 3'd0; rb_cmd = 4'd0; rb_addr = 12'd0; rb_data = 8'd0; wb_n = 3'd0; ack_pend = 1'b0; ack_late = 1'b0; ack_dly = 9'd0;
     st0 = 6'd0; st1 = 6'd0; st2 = 6'd0; get_resp = 1'b0; eval_resp = 1'b0; resp_flag = 1'b0; fom_v = 8'd0; mjs = M_OFF; req_cnt = 6'd0; resp_idx = 6'd0;
+    FETCH_TOTAL = 6'(FETCH_N);
     mb_ready = 1'b0; rsv_done = 1'b0; dm_first = 1'b0; dm_rate = 4'd0; dm_pre = 6'd0; dm_cur = 6'd0; dm_post = 6'd0;
-    eval_req = 1'b0; prog_req = 1'b0; eval_ack = 1'b0; prog_ack = 1'b0; n_get = 32'd0; n_eval = 32'd0; n_dm = 32'd0; n_wr = 32'd0; n_acks = 32'd0;
+    eval_req = 1'b0; prog_req = 1'b0; eval_ack = 1'b0; prog_ack = 1'b0; n_get = 32'd0; n_eval = 32'd0; n_dm = 32'd0; n_wr = 32'd0; n_acks = 32'd0; n_inv = 32'd0; inv_req = 1'b0; inv_ack = 1'b0; inv_sub = 2'd0;
     m2p_r = 8'h00; tx_n = 4'd0; tx_i = 4'd0; can_send = 1'b0; fr = 4'd0; fp = 4'd0;
     for (mi = 0; mi < 33; mi = mi + 1) begin tab_pre[mi] = 6'd0; tab_cur[mi] = 6'd0; tab_post[mi] = 6'd0; end
     for (mi = 0; mi < 3; mi = mi + 1) begin fs_r[mi] = 6'd0; lf_r[mi] = 6'd0; end

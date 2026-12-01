@@ -565,6 +565,9 @@ pub struct Ltssm {
     lb_in_eq: bool,
     lb_from_eq: bool,
     lb_lut_hint: Option<usize>,
+    /// `transmit_modified_compliance_pattern_in_loopback` (4.2.7.10.1 p.525): the Lead's TS1 that directed the Follower carried the Transmit Modified Compliance Pattern in
+    /// Loopback bit; the Lead's own choice (`LbCfg::modified`).
+    lb_mcp: bool,
     // ---- Polling.Compliance (4.2.7.2.2)
     comp_idx: usize,
     comp_entry: ComplEntry,
@@ -586,6 +589,8 @@ pub struct Ltssm {
     pub rt_ree: Option<bool>,
     /// Adopted by a Retimer: the equalization timeouts are 4.3.7.2's per role, and a timeout is Force Timeout (`rt_timeout`), not Recovery.Speed.
     pub rt_adopted: bool,
+    /// A Retimer's Pseudo Port: the stream it transmits changed over from the Execution mode to the forwarded one (or back); the lane checker starts a new Equalization Control chain.
+    pub rt_chain_break: bool,
     /// A deliberate defect for the Retimer's negative tests (`PHY-RTX-05`): the Active phases use the other role's timeout.
     pub rt_wrong_timeout: bool,
     pub rt_timeout: bool,
@@ -694,6 +699,7 @@ impl Ltssm {
             lb_in_eq: false,
             lb_from_eq: false,
             lb_lut_hint: None,
+            lb_mcp: false,
             comp_idx: 0,
             comp_entry: ComplEntry::Sequence,
             comp_stage: 0,
@@ -710,6 +716,7 @@ impl Ltssm {
             rt_hold: false,
             rt_ree: None,
             rt_adopted: false,
+            rt_chain_break: false,
             rt_wrong_timeout: false,
             rt_timeout: false,
             rt_done: false,
@@ -770,6 +777,12 @@ impl Ltssm {
     /// The Loopback Follower retransmits what it receives (Loopback.Active, and Loopback.Exit until its Receivers go idle).
     pub fn lb_echo(&self) -> bool {
         !self.lb_lead && (self.st == St::LoopActive || (self.st == St::LoopExit && !self.lb_quiet_seen))
+    }
+
+    /// A Loopback Follower that entered Loopback.Active from Recovery.Equalization (the Lane under test procedure) with `transmit_modified_compliance_pattern_in_loopback` = 1b:
+    /// the Lanes that are not under test transmit the Modified Compliance Pattern instead of being idle (4.2.7.10.2 p.527).
+    pub fn lb_mcp_lanes(&self) -> bool {
+        !self.lb_lead && self.st == St::LoopActive && self.lb_lut.is_some() && self.lb_from_eq && self.lb_mcp
     }
 
     /// The Loopback Lead is in Loopback.Active (it sends valid data and compares what comes back).
@@ -873,6 +886,13 @@ impl Ltssm {
         if phase != self.eq.phase {
             self.eq_phase_to(phase);
         }
+    }
+
+    /// A Pseudo Port that switches into Execution mode in the middle of the Forwarding mode's TS1 stream goes on counting the TS1 since the last EIEOS the Retimer transmitted
+    /// (4.3.5 p.568: 16 .. 64 TS1 between the last EIEOS of one mode and the first of the next), instead of starting with an EIEOS of its own.
+    pub fn rt_continue_eieos(&mut self, since: u32) {
+        self.eieos_burst = 0;
+        self.ts_since_eieos = since;
     }
 
     /// The Retimer enters Execution mode Follower Loopback with this Pseudo Port as the Loopback Follower (4.3.7.3.1): it behaves as a Port in
@@ -1755,11 +1775,13 @@ impl Ltssm {
         self.lb_comp_tx = false;
         self.lb_rx_comp = false;
         self.lb_lut = None;
+        self.lb_mcp = false;
         self.lb_eq_rates.clear();
         self.lb_eq_idx = 0;
         self.lb_in_eq = false;
         self.lb_from_eq = false;
         if let (true, Some(l)) = (lead, l) {
+            self.lb_mcp = l.modified;
             self.adv_rate = l.rate.min(self.cfg.max_rate);
             self.lb_common = l.rate.min(self.cfg.max_rate).min(self.remote_adv);
             self.lb_comp_tx = l.compliance_receive;
@@ -1777,6 +1799,7 @@ impl Ltssm {
         } else if let Some(t) = t {
             self.lb_common = adv_max(t.rate_id).min(self.cfg.max_rate);
             self.lb_rx_comp = t.ctl & CTL_COMPLIANCE_RX != 0;
+            self.lb_mcp = t.ctl & CTL_MODIFIED_LB != 0;
             // the TS1 that directed the Follower carried Enhanced Link Behavior Control 01b on the Lane under test (found by the caller)
             if t.ctl & 0xC0 == CTL_ELBC_01 && self.lb_common >= 4 {
                 if let Some(l) = self.lb_lut_hint.take() {
@@ -2067,6 +2090,7 @@ impl Ltssm {
 
     fn loop_done(&mut self) -> Vec<TxOs> {
         self.lb_lut = None;
+        self.lb_mcp = false;
         self.lb_eq_rates.clear();
         self.lb_in_eq = false;
         self.lb_from_eq = false;

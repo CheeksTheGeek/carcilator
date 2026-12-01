@@ -129,6 +129,7 @@ struct DirState {
     read12: bool,
     reg12: Option<u32>,
     resume: [bool; 3],
+    tx_ever: [bool; 3],
     lanes_active_first: Option<u64>,
     gate_checked: bool,
 }
@@ -148,6 +149,9 @@ pub struct Checker {
     gnr: [Option<Gen>; 2],
     pub dec: [Option<Decision>; 2],
     counts: std::collections::BTreeMap<&'static str, usize>,
+    /// LFPS cycles this direction had sent when the partner's first LFPS cycle appeared.
+    cyc_at: [u32; 2],
+    cl: [ClDir; 2],
 }
 
 fn new_l23(l: usize) -> Lane23 {
@@ -224,6 +228,8 @@ impl Checker {
             gnr: [None; 2],
             dec: [None; 2],
             counts: Default::default(),
+            cyc_at: [0; 2],
+            cl: [ClDir::default(), ClDir::default()],
         }
     }
 
@@ -564,6 +570,9 @@ impl Checker {
         let gn = self.gnr[d];
         match w.kind {
             Kind::Ei => {
+                if l == 0 {
+                    self.cl_ei(d, t);
+                }
                 let g4 = &mut self.l4[d][l];
                 if g4.ei_since.is_none() {
                     g4.ei_since = Some(t);
@@ -574,7 +583,14 @@ impl Checker {
             Kind::Lfps => {
                 self.lane_idle(d, l, t);
                 self.l23[d][l].after_lfps = true;
-                self.lane4_lfps(d, l, t, w)
+                if l == 0 && !self.cl[d].in_burst {
+                    self.cl_close(d, t);
+                }
+                self.lane4_lfps(d, l, t, w);
+                if l == 0 {
+                    let c = self.l4[d][0].lfps_cycles;
+                    self.cl_lfps(d, t, w.d & 1 == 1, c);
+                }
             }
             Kind::Set => {
                 if matches!(gn, Some(Gen::G2) | Some(Gen::G3)) {
@@ -655,6 +671,7 @@ impl Checker {
                 ln.first_active_t = t;
             }
         }
+        self.d[d].tx_ever[l] = true;
         if w.kind == Kind::Blk {
             let ok = match g {
                 Gen::G2 => matches!(w.s, 1 | 2),
@@ -688,6 +705,14 @@ impl Checker {
     }
 
     fn item23(&mut self, d: usize, l: usize, t: u64, it: Rx23) {
+        if l == 0 {
+            match &it {
+                Rx23::Os(o) if Self::is_cl_os(*o) => self.cl_item(d, t, *o),
+                Rx23::Data(_) => self.cl_data(d, t),
+                Rx23::FecCorrected(_) | Rx23::StartFec => {}
+                _ => self.cl_close(d, t),
+            }
+        }
         if std::env::var_os("U4L_DBG2").is_some() && d == 0 && l == 1 && t > 1_815_000_000 && t < 1_822_000_000 && !matches!(it, Rx23::Ts(_) | Rx23::Slos { .. }) {
             eprintln!("item d={d} l={l} t={t} {:?}", match &it { Rx23::Data(b) => format!("Data {:02x?}", &b[..4.min(b.len())]), x => format!("{x:?}") });
         }
@@ -789,6 +814,12 @@ impl Checker {
                 self.os_pre(d, l, t, prev, g, n_ts2);
                 let ln = &mut self.l23[d][l];
                 ln.mode = 5;
+                if ln.rx.deskew_seed.is_some() {
+                    // a Symmetric Link (bonding TS seen) must send the de-skew Ordered Set(s) before the first data (4.4.4)
+                    ln.rx.deskew_seed = None;
+                    self.flag(Rule::DeskewSend, t, format!("dir {d} lane {l}: data without the de-skew Ordered Set"));
+                }
+                let ln = &mut self.l23[d][l];
                 if !ln.data_seen {
                     ln.data_seen = true;
                     ln.first_data_t = t;
@@ -879,7 +910,11 @@ impl Checker {
         let ln = &mut self.l4[d][l];
         if ln.lfps_first_t == 0 {
             ln.lfps_first_t = t;
+            if l == 0 {
+                self.cyc_at[1 - d] = self.l4[1 - d][0].lfps_cycles;
+            }
         }
+        let ln = &mut self.l4[d][l];
         if lvl != ln.lfps_level {
             if lvl {
                 // rising edge: closes a cycle
@@ -929,7 +964,7 @@ impl Checker {
                     let partner_first = self.l4[1 - d][0].lfps_first_t;
                     let my_first = self.l4[d][0].lfps_first_t;
                     // cycles this lane sent after the partner's first LFPS cycle
-                    let after = if partner_first >= my_first { mine.saturating_sub(self.cycles_before(d, partner_first)) } else { mine };
+                    let after = if partner_first >= my_first { mine.saturating_sub(self.cyc_at[d]) } else { mine };
                     if theirs == 0 || after + 1 < LFPS_MIN_CYCLES_INIT {
                         self.flag(Rule::InitLfpsHandshake, t, format!("dir {d}: LFPS stopped after {after} cycles since the partner's LFPS ({theirs} received)"));
                     }
@@ -1157,7 +1192,7 @@ impl Checker {
         for d in 0..2 {
             if matches!(self.gnr[d], Some(Gen::G2) | Some(Gen::G3)) {
                 for l in 0..2 {
-                    let active = self.l23[d][l].active;
+                    let active = self.l23[d][l].active || self.d[d].tx_ever[l];
                     let res = self.d[d].resume[l];
                     if active != res {
                         self.flag(Rule::InitLtResume, t, format!("dir {d} lane {l}: transmits {active}, LT_Resume sent {res}"));
@@ -1166,6 +1201,171 @@ impl Checker {
             }
         }
         self.check_decision(t);
+    }
+}
+
+
+// ---- low power (Gen 2 / Gen 3) --------------------------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+struct ClDir {
+    run: Option<(Os, u32, u64)>,
+    last_t: u64,
+    req_last: u64,
+    ack_first: u64,
+    nack_last: u64,
+    off_first: u64,
+    last_was_req: bool,
+    in_burst: bool,
+    burst_c0: u32,
+    burst_t0: u64,
+    clx_end_t: u64,
+    clx_run_done: bool,
+    bursts: u32,
+    exit_dir_first: bool,
+}
+
+impl Checker {
+    fn cl_tick_ps(&self, d: usize) -> u64 {
+        let _ = d;
+        TICK_G23_PS
+    }
+
+    fn is_cl_os(o: Os) -> bool {
+        matches!(o, Os::Cl1Req | Os::Cl2Req | Os::Cl1Ack | Os::Cl2Ack | Os::Cl0sAck | Os::ClNack | Os::ClOff)
+    }
+
+    /// A CLx Ordered Set seen on lane 0 of direction `d` (USB4 4.2.1.6.1.2).
+    fn cl_item(&mut self, d: usize, t: u64, o: Os) {
+        let tick = self.cl_tick_ps(d);
+        let fec = self.l23[d][0].fec_started;
+        let blk = if fec { 25 * tick } else { 0 };
+        let tol = self.cfg.tol;
+        let cur = self.cl[d].run;
+        match cur {
+            Some((ro, n, t0)) if ro == o => {
+                self.cl[d].run = Some((ro, n + 1, t0));
+            }
+            _ => {
+                self.cl_close(d, t);
+                self.cl[d].run = Some((o, 1, t));
+                // start of a run
+                match o {
+                    Os::Cl1Req | Os::Cl2Req => {
+                        let nack = self.cl[1 - d].nack_last;
+                        if nack != 0 && t < nack + T_CLX_RETRY_MIN {
+                            self.flag(Rule::ClRetry, t, format!("dir {d}: request {} ps after the CL_NACK", t - nack));
+                        }
+                    }
+                    Os::Cl1Ack | Os::Cl2Ack | Os::Cl0sAck | Os::ClNack => {
+                        // the first response within tCLxRequest of the (last) request received
+                        let req = self.cl[1 - d].req_last;
+                        let host = (d == 0) == self.cfg.a_is_dfp;
+                        let lim = if host { T_CLX_REQUEST_MAX_HOST } else { T_CLX_REQUEST_MAX_DEVICE };
+                        if req != 0 && t > req + lim + blk + tol {
+                            self.flag(Rule::ClRequestTime, t, format!("dir {d}: first response {} ps after the request (max {lim} ps)", t - req));
+                        }
+                        self.cl[d].ack_first = t;
+                    }
+                    Os::ClOff => {
+                        let ack = self.cl[1 - d].ack_first;
+                        if ack != 0 && t > ack + T_CLX_RESPONSE_MAX + blk + tol {
+                            self.flag(Rule::ClResponseTime, t, format!("dir {d}: first CL_OFF {} ps after the response (max {} ps)", t - ack, T_CLX_RESPONSE_MAX));
+                        }
+                        self.cl[d].off_first = t;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if matches!(o, Os::Cl1Req | Os::Cl2Req) && cur.map_or(true, |(ro, _, _)| ro != o) {
+            self.cl[d].req_last = t; // the start of a request run: tCLxRequest counts from the request, not from every repeat (defined here)
+        }
+        self.cl[d].last_t = t;
+    }
+
+    /// The run of CLx Ordered Sets ends (any other item, idle or LFPS): its length is checked.
+    fn cl_close(&mut self, d: usize, t: u64) {
+        let Some((o, n, _t0)) = self.cl[d].run.take() else { return };
+        let fec = self.l23[d][0].fec_started;
+        let extra = if fec { 28 } else { 16 };
+        match o {
+            Os::Cl1Ack | Os::Cl2Ack | Os::ClOff => {
+                if n < 375 || n > 375 + extra {
+                    self.flag(if o == Os::ClOff { Rule::ClOffCount } else { Rule::ClAckCount }, t, format!("dir {d}: {} sent {n} times (375 required)", o.name()));
+                }
+            }
+            Os::Cl0sAck | Os::ClNack => {
+                if n != 16 {
+                    self.flag(Rule::ClAckCount, t, format!("dir {d}: {} sent {n} times (16 required)", o.name()));
+                }
+                if o == Os::ClNack {
+                    self.cl[d].nack_last = t;
+                }
+            }
+            Os::Cl1Req | Os::Cl2Req => {
+                // REQ ends when the response arrives (the requester then sends CL_OFF) or on an error
+            }
+            _ => {}
+        }
+        if matches!(o, Os::Cl1Ack | Os::Cl2Ack | Os::ClOff) {
+            self.cl[d].clx_end_t = self.cl[d].last_t;
+            self.cl[d].clx_run_done = true;
+        }
+    }
+
+    /// Electrical idle starts on lane 0: the transmitter must be off within tTxOff of the last CL_OFF / ACK (4.2.1.6.1.2).
+    fn cl_ei(&mut self, d: usize, t: u64) {
+        if self.cl[d].in_burst {
+            self.cl_burst_end(d, t);
+        }
+        if self.cl[d].run.is_some() {
+            self.cl_close(d, t);
+        }
+        if self.cl[d].clx_run_done {
+            self.cl[d].clx_run_done = false;
+            let last = self.cl[d].clx_end_t;
+            let fec = self.l23[d][0].fec_started;
+            let blk = if fec { 25 * TICK_G23_PS } else { 0 };
+            let lim = T_TX_OFF_MAX_G23 + blk + TICK_G23_PS;
+            if t > last + lim + self.cfg.tol {
+                self.flag(Rule::ClTxOff, t, format!("dir {d}: transmitter idle {} ps after the last CL_OFF / ACK (max {lim} ps)", t - last));
+            }
+        }
+    }
+
+    fn cl_data(&mut self, d: usize, t: u64) {
+        // an ordered set run in progress that is a request must go on back to back (rule L1)
+        if let Some((o, _, _)) = self.cl[d].run {
+            if matches!(o, Os::Cl1Req | Os::Cl2Req) && self.cl[1 - d].ack_first == 0 {
+                self.flag(Rule::ClReqBackToBack, t, format!("dir {d}: data between request Ordered Sets"));
+            }
+        }
+        self.cl_close(d, t);
+    }
+
+    fn cl_lfps(&mut self, d: usize, t: u64, lvl: bool, cycles_now: u32) {
+        if !self.cl[d].in_burst {
+            self.cl[d].in_burst = true;
+            self.cl[d].burst_c0 = cycles_now - u32::from(lvl);
+            self.cl[d].burst_t0 = t;
+            // the first of the two directions to send LFPS after a quiet period is the initiator of the exit
+            self.cl[d].exit_dir_first = !self.cl[1 - d].in_burst && self.cl[1 - d].bursts == self.cl[d].bursts;
+        }
+    }
+
+    fn cl_burst_end(&mut self, d: usize, t: u64) {
+        let c = self.l4[d][0].lfps_cycles - self.cl[d].burst_c0;
+        self.cl[d].in_burst = false;
+        self.cl[d].bursts += 1;
+        let min = if self.cl[d].exit_dir_first { LFPS_MIN_CYCLES_INIT } else { LFPS_MIN_CYCLES_RESPONSE };
+        if c < min {
+            self.flag(Rule::ClLfpsExit, t, format!("dir {d}: LFPS burst of {c} cycles (min {min})"));
+        }
+        if !self.cl[d].exit_dir_first && (c as u64) * LFPS_T_PERIOD_MIN > T_LFPS_DURATION_MAX {
+            self.flag(Rule::ClLfpsExit, t, format!("dir {d}: response LFPS burst of {c} cycles exceeds tLFPSDuration"));
+        }
+        self.cl[d].burst_t0 = t;
     }
 }
 

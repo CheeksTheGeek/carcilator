@@ -27,6 +27,60 @@ pub struct Faults {
 /// Fault ids (shared by the Rust port and the SystemVerilog partner). Their rule is in docs/ref/usb4-ll/rules.md.
 pub mod fault {
     pub const NONE: u32 = 0;
+    /// TS1 carries the wrong Lane Number (U4L-C3).
+    pub const TS1_WRONG_LANE: u32 = 1;
+    /// Only 4 TS1 are sent before TS2 (U4L-T3).
+    pub const FEW_TS1: u32 = 2;
+    /// Only 2 TS2 are sent before CL0 (U4L-T4).
+    pub const FEW_TS2: u32 = 3;
+    /// No LT_Resume Transaction (U4L-I6).
+    pub const NO_LT_RESUME: u32 = 4;
+    /// The Broadcast RT announces Gen 2 although the decision is Gen 3 (U4L-I5).
+    pub const WRONG_GEN_BCAST: u32 = 5;
+    /// The Device Router drives SBTX high before it saw tConnectRx of high SBRX (U4L-I1).
+    pub const UFP_EARLY_HIGH: u32 = 6;
+    /// Phase 3 does not read the Link Partner's register 12 (U4L-I2).
+    pub const SKIP_READ12: u32 = 7;
+    /// Broadcast RT every 1 ms (twice the specified maximum at the test scale; U4L-I3).
+    pub const FAST_BCAST: u32 = 8;
+    /// The transmitters start as soon as two Broadcast RT were sent and one received, without tLTPhase4 (U4L-I4).
+    pub const EARLY_START: u32 = 9;
+    /// Gen 4 LFPS stops 4 cycles after the detection instead of 16 (U4L-I7).
+    pub const G4_SHORT_LFPS: u32 = 10;
+    /// Gen 4: 300 ns of idle before TS1 instead of tPreData (U4L-I8).
+    pub const G4_PREDATA: u32 = 11;
+    /// Gen 4 LFPS with a 75 % duty cycle (U4L-I9).
+    pub const G4_LFPS_DUTY: u32 = 12;
+    /// Gen 4 TS1 leaves after 4 TS1 with Indication 2 (U4L-G7).
+    pub const G4_FEW_TS1: u32 = 13;
+    /// The TS4 Counter jumps from 3 to 5 (U4L-G8).
+    pub const G4_TS4_SKIP: u32 = 14;
+    /// The TS4 Counter leaves 0 only 500 ns after SSC activation (U4L-G9).
+    pub const G4_SSC_EARLY: u32 = 15;
+    /// Scrambling and pre-coding are not started after TS4(Fh) (U4L-G13).
+    pub const G4_NO_SCRAMBLE: u32 = 16;
+    /// The first block after TS4(Fh) is a data block, not the De-skew Block (U4L-G10).
+    pub const G4_NO_DESKEW: u32 = 17;
+    /// RS-FEC encoding starts without the START_RS_FEC sequence (U4L-C7).
+    pub const NO_FEC_START: u32 = 18;
+    /// A SKIP Ordered Set between SLOS (U4L-C9).
+    pub const SKIP_IN_LOCK: u32 = 19;
+    /// No de-skew Ordered Set on a Symmetric Link (U4L-C10).
+    pub const NO_DESKEW: u32 = 20;
+    /// LOCK1 / LOCK2 are left as soon as 2 SLOS were received, before 2 complete SLOS were sent (U4L-T1, U4L-T2).
+    pub const LOCK_FAST: u32 = 21;
+    /// CL1_ACK / CL2_ACK sent 300 times instead of 375 (U4L-L2).
+    pub const ACK_SHORT: u32 = 22;
+    /// CL_OFF sent 300 times instead of 375 (U4L-L3).
+    pub const OFF_SHORT: u32 = 23;
+    /// The responder answers a CLx request after 20 us (U4L-L4).
+    pub const SLOW_ACK: u32 = 24;
+    /// The requester keeps Transport Layer data going for 300 ns after the last CL_OFF (U4L-L6).
+    pub const TXOFF_LATE: u32 = 25;
+    /// The response LFPS of a CL1 / CL2 exit has 2 cycles instead of 8 (U4L-L9).
+    pub const SHORT_RESP_LFPS: u32 = 26;
+    /// A data Symbol between the request Ordered Sets (U4L-L1).
+    pub const REQ_DATA: u32 = 27;
 }
 
 #[derive(Clone, Debug)]
@@ -341,6 +395,9 @@ pub struct Port {
     clx_lfps_seen_t: u64,
     clx_rx_enable_at: Option<u64>,
     clx_rx_off: bool,
+    clx_hold: Option<(u64, u8)>,
+    clx_slow: Option<(u64, ClxSt)>,
+    clx_cnt: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -408,6 +465,9 @@ impl Port {
             clx_lfps_seen_t: 0,
             clx_rx_enable_at: None,
             clx_rx_off: false,
+            clx_hold: None,
+            clx_slow: None,
+            clx_cnt: 0,
         };
         p.sb.idle_level = false; // Phase 1: SBTX is driven low (4.1.2.1)
         p
@@ -437,7 +497,7 @@ impl Port {
     /// Start Lane Initialization from Phase 2 (4.1.2.2) after the PD part of Phase 1 (cable / orientation) is known.
     pub fn start(&mut self, now: u64) {
         self.phase = Phase::P2;
-        self.sb.idle_level = self.cfg.dfp;
+        self.sb.idle_level = self.cfg.dfp || self.cfg.fault == fault::UFP_EARLY_HIGH;
         self.sb.reset_rx();
         let _ = now;
     }
@@ -583,7 +643,7 @@ impl Port {
         let b2 = 0x01 | if self.rsfec { 0x04 } else { 0 } | if self.gn == Gen::G4 { 0 } else { 0x08 };
         let g = match self.gn {
             Gen::G2 => 1,
-            Gen::G3 => 2,
+            Gen::G3 => if self.cfg.fault == fault::WRONG_GEN_BCAST { 1 } else { 2 },
             Gen::G4 => 4,
         };
         let b3 = (g << 4) | ((self.dec.asym == 1) as u8) << 3 | ((self.dec.asym == 2) as u8) << 2 | (self.dec.en[1] as u8) << 1 | self.dec.en[0] as u8;
@@ -609,13 +669,13 @@ impl Port {
             Phase::P3 => self.pump_at(),
             Phase::P4 => {
                 self.pump_at();
-                if self.last_bcast == 0 || now - self.last_bcast >= self.cfg.scaled(self.cfg.t_lane_params).max(250 * US) {
+                if self.last_bcast == 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 1 * MS } else { self.cfg.scaled(self.cfg.t_lane_params).max(250 * US) } {
                     let (b2, b3) = self.bcast_params();
                     self.sb.send(&Txn::rt_broadcast(b2, b3));
                     self.bcast_tx += 1;
                     self.last_bcast = now.max(1);
                 }
-                let min_elapsed = now - self.t_phase2_done >= self.cfg.scaled(T_LT_PHASE4_MIN);
+                let min_elapsed = now - self.t_phase2_done >= self.cfg.scaled(T_LT_PHASE4_MIN) || self.cfg.fault == fault::EARLY_START;
                 if min_elapsed && self.bcast_tx >= 2 && self.bcast_rx >= 1 && !self.lanes_started {
                     self.start_lanes();
                 }
@@ -628,7 +688,12 @@ impl Port {
     fn enter_p3(&mut self) {
         self.phase = Phase::P3;
         self.t_phase2_done = self.t_now;
-        self.send_at(vec![12, 3], Purpose::ReadLc);
+        if self.cfg.fault == fault::SKIP_READ12 {
+            let own = self.regs.link_cfg();
+            self.finish_phase3(own);
+        } else {
+            self.send_at(vec![12, 3], Purpose::ReadLc);
+        }
         self.note("phase 2 done (Router detected)");
     }
 
@@ -695,7 +760,9 @@ impl Port {
                 self.regs.set_byte(13, 2 + l, 0x80); // Tx Active (4.1.2.4 step 3b)
                 self.lane[l].tx_active = true;
                 let b = sb::lse(LtKind::Resume, l as u8);
-                self.sb.send(&Txn::Lt { lse: b });
+                if self.cfg.fault != fault::NO_LT_RESUME {
+                    self.sb.send(&Txn::Lt { lse: b });
+                }
                 self.lane[l].resume_sent = true;
                 // receiver flow: poll the partner's Tx status
                 self.send_at(vec![13, 4], Purpose::PollTxffe(l as u8));
@@ -842,24 +909,34 @@ a.lat = [0; 8];
             // LOCK2 -> TS1: new scrambler seed (4.3.1.5), RS-FEC activation right after the last SLOS2 and before the first TS1 (4.3.1.6.1)
             a.tx23.load_seed(crate::scr23::SEED_TRAIN);
             if fec {
-                a.tx23.start_fec();
+                if self.cfg.fault == fault::NO_FEC_START {
+                    a.tx23.fec = true;
+                } else {
+                    a.tx23.start_fec();
+                }
             }
         }
     }
 
     fn eval23(&mut self, l: usize) {
         let g = self.gn;
-        let (n_ts1, n_ts2) = if g == Gen::G2 { (32, 16) } else { (16, 8) };
+        let (mut n_ts1, mut n_ts2) = if g == Gen::G2 { (32, 16) } else { (16, 8) };
+        if self.cfg.fault == fault::FEW_TS1 {
+            n_ts1 = 4;
+        }
+        if self.cfg.fault == fault::FEW_TS2 {
+            n_ts2 = 2;
+        }
         let a = &self.lane[l];
         let slos_run = a.lat[0];
         match (a.st, a.sub) {
             (AdapterState::Training, 0) => {
-                if a.lat[0] >= 2 && a.sent >= 2 && a.rx_locked {
+                if a.lat[0] >= 2 && (a.sent >= 2 && a.rx_locked || self.cfg.fault == fault::LOCK_FAST) {
                     self.set_sub23(l, 1);
                 }
             }
             (AdapterState::Training, 1) => {
-                if a.lat[2] >= 2 && a.sent >= 2 {
+                if a.lat[2] >= 2 && (a.sent >= 2 || self.cfg.fault == fault::LOCK_FAST) {
                     self.set_sub23(l, 2);
                 }
             }
@@ -1025,6 +1102,9 @@ a.lat = [0; 8];
                 if self.lane[l].t_first_slos == 0 {
                     self.lane[l].t_first_slos = self.t_now.max(1);
                 }
+                if self.cfg.fault == fault::SKIP_IN_LOCK && self.lane[l].sent == 3 {
+                    self.lane[l].tx23.os(Os::Skip);
+                }
                 self.lane[l].tx23.slos(false);
                 self.lane[l].sent += 1;
             }
@@ -1035,7 +1115,8 @@ a.lat = [0; 8];
                 }
             }
             (AdapterState::Training, 2) | (AdapterState::Bonding, 2) => {
-                self.lane[l].tx23.ts(Ts::new(false, lbt, l as u8));
+                let ln = if self.cfg.fault == fault::TS1_WRONG_LANE { 1 - l as u8 } else { l as u8 };
+                self.lane[l].tx23.ts(Ts::new(false, lbt, ln));
                 self.lane[l].sent += 1;
             }
             (AdapterState::Training, 3) | (AdapterState::Bonding, 3) => {
@@ -1055,7 +1136,9 @@ a.lat = [0; 8];
                     let times = if g == Gen::G3 { 2 } else { 1 };
                     for k in 0..2 {
                         for _ in 0..times {
-                            self.lane[k].tx23.os(Os::Deskew);
+                            if self.cfg.fault != fault::NO_DESKEW {
+                                self.lane[k].tx23.os(Os::Deskew);
+                            }
                         }
                         self.lane[k].deskew_sent = true;
                         let seed = if k == 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 };
@@ -1229,7 +1312,8 @@ impl Port {
 
     fn eval4(&mut self) {
         let sub = self.lane[0].sub;
-        let sent_ok = self.lane[0].sent_ind >= 16 && self.lane[0].ts_indication == self.sub4_ind();
+        let need = if self.cfg.fault == fault::G4_FEW_TS1 && self.lane[0].sub == 0 { 4 } else { 16 };
+        let sent_ok = self.lane[0].sent_ind >= need && self.lane[0].ts_indication == self.sub4_ind();
         match sub {
             0 => {
                 if self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 || x.run[2] >= 1) {
@@ -1307,10 +1391,12 @@ impl Port {
                         if c == 15 {
                             self.lane[l].ts4_last = true;
                         }
-                        if l + 1 == n && self.ssc && self.t_now >= self.ssc_on_t + 3 * US && c < 15 {
+                        let dwell = if self.cfg.fault == fault::G4_SSC_EARLY { 500 * NS } else { 3 * US };
+                        if l + 1 == n && self.ssc && self.t_now >= self.ssc_on_t + dwell && c < 15 {
                             // advance the shared counter once all lanes have taken this value (every lane increments simultaneously, 4.2.1.3.2.2)
+                            let nc = if self.cfg.fault == fault::G4_TS4_SKIP && c == 3 { 5 } else { c + 1 };
                             for k in 0..n {
-                                self.lane[k].ts4_counter = c + 1;
+                                self.lane[k].ts4_counter = nc;
                             }
                         }
                     }
@@ -1327,7 +1413,11 @@ impl Port {
                 for k in 0..n {
                     self.lane[k].deskew_sent = true;
                 }
-                gen4::deskew_payload(n)
+                if self.cfg.fault == fault::G4_NO_DESKEW {
+                    (0..480u16).map(|i| ((i * 5 + 1) & 0x7FF, false)).collect()
+                } else {
+                    gen4::deskew_payload(n)
+                }
             } else {
                 let b = self.idle_bytes(660);
                 let mut bits = Vec::with_capacity(5280);
@@ -1350,7 +1440,9 @@ impl Port {
         self.lane[l].st = AdapterState::Cl0;
         self.lane[l].t_enter = self.t_now;
         self.lane[l].deskew_sent = false;
-        self.lane[l].tx4.activate();
+        if self.cfg.fault != fault::G4_NO_SCRAMBLE {
+            self.lane[l].tx4.activate();
+        }
         self.events.push_back(LlEvent::AdapterState { lane: l as u8, state: AdapterState::Cl0 });
         self.note(&format!("gen4 lane {l} CL0"));
         if self.cfg.dfp {
@@ -1417,7 +1509,8 @@ impl Port {
             }
             1 => {
                 let a = &self.lane[0];
-                let ready = a.lfps_rx_cycles >= 1 && a.lfps_tx_cycles >= a.lfps_rx_at_detect + 16;
+                let need = if self.cfg.fault == fault::G4_SHORT_LFPS { 4 } else { 16 };
+                let ready = a.lfps_rx_cycles >= 1 && a.lfps_tx_cycles >= a.lfps_rx_at_detect + need;
                 if ready && a.lfps_ticks % (2 * half) == 0 {
                     self.g4_lfps = 2;
                     self.g4_lfps_t = self.t_now;
@@ -1426,7 +1519,7 @@ impl Port {
                 self.lfps_out(half)
             }
             _ => {
-                if self.t_now >= self.g4_lfps_t + 100 * NS {
+                if self.t_now >= self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 300 * NS } else { 100 * NS } {
                     self.g4_lfps = 3;
                     for k in 0..self.n_lanes() {
                         self.lane[k].tx_on = true;
@@ -1447,7 +1540,7 @@ impl Port {
 
     fn lfps_out(&mut self, half: u64) -> Word {
         let t = self.lane[0].lfps_ticks;
-        let lvl = (t / half) % 2 == 0;
+        let lvl = if self.cfg.fault == fault::G4_LFPS_DUTY { (t % (2 * half)) < (2 * half) * 3 / 4 } else { (t / half) % 2 == 0 };
         self.lane[0].lfps_ticks = t + 1;
         if lvl && t % (2 * half) == 0 {
             self.lane[0].lfps_tx_cycles += 1;
@@ -1504,6 +1597,13 @@ impl Port {
 
     fn clx_step(&mut self, rx: &Pins) {
         let now = self.t_now;
+        if let Some((t, st)) = self.clx_slow {
+            if now >= t && self.clx.st == ClxSt::None {
+                self.clx_slow = None;
+                self.clx.requested = Some(255);
+                self.clx.st = st;
+            }
+        }
         if self.lane[0].st == AdapterState::Cl0 {
             self.clx_tick();
         }

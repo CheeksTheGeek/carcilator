@@ -138,9 +138,32 @@ impl Port {
     pub(super) fn clx_refill23(&mut self, l: usize) -> bool {
         let n = self.lanes_en();
         let fec = self.rsfec && self.lane[l].tx23.fec;
+        if let Some((until, kind)) = self.clx_hold {
+            // TXOFF_LATE: Transport Layer data keeps going before the transmitter idles
+            if self.t_now < until {
+                let sym = self.lane[l].tx23.data_bytes();
+                let bytes = self.idle_bytes(sym);
+                self.lane[l].tx23.data_sym(&bytes);
+                return true;
+            }
+            if l == 0 {
+                self.clx_hold = None;
+                self.clx_shutdown_tx(kind);
+            }
+            return true;
+        }
         match self.clx.st {
             ClxSt::None | ClxSt::Low { .. } => false,
             ClxSt::Req(k) => {
+                if self.cfg.fault == fault::REQ_DATA && l == 0 {
+                    self.clx_cnt += 1;
+                    if self.clx_cnt % 2 == 1 {
+                        let sym = self.lane[l].tx23.data_bytes();
+                        let bytes = self.idle_bytes(sym);
+                        self.lane[l].tx23.data_sym(&bytes);
+                        return true;
+                    }
+                }
                 self.lane[l].tx23.os(Self::req_os(k));
                 true
             }
@@ -173,7 +196,11 @@ impl Port {
                 self.lane[l].tx23.os(Os::ClOff);
                 if l + 1 == n {
                     if left == 1 {
-                        self.clx_shutdown_tx(kind);
+                        if self.cfg.fault == fault::TXOFF_LATE {
+                            self.clx_hold = Some((self.t_now + 300 * NS, kind));
+                        } else {
+                            self.clx_shutdown_tx(kind);
+                        }
                     } else {
                         self.clx.st = ClxSt::Off { left: left - 1, kind };
                     }
@@ -227,10 +254,11 @@ impl Port {
             Os::Cl1Req | Os::Cl2Req => self.clx_on_req(if o == Os::Cl2Req { 2 } else { 1 }),
             Os::Cl2Ack | Os::Cl1Ack | Os::Cl0sAck => {
                 if let ClxSt::Req(_) = self.clx.st {
+                    let off_n = if self.cfg.fault == fault::OFF_SHORT { 300 } else { 375 };
                     let (k, left) = match o {
-                        Os::Cl2Ack => (2, 375),
-                        Os::Cl1Ack => (1, 375),
-                        _ => (0, 375),
+                        Os::Cl2Ack => (2, off_n),
+                        Os::Cl1Ack => (1, off_n),
+                        _ => (0, off_n),
                     };
                     self.clx_note(format!("{} rx", o.name()));
                     // CLx_ACK: stop requesting, send 375 CL_OFF at once and shut the receiver down (CL1 / CL2)
@@ -301,16 +329,24 @@ impl Port {
                 if self.clx.requested == Some(255) {
                     return;
                 }
+                let ack_n = if self.cfg.fault == fault::ACK_SHORT { 300 } else { 375 };
                 let st = if kind == 2 && !self.objects(2) {
-                    ClxSt::Ack { ack: Os::Cl2Ack, left: 375, off: true, kind: 2 }
+                    ClxSt::Ack { ack: Os::Cl2Ack, left: ack_n, off: true, kind: 2 }
                 } else if !self.objects(1) {
-                    ClxSt::Ack { ack: Os::Cl1Ack, left: 375, off: true, kind: 1 }
+                    ClxSt::Ack { ack: Os::Cl1Ack, left: ack_n, off: true, kind: 1 }
                 } else if self.cfg.ll.cl0s_enable {
                     ClxSt::Ack { ack: Os::Cl0sAck, left: 16, off: false, kind: 0 }
                 } else {
                     ClxSt::Ack { ack: Os::ClNack, left: 16, off: false, kind: 0 }
                 };
                 if let ClxSt::Ack { ack, .. } = st {
+                    if self.cfg.fault == fault::SLOW_ACK {
+                        match self.clx_slow {
+                            None => self.clx_slow = Some((self.t_now + 20 * US, st)),
+                            Some(_) => {}
+                        }
+                        return;
+                    }
                     self.clx_note(format!("REQ rx -> {}", ack.name()));
                     self.clx.requested = Some(255);
                 }
@@ -423,7 +459,7 @@ impl Port {
                 self.lane[l].tx_on = true;
                 if l + 1 == self.lanes_en() {
                     let nc = cycles + 1;
-                    if nc >= 8 {
+                    if nc >= if self.cfg.fault == fault::SHORT_RESP_LFPS { 2 } else { 8 } {
                         self.clx.st = ClxSt::ExitIdle { until: now + 100 * NS + 2 * half * TICK_G23_PS };
                     } else {
                         self.clx.st = ClxSt::RespLfps { cycles: nc };

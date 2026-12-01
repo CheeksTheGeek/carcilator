@@ -14,6 +14,8 @@ pub struct Pair {
     /// Optional hook applied to what A sends to B / B sends to A.
     pub tap: Option<Box<dyn FnMut(u64, usize, &mut Pins)>>,
     pub chk: Checker,
+    /// Applied to what the checker sees only (the Ports see the clean line): a local fault that does not cascade.
+    pub obs_tap: Option<Box<dyn FnMut(u64, usize, &mut Pins)>>,
 }
 
 impl Pair {
@@ -22,8 +24,8 @@ impl Pair {
         let mut b = Port::new(cb);
         a.start(0);
         b.start(0);
-        let cc = CheckCfg { tscale: a.cfg.tscale, a_is_dfp: a.cfg.dfp, cable_gen3: a.cfg.cable_gen3, cable_gen4: a.cfg.cable_gen4, cable_asym: a.cfg.cable_asym, tol: 4 * 6600, ..CheckCfg::default() };
-        Pair { a, b, t: 0, pa: Pins::IDLE, pb: Pins::IDLE, tap: None, chk: Checker::new(cc) }
+        let cc = CheckCfg { tscale: a.cfg.tscale, a_is_dfp: a.cfg.dfp, cable_gen3: a.cfg.cable_gen3, cable_gen4: a.cfg.cable_gen4, cable_asym: a.cfg.cable_asym, tol: 2 * 1094, ..CheckCfg::default() };
+        Pair { a, b, t: 0, pa: Pins::IDLE, pb: Pins::IDLE, tap: None, chk: Checker::new(cc), obs_tap: None }
     }
 
     pub fn default_cfgs(tscale: u64) -> (Cfg, Cfg) {
@@ -44,7 +46,12 @@ impl Pair {
             h(self.t, 0, &mut na);
             h(self.t, 1, &mut nb);
         }
-        self.chk.feed(self.t, &na, &nb);
+        let (mut oa, mut ob) = (na, nb);
+        if let Some(h) = self.obs_tap.as_mut() {
+            h(self.t, 0, &mut oa);
+            h(self.t, 1, &mut ob);
+        }
+        self.chk.feed(self.t, &oa, &ob);
         self.pa = na;
         self.pb = nb;
         self.t += self.a.tick_ps().min(self.b.tick_ps());

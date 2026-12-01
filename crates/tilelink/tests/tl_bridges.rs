@@ -73,6 +73,7 @@ fn tl_to_axi_atomics(level: Level, w: usize, lite: bool, seed: u64, atom: Atom) 
     assert!(tck.violations.is_empty(), "{what}: {:?}", tck.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
     assert!(ack.violations.is_empty(), "{what}: {:?}", ack.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
     assert!(mst.errors.is_empty(), "{what}: {:?}", mst.errors.iter().take(4).collect::<Vec<_>>());
+    amba::trace::note(&(br.transfers, br.atomics));
     assert!(br.transfers > 300, "{what}: {}", br.transfers);
     if atom != Atom::Off {
         assert!(br.atomics > 20, "{what}: {atom:?} atomics carried out: {}", br.atomics);
@@ -91,7 +92,7 @@ fn tl_uh_atomics_through_the_bridge() {
         tl_to_axi_atomics(Level::Uh, w, false, seed, Atom::Rmw);
         tl_to_axi_atomics(Level::Uh, w, false, seed + 10, Atom::Axi5);
     }
-    amba::trace::check(0x50e17bcb66fb2579);
+    amba::trace::check(0x640c02f9faefa7df);
 }
 
 #[test]
@@ -99,7 +100,7 @@ fn tl_ul_to_axi4_lite() {
     amba::trace::enable();
     tl_to_axi(Level::Ul, 4, true, 1);
     tl_to_axi(Level::Ul, 8, true, 2);
-    amba::trace::check(0x2f3fbc56505bfbe7);
+    amba::trace::check(0x1a6936da0183f507);
 }
 
 #[test]
@@ -108,7 +109,7 @@ fn tl_uh_to_axi4_with_bursts() {
     tl_to_axi(Level::Uh, 4, false, 3);
     tl_to_axi(Level::Uh, 8, false, 4);
     tl_to_axi(Level::Uh, 16, false, 5);
-    amba::trace::check(0xca6ea90006b6a641);
+    amba::trace::check(0xdaa8965578e94693);
 }
 
 /// AXI manager model -> AxiToTl -> TileLink slave model.
@@ -162,6 +163,7 @@ fn axi_to_tl_kinds(level: Level, w: usize, lite: bool, seed: u64, all_kinds: boo
     assert!(tck.violations.is_empty(), "{what}: {:?}", tck.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
     assert!(ack.violations.is_empty(), "{what}: {:?}", ack.violations.iter().take(4).map(|v| v.to_string()).collect::<Vec<_>>());
     assert!(mgr.errors.is_empty(), "{what}: {:?}", mgr.errors.iter().take(4).collect::<Vec<_>>());
+    amba::trace::note(&(br.writes, br.reads, br.ops));
     assert!(br.writes > 20 && br.reads > 20, "{what}");
     if all_kinds {
         assert!(mgr.stats.narrow > 10 && mgr.stats.unaligned > 10 && mgr.stats.bursts[0] > 5 && mgr.stats.bursts[2] > 5, "{what}: {:?}", mgr.stats);
@@ -173,7 +175,7 @@ fn axi4_lite_to_tl_ul() {
     amba::trace::enable();
     axi_to_tl(Level::Ul, 4, true, 11);
     axi_to_tl(Level::Ul, 8, true, 12);
-    amba::trace::check(0xb45e94738217b82b);
+    amba::trace::check(0x28a8bd5d9a544a1e);
 }
 
 #[test]
@@ -182,7 +184,7 @@ fn axi4_to_tl_uh_bursts_split_into_aligned_operations() {
     axi_to_tl(Level::Uh, 4, false, 13);
     axi_to_tl(Level::Uh, 8, false, 14);
     axi_to_tl(Level::Uh, 16, false, 15);
-    amba::trace::check(0xb7fbd737e0f0cabe);
+    amba::trace::check(0x8085654661429348);
 }
 
 /// FIXED / WRAP bursts, narrow and unaligned transfers through AxiToTl (TL-UL and TL-UH).
@@ -193,5 +195,5 @@ fn axi4_all_burst_kinds_to_tl() {
     axi_to_tl_kinds(Level::Uh, 8, false, 32, true);
     axi_to_tl_kinds(Level::Uh, 16, false, 33, true);
     axi_to_tl_kinds(Level::Ul, 4, false, 34, true);
-    amba::trace::check(0xf6e56a66554f0d75);
+    amba::trace::check(0x5c1ae28b2df22831);
 }

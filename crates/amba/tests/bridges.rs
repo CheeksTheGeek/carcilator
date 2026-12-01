@@ -86,6 +86,7 @@ fn run_ahb_apb(seed: u64, ver: Version, bus: usize, err: bool) -> (String, u64, 
         problems.push("manager did not finish".into());
     }
     // memory equality outside error windows is implied by the read-back scoreboard; also check the APB side saw the traffic
+    amba::trace::note(&(br.transfers, br.errors));
     let (tr, er) = (br.transfers, br.errors);
     (problems.join(" | "), tr, er)
 }
@@ -104,7 +105,7 @@ fn ahb_to_apb_clean_all_apb_versions() {
     let (p, tr, _) = run_ahb_apb(9, Version::Apb2, 4, false);
     assert!(p.is_empty(), "{p}");
     assert!(tr > 400);
-    amba::trace::check(0xc9fab1055a8408fe);
+    amba::trace::check(0x6df3ca314b1bc7ea);
 }
 
 #[test]
@@ -113,7 +114,7 @@ fn ahb_to_apb_maps_pslverr_and_decode_errors_to_hresp() {
     let (p, tr, er) = run_ahb_apb(5, Version::Apb4, 4, true);
     assert!(p.is_empty(), "{p}");
     assert!(tr > 300 && er > 10, "transfers {tr} errors {er}");
-    amba::trace::check(0x7f4376402b952c4d);
+    amba::trace::check(0xc28442bad6ac3341);
 }
 
 #[test]
@@ -158,9 +159,10 @@ fn axi_lite_to_apb_reuses_the_lite_driver() {
         assert!(drv.errors().is_empty(), "{ver:?}: {:?}", drv.errors());
         assert!(ck_axi.violations.is_empty(), "{ver:?}: {:?}", ck_axi.violations.first().map(|v| v.to_string()));
         assert!(ck_apb.violations.is_empty(), "{ver:?}: {:?}", ck_apb.violations.first().map(|v| v.to_string()));
+        amba::trace::note(&(br.transfers, br.errors));
         assert!(br.transfers >= 120, "{}", br.transfers);
     }
-    amba::trace::check(0x2aaf69e200b36c43);
+    amba::trace::check(0x2cd14f8c9e0f0e25);
 }
 
 #[test]
@@ -257,6 +259,7 @@ fn axi_ahb(seed: u64, bytes: usize, err: bool) -> (u64, u64, u64, String) {
             problems.push(format!("memory mismatch at {a:#x}"));
         }
     }
+    amba::trace::note(&(br.split_1kb, br.bursts, br.errors));
     (br.split_1kb, br.bursts.iter().filter(|&&b| b > 0).count() as u64, br.errors, problems.join(" | "))
 }
 
@@ -269,7 +272,7 @@ fn axi4_to_ahb_splits_at_1kb_and_maps_bursts() {
         assert!(split > 0, "no INCR burst was split at 1KB");
         assert!(kinds >= 6, "only {kinds} AHB burst kinds used");
     }
-    amba::trace::check(0x243f20ab71b4f8ee);
+    amba::trace::check(0x8f7257f0f95f0924);
 }
 
 #[test]
@@ -278,5 +281,5 @@ fn axi4_to_ahb_maps_ahb_error_to_slverr() {
     let (_, _, errs, p) = axi_ahb(4, 8, true);
     assert!(p.is_empty(), "{p}");
     assert!(errs > 0);
-    amba::trace::check(0xcf48808a21ee7309);
+    amba::trace::check(0xa649b136d483fb0e);
 }

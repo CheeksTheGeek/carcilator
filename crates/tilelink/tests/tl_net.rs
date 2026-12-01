@@ -35,9 +35,10 @@ fn xbar_ul_uh_clean_over_widths_and_sizes() {
         if level == Level::Uh {
             assert!(s.masters.iter().all(|m| m.stats.arith + m.stats.logic > 3 && m.stats.bursts > 0 || w >= 16), "{w}B: atomics / bursts");
         }
+        amba::trace::note(&s.xbar.stats);
         assert_eq!(s.xbar.stats.unmapped, 0);
     }
-    amba::trace::check(0x30e94b1f6e7e6f5d);
+    amba::trace::check(0x1742a525564c840a);
 }
 
 fn hrun(cfg: HierCfg) -> (NetReport, HierSystem) {

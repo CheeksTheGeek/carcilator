@@ -337,6 +337,7 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
         assert!(vck.violations.is_empty(), "{:?}", vck.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
         assert!(ack.violations.is_empty(), "{:?}", ack.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
         assert!(host.errors.is_empty(), "{:?}", host.errors.iter().take(5).collect::<Vec<_>>());
+        amba::trace::note(&(br.transfers, br.splits));
         assert!(br.transfers > 200);
         // a burst that crosses a 4 KB boundary is split into AXI bursts that do not (AXI REQ-7)
         assert!(bytes == 4 || br.splits > 0, "{bytes}B: no burst crossed a 4 KB boundary");
@@ -344,7 +345,7 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
             assert_eq!(sub.mem.read_byte(a), host.shadow().read_byte(a), "byte {a:#x}");
         }
     }
-    amba::trace::check(0x506b36f246e48c34);
+    amba::trace::check(0xaca400def5fe6478);
 }
 
 fn axi2avm_run(cases: &[(usize, u32, u64)], all_kinds: bool, linewrap: bool) {
@@ -388,6 +389,7 @@ fn axi2avm_run(cases: &[(usize, u32, u64)], all_kinds: bool, linewrap: bool) {
         assert!(ack.violations.is_empty(), "{:?}", ack.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
         assert!(mgr.errors.is_empty(), "{:?}", mgr.errors.iter().take(5).collect::<Vec<_>>());
         assert!(br.host.errors.is_empty(), "{:?}", br.host.errors.iter().take(5).collect::<Vec<_>>());
+        amba::trace::note(&(br.writes, br.reads));
         assert!(br.writes > 20 && br.reads > 20);
         if all_kinds {
             assert!(mgr.stats.narrow > 10 && mgr.stats.unaligned > 10 && mgr.stats.bursts[0] > 5 && mgr.stats.bursts[2] > 5, "{:?}", mgr.stats);
@@ -398,7 +400,7 @@ fn axi2avm_run(cases: &[(usize, u32, u64)], all_kinds: bool, linewrap: bool) {
 fn axi_manager_through_axi2avm_into_an_avalon_agent() {
     amba::trace::enable();
     axi2avm_run(&[(4, 5, 91), (8, 3, 92)], false, false);
-    amba::trace::check(0x02a8c6a979628e4a);
+    amba::trace::check(0x6356735219f9fac6);
 }
 
 /// FIXED / WRAP bursts, narrow and unaligned transfers through the bridge, on an interface with and without `linewrapBursts`.
@@ -407,7 +409,7 @@ fn axi_manager_all_burst_kinds_through_axi2avm() {
     amba::trace::enable();
     axi2avm_run(&[(4, 5, 93), (8, 4, 94), (2, 5, 95)], true, false);
     axi2avm_run(&[(4, 5, 96), (8, 4, 97), (2, 5, 98)], true, true);
-    amba::trace::check(0xbd70fc1b88deb251);
+    amba::trace::check(0xddfa86b03e172b60);
 }
 
 /// Line-wrapped bursts (AV 3.5.5.3): the spec's example, a 64-byte line read at 0xC, returns 0xC, 0x10, .. 0x3C, 0x0, 0x4, 0x8.

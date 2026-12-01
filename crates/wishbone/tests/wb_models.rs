@@ -242,6 +242,7 @@ fn wb_master_through_wb2axi_into_an_axi_subordinate() {
         assert!(wck.violations.is_empty(), "{:?}", wck.violations);
         assert!(ack.violations.is_empty(), "{:?}", ack.violations);
         assert!(mst.errors.is_empty(), "{:?}", mst.errors);
+        amba::trace::note(&(br.transfers, br.merged));
         assert!(br.transfers > 300);
         // standard mode with CTI merges the Wishbone bursts into AXI bursts; pipelined mode does not
         assert!(pipelined == (br.merged == 0), "pipelined={pipelined}: merged AXI bursts {}", br.merged);
@@ -250,7 +251,7 @@ fn wb_master_through_wb2axi_into_an_axi_subordinate() {
             assert_eq!(sub.mem.read_byte(a), mst.shadow().read_byte(a), "byte {a:#x}");
         }
     }
-    amba::trace::check(0xb08099a904002d78);
+    amba::trace::check(0x1dfb47f2614173ec);
 }
 
 fn run_axi2wb(pipelined: bool, cti: bool, seed: u64, all_bursts: bool) -> (u64, u64, u64) {
@@ -295,6 +296,7 @@ fn run_axi2wb(pipelined: bool, cti: bool, seed: u64, all_bursts: bool) -> (u64, 
     assert!(ack.violations.is_empty(), "{:?}", ack.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
     assert!(mgr.errors.is_empty(), "{:?}", mgr.errors);
     assert!(br.master.errors.is_empty(), "{:?}", br.master.errors);
+    amba::trace::note(&(br.writes, br.reads));
     assert!(br.writes > 20 && br.reads > 20);
     let st = &mgr.stats;
     (st.narrow, st.unaligned, st.bursts[0] + st.bursts[2])
@@ -306,7 +308,7 @@ fn axi_manager_through_axi2wb_into_a_wishbone_slave() {
     for (pipelined, cti, seed) in [(false, true, 71u64), (false, false, 72), (true, true, 73)] {
         run_axi2wb(pipelined, cti, seed, false);
     }
-    amba::trace::check(0x8a39634983bd25bd);
+    amba::trace::check(0xeb24cf8a18818167);
 }
 
 /// FIXED, WRAP, narrow and unaligned AXI bursts through the bridge: the Wishbone side stays legal (checker) and every AXI read is
@@ -318,5 +320,5 @@ fn axi_manager_all_burst_kinds_through_axi2wb_into_a_wishbone_slave() {
         let (narrow, unaligned, fw) = run_axi2wb(pipelined, cti, seed, true);
         assert!(narrow > 5 && unaligned > 5 && fw > 5, "the run must exercise narrow={narrow} unaligned={unaligned} fixed+wrap={fw}");
     }
-    amba::trace::check(0x80461c8a053d9e4a);
+    amba::trace::check(0x6c810d9b1cae2fb1);
 }

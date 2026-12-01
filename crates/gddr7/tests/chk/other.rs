@@ -772,3 +772,150 @@ pub fn sequences(cov: &mut Cover) {
         cov.pos(Rule::state);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------- RCK and MR settle times
+
+/// MR9 RCK fields: RCK_LS = 2 (OP2), RCKEN code `en` (RCKEN = 6 + en), RCKSTOP_LAT = 12 (OP[11:9] = 1), plus the RCK mode.
+fn mr9(mode: u16, en: u16) -> u16 {
+    mode | 1 << 2 | en << 3 | 1 << 9
+}
+
+pub fn rck(cov: &mut Cover) {
+    // tRCK_ST: the static preamble RCKEN - tRCK2LZ is at least 4 nCK4 (checked at RCKSTRT in mode 10B); one nCK4 short / at the limit
+    {
+        let run = |delta: i64| {
+            let tm = Bench::new(cfg(143)).dev.timings().clone();
+            let rcken = 4 + tm.rck2lz + delta;
+            let (mut b, _) = fresh(143, &[(9, mr9(2, (rcken - 6) as u16))]);
+            let c = b.cyc + 3;
+            b.col(c, ColCmd::Rckstrt);
+            b.nop_frames(3);
+            rules(&mut b)
+        };
+        pair(cov, Rule::tRCK_ST, -1, &run);
+    }
+    // tRCK_HS: RL - RCKEN - RCK_LS >= tRCK_HS(min) at the first Read of mode 01B
+    {
+        let run = |delta: i64| {
+            let tm = Bench::new(cfg(143)).dev.timings().clone();
+            let lats = Bench::default_lats(&tm);
+            let rcken = lats.rl as i64 - 2 - tm.rck_hs_min + delta;
+            let (mut b, _) = fresh(143, &[(9, mr9(1, (rcken - 6) as u16))]);
+            let c = b.cyc + 3;
+            b.col(c, ColCmd::Ird { ira: 1 });
+            b.nop_frames(3);
+            rules(&mut b)
+        };
+        pair(cov, Rule::tRCK_HS, 1, &run);
+        // mode 10B: the RCKSTRT to Read delay counts: tRCK_HS = RL + gap - RCKEN - RCK_LS
+        let run2 = |delta: i64| {
+            let tm = Bench::new(cfg(143)).dev.timings().clone();
+            let lats = Bench::default_lats(&tm);
+            let gap = 6;
+            let rcken = lats.rl as i64 + gap - 2 - tm.rck_hs_min + delta;
+            let (mut b, _) = fresh(143, &[(9, mr9(2, (rcken - 6) as u16))]);
+            let c = b.cyc + 3;
+            b.col(c, ColCmd::Rckstrt);
+            b.col(c + gap, ColCmd::Ird { ira: 1 });
+            b.nop_frames(3);
+            rules(&mut b)
+        };
+        let n = run2(1);
+        assert!(n.contains(&Rule::tRCK_HS), "{n:?}");
+        assert!(!run2(0).contains(&Rule::tRCK_HS));
+    }
+    // tRCKSTOP2MR9_12: MR9 / MR12 write after RCKSTOP_LAT + 4 + tRCK2HZ(max)
+    {
+        let run = |delta: i64| {
+            let tm = Bench::new(cfg(143)).dev.timings().clone();
+            let (mut b, _) = fresh(143, &[(9, mr9(2, 2))]);
+            let c = b.cyc + 3;
+            b.col(c, ColCmd::Rckstrt);
+            let cs = c + 100;
+            b.col(cs, ColCmd::Rckstop);
+            let lim = 12 + 4 + tm.rck2hz;
+            b.row(cs + lim + delta, RowCmd::Mrs { mr: 9, op: 0 });
+            b.nop_frames(3);
+            rules(&mut b)
+        };
+        pair(cov, Rule::tRCKSTOP2MR9_12, -1, &run);
+    }
+    // tMODRCK: RCKMODE 00B -> 11B takes tMODRCK (a longer wait than tMOD); a change between two other modes does not
+    {
+        let run = |delta: i64| {
+            let tm = Bench::new(cfg(143)).dev.timings().clone();
+            let (mut b, _) = fresh(143, &[]);
+            let c = b.cyc + 3;
+            b.row(c, RowCmd::Mrs { mr: 9, op: mr9(3, 2) });
+            b.row(c + tm.tmodrck + delta, RowCmd::Act { bank: 0, row: 1 });
+            b.nop_frames(3);
+            rules(&mut b)
+        };
+        pair(cov, Rule::tMODRCK, -1, &run);
+        let (mut b, _) = fresh(143, &[]);
+        let tm = b.dev.timings().clone();
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Mrs { mr: 9, op: mr9(2, 2) });
+        b.row(c + tm.tmod, RowCmd::Act { bank: 0, row: 1 });
+        b.nop_frames(3);
+        assert!(!rules(&mut b).contains(&Rule::tMODRCK), "00B -> 10B needs only tMOD");
+    }
+    // tMOD15: a CAPAR / CAPARBLK / CAPAR2ERR update takes 2 x tMOD, any command before it is reported
+    {
+        let run = |delta: i64| {
+            let (mut b, _) = fresh(143, &[]);
+            let tm = b.dev.timings().clone();
+            let c = b.cyc + 3;
+            b.row(c, RowCmd::Mrs { mr: 15, op: 3 << 8 });
+            b.row(c + 2 * tm.tmod + delta, RowCmd::Act { bank: 0, row: 1 });
+            b.nop_frames(3);
+            rules(&mut b)
+        };
+        pair(cov, Rule::tMOD15, -1, &run);
+        // CSP_FB (OP2) is not one of the fields: only tMOD
+        let (mut b, _) = fresh(143, &[]);
+        let tm = b.dev.timings().clone();
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Mrs { mr: 15, op: 1 << 2 });
+        b.row(c + tm.tmod, RowCmd::Act { bank: 0, row: 1 });
+        b.nop_frames(3);
+        assert!(!rules(&mut b).contains(&Rule::tMOD15));
+    }
+    // rck_mode (§6.9): RCKSTRT only in 10B, RCKSTOP in 01B and 10B, MR9 / MR12 not while the RCK runs, no direct switch between active modes,
+    // no change of the RCK fields while always on
+    {
+        let seq = |mode: u16, cmd: ColCmd| {
+            let (mut b, _) = fresh(143, &[(9, mr9(mode, 2))]);
+            let c = b.cyc + 3;
+            b.col(c, cmd);
+            b.nop_frames(3);
+            rules(&mut b)
+        };
+        assert!(seq(1, ColCmd::Rckstrt).contains(&Rule::rck_mode));
+        assert!(seq(3, ColCmd::Rckstop).contains(&Rule::rck_mode));
+        assert!(seq(0, ColCmd::Rckstop).contains(&Rule::rck_mode));
+        assert!(!seq(1, ColCmd::Rckstop).contains(&Rule::rck_mode));
+        assert!(!seq(2, ColCmd::Rckstop).contains(&Rule::rck_mode));
+        assert!(!seq(2, ColCmd::Rckstrt).contains(&Rule::rck_mode));
+        let mrs = |first: u16, second: Option<(u8, u16)>, start: bool| {
+            let (mut b, _) = fresh(143, &[(9, first)]);
+            let c = b.cyc + 3;
+            if start {
+                b.col(c, ColCmd::Rckstrt);
+            }
+            if let Some((mr, op)) = second {
+                b.row(c + 200, RowCmd::Mrs { mr, op });
+            }
+            b.nop_frames(3);
+            rules(&mut b)
+        };
+        assert!(mrs(mr9(2, 2), Some((9, 0)), true).contains(&Rule::rck_mode), "MR9 while the RCK runs");
+        assert!(!mrs(mr9(2, 2), Some((9, 0)), false).contains(&Rule::rck_mode), "RCK not started: disabling is legal");
+        assert!(mrs(mr9(1, 2), Some((9, mr9(2, 2))), false).contains(&Rule::rck_mode), "01B -> 10B directly");
+        assert!(!mrs(mr9(1, 2), Some((9, 0)), false).contains(&Rule::rck_mode), "01B -> 00B");
+        assert!(mrs(mr9(3, 2), Some((9, mr9(3, 3))), false).contains(&Rule::rck_mode), "RCKEN while always on");
+        assert!(mrs(mr9(3, 2), Some((12, 1 << 10)), false).contains(&Rule::rck_mode), "MR12 RCKTYPE while always on");
+        cov.neg(Rule::rck_mode);
+        cov.pos(Rule::rck_mode);
+    }
+}

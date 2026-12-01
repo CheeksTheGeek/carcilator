@@ -99,6 +99,13 @@ pub struct Options {
     pub opt_scramble32: bool,
     /// Initial junction temperature in degrees C (Info Read, temperature controlled self refresh).
     pub temp_c: i32,
+    /// Info Read IRA 0 (Vendor ID1): revision ID [7:4] and manufacturer ID [3:0] (a generic device: the reserved code 0000B, defined here).
+    pub revision_id: u8,
+    pub manufacturer_id: u8,
+    /// Channels of the chip in use (4 or 2): the device density of IRA 1 is channels x channel density.
+    pub channels: u8,
+    /// Info Read IRA 32-39 (Serial ID-1..8, vendor specific): byte n = bits [8n+7:8n].
+    pub serial_id: u64,
 }
 
 impl Default for Options {
@@ -116,6 +123,10 @@ impl Default for Options {
             opt_csp_fb: true,
             opt_scramble32: true,
             temp_c: 40,
+            revision_id: 0,
+            manufacturer_id: 0,
+            channels: 4,
+            serial_id: 0,
         }
     }
 }
@@ -174,6 +185,11 @@ pub struct Profile {
     pub rcken_min: u32,
     /// tRCK_HS(min) in nCK4 (the high-speed preamble length the RCK needs)
     pub rck_hs_min: i64,
+    /// tRCKSP2ST(min) (nCK4), tRCK2LZ (ns), tRCK2HZ(max) (ns) and tMODRCK (nCK4): blank cells of Table 150 / Table 88, defined here.
+    pub trcksp2st: i64,
+    pub rck2lz_ns: f64,
+    pub rck2hz_ns: f64,
+    pub tmodrck: i64,
 }
 
 impl Profile {
@@ -226,6 +242,10 @@ impl Profile {
             capar2err_min: 2,
             rcken_min: 6,
             rck_hs_min: 2,
+            trcksp2st: 4,
+            rck2lz_ns: 2.0,
+            rck2hz_ns: 2.0,
+            tmodrck: 16,
         }
     }
 }
@@ -325,6 +345,11 @@ pub struct Timings {
     pub tltltr: i64,
     pub tltrtr: i64,
     pub tird2ird: i64,
+    pub rck_hs_min: i64,
+    pub trcksp2st: i64,
+    pub rck2lz: i64,
+    pub rck2hz: i64,
+    pub tmodrck: i64,
     pub rl_min: u32,
     pub wl_min: u32,
     pub wrcrc2err_min: u32,
@@ -376,6 +401,11 @@ impl Timings {
             tltltr: p.tltltr,
             tltrtr: p.tltrtr,
             tird2ird: p.tird2ird,
+            rck_hs_min: p.rck_hs_min,
+            trcksp2st: p.trcksp2st,
+            rck2lz: r(p.rck2lz_ns),
+            rck2hz: r(p.rck2hz_ns),
+            tmodrck: p.tmodrck,
             rl_min: r(p.rl_ns).clamp(10, 47) as u32,
             wl_min: r(p.wl_ns).clamp(6, 31) as u32,
             wrcrc2err_min: r(p.wrcrc2err_ns).clamp(10, 31) as u32,

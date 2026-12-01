@@ -146,6 +146,16 @@ pub struct Device {
     tm_pub: Timings,
     mr: ModeRegs,
     lf: crate::lfsr::Training,
+    /// RCK: started (a Read in mode 01B or RCKSTRT in mode 10B, until RCKSTOP), the RCKSTRT cycle waiting for its first Read, and the settle windows.
+    rck_run: bool,
+    rckstrt_c: Option<i64>,
+    mod15_until: i64,
+    modrck_until: i64,
+    last_ira: Option<u8>,
+    ird_same: bool,
+    /// Info Read: the junction temperature of the sensor (degrees C) and the maximum temperature log (IRA 17, sensor code).
+    temp_c: i32,
+    max_temp_code: u8,
     mem: Memory,
     viols: Vec<Violation>,
     fatal: Option<Violation>,
@@ -231,12 +241,21 @@ impl Device {
         let mut tm = tm_pub.clone();
         crate::mutation::timings(&mut tm);
         let mem = Memory::new(cfg.options.uninit);
+        let temp_c = cfg.options.temp_c;
         Device {
             cfg,
             tm,
             tm_pub,
             mr: ModeRegs::reset(),
             lf: crate::lfsr::Training::default(),
+            rck_run: false,
+            rckstrt_c: None,
+            mod15_until: i64::MIN,
+            modrck_until: i64::MIN,
+            last_ira: None,
+            ird_same: false,
+            temp_c,
+            max_temp_code: 0,
             mem,
             viols: Vec::new(),
             fatal: None,
@@ -484,6 +503,7 @@ impl Device {
         self.reset_low_since = None;
         self.mr = ModeRegs::reset();
         self.lf = crate::lfsr::Training::default();
+        self.max_temp_code = 0;
     }
 
     fn wck_lvl_is_high_at_reset(&self, pins: &PinsIn) -> bool {
@@ -946,7 +966,14 @@ impl Device {
             ras: if w(3) { m.ras() as i64 } else { t.tras_min },
             wr: if w(4) { m.wr() as i64 } else { t.twr },
             rtpsb: if w(4) { m.rtpsb(self.cfg.options.ext_rtpsb) as i64 } else { t.trtpsb },
+            rcken: 0,
+            rck_ls: m.rck_ls() as i64,
+            rckstop_lat: 0,
         };
+        // explicit CAPARBLK_LAT adds to the RCK enable and stop latencies (§6.9 p.168-169)
+        let cabl = if m.caparblk() && m.caparblk_explicit() { m.caparblk_lat() as i64 } else { 0 };
+        l.rcken = if w(9) { m.rcken() as i64 } else { t.rl_min as i64 } + cabl;
+        l.rckstop_lat = if w(9) { m.rckstop_lat() as i64 } else { 10 } + cabl;
         crate::mutation::lat(&mut l);
         l
     }
@@ -1064,7 +1091,7 @@ impl Device {
         for &pk in K::ALL.iter() {
             for b in 0..16usize {
                 if let Some((pc, tr)) = self.last_k[pk as usize][b] {
-                    let same = pk.has_bank() && next.has_bank() && bank == Some(b as u8);
+                    let same = (pk.has_bank() && next.has_bank() && bank == Some(b as u8)) || (pk == K::Ird && next == K::Ird && self.ird_same);
                     for (rule, lim) in gaps(pk, tr, next, same, &self.tm, &lat) {
                         let lim = lim + crate::mutation::rule_delta(rule);
                         if c - pc < lim && !seen.contains(&rule) {
@@ -1096,6 +1123,14 @@ impl Device {
         let mut bad = false;
         if c - self.csp_cyc < self.tm.tcsp_post {
             self.viol(Rule::tCSP_POST, Some(name), None, format!("{name} {} nCK4 after CSP, tCSP_POST = {}", c - self.csp_cyc, self.tm.tcsp_post));
+            bad = true;
+        }
+        if c < self.mod15_until {
+            self.viol(Rule::tMOD15, Some(name), None, format!("{name} {} nCK4 after the MRS to MR15 (CAPAR fields), tMOD15 = 2 x tMOD", self.tm.tmod * 2 - (self.mod15_until - c)));
+            bad = true;
+        }
+        if c < self.modrck_until {
+            self.viol(Rule::tMODRCK, Some(name), None, format!("{name} before tMODRCK = {} nCK4 after the RCKMODE change (MR9)", self.tm.tmodrck));
             bad = true;
         }
         if c < self.quiet_until {
@@ -1312,6 +1347,31 @@ impl Device {
             self.viol(Rule::mr_state, Some(name), None, format!("MR{mr} cannot be written while a bank is active"));
         }
         let old = self.mr.r[mr as usize];
+        if mr == 9 || mr == 12 {
+            let l = self.lat();
+            let (om, nm) = ((old & 3) as u8, (op & 3) as u8);
+            if self.rck_run {
+                self.viol(Rule::rck_mode, Some(name), None, format!("MR{mr} written while the RCK runs: RCKSTOP and tRCKSTOP2MR9_12 first"));
+            } else if let Some((pc, _)) = self.last_k[K::Rckstop as usize][0] {
+                let lim = l.rckstop_lat + 4 + self.tm.rck2hz;
+                if c - pc < lim {
+                    self.viol(Rule::tRCKSTOP2MR9_12, Some(name), None, format!("MR{mr} {} nCK4 after RCKSTOP, min {lim}", c - pc));
+                }
+            }
+            if mr == 9 && om != nm && om != 0 && nm != 0 {
+                self.viol(Rule::rck_mode, Some(name), None, "RCK mode changed directly between two active modes: disable it first (§6.9)".into());
+            }
+            let always_on = self.mr.rckmode() == 3;
+            if always_on && ((mr == 9 && (old ^ op) & 0xffc != 0) || (mr == 12 && (old ^ op) & 0xc00 != 0)) {
+                self.viol(Rule::rck_mode, Some(name), None, format!("MR{mr} RCK fields changed while RCK is always on (§6.9)"));
+            }
+            if mr == 9 && ((om == 0 && nm == 3) || (om == 3 && nm == 0)) {
+                self.modrck_until = c + self.tm.tmodrck;
+            }
+        }
+        if mr == 15 && (old ^ op) & (0b11 | 0xf00) != 0 {
+            self.mod15_until = c + 2 * self.tm.tmod;
+        }
         self.mr.r[mr as usize] = op & 0xfff;
         self.mr.written |= 1 << mr;
         // latency legality: the programmed value may not undercut the device's own minimum at this data rate (profile, defined here)
@@ -1387,6 +1447,10 @@ impl Device {
             if self.mr.rckmode() != 2 {
                 self.rck_on = false;
             }
+            if (old ^ op) & 3 != 0 {
+                self.rck_run = false;
+                self.rckstrt_c = None;
+            }
         }
         let _ = old;
         self.record(c, K::Mrs, None, false);
@@ -1421,6 +1485,9 @@ impl Device {
                     (true, true) => K::Wra,
                 };
                 self.mr_wck_check(name);
+                if !wr {
+                    self.rck_read(c, name);
+                }
                 bad |= self.check(c, k, Some(bank));
                 let b = bank as usize;
                 let bk = self.banks[b];
@@ -1450,21 +1517,21 @@ impl Device {
                 self.record(c, k, Some(bank), false);
             }
             ColCmd::Ird { ira } => {
+                // back-to-back IRD to the same IRA (supported for IRA 0-7, 32-39, 43) is spaced by tIRD2IRDSA instead of tIRD2IRD (Table 77 note 2)
+                self.ird_same = self.last_ira == Some(ira) && matches!(ira, 0..=7 | 32..=39 | 43);
+                self.last_ira = Some(ira);
+                self.rck_read(c, name);
                 self.check(c, K::Ird, None);
-                let w = self.ird_word(ira);
-                let ui: Vec<[Level; 11]> = (0..n_ui)
-                    .map(|u| {
-                        let mut r = [Level::M1; 11];
-                        r[0] = Level::from_bit(w >> (u % 16) & 1 != 0);
-                        r
-                    })
-                    .collect();
+                let w = self.ird_byte(ira);
+                // §6.6: one bit per DQ[7:0] held for the whole burst (+1 / -1, H / L), DQ[9:8] and DQE drive +1 / H, no CRC
+                let ui: Vec<[Level; 11]> = (0..n_ui).map(|_| std::array::from_fn(|p| if p < 8 { Level::from_bit(w >> p & 1 != 0) } else { Level::P1 })).collect();
                 let h0 = self.h_start(c + lat.rl);
                 self.rd_q.push_back(OutBurst { h0, ui, dqe_delay: 8 * lat.dqerl });
                 self.record(c, K::Ird, None, false);
             }
             ColCmd::Rdtr | ColCmd::Rdwtec => {
                 let k = if x == ColCmd::Rdtr { K::Rdtr } else { K::Rdwtec };
+                self.rck_read(c, name);
                 self.check(c, k, None);
                 if !self.banks.iter().any(|b| b.row.is_some()) {
                     self.viol(Rule::train_seq, Some(name), None, "training read needs an open bank (§5.4)".into());
@@ -1511,11 +1578,24 @@ impl Device {
                 self.record(c, K::Wrtr, None, false);
             }
             ColCmd::Rckstrt | ColCmd::Rckstop => {
-                if self.mr.rckmode() != 2 {
-                    self.viol(Rule::rck_mode, Some(name), None, format!("{name} needs RCK mode 2 (MR9 OP[1:0])"));
+                let strt = x == ColCmd::Rckstrt;
+                self.check(c, if strt { K::Rckstrt } else { K::Rckstop }, None);
+                let m = self.mr.rckmode();
+                if strt && m != 2 {
+                    self.viol(Rule::rck_mode, Some(name), None, "RCKSTRT needs RCK mode 2 (MR9 OP[1:0] = 10B)".into());
+                } else if !strt && !matches!(m, 1 | 2) {
+                    self.viol(Rule::rck_mode, Some(name), None, "RCKSTOP needs an RCK start mode (MR9 OP[1:0] = 01B or 10B)".into());
+                } else if strt {
+                    self.rck_on = true;
+                    self.rck_run = true;
+                    self.rckstrt_c = Some(c);
+                    self.rck_st(name);
                 } else {
-                    self.rck_on = x == ColCmd::Rckstrt;
+                    self.rck_on = false;
+                    self.rck_run = false;
+                    self.rckstrt_c = None;
                 }
+                self.record(c, if strt { K::Rckstrt } else { K::Rckstop }, None, false);
             }
         }
     }
@@ -1537,6 +1617,43 @@ impl Device {
         (0..n)
             .map(|u| std::array::from_fn(|p| if !pam3 && (p == 8 || p == 9) { Level::P1 } else { lanes[p][u] }))
             .collect()
+    }
+
+    /// tRCK_ST (§6.9 Table 88 note 2): RCKEN, from the start command, leaves tRCK_ST after the High-Z to static transition tRCK2LZ.
+    fn rck_st(&mut self, name: &'static str) {
+        let l = self.lat();
+        let min = crate::mutation::lit("tRCK_ST", 4);
+        let st = l.rcken - self.tm.rck2lz;
+        if st < min {
+            self.viol(Rule::tRCK_ST, Some(name), None, format!("RCKEN {} nCK4 leaves a static preamble of {st} nCK4 after tRCK2LZ = {}, tRCK_ST = {min}", l.rcken, self.tm.rck2lz));
+        }
+    }
+
+    /// tRCK_HS (§6.9 Table 88 note 3), the high-speed preamble, at least tRCK_HS(min).
+    fn rck_hs(&mut self, name: &'static str, hs: i64) {
+        let min = self.tm.rck_hs_min;
+        if hs < min {
+            self.viol(Rule::tRCK_HS, Some(name), None, format!("tRCK_HS = {hs} nCK4 (RL - RCKEN - RCK_LS, + the RCKSTRT to Read delay) below the minimum {min}"));
+        }
+    }
+
+    /// A Read command (RD, RDA, IRD, RDTR, RDWTEC) in an RCK start mode (§6.9): mode 01B starts the RCK with the first Read, mode 10B with the
+    /// RCKSTRT before it.
+    fn rck_read(&mut self, c: i64, name: &'static str) {
+        let l = self.lat();
+        match self.mr.rckmode() {
+            1 if !self.rck_run => {
+                self.rck_run = true;
+                self.rck_st(name);
+                self.rck_hs(name, l.rl - l.rcken - l.rck_ls);
+            }
+            2 => {
+                if let Some(sc) = self.rckstrt_c.take() {
+                    self.rck_hs(name, l.rl + (c - sc) - l.rcken - l.rck_ls);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn x_burst(&self, n: usize) -> Vec<[Level; 11]> {
@@ -1603,13 +1720,73 @@ impl Device {
             .collect()
     }
 
-    /// Info Read data (IRA table is not decoded; defined here): word 1 = FIFO depth (PAM3 low byte, NRZ high byte), 3 = CAPARBLK_LAT mode.
-    fn ird_word(&self, ira: u8) -> u16 {
+    /// The junction temperature of the sensor (degrees C); the maximum temperature log follows it.
+    pub fn set_temperature_c(&mut self, c: i32) {
+        self.temp_c = c;
+        self.sample_temperature();
+    }
+
+    /// Temperature sensor code of Range 0 (Table 84): 0 = -40 C in steps of 2 C, 80 = 120 C, saturating there.
+    fn temp_code(&self) -> u8 {
+        ((self.temp_c + 40).div_euclid(2)).clamp(0, 80) as u8
+    }
+
+    fn sample_temperature(&mut self) {
+        self.max_temp_code = self.max_temp_code.max(self.temp_code());
+    }
+
+    /// The Info Read register `ira` (Table 76, Tables 78-87). RFU bits read 1B (Table 76 note 1). Features of the optional kind that this model
+    /// does not implement read "not supported" (1B) where the table encodes support with 0B; ECS, hPPR and CAOSC logs are not modelled and read
+    /// "nothing logged" / "no resource" (defined here).
+    pub fn ird_byte(&mut self, ira: u8) -> u8 {
+        let o = &self.cfg.options;
+        let nb = |b: bool, bit: u8| (b as u8) << bit;
         match ira {
-            1 => (Self::FIFO_DEPTH as u16) | ((Self::FIFO_DEPTH as u16) << 8),
-            3 => (self.cfg.options.explicit_caparblk as u16) << 2,
-            43 => ((!self.cfg.options.ext_rtpsb) as u16) << 2 | ((!self.cfg.options.ext_wrcrc2err) as u16) << 3 | (self.cfg.options.sleep_during_refresh as u16) << 1,
-            _ => 0,
+            0 => (o.revision_id & 0xf) << 4 | (o.manufacturer_id & 0xf),
+            1 => {
+                // PAM3 FIFO depth 8 (00B), NRZ depth same (0B), ECS UE count / column logging not supported (1B), device density (Table 79)
+                let dens = match (self.cfg.density, o.channels) {
+                    (Density::Gb4, 4) | (Density::Gb8, 2) => 1,
+                    (Density::Gb6, 4) | (Density::Gb12, 2) => 2,
+                    (Density::Gb8, 4) | (Density::Gb16, 2) => 3,
+                    (Density::Gb12, 4) | (Density::Gb24, 2) => 4,
+                    (Density::Gb16, 4) | (Density::Gb32, 2) => 5,
+                    _ => 0,
+                };
+                0b0001_1000 | dens
+            }
+            2 => {
+                // ERR driver offset, CTLE / DFE sub-addresses, DCC: analog, not supported; DQE_HZ supported; scramble 8-bit = 1B
+                nb(true, 7) | nb(true, 6) | nb(false, 5) | nb(true, 4) | nb(!o.opt_scramble32, 3) | nb(false, 2) | nb(true, 1) | nb(!o.opt_sev2err, 0)
+            }
+            3 => {
+                // DPP not supported, TS range 1 not supported, half-CK4 ERR training not implemented, ECC engine 2-channel test not required,
+                // CAPARBLK_LAT type (explicit only 10B / implicit only 11B), CSP feedback, BRC 2 / 3 / 4
+                let ty: u8 = if o.explicit_caparblk { 0b10 } else { 0b11 };
+                nb(true, 7) | nb(true, 6) | nb(true, 5) | nb(true, 4) | ty << 2 | nb(!o.opt_csp_fb, 1) | nb(true, 0)
+            }
+            4 => 0, // ARFM not supported, RFM usage not required (RAAIMT / RAAMMT / RAADEC are ignored)
+            5..=7 => 0b1100_0000,
+            15 => 0x7f, // write DPP parity error flag 0 (DPP not supported)
+            16 => {
+                self.sample_temperature();
+                self.temp_code()
+            }
+            17 => {
+                self.sample_temperature();
+                let v = 0x80 | self.max_temp_code;
+                self.max_temp_code = 0; // reset by the readout
+                v
+            }
+            18..=22 => 0,
+            23 => 0x80,
+            24 => 0x10,
+            25 | 26 => 0,
+            32..=39 => (o.serial_id >> (8 * (ira - 32) as u32)) as u8,
+            40..=42 => 0,
+            43 => 0xf0 | nb(!o.ext_wrcrc2err, 3) | nb(!o.ext_rtpsb, 2) | nb(!o.sleep_during_refresh, 1),
+            96..=127 => 0,
+            _ => 0xff, // 8-14, 27-31, 44-95 RFU
         }
     }
 

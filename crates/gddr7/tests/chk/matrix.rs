@@ -28,8 +28,11 @@ enum C {
     Rdtr,
     Wrtr,
     Ird,
+    Ird2,
     Pde,
     Sle,
+    Rckstrt,
+    Rckstop,
 }
 
 fn send(b: &mut Bench, c_last: i64, c: C) {
@@ -50,15 +53,24 @@ fn send(b: &mut Bench, c_last: i64, c: C) {
         C::Rdtr => b.col(c_last, ColCmd::Rdtr),
         C::Wrtr => b.col(c_last, ColCmd::Wrtr),
         C::Ird => b.col(c_last, ColCmd::Ird { ira: 1 }),
+        C::Ird2 => b.col(c_last, ColCmd::Ird { ira: 2 }),
+        C::Rckstrt => b.col(c_last, ColCmd::Rckstrt),
+        C::Rckstop => b.col(c_last, ColCmd::Rckstop),
         C::Pde => b.row(c_last, RowCmd::Pde),
         C::Sle => b.row(c_last, RowCmd::Sle),
     }
 }
 
+/// MR9 of the RCK cases: RCKEN 8 (OP[7:3] = 2), RCK_LS 2 (OP2 = 1), RCKSTOP_LAT 12 (OP[11:9] = 1); the RCK mode is added per case.
+const MR9_BASE: u16 = 1 << 2 | 2 << 3 | 1 << 9;
+
 struct X {
     tm: Timings,
     l: Lats,
     bl8: i64,
+    rcken: i64,
+    rck_ls: i64,
+    stop: i64,
 }
 
 impl X {
@@ -76,11 +88,16 @@ struct Case {
     prev: C,
     next: C,
     gap: fn(&X) -> i64,
+    /// RCK mode (MR9 OP[1:0]) programmed before the case; 0 = MR9 untouched.
+    rck: u16,
 }
 
 macro_rules! case {
     ($r:ident, $open:expr, $p:expr, $n:expr, $g:expr) => {
-        Case { rule: Rule::$r, open: $open, prev: $p, next: $n, gap: $g }
+        Case { rule: Rule::$r, open: $open, prev: $p, next: $n, gap: $g, rck: 0 }
+    };
+    ($r:ident, $open:expr, $m:expr, $p:expr, $n:expr, $g:expr) => {
+        Case { rule: Rule::$r, open: $open, prev: $p, next: $n, gap: $g, rck: $m }
     };
 }
 
@@ -151,7 +168,21 @@ fn cases() -> Vec<Case> {
         case!(tRTRWR, &[0], Rdtr, Wr(0), |x| (x.l.rl as i64) + x.bl8 + 3 - x.l.wl as i64),
         case!(tRDMRS, &[0], Rdtr, Mrs, |x| (x.l.rl as i64) + x.bl8 + 2),
         case!(tRDPDE, &[0], Rdtr, Pde, |x| (x.l.rl as i64) + x.bl8 + 2),
-        case!(tIRD2IRD, &[0], Ird, Ird, |x| x.tm.tird2ird),
+        case!(tIRD2IRD, &[0], Ird, Ird2, |x| x.tm.tird2ird),
+        case!(tIRD2IRDSA, &[0], Ird, Ird, |x| x.bl8),
+        case!(tRPD, &[0], Pre(0), Refpb(1), |_| 2),
+        case!(tRCKSTRT2RD, &[0], 2, Rckstrt, Rd(0), |_| 2),
+        case!(tRCKSTRT2RD, &[0], 2, Rckstrt, Ird, |_| 2),
+        case!(tRCKST2SP, &[], 2, Rckstrt, Rckstop, |x| x.rcken + x.rck_ls + x.tm.rck_hs_min),
+        case!(tRD2RCKSTOP, &[0], 1, Rd(0), Rckstop, |x| x.rdlat() + 2 - x.stop),
+        case!(tRD2RCKSTOP, &[0], 1, Rdtr, Rckstop, |x| x.rdlat() + 2 - x.stop),
+        case!(tRD2RCKSTOP, &[0], 1, Ird, Rckstop, |x| x.rdlat() + 2 - x.stop),
+        case!(tRCKSP2ST, &[], 2, Rckstop, Rckstrt, |x| x.tm.trcksp2st),
+        case!(tRCKSP2ST, &[0], 2, Rckstop, Rd(0), |x| x.tm.trcksp2st),
+        case!(tRCKSTOP2MRS, &[], 2, Rckstop, Mrs, |x| x.stop + 2),
+        case!(tRCKSTRT2MRS, &[], 2, Rckstrt, Mrs, |x| x.rcken + 2),
+        case!(tRCKSTOP2PDE, &[], 2, Rckstop, Pde, |x| x.stop + 2),
+        case!(tRCKSTRT2PDE, &[], 2, Rckstrt, Pde, |x| x.rcken + x.rck_ls + 2),
         case!(tWTRTR, &[0], Wrtr, Rdtr, |x| x.wrlat() + 2),
         case!(tWTRWR, &[0], Wrtr, Wr(0), |x| x.wrlat() + 2),
         case!(tWRMRS, &[0], Wrtr, Mrs, |x| x.wrlat() + x.l.wrcrc2err as i64 + 2),
@@ -161,7 +192,7 @@ fn cases() -> Vec<Case> {
 
 fn frames(c: C) -> i64 {
     match c {
-        C::Act(_) | C::Rd(_) | C::Rda(_) | C::Wr(_) | C::Wra(_) | C::Mrs | C::Ldff | C::Ird | C::Rdtr | C::Wrtr => 2,
+        C::Act(_) | C::Rd(_) | C::Rda(_) | C::Wr(_) | C::Wra(_) | C::Mrs | C::Ldff | C::Ird | C::Ird2 | C::Rdtr | C::Wrtr | C::Rckstrt | C::Rckstop => 2,
         _ => 1,
     }
 }
@@ -169,9 +200,10 @@ fn frames(c: C) -> i64 {
 fn run(case: &Case, twck: u32, delta: i64) -> (Vec<Rule>, i64) {
     let mut b = Bench::new(Config::new(twck, Density::Gb16).unwrap());
     let lats = Bench::default_lats(b.dev.timings());
-    b.bring_up(&lats, &[]);
+    let extra: Vec<(u8, u16)> = if case.rck != 0 { vec![(9, MR9_BASE | case.rck)] } else { vec![] };
+    b.bring_up(&lats, &extra);
     b.take_violations();
-    let x = X { tm: b.dev.timings().clone(), l: lats.clone(), bl8: 2 };
+    let x = X { tm: b.dev.timings().clone(), l: lats.clone(), bl8: 2, rcken: 8, rck_ls: 2, stop: 12 };
     // open the banks the case needs, far enough in the past that every row timing is met
     let mut c = b.cyc + 4;
     for &bank in case.open {

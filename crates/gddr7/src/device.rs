@@ -50,11 +50,13 @@ pub struct PinsOut {
     pub rck_t: Level,
     pub rck_c: Level,
     pub rck_oe: bool,
+    /// RCK_c driven (High-Z in single-ended mode, MR12 OP10 = 0B).
+    pub rck_c_oe: bool,
 }
 
 impl Default for PinsOut {
     fn default() -> Self {
-        PinsOut { dq: [Level::X; 11], dq_oe: 0, err: Level::X, err_oe: false, rck_t: Level::X, rck_c: Level::X, rck_oe: false }
+        PinsOut { dq: [Level::X; 11], dq_oe: 0, err: Level::X, err_oe: false, rck_t: Level::X, rck_c: Level::X, rck_oe: false, rck_c_oe: false }
     }
 }
 
@@ -221,10 +223,25 @@ pub struct Device {
     fifo_w: usize,
     fifo_r: usize,
     scr: [u8; 4],
-    rck_on: bool,
+    rck: crate::rck::RckEngine,
+    rise_t: [u64; 4],
     out: PinsOut,
     pub cmd_log: Vec<(i64, &'static str)>,
     pub log_cmds: bool,
+}
+
+fn rck_lim(t: &Timings) -> crate::rck::RckLim {
+    crate::rck::RckLim {
+        tck4: t.tck4_ps as i64,
+        lz: t.rck_lz_ps,
+        hz: t.rck_hz_ps,
+        cate2rck: t.cate2rck_ps,
+        slxcat2rck: t.slxcat2rck_ps,
+        aon_catx: t.aon_catx_ps,
+        aon_slx: t.aon_slx_ps,
+        catx_stop: t.catx_stop_ps,
+        hs_min: t.rck_hs_min,
+    }
 }
 
 fn lvl_bits(p: &[Level; 5]) -> Option<[bool; 5]> {
@@ -242,6 +259,8 @@ impl Device {
         crate::mutation::timings(&mut tm);
         let mem = Memory::new(cfg.options.uninit);
         let temp_c = cfg.options.temp_c;
+        let cfg_defect = cfg.options.rck_defect;
+        let rck = crate::rck::RckEngine::new(rck_lim(&tm_pub), rck_lim(&tm), cfg_defect);
         Device {
             cfg,
             tm,
@@ -317,7 +336,8 @@ impl Device {
             fifo_w: 0,
             fifo_r: 0,
             scr: [0; 4],
-            rck_on: false,
+            rck,
+            rise_t: [0; 4],
             out: PinsOut::default(),
             cmd_log: Vec::new(),
             log_cmds: false,
@@ -432,6 +452,7 @@ impl Device {
                 }
             }
         }
+        self.rck_service(t_ps);
         self.out
     }
 
@@ -518,7 +539,9 @@ impl Device {
         }
         let h = if rising { 2 * self.ridx } else { 2 * self.ridx + 1 };
         if rising {
+            self.rise_t[self.ridx.rem_euclid(4) as usize] = t;
             self.rising(t, pins);
+            self.rck.on_rising(t, self.ridx);
         }
         self.data_edge(h, rising, pins);
     }
@@ -545,6 +568,7 @@ impl Device {
                     self.init_wck_cnt += 1;
                     if self.init_wck_cnt >= 4 * crate::mutation::lit("tinit3_nck4", 100) {
                         self.st = St::CaTrain;
+                        self.rck.async_start(true, t, crate::rck::Trig::Cate);
                         self.ca_cnt = 0;
                         self.low_run = 0;
                     }
@@ -619,7 +643,11 @@ impl Device {
         self.csp_prog = 0;
         self.ca_ret_cur = None;
         self.ca_ret.clear();
-        self.rck_on = false;
+        if self.rck.aon_wanted {
+            self.rck.async_start(false, t, crate::rck::Trig::Catx);
+        } else {
+            self.rck.async_stop(t, Some(Rule::RCK_catx_stop), self.tm_pub.catx_stop_ps, self.tm.catx_stop_ps);
+        }
     }
 
     /// One CA sample while only NOP2 and CSP are legal.
@@ -712,11 +740,15 @@ impl Device {
                     self.csp_phase_flag = false;
                     self.wck_lvl = None;
                     if slx2cat {
+                        self.rck.async_start(true, t, crate::rck::Trig::SlxCat);
                         self.st = St::CaTrain;
                         self.ca_cnt = 0;
                         self.low_run = 0;
                     } else {
                         self.st = St::AwaitCsp;
+                        if self.rck.aon_wanted {
+                            self.rck.async_start(false, t, crate::rck::Trig::Slx);
+                        }
                     }
                 }
             }
@@ -726,7 +758,7 @@ impl Device {
 
     // ------------------------------------------------------------------------------------------------------------------ data pins
 
-    fn data_edge(&mut self, h: i64, rising: bool, pins: &PinsIn) {
+    fn data_edge(&mut self, h: i64, _rising: bool, pins: &PinsIn) {
         // write capture
         let mut done: Vec<WrWin> = Vec::new();
         let mut i = 0;
@@ -802,24 +834,6 @@ impl Device {
                 }
             }
             self.err_q.retain(|e| e.0 + 8 > h);
-        }
-        // RCK (defined here: toggles at every rising WCK edge while on)
-        let on = match self.mr.rckmode() {
-            3 => self.csp_seen,
-            2 => self.rck_on,
-            1 => self.rd_q.iter().any(|b| h >= b.h0 - 16 && h < b.h0 + b.ui.len() as i64 + 16),
-            _ => false,
-        };
-        if on {
-            o.rck_oe = true;
-            if rising {
-                let l = Level::from_bit(self.ridx & 1 == 0);
-                o.rck_t = l;
-                o.rck_c = Level::from_bit(self.ridx & 1 != 0);
-            } else {
-                o.rck_t = self.out.rck_t;
-                o.rck_c = self.out.rck_c;
-            }
         }
         self.out = o;
     }
@@ -1292,6 +1306,8 @@ impl Device {
                 self.st = if srse { St::SrSleep } else { St::Sleep };
                 self.sleep_enter_t = t;
                 self.sleep_enter_srse = srse;
+                let nom = (self.mr.capar2err() as i64 + 2).max(10) * self.tm_pub.tck4_ps as i64;
+                self.rck.async_stop(t, Some(Rule::RCK_sleep), nom, self.cpded() * self.tck4() as i64);
                 self.slx_low_since = None;
                 self.refpb_done = 0;
             }
@@ -1303,6 +1319,7 @@ impl Device {
                     self.viol(Rule::state, Some(name), None, "CATE needs all banks precharged".into());
                 }
                 self.st = St::CaTrain;
+                self.rck.async_start(true, t, crate::rck::Trig::Cate);
                 self.ca_cnt = 0;
                 self.low_run = 0;
                 self.ca_ret.clear();
@@ -1444,10 +1461,15 @@ impl Device {
         }
         if mr == 9 {
             // RCK mode 2: RCKSTRT / RCKSTOP controlled
-            if self.mr.rckmode() != 2 {
-                self.rck_on = false;
-            }
             if (old ^ op) & 3 != 0 {
+                let t = self.t;
+                if op & 3 == 3 {
+                    self.rck.aon_wanted = true;
+                    self.rck.async_start(false, t, crate::rck::Trig::Mode);
+                } else if old & 3 == 3 {
+                    self.rck.aon_wanted = false;
+                    self.rck.async_stop(t, None, 0, 0);
+                }
                 self.rck_run = false;
                 self.rckstrt_c = None;
             }
@@ -1579,21 +1601,24 @@ impl Device {
             }
             ColCmd::Rckstrt | ColCmd::Rckstop => {
                 let strt = x == ColCmd::Rckstrt;
+                let n0 = self.viols.len();
                 self.check(c, if strt { K::Rckstrt } else { K::Rckstop }, None);
+                let flag_pst = self.viols[n0..].iter().any(|v| v.rule == Rule::tRD2RCKSTOP);
                 let m = self.mr.rckmode();
                 if strt && m != 2 {
                     self.viol(Rule::rck_mode, Some(name), None, "RCKSTRT needs RCK mode 2 (MR9 OP[1:0] = 10B)".into());
                 } else if !strt && !matches!(m, 1 | 2) {
                     self.viol(Rule::rck_mode, Some(name), None, "RCKSTOP needs an RCK start mode (MR9 OP[1:0] = 01B or 10B)".into());
                 } else if strt {
-                    self.rck_on = true;
                     self.rck_run = true;
                     self.rckstrt_c = Some(c);
                     self.rck_st(name);
+                    self.rck_begin(c, n0);
                 } else {
-                    self.rck_on = false;
                     self.rck_run = false;
                     self.rckstrt_c = None;
+                    let stop = 4 * (c + lat.rckstop_lat) - self.off;
+                    self.rck.stop_cmd(stop, flag_pst);
                 }
                 self.record(c, if strt { K::Rckstrt } else { K::Rckstop }, None, false);
             }
@@ -1641,11 +1666,13 @@ impl Device {
     /// RCKSTRT before it.
     fn rck_read(&mut self, c: i64, name: &'static str) {
         let l = self.lat();
+        let n0 = self.viols.len();
         match self.mr.rckmode() {
             1 if !self.rck_run => {
                 self.rck_run = true;
                 self.rck_st(name);
                 self.rck_hs(name, l.rl - l.rcken - l.rck_ls);
+                self.rck_begin(c, n0);
             }
             2 => {
                 if let Some(sc) = self.rckstrt_c.take() {
@@ -1654,6 +1681,41 @@ impl Device {
             }
             _ => {}
         }
+        let flag_hs = self.viols[n0..].iter().any(|v| v.rule == Rule::tRCK_HS);
+        let open = 4 * (c + l.rl) - self.off;
+        let end = 4 * (c + l.rl + l.bl8 + l.dqerl) - self.off;
+        self.rck.read(open, end, flag_hs);
+    }
+
+    /// Start the RCK waveform of a command run at CK4 cycle `c` (the Read of mode 01B or the RCKSTRT of mode 10B); `n0`: violations before the command-time
+    /// checks of this command (tRCK_ST / tRCK_HS already reported are not reported a second time by the waveform checks).
+    fn rck_begin(&mut self, c: i64, n0: usize) {
+        let l = self.lat();
+        let open_ridx = 4 * c - self.off;
+        let open_t = self.rise_t[open_ridx.rem_euclid(4) as usize];
+        let flag_st = self.viols[n0..].iter().any(|v| v.rule == Rule::tRCK_ST);
+        let flag_hs = self.viols[n0..].iter().any(|v| v.rule == Rule::tRCK_HS);
+        self.rck.start_cmd(open_t, open_ridx, 4 * (c + l.rcken) - self.off, 4 * l.rck_ls, flag_st, flag_hs);
+    }
+
+    /// The RCK pins and the host-side waveform checks at the end of an eval.
+    fn rck_service(&mut self, t: u64) {
+        self.rck.poll(t);
+        for (r, m) in self.rck.take_findings() {
+            self.viol(r, None, None, m);
+        }
+        let single = !self.mr.rcktype_diff();
+        let half = self.mr.rcklevel() && self.mr.pam3();
+        let (a, b) = self.rck.pins(t, self.ridx, self.wck_lvl, single, half);
+        self.out.rck_oe = a.is_some();
+        self.out.rck_t = a.unwrap_or(Level::X);
+        self.out.rck_c_oe = b.is_some();
+        self.out.rck_c = b.unwrap_or(Level::X);
+    }
+
+    /// The RCK waveform of the device so far: every phase boundary with its exact time.
+    pub fn rck_segments(&self) -> &[crate::rck::RckSeg] {
+        &self.rck.log
     }
 
     fn x_burst(&self, n: usize) -> Vec<[Level; 11]> {

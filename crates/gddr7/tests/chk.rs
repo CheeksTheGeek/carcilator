@@ -51,6 +51,7 @@ fn chk_every_rule() {
     other::mode_registers(&mut cov);
     other::sequences(&mut cov);
     other::rck(&mut cov);
+    other::rck_wave(&mut cov);
     let mut missing = Vec::new();
     for &r in Rule::ALL {
         if !cov.pos.contains(&r) {

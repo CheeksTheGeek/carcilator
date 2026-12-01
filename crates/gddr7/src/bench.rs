@@ -257,7 +257,11 @@ impl Bench {
         for _ in 0..(400 + 8) {
             self.cycle([Level::P1; 5]);
         }
-        // CA training: a few cycles of CA activity (one pin high at least every 12 cycles), then CATX
+        self.ca_train_and_catx();
+    }
+
+    /// In CA training: a few cycles of CA activity (one pin high at least every 12 cycles), then CATX (16 cycles of CA[4:0] low).
+    pub fn ca_train_and_catx(&mut self) {
         for i in 0..24 {
             let mut ca = [Level::M1; 5];
             ca[i % 5] = Level::P1;
@@ -272,6 +276,11 @@ impl Bench {
     /// Power-up, straps, WCK start at the slow initialisation rate, CA training, CATX and the CSP; returns the CK4 cycle of the CSP frame.
     pub fn to_csp(&mut self) -> i64 {
         self.power_to_catx();
+        self.nop2_and_csp()
+    }
+
+    /// After CATX: NOP2 for tCATX, then the CSP on a multiple of 4 cycles; returns the CK4 cycle of the CSP frame.
+    pub fn nop2_and_csp(&mut self) -> i64 {
         let tcatx = self.dev.timings().tcatx;
         // NOP2 for tCATX, then CSP on a multiple of 4 cycles
         let pad = 4 * tcatx + 8;

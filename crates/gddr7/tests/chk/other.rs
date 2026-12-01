@@ -920,3 +920,255 @@ pub fn rck(cov: &mut Cover) {
         cov.pos(Rule::rck_mode);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------- RCK waveform (JESD239F §6.9)
+
+use gddr7::rck::{RckDefect, RckPhase, RckSeg};
+
+fn fresh_d(twck: u32, extra: &[(u8, u16)], d: Option<(RckDefect, i64)>) -> Bench {
+    let mut c = cfg(twck);
+    c.options.rck_defect = d;
+    let mut b = Bench::new(c);
+    let lats = Bench::default_lats(b.dev.timings());
+    b.bring_up(&lats, extra);
+    b.take_violations();
+    b
+}
+
+fn uniq(v: Vec<Rule>) -> Vec<&'static str> {
+    let mut n: Vec<&'static str> = v.iter().map(|r| r.name()).collect();
+    n.sort();
+    n.dedup();
+    n
+}
+
+type RckRun = (Vec<Rule>, Vec<RckSeg>);
+
+/// A command run (mode 10B): RCKSTRT, one Info Read, RCKSTOP at its limit; WCK 250 ps so that tRCK2LZ = 2 ns is a whole number of nCK4 and
+/// of WCK edges and the static preamble sits exactly at 4 nCK4.
+fn rck_cmd_run(d: Option<(RckDefect, i64)>) -> RckRun {
+    let mut b = rck_cmd_bench(d);
+    (rules(&mut b), b.dev.rck_segments().to_vec())
+}
+
+fn rck_cmd_bench(d: Option<(RckDefect, i64)>) -> Bench {
+    rck_cmd_bench_mr12(d, 1 << 10)
+}
+
+/// `mr12_bits`: the RCKTYPE (OP10, 1 = differential) and RCKLEVEL (OP11, 1 = half swing) bits.
+fn rck_cmd_bench_mr12(d: Option<(RckDefect, i64)>, mr12_bits: u16) -> Bench {
+    let tm = Bench::new(cfg(250)).dev.timings().clone();
+    let lats = Bench::default_lats(&tm);
+    let rcken = 4 + tm.rck2lz + 1;
+    let diff = (cfg(250).mr12_code() as u16) << 4 | mr12_bits;
+    let mut b = fresh_d(250, &[(9, mr9(2, (rcken - 6) as u16)), (12, diff)], d);
+    let c0 = b.cyc + 3;
+    b.col(c0, ColCmd::Rckstrt);
+    let gap = (rcken + 2 + tm.rck_hs_min - lats.rl as i64).max(2);
+    let c1 = c0 + gap;
+    b.col(c1, ColCmd::Ird { ira: 1 });
+    let stop_lat = 12;
+    let c2 = c1 + (lats.rl + lats.dqerl) as i64 + 2 + 2 - stop_lat;
+    b.col(c2, ColCmd::Rckstop);
+    b.nop_frames(stop_lat + 20);
+    b
+}
+
+/// The time of the drive (High-Z -> static) of the command run: the segment before the first half-rate phase.
+fn drive_t(segs: &[RckSeg]) -> u64 {
+    let i = segs.iter().position(|s| s.phase == RckPhase::Half).expect("half-rate phase");
+    assert_eq!(segs[i - 1].phase, RckPhase::Static);
+    segs[i - 1].t_ps
+}
+
+fn last_hiz(segs: &[RckSeg]) -> u64 {
+    segs.iter().rev().find(|s| s.phase == RckPhase::HiZ).expect("High-Z").t_ps
+}
+
+/// `n` WCK cycles of CA activity in CA training (a CA pin high at least every 12 cycles).
+fn idle_training(b: &mut Bench, n: usize) {
+    for i in 0..n {
+        let mut ca = [Level::M1; 5];
+        ca[i % 5] = Level::P1;
+        ca[(i + 2) % 5] = Level::P1;
+        b.cycle(ca);
+    }
+}
+
+/// A CA training round trip started by CATE with the RCK mode `mode`; the run ends in normal operation.
+fn rck_cate_run(mode: u16, d: Option<(RckDefect, i64)>) -> RckRun {
+    let mut b = fresh_d(250, &[(9, mr9(mode, 0))], d);
+    b.nop_frames(40);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Cate);
+    idle_training(&mut b, 120);
+    b.ca_train_and_catx();
+    b.nop2_and_csp();
+    b.nop_frames(60);
+    (rules(&mut b), b.dev.rck_segments().to_vec())
+}
+
+/// Sleep entry and exit with the RCK always on (`slx2cat`: the exit goes into CA training).
+fn rck_sleep_run(slx2cat: bool, d: Option<(RckDefect, i64)>) -> RckRun {
+    let mut b = fresh_d(250, &[(9, mr9(3, 0)), (0, if slx2cat { 0 } else { 1 << 5 })], d);
+    b.nop_frames(40);
+    let tm = b.dev.timings().clone();
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sle);
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    let tck4 = tm.tck4_ps;
+    let start = enter + tm.tsleep as u64 * tck4;
+    assert!(start > b.t);
+    b.advance(start - b.t);
+    b.pins.ca[0] = Level::M1;
+    b.eval();
+    b.advance((tm.tslx * tck4 as i64) as u64);
+    b.pins.ca[0] = Level::P1;
+    b.eval();
+    if slx2cat {
+        // the exit goes into CA training: CA activity, CATX, NOP2, CSP
+        idle_training(&mut b, 120);
+        b.ca_train_and_catx();
+        b.nop2_and_csp();
+    } else {
+        b.advance((tm.tcsp_pre as u64) * tck4 - (b.twck / 4));
+        csp_frame(&mut b);
+    }
+    b.nop_frames(60);
+    (rules(&mut b), b.dev.rck_segments().to_vec())
+}
+
+/// The pulses on the pins: static, 4 RCK cycles at half the WCK rate (8 runs of 2 half cycles), WCK rate (runs of 1), static, High-Z; RCK_c is the
+/// complement of RCK_t whenever it is driven.
+fn rck_pins() {
+    let b = rck_cmd_bench(None);
+    let mut hhs: Vec<i64> = b.outlog.keys().copied().collect();
+    hhs.sort();
+    let mut runs: Vec<(Option<Level>, usize)> = Vec::new();
+    for hh in hhs {
+        let o = b.outlog[&hh];
+        let t = if o.rck_oe { Some(o.rck_t) } else { None };
+        if o.rck_oe {
+            assert!(o.rck_c_oe, "differential RCK");
+            assert_eq!(o.rck_c.trit().map(|x| -x), o.rck_t.trit(), "RCK_c is the complement of RCK_t");
+        }
+        match runs.last_mut() {
+            Some(l) if l.0 == t => l.1 += 1,
+            _ => runs.push((t, 1)),
+        }
+    }
+    // the part after the last initialisation-time RCK (CA training at CK4 rate ends before the command run): find the first static run followed by half rate
+    let i = runs.iter().position(|r| r.0 == Some(Level::M1) && r.1 > 8).expect("static preamble");
+    let half = &runs[i + 1..i + 9];
+    assert!(half.iter().all(|r| r.1 == 2), "half rate: every level lasts one WCK cycle: {half:?}");
+    assert_eq!(half[0].0, Some(Level::P1));
+    let hs: Vec<_> = runs[i + 9..].iter().take_while(|r| r.0.is_some()).collect();
+    let full: Vec<_> = hs.iter().filter(|r| r.1 == 1).collect();
+    assert!(full.len() > 40, "WCK rate toggles every half cycle: {} runs", full.len());
+    assert!(runs.last().unwrap().0.is_none(), "High-Z at the end");
+}
+
+/// RCKTYPE = single ended keeps RCK_c in High-Z; RCKLEVEL = half swing drives +1 / 0 instead of +1 / -1.
+fn rck_pin_modes() {
+    let levels = |bits: u16| {
+        let b = rck_cmd_bench_mr12(None, bits);
+        // after the CA training RCK of the power-up (always differential, full swing) has gone High-Z
+        let mut hhs: Vec<i64> = b.outlog.keys().copied().collect();
+        hhs.sort();
+        let first_hiz = hhs.iter().position(|h| !b.outlog[h].rck_oe && hhs.iter().any(|g| g < h && b.outlog[g].rck_oe)).expect("CA training RCK ends");
+        let v: Vec<PinsOut> = hhs[first_hiz..].iter().map(|h| b.outlog[h]).filter(|o| o.rck_oe).collect();
+        assert!(!v.is_empty());
+        v
+    };
+    let se = levels(0);
+    assert!(se.iter().all(|o| !o.rck_c_oe), "single ended: RCK_c is High-Z");
+    assert!(se.iter().any(|o| o.rck_t == Level::M1) && se.iter().any(|o| o.rck_t == Level::P1));
+    let full = levels(1 << 10);
+    assert!(full.iter().all(|o| o.rck_c_oe) && full.iter().any(|o| o.rck_t == Level::M1) && !full.iter().any(|o| o.rck_t == Level::Z0));
+    let half = levels(1 << 10 | 1 << 11);
+    assert!(half.iter().any(|o| o.rck_t == Level::Z0) && !half.iter().any(|o| o.rck_t == Level::M1), "half swing: +1 / 0");
+}
+
+/// RCKSTOP, then the next RCKSTRT at the minimum tRCKSP2ST: the static postamble of the first run overlaps the static preamble of the second (Figure 87
+/// notes 2 / 3): no violation and no High-Z in between; one nCK4 earlier is tRCKSP2ST.
+fn rck_restart(delta: i64) -> RckRun {
+    let tm = Bench::new(cfg(250)).dev.timings().clone();
+    let lats = Bench::default_lats(&tm);
+    let rcken = 4 + tm.rck2lz + 1;
+    let diff = (cfg(250).mr12_code() as u16) << 4 | 1 << 10;
+    let mut b = fresh_d(250, &[(9, mr9(2, (rcken - 6) as u16)), (12, diff)], None);
+    let stop_lat = 12;
+    let gap = (rcken + 2 + tm.rck_hs_min - lats.rl as i64).max(2);
+    let one = |b: &mut Bench, c0: i64| -> i64 {
+        b.col(c0, ColCmd::Rckstrt);
+        b.col(c0 + gap, ColCmd::Ird { ira: 1 });
+        let c2 = c0 + gap + (lats.rl + lats.dqerl) as i64 + 4 - stop_lat;
+        b.col(c2, ColCmd::Rckstop);
+        c2
+    };
+    let c0 = b.cyc + 3;
+    let c2 = one(&mut b, c0);
+    let min = tm.trcksp2st.max(stop_lat - tm.rck_lz_ps / tm.tck4_ps as i64);
+    one(&mut b, c2 + min + delta);
+    b.nop_frames(stop_lat + 20);
+    (rules(&mut b), b.dev.rck_segments().to_vec())
+}
+
+pub fn rck_wave(cov: &mut Cover) {
+    rck_pins();
+    let (r, segs) = rck_restart(0);
+    assert!(r.is_empty(), "restart at tRCKSP2ST(min) reported {:?}", uniq(r));
+    let first_half = segs.iter().position(|s| s.phase == RckPhase::Half).unwrap();
+    assert_eq!(segs[first_half..].iter().filter(|s| s.phase == RckPhase::HiZ).count(), 1, "one High-Z only, after the second run: {segs:?}");
+    assert_eq!(segs[first_half..].iter().filter(|s| s.phase == RckPhase::Half).count(), 2, "two runs");
+    let (r, _) = rck_restart(-1);
+    assert_eq!(uniq(r), vec!["tRCKSP2ST"], "one nCK4 earlier is tRCKSP2ST only");
+    rck_pin_modes();
+    // the nominal device sits at every limit and reports nothing
+    let nominal: Vec<(&str, RckRun)> = vec![
+        ("command run", rck_cmd_run(None)),
+        ("CATE, mode 00B", rck_cate_run(0, None)),
+        ("CATE, always on", rck_cate_run(3, None)),
+        ("sleep, always on", rck_sleep_run(false, None)),
+        ("sleep into CA training", rck_sleep_run(true, None)),
+    ];
+    for (name, (r, _)) in nominal {
+        assert!(r.is_empty(), "nominal RCK waveform ({name}) reported {:?}", uniq(r));
+    }
+    // every defect: at its limit (delta 0) nothing, one step beyond it exactly its rule
+    type Runner = Box<dyn Fn(Option<(RckDefect, i64)>) -> RckRun>;
+    let runs: Vec<(RckDefect, Runner)> = vec![
+        (RckDefect::Lz, Box::new(rck_cmd_run)),
+        (RckDefect::StaticPre, Box::new(rck_cmd_run)),
+        (RckDefect::LsLen, Box::new(rck_cmd_run)),
+        (RckDefect::HsPre, Box::new(rck_cmd_run)),
+        (RckDefect::Postamble, Box::new(rck_cmd_run)),
+        (RckDefect::Hz, Box::new(rck_cmd_run)),
+        (RckDefect::Cate2Rck, Box::new(|d| rck_cate_run(0, d))),
+        (RckDefect::CatxStop, Box::new(|d| rck_cate_run(0, d))),
+        (RckDefect::AonCatx, Box::new(|d| rck_cate_run(3, d))),
+        (RckDefect::AonSlx, Box::new(|d| rck_sleep_run(false, d))),
+        (RckDefect::SleepStop, Box::new(|d| rck_sleep_run(false, d))),
+        (RckDefect::SlxCat2Rck, Box::new(|d| rck_sleep_run(true, d))),
+    ];
+    for (def, run) in &runs {
+        let rule = def.rule();
+        let (at, _) = run(Some((*def, 0)));
+        assert!(at.is_empty(), "{def:?}: reported {:?} exactly AT the limit", uniq(at));
+        let (neg, _) = run(Some((*def, def.violating_delta())));
+        assert_eq!(uniq(neg), vec![rule.name()], "{def:?}: one step beyond the limit must report exactly {}", rule.name());
+        cov.pos(rule);
+        cov.neg(rule);
+    }
+    // tRCK2HZ is both "at least" (§6.9 item 4) and a Table 150 maximum: a shorter static postamble is reported too
+    let (r, _) = rck_cmd_run(Some((RckDefect::Hz, -1)));
+    assert_eq!(uniq(r), vec!["tRCK2HZ"], "a static postamble one ps short");
+    // ps-exact: the defect moves the waveform by exactly its delta
+    let (_, a) = rck_cmd_run(Some((RckDefect::Lz, 0)));
+    let (_, b1) = rck_cmd_run(Some((RckDefect::Lz, 1)));
+    assert_eq!(drive_t(&b1), drive_t(&a) + 1, "tRCK2LZ + 1 ps drives 1 ps later");
+    let (_, a) = rck_cmd_run(Some((RckDefect::Hz, 0)));
+    let (_, b1) = rck_cmd_run(Some((RckDefect::Hz, 1)));
+    assert_eq!(last_hiz(&b1), last_hiz(&a) + 1, "tRCK2HZ + 1 ps leaves High-Z 1 ps later");
+}

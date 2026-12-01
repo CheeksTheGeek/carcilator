@@ -36,6 +36,13 @@ param.trcksp2st|param:trcksp2st
 param.rck2lz|param:rck2lz
 param.rck2hz|param:rck2hz
 param.tmodrck|param:tmodrck
+param.rck_lz_ps|param:rck_lz_ps
+param.rck_hz_ps|param:rck_hz_ps
+param.cate2rck_ps|param:cate2rck_ps
+param.slxcat2rck_ps|param:slxcat2rck_ps
+param.aon_catx_ps|param:aon_catx_ps
+param.aon_slx_ps|param:aon_slx_ps
+param.catx_stop_ps|param:catx_stop_ps
 rule.tRCDRD|rule:tRCDRD
 rule.tRCDWR|rule:tRCDWR
 rule.tRCDLTR|rule:tRCDLTR
@@ -128,7 +135,9 @@ lit.postpone_n|lit:postpone_n
 lit.prbs11_seed_mask|lit:prbs11_seed_mask
 lit.rckstop2mr_add|lit:rckstop2mr_add
 lit.rdwtec_bits|lit:rdwtec_bits
+lit.tRCKPST_nck4|lit:tRCKPST_nck4
 lit.tRCK_ST|lit:tRCK_ST
+lit.tRCK_ST_nck4|lit:tRCK_ST_nck4
 lit.tath_ns|lit:tath_ns
 lit.tats_ps|lit:tats_ps
 lit.temp_max_code|lit:temp_max_code

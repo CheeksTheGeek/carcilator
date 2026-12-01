@@ -137,13 +137,23 @@ rules! {
     tRCKSTRT2RD => ("tRCKSTRT2RD", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 notes 5, 8"),
     tRCKST2SP => ("tRCKST2SP", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88: RCKEN + RCK_LS + tRCK_HS(min)"),
     tRD2RCKSTOP => ("tRD2RCKSTOP", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 5: RL + DQERL + BL/8 + tRCKPST(min) - RCKSTOP_LAT, tRCKPST(min) = 2 nCK4"),
-    tRCKSP2ST => ("tRCKSP2ST", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 6, Table 77 note 4"),
+    tRCKSP2ST => ("tRCKSP2ST", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 6, Table 77 note 4; Figure 87 notes 2 / 3 (p.172): the static postamble of the stopped RCK overlaps the static preamble of the next start at the minimum: max(profile, RCKSTOP_LAT - floor(tRCK2LZ / tCK4)) (vendor cell, defined here)"),
     tRCKSTOP2MRS => ("tRCKSTOP2MRS", Core, "JESD239F §10 Table 150 (p.302): RCKSTOP_LAT + 2"),
     tRCKSTRT2MRS => ("tRCKSTRT2MRS", Core, "JESD239F §10 Table 150 (p.302): RCKEN + 2"),
     tRCKSTOP2PDE => ("tRCKSTOP2PDE", Core, "JESD239F §10 Table 150 (p.296): RCKSTOP_LAT + 2"),
     tRCKSTRT2PDE => ("tRCKSTRT2PDE", Core, "JESD239F §10 Table 150 (p.296): RCKEN + RCK_LS + 2"),
     tRCKSTOP2MR9_12 => ("tRCKSTOP2MR9_12", Feature, "JESD239F §10 Table 150 (p.296); §6.9 (p.164): RCKSTOP_LAT x tCK4 + 4 x tCK4 + tRCK2HZ(max) before an MR9 or MR12 write"),
     tRCK_ST => ("tRCK_ST", Feature, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 2: RCKEN must leave a static preamble of at least 4 nCK4 after tRCK2LZ"),
+    tRCK2LZ => ("tRCK2LZ", Feature, "JESD239F §6.9 Table 88 note 1 (p.170): the RCK leaves High-Z for the static levels within tRCK2LZ of the start command (vendor value, defined here)"),
+    RCK_ls => ("RCK(ls)", Feature, "JESD239F §6.9 (p.168) item 2, MR9 OP2: the half-rate RCK_LS preamble lasts 2 CK4 cycles (4 RCK cycles) or is skipped"),
+    tRCKPST => ("tRCKPST", Feature, "JESD239F §6.9 Table 88 (p.170) and item 6: the high-speed postamble after the last data UI is at least 2 nCK4"),
+    tRCK2HZ => ("tRCK2HZ", Feature, "JESD239F §6.9 (p.169) item 4, Table 88 note 4 (p.170): the static postamble lasts at most tRCK2HZ before High-Z (Table 150 prints a vendor maximum, defined here)"),
+    tRCK_AON_CATX => ("tRCK_AON_CATX", Feature, "JESD239F §6.9.1 (p.165), §5.2 (p.78), Table 150 note 82 (p.307): after CATX an always-on RCK restarts within tCATX + tCSP_POST"),
+    tRCK_AON_SLX => ("tRCK_AON_SLX", Feature, "JESD239F §6.9.1 (p.165), Table 150 note 83 (p.307): after a sleep exit an always-on RCK restarts within tSLX + tCSP_PRE + tCSP_POST"),
+    tCATE2RCK => ("tCATE2RCK", Feature, "JESD239F §5.2 (p.78), Table 150 (p.298): after the CA training entry the CK4-rate RCK is on within tCATE + tADR - tCK4"),
+    tSLXCAT2RCK => ("tSLXCAT2RCK", Feature, "JESD239F §5.2 (p.78), Table 150 (p.298): after a sleep exit into CA training the CK4-rate RCK is on within tSLX_CAT + tADR - tCK4"),
+    RCK_catx_stop => ("RCK(catx_stop)", Feature, "JESD239F §5.2 (p.78): the CK4-rate RCK of CA training stops within tCATX after the CATX command (command RCK modes)"),
+    RCK_sleep => ("RCK(sleep)", Feature, "JESD239F §6.9.1 (p.165): a toggling RCK goes to High-Z within tCPDED after SLE / SRSE"),
     tRCK_HS => ("tRCK_HS", Feature, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 3: tRCK_HS = RL - RCKEN - RCK_LS (+ RCKSTRT to Read delay) at least tRCK_HS(min)"),
     tMODRCK => ("tMODRCK", Core, "JESD239F §10 Table 150 (p.302), MR9 note 2 (p.53): RCKMODE 00B <-> 11B takes tMODRCK instead of tMOD"),
     tMOD15 => ("tMOD15", Core, "JESD239F §10 Table 150 (p.302); §7.4 (p.241): a CAPAR / CAPARBLK / CAPAR2ERR update takes 2 x tMOD(min), only RNOP2 / CNOP2 legal"),
@@ -204,7 +214,12 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
     }
     let base = name.split('(').next().unwrap_or(name);
     let r = |x: Rule| Some(ParamUse::Rule(x));
+    if name == "tRCK_AON_SLX(frequency change)" {
+        return Some(NotChecked(NC_SLEEP));
+    }
     match base {
+        "tRCK_AON_SLX" => r(Rule::tRCK_AON_SLX),
+        "tRCK2LZ" => r(Rule::tRCK2LZ),
         "tRAS" => r(Rule::tRAS),
         "tREFI" => r(Rule::tREFI_postpone),
         "tPD" => r(Rule::tPD_max),
@@ -219,18 +234,16 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tWRASRSE" => r(Rule::tWRASLE),
         "tRTRMRS" => r(Rule::tRDMRS),
         "tCSP_PRE" => r(Rule::tCSP_PRE),
-        "tSLX_CAT" | "tSLXCAT2RCK" | "tSLXFC" | "tSLX_ECS" | "tHSLEEP" | "tSRFSLP" | "tXHP" | "tXSH" | "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" | "tRCK_AON_SLX" => Some(NotChecked(NC_SLEEP)),
+        "tSLX_CAT" | "tSLXFC" | "tSLX_ECS" | "tHSLEEP" | "tSRFSLP" | "tXHP" | "tXSH" | "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" => Some(NotChecked(NC_SLEEP)),
         "tECSint" | "tECSC" | "tCSP2IRD_ECS" | "tPGM" | "tPGM_EXIT" | "tPGMPST" | "tABREF" | "tREFIPB" | "tRAASRF" => Some(NotChecked(NC_ECS)),
         "tVREFCA" | "tVREFCA2" | "tVREFD" | "tVREFD2" | "tVREFD_mode" | "tVS" => Some(NotChecked(NC_VREF)),
-        "tCATE" | "tCATE2RCK" | "tDQE_POST" | "tCAOSCO" | "tCAOSCINT" | "tDCC" | "tCSP_ACK_PRE" | "tCSP_ACK_POST" | "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
-        "tRCKPST" => r(Rule::tRD2RCKSTOP),
-        "tRCK_AON_CATX" => Some(NotChecked(NC_TRAIN)),
+        "tCATE" | "tDQE_POST" | "tCAOSCO" | "tCAOSCINT" | "tDCC" | "tCSP_ACK_PRE" | "tCSP_ACK_POST" | "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
         "tINIT0" | "tINIT4" | "tVALTEMP" | "tRRF" | "tDRFM" | "tBTT" | "tCAPAR_UNKNOWN" | "tCAPAR_UNKNOWN_WR" => Some(Definition),
         "tCK4" | "tWCK" | "fWCK" | "fWCKNRZ" | "fWCKSERCK" | "fWCKHRCK" | "fWCKPGM" => Some(Definition),
         "tWCKH" | "tWCKL" | "tWCK2CA" | "tCA2CA" | "tCAPW" | "tWCK2CA_VOLT" | "tWCK2CA_TEMP" | "tRCKHnD" | "tRCKLnD" | "tRCKH" | "tRCKL" | "tWCK2RCK" | "tWCK2RCK_VOLT" | "tWCK2RCK_TEMP"
         | "tWCK2DQI" | "tDQ2DQI" | "tWCK2DQI_VOLT" | "tWCK2DQI_TEMP" => Some(Analog),
         "tWCK2DQO" | "tDQ2DQO" | "tWCK2DQO_VOLT" | "tWCK2DQO_TEMP" | "tSEV2ERR" | "tWCK2ERRINT" | "tWCK2ERRO" | "tWCK2ERRO_VOLT" | "tWCK2ERRO_TEMP" | "tADR" | "tCAT_RCK2DQ" | "tCAT_DQ2DQ"
-        | "tRCK2LZ" | "tRCK2HZ" | "tDQMAPON" | "tDQMAPOFF" | "tODT_off" | "tODT_on" => Some(DeviceOutput),
+        | "tDQMAPON" | "tDQMAPOFF" | "tODT_off" | "tODT_on" => Some(DeviceOutput),
         _ => None,
     }
 }

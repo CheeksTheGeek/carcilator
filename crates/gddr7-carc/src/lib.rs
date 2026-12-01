@@ -5,16 +5,16 @@
 //!
 //! * `Gddr7Channel` (`(* carc_foreign = "gddr7_carc::Gddr7Channel" *) module gddr7_core`): combinational (no `carc_clock`), evaluated on every
 //!   input change, `io.time()` is the simulation time in ps (`timescale 1ps/1ps`). Inputs `reset_n`, `wck_t`, `wck_c`, `ca[4:0]` and the
-//!   resolved `dq[21:0]` net (pin p = bits [2p+1:2p], p = 0..9 DQ, 10 DQE). Output `po[38:0]`: bits [21:0] the driven level code per pin,
-//!   [32:22] output enable per pin, [34:33] ERR level code, [35] ERR enable, [36] RCK_t, [37] RCK_c, [38] RCK enable. The level code is the
+//!   resolved `dq[21:0]` net (pin p = bits [2p+1:2p], p = 0..9 DQ, 10 DQE). Output `po[39:0]`: bits [21:0] the driven level code per pin,
+//!   [32:22] output enable per pin, [34:33] ERR level code, [35] ERR enable, [36] RCK_t, [37] RCK_c, [38] RCK_t enable, [39] RCK_c enable (single-ended RCK: High-Z). The level code is the
 //!   defined-here PAM3 pin encoding of docs/ref/gddr7/pinout.md: 11 = +1, 01 = 0, 00 = -1, 10 = unknown (X); an undriven net bit (z / x) is
 //!   read as unknown. NRZ pins use 11 / 00.
 //! * `Gddr7Codec`: a combinational helper for testbenches: the PAM3 burst encoder / decoder (crate `gddr7::pam3`) and the command frame
 //!   composer (crate `gddr7::ca`), so that an SV controller does not re-implement the 2048-entry 11b7S table, CRC-9 and Table 75.
 //!
 //! Parameters of the channel: `TWCK_PS` (the operating WCK period), `DENSITY_GB` (4, 6, 8, 12, 16, 24, 32), `FAST_INIT_PS` (shortened tINIT1 /
-//! tINIT2, 0 = the specification's 200 us / 4 ms). Plusargs: `+GDDR7_STRICT` (the first violation is fatal), `+GDDR7_QUIET`,
-//! `+GDDR7_UNINIT=x|zero|<hex>`, `+GDDR7_PRINT_PER_RULE=<n>`. Every violation is printed as `GDDR7 VIOLATION [<instance>] GDDR7 <rule> violated
+//! tINIT2, 0 = the specification's 200 us / 4 ms),  Plusargs: `+GDDR7_STRICT` (the first violation is fatal), `+GDDR7_QUIET`,
+//! `+GDDR7_UNINIT=x|zero|<hex>`, `+GDDR7_RCK_DEFECT=<n>` (test hook: a device whose RCK waveform is one step beyond the limit n of `gddr7::rck::RckDefect`, 1-based), `+GDDR7_PRINT_PER_RULE=<n>`. Every violation is printed as `GDDR7 VIOLATION [<instance>] GDDR7 <rule> violated
 //! at ...`; the last instance prints `GDDR7 DEVICE-DETECTED: CRC(error) <a> PARITY(error) <b>` and `GDDR7 VIOLATIONS: <total>`.
 
 #![allow(clippy::needless_range_loop)]
@@ -116,6 +116,11 @@ impl Foreign for Gddr7Channel {
                 h => Uninit::Pattern(u32::from_str_radix(h.trim_start_matches("0x"), 16).unwrap_or_else(|_| panic!("gddr7: {inst}: +GDDR7_UNINIT=x|zero|<hex>, got `{u}`"))),
             };
         }
+        if let Some(d) = init.plusarg("GDDR7_RCK_DEFECT=").and_then(|v| v.trim().parse::<u32>().ok()).and_then(gddr7::rck::RckDefect::from_index) {
+            // under Carcilator the pins are evaluated at input events, so "one step" is one nCK4 (4 WCK edges / tCK4 picoseconds): visible on the pins
+            let scale = if d.in_ps() { 4 * cfg.twck_ps as i64 } else { 4 };
+            cfg.options.rck_defect = Some((d, d.violating_delta() * scale));
+        }
         LIVE.fetch_add(1, Ordering::SeqCst);
         Gddr7Channel {
             dev: Device::new(cfg),
@@ -198,6 +203,7 @@ impl Foreign for Gddr7Channel {
         po |= ((out.rck_t == Level::P1) as u64) << 36;
         po |= ((out.rck_c == Level::P1) as u64) << 37;
         po |= (out.rck_oe as u64) << 38;
+        po |= (out.rck_c_oe as u64) << 39;
         self.last_po = po;
         io.set_output(self.po, po);
     }

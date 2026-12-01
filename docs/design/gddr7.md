@@ -56,8 +56,15 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
 
 * LFSR data training: the NRZ bit order of a lane word (bit u = beat u), the NRZ burst error counter (any beat error counts once in counter 0) and the seed reload by the MR24 / MR25 write are defined here (the
   specification fixes the pattern, not these two). A CAPAR error does not invalidate the LFSR state (§5.4.1.4 only requires the host to re-seed). The FIFO bit-pair-per-symbol mapping is defined here.
-* RCK is a sketch (toggles at every rising WCK edge while on): the WAVEFORM durations tRCK2LZ, tRCK_ST as a pulse, tRCKPST as a pulse, tRCK2HZ are device outputs of the sketch, not measured; the rules
-  that constrain the HOST (command delays, RCKEN against tRCK_ST and tRCK_HS, MR9 / MR12 write times, tMODRCK) are checked. tRCK_AON_CATX: not checked.
+* RCK waveform (JESD239F §6.9, `crates/gddr7/src/rck.rs`): the device drives the RCK pins as phases with exact boundaries: High-Z, static (t low / c high) after tRCK2LZ, half WCK rate for RCK_LS (4 RCK cycles in 2 CK4,
+  toggling on the rising WCK edges), WCK rate (RCK_t = WCK_t), static from the edge at which RCKSTOP_LAT expires, High-Z tRCK2HZ later; always-on RCK goes from High-Z straight to WCK rate; CA training drives a
+  differential full-swing RCK at CK4 rate; RCKTYPE (RCK_c High-Z) and RCKLEVEL (half swing = +1 / 0, PAM3) are applied. tRCK2LZ and tRCK2HZ are vendor maxima (Table 150): 2 ns each, defined here; tCATE = 10 ns and
+  tSLX_CAT = 20 ns (vendor cells, defined here). The nominal device sits exactly at every limit it must meet.
+  Host-side checks of the waveform (rules tRCK2LZ, tRCK_ST, RCK(ls), tRCK_HS, tRCKPST, tRCK2HZ, tRCK_AON_CATX = tCATX + tCSP_POST (Table 150 note 82), tRCK_AON_SLX = tSLX + tCSP_PRE + tCSP_POST (note 83),
+  tCATE2RCK = tCATE + tADR - tCK4, tSLXCAT2RCK = tSLX_CAT + tADR - tCK4, RCK(catx_stop) = the CK4-rate RCK stops within tCATX, RCK(sleep) = an always-on RCK is High-Z within tCPDED of SLE / SRSE) observe the
+  generated waveform at its exact times; tRCK_ST and tRCK_HS found on the waveform are not reported again when the command-time rule of the same command already fired (one fault, one report).
+  `Options::rck_defect` (`+GDDR7_RCK_DEFECT=<n>` under Carcilator) builds a device whose waveform is one step beyond one limit; CHK and E2E require exactly the rule of that limit and nothing at the limit.
+  Not modelled: the tRCKPST maximum (vendor, Table 88), tRCK_AON_SLX after a self refresh sleep exit with a frequency change (tSLXFC), tCAT_RCK2DQ.
 * ECC internals (the H-matrix is vendor specific), ECS scheduling, hPPR, RFM / DRFM counters, SEV2ERR / DQE_HZ / DPP / CSP feedback, ECC engine test mode, CAOSC, DCC: not modelled.
 * Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
 * Frequency change through sleep is possible but the nCK4 limits are resolved for the configured rate only; DVS is not modelled.
@@ -72,4 +79,4 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   matrix at three data rates; the catalogue gate fails if a rule has no run or a timing.toml parameter is unclassified.
 * Device scenarios (`tests/features.rs`), mutation (`tools/gddr7/mutate.sh`, tools/gddr7/mutation-report.md).
 * E2E-GDDR7 (`tools/gddr7/run_all.sh`): a reference controller in SV drives the channel under Carcilator at several data rates / densities: init, training, random traffic with refresh,
-  CRC and CA parity, scoreboard, 0 violations; 16 one-step negative runs, each reported by exactly its rule.
+  CRC and CA parity, scoreboard, 0 violations; one-step negative runs (controller steps and the 12 device RCK waveform defects), each reported by exactly its rule.

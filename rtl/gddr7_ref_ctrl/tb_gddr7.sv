@@ -66,6 +66,7 @@ module tb;
 
   // ------------------------------------------------------------------------------------------------------------------ clocking
   int tw = 1000;                 // WCK period in use (ps)
+  longint rise_ps [16384];       // time of the rising WCK edge of cycle n (n modulo 16384)
   int ntxn_i = NTXN;             // +NTXN=<n> overrides (declared here: the WCK watchdog below uses it)
   int n = 0;                     // WCK cycles issued (rising edge of cycle n is half cycle 2n)
   int cyc_no = 0;                // next CK4 frame
@@ -100,6 +101,7 @@ module tb;
     apply_plan(hr);
     #(q);
     wck_t = 1; wck_c = 0;
+    rise_ps[n % 16384] = $time;
     #(tw / 8);
     log_h[hr % RING] = hr; log_v[hr % RING] = {DQE_LV, DQ_LV}; err_v[hr % RING] = ERR_LV;
     #(tw / 2 - q - tw / 8);
@@ -523,6 +525,7 @@ module tb;
     fresh(); c = cyc_no + 4; row_at(c, 6, 1, 0); row_at(last_c + T_RREFD + d_of(16), 6, 2, 0);
     fresh();
     rck_sequences();
+    if (!NRZ) rck_wave_sequences();
     say("limit sequences done");
   endtask
 
@@ -809,9 +812,10 @@ module tb;
   endtask
 
   // ------------------------------------------------------------------------------------------------------------------ RCK sequences (6.9)
-  localparam int RCKEN_N = (4 + T_RCK2LZ > 6) ? 4 + T_RCK2LZ : 6;   // RCKEN of the sequences: the tRCK_ST limit
+  int RCKEN_N = (4 + T_RCK2LZ > 6) ? 4 + T_RCK2LZ : 6;   // RCKEN of the sequences: the tRCK_ST limit (+3 under +GDDR7_RCK_DEFECT: a late drive must not also eat the static preamble)
   localparam int RSTOP = 12;                                       // RCKSTOP_LAT (MR9 OP[11:9] = 001B)
   localparam int RLS = 2;                                          // RCK_LS (MR9 OP2)
+  localparam int RSP2ST = (T_RCKSP2ST > RSTOP - T_RCK2LZ_FLOOR) ? T_RCKSP2ST : RSTOP - T_RCK2LZ_FLOOR;   // tRCKSP2ST(min), Figure 87 notes 2 / 3 (defined here)
 
   function automatic int mr9v(input int mode, input int rcken);
     return mode | (1 << 2) | ((rcken - 6) << 3) | (1 << 9);
@@ -829,7 +833,7 @@ module tb;
   endtask
 
   task automatic rck_sequences();
-    int cs, rv;
+    int cs, rv, c_rd, c_st;
     // 21 tRCKST2SP: RCKSTRT to RCKSTOP = RCKEN + RCK_LS + tRCK_HS(min)
     fresh(); rck_set(2, RCKEN_N);
     col_at(cyc_no + 2, 5, 0, 0);
@@ -838,14 +842,17 @@ module tb;
     // 22 tRD2RCKSTOP: Read to RCKSTOP = RL + DQERL + BL/8 + tRCKPST(min) - RCKSTOP_LAT (mode 01B: the Read starts the RCK)
     fresh(); rck_set(1, RCKEN_N);
     col_at(cyc_no + 2, 1, 1, 0);
+    c_rd = last_c;
     col_at(last_c + P_RL + P_DQERL + BL8 + 2 - RSTOP + d_of(22), 6, 0, 0);
+    c_st = last_c;
     rck_clear(last_c);
+    mon_cmd_run(c_rd, c_rd, c_st);
     // 23 tRCKSP2ST: RCKSTOP to the next RCKSTRT
     fresh(); rck_set(2, RCKEN_N);
     col_at(cyc_no + 2, 5, 0, 0);
     col_at(last_c + RCKEN_N + RLS + T_RCK_HS_MIN + 4, 6, 0, 0);
     cs = last_c;
-    col_at(cs + T_RCKSP2ST + d_of(23), 5, 0, 0);
+    col_at(cs + RSP2ST + d_of(23), 5, 0, 0);
     col_at(last_c + RCKEN_N + RLS + T_RCK_HS_MIN + 4, 6, 0, 0);
     rck_clear(last_c);
     // 24 tRCKSTOP2MRS: RCKSTOP to any MRS = RCKSTOP_LAT + 2
@@ -927,6 +934,214 @@ module tb;
     rck_clear(last_c);
     fresh();
     say("RCK sequences done");
+  endtask
+
+
+
+  // ------------------------------------------------------------------------------------------------------------------ host-side RCK monitor
+  // The controller's own view of the RCK pins (6.9, 5.2): it sees only RCK_t and the times of the commands it issued itself, never the model's
+  // internals. The pins change at the evaluation instants of the model (WCK edges), so every comparison has a tolerance of one WCK period; the
+  // limits come from the specification's formulas (gddr7_params). A violation prints `GDDR7 TB-RCK <rule> violated`.
+  localparam int RN = 65536;
+  longint r_t [RN];
+  logic [1:0] r_v [RN];          // {RCK_t is Hi-Z, RCK_t is high}
+  int r_n = 0;
+  int mon_fails = 0;
+  always @(RCK_t) begin
+    r_t[r_n % RN] = $time;
+    r_v[r_n % RN] = {RCK_t === 1'bz, RCK_t === 1'b1};
+    r_n++;
+  end
+
+  task automatic mon_fail(input string rule, input string what);
+    mon_fails++; n_fail++;
+    $display("GDDR7 TB-RCK %s violated: %s", rule, what);
+  endtask
+
+  function automatic longint rt_at(input int cyc);          // opening rising edge of CK4 cycle `cyc`
+    return rise_ps[(4 * cyc) % 16384];
+  endfunction
+
+  function automatic int m_lo();
+    return (r_n > RN) ? r_n - RN : 0;
+  endfunction
+
+  // first transition out of High-Z at or after t0 (-1: none)
+  function automatic longint m_first_drive(input longint t0);
+    for (int i = m_lo(); i < r_n; i++) if (r_t[i % RN] >= t0 && !r_v[i % RN][1]) return r_t[i % RN];
+    return -1;
+  endfunction
+
+  // first transition into High-Z strictly after t0 (-1: none)
+  function automatic longint m_first_hiz(input longint t0);
+    for (int i = m_lo(); i < r_n; i++) if (r_t[i % RN] > t0 && r_v[i % RN][1]) return r_t[i % RN];
+    return -1;
+  endfunction
+
+  // first level change of a driven pin strictly after t0 (-1: none)
+  function automatic longint m_next_edge(input longint t0);
+    for (int i = m_lo() + 1; i < r_n; i++) if (r_t[i % RN] > t0 && !r_v[i % RN][1] && !r_v[(i - 1) % RN][1]) return r_t[i % RN];
+    return -1;
+  endfunction
+
+  // last level change of a driven pin in [t0, t1] (-1: none)
+  function automatic longint m_last_edge(input longint t0, input longint t1);
+    longint r;
+    r = -1;
+    for (int i = m_lo() + 1; i < r_n; i++) if (r_t[i % RN] >= t0 && r_t[i % RN] <= t1 && !r_v[i % RN][1] && !r_v[(i - 1) % RN][1]) r = r_t[i % RN];
+    return r;
+  endfunction
+
+  // first pair of consecutive edges after t0 closer than 3/4 WCK period (WCK rate toggles every half period, the half rate and the CK4 rate slower)
+  function automatic longint m_first_fast(input longint t0);
+    for (int i = m_lo() + 2; i < r_n; i++)
+      if (r_t[i % RN] > t0 && !r_v[i % RN][1] && !r_v[(i - 1) % RN][1] && !r_v[(i - 2) % RN][1] && (r_t[i % RN] - r_t[(i - 1) % RN]) * 4 < 3 * tw) return r_t[(i - 1) % RN];
+    return -1;
+  endfunction
+
+  // the half rate preamble: high pulses of a whole WCK period (4 RCK cycles for RCK_LS = 2 CK4); returns their number and the start of the first narrow pulse
+  task automatic m_pulses(input longint t_first, output int n_wide, output longint t_hs);
+    int i;
+    n_wide = 0; t_hs = -1;
+    for (i = m_lo(); i < r_n; i++) if (r_t[i % RN] >= t_first) break;
+    for (; i + 1 < r_n; i++) begin
+      if (r_v[i % RN][0] && !r_v[i % RN][1]) begin
+        if ((r_t[(i + 1) % RN] - r_t[i % RN]) * 4 >= 3 * tw) n_wide++;
+        else begin t_hs = r_t[i % RN]; break; end
+      end
+    end
+  endtask
+
+  // a command run started by the command in CK4 cycle c_open, with a Read in c_rd and the RCKSTOP in c_stop (mode 01B / 10B)
+  task automatic mon_cmd_run(input int c_open, input int c_rd, input int c_stop);
+    longint t_open, t_d, t_e, t_drive, t_first, t_hs, t_last, t_hiz;
+    int n_wide, tck4;
+    if (neg_i != 0) return;
+    tck4 = 4 * tw;
+    t_open = rt_at(c_open);
+    t_d = rt_at(c_rd + P_RL);
+    t_e = rt_at(c_rd + P_RL + BL8 + P_DQERL);
+    t_drive = m_first_drive(t_open);
+    if (t_drive < 0 || t_drive - t_open > T_RCK2LZ_PS + tw) mon_fail("tRCK2LZ", $sformatf("RCK left High-Z %0d ps after the start command, limit %0d", t_drive - t_open, T_RCK2LZ_PS));
+    t_first = m_next_edge(t_drive);
+    if (t_first - t_drive < 4 * tck4 - tw) mon_fail("tRCK_ST", $sformatf("static preamble %0d ps, min %0d", t_first - t_drive, 4 * tck4));
+    m_pulses(t_first, n_wide, t_hs);
+    if (n_wide != 2 * RLS) mon_fail("RCK(ls)", $sformatf("%0d half rate RCK cycles, RCK_LS = %0d CK4 cycles", n_wide, RLS));
+    if (t_d - t_hs < T_RCK_HS_MIN * tck4 - tw) mon_fail("tRCK_HS", $sformatf("high-speed preamble %0d ps before the first data, min %0d", t_d - t_hs, T_RCK_HS_MIN * tck4));
+    t_hiz = m_first_hiz(t_e);
+    t_last = m_last_edge(t_e, t_hiz);
+    // the last edge is the falling one half a WCK period before the stop edge: the static postamble starts there + tw / 2
+    if (t_last + tw / 2 - t_e < 2 * tck4 - tw) mon_fail("tRCKPST", $sformatf("postamble %0d ps after the last data, min %0d", t_last + tw / 2 - t_e, 2 * tck4));
+    if (t_hiz - (t_last + tw / 2) > T_RCK2HZ_PS + tw || t_hiz - (t_last + tw / 2) < T_RCK2HZ_PS - tw)
+      mon_fail("tRCK2HZ", $sformatf("static postamble %0d ps, tRCK2HZ = %0d", t_hiz - (t_last + tw / 2), T_RCK2HZ_PS));
+  endtask
+
+  // CA training entered at t_cate and left at t_catx; mode = the RCK mode (0 disabled, 3 always on)
+  task automatic mon_cat(input int mode, input longint t_cate, input longint t_catx);
+    longint t_drive, t_last, t_on;
+    if (neg_i != 0) return;
+    t_drive = m_first_drive(t_cate);
+    if (t_drive < 0 || t_drive - t_cate > T_CATE2RCK_PS + tw) mon_fail("tCATE2RCK", $sformatf("CK4 rate RCK %0d ps after CATE, limit %0d", t_drive - t_cate, T_CATE2RCK_PS));
+    if (mode == 0) begin
+      t_last = m_last_edge(t_catx, t_catx + 100000000);
+      if (t_last >= 0 && t_last - t_catx > T_CATX_STOP_PS + tw) mon_fail("RCK(catx_stop)", $sformatf("RCK still toggling %0d ps after CATX, limit %0d", t_last - t_catx, T_CATX_STOP_PS));
+    end else begin
+      t_on = m_first_fast(t_catx);
+      if (t_on < 0 || t_on - t_catx > T_AON_CATX_PS + tw) mon_fail("tRCK_AON_CATX", $sformatf("WCK rate RCK %0d ps after CATX, limit %0d", t_on - t_catx, T_AON_CATX_PS));
+    end
+  endtask
+
+  // sleep entry at t_sle (RCK always on), exit at t_exit with (slx2cat) or without CA training
+  task automatic mon_sleep(input bit slx2cat, input longint t_sle, input longint t_exit);
+    longint t_last, t_on;
+    if (neg_i != 0) return;
+    t_last = m_last_edge(t_sle, t_exit);
+    if (t_last >= 0 && t_last - t_sle > 40 * tw + tw) mon_fail("RCK(sleep)", $sformatf("RCK still toggling %0d ps after SLE, limit tCPDED = %0d", t_last - t_sle, 40 * tw));
+    if (slx2cat) begin
+      t_on = m_first_drive(t_exit);
+      if (t_on < 0 || t_on - t_exit > T_SLXCAT2RCK_PS + tw) mon_fail("tSLXCAT2RCK", $sformatf("CK4 rate RCK %0d ps after the sleep exit, limit %0d", t_on - t_exit, T_SLXCAT2RCK_PS));
+    end else begin
+      t_on = m_first_fast(t_exit);
+      if (t_on < 0 || t_on - t_exit > T_AON_SLX_PS + tw) mon_fail("tRCK_AON_SLX", $sformatf("WCK rate RCK %0d ps after the sleep exit, limit %0d", t_on - t_exit, T_AON_SLX_PS));
+    end
+  endtask
+
+
+  // ------------------------------------------------------------------------------------------------------------------ RCK waveform sequences (6.9, 5.2)
+  // CA training after CATE / a sleep exit: `n_train` cycles of CA activity (a CA pin high at least every 12 cycles), CATX, NOP2 for tCATX, CSP.
+  // The device's RCK waveform checks (tCATE2RCK, tSLXCAT2RCK, RCK(catx_stop), tRCK_AON_CATX) run during it; the controller needs only the pins.
+  int n_catx;
+  longint t_catx_g;
+  task automatic ca_train_exit(input int n_train);
+    for (int i = 0; i < n_train; i++) begin
+      logic [4:0] x;
+      x = 5'b00000;
+      x[i % 5] = 1; x[(i + 2) % 5] = 1;
+      wcyc(x);
+    end
+    repeat (16) wcyc(5'b00000);
+    n_catx = n;
+    wcyc(5'b11111);
+    t_catx_g = rise_ps[n_catx % 16384];
+    repeat (4 * T_CATX + 7) wcyc(5'b11111);
+    while (n % 4 != 0) wcyc(5'b11111);
+    wcyc(5'b10101); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b11111);
+    cyc_no = n / 4;
+    repeat (T_CSP_POST + 2) frame(nopf);
+    trk_reset();
+    e_all = cyc_no;
+  endtask
+
+  // CATE with the RCK mode `mode` (0 = disabled, 3 = always on): the CK4-rate RCK of CA training, the stop (mode 0) or the restart (mode 3) at CATX
+  task automatic cat_round_trip(input int mode);
+    longint t_cate;
+    fresh();
+    if (mode != 0) begin rck_set(mode, RCKEN_N); quiet(T_MODRCK + 2); end
+    row_at(cyc_no + 2, 15, 0, 0);
+    t_cate = rise_ps[(4 * last_c + 3) % 16384];
+    ca_train_exit(160);
+    mon_cat(mode, t_cate, t_catx_g);
+    fresh();
+    if (mode != 0) begin mrs_at(cyc_no + 1, 9, mr9v(0, RCKEN_N)); quiet(T_MODRCK + 2); end
+  endtask
+
+  // SLE with the RCK always on and the exit with (slx2cat = 1) or without CA training (MR0 OP5 = 1 skips it)
+  task automatic sleep_round_trip(input bit slx2cat);
+    longint t_sle, t_exit;
+    fresh();
+    rck_set(3, RCKEN_N); quiet(T_MODRCK + 2);
+    if (!slx2cat) begin mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 5)); quiet(T_MOD + 2); end
+    row_at(cyc_no + 2, 11, 0, 0);
+    t_sle = rise_ps[(4 * last_c + 3) % 16384];
+    repeat (12) frame(nopf);
+    #(T_SLEEP * 4 * tw + 4 * tw);
+    ca[0] = 0;
+    #(T_SLX * 4 * tw + 4 * tw);
+    ca[0] = 1;
+    t_exit = $time;
+    if (slx2cat) begin
+      ca_train_exit(160);
+    end else begin
+      #(T_CSP_PRE * 4 * tw);
+      while (n % 4 != 0) wcyc(5'b11111);
+      wcyc(5'b10101); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b11111);
+      cyc_no = n / 4;
+      repeat (T_CSP_POST + 40) frame(nopf);
+      trk_reset();
+      e_all = cyc_no;
+    end
+    mon_sleep(slx2cat, t_sle, t_exit);
+    fresh();
+    mrs_at(cyc_no + 1, 9, mr9v(0, RCKEN_N)); quiet(T_MODRCK + 2);
+    if (!slx2cat) begin mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2); end
+  endtask
+
+  task automatic rck_wave_sequences();
+    cat_round_trip(0);
+    cat_round_trip(3);
+    sleep_round_trip(0);
+    sleep_round_trip(1);
+    say("RCK waveform sequences done");
   endtask
 
   // ------------------------------------------------------------------------------------------------------------------ random traffic
@@ -1030,6 +1245,7 @@ module tb;
   initial begin
     if (!$value$plusargs("NEG=%d", neg_i)) neg_i = NEG;
     tb_trace = $test$plusargs("TB_TRACE");
+    if ($test$plusargs("GDDR7_RCK_DEFECT")) RCKEN_N += 3;
     if (!$value$plusargs("NTXN=%d", ntxn_i)) ntxn_i = NTXN;
     begin : seed_arg   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
       int v;

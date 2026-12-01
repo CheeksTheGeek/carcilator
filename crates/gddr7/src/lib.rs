@@ -16,6 +16,7 @@ pub mod mr;
 pub mod mutation;
 pub mod pam3;
 pub mod profile;
+pub mod rck;
 pub mod rules;
 
 pub use level::Level;

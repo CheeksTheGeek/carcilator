@@ -49,7 +49,7 @@ ACT actually starts at its second CK4 cycle (§6.7 p.147); all timings refer to 
 - ACT (tRCDRD/tRCDWR, tRC, tRAS, tRRD), RD/RDA (RL = MR1 + DQERL for DQE, explicit CAPARBLK_LAT adds to RL/WL/RCKEN/RCKSTOP_LAT), WR/WRA (WL), PRE (Table 90 p.192).
   RL/WL are in CK4 cycles + analog tWCK2DQO / tWCK2DQI. After a burst DQ/DQE drive +1 (PAM3) / H (NRZ) before ODT returns (§6.10).
 - Auto precharge starts when both tRAS (MR3) and tRTPSB (MR4) / tWR (MR4) are satisfied (§6.11.1).
-- RCK (§6.9): disabled / start with read / start with RCKSTRT / always on; preamble tRCK_ST static + tRCK_HS high speed (+ RCK_LS), postamble tRCKPST 2 nCK4.
+- RCK (§6.9): disabled / start with read / start with RCKSTRT / always on; the device drives the waveform (High-Z, static after tRCK2LZ, tRCK_ST, half rate RCK_LS, WCK rate, tRCKPST, static tRCK2HZ, High-Z; always-on restarts tRCK_AON_CATX / tRCK_AON_SLX; CK4-rate RCK in CA training: tCATE2RCK, tSLXCAT2RCK) and the host-side checks observe it (docs/design/gddr7.md). RCKLEVEL = half swing (+1 / 0) is a third level that the 1-bit RCK pins of the Carcilator shell cannot show (they carry high / not high); the Rust API has it (`PinsOut::rck_t`).
 - Refresh (§6.12): REFab needs all banks precharged, <= 8 postponed (9 x tREFI max interval), tREFI max 1.9 us, REFab TR=H allows training in the tRFCab window after tKO, REFab also drives
   ECS (MR22) when TR = L and calibration updates; REFpb per bank: 16 per set, bank counter reset by reset / REFab / SRE / SRSE / sleep entry, tRREFD between REFpb, tRFCpb after a set, at most 9 x 16 REFpb per tREFI and 9 per bank.
 - RFM (§6.13): ARFM (MR8), DRFM (MR8 BRC / tDRFM = 2 x BRC x tRRF), RFMab / RFMpb commands, RAA counters (vendor thresholds).

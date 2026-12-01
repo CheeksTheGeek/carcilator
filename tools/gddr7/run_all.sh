@@ -21,6 +21,9 @@ SR_EVERY=${SR_EVERY:-400}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 CPUS=${CPUS:-1-15,17-31}
 NEG_RULES="1:tRCDRD 2:tRCDWR 3:tRAS 4:tRP 5:tRRD 6:tRTPSB 7:tWR 8:tWTRSB 9:tRTW 10:tRFCab 11:tRFCpb 12:tCCDSB 13:tMRD 14:tXP 15:tXS 16:tRREFD 17:LFSR(seed) 18:LFSR(mode) 19:LFSR(mode) 20:LFSR(eyemask) 21:tRCKST2SP 22:tRD2RCKSTOP 23:tRCKSP2ST 24:tRCKSTOP2MRS 25:tRCKSTRT2MRS 26:tRCKSTOP2PDE 27:tRCKSTRT2PDE 28:tRCKSTOP2MR9_12 29:tRCK_ST 30:tRCK_HS 31:tMODRCK 32:tMOD15 33:tRPD"
+# Device-side RCK waveform defects (+GDDR7_RCK_DEFECT=<n>: the channel drives its RCK waveform one nCK4 beyond limit n; the channel's host-side waveform checks AND the controller's own pin monitor
+# (tb_gddr7.sv: it sees only RCK_t and its own command times) must report exactly that rule; the nominal run must not make either report anything)
+DEFECT_RULES="1:tRCK2LZ 2:tRCK_ST 3:RCK(ls) 4:tRCK_HS 5:tRCKPST 6:tRCK2HZ 7:tRCK_AON_CATX 8:tRCK_AON_SLX 9:tCATE2RCK 10:tSLXCAT2RCK 11:RCK(catx_stop) 12:RCK(sleep)"
 fail=0
 
 build() {
@@ -54,6 +57,18 @@ run_neg() {
   fi
 }
 
+run_defect() {
+  local label=$1 d=$2 n=$3 rule=$4 rules tbrules
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +GDDR7_RCK_DEFECT="$n" > "$d.defect$n.log" 2>&1
+  rules=$(grep -o 'GDDR7 [A-Za-z_()0-9]* violated' "$d.defect$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
+  tbrules=$(grep -o 'GDDR7 TB-RCK [A-Za-z_()0-9]* violated' "$d.defect$n.log" | sort -u | awk '{print $3}' | tr '\n' ' ')
+  if [ "$rules" = "$rule " ] && [ "$tbrules" = "$rule " ]; then
+    echo "RCK defect $label #$n $rule: the channel's checks and the controller's pin monitor both report exactly $rules: $(grep -m1 'GDDR7 VIOLATION' "$d.defect$n.log" | cut -c1-200)"
+  else
+    echo "RCK defect $label #$n $rule: WRONG rule set: channel '$rules' controller monitor '$tbrules' (see $d.defect$n.log)"; fail=1
+  fi
+}
+
 first=""
 for m in $MATRIX; do
   dens=${m%%:*}; tw=${m##*:}
@@ -81,5 +96,6 @@ fi
 if [ "${SKIP_NEG:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   d=${NEG_MODEL:-$first}
   for r in $NEG_RULES; do run_neg "controller" "$d" "${r%%:*}" "${r##*:}"; done
+  for r in $DEFECT_RULES; do run_defect "device" "$d" "${r%%:*}" "${r##*:}"; done
 fi
 exit $fail

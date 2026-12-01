@@ -237,7 +237,7 @@ pub fn gaps(prev: K, prev_tr: bool, next: K, same: bool, tm: &Timings, l: &Lat) 
             _ => {}
         },
         K::Rckstop => match next {
-            K::Rckstrt | K::Rd | K::Rda | K::Rdtr | K::Rdwtec | K::Ird => v.push((Rule::tRCKSP2ST, tm.trcksp2st)),
+            K::Rckstrt | K::Rd | K::Rda | K::Rdtr | K::Rdwtec | K::Ird => v.push((Rule::tRCKSP2ST, tm.trcksp2st.max(l.rckstop_lat - tm.rck_lz_ps / tm.tck4_ps as i64))),
             K::Pde => v.push((Rule::tRCKSTOP2PDE, l.rckstop_lat + 2)),
             K::Mrs => v.push((Rule::tRCKSTOP2MRS, l.rckstop_lat + 2)),
             _ => {}

@@ -106,6 +106,8 @@ pub struct Options {
     pub channels: u8,
     /// Info Read IRA 32-39 (Serial ID-1..8, vendor specific): byte n = bits [8n+7:8n].
     pub serial_id: u64,
+    /// Test hook: a device whose RCK waveform is off by one step from a limit (see `rck::RckDefect`); None = the nominal device.
+    pub rck_defect: Option<(crate::rck::RckDefect, i64)>,
 }
 
 impl Default for Options {
@@ -127,6 +129,7 @@ impl Default for Options {
             manufacturer_id: 0,
             channels: 4,
             serial_id: 0,
+            rck_defect: None,
         }
     }
 }
@@ -190,6 +193,9 @@ pub struct Profile {
     pub rck2lz_ns: f64,
     pub rck2hz_ns: f64,
     pub tmodrck: i64,
+    /// tCATE (CA training entry to first sampling, ns) and tSLX_CAT (sleep exit to CA training, ns): vendor cells, defined here.
+    pub tcate_ns: f64,
+    pub tslx_cat_ns: f64,
 }
 
 impl Profile {
@@ -246,6 +252,8 @@ impl Profile {
             rck2lz_ns: 2.0,
             rck2hz_ns: 2.0,
             tmodrck: 16,
+            tcate_ns: 10.0,
+            tslx_cat_ns: 20.0,
         }
     }
 }
@@ -350,6 +358,15 @@ pub struct Timings {
     pub rck2lz: i64,
     pub rck2hz: i64,
     pub tmodrck: i64,
+    /// RCK waveform limits in ps: tRCK2LZ (max), tRCK2HZ (max), tCATE + tADR - tCK4, tSLX_CAT + tADR - tCK4, tCATX + tCSP_POST,
+    /// tSLX + tCSP_PRE + tCSP_POST, tCATX.
+    pub rck_lz_ps: i64,
+    pub rck_hz_ps: i64,
+    pub cate2rck_ps: i64,
+    pub slxcat2rck_ps: i64,
+    pub aon_catx_ps: i64,
+    pub aon_slx_ps: i64,
+    pub catx_stop_ps: i64,
     pub rl_min: u32,
     pub wl_min: u32,
     pub wrcrc2err_min: u32,
@@ -406,6 +423,13 @@ impl Timings {
             rck2lz: r(p.rck2lz_ns),
             rck2hz: r(p.rck2hz_ns),
             tmodrck: p.tmodrck,
+            rck_lz_ps: (p.rck2lz_ns * 1000.0).round() as i64,
+            rck_hz_ps: (p.rck2hz_ns * 1000.0).round() as i64,
+            cate2rck_ps: (p.tcate_ns * 1000.0).round() as i64 + (p.tadr_nck - 1) * t as i64,
+            slxcat2rck_ps: (p.tslx_cat_ns * 1000.0).round() as i64 + (p.tadr_nck - 1) * t as i64,
+            aon_catx_ps: (tcatx + r(p.tcsp_post)) * t as i64,
+            aon_slx_ps: (r(p.tslx) + r(p.tcsp_pre) + r(p.tcsp_post)) * t as i64,
+            catx_stop_ps: tcatx * t as i64,
             rl_min: r(p.rl_ns).clamp(10, 47) as u32,
             wl_min: r(p.wl_ns).clamp(6, 31) as u32,
             wrcrc2err_min: r(p.wrcrc2err_ns).clamp(10, 31) as u32,

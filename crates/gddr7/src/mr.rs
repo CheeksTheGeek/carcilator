@@ -141,6 +141,9 @@ impl ModeRegs {
     pub fn rcktype_diff(&self) -> bool {
         self.field(12, 10, 10) != 0
     }
+    pub fn rcklevel(&self) -> bool {
+        self.field(12, 11, 11) != 0
+    }
     // ---- MR15
     pub fn capar(&self) -> bool {
         self.field(15, 0, 0) != 0

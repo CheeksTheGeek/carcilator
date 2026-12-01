@@ -74,7 +74,19 @@ fn main() {
     p("T_RCK_HS_MIN", t.rck_hs_min);
     p("T_RCKSP2ST", t.trcksp2st);
     p("T_RCK2LZ", t.rck2lz);
+    p("T_RCK2LZ_FLOOR", t.rck_lz_ps / t.tck4_ps as i64);
+    p("T_TCK4_PS", t.tck4_ps as i64);
+    p("T_RCK2LZ_PS", t.rck_lz_ps);
+    p("T_RCK2HZ_PS", t.rck_hz_ps);
+    p("T_AON_CATX_PS", t.aon_catx_ps);
+    p("T_AON_SLX_PS", t.aon_slx_ps);
+    p("T_CATE2RCK_PS", t.cate2rck_ps);
+    p("T_SLXCAT2RCK_PS", t.slxcat2rck_ps);
+    p("T_CATX_STOP_PS", t.catx_stop_ps);
     p("T_RCK2HZ", t.rck2hz);
     p("T_MODRCK", t.tmodrck);
+    p("T_SLEEP", t.tsleep);
+    p("T_SLX", t.tslx);
+    p("T_CSP_PRE", t.tcsp_pre);
     print!("{o}");
 }

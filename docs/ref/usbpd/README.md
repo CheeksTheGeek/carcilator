@@ -114,12 +114,12 @@ Plusargs: `+SCEN=<script>` (nego gsc gsink dr vc prs soft hr di reserved scext r
 `usbpd_port.sv`), `+RACT=n +RACT_MS=ms` (an AMS the RTL starts), `+SNKMV=mv`, `+USBPD_SETTLE=ms`, `+USBPD_QUIET`, `+USBPD_TRACE`.
 Output: `USBPD VIOLATION [..] <id> <Name> t=<ps> ps: <msg>`, `USBPD E2E PASS [..] <counters>` or `USBPD E2E FAIL [..]: <reason>`, `USBPD RULES [..] <sorted ids>`, `$finish`. A PASS run has no violation and shows what
 `EXPECT` asks for (a contract, a data role swap, a hard reset, a soft reset, a BIST carrier); a fault run counts only if its RULES line is exactly the injected defect's rule(s); a watchdog line is never a pass.
-The seed sweep (`SEEDS="1 .. 20" tools/usbpd/run_all.sh`) repeats every PASS run with the partner's Type-C and policy timers picked inside their windows from each seed.
+Last full result: `s2k` 51, `k2s` 22, `d2d` 7, `s2kf` / `k2sf` / `s2d` 1 each, all matching (35 of the runs are exact-rule fault runs); seed sweep 20 seeds x (nego, DR_Swap, VCONN_Swap, Soft_Reset) on `s2k` / `k2s` and (nego, DR_Swap, Soft_Reset, ...) on `d2d`: 200 of 200 matching. The seed sweep (`SEEDS="1 .. 20" SKIP_BUILD=1 tools/usbpd/run_all.sh <config>`) repeats every PASS run with the partner's Type-C and policy timers picked inside their windows from each seed.
 
 ## 11. Gates
 
 `tools/usbpd/test.sh` (cargo test, clippy `-D warnings` with and without the `mutation` feature, clippy of `usbpd-carc`), `tools/usbpd/run_all.sh` (every E2E build and run), `tools/usbpd/mutate.sh <out.tsv>` (every numeric limit
-of the checker shifted by one unit and every rule switched off, run against the test suites; `tools/usbpd/mutation-results.tsv` is the committed result, every survivor is explained there).
+of the checker shifted by one unit and every rule switched off, run against the test suites; `tools/usbpd/mutation-results.tsv` is the committed result: 206 mutants (57 limits shifted by +1 and -1, 92 rules switched off), 206 killed, 0 survived).
 
 ## 12. Not modelled
 

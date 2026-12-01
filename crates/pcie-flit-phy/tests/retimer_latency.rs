@@ -163,6 +163,7 @@ fn the_flit_retimer_is_inside_tables_4_66_and_4_67_at_every_width_and_rate() {
                 }
                 measured += 1;
             }
+            assert!(r.forwarded[0] > 100 && r.forwarded[1] > 100, "{tag}: {:?} flits forwarded", r.forwarded);
             assert_eq!(r.underruns, [0, 0], "{tag}");
             // a flit that is one Block (x16) meets the first SKP Ordered Set of a run in the clock its own first Block is asked for: a NOP flit takes its place, once or twice
             assert!(r.starved.iter().all(|&n| n <= if lanes == 16 { 2 } else { 0 }), "{tag}: {:?} flits replaced by NOP flits", r.starved);

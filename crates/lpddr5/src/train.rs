@@ -16,6 +16,20 @@ pub struct Cbt {
     pub last_cap_cy: Option<u64>,
     pub first_wck_seen: bool,
     pub captures: u32,
+    /// CBT mode 2 (MR13 OP[6] at entry, §4.2.2.4): DMI[0] strobes DQ[6:0] into VREF(CA); the CA pattern is output on DQ[6:0] from a CS-high sample until DMI[0] is low.
+    pub mode2: bool,
+    /// DQ[6:0] (value, unknown mask) seen last, the time they last changed.
+    pub dq_prev: Option<(u8, u8)>,
+    pub dq_chg_t: Option<u64>,
+    pub dmi_prev: Option<bool>,
+    pub dmi_hi_t: Option<u64>,
+    pub dmi_lo_t: Option<u64>,
+    /// The VREF(CA) code of the training set point, the time it was last updated and whether the last update was a step of 2 or more.
+    pub vref: Option<u8>,
+    pub vref_t: Option<u64>,
+    pub vref_long: bool,
+    pub ca_out: bool,
+    pub last_ca_t: Option<u64>,
 }
 
 /// Per-lane WCK2CK leveling burst tracking.
@@ -46,7 +60,107 @@ impl Device {
             last_cap_cy: None,
             first_wck_seen: false,
             captures: 0,
+            mode2: self.mr.cbt_mode2(),
+            dq_prev: None,
+            dq_chg_t: None,
+            dmi_prev: None,
+            dmi_hi_t: None,
+            dmi_lo_t: None,
+            vref: None,
+            vref_t: None,
+            vref_long: true,
+            ca_out: false,
+            last_ca_t: None,
         });
+    }
+
+    /// 12 nWCK (one WCK period is tCK / CKR) and the printed 5 ns / 20 ns floors of the CBT mode 2 items (Table 31).
+    fn cbt2_ps(&self, row: &str, floor_ns: u64) -> u64 {
+        let _ = floor_ns;
+        self.tm_ps(row).max(12 * self.tck_meas / self.mode.ckr as u64)
+    }
+
+    /// CBT mode 2 pins: DQ[6:0] (inputs for VREF(CA) between DMI[0] strobes) and DMI[0] (the strobe). A DMI[0] rising edge latches DQ[6:0] into VREF(CA); DMI[0] low turns the
+    /// DQ[6:0] outputs off. The WCK sampling of DMI[0] / DQ7 is treated as the edge itself (defined here: WCK is required valid and toggling, tCBTWCKPRE_static is checked).
+    pub(crate) fn cbt2_pins(&mut self, t: u64, p: &PinsIn) {
+        let Some(c) = self.cbt.as_ref() else { return };
+        if !c.mode2 || c.dq7_hi_t.is_none() || c.exit_t.is_some() {
+            return;
+        }
+        let hold = lim(Rule::tDHtrain, self.cbt2_ps("tDHtrain", 5));
+        let setup = lim(Rule::tDStrain, self.cbt2_ps("tDStrain", 5));
+        let dq = ((p.dq.val & 0x7f) as u8, (p.dq.unk & 0x7f) as u8);
+        let out = c.ca_out;
+        let mut dq_changed = false;
+        if !out && c.dq_prev != Some(dq) {
+            dq_changed = true;
+        }
+        let dmi = p.dmi.get(0);
+        let (hi_edge, lo_edge) = (dmi == Some(true) && c.dmi_prev != Some(true), dmi == Some(false) && c.dmi_prev == Some(true));
+        let (hi_t, lo_t, dq7_t, last_ca) = (c.dmi_hi_t, c.dmi_lo_t, c.dq7_hi_t.unwrap(), c.last_ca_t);
+        let (dq_chg_t, vref, vref_t, vref_long) = (c.dq_chg_t, c.vref, c.vref_t, c.vref_long);
+        let _ = (vref_t, vref_long);
+        if dq_changed {
+            if let Some(h) = hi_t {
+                if t.saturating_sub(h) < hold && c.dq_prev.is_some() {
+                    self.v(Rule::tDHtrain, None, None, format!("DQ[6:0] changed {} ps after the DMI[0] strobe, tDHtrain = {hold} ps", t - h));
+                }
+            }
+        }
+        if hi_edge {
+            let need = lim(Rule::tDQ72DQ, self.tm_ps("tDQ72DQ"));
+            if t.saturating_sub(dq7_t) < need {
+                self.v(Rule::tDQ72DQ, None, None, format!("DMI[0] strobe {} ps after DQ7 high, tDQ72DQ = {need} ps", t - dq7_t));
+            }
+            if let Some(chg) = dq_chg_t {
+                if t.saturating_sub(chg) < setup {
+                    self.v(Rule::tDStrain, None, None, format!("DQ[6:0] changed {} ps before the DMI[0] strobe, tDStrain = {setup} ps", t - chg));
+                }
+            }
+            if let Some(l) = lo_t {
+                let need = lim(Rule::tCBTRTW, self.cbt2_ps("tCBTRTW", 20));
+                if t.saturating_sub(l) < need {
+                    self.v(Rule::tCBTRTW, None, None, format!("DMI[0] strobe {} ps after DMI[0] low, tCBTRTW = {need} ps", t - l));
+                }
+            }
+        }
+        if lo_edge {
+            if let Some(ca) = last_ca {
+                let need = lim(Rule::tCA2DMIL, self.tm_ps("tCA2DMIL"));
+                if t.saturating_sub(ca) < need {
+                    self.v(Rule::tCA2DMIL, None, None, format!("DMI[0] low {} ps after the CBT command, tCA2DMIL = {need} ps", t - ca));
+                }
+            }
+            if let Some(h) = hi_t {
+                if t.saturating_sub(h) < hold {
+                    self.v(Rule::tDHtrain, None, None, format!("DMI[0] high for {} ps, tDHtrain = {hold} ps", t - h));
+                }
+            }
+        }
+        let c = self.cbt.as_mut().unwrap();
+        if dq_changed {
+            c.dq_prev = Some(dq);
+            c.dq_chg_t = Some(t);
+        }
+        c.dmi_prev = dmi;
+        if hi_edge {
+            c.dmi_hi_t = Some(t);
+            if dq.1 == 0 {
+                let new = dq.0;
+                c.vref_long = match vref {
+                    Some(o) => (o as i32 - new as i32).abs() >= 2,
+                    None => true,
+                };
+                c.vref = Some(new);
+                c.vref_t = Some(t);
+            }
+        }
+        if lo_edge {
+            c.dmi_lo_t = Some(t);
+            c.ca_out = false;
+            c.dq_prev = None;
+            c.dq_chg_t = None;
+        }
     }
 
     pub(crate) fn cbt_exit_mrw(&mut self, cy: u64, name: &'static str) {
@@ -76,6 +190,7 @@ impl Device {
             }
             _ => {}
         }
+        self.cbt2_pins(t, p);
     }
 
     pub(crate) fn cbt_sample(&mut self, t: u64, p: &PinsIn, rising: bool) {
@@ -91,7 +206,35 @@ impl Device {
             let c = self.cbt.as_ref().unwrap();
             (c.dq7_hi_t.unwrap_or(t), c.last_cap_cy)
         };
-        if last.is_none() {
+        let mode2 = self.cbt.as_ref().unwrap().mode2;
+        if mode2 {
+            // §4.2.2.4 step 3: at least one VREF(CA) setting before the CA training; step 4: it settles for tVREFCA_long (tVREFCA_short for a single step)
+            let (vref, vref_t, long) = {
+                let c = self.cbt.as_ref().unwrap();
+                (c.vref, c.vref_t, c.vref_long)
+            };
+            match (vref, vref_t) {
+                (Some(_), Some(vt)) => {
+                    let base = if long { 250_000 } else { 200_000 };
+                    let need = lim(Rule::tVREFCA, base + self.tck_meas / 2);
+                    if t.saturating_sub(vt) < need {
+                        self.v(Rule::tVREFCA, None, None, format!("CA pattern {} ps after the VREF(CA) update, settling time {need} ps", t - vt));
+                    }
+                }
+                _ => self.v(Rule::CBT_mode, None, None, "CBT mode 2: CA training before any VREF(CA) setting (§4.2.2.4 step 3)".into()),
+            }
+            if let Some(c) = self.cbt.as_mut() {
+                c.ca_out = true;
+                c.last_ca_t = Some(t);
+            }
+        }
+        if mode2 {
+            if let Some(l) = last {
+                let _ = l;
+                let need = self.nck("tCACD");
+                self.chk(Rule::tCACD, last, need, "CBT", None, "CA pattern to CA pattern");
+            }
+        } else if last.is_none() {
             let need = lim(Rule::tCAENT, self.tm_ps("tCAENT"));
             if t.saturating_sub(hi) < need {
                 self.v(Rule::tCAENT, None, None, format!("first CA pattern {} ps after DQ7 high, tCAENT = {need} ps", t - hi));
@@ -193,8 +336,10 @@ impl Device {
     pub(crate) fn drive_training(&self, o: &mut PinsOut) {
         if self.cbt_active() {
             let c = self.cbt.as_ref().unwrap();
-            o.dq = Bits::new(c.ca.val, c.ca.unk);
-            o.dq_oe = 0x7f;
+            if !c.mode2 || c.ca_out {
+                o.dq = Bits::new(c.ca.val, c.ca.unk);
+                o.dq_oe = 0x7f;
+            }
         }
         if self.lvl_entry_t.is_some() {
             for l in 0..2 {

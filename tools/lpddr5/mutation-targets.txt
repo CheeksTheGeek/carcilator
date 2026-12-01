@@ -130,6 +130,12 @@ tCBTWCKPRE_static|rule:tCBTWCKPRE_static
 tCAENT|rule:tCAENT
 tCACD|rule:tCACD
 tXCBT|rule:tXCBT
+tDQ72DQ|rule:tDQ72DQ
+tDStrain|rule:tDStrain
+tDHtrain|rule:tDHtrain
+tCA2DMIL|rule:tCA2DMIL
+tCBTRTW|rule:tCBTRTW
+tVREFCA|rule:tVREFCA
 tDQ7LWCK|rule:tDQ7LWCK
 WL_mode|rule:WL_mode
 tWLMRD|rule:tWLMRD
@@ -141,6 +147,7 @@ FIFO_depth|lit:FIFO_depth
 RAAMMT|lit:RAAMMT
 REF_postpone|lit:REF_postpone
 duty_pct|lit:duty_pct
+tCBTODTOFF_max|lit:tCBTODTOFF_max
 tCK_avg|lit:tCK_avg
 tINIT1|lit:tINIT1
 tINIT2|lit:tINIT2

@@ -31,6 +31,8 @@ pub struct Bench {
     pub wl: u64,
     pub rl: u64,
     pub dq_extra: Option<u32>,
+    /// Known value of the DMI pins in the slots that carry no write data (None = unknown).
+    pub dmi_extra: Option<u32>,
     /// Unknown bits injected into the next command's R1 CA values.
     pub ca_unk: u32,
     /// WCK toggle plan (when `wck_on` is false): (first UI slot, number of transitions).
@@ -45,6 +47,9 @@ pub struct Bench {
     /// Times (ps) at which the outputs are recorded in `probe_log` (the device is evaluated there with the pins held; `probe`).
     pub probe_times: std::collections::BTreeSet<u64>,
     pub probe_log: Vec<(u64, lpddr5::PinsOut)>,
+    /// Scheduled changes of the DQ / DMI pins that are held in the slots without write data: time (ps) -> (DQ, DMI). They take effect at exactly that time
+    /// (between two UI slots when it is not on the grid): the device is evaluated there.
+    pub events: std::collections::BTreeMap<u64, (u32, u32)>,
     last_eval: u64,
 }
 
@@ -72,6 +77,7 @@ impl Bench {
             ckr,
             probe_times: Default::default(),
             probe_log: vec![],
+            events: Default::default(),
             last_eval: 0,
             org: Org::B16,
             wck_on: true,
@@ -82,6 +88,7 @@ impl Bench {
             wl: 0,
             rl: 0,
             dq_extra: None,
+            dmi_extra: None,
             ca_unk: 0,
             wck_plan: vec![],
             wck_lvl: false,
@@ -112,6 +119,7 @@ impl Bench {
             ckr: 4,
             probe_times: Default::default(),
             probe_log: vec![],
+            events: Default::default(),
             last_eval: 0,
             org: Org::B16,
             wck_on: false,
@@ -122,6 +130,7 @@ impl Bench {
             wl: 0,
             rl: 0,
             dq_extra: None,
+            dmi_extra: None,
             ca_unk: 0,
             wck_plan: vec![],
             wck_lvl: false,
@@ -187,6 +196,20 @@ impl Bench {
                 self.probe_log.push((p, o));
                 self.last_eval = p;
             }
+            let due_ev: Vec<(u64, (u32, u32))> = self.events.range(self.last_eval + 1..t).map(|(a, b)| (*a, *b)).collect();
+            for (p, (dq, dmi)) in due_ev {
+                self.events.remove(&p);
+                self.dq_extra = Some(dq);
+                self.dmi_extra = Some(dmi);
+                self.pins.dq = Bits::known(dq);
+                self.pins.dmi = Bits::known(dmi);
+                self.dev.eval(p, &self.pins);
+                self.last_eval = p;
+            }
+            if let Some((dq, dmi)) = self.events.remove(&t) {
+                self.dq_extra = Some(dq);
+                self.dmi_extra = Some(dmi);
+            }
             let mut pending_wck = None;
             let prev_pins = self.pins;
             if u == 0 {
@@ -231,7 +254,10 @@ impl Bench {
                     Some(v) => Bits::known(v),
                     None => Bits::x(16),
                 };
-                self.pins.dmi = Bits::x(2);
+                self.pins.dmi = match self.dmi_extra {
+                    Some(v) => Bits::known(v),
+                    None => Bits::x(2),
+                };
                 self.pins.rdqs_t = Bits::x(2);
             }
             let o = self.dev.eval(t, &self.pins);

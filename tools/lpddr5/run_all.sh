@@ -28,7 +28,7 @@ l5x_x16_7500_bg_dbi L5X 16 7500 1067 4 BG 16 d3 -2 2134 2 B16 -G RFM_IMT=16
 l5x_x16_2133_b16_to_8533 L5X 16 8533 1875 2 B16 16 43 -2 938 4 BG'
 CONFIGS=${CONFIGS:-$DEFAULT_CONFIGS}
 NEG_MODEL=l5_x16_6400_bg_dbi
-NEG_COUNT=26
+NEG_COUNT=33
 
 build() {
   local d=$1; shift
@@ -43,10 +43,10 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     d=$S/$label
     # shellcheck disable=SC2086
     if ! build "$d" "$kind" "$w" "$grade" "$tck" "$ckr" "$org" "$d" -d "$dens" $rest; then echo "$label: BUILD FAILED (see $d.build.log)"; continue; fi
-    timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN="$NTXN" +TESTS=17f +FEAT="$feat" > "$d.run.log" 2>&1
+    timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN="$NTXN" +TESTS=57f +FEAT="$feat" > "$d.run.log" 2>&1
     pass=$(grep -m1 '^LPDDR5: PASS' "$d.run.log")
     viol=$(grep -m1 '^LPDDR5 VIOLATIONS:' "$d.run.log")
-    if [ -n "$pass" ] && [ "$viol" = "LPDDR5 VIOLATIONS: 0" ] && grep -q '[1-9][0-9]* ODT checks ([1-9][0-9]* with the termination active)' <<<"$pass"; then echo "$label: $pass; $viol"; else echo "$label: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fi
+    if [ -n "$pass" ] && [ "$viol" = "LPDDR5 VIOLATIONS: 0" ] && grep -q '[1-9][0-9]* ODT checks ([1-9][0-9]* with the termination active), [1-9][0-9]* CBT mode 2 flows' <<<"$pass"; then echo "$label: $pass; $viol"; else echo "$label: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fi
     if [ "${LONG:-0}" = 1 ]; then
       for v in "refsoak:+TESTS=cf +NTXN=20 +REFSOAK=120 +FEAT=$feat:$RUN_TIMEOUT" "long:+SEED=7 +NTXN=${LONG_NTXN:-100000} +TESTS=7f +FEAT=$feat:${LONG_TIMEOUT:-14400}"; do
         n=${v%%:*}; r=${v#*:}; args=${r%:*}; to=${r##*:}

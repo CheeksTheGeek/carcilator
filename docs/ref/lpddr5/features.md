@@ -74,8 +74,12 @@ ignored (Table 58 note 4); RFU bits written 1 are `MR(reserved)`.
 
 ## Training (`§4.2`)
 ZQ: background (MR28 OP[5]=0) or command based (MPC start / latch, tZQCAL, tZQLAT, tZQRESET). CBT mode 1 (`§4.2.2.2`): MRW MR16 OP[5:4] != 0 with WCK static, DQ7 high
-sampled by WCK enters; CA[6:0] is output on DQ[6:0] (CK rising or falling per MR16 OP[7]) asynchronously within tADR; DQ7 low exits. CBT mode 2 (MR13 OP[6]) is
-decoded (the entry command differs) but its exit/handshake timing is not modelled (UNRESOLVED). WCK2CK leveling (`§4.2.5`), RDC (`§4.2.9`), WFF/RFF (`§4.2.10`).
+sampled by WCK enters; CA[6:0] is output on DQ[6:0] (CK rising or falling per MR16 OP[7]) asynchronously within tADR; DQ7 low exits. CBT mode 2 (MR13 OP[6], `§4.2.2.4`, Table 31,
+`train.rs` `cbt2_pins`): DQ7 high, then each rising edge of DMI[0] latches DQ[6:0] into VREF(CA) (the WCK sampling of DMI[0] / DQ7 is treated as the edge itself, defined here). Rules: tDQ72DQ (strobe >= 250 ns
+after DQ7 high), tDStrain / tDHtrain (DQ[6:0] stable max(5 ns, 12 nWCK) before the strobe and after it; DMI[0] high that long), tCBTRTW (next strobe max(20 ns, 12 nWCK) after DMI[0] low), tVREFCA (CA latched
+>= 250 ns + 0.5 tCK after a strobe that moved the code by two or more steps, 200 ns + 0.5 tCK after a single step; the first update counts as long), tCA2DMIL (DMI[0] low >= 30 ns after the CBT command), CBT_mode (CA training before any
+VREF(CA) setting), tCACD as in mode 1 (tCAENT is a mode 1 item). DQ[6:0] drive the captured CA only from a CS-high sample until DMI[0] goes low; DQ ODT and NT-ODT turn off within tCBTODTOFF (20 ns) of DQ7 high in both modes
+(`odt_dq`). Not modelled: the WCK ODT 40 ohm of the training mode (no WCK termination output). WCK2CK leveling (`§4.2.5`), RDC (`§4.2.9`), WFF/RFF (`§4.2.10`).
 VREF(CA)/VREF(DQ) codes are recorded (MR12/14/15); no analog behaviour.
 
 ## Data, DBI, DMI, link ECC (`§7.4.9`, `§7.4.10`, `§7.7.8`)

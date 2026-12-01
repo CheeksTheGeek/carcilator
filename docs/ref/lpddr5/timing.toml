@@ -4883,6 +4883,86 @@ unit = "ns"
 src = "JESD209-5C §4.2.5.2 Table 32 (p.79)"
 
 [[param]]
+id = "tDQ72DQ"
+name = "tDQ72DQ"
+group = "cbt"
+cfg = "*"
+desc = "DQ7 high to the first valid DQ[6:0] input for a VREF(CA) setting"
+min = { ns = 250 }
+unit = "ns"
+src = "JESD209-5C §4.2.2.4 Table 31 (p.70) CBT mode 2"
+
+[[param]]
+id = "tDStrain"
+name = "tDStrain"
+group = "cbt"
+cfg = "*"
+desc = "DQ[6:0] set-up before the DMI[0] strobe (max(5 ns, 12 nWCK))"
+min = { ns = 5 }
+unit = "ns"
+src = "JESD209-5C §4.2.2.4 Table 31 (p.70) CBT mode 2"
+
+[[param]]
+id = "tDHtrain"
+name = "tDHtrain"
+group = "cbt"
+cfg = "*"
+desc = "DQ[6:0] and DMI[0] hold after the DMI[0] strobe (max(5 ns, 12 nWCK))"
+min = { ns = 5 }
+unit = "ns"
+src = "JESD209-5C §4.2.2.4 Table 31 (p.70) CBT mode 2"
+
+[[param]]
+id = "tCA2DMIL"
+name = "tCA2DMIL"
+group = "cbt"
+cfg = "*"
+desc = "CBT command input to DMI[0] low"
+min = { ns = 30 }
+unit = "ns"
+src = "JESD209-5C §4.2.2.4 Table 31 (p.70) CBT mode 2"
+
+[[param]]
+id = "tCBTRTW"
+name = "tCBTRTW"
+group = "cbt"
+cfg = "*"
+desc = "DMI[0] low to the next valid DQ[6:0] input for a VREF(CA) setting (max(20 ns, 12 nWCK))"
+min = { ns = 20 }
+unit = "ns"
+src = "JESD209-5C §4.2.2.4 Table 31 (p.70) CBT mode 2"
+
+[[param]]
+id = "tVREFCA_long"
+name = "tVREFCA_long"
+group = "cbt"
+cfg = "*"
+desc = "VREF(CA) step time, two or more steps"
+max = { expr = "250 ns + 0.5 tCK" }
+unit = "ns"
+src = "JESD209-5C §4.2.2.4 Table 31 (p.70) CBT mode 2"
+
+[[param]]
+id = "tVREFCA_short"
+name = "tVREFCA_short"
+group = "cbt"
+cfg = "*"
+desc = "VREF(CA) step time, a single step"
+max = { expr = "200 ns + 0.5 tCK" }
+unit = "ns"
+src = "JESD209-5C §4.2.2.4 Table 31 (p.70) CBT mode 2"
+
+[[param]]
+id = "tCBTNTODTOFF"
+name = "tCBTNTODTOFF"
+group = "cbt"
+cfg = "*"
+desc = "NT-ODT turn off time at CBT entry"
+max = { ns = 20 }
+unit = "ns"
+src = "JESD209-5C §4.2.2.4 Table 31 (p.70) CBT mode 2"
+
+[[param]]
 id = "tCK_avg@5"
 name = "tCK(avg)"
 group = "clock"

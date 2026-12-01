@@ -5,7 +5,7 @@
 //   device's skewed CK), command bus training (§4.2.2), read DQ calibration and write / read FIFO (§4.2.9, §4.2.10), random traffic (BL16 / BL32 /
 //   masked write, DBI, link ECC) with per-bank / all-bank refresh, RFM, power down, self refresh, deep sleep, and a frequency set point switch.
 // Every read is checked against a shadow memory. Prints `LPDDR5: PASS (...)` or `LPDDR5: FAIL (...)`; the device prints `LPDDR5 VIOLATIONS: <n>`.
-// Plusargs: +NTXN=<n> random transactions, +SEED=<n>, +TESTS=<hex> (bit0 leveling, 1 CBT, 2 RDC / FIFO, 3 traffic, 4 power states, 5 FSP switch,
+// Plusargs: +NTXN=<n> random transactions, +SEED=<n>, +TESTS=<hex> (bit0 leveling, 1 CBT, 10 CBT mode 2, 2 RDC / FIFO, 3 traffic, 4 power states, 5 FSP switch,
 // 6 ZQ), +FEAT=<hex> (bit0 write DBI, 1 read DBI, 2 write link ECC, 3 read link ECC, 4 masked writes, 5 BL32), +NEG=<n> one deliberate
 // one-step violation of controller rule n instead of the traffic (rule names in the `neg_name` function).
 //
@@ -114,6 +114,7 @@ module tb;
   int wl = P_WL, rl = P_RL, nwr = P_NWR;
   int d_al = 0;                      // leveled write delay
   int n_reads = 0, n_writes = 0, n_refs = 0, n_mism = 0, n_chk = 0, n_fail = 0, n_pd = 0, n_sr = 0, n_dsm = 0, n_rfm = 0, n_tests = 0, n_beats = 0, n_mwr = 0, n_bl32 = 0;
+  int n_cbt2 = 0;                    // CBT mode 2 flows done
   int e_twr = P_TWR, e_twtr_l = P_TWTR_L, e_twtr = P_TWTR;
   int f_dbi_wr = 0, f_dbi_rd = 0, f_wecc = 0, f_recc = 0, f_mwr = 0, f_bl32 = 0;
   int neg = 0, ntxn = NTXN, seed = SEED, tests = 32'h7f, feat = 0;
@@ -789,6 +790,8 @@ module tb;
       wck_run = 1;
       if (tests & 2) cbt_test();
       wck_run = 1;
+      if (tests & 1024) cbt2_test();
+      wck_run = 1;
       feature_modes();
       if (tests & 4) rdc_fifo_test();
       if (tests & 8) traffic(ntxn);
@@ -835,8 +838,8 @@ module tb;
   task automatic finish_up();
     idle(40);
     if (n_mism == 0 && n_fail == 0 && n_reads > 0 && n_writes > 0 || neg != 0)
-      $display("LPDDR5: PASS (%0d reads checked (%0d beats), %0d writes (%0d masked, %0d BL32), %0d refreshes, %0d RFM, %0d tests, %0d checks, %0d ODT checks (%0d with the termination active))",
-               n_reads, n_beats, n_writes, n_mwr, n_bl32, n_refs, n_rfm, n_tests, n_chk, n_odt, n_odt_on);
+      $display("LPDDR5: PASS (%0d reads checked (%0d beats), %0d writes (%0d masked, %0d BL32), %0d refreshes, %0d RFM, %0d tests, %0d checks, %0d ODT checks (%0d with the termination active), %0d CBT mode 2 flows)",
+               n_reads, n_beats, n_writes, n_mwr, n_bl32, n_refs, n_rfm, n_tests, n_chk, n_odt, n_odt_on, n_cbt2);
     else
       $display("LPDDR5: FAIL (%0d reads, %0d writes, %0d mismatching beats, %0d check failures)", n_reads, n_writes, n_mism, n_fail);
     $display("LPDDR5: stats %s %0d Mbps tCK %0d ps: %0d power downs, %0d self refreshes, %0d deep sleeps, %0t simulated", (P_KIND == 1) ? "LPDDR5X" : "LPDDR5", P_RATE, P_TCK_PS, n_pd, n_sr, n_dsm, $time);
@@ -949,6 +952,108 @@ module tb;
     wait_to(gate_cy + P_TXCBT + 2);
     n_tests = n_tests + 1;
     say("CBT done");
+  endtask
+
+  // ------------------------------------------------------------------ command bus training mode 2 (§4.2.2.4, Table 31)
+  // MR13 OP[6] = 1: DMI[0] strobes DQ[6:0] into VREF(CA); after the strobe the CA patterns come back on DQ[6:0] from each CS-high sample until DMI[0] goes low.
+  longint t_cbt_dq7 = 0, t_cbt_strobe = 0, t_cbt_cmd = 0;
+  task automatic cbt2_enter();
+    wck_run = 0; wck_man = 0;
+    mrw(13, 8'h40);                  // CBT mode 2
+    mrw(16, 8'h10);                  // CBT for FSP[0]
+    wait_to(gate_cy + 20000 / tck + 4);   // tCBTWCKPRE_static
+    dmi_oe[0] = 1; dmi_raw[0] = 0;
+    dq_raw[7] = 1; dq_oe[7] = 1;
+    t_cbt_dq7 = $time;
+  endtask
+  // DQ[6:0] = code, then (after `setup` ps) the DMI[0] strobe, DQ[6:0] held for `hold` ps, then released for the die's output
+  task automatic cbt2_vref(input logic [6:0] code, input longint setup, input longint hold);
+    dq_raw[6:0] = code; dq_oe[6:0] = 7'h7f;
+    #(setup);
+    dmi_raw[0] = 1;                  // the strobe: the die latches DQ[6:0] into VREF(CA) here
+    t_cbt_strobe = $time;
+    #(hold);
+    dq_oe[6:0] = 0;
+    realign();
+  endtask
+  // a CA training command at the first slot whose R1 edge at the die is at least `settle` ps after the strobe; `early` takes the slot before it (one step)
+  task automatic cbt2_ca(input logic [6:0] pat, input longint settle, input bit early, input bit chk_dq);
+    longint need;
+    int k;
+    need = t_cbt_strobe + settle;
+    k = 1;
+    while (t_pos + k * tck + CK_SKEW < need) k = k + 1;
+    if (early && k > 1) k = k - 1;
+    idle(k - 1);
+    cmd(pat, 0);
+    t_cbt_cmd = t_r1 + CK_SKEW;
+    if (chk_dq) check(dq[6:0] === pat, "CBT mode 2: DQ[6:0] carries the captured CA pattern after the CS-high sample");
+  endtask
+  task automatic cbt2_exit();
+    dq_raw[7] = 0;
+    wait_ps(20000);                  // tDQ7LWCK + margin
+    dq_oe[7] = 0; dmi_oe[0] = 0; dq_oe[6:0] = 0;
+    mrw(16, 8'h00);
+    wait_to(gate_cy + P_TXCBT + 2);
+    mrw(13, 8'h00);
+  endtask
+  task automatic cbt2_test();
+    logic [6:0] pat [0:3];
+    pat[0] = 7'h2a; pat[1] = 7'h55; pat[2] = 7'h00; pat[3] = 7'h7f;
+    cbt2_enter();
+    check(dq[6:0] === 7'bz, "CBT mode 2: DQ[6:0] are inputs before the first CA command");
+    #(260000);                       // tDQ72DQ = 250 ns
+    cbt2_vref(7'h20, 10000, 10000);  // tDStrain / tDHtrain = 5 ns
+    for (int i = 0; i < 2; i++) begin
+      cbt2_ca(pat[i], 250000 + tck / 2 + 100, 0, 1);   // tVREFCA_long
+      idle(P_TCACD);
+    end
+    wait_ps(35000);                  // tCA2DMIL = 30 ns
+    dmi_raw[0] = 0;
+    wait_ps(5000);
+    check(dq[6:0] === 7'bz, "CBT mode 2: DMI[0] low turns the DQ[6:0] output off");
+    // a one step update (tVREFCA_short), after tCBTRTW = 20 ns
+    wait_ps(25000);
+    cbt2_vref(7'h21, 10000, 10000);
+    for (int i = 2; i < 4; i++) begin
+      cbt2_ca(pat[i], 200000 + tck / 2 + 100, 0, 1);   // tVREFCA_short
+      idle(P_TCACD);
+    end
+    wait_ps(35000);
+    dmi_raw[0] = 0;
+    wait_ps(5000);
+    cbt2_exit();
+    n_tests = n_tests + 1;
+    n_cbt2 = n_cbt2 + 1;
+    say("CBT mode 2 done");
+  endtask
+  // the one-step violation of the CBT mode 2 rule n (1 tDQ72DQ, 2 tDStrain, 3 tDHtrain, 4 tCBTRTW, 5 tVREFCA, 6 tCA2DMIL, 7 CBT_mode)
+  task automatic cbt2_neg(input int n);
+    cbt2_enter();
+    case (n)
+      1: begin #(100000); dq_raw[6:0] = 7'h20; dq_oe[6:0] = 7'h7f; #(t_cbt_dq7 + 249999 - $time); dmi_raw[0] = 1; #(10000); end
+      2: begin #(300000); dq_raw[6:0] = 7'h20; dq_oe[6:0] = 7'h7f; #(4999); dmi_raw[0] = 1; #(10000); end
+      3: begin #(300000); dq_raw[6:0] = 7'h20; dq_oe[6:0] = 7'h7f; #(10000); dmi_raw[0] = 1; #(4999); dmi_raw[0] = 0; #(10000); end
+      4: begin
+        #(300000); cbt2_vref(7'h20, 10000, 10000); #(5000); dmi_raw[0] = 0; #(1000);
+        dq_raw[6:0] = 7'h25; dq_oe[6:0] = 7'h7f; #(18999); dmi_raw[0] = 1; #(10000);
+      end
+      5: begin #(300000); cbt2_vref(7'h20, 10000, 10000); realign(); cbt2_ca(7'h2a, 250000 + tck / 2, 1, 0); end
+      6: begin
+        #(300000); cbt2_vref(7'h20, 10000, 10000); realign(); cbt2_ca(7'h2a, 250000 + tck / 2 + 100, 0, 0);
+        #(t_cbt_cmd + 29000 - $time); dmi_raw[0] = 0;
+      end
+      7: begin #(300000); realign(); idle(2); cmd(7'h2a, 0); end
+      default: begin end
+    endcase
+    realign();
+    idle(40);
+    dmi_raw[0] = 0; dq_oe[6:0] = 0; dmi_oe[0] = 0;
+    realign();
+    dq_raw[7] = 0; idle(20);
+    dq_oe[7] = 0;
+    mrw(16, 8'h00);
+    wait_to(gate_cy + P_TXCBT + 2);
   endtask
 
   // ------------------------------------------------------------------ RDC and the FIFO
@@ -1280,6 +1385,13 @@ module tb;
       24: return "tCKSSR";
       25: return "tCSLCK";
       26: return "tCKCSH";
+      27: return "tDQ72DQ";
+      28: return "tDStrain";
+      29: return "tDHtrain";
+      30: return "tCBTRTW";
+      31: return "tVREFCA";
+      32: return "tCA2DMIL";
+      33: return "CBT_mode";
       default: return "none";
     endcase
   endfunction
@@ -1341,6 +1453,7 @@ module tb;
       21: begin c_pre(1); wait_to(cyc + P_TCMDPD - 1); cmd(7'h40, 0); idle(1); end
       22: begin cmd(7'b1101000, 7'h00); wait_to(cyc + P_TSR - 1); cmd(7'b0101000, 0); end
       23, 24, 25, 26: clock_stop_cycle(n - 22, 1);
+      27, 28, 29, 30, 31, 32, 33: cbt2_neg(n - 26);
       default: begin end
     endcase
     idle(300);

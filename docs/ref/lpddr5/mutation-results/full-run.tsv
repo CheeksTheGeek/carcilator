@@ -330,3 +330,17 @@ tODToff_max_edvfsc	lit:tODToff_max_edvfsc:-1	killed-stage2	odt::e_dvfsc_stretche
 tODTon_max	lit:tODTon_max:-1	killed-stage2	odt::non_target_odt_rests_on_the_nt_value_and_moves_to_the_target_value_around_a_write odt::target_odt_write_window_to_the_picosecond 
 tODTon_min	lit:tODTon_min:-1	killed-stage2	odt::e_dvfsc_stretches_the_maxima_to_3900_ps odt::non_target_odt_rests_on_the_nt_value_and_moves_to_the_target_value_around_a_write odt::target_odt_write_window_to_the_picosecond 
 tPDXCSODTON_max	lit:tPDXCSODTON_max:-1	killed-stage2	odt::cs_odt_follows_power_down 
+tDQ72DQ	rule:tDQ72DQ:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tDHtrain	rule:tDHtrain:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCBTRTW	rule:tCBTRTW:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCBTODTOFF_max	lit:tCBTODTOFF_max:+1	killed-stage2	cbt2::cbt_turns_the_data_bus_termination_off_within_tcbtodtoff 
+tDQ72DQ	rule:tDQ72DQ:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+tDHtrain	rule:tDHtrain:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCBTRTW	rule:tCBTRTW:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCBTODTOFF_max	lit:tCBTODTOFF_max:-1	killed-stage2	cbt2::cbt_turns_the_data_bus_termination_off_within_tcbtodtoff 
+tDStrain	rule:tDStrain:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCA2DMIL	rule:tCA2DMIL:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tVREFCA	rule:tVREFCA:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tDStrain	rule:tDStrain:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+tCA2DMIL	rule:tCA2DMIL:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+tVREFCA	rule:tVREFCA:-1	killed	chk::every_registered_rule_negative_and_at_limit 

@@ -323,6 +323,17 @@ for t, mn_, mx_, ds in [
     ("tWCKTGGL", nck(7.5), nck(7.5), "WCK cycles per WCK2CK phase detection (tWCK)")]:
     P(t, t, "*", mn=mn_, mxv=mx_, unit="ns", src=S("§4.2.5.2 Table 32 (p.79)"), group="wl", desc=ds)
 U("Table 32: tWCK2CK (WCK to CK phase offset) and tWCK2CK_Leveling print 'TBD' for the absolute picosecond bound; only the +-0.5 tWCK / +-0.25 tWCK relative bounds are specified. The model checks only the relative bounds.")
+# CBT mode 2 (Table 31, p.70): the DMI[0] strobe and VREF(CA) update items that mode 1 does not have (max(5 ns, 12 nWCK) terms are resolved in the checker from the WCK period)
+for t, mn_, mx_, ds in [
+    ("tDQ72DQ", ns(250), None, "DQ7 high to the first valid DQ[6:0] input for a VREF(CA) setting"),
+    ("tDStrain", ns(5), None, "DQ[6:0] set-up before the DMI[0] strobe (max(5 ns, 12 nWCK))"),
+    ("tDHtrain", ns(5), None, "DQ[6:0] and DMI[0] hold after the DMI[0] strobe (max(5 ns, 12 nWCK))"),
+    ("tCA2DMIL", ns(30), None, "CBT command input to DMI[0] low"),
+    ("tCBTRTW", ns(20), None, "DMI[0] low to the next valid DQ[6:0] input for a VREF(CA) setting (max(20 ns, 12 nWCK))"),
+    ("tVREFCA_long", None, ex("250 ns + 0.5 tCK"), "VREF(CA) step time, two or more steps"),
+    ("tVREFCA_short", None, ex("200 ns + 0.5 tCK"), "VREF(CA) step time, a single step"),
+    ("tCBTNTODTOFF", None, ns(20), "NT-ODT turn off time at CBT entry")]:
+    P(t, t, "*", mn=mn_, mxv=mx_, unit="ns", src=S("§4.2.2.4 Table 31 (p.70) CBT mode 2"), group="cbt", desc=ds)
 U("Table 28/31 CBT mode 1 and 2 print identical values; Tables 28/31 cell layouts are rotated digit headers, the data-rate columns carry no rate-specific values.")
 # WCK / CK clocks (Tables 453-461), per frequency
 CK = [(5, 200, 200, 11200, 22400), (10, 100, 200, 5600, 11200), (67, 14.93, 200, 840, 1680), (133, 7.5, 200, 430, 860),

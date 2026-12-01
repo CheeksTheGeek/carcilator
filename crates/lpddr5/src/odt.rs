@@ -147,6 +147,16 @@ impl Device {
         if !matches!(self.pm, Pm::Normal) {
             return (OdtState::HiZ, false);
         }
+        // command bus training (Tables 28 / 31): the DQ ODT and the NT-ODT are turned off within tCBTODTOFF / tCBTNTODTOFF of DQ7 going high
+        if let Some(c) = self.cbt.as_ref() {
+            if let (Some(h), None) = (c.dq7_hi_t, c.exit_t) {
+                if !self.odt_target() && !self.odt_nt() {
+                    return (OdtState::HiZ, false);
+                }
+                let off = lit("tCBTODTOFF_max", self.tm_ps_max("tCBTODTOFF"));
+                return (if t < h + off { OdtState::TurningOff } else { OdtState::HiZ }, false);
+            }
+        }
         let dv = self.mr.dvfsc() == 2;
         let on_min = lit("tODTon_min", self.tm_ps("tODTon"));
         let off_min = lit("tODToff_min", self.tm_ps("tODToff"));

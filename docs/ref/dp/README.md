@@ -180,8 +180,7 @@ follow 3.5.3.3 (per lane / decoder, uncorrected, corrected block, corrected bit,
 **Defined here**: which of the two interleaved encoders is "even" (E holds lane 0's code at position 0), the bit order of an RS symbol (code group bit-reversed: bit j is the most significant,
 3.5.1.5.1), `FecFault` (stream generator defects for negative tests).
 **DPCD**: FEC_CAPABILITY_0/1 (00090h / 00091h), FEC_CONFIGURATION (00120h), FEC_STATUS (00280h, detection bits clearable, running indicator), FEC_ERROR_COUNT (00281h/00282h with the VALID bit) in the sink model.
-**Rules** DP-F1 .. DP-F11 (`fecchk.rs`, plus AUX hooks in `chk.rs`); `Checker::fec_cycle` takes one 10-bit code group per lane per cycle (lane skew removed). Not modelled: the RS(198,194) block mapping on the
-PHY logical frame (super symbols, 12 CDI bits, padding), 128b/132b FEC running continuously, the 97.6 % bandwidth cap. The E2E under Carcilator for 2 and 4 lanes: section 20.
+**Rules** DP-F1 .. DP-F11 (`fecchk.rs`, plus AUX hooks in `chk.rs`); `Checker::fec_cycle` takes one 10-bit code group per lane per cycle (lane skew removed). Not modelled: 128b/132b FEC running continuously in the E2E, the 97.6 % bandwidth cap. The RS(198,194) block mapping on the PHY logical frame: section 23. The E2E under Carcilator for 2 and 4 lanes: section 20.
 
 ## 16. LTTPR (`crates/dp/src/lttpr.rs`, `lttprchk.rs`; DP2 3.6, Table 2-198)
 
@@ -296,3 +295,15 @@ location; a lone non-zero MTPH data symbol stays DP-T1. Fault runs 110 (a byte o
 **Branch.** `branch::Branch` (Rust only): one upstream port, two downstream ports; ALLOCATE_PAYLOAD for the branch itself names the VC payload of each port; the payloads of the upstream table go out on their port, re-packed into slots 1.. with the
 downstream link's own SR / ACT (`MstEnc`), after the upstream ACT, symbol for symbol (DP-T14; `PortSink`); messages for a device behind it are forwarded on `RAD[0]` with `forward_header` (2.14.5: LCR - 1, RAD shifted, the input port appended;
 the Figure 2-140 numbers are a test) judged by `check_forward` (DP-T15). Faults: WrongPort, DropSymbol (T14), DownstreamGap (T6 on the downstream link), RadNotShifted, LcrNotDecremented, InputPortMissing (T15).
+
+## 23. RS(198,194) block mapping on the PHY logical frame (`crates/dp/src/fec128.rs`; DP2 3.5.2.11, 3.5.2.12, 3.5.2.13.2, Table 3-27)
+
+Per lane, with FEC: eight RS blocks of 12 x (1-bit CDI + four 32-bit symbols), four padded bits 0011b and one 32-bit parity symbol (P3 first, bit 0 of the most significant byte first); a block's 194 RS data bytes are its serial bits, bit 0 of a field first, the first bit
+being bit 0 of byte 0. The transmitted CDI is the raw CDI XORed with 333h (bit 0 with the CDI of the first super symbol); the PHY sync symbol replaces Symbol[44] (the first symbol of the last super symbol) of the last block; one lane: four interleaved
+blocks of 24 super symbols, eight padded bits (33h) and two parity symbols, even bytes to the even encoder, odd bytes to the odd one, PE3 PO3 PE2 PO2 / PE1 PO1 PE0 PO0 (a one-lane frame's sync position is only partly in the extracted text: Symbol[44] and Symbol[92]
+are both accepted). `encode_frame` builds a frame's items, `check_frame` judges them (DP-F12 parity, DP-F13 structure and sync position; every access to the observed items checked), `serialize` / `precode` give the bits as they leave the lane (the pre-coding of
+3.5.2.12 starts with the first CDI after link training). Faults: BadParity, CdiNotXored (F12), BadPad, ShortBlock, SyncMisplaced (F13). The block parity limits `F128_blocks`, `F128_ss`, `F128_sync` are mutation hooks.
+**Examples of the specification as known answers** (the data is the scrambler output, derived, not copied): Table 3-32 (one lane: PE3..PO0 = 85 BD 8D 7C D2 AB 7D 92 for lane 0) is reproduced exactly with zero registers, which is what 3.5.2.11 says. Table 3-31 (four / two lanes,
+lanes 0..3: P3..P0 = 9B 9B 83 E2, 47 EF B2 3C, F6 31 7D 69, 2A 45 4C B7) is reproduced for all four lanes only with the encoder registers (r0..r3) preset to CCh C6h BDh 8Ah; a search of the layouts (bit and byte order, CDI / padding positions, 2^16 CDI and padding
+assignments, one to three byte prefixes) did not turn up a layout that gives these values from zero registers. The model follows the text (zero registers) and keeps the preset as a configuration; the discrepancy of the 4 / 2 lane example is an open point of the
+specification as extracted here (`tests/fec128.rs`). The E2E does not run the 128b/132b FEC (`ml_w` carries the symbols before it; the FEC symbol stream would need a parity symbol port on top of the 32-bit lane words).

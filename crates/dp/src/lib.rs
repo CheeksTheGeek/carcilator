@@ -9,6 +9,7 @@ pub mod chk;
 pub mod dpcd_table;
 pub mod dsc;
 pub mod fec;
+pub mod fec128;
 pub mod fecchk;
 pub mod link;
 pub mod link128;

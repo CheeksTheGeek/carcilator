@@ -405,6 +405,15 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         Rule::SidebandCrc4 => sb(1),
         Rule::SidebandCrc8 => sb(2),
         Rule::SidebandFraming => sb(3),
+        Rule::RsParity128 | Rule::RsBlockLayout => {
+            use dp::fec128::{Cfg, Fec128Fault, Item, check_frame, encode_frame};
+            let f = if r == Rule::RsParity128 { Fec128Fault::BadParity } else { Fec128Fault::BadPad };
+            let cfg = Cfg { fault: f, ..Default::default() };
+            let mut syms: Vec<u32> = (0..384u32).map(|i| i.wrapping_mul(0x9e37_79b9)).collect();
+            syms[380] = 0x5444_4444;
+            let items: Vec<Item> = encode_frame(&cfg, &[false; 96], &syms);
+            check_frame(&cfg, &items, &|w| w == 0x5444_4444).0.into_iter().map(|x| x.0).collect()
+        }
         Rule::EcfFraming => mstf(MstFault::EcfCopy, true),
         Rule::MstVideo => {
             let mut f = dp::mstvid::frame(1);

@@ -97,6 +97,25 @@ pub enum DrvFault {
     AddressBeforeEnable,
 }
 
+impl DrvFault {
+    pub const ALL: &'static [DrvFault] = &[
+        DrvFault::RunBeforeInit, DrvFault::WriteDuringReset, DrvFault::MaxSlotsEnTooBig, DrvFault::DcbaapMisaligned, DrvFault::CrcrMisaligned,
+        DrvFault::ErstszTooBig, DrvFault::ErstbaFirst, DrvFault::ErstbaMisaligned, DrvFault::ErstSegSmall, DrvFault::ErdpAhead, DrvFault::DoorbellTarget,
+        DrvFault::SlotDoorbellTarget0, DrvFault::DoorbellUnenabledSlot, DrvFault::CmdCycleBad, DrvFault::XferCycleBad, DrvFault::LinkNoToggle,
+        DrvFault::Buf64kCross, DrvFault::TrbLenTooBig, DrvFault::TdSizeWrong, DrvFault::SetupNotIdt, DrvFault::TrtWrong, DrvFault::StatusDirWrong,
+        DrvFault::AddrDevNoA1, DrvFault::ConfigDropEp0, DrvFault::EntriesTooSmall, DrvFault::EpTypeWrongDir, DrvFault::EpMpsZero, DrvFault::RootPortZero,
+        DrvFault::Ep0MpsIllegal, DrvFault::InCtxMisaligned, DrvFault::SlotIdZero, DrvFault::ResetEpNotHalted, DrvFault::SetTrDeqRunning,
+        DrvFault::ConfigBeforeAddress, DrvFault::CrcrWhileRunning, DrvFault::SetAddressOnRing, DrvFault::PortscClearsUnseen, DrvFault::AddressBeforeEnable,
+    ];
+    /// The fault named `s` (its variant name; `None` and the empty string are no fault).
+    pub fn parse(s: &str) -> Option<DrvFault> {
+        if s.is_empty() || s == "None" {
+            return Some(DrvFault::None);
+        }
+        DrvFault::ALL.iter().copied().find(|f| format!("{f:?}") == s)
+    }
+}
+
 /// A command completion.
 #[derive(Clone, Copy, Debug)]
 pub struct CmdDone {
@@ -205,6 +224,9 @@ pub struct XhciDriver<H: HostIf> {
     fault_done: bool,
     pub poll_clocks: u64,
     pub events_seen: u64,
+    /// Wait for the interrupt (MSI) between event polls instead of just letting time pass.
+    pub use_irq: bool,
+    pub irqs: u32,
     /// Interrupt moderation interval written to IMOD (250 ns units).
     pub imod: u32,
 }
@@ -260,6 +282,8 @@ impl<H: HostIf> XhciDriver<H> {
             fault_done: false,
             poll_clocks: 8,
             events_seen: 0,
+            use_irq: false,
+            irqs: 0,
             imod: 0,
         }
     }
@@ -283,6 +307,17 @@ impl<H: HostIf> XhciDriver<H> {
         self.alloc_next = a + size as u64;
         self.h.mwrite(a, &vec![0u8; size]);
         a
+    }
+
+    /// Let time pass while waiting for the controller: until its interrupt in IRQ mode (a driver sleeps on the MSI), else a poll interval.
+    async fn idle(&mut self) {
+        if self.use_irq {
+            if self.h.wait_irq(self.poll_clocks * 16).await {
+                self.irqs += 1;
+            }
+        } else {
+            self.h.wait(self.poll_clocks).await;
+        }
     }
 
     async fn rd(&mut self, off: u64) -> Res<u32> {
@@ -588,7 +623,7 @@ impl<H: HostIf> XhciDriver<H> {
             if let Some(i) = self.cmd_events.iter().position(|e| e.ptr == addr) {
                 return Ok(self.cmd_events.remove(i).unwrap());
             }
-            self.h.wait(self.poll_clocks).await;
+            self.idle().await;
         }
         Err(format!("command {} at {addr:#x} never completed", t.name()))
     }
@@ -691,7 +726,7 @@ impl<H: HostIf> XhciDriver<H> {
     fn ep0_mps(sp: u8) -> u16 {
         match sp {
             speed::LOW => 8,
-            speed::FULL => 8,
+            speed::FULL => 64,
             speed::HIGH => 64,
             _ => 512,
         }
@@ -891,12 +926,21 @@ impl<H: HostIf> XhciDriver<H> {
         if d8.len() < 8 {
             return Err(format!("short device descriptor ({} bytes)", d8.len()));
         }
+        if d8[1] != 1 {
+            return Err(format!("bad device descriptor header {d8:02x?}"));
+        }
         let m0 = if sp >= speed::SUPER { 1u16 << d8[7].min(15) } else { u16::from(d8[7]) };
         if m0 != self.slot(slot).mps0 && m0 != 0 {
             self.evaluate_ep0_mps(slot, m0).await?;
         }
         let dev = self.control_in(slot, [0x80, 6, 0, 1, 0, 0, 18, 0], 18).await?;
+        if dev.len() < 18 {
+            return Err(format!("short device descriptor ({} bytes)", dev.len()));
+        }
         let c9 = self.control_in(slot, [0x80, 6, 0, 2, 0, 0, 9, 0], 9).await?;
+        if c9.len() < 9 || c9[1] != 2 {
+            return Err(format!("bad configuration descriptor header {c9:02x?}"));
+        }
         let total = usize::from(u16::from_le_bytes([c9[2], c9[3]]));
         let cfg = self.control_in(slot, [0x80, 6, 0, 2, 0, 0, total as u8, (total >> 8) as u8], total).await?;
         let list = alt_endpoints(&cfg, 0);
@@ -966,7 +1010,7 @@ impl<H: HostIf> XhciDriver<H> {
                 }
                 return Ok(ev);
             }
-            self.h.wait(self.poll_clocks).await;
+            self.idle().await;
         }
         Err(format!("transfer on slot {slot} DCI {d} never completed (TRB {addr:#x})"))
     }
@@ -1243,6 +1287,57 @@ impl<H: HostIf> XhciDriver<H> {
             si.eps[usize::from(d)] = None;
         }
         self.read_dev_ctx(slot).await;
+        Ok(())
+    }
+
+    pub async fn noop(&mut self) -> Res<()> {
+        self.ok_cmd(Trb::cmd(ty::NOOP_CMD)).await.map(|_| ())
+    }
+
+    /// Reset Device (4.6.11): the slot goes back to the Default state, its endpoints (but EP0) are disabled.
+    pub async fn reset_device(&mut self, slot: u8) -> Res<()> {
+        self.ok_cmd(Trb::cmd_slot(ty::RESET_DEVICE, slot)).await?;
+        let si = self.slots[usize::from(slot)].as_mut().unwrap();
+        for d in 2..32 {
+            si.eps[d] = None;
+        }
+        self.read_dev_ctx(slot).await;
+        Ok(())
+    }
+
+    /// Stop the command ring (CRCR.CS or CA, 4.6.1.1): waits for the Command Ring Stopped event and CRR = 0; the next command's doorbell
+    /// restarts it.
+    pub async fn command_ring_stop(&mut self, abort: bool) -> Res<()> {
+        let bit = if abort { 4 } else { 2 };
+        self.wr(self.op(op::CRCR), bit).await?;
+        let mut stopped = false;
+        for _ in 0..4000 {
+            self.poll_events().await?;
+            if let Some(i) = self.cmd_events.iter().position(|e| e.code == cc::COMMAND_RING_STOPPED) {
+                self.cmd_events.remove(i);
+                stopped = true;
+                break;
+            }
+            self.h.wait(self.poll_clocks).await;
+        }
+        if !stopped {
+            return Err("no Command Ring Stopped event".into());
+        }
+        let v = self.rd(self.op(op::CRCR)).await?;
+        if v & 8 != 0 {
+            return Err(format!("CRR still set after the command ring stopped (CRCR {v:#x})"));
+        }
+        // the xHC keeps its dequeue pointer: the next doorbell restarts the ring where it stopped
+        Ok(())
+    }
+
+    /// SET_INTERFACE to alternate setting `alt` and Configure Endpoint for the endpoints that setting adds (4.3.6).
+    pub async fn set_alt(&mut self, slot: u8, cfg: &[u8], alt: u8) -> Res<()> {
+        self.control_nodata(slot, [0x01, 11, alt, 0, 0, 0, 0, 0]).await?;
+        let eps = alt_endpoints(cfg, alt);
+        if !eps.is_empty() {
+            self.configure_endpoints(slot, &eps).await?;
+        }
         Ok(())
     }
 

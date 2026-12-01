@@ -11,67 +11,8 @@ use usbhc::xhci::driver::{DrvFault, XhciDriver};
 use usbhc::xhci::model::ModelFault;
 use usbhc::xhci::regs::XhciCfg;
 use usbhc::xhci::sim::Sim;
-use usbhc::xhci::trb::cc;
+use usbhc::xhci::scenario::{Opts, session};
 
-type Drv = XhciDriver<Traced<Sim>>;
-
-/// Everything a driver does in a session; stops at the first error. `stall`: include the STALL / recovery sequence (USB 2.0 device).
-async fn session(d: &mut Drv, port: u8, stall: bool) -> Result<(), String> {
-    d.init().await?;
-    let ports = d.connected_ports().await?;
-    if !ports.contains(&port) {
-        return Err("no device".into());
-    }
-    let (slot, _dev, _cfg) = d.enumerate(port).await?;
-    d.crcr_poke().await?;
-    let has_bulk = d.slot(slot).eps.get(2).is_some_and(|e| e.is_some());
-    if has_bulk {
-        d.misuse(slot, 2).await?;
-    }
-    d.misuse(slot, 1).await?;
-    // a control IN with a data stage, a vendor control OUT
-    let _ = d.control_in(slot, [0x80, 6, 0, 1, 0, 0, 18, 0], 18).await?;
-    if has_bulk {
-        // a buffer that would span a 64 KB boundary is split into two TRBs
-        let data: Vec<u8> = (0..200u32).map(|i| (i * 3) as u8).collect();
-        let r = d.bulk_out_at(slot, 1, 0x20_0000 - 0x40, &data).await?;
-        if r.code != cc::SUCCESS {
-            return Err(format!("bulk OUT {}", r.code));
-        }
-        let r = d.bulk_in(slot, 1, 1000).await?;
-        if r.code != cc::SUCCESS {
-            return Err(format!("bulk IN {}", r.code));
-        }
-        // a multi-TRB TD (TD Size)
-        let big: Vec<u8> = (0..900u32).map(|i| (i * 5) as u8).collect();
-        let r = d.bulk_out_at(slot, 1, 0x30_0000 - 0x1c0, &big).await?;
-        if r.code != cc::SUCCESS {
-            return Err(format!("bulk OUT {}", r.code));
-        }
-        let r = d.bulk_in(slot, 1, 1000).await?;
-        if r.data != big && d.h.chk.borrow().rules().is_empty() {
-            return Err("loopback data differs".into());
-        }
-    }
-    if stall {
-        d.h.h.hub.borrow_mut().stall_ep = Some(1);
-        let r = d.bulk_out(slot, 1, &[1, 2, 3]).await?;
-        d.h.h.hub.borrow_mut().stall_ep = None;
-        if r.code != cc::STALL {
-            return Err(format!("expected a STALL, got {}", r.code));
-        }
-        d.control_nodata(slot, [0x02, 1, 0, 0, 1, 0, 0, 0]).await?;
-        d.recover_endpoint(slot, 2).await?;
-        let r = d.bulk_out(slot, 1, &[4, 5, 6]).await?;
-        if r.code != cc::SUCCESS {
-            return Err("after recovery".into());
-        }
-        let _ = d.bulk_in(slot, 1, 16).await?;
-        d.drop_endpoints(slot, &[5]).await?;
-    }
-    d.disable_slot(slot).await?;
-    Ok(())
-}
 
 fn run(plugs: &[(u8, Plug)], port: u8, df: DrvFault, mf: ModelFault, stall: bool) -> (Vec<Rule>, Result<(), String>) {
     let sim = Sim::new(XhciCfg::default(), plugs);
@@ -79,7 +20,7 @@ fn run(plugs: &[(u8, Plug)], port: u8, df: DrvFault, mf: ModelFault, stall: bool
     let chk = Rc::new(RefCell::new(Checker::new()));
     let mut d = XhciDriver::new(Traced::new(sim, chk.clone()), 0x10_0000);
     d.fault = df;
-    let r = block_on(session(&mut d, port, stall));
+    let r = block_on(session(&mut d, Opts { port, stall, seed: 1, irq: false })).map(|_| ());
     let rules = chk.borrow().rules();
     for v in &chk.borrow().viol {
         eprintln!("  {v}");

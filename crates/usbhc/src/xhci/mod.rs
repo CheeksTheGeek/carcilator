@@ -7,5 +7,6 @@ pub mod ctx;
 pub mod driver;
 pub mod model;
 pub mod regs;
+pub mod scenario;
 pub mod sim;
 pub mod trb;

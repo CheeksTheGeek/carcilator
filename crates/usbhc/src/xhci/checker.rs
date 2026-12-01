@@ -381,14 +381,18 @@ impl Checker {
             op::CRCR => {
                 let ptr_bits = v & 0x30;
                 if v & 6 == 0 {
-                    // a pointer write (not CS / CA)
-                    if self.cmd_started && self.rs {
+                    // a pointer write (not CS / CA); while the ring runs the xHC ignores it (5.4.5)
+                    let running = self.cmd_started && self.rs;
+                    if running {
                         self.v(Rule::CrcrWhileRunning, format!("CRCR written ({v:#x}) while the command ring is running"));
                     }
                     if ptr_bits != 0 {
                         self.v(Rule::CrcrAlign, format!("Command Ring Pointer {v:#x} not 64-byte aligned"));
                     }
-                    self.crcr = Some(u64::from(v & 0xffff_ffc0) | u64::from(v & 1) << 63 | self.crcr.unwrap_or(0) & 0x7fff_ffff_0000_0000);
+                    if !running {
+                        self.crcr = Some(u64::from(v & 0xffff_ffc0) | u64::from(v & 1) << 63 | self.crcr.unwrap_or(0) & 0x7fff_ffff_0000_0000);
+                        self.cmd_ring = None;
+                    }
                 }
             }
             o if o == op::CRCR + 4 => {
@@ -931,6 +935,7 @@ impl Checker {
         let code = t.code();
         if code == cc::COMMAND_RING_STOPPED || code == cc::COMMAND_ABORTED {
             self.cmd_out.clear();
+            self.cmd_started = false;
             return;
         }
         let Some(front) = self.cmd_out.pop_front() else {
@@ -1086,5 +1091,12 @@ impl<H: HostIf> HostIf for Traced<H> {
     async fn wait(&mut self, n: u64) {
         self.now += n;
         self.h.wait(n).await
+    }
+    async fn hook(&mut self, code: u64, v: u32) -> Result<(), String> {
+        self.h.hook(code, v).await
+    }
+    async fn wait_irq(&mut self, n: u64) -> bool {
+        self.now += n;
+        self.h.wait_irq(n).await
     }
 }

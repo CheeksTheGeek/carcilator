@@ -16,6 +16,20 @@ use crate::mem::{Dma, yield_now};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
+impl ModelFault {
+    pub const ALL: &'static [ModelFault] = &[
+        ModelFault::CmdEventPtr, ModelFault::BadCode, ModelFault::SlotIdZero, ModelFault::SlotStateWrong, ModelFault::ResidualTooBig,
+        ModelFault::PortIdBad, ModelFault::DroppedStillRunning, ModelFault::DboffMisaligned, ModelFault::MaxSlotsZero, ModelFault::HaltNotRecorded,
+        ModelFault::XferEventPtr,
+    ];
+    pub fn parse(s: &str) -> Option<ModelFault> {
+        if s.is_empty() || s == "None" {
+            return Some(ModelFault::None);
+        }
+        ModelFault::ALL.iter().copied().find(|f| format!("{f:?}") == s)
+    }
+}
+
 /// Controller defects for the negative runs of the controller-side rules (`checker.rs`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ModelFault {
@@ -135,6 +149,9 @@ pub struct Xhc {
     intr: Vec<Intr>,
     mfindex: u32,
     tick: u64,
+    now: u64,
+    last_now: u64,
+    uf_acc: u64,
     slots: Vec<SlotRt>,
     dbq: VecDeque<(u8, u32)>,
     legsup: u32,
@@ -150,9 +167,14 @@ pub struct Xhc {
     /// Clocks the HCRST / CNR window lasts (defined here).
     pub reset_clocks: u32,
     pub bios_hold: bool,
+    /// Test hooks written at BAR offset `HOOK_BASE` (defined here, outside every register the specification defines): [0] = the
+    /// endpoint number the device should STALL (0 none).
+    pub hook: [u32; 4],
 }
 
 const CMD_FIELD_ERR: u8 = cc::TRB_ERROR;
+/// Offset of the test hook register in the BAR (defined here).
+pub const HOOK_BASE: u64 = 0xf00;
 
 impl Xhc {
     pub fn new(cfg: XhciCfg) -> Xhc {
@@ -188,6 +210,9 @@ impl Xhc {
             intr,
             mfindex: 0,
             tick: 0,
+            now: 0,
+            last_now: 0,
+            uf_acc: 0,
             slots,
             dbq: VecDeque::new(),
             legsup: 1 | legsup::BIOS_OWNED,
@@ -200,6 +225,7 @@ impl Xhc {
             clk_per_uframe: 125,
             reset_clocks: 20,
             bios_hold: false,
+            hook: [0; 4],
         }
     }
 
@@ -238,6 +264,7 @@ impl Xhc {
         let dbc0 = self.dbc_off();
         match off {
             0x00 => CAPLENGTH_V as u32 | (HCIVERSION_V << 16),
+            HOOK_BASE => self.hook[0],
             cap::HCSPARAMS1 => {
                 if self.fault == ModelFault::MaxSlotsZero {
                     self.cfg.hcsparams1() & !0xff
@@ -338,6 +365,10 @@ impl Xhc {
     }
 
     pub fn mmio_write(&mut self, off: u64, v: u32) {
+        if off == HOOK_BASE {
+            self.hook[0] = v;
+            return;
+        }
         let (leg, _, _) = self.xcap_layout();
         let dbc0 = self.dbc_off();
         match off {
@@ -589,26 +620,36 @@ impl Xhc {
         }
     }
 
+    /// One controller clock has passed (called by whoever clocks the controller; the engine's timers count these, not its own polls).
+    pub fn clock(&mut self) {
+        self.now += 1;
+    }
+
     fn step_timers(x: &RefCell<Xhc>) {
         let mut s = x.borrow_mut();
         s.tick += 1;
-        if s.tick % u64::from(s.clk_per_uframe) == 0 {
+        let dt = s.now - s.last_now;
+        s.last_now = s.now;
+        s.uf_acc += dt;
+        while s.uf_acc >= u64::from(s.clk_per_uframe) {
+            s.uf_acc -= u64::from(s.clk_per_uframe);
             s.mfindex = s.mfindex.wrapping_add(1);
         }
+        let d32 = dt.min(u64::from(u32::MAX)) as u32;
         if s.hcrst_cnt > 0 {
-            s.hcrst_cnt -= 1;
+            s.hcrst_cnt = s.hcrst_cnt.saturating_sub(d32);
             if s.hcrst_cnt == 0 {
                 s.usbsts &= !usbsts::CNR;
             }
         }
         if s.start_cnt > 0 {
-            s.start_cnt -= 1;
+            s.start_cnt = s.start_cnt.saturating_sub(d32);
             if s.start_cnt == 0 && s.usbcmd & usbcmd::RS != 0 {
                 s.usbsts &= !usbsts::HCH;
             }
         }
         if s.bios_release_cnt > 0 && s.bios_release_cnt != u32::MAX {
-            s.bios_release_cnt -= 1;
+            s.bios_release_cnt = s.bios_release_cnt.saturating_sub(d32);
             if s.bios_release_cnt == 0 {
                 s.legsup &= !legsup::BIOS_OWNED;
             }
@@ -617,9 +658,7 @@ impl Xhc {
         let inte = s.usbcmd & usbcmd::INTE != 0;
         let mut fire = Vec::new();
         for (n, i) in s.intr.iter_mut().enumerate() {
-            if i.imodc > 0 {
-                i.imodc -= 1;
-            }
+            i.imodc = i.imodc.saturating_sub(d32);
             if i.int_pending && i.imodc == 0 && i.erdp & erdp::EHB == 0 {
                 i.int_pending = false;
                 i.iman |= iman::IP;
@@ -1615,6 +1654,8 @@ impl Xhc {
         let ep_addr = ctx::dci_to_addr(dci);
         let is_in = ep_addr & 0x80 != 0;
         let last = *bufs.last().unwrap();
+        let stall_hook = x.borrow().hook[0];
+        usb.set_stall(if stall_hook != 0 { Some(stall_hook as u8) } else { None });
         let res: Result<Vec<u8>, UsbErr> = if is_in {
             usb.input(port, addr, ep_addr & 0xf, kind, total).await
         } else {

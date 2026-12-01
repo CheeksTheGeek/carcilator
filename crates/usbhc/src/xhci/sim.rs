@@ -70,6 +70,9 @@ impl super::backend::UsbBackend for SharedHub {
     fn clear_toggle(&mut self, port: u8, ep: u8) {
         self.0.borrow_mut().clear_toggle(port, ep)
     }
+    fn set_stall(&mut self, ep: Option<u8>) {
+        self.0.borrow_mut().set_stall(ep)
+    }
 }
 
 impl Sim {
@@ -95,6 +98,7 @@ impl Sim {
 
     /// One controller clock.
     pub fn step(&mut self) {
+        self.x.borrow_mut().clock();
         let w = Waker::noop();
         let mut cx = Context::from_waker(w);
         if let Poll::Ready(()) = self.fut.as_mut().poll(&mut cx) {
@@ -122,5 +126,14 @@ impl HostIf for Sim {
         for _ in 0..n {
             self.step();
         }
+    }
+    async fn wait_irq(&mut self, n: u64) -> bool {
+        for _ in 0..n {
+            self.step();
+            if self.x.borrow_mut().irq.pop_front().is_some() {
+                return true;
+            }
+        }
+        false
     }
 }

@@ -70,6 +70,8 @@ pub trait UsbBackend {
     async fn input(&mut self, port: u8, addr: u8, ep: u8, kind: Kind, max: usize) -> Result<Vec<u8>, UsbErr>;
     /// Reset the data toggle of endpoint address `ep` (Reset Endpoint, xHCI 2.0 4.6.8).
     fn clear_toggle(&mut self, port: u8, ep: u8);
+    /// Make the device STALL endpoint `ep` (a test hook; `None` clears it).
+    fn set_stall(&mut self, _ep: Option<u8>) {}
 }
 
 enum Slot {
@@ -269,6 +271,10 @@ impl UsbBackend for RootHub {
                 Ok(expect)
             }
         }
+    }
+
+    fn set_stall(&mut self, ep: Option<u8>) {
+        self.stall_ep = ep;
     }
 
     fn clear_toggle(&mut self, port: u8, ep: u8) {

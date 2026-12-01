@@ -86,6 +86,15 @@ pub trait HostIf {
     fn mwrite(&mut self, addr: u64, data: &[u8]);
     /// Let `n` controller clocks pass (the controller works while the driver waits).
     async fn wait(&mut self, n: u64);
+    /// A test hook of the model's BAR (offset `0xf00 + 4 * code`, defined here): code 0 = the endpoint number the device stalls.
+    async fn hook(&mut self, code: u64, v: u32) -> Result<(), String> {
+        self.w32(0xf00 + 4 * code, v).await
+    }
+    /// Wait until the controller raises an interrupt (MSI) or `n` clocks pass; true when one arrived.
+    async fn wait_irq(&mut self, n: u64) -> bool {
+        self.wait(n).await;
+        false
+    }
 }
 
 fn noop_waker() -> Waker {

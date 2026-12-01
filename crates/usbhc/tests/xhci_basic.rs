@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The driver against the behavioural controller: initialisation, enumeration, transfers of every type, error recovery.
 
-use usbhc::mem::block_on;
+use usbhc::mem::{HostIf, block_on};
 use usbhc::xhci::backend::Plug;
 use usbhc::xhci::driver::XhciDriver;
 use usbhc::xhci::regs::XhciCfg;
@@ -70,10 +70,10 @@ fn multi_trb_td_across_a_64k_boundary() {
 fn stall_halts_the_endpoint_and_recovery_works() {
     let (mut d, _port, slot) = up(&[(1, Plug::Fs)]);
     block_on(async {
-        d.h.hub.borrow_mut().stall_ep = Some(1);
+        d.h.hook(0, 1).await.unwrap();
         let r = d.bulk_out(slot, 1, &pat(10, 1)).await.unwrap();
         assert_eq!(r.code, cc::STALL);
-        d.h.hub.borrow_mut().stall_ep = None;
+        d.h.hook(0, 0).await.unwrap();
         assert_eq!(d.h.x.borrow().ep_state(slot, 2), 2, "endpoint halted");
         // CLEAR_FEATURE(ENDPOINT_HALT) on the device, then Reset Endpoint and Set TR Dequeue Pointer
         d.control_nodata(slot, [0x02, 1, 0, 0, 1, 0, 0, 0]).await.unwrap();

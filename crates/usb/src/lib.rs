@@ -17,6 +17,8 @@ pub mod desc;
 pub mod device;
 pub mod e2e;
 pub mod host;
+pub mod hsic;
+pub mod hsic_sim;
 pub mod line;
 pub mod link;
 pub mod lpm;

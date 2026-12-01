@@ -40,6 +40,16 @@ pub enum Ecn {
     EusbRepeater,
     /// Device capacitance ECN (CRPB 1.0 - 10.0 uF on VBUS, needed for ADP).
     DeviceCapacitance,
+    /// HSIC ECN of 2012-05-21 (strobe frequency, receiver setup, keepers, CONNECT wording).
+    HsicEcn,
+    /// Disconnect Supplement to HSIC 1.0 (the AUX sideband).
+    HsicDisconnect,
+    /// eUSB2 1.2 ECN: native mode auto-resume.
+    EusbAutoResume,
+    /// eUSB2 1.2 ECN: repeater HS SYNC forward.
+    EusbHsSync,
+    /// eUSB2 V2.0 supplement (HSx data rates, CM.14 / CM.15 register map).
+    Eusb2V2,
 }
 
 impl Ecn {
@@ -58,6 +68,11 @@ impl Ecn {
         Ecn::DoubleIsoIn,
         Ecn::EusbRepeater,
         Ecn::DeviceCapacitance,
+        Ecn::HsicEcn,
+        Ecn::HsicDisconnect,
+        Ecn::EusbAutoResume,
+        Ecn::EusbHsSync,
+        Ecn::Eusb2V2,
     ];
     const fn bit(self) -> u32 {
         1 << (self as u32)
@@ -78,6 +93,11 @@ impl Ecn {
             Ecn::DoubleIsoIn => "Double-Isochronous-IN-ECN",
             Ecn::EusbRepeater => "eUSB2-repeater-ECN",
             Ecn::DeviceCapacitance => "Device-Capacitance-ECN",
+            Ecn::HsicEcn => "HSIC-ECN-2012",
+            Ecn::HsicDisconnect => "HSIC-Disconnect-Supplement",
+            Ecn::EusbAutoResume => "eUSB2-1.2-ECN-auto-resume",
+            Ecn::EusbHsSync => "eUSB2-1.2-ECN-HS-SYNC",
+            Ecn::Eusb2V2 => "eUSB2-V2.0",
         }
     }
 }
@@ -90,7 +110,7 @@ impl Rev {
     /// The unamended USB 2.0 text of 2000-04-27.
     pub const BASE: Rev = Rev(0);
     /// Every document of the package applied.
-    pub const LATEST: Rev = Rev((1 << 14) - 1);
+    pub const LATEST: Rev = Rev((1 << 19) - 1);
     pub const fn has(self, e: Ecn) -> bool {
         self.0 & e.bit() != 0
     }
@@ -201,11 +221,11 @@ pub const AUDIT: &[Audit] = &[
     row!("High_Speed_Inter-Chip_Amendment_20230224", "HSIC adopters amendment", N, None, [], "legal letter; HSIC 1.0, its ECN and the Disconnect Supplement are applied by the HSIC rules"),
     row!("Inter-Chip_USB_Supplement_to_the_USB_2.0_Specification_1.0", "Inter-Chip USB (IC_USB) supplement", N, None, [],
         "a separate low-voltage full-speed-only physical layer with its own electrical and attach rules; not one of the physical layers requested (eUSB2, HSIC), nothing of the USB 2.0 rules changes. The one cross-reference, ICUSB suspend current 150 uA, is noted at USB-C6"),
-    row!("High_Speed_Inter-Chip_1_0_final", "HSIC 1.0", A, None, [],
+    row!("High_Speed_Inter-Chip_1_0_final", "HSIC 1.0", A, None, ["HSIC-1", "HSIC-2", "HSIC-3", "HSIC-4", "HSIC-5", "HSIC-9", "HSIC-10", "HSIC-11", "HSIC-12", "HSIC-13"],
         "STROBE / DATA bus states, discovery, CONNECT, data signalling, keepers (own checker, HSIC rule revisions are HsicRev)"),
-    row!("HSIC_ECN_21May2012", "HSIC ECN", A, None, [],
+    row!("HSIC_ECN_21May2012", "HSIC ECN", A, Some(Ecn::HsicEcn), ["HSIC-2", "HSIC-6", "HSIC-7", "HSIC-8"],
         "CONNECT at least 2 strobe periods (a host detects 1); STROBE frequency 239.88 - 240.12 MHz; receiver setup 365 ps; keeper rules with the always-on alternative; adaptive receiver"),
-    row!("Disconnect_Supplement_HSIC_v1.0_18Sep2013", "Disconnect supplement to HSIC", A, None, [],
+    row!("Disconnect_Supplement_HSIC_v1.0_18Sep2013", "Disconnect supplement to HSIC", A, Some(Ecn::HsicDisconnect), ["HSIC-14", "HSIC-15", "HSIC-16", "HSIC-17", "HSIC-18"],
         "AUX sideband: TDISCONNECT 1 ms, TDISCONNECT_TO_RESET 1 ms, TDISCONNECT_RESIDENCY 5 ms, TDEASSERT 3 ms"),
     row!("BC1.2_plus_errata_2012-3-15", "Battery Charging 1.2 with errata", A, None, [],
         "DCD, primary and secondary detection as digital comparator events; ACA ID resistance and charging-port current limits are analog and not modelled"),
@@ -214,13 +234,13 @@ pub const AUDIT: &[Audit] = &[
     row!("USB_OTGEH_ECN_Maximum_Vbus_Voltage", "OTG / EH ECN: maximum VBUS voltage", N, None, [], "electrical (VBUS limit)"),
     row!("EHSET_v1.01", "Embedded Hi-Speed Host Electrical Test Procedure", A, None, ["TM-9", "TM-10", "TM-11", "TM-12", "TM-13"],
         "VID 0x1A0A / PID test fixture, test mode entry, 15 s SOF delays, host chirp / suspend / resume timing windows"),
-    row!("Embedded_USB2_Version_2.0_Supplement", "eUSB2 V2.0 supplement (HSx, CM.14 / CM.15 register map)", A, None, [],
+    row!("Embedded_USB2_Version_2.0_Supplement", "eUSB2 V2.0 supplement (HSx, CM.14 / CM.15 register map)", A, Some(Ecn::Eusb2V2), [],
         "HSx data-rate register, operational-mode register, scrambler seed, HSx SYNC, timing parameters"),
     row!("eUSB2_1p2_20211217", "eUSB2 1.2", A, None, [],
         "native and repeater mode pin signalling, control messages, XeSE1, port configuration, RAP, Table 7-16 timing (own checker)"),
-    row!("eUSB2_V1.2_ECN_Native_Mode_Auto-Resume", "eUSB2 1.2 ECN: native mode auto-resume", A, None, [],
+    row!("eUSB2_V1.2_ECN_Native_Mode_Auto-Resume", "eUSB2 1.2 ECN: native mode auto-resume", A, Some(Ecn::EusbAutoResume), [],
         "eDSPn remote wake: follows 3.3.7.1.1 / 3.3.7.2.1; a host that cannot start Resume within TURSM stays in L2 (was: may), eUSPn may return to L2 or start a new remote wake"),
-    row!("eUSB2_V1.2_ECN_Repeater_HS_SYNC", "eUSB2 1.2 ECN: repeater HS SYNC forward", A, None, [],
+    row!("eUSB2_V1.2_ECN_Repeater_HS_SYNC", "eUSB2 1.2 ECN: repeater HS SYNC forward", A, Some(Ecn::EusbHsSync), [],
         "first forwarded SYNC bit of a K is any amplitude / UI, a J is waveform-compliant; receivers tolerate a partial first bit"),
     row!("usb_20 (base text)", "Universal Serial Bus Specification 2.0, 2000-04-27", A, None, ["TM-3", "TM-5", "TM-6", "TM-7", "TM-8"], "the base the other rows amend; its 7.1.20 test modes (Test_J / K / SE0_NAK / Packet / Force_Enable, entry and exit)"),
     row!("crcdes, usbwire, usb_20g", "CRC paper, wireless analysis, technical introduction", N, None, [], "informative papers, no rule"),
@@ -249,6 +269,11 @@ pub const HISTORY: &[History] = &[
     History { id: "TM-1", base: "Test_SE0_NAK: the upstream port NAKs any IN token with a good CRC (7.1.20)", changes: &[(Ecn::Errata2000, "must NAK an IN directed to the device (a supported endpoint); optionally any other IN"), (Ecn::Errata2002, "the host addresses the device with endpoint zero")] },
     History { id: "TM-2", base: "selectors 06H - 3FH reserved for standard test selectors (Table 9-7)", changes: &[(Ecn::TestModeSelectors, "06H - 07H are the OTG / embedded host test functions")] },
     History { id: "TM-4", base: "Test_Packet: a gap of at least the minimum inter-packet gap (7.1.18) and at most 125 us", changes: &[(Ecn::Errata2000, "an upstream facing port keeps at least 8 bit times")] },
+    History { id: "HSIC-2", base: "CONNECT: 2 strobe-periods (Table 3-1)", changes: &[(Ecn::HsicEcn, "a minimum of 2 strobe periods from the peripheral; a host must detect CONNECT seen for a minimum of 1 strobe period")] },
+    History { id: "HSIC-6", base: "FSTROBE 239.988 - 240.012 MHz (+-50 ppm, section 4)", changes: &[(Ecn::HsicEcn, "239.88 - 240.12 MHz (+-500 ppm: the original values were incorrectly calculated)")] },
+    History { id: "HSIC-7", base: "receiver DATA setup 300 ps, hold 300 ps (section 4)", changes: &[(Ecn::HsicEcn, "receiver setup 365 ps (35 percent of the 1.042 ns budget), hold 300 ps")] },
+    History { id: "HSIC-8", base: "keepers disabled 1 strobe-period after non-IDLE and enabled 1 strobe-period after IDLE (3.5)", changes: &[(Ecn::HsicEcn, "an implementation that cannot do this keeps the keepers always enabled; keeper resistors RK 20 - 50 kohm, RPU-ALT, RPD-ALT")] },
+    History { id: "HSIC-14", base: "n/a (no AUX sideband)", changes: &[(Ecn::HsicDisconnect, "AUX deasserted until CONNECT")] },
     History { id: "LPM-2", base: "n/a (no LPM)", changes: &[(Ecn::Lpm, "no constraint on the ENDP of the EXT token"), (Ecn::LpmErrata, "ENDP of the EXT token is zero")] },
     History { id: "LPM-14", base: "n/a (no LPM)", changes: &[(Ecn::Lpm, "TL1HubDrvResume1 50 - 1200 us, HIRD = 50 + 75 n us (4.1)"), (Ecn::LpmErrata, "TL1HubDrvResume1 75 - 9960 us, HIRD per Table X-X1 (75 - 9950 us)")] },
     History { id: "LPM-19", base: "n/a (no LPM)", changes: &[(Ecn::Lpm, "no service-latency bound (the field is HIRD, the resume duration)"), (Ecn::LpmErrata, "BESL: transactions resume within BESL plus two microframes")] },

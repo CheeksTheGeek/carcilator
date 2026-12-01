@@ -116,6 +116,31 @@ Every row has a negative test (`tests/negatives.rs` and the per-protocol test fi
 | TM-12 | EhsetResume | EHSET 1.01 4.4.2 (EL_41) | the host sends its first SOF less than 3 ms after the end of its ResumeK |
 | TM-13 | EhsetGap | EHSET 1.01 4.2.1 (EL_23), 4.2.2 (EL_22) | the host sends the DATA packet of a SETUP 88 to 192 bit times after the SETUP token and its ACK 8 to 192 bit times after the device's data |
 
+## HSIC rules
+
+`usb::hsic::HsicRule`: HSIC 1.0 (`High_Speed_Inter-Chip_1_0_final`), its ECN of 2012-05-21 and the Disconnect Supplement (AUX). Pin-level events with picosecond times; the bus states of Table 3-1; durations given as per USB 2.0 are those of USB 2.0 7.1.7.5 - 7.1.7.7.
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| HSIC-1 | ConnectAfterIdle | HSIC 1.0 3.1.3, 3.1.4 | the peripheral signals CONNECT only after it has detected an IDLE bus state (one or more strobe periods of STROBE high, DATA low) from an enabled host |
+| HSIC-2 | ConnectWidth | HSIC 1.0 Table 3-1 (CONNECT: 2 strobe-periods); HSIC ECN item 7 (a minimum of 2 strobe periods) | CONNECT (STROBE low, DATA high) lasts at least 2 strobe periods |
+| HSIC-3 | IdleHold | HSIC 1.0 3.3 (IDLE: "the transmitter must drive IDLE for 2 Strobe-periods" when transitioning to IDLE) | a transmitter that drives IDLE after any non-IDLE state keeps driving it for at least 2 strobe periods |
+| HSIC-4 | DataStart | HSIC 1.0 3.4 (data starts when STROBE switches high to low while DATA is low) | from IDLE the bus leaves by STROBE falling (data start, CONNECT, RESUME, RESET); DATA rising while STROBE is high is not a start of anything |
+| HSIC-5 | PacketEnd | HSIC 1.0 Table 3-1 (the bus states), 3.4; HSIC ECN item 8 (the last sample is at a rising STROBE edge, then IDLE) | after the last STROBE edge of a data packet DATA returns low: STROBE high with DATA high does not last a strobe period (it is no bus state) |
+| HSIC-6 | StrobeFrequency | HSIC 1.0 section 4 (FSTROBE 239.988 - 240.012 MHz); HSIC ECN item 4 (239.88 - 240.12 MHz) | the STROBE frequency measured over a data packet is within the limits of the revision |
+| HSIC-7 | DataTiming | HSIC 1.0 section 4 (receiver setup / hold 300 ps); HSIC ECN item 3 (setup 365 ps) | every DATA transition within a packet is at least 365 ps (300 ps before the ECN) before the STROBE edge that samples it and at least 300 ps after the previous one |
+| HSIC-8 | Keepers | HSIC ECN item 6 (section 3.5: keepers disabled / enabled 1 strobe-period after non-IDLE / IDLE is detected) | the host's IDLE keepers are disabled within 1 strobe period of the bus leaving IDLE and enabled within 2 strobe periods of its return to IDLE (an implementation that cannot do this keeps them always enabled) |
+| HSIC-9 | ResetWidth | HSIC 1.0 Table 3-1 (RESET per USB 2.0), USB 2.0 7.1.7.5 (TDRST) | RESET (STROBE low, DATA low) driven by the host lasts at least 10 ms |
+| HSIC-10 | HostResume | HSIC 1.0 Table 3-1 (RESUME per USB 2.0), USB 2.0 7.1.7.7 (TDRSMDN) | the host drives RESUME (STROBE low, DATA high) for at least 20 ms |
+| HSIC-11 | DeviceResume | HSIC 1.0 Table 3-1, USB 2.0 7.1.7.7 (TDRSMUP) | a peripheral drives remote-wake RESUME for 1 to 15 ms (until the host takes over) |
+| HSIC-12 | WakeIdle | USB 2.0 7.1.7.7 (TWTRSM) | a peripheral drives remote-wake RESUME only after at least 5 ms of IDLE |
+| HSIC-13 | Suspend | HSIC 1.0 Table 3-1 (SUSPEND per USB 2.0), USB 2.0 7.1.7.6 | a peripheral enters suspend only after at least 3 ms of IDLE |
+| HSIC-14 | AuxIdle | Disconnect Supplement 2.1 (steps 1) | AUX stays deasserted until a CONNECT has been signalled on the link |
+| HSIC-15 | AuxWidth | Disconnect Supplement Table 1 (TDISCONNECT) | AUX is asserted for at least 1 ms to signal a disconnect |
+| HSIC-16 | ResetAfterAux | Disconnect Supplement Table 1 (TDISCONNECT_TO_RESET) | the host signals RESET not earlier than 1 ms after the deassertion of AUX |
+| HSIC-17 | Residency | Disconnect Supplement Table 1 (TDISCONNECT_RESIDENCY) | link bring-up (AUX asserted again) is requested not earlier than 5 ms after the deassertion of AUX that ended the disconnect |
+| HSIC-18 | AuxDeassert | Disconnect Supplement Table 1 (TDEASSERT) and 2.2 step 8 | after the peripheral has signalled CONNECT in a reconnect, AUX is deasserted within 3 ms |
+
 ## Link Power Management (L1) rules
 
 `usb::lpm::LpmRule`: the LPM ECN (`USB2_LinkPowerMangement_ECN[final]`) and its errata (`USB2-LPM-Errata-final`, BESL), the Phase-locked SOFs ECN. Limits are the ECN's Table 4-6 unless the text says `defined here`; revisions in `versions.md`.

@@ -22,6 +22,11 @@ Each row has a test that runs the same bus under the revision that accepts it an
 | TM-1 | base: Test_SE0_NAK: the upstream port NAKs any IN token with a good CRC (7.1.20); errata-2000-12-07: must NAK an IN directed to the device (a supported endpoint); optionally any other IN; errata-2002-05-28: the host addresses the device with endpoint zero |
 | TM-2 | base: selectors 06H - 3FH reserved for standard test selectors (Table 9-7); TEST_MODE-selectors-ECN: 06H - 07H are the OTG / embedded host test functions |
 | TM-4 | base: Test_Packet: a gap of at least the minimum inter-packet gap (7.1.18) and at most 125 us; errata-2000-12-07: an upstream facing port keeps at least 8 bit times |
+| HSIC-2 | base: CONNECT: 2 strobe-periods (Table 3-1); HSIC-ECN-2012: a minimum of 2 strobe periods from the peripheral; a host must detect CONNECT seen for a minimum of 1 strobe period |
+| HSIC-6 | base: FSTROBE 239.988 - 240.012 MHz (+-50 ppm, section 4); HSIC-ECN-2012: 239.88 - 240.12 MHz (+-500 ppm: the original values were incorrectly calculated) |
+| HSIC-7 | base: receiver DATA setup 300 ps, hold 300 ps (section 4); HSIC-ECN-2012: receiver setup 365 ps (35 percent of the 1.042 ns budget), hold 300 ps |
+| HSIC-8 | base: keepers disabled 1 strobe-period after non-IDLE and enabled 1 strobe-period after IDLE (3.5); HSIC-ECN-2012: an implementation that cannot do this keeps the keepers always enabled; keeper resistors RK 20 - 50 kohm, RPU-ALT, RPD-ALT |
+| HSIC-14 | base: n/a (no AUX sideband); HSIC-Disconnect-Supplement: AUX deasserted until CONNECT |
 | LPM-2 | base: n/a (no LPM); LPM-ECN: no constraint on the ENDP of the EXT token; LPM-errata-2011-09-28: ENDP of the EXT token is zero |
 | LPM-14 | base: n/a (no LPM); LPM-ECN: TL1HubDrvResume1 50 - 1200 us, HIRD = 50 + 75 n us (4.1); LPM-errata-2011-09-28: TL1HubDrvResume1 75 - 9960 us, HIRD per Table X-X1 (75 - 9950 us) |
 | LPM-19 | base: n/a (no LPM); LPM-ECN: no service-latency bound (the field is HIRD, the resume duration); LPM-errata-2011-09-28: BESL: transactions resume within BESL plus two microframes |

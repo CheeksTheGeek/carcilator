@@ -24,6 +24,8 @@ CONFIGS=(
   "lpm|1|100000|lpm_dev|lpm_dev.sv"
   "tm|2|100000|tm_dev|tm_dev.sv"
   "ehset|7|125000000|ehset_host|ehset_host.sv"
+  "hsic_ns|3|2083|hsic_dev|hsic_dev.sv"
+  "hsic_ms|3|1000000|hsic_dev|hsic_dev.sv"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -87,6 +89,26 @@ RUNS=(
   "ehset|FAIL:TM-10|+EH_PID=263 +FAULT=2|"
   "ehset|FAIL:TM-11|+EH_PID=262 +FAULT=3|"
   "ehset|FAIL:TM-12|+EH_PID=262 +FAULT=4|"
+  "hsic_ns|PASS||connects,packets,replies"
+  "hsic_ns|FAIL:HSIC-1|+FAULT=2|"
+  "hsic_ns|FAIL:HSIC-2|+FAULT=1|"
+  "hsic_ns|FAIL:HSIC-3|+FAULT=3|"
+  "hsic_ns|FAIL:HSIC-4|+HFAULT=4|"
+  "hsic_ns|FAIL:HSIC-5|+FAULT=6|"
+  "hsic_ns|FAIL:HSIC-6|+HFAULT=2|"
+  "hsic_ns|FAIL:HSIC-7|+HFAULT=3|"
+  "hsic_ns|FAIL:HSIC-8|+HFAULT=1|"
+  "hsic_ms|PASS||connects,resets,resumes,dev_resumes,suspends,disconnects"
+  "hsic_ms|FAIL:HSIC-9|+HFAULT=11|"
+  "hsic_ms|FAIL:HSIC-10|+HFAULT=12|"
+  "hsic_ms|FAIL:HSIC-11|+FAULT=4|"
+  "hsic_ms|FAIL:HSIC-12|+FAULT=5|"
+  "hsic_ms|FAIL:HSIC-13|+FAULT=7|"
+  "hsic_ms|FAIL:HSIC-14|+HFAULT=17|"
+  "hsic_ms|FAIL:HSIC-15|+HFAULT=13|"
+  "hsic_ms|FAIL:HSIC-16|+HFAULT=14|"
+  "hsic_ms|FAIL:HSIC-17|+HFAULT=15|"
+  "hsic_ms|FAIL:HSIC-18|+HFAULT=16|"
 )
 
 # the seed sweep: 20 seeds per configuration vary every timed quantity inside its limits (a gate that cannot fail is no gate:
@@ -97,6 +119,7 @@ for ((i=1; i<=SEEDS; i++)); do
   RUNS+=("lpm|PASS|+LPM_WAKE +SEED=$i|entries,exits,dev_exits")
   RUNS+=("tm|PASS|+SEED=$i|requests")
   RUNS+=("ehset|PASS|+SEED=$i|")
+  RUNS+=("hsic_ns|PASS|+SEED=$i|connects,packets")
 done
 
 want=("$@")

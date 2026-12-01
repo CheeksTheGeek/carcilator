@@ -26,6 +26,7 @@ fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         ("UTMI / UTMI+ interface rules", "`usb::UtmiRule`: checked at the pins between link and PHY. Source: UTMI 1.05 (public); UTMI+ additions from the USB3500 datasheet (secondary; the UTMI+ and ULPI specifications were not obtainable).", rows!(usb::UtmiRule)),
         ("Connect timing and suspend current rules", "`usb::connect::ConnRule`: the Connect Timing ECN with its Update, the Suspend Current ECN. Digital events carry the analog quantities (VBUS crossing VSESS_VLD, the current in uA as a step function): defined here.", rows!(usb::connect::ConnRule)),
         ("Test mode and EHSET rules", "`usb::tm::TmRule`: USB 2.0 7.1.20 and 9.4.9 with the errata of 2000-12-07 / 2002-05-28 and the TEST_MODE selector ECN, and the Embedded Hi-speed Host Electrical Test procedure 1.01 (`EHSET_v1.01`).", rows!(usb::tm::TmRule)),
+        ("HSIC rules", "`usb::hsic::HsicRule`: HSIC 1.0 (`High_Speed_Inter-Chip_1_0_final`), its ECN of 2012-05-21 and the Disconnect Supplement (AUX). Pin-level events with picosecond times; the bus states of Table 3-1; durations given as per USB 2.0 are those of USB 2.0 7.1.7.5 - 7.1.7.7.", rows!(usb::hsic::HsicRule)),
         ("Link Power Management (L1) rules", "`usb::lpm::LpmRule`: the LPM ECN (`USB2_LinkPowerMangement_ECN[final]`) and its errata (`USB2-LPM-Errata-final`, BESL), the Phase-locked SOFs ECN. Limits are the ECN's Table 4-6 unless the text says `defined here`; revisions in `versions.md`.", rows!(usb::lpm::LpmRule)),
     ]
 }

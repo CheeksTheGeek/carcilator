@@ -46,6 +46,7 @@ pub fn make(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn TickBench + Sen
         1 => Some(Box::new(LpmBench::new(tick, a))),
         2 => Some(Box::new(TmBench::new(tick, a))),
         7 => Some(Box::new(EhsetBench::new(tick, a))),
+        3 => Some(Box::new(HsicBench::new(tick, a))),
         _ => None,
     }
 }
@@ -529,6 +530,10 @@ pub fn twin(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn FnMut(u32) -> u
             let mut dev = TmDevice::new(tick, fault);
             Some(Box::new(move |w| dev.tick(&TmIn::from_word(w)).to_word()))
         }
+        3 => {
+            let mut dev = crate::hsic_sim::HsicDevice::new(tick, fault);
+            Some(Box::new(move |w| dev.tick(&crate::hsic_sim::HsIn::from_word(w)).to_word()))
+        }
         7 => {
             let mut dev = EhsetHost::new(fault);
             Some(Box::new(move |w| dev.tick(&EhIn::from_word(w)).to_word()))
@@ -550,4 +555,546 @@ pub fn run_twin(bench: &mut dyn TickBench, dev: &mut dyn FnMut(u32) -> u32, tick
     let v = bench.finish();
     let out = if n >= max_ticks { Err(format!("no end after {max_ticks} ticks")) } else { bench.outcome() };
     (v, out)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// HSIC
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+use crate::hsic::{HsicChecker, HsicEv, Side};
+use crate::hsic_sim::{HsOut, HsicDevice, REPLY_BITS};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hp {
+    Pre,
+    Enable,
+    WaitConn,
+    Gap,
+    Packet,
+    WaitReply,
+    // ms scenario
+    Reset,
+    IdleSusp,
+    Resume,
+    IdleWake,
+    WakeK,
+    Idle2,
+    AuxDisc,
+    AuxGap,
+    Reset2,
+    BringUp,
+    WaitConn2,
+    AuxHold,
+    Tail,
+    Done,
+}
+
+/// The host side of an HSIC run against the RTL controller `hsic_dev.sv`. `hsic_ns`: tick = one bit time (2083 ps, exact 6250/3), the
+/// discovery, CONNECT, data packets and keepers; `hsic_ms`: tick = 1 us, the reset / suspend / resume / remote wake / AUX disconnect.
+/// Plusargs: `+HSIC_MS` selects the ms scenario (tick 1 us), `+SEED=n`, `+HFAULT=n` (1 keeper off late, 2 STROBE 3000 ppm slow, 3 DATA
+/// setup 200 ps, 4 DATA rises in IDLE, 11 RESET 9 ms, 12 host resume 19 ms, 13 AUX 0.5 ms, 14 RESET 0.5 ms after AUX, 15 bring-up 2 ms
+/// after AUX, 16 AUX held 4 ms after CONNECT, 17 AUX before CONNECT).
+pub struct HsicBench {
+    chk: HsicChecker,
+    ns: bool,
+    tick: Ps,
+    hf: u64,
+    n: u64,
+    ph: Hp,
+    pc: u64,
+    host: (bool, bool, bool),
+    last_host: (bool, bool, bool),
+    last_dev: (bool, bool, bool),
+    keeper: bool,
+    aux_h: bool,
+    wake: bool,
+    buf: Vec<(Ps, u32, HsicEv)>,
+    seq: u32,
+    bus: (bool, bool),
+    idle_ticks: u64,
+    off_at: Option<u64>,
+    on_at: Option<u64>,
+    dev_connected: bool,
+    dev_seen_connected: bool,
+    prev_susp: bool,
+    prev_rx: bool,
+    dev_pkt_ctx: bool,
+    prev_s_change: bool,
+    dev_tx_seen: bool,
+    pkts: u32,
+    plan: Vec<u64>,
+    gap: u64,
+    rng: periph::Rng,
+    t_ce: Option<Ps>,
+    conn_events: u32,
+    resets: u32,
+    suspends: u32,
+    wakes: u32,
+    replies: u32,
+    pkt_bits: u64,
+    pkt_start: u64,
+    wait_n: u64,
+    aux_off_t: Ps,
+    finished: bool,
+}
+
+impl HsicBench {
+    pub fn new(tick: Ps, a: &dyn Args) -> HsicBench {
+        let ns = tick < 100_000;
+        let hf = a.num("HFAULT").unwrap_or(0);
+        let mut rng = periph::Rng::new(a.num("SEED").unwrap_or(1));
+        let seeded = a.num("SEED").is_some();
+        let plan: Vec<u64> = if ns { (0..3).map(|_| if seeded { 21 + 2 * (rng.next_u64() % 40) } else { 41 }).collect() } else { Vec::new() };
+        let gap = if seeded { 10 + rng.next_u64() % 30 } else { 20 };
+        HsicBench {
+            chk: HsicChecker::new(Rev::LATEST, ns),
+            ns,
+            tick,
+            hf,
+            n: 0,
+            ph: Hp::Pre,
+            pc: 0,
+            host: (true, false, false),
+            last_host: (false, false, false),
+            last_dev: (false, false, false),
+            keeper: false,
+            aux_h: false,
+            wake: false,
+            buf: Vec::new(),
+            seq: 0,
+            bus: (false, false),
+            idle_ticks: 0,
+            off_at: None,
+            on_at: None,
+            dev_connected: false,
+            dev_seen_connected: false,
+            prev_susp: false,
+            prev_rx: false,
+            dev_pkt_ctx: false,
+            prev_s_change: false,
+            dev_tx_seen: false,
+            pkts: 0,
+            plan,
+            gap,
+            rng,
+            t_ce: None,
+            conn_events: 0,
+            resets: 0,
+            suspends: 0,
+            wakes: 0,
+            replies: 0,
+            pkt_bits: 0,
+            pkt_start: 0,
+            wait_n: 0,
+            aux_off_t: 0,
+            finished: false,
+        }
+    }
+
+    /// Time of tick `n` in ps.
+    fn tm(&self, n: u64) -> Ps {
+        if self.ns { n * 6250 / 3 } else { n * self.tick }
+    }
+
+    fn half(&self) -> Ps {
+        if self.ns { 1042 } else { 0 }
+    }
+
+    fn push(&mut self, t: Ps, e: HsicEv) {
+        self.seq += 1;
+        self.buf.push((t, self.seq, e));
+    }
+
+    /// Events for a side's pin change: DATA moves half a bit before the STROBE edge (centred), both at once otherwise.
+    fn drive_ev(&mut self, side: Side, old: (bool, bool, bool), new: (bool, bool, bool), t: Ps, setup: Ps, stretch_ppm: i64, t0: Ps) {
+        if old == new {
+            return;
+        }
+        let st = |x: Ps| t0 + ((x - t0.min(x)) as i128 * (1_000_000 + i128::from(stretch_ppm)) / 1_000_000) as Ps;
+        let (t_s, t_d) = if stretch_ppm != 0 { (st(t), st(t).saturating_sub(setup)) } else { (t, t.saturating_sub(setup)) };
+        if new.0 && old.0 && new.2 != old.2 && setup > 0 {
+            self.push(t_d, HsicEv::Drive { t: t_d, side, oe: true, s: old.1, d: new.2 });
+            if new.1 != old.1 {
+                self.push(t_s, HsicEv::Drive { t: t_s, side, oe: true, s: new.1, d: new.2 });
+            }
+        } else {
+            self.push(t_s, HsicEv::Drive { t: t_s, side, oe: new.0, s: new.1, d: new.2 });
+        }
+    }
+}
+
+impl TickBench for HsicBench {
+    fn tick(&mut self, _now: Ps, b: u32) -> u32 {
+        let out = HsOut::from_word(b);
+        let n = self.n;
+        self.n += 1;
+        let t_now = self.tm(n);
+        let dev_t = self.tm(n.saturating_sub(1));
+        let half = self.half();
+        // the device's registered output of the previous tick
+        let dev = (out.oe, out.s, out.d);
+        let s_changed = dev.1 != self.last_dev.1 || dev.0 != self.last_dev.0;
+        if dev != self.last_dev {
+            let stretch = 0;
+            let ctx = if self.dev_pkt_ctx { half } else { 0 };
+            self.drive_ev(Side::Dev, self.last_dev, dev, dev_t, ctx, stretch, 0);
+            // end of CONNECT: DATA falls as IDLE starts
+            if self.last_dev == (true, false, true) && dev == (true, true, false) {
+                self.t_ce = Some(dev_t);
+                self.conn_events += 1;
+            }
+            if self.last_dev.0 && !dev.0 && self.dev_tx_seen {
+                // the reply is over
+            }
+            self.last_dev = dev;
+        }
+        // a data packet is under way once STROBE changed in two consecutive ticks
+        self.dev_pkt_ctx = s_changed && self.prev_s_change;
+        self.prev_s_change = s_changed;
+        if out.connected && !self.dev_connected {
+            self.dev_seen_connected = true;
+        }
+        self.dev_connected = out.connected;
+        if out.suspended && !self.prev_susp {
+            self.suspends += 1;
+            self.push(dev_t, HsicEv::Suspend { t: dev_t });
+        }
+        self.prev_susp = out.suspended;
+        if self.prev_rx && !out.rx_active {
+            // the controller received a packet end: a reply follows
+        }
+        self.prev_rx = out.rx_active;
+        // keepers (ns): off one bit after the bus left IDLE, on three bits after it returned (a host that cannot do this keeps them on)
+        if let Some(t) = self.off_at {
+            if n >= t && self.keeper {
+                self.keeper = false;
+                self.off_at = None;
+                self.push(t_now, HsicEv::Keeper { t: t_now, on: false });
+            }
+        }
+        if let Some(t) = self.on_at {
+            if n >= t && !self.keeper {
+                self.keeper = true;
+                self.on_at = None;
+                self.push(t_now, HsicEv::Keeper { t: t_now, on: true });
+            }
+        }
+        self.script(n, t_now, out, dev_t);
+        // the resolved bus the controller sees (host drive, else device drive, else the keepers)
+        let hd = self.host;
+        let bus = if hd.0 {
+            (hd.1, hd.2)
+        } else if dev.0 {
+            (dev.1, dev.2)
+        } else if self.keeper {
+            (true, false)
+        } else {
+            self.bus
+        };
+        self.bus = bus;
+        let idle = bus == (true, false);
+        self.idle_ticks = if idle { self.idle_ticks + 1 } else { 0 };
+        if self.ns && self.keeper && !idle && self.off_at.is_none() && self.dev_seen_connected_or_enabled() {
+            self.off_at = Some(n + if self.hf == 1 { 4 } else { 1 });
+        }
+        if self.ns && !self.keeper && self.idle_ticks == 2 && self.on_at.is_none() && self.ph != Hp::Pre {
+            self.on_at = Some(n + 1);
+        }
+        // flush: nothing can still be produced earlier than t_now - 1 tick - half
+        let horizon = t_now.saturating_sub(self.tick + 4_000);
+        self.flush(horizon);
+        let hw = u32::from(self.host.0) | (u32::from(self.host.1) << 1) | (u32::from(self.host.2) << 2) | (u32::from(self.aux_h) << 3) | (u32::from(self.keeper) << 4) | (u32::from(self.bus.0) << 8) | (u32::from(self.bus.1) << 9) | (1 << 10) | (u32::from(self.aux_h) << 11) | (u32::from(self.wake) << 12);
+        hw
+    }
+    fn done(&self) -> bool {
+        self.ph == Hp::Done
+    }
+    fn finish(&mut self) -> Vec<Viol> {
+        self.finished = true;
+        self.flush(Ps::MAX);
+        let end = self.tm(self.n);
+        self.chk.finish(end);
+        self.chk.violations().iter().map(viol).collect()
+    }
+    fn outcome(&self) -> Result<String, String> {
+        let c = &self.chk;
+        if !self.dev_seen_connected {
+            return Err("the controller never connected".into());
+        }
+        if self.ns {
+            Ok(format!("mode=hsic_ns connects={} packets={} replies={} tick_ps={}", c.connects, c.packets, self.replies, self.tick))
+        } else {
+            Ok(format!("mode=hsic_ms connects={} resets={} resumes={} dev_resumes={} suspends={} disconnects={}", c.connects, c.resets, c.resumes, c.dev_resumes, c.suspends, c.disconnects))
+        }
+    }
+}
+
+impl HsicBench {
+    fn dev_seen_connected_or_enabled(&self) -> bool {
+        self.ph != Hp::Pre && self.ph != Hp::Enable
+    }
+
+    fn flush(&mut self, horizon: Ps) {
+        let mut ready: Vec<(Ps, u32, HsicEv)> = Vec::new();
+        let mut keep: Vec<(Ps, u32, HsicEv)> = Vec::new();
+        for e in self.buf.drain(..) {
+            if e.0 <= horizon { ready.push(e) } else { keep.push(e) }
+        }
+        self.buf = keep;
+        ready.sort_by_key(|e| (e.0, e.1));
+        for (_, _, e) in ready {
+            if std::env::var_os("HSIC_EV").is_some() {
+                eprintln!("EV {e:?}");
+            }
+            self.chk.ev(&e);
+        }
+    }
+
+    fn set_host(&mut self, t: Ps, new: (bool, bool, bool), setup: Ps, ppm: i64, t0: Ps) {
+        let old = self.last_host;
+        self.drive_ev(Side::Host, old, new, t, setup, ppm, t0);
+        self.last_host = new;
+        self.host = new;
+    }
+
+    fn script(&mut self, n: u64, t: Ps, out: HsOut, dev_t: Ps) {
+        let half = self.half();
+        self.pc += 1;
+        let _ = dev_t;
+        match self.ph {
+            Hp::Pre => {
+                if self.pc == 1 {
+                    self.set_host(t, (false, false, false), 0, 0, 0);
+                    if self.hf == 17 {
+                        self.aux_h = true;
+                        self.push(t, HsicEv::Aux { t, side: Side::Host, level: true });
+                    }
+                }
+                let pre = if self.hf == 17 { 1_500 } else if self.ns { 20 } else { 100 };
+                if self.pc >= pre {
+                    if self.aux_h {
+                        self.aux_h = false;
+                        self.push(t, HsicEv::Aux { t, side: Side::Host, level: false });
+                    }
+                    self.set_host(t, (true, true, false), 0, 0, 0);
+                    self.ph = Hp::Enable;
+                    self.pc = 0;
+                }
+            }
+            Hp::Enable => {
+                let len = if self.ns { 6 } else { 5 };
+                if self.pc >= len {
+                    self.set_host(t, (false, true, false), 0, 0, 0);
+                    self.keeper = true;
+                    self.push(t, HsicEv::Keeper { t, on: true });
+                    self.ph = Hp::WaitConn;
+                    self.pc = 0;
+                }
+            }
+            Hp::WaitConn => {
+                if out.connected && self.pc > 4 {
+                    self.ph = if self.ns { Hp::Gap } else { Hp::Reset };
+                    self.pc = 0;
+                } else if self.pc > 2_000 {
+                    self.ph = Hp::Done;
+                }
+            }
+            Hp::Gap => {
+                if self.pc >= self.gap {
+                    self.ph = Hp::Packet;
+                    self.pc = 0;
+                    self.pkt_bits = self.plan.get(self.pkts as usize).copied().unwrap_or(41);
+                    self.pkt_start = n;
+                    self.dev_tx_seen = false;
+                }
+            }
+            Hp::Packet => {
+                // tick pc-1 = 0: the start edge; bit j at tick j; then IDLE for 5 ticks
+                let j = self.pc - 1;
+                let bits = self.pkt_bits;
+                let t0 = self.tm(self.pkt_start);
+                let (ppm, setup) = (if self.hf == 2 { 3000 } else { 0 }, if self.hf == 3 { 200 } else { half });
+                if j == 0 && self.hf == 4 {
+                    // DATA rises while STROBE is high, then the start follows
+                    self.set_host(t, (true, true, true), 0, 0, 0);
+                } else if j == 0 {
+                    self.set_host(t, (true, false, false), 0, 0, 0);
+                } else if j <= bits {
+                    let v = (true, j % 2 == 1, HsicDevice::pattern(j));
+                    self.set_host(t, v, setup, ppm, t0);
+                } else if j <= bits + 5 {
+                    let v = (true, true, false);
+                    self.set_host(t, v, setup, ppm, t0);
+                } else {
+                    self.set_host(t, (false, true, false), 0, 0, 0);
+                    self.ph = Hp::WaitReply;
+                    self.pc = 0;
+                    self.wait_n = 0;
+                }
+            }
+            Hp::WaitReply => {
+                if out.oe {
+                    self.dev_tx_seen = true;
+                }
+                self.wait_n += 1;
+                let replied = self.dev_tx_seen && !out.oe;
+                if replied || self.wait_n > 400 {
+                    if replied {
+                        self.replies += 1;
+                    }
+                    self.pkts += 1;
+                    self.ph = if self.pkts >= 3 || self.wait_n > 400 { Hp::Tail } else { Hp::Gap };
+                    self.pc = 0;
+                    let _ = REPLY_BITS;
+                    self.gap = 20 + self.rng.next_u64() % 30;
+                }
+            }
+            Hp::Tail => {
+                if self.pc >= 60 {
+                    self.ph = Hp::Done;
+                }
+            }
+            // ---- the ms scenario (tick 1 us) ----
+            Hp::Reset => {
+                let len = if self.hf == 11 { 9_000 } else { 10_000 };
+                if self.pc == 1 {
+                    self.set_host(t, (true, false, false), 0, 0, 0);
+                    self.resets += 1;
+                }
+                if self.pc > len {
+                    self.set_host(t, (true, true, false), 0, 0, 0);
+                    self.ph = Hp::IdleSusp;
+                    self.pc = 0;
+                }
+            }
+            Hp::IdleSusp => {
+                if self.pc == 6 {
+                    self.set_host(t, (false, true, false), 0, 0, 0);
+                }
+                if self.pc >= 4_500 {
+                    self.ph = Hp::Resume;
+                    self.pc = 0;
+                }
+            }
+            Hp::Resume => {
+                let len = if self.hf == 12 { 19_000 } else { 20_000 };
+                if self.pc == 1 {
+                    self.set_host(t, (true, false, true), 0, 0, 0);
+                }
+                if self.pc > len {
+                    self.set_host(t, (true, true, false), 0, 0, 0);
+                    self.ph = Hp::IdleWake;
+                    self.pc = 0;
+                }
+            }
+            Hp::IdleWake => {
+                if self.pc == 6 {
+                    self.set_host(t, (false, true, false), 0, 0, 0);
+                }
+                if self.pc >= 4_200 {
+                    self.wake = true;
+                }
+                if self.wake && out.oe && !out.s && out.d {
+                    self.wake = false;
+                    self.wakes += 1;
+                    self.ph = Hp::WakeK;
+                    self.pc = 0;
+                }
+                if self.pc > 9_000 {
+                    self.ph = Hp::Idle2;
+                    self.pc = 0;
+                }
+            }
+            Hp::WakeK => {
+                // the host takes over 2 ms into the device's K and drives 20 ms
+                if self.pc == 2_000 {
+                    self.set_host(t, (true, false, true), 0, 0, 0);
+                }
+                if self.pc == 22_000 {
+                    self.set_host(t, (true, true, false), 0, 0, 0);
+                }
+                if self.pc == 22_006 {
+                    self.set_host(t, (false, true, false), 0, 0, 0);
+                    self.ph = Hp::Idle2;
+                    self.pc = 0;
+                }
+            }
+            Hp::Idle2 => {
+                if self.pc >= 1_000 {
+                    self.ph = Hp::AuxDisc;
+                    self.pc = 0;
+                }
+            }
+            Hp::AuxDisc => {
+                let len = if self.hf == 13 { 500 } else { 1_500 };
+                if self.pc == 1 {
+                    self.aux_h = true;
+                    self.push(t, HsicEv::Aux { t, side: Side::Host, level: true });
+                }
+                if self.pc > len {
+                    self.aux_h = false;
+                    self.aux_off_t = t;
+                    self.push(t, HsicEv::Aux { t, side: Side::Host, level: false });
+                    self.ph = Hp::AuxGap;
+                    self.pc = 0;
+                }
+            }
+            Hp::AuxGap => {
+                let gap = if self.hf == 14 { 500 } else { 1_500 };
+                if self.hf == 15 {
+                    // no RESET: the bring-up comes 2 ms after the AUX that ended the disconnect
+                    if self.pc >= 2_000 {
+                        self.ph = Hp::BringUp;
+                        self.pc = 0;
+                    }
+                } else if self.pc >= gap {
+                    self.ph = Hp::Reset2;
+                    self.pc = 0;
+                }
+            }
+            Hp::Reset2 => {
+                if self.pc == 1 {
+                    self.set_host(t, (true, false, false), 0, 0, 0);
+                    self.resets += 1;
+                }
+                // RESET lasts 10 ms; the bring-up follows at least 5 ms after the AUX that ended the disconnect
+                if self.pc > 10_000 {
+                    self.set_host(t, (true, true, false), 0, 0, 0);
+                    self.ph = Hp::BringUp;
+                    self.pc = 0;
+                }
+            }
+            Hp::BringUp => {
+                if self.pc == 1 {
+                    self.aux_h = true;
+                    self.push(t, HsicEv::Aux { t, side: Side::Host, level: true });
+                    self.set_host(t, (true, true, false), 0, 0, 0);
+                    self.t_ce = None;
+                }
+                if self.pc == 6 {
+                    self.set_host(t, (false, true, false), 0, 0, 0);
+                    self.ph = Hp::WaitConn2;
+                    self.pc = 0;
+                }
+            }
+            Hp::WaitConn2 => {
+                if let Some(ce) = self.t_ce {
+                    let hold = if self.hf == 16 { 4_000 } else { 1_000 } * 1_000_000;
+                    self.ph = Hp::AuxHold;
+                    self.aux_off_t = ce + hold;
+                } else if self.pc > 3_000 {
+                    self.ph = Hp::Done;
+                }
+            }
+            Hp::AuxHold => {
+                if t >= self.aux_off_t {
+                    self.aux_h = false;
+                    self.push(t, HsicEv::Aux { t, side: Side::Host, level: false });
+                    self.ph = Hp::Tail;
+                    self.pc = 0;
+                }
+            }
+            Hp::Done => {}
+        }
+    }
 }

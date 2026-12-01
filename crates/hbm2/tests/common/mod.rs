@@ -704,6 +704,27 @@ impl Harness {
         out
     }
 
+    /// Like `wsp_dr` for registers of any length: `data` (LSB first) is shifted in, the bits shifted out are returned.
+    pub fn wsp_dr_bits(&mut self, per: u64, capture: bool, data: &[bool], update: bool) -> Vec<bool> {
+        let mut t = self.wsp_t.max(self.next_rise());
+        if capture {
+            self.wsp_cycle(t, per, WspCtl { cap: true, ..Default::default() });
+            t += per;
+        }
+        let mut out = Vec::new();
+        for &wsi in data {
+            out.push(self.last_out.wso.level() == Some(true));
+            self.wsp_cycle(t, per, WspCtl { shift: true, wsi, ..Default::default() });
+            t += per;
+        }
+        if update {
+            self.wsp_cycle(t, per, WspCtl { upd: true, ..Default::default() });
+            t += per;
+        }
+        self.wsp_t = t;
+        out
+    }
+
     pub fn wsp_bits_to_u128(bits: &[bool]) -> u128 {
         bits.iter().take(128).enumerate().fold(0u128, |a, (i, b)| a | (*b as u128) << i)
     }

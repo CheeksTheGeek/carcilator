@@ -140,10 +140,14 @@ impl Wsp {
     }
 
     /// WDR length of an instruction (Table 84; vendor specific ones are defined here).
+    pub fn has_r6(&self) -> bool {
+        self.has_r6
+    }
+
     pub fn wdr_len(&self, instr: u8) -> usize {
         match instr {
             op::BYPASS | op::HBM_RESET | op::CHANNEL_ID => 1,
-            op::EXTEST_RX | op::EXTEST_TX => {
+            op::EXTEST_RX | op::EXTEST_TX | op::INTEST_RX | op::INTEST_TX => {
                 if self.has_r6 { 217 } else { 215 }
             }
             op::DWORD_MISR => 320,
@@ -313,6 +317,10 @@ impl Channel {
         }
         if instr != op::CHANNEL_ID {
             self.wsp.channel_id_on = false;
+            self.tr.chan_id = false;
+        }
+        if !(instr == op::EXTEST_TX && self.wsp.extest_on) {
+            self.tr.tx_vec = None;
         }
         // HBM_RESET without a WDR: the instruction itself holds the reset (we model the WDR form)
         if instr != op::HBM_RESET && self.wsp.hbm_reset_bit {
@@ -323,6 +331,10 @@ impl Channel {
 
     fn wdr_capture(&mut self, instr: u8, p: &PinsIn) {
         let len = self.wsp.wdr_len(instr);
+        if let Some(b) = self.capture_ext(instr, p) {
+            self.wsp.wdr = Wdr { bits: b };
+            return;
+        }
         let v: u128 = match instr {
             op::DEVICE_ID => self.device_id(),
             op::TEMPERATURE => (self.temp_c.clamp(0, 127) as u128) & 0x7f,
@@ -330,32 +342,12 @@ impl Channel {
             op::MODE_REGISTER_DUMP_SET_UNUSED => self.mr.v.iter().enumerate().fold(0u128, |a, (i, m)| a | (*m as u128) << (8 * i)),
             op::SOFT_LANE_REPAIR | op::HARD_LANE_REPAIR => self.remap.regs.to_wdr(),
             op::MISR_MASK => self.wsp.misr_mask,
-            op::EXTEST_RX => self.boundary_capture(p),
             _ => {
                 // BYPASS: capture has no effect; other registers keep their state (MISR read-back: the preset pattern)
                 return;
             }
         };
         self.wsp.wdr = Wdr::from_u128(v, len);
-    }
-
-    /// EXTEST_RX capture: the sampled input levels (chain order defined here: R, C, CKE, RR, RC, DQ, DM, DBI, PAR, RD, WDQS_t, WDQS_c).
-    fn boundary_capture(&self, p: &PinsIn) -> u128 {
-        let mut v = 0u128;
-        let mut sh = 0u32;
-        let mut put = |b: &Bits, n: u32| {
-            if sh < 128 {
-                v |= (b.val & ((1u128 << n) - 1)) << sh;
-            }
-            sh += n;
-        };
-        put(&p.r, 7);
-        put(&p.c, 9);
-        put(&p.cke, 1);
-        put(&p.rr, 1);
-        put(&p.rc, 1);
-        // the chain is longer than 128 bits: the first 128 bits (control pins first) are modelled
-        v
     }
 
     fn mr_dump_value(&mut self) -> u128 {
@@ -402,7 +394,11 @@ impl Channel {
             op::HARD_LANE_REPAIR => self.apply_action(Action::HardLane(LaneRepair::from_wdr(v))),
             op::MISR_MASK => self.wsp.misr_mask = v & (u128::MAX >> (128 - 72)),
             op::AWORD_MISR_CONFIG => self.wsp.aword_cfg = v as u8,
-            op::CHANNEL_ID => self.wsp.channel_id_on = v & 1 == 1,
+            op::CHANNEL_ID => {
+                self.wsp.channel_id_on = v & 1 == 1;
+                self.update_ext(instr);
+            }
+            op::EXTEST_TX | op::INTEST_RX | op::MBIST | op::SOFT_REPAIR | op::HARD_REPAIR => self.update_ext(instr),
             op::HBM_RESET => {
                 let bit = v & 1 == 1;
                 self.wsp.hbm_reset_bit = bit;

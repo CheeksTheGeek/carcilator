@@ -17,7 +17,8 @@ module tb;
   parameter int INIT3_PS = 2000000;
   parameter int REF_EVERY = 0;
   parameter int MAXPS = 2000000000;
-  parameter int PORT = 0;                 // 1: the IEEE 1500 port is driven during tINIT3 (temperature, device id, soft lane repair read-back and the repaired lanes in use)
+  parameter int PORT = 0; // 3: + EXTEST_RX / EXTEST_TX, CHANNEL_ID, MBIST, INTEST_TX of JESD235D 13.2.3 (expected values from Table 86 / 96)
+  parameter int PORT_UNUSED = 0;                 // 1: the IEEE 1500 port is driven during tINIT3 (temperature, device id, soft lane repair read-back and the repaired lanes in use)
   parameter int HP = 100000;              // WRCK half period (ps)
   parameter int TEMPC = 60;               // case temperature: 56..85 C is the nominal refresh interval (Table 38)
 
@@ -26,6 +27,8 @@ module tb;
   wire [8:0] c_l, c;
   wire rr_l, rc_l;
   wire [127:0] dq, dq_o;
+  logic [127:0] bs_dq = 128'bz;            // EXTEST_RX: the testbench drives the data nets while the device is High-Z
+  assign dq = bs_dq;
   wire [15:0] dm, dbi, dm_o, dbi_o, byte_oe;
   wire [3:0] par, wdqs_t, wdqs_c, derr, rdqs_t, rdqs_c;
   wire [7:0] rd;
@@ -151,6 +154,68 @@ module tb;
     n_port = n_port + 1;
     if (!ok) begin n_port_err = n_port_err + 1; $display("HBM2 PORT CHECK FAILED: %0d at %0t (rv %h)", tag, $time, rvv); end
   endtask
+
+  // ---- the remaining instructions (PORT = 3): the expected values come from Table 86 (boundary scan positions), Table 96 (CHANNEL_ID) and Table 91 (MBIST register, defined here)
+  logic [255:0] rw;
+  int n_ext = 0;
+  localparam int N_EXT = 10;
+  task automatic wdr_xferw(input int len, input logic [255:0] wv, input bit cap, input bit upd, output logic [255:0] rv);
+    logic d, o;
+    rv = '0;
+    if (cap) begin cyc(0, 1, 0, 0, 0, o); rv[0] = o; end
+    for (int k = 1; k <= len; k++) begin cyc(0, 0, 1, 0, wv[k - 1], o); if (cap && k < len) rv[k] = o; end
+    if (upd) cyc(0, 0, 0, 1, 0, d);
+  endtask
+  task automatic xchk(input bit ok, input string what);
+    n_ext = n_ext + 1;
+    if (!ok) begin n_port_err = n_port_err + 1; $display("HBM2 PORT CHECK FAILED: %s at %0t (rw %h)", what, $time, rw); end
+  endtask
+  task automatic port_ext();
+    logic [255:0] w, d;
+    // EXTEST_RX (Table 86): DQ0 = bit 1, DQ31 = bit 46, DWORD1 DQ32 = bit 49; every functional pin High-Z
+    bs_dq = 128'h0;
+    bs_dq[0] = 1'b1; bs_dq[31] = 1'b1; bs_dq[32] = 1'b1;
+    wir_load({4'hf, 8'h01});
+    #1000;
+    xchk(aerr === 1'bz && derr === 4'bz && temp === 3'bz && rdqs_t === 4'bz && cattrip === 1'bz, "EXTEST_RX: every functional pin High-Z");
+    wdr_xferw(215, 256'h0, 1, 0, rw);
+    xchk(rw[1] == 1 && rw[46] == 1 && rw[49] == 1 && rw[2] == 0 && rw[47] == 0 && rw[48] == 0, "EXTEST_RX capture of DQ0 / DQ31 / DQ32");
+    bs_dq = 128'bz;
+    // EXTEST_TX: the pins stay High-Z until the update, which applies the shifted vector (DM0 = bit 0, DQ0 = bit 1, DQ31 = bit 46, AERR = bit 115)
+    wir_load({4'hf, 8'h02});
+    w = '0; w[0] = 1; w[1] = 1; w[46] = 1; w[115] = 1;
+    wdr_xferw(215, w, 0, 0, rw);
+    #1000;
+    xchk(dq[0] === 1'bz && aerr === 1'bz, "EXTEST_TX: no output before the update");
+    wdr_xferw(215, w, 0, 1, rw);
+    #1000;
+    xchk(dq[0] === 1'b1 && dq[1] === 1'b0 && dq[31] === 1'b1 && dm[0] === 1'b1 && dm[1] === 1'b0, "EXTEST_TX drives DQ0 / DQ31 / DM0 at the update");
+    xchk(aerr === 1'b1, "EXTEST_TX drives AERR");
+    wir_load({4'hf, 8'h00});
+    #1000;
+    xchk(dq === 128'bz, "BYPASS releases the EXTEST_TX pins");
+    // CHANNEL_ID (Table 96): ENABLE = 1 drives every TX IO high
+    wir_load({4'hf, 8'h0b});
+    wdr_xferw(1, 256'd1, 0, 1, rw);
+    #1000;
+    xchk(dq === {128{1'b1}} && par === 4'hf, "CHANNEL_ID drives every TX IO high");
+    wir_load({4'hf, 8'h00});
+    #1000;
+    xchk(dq === 128'bz, "CHANNEL_ID off");
+    // MBIST (Table 91, vendor register, defined here: 32 bits, START bit 0 W, DONE bit 1 R, FAIL bit 2 R, scratch 31:3 R/W)
+    wir_load({4'hf, 8'h06});
+    wdr_xferw(32, 256'(32'h0000_5679), 0, 1, d);
+    wdr_xferw(32, 256'h0, 1, 0, rw);
+    xchk(rw[2:0] == 3'b010 && rw[31:3] == 29'h0000_0acf, "MBIST done, scratch bits kept");
+    // HARD_REPAIR / SOFT_REPAIR (Tables 92 / 93): START initiates the repair (vendor registers)
+    wir_load({4'hf, 8'h08}); wdr_xferw(32, 256'd33, 0, 1, d);
+    wir_load({4'hf, 8'h07}); wdr_xferw(32, 256'd129, 0, 1, d);
+    // INTEST_TX (Table 88): captures the values at the outputs in Table 86 order: RDQS_c of DWORD 0 (bit 30) is driven HIGH, RDQS_t (bit 29) LOW, DERR0 (bit 41) LOW
+    wir_load({4'hf, 8'h04});
+    wdr_xferw(215, 256'h0, 1, 0, rw);
+    xchk(rw[30] == 1 && rw[29] == 0 && rw[41] == 0, "INTEST_TX captures the output values");
+    wir_load({4'hf, 8'h00});
+  endtask
   localparam logic [71:0] REP_NONE = 72'hffffffffffffffffff;
   // DWORD0 byte 0 = 4 (DQ3 broken), AWORD_RA = 2 (R2), AWORD_CA = 3 (C3), everything else F (Table 103: DWORD3 [71:56], DWORD2 [55:40], RA [39:36], CA [35:32], DWORD1 [31:16], DWORD0 [15:0])
   localparam logic [71:0] REP_SET = {16'hffff, 16'hffff, 4'h2, 4'h3, 16'hffff, 16'hfff4};
@@ -195,6 +260,7 @@ module tb;
       pchk(rvv[71:0] == REP_SET, 5);
       #1100000;
       wir_load({4'hf, 8'h00});
+      if (PORT == 3) port_ext();
     end
   end
 
@@ -205,7 +271,7 @@ module tb;
   initial begin
     wait (done == 1);
     #1000;
-    if (n_mism == 0 && n_conf == 0 && n_port_err == 0 && (PORT == 0 || n_port == 5))
+    if (n_mism == 0 && n_conf == 0 && n_port_err == 0 && (PORT == 0 || (n_port == 5 && (PORT != 3 || n_ext == N_EXT))))
       $display("HBM2: PASS (%0d port checks, %0d bytes checked, %0d writes, %0d reads, %0d ACT, %0d REF, %0d REFSB, %0d power-downs, %0d self refreshes, %0d MRS)",
                n_port, n_chk, n_wr, n_rd, n_act, n_ref, n_refsb, n_pd, n_sr, n_mrs);
     else

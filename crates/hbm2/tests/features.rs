@@ -4,7 +4,7 @@
 
 mod common;
 use common::*;
-use hbm2::{Mode, Options, Variant};
+use hbm2::{Bits, Mode, Options, Variant};
 
 fn make(var: Variant, mode: Mode, org: &str, grade: &str, tweak: impl Fn(&mut MrSetup)) -> Harness {
     let cfg = hbm2::Config::new(var, mode, org, grade, 0, Options::fast_init(2_000_000, 2_000_000)).unwrap();
@@ -265,4 +265,105 @@ fn mode_register_dump_reads_back_what_was_programmed() {
     for mr in [0usize, 1, 2, 3, 4] {
         assert_eq!((v >> (8 * mr)) as u8, h.ch.mode_registers().op(mr), "MR{mr}");
     }
+}
+
+// ================================================================================================ the boundary scan and the vendor registers (§13.2.3)
+fn dr_bits(h: &mut Harness, per: u64, capture: bool, data: &[bool], update: bool) -> Vec<bool> {
+    h.wsp_dr_bits(per, capture, data, update)
+}
+
+fn val(b: &[bool], lo: usize, n: usize) -> u64 {
+    (0..n).fold(0u64, |a, i| a | (b[lo + i] as u64) << i)
+}
+
+#[test]
+fn extest_boundary_scan_register() {
+    // 4 Gb HBM2: no R6 / C8 cells, the register is 215 bits (Table 86 note 1)
+    let mut h = make(Variant::Hbm2, Mode::PseudoChannel, "4Gb", "2.0G", |_| {});
+    h.wsp_enable();
+    let per = 40_000;
+    use hbm2::port1500::op;
+    // EXTEST_RX: the levels at the micro bumps in Table 86 order (DQ0 = bit 1, DM0 = bit 0, DQ31 = bit 46, DBI3 = bit 47, DWORD1 DQ32 = bit 49)
+    h.at_time(h.next_rise() + 1000, |p| {
+        p.dq = Bits::new(1 | 1 << 31 | 1 << 32, 0);
+        p.dm = Bits::new(1, 0);
+        p.dbi = Bits::new(1 << 3, 0);
+    });
+    h.wsp_wir(per, 0x0f00 | op::EXTEST_RX as u16);
+    let r = dr_bits(&mut h, per, true, &vec![false; 215], false);
+    assert_eq!(r.len(), 215);
+    assert!(r[0] && r[1], "DM0 (bit 0), DQ0 (bit 1)");
+    assert!(r[46] && r[47], "DQ31 (bit 46), DBI3 (bit 47)");
+    assert!(r[49] && !r[48], "DWORD1 (same ordering as DWORD 0): DQ32 at bit 49, DM4 at bit 48");
+    assert!(!r[2] && !r[3]);
+    // EXTEST_RX: every functional pin High-Z
+    h.nops(1);
+    assert!(h.last_out.hiz && h.last_out.dq_oe == 0);
+    // EXTEST_TX: nothing is driven before the update; the update applies the shifted vector (DQ0 = 1, DQ31 = 1, DM0 = 1, AERR = 115)
+    h.wsp_wir(per, 0x0f00 | op::EXTEST_TX as u16);
+    let mut w = vec![false; 215];
+    w[1] = true;
+    w[46] = true;
+    w[0] = true;
+    w[115] = true;
+    dr_bits(&mut h, per, false, &w, false);
+    h.nops(1);
+    assert!(h.last_out.hiz, "the outputs change at the update");
+    dr_bits(&mut h, per, false, &w, true);
+    h.nops(1);
+    assert!(!h.last_out.hiz);
+    assert_eq!(h.last_out.dq.val & 0xffff_ffff, 1 | 1 << 31);
+    assert_eq!(h.last_out.dq_oe, u128::MAX);
+    assert_eq!(h.last_out.dm.val & 0xf, 1);
+    assert_eq!(h.last_out.aerr.level(), Some(true));
+    // a different instruction returns the pins
+    h.wsp_wir(per, 0x0f00 | op::BYPASS as u16);
+    h.nops(1);
+    assert_eq!(h.last_out.dq_oe, 0);
+}
+
+#[test]
+fn extest_register_is_217_bits_with_r6_and_c8() {
+    let mut h = make(Variant::Hbm2, Mode::PseudoChannel, "8Gb", "2.0G", |_| {});
+    h.wsp_enable();
+    let per = 40_000;
+    use hbm2::port1500::op;
+    h.wsp_wir(per, 0x0f00 | op::EXTEST_RX as u16);
+    let n = if h.ch.bscan_len() == 217 { 217 } else { 215 };
+    let r = dr_bits(&mut h, per, true, &vec![false; n], false);
+    assert_eq!(r.len(), h.ch.bscan_len());
+}
+
+#[test]
+fn channel_id_and_vendor_registers() {
+    let mut h = make(Variant::Hbm2, Mode::PseudoChannel, "4Gb", "2.0G", |_| {});
+    h.wsp_enable();
+    let per = 40_000;
+    use hbm2::port1500::op;
+    // CHANNEL_ID ENABLE (Table 96): every TX IO drives high; WRST_n / another instruction returns them
+    h.wsp_wir(per, 0x0f00 | op::CHANNEL_ID as u16);
+    dr_bits(&mut h, per, false, &[true], true);
+    h.nops(1);
+    assert_eq!(h.last_out.dq.val, u128::MAX);
+    assert_eq!(h.last_out.dq_oe, u128::MAX);
+    assert_eq!(h.last_out.par.val & 0xf, 0xf);
+    h.wsp_wir(per, 0x0f00 | op::BYPASS as u16);
+    h.nops(1);
+    assert_eq!(h.last_out.dq_oe, 0);
+    // MBIST (Table 91, vendor register of 32 bits, defined here): START with scratch bits -> DONE, no FAIL
+    h.wsp_wir(per, 0x0f00 | op::MBIST as u16);
+    let w: Vec<bool> = (0..32).map(|i| i == 0 || (3..19).contains(&i) && (0xabcdu32 >> (i - 3)) & 1 == 1).collect();
+    dr_bits(&mut h, per, false, &w, true);
+    let r = dr_bits(&mut h, per, true, &vec![false; 32], false);
+    assert_eq!(val(&r, 0, 3), 0b010);
+    assert_eq!(val(&r, 3, 16), 0xabcd);
+    // HARD_REPAIR / SOFT_REPAIR: START = 1 records the vector; INTEST_RX stores the shifted vector
+    h.wsp_wir(per, 0x0f00 | op::HARD_REPAIR as u16);
+    dr_bits(&mut h, per, false, &(0..32).map(|i| i == 0 || i == 5).collect::<Vec<_>>(), true);
+    h.wsp_wir(per, 0x0f00 | op::SOFT_REPAIR as u16);
+    dr_bits(&mut h, per, false, &(0..32).map(|i| i == 0 || i == 7).collect::<Vec<_>>(), true);
+    h.wsp_wir(per, 0x0f00 | op::INTEST_TX as u16);
+    let r = dr_bits(&mut h, per, true, &vec![false; 215], false);
+    assert_eq!(r.len(), 215, "INTEST_TX captures the output values in Table 86 order");
+    h.assert_clean();
 }

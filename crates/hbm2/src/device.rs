@@ -365,6 +365,7 @@ pub struct Channel {
     pub(crate) cattrip_sticky: bool,
     pub(crate) remap: Remap,
     pub(crate) lane_hard: LaneRepair,
+    pub(crate) tr: crate::testregs::TestRegs,
     pub(crate) wsp: Wsp,
     pub(crate) out_cache: PinsOut,
     /// A violation was reported since the start of the current command (its data becomes X).
@@ -469,6 +470,7 @@ impl Channel {
             cattrip_sticky: false,
             remap: Remap::default(),
             lane_hard: LaneRepair::default(),
+            tr: crate::testregs::TestRegs::default(),
             wsp,
             out_cache: PinsOut::default(),
             cur_taint: false,

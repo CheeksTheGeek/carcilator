@@ -133,6 +133,8 @@ pub struct PinsOut {
     pub rdqs_t: Bits,
     pub rdqs_c: Bits,
     pub rdqs_oe: bool,
+    /// Every functional pin is High-Z, the output-only ones included (EXTEST_RX, §13.2.3.2).
+    pub hiz: bool,
     /// DQ parity error per DWORD, command/address parity error (driven LOW at reset).
     pub derr: Bits,
     pub aerr: Bits,

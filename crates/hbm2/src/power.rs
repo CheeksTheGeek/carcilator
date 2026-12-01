@@ -66,6 +66,7 @@ impl Channel {
         if self.life != Life::Reset {
             self.life = Life::Reset;
             self.reset_state();
+            self.tr.reset_by_resetn();
         }
     }
 

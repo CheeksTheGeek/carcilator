@@ -69,7 +69,15 @@ impl Channel {
         self.watch_wdqs(p);
         self.watch_clock(p);
         self.prev = Some(*p);
-        self.assemble_outputs()
+        let o = self.assemble_outputs();
+        if let Some(mut x) = self.bscan_outputs() {
+            x.wso = o.wso;
+            return x;
+        }
+        if self.tr.chan_id {
+            return PinsOut { wso: o.wso, ..self.chan_id_outputs() };
+        }
+        o
     }
 
     fn cmd_checks_active(&self) -> bool {
@@ -475,7 +483,7 @@ impl Channel {
     }
 
     /// Build the PinsOut of this instant.
-    fn assemble_outputs(&mut self) -> PinsOut {
+    pub(crate) fn assemble_outputs(&mut self) -> PinsOut {
         let mut o = self.read_pins_out();
         o.derr = Bits::known(self.derr_level as u128);
         o.aerr = Bits::bit(self.aerr_level);

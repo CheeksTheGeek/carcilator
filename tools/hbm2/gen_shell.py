@@ -41,8 +41,8 @@ module hbm2_core #(
   input wrck, input wrst_n, input wsi, input select_wir, input capture_wr, input shift_wr, input update_wr, input [7:0] temp_c,
   output [127:0] dq_v, output [127:0] dq_x, output [127:0] dq_oe,
   // dm_w / dbi_w = {{oe[15:0], unk[15:0], val[15:0]}} (16 bits apart), misc0 = {{rd_oe[7:0], rd_unk[7:0], rd_val[7:0], par_oe[3:0], par_unk[3:0], par_val[3:0]}},
-  // misc1 = {{rdqs_oe, wso, cattrip, temp[2:0], aerr, derr[3:0], rdqs_c[3:0], rdqs_t[3:0]}}
-  output [47:0] dm_w, output [47:0] dbi_w, output [35:0] misc0, output [18:0] misc1
+  // misc1 = {{hiz, rdqs_oe, wso, cattrip, temp[2:0], aerr, derr[3:0], rdqs_c[3:0], rdqs_t[3:0]}}
+  output [47:0] dm_w, output [47:0] dbi_w, output [35:0] misc0, output [19:0] misc1
 );
 endmodule
 
@@ -60,7 +60,7 @@ module {a.name} #(
   wire [127:0] dq_v, dq_x, dq_oe;
   wire [47:0] dm_w, dbi_w;
   wire [35:0] misc0;
-  wire [18:0] misc1;
+  wire [19:0] misc1;
   hbm2_core #(.VARIANT(VARIANT), .PCMODE(PCMODE), .ORG_IDX(ORG_IDX), .GRADE_X10(GRADE_X10), .TCK_PS(TCK_PS), .CHANNEL(CHANNEL),
     .TIME_UNIT_FS(TIME_UNIT_FS), .FAST_RESET_PS(FAST_RESET_PS), .FAST_TINIT3_PS(FAST_TINIT3_PS), .OVERRIDES(OVERRIDES)) core (
     .ck_t(CK_t), .ck_c(CK_c), .cke(CKE), .reset_n(RESET_n), .r(R), .c(C), .rr(RR), .rc(RC), .dq(DQ), .dm(DM), .dbi(DBI), .par(PAR), .rd(RD),
@@ -80,12 +80,12 @@ module {a.name} #(
   generate for (genvar k = 0; k < 8; k = k + 1) begin : g_rd
     assign RD[k] = misc0[28 + k] ? (misc0[20 + k] ? 1'bx : misc0[12 + k]) : 1'bz;
   end endgenerate
-  assign RDQS_t = misc1[18] ? misc1[3:0] : 4'bz;
-  assign RDQS_c = misc1[18] ? misc1[7:4] : 4'bz;
-  assign DERR = misc1[11:8];
-  assign AERR = misc1[12];
-  assign TEMP = misc1[15:13];
-  assign CATTRIP = misc1[16];
+  assign RDQS_t = (misc1[18] && !misc1[19]) ? misc1[3:0] : 4'bz;
+  assign RDQS_c = (misc1[18] && !misc1[19]) ? misc1[7:4] : 4'bz;
+  assign DERR = misc1[19] ? 4'bz : misc1[11:8];
+  assign AERR = misc1[19] ? 1'bz : misc1[12];
+  assign TEMP = misc1[19] ? 3'bz : misc1[15:13];
+  assign CATTRIP = misc1[19] ? 1'bz : misc1[16];
   assign WSO = misc1[17];
 endmodule
 '''

@@ -372,7 +372,7 @@ impl Hbm2Channel {
         let (tp, _) = m(out.temp, 3);
         let (ct, _) = m(out.cattrip, 1);
         let wso = out.wso.level().unwrap_or(false) as u64;
-        let misc1 = rt as u64 | (rc as u64) << 4 | (de as u64) << 8 | (ae as u64) << 12 | (tp as u64) << 13 | (ct as u64) << 16 | wso << 17 | (out.rdqs_oe as u64) << 18;
+        let misc1 = rt as u64 | (rc as u64) << 4 | (de as u64) << 8 | (ae as u64) << 12 | (tp as u64) << 13 | (ct as u64) << 16 | wso << 17 | (out.rdqs_oe as u64) << 18 | (out.hiz as u64) << 19;
         io.set_output(self.o.misc1, misc1);
         self.last_out = Some(*out);
     }

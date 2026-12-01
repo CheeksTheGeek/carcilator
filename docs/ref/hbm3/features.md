@@ -37,7 +37,7 @@ Citation: `§clause Table/Figure (p.N)` with N the printed page. Waveforms are n
 
 ## Training and test (§6.1.1, §6.8, §6.10, §6.11)
 * WDQS-to-CK alignment training: MR8 OP3; the phase detector shows the sampled internal WDQS/2 (0 degrees) on DERR0/DERR1 after tWDQS2PD (Table 28). Only REFab, REFpb, RFMab, RFMpb, RNOP, CNOP and MRS allowed while enabled.
-* DWORD loopback / MISR (MR7), WOSC, DCA (MR11) / DCM (MR8 OP1), lane repair, self repair: listed in ieee1500.md / README gaps; DCA/DCM and loopback are not modelled.
+* WOSC (WOSC_RUN / WOSC_COUNT), lane repair, self repair, hard / soft repair, boundary scan: IEEE 1500 instructions of ieee1500.md (modelled). DWORD loopback / MISR (MR7), DCA (MR11) / DCM (MR8 OP1): not modelled.
 
 ## Initialization (§4.1, Table 7, p.9-11)
 RESET_n low with power stable tINIT1; CK static LOW/HIGH tINIT2 before RESET_n high; R[3:0] = PDE and C[2:0] = CNOP tINIT7 before CK toggles; the device resets into precharged power-down; tINIT3 (4 ms) internal configuration; CK stable tINIT4 before R[3:0] go HIGH; tINIT5 before the first MRS; all MR written before use. Stable-power reset: RESET_n low tPW_RESET (§4.3).

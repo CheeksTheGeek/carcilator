@@ -36,6 +36,10 @@ pub enum RtMode {
     Equalization,
     /// Force Timeout (4.3.7.2.3).
     ForceTimeout,
+    /// Execution mode Follower Loopback (4.3.7.3).
+    FollowerLoopback,
+    /// Execution mode CompLoadBoard (4.3.7.1).
+    CompLoadBoard,
 }
 
 /// A deliberate defect of the Retimer for the negative tests of the rules.
@@ -60,6 +64,18 @@ pub enum RtFault {
     ShortIdle,
     /// Force Timeout keeps RT_next_data_rate instead of taking RT_error_data_rate (`PHY-RTX-09`).
     KeepNextRate,
+    /// Follower Loopback: the Pseudo Port that is not the Follower forwards instead of staying in Electrical Idle (`PHY-RTX-10`).
+    LbNoIdle,
+    /// Follower Loopback.Exit leaves the Pseudo Ports at the rate of the loopback (`PHY-RTX-11`).
+    LbKeepRate,
+    /// Follower Loopback is entered on the first TS1 with the Loopback bit (`PHY-RTX-12`).
+    LbEarlyEntry,
+    /// CompLoadBoard.Entry goes to Pattern although Receiver Detection found no Receiver (`PHY-RTX-13`).
+    ClNoDetect,
+    /// CompLoadBoard.Pattern starts at Setting #1 (it must not, 4.3.7.1.2) (`PHY-RTX-14`).
+    ClSetting1,
+    /// CompLoadBoard.Exit omits the eight EIOS of a Transmitter that was above 2.5 GT/s (`PHY-RTX-15`).
+    ClNoEios,
 }
 
 /// The datasheet of a Retimer as far as its LTSSM goes.
@@ -70,11 +86,15 @@ pub struct RtCfg {
     pub fault: RtFault,
     /// Test knob: the 48 ms timeout of Force Timeout (picoseconds; the specification's value 48 ms is the default).
     pub force_timeout_ps: u64,
+    /// Execution mode Follower Loopback is supported (4.3.7.3: optional at 8b/10b and 128b/130b, mandatory at 1b/1b).
+    pub exec_loopback: bool,
+    /// Receiver Detection result of the Pseudo Port that did not receive the Compliance Pattern (8.4.5.7): true when a Receiver is attached on the Lanes.
+    pub cl_receivers: bool,
 }
 
 impl RtCfg {
     pub fn new(max_rate: RateIx, lanes: usize) -> RtCfg {
-        RtCfg { fwd: FwdCfg::new(max_rate, max_rate >= 5), lanes, fault: RtFault::None, force_timeout_ps: 48_000_000_000 }
+        RtCfg { fwd: FwdCfg::new(max_rate, max_rate >= 5), lanes, fault: RtFault::None, force_timeout_ps: 48_000_000_000, exec_loopback: true, cl_receivers: true }
     }
 }
 
@@ -96,6 +116,18 @@ pub enum Ev {
     /// An EIOS was received on a Pseudo Port in Force Timeout and the opposite Pseudo Port sent an EIOSQ (`answered`).
     Eios { side: usize, answered: bool },
     /// Force Timeout over: both Transmitters were in Electrical Idle for `idle_ps`, the variables after.
+    /// Execution mode Follower Loopback entered by `side` after `run` consecutive TS1 / TS2 with the Loopback bit.
+    LbEnter { side: usize, run: u32 },
+    /// A transmit slot of the Pseudo Port that is not the Follower: whether it was in Electrical Idle (logged once per mode, and for every slot of a violation).
+    LbTx { side: usize, follower: bool, quiet: bool },
+    /// Follower Loopback.Exit: the data rate of the Pseudo Ports after it, and whether both are in Forwarding mode.
+    LbExit { rate: RateIx, forwarding: bool },
+    /// CompLoadBoard.Entry: Pseudo Port `a` received the Compliance Pattern; whether Receiver Detection on the other found Receivers, and whether the Transmitters were idle.
+    ClEntry { a: usize, receivers: bool, a_idle: bool, b_idle: bool, next_pattern: bool },
+    /// CompLoadBoard.Pattern: the setting sent (Table 4-49 number), its rate, the electrical idle before a rate change (picoseconds), the entries so far, whether a TS was seen since reset.
+    ClPattern { setting: u32, rate: RateIx, ei_ps: u64, entries: u32, ts_seen: bool },
+    /// CompLoadBoard.Exit: A's Electrical Idle Exit pattern (picoseconds), B's EIOS count and electrical idle (picoseconds) when it had left 2.5 GT/s, B's rate after.
+    ClExit { a_pattern_ps: u64, b_eios: u8, b_ei_ps: u64, b_was: RateIx, rate_after: RateIx },
     FtDone { idle_ps: u64, next: RateIx, error: RateIx, expect_next: RateIx, by_timeout: bool },
 }
 
@@ -129,6 +161,30 @@ pub struct RtShared {
     done: [bool; 2],
     exited: [bool; 2],
     timed_out: [Option<(u8, u32)>; 2],
+    // ---- CompLoadBoard
+    ts1pad: [u32; 2],
+    none_run: [u32; 2],
+    quiet_run: [u32; 2],
+    ts_seen: bool,
+    cl_stage: u8,
+    cl_a: usize,
+    cl_entries: u32,
+    cl_ps: u64,
+    cl_b_ps: u64,
+    cl_eios: u8,
+    cl_b_was: RateIx,
+    cl_set: Option<super::compl::Setting>,
+    cl_a_done: bool,
+    cl_b_done: bool,
+    cl_a_ps: u64,
+    /// Receiver Detection of Pseudo Port B (settable by a test that attaches or removes the load).
+    pub cl_receivers: bool,
+    // ---- Follower Loopback
+    lb_run: [u32; 2],
+    lb_run_real: [u32; 2],
+    lb_side: usize,
+    lb_in: bool,
+    lb_tx_logged: bool,
     // ---- Force Timeout
     ft_slots: u64,
     ft_ps: u64,
@@ -178,6 +234,27 @@ impl RtShared {
             done: [false; 2],
             exited: [false; 2],
             timed_out: [None; 2],
+            ts1pad: [0; 2],
+            none_run: [0; 2],
+            quiet_run: [0; 2],
+            ts_seen: false,
+            cl_stage: 0,
+            cl_a: 0,
+            cl_entries: 0,
+            cl_ps: 0,
+            cl_b_ps: 0,
+            cl_eios: 0,
+            cl_b_was: 0,
+            cl_set: None,
+            cl_a_done: false,
+            cl_b_done: false,
+            cl_a_ps: 0,
+            cl_receivers: true,
+            lb_run: [0; 2],
+            lb_run_real: [0; 2],
+            lb_side: 0,
+            lb_in: false,
+            lb_tx_logged: false,
             ft_slots: 0,
             ft_ps: 0,
             ft_eiosq: [0; 2],
@@ -221,6 +298,8 @@ impl RtShared {
             RtMode::Forwarding => self.forward(side, core),
             RtMode::Equalization => self.equalize(side, rx, core),
             RtMode::ForceTimeout => self.force_timeout(side, core),
+            RtMode::FollowerLoopback => self.follower_loopback(side, rx, core),
+            RtMode::CompLoadBoard => self.comp_load_board(side, core),
         }
     }
 
@@ -251,6 +330,40 @@ impl RtShared {
                 if t.kind == TsKind::Ts2 && t.lane != super::train::PAD && l < self.lane_no.len() {
                     self.lane_no[l] = t.lane;
                 }
+            }
+        }
+        if self.rate == 0 && self.mode == RtMode::Forwarding {
+            // CompLoadBoard (4.3.6): TS1 with PAD Link and Lane numbers for 5 ms or longer on a Pseudo Port, then the Compliance Pattern (decoded as no Ordered Set at all, defined
+            // here) while the other Pseudo Port sees no Electrical Idle exit
+            let pad_ts1 = rx.iter().flatten().any(|r| matches!(r, RxOs::Ts(t) if t.kind == TsKind::Ts1 && t.link == super::train::PAD && t.lane == super::train::PAD));
+            let nothing = rx.iter().all(|r| r.is_none());
+            let quiet = rx.iter().flatten().all(|r| matches!(r, RxOs::Quiet)) && rx.iter().any(|r| r.is_some());
+            if pad_ts1 {
+                self.ts1pad[side] += 1;
+                self.none_run[side] = 0;
+            } else if nothing {
+                self.none_run[side] += 1;
+            } else if !quiet && !rx.iter().flatten().all(|r| matches!(r, RxOs::Skp)) {
+                self.none_run[side] = 0;
+                self.ts1pad[side] = 0;
+            }
+            self.quiet_run[side] = if quiet || nothing { self.quiet_run[side] + 1 } else { 0 };
+            if any_ts {
+                self.ts_seen = true;
+            }
+        }
+        if self.mode == RtMode::Forwarding && self.cfg.exec_loopback {
+            // "two consecutive TS1 Ordered Sets or two consecutive TS2 Ordered Sets with the Loopback bit set to 1b" on any Lane of either Pseudo Port (4.3.6)
+            let hit = rx.iter().flatten().any(|r| matches!(r, RxOs::Ts(t) if t.kind != TsKind::Ts0 && t.ctl & super::train::CTL_LOOPBACK != 0));
+            if hit {
+                self.lb_run[side] += 1;
+                self.lb_run_real[side] += 1;
+            } else if any_ts {
+                self.lb_run[side] = 0;
+                self.lb_run_real[side] = 0;
+            }
+            if hit && self.cfg.fault == RtFault::LbEarlyEntry {
+                self.lb_run[side] = 2;
             }
         }
         if side == UPSTREAM_PP && self.mode == RtMode::Forwarding {
@@ -316,6 +429,45 @@ impl RtShared {
             }
             self.speed_change = [false; 2];
         }
+        if self.mode == RtMode::Forwarding && self.cfg.exec_loopback && self.lb_run.iter().any(|&r| r >= 2) && !self.saw_eios {
+            let fs = if self.lb_run[side] >= 2 { side } else { 1 - side };
+            self.mode = RtMode::FollowerLoopback;
+            self.lb_side = fs;
+            self.lb_in = false;
+            self.lb_tx_logged = false;
+            self.adopted = [false; 2];
+            let run = self.lb_run_real[fs];
+            self.ev(Ev::LbEnter { side: fs, run });
+            self.eq_log.push(format!("[{}] enters Execution mode Follower Loopback, Follower is Pseudo Port {}", self.now, fs));
+            self.lb_run = [0; 2];
+            self.lb_run_real = [0; 2];
+        }
+        if self.mode == RtMode::Forwarding && self.rate == 0 && !self.saw_eios {
+            for a in 0..2 {
+                if self.ts1pad[a] >= 5 * MS && self.none_run[a] >= 8 && self.quiet_run[1 - a] >= 8 {
+                    self.mode = RtMode::CompLoadBoard;
+                    self.cl_stage = 0;
+                    self.cl_a = a;
+                    self.cl_ps = 0;
+                    self.cl_b_ps = 0;
+                    self.cl_eios = 0;
+                    self.cl_a_done = false;
+                    self.cl_b_done = false;
+                    self.cl_set = None;
+                    self.eq_log.push(format!("[{}] enters CompLoadBoard, Pseudo Port {} received the Compliance Pattern", self.now, a));
+                    self.ts1pad = [0; 2];
+                    self.none_run = [0; 2];
+                    break;
+                }
+            }
+        }
+        if self.mode == RtMode::CompLoadBoard {
+            return self.comp_load_board(side, core);
+        }
+        if self.mode == RtMode::FollowerLoopback {
+            let rx = self.rx[side].clone();
+            return self.follower_loopback(side, &rx, core);
+        }
         if side == UPSTREAM_PP && self.ec10 >= 2 && coding(self.rate) != Coding::B8b10b && !self.saw_eios {
             // switch to Execution mode (4.3.5): at an Ordered Set boundary, on all Lanes at once
             self.enter_equalization();
@@ -329,6 +481,159 @@ impl RtShared {
             return self.equalize_first(side, core);
         }
         self.fwd_one(side)
+    }
+
+    /// Execution mode CompLoadBoard (4.3.7.1): both Pseudo Ports act as Ports. Pseudo Port A (it received the Compliance Pattern) stays in Electrical Idle and ignores its
+    /// Receivers; Pseudo Port B detects Receivers, sends the next Compliance Pattern setting and, when it sees an Electrical Idle exit, both go to CompLoadBoard.Exit.
+    fn comp_load_board(&mut self, side: usize, core: &mut Ltssm) -> Vec<TxOs> {
+        let n = self.lanes();
+        let (a, b) = (self.cl_a, 1 - self.cl_a);
+        let ps = slot_ps(self.rate.max(0));
+        if side == b {
+            self.cl_ps += ps;
+        }
+        match self.cl_stage {
+            0 => {
+                // Entry: both Transmitters idle; Receiver Detection on B (8.4.5.7)
+                if side == b {
+                    let rcv = self.cl_receivers && self.cfg.cl_receivers;
+                    let next_pattern = rcv || self.cfg.fault == RtFault::ClNoDetect;
+                    self.ev(Ev::ClEntry { a, receivers: rcv, a_idle: true, b_idle: true, next_pattern });
+                    self.cl_stage = if next_pattern { 1 } else { 3 };
+                    self.cl_ps = 0;
+                }
+                vec![TxOs::Quiet; n]
+            }
+            1 => {
+                if side == a {
+                    return vec![TxOs::Quiet; n];
+                }
+                // Pattern (B): each consecutive entry advances the setting; #26 and later are not used once a TS1 or TS2 was received
+                if self.cl_set.is_none() {
+                    self.cl_entries += 1;
+                    let seq = super::compl::sequence(self.cfg.fwd.max_rate);
+                    let one = self.cfg.fault == RtFault::ClSetting1;
+                    let usable: Vec<_> = seq.into_iter().filter(|st| (st.number >= 2 || one) && !(self.ts_seen && st.number >= 26)).collect();
+                    let k = (self.cl_entries as usize - 1) % usable.len().max(1);
+                    let st = usable[k];
+                    self.cl_set = Some(st);
+                    self.cl_b_was = st.rate;
+                    let ei = if st.rate != 0 { super::train::COMPL_EI_PS } else { 0 };
+                    let ts_seen = self.ts_seen;
+                    let entries = self.cl_entries;
+                    self.ev(Ev::ClPattern { setting: st.number, rate: st.rate, ei_ps: ei, entries, ts_seen });
+                    self.cl_ps = 0;
+                    self.cl_b_ps = ei;
+                }
+                let st = self.cl_set.unwrap();
+                if self.cl_b_ps > 0 {
+                    // Electrical Idle before the data rate change (greater than 1 ms, not more than 2 ms)
+                    self.cl_b_ps = self.cl_b_ps.saturating_sub(ps);
+                    if self.cl_b_ps == 0 {
+                        self.rate = st.rate;
+                        core.rt_set_rate(st.rate, false);
+                    }
+                    return vec![TxOs::Quiet; n];
+                }
+                // an Electrical Idle exit on a Lane that detected a Receiver: the other Port's lanes became active
+                let exit = self.rx[b].iter().any(|r| !matches!(r, Some(RxOs::Quiet))) && self.cl_ps > 20 * ps;
+                if exit {
+                    self.cl_stage = 2;
+                    self.cl_ps = 0;
+                    self.cl_eios = 0;
+                    return vec![TxOs::Quiet; n];
+                }
+                vec![TxOs::Comp { modified: false, special: st.special, preset: st.preset }; n]
+            }
+            2 | 3 => {
+                // Exit (3: Entry went straight here): A sends the Electrical Idle Exit pattern for 1 ms then idles; B sends eight EIOS when it is above 2.5 GT/s, idles for at
+                // least 1 ms, and goes to 2.5 GT/s; both then forward
+                let a_ps = slot_ps(0);
+                if self.cl_stage == 3 && self.cl_b_ps == 0 {
+                    self.cl_b_was = self.rate;
+                }
+                if side == a {
+                    self.cl_ps_a_add(a_ps);
+                    if self.cl_a_ps < 1_000_000_000 {
+                        return vec![TxOs::Eieos; n];
+                    }
+                    self.cl_a_done = true;
+                    return vec![TxOs::Quiet; n];
+                }
+                if self.cl_b_was != 0 {
+                    let need = if self.cfg.fault == RtFault::ClNoEios { 0 } else { 8 };
+                    if self.cl_eios < need {
+                        self.cl_eios += 1;
+                        return vec![TxOs::Eios; n];
+                    }
+                    self.cl_b_ps += ps;
+                    if self.cl_b_ps < 1_000_000_000 {
+                        return vec![TxOs::Quiet; n];
+                    }
+                }
+                self.rate = 0;
+                core.rt_set_rate(0, false);
+                self.cl_b_done = true;
+                if self.cl_a_done {
+                    let (ap, be, bp, bw) = (self.cl_a_ps, self.cl_eios, self.cl_b_ps, self.cl_b_was);
+                    self.ev(Ev::ClExit { a_pattern_ps: ap, b_eios: be, b_ei_ps: bp, b_was: bw, rate_after: 0 });
+                    self.mode = RtMode::Forwarding;
+                    self.next_rate = 0;
+                    self.error_rate = 0;
+                    self.cl_set = None;
+                    self.cl_a_ps = 0;
+                    self.ts1pad = [0; 2];
+                    self.none_run = [0; 2];
+                    self.quiet_run = [0; 2];
+                }
+                vec![TxOs::Quiet; n]
+            }
+            _ => vec![TxOs::Quiet; n],
+        }
+    }
+
+    fn cl_ps_a_add(&mut self, ps: u64) {
+        self.cl_a_ps += ps;
+    }
+
+    /// Execution mode Follower Loopback (4.3.7.3): the Pseudo Port that received the Loopback Lead's TS1 is the Loopback Follower of 4.2.7.10 (its own LTSSM), the other
+    /// keeps its Transmitter in Electrical Idle and ignores its Receivers. Loopback.Exit (4.3.7.3.3) sets 2.5 GT/s and puts both Pseudo Ports in Forwarding mode.
+    fn follower_loopback(&mut self, side: usize, rx: &[Option<RxOs>], core: &mut Ltssm) -> Vec<TxOs> {
+        let n = self.lanes();
+        if side != self.lb_side {
+            if self.cfg.fault == RtFault::LbNoIdle {
+                self.ev(Ev::LbTx { side, follower: false, quiet: false });
+                return self.fwd_one(side);
+            }
+            if !self.lb_tx_logged {
+                self.lb_tx_logged = true;
+                self.ev(Ev::LbTx { side, follower: false, quiet: true });
+            }
+            return vec![TxOs::Quiet; n];
+        }
+        if !self.adopted[side] {
+            self.adopted[side] = true;
+            core.rt_adopt_follower(self.rate);
+        }
+        let tx = core.step(rx, true);
+        if matches!(core.state(), St::LoopEntry | St::LoopActive | St::LoopExit) {
+            self.lb_in = true;
+        }
+        if self.lb_in && core.rt_loopback_over() {
+            // Loopback.Exit completed: 2.5 GT/s, both Pseudo Ports in Forwarding mode
+            let rate = if self.cfg.fault == RtFault::LbKeepRate { core.rate() } else { 0 };
+            self.rate = rate;
+            self.next_rate = rate;
+            self.error_rate = 0;
+            self.mode = RtMode::Forwarding;
+            self.lb_in = false;
+            core.rt_set_rate(rate, false);
+            core.rt_adopted = false;
+            self.ev(Ev::LbExit { rate, forwarding: true });
+            self.eq_log.push(format!("[{}] Follower Loopback.Exit", self.now));
+            return vec![TxOs::Quiet; n];
+        }
+        tx
     }
 
     fn enter_equalization(&mut self) {
@@ -639,6 +944,12 @@ pub const RULES: &[RtRule] = &[
     RtRule { id: "PHY-RTX-07", cite: "4.3.7.2.3 p.590" },
     RtRule { id: "PHY-RTX-08", cite: "4.3.7.2.3 p.590" },
     RtRule { id: "PHY-RTX-09", cite: "4.3.7.2.3 p.590, 4.3.3 pp.567-568" },
+    RtRule { id: "PHY-RTX-10", cite: "4.3.7.3 p.591, 4.3.7.3.1-2 p.591" },
+    RtRule { id: "PHY-RTX-11", cite: "4.3.7.3.3 pp.591-592" },
+    RtRule { id: "PHY-RTX-12", cite: "4.3.6 p.569" },
+    RtRule { id: "PHY-RTX-13", cite: "4.3.7.1.1 p.586" },
+    RtRule { id: "PHY-RTX-14", cite: "4.3.7.1.2 pp.586-587" },
+    RtRule { id: "PHY-RTX-15", cite: "4.3.7.1.3 p.587" },
 ];
 
 /// Found: rule ids with a detail.
@@ -691,6 +1002,20 @@ pub fn check(log: &[(u64, Ev)]) -> Found {
                     f.push(("PHY-RTX-09", format!("[{t}] RT_next_data_rate {next} (want {expect_next}), RT_error_data_rate {error} (want 2.5 GT/s)")));
                 }
             }
+            Ev::ClEntry { receivers, next_pattern, a_idle, b_idle, .. } if *next_pattern && !*receivers || !*a_idle || !*b_idle => f.push(("PHY-RTX-13", format!("[{t}] CompLoadBoard.Entry: receivers {receivers}, next state Pattern {next_pattern}"))),
+            Ev::ClPattern { setting, rate, ei_ps, entries, ts_seen } => {
+                // each consecutive entry advances the setting; the setting changes the rate only after 1 ms .. 2 ms of electrical idle; #26 and later only if no TS was seen
+                let bad_ei = *rate != 0 && !(1_000_000_000..=2_000_000_000).contains(ei_ps);
+                let bad_adv = *setting == 1;
+                if bad_ei || bad_adv || (*ts_seen && *setting >= 26) {
+                    f.push(("PHY-RTX-14", format!("[{t}] CompLoadBoard.Pattern setting {setting} rate {rate} idle {ei_ps} ps")));
+                }
+                let _ = entries;
+            }
+            Ev::ClExit { a_pattern_ps, b_eios, b_was, rate_after, .. } if *a_pattern_ps < 1_000_000_000 || (*b_was != 0 && *b_eios < 8) || *rate_after != 0 => f.push(("PHY-RTX-15", format!("[{t}] CompLoadBoard.Exit: A pattern {a_pattern_ps} ps, B EIOS {b_eios} (was rate {b_was}), rate after {rate_after}"))),
+            Ev::LbEnter { run, .. } if *run < 2 => f.push(("PHY-RTX-12", format!("[{t}] Follower Loopback entered after {run} TS with the Loopback bit"))),
+            Ev::LbTx { side, follower: false, quiet: false } => f.push(("PHY-RTX-10", format!("[{t}] pseudo port {side} (not the Follower) transmits"))),
+            Ev::LbExit { rate, forwarding } if *rate != 0 || !forwarding => f.push(("PHY-RTX-11", format!("[{t}] Follower Loopback.Exit leaves rate {rate} (Forwarding {forwarding})"))),
             _ => {}
         }
     }
@@ -710,6 +1035,10 @@ mod tests {
         pub rt: Rc<RefCell<RtShared>>,
         /// A node whose transmitter goes silent (electrical idle) once the Retimer is in Execution mode.
         pub mute: Option<usize>,
+        out: Vec<PinsOut>,
+        pub clk: u64,
+        /// A node whose transmitter stays silent until `quiet_until` (a Pseudo Port with a passive load, or a load board that has not yet driven the Lanes).
+        pub quiet_node: Option<(usize, u64)>,
     }
 
     pub fn bench(rcfg: RtCfg, target: RateIx, lanes: usize) -> Bench {
@@ -729,24 +1058,34 @@ mod tests {
             n.enable_check();
         }
         nodes[0].request_speed(target);
-        Bench { nodes, rt, mute: None }
+        Bench { nodes, rt, mute: None, out: vec![PinsOut { elec_idle_out: 0xffff, ..Default::default() }; 4], clk: 0, quiet_node: None }
     }
 
     impl Bench {
-        /// Clock until `done`, at most `max` clocks; the pins of every node feed its neighbour.
+        /// One clock of every node: the pins of each feed its neighbour.
+        pub fn step(&mut self) {
+            let prev = self.out.clone();
+            self.clk += 1;
+            for i in 0..4 {
+                let peer = if i % 2 == 0 { i + 1 } else { i - 1 };
+                self.out[i] = self.nodes[i].clock(PinsIn { link_in: prev[peer].link_out, elec_idle_in: prev[peer].elec_idle_out & 0xffff, rx_detect: 0, not_reset: true });
+            }
+            if let Some((m, until)) = self.quiet_node {
+                if self.clk < until {
+                    self.out[m] = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+                }
+            }
+            if let Some(m) = self.mute {
+                if self.rt.borrow().mode != RtMode::Forwarding && self.rt.borrow().ft_count == 0 && self.rt.borrow().eq_count >= 1 {
+                    self.out[m] = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+                }
+            }
+        }
+
+        /// Clock until `done`, at most `max` clocks.
         pub fn run(&mut self, max: u64, done: &dyn Fn(&Bench) -> bool) -> bool {
-            let mut out: Vec<PinsOut> = vec![PinsOut { elec_idle_out: 0xffff, ..Default::default() }; 4];
             for _ in 0..max {
-                let prev = out.clone();
-                for i in 0..4 {
-                    let peer = if i % 2 == 0 { i + 1 } else { i - 1 };
-                    out[i] = self.nodes[i].clock(PinsIn { link_in: prev[peer].link_out, elec_idle_in: prev[peer].elec_idle_out & 0xffff, rx_detect: 0, not_reset: true });
-                }
-                if let Some(m) = self.mute {
-                    if self.rt.borrow().mode != RtMode::Forwarding && self.rt.borrow().ft_count == 0 && self.rt.borrow().eq_count >= 1 {
-                        out[m] = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
-                    }
-                }
+                self.step();
                 if done(self) {
                     return true;
                 }
@@ -877,6 +1216,133 @@ mod tests {
     #[test]
     fn negative_phy_rtx_09() {
         only(check(&force_timeout_run(RtFault::KeepNextRate, 2).rt.borrow().log), "PHY-RTX-09");
+    }
+
+    /// The Downstream Port is a Loopback Lead directed to `target` (4.2.7.10.1): the Retimer's Upstream Pseudo Port is the Loopback Follower (Execution mode, 4.3.7.3),
+    /// the other Pseudo Port is idle. After `hold` clocks of Loopback.Active the Lead is directed out and the Retimer returns to Forwarding mode at 2.5 GT/s.
+    pub fn lb_run(fault: RtFault, target: RateIx, hold: u64) -> Bench {
+        let mut cfg = RtCfg::new(4, 2);
+        cfg.fault = fault;
+        let mut b = bench(cfg, 0, 2);
+        b.nodes[0].core.cfg.loop_lead = Some(crate::specphy::train::LbCfg { rate: target, compliance_receive: false, modified: false, lut: None });
+        let mut active_at: Option<u64> = None;
+        for _ in 0..30_000_000u64 {
+            b.step();
+            if active_at.is_none() && b.nodes[0].core.state() == St::LoopActive && b.nodes[1].core.state() == St::LoopActive && b.nodes[0].core.rate() == target {
+                active_at = Some(b.clk);
+            }
+            if active_at.is_some_and(|t| b.clk == t + hold) {
+                b.nodes[0].core.request_loop_exit();
+            }
+            if b.rt.borrow().log.iter().any(|(_, e)| matches!(e, Ev::LbExit { .. })) {
+                break;
+            }
+        }
+        b
+    }
+
+    #[test]
+    fn follower_loopback_in_execution_mode() {
+        for target in [0u8, 2, 4] {
+            let b = lb_run(RtFault::None, target, 60_000);
+            let rt = b.rt.borrow();
+            assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::LbEnter { side: 0, run: 2.. })), "target {target}: {:?} {:?}", rt.eq_log, b.nodes[0].core.state());
+            assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::LbExit { rate: 0, forwarding: true })), "target {target}: {:?} lead {:?} follower {:?}", rt.eq_log, b.nodes[0].core.state(), b.nodes[1].core.state());
+            assert_eq!(b.nodes[1].core.stats.lb_active, 1, "target {target}: the Follower reached Loopback.Active");
+            assert!(b.nodes[0].stats.rx_idle > 20, "target {target}: the Lead saw its idle data come back ({})", b.nodes[0].stats.rx_idle);
+            assert!(check(&rt.log).is_empty(), "target {target}: {:?}", check(&rt.log));
+            let v = b.nodes[0].violations();
+            assert!(v.is_empty(), "target {target}: lead {:?}", v.iter().take(4).collect::<Vec<_>>());
+            // the pseudo port that is not the Follower sent nothing
+            assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::LbTx { side: 1, follower: false, quiet: true })), "target {target}");
+        }
+    }
+
+    #[test]
+    fn negative_phy_rtx_10() {
+        only(check(&lb_run(RtFault::LbNoIdle, 0, 20_000).rt.borrow().log), "PHY-RTX-10");
+    }
+
+    #[test]
+    fn negative_phy_rtx_11() {
+        only(check(&lb_run(RtFault::LbKeepRate, 2, 20_000).rt.borrow().log), "PHY-RTX-11");
+    }
+
+    #[test]
+    fn negative_phy_rtx_12() {
+        only(check(&lb_run(RtFault::LbEarlyEntry, 0, 20_000).rt.borrow().log), "PHY-RTX-12");
+    }
+
+    /// A load board: the Downstream Port is in Polling.Active (TS1 with PAD numbers) for more than 5 ms and is then directed into Polling.Compliance (Enter Compliance);
+    /// the Upstream Pseudo Port receives the Compliance Pattern while the other Pseudo Port sees nothing. `receivers`: Receiver Detection on the other finds the load;
+    /// the Upstream Port's transmitter is silent until `drive_at` clocks after the Retimer entered CompLoadBoard.
+    pub fn cl_run(fault: RtFault, receivers: bool, drive_after_pattern: bool) -> Bench {
+        let mut cfg = RtCfg::new(4, 2);
+        cfg.fault = fault;
+        cfg.cl_receivers = receivers;
+        let mut b = bench(cfg, 0, 2);
+        b.quiet_node = Some((3, u64::MAX));
+        let mut enter_at: Option<u64> = None;
+        let mut driven = false;
+        for _ in 0..6_000_000u64 {
+            b.step();
+            if b.nodes[0].core.stats.slots == 6000 {
+                b.nodes[0].core.set_enter_compliance(true);
+            }
+            let in_cl = b.rt.borrow().mode == RtMode::CompLoadBoard;
+            if in_cl && enter_at.is_none() {
+                enter_at = Some(b.clk);
+            }
+            let pattern = b.rt.borrow().log.iter().filter(|(_, e)| matches!(e, Ev::ClPattern { .. })).count();
+            if drive_after_pattern && pattern >= 1 && !driven && b.clk > enter_at.unwrap_or(u64::MAX) + 200_000 {
+                driven = true;
+                b.quiet_node = None;
+            }
+            if b.rt.borrow().log.iter().any(|(_, e)| matches!(e, Ev::ClExit { .. })) {
+                break;
+            }
+        }
+        b
+    }
+
+    #[test]
+    fn comp_load_board_without_a_receiver_goes_straight_to_exit() {
+        let b = cl_run(RtFault::None, false, false);
+        let rt = b.rt.borrow();
+        assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::ClEntry { receivers: false, next_pattern: false, .. })), "{:?}", rt.eq_log);
+        assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::ClExit { b_was: 0, rate_after: 0, .. })), "{:?}", rt.eq_log);
+        assert!(!rt.log.iter().any(|(_, e)| matches!(e, Ev::ClPattern { .. })));
+        assert_eq!(rt.mode, RtMode::Forwarding);
+        assert!(check(&rt.log).is_empty(), "{:?}", check(&rt.log));
+        for n in &b.nodes {
+            assert!(n.violations().is_empty(), "{:?}", n.violations().iter().take(3).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn comp_load_board_with_a_receiver_sends_the_pattern_until_the_idle_exit() {
+        let b = cl_run(RtFault::None, true, true);
+        let rt = b.rt.borrow();
+        assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::ClEntry { receivers: true, next_pattern: true, .. })), "{:?} {:?}", rt.eq_log, rt.log);
+        // the first entry sends Setting #2 (5.0 GT/s): Electrical Idle of 1.5 ms before the rate change, EIOS x 8 and 1 ms of idle at the exit
+        assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::ClPattern { setting: 2, rate: 1, .. })), "{:?}", rt.log);
+        assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::ClExit { b_was: 1, b_eios: 8, rate_after: 0, .. })), "{:?}", rt.eq_log);
+        assert!(check(&rt.log).is_empty(), "{:?}", check(&rt.log));
+    }
+
+    #[test]
+    fn negative_phy_rtx_13() {
+        only(check(&cl_run(RtFault::ClNoDetect, false, false).rt.borrow().log), "PHY-RTX-13");
+    }
+
+    #[test]
+    fn negative_phy_rtx_14() {
+        only(check(&cl_run(RtFault::ClSetting1, true, true).rt.borrow().log), "PHY-RTX-14");
+    }
+
+    #[test]
+    fn negative_phy_rtx_15() {
+        only(check(&cl_run(RtFault::ClNoEios, true, true).rt.borrow().log), "PHY-RTX-15");
     }
 
     #[test]

@@ -875,6 +875,22 @@ impl Ltssm {
         }
     }
 
+    /// The Retimer enters Execution mode Follower Loopback with this Pseudo Port as the Loopback Follower (4.3.7.3.1): it behaves as a Port in
+    /// Configuration.Linkwidth.Start with RT_LinkUp = 0 ("Follower.Loopback.Entry was entered when RT_LinkUp = 0b"), two consecutive TS1 with the Loopback bit
+    /// take it to Loopback.Entry (4.2.7.10.1).
+    pub fn rt_adopt_follower(&mut self, rate: RateIx) {
+        self.rate = rate;
+        self.rx_rate = rate;
+        self.rt_adopted = true;
+        self.linkup = false;
+        self.goto(St::CfgLwStart);
+    }
+
+    /// The Loopback Follower has left Loopback (Loopback.Exit completed, 4.3.7.3.3).
+    pub fn rt_loopback_over(&self) -> bool {
+        !matches!(self.st, St::CfgLwStart | St::LoopEntry | St::LoopActive | St::LoopExit)
+    }
+
     /// The request search of the phase is complete (the Active phase is over, the Passive one may follow), the Pseudo Port timed out (Force Timeout of the Retimer)
     /// and the slots it had spent in the phase when it did.
     pub fn rt_search_done(&self) -> bool {

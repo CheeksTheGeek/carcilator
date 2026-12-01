@@ -27,6 +27,16 @@ Each row has a test that runs the same bus under the revision that accepts it an
 | HSIC-7 | base: receiver DATA setup 300 ps, hold 300 ps (section 4); HSIC-ECN-2012: receiver setup 365 ps (35 percent of the 1.042 ns budget), hold 300 ps |
 | HSIC-8 | base: keepers disabled 1 strobe-period after non-IDLE and enabled 1 strobe-period after IDLE (3.5); HSIC-ECN-2012: an implementation that cannot do this keeps the keepers always enabled; keeper resistors RK 20 - 50 kohm, RPU-ALT, RPD-ALT |
 | HSIC-14 | base: n/a (no AUX sideband); HSIC-Disconnect-Supplement: AUX deasserted until CONNECT |
+| EUSB-5 | base: CM encodings 0 (CM.FS / CM.L1), 1, 2, 7 and 15 are defined, the others reserved; eUSB2-V2.0: CM.14 (parity 0, start of re-driver register access) and CM.15 (host / peripheral register access) |
+| EUSB-16 | base: eDSPn that cannot start Resume within TURSM (1 ms) of a Remote Wake may remain in L2; eUSB2-1.2-ECN-auto-resume: it shall remain in L2 and prepare for the system exit; eUSPn may return to L2 or start a new Remote Wake |
+| EUSB-22 | base: RAP defines a 64-byte register space and four operations; no register is assigned; eUSB2-V2.0: registers 0 - 3 are read-only (vendor / product ID), 4 and 7 - 10 survive Port Reset, 5 - 12 are the HSx configuration registers |
+| EUSB-23 | base: n/a (no register definitions); eUSB2-V2.0: reserved Data Rate, Mode, TP, Vswing, CTLE and VGA encodings (Tables 3-15 - 3-26) |
+| EUSB-24 | base: a repeater may consume up to 4 SYNC bits; the first forwarded bit may have a random UI duration; eUSB2-1.2-ECN-HS-SYNC: the first forwarded bit is a K of any amplitude or UI, or a J compliant to waveform template 5 (a full UI) |
+| EUSB-25 | base: up to 4 UI of random K / J EOP dribble without SE0; eUSB2-repeater-ECN: the dribble may include partial UI toggles (receivers ignore them) |
+| EUSB-26 | base: a high-bandwidth isochronous endpoint has up to three transactions per microframe (DATA2 / DATA1 / DATA0); Double-Isochronous-IN-ECN: up to six for a directly connected inbox native eUSB2 isochronous IN endpoint: DATA2 DATA1 DATA0 repeating, ending with DATA0; bcdUSB 0220H |
+| EUSB-27 | base: n/a (no HSx); eUSB2-V2.0: HSx SYNC of 40 bits: 24 K, seven KJ pairs, two K |
+| EUSB-28 | base: n/a (no HSx); eUSB2-V2.0: scrambling after the PID with G(X) = X16 + X5 + X4 + X3 + 1, seed FFFFh; bit stuffing from the first J of SYNC |
+| EUSB-29 | base: n/a (no HSx); eUSB2-V2.0: THSXIPDSD / THSXIPDOD 32 bit times, THSXRSPIPD1 1920 HS10 bit times |
 | OTG-17 | base: a device's VBUS capacitance is not constrained (an A-device has CA_VBUS 1 uF minimum); Device-Capacitance-ECN: CRPB 1.0 - 10.0 uF; the capacitance step ADP detects (CADP_THR 200 - 900 nF) |
 | LPM-2 | base: n/a (no LPM); LPM-ECN: no constraint on the ENDP of the EXT token; LPM-errata-2011-09-28: ENDP of the EXT token is zero |
 | LPM-14 | base: n/a (no LPM); LPM-ECN: TL1HubDrvResume1 50 - 1200 us, HIRD = 50 + 75 n us (4.1); LPM-errata-2011-09-28: TL1HubDrvResume1 75 - 9960 us, HIRD per Table X-X1 (75 - 9950 us) |

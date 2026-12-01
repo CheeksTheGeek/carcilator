@@ -28,6 +28,8 @@ CONFIGS=(
   "hsic_ms|3|1000000|hsic_dev|hsic_dev.sv"
   "bc|5|1000000000|bc_pd|bc_pd.sv"
   "otg|6|100000000|otg_b|otg_b.sv"
+  "eusb2|4|20833|eusb2_port|eusb2_port.sv"
+  "eusb2hs|8|1042|eusb2_hs|eusb2_hs.sv"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -165,6 +167,56 @@ RUNS=(
   "otg|FAIL:OTG-17|+OTG_SCEN=2 +HFAULT=9|"
   "otg|FAIL:OTG-18|+OTG_SCEN=3 +HFAULT=7|"
   "otg|FAIL:OTG-19|+OTG_SCEN=1 +HFAULT=11|"
+  "eusb2|PASS|+EU_SCEN=1|cms,raps,configs,wakes,resumes"
+  "eusb2|PASS|+EU_SCEN=2|raps,configs,wakes"
+  "eusb2hs|PASS|+EU_SCEN=1|packets"
+  "eusb2hs|PASS|+EU_SCEN=2|packets"
+  "eusb2hs|PASS|+EU_SCEN=3|txns"
+  "eusb2hs|PASS|+EU_SCEN=4|"
+  "eusb2|FAIL:EUSB-6|+EU_SCEN=1 +FAULT=1|"
+  "eusb2|FAIL:EUSB-6|+EU_SCEN=1 +FAULT=2|"
+  "eusb2|FAIL:EUSB-6|+EU_SCEN=1 +FAULT=3|"
+  "eusb2|FAIL:EUSB-3|+EU_SCEN=1 +FAULT=4|"
+  "eusb2|FAIL:EUSB-20|+EU_SCEN=1 +FAULT=5|"
+  "eusb2|FAIL:EUSB-22|+EU_SCEN=1 +FAULT=6|"
+  "eusb2|FAIL:EUSB-22|+EU_SCEN=1 +FAULT=7|"
+  "eusb2|FAIL:EUSB-22|+EU_SCEN=1 +FAULT=8|"
+  "eusb2|FAIL:EUSB-14|+EU_SCEN=1 +FAULT=9|"
+  "eusb2|FAIL:EUSB-20|+EU_SCEN=1 +FAULT=11|"
+  "eusb2|FAIL:EUSB-1|+EU_SCEN=1 +HFAULT=1|"
+  "eusb2|FAIL:EUSB-2|+EU_SCEN=1 +HFAULT=2|"
+  "eusb2|FAIL:EUSB-3|+EU_SCEN=1 +HFAULT=3|"
+  "eusb2|FAIL:EUSB-11|+EU_SCEN=1 +HFAULT=4|"
+  "eusb2|FAIL:EUSB-9|+EU_SCEN=1 +HFAULT=5|"
+  "eusb2|FAIL:EUSB-12|+EU_SCEN=1 +HFAULT=6|"
+  "eusb2|FAIL:EUSB-14|+EU_SCEN=1 +HFAULT=7|"
+  "eusb2|FAIL:EUSB-8|+EU_SCEN=1 +HFAULT=8|"
+  "eusb2|FAIL:EUSB-7|+EU_SCEN=1 +HFAULT=9|"
+  "eusb2|FAIL:EUSB-15|+EU_SCEN=1 +HFAULT=10|"
+  "eusb2|FAIL:EUSB-16|+EU_SCEN=2 +HFAULT=11|"
+  "eusb2|FAIL:EUSB-21|+EU_SCEN=1 +HFAULT=12|"
+  "eusb2|FAIL:EUSB-5|+EU_SCEN=1 +HFAULT=13|"
+  "eusb2|FAIL:EUSB-19|+EU_SCEN=2 +HFAULT=14|"
+  "eusb2|FAIL:EUSB-4|+EU_SCEN=1 +HFAULT=15|"
+  "eusb2|FAIL:EUSB-10|+EU_SCEN=1 +HFAULT=16|"
+  "eusb2|FAIL:EUSB-23|+EU_SCEN=1 +HFAULT=17|"
+  "eusb2|FAIL:EUSB-13|+EU_SCEN=1 +HFAULT=18|"
+  "eusb2hs|FAIL:EUSB-24|+EU_SCEN=1 +FAULT=1|"
+  "eusb2hs|FAIL:EUSB-24|+EU_SCEN=1 +FAULT=2|"
+  "eusb2hs|FAIL:EUSB-25|+EU_SCEN=1 +FAULT=3|"
+  "eusb2hs|FAIL:EUSB-25|+EU_SCEN=1 +FAULT=4|"
+  "eusb2hs|FAIL:EUSB-29|+EU_SCEN=2 +FAULT=1|"
+  "eusb2hs|FAIL:EUSB-28|+EU_SCEN=2 +FAULT=2|"
+  "eusb2hs|FAIL:EUSB-27|+EU_SCEN=2 +FAULT=3|"
+  "eusb2hs|FAIL:EUSB-28|+EU_SCEN=2 +FAULT=4|"
+  "eusb2hs|FAIL:EUSB-26|+EU_SCEN=3 +FAULT=1|"
+  "eusb2hs|FAIL:EUSB-26|+EU_SCEN=3 +FAULT=2|"
+  "eusb2hs|FAIL:EUSB-26|+EU_SCEN=3 +FAULT=3|"
+  "eusb2hs|FAIL:EUSB-26|+EU_SCEN=3 +FAULT=4|"
+  "eusb2hs|FAIL:EUSB-17|+EU_SCEN=4 +HFAULT=1|"
+  "eusb2hs|FAIL:EUSB-18|+EU_SCEN=4 +HFAULT=2|"
+  "eusb2hs|FAIL:EUSB-18|+EU_SCEN=4 +HFAULT=3|"
+  "eusb2hs|FAIL:EUSB-29|+EU_SCEN=4 +HFAULT=5|"
 )
 
 # the seed sweep: 20 seeds per configuration vary every timed quantity inside its limits (a gate that cannot fail is no gate:
@@ -178,6 +230,8 @@ for ((i=1; i<=SEEDS; i++)); do
   RUNS+=("hsic_ns|PASS|+SEED=$i|connects,packets")
   RUNS+=("bc|PASS|+SEED=$i|detections,declares")
   RUNS+=("otg|PASS|+SEED=$i|")
+  RUNS+=("eusb2|PASS|+SEED=$i|raps")
+  RUNS+=("eusb2hs|PASS|+SEED=$i|")
 done
 
 want=("$@")

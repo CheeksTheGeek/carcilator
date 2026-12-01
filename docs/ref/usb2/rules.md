@@ -160,6 +160,42 @@ Every row has a negative test (`tests/negatives.rs` and the per-protocol test fi
 | BC-11 | RestartWait | BC 1.2 4.6.3 (TCP_VDM_EN) | a PD that disconnected waits at least 200 ms before it restarts the charger detection process |
 | BC-12 | SecondaryOrder | BC 1.2 3.2 (Figure 3-15: Secondary Detection after a positive Primary Detection) | Secondary Detection starts only after a Primary Detection that saw a charging port (D- above VDAT_REF) |
 
+## eUSB2 rules (control messages, XeSE1, Configuration, RAP, Resume, HS forwarding, HSx)
+
+`usb::eusb2::EusbRule`: eUSB2 1.2 (`eUSB2_1p2_20211217`: 3.2 - 3.3, 4.2, 5, 6, Table 7-16) with its ECNs (Native Mode Auto-Resume, Repeater HS SYNC), the USB 2.0 eUSB2 repeater effects ECN, the Double Isochronous IN ECN and the eUSB2 V2.0 supplement. The pin-level rules are decoded from the resolved eD+ / eD- levels; the HS forwarding, HSx, disconnect and entry rules are over structured events (defined here). The analog electrical chapters (7.1 - 7.3), the per-state repeater machines (5.2 - 5.4) and the hybrid repeater (Appendix B) beyond the SYNC consumption of 8 bits are not modelled.
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| EUSB-1 | ScmWidth | eUSB2 1.2 3.3.8, Table 7-16 (TCM_eSE1_1X 4 - 6 FS UI, TCM_eSE1_8X 32 - 48 FS UI), Table 3-4 note 3 | a control message starts with eSE1 of 4 - 6 FS UI; CM.Test, and CM.Reset after CM.L2 was sent, use 32 - 48 FS UI; any other eSE1 shorter than 0.45 ms is not defined |
+| EUSB-2 | CmSe0Gap | eUSB2 1.2 3.3.8, Table 7-16 (TCM_eSE0 4 - 6 FS UI) | after the start of control message the bus is eSE0 for 4 - 6 FS UI before the first clock |
+| EUSB-3 | CmClock | eUSB2 1.2 3.3.8, Figure 3-22, Table 7-16 (TCM_CLK 2 - 3 FS UI, 50 +- 5 percent duty, TD 0 - 25 ns, TSETUP / THOLD 25 ns) | the CM clock on eD+ has a period of 2 - 3 FS UI and 45 - 55 percent duty, data on eD- changes 0 - 25 ns after the rising edge and is stable 25 ns around the falling edge; a CM has 10 clocks |
+| EUSB-4 | CmParity | eUSB2 1.2 3.3.8, Table 3-4 | the 4-bit control message, least significant bit first, is followed by an odd parity bit |
+| EUSB-5 | CmEncoding | eUSB2 1.2 Table 3-4, eUSB2 V2.0 Table 2-2 | only CM.FS / CM.L1 (0), CM.L2 (1), CM.Reset (2), CM.Test (7), CM.RAP (15) and, with eUSB2 V2.0, CM.14 are defined; the other encodings are reserved |
+| EUSB-6 | CmAck | eUSB2 1.2 3.3.8 | after the parity bit the transmitter drives 0 for two clocks, the receiver answers ACK (1) in the third only if the parity is correct (a peripheral repeater always ACKs) and drives 0 in the fourth |
+| EUSB-7 | CmB2B | eUSB2 1.2 3.3.8, 6.1, Table 7-16 (TCMB2B 2 TCM_CLK) | back to back control messages (and RAP operations) are at least 2 CM clock periods apart, end to start |
+| EUSB-8 | CmRetry | eUSB2 1.2 3.3.8.1, Table 7-16 (TCMRETRY 10 us) | after a NACK eDSPr retries once, at least 10 us after the end of the CM, then issues Port Reset; eUSPr never retries (it issues Port Reset); CM.RAP is exempt |
+| EUSB-9 | XeSe1Width | eUSB2 1.2 3.3.9, Table 7-16 (TXeSE1 2 - 4 ms transmit) | an extended eSE1 (Port Reset, device disconnect announcement) lasts 2 - 4 ms |
+| EUSB-10 | XeSe1Source | eUSB2 1.2 3.3.9.1, 3.3.9.2 | a peripheral repeater never transmits XeSE1; eUSPn, eUSPh do not transmit XeSE1 upon power-on (before the port was enabled) |
+| EUSB-11 | ConfigCmpl | eUSB2 1.2 3.3.10, Table 7-16 (TCONFIG_CMPL 1 LS UI) | the initiator of Port / Repeater Configuration ends its logic 1 within 1 LS UI of the acknowledge on the other line |
+| EUSB-12 | ConfigIdle | eUSB2 1.2 3.3.9.2, Table 7-16 (TCONFIG_IDLE 1 LS UI) | after XeSE1 or Port / Repeater Configuration the bus is idle (eSE0) for at least 1 LS UI before the next signalling |
+| EUSB-13 | Se0Drive | eUSB2 1.2 3.2.2, 3.2.4, Table 7-16 (TeSE0_DR_LSFS 20 - 70 ns, TeSE0_DR_HS 1 - 4 HS UI) | a port drives eSE0 actively for 20 - 70 ns (LS / FS) or 1 - 4 HS UI (HS) before releasing the bus to the pull-downs |
+| EUSB-14 | SoResume | eUSB2 1.2 3.3.6, 3.3.7, Table 7-16 (TDR_K_eSE1_1X 4 - 6, TDR_K_eSE1_8X 32 - 48 FS UI) | Resume and Remote Wake start with eSE1 of 4 - 6 FS UI (32 - 48 if CM.L2 was sent) followed immediately by K |
+| EUSB-15 | Strobe | eUSB2 1.2 3.3.6.2, 3.3.7, Table 7-16 (TSTROBE 0.5 - 1.5 us) | a strobe (HS EOResume, EOWake, disconnect report) lasts 0.5 - 1.5 us |
+| EUSB-16 | AutoResume | eUSB2 1.2 ECN Native Mode Auto-Resume (3.3.7.1.1), USB 2.0 TURSM | eDSPn drives Resume K in response to a Remote Wake within 1 ms (TURSM); a host that cannot shall remain in L2 (the base text: may) |
+| EUSB-17 | HsDisconnect | eUSB2 1.2 4.2.3.3, Table 7-16 (TDISC_DLY 32 HS UI, THSDISC_eSE1 16 - 50 HS UI) | a high-speed disconnect report (eSE1) starts at least 32 HS UI after the end of the uSOF and lasts at least 50 HS UI (the receive window maximum; defined here as the transmit minimum) |
+| EUSB-18 | HsEntry | eUSB2 1.2 3.3.5.2, 3.3.4.2.2, Table 7-16 (TPR_RESET_FROM_HS 64 - 128 us) | after CM.FS the strobe from the repeater arrives within the 4 ms HostDisconnect timer and CM.L1 / CM.L2 follows only after it; the peripheral repeater timer expires in 64 - 128 us |
+| EUSB-19 | NativeCm | eUSB2 1.2 3.3.8 | in native mode only CM.RAP is used by eDSPn |
+| EUSB-20 | RapFormat | eUSB2 1.2 6.1, Figure 6-2 | after CM.RAP: operand (2 bits), address (6), LSB first; write / set / clear: 8 data bits then logic 0 for two clocks; read: 3 - 64 turnaround clocks, S = 1, 8 data bits, 0 for one driven clock |
+| EUSB-21 | RapDefault | eUSB2 1.2 6.1 | RAP can only be initiated in Default, before Port / Repeater Configuration |
+| EUSB-22 | RapData | eUSB2 1.2 6.2, Table 6-1; eUSB2 V2.0 Table 3-11 | a read returns the value of the register: the last write, with set (OR) and clear (AND NOT) applied; the read-only registers 0 - 3 are not changed by a write |
+| EUSB-23 | RapRegValue | eUSB2 V2.0 3.9.2 - 3.9.6, Tables 3-15 - 3-26 | a register is not written a reserved value: Data Rate DS / US in HS1 - HS10 and not 11H, Mode not 3, TP not 6 / 7, Vswing not 6 / 7, CTLE 0 - 8, VGA not 7 |
+| EUSB-24 | HsSyncFwd | eUSB2 1.2 5.3.4.3 and the ECN Repeater HS SYNC; USB 2.0 eUSB2 repeater effects ECN | a repeater consumes at most 4 SYNC bits; the first forwarded SYNC bit is a K of any amplitude or UI, or a J of at least a full UI |
+| EUSB-25 | EopDribble | eUSB2 1.2 5.3.4.3; USB 2.0 eUSB2 repeater effects ECN | a repeater adds at most 4 UI of random K / J EOP dribble without SE0; partial UI toggles are allowed by the ECN |
+| EUSB-26 | DoubleIsoIn | USB 2.0 Double Isochronous IN ECN (5.9.2.1, 9.6.6) | a high bandwidth eUSB2 isochronous IN endpoint sends up to 6 transactions per microframe, DATA2 / DATA1 / DATA0 repeating and ending in DATA0, all but the last 1024 bytes, bcdUSB 0220H |
+| EUSB-27 | HsxSync | eUSB2 V2.0 3.6.2 | the HSx SYNC is 40 bits: 24 K, seven KJ pairs, two K |
+| EUSB-28 | HsxScramble | eUSB2 V2.0 3.6.1 | the bytes after the PID are scrambled with the LFSR G(X) = X16 + X5 + X4 + X3 + 1, seed FFFFh, eight shifts per byte, then bit-stuffed starting at the first J of the SYNC |
+| EUSB-29 | HsxIpd | eUSB2 V2.0 3.6.3, Table 3-2 | HSx inter-packet delay is at least 32 bit times in the same and the opposite direction; a response comes within 1920 HS10 bit times |
+
 ## On-The-Go rules (SRP, HNP, ADP)
 
 `usb::otg::OtgRule`: the OTG and Embedded Host Supplement 2.0 (version 1.1a, 2012-07-27): Session Request Protocol (5.1), Host Negotiation Protocol (5.2, 5.3), Attach Detection Protocol (5.4), Table 5-1 signalling timing, the OTG descriptor (6.1) and the Device Capacitance ECN. VBUS valid, SE0, the pull-ups and the ADP capacitance measurement are digital events: defined here. TA_BCON_SDB is not a rule (its unit is lost in the package text).

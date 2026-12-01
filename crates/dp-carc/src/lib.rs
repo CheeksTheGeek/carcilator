@@ -226,7 +226,6 @@ impl Foreign for DpSink {
                 _ => dp::lttpr::LttprFault::None,
             };
         }
-        let mut cfg = cfg;
         cfg.pr = g("PR", 0) != 0;
         cfg.pr_su = true;
         let mut sink = Sink::new(cfg);
@@ -725,6 +724,7 @@ impl DpSink {
         if let Some(br) = self.mstb.as_mut() {
             let outs = br.b.mtp(&m);
             let mut viol = vec![];
+            #[allow(clippy::needless_range_loop)]
             for p in 0..2 {
                 if !br.staged[p] && br.b.rx.acts > 0 {
                     let tb = br.b.down_table(p);

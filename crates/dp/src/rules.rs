@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The DisplayPort rule catalogue. `A`: AUX_CH line coding and timing (DP2 3.4, 2.11.2). `X`: AUX transaction syntax (2.11). `D`: DPCD (2.12.3). `L`: link training and maintenance
-//! (3.5.1.2, 3.5.1.3, 2.12.4). `H`: hot plug detect (3.3, Table 3-4). `M`: 8b/10b SST main link (2.2, 3.1.6, 3.5.1.1). `S`: secondary data packet ECC (2.2.6). `G`: 128b/132b channel
+//! (3.5.1.2, 3.5.1.3, 2.12.4). `W`: power states and wake from the SLEEP state (5.1.5, 5.2.5, 3.6.10). `H`: hot plug detect (3.3, Table 3-4). `M`: 8b/10b SST main link (2.2, 3.1.6, 3.5.1.1). `S`: secondary data packet ECC (2.2.6). `G`: 128b/132b channel
 //! coding (3.5.2). `T`: MST (2.6, 2.14). `docs/ref/dp/rules.md` is generated from this enum by `tests/catalogue.rs` and gated against it. "DP2 n" is the VESA DisplayPort Standard
 //! version 2.0 cited by section / table, "CTS-LL" the DisplayPort Link Layer Compliance Test Standard 1.0 cited by test number; "defined here" marks a number or a choice the
 //! specifications leave open (README section 10).
@@ -116,6 +116,13 @@ rule_enum! {
         LttprRdInterval => ("DP-R8", "DP2 3.6.6.1, Table 2-198 (F0020h)", "after the equalization pattern of an LTTPR link the DPTX reads that repeater's status no sooner than its TRAINING_AUX_RD_INTERVAL_PHY_REPEATERx (4 ms units, 400 us for 0)"),
         LttprCapValues => ("DP-R9", "DP2 Table 2-198 (F0000h..F000Fh)", "the LTTPR capability field reads: revision 14h or 20h, a link rate 06h / 0Ah / 14h / 1Eh, PHY_REPEATER_CNT 80h..01h or FFh, PHY_REPEATER_MODE 55h or AAh, 1, 2 or 4 lanes, and zero in F0008h..F000Fh"),
         LttprAck => ("DP-R10", "DP2 3.6.5.3", "an AUX write to an LTTPR register in Non-transparent mode is answered with AUX_ACK"),
+        LttprWakeRequest => ("DP-R11", "DP2 Table 2-198 (F0005h), 3.6.10.3", "PHY_REPEATER_EXTENDED_WAKE_TIMEOUT reads a cumulative EXTENDED_WAKE_TIMEOUT_REQUEST (bits 6:0, 10 ms units) of at most five units per LTTPR of the chain, and zero without an LTTPR"),
+        // ---- W: power states and wake from SLEEP ------------------------------------------------------------------------
+        PowerStateValue => ("DP-W1", "DP2 Table 2-189 (00600h), 5.1.5, 5.2.5", "SET_POWER_STATE (00600h bits 2:0) is written with 001b (D0), 010b (D3) or 101b (D3 with the AUX block fully powered), and the reserved bits 4:3 are written as zero"),
+        WakeRetry => ("DP-W2", "DP2 5.1.5, 5.2.5, 5.2.5.1.1, 3.6.10.3", "a DPTX whose wake write (01h to 00600h) got no reply retries that transaction until the wake timeout (1 ms, plus the extended timeouts that were requested and granted) has expired: it does not turn to another transaction first"),
+        WakeLatency => ("DP-W3", "DP2 5.2.5, 5.2.5.1.1, 3.6.10.2, 3.6.10.3, Table 2-189", "a wake write that starts after the wake timeout has run out is answered: a DPRX answers within 1 ms of the first AUX transaction in the SLEEP state unless a longer timeout was requested (02211h, F0005h) and granted (00119h, F0005h bit 7), and with the AUX block fully powered (101b) and in every LTTPR the first transaction is answered"),
+        WakeGrant => ("DP-W4", "DP2 5.2.5.1.1, 3.6.10.3, Table 2-193 (02211h)", "the extended wake timeout is granted (00119h bit 0, F0005h bit 7 written as 1) only after the DPTX read a non-zero request from 02211h / F0005h"),
+        LinkAfterWake => ("DP-W5", "DP2 5.1.5, 5.2.5", "after the wake write was acknowledged the main link is restarted with link training: no Idle Pattern or video symbols before a training completed"),
         // ---- Q: SDP types, audio timestamp, DSC transport ----------------------------------------------------------------
         SdpHeader => ("DP-Q1", "DP2 Table 2-98, 2.2.5.1 .. 2.2.5.12", "the header of a secondary data packet has a defined packet type and the fixed header fields of that type (Audio_TimeStamp HB2 17h / HB3 48h, ACM and ISRC HB2 0Fh, VSC revision and valid byte count of Table 2-116, PPS HB0 00h HB2 7Fh HB3 00h, INFOFRAME SDP HB2 1Bh HB3 48h), reserved bits zero"),
         AudioTimestampRatio => ("DP-Q2", "DP2 2.2.5.1", "Maud / Naud of an Audio_TimeStamp SDP equals 512 Fs / f_LS_Clk within 0.5 %"),

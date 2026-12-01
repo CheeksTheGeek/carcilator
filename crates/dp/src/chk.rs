@@ -36,6 +36,8 @@ pub struct Checker {
     /// The RS(198,194) FEC receiver of a 128b/132b link (`enable_fec128`): the serial lane bits after link training.
     pub fec128: Option<crate::fec128::Rx>,
     pub lttpr: crate::lttprchk::LttprChk,
+    /// Power states and the wake from SLEEP (rules DP-W1 .. DP-W5, DP-R11).
+    pub pwr: crate::pwr::PwrChk,
     /// A request to a PHY_REPEATERx register is being judged by the link training rules in the place of the DPRX's (Non-transparent mode): the per-hop reading of `hop_txn`.
     in_hop: bool,
     /// The source transports an audio stream: every frame has to carry an Audio_TimeStamp and an audio INFOFRAME SDP of the same packet ID in the vertical blanking (DP-Q3).
@@ -120,6 +122,7 @@ impl Checker {
             fec: crate::fecchk::FecChk::new(lanes),
             fec128: None,
             lttpr: crate::lttprchk::LttprChk::new(),
+            pwr: crate::pwr::PwrChk::new(),
             in_hop: false,
             sdp_audio: false,
             sched_frames: 0,
@@ -190,6 +193,11 @@ impl Checker {
         self.t = t;
         self.rx.push(c);
         self.drain_rx();
+        if self.pwr.awaiting_train {
+            let (normal, trained) = (matches!(self.rx.pattern(0), Pat::Normal), self.trainings_ok > self.pwr.trainings_at_wake);
+            self.pwr.link_cycle(normal, trained);
+            self.drain_pwr();
+        }
         if self.cleared_ok && self.tps == 0 {
             self.post_cnt += 1;
             if self.post_cnt > 4096 && !self.post_rep && matches!(self.rx.pattern(0), Pat::Tps2 | Pat::Tps3 | Pat::Tps4) {
@@ -205,6 +213,11 @@ impl Checker {
         self.rx128.push(c);
         for (rule, m) in self.rx128.take_viol() {
             self.v(rule, m);
+        }
+        if self.pwr.awaiting_train {
+            let (normal, trained) = (matches!(self.rx128.pat, Pat::Normal | Pat::N128), self.trainings_ok > self.pwr.trainings_at_wake);
+            self.pwr.link_cycle(normal, trained);
+            self.drain_pwr();
         }
         for so in self.rx128.take_out() {
             self.link128.push(&so);
@@ -248,6 +261,13 @@ impl Checker {
         self.t = t;
         self.fec.push(t, codes);
         self.drain_fec();
+    }
+
+    fn drain_pwr(&mut self) {
+        let vs = std::mem::take(&mut self.pwr.viol);
+        for (rule, m) in vs {
+            self.v(rule, m);
+        }
     }
 
     fn drain_fec(&mut self) {
@@ -349,6 +369,7 @@ impl Checker {
             self.need_caps = true;
             self.after_hpd = true;
             self.lttpr.reset();
+            self.pwr.reset();
             self.tps = 0;
             self.phase = Phase::Idle;
         } else {
@@ -408,6 +429,8 @@ impl Checker {
                     None => self.expect_no_reply = true,
                     Some(req) => {
                         self.check_req(&req);
+                        self.pwr.request(&req, b.start);
+                        self.drain_pwr();
                         self.pending = Some((req, b.start, b.end));
                         self.unanswered = Some((b.end, self.after_hpd));
                     }
@@ -569,6 +592,13 @@ impl Checker {
         for (rule, m) in vs {
             self.v(rule, m);
         }
+        self.pwr.set_lttprs(self.lttpr.count().unwrap_or(0));
+        let w0 = self.pwr.wakes;
+        self.pwr.reply(req, rep);
+        if self.pwr.wakes > w0 {
+            self.pwr.trainings_at_wake = self.trainings_ok;
+        }
+        self.drain_pwr();
         if !req.is_native() || rep.native != 0 {
             return;
         }
@@ -1063,6 +1093,8 @@ impl Checker {
         if self.tps != 0 && self.train_ok {
             self.v(Rule::EndOfTraining, "training succeeded but TRAINING_PATTERN_SET was never cleared");
         }
+        self.pwr.end();
+        self.drain_pwr();
         self.drain_rx();
         self.drain_fec();
     }

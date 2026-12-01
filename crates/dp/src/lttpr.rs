@@ -43,6 +43,10 @@ pub enum LttprFault {
     BadCnt,
     /// MAX_LANE_COUNT_PHY_REPEATER reads 3 (R9).
     BadLanes,
+    /// EXTENDED_WAKE_TIMEOUT_REQUEST (F0005h) reads three units more than the chain can request (R11).
+    BadWake,
+    /// The first AUX transaction after the DPRX was put in a power-saving state is lost by the LTTPR although no extended wake timeout was granted (W3).
+    LoseWake,
 }
 
 pub struct Lttpr {
@@ -57,13 +61,20 @@ pub struct Lttpr {
     pub max_lanes: u8,
     /// TRAINING_AUX_RD_INTERVAL_PHY_REPEATERx of every repeater (4 ms units, 0 = 400 us).
     pub rd_interval: u8,
+    /// EXTENDED_WAKE_TIMEOUT_REQUEST of every repeater (10 ms units, at most five): F0005h reads the cumulative request of the chain (3.6.10.3), `wake_grant` is bit 7.
+    pub wake_units: u8,
+    pub wake_grant: bool,
+    /// Units added to the cumulative request on top of the chain's (a defective repeater, R11; `BadWake` sets three).
+    pub wake_extra: u8,
+    /// The DPRX was put in a power-saving state by a write snooped here; the LTTPR wakes with the first AUX activity (3.6.10.2).
+    asleep: bool,
 }
 
 impl Lttpr {
     pub fn new(n: usize, cfg: SinkCfg) -> Lttpr {
         assert!((1..=8).contains(&n));
         let (max_rate, max_lanes) = (cfg.max_rate, cfg.max_lanes);
-        Lttpr { n, mode: 0x55, hops: (0..n).map(|_| Sink::new(cfg.clone())).collect(), fault: LttprFault::None, rev: 0x14, max_rate, max_lanes, rd_interval: 0 }
+        Lttpr { n, mode: 0x55, hops: (0..n).map(|_| Sink::new(cfg.clone())).collect(), fault: LttprFault::None, rev: 0x14, max_rate, max_lanes, rd_interval: 0, wake_units: 0, wake_grant: false, wake_extra: 0, asleep: false }
     }
 
     /// The capability and ID field byte `a` (F0000h .. F000Fh).
@@ -78,6 +89,10 @@ impl Lttpr {
             4 => {
                 if self.fault == LttprFault::BadLanes { 3 } else { self.max_lanes }
             }
+            5 => {
+                let req = (u32::from(self.wake_units) * self.n as u32 + u32::from(self.wake_extra) + if self.fault == LttprFault::BadWake { 3 } else { 0 }).min(0x7f) as u8;
+                req | if self.wake_grant { 0x80 } else { 0 }
+            }
             6 => u8::from(self.rev == 0x20),
             7 if self.rev == 0x20 => 7,
             _ => 0,
@@ -88,6 +103,13 @@ impl Lttpr {
     pub fn aux(&mut self, req: &Req, malformed: bool, dprx: &mut Sink) -> Option<Rep> {
         if !req.is_native() || malformed {
             return dprx.aux(req, malformed);
+        }
+        if self.asleep {
+            // the LTTPR wakes with the first AUX activity and "no AUX transactions are lost" (3.6.10.2); the lossy repeater drops that first transaction
+            self.asleep = false;
+            if self.fault == LttprFault::LoseWake && !self.wake_grant {
+                return None;
+            }
         }
         let (a, n) = (req.addr, req.count() as u32);
         if (CAP..END).contains(&a) {
@@ -115,7 +137,10 @@ impl Lttpr {
         let mut done = 0u8;
         for (i, &b) in req.data.iter().enumerate() {
             let a = req.addr + i as u32;
-            if a == CAP + 3 && (b == 0x55 || b == 0xAA) {
+            if a == CAP + 5 {
+                self.wake_grant = b & 0x80 != 0;
+                done += 1;
+            } else if a == CAP + 3 && (b == 0x55 || b == 0xAA) {
                 if b == 0x55 && self.mode == 0xAA {
                     // back to Transparent mode: the internal state is reset (3.6.7)
                     for h in &mut self.hops {
@@ -186,6 +211,10 @@ impl Lttpr {
                 for h in &mut self.hops {
                     h.aux(&Req::native_write(a, &[b]), false);
                 }
+            }
+            // SET_POWER & SET_DP_PWR_VOLTAGE: "LTTPRs shall snoop this field to detect entering a power-saving state" (Table 2-198, 3.6.10.1)
+            if a == 0x600 {
+                self.asleep = matches!(b & 7, 2 | 5);
             }
         }
     }

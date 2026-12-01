@@ -35,6 +35,8 @@ pub struct Link {
     pub sink_rx128: Rx128,
     /// LT-tunable PHY repeaters between the DPTX and the DPRX (`lttpr.rs`): the chain answers its own DPCD field and snoops the link configuration.
     pub lttpr: Option<crate::lttpr::Lttpr>,
+    /// The main-link transmitter is off (power-saving state, DP2 5.1.5): `run_to` advances time without symbols.
+    pub ml_off: bool,
 }
 
 impl Link {
@@ -61,6 +63,7 @@ impl Link {
             enc128: Enc128::new(lanes),
             sink_rx128: Rx128::new(lanes),
             lttpr: None,
+            ml_off: false,
         }
     }
 
@@ -75,6 +78,10 @@ impl Link {
     /// Run the main link up to time `t`.
     pub fn run_to(&mut self, t: u64) {
         while self.ml_t < t {
+            if self.ml_off {
+                self.ml_t = t;
+                break;
+            }
             if self.use128 {
                 let c = self.enc128.next();
                 self.chk.ml128(self.ml_t, c);
@@ -198,6 +205,8 @@ impl Io for Link {
     }
 
     fn pattern(&mut self, p: Option<u8>) {
+        // a pattern is driven: the transmitter is on
+        self.ml_off = false;
         if self.use128 {
             if p.is_none() && self.enc128.mode() == Mode128::Tps1 {
                 // a failed clock recovery leaves 128b/132b_TPS1 on the link until the next attempt

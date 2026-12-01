@@ -5,6 +5,7 @@
 mod branch_neg;
 mod fec_neg;
 mod lttpr_neg;
+mod pwr_neg;
 mod sdps_neg;
 mod v128neg;
 
@@ -449,6 +450,7 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::LttprRdInterval
         | Rule::LttprCapValues
         | Rule::LttprAck => lttpr_neg::neg(r),
+        Rule::PowerStateValue | Rule::WakeRetry | Rule::WakeLatency | Rule::WakeGrant | Rule::LinkAfterWake | Rule::LttprWakeRequest => pwr_neg::neg(r),
         Rule::LinkFrame128
         | Rule::UnallocatedZero128
         | Rule::PixelPacking128

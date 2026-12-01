@@ -59,7 +59,8 @@ impl Encoder {
             Item::Lfps => LineItem::Lfps,
             Item::Lfps2 => LineItem::LfpsBoth,
             Item::Sym(s) if self.gen2 => LineItem::Sym2(s),
-            Item::Sym2(a, b) if self.gen2 => LineItem::Sym22(a, b),
+            Item::Sym2(a, b) | Item::Sym2Bh(a, b, _) if self.gen2 => LineItem::Sym22(a, b),
+            Item::Sym2Bh(..) => LineItem::Idle,
             Item::Sym2One(l, s) if self.gen2 => LineItem::Sym22One(l, s),
             Item::Sym2One(..) => LineItem::Idle,
             Item::Sym2(a, b) => {
@@ -204,6 +205,8 @@ enum Sps {
     Idle,
     Start(u16),
     Move(u16),
+    /// INMvData Burst End (8.12.1.4.2.10): the host ended a burst (ACK NumP 0, PP 1); the next ACK of CStream restarts it.
+    BurstEnd(u16),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -404,9 +407,31 @@ struct G2Loop {
     mism: u32,
     flagged: bool,
     compared: u64,
+    /// Gen 1x2 (`g1_loop_sym`): per direction, the first COM was seen (the blocks are cut from the symbols after it).
+    go: [bool; 2],
+    /// The SKP symbols of the run in progress per direction, and the length of the master's last SKP run (`U3-B7`).
+    skp_run: [u32; 2],
+    skp_m: u32,
+    skp_flagged: bool,
 }
 
+/// A block header error a channel put on the line, declared to the checker (`Checker::declare_bh_error`): the receiving port's transmit direction, the time, and whether 7.3.12 / 7.3.13
+/// send the receiver to Recovery.
+struct BhPend {
+    rx: usize,
+    t_ps: u64,
+    expect: bool,
+    done: bool,
+}
+
+/// Transmitted symbols per lane within which the receiver of an uncorrectable block header starts Recovery (a TS1 ordered set; defined here, as `U3-PIPE-13`).
+const BH_WINDOW: u64 = 1024;
+
 pub struct Checker {
+    /// The Deferred bit of the header packet being judged, and the sequence number of the last IN data packet of each endpoint (`U3-S7`).
+    pkt_df: bool,
+    in_last: [Option<u8>; 16],
+    bh_pend: Vec<BhPend>,
     pub(crate) pm2: crate::pm2::Pm2,
     neg: [NegDir; 2],
     /// One per lane (a Gen 2x2 loopback is per lane, 7.5.11.2; lane 1 is unused on a one-lane line).
@@ -510,7 +535,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
+        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -713,7 +738,8 @@ impl Checker {
                 if self.d[dir].phase == Ph::Quiet {
                     self.d[dir].phase = Ph::Train;
                 }
-                if self.d[dir].phase != Ph::Tseq && !(sym.k && sym.d == SKP) {
+                // a one-lane stream on a line the checker believes two lanes wide is a port that fell back (Table 7-15) or whose lane 1 failed: it is training, not counting SKP intervals
+                if self.d[dir].phase != Ph::Tseq && !self.cfg.x2 && !(sym.k && sym.d == SKP) {
                     self.d[dir].y += 1;
                     if self.d[dir].y > self.cfg.skp_limit && !self.d[dir].y_flagged {
                         self.d[dir].y_flagged = true;
@@ -764,6 +790,13 @@ impl Checker {
                             Sym { d: SUB, k: true }
                         }
                     };
+                }
+                if self.g2l[0].active[dir] {
+                    self.d[dir].y = 0;
+                    self.d[dir].last_act = t;
+                    self.g1_loop_sym(dir, 0, syms[0], t);
+                    self.g1_loop_sym(dir, 1, syms[1], t);
+                    return;
                 }
                 if self.d[dir].phase == Ph::Quiet {
                     self.d[dir].phase = Ph::Train;
@@ -880,6 +913,9 @@ impl Checker {
     fn bert_sym(&mut self, dir: usize, sym: Sym, t: u64) -> bool {
         const K28_3: u8 = 0x7c;
         const K28_7: u8 = 0xfc;
+        if self.bert[dir].active {
+            self.loop_skp(dir, 0, sym, t);
+        }
         if sym.k && sym.d == COM {
             self.bert[dir].pending_com = true;
             self.bert[dir].lfsr.lfsr = 0xffff;
@@ -969,10 +1005,77 @@ impl Checker {
         true
     }
 
+    /// The SKP ordered sets of a loopback (`U3-B7`): `sym` of lane `lane` in direction `dir` ends or extends a run of SKP symbols. The master's run is remembered; the slave's run (it may
+    /// add or remove one unit, 6.8.4: Gen 1 a whole SKP ordered set of two symbols, Gen 2 four SKP symbols) has to be a whole number of units, within 4..36 symbols at Gen 2
+    /// (6.4.3.3), and at most one unit away from the master's.
+    fn loop_skp(&mut self, dir: usize, lane: usize, sym: Sym, t: u64) {
+        let gen2 = self.cfg.gen2;
+        let g = &mut self.g2l[lane];
+        if sym.k && sym.d == if gen2 { 0xcc } else { SKP } {
+            g.skp_run[dir] += 1;
+            return;
+        }
+        let run = std::mem::take(&mut g.skp_run[dir]);
+        if run == 0 {
+            return;
+        }
+        if dir == 0 {
+            g.skp_m = run;
+            return;
+        }
+        let unit = if gen2 { 4 } else { 2 };
+        let bad = run % unit != 0 || (gen2 && !(4..=36).contains(&run)) || (g.skp_m != 0 && run.abs_diff(g.skp_m) > unit);
+        if bad && !g.skp_flagged {
+            g.skp_flagged = true;
+            let m = g.skp_m;
+            self.flag(Rule::LoopSkp, t, format!("the loopback slave sent a SKP ordered set of {run} SKP symbols (the master's: {m}; one unit of {unit} may be added or removed)"));
+        }
+    }
+
+    /// One symbol of lane `lane` of a Gen 1x2 loopback (7.5.11.2: per lane; BERT is Gen 1x1 only, 7.5.11.3.1): test blocks of 16 data symbols cut at every control symbol, the master's
+    /// blocks (direction 0) kept, the slave's (direction 1) compared with them in order (`U3-B6`). Blocks start at the COM that follows the idle (defined here); everything before the first
+    /// COM of a direction is the port's own idle.
+    fn g1_loop_sym(&mut self, dir: usize, lane: usize, sym: Sym, t: u64) {
+        self.loop_skp(dir, lane, sym, t);
+        let g = &mut self.g2l[lane];
+        if !g.go[dir] {
+            g.go[dir] = sym.k && sym.d == COM;
+            return;
+        }
+        if sym.k {
+            g.acc[dir].clear();
+            return;
+        }
+        g.acc[dir].push(sym.d);
+        if g.acc[dir].len() < 16 {
+            return;
+        }
+        let mut blk = [0u8; 16];
+        blk.copy_from_slice(&g.acc[dir]);
+        g.acc[dir].clear();
+        if dir == 0 {
+            g.blocks.push(blk);
+            return;
+        }
+        let limit = self.cfg.bert_channel_errors;
+        let g = &mut self.g2l[lane];
+        let i = g.echo;
+        g.echo += 1;
+        g.compared += 1;
+        if g.blocks.get(i) != Some(&blk) {
+            g.mism += 1;
+            if g.mism > limit && !g.flagged {
+                g.flagged = true;
+                self.flag(Rule::LoopBlocks, t, format!("lane {lane}: block {i} sent back differs from the master's"));
+            }
+        }
+    }
+
     /// One symbol of direction `dir` in a Gen 2 loopback (x1): data blocks of 16 data symbols are collected (a control symbol is a SKP ordered set or other ordered set: not compared);
     /// the master's blocks are kept, the slave's are compared with them (`U3-B6`). The slave's own idle blocks before it starts to loop back (it has the same scrambler seed and so sends
     /// the same idle sequence) equal the master's block of the same number; its echo starts at the first block that does not, and has to be a block the master sent.
     fn g2_loop_sym(&mut self, dir: usize, lane: usize, sym: Sym, t: u64) {
+        self.loop_skp(dir, lane, sym, t);
         let g = &mut self.g2l[lane];
         if sym.k {
             g.acc[dir].clear();
@@ -1771,6 +1874,9 @@ impl Checker {
                 }
             }
             RxEv::Ts { two, linkfn, ok } => {
+                if !two && !self.bh_pend.is_empty() {
+                    self.bh_ts1(dir, t0);
+                }
                 if self.cfg.gen2 {
                     let d = &mut self.d[dir];
                     d.ts_since_sync += 1;
@@ -1780,7 +1886,7 @@ impl Checker {
                     }
                     self.after_ctl(dir, t0);
                 }
-                if two && linkfn & 0b101 == 0b100 && (self.cfg.gen2 || !self.cfg.x2) {
+                if two && linkfn & 0b101 == 0b100 {
                     self.lb_seen = true;
                 }
                 if two && self.cfg.gen2 {
@@ -1878,6 +1984,11 @@ impl Checker {
                 self.d[dir].after_sds = false;
                 if self.d[dir].phase != Ph::Active {
                     self.enter_active(dir, t0);
+                }
+                if self.lb_seen && self.cfg.x2 && !self.cfg.gen2 {
+                    // Gen 1x2 Loopback.Active (7.5.11.2: per lane, no BERT): from the idle that follows the TS2s on, the symbols are test data, not packets
+                    self.g2l[0].active[dir] = true;
+                    self.g2l[1].active[dir] = true;
                 }
             }
             RxEv::Hp(b) => {
@@ -2093,6 +2204,12 @@ impl Checker {
             self.d[dir].seen_ok[(seq & m) as usize] = true;
         }
         let good = good && !resend;
+        if good && p.lcw.df && !self.cfg.hub && matches!(pkt, Ok(k) if !matches!(k, Pkt::Dp(_))) {
+            self.flag(Rule::DeferredBit, t0, "Deferred bit set on a transaction packet in a link with no hub (only a hub may set it, 8.3)".into());
+        }
+        if good && ((!p.lcw.df && p.lcw.hub != 0) || p.lcw.hub > 4) {
+            self.flag(Rule::DeferredDepth, t0, format!("Hub Depth {} with DF {} (valid only with DF, 0 through 4)", p.lcw.hub, u8::from(p.lcw.df)));
+        }
         if let Ok(k) = pkt {
             match k {
                 Pkt::Dp(dph) if p.lcw.df => {
@@ -2102,7 +2219,11 @@ impl Checker {
                     }
                 }
                 Pkt::Dp(dph) => self.d[dir].expect_dpp = Some((t1, dph, good)),
-                _ if good => self.on_pkt(dir, t0, t1, k, None),
+                _ if good => {
+                    self.pkt_df = p.lcw.df;
+                    self.on_pkt(dir, t0, t1, k, None);
+                    self.pkt_df = false;
+                }
                 _ => {}
             }
         }
@@ -2415,7 +2536,8 @@ impl Checker {
                     self.end_cfg_get(t0);
                 }
                 if dir == 0 {
-                    if t.sub == SUB_ACK && t.nump > 0 {
+                    // an ACK(Deferred) of a stream (DF set by a hub) is not answered by a data packet: the device proposes a stream again with an ERDY (8.12.1.4.2.4)
+                    if t.sub == SUB_ACK && t.nump > 0 && !self.pkt_df {
                         if self.cfg.iso_eps >> e & 1 == 0 {
                             self.d[0].in_expect[e] = Some(t.seq);
                             self.d[0].in_left[e] = t.nump;
@@ -2512,6 +2634,7 @@ impl Checker {
                     self.d[0].reqs.push_back(Req { t1, start: t0 });
                 } else {
                     self.in_fc[e] = false;
+                    self.in_last[e] = Some(d.seq);
                     if self.cfg.iso_eps >> e & 1 == 1 {
                         // isochronous: no handshake follows the data packets, the sequence numbers are rule U3-I3's
                         self.respond(t0, SUB_ACK + 100);
@@ -2593,7 +2716,26 @@ impl Checker {
         let valid = |s: u16| (1..=SID_MAX).contains(&s);
         let st = self.sp[e];
         match (dir, t.sub) {
+            (1, SUB_ACK) if self.pkt_df => {
+                // a hub sends a copy of the host's deferred ACK back to the host (10.9.4.4.1): the device took it as ACK(Deferred), so the pipe is Idle (the device sends no NRDY(Prime))
+                self.sp[e] = Sps::Idle;
+            }
+            (0, SUB_ACK) if self.pkt_df => {
+                // ACK(Deferred) (8.12.1.4.2.1, .4, .5, .10): Disabled / Idle / Start Stream -> Deferred Prime Pipe -> Idle, Burst End -> Idle; not defined in Move Data
+                match st {
+                    Sps::Move(_) => self.flag(Rule::StreamState, t0, format!("ACK(Deferred) in {st:?}")),
+                    _ => self.sp[e] = Sps::Idle,
+                }
+            }
             (0, SUB_ACK) => {
+                if t.rty && t.sid != SID_PRIME && t.sid != SID_NOSTREAM {
+                    // Retry on the IN stream endpoint (8.12.1.4.2.6: never set in a packet that causes a Move Data exit; 8.12.1.4.2.8, .9: the device resends the DP)
+                    if t.nump == 0 && !t.pp {
+                        self.flag(Rule::StreamRetry, t0, "Retry in an ACK that exits Move Data (NumP 0, PP 0)".into());
+                    } else if self.in_last[e].is_some_and(|l| l != t.seq) {
+                        self.flag(Rule::StreamRetry, t0, format!("ACK with Retry carries sequence number {}, the data packet to resend is {}", t.seq, self.in_last[e].unwrap_or(0)));
+                    }
+                }
                 if t.sid == SID_PRIME {
                     if t.nump == 0 || t.pp {
                         self.flag(Rule::PrimeAck, t0, format!("ACK(Prime) with NumP {} PP {}", t.nump, t.pp));
@@ -2615,17 +2757,13 @@ impl Checker {
                     }
                     match st {
                         Sps::Idle | Sps::Start(_) => self.sp[e] = Sps::Move(t.sid),
-                        Sps::Move(c) if c == t.sid => {}
+                        Sps::Move(c) | Sps::BurstEnd(c) if c == t.sid => self.sp[e] = Sps::Move(c),
                         _ => self.flag(Rule::StreamState, t0, format!("ACK(Stream {}) in {st:?}", t.sid)),
                     }
                 } else {
-                    // NumP 0: the terminating ACK of the current stream (a burst end carries PP 1 and stays in Move Data)
+                    // NumP 0: the terminating ACK of the current stream (PP 0: Idle), or the end of a burst (PP 1: INMvData Burst End)
                     match st {
-                        Sps::Move(c) if c == t.sid => {
-                            if !t.pp {
-                                self.sp[e] = Sps::Idle;
-                            }
-                        }
+                        Sps::Move(c) if c == t.sid => self.sp[e] = if t.pp { Sps::BurstEnd(c) } else { Sps::Idle },
                         _ => self.flag(Rule::StreamState, t0, format!("ACK(Stream {}, NumP 0) in {st:?}", t.sid)),
                     }
                 }
@@ -2978,12 +3116,56 @@ impl Checker {
             self.sym_spacing(dir, t_ps);
             self.pm2_symbol(dir, t_ps);
         }
+        if !self.bh_pend.is_empty() {
+            self.bh_expire(dir, t_ps);
+        }
         let t = t_ps / self.tick_ps();
         self.feed_inner(dir, t, it);
     }
 
+    /// A channel corrupted the block header(s) of the block that starts at `t_ps` on the line `into` (0 = downstream, the host's transmit direction; `mask` as in `Item::Sym2Bh`; `assoc`:
+    /// the receiving PHY associates BH0 and BH1). The checker then judges the receiver's reaction (`U3-W6`): Gen 2x1 an uncorrectable header, Gen 2x2 two invalid headers or (without
+    /// association) one invalid header: a TS1 ordered set from the receiver within 1024 symbols; a corrected header: none.
+    pub fn declare_bh_error(&mut self, into: usize, t_ps: u64, mask: u8, assoc: bool) {
+        let (e0, e1) = (mask & 3, (mask >> 2) & 3);
+        let expect = if self.cfg.x2 { e0 == 2 && e1 == 2 || (e0 == 2 || e1 == 2) && !assoc } else { e0 == 2 };
+        self.bh_pend.push(BhPend { rx: 1 - into, t_ps, expect, done: false });
+    }
+
+    fn bh_expire(&mut self, dir: usize, t_ps: u64) {
+        let w = BH_WINDOW * self.tick_ps();
+        for i in 0..self.bh_pend.len() {
+            let p = &self.bh_pend[i];
+            if p.done || p.rx != dir || t_ps <= p.t_ps + w {
+                continue;
+            }
+            let (expect, t0) = (p.expect, p.t_ps);
+            self.bh_pend[i].done = true;
+            if expect {
+                self.flag(Rule::BhRecovery, t_ps / self.tick_ps(), format!("no Recovery (TS1) within {BH_WINDOW} symbols of the uncorrectable block header error at {t0} ps"));
+            }
+        }
+    }
+
+    fn bh_ts1(&mut self, dir: usize, t: u64) {
+        for i in 0..self.bh_pend.len() {
+            let p = &self.bh_pend[i];
+            if p.done || p.rx != dir || t * self.tick_ps() < p.t_ps {
+                continue;
+            }
+            let (expect, t0) = (p.expect, p.t_ps);
+            self.bh_pend[i].done = true;
+            if !expect {
+                self.flag(Rule::BhRecovery, t, format!("Recovery (TS1) after the block header error at {t0} ps that the PHY corrects (7.3.12, 7.3.13)"));
+            }
+        }
+    }
+
     /// End of run at `t_ps`.
     pub fn finish_ps(&mut self, t_ps: u64) {
+        for dir in 0..2 {
+            self.bh_expire(dir, t_ps);
+        }
         let t = t_ps / self.tick_ps();
         self.finish(t);
     }
@@ -3015,7 +3197,9 @@ impl Checker {
         if self.cfg.x2 {
             self.cfg.x2 = false;
             if !gen2 {
+                // a Gen 1x2 configuration parked by a fallback: back to the one-lane limits (the width change of `set_x2`)
                 self.cfg.skp_limit = 1808;
+                self.cfg.scale_ticks(1, 2);
             }
         }
         self.restart(gen2, t_ps);

@@ -46,6 +46,7 @@ CONFIGS=(
   "x22fb|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2 -G FB=1 -G ACT_TO=1200000"
   "x22nb|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2 -G NOTIFY_BURST=9"
   "loop|-G TSEQ_SETS=64 -G QUIET=100 -G LOOP=1"
+  "loopskp|-G TSEQ_SETS=64 -G QUIET=100 -G LOOP=1 -G LOOP_SKP=3"
   "g2loop|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G LOOP=1"
   "x22loop|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2 -G LOOP=1"
   "loopl|-G TSEQ_SETS=64 -G QUIET=100 -G LOOP=1 -G LOOP_LATE=600"
@@ -58,6 +59,8 @@ CONFIGS=(
   "x22rst|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=3 -G ECHO_DELAY=40000 -G WARM=400000 -G WARM_DET=250000 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2"
   "iso5|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1 -G ISO_PKTS=5"
   "hub|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUB=1"
+  "ptm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G LDM=1 -G LDM_GAP=400"
+  "g2ptm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G NEG=1 -G LDM=1 -G LDM_GAP=400"
   "g2iso5|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1 -G NEG=1 -G ISO_PKTS=5"
 )
 
@@ -241,6 +244,7 @@ RUNS=(
   "x22nb|FAIL:U3-L4|+FAULT=36 +USB3_DNHOLD=3000 +USB3_SIZES=64"
   "x22fb|PASS|+USB3_SIZES=64|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen2,x2"
   "x22fb|PASS|+FAULT=49 +USB3_SIZES=64,300|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,gen2,x2,fb,x1_end"
+  "x22fb|PASS|+FAULT=81 +USB3_SIZES=64,300|controls,bulk_out,bulk_in,hp_tx,hp_rx,neg,fb>=3,x1_end"
   "loop|PASS||lb_exits,bcnt>=2,bdat>=900,probes"
   "loop|PASS|+USB3_LOOPREC|lb_exits,bcnt>=2,bdat>=900,recoveries"
   "loop|FAIL:U3-B1|+USB3_LOOPREC +FAULT=64"
@@ -249,6 +253,8 @@ RUNS=(
   "loop|FAIL:U3-B3|+FAULT=65"
   "loop|FAIL:U3-B4|+FAULT=66"
   "loop|FAIL:U3-B5|+USB3_EXITBURST=5000"
+  "loopskp|PASS||lb_exits,bcnt>=2,bdat>=900,probes"
+  "loopskp|FAIL:U3-B7|+FAULT=83"
   "g2loop|PASS||lb_exits,lb_blk>=500,neg,gen2"
   "g2loop|PASS|+USB3_LOOPREC|lb_exits,lb_blk>=500,neg,gen2,recoveries"
   "g2loop|FAIL:U3-B6|+USB3_LOOPREC +FAULT=70"
@@ -284,6 +290,10 @@ RUNS=(
   "hub|PASS|+USB3_SIZES=64,300|controls,bulk_out,bulk_in,itps,hp_tx,hp_rx,hubfwd>=30"
   "hub|FAIL:U3-K1|+FAULT=1 +USB3_SIZES=64"
   "hub|FAIL:U3-L5|+FAULT=2 +USB3_SIZES=64"
+  "ptm|PASS|+USB3_SIZES=64,300,1024,2048|controls,bulk_out,bulk_in,ldm>=3"
+  "ptm|FAIL:U3-M2|+FAULT=82 +USB3_SIZES=64,300,1024,2048"
+  "g2ptm|PASS|+USB3_SIZES=64,300,1024,2048|controls,bulk_out,bulk_in,neg,gen2,ldm>=3"
+  "g2ptm|FAIL:U3-M2|+FAULT=82 +USB3_SIZES=64,300,1024,2048"
   "iso5|PASS|+USB3_ISOPKTS=5 +USB3_ISOBURST=3 +USB3_SIZES=64|controls,bulk_out,bulk_in,streams,iso_intervals,iso_out,streams_out,so_retries,so_bursts"
   "iso5|PASS|+USB3_ISOPKTS=5 +USB3_ISOBURST=2 +USB3_SIZES=64|controls,streams,iso_intervals,iso_out"
   "iso5|FAIL:U3-I3|+USB3_ISOPKTS=5 +USB3_ISOBURST=3 +USB3_ISOSEQFAULT +USB3_SIZES=64"
@@ -310,7 +320,7 @@ RUNS=(
 )
 
 # "ext" selects the dual-lane / fallback / loopback / polarity / scrambling configurations that used to be run_ext.sh (EXT_CONFIGS)
-EXT_CONFIGS="x22 x22fb x22nb loop g2loop x22loop loopl x2pol x2iso x2dpm x2rst x22iso x22dpm x22rst"
+EXT_CONFIGS="loopskp ptm g2ptm x22 x22fb x22nb loop g2loop x22loop loopl x2pol x2iso x2dpm x2rst x22iso x22dpm x22rst"
 want=()
 for w in "$@"; do if [ "$w" = ext ]; then for x in $EXT_CONFIGS; do want+=("$x"); done; else want+=("$w"); fi; done
 selected() {

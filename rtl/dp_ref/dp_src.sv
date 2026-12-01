@@ -225,7 +225,9 @@ module dp_src #(
                    S_C0 = 24, S_C1 = 25, S_C2 = 26, S_C3 = 27, S_C4 = 28, S_C5 = 29, S_C6 = 30, S_C7 = 31, S_C8 = 32, S_C9 = 33, S_C10 = 34, S_C11 = 35, S_C12 = 36, S_C13 = 37, S_C14 = 38;
   reg  [5:0]  st, ret;
   reg  [7:0]  caps [0:15];
-  reg  [7:0]  bw;
+  reg  [7:0]  bw, bwmax;
+  reg         fb_eq;            // the fallback follows a failed channel equalization (lane count first, DP2 3.5.1.2.3), not a failed clock recovery (rate first, at RBR the lane count)
+  initial fb_eq = 1'b0;
   integer     nl;
   reg         enh, tps3, tps4;
   reg  [6:0]  rdi;
@@ -304,10 +306,12 @@ module dp_src #(
           // the capabilities are assumed (no read): DP-H3
           caps[0] <= 8'h14; caps[1] <= 8'h1e; caps[2] <= 8'h84; caps[3] <= 8'h80; caps[14] <= 8'h00;
           bw <= (8'h1e < MAXRATE) ? 8'h1e : MAXRATE;
+          bwmax <= (8'h1e < MAXRATE) ? 8'h1e : MAXRATE;
           nl <= (4 < LANES) ? 4 : LANES;
           enh <= 1'b1; tps3 <= 1'b0; tps4 <= 1'b1; rdi <= 7'd0;
         end else begin
           bw <= (caps[1] < MAXRATE) ? caps[1] : MAXRATE;
+          bwmax <= (caps[1] < MAXRATE) ? caps[1] : MAXRATE;
           nl <= (caps[2][4:0] < LANES) ? caps[2][4:0] : LANES;
           enh <= caps[2][7];
           tps3 <= caps[2][6];
@@ -419,8 +423,17 @@ module dp_src #(
         m_mode <= 4'd5;
       end
       S_C12: begin
-        if (next_rate(bw) == 8'h00) st <= S_FAIL;
-        else begin bw <= next_rate(bw); st <= S_CFG; end
+        fb_eq <= 1'b0;
+        if (fb_eq) begin
+          // equalization failed: fewer lanes at the same rate; only a failure with one lane lowers the rate
+          if (nl > 1) begin nl <= nl / 2; st <= S_CFG; end
+          else if (next_rate(bw) == 8'h00) st <= S_FAIL;
+          else begin bw <= next_rate(bw); st <= S_CFG; end
+        end else if (next_rate(bw) == 8'h00) begin
+          // clock recovery failed at RBR: fewer lanes, the rate back up
+          if (nl > 1) begin nl <= nl / 2; bw <= bwmax; st <= S_CFG; end
+          else st <= S_FAIL;
+        end else begin bw <= next_rate(bw); st <= S_CFG; end
       end
       // ---- channel equalization
       S_EQ0: begin
@@ -459,6 +472,7 @@ module dp_src #(
           end
         end else if (reads + 1 >= 6) begin
           reads <= 0;
+          fb_eq <= 1'b1;
           st <= S_CR_FAIL;
         end else begin
           reads <= reads + 1;

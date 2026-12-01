@@ -27,7 +27,34 @@ module tb;
   end
 
   wire a_lo, b_lo, n_lo;
-  wire cec = ~(a_lo | b_lo | n_lo);
+  logic glitch_lo = 1'b0;
+  wire cec = ~(a_lo | b_lo | n_lo | glitch_lo);
+
+  // +CEC_GLITCH=1: a 100 us low spike 1.9 ms after the falling edge of data bit 7 of the first frame the TV initiates (a falling edge less than the minimum bit period 2.05 ms
+  // after the previous one: the RTL followers answer with an error notification, CEC 7.4; the spike itself is a bit period violation, CEC-T3)
+  integer gv;
+  logic glitch_en;
+  initial begin
+    glitch_en = 1'b0;
+    if ($value$plusargs("CEC_GLITCH=%d", gv)) glitch_en = (gv != 0);
+  end
+  int unsigned cyc = 0, tv_fall_c = 0, g_start = 0;
+  logic n_q = 1'b0, g_armed = 1'b0, g_done = 1'b0;
+  always @(posedge clk) begin
+    cyc <= cyc + 1;
+    n_q <= n_lo;
+    if (n_lo && !n_q) tv_fall_c <= cyc;
+    if (!n_lo && n_q && (cyc - tv_fall_c) > 3000 && glitch_en && !g_armed && !g_done) begin
+      g_armed <= 1'b1;
+      g_start <= tv_fall_c + 4500 + 7 * 2400 + 1900;
+    end
+    if (g_armed && cyc == g_start) glitch_lo <= 1'b1;
+    if (g_armed && cyc == g_start + 100) begin
+      glitch_lo <= 1'b0;
+      g_armed <= 1'b0;
+      g_done <= 1'b1;
+    end
+  end
   wire a_done, a_fail, b_done, b_fail;
   wire [7:0] a_sent, b_sent, a_lost, b_lost;
 

@@ -64,7 +64,11 @@ module cec_src #(
   logic       ack_drv;
   logic       tx_lo;
   logic       tx_begin;
-  assign cec_lo = tx_lo | ack_drv;
+  // error notification (CEC 7.4): a follower that sees a falling edge less than the minimum bit period (2.05 ms) after the previous one inside a frame pulls the line low for 1.5
+  // nominal data bit periods (3.6 ms) and drops the frame (the fault 15 holds it 1.75 periods: CEC-T7)
+  logic       err_drv;
+  int unsigned err_t, err_gap;
+  assign cec_lo = tx_lo | ack_drv | err_drv;
   int unsigned ack_t;
   logic       rx_eom;
   logic       rx_msg_v;                // a frame completed (pulse)
@@ -78,12 +82,28 @@ module cec_src #(
       rx_in <= 1'b0; rbit <= 0; rblk <= 0; rx_n <= 0; ack_drv <= 1'b0; ack_t <= 0; low_w <= 0; rx_lo <= 1'b0;
       last_init <= 4'hF;
       got84 <= 1'b0; got47 <= 1'b0; got9e <= 1'b0; got87 <= 1'b0;
+      err_drv <= 1'b0; err_t <= 0; err_gap <= 1000;
     end else begin
       if (ack_drv) begin
         ack_t <= ack_t + 1;
         if (ack_t >= 1500) ack_drv <= 1'b0;
       end
-      if (fall) begin
+      if (err_drv) begin
+        err_t <= err_t + 1;
+        if (err_t >= ((flt == 5'd15) ? 4200 : 3600)) begin
+          err_drv <= 1'b0;
+          err_gap <= 0;
+        end
+      end else if (err_gap < 1000) err_gap <= err_gap + 1;
+      if (fall && rx_in && !tx_busy && !err_drv && since_fall < 2050) begin
+        // a spurious pulse inside a frame
+        err_drv <= 1'b1;
+        err_t <= 0;
+        rx_in <= 1'b0;
+        rbit <= 0;
+        rblk <= 0;
+        rx_n <= 0;
+      end else if (fall) begin
         // the falling edge of the ACK bit of a block addressed to this device: acknowledge at once
         if (rx_in && !tx_busy && rbit == 9 && !ack_drv) begin
           if (rblk == 0 ? (rsh[3:0] == my && rsh[3:0] != 4'hF) : (rx_dest == my && rx_dest != 4'hF)) begin
@@ -95,7 +115,10 @@ module cec_src #(
       if (!cec_i) low_w <= low_w + 1;
       if (rise) begin
         // measure the low time of the pulse that just ended
-        if (low_w >= 2500) begin
+        if (err_drv || err_gap < 10) begin
+          // the end of an error notification is not a start bit
+          rx_in <= 1'b0;
+        end else if (low_w >= 2500) begin
           rx_in <= 1'b1; rbit <= 0; rblk <= 0; rx_n <= 0;
         end else if (rx_in) begin
           if (rbit < 8) begin

@@ -17,7 +17,8 @@ COMMON = {'TIME_UNIT_FS': 1000, 'WAKE_PS': 0}
 MODULES = {
     'hdmi_link_sink': ('HdmiLinkSink', 'tmds_clk',
         {'MODE': 1, 'HACT': 32, 'HFP': 16, 'HSW': 16, 'HBP': 48, 'VACT': 8, 'VFP': 2, 'VSW': 2, 'VBP': 4, 'PR': 0, 'FRAMES': 6, 'TMDS_HZ': 25200000, 'FS': 0,
-         'NOM_N': 4096, 'AVI_REQ': 1, 'EXPECT_VIC': -1, 'PIXELS': 1, 'MIN_AUDIO': 8, 'EXPECT_VSI': 0},
+         'NOM_N': 4096, 'AVI_REQ': 1, 'EXPECT_VIC': -1, 'PIXELS': 1, 'MIN_AUDIO': 8, 'EXPECT_VSI': 0,
+         'DEPTH': 24, 'CSP': 0, 'VSI': 0, 'VSI_ARG': 0, 'VSI_EXT': 0, 'GAMUT': 0, 'SPD': 0},
         [('input', 'tmds_clk', 1), ('input', 'ch0', 10), ('input', 'ch1', 10), ('input', 'ch2', 10), ('output', 'viol', 32), ('output', 'frames', 32), ('output', 'hdmi_mode', 1)]),
     'hdmi_ddc_sink': ('HdmiDdcSink', None,
         {'KIND': 0, 'PHYS': 4096, 'DC': 0, 'HPD_DELAY_PS': 200000000, 'HPD_PULSE_PS': 100000000000, 'CHANGE_AT_PS': 0, 'EDID_FAULT': 0},

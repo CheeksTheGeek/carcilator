@@ -208,8 +208,11 @@ implemented by the EDID target (a read of it is not acknowledged).
 * One-bit audio, DST, HBR packets are recognised and BCH-checked but their payload rules are not checked; ACP and ISRC handling (9.3, 8.8) are not modelled.
 * TMDS electrical (4.2.4..4.2.7), HEC/ARC, CEC Supplement 2 (CDC), 3D timing tables (Table 8-14), E-EDID base-block internals other than what HDMI constrains.
 * HDCP (see section 7).
-* The reference RTL (section 10) does not generate deep colour (CD > 24 bit), YCbCr, 3D / HDMI_VIC Vendor Specific InfoFrames, Gamut Metadata or SPD / MPEG InfoFrames (the Rust `Source`
-  and the checker do, with unit tests); it reads the E-EDID once and does not re-read it after a Hot Plug Detect pulse (the pulse and its length rule HDMI-H2 are exercised at the sink).
+* The reference RTL (section 10) generates deep colour (30 / 36 / 48 bit with the GCP, pixel groups of 4 / 2 / 1 pixels), YCbCr 4:4:4 and 4:2:2 (AVI Y, Figure 6-2 packing), 3D and HDMI_VIC Vendor Specific
+  InfoFrames, Gamut Metadata and the SPD InfoFrame (parameters `DEPTH`, `CSP`, `VSI`, `GAMUT`, `SPD`; configs dc30, dc36y, dc48, y422, vsi3d, vsi4k of `tools/hdmi/run_all.sh`, the Rust sink compares pixels, AVI Y, the
+  colour depth, the Vendor Specific InfoFrame, the SPD InfoFrame and the Gamut packets bit-exactly). Not generated: MPEG InfoFrames, ACP / ISRC, the 30 bit remnant bridge states (6.5.2, the Rust `Source` has none either),
+  YCbCr 4:2:2 deep colour. The SV source reads the E-EDID again after a Hot Plug Detect low pulse (`reads` of `ddc_edid_reader`; the sink serves a changed EDID, physical address 1.0.0.0 -> 2.0.0.0, after the pulse of config
+  `hpd`); it keeps its TMDS mode (a change between HDMI and DVI would need a TMDS restart: gap).
 * Of the 76 rules, 44 distinct ones are also hit by an end-to-end fault run under Carcilator; the others are covered by the Rust negatives (one per rule, `tests/*`) only.
 
 ## 10. End-to-end under Carcilator (`crates/hdmi-carc`, `rtl/hdmi_ref`, `tools/hdmi`)
@@ -231,6 +234,12 @@ times are the nominal values of the Supplement. A low pulse of at most 1.05 ms i
 
 A real bug found by the end-to-end run: the DDC checker took a data byte driven by the sink (CEA byte 3 = 0x60) for the segment pointer address; it now only looks at the first byte after
 a START / repeated START as an address (regression test `read_data_that_looks_like_an_address_is_not_a_segment_pointer`).
+
+Changes of this revision: the stream starts at the VSYNC line of a blanking-only frame before frame 0 (so the General Control packet with the colour depth precedes the first video period; before, frame 0 of a deep colour
+stream was unpacked with 24 bit packing); the CEC RTL follower answers a spurious pulse (a falling edge less than 2.05 ms after the previous one inside a frame) with an error notification of 3.6 ms (CEC 7.4), `+CEC_GLITCH=1`
+injects such a spike in the first frame the TV initiates and `+CECSRC_FAULT=15` makes the notification 4.2 ms long: that run is `CEC-T3` (the spike itself, a bit period violation, as in the unit test) plus `CEC-T7`.
+Gap: the clean glitch run (`+CEC_GLITCH=1` without the fault) does not close under the reference script (the TV model and the RTL scripts disagree after the error notification: CEC-F2, F4, S1, T1, T2 appear besides T3), so it is not
+in `run_all.sh`; the error notification itself is exercised by the T7 run.
 
 ## 11. Mutation of the checkers (`tools/hdmi/mutate.sh`)
 

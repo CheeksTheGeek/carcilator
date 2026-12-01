@@ -143,8 +143,10 @@ Implementations de-bounce 100 ms for HPD connect (not for IRQ_HPD).
 
 ## 11. Gaps (not modelled)
 
-FEC (RS(254,250) and RS(198,194)), DSC, HDCP, audio and the other SDPs beyond the codec, eDP alternate scrambler, LTTPR link training, Panel Replay, interlaced MSA, DP++ dual-mode, PHY compliance patterns, 128b/132b pre-coding, the
-128b/132b video mapping (link layer frames, 2.7), the MST Encryption Control Field, MST branch devices, MST in the E2E source, lane reduction in the E2E 8b/10b source, the analogue electrical specifications (Chapters 3.4.2, 3.5.4, 3.5.5). Limits that the
+HDCP, eDP alternate scrambler, Panel Replay, interlaced MSA, DP++ dual-mode, PHY compliance patterns, the 128b/132b video mapping (link layer frames, 2.7), the MST Encryption Control Field, MST branch devices,
+**MST and SDPs in the E2E SV source** (not done in this revision), the RS(198,194) block mapping on the PHY logical frame and 128b/132b FEC streams, FEC in the E2E (the logical-symbol interface carries no 10-bit codes), the DSC codec and PPS
+contents, 128b/132b LTTPR chains and LTTPRs in the E2E, the analogue electrical specifications (Chapters 3.4.2, 3.5.4, 3.5.5). Done since: FEC (section 14), LTTPR (16), SDP types / DSC transport signalling (17), lane reduction in the
+E2E 8b/10b source (15). Limits that the
 mutation run (`tools/dp/mutate.sh`) does not shift because they are not hooked: the lock level model of the sink (README section 10), the 128b/132b sync symbol pattern periods (16 / 64), the Rx run length of a training pattern (12).
 
 ## 12. End-to-end under Carcilator (`crates/dp-carc`, `rtl/dp_ref`, `tools/dp`)
@@ -206,3 +208,6 @@ the Audio_Stream HB3 channel count versus the INFOFRAME, ACM / ISRC sequencing r
 * **DPCD probes** (`PROBE = 1` of `dp_src` / `tb_dp`, config `probe` of `tools/dp/run_all.sh`): after the capability read the source writes the read-only receiver capability field (00000h), reads an unsupported address
   (07000h) and reads SINK_COUNT (00200h). A conforming sink NACKs with M = 0, ACKs zero data and replies normally (PASS); the sink faults of `crates/dp/src/sink.rs` are reached by this source traffic
   and each is caught by exactly its own rule: `+DP_SINKFAULT=1` DP-D1 (the write is acknowledged), `=2` DP-X8 (NACK of the unsupported read), `=10` DP-X5 (reserved reply command), `=11` DP-X7 (a read ACK longer than requested).
+* **Lane-count reduction** in the 8b/10b flow of `dp_src` (DP2 3.5.1.2.2.1, 3.5.1.2.3): a clock recovery failure at RBR halves the lane count and raises the rate again; a channel equalization failure halves the lane count at the
+  same rate, only a failure with one lane lowers the rate. Configs `lr` (equalization works up to 2 lanes: 4 -> 2) and `lr1` (clock recovery fails above RBR, equalization only with one lane: 4 lanes at HBR -> RBR -> 2 -> 1).
+  These runs are training-only (`FRAMES = 0` of `dp_sink`: the run ends once a training succeeded and 40 Idle Pattern sequences followed): the video generator of the source has the lane count of its build.

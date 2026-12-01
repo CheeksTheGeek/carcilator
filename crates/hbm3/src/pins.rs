@@ -69,6 +69,17 @@ pub struct PinsIn {
     /// WDQS0/WDQS1 (bit per DWORD).
     pub wdqs_t: Bits,
     pub wdqs_c: Bits,
+    /// RA: the redundant command / address lane; RD[3:0]: the redundant data lanes of the four double bytes (lane repair, §6.7).
+    pub ra: Bits,
+    pub rd: Bits,
+    /// The IEEE 1500 port (§13.2): WRCK, WRST_n, WSI, SelectWIR, CaptureWR, ShiftWR, UpdateWR.
+    pub wrck: Bits,
+    pub wrst_n: Bits,
+    pub wsi: Bits,
+    pub select_wir: Bits,
+    pub capture_wr: Bits,
+    pub shift_wr: Bits,
+    pub update_wr: Bits,
 }
 
 impl Default for PinsIn {
@@ -88,6 +99,15 @@ impl Default for PinsIn {
             dpar: Bits::x(2),
             wdqs_t: Bits::known(0),
             wdqs_c: Bits::known(3),
+            ra: Bits::x(1),
+            rd: Bits::x(4),
+            wrck: Bits::known(0),
+            wrst_n: Bits::known(0),
+            wsi: Bits::known(0),
+            select_wir: Bits::known(0),
+            capture_wr: Bits::known(0),
+            shift_wr: Bits::known(0),
+            update_wr: Bits::known(0),
         }
     }
 }
@@ -114,4 +134,8 @@ pub struct PinsOut {
     /// TEMP[1:0] (valid HIGH/LOW levels) and CATTRIP.
     pub temp: Bits,
     pub cattrip: Bits,
+    /// RD[3:0] with output enables (a lane repair shifts a data lane onto the redundant pin) and WSO.
+    pub rd: Bits,
+    pub rd_oe: u64,
+    pub wso: Bits,
 }

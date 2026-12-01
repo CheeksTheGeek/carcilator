@@ -17,10 +17,13 @@ module tb;
   parameter int INIT3_PS = 2000000;
   parameter int REF_EVERY_PS = 3900000;
   parameter int MAXPS = 2000000000;
+  parameter int PORT = 0;                 // 1: IEEE 1500 port during tINIT3 + column lane repair, 2: + row lane repair (and DWORD0 byte 0 DQ3 repaired in both)
+  parameter int HP = 12000;               // WRCK half period (ps)
 
-  wire ck_t, ck_c, reset_n, apar, arfu, aerr;
-  wire [9:0] r;
-  wire [7:0] c;
+  wire ck_t, ck_c, reset_n, apar_l, arfu_l, apar, arfu, aerr, ra;
+  wire [9:0] r_l, r;                      // logical row bus (controller) / physical pins (after the lane repair)
+  wire [7:0] c_l, c;
+  wire [3:0] rd;
   wire [63:0] dq;
   wire [7:0] dbi;
   wire [3:0] ecc, sev;
@@ -37,18 +40,93 @@ module tb;
   wire done;
   wire [31:0] n_chk, n_mism, n_wr, n_rd, n_refab, n_refpb, n_pd, n_sr, n_mrs, n_slots, n_conf;
 
+  // ---- lane repair (JESD238B.01 6.7, Tables 45 / 46 / 51): the repair registers written through SOFT_LANE_REPAIR, and the pin mapping of the row bus (R1 R2 R3 R0 R4 .. R9 RA), the column bus
+  // (C0 .. C7 APAR ARFU RA) and DWORD0 byte 0 (ECC0 DQ0 .. DQ7 DBI0 RD0); the broken physical lane is driven high, never listened to. No repair (F) = the pins as they are.
+  logic [3:0] rep_ra = 4'hf, rep_ca = 4'hf, rep_b0 = 4'hf;
+  function automatic int roword(input int i); roword = (i == 0) ? 1 : (i == 1) ? 2 : (i == 2) ? 3 : (i == 3) ? 0 : i; endfunction
+  function automatic int rowb(input logic [3:0] cd); rowb = -1; for (int i = 0; i < 10; i++) if (cd <= 9 && roword(i) == int'(cd)) rowb = i; endfunction
+  function automatic int shf(input int j, input int b); shf = (b >= 0 && j >= b) ? j + 1 : j; endfunction
+  function automatic logic [10:0] rowmap(input logic [9:0] rl, input logic [3:0] cd);      // physical {RA, R9 .. R0}
+    logic [10:0] pv; int b, ph, pin;
+    b = rowb(cd);
+    pv = {1'b0, rl};
+    if (b >= 0) begin
+      pv = 11'h000;
+      for (int lp = 0; lp < 10; lp++) begin
+        ph = shf(lp, b);
+        pin = (ph < 10) ? roword(ph) : 10;
+        pv[pin] = rl[roword(lp)];
+      end
+      pv[(b < 10) ? roword(b) : 10] = 1'b1;
+    end
+    rowmap = pv;
+  endfunction
+  function automatic logic [10:0] colmap(input logic [7:0] cl, input logic apl, input logic arl, input logic [3:0] cd);   // physical {RA, ARFU, APAR, C7 .. C0}
+    logic [10:0] pv, lv; int b;
+    lv = {1'b0, arl, apl, cl};
+    b = (cd <= 9) ? int'(cd) : -1;
+    pv = lv;
+    if (b >= 0) begin
+      pv = 11'h000;
+      for (int lp = 0; lp < 10; lp++) pv[shf(lp, b)] = lv[lp];
+      pv[b] = 1'b1;
+    end
+    colmap = pv;
+  endfunction
+  // byte 0: logical lanes {DBI0, DQ7 .. DQ0, ECC0} (value, enable) <-> physical {RD0, DBI0, DQ7 .. DQ0, ECC0}
+  function automatic logic [21:0] bytemap(input logic [9:0] lv, input logic [9:0] le, input logic [3:0] cd);   // {enable[10:0], value[10:0]}
+    logic [10:0] pv, pe; int b;
+    b = (cd <= 9) ? int'(cd) : -1;
+    pv = {1'b0, lv}; pe = {1'b0, le};
+    if (b >= 0) begin
+      pv = 11'h000; pe = 11'h000;
+      for (int j = 0; j < 10; j++) begin pv[shf(j, b)] = lv[j]; pe[shf(j, b)] = le[j]; end
+      pv[b] = 1'b1; pe[b] = 1'b0;
+    end
+    bytemap = {pe, pv};
+  endfunction
+  function automatic logic [9:0] bytelog(input logic [10:0] pv, input logic [3:0] cd);
+    logic [9:0] lv; int b;
+    b = (cd <= 9) ? int'(cd) : -1;
+    lv = pv[9:0];
+    if (b >= 0) for (int j = 0; j < 10; j++) lv[j] = pv[shf(j, b)];
+    bytelog = lv;
+  endfunction
+  wire [10:0] rpv = rowmap(r_l, rep_ra);
+  wire [10:0] cpv = colmap(c_l, apar_l, arfu_l, rep_ca);
+  assign r = rpv[9:0];
+  assign c = cpv[7:0];
+  assign apar = cpv[8];
+  assign arfu = cpv[9];
+  assign ra = (rep_ra <= 9) ? rpv[10] : (rep_ca <= 9) ? cpv[10] : 1'bz;
+  wire [21:0] hp0 = bytemap({dbi_o[0], dq_o[7:0], ecc_o[0]}, {dbi_oe[0], {8{dq_oe[0]}}, ecc_oe[0]}, rep_b0);
+  assign ecc[0] = hp0[11] ? hp0[0] : 1'bz;
+  assign dq[7:0] = {8{hp0[12]}} == 8'hff ? hp0[8:1] : 8'bz;
+  assign dbi[0] = hp0[20] ? hp0[9] : 1'bz;
+  assign rd[0] = hp0[21] ? hp0[10] : 1'bz;
+  wire [9:0] lg0 = bytelog({rd[0], dbi[0], dq[7:0], ecc[0]}, rep_b0);
+  wire [63:0] dq_ctl = {dq[63:8], lg0[8:1]};
+  wire [7:0] dbi_ctl = {dbi[7:1], lg0[9]};
+  wire [3:0] ecc_ctl = {ecc[3:1], lg0[0]};
+  assign rd[3:1] = 3'bz;
   generate for (genvar p = 0; p < 2; p++) begin : g_drv
-    assign dq[32 * p +: 32] = dq_oe[p] ? dq_o[32 * p +: 32] : 32'bz;
-    assign dbi[4 * p +: 4] = dbi_oe[p] ? dbi_o[4 * p +: 4] : 4'bz;
-    assign ecc[2 * p +: 2] = ecc_oe[p] ? ecc_o[2 * p +: 2] : 2'bz;
+    if (p == 0) begin : g0
+      assign dq[31:8] = dq_oe[0] ? dq_o[31:8] : 24'bz;
+      assign dbi[3:1] = dbi_oe[0] ? dbi_o[3:1] : 3'bz;
+      assign ecc[1] = ecc_oe[0] ? ecc_o[1] : 1'bz;
+    end else begin : g1
+      assign dq[63:32] = dq_oe[1] ? dq_o[63:32] : 32'bz;
+      assign dbi[7:4] = dbi_oe[1] ? dbi_o[7:4] : 4'bz;
+      assign ecc[3:2] = ecc_oe[1] ? ecc_o[3:2] : 2'bz;
+    end
     assign dpar[p] = dpar_oe[p] ? dpar_o[p] : 1'bz;
   end endgenerate
 
   hbm3_ref_ctrl #(.NTXN(NTXN), .SEED(SEED), .NEG(NEG), .RESET_PS(RESET_PS), .INIT3_PS(INIT3_PS), .REF_EVERY_PS(REF_EVERY_PS),
                   .PD_EVERY(PD_EVERY), .SR_EVERY(SR_EVERY), .MRS_EVERY(MRS_EVERY)) ctrl (
-    .ck_t(ck_t), .ck_c(ck_c), .reset_n(reset_n), .r(r), .c(c), .apar(apar), .arfu(arfu),
+    .ck_t(ck_t), .ck_c(ck_c), .reset_n(reset_n), .r(r_l), .c(c_l), .apar(apar_l), .arfu(arfu_l),
     .dq_o(dq_o), .dq_oe(dq_oe), .dbi_o(dbi_o), .dbi_oe(dbi_oe), .ecc_o(ecc_o), .ecc_oe(ecc_oe), .dpar_o(dpar_o), .dpar_oe(dpar_oe),
-    .wdqs_t(wdqs_t), .wdqs_c(wdqs_c), .dq_i(dq), .dbi_i(dbi), .ecc_i(ecc), .sev_i(sev), .dpar_i(dpar),
+    .wdqs_t(wdqs_t), .wdqs_c(wdqs_c), .dq_i(dq_ctl), .dbi_i(dbi_ctl), .ecc_i(ecc_ctl), .sev_i(sev), .dpar_i(dpar),
     .done(done), .n_chk(n_chk), .n_mism(n_mism), .n_wr(n_wr), .n_rd(n_rd), .n_refab(n_refab), .n_refpb(n_refpb), .n_pd(n_pd),
     .n_sr(n_sr), .n_mrs(n_mrs), .n_slots(n_slots), .n_conf(n_conf));
 
@@ -57,7 +135,85 @@ module tb;
     .CK_t(ck_t), .CK_c(ck_c), .RESET_n(reset_n), .R(r), .C(c), .APAR(apar), .ARFU(arfu), .AERR(aerr),
     .DQ(dq), .DBI(dbi), .ECC(ecc), .SEV(sev), .DPAR(dpar), .DERR(derr),
     .WDQS0_t(wdqs_t[0]), .WDQS0_c(wdqs_c[0]), .WDQS1_t(wdqs_t[1]), .WDQS1_c(wdqs_c[1]),
-    .RDQS0_t(rdqs0_t), .RDQS0_c(rdqs0_c), .RDQS1_t(rdqs1_t), .RDQS1_c(rdqs1_c), .TEMP(temp), .CATTRIP(cattrip), .TEMP_C(8'd255));
+    .RDQS0_t(rdqs0_t), .RDQS0_c(rdqs0_c), .RDQS1_t(rdqs1_t), .RDQS1_c(rdqs1_c), .TEMP(temp), .CATTRIP(cattrip), .TEMP_C(8'd255),
+    .RA(ra), .RD(rd), .WRCK(wrck), .WRST_n(wrst_n), .WSI(wsi), .SelectWIR(sel_wir), .CaptureWR(cap_wr), .ShiftWR(shf_wr), .UpdateWR(upd_wr), .WSO(wso));
+
+  // ---- the IEEE 1500 port driver (JESD238B.01 13.2): WIR = {channel select [12:8], instruction [7:0]}, LSB first; capture / shift on the WRCK rising edge, update on the falling edge
+  logic wrck = 0, wrst_n = 0, wsi = 0, sel_wir = 0, cap_wr = 0, shf_wr = 0, upd_wr = 0;
+  wire wso;
+  int n_port = 0, n_port_err = 0, negp = 0;
+  logic [159:0] rvv, rv2;
+  task automatic wcycle(input bit sel, input bit cap, input bit sh, input bit upd, input bit wsiv, input int hi_ps, input int lo_ps, output logic wsov);
+    sel_wir = sel; cap_wr = cap; shf_wr = sh; wsi = wsiv;
+    #(lo_ps);
+    wrck = 1;
+    #(hi_ps / 2); upd_wr = upd; #(hi_ps - hi_ps / 2);
+    wrck = 0;
+    #1000; wsov = wso; upd_wr = 0; cap_wr = 0; shf_wr = 0;
+  endtask
+  task automatic cyc(input bit sel, input bit cap, input bit sh, input bit upd, input bit wsiv, output logic wsov);
+    wcycle(sel, cap, sh, upd, wsiv, HP, HP - 1000, wsov);
+  endtask
+  task automatic wir_load(input logic [12:0] v);
+    logic d;
+    for (int i = 0; i < 13; i++) cyc(1, 0, 1, 0, v[i], d);
+    cyc(1, 0, 0, 1, 0, d);
+  endtask
+  task automatic wdr_xfer(input int len, input logic [159:0] wv, input bit cap, input bit upd, output logic [159:0] rv);
+    logic d, o;
+    rv = '0;
+    if (cap) begin cyc(0, 1, 0, 0, 0, o); rv[0] = o; end
+    for (int k = 1; k <= len; k++) begin cyc(0, 0, 1, 0, wv[k - 1], o); if (cap && k < len) rv[k] = o; end
+    if (upd) cyc(0, 0, 0, 1, 0, d);
+  endtask
+  task automatic pchk(input bit ok, input int tag);
+    n_port = n_port + 1;
+    if (!ok) begin n_port_err = n_port_err + 1; $display("HBM3 PORT CHECK FAILED: %0d at %0t (rv %h)", tag, $time, rvv); end
+  endtask
+  localparam logic [39:0] REP_NONE = 40'hffffffffff;
+  // DWORD0 byte 0 = 4 (DQ3 broken); PORT 1: AWORD_CA = 3 (C3); PORT 2: AWORD_RA = 2 (R2); everything else F (Table 124: DWORD1 [39:24], RA [23:20], CA [19:16], DWORD0 [15:0])
+  localparam logic [39:0] REP_SET = (PORT == 2) ? {16'hffff, 4'h2, 4'hf, 12'hfff, 4'h4} : {16'hffff, 4'hf, 4'h3, 12'hfff, 4'h4};
+  initial begin
+    logic d;
+    if (PORT != 0) begin
+      void'($value$plusargs("NEG=%d", negp));
+      wait (reset_n == 1);
+      #2000000;
+      wrst_n = 1;
+      if (negp == 204) begin #200000; wrst_n = 0; #90000; wrst_n = 1; end     // WRST_n low 90 ns (tWRSTL 100 ns)
+      if (negp == 205) begin #30000; end else #300000;                       // the first WRCK edge 50 ns after WRST_n high (tWINIT1 60 ns)
+      cyc(1, 0, 0, 0, 0, d);                                                 // a first WRCK cycle (the port rules compare with the previous edges)
+      if (negp == 201) begin wcycle(1, 0, 0, 0, 0, 9500, 11000, d); wcycle(1, 0, 0, 0, 0, 9500, 8500, d); end   // the rise-to-rise time of the second is 19 ns (tCKTP 20 ns)
+      if (negp == 202) wcycle(1, 0, 0, 0, 0, 8000, 11000, d);                // WRCK high 8 ns (tCKTPH 9 ns), period 20 ns
+      if (negp == 203) wcycle(1, 0, 0, 0, 0, 12000, 7000, d);                // WRCK low 8 ns (tCKTPL 9 ns)
+      wir_load({5'h1f, 8'h0f});
+      if (negp == 207) begin cyc(0, 1, 1, 0, 0, d); end                      // CaptureWR and ShiftWR together
+      wdr_xfer(9, 0, 1, 0, rvv);
+      pchk(rvv[8:0] == 9'd25, 1);                                            // the default case temperature of the model, 9 bits
+      wir_load({5'h1f, 8'h0e});
+      wdr_xfer(160, 0, 1, 0, rvv); rv2 = rvv;
+      wdr_xfer(160, 0, 1, 0, rvv);
+      pchk(rvv == rv2 && rvv != 160'h0 && rvv != {160{1'b1}}, 2);
+      wir_load({5'h1f, 8'h12});
+      wdr_xfer(40, 0, 1, 0, rvv);
+      pchk(rvv[39:0] == REP_NONE, 3);
+      wdr_xfer(40, 160'(REP_SET), 1, 1, rvv);
+      rep_b0 = 4'h4;
+      if (PORT == 2) rep_ra = 4'h2; else rep_ca = 4'h3;
+      if (negp != 206) begin
+        wdr_xfer(40, 0, 1, 0, rvv);
+        pchk(rvv[39:0] == REP_SET, 4);
+      end else n_port = n_port + 1;                                          // NEG 206: the next instruction right after the update (tSLREP 1 us defined here)
+      if (negp != 206) #1100000;
+      wir_load({5'h1f, 8'h00});
+      wdr_xfer(1, 0, 0, 0, rvv);
+      wir_load({5'h1f, 8'h12});
+      wdr_xfer(40, 0, 1, 0, rvv);
+      pchk(rvv[39:0] == REP_SET, 5);
+      #1100000;
+      wir_load({5'h1f, 8'h00});
+    end
+  end
 
   // the pins that report errors must stay quiet when the device sees no error
   int n_aerr = 0, n_derr = 0;
@@ -67,9 +223,9 @@ module tb;
   initial begin
     wait (done == 1);
     #1000;
-    if (n_mism == 0 && n_conf == 0)
-      $display("HBM3: PASS (%0d beats checked, %0d writes, %0d reads, %0d REFab, %0d REFpb, %0d power-downs, %0d self refreshes, %0d MRS, %0d slots)",
-               n_chk, n_wr, n_rd, n_refab, n_refpb, n_pd, n_sr, n_mrs, n_slots);
+    if (n_mism == 0 && n_conf == 0 && n_port_err == 0 && (PORT == 0 || n_port == 5))
+      $display("HBM3: PASS (%0d port checks, %0d beats checked, %0d writes, %0d reads, %0d REFab, %0d REFpb, %0d power-downs, %0d self refreshes, %0d MRS, %0d slots)",
+               n_port, n_chk, n_wr, n_rd, n_refab, n_refpb, n_pd, n_sr, n_mrs, n_slots);
     else
       $display("HBM3: FAIL (%0d mismatches, %0d placement conflicts, %0d checks)", n_mism, n_conf, n_chk);
     $display("HBM3 PINS: AERR pulses %0d DERR pulses %0d", n_aerr, n_derr);

@@ -70,3 +70,9 @@ lit tras_max_ps|min|lit:tras_max_ps
 lit wdqs_min_ps|min|lit:wdqs_min_ps
 lit wqs_hi_pct|min|lit:wqs_hi_pct
 lit wqs_lo_pct|min|lit:wqs_lo_pct
+lit tCKTP|min|lit:tCKTP
+lit tCKTPH|min|lit:tCKTPH
+lit tCKTPL|min|lit:tCKTPL
+lit tWRSTL|min|lit:tWRSTL
+lit tWINIT1|min|lit:tWINIT1
+lit tSLREP|min|lit:tSLREP

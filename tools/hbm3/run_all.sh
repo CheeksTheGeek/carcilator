@@ -73,6 +73,11 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
       d=$S/r64_h$h
       if build "$d" 64 -s "$h" -d "$dg"; then run_pass "6.4 Gb/s ${h}-high ${dg} Gb dies" "$d"; else echo "h$h: BUILD FAILED (see $d.build.log)"; fail=1; fi
     done
+    # the IEEE 1500 port during tINIT3 (temperature, device id, soft lane repair with read-back) and the repaired lanes in use: column bus C3 + DWORD0 byte 0 DQ3 (PORT=1), row bus R2 + the same byte (PORT=2)
+    d=$S/r64_port
+    if build "$d" 64 -G PORT=1 -G INIT3_PS=80000000; then run_pass "6.4 Gb/s IEEE 1500 port + column lane repair C3 + DQ3" "$d"; else echo "port: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    d=$S/r64_port_row
+    if build "$d" 64 -G PORT=2 -G INIT3_PS=80000000; then run_pass "6.4 Gb/s IEEE 1500 port + row lane repair R2 + DQ3" "$d"; else echo "port_row: BUILD FAILED (see $d.build.log)"; fail=1; fi
     # parity latency 0 / 1 / 3 and a different write latency
     d=$S/r72_pl
     if build "$d" 72 -f "--wpar --rpar --pl 1 --wl 8 --rl 22"; then run_pass "7.2 Gb/s PL 1, WL 8, RL 22" "$d"; else echo "pl: BUILD FAILED (see $d.build.log)"; fail=1; fi
@@ -83,5 +88,10 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
   if build "$d" 64; then
     for r in $NEG_RULES; do n=${r%%:*}; rule=${r##*:}; run_neg "controller" "$d" "$n" "$rule"; done
   else echo "negative controller runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
+  # the IEEE 1500 port negatives (ids 201-207 are driven by the testbench of the PORT build)
+  d=$S/r64_port
+  if build "$d" 64 -G PORT=1 -G INIT3_PS=80000000; then
+    for r in 201:tCKTP 202:tCKTPH 203:tCKTPL 204:tWRSTL 205:tWINIT1 206:tSLREP 207:WSP\(protocol\); do n=${r%%:*}; rule=$(echo "${r##*:}" | tr -d '\\'); run_neg "port" "$d" "$n" "$rule"; done
+  else echo "negative port runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
 exit $fail

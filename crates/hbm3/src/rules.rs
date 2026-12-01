@@ -39,6 +39,14 @@ const T33: &str = "§6.3.2.3.1 Table 33 (p.44)";
 const T35: &str = "§6.3.2.6 Table 35 (p.51)";
 
 rules! {
+    // ---- IEEE 1500 test port (§13.2, Table 134) and lane repair
+    tCKTP => ("tCKTP", Core, false, "JESD238B.01 §13.7 Table 134 (WRCK period >= 20 ns)"),
+    tCKTPH => ("tCKTPH", Core, false, "JESD238B.01 §13.7 Table 134 (WRCK high >= 0.45 tCKTP)"),
+    tCKTPL => ("tCKTPL", Core, false, "JESD238B.01 §13.7 Table 134 (WRCK low >= 0.45 tCKTP)"),
+    tWRSTL => ("tWRSTL", Core, false, "JESD238B.01 §13.7 Table 134 (WRST_n low >= 100 ns)"),
+    tWINIT1 => ("tWINIT1", Core, false, "JESD238B.01 §13.7 Table 134 (port operation >= 3 tCKTP after WRST_n high)"),
+    tSLREP => ("tSLREP", Core, false, "JESD238B.01 §13.7 Table 134 note 17 (SOFT_LANE_REPAIR minimum waiting time, blank in the table: 1 us defined here)"),
+    wsp_protocol => ("WSP(protocol)", Core, false, "JESD238B.01 §13.2.3 (CaptureWR and ShiftWR are not asserted together)"),
     // ---- row timings (per pseudo channel)
     tRC => ("tRC", Core, true, "JESD238B.01 §10 Table 93 (tRC, vendor); §6.3.2.2 Fig 18"),
     tRAS => ("tRAS", Core, true, "JESD238B.01 §10 Table 93 (tRAS, vendor); §6.3.2.4 (0.5 x RU(2 t / tCK)); MR4"),

@@ -43,6 +43,15 @@ struct InPorts {
     wdqs_t: usize,
     wdqs_c: usize,
     temp_c: usize,
+    ra: usize,
+    rd: usize,
+    wrck: usize,
+    wrst_n: usize,
+    wsi: usize,
+    select_wir: usize,
+    capture_wr: usize,
+    shift_wr: usize,
+    update_wr: usize,
 }
 
 /// Outputs: `dq_v`, `dq_x`, `dq_oe` (64 bits each) and `misc` (60 bits, see `drive`).
@@ -51,6 +60,7 @@ struct OutPorts {
     dq_x: usize,
     dq_oe: usize,
     misc: usize,
+    misc2: usize,
 }
 
 pub struct Hbm3Channel {
@@ -158,8 +168,17 @@ impl Foreign for Hbm3Channel {
                 wdqs_t: idx_in(init, "wdqs_t"),
                 wdqs_c: idx_in(init, "wdqs_c"),
                 temp_c: idx_in(init, "temp_c"),
+                ra: idx_in(init, "ra"),
+                rd: idx_in(init, "rd"),
+                wrck: idx_in(init, "wrck"),
+                wrst_n: idx_in(init, "wrst_n"),
+                wsi: idx_in(init, "wsi"),
+                select_wir: idx_in(init, "select_wir"),
+                capture_wr: idx_in(init, "capture_wr"),
+                shift_wr: idx_in(init, "shift_wr"),
+                update_wr: idx_in(init, "update_wr"),
             },
-            o: OutPorts { dq_v: idx_out(init, "dq_v"), dq_x: idx_out(init, "dq_x"), dq_oe: idx_out(init, "dq_oe"), misc: idx_out(init, "misc") },
+            o: OutPorts { dq_v: idx_out(init, "dq_v"), dq_x: idx_out(init, "dq_x"), dq_oe: idx_out(init, "dq_oe"), misc: idx_out(init, "misc"), misc2: idx_out(init, "misc2") },
             unit_fs: init.param_int("TIME_UNIT_FS").unwrap_or(1000).max(1) as u64,
             tck_ps: tck_ps as u64,
             strict: init.test_plusarg("HBM3_STRICT"),
@@ -201,6 +220,15 @@ impl Foreign for Hbm3Channel {
             dpar: plane0(io, i.dpar),
             wdqs_t: plane0(io, i.wdqs_t),
             wdqs_c: plane0(io, i.wdqs_c),
+            ra: plane0(io, i.ra),
+            rd: plane0(io, i.rd),
+            wrck: plane0(io, i.wrck),
+            wrst_n: plane0(io, i.wrst_n),
+            wsi: plane0(io, i.wsi),
+            select_wir: plane0(io, i.select_wir),
+            capture_wr: plane0(io, i.capture_wr),
+            shift_wr: plane0(io, i.shift_wr),
+            update_wr: plane0(io, i.update_wr),
         };
         let tin = io.input(self.i.temp_c);
         let tv = tin.val_plane().first().copied().unwrap_or(25) as i64;
@@ -315,6 +343,8 @@ impl Hbm3Channel {
             | tp << 57
             | ct << 59;
         io.set_output(self.o.misc, misc);
+        let (rdv, rdu) = m(out.rd, 4);
+        io.set_output(self.o.misc2, rdv | rdu << 4 | (out.rd_oe & 0xf) << 8 | (out.wso.val & 1) << 12);
         self.last_out = Some(*out);
     }
 }

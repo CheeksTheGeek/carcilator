@@ -120,7 +120,8 @@ CFG
     add r64_feat "64 DIR $C -f '--wdbi --rdbi --wpar --rpar --pl 2 --capar --md --sevr'"
     add r80_feat4 "80 DIR $C -f '--wdbi --rdbi --wpar --rpar --pl 4 --capar --md --sevr'"
     add r64_h4 "64 DIR $C -s 4 -d 8"; add r64_h12 "64 DIR $C -s 12 -d 16"; add r64_h16 "64 DIR $C -s 16 -d 32"
-    add r72_pl "72 DIR $C -f '--wpar --rpar --pl 1 --wl 8 --rl 22'" ;;
+    add r72_pl "72 DIR $C -f '--wpar --rpar --pl 1 --wl 8 --rl 22'"
+    add r64_port "64 DIR $C -G PORT=1 -G INIT3_PS=80000000"; add r64_port_row "64 DIR $C -G PORT=2 -G INIT3_PS=80000000" ;;
   *) echo "unknown family $FAM (ddr3 ddr4 ddr5 lpddr4 lpddr5 lpddr6 gddr6 gddr7 hbm2 hbm3 hbm4)"; exit 2 ;;
 esac
 FU=$(echo "$FAM" | tr a-z A-Z)

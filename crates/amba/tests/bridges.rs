@@ -92,6 +92,7 @@ fn run_ahb_apb(seed: u64, ver: Version, bus: usize, err: bool) -> (String, u64, 
 
 #[test]
 fn ahb_to_apb_clean_all_apb_versions() {
+    amba::trace::enable();
     for ver in [Version::Apb3, Version::Apb4] {
         for bus in [4usize, 8] {
             let (p, tr, _) = run_ahb_apb(3 + bus as u64, ver, bus, false);
@@ -103,17 +104,21 @@ fn ahb_to_apb_clean_all_apb_versions() {
     let (p, tr, _) = run_ahb_apb(9, Version::Apb2, 4, false);
     assert!(p.is_empty(), "{p}");
     assert!(tr > 400);
+    amba::trace::check(0xc9fab1055a8408fe);
 }
 
 #[test]
 fn ahb_to_apb_maps_pslverr_and_decode_errors_to_hresp() {
+    amba::trace::enable();
     let (p, tr, er) = run_ahb_apb(5, Version::Apb4, 4, true);
     assert!(p.is_empty(), "{p}");
     assert!(tr > 300 && er > 10, "transfers {tr} errors {er}");
+    amba::trace::check(0x7f4376402b952c4d);
 }
 
 #[test]
 fn axi_lite_to_apb_reuses_the_lite_driver() {
+    amba::trace::enable();
     // APB4: the driver writes with sparse strobes, which need PSTRB
     for ver in [Version::Apb4, Version::Apb5] {
         let axi = Cfg::lite(4);
@@ -155,10 +160,12 @@ fn axi_lite_to_apb_reuses_the_lite_driver() {
         assert!(ck_apb.violations.is_empty(), "{ver:?}: {:?}", ck_apb.violations.first().map(|v| v.to_string()));
         assert!(br.transfers >= 120, "{}", br.transfers);
     }
+    amba::trace::check(0x2aaf69e200b36c43);
 }
 
 #[test]
 fn axi_lite_to_apb_maps_pslverr_to_slverr() {
+    amba::trace::enable();
     let axi = Cfg::lite(4);
     let apb = ApbCfg::new(Version::Apb4, 4);
     let mut br = AxiLiteApb::new(axi.clone(), apb.clone());
@@ -187,6 +194,7 @@ fn axi_lite_to_apb_maps_pslverr_to_slverr() {
     assert_eq!(r(0x14).map(|x| x.0), Some(2));
     assert_eq!(w(0x04), Some(0));
     assert_eq!(r(0x04), Some((0, vec![5, 6, 7, 8])));
+    amba::trace::check(0xcbf29ce484222325);
 }
 
 fn axi_ahb(seed: u64, bytes: usize, err: bool) -> (u64, u64, u64, String) {
@@ -254,17 +262,21 @@ fn axi_ahb(seed: u64, bytes: usize, err: bool) -> (u64, u64, u64, String) {
 
 #[test]
 fn axi4_to_ahb_splits_at_1kb_and_maps_bursts() {
+    amba::trace::enable();
     for (seed, bytes) in [(1u64, 8usize), (2, 4), (3, 16)] {
         let (split, kinds, _, p) = axi_ahb(seed, bytes, false);
         assert!(p.is_empty(), "{bytes}: {p}");
         assert!(split > 0, "no INCR burst was split at 1KB");
         assert!(kinds >= 6, "only {kinds} AHB burst kinds used");
     }
+    amba::trace::check(0x243f20ab71b4f8ee);
 }
 
 #[test]
 fn axi4_to_ahb_maps_ahb_error_to_slverr() {
+    amba::trace::enable();
     let (_, _, errs, p) = axi_ahb(4, 8, true);
     assert!(p.is_empty(), "{p}");
     assert!(errs > 0);
+    amba::trace::check(0xcf48808a21ee7309);
 }

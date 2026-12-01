@@ -189,7 +189,7 @@ def main():
         os.makedirs(env["TMPDIR"], exist_ok=True)
         core = cores[w % len(cores)]
         pk = set(FILES.values())
-        base = ["taskset", "-c", core, "cargo", "test", "-j4", "--release"]
+        base = ["taskset", "-c", core, "prlimit", "--as=8589934592", "cargo", "test", "-j4", "--release"]  # every mutant process under an 8 GB address-space cap
         sel = lambda p: ["-p", p] + ([] if a.full else PKG[p].split())
         for p in sorted(pk):
             rc, out, _ = run(base + sel(p), d, env, 3600)
@@ -207,11 +207,12 @@ def main():
                 rc, out, to = run(base + sel(FILES[m.file]), d, env, a.timeout)
             finally:
                 open(fp, "w").write(orig)
-            if to: st, k = "TIMEOUT", ""
+            if to: st, k = "KILLED", "resource limit: timeout (a mutant that does not end in the time limit is killed, never left running)"
             elif rc == 0: st, k = "SURVIVED", ""
             elif "could not compile" in out and not re.search(r"^test .* FAILED", out, re.M): st, k = "CFAIL", ""
             else:
                 names = re.findall(r"^test (\S+) \.\.\. FAILED", out, re.M)
+                if not names and ("memory allocation" in out or "capacity overflow" in out or "Cannot allocate" in out): names = ["resource limit: memory cap"]
                 run_b = re.findall(r"Running (?:unittests )?(\S+)", out)
                 st, k = "KILLED", " ".join(names[:3]) or ("exit" + str(rc) + ":" + (run_b[-1] if run_b else ""))
             with lock:

@@ -39,6 +39,7 @@ pub mod mem;
 pub mod mgr;
 pub mod stream;
 pub mod sub;
+pub mod trace;
 pub mod types;
 
 pub use types::*;

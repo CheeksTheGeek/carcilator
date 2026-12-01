@@ -99,33 +99,39 @@ fn assert_clean(o: &Out, what: &str) {
 
 #[test]
 fn shared_bus_priority_and_round_robin_clean() {
+    amba::trace::enable();
     for (rr, seed) in [(false, 1u64), (true, 2)] {
         let o = run(true, rr, 0, IcFault::None, seed, 50);
         assert_clean(&o, &format!("shared rr={rr}"));
         assert!(o.stats.grants > 100 && o.lock_cycles > 50, "grants {} lock cycles {}", o.stats.grants, o.lock_cycles);
     }
+    amba::trace::check(0x4e20a257fb5316d2);
 }
 
 /// With a slice the unlocked block cycles are interrupted between beats; locked cycles never are (ARB-1 stays quiet, `locked_while_waiting`
 /// counts the beats a waiting master was kept out).
 #[test]
 fn unlocked_cycles_are_interrupted_locked_ones_are_not() {
+    amba::trace::enable();
     let o = run(true, true, 1, IcFault::None, 5, 50);
     assert_clean(&o, "shared slice 1");
     assert!(o.stats.preemptions > 5, "no unlocked cycle was interrupted: {}", o.stats.preemptions);
     assert!(o.stats.locked_while_waiting > 3, "a locked cycle never kept a waiting master out: {}", o.stats.locked_while_waiting);
     let o = run(false, true, 1, IcFault::None, 6, 100);
     assert_clean(&o, "crossbar slice 1");
+    amba::trace::check(0x12ab5b4293bcaf1f);
 }
 
 #[test]
 fn crossbar_runs_two_slaves_in_parallel() {
+    amba::trace::enable();
     let o = run(false, true, 0, IcFault::None, 3, 30);
     assert_clean(&o, "crossbar");
     assert!(o.stats.parallel_cycles > 50, "the two slaves were never busy together: {}", o.stats.parallel_cycles);
     let s = run(true, true, 0, IcFault::None, 3, 30);
     assert_clean(&s, "shared");
     assert_eq!(s.stats.parallel_cycles, 0, "a shared bus served two slaves at once");
+    amba::trace::check(0xc29f85f871ebbccb);
 }
 
 fn caught(fault: IcFault, rule: Rule, shared: bool, slice: u32) {
@@ -136,8 +142,10 @@ fn caught(fault: IcFault, rule: Rule, shared: bool, slice: u32) {
 
 #[test]
 fn every_interconnect_defect_is_caught_by_its_own_rule() {
+    amba::trace::enable();
     caught(IcFault::StealDuringLock, Rule::LockInterrupted, true, 0);
     caught(IcFault::TermToWaiter, Rule::TermToNonOwner, true, 0);
     caught(IcFault::CorruptRoute, Rule::RouteMismatch, false, 0);
     caught(IcFault::DoubleGrant, Rule::GrantNotExclusive, true, 0);
+    amba::trace::check(0xa73957907a405828);
 }

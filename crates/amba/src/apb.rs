@@ -252,6 +252,7 @@ impl Checker {
 
     /// One clock edge. `reset_n` is `PRESETn` as sampled.
     pub fn sample(&mut self, reset_n: bool, m: &ApbM, s: &ApbS, x: &ApbXf) {
+        crate::trace::note(&(reset_n, m, s));
         self.cycle += 1;
         self.stats.samples += 1;
         if !self.cfg_checked {

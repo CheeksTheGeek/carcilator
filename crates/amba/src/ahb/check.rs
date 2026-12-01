@@ -251,6 +251,7 @@ impl Checker {
 
     /// One clock edge. `reset_n` is `HRESETn` as sampled; `s` is the bus view (multiplexor output).
     pub fn sample(&mut self, reset_n: bool, m: &AhbM, s: &AhbS, x: &AhbXf) {
+        crate::trace::note(&(reset_n, m, s));
         self.cycle += 1;
         self.stats.samples += 1;
         if !self.cfg_checked {

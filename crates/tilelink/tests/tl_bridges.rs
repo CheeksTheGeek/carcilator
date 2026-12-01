@@ -86,23 +86,29 @@ fn tl_to_axi_atomics(level: Level, w: usize, lite: bool, seed: u64, atom: Atom) 
 /// TileLink Master's scoreboard checks the old values and the final memory, the AXI memory must equal its shadow.
 #[test]
 fn tl_uh_atomics_through_the_bridge() {
+    amba::trace::enable();
     for (w, seed) in [(4usize, 21u64), (8, 22), (16, 23)] {
         tl_to_axi_atomics(Level::Uh, w, false, seed, Atom::Rmw);
         tl_to_axi_atomics(Level::Uh, w, false, seed + 10, Atom::Axi5);
     }
+    amba::trace::check(0x50e17bcb66fb2579);
 }
 
 #[test]
 fn tl_ul_to_axi4_lite() {
+    amba::trace::enable();
     tl_to_axi(Level::Ul, 4, true, 1);
     tl_to_axi(Level::Ul, 8, true, 2);
+    amba::trace::check(0x2f3fbc56505bfbe7);
 }
 
 #[test]
 fn tl_uh_to_axi4_with_bursts() {
+    amba::trace::enable();
     tl_to_axi(Level::Uh, 4, false, 3);
     tl_to_axi(Level::Uh, 8, false, 4);
     tl_to_axi(Level::Uh, 16, false, 5);
+    amba::trace::check(0xca6ea90006b6a641);
 }
 
 /// AXI manager model -> AxiToTl -> TileLink slave model.
@@ -164,22 +170,28 @@ fn axi_to_tl_kinds(level: Level, w: usize, lite: bool, seed: u64, all_kinds: boo
 
 #[test]
 fn axi4_lite_to_tl_ul() {
+    amba::trace::enable();
     axi_to_tl(Level::Ul, 4, true, 11);
     axi_to_tl(Level::Ul, 8, true, 12);
+    amba::trace::check(0xb45e94738217b82b);
 }
 
 #[test]
 fn axi4_to_tl_uh_bursts_split_into_aligned_operations() {
+    amba::trace::enable();
     axi_to_tl(Level::Uh, 4, false, 13);
     axi_to_tl(Level::Uh, 8, false, 14);
     axi_to_tl(Level::Uh, 16, false, 15);
+    amba::trace::check(0xb7fbd737e0f0cabe);
 }
 
 /// FIXED / WRAP bursts, narrow and unaligned transfers through AxiToTl (TL-UL and TL-UH).
 #[test]
 fn axi4_all_burst_kinds_to_tl() {
+    amba::trace::enable();
     axi_to_tl_kinds(Level::Uh, 4, false, 31, true);
     axi_to_tl_kinds(Level::Uh, 8, false, 32, true);
     axi_to_tl_kinds(Level::Uh, 16, false, 33, true);
     axi_to_tl_kinds(Level::Ul, 4, false, 34, true);
+    amba::trace::check(0xf6e56a66554f0d75);
 }

@@ -109,6 +109,9 @@ pub enum RxOs {
     Sds,
     /// A SKP OS (Standard or Control).
     Skp,
+    /// A Control SKP OS at 128b/130b, as the receive side of a Retimer's Pseudo Port sees it (`TrainNode::rx_tap`): the Retimer forwards a Control SKP OS as one (it precedes the SDS
+    /// at 16.0 GT/s and above, 4.2.7.4.5). Everywhere else a Control SKP OS is `Skp`.
+    CtlSkp,
     /// Idle data (logical idle symbols in a Data Block / IDL tokens / an IDLE flit).
     Idle,
     /// Anything else (a Data Block carrying packets, a flit).
@@ -125,6 +128,9 @@ pub enum TxOs {
     Sds,
     /// Control SKP OS (before the SDS at 16 GT/s and above, after it in flit mode).
     CtlSkp,
+    /// A Retimer in Forwarding mode forwards the SKP Ordered Set it received (4.3.6.7) in the time the received one took (4 Symbol Times at 8b/10b, a Block above): it takes
+    /// the place of the transmitter's own scheduled one.
+    Skp,
     Idle,
     /// Loopback Follower in Loopback.Active / Exit: retransmit the received bits unmodified (4.2.7.10.2). The lane codec does it, not this core.
     Loop,
@@ -593,6 +599,9 @@ pub struct Ltssm {
     pub rt_adopted: bool,
     /// A Retimer's Pseudo Port: the stream it transmits changed over from the Execution mode to the forwarded one (or back); the lane checker starts a new Equalization Control chain.
     pub rt_chain_break: bool,
+    /// A Retimer's Pseudo Port in Forwarding mode: the SKP Ordered Sets it forwards are the received ones (`TxOs::Skp`), the lane codec schedules its own only when the received
+    /// ones stop for the longest interval the specification allows between two (4.2.8.4 p.405), not at its own, shorter, interval.
+    pub rt_fwd_skp: bool,
     /// A deliberate defect for the Retimer's negative tests (`PHY-RTX-05`): the Active phases use the other role's timeout.
     pub rt_wrong_timeout: bool,
     pub rt_timeout: bool,
@@ -720,6 +729,7 @@ impl Ltssm {
             rt_ree: None,
             rt_adopted: false,
             rt_chain_break: false,
+            rt_fwd_skp: false,
             rt_wrong_timeout: false,
             rt_timeout: false,
             rt_done: false,
@@ -3191,7 +3201,7 @@ pub(crate) mod tests {
             TxOs::Eieos => RxOs::Eieos,
             TxOs::Eios => RxOs::Eios,
             TxOs::Sds => RxOs::Sds,
-            TxOs::CtlSkp => RxOs::Skp,
+            TxOs::CtlSkp | TxOs::Skp => RxOs::Skp,
             TxOs::Idle => RxOs::Idle,
             TxOs::Loop | TxOs::Comp { .. } => RxOs::Data,
         }

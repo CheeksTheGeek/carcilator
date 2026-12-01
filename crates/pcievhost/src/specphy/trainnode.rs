@@ -38,6 +38,25 @@ fn skp_interval(c: Coding) -> u32 {
     }
 }
 
+/// Everywhere but a Retimer's receive side a Control SKP OS is a SKP OS.
+fn plain_skp(o: RxOs) -> RxOs {
+    if o == RxOs::CtlSkp {
+        RxOs::Skp
+    } else {
+        o
+    }
+}
+
+/// The longest interval the specification allows between two SKP Ordered Sets a Transmitter schedules (4.2.8.4 p.539: 1180 .. 1538 Symbol Times at 8b/10b, 370 .. 375 Blocks at
+/// 128b/130b), in slots of 16 Symbol Times, less the SKP Ordered Set's own time: a Retimer that forwards the received ones waits that long for the next before it schedules its own.
+fn skp_limit(c: Coding) -> u32 {
+    match c {
+        Coding::B8b10b => 94,
+        Coding::B128 => 374,
+        Coding::B1b1b => skp_interval(c),
+    }
+}
+
 /// 16-bit scrambler of 8b/10b (Appendix C.1), as the reference MAC: key from the high byte, COM re-initialises, SKP does not advance.
 #[derive(Clone, Copy)]
 struct Scr8 {
@@ -341,6 +360,12 @@ pub struct TrainNode {
     /// A Retimer's controller (`specphy::retltssm`) that decides what this Pseudo Port transmits each slot instead of its own LTSSM stepping on its own: it is given the
     /// Ordered Sets the lanes received and the core (to adopt into Recovery.Equalization, to set the rate of the codec).
     pub tap: Option<Box<dyn FnMut(&[Option<RxOs>], &mut Ltssm) -> Vec<TxOs>>>,
+    /// A Retimer's receive side (`specphy::retltssm`): the Ordered Set a Pseudo Port has received is handed to the Retimer when its last Symbol arrives, not at the next slot of this
+    /// Pseudo Port's transmitter (`None`: asked whether the Retimer takes it, `Some`: the Ordered Set, one entry per lane). That keeps the time from the Receiver to the other
+    /// Pseudo Port's Transmitter at the 16 Symbol Times of the Ordered Set; waiting for the slot is up to 15 more.
+    pub rx_tap: Option<Box<dyn FnMut(Option<&[Option<RxOs>]>) -> bool>>,
+    /// A Retimer's cut-in: an Ordered Set to forward is waiting for this Pseudo Port (the Retimer's answer to "may the Transmitter leave electrical idle now").
+    pub tap_ready: Option<Box<dyn FnMut() -> bool>>,
     /// Loopback Follower of the Lane under test procedure (4.2.7.10.2 p.527): the Modified Compliance Pattern rows of the Lanes that are not under test, and the checker that
     /// watches them; `lut_fault` is a deliberate defect for the rules' negative tests (1: the Modified Compliance Pattern although the Lead did not ask for it, 2: idle although
     /// it did), `lut_viol` the findings of `PHY-LBK-07` / `PHY-LBK-08` (each once per entry to Loopback.Active).
@@ -479,6 +504,8 @@ impl TrainNode {
             l0p_log: vec![],
             l0p_fault: 0,
             tap: None,
+            rx_tap: None,
+            tap_ready: None,
             mcp_q: VecDeque::new(),
             mcp_c: None,
             lut_fault: 0,
@@ -792,7 +819,7 @@ impl TrainNode {
                 self.l0p_up_units1b(&mut v, (256 / aw / 16) as u32);
                 self.push_1b(v);
             }
-            TxOs::Quiet | TxOs::Loop | TxOs::Comp { .. } => {}
+            TxOs::Quiet | TxOs::Loop | TxOs::Comp { .. } | TxOs::Skp => {}
         }
     }
 
@@ -1228,6 +1255,16 @@ impl TrainNode {
         }
     }
 
+    /// A Retimer: the Ordered Sets that completed in this clock go to the Retimer's receive side now (see [`TrainNode::rx_tap`]).
+    fn rx_early(&mut self) {
+        while self.rx_tap.is_some() && !self.pending[0].is_empty() && self.rx_tap.as_mut().is_some_and(|f| f(None)) {
+            let rx: Vec<Option<RxOs>> = (0..self.w).map(|l| self.pending[l].pop_front()).collect();
+            if let Some(f) = self.rx_tap.as_mut() {
+                f(Some(&rx));
+            }
+        }
+    }
+
     fn gen_slot(&mut self) {
         if !self.core.is_l0() && (self.aw != self.w || self.aw_rx != self.w || self.l0p.is_some() || self.up_rx.is_some()) {
             // an entry to Recovery takes the Link to its configured width (4.2.6.7 p.446)
@@ -1237,9 +1274,9 @@ impl TrainNode {
         // one OS per lane and slot; a SKP OS the partner inserted takes no slot of its own (4.2.8.4: it is not part of the TS count)
         let rx: Vec<Option<RxOs>> = (0..self.w)
             .map(|l| {
-                let mut o = self.pending[l].pop_front();
+                let mut o = self.pending[l].pop_front().map(plain_skp);
                 while matches!(o, Some(RxOs::Skp)) && !self.pending[l].is_empty() {
-                    o = self.pending[l].pop_front();
+                    o = self.pending[l].pop_front().map(plain_skp);
                 }
                 o
             })
@@ -1351,11 +1388,27 @@ impl TrainNode {
                 }
             }
         }
+        if matches!(o, TxOs::Skp) {
+            // a Retimer forwards the SKP Ordered Set it received: it is the one that is scheduled now
+            self.since_skp = 0;
+            if self.last_skp {
+                self.stats.skp_in_row += 1;
+            }
+            self.last_skp = true;
+            match c {
+                Coding::B8b10b => self.skp8(),
+                Coding::B128 => self.skp128(),
+                Coding::B1b1b => self.skp1(),
+            }
+            return;
+        }
         self.stats.tx_slots += 1;
         // time in blocks of 16 symbols: a flit slot of a 128b/130b or 1b/1b data stream spans 256 / w / 16 of them
         let flit_blocks = |s: &Self| if matches!(o, TxOs::Idle) && (c == Coding::B1b1b || (c == Coding::B128 && s.core.flit())) { (256 / (if s.core.lb_lut_lane().is_some() { 1 } else { s.aw }) as u32 / 16).max(1) } else { 1 };
         let mut nb = flit_blocks(self);
-        if self.since_skp + nb > skp_interval(c) && !matches!(o, TxOs::Eios | TxOs::Sds) {
+        // a Pseudo Port that forwards the received SKP Ordered Sets (`Ltssm::rt_fwd_skp`) schedules its own only when they stop for the longest interval
+        let limit = if self.core.rt_fwd_skp { skp_limit(c) } else { skp_interval(c) };
+        if self.since_skp + nb > limit && !matches!(o, TxOs::Eios | TxOs::Sds) {
             self.since_skp = 0;
             if self.last_skp {
                 self.stats.skp_in_row += 1;
@@ -1631,6 +1684,8 @@ impl TrainNode {
                     self.flbuf[l].clear();
                     Some(RxOs::Sds)
                 }
+                // a Retimer's receive side tells a Control SKP OS (SKP_END_CTL after three groups of SKP symbols) from a Standard one
+                Some(OsKind::Skp) if self.rx_tap.is_some() && b.symbols.get(12) == Some(&os::SKP_END_CTL) => Some(RxOs::CtlSkp),
                 Some(OsKind::Skp) => Some(RxOs::Skp),
                 _ => None,
             };
@@ -2105,6 +2160,13 @@ impl TrainNode {
         } else if self.comp_on && self.core.compliance_pattern().is_none() && self.txq.is_empty() {
             // between patterns (EIOS, idle): the pattern restarts at the next one
             self.comp_on = false;
+        }
+        self.rx_early();
+        // a Retimer's Transmitter that is in electrical idle starts the Ordered Set it has to forward at once instead of at the end of the slot of idle (nothing is cut that was
+        // being sent: electrical idle rows carry no scrambler or disparity state)
+        let cut_in = self.held.is_none() && !self.txq.is_empty() && self.txq.iter().all(|r| r.1 == 0xffff) && self.tap_ready.as_mut().is_some_and(|f| f());
+        if cut_in {
+            self.txq.clear();
         }
         if self.txq.is_empty() && self.held.is_none() {
             let before = self.txq.len();

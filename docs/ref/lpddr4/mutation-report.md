@@ -9,7 +9,7 @@ expected boundaries are not shifted and no limit is offset twice. For a limit th
 postponed) "1 ps" is one unit. A mutant is killed when the `chk` rule cases (stage 1) or the `exact` / `func` / `kat` / `smoke` suites (stage 2) fail
 (a timeout is not a kill: no row ended with an exit code).
 
-**Result: 440 mutants = 297 killed in stage 1 (chk) + 143 killed in stage 2 + 0 survived + 0 never evaluated. Unexplained survivors: 0.**
+**Result (full rerun of all 220 targets on the merged tree, 6 workers, same outcome): 440 mutants = 297 killed in stage 1 (chk) + 143 killed in stage 2 + 0 survived + 0 never evaluated. Unexplained survivors: 0.**
 Of these, 360 are the earlier run (258 stage 1 + 102 stage 2: exact; 78 of them also by kat, 1 by func) and 80 are the run over the 20 limits added with CBT mode 2 of
 byte mode and the termination timing of the pins (tCACD_m2, tCBTRTW, tHZ2VREF, tDQSICYC_min/max, tVREFCA2_SHORT/MIDDLE/LONG, the read window tADR / tAD2DQ7 / tADSPW / tDQ7SH,
 tODTon/off min/max, tCKELODTon_m2, tCKEHODToff, tODToffCBT, tODTonCBT): 39 killed by chk, 41 by stage 2 (16 + 16 by the picosecond probes of the write ODT and the CBT mode 2 ODT in

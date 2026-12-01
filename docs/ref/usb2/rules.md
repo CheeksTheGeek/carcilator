@@ -160,6 +160,32 @@ Every row has a negative test (`tests/negatives.rs` and the per-protocol test fi
 | BC-11 | RestartWait | BC 1.2 4.6.3 (TCP_VDM_EN) | a PD that disconnected waits at least 200 ms before it restarts the charger detection process |
 | BC-12 | SecondaryOrder | BC 1.2 3.2 (Figure 3-15: Secondary Detection after a positive Primary Detection) | Secondary Detection starts only after a Primary Detection that saw a charging port (D- above VDAT_REF) |
 
+## On-The-Go rules (SRP, HNP, ADP)
+
+`usb::otg::OtgRule`: the OTG and Embedded Host Supplement 2.0 (version 1.1a, 2012-07-27): Session Request Protocol (5.1), Host Negotiation Protocol (5.2, 5.3), Attach Detection Protocol (5.4), Table 5-1 signalling timing, the OTG descriptor (6.1) and the Device Capacitance ECN. VBUS valid, SE0, the pull-ups and the ADP capacitance measurement are digital events: defined here. TA_BCON_SDB is not a rule (its unit is lost in the package text).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| OTG-1 | SrpInitial | OTG 2.0 5.1.2, Table 5-1 (TB_SSEND_SRP 1.5 s, TB_SE0_SRP 1 s) | a B-device starts SRP only after VBUS has been below VOTG_SESS_VLD for 1.5 s and D+ / D- have been at SE0 for 1 s |
+| OTG-2 | SrpPulse | OTG 2.0 5.1.3, Table 5-1 (TB_DATA_PLS 5 - 10 ms) | the SRP data-line pulse (the D+ pull-up on) lasts 5 to 10 ms |
+| OTG-3 | SrpFail | OTG 2.0 5.1.6, Table 5-1 (TB_SRP_FAIL 5 - 6 s) | a B-device waits 5 to 6 s for the A-device's response to SRP before it declares the attempt failed |
+| OTG-4 | SvldBcon | OTG 2.0 5.1.5, Table 5-1 (TB_SVLD_BCON 1 s) | a B-device asserts D+ (or D-) within 1 s of VBUS rising above VOTG_SESS_VLD |
+| OTG-5 | SrpResponse | OTG 2.0 5.1.6, Table 5-1 (TA_SRP_RSPNS 4.9 s) | an A-device turns on VBUS within 4.9 s of the SRP pulse |
+| OTG-6 | VbusRise | OTG 2.0 4.2.2, Table 5-1 (TA_VBUS_RISE 100 ms) | after the A-device drives VBUS it reaches VOTG_SESS_VLD within 100 ms |
+| OTG-7 | WaitBcon | OTG 2.0 5.2.1 (step G), Table 5-1 (TA_WAIT_BCON 1.1 - 30 s) | an A-device waits 1.1 to 30 s for the B-device to connect before it ends the session |
+| OTG-8 | BIdleBdis | OTG 2.0 5.2.1 (step B), 5.2.5.1, Table 5-1 (TB_AIDL_BDIS 4 - 150 ms) | a B-device enabled for HNP turns its D+ pull-up off to request the host role only after the bus has been idle for 4 ms and within 150 ms of that |
+| OTG-9 | AIdleBdis | OTG 2.0 5.3.1, Table 5-1 (TA_AIDL_BDIS 200 ms) | an A-device that enabled HNP does not resume the bus or end the session until 200 ms after it suspended the bus |
+| OTG-10 | BdisAcon | OTG 2.0 5.2.1 (step C), 5.2.5.2, Table 5-1 (TA_BDIS_ACON 150 ms) | an A-device turns on its D+ pull-up within 150 ms of detecting the SE0 of the B-device's HNP request |
+| OTG-11 | LdisDschg | OTG 2.0 5.2.1 (step D), 5.2.2, Table 5-1 (TLDIS_DSCHG 25 us) | a device checks the data line for the other side's pull-up no earlier than 25 us after it turned its own pull-up off |
+| OTG-12 | AconReset | OTG 2.0 5.2.1 (step D), Table 5-1 (TB_ACON_DBNC 2.5 us, TB_ACON_BSE0 150 ms) | a B-device that sees the A-device's pull-up (J for 2.5 us) asserts bus reset within 150 ms of it |
+| OTG-13 | BidlAdis | OTG 2.0 5.2.1 (step F), 5.2.4, Table 5-1 (TA_BIDL_ADIS 155 - 200 ms) | after the B-device (host) stopped bus activity the A-device turns its D+ pull-up off after 155 to 200 ms of idle J |
+| OTG-14 | Ase0Brst | OTG 2.0 5.3.1, Table 5-1 (TB_ASE0_BRST 155 ms) | a B-device concludes that the A-device does not answer its HNP request only after SE0 has lasted 155 ms |
+| OTG-15 | AdpPeriod | OTG 2.0 5.4.2, Table 5-1 (TA_ADP_PRB 1.35 - 1.85 s, TB_ADP_PRB 1.9 - 2.6 s) | successive ADP probes of an A-device are 1.35 to 1.85 s apart, those of a B-device 1.9 to 2.6 s |
+| OTG-16 | AdpChange | OTG 2.0 5.4.2 (CADP_THR 200 - 900 nF, TA_VBUS_ATT 200 ms, TB_ADP_PRB_SRP 5 s) | a change of the probed capacitance between probe n and n-2 above 900 nF is an ADP change (an A-device drives VBUS within 200 ms, a B-device sends SRP within 5 s of the probe), one below 200 nF is ignored |
+| OTG-17 | DeviceCapacitance | Device Capacitance ECN (CRPB 1.0 - 10.0 uF), OTG 2.0 5.4.2 | the VBUS capacitance of an attached device is 1.0 to 10.0 uF |
+| OTG-18 | SsendPrb | OTG 2.0 5.4.2 (Figure 5-7 step C), Table 5-1 (TA_SSEND_PRB 100 ms) | an A-device starts ADP probing within 100 ms of VBUS going below VOTG_SESS_VLD |
+| OTG-19 | OtgDescriptor | OTG 2.0 6.1, Table 6-1 | the OTG descriptor is 5 bytes of type 9; bmAttributes D7..3 are zero, HNP support and ADP support imply SRP support; bcdOTG is 0200H |
+
 ## Link Power Management (L1) rules
 
 `usb::lpm::LpmRule`: the LPM ECN (`USB2_LinkPowerMangement_ECN[final]`) and its errata (`USB2-LPM-Errata-final`, BESL), the Phase-locked SOFs ECN. Limits are the ECN's Table 4-6 unless the text says `defined here`; revisions in `versions.md`.

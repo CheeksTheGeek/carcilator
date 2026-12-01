@@ -48,6 +48,7 @@ pub fn make(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn TickBench + Sen
         7 => Some(Box::new(EhsetBench::new(tick, a))),
         3 => Some(Box::new(HsicBench::new(tick, a))),
         5 => Some(Box::new(BcBench::new(tick, a))),
+        6 => Some(Box::new(OtgBench::new(tick, a))),
         _ => None,
     }
 }
@@ -538,6 +539,10 @@ pub fn twin(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn FnMut(u32) -> u
         5 => {
             let mut dev = crate::bc::BcDevice::new(fault);
             Some(Box::new(move |w| dev.tick(&crate::bc::BcIn::from_word(w)).to_word()))
+        }
+        6 => {
+            let mut dev = crate::otg_sim::OtgDevice::new(fault);
+            Some(Box::new(move |w| dev.tick(&crate::otg_sim::OtgIn::from_word(w)).to_word()))
         }
         7 => {
             let mut dev = EhsetHost::new(fault);
@@ -1356,3 +1361,373 @@ impl TickBench for BcBench {
     }
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// OTG
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+use crate::otg::{OtgChecker, OtgEv, Side as OSide};
+use crate::otg_sim::{OtgIn, OtgOut};
+
+/// The A-device and the bus around the RTL B-device `otg_b.sv`; tick = 100 us. Scenarios (`+OTG_SCEN=n`): 1 SRP then HNP (default), 2 the
+/// B-device's ADP probing and the attach of an A-device, 3 an A-device's ADP probing. Plusargs: `+OTG_NORESP` (the A-device never answers
+/// SRP), `+OTG_NOCONNECT` (the B-device does not connect), `+OTG_NOHNP` (the A-device never answers the HNP request), `+OTG_SMALL` (an ADP change of 150 nF), `+SEED=n`, `+HFAULT=n` (1 SRP answered
+/// after 5.2 s, 2 VBUS rises in 150 ms, 3 the A-device gives up waiting for the connect after 0.5 s, 4 pull-up 200 ms after the HNP SE0,
+/// 5 pull-up off after 100 ms of idle J, 6 resume 100 ms after the suspend, 7 ADP probing starts 300 ms after the session end, 8 A probes
+/// every 1.2 s, 9 attached device of 500 nF, 10 VBUS 500 ms after the ADP change, 11 a bad OTG descriptor).
+pub struct OtgBench {
+    chk: OtgChecker,
+    tick: Ps,
+    scen: u8,
+    hf: u64,
+    no_resp: bool,
+    no_connect: bool,
+    no_hnp: bool,
+    small: bool,
+    n: u64,
+    last: OtgOut,
+    // bus state
+    vbus: bool,
+    se0: bool,
+    dp_high: bool,
+    idle: bool,
+    hnp_en: bool,
+    req_srp: bool,
+    req_host: bool,
+    cap: u32,
+    // script
+    pulse_start: Option<u64>,
+    respond_at: Option<u64>,
+    vbus_rise_at: Option<u64>,
+    connected_n: Option<u64>,
+    hnp_phase: u8,
+    hnp_t: u64,
+    attach_at: u64,
+    attached: bool,
+    probe_n: u32,
+    a_probe_t: Ps,
+    a_probes: u32,
+    a_session_end_n: u64,
+    a_adp_start_n: u64,
+    a_change_vbus_at: Option<u64>,
+    done_at: Option<u64>,
+    srp_fails: u32,
+    hnps: u32,
+    pulses: u32,
+    seed_extra: u64,
+    resp_ticks: u64,
+    rise_ticks: u64,
+    acon_ticks: u64,
+    bidl_ticks: u64,
+    a_period: u64,
+    a_react: u64,
+}
+
+impl OtgBench {
+    pub fn new(tick: Ps, a: &dyn Args) -> OtgBench {
+        let mut r = periph::Rng::new(a.num("SEED").unwrap_or(1));
+        let seeded = a.num("SEED").is_some();
+        let scen = a.num("OTG_SCEN").unwrap_or(if seeded { 1 + r.next_u64() % 3 } else { 1 }) as u8;
+        let extra = if seeded { r.next_u64() % 400 } else { 0 };
+        OtgBench {
+            chk: OtgChecker::new(),
+            tick,
+            scen,
+            hf: a.num("HFAULT").unwrap_or(0),
+            no_resp: a.flag("OTG_NORESP"),
+            no_connect: a.flag("OTG_NOCONNECT"),
+            no_hnp: a.flag("OTG_NOHNP"),
+            small: a.flag("OTG_SMALL"),
+            n: 0,
+            last: OtgOut::default(),
+            vbus: false,
+            se0: true,
+            dp_high: false,
+            idle: false,
+            hnp_en: false,
+            req_srp: false,
+            req_host: false,
+            cap: 5_000,
+            pulse_start: None,
+            respond_at: None,
+            vbus_rise_at: None,
+            connected_n: None,
+            hnp_phase: 0,
+            hnp_t: 0,
+            attach_at: 52_000,
+            attached: false,
+            probe_n: 0,
+            a_probe_t: 0,
+            a_probes: 0,
+            a_session_end_n: 100,
+            a_adp_start_n: 0,
+            a_change_vbus_at: None,
+            done_at: None,
+            srp_fails: 0,
+            hnps: 0,
+            pulses: 0,
+            seed_extra: extra,
+            resp_ticks: if seeded { 500 + r.next_u64() % 44_000 } else { 3_000 },
+            rise_ticks: if seeded { 50 + r.next_u64() % 900 } else { 200 },
+            acon_ticks: if seeded { 50 + r.next_u64() % 1_300 } else { 200 },
+            bidl_ticks: if seeded { 1_600 + r.next_u64() % 350 } else { 1_700 },
+            a_period: if seeded { 13_700 + r.next_u64() % 4_500 } else { 16_000 },
+            a_react: if seeded { 200 + r.next_u64() % 1_700 } else { 1_000 },
+        }
+    }
+
+    fn t(&self, n: u64) -> Ps {
+        n * self.tick
+    }
+}
+
+impl TickBench for OtgBench {
+    fn tick(&mut self, now: Ps, b: u32) -> u32 {
+        let out = OtgOut::from_word(b);
+        let n = self.n;
+        self.n += 1;
+        let dev_t = now.saturating_sub(self.tick);
+        let l = self.last;
+        if n == 0 {
+            self.chk.ev(&OtgEv::Se0 { t: 0, on: true });
+            self.chk.ev(&OtgEv::Vbus { t: 0, above: false });
+            if self.no_connect {
+                self.chk.ev(&OtgEv::BAbsent { t: 0 });
+            }
+            if self.hf == 11 {
+                self.chk.descriptor(&[5, 9, 0x02, 0x00, 0x02], 0);
+            } else {
+                self.chk.descriptor(&[5, 9, 0x07, 0x00, 0x02], 0);
+            }
+        }
+        // the B-device's outputs of the previous tick
+        if out.bpull != l.bpull {
+            self.chk.ev(&OtgEv::BPullup { t: dev_t, on: out.bpull });
+            if out.bpull && !self.vbus {
+                self.pulse_start = Some(n);
+                self.pulses += 1;
+            } else if !out.bpull && self.pulse_start.is_some() {
+                // SRP pulse over: the A-device answers
+                self.pulse_start = None;
+                if !self.no_resp && self.scen != 3 {
+                    self.respond_at = Some(n + if self.hf == 1 { 52_000 } else { self.resp_ticks });
+                }
+            }
+            if !out.bpull && self.hnp_phase == 2 {
+                // the HNP request: SE0 on the bus, the A-device reacts
+                self.se0 = true;
+                self.chk.ev(&OtgEv::Se0 { t: dev_t, on: true });
+                self.hnp_t = n + if self.hf == 4 { 1_530 } else { self.acon_ticks };
+                self.hnp_phase = 3;
+                self.hnps += 1;
+            }
+        }
+        if out.sample && !l.sample {
+            self.chk.ev(&OtgEv::Sample { t: dev_t, side: OSide::B });
+        }
+        if out.srp_fail {
+            self.srp_fails += 1;
+            self.chk.ev(&OtgEv::SrpFailed { t: dev_t });
+            self.done_at = Some(n + 100);
+        }
+        if out.hnp_fail {
+            self.req_host = false;
+            self.chk.ev(&OtgEv::HnpFailed { t: dev_t });
+        }
+        if out.probe {
+            self.probe_n += 1;
+            let cap = self.cap;
+            self.chk.ev(&OtgEv::AdpProbe { t: dev_t, side: OSide::B, cap_nf: cap });
+        }
+        if out.breset && !l.breset {
+            self.chk.ev(&OtgEv::BReset { t: dev_t });
+            self.chk.ev(&OtgEv::Idle { t: dev_t, idle: false });
+            self.idle = false;
+            self.dp_high = true;
+            self.hnp_phase = 5;
+        }
+        if out.breset && !l.breset {
+            // nothing more
+        }
+        if !out.breset && l.breset {
+            // B host activity: after the reset the bus goes idle 50 ms later
+            self.hnp_t = n + 500;
+        }
+        if out.connected && !l.connected {
+            self.connected_n = Some(n);
+            self.chk.ev(&OtgEv::BConnected { t: dev_t });
+        }
+        self.last = out;
+        // the ADP capacitance the controller reads one tick after its probe
+        let cap_nf = self.cap;
+        self.script(n, now, out);
+        let i = OtgIn { vbus: self.vbus, se0: self.se0, dp_high: self.dp_high, idle: self.idle, hnp_en: self.hnp_en, req_srp: self.req_srp, req_host: self.req_host, no_connect: self.no_connect, cap_nf };
+        i.to_word()
+    }
+    fn done(&self) -> bool {
+        self.done_at.is_some_and(|d| self.n > d)
+    }
+    fn finish(&mut self) -> Vec<Viol> {
+        self.chk.finish(self.n * self.tick);
+        self.chk.violations().iter().map(viol).collect()
+    }
+    fn outcome(&self) -> Result<String, String> {
+        let c = &self.chk;
+        Ok(format!("mode=otg scen={} srp_pulses={} hnps={} probes={} adp_changes={} srp_fails={}", self.scen, c.srp_pulses, c.hnps, c.probes, c.adp_changes, self.srp_fails))
+    }
+}
+
+impl OtgBench {
+    fn script(&mut self, n: u64, now: Ps, out: OtgOut) {
+        let t = |s: &Self, k: u64| s.t(k);
+        let _ = t;
+        match self.scen {
+            1 => {
+                if n == 100 {
+                    self.req_srp = true;
+                }
+                if self.respond_at == Some(n) {
+                    self.respond_at = None;
+                    self.chk.ev(&OtgEv::AVbusOn { t: now });
+                    self.vbus_rise_at = Some(n + if self.hf == 2 { 1_500 } else { self.rise_ticks });
+                    self.req_srp = false;
+                }
+                if self.vbus_rise_at == Some(n) {
+                    self.vbus_rise_at = None;
+                    self.vbus = true;
+                    self.se0 = false;
+                    self.chk.ev(&OtgEv::Se0 { t: now, on: false });
+                    self.chk.ev(&OtgEv::Vbus { t: now, above: true });
+                    if self.no_connect {
+                        self.done_at = Some(n + if self.hf == 3 { 5 } else { 20_000 });
+                        self.hnp_phase = 9;
+                        self.hnp_t = n + if self.hf == 3 { 5 } else { 20_000 };
+                    }
+                }
+                if self.no_connect && self.hnp_phase == 9 && n == self.hnp_t {
+                    self.chk.ev(&OtgEv::AEndSession { t: now });
+                    self.hnp_phase = 10;
+                }
+                // HNP: 200 ms after the connect the A-device enables it and suspends the bus 50 ms later
+                if let Some(c) = self.connected_n {
+                    if self.hnp_phase == 0 && n == c + 2_000 {
+                        self.hnp_en = true;
+                        self.chk.ev(&OtgEv::HnpEnabled { t: now });
+                    }
+                    if self.hnp_phase == 0 && n == c + 2_500 {
+                        self.idle = true;
+                        self.req_host = true;
+                        self.hnp_phase = 2;
+                        self.chk.ev(&OtgEv::Idle { t: now, idle: true });
+                    }
+                    if self.hf == 6 && n == c + 2_700 {
+                        self.chk.ev(&OtgEv::AResume { t: now });
+                    }
+                }
+                if self.hnp_phase == 3 && n == self.hnp_t {
+                    // the A-device turns on its D+ pull-up
+                    self.hnp_phase = 4;
+                    if self.no_hnp {
+                        self.done_at = Some(n + 3_000);
+                    } else {
+                        self.dp_high = true;
+                        self.se0 = false;
+                        self.chk.ev(&OtgEv::Se0 { t: now, on: false });
+                        self.chk.ev(&OtgEv::APullup { t: now, on: true });
+                    }
+                }
+                if self.hnp_phase == 5 && n == self.hnp_t {
+                    // the B-device (host) stopped: the bus is idle J; the A-device waits 170 ms (100 ms with the fault)
+                    self.idle = true;
+                    self.chk.ev(&OtgEv::Idle { t: now, idle: true });
+                    self.hnp_t = n + if self.hf == 5 { 1_000 } else { self.bidl_ticks };
+                    self.hnp_phase = 6;
+                } else if self.hnp_phase == 6 && n == self.hnp_t {
+                    self.dp_high = false;
+                    self.chk.ev(&OtgEv::APullup { t: now, on: false });
+                    self.idle = false;
+                    self.hnp_phase = 7;
+                    self.hnp_t = n + 400;
+                } else if self.hnp_phase == 7 && n == self.hnp_t {
+                    self.done_at = Some(n);
+                    self.hnp_phase = 8;
+                }
+                if self.no_resp && self.srp_fails == 0 && n > 100_000 {
+                    self.done_at = Some(n);
+                }
+                let _ = out;
+            }
+            2 => {
+                // the B-device probes every 2 s; at 5.2 s a device (the A-device's VBUS capacitance) is attached
+                if !self.attached && n >= self.attach_at + self.seed_extra {
+                    self.attached = true;
+                    let add = if self.small { 150 } else if self.hf == 9 { 500 } else { 4_000 };
+                    self.cap += add;
+                    if !self.small {
+                        self.chk.ev(&OtgEv::DeviceAttached { t: now, cap_nf: add });
+                    }
+                }
+                if self.respond_at == Some(n) {
+                    self.respond_at = None;
+                    self.chk.ev(&OtgEv::AVbusOn { t: now });
+                    self.vbus_rise_at = Some(n + self.rise_ticks);
+                }
+                if self.vbus_rise_at == Some(n) {
+                    self.vbus_rise_at = None;
+                    self.vbus = true;
+                    self.se0 = false;
+                    self.chk.ev(&OtgEv::Se0 { t: now, on: false });
+                    self.chk.ev(&OtgEv::Vbus { t: now, above: true });
+                }
+                if self.connected_n.is_some_and(|c| n == c + 500) {
+                    self.done_at = Some(n);
+                }
+                if self.attached && self.done_at.is_none() && n > self.attach_at + self.seed_extra + 80_000 {
+                    self.done_at = Some(n);
+                }
+            }
+            _ => {
+                // an A-device: session ends, it probes every 1.6 s and drives VBUS when the probed capacitance changes
+                let _ = out;
+                if n == self.a_session_end_n {
+                    self.chk.ev(&OtgEv::Vbus { t: now, above: false });
+                    self.a_adp_start_n = n + if self.hf == 7 { 3_000 } else { 500 };
+                }
+                if self.a_adp_start_n != 0 && n == self.a_adp_start_n {
+                    self.chk.ev(&OtgEv::AdpStart { t: now });
+                    self.a_probe_t = now;
+                    self.a_probes = 0;
+                }
+                if self.a_adp_start_n != 0 && n >= self.a_adp_start_n {
+                    let period = if self.hf == 8 { 12_000 } else { self.a_period };
+                    if (n - self.a_adp_start_n) % period == 0 && n > self.a_adp_start_n {
+                        self.a_probes += 1;
+                        let cap = if self.a_probes >= 4 { 9_000 } else { 5_000 };
+                        self.chk.ev(&OtgEv::AdpProbe { t: now, side: OSide::A, cap_nf: cap });
+                        if self.a_probes == 4 {
+                            self.a_change_vbus_at = Some(n + if self.hf == 10 { 5_000 } else { self.a_react });
+                        }
+                    }
+                }
+                if self.a_change_vbus_at == Some(n) {
+                    self.a_change_vbus_at = None;
+                    self.chk.ev(&OtgEv::AVbusOn { t: now });
+                    self.vbus_rise_at = Some(n + self.rise_ticks);
+                }
+                if self.vbus_rise_at == Some(n) {
+                    self.vbus_rise_at = None;
+                    self.vbus = true;
+                    self.se0 = false;
+                    self.chk.ev(&OtgEv::Se0 { t: now, on: false });
+                    self.chk.ev(&OtgEv::Vbus { t: now, above: true });
+                }
+                if self.connected_n.is_some_and(|c| n == c + 500) {
+                    self.done_at = Some(n);
+                }
+                if n > 120_000 && self.done_at.is_none() {
+                    self.done_at = Some(n);
+                }
+            }
+        }
+    }
+}

@@ -24,6 +24,8 @@ pub mod line;
 pub mod link;
 pub mod lpm;
 pub mod lpm_sim;
+pub mod otg;
+pub mod otg_sim;
 pub mod pkt;
 pub mod rev;
 pub mod rules;

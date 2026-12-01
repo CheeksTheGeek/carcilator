@@ -27,6 +27,7 @@ Each row has a test that runs the same bus under the revision that accepts it an
 | HSIC-7 | base: receiver DATA setup 300 ps, hold 300 ps (section 4); HSIC-ECN-2012: receiver setup 365 ps (35 percent of the 1.042 ns budget), hold 300 ps |
 | HSIC-8 | base: keepers disabled 1 strobe-period after non-IDLE and enabled 1 strobe-period after IDLE (3.5); HSIC-ECN-2012: an implementation that cannot do this keeps the keepers always enabled; keeper resistors RK 20 - 50 kohm, RPU-ALT, RPD-ALT |
 | HSIC-14 | base: n/a (no AUX sideband); HSIC-Disconnect-Supplement: AUX deasserted until CONNECT |
+| OTG-17 | base: a device's VBUS capacitance is not constrained (an A-device has CA_VBUS 1 uF minimum); Device-Capacitance-ECN: CRPB 1.0 - 10.0 uF; the capacitance step ADP detects (CADP_THR 200 - 900 nF) |
 | LPM-2 | base: n/a (no LPM); LPM-ECN: no constraint on the ENDP of the EXT token; LPM-errata-2011-09-28: ENDP of the EXT token is zero |
 | LPM-14 | base: n/a (no LPM); LPM-ECN: TL1HubDrvResume1 50 - 1200 us, HIRD = 50 + 75 n us (4.1); LPM-errata-2011-09-28: TL1HubDrvResume1 75 - 9960 us, HIRD per Table X-X1 (75 - 9950 us) |
 | LPM-19 | base: n/a (no LPM); LPM-ECN: no service-latency bound (the field is HIRD, the resume duration); LPM-errata-2011-09-28: BESL: transactions resume within BESL plus two microframes |

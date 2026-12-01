@@ -27,6 +27,7 @@ CONFIGS=(
   "hsic_ns|3|2083|hsic_dev|hsic_dev.sv"
   "hsic_ms|3|1000000|hsic_dev|hsic_dev.sv"
   "bc|5|1000000000|bc_pd|bc_pd.sv"
+  "otg|6|100000000|otg_b|otg_b.sv"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -134,6 +135,36 @@ RUNS=(
   "bc|FAIL:USB-C4|+BC_KIND=1 +HFAULT=4|"
   "bc|FAIL:USB-C5|+BC_KIND=1 +FAULT=11|"
   "bc|FAIL:USB-C6|+BC_KIND=1 +FAULT=13|"
+  "otg|PASS|+OTG_SCEN=1|srp_pulses,hnps"
+  "otg|PASS|+OTG_SCEN=2|probes,adp_changes"
+  "otg|PASS|+OTG_SCEN=3|probes,adp_changes"
+  "otg|PASS|+OTG_SCEN=1 +OTG_NORESP|srp_fails"
+  "otg|PASS|+OTG_SCEN=1 +OTG_NOHNP|hnps"
+  "otg|PASS|+OTG_SCEN=1 +OTG_NOCONNECT|srp_pulses"
+  "otg|PASS|+OTG_SCEN=2 +OTG_SMALL|probes"
+  "otg|FAIL:OTG-1|+OTG_SCEN=1 +FAULT=1|"
+  "otg|FAIL:OTG-2|+OTG_SCEN=1 +FAULT=2|"
+  "otg|FAIL:OTG-3|+OTG_SCEN=1 +OTG_NORESP +FAULT=3|"
+  "otg|FAIL:OTG-4|+OTG_SCEN=1 +FAULT=4|"
+  "otg|FAIL:OTG-5|+OTG_SCEN=1 +HFAULT=1|"
+  "otg|FAIL:OTG-6|+OTG_SCEN=1 +HFAULT=2|"
+  "otg|FAIL:OTG-7|+OTG_SCEN=1 +OTG_NOCONNECT +HFAULT=3|"
+  "otg|FAIL:OTG-8|+OTG_SCEN=1 +FAULT=5|"
+  "otg|FAIL:OTG-8|+OTG_SCEN=1 +FAULT=6|"
+  "otg|FAIL:OTG-9|+OTG_SCEN=1 +HFAULT=6|"
+  "otg|FAIL:OTG-10|+OTG_SCEN=1 +HFAULT=4|"
+  "otg|FAIL:OTG-11|+OTG_SCEN=1 +FAULT=7|"
+  "otg|FAIL:OTG-12|+OTG_SCEN=1 +FAULT=8|"
+  "otg|FAIL:OTG-13|+OTG_SCEN=1 +HFAULT=5|"
+  "otg|FAIL:OTG-14|+OTG_SCEN=1 +OTG_NOHNP +FAULT=9|"
+  "otg|FAIL:OTG-15|+OTG_SCEN=2 +FAULT=10|"
+  "otg|FAIL:OTG-15|+OTG_SCEN=3 +HFAULT=8|"
+  "otg|FAIL:OTG-16|+OTG_SCEN=2 +OTG_SMALL +FAULT=11|"
+  "otg|FAIL:OTG-16|+OTG_SCEN=2 +FAULT=12|"
+  "otg|FAIL:OTG-16|+OTG_SCEN=3 +HFAULT=10|"
+  "otg|FAIL:OTG-17|+OTG_SCEN=2 +HFAULT=9|"
+  "otg|FAIL:OTG-18|+OTG_SCEN=3 +HFAULT=7|"
+  "otg|FAIL:OTG-19|+OTG_SCEN=1 +HFAULT=11|"
 )
 
 # the seed sweep: 20 seeds per configuration vary every timed quantity inside its limits (a gate that cannot fail is no gate:
@@ -146,6 +177,7 @@ for ((i=1; i<=SEEDS; i++)); do
   RUNS+=("ehset|PASS|+SEED=$i|")
   RUNS+=("hsic_ns|PASS|+SEED=$i|connects,packets")
   RUNS+=("bc|PASS|+SEED=$i|detections,declares")
+  RUNS+=("otg|PASS|+SEED=$i|")
 done
 
 want=("$@")

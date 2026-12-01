@@ -305,7 +305,7 @@ module tb;
   // CHANNEL_DISABLE (PORT = 4, Table 125): only before the CK clock starts and only after BYPASS / DEVICE_ID; NEG 208 loads TEMPERATURE first (WSP(protocol))
   task automatic port_disable();
     logic [255:0] d;
-    if (negp == 208) begin wir_load({6'h3f, 8'h0f}); wdr_xferw(9, 256'h0, 1, 0, rw); end
+    if (negp == 208) begin wir_load({6'h3f, 8'h0f}); wdr_xferw(9, 256'h0, 1, 0, rw); n_negp = 1; end
     xread(8'h0e, 182);
     xchk(rw[181:0] != 0, "DEVICE_ID before the disable");
     xwrite(8'h14, 1, 256'd1);
@@ -319,7 +319,7 @@ module tb;
     wdr_xferw(120, d, 0, 0, rw);
     #1000000;
     xchk(dq === 64'bz, "EXTEST_TX is ignored by a disabled channel");
-    if (n_port_err == 0) $display("HBM4: PASS (%0d disable checks)", n_ext);
+    if (n_port_err == 0) $display("HBM4: PASS (%0d disable checks, neg-applied %0d)", n_ext, n_negp);
     else $display("HBM4: FAIL (%0d port errors)", n_port_err);
     #100000;
     $finish;

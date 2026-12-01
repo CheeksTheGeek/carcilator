@@ -964,3 +964,19 @@ fn a_clean_negotiation_reports_nothing_and_is_read_as_gen2() {
     assert_eq!(ids, Vec::<&str>::new());
     assert!(c.is_gen2());
 }
+
+/// The sequence numbers of an endpoint belong to one device: a data packet for another device address (a second device behind a hub) starts at 0 again.
+#[test]
+fn a_second_device_address_starts_the_endpoint_sequence_afresh() {
+    let mut w = W::new();
+    w.to_u0();
+    let s = w.dp(0, dph(1, 0, 4), &[1, 2, 3, 4]);
+    w.ack(0, s);
+    w.flush();
+    let mut d = dph(1, 0, 4);
+    d.addr += 1;
+    let s = w.dp(0, d, &[1, 2, 3, 4]);
+    w.ack(0, s);
+    w.flush();
+    assert_eq!(w.end(), Vec::<&str>::new());
+}

@@ -459,6 +459,8 @@ pub struct Checker {
     pub cfg: CheckCfg,
     pub v: Vec<Violation<Rule>>,
     hub_ev: Vec<crate::hubchk::HubEv>,
+    /// The device address of the last data packet per endpoint (`U3-X3` follows the sequence numbers of one device).
+    ep_addr: [u8; 16],
     d: [Dir; 2],
     ux: Option<UxK>,
     silent_after: Option<u64>,
@@ -545,7 +547,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { hub_ev: Vec::new(), pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
+        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -1667,8 +1669,8 @@ impl Checker {
         self.comp_sym2_lane(t, sym, 0);
     }
 
-    /// Gen 2x2 Compliance Mode (6.13.9): every lane sends the same pattern, CP9 with the lane's own scrambler seed (6.13.5), the unencoded patterns identically (one `Pat` / `PatBits` item
-    /// stands for both lanes); a Ping.LFPS on the Configuration Lane advances all lanes.
+    /// Gen 2x2 Compliance Mode (6.13.9): every lane sends the same pattern, CP9 with the lane's own scrambler seed (6.13.5), the unencoded patterns the same number on every lane (a `PatBits22` item carries each lane's own pattern
+    /// number and bits, so a defect of one lane is its own); a Ping.LFPS on the Configuration Lane advances all lanes.
     fn comp_sym22(&mut self, t: u64, a: Sym, b: Sym) {
         self.comp_sym2_lane(t, a, 0);
         self.comp_sym2_lane(t, b, 1);
@@ -2165,7 +2167,8 @@ impl Checker {
                 d.next_seq = 0;
                 d.unacked.clear();
                 d.entry_t = t;
-                d.portcap = false;
+                // 8.4.6: the Port Capability LMP is sent when a port enters U0 from Polling; a U0 entry after a Hot Reset needs none (the 20 ms of U3-X2 are not armed)
+                d.portcap = d.hot_seen && !d.tseq_seen;
                 d.portcap_flagged = false;
                 d.out_next = [None; 16];
                 d.in_expect = [None; 16];
@@ -2677,6 +2680,11 @@ impl Checker {
                     }
                 }
                 let e = (d.ep & 15) as usize;
+                // the sequence numbers belong to the endpoint of one device: a data packet for another device address (a second device behind a hub) starts that endpoint afresh
+                if self.ep_addr[e] != d.addr {
+                    self.ep_addr[e] = d.addr;
+                    self.d[0].out_next[e] = None;
+                }
                 self.iso_stream_dp(dir, t0, &d);
                 if d.setup {
                     if dir == 1 {

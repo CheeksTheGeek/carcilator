@@ -1889,8 +1889,13 @@ impl Host {
                 }
                 Job::Delay(n) => self.cur = Some(Cur::Delay(now + n)),
                 Job::SetRoute(r) => {
+                    // a device that was not enumerated before: no address, and the endpoint sequence numbers start again (9.4.5: a new configuration)
                     self.mac.tx_route = r;
                     self.addr = 0;
+                    self.bulk_out_seq = 0;
+                    self.bulk_in_seq = 0;
+                    self.stream_seq = 0;
+                    self.sout_seq = 0;
                 }
                 Job::SetTarget { route, addr } => {
                     self.mac.tx_route = route;

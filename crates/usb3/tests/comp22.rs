@@ -99,8 +99,7 @@ fn a_lane_1_that_uses_the_lane_0_seed_is_q1() {
     assert_eq!(g.end(), vec!["U3-Q1"]);
 }
 
-/// Both lanes must advance with the Ping.LFPS of the Configuration Lane: lane 1 still sends CP9 symbols after the Ping while lane 0 has gone on to CP10: not representable as one
-/// pattern item, so the defect is both lanes staying at CP9 after the Ping (the port ignored the Ping.LFPS): `U3-Q2`.
+/// Both lanes must advance with the Ping.LFPS of the Configuration Lane: lane 1 still sends CP9 symbols after the Ping while lane 0 has gone on to CP10: a lane that stays at CP9 while the other advances is representable only in the block stream, so the defect is both lanes staying at CP9 after the Ping (the port ignored the Ping.LFPS): `U3-Q2`.
 #[test]
 fn lanes_that_ignore_the_ping_lfps_are_q2() {
     let mut g = G::new();
@@ -122,7 +121,7 @@ fn per_lane_pattern_items_with_both_lanes_right_are_clean() {
     assert_eq!(g.end(), Vec::<&str>::new());
 }
 
-/// A bit of lane 1's pattern is wrong while lane 0 is right: `U3-Q1` (not representable with one item for both lanes).
+/// A bit of lane 1's pattern is wrong while lane 0 is right: `U3-Q1` (a `PatBits22` item carries each lane's own bits).
 #[test]
 fn a_lane_1_only_bit_error_in_cp10_to_cp16_is_q1() {
     let mut g = G::new();

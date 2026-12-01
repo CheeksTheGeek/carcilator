@@ -69,6 +69,12 @@
 //  33 a logic 0 LBPM burst of 0.3 us                                                      U3-N4
 //  34 a reserved bit set in the PHY Capability LBPM                                       U3-N5
 //  35 the last PHY Capability announcement is Gen 1 although the first was Gen 2         U3-N6
+//  70 / 74 the 3000th data symbol of lane 0 / lane 1 is sent back altered by the loopback slave                    U3-B6   (README 7.16, 7.39)
+//  83 / 95 twenty extra SKP symbols (once) in the loopback slave's SKP ordered set on lane 0 / lane 1 (LOOP_SKP)         U3-B7   (README 7.37, 7.40, 7.46)
+//  84 / 85 the loopback master's exit burst is 10 us / its 100th BDAT symbol is altered                                  U3-B5 / U3-B2   (LOOP_M, README 7.38, 7.45)
+//  87 / 88 / 89 / 96 two-lane Compliance Mode: lane 1 ignores the Ping.LFPS / starts CP0 with the lane 0 seed / CP9 with the lane 0 seed / sends the pattern before the due one   U3-Q2 / Q1 / Q1 / Q2   (README 7.41, 7.46)
+//  97 .. 106 faults of the hub: see usb3_hub.sv (97 U3-H1, 98 U3-H2, 99 U3-H3, 100 U3-H5, 101 + 104 U3-H6, 102 U3-H7, 103 / 106 U3-H4); 104 here: the CRC-32 of the first IN payload of a device is wrong   (README 7.47)
+// Hub parameters: HUB (upstream port: hub controller on endpoint 0 for NDP downstream ports), DSP (downstream port: its own LTSSM and link layer, Hot Reset initiation, regenerated ITPs, Ux requests of the hub).
 // (U3-N7, U3-G8 and U3-PIPE-11 come from the testbench / PHY model: +PCLK_FIXED keeps PCLK at 2000 ps at 10 GT/s, +USB3_PHYFAULT=3 marks one symbol of a data block as a control symbol on the line, +USB3_PHYFAULT=1 a bad RxSyncHeader.)
 `timescale 1ps/1ps
 
@@ -1517,6 +1523,7 @@ module usb3_dev_pipe #(
     logic       cl, fwd, hold;
     logic [19:0] nib;
     begin
+      if (dbg && HUB == 0 && DSP == 0) $display("DBG %m proto cyc=%0d dw0=%h dw1=%h q_bad=%0d configured=%0d dev_addr=%0d", cyc, q0[q_rd], q1[q_rd], q_bad[q_rd], configured, dev_addr);
       d0 = q0[q_rd]; d1 = q1[q_rd]; d2 = q2[q_rd]; cl = q_cls[q_rd];
       ty = d0[4:0]; a = d0[31:25];
       sub = d1[3:0]; ep = d1[11:8]; dir = d1[7]; rty = d1[6]; nump = d1[20:16]; seq = d1[25:21];
@@ -1880,6 +1887,7 @@ module usb3_dev_pipe #(
         q_ready[p_i] = 1; q_dend[p_i] = 1;
         n = rx_dpp_n - 4;
         q_bad[p_i] = !rx_dpp_end_ok || (rx_dpp_n < 4) || (n != q1[p_i][31:16]);
+        if (dbg) $display("DBG %m dpp end cyc=%0d n=%0d len=%0d end_ok=%0d", cyc, rx_dpp_n, q1[p_i][31:16], rx_dpp_end_ok);
         if (!q_bad[p_i]) begin
           c = 32'hffffffff;
           for (k = 0; k < n; k = k + 1) c = crc32_byte(c, rx_dpp[k]);
@@ -3286,6 +3294,7 @@ module usb3_dev_pipe #(
         o_txei = 0; o_txdet = 0;
         if (ev_lc) on_lc();
         if (ev_hp) on_hp();
+        if (dbg && fi_valid && (tx_pend || out_valid)) $display("DBG %m fi_valid ignored cyc=%0d tx_pend=%0d out_valid=%0d", cyc, tx_pend, out_valid);
         if (fi_valid && !tx_pend && !out_valid) begin
           // a packet the other port received for this one: sent with its own sequence number and credits; DF / Hub Depth as the forwarder gives them (fault 92: Hub Depth 1 without DF, U3-S8)
           out_dw0 = fi_hdr[31:0]; out_dw1 = fi_hdr[63:32]; out_dw2 = fi_hdr[95:64];

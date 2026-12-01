@@ -47,12 +47,12 @@ module usb3_hub_copy (
 );
   // 0: idle, 1: waiting for the destination, 2: payload copy (one byte per clock, written two clocks later), 3: drain, 4: wait for the end of the source payload, 5: wait for fw_req to drop
   integer ph, i;
-  logic       waited;
+  logic       waited, dbg;
   integer     wd;
   logic [1:0] mode;
   logic       v1, v2;
   logic [10:0] a1, a2;
-  initial begin ph = 0; i = 0; v1 = 0; v2 = 0; a1 = 0; a2 = 0; fw_addr = 0; fw_done = 0; fi_valid = 0; fi_hdr = 0; fi_len = 0; fi_df = 0; fi_dl = 0; fi_depth = 0; fi_wr_en = 0; fi_wr_addr = 0; fi_wr_data = 0; fi_abort = 0; want = 0; want_nd = 0; wake = 0; dfr = 0; waited = 0; mode = 0; wd = 0; n_fwd = 0; n_drop = 0; end
+  initial begin dbg = $test$plusargs("DBG"); ph = 0; i = 0; v1 = 0; v2 = 0; a1 = 0; a2 = 0; fw_addr = 0; fw_done = 0; fi_valid = 0; fi_hdr = 0; fi_len = 0; fi_df = 0; fi_dl = 0; fi_depth = 0; fi_wr_en = 0; fi_wr_addr = 0; fi_wr_data = 0; fi_abort = 0; want = 0; want_nd = 0; wake = 0; dfr = 0; waited = 0; mode = 0; wd = 0; n_fwd = 0; n_drop = 0; end
   always @(posedge pclk) begin
     fw_done <= 1'b0;
     fi_valid <= 1'b0;
@@ -79,6 +79,7 @@ module usb3_hub_copy (
         end else if (fault == 7'd97 && i < 200) i = i + 1;   // fault 97: 400 ns of extra delay in the hub, the packet not marked delayed (U3-H1)
         else if (fi_ready && grant) begin
           fi_valid <= 1'b1; i = 0; n_fwd <= n_fwd + 1; wake <= 1'b0;
+          if (dbg) $display("DBG %m handoff len=%0d mode=%0d", fw_len, mode);
           fi_dl <= fw_dl || waited;
           if (mode == 2'd2) begin
             // the link was asleep: the packet goes on marked deferred with the hub's depth and without its payload (10.9.4.4.1: the DPP is silently discarded)
@@ -94,6 +95,7 @@ module usb3_hub_copy (
       end
       3: begin i = i + 1; if (i >= 6) ph = 4; end
       4: begin
+        if (fw_end && dbg) $display("DBG %m end err=%0d", fw_err);
         if (fw_end) begin fi_abort <= fw_err && i != 100000 && fault != 7'd101 && !dfr; fw_done <= 1'b1; ph = 5; i = 0; end   // fault 101: an error at the end of the payload is not forwarded (the payload goes on as a good one, U3-H6)
       end
       5: begin i = i + 1; if (!fw_req && i >= 8) begin ph = 0; want <= 1'b0; wake <= 1'b0; end end

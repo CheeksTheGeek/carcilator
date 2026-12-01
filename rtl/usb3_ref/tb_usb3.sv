@@ -8,6 +8,7 @@
 //                    11..13 inband reset faults (device keeps its address after a Hot Reset, Hot Reset with only four Reset TS2, Warm Reset detected too late),
 //                    14 LGO_U2 although only U1_ENABLE was set, 15..19 isochronous / stream faults (wrong PING_RESPONSE endpoint, iso seq, iso LPF, stream ID 0, data in Idle),
 //                    20..77 the later faults of the Gen 2, dual-lane, loopback, compliance, polarity, block header and power management timer runs: see the header of usb3_dev_pipe.sv
+//   +FAULTD=n        the same for the RTL devices behind the hubs (HUBR, DEV2); +HUBF=k the hub (0-based) that gets +FAULT (default 0); HUBR hubs in series, NDP ports each, HUBUX the link PM program (README 7.47)
 //   +USB3_SIZES=a,b  bulk loopback sizes   +USB3_SEED=n   +USB3_QUIET   +USB3_NOUX   +USB3_SETTLE=n
 // Output: "USB3 E2E PASS" or "USB3 E2E FAIL ..." (printed by the foreign module, which then calls $finish), "USB3 RULES" (the set of violated rule IDs), and a watchdog
 // failure if nothing ends the run.

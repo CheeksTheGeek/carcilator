@@ -67,6 +67,8 @@ module usb3_hub_txq #(
   integer      sent, wcur;
   integer      limit;
   logic        acc, opn;
+  logic dbg;
+  initial dbg = $test$plusargs("DBG");
   initial begin opn = 0; rd = 0; wr = 0; n = 0; cyc = 0; wbase = 0; ph = 0; sent = 0; wcur = 0; o_valid = 0; o_hdr = 0; o_len = 0; o_df = 0; o_dl = 0; o_depth = 0; o_wr_en = 0; o_wr_addr = 0; o_wr_data = 0; o_abort = 0; end
   assign limit = (fault == 7'd119) ? 1 : DEPTH;   // fault 119: a queue of one packet (U3-H13)
   assign room = (n < limit);
@@ -93,6 +95,7 @@ module usb3_hub_txq #(
       end
       if (in_done && opn) begin edone[wcur] = 1'b1; if (in_abort) eab[wcur] = 1'b1; opn = 0; end
       if (ph != 0 && !o_ready) acc = 1;
+      if (dbg && (in_valid || in2_valid || in_done || o_valid)) $display("DBG %m txq cyc=%0d in_valid=%0d in_done=%0d n=%0d ph=%0d o_ready=%0d room=%0d", cyc, in_valid, in_done, n, ph, o_ready, room);
       // send the oldest
       case (ph)
         0: if (n > 0 && o_ready) begin
@@ -344,12 +347,16 @@ module usb3_hub #(
   wire [NDP-1:0] up_act = hub_power[NDP-1:0] & d_en;
   logic [NDP-1:0] prop_wait;
   wire [NDP-1:0] hot_started;
-  integer prop_t;
-  initial begin prop_wait = 0; prop_t = 0; end
+  integer prop_t, hd_cnt;
+  initial begin prop_wait = 0; prop_t = 0; hd_cnt = 0; end
   always @(posedge pclk) begin
     rst_prev <= hub_reset;
-    hot_pulse <= (hub_reset[NDP-1:0] & ~rst_prev[NDP-1:0]) | ((u_ev[1] && fault != 7'd111) ? up_act : {NDP{1'b0}}) | ((u_ev[2] && fault == 7'd112) ? up_act : {NDP{1'b0}})
+    hot_pulse <= (hub_reset[NDP-1:0] & ~rst_prev[NDP-1:0]) | ((u_ev[1] && fault != 7'd111) ? up_act : {NDP{1'b0}}) | ((fault == 7'd111 && hd_cnt == 1) ? up_act : {NDP{1'b0}}) | ((u_ev[2] && fault == 7'd112) ? up_act : {NDP{1'b0}})
                  | ((u_rq_v && u_rq_sel == 8'd28 && fault == 7'd109 && u_rq_port < NDP) ? ({{(NDP-1){1'b0}}, 1'b1} << u_rq_port) : {NDP{1'b0}});
+    // fault 111: the downstream ports start their Hot Reset 6 us late, after the upstream link is in U0 again (U3-H9)
+    if (fault == 7'd111) begin
+      if (u_ev[1]) hd_cnt <= 3000; else if (hd_cnt != 0) hd_cnt <= hd_cnt - 1;
+    end
     if (u_ev[1] && fault != 7'd111) begin prop_wait <= up_act; prop_t <= 0; end
     else begin
       prop_t <= prop_t + 1;
@@ -361,7 +368,9 @@ module usb3_hub #(
   generate for (hp_g = 0; hp_g < NDP; hp_g = hp_g + 1) begin : g_hs
     assign hot_started[hp_g] = (d_pls[4*hp_g +: 4] == 4'd9);
   end endgenerate
-  assign u_hold = |prop_wait;
+  // holding the upstream port in Hot Reset.Exit until the downstream ports have started loses the first packets of the host (it leaves the reset by itself): the downstream resets start within a
+  // few cycles of the upstream port's Hot Reset.Active and are under way long before it reaches U0, so nothing is held (`hub_hold` stays an input of the port, tied low)
+  assign u_hold = 1'b0;
   assign d_hot = hot_pulse;
 
   usb3_dev_pipe #(.TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .POLL_TO(POLL_TO), .ACT_TO(ACT_TO), .HUB(1), .NDP(NDP), .WARM_DET(WARM_DET), .LDM(LDM), .LDM_GAP(LDM_GAP), .LDM_CAL(LDM_CAL)) up (
@@ -525,8 +534,14 @@ module usb3_hub #(
       if ((gnt & e_want) == {(NDP+1){1'b0}}) gnt <= {(NDP+1){1'b0}};
     end else begin
       // pick: non-data first
+      // the TP of a lower port before that of a higher one (10.8.6.2 leaves the order among ports open); fault 121: the highest port first (U3-H14)
+      if (fault == 7'd121) begin
+        for (gi = 0; gi <= NDP; gi = gi + 1) if (e_want[gi] && !e_nd[gi]) gnt <= ({(NDP+1){1'b0}} | (1 << gi));
+        for (gi = 0; gi <= NDP; gi = gi + 1) if (e_want[gi] && e_nd[gi]) gnt <= ({(NDP+1){1'b0}} | (1 << gi));
+      end else begin
       for (gi = NDP; gi >= 0; gi = gi - 1) if (e_want[gi] && !e_nd[gi]) gnt <= ({(NDP+1){1'b0}} | (1 << gi));
       for (gi = NDP; gi >= 0; gi = gi - 1) if (e_want[gi] && e_nd[gi]) gnt <= ({(NDP+1){1'b0}} | (1 << gi));
+      end
     end
   end
   generate for (p = 0; p < NDP; p = p + 1) begin : g_up

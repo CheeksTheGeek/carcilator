@@ -1628,7 +1628,7 @@ module usb3_dev_pipe #(
         if (!fw_wait) begin
           fw_wait = 1; fw_done_s = 0; hold = 1;
           if (dbg) $display("DBG %m fwd cyc=%0d ty=%0d len=%0d", cyc, ty, d1[26:16]);
-          fw_hdr_r = {d2, d1, d0}; fw_len_r = (ty == 5'b01000 && !q_df[q_rd]) ? d1[26:16] : 11'd0; fw_df_r = q_df[q_rd]; fw_dl_r = 1'b0; fw_depth_r = q_hub[q_rd];
+          fw_hdr_r = {d2, d1, d0}; fw_len_r = (ty == 5'b01000 && !q_df[q_rd]) ? d1[26:16] : 11'd0; fw_df_r = q_df[q_rd]; fw_dl_r = (cyc - q_t[q_rd] > 100);   // a packet that sat in the receive queue for more than 200 ns is forwarded marked delayed (10.9.4.4.1) fw_depth_r = q_hub[q_rd];
           fw_port_r = (DSP != 0) ? 4'd0 : fwd_nib(d0); fw_req_r = 1;
         end else if (!fw_done_s || !q_dend[q_rd]) hold = 1;
         else begin fw_wait = 0; fw_req_r = 0; end

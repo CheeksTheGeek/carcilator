@@ -1073,9 +1073,9 @@ pub enum Job {
     IsoOut { intervals: u32 },
     /// The data of the last control IN transfer (`HostStats::got_descriptor`) must equal this (a mismatch is counted and fails the program).
     ExpectIn(Vec<u8>),
-    /// PING header packets, one for each (route string, device address) given, sent at once (the link's credits pace them) to endpoint 1: the job is done when every PING_RESPONSE is back
+    /// PING header packets, one for each (route string, device address, earliest time in ns after the start of the job) given, sent at once (the link's credits pace them) to endpoint 1: the job is done when every PING_RESPONSE is back
     /// (README 7.48: header packets for a downstream port that cannot take them yet).
-    PingBurst(Vec<(u32, u8)>),
+    PingBurst(Vec<(u32, u8, u64)>),
     /// An IN request (ACK TP, NumP 1) to endpoint 1 that is not waited for (README 7.48, the hub's Status Change endpoint): an NRDY / ERDY answer is counted (`HostStats::armed_nrdy`,
     /// `armed_erdy`), data is taken by a later `BulkIn`.
     InArm,
@@ -1163,7 +1163,7 @@ enum Cur {
     In { expect: Vec<u8>, got: Vec<u8>, seq: u8, requested: bool, waiting_erdy: bool, done: bool, ux_nrdy: Option<Ux>, reset_nrdy: bool },
     Ux(Ux),
     Delay(u64),
-    Pings { left: VecDeque<(u32, u8)>, expect: u32, got: u32 },
+    Pings { left: VecDeque<(u32, u8, u64)>, expect: u32, got: u32, start: u64 },
     WaitErdy(u32),
     HotReset(u32),
     WarmReset(u32),
@@ -1914,7 +1914,7 @@ impl Host {
                 Job::WaitU0 => self.cur = Some(Cur::WaitU0),
                 Job::PingBurst(v) => {
                     let n = v.len() as u32;
-                    self.cur = Some(Cur::Pings { left: v.into(), expect: n, got: 0 });
+                    self.cur = Some(Cur::Pings { left: v.into(), expect: n, got: 0, start: now });
                 }
                 Job::InArm => {
                     let a = ack(self.addr, 1, true, self.bulk_in_seq, 1);
@@ -2075,8 +2075,11 @@ impl Host {
                     self.cur = None;
                 }
             }
-            Cur::Pings { left, expect, got } => {
-                while let Some(&(route, a)) = left.front() {
+            Cur::Pings { left, expect, got, start } => {
+                while let Some(&(route, a, off)) = left.front() {
+                    if now < *start + self.mac.cfg.ns(off) {
+                        break;
+                    }
                     let t = Tp { sub: SUB_PING, addr: a, ep: 1, dir_in: true, route, ..Default::default() };
                     if !self.mac.send(Pkt::Tp(t), None) {
                         break;

@@ -492,7 +492,7 @@ pub struct Checker {
     /// Isochronous OUT endpoints: next expected sequence number of an open service interval.
     iso_out_open: [Option<u8>; 16],
     iso_pinged: [bool; 16],
-    ping_pend: Option<(u8, bool)>,
+    ping_pend: std::collections::VecDeque<(u8, bool)>,
     /// IN endpoints (index = ep) in flow control after an NRDY (ECN NRDY ERDY Behavior).
     in_fc: [bool; 16],
     /// The warm reset LFPS of the downstream port in progress or just ended: (start, end).
@@ -554,7 +554,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
+        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: Default::default(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -2176,7 +2176,7 @@ impl Checker {
                 self.iso_open = [None; 16];
                 self.iso_ack = [None; 16];
                 self.iso_pinged = [false; 16];
-                self.ping_pend = None;
+                self.ping_pend.clear();
                 d.seen_ok = [false; 16];
                 d.next_seq = 0;
                 d.unacked.clear();
@@ -2795,10 +2795,10 @@ impl Checker {
             self.flag(Rule::IsoOutNoHandshake, t0, format!("device TP sub-type {} for isochronous OUT endpoint {e}: isochronous transactions have no handshake", t.sub));
         }
         if dir == 0 && t.sub == SUB_PING {
-            self.ping_pend = Some((t.ep, t.dir_in));
+            self.ping_pend.push_back((t.ep, t.dir_in));
         }
         if dir == 1 && t.sub == SUB_PINGRESP {
-            match self.ping_pend.take() {
+            match self.ping_pend.pop_front() {
                 None => self.flag(Rule::PingResponse, t0, "PING_RESPONSE without a PING".into()),
                 Some((ep, d)) => {
                     if ep != t.ep || d != t.dir_in {
@@ -3349,7 +3349,7 @@ impl Checker {
         self.pm2.u0(true);
         self.pm2.scr_bit = [false; 2];
         self.pm2.scr_off1 = false;
-        self.ping_pend = None;
+        self.ping_pend.clear();
         self.sp = [Sps::Disabled; 16];
         self.iso_open = [None; 16];
         self.iso_ack = [None; 16];

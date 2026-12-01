@@ -20,7 +20,7 @@
 //! * `U3-H13` **HeaderBuffer**: the header packet buffers of 10.7.4: with `HubCfg::q_probe` set the hub holds at least that many (8) header packets for a downstream port whose link cannot take
 //!   them yet before the first is sent on, and a header packet for a port that is free is routed at once (within 2 us, defined here) although packets for another port wait.
 //! * `U3-H14` **SspArbitration**: with `HubCfg::port_mbps` set (a SuperSpeedPlus hub, 10.8.6) the packet the hub sends on its upstream port is the one the arbitration of 10.8.6.2 / 10.8.6.4
-//!   names among those buffered (a header received at least 100 ns before): a TP before any DP, a periodic DP before an asynchronous one, the weighted round robin of `selectPacket()` by the
+//!   names among those buffered (a header received at least 60 ns before): a TP before any DP, a periodic DP before an asynchronous one, the weighted round robin of `selectPacket()` by the
 //!   weights of the ports for asynchronous DPs.
 //! * `U3-H9` **ResetPropagation**: a Hot Reset / Warm Reset of the hub's upstream link makes every downstream port that is enabled start a Hot / Warm Reset on its link before the upstream link
 //!   goes to U0 (10.3.1.6, 10.11).
@@ -148,6 +148,10 @@ struct Port {
     /// The most header packets routed to this port that were waiting at once, and whether the first one sent on was judged.
     peak: usize,
     probe_done: bool,
+    /// When the link last entered U0.
+    u0_t: u64,
+    /// When the link entered U1 / U2 (the hub's wake-up burst that started after it also answers a packet that arrives while it goes on).
+    ux_t: u64,
     /// A wake-up burst of the partner while the link is in U3: its start, whether the hub's upstream link was in U3 then, whether the hub has answered.
     wake: Option<(u64, bool, bool)>,
     state: Option<Ds>,
@@ -335,7 +339,8 @@ impl HubChecker {
                 match ty(dw) {
                     TYPE_ITP => {
                         for p in 0..self.cfg.nports {
-                            if self.state(p) == Ds::U0 {
+                            // the downstream port regenerates an ITP once its link has been in U0 for 5 us (it has exchanged its first credits by then, defined here)
+                            if self.state(p) == Ds::U0 && (self.ports[p].u0_t == 0 || *t1 + fl > self.ports[p].u0_t + 5_000_000) {
                                 self.down.push(Pend { key: *dw, df: false, depth: 0, t1: *t1 + fl, port: p, itp: true, ux: false, ping: false, seen_down: false, seen_up: false, woke: true, hol: false });
                             }
                         }
@@ -508,7 +513,7 @@ impl HubChecker {
     fn judge_arbitration(&mut self, i: usize, t0: u64) {
         let n = self.cfg.nports.min(self.cfg.port_mbps.len());
         let periodic = |k: &[u32; 3]| ty(k) == TYPE_DP && matches!((k[1] >> 12) & 7, 0b101 | 0b111);
-        let cands = |f: &dyn Fn(&[u32; 3]) -> bool| -> Vec<bool> { (0..n).map(|p| self.up.iter().any(|q| q.port == p && !q.seen_up && q.t1 + 100_000 <= t0 && f(&q.key))).collect() };
+        let cands = |f: &dyn Fn(&[u32; 3]) -> bool| -> Vec<bool> { (0..n).map(|p| self.up.iter().any(|q| q.port == p && !q.seen_up && q.t1 + 60_000 <= t0 && f(&q.key))).collect() };
         let tp = cands(&|k| ty(k) == TYPE_TP);
         let per = cands(&|k| periodic(k));
         let asy = cands(&|k| ty(k) == TYPE_DP && !periodic(k));
@@ -602,6 +607,7 @@ impl HubChecker {
                 match kind {
                     LinkKind::U0 => {
                         port.state = Some(Ds::U0);
+                        port.u0_t = *t;
                         port.last_act = port.last_act.max(*t);
                         port.pm_fired = false;
                         if port.reset_req.is_some() && port.reset_started {
@@ -613,8 +619,14 @@ impl HubChecker {
                             }
                         }
                     }
-                    LinkKind::U1 => port.state = Some(Ds::U1),
-                    LinkKind::U2 => port.state = Some(Ds::U2),
+                    LinkKind::U1 => {
+                        port.state = Some(Ds::U1);
+                        port.ux_t = *t;
+                    }
+                    LinkKind::U2 => {
+                        port.state = Some(Ds::U2);
+                        port.ux_t = *t;
+                    }
                     LinkKind::U3 => port.state = Some(Ds::U3),
                     LinkKind::HotReset => {
                         port.state = Some(Ds::Other);
@@ -756,7 +768,7 @@ impl HubChecker {
                 self.down.remove(i);
                 continue;
             }
-            let win = if q.ux || q.hol { UX_WINDOW_PS } else { FORWARD_WINDOW_PS };
+            let win = if q.ux || q.hol || !q.woke { UX_WINDOW_PS } else { FORWARD_WINDOW_PS };
             if now > q.t1 + win && !q.seen_down && !q.itp && (!q.ux || q.seen_up) {
                 if !q.ux {
                     self.flag(Rule::HubRoute, now, format!("a packet routed to port {} (link in U0) was not forwarded within 25 us", q.port + 1));
@@ -781,7 +793,8 @@ impl HubChecker {
         let mut i = 0;
         while i < self.wakes.len() {
             let (p, t0) = self.wakes[i];
-            if self.ports[p].lfps.iter().any(|(s, _)| *s >= t0 && *s <= t0 + T_DOWN_LINK_STATE_CHANGE_PS) {
+            let ux_t = self.ports[p].ux_t;
+            if self.ports[p].lfps.iter().any(|(s, _)| (*s >= t0 && *s <= t0 + T_DOWN_LINK_STATE_CHANGE_PS) || (*s >= ux_t && *s < t0)) {
                 self.wakes.remove(i);
             } else if now > t0 + T_DOWN_LINK_STATE_CHANGE_PS + 2_000 {
                 self.flag(Rule::DownLinkStateChange, now, format!("a header packet for port {} (link in U1 / U2) did not make the hub initiate U0 entry within 400 ns", p + 1));

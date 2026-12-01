@@ -91,6 +91,25 @@ pub fn stream_data(sid: u16) -> Vec<u8> {
     (0..16 + 8 * sid as usize).map(|i| (sid as usize * 31 + i * 7) as u8).collect()
 }
 
+/// Packets of the Function Data of IN stream `sid` (README 7.34, defined here): streams 1..=3 are one packet (`stream_data`), the streams 4 and 5 of the burst programs are
+/// `sid - 1` packets, all of MaxPacketSize (1024) bytes but the last, which has `40 + sid` bytes.
+pub fn sin_pkts(sid: u16) -> u8 {
+    if sid >= 4 {
+        (sid - 1) as u8
+    } else {
+        1
+    }
+}
+
+/// Data of packet `p` of IN stream `sid`.
+pub fn sin_data(sid: u16, p: u8) -> Vec<u8> {
+    if sid < 4 {
+        return stream_data(sid);
+    }
+    let n = if p + 1 == sin_pkts(sid) { 40 + sid as usize } else { 1024 };
+    (0..n).map(|i| (sid as usize * 17 + p as usize * 5 + i * 3) as u8).collect()
+}
+
 /// Isochronous IN data of service interval `n`, packet `p` (0 = full packet, 1 = last packet).
 pub fn iso_data(n: u32, p: u8) -> Vec<u8> {
     iso_data_n(n, p, 2)
@@ -178,6 +197,8 @@ enum Sp {
     Start(u16),
     /// Move Data with CStream.
     Move(u16),
+    /// INMvData Burst End: the host ended a burst (ACK NumP 0, PP 1) and the device waits for the next ACK of CStream (8.12.1.4.2.10).
+    BurstEnd(u16),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -223,6 +244,15 @@ pub struct Device {
     sp_ready: Vec<bool>,
     sp_seq: u8,
     sp_erdy_due: bool,
+    /// The Active streams (vendor requests 51h, 55h) and the packets of each that the host has acknowledged (a stream interrupted by a Deferred ACK goes on from there).
+    sp_active: Vec<bool>,
+    sp_prog: Vec<u8>,
+    /// The Deferred bit of the header packet being handled.
+    rx_df: bool,
+    /// ACK(Deferred) received (8.12.1.4.2), bursts the host ended and ACKs with Retry received on the IN stream endpoint.
+    pub sp_deferred: u32,
+    pub sp_bursts: u32,
+    pub sp_retries: u32,
     iso_n: u32,
     /// Isochronous IN: data packets per service interval (default 2; more than two take several ACK TPs of at most bMaxBurst + 1 packets, 8.12.6.1) and the sequence number of
     /// the next ACK TP of the interval in progress (0 when a new interval starts).
@@ -303,6 +333,12 @@ impl Device {
             sp_ready: Vec::new(),
             sp_seq: 0,
             sp_erdy_due: false,
+            sp_active: Vec::new(),
+            sp_prog: Vec::new(),
+            rx_df: false,
+            sp_deferred: 0,
+            sp_bursts: 0,
+            sp_retries: 0,
             iso_n: 0,
             iso_pkts: 2,
             iso_next: 0,
@@ -438,6 +474,7 @@ impl Device {
     }
 
     fn handle(&mut self, p: RxPkt) {
+        self.rx_df = p.df;
         match p.pkt {
             Pkt::Lmp(l) => {
                 if l.sub == LMP_PORT_CFG {
@@ -530,6 +567,15 @@ impl Device {
             // vendor request 51h (defined here): the host names the Active Stream IDs 1..=wValue of the stream endpoint (the out-of-band mechanism of 8.12.1.4)
             (0x40, 0x51) if (1..=3).contains(&wval) => {
                 self.sp_ready = vec![false; wval as usize];
+                self.sp_active = vec![true; wval as usize];
+                self.sp_prog = vec![0; wval as usize];
+                self.sp = Sp::Disabled;
+            }
+            // vendor request 55h (defined here, README 7.34): the one Active IN stream is the multi-packet stream wValue (4 or 5)
+            (0x40, 0x55) if (4..=5).contains(&wval) => {
+                self.sp_ready = vec![false; wval as usize];
+                self.sp_active = (1..=wval).map(|i| i == wval).collect();
+                self.sp_prog = vec![0; wval as usize];
                 self.sp = Sp::Disabled;
             }
             // vendor request 53h (defined here): the host names the Active Stream IDs 1..=wValue of the OUT stream endpoint
@@ -621,10 +667,30 @@ impl Device {
         if self.cfg == 0 {
             return;
         }
+        if self.rx_df {
+            // ACK(Deferred) (8.12.1.4.2.1, .4, .5, .10): Disabled / Idle / Start Stream -> Deferred Prime Pipe (all Active streams Ready) -> Idle at once, no NRDY(Prime); Burst End -> Idle
+            // (the stream stays Ready and goes on at its next ERDY); not defined in Move Data
+            self.sp_deferred += 1;
+            match self.sp {
+                Sp::Move(_) => {}
+                Sp::BurstEnd(_) => {
+                    self.sp = Sp::Idle;
+                    self.sp_erdy_due = true;
+                }
+                _ => {
+                    for (i, r) in self.sp_ready.iter_mut().enumerate() {
+                        *r = self.sp_active.get(i).copied().unwrap_or(true);
+                    }
+                    self.sp = Sp::Idle;
+                    self.sp_erdy_due = true;
+                }
+            }
+            return;
+        }
         if t.sid == SID_PRIME && t.nump > 0 && !t.pp {
             // Disabled / Idle / Start Stream -> Prime Pipe: all Active streams are Ready; NRDY(Prime) -> Idle; then the device starts a stream with an ERDY
-            for r in self.sp_ready.iter_mut() {
-                *r = true;
+            for (i, r) in self.sp_ready.iter_mut().enumerate() {
+                *r = self.sp_active.get(i).copied().unwrap_or(true);
             }
             self.sp = Sp::Idle;
             self.sp_erdy_due = true;
@@ -632,6 +698,32 @@ impl Device {
             return;
         }
         match self.sp {
+            Sp::Move(c) if t.sid == c && c >= 4 => {
+                // a multi-packet stream: the ACK answers the DP just sent (INMvData Host / INMvData Device Terminate, 8.12.1.4.2.8, .9)
+                let i = c as usize - 1;
+                if t.rty {
+                    self.sp_retries += 1;
+                } else {
+                    self.sp_prog[i] += 1;
+                }
+                self.sp_seq = t.seq & 31;
+                if t.nump == 0 && !t.pp {
+                    // exits Move Data: the last DP was acknowledged (or the host's buffer is exhausted): Not Ready, Idle
+                    self.sp_ready[i] = false;
+                    self.sp = Sp::Idle;
+                    self.sp_erdy_due = true;
+                } else if t.nump == 0 {
+                    self.sp_bursts += 1;
+                    self.sp = Sp::BurstEnd(c);
+                } else {
+                    self.sin_dp(c);
+                }
+            }
+            Sp::BurstEnd(c) if t.sid == c && t.nump > 0 && t.pp => {
+                self.sp = Sp::Move(c);
+                self.sp_seq = t.seq & 31;
+                self.sin_dp(c);
+            }
             Sp::Move(c) if t.sid == c && t.nump == 0 && !t.rty => {
                 // the terminating ACK: the Function Data of the stream is exhausted -> Not Ready, Idle; the next Ready stream is proposed
                 self.sp_ready[c as usize - 1] = false;
@@ -652,14 +744,23 @@ impl Device {
                 let sid = t.sid;
                 self.sp_ready[sid as usize - 1] = true;
                 self.sp = Sp::Move(sid);
-                let data = stream_data(sid);
-                let wire_sid = if self.fault_stream_sid { 0 } else { sid };
-                let d = Dph { addr, seq: self.sp_seq, ep: EP_STREAM, dir_in: true, eob: true, len: data.len() as u16, sid: wire_sid, ..Default::default() };
-                self.stats.stream_dps += 1;
-                self.mac.send(Pkt::Dp(d), Some(data));
+                if sid >= 4 {
+                    self.sp_seq = t.seq & 31;
+                }
+                self.sin_dp(sid);
             }
             _ => {}
         }
+    }
+
+    /// The next DP of IN stream `sid` (the packet after the last one the host acknowledged): EOB on the last.
+    fn sin_dp(&mut self, sid: u16) {
+        let p = self.sp_prog.get(sid as usize - 1).copied().unwrap_or(0);
+        let data = sin_data(sid, p);
+        let wire_sid = if self.fault_stream_sid { 0 } else { sid };
+        let d = Dph { addr: self.addr, seq: self.sp_seq, ep: EP_STREAM, dir_in: true, eob: p + 1 == sin_pkts(sid), len: data.len() as u16, sid: wire_sid, ..Default::default() };
+        self.stats.stream_dps += 1;
+        self.mac.send(Pkt::Dp(d), Some(data));
     }
 
     /// A data packet of the bulk OUT stream endpoint (Device OUT Stream Protocol, 8.12.1.4.3, Figures 8-41, 8-42). `df`: a deferred header (no payload).
@@ -955,6 +1056,10 @@ pub enum Job {
     /// and reach Idle again. `reject_first`: reject the first proposal (DP NoStream) and start that stream itself (HIMD) once the others are done. `defer`: the Prime is a deferred data
     /// packet header (DF 1, hub depth 1, no payload: the stand-in for a hub, README 7.12).
     StreamsOut { n: u16, reject_first: bool, defer: bool },
+    /// One multi-packet bulk IN stream (README 7.34): Prime, ERDY, ACK with NumP `burst`, the packets of `sin_data` acknowledged one by one, a burst end (ACK NumP 0, PP 1) after
+    /// every `burst` good packets and a new burst after it; `retry_at`: the nth data packet is treated as received in error (ACK with Retry, a burst end with Retry when
+    /// `retry_end`); `defer`: the first burst is restarted with ACK(Deferred) instead (the device goes to Idle and proposes the stream again).
+    StreamsBurst { sid: u16, burst: u8, retry_at: Option<u32>, retry_end: bool, defer: bool },
     /// `intervals` isochronous IN service intervals (8.12.6.1): after each ITP a PING, the PING_RESPONSE, an ACK TP for two packets, the two data packets.
     IsoIn { intervals: u32 },
     /// `intervals` isochronous OUT service intervals (8.12.6.1, Figure 8-61): after each ITP two data packets (64 and 40 bytes, sequence numbers 0 and 1, LPF on the last), no
@@ -994,6 +1099,12 @@ pub struct HostStats {
     pub streams_out: u32,
     pub so_retries: u32,
     pub so_bursts: u32,
+    /// Multi-packet IN streams delivered, data packets accepted, bursts the host ended, data packets the host asked to be resent, ACK(Deferred) sent.
+    pub sin_streams: u32,
+    pub sin_pkts: u32,
+    pub sin_bursts: u32,
+    pub sin_retries: u32,
+    pub sin_deferred: u32,
 }
 
 /// Host side of a stream OUT job (Host OUT Stream Protocol, 8.12.1.4.6 read as far as the device's view needs it).
@@ -1037,6 +1148,34 @@ enum Cur {
     Iso { left: u32, n: u32, ph: IsoPh, itps: u32, got: Vec<Vec<u8>>, lpf: bool, req: u8 },
     IsoOut { left: u32, n: u32, itps: u32 },
     StreamsOut(SoJob),
+    StreamsBurst(SbJob),
+}
+
+/// Host side of a multi-packet IN stream job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SbPh {
+    Prime,
+    Erdy,
+    Data,
+    /// The host ended a burst: the next ACK restarts it (after the ACK(Deferred) of `defer` first).
+    BurstEnd,
+}
+
+#[derive(Clone, Debug)]
+struct SbJob {
+    sid: u16,
+    burst: u8,
+    ph: SbPh,
+    /// Packets accepted, the sequence number of the next data packet, packets of the burst the host may still accept, data packets seen.
+    got: u8,
+    seq: u8,
+    left: u8,
+    dps: u32,
+    retry_at: Option<u32>,
+    retry_end: bool,
+    /// The last packet was received in error and its burst ended: the restart ACK carries Retry.
+    rty_pending: bool,
+    defer: bool,
 }
 
 /// Host side of a stream IN job: waiting for NRDY(Prime), for an ERDY, for the data packet of the stream.
@@ -1183,6 +1322,14 @@ impl Host {
         s[2..4].copy_from_slice(&n.to_le_bytes());
         self.jobs.push_back(Job::Control { setup: s, out: Vec::new() });
         self.jobs.push_back(Job::StreamsIn { n, reject_first });
+    }
+
+    /// The out-of-band vendor request 55h that names the one Active IN stream `sid` (4 or 5: `sin_pkts(sid)` packets), then the burst job (`Job::StreamsBurst`).
+    pub fn streams_burst_program(&mut self, sid: u16, burst: u8, retry_at: Option<u32>, retry_end: bool, defer: bool) {
+        let mut s = [0x40, 0x55, 0, 0, 0, 0, 0, 0];
+        s[2..4].copy_from_slice(&sid.to_le_bytes());
+        self.jobs.push_back(Job::Control { setup: s, out: Vec::new() });
+        self.jobs.push_back(Job::StreamsBurst { sid, burst, retry_at, retry_end, defer });
     }
 
     /// The out-of-band vendor request that names the Active OUT streams 1..=n (defined here), the stream job, a pause, and the device's report (packets accepted, byte sum).
@@ -1428,6 +1575,16 @@ impl Host {
                 }
                 _ => {}
             },
+            Some(Cur::StreamsBurst(j)) if t.ep == EP_STREAM && t.dir_in => match (t.sub, j.ph) {
+                (SUB_NRDY, SbPh::Prime) if t.sid == SID_PRIME => j.ph = SbPh::Erdy,
+                (SUB_ERDY, SbPh::Erdy) if t.nump > 0 && t.sid == j.sid => {
+                    self.stats.erdy += 1;
+                    j.ph = SbPh::Data;
+                    j.left = j.burst;
+                    self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq: j.seq, nump: j.left, pp: true, rty: std::mem::take(&mut j.rty_pending), sid: j.sid, ..Default::default() }), None);
+                }
+                _ => {}
+            },
             Some(Cur::Iso { ph, req, .. }) if t.sub == SUB_PINGRESP && t.ep == EP_ISO && *ph == IsoPh::Ping => {
                 *ph = IsoPh::Data;
                 let tt = if self.mac.splus() { TT_ISO } else { 0 };
@@ -1485,6 +1642,52 @@ impl Host {
                     self.mac.send(Pkt::Tp(Tp { sub: SUB_STATUS, addr, ep: 0, ..Default::default() }), None);
                 } else {
                     self.mac.send(ack(addr, 0, false, *seq, 1), None);
+                }
+            }
+            Some(Cur::StreamsBurst(j)) if d.ep == EP_STREAM && d.dir_in && j.ph == SbPh::Data => {
+                let (sid, p) = (j.sid, j.got);
+                j.dps += 1;
+                let total = sin_pkts(sid);
+                if bad || d.sid != sid || data != sin_data(sid, p) || d.seq != j.seq || d.eob != (p + 1 == total) {
+                    let msg = format!("burst stream {sid}: bad data packet {p} (sid {} seq {} len {} eob {} bad {bad})", d.sid, d.seq, data.len(), d.eob);
+                    self.stats.mismatches += 1;
+                    self.fail(msg);
+                    return;
+                }
+                let inject = j.retry_at == Some(j.dps);
+                if inject {
+                    // the host detected an error in the DP (8.12.1.4.4.7): ACK with Retry and the sequence number of the DP to resend; when the DP was the last of the burst and
+                    // `retry_end`, the burst ends with Retry (NumP 0, PP 1) and the next burst resends it
+                    self.stats.sin_retries += 1;
+                    let end = j.retry_end;
+                    let nump = if end { 0 } else { j.left };
+                    j.rty_pending = end;
+                    if end {
+                        j.ph = SbPh::BurstEnd;
+                        self.stats.sin_bursts += 1;
+                    }
+                    self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq: j.seq, nump, pp: true, rty: true, sid, ..Default::default() }), None);
+                    return;
+                }
+                j.got += 1;
+                j.seq = (j.seq + 1) & 31;
+                j.left = j.left.saturating_sub(1);
+                self.stats.sin_pkts += 1;
+                self.stats.bulk_in_bytes += data.len() as u64;
+                let (seq, left, last) = (j.seq, j.left, d.eob);
+                self.stream_seq = seq;
+                if last {
+                    // the terminating ACK (NumP 0, no Retry): the Function Data of the stream was complete
+                    self.stats.sin_streams += 1;
+                    self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq, nump: 0, sid, ..Default::default() }), None);
+                    self.cur = None;
+                } else if left > 0 {
+                    self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq, nump: left, pp: true, sid, ..Default::default() }), None);
+                } else {
+                    // the burst is complete and the host has buffer space for more: ACK(NumP 0, PP 1) ends it
+                    self.stats.sin_bursts += 1;
+                    j.ph = SbPh::BurstEnd;
+                    self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq, nump: 0, pp: true, sid, ..Default::default() }), None);
                 }
             }
             Some(Cur::Streams { n, ph: StPh::Data(c), done, seq, .. }) if d.ep == EP_STREAM && d.dir_in => {
@@ -1633,6 +1836,10 @@ impl Host {
                     let nump = if self.fault_prime_nump0 { 0 } else { 1 };
                     self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr: self.addr, ep: EP_STREAM, dir_in: true, nump, sid: SID_PRIME, ..Default::default() }), None);
                 }
+                Job::StreamsBurst { sid, burst, retry_at, retry_end, defer } => {
+                    self.cur = Some(Cur::StreamsBurst(SbJob { sid, burst, ph: SbPh::Prime, got: 0, seq: self.stream_seq, left: 0, dps: 0, retry_at, retry_end, rty_pending: false, defer }));
+                    self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr: self.addr, ep: EP_STREAM, dir_in: true, nump: 1, sid: SID_PRIME, ..Default::default() }), None);
+                }
                 Job::StreamsOut { n, reject_first, defer } => {
                     let ph = if defer { SoPh::Erdy } else { SoPh::PrimeNrdy };
                     self.cur = Some(Cur::StreamsOut(SoJob { n, reject_first, ph, done: Vec::new(), rejected: None, cs: 0, p: 0, progress: vec![0; n as usize] }));
@@ -1743,6 +1950,22 @@ impl Host {
                     if *ph == StPh::Erdy && done.len() as u16 + 1 == *n && !done.contains(&r) && self.mac.tx_backlog() == 0 {
                         *ph = StPh::Data(r);
                         self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq: *seq, nump: 1, pp: true, sid: r, ..Default::default() }), None);
+                    }
+                }
+            }
+            Cur::StreamsBurst(j) => {
+                // the next burst: after the burst end the host restarts with an ACK of the stream (or, once, with ACK(Deferred): the link went to U1 / U2 meanwhile)
+                if j.ph == SbPh::BurstEnd && self.mac.tx_backlog() == 0 {
+                    if j.defer {
+                        j.defer = false;
+                        j.ph = SbPh::Erdy;
+                        self.stats.sin_deferred += 1;
+                        self.mac.df_next = true;
+                        self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq: j.seq, nump: j.burst, pp: true, sid: j.sid, ..Default::default() }), None);
+                    } else {
+                        j.ph = SbPh::Data;
+                        j.left = j.burst;
+                        self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq: j.seq, nump: j.left, pp: true, rty: std::mem::take(&mut j.rty_pending), sid: j.sid, ..Default::default() }), None);
                     }
                 }
             }

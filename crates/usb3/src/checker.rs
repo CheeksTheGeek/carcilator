@@ -205,6 +205,8 @@ enum Sps {
     Idle,
     Start(u16),
     Move(u16),
+    /// INMvData Burst End (8.12.1.4.2.10): the host ended a burst (ACK NumP 0, PP 1); the next ACK of CStream restarts it.
+    BurstEnd(u16),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -426,6 +428,9 @@ struct BhPend {
 const BH_WINDOW: u64 = 1024;
 
 pub struct Checker {
+    /// The Deferred bit of the header packet being judged, and the sequence number of the last IN data packet of each endpoint (`U3-S7`).
+    pkt_df: bool,
+    in_last: [Option<u8>; 16],
     bh_pend: Vec<BhPend>,
     pub(crate) pm2: crate::pm2::Pm2,
     neg: [NegDir; 2],
@@ -530,7 +535,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new() }
+        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -2207,7 +2212,11 @@ impl Checker {
                     }
                 }
                 Pkt::Dp(dph) => self.d[dir].expect_dpp = Some((t1, dph, good)),
-                _ if good => self.on_pkt(dir, t0, t1, k, None),
+                _ if good => {
+                    self.pkt_df = p.lcw.df;
+                    self.on_pkt(dir, t0, t1, k, None);
+                    self.pkt_df = false;
+                }
                 _ => {}
             }
         }
@@ -2520,7 +2529,8 @@ impl Checker {
                     self.end_cfg_get(t0);
                 }
                 if dir == 0 {
-                    if t.sub == SUB_ACK && t.nump > 0 {
+                    // an ACK(Deferred) of a stream (DF set by a hub) is not answered by a data packet: the device proposes a stream again with an ERDY (8.12.1.4.2.4)
+                    if t.sub == SUB_ACK && t.nump > 0 && !self.pkt_df {
                         if self.cfg.iso_eps >> e & 1 == 0 {
                             self.d[0].in_expect[e] = Some(t.seq);
                             self.d[0].in_left[e] = t.nump;
@@ -2617,6 +2627,7 @@ impl Checker {
                     self.d[0].reqs.push_back(Req { t1, start: t0 });
                 } else {
                     self.in_fc[e] = false;
+                    self.in_last[e] = Some(d.seq);
                     if self.cfg.iso_eps >> e & 1 == 1 {
                         // isochronous: no handshake follows the data packets, the sequence numbers are rule U3-I3's
                         self.respond(t0, SUB_ACK + 100);
@@ -2698,7 +2709,22 @@ impl Checker {
         let valid = |s: u16| (1..=SID_MAX).contains(&s);
         let st = self.sp[e];
         match (dir, t.sub) {
+            (0, SUB_ACK) if self.pkt_df => {
+                // ACK(Deferred) (8.12.1.4.2.1, .4, .5, .10): Disabled / Idle / Start Stream -> Deferred Prime Pipe -> Idle, Burst End -> Idle; not defined in Move Data
+                match st {
+                    Sps::Move(_) => self.flag(Rule::StreamState, t0, format!("ACK(Deferred) in {st:?}")),
+                    _ => self.sp[e] = Sps::Idle,
+                }
+            }
             (0, SUB_ACK) => {
+                if t.rty && t.sid != SID_PRIME && t.sid != SID_NOSTREAM {
+                    // Retry on the IN stream endpoint (8.12.1.4.2.6: never set in a packet that causes a Move Data exit; 8.12.1.4.2.8, .9: the device resends the DP)
+                    if t.nump == 0 && !t.pp {
+                        self.flag(Rule::StreamRetry, t0, "Retry in an ACK that exits Move Data (NumP 0, PP 0)".into());
+                    } else if self.in_last[e].is_some_and(|l| l != t.seq) {
+                        self.flag(Rule::StreamRetry, t0, format!("ACK with Retry carries sequence number {}, the data packet to resend is {}", t.seq, self.in_last[e].unwrap_or(0)));
+                    }
+                }
                 if t.sid == SID_PRIME {
                     if t.nump == 0 || t.pp {
                         self.flag(Rule::PrimeAck, t0, format!("ACK(Prime) with NumP {} PP {}", t.nump, t.pp));
@@ -2720,17 +2746,13 @@ impl Checker {
                     }
                     match st {
                         Sps::Idle | Sps::Start(_) => self.sp[e] = Sps::Move(t.sid),
-                        Sps::Move(c) if c == t.sid => {}
+                        Sps::Move(c) | Sps::BurstEnd(c) if c == t.sid => self.sp[e] = Sps::Move(c),
                         _ => self.flag(Rule::StreamState, t0, format!("ACK(Stream {}) in {st:?}", t.sid)),
                     }
                 } else {
-                    // NumP 0: the terminating ACK of the current stream (a burst end carries PP 1 and stays in Move Data)
+                    // NumP 0: the terminating ACK of the current stream (PP 0: Idle), or the end of a burst (PP 1: INMvData Burst End)
                     match st {
-                        Sps::Move(c) if c == t.sid => {
-                            if !t.pp {
-                                self.sp[e] = Sps::Idle;
-                            }
-                        }
+                        Sps::Move(c) if c == t.sid => self.sp[e] = if t.pp { Sps::BurstEnd(c) } else { Sps::Idle },
                         _ => self.flag(Rule::StreamState, t0, format!("ACK(Stream {}, NumP 0) in {st:?}", t.sid)),
                     }
                 }

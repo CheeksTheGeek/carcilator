@@ -605,6 +605,22 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.ack(1, s);
             w.end()
         }
+        Rule::StreamRetry => {
+            // Prime, ERDY(Stream 1), ACK, a data packet (EOB 0), then the host's ACK has NumP 0, PP 0 (it exits Move Data) and Retry set
+            iso_stream_cfg(&mut w);
+            w.to_u0();
+            prime(&mut w, 1, false);
+            let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ERDY, addr: 1, ep: 2, dir_in: true, nump: 1, sid: 1, ..Default::default() }));
+            w.ack(1, s);
+            let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 2, dir_in: true, nump: 1, pp: true, sid: 1, ..Default::default() }));
+            w.ack(0, s);
+            let s = w.dp(1, Dph { addr: 1, ep: 2, dir_in: true, seq: 0, eob: false, len: 4, sid: 1, ..Default::default() }, &[1, 2, 3, 4]);
+            w.ack(1, s);
+            let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 2, dir_in: true, seq: 0, nump: 0, pp: false, rty: true, sid: 1, ..Default::default() }));
+            w.ack(0, s);
+            w.flush();
+            w.end()
+        }
         Rule::PrimeAck => {
             // ACK(Prime) with NumP 0
             iso_stream_cfg(&mut w);

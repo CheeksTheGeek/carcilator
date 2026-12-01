@@ -16,6 +16,9 @@ pub struct Opts {
     pub seed: u64,
     /// Wait for the controller's interrupt (MSI) instead of polling when waiting for events.
     pub irq: bool,
+    /// Only the command / event ring / port subset: the SV reference controller (`rtl/usbhc_ref/xhci_ref.sv`) implements no contexts or
+    /// transfers.
+    pub cmd_only: bool,
 }
 
 /// Counters of what the session did (the PASS line prints them; the gate requires the ones that apply to be positive).
@@ -56,7 +59,50 @@ fn bytes(s: &mut u64, n: usize) -> Vec<u8> {
     (0..n).map(|_| (rnd(s) >> 32) as u8).collect()
 }
 
+/// The command subset: initialisation, No Op, the port reset, Enable / Disable Slot, the command ring stop (what `xhci_ref.sv` implements).
+async fn session_cmd<H: HostIf>(d: &mut XhciDriver<H>, o: Opts) -> Result<Counts, String> {
+    let mut c = Counts::default();
+    d.init().await?;
+    // more commands than the 64-TRB command ring holds: the Link TRB wraps and the cycle state toggles (4.9.3)
+    for _ in 0..(70 + o.seed % 40) {
+        d.noop().await?;
+        c.commands += 1;
+    }
+    let ports = d.connected_ports().await?;
+    if !ports.contains(&o.port) {
+        return Err(format!("no device on port {} (connected: {ports:?})", o.port));
+    }
+    d.crcr_poke().await?;
+    let sc = d.reset_port(o.port).await?;
+    if XhciDriver::<H>::port_speed(sc) != 1 {
+        return Err(format!("port speed {} after reset", XhciDriver::<H>::port_speed(sc)));
+    }
+    for _ in 0..3 {
+        d.poll_events().await?;
+        d.h.wait(8).await;
+    }
+    let slot = d.enable_slot().await?;
+    let slot2 = d.enable_slot().await?;
+    if slot2 == slot {
+        return Err("two Enable Slot commands returned the same slot".into());
+    }
+    d.disable_slot(slot).await?;
+    d.disable_slot(slot2).await?;
+    c.commands += 4;
+    d.command_ring_stop(false).await?;
+    c.cmd_stops += 1;
+    d.noop().await?;
+    c.commands += 1;
+    if o.irq {
+        c.irqs = d.irqs;
+    }
+    Ok(c)
+}
+
 pub async fn session<H: HostIf>(d: &mut XhciDriver<H>, o: Opts) -> Result<Counts, String> {
+    if o.cmd_only {
+        return session_cmd(d, o).await;
+    }
     let mut c = Counts::default();
     let mut s = o.seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     d.init().await?;

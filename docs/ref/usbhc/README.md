@@ -13,7 +13,7 @@ for every rule. Specifications are licensed: the sources cite sections and quote
 | Rule catalogue (generated, gated) | `docs/ref/usbhc/rules.md` |
 | xHCI compliance test mapping (generated, gated) | `docs/ref/usbhc/cts.md` |
 | Build / run / gates | `tools/usbhc/{build,run_all,test,mutate}.sh`, `tools/usbhc/gen_tb.py`, `tools/usbhc/faults.tsv` |
-| AXI adapters of the Carcilator testbench | `rtl/usbhc_ref/axi_adapt.sv` |
+| AXI adapters of the Carcilator testbench; the SV reference controller | `rtl/usbhc_ref/axi_adapt.sv`, `rtl/usbhc_ref/xhci_ref.sv` |
 
 ## xHCI (`usbhc::xhci`)
 
@@ -61,7 +61,7 @@ tools/usbhc/mutate.sh out.tsv "3 4 5 6"  # mutation run of the checkers
 ```
 
 `run_all.sh` builds `usbhc_carc::Shell` (the xdma AXI Bridge shell with the xHCI host program `usbhc_xhci` registered) + the AXI adapters +
-the xHCI controller model (`XhciUser`), and runs the xHCI driver as host program through the whole PCIe stack: BAR accesses are PCIe memory
+the xHCI controller model (`XhciUser`) or the SV reference controller (`xhci_ref`), and runs the xHCI driver as host program through the whole PCIe stack: BAR accesses are PCIe memory
 requests, the driver's rings live in host memory the controller reads and writes by DMA, events arrive as MSI (`+USBHC_IRQ`). Runs: the
 session on a full-speed, a high-speed and a SuperSpeed device for 20 seeds each, the interrupt-driven run, and one `FAIL:<rule>` run per
 driver defect (`+USBHC_FAULT=`) and per controller defect (`+USBHC_MFAULT=`) from `tools/usbhc/faults.tsv`. A fault run counts only when the
@@ -86,8 +86,11 @@ No open-source xHCI, EHCI or OHCI controller RTL runnable under Carcilator with 
 
 * The USB side of the Rust controller is transfer-level over the `usb` / `usb3` models, not UTMI / PIPE pins: no PHY, no line-state
   signalling by the controller (the usb crate's UTMI link model and `usb-carc` / `usb3-pipe-carc` cover the pins for the device side).
-* No SV reference xHCI controller (`rtl/usbhc_ref/xhci_ref.sv`) exists: the Carcilator runs use the Rust model as the controller (see the report
-  of the work). `tools/usbhc/run_all.sh` skips the `ref` configuration while that file is absent.
+* The SV reference controller `rtl/usbhc_ref/xhci_ref.sv` implements the command subset only: the capability / operational / runtime registers,
+  HCRST / Run-Stop / CNR, the command ring (No Op, Enable Slot, Disable Slot; every other command answers TRB Error), Link TRBs, the event ring
+  with the ERST and its cycle state, MSI, command ring stop, and two root ports (port 1 has a full-speed device that appears after reset).
+  No contexts, slots beyond Enable / Disable, transfers or USB 3 (the Rust model has them); the host program runs the matching driver
+  session with `+USBHC_SCEN=cmd`. The controller's USB side is a port state machine only: there is no UTMI link in the reference.
 * xHCI: one segment per event ring in the driver (the model handles several), no streams, no bandwidth / latency commands, no hub topology,
   no BEI / ENT / PAE, no hardware LPM, no U1 / U2 / U3 power management, no Debug Capability operation (its registers are modelled), isochronous
   scheduling by Frame ID is not modelled, Stop Endpoint generates no Stopped event, transactions complete atomically per TD.

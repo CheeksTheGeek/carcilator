@@ -24,7 +24,7 @@ fn run_seed(plugs: &[(u8, Plug)], port: u8, df: DrvFault, mf: ModelFault, stall:
     let chk = Rc::new(RefCell::new(Checker::new()));
     let mut d = XhciDriver::new(Traced::new(sim, chk.clone()), 0x10_0000);
     d.fault = df;
-    let r = block_on(session(&mut d, Opts { port, stall, seed, irq: false })).map(|_| ());
+    let r = block_on(session(&mut d, Opts { port, stall, seed, irq: false, cmd_only: false })).map(|_| ());
     let rules = chk.borrow().rules();
     (rules, r)
 }

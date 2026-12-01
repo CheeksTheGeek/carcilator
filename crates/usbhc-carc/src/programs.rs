@@ -22,15 +22,16 @@ struct Cfg {
     port: u8,
     irq: bool,
     stall: bool,
+    cmd_only: bool,
 }
 
 thread_local! {
-    static CFG: RefCell<Cfg> = const { RefCell::new(Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: false, stall: true }) };
+    static CFG: RefCell<Cfg> = const { RefCell::new(Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: false, stall: true, cmd_only: false }) };
 }
 
 /// Read the plusargs of the run (called when the shell is built).
 pub fn configure(init: &Init<'_>) {
-    let mut c = Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: init.test_plusarg("USBHC_IRQ"), stall: !init.test_plusarg("USBHC_NOSTALL") };
+    let mut c = Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: init.test_plusarg("USBHC_IRQ"), stall: !init.test_plusarg("USBHC_NOSTALL"), cmd_only: init.plusarg("USBHC_SCEN=") == Some("cmd") };
     if let Some(n) = init.plusarg("USBHC_FAULT=") {
         c.fault = DrvFault::parse(n).unwrap_or_else(|| panic!("usbhc-carc: unknown +USBHC_FAULT={n}"));
     }
@@ -96,7 +97,7 @@ pub async fn xhci_main(h: &mut Host) -> Result<(), String> {
         let mut d = XhciDriver::new(t, 0x10_0000);
         d.fault = cfg.fault;
         d.use_irq = cfg.irq;
-        session(&mut d, Opts { port: cfg.port, stall: cfg.stall, seed: cfg.seed, irq: cfg.irq }).await
+        session(&mut d, Opts { port: cfg.port, stall: cfg.stall, seed: cfg.seed, irq: cfg.irq, cmd_only: cfg.cmd_only }).await
     };
     let c = chk.borrow();
     for v in c.viol.iter().take(40) {

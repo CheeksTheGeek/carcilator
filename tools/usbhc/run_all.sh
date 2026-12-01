@@ -47,8 +47,17 @@ while IFS=$'\t' read -r kind name rule; do
     RUNS+=("model|FAIL:$rule|+USBHC_PORT=1 +USBHC_SEED=$seed +USBHC_MFAULT=$name|")
   fi
 done < "$HERE/tools/usbhc/faults.tsv"
-# the reference controller: a correct run and the driver defects it shares (the controller defects are the Rust model's)
-for s in 1 2 3; do RUNS+=("ref|PASS|+USBHC_PORT=1 +USBHC_SEED=$s|commands,control,bulk_out,bulk_in,interrupt,stops,cmd_stops"); done
+# the SV reference controller (rtl/usbhc_ref/xhci_ref.sv implements the command / event ring / port subset: scenario cmd): correct runs and the
+# driver defects whose action happens within that subset
+REF_FAULTS="RunBeforeInit WriteDuringReset MaxSlotsEnTooBig DcbaapMisaligned CrcrMisaligned ErstszTooBig ErstbaFirst ErstbaMisaligned ErstSegSmall ErdpAhead DoorbellTarget CmdCycleBad CrcrWhileRunning SlotIdZero PortscClearsUnseen"
+for s in $(seq 1 "$SEEDS"); do RUNS+=("ref|PASS|+USBHC_SCEN=cmd +USBHC_PORT=1 +USBHC_SEED=$s|commands,cmd_stops"); done
+RUNS+=("ref|PASS|+USBHC_SCEN=cmd +USBHC_PORT=1 +USBHC_IRQ|commands,cmd_stops,irqs")
+n=0
+for f in $REF_FAULTS; do
+  rule=$(awk -F'\t' -v n="$f" '$1=="driver" && $2==n {print $3}' "$HERE/tools/usbhc/faults.tsv")
+  n=$((n + 1)); seed=$(( (n % SEEDS) + 1 ))
+  RUNS+=("ref|FAIL:$rule|+USBHC_SCEN=cmd +USBHC_PORT=1 +USBHC_SEED=$seed +USBHC_FAULT=$f|")
+done
 
 want=("$@")
 selected() {

@@ -211,6 +211,8 @@ pub const RULES: &[FwdRule] = &[
     FwdRule { id: "PHY-RTF-11", cite: "4.3.6.7 p.577", text: "the Transmitter Preset of an EQ TS2 is not modified in the Upstream direction" },
     FwdRule { id: "PHY-RTF-12", cite: "4.3.6.5 pp.573-574, 4.2.6.7 p.447", text: "an EIOS is forwarded on the lanes the rules name: its own lane (training sets, and the L0p slot of a down-size), every forwarding lane (other non-training sets)" },
     FwdRule { id: "PHY-RTF-13", cite: "4.3.6.7 p.578, 4.2.8.2 p.534", text: "a Retimer forwarding a Control SKP OS at 16.0 GT/s or above overwrites the First (Retimer Present was clear in the 2.5 GT/s TS2) or Second Retimer Data Parity bit with the even parity of the Data Block payload bits it received since the last Control SKP OS, and no other bit" },
+    FwdRule { id: "PHY-RTF-15", cite: "4.3.8.1 p.592, 4.3.8.2 p.592 Table 4-66", text: "Forwarding mode latency (last bit of a Symbol at the input pins of one Pseudo Port to the equivalent bit on the output pins of the other, Link in L0) is less than 32, 32, 64, 128, 256, 512 Symbol Times at 2.5 .. 64.0 GT/s when the Link is not in SRIS (`latency_limit`, `measure_latency`, `check_latency`)" },
+    FwdRule { id: "PHY-RTF-16", cite: "4.3.8.2 p.593 Table 4-67", text: "With SRIS the latency is less than the Table 4-67 limit of the Max_Payload_Size the Retimer is programmed to (34 .. 86 Symbol Times at 2.5 GT/s for 128 .. 4096 bytes, up to 310 at 32.0 / 64.0 GT/s)" },
     FwdRule { id: "PHY-RTF-14", cite: "4.3.1 p.565, 4.3.6.5 p.573, 4.2.5.12 pp.441-442", text: "the symbols a Retimer forwards are de-skewed when more than one Lane forwards: the markers of 4.2.5.12 (COM at 8b/10b; EIEOS, SDS, SKP block at 128b/130b; EIEOS, SDS, Control SKP OS at 1b/1b) leave every forwarding Lane in the same Symbol Time, the input skew up to LRX-SKEW of Table 8-11 (`Deskew`, `check_deskew`)" },
 ];
 
@@ -785,6 +787,69 @@ impl Deskew {
     }
 }
 
+/// Table 4-66 (4.3.8.2 p.592): the Retimer latency limit when the Link is not in SRIS, in Symbol Times, at 2.5, 5.0, 8.0, 16.0, 32.0 and 64.0 GT/s.
+pub const LATENCY_LIMIT: [usize; 6] = [32, 32, 64, 128, 256, 512];
+
+/// Table 4-67 (4.3.8.2 p.593): the limit with SRIS for the Max_Payload_Size the Retimer is programmed to (128 .. 4096 bytes), per data rate.
+pub const LATENCY_LIMIT_SRIS: [(u32, [usize; 6]); 6] = [
+    (128, [34, 34, 66, 130, 258, 258]),
+    (256, [36, 36, 68, 132, 260, 260]),
+    (512, [39, 39, 71, 135, 263, 263]),
+    (1024, [46, 46, 78, 142, 270, 270]),
+    (2048, [59, 59, 91, 155, 283, 283]),
+    (4096, [86, 86, 118, 182, 310, 310]),
+];
+
+/// The Retimer latency limit of the rate in Symbol Times: Table 4-66, or with SRIS (`sris_mps`: the Max_Payload_Size) Table 4-67; `None` for an MPS the table does not have.
+pub fn latency_limit(rate: RateIx, sris_mps: Option<u32>) -> Option<usize> {
+    let r = usize::from(rate).min(5);
+    match sris_mps {
+        None => Some(LATENCY_LIMIT[r]),
+        Some(m) => LATENCY_LIMIT_SRIS.iter().find(|(mps, _)| *mps == m).map(|(_, l)| l[r]),
+    }
+}
+
+/// The latency of one Lane of a forwarder (4.3.8.1 p.592: "the time from when the last bit of a Symbol is received at the input pins of one Pseudo Port to when the equivalent bit
+/// is transmitted on the output pins of the other Pseudo Port"), in Symbol Times: the smallest lag at which every Symbol the Lane received (a live row of `rows_in`, the first quarter left out) comes out
+/// again, identical, on the same Lane (`rows_out`). `None` when no lag up to 4096 does it, or fewer than 64 Symbols went through.
+pub fn measure_latency(rows_in: &[([u16; 16], u16)], rows_out: &[([u16; 16], u16)], lane: usize) -> Option<usize> {
+    let all: Vec<usize> = (0..rows_in.len()).filter(|&t| (rows_in[t].1 >> lane) & 1 == 0).collect();
+    // (a de-skewing forwarder starts at the first marker: the first quarter of what went in is left out of the comparison)
+    let live = &all[all.len() / 4..];
+    if live.len() < 64 {
+        return None;
+    }
+    (0..4096usize).find(|&lag| {
+        let mut n = 0;
+        for &t in live {
+            let Some(o) = rows_out.get(t + lag) else { break };
+            if (o.1 >> lane) & 1 != 0 || o.0[lane] != rows_in[t].0[lane] {
+                return false;
+            }
+            n += 1;
+        }
+        n >= 64
+    })
+}
+
+/// `PHY-RTF-15` / `PHY-RTF-16` (4.3.8.2 pp.592-593): "Retimer latency shall be less than the following limit" (Table 4-66), and with SRIS "less than the following limit for the current
+/// supported Max_Payload_Size" (Table 4-67, `sris_mps`). `lags`: the latency of each Lane ([`measure_latency`]), in Symbol Times of `rate`.
+pub fn check_latency(lags: &[Option<usize>], rate: RateIx, sris_mps: Option<u32>) -> Found {
+    let id = if sris_mps.is_some() { "PHY-RTF-16" } else { "PHY-RTF-15" };
+    let Some(limit) = latency_limit(rate, sris_mps) else {
+        return vec![(id, format!("Max_Payload_Size {sris_mps:?} is not in Table 4-67"))];
+    };
+    let mut f = Found::new();
+    for (l, lag) in lags.iter().enumerate() {
+        match lag {
+            Some(n) if *n >= limit => f.push((id, format!("lane {l}: latency {n} Symbol Times at rate {rate}, the limit is less than {limit} (SRIS Max_Payload_Size {sris_mps:?})"))),
+            None => f.push((id, format!("lane {l}: no latency found: the symbols that went in did not come out"))),
+            _ => {}
+        }
+    }
+    f
+}
+
 /// `PHY-RTF-14` (4.3.1 p.565, 4.3.6.5 p.573): on the pins a Retimer forwards, the markers of 4.2.5.12 leave every forwarding Lane in the same Symbol Time. `rows`: the pin row
 /// and electrical idle mask of every Symbol Time of one direction. Its own detector (the COM of an Ordered Set at 8b/10b; an EIEOS, SDS or SKP block start at 128b/130b; an SDS,
 /// Control SKP OS or EIEOS at 1b/1b), not [`Deskew`]'s; a Lane that sends an EIOS in the Symbol Time (an L0p slot) is not asked for a marker.
@@ -849,6 +914,8 @@ pub fn check_deskew(rows: &[([u16; 16], u16)], w: usize, coding: Coding) -> Foun
 impl FwdLanes {
     /// De-skew the lanes (4.3.1, 4.3.6.5) with the markers of `coding` and `max` Symbol Times of allowed skew ([`lrx_skew_symbols`]) before anything else is done to them.
     pub fn with_deskew(mut self, coding: Coding, max: usize) -> FwdLanes {
+        // the de-skew delay lines add 2 x LRX-SKEW .. 3 x LRX-SKEW Symbol Times to a Lane: the forwarder's own delay line is what is left of the latency it was given
+        self.delay = self.delay.saturating_sub(3 * max);
         self.dsk = Some(Deskew::new(self.w, coding, max));
         self
     }
@@ -1442,6 +1509,22 @@ mod tests {
         v
     }
 
+    /// One lane of an 8b/10b stream: 200 TS1-like sets (COM, 15 data symbols), a SKP OS and 12 data symbols each, through the encoder (what the other tests of this file build inline).
+    fn stream_8b(rep: usize) -> Vec<u16> {
+        let mut enc = Encoder::new(0);
+        let mut s: Vec<u16> = vec![];
+        for i in 0..rep {
+            let mut syms: Vec<(u8, bool)> = vec![(k8::COM, true)];
+            syms.extend((1..16).map(|j| ((j * 7 + i) as u8, false)));
+            syms.extend([(k8::COM, true), (k8::SKP, true), (k8::SKP, true), (k8::SKP, true)]);
+            syms.extend((0..12).map(|j| ((j * 3 + i) as u8, false)));
+            for (b, k) in syms {
+                s.push(enc.encode(b, k));
+            }
+        }
+        s
+    }
+
     /// The same for 1b/1b: plain bytes, SDS (B1 C6 C6 C6 x4), a Control SKP OS (F0 0F x12, then 16 bytes of payload) and an EIEOS between random symbols.
     fn stream_1b(rep: usize, pre: usize) -> Vec<u16> {
         let mut seed = 0x9e37_79b9u32;
@@ -1570,6 +1653,93 @@ mod tests {
         assert!(out[3500].1 >> 3 & 1 == 1, "the lane that cannot be de-skewed is forwarded");
         assert!(check_deskew(&out, 4, Coding::B128).is_empty());
         assert!(aligned_stream(&out, &stream, &[0, 1, 2], 400));
+    }
+
+    /// The rows a forwarder was given (`skew` 0: the stream on every lane) and the rows it gave back.
+    fn through_forwarder(f: &mut FwdLanes, stream: &[u16], rows: usize) -> (Vec<([u16; 16], u16)>, Vec<([u16; 16], u16)>) {
+        let mut rin = vec![];
+        let mut rout = vec![];
+        for t in 0..rows {
+            let (mut r, mut m) = ([0u16; 16], 0xfff0u16);
+            for l in 0..4 {
+                if t < stream.len() {
+                    r[l] = stream[t];
+                    m &= !(1 << l);
+                } else {
+                    m |= 1 << l;
+                }
+            }
+            rin.push((r, m));
+            rout.push(f.clock(&r, m));
+        }
+        (rin, rout)
+    }
+
+    #[test]
+    fn the_forwarders_latency_is_below_table_4_66_at_every_rate() {
+        // the pins forwarder as the other tests build it (24 Symbol Times of delay), with and without the de-skew stage, at each coding
+        for rate in 0u8..=5 {
+            let (coding, stream) = match rate {
+                0 | 1 => (Coding::B8b10b, stream_8b(60)),
+                2..=4 => (Coding::B128, stream_128(2, 20)),
+                _ => (Coding::B1b1b, stream_1b(4, 20)),
+            };
+            for deskew in [false, true] {
+                let mut f = FwdLanes::new(4, 24);
+                if deskew {
+                    f = f.with_deskew(coding, lrx_skew_symbols(rate));
+                }
+                let (rin, rout) = through_forwarder(&mut f, &stream, stream.len() + 400);
+                let lags: Vec<Option<usize>> = (0..4).map(|l| measure_latency(&rin, &rout, l)).collect();
+                assert!(lags.iter().all(|l| l.is_some()), "rate {rate} deskew {deskew}: {lags:?}");
+                let f = check_latency(&lags, rate, None);
+                assert!(f.is_empty(), "rate {rate} deskew {deskew}: {lags:?} {f:?}");
+                // the same with SRIS at every Max_Payload_Size
+                for (mps, _) in LATENCY_LIMIT_SRIS {
+                    let f = check_latency(&lags, rate, Some(mps));
+                    assert!(f.is_empty(), "rate {rate} SRIS {mps}: {lags:?} {f:?}");
+                }
+                let bound = if deskew { 24.max(3 * lrx_skew_symbols(rate)) } else { 24 };
+                assert!(lags.iter().all(|l| l.unwrap() <= bound), "{lags:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn negative_phy_rtf_15() {
+        // 40 Symbol Times at 2.5 GT/s (limit: less than 32) and exactly the limit (not less)
+        let stream = stream_8b(60);
+        for (delay, rate, bad) in [(40usize, 0u8, true), (32, 0, true), (31, 0, false), (127, 3, false), (128, 3, true), (24, 5, false)] {
+            let mut f = FwdLanes::new(4, delay);
+            let (rin, rout) = through_forwarder(&mut f, &stream, stream.len() + 600);
+            let lags: Vec<Option<usize>> = (0..4).map(|l| measure_latency(&rin, &rout, l)).collect();
+            assert_eq!(lags[0], Some(delay));
+            let found = check_latency(&lags, rate, None);
+            assert_eq!(!found.is_empty(), bad, "delay {delay} rate {rate}: {found:?}");
+            assert!(found.iter().all(|x| x.0 == "PHY-RTF-15"));
+        }
+        // a lane that never comes out: no latency
+        assert_eq!(check_latency(&[None], 0, None)[0].0, "PHY-RTF-15");
+    }
+
+    #[test]
+    fn negative_phy_rtf_16() {
+        // with SRIS Table 4-67 applies: at 16.0 GT/s 130 Symbol Times are fine for 128 bytes? no: less than 130; and 4096 bytes allow up to 181
+        let stream = stream_128(2, 20);
+        for (delay, mps, bad) in [(129usize, 128u32, false), (130, 128, true), (181, 4096, false), (182, 4096, true), (140, 256, true), (140, 512, true), (140, 1024, false)] {
+            let mut f = FwdLanes::new(4, delay);
+            let (rin, rout) = through_forwarder(&mut f, &stream, stream.len() + 600);
+            let lags: Vec<Option<usize>> = (0..4).map(|l| measure_latency(&rin, &rout, l)).collect();
+            let found = check_latency(&lags, 3, Some(mps));
+            assert_eq!(!found.is_empty(), bad, "delay {delay} MPS {mps}: {found:?}");
+            assert!(found.iter().all(|x| x.0 == "PHY-RTF-16"));
+        }
+        // Table 4-67 is Table 4-66 plus 2 x (MPS + 28) / 154 (Equation 4-3, x1) rounded to the nearest, 256 at 32.0 GT/s
+        for (mps, add) in [(128u32, 2usize), (256, 4), (512, 7), (1024, 14), (2048, 27), (4096, 54)] {
+            assert_eq!(latency_limit(4, Some(mps)), Some(256 + add), "{mps}");
+            assert_eq!(add, (2 * (mps as usize + 28) + 77) / 154, "{mps}");
+        }
+        assert_eq!(latency_limit(3, Some(100)), None);
     }
 
     #[test]

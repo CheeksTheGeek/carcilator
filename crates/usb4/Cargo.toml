@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "usb4"
+description = "Simulator-independent USB4 (Version 2.0) transport, configuration and router layers: transport layer packets, control packets, configuration spaces, router operations, DROM, TMU, tunneling adapter layers (PCIe, USB3, DP, host interface, inter-domain), connection manager flow, rule checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+usb3 = { path = "../usb3" }
+dp = { path = "../dp" }
+pcie4-axis = { path = "../pcie4-axis" }
+
+[features]
+# mutation hooks of the rule checker (src/mutation.rs, tools/usb4/mutate.sh); never enables the features of the dependencies
+mutation = []

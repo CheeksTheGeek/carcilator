@@ -48,4 +48,19 @@ Not modelled: electrical levels, ODT resistances beyond recording, MBIST executi
   CK edge after that window the last WCK edge must lie within a quarter clock of its end (tolerance defined here).
 * VREF step time (Tables 338-340, "VREF Step Time Long / Short", Min 250 / 200 ns + 0.5 tCK): consecutive MRW writes of MR12 (VREF(CA)), MR14 (VREF(DQ)) or MR15 (VREF(CS)) are at least that apart, Long after a change of two or more codes,
   Short after a single code (the previous write's step size decides; defined here as the reading of the step time for MRW updates). `tVREF*_Weak` stay analog.
-* `tXPNT` (PDX-NT to the next valid command, Table 306) is not a check of this one-rank model: PDX-NT is the exit command of a non-target rank (note 15 of Table 255: valid only to a non-target device with dynamic write NT-ODT).
+
+## Training modes, WCK2CK leveling, oscillators, PDX-NT (added in the memory-gap work, `crates/lpddr6/src/train.rs`)
+* CS training (4.2.1) and CBT (4.2.3): entry is the MRW to MR16 (OP[6] = CST, OP[5:4] = FSP); DQ[11] (FSP switch + CK sync off), DQ[10] (VREF strobe from DQ[6:0], output-mode switch) and DQ[9] (LFSR / counter reset) are
+  sampled by WCK_t rising edges. Reading choices **defined here**: the rising edge samples; the margin of a DQ change to the next sampling edge is the set-up (`tWCK2DQ11H`, `tDStrain`), the margin of the previous sampling edge
+  to a DQ change is the hold (`tDQ11HWCK`, `tDHtrain`); DQ[6:0] is compared against the edge that samples the DQ[10] rise; nWCK = tCK / 2; the FSP-OP register set is not switched. Rules (all ps-exact, `lit` mutation hooks):
+  `tCBTWCKPRE`, `tWCK2DQ11H`, `tDQ11HWCK`, `tDQ11HCK` (clock stop after DQ[11] high, `Options::clock_stop`), `tDQ11FSP` (first CS after a DQ[11] transition), `tDQ112DQ`, `tDStrain`, `tDHtrain`, `tDQ9PW`, `tRST2CBT`, `tCBTRTW`,
+  `tCA2DQ10L`, `tVREFCA(train)` / `tVREFCS(train)` (settle 250 / 200 ns + 0.5 tCK before the first pattern) and `TRAIN(sequence)` (a pattern before a VREF setting; exit MRW before DQ[11] low, detectable in CST only: in CBT every
+  CS slot after the sync NOP is a CA pattern). PRBS16 (x^16 + x^14 + x^9 + x^4 + 1, Galois form mask A108h per Figure 23, KAT Table 28: seed 4411h, first word 8300h) is compared per CA lane / phase (Table 27) and the flags are driven
+  on DQ[7:0] while DQ[10] is high; CS training samples CS on 32 rising edges (even high, odd low) and reports DQ[7:6] (0 = pass). TBD entries (`tDQ11HCK` of Table 23, `tMRZ`, `tCKSNC`, `tCKSNOFF` of the training tables) are not rules;
+  the DQ input-to-output switch margin (`tDHtrain` Max) has no pin-level marker and is not checked.
+* WCK2CK leveling (4.2.4, MR16 OP[2]): the WLV pulse follows a WFF by WL and lasts 2 tCK; the last WCK rising edge in the window of the WFF is the sample and all DQ carry it; rules `tWLVWCKON`, `tWLV_Write`, `tWLVWCKOFF`.
+* WCK2DQ interval oscillators (7.8.14): `OSC(state)` (start while one runs, stop without start, MPC stop with MR37 / MR40 not zero), the interval timer (MR37 / MR40: 16 n, 2048, 4096, 8192 clocks), the count in MR35/36 / MR38/39,
+  and `OSC(lost)` (a PDE while an oscillator runs or sooner than `tOSCPD` after its MPC loses the count; reading it is flagged). `tOSCODQI/O` and `tOSCINT` are TBD.
+* PDX-NT (Table 254 note 15, Table 306): with dynamic Write NT-ODT enabled (MR20 OP[5:3] not zero) a CS-high-at-R1-and-R2 frame after a power-down is the exit and the CK sync command; `tXPNT` = Max(10 ns, 4 nCK) from its R2 edge to the
+  next command. Without dynamic Write NT-ODT the frame is an ordinary command before CK sync (`CK(sync)`). (The earlier "not applicable" argument is withdrawn: note 15 and 7.7.1 define PDX-NT as the exit of a power-downed device with
+  dynamic Write NT-ODT, which a one-rank model can be.)

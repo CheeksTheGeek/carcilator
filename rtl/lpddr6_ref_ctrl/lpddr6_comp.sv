@@ -8,7 +8,7 @@
 (* carc_foreign = "lpddr6_carc::Lpddr6Device" *)
 module lpddr6_core #(
   parameter int DENSITY_GB = 16, parameter int TCK_PS = 2500, parameter int TIME_UNIT_FS = 1000,
-  parameter int FAST_RESET_PS = 0, parameter int FAST_CS_PS = 0, parameter int STATIC_EFF = 0
+  parameter int FAST_RESET_PS = 0, parameter int FAST_CS_PS = 0, parameter int STATIC_EFF = 0, parameter int CLOCK_STOP = 0
 ) (
   input [1:0] ck_t, input [1:0] ck_c, input [1:0] cs, input [7:0] ca, input [1:0] wck_t, input [1:0] wck_c,
   input [23:0] dq, input reset_n,
@@ -19,14 +19,14 @@ endmodule
 
 module lpddr6_comp #(
   parameter int DENSITY_GB = 16, parameter int TCK_PS = 2500, parameter int TIME_UNIT_FS = 1000,
-  parameter int FAST_RESET_PS = 0, parameter int FAST_CS_PS = 0, parameter int STATIC_EFF = 0
+  parameter int FAST_RESET_PS = 0, parameter int FAST_CS_PS = 0, parameter int STATIC_EFF = 0, parameter int CLOCK_STOP = 0
 ) (
   input [1:0] CK_t, input [1:0] CK_c, input [1:0] CS, input [7:0] CA, input [1:0] WCK_t, input [1:0] WCK_c,
   inout [23:0] DQ, inout [1:0] RDQS_t, inout [1:0] RDQS_c, input RESET_n, inout ALERT
 );
   wire [63:0] po_d, po_e;
   lpddr6_core #(.DENSITY_GB(DENSITY_GB), .TCK_PS(TCK_PS), .TIME_UNIT_FS(TIME_UNIT_FS), .FAST_RESET_PS(FAST_RESET_PS),
-                .FAST_CS_PS(FAST_CS_PS), .STATIC_EFF(STATIC_EFF)) core (
+                .FAST_CS_PS(FAST_CS_PS), .STATIC_EFF(STATIC_EFF), .CLOCK_STOP(CLOCK_STOP)) core (
     .ck_t(CK_t), .ck_c(CK_c), .cs(CS), .ca(CA), .wck_t(WCK_t), .wck_c(WCK_c), .dq(DQ), .reset_n(RESET_n), .po_d(po_d), .po_e(po_e));
 
   genvar i;

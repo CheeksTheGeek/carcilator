@@ -2,15 +2,17 @@
 //! Emits the SystemVerilog parameter include (`lpddr6_params.svh`) of the reference controller: the resolved nCK limits of the model
 //! (Tables 49-72, 414-423, 381/382, ...) for one density, clock period and MR1 band, taken from the `lpddr6` crate itself.
 //!
-//! Usage: lpddr6_params <density Gb> <tck_ps> <band>
+//! Usage: lpddr6_params <density Gb> <tck_ps> <band> [dbi|ecc|edc|mixa|mixb]
+//! The optional variant selects the data-path features of the run (MR3 / MR23): dbi = read + write DBI, ecc = write link ECC + read link, edc = write link EDC + read link,
+//! mixa = read DBI + write link ECC, mixb = write DBI + read link. The latencies (Tables 49-72) and the core timings of that variant are emitted, with the link-ECC H-matrix of the model.
 
 use lpddr6::config::{Config, Options, Variant, bl_n};
 use lpddr6::exec::Tm;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    if a.len() != 4 {
-        eprintln!("usage: lpddr6_params <density Gb> <tck_ps> <band>");
+    if a.len() != 4 && a.len() != 5 {
+        eprintln!("usage: lpddr6_params <density Gb> <tck_ps> <band> [dbi|ecc|edc|mixa|mixb]");
         std::process::exit(2);
     }
     let density: u16 = a[1].parse().expect("density");
@@ -18,7 +20,18 @@ fn main() {
     let band: usize = a[3].parse().expect("band");
     let cfg = Config::new(tck, density, Options::default()).expect("config");
     assert_eq!(lpddr6::config::band_of_tck(tck), Some(band), "tCK {tck} ps is not in band {band}");
-    let tm = Tm::resolve(&cfg, Variant::default(), band).expect("band is TBD");
+    // (read DBI, write DBI, write link: 0 none / 1 ECC / 2 EDC, read link)
+    let (rdbi, wdbi, wlink, rlink) = match a.get(4).map(|s| s.as_str()) {
+        None | Some("") | Some("none") => (false, false, 0, false),
+        Some("dbi") => (true, true, 0, false),
+        Some("ecc") => (false, false, 1, true),
+        Some("edc") => (false, false, 2, true),
+        Some("mixa") => (true, false, 1, false),
+        Some("mixb") => (false, true, 0, true),
+        Some(x) => panic!("unknown variant {x}"),
+    };
+    let var = Variant { rdbi, wlp: wlink != 0, rlp: rlink, ..Variant::default() };
+    let tm = Tm::resolve(&cfg, var, band).expect("band is TBD");
     let (s24, d24, mn24, mx24) = bl_n(band, false);
     let (s48, d48, mn48, mx48) = bl_n(band, true);
     let ns = |x: f64| cfg.ns_to_nck(x);
@@ -77,4 +90,18 @@ fn main() {
     p("P_PDE_PRE", tm.lat.nacu + ns(1.75).max(4));
     p("P_TCSPD_PS", 10_000 + tck as i64);
     p("P_TFC", ns(250.0));
+    p("P_RDBI", rdbi as i64);
+    p("P_WDBI", wdbi as i64);
+    p("P_WLINK", wlink);
+    p("P_RLINK", rlink as i64);
+    p("P_MR3", 0xc0 | rdbi as i64 | (wdbi as i64) << 1);
+    p("P_MR23", (wlink == 1) as i64 | ((wlink == 2) as i64) << 1 | (rlink as i64) << 2);
+    // the link ECC H-matrix of the model (7.8.21 Appendix B): the check-bit mask of data bit n (0..255) and system meta bit n - 256
+    // packed table: entry n at bits [16 n +: 16]
+    let mut hex = String::new();
+    for c in lpddr6::link_ecc::COLS.iter().rev() {
+        hex.push_str(&format!("{c:04x}"));
+    }
+    println!("localparam logic [4351:0] P_ECC_TAB = 4352'h{hex};");
+    println!("function automatic logic [15:0] ecc_col(input int n);\n  ecc_col = P_ECC_TAB[16 * n +: 16];\nendfunction");
 }

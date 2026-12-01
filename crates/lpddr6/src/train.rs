@@ -128,6 +128,14 @@ impl Device {
             tr.out_en = false;
             tr.dq9_rise_t = None;
             tr.dq10_fall_t = None;
+            tr.cst_armed = false;
+            tr.cst_open = false;
+            tr.cst_n = 0;
+            tr.fsp_chk = false;
+            tr.vref_chk = false;
+            tr.rst_chk = false;
+            tr.hold_until = 0;
+            tr.pat_since_dq10 = false;
         }
         if mode == 0 {
             let tr = &mut self.tr[p];

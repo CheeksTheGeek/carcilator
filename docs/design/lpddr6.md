@@ -54,5 +54,5 @@ MRR (Table 309), WCK2DQ interval oscillator counters, ZQ latch timing.
 
 Electrical levels, ODT resistances (recorded only), DVFS rail effects, MBIST execution, loopback, per-pin DFE, duty-cycle adjuster internals, ECS scrubbing,
 sPPR / hPPR sequences (guard key), the DQ-strobed VREF training of CBT / CS training (the VREF(CA / DQ / CS) step times are checked between MRW writes of the registers, `tVREFCA` / `tVREFDQ` / `tVREFCS`, defined here),
-tXPNT (the PDX-NT exit command of a non-target rank: the model is one rank; JESD209-6 Table 306 note on PDX-NT: valid only to a non-target device with dynamic write NT-ODT), BAT / ABO_Delay (TBD),
+BAT / ABO_Delay (TBD),
 bands above 10667 Mbps (TBD), mixed-density non-binary rows beyond the row-count check. See docs/ref/lpddr6/README.md for the UNRESOLVED list.

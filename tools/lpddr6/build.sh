@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build the E2E-LPDDR6 testbench under Carcilator: generate the controller's parameter include (lpddr6_params, from the model's own tables), then
 # compile rtl/lpddr6_ref_ctrl with crates/lpddr6-carc as the foreign device model.
-# Usage: tools/lpddr6/build.sh <density Gb> <tCK ps> <MR1 band> <out dir> [-G NAME=VAL ...] [-- extra carcilator args]
+# Usage: tools/lpddr6/build.sh <density Gb> <tCK ps> <MR1 band> <out dir> [-v dbi|ecc|edc|mixa|mixb] [-G NAME=VAL ...] [-- extra carcilator args]
+#   -v: data-path variant of the run (MR3 DBI / MR23 link ECC, see lpddr6_params)
 #   e.g. tools/lpddr6/build.sh 16 2500 1 /mnt/bulk/carc-scratch-models/lp6/r1600
 # Run:   <out dir>/obj/Vtb [+LPDDR6_STRICT] ...   (under `timeout`)
 # -G sets a testbench parameter at build time (NTXN, NEG, SEED, SR_EVERY, PD_EVERY).
@@ -11,9 +12,10 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 DENS=$1; TCK=$2; BAND=$3; OUT=$4; shift 4
-GARGS=()
+GARGS=(); VAR=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    -v) VAR=$2; shift 2 ;;
     -G) GARGS+=("-G$2"); shift 2 ;;
     --) shift; break ;;
     *) echo "unknown option $1"; exit 2 ;;
@@ -30,7 +32,7 @@ OUT=$(cd "$OUT" && pwd)
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/lpddr6-carc/Cargo.toml.in" > "$HERE/crates/lpddr6-carc/Cargo.toml"
 export CARGO_TARGET_DIR=${LPDDR6_CARGO_TARGET:-/mnt/bulk/carc-target/lp6-params}
 (cd "$HERE/crates/lpddr6-carc" && taskset -c "$CPUS" cargo build -j2 --release --bin lpddr6_params 2>&1 | tail -3)
-"$CARGO_TARGET_DIR/release/lpddr6_params" "$DENS" "$TCK" "$BAND" > "$OUT/lpddr6_params.svh"
+"$CARGO_TARGET_DIR/release/lpddr6_params" "$DENS" "$TCK" "$BAND" $VAR > "$OUT/lpddr6_params.svh"
 unset CARGO_TARGET_DIR
 export CARCILATOR_CODEGEN=native
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/lp6-$(basename "$OUT")}

@@ -381,8 +381,9 @@ fn train_seq_pattern_without_vref() {
 
 #[test]
 fn train_seq_exit_before_dq11_low() {
+    // CS training only: commands are still processed there (4.2.1.2); in CBT every CS slot after the sync NOP is a CA pattern
     for (tck, band) in RATES {
-        let (mut s, _, _) = active(tck, band, CBT);
+        let (mut s, _, _) = active(tck, band, CST);
         // the CK sync NOP, then the exit MRW while DQ[11] is still high
         let c = (s.armc + 700) & !1;
         s.t.cmd(c, Cmd::Nop);

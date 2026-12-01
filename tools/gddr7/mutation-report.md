@@ -8,19 +8,19 @@ A run that never read the mutated value would be `na`; a survivor is a mutant no
 
 | Kind | What is offset | Targets x 2 | Killed by CHK | Killed by stage 2 | Survived |
 |---|---|---|---|---|---|
-| param | the resolved nCK4 limits of the profile (`Timings`: tRCD*, tRAS, tRP, tRRD, tRTPSB, tWR, tWTR(SB), tRFC*, tKO, tMRD, tMOD, tXP, tPD(max), tSR, tSLEEP, tSLX, tCSP_PRE / POST, tCATX, tDRFM, tLTLTR, ...) | 64 | 64 | 0 | 0 |
-| rule | the final limit of every delay-matrix rule (the `+ 2`, `+ 3`, `BL/8`, `RTPSB + tRP`, ... constants of Table 90 / Table 150 formulas) | 118 | 117 | 0 | 1 |
-| lat | RL, DQERL, WL, BL/8, WRCRC2ERR, RAS, WR, RTPSB as the checker reads them | 16 | 15 | 1 | 0 |
-| lit | literals: tRES / tATS / tATH, WCK <= 2 GHz during initialisation, tINIT3 count, CATX length, tCPDED constants, the 9 x tREFI postponement | 18 | 18 | 0 | 0 |
-| total | | 216 | 214 | 1 (`lat:ras:-1`, `features::power_down_self_refresh_and_reset_reinit`) | 1 |
+| param | the resolved nCK4 limits of the profile (`Timings`: tRCD*, tRAS, tRP, tRRD, tRTPSB, tWR, tWTR(SB), tRFC*, tKO, tMRD, tMOD, tXP, tPD(max), tSR, tSLEEP, tSLX, tCSP_PRE / POST, tCATX, tDRFM, tLTLTR, tRCK_HS(min), tRCKSP2ST, tRCK2LZ, tRCK2HZ, tMODRCK, ...) | 74 | 74 | 0 | 0 |
+| rule | the final limit of every delay-matrix rule (the `+ 2`, `+ 3`, `BL/8`, `RTPSB + tRP`, ... constants of Table 90 / Table 150 formulas, now with the RCK, tRPD and tIRD2IRDSA rows) | 138 | 135 | 0 | 3 |
+| lat | RL, DQERL, WL, BL/8, WRCRC2ERR, RAS, WR, RTPSB, RCKEN, RCK_LS, RCKSTOP_LAT as the checker reads them | 22 | 21 | 1 | 0 |
+| lit | literals: tRES / tATS / tATH, WCK <= 2 GHz during initialisation, tINIT3 count, CATX length, tCPDED constants, the 9 x tREFI postponement, tRCK_ST, tMOD15 factor, tRCKSTOP2MR9_12 constant, PRBS11 seed mask, LFSR advance / shift, counter limits 4095 / 63, RDWTEC bits, temperature code | 40 | 26 | 14 | 0 |
+| total | | 274 | 256 | 15 (`lat:ras:-1`, the LFSR / Info Read literals) | 3 |
 
-(Counts of the last run: killed by CHK 214, killed in stage 2 1, survived 1, na 0, of 216 = 215 killed, 1 equivalent survivor.)
+(Counts of the last run: killed by CHK 256, killed in stage 2 15 (features, smoke, lfsr, ird), survived 3, na 0, of 274 = 271 killed, 3 equivalent survivors.)
 
 ## The survivor, explained (equivalent mutant)
 
-* `rule:tCCD:-1`. tCCD = BL/8 = 2 nCK4 in PAM3 (Table 150 note 47). Lowering the limit to 1 nCK4 changes nothing observable: two 8-cycle column commands occupy 2 nCK4 each on
-  CA[4:3], so a gap of 1 nCK4 cannot be driven through the pins at all (the same reason the negative run of tCCD is listed in `NEG_UNREACHABLE` in tests/chk.rs). The +1 mutant
-  (limit 3) is killed. This is the only survivor; there are no unexplained survivors.
+* `rule:tCCD:-1`, `rule:tIRD2IRDSA:-1`, `rule:tRCKSTRT2RD:-1`. Each limit is 2 nCK4 (tCCD = BL/8 in PAM3, Table 150 note 47; tIRD2IRDSA = BL/8, Table 77 note 2; tRCKSTRT2RD = 2,
+  Table 88). Lowering it to 1 nCK4 changes nothing observable: two 8-cycle column commands occupy 2 nCK4 each on CA[4:3], so a gap of 1 nCK4 cannot be driven through the pins at all (the
+  same reason the negative runs of these rules are listed in `NEG_UNREACHABLE` in tests/chk.rs). The +1 mutants (limit 3) are killed. These are the only survivors; there are no unexplained survivors.
 
 ## Findings of the mutation work (fixed)
 

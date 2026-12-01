@@ -42,7 +42,7 @@ ACT actually starts at its second CK4 cycle (§6.7 p.147); all timings refer to 
 - CA bus training (§5.2 p.78-88): entered by CATE, automatically at reset, on SLX with SLX2CAT, on CAPARBLK error. CA values sampled at CK4_0/1 (DQE = H) or CK4_2/3 (DQE = L)
   come back on DQ[9:0] (Table 56: CA0..CA4 -> DQ0/1, DQ2/3, DQ4/5, DQ6/7, DQ8/9; even DQ = first phase of the pair, odd = second) tADR later; RCK toggles at nCK4 rate;
   exit by CATX (16 WCK cycles all-low); an accidental CATX is avoided if one CA stays high for 2 cycles in every 12; then NOP2 for tCATX and a CSP.
-- ERR training (§5.3), data training (§5.4): Read FIFO (LDFF loads, RDTR reads) or LFSR (PRBS15 x^15+x^14+1 / PRBS11 x^11+x^9+1, 3 LFSR groups DQ[3:0], DQ[7:4], DQ[9:8]+DQE, seeds MR24/MR25,
+- ERR training (§5.3), data training (§5.4) [both modes modelled: see docs/design/gddr7.md]: Read FIFO (LDFF loads, RDTR reads) or LFSR (PRBS15 x^15+x^14+1 / PRBS11 x^11+x^9+1, 3 LFSR groups DQ[3:0], DQ[7:4], DQ[9:8]+DQE, seeds MR24/MR25,
   shift/invert/mask MR26, error counter read by RDWTEC); eye masking MR23; WRTR / RDTR commands. CAOSC (§5.5), DCC (§5.6): optional.
 
 ## 7. Operation (§6)

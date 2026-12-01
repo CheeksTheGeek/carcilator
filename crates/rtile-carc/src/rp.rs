@@ -42,6 +42,8 @@ pub const TX_CREDITS: [u32; 6] = [4, 4, 0, 32, 4, 0];
 pub const CREDIT_RTT: u64 = 48;
 /// `coreclkout_hip` cycles the link is down after `app_init_rst_i` (the hot reset: training and the device's reset `[I]`).
 pub const HOT_RESET_CYCLES: u32 = 400;
+/// `coreclkout_hip` cycles a PME_Turn_Off message takes from the pulse to being transmitted on the link `[I]`.
+pub const PM_TX_CYCLES: u64 = 24;
 
 pub struct RtileRpCore {
     pub cfg: RtileCfg,
@@ -70,6 +72,7 @@ pub struct RtileRpCore {
     tx_pushed: u64,
     tx_taken: u64,
     pm_msg: Option<u64>,
+    pm_due: u64,
     turnoffs: u64,
     pm_prev: bool,
     rst_prev: bool,
@@ -119,6 +122,7 @@ impl RtileRpCore {
             tx_pushed: 0,
             tx_taken: 0,
             pm_msg: None,
+            pm_due: 0,
             turnoffs: 0,
             pm_prev: false,
             rst_prev: false,
@@ -251,15 +255,17 @@ impl RtileRpCore {
             self.tx_pend.push_back(cost(hdr[0], 0));
             self.tx_pushed += 1;
             self.pm_msg = Some(self.tx_pushed);
+            self.pm_due = self.cyc + PM_TX_CYCLES;
             self.turnoffs += 1;
             self.mail.borrow_mut().rp.tx.push_back((hdr, Vec::new()));
         }
         self.pm_prev = i.pm_turnoff;
-        let sys_reset_n = i.sys_reset_n && self.hot_rst_left == 0;
+        let sys_reset_n = i.sys_reset_n; // (the hot reset is the shell's: the link is reported down and the device reset; the engines keep running)
         self.hot_rst_left = self.hot_rst_left.saturating_sub(1);
         // ---- the device behind the link
         let st = self.br.step_ex(sys_reset_n, false, FlrIn::default(), 0, &mut log, &mut fatal);
-        let o = st.out;
+        let mut o = st.out;
+        o.lnk_up = o.lnk_up && self.hot_rst_left == 0;
         self.neg_w = o.neg_width;
         let mut cpl = Vec::new();
         for tl in st.rx {
@@ -274,7 +280,7 @@ impl RtileRpCore {
             }
         }
         // the PME_Turn_Off message left the queue: the link transmitted it, the device receives it and acknowledges (PME_TO_Ack)
-        if self.pm_msg.is_some_and(|id| self.tx_taken >= id) {
+        if self.pm_msg.is_some_and(|id| self.tx_taken >= id) && self.cyc >= self.pm_due {
             self.dev.pme_turn_off();
             self.pm_msg = None;
         }
@@ -332,7 +338,8 @@ impl RtileRpCore {
                 self.rpcfg.write(i.rc_addr, i.rc_wdata);
                 self.rc_writes += 1;
             } else if self.rc_state.is_none() && !rc_valid {
-                self.rc_state = Some((RC_LATENCY, self.rpcfg.read(i.rc_addr)));
+                let b = if i.rc_addr == crate::core::PAR_STATUS_ADDR { i.par_status } else { self.rpcfg.read(i.rc_addr) };
+                self.rc_state = Some((RC_LATENCY, b));
             }
             self.rc_wait_left = RC_WAIT;
             rc_wait = true;

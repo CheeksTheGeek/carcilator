@@ -63,7 +63,7 @@ FAULTS = {
     # PTM and parity (generated test logic of the testbench): ptm_manual_update_i held for three cycles, a wrong TX header parity bit (RTILE_FAULT value 0 = the applications are correct)
     'ptm-manual-update-held': (0, 'RT-PT-01', '+RTILE_PTM_FAULT', 'dma_e2e', 'ptm16', 0, 'RTILE_FAULT'),
     'par-wrong-tx-parity': (0, 'RT-PA-01', '+RTILE_PAR_FAULT', 'dma_e2e', 'ptm16', 0, 'RTILE_FAULT'),
-    'par-wrong-tx-parity-port2': (0, 'RT-PA-01', '+RTILE_PAR_FAULT', 'dma_e2e', 'par4x4', 0, 'RTILE_FAULT'),
+    'par-wrong-tx-parity-port2': (0, 'RT-PA-01', '+RTILE_PAR_FAULT +RTILE_PAR_FAULT_PORT=2 +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=dma_e2e +PORT3_PCIE4_HOST=dma_e2e', 'dma_e2e', 'par4x4', 2, 'RTILE_FAULT'),
     # Root Port: hot plug and AER events that are never serviced (the checker's watchdog on irq_status_o), a TX TLP without credits (the finite TX credits of the Root Port IP)
     'rp-hotplug-not-serviced': (45, 'RT-HP-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
     'rp-aer-not-serviced': (46, 'RT-AE-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),

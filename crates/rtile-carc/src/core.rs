@@ -28,6 +28,8 @@ pub const RC_WAIT: u32 = 2;
 const PTM_MASTER_BASE_NS: u64 = 5_000_000;
 const PTM_LOCAL_OFFSET_NS: u64 = 123_456_789;
 pub const PTM_ACCURACY_NS: u64 = 50;
+/// `hip_reconfig` address of the parity error status register (guide 4.3.1.3: "read address 0x1319").
+pub const PAR_STATUS_ADDR: u32 = 0x1319;
 /// Cycles one PTM dialogue takes at least in the IP (`ptm_context_valid_o` stays low) `[I]`.
 const PTM_DIALOGUE: u64 = 96;
 /// Cycles `app_int_ready_o` stays low after a change of `app_int_i` `[I]`.
@@ -113,6 +115,8 @@ pub struct RtileIn {
     /// Root Port: `apps_pm_xmt_turnoff_i` and `app_init_rst_i`.
     pub pm_turnoff: bool,
     pub init_rst: bool,
+    /// The parity status register the IP keeps (`hip_reconfig` address 0x1319, guide 4.3.1.3: bit 2 rx_parity_err, bit 5 tx_parity_err front end, bit 6 back end).
+    pub par_status: u8,
 }
 
 impl RtileIn {
@@ -143,6 +147,7 @@ impl RtileIn {
             ptm_manual: false,
             pm_turnoff: false,
             init_rst: false,
+            par_status: 0,
         }
     }
 }
@@ -237,6 +242,7 @@ pub struct RtileCore {
     // PTM: a request is outstanding, the context valid flag, the manual update input of the last edge, the clock of the last update, dialogues completed, t1 of the request in flight,
     // (t1, t4) of the previous dialogue, the master time at t1 of the last context with that t1, the largest error of the master time against the true one (ns), the PTM Enable bit of the last edge
     ptm_wait: bool,
+    par_status: u8,
     ptm_hold: Option<(bool, u64, u32, u64, u64)>,
     ptm_req_cyc: u64,
     ptm_valid: bool,
@@ -309,6 +315,7 @@ impl RtileCore {
             int_prev: 0,
             int_busy: 0,
             ptm_wait: false,
+            par_status: 0,
             ptm_hold: None,
             ptm_req_cyc: 0,
             ptm_valid: false,
@@ -409,6 +416,9 @@ impl RtileCore {
     /// One byte of the configuration space for a `hip_reconfig` address: `[31:21]` VF number, `[19:17]` PF number, `[16]` VF active, `[15:0]` offset
     /// (guide Tbl 69). A function that does not exist (a VF that is not enabled) reads 0.
     fn cfg_byte(&self, addr: u32) -> u8 {
+        if addr == PAR_STATUS_ADDR {
+            return self.par_status;
+        }
         let (vfa, pf, vf) = (addr >> 16 & 1 != 0, (addr >> 17 & 7) as u8, (addr >> 21) as u16);
         let off = addr & 0xffff;
         let word = match self.br.core().multi_fn() {
@@ -430,6 +440,7 @@ impl RtileCore {
     /// One `coreclkout_hip` edge.
     pub fn tick(&mut self, i: &RtileIn) -> RtileOut {
         self.cyc += 1;
+        self.par_status = i.par_status;
         let mut log: Vec<String> = Vec::new();
         let mut fatal: Option<String> = None;
         let mode = self.cfg.mode;

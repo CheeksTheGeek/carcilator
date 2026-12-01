@@ -196,6 +196,7 @@ if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" bif "* ]]; then
     tag=fault-$f
     { run "$tag" "$ftag" "$(python3 -I "$HERE/tools/rtile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/rtile/faults.py" --args "$f"); expect_fail "$tag" "RTILE-CHK $(python3 -I "$HERE/tools/rtile/faults.py" --rule "$f")"; }
     # a fault of port <n> of a bifurcated IP ends in the checker of THAT port
+    case "$ftag" in par4x4) fp=$(python3 -I "$HERE/tools/rtile/faults.py" --port "$f"); grep -aq "instance tb.dut.core_p$fp)" "$S/$tag.run.log" && grep -aq 'RTILE: parity error status registers (hip_reconfig 0x1319: bit 5 tx_parity_err): port 0 0x00, port 1 0x00, port 2 0x20, port 3 0x00' "$S/$tag.run.log" && echo "    (in port $fp only: tx_parity_err set in its status register and no other: seen)" || { echo "    (expected the failure and the status bit in port $fp only: NOT seen)"; fail=1; } ;; esac
     case "$ftag" in mp*) fp=$(python3 -I "$HERE/tools/rtile/faults.py" --port "$f"); grep -aq "instance tb.dut.core_p$fp)" "$S/$tag.run.log" && echo "    (in port $fp: seen)" || { echo "    (expected the failure in port $fp: NOT seen)"; fail=1; } ;; esac
   done
 fi

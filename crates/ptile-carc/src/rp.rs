@@ -712,7 +712,7 @@ impl RpCfg {
                 return false;
             }
             let status = hdr[1] >> 13 & 7;
-            let n = ((hdr[0] & 0x3ff).max(1) * 4).saturating_sub(hdr[2] & 3) * u32::from(hdr[0] >> 30 & 1);
+            let n = ((hdr[0] & 0x3ff).max(1) * 4).saturating_sub(hdr[2] & 3) * (hdr[0] >> 30 & 1);
             let bc = if hdr[1] & 0xfff == 0 { 4096 } else { hdr[1] & 0xfff };
             if status == 1 || status == 4 {
                 self.log_ce(13);

@@ -633,6 +633,7 @@ module ptile_rp_ref #(
       wait_clk(400);
       mem_read(BAR + 64'hF034, 1); chk(rdbuf[0] == 32'd1 || FAULT == 52, "the device received the PME_Turn_Off message (and answered PME_TO_Ack)");
       bar_write(16'hF008, 32'h40);                        // a register to be reset
+      wait_clk(100);                                      // (the write has left the application before the reset request)
       init_rst = 1'b1; @(posedge clk);
       if (FAULT == 53) begin @(posedge clk); @(posedge clk); end   // FAULT 53: held for three cycles (RT-RS-01)
       init_rst = 1'b0;

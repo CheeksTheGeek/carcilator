@@ -128,7 +128,7 @@ module rtile_rp_ref #(
     .hip_address(u_hip_address), .hip_read(u_hip_read), .hip_write(u_hip_write), .hip_writedata(u_hip_writedata),
     .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(u_hip_waitrequest),
     .irq_status(irq_status), .sys_atten(sys_atten), .sys_pwrfault(sys_pwrfault), .sys_cmdcpl(sys_cmdcpl), .sys_predet(sys_predet), .sys_mrl(sys_mrl), .sys_emi(sys_emi),
-    .pm_turnoff(pm_turnoff), .init_rst(init_rst)
+    .pm_turnoff(pm_turnoff), .init_rst(init_rst), .sys_mrlchg(), .sys_predchg(), .tx_cdts_limit(16'h0), .tx_cdts_idx(3'b0)
   );
 
   // ------------------------------------------------------------------ Hard IP reconfiguration: an Avalon-MM master around the root port's request tasks

@@ -39,6 +39,21 @@ def main():
             errs = check_ports.check(mp, mode)
             assert errs, f'{os.path.basename(cfg)}: mutation "{k}" was not caught'
             caught += 1
+    # mixed per-port roles are refused (the guide has the Port Mode as one parameter of the IP: R-tile 5.1, P-tile Tbl 10 / 5.1), and a role the mode does not have too
+    import json
+    cfg = json.load(open(os.path.join(HERE, 'samples', 'rtile_x8_rp.json')))
+    for k, v in (('port1_rtile_port_mode', 'endpoint'), ('port1_rtile_port_mode', 'root_port')):
+        c = dict(cfg)
+        c[k] = v if cfg.get('rtile_port_mode') != v else 'endpoint' if v == 'root_port' else 'root_port'
+        t = os.path.join(scratch, 'mixed_roles.json')
+        json.dump(c, open(t, 'w'))
+        try:
+            gen_shell.generate(t, os.path.join(scratch, 'mixed_roles.sv'))
+        except SystemExit as e:
+            assert 'Port Mode is one parameter' in str(e), e
+            caught += 1
+        else:
+            raise AssertionError(f'a mixed role {k} = {c[k]} was accepted')
     print(f'test_check_ports: {len(glob.glob(os.path.join(HERE, "samples", "*.json")))} samples pass, {caught} mutations caught')
 
 

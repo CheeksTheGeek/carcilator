@@ -1523,7 +1523,7 @@ impl Core {
                     if np {
                         let h = vec![
                             0x0a00_0000,
-                            u32::from(self.cpl_id()) << 16 | 1 << 13,
+                            u32::from(self.cpl_id()) << 16 | 1 << 13 | 4, // Byte Count 4: an Unsupported Request completion carries no data (PCIe Base 6.0 2.2.9.1)
                             u32::from(f.requester_id) << 16 | u32::from(f.tag & 0xff) << 8 | (f.address & 0x7f) as u32,
                         ];
                         self.ep.borrow_mut().tx.push_back(TxReq { hdr: h, payload: vec![], kind: TxKind::Cc });

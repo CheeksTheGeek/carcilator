@@ -172,7 +172,7 @@ def main():
     if par:
         L += ["  // Enable Parity Ports (guide 4.3.1.3 / 4.3.1.4): the application's TX parity is the XOR of every 32 bits of its buses (+RTILE_PAR_FAULT flips one header parity bit of the first TLP);",
               '  // the RX parity of the IP is checked against the same XOR whenever the segment carries data / a header / a prefix',
-              "  reg par_fault_done = 1'b0;"]
+              "  reg par_fault_done = 1'b0;", '  integer pfp;', '  initial if (!$value$plusargs("RTILE_PAR_FAULT_PORT=%d", pfp)) pfp = 0;']
         for k in range(nports):
             cls = P.BIF[mode][k]
             ndw = 4 if cls in ('x4', 'x4w') else 8
@@ -183,12 +183,12 @@ def main():
                 dpar = ', '.join(f'^{txd}[{32 * j + 31}:{32 * j}]' for j in reversed(range(ndw)))
                 hpar = ', '.join(f'^{txh}[{32 * j + 31}:{32 * j}]' for j in reversed(range(4)))
                 L.append(f'  assign {pn(f"p0_tx_st{s_}_data_par_i", k)} = {{{dpar}}};')
-                L.append(f'  assign {pn(f"p0_tx_st{s_}_hdr_par_i", k)} = {{{hpar}}} ^ ((!par_fault_done && $test$plusargs("RTILE_PAR_FAULT") && {pn(f"p0_tx_st{s_}_hvalid_i", k)}) ? 4\'d1 : 4\'d0);')
+                L.append(f'  assign {pn(f"p0_tx_st{s_}_hdr_par_i", k)} = {{{hpar}}} ^ ((pfp == {k} && !par_fault_done && $test$plusargs("RTILE_PAR_FAULT") && {pn(f"p0_tx_st{s_}_hvalid_i", k)}) ? 4\'d1 : 4\'d0);')
                 L.append(f'  assign {pn(f"p0_tx_st{s_}_prefix_par_i", k)} = ^{txp};')
                 rd = ', '.join(f'^{rxd}[{32 * j + 31}:{32 * j}]' for j in reversed(range(ndw)))
                 rh = ', '.join(f'^{rxh}[{32 * j + 31}:{32 * j}]' for j in reversed(range(4)))
                 L.append(f'  always @(posedge coreclkout_hip) begin')
-                L.append(f'    if ({pn(f"p0_tx_st{s_}_hvalid_i", k)} && $test$plusargs("RTILE_PAR_FAULT")) par_fault_done <= 1\'b1;')
+                L.append(f'    if ({pn(f"p0_tx_st{s_}_hvalid_i", k)} && pfp == {k} && $test$plusargs("RTILE_PAR_FAULT")) par_fault_done <= 1\'b1;')
                 L.append(f'    if ({rxd.replace("_data_o", "_dvalid_o")} === 1\'b1 && {pn(f"p0_rx_st{s_}_data_par_o", k)} !== {{{rd}}}) begin $display("PCIE4: FAIL (RX data parity port {k} segment {s_})"); $fatal(1); end')
                 L.append(f'    if ({rxd.replace("_data_o", "_hvalid_o")} === 1\'b1 && {pn(f"p0_rx_st{s_}_hdr_par_o", k)} !== {{{rh}}}) begin $display("PCIE4: FAIL (RX header parity port {k} segment {s_})"); $fatal(1); end')
                 L.append('  end')

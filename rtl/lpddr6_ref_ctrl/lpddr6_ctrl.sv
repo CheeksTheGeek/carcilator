@@ -611,7 +611,7 @@ module lpddr6_ctrl #(
     // PDE (after the stop of an oscillator: tOSCPD), CS rises after tCSPD; the exit is a CK sync NOP or a PDX-NT
     longint t_pde;
     if (!skip_pre) do_pre(0, 1);
-    nt = 0; for (int i = 0; i < 16; i++) T(bank_rdy_id[i], bank_rdy[i]); T(29, last_refab + P_TRFCAB);
+    nt = 0; for (int i = 0; i < 16; i++) T(bank_rdy_id[i], bank_rdy[i]); T(98, last_refab + P_TRFCAB);
     if (osc_stop_c != NONE) T(55, osc_stop_c + P_TOSCPD);
     gate(0);
     slot(1, 4'b0000, 4'b0010, 0, 0, 1);
@@ -655,7 +655,7 @@ module lpddr6_ctrl #(
   task automatic sr_stop_flow;
     longint sre; longint r0;
     do_pre(0, 1);
-    nt = 0; for (int i = 0; i < 16; i++) T(bank_rdy_id[i], bank_rdy[i]); T(29, last_refab + P_TRFCAB); gate(0);
+    nt = 0; for (int i = 0; i < 16; i++) T(bank_rdy_id[i], bank_rdy[i]); T(98, last_refab + P_TRFCAB); gate(0);
     slot(1, 4'b0000, 4'b0100, 0, 0, 1);
     sre = cyc; sre_c = sre;
     while (cyc < sre + K_SRECK - ((negv == 57 && !neg_done) ? 2 : 0)) des();
@@ -672,7 +672,7 @@ module lpddr6_ctrl #(
   task automatic pd_stop_flow;
     longint pde, r0, t_pde;
     do_pre(0, 1);
-    nt = 0; for (int i = 0; i < 16; i++) T(bank_rdy_id[i], bank_rdy[i]); T(29, last_refab + P_TRFCAB); gate(0);
+    nt = 0; for (int i = 0; i < 16; i++) T(bank_rdy_id[i], bank_rdy[i]); T(98, last_refab + P_TRFCAB); gate(0);
     repeat ((P_PDE_RD > P_PDE_WR ? P_PDE_RD : P_PDE_WR) / 2 + P_TMRWPD + 4) des();
     slot(1, 4'b0000, 4'b0010, 0, 0, 1);
     pde = cyc;

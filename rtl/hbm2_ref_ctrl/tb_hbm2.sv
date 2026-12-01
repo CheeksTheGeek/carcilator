@@ -17,11 +17,14 @@ module tb;
   parameter int INIT3_PS = 2000000;
   parameter int REF_EVERY = 0;
   parameter int MAXPS = 2000000000;
+  parameter int PORT = 0;                 // 1: the IEEE 1500 port is driven during tINIT3 (temperature, device id, soft lane repair read-back and the repaired lanes in use)
+  parameter int HP = 100000;              // WRCK half period (ps)
   parameter int TEMPC = 60;               // case temperature: 56..85 C is the nominal refresh interval (Table 38)
 
   wire ck_t, ck_c, cke, reset_n, rr, rc, aerr, cattrip, wso;
-  wire [6:0] r;
-  wire [8:0] c;
+  wire [6:0] r_l, r;                      // logical row bus (controller) / physical pins (after the lane repair)
+  wire [8:0] c_l, c;
+  wire rr_l, rc_l;
   wire [127:0] dq, dq_o;
   wire [15:0] dm, dbi, dm_o, dbi_o, byte_oe;
   wire [3:0] par, wdqs_t, wdqs_c, derr, rdqs_t, rdqs_c;
@@ -30,7 +33,74 @@ module tb;
   wire done;
   wire [31:0] n_chk, n_mism, n_wr, n_rd, n_ref, n_refsb, n_pd, n_sr, n_mrs, n_act, n_conf;
 
-  generate for (genvar k = 0; k < 16; k++) begin : g_drv
+  // ---- lane repair (JESD235D 6.8, Tables 39 / 40 / 43): the repair registers written through SOFT_LANE_REPAIR, and the pin mapping of the row bus, the column bus and DWORD0 byte 0 (the broken physical
+  // lane is driven high, never listened to; the lanes from it on shift one position towards the redundant pin). No repair (F) = the pins as they are.
+  logic [3:0] rep_ra = 4'hf, rep_ca = 4'hf, rep_b0 = 4'hf;
+  function automatic int shf(input int j, input int b); shf = (b >= 0 && j >= b) ? j + 1 : j; endfunction
+  function automatic int rowl2p(input int j); rowl2p = (j == 0) ? 6 : j - 1; endfunction
+  function automatic int rowp2p(input int ph); rowp2p = (ph == 0) ? 6 : (ph == 7) ? 7 : ph - 1; endfunction
+  function automatic int rowb(input logic [3:0] cd); rowb = (cd <= 5) ? int'(cd) + 1 : (cd == 6) ? 0 : -1; endfunction
+  function automatic logic [7:0] rowmap(input logic [6:0] rl, input logic rrl, input logic [3:0] cd);
+    logic [7:0] pv; int b;
+    b = rowb(cd);
+    pv = {rrl, rl};
+    if (b >= 0) begin
+      pv = 8'h00;
+      for (int j = 0; j < 7; j++) pv[rowp2p(shf(j, b))] = rl[rowl2p(j)];
+      pv[rowp2p(b)] = 1'b1;
+    end
+    rowmap = pv;
+  endfunction
+  function automatic int coll2p(input int j); coll2p = (j == 0) ? 8 : j - 1; endfunction
+  function automatic int colp2p(input int ph); colp2p = (ph == 0) ? 8 : (ph == 9) ? 9 : ph - 1; endfunction
+  function automatic int colb(input logic [3:0] cd); colb = (cd <= 7) ? int'(cd) + 1 : (cd == 8) ? 0 : -1; endfunction
+  function automatic logic [9:0] colmap(input logic [8:0] cl, input logic rcl, input logic [3:0] cd);
+    logic [9:0] pv; int b;
+    b = colb(cd);
+    pv = {rcl, cl};
+    if (b >= 0) begin
+      pv = 10'h000;
+      for (int j = 0; j < 9; j++) pv[colp2p(shf(j, b))] = cl[coll2p(j)];
+      pv[colp2p(b)] = 1'b1;
+    end
+    colmap = pv;
+  endfunction
+  // byte 0: logical {DBI, DQ7..DQ0, DM} <-> physical pins {DBI, DQ7..DQ0, DM}; the code of the byte (1-8 = DQ0-DQ7 broken) is a mode 1 repair: logical DBI is lost
+  function automatic logic [9:0] bytemap(input logic [9:0] lv, input logic [3:0] cd);
+    logic [10:0] pv; int b;
+    b = (cd >= 1 && cd <= 8) ? int'(cd) : -1;
+    pv = {1'b0, lv};
+    if (b >= 0) begin
+      pv = 11'h000;
+      for (int j = 0; j < 9; j++) pv[shf(j, b)] = lv[j];
+      pv[b] = 1'b1;
+    end
+    bytemap = pv[9:0];
+  endfunction
+  function automatic logic [9:0] bytelog(input logic [9:0] pv, input logic [3:0] cd);
+    logic [9:0] lv; int b;
+    b = (cd >= 1 && cd <= 8) ? int'(cd) : -1;
+    lv = pv;
+    if (b >= 0) begin
+      lv = 10'h000;
+      for (int j = 0; j < 9; j++) lv[j] = pv[shf(j, b)];
+    end
+    bytelog = lv;
+  endfunction
+  wire [7:0] rpv = rowmap(r_l, rr_l, rep_ra);
+  wire [9:0] cpv = colmap(c_l, rc_l, rep_ca);
+  assign r = rpv[6:0];
+  assign rr = rpv[7];
+  assign c = cpv[8:0];
+  assign rc = cpv[9];
+  wire [9:0] hp0 = bytemap({dbi_o[0], dq_o[7:0], dm_o[0]}, rep_b0);
+  assign dm[0] = byte_oe[0] ? hp0[0] : 1'bz;
+  assign dq[7:0] = byte_oe[0] ? hp0[8:1] : 8'bz;
+  assign dbi[0] = byte_oe[0] ? hp0[9] : 1'bz;
+  wire [9:0] lg0 = bytelog({dbi[0], dq[7:0], dm[0]}, rep_b0);
+  wire [127:0] dq_ctl = {dq[127:8], lg0[8:1]};
+  wire [15:0] dbi_ctl = {dbi[15:1], lg0[9]};
+  generate for (genvar k = 1; k < 16; k++) begin : g_drv
     assign dq[8 * k +: 8] = byte_oe[k] ? dq_o[8 * k +: 8] : 8'bz;
     assign dm[k] = byte_oe[k] ? dm_o[k] : 1'bz;
     assign dbi[k] = byte_oe[k] ? dbi_o[k] : 1'bz;
@@ -38,8 +108,8 @@ module tb;
 
   hbm2_ref_ctrl #(.NTXN(NTXN), .SEED(SEED), .NEG(NEG), .RESET_PS(RESET_PS), .INIT3_PS(INIT3_PS), .REF_EVERY(REF_EVERY),
                   .PD_EVERY(PD_EVERY), .SR_EVERY(SR_EVERY), .MRS_EVERY(MRS_EVERY)) ctrl (
-    .ck_t(ck_t), .ck_c(ck_c), .cke(cke), .reset_n(reset_n), .r(r), .c(c), .rr(rr), .rc(rc),
-    .dq_o(dq_o), .byte_oe(byte_oe), .dm_o(dm_o), .dbi_o(dbi_o), .wdqs_t(wdqs_t), .wdqs_c(wdqs_c), .dq_i(dq), .dbi_i(dbi),
+    .ck_t(ck_t), .ck_c(ck_c), .cke(cke), .reset_n(reset_n), .r(r_l), .c(c_l), .rr(rr_l), .rc(rc_l),
+    .dq_o(dq_o), .byte_oe(byte_oe), .dm_o(dm_o), .dbi_o(dbi_o), .wdqs_t(wdqs_t), .wdqs_c(wdqs_c), .dq_i(dq_ctl), .dbi_i(dbi_ctl),
     .done(done), .n_chk(n_chk), .n_mism(n_mism), .n_wr(n_wr), .n_rd(n_rd), .n_ref(n_ref), .n_refsb(n_refsb), .n_pd(n_pd),
     .n_sr(n_sr), .n_mrs(n_mrs), .n_act(n_act), .n_conf(n_conf));
 
@@ -47,7 +117,86 @@ module tb;
     .CK_t(ck_t), .CK_c(ck_c), .CKE(cke), .RESET_n(reset_n), .R(r), .C(c), .RR(rr), .RC(rc),
     .DQ(dq), .DM(dm), .DBI(dbi), .PAR(par), .RD(rd), .WDQS_t(wdqs_t), .WDQS_c(wdqs_c), .RDQS_t(rdqs_t), .RDQS_c(rdqs_c),
     .AERR(aerr), .DERR(derr), .TEMP(temp), .CATTRIP(cattrip),
-    .WRCK(1'b0), .WRST_n(1'b0), .WSI(1'b0), .SelectWIR(1'b0), .ShiftWR(1'b0), .CaptureWR(1'b0), .UpdateWR(1'b0), .WSO(wso), .TEMP_C(8'(TEMPC)));
+    .WRCK(wrck), .WRST_n(wrst_n), .WSI(wsi), .SelectWIR(sel_wir), .ShiftWR(shf_wr), .CaptureWR(cap_wr), .UpdateWR(upd_wr), .WSO(wso), .TEMP_C(8'(TEMPC)));
+
+  // ---- the IEEE 1500 port driver (JESD235D 13.2): WIR = {channel select [11:8], instruction [7:0]}, LSB first; capture / shift on the WRCK rising edge, update on the falling edge
+  logic wrck = 0, wrst_n = 0, wsi = 0, sel_wir = 0, cap_wr = 0, shf_wr = 0, upd_wr = 0;
+  int n_port = 0, n_port_err = 0, negp = 0;
+  logic [127:0] rvv, rv2;
+  task automatic wcycle(input bit sel, input bit cap, input bit sh, input bit upd, input bit wsiv, input int hi_ps, input int lo_ps, output logic wsov);
+    sel_wir = sel; cap_wr = cap; shf_wr = sh; wsi = wsiv;
+    #(lo_ps);
+    wrck = 1;
+    #(hi_ps / 2); upd_wr = upd; #(hi_ps - hi_ps / 2);
+    wrck = 0;
+    #1000; wsov = wso; upd_wr = 0; cap_wr = 0; shf_wr = 0;
+  endtask
+  task automatic cyc(input bit sel, input bit cap, input bit sh, input bit upd, input bit wsiv, output logic wsov);
+    wcycle(sel, cap, sh, upd, wsiv, HP, HP - 1000, wsov);
+  endtask
+  task automatic wir_load(input logic [11:0] v);
+    logic d;
+    for (int i = 0; i < 12; i++) cyc(1, 0, 1, 0, v[i], d);
+    cyc(1, 0, 0, 1, 0, d);
+  endtask
+  // capture, shift `len` bits through (reading rv, writing wv), update
+  task automatic wdr_xfer(input int len, input logic [127:0] wv, input bit cap, input bit upd, output logic [127:0] rv);
+    logic d, o;
+    rv = '0;
+    if (cap) begin cyc(0, 1, 0, 0, 0, o); rv[0] = o; end
+    for (int k = 1; k <= len; k++) begin cyc(0, 0, 1, 0, wv[k - 1], o); if (cap && k < len) rv[k] = o; end
+    if (upd) cyc(0, 0, 0, 1, 0, d);
+  endtask
+  task automatic pchk(input bit ok, input int tag);
+    n_port = n_port + 1;
+    if (!ok) begin n_port_err = n_port_err + 1; $display("HBM2 PORT CHECK FAILED: %0d at %0t (rv %h)", tag, $time, rvv); end
+  endtask
+  localparam logic [71:0] REP_NONE = 72'hffffffffffffffffff;
+  // DWORD0 byte 0 = 4 (DQ3 broken), AWORD_RA = 2 (R2), AWORD_CA = 3 (C3), everything else F (Table 103: DWORD3 [71:56], DWORD2 [55:40], RA [39:36], CA [35:32], DWORD1 [31:16], DWORD0 [15:0])
+  localparam logic [71:0] REP_SET = {16'hffff, 16'hffff, 4'h2, 4'h3, 16'hffff, 16'hfff4};
+  initial begin
+    logic d;
+    if (PORT != 0) begin
+      void'($value$plusargs("NEG=%d", negp));
+      wait (reset_n == 1);
+      #2000000;
+      wrst_n = 1;
+      if (negp == 204) begin #200000; wrst_n = 0; #90000; wrst_n = 1; end     // WRST_n low 90 ns (tWRSTL 100 ns)
+      if (negp == 205) begin #30000; end else #300000;                       // the first WRCK edge 50 ns after WRST_n high (tWINIT1 60 ns)
+      // temperature: global instruction, all channels
+      cyc(1, 0, 0, 0, 0, d);                                                 // a first WRCK cycle (the port rules compare with the previous edges)
+      if (negp == 201) begin wcycle(1, 0, 0, 0, 0, 9500, 11000, d); wcycle(1, 0, 0, 0, 0, 9500, 8500, d); end   // the rise-to-rise time of the second is 19 ns (tCKTP 20 ns); high and low stay 9.5 ns
+      if (negp == 202) wcycle(1, 0, 0, 0, 0, 8000, 11000, d);                // WRCK high 8 ns (tCKTPH 9 ns), period 20 ns
+      if (negp == 203) wcycle(1, 0, 0, 0, 0, 12000, 7000, d);                // WRCK low 8 ns (tCKTPL 9 ns)
+      wir_load({4'hf, 8'h0f});
+      if (negp == 207) begin cyc(0, 1, 1, 0, 0, d); end                      // CaptureWR and ShiftWR together
+      wdr_xfer(8, 0, 1, 0, rvv);
+      pchk(rvv[6:0] == 7'(TEMPC), 1);
+      // device id twice: stable, not all zero / all one
+      wir_load({4'hf, 8'h0e});
+      wdr_xfer(82, 0, 1, 0, rvv); rv2 = rvv;
+      wdr_xfer(82, 0, 1, 0, rvv);
+      pchk(rvv == rv2 && rvv[81:0] != 82'h0 && rvv[81:0] != {82{1'b1}}, 2);
+      // soft lane repair: the shadow register reads all F, the new vector is written, read back
+      wir_load({4'hf, 8'h12});
+      wdr_xfer(72, 0, 1, 0, rvv);
+      pchk(rvv[71:0] == REP_NONE, 3);
+      wdr_xfer(72, 128'(REP_SET), 1, 1, rvv);
+      rep_ra = 4'h2; rep_ca = 4'h3; rep_b0 = 4'h4;
+      if (negp != 206) begin
+        wdr_xfer(72, 0, 1, 0, rvv);
+        pchk(rvv[71:0] == REP_SET, 4);
+      end else n_port = n_port + 1;                                          // NEG 206: the next instruction right after the update (tSLREP 1 us defined here)
+      if (negp != 206) #1100000;
+      wir_load({4'hf, 8'h00});
+      wdr_xfer(1, 0, 0, 0, rvv);
+      wir_load({4'hf, 8'h12});
+      wdr_xfer(72, 0, 1, 0, rvv);
+      pchk(rvv[71:0] == REP_SET, 5);
+      #1100000;
+      wir_load({4'hf, 8'h00});
+    end
+  end
 
   int n_aerr = 0, n_derr = 0;
   always @(posedge aerr) n_aerr = n_aerr + 1;
@@ -56,9 +205,9 @@ module tb;
   initial begin
     wait (done == 1);
     #1000;
-    if (n_mism == 0 && n_conf == 0)
-      $display("HBM2: PASS (%0d bytes checked, %0d writes, %0d reads, %0d ACT, %0d REF, %0d REFSB, %0d power-downs, %0d self refreshes, %0d MRS)",
-               n_chk, n_wr, n_rd, n_act, n_ref, n_refsb, n_pd, n_sr, n_mrs);
+    if (n_mism == 0 && n_conf == 0 && n_port_err == 0 && (PORT == 0 || n_port == 5))
+      $display("HBM2: PASS (%0d port checks, %0d bytes checked, %0d writes, %0d reads, %0d ACT, %0d REF, %0d REFSB, %0d power-downs, %0d self refreshes, %0d MRS)",
+               n_port, n_chk, n_wr, n_rd, n_act, n_ref, n_refsb, n_pd, n_sr, n_mrs);
     else
       $display("HBM2: FAIL (%0d mismatches, %0d placement conflicts, %0d bytes checked)", n_mism, n_conf, n_chk);
     $display("HBM2 PINS: AERR pulses %0d DERR pulses %0d", n_aerr, n_derr);

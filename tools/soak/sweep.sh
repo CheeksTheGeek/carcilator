@@ -100,6 +100,20 @@ CFG
     done ;;
   gddr7)
     for m in 16:143 12:167 8:200 32:250; do add "d${m%%:*}_w${m##*:}" "${m%%:*} ${m##*:} DIR -G PD_EVERY=250 -G SR_EVERY=400" "d${m%%:*}_w${m##*:}|+NTXN=1500"; done ;;
+  hbm2)
+    # as tools/hbm2/run_all.sh: name, grade, build arguments (default model override -o tRC=56000)
+    C="-G NTXN=1500 -G PD_EVERY=7 -G SR_EVERY=41 -G MRS_EVERY=9"
+    add pc20 "20 DIR -m pc -o tRC=56000 $C"
+    add pc16 "16 DIR -m pc -o tRC=56000 $C"
+    add pc24 "24 DIR -m pc -o tRC=56000 $C"
+    add pc28_8gb "28 DIR -m pc -O 4 -o tRC=56000 $C"
+    add pc32 "32 DIR -m pc -o tRC=56000 $C"
+    add pc36 "36 DIR -m pc -o tRC=56000 $C"
+    add pc20_capar "20 DIR -m pc -f '--capar' -o tRC=56000 $C"
+    add lg16 "16 DIR -m legacy -o tRC=56000 $C"
+    add lg10 "10 DIR -m legacy -f '--nobg --bl 4' -o tRC=56000 $C"
+    add pc20_faw "20 DIR -m pc -o 'tRC=56000;tRRDS=2000;tRRDL=3000' $C"
+    add pc20_port "20 DIR -m pc -f '--dbi-w 0 --dbi-r 0' -G PORT=1 -G HP=12000 -G INIT3_PS=120000000 -o tRC=56000 $C" ;;
   hbm3)
     C="-G NTXN=1500 -G PD_EVERY=7 -G SR_EVERY=11 -G MRS_EVERY=9"
     for r in 48 52 56 60 64 68 72 76 80; do add "r$r" "$r DIR $C"; done

@@ -754,7 +754,7 @@ name = "tCKTP"
 group = "ieee1500"
 provenance = "cited"
 cite = "JESD235D §13.2.5 Table 105 (WRCK period >= 20 ns)"
-neg = 0
+neg = 201
 
 [[rule]]
 id = "tCKTPH"
@@ -762,7 +762,7 @@ name = "tCKTPH"
 group = "ieee1500"
 provenance = "cited"
 cite = "JESD235D §13.2.5 Table 105 (WRCK high >= 0.45 tCKTP)"
-neg = 0
+neg = 202
 
 [[rule]]
 id = "tCKTPL"
@@ -770,7 +770,7 @@ name = "tCKTPL"
 group = "ieee1500"
 provenance = "cited"
 cite = "JESD235D §13.2.5 Table 105 (WRCK low >= 0.45 tCKTP)"
-neg = 0
+neg = 203
 
 [[rule]]
 id = "tWRSTL"
@@ -778,7 +778,7 @@ name = "tWRSTL"
 group = "ieee1500"
 provenance = "cited"
 cite = "JESD235D §13.2.5 Table 105 (WRST_n LOW >= 100 ns)"
-neg = 0
+neg = 204
 
 [[rule]]
 id = "tWINIT1"
@@ -786,7 +786,7 @@ name = "tWINIT1"
 group = "ieee1500"
 provenance = "cited"
 cite = "JESD235D §13.2.5 Table 105 (port operation >= 3 tCKTP after WRST_n deassertion)"
-neg = 0
+neg = 205
 
 [[rule]]
 id = "tRES"
@@ -818,7 +818,7 @@ name = "tSLREP"
 group = "ieee1500"
 provenance = "defined-here"
 cite = "JESD235D §13.2.5 Table 105 note 17 (blank value)"
-neg = 0
+neg = 206
 
 [[rule]]
 id = "wsp_protocol"
@@ -826,7 +826,7 @@ name = "WSP(protocol)"
 group = "ieee1500"
 provenance = "cited"
 cite = "JESD235D §13.2.1 Fig 95 (SelectWIR stable; capture/shift/update strobes not simultaneous); §13.2.2.1 (reserved WIR channel codes)"
-neg = 0
+neg = 207
 
 [[rule]]
 id = "ca_parity_error"

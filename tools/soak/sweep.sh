@@ -7,7 +7,8 @@
 # Usage: tools/soak/sweep.sh <family> <scratch dir> <seeds> [extra plusargs ...]
 #   family: ddr3 ddr4 ddr5 lpddr4 lpddr6 gddr6 gddr7 hbm3
 #   seeds : N (seeds 1..N), A-B (inclusive range) or a comma list (7,11,13)
-#   extra plusargs are appended to every run (e.g. +NTXN=100000 for a long soak)
+#   extra plusargs go to every run BEFORE the configuration's own plusargs (the first occurrence of a plusarg wins, so +NTXN=100000 for a long soak
+#   overrides a configuration's +NTXN=1500)
 # Output: one line per failing run (config, seed, log path), then `<FAM> SWEEP <config>: <pass>/<total> PASS` per config and overall. Exit status 1 on any failure.
 # Env: JOBS (parallel runs, default 28), RUN_TIMEOUT (s per run, default 1800), ONLY (extended regex: only configurations whose name matches),
 #      BUILD_ONLY=1 (build and stop), CPUS (default 1-15,17-31), CARC / CARC_SRC (Carcilator binary and source tree), SWEEP_TARGET_PREFIX (default
@@ -122,7 +123,7 @@ run_one() {
   IFS='|' read -r name d s args <<< "$line"
   log=$R/$name.seed$s.log
   # shellcheck disable=SC2086
-  timeout "$RUN_TIMEOUT" taskset -c "$CPUS" "$S/$d/obj/Vtb" $args $EXTRA +SEED=$s > "$log" 2>&1
+  timeout "$RUN_TIMEOUT" taskset -c "$CPUS" "$S/$d/obj/Vtb" $EXTRA $args +SEED=$s > "$log" 2>&1
   rc=$?
   pass=$(grep -m1 "^$FU: PASS" "$log"); viol=$(grep -m1 "^$FU VIOLATIONS:" "$log")
   det=$(grep -m1 "^$FU DEVICE-DETECTED:" "$log" | sed "s/^$FU DEVICE-DETECTED: //")

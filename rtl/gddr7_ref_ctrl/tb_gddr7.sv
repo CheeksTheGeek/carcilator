@@ -56,6 +56,7 @@ module tb;
 
   // ------------------------------------------------------------------------------------------------------------------ clocking
   int tw = 1000;                 // WCK period in use (ps)
+  int ntxn_i = NTXN;             // +NTXN=<n> overrides (declared here: the WCK watchdog below uses it)
   int n = 0;                     // WCK cycles issued (rising edge of cycle n is half cycle 2n)
   int cyc_no = 0;                // next CK4 frame
   localparam int RING = 2048;
@@ -99,7 +100,8 @@ module tb;
     log_h[(hr + 1) % RING] = hr + 1; log_v[(hr + 1) % RING] = {DQE_LV, DQ_LV}; err_v[(hr + 1) % RING] = ERR_LV;
     #(tw - 3 * q - tw / 8);
     n++;
-    if (n > MAXCYC) begin $display("GDDR7: FAIL watchdog"); $finish; end
+    // the limit scales with a longer +NTXN run (ntxn_i is NTXN until the main block has read the plusarg)
+    if (n > longint'(MAXCYC) * ((ntxn_i > NTXN) ? ntxn_i / NTXN + 1 : 1)) begin $display("GDDR7: FAIL watchdog"); $finish; end
   endtask
 
   task automatic plan_set(input int h, input logic [21:0] v, input logic [10:0] e);
@@ -429,7 +431,6 @@ module tb;
 
   // ------------------------------------------------------------------------------------------------------------------ limit sequences
   int neg_i = NEG;
-  int ntxn_i = NTXN;
   function automatic int d_of(input int id);
     return (neg_i == id) ? -1 : 0;
   endfunction

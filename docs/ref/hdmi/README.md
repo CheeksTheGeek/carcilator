@@ -238,8 +238,8 @@ a START / repeated START as an address (regression test `read_data_that_looks_li
 Changes of this revision: the stream starts at the VSYNC line of a blanking-only frame before frame 0 (so the General Control packet with the colour depth precedes the first video period; before, frame 0 of a deep colour
 stream was unpacked with 24 bit packing); the CEC RTL follower answers a spurious pulse (a falling edge less than 2.05 ms after the previous one inside a frame) with an error notification of 3.6 ms (CEC 7.4), `+CEC_GLITCH=1`
 injects such a spike in the first frame the TV initiates and `+CECSRC_FAULT=15` makes the notification 4.2 ms long: that run is `CEC-T3` (the spike itself, a bit period violation, as in the unit test) plus `CEC-T7`.
-Gap: the clean glitch run (`+CEC_GLITCH=1` without the fault) does not close under the reference script (the TV model and the RTL scripts disagree after the error notification: CEC-F2, F4, S1, T1, T2 appear besides T3), so it is not
-in `run_all.sh`; the error notification itself is exercised by the T7 run.
+The spike is placed after data bit 3 of the TV's first header (the next bit is a 1): the TV's sample of it sees the error notification low (a collision) and retransmits, so the clean glitch run (`+CEC_GLITCH=1`) completes the script
+and reports exactly `CEC-T3`. (Placed before a 0 bit the initiator cannot notice the notification before the acknowledge; the protocol model then carries on.)
 
 ## 11. Mutation of the checkers (`tools/hdmi/mutate.sh`)
 

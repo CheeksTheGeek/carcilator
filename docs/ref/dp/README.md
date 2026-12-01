@@ -210,4 +210,19 @@ the Audio_Stream HB3 channel count versus the INFOFRAME, ACM / ISRC sequencing r
   and each is caught by exactly its own rule: `+DP_SINKFAULT=1` DP-D1 (the write is acknowledged), `=2` DP-X8 (NACK of the unsupported read), `=10` DP-X5 (reserved reply command), `=11` DP-X7 (a read ACK longer than requested).
 * **Lane-count reduction** in the 8b/10b flow of `dp_src` (DP2 3.5.1.2.2.1, 3.5.1.2.3): a clock recovery failure at RBR halves the lane count and raises the rate again; a channel equalization failure halves the lane count at the
   same rate, only a failure with one lane lowers the rate. Configs `lr` (equalization works up to 2 lanes: 4 -> 2) and `lr1` (clock recovery fails above RBR, equalization only with one lane: 4 lanes at HBR -> RBR -> 2 -> 1).
-  These runs are training-only (`FRAMES = 0` of `dp_sink`: the run ends once a training succeeded and 40 Idle Pattern sequences followed): the video generator of the source has the lane count of its build.
+  With `FRAMES = 0` the `dp_sink` run ends 150000 symbol cycles after the first successful training (the video of the 4-lane build keeps running on all four lanes; the DPCD lane count is the reduced one).
+* **SDP** (`SDP = 1`, 4 lanes, config `sdp`): the source sends an Audio INFOFRAME SDP v1.2 (`sdps::e2e_sdp`) per frame in the blanking line after the MSA line, with the RS(15,13) parity of Figure 2-42 (lane `l` carries
+  payload bytes 16 g + 4 l .. +3 and their parity byte); `LinkRx` decodes the rows into an `Sdp` and the checker applies DP-S1 / DP-S2 / DP-Q1; the PASS line counts `sdp_ok`. `+FAULT=28` (header parity) is DP-S1, `+FAULT=29` (payload parity) DP-S2.
+* **MST** (`MST = 1`, config `mst`): after training the source writes MSTM_CTRL, sends two ALLOCATE_PAYLOAD sideband messages (LCT 1, CRC-4 / CRC-8, 9 bytes) to DOWN_REQ and reads the replies (DOWN_REP, ESI DOWN_REP_MSG_RDY), writes the
+  VC payload ID table (VC 1: 20 slots, VC 2: 10 slots), polls "table updated", requests the ACT, which the generator places at an allowed MTPH position, and polls "ACT handled". The MTP time slot stream (SR every 1024 MTPs, ACT
+  C0 C1 C1 C0, payload bytes `mst::stream_byte`) is on lane 0 with the `mst_mtp` marker; the sink (`dp-carc`) feeds `MstChk`, `sideband` and `alloc` of the checker, serves the table registers and the replies (`sink.rs mst_write`),
+  sets ACT handled when it sees the ACT and verifies every allocated slot; PASS = 300 verified MTPs. `+FAULT=36` (ACT C0 C1 C0 C0) DP-T3, `=38` (gap in the table) DP-T6, `=39` (bad CRC-8) DP-T9, `=40` (21 slots for PBN 400) DP-T11.
+
+## 18. 128b/132b video mapping (`crates/dp/src/v128.rs`; DP2 2.7)
+
+A Rust model (encoder + checker, no SV): the Link Layer frame (LLCP of Table 2-148 + 1024 MTPs of 64 link symbol cycles), one stream with `slots` allocated cycles per MTP (zero data link symbols elsewhere, Active Video Fill in an idle allocated
+slot: defined here), 8 bpc RGB pixels packed four bytes per lane per 32-bit symbol (Figure 2-107), BE / BS control symbols, the VB-ID symbol (Figure 2-110), the MSA packet (Figure 2-109; the data symbol geometry is **defined here**, the
+extraction of the figure is scrambled), SDPs with zero RS(15,13) parity positions (Figure 2-111) and the Audio_TimeStamp AFREQ SDP (Figure 2-112); VFREQ / AFREQ within 1 %. Rules DP-V1 .. DP-V6, negatives via `v128::Fault`,
+tests in `tests/v128.rs`. Gaps: no E2E under Carcilator (the SV source has no 128b/132b video generator), multi-stream allocation / ECF / LVP content, PHY layer scrambling and FEC of the video symbols (c128.rs and fec.rs model those layers separately), pixel formats other than 8 bpc RGB.
+
+## 15. E2E additions (this section is extended per item)

@@ -41,7 +41,7 @@ pub fn run(x2: bool, mask: u8, assoc: bool, dev_fault: Fault) -> Run {
             run_d = 0;
             return it;
         }
-        let start = run_d % 16 == 0;
+        let start = run_d.is_multiple_of(16);
         run_d += 1;
         if a2.get() && h2.get().is_none() && start {
             h2.set(Some(t));

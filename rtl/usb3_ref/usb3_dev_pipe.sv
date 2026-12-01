@@ -90,6 +90,9 @@ module usb3_dev_pipe #(
   parameter integer X2       = 0,          // with NEG: the highest PHY capability is dual-lane (Table 7-13 b6): with CAP2 0 Gen 1x2
   parameter integer LOOP_LATE = 0,        // a loopback slave stays in Polling.Idle this many cycles longer before Loopback.Active (the race of README 7.16)
   parameter integer ISO_PKTS = 2,          // data packets per isochronous IN service interval (8.12.6.1: more than two take several ACK TPs; the last packet is 40 bytes, the others 1024)
+  parameter integer LDM      = 0,          // PTM (README 7.36): the device is the LDM Requester, LDM_MAX TS Requests LDM_GAP cycles apart once configured (8.4.8.3)
+  parameter integer LDM_GAP  = 3000,
+  parameter integer LDM_MAX  = 3,
   parameter integer FB       = 0           // with NEG: a Polling.Active / Configuration / Idle timeout of a Gen 2x2 port goes to Polling.PortMatch with the next capability of Table 7-15 (Gen 2x1)
 ) (
   input  logic        pclk,
@@ -227,6 +230,8 @@ module usb3_dev_pipe #(
   logic   plain_mode;                              // NEG: the partner is a SuperSpeed port (no SCD seen): ordinary Polling.LFPS bursts, then Polling.RxEQ at Gen 1 (7.5.4.3.2)
   integer plain_tx, neg_rxb, n_fallbacks;          // ordinary bursts sent, LFPS bursts received since Polling.LFPS began, SuperSpeed fallbacks taken (reported once)
   integer fault_poll_done;
+  integer fb_lvl, ldm_n, ldm_next;                 // fallback level taken (Table 7-15: 0 Gen 2x2, 1 Gen 2x1, 2 Gen 1x2, 3 Gen 1x1), LDM requests sent, cycle of the next one
+  logic [1:0] ldm_seq;
   integer remote_credit, local_free, hp_fail;      // credit class 0 (Gen 1: the only class; Gen 2: Type 1)
   integer remote_credit1, local_free1;             // Gen 2: Type 2 (asynchronous data packets)
   logic [2:0] tx_cred_idx, rx_cred_idx, tx_cred_idx1, rx_cred_idx1;
@@ -2237,6 +2242,24 @@ module usb3_dev_pipe #(
 
 
   // ---- SuperSpeedPlus capability negotiation (USB 3.2 6.9.4, 6.9.5, 7.5.4.3..7.5.4.6; the same constants as crates/usb3/src/neg.rs at the 2000 ps pitch) ----
+  // Table 7-15: the next PHY capability after a failed training, Gen 2x2 -> Gen 2x1 -> Gen 1x2 -> Gen 1x1; the port goes to Polling.PortMatch (lane 1 stays in P0, the lane count
+  // below two is the Configuration Lane alone)
+  task automatic do_fallback();
+    begin
+      fb_lvl = fb_lvl + 1;
+      neg_init();
+      case (fb_lvl)
+        1: begin cap_g2 = 1'b1; cap_x2 = 1'b0; end
+        2: begin cap_g2 = 1'b0; cap_x2 = 1'b1; end
+        default: begin cap_g2 = 1'b0; cap_x2 = 1'b0; end
+      endcase
+      ng = 2; end_scd_due = 0;
+      x2_on = 0; x2_rx_reset();
+      n_fallbacks = n_fallbacks + 1;
+      go_state(S_PNEG);
+    end
+  endtask
+
   task automatic neg_init();
     begin
       sg_h = 0; sg_t = 0; sg_cnt = 0; sg_left = 0; sg_cur_on = 0;
@@ -2501,7 +2524,7 @@ module usb3_dev_pipe #(
     ev_hp = 0; ev_lc = 0; ev_dpp = 0; rx_dpp_end_ok = 0; ts_seen_any = 0; ts_consec = 0; first_seen = 0; after_first = 0; idle_consec = 0;
     lf_ph = 0; lf_tx_n = 0; lf_rx_n = 0; lf_rx_len = 0; lf_sent_at_first = 0; lf_rx_prev = 0; tseq_n = 0; ux_exit_len = 0; ux_t = 0; lfps_now = 0;
     ever_poll_ok = 0; comp_ping = 0; o_toz = 0; to_hit = 0; fault44_done = 0; comp_idx = 0; comp_n = 0; comp_sc = 0; comp_per = 0; comp_rc = 0; comp_nxt = 0; to_ph = 0; n_timeouts = 0; tx_ones_zeros = 1'b0; l_lock2b = 0; l_txei1 = 1; l_ctl1 = 0; l_blk_n1 = 0; lau_at = 0; lau_ux = 0; fault75_done = 0;
-    tx_seq = 0; rx_seq = 0; nb_inflight = 0; nb_left = 0; nb_ack = 0; nb_started = 0; plain_mode = 0; plain_tx = 0; neg_rxb = 0; n_fallbacks = 0; fault_poll_done = 0; out_seq = 0; out_valid = 0; out_has_dpp = 0; out_resent = 0; out_taken = 0; need_tx = 0; dpp_follow = 0; tx_pend = 0;
+    tx_seq = 0; rx_seq = 0; nb_inflight = 0; nb_left = 0; nb_ack = 0; nb_started = 0; plain_mode = 0; plain_tx = 0; neg_rxb = 0; n_fallbacks = 0; fault_poll_done = 0; fb_lvl = 0; ldm_n = 0; ldm_next = 0; ldm_seq = 0; out_seq = 0; out_valid = 0; out_has_dpp = 0; out_resent = 0; out_taken = 0; need_tx = 0; dpp_follow = 0; tx_pend = 0;
     ncred = 4; remote_credit = 0; local_free = 4; hp_fail = 0; tx_cred_idx = 0; rx_cred_idx = 0; got_adv = 0; got_cred = 0; rx_bad = 0; want_rec = 0;
     rx_act_t = 0; last_tx_t = 0; pend_t = 0; pm_state = 0; pm_ux = 0; pm_t = 0; lc_info = 0; lcw_w = 0; q_rd = 0; q_wr = 0; q_n = 0; p_i = 0;
     out_dw0 = 0; out_dw1 = 0; out_dw2 = 0; lc_lo = 0; lc_hi = 0; ts_last_lf = 0; ts_last_two = 0; rx_dpp_n = 0;
@@ -2592,7 +2615,8 @@ module usb3_dev_pipe #(
         st = S_COMP; t_st = cyc; comp_idx = 0; comp_n = 0; comp_sc = 0; comp_per = 0; comp_rc = 0; comp_ping = 0; t_lfsr = 16'hffff; sg_h = 0; sg_t = 0; sg_cnt = 0; sg_left = 0;
       end else begin
         // Table 7-15: a Gen 2x2 port that fails its training (Polling.Active / Configuration / Idle) goes back to 5 GT/s and to Polling.PortMatch announcing Gen 2x1
-        if (FB != 0 && NEG != 0 && g2 && x2_on && (st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE)) fb_pend = 1;
+        if (FB != 0 && NEG != 0 && (st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE)
+            && ((g2 && x2_on) || (g2 && !x2_on && fb_lvl == 1 && X2 != 0) || (!g2 && x2_on && fb_lvl == 2))) fb_pend = 1;
         st = S_TO; t_st = cyc;
       end
     end
@@ -2643,6 +2667,12 @@ module usb3_dev_pipe #(
           // P2 only when the receiver is idle too (PIPE rule U3-PIPE-3): the partner's training sets end with its own timer
           if (!rx_elec_idle || (x2_pwr && !rx_elec_idle1)) begin end
           else if (g2) begin o_rate = 4'd0; rate_wait = 1; to_ph = 1; end
+          else if (fb_pend) begin
+            // Gen 1x2 -> Gen 1x1: no rate change, straight to Polling.PortMatch
+            fb_pend = 0; to_ph = 0;
+            do_fallback();
+            o_txei = 1; o_txdet = 0;
+          end
           else begin o_pd = 4'd2; pd_wait = 1; to_ph = 2; end
         end else if (to_ph == 1) begin
           if (rate_wait && phy_status) begin
@@ -2650,10 +2680,7 @@ module usb3_dev_pipe #(
             if (fb_pend) begin
               // Polling.PortMatch with the next capability (Gen 2x1: the Configuration Lane only, lane 1 is idle)
               fb_pend = 0; to_ph = 0;
-              neg_init(); cap_g2 = 1'b1; cap_x2 = 1'b0; ng = 2; end_scd_due = 0;
-              x2_on = 0; x2_rx_reset();   // lane 1 stays in P0 (idle): the Rate pin is shared, so lane 1 must be in P0 for the rate change back to 10 GT/s too
-              n_fallbacks = n_fallbacks + 1;
-              go_state(S_PNEG);
+              do_fallback();   // lane 1 stays in P0 (idle): the Rate pin is shared, so lane 1 must be in P0 for the rate change back to 10 GT/s too
               o_txei = 1; o_txdet = 0;
             end else begin o_pd = 4'd2; pd_wait = 1; to_ph = 2; end
           end
@@ -2882,6 +2909,11 @@ module usb3_dev_pipe #(
               out_has_dpp = 0;
               tx_pend = 1;
             end else if (q_n > 0 && q_ready[q_rd] && !tx_pend && !out_valid) proto_one();
+            else if (LDM != 0 && configured && ldm_n < LDM_MAX && cyc >= ldm_next && got_adv && got_cred && !tx_pend && !out_valid && q_n == 0 && lcq_n == 0 && pm_state == 0) begin
+              // Link Delay Measurement Requester (8.4.8.3.1, Table 8-11): an LDM TS Request LMP (type 0), sequence number + 1 mod 4 per request; fault 82 repeats number 0 (U3-M2)
+              queue_lmp(4'd7, {18'h0, (fault == 7'd82) ? 2'd0 : ldm_seq, 3'd0}, 32'h0);
+              ldm_seq = ldm_seq + 2'd1; ldm_n = ldm_n + 1; ldm_next = cyc + LDM_GAP;
+            end
             else if (!tx_pend && !out_valid && q_n == 0 && lcq_n == 0 && pm_state == 0) begin
               if (in_nrdy && lb_cnt != 0 && cyc >= lb_ready_t) begin
                 in_nrdy = 0;
@@ -3004,6 +3036,8 @@ module usb3_dev_pipe #(
         o_txei = 1; o_txdet = 0;
       end
     endcase
+    // fault 81: the port's transmitter is silent in the training of a 10 GT/s link and lane 1 of a two-lane 5 GT/s link never carries a symbol (the whole fallback chain of Table 7-15)
+    if (fault == 7'd81 && g2 && (st == S_POLL_EQ || st == S_POLL_ACT || st == S_POLL_CFG || st == S_POLL_IDLE)) o_txei = 1'b1;
     if (o_txei) blk_pos = 0;   // the next stream starts on a block boundary
     reset_n <= o_rst;
     power_down <= o_pd;
@@ -3022,7 +3056,7 @@ module usb3_dev_pipe #(
     o_txdet1 = 1'b0;
     if (st == S_LOOP && g2 && x2_on) o_txei1 = l_txei1;
     if (fault == 6'd61 && o_pd == 4'd0 && lf1_n >= 1 && lf1_n <= 3 && !x2_on) begin o_txei1 = o_txei; o_txdet1 = o_txdet; end
-    if (fault == 6'd49 && x2_on) o_txei1 = 1'b1;   // fault 49: lane 1 of the x2 link never carries a symbol (a failed lane: the partner's Polling.Active cannot complete, fallback of Table 7-15)
+    if ((fault == 6'd49 || (fault == 7'd81 && !g2)) && x2_on) o_txei1 = 1'b1;   // fault 49: lane 1 of the x2 link never carries a symbol (a failed lane: the partner's Polling.Active cannot complete, fallback of Table 7-15)
     // fault 58 / 62: lane 1 trails lane 0 by four / three lane ticks (8000 ps / 6000 ps against the 6400 ps of Table 6-34; U3-W1 for the first, a legal run for the second)
     for (di = 7; di > 0; di = di - 1) dl1[di] = dl1[di - 1];
     dl1[0] = {x_sh1, x_sb1, o_txei1, x_k1, x_d1};

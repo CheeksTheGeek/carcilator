@@ -184,7 +184,7 @@ impl Mac {
             self.lb.skp_act[lane] = match self.cfg.lb_skp {
                 1 => 1,
                 2 => 2,
-                3 if os % 2 == 0 => 1,
+                3 if os.is_multiple_of(2) => 1,
                 3 => 2,
                 _ => 0,
             };

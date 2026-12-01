@@ -45,7 +45,8 @@ fn run(gen2: bool, sid: u16, burst: u8, retry_at: Option<u32>, retry_end: bool, 
 
 fn cases(gen2: bool) {
     // (sid, burst, retry_at, retry_end, defer, bursts the host ended, retries, deferred)
-    let table: [(u16, u8, Option<u32>, bool, bool, u32, u32, u32); 8] = [
+    type Row = (u16, u8, Option<u32>, bool, bool, u32, u32, u32);
+    let table: [Row; 8] = [
         (4, 3, None, false, false, 0, 0, 0),
         (4, 2, None, false, false, 1, 0, 0),
         (5, 2, None, false, false, 1, 0, 0),

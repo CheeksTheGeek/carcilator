@@ -55,6 +55,19 @@ TX = {'tx_st_data': ('data', 'D'), 'tx_st_hdr': ('hdr', 128), 'tx_st_tlp_prfx': 
       'tx_st_dvalid': ('dvalid', 1), 'tx_st_hvalid': ('hvalid', 1), 'tx_st_pvalid': ('pvalid', 1)}
 
 
+
+def sparse_vfs(cfg):
+    """`app_sparse_vfs` of the configuration (not an IP parameter: a knob of the reference application): the VFs the function-aware application implements when
+    the device has more VFs than it can give a RAM each (2048 VFs), "pf:vf,pf:vf,..." at most 16; returned as the SPARSE / S0..S15 parameter text."""
+    s = str(cfg.get('app_sparse_vfs', '')).strip()
+    if not s:
+        return ''
+    ids = [tuple(int(x, 0) for x in t.split(':')) for t in s.split(',')]
+    if len(ids) > 16 or any(not (0 <= pf < 8 and 0 <= vf < 2048) for pf, vf in ids):
+        raise SystemExit('gen_tb: app_sparse_vfs: at most 16 "pf:vf" pairs (pf 0..7, vf 0..2047)')
+    return '.SPARSE(1), ' + ', '.join(f'.S{i}({pf * 4096 + vf})' for i, (pf, vf) in enumerate(ids)) + ', '
+
+
 def pn(n, k):
     return gen_shell.pk(n, k)
 
@@ -210,7 +223,7 @@ def main():
         else:
             vfs = ', '.join(f'.V{j}({p.get(f"VF_COUNT_{j}", 0)})' for j in range(8))
             has_cii = pn('p0_cii_req_o', k) in names
-            L.append(f"  rtile_ref_sr #(.NSEG({n}), .SDW({4 if cls in ('x4', 'x4w') else 8}), .NPF({p.get('FUNCS', 1)}), {vfs}, {msix}, "
+            L.append(f"  rtile_ref_sr #(.NSEG({n}), .SDW({4 if cls in ('x4', 'x4w') else 8}), .NPF({p.get('FUNCS', 1)}), {vfs}, {sparse_vfs(cfg)}{msix}, "
                      f".CII({1 if has_cii else 0}), .VSEC({1 if has_cii else 0}), .PORTID({k}), .BIFW({1 if cls in ('x8w', 'x4w') else 0}), .VFRD({1 if p.get('VF_COUNT_0', 0) else 0})) {inst} (")
         conn = []
         for kk, v in simple.items():

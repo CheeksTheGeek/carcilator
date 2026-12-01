@@ -48,6 +48,19 @@ APP_RP.update({
 APP_SR_IN = {'cii_req': 1, 'cii_hdr_first_be': 4, 'cii_func_num': 3, 'cii_wr_vf_active': 1, 'cii_vf_num': 11, 'cii_wr': 1, 'cii_addr': 10, 'cii_dout': 32}
 
 
+
+def sparse_vfs(cfg):
+    """`app_sparse_vfs` of the configuration (not an IP parameter: a knob of the reference application): the VFs the function-aware application implements when
+    the device has more VFs than it can give a RAM each (2048 VFs), "pf:vf,pf:vf,..." at most 16; returned as the SPARSE / S0..S15 parameter text."""
+    s = str(cfg.get('app_sparse_vfs', '')).strip()
+    if not s:
+        return ''
+    ids = [tuple(int(x, 0) for x in t.split(':')) for t in s.split(',')]
+    if len(ids) > 16 or any(not (0 <= pf < 8 and 0 <= vf < 2048) for pf, vf in ids):
+        raise SystemExit('gen_tb: app_sparse_vfs: at most 16 "pf:vf" pairs (pf 0..7, vf 0..2047)')
+    return '.SPARSE(1), ' + ', '.join(f'.S{i}({pf * 4096 + vf})' for i, (pf, vf) in enumerate(ids)) + ', '
+
+
 def main():
     a = sys.argv[1:]
     limit_ns = 4_000_000
@@ -121,7 +134,7 @@ def main():
             L.append(f"  ptile_ref #(.NSEG({nseg}), {msix}) {inst} (")
         else:
             vfs = ', '.join(f'.V{k}({p.get(f"VF_COUNT_{k}", 0)})' for k in range(8))
-            L.append(f"  ptile_ref_sr #(.NSEG({nseg}), .SDW({4 if cls == 'x4' else 8}), .NPF({p.get('FUNCS', 1)}), {vfs}, {msix}, "
+            L.append(f"  ptile_ref_sr #(.NSEG({nseg}), .SDW({4 if cls == 'x4' else 8}), .NPF({p.get('FUNCS', 1)}), {vfs}, {sparse_vfs(cfg)}{msix}, "
                      f".CII({1 if amaps[port]['cii_req'] in width else 0}), .VSEC({1 if amaps[port]['cii_req'] in width else 0}), .PORTID({port})) {inst} (")
         app_conn = []
         for k, v in amaps[port].items():

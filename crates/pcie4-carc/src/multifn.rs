@@ -83,8 +83,11 @@ impl MultiFn {
     /// The words of PF0's configuration space the core mirrored (0x00..0x180).
     pub fn sync_pf0(&mut self, words: &[u32]) {
         let n = words.len().min(self.pf0.len());
-        self.pf0[..n].copy_from_slice(&words[..n]);
-        self.sync_vfs();
+        // (the core mirrors every clock: only a change can enable or drop a VF, and with 2048 VFs the scan is not free)
+        if self.pf0[..n] != words[..n] {
+            self.pf0[..n].copy_from_slice(&words[..n]);
+            self.sync_vfs();
+        }
     }
 
     fn pf_words(&self, pf: usize) -> &[u32] {
@@ -102,13 +105,21 @@ impl MultiFn {
         (c & cfgspace::SRIOV_VF_ENABLE != 0, c & cfgspace::SRIOV_VF_MSE != 0, ((w[sr + 4] & 0xffff) as usize).min(self.m.vf_count(pf) as usize))
     }
 
+    /// ARI Capable Hierarchy of PF0's SR-IOV control register.
+    fn ari_hier(&self) -> bool {
+        let sr = (sriov_cap(&self.cfg) / 4) as usize;
+        self.pf0.get(sr + 2).is_some_and(|c| c & cfgspace::SRIOV_ARI_HIER != 0)
+    }
+
     /// Create the spaces of the VFs that are enabled and drop those that no longer are.
     fn sync_vfs(&mut self) {
         for pf in 0..self.m.pfs as usize {
             let (en, _, n) = self.sriov(pf);
             for k in 0..self.m.vf_count(pf) as usize {
                 let f = self.m.vf_func(pf, k);
-                let want = en && k < n;
+                // a VF beyond function offset 255 is on a further bus number: the device uses them only once ARI Capable Hierarchy is set in PF0
+                // (PCIe Base 6.0 9.2.1.2: it may affect First VF Offset / VF Stride; "software sets ARI Capable Hierarchy" before NumVFs above 255)
+                let want = en && k < n && (f < 256 || self.ari_hier());
                 if want && self.spaces[f].is_none() {
                     self.spaces[f] = Some(self.vf_space(pf));
                 } else if !want && self.spaces[f].is_some() {
@@ -175,11 +186,11 @@ impl MultiFn {
     }
 
     /// The BAR a memory / I/O request address hits among PFs 1.. and the enabled VFs: `(function, BAR id, aperture log2)`.
-    pub fn decode(&self, addr: u64, io: bool) -> Option<(u8, u8, u8)> {
+    pub fn decode(&self, addr: u64, io: bool) -> Option<(u16, u8, u8)> {
         for pf in 1..self.m.pfs as usize {
             let Some(s) = &self.spaces[pf] else { continue };
             if let Some((bar, ap)) = bar_decode(&self.cfg, &s.w[..cfgspace::SNAPSHOT_WORDS], addr, io) {
-                return Some((pf as u8, bar, ap));
+                return Some((pf as u16, bar, ap));
             }
         }
         if io {
@@ -201,7 +212,7 @@ impl MultiFn {
                     let base = if b.is64 { lo | u64::from(w[sr + i + 1]) << 32 } else { lo } & !(b.size - 1);
                     if base != 0 && addr >= base && addr < base + b.size * n as u64 {
                         let k = ((addr - base) / b.size) as usize;
-                        return Some((self.m.vf_func(pf, k) as u8, i as u8, b.size.trailing_zeros() as u8));
+                        return Some((self.m.vf_func(pf, k) as u16, i as u8, b.size.trailing_zeros() as u8));
                     }
                 }
                 i += step;

@@ -35,6 +35,11 @@ module rtile_ref_sr #(
   parameter integer V5 = 0,
   parameter integer V6 = 0,
   parameter integer V7 = 0,
+  parameter integer SPARSE = 0,              // see ptile_ref_sr: the VFs the application implements are S0..S15 (4096 pf + VF number)
+  parameter integer S0 = -1, parameter integer S1 = -1, parameter integer S2 = -1, parameter integer S3 = -1,
+  parameter integer S4 = -1, parameter integer S5 = -1, parameter integer S6 = -1, parameter integer S7 = -1,
+  parameter integer S8 = -1, parameter integer S9 = -1, parameter integer S10 = -1, parameter integer S11 = -1,
+  parameter integer S12 = -1, parameter integer S13 = -1, parameter integer S14 = -1, parameter integer S15 = -1,
   parameter integer MSIX_NV = 16,
   parameter integer MSIX_TBL_OFF = 32'hE000,
   parameter integer MSIX_PBA_OFF = 32'hF800,
@@ -150,7 +155,8 @@ module rtile_ref_sr #(
   reg  [2:0]     tl_cfg_func;
   reg  [15:0]    cfg_sweeps;
 
-  ptile_ref_sr #(.NSEG(1), .SDW(SDW), .NPF(NPF), .V0(V0), .V1(V1), .V2(V2), .V3(V3), .V4(V4), .V5(V5), .V6(V6), .V7(V7), .MSIX_NV(MSIX_NV), .MSIX_TBL_OFF(MSIX_TBL_OFF), .MSIX_PBA_OFF(MSIX_PBA_OFF),
+  ptile_ref_sr #(.NSEG(1), .SDW(SDW), .NPF(NPF), .V0(V0), .V1(V1), .V2(V2), .V3(V3), .V4(V4), .V5(V5), .V6(V6), .V7(V7), .SPARSE(SPARSE), .S0(S0), .S1(S1), .S2(S2), .S3(S3), .S4(S4), .S5(S5), .S6(S6), .S7(S7), .S8(S8), .S9(S9), .S10(S10), .S11(S11), .S12(S12), .S13(S13), .S14(S14), .S15(S15),
+                 .MSIX_NV(MSIX_NV), .MSIX_TBL_OFF(MSIX_TBL_OFF), .MSIX_PBA_OFF(MSIX_PBA_OFF),
                  .CII(CII), .VSEC(VSEC), .PORTID(PORTID), .CFGSYNC(1)) dev (
     .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
     .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),

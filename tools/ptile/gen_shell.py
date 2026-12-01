@@ -132,8 +132,8 @@ def params(c, port=0):
     if any(vfs[pfs:]):
         raise SystemExit('gen_shell: vf_count_pf<n> of a PF that does not exist')
     slots = 8 if pfs > 4 else 4
-    if sum(vfs) > 256 - slots:
-        raise SystemExit(f'gen_shell: {sum(vfs)} VFs: the core models at most {256 - slots} virtual functions with {pfs} PF(s) (an eight-bit ARI function number: PFs + VFs <= 256; the guide has 2048)')
+    if sum(vfs) > 2048:
+        raise SystemExit(f'gen_shell: {sum(vfs)} VFs: the guide has 8 PFs and 2048 VFs per SR-IOV endpoint (function offsets are 16 bits: VFs above function 255 are on further bus numbers, PCIe Base 6.0 9.2.1.2)')
     if pfs > 1 or sum(vfs):
         p['FUNCS'] = pfs
         for k in range(8):

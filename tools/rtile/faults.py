@@ -39,6 +39,8 @@ FAULTS = {
     'pf1-short-intx': (44, 'RT-IN-01', '', 'ptile_intx_pf', 'sr8', 0, 'PTILE_FAULT'),
     # function counts at scale: the VF FLR answered for the wrong VF on the 8 PF / 240 VF configuration
     'scale-vf-flr-wrong-vf': (23, 'RT-FL-07', '', 'ptile_sriov_scale', 'sr8x', 0, 'PTILE_FAULT'),
+    # 2048 VFs: the VF FLR answered for the wrong VF, the VF being PF 0's VF 248 (function offset 256, on the bus after the captured one)
+    'max-vf-flr-wrong-vf-above-255': (23, 'RT-FL-07', '', 'ptile_sriov_max', 'sr2k', 0, 'PTILE_FAULT'),
     # the R-tile's interface faults in the function-aware application
     'sr-reconfig-pipelined': (25, 'RT-RC-02', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
     'sr-reconfig-dropped': (24, 'RT-RC-01', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),

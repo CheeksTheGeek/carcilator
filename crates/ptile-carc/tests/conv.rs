@@ -18,7 +18,7 @@ fn cq_item_becomes_the_request_tlp_with_its_bar_and_function() {
         let h = mrd(addr, 16, 0x2a, 0x0100);
         let desc = cq_descriptor_from_tlp(&h, 2, 16, 0).expect("desc");
         let it = CqItem { desc, payload: vec![], first_be: 0xf, last_be: 0xf, ..Default::default() };
-        let tl = conv::tlp_from_cq(&it, &conv::FnMap::default()).expect("tlp");
+        let tl = conv::tlp_from_cq(&it, &conv::FnMap::default(), 0).expect("tlp");
         assert_eq!(tl.hdr, h, "header at {addr:#x}");
         assert_eq!((tl.bar, tl.func), (2, 0));
     }
@@ -30,7 +30,7 @@ fn rc_item_becomes_the_completion_tlp() {
     let hdr = vec![t::make_dw0(2, 0b01010, 0, 0, 0, false, false, 5), 20, 0x0100 << 16 | 7 << 8 | 0x24];
     let d = rc_descriptor_from_tlp(&hdr, RcErrorCode::Normal, true).expect("rc");
     let payload: Vec<u32> = (0..5).map(|i| 0x100 + i).collect();
-    let tl = conv::tlp_from_rc(&RcItem { desc: d, payload: payload.clone(), payload_dw_offset: 0, discontinue: false }, &conv::FnMap::default());
+    let tl = conv::tlp_from_rc(&RcItem { desc: d, payload: payload.clone(), payload_dw_offset: 0, discontinue: false }, &conv::FnMap::default(), 0);
     assert_eq!(tl.hdr, hdr);
     assert_eq!(tl.data, payload);
     let rd = RcDesc::unpack(&d);
@@ -73,7 +73,7 @@ fn function_numbers_map_to_pf_and_vf_and_back() {
     assert_eq!(fm.split(1), (1, false, 0));
     assert_eq!(fm.split(6), (0, true, 2));
     assert_eq!(fm.split(9), (1, true, 1));
-    for f in [0u8, 1, 4, 7, 8, 9] {
+    for f in [0u16, 1, 4, 7, 8, 9] {
         let (pf, vfa, vf) = fm.split(f);
         assert_eq!(fm.join(pf, vfa, vf), Some(f));
     }
@@ -95,11 +95,68 @@ fn a_vf_request_carries_the_vf_requester_id_and_its_completion_names_the_vf() {
     // the completion RC item comes back for requester 0x1206
     let c = vec![t::make_dw0(2, 0b01010, 0, 0, 0, false, false, 1), 4, 0x1206 << 16 | 5 << 8];
     let d = pcie4_axis::rc_descriptor_from_tlp(&c, pcie4_axis::RcErrorCode::Normal, true).expect("rc");
-    let tl = conv::tlp_from_rc(&RcItem { desc: d, payload: vec![7], payload_dw_offset: 0, discontinue: false }, &fm);
+    let tl = conv::tlp_from_rc(&RcItem { desc: d, payload: vec![7], payload_dw_offset: 0, discontinue: false }, &fm, 0x12);
     assert_eq!((tl.func, tl.vf_active, tl.vf_num), (0, true, 2));
     // a completion from VF 1 of PF 1 names function 9
     let cpl = Tlp { hdr: vec![t::make_dw0(2, 0b01010, 0, 0, 0, false, false, 1), (1 << 4 | 8 | 1) << 16 | 4, 0x0100 << 16], data: vec![1], ..Default::default() };
     let cc = conv::cc_from_tlp(&cpl, &fm, 0x12).expect("cc");
     let d = pcie4_axis::CcDesc::unpack(&cc.desc);
     assert_eq!((d.target_function, d.completer_bus, d.completer_id_enable), (9, 0x12, true));
+}
+
+fn multi_max() -> pcie4_carc::cfg::MultiCfg {
+    // 8 PFs and 2048 VFs: function offsets reach 2055 (a VF above function 255 is on bus + f / 256)
+    pcie4_carc::cfg::MultiCfg {
+        pfs: 8,
+        vfs: [1000, 500, 300, 100],
+        vfs_hi: [60, 40, 28, 20],
+        vf_device_id: 0xe0f0,
+        vf_bars: Default::default(),
+        vf_msix_table_size: 16,
+        vf_msix_table_off: 0xe000,
+        vf_msix_pba_off: 0xf800,
+    }
+}
+
+#[test]
+fn function_offsets_above_255_map_through_bus_offsets() {
+    let m = multi_max();
+    assert_eq!(m.total_vfs(), 2048);
+    assert_eq!(m.functions(), 8 + 2048);
+    let fm = conv::FnMap(Some(m.clone()));
+    for (pf, vf) in [(0u8, 0u16), (0, 247), (0, 248), (0, 999), (1, 0), (1, 499), (3, 99), (4, 59), (6, 27), (7, 19)] {
+        if vf >= m.vf_count(usize::from(pf)) {
+            continue;
+        }
+        let f = fm.join(pf, true, vf).expect("function");
+        assert_eq!(fm.split(f), (pf, true, vf), "pf {pf} vf {vf}: function offset {f}");
+    }
+    assert_eq!(fm.join(7, true, 19), Some(2055));
+    assert_eq!(fm.join(7, true, 20), None);
+    // a completion from PF 0's VF 600 (function offset 8 + 600 = 608 = bus + 2, function byte 0x60): the Completer ID form carries it
+    let f = fm.join(0, true, 600).expect("vf 600");
+    assert_eq!(f, 608);
+    let id = (600u32 << 4 | 1 << 3) << 16;
+    let cpl = Tlp { hdr: vec![t::make_dw0(2, 0b01010, 0, 0, 0, false, false, 1), id | 4, 0x0100 << 16], data: vec![1], ..Default::default() };
+    let cc = conv::cc_from_tlp(&cpl, &fm, 0x12).expect("cc");
+    let d = pcie4_axis::CcDesc::unpack(&cc.desc);
+    assert_eq!((d.target_function, d.completer_bus, d.completer_id_enable), (0x60, 0x14, true));
+    // the request from the same VF carries the 16-bit Requester ID 0x1200 + 608
+    let rd = Tlp { hdr: mrd(0x9000_0000, 4, 7, 0), ..Default::default() };
+    let mut rd = rd;
+    rd.hdr[1] = id | (rd.hdr[1] & 0xffff);
+    let rq = conv::rq_from_tlp(&rd, 1, &fm, 0x12).expect("rq");
+    let dw1 = pcie4_axis::tlp_from_rq_descriptor_ex(&rq.desc, &pcie4_axis::RqHdrCtx { requester_id: 0x1200, tag: 7, first_be: 0xf, last_be: 0, ari: true }).expect("hdr");
+    assert_eq!(dw1[1] >> 16, 0x1200 + 608);
+    // the CQ request for that VF: the descriptor's Target Function byte is 0x60, the sideband the bus offset 2
+    let h = mrd(0x8000_1000, 16, 0x2a, 0x0100);
+    let desc = cq_descriptor_from_tlp(&h, 0, 16, 0x60).expect("desc");
+    let it = CqItem { desc, payload: vec![], first_be: 0xf, last_be: 0xf, ..Default::default() };
+    let tl = conv::tlp_from_cq(&it, &fm, 2).expect("tlp");
+    assert_eq!((tl.func, tl.vf_active, tl.vf_num), (0, true, 600));
+    // the completion RC item for a request of that VF names requester 0x1200 + 608
+    let c = vec![t::make_dw0(2, 0b01010, 0, 0, 0, false, false, 1), 4, (0x1200u32 + 608) << 16 | 5 << 8];
+    let d = pcie4_axis::rc_descriptor_from_tlp(&c, pcie4_axis::RcErrorCode::Normal, true).expect("rc");
+    let tl = conv::tlp_from_rc(&RcItem { desc: d, payload: vec![7], payload_dw_offset: 0, discontinue: false }, &fm, 0x12);
+    assert_eq!((tl.func, tl.vf_active, tl.vf_num), (0, true, 600));
 }

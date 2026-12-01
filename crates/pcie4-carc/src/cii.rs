@@ -16,8 +16,8 @@ use std::collections::{HashMap, VecDeque};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CiiReq {
     pub id: u64,
-    /// ARI function number the request addresses (0 = PF0).
-    pub func: u8,
+    /// Function offset the request addresses (0 = PF0; 256 and above: a VF on a further bus number).
+    pub func: u16,
     /// Byte offset of the register (DW aligned, 0..0xffc).
     pub reg: u32,
     pub write: bool,

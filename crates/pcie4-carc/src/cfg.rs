@@ -132,6 +132,9 @@ pub struct MultiCfg {
     pub vf_msix_pba_off: u32,
 }
 
+/// VFs per device (the Intel tiles' guides: 2048).
+pub const MAX_VFS: usize = 2048;
+
 /// Function numbers 0..4 are the PF slots.
 pub const PF_SLOTS: usize = 4;
 
@@ -155,7 +158,7 @@ impl MultiCfg {
         if self.pfs > 4 { 8 } else { PF_SLOTS }
     }
 
-    /// Function numbers: PFs then VFs (at most 256: the ARI function number is eight bits).
+    /// Function offsets: PFs then VFs (offsets of 256 and more are on further bus numbers, `pcie4_axis::routing`).
     pub fn functions(&self) -> usize {
         self.pf_slots() + self.total_vfs()
     }
@@ -565,8 +568,10 @@ impl CoreCfg {
             if !(1..=8).contains(&m.pfs) {
                 return e(format!("FUNCS {} is not 1..8 physical functions", m.pfs));
             }
-            if m.functions() > 256 {
-                return e(format!("{} functions: at most 256 are modelled (an eight-bit ARI function number)", m.functions()));
+            // 8 PFs and 2048 VFs per SR-IOV endpoint (R-tile guide 683501, 3.2.1; the P-tile's 2K VFs): function offsets are 16 bits, the VFs
+            // beyond function 255 are on further bus numbers (PCIe Base 6.0 9.2.1.2, Table 9-1) and need ARI Capable Hierarchy in PF0
+            if m.total_vfs() > MAX_VFS {
+                return e(format!("{} VFs: at most {MAX_VFS} are modelled", m.total_vfs()));
             }
             for pf in m.pfs as usize..8 {
                 if m.vf_count(pf) != 0 {

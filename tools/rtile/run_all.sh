@@ -60,6 +60,12 @@ expect_vf_scale() {  # label: the VF probe through hip_reconfig on the 8 PF / 24
   if grep -aq 'probe (port 0, pf 0, vf 119, vf_active): configuration DW0 ffffffff' "$log" && ! grep -aqE 'probe \(port 0, pf 0, vf 120,' "$log"; then echo "    (VF configuration through hip_reconfig: VF 119 reads ffffffff, VF 120 (beyond TotalVFs) reads 0)"
   else echo "    (VF configuration reads through hip_reconfig at scale: NOT as expected)"; fail=1; fi
 }
+expect_vf_max() {  # label: the 2048-VF device (8 PFs, function offsets up to 2055): every VF touched, 1800 of them on further bus numbers, the VF configuration probes through hip_reconfig
+  local log=$S/$1.run.log
+  if grep -aq 'PCIE4: ptile_sriov_max: 8 PFs, 2048 VFs (function offsets up to 2055, 1800 VFs on further bus numbers): every VF touched' "$log" \
+     && grep -aq 'probe (port 0, pf 0, vf 999, vf_active): configuration DW0 ffffffff' "$log" && ! grep -aqE 'probe \(port 0, pf 0, vf 1000,' "$log"; then echo "    (2048 VFs: all touched, 1800 on further bus numbers, VF 999 reads ffffffff, VF 1000 beyond TotalVFs reads 0)"
+  else echo "    (the 2048-VF run: NOT as expected)"; fail=1; fi
+}
 expect_rp_irq() {  # label: the Root Port received the device's three error messages (AER steps) and the hot plug interface was on
   local log=$S/$1.run.log
   grep -aq 'RTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 1 ERR_FATAL 1, hot plug interface on' "$log" || { echo "    (expected the error messages ERR_COR / NONFATAL / FATAL and the hot plug interface: NOT seen)"; fail=1; }
@@ -108,6 +114,11 @@ if [[ " $MODES " == *" bif "* ]]; then
   build sr8x "$HERE/tools/rtile/samples/rtile_x8_sriov8.json" && for path in composed fast; do
     l="sr8x-ptile_sriov_scale-$path"; run "$l" sr8x ptile_sriov_scale +PCIE4_PATH=$path; expect_pass "$l"; expect_vf_scale "$l"
     l="sr8x-ptile_intx_pf-$path"; run "$l" sr8x ptile_intx_pf +PCIE4_PATH=$path; expect_pass "$l"
+  done
+  # the guide's maximum: 8 PFs and 2048 VFs (function offsets up to 2055, VFs above function 255 on the next eight bus numbers): every VF enabled and touched, the VFs the sparse
+  # application implements (rtl/ptile_ref_sr SPARSE) exercised on both sides of the bus-number boundaries, the VF FLR above function 255
+  build sr2k "$HERE/tools/rtile/samples/rtile_x8_sriov2k.json" && for path in composed fast; do
+    l="sr2k-ptile_sriov_max-$path"; run "$l" sr2k ptile_sriov_max +PCIE4_PATH=$path; expect_pass "$l"; expect_vf_max "$l"
   done
   # the function-aware application on a single-function configuration: the same programs, the same results as rtl/rtile_ref
   build srref "$HERE/tools/rtile/samples/rtile_x8.json" "--app sr" && for path in composed fast; do

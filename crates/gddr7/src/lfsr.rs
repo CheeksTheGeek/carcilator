@@ -9,6 +9,7 @@
 //! and the first on the wire. In NRZ mode the same 32 bits are the 32 beats (§5.4.1.6); the bit order (bit u = beat u) is defined here.
 
 use crate::level::Level;
+use crate::mutation::lit;
 
 /// DQ[9:0] and DQE as lane 10.
 pub const LANES: usize = 11;
@@ -35,7 +36,7 @@ pub fn window(seed: u16, prbs11: bool) -> u64 {
 
 /// The seed of the next burst: bits [38:24] of the stream (the stream advances by 24 bits per burst).
 pub fn next_seed(w: u64) -> u16 {
-    ((w >> 24) & 0x7fff) as u16
+    ((w >> lit("lfsr_advance", 24)) & 0x7fff) as u16
 }
 
 /// The 3b2S encoder (Table 5): three bits to two symbols, `[S1 code, S0 code]` as a nibble. The code 111B maps to +1 +1.
@@ -60,7 +61,7 @@ pub fn symbols56(w: u64) -> u64 {
 /// One lane's burst word from the group's 56 symbol bits: 4:1 shift (0, 4, 8, 12 symbols), inversion (0 stays, +1 and -1 swap), lane mask
 /// (every symbol +1), then the eye mask (`g7_eye_mask`: upper-eye bit cleared by 10B, lower-eye bit set by 01B).
 pub fn lane_word(sym56: u64, shift: u8, inv: bool, mask: bool, eye: u8) -> u32 {
-    let sel = ((sym56 >> (8 * (shift & 3) as u32)) & 0xffff_ffff) as u32;
+    let sel = ((sym56 >> (lit("lfsr_shift_bits", 8) as u32 * (shift & 3) as u32)) & 0xffff_ffff) as u32;
     let mut out = 0u32;
     for i in 0..16 {
         let mut c = (sel >> (2 * i)) & 3;
@@ -193,7 +194,8 @@ impl Training {
                 }
             }
         }
-        let (max, c) = if dual { (63u16, &mut self.cnt[lane]) } else { (4095u16, &mut self.cnt[lane]) };
+        let max = if dual { lit("cnt6_max", 63) as u16 } else { lit("cnt12_max", 4095) as u16 };
+        let c = &mut self.cnt[lane];
         if dual {
             if up && c[0] < max {
                 c[0] += 1;
@@ -213,11 +215,12 @@ impl Training {
         let c = self.cnt[lane];
         (0..n)
             .map(|u| {
-                let bit = match u {
-                    0..=11 if dual => {
+                let bits = lit("rdwtec_bits", 12);
+                let bit = match u as i64 {
+                    x if x < bits && dual => {
                         if u < 6 { c[0] >> u & 1 } else { c[1] >> (u - 6) & 1 }
                     }
-                    0..=11 => c[0] >> u & 1,
+                    x if x < bits => c[0] >> u & 1,
                     _ => 1,
                 };
                 if pam3 {

@@ -1353,7 +1353,7 @@ impl Device {
             if self.rck_run {
                 self.viol(Rule::rck_mode, Some(name), None, format!("MR{mr} written while the RCK runs: RCKSTOP and tRCKSTOP2MR9_12 first"));
             } else if let Some((pc, _)) = self.last_k[K::Rckstop as usize][0] {
-                let lim = l.rckstop_lat + 4 + self.tm.rck2hz;
+                let lim = l.rckstop_lat + crate::mutation::lit("rckstop2mr_add", 4) + self.tm.rck2hz;
                 if c - pc < lim {
                     self.viol(Rule::tRCKSTOP2MR9_12, Some(name), None, format!("MR{mr} {} nCK4 after RCKSTOP, min {lim}", c - pc));
                 }
@@ -1370,7 +1370,7 @@ impl Device {
             }
         }
         if mr == 15 && (old ^ op) & (0b11 | 0xf00) != 0 {
-            self.mod15_until = c + 2 * self.tm.tmod;
+            self.mod15_until = c + crate::mutation::lit("tmod15_mult", 2) * self.tm.tmod;
         }
         self.mr.r[mr as usize] = op & 0xfff;
         self.mr.written |= 1 << mr;
@@ -1407,7 +1407,7 @@ impl Device {
             self.viol(Rule::mr_combination, Some(name), None, "CSP feedback is not supported by this device".into());
         }
         if mr == 24 || mr == 25 {
-            if mr == 25 && self.mr.lfsr_prbs11() && op & 0x1e != 0 {
+            if mr == 25 && self.mr.lfsr_prbs11() && op as i64 & crate::mutation::lit("prbs11_seed_mask", 0x1e) != 0 {
                 self.viol(Rule::lfsr_seed, Some(name), None, "MR25 OP[4:1] (seed bits [14:11]) must be 0000B when PRBS11 is selected".into());
             }
             self.lf.write_seed(mr, op);
@@ -1728,7 +1728,7 @@ impl Device {
 
     /// Temperature sensor code of Range 0 (Table 84): 0 = -40 C in steps of 2 C, 80 = 120 C, saturating there.
     fn temp_code(&self) -> u8 {
-        ((self.temp_c + 40).div_euclid(2)).clamp(0, 80) as u8
+        ((self.temp_c + crate::mutation::lit("temp_offset", 40) as i32).div_euclid(2)).clamp(0, crate::mutation::lit("temp_max_code", 80) as i32) as u8
     }
 
     fn sample_temperature(&mut self) {

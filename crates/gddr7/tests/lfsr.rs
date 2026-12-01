@@ -421,6 +421,23 @@ fn counters_saturate_at_the_counter_width() {
 }
 
 #[test]
+fn dual_counters_saturate_at_63_each() {
+    let mut t = start(250, false, &[]);
+    t.program(1 << 7, SEEDS, &[]);
+    // +1 everywhere: the upper-eye receiver differs from every expected symbol that is not +1, the lower-eye receiver from every -1; with 70
+    // bursts both counters of every lane reach their limit and stay there
+    let bad = [0xffff_ffffu32; 11];
+    for _ in 0..70 {
+        t.wrtr(&bad, true);
+        t.c -= 36;
+    }
+    let c = t.rdwtec(true);
+    for lane in 0..11 {
+        assert_eq!(c[lane], 63 | 63 << 6, "lane {lane}: both 6-bit counters saturate, neither wraps");
+    }
+}
+
+#[test]
 fn nrz_lfsr_pattern_is_the_binary_representation() {
     let mut t = start(500, true, &[]);
     t.program(0, SEEDS, &TABLE64_LANES);

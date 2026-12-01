@@ -49,6 +49,7 @@ CONFIGS=(
   "loopm|-G TSEQ_SETS=64 -G QUIET=100 -G LOOPM=1"
   "x2loop|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G X2=1 -G LANES=2 -G LOOP=1"
   "x2loopm|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G X2=1 -G LANES=2 -G LOOPM=1"
+  "g2loopskp|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G LOOP=1 -G LOOP_SKP=3"
   "loopskp|-G TSEQ_SETS=64 -G QUIET=100 -G LOOP=1 -G LOOP_SKP=3"
   "g2loop|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G LOOP=1"
   "x22loop|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2 -G LOOP=1"
@@ -269,6 +270,8 @@ RUNS=(
   "x2loopm|PASS||lb_exits,sl_bdat>=14000,neg,x2"
   "x2loopm|FAIL:U3-B5|+FAULT=84"
   "x2loopm|FAIL:U3-B6|+USB3_SLAVEFAULT=3"
+  "g2loopskp|PASS||lb_exits,lb_blk>=500,neg,gen2"
+  "g2loopskp|FAIL:U3-B7|+FAULT=83"
   "loopskp|PASS||lb_exits,bcnt>=2,bdat>=900,probes"
   "loopskp|FAIL:U3-B7|+FAULT=83"
   "g2loop|PASS||lb_exits,lb_blk>=500,neg,gen2"
@@ -336,7 +339,7 @@ RUNS=(
 )
 
 # "ext" selects the dual-lane / fallback / loopback / polarity / scrambling configurations that used to be run_ext.sh (EXT_CONFIGS)
-EXT_CONFIGS="x2loopm x2loop loopm loopskp ptm g2ptm x22 x22fb x22nb loop g2loop x22loop loopl x2pol x2iso x2dpm x2rst x22iso x22dpm x22rst"
+EXT_CONFIGS="g2loopskp x2loopm x2loop loopm loopskp ptm g2ptm x22 x22fb x22nb loop g2loop x22loop loopl x2pol x2iso x2dpm x2rst x22iso x22dpm x22rst"
 want=()
 for w in "$@"; do if [ "$w" = ext ]; then for x in $EXT_CONFIGS; do want+=("$x"); done; else want+=("$w"); fi; done
 selected() {

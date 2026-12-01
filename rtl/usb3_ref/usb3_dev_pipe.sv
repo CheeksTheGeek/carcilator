@@ -196,6 +196,11 @@ module usb3_dev_pipe #(
   integer     l_bdat, l_bcnt, l_brst, l_exits;
   logic [8:0] lf_m [0:31];              // the loopback slave's elasticity buffer (LOOP_SKP): {K, symbol}
   integer     lf_n, lf_h, lf_t, sk_n, sk_os, sk_act, lf_pre;
+  localparam integer GF_PRE = 8;          // Gen 2x1 loopback slave elasticity buffer (LOOP_SKP): symbols buffered before the transmitter starts
+  logic [12:0] gf_m [0:127];             // {TxSyncHeader, TxStartBlock, symbol}
+  logic [12:0] gf_e;
+  integer     gf_n, gf_h, gf_t, gf_ex, gf_act;
+  logic       gf_go, gf_f83;
   // Loopback master (LOOP_M, Gen 1x1 BERT, defined here as the Rust master of crates/usb3/src/mac/loopback.rs): program step, symbols left in it, symbols since the last SKP ordered set,
   // BRST echo seen, BCNT receive state, BCNT count, BERC sent, filler wait, the master's own LFSR
   integer     m_cmd, m_seq, m_cnt, m_y, m_ph, m_skp, m_kc, m_dc, m_bcnt, m_berc, m_wait, m_nb, m_probes;
@@ -2834,6 +2839,7 @@ module usb3_dev_pipe #(
             l_ec = 0; l_berc_ec = 0; l_bert = 0; l_pend_com = 0; l_lock = 0; l_berc_i = 0; l_lfsr = 16'hffff; l_bdat = 0; l_bcnt = 0; l_brst = 0;
             l_lock2 = 0; l_lock2b = 0; l_txei1 = 1; l_blk_n = 0; l_blk_n1 = 0;
             lf_n = 0; lf_h = 0; lf_t = 0; sk_n = 0; sk_os = 0; sk_act = 0; lf_pre = 0;
+            gf_n = 0; gf_h = 0; gf_t = 0; gf_ex = 0; gf_act = 0; gf_go = 0; gf_f83 = 0;
           end else if (ts_last_lf[0] && ever_u0) begin
             // the TS2 ordered sets of the Configuration substate carried the Reset bit: Hot Reset (7.5.12)
             hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0;
@@ -3010,6 +3016,43 @@ module usb3_dev_pipe #(
               if (fault == 7'd74 && !l_ctl1) begin l_blk_n1 = l_blk_n1 + 1; if (l_blk_n1 == 3000) x_d1 = rx_data1 ^ 8'h01; end
             end else l_txei1 = 1;
           end
+          if (!x2_on && (LOOP_SKP != 0 || fault == 7'd83)) begin
+            // Gen 2x1 with clock tolerance compensation (6.8.4: "the receiver can either add 4 SKPs, remove 4 SKPs or make no adjustment"): an elasticity buffer of whole symbols with their block
+            // flags, primed with GF_PRE symbols. At a SKP ordered set (a control block that starts with CCh) the transmitter, when it reaches it, sends four more SKP symbols (LOOP_SKP 1, the block
+            // start moves to the first of them) or drops four (2), or both in turn (3); fault 83: twenty more, once (40 SKP symbols: more than the 36 of 6.4.3.3, U3-B7)
+            if (rx_valid && l_lock2) begin gf_m[gf_t] = {rx_sync_header, rx_start_block, rx_data}; gf_t = (gf_t + 1) % 128; gf_n = gf_n + 1; end
+            if (!gf_go && gf_n >= GF_PRE) gf_go = 1;
+            o_txei = !(gf_go && (gf_ex > 0 || gf_n > 0));   // nothing is sent before the buffer is primed and after it ran empty
+            if (gf_go && gf_ex > 0) begin
+              tx_data <= 8'hCC; tx_start_block <= 1'b0; tx_sync_header <= 4'b0011; gf_ex = gf_ex - 1;
+            end else if (gf_go && gf_n > 0) begin
+              gf_e = gf_m[gf_h];
+              if (gf_e[8] && gf_e[12:9] == 4'b1100 && gf_e[7:0] == 8'hCC) begin
+                gf_act = (fault == 7'd83) ? (gf_f83 ? 0 : 3) : (LOOP_SKP == 1) ? 1 : (LOOP_SKP == 2) ? 2 : ((sk_os % 2) == 0) ? 1 : 2;
+                if (fault == 7'd83) gf_f83 = 1;
+                sk_os = sk_os + 1;
+                if (dbg) $display("DBG loopback slave SKP ordered set %0d: action %0d (1 add, 2 remove, 3 fault)", sk_os, gf_act);
+                if (gf_act == 1 || gf_act == 3) begin
+                  // add: the block start moves to the first extra SKP symbol, the original first symbol follows without it
+                  tx_data <= 8'hCC; tx_start_block <= 1'b1; tx_sync_header <= 4'b1100;
+                  gf_m[gf_h] = {gf_e[12:9], 1'b0, gf_e[7:0]};
+                  gf_ex = (gf_act == 3) ? 19 : 3;
+                end else if (gf_act == 2 && gf_n >= 6) begin
+                  // remove: the first four SKP symbols are dropped, the fifth carries the block start
+                  gf_h = (gf_h + 4) % 128; gf_n = gf_n - 4;
+                  gf_e = gf_m[gf_h];
+                  tx_data <= gf_e[7:0]; tx_start_block <= 1'b1; tx_sync_header <= 4'b1100;
+                  gf_h = (gf_h + 1) % 128; gf_n = gf_n - 1;
+                end else begin
+                  tx_data <= gf_e[7:0]; tx_start_block <= gf_e[8]; tx_sync_header <= gf_e[12:9];
+                  gf_h = (gf_h + 1) % 128; gf_n = gf_n - 1;
+                end
+              end else begin
+                tx_data <= gf_e[7:0]; tx_start_block <= gf_e[8]; tx_sync_header <= gf_e[12:9];
+                gf_h = (gf_h + 1) % 128; gf_n = gf_n - 1;
+              end
+            end
+          end else
           if (rx_valid && l_lock2) begin
             tx_data <= rx_data; tx_start_block <= rx_start_block; tx_sync_header <= rx_sync_header;
             if (fault == 7'd70 && !l_ctl) begin

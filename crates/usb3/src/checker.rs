@@ -404,6 +404,12 @@ struct G2Loop {
     mism: u32,
     flagged: bool,
     compared: u64,
+    /// Gen 1x2 (`g1_loop_sym`): per direction, the first COM was seen (the blocks are cut from the symbols after it).
+    go: [bool; 2],
+    /// The SKP symbols of the run in progress per direction, and the length of the master's last SKP run (`U3-B7`).
+    skp_run: [u32; 2],
+    skp_m: u32,
+    skp_flagged: bool,
 }
 
 pub struct Checker {
@@ -765,6 +771,13 @@ impl Checker {
                         }
                     };
                 }
+                if self.g2l[0].active[dir] {
+                    self.d[dir].y = 0;
+                    self.d[dir].last_act = t;
+                    self.g1_loop_sym(dir, 0, syms[0], t);
+                    self.g1_loop_sym(dir, 1, syms[1], t);
+                    return;
+                }
                 if self.d[dir].phase == Ph::Quiet {
                     self.d[dir].phase = Ph::Train;
                 }
@@ -880,6 +893,9 @@ impl Checker {
     fn bert_sym(&mut self, dir: usize, sym: Sym, t: u64) -> bool {
         const K28_3: u8 = 0x7c;
         const K28_7: u8 = 0xfc;
+        if self.bert[dir].active {
+            self.loop_skp(dir, 0, sym, t);
+        }
         if sym.k && sym.d == COM {
             self.bert[dir].pending_com = true;
             self.bert[dir].lfsr.lfsr = 0xffff;
@@ -969,10 +985,77 @@ impl Checker {
         true
     }
 
+    /// The SKP ordered sets of a loopback (`U3-B7`): `sym` of lane `lane` in direction `dir` ends or extends a run of SKP symbols. The master's run is remembered; the slave's run (it may
+    /// add or remove one unit, 6.8.4: Gen 1 a whole SKP ordered set of two symbols, Gen 2 four SKP symbols) has to be a whole number of units, within 4..36 symbols at Gen 2
+    /// (6.4.3.3), and at most one unit away from the master's.
+    fn loop_skp(&mut self, dir: usize, lane: usize, sym: Sym, t: u64) {
+        let gen2 = self.cfg.gen2;
+        let g = &mut self.g2l[lane];
+        if sym.k && sym.d == if gen2 { 0xcc } else { SKP } {
+            g.skp_run[dir] += 1;
+            return;
+        }
+        let run = std::mem::take(&mut g.skp_run[dir]);
+        if run == 0 {
+            return;
+        }
+        if dir == 0 {
+            g.skp_m = run;
+            return;
+        }
+        let unit = if gen2 { 4 } else { 2 };
+        let bad = run % unit != 0 || (gen2 && !(4..=36).contains(&run)) || (g.skp_m != 0 && run.abs_diff(g.skp_m) > unit);
+        if bad && !g.skp_flagged {
+            g.skp_flagged = true;
+            let m = g.skp_m;
+            self.flag(Rule::LoopSkp, t, format!("the loopback slave sent a SKP ordered set of {run} SKP symbols (the master's: {m}; one unit of {unit} may be added or removed)"));
+        }
+    }
+
+    /// One symbol of lane `lane` of a Gen 1x2 loopback (7.5.11.2: per lane; BERT is Gen 1x1 only, 7.5.11.3.1): test blocks of 16 data symbols cut at every control symbol, the master's
+    /// blocks (direction 0) kept, the slave's (direction 1) compared with them in order (`U3-B6`). Blocks start at the COM that follows the idle (defined here); everything before the first
+    /// COM of a direction is the port's own idle.
+    fn g1_loop_sym(&mut self, dir: usize, lane: usize, sym: Sym, t: u64) {
+        self.loop_skp(dir, lane, sym, t);
+        let g = &mut self.g2l[lane];
+        if !g.go[dir] {
+            g.go[dir] = sym.k && sym.d == COM;
+            return;
+        }
+        if sym.k {
+            g.acc[dir].clear();
+            return;
+        }
+        g.acc[dir].push(sym.d);
+        if g.acc[dir].len() < 16 {
+            return;
+        }
+        let mut blk = [0u8; 16];
+        blk.copy_from_slice(&g.acc[dir]);
+        g.acc[dir].clear();
+        if dir == 0 {
+            g.blocks.push(blk);
+            return;
+        }
+        let limit = self.cfg.bert_channel_errors;
+        let g = &mut self.g2l[lane];
+        let i = g.echo;
+        g.echo += 1;
+        g.compared += 1;
+        if g.blocks.get(i) != Some(&blk) {
+            g.mism += 1;
+            if g.mism > limit && !g.flagged {
+                g.flagged = true;
+                self.flag(Rule::LoopBlocks, t, format!("lane {lane}: block {i} sent back differs from the master's"));
+            }
+        }
+    }
+
     /// One symbol of direction `dir` in a Gen 2 loopback (x1): data blocks of 16 data symbols are collected (a control symbol is a SKP ordered set or other ordered set: not compared);
     /// the master's blocks are kept, the slave's are compared with them (`U3-B6`). The slave's own idle blocks before it starts to loop back (it has the same scrambler seed and so sends
     /// the same idle sequence) equal the master's block of the same number; its echo starts at the first block that does not, and has to be a block the master sent.
     fn g2_loop_sym(&mut self, dir: usize, lane: usize, sym: Sym, t: u64) {
+        self.loop_skp(dir, lane, sym, t);
         let g = &mut self.g2l[lane];
         if sym.k {
             g.acc[dir].clear();
@@ -1780,7 +1863,7 @@ impl Checker {
                     }
                     self.after_ctl(dir, t0);
                 }
-                if two && linkfn & 0b101 == 0b100 && (self.cfg.gen2 || !self.cfg.x2) {
+                if two && linkfn & 0b101 == 0b100 {
                     self.lb_seen = true;
                 }
                 if two && self.cfg.gen2 {
@@ -1878,6 +1961,11 @@ impl Checker {
                 self.d[dir].after_sds = false;
                 if self.d[dir].phase != Ph::Active {
                     self.enter_active(dir, t0);
+                }
+                if self.lb_seen && self.cfg.x2 && !self.cfg.gen2 {
+                    // Gen 1x2 Loopback.Active (7.5.11.2: per lane, no BERT): from the idle that follows the TS2s on, the symbols are test data, not packets
+                    self.g2l[0].active[dir] = true;
+                    self.g2l[1].active[dir] = true;
                 }
             }
             RxEv::Hp(b) => {

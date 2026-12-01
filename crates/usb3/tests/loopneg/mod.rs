@@ -73,6 +73,10 @@ pub fn run_g2(dev_fault: Fault) -> Checker {
 }
 
 pub fn neg_rule(rule: Rule) -> Vec<&'static str> {
+    if rule == Rule::LoopSkp {
+        // the slave sends a SKP ordered set of 40 SKP symbols (the master's has 20; the limit is 36)
+        return run_g2(Fault::LoopSkp).rule_set();
+    }
     if rule == Rule::LoopBlocks {
         // the slave alters one data symbol of the blocks it sends back (3000th received)
         return run_g2(Fault::LoopCorrupt(3000)).rule_set();

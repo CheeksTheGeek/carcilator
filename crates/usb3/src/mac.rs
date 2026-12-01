@@ -310,6 +310,9 @@ pub struct Timing {
     pub lb_wait_slave: bool,
     /// Loopback slave: stay in Polling.Idle this many ticks longer before entering Loopback (a slave that is late: the race the entry handshake covers).
     pub lb_slave_late: u64,
+    /// Loopback slave clock tolerance compensation (6.8.4, 7.5.11.3.1; optional): 0 = SKP ordered sets are retransmitted as received, 1 = every one gets one unit added (Gen 1: one SKP OS, Gen 2: four SKP
+    /// symbols), 2 = every one has one unit removed, 3 = alternately add and remove.
+    pub lb_skp: u8,
     /// A master directed to enter Loopback from Recovery (`Mac::set_loopback_master_from_recovery`) goes to Recovery this long after it entered U0.
     pub lb_rec_delay: u64,
     pub skp_interval: u32,
@@ -375,6 +378,7 @@ impl Timing {
             u2_exit_burst: us2(81),
             lb_wait_slave: true,
             lb_slave_late: 0,
+            lb_skp: 0,
             lb_rec_delay: 0,
             skp_interval: 640,
             gen2: true,
@@ -436,6 +440,7 @@ impl Default for Timing {
             u2_exit_burst: 40_500,
             lb_wait_slave: true,
             lb_slave_late: 0,
+            lb_skp: 0,
             lb_rec_delay: 0,
             skp_interval: 354,
             gen2: false,
@@ -495,6 +500,8 @@ pub enum Fault {
     Ss3Bit,
     /// Gen 2 loopback slave: it never retransmits what it receives, every data symbol it sends is idle (rule `U3-B6`: none of its blocks is a block of the master's).
     LoopMute,
+    /// Loopback slave: an invalid SKP ordered set (Gen 1: a single extra SKP symbol, Gen 2: 20 extra SKP symbols, 40 in all) (rule `U3-B7`).
+    LoopSkp,
     /// A port that requested a low power state and ignores its PM_LC_TIMER (it keeps waiting for the LAU / LXU instead of going to Recovery, 7.2.4.2.3; rule `U3-P1`).
     NoPmTimeout,
     /// Dual-lane operation: lane 1 never carries a symbol (a failed lane: Polling.Active cannot complete, the port falls back, Table 7-15).
@@ -1283,13 +1290,13 @@ impl Mac {
                 self.lfps_rx_note(false);
                 self.lb_rx(s);
             }
-            // Gen 2x2 loopback: every lane is looped back on its own (7.5.11.2)
-            Item::Sym2(a, b) if self.st == L::LoopActive && self.cfg.gen2 => {
+            // Gen 2x2 and Gen 1x2 loopback: every lane is looped back on its own (7.5.11.2)
+            Item::Sym2(a, b) if self.st == L::LoopActive => {
                 self.lfps_rx_note(false);
                 self.lb_rx2(0, a);
                 self.lb_rx2(1, b);
             }
-            Item::Sym2One(l, s) if self.st == L::LoopActive && self.cfg.gen2 => {
+            Item::Sym2One(l, s) if self.st == L::LoopActive => {
                 self.lfps_rx_note(false);
                 self.lb_rx2(usize::from(l != 0), s);
             }
@@ -1849,7 +1856,7 @@ impl Mac {
             L::PollActive => {
                 if self.ts_consec >= 8 && self.tx.is_empty() {
                     // the Loopback bit of the TS2 link function (Table 6-6 bit 2) of a port directed to be the loopback master (7.5.11)
-                    self.tx_linkfn = if self.lb.master_req && (self.cfg.gen2 || !self.x2_on) { 4 } else { 0 };
+                    self.tx_linkfn = if self.lb.master_req { 4 } else { 0 };
                     self.set(L::PollConfig);
                     return self.run(far_term);
                 }
@@ -2274,7 +2281,7 @@ impl Mac {
             // a TS2 whose identifier symbols are TS1's D10.2
             self.send_ts(false, self.tx_linkfn);
         } else {
-            let lb = two && self.lb.master_req && (self.cfg.gen2 || !self.x2_on);
+            let lb = two && self.lb.master_req;
             let lf = self.tx_linkfn | if two && self.disable_scrambling { 8 } else { 0 } | if lb { 4 } else { 0 };
             self.send_ts(two, lf);
         }
@@ -2324,7 +2331,7 @@ impl Mac {
                 self.replay_pre_u0();
                 return true;
             }
-            if (self.cfg.gen2 || !self.x2_on) && lf & 1 == 0 {
+            if lf & 1 == 0 {
                 // Polling.Idle and Recovery.Idle (7.5.10.5.2) exit to Loopback: as the master when directed, as the slave when the partner's TS2 had the Loopback bit (7.5.4.10.2)
                 if self.lb.master_req {
                     self.lb_enter(true);

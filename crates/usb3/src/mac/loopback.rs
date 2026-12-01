@@ -78,6 +78,15 @@ pub struct LoopState {
     pub g2_rx_err: u32,
     g2_next: [Option<u32>; 2],
     g2_acc: [Vec<u8>; 2],
+    /// Slave: SKP symbols seen in the current run per lane, the SKP ordered sets seen and the action taken on the current one (`Timing::lb_skp`).
+    skp_n: [u32; 2],
+    skp_os: [u32; 2],
+    skp_act: [u8; 2],
+    /// SKP ordered sets the slave lengthened / shortened.
+    pub skp_added: u32,
+    pub skp_removed: u32,
+    /// Gen 1x2 master: symbols per lane since the last SKP ordered set.
+    y2: u32,
 }
 
 /// The Gen 2 loopback test block number `idx` (defined here: the first two symbols are the block number, the other fourteen a function of it that no idle sequence or scrambler
@@ -88,6 +97,18 @@ pub fn g2_block(idx: u32) -> [u8; 16] {
     b[1] = (idx >> 8) as u8;
     for (j, x) in b.iter_mut().enumerate().skip(2) {
         *x = (idx.wrapping_mul(31) as u8) ^ (j as u8).wrapping_mul(7) ^ 0xa5;
+    }
+    b
+}
+
+/// The Gen 1x2 test block of lane `lane` (defined here): lane 0 carries `g2_block`, lane 1 the same block number with the other fourteen symbols inverted, so that a slave that
+/// swaps or mixes up its lanes is told from one that does not.
+pub fn lane_block(idx: u32, lane: usize) -> [u8; 16] {
+    let mut b = g2_block(idx);
+    if lane != 0 {
+        for x in b.iter_mut().skip(2) {
+            *x ^= 0x3c;
+        }
     }
     b
 }
@@ -136,6 +157,190 @@ impl Mac {
         }
     }
 
+    /// The slave's retransmit queue of `lane`.
+    fn lb_q(&mut self, lane: usize) -> &mut VecDeque<Sym> {
+        if lane == 0 {
+            &mut self.lb.out
+        } else {
+            &mut self.lb.out1
+        }
+    }
+
+    /// The slave queues `s` on `lane`; a SKP ordered set may be lengthened or shortened by one unit (`Timing::lb_skp`): Gen 1 consumes or inserts whole SKP ordered sets (two SKP
+    /// symbols), Gen 2 adds or removes four SKP symbols (6.8.4; the modified ordered set keeps 4..36 SKP symbols followed by SKPEND, 6.4.3.2).
+    fn lb_push(&mut self, lane: usize, s: Sym) {
+        let skp = if self.cfg.gen2 { SKP_G2 } else { SKP };
+        if !(s.k && s.d == skp) {
+            self.lb.skp_n[lane] = 0;
+            self.lb_q(lane).push_back(s);
+            return;
+        }
+        let unit = if self.cfg.gen2 { 4 } else { 2 };
+        let n = self.lb.skp_n[lane];
+        self.lb.skp_n[lane] += 1;
+        if n == 0 {
+            let os = self.lb.skp_os[lane];
+            self.lb.skp_os[lane] += 1;
+            self.lb.skp_act[lane] = match self.cfg.lb_skp {
+                1 => 1,
+                2 => 2,
+                3 if os % 2 == 0 => 1,
+                3 => 2,
+                _ => 0,
+            };
+            if self.fault == Fault::LoopSkp {
+                self.lb.skp_act[lane] = 3;
+            }
+        }
+        match self.lb.skp_act[lane] {
+            2 if n < unit => {
+                if n + 1 == unit && lane == 0 {
+                    self.lb.skp_removed += 1;
+                }
+            }
+            1 if n == 0 => {
+                for _ in 0..unit {
+                    self.lb_q(lane).push_back(s);
+                }
+                if lane == 0 {
+                    self.lb.skp_added += 1;
+                }
+                self.lb_q(lane).push_back(s);
+            }
+            // the defect: Gen 1 one extra SKP symbol (an odd number: not a whole ordered set), Gen 2 twenty extra (more than the 36 SKP symbols of 6.4.3.3)
+            3 if n == 0 => {
+                for _ in 0..(if self.cfg.gen2 { 20 } else { 1 }) {
+                    self.lb_q(lane).push_back(s);
+                }
+                self.lb_q(lane).push_back(s);
+            }
+            _ => self.lb_q(lane).push_back(s),
+        }
+    }
+
+    /// One symbol of lane `lane` received in Gen 1x2 Loopback.Active (7.5.11.2: per lane; BERT is Gen 1x1 only, 7.5.11.3.1). The slave retransmits it; the master collects the test
+    /// blocks of each lane (the numbered 16-symbol blocks of `lane_block`, started by a COM and cut by every control symbol) and compares them.
+    pub(super) fn lb_rx_g1x2(&mut self, lane: usize, s: Sym) {
+        if !self.lb.master {
+            if s.k && s.d == COM {
+                self.lb.locked = true;
+            }
+            if !self.lb.locked {
+                return;
+            }
+            let mut s = s;
+            if !s.k && self.fault == Fault::LoopMute {
+                s = Sym::d(0);
+            }
+            if !s.k && lane == 0 {
+                self.lb.bdat_rx += 1;
+                if self.fault == Fault::LoopCorrupt(self.lb.bdat_rx as u32) {
+                    s = Sym::d(s.d ^ 0x01);
+                }
+            }
+            self.lb_push(lane, s);
+            return;
+        }
+        if s.k {
+            if s.d == COM && lane == 0 {
+                self.lb.synced = true;
+            }
+            self.lb.g2_acc[lane].clear();
+            return;
+        }
+        self.lb.g2_acc[lane].push(s.d);
+        if self.lb.g2_acc[lane].len() < 16 {
+            return;
+        }
+        let blk: Vec<u8> = std::mem::take(&mut self.lb.g2_acc[lane]);
+        let idx = u32::from(blk[0]) | u32::from(blk[1]) << 8;
+        let good = blk[..] == lane_block(idx, lane)[..];
+        match (self.lb.g2_next[lane], good) {
+            (None, false) => {}
+            (_, false) => {
+                self.lb.g2_rx_err += 1;
+                self.lb.g2_next[lane] = self.lb.g2_next[lane].map(|n| n + 1);
+            }
+            (n, true) => {
+                if n.is_some_and(|n| n != idx) {
+                    self.lb.g2_rx_err += 1;
+                }
+                self.lb.g2_rx_ok += 1;
+                self.lb.g2_next[lane] = Some(idx + 1);
+            }
+        }
+    }
+
+    /// Gen 1x2 Loopback.Active (7.5.11): the slave sends both lanes back, the master sends COM probes until one comes back (the entry handshake as at Gen 1x1, defined here), then
+    /// `Bdat(n)` test blocks per lane with a SKP ordered set after every 354 symbols, and leaves when the echoes are back.
+    fn run_loop_active_g1x2(&mut self) -> Item {
+        if self.lfps_rx_prev && self.lfps_rx_len >= self.cfg.ns(300) {
+            self.set(L::LoopExit);
+            return self.run_loop_exit();
+        }
+        if !self.lb.master {
+            return match (self.lb.out.pop_front(), self.lb.out1.pop_front()) {
+                (Some(a), Some(b)) => Item::Sym2(a, b),
+                _ => Item::Idle,
+            };
+        }
+        if self.lb.out.is_empty() {
+            if !self.lb.synced && self.cfg.lb_wait_slave {
+                self.lb.out.push_back(Sym::k(COM));
+                self.lb.out1.push_back(Sym::k(COM));
+                self.lb.probes += 1;
+            } else if self.lb.y2 >= 354 {
+                self.lb.y2 -= 354;
+                for _ in 0..2 {
+                    self.lb.out.push_back(Sym::k(SKP));
+                    self.lb.out1.push_back(Sym::k(SKP));
+                }
+            } else if self.lb.g2_left > 0 || matches!(self.lb.program.front(), Some(Cmd::Bdat(_))) {
+                if self.lb.g2_left == 0 {
+                    if let Some(Cmd::Bdat(n)) = self.lb.program.pop_front() {
+                        self.lb.g2_left = n;
+                    }
+                }
+                self.lb.g2_left = self.lb.g2_left.saturating_sub(1);
+                self.send_g1x2_block();
+            } else if matches!(self.lb.program.front(), Some(Cmd::Exit)) {
+                let back = self.lb.g2_rx_ok + self.lb.g2_rx_err;
+                if self.lb.g2_next[0].is_none() && self.lb.wait < 4000 || back + 16 < self.lb.g2_sent * 2 && self.lb.wait < 4000 {
+                    self.lb.wait += 1;
+                    self.send_g1x2_block();
+                } else {
+                    self.set(L::LoopExit);
+                    return self.run_loop_exit();
+                }
+            } else if self.lb.program.pop_front().is_none() {
+                self.send_g1x2_block();
+            }
+        }
+        match (self.lb.out.pop_front(), self.lb.out1.pop_front()) {
+            (Some(a), Some(b)) => {
+                if !(a.k && a.d == SKP) {
+                    self.lb.y2 += 1;
+                }
+                Item::Sym2(a, b)
+            }
+            _ => Item::Idle,
+        }
+    }
+
+    fn send_g1x2_block(&mut self) {
+        let idx = self.lb.g2_sent;
+        self.lb.g2_sent += 1;
+        // the first block of a stream follows a COM (the alignment mark the receivers cut blocks from)
+        if idx == 0 {
+            self.lb.out.push_back(Sym::k(COM));
+            self.lb.out1.push_back(Sym::k(COM));
+        }
+        for (a, b) in lane_block(idx, 0).into_iter().zip(lane_block(idx, 1)) {
+            self.lb.out.push_back(Sym::d(a));
+            self.lb.out1.push_back(Sym::d(b));
+        }
+    }
+
     /// One symbol received in Gen 2 Loopback.Active on lane `lane`: the slave sends every symbol (block) back as received on the same lane, SKP ordered sets included (no
     /// adjustment: both ends run one clock); the master collects the data blocks of each lane and checks them against the pattern.
     fn lb_rx_g2_lane(&mut self, lane: usize, s: Sym) {
@@ -150,11 +355,7 @@ impl Mac {
                     s = Sym::d(s.d ^ 0x01);
                 }
             }
-            if lane == 0 {
-                self.lb.out.push_back(s);
-            } else {
-                self.lb.out1.push_back(s);
-            }
+            self.lb_push(lane, s);
             return;
         }
         if s.k {
@@ -209,7 +410,11 @@ impl Mac {
 
     /// Lane 0 / lane 1 of a Gen 2x2 loopback receive tick (`Mac::tick`).
     pub(super) fn lb_rx2(&mut self, lane: usize, s: Sym) {
-        self.lb_rx_g2_lane(lane, s);
+        if self.cfg.gen2 {
+            self.lb_rx_g2_lane(lane, s);
+        } else {
+            self.lb_rx_g1x2(lane, s);
+        }
     }
 
     /// Gen 2 Loopback.Active: the slave echoes, the master sends its blocks (a SKP ordered set pair after every 40 data blocks: 2 x Z, 6.4.3.3 rule 3) and leaves when the program
@@ -292,6 +497,9 @@ impl Mac {
             return;
         }
         let fault = self.fault;
+        if !(s.k && s.d == SKP) {
+            self.lb.skp_n[0] = 0;
+        }
         let lb = &mut self.lb;
         if s.k && s.d == COM {
             lb.locked = true;
@@ -310,7 +518,8 @@ impl Mac {
             lb.berc_i = 0;
             s
         } else if s.k && s.d == SKP {
-            s
+            self.lb_push(0, s);
+            return;
         } else if s.k && s.d == K28_3 && lb.bert {
             lb.pending_com = false;
             lb.scr.step(s.d, true, false);
@@ -353,6 +562,9 @@ impl Mac {
     pub(super) fn run_loop_active(&mut self) -> Item {
         if self.cfg.gen2 {
             return self.run_loop_active_g2();
+        }
+        if self.x2_on {
+            return self.run_loop_active_g1x2();
         }
         // the Loopback LFPS exit handshake: LFPS from the partner (the master directed to exit)
         if self.lfps_rx_prev && self.lfps_rx_len >= self.cfg.ns(300) {

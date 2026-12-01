@@ -151,6 +151,12 @@ if [ "${SKIP_CSPFB:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   run_pass "CSP feedback" "$first" "$CSPFB_ARGS"
   if [ "${SKIP_NEG:-0}" != 1 ]; then run_feat_neg cspfb "$CSPFB_ARGS" "$first" 73 "CSP(retry)"; fi
 fi
+# ECC engine test mode (7.3): error vectors and the outcome of the engine (+ECCTM)
+ECCTM_ARGS="+ECCTM"
+if [ "${SKIP_ECCTM:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "ECC engine test mode" "$first" "$ECCTM_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "81:ECC_TM(cmd)" "82:ECC_TM(seq)" "83:ECC_TM(addr)"; do run_feat_neg ecctm "$ECCTM_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
 if [ "${SKIP_NEG:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   d=${NEG_MODEL:-$first}
   for r in $NEG_RULES; do run_neg "controller" "$d" "${r%%:*}" "${r##*:}"; done

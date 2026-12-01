@@ -90,6 +90,11 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   and in sleep (released tMOD after the last feature is disabled). CSP feedback (§7.6): ERR = 0 from tCSP_ACK_PRE after a CATX / sleep exit until tCSP_ACK_POST after the acknowledged CSP (vendor cells, 20 ns
   each, defined here), a CSP with a CA parity error is not recognised (ERR -1 after CAPAR2ERR; CAPARBLK sends the device into CA training), rule CSP(retry) = max(CAPAR2ERR + 1 tCK4, tCSP_ACK_POST) and CAPARBLK off.
   A CSP that is lost without a parity error cannot be produced at the pins and is not modelled.
+* ECC engine test mode (§7.3, MR30 OP0 / OP1 / OP[7:2], `device_mgmt.rs`): WR is the error vector (the burst is not stored: the core is not accessed), RD after the WR of the same bank / column returns the outcome:
+  no error or one error (a data bit differing from CW0 / CW1, or the injected parity bit) the code word and NE / CE severity, two or more the input pattern and UE (Tables 116 / 117); CE is the trit 0 of the 2b1S
+  symbol (IRA 2 DQ2 = 0B, `Feat::ecc_eng_ce`, otherwise +1). Rules ECC_TM(cmd) (only WR / RD / MRS), ECC_TM(seq) (a single WR then a single RD), ECC_TM(addr) (same address); the entry needs Severity on, Poison and DPP
+  off (MR(combination)); ECC_PAR_SEL 10XXXXB is RFU (MR(reserved)). No ACT is needed (and none is legal). The two pass (ECC_2CH) variant is not required by this device (IRA 3 DQ4 = 1B). The symbol boundary
+  of the code word is vendor specific: the vector is the 256 data bits as written (defined here).
 * Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
 * Frequency change through sleep is possible but the nCK4 limits are resolved for the configured rate only; DVS is not modelled.
 * Info Read: every IRA is decoded per Tables 76-87. Optional features the model does not implement read "not supported"; ECS logs, hPPR resources and CAOSC counts read "nothing logged" / "no resource"

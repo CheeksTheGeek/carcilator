@@ -293,4 +293,81 @@ impl Device {
             self.csp_fb_until = None;
         }
     }
+
+    // ------------------------------------------------------------------------------------------------------------------ ECC engine test mode (§7.3)
+
+    /// Entry / exit by MR30 OP0 and the prerequisites: Severity on, Poison and DPP off.
+    pub(super) fn ecctm_mr30(&mut self, old: u16, op: u16, name: &'static str) {
+        if op & 1 != 0 && !(self.mr.severity() && !self.mr.poison() && !self.mr.dpp()) {
+            self.viol(Rule::mr_combination, Some(name), None, "ECC engine test mode needs Severity on and Poison and DPP off (§7.3 step 1)".into());
+        }
+        if old & 1 != 0 && op & 1 == 0 {
+            self.ecc_pend = None;
+        }
+    }
+
+    /// Only WR, RD and the MRS (to leave the mode) are legal in the ECC engine test mode.
+    pub(super) fn ecctm_observe(&mut self, row: Option<RowCmd>, col: Option<ColCmd>) {
+        if !self.mr.ecc_tm() {
+            return;
+        }
+        if let Some(r) = row.filter(|r| !matches!(r, RowCmd::Nop | RowCmd::Mrs { .. })) {
+            self.viol(Rule::ecctm_cmd, Some(r.name()), None, format!("{} in the ECC engine test mode: only WR, RD and MRS are allowed", r.name()));
+        }
+        if let Some(x) = col.filter(|x| !matches!(x, ColCmd::Cnop { .. } | ColCmd::Rd { ap: false, .. } | ColCmd::Wr { ap: false, .. })) {
+            self.viol(Rule::ecctm_cmd, Some(x.name()), None, format!("{} in the ECC engine test mode: only WR, RD and MRS are allowed", x.name()));
+        }
+    }
+
+    /// The RD of the ECC engine test mode: the outcome of the engine for the error vector of the preceding WR (Tables 114-117). One error (a data bit different
+    /// from the code word, or the injected parity bit) is corrected (NE data, CE severity), more are uncorrectable (the input pattern, UE).
+    pub(super) fn ecctm_read(&mut self, bank: u8, col: u8, n: usize) -> Vec<[Level; 11]> {
+        let Some((wb, wc, vec)) = self.ecc_pend.take() else {
+            self.viol(Rule::ecctm_seq, Some("RD"), Some(bank), "RD in the ECC engine test mode without a preceding WR".into());
+            return self.x_burst(n);
+        };
+        if (wb, wc) != (bank, col) {
+            self.viol(Rule::ecctm_addr, Some("RD"), Some(bank), format!("RD of bank {bank} column {col} after the WR of bank {wb} column {wc}: the addresses must be the same"));
+            return self.x_burst(n);
+        }
+        let cw1 = self.mr.ecc_cw1();
+        let word = if cw1 { u32::MAX } else { 0 };
+        let mut errs: u32 = vec.iter().map(|&l| (l ^ word).count_ones()).sum();
+        if self.mr.ecc_par_sel() >> 4 == 0b01 {
+            errs += 1;
+        }
+        let mut md = Md::default();
+        let out = match errs {
+            0 => [word; 8],
+            1 => {
+                md.psn = self.cfg.options.feat.ecc_eng_ce; // CE: trit 0 (optional), otherwise +1 like NE (Table 115)
+                [word; 8]
+            }
+            _ => {
+                md.sev = true;
+                vec
+            }
+        };
+        let mut d = out;
+        scramble(&mut d, u32::from_le_bytes(self.scr));
+        let crc = self.mr.rdcrc();
+        if self.mr.pam3() {
+            let w = encode_pam3(&d, md, crc);
+            (0..PAM3_UI).map(|u| std::array::from_fn(|p| w[p][u])).collect()
+        } else {
+            let w = encode_nrz(&d, md, crc);
+            (0..NRZ_BEATS)
+                .map(|u| {
+                    let mut r = [Level::X; 11];
+                    for p in 0..8 {
+                        r[p] = w.dq[p][u];
+                    }
+                    r[8] = Level::P1;
+                    r[9] = Level::P1;
+                    r[10] = w.dqe[u];
+                    r
+                })
+                .collect()
+        }
+    }
 }

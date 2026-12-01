@@ -1657,3 +1657,45 @@ pub fn csp_fb(cov: &mut Cover) {
     // CAPARBLK on: the device entered CA training itself, a retry is not allowed
     assert!(csp_retry(0, true).contains(&Rule::CSP_retry));
 }
+
+// ---------------------------------------------------------------------------------------------------------------------- ECC engine test mode (§7.3)
+
+/// A bench in the test mode (Severity on).
+fn ecctm_bench() -> (Bench, Lats) {
+    let (mut b, l) = fresh(143, &[]);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Mrs { mr: 0, op: (1 << 8) | (1 << 9) });
+    b.idle_to(c + b.dev.timings().tmod + 2);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Mrs { mr: 30, op: 1 });
+    b.idle_to(c + b.dev.timings().tmod + 2);
+    b.take_violations();
+    (b, l)
+}
+
+/// One WR and one RD (column `rd_col`), optionally without the WR.
+fn ecctm_run(with_wr: bool, rd_col: u8, act: bool) -> Vec<Rule> {
+    let (mut b, l) = ecctm_bench();
+    let tm = b.dev.timings().clone();
+    if act {
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Act { bank: 1, row: 1 });
+        b.idle_to(c + 30);
+    }
+    let mut cr = b.cyc + 3;
+    if with_wr {
+        let cw = b.cyc + 3;
+        b.col(cw, ColCmd::Wr { bank: 2, col: 3, ap: false });
+        b.plan_pam3(cw + l.wl as i64, &encode_pam3(&[0; 8], Md::default(), false));
+        cr = cw + l.wl as i64 + 2 + tm.twtrsb + 4;
+    }
+    b.col(cr, ColCmd::Rd { bank: 2, col: rd_col, ap: false });
+    b.idle_to(cr + (l.rl + l.dqerl) as i64 + 8);
+    rules(&mut b)
+}
+
+pub fn ecctm(cov: &mut Cover) {
+    pair(cov, Rule::ecctm_cmd, 1, &|d| ecctm_run(true, 3, d != 0));
+    pair(cov, Rule::ecctm_seq, 1, &|d| ecctm_run(d == 0, 3, false));
+    pair(cov, Rule::ecctm_addr, 1, &|d| ecctm_run(true, 3 + d as u8, false));
+}

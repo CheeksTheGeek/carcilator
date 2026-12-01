@@ -1474,6 +1474,64 @@ module tb;
     say("CSP feedback done");
   endtask
 
+  // ------------------------------------------------------------------------------------------------------------------ ECC engine test mode (7.3), run with +ECCTM
+  // MR30 OP0 enters the mode (Severity on, Poison and DPP off), a WR is an error vector (CW0: 1 = error bit, CW1: 0 = error bit; OP[7:2] injects one parity bit error) and the RD
+  // of the same address returns the engine outcome: the code word and NE / CE / UE severity (CE = trit 0 = the 2b1S "poison" symbol, Table 115). NEG 81 ECC_TM(cmd) (an ACT),
+  // 82 ECC_TM(seq) (a RD without a WR), 83 ECC_TM(addr) (the RD of another column).
+  task automatic ecctm_pair(input int b, input int wcol, input int rcol, input logic [255:0] vec, output logic [255:0] dout, output logic [7:0] f);
+    int cs, cr;
+    col_at(bus_c(2) + 2, 9, b, wcol); cs = last_c;
+    plan_burst(cs + P_WL, vec, 0);
+    col_at(cs + P_WL + BL8 + T_WTRSB + 4, 7, b, rcol); cr = last_c;
+    idle_to(cr + P_RL + P_DQERL + 4);
+    capture(cr + P_RL, dout, f);
+    quiet(BL8 + 6);
+  endtask
+
+  task automatic ecctm_check(input string what, input logic [255:0] vec, input logic [255:0] want, input bit sev, input bit psn, input int rcol);
+    logic [255:0] dout;
+    logic [7:0] f;
+    ecctm_pair(2, 3, rcol, vec, dout, f);
+    chk(dout === want, {"ECC engine test: ", what, ": the read data is the corrected code word / the input pattern"});
+    chk(f[3] === sev && f[4] === psn, {"ECC engine test: ", what, ": severity (UE = -1, CE = 0, NE = +1)"});
+  endtask
+
+  task automatic ecctm_sequences();
+    logic [255:0] z, o, v;
+    logic [255:0] dout;
+    logic [7:0] f;
+    z = '0; o = '1;
+    fresh();
+    mrs_at(bus_c(1), 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 9)); quiet(T_MOD + 2);     // Severity on
+    mrs_at(bus_c(1), 30, 12'h001); quiet(T_MOD + 2);                                      // enter, CW0
+    if (neg_i == 81) begin row_at(bus_c(2), 1, 1, 1); row_at(last_c + T_RASMIN, 4, 1, 1); quiet(T_RP + 4); end   // an ACT in the mode (and its PRE)
+    else if (neg_i == 82) begin col_at(bus_c(2) + 2, 7, 2, 3); idle_to(last_c + P_RL + P_DQERL + 6); end   // a RD without a WR
+    else if (neg_i == 83) ecctm_pair(2, 3, 4, z, dout, f);                                // the RD of another column
+    if (neg_i >= 81) begin
+      mrs_at(bus_c(1), 30, 12'h000); quiet(T_MOD + 2);
+      mrs_at(bus_c(1), 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+      return;
+    end
+    ecctm_check("NE", z, z, 0, 0, 3);
+    v = z; v[77] = 1;
+    ecctm_check("one data bit error: CE", v, z, 0, 1, 3);
+    v = z; v[0] = 1; v[3 * 32 + 2] = 1;
+    ecctm_check("two data bit errors: UE", v, v, 1, 0, 3);
+    mrs_at(bus_c(1), 30, 12'h001 | (6'b010101 << 2)); quiet(T_MOD + 2);                  // parity bit 5 error injection
+    ecctm_check("parity bit error only: CE", z, z, 0, 1, 3);
+    v = z; v[255] = 1;
+    ecctm_check("parity bit error and a data bit error: UE", v, v, 1, 0, 3);
+    mrs_at(bus_c(1), 30, 12'h003); quiet(T_MOD + 2);                                      // CW1
+    ecctm_check("CW1 NE", o, o, 0, 0, 3);
+    v = o; v[130] = 0;
+    ecctm_check("CW1 one error bit: CE", v, o, 0, 1, 3);
+    v = o; v[1] = 0; v[255] = 0;
+    ecctm_check("CW1 two error bits: UE", v, v, 1, 0, 3);
+    mrs_at(bus_c(1), 30, 12'h000); quiet(T_MOD + 2);
+    mrs_at(bus_c(1), 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+    say("ECC engine test mode done");
+  endtask
+
   // ------------------------------------------------------------------------------------------------------------------ Auto ECS (7.2.6), run with +ECS
   // The device is started with +GDDR7_FEAT=ecs_ue_count=1,ecs_ue_col=1,ecs_scan=6x4,ecs_interval=<ps>,inject=5:0:0:1+...+5:0:8:1+5:1:5:2+5:2:9:2 and the testbench with
   // +ECS +ECS_INT_PS=<ps> (tools/gddr7/run_all.sh): the scrub covers banks 0-5, rows 0-3 (one tECS period = 6 x 4 x 64 code words); in bank 5 row 0 holds 9 code words with one
@@ -1616,6 +1674,7 @@ module tb;
     if ($test$plusargs("ECS")) ecs_sequences();
     if ($test$plusargs("RFM")) rfm_sequences();
     if ($test$plusargs("SEV2ERR")) sev2err_sequences();
+    if ($test$plusargs("ECCTM")) ecctm_sequences();
     if ($test$plusargs("CSPFB")) cspfb_sequences();
     if (neg_i == 0) begin
       trk_reset();

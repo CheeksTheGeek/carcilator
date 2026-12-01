@@ -245,6 +245,8 @@ pub struct Device {
     /// SEV2ERR / ERR: the last read burst reported an uncorrectable error; ERR is driven only while a feature uses it (Table 14), `err_until_h` = the end of the tMOD hold after
     /// the last feature was disabled; CSP feedback: ERR = 0 from `csp_fb_from` until `csp_fb_until` (ps); the CSP that was not acknowledged (parity error) for the retry rule.
     last_sev: bool,
+    /// ECC engine test mode: the error vector of the last WR (bank, column, the 8 x 32 bits as written) waiting for its RD.
+    ecc_pend: Option<(u8, u8, [u32; 8])>,
     err_prev_feat: bool,
     err_until_h: i64,
     csp_fb_from: Option<u64>,
@@ -389,6 +391,7 @@ impl Device {
             hppr,
             wck_period_ps: 0,
             last_sev: false,
+            ecc_pend: None,
             err_prev_feat: false,
             err_until_h: -1,
             csp_fb_from: None,
@@ -1099,6 +1102,18 @@ impl Device {
         if w.bad {
             cell.x = true;
         }
+        if self.mr.ecc_tm() && w.kind == WrKind::Wr {
+            // ECC engine test mode: the core is not accessed; the burst is the error vector (§7.3)
+            if !cell.x && !w.bad {
+                let mut d = cell.data;
+                scramble(&mut d, u32::from_le_bytes(self.scr)); // back to the wire data
+                if self.ecc_pend.is_some() {
+                    self.viol(Rule::ecctm_seq, Some(name), Some(w.bank), "WR in the ECC engine test mode without the RD of the previous WR (a single WR is followed by a single RD)".into());
+                }
+                self.ecc_pend = Some((w.bank, w.col, d));
+            }
+            return;
+        }
         let absent = !self.cfg.density.row_exists(w.row);
         if !absent {
             if let Some(i) = self.pending_inject.iter().position(|e| (e.0, e.1, e.2) == (w.bank, w.row, w.col)) {
@@ -1216,6 +1231,7 @@ impl Device {
             self.viol(Rule::tCPDED, None, None, format!("command {} nCK4 after SRE / SLE / SRSE, only NOP2 is allowed for tCPDED = {}", c - (self.nop_until - self.cpded()), self.cpded()));
         }
         self.hppr_observe(row, col, c);
+        self.ecctm_observe(row, col);
         if let Some(r) = row {
             self.row_cmd(t, c, r);
         }
@@ -1660,6 +1676,9 @@ impl Device {
         if mr == 8 {
             self.rfm_mr8(old, op, name);
         }
+        if mr == 30 {
+            self.ecctm_mr30(old, op, name);
+        }
         if matches!(mr, 0 | 5 | 8 | 15) {
             self.err_mr(c, mr, name);
         }
@@ -1802,7 +1821,12 @@ impl Device {
                 }
                 bad |= self.check(c, k, Some(bank));
                 let b = bank as usize;
-                let bk = self.banks[b];
+                let mut bk = self.banks[b];
+                let tm_mode = self.mr.ecc_tm();
+                if tm_mode {
+                    // the ECC engine test mode does not access the core: no active row is needed
+                    bk = Bank { row: Some(0), absent: false, act_c: c, ap_at: None, tras_flagged: false };
+                }
                 if bk.row.is_none() || bk.ap_at.is_some() {
                     self.viol(Rule::state, Some(name), Some(bank), format!("{name} to a bank that is not active"));
                     self.record(c, k, Some(bank), false);
@@ -1812,7 +1836,13 @@ impl Device {
                 if !wr {
                     let cell = self.mem.get(bank, row, col);
                     self.last_sev = false;
-                    let ui = if bk.absent || bad { self.x_burst(n_ui) } else { self.read_burst(cell, n_ui) };
+                    let ui = if bk.absent || bad {
+                        self.x_burst(n_ui)
+                    } else if tm_mode {
+                        self.ecctm_read(bank, col, n_ui)
+                    } else {
+                        self.read_burst(cell, n_ui)
+                    };
                     if self.last_sev && self.mr.sev2err() {
                         // tSEV2ERR: defined here = RL (Figure 103 shows tSEV2ERR = RL = 10), trit 0 for 1 nCK4 (Table 13)
                         self.err_push(c + lat.rl, Level::Z0);
@@ -2126,7 +2156,7 @@ impl Device {
             }
             2 => {
                 // ERR driver offset, CTLE / DFE sub-addresses, DCC: analog, not supported; DQE_HZ supported; scramble 8-bit = 1B
-                nb(true, 7) | nb(true, 6) | nb(false, 5) | nb(true, 4) | nb(!o.opt_scramble32, 3) | nb(false, 2) | nb(true, 1) | nb(!o.opt_sev2err, 0)
+                nb(true, 7) | nb(true, 6) | nb(false, 5) | nb(true, 4) | nb(!o.opt_scramble32, 3) | nb(!o.feat.ecc_eng_ce, 2) | nb(true, 1) | nb(!o.opt_sev2err, 0)
             }
             3 => {
                 // DPP not supported, TS range 1 not supported, half-CK4 ERR training not implemented, ECC engine 2-channel test not required,

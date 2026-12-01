@@ -26,6 +26,11 @@ pub struct Checker {
     pub viol: Vec<Violation<Rule>>,
     pub rx: LinkRx,
     pub rx128: Rx128,
+    /// The link layer receiver of the 128b/132b main link (frames of video, LLCP, link symbol cycles).
+    pub link128: crate::link128::Link128Rx,
+    /// Set by the harness that sends 128b/132b video: the stream's allocation and the expected VFREQ / AFREQ; every complete Link Layer frame is then judged by `v128::check_frame` and kept in `v128_frames`.
+    pub v128: Option<crate::v128::Cfg>,
+    pub v128_frames: Vec<Vec<crate::v128::C>>,
     pub mst: crate::mst::MstChk,
     pub fec: crate::fecchk::FecChk,
     pub lttpr: crate::lttprchk::LttprChk,
@@ -93,10 +98,15 @@ fn rate_idx(b: u8) -> i32 {
 
 impl Checker {
     pub fn new(lanes: usize) -> Checker {
+        let mut rx128 = Rx128::new(lanes);
+        rx128.collect = true;
         Checker {
             viol: vec![],
             rx: LinkRx::new(lanes),
-            rx128: Rx128::new(lanes),
+            rx128,
+            link128: crate::link128::Link128Rx::new(lanes),
+            v128: None,
+            v128_frames: vec![],
             mst: crate::mst::MstChk::new(),
             fec: crate::fecchk::FecChk::new(lanes),
             lttpr: crate::lttprchk::LttprChk::new(),
@@ -181,6 +191,20 @@ impl Checker {
         self.rx128.push(c);
         for (rule, m) in self.rx128.take_viol() {
             self.v(rule, m);
+        }
+        for so in self.rx128.take_out() {
+            self.link128.push(&so);
+        }
+        for (rule, m) in std::mem::take(&mut self.link128.viol) {
+            self.v(rule, m);
+        }
+        if let Some(cfg) = self.v128 {
+            for f in std::mem::take(&mut self.link128.frames) {
+                for (rule, m) in crate::v128::check_frame(&f, cfg.slots, cfg.pixel_rate_hz, cfg.audio_fs_hz) {
+                    self.v(rule, m);
+                }
+                self.v128_frames.push(f);
+            }
         }
     }
 

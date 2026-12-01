@@ -10,6 +10,7 @@ pub mod dsc;
 pub mod fec;
 pub mod fecchk;
 pub mod link;
+pub mod link128;
 pub mod lt;
 pub mod lttpr;
 pub mod lttprchk;

@@ -24,7 +24,7 @@ Layout of this directory: `README.md` (this file), `rules.md` (generated from `c
 the DPCD of a sink, HPD, 8b/10b link training (source and sink state machines), the 8b/10b SST main link at the logical-symbol level (9-bit symbols: data byte + K flag, per
 lane; the 8b/10b *code groups* are implemented and known-answer tested but the E2E interface is the logical symbol), the 128b/132b channel coding at the 32-bit link symbol level
 (PHY sync symbols, CDI, scrambler; no RS FEC parity, no pre-coding), and MST (MTP time slots, VC payload ID table, ACT, sideband message framing).
-Rule sources not modelled (gaps, listed again in README section 11): FEC (RS(254,250) 8b/10b FEC), DSC, HDCP, audio SDPs beyond the codec, eDP, LTTPR, Panel Replay, PHY test modes.
+Rule sources not modelled (gaps, listed again in README section 11): DSC codec, HDCP, audio sample payloads, eDP, Panel Replay, PHY test modes. FEC, LTTPR, SDP types, the 128b/132b video mapping and MST have their own sections (8, 14 .. 19).
 
 ## 2. Extraction traps
 
@@ -106,7 +106,7 @@ byte 1 = byte 0 bitwise inverted; byte 2 = byte 0 repeated, byte 3 = byte 2 inve
 reloaded by the two reset sync symbols, advanced (not applied) by PHY_SYNC_ONLY, advanced by every control and data link symbol; the first LFSR output bit is bit 0 of byte 0 of the symbol. CDI bits are not scrambled and do not advance it. Known
 answers: `kat_scr128.txt`. No inter-lane skew in 128b/132b (3.5.2.15), unlike 8b/10b. LT (3.5.2.13, 3.5.2.16): 128b/132b_TPS1 (alternating bits), 128b/132b_TPS2 (4-bit CDI, scrambled zero data, sync symbols as above);
 register flow as 8b/10b (`MAIN_LINK_CHANNEL_CODING_SET` = 02h first), `TRAINING_LANEx_SET` bits 3:0 carry the TX FFE preset. RS(198,194) FEC and pre-coding start with the 1-bit CDI after LT: **not modelled** (gap).
-Link layer (2.7): the 128b/132b link layer maps streams to MTPs and link layer frames on a 4-lane 32-bit symbol grid (MSA / VB-ID / SDP mapping 2.7.4, 2.7.5, place holder symbols 2.7.8); the E2E here runs the 128b/132b *link training and idle / data symbol stream* only (gap: full video mapping).
+Link layer (2.7): the 128b/132b link layer maps streams to MTPs and link layer frames on a 4-lane 32-bit symbol grid (MSA / VB-ID / SDP mapping 2.7.4, 2.7.5, place holder symbols 2.7.8); the Rust model of this mapping is section 18, its PHY mapping (lane conversion, intra-super-symbol shifting) and the E2E under Carcilator are section 19.
 
 ## 8. MST (DP2 2.6, 2.14)
 
@@ -220,9 +220,28 @@ the Audio_Stream HB3 channel count versus the INFOFRAME, ACM / ISRC sequencing r
 
 ## 18. 128b/132b video mapping (`crates/dp/src/v128.rs`; DP2 2.7)
 
-A Rust model (encoder + checker, no SV): the Link Layer frame (LLCP of Table 2-148 + 1024 MTPs of 64 link symbol cycles), one stream with `slots` allocated cycles per MTP (zero data link symbols elsewhere, Active Video Fill in an idle allocated
+A Rust model (encoder + checker; the SV source of section 19 generates the same frame): the Link Layer frame (LLCP of Table 2-148 + 1024 MTPs of 64 link symbol cycles), one stream with `slots` allocated cycles per MTP (zero data link symbols elsewhere, Active Video Fill in an idle allocated
 slot: defined here), 8 bpc RGB pixels packed four bytes per lane per 32-bit symbol (Figure 2-107), BE / BS control symbols, the VB-ID symbol (Figure 2-110), the MSA packet (Figure 2-109; the data symbol geometry is **defined here**, the
 extraction of the figure is scrambled), SDPs with zero RS(15,13) parity positions (Figure 2-111) and the Audio_TimeStamp AFREQ SDP (Figure 2-112); VFREQ / AFREQ within 1 %. Rules DP-V1 .. DP-V6, negatives via `v128::Fault`,
-tests in `tests/v128.rs`. Gaps: no E2E under Carcilator (the SV source has no 128b/132b video generator), multi-stream allocation / ECF / LVP content, PHY layer scrambling and FEC of the video symbols (c128.rs and fec.rs model those layers separately), pixel formats other than 8 bpc RGB.
+tests in `tests/v128.rs`. Gaps: multi-stream 128b/132b allocation / ECF / LVP content, FEC of the video symbols (section 14 gap, item 5 of the roadmap), pixel formats other than 8 bpc RGB. The PHY layer (scrambling, shifting, sync) of the video stream and the E2E: section 19.
 
-## 15. E2E additions (this section is extended per item)
+## 19. 128b/132b video, PHY mapping and E2E (`crates/dp/src/c128.rs`, `link128.rs`, `rtl/dp_ref/dp_src.sv` with `VIDEO = 1`; DP2 3.5.2.3 .. 3.5.2.10, 2.7)
+
+**PHY mapping (Rust golden).** `Enc128` has a `Video` mode that takes link layer cycles (`v128::C`) and does what 3.5.2.7 .. 3.5.2.10 describe: conversion to the physical lanes (1, 2, 4: physical lane `p` carries
+link layer lanes `p`, `p + n`, .. in turn, so a cycle takes 4 / n symbols per lane), one PHY sync symbol in the first slot of every 96th super symbol (it takes no link symbol: 383 link symbols per PHY logical frame; the
+coding overhead place holders of 2.7.8 are no symbols on the physical lane when FEC is off), the intra-super-symbol shift of 3.5.2.9 (a super symbol with control link symbols but no sync symbol and a data symbol first
+leaves with the nearest control symbol moved to the front, the type vector, bit `i` = type of symbol `i` before the shift, in the control symbols of the super symbol; **defined here**: every control symbol of the
+super symbol carries the vector, the receiver reads the one in the first), the CDI bit, the per-lane scrambler. The sync XY comes from the types of the next three symbols (Table 3-22). `Rx128` types every symbol after
+training from the CDI, the vector or the XY (not from the symbol's format, which a data word may happen to have: `tests/v128.rs` asserts the test stream has no such word) and reverse-shifts; `link128::Link128Rx` removes the
+sync symbols, converts back to four link layer lanes, groups cycles, cuts Link Layer frames at the LLCP_MARKER and judges every frame with `v128::check_frame`. New rule `DP-G11`: the symbols of one cycle are all control
+(the same one, **defined here**) or all data. Rules G4 (CDI), G5 (control symbol format), G6 (vector / XY against the symbol formats) now also apply to the shifted super symbols; a vector that disagrees with the formats is
+reported once and the types then follow the formats. `check_frame` and `packet` use `.get` on the observed stream (a truncated stream is a violation, never a panic; `tests/v128.rs`).
+
+**E2E.** `dp_src.sv` with `CODING = 1`, `VIDEO = 1`, `VSLOTS` (default 32) sends, once training and the 100 us idle stream are over, Link Layer frames: the LLCP and 1024 MTPs of 64 cycles, the 78 cycles of the
+video frame (`v128::frame_cycles`: 6 active lines of 32 pixels, BE, six pixel symbols per line, BS, VB-ID, MSA packet, Audio_TimeStamp SDP, 32 byte SDP) in the first 32 cycles of the first MTPs, Active Video Fill in the rest of the
+allocated cycles and zero data symbols in the unallocated ones. The generator (a table built at time 0, mirrored on `frame_cycles`) feeds the PHY mapping above for 1, 2 and 4 lanes. The sink (`dp-carc`, parameters `VIDEO`,
+`VSLOTS`, `LFRAMES` = 3) compares every recovered frame with `v128::link_frame` cycle by cycle (so the pixels, the MSA, both SDPs, the LLCP and the filler are bit-exact) and the checker judges it. Configurations `v10`
+(UHBR10 x4), `v135` (UHBR13.5 x4), `v20` (UHBR20 x4), `v135x2` (UHBR13.5 x2: the lane conversion) and `v10x1` (UHBR10 x1). Fault runs (`+FAULT=n`, each ends with exactly its own rule): 64 LLCP data symbol bit 7 (V1),
+65 non-zero data symbol in an unallocated slot (V2), 66 pixel symbol changed (V3), 68 VB-ID bit 8 (V4), 69 SDP parity position non-zero (V5), 70 AFREQ and 71 VFREQ 2 % off (V6), 72 type vector claims a data symbol is control
+(G6), 73 CDI 0 on a super symbol with control symbols (G4), 74 first symbol of an all-control super symbol with a wrong byte 1 (G5), 75 lane 1 data in an Active Video Fill cycle (G11); 72 and 73 also at two lanes.
+Not generated: the FEC of the video stream (section 14, RS(198,194) mapping item), MST over 128b/132b, ACT / ECF / VCPF.

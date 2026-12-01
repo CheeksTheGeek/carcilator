@@ -64,6 +64,11 @@ pub struct DpSink {
     /// Secondary data packets equal to `dp::sdps::e2e_sdp()` received; `want_sdp` (parameter `SDP`): the source sends one per frame.
     sdp_ok: u64,
     want_sdp: bool,
+    /// 128b/132b video (parameter `VIDEO`): the Link Layer frame every received frame must equal, how many were verified, how many are wanted.
+    video128: Option<Vec<dp::v128::C>>,
+    lframes_ok: usize,
+    lframes_want: usize,
+    lframes_checked: usize,
     /// MST (parameter `MST`): the receiver state of the time slot stream.
     mst: bool,
     mst_started: bool,
@@ -149,6 +154,13 @@ impl Foreign for DpSink {
         };
         let mut chk = Checker::new(lanes);
         chk.hpd(0, false);
+        let video128 = if c128 && g("VIDEO", 0) != 0 {
+            let cfg = dp::v128::Cfg { slots: g("VSLOTS", 32) as usize, ..Default::default() };
+            chk.v128 = Some(cfg);
+            Some(dp::v128::link_frame(&cfg, false))
+        } else {
+            None
+        };
         DpSink {
             p,
             name: init.instance.to_string(),
@@ -157,6 +169,10 @@ impl Foreign for DpSink {
             frames_want: g("FRAMES", 3) as usize,
             idle_syncs: g("IDLE_SYNCS", 1000) as u64,
             idle_at_train: None,
+            video128,
+            lframes_ok: 0,
+            lframes_want: g("LFRAMES", 3) as usize,
+            lframes_checked: 0,
             sdp_ok: 0,
             want_sdp: g("SDP", 0) != 0,
             mst: g("MST", 0) != 0,
@@ -324,6 +340,7 @@ impl DpSink {
                 }
             }
             self.chk.ml128(t, c);
+            self.check_video128();
             if self.chk.rx128.pat == Pat::N128 && self.n128_syncs0.is_none() {
                 self.n128_syncs0 = Some(self.chk.rx128.syncs);
             }
@@ -355,6 +372,22 @@ impl DpSink {
                 } else {
                     self.frames_bad.push(format!("secondary data packet {:02x?} differs from the expected one", s.header));
                 }
+            }
+        }
+    }
+
+    /// Every Link Layer frame the receiver recovered must be the transmitted one, cycle for cycle (the pixels, the MSA, the SDPs, the LLCP, the filler).
+    fn check_video128(&mut self) {
+        let Some(want) = self.video128.as_ref() else { return };
+        if self.chk.v128_frames.is_empty() {
+            return;
+        }
+        for f in std::mem::take(&mut self.chk.v128_frames) {
+            self.lframes_checked += 1;
+            match f.iter().zip(want).position(|(a, b)| a != b) {
+                None if f.len() == want.len() => self.lframes_ok += 1,
+                None => self.frames_bad.push(format!("Link Layer frame {} has {} link symbol cycles, {} expected", self.lframes_checked, f.len(), want.len())),
+                Some(i) => self.frames_bad.push(format!("Link Layer frame {}: cycle {i} is {:?}, {:?} expected", self.lframes_checked, f[i], want[i])),
             }
         }
     }
@@ -444,7 +477,11 @@ impl DpSink {
         }
         let done = if self.mst {
             self.mst_ok >= 300
-        } else if self.c128 { self.n128_syncs0.is_some_and(|s0| self.chk.rx128.syncs >= s0 + self.idle_syncs) } else if self.frames_want == 0 {
+        } else if self.video128.is_some() {
+            self.lframes_ok >= self.lframes_want
+        } else if self.c128 {
+            self.n128_syncs0.is_some_and(|s0| self.chk.rx128.syncs >= s0 + self.idle_syncs)
+        } else if self.frames_want == 0 {
             // `FRAMES = 0`: the run ends once a training succeeded and the Idle Pattern follows (link-training-only runs, e.g. the lane reduction: the video generator of the
             // reference source has the lane count of its build)
             if self.chk.trainings_ok > 0 && self.idle_at_train.is_none() {
@@ -477,8 +514,8 @@ impl DpSink {
             let rx = &self.chk.rx;
             let r128 = &self.chk.rx128;
             io.print(&format!(
-                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} cycles={} link_violations=0\n",
-                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.cyc
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.cyc
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));

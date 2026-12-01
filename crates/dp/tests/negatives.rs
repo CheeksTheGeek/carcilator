@@ -434,6 +434,7 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::VbidMapping128
         | Rule::SdpMapping128
         | Rule::FreqAccuracy128 => v128neg::neg(r),
+        Rule::LinkCycleTypes128 => v128neg::phy(4, Fault128::VidLaneMix, dp::v128::Fault::None, 1).0,
         Rule::SdpHeader | Rule::AudioTimestampRatio | Rule::SdpSchedule | Rule::DscEnable | Rule::DscCaps => sdps_neg::neg(r),
     }
 }

@@ -14,6 +14,10 @@
 //   22 MSA packet one row short (DP-M11)   23 idle BS spacing 4096 (DP-M12)   24 SS without SE (DP-M13)   25 SR every 100th BS (DP-M6)   26 reserved K28.4 (DP-M1)
 //   27 BE of lane 1 missing in line 1 (DP-M3)
 //   32 AUX request with a 20 zero preamble (DP-A2)   33 AUX request without STOP (DP-A4)   34 AUX request at 1.4 us per bit (DP-A1)
+//   128b/132b video (VIDEO = 1): 64 LLCP data symbol 0 bit 7 set (DP-V1)   65 non-zero data link symbol in an unallocated time slot (DP-V2)   66 last pixel data symbol of lane 0 of every
+//   line has byte 3 changed (DP-V3)   68 VB-ID of line 0 with bit 8 set (DP-V4)   69 SDP RS(15,13) parity position non-zero (DP-V5)   70 AFREQ 2 % off, 71 VFREQ 2 % off (DP-V6)
+//   72 type vector of one super symbol that starts with a control symbol claims the next data symbol is control too (DP-G6)   73 CDI 0 on one super symbol that starts with a control
+//   symbol (DP-G4)   74 byte 1 of the first symbol of the first super symbol of four control symbols is wrong (DP-G5)   75 lane 1 carries a data symbol in an Active Video Fill cycle (DP-G11)
 `timescale 1ps/1ps
 
 module dp_src #(
@@ -24,7 +28,9 @@ module dp_src #(
   parameter integer IDLE_LEN = 8192,     // Idle Pattern BS interval
   parameter integer MST     = 0,         // 1: after link training two MST streams (VC payloads 1 and 2): sideband ALLOCATE_PAYLOAD, VC payload ID table, ACT, time slot stream on lane 0
   parameter integer SDP     = 0,        // 1: a secondary data packet (Audio INFOFRAME SDP) in the blanking line after the MSA line (4 lanes, 8b/10b)
-  parameter integer PROBE   = 0         // 1: three DPCD probes after the capability read (write to the read-only field, read of an unsupported address, read of SINK_COUNT)
+  parameter integer PROBE   = 0,        // 1: three DPCD probes after the capability read (write to the read-only field, read of an unsupported address, read of SINK_COUNT)
+  parameter integer VIDEO   = 0,        // 1 (CODING = 1): after training the 128b/132b Link Layer frames of one 8 bpc RGB stream (crates/dp/src/v128.rs) are sent in the idle stream's place
+  parameter integer VSLOTS  = 32        // time slots (link symbol cycles per MTP) of that stream
 ) (
   input  wire        lclk,
   input  wire [7:0]  fault,
@@ -629,6 +635,7 @@ module dp_src #(
         // the streams run until the sink has verified them
       end
       S_VIDEO: begin
+        if (CODING != 0 && VIDEO != 0) m_mode <= 4'd11;
         // an IRQ_HPD: read the link / sink status (DP2 2.12.4.4) once HPD is back
         if (irq_pend && hpd && hpd_cnt > 10 * US) begin
           irq_pend <= 1'b0;
@@ -1266,6 +1273,158 @@ module dp_src #(
     end
   endtask
 
+  // ---- 128b/132b video (VIDEO = 1): the Link Layer frames of crates/dp/src/v128.rs link_frame (an LLCP and 1024 MTPs of 64 link symbol cycles; the stream owns the first VSLOTS
+  // cycles of every MTP; the video frame is sent once per Link Layer frame, Active Video Fill in the allocated cycles after it, zero data link symbols in the others), mapped to the
+  // PHY as DP2 3.5.2.7 .. 3.5.2.10 describe: conversion to LANES physical lanes, a PHY sync symbol in the first symbol of every 96th super symbol, intra-super-symbol shifting with the
+  // symbol type vector, the CDI bit, the per-lane scrambler.
+  localparam integer VR     = 4 / LANES;                       // link symbols per link layer cycle on a physical lane
+  localparam integer VFRAME = 4 + 1024 * 64;                   // link symbol cycles of a Link Layer frame
+  localparam integer NST    = 78;                              // link symbol cycles of the video frame (v128::frame_cycles)
+  reg         st_ctl [0:127];
+  reg  [3:0]  st_val [0:127];
+  reg  [127:0] st_w  [0:127];                                  // data words of lanes 3..0 (lane 0 in the low 32 bits)
+  reg  [127:0] st_wa [0:127];                                  // the same with the defect of the fault `st_tag` selects (65 + tag, 0: none)
+  reg  [3:0]  st_tag [0:127];
+  integer     st_n;
+  reg         vc_ctl;
+  reg  [3:0]  vc_val;
+  reg  [127:0] vc_w;
+  reg  [15:0] vtmf;                                            // bit 4 * lane + i = the type of symbol i of the super symbol being built on that lane (1 = control)
+  integer     gp, vsrc, vo0, vo1, vo2, vo3;
+  reg  [3:0]  tyv, vvec;
+  reg         vany, vcd;
+  reg  [31:0] vraw [0:15];                                     // per lane and symbol: the raw value (control symbol value in bits 3:0)
+  integer     lj;                                              // link symbols sent since the video started (per physical lane)
+  reg         vf72, vf73, vf74, vf75;
+  reg  [3:0]  gcl;
+
+  function [7:0] vpl(input integer i);
+    vpl = (7 * i + 3) & 255;
+  endfunction
+
+  function [31:0] pack4(input [7:0] b0, input [7:0] b1, input [7:0] b2, input [7:0] b3);
+    pack4 = {b3, b2, b1, b0};
+  endfunction
+
+  task automatic st_ctl_put(input [3:0] v);
+    begin st_ctl[st_n] = 1'b1; st_val[st_n] = v; st_w[st_n] = 128'd0; st_wa[st_n] = 128'd0; st_tag[st_n] = 4'd0; st_n = st_n + 1; end
+  endtask
+
+  task automatic st_data_put(input [127:0] w);
+    begin st_ctl[st_n] = 1'b0; st_val[st_n] = 4'd0; st_w[st_n] = w; st_wa[st_n] = w; st_tag[st_n] = 4'd0; st_n = st_n + 1; end
+  endtask
+
+  // the video frame as v128::frame_cycles: per line BE and the pixel data of an active line, BS, VB-ID; the MSA packet, the Audio_TimeStamp SDP and a 32 byte SDP in the blanking lines
+  task automatic st_build;
+    integer y, s, k, ln, bi;
+    reg [127:0] w, wa;
+    reg [7:0] byt [0:23];
+    reg [31:0] x32;
+    reg [47:0] vf, vfa, af, afa;
+    integer q2;
+    begin
+      st_n = 0;
+      vf = 48'd148500000; vfa = 48'd148500000 * 102 / 100; af = 48'd512 * 48000; afa = 48'd512 * 48000 * 102 / 100;
+      for (y = 0; y < VT; y = y + 1) begin
+        if (y < VH) begin
+          st_ctl_put(4'd8);
+          for (s = 0; s < 6; s = s + 1) begin
+            w = 128'd0;
+            for (ln = 0; ln < 4; ln = ln + 1) begin
+              for (k = 0; k < 8; k = k + 1) for (q2 = 0; q2 < 3; q2 = q2 + 1) byt[3 * k + q2] = pixel(4 * k + ln, y, q2);
+              x32 = pack4(byt[4 * s], byt[4 * s + 1], byt[4 * s + 2], byt[4 * s + 3]);
+              w[32 * ln +: 32] = x32;
+            end
+            wa = w;
+            wa[31:24] = 8'h55;
+            st_data_put(w);
+            if (s == 5) begin st_wa[st_n - 1] = wa; st_tag[st_n - 1] = 4'd1; end
+          end
+        end
+        st_ctl_put(4'd2);
+        x32 = (y + 1 >= VH) ? 32'd1 : 32'd0;
+        st_data_put({4{x32}});
+        if (y == 0) begin st_wa[st_n - 1] = {4{x32 | 32'h100}}; st_tag[st_n - 1] = 4'd3; end
+        if (y == VH) begin
+          // the MSA packet: SS SS, VFREQ[47:24] on lane 3, HTotal VTotal / HStart VStart / HWidth VHeight with VFREQ[23:0] on lane 3, HSP|HSW VSP|VSW
+          st_ctl_put(4'd6);
+          st_ctl_put(4'd6);
+          st_data_put({pack4(vf[47:40], vf[39:32], vf[31:24], 8'd0), 96'd0});
+          st_wa[st_n - 1] = {pack4(vfa[47:40], vfa[39:32], vfa[31:24], 8'd0), 96'd0};
+          st_tag[st_n - 1] = 4'd6;
+          st_data_put({pack4(vf[23:16], vf[15:8], vf[7:0], 8'h21), pack4(8'd0, 8'd32, 8'd0, 8'd6), pack4(8'd0, 8'd6, 8'd0, 8'd2), pack4(8'd0, 8'd48, 8'd0, 8'd9)});
+          st_wa[st_n - 1] = {pack4(vfa[23:16], vfa[15:8], vfa[7:0], 8'h21), pack4(8'd0, 8'd32, 8'd0, 8'd6), pack4(8'd0, 8'd6, 8'd0, 8'd2), pack4(8'd0, 8'd48, 8'd0, 8'd9)};
+          st_tag[st_n - 1] = 4'd6;
+          st_data_put({32'd0, 32'd0, pack4(8'h80, 8'h01, 8'd0, 8'd0), pack4(8'h80, 8'h02, 8'd0, 8'd0)});
+          st_ctl_put(4'd5);
+        end
+        if (y == VH + 1) begin
+          // the Audio_TimeStamp SDP: header symbol, AFREQ[47:24], AFREQ[23:0] on all lanes
+          st_ctl_put(4'd6);
+          st_data_put({pack4(8'h48, 8'd0, 8'd0, 8'd0), pack4(8'h17, 8'd0, 8'd0, 8'd0), pack4(8'h01, 8'd0, 8'd0, 8'd0), pack4(8'h00, 8'd0, 8'd0, 8'd0)});
+          x32 = pack4(af[47:40], af[39:32], af[31:24], 8'd0);
+          st_data_put({4{x32}});
+          st_wa[st_n - 1] = {4{pack4(afa[47:40], afa[39:32], afa[31:24], 8'd0)}};
+          st_tag[st_n - 1] = 4'd5;
+          x32 = pack4(af[23:16], af[15:8], af[7:0], 8'd0);
+          st_data_put({4{x32}});
+          st_wa[st_n - 1] = {4{pack4(afa[23:16], afa[15:8], afa[7:0], 8'd0)}};
+          st_tag[st_n - 1] = 4'd5;
+          st_ctl_put(4'd5);
+        end
+        if (y == VH + 2) begin
+          // a 32 byte SDP: header symbol, per group of 16 payload bytes a data symbol and a zero symbol for the RS(15,13) parity positions
+          st_ctl_put(4'd6);
+          st_data_put({pack4(8'h48, 8'd0, 8'd0, 8'd0), pack4(8'h1b, 8'd0, 8'd0, 8'd0), pack4(8'h84, 8'd0, 8'd0, 8'd0), pack4(8'h00, 8'd0, 8'd0, 8'd0)});
+          for (s = 0; s < 2; s = s + 1) begin
+            w = 128'd0;
+            for (ln = 0; ln < 4; ln = ln + 1) w[32 * ln +: 32] = pack4(vpl(16 * s + 4 * ln), vpl(16 * s + 4 * ln + 1), vpl(16 * s + 4 * ln + 2), vpl(16 * s + 4 * ln + 3));
+            st_data_put(w);
+            st_data_put(128'd0);
+            if (s == 1) begin st_wa[st_n - 1] = {32'd0, 32'd0, 32'd1, 32'd0}; st_tag[st_n - 1] = 4'd4; end
+          end
+          st_ctl_put(4'd5);
+        end
+      end
+    end
+  endtask
+
+  // the link symbol cycle `kk` of the Link Layer frame (sets vc_ctl, vc_val, vc_w)
+  task automatic vcyc(input integer kc);
+    integer b, mtp, s, p, kk;
+    begin
+      kk = kc % VFRAME;
+      vc_ctl = 1'b0; vc_val = 4'd0; vc_w = 128'd0;
+      if (kk == 0) begin vc_ctl = 1'b1; vc_val = 4'd10; end                              // LLCP_MARKER
+      else if (kk < 4) begin
+        // LLCP data link symbols 0..2 (ACT and the HDCP indicator clear, the rest reserved zero); fault 64 sets bit 7 of data symbol 0
+        if (kk == 1 && fault == 8'd64) vc_w = {4{32'h80}};
+      end else begin
+        b = kk - 4; mtp = b / 64; s = b % 64;
+        if (s < VSLOTS) begin
+          p = mtp * VSLOTS + s;
+          if (p < NST) begin
+            vc_ctl = st_ctl[p]; vc_val = st_val[p]; vc_w = st_w[p];
+            if (st_tag[p] != 4'd0 && fault == 8'd65 + {4'd0, st_tag[p]}) vc_w = st_wa[p];
+          end else begin vc_ctl = 1'b1; vc_val = 4'd11; end                              // Active Video Fill
+        end else if (fault == 8'd65 && mtp == 3 && s == 63) vc_w = {32'd0, 32'hdead, 32'd0, 32'd0}; // lane 2 of the last cycle of MTP 3 (v128 Fault::UnallocNonZero)
+      end
+    end
+  endtask
+
+  function [7:0] xy3(input c1, input c2, input c3);
+    case ({c3, c2, c1})
+      3'b000: xy3 = 8'h54; 3'b001: xy3 = 8'h5e; 3'b010: xy3 = 8'haa; 3'b011: xy3 = 8'h22;
+      3'b100: xy3 = 8'hab; 3'b101: xy3 = 8'hff; 3'b110: xy3 = 8'h55; default: xy3 = 8'h89;
+    endcase
+  endfunction
+
+  initial begin
+    st_build;
+    if (st_n != NST) $display("DP SRC: the video table has %0d entries, %0d expected", st_n, NST);
+    lj = 0; vf72 = 0; vf73 = 0; vf74 = 0; vf75 = 0; gcl = 0;
+  end
+
   initial begin
     g_gmode = 0; gpos = 0; gsync_k = 0; gss_n = 0; gending = 0; gpost = 0; gfired = 0; gfault_done = 0; gdly = 0; ml_on128 = 0;
     ml_w0 = 0; ml_w1 = 0; ml_w2 = 0; ml_w3 = 0; ml_cdi = 0; ml_cdiv = 0;
@@ -1277,7 +1436,10 @@ module dp_src #(
       // ---- mode changes (Enc128::set_mode / apply)
       if (m_mode != g_gmode) begin
         if (g_gmode == 4'd8 && m_mode == 4'd9) gending = 1'b1;
-        else begin
+        else if (g_gmode == 4'd9 && m_mode == 4'd11) begin
+          // the idle stream goes over into the video stream at a super symbol boundary (PHY frame position and scrambler continue)
+          if (gpos % 4 == 0) begin g_gmode = 4'd11; lj = 0; end
+        end else begin
           g_gmode = m_mode;
           gending = 1'b0; gpos = 0; gsync_k = 0; gfault_done = 0; gq[0][0] = 32'd0;
           if (m_mode == 4'd8) gpost = 1'b0;
@@ -1293,7 +1455,61 @@ module dp_src #(
         gqcdi = 4'd15;                            // no super symbol under way
       end else if (g_gmode >= 4'd8) begin
         // ---- build the super symbol at its first cycle
-        if (gpos % 4 == 0) begin
+        if (gpos % 4 == 0 && g_gmode == 4'd11) begin
+          // ---- video: the link symbols of the four slots (the sync symbol takes slot 0 of the first super symbol of a PHY logical frame)
+          gsync_now = (gpos % 384 == 0);
+          for (gi = 0; gi < 4; gi = gi + 1) begin
+            if (gi == 0 && gsync_now) begin
+              for (gl = 0; gl < 4; gl = gl + 1) vtmf[4 * gl] = 1'b0;
+            end else begin
+              vcyc(lj / VR);
+              for (gl = 0; gl < 4; gl = gl + 1) begin
+                if (gl < LANES) begin
+                  vtmf[4 * gl + gi] = vc_ctl;
+                  vraw[4 * gl + gi] = vc_ctl ? {28'd0, vc_val} : vc_w[32 * (gl + LANES * (lj % VR)) +: 32];
+                  if (fault == 8'd75 && !vf75 && gl == 1 && vc_ctl && vc_val == 4'd11) begin
+                    vtmf[4 * gl + gi] = 1'b0; vraw[4 * gl + gi] = 32'd0; vf75 = 1'b1;
+                  end
+                end
+              end
+              lj = lj + 1;
+            end
+          end
+          // per lane: the shift of the nearest control symbol to the front, the vector, the CDI, the scrambler
+          for (gl = 0; gl < 4; gl = gl + 1) begin
+            if (gl < LANES) begin
+              tyv = vtmf[4 * gl +: 4];
+              vany = (tyv != 4'd0);
+              vo0 = 0; vo1 = 1; vo2 = 2; vo3 = 3;
+              if (!gsync_now && vany && !tyv[0]) begin
+                if (tyv[1]) begin vo0 = 1; vo1 = 0; vo2 = 2; vo3 = 3; end
+                else if (tyv[2]) begin vo0 = 2; vo1 = 0; vo2 = 1; vo3 = 3; end
+                else begin vo0 = 3; vo1 = 0; vo2 = 1; vo3 = 2; end
+              end
+              vvec = tyv;
+              vcd = gsync_now | vany;
+              if (fault == 8'd72 && !vf72 && gl == 0 && !gsync_now && tyv[0] && !tyv[1]) begin vvec = vvec | 4'b0010; vf72 = 1'b1; end
+              if (fault == 8'd73 && !vf73 && gl == 0 && !gsync_now && tyv[0]) begin vcd = 1'b0; vf73 = 1'b1; end
+              for (gp = 0; gp < 4; gp = gp + 1) begin
+                vsrc = (gp == 0) ? vo0 : (gp == 1) ? vo1 : (gp == 2) ? vo2 : vo3;
+                if (gsync_now && gp == 0) begin
+                  gval = {xy3(vtmf[1], vtmf[2], vtmf[3]), ((gsync_k % 64 == 0) ? 24'h111111 : 24'h444444)};
+                  if (gval[23:0] == 24'h111111) glfsr[gl] = g_seed(gl); else g_scr_mask(gl);
+                end else begin
+                  gval = vtmf[4 * gl + vsrc] ? ctl_sym(vraw[4 * gl + vsrc][3:0], vvec) : vraw[4 * gl + vsrc];
+                  if (fault == 8'd74 && !vf74 && gl == 0 && gp == 0 && !gsync_now && tyv == 4'b1111) begin gval = gval ^ 32'h00000100; vf74 = 1'b1; end
+                  g_scr_mask(gl);
+                  gval = gval ^ gmask;
+                end
+                gq[gp][gl] = gval;
+              end
+              gcl[gl] = vcd;
+            end else begin
+              for (gp = 0; gp < 4; gp = gp + 1) gq[gp][gl] = 32'd0;
+            end
+          end
+          if (gsync_now) gsync_k = gsync_k + 1;
+        end else if (gpos % 4 == 0) begin
           gsync_now = (fault == 8'd53 && gpos >= 384) ? ((gpos - 384) % 380 == 0) : (gpos % 384 == 0);
           gctl_now = 1'b0;
           if (g_gmode == 4'd9 && !gsync_now && gpos > 0) begin
@@ -1349,7 +1565,7 @@ module dp_src #(
         ml_w2 <= gq[gi][2];
         ml_w3 <= gq[gi][3];
         ml_cdiv <= (gi == 0) ? ((LANES == 4) ? 4'hf : (LANES == 2) ? 4'h3 : 4'h1) : 4'd0;
-        ml_cdi <= {4{gqcdi}};
+        ml_cdi <= (g_gmode == 4'd11) ? {3'd0, gcl[3], 3'd0, gcl[2], 3'd0, gcl[1], 3'd0, gcl[0]} : {4{gqcdi}};
         gpos = gpos + 1;
         // the training pattern ends at the next sync position with POST_LT_SCRAMBLER_RESET
         if (gpos % 4 == 0 && gsync_now && g_gmode == 4'd8 && gending) begin

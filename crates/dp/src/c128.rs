@@ -67,6 +67,8 @@ pub enum Mode128 {
     Tps1,
     Tps2,
     Idle,
+    /// Link layer cycles from `Enc128::video` mapped to the PHY (lane conversion, sync symbols, intra-super-symbol shifting, scrambling; DP2 3.5.2.7 .. 3.5.2.10).
+    Video,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -89,6 +91,12 @@ pub enum Fault128 {
     DataNonZero,
     /// Lane 1 is one symbol late (G9).
     Skew,
+    /// Video: the type vector of the first super symbol that starts with a control symbol followed by a data symbol claims the data symbol is control too (G6).
+    VidVector,
+    /// Video: CDI 0 on the first super symbol that starts with a control symbol (G4).
+    VidCdiZero,
+    /// Video: lane 1 carries a data symbol in the first Active Video Fill cycle (G11).
+    VidLaneMix,
     /// TPS1 is 55555557h (G10).
     BadTps1,
 }
@@ -110,6 +118,9 @@ pub struct Enc128 {
     fault_done: bool,
     fired: bool,
     ss_n: u64,
+    /// Link layer cycles of the `Video` mode, consumed as the super symbols need them.
+    pub video: std::collections::VecDeque<crate::v128::C>,
+    lq: [std::collections::VecDeque<(bool, u32)>; 4],
 }
 
 impl Enc128 {
@@ -130,6 +141,8 @@ impl Enc128 {
             fault_done: false,
             fired: false,
             ss_n: 0,
+            video: Default::default(),
+            lq: Default::default(),
         }
     }
 
@@ -144,6 +157,11 @@ impl Enc128 {
         if self.mode == Mode128::Tps2 && m == Mode128::Idle {
             // the training pattern ends at the next sync position with POST_LT_SCRAMBLER_RESET
             self.ending = true;
+            return;
+        }
+        if self.mode == Mode128::Idle && m == Mode128::Video {
+            // the stream goes on (sync position, scrambler state); video starts at the next super symbol
+            self.mode = m;
             return;
         }
         self.apply(m);
@@ -188,9 +206,107 @@ impl Enc128 {
         out
     }
 
+    /// Expand link layer cycles into the per-lane link symbol queues until every lane has `need` symbols (lane conversion, DP2 3.5.2.7).
+    fn fill(&mut self, need: usize) {
+        use crate::v128::{C, ctl};
+        let nl = self.lanes;
+        let r = 4 / nl;
+        while self.lq[0].len() < need {
+            let c = self.video.pop_front().expect("Enc128 video mode: no link layer cycles queued");
+            for sub in 0..r {
+                for p in 0..nl {
+                    let ll = p + nl * sub;
+                    let sym = match c {
+                        C::Ctl(v) => {
+                            if self.fault == Fault128::VidLaneMix && !self.fired && v == ctl::AVF && p == 1 {
+                                self.fired = true;
+                                (false, 0)
+                            } else {
+                                (true, u32::from(v))
+                            }
+                        }
+                        C::Data(w) => (false, w[ll]),
+                    };
+                    self.lq[p].push_back(sym);
+                }
+            }
+        }
+    }
+
+    /// One super symbol of the `Video` mode: the sync symbol at the PHY frame start, link symbols in the other slots, the shift of the nearest control symbol to the front of a
+    /// super symbol that has control symbols but no sync symbol (the type vector then tells the types before the shift), the scrambler per lane in transmitted order.
+    #[allow(clippy::needless_range_loop)]
+    fn video_super(&mut self) {
+        let nl = self.lanes;
+        let sync_here = self.pos.is_multiple_of(self.frame);
+        self.fill(4);
+        let mut slot = [[(false, 0u32); 4]; 4];
+        for i in 0..4 {
+            if i == 0 && sync_here {
+                continue;
+            }
+            for l in 0..nl {
+                slot[l][i] = self.lq[l].pop_front().expect("filled");
+            }
+        }
+        let xy = if sync_here { xy_of([slot[0][1].0, slot[0][2].0, slot[0][3].0]) } else { 0 };
+        let mut rows = [[W::default(); 4]; 4];
+        let mut fire_cdi = false;
+        for l in 0..nl {
+            let t: [bool; 4] = std::array::from_fn(|i| !(sync_here && i == 0) && slot[l][i].0);
+            let any = t.iter().any(|&x| x);
+            let mut order = [0usize, 1, 2, 3];
+            let mut vec = t.iter().enumerate().fold(0u8, |a, (i, &x)| a | u8::from(x) << i);
+            if !sync_here && any && !t[0] {
+                let j = t.iter().position(|&x| x).unwrap_or(0);
+                order = match j {
+                    1 => [1, 0, 2, 3],
+                    2 => [2, 0, 1, 3],
+                    _ => [3, 0, 1, 2],
+                };
+            }
+            if self.fault == Fault128::VidVector && !self.fired && l == 0 && !sync_here && t[0] && !t[1] {
+                vec |= 0b0010;
+                self.fired = true;
+            }
+            if self.fault == Fault128::VidCdiZero && !self.fired && l == 0 && !sync_here && t[0] {
+                fire_cdi = true;
+                self.fired = true;
+            }
+            let cdi = u8::from(sync_here || any) & !u8::from(fire_cdi);
+            for (p, &src) in order.iter().enumerate() {
+                let raw = if sync_here && p == 0 {
+                    let k = self.sync_k;
+                    if k.is_multiple_of(64) { u32::from(xy) << 24 | 0x11_1111 } else { u32::from(xy) << 24 | 0x44_4444 }
+                } else if slot[l][src].0 {
+                    ctl_sym((slot[l][src].1 & 15) as u8, vec)
+                } else {
+                    slot[l][src].1
+                };
+                let sc = &mut self.scr[l];
+                let v = if sync_here && p == 0 {
+                    if raw & 0xff_ffff == 0x11_1111 { sc.reset() } else { sc.advance() }
+                    raw
+                } else {
+                    sc.apply(raw)
+                };
+                rows[p][l] = W { v, cdi: if p == 0 { Some(cdi) } else { None } };
+            }
+        }
+        if sync_here {
+            self.sync_k += 1;
+        }
+        self.pos += 4;
+        self.q.extend(rows);
+    }
+
     /// Generate one super symbol (four cycles) and queue it.
     #[allow(clippy::needless_range_loop)]
     fn super_symbol(&mut self) {
+        if self.mode == Mode128::Video {
+            self.video_super();
+            return;
+        }
         let sync_here = if self.fault == Fault128::ShortFrame && self.pos >= 384 { (self.pos - 384).is_multiple_of(380) } else { self.pos.is_multiple_of(self.frame) };
         let post_lt = self.post;
         let mut rows: Vec<[W; 4]> = Vec::new();
@@ -301,7 +417,12 @@ pub struct Rx128 {
     tps1_run: u32,
     super_buf: Vec<[W; 4]>,
     sd: [u32; 4],
+    /// The descrambled words of every lane and slot of the super symbol being received (sync symbols as received).
+    sdl: [[u32; 4]; 4],
     sd_sync: [bool; 4],
+    out: Vec<SuperOut>,
+    /// Keep the typed super symbols for `take_out` (the checker does; a second receiver that only tracks the pattern does not).
+    pub collect: bool,
     scr_ok: bool,
     super_lt: bool,
     skewed: bool,
@@ -339,7 +460,10 @@ impl Rx128 {
             tps1_run: 0,
             super_buf: vec![],
             sd: [0; 4],
+            sdl: [[0; 4]; 4],
             sd_sync: [false; 4],
+            out: vec![],
+            collect: false,
             scr_ok: true,
             super_lt: true,
             skewed: false,
@@ -352,6 +476,11 @@ impl Rx128 {
 
     pub fn take_viol(&mut self) -> Vec<(Rule, String)> {
         std::mem::take(&mut self.viol)
+    }
+
+    /// The super symbols received after link training (reverse-shifted, with the symbol types), for the link layer decoder (`v128::LinkRx`).
+    pub fn take_out(&mut self) -> Vec<SuperOut> {
+        std::mem::take(&mut self.out)
     }
 
     fn v(&mut self, r: Rule, m: String) {
@@ -458,12 +587,16 @@ impl Rx128 {
         self.pos += 1;
     }
 
+    #[allow(clippy::needless_range_loop)]
     fn handle_sync(&mut self, c: [W; 4]) {
         let n = self.lanes;
         let v = c[0].v;
         let i = (self.pos % 4) as usize;
         self.sd[i] = v;
         self.sd_sync[i] = true;
+        for l in 0..n {
+            self.sdl[l][i] = c[l].v;
+        }
         if (1..n).any(|l| c[l].v != v) {
             self.v(Rule::SyncSymbol, "sync symbols differ between lanes".into());
         }
@@ -506,18 +639,17 @@ impl Rx128 {
         let i = (self.pos % 4) as usize;
         for (l, w) in c.iter().enumerate().take(n) {
             let d = self.scr[l].apply(w.v);
+            self.sdl[l][i] = d;
             if l == 0 {
                 self.sd[i] = d;
                 self.sd_sync[i] = false;
-                if d == 0 {
-                    self.data_syms += 1;
-                } else if is_ctl_fmt(d) && !lt {
-                    self.ctl_syms += 1;
-                    if !ctl_defined((d & 15) as u8) {
-                        self.v(Rule::ControlSymbolFormat, format!("control symbol value {:x}", d & 15));
+                // during training the symbols are judged here (data symbols are zero); after it `check_super` types every symbol from the CDI, the type vector or the sync XY
+                if lt {
+                    if d == 0 {
+                        self.data_syms += 1;
+                    } else {
+                        self.v(Rule::LtDataZero, format!("data symbol {d:08x} in 128b/132b_TPS2 (00000000h expected)"));
                     }
-                } else if lt {
-                    self.v(Rule::LtDataZero, format!("data symbol {d:08x} in 128b/132b_TPS2 (00000000h expected)"));
                 }
             } else if self.scr_ok && d != self.sd[i] && lt {
                 self.v(Rule::LtDataZero, format!("lane {l} data symbol {d:08x}"));
@@ -525,6 +657,7 @@ impl Rx128 {
         }
     }
 
+    #[allow(clippy::needless_range_loop)]
     fn check_super(&mut self) {
         let lt = self.super_lt;
         let Some(cdi) = self.super_buf[0][0].cdi else { return };
@@ -535,26 +668,117 @@ impl Rx128 {
             self.v(Rule::CdiField, format!("CDI {cdi:x} for a super symbol that {} (expected {want:x})", if any { "has a sync or control symbol" } else { "has four data symbols" }));
         }
         if self.sd_sync[0] {
-            // XY of the sync symbol against the types of symbols 2..4
+            // XY of the sync symbol against the types of symbols 2..4 (a claimed control symbol must have the control format and a claimed data symbol must not)
             let xy = (self.sd[0] >> 24) as u8;
             if let Some(e) = XY.iter().find(|e| e.0 == xy)
                 && e.1 != [ctl[1], ctl[2], ctl[3]]
             {
                 self.v(Rule::SymbolTypeVector, format!("sync XY {xy:02x} against symbol types {:?}", &ctl[1..]));
             }
-        } else if !lt && cdi == 1 {
-            // the first symbol of a super symbol with a control symbol is a control symbol (Table 3-23)
-            if !ctl[0] {
-                self.v(Rule::ControlSymbolFormat, format!("first symbol {:08x} of a CDI = 1 super symbol is not a control link symbol", self.sd[0]));
-            } else {
-                let vec = (self.sd[0] >> 4) as u8 & 15;
+        }
+        if lt {
+            return;
+        }
+        // ---- after link training: the types of the four symbols of every lane, the intra-super-symbol reverse shift (DP2 3.5.2.9) ----
+        let n = self.lanes;
+        let sync = self.sd_sync[0];
+        let mut o = SuperOut { sync, w: [[0; 4]; 4], ctl: [[false; 4]; 4] };
+        for l in 0..n {
+            let sw = self.sdl[l];
+            let cdi = self.super_buf[0][l].cdi.unwrap_or(cdi);
+            if sync {
+                // symbol 0 is the sync symbol (no type); the XY of lane 0 gives the types of 1..3
+                o.w[l] = sw;
+                let xy = (self.sdl[0][0] >> 24) as u8;
+                let claimed = XY.iter().find(|e| e.0 == xy).map_or([false; 3], |e| e.1);
+                for i in 1..4 {
+                    o.ctl[l][i] = if l == 0 { claimed[i - 1] && is_ctl_fmt(sw[i]) } else { is_ctl_fmt(sw[i]) };
+                }
+                if l == 0 {
+                    for i in 1..4 {
+                        if claimed[i - 1] && is_ctl_fmt(sw[i]) && !ctl_defined((sw[i] & 15) as u8) {
+                            self.v(Rule::ControlSymbolFormat, format!("control symbol value {:x}", sw[i] & 15));
+                        }
+                    }
+                }
+                continue;
+            }
+            if cdi == 0 {
+                o.w[l] = sw;
+                o.ctl[l] = std::array::from_fn(|i| is_ctl_fmt(sw[i]));
+                continue;
+            }
+            // CDI = 1: the first symbol is the control symbol that was shifted to the front; its type vector gives the types before the shift (bit i = symbol i)
+            if !sw.iter().any(|&x| is_ctl_fmt(x)) {
+                // no control symbol at all: the CDI is wrong (reported above), the symbols are data
+                o.w[l] = sw;
+                continue;
+            }
+            let first_ok = is_ctl_fmt(sw[0]);
+            if !first_ok && l == 0 {
+                self.v(Rule::ControlSymbolFormat, format!("first symbol {:08x} of a CDI = 1 super symbol is not a control link symbol", sw[0]));
+            }
+            let vec = (sw[0] >> 4) as u8 & 15;
+            if vec == 0 {
+                if l == 0 && first_ok {
+                    self.v(Rule::SymbolTypeVector, "type vector 0000b in a CDI = 1 super symbol".into());
+                }
+                o.w[l] = sw;
+                o.ctl[l] = std::array::from_fn(|i| is_ctl_fmt(sw[i]));
+                continue;
+            }
+            let j = vec.trailing_zeros() as usize;
+            // reverse shift: the symbol at the front goes back to position j, the ones before it move up by one place
+            let mut w = [0u32; 4];
+            w[j] = sw[0];
+            for i in 0..4 {
+                if i < j {
+                    w[i] = sw[i + 1];
+                } else if i > j {
+                    w[i] = sw[i];
+                }
+            }
+            let fmt: [bool; 4] = std::array::from_fn(|i| is_ctl_fmt(w[i]));
+            let mut bad = false;
+            for i in 0..4 {
+                if i != j && (vec >> i) & 1 != u8::from(fmt[i]) {
+                    bad = true;
+                }
+            }
+            if bad && l == 0 {
+                self.v(Rule::SymbolTypeVector, format!("type vector {vec:04b} against symbol types {fmt:?}"));
+            }
+            o.w[l] = w;
+            // a vector that disagrees with the formats is reported once; the symbol types then follow the formats (slot j is the control symbol that carried the vector)
+            o.ctl[l] = std::array::from_fn(|i| if i == j { true } else if bad { fmt[i] } else { (vec >> i) & 1 != 0 });
+            if l == 0 && !bad {
                 for i in 0..4 {
-                    if (vec >> i) & 1 != u8::from(ctl[i]) && !(i == 0) {
-                        self.v(Rule::SymbolTypeVector, format!("type vector {vec:04b} against symbol types {ctl:?}"));
-                        break;
+                    if o.ctl[0][i] && i != j && !ctl_defined((w[i] & 15) as u8) || i == j && first_ok && !ctl_defined((w[i] & 15) as u8) {
+                        self.v(Rule::ControlSymbolFormat, format!("control symbol value {:x}", w[i] & 15));
                     }
                 }
             }
         }
+        for i in 0..4 {
+            if !(sync && i == 0) {
+                if o.ctl[0][i] {
+                    self.ctl_syms += 1;
+                } else {
+                    self.data_syms += 1;
+                }
+            }
+        }
+        if self.collect {
+            self.out.push(o);
+        }
     }
+}
+
+/// One super symbol after training, as the link layer sees it: per lane the four 32-bit symbols in link order (reverse-shifted) and their types (`ctl`); with `sync` symbol 0 of
+/// every lane is the PHY sync symbol and not a link symbol.
+#[derive(Clone, Copy, Debug)]
+pub struct SuperOut {
+    pub sync: bool,
+    pub w: [[u32; 4]; 4],
+    pub ctl: [[bool; 4]; 4],
 }

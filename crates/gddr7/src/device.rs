@@ -1363,14 +1363,14 @@ impl Device {
             }
         }
         if matches!(self.st, St::Normal) && !self.abref_flagged && self.mr.field(5, 8, 7) != 3 && self.hppr.phase == crate::mgmt::HpprPhase::Idle {
-            let lim = 1_000_000_000u64 + crate::mutation::lit("tabref_add", 0) as u64;
+            let lim = (1_000_000_000i64 + crate::mutation::lit("tabref_add", 0) * self.tm.tck4_ps as i64) as u64;
             if self.t.saturating_sub(self.last_refab_t) > lim {
                 self.abref_flagged = true;
                 self.viol(Rule::tABREF, None, None, format!("{} ps without a REFab, tABREF = {lim} ps (auto-calibration updates)", self.t - self.last_refab_t));
             }
         }
         if matches!(self.st, St::Normal) && self.mr.ecs_on() && !self.ecs_flagged {
-            let lim = 9 * self.tm.tecsint_ps as u64 + crate::mutation::lit("tecsint_add", 0) as u64;
+            let lim = (9 * self.tm.tecsint_ps + crate::mutation::lit("tecsint_add", 0) * self.tm.tck4_ps as i64) as u64;
             if self.t.saturating_sub(self.ecs_credit_t) > lim {
                 self.ecs_flagged = true;
                 self.viol(Rule::tECSint, None, None, format!("{} ps without a REFab with TR = L, 9 x tECSint = {lim} ps", self.t - self.ecs_credit_t));

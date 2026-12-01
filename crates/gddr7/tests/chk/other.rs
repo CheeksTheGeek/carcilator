@@ -1493,7 +1493,6 @@ fn hppr_run(h: Hp) -> Vec<Rule> {
 }
 
 pub fn hppr(cov: &mut Cover) {
-    let tck4 = 2000;
     let legal = hppr_run(Hp::default());
     assert!(legal.is_empty(), "the legal hPPR procedure reports {:?}", legal.iter().map(|r| r.name()).collect::<Vec<_>>());
     let need = |name: &str, r: Rule, bad: Vec<Rule>, ok: Vec<Rule>, cov: &mut Cover| {
@@ -1502,9 +1501,9 @@ pub fn hppr(cov: &mut Cover) {
         cov.neg(r);
         cov.pos(r);
     };
-    need("tPGM", Rule::tPGM, hppr_run(Hp { d_pgm: -tck4, ..Hp::default() }), legal.clone(), cov);
+    need("tPGM", Rule::tPGM, hppr_run(Hp { d_pgm: -1, ..Hp::default() }), legal.clone(), cov);
     need("tPGM_Exit", Rule::tPGM_Exit, hppr_run(Hp { d_exit: -1, ..Hp::default() }), legal.clone(), cov);
-    need("tPGMPST", Rule::tPGMPST, hppr_run(Hp { d_pst: -tck4, ..Hp::default() }), legal.clone(), cov);
+    need("tPGMPST", Rule::tPGMPST, hppr_run(Hp { d_pst: -1, ..Hp::default() }), legal.clone(), cov);
     need("hPPR(guard) interrupt", Rule::hppr_guard, hppr_run(Hp { interrupt: true, ..Hp::default() }), legal.clone(), cov);
     need("hPPR(guard) key", Rule::hppr_guard, hppr_run(Hp { wrong_key: true, ..Hp::default() }), legal.clone(), cov);
     need("hPPR(seq)", Rule::hppr_seq, hppr_run(Hp { rd_after_key: true, ..Hp::default() }), legal.clone(), cov);
@@ -1827,7 +1826,7 @@ fn sleep_variant(v: Sl) -> Vec<Rule> {
         pulse(&mut b, (t_hi as i64 + tm.txsh_ps + v.d_xsh) as u64, tm.tslx as u64 * tck4);
     } else {
         let srf = tm.tsrfslp_ps;
-        let vs = if v.vchange { (b.dev.cpded_ps() + tm.tvs_ps) as i64 } else { 0 };
+        let vs = if v.vchange { b.dev.cpded_ps() + tm.tvs_ps } else { 0 };
         let at = (enter as i64 + srf.max(vs) + if v.vchange { v.d_vs } else { v.d_srf }) as u64;
         pulse(&mut b, at, tm.tslx as u64 * tck4);
     }
@@ -1845,13 +1844,12 @@ pub fn sleeps(cov: &mut Cover) {
     let hib = Sl { hib: true, ..Sl::default() };
     let legal = sleep_variant(hib);
     assert!(legal.is_empty(), "the legal hibernate sequence reports {:?}", legal.iter().map(|r| r.name()).collect::<Vec<_>>());
-    let tck4 = 1000;
     let need = |r: Rule, bad: Vec<Rule>, cov: &mut Cover| {
         assert!(bad.contains(&r), "{}: not reported: {:?}", r.name(), bad.iter().map(|x| x.name()).collect::<Vec<_>>());
         cov.neg(r);
         cov.pos(r);
     };
-    need(Rule::tHSLEEP, sleep_variant(Sl { d_hs: -tck4, ..hib }), cov);
+    need(Rule::tHSLEEP, sleep_variant(Sl { d_hs: -1, ..hib }), cov);
     need(Rule::tXHP, sleep_variant(Sl { d_xhp: -1, ..hib }), cov);
     need(Rule::tXSH, sleep_variant(Sl { d_xsh: -1, ..hib }), cov);
     // SLE issued in self refresh also hibernates

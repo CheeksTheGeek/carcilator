@@ -15,7 +15,7 @@ import sys
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'crates', 'gddr7', 'src')
 mut = open(os.path.join(root, 'mutation.rs')).read()
 gap = open(os.path.join(root, 'gap.rs')).read()
-dev = open(os.path.join(root, 'device.rs')).read()
+dev = open(os.path.join(root, 'device.rs')).read() + open(os.path.join(root, 'device_mgmt.rs')).read()
 rules = open(os.path.join(root, 'rules.rs')).read()
 
 m = re.search(r'fields!\(\s*t, s, (.*?)\s*\);', mut, re.S)

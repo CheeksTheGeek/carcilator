@@ -81,7 +81,7 @@ impl Device {
             // MR31 OP11 = 0: reset of the entry sequence, or the exit of hPPR mode
             match self.hppr.phase {
                 HpprPhase::Recog { bank, row, pre_t, ok } => {
-                    let lim = self.tm.trp_ps + crate::mutation::lit("tpgm_exit_add", 0) as u64;
+                    let lim = (self.tm.trp_ps as i64 + crate::mutation::lit("tpgm_exit_add", 0) * self.tm.tck4_ps as i64) as u64;
                     let good = t - pre_t >= lim;
                     if !good {
                         self.viol(Rule::tPGM_Exit, Some(name), None, format!("hPPR exit {} ps after the PRE, tPGM_Exit = tRP = {lim} ps", t - pre_t));
@@ -385,7 +385,7 @@ impl Device {
         match (old >> 6 & 1, op >> 6 & 1) {
             (0, 1) => {
                 if let Some((stop_t, _)) = self.caosc_stop {
-                    let lim = self.tm.tcaosc_ps as u64 + crate::mutation::lit("tcaosc_add", 0) as u64;
+                    let lim = (self.tm.tcaosc_ps + crate::mutation::lit("tcaosc_add", 0) * self.tm.tck4_ps as i64) as u64;
                     if t - stop_t < lim {
                         self.viol(Rule::tCAOSCINT, Some(name), None, format!("Start CAOSC {} ps after the Stop CAOSC MRS, tCAOSCINT = {lim} ps", t - stop_t));
                     }
@@ -408,7 +408,7 @@ impl Device {
         let Some((stop_t, n)) = self.caosc_stop else {
             return 0;
         };
-        let lim = self.tm.tcaosc_ps as u64 + crate::mutation::lit("tcaosco_add", 0) as u64;
+        let lim = (self.tm.tcaosc_ps + crate::mutation::lit("tcaosco_add", 0) * self.tm.tck4_ps as i64) as u64;
         if self.t - stop_t < lim {
             self.viol(Rule::tCAOSCO, Some("IRD"), None, format!("IRD of the CAOSC count {} ps after the Stop CAOSC MRS, tCAOSCO = {lim} ps", self.t - stop_t));
             return 0;

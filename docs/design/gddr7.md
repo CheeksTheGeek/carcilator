@@ -111,8 +111,9 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   entry and its exit pulse (rule tVS, defined here). A WCK frequency change outside sleep is not reported (the initialisation switches from the 1 GHz rate to the operating rate after MR12 without a
   sleep: the rule would need the §3.1 state machine). FD_FLAG postponement of MR10 - MR15 is not modelled. tSLX_CAT is a device output (the CA training echo start).
 * CA-training entry time (tCATE) and tDQE_POST are checked as before; Self Refresh with TR = H commands (MRS, IRD, data training, CATE: Table 103) are not modelled, so tSRE2LDFF / tSRE2RDTR / tSRE2WRTR stay unchecked.
-* Info Read: every IRA is decoded per Tables 76-87. Optional features the model does not implement read "not supported"; ECS logs, hPPR resources and CAOSC counts read "nothing logged" / "no resource"
-  (CAOSC is not modelled); the manufacturer ID is the reserved code 0000B and the serial ID 0 unless set through `Options`.
+* Info Read: every IRA is decoded per Tables 76-87. The optional features are advertised as the options of `Options` / `Feat` have them (SEV2ERR, CSP feedback, scramble, DPP, ECS UE count / column logging,
+  RFM / ARFM, ECC_ENG_CE, hPPR resources per bank); defaults: not supported, except RFM which the generic device requires. ECS logs (IRA 16 / 18-24), the hPPR resources (IRA 25 / 26), the CAOSC count (IRA 40 - 42),
+  the write DPP parity error flag (IRA 15) and the RFM registers (IRA 4 - 7) read the state of the functions above; the manufacturer ID is the reserved code 0000B and the serial ID 0 unless set through `Options`.
 * tCCD / BL/8 cannot be violated through the pins (CA bus occupancy); its positive run executes, the negative one is listed (`NEG_UNREACHABLE`).
 
 ## Gates

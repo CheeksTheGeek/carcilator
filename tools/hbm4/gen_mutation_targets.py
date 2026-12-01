@@ -11,7 +11,7 @@ import sys
 root = sys.argv[1] if len(sys.argv) > 1 else "."
 timing = open(f"{root}/crates/hbm4/src/timing.rs").read()
 rules = open(f"{root}/crates/hbm4/src/rules.rs").read()
-src = "".join(open(f"{root}/crates/hbm4/src/{f}").read() for f in ("cmd.rs", "ctl.rs", "data.rs", "device.rs", "mr.rs", "port1500.rs"))
+src = "".join(open(f"{root}/crates/hbm4/src/{f}").read() for f in ("cmd.rs", "ctl.rs", "data.rs", "device.rs", "mr.rs", "port1500.rs", "loopback.rs"))
 
 L = []
 fields = re.findall(r'"(\w+)"', timing[timing.index("pub const MUTABLE"):])

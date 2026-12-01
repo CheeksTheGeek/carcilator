@@ -98,6 +98,9 @@ pub struct RtCfg {
     pub fault: RtFault,
     /// Test knob: the 48 ms timeout of Force Timeout (picoseconds; the specification's value 48 ms is the default).
     pub force_timeout_ps: u64,
+    /// Test time compression of Force Timeout: each slot of the state counts as this many slots of the real time (default 1). The limits stay the specification's (`force_timeout_ps` 48 ms,
+    /// the checker's rules in real picoseconds): a run of 48 ms needs 1/`ft_time_compression` of the slots, and what it reports is real time to within one compressed slot.
+    pub ft_time_compression: u64,
     /// Execution mode Follower Loopback is supported (4.3.7.3: optional at 8b/10b and 128b/130b, mandatory at 1b/1b).
     pub exec_loopback: bool,
     /// Receiver Detection result of the Pseudo Port that did not receive the Compliance Pattern (8.4.5.7): true when a Receiver is attached on the Lanes.
@@ -106,7 +109,7 @@ pub struct RtCfg {
 
 impl RtCfg {
     pub fn new(max_rate: RateIx, lanes: usize) -> RtCfg {
-        RtCfg { fwd: FwdCfg::new(max_rate, max_rate >= 5), lanes, fault: RtFault::None, force_timeout_ps: 48_000_000_000, exec_loopback: true, cl_receivers: true }
+        RtCfg { fwd: FwdCfg::new(max_rate, max_rate >= 5), lanes, fault: RtFault::None, force_timeout_ps: 48_000_000_000, ft_time_compression: 1, exec_loopback: true, cl_receivers: true }
     }
 }
 
@@ -1066,7 +1069,7 @@ impl RtShared {
         let min_ps: u64 = if self.cfg.fault == RtFault::ShortExitPattern { 200_000_000 } else { 1_000_000_000 };
         if side == UPSTREAM_PP {
             self.ft_slots += 1;
-            self.ft_ps += ps;
+            self.ft_ps += ps * self.cfg.ft_time_compression.max(1);
         }
         // an EIOS on any Lane of a Pseudo Port (or Electrical Idle inferred) makes the opposite Pseudo Port send an EIOSQ and go idle
         let eios = self.rx[side].iter().flatten().any(|r| matches!(r, RxOs::Eios));
@@ -1545,10 +1548,12 @@ mod tests {
         only(check_skp(&[b.nodes[1].stats.skp_in_row, b.nodes[2].stats.skp_in_row]), "PHY-RTX-17");
     }
 
-    /// Force Timeout without an EIOS or an inferred Electrical Idle on any Receiver (the end Ports keep sending): after 48 ms (real time, 3 M slots at 8.0 GT/s) the Retimer
-    /// takes RT_next_data_rate = RT_error_data_rate = 2.5 GT/s and goes to Forwarding mode (4.3.7.2.3).
+    /// Force Timeout without an EIOS or an inferred Electrical Idle on any Receiver (the end Ports keep sending): after 48 ms (3 M slots at 8.0 GT/s in real time; the Force Timeout
+    /// clock runs `ft_time_compression` = 100 times faster here, 30 k slots, and the limits it is checked against stay the real 48 ms) the Retimer takes RT_next_data_rate =
+    /// RT_error_data_rate = 2.5 GT/s and goes to Forwarding mode (4.3.7.2.3).
     fn ft48_run(fault: RtFault) -> Bench {
         let mut cfg = RtCfg::new(4, 1);
+        cfg.ft_time_compression = 100;
         cfg.fault = fault;
         let mut b = bench_c(cfg, 2, 1, false);
         b.mute = Some(3);
@@ -1558,7 +1563,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "real-time 48 ms of Force Timeout: 3 M slots, minutes in release; run with --ignored"]
     fn force_timeout_runs_to_the_48_ms_branch() {
         let b = ft48_run(RtFault::None);
         let rt = b.rt.borrow();
@@ -1570,7 +1574,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "real-time 48 ms of Force Timeout: 3 M slots, minutes in release; run with --ignored"]
     fn negative_phy_rtx_18() {
         let b = ft48_run(RtFault::EarlyForceTimeout);
         only(check(&b.rt.borrow().log), "PHY-RTX-18");

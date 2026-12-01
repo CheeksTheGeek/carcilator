@@ -32,6 +32,7 @@ module lpddr4_ref_ctrl #(
   inout  wire  [1:0]  dqs_t,
   inout  wire  [1:0]  dqs_c,
   inout  wire  [1:0]  dmi,
+  input  wire  [63:0] odt_state,     // the die's termination states (po2 of the shell): [49:48] DQ, [51:50] DQS; 0 Hi-Z, 1 turning on, 2 on, 3 turning off
   output logic [7:0]  temp_c,
   output logic        done,
   output int          n_fail,
@@ -386,6 +387,128 @@ module lpddr4_ref_ctrl #(
     wait_to(stamp + P_TXCBT_SHORT + 2);
   endtask
 
+
+  // ------------------------------------------------------------------ termination (JESD209-4E §4.41.2, Table 168, Figure 147)
+  // wait to the absolute time `t_abs` (ps) and compare the die's DQ / DQS termination state (0 Hi-Z, 1 turning on, 2 on, 3 turning off)
+  task automatic odt_at(input longint t_abs, input int dq_exp, input int dqs_exp, input string what);
+    if ($time < t_abs) #(t_abs - $time);
+    chk(odt_state[49:48] === dq_exp[1:0] && odt_state[51:50] === dqs_exp[1:0],
+        $sformatf("ODT %s at %0t: DQ state %0d (want %0d), DQS state %0d (want %0d)", what, $time, odt_state[49:48], dq_exp, odt_state[51:50], dqs_exp));
+  endtask
+
+  // after a write: Hi-Z before ODTLon + tODTon(min), on after ODTLon + tODTon(max), on until ODTLoff + tODToff(min), Hi-Z after ODTLoff + tODToff(max);
+  // every check is a clock period (+ 200 ps) away from the edge it tests (the die publishes a change at its next evaluation)
+  task automatic odt_check();
+    longint e, on, off;
+    int m = TCK + 200;
+    c_act(0, 2, cyc() + 6);
+    fill(0, 2, 0);
+    c_wr(0, 0, cyc() + 6);
+    e = LO + stamp * TCK;
+    fork
+      wr_data(16);
+      begin
+        if (P_ODTLON < 0) begin
+          odt_at(e + 4 * TCK, 0, 0, "(no ODT latency in this band) Hi-Z");
+        end else begin
+          on = e + P_ODTLON * TCK; off = e + P_ODTLOFF * TCK;
+          odt_at(on + P_TODTON_MIN_PS - m, 0, 0, "before ODTLon + tODTon(min)");
+          if (TCK <= 700) odt_at(on + (P_TODTON_MIN_PS + P_TODTON_MAX_PS) / 2, 1, 1, "turning on");
+          odt_at(on + P_TODTON_MAX_PS + m, 2, 2, "after ODTLon + tODTon(max)");
+          odt_at(off + P_TODTOFF_MIN_PS - m, 2, 2, "before ODTLoff + tODToff(min)");
+          if (TCK <= 700) odt_at(off + (P_TODTOFF_MIN_PS + P_TODTOFF_MAX_PS) / 2, 3, 3, "turning off");
+          odt_at(off + P_TODTOFF_MAX_PS + m, 0, 0, "after ODTLoff + tODToff(max)");
+        end
+      end
+    join
+    n_writes++;
+    c_pre(0, cyc() + 4);
+  endtask
+
+  // ------------------------------------------------------------------ command bus training mode 2 of a byte mode die (§4.28.2.2, Table 138)
+  localparam longint W2_PS = P_TADR_PS + P_TAD2DQ7_PS + P_TADSPW_PS + P_TDQ7SH_PS;   // end of the read data after a CS sample (the model's worst case)
+  longint t_cs2 = 0;                                                            // time of the last CS sample of training
+  longint t_last_pulse = 0;                                                     // time of the last DQS_t rising edge of a VREF(CA) update
+  task automatic cbt2_enter();
+    c_mrw(13, 8'h40); wait_to(stamp + mx(P_TMRD, P_TMRW) + 1);                   // FSP-WR = 1
+    c_mrw(12, 8'h80 | 8'h4D); wait_to(stamp + mx(P_TMRD, P_TMRW) + 1);          // MR12 OP7 = 1: mode 2, VREF(CA) range 1
+    c_mrw(11, 8'h06); wait_to(stamp + mx(P_TMRD, P_TMRW) + 1);                   // DQ ODT of the training set point
+    c_mrw(13, 8'h00); wait_to(stamp + mx(P_TMRD, P_TMRW) + 1);
+    c_mrw(13, 8'h01);
+    wait_to(stamp + P_TMRWCKEL + 4);
+    dqs_en = 2'b01; dqs_t_r = 0; dqs_c_r = 2'b11;
+    wait_ps(15000);
+    n_cke = 1'b0;
+    idle(1);
+    wait_ps(260000);                                                             // tCAENT
+  endtask
+  // a VREF(CA) update: `n` DQS_t pulses `gap` ps apart (first rising 4 ns after DQ[6:0] = code)
+  task automatic cbt2_vref(input int code, input int n, input int gap);
+    dq_en = 16'h007f; dq_r = {9'b0, code[6:0]};
+    #(4000);
+    for (int i = 0; i < n; i++) begin
+      dqs_t_r = 2'b01; dqs_c_r = 2'b10;
+      t_last_pulse = $time;
+      #(300);
+      dqs_t_r = 2'b00; dqs_c_r = 2'b11;
+      #(gap - 300);
+    end
+    dq_en = 0;
+    @(posedge ck);
+  endtask
+  // one CA training sample: CS high with `pat`, the die returns it on DQ[5:0], strobed by DQ7 (rises, falls; the data holds after the fall)
+  task automatic cbt2_ca(input int pat, input bit check_odt);
+    bit up = 0, got = 0;
+    put(1, pat[5:0]);
+    t_cs2 = $time;
+    put(0, 0);
+    fork
+      begin
+        for (int k = 0; k < 1500 && !got; k++) begin
+          #(100);
+          if (dq[7] === 1'b1) up = 1;
+          if (up && dq[7] === 1'b0) begin
+            got = 1;
+            chk(dq[5:0] === pat[5:0], $sformatf("CBT2: CA %b returned as DQ[5:0] = %b", pat[5:0], dq[5:0]));
+          end
+        end
+        chk(got, "CBT2: DQ7 never pulsed after the CS sample");
+      end
+      begin
+        if (check_odt) begin
+          odt_at(t_cs2 + 20000 + TCK + 200, 0, 2, "CBT2 DQ off after CS + tODToffCBT");
+          odt_at(t_cs2 + W2_PS - TCK - 200, 0, 2, "CBT2 DQ off during the read data");
+          odt_at(t_cs2 + W2_PS + 10000 + TCK + 200, 2, 2, "CBT2 DQ on after the read data + tODTonCBT");
+        end
+      end
+    join
+  endtask
+  task automatic cbt2_run();
+    int codes [0:2] = '{8'h4E, 8'h50, 8'h4D};
+    int pat;
+    cbt2_enter();
+    odt_at($time, 2, 2, "CBT2 on after tCKELODTon");
+    for (int k = 0; k < 3; k++) begin
+      cbt2_vref(codes[k], 2, 6000);
+      wait_ps(P_TVREFCA2_LONG_PS + 1000);
+      for (int j = 0; j < 4; j++) begin
+        pat = rnd(64);
+        if (k == 0 && j == 0) odt_at($time, 2, 2, "CBT2 DQ on before the first CS sample");
+        cbt2_ca(pat, k == 0 && j == 0);
+        wait_ps(P_TCACD2_PS);
+      end
+    end
+    // the read data of the last sample is over tCBTRTW before CKE goes high; the strobe ODT goes off within tCKEHODToff
+    wait_ps(int'(W2_PS) + P_TCBTRTW_PS + 5000);
+    dqs_en = 0;
+    n_cke = 1'b1;
+    idle(1);
+    odt_at($time + 20000 + TCK + 200, 0, 0, "CBT2 off after CKE high + tCKEHODToff");
+    wait_ps(P_TVREFCA_LONG * TCK + 2000);
+    c_mrw(13, 8'h00);
+    wait_to(stamp + P_TXCBT_SHORT + 2);
+  endtask
+
   // write leveling: sweep the DQS_t rising edge across CK_t and find where the returned level flips (the board skew of the write path)
   task automatic wl_train();
     int step = 25;
@@ -633,6 +756,53 @@ module lpddr4_ref_ctrl #(
     idle(300);
   endtask
 
+
+  // deliberate violations of CBT mode 2 (a byte mode build): +NEG=40..45
+  task automatic negative2(input int n);
+    int k;
+    longint tl;
+    cbt2_enter();
+    case (n)
+      40: begin                                                 // tCACD: one clock short
+        put(1, 6'b101010); put(0, 0);
+        k = (P_TCACD2_PS + TCK - 1) / TCK;
+        idle(k - 3);
+        put(1, 6'b010101); put(0, 0);
+      end
+      41: cbt2_vref(8'h4E, 2, 4999);                            // tDQSICYC: pulses 1 ps closer than the minimum period
+      42: begin cbt2_vref(8'h4E, 2, P_TDQSICYC_MAX_PS + 1); wait_ps(140000); end   // tDQSICYC(max): the second pulse is a new, lone one
+      43: begin                                                 // tHZ2VREF: the first pulse 1 ps early
+        put(1, 6'b101010); t_cs2 = $time; put(0, 0);
+        tl = t_cs2 + W2_PS + P_THZ2VREF_PS - 1;
+        #(tl - 4000 - $time);
+        dq_en = 16'h007f; dq_r = 16'h004E;
+        #(4000);
+        dqs_t_r = 2'b01; dqs_c_r = 2'b10; #(300); dqs_t_r = 2'b00; dqs_c_r = 2'b11;
+        #(5700);
+        dqs_t_r = 2'b01; dqs_c_r = 2'b10; #(300); dqs_t_r = 2'b00; dqs_c_r = 2'b11;
+        #(5700);
+        dq_en = 0;
+        @(posedge ck);
+      end
+      44: begin                                                 // tCBTRTW: CKE high one clock early
+        put(1, 6'b101010); t_cs2 = $time; put(0, 0);
+        tl = t_cs2 + W2_PS + P_TCBTRTW_PS;
+        while ($time + TCK / 2 + TCK < tl) @(posedge ck);
+        dqs_en = 0;
+        n_cke = 1'b1;
+        idle(4);
+      end
+      45: begin                                                 // VREF(CA) settling: CS one clock early after a range change
+        cbt2_vref(8'h0D, 2, 6000);
+        tl = t_last_pulse + P_TVREFCA2_LONG_PS;
+        while ($time + 2 * TCK < tl) put(0, 0);
+        put(1, 6'b101010); put(0, 0);
+      end
+      default: $display("LPDDR4 NEG-UNKNOWN %0d: no such deliberate violation", n);
+    endcase
+    idle(300);
+  endtask
+
   // ------------------------------------------------------------------ main
   initial begin : main
     int t0;
@@ -643,7 +813,10 @@ module lpddr4_ref_ctrl #(
     power_up();
     mr_setup();
     zq_cal();
-    if (neg != 0) begin
+    if (P_BYTE != 0) begin
+      if (neg != 0) negative2(neg); else cbt2_run();
+      done = 1;
+    end else if (neg != 0) begin
       negative(neg);
       done = 1;
     end else begin
@@ -655,6 +828,7 @@ module lpddr4_ref_ctrl #(
         c_mrw(15, 8'h0F); wait_to(stamp + mx(P_TMRD, P_TMRW) + 1);
         rd_cal_check(8'hA7, 8'h3C, 8'h0F, 8'h55);
         osc_test();
+        odt_check();
       end
       next_ref_t = $time + P_TREFI_PS;
       for (int i = 0; i < ntxn; i++) begin

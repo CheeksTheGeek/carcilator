@@ -87,6 +87,17 @@ impl Default for PinsIn {
     }
 }
 
+/// The termination state of a pin group (JESD209-4E §4.41.2 Table 168, Figure 147): Hi-Z, leaving Hi-Z (between tODTon,min and tODTon,max
+/// after the latency), on, turning off (between tODToff,min and tODToff,max).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OdtState {
+    #[default]
+    HiZ,
+    TurningOn,
+    On,
+    TurningOff,
+}
+
 /// Outputs of one channel with output enables (the shell does `assign DQ = dq_oe ? dq : 'z` per bit).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChanOut {
@@ -102,6 +113,10 @@ pub struct ChanOut {
     pub rtt_dq: [u16; 2],
     /// Effective CA/CK/CS termination (ohms; 0 = off).
     pub rtt_ca: u16,
+    /// Termination state of DQ/DMI and of DQS_t/DQS_c (the same for every byte lane). `rtt_dq` is the programmed resistance while the state
+    /// is not Hi-Z, 0 in Hi-Z.
+    pub odt_dq: OdtState,
+    pub odt_dqs: OdtState,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

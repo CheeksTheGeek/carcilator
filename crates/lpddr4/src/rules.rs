@@ -108,6 +108,10 @@ rules! {
     tDQSCKE => ("tDQSCKE", "JESD209-4E §4.28.1 Table 132 (p.188)"),
     tDTRAIN => ("tDStrain/tDHtrain", "JESD209-4E §4.28.1 Table 132 (p.188) (DQ setup/hold to DQS in VREF training)"),
     cbt_mode => ("CBT(mode)", "JESD209-4E §4.28.1 Table 132 (VREF(CA) settling tVREFCA_SHORT/LONG before CS high and before the MRW that leaves training; CKE HIGH before clearing MR13 OP0)"),
+    tCACD => ("tCACD", "JESD209-4E §4.28.2.2.5 Table 138 (p.206) (CBT mode 2: CA training command to CA training command)"),
+    tDQSICYC => ("tDQSICYC", "JESD209-4E §4.28.2.2 step 4 and note 1 of Figure 114, Table 138 (p.205) (DQS input period 5-100 ns; at least two consecutive pulses per VREF(CA) update)"),
+    tHZ2VREF => ("tHZ2VREF", "JESD209-4E §4.28.2.2.5 Table 138 (p.205) (CBT mode 2: Hi-Z to VREF(CA) data)"),
+    tCBTRTW => ("tCBTRTW", "JESD209-4E §4.28.2.2.5 Table 138 (p.205), Figure 116 note 3 (CBT mode 2: read to write delay; CKE stays LOW until it is satisfied)"),
     tWLDQSEN => ("tWLDQSEN", "JESD209-4E §4.30.1 Table 144 (p.214)"),
     tWLMRD => ("tWLMRD", "JESD209-4E §4.30.1 Table 144 (p.214)"),
     tWLS => ("tWLS", "JESD209-4E §4.30.3 Table 145 (p.215)"),
@@ -170,7 +174,11 @@ pub fn for_param(name: &str) -> Option<Rule> {
         "tVRCG_ENABLE" | "tVRCG_DISABLE" => Rule::tVRCG,
         "tCKELCK" => Rule::tCKELCK,
         "tDStrain" | "tDHtrain" => Rule::tDTRAIN,
-        "tVREFCA_LONG" | "tVREFCA_SHORT" => Rule::cbt_mode,
+        "tVREFCA_LONG" | "tVREFCA_SHORT" | "tVREFCA2_LONG" | "tVREFCA2_MIDDLE" | "tVREFCA2_SHORT" => Rule::cbt_mode,
+        "tCACD_m2" => Rule::tCACD,
+        "tDQSICYC_min" | "tDQSICYC_max" => Rule::tDQSICYC,
+        "tHZ2VREF" => Rule::tHZ2VREF,
+        "tCBTRTW" => Rule::tCBTRTW,
         "tDQSCKE" => Rule::tDQSCKE,
         "tCAENT" => Rule::tCAENT,
         "tCKPRECS_add" => Rule::tCKPRECS,
@@ -220,7 +228,7 @@ pub fn for_param(name: &str) -> Option<Rule> {
         // Not checks: device outputs and statistics (tADR, tMRZ, tSDO, tWLO, tCKEHDQS, tODTon/off, tRPRE...), power-supply / boot
         // parameters outside the pin model (tINIT0, tCKb), controller-side detail the model does not observe (tWLWPRE, tCKPRDQS,
         // tCKPSTDQS, tCKELODTon/off) and post package repair (tPGM*, tCKPGM: not modelled, docs/ref/lpddr4/README.md gaps).
-        "TdIPW" | "tDQS2DQ" | "tDQ2DQ" | "tADR" | "tMRZ" | "tSDO" | "tWLO" | "tCKEHDQS" | "tCKELODTon" | "tCKELODToff" | "tODTon" | "tODToff" | "tINIT0" | "tCKb"
+        "TdIPW" | "tDQS2DQ" | "tDQ2DQ" | "tADR" | "tMRZ" | "tSDO" | "tWLO" | "tCKEHDQS" | "tCKELODTon" | "tCKELODToff" | "tODTon" | "tODToff" | "tAD2DQ7" | "tADSPW" | "tDQ7SH" | "tADVW" | "tODToffCBT" | "tODTonCBT" | "tCKELODTon_m2" | "tCKELODToff_m2" | "tCKEHODToff" | "tINIT0" | "tCKb"
         | "tWLWPRE" | "tCKPRDQS" | "tCKPSTDQS" | "tPGM" | "tPGM_Exit" | "tPGMPST" | "tCKPGM" | "tCH(avg)" | "tCL(avg)" | "tRPRE" | "tRPST" | "tRPSTE" | "tDQSQ" | "tDQSCK" | "tDQSCK_rank2rank" | "tRCD_derate"
         | "tRC_derate" | "tRAS_derate" | "tRP_derate" | "tRRD_derate" => return None,
         _ => return None,

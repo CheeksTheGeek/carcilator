@@ -129,7 +129,7 @@ fn every_rule_is_cited_and_named_once() {
 #[test]
 fn every_timing_row_is_a_rule_or_a_documented_non_check() {
     let non_checks = [
-        "TdIPW", "tDQS2DQ", "tDQ2DQ", "tADR", "tMRZ", "tSDO", "tWLO", "tCKEHDQS", "tCKELODTon", "tCKELODToff", "tODTon", "tODToff", "tINIT0", "tCKb", "tWLWPRE",
+        "TdIPW", "tDQS2DQ", "tDQ2DQ", "tADR", "tMRZ", "tSDO", "tWLO", "tCKEHDQS", "tCKELODTon", "tCKELODToff", "tODTon", "tODToff", "tAD2DQ7", "tADSPW", "tDQ7SH", "tADVW", "tODToffCBT", "tODTonCBT", "tCKELODTon_m2", "tCKELODToff_m2", "tCKEHODToff", "tINIT0", "tCKb", "tWLWPRE",
         "tCKPRDQS", "tCKPSTDQS", "tPGM", "tPGM_Exit", "tPGMPST", "tCKPGM", "tCH(avg)", "tCL(avg)", "tRPRE", "tRPST", "tRPSTE", "tDQSQ", "tDQSCK", "tDQSCK_rank2rank",
         "tRCD_derate", "tRC_derate", "tRAS_derate", "tRP_derate", "tRRD_derate",
     ];

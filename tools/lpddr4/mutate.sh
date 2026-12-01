@@ -39,7 +39,7 @@ one() {
   run "$core" "$spec" chk rule_cases
   if [ -n "$FAILED" ]; then echo -e "$name\t$spec\tkilled\tchk::$FAILED"; return; fi
   local k=""
-  for b in exact func kat smoke; do
+  for b in exact func kat smoke cbt2; do
     [ -n "${BIN[$b]:-}" ] || continue
     run "$core" "$spec" "$b"
     [ -n "$FAILED" ] && k+="$b::$FAILED"

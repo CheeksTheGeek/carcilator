@@ -123,6 +123,30 @@ p("tCKELODToff", "min", T132, "tCKELODToffMin20ns", ns=ns(20), combine="ns")
 p("tXCBT_Short", "min", T132, "Max(5nCK,200ns)", ns=ns(200), nck=5)
 p("tXCBT_Middle", "min", T132, "Max(5nCK,200ns)", ns=ns(200), nck=5)
 p("tXCBT_Long", "min", T132, "Max(5nCK,250ns)", ns=ns(250), nck=5)
+# ---- command bus training mode 2 of byte mode (Table 138, p.205-206)
+T138 = "Table 138 (p.205)"
+T138B = "Table 138 (p.206)"
+p("tCACD_m2", "min", T138B, "tCACDMinMax(110ns,4nCK)", ns=ns(110), nck=4)
+p("tDQSICYC_min", "min", T138, "tDQSICYC", ns=ns(5), combine="ns", note="DQS input period at CBT, minimum 5 ns (Table 138 prints Min 5 ns / Max 100 ns)")
+p("tDQSICYC_max", "max", T138, "tDQSICYC", ns=ns(100), combine="ns", note="DQS input period at CBT, maximum 100 ns")
+p("tHZ2VREF", "min", T138, "tHZ2VREFMinMax(10ns,5nCK)", ns=ns(10), nck=5)
+p("tCBTRTW", "min", T138, "tCBTRTWMin2ns", ns=ns(2), combine="ns")
+p("tVREFCA2_LONG", "max", T138, "tVREFCA_LongMax250ns", ns=ns(250), combine="ns")
+p("tVREFCA2_MIDDLE", "max", T138, "tVREFCA_MiddleMax200ns", ns=ns(200), combine="ns")
+p("tVREFCA2_SHORT", "max", T138, "tVREFCA_ShortMax100ns", ns=ns(100), combine="ns")
+p("tAD2DQ7", "min", T138, "Min3nstAD2DQ7toDQ7toggleMax10ns", ns=ns(3), combine="ns")
+p("tAD2DQ7", "max", T138, "Min3nstAD2DQ7toDQ7toggleMax10ns", ns=ns(10), combine="ns")
+p("tADSPW", "min", T138, "Min3nstADSPWPulseWidthMax10ns", ns=ns(3), combine="ns")
+p("tADSPW", "max", T138, "Min3nstADSPWPulseWidthMax10ns", ns=ns(10), combine="ns")
+p("tDQ7SH", "min", T138, "tDQ7SH", ns=ns(10), combine="ns")
+p("tDQ7SH", "max", T138, "tDQ7SH", ns=ns(60), combine="ns")
+p("tADVW", "min", T138, "tADVW", ns=ns(16), combine="ns")
+p("tADVW", "max", T138, "tADVW", ns=ns(80), combine="ns")
+p("tODToffCBT", "max", T138B, "tODToffCBTMax20ns", ns=ns(20), combine="ns")
+p("tODTonCBT", "max", T138B, "tODTonCBTMaxMax(10ns,5nCK)", ns=ns(10), nck=5)
+p("tCKELODTon_m2", "max", T138B, "tCKELODTonMax20ns", ns=ns(20), combine="ns")
+p("tCKELODToff_m2", "max", T138B, "tCKELODToffMax20ns", ns=ns(20), combine="ns")
+p("tCKEHODToff", "max", T138B, "tCKEHODToffMax20ns", ns=ns(20), combine="ns")
 # ---- frequency set point (Table 141)
 T141 = "Table 141 (p.209)"
 p("tFC_Short", "min", T141, "tFC_ShortMIN200ns", ns=ns(200), combine="ns")
@@ -233,7 +257,7 @@ TITLES = {
     "Table 96": "Table 96 — tDQSCK_rank2rank", "Table 99": "Table 99 — Write AC Timing",
     "Table 105": "Table 105 — Timing Constraints for Same Bank", "Table 118": "Table 118 — Refresh Requirement",
     "Table 121": "Table 121 — AC Timing Table", "Table 123": "Table 123 — Mode Register Read/Write AC",
-    "Table 127": "Table 127 — VRCG", "Table 132": "Table 132 — Command Bus Training AC Timing",
+    "Table 127": "Table 127 — VRCG", "Table 132": "Table 132 — Command Bus Training AC Timing", "Table 138": "Table 138 — Command Bus Training AC Timing Table for Mode 2",
     "Table 141": "Table 141 — AC Timing Table", "Table 144": "Table 144 — Write Leveling Timing",
     "Table 145": "Table 145 — Write Leveling Setup", "Table 151": "Table 151 — MPC [Write FIFO]",
     "Table 153": "Table 153 — DQS Interval Oscillator AC", "Table 154": "Table 154 — Timing Parameters",

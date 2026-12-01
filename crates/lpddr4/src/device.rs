@@ -273,6 +273,20 @@ pub(crate) struct Chan {
     pub cbt_vref_t: i64,
     pub cbt_vref_wait: i64,
     pub cbt_hold_until: i64,
+    /// CBT mode 2 of byte mode (MR12 OP7 of the set point in use during training, JESD209-4E §4.28.2.2): the mode, the DQS_t pulses of the
+    /// current VREF(CA) update (count, time of the last), the asynchronous read window of the last CS sample (data valid, DQ7 rise, DQ7 fall,
+    /// Hi-Z) and how far the output has been stepped through it, the time up to which the VREF(CA) level is still settling, and the exit of
+    /// training (time, DQ ODT in ohms at that time).
+    pub cbt2: bool,
+    pub cbt2_edges: u32,
+    pub cbt2_last_dqs: i64,
+    pub cbt2_win: [i64; 4],
+    pub cbt2_phase: u8,
+    pub cbt2_settle: i64,
+    pub cbt2_exit_t: i64,
+    pub cbt2_ohm: u16,
+    /// Write ODT windows (JESD209-4E §4.41.2): (ODTLon reference, ODTLoff reference) of the writes still to be reported.
+    pub odt_wr: std::collections::VecDeque<(i64, i64)>,
     pub wl_dqs_t: i64,
     /// DQS_t level seen last and when each strobe pin last changed.
     pub dqs_chg_t: i64,
@@ -377,6 +391,15 @@ impl Chan {
             cbt_vref_t: NEVER,
             cbt_vref_wait: 0,
             cbt_hold_until: NEVER,
+            cbt2: false,
+            cbt2_edges: 0,
+            cbt2_last_dqs: NEVER,
+            cbt2_win: [NEVER; 4],
+            cbt2_phase: 4,
+            cbt2_settle: NEVER,
+            cbt2_exit_t: NEVER,
+            cbt2_ohm: 0,
+            odt_wr: std::collections::VecDeque::new(),
             wl_dqs_t: NEVER,
             dqs_chg_t: NEVER,
             dqs_c_pend: [None; 2],

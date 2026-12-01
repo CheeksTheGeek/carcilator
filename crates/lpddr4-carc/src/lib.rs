@@ -244,7 +244,13 @@ impl Lpddr4Device {
                 | dmv << 58
                 | dmu << 60
                 | (o.dmi_oe as u64 & 3) << 62;
-            let po2 = o.rtt_dq[0] as u64 | (o.rtt_dq[1] as u64) << 16 | (o.rtt_ca as u64) << 32;
+            let st = |s: lpddr4::OdtState| match s {
+                lpddr4::OdtState::HiZ => 0u64,
+                lpddr4::OdtState::TurningOn => 1,
+                lpddr4::OdtState::On => 2,
+                lpddr4::OdtState::TurningOff => 3,
+            };
+            let po2 = o.rtt_dq[0] as u64 | (o.rtt_dq[1] as u64) << 16 | (o.rtt_ca as u64) << 32 | st(o.odt_dq) << 48 | st(o.odt_dqs) << 50;
             io.set_output(p.po, po);
             io.set_output(p.po2, po2);
         }

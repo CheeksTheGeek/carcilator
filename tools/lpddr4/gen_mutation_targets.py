@@ -21,7 +21,7 @@ for f in sorted(os.listdir(SRC)):
                 names.setdefault(m.group(1), []).append(f"{f}:{i}")
 # Names that reach `Device::lim` through a variable (`let nm = [..][class]; self.lim(c, nm, ..)`, `let (rule, name, lim) = ..`): the string literal
 # is found in the sources, and the script fails if one is missing (a renamed row must not silently drop out of the mutation run).
-INDIRECT = ["tXSR", "tXSR_abort", "tFC_Short", "tFC_Middle", "tFC_Long", "tXCBT_Short", "tXCBT_Middle", "tXCBT_Long", "tVRCG_ENABLE", "tVRCG_DISABLE", "tVREFCA_SHORT", "tRFMab", "tRFMpb"]
+INDIRECT = ["tXSR", "tXSR_abort", "tFC_Short", "tFC_Middle", "tFC_Long", "tXCBT_Short", "tXCBT_Middle", "tXCBT_Long", "tVRCG_ENABLE", "tVRCG_DISABLE", "tVREFCA_SHORT", "tVREFCA2_SHORT", "tVREFCA2_MIDDLE", "tVREFCA2_LONG", "tRFMab", "tRFMpb"]
 for n in INDIRECT:
     hits = []
     for f in sorted(os.listdir(SRC)):

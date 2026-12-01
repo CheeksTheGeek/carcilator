@@ -8,14 +8,14 @@
 
 use crate::config::Uninit;
 use crate::device::{Chan, Device, LaneCap, NEVER, RdBurst, Sample, WrBurst};
-use crate::pins::{Bits, ChanIn, ChanOut, PinsOut};
+use crate::pins::{Bits, ChanIn, ChanOut, OdtState, PinsOut};
 use crate::rules::Rule;
 use crate::spec::{ODT_LAT, band_of_tck};
 
 pub(crate) type Beat = (u16, u16, u8, u8);
 
 /// MR11 ODT code -> ohms (0 = off).
-fn odt_ohm(code: u8) -> u16 {
+pub(crate) fn odt_ohm(code: u8) -> u16 {
     match code {
         1 => 240,
         2 => 120,
@@ -72,6 +72,109 @@ impl Device {
         let e = ODT_LAT[band];
         let v = if self.ch[c].mr.wl_set_b() { e.3 } else { e.2 };
         if v < 0 { None } else { Some(v as i64) }
+    }
+
+    /// ODTLoff (clocks) for the running clock band and WL set (Table 167, BL16).
+    pub(crate) fn odtl_off(&self, c: usize) -> Option<i64> {
+        let band = band_of_tck(self.ch[c].tck)?;
+        let e = ODT_LAT[band];
+        let v = if self.ch[c].mr.wl_set_b() { e.5 } else { e.4 };
+        if v < 0 { None } else { Some(v as i64) }
+    }
+
+    /// A WRITE / MASK WRITE whose CAS-2 command was sampled at `t`: the ODT of the die turns on ODTLon and off ODTLoff clocks after it (Figure
+    /// 147; BL32 adds 8 tCK to ODTLoff, Table 167 note 2).
+    pub(crate) fn odt_schedule(&mut self, c: usize, t: i64, bl: u32) {
+        let (Some(on), Some(off)) = (self.odtl_on(c, 0), self.odtl_off(c)) else { return };
+        let tck = self.ch[c].tck;
+        let off = off + if bl == 32 { 8 } else { 0 };
+        let ch = &mut self.ch[c];
+        ch.odt_wr.push_back((t + on * tck, t + off * tck));
+        while ch.odt_wr.len() > 64 {
+            ch.odt_wr.pop_front();
+        }
+    }
+
+    /// The write ODT state at time `t` (Table 168): Hi-Z before ODTLon + tODTon(min), turning on until + tODTon(max), on until ODTLoff +
+    /// tODToff(min), turning off until + tODToff(max). Overlapping writes keep it on. A boundary instant belongs to the later state.
+    fn odt_write_state(&self, c: usize, t: i64) -> OdtState {
+        let (on_min, on_max) = (self.lim(c, "tODTon_min", self.tm.min_ps("tODTon", 0)), self.lim(c, "tODTon_max", self.tm.max_ps("tODTon", 0)));
+        let (off_min, off_max) = (self.lim(c, "tODToff_min", self.tm.min_ps("tODToff", 0)), self.lim(c, "tODToff_max", self.tm.max_ps("tODToff", 0)));
+        let mut st = OdtState::HiZ;
+        for &(a, b) in self.ch[c].odt_wr.iter() {
+            let s = if t < a + on_min {
+                OdtState::HiZ
+            } else if t < a + on_max {
+                OdtState::TurningOn
+            } else if t < b + off_min {
+                OdtState::On
+            } else if t < b + off_max {
+                OdtState::TurningOff
+            } else {
+                OdtState::HiZ
+            };
+            let rank = |x: OdtState| match x {
+                OdtState::HiZ => 0,
+                OdtState::TurningOff => 1,
+                OdtState::TurningOn => 2,
+                OdtState::On => 3,
+            };
+            if rank(s) > rank(st) {
+                st = s;
+            }
+        }
+        st
+    }
+
+    /// DQ and DQS termination states of channel `c` at time `t` (ohms of the programmed RTT are reported by the caller while not Hi-Z).
+    fn odt_states(&self, c: usize, t: i64) -> (OdtState, OdtState) {
+        let ch = &self.ch[c];
+        if !self.powered_up {
+            return (OdtState::HiZ, OdtState::HiZ);
+        }
+        // the die in CBT mode 2 (Figures 113-117, Table 138): the DQS ODT is always on during training, the DQ[6:0] ODT is off while the die drives
+        // the CA it captured; every transition is at its worst case (the maximum of Table 138)
+        if ch.cbt2 && (ch.cbt_active || ch.cbt2_exit_t > NEVER / 2) {
+            let ohm = if ch.cbt_active { odt_ohm(ch.mr.dq_odt()) } else { ch.cbt2_ohm };
+            if ohm == 0 {
+                return (OdtState::HiZ, OdtState::HiZ);
+            }
+            let lo = ch.cbt_enter_t;
+            let on_lat = self.lim(c, "tCKELODTon_m2", self.tm.max_ps("tCKELODTon_m2", ch.tck));
+            let off_lat = self.lim(c, "tCKEHODToff", self.tm.max_ps("tCKEHODToff", ch.tck));
+            let ramp_on = |from: i64| if t < from + on_lat { OdtState::TurningOn } else { OdtState::On };
+            let ramp_off = |from: i64| if t < from + off_lat { OdtState::TurningOff } else { OdtState::HiZ };
+            if ch.cbt2_exit_t > NEVER / 2 && t >= ch.cbt2_exit_t {
+                let st = ramp_off(ch.cbt2_exit_t);
+                return (st, st);
+            }
+            let dqs = if t < lo { OdtState::HiZ } else { ramp_on(lo) };
+            let mut dq = dqs;
+            let (cs, w) = (ch.cbt_cs_t, ch.cbt2_win);
+            if cs > NEVER / 2 && t >= cs && w[3] > NEVER / 2 {
+                let off = self.lim(c, "tODToffCBT", self.tm.max_ps("tODToffCBT", ch.tck));
+                let on = self.lim(c, "tODTonCBT", self.tm.max_ps("tODTonCBT", ch.tck));
+                dq = if t < cs + off {
+                    OdtState::TurningOff
+                } else if t < w[3] {
+                    OdtState::HiZ
+                } else if t < w[3] + on {
+                    OdtState::TurningOn
+                } else {
+                    OdtState::On
+                };
+            }
+            return (dq, dqs);
+        }
+        if ch.cbt_active || ch.sr || !ch.cke || ch.mr.dq_odt() == 0 {
+            return (OdtState::HiZ, OdtState::HiZ);
+        }
+        // write leveling: the DQS termination is always on, the DQ termination off (Table 169)
+        if ch.mr.write_leveling() {
+            return (OdtState::HiZ, OdtState::On);
+        }
+        let s = self.odt_write_state(c, t);
+        (s, s)
     }
 
     // ------------------------------------------------------------------ read side
@@ -251,7 +354,8 @@ impl Device {
 
     fn dqs_edge(&mut self, c: usize, t: i64, l: usize, rising: bool) {
         if self.ch[c].cbt_active {
-            if l == 0 && rising {
+            // a byte mode die in CBT mode 1 has no VREF(CA) training input (§4.28.2: DQ[6:0] are outputs only)
+            if l == 0 && rising && (!self.cfg.byte_mode || self.ch[c].cbt2) {
                 self.cbt_dqs(c, t);
             }
             return;
@@ -534,15 +638,16 @@ impl Device {
     }
 
     // ------------------------------------------------------------------ outputs
-    pub(crate) fn outputs(&mut self, _t: i64) -> PinsOut {
+    pub(crate) fn outputs(&mut self, t: i64) -> PinsOut {
         let mut out = PinsOut::default();
         for c in 0..self.cfg.channels {
-            out.ch[c] = self.chan_out(c);
+            self.cbt2_step(c, t);
+            out.ch[c] = self.chan_out(c, t);
         }
         out
     }
 
-    fn chan_out(&self, c: usize) -> ChanOut {
+    fn chan_out(&self, c: usize, t: i64) -> ChanOut {
         let ch: &Chan = &self.ch[c];
         let mut o = ChanOut::default();
         let h = ch.half;
@@ -603,15 +708,28 @@ impl Device {
                 }
             }
         }
-        // command bus training feedback
+        // command bus training feedback: a x16 die returns CA[5:0] on DQ[13:8] at once; a byte mode die (§4.28.2, Table 134 / 137) on DQ[5:0]
+        // - mode 1 at once, mode 2 only during the asynchronous read window of the last CS sample, DQ6 meaningless (unknown), DQ7 the strobe
         if ch.cbt_active && ch.cbt_cap_valid {
-            o.dq = Bits::known((ch.cbt_ca_cap as u32 & 0x3F) << 8);
-            o.dq_oe = 0x3F00;
+            if !self.cfg.byte_mode {
+                o.dq = Bits::known((ch.cbt_ca_cap as u32 & 0x3F) << 8);
+                o.dq_oe = 0x3F00;
+            } else if !ch.cbt2 {
+                o.dq = Bits::known(ch.cbt_ca_cap as u32 & 0x3F);
+                o.dq_oe = 0x3F;
+            } else if (1..=3).contains(&ch.cbt2_phase) {
+                let dq7 = (ch.cbt2_phase == 2) as u32;
+                o.dq = Bits::new((ch.cbt_ca_cap as u32 & 0x3F) | dq7 << 7, 0x40);
+                o.dq_oe = 0xFF;
+            }
         }
-        // terminations (informational)
+        // terminations: the programmed resistance while the state is not Hi-Z (JESD209-4E §4.41), CA ODT as recorded
+        let (dq_s, dqs_s) = self.odt_states(c, t);
+        let ohm = if ch.cbt2 && !ch.cbt_active { ch.cbt2_ohm } else { odt_ohm(ch.mr.dq_odt()) };
+        o.odt_dq = dq_s;
+        o.odt_dqs = dqs_s;
+        o.rtt_dq = [if dq_s == OdtState::HiZ { 0 } else { ohm }; 2];
         let off = ch.sr || !ch.cke;
-        let dq_odt = if off { 0 } else { odt_ohm(ch.mr.dq_odt()) };
-        o.rtt_dq = [dq_odt; 2];
         o.rtt_ca = if off && !ch.cbt_active { 0 } else { odt_ohm(ch.mr.ca_odt()) };
         o
     }

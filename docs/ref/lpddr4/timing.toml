@@ -850,6 +850,179 @@ src = "JESD209-4E Table 132 (p.188)"
 verified = true
 
 [[param]]
+name = "tCACD_m2"
+bound = "min"
+ns = 110000
+nck = 4
+combine = "max"
+src = "JESD209-4E Table 138 (p.206)"
+verified = true
+
+[[param]]
+name = "tDQSICYC_min"
+bound = "min"
+ns = 5000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+note = "DQS input period at CBT, minimum 5 ns (Table 138 prints Min 5 ns / Max 100 ns)"
+verified = true
+
+[[param]]
+name = "tDQSICYC_max"
+bound = "max"
+ns = 100000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+note = "DQS input period at CBT, maximum 100 ns"
+verified = true
+
+[[param]]
+name = "tHZ2VREF"
+bound = "min"
+ns = 10000
+nck = 5
+combine = "max"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tCBTRTW"
+bound = "min"
+ns = 2000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tVREFCA2_LONG"
+bound = "max"
+ns = 250000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tVREFCA2_MIDDLE"
+bound = "max"
+ns = 200000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tVREFCA2_SHORT"
+bound = "max"
+ns = 100000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tAD2DQ7"
+bound = "min"
+ns = 3000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tAD2DQ7"
+bound = "max"
+ns = 10000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tADSPW"
+bound = "min"
+ns = 3000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tADSPW"
+bound = "max"
+ns = 10000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tDQ7SH"
+bound = "min"
+ns = 10000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tDQ7SH"
+bound = "max"
+ns = 60000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tADVW"
+bound = "min"
+ns = 16000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tADVW"
+bound = "max"
+ns = 80000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.205)"
+verified = true
+
+[[param]]
+name = "tODToffCBT"
+bound = "max"
+ns = 20000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.206)"
+verified = true
+
+[[param]]
+name = "tODTonCBT"
+bound = "max"
+ns = 10000
+nck = 5
+combine = "max"
+src = "JESD209-4E Table 138 (p.206)"
+verified = true
+
+[[param]]
+name = "tCKELODTon_m2"
+bound = "max"
+ns = 20000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.206)"
+verified = true
+
+[[param]]
+name = "tCKELODToff_m2"
+bound = "max"
+ns = 20000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.206)"
+verified = true
+
+[[param]]
+name = "tCKEHODToff"
+bound = "max"
+ns = 20000
+combine = "ns"
+src = "JESD209-4E Table 138 (p.206)"
+verified = true
+
+[[param]]
 name = "tFC_Short"
 bound = "min"
 ns = 200000

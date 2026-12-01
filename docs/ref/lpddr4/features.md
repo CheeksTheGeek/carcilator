@@ -54,7 +54,21 @@ or CBT or VRCG MRW (§4.44.1).
 
 ## Training
 * CA VREF / command bus training (§4.28 Mode 1, x16): MR13 OP0 = 1 then CKE LOW: DQ[6:0] captured on DQS_t[0] edges (after tCAENT) set VREF(CA) (MR12 form), CS HIGH
-  latches CA[5:0] to DQ[13:8] after tADR; CKE HIGH exits. Byte mode CBT mode 2 (Table 138) is not modelled (gap).
+  latches CA[5:0] to DQ[13:8] after tADR; CKE HIGH exits.
+* CBT of a byte mode (x8) die (§4.28.2, Tables 134-138; `docs/ref/lpddr4/timing.toml` rows `_m2`, tAD2DQ7, tADSPW, tDQ7SH, tADVW, tODToffCBT, tODTonCBT):
+  MR12 OP7 selects the mode, read from the set point in use during training (the alternate one after CKE LOW; defined here: the text says "to set MR12 OP[7] = 1" before
+  entry). MR12 OP7 = 1 on a die without byte mode is `MR(reserved)` (MR12 note 7). **Mode 1** returns CA[5:0] on DQ[5:0] at once and has no DQS
+  VREF(CA) input ("VrefCA input procedure removes", §4.28.2). **Mode 2** (Figures 113-117): DQS_t[0] pulses capture DQ[6:0] as VREF(CA); a run is two or more pulses
+  `tDQSICYC` (5-100 ns) apart (defined here: a lone pulse is never captured and is reported as `tDQSICYC`, from note 1 of Figure 114 "at least 2 consecutive pulses"; a
+  pulse more than 100 ns after the previous one starts a new run); the level settles tVREFCA(Short 100 ns one step / Middle 200 ns two or more steps / Long 250 ns
+  range change, Table 138 notes 2-4) after the last pulse and not before an earlier pulse of the update has settled. CS HIGH samples CA: the die drives DQ[5:0] = CA,
+  DQ6 meaningless (unknown), DQ7 a strobe. The read window is defined here at the worst case of Table 138 (every value is allowed to be faster): data valid tADR(max) = 20 ns
+  after the CS sample, DQ7 high tAD2DQ7(min) = 3 ns later for tADSPW(min) = 3 ns, data held tDQ7SH(min) = 10 ns after DQ7 falls, so tADVW = 16 ns and the window ends 36 ns
+  after the sample (DQ Hi-Z); each output change appears at the first evaluation at or after its instant and the stepping shows every phase (a 3 ns DQ7 pulse is never
+  skipped by a slow clock). Controller rules: CS HIGH to CS HIGH `tCACD` = max(110 ns, 4 nCK); a DQS_t pulse at least `tHZ2VREF` = max(10 ns, 5 nCK) after the end of the read
+  data (defined here as the Hi-Z instant; the specification gives no reference event for tHZ2VREF); CKE HIGH at least `tCBTRTW` = 2 ns after the end of the read data
+  (Figure 116 note 3: "CKE must be held low from when CS transitions high to when tCBTRTW is satisfied"; the end of the data is taken as the reference as in Figure 116).
+  tCS_VREF does not apply to mode 2 (Table 138 has no such row). tCAENT, tDStrain/tDHtrain, tDQSCKE, tCKPRECS/tCKPSTCS, tXCBT apply as in mode 1.
 * Write leveling (§4.30): MR2 OP7 = 1; DQS_t/DQS_c captured CK level on DQ[7:0]/DQ[15:8] after tWLO; tWLDQSEN, tWLMRD; tWLS/tWLH vs CK.
 * RD DQ calibration (§4.31, MPC 1000011 + CAS-2): MR32 then MR40 (bit 0 first) on all DQ with invert masks MR15/MR20, DMI carries the pattern un-inverted (and no DBI).
 * MPC WR/RD FIFO (§4.32, Table 151, 157): five-deep 16-bit FIFO; DQS-DQ training.
@@ -64,8 +78,14 @@ or CBT or VRCG MRW (§4.44.1).
 * VRCG (MR13 OP3, Table 127): tVRCG_ENABLE/DISABLE; VREF(CA)/VREF(DQ) steps (MR12/MR14 writes) require tVREFCA_*/the VREF settling time before dependent operations.
 
 ## ODT (§4.40-4.42, Tables 163-168)
-CA ODT: MR11 OP[6:4] with ODT_CA pad / MR22; DQ ODT: MR11 OP[2:0], on during writes from ODTLon, off ODTLoff, asynchronous tODTon/off 1.5-3.5 ns (Table 168).
-ODT is off and cannot be supported in power-down and self refresh for DQ (§4.41). Resistances are recorded, not simulated electrically.
+CA ODT: MR11 OP[6:4] with ODT_CA pad / MR22 (recorded). DQ ODT: MR11 OP[2:0]; the DQ and DQS termination of the die is Hi-Z until a WRITE / MASK WRITE
+(§4.41.2: "DRAM ODT is always Hi-Z", turned on by the Write-1 command) and is published at the pins as an `OdtState` (`ChanOut::odt_dq` / `odt_dqs`, `rtt_dq` in ohms
+while not Hi-Z): Hi-Z before CAS-2 + ODTLon + tODTon(min), turning on until + tODTon(max), on until CAS-2 + ODTLoff + tODToff(min) (BL32: + 8 tCK, Table 167 note 2),
+turning off until + tODToff(max), then Hi-Z (Table 168 1.5 / 3.5 ns, Figure 147; a boundary instant belongs to the later state, defined here); overlapping writes keep it on.
+No ODT latency exists below 533 MHz / for WL set A below 800 MHz (Table 167): the termination stays Hi-Z there. Write leveling: DQS on, DQ off (Table 169). Not in
+power-down and self refresh. CBT mode 2 (Table 138, every transition at its maximum): both terminations turn on tCKELODTon (20 ns) after CKE LOW, the DQ[6:0] one turns off
+tODToffCBT (20 ns) after a CS sample and back on tODTonCBT = max(10 ns, 5 nCK) after the end of the read data, both turn off tCKEHODToff (20 ns) after CKE HIGH. The
+value of the resistance is MR11 of the set point in use. Resistances are not simulated electrically.
 
 ## Post package repair (§4.48, Table 178)
 MR4 OP4 enters/exits PPR; guard-key sequence (§4.48.1), tPGM, tPGM_Exit, tPGMPST; MR3 OP2 protection is sticky.

@@ -9,6 +9,7 @@ use lpddr4::Rule;
 use std::collections::BTreeSet;
 
 mod chk {
+    pub mod cbt2_c;
     pub mod core_c;
     pub mod data_c;
     pub mod power_c;
@@ -23,6 +24,7 @@ fn all_cases() -> Vec<Case> {
     v.extend(chk::refresh_c::cases());
     v.extend(chk::power_c::cases());
     v.extend(chk::train_c::cases());
+    v.extend(chk::cbt2_c::cases());
     v
 }
 

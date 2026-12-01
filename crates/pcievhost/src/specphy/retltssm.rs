@@ -78,6 +78,12 @@ pub enum RtFault {
     ClSetting1,
     /// CompLoadBoard.Exit omits the eight EIOS of a Transmitter that was above 2.5 GT/s (`PHY-RTX-15`).
     ClNoEios,
+    /// The switch between Forwarding and Execution mode does not wait for, and does not keep, 16 TS1 between the last EIEOS of one mode and the first of the other (`PHY-RTX-16`).
+    NoTs1Gap,
+    /// Two Control SKP OS in a row at the switch to Execution mode (`PHY-RTX-17`).
+    DoubleSkp,
+    /// Force Timeout gives up after half of the 48 ms of 4.3.7.2.3 (`PHY-RTX-18`).
+    EarlyForceTimeout,
 }
 
 /// The datasheet of a Retimer as far as its LTSSM goes.
@@ -131,6 +137,8 @@ pub enum Ev {
     /// CompLoadBoard.Exit: A's Electrical Idle Exit pattern (picoseconds), B's EIOS count and electrical idle (picoseconds) when it had left 2.5 GT/s, B's rate after.
     ClExit { a_pattern_ps: u64, b_eios: u8, b_ei_ps: u64, b_was: RateIx, rate_after: RateIx },
     FtDone { idle_ps: u64, next: RateIx, error: RateIx, expect_next: RateIx, by_timeout: bool },
+    /// Force Timeout ended by its timeout, after this many picoseconds in the state.
+    FtTimeout { ps: u64 },
 }
 
 /// State shared by the two Pseudo Ports of one Retimer (the Retimer's variables of 4.3.3 and its mode).
@@ -213,6 +221,17 @@ pub struct RtShared {
     pub tape: [Vec<(u64, char, u32)>; 2],
     /// The Retimer's mode changes: (slot, Forwarding to Execution mode Link Equalization `true` / back `false`).
     pub switches: Vec<(u64, bool)>,
+    /// The same per Pseudo Port: the slot it began (`true`) or ended (`false`) executing the Link Equalization (each Pseudo Port switches at its own slot).
+    pub sw: [Vec<(u64, bool)>; 2],
+    /// TS1 sent since the last EIEOS, per Pseudo Port; the first EIEOS after a switch back to Forwarding mode waits for 16 of them (`guard`).
+    since_e: [u32; 2],
+    /// The Equalization Control chain of the lane checker of this Pseudo Port starts again (the switch of mode, see `Ltssm::rt_chain_break`).
+    chain_break: [bool; 2],
+    /// The last training set each Pseudo Port received, per lane.
+    last_rx_ts: [Vec<Option<super::tsx::TsMsg>>; 2],
+    guard: [bool; 2],
+    /// Control SKP OS slots still to be injected by a defective Retimer (`RtFault::DoubleSkp`).
+    inject: [u8; 2],
     /// A trace of what each Pseudo Port forwarded (debugging): (Retimer slot, side, rate, kind of lane 0 / rx kind of the source).
     pub trace: Vec<(u64, usize, RateIx, String)>,
 }
@@ -285,6 +304,12 @@ impl RtShared {
             eq_log: vec![],
             tape: [vec![], vec![]],
             switches: vec![],
+            sw: [vec![], vec![]],
+            since_e: [0; 2],
+            chain_break: [false; 2],
+            last_rx_ts: [vec![None; n], vec![None; n]],
+            guard: [false; 2],
+            inject: [0; 2],
             trace: vec![],
         }))
     }
@@ -310,7 +335,7 @@ impl RtShared {
         }
         self.rx[side] = rx.to_vec();
         self.fq[side].push_back(rx.to_vec());
-        if self.fq[side].len() > 16 {
+        if self.fq[side].len() > 64 {
             self.fq[side].pop_front();
         }
         self.observe(side, rx);
@@ -328,6 +353,18 @@ impl RtShared {
         if (was == RtMode::Equalization) != (self.mode == RtMode::Equalization) {
             let (now, to_exec) = (self.now, self.mode == RtMode::Equalization);
             self.switches.push((now, to_exec));
+            if to_exec && self.cfg.fault == RtFault::DoubleSkp && self.rate >= 3 {
+                self.inject = [2, 2];
+            }
+        }
+        let tx = if self.inject[side] > 0 {
+            self.inject[side] -= 1;
+            vec![TxOs::CtlSkp; tx.len()]
+        } else {
+            tx
+        };
+        if std::mem::take(&mut self.chain_break[side]) {
+            core.rt_chain_break = true;
         }
         self.tape_note(side, &tx);
         tx
@@ -346,6 +383,11 @@ impl RtShared {
             Some(_) => '?',
         };
         let now = self.now;
+        match c {
+            'E' => self.since_e[side] = 0,
+            '1' => self.since_e[side] += 1,
+            _ => {}
+        }
         match self.tape[side].last_mut() {
             Some(l) if l.1 == c && c != 'E' => l.2 += 1,
             _ => self.tape[side].push((now, c, 1)),
@@ -376,6 +418,9 @@ impl RtShared {
         }
         for (l, r) in rx.iter().enumerate() {
             if let Some(RxOs::Ts(t)) = r {
+                if l < self.last_rx_ts[side].len() {
+                    self.last_rx_ts[side][l] = Some(*t);
+                }
                 if t.kind == TsKind::Ts2 && t.lane != super::train::PAD && l < self.lane_no.len() {
                     self.lane_no[l] = t.lane;
                 }
@@ -524,7 +569,9 @@ impl RtShared {
             let rx = self.rx[side].clone();
             return self.follower_loopback(side, &rx, core);
         }
-        if side == UPSTREAM_PP && self.ec10 >= 2 && coding(self.rate) != Coding::B8b10b && !self.saw_eios {
+        // (a switch in the middle of a TS1 stream waits until 16 TS1 followed the last EIEOS the Pseudo Ports transmitted: 4.3.5)
+        let gap_ok = matches!(self.cfg.fault, RtFault::NoTs1Gap | RtFault::EarlyEntry) || self.since_e.iter().all(|&n| n >= 16);
+        if side == UPSTREAM_PP && self.ec10 >= 2 && coding(self.rate) != Coding::B8b10b && !self.saw_eios && gap_ok {
             // switch to Execution mode (4.3.5): at an Ordered Set boundary, on all Lanes at once
             self.enter_equalization();
         } else if self.mode == RtMode::Equalization {
@@ -721,7 +768,11 @@ impl RtShared {
             let peer = self.fs_lf[side].unwrap_or((super::train::FS, super::train::LF));
             let lanes = if self.lane_no.iter().all(|&x| x != super::train::PAD) { self.lane_no.clone() } else { (0..self.lanes() as u8).collect() };
             core.rt_adopt_eq(self.rate, if self.link == super::train::PAD { 0 } else { self.link }, &lanes, phase, peer);
+            core.rt_continue_eieos(if self.cfg.fault == RtFault::NoTs1Gap { 32 } else { self.since_e[side] });
             self.adopted[side] = true;
+            let now = self.now;
+            self.sw[side].push((now, true));
+            self.guard[side] = false;
         }
         let (me, other) = (side, 1 - side);
         let rate = self.rate;
@@ -745,6 +796,9 @@ impl RtShared {
         let before = core.rt_eq_phase();
         let tx = core.step(rx, true);
         let after = core.rt_eq_phase();
+        if tx.iter().all(|t| matches!(t, TxOs::Ts(_))) {
+            self.last_ts[side] = tx.clone();
+        }
         if self.trace.len() < 200_000 {
             let k = match tx.first() {
                 Some(TxOs::Ts(m)) => format!("EQ {:?}{} ree{}", m.kind, m.ec, m.retimer_ext as u8),
@@ -779,6 +833,10 @@ impl RtShared {
         if after.is_none() && core.state() != St::Equalization && !self.exited[me] {
             // the Pseudo Port left Recovery.Equalization: it returns to Forwarding mode
             self.exited[me] = true;
+            // back to Forwarding: the first EIEOS of the forwarded stream waits until 16 TS1 followed the last one of the Execution mode (4.3.5)
+            let now = self.now;
+            self.sw[side].push((now, false));
+            self.guard[side] = self.cfg.fault != RtFault::NoTs1Gap;
             let up = self.exited[UPSTREAM_PP] && side != UPSTREAM_PP;
             self.ev(Ev::End { side, up_exited: up });
             self.eq_log.push(format!("[{}] pseudo port {} ends Link Equalization", self.now, side));
@@ -823,6 +881,17 @@ impl RtShared {
     fn fwd_one(&mut self, side: usize) -> Vec<TxOs> {
         let dir = if side == UPSTREAM_PP { Dir::Up } else { Dir::Down };
         let (n, rate, src, fwd) = (self.lanes(), self.rate, 1 - side, self.cfg.fwd.clone());
+        if self.guard[side] && self.since_e[side] < 16 && !self.last_ts[side].is_empty() {
+            // the first EIEOS after a switch back to Forwarding mode comes after 16 .. 64 TS1 (4.3.5 p.568): the Pseudo Port goes on with the training set it sent in Execution mode
+            // until the 16 are out, the forwarded stream waits in the FIFO (the end Ports' stream is delayed by those slots)
+            let q = self.last_ts[side].clone();
+            self.last_tx[side] = q.clone();
+            return q;
+        }
+        if self.guard[side] {
+            // the stream of the other mode takes over here: its Equalization Control chain is not the one of the Execution mode
+            self.chain_break[side] = true;
+        }
         let fresh_rx = self.fq[src].pop_front();
         if let Some(q) = self.fwd_q[side].pop_front() {
             self.last_tx[side] = q.clone();
@@ -847,6 +916,16 @@ impl RtShared {
                 Some(RxOs::Quiet) => TxOs::Quiet,
             })
             .collect();
+        // a TS1 stream that has gone on for 64 gets its EIEOS (4.3.5)
+        let out = if self.guard[side] {
+            self.guard[side] = false;
+            match out.first() {
+                Some(TxOs::Ts(t)) if t.kind != TsKind::Ts2 && self.since_e[side] >= 64 => vec![TxOs::Eieos; n],
+                _ => out,
+            }
+        } else {
+            out
+        };
         // 1b/1b: every lane carries the same kind of Ordered Set in a slot (the lanes of the model's codec are not skewed against each other): the lane that is a slot ahead or
         // behind the others (the receivers of the lanes find their alignment at different times after a rate change) forwards what lane 0 forwards (defined here: a Retimer's
         // lane-to-lane skew correction is not modelled)
@@ -855,10 +934,7 @@ impl RtShared {
             out.iter()
                 .enumerate()
                 .map(|(l, o)| match (&lane0, o) {
-                    (TxOs::Ts(a), TxOs::Ts(_)) => {
-                        let _ = a;
-                        o.clone()
-                    }
+                    (TxOs::Ts(a), TxOs::Ts(b)) if a.kind == b.kind => o.clone(),
                     (TxOs::Ts(a), _) => {
                         let mut t = *a;
                         t.lane = self.lane_no.get(l).copied().unwrap_or(t.lane);
@@ -936,7 +1012,8 @@ impl RtShared {
         }
         // an EIOS on any Lane of a Pseudo Port (or Electrical Idle inferred) makes the opposite Pseudo Port send an EIOSQ and go idle
         let eios = self.rx[side].iter().flatten().any(|r| matches!(r, RxOs::Eios));
-        let idle = self.rx[side].iter().flatten().all(|r| matches!(r, RxOs::Quiet)) && self.ft_ps >= min_ps;
+        // Electrical Idle is inferred from lanes that are idle, not from lanes that show nothing the Receiver can decode
+        let idle = self.rx[side].iter().any(|r| matches!(r, Some(RxOs::Quiet))) && self.rx[side].iter().flatten().all(|r| matches!(r, RxOs::Quiet)) && self.ft_ps >= min_ps;
         if (eios || idle) && self.ft_ps >= min_ps && self.ft_eiosq[1 - side] == 0 && self.ft_tx[1 - side].is_empty() {
             if !self.ft_logged_pattern {
                 let ps = self.ft_ps;
@@ -968,7 +1045,9 @@ impl RtShared {
                 self.finish_force_timeout(false, core);
                 return vec![TxOs::Quiet; n];
             }
-        } else if self.ft_ps >= self.cfg.force_timeout_ps {
+        } else if self.ft_ps >= if self.cfg.fault == RtFault::EarlyForceTimeout { self.cfg.force_timeout_ps / 2 } else { self.cfg.force_timeout_ps } {
+            let elapsed = self.ft_ps;
+            self.ev(Ev::FtTimeout { ps: elapsed });
             self.finish_force_timeout(true, core);
             return vec![TxOs::Quiet; n];
         }
@@ -1034,6 +1113,9 @@ pub const RULES: &[RtRule] = &[
     RtRule { id: "PHY-RTX-13", cite: "4.3.7.1.1 p.586" },
     RtRule { id: "PHY-RTX-14", cite: "4.3.7.1.2 pp.586-587" },
     RtRule { id: "PHY-RTX-15", cite: "4.3.7.1.3 p.587" },
+    RtRule { id: "PHY-RTX-16", cite: "4.3.5 p.568" },
+    RtRule { id: "PHY-RTX-17", cite: "4.3.5 p.568, 4.2.8.4" },
+    RtRule { id: "PHY-RTX-18", cite: "4.3.7.2.3 p.590" },
 ];
 
 /// Found: rule ids with a detail.
@@ -1076,6 +1158,7 @@ pub fn check(log: &[(u64, Ev)]) -> Found {
                     f.push(("PHY-RTX-05", format!("[{t}] pseudo port {side} phase {phase} timed out after {slots} slots, the window is {lo}..{hi}")));
                 }
             }
+            Ev::FtTimeout { ps } if *ps < 48_000_000_000 => f.push(("PHY-RTX-18", format!("[{t}] Force Timeout ended by its timeout after {ps} ps, the specification's is 48 ms"))),
             Ev::ExitPattern { ps } if *ps < 1_000_000_000 => f.push(("PHY-RTX-06", format!("[{t}] Electrical Idle Exit pattern for {ps} ps"))),
             Ev::Eios { side, answered: false } => f.push(("PHY-RTX-07", format!("[{t}] EIOS on pseudo port {side}: no EIOSQ on the opposite Pseudo Port"))),
             Ev::FtDone { idle_ps, next, error, expect_next, by_timeout } => {
@@ -1106,6 +1189,33 @@ pub fn check(log: &[(u64, Ev)]) -> Found {
     f
 }
 
+/// 4.3.5 (p.568): when the Retimer switches between Forwarding and Execution mode, at least 16 and at most 64 TS1 are transmitted by a Pseudo Port between the last EIEOS
+/// transmitted in the previous mode and the first EIEOS transmitted in the new mode (`PHY-RTX-16`). Read off the Retimer's transmit tapes (TS0 of 64.0 GT/s count as TS1, defined here);
+/// a switch whose stream ended in between (an EIOS or electrical idle, a rate change) is not a switch in the middle of a stream.
+pub fn check_switch(tape: &[Vec<(u64, char, u32)>; 2], switches: &[Vec<(u64, bool)>; 2]) -> Found {
+    let mut f: Found = vec![];
+    for (side, t) in tape.iter().enumerate() {
+        for &(sw, to_exec) in &switches[side] {
+            let (Some(p), Some(n)) = (t.iter().rposition(|e| e.1 == 'E' && e.0 < sw), t.iter().position(|e| e.1 == 'E' && e.0 >= sw)) else { continue };
+            let between = &t[p + 1..n];
+            if between.iter().any(|e| matches!(e.1, 'X' | 'Q' | '2' | 'S' | 'K' | 'I')) {
+                continue;
+            }
+            let ts1: u32 = between.iter().filter(|e| e.1 == '1').map(|e| e.2).sum();
+            if !(16..=64).contains(&ts1) {
+                f.push(("PHY-RTX-16", format!("[{sw}] pseudo port {side}: {ts1} TS1 between the last EIEOS of the {} mode and the first of the {} mode", if to_exec { "Forwarding" } else { "Execution" }, if to_exec { "Execution" } else { "Forwarding" })));
+            }
+        }
+    }
+    f
+}
+
+/// 4.3.5 (p.568): switching to and from Execution mode Link Equalization, a Transmitter does not send two SKP Ordered Sets in a row (`PHY-RTX-17`); `skp_in_row` is
+/// `NodeStats::skp_in_row` of each Pseudo Port (the codec's scheduled SKP OS and the Control SKP OS of the Retimer's controller are both counted).
+pub fn check_skp(skp_in_row: &[u64]) -> Found {
+    skp_in_row.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| ("PHY-RTX-17", format!("pseudo port {i}: {n} SKP Ordered Sets directly after a SKP Ordered Set"))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1123,9 +1233,16 @@ mod tests {
         pub clk: u64,
         /// A node whose transmitter stays silent until `quiet_until` (a Pseudo Port with a passive load, or a load board that has not yet driven the Lanes).
         pub quiet_node: Option<(usize, u64)>,
+        /// The end Ports (nodes 0 and 3) keep their lanes busy (no electrical idle, no EIOS) once the Retimer is in Force Timeout: no Receiver sees an EIOS or infers idle.
+        pub keepalive: bool,
     }
 
     pub fn bench(rcfg: RtCfg, target: RateIx, lanes: usize) -> Bench {
+        bench_c(rcfg, target, lanes, true)
+    }
+
+    /// `check`: the lane checkers on every node's transmit pins (a long run that does not look at them leaves them off).
+    pub fn bench_c(rcfg: RtCfg, target: RateIx, lanes: usize, check: bool) -> Bench {
         let max = rcfg.fwd.max_rate;
         let rt = RtShared::new(rcfg);
         let mk = |role: Role, pseudo: bool| {
@@ -1139,10 +1256,12 @@ mod tests {
         nodes[1].tap = Some(RtShared::tap(&rt, UPSTREAM_PP));
         nodes[2].tap = Some(RtShared::tap(&rt, DOWNSTREAM_PP));
         for n in &mut nodes {
-            n.enable_check();
+            if check {
+                n.enable_check();
+            }
         }
         nodes[0].request_speed(target);
-        Bench { nodes, rt, mute: None, out: vec![PinsOut { elec_idle_out: 0xffff, ..Default::default() }; 4], clk: 0, quiet_node: None }
+        Bench { nodes, rt, mute: None, out: vec![PinsOut { elec_idle_out: 0xffff, ..Default::default() }; 4], clk: 0, quiet_node: None, keepalive: false }
     }
 
     impl Bench {
@@ -1157,6 +1276,11 @@ mod tests {
             if let Some((m, until)) = self.quiet_node {
                 if self.clk < until {
                     self.out[m] = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
+                }
+            }
+            if self.keepalive && self.rt.borrow().mode == RtMode::ForceTimeout {
+                for m in [0, 3] {
+                    self.out[m] = PinsOut { link_out: [0x155; 16], elec_idle_out: 0, ..Default::default() };
                 }
             }
             if let Some(m) = self.mute {
@@ -1206,6 +1330,8 @@ mod tests {
             assert_eq!(rt.eq_returned, rt.eq_count, "target {target}: {:?}", rt.eq_log);
             assert_eq!(rt.ft_count, 0);
             assert!(check(&rt.log).is_empty(), "target {target}: {:?}", check(&rt.log));
+            assert!(check_switch(&rt.tape, &rt.sw).is_empty(), "target {target}: {:?}", check_switch(&rt.tape, &rt.sw));
+            assert!(check_skp(&[b.nodes[1].stats.skp_in_row, b.nodes[2].stats.skp_in_row]).is_empty(), "target {target}");
             for (i, n) in b.nodes.iter().enumerate() {
                 let v = n.violations();
                 assert!(v.is_empty(), "target {target}: node {i}: {:?}", v.iter().take(4).collect::<Vec<_>>());
@@ -1231,6 +1357,9 @@ mod tests {
             assert_eq!(rt.ft_count, 0, "target {target}: no Force Timeout");
             assert!(rt.flit || target == 5, "target {target}: Flit Mode (64.0 GT/s is always one)");
             assert!(check(&rt.log).is_empty(), "target {target}: {:?}", check(&rt.log));
+            assert!(check_switch(&rt.tape, &rt.sw).is_empty(), "target {target}: {:?}", check_switch(&rt.tape, &rt.sw));
+            assert_eq!(rt.switches.len(), 2 * (target as usize - 1), "target {target}: {:?}", rt.switches);
+            assert!(check_skp(&[b.nodes[1].stats.skp_in_row, b.nodes[2].stats.skp_in_row]).is_empty(), "target {target}");
             for (i, n) in b.nodes.iter().enumerate() {
                 let v = n.violations();
                 assert!(v.is_empty(), "target {target}: node {i}: {:?}", v.iter().take(4).collect::<Vec<_>>());
@@ -1301,6 +1430,71 @@ mod tests {
         assert!(b.nodes[0].core.is_l0() && b.nodes[3].core.is_l0() && b.nodes[0].core.rate() == 0 && rt.rate == 0, "{:?} {:?} {} {}", b.nodes[0].core.state(), b.nodes[3].core.state(), b.nodes[0].core.rate(), rt.rate);
     }
 
+    /// The mode switch rules of 4.3.5: the Retimer keeps 16 .. 64 TS1 between the last EIEOS of one mode and the first of the next (the switch to Execution mode waits for them,
+    /// the first EIEOS after the switch back waits for them), at 8.0 .. 64.0 GT/s, with and without Flit Mode.
+    fn switch_run(fault: RtFault, max: RateIx, target: RateIx) -> Bench {
+        let mut cfg = RtCfg::new(max, 2);
+        cfg.fault = fault;
+        let mut b = bench(cfg, target, 2);
+        b.run(60_000_000, &|b| b.ends_at(target) && b.rt.borrow().mode == RtMode::Forwarding);
+        b
+    }
+
+    #[test]
+    fn mode_switches_keep_16_to_64_ts1_between_the_eieos() {
+        for (max, target) in [(4u8, 2u8), (4, 3), (4, 4), (5, 2), (5, 5)] {
+            let b = switch_run(RtFault::None, max, target);
+            let rt = b.rt.borrow();
+            assert!(rt.switches.len() >= 2, "max {max} target {target}: {:?}", rt.switches);
+            assert!(check_switch(&rt.tape, &rt.sw).is_empty(), "max {max} target {target}: {:?}", check_switch(&rt.tape, &rt.sw));
+        }
+    }
+
+    #[test]
+    fn negative_phy_rtx_16() {
+        for (max, target) in [(4u8, 3u8), (5, 5)] {
+            let b = switch_run(RtFault::NoTs1Gap, max, target);
+            only(check_switch(&b.rt.borrow().tape, &b.rt.borrow().sw), "PHY-RTX-16");
+        }
+    }
+
+    #[test]
+    fn negative_phy_rtx_17() {
+        let b = switch_run(RtFault::DoubleSkp, 4, 3);
+        only(check_skp(&[b.nodes[1].stats.skp_in_row, b.nodes[2].stats.skp_in_row]), "PHY-RTX-17");
+    }
+
+    /// Force Timeout without an EIOS or an inferred Electrical Idle on any Receiver (the end Ports keep sending): after 48 ms (real time, 3 M slots at 8.0 GT/s) the Retimer
+    /// takes RT_next_data_rate = RT_error_data_rate = 2.5 GT/s and goes to Forwarding mode (4.3.7.2.3).
+    fn ft48_run(fault: RtFault) -> Bench {
+        let mut cfg = RtCfg::new(4, 1);
+        cfg.fault = fault;
+        let mut b = bench_c(cfg, 2, 1, false);
+        b.mute = Some(3);
+        b.keepalive = true;
+        b.run(60_000_000, &|b| b.rt.borrow().log.iter().any(|(_, e)| matches!(e, Ev::FtTimeout { .. })) && b.rt.borrow().mode == RtMode::Forwarding);
+        b
+    }
+
+    #[test]
+    #[ignore = "real-time 48 ms of Force Timeout: 3 M slots, minutes in release; run with --ignored"]
+    fn force_timeout_runs_to_the_48_ms_branch() {
+        let b = ft48_run(RtFault::None);
+        let rt = b.rt.borrow();
+        let t = rt.log.iter().find_map(|(_, e)| if let Ev::FtTimeout { ps } = e { Some(*ps) } else { None });
+        assert!(t.is_some_and(|ps| (48_000_000_000..48_100_000_000).contains(&ps)), "{t:?} {:?}", rt.eq_log);
+        assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::FtDone { by_timeout: true, next: 0, error: 0, expect_next: 0, .. })), "{:?}", rt.log.iter().rev().take(4).collect::<Vec<_>>());
+        assert_eq!((rt.mode, rt.next_rate, rt.error_rate), (RtMode::Forwarding, 0, 0));
+        assert!(check(&rt.log).is_empty(), "{:?}", check(&rt.log));
+    }
+
+    #[test]
+    #[ignore = "real-time 48 ms of Force Timeout: 3 M slots, minutes in release; run with --ignored"]
+    fn negative_phy_rtx_18() {
+        let b = ft48_run(RtFault::EarlyForceTimeout);
+        only(check(&b.rt.borrow().log), "PHY-RTX-18");
+    }
+
     #[test]
     fn negative_phy_rtx_05() {
         only(check(&force_timeout_run(RtFault::WrongTimeout, 2).rt.borrow().log), "PHY-RTX-05");
@@ -1329,18 +1523,25 @@ mod tests {
     /// The Downstream Port is a Loopback Lead directed to `target` (4.2.7.10.1): the Retimer's Upstream Pseudo Port is the Loopback Follower (Execution mode, 4.3.7.3),
     /// the other Pseudo Port is idle. After `hold` clocks of Loopback.Active the Lead is directed out and the Retimer returns to Forwarding mode at 2.5 GT/s.
     pub fn lb_run(fault: RtFault, target: RateIx, hold: u64) -> Bench {
-        let mut cfg = RtCfg::new(4, 2);
+        lb_run_x(fault, 4, 0, target, hold)
+    }
+
+    /// `max`: the highest rate of Ports and Retimer, `lead`: the Loopback Lead is node 0 (the Downstream Port: the Retimer's Upstream Pseudo Port, node 1, is the Follower) or
+    /// node 3 (the Upstream Port: the Downstream Pseudo Port, node 2, is the Follower).
+    pub fn lb_run_x(fault: RtFault, max: RateIx, lead: usize, target: RateIx, hold: u64) -> Bench {
+        let mut cfg = RtCfg::new(max, 2);
         cfg.fault = fault;
         let mut b = bench(cfg, 0, 2);
-        b.nodes[0].core.cfg.loop_lead = Some(crate::specphy::train::LbCfg { rate: target, compliance_receive: false, modified: false, lut: None });
+        let follower = if lead == 0 { 1 } else { 2 };
+        b.nodes[lead].core.cfg.loop_lead = Some(crate::specphy::train::LbCfg { rate: target, compliance_receive: false, modified: false, lut: None });
         let mut active_at: Option<u64> = None;
-        for _ in 0..30_000_000u64 {
+        for _ in 0..40_000_000u64 {
             b.step();
-            if active_at.is_none() && b.nodes[0].core.state() == St::LoopActive && b.nodes[1].core.state() == St::LoopActive && b.nodes[0].core.rate() == target {
+            if active_at.is_none() && b.nodes[lead].core.state() == St::LoopActive && b.nodes[follower].core.state() == St::LoopActive && b.nodes[lead].core.rate() == target {
                 active_at = Some(b.clk);
             }
             if active_at.is_some_and(|t| b.clk == t + hold) {
-                b.nodes[0].core.request_loop_exit();
+                b.nodes[lead].core.request_loop_exit();
             }
             if b.rt.borrow().log.iter().any(|(_, e)| matches!(e, Ev::LbExit { .. })) {
                 break;
@@ -1363,6 +1564,27 @@ mod tests {
             assert!(v.is_empty(), "target {target}: lead {:?}", v.iter().take(4).collect::<Vec<_>>());
             // the pseudo port that is not the Follower sent nothing
             assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::LbTx { side: 1, follower: false, quiet: true })), "target {target}");
+        }
+    }
+
+    /// Execution mode Follower Loopback at 1b/1b (mandatory there, 4.3.7.3) and with the Loopback Lead behind the Retimer's other Pseudo Port: the Upstream Port is the
+    /// Lead and the Downstream Pseudo Port the Follower; the other Pseudo Port keeps its Transmitter in Electrical Idle and ignores its Receivers; Loopback.Exit takes both
+    /// Pseudo Ports to Forwarding mode at 2.5 GT/s.
+    #[test]
+    fn follower_loopback_at_64_gts_and_on_the_downstream_pseudo_port() {
+        for (max, lead, target) in [(5u8, 0usize, 5u8), (4, 3, 0), (4, 3, 2), (4, 3, 4), (5, 3, 5)] {
+            let b = lb_run_x(RtFault::None, max, lead, target, 60_000);
+            let rt = b.rt.borrow();
+            let (fside, idle_side) = if lead == 0 { (UPSTREAM_PP, DOWNSTREAM_PP) } else { (DOWNSTREAM_PP, UPSTREAM_PP) };
+            let tag = format!("max {max} lead {lead} target {target}");
+            assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::LbEnter { side, run: 2.. } if *side == fside)), "{tag}: {:?} lead {:?}", rt.eq_log, b.nodes[lead].core.state());
+            assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::LbExit { rate: 0, forwarding: true })), "{tag}: {:?} lead {:?} follower {:?}", rt.eq_log, b.nodes[lead].core.state(), b.nodes[fside + 1].core.state());
+            assert_eq!(b.nodes[fside + 1].core.stats.lb_active, 1, "{tag}: the Follower reached Loopback.Active");
+            assert!(b.nodes[lead].stats.rx_idle > 20, "{tag}: the Lead saw its idle data come back ({})", b.nodes[lead].stats.rx_idle);
+            assert!(check(&rt.log).is_empty(), "{tag}: {:?}", check(&rt.log));
+            let v = b.nodes[lead].violations();
+            assert!(v.is_empty(), "{tag}: lead {:?}", v.iter().take(4).collect::<Vec<_>>());
+            assert!(rt.log.iter().any(|(_, e)| matches!(e, Ev::LbTx { side, follower: false, quiet: true } if *side == idle_side)), "{tag}");
         }
     }
 

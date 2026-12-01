@@ -254,6 +254,8 @@ pub struct NodeStats {
     pub rx_idle: u64,
     /// Rows of Polling.Compliance patterns the lane checker examined.
     pub cmp_rows: u64,
+    /// SKP Ordered Sets this node sent directly after another SKP Ordered Set (the scheduled one of the codec, or a Control SKP OS of the core).
+    pub skp_in_row: u64,
 }
 
 /// What the node's L0 carries when it runs Flit Mode: a Flit Mode Port above the node (the Data Link / Transaction Layer of `crates/pcie-flit`
@@ -347,6 +349,12 @@ pub struct TrainNode {
     pub lut_fault: u8,
     lut_viol: Vec<Violation>,
     lut_flagged: u8,
+    /// The last Ordered Set this node emitted was a SKP OS.
+    last_skp: bool,
+    /// A Pseudo Port: whether it was in Recovery.Equalization at the last checked row (the Equalization Control chain of the lane checker restarts at a switch of mode).
+    pp_eq_prev: bool,
+    /// A Pseudo Port: rows still queued ahead of the first row of the stream that took over from the Execution mode (`Ltssm::rt_chain_break`).
+    brk: Option<usize>,
 }
 
 /// The lane checker on the Modified Compliance Pattern a Loopback Follower sends on the Lanes not under test.
@@ -476,6 +484,9 @@ impl TrainNode {
             lut_fault: 0,
             lut_viol: vec![],
             lut_flagged: 0,
+            last_skp: false,
+            pp_eq_prev: false,
+            brk: None,
         };
         n.tx_init(0);
         n.rx_init(0);
@@ -1344,6 +1355,10 @@ impl TrainNode {
         let mut nb = flit_blocks(self);
         if self.since_skp + nb > skp_interval(c) && !matches!(o, TxOs::Eios | TxOs::Sds) {
             self.since_skp = 0;
+            if self.last_skp {
+                self.stats.skp_in_row += 1;
+            }
+            self.last_skp = true;
             match c {
                 Coding::B8b10b => self.skp8(),
                 Coding::B128 => self.skp128(),
@@ -1353,6 +1368,14 @@ impl TrainNode {
             nb = flit_blocks(self);
         }
         self.since_skp += nb;
+        if matches!(o, TxOs::CtlSkp) {
+            if self.last_skp {
+                self.stats.skp_in_row += 1;
+            }
+            self.last_skp = true;
+        } else {
+            self.last_skp = false;
+        }
         match c {
             Coding::B8b10b => self.slot8(&tx),
             Coding::B128 => self.slot128(&tx),
@@ -1961,7 +1984,18 @@ impl TrainNode {
         // the lane checkers see a one-lane Link (the Lane under test, lane 0 only: the lane scrambler seed is the lane number)
         let w = if lut_mode { 1 } else { w };
         let cmpm = self.core.compliance_checking().map(|(m, sp, _)| (m, sp));
+        let pp_eq = pseudo && self.core.state() == St::Equalization;
+        let pp_switch = pseudo && pp_eq != self.pp_eq_prev;
+        self.pp_eq_prev = pp_eq;
         let Some(c) = &mut self.chk else { return };
+        if pp_switch {
+            if let Some((_, _, k)) = &mut c.c128 {
+                k.eq_restart();
+            }
+            if let Some((_, k)) = &mut c.c64 {
+                k.eq_restart();
+            }
+        }
         if lut.is_some_and(|l| l != 0) {
             return;
         }
@@ -2070,7 +2104,11 @@ impl TrainNode {
             self.comp_on = false;
         }
         if self.txq.is_empty() && self.held.is_none() {
+            let before = self.txq.len();
             self.gen_slot();
+            if std::mem::take(&mut self.core.rt_chain_break) {
+                self.brk = Some(before);
+            }
             // the core became a Loopback Follower of the Lane under test procedure in this slot (Compliance Receive: Loopback.Active at once, the Ordered Set in progress may be
             // truncated, 4.2.7.10.1 p.526): what goes out is the echo of this clock, not an idle row (the other entries to Loopback.Active keep the one idle row that makes the
             // Lead's 1b/1b receiver hunt for the flit stream again)
@@ -2082,6 +2120,21 @@ impl TrainNode {
             }
         }
         let (row, mask) = self.txq.pop_front().unwrap_or(([0; 16], 0xffff));
+        if let Some(n) = self.brk {
+            if n == 0 {
+                self.brk = None;
+                if let Some(c) = &mut self.chk {
+                    if let Some((_, _, k)) = &mut c.c128 {
+                        k.eq_restart();
+                    }
+                    if let Some((_, k)) = &mut c.c64 {
+                        k.eq_restart();
+                    }
+                }
+            } else {
+                self.brk = Some(n - 1);
+            }
+        }
         self.check(&row, mask == 0xffff, mask);
         PinsOut { link_out: row, elec_idle_out: mask, ..Default::default() }
     }
@@ -2359,6 +2412,76 @@ mod tests {
             let v = d.violations();
             assert!(v.is_empty(), "target {target} {comp}: {:?}", v.iter().take(5).collect::<Vec<_>>());
         }
+    }
+
+    /// 2.5 GT/s through Forwarding Retimers on the pins (4.3.6.7 p.578): `FwdLanes::with_retimer_present` decodes the lanes, sets Retimer Present (and, behind another Retimer,
+    /// Two Retimers Present) in the Training Control symbol of every TS2 and encodes the symbols again; the 8b/10b lane checker for a Retimer's Pseudo Port
+    /// (`Checker8::with_retimer_port`, `PHY-RT-03`) watches what comes out of each forwarder and both Ports record what they saw (Link Status 2). `fault`: the first
+    /// forwarder leaves the TS2 as they were. Returns the Ports, the rule ids per forwarder output and the TS2 each forwarder rewrote.
+    fn retimers_on_the_pins_at_8b10b(retimers: usize, fault: bool) -> (TrainNode, TrainNode, Vec<Vec<&'static str>>, Vec<u64>) {
+        use super::super::retfwd::FwdLanes;
+        let w = 2;
+        let mut cd = Cfg::new(Role::Dsp, w, 4);
+        let mut cu = Cfg::new(Role::Usp, w, 4);
+        for c in [&mut cd, &mut cu] {
+            c.retimer_detect = true;
+            c.two_retimers_detect = true;
+        }
+        let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+        let mk = |fault: bool| {
+            let mut f = FwdLanes::new(w, 24).with_retimer_present(4);
+            f.rtp_fault = fault;
+            f
+        };
+        // retimer k: its Downstream-going direction and its Upstream-going one
+        let mut down: Vec<FwdLanes> = (0..retimers).map(|k| mk(fault && k == 0)).collect();
+        let mut up: Vec<FwdLanes> = (0..retimers).map(|k| mk(fault && k == 0)).collect();
+        let mut chk: Vec<Checker8> = (0..retimers).map(|_| Checker8::new(w, 0).with_retimer_port()).collect();
+        let (mut dp, mut upn) = (PinsOut { elec_idle_out: 0xffff, ..Default::default() }, PinsOut { elec_idle_out: 0xffff, ..Default::default() });
+        let mut ok = false;
+        for _ in 0..600_000u64 {
+            let a = d.clock(PinsIn { link_in: upn.link_out, elec_idle_in: upn.elec_idle_out, rx_detect: 0, not_reset: true });
+            let b = u.clock(PinsIn { link_in: dp.link_out, elec_idle_in: dp.elec_idle_out, rx_detect: 0, not_reset: true });
+            let (mut r1, mut m1) = (a.link_out, a.elec_idle_out);
+            for (k, f) in down.iter_mut().enumerate() {
+                (r1, m1) = f.clock(&r1, m1);
+                if m1 & 1 != 0 { chk[k].idle() } else { chk[k].clock(&r1) }
+            }
+            let (mut r2, mut m2) = (b.link_out, b.elec_idle_out);
+            for f in up.iter_mut().rev() {
+                (r2, m2) = f.clock(&r2, m2);
+            }
+            dp = PinsOut { link_out: r1, elec_idle_out: m1, ..Default::default() };
+            upn = PinsOut { link_out: r2, elec_idle_out: m2, ..Default::default() };
+            if d.core.is_l0() && u.core.is_l0() && d.core.stats.slots > 400 && u.core.stats.slots > 400 {
+                ok = true;
+                break;
+            }
+        }
+        assert!(ok, "{retimers} retimers: {:?} {:?}", d.core.state(), u.core.state());
+        let ids = chk.iter().map(|c| c.ids()).collect();
+        let rw = down.iter().map(|f| f.ts2_rewritten()).collect();
+        (d, u, ids, rw)
+    }
+
+    #[test]
+    fn the_pins_forwarder_sets_retimer_present_in_the_8b10b_ts2() {
+        let (d, u, ids, rw) = retimers_on_the_pins_at_8b10b(1, false);
+        assert!(d.core.retimer_present_detected && u.core.retimer_present_detected, "both Ports saw the Retimer");
+        assert!(!d.core.two_retimers_detected && !u.core.two_retimers_detected, "one Retimer is not two");
+        assert!(rw[0] > 8, "TS2 rewritten: {}", rw[0]);
+        assert!(ids[0].is_empty(), "{:?}", ids);
+        let (d, u, ids, rw) = retimers_on_the_pins_at_8b10b(2, false);
+        assert!(d.core.retimer_present_detected && u.core.retimer_present_detected && d.core.two_retimers_detected && u.core.two_retimers_detected, "two Retimers");
+        assert!(rw.iter().all(|&n| n > 8) && ids.iter().all(|i| i.is_empty()), "{rw:?} {ids:?}");
+    }
+
+    #[test]
+    fn neg_phy_rt_03_on_the_pins_forwarder_at_8b10b() {
+        let (d, u, ids, rw) = retimers_on_the_pins_at_8b10b(1, true);
+        assert_eq!(rw[0], 0);
+        assert_eq!(ids[0], vec!["PHY-RT-03"], "{ids:?}");
+        assert!(!d.core.retimer_present_detected && !u.core.retimer_present_detected, "the Ports did not see a Retimer");
     }
 
     /// The Lane under test procedure (4.2.7.10.1 pp.522-526): a Loopback Lead directed to equalize one Lane (`lut`) at 32.0 GT/s (and, for `target` 5, at 64.0 GT/s

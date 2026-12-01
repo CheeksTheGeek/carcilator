@@ -589,6 +589,8 @@ pub struct Ltssm {
     pub rt_ree: Option<bool>,
     /// Adopted by a Retimer: the equalization timeouts are 4.3.7.2's per role, and a timeout is Force Timeout (`rt_timeout`), not Recovery.Speed.
     pub rt_adopted: bool,
+    /// A Retimer's Pseudo Port: the stream it transmits changed over from the Execution mode to the forwarded one (or back); the lane checker starts a new Equalization Control chain.
+    pub rt_chain_break: bool,
     /// A deliberate defect for the Retimer's negative tests (`PHY-RTX-05`): the Active phases use the other role's timeout.
     pub rt_wrong_timeout: bool,
     pub rt_timeout: bool,
@@ -714,6 +716,7 @@ impl Ltssm {
             rt_hold: false,
             rt_ree: None,
             rt_adopted: false,
+            rt_chain_break: false,
             rt_wrong_timeout: false,
             rt_timeout: false,
             rt_done: false,
@@ -883,6 +886,13 @@ impl Ltssm {
         if phase != self.eq.phase {
             self.eq_phase_to(phase);
         }
+    }
+
+    /// A Pseudo Port that switches into Execution mode in the middle of the Forwarding mode's TS1 stream goes on counting the TS1 since the last EIEOS the Retimer transmitted
+    /// (4.3.5 p.568: 16 .. 64 TS1 between the last EIEOS of one mode and the first of the next), instead of starting with an EIEOS of its own.
+    pub fn rt_continue_eieos(&mut self, since: u32) {
+        self.eieos_burst = 0;
+        self.ts_since_eieos = since;
     }
 
     /// The Retimer enters Execution mode Follower Loopback with this Pseudo Port as the Loopback Follower (4.3.7.3.1): it behaves as a Port in

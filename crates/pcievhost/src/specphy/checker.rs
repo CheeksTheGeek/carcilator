@@ -736,6 +736,12 @@ impl Checker128 {
         self.reset_stream();
     }
 
+    /// The Equalization Control chain starts again (a Retimer's Pseudo Port switched between Forwarding and Execution mode: 4.3.5 lets the stream change over between two
+    /// Ordered Sets, so the chain of the previous mode is not the chain of the next one).
+    pub fn eq_restart(&mut self) {
+        self.last_ec = None;
+    }
+
     fn reset_stream(&mut self) {
         self.last_ec = None;
         self.flbuf = vec![vec![]; self.w];
@@ -1739,6 +1745,11 @@ impl Checker64 {
             self.v("PHY6-EI-01", "electrical idle without an EIOS".into());
         }
         self.reset();
+    }
+
+    /// See [`Checker128::eq_restart`].
+    pub fn eq_restart(&mut self) {
+        self.last_ec = None;
     }
 
     fn reset(&mut self) {

@@ -250,6 +250,8 @@ pub struct Usb3PipeHost {
     ux_phase: bool,
     /// `LOOP` 1: the host is the loopback master (README 7.16): no enumeration; the run ends 60000 cycles after the host's Loopback LFPS exit handshake.
     looped: bool,
+    /// The RTL is the loopback master, the host the slave (`LOOPM`).
+    lb_slave: bool,
     loop_end: Option<u64>,
     /// `+USB3_POLARITY=m`: the device's receive pair of lane 0 / lane 1 (bit 0 / bit 1) is swapped on the board (`Phy::pair_swapped`: every bit arrives complemented until the RTL asserts RxPolarity; the
     /// line checker taps the line before it, so it sees the logical stream; Gen 1: the 10-bit groups, Gen 2: the 132-bit blocks).
@@ -404,8 +406,19 @@ impl Foreign for Usb3PipeHost {
                 sizes = v;
             }
         }
-        let looped = init.param_int("LOOP").unwrap_or(0) != 0;
-        if looped {
+        // LOOPM: the RTL is the loopback master (README 7.38); the host is the slave and runs no program
+        let lb_slave = init.param_int("LOOPM").unwrap_or(0) != 0;
+        let looped = init.param_int("LOOP").unwrap_or(0) != 0 || lb_slave;
+        if lb_slave {
+            host.hold = false;
+            // +USB3_SLAVEFAULT=1 / 2 / 3: the host (the slave) loops a BERC back (U3-B1), reports EC + 1 (U3-B3), sends its 200th BDAT symbol back corrupted (U3-B4)
+            host.mac.fault = match init.plusarg("USB3_SLAVEFAULT=").and_then(|v| v.parse::<u8>().ok()) {
+                Some(1) => Fault::LoopBerc,
+                Some(2) => Fault::LoopEc,
+                Some(3) => Fault::LoopCorrupt(200),
+                _ => host.mac.fault,
+            };
+        } else if looped {
             // the Loopback bit in the host's Polling.Configuration TS2: BRST, BDAT, BERC (the slave answers BCNT), BDAT, BERC, exit (README 7.16)
             let prog = [LbCmd::Brst, LbCmd::Bdat(500), LbCmd::Berc, LbCmd::Bdat(400), LbCmd::Berc, LbCmd::Exit];
             if loop_rec {
@@ -640,6 +653,7 @@ impl Foreign for Usb3PipeHost {
             reported: false,
             ux_phase,
             looped,
+            lb_slave,
             loop_end: None,
             pol_mask: init.plusarg("USB3_POLARITY=").and_then(|v| v.parse().ok()).unwrap_or(0),
             loop_rec,
@@ -928,6 +942,10 @@ impl Usb3PipeHost {
         if self.looped {
             // from Recovery (+USB3_LOOPREC) the host program is "done" at the U0 entry: the run waits for the host's Loopback exit (or 6,000,000 cycles)
             let exited = !self.loop_rec || self.host.mac.stats.lb_exits > 0 || self.cyc > 6_000_000;
+            if self.lb_slave {
+                // the RTL is the master: the run ends 60000 cycles after the host (the slave) left Loopback
+                self.host.stats.done = self.host.mac.stats.lb_exits > 0;
+            }
             if self.host.stats.done && exited && self.loop_end.is_none() {
                 self.loop_end = Some(self.cyc + 60_000);
             }
@@ -986,9 +1004,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} hpol={} scr_off={} lb_blk={} lb_berr={} hubfwd={} ldm={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} hpol={} scr_off={} lb_blk={} lb_berr={} hubfwd={} ldm={} sl_bcnt={} sl_bdat={} sl_brst={} cycles={} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, m.polarity_fixes, m.scr_off, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.rig.as_ref().map_or(0, |r| r.hub.stats.down_forwarded + r.hub.stats.up_forwarded), self.host.ldm_resp.answered, self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, m.polarity_fixes, m.scr_off, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.rig.as_ref().map_or(0, |r| r.hub.stats.down_forwarded + r.hub.stats.up_forwarded), self.host.ldm_resp.answered, self.host.mac.loopback().bcnt_tx, self.host.mac.loopback().bdat_rx, self.host.mac.loopback().brst_rx, self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

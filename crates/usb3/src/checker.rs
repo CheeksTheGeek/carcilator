@@ -438,6 +438,8 @@ pub struct Checker {
     g2l: [G2Loop; 2],
     /// A TS2 with the Loopback bit was seen: the link is entering Loopback (Gen 1x1).
     lb_seen: bool,
+    /// The direction of the loopback master (the port whose TS2 carried the Loopback bit): 0 the host, 1 the device.
+    lb_m: usize,
     bert: [BertDir; 2],
     lb_exit: Option<(usize, u64)>,
     /// BCNT ordered sets and BERC ordered sets the checker saw (counters for the harness).
@@ -535,7 +537,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
+        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -938,7 +940,7 @@ impl Checker {
         }
         self.d[dir].y = 0;
         self.d[dir].last_act = t;
-        let role = ["master", "slave"][dir];
+        let role = ["master", "slave"][usize::from(dir != self.lb_m)];
         if sym.k && sym.d == SKP {
             return true;
         }
@@ -946,7 +948,7 @@ impl Checker {
         if in_seq >= 2 {
             // the count symbols of a BCNT (slave) / the third and fourth K28.3 of a BERC (master)
             self.bert[dir].lfsr.step(0, true, false);
-            if dir == 1 {
+            if dir != self.lb_m {
                 if sym.k {
                     self.flag(Rule::BertFormat, t, format!("{role}: {} after K28.3 K28.3 of a BCNT (a BERC is replaced, never looped back)", if sym.d == K28_3 { "K28.3" } else { "K symbol" }));
                     self.bert[dir].seq = 0;
@@ -992,7 +994,7 @@ impl Checker {
         let want = self.bert[dir].lfsr.step(0, false, true);
         self.bert[dir].bdat += 1;
         if sym.d != want {
-            if dir == 0 {
+            if dir == self.lb_m {
                 self.flag(Rule::BertData, t, format!("BDAT symbol {:02x}h, the sequence has {want:02x}h", sym.d));
             } else {
                 self.bert[dir].mism += 1;
@@ -1019,7 +1021,7 @@ impl Checker {
         if run == 0 {
             return;
         }
-        if dir == 0 {
+        if dir == self.lb_m {
             g.skp_m = run;
             return;
         }
@@ -1053,7 +1055,7 @@ impl Checker {
         let mut blk = [0u8; 16];
         blk.copy_from_slice(&g.acc[dir]);
         g.acc[dir].clear();
-        if dir == 0 {
+        if dir == self.lb_m {
             g.blocks.push(blk);
             return;
         }
@@ -1088,7 +1090,7 @@ impl Checker {
         let mut blk = [0u8; 16];
         blk.copy_from_slice(&g.acc[dir]);
         g.acc[dir].clear();
-        if dir == 0 {
+        if dir == self.lb_m {
             g.blocks.push(blk);
             return;
         }
@@ -1888,6 +1890,7 @@ impl Checker {
                 }
                 if two && linkfn & 0b101 == 0b100 {
                     self.lb_seen = true;
+                    self.lb_m = dir;
                 }
                 if two && self.cfg.gen2 {
                     // the Disable Scrambling bit of either port's TS2 decides the data scrambling after the next SDS (7.5.4.10.1)

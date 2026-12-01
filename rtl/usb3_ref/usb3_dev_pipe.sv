@@ -91,6 +91,7 @@ module usb3_dev_pipe #(
   parameter integer LOOP_LATE = 0,        // a loopback slave stays in Polling.Idle this many cycles longer before Loopback.Active (the race of README 7.16)
   parameter integer ISO_PKTS = 2,          // data packets per isochronous IN service interval (8.12.6.1: more than two take several ACK TPs; the last packet is 40 bytes, the others 1024)
   parameter integer LOOP_SKP = 0,          // Gen 1x1 loopback slave: clock tolerance compensation, 1 adds a SKP ordered set to every one received, 2 removes it, 3 alternates (6.8.4, 7.5.11.3.1; README 7.32)
+  parameter integer LOOP_M   = 0,          // loopback master (README 7.38): the Loopback bit in the Polling.Configuration TS2, a BERT program at Gen 1x1 (BRST, 500 BDAT, BERC, 400 BDAT, BERC, exit)
   parameter integer LDM      = 0,          // PTM (README 7.36): the device is the LDM Requester, LDM_MAX TS Requests LDM_GAP cycles apart once configured (8.4.8.3)
   parameter integer LDM_GAP  = 3000,
   parameter integer LDM_MAX  = 3,
@@ -146,7 +147,7 @@ module usb3_dev_pipe #(
   localparam [7:0] K_COM = 8'hBC, K_SKP = 8'h3C, K_SDP = 8'h5C, K_EDB = 8'h7C, K_SHP = 8'hFB, K_END = 8'hFD, K_SLC = 8'hFE, K_EPF = 8'hF7;
   localparam integer S_RST = 0, S_RXD_Q = 1, S_RXD_A = 2, S_POLL_LFPS = 4, S_POLL_EQ = 5, S_POLL_ACT = 6, S_POLL_CFG = 7, S_POLL_IDLE = 8, S_U0 = 9,
                      S_UX = 10, S_REC_ACT = 11, S_REC_CFG = 12, S_REC_IDLE = 13, S_INACT = 14, S_UX_ENTER = 15, S_UX_EXIT = 17,
-                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20, S_PNEG = 21, S_TO = 22, S_COMP = 23, S_LOOP = 24, S_LOOP_X = 25;
+                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20, S_PNEG = 21, S_TO = 22, S_COMP = 23, S_LOOP = 24, S_LOOP_X = 25, S_LOOPM = 26;
   localparam integer U_NONE = 0, U_IDLE = 1, U_TS1 = 2, U_TS2 = 3, U_TSEQ = 4, U_SKP = 5, U_LC = 6, U_HP = 7, U_DPP = 8,
                      U_SYNC = 9, U_SDS = 10, U_PAD = 11, U_DPH = 12;   // Gen 2 units
   // Gen 2 symbol modes (scrambler handling of one symbol): scrambled, bypass, bypass + advance, TS symbol 14 / 15, last SYNC symbol (reseed), SKP seed symbols
@@ -194,6 +195,13 @@ module usb3_dev_pipe #(
   integer     l_bdat, l_bcnt, l_brst, l_exits;
   logic [8:0] lf_m [0:31];              // the loopback slave's elasticity buffer (LOOP_SKP): {K, symbol}
   integer     lf_n, lf_h, lf_t, sk_n, sk_os, sk_act, lf_pre;
+  // Loopback master (LOOP_M, Gen 1x1 BERT, defined here as the Rust master of crates/usb3/src/mac/loopback.rs): program step, symbols left in it, symbols since the last SKP ordered set,
+  // BRST echo seen, BCNT receive state, BCNT count, BERC sent, filler wait, the master's own LFSR
+  integer     m_cmd, m_seq, m_cnt, m_y, m_ph, m_skp, m_kc, m_dc, m_bcnt, m_berc, m_wait, m_nb, m_probes;
+  logic       m_sync, m_pc, m_done, m_atomic, lx_master;
+  logic [15:0] m_lfsr;
+  logic [7:0] m_d;
+  logic       m_k;
   logic       ts_last_two, ts_seen_any, first_seen;
   logic [15:0] r_lfsr;
   // ---- dual lane (Gen 1x2, USB 3.2 6.13): lane 1 has its own scrambler (seed 8000h), ordered sets go out on both lanes, packets are striped one symbol per lane, the receiver
@@ -2516,6 +2524,7 @@ module usb3_dev_pipe #(
     reset_n = 1'b0; power_down = 4'd2; tx_data = 8'h00; tx_data_k = 1'b0; tx_elec_idle = 1'b1; tx_detect_rx = 1'b0; rx_termination = 1'b0; rx_polarity = 1'b0;
     st = S_RST; cyc = 0; t_st = 0; o_rst = 0; o_pd = 4'd2; o_txei = 1; o_txdet = 0; o_term = 0; pd_wait = 0; det_state = 0;
     u_type = U_NONE; u_idx = 0; u_len = 0; t_lfsr = 16'hffff; r_lfsr = 16'hffff; skp_y = 0; rp_st = 0; rp_cnt = 0; rp_kind = 0;
+    m_done = 0; lx_master = 0; m_cmd = 0; m_seq = 0; m_cnt = 0; m_y = 0; m_skp = 0; m_atomic = 0; m_berc = 0; m_bcnt = 0; m_wait = 0; m_nb = 0; m_probes = 0; m_sync = 0; m_pc = 0; m_kc = 0; m_dc = 0; m_lfsr = 16'hffff; m_d = 0; m_k = 0; m_ph = 0;
     dev_addr = 0; new_addr = 0; addr_pending = 0; configured = 0; ctl_stage = 0; ctl_which = 0; ctl_len = 0;
     out_expect = 0; in_next = 0; lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0; in_inflight = 0; out_nrdy = 0; in_nrdy = 0;
     in_inflight_seq = 0; in_inflight_len = 0; in_inflight_off = 0;
@@ -2787,7 +2796,7 @@ module usb3_dev_pipe #(
       end
       S_POLL_CFG: begin
         o_txei = 0;
-        tx_linkfn = 0;
+        tx_linkfn = (LOOP_M != 0 && !m_done && !g2 && !x2_on) ? 8'h04 : 8'h00;   // the loopback master asserts the Loopback bit (b2 of the TS2 link function, 7.5.4.9)
         if (u_idx >= u_len && ts_consec >= 8 && after_first >= 16) begin
           go_state(S_POLL_IDLE);
           if (g2) begin sds_sent = 1; emit(U_SDS); end else emit(U_IDLE);
@@ -2809,6 +2818,12 @@ module usb3_dev_pipe #(
             reset_function();
             enter_u0(0);
             emit_u0();
+          end else if (st == S_POLL_IDLE && LOOP_M != 0 && !m_done && !g2 && !x2_on) begin
+            // directed to be the loopback master (7.5.4.10.2): Loopback.Active, BRST probes until one comes back
+            st = S_LOOPM; t_st = cyc; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
+            o_txei = 0; emit(U_IDLE);   // the idle symbol of this clock (the first symbol of Loopback.Active follows)
+            m_seq = 0; m_cmd = 0; m_cnt = 0; m_y = 0; m_ph = 0; m_skp = 0; m_kc = 0; m_dc = 0; m_bcnt = 0; m_berc = 0; m_wait = 0; m_nb = 0; m_probes = 0;
+            m_sync = 0; m_pc = 0; m_atomic = 0; m_lfsr = 16'hffff;
           end else if ((st == S_POLL_IDLE || st == S_REC_IDLE) && ts_last_lf[2] && !ts_last_lf[0] && (g2 || !x2_on)) begin
             // the TS2 ordered sets of the Configuration substate (Polling or Recovery, 7.5.10.5.2) carried the Loopback bit: this port is the loopback slave (7.5.4.10.2, 7.5.11)
             st = S_LOOP; t_st = cyc; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
@@ -3039,11 +3054,78 @@ module usb3_dev_pipe #(
           st = S_LOOP_X; t_st = cyc; l_exit_peer = 0; o_txei = 1; o_txdet = 1;
         end
       end
+      S_LOOPM: begin
+        // Loopback.Active, master (7.5.11.3, Gen 1x1): BRST probes until a BRST comes back (only a slave in Loopback.Active retransmits it), then BRST, 500 BDAT, BERC, 400 BDAT, BERC (BDAT
+        // symbols go on after a BERC until its BCNT is back, at most 4000), then the Loopback LFPS exit handshake. A SKP ordered set every 354 symbols (it does not advance the LFSR).
+        // Faults 84: the exit burst is 10 us (U3-B5), 85: the 100th BDAT symbol has a bit flipped (U3-B2, the harness declares the one corrupted symbol).
+        o_txdet = 0; o_txei = 0;
+        if (rx_valid) begin
+          if (rx_data_k && rx_data == K_COM) m_pc = 1;
+          else begin
+            if (rx_data_k && rx_data == 8'hFC && m_pc) m_sync = 1;
+            if (!(rx_data_k && rx_data == K_SKP)) m_pc = 0;
+            if (rx_data_k && rx_data == 8'h7C) begin if (m_kc < 2) m_kc = m_kc + 1; m_dc = 0; end
+            else if (!rx_data_k) begin
+              if (m_kc == 2) begin m_dc = m_dc + 1; if (m_dc == 2) begin m_bcnt = m_bcnt + 1; m_kc = 0; m_dc = 0; end end
+              else begin m_kc = 0; m_dc = 0; end
+            end else if (rx_data != K_SKP) begin m_kc = 0; m_dc = 0; end
+          end
+        end
+        if (m_skp > 0) begin
+          m_k = 1'b1; m_d = K_SKP; m_skp = m_skp - 1;
+        end else if (m_y >= 354 && !m_atomic) begin
+          m_k = 1'b1; m_d = K_SKP; m_skp = 1; m_y = m_y - 354;
+        end else begin
+          if (m_cnt == 0) begin
+            // the next command: 0 probe pair, 1 BRST, 2 BDAT, 3 BERC, 4 exit, 5 BDAT filler
+            if (!m_sync) begin m_cmd = 0; m_cnt = 2; m_probes = m_probes + 1; end
+            else if (m_berc > m_bcnt && m_wait < 4000) begin m_cmd = 5; m_cnt = 1; m_wait = m_wait + 1; end
+            else begin
+              m_wait = 0;
+              case (m_seq)
+                0: begin m_cmd = 1; m_cnt = 2; end
+                1: begin m_cmd = 2; m_cnt = 500; end
+                2: begin m_cmd = 3; m_cnt = 4; m_berc = m_berc + 1; end
+                3: begin m_cmd = 2; m_cnt = 400; end
+                4: begin m_cmd = 3; m_cnt = 4; m_berc = m_berc + 1; end
+                default: begin m_cmd = 4; m_cnt = 1; end
+              endcase
+              m_seq = m_seq + 1;
+            end
+          end
+          m_k = 1'b0; m_d = 8'h00;
+          case (m_cmd)
+            0, 1: begin
+              m_k = 1'b1;
+              if (m_cnt == 2) begin m_d = K_COM; m_lfsr = 16'hffff; m_atomic = 1; end
+              else begin m_d = 8'hFC; m_atomic = 0; end
+              m_cnt = m_cnt - 1;
+            end
+            2, 5: begin
+              m_d = lfsr_mask(m_lfsr); m_lfsr = lfsr_adv(m_lfsr);
+              m_nb = m_nb + 1;
+              if (fault == 7'd85 && m_nb == 100) m_d = m_d ^ 8'h01;
+              m_cnt = m_cnt - 1;
+            end
+            3: begin
+              m_k = 1'b1; m_d = 8'h7C; m_lfsr = lfsr_adv(m_lfsr); m_atomic = (m_cnt != 1);
+              m_cnt = m_cnt - 1;
+            end
+            default: begin
+              m_cnt = 0;
+              st = S_LOOP_X; t_st = cyc; l_exit_peer = 0; lx_master = 1; m_done = 1; o_txei = 1; o_txdet = 1; m_k = 1'b0;
+            end
+          endcase
+          if (m_cmd != 4) m_y = m_y + 1;
+        end
+        if (st == S_LOOPM) begin tx_data <= m_d; tx_data_k <= m_k; end
+      end
       S_LOOP_X: begin
         // Loopback.Exit (7.5.11.4): answer with an LFPS burst of the U2 length (6.9.2: 80 us .. 2 ms, defined here 81 us) and leave when the master's burst has ended; Rx.Detect then
         o_txei = 1; o_txdet = !pd_wait && !rate_wait;
+        if (lx_master && cyc - t_st >= ((fault == 7'd84) ? 5000 : 40500)) o_txdet = 0;   // the master's burst lasts its own length, the slave's follows the master's
         if (lfps_now) l_exit_peer = 1;
-        if (!pd_wait && !rate_wait && cyc - t_st >= (g2 ? 98400 : 40500) && !lfps_now && (l_exit_peer || cyc - t_st >= 1000000)) begin
+        if (!pd_wait && !rate_wait && cyc - t_st >= (g2 ? 98400 : (lx_master && fault == 7'd84) ? 5000 : 40500) && !lfps_now && (l_exit_peer || cyc - t_st >= 1000000)) begin
           o_txdet = 0; l_exits = l_exits + 1;
           // at 10 GT/s the rate returns to 5 GT/s before Rx.Detect (as after a Warm Reset)
           if (g2) begin o_rate = 4'd0; rate_wait = 1; end

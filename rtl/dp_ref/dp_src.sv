@@ -22,7 +22,8 @@ module dp_src #(
   parameter integer MAXRATE = 30,        // highest LINK_BW_SET the source drives (0x06 / 0x0a / 0x14 / 0x1e; 128b/132b: 1, 2, 4)
   parameter integer SYM_PS  = 3704,      // period of lclk in ps
   parameter integer IDLE_LEN = 8192,     // Idle Pattern BS interval
-  parameter integer PROBE   = 0          // 1: three DPCD probes after the capability read (write to the read-only field, read of an unsupported address, read of SINK_COUNT)
+  parameter integer SDP     = 0,         // 1: a secondary data packet (Audio INFOFRAME SDP) in the blanking line after the MSA line (4 lanes, 8b/10b)
+  parameter integer PROBE   = 0         // 1: three DPCD probes after the capability read (write to the read-only field, read of an unsupported address, read of SINK_COUNT)
 ) (
   input  wire        lclk,
   input  wire [7:0]  fault,
@@ -807,6 +808,63 @@ module dp_src #(
     end
   endfunction
 
+  // ---- secondary data packet (SDP = 1, four lanes): an Audio INFOFRAME SDP v1.2 in the vertical blanking line after the MSA line, crates/dp/src/sdps.rs e2e_sdp
+  // RS(15,13) over GF(16) (DP2 2.2.6.1, crates/dp/src/sdp.rs): G(x) = x^2 + 3 x + 2, nibbles low nibble of the first byte first; the parity byte is r0 << 4 | r1
+  function [3:0] gmul4(input [3:0] a, input [3:0] b);
+    reg [3:0] x, y, r;
+    integer n;
+    begin
+      x = a; y = b; r = 4'd0;
+      for (n = 0; n < 4; n = n + 1) begin
+        if (y[0]) r = r ^ x;
+        x = {x[2:0], 1'b0} ^ (x[3] ? 4'b0011 : 4'b0000);
+        y = {1'b0, y[3:1]};
+      end
+      gmul4 = r;
+    end
+  endfunction
+
+  function [7:0] pbyte(input [31:0] w, input integer nb);
+    reg [3:0] r1, r0, fb, nib;
+    integer n;
+    begin
+      r1 = 4'd0; r0 = 4'd0;
+      for (n = 0; n < 2 * nb; n = n + 1) begin
+        nib = w[4 * n +: 4];
+        fb = nib ^ r1;
+        r1 = r0 ^ gmul4(fb, 4'd3);
+        r0 = gmul4(fb, 4'd2);
+      end
+      pbyte = {r0, r1};
+    end
+  endfunction
+
+  function [7:0] sdp_pl(input integer i);
+    sdp_pl = (i < 28) ? ((7 * i + 3) & 255) : 8'd0;
+  endfunction
+
+  function [8:0] sdp_sym(input integer ln, input integer rw);
+    reg [7:0] hb [0:3];
+    integer g, k;
+    reg [31:0] w;
+    begin
+      hb[0] = 8'h00; hb[1] = 8'h84; hb[2] = 8'h1b; hb[3] = 8'h48;
+      sdp_sym = 9'd0;
+      if (rw == 0) sdp_sym = {1'b1, K_SS};
+      else if (rw == 1) sdp_sym = {1'b0, hb[ln]};
+      else if (rw == 2) sdp_sym = {1'b0, pbyte({24'd0, hb[ln]}, 1) ^ ((fault == 8'd28 && ln == 0) ? 8'h01 : 8'h00)};
+      else if (rw < 13) begin
+        g = (rw - 3) / 5;
+        k = (rw - 3) % 5;
+        if (k < 4) sdp_sym = {1'b0, sdp_pl(16 * g + 4 * ln + k)};
+        else begin
+          w = {sdp_pl(16 * g + 4 * ln + 3), sdp_pl(16 * g + 4 * ln + 2), sdp_pl(16 * g + 4 * ln + 1), sdp_pl(16 * g + 4 * ln)};
+          sdp_sym = {1'b0, pbyte(w, 4) ^ ((fault == 8'd29 && g == 0 && ln == 1) ? 8'h10 : 8'h00)};
+        end
+      end else if (rw == 13) sdp_sym = {1'b1, K_SE};
+    end
+  endfunction
+
   // one BS sequence symbol (position 0..3), `sr` selects SR
   function [8:0] bs_sym(input integer pos, input sr);
     begin
@@ -905,6 +963,8 @@ module dp_src #(
               sym[q] = msa_sym(q, lc - T_MSA);
             end else if (y == VH && fault == 8'd22 && lc - T_MSA < MSA_LEN - 1) begin
               sym[q] = (lc - T_MSA == MSA_LEN - 2) ? {1'b1, K_SE} : msa_sym(q, lc - T_MSA);
+            end else if (SDP != 0 && LANES == 4 && y == VH + 1 && lc - T_MSA < 14) begin
+              sym[q] = sdp_sym(q, lc - T_MSA);
             end else if (fault == 8'd24 && y == VH + 1 && lc == T_MSA) begin
               sym[q] = {1'b1, K_SS};
             end

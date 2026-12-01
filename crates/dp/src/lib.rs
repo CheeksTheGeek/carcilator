@@ -21,6 +21,7 @@ pub mod rx;
 pub mod sdp;
 pub mod sdps;
 pub mod sink;
+pub mod v128;
 pub mod sym;
 
 pub use chk::Checker;

@@ -58,6 +58,11 @@ pub struct DpSink {
     c128: bool,
     frames_want: usize,
     idle_syncs: u64,
+    /// Idle Pattern sequences seen when the first training succeeded (FRAMES = 0 runs).
+    idle_at_train: Option<u64>,
+    /// Secondary data packets equal to `dp::sdps::e2e_sdp()` received; `want_sdp` (parameter `SDP`): the source sends one per frame.
+    sdp_ok: u64,
+    want_sdp: bool,
     chk: Checker,
     sink: Sink,
     rx: Rx,
@@ -141,6 +146,9 @@ impl Foreign for DpSink {
             c128,
             frames_want: g("FRAMES", 3) as usize,
             idle_syncs: g("IDLE_SYNCS", 1000) as u64,
+            idle_at_train: None,
+            sdp_ok: 0,
+            want_sdp: g("SDP", 0) != 0,
             chk,
             sink,
             rx: Rx::default(),
@@ -303,6 +311,15 @@ impl DpSink {
             }
             self.chk.ml(t, c);
             self.check_frames(t);
+            let got: Vec<dp::sdp::Sdp> = self.chk.rx.sdp_out.drain(..).collect();
+            for s in got {
+                self.chk.sdp(t, &s);
+                if s == dp::sdps::e2e_sdp() {
+                    self.sdp_ok += 1;
+                } else {
+                    self.frames_bad.push(format!("secondary data packet {:02x?} differs from the expected one", s.header));
+                }
+            }
         }
     }
 
@@ -357,7 +374,10 @@ impl DpSink {
         let done = if self.c128 { self.n128_syncs0.is_some_and(|s0| self.chk.rx128.syncs >= s0 + self.idle_syncs) } else if self.frames_want == 0 {
             // `FRAMES = 0`: the run ends once a training succeeded and the Idle Pattern follows (link-training-only runs, e.g. the lane reduction: the video generator of the
             // reference source has the lane count of its build)
-            self.chk.trainings_ok > 0 && self.chk.rx.idle_seqs > 40
+            if self.chk.trainings_ok > 0 && self.idle_at_train.is_none() {
+                self.idle_at_train = Some(self.cyc);
+            }
+            self.idle_at_train.is_some_and(|i| self.cyc >= i + 150_000)
         } else {
             self.frames_ok >= self.frames_want
         };
@@ -374,6 +394,9 @@ impl DpSink {
         let mut ids: Vec<&str> = self.chk.viol.iter().map(|v| v.rule.id()).collect();
         ids.sort_unstable();
         ids.dedup();
+        if self.want_sdp && self.sdp_ok == 0 && nl == 0 && self.frames_bad.is_empty() {
+            self.frames_bad.push("no secondary data packet received".into());
+        }
         if nl > 0 || !self.frames_bad.is_empty() {
             let why = if let Some(m) = self.frames_bad.first() { format!("{m}; link violations {nl}") } else { format!("link violations {nl}") };
             io.print(&format!("DP E2E FAIL [{}]: {why}\n", self.name));
@@ -381,8 +404,8 @@ impl DpSink {
             let rx = &self.chk.rx;
             let r128 = &self.chk.rx128;
             io.print(&format!(
-                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} cycles={} link_violations=0\n",
-                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.cyc
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.cyc
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));

@@ -119,6 +119,13 @@ rule_enum! {
         SdpSchedule => ("DP-Q3", "DP2 2.2.5.2, 2.2.5.8, 2.2.5.1", "with DSC enabled exactly one PPS SDP is sent per frame, before the BS sequence of the scan line prior to the active region; with an audio stream an Audio_TimeStamp SDP and an Audio INFOFRAME SDP of the same packet ID are sent once per frame in the vertical blanking"),
         DscEnable => ("DP-Q4", "DP2 2.2.5.8, 3.5.1.5, Table 2-183 (00060h), 00160h", "DSC_ENABLE (00160h bit 0) is set only for a DPRX that reports DSC support (00060h bit 0) and only with FEC_READY (00120h bit 0) set"),
         DscCaps => ("DP-Q5", "DP2 Table 2-183 (00060h..0006Fh)", "a DSC-capable DPRX reports DSC SUPPORT with reserved bits clear, DSC version major 1, a defined line buffer depth, RGB support (00069h bit 0) and 8 bpc support (0006Ah bit 1)"),
+        // ---- V: 128b/132b video mapping ---------------------------------------------------------------------------------
+        LinkFrame128 => ("DP-V1", "DP2 2.7.2, 2.7.3, Table 2-148", "a Link Layer frame is an LLCP (LLCP_MARKER and three data link symbols, reserved bits 15:2 of the first zero) followed by 1024 MTPs of 64 link symbol cycles"),
+        UnallocatedZero128 => ("DP-V2", "DP2 2.7.2, Table 2-147", "link symbol cycles of unallocated time slots carry zero data link symbols"),
+        PixelPacking128 => ("DP-V3", "DP2 2.7.1.1, Figure 2-107", "an active line is BE, the pixel data packed four bytes per lane per 32-bit link symbol (byte 0 first, pixel p on lane p mod 4, zero padded at the end) and a BS control link symbol right after the last pixel data link symbol; every line has BS"),
+        VbidMapping128 => ("DP-V4", "DP2 2.7.4.3, Figure 2-110", "the VB-ID is the least significant byte of a data link symbol (bit 7 and bits 31:8 zero), the same on all lanes, without Mvid / Maud"),
+        SdpMapping128 => ("DP-V5", "DP2 2.7.5, Figure 2-111", "an SDP is SS, a header symbol with HBx in byte 0 of lane x, data link symbols of four payload bytes per lane and zero symbols in the RS(15,13) parity positions, SE"),
+        FreqAccuracy128 => ("DP-V6", "DP2 2.7.4.2, 2.7.5.1", "VFREQ[47:0] of the MSA packet carries the pixel rate in Hz and AFREQ[47:0] of the Audio_TimeStamp SDP 512 times the audio sample rate, each within 1 %"),
         // ---- T: MST -----------------------------------------------------------------------------------------------------
         MtpStructure => ("DP-T1", "DP2 2.6.3", "an MTP is 64 time slots of four symbols, slot 0 is the MTPH (SR, ACT or fill) and the other 63 carry VC payload or 00h fill"),
         SrInterval => ("DP-T2", "DP2 3.1.6, 2.6.9.1", "the MTPH carries SR once every 1024 MTPs (65536 symbols)"),

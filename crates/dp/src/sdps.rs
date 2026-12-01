@@ -103,6 +103,13 @@ pub fn infoframe_v12(id: u8, ty_code: u8, data: &[u8; 28]) -> Sdp {
     Sdp::new([id, ty::INFOFRAME + ty_code, 0x1b, 0x12 << 2], data)
 }
 
+/// The secondary data packet of the E2E source (`rtl/dp_ref/dp_src.sv`, parameter `SDP`): an Audio INFOFRAME SDP v1.2 (HB = 00h 84h 1Bh 48h) with the payload bytes `7 i + 3`
+/// (i = 0..27, defined here; the CTA InfoFrame contents are not interpreted) and zero padding to 32 bytes.
+pub fn e2e_sdp() -> Sdp {
+    let p: Vec<u8> = (0..28u32).map(|i| (7 * i + 3) as u8).collect();
+    infoframe_v12(0, 4, &p.try_into().expect("28 bytes"))
+}
+
 /// The header of an SDP against Tables 2-97 .. 2-125 (DP-Q1): defined type, the fixed header fields of the type and zero reserved bits.
 pub fn check_header(h: [u8; 4]) -> Vec<(Rule, String)> {
     let mut bad = vec![];

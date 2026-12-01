@@ -29,7 +29,8 @@ module tb;
   parameter integer IDLE_SYNCS = 1000;
   parameter integer RATES128  = 7;
   parameter integer IDLE_LEN  = 8192;
-  parameter integer PROBE     = 0;          // 1: the source probes the DPCD (read-only write, unsupported read, SINK_COUNT read)
+  parameter integer SDP       = 0;          // 1: the source sends a secondary data packet per frame (4 lanes)
+  parameter integer PROBE     = 0;         // 1: the source probes the DPCD (read-only write, unsupported read, SINK_COUNT read)
   parameter longint WATCH_CYC = 400000000;
 
   logic lclk = 1'b0;
@@ -54,11 +55,11 @@ module tb;
 
   dp_sink #(.LANES(LANES), .CODING(CODING), .SINK_RATE(SINK_RATE), .SINK_LANES(SINK_LANES), .CR_MAX_RATE(CR_MAX_RATE), .EQ_MAX_RATE(EQ_MAX_RATE), .EQ_MAX_LANES(EQ_MAX_LANES),
             .NEED_VS(NEED_VS), .NEED_PE(NEED_PE), .RD_INTERVAL(RD_INTERVAL), .TPS3(TPS3), .TPS4(TPS4), .FRAMES(FRAMES), .HPD_US(HPD_US), .REPLY_US(REPLY_US),
-            .IDLE_SYNCS(IDLE_SYNCS), .RATES128(RATES128)) sink (
+            .IDLE_SYNCS(IDLE_SYNCS), .RATES128(RATES128), .SDP(SDP)) sink (
     .lclk(lclk), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv),
     .tx_vs(tx_vs), .tx_pe(tx_pe), .aux_tx(aux_o), .aux_tx_oe(aux_oe), .aux_rx(aux_rx), .aux_rx_oe(aux_rx_oe), .hpd(hpd));
 
-  dp_src #(.LANES(LANES), .CODING(CODING), .MAXRATE(RATE), .SYM_PS(SYM_PS), .IDLE_LEN(IDLE_LEN), .PROBE(PROBE)) src (
+  dp_src #(.LANES(LANES), .CODING(CODING), .MAXRATE(RATE), .SYM_PS(SYM_PS), .IDLE_LEN(IDLE_LEN), .SDP(SDP), .PROBE(PROBE)) src (
     .lclk(lclk), .fault(fault), .hpd(hpd), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv),
     .tx_vs(tx_vs), .tx_pe(tx_pe), .aux_o(aux_o), .aux_oe(aux_oe), .aux_i(aux_rx), .aux_ie(aux_rx_oe), .failed(failed));
 

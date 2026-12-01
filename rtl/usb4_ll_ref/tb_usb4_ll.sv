@@ -28,7 +28,8 @@ module tb;
   parameter integer REC_US = 0;
   parameter integer CLXB_US = 0;
   parameter integer CLXB_EXIT_US = 0;
-  parameter longint WATCH_PS = 200000000000;
+  parameter integer WATCH_US = 200000;
+  localparam longint WATCH_PS = WATCH_US * 64'd1000000;
 
   logic lclk = 1'b0;
   logic rst_n = 1'b0;

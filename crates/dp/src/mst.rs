@@ -30,6 +30,33 @@ pub fn act_start_ok(p: u64) -> bool {
     (0..4).all(|i| !keepout((p + i) % limu("T_sr_mtps", SR_INTERVAL_MTPS)))
 }
 
+/// The payload byte of VC `id` at its `k`-th payload slot of MTP number `n` (counted from the start of the stream) in the E2E source (`rtl/dp_ref/dp_src.sv`, defined here).
+pub fn stream_byte(id: u8, k: usize, n: u64) -> u8 {
+    ((u16::from(id) << 6) as u8) ^ (k as u8) ^ (n as u8)
+}
+
+/// The 8b/10b symbol of a time slot at the E2E interface: SR is K28.5, `Cx` the K code of Table 2-143 order (K23.7, K27.7, K28.0, K28.2, K28.3, K28.6, K29.7, K30.7), data as is.
+pub fn slot_sym(s: Slot) -> (u8, bool) {
+    const K: [u8; 8] = [0xf7, 0xfb, 0x1c, 0x5c, 0x7c, 0xdc, 0xfd, 0xfe];
+    match s {
+        Slot::Sr => (0xbc, true),
+        Slot::Data(d) => (d, false),
+        Slot::Idx(x) => (K[(x & 7) as usize], true),
+    }
+}
+
+/// The inverse of `slot_sym`.
+pub fn sym_slot(d: u8, k: bool) -> Slot {
+    const KK: [u8; 8] = [0xf7, 0xfb, 0x1c, 0x5c, 0x7c, 0xdc, 0xfd, 0xfe];
+    if !k {
+        Slot::Data(d)
+    } else if d == 0xbc {
+        Slot::Sr
+    } else {
+        Slot::Idx(KK.iter().position(|&x| x == d).unwrap_or(7) as u8)
+    }
+}
+
 /// Time slots needed by a VC payload (DP2 2.6.4): one PBN = 54/64 MBps, one slot = link bandwidth / 64, link bandwidth = lanes x rate x 0.8 / 8.
 /// `rate_mbps` is the lane rate in Mbit/s (1620, 2700, 5400, 8100).
 pub fn pbn_slots(pbn: u32, rate_mbps: u32, lanes: u32) -> u32 {

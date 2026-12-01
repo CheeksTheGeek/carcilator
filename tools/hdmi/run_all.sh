@@ -98,6 +98,7 @@ RUNS=(
   "cec1|FAIL:CEC-F5|+CECSRC_FAULT=12"
   "cec1|FAIL:CEC-F6|+CECSRC_FAULT=13"
   "cec1|FAIL:CEC-F4|+CECSRC_FAULT=14"
+  "cec1|FAIL:CEC-T3|+CEC_GLITCH=1"
   "cec1|FAIL:CEC-T3,CEC-T7|+CEC_GLITCH=1 +CECSRC_FAULT=15"
   "cec2|PASS||frames>=16,rx>=10,replies>=8|arbitration lost A=0 B=[1-9]"
 )

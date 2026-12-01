@@ -22,7 +22,8 @@ module dp_src #(
   parameter integer MAXRATE = 30,        // highest LINK_BW_SET the source drives (0x06 / 0x0a / 0x14 / 0x1e; 128b/132b: 1, 2, 4)
   parameter integer SYM_PS  = 3704,      // period of lclk in ps
   parameter integer IDLE_LEN = 8192,     // Idle Pattern BS interval
-  parameter integer SDP     = 0,         // 1: a secondary data packet (Audio INFOFRAME SDP) in the blanking line after the MSA line (4 lanes, 8b/10b)
+  parameter integer MST     = 0,         // 1: after link training two MST streams (VC payloads 1 and 2): sideband ALLOCATE_PAYLOAD, VC payload ID table, ACT, time slot stream on lane 0
+  parameter integer SDP     = 0,        // 1: a secondary data packet (Audio INFOFRAME SDP) in the blanking line after the MSA line (4 lanes, 8b/10b)
   parameter integer PROBE   = 0         // 1: three DPCD probes after the capability read (write to the read-only field, read of an unsupported address, read of SINK_COUNT)
 ) (
   input  wire        lclk,
@@ -36,6 +37,7 @@ module dp_src #(
   output reg  [3:0]  ml_cdiv,
   output reg  [15:0] tx_vs,                 // four bits per lane (8b/10b: the voltage swing level in bits 1:0; 128b/132b: the TX FFE preset)
   output reg  [15:0] tx_pe,
+  output reg         mst_mtp,               // MST: the first time slot (MTP header) of an MTP is on lane 0 in this cycle
   output reg         aux_o,
   output reg         aux_oe,
   input  wire        aux_i,
@@ -224,7 +226,57 @@ module dp_src #(
                    S_EQ0 = 12, S_EQ_WAIT = 13, S_EQ_RD = 14, S_EQ_EVAL = 15, S_EQ_DONE = 16, S_VIDEO = 17, S_OP = 18, S_FAIL = 19, S_IRQ_RD = 20, S_IRQ_W = 21,
                    S_G_RATES = 40, S_G_SEL = 41, S_G_CFGA = 42, S_G_CFGB = 43, S_G_T1 = 44, S_G_CRW = 45, S_G_CRR = 46, S_G_CRE = 47, S_G_W103 = 48, S_G_T2 = 49, S_G_EQW = 50, S_G_EQR = 51, S_G_EQE = 52, S_G_DONE = 53, S_G_FAIL = 54, S_G_NEXT = 55,
                    S_C0 = 24, S_C1 = 25, S_C2 = 26, S_C3 = 27, S_C4 = 28, S_C5 = 29, S_C6 = 30, S_C7 = 31, S_C8 = 32, S_C9 = 33, S_C10 = 34, S_C11 = 35, S_C12 = 36, S_C13 = 37, S_C14 = 38;
-  reg  [5:0]  st, ret;
+  localparam [6:0] S_M0 = 64, S_M1 = 65, S_M2 = 66, S_M3 = 67, S_M3W = 68, S_M4 = 69, S_M5 = 70, S_M6 = 71, S_M7 = 72, S_M8 = 73, S_M9 = 74, S_M10 = 75, S_M10W = 76,
+                   S_M11 = 77, S_M12 = 78, S_M13 = 79, S_M14 = 80, S_M14W = 81, S_M15 = 82, S_M16 = 83;
+  reg  [6:0]  st, ret;
+  integer     mi;
+  reg         act_req;
+  reg  [7:0]  stag [0:63];
+  // MST allocation: stream 1 = VC payload 1 (PBN 400, 20 time slots at HBR x 4), stream 2 = VC payload 2 (PBN 200, 10 slots); the faults 38 / 40 change what is written to the table
+  localparam integer ST1 = 1;
+  wire [7:0]  C1 = (fault == 8'd40) ? 8'd21 : 8'd20;
+  wire [7:0]  ST2 = C1 + 8'd1 + ((fault == 8'd38) ? 8'd1 : 8'd0);
+  localparam integer C2 = 10;
+
+  // CRC-4 (x^4 + x + 1) over the first 20 bits of the three header bytes and CRC-8 (x^8 + x^7 + x^6 + x^4 + x^2 + 1) over five data bytes (DP2 2.14.3, crates/dp/src/mst.rs)
+  function [3:0] crc4h(input [23:0] h);
+    reg [4:0] rem;
+    integer n;
+    begin
+      rem = 5'd0;
+      for (n = 0; n < 24; n = n + 1) begin
+        rem = {rem[3:0], (n < 20) ? h[23 - n] : 1'b0};
+        if (rem[4]) rem = rem ^ 5'h13;
+      end
+      crc4h = rem[3:0];
+    end
+  endfunction
+
+  function [7:0] crc8d(input [39:0] d);
+    reg [8:0] rem;
+    integer n;
+    begin
+      rem = 9'd0;
+      for (n = 0; n < 48; n = n + 1) begin
+        rem = {rem[7:0], (n < 40) ? d[39 - n] : 1'b0};
+        if (rem[8]) rem = rem ^ 9'hd5;
+      end
+      crc8d = rem[7:0];
+    end
+  endfunction
+
+  // the ALLOCATE_PAYLOAD sideband message `m` as nine bytes (header with LCT = LCR = 1, SMT = EMT = 1, body length 6, data, CRC-8), byte 0 in the top byte
+  function [71:0] mpack(input integer m);
+    reg [7:0] d0, d1, d2, d3, d4, h2, c8;
+    reg [15:0] pbn;
+    begin
+      pbn = (m == 0) ? 16'd400 : 16'd200;
+      d0 = 8'h11; d1 = {(m == 0) ? 4'd1 : 4'd2, 4'h0}; d2 = (m == 0) ? 8'd1 : 8'd2; d3 = pbn[15:8]; d4 = pbn[7:0];
+      h2 = 8'hc0 | {4'h0, crc4h({8'h11, 8'h06, 8'hc0})};
+      c8 = crc8d({d0, d1, d2, d3, d4}) ^ ((fault == 8'd39) ? 8'h40 : 8'h00);
+      mpack = {8'h11, 8'h06, h2, d0, d1, d2, d3, d4, c8};
+    end
+  endfunction
   reg  [7:0]  caps [0:15];
   reg  [7:0]  bw, bwmax;
   reg         fb_eq;            // the fallback follows a failed channel equalization (lane count first, DP2 3.5.1.2.3), not a failed clock recovery (rate first, at RBR the lane count)
@@ -278,11 +330,13 @@ module dp_src #(
 
   initial begin
     ml_on8 = 0; st = S_RST; ret = S_RST; ax = AX_IDLE; op_go = 0; op_done = 0; failed = 0; m_mode = 0; vs = 0; pe = 0; tx_vs = 0; tx_pe = 0; aux_o = 0; aux_oe = 0;
+    mi = 0; act_req = 0; mst_mtp = 0;
     afault_done = 0; op_first = 0; hpd_cnt = 0; hpd_d = 0; irq_pend = 0; wt = 0; first_cfg = 1; retries = 0;
   end
 
   always @(posedge lclk) begin
     op_go <= 1'b0;
+    act_req <= 1'b0;
     hpd_d <= hpd;
     if (hpd) hpd_cnt <= hpd_cnt + 1; else hpd_cnt <= 0;
     if (st == S_VIDEO && hpd_d && !hpd) irq_pend <= 1'b1;
@@ -499,10 +553,80 @@ module dp_src #(
         m_mode <= 4'd5;
         wcnt <= wcnt + 1;
         if (wcnt > 20 * US) begin
-          m_mode <= 4'd6;
-          st <= S_VIDEO;
+          m_mode <= (MST != 0) ? 4'd10 : 4'd6;
+          st <= (MST != 0) ? S_M0 : S_VIDEO;
           wcnt <= 0;
+          mi <= 0;
         end
+      end
+      // ---- MST (DP2 2.6, 2.14): the MTP stream runs (m_mode 10); MSTM_CTRL, the two ALLOCATE_PAYLOAD sideband messages with their replies, the VC payload ID table, the ACT
+      S_M0: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h00111; op_n <= 5'd1; op_wd[0] <= 8'h07; op_go <= 1'b1; st <= S_OP; ret <= S_M1;
+      end
+      S_M1: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h01000; op_n <= 5'd9;
+        for (l = 0; l < 9; l = l + 1) op_wd[l] <= mpack(mi) >> (8 * (8 - l));
+        op_go <= 1'b1; st <= S_OP; ret <= S_M2;
+      end
+      S_M2: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h02003; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_M3; wcnt <= 0;
+      end
+      S_M3: begin
+        if (op_rd[0][4]) st <= S_M4; else st <= S_M3W;
+      end
+      S_M3W: begin
+        wcnt <= wcnt + 1;
+        if (wcnt > 100 * US) st <= S_M2;
+      end
+      S_M4: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h01400; op_n <= 5'd9; op_go <= 1'b1; st <= S_OP; ret <= S_M5;
+      end
+      S_M5: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h02003; op_n <= 5'd1; op_wd[0] <= 8'h10; op_go <= 1'b1; st <= S_OP; ret <= S_M6;
+      end
+      S_M6: begin
+        if (mi == 0) begin mi <= 1; st <= S_M1; end else st <= S_M7;
+      end
+      S_M7: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h001c0; op_n <= 5'd3; op_wd[0] <= 8'd1; op_wd[1] <= ST1; op_wd[2] <= C1; op_go <= 1'b1; st <= S_OP; ret <= S_M8;
+      end
+      S_M8: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h001c0; op_n <= 5'd3; op_wd[0] <= 8'd2; op_wd[1] <= ST2; op_wd[2] <= C2; op_go <= 1'b1; st <= S_OP; ret <= S_M9;
+      end
+      S_M9: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h002c0; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_M10; wcnt <= 0;
+      end
+      S_M10: begin
+        if (op_rd[0][0]) st <= S_M11; else st <= S_M10W;
+      end
+      S_M10W: begin
+        wcnt <= wcnt + 1;
+        if (wcnt > 100 * US) st <= S_M9;
+      end
+      S_M11: begin
+        // table updated: clear the bit, stage the allocation in the time slot generator and request the ACT
+        op_cmd <= 4'b1000; op_addr <= 20'h002c0; op_n <= 5'd1; op_wd[0] <= 8'h01; op_go <= 1'b1; st <= S_OP; ret <= S_M12;
+        for (l = 1; l < 64; l = l + 1) stag[l] <= (l >= ST1 && l < ST1 + C1) ? 8'd1 : (l >= ST2 && l < ST2 + C2) ? 8'd2 : 8'd0;
+      end
+      S_M12: begin
+        act_req <= 1'b1;
+        st <= S_M13;
+      end
+      S_M13: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h002c0; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_M14; wcnt <= 0;
+      end
+      S_M14: begin
+        if (op_rd[0][1]) st <= S_M15; else st <= S_M14W;
+      end
+      S_M14W: begin
+        wcnt <= wcnt + 1;
+        if (wcnt > 100 * US) st <= S_M13;
+      end
+      S_M15: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h002c0; op_n <= 5'd1; op_wd[0] <= 8'h02; op_go <= 1'b1; st <= S_OP; ret <= S_M16;
+      end
+      S_M16: begin
+        // the streams run until the sink has verified them
       end
       S_VIDEO: begin
         // an IRQ_HPD: read the link / sink status (DP2 2.12.4.4) once HPD is back
@@ -682,6 +806,23 @@ module dp_src #(
 
   reg  [3:0]  g_mode;
   integer     ti, lc, y, bsn, ic, vbn;
+  // MST time slot generator (g_mode 10, crates/dp/src/mst.rs MstEnc): one time slot per cycle on lane 0
+  integer     msl, mpos, mtpn, act_left, mk_i;
+  reg         sr_sent, act_want, slot0_now, act_ok;
+  reg  [7:0]  actv [0:63];
+  integer     kcnt [0:3];
+  reg  [8:0]  msym;
+  reg  [7:0]  mdat;
+
+  function keepout(input integer p);
+    keepout = (p == 0) || (p >= 1 && p <= 34) || (p >= 988 && p <= 1019);
+  endfunction
+
+  function [7:0] kcode(input integer x);
+    case (x)
+      0: kcode = 8'hf7; 1: kcode = 8'hfb; 2: kcode = 8'h1c; 3: kcode = 8'h5c; 4: kcode = 8'h7c; 5: kcode = 8'hdc; 6: kcode = 8'hfd; default: kcode = 8'hfe;
+    endcase
+  endfunction
   reg         vbid_done;
   reg  [15:0] lfsr [0:3];
   reg  [2:0]  hist [0:3];                       // is-SR flags of the last three symbols per lane
@@ -889,6 +1030,10 @@ module dp_src #(
         if (g_mode == 4'd0 || (g_mode >= 4'd1 && g_mode <= 4'd4) || (m_mode >= 4'd1 && m_mode <= 4'd4)) bsn = 0;
         g_mode = m_mode;
         ti = 0; lc = 0; ic = 0; y = VH; fdone = 0;
+        if (m_mode == 4'd10) begin
+          msl = 0; mpos = 0; mtpn = 0; sr_sent = 0; act_left = 0; act_want = 0;
+          for (q = 0; q < 64; q = q + 1) actv[q] = 8'd0;
+        end
       end
     end
     if (CODING == 0) begin
@@ -978,8 +1123,47 @@ module dp_src #(
             if (y >= VT) begin y = 0; frames = frames + 1; end
           end
         end
+        4'd10: begin
+          // MTP header in slot 0 (SR every 1024 MTPs, the ACT sequence C0 C1 C1 C0 in four consecutive MTPHs, else 00h), VC payload data in the allocated slots, 00h elsewhere
+          for (q = 0; q < 4; q = q + 1) sym[q] = 9'd0;
+          slot0_now = (msl == 0);
+          if (act_req) act_want = 1;
+          if (msl == 0) begin
+            for (mk_i = 0; mk_i < 4; mk_i = mk_i + 1) kcnt[mk_i] = 0;
+            msym = 9'd0;
+            if (!sr_sent || mpos >= 1024) begin
+              mpos = 0;
+              sr_sent = 1;
+              msym = {1'b1, 8'hbc};
+            end else if (act_left > 0) begin
+              mk_i = 4 - act_left;
+              msym = {1'b1, kcode((mk_i == 1 || mk_i == 2) ? ((fault == 8'd36 && mk_i == 2) ? 0 : 1) : 0)};
+              act_left = act_left - 1;
+              if (act_left == 0 && fault != 8'd36) for (q = 0; q < 64; q = q + 1) actv[q] = stag[q];
+            end else if (act_want) begin
+              act_ok = !(keepout(mpos) || keepout((mpos + 1) % 1024) || keepout((mpos + 2) % 1024) || keepout((mpos + 3) % 1024));
+              if (act_ok && mpos >= 40) begin
+                act_want = 0;
+                act_left = 3;
+                msym = {1'b1, kcode(0)};
+              end
+            end
+            sym[0] = msym;
+          end else begin
+            mdat = 8'd0;
+            if (actv[msl] != 8'd0) begin
+              mdat = (actv[msl] << 6) ^ kcnt[actv[msl]] ^ mtpn;
+              kcnt[actv[msl]] = kcnt[actv[msl]] + 1;
+            end
+            sym[0] = {1'b0, mdat};
+          end
+          msl = msl + 1;
+          if (msl == 64) begin msl = 0; mpos = mpos + 1; mtpn = mtpn + 1; end
+        end
         default: ;
       endcase
+      mst_mtp <= (g_mode == 4'd10) && slot0_now;
+      if (g_mode != 4'd10) slot0_now = 1'b0;
       // ---- scrambler, skew and the outputs
       scr_on = (g_mode >= 4'd4 && g_mode <= 4'd6);
       for (q = 0; q < 4; q = q + 1) begin

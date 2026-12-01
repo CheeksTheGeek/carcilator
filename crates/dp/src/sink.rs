@@ -160,6 +160,11 @@ pub struct Sink {
     pub fec_en_t: Option<u64>,
     /// The FEC error counters per lane (DP2 3.5.3.3), set by the harness.
     pub fec_cnt: [crate::fec::Counters; 4],
+    /// MST: sideband messages written to DOWN_REQ (for the checker), (VC payload id, PBN) of the ALLOCATE_PAYLOAD requests, and (PBN, slots) of every allocation written to the
+    /// VC payload ID table (for the PBN rule).
+    pub sideband_in: Vec<Vec<u8>>,
+    pub pbns: Vec<(u8, u32)>,
+    pub allocs: Vec<(u32, u32)>,
 }
 
 fn normal(p: Pat) -> bool {
@@ -192,9 +197,46 @@ impl Sink {
             now: 0,
             fec_en_t: None,
             fec_cnt: [crate::fec::Counters::default(); 4],
+            sideband_in: vec![],
+            pbns: vec![],
+            allocs: vec![],
         };
         s.init_caps();
         s
+    }
+
+    /// MST side effects of a DPCD write (DP2 2.6.5, 2.14): a VC payload ID table write (001C0h..001C2h: id, start slot, slot count) updates the table registers 002C1h.. and sets
+    /// "table updated" (002C0h bit 0); a message written to DOWN_REQ (01000h..) is recorded for the checker and answered in DOWN_REP (01400h..) with DOWN_REP_MSG_RDY (02003h bit 4).
+    fn mst_write(&mut self, addr: u32, d: &[u8]) {
+        if addr == 0x1c0 && d.len() >= 3 {
+            let (id, start, count) = (d[0], d[1], d[2]);
+            if id == 0 && start == 0 && count == 0x3f {
+                self.mem[0x2c1..0x300].fill(0);
+            } else {
+                for s in start..start.saturating_add(count) {
+                    if (1..64).contains(&s) {
+                        self.mem[0x2c0 + s as usize] = id;
+                    }
+                }
+                if let Some(&(_, pbn)) = self.pbns.iter().rev().find(|p| p.0 == id) {
+                    self.allocs.push((pbn, u32::from(count)));
+                }
+            }
+            self.mem[0x2c0] |= 1;
+        }
+        if (0x1000..0x1200).contains(&addr) && d.len() >= 6 {
+            self.sideband_in.push(d.to_vec());
+            // ALLOCATE_PAYLOAD (request id 11h): port, VC payload id, PBN; the reply echoes id and PBN
+            let hl = 1 + usize::from(d[0] >> 4).saturating_sub(1).div_ceil(2) + 2;
+            if d.len() > hl + 4 && d[hl] == 0x11 {
+                let (id, pbn) = (d[hl + 2], u32::from(d[hl + 3]) << 8 | u32::from(d[hl + 4]));
+                self.pbns.push((id, pbn));
+                let h = crate::mst::SbHeader { lct: 1, lcr: 1, rad: vec![], broadcast: false, path: false, smt: true, emt: true, msn: false };
+                let rep = crate::mst::encode(&h, &[0x11, d[hl + 1], id, d[hl + 3], d[hl + 4]], 0);
+                self.mem[0x1400..0x1400 + rep.len()].copy_from_slice(&rep);
+                self.mem[0x2003] |= 0x10;
+            }
+        }
     }
 
     /// The DPRX detected a FEC_DECODE_EN sequence at time `t` (ps): FEC_DECODE_EN_DETECTED is set and the FEC decoding logic starts (DP2 3.5.1.5.5).
@@ -437,6 +479,7 @@ impl Sink {
             }
             done += 1;
         }
+        self.mst_write(req.addr, &req.data[..done]);
         self.writes.push((req.addr, req.data[..done].to_vec()));
         if done == req.data.len() {
             if self.fault == SinkFault::WriteAckData {

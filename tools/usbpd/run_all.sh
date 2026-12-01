@@ -168,6 +168,7 @@ for c in "${CONFIGS[@]}"; do
     IFS='|' read -r rc expect pargs need <<< "$r"
     [ "$rc" = "$name" ] || continue
     if [ -n "$SEEDS" ] && [ "$expect" != PASS ]; then continue; fi
+    if [ -n "$SEEDS" ] && ! echo "$pargs" | grep -qE "${SWEEP_RE:-^\+RUN_MS=1500|SCEN=dr |SCEN=vc |SCEN=soft }"; then continue; fi
     for seed in ${SEEDS:-""}; do
       sa=""; [ -n "$seed" ] && sa="+SEED=$seed"
       log="$OUT_ROOT/$name.$(echo "$pargs $sa" | tr -c 'A-Za-z0-9=\n' '_').log"

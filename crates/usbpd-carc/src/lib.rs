@@ -339,7 +339,7 @@ impl UsbpdLp {
         if !self.chk.carriers.is_empty() {
             self.saw_carrier = true;
         }
-        if self.chk.frames.iter().any(|f| f.side == Side::Lp && f.sop == Some(usbpd::bmc::Sop::Sop) && f.payload.first().is_some_and(|b| b & 0x1f == 13 && b >> 7 == 0 && f.payload.get(1).is_some_and(|c| c & 0x80 == 0 && c >> 4 & 7 == 0))) {
+        if self.chk.log.iter().any(|e| e.msg.hdr.is_control() && e.msg.hdr.mtype == usbpd::msg::ctl::SOFT_RESET) {
             self.soft_seen = true;
         }
         let _ = t;

@@ -1071,7 +1071,6 @@ impl Node {
         self.bist_td = false;
         self.contract = None;
         self.epr_mode = false;
-        self.script = self.cfg.script.iter().cloned().collect();
         self.t_ready = None;
         self.hr_started = t_end;
         self.hr_pending_tx = false;

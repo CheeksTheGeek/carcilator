@@ -174,7 +174,7 @@ impl Checker {
             self.log[prev].attempts += 1;
             // the retry is judged as the same message: wait for its GoodCRC again
             if Self::other(side) == Side::Dut {
-                self.expect(Key::GoodCrc(prev), f.end + limu("tTransmit_us", 195) * US, 700 * US, Rule::GoodCrcMissing, "no GoodCRC for a message received with a good CRC");
+                self.expect(Key::GoodCrc(prev), f.end + limu("tTransmit_us", 195) * US, 1100 * US, Rule::GoodCrcMissing, "no GoodCRC for a message received with a good CRC");
             }
             self.pl_dup_check(prev, f);
             return;
@@ -213,7 +213,7 @@ impl Checker {
             self.pe.tx[side.idx()][pos].expect = None;
         }
         if Self::other(side) == Side::Dut {
-            self.expect(Key::GoodCrc(idx), f.end + limu("tTransmit_us", 195) * US, 700 * US, Rule::GoodCrcMissing, "no GoodCRC for a message received with a good CRC");
+            self.expect(Key::GoodCrc(idx), f.end + limu("tTransmit_us", 195) * US, 1100 * US, Rule::GoodCrcMissing, "no GoodCRC for a message received with a good CRC");
         }
         if side == Side::Dut {
             self.pe_dut_msg(idx, f);

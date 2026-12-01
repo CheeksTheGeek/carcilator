@@ -89,6 +89,11 @@ impl Memory {
         // a write re-encodes the codeword: stored faults of the old content are gone
         self.faults.remove(&a);
     }
+    /// Drop everything stored in one row of a bank (a repaired row is replaced by an empty spare row).
+    pub fn erase_row(&mut self, pc: u32, bank: u32, row: u32) {
+        self.words.retain(|k, _| !(k.0 == pc && k.1 == bank && k.2 == row));
+        self.faults.retain(|k, _| !(k.0 == pc && k.1 == bank && k.2 == row));
+    }
     /// Backdoor: flip stored bit `bit` of codeword `a` (a fault the ECC engine sees on the next read / ECS).
     pub fn inject(&mut self, a: Addr, bit: usize) {
         assert!(bit < WORD_BITS);

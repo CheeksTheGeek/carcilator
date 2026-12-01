@@ -25,6 +25,7 @@ module tb;
   parameter int HAMMER = 1;
   parameter int QDLY_FS = 0;
   parameter int MAXHC = 400000000;
+  parameter int HIGH = 8;                 // stack height of the build (SIDs of the per-SID registers)
   parameter int PORT = 0;                 // 1: IEEE 1500 port during tINIT3 + column lane repair, 2: + row lane repair (and DWORD0 byte 0 DQ3 repaired in both)
   parameter int HP = 12000000;            // WRCK half period (fs)
 
@@ -129,6 +130,9 @@ module tb;
     assign dpar[i] = dpar_oe[i] ? dpar_o[i] : 1'bz;
   end endgenerate
 
+  logic [63:0] bs_dq = 64'bz;              // EXTEST_RX: the testbench drives the data nets while the device is not driving
+  assign dq = bs_dq;
+
   hbm4_ref_ctrl #(.NTXN(NTXN), .SEED(SEED), .NEG(NEG), .RESET_FS(RESET_FS), .INIT3_FS(INIT3_L), .REF_MODE(REF_MODE), .PD_EVERY(PD_EVERY),
                   .SR_EVERY(SR_EVERY), .CAPAR(CAPAR), .WDBI(WDBI), .RDBI(RDBI), .WPAR(WPAR), .RPAR(RPAR), .MD(MD), .HAMMER(HAMMER),
                   .QDLY_FS(QDLY_FS), .MAXHC(MAXHC)) ctrl (
@@ -184,6 +188,142 @@ module tb;
     n_port = n_port + 1;
     if (!ok) begin n_port_err = n_port_err + 1; $display("HBM4 PORT CHECK FAILED: %0d at %0t (rv %h)", tag, $time, rvv); end
   endtask
+
+  // ---- the remaining instructions (PORT = 3): every expected value below comes from the tables of JESD238B.01 §13.5, not from the model
+  logic [255:0] rw;
+  int n_ext = 0;
+  localparam int N_EXT = 22;
+  localparam int SIDS = (HIGH / 4 < 1) ? 1 : (HIGH / 4 > 4) ? 4 : HIGH / 4;
+  task automatic wdr_xferw(input int len, input logic [255:0] wv, input bit cap, input bit upd, output logic [255:0] rv);
+    logic d, o;
+    rv = '0;
+    if (cap) begin cyc(0, 1, 0, 0, 0, o); rv[0] = o; end
+    for (int k = 1; k <= len; k++) begin cyc(0, 0, 1, 0, wv[k - 1], o); if (cap && k < len) rv[k] = o; end
+    if (upd) cyc(0, 0, 0, 1, 0, d);
+  endtask
+  task automatic xchk(input bit ok, input string what);
+    n_ext = n_ext + 1;
+    if (!ok) begin n_port_err = n_port_err + 1; $display("HBM4 PORT CHECK FAILED: %s at %0t (rw %h)", what, $time, rw); end
+  endtask
+  task automatic xread(input logic [7:0] instr, input int len);
+    wir_load({6'h3f, instr});
+    wdr_xferw(len, 256'h0, 1, 0, rw);
+  endtask
+  task automatic xwrite(input logic [7:0] instr, input int len, input logic [255:0] wv);
+    logic [255:0] d;
+    wir_load({6'h3f, instr});
+    wdr_xferw(len, wv, 0, 1, d);
+  endtask
+  task automatic port_ext();
+    logic [255:0] w;
+    logic [255:0] hs_exp;
+    int c0, c1, c2;
+    // CHANNEL_TEMPERATURE (Table 126): 25 C = 8'h41 + VALID for every supported SID, unsupported SIDs zero
+    xread(8'h15, 36);
+    xchk(rw[0] == 1 && rw[8:1] == 8'h41 && (SIDS < 2 || (rw[9] == 1 && rw[17:10] == 8'h41)) && (SIDS >= 3 || rw[35:19] == 0), "CHANNEL_TEMPERATURE");
+    // WOSC_COUNT / WOSC_RUN (Tables 127 / 128): count 0 and invalid after reset; starting it makes the count valid and growing; stopping freezes it
+    xread(8'h17, 25);
+    xchk(rw[24:0] == 0, "WOSC_COUNT reset value");
+    xwrite(8'h16, 1, 256'd1);
+    #5000000000;
+    xread(8'h17, 25);
+    c0 = rw[24:1];
+    xchk(rw[0] == 1 && c0 >= 4000, "WOSC_COUNT after 5 us");
+    xwrite(8'h16, 1, 256'd0);
+    xread(8'h17, 25); c1 = rw[24:1];
+    xread(8'h17, 25); c2 = rw[24:1];
+    xchk(c1 >= c0 && c1 == c2, "WOSC stopped: frozen");
+    xwrite(8'h16, 1, 256'd1);
+    xread(8'h17, 25);
+    xchk(rw[24:1] < c1, "WOSC restart resets the count");
+    xwrite(8'h16, 1, 256'd0);
+    // HS_REP_CAP (Table 130): every bank of a supported SID reports 11b (2 or more resources, defined here), unsupported SIDs 0
+    xread(8'h19, 256);
+    hs_exp = '0;
+    for (int i = 0; i < 64 * SIDS; i++) hs_exp[i] = 1'b1;
+    xchk(rw == hs_exp, "HS_REP_CAP");
+    // HARD_REPAIR (Table 115): PC1, SID0, bank 2, row 5: the bank reports one resource left (01b); SOFT_REPAIR (Table 114) does not change it
+    xwrite(8'h08, 25, {231'd0, 2'b00, 1'b1, 2'd0, 4'd2, 15'd5, 1'b1});
+    xread(8'h19, 256);
+    xchk(rw[32 + 2*2 +: 2] == 2'b01 && rw[1:0] == 2'b11, "HARD_REPAIR decrements HS_REP_CAP");
+    w = '0; w[0] = 1; w[15:1] = 15'd9; w[19:16] = 4'd3; w[21:20] = 2'd0; w[22] = 1'b0;
+    xwrite(8'h07, 25, w);
+    xread(8'h19, 256);
+    xchk(rw[32 + 2*2 +: 2] == 2'b01 && rw[2*3 +: 2] == 2'b11, "SOFT_REPAIR leaves HS_REP_CAP");
+    // SELF_REP / SELF_REP_RESULTS (Tables 131 / 132)
+    xread(8'h1a, 9);
+    xchk(rw[1:0] == 2'b00, "SR_PROGRESS not running");
+    xwrite(8'h1a, 9, 256'(9'b0_00_00_11_00));
+    xread(8'h1a, 9);
+    xchk(rw[1:0] == 2'b01 && rw[3:2] == 2'b11, "self-test in progress");
+    xwrite(8'h1a, 9, 256'd0);
+    xread(8'h1a, 9);
+    xchk(rw[1:0] == 2'b00, "cancel");
+    xread(8'h1b, 8);
+    xchk(rw[7:0] == 0, "SELF_REP_RESULTS");
+    // MBIST (Table 113): vendor register; the START write completes the (instantaneous, defined here) test
+    xwrite(8'h06, 32, 256'd1);
+    xread(8'h06, 32);
+    xchk(rw[2:0] == 3'b010, "MBIST done");
+    // ECS_ERROR_LOG (Table 129): nothing logged during tINIT3
+    xread(8'h18, 216);
+    xchk(rw[215:0] == 0, "ECS_ERROR_LOG empty");
+    // EXTEST_RX (Table 110): the nets DQ0 and DQ9 high, DQ1 and DQ8 low are captured at bits 1, 14, 2, 13; every functional pin is High-Z
+    bs_dq = 64'h0;
+    bs_dq[0] = 1'b1;
+    bs_dq[9] = 1'b1;
+    wir_load({6'h3f, 8'h01});
+    #1000000;
+    xchk(aerr === 1'bx && derr === 2'bxx && cattrip === 1'bx && rdqs_t === 2'bxx, "EXTEST_RX: output-only pins not driven");
+    wdr_xferw(120, 256'h0, 1, 0, rw);
+    xchk(rw[1] == 1 && rw[14] == 1 && rw[2] == 0 && rw[13] == 0 && rw[4] == 0, "EXTEST_RX capture of DQ0 / DQ9");
+    bs_dq = 64'bz;
+    // EXTEST_TX: the shift stage drives the pins at once (no update stage): DQ0 = bit 1, DQ9 = bit 14, DBI0 = bit 11, AERR = bit 71
+    wir_load({6'h3f, 8'h02});
+    w = '0; w[1] = 1; w[14] = 1; w[11] = 1; w[71] = 1;
+    wdr_xferw(120, w, 0, 0, rw);
+    #1000000;
+    xchk(dq[0] === 1'b1 && dq[1] === 1'b0 && dq[9] === 1'b1 && dbi[0] === 1'b1 && dbi[1] === 1'b0, "EXTEST_TX drives DQ0 / DQ9 / DBI0");
+    xchk(aerr === 1'b1, "EXTEST_TX drives AERR");
+    // CHANNEL_ID (Table 96 equivalent): ENABLE = 1 drives every TX IO high
+    wir_load({6'h3f, 8'h00});
+    #1000000;
+    xchk(dq === 64'bz, "BYPASS releases the EXTEST_TX pins");
+    xwrite(8'h0b, 1, 256'd1);
+    #1000000;
+    xchk(dq === {64{1'b1}} && dbi === 8'hff, "CHANNEL_ID drives every TX IO high");
+    wir_load({6'h3f, 8'h00});
+    #1000000;
+    xchk(dq === 64'bz, "CHANNEL_ID off");
+    // WSO of an instruction not implemented: BYPASS (§13.2.3)
+    wir_load({6'h3f, 8'h3f});
+    wdr_xferw(1, 256'h1, 0, 0, rw);
+    xchk(1, "unimplemented instruction accepted");
+    wir_load({6'h3f, 8'h00});
+  endtask
+
+  // CHANNEL_DISABLE (PORT = 4, Table 125): only before the CK clock starts and only after BYPASS / DEVICE_ID; NEG 208 loads TEMPERATURE first (WSP(protocol))
+  task automatic port_disable();
+    logic [255:0] d;
+    if (negp == 208) begin wir_load({6'h3f, 8'h0f}); wdr_xferw(9, 256'h0, 1, 0, rw); end
+    xread(8'h0e, 182);
+    xchk(rw[181:0] != 0, "DEVICE_ID before the disable");
+    xwrite(8'h14, 1, 256'd1);
+    #1000000;
+    xread(8'h0e, 182);
+    xchk(rw[181:0] == 0, "a disabled channel's WSO drives low");
+    xchk(dq === 64'bz, "the disabled channel's outputs are idle");
+    // EXTEST_TX has no effect on a disabled channel
+    wir_load({6'h3f, 8'h02});
+    d = '1;
+    wdr_xferw(120, d, 0, 0, rw);
+    #1000000;
+    xchk(dq === 64'bz, "EXTEST_TX is ignored by a disabled channel");
+    if (n_port_err == 0) $display("HBM4: PASS (%0d disable checks)", n_ext);
+    else $display("HBM4: FAIL (%0d port errors)", n_port_err);
+    #100000;
+    $finish;
+  endtask
   localparam logic [39:0] REP_NONE = 40'hffffffffff;
   // DWORD0 byte 0 = 4 (DQ3 broken); PORT 1: AWORD_CA = 3 (C3); PORT 2: AWORD_RA = 2 (R2); everything else F (Table 136: DWORD1 [39:24], RA [23:20], CA [19:16], DWORD0 [15:0])
   localparam logic [39:0] REP_SET = (PORT == 2) ? {16'hffff, 4'h2, 4'hf, 12'hfff, 4'h4} : {16'hffff, 4'hf, 4'h3, 12'hfff, 4'h4};
@@ -200,6 +340,7 @@ module tb;
       if (negp == 201) begin wcycle(1, 0, 0, 0, 0, 9500000, 11000000, d); wcycle(1, 0, 0, 0, 0, 9500000, 8500000, d); n_negp = 1; end   // rise-to-rise 19 ns (tCKTP 20 ns)
       if (negp == 202) begin wcycle(1, 0, 0, 0, 0, 8000000, 11000000, d); n_negp = 1; end       // WRCK high 8 ns (tCKTPH 9 ns), period 20 ns
       if (negp == 203) begin wcycle(1, 0, 0, 0, 0, 12000000, 7000000, d); n_negp = 1; end       // WRCK low 8 ns (tCKTPL 9 ns)
+      if (PORT == 4) port_disable();
       wir_load({6'h3f, 8'h0f});
       if (negp == 207) begin cyc(0, 1, 1, 0, 0, d); n_negp = 1; end                             // CaptureWR and ShiftWR together
       wdr_xfer(9, 0, 1, 0, rvv);
@@ -226,13 +367,14 @@ module tb;
       pchk(rvv[39:0] == REP_SET, 5);
       #1100000000;
       wir_load({6'h3f, 8'h00});
+      if (PORT == 3) port_ext();
     end
   end
 
   initial begin
     @(posedge done);
     #(1000000);
-    if (n_mism == 0 && n_checks > 0 && n_port_err == 0 && (PORT == 0 || n_port == 5))
+    if (n_mism == 0 && n_checks > 0 && n_port_err == 0 && (PORT == 0 || (n_port == 5 && (PORT != 3 || n_ext == N_EXT))))
       $display("HBM4: PASS (%0d port checks, %0d reads checked, %0d beats, %0d writes, %0d refreshes, %0d RFM, %0d power-downs, %0d self refreshes, neg-applied %0d)",
                n_port, n_reads, n_checks, n_writes, n_refs, n_rfm, n_pd, n_sr, n_neg + n_negp);
     else

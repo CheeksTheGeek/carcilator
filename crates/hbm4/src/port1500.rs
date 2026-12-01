@@ -18,12 +18,26 @@ use crate::rules::Rule;
 
 pub mod op {
     pub const BYPASS: u8 = 0x00;
+    pub const EXTEST_RX: u8 = 0x01;
+    pub const EXTEST_TX: u8 = 0x02;
     pub const HBM_RESET: u8 = 0x05;
+    pub const MBIST: u8 = 0x06;
+    pub const SOFT_REPAIR: u8 = 0x07;
+    pub const HARD_REPAIR: u8 = 0x08;
+    pub const CHANNEL_ID: u8 = 0x0b;
     pub const DEVICE_ID: u8 = 0x0e;
     pub const TEMPERATURE: u8 = 0x0f;
     pub const MODE_REGISTER_DUMP_SET: u8 = 0x10;
     pub const SOFT_LANE_REPAIR: u8 = 0x12;
     pub const HARD_LANE_REPAIR: u8 = 0x13;
+    pub const CHANNEL_DISABLE: u8 = 0x14;
+    pub const CHANNEL_TEMPERATURE: u8 = 0x15;
+    pub const WOSC_RUN: u8 = 0x16;
+    pub const WOSC_COUNT: u8 = 0x17;
+    pub const ECS_ERROR_LOG: u8 = 0x18;
+    pub const HS_REP_CAP: u8 = 0x19;
+    pub const SELF_REP: u8 = 0x1a;
+    pub const SELF_REP_RESULTS: u8 = 0x1b;
 }
 
 /// Limits in femtoseconds (the time base of this model).
@@ -56,12 +70,32 @@ impl Wsp {
     }
     pub fn instruction(&self) -> u8 {
         match (self.wir & 0xff) as u8 {
-            o @ (op::BYPASS | op::HBM_RESET | op::DEVICE_ID | op::TEMPERATURE | op::MODE_REGISTER_DUMP_SET | op::SOFT_LANE_REPAIR | op::HARD_LANE_REPAIR) => o,
+            o @ (op::BYPASS
+            | op::EXTEST_RX
+            | op::EXTEST_TX
+            | op::HBM_RESET
+            | op::MBIST
+            | op::SOFT_REPAIR
+            | op::HARD_REPAIR
+            | op::CHANNEL_ID
+            | op::DEVICE_ID
+            | op::TEMPERATURE
+            | op::MODE_REGISTER_DUMP_SET
+            | op::SOFT_LANE_REPAIR
+            | op::HARD_LANE_REPAIR
+            | op::CHANNEL_DISABLE
+            | op::CHANNEL_TEMPERATURE
+            | op::WOSC_RUN
+            | op::WOSC_COUNT
+            | op::ECS_ERROR_LOG
+            | op::HS_REP_CAP
+            | op::SELF_REP
+            | op::SELF_REP_RESULTS) => o,
             _ => op::BYPASS,
         }
     }
     fn global(i: u8) -> bool {
-        matches!(i, op::BYPASS | op::HBM_RESET | op::TEMPERATURE)
+        matches!(i, op::BYPASS | op::HBM_RESET | op::TEMPERATURE | op::WOSC_RUN | op::WOSC_COUNT)
     }
     /// Table 118 / 119: 00h-1Fh channel 0-31, 3Fh and 3Eh all channels; the group codes 38h-3Dh select vendor-specific groups (every channel answers, defined here).
     pub fn selected(&self) -> bool {
@@ -76,6 +110,15 @@ impl Wsp {
             op::SOFT_LANE_REPAIR | op::HARD_LANE_REPAIR => {
                 if self.channel == 1 || self.channel == 17 { 45 } else { 40 }
             }
+            op::EXTEST_RX | op::EXTEST_TX => crate::bscan::WBR_LEN,
+            op::MBIST => crate::testregs::MBIST_LEN,
+            op::SOFT_REPAIR | op::HARD_REPAIR => 25,
+            op::CHANNEL_TEMPERATURE => 36,
+            op::WOSC_COUNT => 25,
+            op::ECS_ERROR_LOG => 216,
+            op::HS_REP_CAP => 256,
+            op::SELF_REP => 9,
+            op::SELF_REP_RESULTS => 8,
             _ => 1,
         }
     }
@@ -114,6 +157,14 @@ impl Device {
             if !w {
                 self.wsp.wrst_fall = Some(now);
                 self.wsp.reset();
+                self.tr.bscan_tx = false;
+                self.tr.bscan_rx = false;
+                self.tr.chan_id = false;
+                self.tr.other_instr = false;
+                // a disabled channel is enabled again by RESET_n AND WRST_n LOW (§13.5.16)
+                if p.reset_n.level() == Some(false) {
+                    self.disabled = false;
+                }
             } else {
                 if let Some(f) = self.wsp.wrst_fall {
                     let width = now - f;
@@ -177,7 +228,7 @@ impl Device {
             return;
         }
         if cap {
-            self.wdr_capture();
+            self.wdr_capture(p);
         }
         if shift && !self.wsp.wdr.is_empty() {
             self.wsp.wdr.remove(0);
@@ -216,11 +267,25 @@ impl Device {
         self.wsp.wir = self.wsp.wir_s;
         let n = self.wsp.wdr_len(self.wsp.instruction());
         self.wsp.wdr = vec![false; n];
+        let i = self.wsp.instruction();
+        let sel = self.wsp.selected();
+        if !matches!(i, op::BYPASS | op::DEVICE_ID | op::CHANNEL_DISABLE) && sel {
+            self.tr.other_instr = true;
+        }
+        self.tr.bscan_rx = i == op::EXTEST_RX && sel && !self.disabled;
+        self.tr.bscan_tx = i == op::EXTEST_TX && sel && !self.disabled;
+        if i != op::CHANNEL_ID {
+            self.tr.chan_id = false;
+        }
     }
 
-    fn wdr_capture(&mut self) {
+    fn wdr_capture(&mut self, p: &PinsIn) {
         let i = self.wsp.instruction();
         let n = self.wsp.wdr_len(i);
+        if let Some(b) = self.capture_ext(i, p) {
+            self.wsp.wdr = b;
+            return;
+        }
         self.wsp.wdr = match i {
             op::DEVICE_ID => self.device_id_bits(),
             op::TEMPERATURE => bits_of(self.temperature_c.clamp(0, 511) as u128, n),
@@ -253,6 +318,7 @@ impl Device {
                 self.lane_hard = LaneRepair::from_wdr(v as u64);
                 self.hard_wso_field = if self.wsp.wdr.len() > 40 { (v >> 40 & 0x1f) as u8 } else { 0x1f };
             }
+            op::MBIST | op::SOFT_REPAIR | op::HARD_REPAIR | op::CHANNEL_ID | op::CHANNEL_DISABLE | op::WOSC_RUN | op::SELF_REP => self.update_ext(i),
             op::MODE_REGISTER_DUMP_SET => {
                 for k in 0..self.mr.raw.len() {
                     let mut m = 0u8;

@@ -60,6 +60,11 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     if build "$d" 24 8 6400 "${COMMON[@]}" -G PORT=1 -G INIT3_US=40; then run_pass "24Gb 8-High 6400 Mbps IEEE 1500 port + column lane repair C3 + DQ3" "$d"; else echo "port: BUILD FAILED"; fail=1; fi
     d=$S/port_row_6400
     if build "$d" 24 8 6400 "${COMMON[@]}" -G PORT=2 -G INIT3_US=40; then run_pass "24Gb 8-High 6400 Mbps IEEE 1500 port + row lane repair R2 + DQ3" "$d"; else echo "port_row: BUILD FAILED"; fail=1; fi
+    # every other IEEE 1500 instruction of 13.5 (PORT=3: boundary scan, CHANNEL_ID, CHANNEL_TEMPERATURE, WOSC, HS_REP_CAP, repairs, SELF_REP, MBIST, ECS_ERROR_LOG against the tables) and CHANNEL_DISABLE (PORT=4)
+    d=$S/port3_6400
+    if build "$d" 24 8 6400 "${COMMON[@]}" -G PORT=3 -G INIT3_US=400; then run_pass "24Gb 8-High 6400 Mbps IEEE 1500: all test instructions" "$d"; else echo "port3: BUILD FAILED"; fail=1; fi
+    d=$S/port4_6400
+    if build "$d" 24 8 6400 "${COMMON[@]}" -G PORT=4 -G INIT3_US=40; then run_pass "24Gb 8-High 6400 Mbps IEEE 1500: CHANNEL_DISABLE" "$d"; else echo "port4: BUILD FAILED"; fail=1; fi
     d=$S/sphbm4_6400
     if build "$d" 24 8 6400 -s "${COMMON[@]}"; then run_pass "SPHBM4 internal channel 6400 Mbps (no DBI / DPAR pins)" "$d"; else echo "sphbm4: BUILD FAILED"; fail=1; fi
   fi
@@ -73,6 +78,8 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
     if build "$d" 24 8 6400 "${COMMON[@]}" -G PORT=1 -G INIT3_US=40; then
       for r in 201:tCKTP 202:tCKTPH 203:tCKTPL 204:tWRSTL 205:tWINIT1 206:tSLREP 207:WSP\(protocol\); do n=${r%%:*}; rule=$(echo "${r##*:}" | tr -d '\\'); run_neg "$d" "$n" "$rule"; done
     else echo "negative port runs: BUILD FAILED"; fail=1; fi
+    d=$S/port4_6400
+    if build "$d" 24 8 6400 "${COMMON[@]}" -G PORT=4 -G INIT3_US=40; then run_neg "$d" 208 "WSP(protocol)"; else echo "negative port4 run: BUILD FAILED"; fail=1; fi
     d=$S/g24_h8_6400
     # the gate must reject an id the controller does not define: no PASS line, an explicit FAIL, never a silent clean run
     timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN=50 +NEG=99 > "$d.neg99.log" 2>&1

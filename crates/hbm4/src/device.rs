@@ -146,6 +146,8 @@ pub struct Device {
     pub(crate) reset_rise_t: Option<u64>,
     pub(crate) powered_once: bool,
     pub(crate) ctl_drv: bool,
+    pub(crate) disabled: bool,
+    pub(crate) tr: crate::testregs::TestRegs,
     pub(crate) rst_ck_static_since: Option<u64>,
     pub(crate) init_pdx_t: Option<u64>,
     pub(crate) init_first_mrs_done: bool,
@@ -253,6 +255,8 @@ impl Device {
             reset_rise_t: None,
             powered_once: false,
             ctl_drv: false,
+            disabled: false,
+            tr: crate::testregs::TestRegs::default(),
             rst_ck_static_since: None,
             init_pdx_t: None,
             init_first_mrs_done: false,
@@ -474,6 +478,16 @@ impl Device {
         self.stats_evals += 1;
         self.watch_wsp(p);
         let wso = self.wsp.wso();
+        if let Some(mut o) = self.bscan_outputs() {
+            o.wso = wso;
+            self.last_in = *p;
+            return o;
+        }
+        if self.disabled {
+            // a disabled channel is in a safe low-power state: every buffer off, the WSO drives low (§13.5.16)
+            self.last_in = *p;
+            return PinsOut::default();
+        }
         let mapped = self.remap.map_in(p);
         let p = &mapped;
         self.handle_reset(p);
@@ -490,7 +504,17 @@ impl Device {
         let o = self.outputs();
         let mut o = self.remap.map_out(&o);
         o.wso = wso;
+        if self.tr.chan_id {
+            o = PinsOut { wso, ..self.chan_id_outputs() };
+        }
         o
+    }
+
+    pub fn set_disabled(&mut self, d: bool) {
+        self.disabled = d;
+    }
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
     }
 
     fn handle_reset(&mut self, p: &PinsIn) {
@@ -529,6 +553,7 @@ impl Device {
         let temp = self.temperature_c;
         let (fall, ctl, powered) = (self.reset_fall_t, self.ctl_drv, self.powered_once);
         let (wsp, hard, hard_wso) = (self.wsp.clone(), self.lane_hard, self.hard_wso_field);
+        let mut tr = std::mem::take(&mut self.tr);
         let (viol, det, fatal) = (std::mem::take(&mut self.viol), std::mem::take(&mut self.det), self.fatal.take());
         let now = self.now;
         let hc = self.hc;
@@ -537,6 +562,9 @@ impl Device {
         self.mem = mem;
         // the port is not reset by RESET_n; RESET_n low copies the hard lane repair register into the shadow register (§13.5.15)
         self.wsp = wsp;
+        // soft repairs revert on a reset (§13.5.5), hard repairs stay; the oscillator, the self repair and the pin takeover stop
+        tr.reset_by_resetn();
+        self.tr = tr;
         self.lane_hard = hard;
         self.hard_wso_field = hard_wso;
         self.remap = crate::remap::Remap::new(hard);

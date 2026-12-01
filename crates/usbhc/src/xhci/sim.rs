@@ -2,7 +2,7 @@
 //! The model and a driver in one process: [`Sim`] is a [`HostIf`] whose BAR is the [`Xhc`] register file, whose memory is a [`Mem`]
 //! the controller reaches by DMA, and whose `wait` polls the controller's engine once per clock.
 
-use super::backend::{Plug, RootHub};
+use super::backend::{Plug, RootHub, UsbBackend};
 use super::model::{ModelFault, Xhc};
 use super::regs::XhciCfg;
 use crate::mem::{Dma, HostIf, Mem};
@@ -71,8 +71,6 @@ impl super::backend::UsbBackend for SharedHub {
         self.0.borrow_mut().clear_toggle(port, ep)
     }
 }
-
-use super::backend::UsbBackend;
 
 impl Sim {
     pub fn new(cfg: XhciCfg, plugs: &[(u8, Plug)]) -> Sim {

@@ -2,6 +2,7 @@
 //! xHCI (eXtensible Host Controller Interface for USB, Revision 2.0): codecs, controller model, driver and checker.
 
 pub mod backend;
+pub mod checker;
 pub mod ctx;
 pub mod driver;
 pub mod model;

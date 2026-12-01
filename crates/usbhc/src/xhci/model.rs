@@ -1007,6 +1007,7 @@ impl Xhc {
                 ep.dcs = t.param & 1 != 0;
                 ep.ctx.tr_deq = ep.deq;
                 ep.ctx.dcs = ep.dcs;
+                ep.ctx.state = st::EP_STOPPED;
                 ep.dirty = true;
                 (cc::SUCCESS, None)
             }
@@ -1362,8 +1363,14 @@ impl Xhc {
             let Some(e) = &sl.eps[usize::from(dci)] else { return };
             (e.ctx.state, e.deq, e.dcs, e.ctx.ep_type, e.ctx.max_packet, sl.port, sl.addr)
         };
-        if st0 != st::EP_RUNNING {
-            // a Stopped / Halted endpoint ignores the doorbell (4.8.3)
+        if st0 == st::EP_STOPPED {
+            // a doorbell moves a Stopped endpoint to Running (4.8.3)
+            let mut s = x.borrow_mut();
+            let e = s.slots[usize::from(slot)].eps[usize::from(dci)].as_mut().unwrap();
+            e.ctx.state = st::EP_RUNNING;
+            e.dirty = true;
+        } else if st0 != st::EP_RUNNING {
+            // a Halted endpoint ignores the doorbell (4.8.3)
             return;
         }
         let mut cur = (deq, dcs);
@@ -1395,6 +1402,17 @@ impl Xhc {
                     e.deq = start.0;
                     e.dcs = start.1;
                     e.pending = true;
+                    break;
+                }
+                TdRes::Errored => {
+                    let mut s = x.borrow_mut();
+                    let e = s.slots[usize::from(slot)].eps[usize::from(dci)].as_mut().unwrap();
+                    e.deq = start.0;
+                    e.dcs = start.1;
+                    e.ctx.state = st::EP_ERROR;
+                    e.dirty = true;
+                    e.pending = false;
+                    s.stats.errors += 1;
                     break;
                 }
                 TdRes::Halted => {
@@ -1481,9 +1499,21 @@ impl Xhc {
         if first.1.typ() != ty::SETUP {
             // a control TD starts with a Setup Stage TRB (4.11.2.2)
             Xhc::xfer_event(x, dma, slot, dci, first.0, &first.1, cc::TRB_ERROR, 0, None).await;
-            return TdRes::Halted;
+            return TdRes::Errored;
         }
         let setup = first.1.param.to_le_bytes();
+        if setup[0] == 0 && setup[1] == 5 {
+            // the xHC never forwards SET_ADDRESS from the default control ring (4.6.5, Note): TRB Error
+            Xhc::xfer_event(x, dma, slot, dci, first.0, &first.1, cc::TRB_ERROR, 0, None).await;
+            // consume the rest of the TD so the ring stays consistent
+            loop {
+                let Some((_, t)) = Xhc::fetch(dma, cur).await else { break };
+                if t.typ() == ty::STATUS {
+                    break;
+                }
+            }
+            return TdRes::Errored;
+        }
         let mut data: Vec<(u64, Trb)> = Vec::new();
         let mut others: Vec<(u64, Trb)> = vec![first];
         let status;
@@ -1502,7 +1532,7 @@ impl Xhc {
                 }
                 _ => {
                     Xhc::xfer_event(x, dma, slot, dci, a, &t, cc::TRB_ERROR, 0, None).await;
-                    return TdRes::Halted;
+                    return TdRes::Errored;
                 }
             }
         }
@@ -1578,7 +1608,7 @@ impl Xhc {
         let bad = trbs.iter().find(|(_, t)| !matches!(t.typ(), ty::NORMAL | ty::ISOCH | ty::EVENT_DATA));
         if let Some(&(a, tt)) = bad {
             Xhc::xfer_event(x, dma, slot, dci, a, &tt, cc::TRB_ERROR, 0, None).await;
-            return TdRes::Halted;
+            return TdRes::Errored;
         }
         let bufs: Vec<(u64, Trb)> = trbs.iter().copied().filter(|(_, t)| t.typ() != ty::EVENT_DATA).collect();
         let total: usize = bufs.iter().map(|(_, t)| t.len() as usize).sum();
@@ -1665,6 +1695,8 @@ enum TdRes {
     Done,
     Pending,
     Halted,
+    /// A TRB Error: the endpoint goes to the Error state (4.8.3)
+    Errored,
 }
 
 impl Intr {

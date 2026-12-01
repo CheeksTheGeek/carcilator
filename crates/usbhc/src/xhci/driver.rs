@@ -89,6 +89,8 @@ pub enum DrvFault {
     ConfigBeforeAddress,
     /// XHCI-C13: CRCR written while the command ring is running.
     CrcrWhileRunning,
+    /// XHCI-T9: SET_ADDRESS queued on the Default Control Endpoint ring.
+    SetAddressOnRing,
     /// XHCI-P1: PORTSC written with a change bit set that was not read as set.
     PortscClearsUnseen,
     /// XHCI-P2: Address Device before the root port is enabled.
@@ -210,6 +212,27 @@ pub struct XhciDriver<H: HostIf> {
 const CMD_RING_TRBS: usize = 64;
 const XFER_RING_TRBS: usize = 64;
 const EV_RING_TRBS: usize = 256;
+
+/// The endpoints of alternate setting `alt` of the first interface in a configuration descriptor, as `(address, USB transfer type,
+/// max packet size, interval)`. Setting 1 lists only the endpoints it adds to setting 0 (the isochronous ones).
+pub fn alt_endpoints(cfg: &[u8], alt: u8) -> Vec<(u8, u8, u16, u8)> {
+    let mut out = Vec::new();
+    let mut cur_alt = 0u8;
+    let mut i = 0;
+    while i + 2 <= cfg.len() {
+        let (l, t) = (usize::from(cfg[i]), cfg[i + 1]);
+        if l < 2 || i + l > cfg.len() {
+            break;
+        }
+        if t == 4 && l >= 9 {
+            cur_alt = cfg[i + 3];
+        } else if t == 5 && l >= 7 && cur_alt == alt {
+            out.push((cfg[i + 2], cfg[i + 3] & 3, u16::from_le_bytes([cfg[i + 4], cfg[i + 5]]) & 0x7ff, cfg[i + 6]));
+        }
+        i += l;
+    }
+    out
+}
 
 fn align_up(v: u64, a: u64) -> u64 {
     v.div_ceil(a) * a
@@ -537,7 +560,7 @@ impl<H: HostIf> XhciDriver<H> {
 
     /// Run one command and wait for its completion event.
     pub async fn command(&mut self, mut t: Trb) -> Res<CmdDone> {
-        if t.is_command() && self.fire(DrvFault::SlotIdZero) && matches!(t.typ(), ty::DISABLE_SLOT) {
+        if t.typ() == ty::DISABLE_SLOT && self.fire(DrvFault::SlotIdZero) {
             t.control &= 0x00ff_ffff;
         }
         let addr;
@@ -727,6 +750,8 @@ impl<H: HostIf> XhciDriver<H> {
             mps0: e0.max_packet,
         });
         self.slots[usize::from(slot)].as_mut().unwrap().eps[1] = Some(EpInfo { ring, mps: e0.max_packet, ep_type: ept::CONTROL, interval: 0, addr: 0 });
+        // a driver reads the Output Device Context back to see the state the xHC put the slot in
+        self.read_dev_ctx(slot).await;
         Ok(())
     }
 
@@ -805,10 +830,8 @@ impl<H: HostIf> XhciDriver<H> {
             let mut ic2 = InputCtx::new(self.g);
             let mut c2 = InputCtl { add: 1, ..Default::default() };
             for (dc, ri) in &rings {
-                let is_in = ri.addr & 0x80 != 0;
-                let et = if is_in { ept::BULK_IN } else { ept::BULK_OUT };
                 let mut e = ic.ep(*dc);
-                e.ep_type = if ri.ep_type == ept::INT_IN { ept::INT_IN } else { et };
+                e.ep_type = ri.ep_type;
                 e.max_packet = ri.mps;
                 ic2.set_ep(*dc, e);
                 c2.add |= 1 << dc;
@@ -825,6 +848,7 @@ impl<H: HostIf> XhciDriver<H> {
         for (dc, ri) in rings {
             si.eps[usize::from(dc)] = Some(ri);
         }
+        self.read_dev_ctx(slot).await;
         Ok(())
     }
 
@@ -853,6 +877,14 @@ impl<H: HostIf> XhciDriver<H> {
         let sc = self.reset_port(port).await?;
         let sp = Self::port_speed(sc);
         let slot = self.enable_slot().await?;
+        if self.fire(DrvFault::ConfigBeforeAddress) {
+            // Configure Endpoint before the slot is addressed: the xHC answers Context State Error
+            let in_ctx = self.alloc(self.g.input_size(), 64);
+            let mut ic = InputCtx::new(self.g);
+            ic.set_ctl(InputCtl { add: 1, ..Default::default() });
+            self.h.mwrite(in_ctx, &ic.bytes);
+            let _ = self.command(Trb::configure_ep(in_ctx, slot, false)).await?;
+        }
         self.address_device(slot, port, sp).await?;
         // the first 8 bytes of the device descriptor give bMaxPacketSize0 (4.3.5)
         let d8 = self.control_in(slot, [0x80, 6, 0, 1, 0, 0, 8, 0], 8).await?;
@@ -867,8 +899,7 @@ impl<H: HostIf> XhciDriver<H> {
         let c9 = self.control_in(slot, [0x80, 6, 0, 2, 0, 0, 9, 0], 9).await?;
         let total = usize::from(u16::from_le_bytes([c9[2], c9[3]]));
         let cfg = self.control_in(slot, [0x80, 6, 0, 2, 0, 0, total as u8, (total >> 8) as u8], total).await?;
-        let eps = usb::desc::parse_endpoints(&cfg).ok_or("bad configuration descriptor")?;
-        let list: Vec<(u8, u8, u16, u8)> = eps.iter().map(|e| (e.address, e.ty.bits(), e.max_packet, e.interval)).collect();
+        let list = alt_endpoints(&cfg, 0);
         self.configure_endpoints(slot, &list).await?;
         self.control_nodata(slot, [0x00, 9, 1, 0, 0, 0, 0, 0]).await?;
         Ok((slot, dev, cfg))
@@ -928,7 +959,12 @@ impl<H: HostIf> XhciDriver<H> {
         for _ in 0..8000 {
             self.poll_events().await?;
             if let Some(i) = self.xfer_events.iter().position(|e| e.slot == slot && e.ep_id == d && (e.ptr == addr || extra.contains(&e.ptr) || e.code != cc::SUCCESS && e.code != cc::SHORT_PACKET)) {
-                return Ok(self.xfer_events.remove(i).unwrap());
+                let ev = self.xfer_events.remove(i).unwrap();
+                if matches!(ev.code, cc::STALL | cc::USB_TRANSACTION | cc::BABBLE) {
+                    // the endpoint is Halted: look at its Endpoint Context (4.10.2.1)
+                    self.read_dev_ctx(slot).await;
+                }
+                return Ok(ev);
             }
             self.h.wait(self.poll_clocks).await;
         }
@@ -940,7 +976,7 @@ impl<H: HostIf> XhciDriver<H> {
         let mut v = Vec::new();
         let mut a = buf;
         let mut left = len;
-        let cross = self.fire(DrvFault::Buf64kCross);
+        let cross = self.fault == DrvFault::Buf64kCross && !self.fault_done && (buf & 0xffff) + len as u64 > 0x1_0000 && self.fire(DrvFault::Buf64kCross);
         while left > 0 {
             let to_boundary = if cross { left } else { (0x1_0000 - (a & 0xffff)) as usize };
             let n = left.min(to_boundary).min(0x1_0000);
@@ -1068,7 +1104,7 @@ impl<H: HostIf> XhciDriver<H> {
         for (i, (a, l)) in parts.iter().enumerate() {
             let last = i + 1 == n;
             let mut l = *l;
-            if self.fire(DrvFault::TrbLenTooBig) {
+            if ep_addr & 0x80 != 0 && self.fire(DrvFault::TrbLenTooBig) {
                 l = 0x1_0001;
             }
             let t = Trb::normal(*a, l, sizes[i], last && ioc_last, !last, false).with_flag(2, ep_addr & 0x80 != 0);
@@ -1162,8 +1198,61 @@ impl<H: HostIf> XhciDriver<H> {
         Ok(())
     }
 
+    /// Issue the commands and requests a faulty driver would (`ResetEpNotHalted`, `SetTrDeqRunning`, `SetAddressOnRing`) against a
+    /// running endpoint of `slot`; a correct driver does nothing here.
+    pub async fn misuse(&mut self, slot: u8, d: u8) -> Res<()> {
+        if self.fire(DrvFault::ResetEpNotHalted) {
+            let r = self.reset_endpoint(slot, d).await?;
+            if r.code != cc::CONTEXT_STATE {
+                return Err(format!("Reset Endpoint on a running endpoint completed with {}", cc::name(r.code)));
+            }
+        }
+        if self.fire(DrvFault::SetTrDeqRunning) {
+            let r = self.set_tr_dequeue(slot, d).await?;
+            if r.code != cc::CONTEXT_STATE {
+                return Err(format!("Set TR Dequeue Pointer on a running endpoint completed with {}", cc::name(r.code)));
+            }
+        }
+        if self.fire(DrvFault::SetAddressOnRing) {
+            let r = self.control(slot, [0x00, 5, 9, 0, 0, 0, 0, 0], None, &[]).await?;
+            if r.code != cc::TRB_ERROR {
+                return Err(format!("SET_ADDRESS on the control ring completed with {}", cc::name(r.code)));
+            }
+            // a TRB Error leaves the endpoint in the Error state: Set TR Dequeue Pointer moves it to Stopped (4.8.3)
+            let r = self.set_tr_dequeue(slot, 1).await?;
+            if r.code != cc::SUCCESS {
+                return Err(format!("Set TR Dequeue Pointer after a TRB Error: {}", cc::name(r.code)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Drop endpoints (Configure Endpoint with Drop Context flags, 4.6.6).
+    pub async fn drop_endpoints(&mut self, slot: u8, dcis: &[u8]) -> Res<()> {
+        let s = self.slot(slot).clone();
+        let mut ic = InputCtx::new(self.g);
+        let mut ctl = InputCtl::default();
+        for &d in dcis {
+            ctl.drop |= 1 << d;
+        }
+        ic.set_ctl(ctl);
+        self.h.mwrite(s.in_ctx, &ic.bytes);
+        self.ok_cmd(Trb::configure_ep(s.in_ctx, slot, false)).await?;
+        let si = self.slots[usize::from(slot)].as_mut().unwrap();
+        for &d in dcis {
+            si.eps[usize::from(d)] = None;
+        }
+        self.read_dev_ctx(slot).await;
+        Ok(())
+    }
+
     pub async fn disable_slot(&mut self, slot: u8) -> Res<()> {
-        self.ok_cmd(Trb::cmd_slot(ty::DISABLE_SLOT, slot)).await?;
+        let d = self.command(Trb::cmd_slot(ty::DISABLE_SLOT, slot)).await?;
+        if d.code != cc::SUCCESS && self.fault == DrvFault::SlotIdZero {
+            self.ok_cmd(Trb::cmd_slot(ty::DISABLE_SLOT, slot)).await?;
+        } else if d.code != cc::SUCCESS {
+            return Err(format!("Disable Slot completed with {}", cc::name(d.code)));
+        }
         self.slots[usize::from(slot)] = None;
         Ok(())
     }

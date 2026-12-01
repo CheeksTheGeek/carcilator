@@ -596,6 +596,13 @@ impl<B: Bus> Host<B> {
         Ok(())
     }
 
+    /// Reset the host's data toggle of endpoint address `ep` (bit 7 = IN) to DATA0 without any bus traffic (a host controller does
+    /// this on its own on a Reset Endpoint command; added for the usbhc models).
+    pub fn clear_toggle(&mut self, ep: u8) {
+        self.tog.remove(&(ep & 0xF, ep & 0x80 != 0));
+        self.tog.remove(&((ep & 0xF) | 0x40, false));
+    }
+
     /// GET_STATUS of an endpoint (bit 0 = halted).
     pub async fn endpoint_status(&mut self, ep: u8) -> Result<u16, XferError> {
         let d = self.control(Setup::new(0x82, 0, 0, u16::from(ep), 2), &[]).await?;

@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "usbhc"
+description = "Simulator-independent USB host controller models: xHCI / EHCI / OHCI / UHCI register and data-structure codecs, driver programs, behavioural controllers and driver-visible rule checkers"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+usb = { path = "../usb" }
+usb3 = { path = "../usb3" }
+
+[features]
+# `lim("name", v)` hooks of the checkers can be shifted by the USBHC_MUTATE environment variable (tools/usbhc/mutate.sh)
+mutation = []

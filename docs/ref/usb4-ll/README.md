@@ -30,7 +30,7 @@ Per lane and direction the pins are (a `TX` lane of one port is the `RX` lane of
 
 | pin | width | meaning |
 |---|---|---|
-| `k` | 3 | unit kind: 0 electrical idle (EI), 1 LFPS (one level sample per unit, `d[0]` = level), 2 `BLK` Gen 2/3 non-FEC block (`s` = sync bits, `d` = payload, bit 0 = first bit on the wire), 3 `FEC` a 64-bit chunk of a Gen 2/3 RS-FEC block (`d[63:0]`; the last chunk of a block has `s = 1` and carries 16 bits in `d[15:0]`), 4 `SET` a Gen 4 Set (`d[55:0]` = 28 trits, 2 bits each, `00` 0t, `01` 1t, `10` 2t, `11` illegal; trit 27 (first on the wire) in bits 55:54), 5 `RAW` a pattern unit (Gen 2/3: 128 raw bits; Gen 4: a Set of raw trits) used by the compliance patterns |
+| `k` | 3 | unit kind: 0 electrical idle (EI), 1 LFPS (one level sample per unit, `d[0]` = level), 2 `BLK` Gen 2/3 non-FEC block (`s` = sync bits, `d` = payload, bit 0 = first bit on the wire), 3 `FEC` a 64-bit chunk of a Gen 2/3 RS-FEC block (`d[63:0]`; the last chunk of a block has `s = 1` and carries 48 bits in `d[47:0]`: 198 bytes = 24 x 64 + 48 bits), 4 `SET` a Gen 4 Set (`d[55:0]` = 28 trits, 2 bits each, `00` 0t, `01` 1t, `10` 2t, `11` illegal; trit 27 (first on the wire) in bits 55:54), 5 `RAW` a pattern unit (Gen 2/3: 128 raw bits; Gen 4: a Set of raw trits) used by the compliance patterns |
 | `s` | 4 | sync bits (BLK) / `last` flag (FEC) |
 | `d` | 128 | payload |
 | `f` | 1 | first unit of an RS-FEC block (FEC) / first Set of an RS-FEC block (SET) |

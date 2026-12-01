@@ -1,0 +1,1464 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! A USB4 Port: Lane Initialization (USB4 4.1.2), the Lane Adapter state machine (4.2.1) for Gen 2 / Gen 3 and Gen 4, Lane Bonding, CL0s / CL1 / CL2,
+//! asymmetric transitions, Gen 4 Link Recovery and compliance. It is the reference link partner of the Rust tests and the model behind the Carcilator foreign
+//! module; the SystemVerilog partner in `rtl/usb4_ll_ref` implements the clean-path subset.
+//!
+//! Time contract (as `periph`): `step(t_ps, rx_pins) -> tx_pins` is called once per `lclk` and the result depends on the pins and on `t`.
+
+use crate::enc23::{Os, Ts};
+use crate::gen4::{self, Ctl, TsKind};
+use crate::lane::*;
+use crate::line::*;
+use crate::sb::{self, lc, EltKind, LtKind, SbRegs, Txn};
+use crate::sbp::{SbEv, SbPort};
+use crate::t::*;
+use std::collections::VecDeque;
+
+/// Fault injection used by the negative tests and the fault runs (`+FAULT=n` of the testbench); each fault is local to one behaviour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Faults {
+    /// 0 none; see `Fault` constants.
+    pub id: u32,
+}
+
+/// Fault ids (shared by the Rust port and the SystemVerilog partner). Their rule is in docs/ref/usb4-ll/rules.md.
+pub mod fault {
+    pub const NONE: u32 = 0;
+}
+
+#[derive(Clone, Debug)]
+pub struct Cfg {
+    pub dfp: bool,
+    pub vendor: u16,
+    pub product: u16,
+    pub lanes: usize,
+    pub gen3: bool,
+    pub gen4: bool,
+    pub bonding: bool,
+    pub rsfec2: bool,
+    pub rsfec3: bool,
+    pub asym3tx: bool,
+    pub asym3rx: bool,
+    pub req_asym_tx: bool,
+    pub req_asym_rx: bool,
+    pub cable_gen3: bool,
+    pub cable_gen4: bool,
+    pub cable_asym: bool,
+    /// Divisor of every timer of 1 ms and above (defined here: the specification values are `1`; the checker uses the same value).
+    pub tscale: u64,
+    /// Interval of the Broadcast RT Transactions in Phase 4 (1 ms .. 5 ms before scaling).
+    pub t_lane_params: u64,
+    pub ll: LlConfig,
+    pub retimers: u8,
+    pub fault: u32,
+}
+
+impl Default for Cfg {
+    fn default() -> Cfg {
+        Cfg {
+            dfp: true,
+            vendor: 0x8086,
+            product: 0x1,
+            lanes: 2,
+            gen3: true,
+            gen4: false,
+            bonding: true,
+            rsfec2: true,
+            rsfec3: true,
+            asym3tx: false,
+            asym3rx: false,
+            req_asym_tx: false,
+            req_asym_rx: false,
+            cable_gen3: true,
+            cable_gen4: false,
+            cable_asym: false,
+            tscale: 1,
+            t_lane_params: 2 * MS,
+            ll: LlConfig::default(),
+            retimers: 0,
+            fault: 0,
+        }
+    }
+}
+
+impl Cfg {
+    /// A timer of the specification scaled by `tscale` (only timers of 1 ms and above are scaled).
+    pub fn scaled(&self, ps: u64) -> u64 {
+        if ps >= MS { ps / self.tscale.max(1) } else { ps }
+    }
+
+    pub fn link_cfg(&self) -> u32 {
+        let mut v = lc::SB_SUPPORT;
+        for l in 0..2 {
+            if l < self.lanes && !self.ll.lane_disable[l] && (l == 0 || !self.ll.lane_disable[0]) {
+                v |= if l == 0 { lc::EN_REQ_L0 } else { lc::EN_REQ_L1 };
+            }
+        }
+        if self.bonding {
+            v |= lc::BONDING;
+        }
+        if self.gen3 {
+            v |= lc::GEN3;
+        }
+        if self.rsfec2 {
+            v |= lc::RSFEC_G2;
+        }
+        if self.rsfec3 {
+            v |= lc::RSFEC_G3;
+        }
+        if self.gen4 {
+            v |= lc::GEN4;
+        }
+        if self.asym3tx {
+            v |= lc::ASYM3TX;
+        }
+        if self.asym3rx {
+            v |= lc::ASYM3RX;
+        }
+        if self.req_asym_tx {
+            v |= lc::REQ_ASYM_TX;
+        }
+        if self.req_asym_rx {
+            v |= lc::REQ_ASYM_RX;
+        }
+        v
+    }
+}
+
+/// Outcome of Phase 3 (Table 4-30).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Decision {
+    pub en: [bool; 2],
+    pub bonding: bool,
+    pub gn: Option<Gen>,
+    pub fec: bool,
+    /// 0 symmetric, 1 three transmitters, 2 three receivers.
+    pub asym: u8,
+}
+
+/// Table 4-30 applied by Router A (`a`, `a_cfg`) to its own and its Link Partner's Link Configuration (`b`).
+pub fn decide(a: u32, b: u32, cable_gen3: bool, cable_gen4: bool, cable_asym: bool) -> Decision {
+    let en = [a & lc::EN_REQ_L0 != 0 && b & lc::EN_REQ_L0 != 0, a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ_L1 != 0];
+    let both_req = a & lc::EN_REQ_L0 != 0 && a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ_L0 != 0 && b & lc::EN_REQ_L1 != 0;
+    let bonding = both_req && a & lc::BONDING != 0 && b & lc::BONDING != 0;
+    let gn = if a & lc::GEN4 != 0 && b & lc::GEN4 != 0 && cable_gen4 && both_req {
+        Gen::G4
+    } else if a & lc::GEN3 != 0 && b & lc::GEN3 != 0 && cable_gen3 {
+        Gen::G3
+    } else {
+        Gen::G2
+    };
+    let fec = match gn {
+        Gen::G2 => a & lc::RSFEC_G2 != 0 && b & lc::RSFEC_G2 != 0,
+        Gen::G3 => a & lc::RSFEC_G3 != 0 && b & lc::RSFEC_G3 != 0,
+        Gen::G4 => true,
+    };
+    let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 && a & lc::REQ_ASYM_TX != 0 && b & lc::REQ_ASYM_RX != 0 {
+        1
+    } else if gn == Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ_ASYM_RX != 0 && b & lc::REQ_ASYM_TX != 0 {
+        2
+    } else {
+        0
+    };
+    Decision { en, bonding, gn: if en[0] { Some(gn) } else { None }, fec, asym }
+}
+
+/// Port-level lane initialization phase (4.1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Phase 1: SBTX driven low.
+    P1,
+    P2,
+    P3,
+    P4,
+    /// Lanes are active (Phase 5 and after).
+    Lanes,
+    /// A disconnect is being driven (tDisconnectTx).
+    Disconnecting,
+}
+
+/// Training sub-states: Gen 2 / Gen 3 Lock1 Lock2 Ts1 Ts2 (0..3), Gen 4 Ts1 Ts2 Ts3 Ts4 (0..3).
+#[derive(Clone, Debug)]
+pub struct LaneAd {
+    pub st: AdapterState,
+    pub sub: u8,
+    pub tx23: LaneTx23,
+    pub rx23: LaneRx23,
+    pub tx4: LaneTx4,
+    pub rx4: LaneRx4,
+    pub tx_on: bool,
+    pub rx_on: bool,
+    // counters
+    pub sent: u32,
+    pub rx_cnt: u32,
+    pub rx_kind_seen: u32,
+    pub t_enter: u64,
+    pub t_first_slos: u64,
+    pub ts_indication: u8,
+    pub ts4_counter: u8,
+    pub ts4_started: bool,
+    pub rx_ind_ok: bool,
+    pub rx_seen_ind: u8,
+    // TxFFE
+    pub tx_active: bool,
+    pub rx_locked: bool,
+    pub resume_sent: bool,
+    pub lfps_rx_cycles: u32,
+    pub lfps_last: bool,
+    pub lfps_tx_cycles: u32,
+    pub lfps_t0: u64,
+    pub deskew_sent: bool,
+    pub deskew_rx: bool,
+    pub blocks_rx: u64,
+    pub data_started: bool,
+    pub partner_rx_locked: bool,
+    pub rx_ind_seen: [u32; 8],
+    pub lfps_half: u64,
+    pub run: [u32; 8],
+    pub lat: [u32; 8],
+    pub sent_ind: u32,
+    pub lfps_rx_at_detect: u32,
+    pub lfps_ticks: u64,
+    pub lfps_rx_seen: bool,
+    pub ts4_last: bool,
+    pub deskew_cnt: u32,
+}
+
+impl LaneAd {
+    fn new(l: usize) -> LaneAd {
+        LaneAd {
+            st: AdapterState::Cld,
+            sub: 0,
+            tx23: LaneTx23::new(Gen::G3),
+            rx23: LaneRx23::new(Gen::G3),
+            tx4: LaneTx4::new(l),
+            rx4: LaneRx4::new(l),
+            tx_on: false,
+            rx_on: false,
+            sent: 0,
+            rx_cnt: 0,
+            rx_kind_seen: 0,
+            t_enter: 0,
+            t_first_slos: 0,
+            ts_indication: 1,
+            ts4_counter: 0,
+            ts4_started: false,
+            rx_ind_ok: false,
+            rx_seen_ind: 0,
+            tx_active: false,
+            rx_locked: false,
+            resume_sent: false,
+            lfps_rx_cycles: 0,
+            lfps_last: false,
+            lfps_tx_cycles: 0,
+            lfps_t0: 0,
+            deskew_sent: false,
+            deskew_rx: false,
+            blocks_rx: 0,
+            data_started: false,
+            partner_rx_locked: false,
+            rx_ind_seen: [0; 8],
+            lfps_half: 0,
+            run: [0; 8],
+            lat: [0; 8],
+            sent_ind: 0,
+            lfps_rx_at_detect: 0,
+            lfps_ticks: 0,
+            lfps_rx_seen: false,
+            ts4_last: false,
+            deskew_cnt: 0,
+        }
+    }
+}
+
+/// Purpose of an outstanding AT command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose {
+    ReadLc,
+    PollTxffe(u8),
+    Gen4Write(u8),
+    Other,
+}
+
+pub struct Port {
+    pub cfg: Cfg,
+    pub t_now: u64,
+    pub phase: Phase,
+    pub sb: SbPort,
+    pub regs: SbRegs,
+    pub lane: Vec<LaneAd>,
+    pub dec: Decision,
+    pub gn: Gen,
+    pub events: VecDeque<LlEvent>,
+    // sideband / init
+    t_phase2_done: u64,
+    bcast_tx: u32,
+    bcast_rx: u32,
+    last_bcast: u64,
+    peer_lc: Option<u32>,
+    at_pending: Option<(Txn, Purpose, u64)>,
+    at_queue: VecDeque<(Txn, Purpose)>,
+    at_cmds_rx_while_waiting: u32,
+    sb_hi_sent: bool,
+    pub rsfec: bool,
+    pub bonded: bool,
+    t_p4_enter: u64,
+    p4_tx_started: bool,
+    lanes_started: bool,
+    pub log: Vec<(u64, String)>,
+    ssc: bool,
+    gen4_phase5: bool,
+    g4_flow: [G4Flow; 3],
+    ts_headers_rx: u32,
+    pub g4_out: [u8; 4],
+    poll_due: [Option<u64>; 3],
+    pub tl_tx: VecDeque<u8>,
+    pub tl_rx: Vec<u8>,
+    g4_lfps: u8,
+    g4_lfps_t: u64,
+    g4_rx_lfps_end: Option<u64>,
+    g4_rx_on_at: Option<u64>,
+    ssc_t: u64,
+    pub blocks_rx_bad: u64,
+    pub err_log: Vec<LlErr>,
+    rx_buf: [VecDeque<u8>; 2],
+    pending_shares: [Option<Vec<(u16, bool)>>; 3],
+    ssc_on_t: u64,
+    bond_done: [bool; 2],
+    was_bonding: bool,
+    t_bond: u64,
+    p3_at: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct G4Flow {
+    start_seen: bool,
+    req_sent: bool,
+    done_seen: bool,
+    complete: bool,
+    tx_req_seen: bool,
+    tx_done_sent: bool,
+}
+
+impl Port {
+    pub fn new(cfg: Cfg) -> Port {
+        let regs = SbRegs::new(cfg.vendor, cfg.product, cfg.link_cfg());
+        let lanes = (0..cfg.lanes.max(1)).map(LaneAd::new).collect();
+        let mut p = Port {
+            cfg,
+            t_now: 0,
+            phase: Phase::P1,
+            sb: SbPort::new(),
+            regs,
+            lane: lanes,
+            dec: Decision::default(),
+            gn: Gen::G3,
+            events: VecDeque::new(),
+            t_phase2_done: 0,
+            bcast_tx: 0,
+            bcast_rx: 0,
+            last_bcast: 0,
+            peer_lc: None,
+            at_pending: None,
+            at_queue: VecDeque::new(),
+            at_cmds_rx_while_waiting: 0,
+            sb_hi_sent: false,
+            rsfec: false,
+            bonded: false,
+            t_p4_enter: 0,
+            p4_tx_started: false,
+            lanes_started: false,
+            log: Vec::new(),
+            ssc: false,
+            gen4_phase5: false,
+            g4_flow: [G4Flow::default(); 3],
+            ts_headers_rx: 0,
+            g4_out: [0; 4],
+            poll_due: [None; 3],
+            tl_tx: VecDeque::new(),
+            tl_rx: Vec::new(),
+            g4_lfps: 0,
+            g4_lfps_t: 0,
+            g4_rx_lfps_end: None,
+            g4_rx_on_at: None,
+            ssc_t: 0,
+            blocks_rx_bad: 0,
+            err_log: Vec::new(),
+            rx_buf: [VecDeque::new(), VecDeque::new()],
+            pending_shares: [None, None, None],
+            ssc_on_t: 0,
+            bond_done: [false; 2],
+            was_bonding: false,
+            t_bond: 0,
+            p3_at: None,
+        };
+        p.sb.idle_level = false; // Phase 1: SBTX is driven low (4.1.2.1)
+        p
+    }
+
+    fn note(&mut self, s: &str) {
+        self.log.push((self.t_now, s.to_string()));
+    }
+
+    pub fn link_state(&self) -> LinkState {
+        let st = self.lane[0].st;
+        match st {
+            AdapterState::Cl0 => LinkState::Active,
+            AdapterState::Cl0s | AdapterState::Cl1 | AdapterState::Cl2 => LinkState::LowPower,
+            _ => LinkState::Inactive,
+        }
+    }
+
+    pub fn tick_ps(&self) -> u64 {
+        if self.phase == Phase::Lanes || self.phase == Phase::P4 { self.gn.tick_ps() } else { TICK_G23_PS }
+    }
+
+    pub fn ssc_active(&self) -> bool {
+        self.ssc
+    }
+
+    /// Start Lane Initialization from Phase 2 (4.1.2.2) after the PD part of Phase 1 (cable / orientation) is known.
+    pub fn start(&mut self, now: u64) {
+        self.phase = Phase::P2;
+        self.sb.idle_level = self.cfg.dfp;
+        self.sb.reset_rx();
+        let _ = now;
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------------------------------
+    // Sideband transactions
+    // ------------------------------------------------------------------------------------------------------------------------------------------------
+
+    fn send_at(&mut self, d: Vec<u8>, why: Purpose) {
+        self.at_queue.push_back((Txn::At { stx: sb::stx_at(true), data: d }, why));
+    }
+
+    fn pump_at(&mut self) {
+        if self.at_pending.is_none() {
+            if let Some((tx, why)) = self.at_queue.pop_front() {
+                self.sb.send(&tx);
+                self.at_pending = Some((tx, why, self.t_now));
+                self.at_cmds_rx_while_waiting = 0;
+            }
+        } else if let Some((tx, why, t0)) = self.at_pending.clone() {
+            if self.t_now - t0 >= self.cfg.scaled(T_AT_TIMEOUT_MIN) || self.at_cmds_rx_while_waiting >= 2 {
+                self.sb.send(&tx);
+                self.at_pending = Some((tx, why, self.t_now));
+                self.at_cmds_rx_while_waiting = 0;
+            }
+        }
+    }
+
+    fn on_txn(&mut self, tx: Txn) {
+        match tx {
+            Txn::At { stx, data } => {
+                if stx & 1 == 1 {
+                    // command: answer
+                    if self.at_pending.is_some() {
+                        self.at_cmds_rx_while_waiting += 1;
+                    }
+                    let before = self.regs.read(14).map(|v| v.to_vec());
+                    let r = self.regs.process(&data);
+                    let resp = Txn::At { stx: sb::stx_at(false), data: r.data };
+                    self.sb.send(&resp);
+                    self.after_reg_write(&data, before);
+                } else if let Some((_, why, _)) = self.at_pending.take() {
+                    self.on_at_resp(why, &data);
+                }
+            }
+            Txn::Rt { stx, data } => {
+                if stx & 0x20 != 0 {
+                    self.bcast_rx += 1;
+                    self.note(&format!("broadcast RT rx {:02x}{:02x}", data.first().copied().unwrap_or(0), data.get(1).copied().unwrap_or(0)));
+                } else if stx & 1 == 1 && (stx >> 1) & 0xF == 0 {
+                    // an Addressed RT Command with Index 0 targets this Router (4.1.1.2.4.2)
+                    let before = self.regs.read(14).map(|v| v.to_vec());
+                    let r = self.regs.process(&data);
+                    self.sb.send(&Txn::Rt { stx: sb::stx_rt(0, false), data: r.data });
+                    self.after_reg_write(&data, before);
+                } else if stx & 1 == 0 {
+                    if let Some((_, why, _)) = self.at_pending.take() {
+                        self.on_at_resp(why, &data);
+                    }
+                }
+            }
+            Txn::Lt { lse } => self.on_lt(lse),
+            Txn::Elt { els } => self.on_elt(els),
+        }
+    }
+
+    fn on_lt(&mut self, lse: u8) {
+        let lane = ((lse >> 5) & 1) as usize;
+        match LtKind::from_bits(lse & 7) {
+            Some(LtKind::Fall) => {
+                self.note("LT_Fall rx");
+                if !self.cfg.dfp || true {
+                    self.enter_cld(lane);
+                }
+            }
+            Some(LtKind::Resume) => {
+                if lane < self.lane.len() {
+                    self.note(&format!("LT_Resume rx lane {lane}"));
+                }
+            }
+            Some(LtKind::LrOff) => self.note("LT_LRoff rx"),
+            Some(LtKind::SwitchRx2Tx) | Some(LtKind::SwitchAck) | None => {}
+        }
+    }
+
+    fn on_elt(&mut self, _els: u8) {}
+
+    fn after_reg_write(&mut self, data: &[u8], _before: Option<Vec<u8>>) {
+        if data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4 {
+            self.g4_react();
+        }
+    }
+
+    fn on_at_resp(&mut self, why: Purpose, data: &[u8]) {
+        match why {
+            Purpose::ReadLc => {
+                // data = REG, LEN, bytes
+                if data.len() >= 5 && data[0] == 12 && data[1] == 3 {
+                    let v = data[2] as u32 | (data[3] as u32) << 8 | (data[4] as u32) << 16;
+                    self.peer_lc = Some(v);
+                    self.finish_phase3(v);
+                } else {
+                    // retry the read (a zero-length response)
+                    self.send_at(vec![12, 3], Purpose::ReadLc);
+                }
+            }
+            Purpose::PollTxffe(l) => self.on_txffe_poll(l as usize, data),
+            Purpose::Gen4Write(_) | Purpose::Other => {}
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------------------------------
+    // Lane Initialization: Phases 2 .. 4
+    // ------------------------------------------------------------------------------------------------------------------------------------------------
+
+    fn finish_phase3(&mut self, peer: u32) {
+        let mine = self.regs.link_cfg();
+        let d = decide(mine, peer, self.cfg.cable_gen3, self.cfg.cable_gen4, self.cfg.cable_asym);
+        self.dec = d;
+        let mut v = mine & !(lc::EN_DEC_L0 | lc::EN_DEC_L1 | lc::ASYM_DEC_TX | lc::ASYM_DEC_RX);
+        if d.en[0] {
+            v |= lc::EN_DEC_L0;
+        }
+        if d.en[1] {
+            v |= lc::EN_DEC_L1;
+        }
+        if d.asym == 1 {
+            v |= lc::ASYM_DEC_TX;
+        }
+        if d.asym == 2 {
+            v |= lc::ASYM_DEC_RX;
+        }
+        self.regs.set_link_cfg(v);
+        self.gn = d.gn.unwrap_or(Gen::G2);
+        self.rsfec = d.fec;
+        self.note(&format!("phase 3 decision gn={:?} fec={} bonding={} asym={} en={:?}", self.gn, d.fec, d.bonding, d.asym, d.en));
+        self.phase = Phase::P4;
+        self.t_p4_enter = self.t_now;
+        self.last_bcast = 0;
+    }
+
+    fn bcast_params(&self) -> (u8, u8) {
+        let b2 = 0x01 | if self.rsfec { 0x04 } else { 0 } | if self.gn == Gen::G4 { 0 } else { 0x08 };
+        let g = match self.gn {
+            Gen::G2 => 1,
+            Gen::G3 => 2,
+            Gen::G4 => 4,
+        };
+        let b3 = (g << 4) | ((self.dec.asym == 1) as u8) << 3 | ((self.dec.asym == 2) as u8) << 2 | (self.dec.en[1] as u8) << 1 | self.dec.en[0] as u8;
+        (b2, b3)
+    }
+
+    fn step_init(&mut self, rx_sb: bool) {
+        let now = self.t_now;
+        match self.phase {
+            Phase::P1 => {}
+            Phase::P2 => {
+                if let Some(t) = self.p3_at {
+                    if now >= t {
+                        self.p3_at = None;
+                        self.enter_p3();
+                    }
+                }
+                // a Host / DFP drives SBTX high at once; a UFP after tConnectRx of high SBRX (4.1.2.2); both then wait for tConnectRx of high SBRX
+                if !self.cfg.dfp && !self.sb_hi_sent {
+                    // handled by the Connect event
+                }
+            }
+            Phase::P3 => self.pump_at(),
+            Phase::P4 => {
+                self.pump_at();
+                if self.last_bcast == 0 || now - self.last_bcast >= self.cfg.scaled(self.cfg.t_lane_params).max(250 * US) {
+                    let (b2, b3) = self.bcast_params();
+                    self.sb.send(&Txn::rt_broadcast(b2, b3));
+                    self.bcast_tx += 1;
+                    self.last_bcast = now.max(1);
+                }
+                let min_elapsed = now - self.t_phase2_done >= self.cfg.scaled(T_LT_PHASE4_MIN);
+                if min_elapsed && self.bcast_tx >= 2 && self.bcast_rx >= 1 && !self.lanes_started {
+                    self.start_lanes();
+                }
+            }
+            _ => {}
+        }
+        let _ = rx_sb;
+    }
+
+    fn enter_p3(&mut self) {
+        self.phase = Phase::P3;
+        self.t_phase2_done = self.t_now;
+        self.send_at(vec![12, 3], Purpose::ReadLc);
+        self.note("phase 2 done (Router detected)");
+    }
+
+    fn on_connect(&mut self) {
+        match self.phase {
+            Phase::P2 => {
+                if !self.cfg.dfp && !self.sb_hi_sent {
+                    self.sb.idle_level = true;
+                    self.sb_hi_sent = true;
+                    // SBRX has been high for tConnectRx already; the UFP waits two more tConnectRx before its first Transaction so that the DFP,
+                    // which only now sees SBTX of the UFP high, is not still in Phase 2 (a Transaction received in Phase 2 may be dropped, 4.1.2.2)
+                    self.p3_at = Some(self.t_now + 2 * self.sb.connect_rx_time);
+                    return;
+                }
+                self.enter_p3();
+            }
+            _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------------------------------
+    // Lanes
+    // ------------------------------------------------------------------------------------------------------------------------------------------------
+
+    fn enter_cld(&mut self, _lane: usize) {
+        for i in 0..self.lane.len() {
+            self.lane[i].st = AdapterState::Cld;
+            self.lane[i].tx_on = false;
+            self.lane[i].rx_on = false;
+        }
+        self.events.push_back(LlEvent::AdapterState { lane: 0, state: AdapterState::Cld });
+    }
+
+    fn lanes_en(&self) -> usize {
+        if self.dec.en[1] && self.lane.len() > 1 { 2 } else { 1 }
+    }
+
+    fn start_lanes(&mut self) {
+        self.lanes_started = true;
+        self.phase = Phase::Lanes;
+        let n = self.lanes_en();
+        let g = self.gn;
+        for l in 0..n {
+            let t = if g == Gen::G4 { 0 } else { 0 };
+            let _ = t;
+            let a = &mut self.lane[l];
+            a.tx23 = LaneTx23::new(g.min(Gen::G3));
+            a.rx23 = LaneRx23::new(g.min(Gen::G3));
+            a.st = AdapterState::Training;
+            a.sub = 0;
+            a.t_enter = self.t_now;
+            a.tx_on = true;
+            a.rx_on = true;
+        }
+        self.note(&format!("lanes start gn={g:?} lanes={n}"));
+        if g == Gen::G4 {
+            self.gen4_phase5 = true;
+            // Start TxFFE in the partner's Tx Status byte of each enabled lane (4.1.2.4 step 4a), LFPS on Lane 0 follows
+            for l in 0..n {
+                self.write_partner14(2 + l as u8, 0x80);
+            }
+        } else {
+            for l in 0..n {
+                self.regs.set_byte(13, 2 + l, 0x80); // Tx Active (4.1.2.4 step 3b)
+                self.lane[l].tx_active = true;
+                let b = sb::lse(LtKind::Resume, l as u8);
+                self.sb.send(&Txn::Lt { lse: b });
+                self.lane[l].resume_sent = true;
+                // receiver flow: poll the partner's Tx status
+                self.send_at(vec![13, 4], Purpose::PollTxffe(l as u8));
+            }
+        }
+    }
+}
+
+// ====================================================================================================================================================
+// TxFFE negotiation (USB4 4.1.2.5)
+// ====================================================================================================================================================
+
+impl Port {
+    pub fn n_lanes(&self) -> usize {
+        self.lanes_en()
+    }
+
+    /// Gen 2 / Gen 3 TxFFE flows (4.1.2.5.1.1.1, 4.1.2.5.1.2.1): the partner's TxFFE register read `[13, 4, rx0, rx1, tx0, tx1]`.
+    fn on_txffe_poll(&mut self, l: usize, data: &[u8]) {
+        if data.len() >= 6 && data[0] == 13 && data[1] == 4 {
+            let (rxb, txb) = (data[2 + l], data[4 + l]);
+            if txb & 0x80 != 0 && !self.lane[l].rx_locked {
+                // Tx Active: enable the receiver, Rx Active = 1; the Preset in force is accepted, so Rx Locked = Clock Switch Done = 1 (4.1.2.5.1.2.1 steps 3, 4)
+                self.regs.set_byte(13, l, 0x20 | 0x10 | 0x40);
+                self.lane[l].rx_locked = true;
+            }
+            if rxb & 0x10 != 0 {
+                self.lane[l].partner_rx_locked = true;
+            }
+        }
+        if !(self.lane[l].rx_locked && self.lane[l].partner_rx_locked) {
+            self.poll_due[l] = Some(self.t_now + self.cfg.scaled(T_POLL_TXFFE_MIN));
+        }
+    }
+
+    fn pump_polls(&mut self) {
+        for l in 0..3 {
+            if let Some(t) = self.poll_due[l] {
+                if self.t_now >= t && self.at_pending.is_none() && self.at_queue.is_empty() {
+                    self.poll_due[l] = None;
+                    self.send_at(vec![13, 4], Purpose::PollTxffe(l as u8));
+                }
+            }
+        }
+    }
+
+    /// Write this Port's Gen 4 receiver / transmitter status bytes into the partner's Gen 4 TxFFE register (the bytes describe this Port's own Rx / Tx).
+    fn g4_write(&mut self) {
+        let mut d = vec![14u8, 0x84];
+        d.extend_from_slice(&self.g4_out);
+        self.send_at(d, Purpose::Gen4Write(0));
+    }
+
+    fn write_partner14(&mut self, byte: u8, v: u8) {
+        self.g4_out[byte as usize] = v;
+        self.g4_write();
+    }
+
+    /// React to a change of this Port's own Gen 4 TxFFE register (written by the partner), Tables 4-21 .. 4-23, 4.1.2.5.1.1.2 / 4.1.2.5.1.2.2.
+    fn g4_react(&mut self) {
+        let Some(r) = self.regs.read(14).map(|v| v.to_vec()) else { return };
+        let n = self.n_lanes();
+        let mut changed = false;
+        for l in 0..n {
+            let req = r[l];
+            let tx_idx = 2 + l;
+            let out_tx = self.g4_out[tx_idx];
+            if req & 0x80 != 0 && out_tx & 0x40 == 0 {
+                // transmitter: load the requested preset and report it (Request Done = 1)
+                self.g4_out[tx_idx] = 0x80 | 0x40 | (req & 0x3F);
+                changed = true;
+            } else if req & 0x80 == 0 && out_tx & 0x40 != 0 {
+                // New Request cleared: Request Done = 0, Start TxFFE = 0 (the receiver clears its copy)
+                self.g4_out[tx_idx] = out_tx & 0x3F;
+                changed = true;
+            }
+            let st = r[tx_idx];
+            let fl = &mut self.g4_flow[l];
+            if st & 0x80 != 0 && !fl.req_sent {
+                fl.req_sent = true;
+                self.g4_out[l] = 0x80 | 7; // Preset 7 of the 42 of Table 3-24 (defined here)
+                changed = true;
+            } else if fl.req_sent && !fl.done_seen && st & 0x40 != 0 && st & 0x3F == 7 {
+                fl.done_seen = true;
+                self.g4_out[l] = 7; // New Request = 0
+                changed = true;
+            } else if fl.req_sent && fl.done_seen && st & 0x40 == 0 && !fl.complete {
+                fl.complete = true;
+                self.regs.set_byte(14, tx_idx, st & 0x3F); // Start TxFFE cleared (R/W SC)
+            }
+        }
+        if changed {
+            self.g4_write();
+        }
+    }
+}
+
+// ====================================================================================================================================================
+// Gen 2 / Gen 3 lane datapath
+// ====================================================================================================================================================
+
+impl Port {
+    fn idle_bytes(&mut self, n: usize) -> Vec<u8> {
+        let mut v = Vec::with_capacity(n);
+        while v.len() < n {
+            if let Some(b) = self.tl_tx.pop_front() {
+                v.push(b);
+            } else {
+                let k = (n - v.len()).min(4);
+                v.extend_from_slice(&IDLE_PACKET[..k]);
+            }
+        }
+        v
+    }
+
+    pub fn go_lock1(&mut self, l: usize) {
+        let a = &mut self.lane[l];
+        a.tx23.stop_fec();
+        a.rx23.stop_fec();
+        a.rx23.seeded = false;
+        a.st = AdapterState::Training;
+        a.sub = 0;
+        a.sent = 0;
+        a.run = [0; 8];
+a.lat = [0; 8];
+        a.t_enter = self.t_now;
+        a.t_first_slos = 0;
+        self.bonded = false;
+        self.was_bonding = false;
+        self.bond_done = [false; 2];
+        self.events.push_back(LlEvent::AdapterState { lane: l as u8, state: AdapterState::Training });
+    }
+
+    fn set_sub23(&mut self, l: usize, sub: u8) {
+        let now = self.t_now;
+        let fec = self.rsfec;
+        let a = &mut self.lane[l];
+        a.sub = sub;
+        a.sent = 0;
+        a.run = [0; 8];
+a.lat = [0; 8];
+        a.t_enter = now;
+        if sub == 2 {
+            // LOCK2 -> TS1: new scrambler seed (4.3.1.5), RS-FEC activation right after the last SLOS2 and before the first TS1 (4.3.1.6.1)
+            a.tx23.load_seed(crate::scr23::SEED_TRAIN);
+            if fec {
+                a.tx23.start_fec();
+            }
+        }
+    }
+
+    fn eval23(&mut self, l: usize) {
+        let g = self.gn;
+        let (n_ts1, n_ts2) = if g == Gen::G2 { (32, 16) } else { (16, 8) };
+        let a = &self.lane[l];
+        let slos_run = a.lat[0];
+        match (a.st, a.sub) {
+            (AdapterState::Training, 0) => {
+                if a.lat[0] >= 2 && a.sent >= 2 && a.rx_locked {
+                    self.set_sub23(l, 1);
+                }
+            }
+            (AdapterState::Training, 1) => {
+                if a.lat[2] >= 2 && a.sent >= 2 {
+                    self.set_sub23(l, 2);
+                }
+            }
+            (AdapterState::Training, 2) => {
+                if a.lat[3] >= 2 {
+                    self.set_sub23(l, 1);
+                } else if a.lat[4] >= 2 && a.sent >= n_ts1 {
+                    self.set_sub23(l, 3);
+                }
+            }
+            (AdapterState::Training, 3) => {
+                if slos_run >= 2 {
+                    self.set_sub23(l, 1);
+                } else if a.lat[5] >= 2 && a.sent >= n_ts2 {
+                    self.enter_cl0_23(l);
+                }
+            }
+            (AdapterState::Bonding, 2) => {
+                if a.lat[3] >= 2 {
+                    self.set_sub23(l, 1);
+                    self.lane[l].st = AdapterState::Training;
+                } else if a.lat[4] >= 2 && a.sent >= n_ts1 {
+                    self.lane[l].sub = 3;
+                    self.lane[l].sent = 0;
+                    self.lane[l].run = [0; 8];
+self.lane[l].lat = [0; 8];
+                }
+            }
+            (AdapterState::Bonding, 3) => {
+                if slos_run >= 2 {
+                    self.lane[l].st = AdapterState::Training;
+                    self.set_sub23(l, 1);
+                } else if a.lat[5] >= 2 && a.sent >= n_ts2 {
+                    self.enter_cl0_23(l);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn enter_cl0_23(&mut self, l: usize) {
+        let was_bonding = self.lane[l].st == AdapterState::Bonding;
+        self.lane[l].st = AdapterState::Cl0;
+        self.lane[l].sub = 0;
+        self.lane[l].deskew_sent = false;
+        self.lane[l].deskew_cnt = 0;
+        self.lane[l].t_enter = self.t_now;
+        self.events.push_back(LlEvent::AdapterState { lane: l as u8, state: AdapterState::Cl0 });
+        self.note(&format!("lane {l} CL0 (gn {:?}{})", self.gn, if was_bonding { ", bonding" } else { "" }));
+        if was_bonding {
+            self.bond_done[l] = true;
+            if self.bond_done[0] && self.bond_done[1] {
+                self.bonded = true;
+                self.note("link bonded");
+            }
+        } else if self.cfg.dfp {
+            self.events.push_back(LlEvent::HotPlug { lane: l as u8, upg: false });
+        }
+    }
+
+    fn on_rx23(&mut self, l: usize, it: Rx23) {
+        let a = &mut self.lane[l];
+        let r = &mut a.run;
+        // run counters: 0 any SLOS, 1 unused, 2 SLOS2, 3 SLOS1, 4 TS1, 5 TS2
+        let (is_slos, two, ts1, ts2) = match &it {
+            Rx23::Slos { two, .. } => (true, *two, false, false),
+            Rx23::Ts(t) => (false, false, !t.two, t.two),
+            _ => (false, false, false, false),
+        };
+        if !matches!(it, Rx23::FecCorrected(_) | Rx23::StartFec) {
+            r[0] = if is_slos { r[0] + 1 } else { 0 };
+            r[2] = if is_slos && two { r[2] + 1 } else { 0 };
+            r[3] = if is_slos && !two { r[3] + 1 } else { 0 };
+            r[4] = if ts1 { r[4] + 1 } else { 0 };
+            r[5] = if ts2 { r[5] + 1 } else { 0 };
+            for i in 0..8 {
+                a.lat[i] = a.lat[i].max(r[i]);
+            }
+        }
+        match it {
+            Rx23::Data(b) => {
+                if a.st == AdapterState::Cl0 {
+                    self.rx_buf[l.min(1)].extend(b);
+                }
+            }
+            Rx23::FecUncorrectable => {
+                self.err_log.push(LlErr::Rde);
+                self.events.push_back(LlEvent::ErrLink(LlErr::Rde));
+                if self.lane[l].st == AdapterState::Cl0 {
+                    self.go_lock1(l);
+                }
+            }
+            Rx23::BadSync => {
+                self.err_log.push(LlErr::Ale);
+                self.events.push_back(LlEvent::ErrLink(LlErr::Ale));
+                if self.lane[l].st == AdapterState::Cl0 {
+                    self.go_lock1(l);
+                }
+            }
+            Rx23::BadOs => {
+                self.err_log.push(LlErr::Ose);
+                self.events.push_back(LlEvent::ErrLink(LlErr::Ose));
+            }
+            _ => {}
+        }
+        // CL0: two SLOS in a row start Training (4.2.1.4); three TS1 in a row start Lane Bonding (4.2.1.5)
+        if self.lane[l].st == AdapterState::Cl0 {
+            if self.lane[l].run[0] >= 2 {
+                let two = self.lane[l].run[2] >= 2;
+                self.go_lock1(l);
+                if two {
+                    self.lane[l].sub = 1;
+                }
+            } else if self.lane[l].run[4] >= 3 && self.lanes_en() == 2 && self.dec.bonding && !self.bonded && !self.was_bonding {
+                self.begin_bonding();
+            }
+        }
+        self.eval23(l);
+    }
+
+    fn begin_bonding(&mut self) {
+        self.was_bonding = true;
+        self.bond_done = [false; 2];
+        self.t_bond = self.t_now;
+        for l in 0..self.lanes_en() {
+            let a = &mut self.lane[l];
+            a.rx23.deskew_seed = Some(if l == 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 });
+            a.rx23.deskew_need = if self.gn == Gen::G3 { 2 } else { 1 };
+            a.rx23.deskew_cnt = 0;
+            a.st = AdapterState::Bonding;
+            a.sub = 2;
+            a.sent = 0;
+            a.run = [0; 8];
+a.lat = [0; 8];
+            a.t_enter = self.t_now;
+        }
+        self.note("lane bonding start");
+    }
+
+    fn bonding_target(&self, l: usize) -> u8 {
+        let _ = l;
+        if self.was_bonding { 1 } else { 0 }
+    }
+
+    /// Fill the transmit queue of Gen 2 / Gen 3 lane `l` with the next unit of the current sub-state.
+    fn refill23(&mut self, l: usize) {
+        let g = self.gn;
+        let (st, sub) = (self.lane[l].st, self.lane[l].sub);
+        let lbt = self.bonding_target(l);
+        match (st, sub) {
+            (AdapterState::Training, 0) => {
+                if self.lane[l].t_first_slos == 0 {
+                    self.lane[l].t_first_slos = self.t_now.max(1);
+                }
+                self.lane[l].tx23.slos(false);
+                self.lane[l].sent += 1;
+            }
+            (AdapterState::Training, 1) | (AdapterState::Bonding, 1) => {
+                self.lane[l].tx23.slos(true);
+                if self.lane[l].run[2] >= 2 {
+                    self.lane[l].sent += 1; // counted after 2 SLOS2 in a row were received (Table 4-32 transition 2)
+                }
+            }
+            (AdapterState::Training, 2) | (AdapterState::Bonding, 2) => {
+                self.lane[l].tx23.ts(Ts::new(false, lbt, l as u8));
+                self.lane[l].sent += 1;
+            }
+            (AdapterState::Training, 3) | (AdapterState::Bonding, 3) => {
+                self.lane[l].tx23.ts(Ts::new(true, lbt, l as u8));
+                self.lane[l].sent += 1;
+            }
+            (AdapterState::Cl0, _) => {
+                if self.was_bonding && !self.bonded {
+                    // keep sending TS2 until the other Adapter is in CL0 as well (4.2.1.5)
+                    self.lane[l].tx23.ts(Ts::new(true, 1, l as u8));
+                    return;
+                }
+                let sym = self.lane[l].tx23.data_bytes();
+                let bonded = self.bonded && self.lanes_en() == 2;
+                if bonded && !self.lane[l].deskew_sent {
+                    // the De-skew Ordered Set (twice at Gen 3) is the first thing after the last TS2 (4.4.4)
+                    let times = if g == Gen::G3 { 2 } else { 1 };
+                    for _ in 0..times {
+                        self.lane[l].tx23.os(Os::Deskew);
+                    }
+                    self.lane[l].deskew_sent = true;
+                    let seed = if l == 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 };
+                    self.lane[l].tx23.load_seed(seed);
+                    return;
+                }
+                if bonded {
+                    if l == 0 {
+                        let bytes = self.idle_bytes(2 * sym);
+                        let a: Vec<u8> = bytes.iter().step_by(2).copied().collect();
+                        let b: Vec<u8> = bytes.iter().skip(1).step_by(2).copied().collect();
+                        self.lane[0].tx23.data_sym(&a);
+                        self.lane[1].tx23.data_sym(&b);
+                    }
+                } else {
+                    let bytes = self.idle_bytes(sym);
+                    self.lane[l].tx23.data_sym(&bytes);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn step_lane23(&mut self, l: usize, w: Word) -> Word {
+        if self.lane[l].rx_on && matches!(w.kind, Kind::Blk | Kind::Fec | Kind::Raw) {
+            let items = self.lane[l].rx23.push(&w);
+            for it in items {
+                self.on_rx23(l, it);
+            }
+        }
+        if !self.lane[l].tx_on {
+            return Word::EI;
+        }
+        if self.lane[l].tx23.q.is_empty() {
+            self.refill23(l);
+        }
+        self.lane[l].tx23.q.pop_front().unwrap_or(Word::EI)
+    }
+
+    /// Merge the received Data of a bonded pair (byte `2k` from lane 0, `2k + 1` from lane 1) and hand it over.
+    fn merge_rx(&mut self) {
+        if self.bonded && self.lanes_en() == 2 {
+            while !self.rx_buf[0].is_empty() && !self.rx_buf[1].is_empty() {
+                let a = self.rx_buf[0].pop_front().unwrap();
+                let b = self.rx_buf[1].pop_front().unwrap();
+                self.tl_rx.push(a);
+                self.tl_rx.push(b);
+            }
+        } else {
+            for l in 0..2 {
+                while let Some(b) = self.rx_buf[l].pop_front() {
+                    self.tl_rx.push(b);
+                }
+            }
+        }
+    }
+}
+
+// ====================================================================================================================================================
+// Gen 4 training and CL0
+// ====================================================================================================================================================
+
+impl Port {
+    fn g4_all(&self, f: impl Fn(&LaneAd) -> bool) -> bool {
+        (0..self.n_lanes()).all(|l| f(&self.lane[l]))
+    }
+
+    // run[] flags of a Gen 4 lane: 1 TS1 seen, 2 TS2 seen, 3 TS3 seen, 4 TS4 seen, 5 TS1(2) seen, 6 TS2(4) seen, 7 TS3(6) seen
+    fn on_rx4(&mut self, l: usize, it: Rx4) {
+        match it {
+            Rx4::Ts { kind, value, body_ok } => {
+                if !body_ok {
+                    self.err_log.push(LlErr::Ose);
+                    return;
+                }
+                let a = &mut self.lane[l];
+                match kind {
+                    TsKind::Ts1 => a.run[1] = 1,
+                    TsKind::Ts2 => a.run[2] = 1,
+                    TsKind::Ts3 => a.run[3] = 1,
+                    TsKind::Ts4 => a.run[4] = 1,
+                }
+                if kind == TsKind::Ts1 && value == 2 {
+                    a.run[5] = 1;
+                }
+                if kind == TsKind::Ts2 && value == 4 {
+                    a.run[6] = 1;
+                }
+                if kind == TsKind::Ts3 && value == 6 {
+                    a.run[7] = 1;
+                }
+                if kind == TsKind::Ts4 && value == 15 {
+                    let n = self.n_lanes();
+                    self.lane[l].rx4.activate(n);
+                }
+            }
+            Rx4::Block { syms, .. } => {
+                self.lane[l].blocks_rx += 1;
+                let n = self.n_lanes();
+                if n == 1 {
+                    self.handle_block(&syms);
+                } else {
+                    self.pending_shares[l] = Some(syms);
+                    if (0..n).all(|k| self.pending_shares[k].is_some()) {
+                        let shares: Vec<Vec<(u16, bool)>> = (0..n).map(|k| self.pending_shares[k].take().unwrap()).collect();
+                        match merge_block(&shares) {
+                            Ok((all, _c)) => self.handle_block(&all),
+                            Err(()) => {
+                                self.blocks_rx_bad += 1;
+                                self.err_log.push(LlErr::Rde);
+                                self.events.push_back(LlEvent::ErrLink(LlErr::Rde));
+                            }
+                        }
+                    }
+                }
+            }
+            Rx4::BlockUncorrectable => {
+                self.err_log.push(LlErr::Rde);
+            }
+            _ => {}
+        }
+        self.eval4();
+    }
+
+    fn handle_block(&mut self, syms: &[(u16, bool)]) {
+        if syms.iter().take(480).all(|s| !s.1) {
+            // Transport Layer bits: 11-bit Symbols, MSB first
+            let mut bits: Vec<u8> = Vec::with_capacity(480 * 11);
+            for s in syms.iter().take(480) {
+                for b in (0..11).rev() {
+                    bits.push(((s.0 >> b) & 1) as u8);
+                }
+            }
+            for c in bits.chunks(8) {
+                self.tl_rx.push(c.iter().fold(0u8, |a, &b| (a << 1) | b));
+            }
+        } else if syms[0].1 {
+            if let Some(c) = Ctl::from_trits(gen4::sym_to_trits(syms[0].0, true)) {
+                self.note(&format!("gen4 OS block {c:?}"));
+                if let Ctl::Deskew(_) = c {
+                    for l in 0..self.n_lanes() {
+                        self.lane[l].deskew_rx = true;
+                    }
+                }
+            }
+        }
+    }
+
+    fn sub4_ind(&self) -> u8 {
+        match self.lane[0].sub {
+            0 => {
+                if self.g4_all(|x| x.run[1] >= 1 || x.run[2] >= 1) { 2 } else { 1 }
+            }
+            1 => {
+                if (0..self.n_lanes()).all(|l| self.g4_flow[l].complete) { 4 } else { 3 }
+            }
+            2 => {
+                if self.g4_all(|x| x.run[3] >= 1 || x.run[4] >= 1) { 6 } else { 5 }
+            }
+            _ => 0,
+        }
+    }
+
+    fn eval4(&mut self) {
+        let sub = self.lane[0].sub;
+        let sent_ok = self.lane[0].sent_ind >= 16;
+        match sub {
+            0 => {
+                if self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 || x.run[2] >= 1) {
+                    self.set_sub4(1);
+                }
+            }
+            1 => {
+                if self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] >= 1 || x.run[4] >= 1) {
+                    self.set_sub4(2);
+                }
+            }
+            2 => {
+                if self.sub4_ind() == 6 && sent_ok && self.g4_all(|x| x.run[7] >= 1 || x.run[4] >= 1) {
+                    self.set_sub4(3);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn set_sub4(&mut self, sub: u8) {
+        let now = self.t_now;
+        for l in 0..self.n_lanes() {
+            let a = &mut self.lane[l];
+            a.sub = sub;
+            a.sent = 0;
+            a.sent_ind = 0;
+            a.t_enter = now;
+            if sub == 1 {
+                a.tx4.ts.load_prts(l);
+            }
+            if sub == 3 {
+                a.ts4_counter = 0;
+                a.ts4_started = false;
+                a.ts4_last = false;
+            }
+        }
+        self.note(&format!("gen4 sub-state {sub}"));
+    }
+
+    fn refill4(&mut self, l: usize) {
+        let n = self.n_lanes();
+        if self.lane[l].st == AdapterState::Training {
+            if self.lane[l].sub == 3 && self.lane[l].ts4_last {
+                self.g4_to_cl0(l);
+            } else {
+                let sub = self.lane[l].sub;
+                let ind = self.sub4_ind();
+                match sub {
+                    0 => self.lane[l].tx4.ts(TsKind::Ts1, ind),
+                    1 => self.lane[l].tx4.ts(TsKind::Ts2, ind),
+                    2 => self.lane[l].tx4.ts(TsKind::Ts3, ind),
+                    _ => {
+                        if l == 0 {
+                            if !self.lane[0].ts4_started {
+                                self.lane[0].ts4_started = true;
+                                self.ssc_t = self.t_now;
+                            }
+                            if !self.ssc && self.t_now >= self.ssc_t + 2 * US {
+                                self.ssc = true;
+                                self.ssc_on_t = self.t_now;
+                            }
+                        }
+                        let c = self.lane[0].ts4_counter;
+                        self.lane[l].tx4.ts(TsKind::Ts4, c);
+                        if c == 15 {
+                            self.lane[l].ts4_last = true;
+                        }
+                        if l + 1 == n && self.ssc && self.t_now >= self.ssc_on_t + 3 * US && c < 15 {
+                            // advance the shared counter once all lanes have taken this value (every lane increments simultaneously, 4.2.1.3.2.2)
+                            for k in 0..n {
+                                self.lane[k].ts4_counter = c + 1;
+                            }
+                        }
+                    }
+                }
+                if sub < 3 {
+                    self.lane[l].sent_ind += 1;
+                }
+                return;
+            }
+        }
+        if self.lane[l].st == AdapterState::Cl0 && (l == 0 || n == 1) {
+            // De-skew Block first, then data blocks
+            let payload: Vec<(u16, bool)> = if !self.lane[0].deskew_sent {
+                for k in 0..n {
+                    self.lane[k].deskew_sent = true;
+                }
+                gen4::deskew_payload(n)
+            } else {
+                let b = self.idle_bytes(660);
+                let mut bits = Vec::with_capacity(5280);
+                for &x in &b {
+                    for k in (0..8).rev() {
+                        bits.push((x >> k) & 1);
+                    }
+                }
+                bits.chunks(11).map(|c| (c.iter().fold(0u16, |a, &b| (a << 1) | b as u16), false)).collect()
+            };
+            let blk = gen4::fec_block(&payload);
+            let per = blk.distribute(n);
+            for k in 0..n {
+                self.lane[k].tx4.block(&per[k]);
+            }
+        }
+    }
+
+    fn g4_to_cl0(&mut self, l: usize) {
+        self.lane[l].st = AdapterState::Cl0;
+        self.lane[l].t_enter = self.t_now;
+        self.lane[l].deskew_sent = false;
+        self.lane[l].tx4.activate();
+        self.events.push_back(LlEvent::AdapterState { lane: l as u8, state: AdapterState::Cl0 });
+        self.note(&format!("gen4 lane {l} CL0"));
+        if self.cfg.dfp {
+            self.events.push_back(LlEvent::HotPlug { lane: l as u8, upg: false });
+        }
+    }
+
+    fn step_lane4(&mut self, l: usize, w: Word) -> Word {
+        let n = self.n_lanes();
+        // Lane 0 LFPS handshake of Phase 4 (4.1.2.4 step 4)
+        if self.lane[l].st == AdapterState::Training && self.g4_lfps < 3 {
+            if l == 0 {
+                return self.g4_lfps_step(w);
+            }
+            return Word::EI;
+        }
+        if let Some(at) = self.g4_rx_on_at {
+            if self.t_now >= at {
+                for k in 0..n {
+                    self.lane[k].rx_on = true;
+                }
+                self.g4_rx_on_at = None;
+            }
+        }
+        if self.lane[l].rx_on {
+            if let Some(it) = self.lane[l].rx4.push(&w) {
+                self.on_rx4(l, it);
+            }
+        }
+        if !self.lane[l].tx_on {
+            return Word::EI;
+        }
+        if self.lane[l].tx4.q.is_empty() {
+            self.refill4(l);
+        }
+        self.lane[l].tx4.q.pop_front().unwrap_or(Word::EI)
+    }
+
+    fn g4_lfps_step(&mut self, w: Word) -> Word {
+        let tick = self.gn.tick_ps();
+        let half = (20 * NS + tick / 2) / tick; // 20 ns high, 20 ns low: tPeriod 40 ns (Table 3-33: 20 .. 80 ns), duty 50 %
+        let a = &mut self.lane[0];
+        if w.kind == Kind::Lfps {
+            let lvl = w.d & 1 == 1;
+            if lvl && !a.lfps_last {
+                a.lfps_rx_cycles += 1;
+                if a.lfps_rx_cycles == 1 {
+                    a.lfps_rx_at_detect = a.lfps_tx_cycles;
+                }
+            }
+            a.lfps_last = lvl;
+            a.lfps_rx_seen = true;
+            self.g4_rx_lfps_end = None;
+        } else if a.lfps_rx_seen && self.g4_rx_lfps_end.is_none() {
+            self.g4_rx_lfps_end = Some(self.t_now);
+            self.g4_rx_on_at = Some(self.t_now + T_CLX_IDLE_RX_MIN + 20 * NS);
+        }
+        match self.g4_lfps {
+            0 => {
+                self.g4_lfps = 1;
+                self.lane[0].lfps_ticks = 0;
+                self.lane[0].lfps_tx_cycles = 0;
+                self.lfps_out(half)
+            }
+            1 => {
+                let a = &self.lane[0];
+                let ready = a.lfps_rx_cycles >= 1 && a.lfps_tx_cycles >= a.lfps_rx_at_detect + 16;
+                if ready && a.lfps_ticks % (2 * half) == 0 {
+                    self.g4_lfps = 2;
+                    self.g4_lfps_t = self.t_now;
+                    return Word::EI;
+                }
+                self.lfps_out(half)
+            }
+            _ => {
+                if self.t_now >= self.g4_lfps_t + 100 * NS {
+                    self.g4_lfps = 3;
+                    for k in 0..self.n_lanes() {
+                        self.lane[k].tx_on = true;
+                        self.lane[k].tx4 = LaneTx4::new(k);
+                        self.lane[k].sub = 0;
+                        self.lane[k].sent_ind = 0;
+                        self.lane[k].t_enter = self.t_now;
+                    }
+                    self.note("gen4 training TS1 start");
+                }
+                Word::EI
+            }
+        }
+    }
+
+    fn lfps_out(&mut self, half: u64) -> Word {
+        let t = self.lane[0].lfps_ticks;
+        let lvl = (t / half) % 2 == 0;
+        self.lane[0].lfps_ticks = t + 1;
+        if lvl && t % (2 * half) == 0 {
+            self.lane[0].lfps_tx_cycles += 1;
+        }
+        Word::lfps(lvl)
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------------------------------
+
+    pub fn step(&mut self, t: u64, rx: &Pins) -> Pins {
+        self.t_now = t;
+        let sbl = rx.sb.unwrap_or(false);
+        let out_sb = self.sb.step(t, sbl);
+        while let Some(e) = self.sb.pop_event() {
+            match e {
+                SbEv::Txn(x) => self.on_txn(x),
+                SbEv::Connect => self.on_connect(),
+                _ => {}
+            }
+        }
+        self.step_init(sbl);
+        if matches!(self.phase, Phase::Lanes) {
+            self.pump_at();
+        }
+        self.pump_polls();
+        let mut out = Pins { lane: [Word::EI; 3], sb: Some(out_sb), ssc: self.ssc };
+        if self.phase == Phase::Lanes {
+            let n = self.n_lanes();
+            for l in 0..n {
+                out.lane[l] = if self.gn == Gen::G4 { self.step_lane4(l, rx.lane[l]) } else { self.step_lane23(l, rx.lane[l]) };
+            }
+            if self.gn != Gen::G4 {
+                self.merge_rx();
+                self.bonding_trigger();
+            }
+        }
+        out.ssc = self.ssc;
+        out
+    }
+
+    fn bonding_trigger(&mut self) {
+        if self.lanes_en() == 2 && !self.bonded && !self.was_bonding && self.dec.bonding && self.cfg.ll.lane_bonding && self.cfg.dfp {
+            if self.lane.iter().take(2).all(|a| a.st == AdapterState::Cl0) {
+                self.begin_bonding();
+            }
+        }
+        if self.was_bonding && !self.bonded && self.t_now > self.t_bond + 100 * US {
+            // Lane Bonding did not complete within tBonding: disconnect (4.2.2.2)
+            self.note("tBonding expired");
+            self.disconnect();
+        }
+    }
+
+    pub fn disconnect(&mut self) {
+        self.sb.drive_low(self.t_now, self.cfg.scaled(T_DISCONNECT_TX_MIN));
+        for l in 0..self.lane.len() {
+            self.lane[l].st = AdapterState::Cld;
+            self.lane[l].tx_on = false;
+            self.lane[l].rx_on = false;
+        }
+        self.phase = Phase::Disconnecting;
+    }
+}

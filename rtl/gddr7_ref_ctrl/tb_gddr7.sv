@@ -1314,10 +1314,10 @@ module tb;
     mrs_at(last_c + T_MRD, 31, 12'h83b);
     if (neg_i == 50) begin row_at(last_c + T_MOD, 7, 0, 0); quiet(T_RFCAB + 2); return; end   // a REFab after the guard key
     row_at(last_c + T_MOD, 1, bank, 12'h123);
-    m = hppr_tpgm_ps / (4 * tw) + ((neg_i == 46) ? -1 : 0);
+    m = (hppr_tpgm_ps + 4 * tw - 1) / (4 * tw) + ((neg_i == 46) ? -1 : 0);   // whole frames, rounded up (exact at the 1 GHz initialisation rate)
     row_at(last_c + m, 5, 0, 0);
     mrs_at(last_c + (T_RP_PS + 4 * tw - 1) / (4 * tw) + ((neg_i == 47) ? -1 : 0), 31, 12'h000);   // tPGM_Exit = tRP in time (the frames here are 4 ns)
-    m = 500000000 / (4 * tw) + ((neg_i == 48) ? -1 : 0);
+    m = (500000000 + 4 * tw - 1) / (4 * tw) + ((neg_i == 48) ? -1 : 0);
     if (neg_i == 53) row_at(last_c + m, 1, 3, 4);               // an ACT after the exit without RESET_n
     else mrs_at(last_c + m, 31, 12'h8cf);                       // a further guard key is legal
     quiet(8);

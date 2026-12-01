@@ -1478,7 +1478,9 @@ impl Device {
         let p = if self.wck_period_ps != 0 && self.wck_period_ps <= 5000 && self.wck_period_ps.abs_diff(cur) > cur / crate::mutation::lit("fchange_div", 32) as u64 { self.wck_period_ps } else { cur };
         let code = self.mr.wck_freq_code();
         let want = crate::profile::mr12_code_of(p as u32);
-        if code != want && !(code == 0 && p >= 500) {
+        // the power-up default 0 also covers a clock slower than the 200 MHz minimum (reported by the hPPR / init rules), never a clock above fWCKNRZ
+        let slow = self.wck_period_ps >= 500;
+        if code != want && !(code == 0 && (p >= 500 || slow)) {
             self.viol(Rule::mr_wck, Some(name), None, format!("MR12 WCK frequency code {code} but the running fWCK {:.0} MHz needs {want}", 1_000_000.0 / p as f64));
         }
     }

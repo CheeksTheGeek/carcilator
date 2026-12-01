@@ -21,6 +21,7 @@ use dp::Checker;
 use dp::aux::{self, Burst, Req, Rx, Side, Tx, UI_PS};
 use dp::c128::W;
 use dp::ml::{Video, pixel};
+use dp::lttpr::Lttpr;
 use dp::sink::{LaneObs, Pat, Sink, SinkCfg, SinkFault};
 use dp::sym::Sym;
 
@@ -71,6 +72,12 @@ pub struct DpSink {
     lframes_ok: usize,
     lframes_want: usize,
     lframes_checked: usize,
+    /// LTTPR (parameter `LTTPR` = number of repeaters, 0 none): a chain of `n` LT-tunable PHY repeaters between the DPTX and the DPRX at the AUX / DPCD level (`dp::lttpr::Lttpr`, every
+    /// repeater has a pseudo DPRX per link). The main link of the DPTX carries the training pattern of the link under training (DP2 3.6.6.1, 3.6.6.2: the DPTX drives the patterns and
+    /// the LTTPRs pass them on) at the drive level the DPTX commands for it; every repeater's receiver is shown that. `lttpr_us` is the AUX delay every repeater adds
+    /// (`LTTPR_US`, the request and response delays together, 3.6.5.3: at most 350 us).
+    lttpr: Option<Lttpr>,
+    lttpr_us: u64,
     /// FEC (parameter `FEC`, 8b/10b): the main link arrives as 10-bit code groups per lane (after the lane skew); `fskew` removes the skew for the FEC rules (`dp::fecchk`), the link layer
     /// symbols that come out of the FEC receiver are skewed again (`rskew`) for the main-link checker.
     fec: bool,
@@ -81,6 +88,11 @@ pub struct DpSink {
     fec_blocks_n: u64,
     /// Reads of FEC_ERROR_COUNT (00281h / 00282h) answered.
     fec_reads: u64,
+    /// MST video (parameter `MSTVID`): per VC payload the receiver of its video frames and the index of the next symbol; `mst_want` MTPs are verified before PASS (`MSTMTPS`).
+    mstvid: bool,
+    mst_want: u64,
+    vrx: [dp::mstvid::StreamRx; 2],
+    vcnt: [u64; 3],
     /// MST (parameter `MST`): the receiver state of the time slot stream.
     mst: bool,
     mst_started: bool,
@@ -145,6 +157,20 @@ impl Foreign for DpSink {
             need_vs: g("NEED_VS", 1) as u8,
             need_pe: g("NEED_PE", 1) as u8,
         };
+        let mut lttpr = match g("LTTPR", 0) {
+            0 => None,
+            n => Some(Lttpr::new(n as usize, cfg.clone())),
+        };
+        if let Some(t) = lttpr.as_mut() {
+            t.rev = if g("CODING", 0) != 0 { 0x20 } else { 0x14 };
+            t.rd_interval = g("LTTPR_RDI", 0) as u8;
+            t.fault = match init.plusarg("DP_LTTPRFAULT=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) {
+                1 => dp::lttpr::LttprFault::NackWrite,
+                2 => dp::lttpr::LttprFault::BadCnt,
+                3 => dp::lttpr::LttprFault::BadLanes,
+                _ => dp::lttpr::LttprFault::None,
+            };
+        }
         let mut sink = Sink::new(cfg);
         sink.fault = fault_of(init.plusarg("DP_SINKFAULT=").and_then(|v| v.parse().ok()).unwrap_or(0));
         sink.init_caps();
@@ -184,6 +210,8 @@ impl Foreign for DpSink {
             frames_want: g("FRAMES", 3) as usize,
             idle_syncs: g("IDLE_SYNCS", 1000) as u64,
             idle_at_train: None,
+            lttpr,
+            lttpr_us: init.plusarg("DP_LTTPR_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("LTTPR_US", 100) as u64),
             fec: g("FEC", 0) != 0,
             fskew: Default::default(),
             rskew: Default::default(),
@@ -191,6 +219,10 @@ impl Foreign for DpSink {
             fec_dis_n: 0,
             fec_blocks_n: 0,
             fec_reads: 0,
+            mstvid: g("MSTVID", 0) != 0,
+            mst_want: g("MSTMTPS", 300) as u64,
+            vrx: [dp::mstvid::StreamRx::new(1), dp::mstvid::StreamRx::new(2)],
+            vcnt: [0; 3],
             video128,
             lframes_ok: 0,
             lframes_want: g("LFRAMES", 3) as usize,
@@ -327,7 +359,22 @@ impl DpSink {
         if req.is_native() && req.is_read() && matches!(req.addr, 0x281 | 0x282) {
             self.fec_reads += 1;
         }
-        let Some(rep) = self.sink.aux(&req, malformed) else {
+        let rep = if let Some(t) = self.lttpr.as_mut() {
+            // every repeater's receiver sees the pattern on the main link and the drive level of the link under training
+            let pat = if self.c128 { self.chk.rx128.pat } else { self.chk.rx.pattern(0) };
+            let (mut v4, mut p4) = ([0u8; 4], [0u8; 4]);
+            for l in 0..4 {
+                v4[l] = ((vs >> (4 * l)) & 15) as u8;
+                p4[l] = ((pe >> (4 * l)) & 15) as u8;
+            }
+            for x in 1..=t.n {
+                t.observe(x, pat, v4, p4);
+            }
+            t.aux(&req, malformed, &mut self.sink)
+        } else {
+            self.sink.aux(&req, malformed)
+        };
+        let Some(rep) = rep else {
             if self.trace {
                 io.print(&format!("DP TRACE t={} {:?} -> no reply\n", b.end, req));
             }
@@ -344,7 +391,13 @@ impl DpSink {
         for (pbn, slots) in std::mem::take(&mut self.sink.allocs) {
             self.chk.alloc(b.end, pbn, slots, rate, nl);
         }
-        let delay = if self.slow_reply { 400 * US } else { self.reply_us * US };
+        // a request to the LTTPR field is answered by the repeater nearest the DPTX, anything else by the DPRX behind all of them
+        let hops = match &self.lttpr {
+            Some(_) if (dp::lttpr::CAP..dp::lttpr::END).contains(&req.addr) => 1,
+            Some(t) => t.n as u64,
+            None => 0,
+        };
+        let delay = if self.slow_reply { 400 * US } else { (self.reply_us + hops * self.lttpr_us) * US };
         let start = b.end + delay;
         let body = rep.to_bytes();
         let rb = Burst::new(Side::Sink, start, &body, 28, UI_PS);
@@ -486,6 +539,11 @@ impl DpSink {
             for s in 1..64 {
                 self.mst_active[s] = self.sink.mem[0x2c0 + s];
             }
+            // the streams start with their first symbol at the ACT
+            self.vcnt = [0; 3];
+            for r in &mut self.vrx {
+                r.restart();
+            }
         }
         let mut kc = [0usize; 256];
         let mut bad = None;
@@ -493,6 +551,11 @@ impl DpSink {
             let id = self.mst_active[s];
             let want = if id == 0 {
                 dp::mst::Slot::Data(0)
+            } else if self.mstvid && (1..=2).contains(&id) {
+                let w = dp::mstvid::symbol(id, self.vcnt[usize::from(id)]);
+                self.vcnt[usize::from(id)] += 1;
+                self.vrx[usize::from(id) - 1].push(*slot);
+                w
             } else {
                 let k = kc[id as usize];
                 kc[id as usize] += 1;
@@ -508,6 +571,14 @@ impl DpSink {
             None => {}
         }
         self.mtp_n += 1;
+        if self.mstvid {
+            for r in &mut self.vrx {
+                let v = std::mem::take(&mut r.viol);
+                if !v.is_empty() {
+                    self.chk.mst_video(t, v);
+                }
+            }
+        }
     }
 
     fn check_frames(&mut self, t: u64) {
@@ -559,7 +630,7 @@ impl DpSink {
             return;
         }
         let done = if self.mst {
-            self.mst_ok >= 300
+            self.mst_ok >= self.mst_want && (!self.mstvid || self.vrx.iter().all(|r| r.bit_exact >= 2))
         } else if self.fec {
             // the reply of the last read is part of the run (its burst reaches the checker one reply time after the request)
             self.chk.fec.disables >= 1 && self.frames_ok >= self.frames_want && self.fec_reads >= 1 && self.reply.is_none()
@@ -600,8 +671,8 @@ impl DpSink {
             let rx = &self.chk.rx;
             let r128 = &self.chk.rx128;
             io.print(&format!(
-                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} cycles={} link_violations=0\n",
-                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.cyc
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.cyc
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));

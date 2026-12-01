@@ -49,6 +49,16 @@ impl LttprChk {
         self.hops_trained = hops;
     }
 
+    /// The repeaters are in Non-transparent mode and were recognised: the PHY_REPEATERx registers are valid.
+    pub fn nontransparent(&self) -> bool {
+        self.mode == 0xaa && self.recognised
+    }
+
+    /// The number of repeaters PHY_REPEATER_CNT announced (None: not read or reserved).
+    pub fn count(&self) -> Option<usize> {
+        self.n()
+    }
+
     fn n(&self) -> Option<usize> {
         self.cnt.and_then(count_of)
     }
@@ -139,8 +149,14 @@ impl LttprChk {
                 continue;
             }
             match off {
-                0x10 => {
+                // the 8b/10b read interval is at +10h, the 128b/132b one at +12h (a 128b/132b link reads only that one and needs no transmitter capability)
+                0x10 if self.coding != 2 => {
                     self.caps_read[rx][0] = true;
+                    self.rd_interval[rx] = b & 0x7f;
+                }
+                0x12 if self.coding == 2 => {
+                    self.caps_read[rx][0] = true;
+                    self.caps_read[rx][1] = true;
                     self.rd_interval[rx] = b & 0x7f;
                 }
                 0x11 => self.caps_read[rx][1] = true,
@@ -242,13 +258,11 @@ impl LttprChk {
         }
         self.active[rx] = true;
         // TPS1 for clock recovery, TPS4 for the equalization of an LTTPR link (the 8b/10b patterns; the 128b/132b flow is not checked here)
+        // (the SCRAMBLING_DISABLE bit of the pattern is judged by DP-L12 on every link)
         if p == 1 {
             self.eq_t[rx] = None;
-            if b != 0x21 && self.coding != 2 {
-                self.v(Rule::LttprPatterns, format!("TRAINING_PATTERN_SET_PHY_REPEATER{x} = {b:02x} (TPS1 with SCRAMBLING_DISABLE = 21h expected)"));
-            }
         } else {
-            if self.coding != 2 && (p != 7 || b & 0x20 != 0) {
+            if self.coding != 2 && p != 7 {
                 self.v(Rule::LttprPatterns, format!("equalization of LTTPR{x} with pattern {b:02x} (TPS4 = 07h expected)"));
             }
             if !self.eq_started[rx] {

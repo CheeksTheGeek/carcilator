@@ -13,8 +13,8 @@ Every row has a negative test (`crates/dp/tests/negatives.rs`) that must report 
 | DP-A4 | StopPattern | DP2 3.4.1, CTS-LL 4.2.1.2 | every transaction ends with the AUX STOP condition (high for two bit periods, low for two bit periods) and is then released |
 | DP-A5 | ByteAligned | DP2 2.11 | the transaction body is a whole number of bytes, every bit Manchester coded |
 | DP-A6 | BusPark | DP2 3.4.1, Table 3-5 (TAUX-BUS-PARK) | the bus is parked (undriven) for at least 10 ns between the STOP of a request and the reply, and of a reply and the next request |
-| DP-A7 | ReplyLatency | DP2 2.11.2 | the DPRX starts its reply within 300 us after the STOP of the request |
-| DP-A8 | RequestSpacing | DP2 2.11.2, CTS-LL 4.2.1.1, 4.2.1.2 | after a request that got no (or an invalid) reply the DPTX waits at least 400 us (3.2 ms after a hot plug event or a sink wake) after its STOP before it sends the next request |
+| DP-A7 | ReplyLatency | DP2 2.11.2, 3.6.5.3 | the DPRX starts its reply within 300 us after the STOP of the request; every LTTPR between the DPTX and the DPRX adds at most 350 us (its AUX request and response delays together) |
+| DP-A8 | RequestSpacing | DP2 2.11.2, CTS-LL 4.2.1.1, 4.2.1.2 | after a request that got no (or an invalid) reply the DPTX waits at least 400 us (3.2 ms after a hot plug event or a sink wake, and with LTTPRs present) after its STOP before it sends the next request |
 | DP-X1 | RequestCommand | DP2 2.11.1.1, Tables 2-171, 2-173 | a request command is native write (1000b), native read (1001b) or an I2C-over-AUX write / read / status update request (0MMCCb, MOT bit 2, command 00b, 01b, 10b); everything else is reserved |
 | DP-X2 | RequestLength | DP2 2.11.3, Table 2-170 | the length byte of a request is at most 15 (1..16 bytes = LEN + 1) |
 | DP-X3 | AddressOnly | DP2 2.11.5 | an address-only request (no length byte) is an I2C-over-AUX request only |
@@ -96,7 +96,7 @@ Every row has a negative test (`crates/dp/tests/negatives.rs`) that must report 
 | DP-R3 | LttprTransparent | DP2 3.6.1.3 | the PHY_REPEATERx registers (F0010h and above) are used only while the LTTPRs are in Non-transparent mode: in Transparent mode their replies are invalid |
 | DP-R4 | LttprHopOrder | DP2 3.6.6.1, 3.6.6.6.2 | the DPTX trains one link at a time starting at the repeater nearest to itself: the training of the next repeater starts only after the previous link achieved CR_DONE, SYMBOL_LOCKED, CHANNEL_EQ_DONE and INTERLANE_ALIGN_DONE on all lanes and its TRAINING_PATTERN_SET_PHY_REPEATERx was cleared |
 | DP-R5 | LttprDprxWait | DP2 3.6.6.1, 3.6.6.3 | the DPRX's TRAINING_PATTERN_SET (00102h) is written with a pattern only after the repeater nearest to the DPRX (and every other one) achieved all its link status bits |
-| DP-R6 | LttprPatterns | DP2 3.6.6.1 | an LTTPR link is trained with TPS1 (21h) for clock recovery and TPS4 (07h) for equalization |
+| DP-R6 | LttprPatterns | DP2 3.6.6.1 | an LTTPR link is trained with TPS1 for clock recovery and TPS4 for equalization (8b/10b; the SCRAMBLING_DISABLE bit is DP-L12) |
 | DP-R7 | LttprCapsFirst | DP2 3.6.6.6.3 | the DPTX reads TRAINING_AUX_RD_INTERVAL_PHY_REPEATERx and TRANSMITTER_CAPABILITY_PHY_REPEATERx of a repeater before it starts to train the link into it |
 | DP-R8 | LttprRdInterval | DP2 3.6.6.1, Table 2-198 (F0020h) | after the equalization pattern of an LTTPR link the DPTX reads that repeater's status no sooner than its TRAINING_AUX_RD_INTERVAL_PHY_REPEATERx (4 ms units, 400 us for 0) |
 | DP-R9 | LttprCapValues | DP2 Table 2-198 (F0000h..F000Fh) | the LTTPR capability field reads: revision 14h or 20h, a link rate 06h / 0Ah / 14h / 1Eh, PHY_REPEATER_CNT 80h..01h or FFh, PHY_REPEATER_MODE 55h or AAh, 1, 2 or 4 lanes, and zero in F0008h..F000Fh |
@@ -123,3 +123,7 @@ Every row has a negative test (`crates/dp/tests/negatives.rs`) that must report 
 | DP-T9 | SidebandCrc8 | DP2 2.14.3.2.2 | the sideband message body CRC-8 (x^8 + x^7 + x^6 + x^4 + x^2 + 1) covers the data bytes and is correct |
 | DP-T10 | SidebandFraming | DP2 2.14.3.1, 2.14.3.1.4 | a sideband message has LCT <= 15, LCR <= LCT, a body length that is the data length plus one, at most 48 bytes in all, SMT on the first and EMT on the last message of a transaction |
 | DP-T11 | PbnSlots | DP2 2.6.4.1, 2.6.4.2 | the time slot count of a VC payload is CEIL(PBN / PBN per slot) with one PBN = 54/64 MBps and one slot = link bandwidth / 64 |
+| DP-T12 | EcfFraming | DP2 2.6.11.1 | four consecutive ECFs (the same eight data symbols in 32 MTPHs) are sent in the fixed location (starting 36 MTPHs before the SR) of every Link Frame once ECFs are in use, and elsewhere only immediately in front of an ACT sequence |
+| DP-T13 | MstVideo | DP2 2.6.9, 2.2.1.3, 2.2.1.4 (the single-lane line layout is defined here) | a video stream in a VC payload is, per line, BE (C1), the pixels of an active line as R G B bytes, BS (C0) and the VB-ID byte, frame after frame without gaps |
+| DP-T14 | BranchPayload | DP2 2.6.5, Figure 2-93, 2.14.9.1 | a branch device sends every VC payload of its upstream link on the downstream port the ALLOCATE_PAYLOAD message named, symbol for symbol, in time slots 1.. of that link without gaps, after its upstream ACT |
+| DP-T15 | BranchRad | DP2 2.14.3.1.2, 2.14.5 | a branch device forwards a sideband message downstream on the port Relative_Address[0] names with Link_Count_Remaining decremented, the Relative_Address shifted by one nibble and the input port number appended |

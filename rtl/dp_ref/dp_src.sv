@@ -32,7 +32,10 @@ module dp_src #(
   parameter integer VIDEO   = 0,        // 1 (CODING = 1): after training the 128b/132b Link Layer frames of one 8 bpc RGB stream (crates/dp/src/v128.rs) are sent in the idle stream's place
   parameter integer VSLOTS  = 32,       // time slots (link symbol cycles per MTP) of that stream
   parameter integer FEC     = 0,        // 1 (8b/10b): the 10-bit code groups go out on ml_c with the FEC of DP2 3.5.1.5 (FEC_READY, FEC_DECODE_EN, RS(254,250) blocks, FEC_DECODE_DIS)
-  parameter integer FECBLKS = 512       // interleaved FEC blocks sent before FEC_DECODE_DIS (a multiple of 256, 128 on one lane)
+  parameter integer FECBLKS = 512,      // interleaved FEC blocks sent before FEC_DECODE_DIS (a multiple of 256, 128 on one lane)
+  parameter integer LTTPR   = 0,        // 1: the source is LTTPR-aware (DP2 3.6): recognition at F0000h, Non-transparent mode, every link trained in turn from the DPTX side
+  parameter integer MSTVID  = 0,        // 1 (MST = 1): the two VC payloads carry video (crates/dp/src/mstvid.rs) instead of the counter pattern
+  parameter integer MSTECF  = 0         // MST: 1 four ECFs in the fixed location of every Link Frame, 2 and in front of the ACT as well (DP2 2.6.11.1)
 ) (
   input  wire        lclk,
   input  wire [7:0]  fault,
@@ -162,7 +165,7 @@ module dp_src #(
           rn <= 1;
           rp <= 0;
           ax <= AX_RX;
-        end else if (wt > ((op_first != 0) ? 3300 : 450) * US) begin
+        end else if (wt > ((op_first != 0 || lt_on) ? 3300 : 450) * US) begin
           if (retries >= 3) begin
             failed <= 1'b1;
             op_done <= 1'b1;
@@ -240,6 +243,20 @@ module dp_src #(
                    S_M11 = 77, S_M12 = 78, S_M13 = 79, S_M14 = 80, S_M14W = 81, S_M15 = 82, S_M16 = 83;
   reg  [6:0]  st, ret;
   localparam [6:0] S_F0 = 88, S_F1 = 89;
+  localparam [6:0] S_L0 = 96, S_L1 = 97, S_L2 = 98, S_L3 = 99, S_L3B = 100, S_LINIT = 101, S_LSETUP = 102, S_L4 = 103, S_L5 = 104, S_LGO = 105, S_LNEXT = 106, S_L6 = 107, S_L7 = 108;
+  integer     nrep, hop;                 // LTTPRs in the chain (PHY_REPEATER_CNT), the link being trained: 0 = the DPRX, x = the link into repeater x (repeater n is nearest the DPTX)
+  reg  [19:0] a_tps, a_lane, a_st;       // TRAINING_PATTERN_SET, TRAINING_LANE0_SET and the first status register of the link being trained
+  reg  [4:0]  stat_n;                      // bytes of its status read (DPRX: 00202h .. 00207h = 6, repeater: F0030h .. F0034h = 5)
+  reg         lt_on;                     // LTTPRs present: the AUX Reply Timeout is 3.2 ms (DP2 2.11.2)
+  reg  [7:0]  lcnt;
+
+  function integer cnt_n(input [7:0] b);
+    integer k;
+    begin
+      cnt_n = 0;
+      for (k = 1; k <= 8; k = k + 1) if ((8'h80 >> (k - 1)) == b) cnt_n = k;
+    end
+  endfunction
   reg  [6:0]  fec_next;
   integer     fphase, fcnt;
   reg  [7:0]  fcap;
@@ -345,9 +362,11 @@ module dp_src #(
   initial begin
     fec_st = FS_OFF; fec_pos = 0; fec_blk = 0; fec_tot = 0; fec_req = 0; fec_started = 0; fec_hold = 0; fec_done = 0; f80 = 0; f81 = 0; f82 = 0; rdq = 4'd0; rd_ll = 4'd0; ml_c = 40'd0; ml_cv = 1'b0;
     fphase = 0; fcnt = 0; fcap = 8'd0;
+    nrep = 0; hop = 0; a_tps = 20'h00102; a_lane = 20'h00103; a_st = 20'h00202; stat_n = 5'd6; lt_on = 1'b0; lcnt = 8'd0;
     for (fr = 0; fr < 16; fr = fr + 1) rsr[fr] = 10'd0;
     for (fq = 0; fq < 4; fq = fq + 1) begin for (fr = 0; fr < 8; fr = fr + 1) cdly[fq][fr] = 10'd0; fcode[fq] = 10'd0; end
     fpe[0] = 0; fpe[1] = 0; fpo[0] = 0; fpo[1] = 0;
+    ecf_run = 0; ecf_k = 0; mframes = 0; vidx1 = 0; vidx2 = 0; ecf_act_next = 0; f112 = 0; f113 = 0; f114 = 0; ECFW = 64'h1122334455667788;
     ml_on8 = 0; st = S_RST; ret = S_RST; ax = AX_IDLE; op_go = 0; op_done = 0; failed = 0; m_mode = 0; vs = 0; pe = 0; tx_vs = 0; tx_pe = 0; aux_o = 0; aux_oe = 0;
     mi = 0; act_req = 0; mst_mtp = 0;
     afault_done = 0; op_first = 0; hpd_cnt = 0; hpd_d = 0; irq_pend = 0; wt = 0; first_cfg = 1; retries = 0;
@@ -368,8 +387,23 @@ module dp_src #(
         // HPD must be high (the 100 ms connect de-bounce of an implementation is scaled to 100 us here, defined here)
         if (hpd && hpd_cnt > 100 * US) begin
           op_first <= 4'd1;
-          st <= (fault == 8'd9) ? S_CAPS2 : S_CAPS;
+          st <= (LTTPR != 0) ? S_L0 : (fault == 8'd9) ? S_CAPS2 : S_CAPS;
         end
+      end
+      // ---- LTTPRs (DP2 3.6.6.6.1): recognition with a 5-byte read of F0000h (fault 100: eight bytes), PHY_REPEATER_MODE 55h then AAh (101: 11h first, 102: not written)
+      S_L0: begin
+        op_cmd <= 4'b1001; op_addr <= 20'hf0000; op_n <= (fault == 8'd100) ? 5'd8 : 5'd5; op_go <= 1'b1; st <= S_OP; ret <= S_L1;
+      end
+      S_L1: begin
+        nrep <= cnt_n(op_rd[2]);
+        lt_on <= (cnt_n(op_rd[2]) != 0);
+        st <= (cnt_n(op_rd[2]) == 0 || fault == 8'd102) ? S_CAPS : S_L2;
+      end
+      S_L2: begin
+        op_cmd <= 4'b1000; op_addr <= 20'hf0003; op_n <= 5'd1; op_wd[0] <= (fault == 8'd101) ? 8'h11 : 8'h55; op_go <= 1'b1; st <= S_OP; ret <= S_L3;
+      end
+      S_L3: begin
+        op_cmd <= 4'b1000; op_addr <= 20'hf0003; op_n <= 5'd1; op_wd[0] <= 8'haa; op_go <= 1'b1; st <= S_OP; ret <= S_CAPS;
       end
       S_CAPS: begin
         op_cmd <= 4'b1001; op_addr <= 20'h00000; op_n <= 5'd16; op_go <= 1'b1;
@@ -429,7 +463,42 @@ module dp_src #(
         first_cfg <= 1'b0;
       end
       S_CFG2: begin
-        op_cmd <= 4'b1000; op_addr <= 20'h00108; op_n <= 5'd1; op_wd[0] <= 8'h01; op_go <= 1'b1; st <= S_OP; ret <= S_CR0;
+        op_cmd <= 4'b1000; op_addr <= 20'h00108; op_n <= 5'd1; op_wd[0] <= 8'h01; op_go <= 1'b1; st <= S_OP; ret <= (nrep != 0) ? S_LINIT : S_CR0;
+      end
+      // ---- the links of an LTTPR chain: first the link into the repeater nearest the DPTX (repeater n), last the link into the DPRX; fault 103 skips repeater 1's link, 104 does
+      //      not read the repeater's capabilities, 105 trains the links in the wrong order (nearest the DPRX first)
+      S_LINIT: begin
+        hop <= (fault == 8'd105) ? 1 : nrep;
+        st <= S_LSETUP;
+      end
+      S_LSETUP: begin
+        if (hop == 0) begin
+          a_tps <= 20'h00102; a_lane <= 20'h00103; a_st <= 20'h00202; stat_n <= 5'd6; rdi <= caps[14][6:0];
+          st <= S_LGO;
+        end else begin
+          a_tps <= 20'hf0010 + 80 * (hop - 1); a_lane <= 20'hf0011 + 80 * (hop - 1); a_st <= 20'hf0030 + 80 * (hop - 1); stat_n <= 5'd5;
+          st <= (fault == 8'd104) ? S_LGO : S_L4;
+        end
+      end
+      S_L4: begin
+        // TRAINING_AUX_RD_INTERVAL_PHY_REPEATERx (128b/132b: the 128b/132b one at +12h)
+        op_cmd <= 4'b1001; op_addr <= a_tps + ((CODING != 0) ? 20'h12 : 20'h10); op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_L5;
+      end
+      S_L5: begin
+        rdi <= op_rd[0][6:0];
+        op_cmd <= 4'b1001; op_addr <= a_tps + 20'h11; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_LGO;
+      end
+      S_LGO: begin
+        if (CODING == 0) st <= S_CR0;
+        else begin
+          for (l = 0; l < 4; l = l + 1) pre[4 * l +: 4] <= 4'd0;
+          tx_vs <= 16'd0; m_mode <= 4'd7; wcnt <= 0; reads <= 0; st <= S_G_T1;
+        end
+      end
+      S_LNEXT: begin
+        if (fault == 8'd105) hop <= (hop == nrep) ? 0 : hop + 1;
+        else hop <= (fault == 8'd103 && hop == 2) ? 0 : hop - 1;
+        st <= S_LSETUP;
       end
       // ---- clock recovery
       S_CR0: begin
@@ -448,7 +517,7 @@ module dp_src #(
         wcnt <= wcnt + 1;
         if (wcnt == 3) begin
           set_lanes;
-          op_cmd <= 4'b1000; op_addr <= 20'h00102;
+          op_cmd <= 4'b1000; op_addr <= a_tps;
           op_n <= (fault == 8'd1) ? 5'd1 : 5'd1 + nl[4:0];
           op_wd[0] <= 8'h21;
           for (l = 0; l < 4; l = l + 1) op_wd[1 + l] <= lanebyte[l];
@@ -463,10 +532,10 @@ module dp_src #(
         end
       end
       S_CR_RD: begin
-        op_cmd <= 4'b1001; op_addr <= 20'h00202; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_CR_EVAL;
+        op_cmd <= 4'b1001; op_addr <= a_st; op_n <= stat_n; op_go <= 1'b1; st <= S_OP; ret <= S_CR_EVAL;
       end
       S_CR_EVAL: begin
-        for (l = 0; l < 6; l = l + 1) s202[l] = op_rd[l];
+        for (l = 0; l < 6; l = l + 1) s202[l] = (hop == 0 || l < 3) ? op_rd[l] : (l == 3) ? 8'd0 : op_rd[l - 1];
         lock = 1'b1;
         nlock = 0;
         for (l = 0; l < 4; l = l + 1) if (l < nl && !s202[l / 2][4 * (l % 2)]) lock = 1'b0;
@@ -500,14 +569,14 @@ module dp_src #(
         wcnt <= wcnt + 1;
         if (wcnt == 1) begin
           set_lanes;
-          op_cmd <= 4'b1000; op_addr <= 20'h00103; op_n <= nl[4:0];
+          op_cmd <= 4'b1000; op_addr <= a_lane; op_n <= nl[4:0];
           for (l = 0; l < 4; l = l + 1) op_wd[l] <= lanebyte[l];
           op_go <= 1'b1; st <= S_OP; ret <= S_CR_WAIT; wcnt <= 0;
         end
       end
       S_CR_FAIL: begin
-        // clock recovery failed: clear the pattern and fall back to a lower rate
-        op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= S_C12;
+        // clock recovery failed: clear the pattern and fall back to a lower rate (a repeater link that fails ends the run)
+        op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= (hop != 0) ? S_FAIL : S_C12;
         m_mode <= 4'd5;
       end
       S_C12: begin
@@ -525,8 +594,9 @@ module dp_src #(
       end
       // ---- channel equalization
       S_EQ0: begin
-        pat <= (fault == 8'd8) ? 8'd2 : tps4 ? 8'd7 : tps3 ? 8'd3 : 8'd2;
-        m_mode <= (fault == 8'd8) ? 4'd2 : tps4 ? 4'd4 : tps3 ? 4'd3 : 4'd2;
+        // a repeater link is equalized with TPS4 (DP2 3.6.6.1; fault 106: TPS2)
+        pat <= (hop != 0) ? ((fault == 8'd106) ? 8'd2 : 8'd7) : (fault == 8'd8) ? 8'd2 : tps4 ? 8'd7 : tps3 ? 8'd3 : 8'd2;
+        m_mode <= (hop != 0) ? ((fault == 8'd106) ? 4'd2 : 4'd4) : (fault == 8'd8) ? 4'd2 : tps4 ? 4'd4 : tps3 ? 4'd3 : 4'd2;
         wcnt <= 0;
         st <= S_C11;
       end
@@ -534,7 +604,7 @@ module dp_src #(
         wcnt <= wcnt + 1;
         if (wcnt == 3) begin
           set_lanes;
-          op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1 + nl[4:0];
+          op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1 + nl[4:0];
           // SCRAMBLING_DISABLE set for TPS1..3, clear for TPS4
           op_wd[0] <= (pat == 8'd7) ? ((fault == 8'd5) ? (8'd7 | 8'h20) : 8'd7) : ((fault == 8'd5) ? pat : (pat | 8'h20));
           for (l = 0; l < 4; l = l + 1) op_wd[1 + l] <= lanebyte[l];
@@ -543,21 +613,21 @@ module dp_src #(
       end
       S_EQ_WAIT: begin
         wcnt <= wcnt + 1;
-        wlen = (fault == 8'd4) ? 10 : (rdi == 0) ? 500 : rdi * 4000 + 100;
+        wlen = (fault == 8'd4 || (fault == 8'd107 && hop != 0)) ? 10 : (rdi == 0) ? 500 : rdi * 4000 + 100;
         if (wcnt > wlen * US) begin wcnt <= 0; st <= S_EQ_RD; end
       end
       S_EQ_RD: begin
-        op_cmd <= 4'b1001; op_addr <= 20'h00202; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_EQ_EVAL;
+        op_cmd <= 4'b1001; op_addr <= a_st; op_n <= stat_n; op_go <= 1'b1; st <= S_OP; ret <= S_EQ_EVAL;
       end
       S_EQ_EVAL: begin
-        for (l = 0; l < 6; l = l + 1) s202[l] = op_rd[l];
+        for (l = 0; l < 6; l = l + 1) s202[l] = (hop == 0 || l < 3) ? op_rd[l] : (l == 3) ? 8'd0 : op_rd[l - 1];
         eqok = s202[2][0];
         for (l = 0; l < 4; l = l + 1) if (l < nl && s202[l / 2][4 * (l % 2) +: 3] != 3'd7) eqok = 1'b0;
         if (eqok) begin
           m_mode <= 4'd5;
           if (FEC != 0 && fault == 8'd87) fec_req <= 1'b1;      // FEC_DECODE_EN while the training pattern is still selected (DP-F8)
           if (fault == 8'd6) st <= S_EQ_DONE; else begin
-            op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= S_EQ_DONE;
+            op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= (hop != 0) ? S_LNEXT : S_EQ_DONE;
           end
         end else if (reads + 1 >= 6) begin
           reads <= 0;
@@ -578,7 +648,7 @@ module dp_src #(
         wcnt <= wcnt + 1;
         if (wcnt == 1) begin
           set_lanes;
-          op_cmd <= 4'b1000; op_addr <= 20'h00103; op_n <= nl[4:0];
+          op_cmd <= 4'b1000; op_addr <= a_lane; op_n <= nl[4:0];
           for (l = 0; l < 4; l = l + 1) op_wd[l] <= lanebyte[l];
           op_go <= 1'b1; st <= S_OP; ret <= S_EQ_WAIT; wcnt <= 0;
         end
@@ -715,7 +785,7 @@ module dp_src #(
         end else begin
           op_cmd <= 4'b1000; op_addr <= 20'h00100; op_n <= 5'd2; op_wd[0] <= gbw; op_wd[1] <= {1'b1, 2'd0, nl[4:0]};
         end
-        op_go <= 1'b1; st <= S_OP; ret <= S_G_T1;
+        op_go <= 1'b1; st <= S_OP; ret <= (nrep != 0) ? S_LINIT : S_G_T1;
         for (l = 0; l < 4; l = l + 1) pre[4 * l +: 4] <= 4'd0;
         tx_vs <= 16'd0;
         m_mode <= 4'd7;
@@ -725,7 +795,7 @@ module dp_src #(
       S_G_T1: begin
         wcnt <= wcnt + 1;
         if (wcnt == 3) begin
-          op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1 + nl[4:0];
+          op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1 + nl[4:0];
           op_wd[0] <= 8'h01;
           for (l = 0; l < 4; l = l + 1) op_wd[1 + l] <= {4'd0, pre[4 * l +: 4]};
           op_go <= 1'b1; st <= S_OP; ret <= S_G_CRW; wcnt <= 0;
@@ -736,10 +806,10 @@ module dp_src #(
         if (wcnt > 150 * US) begin wcnt <= 0; st <= S_G_CRR; end
       end
       S_G_CRR: begin
-        op_cmd <= 4'b1001; op_addr <= 20'h00202; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_G_CRE;
+        op_cmd <= 4'b1001; op_addr <= a_st; op_n <= stat_n; op_go <= 1'b1; st <= S_OP; ret <= S_G_CRE;
       end
       S_G_CRE: begin
-        for (l = 0; l < 6; l = l + 1) s202[l] = op_rd[l];
+        for (l = 0; l < 6; l = l + 1) s202[l] = (hop == 0 || l < 3) ? op_rd[l] : (l == 3) ? 8'd0 : op_rd[l - 1];
         lock = 1'b1;
         for (l = 0; l < 4; l = l + 1) if (l < nl && !s202[l / 2][4 * (l % 2)]) lock = 1'b0;
         if (lock) begin
@@ -765,7 +835,7 @@ module dp_src #(
       S_G_W103: begin
         wcnt <= wcnt + 1;
         if (wcnt == 1) begin
-          op_cmd <= 4'b1000; op_addr <= 20'h00103; op_n <= nl[4:0];
+          op_cmd <= 4'b1000; op_addr <= a_lane; op_n <= nl[4:0];
           for (l = 0; l < 4; l = l + 1) op_wd[l] <= {4'd0, pre[4 * l +: 4]};
           op_go <= 1'b1; st <= S_OP; ret <= gret; wcnt <= 0;
         end
@@ -773,7 +843,7 @@ module dp_src #(
       S_G_T2: begin
         wcnt <= wcnt + 1;
         if (wcnt == 3) begin
-          op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1 + nl[4:0];
+          op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1 + nl[4:0];
           op_wd[0] <= 8'h02;
           for (l = 0; l < 4; l = l + 1) op_wd[1 + l] <= {4'd0, pre[4 * l +: 4]};
           op_go <= 1'b1; st <= S_OP; ret <= S_G_EQW; wcnt <= 0;
@@ -781,13 +851,14 @@ module dp_src #(
       end
       S_G_EQW: begin
         wcnt <= wcnt + 1;
-        if (wcnt > 500 * US) begin wcnt <= 0; st <= S_G_EQR; end
+        wlen = (hop != 0) ? ((fault == 8'd107) ? 10 : (rdi == 0) ? 500 : rdi * 4000 + 100) : 500;
+        if (wcnt > wlen * US) begin wcnt <= 0; st <= S_G_EQR; end
       end
       S_G_EQR: begin
-        op_cmd <= 4'b1001; op_addr <= 20'h00202; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_G_EQE;
+        op_cmd <= 4'b1001; op_addr <= a_st; op_n <= stat_n; op_go <= 1'b1; st <= S_OP; ret <= S_G_EQE;
       end
       S_G_EQE: begin
-        for (l = 0; l < 6; l = l + 1) s202[l] = op_rd[l];
+        for (l = 0; l < 6; l = l + 1) s202[l] = (hop == 0 || l < 3) ? op_rd[l] : (l == 3) ? 8'd0 : op_rd[l - 1];
         eqok = s202[2][0];
         for (l = 0; l < 4; l = l + 1) if (l < nl && s202[l / 2][4 * (l % 2) +: 3] != 3'd7) eqok = 1'b0;
         if (eqok) begin
@@ -810,12 +881,12 @@ module dp_src #(
       S_G_DONE: begin
         // the idle stream runs for 100 us, then TRAINING_PATTERN_SET is cleared
         wcnt <= wcnt + 1;
-        if (wcnt > 100 * US) begin
-          op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO;
+        if (wcnt > ((hop != 0) ? 5 : 100) * US) begin
+          op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= (hop != 0) ? S_LNEXT : S_VIDEO;
         end
       end
       S_G_FAIL: begin
-        op_cmd <= 4'b1000; op_addr <= 20'h00102; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= S_G_NEXT;
+        op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= (hop != 0) ? S_FAIL : S_G_NEXT;
         if (m_mode == 4'd8) m_mode <= 4'd9;
       end
       S_G_NEXT: begin
@@ -1106,11 +1177,45 @@ module dp_src #(
   integer     ti, lc, y, bsn, ic, vbn;
   // MST time slot generator (g_mode 10, crates/dp/src/mst.rs MstEnc): one time slot per cycle on lane 0
   integer     msl, mpos, mtpn, act_left, mk_i;
+  integer     ecf_run, ecf_k, mframes, vidx1, vidx2, vn, vy, vr, vb;
+  reg         ecf_act_next, f112, f113, f114;
+  reg  [63:0] ECFW;
   reg         sr_sent, act_want, slot0_now, act_ok;
   reg  [7:0]  actv [0:63];
   integer     kcnt [0:3];
   reg  [8:0]  msym;
   reg  [7:0]  mdat;
+
+  // the symbol of stream `id` after n symbols (crates/dp/src/mstvid.rs): {K flag, byte}; 600 symbols per frame
+  function [8:0] mv_sym(input integer id, input integer n);
+    integer pos, y, r, x, c, line;
+    reg [7:0] px;
+    begin
+      pos = n % 600;
+      if (pos < 594) begin
+        y = pos / 99; r = pos % 99;
+        if (r == 0) mv_sym = {1'b1, kcode(1)};
+        else if (r <= 96) begin
+          x = (r - 1) / 3; c = (r - 1) % 3;
+          px = pixel(x + 8 * (id - 1), y, c);
+          if (fault == 8'd113 && id == 1 && pos == 1) px = px ^ 8'h40;
+          mv_sym = {1'b0, px};
+        end else if (r == 97) mv_sym = {1'b1, kcode(0)};
+        else mv_sym = {1'b0, (y + 1 >= 6) ? 8'd1 : 8'd0};
+      end else begin
+        line = 6 + (pos - 594) / 2;
+        if ((pos - 594) % 2 == 0) mv_sym = {1'b1, kcode(0)};
+        else mv_sym = {1'b0, (fault == 8'd114 && id == 1 && line == 8) ? 8'd3 : 8'd1};
+      end
+    end
+  endfunction
+
+  function [7:0] ecf_b(input integer k);
+    begin
+      ecf_b = ECFW[8 * (k % 8) +: 8];
+      if (fault == 8'd110 && k == 20) ecf_b = ecf_b ^ 8'h10;
+    end
+  endfunction
 
   function keepout(input integer p);
     keepout = (p == 0) || (p >= 1 && p <= 34) || (p >= 988 && p <= 1019);
@@ -1435,19 +1540,44 @@ module dp_src #(
             if (!sr_sent || mpos >= 1024) begin
               mpos = 0;
               sr_sent = 1;
+              mframes = mframes + 1;
               msym = {1'b1, 8'hbc};
             end else if (act_left > 0) begin
               mk_i = 4 - act_left;
               msym = {1'b1, kcode((mk_i == 1 || mk_i == 2) ? ((fault == 8'd36 && mk_i == 2) ? 0 : 1) : 0)};
               act_left = act_left - 1;
-              if (act_left == 0 && fault != 8'd36) for (q = 0; q < 64; q = q + 1) actv[q] = stag[q];
+              if (act_left == 0 && fault != 8'd36) begin for (q = 0; q < 64; q = q + 1) actv[q] = stag[q]; vidx1 = 0; vidx2 = 0; end
+            end else if (ecf_run > 0) begin
+              // four ECFs: the eight bytes of the word, four times, in 32 consecutive MTPHs
+              msym = {1'b0, ecf_b(32 - ecf_run)};
+              ecf_run = ecf_run - 1;
+              if (ecf_run == 0 && ecf_act_next) begin ecf_act_next = 0; act_left = 4; end
             end else if (act_want) begin
               act_ok = !(keepout(mpos) || keepout((mpos + 1) % 1024) || keepout((mpos + 2) % 1024) || keepout((mpos + 3) % 1024));
-              if (act_ok && mpos >= 40) begin
+              if (MSTECF == 2) begin
+                // the ECFs first, the ACT 32 MTPHs later (positions 3 .. 987 for the ECFs)
+                act_ok = !(keepout((mpos + 32) % 1024) || keepout((mpos + 33) % 1024) || keepout((mpos + 34) % 1024) || keepout((mpos + 35) % 1024));
+                if (act_ok && mpos >= 40) begin
+                  act_want = 0;
+                  ecf_act_next = 1;
+                  ecf_run = 32;
+                  msym = {1'b0, ecf_b(0)};
+                  ecf_run = 31;
+                end
+              end else if (act_ok && mpos >= 40) begin
                 act_want = 0;
                 act_left = 3;
                 msym = {1'b1, kcode(0)};
               end
+            end else if (MSTECF != 0 && mpos == 988 && !(fault == 8'd111 && mframes >= 2)) begin
+              ecf_run = 32;
+              msym = {1'b0, ecf_b(0)};
+              ecf_run = 31;
+            end else if (fault == 8'd112 && MSTECF != 0 && mpos == 100 && !f112) begin
+              f112 = 1;
+              ecf_run = 32;
+              msym = {1'b0, ecf_b(0)};
+              ecf_run = 31;
             end
             sym[0] = msym;
           end else begin
@@ -1457,6 +1587,11 @@ module dp_src #(
               kcnt[actv[msl]] = kcnt[actv[msl]] + 1;
             end
             sym[0] = {1'b0, mdat};
+            if (MSTVID != 0 && actv[msl] != 8'd0) begin
+              // video: the next symbol of the stream, control symbols as the index-coded K symbols of the slot model
+              if (actv[msl] == 8'd1) begin sym[0] = mv_sym(1, vidx1); vidx1 = vidx1 + 1; end
+              else begin sym[0] = mv_sym(2, vidx2); vidx2 = vidx2 + 1; end
+            end
           end
           msl = msl + 1;
           if (msl == 64) begin msl = 0; mpos = mpos + 1; mtpn = mtpn + 1; end
@@ -1670,7 +1805,7 @@ module dp_src #(
   reg  [127:0] st_w  [0:127];                                  // data words of lanes 3..0 (lane 0 in the low 32 bits)
   reg  [127:0] st_wa [0:127];                                  // the same with the defect of the fault `st_tag` selects (65 + tag, 0: none)
   reg  [3:0]  st_tag [0:127];
-  integer     st_n;
+  integer     stb_n;
   reg         vc_ctl;
   reg  [3:0]  vc_val;
   reg  [127:0] vc_w;
@@ -1692,11 +1827,11 @@ module dp_src #(
   endfunction
 
   task automatic st_ctl_put(input [3:0] v);
-    begin st_ctl[st_n] = 1'b1; st_val[st_n] = v; st_w[st_n] = 128'd0; st_wa[st_n] = 128'd0; st_tag[st_n] = 4'd0; st_n = st_n + 1; end
+    begin st_ctl[stb_n] = 1'b1; st_val[stb_n] = v; st_w[stb_n] = 128'd0; st_wa[stb_n] = 128'd0; st_tag[stb_n] = 4'd0; stb_n = stb_n + 1; end
   endtask
 
   task automatic st_data_put(input [127:0] w);
-    begin st_ctl[st_n] = 1'b0; st_val[st_n] = 4'd0; st_w[st_n] = w; st_wa[st_n] = w; st_tag[st_n] = 4'd0; st_n = st_n + 1; end
+    begin st_ctl[stb_n] = 1'b0; st_val[stb_n] = 4'd0; st_w[stb_n] = w; st_wa[stb_n] = w; st_tag[stb_n] = 4'd0; stb_n = stb_n + 1; end
   endtask
 
   // the video frame as v128::frame_cycles: per line BE and the pixel data of an active line, BS, VB-ID; the MSA packet, the Audio_TimeStamp SDP and a 32 byte SDP in the blanking lines
@@ -1708,7 +1843,7 @@ module dp_src #(
     reg [47:0] vf, vfa, af, afa;
     integer q2;
     begin
-      st_n = 0;
+      stb_n = 0;
       vf = 48'd148500000; vfa = 48'd148500000 * 102 / 100; af = 48'd512 * 48000; afa = 48'd512 * 48000 * 102 / 100;
       for (y = 0; y < VT; y = y + 1) begin
         if (y < VH) begin
@@ -1723,23 +1858,23 @@ module dp_src #(
             wa = w;
             wa[31:24] = 8'h55;
             st_data_put(w);
-            if (s == 5) begin st_wa[st_n - 1] = wa; st_tag[st_n - 1] = 4'd1; end
+            if (s == 5) begin st_wa[stb_n - 1] = wa; st_tag[stb_n - 1] = 4'd1; end
           end
         end
         st_ctl_put(4'd2);
         x32 = (y + 1 >= VH) ? 32'd1 : 32'd0;
         st_data_put({4{x32}});
-        if (y == 0) begin st_wa[st_n - 1] = {4{x32 | 32'h100}}; st_tag[st_n - 1] = 4'd3; end
+        if (y == 0) begin st_wa[stb_n - 1] = {4{x32 | 32'h100}}; st_tag[stb_n - 1] = 4'd3; end
         if (y == VH) begin
           // the MSA packet: SS SS, VFREQ[47:24] on lane 3, HTotal VTotal / HStart VStart / HWidth VHeight with VFREQ[23:0] on lane 3, HSP|HSW VSP|VSW
           st_ctl_put(4'd6);
           st_ctl_put(4'd6);
           st_data_put({pack4(vf[47:40], vf[39:32], vf[31:24], 8'd0), 96'd0});
-          st_wa[st_n - 1] = {pack4(vfa[47:40], vfa[39:32], vfa[31:24], 8'd0), 96'd0};
-          st_tag[st_n - 1] = 4'd6;
+          st_wa[stb_n - 1] = {pack4(vfa[47:40], vfa[39:32], vfa[31:24], 8'd0), 96'd0};
+          st_tag[stb_n - 1] = 4'd6;
           st_data_put({pack4(vf[23:16], vf[15:8], vf[7:0], 8'h21), pack4(8'd0, 8'd32, 8'd0, 8'd6), pack4(8'd0, 8'd6, 8'd0, 8'd2), pack4(8'd0, 8'd48, 8'd0, 8'd9)});
-          st_wa[st_n - 1] = {pack4(vfa[23:16], vfa[15:8], vfa[7:0], 8'h21), pack4(8'd0, 8'd32, 8'd0, 8'd6), pack4(8'd0, 8'd6, 8'd0, 8'd2), pack4(8'd0, 8'd48, 8'd0, 8'd9)};
-          st_tag[st_n - 1] = 4'd6;
+          st_wa[stb_n - 1] = {pack4(vfa[23:16], vfa[15:8], vfa[7:0], 8'h21), pack4(8'd0, 8'd32, 8'd0, 8'd6), pack4(8'd0, 8'd6, 8'd0, 8'd2), pack4(8'd0, 8'd48, 8'd0, 8'd9)};
+          st_tag[stb_n - 1] = 4'd6;
           st_data_put({32'd0, 32'd0, pack4(8'h80, 8'h01, 8'd0, 8'd0), pack4(8'h80, 8'h02, 8'd0, 8'd0)});
           st_ctl_put(4'd5);
         end
@@ -1749,12 +1884,12 @@ module dp_src #(
           st_data_put({pack4(8'h48, 8'd0, 8'd0, 8'd0), pack4(8'h17, 8'd0, 8'd0, 8'd0), pack4(8'h01, 8'd0, 8'd0, 8'd0), pack4(8'h00, 8'd0, 8'd0, 8'd0)});
           x32 = pack4(af[47:40], af[39:32], af[31:24], 8'd0);
           st_data_put({4{x32}});
-          st_wa[st_n - 1] = {4{pack4(afa[47:40], afa[39:32], afa[31:24], 8'd0)}};
-          st_tag[st_n - 1] = 4'd5;
+          st_wa[stb_n - 1] = {4{pack4(afa[47:40], afa[39:32], afa[31:24], 8'd0)}};
+          st_tag[stb_n - 1] = 4'd5;
           x32 = pack4(af[23:16], af[15:8], af[7:0], 8'd0);
           st_data_put({4{x32}});
-          st_wa[st_n - 1] = {4{pack4(afa[23:16], afa[15:8], afa[7:0], 8'd0)}};
-          st_tag[st_n - 1] = 4'd5;
+          st_wa[stb_n - 1] = {4{pack4(afa[23:16], afa[15:8], afa[7:0], 8'd0)}};
+          st_tag[stb_n - 1] = 4'd5;
           st_ctl_put(4'd5);
         end
         if (y == VH + 2) begin
@@ -1766,7 +1901,7 @@ module dp_src #(
             for (ln = 0; ln < 4; ln = ln + 1) w[32 * ln +: 32] = pack4(vpl(16 * s + 4 * ln), vpl(16 * s + 4 * ln + 1), vpl(16 * s + 4 * ln + 2), vpl(16 * s + 4 * ln + 3));
             st_data_put(w);
             st_data_put(128'd0);
-            if (s == 1) begin st_wa[st_n - 1] = {32'd0, 32'd0, 32'd1, 32'd0}; st_tag[st_n - 1] = 4'd4; end
+            if (s == 1) begin st_wa[stb_n - 1] = {32'd0, 32'd0, 32'd1, 32'd0}; st_tag[stb_n - 1] = 4'd4; end
           end
           st_ctl_put(4'd5);
         end
@@ -1806,7 +1941,7 @@ module dp_src #(
 
   initial begin
     st_build;
-    if (st_n != NST) $display("DP SRC: the video table has %0d entries, %0d expected", st_n, NST);
+    if (stb_n != NST) $display("DP SRC: the video table has %0d entries, %0d expected", stb_n, NST);
     lj = 0; vf72 = 0; vf73 = 0; vf74 = 0; vf75 = 0; gcl = 0;
   end
 

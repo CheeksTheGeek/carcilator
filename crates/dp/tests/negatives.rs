@@ -2,6 +2,7 @@
 //! One negative test per rule: a deliberately defective stream must be reported by exactly that rule's ID and by nothing else. `neg` is an exhaustive `match` over `Rule`, so a rule
 //! without a negative test cannot exist.
 
+mod branch_neg;
 mod fec_neg;
 mod lttpr_neg;
 mod sdps_neg;
@@ -10,6 +11,7 @@ mod v128neg;
 use dp::Rule;
 use dp::aux::{self, Burst, Req, Side, UI_PS};
 use dp::c128::Fault128;
+use dp::branch::BranchFault;
 use dp::chk::Checker;
 use dp::link::Link;
 use dp::lt::{Io, LtFault, SrcCfg};
@@ -129,6 +131,7 @@ fn mstf(f: MstFault, program: bool) -> BTreeSet<Rule> {
     let mut c = hpd_chk();
     let mut e = MstEnc::new();
     e.fault = f;
+    e.ecf = Some(0x1122_3344_5566_7788);
     e.stage(&[(1, 1, 10), (2, 11, 5)]);
     if program {
         for a in e.programmed.clone() {
@@ -402,6 +405,15 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         Rule::SidebandCrc4 => sb(1),
         Rule::SidebandCrc8 => sb(2),
         Rule::SidebandFraming => sb(3),
+        Rule::EcfFraming => mstf(MstFault::EcfCopy, true),
+        Rule::MstVideo => {
+            let mut f = dp::mstvid::frame(1);
+            f[40] = Slot::Data(0xff);
+            let v = dp::mstvid::check_frame(1, &f);
+            v.into_iter().map(|x| x.0).collect()
+        }
+        Rule::BranchPayload => branch_neg::run(BranchFault::WrongPort).0,
+        Rule::BranchRad => branch_neg::run(BranchFault::RadNotShifted).0,
         Rule::PbnSlots => {
             let mut c = hpd_chk();
             c.alloc(0, 2000, 10, 5400, 4);

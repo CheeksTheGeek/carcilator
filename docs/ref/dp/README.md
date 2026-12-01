@@ -122,8 +122,8 @@ UP_REP (01200h) in AUX bursts, read from DOWN_REP (01400h) / UP_REQ (01600h); AL
 index scrambling: defined here, the E2E interface is logical anyway). `MstEnc` generates MTPs (SR in the MTPH every 1024th MTP, ACT = C0 C1 C1 C0 in four consecutive MTPHs at the first position outside
 the keep-out, VC payload ID table staged and applied at the ACT, unallocated slots 00h); `MstChk` is the DPRX view (rules DP-T1..T7); `crc4` / `crc8` / `encode` / `check` / `check_transaction` /
 `packets` the sideband message framing (DP-T8..T10, the CRC routines are the specification's C code, tested against an independent polynomial division); `pbn_slots` / `check_alloc` the PBN arithmetic
-(HBR2 x4: 40 PBN per slot, DP-T11). Not modelled: the 32-slot Encryption Control Field before an ACT (2.6.11), the 4-symbol index sequences' LFSR scrambling, the downstream branch device (message routing, RAD
-update), the sideband message bodies beyond the framing, MST over 128b/132b (the MTP header is replaced by the VCPF / Link Layer Control symbols, 2.7).
+(HBR2 x4: 40 PBN per slot, DP-T11). Not modelled: the 4-symbol index sequences' LFSR scrambling, the sideband message bodies beyond the framing and ALLOCATE_PAYLOAD, MST over 128b/132b (the MTP header is replaced by the VCPF / Link
+Layer Control symbols, 2.7), LVP content. The Encryption Control Field, video in the VC payloads and the branch device: section 22.
 
 ## 9. HPD (DP2 3.3, Table 3-4)
 
@@ -191,8 +191,7 @@ adjust requests) mapped onto one pseudo DPRX per hop (`Sink`, so the status logi
 mode passes F0010h.. through: the DPRX answers reserved space) and the reset to Transparent mode. `train_chain` is the DPTX side: LTTPR recognition (the 5-byte read of F0000h..F0004h), the 55h / AAh mode writes, then every link
 trained fully nearest to the DPTX first with `lt::SourceLt` behind `HopIo` (which presents the PHY_REPEATERx registers under the DPRX's addresses), last the link into the DPRX with the DPRX's registers. Clean chains of 1, 2, 3 and 8
 repeaters train without a violation. Rules DP-R1 .. DP-R10 (recognition, mode, Transparent-mode misuse, hop order, DPRX only after the repeaters, patterns TPS1 / TPS4, capability reads first, status read interval, capability values,
-write ACK), negatives in `tests/lttpr_neg`, exact limit tests in `tests/lttpr.rs`. **Gaps**: 128b/132b chains (same per-hop structure, rule R6 not applied to 128b/132b patterns), per-lane drive-level adjust of the DPTX against ADJUST_REQUEST_PHY_REPEATERx
-(the existing DP-L6 / DP-L7 judge the DPRX link only), the LTTPR power-saving state and extended wake timeout (3.6.10), AUX request / response delays (350 us), HPD pass-through timing, LTTPRs in the E2E (SV source, Carcilator sink).
+write ACK), negatives in `tests/lttpr_neg`, exact limit tests in `tests/lttpr.rs`. **Gaps**: the LTTPR power-saving state and extended wake timeout (3.6.10), HPD pass-through timing (200 us), the electrical mandates. Done since: per-hop drive-level rules, 128b/132b chains, AUX delays and LTTPRs in the E2E: section 21.
 
 ## 17. SDP types, audio timestamp, DSC transport (`crates/dp/src/sdps.rs`, `dsc.rs`; DP2 2.2.5, Tables 2-98 .. 2-125)
 
@@ -266,3 +265,34 @@ and FEC_ERROR_COUNT was read.
 a wrong fifth symbol (F4), 84 FEC_DECODE_DIS likewise (F5), 85 FEC_DECODE_EN 50 LL codes after the training (F6), 86 FEC_READY never written (F7), 87 FEC_DECODE_EN while TRAINING_PATTERN_SET is still selected (F8), 88 FEC_ERROR_COUNT read
 as the single byte 00282h (F11); sink faults `+DP_SINKFAULT=14` (FEC_CAPABLE without the counter bits, F10), `=15` / `=16` (running indicator never / 6 ms after the sequence, F9). After a wrong EN / DIS sequence the checker goes on
 as if the sequence had been right, so the stream behind it is still read as FEC blocks and one defect gives one report. All eleven FEC rules are reached by a run from the source (F10 and F9 through a sink defect the source's reads expose).
+
+## 21. LTTPR chains end to end (`rtl/dp_ref/dp_src.sv` with `LTTPR = 1`, `crates/dp-carc` with `LTTPR = n`, `crates/dp/src/chk.rs hop_txn`; DP2 3.6)
+
+**Main link model.** DP2 3.6.6.1 / 3.6.6.2: "DPTX shall drive the training patterns" and an LTTPR "does not create training patterns. The LTTPR shall pass training patterns that are received on its UFP to its DFP": so the main link of the DPTX
+carries, for every hop, the pattern of the link under training. `tx_vs` / `tx_pe` (defined here) are the drive levels the receiver of that link sees (the DPTX's own for the first link, the upstream repeater's for the others: the DPTX
+commands those through TRAINING_LANEx_SET_PHY_REPEATERx, 3.6.6.2). The sink (`DpSink`, parameter `LTTPR` = n) puts `dp::lttpr::Lttpr` in front of the DPRX model and shows every repeater's receiver pseudo sink that pattern and level on
+each AUX request; replies are delayed by `LTTPR_US` (default 100 us, at most 350 us) per repeater (a request to the LTTPR field by one, any other by all of them).
+
+**Checker.** In Non-transparent mode a request to a PHY_REPEATERx register is judged by the link training rules as the DPRX register it stands for (`Checker::hop_txn`: F0010h.. -> 00102h.., F0030h.. -> 00202h.., F0033h / F0034h ->
+00206h / 00207h, the status read as the 6-byte image with 00205h inserted): pattern and lane settings together (L1), start level (L3), clock recovery wait (L4), adjust requests honoured (L6), drive combinations (L7), loop limits
+(L8, L9), SCRAMBLING_DISABLE (L12), the pattern on the main link (L14) apply to every hop. Not applied to a hop because an LTTPR rule owns it: `EqWait` (R8: the interval is the repeater's) and the equalization pattern choice (R6: TPS4 for
+an LTTPR link). R6 no longer judges the SCRAMBLING_DISABLE bit (that is L12 on every link). A7 allows 300 us + 350 us per LTTPR (one for a request to the LTTPR field, defined here) and A8 requires 3.2 ms (not 400 us) after an unanswered
+request once LTTPRs were recognised (2.11.2). `HopIo` of the Rust `Link` now drives the pattern on the main link as well, as the specification says. 128b/132b: the interval and capability register is F0022h (`+12h`), a 128b/132b link reads that
+one (R7 / R8 follow it); the DPTX writes MAIN_LINK_CHANNEL_CODING_SET first and drives 128b/132b_TPS1 / TPS2 for every hop, FFE presets from the ADJUST_REQUEST_PHY_REPEATERx of the hop.
+
+**Source.** `LTTPR = 1`: HPD, the 5-byte read of F0000h (recognition), PHY_REPEATER_MODE 55h then AAh, the DPRX capabilities, the configuration (LINK_BW_SET / LANE_COUNT_SET, 128b/132b: coding first), then for the repeaters n .. 1 and the DPRX
+the same training state machine with the addresses of the link (TRAINING_PATTERN_SET, TRAINING_LANEx_SET, status, read interval registers selected by `hop`), TPS1 then TPS4 (128b/132b: TPS1 then TPS2) per repeater, the status read after the
+repeater's own read interval; video follows on the DPRX link. Configurations `lt2` (2 repeaters x4 HBR), `lt1` (one repeater, 2 lanes HBR2), `lt3r` (3 repeaters with a 4 ms read interval), `lg2` (2 repeaters, UHBR10 x4 with video), `lg1r` (one
+repeater, UHBR13.5 x2, 4 ms interval). Fault runs: 100 eight-byte recognition read (R1), 101 mode 11h (R2), 102 no mode change (R3), 105 links trained nearest the DPRX first (R4), 103 link of repeater 1 skipped (R5), 106 TPS2 on a repeater link
+(R6), 104 capability registers not read (R7), 107 status read 10 us after the pattern (R8, 8b/10b and 128b/132b), sink faults `+DP_LTTPRFAULT=2/3` (R9), `=1` (R10), `+DP_LTTPR_US=900` (A7); 128b/132b R4, R5, R7, R8.
+
+## 22. MST: video in the VC payloads, Encryption Control Field, branch device (`mstvid.rs`, `mst.rs`, `branch.rs`; DP2 2.6.9, 2.6.11, 2.14.5)
+
+**Video.** `mstvid` defines (defined here) the stream layout of a VC payload at the time slot level: per line BE (C1), the pixels as R G B bytes, BS (C0), VB-ID; 600 symbols per frame; stream `id` shows the test pattern shifted by `8 (id - 1)` pixels. `StreamRx`
+judges every frame (DP-T13). In the E2E (`MSTVID = 1`) the two streams (20 and 10 time slots) carry it; the sink counts bit-exact frames per stream from the ACT on (config `mstv`).
+**ECF.** `MstEnc::ecf` sends four ECFs (the eight bytes of the 64-bit word, ECF0 = Data[7:0], four times, 32 MTPHs) in the fixed location 36 MTPHs before the SR of every Link Frame, and with `ecf_before_act` (`MSTECF = 2` in the SV) in front of every ACT
+(starting 32 MTPHs before it); `MstChk` (DP-T12) requires identical copies, one fixed ECF per Link Frame once ECFs are in use (an all-zero word cannot be told from the fill: defined here) and an ACT right behind a complete ECF outside the fixed
+location; a lone non-zero MTPH data symbol stays DP-T1. Fault runs 110 (a byte of the third copy), 111 (no ECF in the second Link Frame), 112 (a complete ECF at MTPH 100 without ACT) are T12; 113 (a pixel of stream 1), 114 (a VB-ID) are T13.
+**Branch.** `branch::Branch` (Rust only): one upstream port, two downstream ports; ALLOCATE_PAYLOAD for the branch itself names the VC payload of each port; the payloads of the upstream table go out on their port, re-packed into slots 1.. with the
+downstream link's own SR / ACT (`MstEnc`), after the upstream ACT, symbol for symbol (DP-T14; `PortSink`); messages for a device behind it are forwarded on `RAD[0]` with `forward_header` (2.14.5: LCR - 1, RAD shifted, the input port appended;
+the Figure 2-140 numbers are a test) judged by `check_forward` (DP-T15). Faults: WrongPort, DropSymbol (T14), DownstreamGap (T6 on the downstream link), RadNotShifted, LcrNotDecremented, InputPortMissing (T15).

@@ -40,6 +40,11 @@ fn run(n: usize, lf: LttprFault, rd: u8, cf: ChainFault, cfg_of: &dyn Fn(Option<
     finish(l)
 }
 
+/// A two-repeater chain whose link into repeater 2 (the first one trained) is trained by a DPTX with the fault `f`: the link training rules judge the hop as they judge the DPRX link.
+pub fn hop_fault(f: LtFault) -> BTreeSet<Rule> {
+    run(2, LttprFault::None, 0, ChainFault::None, &|h| SrcCfg { fault: if h == Some(2) { f } else { LtFault::None }, ..Default::default() })
+}
+
 /// The rules reported for the scenario of an R-series rule.
 pub fn neg(r: Rule) -> BTreeSet<Rule> {
     match r {

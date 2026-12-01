@@ -85,7 +85,18 @@ pub enum MstFault {
     Gap,
     /// An unallocated slot carries a non-zero symbol (T7).
     Unalloc,
+    /// One byte of the third copy of the fixed-location ECF differs (T12).
+    EcfCopy,
+    /// The fixed-location ECF is left out of the second Link Frame (T12).
+    EcfMissing,
+    /// A complete ECF at MTPH position 100 that no ACT follows (T12).
+    EcfLoose,
 }
+
+/// MTPH positions of the fixed ECF: 32 MTPHs starting 36 before the SR (DP2 2.6.11.1).
+pub const ECF_FIXED: u64 = SR_INTERVAL_MTPS - 36;
+/// MTPHs of four consecutive ECFs.
+pub const ECF_LEN: u64 = 32;
 
 /// VC payload ID table entries: (id, start slot 1..63, count).
 pub type Alloc = (u8, u8, u8);
@@ -117,6 +128,13 @@ pub struct MstEnc {
     act_want: bool,
     sr_sent: bool,
     n: u64,
+    /// The 64-bit Encryption Control Field word (DP2 2.6.11.1); when set, four consecutive ECFs are sent in the fixed location of every Link Frame.
+    pub ecf: Option<u64>,
+    /// Send the ECFs immediately in front of every ACT as well (the ACT then starts 32 MTPHs after the ECFs began).
+    pub ecf_before_act: bool,
+    ecf_run: u64,
+    ecf_act_next: bool,
+    frames: u64,
 }
 
 impl Default for MstEnc {
@@ -127,7 +145,7 @@ impl Default for MstEnc {
 
 impl MstEnc {
     pub fn new() -> MstEnc {
-        MstEnc { fault: MstFault::None, sr_interval: SR_INTERVAL_MTPS, pos: 0, active: [0; 64], staged: [0; 64], programmed: vec![], act_left: 0, act_want: false, sr_sent: false, n: 0 }
+        MstEnc { fault: MstFault::None, sr_interval: SR_INTERVAL_MTPS, pos: 0, active: [0; 64], staged: [0; 64], programmed: vec![], act_left: 0, act_want: false, sr_sent: false, n: 0, ecf: None, ecf_before_act: false, ecf_run: 0, ecf_act_next: false, frames: 0 }
     }
 
     /// Program the staged table (what the DPTX writes to DPCD 001C0h..001C2h).
@@ -141,6 +159,16 @@ impl MstEnc {
         if self.fault == MstFault::EarlyApply {
             self.active = self.staged;
         }
+    }
+
+    /// The next ECF data symbol: byte `k mod 8` of the word (ECF0 = Data[7:0], DP2 2.6.11.1), `k` the index in the 32 MTPHs.
+    fn ecf_byte(&self) -> u8 {
+        let k = (ECF_LEN - self.ecf_run) as usize;
+        let mut b = self.ecf.unwrap_or(0).to_le_bytes()[k % 8];
+        if self.fault == MstFault::EcfCopy && k == 20 {
+            b ^= 0x10;
+        }
+        b
     }
 
     /// Ask for an ACT at the next legal MTPH position.
@@ -161,6 +189,9 @@ impl MstEnc {
         if at_sr {
             self.pos = 0;
             self.sr_sent = true;
+            self.frames += 1;
+            self.ecf_run = 0;
+            self.ecf_act_next = false;
             m[0] = Slot::Sr;
         } else if self.act_left > 0 {
             let i = 4 - self.act_left as usize;
@@ -169,13 +200,35 @@ impl MstEnc {
             if self.act_left == 0 && !matches!(self.fault, MstFault::EarlyApply | MstFault::ActBadSeq) {
                 self.active = self.staged;
             }
+        } else if self.ecf_run > 0 {
+            m[0] = Slot::Data(self.ecf_byte());
+            self.ecf_run -= 1;
+            if self.ecf_run == 0 && self.ecf_act_next {
+                // the ACT follows the ECFs immediately
+                self.ecf_act_next = false;
+                self.act_left = 4;
+            }
         } else if self.act_want {
             let ok = if self.fault == MstFault::ActInKeepout { self.pos == 10 } else { act_start_ok(self.pos) };
-            if ok && (self.fault != MstFault::ActNoUpdate || self.pos > 40) {
+            if self.ecf_before_act && self.ecf.is_some() {
+                // ECFs first, the ACT 32 MTPHs later; the ECFs stay out of the SR / LVP / ACT-reserved region (MTPH positions 3 .. 987)
+                if self.pos >= 3 && act_start_ok(self.pos + ECF_LEN) {
+                    self.act_want = false;
+                    self.ecf_act_next = true;
+                    self.ecf_run = ECF_LEN;
+                    m[0] = Slot::Data(self.ecf_byte());
+                    self.ecf_run -= 1;
+                }
+            } else if ok && (self.fault != MstFault::ActNoUpdate || self.pos > 40) {
                 self.act_want = false;
                 self.act_left = 3;
                 m[0] = Slot::Idx(ACT_SEQ[0]);
             }
+        } else if self.ecf.is_some() && ((self.pos == ECF_FIXED && !(self.fault == MstFault::EcfMissing && self.frames >= 2)) || (self.fault == MstFault::EcfLoose && self.pos == 100)) {
+            // the fixed location, or (EcfLoose) a complete ECF that no ACT follows
+            self.ecf_run = ECF_LEN;
+            m[0] = Slot::Data(self.ecf_byte());
+            self.ecf_run -= 1;
         } else if self.fault == MstFault::DataInMtph && self.pos == 77 {
             m[0] = Slot::Data(0x5a);
         }
@@ -210,6 +263,13 @@ pub struct MstChk {
     updated: bool,
     pub mtps: u64,
     pub acts: u64,
+    /// The data symbols of the MTPHs of the Link Frame under way (None: SR, ACT or nothing), by MTPH position.
+    h: Vec<Option<u8>>,
+    /// MTPH positions that carried a non-zero data symbol outside the fixed ECF location and are not (yet) explained by an ECF followed by an ACT.
+    stray: Vec<u64>,
+    ecf_seen: bool,
+    ecf_cand: Option<u64>,
+    pub ecfs: u64,
 }
 
 impl Default for MstChk {
@@ -233,11 +293,92 @@ impl MstChk {
             updated: false,
             mtps: 0,
             acts: 0,
+            h: vec![None; SR_INTERVAL_MTPS as usize + 64],
+            stray: vec![],
+            ecf_seen: false,
+            ecf_cand: None,
+            ecfs: 0,
+        }
+    }
+
+    /// Four consecutive ECFs: 32 MTPHs from `start` carry the same eight data symbols four times (DP2 2.6.11.1; the DPRX corrects by majority voting, the DPTX sends identical copies).
+    fn ecf_copies(&mut self, start: u64) -> bool {
+        let b: Vec<u8> = (0..ECF_LEN).map(|i| self.h.get((start + i) as usize).copied().flatten().unwrap_or(0)).collect();
+        let ok = (8..b.len()).all(|i| b[i] == b[i % 8]);
+        if !ok {
+            self.v(Rule::EcfFraming, format!("the four ECFs from MTPH position {start} are not four identical copies: {b:02x?}"));
+        }
+        ok
+    }
+
+    fn window_has_data(&self, start: u64) -> bool {
+        (0..ECF_LEN).any(|i| self.h.get((start + i) as usize).copied().flatten().is_some_and(|d| d != 0))
+    }
+
+    /// After every MTPH: the fixed ECF location, the strays, an ECF not followed by an ACT.
+    fn mtph_tick(&mut self, p: u64, is_act_start: bool) {
+        if let Some(end) = self.ecf_cand.take() {
+            if p == end + 1 && is_act_start {
+                // an ECF immediately followed by the ACT: judged when the ACT started
+            } else if p == end + 1 {
+                self.v(Rule::EcfFraming, format!("four ECFs ending at MTPH position {end} are not followed by an ACT sequence"));
+            }
+            let lo = end + 1 - ECF_LEN;
+            self.stray.retain(|&e| e < lo || e > end);
+        }
+        if p == ECF_FIXED + ECF_LEN - 1 {
+            if self.window_has_data(ECF_FIXED) {
+                self.ecf_copies(ECF_FIXED);
+                self.ecf_seen = true;
+                self.ecfs += 1;
+            } else if self.ecf_seen {
+                self.v(Rule::EcfFraming, format!("no ECF in the fixed location (MTPH positions {ECF_FIXED}..{}) of this Link Frame", ECF_FIXED + ECF_LEN - 1));
+                self.ecf_seen = false;
+            }
+        }
+        // a complete ECF outside the fixed location (periodic over 32 MTPHs, not all zero): an ACT has to follow it
+        if (ECF_LEN + 2..ECF_FIXED).contains(&p) && self.window_has_data(p + 1 - ECF_LEN) && !is_act_start {
+            let b: Vec<Option<u8>> = (0..ECF_LEN).map(|i| self.h[(p + 1 - ECF_LEN + i) as usize]).collect();
+            if b.iter().all(|x| x.is_some()) && (8..b.len()).all(|i| b[i] == b[i % 8]) {
+                self.ecf_cand = Some(p);
+            }
+        }
+        // data that no ACT can explain any more
+        let mut gone = vec![];
+        self.stray.retain(|&e| {
+            let old = p > e + ECF_LEN;
+            if old {
+                gone.push(e);
+            }
+            !old
+        });
+        for e in gone {
+            self.v(Rule::MtpStructure, format!("MTPH time slot at position {e} carries data {:02x?} (SR, ACT or 00h expected)", self.h.get(e as usize).copied().flatten()));
+        }
+    }
+
+    /// The first symbol of an ACT sequence at MTPH position `p`: ECFs in the 32 MTPHs in front of it belong to it.
+    fn act_start_ecf(&mut self, p: u64) {
+        if p >= ECF_LEN && self.window_has_data(p - ECF_LEN) {
+            self.ecf_copies(p - ECF_LEN);
+            self.ecfs += 1;
+            self.ecf_seen = true;
+            let lo = p - ECF_LEN;
+            self.stray.retain(|&e| e < lo || e >= p);
         }
     }
 
     fn v(&mut self, r: Rule, m: String) {
         self.viol.push((r, m));
+    }
+
+    /// The VC payload ID of time slot `s` in the table the last ACT made active / in the staged table.
+    pub fn active_id(&self, s: usize) -> u8 {
+        self.active_tab.get(s).copied().unwrap_or(0)
+    }
+
+    pub fn staged_id(&self, s: usize) -> u8 {
+        self.staged_tab.get(s).copied().unwrap_or(0)
     }
 
     /// A write to the VC payload ID table registers (DPCD 001C0h..001C2h, one (id, start, count) triplet).
@@ -290,6 +431,11 @@ impl MstChk {
                     if self.locked && self.pos != limu("T_sr_mtps", SR_INTERVAL_MTPS) {
                         self.v(Rule::SrInterval, format!("SR after {} MTPs (1024 expected)", self.pos));
                     }
+                    for e in std::mem::take(&mut self.stray) {
+                        self.v(Rule::MtpStructure, format!("MTPH time slot at position {e} carries data {:02x?} (SR, ACT or 00h expected)", self.h.get(e as usize).copied().flatten()));
+                    }
+                    self.h.iter_mut().for_each(|x| *x = None);
+                    self.ecf_cand = None;
                     self.locked = true;
                     self.pos = 0;
                     if self.act_i != 0 {
@@ -300,6 +446,9 @@ impl MstChk {
                 Slot::Idx(c) => {
                     if self.act_i == 0 {
                         self.act_start = self.pos;
+                        if c == ACT_SEQ[0] {
+                            self.act_start_ecf(self.pos);
+                        }
                     }
                     if c != ACT_SEQ[self.act_i as usize] {
                         self.v(Rule::ActSequence, format!("ACT symbol {} is C{c}, C{} expected", self.act_i, ACT_SEQ[self.act_i as usize]));
@@ -317,10 +466,22 @@ impl MstChk {
                         self.v(Rule::ActSequence, "the ACT sequence is shorter than four MTPH time slots".into());
                         self.act_i = 0;
                     }
-                    if d != 0 {
+                    if self.locked {
+                        if let Some(x) = self.h.get_mut(self.pos as usize) {
+                            *x = Some(d);
+                        }
+                        // data outside the fixed ECF location is judged once it is clear whether an ECF and an ACT explain it
+                        if d != 0 && !(ECF_FIXED..ECF_FIXED + ECF_LEN).contains(&self.pos) {
+                            self.stray.push(self.pos);
+                        }
+                    } else if d != 0 {
                         self.v(Rule::MtpStructure, format!("MTPH time slot carries data {d:02x} (SR, ACT or 00h expected)"));
                     }
                 }
+            }
+            if self.locked {
+                let act_first = self.act_i == 1 && matches!(s, Slot::Idx(_));
+                self.mtph_tick(self.pos, act_first);
             }
             if self.locked && self.pos >= limu("T_sr_mtps", SR_INTERVAL_MTPS) && s != Slot::Sr {
                 self.v(Rule::SrInterval, format!("no SR in MTPH position {}", self.pos));

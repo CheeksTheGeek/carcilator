@@ -135,7 +135,7 @@ impl Lttpr {
     fn map(&self, off: u32) -> Result<u32, u8> {
         match off {
             0..=4 => Ok(0x102 + off),
-            0x10 => Err(self.rd_interval),
+            0x10 | 0x12 => Err(self.rd_interval),
             0x11 => Err(0x03),
             0x20..=0x22 => Ok(0x202 + off - 0x20),
             0x23 | 0x24 => Ok(0x206 + off - 0x23),
@@ -281,9 +281,10 @@ impl Io for HopIo<'_> {
         if self.rep.is_some() {
             self.pat = p;
             self.show();
-        } else {
-            self.l.pattern(p);
         }
+        // the DPTX drives the training pattern of every hop and the LTTPRs pass it on (DP2 3.6.6.1: "DPTX shall drive the training patterns"; 3.6.6.2: an LTTPR "does not
+        // create training patterns"): the main link of the DPTX carries the pattern of the hop under training
+        self.l.pattern(p);
     }
 
     fn drive(&mut self, vs: [u8; 4], pe: [u8; 4]) {
@@ -291,9 +292,8 @@ impl Io for HopIo<'_> {
             self.vs = vs;
             self.pe = pe;
             self.show();
-        } else {
-            self.l.drive(vs, pe);
         }
+        self.l.drive(vs, pe);
     }
 
     fn config(&mut self, _bw: u8, _lanes: usize) {}

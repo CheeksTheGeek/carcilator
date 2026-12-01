@@ -4,7 +4,9 @@
 //! Manager wrote, what the Routers answered). The harness may declare the Paths it set up (`declare_path`) and tell link state (`link_active`, `low_power`).
 //! Every numeric limit goes through `mutation::lim` so `tools/usb4/mutate.sh` can shift it.
 
-use crate::cfg::{self, PathEntry, adp, rtr};
+use crate::cfg::{self, PathEntry, adp, rtr, tmua, tmur};
+use crate::drom;
+use crate::ids;
 use crate::codec::{self, Fix};
 use crate::ctrl::{self, Body, Cs, Ctrl, Route, ev};
 use crate::mutation::{limu, off};
@@ -20,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Proto {
     Pcie,
     Usb3,
+    Usb3T,
     DpAux,
     DpMain,
     HostInterface,
@@ -100,7 +103,20 @@ struct PendHp {
     retx: u32,
 }
 
+/// What the checker saw (printed in the PASS line of the E2E runs, so a run that passes proves the mechanisms ran).
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub grants: u64,
+    pub syncs: u64,
+    pub notif_retx: u64,
+    pub hp_retx: u64,
+    pub tunneled: u64,
+    pub ctrl: u64,
+    pub acks: u64,
+}
+
 pub struct Checker {
+    pub stats: Stats,
     pub viol: Vec<Violation<Rule>>,
     /// The Connection Manager side injects illegal Requests on purpose (a test of the Router): CM rules are not reported, the Router's answer is judged against 6.4.3.3.
     pub dut_is_router: bool,
@@ -121,6 +137,11 @@ pub struct Checker {
     hp_last: BTreeMap<(u64, u8), bool>,
     last_sq: BTreeMap<u64, bool>,
     pub proto: crate::chk_proto::ProtoChk,
+    drom_img: BTreeMap<u64, Vec<u8>>,
+    drom_done: BTreeSet<u64>,
+    tmu_unsup: BTreeSet<u64>,
+    ids_out: BTreeMap<(u64, u8), (u32, Ps)>,
+    ids_blk: Option<(usize, Vec<u32>)>,
 }
 
 fn dir_i(d: Dir) -> usize {
@@ -146,6 +167,7 @@ impl Default for Checker {
 impl Checker {
     pub fn new() -> Checker {
         Checker {
+            stats: Stats::default(),
             viol: vec![],
             dut_is_router: false,
             strict_paths: false,
@@ -163,6 +185,11 @@ impl Checker {
             hp_last: BTreeMap::new(),
             last_sq: BTreeMap::new(),
             proto: crate::chk_proto::ProtoChk::default(),
+            drom_img: BTreeMap::new(),
+            drom_done: BTreeSet::new(),
+            tmu_unsup: BTreeSet::new(),
+            ids_out: BTreeMap::new(),
+            ids_blk: None,
         }
     }
 
@@ -214,10 +241,24 @@ impl Checker {
         self.link(link).low_power[dir_i(dir)] = on;
     }
 
+    /// A Time Sync Notification Ordered Set (Delay Request / Delay Response) crossed `link` in `dir` at `t`.
+    pub fn tsnos(&mut self, t: Ps, link: usize, dir: Dir, kind: crate::chk_proto::TsKind) {
+        self.t = t;
+        self.advance(t);
+        for (r, m) in self.proto.tsnos(t, link, dir, kind) {
+            self.v(r, m);
+        }
+    }
+
+    /// The time synchronization mode the Connection Manager configured on `link`.
+    pub fn tmu_mode(&mut self, link: usize, m: crate::tmu::Mode) {
+        self.proto.tmu_mode(link, m);
+    }
+
     pub fn declare_path(&mut self, link: usize, dir: Dir, hop: u8, p: Proto) {
         self.declared.insert((link, dir, hop), p);
         let h = self.hops.entry((link, dir, hop)).or_default();
-        *h = HopSt::default();
+        h.removed = false;
     }
 
     /// The Path is gone (the harness saw the Connection Manager tear it down): its Credit Grant and Sync obligations end.
@@ -298,6 +339,7 @@ impl Checker {
     }
 
     fn tunneled(&mut self, link: usize, dir: Dir, p: &Tlp) {
+        self.stats.tunneled += 1;
         if self.strict_paths && !self.declared.contains_key(&(link, dir, p.hop)) {
             self.v(Rule::PathKnown, format!("link {link} {dir:?}: HopID {} has no Path", p.hop));
         }
@@ -335,6 +377,7 @@ impl Checker {
             self.v(Rule::GrantFormat, format!("Credit Grant Packet with {} payload bytes", p.payload.len()));
             return;
         }
+        self.stats.grants += 1;
         for r in tlp::grant_records(p) {
             let Some((rec, corrected)) = r else {
                 self.v(Rule::GrantRecord, "Credit Grant Record with an uncorrectable ECC");
@@ -365,9 +408,6 @@ impl Checker {
         let was_first = hs.first_grant.is_none();
         if was_first {
             hs.first_grant = Some((r.credits, t));
-            if r.hop != 0 {
-                hs.sent = 0;
-            }
         } else {
             let (c0, _) = hs.first_grant.unwrap();
             let adv = r.credits.wrapping_sub(c0) as u64;
@@ -395,6 +435,7 @@ impl Checker {
     }
 
     fn path_sync(&mut self, link: usize, dir: Dir, p: &Tlp) {
+        self.stats.syncs += 1;
         let t = self.t;
         let Some((pcc, _, _)) = tlp::sync_count(p) else { return };
         if self.link(link).low_power[dir_i(dir)] {
@@ -486,6 +527,9 @@ impl Checker {
                 h.last_sync = Some(t);
             }
         }
+        for (r, m) in self.proto.advance(t) {
+            self.v(r, m);
+        }
         self.advance_cm(t);
     }
 
@@ -508,7 +552,14 @@ impl Checker {
             return;
         }
         let d = ctrl::decode(&p);
+        if !d.crc_ok {
+            self.v(Rule::CtrlCrc, format!("{dir:?}: Control Packet at the Connection Manager with a wrong CRC"));
+        }
         let Some(c) = d.ctrl.clone().filter(|_| d.crc_ok) else { return };
+        if let Some(ip) = ids::IdPacket::from_ctrl(&c) {
+            self.ids_packet(t, dir, &ip, d.dws[2]);
+            return;
+        }
         match dir {
             Dir::Down => self.cm_down(t, c, d.len_ok),
             Dir::Up => self.cm_up(t, c),
@@ -556,6 +607,59 @@ impl Checker {
         Expect::Response
     }
 
+    /// An Inter-Domain packet at the Connection Manager boundary (IDS Chapter 2).
+    fn ids_packet(&mut self, t: Ps, dir: Dir, ip: &ids::IdPacket, dw3: u32) {
+        let bad = ids::check_packet(ip, dw3);
+        if !bad.is_empty() {
+            self.v(Rule::IdsHeader, format!("Inter-Domain packet: {bad:?}"));
+        }
+        let key = (ip.route.topo, ip.sn);
+        if dir == Dir::Down && !ip.response {
+            self.ids_out.insert(key, (ip.ptype, t));
+        } else if dir == Dir::Up && ip.response {
+            match self.ids_out.remove(&key) {
+                None => self.v(Rule::IdsResponse, format!("Inter-Domain response SN {} without a request", ip.sn)),
+                Some((rt, _)) => {
+                    let want = match rt {
+                        ids::ty::UUID_REQ => ids::ty::UUID_RESP,
+                        ids::ty::PROP_READ_REQ => ids::ty::PROP_READ_RESP,
+                        ids::ty::PROP_CHANGED => ids::ty::PROP_CHANGED_RESP,
+                        ids::ty::LINK_STATUS_REQ => ids::ty::LINK_STATUS_RESP,
+                        ids::ty::LINK_CHANGE_REQ => ids::ty::LINK_CHANGE_RESP,
+                        x => x,
+                    };
+                    if ip.ptype != want && ip.ptype != ids::ty::ERROR {
+                        self.v(Rule::IdsResponse, format!("request type {rt} answered with type {}", ip.ptype));
+                    }
+                }
+            }
+            if ip.ptype == ids::ty::PROP_READ_RESP && ip.data.len() >= 10 {
+                // data: source UUID (4), destination UUID (4), offset + block size, generation, block data
+                let (off, size) = ((ip.data[8] & 0xffff) as usize, (ip.data[8] >> 16) as usize);
+                let blk = &ip.data[10..];
+                if off == 0 {
+                    self.ids_blk = Some((size, vec![]));
+                }
+                if let Some((sz, v)) = self.ids_blk.as_mut()
+                    && v.len() == off
+                {
+                    v.extend_from_slice(blk);
+                    if v.len() >= *sz {
+                        let b = std::mem::take(v);
+                        self.ids_blk = None;
+                        let defects = ids::check_block(&b[..size.min(b.len())]);
+                        for d in defects {
+                            match d {
+                                ids::BlockDefect::Required => self.v(Rule::IdsRequired, "Properties Block lacks a required entry"),
+                                x => self.v(Rule::IdsBlock, format!("Properties Block: {x:?}")),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn cm_down(&mut self, t: Ps, c: Ctrl, len_ok: bool) {
         match &c.body {
             Body::ReadReq { .. } | Body::WriteReq { .. } => {
@@ -580,6 +684,7 @@ impl Checker {
                 }
             }
             Body::NotifAck | Body::EnhNotifAck { .. } => {
+                self.stats.acks += 1;
                 let topo = c.route.topo;
                 let seq = self.routers.get(&topo).is_some_and(|r| r.caps[2]);
                 if !self.dut_is_router && (seq != matches!(c.body, Body::EnhNotifAck { .. })) {
@@ -685,6 +790,21 @@ impl Checker {
             }
             if covers(adp::CS_5) {
                 self.shadow.insert((topo, 1, adp_n, adp::CS_5 as u16), (at(adp::CS_5), adp::HEE | adp::FCEE | adp::DHP));
+            }
+            // PCIe Adapter Extended Encapsulation (ADP_PCIE_CS_1 bit 0)
+            if covers(adp::CAPS + crate::cfg::pcie::CS_1) && at(adp::CAPS + crate::cfg::pcie::CS_1) & crate::cfg::pcie::EE != 0 {
+                self.proto.ee = true;
+            }
+            // time synchronization enabled on a Downstream Facing Port: the Router behind it must support it (ECN)
+            let tmu_cs3 = adp::CAPS + crate::cfg::lane::LEN + tmua::CS_3;
+            let tmu_cs8 = adp::CAPS + crate::cfg::lane::LEN + tmua::CS_8;
+            let enable = (covers(tmu_cs3) && at(tmu_cs3) & tmua::UDM != 0) || (covers(tmu_cs8) && at(tmu_cs8) & tmua::EUDM != 0);
+            if enable {
+                let depth = Checker::levels(&c.route) as u64;
+                let child = topo | ((adp_n as u64) << (8 * depth));
+                if self.tmu_unsup.contains(&child) {
+                    self.vcm(Rule::TmuUnsupported, format!("time synchronization enabled toward Router {child:x} that does not support it"));
+                }
             }
         } else if cs == Cs::Path {
             self.path_write(topo, adp_n, addr, &data);
@@ -854,6 +974,14 @@ impl Checker {
             }
         }
         if cs == Cs::Router {
+            let tw = rtr::TMU_CAP + tmur::CS_0;
+            if addr as usize <= tw && addr as usize + data.len() > tw {
+                if data[tw - addr as usize] & tmur::NOT_SUPPORTED != 0 {
+                    self.tmu_unsup.insert(topo);
+                } else {
+                    self.tmu_unsup.remove(&topo);
+                }
+            }
             if addr <= 1 && addr as usize + data.len() > 1 {
                 let w = data[1 - addr as usize];
                 let r = self.rview(topo);
@@ -908,6 +1036,7 @@ impl Checker {
         }
         match self.pend_n.get(&topo).cloned() {
             Some(p) if p.ev == (code, info) => {
+                self.stats.notif_retx += 1;
                 let gap = t - p.last;
                 if gap + limu("N_skew", SKEW) < timeout {
                     self.v(Rule::RetransmitEarly, format!("retransmitted {} us after the previous packet (timeout {} ms)", gap / US, timeout / MS));
@@ -945,11 +1074,30 @@ impl Checker {
         }
     }
 
+    /// The Routers behind Adapter `a` of the Router `topo` are gone: forget what the checker learned about them.
+    fn purge_below(&mut self, topo: u64, a: u8) {
+        let depth = (0..7).filter(|l| (topo >> (8 * l)) & 0xff != 0).count();
+        let base = topo | ((a as u64) << (8 * depth));
+        let mask = (1u64 << (8 * (depth + 1))) - 1;
+        let below = |t: u64| (t & mask) == base;
+        self.routers.retain(|k, _| !below(*k));
+        self.shadow.retain(|k, _| !below(k.0));
+        self.paths.retain(|k, _| !below(k.0));
+        self.pend_n.retain(|k, _| !below(*k));
+        self.pend_hp.retain(|k, _| !below(*k));
+        self.hp_last.retain(|k, _| !below(k.0));
+        self.last_sq.retain(|k, _| !below(*k));
+    }
+
     fn hot_plug(&mut self, t: Ps, topo: u64, a: u8, unplug: bool) {
+        if unplug {
+            self.purge_below(topo, a);
+        }
         let r = self.rview(topo).clone();
         let timeout = limu("N_timeout", (if r.timeout_ms == 0 { 10 } else { r.timeout_ms as u64 }) * MS);
         match self.pend_hp.get(&topo).cloned() {
             Some(p) if p.ev == (a, unplug) => {
+                self.stats.hp_retx += 1;
                 let gap = t - p.last;
                 if gap + limu("N_skew", SKEW) < timeout {
                     self.v(Rule::RetransmitEarly, "Hot Plug Event retransmitted early");
@@ -1053,6 +1201,36 @@ impl Checker {
             self.v(Rule::OpStatus, format!("Opcode {opc:04x}: Status {status} with ONS {ons}"));
         }
         let meta = if covers(rtr::METADATA) { Some(at(rtr::METADATA)) } else { None };
+        if opc == 0x24 && !ons && status == 0 {
+            // the request's metadata holds the DW address and the size
+            let rm = self.routers.get(&topo).and_then(|r| r.op.as_ref().map(|o| o.1)).unwrap_or(0);
+            let (da, n) = (((rm >> 2) & 0x1fff) as usize, ((rm >> 15) & 0x1f) as usize);
+            let img = self.drom_img.entry(topo).or_default();
+            if img.len() < (da + n) * 4 {
+                img.resize((da + n) * 4, 0);
+            }
+            for i in 0..n {
+                if covers(rtr::DATA0 + i) {
+                    img[(da + i) * 4..(da + i) * 4 + 4].copy_from_slice(&at(rtr::DATA0 + i).to_le_bytes());
+                }
+            }
+            if img.len() >= drom::HEADER_LEN {
+                let len = (u16::from_le_bytes([img[14], img[15]]) & 0x0fff) as usize + drom::OFF_VERSION;
+                if img.len() >= len && !self.drom_done.contains(&topo) {
+                    self.drom_done.insert(topo);
+                    let defects = drom::check(&img[..len]);
+                    for d in defects {
+                        let r = match d {
+                            drom::Defect::Truncated | drom::Defect::HeaderReserved | drom::Defect::Version | drom::Defect::LengthReserved => Rule::DromHeader,
+                            drom::Defect::Crc => Rule::DromCrc,
+                            drom::Defect::EntryLength | drom::Defect::AdapterEntry | drom::Defect::GenericBits | drom::Defect::Order => Rule::DromEntry,
+                            _ => Rule::DromContent,
+                        };
+                        self.v(r, format!("DROM of Router {topo:x}: {d:?}"));
+                    }
+                }
+            }
+        }
         if matches!(opc, 0x30 | 0x37) && !ons && status == 0
             && let Some(m) = meta
         {

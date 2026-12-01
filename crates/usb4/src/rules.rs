@@ -78,5 +78,43 @@ rule_enum! {
         PathHopUnique => ("U4-P2", "USB4 5.2.2 CM note", "an Input HopID is used once per Ingress Adapter and an Output HopID once per Egress Adapter"),
         PathImmutable => ("U4-P3", "USB4 8.2.3.4 CM note", "after Valid is set the Connection Manager changes only Weight and Valid of the entry"),
         PathTeardownOrder => ("U4-P4", "USB4 5.4", "a Path is torn down from the Destination Adapter toward the Source Adapter"),
+        // ---- T: time synchronization ------------------------------------------------------------------------------------------
+        TmuPacket => ("U4-T1", "USB4 7.3.3.2, 7.3.3.3, Tables 7-8, 7-9", "a Follow-Up Packet is HopID 03h, SuppID 0, PDF 1, Length 3Ch and an Inter-Domain Time Stamp Packet PDF 2, Length 1Ch, both with a valid CRC32 and zero reserved bits"),
+        TmuS2u => ("U4-T2", "USB4 7.3.1.3.1, Table 7-8", "in Enhanced Uni-Directional mode the S2U bit of the Follow-Up Packets is 0 for the first DirSwitchN - 1 handshakes and 1 from the DirSwitchN-th on"),
+        TmuSleepCycles => ("U4-T3", "USB4 7.3.1.3.2, Table 7-8", "SleepCyclesN is 0 in Bi-Directional, Uni-Directional and Inversed Bi-Directional handshakes"),
+        TmuInitiator => ("U4-T4", "USB4 7.3.1.1, 7.3.1.2, 7.3.1.3", "only the Upstream Facing Port sends a Delay Request in Bi-Directional mode, only the Downstream Facing Port in Inversed Bi-Directional mode, and in Uni-Directional and Adaptive Uni-Directional mode only the Downstream Facing Port sends (Delay Response)"),
+        TmuResponseTime => ("U4-T5", "USB4 7.3.1.1, Table 7-2", "a Delay Response follows its Delay Request within RespTimeout (1 us, recommended value of Tables 7-2, 7-5)"),
+        TmuFollowUpTime => ("U4-T6", "USB4 7.3.1, Tables 7-2, 7-4", "the Downstream Facing Port sends the Follow-Up Packet within SendTimeout (8 us, recommended value) of its Delay Response or of the Delay Response it received"),
+        TmuUnsupported => ("U4-T7", "ECN-V2 Configuration and Behavior When TMU is Disabled, USB4 7 CM note", "the Connection Manager does not enable time synchronization on a Downstream Facing Port whose Router reports Time Synchronization Protocol Not Supported"),
+        // ---- D: DROM ----------------------------------------------------------------------------------------------------------------
+        DromHeader => ("U4-D1", "DROM 5, Table 5-1", "the DROM header has zero reserved bytes, Version 3, a Length that fits the image and zero reserved Length bits"),
+        DromCrc => ("U4-D2", "DROM 5, Table 5-1", "the CRC32 (CRC-32C) covers the DROM from the Version field for Length bytes"),
+        DromEntry => ("U4-D3", "DROM 6, 7, Tables 6-1, 6-2, 7-1", "Unused Adapter Entries are 2 bytes (AD = 1, AE = 1), DP Adapter Entries 5 bytes (AD = 0, AE = 1, reserved 0), Generic Entries have AE = 0 and a zero reserved bit, entry lengths stay inside the image, Adapter Entries precede the Generic Entries"),
+        DromContent => ("U4-D4", "DROM 7.1, Tables 7-2..7-5", "a DROM has an ASCII Vendor Name, ASCII Model Name, TMU Minimum Requested Mode and Product Descriptor entry; names are NUL terminated, the TMU entry is 3 bytes with a defined mode and refresh rate, the Product Descriptor 15 bytes"),
+        // ---- X: PCIe tunneling -----------------------------------------------------------------------------------------------------
+        PcieFormat => ("U4-X1", "USB4 11.1.1, Tables 11-1, 11-2", "a PCIe Tunneled Packet has a defined PDF (1..7), a TLP Pre-Header with TYPE 1111b, correct CHK and LEN for the TLP that follows, DLLPs with Pre-Header 0FACh and a valid CRC-16"),
+        PcieSegments => ("U4-X2", "USB4 11.1.1.1.3", "a TLP larger than 252 bytes with its DLLPs is sent as one PDF 3 packet of 252 payload bytes followed by PDF 4 packets of 252 bytes and a last one of up to 252 bytes; a PDF 4 packet does not follow a complete TLP"),
+        PcieAggregation => ("U4-X3", "USB4 11.1.1.1.3", "a Tunneled Packet carries at most 2 DLLPs (3 with Extended Encapsulation), or at most 1 DLLP (2) followed by one TLP"),
+        PcieNullified => ("U4-X4", "USB4 11.1.1.1.3, Table 11-1", "a nullified TLP is ended by a PDF 7 (EDB) packet after the pieces of the TLP, never sent as a complete PDF 3 packet"),
+        // ---- U: USB3 tunneling ------------------------------------------------------------------------------------------------------
+        Usb3Pdf => ("U4-U1", "USB4 9.1.1, Table 9-2", "a USB3 Tunneled Packet has a PDF defined for its Adapter (Gen X: 0..7, Gen T: 0, 2..7 and Eh)"),
+        Usb3LinkCommand => ("U4-U2", "USB4 9.1.1.3, Figures 9-3, 9-4", "a Gen X Link Command packet is 2 DWs: SLC SLC SLC EPF and the Link Command Word twice with a valid CRC-5; a Gen T coalesced Link Command is 1 or 2 DWs"),
+        Usb3Segments => ("U4-U3", "USB4 9.1.1.8", "a USB3 Data Packet is one Start Segment (252 bytes or less) or Start, Middle (252 bytes each) and End segments; a Middle or End Segment only follows a Start or Middle Segment of 252 bytes"),
+        Usb3GenT => ("U4-U4", "ECN-V2 USB3 Gen T Isochronous Deprecation, USB4 9.4.2.1", "in a Gen T header packet the CRC-16 field is zero and the Isochronous Transfer Type value (101b) is not used"),
+        // ---- G: DisplayPort tunneling ----------------------------------------------------------------------------------------------------
+        DpPdf => ("U4-G1", "USB4 10.3.4.1, Tables 10-4, 10-5", "an AUX Path packet has PDF 0..3 (Eh is a PM Packet), a Main-Link Path packet PDF 1..Bh (Eh PM Packet)"),
+        DpAux => ("U4-G2", "USB4 10.3.4.2.1, Figure 10-6", "an AUX Packet has Length 6..25: CRC32 over the AUX payload padded to 21 bytes, 1 to 20 AUX bytes, one reserved byte 00h"),
+        DpHpd => ("U4-G3", "USB4 10.3.4.2.2, Figure 10-8", "an HPD Packet has Length 4, a valid ECC and zero reserved bits"),
+        DpClockSync => ("U4-G4", "USB4 10.6.1.3, Figure 10-67", "a DP Clock Sync Packet has Length 20h, zero reserved DWs, FLC[71:0] and a CRC32 over DW1, DW3, DW2, DW7, DW6, DW5, DW4"),
+        DpClockPpm => ("U4-G5", "ECN-V2 DP Clock Sync Window Count ppm, USB4 10.6.2.1", "consecutive Window Count values of the DP Clock Sync Packets deviate by at most 10 ppm"),
+        // ---- I: host interface -----------------------------------------------------------------------------------------------------------
+        E2eFormat => ("U4-I1", "USB4 12.2.1, Tables 12-2..12-5", "an E2E Credit Grant / Sync Packet is PDF Fh, SuppID 0, Length 04h, with a valid ECC, zero reserved bits and a Credits value below 8192"),
+        E2eCredit => ("U4-I2", "USB4 12.2.2.3", "a Tunneled Packet of a Raw Mode ring with E2E flow control is sent only while the granted credits exceed the credits consumed"),
+        E2eSync => ("U4-I3", "USB4 12.2.2.3", "the Credits of an E2E Credit Sync Packet equal the credits consumed by the Transmit Ring (modulo 8192)"),
+        // ---- S: inter-domain -----------------------------------------------------------------------------------------------------------------
+        IdsHeader => ("U4-S1", "IDS 2.1, Table 2-1", "an Inter-Domain packet carries the IDP UUID B638D70E-42FF-40BB-97C2-90E2C0B2FF07, a Data Size equal to its DWs after DW3 up to the CRC, a defined Packet Type of the right direction (requests PDF 6, responses PDF 7) and zero reserved bits"),
+        IdsResponse => ("U4-S2", "IDS 2.1, 2.3, 2.5", "a response repeats the Sequence Number of its request and answers a request type with its response type"),
+        IdsBlock => ("U4-S3", "IDS 4.3", "the Properties Block has Version 1, the fixed value 555844h, a root directory that fits, and entries of a defined Type whose offsets and lengths stay inside the block, Text leaves NUL terminated"),
+        IdsRequired => ("U4-S4", "IDS 4.3.4.2", "the root directory holds vendorid, deviceid and maxhopid as Immediate Values, maxhopid being 1..127"),
     }
 }

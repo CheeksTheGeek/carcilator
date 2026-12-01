@@ -29,6 +29,7 @@ use usb4::tlp::Tlp;
 pub mod traffic;
 
 use traffic::{Plan, Traffic};
+use usb4::cm::CmErr as _CmErr;
 
 /// The local streams: (name, router index in enumeration order, Adapter Number).
 pub const LOCALS: [(&str, usize, u8); 9] = [("h_pcie", 0, 4), ("h_usb3", 0, 5), ("h_dp", 0, 6), ("d1_pcie", 1, 5), ("d1_usb3", 1, 7), ("d2_pcie", 2, 3), ("d2_usb3", 2, 4), ("d2_dp", 2, 5), ("d2_aux", 2, 6)];
@@ -152,42 +153,122 @@ fn path_hops_to_declares(hops: &[PathHop], routers: &[Vec<u8>]) -> Vec<(usize, D
     v
 }
 
-/// The scenario the Connection Manager thread runs.
-fn cm_main(io: ChanIo, seed: u64, pkts: u32, router_mode: bool) -> Result<Summary, String> {
-    let _ = router_mode;
-    let mut cm = Cm::new(io);
-    let mut rng = Rng::new(seed);
-    // the Host Router (no Link yet)
-    cm.enumerate_domain().map_err(|e| format!("host enumeration: {e:?}"))?;
-    for link in 0..2usize {
-        cm.io.acts.push(Act::Link(link, true));
-        cm.pump(3 * MS);
-        cm.enumerate_domain().map_err(|e| format!("enumeration behind link {link}: {e:?}"))?;
-        cm.pump(MS);
-    }
-    let mut sum = Summary { routers: cm.routers.len(), ..Default::default() };
-    if cm.routers.len() != 3 {
-        return Err(format!("enumerated {} Routers, expected 3 ({:?})", cm.routers.len(), cm.log));
-    }
-    sum.drom_ok = cm.routers.iter().filter(|r| r.drom.is_some() && r.drom_defects.is_empty()).count();
-    let t_pcie = cm.setup_pcie(2).map_err(|e| format!("PCIe tunnel: {e:?}"))?;
+/// What a run does (plusargs of the foreign module).
+#[derive(Clone, Debug)]
+pub struct Opts {
+    pub seed: u64,
+    pub pkts: u32,
+    pub burst: bool,
+    pub hold: Ps,
+    pub scen: u32,
+    pub router: bool,
+    pub noack: bool,
+    pub retry: Option<u8>,
+    pub noseq: bool,
+    pub tmo: u8,
+    pub credits: u8,
+}
+
+fn plug_and_enumerate(cm: &mut Cm<ChanIo>, link: usize) -> Result<(), String> {
+    cm.io.acts.push(Act::Link(link, true));
+    cm.pump(3 * MS);
+    cm.enumerate_domain().map_err(|e| format!("enumeration behind link {link}: {e:?}"))?;
+    cm.pump(MS);
+    Ok(())
+}
+
+fn run_tunnel(cm: &mut Cm<ChanIo>, o: &Opts, dev: usize, id: u32, rng: &mut Rng, sum: &mut Summary) -> Result<(), String> {
+    let t_pcie = cm.setup_pcie(dev).map_err(|e| format!("PCIe tunnel: {e:?}"))?;
     sum.tunnels += 1;
-    let plan = traffic::plan_of(&cm.tunnels[t_pcie], 1, traffic::Kind::Pcie, pkts, seed ^ rng.next_u64());
-    let id = plan.id;
+    let plan = traffic::plan_of(&cm.tunnels[t_pcie], id, traffic::Kind::Pcie, o.pkts, o.seed ^ rng.next_u64());
     let plan_links: Vec<(usize, Dir, u8)> = plan.declares().iter().map(|(l, d, h, _)| (*l, *d, *h)).collect();
     cm.io.acts.push(Act::Traffic(plan));
-    if !cm.io.wait_traffic(id, 400 * MS) {
+    if !cm.io.wait_traffic(id, 600 * MS) {
         return Err("PCIe traffic did not finish".into());
+    }
+    if o.hold > 0 {
+        cm.pump(o.hold);
     }
     cm.io.acts.push(Act::PathRemoved(plan_links));
     cm.io.hand_over(cm.io.now + 1);
     cm.teardown_tunnel(t_pcie).map_err(|e| format!("teardown: {e:?}"))?;
     cm.pump(MS);
+    Ok(())
+}
+
+/// The scenario the Connection Manager thread runs.
+fn cm_main(io: ChanIo, o: Opts) -> Result<Summary, String> {
+    let mut cm = Cm::new(io);
+    cm.noack = o.noack;
+    cm.seq_notif = !o.noseq;
+    cm.retry_limit = o.retry;
+    cm.notif_timeout_ms = o.tmo;
+    cm.credits = o.credits;
+    let mut rng = Rng::new(o.seed);
+    // the Host Router (no Link yet)
+    cm.enumerate_domain().map_err(|e| format!("host enumeration: {e:?}"))?;
+    if o.scen == 2 {
+        router_battery(&mut cm)?;
+    }
+    plug_and_enumerate(&mut cm, 0)?;
+    plug_and_enumerate(&mut cm, 1)?;
+    let mut sum = Summary { routers: cm.routers.len(), ..Default::default() };
+    if cm.routers.len() != 3 {
+        return Err(format!("enumerated {} Routers, expected 3 ({:?})", cm.routers.len(), cm.log));
+    }
+    sum.drom_ok = cm.routers.iter().filter(|r| r.drom.is_some() && r.drom_defects.is_empty()).count();
+    if o.scen != 2 {
+        run_tunnel(&mut cm, &o, 2, 1, &mut rng, &mut sum)?;
+    }
+    if o.scen == 1 {
+        // hot unplug of the last Router and plug again, then a tunnel through it
+        cm.io.acts.push(Act::Link(1, false));
+        cm.pump(40 * MS);
+        let gone = cm.handle_hotplug();
+        if gone != 1 {
+            return Err(format!("hot unplug removed {gone} Routers"));
+        }
+        plug_and_enumerate(&mut cm, 1)?;
+        if cm.routers.len() != 3 {
+            return Err("the Router behind the Link was not enumerated again".into());
+        }
+        run_tunnel(&mut cm, &o, 2, 2, &mut rng, &mut sum)?;
+    }
+    if o.scen == 3 {
+        cm.pump(o.hold.max(60 * MS));
+    }
     sum.hot_plugs = cm.accepted_hp;
     sum.log = cm.log.clone();
     cm.io.acts.push(Act::Done);
     cm.io.hand_over(cm.io.now + 1);
     Ok(sum)
+}
+
+/// A Router test (`+USB4_SCEN=2`): the Connection Manager sends Requests no Router may accept and every answer is judged against 6.4.3.3 by the checker (`dut_is_router`).
+fn router_battery(cm: &mut Cm<ChanIo>) -> Result<(), String> {
+    use usb4::cfg::rtr;
+    use usb4::ctrl::{Cs, Route, ev};
+    let host = Route::to_router(&[]);
+    // the Host Router's Downstream Facing Port is locked: a Request through it is refused
+    cm.io.acts.push(Act::Link(0, true));
+    cm.pump(3 * MS);
+    let up = |code: u8, r: Result<Ctrl, usb4::cm::CmErr>| match r {
+        Err(usb4::cm::CmErr::Notif(c, _)) if c == code => Ok(()),
+        o => Err(format!("expected Notification {code}, got {o:?}")),
+    };
+    let req = |sn: u8, b: Body, route: Route| Ctrl { route, body: { let _ = sn; b } };
+    let r = cm.xact(req(1, Body::ReadReq { addr: 0, size: 5, adp: 0, cs: Cs::Router, sn: 1 }, Route::to_router(&[1])));
+    up(ev::ERR_LOCK, r)?;
+    let r = cm.xact(req(2, Body::WriteReq { addr: 9, size: 3, adp: 0, cs: Cs::Router, sn: 2, data: vec![1, 2] }, host));
+    up(ev::ERR_LEN, r)?;
+    let r = cm.xact(req(3, Body::ReadReq { addr: 0, size: 61, adp: 0, cs: Cs::Router, sn: 3 }, host));
+    up(ev::ERR_LEN, r)?;
+    let r = cm.xact(req(0, Body::ReadReq { addr: 0, size: 2, adp: 60, cs: Cs::Adapter, sn: 0 }, host));
+    up(ev::ERR_ADP, r)?;
+    let r = cm.xact(req(1, Body::ReadReq { addr: 50, size: 10, adp: 0, cs: Cs::Router, sn: 1 }, host));
+    up(ev::ERR_ADDR, r)?;
+    let _ = rtr::LEN;
+    Ok(())
 }
 
 /// A stream towards the Routers: DWs waiting to be driven one per clock.
@@ -276,8 +357,23 @@ impl Foreign for Usb4Env {
 
     fn new(init: &Init<'_>) -> Self {
         let seed = init.plusarg("USB4_SEED=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(1);
-        let pkts = init.plusarg("USB4_PKTS=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(40);
-        let router_mode = init.test_plusarg("USB4_ROUTER");
+        let num = |n: &str, d: u64| init.plusarg(n).and_then(|v| v.parse::<u64>().ok()).unwrap_or(d);
+        let scen = num("USB4_SCEN=", 0) as u32;
+        let router_mode = scen == 2;
+        let o = Opts {
+            seed,
+            pkts: num("USB4_PKTS=", 40) as u32,
+            burst: init.test_plusarg("USB4_BURST"),
+            hold: num("USB4_HOLD=", 0) * MS,
+            scen,
+            router: router_mode,
+            noack: init.test_plusarg("USB4_NOACK"),
+            retry: init.plusarg("USB4_RETRY=").and_then(|v| v.parse::<u8>().ok()),
+            noseq: init.test_plusarg("USB4_NOSEQ"),
+            tmo: num("USB4_TMO=", 10) as u8,
+            credits: num("USB4_CREDITS=", 8) as u8,
+        };
+        let burst = o.burst;
         let (to_cm, from_env) = channel::<ToCm>();
         let (to_env, from_cm) = channel::<FromCm>();
         let io = ChanIo { to_env: to_env.clone(), from_env, now: 0, inbox: VecDeque::new(), outbox: vec![], acts: vec![], done: vec![] };
@@ -295,7 +391,7 @@ impl Foreign for Usb4Env {
                     Err(_) => return,
                 }
             }
-            let r = cm_main(io, seed, pkts, router_mode);
+            let r = cm_main(io, o);
             let _ = fin.send(FromCm::Finished(r));
         });
         let mut chk = Checker::new();
@@ -315,7 +411,7 @@ impl Foreign for Usb4Env {
             loc_in: (0..LOCALS.len()).map(|_| In::default()).collect(),
             tap_in: Default::default(),
             chk,
-            traffic: Traffic::new(seed),
+            traffic: Traffic::new(seed, burst),
             cm: Some(h),
             to_cm,
             from_cm,
@@ -483,7 +579,22 @@ impl Usb4Env {
             match fail {
                 None => {
                     let s = self.summary.clone().unwrap().unwrap();
-                    io.print(&format!("USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} {}\n", self.name, s.routers, s.drom_ok, s.tunnels, s.hot_plugs, self.traffic.counters()));
+                    let st = &self.chk.stats;
+                    io.print(&format!(
+                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={}\n",
+                        self.name,
+                        s.routers,
+                        s.drom_ok,
+                        s.tunnels,
+                        s.hot_plugs,
+                        self.traffic.counters(),
+                        st.grants,
+                        st.syncs,
+                        st.notif_retx,
+                        st.hp_retx,
+                        st.acks,
+                        st.tunneled
+                    ));
                 }
                 Some(f) => io.print(&format!("USB4 E2E FAIL [{}]: {} ({})\n", self.name, f, self.traffic.counters())),
             }

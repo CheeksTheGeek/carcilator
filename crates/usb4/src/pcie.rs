@@ -163,20 +163,21 @@ pub fn parse(p: &[u8], extended: bool) -> Result<Vec<Item>, Bad> {
             if !chk_ok {
                 return Err(Bad::Chk);
             }
-            let total = (len as usize + 4) * 4; // TLP DWs after the pre-header DW (LEN + 4 - 1) plus the LCRC DW
+            let after = (len as usize + 4) * 4; // the TLP and its LCRC after the Pre-Header DW
             let rest = &p[i + 4..];
-            let n = rest.len().min(total - 4);
-            let complete = rest.len() >= total - 4;
+            let complete = rest.len() >= after;
+            let n = rest.len().min(after);
+            let body = if complete { &rest[..after - 4] } else { &rest[..n] };
             let mut dws = vec![];
-            for c in rest[..n.saturating_sub(if complete { 4 } else { 0 })].chunks(4) {
+            for c in body.chunks(4) {
                 let mut b = [0u8; 4];
                 b[..c.len()].copy_from_slice(c);
                 dws.push(u32::from_be_bytes(b));
             }
-            let lcrc = if complete { u32::from_le_bytes([rest[total - 8], rest[total - 7], rest[total - 6], rest[total - 5]]) } else { 0 };
+            let lcrc = if complete { u32::from_le_bytes([rest[after - 4], rest[after - 3], rest[after - 2], rest[after - 1]]) } else { 0 };
             out.push(Item::Tlp { dws, seq: ((w >> 20) & 0xfff) as u16, lcrc, chk_ok, complete });
             have_tlp = true;
-            i = p.len();
+            i += if complete { 4 + after } else { p.len() - i };
         } else {
             return Err(Bad::PreHeader);
         }

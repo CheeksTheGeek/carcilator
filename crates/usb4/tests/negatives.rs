@@ -5,7 +5,12 @@
 use std::collections::BTreeSet;
 use usb4::Rule;
 use usb4::cfg::{PathEntry, adp, rtr};
-use usb4::chk::Checker;
+use usb4::chk::{Checker, Proto};
+use usb4::chk_proto::TsKind;
+use usb4::drom::{self, Drom};
+use usb4::ids;
+use usb4::tmu::{FollowUp, Mode};
+use usb4::{dp, nhi, pcie, usb3};
 use usb4::codec;
 use usb4::ctrl::{Body, Cs, Ctrl, Route, ev};
 use usb4::net::Dir;
@@ -98,6 +103,29 @@ impl W {
         let route = Route::to_router(path);
         self.hi(Dir::Down, &Ctrl { route, body: Body::ReadReq { addr: 9, size: 18, adp: 0, cs: Cs::Router, sn } });
         self.hi(Dir::Up, &Ctrl { route: route.response(), body: Body::ReadResp { addr: 9, size: 18, adp: 1, cs: Cs::Router, sn, data } });
+    }
+
+
+    /// A DROM image read through DROM Read Router Operations (16 DWs at a time).
+    pub fn drom_read(&mut self, path: &[u8], img: &[u8]) {
+        let mut padded = img.to_vec();
+        while padded.len() % 4 != 0 {
+            padded.push(0);
+        }
+        let words: Vec<u32> = padded.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let mut dw = 0usize;
+        let mut sn = 1u8;
+        while dw < words.len() {
+            let n = (words.len() - dw).min(16);
+            self.op(path, 0x24, ((dw as u32) << 2) | ((n as u32) << 15), 0, sn);
+            self.rop(path, 0);
+            let mut d = vec![0u32; 18];
+            d[..n].copy_from_slice(&words[dw..dw + n]);
+            d[17] = 0x24;
+            self.read_op(path, d, sn.wrapping_add(1));
+            dw += n;
+            sn = sn.wrapping_add(2);
+        }
     }
 
     pub fn path_write(&mut self, path: &[u8], a: u8, hop: u8, e: &PathEntry, sn: u8) {
@@ -395,6 +423,188 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
             let mut off = PathEntry { out_adapter: 3, out_hopid: 8, ..good_entry() };
             off.valid = false;
             w.path_write(&[], 9, 8, &off, 7);
+        }
+        TmuPacket => {
+            let mut t = FollowUp::default().to_tlp();
+            t.payload[0] ^= 1;
+            w.pkt(Dir::Down, &t);
+        }
+        TmuS2u => {
+            w.c.tmu_mode(0, Mode::Enhanced { dir_switch_n: 3 });
+            w.pkt(Dir::Down, &FollowUp { s2u: true, ..Default::default() }.to_tlp());
+        }
+        TmuSleepCycles => {
+            w.c.tmu_mode(0, Mode::BiDir);
+            w.pkt(Dir::Down, &FollowUp { sleep_cycles: 5, ..Default::default() }.to_tlp());
+        }
+        TmuInitiator => {
+            w.c.tmu_mode(0, Mode::UniDir);
+            w.c.tsnos(w.t, 0, Dir::Up, TsKind::Request);
+        }
+        TmuResponseTime => {
+            w.c.tmu_mode(0, Mode::BiDir);
+            w.c.tsnos(w.t, 0, Dir::Up, TsKind::Request);
+            w.step(3);
+            w.c.tsnos(w.t, 0, Dir::Down, TsKind::Response);
+        }
+        TmuFollowUpTime => {
+            w.c.tmu_mode(0, Mode::BiDir);
+            w.c.tsnos(w.t, 0, Dir::Up, TsKind::Request);
+            w.step(1);
+            w.c.tsnos(w.t, 0, Dir::Down, TsKind::Response);
+            w.step(20);
+            w.pkt(Dir::Down, &FollowUp::default().to_tlp());
+        }
+        TmuUnsupported => {
+            w.enumerate(&[], 9, 12);
+            w.unlock(&[], 3);
+            let mut d = vec![0u32; 1];
+            d[0] = usb4::cfg::tmur::NOT_SUPPORTED;
+            let route = Route::to_router(&[3]);
+            w.hi(Dir::Down, &Ctrl { route, body: Body::ReadReq { addr: usb4::cfg::rtr::TMU_CAP as u16, size: 1, adp: 0, cs: Cs::Router, sn: 2 } });
+            w.hi(Dir::Up, &Ctrl { route: route.response(), body: Body::ReadResp { addr: usb4::cfg::rtr::TMU_CAP as u16, size: 1, adp: 1, cs: Cs::Router, sn: 2, data: d } });
+            let off = (adp::CAPS + usb4::cfg::lane::LEN + usb4::cfg::tmua::CS_3) as u16;
+            w.hi(Dir::Down, &Ctrl { route: host, body: Body::WriteReq { addr: off, size: 1, adp: 3, cs: Cs::Adapter, sn: 3, data: vec![usb4::cfg::tmua::UDM] } });
+            w.hi(Dir::Up, &Ctrl { route: host.response(), body: Body::WriteResp { addr: off, size: 1, adp: 3, cs: Cs::Adapter, sn: 3 } });
+        }
+        DromHeader => {
+            let mut img = Drom::sample().encode();
+            img[13] = 2;
+            let crc = usb4::codec::crc32c(&img[13..]);
+            img[9..13].copy_from_slice(&crc.to_le_bytes());
+            w.enumerate(&[], 9, 12);
+            w.drom_read(&[], &img);
+        }
+        DromCrc => {
+            let mut img = Drom::sample().encode();
+            img[20] ^= 0x01;
+            w.enumerate(&[], 9, 12);
+            w.drom_read(&[], &img);
+        }
+        DromEntry => {
+            let mut img = Drom::sample().encode();
+            img.extend_from_slice(&[2, 0xc1]);
+            let len = (img.len() - 13) as u16;
+            img[14..16].copy_from_slice(&len.to_le_bytes());
+            let crc = usb4::codec::crc32c(&img[13..]);
+            img[9..13].copy_from_slice(&crc.to_le_bytes());
+            w.enumerate(&[], 9, 12);
+            w.drom_read(&[], &img);
+        }
+        DromContent => {
+            let img = Drom { tmu_mode: 3, ..Drom::sample() }.encode();
+            assert_eq!(drom::check(&img), vec![drom::Defect::TmuValue]);
+            w.enumerate(&[], 9, 12);
+            w.drom_read(&[], &img);
+        }
+        PcieFormat => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::Pcie);
+            let mut b = pcie::tlp_bytes(&[pcie4_axis::tlp::make_dw0(2, 0, 0, 0, 0, false, false, 1), 0, 0x1000, 0xa5a5_a5a5], 1);
+            b[1] ^= 0x80;
+            w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &b));
+        }
+        PcieSegments => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::Pcie);
+            w.pkt(Dir::Down, &Tlp::tunneled(4, 9, &[0u8; 64]));
+        }
+        PcieAggregation => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::Pcie);
+            let mut b = vec![];
+            for i in 0..3 {
+                b.extend(pcie::dllp_bytes([0, 0, 0, i]));
+            }
+            w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &b));
+        }
+        PcieNullified => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::Pcie);
+            w.pkt(Dir::Down, &Tlp::tunneled(7, 9, &[0, 0, 0, 0]));
+        }
+        Usb3Pdf => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::Usb3);
+            w.pkt(Dir::Down, &Tlp::tunneled(8, 9, &[0u8; 8]));
+        }
+        Usb3LinkCommand => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::Usb3);
+            let mut t = usb3::lc_genx(9, 0x1234);
+            t.payload[6] ^= 1;
+            w.pkt(Dir::Down, &t);
+        }
+        Usb3Segments => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::Usb3);
+            w.pkt(Dir::Down, &Tlp::tunneled(5, 9, &[0u8; 252]));
+        }
+        Usb3GenT => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::Usb3T);
+            let mut b = vec![0u8; 16];
+            b[12] = 1;
+            w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &b));
+        }
+        DpPdf => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::DpAux);
+            w.pkt(Dir::Down, &Tlp::tunneled(5, 9, &[0u8; 8]));
+        }
+        DpAux => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::DpAux);
+            let mut t = dp::aux_packet(9, &[0x00, 0x14, 0x0a, 0xc1, 0x80]);
+            t.payload[1] ^= 0x20;
+            w.pkt(Dir::Down, &t);
+        }
+        DpHpd => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::DpAux);
+            let mut t = dp::hpd_packet(9, true);
+            t.payload[1] ^= 0x03;
+            w.pkt(Dir::Down, &t);
+        }
+        DpClockSync => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::DpMain);
+            let mut t = dp::clock_sync(9, 0x0973_2fc6, 0x12_cafd_4002_3456_789a);
+            t.payload[28] ^= 0x01;
+            w.pkt(Dir::Down, &t);
+        }
+        DpClockPpm => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::DpMain);
+            for wc in [1000u32, 145_000_000, 145_002_000] {
+                w.pkt(Dir::Down, &dp::clock_sync(9, wc, 0));
+            }
+        }
+        E2eFormat => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::HostInterface);
+            let mut t = nhi::e2e_packet(9, 5, false);
+            t.payload[1] ^= 0x03;
+            w.pkt(Dir::Down, &t);
+        }
+        E2eCredit => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::HostInterface);
+            w.c.declare_path(0, Dir::Up, 10, Proto::HostInterface);
+            w.c.proto.declare_e2e(0, Dir::Down, 9, 10);
+            w.pkt(Dir::Up, &nhi::e2e_packet(10, 1, false));
+            w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &[1, 2, 3, 4]));
+            w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &[1, 2, 3, 4]));
+        }
+        E2eSync => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::HostInterface);
+            w.c.proto.declare_e2e(0, Dir::Down, 9, 10);
+            w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &[1, 2, 3, 4]));
+            w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &[1, 2, 3, 4]));
+            w.pkt(Dir::Down, &nhi::e2e_packet(9, 5, true));
+        }
+        IdsHeader => {
+            let mut p = ids::IdPacket::new(false, host, 1, ids::ty::UUID_REQ, vec![]);
+            p.size_override = Some(9);
+            w.hi(Dir::Down, &p.to_ctrl());
+        }
+        IdsResponse => {
+            w.hi(Dir::Down, &ids::IdPacket::new(false, host, 1, ids::ty::UUID_REQ, vec![]).to_ctrl());
+            w.hi(Dir::Up, &ids::IdPacket::new(true, host.response(), 1, ids::ty::PROP_READ_RESP, vec![0; 9]).to_ctrl());
+        }
+        IdsBlock | IdsRequired => {
+            let blk = if r == IdsBlock { vec![0xdead_beef, 0] } else { ids::encode_block(&[ids::imm("vendorid", 1)]) };
+            w.hi(Dir::Down, &ids::IdPacket::new(false, host, 2, ids::ty::PROP_READ_REQ, vec![0; 9]).to_ctrl());
+            let mut d = vec![0u32; 8];
+            d.push((blk.len() as u32) << 16);
+            d.push(1);
+            d.extend_from_slice(&blk);
+            w.hi(Dir::Up, &ids::IdPacket::new(true, host.response(), 2, ids::ty::PROP_READ_RESP, d).to_ctrl());
         }
     }
     let _ = adp::CS_4;

@@ -9,7 +9,7 @@
 //
 // +fault codes (input `fault`, each one defect that exactly one rule of crates/usb4 must report):
 //    1 a Tunneled Packet is sent with a wrong HEC (U4-H1)           2 a Tunneled Packet carries header bit 25 (U4-H3)        3 Credit Grant Records advertise 3 credits too many (U4-F2)
-//    4 packets are sent without waiting for credits (U4-F1)          5 Credit Grant Records are 400 us apart (U4-F3)          6 Path Credit Sync Packets carry PCC + 1 (U4-F5)
+//    4 packets are sent without waiting for credits (U4-F1)          5 Credit Grant Records are 400 us apart (U4-F3)          6 Path Credit Sync Packets carry PCC - 1 (U4-F5)
 //    7 Read Responses have a wrong CRC (U4-C1)                       8 Read Responses are sent 5 ms late (U4-C7)              9 Read Responses repeat the wrong address (U4-C6)
 //   10 Notification retransmissions come after 3x the timeout (U4-N2) 11 ROP_CMPLT is not sent after a Router Operation (U4-O1) 12 Hot Plug Events are not alternating: a Hot Plug is repeated (U4-N7)
 //   13 the Sq bit never flips (U4-N8)                               14 a Write Request with a wrong Length is answered with a Write Response (U4-R2)
@@ -773,6 +773,9 @@ module usb4_router #(
         if (!is_dfp(a)) begin
           // Upstream Facing Port disconnected: back to Uninitialized
           enumerated = 0; rcs[3] = rcs[3] & 32'h7fffffff; rcs[6] = rcs[6] & ~32'h03000000;
+          for (i = 0; i < NADP; i = i + 1) for (j = 1; j < HS; j = j + 1) begin pt0[pidx(i, j)] = 0; pt1[pidx(i, j)] = 0; eact[pidx(i, j)] = 0; end
+          for (i = 0; i < 8; i = i + 1) caps[i] = 0;
+          evq_n = 0; pn_v = 0; ph_v = 0;
         end
       end
     end
@@ -847,7 +850,7 @@ module usb4_router #(
           // Credit Grant Records
           for (h = 0; h < HS; h = h + 1)
             if (((h == 0) || (pt0[pidx(e, h)][31] && pt1[pidx(e, h)][24])) && (gdue[pidx(e, h)] || cyc >= glast[pidx(e, h)] + GRANT_PERIOD * (fa(5) ? 4 : 1)) && lm_recs < 31) begin
-              k = ipca[pidx(e, h)] + (fa(3) ? 3 : 0);
+              k = ipca[pidx(e, h)] + ((fa(3) && ipcr[pidx(e, h)] != 0) ? 3 : 0);
               rec_w(e, lm_recs, h, k);
               lm_recs = lm_recs + 1; gdue[pidx(e, h)] = 0; glast[pidx(e, h)] = cyc;
             end
@@ -859,7 +862,7 @@ module usb4_router #(
             for (h = 8; h < HS && !lm_need; h = h + 1)
               if (eact[pidx(e, h)] && efcf[pidx(e, h)] && cyc >= slast[pidx(e, h)] + SYNC_PERIOD) begin
                 eg_w[e*SW] = hdr(4'd0, 1'b1, h, 9'd4);
-                k = epcc[pidx(e, h)] + (fa(6) ? 1 : 0);
+                k = epcc[pidx(e, h)] - (fa(6) ? 1 : 0);
                 eg_w[e*SW + 1] = {8'h00, 8'h00, k[7:0], 8'h00};
                 eg_w[e*SW + 1][7:0] = crc8({8'h00, eg_w[e*SW + 1][31:8]}, 8'h00);
                 eg_n[e] = 2; lm_need = 1; slast[pidx(e, h)] = cyc; n_syncs = n_syncs + 1;

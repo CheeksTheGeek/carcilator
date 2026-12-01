@@ -138,6 +138,10 @@ pub struct Cm<I: CmIo> {
     /// Weight / priority of the Paths this CM sets up ("defined here").
     pub weight: u8,
     pub accepted_hp: u32,
+    /// Do not acknowledge Notifications (a test of the retransmission rules).
+    pub noack: bool,
+    /// Path Credits Allocated of the flow controlled Paths this CM sets up.
+    pub credits: u8,
 }
 
 pub fn decode_kind(cs2: u32) -> Kind {
@@ -160,7 +164,7 @@ pub fn decode_kind(cs2: u32) -> Kind {
 
 impl<I: CmIo> Cm<I> {
     pub fn new(io: I) -> Cm<I> {
-        Cm { io, routers: vec![], tunnels: vec![], events: VecDeque::new(), sn: 0, log: vec![], seq_notif: true, notif_timeout_ms: 10, retry_limit: None, weight: 4, accepted_hp: 0 }
+        Cm { io, routers: vec![], tunnels: vec![], events: VecDeque::new(), sn: 0, log: vec![], seq_notif: true, notif_timeout_ms: 10, retry_limit: None, weight: 4, accepted_hp: 0, noack: false, credits: 8 }
     }
 
     fn next_sn(&mut self) -> u8 {
@@ -171,7 +175,7 @@ impl<I: CmIo> Cm<I> {
     /// Answer a Notification that needs an acknowledgement and queue it (6.6).
     fn on_packet(&mut self, c: Ctrl) {
         match &c.body {
-            Body::Notif { code, sq, .. } if ev::needs_ack(*code) => {
+            Body::Notif { code, sq, .. } if ev::needs_ack(*code) && !self.noack => {
                 let r = c.route.request();
                 let ack = if self.seq_notif { Ctrl { route: r, body: Body::EnhNotifAck { sq: *sq } } } else { Ctrl { route: r, body: Body::NotifAck } };
                 self.io.send(&ack);
@@ -377,6 +381,13 @@ impl<I: CmIo> Cm<I> {
                 }
             }
         }
+        // PCIe downstream entries: one execution per entry, then one more to see the index wrap
+        let nds = self.routers[ri].adapters_of(Kind::PcieDown).len();
+        if nds > 0 {
+            for _ in 0..=nds {
+                let _ = self.router_op(path, ops::OP_PCIE_DS_ENTRY, 0, &[]);
+            }
+        }
         // DROM (Device Routers always have one; Host Routers may)
         self.read_drom(ri);
         // enable tunneling and Configuration Valid (Guide 3.2.3)
@@ -539,13 +550,13 @@ impl<I: CmIo> Cm<I> {
                 self.write(&path, Cs::Adapter, ad, off, &[v | pcie::EE])?;
             }
         }
-        self.setup_bidir("pcie", 0, host_adp, dev, dev_adp, 8)
+        self.setup_bidir("pcie", 0, host_adp, dev, dev_adp, self.credits)
     }
 
     pub fn setup_usb3(&mut self, dev: usize) -> Res<usize> {
         let host_adp = self.paired_host_adapter(dev, Kind::Usb3GxDown)?;
         let dev_adp = *self.routers[dev].adapters_of(Kind::Usb3GxUp).first().ok_or(CmErr::NotSupported)?;
-        self.setup_bidir("usb3", 0, host_adp, dev, dev_adp, 8)
+        self.setup_bidir("usb3", 0, host_adp, dev, dev_adp, self.credits)
     }
 
     /// The Downstream protocol Adapter of the Host Router paired with the USB4 Port on the way to `dev` (5.2.5).
@@ -609,6 +620,31 @@ impl<I: CmIo> Cm<I> {
             self.teardown_path(p)?;
         }
         Ok(())
+    }
+
+    /// Handle the Hot Plug Events received so far: a Hot Unplug removes the Routers behind that Adapter from the Domain (and its tunnels), a Hot Plug is found by the next
+    /// `enumerate_domain`. Returns the number of Routers removed.
+    pub fn handle_hotplug(&mut self) -> usize {
+        let mut removed = 0;
+        let evs: Vec<Ctrl> = self.events.drain(..).collect();
+        for c in evs {
+            if let Body::HotPlug { adp, unplug: true } = c.body {
+                let mut base = vec![];
+                for l in 0..7 {
+                    let a = c.route.level(l) as u8;
+                    if a == 0 {
+                        break;
+                    }
+                    base.push(a);
+                }
+                base.push(adp);
+                let before = self.routers.len();
+                self.routers.retain(|r| !(r.path.len() >= base.len() && r.path[..base.len()] == base[..]));
+                removed += before - self.routers.len();
+                self.tunnels.clear();
+            }
+        }
+        removed
     }
 
     /// Drain pending notifications for `d` of simulation time (hot plug events and the like are acknowledged).

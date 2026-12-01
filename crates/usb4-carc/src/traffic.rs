@@ -91,11 +91,12 @@ pub struct Traffic {
     pub ok: [u32; 3],
     pub bad: u32,
     pub pkts: u32,
+    pub burst: bool,
 }
 
 impl Traffic {
-    pub fn new(seed: u64) -> Traffic {
-        Traffic { active: vec![], seed, ok: [0; 3], bad: 0, pkts: 0 }
+    pub fn new(seed: u64, burst: bool) -> Traffic {
+        Traffic { active: vec![], seed, ok: [0; 3], bad: 0, pkts: 0, burst }
     }
 
     pub fn start(&mut self, t: Ps, plan: Plan) {
@@ -151,7 +152,7 @@ impl Traffic {
                     self.pkts += 1;
                 }
                 a.sent[d] += 1;
-                a.next_t[d] = t + (2 + a.rng.below(6)) * US;
+                a.next_t[d] = if self.burst { t } else { t + (2 + a.rng.below(6)) * US };
             }
         }
     }

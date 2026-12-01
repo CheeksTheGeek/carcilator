@@ -37,6 +37,12 @@ pub const REGS: &[Reg] = &[
     Reg { addr: 0x0000E, len: 1, name: "8b/10b_TRAINING_AUX_RD_INTERVAL", access: Access::Ro, table: "DP2 Table 2-183" },
     Reg { addr: 0x00021, len: 1, name: "MSTM_CAP", access: Access::Ro, table: "DP2 Table 2-183" },
     Reg { addr: 0x00030, len: 16, name: "GUID", access: Access::Ro, table: "DP2 Table 2-183" },
+    Reg { addr: 0x00060, len: 1, name: "DSC SUPPORT", access: Access::Ro, table: "DP2 Table 2-183" },
+    Reg { addr: 0x00061, len: 1, name: "DSC ALGORITHM REVISION", access: Access::Ro, table: "DP2 Table 2-183" },
+    Reg { addr: 0x00065, len: 1, name: "DSC LINE BUFFER BIT DEPTH", access: Access::Ro, table: "DP2 Table 2-183" },
+    Reg { addr: 0x00069, len: 1, name: "DSC DECODER PIXEL ENCODING FORMAT CAPABILITY", access: Access::Ro, table: "DP2 Table 2-183" },
+    Reg { addr: 0x0006A, len: 1, name: "DSC DECODER COLOR DEPTH CAPABILITY", access: Access::Ro, table: "DP2 Table 2-183" },
+    Reg { addr: 0x00160, len: 1, name: "DSC ENABLE", access: Access::Rw, table: "DP2 Table 2-184" },
     Reg { addr: 0x00090, len: 1, name: "FEC_CAPABILITY_0", access: Access::Ro, table: "DP2 Table 2-183" },
     Reg { addr: 0x00091, len: 1, name: "FEC_CAPABILITY_1", access: Access::Ro, table: "DP2 Table 2-183" },
     Reg { addr: 0x00100, len: 1, name: "LINK_BW_SET", access: Access::Rw, table: "DP2 Table 2-184" },
@@ -122,6 +128,12 @@ pub const RECEIVE_PORT1_CAP_1: u32 = 0x0000B;
 pub const R_8B_10B_TRAINING_AUX_RD_INTERVAL: u32 = 0x0000E;
 pub const MSTM_CAP: u32 = 0x00021;
 pub const GUID: u32 = 0x00030;
+pub const DSC_SUPPORT: u32 = 0x00060;
+pub const DSC_ALGORITHM_REVISION: u32 = 0x00061;
+pub const DSC_LINE_BUFFER_BIT_DEPTH: u32 = 0x00065;
+pub const DSC_DECODER_PIXEL_ENCODING_FORMAT_CAPABILITY: u32 = 0x00069;
+pub const DSC_DECODER_COLOR_DEPTH_CAPABILITY: u32 = 0x0006A;
+pub const DSC_ENABLE: u32 = 0x00160;
 pub const FEC_CAPABILITY_0: u32 = 0x00090;
 pub const FEC_CAPABILITY_1: u32 = 0x00091;
 pub const LINK_BW_SET: u32 = 0x00100;

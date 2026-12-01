@@ -62,10 +62,12 @@ impl LttprChk {
         self.coding = coding;
         let (a, n) = (req.addr, req.count() as u32);
         let in_field = a < END && a + n > CAP;
-        if req.is_write() && a <= 0x102 && a + req.data.len() as u32 > 0x102 && rep.native == 0 {
-            if let Some(&b) = req.data.get((0x102 - a) as usize) {
-                self.dprx_pattern(b);
-            }
+        if req.is_write()
+            && a <= 0x102
+            && rep.native == 0
+            && let Some(&b) = req.data.get((0x102 - a) as usize)
+        {
+            self.dprx_pattern(b);
         }
         if !in_field {
             return;

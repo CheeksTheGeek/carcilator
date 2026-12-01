@@ -62,7 +62,10 @@ impl Sdp {
     }
 }
 
-/// An InfoFrame SDP (DP2 2.2.5.12): header bytes `00h, 80h + type, length, version`, payload the InfoFrame body (defined here: the codec does not interpret the contents).
-pub fn infoframe(ty: u8, ver: u8, body: &[u8]) -> Sdp {
-    Sdp::new([0x00, 0x80 + (ty & 0x7f), body.len().saturating_sub(1) as u8, ver << 2], body)
+/// A CTA InfoFrame SDP v1.2 (DP2 2.2.5.12, Table 2-125): header bytes `00h, 80h + type, 1Bh, 12h << 2` (28 data bytes, zero padded), payload the InfoFrame bytes (the contents are not
+/// interpreted). `_ver` is the CTA InfoFrame version, carried inside the payload by the caller.
+pub fn infoframe(ty: u8, _ver: u8, body: &[u8]) -> Sdp {
+    let mut p = body.to_vec();
+    p.resize(28, 0);
+    Sdp::new([0x00, 0x80 + (ty & 0x7f), 0x1b, 0x12 << 2], &p)
 }

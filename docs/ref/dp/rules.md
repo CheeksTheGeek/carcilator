@@ -100,6 +100,11 @@ Every row has a negative test (`crates/dp/tests/negatives.rs`) that must report 
 | DP-R8 | LttprRdInterval | DP2 3.6.6.1, Table 2-198 (F0020h) | after the equalization pattern of an LTTPR link the DPTX reads that repeater's status no sooner than its TRAINING_AUX_RD_INTERVAL_PHY_REPEATERx (4 ms units, 400 us for 0) |
 | DP-R9 | LttprCapValues | DP2 Table 2-198 (F0000h..F000Fh) | the LTTPR capability field reads: revision 14h or 20h, a link rate 06h / 0Ah / 14h / 1Eh, PHY_REPEATER_CNT 80h..01h or FFh, PHY_REPEATER_MODE 55h or AAh, 1, 2 or 4 lanes, and zero in F0008h..F000Fh |
 | DP-R10 | LttprAck | DP2 3.6.5.3 | an AUX write to an LTTPR register in Non-transparent mode is answered with AUX_ACK |
+| DP-Q1 | SdpHeader | DP2 Table 2-98, 2.2.5.1 .. 2.2.5.12 | the header of a secondary data packet has a defined packet type and the fixed header fields of that type (Audio_TimeStamp HB2 17h / HB3 48h, ACM and ISRC HB2 0Fh, VSC revision and valid byte count of Table 2-116, PPS HB0 00h HB2 7Fh HB3 00h, INFOFRAME SDP HB2 1Bh HB3 48h), reserved bits zero |
+| DP-Q2 | AudioTimestampRatio | DP2 2.2.5.1 | Maud / Naud of an Audio_TimeStamp SDP equals 512 Fs / f_LS_Clk within 0.5 % |
+| DP-Q3 | SdpSchedule | DP2 2.2.5.2, 2.2.5.8, 2.2.5.1 | with DSC enabled exactly one PPS SDP is sent per frame, before the BS sequence of the scan line prior to the active region; with an audio stream an Audio_TimeStamp SDP and an Audio INFOFRAME SDP of the same packet ID are sent once per frame in the vertical blanking |
+| DP-Q4 | DscEnable | DP2 2.2.5.8, 3.5.1.5, Table 2-183 (00060h), 00160h | DSC_ENABLE (00160h bit 0) is set only for a DPRX that reports DSC support (00060h bit 0) and only with FEC_READY (00120h bit 0) set |
+| DP-Q5 | DscCaps | DP2 Table 2-183 (00060h..0006Fh) | a DSC-capable DPRX reports DSC SUPPORT with reserved bits clear, DSC version major 1, a defined line buffer depth, RGB support (00069h bit 0) and 8 bpc support (0006Ah bit 1) |
 | DP-T1 | MtpStructure | DP2 2.6.3 | an MTP is 64 time slots of four symbols, slot 0 is the MTPH (SR, ACT or fill) and the other 63 carry VC payload or 00h fill |
 | DP-T2 | SrInterval | DP2 3.1.6, 2.6.9.1 | the MTPH carries SR once every 1024 MTPs (65536 symbols) |
 | DP-T3 | ActSequence | DP2 2.6.5, Table 2-143 | ACT is C0 C1 C1 C0 in four consecutive MTPH time slots |

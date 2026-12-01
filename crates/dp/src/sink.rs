@@ -54,6 +54,8 @@ pub struct SinkCfg {
     pub rates128: u8,
     /// FEC capable (FEC_CAPABILITY_0, DP2 Table 2-183).
     pub fec: bool,
+    /// DSC capable (DSC capability registers 00060h..0006Fh).
+    pub dsc: bool,
     /// The channel the sink models (README section 10): lanes physically connected, the highest rate code at which clock recovery / equalization can work, the minimum voltage
     /// swing level for clock recovery and pre-emphasis level for equalization, the largest lane count at which equalization works.
     pub ch: Channel,
@@ -78,7 +80,7 @@ impl Default for Channel {
 
 impl Default for SinkCfg {
     fn default() -> Self {
-        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, c128: true, rates128: 7, fec: true, ch: Channel::default(), edid: edid_block() }
+        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, c128: true, rates128: 7, fec: true, dsc: false, ch: Channel::default(), edid: edid_block() }
     }
 }
 
@@ -135,6 +137,8 @@ pub enum SinkFault {
     FecNoRunning,
     /// Sets FEC_RUNNING_INDICATOR 6 ms after the FEC_DECODE_EN sequence (F9).
     FecSlowRunning,
+    /// DSC SUPPORT set but no RGB in the pixel encoding capability (Q5).
+    DscNoRgb,
 }
 
 pub struct Sink {
@@ -244,6 +248,10 @@ impl Sink {
         self.mem[r::MAIN_LINK_CHANNEL_CODING_CAP as usize] = 1 | if c.c128 { 2 } else { 0 };
         self.mem[0x02206] = self.mem[r::MAIN_LINK_CHANNEL_CODING_CAP as usize];
         self.mem[0x02215] = if c.c128 { c.rates128 } else { 0 };
+        if c.dsc {
+            let r = crate::dsc::caps_regs(self.fault != SinkFault::DscNoRgb);
+            self.mem[0x60..0x70].copy_from_slice(&r);
+        }
         // FEC_CAPABILITY_0: FEC_CAPABLE, the five counters, the running indicator and the error reporting policy (DP2 Table 2-183)
         self.mem[0x90] = match (c.fec, self.fault) {
             (false, _) => 0,

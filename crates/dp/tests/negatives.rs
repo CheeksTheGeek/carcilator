@@ -4,6 +4,7 @@
 
 mod fec_neg;
 mod lttpr_neg;
+mod sdps_neg;
 
 use dp::Rule;
 use dp::aux::{self, Burst, Req, Side, UI_PS};
@@ -426,6 +427,7 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::LttprRdInterval
         | Rule::LttprCapValues
         | Rule::LttprAck => lttpr_neg::neg(r),
+        Rule::SdpHeader | Rule::AudioTimestampRatio | Rule::SdpSchedule | Rule::DscEnable | Rule::DscCaps => sdps_neg::neg(r),
     }
 }
 

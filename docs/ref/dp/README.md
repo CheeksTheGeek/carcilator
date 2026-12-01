@@ -192,6 +192,15 @@ repeaters train without a violation. Rules DP-R1 .. DP-R10 (recognition, mode, T
 write ACK), negatives in `tests/lttpr_neg`, exact limit tests in `tests/lttpr.rs`. **Gaps**: 128b/132b chains (same per-hop structure, rule R6 not applied to 128b/132b patterns), per-lane drive-level adjust of the DPTX against ADJUST_REQUEST_PHY_REPEATERx
 (the existing DP-L6 / DP-L7 judge the DPRX link only), the LTTPR power-saving state and extended wake timeout (3.6.10), AUX request / response delays (350 us), HPD pass-through timing, LTTPRs in the E2E (SV source, Carcilator sink).
 
+## 17. SDP types, audio timestamp, DSC transport (`crates/dp/src/sdps.rs`, `dsc.rs`; DP2 2.2.5, Tables 2-98 .. 2-125)
+
+`sdps` builds and checks the SDP headers of Audio_TimeStamp, Audio_Stream, Audio_CopyManagement, ISRC, VSC (revision / valid byte count pairs of Table 2-116), PPS, VSC_EXT_VESA / CTA and the CTA INFOFRAME SDP v1.2
+(`sdp::infoframe` now follows it: HB2 1Bh, version 12h, 28 zero-padded bytes); `audio_ts_values` reproduces the Maud / Naud rows of Table 2-100 (Naud = f_LS / 16 / 28.8 / 48 kHz by sample rate family, which is not always the
+lowest-terms fraction); `check_frame` judges the per-frame schedule (one PPS per frame before the BS of the line before the active region with DSC; Audio_TimeStamp + audio INFOFRAME SDP of one packet ID in the vertical
+blanking with audio). `dsc` has the DSC capability registers 00060h..0006Fh, DSC_ENABLE (00160h) and the AUX rules DP-Q4 / DP-Q5. Rules DP-Q1 .. DP-Q5. **Gaps**: the PPS bytes (DSC standard, not in hand), the DSC codec,
+SDP schedule checking on the main-link symbol stream (`check_frame` takes the SDPs with their line numbers; only the header rule is applied inside `Checker::sdp`), audio sample payloads, camera / PSR / Adaptive-Sync SDPs,
+the Audio_Stream HB3 channel count versus the INFOFRAME, ACM / ISRC sequencing rules, SDPs in the SV source (the source does not generate SDPs), MST with DSC.
+
 ## 15. E2E additions (this section is extended per item)
 
 * **DPCD probes** (`PROBE = 1` of `dp_src` / `tb_dp`, config `probe` of `tools/dp/run_all.sh`): after the capability read the source writes the read-only receiver capability field (00000h), reads an unsupported address

@@ -21,6 +21,12 @@ Only the registers the `dp` models use are listed. Access: RO read only, RW writ
 | 0000Eh | 1 | 8b/10b_TRAINING_AUX_RD_INTERVAL | RO | DP2 Table 2-183 | 6:0 interval in 4 ms units (0: 400 us) |
 | 00021h | 1 | MSTM_CAP | RO | DP2 Table 2-183 | 0 MST_CAP |
 | 00030h | 16 | GUID | RO | DP2 Table 2-183 |  |
+| 00060h | 1 | DSC SUPPORT | RO | DP2 Table 2-183 | 0 DSC support, 1 pass-through, 2 / 3 dynamic PPS update |
+| 00061h | 1 | DSC ALGORITHM REVISION | RO | DP2 Table 2-183 | 3:0 major, 7:4 minor |
+| 00065h | 1 | DSC LINE BUFFER BIT DEPTH | RO | DP2 Table 2-183 | 3:0 depth code (0 = 9 bits .. 7 = 16, 8 = 8) |
+| 00069h | 1 | DSC DECODER PIXEL ENCODING FORMAT CAPABILITY | RO | DP2 Table 2-183 | 0 RGB (mandatory), 1 YCbCr 4:4:4, 2 simple 4:2:2, 3 native 4:2:2, 4 native 4:2:0 |
+| 0006Ah | 1 | DSC DECODER COLOR DEPTH CAPABILITY | RO | DP2 Table 2-183 | 1 8 bpc (mandatory), 2 10 bpc, 3 12 bpc |
+| 00160h | 1 | DSC ENABLE | RW | DP2 Table 2-184 | 0 DSC enable |
 | 00090h | 1 | FEC_CAPABILITY_0 | RO | DP2 Table 2-183 | 0 FEC_CAPABLE, 1..5 the five error counter capabilities, 6 FEC_RUNNING_INDICATOR_SUPPORTED, 7 FEC_ERROR_REPORTING_POLICY_SUPPORTED |
 | 00091h | 1 | FEC_CAPABILITY_1 | RO | DP2 Table 2-183 | 0 AGGREGATED_ERROR_COUNTERS_CAPABLE |
 | 00100h | 1 | LINK_BW_SET | RW | DP2 Table 2-184 | 8b/10b 06h 0Ah 14h 1Eh; 128b/132b 01h UHBR10, 02h UHBR20, 04h UHBR13.5 |

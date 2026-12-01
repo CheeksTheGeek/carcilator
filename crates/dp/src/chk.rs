@@ -29,6 +29,7 @@ pub struct Checker {
     pub mst: crate::mst::MstChk,
     pub fec: crate::fecchk::FecChk,
     pub lttpr: crate::lttprchk::LttprChk,
+    pub dsc: crate::dsc::DscChk,
     pub lanes: usize,
     /// The DUT is a DPRX tested with a reference source that injects illegal requests (CTS-LL 5.2.1.9): the DPTX line / syntax rules are not reported on the source's bursts.
     pub dut_is_sink: bool,
@@ -99,6 +100,7 @@ impl Checker {
             mst: crate::mst::MstChk::new(),
             fec: crate::fecchk::FecChk::new(lanes),
             lttpr: crate::lttprchk::LttprChk::new(),
+            dsc: Default::default(),
             lanes,
             dut_is_sink: false,
             t: 0,
@@ -465,6 +467,11 @@ impl Checker {
     // ---- DPCD / link training --------------------------------------------------------------------------------------------
 
     fn txn(&mut self, req: &Req, rep: &Rep, t_req: u64, t_end: u64) {
+        self.dsc.txn(req, rep);
+        let ds = std::mem::take(&mut self.dsc.viol);
+        for (rule, m) in ds {
+            self.v(rule, m);
+        }
         self.lttpr.txn(req, rep, t_req, t_end, self.nlanes, self.coding);
         let vs = std::mem::take(&mut self.lttpr.viol);
         for (rule, m) in vs {
@@ -907,6 +914,9 @@ impl Checker {
     /// A secondary data packet (header / payload with their ECC parity).
     pub fn sdp(&mut self, t: u64, p: &crate::sdp::Sdp) {
         self.t = t;
+        for (rule, m) in crate::sdps::check_header(p.header) {
+            self.v(rule, m);
+        }
         for i in 0..4 {
             if p.hpar[i] != crate::sdp::parity_byte(&p.header[i..i + 1]) {
                 self.v(Rule::EccHeader, format!("header byte {i} parity {:02x}", p.hpar[i]));

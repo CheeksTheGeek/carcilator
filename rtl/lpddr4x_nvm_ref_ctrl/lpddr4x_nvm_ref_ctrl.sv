@@ -605,6 +605,7 @@ module lpddr4x_nvm_ref_ctrl #(
     int pv = 0;
     if ($value$plusargs("NEG=%d", neg)) ;
     if ($test$plusargs("TRACE")) trace = 1;
+    begin int sv; if ($value$plusargs("SEED=%d", sv)) rng = 64'h9E3779B97F4A7C15 ^ (64'(sv) * 64'h1234567); end   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
     // power-up negatives: 40 tINIT1, 41 tINIT3 (SPI port used 1 ps early), 42 tINIT5
     if (neg == 40) pv = 1;
     if (neg == 41) pv = 2;

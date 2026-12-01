@@ -183,6 +183,8 @@ pub enum Act {
     GetSourceCapAgain,
     /// BIST carrier mode request (mode 5) to the partner.
     BistCarrier,
+    /// A BIST message with this data object.
+    BistRaw(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -884,7 +886,9 @@ impl Node {
                     if self.tc.rp() != RpLevel::A15 {
                         self.tc.set_rp(RpLevel::A15);
                         let w = self.pick(t::T_SINK_TX);
-                        self.rp_ng_at = Some(t + w);
+                        // the Rp change reaches the pin at the next evaluation: count tSinkTx from there
+                        self.rp_ng_at = Some(t + US + w);
+                        self.arm(t + US);
                     }
                     if let Some(at) = self.rp_ng_at {
                         if t < at {

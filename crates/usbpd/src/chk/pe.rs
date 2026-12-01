@@ -39,6 +39,8 @@ struct Prs {
     accept_gc: Ps,
     old_ps_rdy_gc: Option<Ps>,
     new_ps_rdy_gc: Option<Ps>,
+    /// The end of the old Source's PS_RDY frame.
+    old_ps_rdy_end: Option<Ps>,
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +92,11 @@ pub(crate) struct PeSt {
     carrier_after: Option<Ps>,
     swap_pending: [Option<(u8, usize)>; 2],
     prs_caps_gc: Option<Ps>,
+    ext_buf: Vec<u8>,
+    norm_zero: bool,
+    vconn_holder: Option<Side>,
+    /// The VCONN Source at the time of a VCONN_Swap request, watched for make before break until the time.
+    vconn_watch: Option<(Side, Ps)>,
 }
 
 fn pos_of(sop: Sop) -> Option<usize> {
@@ -184,8 +191,31 @@ impl Checker {
         }
         entry.attempts = 1;
         self.log.push(entry);
+        if std::mem::take(&mut self.pe.norm_zero) {
+            // the Accept of a Soft_Reset restarts the counter: whatever it carried, the sequence goes on from 0
+            self.log.last_mut().unwrap().msg.hdr.id = 0;
+        }
+        if m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY {
+            if let Some(p) = self.pe.prs.as_mut() {
+                if p.old == side && p.old_ps_rdy_end.is_none() {
+                    p.old_ps_rdy_end = Some(f.end);
+                }
+            }
+        }
+        if m.hdr.is_control() && m.hdr.mtype == ctl::VCONN_SWAP {
+            self.pe.vconn_holder = if self.vconn_at(Side::Dut, f.start) {
+                Some(Side::Dut)
+            } else if self.vconn_at(Side::Lp, f.start) {
+                Some(Side::Lp)
+            } else {
+                None
+            };
+            self.pe.vconn_watch = self.pe.vconn_holder.map(|h| (h, f.start + 200 * MS));
+        }
         self.pe.tx[side.idx()][pos].last = Some(idx);
-        self.pe.tx[side.idx()][pos].expect = None;
+        if !(m.hdr.is_control() && m.hdr.mtype == ctl::SOFT_RESET) {
+            self.pe.tx[side.idx()][pos].expect = None;
+        }
         if Self::other(side) == Side::Dut {
             self.expect(Key::GoodCrc(idx), f.end + limu("tTransmit_us", 195) * US, 700 * US, Rule::GoodCrcMissing, "no GoodCRC for a message received with a good CRC");
         }
@@ -229,6 +259,14 @@ impl Checker {
         let st = self.pe.tx[side.idx()][pos].clone();
         let id = m.hdr.id;
         let soft = m.hdr.is_control() && m.hdr.mtype == ctl::SOFT_RESET;
+        let answers_soft = judged && m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT && st.last.is_none() && st.expect == Some(0) && self.log.iter().rev().find(|x| x.side == Side::Lp).is_some_and(|x| x.msg.hdr.is_control() && x.msg.hdr.mtype == ctl::SOFT_RESET);
+        if answers_soft {
+            if id != 0 {
+                self.flag(Rule::SoftResetId, f.start, format!("Accept of a Soft_Reset with MessageID {id}"));
+            }
+            self.pe.norm_zero = true;
+            return None;
+        }
         if soft {
             if id != 0 && judged {
                 self.flag(Rule::SoftResetId, f.start, format!("Soft_Reset with MessageID {id}"));
@@ -269,11 +307,12 @@ impl Checker {
             }
             let want = st.expect.unwrap_or((prev.msg.hdr.id + 1) & 7);
             if id != want && judged {
-                self.flag(Rule::MessageIdSequence, f.start, format!("MessageID {id}, expected {want}"));
+                let r = if st.expect.is_some() { Rule::ResetCounters } else { Rule::MessageIdSequence };
+                self.flag(r, f.start, format!("MessageID {id}, expected {want}"));
             }
         } else if let Some(want) = st.expect {
             if id != want && judged {
-                self.flag(Rule::MessageIdSequence, f.start, format!("MessageID {id} after a reset, expected {want}"));
+                self.flag(Rule::ResetCounters, f.start, format!("MessageID {id} after a reset, expected {want}"));
             }
         }
         None
@@ -302,8 +341,8 @@ impl Checker {
             if gap > limu("tTransmit_us", 195) * US {
                 self.flag(Rule::GoodCrcTiming, f.start, format!("GoodCRC {} us after the message", gap / US));
             }
-            if m.hdr.mtype != ctl::GOOD_CRC || m.hdr.ndo != 0 || m.hdr.ext {
-                self.flag(Rule::GoodCrcForm, f.start, "GoodCRC form");
+            if e.msg.hdr.rev == 1 && m.hdr.rev != 1 {
+                self.flag(Rule::GoodCrcForm, f.start, format!("GoodCRC with revision {} for a Revision 2.0 message", m.hdr.rev));
             }
             if m.hdr.id != e.msg.hdr.id {
                 self.flag(Rule::GoodCrcId, f.start, format!("GoodCRC with MessageID {} for {}", m.hdr.id, e.msg.hdr.id));
@@ -426,10 +465,11 @@ impl Checker {
         // is this the first message of an AMS the DUT starts (not a response, not Soft_Reset for a Sink)?
         let last_lp_answered = self.log[..idx].iter().rev().find(|x| x.side == Side::Lp);
         let after_lp = last_lp_answered.is_some_and(|x| x.gc_end.is_some() && f.start.saturating_sub(x.end) < 300 * MS && x.msg.hdr.mtype != ctl::GOOD_CRC && !x.msg.hdr.is_control());
+        let _ = after_lp;
         let initiator = if ctlm {
             matches!(ty, ctl::GET_SOURCE_CAP | ctl::GET_SINK_CAP | ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP | ctl::GET_SOURCE_CAP_EXT | ctl::GET_STATUS | ctl::SOFT_RESET)
         } else {
-            matches!(ty, dat::BIST | dat::EPR_MODE) && !after_lp || (ty == dat::VENDOR_DEFINED && (e.msg.objs.first().is_some_and(|h| (h >> 6) & 3 == 0)))
+            ty == dat::BIST || (ty == dat::EPR_MODE && e.msg.objs.first().is_some_and(|o| matches!((o >> 24) as u8, msg::epr::ENTER | msg::epr::EXIT))) || (ty == dat::VENDOR_DEFINED && (e.msg.objs.first().is_some_and(|h| (h >> 6) & 3 == 0)))
         };
         if !initiator {
             return;
@@ -442,7 +482,7 @@ impl Checker {
             match ng {
                 Some((level, since)) if level == 2 => {
                     if f.start < since + limu("tSinkTx_ms", 16) * MS {
-                        self.flag(Rule::SourceSinkTx, f.start, format!("AMS started {} us after Rp became SinkTxNG", (f.start - since) / US));
+                        self.flag(Rule::SourceSinkTx, f.start, format!("AMS (type {ty}) started {} us after Rp became SinkTxNG", (f.start - since) / US));
                     }
                 }
                 _ => self.flag(Rule::SourceSinkTx, f.start, "AMS started while Rp is not SinkTxNG"),
@@ -452,7 +492,7 @@ impl Checker {
             let lp = self.rp_level_since(Side::Lp, f.start);
             match lp {
                 Some((3, _)) => {}
-                Some((_, since)) if f.start < since + limu("tSinkDelay_ms", 5) * MS => {}
+                Some((_, since)) if f.start <= since + limu("tSinkDelay_ms", 5) * MS => {}
                 _ => self.flag(Rule::SinkAmsRp, f.start, "AMS started while Rp is not SinkTxOK"),
             }
         }
@@ -479,6 +519,7 @@ impl Checker {
         let m = &e.msg;
         let eh = m.ext.unwrap();
         if !eh.chunked {
+            self.pe.chunk_ty[Side::Dut.idx()] = m.hdr.mtype;
             if eh.data_size as usize > msg::MAX_LEGACY_LEN && !self.cfg.unchunked_ok {
                 self.flag(Rule::UnchunkedLong, f.start, format!("unchunked extended message of {} bytes", eh.data_size));
             }
@@ -777,6 +818,9 @@ impl Checker {
                     }
                     dat::EPR_MODE => {
                         let a = m.objs[0] >> 24;
+                        if a as u8 == msg::epr::ENTER_SUCCEEDED {
+                            self.pe.epr_mode = true;
+                        }
                         if a as u8 == msg::epr::ENTER && self.cfg.class != Class::Sink {
                             self.pe.epr_enter_gc = Some(t);
                             self.expect(Key::EprAck(0), resp_due, 2 * MS, Rule::EprEnterAck, "no Enter Acknowledged within tReceiverResponse");
@@ -802,11 +846,16 @@ impl Checker {
                         self.pe.chunk_next[Side::Dut.idx()] = 1;
                         self.pe.chunk_ty[Side::Lp.idx()] = ty;
                     }
+                    if n == 0 {
+                        self.pe.ext_buf.clear();
+                    }
+                    let take = self.pe.chunk_size[Side::Lp.idx()].saturating_sub(self.pe.ext_buf.len()).min(msg::MAX_CHUNK_LEN).min(m.bytes.len());
+                    self.pe.ext_buf.extend_from_slice(&m.bytes[..take]);
                     self.pe.chunk_got[Side::Lp.idx()] += m.bytes.len().min(msg::MAX_CHUNK_LEN);
                     if self.pe.chunk_got[Side::Lp.idx()] < self.pe.chunk_size[Side::Lp.idx()] {
                         self.expect(Key::Chunk(0), t + limu("tChunkReceiverRequest_ms", 15) * MS, 2 * MS, Rule::ChunkRequestTiming, "no chunk request within tChunkReceiverRequest");
                     } else if ty == ext::EPR_SOURCE_CAP {
-                        self.pe.caps_epr = (0..self.pe.chunk_size[Side::Lp.idx()] / 4).map(|_| Pdo::from_u32(0)).collect();
+                        self.pe.caps_epr = self.pe.ext_buf.chunks_exact(4).map(|c| Pdo::from_u32(u32::from_le_bytes([c[0], c[1], c[2], c[3]]))).collect();
                     }
                 } else if eh.chunked && eh.req_chunk {
                     self.pe.pend_chunk_req[Side::Dut.idx()] = Some(eh.chunk_no);
@@ -878,7 +927,7 @@ impl Checker {
         if q.msg.hdr.is_data() && (qt == dat::REQUEST || qt == dat::EPR_REQUEST) {
             // the Sink waits for PS_RDY: tPSTransition, Hard Reset when it does not come
             self.pe.ps_trans_gc = Some(t);
-            self.expect(Key::PsTrans, t + (limu("tPSTransition_max_ms", 550) + limu("tSendHardReset_ms", 15)) * MS, 0, Rule::PsTransitionTimeout, "no PS_RDY and no Hard Reset within tPSTransition");
+            self.expect(Key::PsTrans, t + (limu("tPSTransition_max_ms", 550) + limu("tSendHardReset_ms", 15)) * MS, 2 * MS, Rule::PsTransitionTimeout, "no PS_RDY and no Hard Reset within tPSTransition");
         }
         if q.msg.hdr.is_control() {
             match qt {
@@ -927,20 +976,14 @@ impl Checker {
 
     fn start_prs(&mut self, _idx: usize, t: Ps, _acceptor: Side) {
         let old = if self.pe.roles[Side::Dut.idx()].pr_src { Side::Dut } else { Side::Lp };
-        self.pe.prs = Some(Prs { old, accept_gc: t, old_ps_rdy_gc: None, new_ps_rdy_gc: None });
+        self.pe.prs = Some(Prs { old, accept_gc: t, old_ps_rdy_gc: None, new_ps_rdy_gc: None, old_ps_rdy_end: None });
         if old == Side::Dut {
             self.expect(Key::PrsOld, t + limu("tSrcTransOff_ms", 690) * MS, 2 * MS, Rule::PrSwapOffTiming, "no PS_RDY from the old Source within tSrcTransOff");
         }
     }
 
     fn start_vcs(&mut self, t: Ps) {
-        let old = if self.vconn_at(Side::Dut, t) {
-            Some(Side::Dut)
-        } else if self.vconn_at(Side::Lp, t) {
-            Some(Side::Lp)
-        } else {
-            None
-        };
+        let old = self.pe.vconn_holder.take();
         self.pe.vcs = Some(Vcs { old, accept_gc: t, ps_rdy_gc: None });
         if old == Some(Side::Lp) {
             self.expect(Key::VcsPsRdy, t + limu("tVconnSourceOn_ms", 50) * MS, 2 * MS, Rule::VconnSwapTiming, "no PS_RDY from the new VCONN Source within tVconnSourceOn");
@@ -1062,6 +1105,9 @@ impl Checker {
                     }
                     self.cancel(Key::HrRecover);
                     self.pe.hr = None;
+                    if self.cfg.pd && self.cfg.class != Class::Sink {
+                        self.expect(Key::FirstCap, t + limu("tFirstSourceCap_ms", 250) * MS, 2 * MS, Rule::FirstSourceCap, "no Source_Capabilities within tFirstSourceCap of vSafe5V after the Hard Reset");
+                    }
                     return;
                 }
             }
@@ -1069,7 +1115,7 @@ impl Checker {
         }
         // VBUS application of a new Source (power role swap)
         if let Some(p) = self.pe.prs {
-            if mv > lo && prev <= lo && p.old != Side::Dut && p.old_ps_rdy_gc.is_none() {
+            if mv > lo && prev <= lo && p.old != Side::Dut && p.old_ps_rdy_end.is_none_or(|e| t < e) {
                 self.flag(Rule::PrSwapVbusOn, t, "VBUS applied before the PS_RDY of the old Source");
             }
         }
@@ -1100,12 +1146,15 @@ impl Checker {
 
     pub(crate) fn pe_vconn(&mut self, t: Ps, side: Side, _pin: usize, on: bool) {
         if side == Side::Dut && !on {
+            // make before break: the new VCONN Source has to be on before the old one lets go
+            if let Some((Side::Dut, until)) = self.pe.vconn_watch {
+                if t <= until && !self.vconn_at(Side::Lp, t) {
+                    self.flag(Rule::VconnSwapMbb, t, "the old VCONN Source turned VCONN off before the new one was on");
+                    self.pe.vconn_watch = None;
+                }
+            }
             if let Some(v) = self.pe.vcs {
                 if v.old == Some(Side::Dut) {
-                    // make before break: the new VCONN Source must be on
-                    if !self.vconn_at(Side::Lp, t) {
-                        self.flag(Rule::VconnSwapMbb, t, "the old VCONN Source turned VCONN off before the new one was on");
-                    }
                     if let Some(o) = self.resolve(Key::VcsOff) {
                         if t > o.due {
                             self.flag(o.rule, t, o.what);

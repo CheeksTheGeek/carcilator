@@ -90,6 +90,11 @@ impl Setup {
         let s = self.sim();
         Trace::from_sim(&s, self.class)
     }
+    /// The trace of a run whose own traffic already breaks a rule (the negative is the base).
+    pub fn trace_raw(&self) -> Trace {
+        let s = self.sim();
+        Trace::from_sim_opt(&s, self.class, false)
+    }
 }
 
 pub fn at(ms: u64, a: Act) -> (u64, Act) {
@@ -98,10 +103,16 @@ pub fn at(ms: u64, a: Act) -> (u64, Act) {
 
 impl Trace {
     pub fn from_sim(s: &PdSim, class: Class) -> Trace {
+        Trace::from_sim_opt(s, class, true)
+    }
+
+    pub fn from_sim_opt(s: &PdSim, class: Class, clean: bool) -> Trace {
         let cfg = cfg_of(class);
         let mut c = Checker::new(cfg);
         c.run(&s.events, s.t);
-        assert!(c.viol.is_empty(), "the base trace is not clean: {:?}", c.viol.iter().map(|v| (v.rule.id(), v.t / MS, v.msg.clone())).collect::<Vec<_>>());
+        if clean {
+            assert!(c.viol.is_empty(), "the base trace is not clean: {:?}", c.viol.iter().map(|v| (v.rule.id(), v.t / MS, v.msg.clone())).collect::<Vec<_>>());
+        }
         let mut items: Vec<Item> = c.frames.iter().cloned().map(Item::F).collect();
         // the pin events without the strong driver (the frames replace the bursts)
         let mut last: [[Option<PinDrive>; 2]; 2] = Default::default();
@@ -249,6 +260,24 @@ impl Trace {
             }
         }
         self.sort();
+    }
+
+    /// Add `delta` (mod 8) to the MessageID of every DUT message after item `i` and of the partner's GoodCRCs for them (the numbering goes on from a changed message).
+    pub fn renumber_dut_after(&mut self, i: usize, delta: u8) {
+        for k in i + 1..self.items.len() {
+            if let Item::F(f) = &mut self.items[k] {
+                let Some(sop) = f.sop else { continue };
+                if sop != usbpd::bmc::Sop::Sop || !f.defects.is_empty() || f.carrier {
+                    continue;
+                }
+                let Some(mut m) = Msg::parse(sop, &f.payload) else { continue };
+                let gc = m.hdr.is_control() && m.hdr.mtype == ctl::GOOD_CRC;
+                if (f.side == Side::Dut && !gc) || (f.side == Side::Lp && gc) {
+                    m.hdr.id = (m.hdr.id + delta) & 7;
+                    f.payload = m.payload();
+                }
+            }
+        }
     }
 
     pub fn push_frame(&mut self, f: Frame) {
@@ -403,4 +432,105 @@ pub fn frame_of(side: Side, m: &Msg, start: Ps) -> Frame {
     let bits = usbpd::bmc::bits(m.sop, &m.payload()).len() as u64;
     let end = start + bits * usbpd::bmc::UI_NOM;
     Frame { side, start, end, release: end + 5 * US, sop: Some(m.sop), payload: m.payload(), defects: vec![], nbits: bits as usize, last_level: false, last_edge: end - usbpd::bmc::UI_NOM / 2, carrier: false }
+}
+
+// ---- the base scenarios -----------------------------------------------------------------------------------------------------------------------------
+
+pub fn src_nego() -> Trace {
+    Setup::src(vec![], 1500).trace()
+}
+
+pub fn src_misc() -> Trace {
+    let s = vec![
+        at(100, Act::GetSourceCap),
+        at(500, Act::Reserved(28)),
+        at(800, Act::GetSinkCap),
+        at(1100, Act::GetSourceCapExt),
+        at(1500, Act::Request(1, 90)),
+        at(2000, Act::DrSwap),
+        at(2400, Act::DiscoverIdentity),
+        at(2800, Act::SoftReset),
+    ];
+    Setup::src(s, 4500).trace()
+}
+
+pub fn src_dup() -> Trace {
+    Setup::src(vec![at(100, Act::Reserved(28))], 1200).trace()
+}
+
+pub fn src_vconn() -> Trace {
+    Setup::src(vec![at(100, Act::VconnSwap)], 1500).trace()
+}
+
+pub fn snk_vconn() -> Trace {
+    Setup::snk(vec![at(100, Act::VconnSwap)], vec![], 1500).trace()
+}
+
+pub fn snk_nego() -> Trace {
+    Setup::snk(vec![], vec![at(100, Act::GetSourceCap)], 1500).trace()
+}
+
+pub fn src_hr() -> Trace {
+    Setup::src(vec![at(100, Act::HardReset)], 6000).trace()
+}
+
+pub fn snk_hr() -> Trace {
+    Setup::snk(vec![], vec![at(100, Act::HardReset)], 6000).trace()
+}
+
+pub fn src_epr() -> Trace {
+    let mut s = Setup::src(vec![at(100, Act::EnterEpr)], 3000);
+    s.epr = true;
+    s.trace()
+}
+
+pub fn snk_epr() -> Trace {
+    let mut s = Setup::snk(vec![], vec![at(100, Act::EnterEpr)], 3000);
+    s.epr = true;
+    s.trace()
+}
+
+pub fn src_ca() -> Trace {
+    Setup { dut_script: vec![at(1000, Act::GetSinkCap)], ..Setup::src(vec![], 2500) }.trace()
+}
+
+pub fn src_repeat() -> Trace {
+    Setup { dut_script: vec![at(1000, Act::GetSourceCap), at(1400, Act::GetSourceCapAgain)], ..Setup::src(vec![], 3000) }.trace()
+}
+
+pub fn snk_ca() -> Trace {
+    Setup::snk(vec![], vec![at(100, Act::GetSourceCap), at(500, Act::GetSourceCap)], 2000).trace()
+}
+
+pub fn src_bist(o: u32) -> Trace {
+    Setup::src(vec![at(100, Act::BistRaw(o))], 1500).trace()
+}
+
+/// DRP / DRP with the DUT as the old Source (the LP, the new Source, initiates nothing: the DUT sink side is the LP's initiator) or as the new Source.
+pub fn prs(dut_old_src: bool) -> Trace {
+    for (da, db) in [(61, 83), (83, 61)] {
+        let mut st = Setup::drp(vec![at(100, Act::PrSwap)], vec![], 9000);
+        st.seed = 3;
+        let mut a = NodeCfg::new(st.dut, st.seed);
+        let mut b = NodeCfg::new(st.lp, st.seed + 100);
+        a.tc.timers.drp = da * MS;
+        b.tc.timers.drp = db * MS;
+        b.script = st.lp_script.clone();
+        let mut s = PdSim::new(a, b);
+        s.run_to(400 * MS);
+        let dut_src_first = s.a.pr_src;
+        if dut_src_first == dut_old_src {
+            s.run_to(9000 * MS);
+            return Trace::from_sim(&s, Class::Drp);
+        }
+    }
+    panic!("no DRP combination gives the wanted roles");
+}
+
+#[test]
+fn every_base_is_clean() {
+    let _ = (src_nego(), src_misc(), src_vconn(), snk_vconn(), snk_nego(), src_hr(), snk_hr(), src_epr(), snk_epr(), src_ca(), src_repeat(), snk_ca(), prs(true), prs(false));
+    for o in [5u32 << 28, 8 << 28, 9 << 28] {
+        let _ = src_bist(o);
+    }
 }

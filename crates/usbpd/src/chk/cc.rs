@@ -202,7 +202,7 @@ impl Checker {
         }
         if mv >= crate::typec::t::VSAFE5V_MIN_MV && prev < crate::typec::t::VSAFE5V_MIN_MV {
             self.cancel(Key::VbusOn);
-            if self.cfg.vconn_required && self.cfg.class != Class::Sink && !self.vconn_at(Side::Dut, t) && !self.cc_exempt_vconn() {
+            if self.cfg.vconn_required && self.cfg.class != Class::Sink && !self.vconn_at(Side::Dut, t) && !self.cc_exempt_vconn() && !self.pe_prs_active() {
                 self.expect(Key::VconnOn, t + limu("tVCONNON_ms_x1000", 2000) * US, 0, Rule::VconnOn, "VCONN not supplied within tVCONNON of vSafe5V");
             }
         }

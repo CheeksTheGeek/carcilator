@@ -541,6 +541,10 @@ impl Node {
                 self.ctl(t, ctl::GET_SOURCE_CAP, true);
                 self.s = S::WaitResp(Ams::GetSourceCap, by);
             }
+            Act::BistRaw(o) => {
+                self.data(t, dat::BIST, vec![o], true);
+                self.s = S::WaitResp(Ams::Other, by);
+            }
             Act::BistCarrier => {
                 self.data(t, dat::BIST, vec![5 << 28], true);
                 self.s = S::WaitResp(Ams::Other, by);

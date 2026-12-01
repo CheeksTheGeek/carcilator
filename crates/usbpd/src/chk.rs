@@ -327,16 +327,19 @@ impl Checker {
     /// A transmission is complete: judge its coding and dispatch it to the protocol / policy layers. Public so that tests can hand in frames with exact times.
     pub fn push_frame(&mut self, f: Frame) {
         let t = f.release;
-        self.advance(t);
-        self.t = self.t.max(t);
         if f.carrier {
+            // a carrier is a long burst: it is judged by the time it started at, before the obligations that fell due while it lasted
             self.carriers.push((f.side, f.start, f.release));
             if f.side == Side::Dut {
                 self.pe_carrier(&f);
             }
+            self.advance(t);
+            self.t = self.t.max(t);
             self.frames.push(f);
             return;
         }
+        self.advance(t);
+        self.t = self.t.max(t);
         if f.side == Side::Dut {
             self.judge_phy(&f);
         }

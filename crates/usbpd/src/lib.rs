@@ -12,3 +12,8 @@ pub mod node;
 pub mod typec;
 pub mod harness;
 pub mod rules;
+pub mod tcpci;
+pub mod ucsi;
+
+pub use chk::Checker;
+pub use rules::Rule;

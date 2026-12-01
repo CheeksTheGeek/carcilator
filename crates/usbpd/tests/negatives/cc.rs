@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Type-C (`UPD-C*`) and physical layer (`UPD-P*`) rules: the negative of every rule and both sides of every numeric limit (the last good value reports nothing, the first bad
 //! value reports exactly that rule).
-mod common;
+use super::common::*;
 
-use common::*;
+
 use std::collections::BTreeSet;
 use usbpd::bmc::{Defect, Sop};
 use usbpd::cc::{MS, PinDrive, Ps, Term, US};

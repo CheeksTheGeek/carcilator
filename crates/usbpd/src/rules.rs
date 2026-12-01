@@ -43,7 +43,7 @@ rule_enum! {
         GoodCrcTiming => ("UPD-L1", "PD 7.31.1 (tTransmit), Table 7.10", "the GoodCRC for a received message starts within tTransmit (195 us) of the end of the received message"),
         GoodCrcMissing => ("UPD-L2", "PD 7.32.1.2, 6.3.1", "every message received with a good CRC and not a GoodCRC is acknowledged with a GoodCRC"),
         GoodCrcId => ("UPD-L3", "PD 6.1.2, 6.3.1", "the MessageID of a GoodCRC is the MessageID of the message it acknowledges"),
-        GoodCrcForm => ("UPD-L4", "PD 6.3, 6.3.1", "a GoodCRC is a control message of type GoodCRC without data objects and not extended"),
+        GoodCrcForm => ("UPD-L4", "PD 6.1.3", "the GoodCRC of a message with Specification Revision 01b (Revision 2.0) has 01b in its own Specification Revision field"),
         MessageIdSequence => ("UPD-L5", "PD 7.32.1.1", "a message that follows an acknowledged one carries the MessageID incremented by one (modulo 8), the first message after a reset carries 0"),
         RetrySameId => ("UPD-L6", "PD 7.32.1.1", "a retry of an unacknowledged message is the same message with the same MessageID"),
         RetryTiming => ("UPD-L7", "PD 7.31.1, Table 7.10 (tReceive, tRetry), 7.32.1.1", "a retry starts after the CRCReceiveTimer tReceive (900 .. 1100 us) and within tRetry (195 us) of its expiry"),
@@ -101,5 +101,13 @@ rule_enum! {
         BistCarrierEntry => ("UPD-B3", "PD 7.31.6.1 (tBISTCarrierMode), 5.4.1", "after the GoodCRC of a BIST Carrier Mode message the port starts the continuous alternating 1 / 0 BMC carrier within tBISTCarrierMode (300 ms)"),
         BistCarrierDuration => ("UPD-B4", "PD 7.31.6.2 (tBISTContMode)", "the BIST carrier lasts 30 .. 60 ms and is not formatted as a packet"),
         BistTestData => ("UPD-B5", "PD 6.4.3.1", "after a BIST Test Data message the port sends no message except GoodCRC until Hard Reset signalling"),
+        // ---- T: TCPCI register interface (the TCPM's use of the TCPC) ---------------------------------------------------------------
+        TcpciRegister => ("UPD-T1", "TCPCI Table 4-1", "the TCPM accesses only registers of the register map (Table 4-1)"),
+        TcpciReadOnly => ("UPD-T2", "TCPCI Table 4-1 (access column)", "the TCPM does not write a register that is read only"),
+        TcpciCommand => ("UPD-T3", "TCPCI 4.4.8, Table 4-27", "the TCPM issues only the COMMAND codes of Table 4-27 and none that is invalid in the TCPC's present state (SinkVbus while sourcing, SourceVbusDefaultVoltage while sinking, SourceVbusNondefaultVoltage while sinking or not sourcing)"),
+        TcpciTxBuffer => ("UPD-T4", "TCPCI 4.4.16, Table 4-40", "the TRANSMIT_BUFFER write has I2C_WRITE_BYTE_COUNT equal to the bytes written, at most 30 (DEVICE_CAPABILITIES_2.LongMessage = 0), a whole message (2 bytes + 4 per data object), and TRANSMIT follows a written message"),
+        TcpciTransmit => ("UPD-T5", "TCPCI 4.4.15, Table 4-39", "the reserved bits B7..6 and B3 of TRANSMIT are zero"),
+        TcpciRoleControl => ("UPD-T6", "TCPCI 4.4.5.2, Table 4-16", "with ROLE_CONTROL.DRP set CC1 and CC2 are both Rp or both Rd"),
+        TcpciRxRead => ("UPD-T7", "TCPCI 4.4.14, Table 4-37", "the TCPM reads no more than READABLE_BYTE_COUNT bytes of the RECEIVE_BUFFER after the count"),
     }
 }

@@ -1,0 +1,128 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! One negative test per rule: a clean run (or hand-written trace) with exactly one defect must be reported by exactly that rule's ID and by nothing else. `neg` is an
+//! exhaustive `match` over `Rule`, so a rule without a negative test cannot exist. The tests with the numeric limits of the rules (the last good value is clean, one
+//! picosecond more is reported) are next to the negatives in `negatives/cc.rs` and `negatives/pd.rs`.
+
+#[path = "common/mod.rs"]
+mod common;
+#[path = "negatives/cc.rs"]
+mod cc;
+#[path = "negatives/pd.rs"]
+mod pd;
+#[path = "negatives/tc.rs"]
+mod tc;
+
+use std::collections::BTreeSet;
+use usbpd::rules::Rule;
+
+fn neg(r: Rule) -> BTreeSet<Rule> {
+    use Rule::*;
+    match r {
+        PinDefined => cc::neg_pin_defined(),
+        SinkOnlyRd => cc::neg_sink_only_rd(),
+        SourceOnlyRp => cc::neg_source_only_rp(),
+        DrpPeriod => cc::neg_drp_period(),
+        DrpDuty => cc::neg_drp_duty(),
+        RoleGap => cc::neg_role_gap(),
+        AttachDebounce => cc::neg_attach_debounce(),
+        VbusOn => cc::neg_vbus_on(),
+        VbusOff => cc::neg_vbus_off(),
+        VconnOn => cc::neg_vconn_on(),
+        VconnPin => cc::neg_vconn_pin(),
+        VconnOff => cc::neg_vconn_off(),
+        NoVbusUnattached => cc::neg_no_vbus_unattached(),
+        RaRaNoAttach => cc::neg_ra_ra(),
+        UiRange => cc::neg_ui_range(),
+        BitRateDrift => cc::neg_bit_rate(),
+        Preamble => cc::neg_preamble(),
+        BmcCoding => cc::neg_bmc_coding(),
+        SymbolCode => cc::neg_symbol(),
+        OrderedSet => cc::neg_ordered_set(),
+        Crc32 => cc::neg_crc(),
+        Eop => cc::neg_eop(),
+        ResetSignalling => cc::neg_reset_payload(),
+        EndDrive => cc::neg_end_drive(),
+        HoldLow => cc::neg_hold_low(),
+        InterFrameGap => cc::neg_inter_frame_gap(),
+        Collision => cc::neg_collision(),
+        GoodCrcTiming => pd::neg_good_crc_timing(),
+        GoodCrcMissing => pd::neg_good_crc_missing(),
+        GoodCrcId => pd::neg_good_crc_id(),
+        GoodCrcForm => pd::neg_good_crc_form(),
+        MessageIdSequence => pd::neg_message_id(),
+        RetrySameId => pd::neg_retry_same_id(),
+        RetryTiming => pd::neg_retry_timing(),
+        RetryCount => pd::neg_retry_count(),
+        SoftResetId => pd::neg_soft_reset_id(),
+        ResetCounters => pd::neg_reset_counters(),
+        DuplicateDropped => pd::neg_duplicate_dropped(),
+        HeaderRoles => pd::neg_header_roles(),
+        RevisionField => pd::neg_revision(),
+        ChunkSize => pd::neg_chunk_size(),
+        ChunkSequence => pd::neg_chunk_sequence(),
+        ChunkRequestTiming => pd::neg_chunk_request_timing(),
+        ChunkResponseTiming => pd::neg_chunk_response_timing(),
+        UnchunkedLong => pd::neg_unchunked_long(),
+        SourceSinkTx => pd::neg_source_sink_tx(),
+        SinkAmsRp => pd::neg_sink_ams_rp(),
+        FirstSourceCap => pd::neg_first_source_cap(),
+        CapsContent => pd::neg_caps_content(),
+        CapsInterval => pd::neg_caps_interval(),
+        RequestResponse => pd::neg_request_response(),
+        RequestValid => pd::neg_request_valid(),
+        AcceptInvalid => pd::neg_accept_invalid(),
+        PsRdyTiming => pd::neg_ps_rdy_timing(),
+        VoltageAtPsRdy => pd::neg_voltage_at_ps_rdy(),
+        RequestTiming => pd::neg_request_timing(),
+        PsTransitionTimeout => pd::neg_ps_transition_timeout(),
+        HardResetVbus => pd::neg_hard_reset_vbus(),
+        HardResetRecover => pd::neg_hard_reset_recover(),
+        SoftResetAccept => pd::neg_soft_reset_accept(),
+        SwapResponse => pd::neg_swap_response(),
+        PrSwapOffTiming => pd::neg_prs_off_timing(),
+        PrSwapVbusOff => pd::neg_prs_vbus_off(),
+        PrSwapVbusOn => pd::neg_prs_vbus_on(),
+        PrSwapOnTiming => pd::neg_prs_on_timing(),
+        SwapSourceStart => pd::neg_swap_source_start(),
+        VconnSwapMbb => pd::neg_vconn_mbb(),
+        VconnSwapTiming => pd::neg_vconn_timing(),
+        AmsRepeat => pd::neg_ams_repeat(),
+        NotSupported => pd::neg_not_supported(),
+        EprEnterAck => pd::neg_epr_enter_ack(),
+        EprEnterTiming => pd::neg_epr_enter_timing(),
+        EprCaps => pd::neg_epr_caps(),
+        EprRequest => pd::neg_epr_request(),
+        VdmResponseTime => pd::neg_vdm_response_time(),
+        VdmHeader => pd::neg_vdm_header(),
+        VdmResponseType => pd::neg_vdm_response_type(),
+        VdmVersion => pd::neg_vdm_version(),
+        VdmInitiator => pd::neg_vdm_initiator(),
+        CablePlugVconn => pd::neg_cable_plug_vconn(),
+        BistDeprecated => pd::neg_bist_deprecated(),
+        BistInvalidIgnored => pd::neg_bist_invalid_ignored(),
+        BistCarrierEntry => pd::neg_bist_carrier_entry(),
+        BistCarrierDuration => pd::neg_bist_carrier_duration(),
+        BistTestData => pd::neg_bist_test_data(),
+        TcpciRegister => tc::neg_register(),
+        TcpciReadOnly => tc::neg_read_only(),
+        TcpciCommand => tc::neg_command(),
+        TcpciTxBuffer => tc::neg_tx_buffer(),
+        TcpciTransmit => tc::neg_transmit(),
+        TcpciRoleControl => tc::neg_role_control(),
+        TcpciRxRead => tc::neg_rx_read(),
+    }
+}
+
+#[test]
+fn every_rule_has_a_negative_that_reports_exactly_it() {
+    let mut bad = vec![];
+    for r in Rule::ALL {
+        let got = neg(*r);
+        let want: BTreeSet<Rule> = [*r].into_iter().collect();
+        if got != want {
+            bad.push(format!("{}: {:?}", r.id(), got.iter().map(|x| x.id()).collect::<Vec<_>>()));
+        }
+    }
+    assert!(bad.is_empty(), "negatives that did not report exactly their rule:\n{}", bad.join("\n"));
+    eprintln!("negatives: {} rules", Rule::ALL.len());
+}

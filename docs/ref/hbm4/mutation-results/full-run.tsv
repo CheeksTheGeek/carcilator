@@ -51,12 +51,15 @@ tWTRL	rule:tWTRL:+1	survived
 burst9	lit:burst9:+1	killed	chk::rule_cases 
 ckx	lit:ckx:+1	killed	chk::rule_cases 
 tCH_pct_lo	lit:tCH_pct_lo:+1	killed	chk::rule_cases 
-tCL_pct_lo	lit:tCL_pct_lo:+1	killed	chk::rule_cases 
-tINIT2	lit:tINIT2:+1	killed	chk::rule_cases 
-tINIT4	lit:tINIT4:+1	killed	chk::rule_cases 
-tINIT7	lit:tINIT7:+1	killed	chk::rule_cases 
-tRAS_max	lit:tRAS_max:+1	killed-stage2	exact::tras_max_at_the_precharge 
+tCKTPH	lit:tCKTPH:+1	killed-stage2	chk_port::t_cktph 
+tCL_pct_hi	lit:tCL_pct_hi:+1	killed	chk::rule_cases 
+tINIT1	lit:tINIT1:+1	killed	chk::rule_cases 
+tINIT3	lit:tINIT3:+1	killed	chk::rule_cases 
+tINIT5	lit:tINIT5:+1	killed-stage2	exact::tinit5_to_the_ps 
+tPW_RESET	lit:tPW_RESET:+1	killed	chk::rule_cases 
+tSLREP	lit:tSLREP:+1	killed-stage2	chk_port::t_slrep 
 tWDQS_pct_lo	lit:tWDQS_pct_lo:+1	killed	chk::rule_cases 
+tWRSTL	lit:tWRSTL:+1	killed-stage2	chk_port::t_cktp chk_port::t_cktph chk_port::t_cktpl chk_port::t_winit1 chk_port::t_wrstl 
 trc	t:trc:-1	killed-stage2	exact::spacing_measurement_points 
 tras_max	t:tras_max:-1	killed	chk::rule_cases 
 trcdwr	t:trcdwr:-1	killed	chk::rule_cases 
@@ -110,12 +113,15 @@ tWTRL	rule:tWTRL:-1	killed	chk::rule_cases
 burst9	lit:burst9:-1	killed	chk::rule_cases 
 ckx	lit:ckx:-1	killed	chk::rule_cases 
 tCH_pct_lo	lit:tCH_pct_lo:-1	killed	chk::rule_cases 
-tCL_pct_lo	lit:tCL_pct_lo:-1	killed	chk::rule_cases 
-tINIT2	lit:tINIT2:-1	killed	chk::rule_cases 
-tINIT4	lit:tINIT4:-1	killed	chk::rule_cases 
-tINIT7	lit:tINIT7:-1	killed	chk::rule_cases 
-tRAS_max	lit:tRAS_max:-1	killed	chk::rule_cases 
+tCKTPH	lit:tCKTPH:-1	killed-stage2	chk_port::t_cktph 
+tCL_pct_hi	lit:tCL_pct_hi:-1	killed	chk::rule_cases 
+tINIT1	lit:tINIT1:-1	killed	chk::rule_cases 
+tINIT3	lit:tINIT3:-1	killed-stage2	exact::tinit3_to_the_ps 
+tINIT5	lit:tINIT5:-1	killed-stage2	exact::tinit5_to_the_ps 
+tPW_RESET	lit:tPW_RESET:-1	killed	chk::rule_cases 
+tSLREP	lit:tSLREP:-1	killed-stage2	chk_port::t_slrep 
 tWDQS_pct_lo	lit:tWDQS_pct_lo:-1	killed	chk::rule_cases 
+tWRSTL	lit:tWRSTL:-1	killed-stage2	chk_port::t_wrstl 
 tras	t:tras:+1	killed	chk::rule_cases 
 trcdrd	t:trcdrd:+1	survived	
 trrdl	t:trrdl:+1	killed	chk::rule_cases 
@@ -168,12 +174,15 @@ tWRSRE	rule:tWRSRE:+1	killed	chk::rule_cases
 tWTRS	rule:tWTRS:+1	survived	
 burst9pb	lit:burst9pb:+1	killed	chk::rule_cases 
 tCH_pct_hi	lit:tCH_pct_hi:+1	killed	chk::rule_cases 
-tCL_pct_hi	lit:tCL_pct_hi:+1	killed	chk::rule_cases 
-tINIT1	lit:tINIT1:+1	killed	chk::rule_cases 
-tINIT3	lit:tINIT3:+1	killed	chk::rule_cases 
-tINIT5	lit:tINIT5:+1	killed-stage2	exact::tinit5_to_the_ps 
-tPW_RESET	lit:tPW_RESET:+1	killed	chk::rule_cases 
+tCKTP	lit:tCKTP:+1	killed-stage2	chk_port::t_cktp chk_port::t_cktph 
+tCKTPL	lit:tCKTPL:+1	killed-stage2	chk_port::t_cktpl 
+tCL_pct_lo	lit:tCL_pct_lo:+1	killed	chk::rule_cases 
+tINIT2	lit:tINIT2:+1	killed	chk::rule_cases 
+tINIT4	lit:tINIT4:+1	killed	chk::rule_cases 
+tINIT7	lit:tINIT7:+1	killed	chk::rule_cases 
+tRAS_max	lit:tRAS_max:+1	killed-stage2	exact::tras_max_at_the_precharge 
 tWDQS_pct_hi	lit:tWDQS_pct_hi:+1	killed-stage2	exact::twdqs_high_time_upper_bound 
+tWINIT1	lit:tWINIT1:+1	killed-stage2	chk_port::t_winit1 
 tras	t:tras:-1	killed	chk::rule_cases 
 trcdrd	t:trcdrd:-1	killed	chk::rule_cases 
 trrdl	t:trrdl:-1	survived	
@@ -226,9 +235,12 @@ tWRSRE	rule:tWRSRE:-1	killed-stage2	chk::rule_cases_at_other_rates
 tWTRS	rule:tWTRS:-1	killed	chk::rule_cases 
 burst9pb	lit:burst9pb:-1	killed	chk::rule_cases 
 tCH_pct_hi	lit:tCH_pct_hi:-1	killed	chk::rule_cases 
-tCL_pct_hi	lit:tCL_pct_hi:-1	killed	chk::rule_cases 
-tINIT1	lit:tINIT1:-1	killed	chk::rule_cases 
-tINIT3	lit:tINIT3:-1	killed-stage2	exact::tinit3_to_the_ps 
-tINIT5	lit:tINIT5:-1	killed-stage2	exact::tinit5_to_the_ps 
-tPW_RESET	lit:tPW_RESET:-1	killed	chk::rule_cases 
+tCKTP	lit:tCKTP:-1	killed-stage2	chk_port::t_cktp 
+tCKTPL	lit:tCKTPL:-1	killed-stage2	chk_port::t_cktpl 
+tCL_pct_lo	lit:tCL_pct_lo:-1	killed	chk::rule_cases 
+tINIT2	lit:tINIT2:-1	killed	chk::rule_cases 
+tINIT4	lit:tINIT4:-1	killed	chk::rule_cases 
+tINIT7	lit:tINIT7:-1	killed	chk::rule_cases 
+tRAS_max	lit:tRAS_max:-1	killed	chk::rule_cases 
 tWDQS_pct_hi	lit:tWDQS_pct_hi:-1	killed-stage2	exact::twdqs_high_time_upper_bound 
+tWINIT1	lit:tWINIT1:-1	killed-stage2	chk_port::t_winit1 

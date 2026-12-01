@@ -4,7 +4,8 @@
 # one model (no rebuild per mode or per negative).
 #  1. Positive runs of the random traffic + directed scenarios (rtl/gddr6_ref_ctrl/tb_gddr6.sv), every grade: `GDDR6: PASS (...)` and `GDDR6 VIOLATIONS: 0`
 #     (writes and reads compared beat by beat, the EDC of every burst compared with the CRC computed by the testbench).
-#  2. Mode runs on MODE_GRADE (default G16), same two lines: x8 (+X8=1), pseudo-channel (+PC=1), WCK QDR (+QDR=1), and all three together.
+#  2. Mode runs at every grade built, same two lines: x8 (+X8=1), pseudo-channel (+PC=1), WCK QDR (+QDR=1), and all three together (the controls and the
+#     negative runs stay on MODE_GRADE, default G16).
 #  3. Control runs (the strap / mode register the device sees differs from the mode the testbench drives): they must NOT pass cleanly, which shows the mode
 #     runs really exercise the mode (x8: undriven lane / data wrong; pseudo-channel: CE = L in two channel mode reported as CE(2ch); QDR: MR10 OP9 set on a DDR-rate
 #     WCK fails the WCK2CK training and tWCK2CKSYNC; QDR-rate WCK with MR10 OP9 = 0 is reported as tWCK(ratio)).
@@ -46,6 +47,14 @@ for g in $GRADES; do
   pass=$(grep -m1 '^GDDR6: PASS' "$d.run.log")
   viol=$(grep -m1 '^GDDR6 VIOLATIONS:' "$d.run.log")
   if [ -n "$pass" ] && [ "$viol" = "GDDR6 VIOLATIONS: 0" ]; then echo "$g: $pass; $viol"; else echo "$g: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fail=1; fi
+  # the x8 / pseudo-channel / QDR modes (and all three together) at every grade built (run time plusargs of the model just run)
+  for m in $MODES; do
+    name=${m%%:*}; args=${m#*:}
+    run "$d.mode-$name.log" "$args"
+    pass=$(grep -m1 '^GDDR6: PASS' "$d.mode-$name.log")
+    viol=$(grep -m1 '^GDDR6 VIOLATIONS:' "$d.mode-$name.log")
+    if [ -n "$pass" ] && [ "$viol" = "GDDR6 VIOLATIONS: 0" ]; then echo "MODE $name ($g): $pass; $viol"; else echo "MODE $name ($g): FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.mode-$name.log)"; fail=1; fi
+  done
 done
 g1=$MODE_GRADE
 d="$S/$g1"
@@ -54,13 +63,6 @@ if [ ! -x "$d/obj/Vtb" ]; then
   timeout 3000 "$HERE/tools/gddr6/build.sh" "$DENS" "$g1" "$d" -G NTXN=$NTXN > "$d.build.log" 2>&1 || { echo "$g1: BUILD FAILED (see $d.build.log)"; fail=1; }
 fi
 if [ -x "$d/obj/Vtb" ]; then
-  for m in $MODES; do
-    name=${m%%:*}; args=${m#*:}
-    run "$d.mode-$name.log" "$args"
-    pass=$(grep -m1 '^GDDR6: PASS' "$d.mode-$name.log")
-    viol=$(grep -m1 '^GDDR6 VIOLATIONS:' "$d.mode-$name.log")
-    if [ -n "$pass" ] && [ "$viol" = "GDDR6 VIOLATIONS: 0" ]; then echo "MODE $name ($g1): $pass; $viol"; else echo "MODE $name ($g1): FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.mode-$name.log)"; fail=1; fi
-  done
   for c in $CONTROLS; do
     name=${c%%:*}; args=${c#*:}
     run "$d.control-$name.log" "$args"

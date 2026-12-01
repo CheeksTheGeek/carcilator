@@ -104,3 +104,13 @@ No open-source xHCI, EHCI or OHCI controller RTL runnable under Carcilator with 
   is accepted, every added endpoint starts at DATA0) and in the driver's `set_alt` (reused endpoints are dropped and added); the scenario now does
   a bulk IN after the halt recovery on every speed.
 * Timing numbers (clocks per microframe, reset durations, IMOD unit) are defined here and marked where used.
+
+## USB 2.0 citations checked against the base specification (usb_20.txt, 2026-12)
+
+| Cited | What the specification says there (short quote) | Used by |
+|-------|-------------------------------------------------|---------|
+| 7.1.7.5 Reset Signaling | root port resets "at least 50 ms (TDRSTR)", each SE0 assertion at least 10 ms (TDRST), gaps under 3 ms (TRHRSI); recovery "10 ms (TRSTRCY)" | UHCI-P1, EHCI-R5, backend reset recovery |
+| 8.5.3 Control Transfers | "A SETUP always uses a DATA0 PID"; the Status stage "always uses a DATA1 PID" | UHCI-T3, OHCI-T3, EHCI-T4, EHCI-T6 |
+| 8.6 Data Toggle Synchronization and Retry | transmitter and receiver "must have their sequence bits synchronized at the start of a transaction" | UHCI-T4 |
+| 9.2.6.3 Set Address Processing | "SetAddress() recovery interval of 2 ms" | backend (SET_ADDRESS recovery) |
+| 9.4.5 (Halt feature of the endpoint status) | ClearFeature(ENDPOINT_HALT) "always results in the data toggle being reinitialized to DATA0" | usb::device (per addressed direction) |

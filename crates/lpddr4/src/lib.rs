@@ -21,6 +21,6 @@ mod train;
 pub use config::{CheckMode, Config, ConfigError, Options, Uninit, Variant};
 pub use device::Device;
 pub use mr::ModeRegisters;
-pub use pins::{Bits, ChanIn, ChanOut, PinsIn, PinsOut};
+pub use pins::{Bits, ChanIn, ChanOut, OdtState, PinsIn, PinsOut};
 pub use rules::{Rule, Violation};
 pub use spec::Timings;

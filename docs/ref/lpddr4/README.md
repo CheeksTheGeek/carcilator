@@ -35,11 +35,13 @@ LPDDR4X: see features.md (JESD209-4E has no digital 4X difference; JESD209-4-1 i
 * TBD in the specification: Table 218 (4266 column tCH/tCL/jitter), tODTUP (Table 166), tRFMab/pb for densities other than 8/12/16 Gb (Table 176), tQW_dj and
   tQH_DBI at 4266 (Table 221), TdIVW_1bit. No limit is invented for them.
 * The AC tables give few values per data rate; tDQSCK is a single range (1.5-3.5 ns, Table 95), temperature derating (Table 219) applies at 85-105 C.
-* x8 (byte mode) command bus training mode 2 and byte mode VREF selection (MR31) are described but not modelled.
+* Byte mode VREF selection (MR31 OP[7:6], optional per vendor, Tables 78-79 notes 1-3) is described but not modelled. (Byte mode command bus training mode 1 / mode 2: modelled, features.md.)
 * RD DQ calibration with DBI enabled on the DMI lanes (Table 148 vendor behaviour) is modelled as "DMI carries the pattern un-inverted" per MR15 note 2.
 * Self refresh abort (MR4 OP3) is implemented from the prose only. RFM (§4.47) is implemented from the prose and Tables 24/70/71/82/83/176: ACT counting, RAAMMT, the RAA
   decrement of REF and RFM, and the cycle times tRFMab / tRFMpb (TBD in the specification for densities other than 8, 12, 16 Gb: the REF cycle time applies there).
 * The ODT_CA pad is a testbench input; CA ODT only affects the reported termination, not command capture.
+* CBT mode 2 (byte mode, Table 138): tHZ2VREF and tCBTRTW name no reference event in the specification; the end of the die's asynchronous read data is used (features.md, defined here).
+  tADVW / tAD2DQ7 / tADSPW / tDQ7SH are device outputs: the model uses the worst case of each row (the window is 36 ns after the CS sample, 16 ns valid).
 
 ## Model decisions of the pin-level device (defined here: the specification is silent)
 
@@ -57,6 +59,6 @@ LPDDR4X: see features.md (JESD209-4E has no digital 4X difference; JESD209-4-1 i
 
 ## Not modelled (gaps)
 
-Post package repair (MR4 OP4 and Table 178), CBT mode 2 of byte mode (MR12 OP7; a separate protocol, not started), analog ODT turn-on/off timing (tODTon/tODToff: device outputs, no controller-side rule; ODT stays a recorded setting) and the Rx eye beyond TdIVW (TdIPW, slew),
+Post package repair (MR4 OP4 and Table 178), the analog ODT waveform (the on/off windows of tODTon/tODToff are published as states, features.md; the resistance is not simulated electrically) and the Rx eye beyond TdIVW (TdIPW, slew),
 tCKPRDQS / tCKPSTDQS / tWLWPRE (controller side detail of write leveling), the device outputs tADR / tMRZ / tSDO / tWLO / tCKEHDQS, the power sequencing of
 Table 9 (tINIT0, tCKb). The 4X electrical differences (JESD209-4-1) are not in the specification text at hand.

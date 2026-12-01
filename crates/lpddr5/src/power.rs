@@ -62,6 +62,19 @@ impl Device {
                     self.v(Rule::tCSL, None, None, format!("CS high {} ps after the power-down exit, tCSL = {need} ps", t - x));
                 }
             }
+            if in_pd && self.cfg.options.clock_stop && self.init_done {
+                // the clock must be valid for 2 nCK before CS goes high (tCKCSH): after a stop it has to be running again, for 2 tCK
+                let tck = self.tck_meas.max(1);
+                let need = lim(Rule::tCKCSH, 2 * tck);
+                let stopped = self.t_rise.is_none_or(|r| t.saturating_sub(r) > 4 * self.cfg.tck_ps);
+                if stopped {
+                    self.v(Rule::tCKCSH, None, None, "CS high while the clock is stopped".into());
+                } else if let Some(r) = self.clk_restart_t.filter(|&r| r > self.pd_entry_t) {
+                    if t.saturating_sub(r) < need {
+                        self.v(Rule::tCKCSH, None, None, format!("CS high {} ps after the clock restart, tCKCSH = {need} ps", t.saturating_sub(r)));
+                    }
+                }
+            }
             if in_pd {
                 self.pd_cs_hi_t = Some(t);
                 let lowfor = t.saturating_sub(self.pd_entry_t);
@@ -186,6 +199,8 @@ impl Device {
             self.v(Rule::tRFCab, Some(name), None, format!("SRE {l} nCK before a refresh finished"));
         }
         self.sr_entry_cy = cy;
+        self.sre_t = self.t_rise.unwrap_or(self.now);
+        self.clk_restart_t = None;
         self.synced = false;
         self.sync_until = None;
         self.ws_next = None;
@@ -223,6 +238,15 @@ impl Device {
         let at = self.t_rise.unwrap_or(self.now);
         if at.saturating_sub(self.pd_entry_t) < need {
             self.v(Rule::tSR, Some(name), None, format!("SRX {} ps after SRE, tSR = {need} ps", at - self.pd_entry_t));
+        }
+        if self.cfg.options.clock_stop {
+            if let Some(r) = self.clk_restart_t.take().filter(|&r| r > self.sre_t) {
+                let tck = self.tck_meas.max(1);
+                let need = lim(Rule::tCKSSR, 2 * tck + self.tm_ps("tXP").max(3 * tck));
+                if at.saturating_sub(r) < need {
+                    self.v(Rule::tCKSSR, Some(name), None, format!("SRX {} ps after the clock restart, tCKSSR = {need} ps", at.saturating_sub(r)));
+                }
+            }
         }
         if let Some(d) = self.dsm_exit_t.take() {
             let need = lit("tXSR_DSM", self.tm_ps("tXSR_DSM") / self.div());

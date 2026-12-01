@@ -11,30 +11,34 @@ set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1
 mkdir -p "$S"
-CONFIGS=${CONFIGS:-"533:8:1 1600:4:1 2133:16:1 3200:8:2 3733:8:1 4267:8:1 3200:1:1"}
+CONFIGS=${CONFIGS:-"533:8:1 1600:4:1 2133:16:1 3200:8:2 3733:8:1 4267:8:1 3200:1:1 3200:8:1:byte 2133:4:1:byte"}
 NTXN=${NTXN:-400}
 NEG_CONFIG=${NEG_CONFIG:-3200:8:1}
 RUN_TIMEOUT=${RUN_TIMEOUT:-1500}
 # id:expected rules (comma separated, as printed by the device)
 NEG_RULES=${NEG_RULES:-"1:tRCD 2:tRPpb 3:tRAS 4:tRRD 5:tCCD 6:tWTR 7:tRFCab 9:tWR 11:tMRD 12:tMRW 13:tZQCAL 14:tZQLAT 15:tZQRESET 16:tMRR 17:STATE 18:CMD(sequence) 19:MR(reserved) 20:tPPD 21:tRFCpb 22:tpbR2pbR 23:tFC 24:tVRCG 25:tCKE 26:tXSR 27:tRTP 28:tRPab 29:tRTW 30:DQS(differential) 31:tRFMab 32:tRFMpb 33:RFM(RAAMMT)"}
+# byte mode (x8) die: configurations with a fourth field `byte` run CBT mode 2 (§4.28.2.2) and the termination checks; NEG ids 40-45 are its deliberate violations
+NEG_BYTE_CONFIG=${NEG_BYTE_CONFIG:-3200:8:1:byte}
+NEG_RULES_BYTE=${NEG_RULES_BYTE:-"40:tCACD 41:tDQSICYC 42:tDQSICYC 43:tHZ2VREF 44:tCBTRTW 45:CBT(mode)"}
 fail=0
 
 build() {
-  local d=$1 rate=$2 dens=$3 ch=$4
+  local d=$1 rate=$2 dens=$3 ch=$4 byte=${5:-}
   [ -x "$d/obj/Vtb" ] && return 0
-  timeout 3000 "$HERE/tools/lpddr4/build.sh" "$rate" "$dens" "$ch" "$d" -G NTXN=$NTXN -G RFM=${RFM:-8} > "$d.build.log" 2>&1
+  local b=(); [ "$byte" = byte ] && b=(--byte)
+  timeout 3000 "$HERE/tools/lpddr4/build.sh" "$rate" "$dens" "$ch" "$d" "${b[@]}" -G NTXN=$NTXN -G RFM=${RFM:-8} > "$d.build.log" 2>&1
 }
 
 if [ -z "${NEG_ONLY:-}" ]; then
   for c in $CONFIGS; do
-    IFS=: read -r rate dens ch <<< "$c"
-    d="$S/r${rate}_d${dens}_c${ch}"
-    build "$d" "$rate" "$dens" "$ch"
+    IFS=: read -r rate dens ch byte <<< "$c"
+    d="$S/r${rate}_d${dens}_c${ch}${byte:+_$byte}"
+    build "$d" "$rate" "$dens" "$ch" "$byte"
     timeout "$RUN_TIMEOUT" "$d/obj/Vtb" > "$d.run.log" 2>&1
     pass=$(grep -m1 '^LPDDR4: PASS' "$d.run.log")
     viol=$(grep -m1 '^LPDDR4 VIOLATIONS:' "$d.run.log")
     if [ -n "$pass" ] && [ "$viol" = "LPDDR4 VIOLATIONS: 0" ]; then
-      echo "LPDDR4-$rate ${dens}Gb x$ch: $pass; $viol"
+      echo "LPDDR4-$rate ${dens}Gb x$ch${byte:+ $byte mode}: $pass; $viol"
     else
       echo "LPDDR4-$rate ${dens}Gb x$ch: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fail=1
     fi
@@ -56,6 +60,22 @@ if [ -z "${SKIP_NEG:-}" ]; then
       echo "NEG $n: reports exactly $got"
     else
       echo "NEG $n: FAILED: reported '$got', expected '$want_s' (see $d.neg$n.log)"; fail=1
+    fi
+  done
+fi
+if [ -z "${SKIP_NEG:-}" ]; then
+  IFS=: read -r brate bdens bch bbyte <<< "$NEG_BYTE_CONFIG"
+  bd="$S/r${brate}_d${bdens}_c${bch}${bbyte:+_$bbyte}"
+  build "$bd" "$brate" "$bdens" "$bch" "$bbyte"
+  for e in $NEG_RULES_BYTE; do
+    n=${e%%:*}; want=${e#*:}
+    timeout "$RUN_TIMEOUT" "$bd/obj/Vtb" +NEG="$n" > "$bd.neg$n.log" 2>&1
+    got=$(grep '^LPDDR4 RULE-COUNT' "$bd.neg$n.log" | sed 's/^LPDDR4 RULE-COUNT \[[^]]*\] //; s/: [0-9]*$//' | sort -u | paste -sd, -)
+    want_s=$(echo "$want" | tr ',' '\n' | sort -u | paste -sd, -)
+    if [ "$got" = "$want_s" ]; then
+      echo "NEG $n (byte mode): reports exactly $got"
+    else
+      echo "NEG $n (byte mode): FAILED: reported '$got', expected '$want_s' (see $bd.neg$n.log)"; fail=1
     fi
   done
 fi

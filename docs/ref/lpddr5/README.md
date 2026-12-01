@@ -43,7 +43,7 @@ tWCK2CK absolute bounds are printed TBD; VRCG/VREF update times (Tables 298-300)
 (the model records programmed termination, no electrical behaviour).
 commands.toml: PDE CS pattern; merged-cell columns of the PRE/REF/RFM/DRFM rows (checked on the rendered page).
 mode_registers.toml: encodings of MR9, MR17, MR23, MR25, MR26, MR29, MR30, MR35-MR45, MR57 not extracted; the model keeps them as opaque bytes.
-features: the CBT mode 2 sequence timing, the tRTW notes for enhanced NT-ODT (Tables 350-352), rank-to-rank constraints (Tables 376-380) and
+features: the CBT mode 2 sequence timing (clock stop windows tSRECK / tCKSSR / tCSLCK / tCKCSH are modelled, `Options::clock_stop`), the tRTW notes for enhanced NT-ODT (Tables 350-352), rank-to-rank constraints (Tables 376-380) and
 the CAS constraint cells for WCKSUS are not modelled (single rank, no enhanced WCK-always-on).
 
 ## Device model and gates

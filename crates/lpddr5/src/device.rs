@@ -196,6 +196,9 @@ pub struct Device {
     pub(crate) ref_pb_cnt: u32,
     // power
     pub(crate) pd_entry_t: u64,
+    /// Clock stop windows (`Options::clock_stop`): the time of the SRE edge, and the first CK_t edge after the last clock stop.
+    pub(crate) sre_t: u64,
+    pub(crate) clk_restart_t: Option<u64>,
     pub(crate) pd_cs_hi_t: Option<u64>,
     pub(crate) pd_exit_t: Option<u64>,
     pub(crate) pd_from: Pm,
@@ -320,6 +323,8 @@ impl Device {
             ref_units: 0,
             ref_pb_cnt: 0,
             pd_entry_t: 0,
+            sre_t: 0,
+            clk_restart_t: None,
             pd_cs_hi_t: None,
             pd_exit_t: None,
             pd_from: Pm::Normal,
@@ -668,6 +673,8 @@ impl Device {
                 if self.init_done {
                     self.check_clock(per, t);
                 }
+            } else if self.cfg.options.clock_stop && self.init_done {
+                self.clock_restart(prev, t);
             }
         }
         if let Some(f) = self.t_fall {
@@ -691,6 +698,28 @@ impl Device {
         }
         self.t_fall = Some(t);
         self.on_falling_edge(t, p);
+    }
+
+    /// A clock stop of the self refresh / power-down states ended: the edge `t` follows the last edge `stopped_at` by more than four clock periods.
+    /// The clock must have been valid for max(5 ns, 3 nCK) after SRE (tSRECK) and after PDE (tCSLCK) before it stopped (§7.5.4.4 Table 242, §7.5.7.4
+    /// Table 245; "clock stop is inhibited during tCSLCK"). The restart edge is remembered for tCKSSR (SRX) and tCKCSH (CS high at power-down exit).
+    fn clock_restart(&mut self, stopped_at: u64, t: u64) {
+        let tck = self.tck_meas.max(1);
+        let sr = matches!(self.pm, Pm::SelfRefresh | Pm::SelfRefreshPd);
+        let pd = matches!(self.pm, Pm::PowerDown | Pm::SelfRefreshPd);
+        if sr {
+            let need = lim(Rule::tSRECK, self.tm_ps("tSRECK").max(3 * tck));
+            if stopped_at.saturating_sub(self.sre_t) < need {
+                self.v(Rule::tSRECK, None, None, format!("clock stopped {} ps after SRE, tSRECK = {need} ps", stopped_at.saturating_sub(self.sre_t)));
+            }
+        }
+        if pd {
+            let need = lim(Rule::tCSLCK, self.tm_ps("tCSLCK").max(3 * tck));
+            if stopped_at.saturating_sub(self.pd_entry_t) < need {
+                self.v(Rule::tCSLCK, None, None, format!("clock stopped {} ps after PDE, tCSLCK = {need} ps", stopped_at.saturating_sub(self.pd_entry_t)));
+            }
+        }
+        self.clk_restart_t = Some(t);
     }
 
     fn check_clock(&mut self, per: u64, _t: u64) {

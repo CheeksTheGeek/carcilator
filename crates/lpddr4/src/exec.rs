@@ -699,6 +699,7 @@ impl Device {
             self.ch[c].last_wr_bl = bl;
             self.ch[c].last_wr_wl = wl;
             self.sched_write(c, t, b, col, bl, k == K::Mwr, false);
+            self.odt_schedule(c, t, bl);
             if ap {
                 let tras_end = bk.t_act + self.min_ps(c, "tRAS");
                 let pre_start = (data_end + lat.nwr as i64 * tck).max(tras_end);
@@ -818,6 +819,9 @@ impl Device {
                 return;
             }
             12 | 14 => {
+                if ma == 12 && op & 0x80 != 0 && !self.cfg.byte_mode {
+                    self.v(c, Rule::mr_reserved, t, Some("MRW"), None, "MR12 OP7 = 1 (CBT mode 2) is only allowed for a byte mode (x8) die".into());
+                }
                 self.ch[c].mr.write(ma, op);
                 if ma == 12 && self.ch[c].mr.shared[13] & 1 != 0 && self.ch[c].cbt_active {
                     self.v(c, Rule::cbt_mode, t, Some("MRW"), None, "MR12 written while in command bus training".into());

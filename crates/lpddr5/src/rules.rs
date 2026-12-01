@@ -102,6 +102,10 @@ rules! {
     tPDN => ("tPDN", "JESD209-5C §7.5.8 Table 249 (minimum interval between DSM entry and exit)"),
     tPDN_DSM => ("tPDN_DSM", "JESD209-5C §7.5.8 Table 249 (minimum deep sleep duration; defined here as a reported violation)"),
     tXSR_DSM => ("tXSR_DSM", "JESD209-5C §7.5.8 Table 249 (DSM exit to SRX)"),
+    tSRECK => ("tSRECK", "JESD209-5C §7.5.4.3-4 Table 242 (valid clock after SRE: the clock may be stopped no sooner than max(5 ns, 3 nCK) after SRE)"),
+    tCKSSR => ("tCKSSR", "JESD209-5C §7.5.4.3-4 Table 242 (valid clock before the SRX command after a clock stop: 2 tCK + tXP)"),
+    tCSLCK => ("tCSLCK", "JESD209-5C §7.5.7.1, §7.5.7.4 Table 245 (valid clock after PDE: the clock may be stopped no sooner than max(5 ns, 3 nCK) after PDE)"),
+    tCKCSH => ("tCKCSH", "JESD209-5C §7.5.7.4 Table 245 (valid clock for at least 2 nCK before CS goes high at power-down exit)"),
     tXDSM_XP => ("tXDSM_XP", "JESD209-5C §7.5.8 Table 249 (DSM exit to power-down exit)"),
     // ---- ZQ, FSP
     tZQCAL => ("tZQCAL", "JESD209-5C §4.2.1.1 Table 24 (ZQ start to latch: tZQCAL4 / 8 / 16 by NZQ; defined here NZQ <= 4)"),
@@ -188,8 +192,12 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tESPD" => r(self::Rule::tESPD),
         "tSR" => r(self::Rule::tSR),
         "tXSR" => r(self::Rule::tXSR),
-        "tSRECK" | "tCKSSR" | "tCSLCK" | "tCKCSH" | "tCKPRECS" | "tCKPSTCS" | "tDQ7HCK" | "tDQ7LCK" | "tCKFSPE" | "tCKFSPX" => {
-            Some(NotSimulated("input clock stop / clock validity windows (the model's clock is observed edge by edge and may not be stopped)"))
+        "tSRECK" => r(self::Rule::tSRECK),
+        "tCKSSR" => r(self::Rule::tCKSSR),
+        "tCSLCK" => r(self::Rule::tCSLCK),
+        "tCKCSH" => r(self::Rule::tCKCSH),
+        "tCKPRECS" | "tCKPSTCS" | "tDQ7HCK" | "tDQ7LCK" | "tCKFSPE" | "tCKFSPX" => {
+            Some(NotSimulated("input clock validity windows of CBT and FSP changes (the model's clock is observed edge by edge)"))
         }
         "tCSPD" => r(self::Rule::tCSPD),
         "tCMDPD" => r(self::Rule::tCMDPD),

@@ -72,11 +72,15 @@ pub struct Options {
     pub rfm: Option<(u32, u32)>,
     /// MR4 refresh multiplier code the device reports (01001B = 1x).
     pub refresh_code: u8,
+    /// Clock stop windows (JESD209-5C §7.5.4.3, §7.5.7.1, Tables 242 / 245): every gap of more than four clock periods between two CK_t rising edges
+    /// after initialization is a clock stop, and the stop and the restart are checked against tSRECK, tCSLCK, tCKCSH and tCKSSR. Off by default (defined
+    /// here): a bench that moves time without clocking (the CS pulses of the power-down tests) would otherwise be reported as stopping the clock.
+    pub clock_stop: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { check: CheckMode::Report, uninit: Uninit::X, init_div: 1, rfm: None, refresh_code: 0b01001 }
+        Options { check: CheckMode::Report, uninit: Uninit::X, init_div: 1, rfm: None, refresh_code: 0b01001, clock_stop: false }
     }
 }
 

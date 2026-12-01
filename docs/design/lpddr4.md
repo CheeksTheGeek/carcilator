@@ -40,8 +40,8 @@ codes (recorded, not simulated electrically), byte mode.
 LPDDR4X: JESD209-4E has no digital difference to LPDDR4 (the VDDQ 0.6 V electrical changes and JESD209-4-1 are not in this document): `Variant` is
 recorded only.
 
-**LP6. Gaps (documented, not modelled).** Post package repair (MR4 OP4 sequences, tPGM*); CBT mode 2 of byte mode; ODT turn-on/off analog timing
-(tODTon/off); tODTUP/tRFMab other than the printed densities (TBD in the specification); 4266 column of Table 218 (TBD in the specification);
+**LP6. Gaps (documented, not modelled).** Post package repair (MR4 OP4 sequences, tPGM*); the analog ODT waveform (the tODTon/off windows are published as
+`OdtState`s; CBT mode 1/2 of byte mode and the write ODT of the pins are modelled, see features.md); tODTUP/tRFMab other than the printed densities (TBD in the specification); 4266 column of Table 218 (TBD in the specification);
 the Rx eye beyond TdIVW (TdIPW, slew); DQS_c is not checked separately from DQS_t. See docs/ref/lpddr4/README.md "UNRESOLVED" for the table items
 that conflict inside the specification.
 
@@ -51,4 +51,5 @@ that conflict inside the specification.
   when a rule or a mapped row has no case), `func` (data path, DBI, mask, BL32, MRR, patterns, training feedback, power-down / self refresh with
   data retention, byte mode, every speed class and density), `kat` (tables against docs/ref, command encodings against the truth table).
 * `cargo clippy --all-targets -- -D warnings`.
-* `tools/lpddr4/build.sh` + `run_all.sh`: the E2E testbench under Carcilator (docs below); `tools/lpddr4/mutate.sh`: the mutation run of the checker.
+* `tools/lpddr4/build.sh` + `run_all.sh`: the E2E testbench under Carcilator (x16 configurations, the termination checks after a write, and byte mode builds `--byte` running CBT mode 2 with
+  NEG 40-45); `tools/lpddr4/mutate.sh`: the mutation run of the checker.

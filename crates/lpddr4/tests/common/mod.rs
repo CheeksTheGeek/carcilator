@@ -324,6 +324,9 @@ pub struct Bench {
     pub hi_ps: Option<u64>,
     /// Rising edge time of every cycle sent since `power_up` (index = cycle).
     edge_log: Vec<u64>,
+    /// Times at which the outputs of both channels are recorded (`probe`) and the recording (time, outputs).
+    probe_times: std::collections::BTreeSet<u64>,
+    pub probe_log: Vec<(u64, [ChanOut; 2])>,
 }
 
 pub fn opts() -> Options {
@@ -363,6 +366,8 @@ impl Bench {
             cke_hi_t: None,
             hi_ps: None,
             edge_log: Vec::new(),
+            probe_times: std::collections::BTreeSet::new(),
+            probe_log: Vec::new(),
         };
         b.pins.reset_n = Bits::known(0);
         for c in 0..2 {
@@ -495,6 +500,9 @@ impl Bench {
                 break;
             }
         }
+        if self.probe_times.contains(&t) {
+            self.probe_log.push((t, self.out));
+        }
         // record the beats at clock edges
         let edge = std::mem::take(&mut self.edge_now);
         for c in 0..self.dev.config().channels {
@@ -503,6 +511,18 @@ impl Bench {
                 self.beats.push((t, c, o.dq, o.dmi));
             }
         }
+    }
+
+    /// Evaluate the device at exactly `t` (ps, after the last cycle sent) and record its outputs (`probe_log`) there. The evaluation happens when the
+    /// next cycle is sent; `t` must lie within the cycles that are sent after this call.
+    pub fn probe(&mut self, t: u64) {
+        self.probe_times.insert(t);
+        self.put(t, 0, Pin::OdtCa, Bits::known(0), 0);
+    }
+
+    /// The outputs of channel `ch` recorded at probe time `t`.
+    pub fn probed(&self, t: u64, ch: usize) -> ChanOut {
+        self.probe_log.iter().find(|p| p.0 == t).unwrap_or_else(|| panic!("no probe at {t}")).1[ch]
     }
 
     pub fn out(&self, c: usize) -> ChanOut {
@@ -870,6 +890,19 @@ pub fn ready() -> Bench {
 
 pub fn ready_rate(rate: u32) -> Bench {
     let mut b = Bench::new(rate, 8, 1);
+    b.power_up();
+    b.set_latency(0);
+    b.assert_clean();
+    b
+}
+
+/// A byte mode (x8) die, one channel, LPDDR4-3200 8 Gb per channel, after power-up with MR1/MR2 for the clock band.
+pub fn ready_byte() -> Bench {
+    let tck = exact_tck().unwrap_or(lpddr4::spec::tck_min_ps(3200));
+    let mut cfg = Config::new(3200, 8, 1, tck).unwrap();
+    cfg.byte_mode = true;
+    cfg.opts = opts();
+    let mut b = Bench::from_cfg(cfg);
     b.power_up();
     b.set_latency(0);
     b.assert_clean();

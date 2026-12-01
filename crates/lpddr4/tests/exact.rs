@@ -13,6 +13,8 @@ use common::*;
 use lpddr4::Rule;
 use lpddr4::Rule::*;
 
+#[path = "chk/cbt2_c.rs"]
+mod cbt2_c;
 #[path = "chk/core_c.rs"]
 mod core_c;
 #[path = "chk/data_c.rs"]
@@ -35,6 +37,7 @@ fn all_cases() -> Vec<Case> {
     v.extend(refresh_c::cases());
     v.extend(power_c::cases());
     v.extend(train_c::cases());
+    v.extend(cbt2_c::cases());
     v
 }
 
@@ -145,6 +148,12 @@ fn vrcg_dis(t: i64) -> i64 {
     tm().max_ps("tVRCG_DISABLE", t)
 }
 
+/// CBT mode 2: the distance from a CS sample to the CKE high that ends training, up to a quarter period before the clock edge (CKE sits there):
+/// the end of the asynchronous read data (tADR(max) + tAD2DQ7(min) + tADSPW(min) + tDQ7SH(min)) + tCBTRTW.
+fn cbtrtw(t: i64) -> i64 {
+    tm().max_ps("tADR", t) + tm().min_ps("tAD2DQ7", t) + tm().min_ps("tADSPW", t) + tm().min_ps("tDQ7SH", t) + tm().min_ps("tCBTRTW", t) + t / 4
+}
+
 fn vref_long_gate(t: i64) -> i64 {
     tm().max_ps("tVREFCA_LONG", t) - t / 4
 }
@@ -188,6 +197,8 @@ fn table() -> Vec<Ex> {
         ex("tMPCWR", tMPCWR, "MPC WR FIFO after power-down exit", Sum(&["tXP", "tRCD", "tMPCWR_add"], -1)),
         ex("tCKPRECS", tCKPRECS, "clock valid before CS high", Sum(&["tCKPRECS_add", "tXP"], 0)),
         exk("tCKPSTCS", tCKPSTCS, "clock valid after CS high", Sum(&["tCKPSTCS"], 1)),
+        ex("tCACD_m2", tCACD, "CA training command to CA training command (mode 2)", Row("tCACD_m2")),
+        exk("tCBTRTW", tCBTRTW, "CKE high after the read data of a CA sample", F(cbtrtw)),
         ex("tVREFCA_LONG", cbt_mode, "MRW leaving training before tVREFCA_LONG after CKE high", F(vref_long_gate)),
         ex("TdIVW_total", TdIVW, "DQ transition inside the data valid window", Whole),
         ex("tWR", tWR, "WR to PRE", F(wr_pre)),
@@ -535,6 +546,8 @@ const PINS: &[(&str, &str, i64)] = &[
     ("tMPCWR", "MPC WR FIFO after power-down exit", 634),
     ("tCKPRECS", "clock valid before CS high", 682),
     ("tCKPSTCS", "clock valid after CS high", 698),
+    ("tCACD_m2", "CA training command to CA training command (mode 2)", 633),
+    ("tCBTRTW", "CKE high after the read data of a CA sample", 658),
     ("tVREFCA_LONG", "MRW leaving training before tVREFCA_LONG after CKE high", 630),
     ("TdIVW_total", "DQ transition inside the data valid window", 650),
     ("tWR", "WR to PRE", 720),

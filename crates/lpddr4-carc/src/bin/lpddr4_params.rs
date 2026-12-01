@@ -86,6 +86,22 @@ fn main() {
         ("TVREFCA_SHORT", "tVREFCA_SHORT", true),
         ("TDQSCK", "tDQSCK", true),
         ("TREFI", "tREFI", true),
+        // CBT mode 2 of byte mode (Table 138) and the asynchronous read window of the model (defined here: the worst case of the table)
+        ("TCACD2", "tCACD_m2", false),
+        ("TCBTRTW", "tCBTRTW", false),
+        ("THZ2VREF", "tHZ2VREF", false),
+        ("TDQSICYC_MIN", "tDQSICYC_min", false),
+        ("TDQSICYC_MAX", "tDQSICYC_max", true),
+        ("TVREFCA2_LONG", "tVREFCA2_LONG", true),
+        ("TVREFCA2_SHORT", "tVREFCA2_SHORT", true),
+        ("TADR", "tADR", true),
+        ("TAD2DQ7", "tAD2DQ7", false),
+        ("TADSPW", "tADSPW", false),
+        ("TDQ7SH", "tDQ7SH", false),
+        ("TODTON_MIN", "tODTon", false),
+        ("TODTON_MAX", "tODTon", true),
+        ("TODTOFF_MIN", "tODToff", false),
+        ("TODTOFF_MAX", "tODToff", true),
     ];
     for (sv, row, max) in rows {
         let ps = tm.ps(row, *max, tck);
@@ -106,6 +122,10 @@ fn main() {
     println!("localparam int P_WR2RD = {};", wl + 1 + 8 + wtr);
     println!("localparam int P_WR2PRE = {};", wl + 1 + 8 + wr);
     println!("localparam int P_RD2PRE = {};", nck(tm.ps("tRTP", false, tck)).max(b.nrtp as i64));
+    // ODTLon / ODTLoff of WL set A (Table 167), -1 where the band has none
+    let o = spec::ODT_LAT[band as usize];
+    println!("localparam int P_ODTLON = {};", o.2);
+    println!("localparam int P_ODTLOFF = {};", o.4);
     println!("localparam longint P_TINIT5_PS = {};", tm.ps("tINIT5", false, tck));
     println!("localparam longint P_TINIT2_PS = {};", tm.ps("tINIT2", false, tck));
     println!("localparam longint P_TPWRESET_PS = {};", tm.ps("tPW_RESET", false, tck));

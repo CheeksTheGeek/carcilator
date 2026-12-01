@@ -42,9 +42,16 @@ RAAMMT (`§7.7.5.1`). DRFMpb is decoded and treated as an RFMpb of one bank (tRF
 325/326) is not modelled.
 
 ## Self refresh, power down, deep sleep (`§7.5.4`, `§7.5.7`, `§7.5.8`)
-SRE (flags PD, DSM), tSR (measured in time: the clock may be stopped), tXSR (tSRECK / tCKSSR are clock-stop windows, not simulated); SRX then the next SRE only after a refresh (`§7.5.3`); MRR/MRW/WFF/RFF/RDC/MPC allowed during tXSR
+SRE (flags PD, DSM), tSR (measured in time: the clock may be stopped), tXSR (the clock stop windows are checked when `Options::clock_stop` is on, below); SRX then the next SRE only after a refresh (`§7.5.3`); MRR/MRW/WFF/RFF/RDC/MPC allowed during tXSR
 (Table 243). PDE (CS low at R2) after tCMDPD of a valid command, tCSPD, tCSLCK, tCKCSH, exit by CS pulse (tCSH, tCSL, tCSCAL), tXP. Deep sleep entry tPDN, exit
 tXSR_DSM / tXDSM_XP, minimum duration tPDN_DSM (a shorter stay is reported as `tPDN_DSM`, defined here).
+
+Clock stop windows (`Options::clock_stop`, off by default and on in the Carcilator module: a bench that moves time without clocking would otherwise be read as stopping the clock; defined here):
+a gap of more than four clock periods between two CK_t rising edges after initialization is a stop of the clock. The last edge before a stop in self refresh must be at least
+`tSRECK` = max(5 ns, 3 nCK) after the SRE edge (`§7.5.4.4 Table 242`); in power-down at least `tCSLCK` = max(5 ns, 3 nCK) after PDE (`§7.5.7.4 Table 245`; "clock stop is inhibited during
+tCSLCK", `§7.5.7.1`). After the restart, the SRX command must be at least `tCKSSR` = 2 tCK + tXP after the first restarted edge (Table 242) and CS may go high at power-down exit only
+`tCKCSH` = 2 nCK after it (Table 245); CS high while the clock is still stopped is a `tCKCSH` violation too. nCK terms use the last measured clock period. The inhibition of a stop during
+tCMDPD, tESPD, tXP, tMRWPD, tZQPD, tOSCPD, tERQX, tFC and tWLWCKOFF is not checked as a separate rule (the stop in those windows is the stop right after PDE / SRE, covered by tCSLCK / tSRECK).
 
 ## Mode registers and FSP (`§6`, `§7.6`)
 MRW-1 (MA) + MRW-2 (OP), tMRW / tMRD; MRR returns the register on DQ[7:0] UI 0-7 after RL + tWCK2DQO (BL16). FSP-WR selects which of the three physical copies an MRW writes;

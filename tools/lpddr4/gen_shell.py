@@ -49,8 +49,8 @@ P('  input reset_n, input [7:0] temp_c,')
 for x in chs:
     P(f'  input ck_t_{x}, input cke_{x}, input cs_{x}, input [5:0] ca_{x}, input odt_ca_{x}, input [15:0] dq_{x}, input [1:0] dqs_t_{x}, input [1:0] dqs_c_{x}, input [1:0] dmi_{x},')
 P('  // outputs packed per channel: po = {dmi_oe, dmi_unk, dmi_val, dqs_oe, dqs_c_unk, dqs_c_val, dqs_t_unk, dqs_t_val (2 bits each), dq_oe, dq_unk, dq_val (16 bits each)},')
-P('  // po2 = {rtt_ca[15:0], rtt_dq[1][15:0], rtt_dq[0][15:0]} (ohms, 0 = off)')
-P('  ' + ', '.join(f'output [63:0] po_{x}, output [47:0] po2_{x}' for x in chs))
+P('  // po2 = {dqs ODT state[1:0], dq ODT state[1:0] (0 Hi-Z, 1 turning on, 2 on, 3 turning off), rtt_ca[15:0], rtt_dq[1][15:0], rtt_dq[0][15:0]} (ohms, 0 = off)')
+P('  ' + ', '.join(f'output [63:0] po_{x}, output [63:0] po2_{x}' for x in chs))
 P(');')
 P('endmodule')
 P('')
@@ -58,7 +58,7 @@ ports = ['input RESET_n', 'input [7:0] TEMP_C']
 for x in chs:
     X = x.upper()
     ports += [f'input CK_t_{X}', f'input CK_c_{X}', f'input CKE_{X}', f'input CS_{X}', f'input [5:0] CA_{X}', f'input ODT_CA_{X}',
-              f'inout [15:0] DQ_{X}', f'inout [1:0] DQS_t_{X}', f'inout [1:0] DQS_c_{X}', f'inout [1:0] DMI_{X}', f'output [47:0] ODT_STATE_{X}']
+              f'inout [15:0] DQ_{X}', f'inout [1:0] DQS_t_{X}', f'inout [1:0] DQS_c_{X}', f'inout [1:0] DMI_{X}', f'output [63:0] ODT_STATE_{X}']
 P(f'module {name} #(')
 P(f'  parameter int RATE = {a.rate}, parameter int TCK_PS = {tck}, parameter int TIME_UNIT_FS = 1000, parameter int T_INIT1_PS = 0, parameter int T_INIT3_PS = 0,')
 P(f'  parameter int BYTE_MODE = {int(a.byte)}, parameter int VARIANT = {int(a.x)}, parameter int tDQSCK_PS = 0,')
@@ -69,7 +69,7 @@ P(');')
 P('')
 for x in chs:
     X = x.upper()
-    P(f'  wire [63:0] po_{x}; wire [47:0] po2_{x};')
+    P(f'  wire [63:0] po_{x}; wire [63:0] po2_{x};')
     P(f'  wire [15:0] dq_o_{x}, dq_oe_{x}; wire [1:0] dqs_t_o_{x}, dqs_c_o_{x}, dqs_oe_{x}, dmi_o_{x}, dmi_oe_{x};')
     P(f'  assign ODT_STATE_{X} = po2_{x};')
     P(f'  generate for (genvar k = 0; k < 16; k = k + 1) begin : g_dq_{x}')

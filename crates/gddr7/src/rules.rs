@@ -164,6 +164,14 @@ rules! {
     tATS => ("tATS", Core, "JESD239F §3.1 Table 16 (p.36); step 4"),
     tATH => ("tATH", Core, "JESD239F §3.1 Table 16 (p.36); step 5"),
     tRES => ("tRES", Core, "JESD239F §3.2 Table 16 (p.36): RESET_n low >= 100 ns with stable power"),
+    WCK_fchange => ("WCK(fchange)", Core, "JESD239F §3.1 step 7 (p.34), §6.17 (p.216): a stable WCK clock is maintained and its frequency changes only in Sleep / Self Refresh Sleep (steps 3-5 of the frequency change sequence); outside sleep a change leaves the device state undefined (the tolerance of a period, 1/32 of the previous one, is DEFINED HERE: the specification prints none)"),
+    FD_FLAG_pending => ("FD_FLAG(pending)", Feature, "JESD239F §4 (p.40): FD_FLAG may change from 0B to 1B only when no FDMR (MR10-MR15) change waits for the next sleep entry (cancelled by writing the old codes back)"),
+    FD_FLAG_mr12 => ("FD_FLAG(MR12)", Feature, "JESD239F §4 (p.40): MR12 controls features that only change in sleep mode, so MR12 changes are only allowed with FD_FLAG = 0B"),
+    FD_FLAG_capar => ("FD_FLAG(CAPAR)", Feature, "JESD239F §7.4 (p.239) and §7.5 (p.247): with FD_FLAG = 1B CAPAR2ERR cannot be programmed to a new value while CAPAR is enabled, and CAPARBLK_LAT not while CAPAR and CAPARBLK are enabled"),
+    SR_tr => ("SR(TR)", Core, "JESD239F §6.14 (p.207) Table 103, Figure 112 note 1: MRS, IRD, RCKSTRT, RCKSTOP and data training (LDFF, WRTR, RDTR, RDWTEC) are supported in Self Refresh only when TR = H with the SRE command; CATE, SLE and SRX regardless"),
+    tSRE2LDFF => ("tSRE2LDFF", Core, "JESD239F §6.14 (p.207) Figure 112 note 1, Table 150 (p.300): Self Refresh entry to LDFF delay (vendor cell, DEFINED HERE)"),
+    tSRE2RDTR => ("tSRE2RDTR", Core, "JESD239F §6.14 (p.207) Figure 112 note 1, Table 150 (p.300): Self Refresh entry to RDTR delay (vendor cell, DEFINED HERE; also applied to RDWTEC, which Table 150 does not list)"),
+    tSRE2WRTR => ("tSRE2WRTR", Core, "JESD239F §6.14 (p.207) Figure 112 note 1, Table 150 (p.300): Self Refresh entry to WRTR delay (vendor cell, DEFINED HERE)"),
     init_wck => ("INIT(WCK)", Core, "JESD239F §3.1 step 7 (p.34): WCK stable at or below fWCKNRZ(max) = 2 GHz during initialisation"),
     // ---- RCK
     tRCKSTRT2RD => ("tRCKSTRT2RD", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 notes 5, 8"),
@@ -235,7 +243,6 @@ pub enum ParamUse {
     NotChecked(&'static str),
 }
 
-const NC_SLEEP: &str = "commands in Self Refresh with TR = H (MRS, IRD, data training, CATE: Table 103) are not modelled, so the delays from SRE to them are not checked";
 const NC_VREF: &str = "VREFCA / VREFD settling is an analog quantity";
 const NC_TRAIN: &str = "CAOSC and the CSP feedback timings are not checked";
 
@@ -277,7 +284,6 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tXHP" => r(Rule::tXHP),
         "tXSH" => r(Rule::tXSH),
         "tSLX_CAT" => Some(DeviceOutput),
-        "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" => Some(NotChecked(NC_SLEEP)),
         "tPGM" => r(Rule::tPGM),
         "tPGM_EXIT" => r(Rule::tPGM_Exit),
         "tPGMPST" => r(Rule::tPGMPST),

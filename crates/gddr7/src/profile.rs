@@ -169,6 +169,10 @@ pub struct Profile {
     pub tltrtr: i64,
     pub tird2ird: i64,
     pub tsr: f64,
+    /// Self Refresh entry to LDFF / RDTR / WRTR (Table 150, blank vendor cells, ns, defined here; each above tCPDED and distinct).
+    pub tsre2ldff: f64,
+    pub tsre2rdtr: f64,
+    pub tsre2wrtr: f64,
     pub tsleep: f64,
     pub tslx: f64,
     pub tslx_ecs: f64,
@@ -186,7 +190,6 @@ pub struct Profile {
     pub tcsp_pre: f64,
     pub tcsp_post: f64,
     pub tre2: f64,
-    pub tsre2tr: f64,
     pub tvrefca: f64,
     pub tvrefd: f64,
     pub tvs: f64,
@@ -241,6 +244,9 @@ impl Profile {
             tltrtr: 6,
             tird2ird: 4,
             tsr: 100.0,
+            tsre2ldff: 50.0,
+            tsre2rdtr: 60.0,
+            tsre2wrtr: 70.0,
             tsleep: 100.0,
             tslx: 20.0,
             tslx_ecs: 100.0,
@@ -254,7 +260,6 @@ impl Profile {
             tcsp_pre: 20.0,
             tcsp_post: 30.0,
             tre2: 2.0,
-            tsre2tr: 100.0,
             tvrefca: 100.0,
             tvrefd: 100.0,
             tvs: 10_000.0,
@@ -314,9 +319,7 @@ impl Config {
     /// MR12 OP[8:4] code of the configured fWCK (code n covers (n-1) x 0.5 GHz <= fWCK < n x 0.5 GHz; 0 = at or below fWCKNRZ is the
     /// power-up default and is the code of any fWCK <= 2 GHz only before the host programs the real one).
     pub fn mr12_code(&self) -> u8 {
-        let f_mhz = 1_000_000 / self.twck_ps as u64; // truncated
-        let code = (f_mhz / 500 + 1) as u8;
-        code.min(24)
+        mr12_code_of(self.twck_ps)
     }
     /// fWCK in MHz.
     pub fn fwck_mhz(&self) -> f64 {
@@ -327,6 +330,12 @@ impl Config {
         let c = self.mr12_code();
         *RATES.iter().find(|r| r.0 == c).unwrap()
     }
+}
+
+/// The MR12 OP[8:4] code of a WCK period (ps): code n covers (n-1) x 0.5 GHz <= fWCK < n x 0.5 GHz, capped at 24.
+pub fn mr12_code_of(twck_ps: u32) -> u8 {
+    let f_mhz = 1_000_000 / twck_ps.max(1) as u64; // truncated
+    ((f_mhz / 500 + 1) as u8).min(24)
 }
 
 /// Round up ns to nCK4 (RU, integer picoseconds so that exact multiples do not round up).
@@ -363,6 +372,9 @@ pub struct Timings {
     pub txp: i64,
     pub tpd_max: i64,
     pub tsr: i64,
+    pub tsre2ldff: i64,
+    pub tsre2rdtr: i64,
+    pub tsre2wrtr: i64,
     pub tsleep: i64,
     pub tslx: i64,
     pub tcsp_pre: i64,
@@ -454,6 +466,9 @@ impl Timings {
             txp: p.txp,
             tpd_max: (9 * 1_900_000u64 / t) as i64,
             tsr: r(p.tsr),
+            tsre2ldff: r(p.tsre2ldff),
+            tsre2rdtr: r(p.tsre2rdtr),
+            tsre2wrtr: r(p.tsre2wrtr),
             tsleep: r(p.tsleep),
             tslx: r(p.tslx),
             tcsp_pre: r(p.tcsp_pre),

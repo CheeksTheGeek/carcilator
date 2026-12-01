@@ -22,7 +22,7 @@ pub fn fresh(twck: u32, extra: &[(u8, u16)]) -> (Bench, Lats) {
     (b, lats)
 }
 
-fn rules(b: &mut Bench) -> Vec<Rule> {
+pub fn rules(b: &mut Bench) -> Vec<Rule> {
     b.take_violations().iter().map(|v| v.rule).collect()
 }
 
@@ -137,7 +137,7 @@ fn tcatx(delta: i64) -> Vec<Rule> {
     rules(&mut b)
 }
 
-fn csp_frame(b: &mut Bench) {
+pub fn csp_frame(b: &mut Bench) {
     let csp = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
     for c in 0..4 {
         b.cycle(csp[c].map(Level::from_bit));
@@ -357,7 +357,7 @@ pub fn refresh(cov: &mut Cover) {
 
 // ---------------------------------------------------------------------------------------------------------------------- CA parity, CRC, ERR
 
-fn bad_parity(b: &mut Bench, row: &RowCmd, col: &ColCmd) -> i64 {
+pub fn bad_parity(b: &mut Bench, row: &RowCmd, col: &ColCmd) -> i64 {
     let mut fr = compose_pair(row, col, b.cabi_en, b.par_en);
     let last = fr.len() - 1;
     fr[last][3][4] = if fr[last][3][4] == Level::P1 { Level::M1 } else { Level::P1 };
@@ -791,7 +791,7 @@ pub fn sequences(cov: &mut Cover) {
 // ---------------------------------------------------------------------------------------------------------------------- RCK and MR settle times
 
 /// MR9 RCK fields: RCK_LS = 2 (OP2), RCKEN code `en` (RCKEN = 6 + en), RCKSTOP_LAT = 12 (OP[11:9] = 1), plus the RCK mode.
-fn mr9(mode: u16, en: u16) -> u16 {
+pub fn mr9(mode: u16, en: u16) -> u16 {
     mode | 1 << 2 | en << 3 | 1 << 9
 }
 
@@ -878,7 +878,7 @@ pub fn rck(cov: &mut Cover) {
     // tMOD15: a CAPAR / CAPARBLK / CAPAR2ERR update takes 2 x tMOD, any command before it is reported
     {
         let run = |delta: i64| {
-            let (mut b, _) = fresh(143, &[]);
+            let (mut b, _) = fresh(143, &[(0, 1 << 11)]);
             let tm = b.dev.timings().clone();
             let c = b.cyc + 3;
             b.row(c, RowCmd::Mrs { mr: 15, op: 3 << 8 });
@@ -888,7 +888,7 @@ pub fn rck(cov: &mut Cover) {
         };
         pair(cov, Rule::tMOD15, -1, &run);
         // CSP_FB (OP2) is not one of the fields: only tMOD
-        let (mut b, _) = fresh(143, &[]);
+        let (mut b, _) = fresh(143, &[(0, 1 << 11)]);
         let tm = b.dev.timings().clone();
         let c = b.cyc + 3;
         b.row(c, RowCmd::Mrs { mr: 15, op: 1 << 2 });
@@ -949,7 +949,7 @@ fn fresh_d(twck: u32, extra: &[(u8, u16)], d: Option<(RckDefect, i64)>) -> Bench
     b
 }
 
-fn uniq(v: Vec<Rule>) -> Vec<&'static str> {
+pub fn uniq(v: Vec<Rule>) -> Vec<&'static str> {
     let mut n: Vec<&'static str> = v.iter().map(|r| r.name()).collect();
     n.sort();
     n.dedup();
@@ -1000,7 +1000,7 @@ fn last_hiz(segs: &[RckSeg]) -> u64 {
 }
 
 /// `n` WCK cycles of CA activity in CA training (a CA pin high at least every 12 cycles).
-fn idle_training(b: &mut Bench, n: usize) {
+pub fn idle_training(b: &mut Bench, n: usize) {
     for i in 0..n {
         let mut ca = [Level::M1; 5];
         ca[i % 5] = Level::P1;

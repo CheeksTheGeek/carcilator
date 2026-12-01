@@ -32,6 +32,8 @@ pub struct Bench {
     /// CK4 cycle number of frame 0 after the CSP (frames sent so far = `cyc`).
     pub cyc: i64,
     pub fatal_on: bool,
+    /// The time from the start of the next cycle to its rising WCK edge (ps), once (default a quarter of the period): shifts that one edge to make an exact period.
+    pub head_ps: Option<u64>,
 }
 
 /// MR values programmed by [`Bench::bring_up`].
@@ -67,6 +69,7 @@ impl Bench {
             all_violations: Vec::new(),
             cyc: 0,
             fatal_on: false,
+            head_ps: None,
         }
     }
 
@@ -91,7 +94,8 @@ impl Bench {
             self.pins.dq = [Level::X; 11];
         }
         self.eval();
-        self.advance(tw / 4);
+        let head = self.head_ps.take().unwrap_or(tw / 4);
+        self.advance(head);
         self.pins.wck_t = Some(true);
         self.pins.wck_c = Some(false);
         self.eval();

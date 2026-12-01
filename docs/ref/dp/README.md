@@ -180,3 +180,9 @@ follow 3.5.3.3 (per lane / decoder, uncorrected, corrected block, corrected bit,
 **DPCD**: FEC_CAPABILITY_0/1 (00090h / 00091h), FEC_CONFIGURATION (00120h), FEC_STATUS (00280h, detection bits clearable, running indicator), FEC_ERROR_COUNT (00281h/00282h with the VALID bit) in the sink model.
 **Rules** DP-F1 .. DP-F11 (`fecchk.rs`, plus AUX hooks in `chk.rs`); `Checker::fec_cycle` takes one 10-bit code group per lane per cycle (lane skew removed). Not modelled: the RS(198,194) block mapping on the
 PHY logical frame (super symbols, 12 CDI bits, padding), 128b/132b FEC running continuously, the 97.6 % bandwidth cap, the E2E under Carcilator (the logical-symbol interface carries no 10-bit codes).
+
+## 15. E2E additions (this section is extended per item)
+
+* **DPCD probes** (`PROBE = 1` of `dp_src` / `tb_dp`, config `probe` of `tools/dp/run_all.sh`): after the capability read the source writes the read-only receiver capability field (00000h), reads an unsupported address
+  (07000h) and reads SINK_COUNT (00200h). A conforming sink NACKs with M = 0, ACKs zero data and replies normally (PASS); the sink faults of `crates/dp/src/sink.rs` are reached by this source traffic
+  and each is caught by exactly its own rule: `+DP_SINKFAULT=1` DP-D1 (the write is acknowledged), `=2` DP-X8 (NACK of the unsupported read), `=10` DP-X5 (reserved reply command), `=11` DP-X7 (a read ACK longer than requested).

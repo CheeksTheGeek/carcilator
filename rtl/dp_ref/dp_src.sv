@@ -21,7 +21,8 @@ module dp_src #(
   parameter integer CODING  = 0,
   parameter integer MAXRATE = 30,        // highest LINK_BW_SET the source drives (0x06 / 0x0a / 0x14 / 0x1e; 128b/132b: 1, 2, 4)
   parameter integer SYM_PS  = 3704,      // period of lclk in ps
-  parameter integer IDLE_LEN = 8192      // Idle Pattern BS interval
+  parameter integer IDLE_LEN = 8192,     // Idle Pattern BS interval
+  parameter integer PROBE   = 0          // 1: three DPCD probes after the capability read (write to the read-only field, read of an unsupported address, read of SINK_COUNT)
 ) (
   input  wire        lclk,
   input  wire [7:0]  fault,
@@ -217,6 +218,7 @@ module dp_src #(
   // ---------------------------------------------------------------------------------------------------------------------------------
   // Link training (DP2 3.5.1.2) and the main program
   // ---------------------------------------------------------------------------------------------------------------------------------
+  localparam [5:0] S_PR0 = 22, S_PR1 = 23, S_PR2 = 39;
   localparam [5:0] S_RST = 0, S_HPD = 1, S_CAPS = 2, S_CAPS2 = 3, S_CFG = 4, S_CFG2 = 5, S_CFG3 = 6, S_CR0 = 7, S_CR_WAIT = 8, S_CR_RD = 9, S_CR_EVAL = 10, S_CR_FAIL = 11,
                    S_EQ0 = 12, S_EQ_WAIT = 13, S_EQ_RD = 14, S_EQ_EVAL = 15, S_EQ_DONE = 16, S_VIDEO = 17, S_OP = 18, S_FAIL = 19, S_IRQ_RD = 20, S_IRQ_W = 21,
                    S_G_RATES = 40, S_G_SEL = 41, S_G_CFGA = 42, S_G_CFGB = 43, S_G_T1 = 44, S_G_CRW = 45, S_G_CRR = 46, S_G_CRE = 47, S_G_W103 = 48, S_G_T2 = 49, S_G_EQW = 50, S_G_EQR = 51, S_G_EQE = 52, S_G_DONE = 53, S_G_FAIL = 54, S_G_NEXT = 55,
@@ -312,7 +314,19 @@ module dp_src #(
           tps4 <= caps[3][7];
           rdi <= caps[14][6:0];
         end
-        st <= (CODING != 0) ? S_G_RATES : S_CFG;
+        st <= (PROBE != 0) ? S_PR0 : (CODING != 0) ? S_G_RATES : S_CFG;
+      end
+      // ---- DPCD probes (PROBE = 1): the accesses of DP2 2.11.1.2 / 2.12.3.2 a conforming DPRX answers in a defined way; with a defective DPRX (+DP_SINKFAULT) the rules
+      //      DP-D1 (write to the read-only capability field acknowledged), DP-X8 (NACK of a read of an unsupported address), DP-X5 (reserved reply command) and DP-X7
+      //      (read reply longer than requested) are reached by this source traffic
+      S_PR0: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h00000; op_n <= 5'd1; op_wd[0] <= 8'h14; op_go <= 1'b1; st <= S_OP; ret <= S_PR1;
+      end
+      S_PR1: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h07000; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_PR2;
+      end
+      S_PR2: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h00200; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= (CODING != 0) ? S_G_RATES : S_CFG;
       end
       // ---- the configuration
       S_CFG: begin

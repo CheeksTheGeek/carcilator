@@ -89,5 +89,9 @@ fn main() {
     p("T_DQE_POST_PS", t.tdqe_post_ps);
     p("T_SLX", t.tslx);
     p("T_CSP_PRE", t.tcsp_pre);
+    p("T_SLX_ECS_PS", t.tslx_ecs_ps);
+    p("T_CSP2IRD_ECS_PS", t.tcsp2ird_ecs_ps);
+    p("T_REF_ECS_PDE", t.tref_ecs_pde);
+    p("T_RP_PS", t.trp_ps as i64);
     print!("{o}");
 }

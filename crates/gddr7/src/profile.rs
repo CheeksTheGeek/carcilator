@@ -108,6 +108,8 @@ pub struct Options {
     pub serial_id: u64,
     /// Test hook: a device whose RCK waveform is off by one step from a limit (see `rck::RckDefect`); None = the nominal device.
     pub rck_defect: Option<(crate::rck::RckDefect, i64)>,
+    /// Optional management features and their test-scale knobs (ECS logging support, ECS address range, injected array errors, ...).
+    pub feat: crate::mgmt::Feat,
 }
 
 impl Default for Options {
@@ -130,6 +132,7 @@ impl Default for Options {
             channels: 4,
             serial_id: 0,
             rck_defect: None,
+            feat: crate::mgmt::Feat::default(),
         }
     }
 }
@@ -169,6 +172,8 @@ pub struct Profile {
     pub tsleep: f64,
     pub tslx: f64,
     pub tslx_ecs: f64,
+    /// CSP to the IRD of the ECS logs after an ECS enabled Self Refresh Sleep exit (vendor cell, ns).
+    pub tcsp2ird_ecs: f64,
     pub tcsp_pre: f64,
     pub tcsp_post: f64,
     pub tre2: f64,
@@ -230,6 +235,7 @@ impl Profile {
             tsleep: 100.0,
             tslx: 20.0,
             tslx_ecs: 100.0,
+            tcsp2ird_ecs: 200.0,
             tcsp_pre: 20.0,
             tcsp_post: 30.0,
             tre2: 2.0,
@@ -373,6 +379,16 @@ pub struct Timings {
     pub wl_min: u32,
     pub wrcrc2err_min: u32,
     pub tpgm_ns: u64,
+    /// Auto ECS (Table 112, ps), tSLX_ECS and tCSP2IRD_ECS (ps), tREF_ECS_PDE (nCK4).
+    pub tecsint_ps: i64,
+    pub tslx_ecs_ps: i64,
+    pub tcsp2ird_ecs_ps: i64,
+    pub tref_ecs_pde: i64,
+    /// hPPR (Table 128): tPGM, tPGM_Exit (nCK4 = tRP), tPGMPST (ps).
+    pub tpgm_ps: u64,
+    pub tpgmpst_ps: u64,
+    /// tRP in ps (for rules stated in time at a clock rate that is not the operating one: tPGM_Exit during hPPR).
+    pub trp_ps: u64,
 }
 
 impl Timings {
@@ -439,6 +455,21 @@ impl Timings {
             wl_min: r(p.wl_ns).clamp(6, 31) as u32,
             wrcrc2err_min: r(p.wrcrc2err_ns).clamp(10, 31) as u32,
             tpgm_ns: 2_000_000_000,
+            tecsint_ps: if cfg.options.feat.ecs_interval_ps != 0 { cfg.options.feat.ecs_interval_ps as i64 } else { match cfg.density {
+                Density::Gb4 => 5_150_000_000,
+                Density::Gb6 => 3_430_000_000,
+                Density::Gb8 => 2_570_000_000,
+                Density::Gb12 => 1_720_000_000,
+                Density::Gb16 => 1_290_000_000,
+                Density::Gb24 => 860_000_000,
+                Density::Gb32 => 640_000_000,
+            } },
+            tslx_ecs_ps: (p.tslx_ecs * 1000.0).round() as i64,
+            tcsp2ird_ecs_ps: (p.tcsp2ird_ecs * 1000.0).round() as i64,
+            tref_ecs_pde: p.tref_ecs_pde,
+            tpgm_ps: if cfg.options.feat.hppr_tpgm_ps != 0 { cfg.options.feat.hppr_tpgm_ps } else { 2_000_000_000_000 },
+            tpgmpst_ps: 500_000_000,
+            trp_ps: (p.trp * 1000.0).round() as u64,
         }
     }
 }

@@ -1294,3 +1294,209 @@ pub fn item3(cov: &mut Cover) {
     assert_eq!(e187, e188 + 4, "a sample 1 ps before tSLX_CAT is not echoed: the next group is the first");
     cov.pos(Rule::tDCC);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------- Auto ECS (§7.2.6)
+
+const ECS_ON: u16 = 1 << 11;
+
+/// 32 Gb channel (the shortest tECSint = 0.64 ms), tWCK 500 ps, Auto ECS on; 9 x tECSint after the last REFab with TR = L.
+fn tecsint(delta: i64) -> Vec<Rule> {
+    let mut c = cfg(500);
+    c = Config::new(500, Density::Gb32).unwrap_or(c);
+    let mut b = Bench::new(c);
+    let lats = Bench::default_lats(b.dev.timings());
+    b.bring_up(&lats, &[(22, ECS_ON)]);
+    b.take_violations();
+    let base = refresh_base(&mut b);
+    let tm = b.dev.timings().clone();
+    let m = 9 * tm.tecsint_ps / tm.tck4_ps as i64;
+    b.idle_to(base + m + delta + 1);
+    rules(&mut b)
+}
+
+/// A REFab with TR = H does not count as an ECS credit.
+fn tecsint_tr_high() -> Vec<Rule> {
+    let c = Config::new(500, Density::Gb32).unwrap();
+    let mut b = Bench::new(c);
+    let lats = Bench::default_lats(b.dev.timings());
+    b.bring_up(&lats, &[(22, ECS_ON)]);
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let m = 9 * tm.tecsint_ps / tm.tck4_ps as i64;
+    let base = b.cyc + 3;
+    b.row(base + m - 4, RowCmd::Refab { tr: true });
+    b.idle_to(base + m + 8);
+    rules(&mut b)
+}
+
+/// MR22 written with a different ECS_ON after the first ECS operation: only legal together with the ECS reset.
+fn ecs_mr(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(22, ECS_ON)]);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Refab { tr: false });
+    let trfc = b.dev.timings().trfcab;
+    b.idle_to(c + trfc + 4);
+    let c = b.cyc + 3;
+    b.row(c, RowCmd::Mrs { mr: 22, op: if delta == 0 { 1 << 10 } else { 0 } });
+    b.nop_frames(40);
+    rules(&mut b)
+}
+
+/// SRSE with Auto ECS on and SRSLX2CAT = 1: the CSP comes tSLX_ECS (+ `dp` ps) after the first WCK edge of the CA0 low pulse.
+fn srse_to_csp(dp: i64) -> Bench {
+    let (mut b, _) = fresh(250, &[(22, ECS_ON), (0, 1 << 6)]);
+    let tm = b.dev.timings().clone();
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Srse);
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    let tck4 = tm.tck4_ps;
+    let start = enter + tm.tsleep as u64 * tck4;
+    b.advance(start - b.t);
+    b.pins.ca[0] = Level::M1;
+    b.eval();
+    b.advance(tm.tslx as u64 * tck4);
+    b.pins.ca[0] = Level::P1;
+    b.eval();
+    b.advance((tm.tslx_ecs_ps - tm.tslx * tck4 as i64 + dp - (b.twck / 4) as i64) as u64);
+    let csp = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
+    for c in 0..4 {
+        b.cycle(csp[c].map(Level::from_bit));
+    }
+    b.cyc = b.n / 4;
+    b
+}
+
+fn tslx_ecs(dp: i64) -> Vec<Rule> {
+    let mut b = srse_to_csp(dp);
+    b.nop_frames(4);
+    rules(&mut b)
+}
+
+/// The IRD of an ECS log register `k` CK4 cycles after the CSP frame of an ECS enabled self refresh sleep exit.
+fn tcsp2ird(k: i64) -> Vec<Rule> {
+    let mut b = srse_to_csp(0);
+    let c_csp = b.cyc - 1;
+    b.take_violations();
+    b.col(c_csp + k, ColCmd::Ird { ira: 24 });
+    b.nop_frames(40);
+    rules(&mut b)
+}
+
+pub fn ecs(cov: &mut Cover) {
+    pair(cov, Rule::tECSint, 1, &tecsint);
+    let tr_high = tecsint_tr_high();
+    assert!(tr_high.contains(&Rule::tECSint), "REFab with TR = H gives no ECS credit: {tr_high:?}");
+    pair(cov, Rule::ECS_mr, 1, &ecs_mr);
+    pair(cov, Rule::tSLX_ECS, -1, &tslx_ecs);
+    // tCSP2IRD_ECS = 200 ns = 200 nCK4 at tWCK 250 ps: the first IRD that is not reported is the one at the limit (within the frame phase of the CSP)
+    let first_ok = (150..260).find(|&k| !tcsp2ird(k).contains(&Rule::tCSP2IRD_ECS)).expect("an IRD far enough after the CSP");
+    assert!(tcsp2ird(first_ok - 1).contains(&Rule::tCSP2IRD_ECS), "one cycle earlier is reported");
+    let lim = Bench::new(cfg(250)).dev.timings().tcsp2ird_ecs_ps / 1000;
+    assert!((lim..=lim + 2).contains(&first_ok), "first legal IRD {first_ok} cycles after the CSP, limit {lim} nCK4");
+    cov.neg(Rule::tCSP2IRD_ECS);
+    cov.pos(Rule::tCSP2IRD_ECS);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- hPPR (§7.7)
+
+use gddr7::mgmt::{HPPR_KEYS, Feat};
+
+/// Variants of the hPPR procedure; every field is the one deviation from the legal procedure.
+#[derive(Clone, Copy, Default)]
+struct Hp {
+    /// ps added to the ACT -> PRE time (tPGM), the PRE -> exit time in nCK4 (tPGM_Exit), the exit -> next command time in ps (tPGMPST)
+    d_pgm: i64,
+    d_exit: i64,
+    d_pst: i64,
+    /// an REFab inside the guard key sequence
+    interrupt: bool,
+    /// a RD instead of the ACT after the guard key
+    rd_after_key: bool,
+    /// a bank open at the entry
+    open_bank: bool,
+    /// no hPPR resource in the bank
+    no_resource: bool,
+    /// a normal ACT after the exit instead of the next guard key (tPGMPST waited)
+    act_after: bool,
+    /// the wrong second key
+    wrong_key: bool,
+    /// WCK period (ps)
+    twck: u32,
+}
+
+fn hppr_run(h: Hp) -> Vec<Rule> {
+    let twck = if h.twck == 0 { 500 } else { h.twck };
+    let mut c = cfg(twck);
+    c.options.feat = Feat { hppr_mask: if h.no_resource { 0 } else { 0xffff }, ..Feat::default() };
+    let mut b = Bench::new(c);
+    let lats = Bench::default_lats(b.dev.timings());
+    b.bring_up(&lats, &[]);
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let tck4 = tm.tck4_ps as i64;
+    let mut cy = b.cyc + 4;
+    if h.open_bank {
+        b.row(cy, RowCmd::Act { bank: 2, row: 9 });
+        cy += tm.trcdrd + 2;
+    }
+    for k in 0..4 {
+        let op = if h.wrong_key && k == 1 { HPPR_KEYS[2] } else { HPPR_KEYS[k] };
+        b.row(cy, RowCmd::Mrs { mr: 31, op });
+        if h.interrupt && k == 1 {
+            b.row(cy + tm.tmrd + 1, RowCmd::Refab { tr: false });
+            cy += tm.trfcab;
+        }
+        cy += if k == 3 { tm.tmod } else { tm.tmrd } + 1;
+        if h.interrupt && k == 1 || h.wrong_key && k == 1 {
+            return rules(&mut b);
+        }
+    }
+    if h.rd_after_key {
+        b.col(cy, ColCmd::Rd { bank: 5, col: 0, ap: false });
+        b.nop_frames(8);
+        return rules(&mut b);
+    }
+    b.row(cy, RowCmd::Act { bank: 5, row: 0x123 });
+    let m = 40;
+    let x = tm.tpgm_ps as i64 - m * tck4 + h.d_pgm;
+    b.advance(x as u64);
+    let c_pre = cy + m;
+    b.row(c_pre, RowCmd::Preab);
+    let c_exit = c_pre + tm.trp + h.d_exit;
+    b.row(c_exit, RowCmd::Mrs { mr: 31, op: 0 });
+    // tPGMPST (500 us): the next command
+    let m2 = 8;
+    let x2 = tm.tpgmpst_ps as i64 - m2 * tck4 + h.d_pst;
+    b.advance(x2 as u64);
+    if h.act_after {
+        b.row(c_exit + m2, RowCmd::Act { bank: 1, row: 4 });
+    } else {
+        b.row(c_exit + m2, RowCmd::Mrs { mr: 31, op: HPPR_KEYS[0] });
+    }
+    b.nop_frames(6);
+    rules(&mut b)
+}
+
+pub fn hppr(cov: &mut Cover) {
+    let tck4 = 2000;
+    let legal = hppr_run(Hp::default());
+    assert!(legal.is_empty(), "the legal hPPR procedure reports {:?}", legal.iter().map(|r| r.name()).collect::<Vec<_>>());
+    let need = |name: &str, r: Rule, bad: Vec<Rule>, ok: Vec<Rule>, cov: &mut Cover| {
+        assert!(bad.contains(&r), "{name}: not reported on the violating side: {:?}", bad.iter().map(|x| x.name()).collect::<Vec<_>>());
+        assert!(!ok.contains(&r), "{name}: reported at the limit: {:?}", ok.iter().map(|x| x.name()).collect::<Vec<_>>());
+        cov.neg(r);
+        cov.pos(r);
+    };
+    need("tPGM", Rule::tPGM, hppr_run(Hp { d_pgm: -tck4, ..Hp::default() }), legal.clone(), cov);
+    need("tPGM_Exit", Rule::tPGM_Exit, hppr_run(Hp { d_exit: -1, ..Hp::default() }), legal.clone(), cov);
+    need("tPGMPST", Rule::tPGMPST, hppr_run(Hp { d_pst: -tck4, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(guard) interrupt", Rule::hppr_guard, hppr_run(Hp { interrupt: true, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(guard) key", Rule::hppr_guard, hppr_run(Hp { wrong_key: true, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(seq)", Rule::hppr_seq, hppr_run(Hp { rd_after_key: true, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(state)", Rule::hppr_state, hppr_run(Hp { open_bank: true, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(resource)", Rule::hppr_resource, hppr_run(Hp { no_resource: true, ..Hp::default() }), legal.clone(), cov);
+    need("hPPR(reset)", Rule::hppr_reset, hppr_run(Hp { act_after: true, ..Hp::default() }), legal.clone(), cov);
+    // fWCKPGM: WCK at 250 ps (4 GHz) is outside 200 - 2000 MHz
+    need("fWCKPGM", Rule::fWCKPGM, hppr_run(Hp { twck: 250, ..Hp::default() }), legal.clone(), cov);
+}

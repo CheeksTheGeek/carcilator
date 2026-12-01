@@ -93,6 +93,45 @@ if [ "${SEED_REGRESS:-0}" = 1 ]; then
     for sd in ${REGRESS_SEEDS:-2 20 23 28 34}; do run_pass "seed regression +SEED=$sd" "$d" "+SEED=$sd"; done
   else echo "seed regression: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
+# Auto ECS (JESD239F 7.2.6): one run with the ECS scenario of tb_gddr7.sv (+ECS) on the first model; the device is told to log UE count / column, to scrub banks 0-5 x rows 0-3 and a
+# tECSint of 20 us (test scale of Table 112), and to carry the injected array errors (bank 5: 9 single bit errors in row 0, 2 double bit errors in rows 1 and 2). The channel's ECC summary
+# must show exactly the 9 corrected and the 2 uncorrectable code words the scrub found.
+ECS_FEAT="ecs_ue_count=1,ecs_ue_col=1,ecs_scan=6x4,ecs_interval=20000000,inject=5:0:0:1+5:0:1:1+5:0:2:1+5:0:3:1+5:0:4:1+5:0:5:1+5:0:6:1+5:0:7:1+5:0:8:1+5:1:5:2+5:2:9:2"
+ECS_ARGS="+ECS +ECS_INT_PS=20000000 +GDDR7_FEAT=$ECS_FEAT"
+ECS_NEG_RULES="41:tECSint 42:ECS(mr) 43:tSLX_ECS 44:tCSP2IRD_ECS 45:tREFPDE"
+run_ecs_neg() {
+  local d=$1 n=$2 rule=$3 rules
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n $ECS_ARGS > "$d.ecsneg$n.log" 2>&1
+  rules=$(grep -o 'GDDR7 [A-Za-z_()0-9]* violated' "$d.ecsneg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
+  if [ "$rules" = "$rule " ]; then
+    echo "negative ECS NEG=$n $rule: reported exactly $rules: $(grep -m1 'GDDR7 VIOLATION' "$d.ecsneg$n.log" | cut -c1-200)"
+  else
+    echo "negative ECS NEG=$n $rule: WRONG rule set: '$rules' (see $d.ecsneg$n.log)"; fail=1
+  fi
+}
+if [ "${SKIP_ECS:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "Auto ECS" "$first" "$ECS_ARGS"
+  if grep -q '^GDDR7 ECC: corrected 9 uncorrectable 2$' "$first.run.log"; then echo "Auto ECS: the scrub corrected 9 and found 2 uncorrectable code words (ECC summary)"; else echo "Auto ECS: WRONG ECC summary: $(grep -m1 '^GDDR7 ECC' "$first.run.log") (see $first.run.log)"; fail=1; fi
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in $ECS_NEG_RULES; do run_ecs_neg "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# hPPR (JESD239F 7.7): a run with +HPPR (the repair at the initialisation rate, then RESET_n and a new power-up whose IRA 25 / 26 show the used resource): the device has
+# resources in every bank but bank 9 and tPGM = 10 us (test scale of the 2 s).
+HPPR_ARGS="+HPPR +HPPR_TPGM_PS=10000000 +GDDR7_FEAT=hppr=fdff,hppr_tpgm=10000000"
+HPPR_NEG_RULES="46:tPGM 47:tPGM_Exit 48:tPGMPST 49:hPPR(guard) 50:hPPR(seq) 51:hPPR(state) 52:hPPR(resource) 53:hPPR(reset) 54:fWCKPGM"
+run_feat_neg() {
+  local tag=$1 args=$2 d=$3 n=$4 rule=$5 rules
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n $args > "$d.${tag}neg$n.log" 2>&1
+  rules=$(grep -o 'GDDR7 [A-Za-z_()0-9]* violated' "$d.${tag}neg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
+  if [ "$rules" = "$rule " ]; then
+    echo "negative $tag NEG=$n $rule: reported exactly $rules: $(grep -m1 'GDDR7 VIOLATION' "$d.${tag}neg$n.log" | cut -c1-200)"
+  else
+    echo "negative $tag NEG=$n $rule: WRONG rule set: '$rules' (see $d.${tag}neg$n.log)"; fail=1
+  fi
+}
+if [ "${SKIP_HPPR:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "hPPR" "$first" "$HPPR_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in $HPPR_NEG_RULES; do run_feat_neg hppr "$HPPR_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
 if [ "${SKIP_NEG:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   d=${NEG_MODEL:-$first}
   for r in $NEG_RULES; do run_neg "controller" "$d" "${r%%:*}" "${r##*:}"; done

@@ -78,6 +78,7 @@ module tb;
   logic [21:0] log_v [RING];
   logic [1:0] err_v [RING];
   int viol_expect = 0;
+  bit hppr_done = 0;
   int n_fail = 0;
 
   task automatic say(input string s);
@@ -290,6 +291,13 @@ module tb;
     // MR0: PAM3 (OP8, not in the NRZ build), RDCRC (OP3), WRCRC (OP4)
     mrs_at(cyc_no + 1, 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4));
     repeat (T_MOD + 2) frame(nopf);
+    if ($test$plusargs("HPPR") && !hppr_done) begin
+      // hPPR needs WCK within 200 - 2000 MHz: run it now (at the initialisation rate), then RESET_n and a new power-up (the e-fuse stays used)
+      hppr_done = 1;
+      hppr_sequences();
+      power_up();
+      return;
+    end
     tw = P_TWCK_PS;
     repeat (4) frame(nopf);
     say("initialised");
@@ -583,7 +591,7 @@ module tb;
   task automatic ird_check();
     quiet(40);
     ird_expect(0, 8'h00);                                  // revision 0, manufacturer 0 (generic)
-    ird_expect(1, 8'h18 | ird_density());                  // PAM3 FIFO depth 8, NRZ same, ECS UE count / column not supported, density (4 channels)
+    ird_expect(1, ($test$plusargs("ECS") ? 8'h00 : 8'h18) | ird_density());                  // PAM3 FIFO depth 8, NRZ same, ECS UE count / column not supported, density (4 channels)
     ird_expect(2, 8'b1101_0010);                           // ERR offset / CTLE / DCC / DFE not supported, DQE_HZ, 32-bit scramble, ECC_ENG_CE, SEV2ERR supported
     ird_expect(3, 8'b1111_1101);                           // DPP, TS range 1, half-CK4 ERR training, 2-channel ECC test not supported; implicit CAPARBLK_LAT; CSP feedback; BRC 2/3/4
     ird_expect(4, 8'h00);                                  // no ARFM, RFM not required
@@ -593,7 +601,9 @@ module tb;
     ird_expect(15, 8'h7f);
     ird_expect(16, 8'd40);                                 // 40 C: code (40 + 40) / 2
     ird_expect(17, 8'h80 | 8'd40);                         // maximum temperature log (RFU bit 7 = 1), reset by the readout
-    ird_expect(24, 8'h10);
+    ird_expect(23, $test$plusargs("ECS") ? 8'h80 : 8'hff);      // UE column address (not supported: 11111111B; the ECS run logs it: nothing logged yet)
+    ird_expect(24, $test$plusargs("ECS") ? 8'h10 : 8'h1f);      // no ECS flags, RFU 1, UE count (not supported: 1111B; the ECS run logs it: 0)
+    if ($test$plusargs("HPPR")) begin ird_expect(25, 8'hdf); ird_expect(26, 8'hfd); end   // hPPR resources (mask fdff): bank 5 used by the repair, bank 9 never had one
     ird_expect(32, 8'h00);                                 // serial ID (vendor specific)
     ird_expect(43, 8'b1111_1110);                          // extended coding off, sleep during refresh not supported
     ird_expect(96, 8'h00);
@@ -1262,6 +1272,155 @@ module tb;
     close_all();
   endtask
 
+  // ------------------------------------------------------------------------------------------------------------------ hPPR (7.7), run with +HPPR
+  // Run at the initialisation rate (WCK 1 GHz, inside fWCKPGM = 200 - 2000 MHz) right after the mode register programming of power_up; the device is started with
+  // +GDDR7_FEAT=hppr=<mask>,hppr_tpgm=<ps> (the tPGM of 2 s scaled to 10 us for the simulation) and the testbench with +HPPR +HPPR_TPGM_PS=<ps>. Guard key (Table 126), ACT with the
+  // failing address (bank 5, row 0x123), tPGM, PREab, tPGM_Exit, MR31 OP11 = 0, tPGMPST, a further guard key, then RESET_n and a new power-up: IRA 25 shows the used resource.
+  // NEG 46 tPGM, 47 tPGM_Exit, 48 tPGMPST, 49 hPPR(guard), 50 hPPR(seq), 51 hPPR(state), 52 hPPR(resource), 53 hPPR(reset), 54 fWCKPGM.
+  int hppr_tpgm_ps = 10000000;
+  task automatic hppr_sequences();
+    int m, bank;
+    int tw_save;
+    tw_save = tw;
+    if (!$value$plusargs("HPPR_TPGM_PS=%d", hppr_tpgm_ps)) hppr_tpgm_ps = 10000000;
+    bank = (neg_i == 52) ? 9 : 5;
+    if (neg_i == 54) tw = 400;                                  // 2.5 GHz: above fWCKPGM
+    quiet(20);
+    if (neg_i == 51) begin rck_set(3, RCKEN_N); quiet(T_MODRCK + 2); end             // RCK running at the entry
+    mrs_at(cyc_no + 1, 31, 12'h8cf);
+    if (neg_i == 49) begin row_at(last_c + T_MOD, 7, 0, 0); quiet(T_RFCAB + 2); mrs_at(cyc_no + 1, 31, 12'h873); return; end
+    mrs_at(last_c + T_MRD, 31, 12'h873);
+    mrs_at(last_c + T_MRD, 31, 12'h8bb);
+    mrs_at(last_c + T_MRD, 31, 12'h83b);
+    if (neg_i == 50) begin row_at(last_c + T_MOD, 7, 0, 0); quiet(T_RFCAB + 2); return; end   // a REFab after the guard key
+    row_at(last_c + T_MOD, 1, bank, 12'h123);
+    m = hppr_tpgm_ps / (4 * tw) + ((neg_i == 46) ? -1 : 0);
+    row_at(last_c + m, 5, 0, 0);
+    mrs_at(last_c + (T_RP_PS + 4 * tw - 1) / (4 * tw) + ((neg_i == 47) ? -1 : 0), 31, 12'h000);   // tPGM_Exit = tRP in time (the frames here are 4 ns)
+    m = 500000000 / (4 * tw) + ((neg_i == 48) ? -1 : 0);
+    if (neg_i == 53) row_at(last_c + m, 1, 3, 4);               // an ACT after the exit without RESET_n
+    else mrs_at(last_c + m, 31, 12'h8cf);                       // a further guard key is legal
+    quiet(8);
+    tw = tw_save;
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ Auto ECS (7.2.6), run with +ECS
+  // The device is started with +GDDR7_FEAT=ecs_ue_count=1,ecs_ue_col=1,ecs_scan=6x4,ecs_interval=<ps>,inject=5:0:0:1+...+5:0:8:1+5:1:5:2+5:2:9:2 and the testbench with
+  // +ECS +ECS_INT_PS=<ps> (tools/gddr7/run_all.sh): the scrub covers banks 0-5, rows 0-3 (one tECS period = 6 x 4 x 64 code words); in bank 5 row 0 holds 9 code words with one
+  // bit error (CEAL: more than 8), rows 1 and 2 one code word with two bit errors each (UEAL / UECL). The scenario enables ECS, shows that REFab with TR = H gives no ECS
+  // credit and TR = L does (tECSint), the power-down entry after REFab TR = L (tREF_ECS_PDE), lets a self refresh run 3 operations, completes the period with REFab TR = L,
+  // reads the logs back through IRA 16 / 18-24 and runs a self refresh sleep exit with the CSP at tSLX_ECS and the log read-out at tCSP2IRD_ECS.
+  // NEG 41 tECSint, 42 ECS(mr), 43 tSLX_ECS, 44 tCSP2IRD_ECS, 45 tREFPDE (tREF_ECS_PDE).
+  int ecs_int_ps = 20000000;
+  task automatic ecs_refab(input bit tr);
+    int c;
+    close_all();
+    c = mx(bus_c(1), 0);
+    for (int b = 0; b < 16; b++) c = mx(c, e_pre[b]);
+    row_at(mx(mx(c, last_pre_c + T_RP), all_idle_c()), 7, tr, 0);
+    for (int b = 0; b < 16; b++) e_act[b] = mx(e_act[b], last_c + T_RFCAB);
+    e_all = mx(e_all, last_c + T_RFCAB);
+    last_ref_c = cyc_no;
+  endtask
+
+  task automatic ecs_write_cells();
+    logic [255:0] d;
+    for (int k = 0; k < 3; k++) begin
+      t_act(5, k);
+      if (k == 0) begin
+        for (int c = 0; c < 9; c++) begin d = rnd_data(100 + c); t_wr(5, c, d, 0, 0); end
+      end else begin
+        d = rnd_data(200 + k); t_wr(5, k == 1 ? 5 : 9, d, 0, 0);
+      end
+      t_pre(5);
+    end
+    close_all();
+  endtask
+
+  // REFab with TR = H every 3/4 tREFI (keeps tREFI, gives no ECS credit) until `ps` after `t0`
+  task automatic ecs_hold(input longint t0, input longint ps);
+    while ($time - t0 < ps) begin
+      ecs_refab(1);
+      repeat (T_REFI * 3 / 4) frame(nopf);
+    end
+  endtask
+
+  task automatic ecs_sleep(input int mode);   // 0 legal, 1 CSP one nCK4 before tSLX_ECS (NEG 43), 2 IRD one frame before tCSP2IRD_ECS (NEG 44)
+    longint t_low, target, goal, t_csp, guard;
+    int k;
+    logic [7:0] v;
+    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 6)); quiet(T_MOD + 2);    // SRSLX2CAT = 1: wait for the CSP
+    row_at(cyc_no + 2, 13, 0, 0);                                                             // SRSE
+    repeat (12) frame(nopf);
+    #(T_SLEEP * 4 * tw + 4 * tw);
+    ca[0] = 0; t_low = $time;
+    #(T_SLX * 4 * tw + 4 * tw);
+    ca[0] = 1;
+    target = t_low + T_SLX_ECS_PS;
+    goal = (mode == 1) ? target - 4 * tw : target;
+    #(goal - 8 * tw - $time);
+    while (!(n % 4 == 0 && $time + tw / 4 >= goal)) wcyc(5'b11111);
+    t_csp = $time + tw / 4;
+    wcyc(5'b10101); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b11111);
+    cyc_no = n / 4;
+    repeat (T_CSP_POST + 2) frame(nopf);
+    trk_reset();
+    e_all = cyc_no;
+    guard = t_csp + T_CSP2IRD_ECS_PS;
+    // the IRD command is processed 4 frames after the idle_to target (its own 2 frames + the 2 frame gap of ird_read): margin of 2 frames on either side of the guard
+    k = (guard - $time) / (4 * tw) + ((mode == 2) ? -6 : 3);
+    if (k > 4) idle_to(cyc_no + k - 4);
+    ird_read(24, v);
+    quiet(8);
+    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+  endtask
+
+  task automatic ecs_sequences();
+    longint t_on;
+    logic [7:0] v;
+    fresh();
+    ecs_write_cells();
+    fresh();
+    if (!$value$plusargs("ECS_INT_PS=%d", ecs_int_ps)) ecs_int_ps = 20000000;
+    mrs_at(cyc_no + 1, 22, 12'h800); t_on = $time; quiet(T_MOD + 2);    // Auto ECS on (MR22 OP11)
+    e_all = cyc_no;
+    if (neg_i == 41) begin
+      ecs_hold(t_on, 9 * ecs_int_ps + 2 * 4 * tw * T_REFI);
+      mrs_at(cyc_no + 1, 22, 12'h400); quiet(T_MOD + 2);
+      return;
+    end
+    ecs_hold(t_on, 8 * ecs_int_ps);
+    ecs_refab(0);                                           // ECS operation 1; the credit restarts the window
+    // power-down entry T_REF_ECS_PDE after the REFab with TR = L (NEG 45: one nCK4 early)
+    row_at(last_c + T_REF_ECS_PDE + ((neg_i == 45) ? -1 : 0), 10, 0, 0);
+    repeat (6) frame(nopf);
+    row_at(cyc_no + 1, 14, 0, 0);
+    e_all = mx(e_all, last_c + T_XP);
+    // self refresh with TR = L for 3.5 tECSint: 3 operations (2 - 4)
+    close_all();
+    row_at(mx(mx(bus_c(1), last_pre_c + T_RP), all_idle_c()), 12, 0, 0);
+    repeat ((7 * ecs_int_ps / 2) / (4 * tw)) frame(nopf);
+    row_at(cyc_no + 1, 14, 0, 0);
+    e_all = mx(e_all, last_c + T_RFCAB);
+    for (int b = 0; b < 16; b++) e_act[b] = mx(e_act[b], e_all);
+    // the other operations of the period (6 x 256 = 1536 in all)
+    repeat (1536 - 4) ecs_refab(0);
+    quiet(T_RFCAB + 4);
+    ird_expect(16, 8'h80 | 8'd40);                          // ECS error flag, 40 C
+    ird_expect(18, 8'h55);                                  // CE row bank 5, UE bank 5
+    ird_expect(19, 8'h00); ird_expect(20, 8'h00);           // CE row 0
+    ird_expect(21, 8'h00); ird_expect(22, 8'h01);           // UE row 1 (maintain: the first uncorrected error)
+    ird_expect(23, 8'h85);                                  // UE column 5
+    ird_expect(24, 8'hf2);                                  // CE, UE, UE count flags, RFU, 2 rows with an uncorrected error
+    ird_expect(24, 8'h12);                                  // the read-out cleared the flags, the count stays
+    ird_expect(16, 8'd40);
+    ecs_sleep((neg_i == 43) ? 1 : (neg_i == 44) ? 2 : 0);
+    fresh();
+    mrs_at(cyc_no + 1, 22, (neg_i == 42) ? 12'h000 : 12'h400); quiet(T_MOD + 2);    // ECS off: only legal with the ECS reset (NEG 42 without it)
+    fresh();
+    say("Auto ECS done");
+  endtask
+
   // ------------------------------------------------------------------------------------------------------------------ main
   initial begin
     if (!$value$plusargs("NEG=%d", neg_i)) neg_i = NEG;
@@ -1284,6 +1443,7 @@ module tb;
     ird_check();
     lfsr_training();
     if (!NRZ) limit_sequences();
+    if ($test$plusargs("ECS")) ecs_sequences();
     if (neg_i == 0) begin
       trk_reset();
       e_all = cyc_no;

@@ -80,8 +80,8 @@ fn every_ira_decodes_per_tables_76_to_87() {
     for ira in 18..=22 {
         assert_eq!(get(ira), 0, "IRA {ira}: nothing logged");
     }
-    assert_eq!(get(23), 0x80);
-    assert_eq!(get(24), 0x10);
+    assert_eq!(get(23), 0xff, "UE column address not supported: 11111111B");
+    assert_eq!(get(24), 0x1f, "no flags, RFU 1, UE count not supported: 1111B");
     assert_eq!(get(25), 0);
     assert_eq!(get(26), 0);
     for ira in 27..=31 {

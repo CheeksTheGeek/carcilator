@@ -8,6 +8,8 @@
 //! CK4 cycle and every nCK4 rule counts from that cycle (Table 150 note 6); read data starts RL cycles and write data WL cycles after it, the
 //! first symbol on the rising WCK edge that opens that cycle; the DQE symbols follow DQERL cycles later on reads.
 
+#[path = "device_mgmt.rs"]
+mod device_mgmt;
 use crate::ca::*;
 use crate::gap::*;
 use crate::generated::RATES;
@@ -231,6 +233,18 @@ pub struct Device {
     rck: crate::rck::RckEngine,
     rise_t: [u64; 4],
     out: PinsOut,
+    /// Auto ECS (§7.2.6): the engine, the time of the last ECS credit (REFab TR = L, self refresh exit), the deadline report flag, the start of a
+    /// self refresh with TR = L, the start of the last sleep exit (first WCK edge of the CA0 low pulse), and the end of the CSP -> IRD guard.
+    ecs: crate::mgmt::Ecs,
+    hppr: crate::mgmt::Hppr,
+    wck_period_ps: u64,
+    ecs_credit_t: u64,
+    ecs_flagged: bool,
+    sr_ecs_t: Option<u64>,
+    slx_start_t: u64,
+    cat_after_srsleep: bool,
+    ecs_ird_guard_until: u64,
+    pending_inject: Vec<(u8, u32, u8, u8)>,
     pub cmd_log: Vec<(i64, &'static str)>,
     pub log_cmds: bool,
 }
@@ -265,6 +279,9 @@ impl Device {
         let mem = Memory::new(cfg.options.uninit);
         let temp_c = cfg.options.temp_c;
         let cfg_defect = cfg.options.rck_defect;
+        let ecs = crate::mgmt::Ecs::new(cfg.density, &cfg.options.feat);
+        let hppr = crate::mgmt::Hppr::new(&cfg.options.feat);
+        let inject = cfg.options.feat.inject.clone();
         let rck = crate::rck::RckEngine::new(rck_lim(&tm_pub), rck_lim(&tm), cfg_defect);
         Device {
             cfg,
@@ -348,6 +365,16 @@ impl Device {
             rck,
             rise_t: [0; 4],
             out: PinsOut::default(),
+            ecs,
+            hppr,
+            wck_period_ps: 0,
+            ecs_credit_t: 0,
+            ecs_flagged: false,
+            sr_ecs_t: None,
+            slx_start_t: 0,
+            cat_after_srsleep: false,
+            ecs_ird_guard_until: 0,
+            pending_inject: inject,
             cmd_log: Vec::new(),
             log_cmds: false,
         }
@@ -388,6 +415,13 @@ impl Device {
         self.fatal.as_ref()
     }
     /// Time (ps) of the last sleep entry (SLE / SRSE completion), for the sleep-exit tests.
+    /// The Auto ECS engine (backdoor: `ecs_mut().set_addr(..)` positions the scrub counter).
+    pub fn ecs(&self) -> &crate::mgmt::Ecs {
+        &self.ecs
+    }
+    pub fn ecs_mut(&mut self) -> &mut crate::mgmt::Ecs {
+        &mut self.ecs
+    }
     pub fn sleep_entered_at(&self) -> u64 {
         self.sleep_enter_t
     }
@@ -482,7 +516,14 @@ impl Device {
         std::mem::swap(&mut mem, &mut self.mem);
         let ch4 = self.ch4;
         let (t, first, since) = (self.t, self.first_reset, self.reset_low_since);
+        let mut fuses = std::mem::replace(&mut self.hppr, crate::mgmt::Hppr::new(&keep.0.options.feat));
+        fuses.phase = crate::mgmt::HpprPhase::Idle;
+        let (ca_prev, ca_changed) = (self.ca_prev, self.ca_changed);
         *self = Device::new(keep.0);
+        self.hppr = fuses;
+        // the pin history is not part of the device state: a reset in the middle of a run keeps the CA level and the time it last changed (tATS)
+        self.ca_prev = ca_prev;
+        self.ca_changed = ca_changed;
         self.viols = viols;
         self.fatal = fatal;
         self.events = events;
@@ -558,6 +599,7 @@ impl Device {
     fn rising(&mut self, t: u64, pins: &PinsIn) {
         if let Some(lt) = self.last_rise_t {
             let period = t - lt;
+            self.wck_period_ps = period;
             if matches!(self.st, St::Init | St::CaTrain | St::AwaitCsp) && (period as i64) < crate::mutation::lit("init_wck_ps", 500) && !self.csp_seen && !self.init_wck_flag && self.first_wck_seen {
                 self.init_wck_flag = true;
                 self.viol(Rule::init_wck, None, None, format!("WCK period {period} ps during initialisation, fWCK must stay at or below 2 GHz"));
@@ -686,6 +728,16 @@ impl Device {
                     if self.awaiting == Await::Catx && since < 4 * self.tm.tcatx {
                         self.viol(Rule::tCATX, Some("CSP"), None, format!("CSP {since} WCK cycles after CATX, tCATX = {} nCK4", self.tm.tcatx));
                     }
+                    if self.mr.ecs_on() && self.sleep_enter_srse {
+                        let from = if self.awaiting == Await::Slx { Some(self.slx_start_t) } else if self.cat_after_srsleep { Some(self.catx_t) } else { None };
+                        if let Some(f0) = from {
+                            let lim = self.tm.tslx_ecs_ps as u64;
+                            if self.t.saturating_sub(f0) < lim {
+                                self.viol(Rule::tSLX_ECS, Some("CSP"), None, format!("CSP {} ps after the Self Refresh Sleep exit, tSLX_ECS = {lim} ps", self.t.saturating_sub(f0)));
+                            }
+                            self.ecs_ird_guard_until = self.t + self.tm.tcsp2ird_ecs_ps as u64;
+                        }
+                    }
                     if self.awaiting == Await::Slx {
                         let lim = self.tm.tcsp_pre as u64 * self.tck4();
                         let d = self.t - self.slx_exit_t;
@@ -756,12 +808,17 @@ impl Device {
                     if s - self.sleep_enter_t < min {
                         self.viol(Rule::tSLEEP, None, None, format!("sleep exit {} ps after entry, tSLEEP = {min} ps", s - self.sleep_enter_t));
                     }
+                    self.slx_start_t = s;
+                    if self.st == St::SrSleep {
+                        self.ecs_background(s);
+                    }
                     let slx2cat = if self.st == St::SrSleep { self.mr.srslx2cat() } else { self.mr.slx2cat() };
                     self.slx_exit_t = t;
                     self.awaiting = Await::Slx;
                     self.csp_prog = 0;
                     self.csp_phase_flag = false;
                     self.wck_lvl = None;
+                    self.cat_after_srsleep = slx2cat && self.sleep_enter_srse;
                     if slx2cat {
                         self.rck.async_start(true, t, crate::rck::Trig::SlxCat);
                         self.cat_ready_t = t + self.tm.tslx_cat_ps as u64;
@@ -970,6 +1027,10 @@ impl Device {
         }
         let absent = !self.cfg.density.row_exists(w.row);
         if !absent {
+            if let Some(i) = self.pending_inject.iter().position(|e| (e.0, e.1, e.2) == (w.bank, w.row, w.col)) {
+                let e = self.pending_inject.remove(i);
+                cell.flips = cell.flips.saturating_add(e.3);
+            }
             self.mem.put(w.bank, w.row, w.col, cell);
         }
     }
@@ -1080,6 +1141,7 @@ impl Device {
         if any && c < self.nop_until {
             self.viol(Rule::tCPDED, None, None, format!("command {} nCK4 after SRE / SLE / SRSE, only NOP2 is allowed for tCPDED = {}", c - (self.nop_until - self.cpded()), self.cpded()));
         }
+        self.hppr_observe(row, col, c);
         if let Some(r) = row {
             self.row_cmd(t, c, r);
         }
@@ -1113,7 +1175,15 @@ impl Device {
                 self.viol(Rule::tRAS_max, None, Some(b as u8), format!("bank open for {} nCK4, max {} (9 x tREFI)", c - self.banks[b].act_c, self.tm.tras_max));
             }
         }
-        if matches!(self.st, St::Normal) && !self.ref_flagged && c - self.last_ref_c > crate::mutation::lit("postpone_n", 9) * self.tm.tref_i {
+        if matches!(self.st, St::Normal) && self.mr.ecs_on() && !self.ecs_flagged {
+            let lim = 9 * self.tm.tecsint_ps as u64 + crate::mutation::lit("tecsint_add", 0) as u64;
+            if self.t.saturating_sub(self.ecs_credit_t) > lim {
+                self.ecs_flagged = true;
+                self.viol(Rule::tECSint, None, None, format!("{} ps without a REFab with TR = L, 9 x tECSint = {lim} ps", self.t - self.ecs_credit_t));
+            }
+        }
+        // during hPPR the array is not refreshed (§7.7.1 Figure 153 note 3): no refresh deadline until the next RESET_n
+        if matches!(self.st, St::Normal) && !self.ref_flagged && self.hppr.phase == crate::mgmt::HpprPhase::Idle && c - self.last_ref_c > crate::mutation::lit("postpone_n", 9) * self.tm.tref_i {
             self.ref_flagged = true;
             self.viol(Rule::tREFI_postpone, None, None, format!("{} nCK4 since the last refresh, max 9 x tREFI = {}", c - self.last_ref_c, 9 * self.tm.tref_i));
         }
@@ -1130,7 +1200,12 @@ impl Device {
             for b in 0..16usize {
                 if let Some((pc, tr)) = self.last_k[pk as usize][b] {
                     let same = (pk.has_bank() && next.has_bank() && bank == Some(b as u8)) || (pk == K::Ird && next == K::Ird && self.ird_same);
-                    for (rule, lim) in gaps(pk, tr, next, same, &self.tm, &lat) {
+                    let mut g = gaps(pk, tr, next, same, &self.tm, &lat);
+                    if pk == K::Refab && next == K::Pde && !tr && self.mr.ecs_on() {
+                        // REFab with TR = L and Auto ECS on: the ECS operation needs tREF_ECS_PDE before the power-down entry (Table 150)
+                        g.push((Rule::tREFPDE, self.tm.tref_ecs_pde));
+                    }
+                    for (rule, lim) in g {
                         let lim = lim + crate::mutation::rule_delta(rule);
                         if c - pc < lim && !seen.contains(&rule) {
                             seen.push(rule);
@@ -1283,6 +1358,15 @@ impl Device {
                 self.last_ref_c = c;
                 self.ref_flagged = false;
                 self.record(c, K::Refab, None, tr);
+                if self.mr.ecs_on() && !tr {
+                    if sre {
+                        self.sr_ecs_t = Some(self.t);
+                    } else {
+                        self.ecs_ops(1);
+                        self.ecs_credit_t = self.t;
+                        self.ecs_flagged = false;
+                    }
+                }
                 if sre {
                     self.st = St::Sr;
                     self.sr_enter_c = c;
@@ -1330,6 +1414,9 @@ impl Device {
                 self.st = if srse { St::SrSleep } else { St::Sleep };
                 self.sleep_enter_t = t;
                 self.sleep_enter_srse = srse;
+                if srse && self.mr.ecs_on() {
+                    self.sr_ecs_t = Some(t);
+                }
                 let nom = (self.mr.capar2err() as i64 + 2).max(10) * self.tm_pub.tck4_ps as i64;
                 self.rck.async_stop(t, Some(Rule::RCK_sleep), nom, self.cpded() * self.tck4() as i64);
                 self.slx_low_since = None;
@@ -1369,12 +1456,38 @@ impl Device {
         if d < self.tm.tsr {
             self.viol(Rule::tSR, Some("SRX"), None, format!("self refresh lasted {d} nCK4, tSR = {}", self.tm.tsr));
         }
+        self.ecs_background(self.t);
         self.st = St::Normal;
         self.quiet_until = c + self.tm.trfcab;
         self.quiet_rule = Rule::tXS;
         self.last_ref_c = c;
         self.ref_flagged = false;
         self.last_k = [[None; 16]; NK];
+    }
+
+    /// `n` Auto ECS operations (§7.2.6).
+    fn ecs_ops(&mut self, n: u64) {
+        let (overwrite, on) = (self.mr.field(22, 8, 8) != 0, self.mr.ecs_on());
+        for _ in 0..n {
+            match self.ecs.op(&mut self.mem, overwrite, on) {
+                crate::mgmt::EcsHit::Corrected => self.events.push(Event::EccCorrected),
+                crate::mgmt::EcsHit::Uncorrected => self.events.push(Event::EccUncorrectable),
+                crate::mgmt::EcsHit::None => {}
+            }
+        }
+    }
+
+    /// The ECS operations of a self refresh (TR = L) or self refresh sleep period that ends at `end` (ps): one per tECSint (defined here), and the ECS
+    /// credit restarts (§7.2.6: the interval timing restarts upon self refresh exit).
+    fn ecs_background(&mut self, end: u64) {
+        if let Some(s) = self.sr_ecs_t.take() {
+            if self.mr.ecs_on() {
+                let n = end.saturating_sub(s) / self.tm.tecsint_ps as u64;
+                self.ecs_ops(n.min(1 << 20));
+            }
+        }
+        self.ecs_credit_t = self.t;
+        self.ecs_flagged = false;
     }
 
     fn mrs(&mut self, c: i64, mr: u8, op: u16) {
@@ -1428,6 +1541,27 @@ impl Device {
         }
         self.mr.r[mr as usize] = op & 0xfff;
         self.mr.written |= 1 << mr;
+        if mr == 31 {
+            self.hppr_mr31(op);
+        }
+        if mr == 22 {
+            let (on, rules) = (op >> 11 & 1 != 0, op >> 8 & 1 != 0);
+            if op & (1 << 10) != 0 {
+                self.ecs.reset();
+            } else if let Some((lon, lrules)) = self.ecs.locked {
+                if (on, rules) != (lon, lrules) {
+                    self.viol(Rule::ECS_mr, Some(name), None, "Auto ECS enable / log rules changed after the first ECS operation without an ECS reset (MR22 OP10)".into());
+                }
+            }
+            if op & (1 << 9) != 0 {
+                self.ecs.clear_flags();
+            }
+            if on && old >> 11 & 1 == 0 {
+                self.ecs_credit_t = self.t;
+                self.ecs_flagged = false;
+            }
+            self.mr.r[22] &= !((1 << 9) | (1 << 10)); // ECS_FLAG_RESET and ECS_RESET are self clearing
+        }
         // latency legality: the programmed value may not undercut the device's own minimum at this data rate (profile, defined here)
         let t = self.tm.clone();
         let lat = self.lat();
@@ -1581,9 +1715,17 @@ impl Device {
                 self.last_ira = Some(ira);
                 self.rck_read(c, name);
                 self.check(c, K::Ird, None);
+                let guarded = matches!(ira, 16 | 18..=24) && self.t < self.ecs_ird_guard_until;
+                if guarded {
+                    self.viol(Rule::tCSP2IRD_ECS, Some(name), None, format!("IRD of IRA {ira} {} ps before tCSP2IRD_ECS expires", self.ecs_ird_guard_until - self.t));
+                }
                 let w = self.ird_byte(ira);
                 // §6.6: one bit per DQ[7:0] held for the whole burst (+1 / -1, H / L), DQ[9:8] and DQE drive +1 / H, no CRC
-                let ui: Vec<[Level; 11]> = (0..n_ui).map(|_| std::array::from_fn(|p| if p < 8 { Level::from_bit(w >> p & 1 != 0) } else { Level::P1 })).collect();
+                let ui: Vec<[Level; 11]> = if guarded {
+                    self.x_burst(n_ui)
+                } else {
+                    (0..n_ui).map(|_| std::array::from_fn(|p| if p < 8 { Level::from_bit(w >> p & 1 != 0) } else { Level::P1 })).collect()
+                };
                 let h0 = self.h_start(c + lat.rl);
                 self.rd_q.push_back(OutBurst { h0, ui, dqe_delay: 8 * lat.dqerl });
                 self.record(c, K::Ird, None, false);
@@ -1852,7 +1994,7 @@ impl Device {
                     (Density::Gb16, 4) | (Density::Gb32, 2) => 5,
                     _ => 0,
                 };
-                0b0001_1000 | dens
+                nb(!o.feat.ecs_ue_count, 4) | nb(!o.feat.ecs_ue_col, 3) | dens
             }
             2 => {
                 // ERR driver offset, CTLE / DFE sub-addresses, DCC: analog, not supported; DQE_HZ supported; scramble 8-bit = 1B
@@ -1869,7 +2011,7 @@ impl Device {
             15 => 0x7f, // write DPP parity error flag 0 (DPP not supported)
             16 => {
                 self.sample_temperature();
-                self.temp_code()
+                nb(self.ecs.any_flag(), 7) | self.temp_code()
             }
             17 => {
                 self.sample_temperature();
@@ -1877,10 +2019,25 @@ impl Device {
                 self.max_temp_code = 0; // reset by the readout
                 v
             }
-            18..=22 => 0,
-            23 => 0x80,
-            24 => 0x10,
-            25 | 26 => 0,
+            18 => ((self.ecs.ce_log.0 & 0xf) << 4) | (self.ecs.ue_log.0 & 0xf),
+            19 => (self.ecs.ce_log.1 >> 8) as u8,
+            20 => self.ecs.ce_log.1 as u8,
+            21 => (self.ecs.ue_log.1 >> 8) as u8,
+            22 => self.ecs.ue_log.1 as u8,
+            23 => {
+                if self.ecs.ue_col_sup {
+                    0x80 | self.ecs.ue_log.2
+                } else {
+                    0xff
+                }
+            }
+            24 => {
+                // the read-out clears the three ECS error flags (§7.2.6); the UE count is unchanged
+                let v = nb(self.ecs.ce_flag, 7) | nb(self.ecs.ue_flag, 6) | nb(self.ecs.uecnt_flag, 5) | 0x10 | if self.ecs.ue_count_sup { self.ecs.ue_count & 0xf } else { 0xf };
+                self.ecs.clear_flags();
+                v
+            }
+            25 | 26 => self.hppr_ird(ira),
             32..=39 => (o.serial_id >> (8 * (ira - 32) as u32)) as u8,
             40..=42 => 0,
             43 => 0xf0 | nb(!o.ext_wrcrc2err, 3) | nb(!o.ext_rtpsb, 2) | nb(!o.sleep_during_refresh, 1),

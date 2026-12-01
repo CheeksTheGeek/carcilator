@@ -116,6 +116,9 @@ impl Foreign for Gddr7Channel {
                 h => Uninit::Pattern(u32::from_str_radix(h.trim_start_matches("0x"), 16).unwrap_or_else(|_| panic!("gddr7: {inst}: +GDDR7_UNINIT=x|zero|<hex>, got `{u}`"))),
             };
         }
+        if let Some(s) = init.plusarg("GDDR7_FEAT=") {
+            cfg.options.feat = gddr7::mgmt::Feat::parse(s).unwrap_or_else(|e| panic!("gddr7: {inst}: +GDDR7_FEAT: {e}"));
+        }
         if let Some(d) = init.plusarg("GDDR7_RCK_DEFECT=").and_then(|v| v.trim().parse::<u32>().ok()).and_then(gddr7::rck::RckDefect::from_index) {
             // under Carcilator the pins are evaluated at input events, so "one step" is one nCK4 (4 WCK edges / tCK4 picoseconds): visible on the pins
             let scale = if d.in_ps() { 4 * cfg.twck_ps as i64 } else { 4 };

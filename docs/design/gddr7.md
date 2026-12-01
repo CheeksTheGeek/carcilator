@@ -67,8 +67,19 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   Not modelled: the tRCKPST maximum (vendor, Table 88), tRCK_AON_SLX after a self refresh sleep exit with a frequency change (tSLXFC), tCAT_RCK2DQ.
 * DCC (MR8 OP[6:5], §5.6): rule tDCC (the hold MRS at least tDCC nCK4 after the start MRS; tDCC is a vendor cell, 20 nCK4 defined here); the correction itself is analog and not simulated.
 * CA training timing (§5.2): tDQE_POST = MAX(10 ns, 10 nCK4) is a checked rule (CA must stay valid after a DQE change); tCATE / tSLX_CAT (10 ns / 20 ns, vendor cells, defined here) are device outputs: the echo of the CA samples on DQ starts only from the first sample at or after the entry + tCATE.
-* ECC internals (the H-matrix is vendor specific, §7), ECS scheduling, hPPR, RFM / DRFM counters, SEV2ERR / DQE_HZ / DPP / CSP feedback, ECC engine test mode, CAOSC: not modelled.
-* Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
+* ECC internals (the H-matrix is vendor specific, §7): the code is not modelled, a cell carries the number of injected array bit errors (1 corrected, 2 or more uncorrectable).
+* Auto ECS (§7.2.6, `crates/gddr7/src/mgmt.rs`): one ECS operation = one 272b code word (one stored burst) at an address counter that runs column, row, bank (a full wrap = one tECS period; DEFINED HERE: the
+  operation granule and, for the simulation, `Feat::ecs_scan` shrinks the counter's range and `Feat::ecs_interval_ps` scales tECSint). REFab with TR = L runs one operation; a self refresh with TR = L or a self refresh
+  sleep runs one per tECSint of its duration (defined here). A code word that was never written has no valid check bits and is skipped. Correctable = written back; uncorrectable = not written back (UEAL, CEAL
+  with the two ECS_LOG_RULES settings, UECL up to 15 rows per tECS period, flags and logs of IRA 16 / 18-24 with the IRA 24 read-out clearing the flags; unsupported UE count / column read 1111B / 11111111B).
+  Rules: tECSint (9 x tECSint without a REFab TR = L, the window DEFINED HERE like the refresh postponement; Table 112 says "average"), ECS(mr) (ECS_ON / ECS_LOG_RULES unchanged after the first operation unless
+  ECS_RESET), tSLX_ECS (CSP after an ECS enabled self refresh sleep exit; vendor cell, 100 ns defined here), tCSP2IRD_ECS (the ECS logs read earlier read X; vendor cell, 200 ns defined here), tREF_ECS_PDE
+  (REFab TR = L to PDE, 8 nCK4 defined here). tECSC is a device output (the log is updated by the REFab itself; tRFCab covers it).
+* hPPR (§7.7): the guard key of Table 126 (rules hPPR(guard)), ACT / PRE / MR31 OP11 = 0 in order (hPPR(seq)), banks idle and RCK stopped at the entry (hPPR(state)), a resource in the bank (hPPR(resource), IRA 25 / 26),
+  tPGM (2 s), tPGM_Exit (= tRP in time), tPGMPST (500 us), WCK 200 - 2000 MHz (fWCKPGM, measured from the WCK edges), RESET_n after the procedure (hPPR(reset)). A repair that observed tPGM and tPGM_Exit uses
+  the e-fuse of its bank (permanent: it survives RESET_n, IRA 25 / 26 and `Device::hppr().repaired`); an incomplete one does not (the specification leaves it open: defined here). The array is not retained during hPPR
+  (defined here: the whole array becomes unknown at the ACT) and no refresh deadline applies. The other channels of the chip are not modelled (one channel per device model). `Feat::hppr_tpgm_ps` scales tPGM for simulations.
+* Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
 * Frequency change through sleep is possible but the nCK4 limits are resolved for the configured rate only; DVS is not modelled.
 * Info Read: every IRA is decoded per Tables 76-87. Optional features the model does not implement read "not supported"; ECS logs, hPPR resources and CAOSC counts read "nothing logged" / "no resource"
   (ECS, hPPR and CAOSC are not modelled); the manufacturer ID is the reserved code 0000B and the serial ID 0 unless set through `Options`.

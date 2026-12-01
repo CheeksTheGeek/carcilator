@@ -218,8 +218,8 @@ implemented by the EDID target (a read of it is not acknowledged).
   YCbCr 4:2:2 deep colour. The SV source reads the E-EDID again after a Hot Plug Detect low pulse (`reads` of `ddc_edid_reader`; the sink serves a changed EDID, physical address 1.0.0.0 -> 2.0.0.0, after the pulse of config
   `hpd`); when the re-read E-EDID is of the other kind (HDMI <-> DVI: `CHANGE_KIND`, configs `h2d` and `d2h`) the testbench holds the source in reset for 8 system clocks, restarts it with the mode of the new E-EDID and the link
   sink (`epoch` input) starts a fresh checker and sink in the new mode; the run passes only when the epoch left behind had >= 2 frames in the old mode and the final one is in the new mode (counter `switches`). Fault 30 (the source keeps
-  the HDMI mode towards the DVI sink) is HDMI-M1 + HDMI-M2.
-* Of the 76 rules, 44 distinct ones are also hit by an end-to-end fault run under Carcilator; the others are covered by the Rust negatives (one per rule, `tests/*`) only.
+  the HDMI mode towards the DVI sink) is HDMI-M1 + HDMI-M2. `d2h` has no fault run: a source that stays DVI towards an HDMI sink is legal (C.3: a sink assumes a DVI source until it sees a guard band or data island), so no rule applies.
+* Of the 81 rules, 49 distinct ones are also hit by an end-to-end fault run under Carcilator; the others are covered by the Rust negatives (one per rule, `tests/*`) only.
 
 ## 10. End-to-end under Carcilator (`crates/hdmi-carc`, `rtl/hdmi_ref`, `tools/hdmi`)
 
@@ -251,7 +251,7 @@ and reports exactly `CEC-T3`. (Placed before a 0 bit the initiator cannot notice
 
 `crates/hdmi/src/mutation.rs` (feature `mutation`, never default): every numeric limit goes through `lim(key, value)` (the CEC times through `within()`), every report through
 `enabled(rule id)`. `tools/hdmi/gen_mutation_targets.py` lists the targets from the source (`--check` fails when `mutation-targets.txt` is out of date, and `mutate.sh` runs it first):
-40 limits (each +1 and -1) and 76 rules (each switched off) = 156 mutants. A mutant is killed when any test of the crate fails. Result: 154 killed, 0 not reached, 2 survivors, both
+40 limits (each +1 and -1) and 81 rules (each switched off) = 161 mutants. A mutant is killed when any test of the crate fails. Result: 159 killed, 0 not reached, 2 survivors, both
 equivalent mutants (explained): `E6.max` + 1 (the VSDB length field has 5 bits: 32 cannot be written) and `E6.min` - 1 (N = 4 is also flagged by the cross-check against the
 fields the VSDB announces, so the lower edge of the range is redundant; kept because the specification states it). Limits that are not hooked (enumeration values such as the defined
 CD / PP codes, InfoFrame types, VIC ranges) are covered by the rule negatives, not by the mutation run.

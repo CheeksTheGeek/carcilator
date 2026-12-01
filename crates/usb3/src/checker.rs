@@ -59,7 +59,8 @@ impl Encoder {
             Item::Lfps => LineItem::Lfps,
             Item::Lfps2 => LineItem::LfpsBoth,
             Item::Sym(s) if self.gen2 => LineItem::Sym2(s),
-            Item::Sym2(a, b) if self.gen2 => LineItem::Sym22(a, b),
+            Item::Sym2(a, b) | Item::Sym2Bh(a, b, _) if self.gen2 => LineItem::Sym22(a, b),
+            Item::Sym2Bh(..) => LineItem::Idle,
             Item::Sym2One(l, s) if self.gen2 => LineItem::Sym22One(l, s),
             Item::Sym2One(..) => LineItem::Idle,
             Item::Sym2(a, b) => {
@@ -412,7 +413,20 @@ struct G2Loop {
     skp_flagged: bool,
 }
 
+/// A block header error a channel put on the line, declared to the checker (`Checker::declare_bh_error`): the receiving port's transmit direction, the time, and whether 7.3.12 / 7.3.13
+/// send the receiver to Recovery.
+struct BhPend {
+    rx: usize,
+    t_ps: u64,
+    expect: bool,
+    done: bool,
+}
+
+/// Transmitted symbols per lane within which the receiver of an uncorrectable block header starts Recovery (a TS1 ordered set; defined here, as `U3-PIPE-13`).
+const BH_WINDOW: u64 = 1024;
+
 pub struct Checker {
+    bh_pend: Vec<BhPend>,
     pub(crate) pm2: crate::pm2::Pm2,
     neg: [NegDir; 2],
     /// One per lane (a Gen 2x2 loopback is per lane, 7.5.11.2; lane 1 is unused on a one-lane line).
@@ -516,7 +530,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0 }
+        Checker { pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new() }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -1854,6 +1868,9 @@ impl Checker {
                 }
             }
             RxEv::Ts { two, linkfn, ok } => {
+                if !two && !self.bh_pend.is_empty() {
+                    self.bh_ts1(dir, t0);
+                }
                 if self.cfg.gen2 {
                     let d = &mut self.d[dir];
                     d.ts_since_sync += 1;
@@ -3066,12 +3083,56 @@ impl Checker {
             self.sym_spacing(dir, t_ps);
             self.pm2_symbol(dir, t_ps);
         }
+        if !self.bh_pend.is_empty() {
+            self.bh_expire(dir, t_ps);
+        }
         let t = t_ps / self.tick_ps();
         self.feed_inner(dir, t, it);
     }
 
+    /// A channel corrupted the block header(s) of the block that starts at `t_ps` on the line `into` (0 = downstream, the host's transmit direction; `mask` as in `Item::Sym2Bh`; `assoc`:
+    /// the receiving PHY associates BH0 and BH1). The checker then judges the receiver's reaction (`U3-W6`): Gen 2x1 an uncorrectable header, Gen 2x2 two invalid headers or (without
+    /// association) one invalid header: a TS1 ordered set from the receiver within 1024 symbols; a corrected header: none.
+    pub fn declare_bh_error(&mut self, into: usize, t_ps: u64, mask: u8, assoc: bool) {
+        let (e0, e1) = (mask & 3, (mask >> 2) & 3);
+        let expect = if self.cfg.x2 { e0 == 2 && e1 == 2 || (e0 == 2 || e1 == 2) && !assoc } else { e0 == 2 };
+        self.bh_pend.push(BhPend { rx: 1 - into, t_ps, expect, done: false });
+    }
+
+    fn bh_expire(&mut self, dir: usize, t_ps: u64) {
+        let w = BH_WINDOW * self.tick_ps();
+        for i in 0..self.bh_pend.len() {
+            let p = &self.bh_pend[i];
+            if p.done || p.rx != dir || t_ps <= p.t_ps + w {
+                continue;
+            }
+            let (expect, t0) = (p.expect, p.t_ps);
+            self.bh_pend[i].done = true;
+            if expect {
+                self.flag(Rule::BhRecovery, t_ps / self.tick_ps(), format!("no Recovery (TS1) within {BH_WINDOW} symbols of the uncorrectable block header error at {t0} ps"));
+            }
+        }
+    }
+
+    fn bh_ts1(&mut self, dir: usize, t: u64) {
+        for i in 0..self.bh_pend.len() {
+            let p = &self.bh_pend[i];
+            if p.done || p.rx != dir || t * self.tick_ps() < p.t_ps {
+                continue;
+            }
+            let (expect, t0) = (p.expect, p.t_ps);
+            self.bh_pend[i].done = true;
+            if !expect {
+                self.flag(Rule::BhRecovery, t, format!("Recovery (TS1) after the block header error at {t0} ps that the PHY corrects (7.3.12, 7.3.13)"));
+            }
+        }
+    }
+
     /// End of run at `t_ps`.
     pub fn finish_ps(&mut self, t_ps: u64) {
+        for dir in 0..2 {
+            self.bh_expire(dir, t_ps);
+        }
         let t = t_ps / self.tick_ps();
         self.finish(t);
     }

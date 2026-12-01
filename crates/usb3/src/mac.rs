@@ -229,6 +229,9 @@ pub enum Item {
     Lfps2,
     /// Gen 2x2: one lane carries a symbol, the other is in electrical idle (the head and the tail of a stream whose lanes are skewed, or the other lane's PHY still in P2).
     Sym2One(u8, Sym),
+    /// Gen 2: the first symbol of a block (`Sym2(a, b)`: Gen 2x2, only `a` at Gen 2x1) whose block header(s) a line error corrupted: `mask` bits 1:0 = errors in BH0, bits 3:2 in BH1 (0 none,
+    /// 1 a single-bit error that the PHY corrects, 2 an uncorrectable one: the header is invalid), USB3 7.3.12, 7.3.13. Only a channel produces it (`Link::chan`).
+    Sym2Bh(Sym, Sym, u8),
 }
 
 /// Link states (7.5). Substates of Polling / Recovery / Hot Reset are separate variants.
@@ -313,6 +316,8 @@ pub struct Timing {
     /// Loopback slave clock tolerance compensation (6.8.4, 7.5.11.3.1; optional): 0 = SKP ordered sets are retransmitted as received, 1 = every one gets one unit added (Gen 1: one SKP OS, Gen 2: four SKP
     /// symbols), 2 = every one has one unit removed, 3 = alternately add and remove.
     pub lb_skp: u8,
+    /// The PHY of this Gen 2x2 port associates BH0 and BH1 (7.3.13, optional): one invalid header next to a valid one is a valid header, not an error that takes the port to Recovery.
+    pub bh_assoc: bool,
     /// A master directed to enter Loopback from Recovery (`Mac::set_loopback_master_from_recovery`) goes to Recovery this long after it entered U0.
     pub lb_rec_delay: u64,
     pub skp_interval: u32,
@@ -379,6 +384,7 @@ impl Timing {
             lb_wait_slave: true,
             lb_slave_late: 0,
             lb_skp: 0,
+            bh_assoc: false,
             lb_rec_delay: 0,
             skp_interval: 640,
             gen2: true,
@@ -441,6 +447,7 @@ impl Default for Timing {
             lb_wait_slave: true,
             lb_slave_late: 0,
             lb_skp: 0,
+            bh_assoc: false,
             lb_rec_delay: 0,
             skp_interval: 354,
             gen2: false,
@@ -502,6 +509,10 @@ pub enum Fault {
     LoopMute,
     /// Loopback slave: an invalid SKP ordered set (Gen 1: a single extra SKP symbol, Gen 2: 20 extra SKP symbols, 40 in all) (rule `U3-B7`).
     LoopSkp,
+    /// Gen 2: the port ignores a block header error that 7.3.12 / 7.3.13 send to Recovery (rule `U3-W6`).
+    BhIgnore,
+    /// Gen 2: the port goes to Recovery on a block header error that the PHY corrects (rule `U3-W6`).
+    BhOverreact,
     /// A port that requested a low power state and ignores its PM_LC_TIMER (it keeps waiting for the LAU / LXU instead of going to Recovery, 7.2.4.2.3; rule `U3-P1`).
     NoPmTimeout,
     /// Dual-lane operation: lane 1 never carries a symbol (a failed lane: Polling.Active cannot complete, the port falls back, Table 7-15).
@@ -565,6 +576,9 @@ pub struct Stats {
     pub fallbacks: u32,
     /// Loopback exit handshakes completed (7.5.11.4).
     pub lb_exits: u32,
+    /// Block header errors a PHY corrected (single-bit, or one invalid header next to a valid one with BH0 / BH1 association) and those that took the port to Recovery (7.3.12, 7.3.13).
+    pub bh_soft: u32,
+    pub bh_recoveries: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -1275,10 +1289,37 @@ impl Mac {
         }
     }
 
+    /// A block header error on the line (7.3.12 Gen 2x1, 7.3.13 Gen 2x2; `mask` as in `Item::Sym2Bh`). A single-bit error is corrected by the PHY and counted (Soft Error Count); at Gen 2x1 a
+    /// two-bit error, at Gen 2x2 both headers invalid, or one invalid header without BH0 / BH1 association (`Timing::bh_assoc`), takes a port in U0 to Recovery.
+    fn bh_rx(&mut self, mask: u8) {
+        let (e0, e1) = (mask & 3, (mask >> 2) & 3);
+        let x2 = self.rx.x2;
+        let recover = if x2 { e0 == 2 && e1 == 2 || (e0 == 2 || e1 == 2) && !self.cfg.bh_assoc } else { e0 == 2 };
+        let corrected = !recover && (e0 != 0 || (x2 && e1 != 0));
+        if corrected {
+            self.stats.bh_soft += 1;
+        }
+        let go = match self.fault {
+            Fault::BhIgnore => false,
+            Fault::BhOverreact => recover || corrected,
+            _ => recover,
+        };
+        if go && self.st == L::U0 && self.want_recovery.is_none() {
+            self.stats.bh_recoveries += 1;
+            self.want_recovery = Some("block header error");
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------------------------------------
     /// One tick: consume the item received this tick, produce the item to transmit.
     pub fn tick(&mut self, rx: Item, far_term: bool) -> Item {
         self.now += 1;
+        let rx = if let Item::Sym2Bh(a, b, m) = rx {
+            self.bh_rx(m);
+            if self.rx.x2 { Item::Sym2(a, b) } else { Item::Sym(a) }
+        } else {
+            rx
+        };
         if self.rx_hold && self.hold_until != 0 && self.now >= self.hold_until {
             self.rx_hold = false;
             self.hold_until = 0;
@@ -1317,6 +1358,7 @@ impl Mac {
                 self.lfps_rx_note(false);
                 self.rx.push_lane(l as usize, s, self.now);
             }
+            Item::Sym2Bh(..) => unreachable!("converted at the top of tick"),
             Item::Lfps | Item::Lfps2 => {
                 self.lfps_rx_note(true);
                 self.rx.reset();

@@ -1422,26 +1422,61 @@ module dp_src #(
 
   // row `rw` of an SDP on lane `ln` (SS, the header bytes 4 / LANES rows, their parity, groups of four data rows and a parity row with lane l carrying the bytes 4 LANES g + 4 l .. + 3, SE);
   // crates/dp/src/rx.rs decode_sdp. Faults 28 / 29 break a header / payload parity byte (DP-S1 / DP-S2)
-  function [8:0] sdp_sym(input integer kind, input integer ln, input integer rw);
+  function [8:0] sdp_raw(input integer kind, input integer ln, input integer rw);
     integer nh, ngrp, base, g, r;
     reg [31:0] w;
     begin
       nh = 4 / LANES;
       ngrp = 8 / LANES;
       base = 1 + 2 * nh;
-      sdp_sym = 9'd0;
-      if (rw == 0) sdp_sym = {1'b1, K_SS};
-      else if (rw <= nh) sdp_sym = {1'b0, sdp_hb(kind, LANES * (rw - 1) + ln)};
-      else if (rw <= 2 * nh) sdp_sym = {1'b0, pbyte({24'd0, sdp_hb(kind, LANES * (rw - 1 - nh) + ln)}, 1) ^ ((fault == 8'd28 && ln == 0 && rw == nh + 1) ? 8'h01 : 8'h00)};
+      sdp_raw = 9'd0;
+      if (rw == 0) sdp_raw = {1'b1, K_SS};
+      else if (rw <= nh) sdp_raw = {1'b0, sdp_hb(kind, LANES * (rw - 1) + ln)};
+      else if (rw <= 2 * nh) sdp_raw = {1'b0, pbyte({24'd0, sdp_hb(kind, LANES * (rw - 1 - nh) + ln)}, 1) ^ ((fault == 8'd28 && ln == 0 && rw == nh + 1) ? 8'h01 : 8'h00)};
       else if (rw < base + 5 * ngrp) begin
         g = (rw - base) / 5;
         r = (rw - base) % 5;
-        if (r < 4) sdp_sym = {1'b0, sdp_pb(kind, 4 * LANES * g + 4 * ln + r)};
+        if (r < 4) sdp_raw = {1'b0, sdp_pb(kind, 4 * LANES * g + 4 * ln + r)};
         else begin
           w = {sdp_pb(kind, 4 * LANES * g + 4 * ln + 3), sdp_pb(kind, 4 * LANES * g + 4 * ln + 2), sdp_pb(kind, 4 * LANES * g + 4 * ln + 1), sdp_pb(kind, 4 * LANES * g + 4 * ln)};
-          sdp_sym = {1'b0, pbyte(w, 4) ^ ((fault == 8'd29 && g == 0 && ln == ((LANES > 1) ? 1 : 0)) ? 8'h10 : 8'h00)};
+          sdp_raw = {1'b0, pbyte(w, 4) ^ ((fault == 8'd29 && g == 0 && ln == ((LANES > 1) ? 1 : 0)) ? 8'h10 : 8'h00)};
         end
-      end else if (rw == base + 5 * ngrp) sdp_sym = {1'b1, K_SE};
+      end else if (rw == base + 5 * ngrp) sdp_raw = {1'b1, K_SE};
+    end
+  endfunction
+
+  // the SDP row as sent: the nibble interleave of DP2 Figures 2-48 .. 2-51 on the code-word rows (crates/dp/src/sdp.rs interleave). 4 / 2 lanes: the high nibbles of lanes 0 / 1 and 2 / 3 are
+  // exchanged; 1 lane: two consecutive code-words a, b of n symbols leave as n symbols {b low, a low} then n symbols {a high, b high} (header n = 2: HB0 HB1 with their parities; payload n = 5)
+  function [8:0] sdp_sym(input integer kind, input integer ln, input integer rw);
+    integer u, q, m, k, ra, rb;
+    reg [8:0] a, b;
+    begin
+      sdp_sym = sdp_raw(kind, ln, rw);
+      if (LANES > 1) begin
+        if (!sdp_sym[8] && rw != 0) begin
+          a = sdp_raw(kind, ln & 2, rw);
+          b = sdp_raw(kind, ln | 1, rw);
+          if (ln % 2 == 0) sdp_sym = {1'b0, b[7:4], a[3:0]};
+          else sdp_sym = {1'b0, a[7:4], b[3:0]};
+        end
+      end else if (rw >= 1 && rw <= 8) begin
+        q = (rw - 1) / 4;
+        m = (rw - 1) % 4;
+        ra = (m % 2 == 0) ? 1 + 2 * q : 5 + 2 * q;
+        a = sdp_raw(kind, 0, ra);
+        b = sdp_raw(kind, 0, ra + 1);
+        if (m < 2) sdp_sym = {1'b0, b[3:0], a[3:0]};
+        else sdp_sym = {1'b0, a[7:4], b[7:4]};
+      end else if (rw >= 9 && rw < 49) begin
+        u = rw - 9;
+        q = u / 10;
+        m = u % 10;
+        k = m % 5;
+        a = sdp_raw(kind, 0, 9 + 10 * q + k);
+        b = sdp_raw(kind, 0, 9 + 10 * q + 5 + k);
+        if (m < 5) sdp_sym = {1'b0, b[3:0], a[3:0]};
+        else sdp_sym = {1'b0, a[7:4], b[7:4]};
+      end
     end
   endfunction
 

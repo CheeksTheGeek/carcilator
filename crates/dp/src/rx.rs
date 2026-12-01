@@ -706,14 +706,17 @@ impl LinkRx {
 
 /// Decode a secondary data packet of `n` lanes from its symbol rows: the SS row, the header bytes (`4 / n` rows, byte `n j + l` on lane `l` of row `j`), the header parity bytes
 /// (the same layout), groups of four data rows and one parity row (lane `l` carries payload bytes `4 n g + 4 l .. +3` of group `g` and the parity byte of those four), the SE
-/// row (DP2 Figure 2-42 for four lanes; the 2 and 1 lane rows are the same layout with fewer lanes, defined here: the nibble interleave of Figures 2-48 .. 2-51 is not modelled).
+/// row (DP2 Figure 2-42 for four lanes; the 2 and 1 lane rows are the same layout with fewer lanes, defined here), after the nibble de-interleave of Figures 2-48 .. 2-51.
 /// `None` if the rows do not have that shape.
 pub fn decode_sdp(n: usize, rows: &[[Sym; 4]]) -> Option<crate::sdp::Sdp> {
     let nh = 4 / n.max(1);
     if n == 0 || n > 4 || rows.len() < 2 + 2 * nh + 5 || !(rows.len() - 2 - 2 * nh).is_multiple_of(5) {
         return None;
     }
-    let body = &rows[1..rows.len() - 1];
+    // undo the nibble interleave of Figures 2-48 .. 2-51 first
+    let mut plain = rows[1..rows.len() - 1].to_vec();
+    crate::sdp::interleave(n, &mut plain, true);
+    let body = &plain[..];
     let (mut hdr, mut hp) = ([0u8; 4], [0u8; 4]);
     for j in 0..nh {
         for l in 0..n {

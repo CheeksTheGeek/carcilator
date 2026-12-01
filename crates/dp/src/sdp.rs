@@ -70,10 +70,68 @@ pub fn infoframe(ty: u8, _ver: u8, body: &[u8]) -> Sdp {
     Sdp::new([0x00, 0x80 + (ty & 0x7f), 0x1b, 0x12 << 2], &p)
 }
 
-/// The symbol rows of an SDP on `lanes` lanes (1, 2 or 4): the SS row, the header bytes (`4 / lanes` rows, byte `lanes j + l` on lane `l` of row `j`), the header parity bytes in the
-/// same layout, groups of four data rows (lane `l` carries payload bytes `4 lanes g + 4 l ..`) with a parity row, the SE row. The nibble interleave of DP2 Figures 2-48 .. 2-51
-/// (lane 0 with lane 1, lane 2 with lane 3) is not modelled: its figures are not extractable (defined here, `decode_sdp` is the inverse).
+/// The nibble interleave of DP2 2.2.6.3 (Figures 2-48 .. 2-51) applied to the code-word rows between SS and SE (`body`, the layout of `plain_rows`). 4 and 2 lanes (Figures 2-48, 2-50):
+/// lane 0 is interleaved with lane 1 and lane 2 with lane 3: of every symbol pair the two high nibbles are exchanged (lane 0 sends `{lane 1 high, lane 0 low}`, lane 1 `{lane 0 high,
+/// lane 1 low}`, the figures' High_nibble / Low_nibble rows); it is its own inverse. One lane (Figures 2-49, 2-51): two consecutive code-words a and b of `n` symbols (the
+/// header: `(HB0, HB1)` and `(HB2, HB3)` with their parity bytes, n = 2; the payload: two groups of four data bytes and their parity byte, n = 5) leave as `n` symbols `{b low,
+/// a low}` followed by `n` symbols `{a high, b high}`. The 1-lane figures give the nibble sequence without saying which nibble of a link symbol comes first: the first one is the low
+/// nibble (as the 4 / 2 lane figure labels it), defined here. `inverse` selects `deinterleave`.
+pub fn interleave(lanes: usize, body: &mut [[crate::sym::Sym; 4]], inverse: bool) {
+    use crate::sym::Sym;
+    if lanes >= 2 {
+        for r in body.iter_mut() {
+            for p in 0..lanes / 2 {
+                let (a, b) = (r[2 * p].d, r[2 * p + 1].d);
+                r[2 * p] = Sym::d((b & 0xF0) | (a & 0x0F));
+                r[2 * p + 1] = Sym::d((a & 0xF0) | (b & 0x0F));
+            }
+        }
+        return;
+    }
+    let src: Vec<u8> = body.iter().map(|r| r[0].d).collect();
+    let mut out = src.clone();
+    // (symbol positions of code-word a, of code-word b, first wire position)
+    let mut units: Vec<(Vec<usize>, Vec<usize>, usize)> = vec![];
+    if src.len() >= 8 {
+        for q in 0..2 {
+            units.push((vec![2 * q, 4 + 2 * q], vec![2 * q + 1, 5 + 2 * q], 4 * q));
+        }
+    }
+    let mut at = 8;
+    while at + 10 <= src.len() {
+        units.push(((at..at + 5).collect(), (at + 5..at + 10).collect(), at));
+        at += 10;
+    }
+    for (a, b, o) in units {
+        let n = a.len();
+        for k in 0..n {
+            if inverse {
+                let (w0, w1) = (src[o + k], src[o + n + k]);
+                out[a[k]] = (w1 & 0xF0) | (w0 & 0x0F);
+                out[b[k]] = ((w0 & 0xF0) >> 4) | ((w1 & 0x0F) << 4);
+            } else {
+                let (x, y) = (src[a[k]], src[b[k]]);
+                out[o + k] = ((y & 0x0F) << 4) | (x & 0x0F);
+                out[o + n + k] = (x & 0xF0) | (y >> 4);
+            }
+        }
+    }
+    for (r, v) in body.iter_mut().zip(out) {
+        r[0] = Sym::d(v);
+    }
+}
+
+/// The symbol rows of an SDP on `lanes` lanes (1, 2 or 4) as sent: `plain_rows` with the nibble interleave (`interleave`) applied.
 pub fn rows(lanes: usize, s: &Sdp) -> Vec<[crate::sym::Sym; 4]> {
+    let mut r = plain_rows(lanes, s);
+    let n = r.len();
+    interleave(lanes, &mut r[1..n - 1], false);
+    r
+}
+
+/// The code-word rows before the nibble interleave: the SS row, the header bytes (`4 / lanes` rows, byte `lanes j + l` on lane `l` of row `j`), the header parity bytes in the
+/// same layout, groups of four data rows (lane `l` carries payload bytes `4 lanes g + 4 l ..`) with a parity row, the SE row.
+pub fn plain_rows(lanes: usize, s: &Sdp) -> Vec<[crate::sym::Sym; 4]> {
     use crate::sym::{SE, SS, Sym};
     let mut rows = vec![[Sym::k(SS); 4]];
     let nh = 4 / lanes;

@@ -3,6 +3,7 @@
 //! `docs/ref/usbhc/README.md`, rule catalogue `docs/ref/usbhc/rules.md`). Pure Rust, simulator independent.
 
 pub mod legacy;
+pub mod ehci;
 pub mod mem;
 pub mod ohci;
 pub mod uhci;

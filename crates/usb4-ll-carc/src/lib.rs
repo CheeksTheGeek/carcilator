@@ -61,6 +61,8 @@ pub struct Usb4LlHost {
     started: bool,
     t_cl0: Option<u64>,
     scen_clx: bool,
+    rec_us: u64,
+    rec_started: bool,
     last_out: Pins,
     rx_idle_ok: bool,
     done: bool,
@@ -74,6 +76,7 @@ pub struct Usb4LlHost {
     start_at: u64,
     started_port: bool,
     t_first_viol: Option<u64>,
+    t_scen: Option<u64>,
     trace: bool,
     settle_ps: u64,
 }
@@ -127,13 +130,14 @@ impl Usb4LlHost {
         let ids = self.chk.rule_ids();
         let g = self.port.gn;
         let ctr = format!(
-            "gen={:?} lanes={} cl0={} rx_bytes={} clx_in={} clx_out={}",
+            "gen={:?} lanes={} cl0={} rx_bytes={} clx_in={} clx_out={} rec={}",
             g,
             self.port.n_lanes(),
             self.t_cl0.is_some() as u8,
             self.port.tl_rx.len(),
-            self.port.clx.entered,
-            self.port.clx.exited
+            if g == usb4_ll::line::Gen::G4 { self.port.c4_entries } else { self.port.clx.entered },
+            if g == usb4_ll::line::Gen::G4 { self.port.c4_exits } else { self.port.clx.exited },
+            self.port.recoveries
         );
         if self.trace {
             for (t, m) in self.port.log.clone() {
@@ -175,7 +179,9 @@ impl Foreign for Usb4LlHost {
         cfg.clx_delay = (clx != 0).then_some(clx * US);
         let ex = pi("CLX_EXIT_US", 0) as u64;
         cfg.clx_exit_delay = (ex != 0).then_some(ex * US);
-        cfg.fault = pi("FAULT", 0) as u32;
+        // +U4L_FAULT=n is the fault of Port A, +U4L_FAULTB=n that of the PEER instance (Port B); the parameter FAULT is the default
+        let fk = if pi("PEER", 0) != 0 { "U4L_FAULTB=" } else { "U4L_FAULT=" };
+        cfg.fault = init.plusarg(fk).and_then(|v| v.parse::<u32>().ok()).unwrap_or(pi("FAULT", 0) as u32);
         let chk_cfg = CheckCfg { tscale: cfg.tscale, a_is_dfp: cfg.dfp, cable_gen3: cfg.cable_gen3, cable_gen4: cfg.cable_gen4, cable_asym: false, tol: 2 * 1094, ..CheckCfg::default() };
         let lp = |l: usize| LanePorts {
             ik: idx_in(init, &format!("b_k{l}")),
@@ -219,6 +225,8 @@ impl Foreign for Usb4LlHost {
             started: false,
             t_cl0: None,
             scen_clx: clx != 0,
+            rec_us: pi("REC_US", 0) as u64,
+            rec_started: false,
             last_out: Pins::IDLE,
             rx_idle_ok: true,
             done: false,
@@ -230,6 +238,7 @@ impl Foreign for Usb4LlHost {
             start_at,
             started_port: false,
             t_first_viol: None,
+            t_scen: None,
             trace: init.test_plusarg("U4L_TRACE"),
             settle_ps: init.plusarg("U4L_SETTLE_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(500) * US,
         }
@@ -282,8 +291,27 @@ impl Foreign for Usb4LlHost {
         if !all_cl0 && !matches!(self.port.clx.st, usb4_ll::port::ClxSt::None) {
             // in a CLx flow the clock of the run is the line time of the generation in force
         }
-        let scen_done = if self.scen_clx { self.port.clx.exited >= 1 && all_cl0 } else { all_cl0 };
-        let settled = scen_done && self.t_cl0.map_or(false, |t0| t.saturating_sub(self.port.lane[0].t_enter) >= self.run_ps && t >= t0);
+        let g4 = self.port.gn == usb4_ll::line::Gen::G4;
+        if self.rec_us != 0 && !self.rec_started && all_cl0 && self.t_cl0.map_or(false, |t0| t >= t0 + self.rec_us * US) {
+            self.rec_started = true;
+            self.port.cfg.ll.initiate_gen4_recovery = true;
+        }
+        let scen_done = if self.scen_clx {
+            (if g4 { self.port.c4_exits >= 1 } else { self.port.clx.exited >= 1 }) && all_cl0
+        } else if self.rec_us != 0 {
+            self.port.recoveries >= 1 && all_cl0
+        } else {
+            all_cl0
+        };
+        if scen_done && self.t_scen.is_none() {
+            self.t_scen = Some(t);
+        }
+        // a CLx scenario ends 100 us after the first completed exit (the Port enters the low power state again and again, so CL0 never lasts run_us)
+        let settled = if self.scen_clx || self.rec_us != 0 {
+            self.t_scen.map_or(false, |ts| t >= ts + 100 * US)
+        } else {
+            scen_done && self.t_cl0.map_or(false, |t0| t.saturating_sub(self.port.lane[0].t_enter) >= self.run_ps && t >= t0)
+        };
         let out = a;
         let tick = self.cur_tick;
         self.drive(io, &out, tick);

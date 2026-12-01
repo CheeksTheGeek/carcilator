@@ -25,6 +25,7 @@ module tb;
   parameter integer FAULT = 0;
   parameter integer FAULTB = 0;
   parameter integer RUN_US = 30;
+  parameter integer REC_US = 0;
   parameter integer CLXB_US = 0;
   parameter integer CLXB_EXIT_US = 0;
   parameter longint WATCH_PS = 200000000000;
@@ -48,7 +49,7 @@ module tb;
   wire a_sb, b_sb, a_ssc, b_ssc;
 
   usb4_ll_host #(.DFP(1), .LANES(LANES), .GEN3(GEN3), .GEN4(GEN4), .CABLE_GEN4(CABLE_GEN4), .RSFEC(RSFEC), .TSCALE(TSCALE), .BOND(BOND), .CL0S(CL0S), .CL1(CL1), .CL2(CL2),
-                 .CLX_US(CLX_US), .CLX_EXIT_US(CLX_EXIT_US), .FAULT(FAULT), .RUN_US(RUN_US), .PEER(0)) host (
+                 .CLX_US(CLX_US), .CLX_EXIT_US(CLX_EXIT_US), .FAULT(FAULT), .RUN_US(RUN_US), .REC_US(REC_US), .PEER(0)) host (
     .lclk(lclk), .rst_n(rst_n),
     .b_k0(b_k0), .b_s0(b_s0), .b_d0(b_d0), .b_f0(b_f0), .b_k1(b_k1), .b_s1(b_s1), .b_d1(b_d1), .b_f1(b_f1), .b_k2(b_k2), .b_s2(b_s2), .b_d2(b_d2), .b_f2(b_f2),
     .b_sb(b_sb), .b_ssc(b_ssc),
@@ -64,7 +65,7 @@ module tb;
       assign b_k2 = 3'd0; assign b_s2 = 4'd0; assign b_d2 = 128'd0; assign b_f2 = 1'b0;
     end else begin : g_rust
       usb4_ll_host #(.DFP(0), .LANES(LANES), .GEN3(GEN3), .GEN4(GEN4), .CABLE_GEN4(CABLE_GEN4), .RSFEC(RSFEC), .TSCALE(TSCALE), .BOND(0), .CL0S(CL0S), .CL1(CL1), .CL2(CL2),
-                     .CLX_US(CLXB_US), .CLX_EXIT_US(CLXB_EXIT_US), .FAULT(FAULTB), .RUN_US(RUN_US), .PEER(1)) peer (
+                     .CLX_US(CLXB_US), .CLX_EXIT_US(CLXB_EXIT_US), .FAULT(FAULTB), .RUN_US(RUN_US), .REC_US(0), .PEER(1)) peer (
         .lclk(lclk), .rst_n(rst_n),
         .b_k0(a_k0), .b_s0(a_s0), .b_d0(a_d0), .b_f0(a_f0), .b_k1(a_k1), .b_s1(a_s1), .b_d1(a_d1), .b_f1(a_f1), .b_k2(a_k2), .b_s2(a_s2), .b_d2(a_d2), .b_f2(a_f2),
         .b_sb(a_sb), .b_ssc(a_ssc),

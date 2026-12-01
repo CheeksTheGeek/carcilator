@@ -33,6 +33,8 @@ CONFIGS=(
   "cl2|-G PARTNER=1 -G RSFEC=0 -G LANES=1 -G CL1=1 -G CL2=1 -G CLX_US=20 -G CLX_EXIT_US=30"
   "cl0s|-G PARTNER=1 -G RSFEC=0 -G LANES=1 -G CL0S=1 -G CLX_US=20 -G CLX_EXIT_US=30"
   "clx2|-G PARTNER=1 -G RSFEC=1 -G LANES=2 -G BOND=1 -G CL1=1 -G CLX_US=20 -G CLX_EXIT_US=30"
+  "g4clx|-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G CL1=1 -G CL2=1 -G CLX_US=20 -G CLX_EXIT_US=30 -G CLXB_US=20 -G WATCH_PS=60000000000"
+  "g4rec|-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G REC_US=30 -G TSCALE=5 -G WATCH_PS=60000000000"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -61,6 +63,13 @@ RUNS=(
   "cl2|PASS||$NEED,clx_in>=1,clx_out>=1"
   "cl0s|PASS||$NEED,clx_in>=1,clx_out>=1"
   "clx2|PASS||$NEED,clx_in>=1,clx_out>=1"
+  "g4clx|PASS||$NEED,clx_in>=1,clx_out>=1"
+  "g4clx|FAIL:U4L-H1|+U4L_FAULT=38"
+  "g4clx|FAIL:U4L-H2|+U4L_FAULT=39"
+  "g4rec|PASS||$NEED,rec>=1"
+  "g4rec|FAIL:U4L-R1|+U4L_FAULTB=34"
+  "g4rec|FAIL:U4L-R1|+U4L_FAULTB=35"
+  "g4rec|FAIL:U4L-R2|+U4L_FAULT=36 +U4L_FAULTB=37"
 )
 
 want=()

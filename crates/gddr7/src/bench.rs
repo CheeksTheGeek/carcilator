@@ -299,7 +299,40 @@ impl Bench {
         self.cyc - 1
     }
 
-    /// The mode register programming of a normal start after the CSP: latencies, rate, the extra writes, MR0 (PAM3 on) last.
+    /// The Sleep of the WCK frequency change sequence (§6.17, §3.1 steps 7 and 14): SLE, RNOP2 / CNOP2 for tCPDED, the sleep time, WCK stopped and restarted at `new_twck` (ps),
+    /// the CA0 low pulse of tSLX, RNOP2 / CNOP2 for tCSP_PRE (+ tSLXFC when the MR12 frequency code changed) and the CSP; leaves the bench in normal operation (SLX2CAT = 1 is
+    /// needed: MR0 OP5 = 1B, no CA training). `cyc` is the CK4 cycle after the CSP.
+    pub fn sleep_retune(&mut self, new_twck: u64) {
+        let tm = self.dev.timings().clone();
+        let c = self.cyc + 3;
+        self.row(c, RowCmd::Sle);
+        self.nop_frames(24);
+        let enter = self.dev.sleep_entered_at();
+        self.advance((enter + tm.tsleep as u64 * tm.tck4_ps).saturating_sub(self.t) + 1000);
+        self.twck = new_twck;
+        self.pins.ca[0] = Level::M1;
+        self.eval();
+        self.advance(tm.tslx as u64 * tm.tck4_ps);
+        self.pins.ca[0] = Level::P1;
+        self.eval();
+        // WCK runs again (the new rate) with RNOP2 / CNOP2 for tCSP_PRE + tSLXFC, then the CSP on a multiple of 4 cycles
+        let wait = tm.tcsp_pre as u64 * tm.tck4_ps + tm.tslxfc_ps as u64 + 8 * tm.tck4_ps;
+        for _ in 0..(wait / new_twck + 1) {
+            self.cycle([Level::P1; 5]);
+        }
+        while self.n % 4 != 0 {
+            self.cycle([Level::P1; 5]);
+        }
+        let csp = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
+        for c in 0..4 {
+            self.cycle(csp[c].map(Level::from_bit));
+        }
+        self.cyc = self.n / 4;
+    }
+
+    /// The mode register programming of a normal start after the CSP: latencies, rate, the extra writes, MR0 (PAM3 on) last. The device starts at the initialisation WCK
+    /// rate (1 GHz); the operating rate is reached the way §3.1 step 14 and §6.17 prescribe: the MR12 code is written, the channel sleeps, WCK is restarted at the
+    /// operating rate and the exit is followed by a CSP.
     pub fn program(&mut self, lats: &Lats, extra: &[(u8, u16)]) {
         let tpost = self.dev.timings().tcsp_post;
         self.nop_frames(tpost + 2);
@@ -312,19 +345,27 @@ impl Bench {
             (12, (cfg.mr12_code() as u16) << 4),
         ];
         mrs.extend(extra.iter().copied().filter(|e| e.0 != 0));
+        mrs.push((0, 1 << 5));
         let mr0 = extra.iter().find(|e| e.0 == 0).map(|e| e.1).unwrap_or(0) | 1 << 8;
-        mrs.push((0, mr0));
-        for (mr, op) in mrs {
+        self.write_mrs(&mrs);
+        let t15 = 2 * self.dev.timings().tmod + 2;
+        self.nop_frames(t15);
+        self.sleep_retune(cfg.twck_ps as u64);
+        let tpost = self.dev.timings().tcsp_post;
+        self.nop_frames(tpost + 2);
+        self.write_mrs(&[(0, mr0)]);
+        self.nop_frames(4);
+    }
+
+    fn write_mrs(&mut self, mrs: &[(u8, u16)]) {
+        for &(mr, op) in mrs {
             let c = self.cyc + 1;
             self.row(c + 1, RowCmd::Mrs { mr, op });
-            if mr == 15 && op & 1 != 0 {
-                self.par_en = true;
+            if mr == 15 {
+                self.par_en = op & 1 != 0;
             }
             let t = self.dev.timings().tmod;
             self.nop_frames(t + 2);
         }
-        // operate at the configured rate from here on
-        self.twck = cfg.twck_ps as u64;
-        self.nop_frames(4);
     }
 }

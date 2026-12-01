@@ -290,8 +290,8 @@ module tb;
     mrs_at(cyc_no + 1, 15, 1 | (3 << 8));
     fr_row_kind = 0; fr_col_kind = 0; fr_par = 1; #1; nopf = fr_out[19:0];
     repeat (2 * T_MOD + 2) frame(nopf);       // a CAPAR update takes tMOD15 = 2 x tMOD (Table 150)
-    // MR0: PAM3 (OP8, not in the NRZ build), RDCRC (OP3), WRCRC (OP4)
-    mrs_at(cyc_no + 1, 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4));
+    // MR0: PAM3 (OP8, not in the NRZ build), RDCRC (OP3), WRCRC (OP4); SLX2CAT = 1 (OP5): the sleep exit below goes straight to the CSP
+    mrs_at(cyc_no + 1, 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4) | (1 << 5));
     repeat (T_MOD + 2) frame(nopf);
     if ($test$plusargs("HPPR") && !hppr_done) begin
       // hPPR needs WCK within 200 - 2000 MHz: run it now (at the initialisation rate), then RESET_n and a new power-up (the e-fuse stays used)
@@ -300,7 +300,22 @@ module tb;
       power_up();
       return;
     end
+    // the operating WCK rate (3.1 step 14, 6.17): the MR12 code is programmed, the channel sleeps (SLE), WCK is stopped and restarted at the operating rate, the CA0 low pulse
+    // exits the sleep, RNOP2 / CNOP2 run for tCSP_PRE + tSLXFC (the MR12 frequency code changed), then the CSP
+    row_at(cyc_no + 2, 11, 0, 0);
+    repeat (24) frame(nopf);
+    #(T_SLEEP * 4 * tw + 4 * tw);
     tw = P_TWCK_PS;
+    ca[0] = 0;
+    #(T_SLX * 4 * tw + 4 * tw);
+    ca[0] = 1;
+    repeat (T_CSP_PRE * 4 + T_TSLXFC_PS / tw + 8) wcyc(5'b11111);
+    while (n % 4 != 0) wcyc(5'b11111);
+    wcyc(5'b10101); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b11111);
+    cyc_no = n / 4;
+    repeat (T_CSP_POST + 2) frame(nopf);
+    mrs_at(cyc_no + 1, 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4));
+    repeat (T_MOD + 2) frame(nopf);
     repeat (4) frame(nopf);
     say("initialised");
   endtask

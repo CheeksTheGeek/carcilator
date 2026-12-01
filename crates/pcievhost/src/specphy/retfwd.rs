@@ -12,7 +12,7 @@
 //! Not modelled: Control SKP Ordered Set parity (First / Second Retimer Data Parity, needs the per-lane received parity of the Data Blocks), DC Balance
 //! (the lane codec's), the Selectable De-emphasis value beyond an overwrite, 8b/10b decode error replacement (4.3.6.9), Enter Compliance rules.
 
-use super::train::{speeds_bits, Coef, RateIx, CTL_LOOPBACK, CTL_RETIMER_PRESENT, CTL_TWO_RETIMERS};
+use super::train::{adv_max, speeds_bits, Coef, RateIx, CTL_LOOPBACK, CTL_RETIMER_PRESENT, CTL_TWO_RETIMERS};
 use super::tsx::{TsKind, TsMsg};
 
 /// The direction a training set is forwarded in.
@@ -67,8 +67,8 @@ pub fn forward_ts(rx: &TsMsg, c: &FwdCfg, dir: Dir, rate: RateIx) -> TsMsg {
     let mut t = *rx;
     let d = dir.ix();
     // the Data Rate Identifier: the Supported Link Speeds are what was received and the Retimer supports; Flit Mode only if the Retimer supports it
-    let supported = speeds_bits(c.max_rate) << 1;
-    t.rate_id = (rx.rate_id & !0x3E) | (rx.rate_id & 0x3E & supported);
+    // (by rate, not bit by bit: the Supported Link Speeds code of 64.0 GT/s, 10111b, does not contain the 16.0 GT/s bit that the code of a 16.0 GT/s Port has)
+    t.rate_id = (rx.rate_id & !0x3E) | (speeds_bits(adv_max(rx.rate_id).min(c.max_rate)) << 1);
     if !c.flit {
         t.rate_id &= !RID_FLIT;
     }
@@ -240,8 +240,7 @@ pub fn check_ts(rx: &TsMsg, tx: &TsMsg, c: &FwdCfg, dir: Dir, rate: RateIx) -> F
         f.push(("PHY-RTF-01", format!("a field outside the permitted list changed: {rx:?} -> {tx:?}")));
     }
     // 04: Data Rate Identifier
-    let supported = speeds_bits(c.max_rate) << 1;
-    if tx.rate_id & 0x3E & !(rx.rate_id & 0x3E & supported) != 0 || (!c.flit && tx.rate_id & RID_FLIT != 0) {
+    if adv_max(tx.rate_id) > adv_max(rx.rate_id).min(c.max_rate) || (!c.flit && tx.rate_id & RID_FLIT != 0) {
         f.push(("PHY-RTF-04", format!("Data Rate Identifier {:#04x} -> {:#04x}", rx.rate_id, tx.rate_id)));
     }
     if rate == 0 && rx.kind == TsKind::Ts2 {

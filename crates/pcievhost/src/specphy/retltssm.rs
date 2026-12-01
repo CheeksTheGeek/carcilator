@@ -23,7 +23,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::retfwd::{forward_ts, Dir, FwdCfg};
-use super::train::{coding, max_of_bits, slot_ps, Coding, Ltssm, RateIx, RxOs, St, TxOs, MS, RATE_SPEED_CHANGE};
+use super::train::{adv_max, coding, slot_ps, Coding, Ltssm, RateIx, RxOs, St, TxOs, MS, RATE_SPEED_CHANGE};
 use super::tsx::TsKind;
 
 /// The Pseudo Port facing the Downstream Port (side 0) and the one facing the Upstream Port (side 1).
@@ -145,6 +145,9 @@ pub struct RtShared {
     pub log: Vec<(u64, Ev)>,
     now: u64,
     rx: [Vec<Option<RxOs>>; 2],
+    /// What each Pseudo Port received, per slot, until the other Pseudo Port forwards it (the slots of the two Pseudo Ports are not in lockstep: an SKP OS lengthens the
+    /// transmit side of one of them by a slot; a slot of one Pseudo Port may find nothing new, and must not forward the same Ordered Sets twice, nor drop any).
+    fq: [VecDeque<Vec<Option<RxOs>>>; 2],
     ec10: u32,
     ec10_real: u32,
     /// Training-set bookkeeping of Forwarding mode.
@@ -198,11 +201,18 @@ pub struct RtShared {
     ft_tx: [VecDeque<TxOs>; 2],
     fwd_q: [VecDeque<Vec<TxOs>>; 2],
     last_tx: [Vec<TxOs>; 2],
+    /// The last training sets each Pseudo Port sent (an EIEOS in the stream is followed by them again when the other Pseudo Port has nothing new).
+    last_ts: [Vec<TxOs>; 2],
     pub ft_count: u32,
     /// The Retimer has been in Execution mode Equalization this often (`EnterEq`), and has returned to Forwarding.
     pub eq_count: u32,
     pub eq_returned: u32,
     pub eq_log: Vec<String>,
+    /// What each Pseudo Port transmitted, run-length coded by kind of lane 0 (`E` EIEOS, one entry each, `1` TS1 / TS0, `2` TS2, `S` SDS, `K` Control SKP OS, `I` idle data,
+    /// `Q` electrical idle, `X` EIOS, `?` other): (Retimer slot of the first, kind, count). The mode switch rules of 4.3.5 (`PHY-RTX-16`) are read off it.
+    pub tape: [Vec<(u64, char, u32)>; 2],
+    /// The Retimer's mode changes: (slot, Forwarding to Execution mode Link Equalization `true` / back `false`).
+    pub switches: Vec<(u64, bool)>,
     /// A trace of what each Pseudo Port forwarded (debugging): (Retimer slot, side, rate, kind of lane 0 / rx kind of the source).
     pub trace: Vec<(u64, usize, RateIx, String)>,
 }
@@ -220,6 +230,7 @@ impl RtShared {
             log: vec![],
             now: 0,
             rx: [vec![None; n], vec![None; n]],
+            fq: [VecDeque::new(), VecDeque::new()],
             ec10: 0,
             ec10_real: 0,
             rate_id: [0; 2],
@@ -267,10 +278,13 @@ impl RtShared {
             ft_tx: [VecDeque::new(), VecDeque::new()],
             fwd_q: [VecDeque::new(), VecDeque::new()],
             last_tx: [vec![], vec![]],
+            last_ts: [vec![], vec![]],
             ft_count: 0,
             eq_count: 0,
             eq_returned: 0,
             eq_log: vec![],
+            tape: [vec![], vec![]],
+            switches: vec![],
             trace: vec![],
         }))
     }
@@ -295,13 +309,46 @@ impl RtShared {
             self.now += 1;
         }
         self.rx[side] = rx.to_vec();
+        self.fq[side].push_back(rx.to_vec());
+        if self.fq[side].len() > 16 {
+            self.fq[side].pop_front();
+        }
         self.observe(side, rx);
-        match self.mode {
+        let was = self.mode;
+        let tx = match self.mode {
             RtMode::Forwarding => self.forward(side, core),
             RtMode::Equalization => self.equalize(side, rx, core),
             RtMode::ForceTimeout => self.force_timeout(side, core),
             RtMode::FollowerLoopback => self.follower_loopback(side, rx, core),
             RtMode::CompLoadBoard => self.comp_load_board(side, core),
+        };
+        if was != self.mode {
+            self.fq = [VecDeque::new(), VecDeque::new()];
+        }
+        if (was == RtMode::Equalization) != (self.mode == RtMode::Equalization) {
+            let (now, to_exec) = (self.now, self.mode == RtMode::Equalization);
+            self.switches.push((now, to_exec));
+        }
+        self.tape_note(side, &tx);
+        tx
+    }
+
+    fn tape_note(&mut self, side: usize, tx: &[TxOs]) {
+        let c = match tx.first() {
+            Some(TxOs::Eieos) => 'E',
+            Some(TxOs::Ts(t)) if t.kind == TsKind::Ts2 => '2',
+            Some(TxOs::Ts(_)) => '1',
+            Some(TxOs::Sds) => 'S',
+            Some(TxOs::CtlSkp) => 'K',
+            Some(TxOs::Idle) => 'I',
+            Some(TxOs::Quiet) | None => 'Q',
+            Some(TxOs::Eios) => 'X',
+            Some(_) => '?',
+        };
+        let now = self.now;
+        match self.tape[side].last_mut() {
+            Some(l) if l.1 == c && c != 'E' => l.2 += 1,
+            _ => self.tape[side].push((now, c, 1)),
         }
     }
 
@@ -411,8 +458,8 @@ impl RtShared {
     /// seen; otherwise the Ports fall back to the rate before (RT_error_data_rate).
     fn rate_after_change(&self) -> RateIx {
         if self.speed_change[0] || self.speed_change[1] {
-            let both = self.rate_id[0] & self.rate_id[1] & (super::train::speeds_bits(self.cfg.fwd.max_rate) << 1);
-            max_of_bits(both >> 1).max(self.rate)
+            // the highest rate each side advertises (the Supported Link Speeds code of 64.0 GT/s, 10111b, is not a superset of the 16.0 GT/s one: compare the rates, not the bits)
+            adv_max(self.rate_id[0]).min(adv_max(self.rate_id[1])).min(self.cfg.fwd.max_rate).max(self.rate)
         } else {
             self.error_rate
         }
@@ -421,8 +468,15 @@ impl RtShared {
     /// Forwarding mode (4.3.6): what the other Pseudo Port received, rewritten.
     fn forward(&mut self, side: usize, core: &mut Ltssm) -> Vec<TxOs> {
         // a rate change: both Transmitters / Receivers go to the new rate once both Paths are in Electrical Idle
-        if self.saw_eios && self.quiet == [true, true] {
+        // (the EIOS the Pseudo Ports are still to forward go out at the old rate first)
+        let eios_pending = self.fq.iter().any(|q| q.iter().any(|v| v.iter().flatten().any(|r| matches!(r, RxOs::Eios))));
+        if self.saw_eios && self.quiet == [true, true] && !eios_pending {
             self.saw_eios = false;
+            // what was received at the old rate is not forwarded at the new one
+            self.fq = [VecDeque::new(), VecDeque::new()];
+            self.fwd_q = [VecDeque::new(), VecDeque::new()];
+            self.last_tx = [vec![], vec![]];
+            self.last_ts = [vec![], vec![]];
             if self.next_rate != self.rate {
                 if self.next_rate > self.rate {
                     self.error_rate = self.rate;
@@ -769,6 +823,7 @@ impl RtShared {
     fn fwd_one(&mut self, side: usize) -> Vec<TxOs> {
         let dir = if side == UPSTREAM_PP { Dir::Up } else { Dir::Down };
         let (n, rate, src, fwd) = (self.lanes(), self.rate, 1 - side, self.cfg.fwd.clone());
+        let fresh_rx = self.fq[src].pop_front();
         if let Some(q) = self.fwd_q[side].pop_front() {
             self.last_tx[side] = q.clone();
             return q;
@@ -776,7 +831,7 @@ impl RtShared {
         let last = self.last_tx[side].clone();
         let flit_now = self.flit || rate >= 5;
         let out: Vec<TxOs> = (0..n)
-            .map(|l| match self.rx[src].get(l).cloned().flatten() {
+            .map(|l| match fresh_rx.as_ref().and_then(|v| v.get(l).cloned().flatten()) {
                 Some(RxOs::Ts(t)) => TxOs::Ts(forward_ts(&t, &fwd, dir, rate)),
                 Some(RxOs::Eieos) => TxOs::Eieos,
                 Some(RxOs::Eios) => TxOs::Eios,
@@ -786,11 +841,35 @@ impl RtShared {
                     Some(TxOs::Ts(t)) => TxOs::Ts(*t),
                     Some(TxOs::Idle) => TxOs::Idle,
                     Some(TxOs::Sds) | Some(TxOs::CtlSkp) if flit_now => TxOs::Idle,
+                    Some(TxOs::Eieos) => self.last_ts[side].get(l).cloned().unwrap_or(TxOs::Eieos),
                     _ => TxOs::Quiet,
                 },
                 Some(RxOs::Quiet) => TxOs::Quiet,
             })
             .collect();
+        // 1b/1b: every lane carries the same kind of Ordered Set in a slot (the lanes of the model's codec are not skewed against each other): the lane that is a slot ahead or
+        // behind the others (the receivers of the lanes find their alignment at different times after a rate change) forwards what lane 0 forwards (defined here: a Retimer's
+        // lane-to-lane skew correction is not modelled)
+        let out = if coding(rate) == Coding::B1b1b && out.len() > 1 {
+            let lane0 = out[0].clone();
+            out.iter()
+                .enumerate()
+                .map(|(l, o)| match (&lane0, o) {
+                    (TxOs::Ts(a), TxOs::Ts(_)) => {
+                        let _ = a;
+                        o.clone()
+                    }
+                    (TxOs::Ts(a), _) => {
+                        let mut t = *a;
+                        t.lane = self.lane_no.get(l).copied().unwrap_or(t.lane);
+                        TxOs::Ts(t)
+                    }
+                    (x, _) => x.clone(),
+                })
+                .collect()
+        } else {
+            out
+        };
         let flit = self.flit || rate >= 5;
         let has_sds = out.iter().any(|t| matches!(t, TxOs::Sds));
         let out = if has_sds && flit && rate >= 2 {
@@ -805,6 +884,9 @@ impl RtShared {
             out
         };
         self.last_tx[side] = out.clone();
+        if out.iter().all(|t| matches!(t, TxOs::Ts(_))) {
+            self.last_ts[side] = out.clone();
+        }
         if self.trace.len() < 200_000 {
             let k = |t: &TxOs| match t {
                 TxOs::Quiet => "Q".to_string(),
@@ -1129,6 +1211,31 @@ mod tests {
                 assert!(v.is_empty(), "target {target}: node {i}: {:?}", v.iter().take(4).collect::<Vec<_>>());
             }
             // both end Ports saw the Retimer (Retimer Present in the TS2 at 2.5 GT/s)
+            assert!(b.nodes[0].core.retimer_present_detected && b.nodes[3].core.retimer_present_detected, "target {target}");
+        }
+    }
+
+    /// Flit Mode through the Retimer's controller: Ports and Retimer that support 64.0 GT/s negotiate Flit Mode, so every rate from 8.0 GT/s on is a Flit Mode stream
+    /// (128b/130b Data Blocks with the SDS then Control SKP order at 8.0 .. 32.0 GT/s, 1b/1b at 64.0 GT/s). The Retimer follows every speed change (the 64.0 GT/s code of the
+    /// Supported Link Speeds, 10111b, does not contain the 16.0 GT/s bit: the rates are compared, not the bits), runs one Link Equalization per rate, and every lane checker
+    /// stays silent.
+    #[test]
+    fn flit_mode_links_train_through_the_retimer_ltssm_up_to_64_gts() {
+        for target in [2u8, 3, 4, 5] {
+            let mut b = bench(RtCfg::new(5, 2), target, 2);
+            let ok = b.run(60_000_000, &|b| b.ends_at(target) && b.rt.borrow().mode == RtMode::Forwarding);
+            let rt = b.rt.borrow();
+            assert!(ok, "target {target}: ends {:?} {:?} rate {} {}, retimer {:?} rate {} eq {} {:?}", b.nodes[0].core.state(), b.nodes[3].core.state(), b.nodes[0].core.rate(), b.nodes[3].core.rate(), rt.mode, rt.rate, rt.eq_count, rt.eq_log);
+            assert_eq!(rt.eq_count as usize, target as usize - 1, "target {target}: {:?}", rt.eq_log);
+            assert_eq!(rt.eq_returned, rt.eq_count);
+            assert_eq!(rt.ft_count, 0, "target {target}: no Force Timeout");
+            assert!(rt.flit || target == 5, "target {target}: Flit Mode (64.0 GT/s is always one)");
+            assert!(check(&rt.log).is_empty(), "target {target}: {:?}", check(&rt.log));
+            for (i, n) in b.nodes.iter().enumerate() {
+                let v = n.violations();
+                assert!(v.is_empty(), "target {target}: node {i}: {:?}", v.iter().take(4).collect::<Vec<_>>());
+                assert!(n.core.flit(), "target {target}: node {i} in Flit Mode");
+            }
             assert!(b.nodes[0].core.retimer_present_detected && b.nodes[3].core.retimer_present_detected, "target {target}");
         }
     }

@@ -743,7 +743,7 @@ impl TrainNode {
             TxOs::Ts(_) => {
                 let v: Vec<Vec<u8>> = (0..self.w)
                     .map(|l| {
-                        let TxOs::Ts(t) = &tx[l] else { unreachable!() };
+                        let TxOs::Ts(t) = &tx[l] else { panic!("1b/1b: lane {l} sends {:?} while lane 0 sends a training set", tx[l]) };
                         self.l1tx[l].ts(&t.bytes_1b(), t.kind == TsKind::Ts0).to_vec()
                     })
                     .collect();

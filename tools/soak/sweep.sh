@@ -92,7 +92,9 @@ l5x_x16_2133_b16_to_8533 L5X 16 8533 1875 2 B16 16 343 -2 938 4 BG
 CFG
     ;;
   lpddr6)
-    for r in 16:2500:1 16:1252:4 16:628:9; do IFS=: read -r dens tck band <<< "$r"; add "d${dens}_t${tck}" "$dens $tck $band DIR"; done ;;
+    for r in 16:2500:1 16:1252:4 16:628:9; do IFS=: read -r dens tck band <<< "$r"; add "d${dens}_t${tck}" "$dens $tck $band DIR"; done
+    # the data-path variants of tools/lpddr6/run_all.sh (MR3 DBI / MR23 link ECC)
+    for v in dbi ecc edc mixa mixb; do add "d16_t2500_$v" "16 2500 1 DIR -v $v"; done ;;
   gddr6)
     for g in G12 G14 G16 G18 G20; do
       if [ $g = G16 ]; then add $g "16 $g DIR -G NTXN=400" "$g|" "G16_x8|+X8=1" "G16_pc|+PC=1" "G16_qdr|+QDR=1" "G16_x8_pc_qdr|+X8=1 +PC=1 +QDR=1"

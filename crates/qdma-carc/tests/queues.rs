@@ -689,6 +689,100 @@ fn bypass_h2c_stream_assembles_a_packet_from_descriptors() {
     assert_eq!(r.h.u64_at(ring + 63 * 16) >> 16 & 0xffff, u64::from(cidx[2]));
 }
 
+fn h2c_st_bypass_rig(qid: u32) -> Rig {
+    let mut r = Rig::new(0);
+    let q = Queue { qid, func: 0, c2h: false, mm: false, ring_idx: 0, ring_base: 0x10000, dsc_sz: 1, bypass: true, wbk: true, ..Default::default() };
+    q.enable(&mut r.p());
+    r.h.put(0x41_0000, &pattern(300, 1));
+    r
+}
+
+fn rule_count(r: &Rig, id: &str) -> usize {
+    r.d.log.iter().filter(|l| l.contains(id)).count()
+}
+
+/// PG302 Table 71: a well-formed stream bypass-in sequence (SOP first, EOP last, sdi on the EOP descriptor, no_dma with SOP and EOP)
+/// breaks none of the rules; each violation is reported under its own rule id and only that one.
+#[test]
+fn bypass_st_rules_are_reported_by_id() {
+    let desc = |len, sop, eop, sdi| BypInSt { addr: 0x41_0000, len, sop, eop, sdi, qid: 2, cidx: 1, ..Default::default() };
+    // clean: two packets, one with a no_dma status-only descriptor
+    let mut r = h2c_st_bypass_rig(2);
+    h2c_pidx(&mut r.p(), Q_BASE_PF, 2, 3, false);
+    r.run();
+    r.d.h2c_byp_in_st(desc(100, true, false, false));
+    r.d.h2c_byp_in_st(desc(50, false, true, true));
+    r.d.h2c_byp_in_st(BypInSt { no_dma: true, sdi: true, ..desc(0, true, true, true) });
+    r.run();
+    assert_eq!(r.u.pkts.len(), 1);
+    for id in ["BYP-Q", "BYP-ST-SOP", "BYP-ST-EOP-ONLY", "BYP-ST-NODMA"] {
+        assert_eq!(rule_count(&r, id), 0, "{id} on a clean sequence: {:?}", r.d.log);
+    }
+    // a second SOP while the first packet is open
+    let mut r = h2c_st_bypass_rig(2);
+    h2c_pidx(&mut r.p(), Q_BASE_PF, 2, 2, false);
+    r.run();
+    r.d.h2c_byp_in_st(desc(10, true, false, false));
+    r.d.h2c_byp_in_st(desc(10, true, true, true));
+    r.run();
+    assert_eq!((rule_count(&r, "BYP-ST-SOP"), rule_count(&r, "BYP-ST-EOP-ONLY"), rule_count(&r, "BYP-ST-NODMA")), (1, 0, 0), "{:?}", r.d.log);
+    // a first descriptor without SOP
+    let mut r = h2c_st_bypass_rig(2);
+    r.d.h2c_byp_in_st(desc(10, false, true, true));
+    assert_eq!((rule_count(&r, "BYP-ST-SOP"), rule_count(&r, "BYP-ST-EOP-ONLY")), (1, 0), "{:?}", r.d.log);
+    // sdi / mrkr_req on a descriptor that is not EOP
+    let mut r = h2c_st_bypass_rig(2);
+    r.d.h2c_byp_in_st(desc(10, true, false, true));
+    assert_eq!((rule_count(&r, "BYP-ST-SOP"), rule_count(&r, "BYP-ST-EOP-ONLY")), (0, 1), "{:?}", r.d.log);
+    let mut r = h2c_st_bypass_rig(2);
+    r.d.h2c_byp_in_st(BypInSt { mrkr_req: true, ..desc(10, true, false, false) });
+    assert_eq!(rule_count(&r, "BYP-ST-EOP-ONLY"), 1);
+    // no_dma without EOP
+    let mut r = h2c_st_bypass_rig(2);
+    r.d.h2c_byp_in_st(BypInSt { no_dma: true, ..desc(0, true, false, false) });
+    assert_eq!((rule_count(&r, "BYP-ST-NODMA"), rule_count(&r, "BYP-ST-SOP"), rule_count(&r, "BYP-ST-EOP-ONLY")), (1, 0, 0), "{:?}", r.d.log);
+}
+
+/// PG302 Tables 71-74: a descriptor returned for a queue that is not an enabled bypass queue of that kind is dropped (rule BYP-Q): an
+/// internal-mode queue, a queue of the other kind (MM vs stream), a disabled queue, an out-of-range qid.
+#[test]
+fn bypass_in_for_a_queue_not_in_bypass_mode_is_dropped() {
+    let mut r = Rig::new(0);
+    mm_queue(0, false, 0x10000).enable(&mut r.p()); // internal-mode MM queue
+    r.h.put(0x40_0000, &pattern(100, 6));
+    r.d.h2c_byp_in_mm(BypInMm { radr: 0x40_0000, wadr: 0x300, len: 100, sdi: true, qid: 0, ..Default::default() });
+    r.run();
+    assert_eq!(rule_count(&r, "BYP-Q"), 1, "{:?}", r.d.log);
+    assert_eq!(&r.u.mem[0x300..0x364], &[0u8; 100][..], "the dropped descriptor moved no data");
+    let mut b = mm_queue(1, false, 0x11000);
+    b.bypass = true;
+    b.enable(&mut r.p());
+    r.d.h2c_byp_in_st(BypInSt { addr: 0x40_0000, len: 4, sop: true, eop: true, qid: 1, ..Default::default() }); // stream descriptor, MM queue
+    r.d.c2h_byp_in_st(BypInC2hSt { addr: 0x1000, qid: 1, ..Default::default() });
+    r.d.h2c_byp_in_mm(BypInMm { qid: 30, ..Default::default() }); // enabled nowhere
+    r.d.h2c_byp_in_mm(BypInMm { qid: 4000, ..Default::default() }); // beyond the queue count
+    assert_eq!(rule_count(&r, "BYP-Q"), 5, "{:?}", r.d.log);
+}
+
+/// PG302 Tables 75-76: a 64-byte descriptor goes out in two beats, least significant half first, `dsc_sz` 3 on both, the queue
+/// information on the second only; shorter descriptors are one beat.
+#[test]
+fn a_64_byte_bypass_descriptor_takes_two_beats() {
+    let dsc: Vec<u8> = (0..64).collect();
+    let b = BypOut { c2h: false, mm: true, dsc: dsc.clone(), qid: 7, func: 3, cidx: 9, port_id: 2, pfch_tag: 5, error: true, ..Default::default() };
+    let beats = b.clone().beats();
+    assert_eq!(beats.len(), 2);
+    assert_eq!((&beats[0].dsc[..], &beats[1].dsc[..]), (&dsc[..32], &dsc[32..]));
+    assert!(beats[0].sz64 && beats[0].first_half && beats[1].sz64 && !beats[1].first_half);
+    assert_eq!((beats[0].qid, beats[0].func, beats[0].cidx, beats[0].port_id, beats[0].error), (0, 0, 0, 0, false), "first beat: no queue information");
+    assert_eq!((beats[1].qid, beats[1].func, beats[1].cidx, beats[1].port_id, beats[1].error), (7, 3, 9, 2, true));
+    for n in [8usize, 16, 32] {
+        let one = BypOut { dsc: vec![1; n], ..b.clone() }.beats();
+        assert_eq!(one.len(), 1);
+        assert!(!one[0].sz64);
+    }
+}
+
 #[test]
 fn bypass_c2h_stream_uses_the_users_buffers() {
     let mut r = Rig::new(0);

@@ -34,6 +34,15 @@ X4_W = {'p0_rx_st_data_o': 128, 'p0_tx_st_data_i': 128, 'p0_rx_st_empty_o': 2}
 # 'opt' = optional interface not in the shell's default port set (documented, not generated)
 R = []
 
+# Optional interface groups the shell can generate (`gen_shell.py` options `rx_abort_ports`, `byte_parity_ports`): the rows of each group
+OPT_GROUPS = {
+    'abort': ('p0_rx_st_tlp_abort_o',),
+    'parity': ('p0_rx_st_data_par_o', 'p0_rx_st_hdr_par_o', 'p0_rx_st_tlp_prfx_par_o', 'p0_rx_par_err_o',
+               'p0_tx_st_data_par_i', 'p0_tx_st_hdr_par_i', 'p0_tx_st_tlp_prfx_par_i', 'p0_tx_par_err_o'),
+}
+# a byte-parity output and the bus it is the parity of (one bit per byte)
+PARITY_OF = {'p0_rx_st_data_par_o': 'p0_rx_st_data_o', 'p0_rx_st_hdr_par_o': 'p0_rx_st_hdr_o', 'p0_rx_st_tlp_prfx_par_o': 'p0_rx_st_tlp_prfx_o'}
+
 
 def row(name, d, w, grp, src, flag='', note=''):
     w = (w, w) if isinstance(w, int) else w
@@ -70,8 +79,8 @@ row('p0_rx_st_bar_range_o', 'output', (6, 3), 'rx', S, '', 'EP; 000..101 mem BAR
 row('p0_rx_st_func_num_o', 'output', (6, 3), 'rx', S, '', 'EP; target PF number, with sop')
 row('p0_rx_st_vf_active_o', 'output', (2, 1), 'rx', S, '', 'EP; targets a VF; with sop')
 row('p0_rx_st_vf_num_o', 'output', (22, 11), 'rx', S, '', 'EP; with vf_active & sop')
-row('p0_rx_st_tlp_abort_o', 'output', (2, 1), 'rx', S, 'opt', 'bypass mode only (ECRC error); not in the shell')
-row('p0_rx_st_data_par_o', 'output', (64, 32), 'rx', S, 'opt', 'only with Enable Byte Parity Ports; not in the shell')
+row('p0_rx_st_tlp_abort_o', 'output', (2, 1), 'rx', S, 'opt', 'bypass mode only (ECRC error); optional group `abort`')
+row('p0_rx_st_data_par_o', 'output', (64, 32), 'rx', S, 'opt', 'only with Enable Byte Parity Ports; optional group `parity`')
 row('p0_rx_st_hdr_par_o', 'output', (32, 16), 'rx', S, 'opt', 'parity option')
 row('p0_rx_st_tlp_prfx_par_o', 'output', (8, 4), 'rx', S, 'opt', 'parity option')
 row('p0_rx_par_err_o', 'output', 1, 'rx', S, 'opt', 'parity option')
@@ -200,9 +209,11 @@ def _width(r, cls, mode):
     return r['w'][0 if cls == 'x16' else 1]
 
 
-def ports(mode, sriov=False, include_opt=False, cii=False):
+def ports(mode, sriov=False, include_opt=False, cii=False, opt=()):
     """[(name, dir, width, row)] for `mode`: the shared ports (clock, reference clocks, PERST, serial lanes) then every port's own group `p<k>_...`. The VF error
-    flag interface (flag `sr`) only with `sriov` and on Port 0; the CII (flag `cii`) with `cii`; optional-interface rows only with include_opt."""
+    flag interface (flag `sr`) only with `sriov` and on Port 0; the CII (flag `cii`) with `cii`; optional-interface rows only with include_opt
+    (all of them) or in a group of `opt` (names of OPT_GROUPS: the groups the configuration enables)."""
+    enabled = {n for g in opt for n in OPT_GROUPS[g]}
     classes = BIF[mode]
     rp = ROLE[mode] == 'rp'
 
@@ -215,7 +226,7 @@ def ports(mode, sriov=False, include_opt=False, cii=False):
         if rp and f in ('sr', 'cii'):
             return include_opt   # no SR-IOV, no CII on a Root Port
         if f == 'opt':
-            return include_opt
+            return include_opt or r['name'] in enabled
         if f == 'cii':
             return cii or include_opt
         if f == 'sr':
@@ -289,7 +300,7 @@ def gen_ports_md():
     for r in R:
         if r['flag'] == 'sr':
             L.append(f"| `{r['name']}` | {r['dir']} | {r['w'][0]} | {r['w'][1]} | {r['src']} | {r['note']} |")
-    L += ['', '## Optional interfaces (documented, not generated)', '',
+    L += ['', '## Optional interfaces (documented; the `abort` and `parity` groups are generated on request)', '',
           'Present only when the corresponding GUI option is enabled; the shell does not instantiate them (a design that enables one needs',
           'that group added to the shell: gap).', '', '| port | dir | width | source |', '|---|---|---|---|']
     for r in R:

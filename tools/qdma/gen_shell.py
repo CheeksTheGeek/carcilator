@@ -98,17 +98,24 @@ def config(c):
     npf = int(c.get('num_pfs', 1))
     if not 1 <= npf <= 4:
         errs.append(f'num_pfs {npf}')
+    # the AXI4-Lite master BAR (BAR2): `pf0_bar2_size_qdma` in `pf0_bar2_scale_qdma` units (Kilobytes / Megabytes / Gigabytes), default 4 KB
+    scale = {'kilobytes': 1 << 10, 'megabytes': 1 << 20, 'gigabytes': 1 << 30}.get(str(c.get('pf0_bar2_scale_qdma', 'Kilobytes')).lower())
+    bar2_size = int(c.get('pf0_bar2_size_qdma', 4)) * (scale or 1024)
+    if scale is None:
+        errs.append(f"pf0_bar2_scale_qdma {c.get('pf0_bar2_scale_qdma')}")
+    elif bar2_size & (bar2_size - 1):
+        errs.append(f'pf0_bar2_size_qdma {bar2_size:#x} is not a power of two')
     # PG302 default BARs of PF0: BAR0 = DMA registers (64-bit, 256 KB with the MSI-X table at 0x30000), BAR2 = AXI4-Lite master (4 KB)
     p = {
         'AXI_WIDTH': bits, 'CQ_ALIGN_ADDR': 0, 'RQ_ALIGN_ADDR': 0, 'STRADDLE': 0, 'LINK_WIDTH': lw, 'LINK_GEN': gen,
         'USER_CLK_KHZ': int(round(freq * 1000)), 'CLIENT_TAG': 1,
         'VENDOR_ID': hexv(c.get('vendor_id'), 0x10ee), 'DEVICE_ID': hexv(c.get('pf0_device_id'), 0x903f),
         'SUBSYS_VENDOR_ID': hexv(c.get('pf0_subsystem_vendor_id'), 0x10ee), 'SUBSYS_ID': hexv(c.get('pf0_subsystem_id'), 0x0007),
-        'CLASS_CODE': hexv(c.get('pf0_class_code'), 0x058000), 'REVISION_ID': hexv(c.get('pf0_revision_id'), 0),
+        'CLASS_CODE': hexv(c.get('pf0_class_code_qdma', c.get('pf0_class_code')), 0x058000), 'REVISION_ID': hexv(c.get('pf0_revision_id'), 0),
         'MSI_ENABLE': 0, 'MSIX_ENABLE': 1, 'INTX_PIN': 1, 'MAX_PAYLOAD_CAP': 3, 'EXT_TAG': 1,
         'NUM_QUEUES': queues, 'QDMA_ST': int(st), 'QDMA_MM': int(mm), 'DSC_BYP': int(byp), 'SRIOV': int(sriov),
         'DMA_BAR': 0, 'LITE_BAR': 2,
-        'BAR0_SIZE': 0x40000, 'BAR0_FLAGS': 1, 'BAR1_SIZE': 0, 'BAR1_FLAGS': 0, 'BAR2_SIZE': 0x1000, 'BAR2_FLAGS': 0,
+        'BAR0_SIZE': 0x40000, 'BAR0_FLAGS': 1, 'BAR1_SIZE': 0, 'BAR1_FLAGS': 0, 'BAR2_SIZE': bar2_size, 'BAR2_FLAGS': 0,
         'BAR3_SIZE': 0, 'BAR3_FLAGS': 0, 'BAR4_SIZE': 0, 'BAR4_FLAGS': 0, 'BAR5_SIZE': 0, 'BAR5_FLAGS': 0,
     }
     if npf > 1 or sriov:
@@ -148,6 +155,8 @@ def ports_for(cf, variants, order, rows):
         if not cf['mm'] and (n.startswith('m_axi_') or n.startswith('m_axil_')):
             if n.startswith('m_axi_'):
                 continue
+        if not cf['mm'] and re.match(r'(h2c_byp_in_mm_|c2h_byp_in_mm_)', n):
+            continue  # an AXI-Stream-only IP has no memory-mapped bypass-in ports (open-nic-shell's instance of it connects none)
         if not cf['st'] and re.match(r'(m_axis_h2c_|s_axis_c2h_|axis_c2h_|h2c_byp_in_st_|c2h_byp_in_st_)', n):
             continue
         if n.startswith('pci_exp_'):

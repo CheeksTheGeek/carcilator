@@ -5,7 +5,7 @@
 # Usage: tools/xdma/build.sh <config.json|.xci> <out dir> [extra carcilator args...]
 # Run:   <out dir>/obj/Vtb +PCIE4_HOST=<program> +PCIE4_CHECK     (under `timeout`; the testbench also has a time limit)
 # Env: CARC (carcilator binary), CARC_SRC (the Carcilator source tree it was built from), CPUS, CARCILATOR_TARGET_DIR (default
-#      /mnt/bulk/carc-target/xdma-<out dir name>), TMPDIR, TB_ARGS (gen_tb.py args, e.g. --limit-ns 20000000).
+#      ${CARCILATOR_TARGET_ROOT:-/mnt/bulk/carc-target}/xdma-<out dir name>), TMPDIR, TB_ARGS (gen_tb.py args, e.g. --limit-ns 20000000).
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 CFG=$1; OUT=$2; shift 2
@@ -20,7 +20,7 @@ OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/xdma/gen_shell.py" "$CFG" "$OUT/shell.sv"
 python3 -I "$HERE/tools/xdma/gen_tb.py" "$OUT/shell.sv" "$OUT/tb.sv" ${TB_ARGS:-}
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/xdma-$(basename "$OUT")}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${CARCILATOR_TARGET_ROOT:-/mnt/bulk/carc-target}/xdma-$(basename "$OUT")}
 export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/xdma/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"

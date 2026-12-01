@@ -99,6 +99,23 @@ pub struct BypOut {
     pub port_id: u8,
     pub pfch_tag: u8,
     pub error: bool,
+    /// `*_byp_out_dsc_sz` = 3: this beat is one half of a 64-byte descriptor (PG302 Tables 75-76: two valid / ready cycles, the least
+    /// significant 32 bytes first, "CIDX and other queue information is valid only on the second beat"). `first_half` marks the first.
+    pub sz64: bool,
+    pub first_half: bool,
+}
+
+impl BypOut {
+    /// The bus beats of this descriptor: one, or for a 64-byte descriptor two valid / ready cycles, the least significant 32 bytes first
+    /// (PG302 Tables 75-76: "CIDX and other queue information is valid only on the second beat"; the first beat carries zeros there, [I]).
+    pub fn beats(self) -> Vec<BypOut> {
+        if self.dsc.len() != 64 {
+            return vec![self];
+        }
+        let first = BypOut { dsc: self.dsc[..32].to_vec(), qid: 0, func: 0, cidx: 0, port_id: 0, pfch_tag: 0, error: false, sz64: true, first_half: true, ..self.clone() };
+        let second = BypOut { dsc: self.dsc[32..].to_vec(), sz64: true, ..self };
+        vec![first, second]
+    }
 }
 
 /// Memory-mapped bypass-in (`h2c_byp_in_mm_*` / `c2h_byp_in_mm_*`, Tables 72, 74).

@@ -14,7 +14,7 @@ The `qdma` (QDMA Subsystem for PCI Express, PG302)-shaped queue DMA subsystem (`
   (`tick(&UserIn) -> UserOut` per `axi_aclk` edge: CQ routing by BAR and function, CC, requester `src/req.rs`, AXI master `src/axi.rs`, streams,
   completions, bypass, interrupts, FLR), `src/ports.rs` the user port values, `src/foreign.rs` the Carcilator port mapping, `src/cfg.rs` the IP
   configuration parameters.
-* Host programs (`+PCIE4_HOST=qdma_regs|qdma_mm|qdma_st|qdma_st_aggr|qdma_byp|qdma_sriov`): `src/programs.rs`, `src/programs_sriov.rs`.
+* Host programs (`+PCIE4_HOST=qdma_regs|qdma_mm|qdma_st|qdma_st_aggr|qdma_byp|qdma_byp_st|qdma_sriov`): `src/programs.rs`, `src/programs_sriov.rs`.
 * Tests: `tools/qdma/test.sh` (`tests/queues.rs` engines against memory models, `tests/shell.rs` the shell through the real endpoint core with a
   Rust user model, composed and fast path); Carcilator `tools/qdma/run_all.sh`; guest `tools/qdma/run_guest.sh` (AMD's unmodified driver).
 * Shell generator `tools/qdma/gen_shell.py`, testbench `tools/qdma/gen_tb.py`, user designs `rtl/qdma_ref/`.

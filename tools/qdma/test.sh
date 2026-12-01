@@ -14,5 +14,7 @@ JOBS=${JOBS:-1}
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/pcie4-carc/Cargo.toml.in" > "$HERE/crates/pcie4-carc/Cargo.toml"
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/qdma-carc/Cargo.toml.in" > "$HERE/crates/qdma-carc/Cargo.toml"
 export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/qdma-cargo}
+# the generated shells' port lists against the Vivado instantiation templates (docs/ref/qdma_ports.md), with mutations the check must catch
+python3 -I "$HERE/tools/qdma/test_ports.py" "${QDMA_TMPDIR:-${TMPDIR:-/mnt/bulk/carc-scratch-models/qdma-test}}/ports"
 cd "$HERE/crates/qdma-carc"
 exec taskset -c "$CPUS" cargo test -j"$JOBS" --release "$@"

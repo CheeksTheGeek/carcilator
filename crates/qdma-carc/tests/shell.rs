@@ -54,6 +54,11 @@ struct UserModel {
     plen: usize,
     pkt_id: u16,
     byp_q: [VecDeque<BypInMm>; 2],
+    /// Stream bypass echo: H2C descriptors (as `BypInSt` without the SOP / EOP / sdi flags), the position inside the packet of the head
+    /// one (pairs form a packet, as `rtl/qdma_ref/qdma_user_byp_st.sv`) and the C2H buffers.
+    byp_st_h: VecDeque<BypInSt>,
+    byp_st_gi: usize,
+    byp_st_c: VecDeque<BypInC2hSt>,
     pub aw_seen: u64,
     burst: Option<Gen>,
 }
@@ -88,6 +93,9 @@ impl UserModel {
             plen: 0,
             pkt_id: 0,
             byp_q: [VecDeque::new(), VecDeque::new()],
+            byp_st_h: VecDeque::new(),
+            byp_st_gi: 0,
+            byp_st_c: VecDeque::new(),
             aw_seen: 0,
             burst: None,
         }
@@ -259,6 +267,15 @@ impl UserModel {
                 if let Some(b) = bo {
                     let d = &b.dsc;
                     let le64 = |o: usize| u64::from_le_bytes(d[o..o + 8].try_into().unwrap());
+                    if !b.mm {
+                        if i == 0 {
+                            let len = u32::from(u16::from_le_bytes(d[4..6].try_into().unwrap()));
+                            self.byp_st_h.push_back(BypInSt { addr: le64(8), len, qid: b.qid, func: b.func, cidx: b.cidx, port_id: b.port_id, ..Default::default() });
+                        } else {
+                            self.byp_st_c.push_back(BypInC2hSt { addr: le64(0), qid: b.qid, func: b.func, port_id: b.port_id, pfch_tag: b.pfch_tag, error: false });
+                        }
+                        continue;
+                    }
                     self.byp_q[i].push_back(BypInMm {
                         radr: le64(0),
                         wadr: le64(16),
@@ -282,6 +299,20 @@ impl UserModel {
                 u.byp.c2h_mm = Some(x.clone());
                 if o.byp_in_rdy[1] {
                     self.byp_q[1].pop_front();
+                }
+            }
+            if let Some(x) = self.byp_st_h.front() {
+                let (sop, eop) = (self.byp_st_gi == 0, self.byp_st_gi == 1);
+                u.byp.h2c_st = Some(BypInSt { sop, eop, sdi: eop, ..x.clone() });
+                if o.byp_in_rdy[2] {
+                    self.byp_st_h.pop_front();
+                    self.byp_st_gi = (self.byp_st_gi + 1) % 2;
+                }
+            }
+            if let Some(x) = self.byp_st_c.front() {
+                u.byp.c2h_st = Some(x.clone());
+                if o.byp_in_rdy[3] {
+                    self.byp_st_c.pop_front();
                 }
             }
         }
@@ -399,6 +430,17 @@ fn st_aggregated_interrupts() {
 #[test]
 fn descriptor_bypass() {
     run("qdma_byp", 512, true, true, 40_000_000);
+}
+
+/// An AXI-Stream-only IP with descriptor bypass (the configuration of Xilinx/open-nic-shell): stream descriptors are returned on
+/// `h2c_byp_in_st` / `c2h_byp_in_st_csh` by the Rust twin of `qdma_user_byp_st`.
+#[test]
+fn descriptor_bypass_stream() {
+    let mut c = mk_cfg(512, true);
+    c.q.mm = false;
+    c.lite_bar = Some(2);
+    c.normalise();
+    run_cfg(c, "qdma_byp_st", true, 60_000_000);
 }
 
 #[test]

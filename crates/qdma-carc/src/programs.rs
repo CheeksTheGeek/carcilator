@@ -30,6 +30,9 @@ fn sriov_entry(h: &mut Host) -> Fut<'_> {
 fn byp_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_byp(h))
 }
+fn byp_st_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(qdma_byp_st(h))
+}
 fn multi_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_multi(h, true, true))
 }
@@ -42,18 +45,21 @@ fn multi_st_entry(h: &mut Host) -> Fut<'_> {
 fn burst_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_c2h_burst(h))
 }
+fn open_nic_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::oss_open_nic::open_nic(h))
+}
 fn axil_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_axil(h))
 }
 
 /// Register the qdma host programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
-    for (n, f) in [("qdma_regs", regs_entry as ExtraFn), ("qdma_mm", mm_entry), ("qdma_st", st_entry), ("qdma_st_aggr", st_aggr_entry), ("qdma_byp", byp_entry), ("qdma_sriov", sriov_entry), ("qdma_multi", multi_entry), ("qdma_multi_mm", multi_mm_entry), ("qdma_multi_st", multi_st_entry), ("qdma_c2h_burst", burst_entry), ("qdma_axil", axil_entry)] {
+    for (n, f) in [("qdma_regs", regs_entry as ExtraFn), ("qdma_mm", mm_entry), ("qdma_st", st_entry), ("qdma_st_aggr", st_aggr_entry), ("qdma_byp", byp_entry), ("qdma_byp_st", byp_st_entry), ("qdma_sriov", sriov_entry), ("qdma_multi", multi_entry), ("qdma_multi_mm", multi_mm_entry), ("qdma_multi_st", multi_st_entry), ("qdma_c2h_burst", burst_entry), ("qdma_axil", axil_entry), ("open_nic", open_nic_entry)] {
         register(n, f);
     }
 }
 
-pub const NAMES: &[&str] = &["qdma_regs", "qdma_mm", "qdma_st", "qdma_st_aggr", "qdma_byp", "qdma_sriov", "qdma_multi", "qdma_multi_mm", "qdma_multi_st", "qdma_c2h_burst", "qdma_axil"];
+pub const NAMES: &[&str] = &["qdma_regs", "qdma_mm", "qdma_st", "qdma_st_aggr", "qdma_byp", "qdma_byp_st", "qdma_sriov", "qdma_multi", "qdma_multi_mm", "qdma_multi_st", "qdma_c2h_burst", "qdma_axil", "open_nic"];
 
 /// A recording register port: the driver sequences write into it, the program replays them through PCIe.
 #[derive(Default)]
@@ -82,9 +88,14 @@ impl Qd {
     /// Enumerate, enable MSI-X (the table is in BAR0 at 0x30000, the host's messages are the MSI address / data of the pcie4 host),
     /// program the global CSRs and the function map of PF0 (queues 0..32).
     pub async fn setup(h: &mut Host) -> Result<Qd, String> {
+        Self::setup_with(h, 0x1000).await
+    }
+
+    /// `setup` for an IP whose AXI4-Lite master BAR (BAR2) is `lite_size` bytes (the default IP: 4 KB).
+    pub async fn setup_with(h: &mut Host, lite_size: u64) -> Result<Qd, String> {
         let en = h.enumerate().await?;
         let q = Qd { dma: en.bars[0].0, lite: en.bars[2].0 };
-        h.check(en.bars[0].1 == 0x4_0000 && en.bars[2].1 == 0x1000, &format!("BARs {:x?}", en.bars));
+        h.check(en.bars[0].1 == 0x4_0000 && en.bars[2].1 == lite_size, &format!("BARs {:x?}", en.bars));
         let (ptr, ..) = en.msix.ok_or("no MSI-X capability")?;
         let ctl = h.cfg_read(ptr).await? >> 16;
         h.cfg_write(ptr, (ctl | 0x8000) << 16, 0xc).await?;
@@ -292,6 +303,75 @@ async fn qdma_byp(h: &mut Host) -> Result<(), String> {
     h.check(back == data, "bypass MM round trip");
     let wb = u64::from_le_bytes(h.host_mem_read(h2c_ring + 32 * u64::from(RING - 1), 8).try_into().unwrap());
     h.check(wb >> 16 & 0xffff == 1, &format!("bypass status writeback {wb:#x} (sdi)"));
+    Ok(())
+}
+
+/// Stream descriptor bypass (the AXI-Stream-only IP of Xilinx/open-nic-shell with `Descriptor_bypass_and_internal`; PG302 Tables 71, 73,
+/// 75, 76): one H2C and one C2H stream queue (same qid) in bypass mode. The user logic (`qdma_user_byp_st`) receives every fetched
+/// descriptor on `h2c_byp_out` / `c2h_byp_out` and returns them on `h2c_byp_in_st` (two descriptors = one packet: SOP, EOP + sdi on
+/// the second) and `c2h_byp_in_st_csh` (cache bypass: the C2H buffer address and the prefetch tag). Each packet is looped back by the
+/// stream loopback of `qdma_user`; the C2H data lands in the buffers the user returned, the completion entry carries the length, the H2C
+/// status writeback comes only with `sdi` and the echoed cidx. A user design that breaks a bypass rule (`+byp-fault`, see
+/// `tools/qdma/run_all.sh`) makes this program fail.
+async fn qdma_byp_st(h: &mut Host) -> Result<(), String> {
+    let qd = Qd::setup(h).await?;
+    let (h2c_ring, c2h_ring, cmpt_ring) = (0x10_0000u64, 0x20_0000u64, 0x30_0000u64);
+    let qid = 2u32;
+    let mut r = Rec::default();
+    let hq = Queue { qid, func: 0, c2h: false, mm: false, ring_idx: 0, ring_base: h2c_ring, dsc_sz: 1, bypass: true, wbk: true, wbi_chk: false, ..Default::default() };
+    hq.enable(&mut r);
+    let cq = Queue { qid, func: 0, c2h: true, mm: false, ring_idx: 0, ring_base: c2h_ring, dsc_sz: 0, bypass: true, fcrd: false, ..Default::default() };
+    cq.enable(&mut r);
+    let cc = CmptCfg { qid, func: 0, ring_idx: 0, base: cmpt_ring, desc_size: 0, trig: 1, en_int: true, en_stat: true, vec: 5, aggr: false, counter_idx: 0, timer_idx: 0, ovf_chk_dis: false };
+    c2h_st_extras(&mut r, qid, 3, &cc);
+    qd.apply(h, &r).await?;
+    // 16 C2H buffers of 4096 B: the descriptors go to the user logic, which returns each address on the bypass-in interface
+    for i in 0..16u64 {
+        h.host_mem_write(c2h_ring + 8 * i, &(0x70_0000 + 0x1000 * i).to_le_bytes());
+    }
+    let mut r = Rec::default();
+    c2h_pidx(&mut r, Q_BASE_PF, qid, 16, false);
+    cmpt_cidx(&mut r, Q_BASE_PF, qid, 0, true, true, 1, 0, 0);
+    qd.apply(h, &r).await?;
+    // three packets of two descriptors each (the user logic groups pairs): (100 + 156), (1000 + 24), (4096 + 2000) bytes
+    let pkts: [[usize; 2]; 3] = [[100, 156], [1000, 24], [4096, 2000]];
+    let (mut pidx, mut cidx, mut used) = (0u32, 0u32, 0u64);
+    for (k, parts) in pkts.iter().enumerate() {
+        let total: usize = parts.iter().sum();
+        let data = pattern(40 + k as u64, total);
+        let src = 0x50_0000 + 0x1_0000 * k as u64;
+        h.host_mem_write(src, &data);
+        let mut off = 0usize;
+        for len in parts {
+            let mut d = [0u8; 16];
+            d[0..4].copy_from_slice(&(0x2000 + k as u32).to_le_bytes());
+            d[4..6].copy_from_slice(&(*len as u16).to_le_bytes());
+            d[8..16].copy_from_slice(&(src + off as u64).to_le_bytes());
+            h.host_mem_write(h2c_ring + 16 * u64::from(pidx), &d);
+            pidx = (pidx + 1) % (RING - 1);
+            off += len;
+        }
+        let mut r = Rec::default();
+        h2c_pidx(&mut r, Q_BASE_PF, qid, pidx, false);
+        qd.apply(h, &r).await?;
+        h.wait_msi(5, TIMEOUT).await?;
+        let nbuf = (total as u64).div_ceil(4096).max(1);
+        let ent = u64::from_le_bytes(h.host_mem_read(cmpt_ring + 8 * u64::from(cidx), 8).try_into().unwrap());
+        h.check(ent >> 3 & 1 == 1 && ent >> 4 & 0xffff == total as u64 && ent >> 1 & 1 == 1, &format!("packet {k}: completion entry {ent:#x} for {total} bytes"));
+        let mut got = Vec::new();
+        for b in 0..nbuf {
+            got.extend(h.host_mem_read(0x70_0000 + 0x1000 * (used + b), (total - got.len()).min(4096)));
+        }
+        h.check(got == data, &format!("packet {k}: {total} bytes, two bypass descriptors in, buffers from the user logic out"));
+        // the H2C status writeback: only the sdi (second) descriptor makes one, with the cidx the user echoed (the ring index after it)
+        let wb = u64::from_le_bytes(h.host_mem_read(h2c_ring + 16 * u64::from(RING - 1), 8).try_into().unwrap());
+        h.check(wb >> 16 & 0xffff == u64::from(pidx), &format!("packet {k}: H2C status writeback {wb:#x}, echoed cidx must be {pidx}"));
+        used += nbuf;
+        cidx = (cidx + 1) % (RING - 1);
+        let mut r = Rec::default();
+        cmpt_cidx(&mut r, Q_BASE_PF, qid, cidx, true, true, 1, 0, 0);
+        qd.apply(h, &r).await?;
+    }
     Ok(())
 }
 

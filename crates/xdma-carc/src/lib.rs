@@ -12,6 +12,7 @@ pub mod engine;
 pub mod io;
 pub mod misc_programs;
 pub mod mm;
+pub mod oss_xdma_uart;
 pub mod dsc_programs;
 pub mod programs;
 pub mod req;

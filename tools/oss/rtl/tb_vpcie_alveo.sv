@@ -21,4 +21,8 @@ module tb;
     .pcie_refclk_p(refclk), .pcie_refclk_n(~refclk),
     .pcie_reset_n(perst_n)
   );
+  // the design's own view of the endpoint's Device Control: pcie_us_cfg reads Extended Tag Field Enable (bit 8) through cfg_mgmt at the
+  // capability offset 0x70 (UltraScale+) + 8; it reads 1 only if the shell's PCI Express capability is where PG213 puts it
+  always @(posedge dut.core_inst.example_core_pcie_us_inst.ext_tag_enable)
+    $display("PCIE4: vpcie: ext_tag_enable read as 1 by pcie_us_cfg at %0t ps", $time);
 endmodule

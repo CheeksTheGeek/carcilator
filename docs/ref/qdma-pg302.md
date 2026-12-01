@@ -105,6 +105,39 @@ what is allocated to the function ... is canceled and an error is logged". PF di
 * **User interrupts** (`usr_irq_in_vld/vec/fnc`, p. 138): held until `usr_irq_out_ack` or `usr_irq_out_fail`; MSI-X disabled -> fail; vector masked / function masked -> ack with the PBA bit set.
 * **Descriptor bypass** (p. 38, 130-136): `h2c_byp_out_*` / `c2h_byp_out_*` (dsc, st_mm, dsc_sz, qid, error, func, cidx, port_id, pfch_tag, fmt, vld/rdy), inputs `h2c_byp_in_{st,mm}_*`, `c2h_byp_in_{mm,st_csh}_*` (Tables 71-74). A bypass queue's fetched descriptors go out; the user returns the descriptor
   with the CIDX echoed; `sdi` -> writeback / interrupt (if `irq_arm`), `mrkr_req` -> `qsts_out` marker response (op 1 H2C-ST, 2 C2H-MM, 3 H2C-MM, data `{err[16], cidx[15:0]}`, Table 83). Credits: `dsc_crdt_in_{vld,rdy,dir,fence,qid,crdt}` (Table 77).
+  **Bypass ports as modelled (PG302 Tables 71-76, p. 130-136; every rule below is the table's own text).**
+  * *Which ports exist.* The bypass ports follow the IP configuration (`dsc_byp_mode` = `Descriptor_bypass_and_internal`): `h2c_byp_out_*`,
+    `c2h_byp_out_*` (11 + 12 ports), `h2c_byp_in_st_*` (14) and `c2h_byp_in_st_csh_*` (8) with the AXI-Stream interface, plus `h2c_byp_in_mm_*`
+    / `c2h_byp_in_mm_*` (13 + 13) with the AXI-MM interface. The AXI-Stream-only IP therefore has **45** bypass ports and no `*_byp_in_mm_*`;
+    `tools/qdma/samples/qdma_st512_byp.json` generates exactly the 152 ports of the Vivado 2025.2 instantiation template of that
+    variant (`qdma_st512_byp` in `docs/ref/qdma_ports.md`: `CONFIG.dma_intf_sel_qdma AXI_Stream_with_Completion`, `dsc_byp_mode
+    Descriptor_bypass_and_internal`; `tools/qdma/test_ports.py`, with mutations) and exactly the ports Xilinx/open-nic-shell's instance of
+    its QDMA connects (`tools/oss/ip_ports_check.py`: 0 ports missing, 0 inputs left open).
+  * *Out (Tables 75-76).* `dsc` carries the descriptor fetched from the host: H2C MM all 256 bits, H2C ST bits [127:0] (the 16-byte
+    descriptor: metadata [31:0], length [47:32], address [127:64], as in internal mode), C2H ST bits [63:0] (the buffer address), C2H MM all 256
+    bits. `st_mm` 0 = stream, 1 = MM. `dsc_sz` 0 / 1 / 2 / 3 = 8 / 16 / 32 / 64 B; **a 64 B descriptor takes two valid / ready cycles, the least
+    significant 32 bytes first, and "CIDX and other queue information is valid only on the second beat"** (the first beat carries zeros in
+    `qid`, `func`, `cidx`, `port_id`, `error`, `pfch_tag`: [I]; `BypOut::beats`). `cidx` is the ring index after the descriptor and must be echoed
+    on the way back; `fmt` = 0 (standard descriptor, 1-7 reserved); `pfch_tag` (C2H) is the prefetch tag the user loops back in cache-bypass
+    mode. `*_byp_out_rdy` "must be tied to 1 when the interface is not used" (open-nic-shell does).
+  * *In, H2C stream (Table 71).* `sop` on the first descriptor of a packet and only there, `eop` on the last; `sdi` and `mrkr_req` "can only be
+    set for an EOP descriptor"; a `no_dma` descriptor moves no data, needs `sop` and `eop` both set and ignores address and length; `no_dma` with
+    `sdi` makes a status descriptor / interrupt without data, `no_dma` without `sdi` and `mrkr_req` is a NOP "completely consumed inside the
+    QDMA"; `error` marks the queue in error and the descriptor is not processed; `cidx` is the status descriptor / interrupt-aggregation CIDX
+    (leave it as received). One descriptor (`vld`) per cycle when `rdy`.
+  * *In, C2H stream (Table 73).* `c2h_byp_in_st_csh_*` serves both cache bypass (loop `c2h_byp_out_pfch_tag` back) and simple bypass
+    (the tag of `MDMA_C2H_PFCH_BYP_TAG` 0x140C); `addr` is where the DMA writes the data, `error` marks the queue.
+  * *Rules checked (the model's, from the sentences above).* Each violation is logged as `qdma: <ID>: ...` and **stops the simulation with
+    `PCIE4: FAIL`**: `BYP-ST-SOP` (SOP while a packet is open, or no SOP on the first descriptor), `BYP-ST-EOP-ONLY` (`sdi` / `mrkr_req` without
+    EOP), `BYP-ST-NODMA` (`no_dma` without SOP and EOP), `BYP-Q` (a bypass-in descriptor for a queue that is not an enabled bypass queue of that
+    kind: internal-mode queue, MM vs stream mismatch, disabled queue, qid out of range; the descriptor is dropped). Tests: `queues.rs`
+    `bypass_st_rules_are_reported_by_id`, `bypass_in_for_a_queue_not_in_bypass_mode_is_dropped`, `a_64_byte_bypass_descriptor_takes_two_beats`;
+    shell level `tests/shell.rs` `descriptor_bypass_stream` and, with the SystemVerilog user design `rtl/qdma_ref/qdma_user_byp_st.sv`,
+    `tools/qdma/run_all.sh <dir> st512_byp st512_byp_fault1 .. st512_byp_fault4` (the fault runs must end in `PCIE4: FAIL` with their own rule id).
+  * *Not modelled [I].* PG302 notes (after Table 76) that with the bypass option selected in the IDE but the bypass bit of the context clear, the
+    `*_byp_out_vld` signals "get asserted with CIDX updates": an internal-mode queue's descriptors are not sent on the bypass-out ports here
+    (an interface that ties `rdy` to 1, as open-nic-shell does, cannot tell). The IP's known hang ("QDMA hangs if the last descriptor without `sdi` has an
+    error", Table 71: no writeback, `dsc_pend` stays set) is not reproduced: an `error` descriptor invalidates the queue and reports the error status.
 * **Traffic manager** `tm_dsc_sts_{vld,rdy,byp,dir,mm,qid,avl,qinv,qen,irq_arm,error,pidx,port_id}` (Table 78 p. 137): one cycle per PIDX update (`avl` = new descriptors since the last update), per irq_arm 0->1, per queue invalidation (`qinv`, `avl` = credits held), per PIDX roll-over error.
 
 ## 7. Mailbox, FLR

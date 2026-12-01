@@ -1,9 +1,9 @@
 # pcie4_uscale_plus user-side ports (generated from the Vivado 2025.2 IP)
 
 Ground truth for the port-exact SystemVerilog shell: Vivado 2025.2 generated the AMD UltraScale+ Integrated Block for PCI
-Express (`pcie4_uscale_plus`) for `xcu250-figd2104-2L-e` in four configurations (Advanced mode, 8.0 GT/s, user clock 250 MHz):
+Express (`pcie4_uscale_plus`, the PCIE4 hard block) for `xcu250-figd2104-2L-e` in four configurations (Advanced mode, 8.0 GT/s, user clock 250 MHz):
 X1 / 64-bit, X4 / 128-bit, X8 / 256-bit, X16 / 512-bit; this table is each instantiation template's port list (name, direction,
-width). Regenerate with `tools/pcie4_ports.sh`. Where `docs/ref/pg213-axis.md` disagrees on a port or width, this table wins.
+width). Regenerate with `tools/pcie4_ports.sh` (`KIND=pcie4`). Where `docs/ref/pg213-axis.md` disagrees on a port or width, this table wins.
 
 137 ports in every configuration.
 

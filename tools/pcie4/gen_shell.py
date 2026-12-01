@@ -256,6 +256,13 @@ def config(c):
         # FLR guard (user_clk cycles cfg_flr_in_process may stay high without cfg_flr_done; 0 = unbounded); not an IP parameter
         'FLR_TIMEOUT': int(c.get('FLR_TIMEOUT', 100000)),
     }
+    # Offset of the PCI Express capability in the configuration space, a shell option (not an IP property): 0x60 (default, the layout the
+    # recorded traces have) or 0x70, the layout of PG213 Table 2 (PM 0x40, MSI 0x48, MSI-X 0x60, PCI Express 0x70). Emitted only when set.
+    if c.get('PCIE_CAP_OFFSET') is not None:
+        off = int(str(c['PCIE_CAP_OFFSET']), 0)
+        if off not in (0x60, 0x70):
+            errs.append(f'PCIE_CAP_OFFSET {c["PCIE_CAP_OFFSET"]}: 0x60 or 0x70')
+        p['PCIE_CAP_OFFSET'] = off
     for i in range(6):
         s, f = bar(c, i)
         p[f'BAR{i}_SIZE'], p[f'BAR{i}_FLAGS'] = s, f

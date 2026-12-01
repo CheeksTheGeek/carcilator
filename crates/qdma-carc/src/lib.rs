@@ -16,6 +16,7 @@ pub mod engine;
 pub mod env;
 pub mod foreign;
 pub mod jobs;
+pub mod oss_open_nic;
 pub mod ports;
 pub mod programs;
 pub mod programs_sriov;

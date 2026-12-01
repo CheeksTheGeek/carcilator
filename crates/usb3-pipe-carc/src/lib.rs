@@ -831,7 +831,7 @@ impl Foreign for Usb3PipeHost {
                 phy_v: Phy::new(PhyTiming::default()),
                 pchk_d: PipeChecker::default(),
                 pchk_v: PipeChecker::default(),
-                chk: Checker::new(CheckCfg { tseq_sets: tseq, poll_timeout: poll_to, act_timeout: act_to, hub: true, resp_extra_ns: 9000, ..CheckCfg::default() }),
+                chk: Checker::new(CheckCfg { tseq_sets: tseq, poll_timeout: poll_to, act_timeout: act_to, hub: true, resp_extra_ns: 9000, stream_eps: 1 << EP_STREAM, stream_out_eps: 1 << EP_STREAM_OUT, ..CheckCfg::default() }),
                 ld: LineItem::Idle,
                 lv: LineItem::Idle,
                 od: PhySigs { rx_elec_idle: true, phy_status: true, ..Default::default() },

@@ -3158,6 +3158,9 @@ module usb3_dev_pipe #(
           tx_dpp_len = fi_len;
           if (out_has_dpp) finish_dpp_crc();
           tx_df = (fault == 7'd92) ? 1'b0 : fi_df; tx_depth = (fault == 7'd92) ? 3'd1 : fi_depth;
+          // fault 94: the ACK that ends a stream's Move Data (IN stream endpoint 2, NumP 0, PP 0) is forwarded with the Retry bit set (U3-S7 on the link below the hub)
+          if (fault == 7'd94 && DSP != 0 && out_dw0[4:0] == 5'b00100 && out_dw1[3:0] == 4'd1 && out_dw1[11:8] == 4'd2 && out_dw1[7] && out_dw1[20:16] == 5'd0 && !out_dw2[27]) out_dw1[6] = 1'b1;
+          if (dbg && DSP != 0) $display("DBG %m fi dw1=%h dw2=%h", out_dw1, out_dw2);
           tx_pend = 1;
         end
         if (u_idx >= u_len && want_rec) begin

@@ -4,7 +4,8 @@
 // GET_PORT_STATUS, SET_PORT_FEATURE, CLEAR_PORT_FEATURE; transaction packets whose route string names the downstream port are handed to the forwarder), the downstream port is a
 // usb3_dev_pipe with DSP = 1 (its own LTSSM and link layer, ITPs, every transaction packet the device sends is handed to the forwarder). usb3_hub_copy moves a held packet and its
 // payload from one port to the other (store and forward: header packet 10.7); each port keeps its own sequence numbers, credits and retry buffer.
-//   +FAULT=92  every forwarded header packet carries Hub Depth 1 without the Deferred bit (U3-S8); the other faults of usb3_dev_pipe act on the upstream port
+//   +FAULT=92  every forwarded header packet carries Hub Depth 1 without the Deferred bit (U3-S8)   +FAULT=94  the ACK that ends an IN stream's Move Data is forwarded down with Retry set (U3-S7)
+//   the other faults of usb3_dev_pipe act on the upstream port
 `timescale 1ps/1ps
 
 module usb3_hub_copy (
@@ -151,7 +152,7 @@ module usb3_hub #(
     .power_down1(), .tx_data1(), .tx_data_k1(), .tx_elec_idle1(), .tx_detect_rx1(), .rx_termination1(), .rx_polarity1(),
     .phy_status1(1'b0), .rx_valid1(1'b0), .rx_data1(8'h00), .rx_data_k1(1'b0), .rx_elec_idle1(1'b1), .rx_status1(3'b000),
     .tx_start_block1(), .tx_sync_header1(), .rx_start_block1(1'b0), .rx_sync_header1(4'b0000), .rx_data_valid1(1'b0),
-    .fault(fault == 7'd92 ? 7'd92 : 7'd0),
+    .fault((fault == 7'd92 || fault == 7'd94) ? fault : 7'd0),
     .fw_req(d_fw_req), .fw_hdr(d_fw_hdr), .fw_len(d_fw_len), .fw_df(d_fw_df), .fw_dl(d_fw_dl), .fw_depth(d_fw_depth), .fw_data(d_fw_data), .fw_addr(d_fw_addr), .fw_done(d_fw_done),
     .fi_valid(d_fi_valid), .fi_hdr(d_fi_hdr), .fi_len(d_fi_len), .fi_df(d_fi_df), .fi_dl(d_fi_dl), .fi_depth(d_fi_depth), .fi_wr_en(d_fi_wr_en), .fi_wr_addr(d_fi_wr_addr), .fi_wr_data(d_fi_wr_data), .fi_ready(d_fi_ready),
     .hub_conn(1'b0), .hub_en(1'b0), .hub_pen(hub_power), .hub_power(d_hub_power), .hub_reset(d_hub_reset), .st_o(d_st));

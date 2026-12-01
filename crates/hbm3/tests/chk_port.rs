@@ -2,6 +2,7 @@
 //! CHK-HBM3 (port): the IEEE 1500 test port (JESD238B.01 §13.2, §13.4, §13.7 Table 134) and the lane repair (§6.7, Tables 45 / 46 / 51, §13.5.15 Table 124).
 //! Every port rule is run at the picosecond: `chk!` runs the scenario one picosecond inside the limit (exactly this rule must be reported) and at the limit
 //! (nothing may be reported). The remapping is a KAT of the printed tables.
+#![allow(clippy::too_many_arguments, clippy::field_reassign_with_default)]
 use hbm3::port1500::op;
 use hbm3::remap::{LaneRepair, Remap};
 use hbm3::{Bits, Channel, Config, PinsIn, PinsOut, Rule};

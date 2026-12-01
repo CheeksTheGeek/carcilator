@@ -116,7 +116,7 @@ fn t_tcbtwckpre() {
     ps_rule(Rule::tCBTWCKPRE, |tck, band, d| {
         let mut s = S::new(tck, band);
         let a = s.arm(CBT);
-        let t = (a + pre(tck as u64) as u64).wrapping_add(d as u64);
+        let t = (a + pre(tck as u64)).wrapping_add(d as u64);
         s.wck(t, 1);
         s.viol(a + 100_000)
     });
@@ -300,10 +300,8 @@ fn cbt_run(tck: u32, band: u8, c: Cbt) -> (S, Vec<Rule>, u64) {
     for k in 0..3u64 {
         w = prbs_step(w);
         let mut word = w;
-        if k == 1 {
-            if let Some(b) = c.bad {
-                word ^= 1 << b;
-            }
+        if let (1, Some(b)) = (k, c.bad) {
+            word ^= 1 << b;
         }
         s.t.pat(rc + 2 * k, word);
     }

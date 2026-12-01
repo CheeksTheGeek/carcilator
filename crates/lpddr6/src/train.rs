@@ -449,7 +449,7 @@ impl Device {
             }
         }
         let k = self.tr[p].cst_n;
-        if k % 2 == 0 {
+        if k.is_multiple_of(2) {
             self.tr[p].cst_hi_ok &= cs == Some(true);
         } else {
             self.tr[p].cst_lo_ok &= cs == Some(false);

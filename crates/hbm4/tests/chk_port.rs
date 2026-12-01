@@ -2,6 +2,7 @@
 //! CHK-HBM4 (port): the IEEE 1500 test port (JESD270-4A §13.2, §13.4, §13.7 Table 146) and the lane repair (§6.7, Tables 49 / 50 / 55, §13.5.15 Table 136).
 //! Every port rule is run at the picosecond: `chk!` runs the scenario one picosecond inside the limit (exactly this rule must be reported) and at the limit
 //! (nothing may be reported). The remapping is a KAT of the printed tables.
+#![allow(clippy::too_many_arguments, clippy::field_reassign_with_default)]
 use hbm4::port1500::op;
 use hbm4::remap::{LaneRepair, Remap};
 use hbm4::{Bits, Config, Device, PinsIn, PinsOut, Rule, Stack};

@@ -136,8 +136,8 @@ fn eye_mask_table_61() {
     ] {
         for k in 0..3 {
             let c = Level::from_trit(input[k]).code2().unwrap() as u64;
-            let sym56 = c | c << 2; // sixteen symbols of the same input: the lowest two are enough
-            let w = lane_word(sym56 * 0x5555_5555 / 5 * 0 + (0..16).fold(0u64, |a, i| a | c << (2 * i)), 0, inv, mask, eye);
+            // sixteen symbols of the same input
+            let w = lane_word((0..16).fold(0u64, |a, i| a | c << (2 * i)), 0, inv, mask, eye);
             assert_eq!(Level::from_code2((w & 3) as u8).trit(), Some(out[k]), "inv {inv} mask {mask} eye {eye} input {}", input[k]);
         }
     }

@@ -96,7 +96,7 @@ fn value_of(b: &[bool]) -> u128 {
 impl Device {
     /// The 182-bit DEVICE_ID (defined here: a fixed pattern of the configuration and the channel; never all zero or all one).
     pub(crate) fn device_id_bits(&self) -> Vec<bool> {
-        let mut s = 0x9e37_79b9_7f4a_7c15u64 ^ (self.wsp.channel as u64) << 48 ^ (self.cfg.tck_fs as u64);
+        let mut s = 0x9e37_79b9_7f4a_7c15u64 ^ (self.wsp.channel as u64) << 48 ^ self.cfg.tck_fs;
         (0..182)
             .map(|_| {
                 s ^= s << 13;
@@ -110,23 +110,21 @@ impl Device {
     /// Watch the port pins at the current `now` (called by `eval` with the raw pins).
     pub(crate) fn watch_wsp(&mut self, p: &PinsIn) {
         let now = self.now;
-        if let Some(w) = p.wrst_n.level() {
-            if self.wsp.prev_wrst != Some(w) {
-                if !w {
-                    self.wsp.wrst_fall = Some(now);
-                    self.wsp.reset();
-                } else {
-                    if let Some(f) = self.wsp.wrst_fall {
-                        let width = now - f;
-                        let lim = self.lit_fs("tWRSTL", T_WRSTL_FS);
-                        if self.wsp.prev_wrst.is_some() && width < lim {
-                            self.report(Rule::tWRSTL, None, format!("WRST_n low {width} fs, tWRSTL = {lim} fs"));
-                        }
+        if let Some(w) = p.wrst_n.level().filter(|&w| self.wsp.prev_wrst != Some(w)) {
+            if !w {
+                self.wsp.wrst_fall = Some(now);
+                self.wsp.reset();
+            } else {
+                if let Some(f) = self.wsp.wrst_fall {
+                    let width = now - f;
+                    let lim = self.lit_fs("tWRSTL", T_WRSTL_FS);
+                    if self.wsp.prev_wrst.is_some() && width < lim {
+                        self.report(Rule::tWRSTL, None, format!("WRST_n low {width} fs, tWRSTL = {lim} fs"));
                     }
-                    self.wsp.wrst_rise = Some(now);
                 }
-                self.wsp.prev_wrst = Some(w);
+                self.wsp.wrst_rise = Some(now);
             }
+            self.wsp.prev_wrst = Some(w);
         }
         let Some(ck) = p.wrck.level() else { return };
         let prev = self.wsp.prev_wrck;

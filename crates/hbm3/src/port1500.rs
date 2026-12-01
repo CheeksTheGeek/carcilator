@@ -106,23 +106,21 @@ impl Channel {
     /// Watch the port pins at the current `now` (called by `eval` with the raw pins).
     pub(crate) fn watch_wsp(&mut self, p: &PinsIn) {
         let now = self.now;
-        if let Some(w) = p.wrst_n.level() {
-            if self.wsp.prev_wrst != Some(w) {
-                if !w {
-                    self.wsp.wrst_fall = Some(now);
-                    self.wsp.reset();
-                } else {
-                    if let Some(f) = self.wsp.wrst_fall {
-                        let width = now - f;
-                        let lim = self.lit("tWRSTL", T_WRSTL_PS);
-                        if self.wsp.prev_wrst.is_some() && width < lim {
-                            self.report(Rule::tWRSTL, None, None, format!("WRST_n low {width} ps, tWRSTL = {lim} ps"));
-                        }
+        if let Some(w) = p.wrst_n.level().filter(|&w| self.wsp.prev_wrst != Some(w)) {
+            if !w {
+                self.wsp.wrst_fall = Some(now);
+                self.wsp.reset();
+            } else {
+                if let Some(f) = self.wsp.wrst_fall {
+                    let width = now - f;
+                    let lim = self.lit("tWRSTL", T_WRSTL_PS);
+                    if self.wsp.prev_wrst.is_some() && width < lim {
+                        self.report(Rule::tWRSTL, None, None, format!("WRST_n low {width} ps, tWRSTL = {lim} ps"));
                     }
-                    self.wsp.wrst_rise = Some(now);
                 }
-                self.wsp.prev_wrst = Some(w);
+                self.wsp.wrst_rise = Some(now);
             }
+            self.wsp.prev_wrst = Some(w);
         }
         let Some(ck) = p.wrck.level() else { return };
         let prev = self.wsp.prev_wrck;

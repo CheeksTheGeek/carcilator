@@ -40,5 +40,6 @@ pub mod checker;
 pub mod pm2;
 pub mod ptm;
 pub mod hub;
+pub mod hubchk;
 pub mod pol;
 pub mod gen2;

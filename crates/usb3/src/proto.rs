@@ -1073,6 +1073,10 @@ pub enum Job {
     IsoOut { intervals: u32 },
     /// The data of the last control IN transfer (`HostStats::got_descriptor`) must equal this (a mismatch is counted and fails the program).
     ExpectIn(Vec<u8>),
+    /// The route string of the packets to come and the device address (0: not yet assigned): the host goes on to the device behind the hub it has just configured (README 7.43).
+    SetRoute(u32),
+    /// The route string of the packets to come and the address of the device or hub they are for (it was enumerated before: README 7.47).
+    SetTarget { route: u32, addr: u8 },
     /// Bulk IN as `BulkIn`, but when the device answers NRDY the host abandons the transfer and issues a Hot Reset (as `Job::HotReset`).
     BulkInHotReset { expect: Vec<u8> },
     /// Bulk IN as `BulkIn`, but when the device answers NRDY the host puts the link into this low power state and waits for the device's ERDY (which wakes the link).
@@ -1244,6 +1248,8 @@ pub struct Host {
     pub iso_burst: u8,
     /// Host defect for fault runs: a further isochronous ACK TP of a service interval carries Seq + NumP + 1 (rule U3-I3).
     pub fault_iso_seq: bool,
+    /// Fault: the terminating ACK of a multi-packet IN stream (NumP 0, PP 0) carries Retry (rule `U3-S7`, README 7.34).
+    pub fault_sin_retry: bool,
     /// Host defect for fault runs: 1 = the second isochronous OUT packet has sequence number 2 (rule U3-I5), 2 = the last one has LPF 0 (U3-I6).
     pub fault_iso_out: u8,
     /// Host defect for fault runs: ACK(Prime) with NumP 0 (rule U3-S3).
@@ -1281,6 +1287,7 @@ impl Host {
             iso_pkts: 2,
             iso_burst: 2,
             fault_iso_seq: false,
+            fault_sin_retry: false,
             fault_iso_out: 0,
             fault_prime_nump0: false,
             job_timeout: ms(30) * 2000 / cfg_tick,
@@ -1543,7 +1550,8 @@ impl Host {
                     self.cur = None;
                 }
                 (SUB_STALL, _) => {
-                    self.fail("control STALL".into());
+                    let sb = *setup;
+                    self.fail(format!("control STALL (setup {sb:02x?})"));
                 }
                 _ => {}
             },
@@ -1692,7 +1700,7 @@ impl Host {
                 if last {
                     // the terminating ACK (NumP 0, no Retry): the Function Data of the stream was complete
                     self.stats.sin_streams += 1;
-                    self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq, nump: 0, sid, ..Default::default() }), None);
+                    self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq, nump: 0, rty: self.fault_sin_retry, sid, ..Default::default() }), None);
                     self.cur = None;
                 } else if left > 0 {
                     self.mac.send(Pkt::Tp(Tp { sub: SUB_ACK, addr, ep: EP_STREAM, dir_in: true, seq, nump: left, pp: true, sid, ..Default::default() }), None);
@@ -1880,6 +1888,19 @@ impl Host {
                     self.cur = Some(Cur::Ux(u));
                 }
                 Job::Delay(n) => self.cur = Some(Cur::Delay(now + n)),
+                Job::SetRoute(r) => {
+                    // a device that was not enumerated before: no address, and the endpoint sequence numbers start again (9.4.5: a new configuration)
+                    self.mac.tx_route = r;
+                    self.addr = 0;
+                    self.bulk_out_seq = 0;
+                    self.bulk_in_seq = 0;
+                    self.stream_seq = 0;
+                    self.sout_seq = 0;
+                }
+                Job::SetTarget { route, addr } => {
+                    self.mac.tx_route = route;
+                    self.addr = addr;
+                }
             }
             return;
         }

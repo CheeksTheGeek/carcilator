@@ -143,7 +143,7 @@ impl Gen {
     pub fn pattern(&mut self, idx: usize, n: usize) {
         match idx {
             0 => {
-                self.cp0.restart();
+                self.cp0.restart(0xffff);
                 for _ in 0..n {
                     let d = self.cp0.next_sym();
                     self.sym(d, false);

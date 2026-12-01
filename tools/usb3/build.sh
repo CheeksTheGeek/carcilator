@@ -26,7 +26,7 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/usb3/gen_shell.py" --out "$OUT/shell.sv"
 RTL="$HERE/rtl/usb3_ref"
-export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=1 CARCILATOR_CODEGEN=native
+export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1} CARCILATOR_CODEGEN=native
 # one target dir per testbench (a dir shared by different designs handed back another design's binary)
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${USB3_TARGET_ROOT:-/mnt/bulk/carc-target}/${USB3_TARGET_PREFIX:-usb3}-$NAME}
 export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/usb3/tmp}
@@ -34,5 +34,5 @@ mkdir -p "$TMPDIR"
 cd "$OUT"
 # shellcheck disable=SC2086
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" "$RTL/usb3_dev_pipe.sv" "$RTL/tb_usb3.sv" \
+  "$OUT/shell.sv" "$RTL/usb3_dev_pipe.sv" "$RTL/usb3_hub.sv" "$RTL/tb_usb3.sv" \
   --rust-dep usb3-pipe-carc="$HERE/crates/usb3-pipe-carc"

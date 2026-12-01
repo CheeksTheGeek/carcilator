@@ -63,6 +63,8 @@ pub struct LoopState {
     /// Slave: BDAT symbols compared and BCNT answers sent.
     pub bdat_rx: u64,
     pub bcnt_tx: u32,
+    /// Slave: BRST ordered sets seen.
+    pub brst_rx: u32,
     pub exits: u32,
     /// Master: BRST probes sent before the slave's echo came back (the entry handshake); the echo of a BRST has been seen.
     pub probes: u32,
@@ -513,6 +515,7 @@ impl Mac {
             s
         } else if s.k && s.d == K28_7 && lb.pending_com {
             lb.pending_com = false;
+            lb.brst_rx += 1;
             lb.bert = true;
             lb.ec = 0;
             lb.berc_i = 0;

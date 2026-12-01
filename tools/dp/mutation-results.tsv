@@ -70,6 +70,8 @@ T_slots:+1	T_slots	killed	boundary:payload_slots
 T_slots:-1	T_slots	killed	boundary:payload_slots
 T_sr_mtps:+1	T_sr_mtps	killed	boundary:act_keepout_positions
 T_sr_mtps:-1	T_sr_mtps	killed	boundary:act_keepout_positions
+V_pct:+1	V_pct	killed	negatives:every_rule_is_caught_by_itself_alone
+V_pct:-1	V_pct	killed	v128:the_one_percent_limits_are_exact
 X_defers:+1	X_defers	killed	boundary:defer_limit
 X_defers:-1	X_defers	killed	boundary:defer_limit
 off:DP-A1	off	killed	boundary:ui_bounds
@@ -169,6 +171,12 @@ off:DP-T6	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-T7	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-T8	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-T9	off	killed	negatives:every_rule_is_caught_by_itself_alone
+off:DP-V1	off	killed	negatives:every_rule_is_caught_by_itself_alone
+off:DP-V2	off	killed	negatives:every_rule_is_caught_by_itself_alone
+off:DP-V3	off	killed	negatives:every_rule_is_caught_by_itself_alone
+off:DP-V4	off	killed	negatives:every_rule_is_caught_by_itself_alone
+off:DP-V5	off	killed	negatives:every_rule_is_caught_by_itself_alone
+off:DP-V6	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-X1	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-X10	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-X11	off	killed	negatives:every_rule_is_caught_by_itself_alone

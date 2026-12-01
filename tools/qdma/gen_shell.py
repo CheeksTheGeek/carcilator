@@ -148,6 +148,8 @@ def ports_for(cf, variants, order, rows):
         if not cf['mm'] and (n.startswith('m_axi_') or n.startswith('m_axil_')):
             if n.startswith('m_axi_'):
                 continue
+        if not cf['mm'] and re.match(r'(h2c_byp_in_mm_|c2h_byp_in_mm_)', n):
+            continue  # an AXI-Stream-only IP has no memory-mapped bypass-in ports (open-nic-shell's instance of it connects none)
         if not cf['st'] and re.match(r'(m_axis_h2c_|s_axis_c2h_|axis_c2h_|h2c_byp_in_st_|c2h_byp_in_st_)', n):
             continue
         if n.startswith('pci_exp_'):

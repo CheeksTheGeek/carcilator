@@ -265,6 +265,7 @@ async fn run_batch(e: &Shared, c2h: bool, q: u16, f: &Fetch, buf: &[u8], byp: bo
                     port_id: s.get(sw::PORT_ID) as u8,
                     pfch_tag,
                     error: false,
+                    ..Default::default()
                 });
             });
         } else {

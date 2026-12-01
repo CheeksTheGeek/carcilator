@@ -5,8 +5,10 @@ qdma_user_byp.sv when the shell has the descriptor-bypass ports). The user desig
 (128 / 256 / 512 bit) and with HAS_MM / HAS_ST = whether the shell has the AXI-MM / AXI-Stream ports; the user's ports the shell does
 not have (the other interface of an MM-only or ST-only variant) are declared as wires, inputs tied 0, outputs left open.
 
-Usage: gen_tb.py <shell.sv> <out.sv> [--limit-ns N] [--serial]
+Usage: gen_tb.py <shell.sv> <out.sv> [--limit-ns N] [--serial] [--byp-fault N]
 --serial instantiates the user design with SERIAL=1 (one burst / one packet at a time): the negative control of the concurrency gates.
+--byp-fault N instantiates the stream bypass user design (an AXI-Stream-only shell with descriptor bypass) with FAULT=N: the negative
+controls of the bypass rules (rtl/qdma_ref/qdma_user_byp_st.sv).
 
 The port list is read back from the generated shell, so the testbench always matches it. `qdma_user` uses
 the IP's own port names, so it is connected by name. Every other input is tied 0, other outputs are left open. A simulated-time limit
@@ -55,6 +57,11 @@ def main():
     serial = '--serial' in a
     if serial:
         a.remove('--serial')
+    fault = 0
+    if '--byp-fault' in a:
+        k = a.index('--byp-fault')
+        fault = int(a[k + 1])
+        del a[k:k + 2]
     if '--limit-ns' in a:
         k = a.index('--limit-ns')
         limit_ns = int(a[k + 1])
@@ -98,7 +105,20 @@ def main():
     conn = ', '.join(f'.{p}({p})' for p in up)
     user.append(f'  qdma_user #(.W({dw}), .HAS_MM({int(has_mm)}), .HAS_ST({int(has_st)}), .SERIAL({int(serial)})) user ({conn});')
     used |= {p for p in up if p in d}
-    if byp:
+    if byp and not has_mm:
+        # AXI-Stream-only IP with descriptor bypass: the stream bypass user design (no memory-mapped bypass-in ports exist)
+        c = []
+        osig = ['dsc', 'st_mm', 'qid', 'func', 'cidx', 'port_id', 'vld', 'rdy']
+        c += [f'.h2c_out_{s}(h2c_byp_out_{s})' for s in osig]
+        isig = ['addr', 'len', 'sop', 'eop', 'sdi', 'mrkr_req', 'no_dma', 'qid', 'func', 'cidx', 'port_id', 'vld', 'rdy']
+        c += [f'.h2c_in_{s}(h2c_byp_in_st_{s})' for s in isig]
+        used |= {f'h2c_byp_out_{s}' for s in osig} | {f'h2c_byp_in_st_{s}' for s in isig}
+        co = ['dsc', 'qid', 'func', 'port_id', 'pfch_tag', 'vld', 'rdy']
+        ci = ['addr', 'qid', 'func', 'port_id', 'pfch_tag', 'vld', 'rdy']
+        c += [f'.c2h_out_{s}(c2h_byp_out_{s})' for s in co] + [f'.c2h_in_{s}(c2h_byp_in_st_csh_{s})' for s in ci]
+        used |= {f'c2h_byp_out_{s}' for s in co} | {f'c2h_byp_in_st_csh_{s}' for s in ci}
+        user.append(f'  qdma_user_byp_st #(.FAULT({fault})) byp_user (.clk(axi_aclk), .rstn(axi_aresetn), ' + ', '.join(c) + ');')
+    elif byp:
         sig = ['dsc', 'st_mm', 'qid', 'error', 'func', 'cidx', 'port_id', 'vld', 'rdy']
         c = []
         for dr in ('h2c', 'c2h'):

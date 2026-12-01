@@ -10,6 +10,7 @@ pub mod ecc;
 pub mod data;
 #[rustfmt::skip]
 pub mod generated;
+pub mod loopback;
 pub mod memory;
 pub mod mr;
 #[cfg(feature = "mutation")]

@@ -46,6 +46,11 @@ rules! {
     tWRSTL => ("tWRSTL", Core, false, "JESD238B.01 §13.7 Table 134 (WRST_n low >= 100 ns)"),
     tWINIT1 => ("tWINIT1", Core, false, "JESD238B.01 §13.7 Table 134 (port operation >= 3 tCKTP after WRST_n high)"),
     tSLREP => ("tSLREP", Core, false, "JESD238B.01 §13.7 Table 134 note 17 (SOFT_LANE_REPAIR minimum waiting time, blank in the table: 1 us defined here)"),
+    tSMISR => ("tSMISR", Core, false, "JESD238B.01 §13.7 Table 134 note 11 (DWORD / AWORD MISR data capture to WDR capture delay, blank in the table: 100 ns defined here)"),
+    tCMISR => ("tCMISR", Core, false, "JESD238B.01 §13.5.10 / Table 134 note 16 (AWORD MISR configuration to MISR operation delay, blank in the table: 100 ns defined here)"),
+    lb_cmd => ("LB(command)", Core, false, "JESD238B.01 §6.8.2 c (in the DWORD MISR modes only RD, WR, CNOP and the MR7 / MR15 MRS are issued on the column bus)"),
+    lb_both => ("LB(both)", Core, false, "JESD238B.01 §6.8.2 a (AWORD and DWORD MISR modes cannot be used simultaneously)"),
+    aword_entry => ("AWORD(entry)", Core, false, "JESD238B.01 §6.8.2 b (the AWORD MISR modes are entered in precharge power-down / self refresh with CK stopped)"),
     wsp_protocol => ("WSP(protocol)", Core, false, "JESD238B.01 §13.2.3 (CaptureWR and ShiftWR are not asserted together)"),
     // ---- row timings (per pseudo channel)
     tRC => ("tRC", Core, true, "JESD238B.01 §10 Table 93 (tRC, vendor); §6.3.2.2 Fig 18"),

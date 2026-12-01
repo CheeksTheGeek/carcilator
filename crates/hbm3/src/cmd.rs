@@ -676,7 +676,7 @@ impl Channel {
     }
 
     // ------------------------------------------------------------------------------------------------------ MRS
-    fn exec_mrs(&mut self, ma: u8, op: u8, hc: u64, t: u64) {
+    pub(crate) fn exec_mrs(&mut self, ma: u8, op: u8, hc: u64, t: u64) {
         let name = "MRS";
         self.gate_t(name, Gate::Mrs, hc, t);
         self.settle_to(hc);
@@ -731,6 +731,9 @@ impl Channel {
         }
         self.mr.r[ma as usize] = val;
         self.mr.written |= 1 << ma;
+        if ma == 7 {
+            self.lb_mr7_written();
+        }
         if ma == 1 || ma == 2 {
             let wl = self.mr.wl();
             let rl = self.mr.rl();

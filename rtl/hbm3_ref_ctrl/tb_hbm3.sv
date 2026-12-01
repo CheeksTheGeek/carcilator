@@ -306,6 +306,7 @@ module tb;
     xchk(dq === 64'bz && aerr === 1'b0, "EXTEST_TX is ignored by a disabled channel");
     if (n_port_err == 0) $display("HBM3: PASS (%0d disable checks)", n_ext);
     else $display("HBM3: FAIL (%0d port errors)", n_port_err);
+    $display("HBM3 BFM EXPECTED-DETECTIONS: CA_PARITY 0 DATA_PARITY 0");
     #100000;
     $finish;
   endtask

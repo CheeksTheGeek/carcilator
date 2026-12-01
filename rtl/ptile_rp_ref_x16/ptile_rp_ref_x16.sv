@@ -59,7 +59,8 @@ module ptile_rp_ref_x16 #(
   input  wire [15:0] tx_cdts_limit,
   input  wire [2:0]  tx_cdts_idx,
   input  wire        irq_status,
-  output wire        sys_atten, sys_pwrfault, sys_cmdcpl, sys_predet, sys_mrl, sys_emi, sys_mrlchg, sys_predchg
+  output wire        sys_atten, sys_pwrfault, sys_cmdcpl, sys_predet, sys_mrl, sys_emi, sys_mrlchg, sys_predchg,
+  output wire        pm_turnoff, init_rst
 );
   localparam integer SW = SDW * 32;
   localparam integer EW = (SDW == 8) ? 3 : 2;
@@ -97,7 +98,7 @@ module ptile_rp_ref_x16 #(
     .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(hip_waitrequest),
     .tx_cdts_limit(tx_cdts_limit), .tx_cdts_idx(tx_cdts_idx),
     .irq_status(irq_status), .sys_atten(sys_atten), .sys_pwrfault(sys_pwrfault), .sys_cmdcpl(sys_cmdcpl), .sys_predet(sys_predet), .sys_mrl(sys_mrl), .sys_emi(sys_emi),
-    .sys_mrlchg(sys_mrlchg), .sys_predchg(sys_predchg)
+    .sys_mrlchg(sys_mrlchg), .sys_predchg(sys_predchg), .pm_turnoff(pm_turnoff), .init_rst(init_rst)
   );
 
   // ------------------------------------------------------------------ RX: slot queue
@@ -146,6 +147,11 @@ module ptile_rp_ref_x16 #(
   wire [8:0]  t_cnt = t_wp - t_rp;
   reg [2:0]   rdy_sh;
   reg         e_open, gap_done;
+  // complete TLPs queued (eop slots) and the cycles the oldest has waited: the application collects up to COLLECT cycles so that two TLPs can share a cycle (one ends in segment 0, the next starts in segment 1)
+  localparam integer COLLECT = 6;
+  reg [8:0]   t_eops;
+  reg [3:0]   t_wait;
+  integer     eop_out;
   reg [8:0]   rp_v;
   reg         open_v, c_ok;
   integer     sg, ns_v;
@@ -155,9 +161,10 @@ module ptile_rp_ref_x16 #(
   reg         hd_v;
   always @(posedge clk) begin
     rdy_sh <= {rdy_sh[1:0], tx_st_ready};
+    eop_out = 0;
     u_tx_ready <= (t_cnt < 9'd192) && !rst;
     if (rst) begin
-      t_wp <= 9'd0; t_rp <= 9'd0; e_open <= 1'b0; gap_done <= 1'b0; rdy_sh <= 3'b0;
+      t_wp <= 9'd0; t_rp <= 9'd0; e_open <= 1'b0; gap_done <= 1'b0; rdy_sh <= 3'b0; t_eops <= 9'd0; t_wait <= 4'd0;
       tx_st_valid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
       tx_st_data <= {NSEG*SW{1'b0}}; tx_st_hdr <= {NSEG*128{1'b0}}; tx_st_tlp_prfx <= {NSEG*32{1'b0}};
     end else begin
@@ -180,7 +187,7 @@ module ptile_rp_ref_x16 #(
             ns_v = hd_v ? ((((len_v == 10'd0) ? 1024 : int'(len_v)) + SDW - 1) / SDW) : 1;   // the slots of this TLP: it starts only when all of them are queued
             c_ok = 1'b0;
             if (open_v) c_ok = 1'b1;
-            else if (t_flag[rp_v[7:0]][0] && 9'(t_wp - rp_v) >= ns_v) c_ok = 1'b1;
+            else if (t_flag[rp_v[7:0]][0] && 9'(t_wp - rp_v) >= ns_v && ((sg != 0) ? (eop_out != 0) : (t_eops >= 9'd2 || t_wait >= COLLECT[3:0]))) c_ok = 1'b1;   // segment 1 only behind a TLP that ended in segment 0 of this cycle
             if (c_ok) begin
               tx_st_data[sg*SW +: SW] <= t_data[rp_v[7:0]][SW-1:0];
               tx_st_hdr[sg*128 +: 128] <= t_flag[rp_v[7:0]][0] ? t_hdr[rp_v[7:0]] : 128'h0;
@@ -189,12 +196,15 @@ module ptile_rp_ref_x16 #(
               tx_st_sop[sg] <= t_flag[rp_v[7:0]][0];
               tx_st_eop[sg] <= t_flag[rp_v[7:0]][1];
               open_v = !t_flag[rp_v[7:0]][1];
+              eop_out = eop_out + (t_flag[rp_v[7:0]][1] ? 1 : 0);
               rp_v = rp_v + 9'd1;
             end
           end
         end
         t_rp <= rp_v; e_open <= open_v;
+        t_wait <= (eop_out != 0 || t_eops == 9'd0) ? 4'd0 : (t_wait == 4'd15 ? t_wait : t_wait + 4'd1);
       end
+      t_eops <= t_eops + 9'(u_tx_valid && u_tx_eop) - 9'(eop_out);
     end
   end
 endmodule

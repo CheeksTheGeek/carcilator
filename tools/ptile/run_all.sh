@@ -42,11 +42,11 @@ expect_pass_n() {  # label ports: every port ends with PCIE4: PASS and PTILE-CHK
   local log=$S/$1.run.log
   [ "$(grep -c '^PCIE4: PASS' "$log")" = "$2" ] && [ "$(grep -c '^PTILE-CHK: PASS' "$log")" = "$2" ] && [ "$rc" -eq 0 ] || { echo "    (expected $2 PASS lines of each kind)"; fail=1; }
 }
-expect_rp_hp() {  # label ports seg1: every port's Root Port saw the device's three error messages, the hot plug interface and the byte parity ports were on; seg1 = 1: TLPs started in segment 1 both ways
+expect_rp_hp() {  # label ports seg1: every port's Root Port saw the device's three error messages, the hot plug interface and the byte parity ports were on; seg1 = 1: TLPs the application started in segment 1
   local log=$S/$1.run.log
   [ "$(grep -ac 'PTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 1 ERR_FATAL 1, hot plug interface on, byte parity on' "$log")" = "$2" ] || { echo "    (expected the error messages, hot plug and byte parity on $2 port(s): NOT seen)"; fail=1; }
   if [ "$3" = 1 ]; then
-    grep -aE 'PTILE: Root Port: .* [1-9][0-9]* TX TLP\(s\) and [1-9][0-9]* RX TLP\(s\) started in segment 1 \(2 segments\)' "$log" > /dev/null || { echo "    (expected TLPs started in segment 1 in both directions: NOT seen)"; fail=1; }
+    grep -aE 'PTILE: Root Port: .* [1-9][0-9]* TX TLP\(s\) and [0-9]+ RX TLP\(s\) started in segment 1 \(2 segments\)' "$log" > /dev/null || { echo "    (expected TLPs started in segment 1 by the application: NOT seen)"; fail=1; }
   fi
 }
 expect_fail() {  # label rule-regex

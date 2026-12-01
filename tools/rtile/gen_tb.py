@@ -207,7 +207,7 @@ def main():
                   f'      @(posedge coreclkout_hip); #1;', f'      if ({cu} !== 1\'b0 || {cv} !== 1\'b1 || {lc} <= ptm_t{k}) begin $display("PCIE4: FAIL (PTM port {k}: clk_updated_o pulse, ptm_context_valid_o or the local clock after the dialogue)"); $fatal(1); end',
                   f'      ptm_last{k} = {lc}; ptm_n{k} = ptm_n{k} + 1; repeat (300) @(posedge coreclkout_hip);', '    end',
                   f'    $display("RTILE: PTM port {k}: %0d manual update(s), local clock %0d ns after the last", ptm_n{k}, ptm_last{k});', '  end']
-            lu = pn('p0_link_up_o', k)
+            lu = pn('p0_reset_status_n_o', k)
             L += [f'  initial if ($test$plusargs("RTILE_PTM_EARLY")) begin wait ({lu} === 1\'b1); repeat (3) @(posedge coreclkout_hip); ptm_m{k} <= 1\'b1; @(posedge coreclkout_hip); ptm_m{k} <= 1\'b0; end']
     L.append(f'  {name} dut (')
     L.append(',\n'.join(f'    .{nm}({nm})' for nm, _, _ in rows))

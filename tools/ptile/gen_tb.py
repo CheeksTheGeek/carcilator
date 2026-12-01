@@ -159,6 +159,8 @@ def main():
                 app_conn.append(f"    .{k}({APP_SR_IN[k]}'d0)")
             else:
                 app_conn.append(f'    .{k}()')
+        if app == 'rp':
+            app_conn += ['    .pm_turnoff()', '    .init_rst()']   # (the R-tile's PME_Turn_Off / hot reset steps: not in the P-tile run)
         L.append(',\n'.join(app_conn))
         L.append('  );')
     if par:

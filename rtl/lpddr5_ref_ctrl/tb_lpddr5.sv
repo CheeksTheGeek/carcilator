@@ -24,7 +24,7 @@ module tb;
   parameter int RFM_MULT = 0;
   parameter int TRDQ_PS = 0;
   parameter int OPT_FUNCS = 143;      // MR21 OP[3:0] and OP[7] the die reports: write data copy, read data copy, write X, ODTD-CS, write X steering (optional functions, a vendor choice)
-  parameter int WCK_AON = 0;         // MR0 OP[2]: enhanced WCK always on supported
+  parameter int WCK_AON = 1;         // MR0 OP[2]: enhanced WCK always on supported
   parameter int MAXCYC = 40000000;
 
   localparam int NL = (P_WIDTH == 16) ? 2 : 1;
@@ -115,6 +115,7 @@ module tb;
   int d_al = 0;                      // leveled write delay
   int n_reads = 0, n_writes = 0, n_refs = 0, n_mism = 0, n_chk = 0, n_fail = 0, n_pd = 0, n_sr = 0, n_dsm = 0, n_rfm = 0, n_tests = 0, n_beats = 0, n_mwr = 0, n_bl32 = 0;
   int n_cbt2 = 0;                    // CBT mode 2 flows done
+  int n_sus = 0;                     // CAS(WCKSUS) flows done
   int e_twr = P_TWR, e_twtr_l = P_TWTR_L, e_twtr = P_TWTR;
   int f_dbi_wr = 0, f_dbi_rd = 0, f_wecc = 0, f_recc = 0, f_mwr = 0, f_bl32 = 0;
   int neg = 0, ntxn = NTXN, seed = SEED, tests = 32'h7f, feat = 0;
@@ -215,6 +216,10 @@ module tb;
   // CAS with the DC0-3 / WRX operands (Tables 309 / 311): ws_wr starts the write synchronization with them
   task automatic c_cas_ops(input bit ws_wr, input logic [3:0] dc, input bit wrx, input bit wxsa, input bit wxsb);
     cmd(7'b0001100 | {2'b00, ws_wr, 4'b0}, {wxsb, wxsa, wrx, dc});
+  endtask
+  // CAS(WCKSUS) = CAS with WS_WR = WS_FS = 1, WS_RD = 0 (Table 336)
+  task automatic c_wcksus();
+    cmd(7'b0001100 | {1'b1, 1'b0, 1'b1, 4'b0}, 7'b0);
   endtask
   task automatic c_mpc(input logic [7:0] op);
     cmd(7'b0110000 | {op[7], 6'b0}, op[6:0]);
@@ -859,6 +864,7 @@ module tb;
       if (tests & 4) rdc_fifo_test();
       if (tests & 8) traffic(ntxn);
       if (tests & 2048) wrx_test();
+      if (tests & 4096) wcksus_test();
       if (tests & 128) refresh_soak();
       if (tests & 256) mwr_spacing_test();
       if (tests & 16) power_states();
@@ -941,11 +947,39 @@ module tb;
     n_tests = n_tests + 1;
   endtask
 
+  // enhanced WCK always on mode (TESTS bit 12, 0x1000; MR0 OP[2], MR18 OP[4]; §7.7.10 Tables 336 / 337 / 369 / 370): after an access the WCK2CK sync expires, CAS(WCKSUS) goes in
+  // RL / WL + BL/n_max + RD(tWCKPST/tCK) + 1 later and the next read / write follows tWCKSUS = 4 nCK after it without any CAS(WS_*)
+  task automatic wcksus_test();
+    int tw;
+    if (WCK_AON == 0) return;
+    mrw(18, P_MR18 | 8'h10);
+    for (int rep = 0; rep < 4; rep++) begin
+      int b;
+      b = 3;
+      if (rep % 2 == 0) t_write(b, 0, rep, 0, 0); else t_read(b, 0, rep - 1, 0);
+      wait_to(sync_until + 1);                  // the previous access's synchronization has expired (Table 370)
+      c_wcksus();
+      tw = cyc;
+      synced = 1; sync_wr = (rep % 2 == 0) ? 0 : 1; sync_until = tw + 100000;   // the next read / write wakes the WCK itself (Figure 289): no CAS(WS_*)
+      gate_cy = tw + 4;                         // tWCKSUS
+      if (rep % 2 == 0) begin
+        sync_wr = 0; t_read(b, 0, rep, 0);      // the write above is read back
+      end else begin
+        t_write(b, 0, rep + 4, 0, 0);
+      end
+      n_sus = n_sus + 1;
+    end
+    if (is_any_open()) do_prea();
+    synced = 0;
+    mrw(18, P_MR18);
+    n_tests = n_tests + 1;
+  endtask
+
   task automatic finish_up();
     idle(40);
     if (n_mism == 0 && n_fail == 0 && n_reads > 0 && n_writes > 0 || neg != 0)
-      $display("LPDDR5: PASS (%0d reads checked (%0d beats), %0d writes (%0d masked, %0d BL32), %0d refreshes, %0d RFM, %0d tests, %0d checks, %0d ODT checks (%0d with the termination active), %0d CBT mode 2 flows, %0d write data copy hit groups, %0d write X writes, %0d read data copy hit groups)",
-               n_reads, n_beats, n_writes, n_mwr, n_bl32, n_refs, n_rfm, n_tests, n_chk, n_odt, n_odt_on, n_cbt2, n_wdc, n_wrx, n_rdc);
+      $display("LPDDR5: PASS (%0d reads checked (%0d beats), %0d writes (%0d masked, %0d BL32), %0d refreshes, %0d RFM, %0d tests, %0d checks, %0d ODT checks (%0d with the termination active), %0d CBT mode 2 flows, %0d write data copy hit groups, %0d write X writes, %0d read data copy hit groups, %0d WCK suspend flows)",
+               n_reads, n_beats, n_writes, n_mwr, n_bl32, n_refs, n_rfm, n_tests, n_chk, n_odt, n_odt_on, n_cbt2, n_wdc, n_wrx, n_rdc, n_sus);
     else
       $display("LPDDR5: FAIL (%0d reads, %0d writes, %0d mismatching beats, %0d check failures)", n_reads, n_writes, n_mism, n_fail);
     $display("LPDDR5: stats %s %0d Mbps tCK %0d ps: %0d power downs, %0d self refreshes, %0d deep sleeps, %0t simulated", (P_KIND == 1) ? "LPDDR5X" : "LPDDR5", P_RATE, P_TCK_PS, n_pd, n_sr, n_dsm, $time);
@@ -1514,6 +1548,10 @@ module tb;
       34: return "WDC_mode";
       35: return "WRX_mode";
       36: return "DC_seq";
+      37: return "WCKSUS_mode";
+      38: return "tWCKSUS";
+      39: return "WCKSUS_sync";
+      40: return "WCKSUS_seq";
       default: return "none";
     endcase
   endfunction
@@ -1585,6 +1623,23 @@ module tb;
         mrw(21, 8'h10); wait_to(gate_cy);
         c_act1(1, 0); c_act2(5); wait_to(cyc + P_TRCD_WR + 2);
         c_cas_ops(1, 4'b0000, 1, 0, 0); fill_wbuf(16); c_col(1, 1, 0, 0); drive_burst(16, 0, 0);
+      end
+      37: begin c_wcksus(); idle(10); end                                              // WCKSUS_mode: MR18 OP[4] = 0 (WCK always on not enabled)
+      38: begin                                                                        // tWCKSUS: the read 3 nCK after CAS(WCKSUS)
+        mrw(18, P_MR18 | 8'h10); wait_to(gate_cy);
+        c_act1(1, 0); c_act2(5); wait_to(cyc + P_TRCD + 2);
+        c_wcksus(); idle(2); c_col(0, 1, 0, 0); idle(rl + 10);
+      end
+      39: begin                                                                        // WCKSUS_sync: CAS(WCKSUS) one cycle before the write's synchronization has expired
+        mrw(18, P_MR18 | 8'h10); wait_to(gate_cy);
+        c_act1(1, 0); c_act2(5); wait_to(cyc + P_TRCD_WR + 2);
+        fill_wbuf(16); c_cas(1, 0, 0, 0); c_col(1, 1, 0, 0); drive_burst(16, 0, 0);
+        wait_to(cyc + wl + P_BLN16_SAME_MAX + P_WCKPST); c_wcksus();
+      end
+      40: begin                                                                        // WCKSUS_seq: CAS(WS_RD) after CAS(WCKSUS) (a duplicated synchronization)
+        mrw(18, P_MR18 | 8'h10); wait_to(gate_cy);
+        c_act1(1, 0); c_act2(5); wait_to(cyc + P_TRCD + 2);
+        c_wcksus(); idle(5); c_cas(0, 1, 0, 0); c_col(0, 1, 0, 0); idle(rl + 10);
       end
       36: begin                                                                        // DC_seq: the write data copy operands, then a masked write
         mrw(21, 8'h10); wait_to(gate_cy);

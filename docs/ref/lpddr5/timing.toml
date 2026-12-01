@@ -4612,6 +4612,16 @@ unit = "ns"
 src = "JESD209-5C §7.2.1.6 Table 210 (p.211)"
 
 [[param]]
+id = "tWCKSUS"
+name = "tWCKSUS"
+group = "wck"
+cfg = "*"
+desc = "CAS(WCKSUS) to the next RD / WR / MWR (3 nCK to a CAS operand command, Table 369)"
+min = { nck = 4 }
+unit = "nCK"
+src = "JESD209-5C §7.7.10 Table 337 (p.480)"
+
+[[param]]
 id = "tPGM"
 name = "tPGM"
 group = "ppr"

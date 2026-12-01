@@ -43,8 +43,9 @@ tWCK2CK absolute bounds are printed TBD; VRCG/VREF update times (Tables 298-300)
 (the model records programmed termination, no electrical behaviour).
 commands.toml: PDE CS pattern; merged-cell columns of the PRE/REF/RFM/DRFM rows (checked on the rendered page).
 mode_registers.toml: encodings of MR9, MR17, MR23, MR25, MR26, MR29, MR30, MR35-MR45, MR57 not extracted; the model keeps them as opaque bytes.
-features: the CBT mode 2 sequence timing (clock stop windows tSRECK / tCKSSR / tCSLCK / tCKCSH are modelled, `Options::clock_stop`), the tRTW notes for enhanced NT-ODT (Tables 350-352), rank-to-rank constraints (Tables 376-380) and
-the CAS constraint cells for WCKSUS are not modelled (single rank, no enhanced WCK-always-on).
+features: the tRTW notes for enhanced NT-ODT (Tables 350-352) and the rank-to-rank constraints (Tables 376-380) are not modelled (single rank). Modelled since the memory-gap work: CBT mode 2 (Table 31), the clock stop windows
+(`Options::clock_stop`), the data bus / CS termination at the pins (`odt.rs`), write data copy / write X / read data copy, and CAS(WCKSUS) with the Table 369 / 370 cells that exist in a single rank (the MRR / RFF / RDC / WFF / MPC / PDE cells
+other than the illegal ones are the generic command gates).
 
 ## Device model and gates
 The device model is `crates/lpddr5` (design: docs/design/lpddr5.md; 88 rules, CHK gate in `tests/chk.rs`), its Carcilator module `crates/lpddr5-carc`, the E2E gate `tools/lpddr5/run_all.sh` with the controller `rtl/lpddr5_ref_ctrl/tb_lpddr5.sv`, and the mutation run `tools/lpddr5/mutate.sh` (mutation-report.md, mutation-results/).

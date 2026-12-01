@@ -290,6 +290,7 @@ PS("tFC_Long", "tFC_Long", mn=ex("250 ns + 0.5 tCK"), src="§7.6.3 Table 256 (p.
 PS("tCKFSPE", "tCKFSPE", mn=mx(7.5, 4), src="§7.6.3 Table 256 (p.347)", desc="valid clock after entering FSP change")
 PS("tCKFSPX", "tCKFSPX", mn=mx(7.5, 4), src="§7.6.3 Table 256 (p.347)", desc="valid clock before the first valid command after FSP change")
 PS("tWCKSTOP", "tWCKSTOP", mn=mx(6, 2), src="§7.2.1.6 Table 210 (p.211)", group="wck", desc="valid WCK after CAS(WS_OFF)")
+PS("tWCKSUS", "tWCKSUS", mn=nck(4), unit="nCK", src="§7.7.10 Table 337 (p.480)", group="wck", desc="CAS(WCKSUS) to the next RD / WR / MWR (3 nCK to a CAS operand command, Table 369)")
 PS("tPGM", "tPGM", mn=ns(2e9), src="§7.7.4 Table 316 (p.451)", group="ppr", desc="PPR programming time (2000 ms)")
 PS("tPGM_Exit", "tPGM_Exit", mn=ns(15), src="§7.7.4 Table 316 (p.451)", group="ppr")
 PS("tPGMPST", "tPGMPST", mn=ns(500e3), src="§7.7.4 Table 316 (p.451)", group="ppr", desc="new address setting time (500 us)")

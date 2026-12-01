@@ -55,7 +55,7 @@ impl ModeRegisters {
             2 => 0, 3 => 1, 4 => 2, 6 => 3, 8 => 4, 12 => 5, 16 => 6, 24 => 7, _ => 8,
         };
         m.common[8] = ((cfg.width == Width::X8) as u8) << 6 | dens << 2 | (cfg.kind == Kind::L5X) as u8;
-        m.common[0] = ((cfg.width == Width::X8) as u8) << 1;
+        m.common[0] = ((cfg.width == Width::X8) as u8) << 1 | (cfg.options.wck_always_on_support as u8) << 2;
         if let Some((imt, mult)) = cfg.options.rfm {
             m.common[27] = (mult as u8) << 6 | ((imt / 8) as u8) << 1 | 1;
         }

@@ -18,7 +18,10 @@ between them: note 4), PRE (per bank, all banks, address-sampled variants with M
 
 ## WCK and WCK2CK synchronization (`§3`, `§7.2`)
 Reads/writes/MRR/WFF/RFF/RDC need WCK synchronized to CK. CAS(WS_WR) immediately before a write, CAS(WS_RD) before a read (no command between), CAS(WS_FS)
-standalone (valid for any following command), CAS(WS_OFF) ends the sync state, CAS(WS_WR|WS_FS) = WCK SUSPEND (enhanced WCK always on only, not modelled).
+standalone (valid for any following command), CAS(WS_OFF) ends the sync state, CAS(WS_WR|WS_FS) = WCK SUSPEND (`§7.7.10`, enhanced WCK always on):
+legal only with `Options::wck_always_on_support` (MR0 OP[2], a vendor choice defined here) and MR18 OP[4] = 1 (`WCKSUS_mode`); after the sync of the previous command has expired (RL / WL + BL/n_max + RD(tWCKPST/tCK) + 1; after CAS(WS_FS) tWCKENL_FS + tWCKPRE_static + 2:
+`WCKSUS_sync`); illegal directly after PDE, deep sleep entry, MRW-1, WFF and any CAS other than WS_FS (`WCKSUS_seq`, Table 370); the next RD / WR / MWR / MRR / WFF / RFF / RDC comes tWCKSUS = 4 nCK later (a CAS operand command 3 nCK, `tWCKSUS`) and
+needs no CAS(WS_*) (the suspend ends by itself, Figure 289); a CAS(WS_WR / WS_RD / WS_FS) after it is a duplicated sync (`WCKSUS_seq`), CAS(WS_OFF) and SRE end it.
 Latency terms by data-rate band: tWCKENL_WR/RD/FS, tWCKPRE_static/toggle (Tables 204-209). WCK must be toggling from tWCKENL + tWCKPRE_static before the DQ
 burst and stay valid for tWCKPST afterwards (MR10 OP[3:2]); after the sync-off timing of `§7.2.2` the sync state is lost and the next access needs a CAS.
 tWCKSTOP after CAS(WS_OFF) (Table 210).

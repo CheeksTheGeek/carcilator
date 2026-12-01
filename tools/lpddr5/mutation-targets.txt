@@ -30,6 +30,7 @@ tRRD|param:tRRD
 tSR|param:tSR
 tWCK2DQO_HF|param:tWCK2DQO_HF
 tWCK2DQO_LF|param:tWCK2DQO_LF
+tWCKSUS|param:tWCKSUS
 tWCK_INT|param:tWCK_INT
 tWLMRD|param:tWLMRD
 tWR|param:tWR
@@ -130,6 +131,10 @@ tCBTWCKPRE_static|rule:tCBTWCKPRE_static
 tCAENT|rule:tCAENT
 tCACD|rule:tCACD
 tXCBT|rule:tXCBT
+WCKSUS_mode|rule:WCKSUS_mode
+WCKSUS_seq|rule:WCKSUS_seq
+WCKSUS_sync|rule:WCKSUS_sync
+tWCKSUS|rule:tWCKSUS
 WDC_mode|rule:WDC_mode
 WRX_mode|rule:WRX_mode
 DC_seq|rule:DC_seq

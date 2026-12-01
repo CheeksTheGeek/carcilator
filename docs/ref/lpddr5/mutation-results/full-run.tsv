@@ -350,3 +350,13 @@ WDC_mode	rule:WDC_mode:-1	na
 DC_seq	rule:DC_seq:-1	na	
 WRX_mode	rule:WRX_mode:+1	na	
 WRX_mode	rule:WRX_mode:-1	na	
+tWCKSUS	param:tWCKSUS:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+WCKSUS_seq	rule:WCKSUS_seq:+1	na	
+tWCKSUS	rule:tWCKSUS:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+tWCKSUS	param:tWCKSUS:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+WCKSUS_seq	rule:WCKSUS_seq:-1	na	
+tWCKSUS	rule:tWCKSUS:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+WCKSUS_mode	rule:WCKSUS_mode:+1	na	
+WCKSUS_sync	rule:WCKSUS_sync:+1	killed	chk::every_registered_rule_negative_and_at_limit 
+WCKSUS_mode	rule:WCKSUS_mode:-1	na	
+WCKSUS_sync	rule:WCKSUS_sync:-1	killed	chk::every_registered_rule_negative_and_at_limit 

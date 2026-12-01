@@ -99,6 +99,9 @@ impl Device {
         self.common_gates(&c, name);
         self.prev_cmd_cy = self.last_cmd_cy;
         self.last_cmd_cy = Some(cy);
+        self.prev_cmd = self.last_cmd;
+        self.last_cmd = Some((c, cy));
+        self.wcksus_next(&c, cy, name);
         match c {
             Cmd::Des | Cmd::Nop => {}
             Cmd::Pde => {}
@@ -577,9 +580,7 @@ impl Device {
                 self.sync_until = None;
                 self.wsoff_cy = Some(cy);
             }
-            (true, false, true) => {
-                self.v(Rule::CMD_illegal, Some(name), None, "CAS(WCKSUS) needs enhanced WCK always on mode (MR0 OP[2]), not modelled".into());
-            }
+            (true, false, true) => self.wcksus_cas(cy, name),
             (false, false, false) => {
                 self.pending_b3 = o.wxsb_b3 && !o.wrx;
                 if o.dc != 0 || o.wrx {
@@ -607,6 +608,81 @@ impl Device {
                     self.cas_fs_cy = Some(cy);
                 }
             }
+        }
+    }
+
+    /// CAS(WCKSUS) (§7.7.10 Table 336): legal only with the enhanced WCK always on mode supported (MR0 OP[2]) and enabled (MR18 OP[4]); not while a WCK2CK synchronization
+    /// is still running or being set up, and not right after the commands Table 370 lists as illegal. The next RD / WR / MWR / MRR / WFF / RFF / RDC wakes the WCK itself.
+    fn wcksus_cas(&mut self, cy: u64, name: &'static str) {
+        if !(self.cfg.options.wck_always_on_support && self.mr.wck_always_on()) {
+            self.v(Rule::WCKSUS_mode, Some(name), None, "CAS(WCKSUS) needs the enhanced WCK always on mode supported (MR0 OP[2]) and enabled (MR18 OP[4])".into());
+            return;
+        }
+        if let Some((pc, _)) = self.prev_cmd {
+            let bad = match pc {
+                Cmd::Pde | Cmd::Wff | Cmd::Mrw1(_) => true,
+                Cmd::Sre { dsm, .. } => dsm,
+                Cmd::Cas(o) => !(o.ws_fs && !o.ws_rd),
+                _ => false,
+            };
+            if bad {
+                self.v(Rule::WCKSUS_seq, Some(name), None, format!("CAS(WCKSUS) directly after {} (Table 370: illegal)", pc.abbr()));
+            }
+        }
+        if self.synced {
+            match (self.sync_until, self.cas_fs_cy) {
+                (Some(u), _) => {
+                    let need = lim(Rule::WCKSUS_sync, u + 1);
+                    if cy < need {
+                        self.v(Rule::WCKSUS_sync, Some(name), None, format!("CAS(WCKSUS) at cycle {cy} interrupts the WCK2CK synchronization that lasts until cycle {u} (Table 370: RL / WL + BL/n_max + RD(tWCKPST/tCK) + 1)"));
+                    }
+                }
+                (None, Some(f)) => {
+                    let need = lim(Rule::WCKSUS_sync, f + self.fs_lat() + 2);
+                    if cy < need {
+                        self.v(Rule::WCKSUS_sync, Some(name), None, format!("CAS(WCKSUS) at cycle {cy} after the CAS(WS_FS) of cycle {f} (Table 370: tWCKENL_FS + tWCKPRE_static + 2)"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.synced = false;
+        self.sync_until = None;
+        self.cas_fs_cy = None;
+        self.wcksus = Some(cy);
+    }
+
+    /// The command after a CAS(WCKSUS) (Table 369, tWCKSUS of Table 337): a data command wakes the WCK2CK state itself (Figure 289), a CAS(WS_WR / WS_RD / WS_FS) would be a
+    /// duplicated synchronization (illegal), CAS(WS_OFF) ends the state, SRE drops it.
+    fn wcksus_next(&mut self, c: &Cmd, cy: u64, name: &'static str) {
+        let Some(s) = self.wcksus else { return };
+        let since = cy.saturating_sub(s);
+        match c {
+            Cmd::Wr { .. } | Cmd::Mwr { .. } | Cmd::Rd { .. } | Cmd::Mrr(_) | Cmd::Wff | Cmd::Rff | Cmd::Rdc => {
+                let need = lim(Rule::tWCKSUS, self.nck("tWCKSUS"));
+                if since < need {
+                    self.v(Rule::tWCKSUS, Some(name), None, format!("{name} {since} nCK after CAS(WCKSUS), tWCKSUS = {need} nCK"));
+                }
+                self.synced = true;
+                self.sync_until = None;
+                self.sync_wr = matches!(c, Cmd::Wr { .. } | Cmd::Mwr { .. } | Cmd::Wff);
+                self.wcksus = None;
+            }
+            Cmd::Cas(o) if o.ws_wr || o.ws_rd || o.ws_fs => {
+                if o.ws_wr && o.ws_rd && o.ws_fs {
+                    self.wcksus = None;
+                } else {
+                    self.v(Rule::WCKSUS_seq, Some(name), None, "CAS(WS_WR / WS_RD / WS_FS / WCKSUS) after CAS(WCKSUS): a duplicated WCK2CK SYNC initiation is illegal (Table 369 note 2)".into());
+                }
+            }
+            Cmd::Cas(_) => {
+                let need = lim(Rule::tWCKSUS, 3);
+                if since < need {
+                    self.v(Rule::tWCKSUS, Some(name), None, format!("CAS operand command {since} nCK after CAS(WCKSUS), minimum {need} nCK (Table 369)"));
+                }
+            }
+            Cmd::Sre { .. } => self.wcksus = None,
+            _ => {}
         }
     }
 

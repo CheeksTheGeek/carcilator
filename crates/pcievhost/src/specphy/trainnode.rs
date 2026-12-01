@@ -2088,6 +2088,7 @@ impl TrainNode {
     pub fn clock(&mut self, pins: PinsIn) -> PinsOut {
         self.clock += 1;
         self.rx_ei_mask = pins.elec_idle_in;
+        self.core.rx_idle_mask = pins.elec_idle_in;
         let lut = self.core.lb_lut_lane();
         self.rx_clock(&pins.link_in, (pins.elec_idle_in >> lut.unwrap_or(0)) & 1 != 0);
         if self.core.lb_echo() {

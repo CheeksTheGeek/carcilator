@@ -76,6 +76,10 @@ pub enum RtFault {
     ClNoDetect,
     /// CompLoadBoard.Pattern starts at Setting #1 (it must not, 4.3.7.1.2) (`PHY-RTX-14`).
     ClSetting1,
+    /// Every entry into CompLoadBoard sends the same Compliance Pattern setting instead of advancing it (`PHY-RTX-19`).
+    ClNoAdvance,
+    /// CompLoadBoard.Exit: Pseudo Port A sends the Electrical Idle Exit pattern on every Lane, not on the Lanes where the exit was detected on Pseudo Port B (`PHY-RTX-20`).
+    ClExitAllLanes,
     /// CompLoadBoard.Exit omits the eight EIOS of a Transmitter that was above 2.5 GT/s (`PHY-RTX-15`).
     ClNoEios,
     /// The switch between Forwarding and Execution mode does not wait for, and does not keep, 16 TS1 between the last EIEOS of one mode and the first of the other (`PHY-RTX-16`).
@@ -131,11 +135,15 @@ pub enum Ev {
     /// Follower Loopback.Exit: the data rate of the Pseudo Ports after it, and whether both are in Forwarding mode.
     LbExit { rate: RateIx, forwarding: bool },
     /// CompLoadBoard.Entry: Pseudo Port `a` received the Compliance Pattern; whether Receiver Detection on the other found Receivers, and whether the Transmitters were idle.
-    ClEntry { a: usize, receivers: bool, a_idle: bool, b_idle: bool, next_pattern: bool },
-    /// CompLoadBoard.Pattern: the setting sent (Table 4-49 number), its rate, the electrical idle before a rate change (picoseconds), the entries so far, whether a TS was seen since reset.
-    ClPattern { setting: u32, rate: RateIx, ei_ps: u64, entries: u32, ts_seen: bool },
-    /// CompLoadBoard.Exit: A's Electrical Idle Exit pattern (picoseconds), B's EIOS count and electrical idle (picoseconds) when it had left 2.5 GT/s, B's rate after.
-    ClExit { a_pattern_ps: u64, b_eios: u8, b_ei_ps: u64, b_was: RateIx, rate_after: RateIx },
+    /// `via_eios`: the Port went through an EIOS and an Electrical Idle of `ei_ps` picoseconds first (its Compliance Pattern is at another data rate, 4.3.6 p.570), else the
+    /// Compliance Pattern at 2.5 GT/s came straight after the TS1 with PAD numbers.
+    ClEntry { a: usize, receivers: bool, a_idle: bool, b_idle: bool, next_pattern: bool, via_eios: bool, ei_ps: u64 },
+    /// CompLoadBoard.Pattern: the setting sent (Table 4-49 number), its rate, the electrical idle before a rate change (picoseconds), the entries so far, whether a TS was seen since reset,
+    /// the Retimer's highest data rate (the settings of Table 4-49 it can send).
+    ClPattern { setting: u32, rate: RateIx, ei_ps: u64, entries: u32, ts_seen: bool, max_rate: RateIx },
+    /// CompLoadBoard.Exit: A's Electrical Idle Exit pattern (picoseconds) and the Lanes it was sent on, the Lanes where Pseudo Port B detected the Electrical Idle exit (all Lanes when
+    /// Entry went straight to Exit), B's EIOS count and electrical idle (picoseconds) when it had left 2.5 GT/s, B's rate after.
+    ClExit { a_pattern_ps: u64, a_lanes: u32, exit_lanes: u32, b_eios: u8, b_ei_ps: u64, b_was: RateIx, rate_after: RateIx },
     FtDone { idle_ps: u64, next: RateIx, error: RateIx, expect_next: RateIx, by_timeout: bool },
     /// Force Timeout ended by its timeout, after this many picoseconds in the state.
     FtTimeout { ps: u64 },
@@ -190,6 +198,16 @@ pub struct RtShared {
     cl_a_done: bool,
     cl_b_done: bool,
     cl_a_ps: u64,
+    /// The Lanes where B saw the Electrical Idle exit that ended CompLoadBoard.Pattern.
+    cl_exit_mask: u32,
+    /// The Lanes Pseudo Port A sent its Electrical Idle Exit pattern on.
+    cl_a_mask: u32,
+    /// How CompLoadBoard was entered: through an EIOS (4.3.6 p.570 first alternative), the picoseconds of Electrical Idle after it.
+    cl_via_eios: bool,
+    cl_via_ei_ps: u64,
+    /// A Pseudo Port received an EIOS on Lanes that were receiving TS1 with PAD numbers for 5 ms or more, and how long its Receivers have been in Electrical Idle since (picoseconds).
+    pad_eios: [bool; 2],
+    pad_ei_ps: [u64; 2],
     /// Receiver Detection of Pseudo Port B (settable by a test that attaches or removes the load).
     pub cl_receivers: bool,
     // ---- Follower Loopback
@@ -281,6 +299,12 @@ impl RtShared {
             cl_a_done: false,
             cl_b_done: false,
             cl_a_ps: 0,
+            cl_exit_mask: 0,
+            cl_a_mask: 0,
+            cl_via_eios: false,
+            cl_via_ei_ps: 0,
+            pad_eios: [false; 2],
+            pad_ei_ps: [0; 2],
             cl_receivers: true,
             lb_run: [0; 2],
             lb_run_real: [0; 2],
@@ -432,14 +456,30 @@ impl RtShared {
             let pad_ts1 = rx.iter().flatten().any(|r| matches!(r, RxOs::Ts(t) if t.kind == TsKind::Ts1 && t.link == super::train::PAD && t.lane == super::train::PAD));
             let nothing = rx.iter().all(|r| r.is_none());
             let quiet = rx.iter().flatten().all(|r| matches!(r, RxOs::Quiet)) && rx.iter().any(|r| r.is_some());
+            // 4.3.6 p.570, first alternative: after the 5 ms of TS1 with PAD numbers an EIOS, then a period of Electrical Idle of less than 5 ms, then an Electrical Idle exit that cannot be
+            // forwarded (the Port attached to the Receiver changes the data rate for its Compliance Pattern: it sent the EIOS, idled, and its pattern is at the new rate, which the
+            // Retimer was not told about by a speed change handshake); the EIOS and the idle do not wipe the 5 ms
+            let eios_rx = rx.iter().flatten().any(|r| matches!(r, RxOs::Eios));
             if pad_ts1 {
                 self.ts1pad[side] += 1;
                 self.none_run[side] = 0;
+                self.pad_eios[side] = false;
+            } else if eios_rx && self.ts1pad[side] >= 5 * MS && !self.pad_eios[side] {
+                self.pad_eios[side] = true;
+                self.pad_ei_ps[side] = 0;
             } else if nothing {
                 self.none_run[side] += 1;
-            } else if !quiet && !rx.iter().flatten().all(|r| matches!(r, RxOs::Skp)) {
+            } else if quiet && self.pad_eios[side] {
+                self.pad_ei_ps[side] += slot_ps(self.rate);
+                if self.pad_ei_ps[side] >= 5_000_000_000 {
+                    // idle for 5 ms or more: not a Compliance Pattern change of rate
+                    self.pad_eios[side] = false;
+                    self.ts1pad[side] = 0;
+                }
+            } else if !quiet && !eios_rx && !rx.iter().flatten().all(|r| matches!(r, RxOs::Skp)) {
                 self.none_run[side] = 0;
                 self.ts1pad[side] = 0;
+                self.pad_eios[side] = false;
             }
             self.quiet_run[side] = if quiet || nothing { self.quiet_run[side] + 1 } else { 0 };
             if any_ts {
@@ -555,9 +595,13 @@ impl RtShared {
                     self.cl_a_done = false;
                     self.cl_b_done = false;
                     self.cl_set = None;
-                    self.eq_log.push(format!("[{}] enters CompLoadBoard, Pseudo Port {} received the Compliance Pattern", self.now, a));
+                    self.cl_via_eios = self.pad_eios[a];
+                    self.cl_via_ei_ps = self.pad_ei_ps[a];
+                    self.eq_log.push(format!("[{}] enters CompLoadBoard, Pseudo Port {} received the Compliance Pattern{}", self.now, a, if self.cl_via_eios { " at another data rate (EIOS, Electrical Idle, Electrical Idle exit)" } else { "" }));
                     self.ts1pad = [0; 2];
                     self.none_run = [0; 2];
+                    self.pad_eios = [false; 2];
+                    self.pad_ei_ps = [0; 2];
                     break;
                 }
             }
@@ -601,7 +645,8 @@ impl RtShared {
                 if side == b {
                     let rcv = self.cl_receivers && self.cfg.cl_receivers;
                     let next_pattern = rcv || self.cfg.fault == RtFault::ClNoDetect;
-                    self.ev(Ev::ClEntry { a, receivers: rcv, a_idle: true, b_idle: true, next_pattern });
+                    let (via_eios, ei_ps) = (self.cl_via_eios, self.cl_via_ei_ps);
+                    self.ev(Ev::ClEntry { a, receivers: rcv, a_idle: true, b_idle: true, next_pattern, via_eios, ei_ps });
                     self.cl_stage = if next_pattern { 1 } else { 3 };
                     self.cl_ps = 0;
                 }
@@ -617,14 +662,15 @@ impl RtShared {
                     let seq = super::compl::sequence(self.cfg.fwd.max_rate);
                     let one = self.cfg.fault == RtFault::ClSetting1;
                     let usable: Vec<_> = seq.into_iter().filter(|st| (st.number >= 2 || one) && !(self.ts_seen && st.number >= 26)).collect();
-                    let k = (self.cl_entries as usize - 1) % usable.len().max(1);
+                    let k = if self.cfg.fault == RtFault::ClNoAdvance { 0 } else { (self.cl_entries as usize - 1) % usable.len().max(1) };
                     let st = usable[k];
                     self.cl_set = Some(st);
                     self.cl_b_was = st.rate;
                     let ei = if st.rate != 0 { super::train::COMPL_EI_PS } else { 0 };
                     let ts_seen = self.ts_seen;
                     let entries = self.cl_entries;
-                    self.ev(Ev::ClPattern { setting: st.number, rate: st.rate, ei_ps: ei, entries, ts_seen });
+                    let max_rate = self.cfg.fwd.max_rate;
+                    self.ev(Ev::ClPattern { setting: st.number, rate: st.rate, ei_ps: ei, entries, ts_seen, max_rate });
                     self.cl_ps = 0;
                     self.cl_b_ps = ei;
                 }
@@ -639,8 +685,12 @@ impl RtShared {
                     return vec![TxOs::Quiet; n];
                 }
                 // an Electrical Idle exit on a Lane that detected a Receiver: the other Port's lanes became active
-                let exit = self.rx[b].iter().any(|r| !matches!(r, Some(RxOs::Quiet))) && self.cl_ps > 20 * ps;
+                // (B's receivers: a Lane whose pins are not in Electrical Idle has an exit: a Port's Ordered Sets, or the 100 MHz signal of the compliance load board)
+                let active = !core.rx_idle_mask as u32 & ((1u32 << n) - 1);
+                let exit = (self.rx[b].iter().any(|r| !matches!(r, Some(RxOs::Quiet))) || active != 0) && self.cl_ps > 20 * ps;
                 if exit {
+                    // "the Lane(s) where Electrical Idle exit was detected on Pseudo Port B" (4.3.7.1.3)
+                    self.cl_exit_mask = if active != 0 { active } else { (1u32 << n) - 1 };
                     self.cl_stage = 2;
                     self.cl_ps = 0;
                     self.cl_eios = 0;
@@ -654,11 +704,17 @@ impl RtShared {
                 let a_ps = slot_ps(0);
                 if self.cl_stage == 3 && self.cl_b_ps == 0 {
                     self.cl_b_was = self.rate;
+                    // Entry went straight to Exit: no Lane detected an Electrical Idle exit, the pattern goes out on all of them
+                    self.cl_exit_mask = (1u32 << n) - 1;
                 }
                 if side == a {
                     self.cl_ps_a_add(a_ps);
                     if self.cl_a_ps < 1_000_000_000 {
-                        return vec![TxOs::Eieos; n];
+                        let all = self.cfg.fault == RtFault::ClExitAllLanes;
+                        let mask = self.cl_exit_mask;
+                        let tx: Vec<TxOs> = (0..n).map(|l| if all || mask >> l & 1 != 0 { TxOs::Eieos } else { TxOs::Quiet }).collect();
+                        self.cl_a_mask |= tx.iter().enumerate().filter(|(_, t)| matches!(t, TxOs::Eieos)).fold(0, |m, (l, _)| m | 1 << l);
+                        return tx;
                     }
                     self.cl_a_done = true;
                     return vec![TxOs::Quiet; n];
@@ -679,7 +735,9 @@ impl RtShared {
                 self.cl_b_done = true;
                 if self.cl_a_done {
                     let (ap, be, bp, bw) = (self.cl_a_ps, self.cl_eios, self.cl_b_ps, self.cl_b_was);
-                    self.ev(Ev::ClExit { a_pattern_ps: ap, b_eios: be, b_ei_ps: bp, b_was: bw, rate_after: 0 });
+                    let (al, el) = (self.cl_a_mask, self.cl_exit_mask);
+                    self.ev(Ev::ClExit { a_pattern_ps: ap, a_lanes: al, exit_lanes: el, b_eios: be, b_ei_ps: bp, b_was: bw, rate_after: 0 });
+                    self.cl_a_mask = 0;
                     self.mode = RtMode::Forwarding;
                     self.next_rate = 0;
                     self.error_rate = 0;
@@ -1116,6 +1174,9 @@ pub const RULES: &[RtRule] = &[
     RtRule { id: "PHY-RTX-16", cite: "4.3.5 p.568" },
     RtRule { id: "PHY-RTX-17", cite: "4.3.5 p.568, 4.2.8.4" },
     RtRule { id: "PHY-RTX-18", cite: "4.3.7.2.3 p.590" },
+    RtRule { id: "PHY-RTX-19", cite: "4.3.7.1.2 p.587" },
+    RtRule { id: "PHY-RTX-20", cite: "4.3.7.1.3 p.587" },
+    RtRule { id: "PHY-RTX-21", cite: "4.3.6 p.569" },
 ];
 
 /// Found: rule ids with a detail.
@@ -1134,6 +1195,7 @@ fn timeout_window(rate: RateIx, phase: u8, upstream: bool) -> (u32, u32) {
 /// The rules of 4.3.7.2 against what the Retimer logged.
 pub fn check(log: &[(u64, Ev)]) -> Found {
     let mut f: Found = vec![];
+    let mut prev_setting: Option<u32> = None;
     for (t, e) in log {
         match e {
             Ev::EnterEq { ec10, .. } if *ec10 < 2 => f.push(("PHY-RTX-01", format!("[{t}] Execution mode entered after {ec10} TS1 with EC = 10b"))),
@@ -1170,16 +1232,35 @@ pub fn check(log: &[(u64, Ev)]) -> Found {
                 }
             }
             Ev::ClEntry { receivers, next_pattern, a_idle, b_idle, .. } if *next_pattern && !*receivers || !*a_idle || !*b_idle => f.push(("PHY-RTX-13", format!("[{t}] CompLoadBoard.Entry: receivers {receivers}, next state Pattern {next_pattern}"))),
-            Ev::ClPattern { setting, rate, ei_ps, entries, ts_seen } => {
-                // each consecutive entry advances the setting; the setting changes the rate only after 1 ms .. 2 ms of electrical idle; #26 and later only if no TS was seen
+            Ev::ClPattern { setting, rate, ei_ps, ts_seen, max_rate, .. } => {
+                // the setting changes the rate only after 1 ms .. 2 ms of electrical idle; #26 and later only if no TS was seen; not Setting #1
                 let bad_ei = *rate != 0 && !(1_000_000_000..=2_000_000_000).contains(ei_ps);
                 let bad_adv = *setting == 1;
                 if bad_ei || bad_adv || (*ts_seen && *setting >= 26) {
                     f.push(("PHY-RTX-14", format!("[{t}] CompLoadBoard.Pattern setting {setting} rate {rate} idle {ei_ps} ps")));
                 }
-                let _ = entries;
+                // "each consecutive entry into CompLoadBoard advances the pattern" (4.3.7.1.2): the settings of Table 4-49 the Retimer's rate has, #1 left out, in order, round again
+                // after the last (and, once a TS was seen, #26 and later left out)
+                let usable: Vec<u32> = super::compl::sequence(*max_rate).iter().map(|s| s.number).filter(|&n| n >= 2 && !(*ts_seen && n >= 26)).collect();
+                let want = match prev_setting {
+                    None => usable.first().copied(),
+                    Some(p) => usable.iter().position(|&n| n == p).map(|i| usable[(i + 1) % usable.len()]),
+                };
+                if *setting != 1 && want.is_some_and(|w| w != *setting) {
+                    f.push(("PHY-RTX-19", format!("[{t}] CompLoadBoard entry sent setting {setting} after {prev_setting:?}, the next one is {want:?}")));
+                }
+                prev_setting = Some(*setting);
             }
-            Ev::ClExit { a_pattern_ps, b_eios, b_was, rate_after, .. } if *a_pattern_ps < 1_000_000_000 || (*b_was != 0 && *b_eios < 8) || *rate_after != 0 => f.push(("PHY-RTX-15", format!("[{t}] CompLoadBoard.Exit: A pattern {a_pattern_ps} ps, B EIOS {b_eios} (was rate {b_was}), rate after {rate_after}"))),
+            Ev::ClEntry { via_eios: true, ei_ps, .. } if *ei_ps >= 5_000_000_000 => f.push(("PHY-RTX-21", format!("[{t}] CompLoadBoard entered after {ei_ps} ps of Electrical Idle behind an EIOS, the limit is 5 ms"))),
+            Ev::ClExit { a_pattern_ps, a_lanes, exit_lanes, b_eios, b_was, rate_after, .. } => {
+                if *a_pattern_ps < 1_000_000_000 || (*b_was != 0 && *b_eios < 8) || *rate_after != 0 {
+                    f.push(("PHY-RTX-15", format!("[{t}] CompLoadBoard.Exit: A pattern {a_pattern_ps} ps, B EIOS {b_eios} (was rate {b_was}), rate after {rate_after}")));
+                }
+                // "on the Lane(s) where Electrical Idle exit was detected on Pseudo Port B"
+                if a_lanes != exit_lanes {
+                    f.push(("PHY-RTX-20", format!("[{t}] CompLoadBoard.Exit: A sent the Electrical Idle Exit pattern on lanes {a_lanes:#x}, the exit was detected on {exit_lanes:#x}")));
+                }
+            }
             Ev::LbEnter { run, .. } if *run < 2 => f.push(("PHY-RTX-12", format!("[{t}] Follower Loopback entered after {run} TS with the Loopback bit"))),
             Ev::LbTx { side, follower: false, quiet: false } => f.push(("PHY-RTX-10", format!("[{t}] pseudo port {side} (not the Follower) transmits"))),
             Ev::LbExit { rate, forwarding } if *rate != 0 || !forwarding => f.push(("PHY-RTX-11", format!("[{t}] Follower Loopback.Exit leaves rate {rate} (Forwarding {forwarding})"))),
@@ -1634,6 +1715,107 @@ mod tests {
         }
         b
     }
+
+    /// The compliance load board on the far side of the Retimer and the Link partner of Pseudo Port A that it cycles (4.2.7.2.2 p.460 IMPLEMENTATION NOTE: "the compliance load
+    /// (base) board may send a 100 MHz signal for about 1 ms on one leg of a differential pair on any Lane to cycle the device to the desired speed and de-emphasis level"): node 3
+    /// (the Link partner of the Downstream Pseudo Port) is silent; `delay` clocks after the Retimer's CompLoadBoard.Pattern has the Transmitter of Pseudo Port B on the wire the
+    /// board sends the 100 MHz signal (`toggle`: the Lanes it is on; the other Lanes stay in Electrical Idle) for `len` clocks (symbol times: 250 000 at 2.5 GT/s are 1 ms) and goes
+    /// silent again. Node 0, the Device Under Test attached to Pseudo Port A, enters Polling.Compliance for entry k (Enter Compliance, setting k of Table 4-49: #1 at 2.5 GT/s for the
+    /// first entry, then #2, #3, ... each at its rate) once the Retimer is forwarding and has seen its TS1 with PAD numbers for 5 ms, and leaves it when the Retimer's Electrical Idle Exit
+    /// pattern reaches it. Runs until `entries` CompLoadBoard.Exit (at most `max` clocks).
+    pub fn cl_multi_run(fault: RtFault, entries: usize, delay: u64, len: u64, toggle: &[usize], max: u64) -> Bench {
+        let mut cfg = RtCfg::new(4, 2);
+        cfg.fault = fault;
+        let mut b = bench(cfg, 0, 2);
+        b.quiet_node = Some((3, u64::MAX));
+        let seq = super::super::compl::sequence(4);
+        let tmask: u16 = toggle.iter().fold(0, |m, &l| m | 1 << l);
+        let (mut patterns_seen, mut on_wire_at, mut toggle_until, mut armed) = (0usize, None::<u64>, 0u64, 0usize);
+        for _ in 0..max {
+            b.step();
+            let (patterns, ei, stage, exits, fwd, pad) = {
+                let rt = b.rt.borrow();
+                (rt.log.iter().filter(|(_, e)| matches!(e, Ev::ClPattern { .. })).count(), rt.cl_b_ps, rt.cl_stage, rt.log.iter().filter(|(_, e)| matches!(e, Ev::ClExit { .. })).count(), rt.mode == RtMode::Forwarding, rt.ts1pad[0])
+            };
+            // the DUT: Enter Compliance for the next entry once the Retimer is forwarding with its 5 ms of TS1 PAD behind it; clear again when the Retimer entered CompLoadBoard
+            if armed == exits && fwd && pad >= 6 * MS && b.nodes[0].core.state() == St::PollActive && b.nodes[0].core.ts_sent_in_state() >= 6 * MS {
+                let st = seq[armed.min(seq.len() - 1)];
+                b.nodes[0].core.cfg.compl.target = st.rate;
+                b.nodes[0].core.cfg.compl.preset = st.preset;
+                b.nodes[0].core.set_enter_compliance(true);
+                armed += 1;
+            }
+            if patterns > patterns_seen {
+                patterns_seen = patterns;
+                on_wire_at = None;
+                b.nodes[0].core.set_enter_compliance(false);
+            }
+            if patterns_seen > 0 && stage == 1 && ei == 0 && on_wire_at.is_none() && exits < patterns_seen {
+                on_wire_at = Some(b.clk);
+            }
+            if on_wire_at.is_some_and(|t| b.clk == t + delay) {
+                toggle_until = b.clk + len;
+            }
+            b.out[3] = if b.clk < toggle_until { PinsOut { link_out: [0x155; 16], elec_idle_out: !tmask, ..Default::default() } } else { PinsOut { elec_idle_out: 0xffff, ..Default::default() } };
+            if exits >= entries {
+                break;
+            }
+        }
+        b
+    }
+
+    /// CompLoadBoard re-entries beyond the first (4.3.7.1.2 "each consecutive entry into CompLoadBoard advances the pattern"; 4.3.6 p.569: the Compliance Pattern of the Port that
+    /// changes the data rate comes after an EIOS and an Electrical Idle) and the 100 MHz signal of the compliance load board (4.2.7.2.2 p.460) that ends each pattern: three entries
+    /// at Settings #2 (5.0 GT/s, -3.5 dB), #3 (5.0 GT/s, -6 dB) and #4 (8.0 GT/s, preset 0), the first from the Compliance Pattern at 2.5 GT/s, the others through an EIOS, each ended
+    /// by the signal on Lane 0 only (the Electrical Idle Exit pattern of Pseudo Port A goes out on that Lane only).
+    #[test]
+    fn comp_load_board_is_entered_again_and_advances_the_pattern_each_time() {
+        let b = cl_multi_run(RtFault::None, 3, 100_000, 250_000, &[0], 30_000_000);
+        let rt = b.rt.borrow();
+        let ev = |f: &dyn Fn(&Ev) -> bool| rt.log.iter().filter(|(_, e)| f(e)).map(|(_, e)| e.clone()).collect::<Vec<_>>();
+        let patterns = ev(&|e| matches!(e, Ev::ClPattern { .. }));
+        assert_eq!(patterns.len(), 3, "{:?} {:?}", rt.eq_log, patterns);
+        let nums: Vec<(u32, RateIx, u32)> = patterns.iter().map(|e| if let Ev::ClPattern { setting, rate, entries, .. } = e { (*setting, *rate, *entries) } else { unreachable!() }).collect();
+        assert_eq!(nums, vec![(2, 1, 1), (3, 1, 2), (4, 2, 3)]);
+        let entries = ev(&|e| matches!(e, Ev::ClEntry { .. }));
+        let via: Vec<bool> = entries.iter().map(|e| matches!(e, Ev::ClEntry { via_eios: true, .. })).collect();
+        assert_eq!(via, vec![false, true, true], "{entries:?}");
+        for e in &entries {
+            if let Ev::ClEntry { via_eios: true, ei_ps, .. } = e {
+                assert!((1_000_000_000..5_000_000_000).contains(ei_ps), "{ei_ps}");
+            }
+        }
+        let exits = ev(&|e| matches!(e, Ev::ClExit { .. }));
+        assert_eq!(exits.len(), 3);
+        for e in &exits {
+            assert!(matches!(e, Ev::ClExit { a_lanes: 1, exit_lanes: 1, b_eios: 8, rate_after: 0, .. }), "{e:?}");
+        }
+        assert_eq!(rt.mode, RtMode::Forwarding);
+        assert!(check(&rt.log).is_empty(), "{:?}", check(&rt.log));
+    }
+
+    #[test]
+    fn negative_phy_rtx_19() {
+        // a Retimer that sends the same setting on every entry
+        let b = cl_multi_run(RtFault::ClNoAdvance, 2, 100_000, 250_000, &[0], 30_000_000);
+        only(check(&b.rt.borrow().log), "PHY-RTX-19");
+    }
+
+    #[test]
+    fn negative_phy_rtx_20() {
+        // the Electrical Idle Exit pattern on both Lanes although only Lane 0 had the exit
+        let b = cl_multi_run(RtFault::ClExitAllLanes, 1, 100_000, 250_000, &[0], 30_000_000);
+        only(check(&b.rt.borrow().log), "PHY-RTX-20");
+    }
+
+    #[test]
+    fn negative_phy_rtx_21() {
+        // entered through an EIOS after 6 ms of Electrical Idle (the Link partner is gone, it is no Compliance Pattern at another rate)
+        let entry = |ei_ps| (1u64, Ev::ClEntry { a: 0, receivers: true, a_idle: true, b_idle: true, next_pattern: true, via_eios: true, ei_ps });
+        assert!(check(&[entry(1_500_000_000)]).is_empty());
+        only(check(&[entry(6_000_000_000)]), "PHY-RTX-21");
+    }
+
 
     #[test]
     fn comp_load_board_without_a_receiver_goes_straight_to_exit() {

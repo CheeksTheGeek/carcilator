@@ -581,6 +581,8 @@ pub struct Ltssm {
     comp_exit_req: bool,
     ei_exit: bool,
     ei_exit_seen: bool,
+    /// Electrical idle of each Lane's Receiver as the pins showed it at the last clock (bit set: idle); a Retimer's Pseudo Port reads it for the Lanes where it saw an exit (4.3.7.1.3).
+    pub rx_idle_mask: u16,
     pub comp_log: Vec<String>,
     // ---- Retimer Execution mode (4.3.7, `specphy::retltssm`): this Ltssm is a Pseudo Port adopted into Recovery.Equalization
     /// The Retimer holds this Pseudo Port's Phase 2 Passive / Phase 3 Passive: its request search is done but the phase does not end (4.3.7.2.2.4, 4.3.7.2.1.4).
@@ -712,6 +714,7 @@ impl Ltssm {
             comp_exit_req: false,
             ei_exit: false,
             ei_exit_seen: false,
+            rx_idle_mask: 0xffff,
             comp_log: vec![],
             rt_hold: false,
             rt_ree: None,
@@ -807,6 +810,11 @@ impl Ltssm {
     /// "If directed": leave Polling.Compliance for Detect (entry by TS1 Compliance Receive bits).
     pub fn request_compliance_exit(&mut self) {
         self.comp_exit_req = true;
+    }
+
+    /// Training Sequence slots (TS1 / TS2, not EIEOS) sent since the state was entered.
+    pub fn ts_sent_in_state(&self) -> u32 {
+        self.tx_ts
     }
 
     /// The lane codec saw electrical idle exit on the Receivers (the Lane stopped being idle).
@@ -1626,6 +1634,8 @@ impl Ltssm {
     /// highest common rate of the eight Compliance Receive TS1 (Modified Compliance Pattern), or the next setting of Table 4-49.
     fn enter_compliance(&mut self, how: ComplEntry, rx: &[Option<RxOs>]) -> Vec<TxOs> {
         let _ = rx;
+        // (read before `goto` starts the new state's counters over: TS1 sent in Polling.Active decide whether an EIOS goes out before the rate change, 4.2.7.2.2 p.459)
+        let ts_before = self.tx_ts;
         self.stats.comp_entered += 1;
         self.comp_entry = how;
         self.comp_exit_req = false;
@@ -1654,7 +1664,7 @@ impl Ltssm {
         self.comp_wait = 0;
         self.comp_eios = 0;
         // TS1 were transmitted in Polling.Active unless the Enter Compliance bit was set before entry (then no EIOS is needed)
-        self.comp_stage = if rate != self.rate { if how == ComplEntry::LinkControl2 && self.tx_ts == 0 { 2 } else { 1 } } else { 3 };
+        self.comp_stage = if rate != self.rate { if how == ComplEntry::LinkControl2 && ts_before == 0 { 2 } else { 1 } } else { 3 };
         if self.comp_stage == 3 {
             return self.comp_tx();
         }

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Simulator-independent USB Type-C and USB Power Delivery models (USB PD R3.3 V1.0 with its ECNs, USB Type-C R2.5, USB Type-C Port Controller Interface R2 V1.3,
+//! UCSI 3.2; `docs/ref/usbpd/README.md`).
+
+pub mod bmc;
+pub mod cc;
+pub mod ev;
+pub mod msg;
+pub mod mutation;
+pub mod node;
+pub mod typec;
+pub mod harness;

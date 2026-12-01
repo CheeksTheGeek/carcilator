@@ -7,7 +7,7 @@
 //! space from 0x100: the Device Serial Number capability (when enabled), every other extended word read-only zero. The
 //! engine's mask bytes are 1 = read-only.
 
-use crate::cfg::CoreCfg;
+use crate::cfg::{CapMap, CoreCfg};
 use pcievhost::node::Engine;
 
 /// Command register (byte offset 4, low half of the word) and its Interrupt Disable bit.
@@ -100,53 +100,56 @@ fn image_base(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     w(0x38, 0, 0xffff_ffff);
     w(0x3c, u32::from(c.intx_pin) << 8, 0xffff_ff00);
     // PM: version 3; PMCSR power state writable
-    let after_pm = if c.msi_enabled { MSI_CAP } else { PCIE_CAP };
+    let (pcie, msix) = (c.caps.pcie, c.caps.msix);
+    // the list: PM -> (MSI) -> PCI Express -> (MSI-X) in the default layout, PM -> (MSI) -> (MSI-X) -> PCI Express in PG213's
+    let after_pm = if c.msi_enabled { MSI_CAP } else if c.caps == CapMap::PG213 && c.msix_enabled { msix } else { pcie };
     w(PM_CAP, 0x0003 << 16 | after_pm << 8 | 0x01, 0xffff_ffff);
     w(PM_CAP + 4, 0x0008, 0xffff_fffc);
     if c.msi_enabled {
         // message control: 64-bit capable, MMC = msi_mmc; enable (bit 0) and MME (6:4) writable
         let ctl = 0x0080 | u32::from(c.msi_mmc) << 1;
-        w(MSI_CAP, ctl << 16 | PCIE_CAP << 8 | 0x05, !(0x0071 << 16));
+        w(MSI_CAP, ctl << 16 | c.caps.msi_next(c.msix_enabled) << 8 | 0x05, !(0x0071 << 16));
         w(MSI_CAP + 4, 0, 0x0000_0003);
         w(MSI_CAP + 8, 0, 0);
         w(MSI_CAP + 12, 0, 0xffff_0000);
     }
     // PCI Express capability: version 2, endpoint
-    let after_pcie = if c.msix_enabled { MSIX_CAP } else { 0 };
-    w(PCIE_CAP, 0x0002 << 16 | after_pcie << 8 | 0x10, 0xffff_ffff);
+    let after_pcie = c.caps.pcie_next(c.msix_enabled);
+    w(pcie, 0x0002 << 16 | after_pcie << 8 | 0x10, 0xffff_ffff);
     // device capabilities: MPS supported, extended tag field supported, role-based error reporting, FLR capable
-    w(PCIE_CAP + 4, u32::from(c.max_payload_cap) | u32::from(c.ext_tag) << 5 | 1 << 15 | 1 << 28, 0xffff_ffff);
+    w(pcie + 4, u32::from(c.max_payload_cap) | u32::from(c.ext_tag) << 5 | 1 << 15 | 1 << 28, 0xffff_ffff);
     // device control (reset: relaxed ordering, no snoop, MRRS 512 B, MPS 128 B); device status read-only here. Phantom Functions
     // Enable (bit 9, no phantom functions in Device Capabilities) and Aux Power PM Enable (bit 10) are hardwired 0, and Extended
     // Tag Field Enable (bit 8) with the capability bit (7.5.3.4: "Functions that do not implement this capability hardwire this bit
     // to 0b")
     let devctl_ro = 0xffff_0000 | 1 << 9 | 1 << 10 | if c.ext_tag { 0 } else { 1 << 8 };
-    w(DEV_CTL, 0x2810, devctl_ro);
+    w(c.caps.dev_ctl(), 0x2810, devctl_ro);
     // link capabilities: max speed, max width, ASPM Optionality Compliance (bit 22: "must be Set in all Functions", 7.5.3.6)
-    w(PCIE_CAP + 0x0c, c.link_gen | c.link_width << 4 | LNKCAP_ASPM_OPT, 0xffff_ffff);
+    w(pcie + 0x0c, c.link_gen | c.link_width << 4 | LNKCAP_ASPM_OPT, 0xffff_ffff);
     // link control writable; link status: current speed, negotiated width, DL active
     // (bits 14 and 15 of the status are write-1-to-clear: writable here, `seed` marks them)
-    w(LINK_CTL, (c.negotiated_gen() | c.negotiated_width() << 4 | 1 << 13) << 16, 0x3fff_0000);
+    w(c.caps.link_ctl(), (c.negotiated_gen() | c.negotiated_width() << 4 | 1 << 13) << 16, 0x3fff_0000);
     for o in [0x14, 0x18, 0x1c, 0x20] {
-        w(PCIE_CAP + o, 0, 0xffff_ffff);
+        w(pcie + o, 0, 0xffff_ffff);
     }
     let (cap2, rw2) = if c.tag10_req { (DEVCAP2_TAG10_REQ, DEVCTL2_RW | DEVCTL2_TAG10_EN) } else { (0, DEVCTL2_RW) };
-    w(PCIE_CAP + 0x24, cap2, 0xffff_ffff); // device capabilities 2
+    w(pcie + 0x24, cap2, 0xffff_ffff); // device capabilities 2
     // device control 2: Device Capabilities 2 is 0 (no completion timeout programming, no LTR, no 10-bit tags, no OBFF, ...), so the
     // bits tied to those capabilities are RsvdP (7.5.3.16); AtomicOp Requester Enable (6) and the IDO enables (8, 9) are RW. A core
     // that advertises 10-Bit Tag Requester Supported (`tag10_req`) also makes bit 12 RW (7.5.3.16)
-    w(PCIE_CAP + 0x28, 0, !rw2);
+    w(pcie + 0x28, 0, !rw2);
     // link capabilities 2: supported speeds (bits 7:1; the 256 GT/s of the model saturates there, bit 8 is Crosslink)
-    w(PCIE_CAP + 0x2c, (((1u32 << c.link_gen) - 1) << 1) & 0xfe, 0xffff_ffff);
-    w(PCIE_CAP + 0x30, c.link_gen, 0xffff_0000); // link control 2: target speed
-    w(PCIE_CAP + 0x34, 0, 0xffff_ffff);
-    w(PCIE_CAP + 0x38, 0, 0xffff_ffff);
+    w(pcie + 0x2c, (((1u32 << c.link_gen) - 1) << 1) & 0xfe, 0xffff_ffff);
+    w(pcie + 0x30, c.link_gen, 0xffff_0000); // link control 2: target speed
+    w(pcie + 0x34, 0, 0xffff_ffff);
+    w(pcie + 0x38, 0, 0xffff_ffff);
     if c.msix_enabled {
         // message control: table size - 1 (read-only); function mask (bit 14) and enable (bit 15) writable
         let ctl = (c.msix_table_size - 1) & 0x7ff;
-        w(MSIX_CAP, ctl << 16 | 0x11, !(0xc000 << 16));
-        w(MSIX_CAP + 4, c.msix_table_off | u32::from(c.msix_table_bir), 0xffff_ffff);
-        w(MSIX_CAP + 8, c.msix_pba_off | u32::from(c.msix_pba_bir), 0xffff_ffff);
+        let msix_next = if c.caps == CapMap::PG213 { pcie } else { 0 };
+        w(msix, ctl << 16 | msix_next << 8 | 0x11, !(0xc000 << 16));
+        w(msix + 4, c.msix_table_off | u32::from(c.msix_table_bir), 0xffff_ffff);
+        w(msix + 8, c.msix_pba_off | u32::from(c.msix_pba_bir), 0xffff_ffff);
     }
     if c.dsn_enabled {
         w(DSN_CAP, 0x0001_0003, 0xffff_ffff); // capability ID 3, version 1, end of the extended list
@@ -253,7 +256,7 @@ pub fn seed(e: &mut Engine, c: &CoreCfg, dsn: u64) {
         e.write_config_space(o, val);
         e.write_config_space_mask(o, ro);
     }
-    e.write_config_space_w1c(LINK_CTL, (LNKSTA_LBMS | LNKSTA_LABS) << 16);
+    e.write_config_space_w1c(c.caps.link_ctl(), (LNKSTA_LBMS | LNKSTA_LABS) << 16);
     if c.dsn_enabled {
         for (o, v) in dsn_words(dsn) {
             e.write_config_space(o, v);
@@ -267,7 +270,7 @@ pub fn seed(e: &mut Engine, c: &CoreCfg, dsn: u64) {
 /// (`LtssmObs::bw_events`), and in Link Status 2 the Equalization Complete / Phase bits once Recovery.Equalization ran and the
 /// Retimer Presence bits the engine tracks. `seen` is the `(l0_entries, training)` the registers reflect; nothing is written
 /// when it and the events are unchanged. Returns whether a register was written.
-pub fn sync_link_status(e: &mut Engine, seen: &mut (u32, bool)) -> bool {
+pub fn sync_link_status(e: &mut Engine, caps: CapMap, seen: &mut (u32, bool)) -> bool {
     let o = e.ltssm_x.obs.clone();
     let training = o.state.get() != 0x10;
     let bw = o.bw_events.get();
@@ -275,7 +278,7 @@ pub fn sync_link_status(e: &mut Engine, seen: &mut (u32, bool)) -> bool {
         return false;
     }
     *seen = (o.l0_entries.get(), training);
-    let lc = e.read_config_space(LINK_CTL);
+    let lc = e.read_config_space(caps.link_ctl());
     let mut ls = lc >> 16;
     ls = (ls & !LNKSTA_TRAINING) | if training { LNKSTA_TRAINING } else { 0 };
     if !training {
@@ -290,30 +293,30 @@ pub fn sync_link_status(e: &mut Engine, seen: &mut (u32, bool)) -> bool {
             ls |= LNKSTA_LABS;
         }
         o.bw_events.set(0);
-        write_link_status2(e, o.eq_complete.get());
+        write_link_status2(e, caps, o.eq_complete.get());
     }
-    e.write_config_space(LINK_CTL, lc & 0xffff | ls << 16);
+    e.write_config_space(caps.link_ctl(), lc & 0xffff | ls << 16);
     true
 }
 
 /// Link Status 2 (the upper half of Link Control 2) at link-up: the Equalization bits when a Gen3+ rate was equalized (`eq_done`),
 /// and the Retimer bits the engine derives (`Engine::get_link_status2`). The composed path writes it from the LTSSM's
 /// `eq_complete`; the fast path, which has no LTSSM, passes `eq_done` from the settled rate.
-pub fn write_link_status2(e: &mut Engine, eq_done: bool) {
-    let lc2 = e.read_config_space(LINK_CTL2);
+pub fn write_link_status2(e: &mut Engine, caps: CapMap, eq_done: bool) {
+    let lc2 = e.read_config_space(caps.link_ctl2());
     let ls2 = u32::from(e.get_link_status2()) | if eq_done { LNKSTA2_EQ_DONE } else { 0 };
-    e.write_config_space(LINK_CTL2, lc2 & 0xffff | ls2 << 16);
+    e.write_config_space(caps.link_ctl2(), lc2 & 0xffff | ls2 << 16);
 }
 
 /// A write of 1 to Link Control's Retrain Link bit: clear it (it reads 0) and return the Target Link Speed of Link Control 2 (0 =
 /// none written / the reset value of a lower-than-capable link is the capability, so 0 only means "keep the speed").
-pub fn take_retrain(e: &mut Engine) -> Option<u32> {
-    let lc = e.read_config_space(LINK_CTL);
+pub fn take_retrain(e: &mut Engine, caps: CapMap) -> Option<u32> {
+    let lc = e.read_config_space(caps.link_ctl());
     if lc & LINKCTL_RETRAIN == 0 {
         return None;
     }
-    e.write_config_space(LINK_CTL, lc & !LINKCTL_RETRAIN);
-    Some(e.read_config_space(LINK_CTL2) & 0xf)
+    e.write_config_space(caps.link_ctl(), lc & !LINKCTL_RETRAIN);
+    Some(e.read_config_space(caps.link_ctl2()) & 0xf)
 }
 
 /// The value a write to PM Control/Status leaves in the register: a PowerState the Function does not support (D1 and D2: Power
@@ -362,15 +365,15 @@ pub const FLR_KEEP_LINKCTL2: u32 = LINKCTL2_HASD;
 /// [`seed`] at the end of a Function Level Reset: the registers return to their initial values except those [`FLR_KEEP_DEVCTL`] and
 /// the like name, and the Link Status registers.
 pub fn seed_flr(e: &mut Engine, c: &CoreCfg, dsn: u64) {
-    let (dc, lc, lc2) = (e.read_config_space(DEV_CTL), e.read_config_space(LINK_CTL), e.read_config_space(LINK_CTL2));
+    let (dc, lc, lc2) = (e.read_config_space(c.caps.dev_ctl()), e.read_config_space(c.caps.link_ctl()), e.read_config_space(c.caps.link_ctl2()));
     seed(e, c, dsn);
     let keep = |o: u32, old: u32, m: u32, e: &mut Engine| {
         let n = e.read_config_space(o);
         e.write_config_space(o, n & !m | old & m);
     };
-    keep(DEV_CTL, dc, FLR_KEEP_DEVCTL, e);
-    keep(LINK_CTL, lc, FLR_KEEP_LINKCTL | 0xffff_0000, e);
-    keep(LINK_CTL2, lc2, FLR_KEEP_LINKCTL2 | 0xffff_0000, e);
+    keep(c.caps.dev_ctl(), dc, FLR_KEEP_DEVCTL, e);
+    keep(c.caps.link_ctl(), lc, FLR_KEEP_LINKCTL | 0xffff_0000, e);
+    keep(c.caps.link_ctl2(), lc2, FLR_KEEP_LINKCTL2 | 0xffff_0000, e);
 }
 
 /// The configuration space of a VF (PCIe Base 6.0 7.5 "VF" attribute columns and 9.3.4): Vendor ID and Device ID read FFFFh (7.5.1.1.1,
@@ -454,6 +457,48 @@ mod tests {
         let plain = image(&CoreCfg { msix_enabled: false, ..cfg() });
         assert_eq!(word(&plain, PCIE_CAP).0 >> 8 & 0xff, 0);
         assert!(plain.iter().all(|w| w.0 != MSIX_CAP));
+    }
+
+    /// PG213 v1.3 "Configuration Space" Table 2: PM 0x40, MSI 0x48, MSI-X 0x60, PCI Express 0x70 (Device Control at 0x78, Link
+    /// Control 0x80, Link Control 2 0xA0); the list runs PM -> MSI -> MSI-X -> PCI Express. The default layout is untouched.
+    #[test]
+    fn the_pg213_layout_puts_the_pcie_capability_at_0x70() {
+        let c = CoreCfg { caps: CapMap::PG213, ..cfg() };
+        let img = image(&c);
+        assert_eq!(word(&img, PM_CAP).0 >> 8 & 0xff, MSI_CAP);
+        assert_eq!(word(&img, MSI_CAP).0 >> 8 & 0xff, 0x60, "MSI -> MSI-X");
+        let (m0, m0_ro) = word(&img, 0x60);
+        assert_eq!((m0 & 0xff, m0 >> 8 & 0xff, m0 >> 16), (0x11, 0x70, 15), "MSI-X at 0x60, next the PCI Express capability, table size - 1");
+        assert_eq!(m0_ro >> 16, 0x3fff);
+        assert_eq!(word(&img, 0x64).0, 0xe000);
+        assert_eq!(word(&img, 0x68).0, 0xf800);
+        assert_eq!(word(&img, 0x70).0 & 0xffff_00ff, 0x0002_0010, "PCI Express capability 0x10, version 2, endpoint");
+        assert_eq!(word(&img, 0x70).0 >> 8 & 0xff, 0, "the PCI Express capability ends the list");
+        assert_ne!(word(&img, 0x74).0 & (1 << 28), 0, "device capabilities: FLR capable");
+        assert_eq!(word(&img, 0x78).0 & 0xffff, 0x2810, "Device Control at 0x78");
+        assert_eq!(word(&img, 0x7c).0 & 0xf, 3, "Link Capabilities at 0x7C: Gen3");
+        assert_eq!(word(&img, 0xa0).0 & 0xf, 3, "Link Control 2 at 0xA0: target speed");
+        assert!(img.iter().all(|w| w.0 != 0xa4 || w.1 == 0), "nothing past 0xA0 but zeros");
+        assert_eq!(c.caps.dev_ctl(), 0x78);
+        // the default layout is what it always was (every recorded trace depends on it)
+        let d = image(&cfg());
+        assert_eq!((word(&d, DEV_CTL).0 & 0xffff, DEV_CTL), (0x2810, 0x68));
+        // without MSI the list goes PM -> MSI-X -> PCI Express
+        let nomsi = image(&CoreCfg { msi_enabled: false, ..c.clone() });
+        assert_eq!(word(&nomsi, PM_CAP).0 >> 8 & 0xff, 0x60);
+        // without MSI-X: PM -> MSI -> PCI Express
+        let nomsix = image(&CoreCfg { msix_enabled: false, ..c.clone() });
+        assert_eq!(word(&nomsix, MSI_CAP).0 >> 8 & 0xff, 0x70);
+        assert!(nomsix.iter().all(|w| w.0 != 0x60));
+    }
+
+    #[test]
+    fn pcie_cap_offset_is_a_parameter() {
+        let p = |v: i64| move |n: &str| (n == "PCIE_CAP_OFFSET").then_some(v);
+        assert_eq!(CoreCfg::from_params(&p(0x70)).unwrap().caps, CapMap::PG213);
+        assert_eq!(CoreCfg::from_params(&p(0x60)).unwrap().caps, CapMap::LEGACY);
+        assert_eq!(CoreCfg::from_params(&|_: &str| None).unwrap().caps, CapMap::LEGACY, "0x60 by default");
+        assert!(CoreCfg::from_params(&p(0x68)).is_err());
     }
 
     #[test]

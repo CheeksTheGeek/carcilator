@@ -361,15 +361,17 @@ impl Host {
         if !(1..=8).contains(&target) {
             return Err(format!("retrain to generation {target}: not 1..8"));
         }
-        let lc2 = self.cfg_read(crate::cfgspace::LINK_CTL2).await?;
-        self.cfg_write(crate::cfgspace::LINK_CTL2, lc2 & 0xffff & !0xf | target, 0x3).await?;
+        let pc = self.en.pcie_cap.unwrap_or(crate::cfgspace::PCIE_CAP);
+        let (link_ctl, link_ctl2) = (pc + 0x10, pc + 0x30);
+        let lc2 = self.cfg_read(link_ctl2).await?;
+        self.cfg_write(link_ctl2, lc2 & 0xffff & !0xf | target, 0x3).await?;
         let n0 = {
             let m = self.mail.borrow();
             (m.rate_changes, m.ep_rate_changes)
         };
-        let lc = self.cfg_read(crate::cfgspace::LINK_CTL).await?;
+        let lc = self.cfg_read(link_ctl).await?;
         // (the low half only: the byte enables keep the write-1-to-clear status bits out of it)
-        self.cfg_write(crate::cfgspace::LINK_CTL, lc & 0xffff | crate::cfgspace::LINKCTL_RETRAIN, 0x3).await?;
+        self.cfg_write(link_ctl, lc & 0xffff | crate::cfgspace::LINKCTL_RETRAIN, 0x3).await?;
         self.wait_until("the retrain to complete", move |h| {
             let m = h.mail.borrow();
             m.rate_changes > n0.0 && m.ep_rate_changes > n0.1

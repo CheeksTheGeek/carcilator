@@ -56,8 +56,15 @@ def preprocess(txt, defs):
     return '\n'.join(out)
 
 
-def width_of(expr, widths):
+UNSIZED = {'drp_addr': 10, 'drp_di': 16}   # ports the instance ties to an unsized 0 (PG203: drp_addr[9:0], drp_di[15:0])
+
+
+def width_of(expr, widths, name=''):
     expr = expr.strip()
+    if re.fullmatch(r'\d+', expr) and name in UNSIZED:
+        return UNSIZED[name]
+    if expr == '':
+        return 1                      # an unconnected port: nothing sees its width (the stand-in declares one bit)
     m = re.fullmatch(r"(\d+)'[hdbHDB][0-9a-fA-F_]+", expr)
     if m:
         return int(m.group(1))
@@ -85,7 +92,7 @@ def main():
          '`timescale 1ns/1ps', 'module cmac_usplus_0 (']
     decl, ties, names = [], [], {}
     for n, e in ports:
-        w = width_of(e, widths)
+        w = width_of(e, widths, n)
         d = 'output' if OUT_PAT.match(n) else 'input'
         names[n] = (d, w)
         decl.append(f'  {d} wire{" [%d:0]" % (w - 1) if w > 1 else ""} {n}')

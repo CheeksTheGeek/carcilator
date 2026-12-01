@@ -45,18 +45,21 @@ fn multi_st_entry(h: &mut Host) -> Fut<'_> {
 fn burst_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_c2h_burst(h))
 }
+fn open_nic_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::oss_open_nic::open_nic(h))
+}
 fn axil_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(qdma_axil(h))
 }
 
 /// Register the qdma host programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
-    for (n, f) in [("qdma_regs", regs_entry as ExtraFn), ("qdma_mm", mm_entry), ("qdma_st", st_entry), ("qdma_st_aggr", st_aggr_entry), ("qdma_byp", byp_entry), ("qdma_byp_st", byp_st_entry), ("qdma_sriov", sriov_entry), ("qdma_multi", multi_entry), ("qdma_multi_mm", multi_mm_entry), ("qdma_multi_st", multi_st_entry), ("qdma_c2h_burst", burst_entry), ("qdma_axil", axil_entry)] {
+    for (n, f) in [("qdma_regs", regs_entry as ExtraFn), ("qdma_mm", mm_entry), ("qdma_st", st_entry), ("qdma_st_aggr", st_aggr_entry), ("qdma_byp", byp_entry), ("qdma_byp_st", byp_st_entry), ("qdma_sriov", sriov_entry), ("qdma_multi", multi_entry), ("qdma_multi_mm", multi_mm_entry), ("qdma_multi_st", multi_st_entry), ("qdma_c2h_burst", burst_entry), ("qdma_axil", axil_entry), ("open_nic", open_nic_entry)] {
         register(n, f);
     }
 }
 
-pub const NAMES: &[&str] = &["qdma_regs", "qdma_mm", "qdma_st", "qdma_st_aggr", "qdma_byp", "qdma_byp_st", "qdma_sriov", "qdma_multi", "qdma_multi_mm", "qdma_multi_st", "qdma_c2h_burst", "qdma_axil"];
+pub const NAMES: &[&str] = &["qdma_regs", "qdma_mm", "qdma_st", "qdma_st_aggr", "qdma_byp", "qdma_byp_st", "qdma_sriov", "qdma_multi", "qdma_multi_mm", "qdma_multi_st", "qdma_c2h_burst", "qdma_axil", "open_nic"];
 
 /// A recording register port: the driver sequences write into it, the program replays them through PCIe.
 #[derive(Default)]
@@ -85,9 +88,14 @@ impl Qd {
     /// Enumerate, enable MSI-X (the table is in BAR0 at 0x30000, the host's messages are the MSI address / data of the pcie4 host),
     /// program the global CSRs and the function map of PF0 (queues 0..32).
     pub async fn setup(h: &mut Host) -> Result<Qd, String> {
+        Self::setup_with(h, 0x1000).await
+    }
+
+    /// `setup` for an IP whose AXI4-Lite master BAR (BAR2) is `lite_size` bytes (the default IP: 4 KB).
+    pub async fn setup_with(h: &mut Host, lite_size: u64) -> Result<Qd, String> {
         let en = h.enumerate().await?;
         let q = Qd { dma: en.bars[0].0, lite: en.bars[2].0 };
-        h.check(en.bars[0].1 == 0x4_0000 && en.bars[2].1 == 0x1000, &format!("BARs {:x?}", en.bars));
+        h.check(en.bars[0].1 == 0x4_0000 && en.bars[2].1 == lite_size, &format!("BARs {:x?}", en.bars));
         let (ptr, ..) = en.msix.ok_or("no MSI-X capability")?;
         let ctl = h.cfg_read(ptr).await? >> 16;
         h.cfg_write(ptr, (ctl | 0x8000) << 16, 0xc).await?;

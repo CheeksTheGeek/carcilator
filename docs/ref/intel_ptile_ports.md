@@ -176,7 +176,7 @@ VF request path); the application may still use `p0_flr_*_vf*` (always present),
 | `user_vfnonfatalmsg_vfnum_s0_i` | input | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: its VF number |
 | `user_vfnonfatalmsg_func_num_s0_i` | input | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: its PF number |
 
-## Optional interfaces (documented, not generated)
+## Optional interfaces (documented; the `abort` and `parity` groups are generated on request)
 
 Present only when the corresponding GUI option is enabled; the shell does not instantiate them (a design that enables one needs
 that group added to the shell: gap).

@@ -1,0 +1,18 @@
+{
+ "Component_Name": "xdma_0",
+ "functional_mode": "DMA",
+ "mode_selection": "Advanced",
+ "axi_data_width": "512_bit",
+ "pl_link_cap_max_link_speed": "8.0_GT/s",
+ "pl_link_cap_max_link_width": "X16",
+ "axisten_freq": "250",
+ "xdma_rnum_chnl": "1",
+ "xdma_wnum_chnl": "1",
+ "xdma_num_usr_irq": "1",
+ "axilite_master_en": "true",
+ "axilite_master_size": "1",
+ "axilite_master_scale": "Megabytes",
+ "cfg_mgmt_if": "false",
+ "mcap_enablement": "None",
+ "pcie_extended_tag": "false"
+}

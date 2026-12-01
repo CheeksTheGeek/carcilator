@@ -1,39 +1,69 @@
-# Xilinx/open-nic-shell (QDMA): what was checked, why it was not simulated
+# Xilinx/open-nic-shell (QDMA) on the qdma shell
 
 Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 
-Design (4) of the open-source list: "a well-known open design using XDMA or QDMA with our shells". **Status: not simulated; the port
-compatibility of its QDMA instantiation was checked** (`tools/oss/open_nic_qdma_ports.py`, no simulator). Nothing cloned is committed
-(`/mnt/bulk/carc-scratch-models/oss/open-nic-shell`, shallow clone of `https://github.com/Xilinx/open-nic-shell`, main at
+Design (4) of the open-source list: "a well-known open design using XDMA or QDMA with our shells". Script: `tools/oss/open_nic.sh`. Nothing
+cloned is committed (`/mnt/bulk/carc-scratch-models/oss/open-nic-shell`, shallow clone of `https://github.com/Xilinx/open-nic-shell`, main at
 `940907fc99fc8d73dbea0028b3a23095a660a42a`).
 
-## Why open-nic-shell
+**Result: PASS** (`OSS open-nic: PASS`; host program `open_nic`, 19 checks, `CHK-TL: PASS, 0 violations`). The unmodified shell, built for the
+AU250 (`__au250__`) with `__synthesis__` (its real QDMA / CMAC / system-configuration path, not its own simulation bypass), one QDMA, one CMAC
+port, the `p2p` plugin: enumeration, the shell's power-up reset, the function and system registers through BAR2 (4 MB AXI4-Lite master), the
+queue setup of queue 0 (H2C stream, C2H stream, completion ring), and three Ethernet frames (64, 590 and 1514 bytes) through
+H2C -> `qdma_subsystem_h2c` -> `box_250mhz` (p2p) -> `packet_adapter` -> CMAC (stub, loopback) -> `packet_adapter` -> `box_250mhz` ->
+`qdma_subsystem_c2h` (completion ring entry in the design's own format) -> C2H, each compared byte for byte at the host.
 
-XDMA designs that are public are Vivado IP-integrator projects (block designs in zip/Tcl: `WangXuan95/Xilinx-FPGA-PCIe-XDMA-Tutorial` holds
-only zipped IPI projects; `rsarwar87/xdma_dsc_byp_cltr` is VHDL, which Carcilator does not take; `mwrnd/innova2_xdma_demo` is IPI). The one
-public RTL design that instantiates a DMA IP of the AMD family from plain Verilog is AMD's OpenNIC shell, around the **QDMA** IP
-(`qdma_no_sriov`, `src/qdma_subsystem/qdma_subsystem_qdma_wrapper.v`: the only file that touches it).
+## Why open-nic-shell, how it was inspected
 
-## Result of the port check
+XDMA designs that are public are mostly Vivado IP-integrator projects; open-nic-shell is plain SystemVerilog around the **QDMA** IP
+(`qdma_no_sriov`, `src/qdma_subsystem/qdma_subsystem_qdma_wrapper.v`, the only file that touches it). Inspected before running: `script/build.tcl`
+(a Vivado flow, **not run**: only its source selection is mirrored by `open_nic.sh`: every `.v` / `.sv` of `src/<module>/`, `src/`, the `p2p`
+plugin), `script/tb/run.sh` (ModelSim + cocotb flow, not used), every `vivado_ip/*.tcl` (read for IP configurations only), the plugin tcl files. The
+design's own simulation mode (`!__synthesis__`) bypasses the QDMA and CMAC with port-level interfaces; it is not used here.
 
-`python3 -I tools/oss/open_nic_qdma_ports.py <clone> tools/qdma/samples/qdma_st512.json tools/qdma/samples/qdma_mm_st512_byp.json`
-(the design's instance connects 152 ports; our shell is generated under the module name `qdma_no_sriov`):
+## The QDMA configuration and the shell gap that was closed
 
-| shell configuration | shell ports | ports the design connects that the shell lacks | shell inputs the design leaves open |
+The design's IP configuration (`vivado_ip/qdma_no_sriov_au250.tcl`: `dma_intf_sel_qdma AXI_Stream_with_Completion`, `en_axi_mm_qdma false`,
+`dsc_byp_mode Descriptor_bypass_and_internal`, 512-bit, X16 Gen3, 4 MB BAR2, class code 028000) is **ST-only with descriptor bypass**. The earlier
+pass of this task found the shell could not produce that port list (45 `h2c_byp_*` / `c2h_byp_*` ports missing). Now:
+
+* the Vivado 2025.2 instantiation template of exactly that variant was generated (`qdma_st512_byp` in `docs/ref/qdma_ports.md`, 152 ports;
+  `tools/qdma/ports.tcl`), and `tools/qdma/samples/qdma_st512_byp.json` generates the same ports (`tools/qdma/test_ports.py`, with mutations);
+* the design's instance connects exactly those 152 (`tools/oss/ip_ports_check.py`: 0 missing, 0 inputs left open);
+* the descriptor-bypass behaviour of the shell is `docs/ref/qdma-pg302.md` section 6 ("Bypass ports as modelled"). The design ties the bypass
+  interface off (`h2c_byp_out_rdy = 1`, no bypass-in), so its queues run in internal mode; the bypass ports are exercised by
+  `tools/qdma/run_all.sh <dir> st512_byp st512_byp_fault1..4`;
+* `tools/oss/cfg/open_nic_qdma.json` is the configuration; `tools/oss/tcl_cfg_check.py --lenient` compares it with the design's tcl (9 properties
+  equal; the others are board interface names, the other physical functions' properties and the build variables `num_queue` / `num_phys_func`
+  of `script/build.tcl`, which the check lists as not modelled). The shell gained `pf0_bar2_size_qdma` / `pf0_bar2_scale_qdma` (BAR2 4 MB) and
+  `pf0_class_code_qdma`.
+
+## Stand-ins for the generated IP (`tools/oss/rtl/standins`)
+
+Everything the design needs that Vivado would generate or that is a vendor primitive. **Our own, written from the public product guides'
+interface descriptions; no vendor simulation model and no encrypted IP was read or run** (each file's header states its source document and what
+is and is not modelled). `tools/oss/standins.sh` is their unit test under Carcilator: one check per documented behaviour, each repeated with the
+check's expectation corrupted (+NEG): the run must fail under that check's id.
+
+| design instance | stand-in | source document | modelled / not |
 |---|---|---|---|
-| `qdma_st512` (AXI-Stream with completion, no bypass) | 107 | **45** (`h2c_byp_*`, `c2h_byp_*` descriptor bypass) | 0 |
-| `qdma_mm_st512_byp` (MM + ST, descriptor bypass) | 216 | 0 | 35 (the AXI-MM master and the MM bypass inputs: they would be tied 0, as an IP configured without MM) |
+| `xpm_fifo_sync`, `xpm_fifo_async`, `xpm_fifo_axis`, `xpm_memory_sdpram`, `xpm_cdc_single`, `xpm_cdc_async_rst` | `xpm_fifo.sv`, `xpm_memory.sv`, `xpm_cdc.sv` | UG974 (UltraScale Architecture Libraries Guide), the XPM sections | flags, FWFT / standard read, read latency, prog thresholds, reset busy, Gray-coded async FIFO with CDC stages, byte-write memory with latency; not ECC, sleep, asymmetric widths, packet-mode AXIS FIFO |
+| `qdma_subsystem_axi_crossbar`, `cmac_subsystem_axi_crossbar`, `system_config_axi_crossbar`, `box_250mhz_axi_crossbar`, `box_322mhz_axi_crossbar` | `oss_axil_xbar.sv` + `oss_xbars.sv` (generated by `gen_xbars.py` from the design's tcl address maps, checked against them) | PG059 (AXI Interconnect, Crossbar) | address decode over ranges, DECERR for no range, one transaction per direction; not registered slices, several masters |
+| `qdma_subsystem_axi_cdc`, `axi_lite_clock_converter`, `system_config_axi_clock_converter` | `oss_axil_cdc.sv` | PG059 (AXI Clock Converter) | AXI4-Lite across two unrelated clocks, request / acknowledge toggles; one transaction in flight |
+| `qdma_subsystem_c2h_ecc` | `oss_ecc_axis.sv` | PG092 (ECC) | SECDED encoder, 57 data / 7 check bits, registered; [I] exact bit assignment (the shell does not check it) |
+| `axi_stream_pipeline` | `oss_ecc_axis.sv` | PG085 (AXI4-Stream Infrastructure, Register Slice) | fully registered skid buffer |
+| `qdma_subsystem_clk_div`, `clk_wiz_50Mhz`, `BUFG`, `IBUF`, `OBUF` | `oss_clocks.sv` | PG065 (Clocking Wizard), UG974 | output clocks of the configured frequencies, `locked`; no jitter / phase |
+| `cmac_usplus_0` | `gen_cmac.py` (port shell from the design's instance) + `oss_cmac_core.sv` | PG203 (UltraScale+ 100G Ethernet, AXI4-Stream user interface) | **TX AXI4-Stream looped back to RX** (one clock), link-up status, 322.27 MHz user clock; no FCS, padding, statistics, flow control |
+| `system_management_wiz`, `axi_quad_spi_0`, `cms_subsystem_0` | `oss_axil_regs.sv` | System Management Wizard / PG153 (AXI Quad SPI) / PG348 (CMS): port lists only | AXI4-Lite register files that answer; QSFP sideband idle; no sensors, flash or satellite controller |
+| `IBUFDS_GTE4` | `tools/oss/rtl/ibufds_gte4.v` (earlier pass) | UG974 | pass-through |
 
-The design's configuration (`vivado_ip/qdma_no_sriov_au250.tcl`: `dma_intf_sel_qdma AXI_Stream_with_Completion`, `en_axi_mm_qdma false`,
-`dsc_byp_mode Descriptor_bypass_and_internal`, 512-bit, X16 Gen3) is **ST-only with descriptor bypass**. `docs/ref/qdma_ports.md` has no such
-variant (variants are `mm_st*`, `mm512`, `st512`, `mm_st*_byp`, `mm_st512_sriov`), so the shell generator cannot produce the port list of this
-IP: **shell gap** (the table must be regenerated with `tools/qdma/ports.sh`, which runs Vivado, for an ST + descriptor-bypass template and
-the generator's variant selection extended). Not done here.
+## Failures found and their root causes
 
-## What else blocks a simulation
+| # | symptom | root cause | disposition |
+|---|---|---|---|
+| 1 | frames 1 and 2 arrived 13 and 40 bytes short, the TX adapter counter read 36867 bytes | the host program put a counter in the H2C descriptor's metadata field; **the design takes the packet size from `tuser_mdata[15:0]`** (`qdma_subsystem_h2c`: the register slice carries `{mdata[15:0], mty, qid}` and its first field is what the box and the adapter use as `tuser_size`), so the metadata is the packet length in this design | **host program bug**, fixed (`crates/qdma-carc/src/oss_open_nic.rs`). Found with the per-packet monitor of `tb_open_nic.sv` (`OSS_CARC_ARGS=-DOSS_MON`): the QDMA IP side showed the right `mty` (0, 50, 22) |
+| 2 | a read of BAR2 + 0x4010 completed with status 4 (CA) | not a bug: the QDMA subsystem's own register block is at 0x4000 *inside* the subsystem window (BAR2 + 0x5000); BAR2 + 0x4010 is no range of the subsystem crossbar, so the AXI4-Lite master BAR answers DECERR and the shell turns it into a completer abort | test address corrected; the decode-error path is now a check (an address in no crossbar range completes with CA) |
+| 3 | after the fix the adapter's `RX_BYTES_RECV` was 654 for 2168 bytes received (3 packets counted) | **design bug in open-nic-shell**: `packet_adapter_rx` samples `pkt_size` of `axi_stream_size_counter` in the cycle of the packet's last beat, but the counter registers the size one cycle later (its own header: "`size_valid` is asserted one cycle after `tlast`"), so each packet adds the *previous* packet's size (the first adds 0): 0 + 64 + 590 = 654. The TX counter is exact (sized from the metadata) | documented; the program asserts the design's actual behaviour (`sent - last packet`). Real hardware has the same arithmetic |
+| 4 | build warnings of the design | `ref_clk_100mhz` is used as the clock wizard's `clk_out2` net but declared only for the HBM boards (`qdma_subsystem_qdma_wrapper.v:220`, an implicit 1-bit net: harmless); `qdma_subsystem_function.sv:250` compares an unsigned difference with `i = 0`, constant true: benign | design lint, no effect |
 
-Beyond the QDMA boundary, `qdma_subsystem` instantiates generated Xilinx IP that a simulation without vendor models needs stand-ins for
-(`vivado_ip/*.tcl`): an AXI4-Lite crossbar (`qdma_subsystem_axi_crossbar`, address map from the tcl), AXI4-Lite and AXI4-Stream clock
-converters, a 57-bit ECC encoder (`qdma_subsystem_c2h_ecc`, 7 check bits fed to the QDMA's C2H control), a clock wizard, XPM FIFOs
-(`xpm_fifo_sync`) and, for the full shell, the CMAC and GT blocks. The design's own simulation (`script/tb`) uses ModelSim with the exported
-Vivado IP libraries. Writing those stand-ins and the SR-IOV-less QDMA host program is the remaining work; the first step is the shell gap above.
+No Carcilator bug was found in this run and no flag beyond `-Wno-fatal` is needed (the design does not need `--legacy-star-init`).

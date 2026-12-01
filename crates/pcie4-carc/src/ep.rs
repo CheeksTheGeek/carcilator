@@ -189,7 +189,7 @@ pub fn apply_link_opts(e: &mut Engine, cfg: &CoreCfg, endpoint: bool) {
         }
     }
     if endpoint && cfg.autonomous {
-        e.configure_pcie(lo::CONFIG_TL_AUTONOMOUS, cfgspace::PCIE_CAP as i32);
+        e.configure_pcie(lo::CONFIG_TL_AUTONOMOUS, cfg.caps.pcie as i32);
     }
 }
 
@@ -309,10 +309,10 @@ fn service(e: &mut Engine, mail: &Rc<RefCell<EpMail>>, cfg_returned: &mut (u32, 
     let _ = cfgspace::set_intx_status(e, mb.intx_pending);
     // Link Status follows the LTSSM; a write of 1 to Retrain Link starts a retraining (the core passes it on)
     let mut seen = mb.ls_seen;
-    cfgspace::sync_link_status(e, &mut seen);
+    cfgspace::sync_link_status(e, cfg.caps, &mut seen);
     mb.ls_seen = seen;
     if mb.cfg_retrain.is_none() && !seen.1 {
-        mb.cfg_retrain = cfgspace::take_retrain(e);
+        mb.cfg_retrain = cfgspace::take_retrain(e, cfg.caps);
     }
     let np = FC_NONPOST as usize;
     let rx_h = e.flwcntl.rx_hdr_credits[0][np];
@@ -407,7 +407,7 @@ pub async fn endpoint_fast(port: Port, mail: Rc<RefCell<EpMail>>, cfg: CoreCfg) 
                 dirty = true;
             }
             if mb.link_up && !ls2_written {
-                cfgspace::write_link_status2(&mut e, eq_done);
+                cfgspace::write_link_status2(&mut e, cfg.caps, eq_done);
                 ls2_written = true;
                 dirty = true;
             }

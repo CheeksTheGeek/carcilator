@@ -22,5 +22,7 @@
   "msix_pba_bir": 4,
   "msix_pba_offset": "0x1000",
   "interrupt_pin": "NONE",
-  "max_payload_bytes": 512
+  "max_payload_bytes": 512,
+  "rx_abort_ports": "true",
+  "byte_parity_ports": "true"
 }

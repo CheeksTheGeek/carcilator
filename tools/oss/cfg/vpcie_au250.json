@@ -34,5 +34,6 @@
   "PF0_MSIX_CAP_PBA_BIR": "BAR_5:4",
   "PF0_MSIX_CAP_PBA_OFFSET": "00008000",
   "pf0_dev_cap_max_payload": "1024_bytes",
-  "sys_reset_polarity": "ACTIVE_LOW"
+  "sys_reset_polarity": "ACTIVE_LOW",
+  "PCIE_CAP_OFFSET": "0x70"
 }

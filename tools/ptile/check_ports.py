@@ -34,7 +34,8 @@ def check(path, mode):
     errs = []
     sriov = 'p0_vf_err_poisonedwrreq_s0_o' in text
     cii = 'p0_cii_req_o' in text
-    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii)]
+    opt = tuple(g for g, probe in (('abort', 'p0_rx_st_tlp_abort_o'), ('parity', 'p0_rx_par_err_o')) if re.search(r'\b' + probe + r'\b', text))
+    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, opt)]
     mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])]
     if len(mods) != 1:
         return [f'expected one shell module, found {[m[0] for m in mods]}']
@@ -68,6 +69,18 @@ def check(path, mode):
             errs.append(f'core port {n} is {d} [{w}] but the table has {table[n][0]} [{table[n][1]}]')
     ties = {m.group(1): int(m.group(2)) for m in re.finditer(r"^\s*assign\s+(\w+)\s*=\s*(\d+)'d0;", text, re.M)}
     sv_out = {'coreclkout_hip'} | {f'p{k}_pin_perst_n' for k in range(nports)}
+    # the RX byte parity outputs (optional group `parity`): generated in the shell, bit i = XOR of byte i of the bus they cover
+    if 'parity' in opt:
+        for k in range(nports):
+            for par, bus in P.PARITY_OF.items():
+                par, bus = f'p{k}_{par[3:]}', f'p{k}_{bus[3:]}'
+                if par not in table:
+                    continue
+                sv_out.add(par)
+                if not re.search(r'assign\s+' + par + r'\[i\]\s*=\s*\^' + bus + r'\[8\*i \+: 8\];', text):
+                    errs.append(f'{par} is not generated as the byte parity of {bus}')
+                if table[par][1] * 8 != table[bus][1]:
+                    errs.append(f'{par} has {table[par][1]} bits, {bus} has {table[bus][1]} (one parity bit per byte)')
     for n, (d, w) in table.items():
         if d != 'output':
             continue
@@ -108,7 +121,7 @@ def main():
         print(f'check_ports: {sys.argv[1]}: {e}')
     if errs:
         raise SystemExit(1)
-    print(f'check_ports: {sys.argv[1]}: {len(P.ports(sys.argv[2], 'p0_vf_err_poisonedwrreq_s0_o' in open(sys.argv[1]).read(), False, 'p0_cii_req_o' in open(sys.argv[1]).read()))} ports match the table ({sys.argv[2]}); tie-offs and unread inputs agree')
+    print(f'check_ports: {sys.argv[1]}: ports match the table ({sys.argv[2]}); tie-offs and unread inputs agree')
 
 
 if __name__ == '__main__':

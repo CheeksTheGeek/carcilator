@@ -1,7 +1,7 @@
 """Port table of the qdma instantiation templates (see tools/qdma/ports.sh): argv = <ip dir> <out .md>."""
 import os, re, sys
 base, outp = sys.argv[1], sys.argv[2]
-VARS = ['mm_st512', 'mm_st512_sriov', 'mm512', 'st512', 'mm_st256', 'mm_st128', 'mm_st512_byp']
+VARS = ['mm_st512', 'mm_st512_sriov', 'mm512', 'st512', 'mm_st256', 'mm_st128', 'mm_st512_byp', 'st512_byp']
 rows, order, got = {}, [], []
 for v in VARS:
     f = f'{base}/qdma_{v}/qdma_{v}.veo'

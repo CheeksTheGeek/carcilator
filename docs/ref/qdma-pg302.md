@@ -109,9 +109,10 @@ what is allocated to the function ... is canceled and an error is logged". PF di
   * *Which ports exist.* The bypass ports follow the IP configuration (`dsc_byp_mode` = `Descriptor_bypass_and_internal`): `h2c_byp_out_*`,
     `c2h_byp_out_*` (11 + 12 ports), `h2c_byp_in_st_*` (14) and `c2h_byp_in_st_csh_*` (8) with the AXI-Stream interface, plus `h2c_byp_in_mm_*`
     / `c2h_byp_in_mm_*` (13 + 13) with the AXI-MM interface. The AXI-Stream-only IP therefore has **45** bypass ports and no `*_byp_in_mm_*`;
-    `tools/qdma/samples/qdma_st512_byp.json` generates exactly the 152 ports Xilinx/open-nic-shell's instance of its QDMA connects
-    (`tools/oss/open_nic_qdma_ports.py`: 0 ports missing, 0 inputs left open; the instance is the evidence for the port list, the
-    Vivado instantiation template of this variant was not generated [I]).
+    `tools/qdma/samples/qdma_st512_byp.json` generates exactly the 152 ports of the Vivado 2025.2 instantiation template of that
+    variant (`qdma_st512_byp` in `docs/ref/qdma_ports.md`: `CONFIG.dma_intf_sel_qdma AXI_Stream_with_Completion`, `dsc_byp_mode
+    Descriptor_bypass_and_internal`; `tools/qdma/test_ports.py`, with mutations) and exactly the ports Xilinx/open-nic-shell's instance of
+    its QDMA connects (`tools/oss/ip_ports_check.py`: 0 ports missing, 0 inputs left open).
   * *Out (Tables 75-76).* `dsc` carries the descriptor fetched from the host: H2C MM all 256 bits, H2C ST bits [127:0] (the 16-byte
     descriptor: metadata [31:0], length [47:32], address [127:64], as in internal mode), C2H ST bits [63:0] (the buffer address), C2H MM all 256
     bits. `st_mm` 0 = stream, 1 = MM. `dsc_sz` 0 / 1 / 2 / 3 = 8 / 16 / 32 / 64 B; **a 64 B descriptor takes two valid / ready cycles, the least

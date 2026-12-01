@@ -34,6 +34,12 @@ def main():
             'swap two ports': lambda ls: ls[:i_port + 1] + [ls[i_port + 2], ls[i_port + 1]] + ls[i_port + 3:],
             'drop a header tie entry': lambda ls: [l for l in ls if not l.startswith('//   p0_serr_out_o')],
         }
+        if 'p0_rx_st_data_par_o' in text:
+            # the optional byte parity group: the generated parity must be the XOR of its own bus, bit per byte
+            mutants['drop a parity generate'] = lambda ls: re.sub(r'  generate for \(genvar i = 0; i < \d+; i = i \+ 1\) begin : g_p0_rx_st_hdr_par_o\n.*?\n  end endgenerate\n', '', '\n'.join(ls), flags=re.S).split('\n')
+            mutants['parity of the wrong bus'] = lambda ls: [l.replace('= ^p0_rx_st_data_o[', '= ^p0_rx_st_hdr_o[') for l in ls]
+            mutants['parity tied instead of generated'] = lambda ls: [l for l in ls if 'g_p0_rx_st_data_par_o' not in l and 'assign p0_rx_st_data_par_o[i]' not in l] + ["  assign p0_rx_st_data_par_o = 64'd0;"]
+            mutants['drop the parity error tie'] = lambda ls: [l for l in ls if not l.startswith('  assign p0_rx_par_err_o')]
         if 'p1_link_up_o' in text:
             mutants['rename a port of Port 1'] = lambda ls: [l.replace('p1_link_up_o', 'p9_link_up_o') for l in ls]
             mutants['drop the second foreign core'] = lambda ls: re.sub(r'module \w+_core_p1\s*#\(.*?endmodule', '', '\n'.join(ls), flags=re.S).split('\n')

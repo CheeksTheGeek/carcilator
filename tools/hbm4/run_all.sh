@@ -89,10 +89,13 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
     # the loopback negatives (ids 301-307 are driven by tb_hbm4_lb.sv): one deliberate one-step violation each; 307 needs write parity without WDBI / ECC
     d=$S/lb_6400
     if build "$d" 24 8 6400 -T tb_hbm4_lb.sv; then
-      for r in 301:LB\(command\) 302:LB\(command\) 303:LB\(both\) 304:AWORD\(entry\) 305:tSMISR 306:tCMISR; do n=${r%%:*}; rule=$(echo "${r##*:}" | tr -d '\\'); run_neg "$d" "$n" "$rule"; done
+      for r in 301:LB\(command\) 302:LB\(command\) 303:LB\(both\) 304:AWORD\(entry\) 305:tSMISR 306:tCMISR 308:tDCMM 309:MODE\(command\); do n=${r%%:*}; rule=$(echo "${r##*:}" | tr -d '\\'); run_neg "$d" "$n" "$rule"; done
       timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=399 > "$d.neg399.log" 2>&1
       if grep -q 'HBM4: FAIL (unknown NEG id 399' "$d.neg399.log" && ! grep -q '^HBM4: PASS' "$d.neg399.log"; then echo "negative NEG=399 (bogus id, loopback testbench): rejected"; else echo "negative NEG=399: NOT rejected (see $d.neg399.log)"; fail=1; fi
     else echo "negative loopback runs: BUILD FAILED"; fail=1; fi
+    # a DCA code at a clock below fCKDCA = 1200 MHz: 4800 Mb/s with tCK 833.336 ps
+    d=$S/lb4800
+    if build "$d" 24 8 4800 -T tb_hbm4_lb.sv -t 833336; then run_neg "$d" 310 fCKDCA; else echo "negative lb4800 run: BUILD FAILED"; fail=1; fi
     d=$S/lb7_6400
     if build "$d" 24 8 6400 -T tb_hbm4_lb.sv -G WPAR=1 -G WDBI=0 -G MD=0; then run_neg "$d" 307 "LB(parity)"; else echo "negative lb7 run: BUILD FAILED"; fail=1; fi
     d=$S/g24_h8_6400

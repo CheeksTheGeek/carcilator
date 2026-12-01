@@ -954,8 +954,11 @@ impl Device {
             }
             if let Some(since) = self.dcm_since
                 && now >= since + self.t.tdcmm_fs {
+                    // Table 75: >= 50 % HIGH; the monitor has a hysteresis of +-0.8 % (defined here: with the 0.5 % DCA step and a 50 % duty cycle it reproduces Table 76): the no flip
+                    // measurement switches 0.8 % early, the flipped one 0.8 % late (Table 78)
                     let duty = self.duty_pct_x10(pc);
-                    dv = (duty >= 500) ^ self.mr.dcm_flip();
+                    let h = self.lit("dcm_hyst_x10", 8) as i64;
+                    dv = if self.mr.dcm_flip() { duty >= 500 + h } else { duty + h >= 500 };
                 }
             derr |= (dv as u64) << pc;
             let mut strobe = false;

@@ -101,6 +101,7 @@ tWTRS|min|rule:tWTRS
 burst9|min|lit:burst9
 burst9pb|min|lit:burst9pb
 ckx|min|lit:ckx
+dcm_hyst_x10|min|lit:dcm_hyst_x10
 tCH_pct_hi|min|lit:tCH_pct_hi
 tCH_pct_lo|min|lit:tCH_pct_lo
 tCKTP|min|lit:tCKTP

@@ -32,7 +32,7 @@ build() {
 build_lb() {
   local d=$1; shift
   if [ -x "$d/obj/Vtb" ]; then return 0; fi
-  CPUS=$CPUS timeout 3000 "$HERE/tools/hbm3/build.sh" 64 "$d" -T rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv "$@" > "$d.build.log" 2>&1
+  CPUS=$CPUS timeout 3000 "$HERE/tools/hbm3/build.sh" "${LBRATE:-64}" "$d" -T rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv "$@" > "$d.build.log" 2>&1
 }
 
 run_pass() {
@@ -115,7 +115,10 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
   # the loopback negatives (ids 301-306 are driven by tb_hbm3_lb.sv): one deliberate one-step violation each
   d=$S/lb
   if build_lb "$d" -f "--wdbi --rdbi"; then
-    for r in 301:LB\(command\) 302:LB\(command\) 303:LB\(both\) 304:AWORD\(entry\) 305:tSMISR 306:tCMISR; do n=${r%%:*}; rule=$(echo "${r##*:}" | tr -d '\\'); run_neg "loopback" "$d" "$n" "$rule"; done
+    for r in 301:LB\(command\) 302:LB\(command\) 303:LB\(both\) 304:AWORD\(entry\) 305:tSMISR 306:tCMISR 308:tDCMM 309:DCM\(mode\); do n=${r%%:*}; rule=$(echo "${r##*:}" | tr -d '\\'); run_neg "loopback" "$d" "$n" "$rule"; done
   else echo "negative loopback runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
+  # a DCA code at a clock below fCKDCA = 1200 MHz: the 4.8 Gb/s bin (tCK 836 ps)
+  d=$S/lb48
+  if LBRATE=48 build_lb "$d" -f "--wdbi --rdbi"; then run_neg "dca" "$d" 310 fCKDCA; else echo "negative dca run: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
 exit $fail

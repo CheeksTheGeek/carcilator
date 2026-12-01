@@ -43,3 +43,8 @@ CATTRIP output is sticky HIGH when the junction temperature exceeds the trip poi
 
 ## 10. Not electrically simulated
 Chapters 7-9 (operating conditions, Rx/Tx electrical, IDD) and 11-12 (bump map, assembly) are out of scope (digital model).
+
+## DCA and DCM refinements (§6.11, rules fCKDCA / tDCMM)
+* The DCM measures only the WDQS pulses since the enabling MRS (MR6 OP6); DERR carries the result tDCMM after it (Table 75). The monitor has a hysteresis (**defined here**: 0.8 %, with the 0.5 % DCA step and a 50 % duty cycle it reproduces Table 76 exactly): the no flip
+  measurement (MR6 OP7 = 0) switches 0.8 % early, the flipped one (OP7 = 1) 0.8 % late (Table 78), so the average of the two results points at the DCA code that centres the duty cycle.
+* Rule `fCKDCA` (new): a DCA code other than 0000 in MR10 / MR11 or the DCM start needs tCK <= 833.333 ps (fCK >= 1200 MHz, Table 108 note 36). tDCMM: Table 77 says 2 us and Table 108 says 1 us for the same parameter; the model uses the Table 108 value (1 us).

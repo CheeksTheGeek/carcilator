@@ -320,6 +320,12 @@ impl Device {
             6 => {
                 if self.mr.dcm() && !old.dcm() {
                     self.dcm_since = Some(self.now);
+                    for pc in 0..2 {
+                        let d = &mut self.pcs[pc].d;
+                        d.duty_hi = 0;
+                        d.duty_lo = 0;
+                        d.duty_n = 0;
+                    }
                 }
                 if !self.mr.dcm() {
                     if let Some(s) = self.dcm_since {

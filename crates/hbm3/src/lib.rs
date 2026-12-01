@@ -8,6 +8,7 @@ pub mod datapath;
 pub mod device;
 pub mod ecc;
 pub mod data;
+pub mod dcm;
 #[rustfmt::skip]
 pub mod generated;
 pub mod loopback;

@@ -66,6 +66,7 @@ module tb;
     if (!ok) begin n_err = n_err + 1; $display("HBM3 LB CHECK FAILED: %s at %0t", what, $time); end
   endtask
   int n_derr = 0;
+  int n_derr_par = 0;                     // DERR pulses before the duty cycle monitor scenario (parity errors only)
   always @(posedge derr[0] or posedge derr[1]) n_derr = n_derr + 1;
 
   // ---------------------------------------------------------------------------------------------------- reference engine (Figure 68, stage equations)
@@ -619,6 +620,63 @@ module tb;
     aword_leave();
   endtask
 
+
+  // ---------------------------------------------------------------------------------------------------- DCA / DCM (JESD238B.01 §6.11)
+  localparam longint U = 1;                              // time unit of this testbench in ps
+  localparam longint T_DCMM = 1000000 * U;
+  localparam int DCM_HYST = 0;                         // tenths of a percent of early switching of the monitor (HBM4 no flip: Table 76 reproduction)
+  localparam int DCM_PER = 1000 * U;                         // WDQS period of the monitor input (HBM4 counts pulses narrower than tCK)
+  function automatic int dca_step(input logic [3:0] code);
+    if (code == 0) return 0;
+    if (code < 8) return -int'(code);
+    if (code == 8) return 0;
+    return int'(code) - 8;
+  endfunction
+  task automatic wdqs_train(input int pc, input longint hi, input longint tend);
+    while ($time < tend) begin
+      wdqs_t[pc] = 1; wdqs_c[pc] = 0;
+      #(hi);
+      wdqs_t[pc] = 0; wdqs_c[pc] = 1;
+      #(DCM_PER - hi);
+    end
+  endtask
+  // one measurement: DCA codes `mr11`, WDQS duty cycles hi0 / hi1 (ps units / 2000 ps period); checks DERR after tDCMM against the duty cycle plus the DCA steps
+  task automatic dcm_measure(input logic [7:0] mr11, input int d0, input int d1);   // d0 / d1: WDQS duty cycles in tenths of a percent
+    longint t_en;
+    logic [1:0] r;
+    int e0, e1;
+    do_mrs(11, mr11);
+    idle(2 * HC_tMRD + 8);
+    do_mrs(8, 8'h02);
+    t_en = t_edge - TCK / 2;
+    fork
+      wdqs_train(0, d0 * U, t_en + T_DCMM + 150000 * U);
+      wdqs_train(1, d1 * U, t_en + T_DCMM + 150000 * U);
+      idle(2 * ((T_DCMM + 300000 * U) / TCK));
+      begin
+        #(t_en + T_DCMM - 100000 * U - $time);
+        check(derr === 2'b00, "DERR stays low before tDCMM");
+        #(150000 * U);
+        r = derr;
+      end
+    join
+    e0 = (d0 + 5 * dca_step(mr11[3:0]) + DCM_HYST >= 500);
+    e1 = (d1 + 5 * dca_step(mr11[7:4]) + DCM_HYST >= 500);
+    check(r === {e1[0], e0[0]}, "DERR carries the WDQS duty cycle plus the DCA step after tDCMM (Table 65)");
+    do_mrs(8, 8'h00);
+    idle(HC_tMOD + 8);
+    check(derr === 2'b00, "DERR returns to its default state after tMOD");
+    do_mrs(11, 8'h00);
+    idle(2 * HC_tMRD + 8);
+  endtask
+  task automatic sc_dcm();
+    refab_both();
+    dcm_measure(8'h19, 495, 505);      // PC0 49.5 % + 1 step, PC1 50.5 % - 1 step: both 50.0 %
+    dcm_measure(8'h20, 495, 505);      // PC0 49.5 %, PC1 50.5 % - 2 steps
+    dcm_measure(8'h00, 500, 500);     // both 50.0 %
+    dcm_measure(8'hf7, 500, 500);     // PC0 - 7 steps, PC1 + 7 steps
+  endtask
+
   // ---------------------------------------------------------------------------------------------------- negatives (one deliberate step each)
   task automatic neg_run();
     case (neg)
@@ -658,6 +716,17 @@ module tb;
         aword_send();
         aword_leave();
       end
+      308: begin refab_both(); do_mrs(8, 8'h02); idle(2 * HC_tMRD + 8); do_mrs(8, 8'h00); idle(HC_tMOD + 8); end     // the DCM disabled before tDCMM
+      309: begin   // ACT and PRE while the duty cycle monitor is on
+        refab_both();
+        do_mrs(8, 8'h02); idle(HC_tMOD + 8);
+        rise_align(); half({4'd0, 2'd0, 1'b0, 3'b110}, 8'b00000111, 1'b0); half(10'b0000000011, 8'b00000111, 1'b0); half(10'b0000000011, 8'b00000111, 1'b0);
+        idle(HC_tRAS + 8);
+        rise_align(); half({4'd0, 2'd0, 1'b0, 3'b001}, 8'b00000111, 1'b0); half(rnop, 8'b00000111, 1'b0);
+        idle(2 * ((T_DCMM + 100000 * U) / TCK));
+        do_mrs(8, 8'h00); idle(HC_tMOD + 8);
+      end
+      310: begin refab_both(); do_mrs(11, 8'h01); idle(2 * HC_tMRD + 8); do_mrs(11, 8'h00); idle(HC_tMOD + 8); end   // a DCA code at a clock below fCKDCA (build at the lowest data rate)
       default: neg_bad = 1;
     endcase
   endtask
@@ -691,10 +760,12 @@ module tb;
       sc_compare();
       sc_aword_misr();
       sc_aword_compare();
+      n_derr_par = n_derr;
+      sc_dcm();
     end
     idle(80);
     #1000;
-    if (n_err == 0 && n_derr == n_par && !neg_bad) $display("HBM3: PASS (%0d checks, %0d reads, %0d writes, %0d port transfers)", n_chk, n_rd, n_wr, n_port);
+    if (n_err == 0 && n_derr_par == n_par && !neg_bad) $display("HBM3: PASS (%0d checks, %0d reads, %0d writes, %0d port transfers)", n_chk, n_rd, n_wr, n_port);
     else $display("HBM3: FAIL (%0d check errors, %0d DERR pulses for %0d injected parity errors)", n_err, n_derr, n_par);
     if (neg_bad) $display("HBM3: FAIL (unknown NEG id %0d)", neg);
     $display("HBM3 BFM EXPECTED-DETECTIONS: CA_PARITY 0 DATA_PARITY %0d", n_par);

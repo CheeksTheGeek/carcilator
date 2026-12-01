@@ -45,14 +45,17 @@ tRDSRE|min|rule:tRDSRE
 tXS|min|rule:tXS
 tXSMRS|min|rule:tXSMRS
 tXSMRSF|min|rule:tXSMRSF
+lit dcm_threshold_x10|min|lit:dcm_threshold_x10
 lit dipw_ps|min|lit:dipw_ps
 lit divw_half_ps|min|lit:divw_half_ps
+lit fCKDCA_tck_ps|min|lit:fCKDCA_tck_ps
 lit refi_burst_n|min|lit:refi_burst_n
 lit refresh_max_ps|min|lit:refresh_max_ps
 lit tCKTP|min|lit:tCKTP
 lit tCKTPH|min|lit:tCKTPH
 lit tCKTPL|min|lit:tCKTPL
 lit tCMISR|min|lit:tCMISR
+lit tDCMM|min|lit:tDCMM
 lit tSLREP|min|lit:tSLREP
 lit tSMISR|min|lit:tSMISR
 lit tWINIT1|min|lit:tWINIT1

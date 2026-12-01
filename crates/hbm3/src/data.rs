@@ -414,6 +414,7 @@ impl Channel {
     }
 
     fn wdqs_edge(&mut self, d: usize, t: u64, rising: bool, p: &PinsIn) {
+        self.dcm_edge(d, t, rising);
         let ui = self.cfg.ui_ps() as i64;
         let tck = self.cfg.tck_ps as u64;
         // period and duty
@@ -446,7 +447,8 @@ impl Channel {
         self.dp[d].obs.push(t);
         let keep = t.saturating_sub(64 * ui as u64);
         self.dp[d].obs.retain(|x| *x >= keep);
-        if self.mr.wdqs2ck() {
+        // the controller supplies WDQS pulses outside the bursts in the WDQS-to-CK training and while the duty cycle monitor measures (§6.11.2)
+        if self.mr.wdqs2ck() || self.mr.dcm() {
             return;
         }
         let tol = self.lit("tdqss_ps", 200u64.min(tck / 5)) as i64;
@@ -810,6 +812,7 @@ impl Channel {
             }
         }
         o.rdqs_c = Bits::known(!o.rdqs_t.val & 3);
+        derr |= self.dcm_derr();
         o.derr = Bits::known(derr);
         o
     }

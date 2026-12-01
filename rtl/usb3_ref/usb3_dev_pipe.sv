@@ -222,16 +222,20 @@ module usb3_dev_pipe #(
   logic [8:0] lf_m [0:31];              // the loopback slave's elasticity buffer (LOOP_SKP): {K, symbol}
   integer     lf_n, lf_h, lf_t, sk_n, sk_os, sk_act, lf_pre;
   localparam integer GF_PRE = 8;          // Gen 2x1 loopback slave elasticity buffer (LOOP_SKP): symbols buffered before the transmitter starts
-  logic [12:0] gf_m [0:127];             // {TxSyncHeader, TxStartBlock, symbol}
+  logic [12:0] gfl_m [0:255];            // per lane (lane * 128 + i): {TxSyncHeader, TxStartBlock, symbol}
   logic [12:0] gf_e;
-  integer     gf_n, gf_h, gf_t, gf_ex, gf_act;
-  logic       gf_go, gf_f83;
+  integer     gfl_n [0:1], gfl_h [0:1], gfl_t [0:1], gfl_ex [0:1], gfl_act [0:1], gfl_os [0:1];
+  logic       gfl_go [0:1], gfl_f [0:1];
+  logic [7:0] gf_od;                     // output of gf_lane: the symbol, block flags, whether the lane drives a symbol, electrical idle
+  logic       gf_osb, gf_wr, gf_ei;
+  logic [3:0] gf_osh;
   // Loopback master (LOOP_M, Gen 1x1 BERT, defined here as the Rust master of crates/usb3/src/mac/loopback.rs): program step, symbols left in it, symbols since the last SKP ordered set,
   // BRST echo seen, BCNT receive state, BCNT count, BERC sent, filler wait, the master's own LFSR
   integer     m_cmd, m_seq, m_cnt, m_y, m_ph, m_skp, m_kc, m_dc, m_bcnt, m_berc, m_wait, m_nb, m_probes;
   logic       c_x2, lfps1_now, lf1_prev;   // Compliance Mode on two lanes (README 7.41): lane 1 sends the pattern too; LFPS on lane 1 (a Ping.LFPS) seen
   integer     lf1_len;
   logic       m_com_sent, m_k1;
+  integer     gm_cnt, gm_idx, gm_kind, gm_y;   // Gen 2 loopback master (README 7.45): symbols left in the unit, index in it, its kind (1 pad, 2 data block, 3 SKP ordered set), data blocks since the last SKP ordered set pair
   logic [7:0] m_d1;
   logic       m_sync, m_pc, m_done, m_atomic, lx_master;
   logic [15:0] m_lfsr;
@@ -1675,6 +1679,49 @@ module usb3_dev_pipe #(
   // sets the LFSR to FFFFh, BDAT (scrambled zero from FFh) is compared with the sequence (a difference counts in EC, held at FFh), BERC (four K28.3) is replaced by BCNT (K28.3
   // K28.3 EC EC, EC not scrambled). The LFSR advances with every symbol but SKP (the K28.7 of a BRST included: it does not, defined here). The slave starts at its first COM.
   // Faults 64: the BERC is looped back as received (U3-B1), 65: the BCNT carries EC + 1 (U3-B3), 66: the 200th BDAT symbol is sent back corrupted and counted (U3-B4).
+  // Gen 2 loopback slave elasticity buffer of one lane (README 7.40, 7.46): the lane's received symbols with their block flags go in (once the lane is locked), the transmitter takes them out
+  // after GF_PRE symbols. A SKP ordered set (a control block that starts with CCh) is lengthened by four SKP symbols (LOOP_SKP 1), shortened by four (2), or both in turn (3); fault 83 (lane 0)
+  // / 95 (lane 1): twenty more, once (40 SKP symbols: more than the 36 of 6.4.3.3, U3-B7).
+  task automatic gf_lane(input integer ln, input push, input [7:0] d, input sb, input [3:0] sh);
+    integer b;
+    logic   flt;
+    b = ln * 128;
+    flt = (ln == 0 && fault == 7'd83) || (ln == 1 && fault == 7'd95);
+    gf_wr = 0; gf_od = 8'h00; gf_osb = 1'b0; gf_osh = 4'b0011;
+    if (push) begin gfl_m[b + gfl_t[ln]] = {sh, sb, d}; gfl_t[ln] = (gfl_t[ln] + 1) % 128; gfl_n[ln] = gfl_n[ln] + 1; end
+    if (!gfl_go[ln] && gfl_n[ln] >= GF_PRE) gfl_go[ln] = 1;
+    gf_ei = !(gfl_go[ln] && (gfl_ex[ln] > 0 || gfl_n[ln] > 0));   // nothing is sent before the buffer is primed and after it ran empty
+    if (gfl_go[ln] && gfl_ex[ln] > 0) begin
+      gf_wr = 1; gf_od = 8'hCC; gf_osb = 1'b0; gf_osh = 4'b0011; gfl_ex[ln] = gfl_ex[ln] - 1;
+    end else if (gfl_go[ln] && gfl_n[ln] > 0) begin
+      gf_e = gfl_m[b + gfl_h[ln]];
+      gf_wr = 1;
+      if (gf_e[8] && gf_e[12:9] == 4'b1100 && gf_e[7:0] == 8'hCC) begin
+        gfl_act[ln] = flt ? (gfl_f[ln] ? 0 : 3) : (LOOP_SKP == 1) ? 1 : (LOOP_SKP == 2) ? 2 : ((gfl_os[ln] % 2) == 0) ? 1 : 2;
+        if (flt) gfl_f[ln] = 1;
+        gfl_os[ln] = gfl_os[ln] + 1;
+        if (gfl_act[ln] == 1 || gfl_act[ln] == 3) begin
+          // add: the block start moves to the first extra SKP symbol, the original first symbol follows without it
+          gf_od = 8'hCC; gf_osb = 1'b1; gf_osh = 4'b1100;
+          gfl_m[b + gfl_h[ln]] = {gf_e[12:9], 1'b0, gf_e[7:0]};
+          gfl_ex[ln] = (gfl_act[ln] == 3) ? 19 : 3;
+        end else if (gfl_act[ln] == 2 && gfl_n[ln] >= 6) begin
+          // remove: the first four SKP symbols are dropped, the fifth carries the block start
+          gfl_h[ln] = (gfl_h[ln] + 4) % 128; gfl_n[ln] = gfl_n[ln] - 4;
+          gf_e = gfl_m[b + gfl_h[ln]];
+          gf_od = gf_e[7:0]; gf_osb = 1'b1; gf_osh = 4'b1100;
+          gfl_h[ln] = (gfl_h[ln] + 1) % 128; gfl_n[ln] = gfl_n[ln] - 1;
+        end else begin
+          gf_od = gf_e[7:0]; gf_osb = gf_e[8]; gf_osh = gf_e[12:9];
+          gfl_h[ln] = (gfl_h[ln] + 1) % 128; gfl_n[ln] = gfl_n[ln] - 1;
+        end
+      end else begin
+        gf_od = gf_e[7:0]; gf_osb = gf_e[8]; gf_osh = gf_e[12:9];
+        gfl_h[ln] = (gfl_h[ln] + 1) % 128; gfl_n[ln] = gfl_n[ln] - 1;
+      end
+    end
+  endtask
+
   task automatic loop_sym(input k, input [7:0] d);
     logic [7:0] want;
     begin
@@ -2982,7 +3029,7 @@ module usb3_dev_pipe #(
                 comp_sc = comp_sc + 1;
                 if (comp_sc == 65536) begin comp_sc = 0; comp_per = comp_per + 1; end
               end
-              default: begin o_toz = 1'b1; tx_data <= comp_idx[7:0]; x_d1 = comp_idx[7:0]; end
+              default: begin o_toz = 1'b1; tx_data <= comp_idx[7:0]; x_d1 = (fault == 7'd96 && comp_idx > 10) ? (comp_idx[7:0] - 8'd1) : comp_idx[7:0]; end   // fault 96: lane 1 sends the pattern before the due one (CP11 .. CP16): U3-Q2 on lane 1 alone (README 7.46)
             endcase
             if (c_x2) case (comp_idx)
               0: begin x_d1 = lfsr_mask(t_lfsr1); t_lfsr1 = lfsr_adv(t_lfsr1); end   // CP0 of lane 1: the LFSR of lane 1 (seed 8000h)
@@ -3036,7 +3083,7 @@ module usb3_dev_pipe #(
       end
       S_POLL_CFG: begin
         o_txei = 0;
-        tx_linkfn = (LOOP_M != 0 && !m_done && !g2) ? 8'h04 : 8'h00;   // the loopback master asserts the Loopback bit (b2 of the TS2 link function, 7.5.4.9)
+        tx_linkfn = (LOOP_M != 0 && !m_done) ? 8'h04 : 8'h00;   // the loopback master asserts the Loopback bit (b2 of the TS2 link function, 7.5.4.9)
         if (u_idx >= u_len && ts_consec >= 8 && after_first >= 16) begin
           go_state(S_POLL_IDLE);
           if (g2) begin sds_sent = 1; emit(U_SDS); end else emit(U_IDLE);
@@ -3058,12 +3105,12 @@ module usb3_dev_pipe #(
             reset_function();
             enter_u0(0);
             emit_u0();
-          end else if (st == S_POLL_IDLE && LOOP_M != 0 && !m_done && !g2) begin
+          end else if (st == S_POLL_IDLE && LOOP_M != 0 && !m_done) begin
             // directed to be the loopback master (7.5.4.10.2): Loopback.Active, BRST probes until one comes back
             st = S_LOOPM; t_st = cyc; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
             o_txei = 0; emit(U_IDLE);   // the idle symbol of this clock (the first symbol of Loopback.Active follows)
             m_seq = 0; m_cmd = 0; m_cnt = 0; m_y = 0; m_ph = 0; m_skp = 0; m_kc = 0; m_dc = 0; m_bcnt = 0; m_berc = 0; m_wait = 0; m_nb = 0; m_probes = 0;
-            m_sync = 0; m_pc = 0; m_atomic = 0; m_lfsr = 16'hffff; m_com_sent = 0;
+            m_sync = 0; m_pc = 0; m_atomic = 0; m_lfsr = 16'hffff; m_com_sent = 0; gm_cnt = 0; gm_idx = 0; gm_kind = 0; gm_y = 0;
           end else if ((st == S_POLL_IDLE || st == S_REC_IDLE) && ts_last_lf[2] && !ts_last_lf[0]) begin
             // the TS2 ordered sets of the Configuration substate (Polling or Recovery, 7.5.10.5.2) carried the Loopback bit: this port is the loopback slave (7.5.4.10.2, 7.5.11)
             st = S_LOOP; t_st = cyc; u_len = 0; u_idx = 0; u_ch0 = U_NONE; u_ch1 = U_NONE;
@@ -3071,7 +3118,7 @@ module usb3_dev_pipe #(
             l_ec = 0; l_berc_ec = 0; l_bert = 0; l_pend_com = 0; l_lock = 0; l_berc_i = 0; l_lfsr = 16'hffff; l_bdat = 0; l_bcnt = 0; l_brst = 0;
             l_lock2 = 0; l_lock2b = 0; l_txei1 = 1; l_blk_n = 0; l_blk_n1 = 0;
             lf_n = 0; lf_h = 0; lf_t = 0; sk_n = 0; sk_os = 0; sk_act = 0; lf_pre = 0;
-            gf_n = 0; gf_h = 0; gf_t = 0; gf_ex = 0; gf_act = 0; gf_go = 0; gf_f83 = 0;
+            for (di = 0; di < 2; di = di + 1) begin gfl_n[di] = 0; gfl_h[di] = 0; gfl_t[di] = 0; gfl_ex[di] = 0; gfl_act[di] = 0; gfl_os[di] = 0; gfl_go[di] = 0; gfl_f[di] = 0; end
           end else if (ts_last_lf[0] && ever_u0) begin
             // the TS2 ordered sets of the Configuration substate carried the Reset bit: Hot Reset (7.5.12)
             hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0;
@@ -3261,46 +3308,22 @@ module usb3_dev_pipe #(
           if (x2_on) begin
             // Gen 2x2 (7.5.11.2: per lane): lane 1 locks on its own first block start and sends back its own blocks
             if (rx_valid1 && rx_start_block1) begin l_lock2b = 1; l_ctl1 = (rx_sync_header1 == 4'b1100); end
-            if (rx_valid1 && l_lock2b) begin x_d1 = rx_data1; x_sb1 = rx_start_block1; x_sh1 = rx_sync_header1; l_txei1 = 0;
-              // fault 74: one data symbol of lane 1 (the 3000th) is sent back altered (U3-B6 on lane 1)
-              if (fault == 7'd74 && !l_ctl1) begin l_blk_n1 = l_blk_n1 + 1; if (l_blk_n1 == 3000) x_d1 = rx_data1 ^ 8'h01; end
-            end else l_txei1 = 1;
+            if (LOOP_SKP == 0 && fault != 7'd83 && fault != 7'd95) begin
+              if (rx_valid1 && l_lock2b) begin x_d1 = rx_data1; x_sb1 = rx_start_block1; x_sh1 = rx_sync_header1; l_txei1 = 0;
+                // fault 74: one data symbol of lane 1 (the 3000th) is sent back altered (U3-B6 on lane 1)
+                if (fault == 7'd74 && !l_ctl1) begin l_blk_n1 = l_blk_n1 + 1; if (l_blk_n1 == 3000) x_d1 = rx_data1 ^ 8'h01; end
+              end else l_txei1 = 1;
+            end
           end
-          if (!x2_on && (LOOP_SKP != 0 || fault == 7'd83)) begin
-            // Gen 2x1 with clock tolerance compensation (6.8.4: "the receiver can either add 4 SKPs, remove 4 SKPs or make no adjustment"): an elasticity buffer of whole symbols with their block
-            // flags, primed with GF_PRE symbols. At a SKP ordered set (a control block that starts with CCh) the transmitter, when it reaches it, sends four more SKP symbols (LOOP_SKP 1, the block
-            // start moves to the first of them) or drops four (2), or both in turn (3); fault 83: twenty more, once (40 SKP symbols: more than the 36 of 6.4.3.3, U3-B7)
-            if (rx_valid && l_lock2) begin gf_m[gf_t] = {rx_sync_header, rx_start_block, rx_data}; gf_t = (gf_t + 1) % 128; gf_n = gf_n + 1; end
-            if (!gf_go && gf_n >= GF_PRE) gf_go = 1;
-            o_txei = !(gf_go && (gf_ex > 0 || gf_n > 0));   // nothing is sent before the buffer is primed and after it ran empty
-            if (gf_go && gf_ex > 0) begin
-              tx_data <= 8'hCC; tx_start_block <= 1'b0; tx_sync_header <= 4'b0011; gf_ex = gf_ex - 1;
-            end else if (gf_go && gf_n > 0) begin
-              gf_e = gf_m[gf_h];
-              if (gf_e[8] && gf_e[12:9] == 4'b1100 && gf_e[7:0] == 8'hCC) begin
-                gf_act = (fault == 7'd83) ? (gf_f83 ? 0 : 3) : (LOOP_SKP == 1) ? 1 : (LOOP_SKP == 2) ? 2 : ((sk_os % 2) == 0) ? 1 : 2;
-                if (fault == 7'd83) gf_f83 = 1;
-                sk_os = sk_os + 1;
-                if (dbg) $display("DBG loopback slave SKP ordered set %0d: action %0d (1 add, 2 remove, 3 fault)", sk_os, gf_act);
-                if (gf_act == 1 || gf_act == 3) begin
-                  // add: the block start moves to the first extra SKP symbol, the original first symbol follows without it
-                  tx_data <= 8'hCC; tx_start_block <= 1'b1; tx_sync_header <= 4'b1100;
-                  gf_m[gf_h] = {gf_e[12:9], 1'b0, gf_e[7:0]};
-                  gf_ex = (gf_act == 3) ? 19 : 3;
-                end else if (gf_act == 2 && gf_n >= 6) begin
-                  // remove: the first four SKP symbols are dropped, the fifth carries the block start
-                  gf_h = (gf_h + 4) % 128; gf_n = gf_n - 4;
-                  gf_e = gf_m[gf_h];
-                  tx_data <= gf_e[7:0]; tx_start_block <= 1'b1; tx_sync_header <= 4'b1100;
-                  gf_h = (gf_h + 1) % 128; gf_n = gf_n - 1;
-                end else begin
-                  tx_data <= gf_e[7:0]; tx_start_block <= gf_e[8]; tx_sync_header <= gf_e[12:9];
-                  gf_h = (gf_h + 1) % 128; gf_n = gf_n - 1;
-                end
-              end else begin
-                tx_data <= gf_e[7:0]; tx_start_block <= gf_e[8]; tx_sync_header <= gf_e[12:9];
-                gf_h = (gf_h + 1) % 128; gf_n = gf_n - 1;
-              end
+          if (LOOP_SKP != 0 || fault == 7'd83 || fault == 7'd95) begin
+            // Gen 2 with clock tolerance compensation (6.8.4: "the receiver can either add 4 SKPs, remove 4 SKPs or make no adjustment"), per lane at Gen 2x2 (7.5.11.2): see gf_lane
+            gf_lane(0, rx_valid && l_lock2, rx_data, rx_start_block, rx_sync_header);
+            o_txei = gf_ei;
+            if (gf_wr) begin tx_data <= gf_od; tx_start_block <= gf_osb; tx_sync_header <= gf_osh; end
+            if (x2_on) begin
+              gf_lane(1, rx_valid1 && l_lock2b, rx_data1, rx_start_block1, rx_sync_header1);
+              l_txei1 = gf_ei;
+              if (gf_wr) begin x_d1 = gf_od; x_sb1 = gf_osb; x_sh1 = gf_osh; end
             end
           end else
           if (rx_valid && l_lock2) begin
@@ -3368,6 +3391,45 @@ module usb3_dev_pipe #(
         // symbols go on after a BERC until its BCNT is back, at most 4000), then the Loopback LFPS exit handshake. A SKP ordered set every 354 symbols (it does not advance the LFSR).
         // Faults 84: the exit burst is 10 us (U3-B5), 85: the 100th BDAT symbol has a bit flipped (U3-B2, the harness declares the one corrupted symbol).
         o_txdet = 0; o_txei = 0;
+        if (g2) begin
+          // Gen 2x1 / Gen 2x2 (6.8.4: no BERT commands in Gen 2; 7.5.11.2: per lane): the numbered test blocks of g2_block() (crates/usb3/src/mac/loopback.rs; at Gen 2x2 lane 1 carries the lane_block() form so that a
+          // lane mix-up is seen), unscrambled, on the block grid (the block the idle stream left open is completed with 5Ah first), a pair of 24-symbol SKP ordered sets (20 SKP, SKPEND, three seed
+          // symbols) after every 40 data blocks (2 x Z, 6.4.3.3), LOOPM_BLK blocks (900 and 20 fillers that wait for the echoes), then the Loopback LFPS exit. No receive side: the echoes are judged by the checker (U3-B6).
+          tx_start_block <= 1'b0; tx_sync_header <= 4'b0011; x_sb1 = 1'b0; x_sh1 = 4'b0011;
+          if (gm_cnt == 0) begin
+            if (blk_pos != 0) begin gm_kind = 1; gm_cnt = 16 - blk_pos; end
+            else if (gm_y >= 40) begin gm_kind = 3; gm_cnt = 48; gm_y = 0; end
+            else if (m_nb < LOOPM_BLK) begin gm_kind = 2; gm_cnt = 16; gm_y = gm_y + 1; end
+            else gm_kind = 4;
+            gm_idx = 0;
+          end
+          case (gm_kind)
+            1: begin
+              m_d = 8'h5A; m_d1 = 8'h5A; blk_pos = (blk_pos + 1) % 16; gm_cnt = gm_cnt - 1;
+            end
+            2: begin
+              m_ph = gm_idx;
+              m_d = (m_ph == 0) ? m_nb[7:0] : (m_ph == 1) ? m_nb[15:8] : (((m_nb * 31) & 255) ^ ((m_ph * 7) & 255) ^ 8'hA5);
+              m_d1 = (m_ph < 2) ? m_d : (m_d ^ 8'h3C);
+              tx_start_block <= (gm_idx == 0); x_sb1 = (gm_idx == 0);
+              blk_pos = (blk_pos + 1) % 16;
+              if (gm_cnt == 1) m_nb = m_nb + 1;
+              gm_idx = gm_idx + 1; gm_cnt = gm_cnt - 1;
+            end
+            3: begin
+              m_ph = gm_idx % 24;
+              m_d = (m_ph < 20) ? 8'hCC : (m_ph == 20) ? 8'h33 : 8'h40; m_d1 = m_d;
+              tx_start_block <= (m_ph == 0); x_sb1 = (m_ph == 0);
+              tx_sync_header <= 4'b1100; x_sh1 = 4'b1100;
+              gm_idx = gm_idx + 1; gm_cnt = gm_cnt - 1;
+            end
+            default: begin
+              gm_cnt = 0; m_d = 8'h00; m_d1 = 8'h00;
+              st = S_LOOP_X; t_st = cyc; l_exit_peer = 0; lx_master = 1; m_done = 1; o_txei = 1; o_txdet = 1;
+            end
+          endcase
+          if (st == S_LOOPM) begin tx_data <= m_d; x_d1 = m_d1; end
+        end else
         if (x2_on) begin
           // Gen 1x2 (7.5.11.2: per lane, no BERT at x2): COM probes on both lanes until a COM comes back, one COM, then LOOPM_BLK numbered 16-symbol test blocks per lane (the block number in the
           // first two symbols, lane 1 inverted in the other fourteen: lane_block() of crates/usb3/src/mac/loopback.rs), a SKP ordered set on both lanes before a block once 354 symbols were sent, exit
@@ -3466,7 +3528,7 @@ module usb3_dev_pipe #(
       S_LOOP_X: begin
         // Loopback.Exit (7.5.11.4): answer with an LFPS burst of the U2 length (6.9.2: 80 us .. 2 ms, defined here 81 us) and leave when the master's burst has ended; Rx.Detect then
         o_txei = 1; o_txdet = !pd_wait && !rate_wait;
-        if (lx_master && cyc - t_st >= ((fault == 7'd84) ? 5000 : 40500)) o_txdet = 0;   // the master's burst lasts its own length, the slave's follows the master's
+        if (lx_master && cyc - t_st >= ((fault == 7'd84) ? 5000 : g2 ? 98400 : 40500)) o_txdet = 0;   // the master's burst lasts its own length, the slave's follows the master's
         if (lfps_now) l_exit_peer = 1;
         if (!pd_wait && !rate_wait && cyc - t_st >= (g2 ? 98400 : (lx_master && fault == 7'd84) ? 5000 : 40500) && !lfps_now && (l_exit_peer || cyc - t_st >= 1000000)) begin
           o_txdet = 0; l_exits = l_exits + 1;

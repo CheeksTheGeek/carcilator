@@ -26,7 +26,7 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/usb3/gen_shell.py" --out "$OUT/shell.sv"
 RTL="$HERE/rtl/usb3_ref"
-export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=1 CARCILATOR_CODEGEN=native
+export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1} CARCILATOR_CODEGEN=native
 # one target dir per testbench (a dir shared by different designs handed back another design's binary)
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${USB3_TARGET_ROOT:-/mnt/bulk/carc-target}/${USB3_TARGET_PREFIX:-usb3}-$NAME}
 export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/usb3/tmp}

@@ -201,7 +201,7 @@ impl LineDec {
                 Item::Lfps
             }
             // an unencoded compliance pattern (CP10..CP16): the host is a compliance tester and never decodes it
-            LineItem::Pat(_) | LineItem::PatBits(..) => Item::Idle,
+            LineItem::Pat(_) | LineItem::PatBits(..) | LineItem::PatBits22(..) => Item::Idle,
             LineItem::LfpsBoth => {
                 self.free = true;
                 self.free2 = [true; 2];
@@ -750,6 +750,12 @@ impl Foreign for Usb3PipeHost {
                 let m = init.plusarg("USB3_POLARITY=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
                 p.lane[0].pair_swapped = m & 1 != 0;
                 p.lane[1].pair_swapped = m & 2 != 0;
+                // +USB3_PHYFAULT=5 / +USB3_PHYFAULT1=5: one bit of an unencoded compliance pattern of lane 0 / lane 1 is inverted (README 7.46)
+                for (l, key) in ["USB3_PHYFAULT=", "USB3_PHYFAULT1="].into_iter().enumerate() {
+                    if init.plusarg(key).and_then(|v| v.parse::<u8>().ok()) == Some(5) {
+                        p.lane[l].fault = PhyFault::TxPatBit;
+                    }
+                }
                 p
             }),
             pchk1: pipe_chk(init.param_int("BHASSOC").unwrap_or(0) != 0),
@@ -1198,7 +1204,7 @@ impl Usb3PipeHost {
                 self.host.stats.failed = Some(format!("BERT: {sent} BERC sent, {got} BCNT received"));
             }
             // Gen 2 (no BERT): the blocks the master sent have to come back, none wrong
-            if self.g2_seen {
+            if self.g2_seen && !self.lb_slave {
                 let lb = self.host.mac.loopback();
                 if lb.g2_rx_ok < 100 || lb.g2_rx_err > 0 {
                     self.host.stats.failed = Some(format!("Gen 2 loopback: {} blocks came back right, {} wrong", lb.g2_rx_ok, lb.g2_rx_err));

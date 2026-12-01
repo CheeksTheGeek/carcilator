@@ -399,7 +399,7 @@ impl Phy {
                     }
                 }
                 // the single-lane PHY sees lane 0 of a dual-lane line only through `Phy2`
-                LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth | LineItem::Sym22(..) | LineItem::Sym22One(..) | LineItem::Pat(_) | LineItem::PatBits(..) => {}
+                LineItem::Code2(_) | LineItem::Lfps1 | LineItem::LfpsBoth | LineItem::Sym22(..) | LineItem::Sym22One(..) | LineItem::Pat(_) | LineItem::PatBits(..) | LineItem::PatBits22(..) => {}
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;
                     r.rx_elec_idle = false;
@@ -452,6 +452,7 @@ pub fn split_lanes(li: LineItem) -> [LineItem; 2] {
         LineItem::Sym22One(_, s) => [LineItem::Idle, LineItem::Sym2(s)],
         LineItem::Lfps1 => [LineItem::Idle, LineItem::Lfps],
         LineItem::LfpsBoth => [LineItem::Lfps, LineItem::Lfps],
+        LineItem::PatBits22([(n0, b0, l0), (n1, b1, l1)]) => [LineItem::PatBits(n0, b0, l0), LineItem::PatBits(n1, b1, l1)],
         other => [other, LineItem::Idle],
     }
 }
@@ -465,6 +466,7 @@ pub fn merge_lanes(a: LineItem, b: LineItem) -> LineItem {
         (LineItem::Idle, LineItem::Sym2(b)) => LineItem::Sym22One(1, b),
         (LineItem::Lfps, LineItem::Lfps) => LineItem::LfpsBoth,
         (LineItem::Idle, LineItem::Lfps) => LineItem::Lfps1,
+        (LineItem::PatBits(n0, b0, l0), LineItem::PatBits(n1, b1, l1)) => LineItem::PatBits22([(n0, b0, l0), (n1, b1, l1)]),
         (a, _) => a,
     }
 }

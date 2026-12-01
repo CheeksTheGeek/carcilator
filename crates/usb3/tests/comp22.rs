@@ -48,6 +48,19 @@ impl G {
         }
     }
 
+    /// `count` symbol times of the unencoded pattern, each lane with its own generator and number (`n0` lane 0, `n1` lane 1); `flip1` inverts bit 3 of lane 1's 100th symbol time.
+    fn pat2(&mut self, n0: u8, n1: u8, count: usize, flip1: bool) {
+        let mut pg1 = PatGen::default();
+        for i in 0..count {
+            let a = self.pg.next(n0);
+            let (mut b1, l1) = pg1.next(n1);
+            if flip1 && i == 100 {
+                b1 ^= 8;
+            }
+            self.put(LineItem::PatBits22([(n0, a.0, a.1), (n1, b1, l1)]));
+        }
+    }
+
     /// A Ping.LFPS of the tester on the Configuration Lane (lane 0), then 1 us for the previous pattern to drain.
     fn ping(&mut self) {
         self.c.feed_ps(0, self.t * TICK, LineItem::Lfps);
@@ -94,5 +107,39 @@ fn lanes_that_ignore_the_ping_lfps_are_q2() {
     g.cp9(500, false);
     g.ping();
     g.cp9(60, false);
+    assert_eq!(g.end(), vec!["U3-Q2"]);
+}
+
+/// A lane 1 of its own (`PatBits22`: 6.13.9, "transmitted independently on each lane"): both lanes right on CP10..CP16 is clean.
+#[test]
+fn per_lane_pattern_items_with_both_lanes_right_are_clean() {
+    let mut g = G::new();
+    g.cp9(66_000, false);
+    for pat in 10..=16u8 {
+        g.ping();
+        g.pat2(pat, pat, 400, false);
+    }
+    assert_eq!(g.end(), Vec::<&str>::new());
+}
+
+/// A bit of lane 1's pattern is wrong while lane 0 is right: `U3-Q1` (not representable with one item for both lanes).
+#[test]
+fn a_lane_1_only_bit_error_in_cp10_to_cp16_is_q1() {
+    let mut g = G::new();
+    g.cp9(66_000, false);
+    g.ping();
+    g.pat2(10, 10, 400, true);
+    assert_eq!(g.end(), vec!["U3-Q1"]);
+}
+
+/// Lane 1 sends the pattern before the due one while lane 0 is right: `U3-Q2`.
+#[test]
+fn a_lane_1_that_sends_another_pattern_is_q2() {
+    let mut g = G::new();
+    g.cp9(66_000, false);
+    g.ping();
+    g.pat2(10, 10, 400, false);
+    g.ping();
+    g.pat2(11, 10, 400, false);
     assert_eq!(g.end(), vec!["U3-Q2"]);
 }

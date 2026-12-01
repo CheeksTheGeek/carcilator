@@ -30,7 +30,11 @@ impl Cover {
 
 /// Rules whose negative run is impossible at the pins: two 8-cycle column commands are 2 nCK4 apart at best and tCCD = BL/8 = 2 nCK4 in PAM3
 /// (JESD239F Table 150 note 47), so "one nCK4 early" would overlap the previous command on CA[4:3] (the at-limit run still executes).
-pub const NEG_UNREACHABLE: &[(Rule, &str)] = &[(Rule::tCCD, "limit BL/8 = 2 nCK4 equals the CA bus occupancy of an 8-cycle command")];
+pub const NEG_UNREACHABLE: &[(Rule, &str)] = &[
+    (Rule::tCCD, "limit BL/8 = 2 nCK4 equals the CA bus occupancy of an 8-cycle command"),
+    (Rule::tIRD2IRDSA, "limit BL/8 = 2 nCK4 equals the CA bus occupancy of an 8-cycle command"),
+    (Rule::tRCKSTRT2RD, "limit 2 nCK4 equals the CA bus occupancy of an 8-cycle command"),
+];
 
 #[test]
 fn chk_every_rule() {
@@ -46,6 +50,7 @@ fn chk_every_rule() {
     other::encodings(&mut cov);
     other::mode_registers(&mut cov);
     other::sequences(&mut cov);
+    other::rck(&mut cov);
     let mut missing = Vec::new();
     for &r in Rule::ALL {
         if !cov.pos.contains(&r) {

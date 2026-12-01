@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Mutation run of the GDDR7 checker (crates/gddr7 src/mutation.rs). For every limit in mutation-targets.txt and each direction (+1 / -1) it runs the
-# CHK suite (stage 1: tests/chk.rs `chk_every_rule`), and when that passes the other suites (stage 2: features, smoke), with GDDR7_MUTATE set, and
+# CHK suite (stage 1: tests/chk.rs `chk_every_rule`), and when that passes the other suites (stage 2: features, smoke, lfsr, ird), with GDDR7_MUTATE set, and
 # records killed / survived / n/a (the mutated value was never read: the limit does not exist in any tested configuration).
 #
 #   tools/gddr7/mutate.sh <out.tsv> [targets.txt] [parallel jobs, default 12]
@@ -18,7 +18,7 @@ while read -r path; do
   n=$(basename "$path"); n=${n%%-*}; BIN[$n]=$path
 done < <(taskset -c "$CPUS" cargo test -j2 -p gddr7 --release --features mutation --no-run 2>&1 | sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
 [ "${#BIN[@]}" -gt 3 ] || { echo "no test binaries"; exit 1; }
-export CHK=${BIN[chk]} FEAT=${BIN[features]} SMOKE=${BIN[smoke]} OUTDIR=$(mktemp -d "${TMPDIR:-/mnt/bulk/carc-scratch-models/gd7}/mut.XXXXXX") CPUS
+export CHK=${BIN[chk]} FEAT=${BIN[features]} SMOKE=${BIN[smoke]} LFSR=${BIN[lfsr]} IRD=${BIN[ird]} OUTDIR=$(mktemp -d "${TMPDIR:-/mnt/bulk/carc-scratch-models/gd7}/mut.XXXXXX") CPUS
 
 one() {
   local label=$1 spec=$2 delta=$3 full mark out rc killed=""
@@ -32,7 +32,7 @@ one() {
     echo -e "$label\t$full\tkilled\tchk: $(grep -m1 -E 'NOT reported|reported AT|panicked' <<<"$out" | tr '\t' ' ' | cut -c1-160)"
     return
   fi
-  for b in "$FEAT" "$SMOKE"; do
+  for b in "$FEAT" "$SMOKE" "$LFSR" "$IRD"; do
     out=$(GDDR7_MUTATE="$full" GDDR7_MUTATE_MARK="$mark" timeout 900 taskset -c "$CPUS" "$b" 2>&1); rc=$?
     if [ $rc != 0 ]; then
       echo -e "$label\t$full\tkilled-stage2\t$(basename "$b"): $(grep -m1 -E 'FAILED|panicked' <<<"$out" | tr '\t' ' ' | cut -c1-160)"

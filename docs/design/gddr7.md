@@ -41,7 +41,10 @@ The command-to-command delays are one table (`gap.rs`, Table 90 + Table 150 rows
 latency / MR12 checks, CABI and CAPAR (error on ERR as -1 after CAPAR2ERR, CAPARBLK blocking until CATE after tCAPAR_UNLOCK), the whole Table 75 command set, banks with auto
 precharge, PAM3 and NRZ read / write bursts, read and write CRC (CRC error on ERR as 0 after WRCRC2ERR, the data is dropped), scrambler, poison / severity symbol, on-die ECC reporting
 (1 injected bit is corrected, 2 or more are uncorrectable and flagged SEV), REFab / REFpb with the set rules, tREFI postponement and tRAS(max), power-down, self refresh, sleep and self
-refresh sleep with the CA0 exit (SLX2CAT / SRSLX2CAT), FIFO data training (LDFF, RDTR, WRTR), Info Read, DQ map mode, RCK as a sketch, rows that do not exist at 6 / 12 / 24 Gb.
+refresh sleep with the CA0 exit (SLX2CAT / SRSLX2CAT), FIFO data training (LDFF, RDTR, WRTR) and LFSR data training (PRBS15 / PRBS11 generators with 42 bit lookahead, 3b2S encoder, per-lane shift / inversion / lane mask / eye mask,
+WRTR burst error counters in 12-bit or dual 6-bit mode with saturation, RDWTEC read-out, automatic or manual counter reset; KAT against Tables 61-64), the Info Read table (IRA 0-127,
+Tables 76-87, temperature code and maximum temperature log), DQ map mode, the RCK command / MR rules (RCKSTRT / RCKSTOP delays to Read, MRS, PDE and each other, tRCK_ST, tRCK_HS,
+tRCKSTOP2MR9_12, tMODRCK; RCK itself is a sketch), tMOD15, tRPD, tIRD2IRDSA, rows that do not exist at 6 / 12 / 24 Gb.
 
 **GD7. Memory.** Sparse store per (bank, row, column) of 256-bit bursts with poison and injected-error state; never-written cells read X (configurable).
 
@@ -51,12 +54,15 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
 
 ## Not checked / not modelled (honest list)
 
-* LFSR data training (MR23 OP0 = 1, RDWTEC, PRBS, error counters): a use raises `TRAIN(sequence)` "not modelled". FIFO mode is modelled; the bit-pair-per-symbol mapping of the FIFO is defined here.
-* RCK is a sketch (toggles at every rising WCK edge while on); tRCK_ST, tRCKST2SP, tRD2RCKSTOP, ... are not checked; only RCKSTRT / RCKSTOP legality is.
+* LFSR data training: the NRZ bit order of a lane word (bit u = beat u), the NRZ burst error counter (any beat error counts once in counter 0) and the seed reload by the MR24 / MR25 write are defined here (the
+  specification fixes the pattern, not these two). A CAPAR error does not invalidate the LFSR state (§5.4.1.4 only requires the host to re-seed). The FIFO bit-pair-per-symbol mapping is defined here.
+* RCK is a sketch (toggles at every rising WCK edge while on): the WAVEFORM durations tRCK2LZ, tRCK_ST as a pulse, tRCKPST as a pulse, tRCK2HZ are device outputs of the sketch, not measured; the rules
+  that constrain the HOST (command delays, RCKEN against tRCK_ST and tRCK_HS, MR9 / MR12 write times, tMODRCK) are checked. tRCK_AON_CATX: not checked.
 * ECC internals (the H-matrix is vendor specific), ECS scheduling, hPPR, RFM / DRFM counters, SEV2ERR / DQE_HZ / DPP / CSP feedback, ECC engine test mode, CAOSC, DCC: not modelled.
 * Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
 * Frequency change through sleep is possible but the nCK4 limits are resolved for the configured rate only; DVS is not modelled.
-* The Info Read address table is not decoded (IRA 1, 3, 43 return defined-here values).
+* Info Read: every IRA is decoded per Tables 76-87. Optional features the model does not implement read "not supported"; ECS logs, hPPR resources and CAOSC counts read "nothing logged" / "no resource"
+  (ECS, hPPR and CAOSC are not modelled); the manufacturer ID is the reserved code 0000B and the serial ID 0 unless set through `Options`.
 * tCCD / BL/8 cannot be violated through the pins (CA bus occupancy); its positive run executes, the negative one is listed (`NEG_UNREACHABLE`).
 
 ## Gates

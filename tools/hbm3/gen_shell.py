@@ -37,9 +37,12 @@ module hbm3_core #(
 ) (
   input ck_t, input ck_c, input reset_n, input [9:0] r, input [7:0] c, input apar, input arfu,
   input [63:0] dq, input [7:0] dbi, input [3:0] ecc, input [1:0] dpar, input [1:0] wdqs_t, input [1:0] wdqs_c, input [7:0] temp_c,
+  input ra, input [3:0] rd, input wrck, input wrst_n, input wsi, input select_wir, input capture_wr, input shift_wr, input update_wr,
   // outputs: dq value / unknown / output enable, and misc = {{cattrip, temp[1:0], derr[1:0], aerr, rdqs_c[1:0], rdqs_t[1:0], dpar_oe[1:0],
   // dpar_unk[1:0], dpar_val[1:0], sev_oe[3:0], sev_val[3:0], ecc_oe[3:0], ecc_unk[3:0], ecc_val[3:0], dbi_oe[7:0], dbi_unk[7:0], dbi_val[7:0]}}
-  output [63:0] dq_v, output [63:0] dq_x, output [63:0] dq_oe, output [63:0] misc
+  output [63:0] dq_v, output [63:0] dq_x, output [63:0] dq_oe, output [63:0] misc,
+  // misc2 = {{wso, rd_oe[3:0], rd_unk[3:0], rd_val[3:0]}} at bits 12, 11:8, 7:4, 3:0
+  output [63:0] misc2
 );
 endmodule
 
@@ -52,13 +55,15 @@ module {a.name} #(
   inout [63:0] DQ, inout [7:0] DBI, inout [3:0] ECC, output [3:0] SEV, inout [1:0] DPAR, output [1:0] DERR,
   input WDQS0_t, input WDQS0_c, input WDQS1_t, input WDQS1_c,
   output RDQS0_t, output RDQS0_c, output RDQS1_t, output RDQS1_c,
-  output [1:0] TEMP, output CATTRIP, input [7:0] TEMP_C
+  output [1:0] TEMP, output CATTRIP, input [7:0] TEMP_C,
+  input RA, inout [3:0] RD, input WRCK, input WRST_n, input WSI, input SelectWIR, input CaptureWR, input ShiftWR, input UpdateWR, output WSO
 );
-  wire [63:0] dq_v, dq_x, dq_oe, misc;
+  wire [63:0] dq_v, dq_x, dq_oe, misc, misc2;
   hbm3_core #(.RATE_X10(RATE_X10), .TCK_PS(TCK_PS), .DIE_GB(DIE_GB), .STACK_HIGH(STACK_HIGH), .CHANNEL(CHANNEL),
     .TIME_UNIT_FS(TIME_UNIT_FS), .FAST_RESET_PS(FAST_RESET_PS), .FAST_TINIT3_PS(FAST_TINIT3_PS), .RFM(RFM), .ARFM(ARFM), .ERR_TH(ERR_TH)) core (
     .ck_t(CK_t), .ck_c(CK_c), .reset_n(RESET_n), .r(R), .c(C), .apar(APAR), .arfu(ARFU), .dq(DQ), .dbi(DBI), .ecc(ECC), .dpar(DPAR),
-    .wdqs_t({{WDQS1_t, WDQS0_t}}), .wdqs_c({{WDQS1_c, WDQS0_c}}), .temp_c(TEMP_C), .dq_v(dq_v), .dq_x(dq_x), .dq_oe(dq_oe), .misc(misc));
+    .wdqs_t({{WDQS1_t, WDQS0_t}}), .wdqs_c({{WDQS1_c, WDQS0_c}}), .temp_c(TEMP_C), .ra(RA), .rd(RD), .wrck(WRCK), .wrst_n(WRST_n), .wsi(WSI), .select_wir(SelectWIR), .capture_wr(CaptureWR), .shift_wr(ShiftWR), .update_wr(UpdateWR),
+    .dq_v(dq_v), .dq_x(dq_x), .dq_oe(dq_oe), .misc(misc), .misc2(misc2));
 
   generate for (genvar k = 0; k < 64; k = k + 1) begin : g_dq
     assign DQ[k] = dq_oe[k] ? (dq_x[k] ? 1'bx : dq_v[k]) : 1'bz;
@@ -79,6 +84,10 @@ module {a.name} #(
   assign DERR = misc[56:55];
   assign TEMP = misc[58:57];
   assign CATTRIP = misc[59];
+  generate for (genvar k = 0; k < 4; k = k + 1) begin : g_rd
+    assign RD[k] = misc2[8 + k] ? (misc2[4 + k] ? 1'bx : misc2[k]) : 1'bz;
+  end endgenerate
+  assign WSO = misc2[12];
 endmodule
 '''
 if a.out == '-':

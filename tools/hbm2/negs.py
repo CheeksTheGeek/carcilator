@@ -25,6 +25,8 @@ ONLY = {
     'tFAW': {'faw'},                     # dominated by 4 x tRRDS with the defined-here defaults: needs the lowered tRRD build
     'tRRDL': {'pc', 'legacy'}, 'tRRDS': {'pc', 'legacy'}, 'tCCDL': {'pc', 'legacy'}, 'tCCDS': {'pc', 'nobg'},      # (legacy BL2: tCCDS = 1 nCK, one clock earlier would put two commands in one slot)
     'tWTRL': {'pc', 'legacy'}, 'tWTRS': {'pc', 'legacy'},
+    # the IEEE 1500 port negatives are driven by the testbench (`PORT = 1` build)
+    'tCKTP': {'port'}, 'tCKTPH': {'port'}, 'tCKTPL': {'port'}, 'tWRSTL': {'port'}, 'tWINIT1': {'port'}, 'tSLREP': {'port'}, 'wsp_protocol': {'port'},
 }
 
 

@@ -7,7 +7,7 @@ Citation: `§x.y Table n (p.N)` with N the printed page. "Model" says where the 
 * Power-up (§4.1, Fig 5, Table 7): RESET_n low >= tINIT1 (200 us) with stable power; CK_t/CK_c static LOW/HIGH >= tINIT2 (10 ns) before RESET_n high; R[3:0] = PDE state and C[2:0] = CNOP >= tINIT7 (2 nCK) before CK toggles; the device resets into precharged power-down; tINIT3 (4 ms) internal fuse/calibration; CK stable >= tINIT4 (10 nCK) before R[3:0] go HIGH (PDX), then tINIT5 (200 ns) before the first MRS. Rules INIT(*).
 * Reset with stable power (§4.2, Fig 6): RESET_n low >= tPW_RESET (1 us). CATTRIP is sticky and survives a functional reset. RDQS_t/c are driven static LOW/HIGH and AERR/DERR LOW from tINIT6 (100 ns) after RESET_n assertion.
 * RESET_n low asynchronously resets all channel state (mode registers undefined, memory array contents are not guaranteed but the model keeps them), refresh bank counter, DBI state, RAA counters, DRFM address registers, ECS counters/logs (§6.9.4).
-* IEEE1500 lane repair / channel disable (§4.4): backdoor only.
+* IEEE1500 lane repair (§4.4, §6.7): through the serial port (SOFT_LANE_REPAIR 12h, HARD_LANE_REPAIR 13h, docs/ref/hbm4/ieee1500.md) and backdoor; channel disable: backdoor only.
 
 ## 2. Channel organization (§3)
 Two pseudo channels, shared MRs/CK/row and column bus, per-PC banks (16/32/48/64 by density, §3.2 Table 4), bank groups (Table 5), SID as bank bits. Commands carry PC; the other PC executes RNOP/CNOP (Table 33 note 5).

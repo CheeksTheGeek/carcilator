@@ -174,6 +174,20 @@ impl ModeRegs {
     pub fn lfsr_prbs11(&self) -> bool {
         self.field(23, 1, 1) != 0
     }
+    pub fn lfsr_cnt_reset(&self) -> bool {
+        self.field(23, 2, 2) != 0
+    }
+    /// LFSR_RST_MODE = 1: the burst error counters are reset only by LFSR_CNT_RESET.
+    pub fn lfsr_manual_reset(&self) -> bool {
+        self.field(23, 3, 3) != 0
+    }
+    pub fn dt_eye_mask(&self) -> u8 {
+        self.field(23, 5, 4) as u8
+    }
+    /// LFSR_CNT_MODE = 1: two 6-bit counters per lane (upper / lower eye).
+    pub fn lfsr_dual(&self) -> bool {
+        self.field(23, 7, 7) != 0
+    }
     pub fn dq_map(&self) -> u8 {
         self.field(29, 4, 0) as u8
     }
@@ -290,6 +304,11 @@ pub fn check_reserved(mr: u8, op: u16) -> Option<String> {
             }
             if m.field(23, 11, 9) == 7 {
                 return Some("MR23 DT_ERR_PATTERN 111B is reserved".into());
+            }
+        }
+        26 => {
+            if m.field(26, 11, 8) > 10 {
+                return Some(format!("MR26 I/O sub-address {:04b} is reserved", m.field(26, 11, 8)));
             }
         }
         24 | 25 => {

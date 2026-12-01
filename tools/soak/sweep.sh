@@ -5,7 +5,7 @@
 # configuration with `+SEED=<n>` for every seed, in parallel under `taskset -c $CPUS`. A run counts as PASS only with its `<FAM>: PASS` line, its
 # `<FAM> VIOLATIONS: 0` line and, where the family prints them, DEVICE-DETECTED == BFM EXPECTED-DETECTIONS; a timeout is a failure.
 # Usage: tools/soak/sweep.sh <family> <scratch dir> <seeds> [extra plusargs ...]
-#   family: ddr3 ddr4 ddr5 lpddr4 lpddr6 gddr6 gddr7 hbm3
+#   family: ddr3 ddr4 ddr5 lpddr4 lpddr5 lpddr6 gddr6 gddr7 hbm2 hbm3 hbm4
 #   seeds : N (seeds 1..N), A-B (inclusive range) or a comma list (7,11,13)
 #   extra plusargs go to every run BEFORE the configuration's own plusargs (the first occurrence of a plusarg wins, so +NTXN=100000 for a long soak
 #   overrides a configuration's +NTXN=1500)
@@ -29,6 +29,7 @@ mkdir -p "$TMPDIR"
 export PATH=/root/.cargo/bin:$PATH
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
   export DDR3_CARGO_TARGET=$CARGO_TARGET_DIR DDR4_CARGO_TARGET=$CARGO_TARGET_DIR DDR5_CARGO_TARGET=$CARGO_TARGET_DIR LPDDR4_CARGO_TARGET=$CARGO_TARGET_DIR
+  export LPDDR5_CARGO_TARGET=$CARGO_TARGET_DIR HBM2_CARGO_TARGET=$CARGO_TARGET_DIR HBM4_CARGO_TARGET=$CARGO_TARGET_DIR
   export LPDDR6_CARGO_TARGET=$CARGO_TARGET_DIR GDDR6_CARGO_TARGET=$CARGO_TARGET_DIR GDDR7_CARGO_TARGET=$CARGO_TARGET_DIR HBM3_CARGO_TARGET=$CARGO_TARGET_DIR
 fi
 
@@ -73,23 +74,68 @@ case "$FAM" in
     for c in 533:8:1 1600:4:1 2133:16:1 3200:8:2 3733:8:1 4267:8:1 3200:1:1; do
       IFS=: read -r rate dens ch <<< "$c"; add "r${rate}_d${dens}_c${ch}" "$rate $dens $ch DIR -G NTXN=400 -G RFM=8"
     done ;;
+  lpddr5)
+    # as tools/lpddr5/run_all.sh: label kind width grade tck ckr org density feat [build args]; every run is +TESTS=1d7f +FEAT=<feat>
+    while read -r label kind w grade tck ckr org dens feat rest; do
+      [ -z "$label" ] && continue
+      add "$label" "$kind $w $grade $tck $ckr $org DIR -d $dens $rest" "$label|+NTXN=250 +TESTS=1d7f +FEAT=$feat"
+    done <<'CFG'
+l5_x16_6400_bg_dbi L5 16 6400 1250 4 BG 16 343 -2 2500 2 B16
+l5_x16_6400_bg_ecc L5 16 6400 1250 4 BG 16 1fc -2 2500 2 B16
+l5_x16_5500_bg_mwr L5 16 5500 1455 4 BG 16 3d3 -2 2500 2 B16 -G RFM_IMT=8
+l5_x8_6400_bg L5 8 6400 1250 4 BG 8 1a8 -2 2500 2 B16
+l5_x16_3200_b16 L5 16 6400 1250 2 B16 16 253 -2 2500 2 B16
+l5_x16_6400_b8 L5 16 6400 1250 4 B8 16 3e0 -2 2500 2 B16
+l5x_x16_8533_bg_ecc L5X 16 8533 938 4 BG 16 1bc -2 1875 2 B16
+l5x_x16_7500_bg_dbi L5X 16 7500 1067 4 BG 16 3d3 -2 2134 2 B16 -G RFM_IMT=16
+l5x_x16_2133_b16_to_8533 L5X 16 8533 1875 2 B16 16 343 -2 938 4 BG
+CFG
+    ;;
   lpddr6)
-    for r in 16:2500:1 16:1252:4 16:628:9; do IFS=: read -r dens tck band <<< "$r"; add "d${dens}_t${tck}" "$dens $tck $band DIR"; done ;;
+    for r in 16:2500:1 16:1252:4 16:628:9; do IFS=: read -r dens tck band <<< "$r"; add "d${dens}_t${tck}" "$dens $tck $band DIR"; done
+    # the data-path variants of tools/lpddr6/run_all.sh (MR3 DBI / MR23 link ECC)
+    for v in dbi ecc edc mixa mixb; do add "d16_t2500_$v" "16 2500 1 DIR -v $v"; done ;;
   gddr6)
     for g in G12 G14 G16 G18 G20; do
       if [ $g = G16 ]; then add $g "16 $g DIR -G NTXN=400" "$g|" "G16_x8|+X8=1" "G16_pc|+PC=1" "G16_qdr|+QDR=1" "G16_x8_pc_qdr|+X8=1 +PC=1 +QDR=1"
       else add $g "16 $g DIR -G NTXN=400"; fi
     done ;;
   gddr7)
-    for m in 16:143 12:167 8:200 32:250; do add "d${m%%:*}_w${m##*:}" "${m%%:*} ${m##*:} DIR -G PD_EVERY=250 -G SR_EVERY=400" "d${m%%:*}_w${m##*:}|+NTXN=1500"; done ;;
+    for m in 16:143 12:167 8:200 32:250; do add "d${m%%:*}_w${m##*:}" "${m%%:*} ${m##*:} DIR -G PD_EVERY=250 -G SR_EVERY=400" "d${m%%:*}_w${m##*:}|+NTXN=1500"; done
+    add nrz_d16_w500 "16 500 DIR -G PD_EVERY=250 -G SR_EVERY=400 -G NRZ=1" "nrz_d16_w500|+NTXN=1500" ;;
+  hbm2)
+    # as tools/hbm2/run_all.sh: name, grade, build arguments (default model override -o tRC=56000)
+    C="-G NTXN=1500 -G PD_EVERY=7 -G SR_EVERY=41 -G MRS_EVERY=9"
+    add pc20 "20 DIR -m pc -o tRC=56000 $C"
+    add pc16 "16 DIR -m pc -o tRC=56000 $C"
+    add pc24 "24 DIR -m pc -o tRC=56000 $C"
+    add pc28_8gb "28 DIR -m pc -O 4 -o tRC=56000 $C"
+    add pc32 "32 DIR -m pc -o tRC=56000 $C"
+    add pc36 "36 DIR -m pc -o tRC=56000 $C"
+    add pc20_capar "20 DIR -m pc -f '--capar' -o tRC=56000 $C"
+    add lg16 "16 DIR -m legacy -o tRC=56000 $C"
+    add lg10 "10 DIR -m legacy -f '--nobg --bl 4' -o tRC=56000 $C"
+    add pc20_faw "20 DIR -m pc -o 'tRC=56000;tRRDS=2000;tRRDL=3000' $C"
+    add pc20_port "20 DIR -m pc -f '--dbi-w 0 --dbi-r 0' -G PORT=1 -G HP=12000 -G INIT3_PS=120000000 -o tRC=56000 $C" ;;
+  hbm4)
+    # as tools/hbm4/run_all.sh: die, height, rate, then the build arguments; every run is +NTXN=4000
+    C="-G PD_EVERY=3 -G SR_EVERY=4"
+    for r in 4800 6400 8000; do add "g24_h8_$r" "24 8 $r DIR $C" "g24_h8_$r|+NTXN=4000"; done
+    add g32_h16_6400 "32 16 6400 DIR $C" "g32_h16_6400|+NTXN=4000"
+    add g24_h4_5600 "24 4 5600 DIR $C" "g24_h4_5600|+NTXN=4000"
+    add feat_6400 "24 8 6400 DIR $C -G WDBI=1 -G RDBI=1 -G WPAR=1 -G RPAR=1 -G MD=1" "feat_6400|+NTXN=4000"
+    add port_6400 "24 8 6400 DIR $C -G PORT=1 -G INIT3_US=40" "port_6400|+NTXN=4000"
+    add port_row_6400 "24 8 6400 DIR $C -G PORT=2 -G INIT3_US=40" "port_row_6400|+NTXN=4000"
+    add sphbm4_6400 "24 8 6400 DIR -s $C" "sphbm4_6400|+NTXN=4000" ;;
   hbm3)
     C="-G NTXN=1500 -G PD_EVERY=7 -G SR_EVERY=11 -G MRS_EVERY=9"
     for r in 48 52 56 60 64 68 72 76 80; do add "r$r" "$r DIR $C"; done
     add r64_feat "64 DIR $C -f '--wdbi --rdbi --wpar --rpar --pl 2 --capar --md --sevr'"
     add r80_feat4 "80 DIR $C -f '--wdbi --rdbi --wpar --rpar --pl 4 --capar --md --sevr'"
     add r64_h4 "64 DIR $C -s 4 -d 8"; add r64_h12 "64 DIR $C -s 12 -d 16"; add r64_h16 "64 DIR $C -s 16 -d 32"
-    add r72_pl "72 DIR $C -f '--wpar --rpar --pl 1 --wl 8 --rl 22'" ;;
-  *) echo "unknown family $FAM (ddr3 ddr4 ddr5 lpddr4 lpddr6 gddr6 gddr7 hbm3)"; exit 2 ;;
+    add r72_pl "72 DIR $C -f '--wpar --rpar --pl 1 --wl 8 --rl 22'"
+    add r64_port "64 DIR $C -G PORT=1 -G INIT3_PS=80000000"; add r64_port_row "64 DIR $C -G PORT=2 -G INIT3_PS=80000000" ;;
+  *) echo "unknown family $FAM (ddr3 ddr4 ddr5 lpddr4 lpddr5 lpddr6 gddr6 gddr7 hbm2 hbm3 hbm4)"; exit 2 ;;
 esac
 FU=$(echo "$FAM" | tr a-z A-Z)
 

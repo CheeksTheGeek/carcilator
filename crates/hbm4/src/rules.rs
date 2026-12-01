@@ -30,6 +30,14 @@ macro_rules! rules {
 }
 
 rules! {
+    // ---- IEEE 1500 test port (§13.2, Table 146) and lane repair
+    tCKTP => ("tCKTP", Core, "JESD270-4A §13.7 Table 146 (WRCK period >= 20 ns)"),
+    tCKTPH => ("tCKTPH", Core, "JESD270-4A §13.7 Table 146 (WRCK high >= 0.45 tCKTP)"),
+    tCKTPL => ("tCKTPL", Core, "JESD270-4A §13.7 Table 146 (WRCK low >= 0.45 tCKTP)"),
+    tWRSTL => ("tWRSTL", Core, "JESD270-4A §13.7 Table 146 (WRST_n low >= 100 ns)"),
+    tWINIT1 => ("tWINIT1", Core, "JESD270-4A §13.7 Table 146 (port operation >= 3 tCKTP after WRST_n high)"),
+    tSLREP => ("tSLREP", Core, "JESD270-4A §13.7 Table 146 note 17 (SOFT_LANE_REPAIR minimum waiting time, blank in the table: 1 us defined here)"),
+    wsp_protocol => ("WSP(protocol)", Core, "JESD270-4A §13.2.3 (CaptureWR and ShiftWR are not asserted together)"),
     // ---- clock and pin timing
     tCK => ("tCK", Core, "JESD270-4A §10 Table 107 (tCK min per data rate, max 20 ns), note 4"),
     tCH => ("tCH", Core, "JESD270-4A §10 Table 107 (tCH(abs) 0.45..0.55 tCK), note 40"),

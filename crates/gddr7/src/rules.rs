@@ -134,9 +134,27 @@ rules! {
     tRES => ("tRES", Core, "JESD239F §3.2 Table 16 (p.36): RESET_n low >= 100 ns with stable power"),
     init_wck => ("INIT(WCK)", Core, "JESD239F §3.1 step 7 (p.34): WCK stable at or below fWCKNRZ(max) = 2 GHz during initialisation"),
     // ---- RCK
+    tRCKSTRT2RD => ("tRCKSTRT2RD", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 notes 5, 8"),
+    tRCKST2SP => ("tRCKST2SP", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88: RCKEN + RCK_LS + tRCK_HS(min)"),
+    tRD2RCKSTOP => ("tRD2RCKSTOP", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 5: RL + DQERL + BL/8 + tRCKPST(min) - RCKSTOP_LAT, tRCKPST(min) = 2 nCK4"),
+    tRCKSP2ST => ("tRCKSP2ST", Core, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 6, Table 77 note 4"),
+    tRCKSTOP2MRS => ("tRCKSTOP2MRS", Core, "JESD239F §10 Table 150 (p.302): RCKSTOP_LAT + 2"),
+    tRCKSTRT2MRS => ("tRCKSTRT2MRS", Core, "JESD239F §10 Table 150 (p.302): RCKEN + 2"),
+    tRCKSTOP2PDE => ("tRCKSTOP2PDE", Core, "JESD239F §10 Table 150 (p.296): RCKSTOP_LAT + 2"),
+    tRCKSTRT2PDE => ("tRCKSTRT2PDE", Core, "JESD239F §10 Table 150 (p.296): RCKEN + RCK_LS + 2"),
+    tRCKSTOP2MR9_12 => ("tRCKSTOP2MR9_12", Feature, "JESD239F §10 Table 150 (p.296); §6.9 (p.164): RCKSTOP_LAT x tCK4 + 4 x tCK4 + tRCK2HZ(max) before an MR9 or MR12 write"),
+    tRCK_ST => ("tRCK_ST", Feature, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 2: RCKEN must leave a static preamble of at least 4 nCK4 after tRCK2LZ"),
+    tRCK_HS => ("tRCK_HS", Feature, "JESD239F §10 Table 150 (p.296); §6.9 Table 88 note 3: tRCK_HS = RL - RCKEN - RCK_LS (+ RCKSTRT to Read delay) at least tRCK_HS(min)"),
+    tMODRCK => ("tMODRCK", Core, "JESD239F §10 Table 150 (p.302), MR9 note 2 (p.53): RCKMODE 00B <-> 11B takes tMODRCK instead of tMOD"),
+    tMOD15 => ("tMOD15", Core, "JESD239F §10 Table 150 (p.302); §7.4 (p.241): a CAPAR / CAPARBLK / CAPAR2ERR update takes 2 x tMOD(min), only RNOP2 / CNOP2 legal"),
+    tRPD => ("tRPD", Core, "JESD239F §10 Table 150 (p.298); §6.11 Table 90: PREpb to ACT or REFpb (different bank) or MRS = tPPD"),
+    tIRD2IRDSA => ("tIRD2IRDSA", Core, "JESD239F §10 Table 150 (p.298); §6.6 Table 77 note 2: back-to-back IRD to the same IRA (IRA 0-7, 32-39, 43) = BL/8"),
     rck_mode => ("RCK(mode)", Feature, "JESD239F §6.9 (p.164-173): RCKSTRT / RCKSTOP only in their RCK modes, RCKEN / RCKSTOP_LAT programming"),
     // ---- info read and data training
     tIRD2IRD => ("tIRD2IRD", Feature, "JESD239F §10 Table 150 (p.298); §6.6"),
+    lfsr_mode => ("LFSR(mode)", Feature, "JESD239F §5.4 (p.87), §5.4.1.4 (p.91), §5.4.3.3: LDFF is not allowed with DT_LFSR = 1 (MR23 OP0), RDWTEC is not allowed with DT_LFSR = 0"),
+    lfsr_seed => ("LFSR(seed)", Feature, "JESD239F §5.4.1.4 (p.95), MR25 note (p.70): the seeds of all three LFSRs must be programmed after reset and after an LFSR_TYPE change; seed bits [14:11] are 0 for PRBS11"),
+    lfsr_eye => ("LFSR(eyemask)", Feature, "JESD239F §5.4.3.5 (p.116): dual 6-bit burst error counters (MR23 OP7 = 1) need DT_EYE_MASK = 00B"),
     train_seq => ("TRAIN(sequence)", Feature, "JESD239F §5.4 (p.87-118): LDFF / RDTR in FIFO mode, WRTR / RDTR / RDWTEC in LFSR mode, TR = H windows"),
     // ---- encodings, states, MRS legality
     state => ("STATE", Core, "JESD239F §2.12 Figure 11 (p.31); §6.7-§6.16 (command not legal in the bank / channel state)"),
@@ -173,7 +191,6 @@ pub enum ParamUse {
     NotChecked(&'static str),
 }
 
-const NC_RCK: &str = "RCK start / stop / high-speed preamble timing: RCK is a sketch (defined here), only the RCK mode legality is checked";
 const NC_SLEEP: &str = "hibernate / sleep-exit details (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT, tSRFSLP) are not checked";
 const NC_ECS: &str = "error check and scrub (ECS) scheduling, hPPR and the per-bank refresh budget are not modelled";
 const NC_VREF: &str = "VREFCA / VREFD settling is an analog quantity";
@@ -206,8 +223,8 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tECSint" | "tECSC" | "tCSP2IRD_ECS" | "tPGM" | "tPGM_EXIT" | "tPGMPST" | "tABREF" | "tREFIPB" | "tRAASRF" => Some(NotChecked(NC_ECS)),
         "tVREFCA" | "tVREFCA2" | "tVREFD" | "tVREFD2" | "tVREFD_mode" | "tVS" => Some(NotChecked(NC_VREF)),
         "tCATE" | "tCATE2RCK" | "tDQE_POST" | "tCAOSCO" | "tCAOSCINT" | "tDCC" | "tCSP_ACK_PRE" | "tCSP_ACK_POST" | "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
-        "tRCK_ST" | "tRCK_HS" | "tRCKPST" | "tRCKST2SP" | "tRD2RCKSTOP" | "tRCKSTRT2RD" | "tRCKSP2ST" | "tRCKSTOP2MR9_12" | "tRCKSTOP2PDE" | "tRCKSTRT2PDE" | "tRCKSTRT2MRS" | "tRCKSTOP2MRS"
-        | "tMODRCK" | "tMOD15" | "tRPD" | "tIRD2IRDSA" | "tRCK_AON_CATX" => Some(NotChecked(NC_RCK)),
+        "tRCKPST" => r(Rule::tRD2RCKSTOP),
+        "tRCK_AON_CATX" => Some(NotChecked(NC_TRAIN)),
         "tINIT0" | "tINIT4" | "tVALTEMP" | "tRRF" | "tDRFM" | "tBTT" | "tCAPAR_UNKNOWN" | "tCAPAR_UNKNOWN_WR" => Some(Definition),
         "tCK4" | "tWCK" | "fWCK" | "fWCKNRZ" | "fWCKSERCK" | "fWCKHRCK" | "fWCKPGM" => Some(Definition),
         "tWCKH" | "tWCKL" | "tWCK2CA" | "tCA2CA" | "tCAPW" | "tWCK2CA_VOLT" | "tWCK2CA_TEMP" | "tRCKHnD" | "tRCKLnD" | "tRCKH" | "tRCKL" | "tWCK2RCK" | "tWCK2RCK_VOLT" | "tWCK2RCK_TEMP"

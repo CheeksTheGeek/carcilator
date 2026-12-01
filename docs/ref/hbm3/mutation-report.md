@@ -5,7 +5,7 @@ Question: would the `hbm3` test suite catch a WRONG limit in the timing checker?
 one half cycle (`rule:`) or one ps / count (`lit:`), tighter and looser, and the suite is run; a mutant is **killed** when some test fails, it
 **survives** when everything passes.
 
-**Answer.** 142 mutants (71 limits x 2 directions): **108 killed, 34 survived, 0 unexplained**. The first run killed 85 and left 57 alive; the
+**Answer.** 154 mutants (77 limits x 2 directions): **120 killed, 34 survived, 0 unexplained** (the six IEEE 1500 port limits tCKTP, tCKTPH, tCKTPL, tWRSTL, tWINIT1 and tSLREP are all killed by `chk_port`; the 34 survivors are the same set as before). The first run killed 85 and left 57 alive; the
 23 additional kills come from new tests added for the real gaps it found (table "Real gaps"). Every remaining survivor is an equivalent mutant
 with a stated reason (table "Equivalent mutants"). Raw results: `mutation-results/full-run.tsv` (label, spec, status, killing tests).
 
@@ -52,4 +52,4 @@ with a stated reason (table "Equivalent mutants"). Raw results: `mutation-result
 | run | mutants | killed | equivalent | survived (unexplained) | n/a |
 |---|---|---|---|---|---|
 | first run (before the tests above) | 142 | 85 | | 57 | 0 |
-| final | 142 | 108 | 34 | 0 | 0 |
+| final (with the IEEE 1500 port limits) | 154 | 120 | 34 | 0 | 0 |

@@ -7440,6 +7440,328 @@ unit = "ns"
 kind = "core"
 
 [[param]]
+name = "tWCK2DQ11H"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { expr = "Max(5ns, 12nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDQ11HWCK"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { expr = "Max(5ns, 12nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDQ11HCK"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { expr = "Max(5ns, 4nCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tCBTWCKPRE_static"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { expr = "Max(20ns, 2nCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDQ112DQ"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { ns = 250 }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tADR"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+max = { expr = "2nCK + 18ns" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDStrain"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { expr = "Max(5ns, 12nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDHtrain"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { expr = "Max(5ns, 12nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDHtrain_max"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+max = { expr = "Max(20ns, 24nWCK)" }
+unit = "ns"
+notes = "switching from DQ input to output margin (note 3): the host stops driving VREF on DQ[6:0] in this time"
+kind = "core"
+
+[[param]]
+name = "tCBTRTW"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { expr = "Max(20ns, 24nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tRST2CBT"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { expr = "Max(20ns, 24nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDQ9PW"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { expr = "Max(10ns, 12nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tMRZ"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { tbd = true }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDQ11FSP"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { ns = 20 }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tWCK2DQ11H"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { expr = "Max(5ns, 12nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDQ11HWCK"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { expr = "Max(5ns, 12nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tCBTWCKPRE_static"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { expr = "Max(20ns, 2nCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDQ112DQ"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { ns = 250 }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tADR"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+max = { expr = "2nCK + 18ns" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDStrain"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { expr = "Max(5ns, 12nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDHtrain"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { expr = "Max(5ns, 12nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDHtrain_max"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+max = { expr = "Max(20ns, 24nWCK)" }
+unit = "ns"
+notes = "switching from DQ input to output margin (note 3): the host stops driving VREF on DQ[6:0] in this time"
+kind = "core"
+
+[[param]]
+name = "tCBTRTW"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { expr = "Max(20ns, 24nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tRST2CBT"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { expr = "Max(20ns, 24nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDQ9PW"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { expr = "Max(10ns, 12nWCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tMRZ"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { tbd = true }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tDQ11FSP"
+group = "training"
+src = "JESD209-6 Table 23 (p.43)"
+variant = { mode = "cst" }
+min = { ns = 20 }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tCA2DQ10L"
+group = "training"
+src = "JESD209-6 Table CBT table (p.67)"
+variant = { mode = "cbt" }
+min = { expr = "Max(tADR, 4nCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tWLVWCKON"
+group = "training"
+src = "JESD209-6 Table 29 (p.71)"
+min = { expr = "2tCK" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tWLVPEN"
+group = "training"
+src = "JESD209-6 Table 29 (p.71)"
+max = { ns = 15 }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tWLV_Pulse_Width"
+group = "training"
+src = "JESD209-6 Table 29 (p.71)"
+min = { expr = "2tCK" }
+max = { expr = "2tCK" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tWLVO"
+group = "training"
+src = "JESD209-6 Table 29 (p.71)"
+min = { ns = 0 }
+max = { expr = "Max(2tCK, 20ns)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tWLVWCKOFF"
+group = "training"
+src = "JESD209-6 Table 29 (p.71)"
+min = { expr = "Max(14ns, 5tCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tWLVDQOFF"
+group = "training"
+src = "JESD209-6 Table 29 (p.71)"
+max = { expr = "Max(14ns, 5tCK)" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tWLV_Write"
+group = "training"
+src = "JESD209-6 Table 29 (p.71)"
+min = { expr = "WL + tWLV_Pulse_Width + tWLVO(Max) + 2nCK" }
+unit = "ns"
+kind = "core"
+
+[[param]]
+name = "tWCK2CK"
+group = "training"
+src = "JESD209-6 Table 29 (p.71)"
+min = { tbd = true }
+max = { tbd = true }
+unit = "ps"
+notes = "WCK to CK phase offset: Min Max(-0.5 tWCK, TBD), Max Min(0.5 tWCK, TBD)"
+kind = "core"
+
+[[param]]
 name = "BAT"
 group = "prac"
 src = "JESD209-6 Table 365"
@@ -8054,6 +8376,7 @@ unresolved = [
   "Table 255 prints tCKSNOFF unit 'ns' with value '4nCK'; recorded as 4 nCK.",
   "VRCG is cited as MR13 OP[3] in Table 43/337/338 and as MR16 OP[6] in the text of 7.8.9/7.8.10 and Tables 339/340.",
   "Table 16 (MRS default setting) is marked TBD and contradicts Tables 43/47 (WL in MR1 OP[7:4], RL in MR2); the per-MR '(default)' entries of Tables 45-49 are used instead. Table 19 prints tPW_RESET 100 ns while the narrative refers to tPW_RESET.",
+  "Table 23 (CS training) prints tDQ11HCK (clock and command valid after DQ[11] high) Min TBD, tCKSNC / tCKSNOFF TBD and tMRZ TBD: no CST rule is derived from them (tDQ11HCK is checked for CBT only, where the table gives Max(5 ns, 4 nCK)).",
   "Table 377 lists no 6 Gb column although Tables 2/3 define 6 Gb; tSELF_TEST for 6 Gb is not given.",
   "Table 477: beyond 10667 Mbps every tWCK2DQ value is TBD; the column header layout of the per-speed ranges is garbled in the text (rendered table used).",
   "Clock tables 470/471 (2667-3600 MHz CK) print tJIT TBD; WCK tables 472-476 stop at 5334 MHz WCK (10667 Mbps); the WCK period jitter columns are exactly half the cycle-to-cycle value where printed (1400/110/70 ps), applied to all points.",

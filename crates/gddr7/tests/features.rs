@@ -230,22 +230,6 @@ fn fifo_data_training_ldff_rdtr_wrtr() {
 }
 
 #[test]
-fn info_read_returns_fifo_depth() {
-    let (mut b, l) = up(250, &[]);
-    let c = b.cyc + 3;
-    b.col(c, ColCmd::Ird { ira: 1 });
-    b.idle_to(c + (l.rl + l.dqerl) as i64 + 6);
-    let ui = b.read_ui(c + l.rl as i64, 16, l.dqerl as i64);
-    let mut w = 0u16;
-    for u in 0..16 {
-        if ui[u][0] == Some(Level::P1) {
-            w |= 1 << u;
-        }
-    }
-    assert_eq!(w & 0xff, Device::FIFO_DEPTH as u16);
-}
-
-#[test]
 fn power_down_self_refresh_and_reset_reinit() {
     let (mut b, l) = up(250, &[]);
     let tm = b.dev.timings().clone();

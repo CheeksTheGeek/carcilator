@@ -46,14 +46,16 @@ if not a.no_core:
     P('(* carc_foreign = "hbm4_carc::Hbm4Device" *)')
     P('module hbm4_core #(')
     P('  parameter int DIE_GB = 24, parameter int HEIGHT = 8, parameter int RATE_MBPS = 6400, parameter int TCK_FS = 625000,')
-    P('  parameter int TIME_UNIT_FS = 1, parameter int FAST_RESET_FS = 0, parameter int FAST_INIT3_FS = 0, parameter int SPHBM4 = 0,')
+    P('  parameter int TIME_UNIT_FS = 1, parameter int FAST_RESET_FS = 0, parameter longint FAST_INIT3_FS = 0, parameter int SPHBM4 = 0,')
     P('  parameter int WDQS2DQ_I_PS = 375, parameter int ERRTH = 0')
     P(') (')
     P('  input ck_t, input ck_c, input reset_n, input [9:0] r, input [7:0] c, input apar, input arfu,')
     P('  input [63:0] dq, input [7:0] dbi, input [3:0] ecc, input [1:0] dpar, input [1:0] wdqs_t, input [1:0] wdqs_c, input [7:0] temp_c,')
     P('  // outputs packed (crates/hbm4-carc/src/lib.rs): po_dq_{v,u,oe} = DQ value / unknown / enable; po_m = {dbi,ecc,sev,dpar (v,u,oe),')
     P('  // ctl_drv, aerr, cattrip}; po_s = {rdqs_t, rdqs_c, derr}')
-    P('  output [63:0] po_dq_v, output [63:0] po_dq_u, output [63:0] po_dq_oe, output [63:0] po_m, output [63:0] po_s')
+    if not sp:
+        P('  input ra, input [3:0] rd, input wrck, input wrst_n, input wsi, input select_wir, input capture_wr, input shift_wr, input update_wr,')
+    P('  output [63:0] po_dq_v, output [63:0] po_dq_u, output [63:0] po_dq_oe, output [63:0] po_m, output [63:0] po_s' + ('' if sp else ', output [63:0] po_w'))
     P(');')
     P('endmodule')
     P('')
@@ -66,15 +68,17 @@ if not sp:
     ports += ['inout [1:0] DPAR']
 ports += ['input [1:0] WDQS_t', 'input [1:0] WDQS_c', 'output [1:0] RDQS_t', 'output [1:0] RDQS_c', 'output [3:0] SEV',
           'output AERR', 'output [1:0] DERR', 'output CATTRIP', 'input [7:0] TEMP_C']
+if not sp:
+    ports += ['input RA', 'inout [3:0] RD', 'input WRCK', 'input WRST_n', 'input WSI', 'input SelectWIR', 'input CaptureWR', 'input ShiftWR', 'input UpdateWR', 'output WSO']
 P(f'module {name} #(')
 P(f'  parameter int DIE_GB = {a.die}, parameter int HEIGHT = {a.height}, parameter int RATE_MBPS = {a.rate}, parameter int TCK_FS = {tck},')
-P('  parameter int TIME_UNIT_FS = 1, parameter int FAST_RESET_FS = 0, parameter int FAST_INIT3_FS = 0, parameter int WDQS2DQ_I_PS = 375,')
+P('  parameter int TIME_UNIT_FS = 1, parameter int FAST_RESET_FS = 0, parameter longint FAST_INIT3_FS = 0, parameter int WDQS2DQ_I_PS = 375,')
 P('  parameter int ERRTH = 0, parameter int QDLY_FS = 0')
 P(') (')
 P('  ' + ',\n  '.join(ports))
 P(');')
 P('')
-P('  wire [63:0] dq_v, dq_u, dq_oe, po_m, po_s;')
+P('  wire [63:0] dq_v, dq_u, dq_oe, po_m, po_s, po_w;')
 P('  wire [7:0] dbi_i, dbi_v, dbi_u, dbi_oe;')
 P('  wire [3:0] ecc_v, ecc_u, ecc_oe, sev_v, sev_u, sev_oe;')
 P('  wire [1:0] dpar_i, dpar_v, dpar_u, dpar_oe;')
@@ -99,7 +103,11 @@ P('')
 P('  hbm4_core #(.DIE_GB(DIE_GB), .HEIGHT(HEIGHT), .RATE_MBPS(RATE_MBPS), .TCK_FS(TCK_FS), .TIME_UNIT_FS(TIME_UNIT_FS),')
 P(f'    .FAST_RESET_FS(FAST_RESET_FS), .FAST_INIT3_FS(FAST_INIT3_FS), .SPHBM4({1 if sp else 0}), .WDQS2DQ_I_PS(WDQS2DQ_I_PS), .ERRTH(ERRTH)) core (')
 P('    .ck_t(CK_t), .ck_c(CK_c), .reset_n(RESET_n), .r(R), .c(C), .apar(APAR), .arfu(ARFU), .dq(DQ), .dbi(dbi_i), .ecc(ECC), .dpar(dpar_i),')
-P('    .wdqs_t(WDQS_t), .wdqs_c(WDQS_c), .temp_c(TEMP_C), .po_dq_v(dq_v), .po_dq_u(dq_u), .po_dq_oe(dq_oe), .po_m(po_m), .po_s(po_s));')
+if sp:
+    P('    .wdqs_t(WDQS_t), .wdqs_c(WDQS_c), .temp_c(TEMP_C), .po_dq_v(dq_v), .po_dq_u(dq_u), .po_dq_oe(dq_oe), .po_m(po_m), .po_s(po_s));')
+else:
+    P('    .wdqs_t(WDQS_t), .wdqs_c(WDQS_c), .temp_c(TEMP_C), .ra(RA), .rd(RD), .wrck(WRCK), .wrst_n(WRST_n), .wsi(WSI), .select_wir(SelectWIR), .capture_wr(CaptureWR), .shift_wr(ShiftWR), .update_wr(UpdateWR),')
+    P('    .po_dq_v(dq_v), .po_dq_u(dq_u), .po_dq_oe(dq_oe), .po_m(po_m), .po_s(po_s), .po_w(po_w));')
 P('')
 P("  // the data pins: transport-delayed copies of the enable and the value (an `assign #d` is inertial and would swallow beats shorter than d)")
 P('  genvar i;')
@@ -125,6 +133,11 @@ P('  assign RDQS_c = ctl_drv ? rdqs_c_o : 2\'bx;')
 P("  assign AERR = ctl_drv ? aerr_o : 1'bx;")
 P('  assign DERR = ctl_drv ? derr_o : 2\'bx;')
 P("  assign CATTRIP = ctl_drv ? cattrip_o : 1'bx;")
+if not sp:
+    P('  generate for (i = 0; i < 4; i = i + 1) begin : g_rd')
+    P("    assign RD[i] = po_w[8 + i] ? (po_w[4 + i] ? 1'bx : po_w[i]) : 1'bz;")
+    P('  end endgenerate')
+    P('  assign WSO = po_w[12];')
 P('endmodule')
 text = '\n'.join(L) + '\n'
 if a.out == '-':

@@ -732,7 +732,7 @@ module hbm2_ref_ctrl #(
     ck_t = 0; ck_c = 1; cke = 0; reset_n = 0; r = 7'b0000111; c = 9'b000000111; rr = 0; rc = 0;
     dq_o = '0; byte_oe = '0; dm_o = '0; dbi_o = '0; wdqs_t = '0; wdqs_c = 4'b1111;
     done = 0; n_chk = 0; n_mism = 0; n_wr = 0; n_rd = 0; n_ref = 0; n_refsb = 0; n_pd = 0; n_sr = 0; n_mrs = 0; n_act = 0; n_conf = 0;
-    rs = 64'h1234_5678_9abc_def1 ^ (64'(SEED) * 64'h9e37_79b9_7f4a_7c15);
+    begin int sv; sv = SEED; if ($value$plusargs("SEED=%d", sv)) ; rs = 64'h1234_5678_9abc_def1 ^ (64'(sv) * 64'h9e37_79b9_7f4a_7c15); end
     seed_neg = NEG;
     if ($value$plusargs("NEG=%d", seed_neg)) ;
     ntxn = NTXN;
@@ -800,7 +800,7 @@ module hbm2_ref_ctrl #(
       end
     end
     cc_end = mx(row_next, col_next) + P_RL + P_WL + 40;
-    if (seed_neg != 0) neg_program(seed_neg);
+    if (seed_neg != 0 && seed_neg < 200) neg_program(seed_neg);     // ids from 200 on are the IEEE 1500 port negatives of the testbench driver
     if (cc_end >= MAXC - 8) begin $display("HBM2: FAIL (plan exceeds MAXC)"); done = 1; end
     // ---------------------------------------------------------------- play
     run = 1;

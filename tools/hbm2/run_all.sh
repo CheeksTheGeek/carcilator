@@ -34,6 +34,7 @@ CONFIGS=(
   "lg16|16|-m legacy|legacy"
   "lg10|10|-m legacy -f --nobg_--bl_4|nobg"
   "pc20_faw|20|-m pc -o tRC=56000;tRRDS=2000;tRRDL=3000|faw"
+  "pc20_port|20|-m pc -f --dbi-w_0_--dbi-r_0 -G PORT=1 -G HP=12000 -G INIT3_PS=120000000|port"
 )
 
 build() {

@@ -1,11 +1,11 @@
 <!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
 # LPDDR6 timing checker: mutation report
 
-Question: would the `lpddr6` test suite catch a WRONG limit in the timing checker? For every limit the checker enforces (56 targets) the limit is offset by
-+1 and -1 (nCK for rule limits, ns / tCK / one unit for literal limits) and the whole suite (109 tests) is run; a mutant is **killed** when some test fails,
+Question: would the `lpddr6` test suite catch a WRONG limit in the timing checker? For every limit the checker enforces (87 targets) the limit is offset by
++1 and -1 (nCK for rule limits, ns / tCK / one unit for literal limits) and the whole suite is run; a mutant is **killed** when some test fails,
 it **survives** when everything passes although the mutated limit was evaluated at a reachable value.
 
-**Result (final tree): 96 killed, 0 survived, 24 not applicable (equivalent) of 120 mutants; 0 unexplained.** Raw rows: `mutation-results.tsv`.
+**Result (final tree, with the training, CBT / CST, WCK2CK / WCK2DQ, interval oscillator, PDX-NT and clock-stop limits): 144 killed, 0 survived, 30 not applicable (equivalent) of 174 mutants; 0 unexplained.** Raw rows: `mutation-results.tsv`.
 
 ## Method
 

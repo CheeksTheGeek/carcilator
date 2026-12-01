@@ -32,7 +32,10 @@ there is no JEDEC speed-bin table. They are `Options::vendor` values of the prof
 and flagged `vendor` in the rule citation. All other limits are the printed numbers per data rate (4.8-8.0 Gbps) and density with the printed formulas and the half-clock rounding of §6.3.2.4.
 
 **HD6. Test port.** IEEE1500 is a global serial port with 2000 lines of instructions. The model exposes the instructions that matter to a user as backdoor APIs
-(DEVICE_ID configuration: RFM/ARFM/DRFM/ECS/optional features; TEMPERATURE; ECS error log read-out; memory load/dump; fault injection; CATTRIP read). The serial protocol, lane/self repair, loopback and WOSC are not modeled (README gaps).
+(DEVICE_ID configuration: RFM/ARFM/DRFM/ECS/optional features; TEMPERATURE; ECS error log read-out; memory load/dump; fault injection; CATTRIP read). The IEEE 1500 serial protocol itself (14-bit WIR with channel select, WDR capture / shift / update on the WRCK edges, WSO) is modelled for BYPASS, HBM_RESET, DEVICE_ID, TEMPERATURE,
+MODE_REGISTER_DUMP_SET and SOFT_ / HARD_LANE_REPAIR (crates/hbm4 `port1500`, docs/ref/hbm4/ieee1500.md), together with the lane repair remapping of the row and column bus and of the data bytes
+(Tables 49 / 50 / 55: remap `remap`, redundant pins RA and RD[3:0]); the limits tCKTP, tCKTPH / L, tWRSTL, tWINIT1 and tSLREP are named rules. Self repair, loopback, WOSC, boundary scan and the
+other instructions are not modelled (README gaps).
 
 **HD7. ECC.** §6.9: symbol size, H-matrix and ERRTH are implementation specific. Defined here: 304-bit codeword (272 data+metadata, 32 check) as 16 symbols of 16 bits over the 272 user
 bits + 2 check symbols; the model does not compute a code: an injected fault is a bit-error mask over the stored 272-bit word; severity = NE (none), CEs (one bit), CEm (>1 bit confined to one symbol),

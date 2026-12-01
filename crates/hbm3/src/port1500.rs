@@ -1,0 +1,249 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The IEEE 1500 wrapper serial port of one channel (JESD238B.01 §13.2, §13.4, §13.5, §13.7 Table 134): the 13-bit WIR (WIR[12:8] channel select, WIR[7:0] instruction)
+//! and the wrapper data registers of the instructions this model implements: BYPASS, HBM_RESET (no WDR effect: defined here), DEVICE_ID, TEMPERATURE,
+//! MODE_REGISTER_DUMP_SET, SOFT_LANE_REPAIR and HARD_LANE_REPAIR. Every other encoding (EXTEST, MBIST, MISR, ...) is connected as BYPASS (unimplemented
+//! instructions: §13.2.3 default). Capture and shift happen on the WRCK rising edge, update on the falling edge, WSO follows the shift stage LSB after the falling edge.
+//!
+//! Limits (Table 134): tCKTP >= 20 ns, tCKTPH / tCKTPL >= 0.45 tCKTP, tWRSTL >= 100 ns, tWINIT1 >= 3 tCKTP; tSLREP (SOFT_LANE_REPAIR minimum waiting time) is blank
+//! in the table (note 17): **defined here** as 1 us.
+
+use crate::device::Channel;
+use crate::pins::{Bits, PinsIn};
+use crate::remap::{LaneRepair, Remap};
+use crate::rules::Rule;
+
+/// Instruction opcodes (Table 108).
+pub mod op {
+    pub const BYPASS: u8 = 0x00;
+    pub const HBM_RESET: u8 = 0x05;
+    pub const DEVICE_ID: u8 = 0x0e;
+    pub const TEMPERATURE: u8 = 0x0f;
+    pub const MODE_REGISTER_DUMP_SET: u8 = 0x10;
+    pub const SOFT_LANE_REPAIR: u8 = 0x12;
+    pub const HARD_LANE_REPAIR: u8 = 0x13;
+}
+
+/// tCKTP minimum (ps) and the derived limits.
+pub const T_CKTP_PS: u64 = 20_000;
+pub const T_WRSTL_PS: u64 = 100_000;
+pub const T_SLREP_PS: u64 = 1_000_000;
+
+#[derive(Clone, Debug)]
+pub struct Wsp {
+    pub channel: u8,
+    pub wir_s: u16,
+    pub wir: u16,
+    pub wdr: Vec<bool>,
+    wso: bool,
+    prev_wrck: Option<bool>,
+    prev_wrst: Option<bool>,
+    last_rise: Option<u64>,
+    last_fall: Option<u64>,
+    wrst_fall: Option<u64>,
+    wrst_rise: Option<u64>,
+    soft_ps: Option<u64>,
+}
+
+impl Wsp {
+    pub fn new(channel: u8) -> Wsp {
+        Wsp { channel, wir_s: 0, wir: 0, wdr: vec![false], wso: false, prev_wrck: None, prev_wrst: None, last_rise: None, last_fall: None, wrst_fall: None, wrst_rise: None, soft_ps: None }
+    }
+    pub fn wso(&self) -> Bits {
+        Bits::bit(self.wso)
+    }
+    /// The instruction in effect (unimplemented encodings are BYPASS).
+    pub fn instruction(&self) -> u8 {
+        match (self.wir & 0xff) as u8 {
+            o @ (op::BYPASS | op::HBM_RESET | op::DEVICE_ID | op::TEMPERATURE | op::MODE_REGISTER_DUMP_SET | op::SOFT_LANE_REPAIR | op::HARD_LANE_REPAIR) => o,
+            _ => op::BYPASS,
+        }
+    }
+    fn global(i: u8) -> bool {
+        matches!(i, op::BYPASS | op::HBM_RESET | op::TEMPERATURE)
+    }
+    /// Is this channel addressed (Table 107: 00h-0Fh channel a-p, 1Fh all, 1Ch / 1Dh vendor groups, global instructions ignore the field)?
+    pub fn selected(&self) -> bool {
+        let code = (self.wir >> 8 & 0x1f) as u8;
+        Self::global(self.instruction()) || code == 0x1f || code == self.channel
+    }
+    pub fn wdr_len(instr: u8) -> usize {
+        match instr {
+            op::DEVICE_ID => 160,
+            op::TEMPERATURE => 9,
+            op::MODE_REGISTER_DUMP_SET => 128,
+            op::SOFT_LANE_REPAIR | op::HARD_LANE_REPAIR => 40,
+            _ => 1,
+        }
+    }
+    pub fn reset(&mut self) {
+        self.wir_s = 0;
+        self.wir = 0;
+        self.wdr = vec![false];
+    }
+}
+
+fn bits_of(v: u128, n: usize) -> Vec<bool> {
+    (0..n).map(|i| i < 128 && v >> i & 1 == 1).collect()
+}
+fn value_of(b: &[bool]) -> u128 {
+    b.iter().take(128).enumerate().fold(0u128, |a, (i, x)| a | (*x as u128) << i)
+}
+
+impl Channel {
+    /// The 160-bit DEVICE_ID (defined here: a fixed pattern of the die size, the stack height, the channel and the speed bin; never all zero or all one).
+    pub(crate) fn device_id_bits(&self) -> Vec<bool> {
+        let mut s = 0x9e37_79b9_7f4a_7c15u64 ^ (self.cfg.die_gb as u64) << 32 ^ (self.cfg.stack_high as u64) << 40 ^ (self.wsp.channel as u64) << 48 ^ self.cfg.rate.gbps_x10 as u64;
+        (0..160)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                s & 1 == 1
+            })
+            .collect()
+    }
+
+    /// Watch the port pins at the current `now` (called by `eval` with the raw pins).
+    pub(crate) fn watch_wsp(&mut self, p: &PinsIn) {
+        let now = self.now;
+        if let Some(w) = p.wrst_n.level().filter(|&w| self.wsp.prev_wrst != Some(w)) {
+            if !w {
+                self.wsp.wrst_fall = Some(now);
+                self.wsp.reset();
+            } else {
+                if let Some(f) = self.wsp.wrst_fall {
+                    let width = now - f;
+                    let lim = self.lit("tWRSTL", T_WRSTL_PS);
+                    if self.wsp.prev_wrst.is_some() && width < lim {
+                        self.report(Rule::tWRSTL, None, None, format!("WRST_n low {width} ps, tWRSTL = {lim} ps"));
+                    }
+                }
+                self.wsp.wrst_rise = Some(now);
+            }
+            self.wsp.prev_wrst = Some(w);
+        }
+        let Some(ck) = p.wrck.level() else { return };
+        let prev = self.wsp.prev_wrck;
+        self.wsp.prev_wrck = Some(ck);
+        if prev.is_none() || prev == Some(ck) || p.wrst_n.level() != Some(true) {
+            return;
+        }
+        if ck {
+            self.wrck_rise(p, now);
+        } else {
+            self.wrck_fall(p, now);
+        }
+    }
+
+    fn wrck_rise(&mut self, p: &PinsIn, now: u64) {
+        let tcktp = self.lit("tCKTP", T_CKTP_PS);
+        if let Some(r) = self.wsp.last_rise {
+            let per = now - r;
+            if per < tcktp {
+                self.report(Rule::tCKTP, None, None, format!("WRCK period {per} ps, tCKTP = {tcktp} ps"));
+            }
+            if let Some(f) = self.wsp.last_fall {
+                let low = now - f;
+                let lim = self.lit("tCKTPL", T_CKTP_PS * 45 / 100);
+                if low < lim {
+                    self.report(Rule::tCKTPL, None, None, format!("WRCK low {low} ps, tCKTPL = {lim} ps"));
+                }
+            }
+        }
+        if let Some(rs) = self.wsp.wrst_rise {
+            let since = now - rs;
+            let lim = self.lit("tWINIT1", 3 * T_CKTP_PS);
+            if since < lim && self.wsp.last_rise.is_none_or(|r| r < rs) {
+                self.report(Rule::tWINIT1, None, None, format!("WRCK edge {since} ps after WRST_n high, tWINIT1 = {lim} ps"));
+            }
+        }
+        self.wsp.last_rise = Some(now);
+        let (sel, cap, shift) = (p.select_wir.level() == Some(true), p.capture_wr.level() == Some(true), p.shift_wr.level() == Some(true));
+        if cap && shift {
+            self.report(Rule::wsp_protocol, None, None, "CaptureWR and ShiftWR asserted together".into());
+        }
+        let wsi = p.wsi.level() == Some(true);
+        if sel {
+            if shift {
+                self.wsp.wir_s = (self.wsp.wir_s >> 1) | (wsi as u16) << 12;
+            }
+            return;
+        }
+        if !self.wsp.selected() {
+            return;
+        }
+        if cap {
+            self.wdr_capture();
+        }
+        if shift && !self.wsp.wdr.is_empty() {
+            self.wsp.wdr.remove(0);
+            self.wsp.wdr.push(wsi);
+        }
+    }
+
+    fn wrck_fall(&mut self, p: &PinsIn, now: u64) {
+        if let Some(r) = self.wsp.last_rise {
+            let high = now - r;
+            let lim = self.lit("tCKTPH", T_CKTP_PS * 45 / 100);
+            if high < lim {
+                self.report(Rule::tCKTPH, None, None, format!("WRCK high {high} ps, tCKTPH = {lim} ps"));
+            }
+        }
+        self.wsp.last_fall = Some(now);
+        let sel = p.select_wir.level() == Some(true);
+        if p.update_wr.level() == Some(true) {
+            if sel {
+                self.wir_update();
+            } else if self.wsp.selected() {
+                self.wdr_update();
+            }
+        }
+        self.wsp.wso = if sel { self.wsp.wir_s & 1 == 1 } else if self.wsp.selected() { self.wsp.wdr.first().copied().unwrap_or(false) } else { self.wsp.wso };
+    }
+
+    fn wir_update(&mut self) {
+        if let Some(s) = self.wsp.soft_ps.take() {
+            let lim = self.lit("tSLREP", T_SLREP_PS);
+            let el = self.now - s;
+            if el < lim {
+                self.report(Rule::tSLREP, None, None, format!("instruction changed {el} ps after SOFT_LANE_REPAIR, tSLREP = {lim} ps"));
+            }
+        }
+        self.wsp.wir = self.wsp.wir_s;
+        self.wsp.wdr = vec![false; Wsp::wdr_len(self.wsp.instruction())];
+    }
+
+    fn wdr_capture(&mut self) {
+        let i = self.wsp.instruction();
+        let n = Wsp::wdr_len(i);
+        self.wsp.wdr = match i {
+            op::DEVICE_ID => self.device_id_bits(),
+            op::TEMPERATURE => bits_of(self.temp_c.clamp(0, 511) as u128, n),
+            op::MODE_REGISTER_DUMP_SET => bits_of(self.mr.r.iter().enumerate().fold(0u128, |a, (k, m)| a | (*m as u128) << (8 * k)), n),
+            op::SOFT_LANE_REPAIR => bits_of(self.remap.regs.to_wdr() as u128, n),
+            op::HARD_LANE_REPAIR => bits_of(self.lane_hard.to_wdr() as u128, n),
+            _ => return,
+        };
+    }
+
+    fn wdr_update(&mut self) {
+        let i = self.wsp.instruction();
+        let v = value_of(&self.wsp.wdr);
+        match i {
+            op::SOFT_LANE_REPAIR => {
+                self.remap = Remap::new(LaneRepair::from_wdr(v as u64));
+                self.wsp.soft_ps = Some(self.now);
+            }
+            op::HARD_LANE_REPAIR => self.lane_hard = LaneRepair::from_wdr(v as u64),
+            op::MODE_REGISTER_DUMP_SET => {
+                for k in 0..16usize {
+                    let m = (v >> (8 * k)) as u8;
+                    if self.mr.r[k] != m {
+                        self.set_mode_register(k, m);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

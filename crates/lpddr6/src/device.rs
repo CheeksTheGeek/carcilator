@@ -96,6 +96,12 @@ pub struct Lg {
     pub rtrrd_ref: i64,
     pub cas_ws_c: i64,
     pub osc_c: [i64; 2],
+    /// Oscillator running (start cycle) for WCK2DQI / WCK2DQO, the cycle of the last oscillator MPC, and whether the count of each was lost (PDE).
+    pub osc_run: [Option<i64>; 2],
+    pub osc_mpc_c: i64,
+    pub osc_lost: [bool; 2],
+    /// Cycle of the PDX-NT command (tXPNT), `None` = none pending.
+    pub pdxnt_c: Option<i64>,
     pub prev_cmd_c: i64,
     pub cksoff_c: i64,
     pub pdx_checked: bool,
@@ -197,6 +203,10 @@ impl Lg {
             rtrrd_ref: i64::MIN / 2,
             cas_ws_c: i64::MIN / 2,
             osc_c: [0; 2],
+            osc_run: [None; 2],
+            osc_mpc_c: i64::MIN / 2,
+            osc_lost: [false; 2],
+            pdxnt_c: None,
             prev_cmd_c: i64::MIN / 2,
             cksoff_c: i64::MIN / 2,
             pdx_checked: true,
@@ -353,6 +363,7 @@ pub struct Device {
     pub(crate) tracing: bool,
     pub(crate) detected_link: u64,
     pub(crate) detected_parity: u64,
+    pub(crate) tr: [crate::train::Tr; 2],
 }
 
 impl Device {
@@ -380,6 +391,7 @@ impl Device {
             tracing: false,
             detected_link: 0,
             detected_parity: 0,
+            tr: [crate::train::Tr::new(), crate::train::Tr::new()],
         }
     }
 
@@ -546,6 +558,7 @@ impl Device {
             self.wr.clear();
         }
         self.lg = [Lg::new(&self.cfg, 0), Lg::new(&self.cfg, 1)];
+        self.tr = [crate::train::Tr::new(), crate::train::Tr::new()];
         self.out = PinsOut::default();
         self.powered = false;
     }
@@ -568,11 +581,25 @@ impl Device {
                 self.fe[p].cs_prev = Some(c);
             }
         }
+        self.train_dq(p, sc);
         // WCK edges (both polarities)
         let wck = match (sc.wck_t.level(), sc.wck_c.level()) {
             (Some(a), Some(b)) if a != b => Some(a),
             _ => None,
         };
+        if wck.is_some() {
+            if self.tr[p].wck_valid_since.is_none() {
+                self.tr[p].wck_valid_since = Some(t);
+            }
+        } else {
+            self.tr[p].wck_valid_since = None;
+            if let Some(x) = self.tr[p].lvl_exit_t {
+                let lim = self.lit("tWLVWCKOFF", 14_000.max(5 * self.cfg.tck_ps as i64), 1).max(0) as u64;
+                if self.powered && t > x && t - x < lim {
+                    self.flag(Rule::tWLVWCKOFF, format!("WCK undriven {} ps after the WCK2CK leveling exit MRW, tWLVWCKOFF = {lim} ps", t - x));
+                }
+            }
+        }
         if let Some(w) = wck {
             if self.fe[p].wck_prev.is_some_and(|q| q != w) {
                 self.on_wck_edge(p, sc, w);
@@ -633,6 +660,7 @@ impl Device {
             }
         }
         let edge = self.fe[p].edge;
+        self.train_cst_sample(p, sc.cs.level(), t);
         // second rising edge of a command
         if self.fe[p].st == FeState::WaitR2 {
             let f = &mut self.fe[p];
@@ -665,7 +693,7 @@ impl Device {
                     f.r1_t = t;
                     f.r1_edge = edge;
                     f.st = FeState::WaitF1;
-                } else if !self.lg[p].pd {
+                } else if !self.lg[p].pd && !(self.tr[p].mode == 2 && self.tr[p].active) {
                     self.flag(Rule::cmd_gap, format!("CS{p} high on an odd CK edge (commands start on even edges only)"));
                 }
             }
@@ -705,6 +733,14 @@ impl Device {
         // Max(5 ns, 4 nCK), Table 306 note 1: the time AND the clock count). The last edge before the stop is `stop_from`.
         let tck = self.cfg.tck_ps as u64;
         let stopped_at = self.fe[p].stop_from;
+        if self.tr[p].mode == 1 && self.tr[p].active {
+            // tDQ11HCK (CBT): the clock stays valid for Max(5 ns, 4 nCK) after DQ[11] rises
+            let need = self.lit("tDQ11HCK", 5_000.max(4 * tck as i64), 1).max(0) as u64;
+            let r11 = self.tr[p].dq11_rise_t();
+            if stopped_at >= r11 && stopped_at - r11 < need {
+                self.flag(Rule::tDQ11HCK, format!("clock stopped {} ps after DQ[11] rose, tDQ11HCK = {need} ps", stopped_at - r11));
+            }
+        }
         let (sr, pd, sre_t, pde_t) = (self.lg[p].sr, self.lg[p].pd, self.lg[p].sre_t, self.lg[p].pde_t);
         if sr {
             let need = self.lit("tSRECK", 5_000.max(3 * tck) as i64, tck as i64) as u64;
@@ -779,6 +815,13 @@ impl Device {
 
     // ------------------------------------------------------------------------------------------------ commands
     fn on_frame(&mut self, p: usize, frame: Frame, r1_t: u64, r1_edge: i64, r2_t: u64, r2_edge: i64) {
+        if self.train_cbt_frame(p, frame.r1, frame.f1, frame.r2, frame.f2, r1_t) {
+            return;
+        }
+        // CS training: the toggle pattern (CS high at R1 only, CA low) is not a command
+        if self.tr[p].mode == 2 && self.tr[p].active && frame.cs2.level() == Some(false) && frame.r1.is_known(0xf) && frame.r1.val == 0 && frame.f1.val == 0 && frame.r2.val == 0 && frame.f2.val == 0 {
+            return;
+        }
         let parity_on = self.lg[p].mr.ca_parity_on();
         let cmd = match command::decode(&frame, parity_on) {
             Ok(c) => c,
@@ -804,6 +847,19 @@ impl Device {
                 return;
             }
             if cmd == Cmd::Nop || (self.lg[p].pd_exit_nop_needed && cmd == Cmd::Nop) {
+                self.start_sync(p, r1_t, r1_edge, r2_edge);
+                return;
+            }
+            // PDX-NT (Table 254 note 15, 7.7.1): CS high at R1 and R2 with CA[0] at a valid level after a power-down of a device with dynamic Write NT-ODT enabled (MR20 OP[5:3] not zero)
+            // is the exit and the CK sync command; it has no pin pattern of its own and is recognised by that state only. Without dynamic Write NT-ODT the same frame is an ordinary
+            // command before CK sync (CK(sync)).
+            if self.lg[p].pd_exit_nop_needed
+                && self.dyn_nt_odt(p)
+                && frame.cs1.level() == Some(true)
+                && frame.cs2.level() == Some(true)
+                && [frame.r1, frame.f1, frame.r2, frame.f2].iter().all(|b| b.get(0).is_some())
+            {
+                self.lg[p].pdxnt_c = Some(self.cy(r2_t));
                 self.start_sync(p, r1_t, r1_edge, r2_edge);
                 return;
             }
@@ -833,13 +889,18 @@ impl Device {
         let tcksnc = 1 + ((ev + 1) & !1);
         f.cksnc_until = r2_edge + tcksnc;
         self.lg[p].pd_exit_nop_needed = false;
+        self.train_sync_nop(p, r1_t);
         self.t_trace(format!("sc{p}: CK sync started"));
     }
 
     // ------------------------------------------------------------------------------------------------ WCK edges: data beats
-    fn on_wck_edge(&mut self, p: usize, sc: &ScIn, _lvl: bool) {
+    fn on_wck_edge(&mut self, p: usize, sc: &ScIn, lvl: bool) {
         let t = self.now;
         self.fe[p].wck_last_t = t;
+        if lvl {
+            self.train_wck_rise(p, sc);
+            self.train_lvl_sample(p);
+        }
         let ui = self.ui();
         // writes: sample DQ
         let mut done = Vec::new();
@@ -930,6 +991,12 @@ impl Device {
                 let b = r.beats[(r.next - 1).min(n - 1)];
                 o.dq = b;
                 o.dq_oe = 0xfff;
+            }
+        }
+        for p in 0..2 {
+            if let Some((v, oe)) = self.train_out(p) {
+                self.out.sc[p].dq = Bits::known(v);
+                self.out.sc[p].dq_oe = oe;
             }
         }
         let alert = (0..2).any(|l| {

@@ -8,10 +8,10 @@
 `timescale 1ps/1ps
 module lpddr6_ctrl #(
   parameter int SC = 0, parameter int SEED = 1, parameter int NTXN = 200, parameter int NEG = 0,
-  parameter int SR_EVERY = 5, parameter int PD_EVERY = 7
+  parameter int SR_EVERY = 5, parameter int PD_EVERY = 7, parameter int FLOWS = 63, parameter int CSTOP = 1
 ) (
   input logic ck, input logic go,
-  output logic cs, output logic [3:0] ca, output logic wck, inout wire [11:0] dq,
+  output logic ck_en, output logic cs, output logic [3:0] ca, output wire wck, inout wire [11:0] dq,
   output logic done, output int n_checked, output int n_errors
 );
 `include "lpddr6_params.svh"
@@ -20,21 +20,46 @@ module lpddr6_ctrl #(
   localparam longint NONE = -1000000;
 
   // ------------------------------------------------------------------------------------------------ pins, ticks, data rings
-  longint cyc = 0;                       // CK rising edges so far
-  always @(posedge ck) cyc <= cyc + 1;
+  // The clock of this sub-channel is the free clock `ck` gated by `ck_en` (changed while ck is low): clock-stop flows switch it off; `cyc` counts the edges the die sees.
+  logic ck_en_r = 1;
+  assign ck_en = ck_en_r;
+  wire ckg = ck & ck_en_r;
+  longint cyc = 0;                       // CK rising edges so far (of the gated clock)
+  always @(posedge ckg) cyc <= cyc + 1;
+  longint tk_off = 0;                    // UI ticks of the clock cycles that were stopped
+  int missed = 0;
+  always @(posedge ck) if (!ck_en_r) missed <= missed + 1;
+  task automatic clock_off; @(negedge ck); ck_en_r = 0; missed = 0; endtask
+  // restart: an even number of idle clocks follow, so the command grid (even edges after the CK sync NOP) is kept
+  task automatic clock_on; @(negedge ck); ck_en_r = 1; tk_off = tk_off + 4 * missed; @(negedge ck); endtask
+  bit fcnt [0:5];
+  initial for (int i = 0; i < 6; i++) fcnt[i] = 0;
+  int fl_chk = 0, fl_err = 0;            // checks / errors of the flows: merged into the output ports by the ring thread (the only writer of n_checked / n_errors)
+  logic [11:0] t_o = 0, t_oe = 0;        // training: host-driven DQ bits
+  logic wck_ovr = 0, wck_ov = 0, wck_z = 0, wck_r = 0;
   longint tk = 0;                        // UI tick: time = tk * UI at the toggle moment; the nth rising edge (n >= 1) is tick 2 + 4 (n - 1)
   logic [11:0] dq_o = '0; logic dq_oe = 0;
-  assign dq = dq_oe ? dq_o : 12'bz;
+  genvar gi;
+  generate
+    for (gi = 0; gi < 12; gi++) begin : g_dq
+      assign dq[gi] = t_oe[gi] ? t_o[gi] : (dq_oe ? dq_o[gi] : 1'bz);
+    end
+  endgenerate
+  logic wck_c;
+  always @(*) wck_c = wck_ovr ? (wck_z ? 1'bz : wck_ov) : wck_r;
+  assign wck = wck_c;
   logic [11:0] w_dq [0:RING-1]; bit w_v [0:RING-1];
   bit wck_v [0:RING-1];
   logic [11:0] r_exp [0:RING-1]; logic [11:0] r_msk [0:RING-1]; bit r_v [0:RING-1];
   int nx;
   initial begin
     for (int i = 0; i < RING; i++) begin w_v[i] = 0; wck_v[i] = 0; r_v[i] = 0; w_dq[i] = '0; r_exp[i] = '0; r_msk[i] = 12'hfff; end
-    wck = 0; cs = 0; ca = 0; n_checked = 0; n_errors = 0; done = 0;
+    wck_r = 0; cs = 0; ca = 0; n_checked = 0; n_errors = 0; done = 0;
     forever begin
       // at time tk * UI
-      if (wck_v[tk % RING]) wck = ~wck; else wck = 0;
+      if (fl_chk != 0) begin n_checked = n_checked + fl_chk; fl_chk = 0; end
+      if (fl_err != 0) begin n_errors = n_errors + fl_err; fl_err = 0; end
+      if (wck_v[tk % RING]) wck_r = ~wck_r; else wck_r = 0;
       #1;
       if (r_v[tk % RING]) begin
         if ((dq & r_msk[tk % RING]) !== (r_exp[tk % RING] & r_msk[tk % RING])) begin
@@ -54,14 +79,18 @@ module lpddr6_ctrl #(
     end
   end
 
-  function automatic longint tick_of(input longint n); tick_of = 2 + 4 * (n - 1); endfunction
+  function automatic longint tick_of(input longint n); tick_of = 2 + 4 * (n - 1) + tk_off; endfunction
 
   // ------------------------------------------------------------------------------------------------ command slots
+  int par_ref = 0; bit par_set = 0; int slot_r1i = 0;        // parity of the R1 edge of the last CK sync NOP: commands sit on edges of that parity
   task automatic slot(input bit v, input logic [3:0] r1, input logic [3:0] f1, input logic [3:0] r2, input logic [3:0] f2, input bit cs2);
-    @(negedge ck); #1; cs = v; ca = v ? r1 : 4'h0;
-    @(posedge ck); #1; ca = v ? f1 : 4'h0;
-    @(negedge ck); #1; cs = v & cs2; ca = v ? r2 : 4'h0;
-    @(posedge ck); #1; ca = v ? f2 : 4'h0;
+    slot_r1i = cyc + 1 + (ck ? 0 : 1);
+    if (par_set && ((slot_r1i % 2) != par_ref)) begin @(negedge ck); #1; cs = 0; ca = 4'h0; end    // one idle clock (CS low)
+    else if (!par_set) begin par_ref = slot_r1i % 2; par_set = 1; end
+    @(negedge ck); #1; cs = v; ca = r1 & {4{v}};
+    @(posedge ck); #1; ca = f1 & {4{v}};
+    @(negedge ck); #1; cs = v & cs2; ca = r2 & {4{v}};
+    @(posedge ck); #1; ca = f2 & {4{v}};
   endtask
   task automatic des; slot(0, 0, 0, 0, 0, 0); endtask
 
@@ -70,7 +99,8 @@ module lpddr6_ctrl #(
   bit neg_done = 0;
   int negv = NEG;
   int ntxn = NTXN;                     // +NTXN=<n> overrides the parameter at run time
-  initial begin int v; if ($value$plusargs("NTXN=%d", v)) ntxn = v; end
+  int flowsv = FLOWS;                  // +FLOWS=<n>: bit 0 oscillators, 1 WCK2CK leveling, 2 CBT, 3 CS training, 4 PDX-NT, 5 clock stop in self refresh / power-down
+  initial begin int v; if ($value$plusargs("NTXN=%d", v)) ntxn = v; if ($value$plusargs("FLOWS=%d", v)) flowsv = v; end
   initial begin if (SC == 0) begin if (!$value$plusargs("NEG=%d", negv)) negv = NEG; end else negv = 0; end
   task automatic T(input int id, input longint v); tvv[nt] = v; tid[nt] = id; nt = nt + 1; endtask
 
@@ -93,6 +123,15 @@ module lpddr6_ctrl #(
     bln = ((a >> 2) == (b >> 2)) ? (len48 ? P_BLS48 : P_BLS24) : (len48 ? P_BLD48 : P_BLD24);
   endfunction
 
+  // flow state used by do_mrw / gate
+  localparam int N20 = (20000 + P_TCK_PS - 1) / P_TCK_PS;
+  localparam int T_WLVW = P_WL + 2 + (N20 > 2 ? N20 : 2) + 2;    // tWLV_Write: WL + tWLV_Pulse_Width + tWLVO(Max) + 2 nCK
+  longint wff_c = NONE;
+  bit lvl_on = 0;
+  int mrw_mid_hook = 0;
+  longint osc_stop_c = NONE;
+  longint pdxnt_c = NONE;
+
   // wait (DES slots) until the command whose R2 is `off` edges after the next slot's R2 may issue; applies the NEG fault once
   task automatic gate(input int off);
     longint e, tgt; bit hit; int k;
@@ -112,7 +151,7 @@ module lpddr6_ctrl #(
   endtask
 
   // ------------------------------------------------------------------------------------------------ command encodings (JESD209-6 Table 254)
-  task automatic cmd_nop; slot(1, 4'h0, 4'h0, 4'h0, 4'h0, 1); endtask
+  task automatic cmd_nop; par_set = 0; slot(1, 4'h0, 4'h0, 4'h0, 4'h0, 1); endtask
   task automatic do_act(input int b, input int row);
     longint c2a, c2b;
     nt = 0;
@@ -177,9 +216,53 @@ module lpddr6_ctrl #(
   endtask
 
   int n_wr = 0, n_rd = 0, n_ref = 0;
+  // data-path variant (MR3 DBI / MR23 link ECC, build option -v): the wire form of a 256-bit payload and the 16-bit tail slots (I0-I15 DBI controls or L0-L15 check bits)
+  function automatic logic [11:0] beat_of_s(input logic [255:0] pl, input logic [15:0] tail, input int beat);
+    logic [11:0] v; int n, k;
+    v = '0;
+    for (int d = 0; d < 12; d++) begin
+      n = pidx(d, beat);
+      if (n >= 0) v[d] = pl[n];
+      else if (beat / 4 == 5) begin k = (d == 4) ? 0 : (d == 5) ? 1 : (d == 10) ? 2 : 3; v[d] = tail[4 * k + (beat % 4)]; end
+    end
+    beat_of_s = v;
+  endfunction
+  function automatic logic [15:0] cbits(input logic [255:0] pl);
+    logic [15:0] cb;
+    cb = '0;
+    for (int n = 0; n < 256; n++) if (pl[n]) cb ^= ecc_col(n);
+    cbits = cb;
+  endfunction
+  function automatic int ones16(input logic [15:0] v);
+    int c;
+    c = 0;
+    for (int i = 0; i < 16; i++) if (v[i]) c = c + 1;
+    ones16 = c;
+  endfunction
+  // write: enhanced write DBI (MR93 = 00, MR94 = FF: a group with more than eight ones is sent inverted, DBI control 1) or the link check bits
+  task automatic wire_of(input logic [255:0] pl, output logic [255:0] wp, output logic [15:0] tl);
+    wp = pl; tl = '0;
+    if (P_WDBI != 0) begin
+      for (int k = 0; k < 16; k++) if (ones16(pl[16 * k +: 16]) > 8) begin
+        if (negv == 61 && !neg_done) begin neg_done = 1; $display("LPDDR6 SC%0d NEG-FIRED 61: group %0d sent with more than eight ones", SC, k); end
+        else begin wp[16 * k +: 16] = ~pl[16 * k +: 16]; tl[k] = 1'b1; end
+      end
+    end else if (P_WLINK != 0) tl = cbits(pl);
+    // link ECC: every third write carries one wrong payload bit on the wire (the die corrects it)
+    if (P_WLINK == 1 && (n_wr % 3) == 2) wp[(n_wr * 37 + 11) % 256] = ~wp[(n_wr * 37 + 11) % 256];
+  endtask
+  // read: read DBI (a group with more than eight ones is sent inverted) or the link check bits
+  task automatic rd_wire_of(input logic [255:0] pl, output logic [255:0] wp, output logic [15:0] tl);
+    wp = pl; tl = '0;
+    if (P_RLINK != 0) tl = cbits(pl);
+    else if (P_RDBI != 0) begin
+      for (int k = 0; k < 16; k++) if (ones16(pl[16 * k +: 16]) > 8) begin wp[16 * k +: 16] = ~pl[16 * k +: 16]; tl[k] = 1'b1; end
+    end
+  endtask
   // column commands. `ap` = auto precharge; `long` = BL48 (two columns col, col + 1; col even). Data is scheduled / checked from the scoreboard.
   task automatic do_wr(input int b, input int rowi, input int col, input bit l48, input bit ap, input logic [255:0] pl0, input logic [255:0] pl1);
     longint c2, t0; int nb;
+    logic [255:0] wp0, wp1; logic [15:0] tl0, tl1;
     nt = 0;
     T(2, act2_c[b] + P_TRCDW);
     T(7, last_wr + bln(last_wr_bank, b, last_wr_len));
@@ -190,7 +273,8 @@ module lpddr6_ctrl #(
     last_wr = c2; last_wr_bank = b; last_wr_len = l48; last_wr_b[b] = c2; last_wr_len_b[b] = l48; any_c = c2;
     nb = l48 ? 48 : 24;
     t0 = tick_of(c2) + P_WL * 4;
-    for (int k = 0; k < nb; k++) begin w_dq[(t0 + k) % RING] = beat_of(k < 24 ? pl0 : pl1, k % 24); w_v[(t0 + k) % RING] = 1; end
+    wire_of(pl0, wp0, tl0); wire_of(pl1, wp1, tl1);
+    for (int k = 0; k < nb; k++) begin w_dq[(t0 + k) % RING] = (k < 24) ? beat_of_s(wp0, tl0, k % 24) : beat_of_s(wp1, tl1, k % 24); w_v[(t0 + k) % RING] = 1; end
     sched_wck(t0, nb);
     mem[maddr(b, rowi, col)] = pl0; mem_v[maddr(b, rowi, col)] = 1;
     if (l48) begin mem[maddr(b, rowi, col + 1)] = pl1; mem_v[maddr(b, rowi, col + 1)] = 1; end
@@ -201,6 +285,7 @@ module lpddr6_ctrl #(
 
   task automatic do_rd(input int b, input int rowi, input int col, input bit l48, input bit ap);
     longint c2, t0; int nb;
+    logic [255:0] wpr; logic [15:0] tlr;
     nt = 0;
     T(1, act2_c[b] + P_TRCDR);
     T(7, last_rd + bln(last_rd_bank, b, last_rd_len));
@@ -215,7 +300,8 @@ module lpddr6_ctrl #(
     nb = l48 ? 48 : 24;
     t0 = tick_of(c2) + P_RL * 4;
     for (int k = 0; k < nb; k++) begin
-      r_exp[(t0 + k) % RING] = beat_of(mem[maddr(b, rowi, col + (k >= 24 ? 1 : 0))], k % 24); r_v[(t0 + k) % RING] = 1;
+      if (k % 24 == 0) rd_wire_of(mem[maddr(b, rowi, col + (k >= 24 ? 1 : 0))], wpr, tlr);
+      r_exp[(t0 + k) % RING] = beat_of_s(wpr, tlr, k % 24); r_v[(t0 + k) % RING] = 1;
     end
     sched_wck(t0, nb);
     n_rd = n_rd + 1;
@@ -262,8 +348,10 @@ module lpddr6_ctrl #(
     nt = 0;
     if (mrw_c != NONE) T(33, mrw_c + P_TMRD);
     if (vi >= 0 && vref_c[vi] != NONE) T(34 + vi, vref_c[vi] + (vref_long[vi] ? VR_LONG : VR_SHORT) - 2);
+    if (lvl_on && wff_c != NONE) T(52, wff_c + T_WLVW);
     gate(0);
     slot(1, 4'b0001, 4'b0100, (ma >> 4) & 15, ma & 15, 1);
+    if (mrw_mid_hook == 1) begin park; @(posedge ck); @(posedge ck); #1; wck_z = 0; end   // NEG 51: WCK becomes valid one picosecond short of tWLVWCKON before the MRW-2's R2 edge
     slot(1, 4'b0001, 4'b0011, (op >> 4) & 15, op & 15, 1);
     mrw_c = cyc; any_c = cyc;
     if (vi >= 0) begin
@@ -288,6 +376,316 @@ module lpddr6_ctrl #(
     // MR data is on DQ[7:0] for the first 12 UI (Table 309); the rest is "V" (a defined level of unspecified value): not compared
     for (int k = 0; k < 12; k++) begin r_exp[(t0 + k) % RING] = {4'h0, expv}; r_msk[(t0 + k) % RING] = 12'h0ff; r_v[(t0 + k) % RING] = 1; end
     sched_wck(t0, 24);
+  endtask
+
+  // ------------------------------------------------------------------------------------------------ training pins, clock stop, flows (JESD209-6 4.2.1 / 4.2.3 / 4.2.4 / 7.8.14 / 7.7.1)
+  // Margins in ps: Max(5 ns, 12 nWCK) etc. (nWCK = tCK / 2). The flows drive DQ / WCK directly (t_o / t_oe, wck_ovr) and wait in picoseconds; `sh(id)` is one command slot (2 tCK) that
+  // the NEG fault `id` takes off the limit it names (the first time the term is evaluated).
+  localparam int UIPS = P_TCK_PS / 4;
+  localparam int M5 = (5000 > 6 * P_TCK_PS) ? 5000 : 6 * P_TCK_PS;
+  localparam int M10 = (10000 > 6 * P_TCK_PS) ? 10000 : 6 * P_TCK_PS;
+  localparam int M20 = (20000 > 12 * P_TCK_PS) ? 20000 : 12 * P_TCK_PS;
+  localparam int T_PRE = (20000 > 2 * P_TCK_PS) ? 20000 : 2 * P_TCK_PS;
+  localparam int T_ADR = 18000 + 2 * P_TCK_PS;
+  localparam int T_CA2 = (T_ADR > 4 * P_TCK_PS) ? T_ADR : 4 * P_TCK_PS;
+  localparam int T_VREF = 250000 + P_TCK_PS / 2;
+  localparam int N40 = (40000 + P_TCK_PS - 1) / P_TCK_PS;
+  localparam int P_TOSCPD = N40 > 8 ? N40 : 8;
+  localparam int N10 = (10000 + P_TCK_PS - 1) / P_TCK_PS;
+  localparam int P_TXPNT = N10 > 4 ? N10 : 4;
+  localparam int N5 = (5000 + P_TCK_PS - 1) / P_TCK_PS;
+  localparam int N7 = (7000 + P_TCK_PS - 1) / P_TCK_PS;
+  localparam int N175 = (1750 + P_TCK_PS - 1) / P_TCK_PS;
+  localparam int K_SRECK = N5 > 3 ? N5 : 3;             // tSRECK: clock valid Max(5 ns, 3 nCK) after SRE
+  localparam int K_CSLCK = N5 > 4 ? N5 : 4;             // tCSLCK: clock valid Max(5 ns, 4 nCK) after PDE
+  localparam int K_XP = N7 > 4 ? N7 : 4;               // tXP = Max(7 ns, 4 nCK)
+  localparam int K_CKCSH = N175 > 4 ? N175 : 4;        // tCKCSH
+
+  function automatic int sh(input int id);
+    if (negv == id && !neg_done) begin neg_done = 1; $display("LPDDR6 SC%0d NEG-FIRED %0d", SC, id); sh = 2 * P_TCK_PS; end else sh = 0;
+  endfunction
+  function automatic logic [15:0] prbs(input logic [15:0] s); prbs = (s >> 1) ^ (s[0] ? 16'ha108 : 16'h0000); endfunction
+
+  task automatic park; if (cs) begin @(negedge ck); #1; cs = 0; ca = 4'h0; end endtask   // CS low while the flow waits in picoseconds
+  task automatic wait_until(input longint t); park; if ($time < t) #(t - $time); endtask
+  task automatic wck_pulse; wck_ovr = 1; wck_z = 0; wck_ov = 1; #(UIPS); wck_ov = 0; endtask
+  task automatic dqb(input int b, input bit v); t_oe[b] = 1; t_o[b] = v; endtask
+  task automatic chk8(input logic [7:0] expv, input int tag);
+    fl_chk = fl_chk + 1;
+    if (dq[7:0] !== expv) begin
+      fl_err = fl_err + 1;
+      if (fl_err < 10) $display("LPDDR6 SC%0d TRAIN MISMATCH %0d: DQ[7:0] = %h expected %h", SC, tag, dq[7:0], expv);
+    end
+  endtask
+  task automatic cs_pat(input int bad);       // 16 CS pulses (high on the even rising edges, low on the odd ones, CA low); with bad > 0 the odd edge 2 bad - 1 is high too
+    for (int k = 0; k < 32; k++) begin
+      @(negedge ck); #1; cs = ((k % 2) == 0) || (bad > 0 && k == 2 * bad - 1); ca = 4'h0;
+    end
+    @(negedge ck); #1; cs = 0; ca = 4'h0;
+  endtask
+  task automatic mpc(input logic [7:0] op);
+    nt = 0; gate(0);
+    slot(1, 4'b0001, 4'b0101, op[7:4], op[3:0], 1);
+    any_c = cyc;
+  endtask
+
+  // ---- CBT (cst = 0) and CS training (cst = 1)
+  task automatic train_flow(input bit cst);
+    longint ta, e0, x, t11, e1, e10, x10, x9, tpat, tl, tf;
+    logic [15:0] w, word; logic [7:0] expf; int badb, lane, ph;
+    bit stopc; int vneg;
+    vneg = cst ? 50 : 46;
+    stopc = (CSTOP != 0) && negv != 40 && negv != 60;
+    repeat ((P_RL + 40) / 2 + 2) des();                  // pending read bursts are over
+    t_o = 12'h000; t_oe = 12'hfff; wck_ovr = 1; wck_ov = 0; wck_z = 0;
+    repeat (6) des();
+    do_mrw(16, cst ? 8'h50 : 8'h10);
+    ta = $time - 1;                                   // the R2 edge of the entry MRW-2
+    // first WCK toggle tCBTWCKPRE after it, DQ[11] high a hold margin later, sampled a set-up margin after that
+    e0 = ta + T_PRE - sh(37);
+    wait_until(e0); wck_pulse;
+    x = e0 + M5 - sh(39) / 8;
+    wait_until(x); dqb(11, 1); t11 = $time;
+    if (negv == 60 && !neg_done) begin void'(sh(60)); clock_off; end   // the clock stops before tDQ11HCK has passed
+    e1 = x + M5 - sh(38) / 8;
+    wait_until(e1); wck_pulse;
+    if (stopc || negv == 60) begin
+      if (!ck_en_r) begin repeat (12) @(posedge ck); clock_on; end
+      else begin clock_off; repeat (12) @(posedge ck); clock_on; end
+    end
+    // the CK sync NOP tDQ11FSP after the FSP switch (and a valid clock tCKSNCPRE before it)
+    wait_until(e1 + 20000 - 2 * sh(40));
+    if (stopc || negv == 60) wait_until($time + 8000 + 4 * P_TCK_PS);
+    cmd_nop();
+    repeat (P_TCKSNC + 4) des();
+    // VREF(CA) / VREF(CS) through DQ[6:0]: DQ[10] rises tDQ112DQ after DQ[11]; the strobe is sampled a set-up margin later; DQ[6:0] is held for the hold margin
+    dqb(1, 1); dqb(3, 1); dqb(5, 1);
+    x10 = t11 + 250000 - sh(41);
+    wait_until(x10); dqb(10, 1);
+    e10 = x10 + M5 - sh(42) / 8;
+    wait_until(e10); wck_pulse;
+    #(M5 - UIPS - sh(43) / 8); t_oe[7:0] = 8'h00;     // the host releases DQ[7:0]: the die drives its feedback from here on
+    // a DQ[9] pulse that is too narrow
+    if (negv == 44 && !neg_done) begin void'(sh(44)); dqb(9, 1); #(M10 - UIPS); dqb(9, 0); #(M5); end
+    // the reset: DQ[9] high, sampled; the first pattern follows after tRST2CBT and after the VREF settle time
+    x9 = (negv == vneg) ? e10 + 3 * M5 : e10 + T_VREF;
+    wait_until(x9); dqb(9, 1);
+    wait_until(x9 + M5); wck_pulse;
+    if (negv == vneg) tpat = e10 + T_VREF - 2 * sh(vneg);
+    else tpat = x9 + M20 - 2 * sh(45);
+    wait_until(tpat);
+    if (!cst) begin
+      badb = (SC == 0) ? 9 : 6;                       // a wrong CA bit in the third word of the pattern
+      w = 16'h4411;
+      for (int k = 0; k < 4; k++) begin
+        w = prbs(w); word = w;
+        if (k == 2) word[badb] = ~word[badb];
+        slot(1, word[3:0], word[7:4], word[11:8], word[15:12], 1);
+      end
+      tl = $time - 1;
+      park; #(8 * P_TCK_PS);
+      lane = badb % 4; ph = ((badb / 4) % 2 == 0) ? 0 : 4;
+      expf = 8'h01 << (lane + ph);
+      chk8(expf, 1);
+      // DQ[10] low after the last pattern beat, sampled; a second VREF update after tCBTRTW
+      wait_until(tl + P_TCK_PS / 2 + T_CA2 + P_TCK_PS - 2 * sh(47));
+      dqb(10, 0); tf = $time;
+      if (negv != 48) begin wait_until(tf + M5); wck_pulse; end
+      x10 = tf + M20 - 2 * sh(48);
+      if (negv != 48) begin
+        t_oe[7:0] = 8'hff; t_o[7:0] = 8'h2b;
+        wait_until(x10); dqb(10, 1);
+        wait_until(x10 + M5); wck_pulse;
+        #(M5 - UIPS); t_oe[7:0] = 8'h00;
+      end else begin
+        wait_until(x10); dqb(10, 1);
+      end
+      #(2 * M5);
+    end else begin
+      cs_pat(0);
+      #(8 * P_TCK_PS);
+      chk8(8'h00, 2);                                  // both CS pulse checks passed
+      // a second window with one CS low pulse too wide: DQ[7] stays 1
+      #(M5); dqb(9, 0); #(M5); wck_pulse; #(M5 - UIPS);
+      dqb(9, 1); #(M5); wck_pulse;
+      wait_until($time + M20);
+      cs_pat(3);
+      #(8 * P_TCK_PS);
+      chk8(8'h80, 3);
+      #(2 * M5);
+    end
+    if (negv == 49 && !neg_done && cst) begin
+      // the exit MRW while DQ[11] is still high (CS training: commands are still processed; in CBT the slot is a pattern)
+      void'(sh(49));
+      repeat (4) des();
+      do_mrw(16, 8'h00);
+    end else begin
+      // exit: DQ[11] low (sampled), the CK sync NOP after tDQ11FSP, the exit MRW
+      dqb(11, 0); #(M5); wck_pulse; e1 = $time - UIPS;
+      wait_until(e1 + 20000);
+      cmd_nop();
+      repeat (P_TCKSNC + 4) des();
+      do_mrw(16, 8'h00);
+    end
+    wait_until($time + 2 * M5);
+    t_oe = 12'h000; wck_ovr = 0;
+    repeat (8) des();
+  endtask
+
+  // ---- WCK2CK leveling (4.2.4): the WLV pulse follows a WFF by WL and lasts two clocks; the first WCK toggle is swept through it
+  task automatic do_wff_lvl;
+    nt = 0;
+    if (mrw_c != NONE) T(33, mrw_c + P_TMRD);
+    if (wff_c != NONE) T(52, wff_c + T_WLVW);
+    gate(0);
+    slot(1, 4'b0001, 4'b0010, 4'h0, 4'h0, 1);
+    wff_c = cyc; any_c = cyc;
+  endtask
+  task automatic lvl_flow;
+    longint lv_r2, lv_st, lv_off; bit lv_fb, lv_want; int lv_first;
+    repeat ((P_RL + 40) / 2 + 2) des();
+    wck_ovr = 1; wck_ov = 0; wck_z = 0;
+    if (negv == 51) wck_z = 1;
+    repeat (6) des();
+    mrw_mid_hook = (negv == 51) ? 1 : 0;
+    if (negv == 51) void'(sh(51));
+    do_mrw(16, 8'h04);
+    mrw_mid_hook = 0;
+    lvl_on = 1;
+    lv_first = -1;
+    for (int k = 0; k < 28; k++) begin
+      do_wff_lvl;
+      lv_r2 = $time - 1;
+      lv_st = lv_r2 + P_WL * P_TCK_PS;
+      lv_off = -P_TCK_PS + (k * P_TCK_PS) / 8;
+      wait_until(lv_st + lv_off);
+      wck_pulse;
+      #(P_TCK_PS);
+      lv_fb = (dq[0] === 1'b1);
+      lv_want = (lv_off >= 0) && (lv_off < 2 * P_TCK_PS);
+      fl_chk = fl_chk + 1;
+      if ((dq[11:0] !== 12'hfff && dq[11:0] !== 12'h000) || lv_fb != lv_want) begin
+        fl_err = fl_err + 1;
+        if (fl_err < 10) $display("LPDDR6 SC%0d LEVELING MISMATCH: WCK edge %0d ps from the pulse start: DQ = %h, expected %0d", SC, lv_off, dq, lv_want);
+      end
+      if (lv_fb && lv_first < 0) lv_first = k;
+    end
+    // the first 0 -> 1 transition of the sweep is the aligned WCK delay: offset 0 (k = 8)
+    fl_chk = fl_chk + 1;
+    if (lv_first != 8) begin fl_err = fl_err + 1; $display("LPDDR6 SC%0d LEVELING: first transition at step %0d, expected 8", SC, lv_first); end
+    nt = 0;
+    T(52, wff_c + T_WLVW);
+    do_mrw(16, 8'h00);
+    lvl_on = 0;
+    if (negv == 53 && !neg_done) begin
+      void'(sh(53));
+      wck_z = 1; #(2 * P_TCK_PS); wck_z = 0;       // WCK undriven right after the exit MRW
+    end
+    wait_until($time + 14000 + 5 * P_TCK_PS);
+    wck_ovr = 0;
+    repeat (8) des();
+  endtask
+
+  // ---- WCK2DQ interval oscillators (7.8.14): timer stop, MPC stop, power-down retention
+  task automatic osc_one(input int which);       // which = 0: WCK2DQI (MR37, MR35 / MR36), 1: WCK2DQO (MR40, MR38 / MR39)
+    logic [7:0] st, sp, mt, lo, hi; longint c0, c1; int n;
+    st = which ? 8'h83 : 8'h81; sp = which ? 8'h84 : 8'h82; mt = which ? 8'd40 : 8'd37; lo = which ? 8'd38 : 8'd35; hi = lo + 1;
+    // stopped by the interval timer after 32 clocks
+    do_mrw(mt, 8'h02); mpc(st);
+    repeat (40) des();
+    do_mrr(lo, 8'h20); do_mrr(hi, 8'h00);
+    // stopped by the MPC: the count is the number of clocks between the two commands
+    do_mrw(mt, 8'h00);
+    mpc(st); c0 = cyc;
+    repeat (100) des();
+    mpc(sp); c1 = cyc; osc_stop_c = c1;
+    n = c1 - c0;
+    do_mrr(lo, n[7:0]); do_mrr(hi, n[15:8]);
+    // 2048 clocks by the timer (OP[7:6] = 01)
+    do_mrw(mt, 8'h40); mpc(st);
+    repeat (1100) des();
+    do_mrr(lo, 8'h00); do_mrr(hi, 8'h08);
+    do_mrw(mt, 8'h00);
+  endtask
+  task automatic pd_cycle(input bit ntexit, input bit skip_pre);
+    // PDE (after the stop of an oscillator: tOSCPD), CS rises after tCSPD; the exit is a CK sync NOP or a PDX-NT
+    longint t_pde;
+    if (!skip_pre) do_pre(0, 1);
+    nt = 0; for (int i = 0; i < 16; i++) T(bank_rdy_id[i], bank_rdy[i]); T(98, last_refab + P_TRFCAB);
+    if (osc_stop_c != NONE) T(55, osc_stop_c + P_TOSCPD);
+    gate(0);
+    slot(1, 4'b0000, 4'b0010, 0, 0, 1);
+    t_pde = $time;
+    while ($time - t_pde < P_TCSPD_PS + 6 * P_TCK_PS) des();
+    if (ntexit) begin slot(1, 4'b0001, 4'b0000, 4'b0000, 4'b0000, 1); pdxnt_c = cyc; end else cmd_nop();
+    repeat (2 + 3100 / (2 * P_TCK_PS)) cmd_nop();
+    if (!ntexit) begin
+      repeat (P_TCKSNC + 8 + (P_TXP_PS / (2 * P_TCK_PS))) des();
+      do_cas();
+    end else begin
+      nt = 0; T(56, pdxnt_c + P_TXPNT); gate(0);
+      slot(1, 4'b1001, 4'b0111, 0, 0, 1);
+      any_c = cyc;
+    end
+  endtask
+  task automatic osc_flow;
+    longint c0, c1; int n;
+    osc_one(0); osc_one(1);
+    if (negv == 54 && !neg_done) begin
+      void'(sh(54)); mpc(8'h81); mpc(8'h83); mpc(8'h82); mpc(8'h84);      // two oscillators at once
+      repeat (20) des();
+    end
+    // the count survives a power-down entered tOSCPD after the stop; PDE sooner loses it
+    do_pre(0, 1);
+    mpc(8'h81); c0 = cyc; repeat (40) des(); mpc(8'h82); c1 = cyc; osc_stop_c = c1;
+    n = c1 - c0;
+    pd_cycle(0, 1);
+    do_mrr(8'd35, n[7:0]); do_mrr(8'd36, n[15:8]);
+    osc_stop_c = NONE;
+  endtask
+  // ---- PDX-NT: power-down exit of a device with dynamic Write NT-ODT (MR20 OP[5:3])
+  task automatic pdxnt_flow;
+    do_mrw(20, 8'h08);
+    repeat (P_TMRWPD + 4) des();
+    pd_cycle(1, 0);
+    do_mrw(20, 8'h00);
+  endtask
+
+  // ---- clock stop in self refresh and power-down (Tables 303 / 306)
+  task automatic sr_stop_flow;
+    longint sre; longint r0;
+    do_pre(0, 1);
+    nt = 0; for (int i = 0; i < 16; i++) T(bank_rdy_id[i], bank_rdy[i]); T(98, last_refab + P_TRFCAB); gate(0);
+    slot(1, 4'b0000, 4'b0100, 0, 0, 1);
+    sre = cyc; sre_c = sre;
+    while (cyc < sre + K_SRECK - ((negv == 57 && !neg_done) ? 2 : 0)) des();
+    if (negv == 57 && !neg_done) void'(sh(57));
+    clock_off; repeat (14) @(posedge ck); clock_on;
+    r0 = cyc;
+    nt = 0; T(16, sre + P_TSR); T(59, r0 + 2 + K_XP); gate(0);
+    slot(1, 4'b0000, 4'b0110, 0, 0, 1);
+    srx_c = cyc;
+    do_cas();
+    do_refab();
+    srx_c = NONE;
+  endtask
+  task automatic pd_stop_flow;
+    longint pde, r0, t_pde;
+    do_pre(0, 1);
+    nt = 0; for (int i = 0; i < 16; i++) T(bank_rdy_id[i], bank_rdy[i]); T(98, last_refab + P_TRFCAB); gate(0);
+    repeat ((P_PDE_RD > P_PDE_WR ? P_PDE_RD : P_PDE_WR) / 2 + P_TMRWPD + 4) des();
+    slot(1, 4'b0000, 4'b0010, 0, 0, 1);
+    pde = cyc;
+    t_pde = $time;
+    while (cyc < pde + K_CSLCK - ((negv == 58 && !neg_done) ? 2 : 0)) des();
+    if (negv == 58 && !neg_done) void'(sh(58));
+    clock_off; repeat (14) @(posedge ck); clock_on;
+    // the clock runs tCKCSH before CS rises and tCKSNCPRE before the NOP
+    repeat (K_XP + K_CKCSH + 2) des();
+    while ($time - t_pde < P_TCSPD_PS + 6 * P_TCK_PS) des();
+    repeat (3 + 3100 / (2 * P_TCK_PS)) cmd_nop();
+    repeat (P_TCKSNC + 8 + (P_TXP_PS / (2 * P_TCK_PS))) des();
+    do_cas();
   endtask
 
   // pseudo-random numbers (xorshift32)
@@ -326,10 +724,22 @@ module lpddr6_ctrl #(
     do_mrw(22, 8'h20);
     do_cas();
     repeat (4) des();
+    // ---- data-path variant of the build (MR3 DBI, MR23 link ECC / EDC, MR93 / MR94 the enhanced write DBI masks): before the first read or write
+    if (P_MR3 != 8'hc0) do_mrw(3, P_MR3);
+    if (P_MR23 != 0) do_mrw(23, P_MR23);
+    if (P_WDBI != 0) begin do_mrw(93, 8'h00); do_mrw(94, 8'hff); end
+    if (negv == 62 && !neg_done) begin void'(sh(62)); do_mrw(23, 8'h01); do_mrw(23, P_MR23); end   // write link ECC with write DBI: prohibited combination (restored at once)
     // ---- VREF writes (Tables 338-340): a two-code change then a single-code change of each register, each write a step time after the previous one
     do_mrw(12, 8'h58); do_mrw(12, 8'h59); do_mrw(12, 8'h59);
     do_mrw(14, 8'h5a); do_mrw(14, 8'h5b); do_mrw(14, 8'h5b);
     do_mrw(15, 8'h48); do_mrw(15, 8'h49); do_mrw(15, 8'h49);
+    // ---- training flows (4.2.1 CS training, 4.2.3 CBT, 4.2.4 WCK2CK leveling, 7.8.14 oscillators, 7.7.1 PDX-NT, clock stop); a refresh between them keeps the refresh deadline
+    if (flowsv[0]) begin osc_flow; fcnt[0] = 1; do_pre(0, 1); do_refab(); end
+    if (flowsv[1]) begin lvl_flow; fcnt[1] = 1; do_pre(0, 1); do_refab(); end
+    if (flowsv[2]) begin train_flow(0); fcnt[2] = 1; do_pre(0, 1); do_refab(); end
+    if (flowsv[3]) begin train_flow(1); fcnt[3] = 1; do_pre(0, 1); do_refab(); end
+    if (flowsv[4]) begin pdxnt_flow; fcnt[4] = 1; do_pre(0, 1); do_refab(); end
+    if (flowsv[5] && CSTOP != 0) begin sr_stop_flow; pd_stop_flow; fcnt[5] = 1; do_pre(0, 1); do_refab(); end
     // ---- training: MRR, RDC pattern, FIFO
     do_mrr(2, 8'h02);
     // ---- directed phase: each timing term binds
@@ -418,6 +828,7 @@ module lpddr6_ctrl #(
     end
     do_pre(0, 1);
     repeat (400) des();
+    $display("LPDDR6 SC%0d FLOWS: %0d %0d %0d %0d %0d %0d", SC, fcnt[0], fcnt[1], fcnt[2], fcnt[3], fcnt[4], fcnt[5]);
     done = 1;
   end
 endmodule

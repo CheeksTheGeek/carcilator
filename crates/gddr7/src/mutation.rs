@@ -70,7 +70,7 @@ pub fn timings(t: &mut Timings) {
     if let Some(s) = imp::spec().filter(|s| s.kind == "param") {
         fields!(
             t, s, trcdrd, trcdwr, trcdtr, tras_min, tras_max, trp, trrd, trrefd, trtpsb, twr, twtr, twtrsb, trfcab, trfcpb, tko, trfmab, trfmpb, tref_i, tmrd, tmod,
-            txp, tpd_max, tsr, tsleep, tslx, tcsp_pre, tcsp_post, tcatx, tdrfm_per_brc, tltltr, tltrtr, tird2ird
+            txp, tpd_max, tsr, tsleep, tslx, tcsp_pre, tcsp_post, tcatx, tdrfm_per_brc, tltltr, tltrtr, tird2ird, rck_hs_min, trcksp2st, rck2lz, rck2hz, tmodrck
         );
     }
 }
@@ -101,6 +101,9 @@ pub fn lat(l: &mut Lat) {
             "ras" => l.ras += d,
             "wr" => l.wr += d,
             "rtpsb" => l.rtpsb += d,
+            "rcken" => l.rcken += d,
+            "rck_ls" => l.rck_ls += d,
+            "rckstop_lat" => l.rckstop_lat += d,
             _ => return,
         }
         imp::mark();

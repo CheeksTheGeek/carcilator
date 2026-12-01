@@ -90,6 +90,7 @@ impl Foreign for Lpddr6Device {
             o.check = CheckMode::Strict;
         }
         o.static_eff = init.param_int("STATIC_EFF").unwrap_or(0) != 0;
+        o.clock_stop = init.param_int("CLOCK_STOP").unwrap_or(0) != 0;
         let mut fast = (init.param_int("FAST_RESET_PS").unwrap_or(0).max(0) as u64, init.param_int("FAST_CS_PS").unwrap_or(0).max(0) as u64);
         if let Some(s) = init.plusarg("LPDDR6_FAST_INIT=") {
             fast = pair(s, &inst, "+LPDDR6_FAST_INIT");

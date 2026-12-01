@@ -70,5 +70,11 @@ fn main() {
     p("T_REFI", t.tref_i);
     p("T_LTLTR", t.tltltr);
     p("T_LTRTR", t.tltrtr);
+    p("T_IRD2IRD", t.tird2ird);
+    p("T_RCK_HS_MIN", t.rck_hs_min);
+    p("T_RCKSP2ST", t.trcksp2st);
+    p("T_RCK2LZ", t.rck2lz);
+    p("T_RCK2HZ", t.rck2hz);
+    p("T_MODRCK", t.tmodrck);
     print!("{o}");
 }

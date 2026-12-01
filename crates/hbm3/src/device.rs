@@ -206,6 +206,10 @@ pub struct Channel {
     pub(crate) disabled: bool,
     pub(crate) trace: Option<Vec<String>>,
     pub(crate) first_eval: bool,
+    // IEEE 1500 port and lane repair (§13.2, §6.7)
+    pub(crate) wsp: crate::port1500::Wsp,
+    pub(crate) remap: crate::remap::Remap,
+    pub(crate) lane_hard: crate::remap::LaneRepair,
 }
 
 impl Channel {
@@ -251,6 +255,9 @@ impl Channel {
             disabled: false,
             trace: None,
             first_eval: true,
+            wsp: crate::port1500::Wsp::new(cfg.opts.channel),
+            remap: crate::remap::Remap::default(),
+            lane_hard: crate::remap::LaneRepair::default(),
             cfg,
         };
         ch.update_temp();
@@ -411,6 +418,10 @@ impl Channel {
         self.now = t_ps.max(self.now);
         let t = self.now;
         let prev = self.prev;
+        self.watch_wsp(p);
+        let wso = self.wsp.wso();
+        let mapped = self.remap.map_in(p);
+        let p = &mapped;
         if self.disabled {
             self.prev = Some(*p);
             return self.idle_outputs();
@@ -427,7 +438,10 @@ impl Channel {
         }
         self.prev = Some(*p);
         self.first_eval = false;
-        self.outputs()
+        let o = self.outputs();
+        let mut o = self.remap.map_out(&o);
+        o.wso = wso;
+        o
     }
 
     fn handle_reset(&mut self, t: u64, p: &PinsIn, prev: Option<&PinsIn>) {
@@ -448,6 +462,8 @@ impl Channel {
                     self.functional_reset();
                 }
                 self.mode = Mode::Reset;
+                // RESET_n low copies the hard lane repair register into the shadow register (§13.5.15)
+                self.remap = crate::remap::Remap::new(self.lane_hard);
                 self.pow.reset_low_since = Some(t);
                 self.pow.ck_static_since = None;
             }

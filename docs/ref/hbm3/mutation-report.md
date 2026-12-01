@@ -5,7 +5,7 @@ Question: would the `hbm3` test suite catch a WRONG limit in the timing checker?
 one half cycle (`rule:`) or one ps / count (`lit:`), tighter and looser, and the suite is run; a mutant is **killed** when some test fails, it
 **survives** when everything passes.
 
-**Answer.** 154 mutants (77 limits x 2 directions): **120 killed, 34 survived, 0 unexplained** (the six IEEE 1500 port limits tCKTP, tCKTPH, tCKTPL, tWRSTL, tWINIT1 and tSLREP are all killed by `chk_port`; the 34 survivors are the same set as before). The first run killed 85 and left 57 alive; the
+**Answer.** 164 mutants (82 limits x 2 directions; latest rerun on the merged tree, 128 killed, 36 survived, 0 unexplained): earlier 154 mutants (77 limits x 2 directions): **120 killed, 34 survived, 0 unexplained** (the six IEEE 1500 port limits tCKTP, tCKTPH, tCKTPL, tWRSTL, tWINIT1 and tSLREP are all killed by `chk_port`; the 34 survivors are the same set as before). The first run killed 85 and left 57 alive; the
 23 additional kills come from new tests added for the real gaps it found (table "Real gaps"). Every remaining survivor is an equivalent mutant
 with a stated reason (table "Equivalent mutants"). Raw results: `mutation-results/full-run.tsv` (label, spec, status, killing tests).
 
@@ -37,7 +37,7 @@ with a stated reason (table "Equivalent mutants"). Raw results: `mutation-result
 | `refresh_max_ps`, `tpd_max_ps`, `tras_max_ps`, `tinit5_ps` (both directions) | checked lazily on CK edges (314 ps apart): a 1 ps error is invisible unless an edge sits exactly on the limit | `refresh_age_to_the_ps`, `tpd_max_to_the_ps`, `tras_max_to_the_ps`, `t_init5_to_the_ps` (an edge aligned to the ps, `Bench::align_edge`); tRAS(max) now uses the real ACT time instead of `half cycles x tCK/2` |
 | (found by the E2E before the mutation run) | the data path sampled only one burst per strobe edge: a seamless write with parity (the DPAR of burst 1 on the edges of the data of burst 2) lost the data of burst 2 | `seamless_writes_with_parity_sample_data_and_parity_of_both_bursts` |
 
-## Equivalent mutants (34)
+## Equivalent mutants (36)
 
 | mutants | why no test can kill them |
 |---|---|
@@ -45,6 +45,7 @@ with a stated reason (table "Equivalent mutants"). Raw results: `mutation-result
 | `-1` of tCCDL, tCCDR, tCCDS, tDAL, tFAW, tMOD, tMRD, tMRSPDE, tRC, tRCDRD, tRCDWR, tRDMRS, tRDPDE, tRDSRE, tRFCab, tRFCpb, tRRDL, tRRDS, tRREFD, tRTW, tWRAPDE, tWRMRS, tWRPDE, tWTRL, tWTRS (25) | each limit is `2 x k` half cycles at EVERY data rate and mode-register set (pinned by `kat::lattice_equivalent_limits_are_even_at_every_rate`) between two rising-edge commands (ACT, RD, WR, REF, MRS, PDE) |
 | `-1` of tPRPDEF (3) | PRECHARGE on a falling edge to a rising PDE: the distance is odd (1 or 3); 2 is unreachable |
 | `+1` of tCKPDX, tCKSRX (10 -> 11) | the limit is counted in whole valid clocks (`limit / 2`): 5 either way |
+| `lit:fCKDCA_tck_ps` +1 / -1 (2) | the limit 833 ps (fCKDCA = 1200 MHz, rounded down from 833.33) is on a grid of tCK = multiples of 4 ps (`Config`): 832 ps is below and 836 ps above 832 / 833 / 834 alike (CHK `fckdca_dca`, `fckdca_dcm` run exactly those two) |
 | `+1` of tXS (1147), tXSMRSF (3185) at 6.4 Gb/s | odd limits: an ACT / MRS (rising only) is 1148 / 3186 half cycles after the exit either way |
 
 ## Totals
@@ -53,3 +54,4 @@ with a stated reason (table "Equivalent mutants"). Raw results: `mutation-result
 |---|---|---|---|---|---|
 | first run (before the tests above) | 142 | 85 | | 57 | 0 |
 | final (with the IEEE 1500 port limits) | 154 | 120 | 34 | 0 | 0 |
+| rerun on the merged tree (DCA / DCM limits tDCMM, DCM, fCKDCA added) | 164 | 128 | 36 | 0 | 0 |

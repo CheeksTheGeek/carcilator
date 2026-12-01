@@ -5,7 +5,7 @@ Question: would the `lpddr6` test suite catch a WRONG limit in the timing checke
 +1 and -1 (nCK for rule limits, ns / tCK / one unit for literal limits) and the whole suite is run; a mutant is **killed** when some test fails,
 it **survives** when everything passes although the mutated limit was evaluated at a reachable value.
 
-**Result (final tree, with the training, CBT / CST, WCK2CK / WCK2DQ, interval oscillator, PDX-NT and clock-stop limits): 144 killed, 0 survived, 30 not applicable (equivalent) of 174 mutants; 0 unexplained.** Raw rows: `mutation-results.tsv`.
+**Result (rerun of the whole target list on the merged tree, identical to the committed rows; final tree, with the training, CBT / CST, WCK2CK / WCK2DQ, interval oscillator, PDX-NT and clock-stop limits): 144 killed, 0 survived, 30 not applicable (equivalent) of 174 mutants; 0 unexplained.** Raw rows: `mutation-results.tsv`.
 
 ## Method
 

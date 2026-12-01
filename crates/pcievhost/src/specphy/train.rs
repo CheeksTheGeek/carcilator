@@ -599,6 +599,9 @@ pub struct Ltssm {
     pub rt_adopted: bool,
     /// A Retimer's Pseudo Port: the stream it transmits changed over from the Execution mode to the forwarded one (or back); the lane checker starts a new Equalization Control chain.
     pub rt_chain_break: bool,
+    /// A Retimer's Pseudo Port with a Flit Mode port that wants the SDS of the Data Stream it starts to leave when its transmit flit framing lines up with the receive framing of the other
+    /// Pseudo Port (`FlitPort::hold_sds`): Recovery.RcvrCfg goes on sending TS2 instead of going to Recovery.Idle (TS2 may be sent for as long as the Port stays in the state, 4.2.7.4.4).
+    pub rt_sds_hold: bool,
     /// A Retimer's Pseudo Port in Forwarding mode: the SKP Ordered Sets it forwards are the received ones (`TxOs::Skp`), the lane codec schedules its own only when the received
     /// ones stop for the longest interval the specification allows between two (4.2.8.4 p.405), not at its own, shorter, interval.
     pub rt_fwd_skp: bool,
@@ -730,6 +733,7 @@ impl Ltssm {
             rt_adopted: false,
             rt_chain_break: false,
             rt_fwd_skp: false,
+            rt_sds_hold: false,
             rt_wrong_timeout: false,
             rt_timeout: false,
             rt_done: false,
@@ -3032,7 +3036,7 @@ impl Ltssm {
             }
         }
         // -> Recovery.Idle: eight consecutive TS2 with speed_change clear on all lanes and 16 TS2 sent after receiving one
-        if self.got8 && self.ts2_after_rx >= 16 {
+        if self.got8 && self.ts2_after_rx >= 16 && !self.rt_sds_hold {
             self.directed = false;
             self.changed_speed_recovery = false;
             let lb_ts2 = self.seen_ts.iter().flatten().find(|t| t.kind == TsKind::Ts2 && t.ctl & CTL_LOOPBACK != 0).copied();

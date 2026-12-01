@@ -71,6 +71,11 @@ fn a_port_that_goes_on_after_three_failed_u3_attempts_ends_with_u3_p15() {
 /// The host initiates a U1 exit (bulk traffic) while the device is stuck in Recovery (mute). Timers scaled (defined here): Ux_EXIT_TIMER `ux` ticks, Recovery
 /// timers 3 x `ux`; the checker's Ux_EXIT_TIMER is the same time in ps.
 fn ux_exit(gen2: bool, fault: Fault) -> (Vec<&'static str>, L) {
+    ux_exit_run(gen2, fault, 0)
+}
+
+/// As `ux_exit`, then `more` ms of the line after the host program ended (the ports retrain from eSS.Inactive).
+fn ux_exit_run(gen2: bool, fault: Fault, more: u64) -> (Vec<&'static str>, L) {
     let tick = if gen2 { 825 } else { 2000 };
     let ux = 1_000_000_000 / tick; // 1 ms in ticks
     let t = || Timing { ux_exit: ux, rec_active_timeout: 3 * ux, rec_config_timeout: 3 * ux, rec_idle_timeout: 3 * ux, ..timing(gen2) };
@@ -81,6 +86,10 @@ fn ux_exit(gen2: bool, fault: Fault) -> (Vec<&'static str>, L) {
     b.host.jobs.push_back(Job::GoUx(Ux::U1));
     b.host.jobs.push_back(Job::BulkOut(vec![7; 30]));
     let _ = b.run_to_done(20_000_000);
+    let end = b.t + more * 1_000_000_000;
+    while b.t < end {
+        b.tick();
+    }
     let c = check(&b, gen2, Some(ux * tick));
     (c.rule_set(), b.host.mac.st)
 }
@@ -92,6 +101,18 @@ fn a_port_whose_ux_exit_timer_ran_out_is_inactive_and_one_that_ignores_it_ends_w
         assert_eq!((ids, st), (Vec::<&str>::new(), L::Inactive), "gen2 {gen2}: the timer takes the port to eSS.Inactive, nothing is on the line after it");
         let (ids, _) = ux_exit(gen2, Fault::NoUxExitTimer);
         assert_eq!(ids, vec!["U3-P13"], "gen2 {gen2}: the port sends TS1 until its Recovery timer (3 x) runs out");
+    }
+}
+
+/// Known hole closed: a port that retrains from eSS.Inactive after its Ux_EXIT_TIMER ran out sends LFPS and TSEQ far later than 1.5 x Ux_EXIT_TIMER after the exit LFPS;
+/// that is a new training attempt, not a violation of `U3-P13` (7.2.4.2.7, 7.5.3).
+#[test]
+fn a_port_that_retrains_after_ux_exit_inactive_is_not_reported_by_u3_p13() {
+    for gen2 in [false, true] {
+        let (ids, _) = ux_exit_run(gen2, Fault::None, 40);
+        assert_eq!(ids, Vec::<&str>::new(), "gen2 {gen2}: the retraining after eSS.Inactive is not the exit still going on");
+        let (ids, _) = ux_exit_run(gen2, Fault::NoUxExitTimer, 40);
+        assert!(ids.contains(&"U3-P13"), "gen2 {gen2}: the port that ignores the timer is still reported: {ids:?}");
     }
 }
 

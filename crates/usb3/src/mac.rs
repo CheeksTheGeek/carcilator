@@ -106,6 +106,11 @@ impl TxAny {
         self.g2.want_scr_off(off);
         self.lt2.want_scr_off(off);
     }
+    /// Gen 1: data scrambling disabled / enabled (Disable Scrambling bit, from the Idle state on).
+    pub fn set_scr_off1(&mut self, off: bool) {
+        self.g1.set_scr_off(off);
+        self.lt.set_scr_off(off);
+    }
     /// An SDS ordered set (Gen 2 only).
     pub fn sds(&mut self) {
         if self.x2 { self.lt2.sds() } else { self.g2.sds() }
@@ -151,6 +156,11 @@ impl RxAny {
     pub fn want_scr_off(&mut self, off: bool) {
         self.g2.want_scr_off(off);
         self.lr2.want_scr_off(off);
+    }
+    /// Gen 1: data scrambling expected off / on.
+    pub fn set_scr_off1(&mut self, off: bool) {
+        self.g1.set_scr_off(off);
+        self.lr.set_scr_off(off);
     }
     pub fn reset(&mut self) {
         if self.x2 && self.gen2 {
@@ -666,6 +676,8 @@ pub struct Mac {
     skp_y: u32,
     // link layer
     tx_pending: VecDeque<(Pkt, Option<Vec<u8>>)>,
+    /// Route string of the downstream directed packets a downstream facing port (the host) sends: the device is behind hubs (8.9, README 7.31).
+    pub tx_route: u32,
     txbuf: VecDeque<Slot>,
     next_tx_idx: usize,
     tx_seq: u8,
@@ -700,6 +712,8 @@ pub struct Mac {
     /// `RxPolarity` per lane (PIPE 8.17): the lane's pair arrives swapped, found from the D21.5 symbols a swapped TSEQ shows instead of D10.2 (6.4.2.1, 6.13.7); cleared in Rx.Detect.
     pub rx_pol: [bool; 2],
     pol_run: [u32; 2],
+    /// Gen 1: the scrambling mode the receiver was last told (Disable Scrambling).
+    scr1_rx_off: bool,
     /// Consecutive failed U3 entry attempts of a downstream port (7.2.4.2.4: the third failure is eSS.Inactive).
     u3_fails: u8,
     /// Defect (rule `U3-P15`): a downstream port that goes on trying U3 entry after three consecutive failed attempts instead of going to eSS.Inactive.
@@ -812,6 +826,7 @@ impl Mac {
             poll_timeout_count: 0,
             skp_y: 0,
             tx_pending: VecDeque::new(),
+            tx_route: 0,
             txbuf: VecDeque::new(),
             next_tx_idx: 0,
             tx_seq: 0,
@@ -839,6 +854,7 @@ impl Mac {
             rx_pol: [false; 2],
             disable_scrambling: false,
             pol_run: [0; 2],
+            scr1_rx_off: false,
             u3_fails: 0,
             no_u3_limit: false,
             pm_pending_go: None,
@@ -930,11 +946,20 @@ impl Mac {
         self.st = s;
         if matches!(s, L::RxDetectQuiet | L::Inactive | L::Disabled) {
             self.rx_pol = [false; 2];
+            self.scr1_rx_off = self.rx.g1.scr_off();
         }
-        if matches!(s, L::PollIdle | L::RecIdle) && self.cfg.gen2 {
-            // Gen 2: the Disable Scrambling bit of the TS2 sent or received decides the scrambling of the data blocks that follow the SDS (7.5.4.10.1, 7.5.10.5.1)
+        if matches!(s, L::PollIdle | L::RecIdle | L::HotExit) && !self.cfg.gen2 {
+            // Gen 1: scrambling is disabled if directed or if the TS2 received had the Disable Scrambling bit (7.5.4.10.1, 7.5.10.5.1); it takes effect with the idle symbols
             let off = self.disable_scrambling || self.rx_linkfn & 8 != 0;
-            self.tx.want_scr_off(off && self.fault != Fault::KeepScrambling);
+            self.tx.set_scr_off1(off && self.fault != Fault::KeepScrambling);
+            if off {
+                self.stats.scr_off += 1;
+            }
+        }
+        if matches!(s, L::PollIdle | L::RecIdle | L::HotExit) && self.cfg.gen2 {
+            // Gen 2: the Disable Scrambling bit of the TS2 sent or received decides the scrambling of the data blocks that follow the SDS (7.5.4.10.1, 7.5.10.5.1; Hot Reset.Exit
+            // sends an SDS as well and takes the decision again from the last TS2, as the checker and the RTL do)
+            let off = self.disable_scrambling || self.rx_linkfn & 8 != 0;            self.tx.want_scr_off(off && self.fault != Fault::KeepScrambling);
             self.rx.want_scr_off(off);
             if off {
                 self.stats.scr_off += 1;
@@ -987,6 +1012,13 @@ impl Mac {
             match &mut p {
                 Pkt::Dp(d) if d.tt == 0 => d.tt = if d.ep == 0 { TT_CONTROL } else { TT_BULK },
                 Pkt::Tp(t) if t.sub == SUB_ACK && t.tt == 0 => t.tt = if t.ep == 0 { TT_CONTROL } else { TT_BULK },
+                _ => {}
+            }
+        }
+        if self.role == Role::Down && self.tx_route != 0 {
+            match &mut p {
+                Pkt::Tp(t) if t.route == 0 => t.route = self.tx_route,
+                Pkt::Dp(d) if d.route == 0 => d.route = self.tx_route,
                 _ => {}
             }
         }
@@ -1198,7 +1230,7 @@ impl Mac {
     /// Lane polarity (6.4.2.1, 6.13.7): in Polling.RxEQ the sixteen D10.2 symbols of a TSEQ arrive as D21.5 (B5h) when the lane's pair is swapped; a run of eight of them makes the
     /// port drive `RxPolarity` for that lane (per lane at Gen 1x2). Gen 2 finds it from the SYNC ordered set in the PHY / RTL (README 7.17).
     fn pol_note(&mut self, rx: Item) {
-        if self.st != L::PollRxEq || self.cfg.gen2 {
+        if !(self.st == L::PollRxEq || (self.cfg.gen2 && self.st == L::PollActive)) {
             return;
         }
         let lanes = match rx {
@@ -1209,6 +1241,21 @@ impl Mac {
         };
         for (l, s) in lanes.into_iter().enumerate() {
             let Some(s) = s else { continue };
+            if self.cfg.gen2 {
+                // Gen 2 (6.4.2.2): Polling.RxEQ / Polling.Active carry control blocks only; a block whose symbols arrive in data blocks is a control block with the pair swapped (SYNC
+                // arrives as FFh instead of 00h): invert the lane, drop what was parsed and look for the next SYNC
+                if !s.k {
+                    self.pol_run[l] += 1;
+                    if self.pol_run[l] >= 16 && !self.rx_pol[l] && self.fault != Fault::NoPolarity {
+                        self.rx_pol[l] = true;
+                        self.stats.polarity_fixes += 1;
+                        self.rx.reset();
+                    }
+                } else {
+                    self.pol_run[l] = 0;
+                }
+                continue;
+            }
             if !s.k && s.d == 0xb5 {
                 self.pol_run[l] += 1;
                 if self.pol_run[l] >= 8 && !self.rx_pol[l] && self.fault != Fault::NoPolarity {
@@ -1442,6 +1489,15 @@ impl Mac {
         }
         if two {
             self.rx_linkfn = linkfn;
+            if !self.cfg.gen2 {
+                // the training sets are not scrambled: the receive mode can follow the partner's bit as soon as it is seen (its idle symbols may be first)
+                // (only a change of the decision moves the receiver: one that followed a transmitter in the other mode is not moved back by the next TS2)
+                let off = self.disable_scrambling || linkfn & 8 != 0;
+                if off != self.scr1_rx_off {
+                    self.scr1_rx_off = off;
+                    self.rx.set_scr_off1(off);
+                }
+            }
         }
         if self.st == L::HotActive {
             // count TS2 with the Reset bit de-asserted (the upstream port finished the reset)
@@ -2198,7 +2254,8 @@ impl Mac {
             } else if self.reset_clean_seen > 0 || self.role == Role::Up {
                 self.after_first += (self.reset_clean_seen > 0) as u32;
             }
-            self.send_ts(true, if reset { 1 } else { 0 });
+            // a port directed to disable scrambling asserts the bit in every TS2 it sends, the Hot Reset ones included (Gen 2: Hot Reset.Exit decides again from the last TS2)
+            self.send_ts(true, u8::from(reset) | if self.disable_scrambling { 8 } else { 0 });
             self.skp_after_unit(false);
         }
         self.tx_pop()

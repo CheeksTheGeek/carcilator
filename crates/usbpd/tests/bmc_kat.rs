@@ -85,3 +85,36 @@ fn a_goodcrc_on_the_wire_bit_by_bit() {
     assert_eq!(sym(89), bmc::SYM4[4]);
     assert_eq!(sym(b.len() - 5), bmc::K_EOP);
 }
+
+/// The bit rate after the preamble is `after` ps per unit interval, the preamble's `pre`.
+fn rate_defects(pre: u64, after: u64) -> Vec<Defect> {
+    let b = bmc::bits(Sop::Sop, &[0x41, 0x06, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66]);
+    let (e, _) = bmc::edges(&b, 0, pre);
+    let t0 = 64 * pre;
+    let e: Vec<(u64, bool)> = e.into_iter().map(|(t, l)| if t >= t0 { (t0 + (t - t0) * after / pre, l) } else { (t, l) }).collect();
+    let end = e.last().unwrap().0 + after;
+    bmc::decode(&e, end).defects
+}
+
+#[test]
+fn bit_rate_after_the_preamble_limit() {
+    // pBitRate 0.25 %: 3_200_000 ps against 3_208_000 ps is exactly 2500 ppm
+    assert!(rate_defects(3_200_000, 3_200_000).is_empty());
+    assert!(rate_defects(3_200_000, 3_208_000).is_empty(), "{:?}", rate_defects(3_200_000, 3_208_000));
+    assert_eq!(rate_defects(3_200_000, 3_208_002), vec![Defect::BitRate]);
+    assert!(rate_defects(3_200_000, 3_192_000).is_empty());
+    assert_eq!(rate_defects(3_200_000, 3_191_998), vec![Defect::BitRate]);
+}
+
+#[test]
+fn unit_interval_limits() {
+    let ok = |ui: u64| {
+        let b = bmc::bits(Sop::Sop, &[0x41, 0x00]);
+        let (e, end) = bmc::edges(&b, 0, ui);
+        bmc::decode(&e, end + US).defects
+    };
+    assert!(ok(bmc::UI_MIN).is_empty());
+    assert_eq!(ok(bmc::UI_MIN - 2), vec![Defect::UiRange]);
+    assert!(ok(bmc::UI_MAX).is_empty());
+    assert_eq!(ok(bmc::UI_MAX + 2), vec![Defect::UiRange]);
+}

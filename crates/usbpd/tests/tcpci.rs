@@ -276,3 +276,15 @@ fn neg_tx_buffer_bad() -> BTreeSet<Rule> {
     let b = msg_bytes(2);
     tx_write(b.len() as u8 + 1, &b)
 }
+
+#[test]
+fn tx_buffer_size_limit_of_an_extended_message() {
+    // an extended message has no length in its header: the 30 bytes of the buffer are the limit (LongMessage = 0)
+    let ext = |n: usize| {
+        let mut b = vec![0u8; n];
+        b[1] = 0x80;
+        tx_write(n as u8, &b)
+    };
+    assert!(ext(30).is_empty());
+    assert_eq!(ext(31), set(&[Rule::TcpciTxBuffer]));
+}

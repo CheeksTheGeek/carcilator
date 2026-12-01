@@ -46,7 +46,7 @@ fn run(shared: bool, round_robin: bool, slice: u32, fault: IcFault, seed: u64, l
     let mut ic = Intercon::new(IcCfg { masters: 3, windows: vec![(0, 0x200), (0x200, 0x400)], shared, round_robin, slice });
     ic.fault = fault;
     let mut out = Out { ic: Checker::new(wc.clone()), links: (0..5).map(|_| Checker::new(wc.clone())).collect(), done: false, stats: Default::default(), errors: Vec::new(), lock_cycles: 0 };
-    for cyc in 0..2_000_000u64 {
+    for cyc in 0..amba::trace::limit(2_000_000) {
         let rst = cyc < 3;
         let ms: Vec<WbM> = masters.iter().map(|m| m.sig.clone()).collect();
         let ss: Vec<WbS> = slaves.iter().map(|s| s.sig.clone()).collect();
@@ -72,7 +72,7 @@ fn run(shared: bool, round_robin: bool, slice: u32, fault: IcFault, seed: u64, l
         for (j, s) in slaves.iter_mut().enumerate() {
             s.clock(rst, &to_s[j]);
         }
-        ic.clock(rst, &ms, &ss);
+        ic.clock(amba::trace::br_rst_hi(cyc, rst), &ms, &ss);
         if !rst && masters.iter().all(|m| m.done()) {
             out.done = true;
             break;
@@ -149,4 +149,23 @@ fn every_interconnect_defect_is_caught_by_its_own_rule() {
     caught(IcFault::CorruptRoute, Rule::RouteMismatch, false, 0);
     caught(IcFault::DoubleGrant, Rule::GrantNotExclusive, true, 0);
     amba::trace::check(0x3216c2625d47c149);
+}
+
+fn quiet<F: FnOnce()>(f: F) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+}
+
+#[test]
+fn reset_in_flight_intercon() {
+    amba::trace::enable();
+    for at in [300u64, 650, 1000, 1700] {
+        amba::trace::reset_bridge_at(at);
+        quiet(|| {
+            run(true, true, 1, IcFault::None, 5, 50);
+        });
+        quiet(|| {
+            run(false, false, 2, IcFault::None, 6, 100);
+        });
+    }
+    amba::trace::check(0x15487783e2505341);
 }

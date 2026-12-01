@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::fmt::{Debug, Write};
 
 thread_local! {
+    static RST: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static D: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
 }
 
@@ -38,4 +39,24 @@ pub fn take() -> u64 {
 pub fn check(want: u64) {
     let got = take();
     assert!(got == want, "trace digest of {} is {got:#018x}, pinned {want:#018x}", std::thread::current().name().unwrap_or("?"));
+}
+
+/// Reset-in-flight tests: the bridge under test alone is reset for two cycles at cycle `at` (its peers are not), and the drivers stop 600 cycles later.
+pub fn reset_bridge_at(at: u64) {
+    RST.with(|r| r.set(Some(at)));
+}
+
+/// The reset input of the bridge at cycle `cyc` given the driver's own `rn` (true: not in reset).
+pub fn br_rst(cyc: u64, rn: bool) -> bool {
+    rn && !RST.with(|r| r.get()).is_some_and(|a| cyc >= a && cyc < a + 2)
+}
+
+/// The cycle limit of a driver: its own, or the end of a reset-in-flight run.
+pub fn limit(n: u64) -> u64 {
+    RST.with(|r| r.get()).map_or(n, |a| a + 600)
+}
+
+/// The same for a bridge whose reset input is active high.
+pub fn br_rst_hi(cyc: u64, rst: bool) -> bool {
+    rst || RST.with(|r| r.get()).is_some_and(|a| cyc >= a && cyc < a + 2)
 }

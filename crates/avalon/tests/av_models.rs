@@ -318,7 +318,7 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
         let mut sub = Subordinate::new(SubCfg::stress(ac.clone(), seed));
         let mut vck = Checker::new(c.clone());
         let mut ack = AxiChecker::new(ac);
-        for cyc in 0..3_000_000u64 {
+        for cyc in 0..amba::trace::limit(3_000_000) {
             let rst = cyc >= 3;
             let (m, s, a, b) = (host.sig.clone(), br.avs.clone(), br.axi.clone(), sub.sig.clone());
             vck.sample(rst, &m, &s, &AvXf::default());
@@ -369,14 +369,14 @@ fn axi2avm_run(cases: &[(usize, u32, u64)], all_kinds: bool, linewrap: bool) {
         let mut ag = Agent::new(AgentCfg::new(c.clone()));
         let mut vck = Checker::new(c.clone());
         let mut ack = AxiChecker::new(ac);
-        for cyc in 0..3_000_000u64 {
+        for cyc in 0..amba::trace::limit(3_000_000) {
             let rst = cyc >= 3;
             let (a, b) = (mgr.sig.clone(), br.axi.clone());
             let (m, s) = (br.host.sig.clone(), ag.sig.clone());
             ack.sample(rst, &a, &b, &Xf::default());
             vck.sample(rst, &m, &s, &AvXf::default());
             mgr.clock(rst, &b);
-            br.clock(rst, &a, &s);
+            br.clock(amba::trace::br_rst(cyc, rst), &a, &s);
             ag.clock(rst, &m);
             if rst && mgr.done() && br.idle() && ag.idle() {
                 break;
@@ -496,4 +496,19 @@ fn credit_backpressure_is_exercised_and_returns_happen() {
     assert!(p.src.returned > 5, "no credit was returned: {}", p.src.returned);
     assert!(p.snk.max_buffered <= 4, "the Sink buffer exceeded maxCredit: {}", p.snk.max_buffered);
     amba::trace::check(0xcbf29ce484222325);
+}
+
+fn quiet<F: FnOnce()>(f: F) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+}
+
+#[test]
+fn reset_in_flight_axi2avm() {
+    amba::trace::enable();
+    for at in [300u64, 650, 1000, 1700] {
+        amba::trace::reset_bridge_at(at);
+        quiet(|| axi2avm_run(&[(4, 5, 91), (8, 3, 92)], true, false));
+        quiet(|| axi2avm_run(&[(4, 5, 96)], true, true));
+    }
+    amba::trace::check(0x923547fa6ed85d90);
 }

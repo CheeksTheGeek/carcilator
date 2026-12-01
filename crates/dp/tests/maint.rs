@@ -56,3 +56,14 @@ fn the_retraining_deadline_is_one_hundred_milliseconds_after_the_status_read() {
     assert_eq!(run(1, 5 * MS, &wait(98), 5 * MS).0, set(&[]));
     assert_eq!(run(1, 5 * MS, &wait(105), 5 * MS).0, set(&[Rule::LinkMaintenance]));
 }
+
+#[test]
+fn the_retraining_deadline_is_exact_to_a_millisecond() {
+    let after = |us: u64| move |l: &mut dp::link::Link| {
+        l.run_to(l.now + us * US);
+        retrain(l);
+    };
+    // the first TRAINING_PATTERN_SET write of the training follows about 1.2 ms after the start: 98 ms is in time, 99.5 ms is not
+    assert_eq!(run(1, 5 * MS, &after(98_000), 5 * MS).0, set(&[]));
+    assert_eq!(run(1, 5 * MS, &after(99_500), 5 * MS).0, set(&[Rule::LinkMaintenance]));
+}

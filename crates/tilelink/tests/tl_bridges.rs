@@ -54,13 +54,13 @@ fn tl_to_axi_atomics(level: Level, w: usize, lite: bool, seed: u64, atom: Atom) 
     lc.timeout = 5000;
     let mut tck = Checker::new(lc);
     let mut ack = AxiChecker::new(ac);
-    for cyc in 0..3_000_000u64 {
+    for cyc in 0..amba::trace::limit(3_000_000) {
         let rst = cyc < 100;
         let (m, s, a, b) = (mst.out.clone(), br.out.clone(), br.axi.clone(), sub.sig.clone());
         tck.sample(rst, &Link::of(&m, &s), &TlXf::default());
         ack.sample(!rst, &a, &b, &Xf::default());
         mst.clock(rst, &s);
-        br.clock(rst, &m, &b);
+        br.clock(amba::trace::br_rst_hi(cyc, rst), &m, &b);
         sub.clock(!rst, &a);
         if !rst && mst.done() && br.idle() && sub.idle() {
             break;
@@ -143,14 +143,14 @@ fn axi_to_tl_kinds(level: Level, w: usize, lite: bool, seed: u64, all_kinds: boo
     lc.timeout = 5000;
     let mut tck = Checker::new(lc);
     let mut ack = AxiChecker::new(ac);
-    for cyc in 0..3_000_000u64 {
+    for cyc in 0..amba::trace::limit(3_000_000) {
         let rst = cyc < 100;
         let (a, b) = (mgr.sig.clone(), br.axi.clone());
         let (m, s) = (br.master.out.clone(), sl.out.clone());
         ack.sample(!rst, &a, &b, &Xf::default());
         tck.sample(rst, &Link::of(&m, &s), &TlXf::default());
         mgr.clock(!rst, &b);
-        br.clock(rst, &a, &s);
+        br.clock(amba::trace::br_rst_hi(cyc, rst), &a, &s);
         sl.clock(rst, &m);
         if !rst && mgr.done() && br.idle() && sl.idle() {
             break;
@@ -196,4 +196,21 @@ fn axi4_all_burst_kinds_to_tl() {
     axi_to_tl_kinds(Level::Uh, 16, false, 33, true);
     axi_to_tl_kinds(Level::Ul, 4, false, 34, true);
     amba::trace::check(0x5c1ae28b2df22831);
+}
+
+fn quiet<F: FnOnce()>(f: F) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+}
+
+#[test]
+fn reset_in_flight_tl_bridges() {
+    amba::trace::enable();
+    for at in [700u64, 1000, 1700, 2500] {
+        amba::trace::reset_bridge_at(at);
+        quiet(|| tl_to_axi(Level::Uh, 4, false, 3));
+        quiet(|| tl_to_axi(Level::Ul, 4, true, 1));
+        quiet(|| axi_to_tl_kinds(Level::Uh, 4, false, 7, true));
+        quiet(|| axi_to_tl_kinds(Level::Ul, 4, true, 8, false));
+    }
+    amba::trace::check(0x79ec86faa581c669);
 }

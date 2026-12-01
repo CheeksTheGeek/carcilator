@@ -276,14 +276,14 @@ fn run_axi2wb(pipelined: bool, cti: bool, seed: u64, all_bursts: bool) -> (u64, 
     let mut sub = wishbone::slave::Slave::new(sl);
     let mut wck = Checker::new(wc.clone());
     let mut ack = AxiChecker::new(ac);
-    for cyc in 0..3_000_000u64 {
+    for cyc in 0..amba::trace::limit(3_000_000) {
         let rst = cyc < 3;
         let (a, b) = (mgr.sig.clone(), br.axi.clone());
         let (m, s) = (br.master.sig.clone(), sub.sig.clone());
         ack.sample(!rst, &a, &b, &Xf::default());
         wck.sample(rst, &m, &s, &WbXf::default());
         mgr.clock(!rst, &b);
-        br.clock(rst, &a, &s);
+        br.clock(amba::trace::br_rst_hi(cyc, rst), &a, &s);
         sub.clock(rst, &m);
         if !rst && mgr.done() && br.idle() && sub.idle() {
             break;
@@ -321,4 +321,23 @@ fn axi_manager_all_burst_kinds_through_axi2wb_into_a_wishbone_slave() {
         assert!(narrow > 5 && unaligned > 5 && fw > 5, "the run must exercise narrow={narrow} unaligned={unaligned} fixed+wrap={fw}");
     }
     amba::trace::check(0x6c810d9b1cae2fb1);
+}
+
+fn quiet<F: FnOnce()>(f: F) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+}
+
+#[test]
+fn reset_in_flight_axi2wb() {
+    amba::trace::enable();
+    for at in [300u64, 650, 1000, 1700] {
+        amba::trace::reset_bridge_at(at);
+        quiet(|| {
+            run_axi2wb(false, true, 5, true);
+        });
+        quiet(|| {
+            run_axi2wb(true, false, 6, false);
+        });
+    }
+    amba::trace::check(0x6dba6d1e9d3b3060);
 }

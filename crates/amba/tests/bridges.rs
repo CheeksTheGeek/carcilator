@@ -52,7 +52,7 @@ fn ahb_apb(seed: u64, apb_ver: Version, bus: usize, err: bool) -> (AhbMgr, AhbAp
 fn run_ahb_apb(seed: u64, ver: Version, bus: usize, err: bool) -> (String, u64, u64) {
     let (mut mgr, mut br, mut cmps, mut ck, mut ackp, _) = ahb_apb(seed, ver, bus, err);
     let mut problems = Vec::new();
-    for cyc in 0..400_000u64 {
+    for cyc in 0..amba::trace::limit(400_000) {
         let rn = cyc >= 3;
         let m = mgr.sig.clone();
         let s = br.ahb.clone();
@@ -65,7 +65,7 @@ fn run_ahb_apb(seed: u64, ver: Version, bus: usize, err: bool) -> (String, u64, 
         let apb_s = cmps[sel].sig.clone();
         let apb_m: Vec<_> = (0..2).map(|i| br.apb_for(i)).collect();
         mgr.clock(rn, &s);
-        br.clock(rn, &m, true, s.hready, &apb_s);
+        br.clock(amba::trace::br_rst(cyc, rn), &m, true, s.hready, &apb_s);
         for (i, c) in cmps.iter_mut().enumerate() {
             c.clock(rn, &apb_m[i]);
         }
@@ -231,14 +231,14 @@ fn axi_ahb(seed: u64, bytes: usize, err: bool) -> (u64, u64, u64, String) {
         c.timeout = 4000;
         c
     });
-    for cyc in 0..2_000_000u64 {
+    for cyc in 0..amba::trace::limit(2_000_000) {
         let rn = cyc >= 3;
         let (m, s) = (mgr.sig.clone(), br.axi.clone());
         let (hm, hs) = (br.ahb.sig.clone(), sub.sig.clone());
         ck_axi.sample(rn, &m, &s, &Xf::default());
         ahb_ck.sample(rn, &hm, &hs, &AhbXf::default());
         mgr.clock(rn, &s);
-        br.clock(rn, &m, &hs);
+        br.clock(amba::trace::br_rst(cyc, rn), &m, &hs);
         sub.clock(rn, &hm, true, hs.hready);
         if mgr.done() && br.idle() {
             break;
@@ -282,4 +282,25 @@ fn axi4_to_ahb_maps_ahb_error_to_slverr() {
     assert!(p.is_empty(), "{p}");
     assert!(errs > 0);
     amba::trace::check(0xa649b136d483fb0e);
+}
+
+fn quiet<F: FnOnce()>(f: F) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+}
+
+/// Each bridge is reset alone while transactions are in flight (its peers are not): the pins afterwards are pinned (`amba::trace`). The runs end in errors of their managers, which is not
+/// what is judged here.
+#[test]
+fn reset_in_flight_ahb_apb_and_axi_ahb() {
+    amba::trace::enable();
+    for at in [300u64, 650, 1000, 1700] {
+        amba::trace::reset_bridge_at(at);
+        quiet(|| {
+            run_ahb_apb(5, Version::Apb4, 4, true);
+        });
+        quiet(|| {
+            axi_ahb(3, 4, true);
+        });
+    }
+    amba::trace::check(0xd784f911caeb00dc);
 }

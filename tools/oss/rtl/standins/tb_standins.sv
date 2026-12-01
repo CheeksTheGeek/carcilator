@@ -410,11 +410,12 @@ module tb;
     ok = 1;
     for (i = 0; i < 57; i = i + 1) begin
       e_d = 57'h0123_4567_89ab_cd ^ (57'd1 << i); tick; tick;
-      syn[i] = e_c[5:0] ^ c0[5:0];
-      if (syn[i] == 0 || (e_c[6] ^ c0[6]) != 1'b1) ok = 0;
+      syn[i] = e_c[5:0] ^ c0[5:0];                        // the syndrome of the received word: data with bit i flipped, the original check bits
+      if (syn[i] == 0) ok = 0;
+      if ((^e_d ^ (^c0[5:0]) ^ c0[6]) !== 1'b1) ok = 0;   // and its overall parity (data, 6 check bits, overall bit) is odd: an error is seen
     end
     for (i = 0; i < 57; i = i + 1) for (j = i + 1; j < 57; j = j + 1) if (syn[i] == syn[j]) ok = 0;
-    chk("ECC-SECDED: every single-bit flip has its own nonzero syndrome and flips the overall parity", ok && (e_do === e_d));
+    chk("ECC-SECDED: every single-bit flip has its own nonzero syndrome and breaks the overall parity", ok && (e_do === e_d));
 
     // ---- register slice: back to back beats, then a stalled output
     r_mr = 1; ok = 1; cnt = 0;
@@ -425,6 +426,7 @@ module tb;
     r_v = 0;
     chk("SLICE-FLOW: the slice accepted a beat every cycle (tready stayed high)", r_rdy);
     // stalled output: stop the consumer, push 4 beats, release
+    repeat (3) tick;                 // let the last beat of the flow phase leave
     r_mr = 0; nrx = 0;
     repeat (3) tick;
     ntx = 0;
@@ -434,12 +436,14 @@ module tb;
       tick;
     end
     r_v = 0;
+    $display("STANDIN: slice stall accepted %0d", ntx);
     chk("SLICE-STALL: a stalled output holds one beat in the main and one in the skid register (two accepted)", ntx == 2);
     r_mr = 1; ok = 1;
     for (i = 0; i < 6; i = i + 1) begin
       if (r_mv) begin if (r_md[31:0] !== 32'h9000 + nrx) ok = 0; nrx = nrx + 1; end
       tick;
     end
+    $display("STANDIN: slice drained %0d ok=%0d", nrx, ok);
     chk("SLICE-DRAIN: the two held beats come out in order, none lost or repeated", ok && nrx == 2);
 
     // ---- UART loopback (20 clocks per bit)
@@ -466,12 +470,11 @@ module tb;
     cm_tv = 1; cm_td = {16{32'h1111_1111}}; cm_tk = 64'hffff_ffff_ffff_ffff; cm_tl = 0;
     @(posedge cm_txclk); #1;
     chk("CMAC-TREADY: transmit ready out of reset", cm_rdyt);
+    chk("CMAC-LOOPBACK-1: first beat on the receive side one clock later", cm_rvv && cm_rdd[31:0] === 32'h1111_1111 && !cm_rll);
     cm_td = {16{32'h2222_2222}}; cm_tk = 64'h0000_0000_0000_003f; cm_tl = 1;
     @(posedge cm_txclk); #1;
-    chk("CMAC-LOOPBACK-1: first beat on the receive side", cm_rvv && cm_rdd[31:0] === 32'h1111_1111 && !cm_rll);
-    cm_tv = 0;
-    @(posedge cm_txclk); #1;
     chk("CMAC-LOOPBACK-2: last beat with its keep", cm_rvv && cm_rdd[31:0] === 32'h2222_2222 && cm_rll && cm_rkk === 64'h3f);
+    cm_tv = 0;
 
     // ---- clock dividers: edges counted over a window of 400 clk cycles (4 us): 125 MHz = 200 (clk / 2), 100 MHz = 400, 50 MHz = 200
     n125 = 0; n100 = 0; n50 = 0; nclk = 0;

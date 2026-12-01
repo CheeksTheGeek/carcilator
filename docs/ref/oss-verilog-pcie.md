@@ -66,16 +66,26 @@ Each is a shell bug fixed in the shell, with a test, unless marked otherwise.
   option's definition, not a Carcilator bug.
 * `dma_if_pcie_rd.v` uses non-blocking assignments inside `always @*` (`active_cplh_fc_av_next <= ...`, Verilator COMBDLY warning). The run
   uses `--comb-nba-blocking` (Verilator's behaviour). Carcilator's `-Wno-fatal` is needed for the design's warnings.
-* **Open shell fidelity gap (not fixed): PCI Express capability offset.** The design's `pcie_us_if` instantiates `pcie_us_cfg` with
-  `PCIE_CAP_OFFSET = 12'h070` for UltraScale+ (`AXIS_PCIE_RQ_USER_WIDTH != 60`; `12'h0C0` for UltraScale) and reads Device Control at
-  that offset + 8 through `cfg_mgmt`: on the real `pcie4_uscale_plus` the capability sits at 0x70, in our shell at 0x60
-  (`cfgspace.rs` `PCIE_CAP`). The design's `ext_tag_enable` therefore reads 0 here (DWORD 0x78 of our space is unimplemented), so it
-  allocates from the 32-tag pool instead of 256; every transfer still completes (read request size comes from `cfg_max_read_req`). A
-  driver that walks the capability list is unaffected; a design with a hard-coded offset is. Moving the capability changes every
-  enumeration trace and the cfg rule tests, so it is left for a deliberate change (an `.xci`-driven capability layout).
+* **Shell fidelity gap, closed: PCI Express capability offset.** The design's `pcie_us_if` instantiates `pcie_us_cfg` with
+  `PCIE_CAP_OFFSET = 12'h070` for UltraScale+ (`12'h0C0` for UltraScale) and reads Device Control at that offset + 8 through `cfg_mgmt`. PG213 v1.3
+  "Configuration Space" Table 2 puts the PCI Express capability at 0x70 (PM 0x40, MSI 0x48, MSI-X 0x60, PCI Express 0x70: Device Control 0x78); the
+  shell's default layout (PCI Express at 0x60, MSI-X at 0xA0) is kept so that every recorded trace is unchanged. The layout is now a shell option:
+  `PCIE_CAP_OFFSET` (`0x60` default, `0x70` = PG213), `crates/pcie4-carc` `CapMap`, JSON key `PCIE_CAP_OFFSET` of `tools/pcie4/gen_shell.py`
+  (single-function cores; a multi-function core is rejected with the reason). Tests: `cfgspace.rs` `the_pg213_layout_puts_the_pcie_capability_at_0x70`,
+  the CS-* configuration rules on the new image (`cfgrules.rs`). Both runs set it (`tools/oss/cfg/vpcie_au250.json`, `vpcie_au280.json`) and the
+  testbench prints `PCIE4: vpcie: ext_tag_enable read as 1 by pcie_us_cfg`, which the script requires (the design's own `ext_tag_enable` register).
+  Negative control: the same run with a configuration without `PCIE_CAP_OFFSET` (`VPCIE_CFG=...`) completes every transfer but never prints that line and the
+  script reports FAIL (verified). The host program's counts (36 reads, 40 writes) are the same in both layouts.
+
+## PCIE4C (`pcie4c_uscale_plus`): AU280 / AU50 / AU55 tops
+
+`tools/oss/verilog_pcie_au280.sh` runs `example/Alveo/fpga` built as `fpga_AU280` (`rtl/fpga_au280.v`, `pcie4c_uscale_plus_0`, IDs 1234:0001, subsystem
+9118) unmodified: **`OSS verilog-pcie-au280: PASS`**, same 14 host checks, `CHK-TL: PASS, 0 violations in 1865 cycles`. The Vivado 2025.2 templates of
+`pcie4c_uscale_plus` (generated for `xcu50-fsvh2104-2L-e`; the install has no xcu280) at the four AXI widths are `docs/ref/pcie4c_uscale_plus_ports.md`
+(`tools/pcie4_ports.sh` with `KIND=pcie4c`): **137 ports, identical names, directions and widths to `pcie4_uscale_plus`** in all four configurations, so the
+existing generator and table serve both; the IP's module name is the `Component_Name` of the configuration (`tools/oss/cfg/vpcie_au280.json`). The design's
+own `ip/pcie4c_uscale_plus_0.tcl` differs from the PCIE4 one only in the IP name and the subsystem ID.
 
 ## Not run
 
-`pcie4c_uscale_plus` (AU280/AU50/AU55 tops use it): not run in this pass; the shell generator has no `pcie4c` port table
-(`docs/ref/pcie4_uscale_plus_ports.md` is generated from `pcie4_uscale_plus`), and the other boards of the repository (`VCU118`, `ExaNIC`)
-are UltraScale / Stratix designs outside the pcie4 shell's scope.
+The boards `VCU118` and `ExaNIC` of the repository are UltraScale / Stratix designs outside the pcie4 shell's scope.

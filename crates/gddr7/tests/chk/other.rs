@@ -1652,7 +1652,46 @@ fn csp_retry(delta: i64, blk: bool) -> Vec<Rule> {
     rules(&mut b)
 }
 
+/// A NOP2 frame with a CA parity error while waiting for the CSP, then the CSP `delta` ps from the limit CAPAR2ERR + 2 tCK4.
+fn capar2csp(delta: i64) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(0, 1 << 5), (15, 1 | 3 << 8)]);
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let tck4 = tm.tck4_ps;
+    let t0 = b.cyc + 4;
+    b.row(t0, RowCmd::Sle);
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    b.advance(enter + tm.tsleep as u64 * tck4 - b.t);
+    b.pins.ca[0] = Level::M1;
+    b.eval();
+    b.advance(tm.tslx as u64 * tck4);
+    b.pins.ca[0] = Level::P1;
+    b.eval();
+    b.advance(tm.tcsp_pre as u64 * tck4 + 8 * tck4);
+    while b.n % 4 != 0 {
+        b.cycle([Level::P1; 5]);
+    }
+    let bad = [[true; 5], [true; 5], [true; 5], [true, true, true, true, false]];
+    for c in 0..4 {
+        b.cycle(bad[c].map(Level::from_bit));
+    }
+    let t_err = b.t - b.twck + b.twck / 4; // the rising edge of the last cycle of the frame
+    let lim = ((3 + 2) * tck4) as i64;
+    let target = t_err as i64 + lim + delta;
+    // the CSP samples its first cycle at the rising edge: the cycle of the CSP starts a quarter before it
+    let wait = target - b.t as i64 - (b.twck / 4) as i64;
+    b.advance(wait.max(0) as u64);
+    let csp = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
+    for c in 0..4 {
+        b.cycle(csp[c].map(Level::from_bit));
+    }
+    b.nop_frames(4);
+    rules(&mut b)
+}
+
 pub fn csp_fb(cov: &mut Cover) {
+    pair(cov, Rule::tCAPAR2CSP, -1, &capar2csp);
     pair(cov, Rule::CSP_retry, -1, &|d| csp_retry(d, false));
     // CAPARBLK on: the device entered CA training itself, a retry is not allowed
     assert!(csp_retry(0, true).contains(&Rule::CSP_retry));
@@ -1721,4 +1760,115 @@ fn caosc_run(second_start: bool, delta: i64) -> Vec<Rule> {
 pub fn caosc(cov: &mut Cover) {
     pair(cov, Rule::tCAOSCO, -1, &|d| caosc_run(false, d));
     pair(cov, Rule::tCAOSCINT, -1, &|d| caosc_run(true, d));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- hibernate, sleep exit refinements, DVS (§6.15, §6.18)
+
+#[derive(Clone, Copy, Default)]
+struct Sl {
+    /// SRSE with the Hibernate bit / SLE issued in self refresh
+    hib: bool,
+    from_sr: bool,
+    /// ps added to tHSLEEP (SRSE -> first CA0 low), tXHP (pulse width), tXSH (hibernate exit -> second CA0 low), tSRFSLP (plain SRSE exit), tSLXFC (CSP position), tVS
+    d_hs: i64,
+    d_xhp: i64,
+    d_xsh: i64,
+    d_srf: i64,
+    d_fc: i64,
+    d_vs: i64,
+    /// a WCK frequency change (MR12 code) / a VDD range change before the entry
+    fchange: bool,
+    vchange: bool,
+}
+
+fn sleep_variant(v: Sl) -> Vec<Rule> {
+    let (mut b, _) = fresh(250, &[(0, 1 << 6)]);
+    if v.fchange {
+        let c = b.cyc + 3;
+        let code = b.dev.mode_regs().r[12] & 0xff0;
+        b.row(c, RowCmd::Mrs { mr: 12, op: code + (1 << 4) });
+        b.idle_to(c + b.dev.timings().tmod + 4);
+    }
+    if v.vchange {
+        let c = b.cyc + 3;
+        let cur = b.dev.mode_regs().r[12];
+        b.row(c, RowCmd::Mrs { mr: 12, op: cur | 1 });
+        b.idle_to(c + b.dev.timings().tmod + 4);
+    }
+    b.take_violations();
+    let tm = b.dev.timings().clone();
+    let tck4 = tm.tck4_ps;
+    if v.hib {
+        let c = b.cyc + 3;
+        b.row(c, RowCmd::Mrs { mr: 8, op: 1 << 11 });
+        b.idle_to(c + tm.tmod + 4);
+    }
+    let t0 = b.cyc + 4;
+    if v.from_sr {
+        b.row(t0, RowCmd::Sre { tr: true });
+        b.row(t0 + tm.tsr + 2, RowCmd::Sle);
+    } else {
+        b.row(t0, RowCmd::Srse);
+    }
+    b.nop_frames(12);
+    let enter = b.dev.sleep_entered_at();
+    let pulse = |b: &mut Bench, at: u64, w: u64| {
+        b.advance(at - b.t);
+        b.pins.ca[0] = Level::M1;
+        b.eval();
+        b.advance(w);
+        b.pins.ca[0] = Level::P1;
+        b.eval();
+    };
+    if v.hib {
+        let hs = tm.thsleep_ps;
+        pulse(&mut b, (enter as i64 + hs + v.d_hs) as u64, (tm.txhp_ps + v.d_xhp) as u64);
+        let t_hi = b.t;
+        pulse(&mut b, (t_hi as i64 + tm.txsh_ps + v.d_xsh) as u64, tm.tslx as u64 * tck4);
+    } else {
+        let srf = tm.tsrfslp_ps;
+        let vs = if v.vchange { (b.dev.cpded_ps() + tm.tvs_ps) as i64 } else { 0 };
+        let at = (enter as i64 + srf.max(vs) + if v.vchange { v.d_vs } else { v.d_srf }) as u64;
+        pulse(&mut b, at, tm.tslx as u64 * tck4);
+    }
+    let extra = if v.fchange { tm.tslxfc_ps + v.d_fc } else { 0 };
+    b.advance((tm.tcsp_pre as u64 * tck4) + extra.max(0) as u64 - (b.twck / 4));
+    let csp = [[true, false, true, false, true], [true; 5], [true; 5], [true; 5]];
+    for c in 0..4 {
+        b.cycle(csp[c].map(Level::from_bit));
+    }
+    b.nop_frames(4);
+    rules(&mut b)
+}
+
+pub fn sleeps(cov: &mut Cover) {
+    let hib = Sl { hib: true, ..Sl::default() };
+    let legal = sleep_variant(hib);
+    assert!(legal.is_empty(), "the legal hibernate sequence reports {:?}", legal.iter().map(|r| r.name()).collect::<Vec<_>>());
+    let tck4 = 1000;
+    let need = |r: Rule, bad: Vec<Rule>, cov: &mut Cover| {
+        assert!(bad.contains(&r), "{}: not reported: {:?}", r.name(), bad.iter().map(|x| x.name()).collect::<Vec<_>>());
+        cov.neg(r);
+        cov.pos(r);
+    };
+    need(Rule::tHSLEEP, sleep_variant(Sl { d_hs: -tck4, ..hib }), cov);
+    need(Rule::tXHP, sleep_variant(Sl { d_xhp: -1, ..hib }), cov);
+    need(Rule::tXSH, sleep_variant(Sl { d_xsh: -1, ..hib }), cov);
+    // SLE issued in self refresh also hibernates
+    let from_sr = Sl { from_sr: true, ..hib };
+    let fr = sleep_variant(from_sr);
+    assert!(fr.is_empty(), "SLE in self refresh: {:?}", fr.iter().map(|r| r.name()).collect::<Vec<_>>());
+    assert!(sleep_variant(Sl { d_xsh: -1, ..from_sr }).contains(&Rule::tXSH));
+    // tSRFSLP of a plain self refresh sleep
+    let plain = Sl::default();
+    assert!(sleep_variant(plain).is_empty(), "{:?}", sleep_variant(plain).iter().map(|r| r.name()).collect::<Vec<_>>());
+    need(Rule::tSRFSLP, sleep_variant(Sl { d_srf: -1, ..plain }), cov);
+    // tSLXFC after a WCK frequency change
+    let fc = Sl { fchange: true, ..plain };
+    assert!(!sleep_variant(fc).contains(&Rule::tSLXFC));
+    need(Rule::tSLXFC, sleep_variant(Sl { d_fc: -1, ..fc }), cov);
+    // tVS after a supply range change
+    let vs = Sl { vchange: true, ..plain };
+    assert!(!sleep_variant(vs).contains(&Rule::tVS));
+    need(Rule::tVS, sleep_variant(Sl { d_vs: -1, ..vs }), cov);
 }

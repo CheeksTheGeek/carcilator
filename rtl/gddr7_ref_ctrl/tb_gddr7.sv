@@ -1448,6 +1448,10 @@ module tb;
     err_t0 = 0; err_t1 = 0; err_mon = 1;
     #(T_CSP_PRE * 4 * tw);
     while (n % 4 != 0) wcyc(5'b11111);
+    // a NOP2 frame with a CA parity error while waiting for the CSP (ERR -1 after CAPAR2ERR): the CSP is recognised for sure CAPAR2ERR + 2 tCK4 later (tCAPAR2CSP; NEG 74 sends it at once)
+    wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b01111);
+    n_par_inj++;
+    if (neg_i != 74) repeat (6 * 4) wcyc(5'b11111);
     // the first CSP carries a CA parity error (CA4 low in the last cycle): not recognised, ERR -1 after CAPAR2ERR
     t_fail = $time + tw / 4;
     wcyc(5'b10101); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b01111);
@@ -1567,6 +1571,86 @@ module tb;
     ird_expect(42, 8'h00);
     mrs_at(bus_c(1), 23, 12'h000); quiet(T_CAOSC + 4);
     say("CAOSC done");
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ Hibernate, sleep exit refinements, DVS, frequency change (6.15, 6.18), run with +SLEEPX
+  // A Self Refresh Sleep with the exit "wait for the CSP" (MR0 OP6 = 1): plain (tSRFSLP), as Hibernate Self Refresh Sleep (MR8 OP11: tHSLEEP, the exit pulse of tXHP, tXSH, the Self Refresh
+  // Sleep exit pulse of tSLX), with a WCK frequency change (MR12 OP[8:4]: tSLXFC, the device retunes to the new clock) and with a supply range change (MR12 OP[3:0]: tVS).
+  // NEG 101 tHSLEEP, 102 tXHP, 103 tXSH, 104 tSRFSLP, 105 tSLXFC, 106 tVS (each shortens that one wait by one step).
+  task automatic sleepx_csp(input longint t_pre_wait);
+    #(t_pre_wait);
+    while (n % 4 != 0) wcyc(5'b11111);
+    wcyc(5'b10101); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b11111);
+    cyc_no = n / 4;
+    repeat (T_CSP_POST + 2) frame(nopf);
+    trk_reset();
+    e_all = cyc_no;
+  endtask
+
+  // one sleep: hib = 1 Hibernate; fc = 1 change the WCK frequency to P_ALT_TWCK_PS; vs = 1 change the VDD range
+  task automatic sleepx_one(input bit hib, input bit fc, input bit vs, input bit dvs, input int neg_here);
+    longint t_enter, hs, srf, tvs;
+    int tw_old;
+    tw_old = tw;
+    fresh();
+    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 6)); quiet(T_MOD + 2);        // SRSLX2CAT = 1: wait for the CSP
+    if (fc) begin mrs_at(cyc_no + 1, 12, P_ALT_MR12_OP); quiet(T_MOD + 2); end
+    if (vs) begin mrs_at(cyc_no + 1, 12, (fc ? P_ALT_MR12_OP : MR12_OP) | 1); quiet(T_MOD + 2); end      // VDD range 01B (the supply changes in the sleep)
+    if (hib) begin mrs_at(cyc_no + 1, 8, 12'h800); quiet(T_MOD + 2); end
+    row_at(cyc_no + 2, 13, 0, 0);                                                              // SRSE
+    t_enter = rise_ps[(4 * last_c + 3) % 16384];
+    repeat (12) frame(nopf);
+    if (fc) tw = P_ALT_TWCK_PS;
+    if (hib) begin
+      hs = T_THSLEEP_PS + ((neg_here == 101) ? -4 * tw_old : 0);
+      #(t_enter + hs - $time);
+      ca[0] = 0;
+      #(T_TXHP_PS + ((neg_here == 102) ? -1000 : 0));
+      ca[0] = 1;
+      #(T_TXSH_PS + ((neg_here == 103) ? -4000 : 0));
+    end else begin
+      srf = T_TSRFSLP_PS + ((neg_here == 104) ? -4 * tw_old : 0);
+      tvs = dvs ? (T_TCPDED_PS + T_TVS_PS + ((neg_here == 106) ? -4 * tw_old : 0)) : 0;
+      #(t_enter + (srf > tvs ? srf : tvs) - $time);
+    end
+    ca[0] = 0;
+    #(T_SLX * 4 * tw_old + 4 * tw_old);
+    ca[0] = 1;
+    sleepx_csp(T_CSP_PRE * 4 * tw_old + ((fc && neg_here != 105) ? T_TSLXFC_PS + 4 * tw : 0));
+    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+  endtask
+
+  task automatic sleepx_sequences();
+    logic [7:0] v;
+    if (neg_i == 104) begin sleepx_one(0, 0, 0, 0, 104); return; end
+    if (neg_i == 106) begin sleepx_one(0, 0, 1, 1, 106); return; end
+    if (neg_i >= 101 && neg_i <= 103) begin sleepx_one(1, 0, 0, 0, neg_i); return; end
+    if (neg_i == 105) begin sleepx_one(0, 1, 0, 0, 105); return; end
+    sleepx_one(0, 0, 0, 0, 0);                                 // plain Self Refresh Sleep
+    sleepx_one(1, 0, 0, 0, 0);                                 // Hibernate Self Refresh Sleep
+    sleepx_one(0, 0, 1, 1, 0);                                 // DVS: the VDD range changes (MR12 OP[1:0] = 01B), tVS in the sleep
+    sleepx_one(0, 1, 0, 1, 0);                                 // the supply returns (range 00B) and the WCK frequency changes: the device retunes to the new clock
+    ird_expect(1, ird_density() | (($test$plusargs("ECS")) ? 8'h00 : 8'h18));
+    ird_expect(4, 8'h40);
+    // back to the build rate through another sleep with the frequency change
+    begin
+      int tw_alt;
+      tw_alt = tw;
+      fresh();
+      mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 6)); quiet(T_MOD + 2);
+      mrs_at(cyc_no + 1, 12, MR12_OP); quiet(T_MOD + 2);
+      row_at(cyc_no + 2, 13, 0, 0);
+      repeat (12) frame(nopf);
+      tw = P_TWCK_PS;
+      #(T_TSRFSLP_PS + 8 * tw_alt);
+      ca[0] = 0;
+      #(T_SLX * 4 * tw + 4 * tw);
+      ca[0] = 1;
+      sleepx_csp(T_CSP_PRE * 4 * tw + T_TSLXFC_PS + 4 * tw);
+      mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+    end
+    ird_expect(1, ird_density() | (($test$plusargs("ECS")) ? 8'h00 : 8'h18));
+    say("sleep refinements done");
   endtask
 
   // ------------------------------------------------------------------------------------------------------------------ Auto ECS (7.2.6), run with +ECS
@@ -1713,6 +1797,7 @@ module tb;
     if ($test$plusargs("SEV2ERR")) sev2err_sequences();
     if ($test$plusargs("ECCTM")) ecctm_sequences();
     if ($test$plusargs("CAOSC")) caosc_sequences();
+    if ($test$plusargs("SLEEPX")) sleepx_sequences();
     if ($test$plusargs("CSPFB")) cspfb_sequences();
     if (neg_i == 0) begin
       trk_reset();

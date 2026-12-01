@@ -178,6 +178,10 @@ pub struct Profile {
     pub tcsp_ack_pre: f64,
     /// The free running CA interval oscillator of CAOSC (§5.5.2): its period (ps; vendor specific, defined here).
     pub caosc_period_ps: u64,
+    /// Hibernate Self Refresh Sleep (Table 150, vendor cells): entry to exit (us), Self Refresh Sleep entry to exit (ns), extra pause after a WCK frequency change (ns).
+    pub thsleep_us: f64,
+    pub tsrfslp: f64,
+    pub tslxfc: f64,
     pub tcsp_ack_post: f64,
     pub tcsp_pre: f64,
     pub tcsp_post: f64,
@@ -243,6 +247,9 @@ impl Profile {
             tcsp2ird_ecs: 200.0,
             tcsp_ack_pre: 20.0,
             caosc_period_ps: 250,
+            thsleep_us: 100.0,
+            tsrfslp: 200.0,
+            tslxfc: 100.0,
             tcsp_ack_post: 20.0,
             tcsp_pre: 20.0,
             tcsp_post: 30.0,
@@ -395,6 +402,13 @@ pub struct Timings {
     /// tCAOSCO = tCAOSCINT = MAX(40 ns, 8 nCK4) (Table 71), ps; the oscillator period.
     pub tcaosc_ps: i64,
     pub caosc_period_ps: u64,
+    /// Hibernate / sleep exit refinements (ps): tHSLEEP, tSRFSLP, tSLXFC, tVS; tXHP = 10 ns, tXSH = 500 us (Table 150).
+    pub thsleep_ps: i64,
+    pub tsrfslp_ps: i64,
+    pub tslxfc_ps: i64,
+    pub tvs_ps: i64,
+    pub txhp_ps: i64,
+    pub txsh_ps: i64,
     pub tcsp_ack_post_ps: i64,
     pub tref_ecs_pde: i64,
     /// hPPR (Table 128): tPGM, tPGM_Exit (nCK4 = tRP), tPGMPST (ps).
@@ -482,6 +496,12 @@ impl Timings {
             tcsp_ack_pre_ps: (p.tcsp_ack_pre * 1000.0).round() as i64,
             tcaosc_ps: 40_000i64.max(8 * t as i64),
             caosc_period_ps: p.caosc_period_ps,
+            thsleep_ps: (p.thsleep_us * 1_000_000.0).round() as i64,
+            tsrfslp_ps: (p.tsrfslp * 1000.0).round() as i64,
+            tslxfc_ps: (p.tslxfc * 1000.0).round() as i64,
+            tvs_ps: (p.tvs * 1000.0).round() as i64,
+            txhp_ps: 10_000,
+            txsh_ps: 500_000_000,
             tcsp_ack_post_ps: (p.tcsp_ack_post * 1000.0).round() as i64,
             tref_ecs_pde: p.tref_ecs_pde,
             tpgm_ps: if cfg.options.feat.hppr_tpgm_ps != 0 { cfg.options.feat.hppr_tpgm_ps } else { 2_000_000_000_000 },

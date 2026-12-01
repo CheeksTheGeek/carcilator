@@ -245,6 +245,15 @@ pub struct Device {
     /// SEV2ERR / ERR: the last read burst reported an uncorrectable error; ERR is driven only while a feature uses it (Table 14), `err_until_h` = the end of the tMOD hold after
     /// the last feature was disabled; CSP feedback: ERR = 0 from `csp_fb_from` until `csp_fb_until` (ps); the CSP that was not acknowledged (parity error) for the retry rule.
     last_sev: bool,
+    /// Hibernate: 0 = none, 1 = in Hibernate Self Refresh Sleep, 2 = after the hibernate exit pulse (the end time in `hib_t`); the WCK frequency code and the VDD / VDDQ range at the
+    /// sleep entry; a pending retune to the WCK period measured after a frequency change.
+    hib: u8,
+    hib_t: u64,
+    vrange_ref: u16,
+    freq_changed: bool,
+    /// tSLXFC added to the CA training entry delay after a frequency change (ps).
+    cat_ready_ext: u64,
+    retune_pending: bool,
     /// CAOSC: the start time while running, the stop time and the count of the last run.
     caosc_start: Option<u64>,
     caosc_stop: Option<(u64, u32)>,
@@ -255,6 +264,7 @@ pub struct Device {
     csp_fb_from: Option<u64>,
     csp_fb_until: Option<u64>,
     csp_fail_t: Option<u64>,
+    capar_await_t: Option<u64>,
     csp_start_t: u64,
     raa: [u32; 16],
     drfm_row: [Option<u32>; 16],
@@ -286,6 +296,10 @@ fn rck_lim(t: &Timings) -> crate::rck::RckLim {
         catx_stop: t.catx_stop_ps,
         hs_min: t.rck_hs_min,
     }
+}
+
+pub(crate) fn rck_lim_pub(t: &Timings) -> crate::rck::RckLim {
+    rck_lim(t)
 }
 
 fn lvl_bits(p: &[Level; 5]) -> Option<[bool; 5]> {
@@ -394,6 +408,12 @@ impl Device {
             hppr,
             wck_period_ps: 0,
             last_sev: false,
+            hib: 0,
+            hib_t: 0,
+            vrange_ref: 0,
+            freq_changed: false,
+            cat_ready_ext: 0,
+            retune_pending: false,
             caosc_start: None,
             caosc_stop: None,
             ecc_pend: None,
@@ -402,6 +422,7 @@ impl Device {
             csp_fb_from: None,
             csp_fb_until: None,
             csp_fail_t: None,
+            capar_await_t: None,
             csp_start_t: 0,
             raa: [0; 16],
             drfm_row: [None; 16],
@@ -642,6 +663,9 @@ impl Device {
         if let Some(lt) = self.last_rise_t {
             let period = t - lt;
             self.wck_period_ps = period;
+            if self.retune_pending {
+                self.retune(period);
+            }
             if matches!(self.st, St::Init | St::CaTrain | St::AwaitCsp) && (period as i64) < crate::mutation::lit("init_wck_ps", 500) && !self.csp_seen && !self.init_wck_flag && self.first_wck_seen {
                 self.init_wck_flag = true;
                 self.viol(Rule::init_wck, None, None, format!("WCK period {period} ps during initialisation, fWCK must stay at or below 2 GHz"));
@@ -768,6 +792,12 @@ impl Device {
                     self.csp_prog = 1;
                     self.csp_start_ridx = self.ridx;
                     self.csp_start_t = self.t;
+                    if let Some(tp) = self.capar_await_t.take() {
+                        let lim = (self.mr.capar2err() as u64 + 2) * self.tck4() + crate::mutation::lit("tcapar2csp_add", 0) as u64;
+                        if self.t.saturating_sub(tp) < lim {
+                            self.viol(Rule::tCAPAR2CSP, Some("CSP"), None, format!("CSP {} ps after a CA parity error, tCAPAR2CSP = CAPAR2ERR + 2 tCK4 = {lim} ps", self.t.saturating_sub(tp)));
+                        }
+                    }
                     if let Some(f0) = self.csp_fail_t {
                         let lim = ((self.mr.capar2err() as i64 + 1) * self.tm.tck4_ps as i64).max(self.tm.tcsp_ack_post_ps) as u64;
                         if self.t.saturating_sub(f0) < lim || self.mr.caparblk() {
@@ -793,8 +823,17 @@ impl Device {
                         let d = self.t - self.slx_exit_t;
                         if d < lim {
                             self.viol(Rule::tCSP_PRE, Some("CSP"), None, format!("CSP {d} ps after SLX, tCSP_PRE = {lim} ps"));
+                        } else if self.freq_changed && d < lim + self.tm.tslxfc_ps as u64 {
+                            self.viol(Rule::tSLXFC, Some("CSP"), None, format!("CSP {d} ps after SLX with a WCK frequency change, tSLXFC + tCSP_PRE = {} ps", lim + self.tm.tslxfc_ps as u64));
                         }
                     }
+                } else if bits == [true, true, true, true, false] && self.mr.capar() {
+                    // a NOP2 frame with a CA parity error while waiting for the CSP (§7.6 Figure 147): ERR -1 after CAPAR2ERR
+                    let c = self.cyc();
+                    self.err_push(c + self.mr.capar2err() as i64, Level::M1);
+                    self.capar_await_t = Some(self.t);
+                    self.events.push(Event::CaParity);
+                    self.viol(Rule::capar_error, None, None, "CA parity error while waiting for the CSP (reported on ERR)".into());
                 } else if bits != HI && !self.csp_phase_flag {
                     self.csp_phase_flag = true;
                     self.viol(Rule::csp_phase, None, None, format!("CA activity {bits:?} while only NOP2 / CSP is legal"));
@@ -837,6 +876,7 @@ impl Device {
             self.csp_fb_until = Some(self.csp_start_t + self.tm.tcsp_ack_post_ps as u64);
         }
         self.csp_fail_t = None;
+        self.vrange_ref = self.mr.r[12] & 0xf; // the supply range of the stable operation after this CSP (DVS reference)
         let s = self.csp_start_ridx;
         self.off = (-s).rem_euclid(4);
         self.st = St::Normal;
@@ -871,14 +911,23 @@ impl Device {
             }
             Some(true) => {
                 if let Some(s) = self.slx_low_since.take() {
+                    if self.hibernate_exit_pulse(s, t) {
+                        return;
+                    }
                     let lim = self.tm.tslx as u64 * self.tck4();
                     if t - s < lim {
                         self.viol(Rule::tSLX, None, None, format!("CA0 low for {} ps, tSLX = {lim} ps", t - s));
                     }
                     let min = self.tm.tsleep as u64 * self.tck4();
-                    if s - self.sleep_enter_t < min {
+                    if self.st == St::SrSleep {
+                        let m = self.tm.tsrfslp_ps as u64;
+                        if s - self.sleep_enter_t < m {
+                            self.viol(Rule::tSRFSLP, None, None, format!("self refresh sleep exit {} ps after entry, tSRFSLP = {m} ps", s - self.sleep_enter_t));
+                        }
+                    } else if s - self.sleep_enter_t < min {
                         self.viol(Rule::tSLEEP, None, None, format!("sleep exit {} ps after entry, tSLEEP = {min} ps", s - self.sleep_enter_t));
                     }
+                    self.sleep_exit_state(s, t);
                     self.slx_start_t = s;
                     if self.st == St::SrSleep {
                         self.ecs_background(s);
@@ -897,7 +946,7 @@ impl Device {
                     self.cat_after_srsleep = slx2cat && self.sleep_enter_srse;
                     if slx2cat {
                         self.rck.async_start(true, t, crate::rck::Trig::SlxCat);
-                        self.cat_ready_t = t + self.tm.tslx_cat_ps as u64;
+                        self.cat_ready_t = t + self.tm.tslx_cat_ps as u64 + self.cat_ready_ext;
                         self.st = St::CaTrain;
                         self.ca_cnt = 0;
                         self.low_run = 0;
@@ -1386,6 +1435,17 @@ impl Device {
             St::Sr => {
                 if r == RowCmd::PdxSrx {
                     self.srx(c);
+                } else if r == RowCmd::Sle {
+                    // Sleep entry from Self Refresh: Self Refresh Sleep (Table 103), Hibernate Self Refresh Sleep when MR8 OP11 is set (§6.15.1); the SRE gives no tREFabSLE here
+                    self.record(c, K::Sle, None, false);
+                    self.nop_until = c + 1 + self.cpded();
+                    self.st = St::SrSleep;
+                    self.sleep_enter_t = t;
+                    self.sleep_enter_srse = true;
+                    self.sleep_entry_state(true);
+                    let nom = (self.mr.capar2err() as i64 + 2).max(10) * self.tm_pub.tck4_ps as i64;
+                    self.rck.async_stop(t, Some(Rule::RCK_sleep), nom, self.cpded() * self.tck4() as i64);
+                    self.slx_low_since = None;
                 } else {
                     self.viol(Rule::state, Some(name), None, "only SRX is legal in self refresh".into());
                 }
@@ -1543,6 +1603,7 @@ impl Device {
                 self.st = if srse { St::SrSleep } else { St::Sleep };
                 self.sleep_enter_t = t;
                 self.sleep_enter_srse = srse;
+                self.sleep_entry_state(srse);
                 if srse && self.mr.ecs_on() {
                     self.sr_ecs_t = Some(t);
                 }

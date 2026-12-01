@@ -33,7 +33,7 @@ checked against the printed tables by KAT-GDDR7 (all 2048 rows of Table 8).
 profile DEFINED HERE (`gddr7::Profile`): one self-consistent set of ns values legal in every MR range; numbers the specification prints (tREFI 1.9 us, tRRF, tINIT*, tATS, ...)
 and every printed formula (tRC, tCCD = BL/8, tRTW, tWR / tWTR sums, tCPDED, tCATX, ...) are used exactly. A rule that depends on a profile value says so (`Rule::basis`).
 
-**GD5. Timing checker.** Every `timing.toml` parameter is classified (`rules::classify_param`): checked by a named rule (98 rules, each with its JESD239F citation), a device
+**GD5. Timing checker.** Every `timing.toml` parameter is classified (`rules::classify_param`): checked by a named rule (158 rules, each with its JESD239F citation), a device
 output, an analog quantity, a definition, or NOT checked (listed below). Violations are reported (default) or fatal (+GDDR7_STRICT); an access that violated a rule returns / stores X.
 The command-to-command delays are one table (`gap.rs`, Table 90 + Table 150 rows).
 
@@ -64,7 +64,7 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   tCATE2RCK = tCATE + tADR - tCK4, tSLXCAT2RCK = tSLX_CAT + tADR - tCK4, RCK(catx_stop) = the CK4-rate RCK stops within tCATX, RCK(sleep) = an always-on RCK is High-Z within tCPDED of SLE / SRSE) observe the
   generated waveform at its exact times; tRCK_ST and tRCK_HS found on the waveform are not reported again when the command-time rule of the same command already fired (one fault, one report).
   `Options::rck_defect` (`+GDDR7_RCK_DEFECT=<n>` under Carcilator) builds a device whose waveform is one step beyond one limit; CHK and E2E require exactly the rule of that limit and nothing at the limit.
-  Not modelled: the tRCKPST maximum (vendor, Table 88), tRCK_AON_SLX after a self refresh sleep exit with a frequency change (tSLXFC), tCAT_RCK2DQ.
+  Not modelled: the tRCKPST maximum (vendor, Table 88), tCAT_RCK2DQ. tRCK_AON_SLX after a sleep exit with a WCK frequency change is tSLX + tSLXFC + tCSP_PRE + tCSP_POST (Table 150 note 83).
 * DCC (MR8 OP[6:5], §5.6): rule tDCC (the hold MRS at least tDCC nCK4 after the start MRS; tDCC is a vendor cell, 20 nCK4 defined here); the correction itself is analog and not simulated.
 * CA training timing (§5.2): tDQE_POST = MAX(10 ns, 10 nCK4) is a checked rule (CA must stay valid after a DQE change); tCATE / tSLX_CAT (10 ns / 20 ns, vendor cells, defined here) are device outputs: the echo of the CA samples on DQ starts only from the first sample at or after the entry + tCATE.
 * ECC internals (the H-matrix is vendor specific, §7): the code is not modelled, a cell carries the number of injected array bit errors (1 corrected, 2 or more uncorrectable).
@@ -97,8 +97,14 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   of the code word is vendor specific: the vector is the 256 data bits as written (defined here).
 * CAOSC (§5.5.2, MR23 OP6, IRA 40 - 42): Start CAOSC resets the count and runs the oscillator, Stop CAOSC latches it: count = elapsed time / the oscillator period (250 ps, vendor specific: DEFINED HERE), 23 bits
   saturating, IRA 42 DQ7 = valid (not valid before the first run, while running and until tCAOSCO has passed). tCAOSCO and tCAOSCINT = MAX(40 ns, 8 nCK4) are checked.
-* Hibernate and the sleep-exit refinements (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_CAT), CA-training entry time (tCATE) and tDQE_POST: not checked.
-* Frequency change through sleep is possible but the nCK4 limits are resolved for the configured rate only; DVS is not modelled.
+* Hibernate and the sleep exit (§6.15, §6.15.1, §6.18, `device_mgmt.rs`): MR8 OP11 (self clearing) makes an SRSE, or an SLE issued in self refresh, a Hibernate Self Refresh Sleep; the first CA0 low pulse
+  (>= tXHP = 10 ns, after >= tHSLEEP, vendor cell 100 us defined here) leaves it for plain Self Refresh Sleep, which must last tXSH = 500 us before the exit pulse of tSLX; tSRFSLP (vendor cell, 200 ns
+  defined here) is the minimum of the plain Self Refresh Sleep. WCK frequency change: with MR12 OP[8:4] different from the clock the device runs at, tSLXFC (vendor cell, 100 ns defined here) follows tSLX before the CSP
+  / CA training and the always-on RCK restart limit grows by it; the device retunes all its nCK4 limits to the WCK period measured from the first two edges after the exit (the configured rate is the
+  rate at power-up only). DVS: a change of the VDD / VDDQ range (MR12 OP[3:0], the only trace a supply change leaves at the pins) between two CSPs needs tCPDED + tVS (vendor cell, 10 us) between the sleep
+  entry and its exit pulse (rule tVS, defined here). A WCK frequency change outside sleep is not reported (the initialisation switches from the 1 GHz rate to the operating rate after MR12 without a
+  sleep: the rule would need the §3.1 state machine). FD_FLAG postponement of MR10 - MR15 is not modelled. tSLX_CAT is a device output (the CA training echo start).
+* CA-training entry time (tCATE) and tDQE_POST are checked as before; Self Refresh with TR = H commands (MRS, IRD, data training, CATE: Table 103) are not modelled, so tSRE2LDFF / tSRE2RDTR / tSRE2WRTR stay unchecked.
 * Info Read: every IRA is decoded per Tables 76-87. Optional features the model does not implement read "not supported"; ECS logs, hPPR resources and CAOSC counts read "nothing logged" / "no resource"
   (CAOSC is not modelled); the manufacturer ID is the reserved code 0000B and the serial ID 0 unless set through `Options`.
 * tCCD / BL/8 cannot be violated through the pins (CA bus occupancy); its positive run executes, the negative one is listed (`NEG_UNREACHABLE`).
@@ -106,7 +112,7 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
 ## Gates
 
 * KAT-GDDR7 (`crates/gddr7/tests/kat_pam3.rs`, `kat_ca.rs`): the PAM3 codes against pam3.toml, Table 75 against commands.toml, CABI / CAPAR.
-* CHK-GDDR7 (`tests/chk.rs`): for every one of the 98 rules a negative run (one nCK4 on the violating side: that rule is reported) and a positive run at exactly the limit; the delay
+* CHK-GDDR7 (`tests/chk.rs`): for every one of the 158 rules a negative run (one nCK4 on the violating side: that rule is reported) and a positive run at exactly the limit; the delay
   matrix at three data rates; the catalogue gate fails if a rule has no run or a timing.toml parameter is unclassified.
 * Device scenarios (`tests/features.rs`), mutation (`tools/gddr7/mutate.sh`, tools/gddr7/mutation-report.md).
 * E2E-GDDR7 (`tools/gddr7/run_all.sh`): a reference controller in SV drives the channel under Carcilator at several data rates / densities: init, training, random traffic with refresh,

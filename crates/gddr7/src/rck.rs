@@ -221,6 +221,18 @@ impl RckEngine {
         RckEngine { runs: Vec::new(), lim, nom, defect, log: Vec::new(), findings: Vec::new(), aon_wanted: false }
     }
 
+    /// The restart limit of an always-on RCK after a sleep exit with a WCK frequency change: tSLXFC more (Table 150 note 83: tSLX + tSLXFC + tCSP_PRE + tCSP_POST).
+    pub fn set_aon_slx(&mut self, nom_ps: i64, lim_ps: i64) {
+        self.nom.aon_slx = nom_ps;
+        self.lim.aon_slx = lim_ps;
+    }
+
+    /// New clock rate: the limits of the new tCK4.
+    pub fn set_limits(&mut self, nom: RckLim, lim: RckLim) {
+        self.nom = nom;
+        self.lim = lim;
+    }
+
     /// The findings of the host-side checks since the last call.
     pub fn take_findings(&mut self) -> Vec<(Rule, String)> {
         std::mem::take(&mut self.findings)

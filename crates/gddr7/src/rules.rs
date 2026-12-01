@@ -131,6 +131,13 @@ rules! {
     ecctm_addr => ("ECC_TM(addr)", Feature, "JESD239F §7.3 (p.238) Figure 131 note 1: the WRITE and READ address must be the same in the ECC engine test mode"),
     tCAOSCO => ("tCAOSCO", Feature, "JESD239F §5.5.2 Table 71 (p.122): the CAOSC_COUNT_VALUE Info Read comes at least MAX(40 ns, 8 nCK4) after the Stop CAOSC MRS"),
     tCAOSCINT => ("tCAOSCINT", Feature, "JESD239F §5.5.2 Table 71 (p.122): the Start CAOSC MRS comes at least MAX(40 ns, 8 nCK4) after the Stop CAOSC MRS"),
+    tHSLEEP => ("tHSLEEP", Feature, "JESD239F §6.15.1 (p.213), Table 150 (p.301): Hibernate Self Refresh Sleep is held at least tHSLEEP (vendor cell, defined here) before the CA0 low pulse that starts the exit"),
+    tXHP => ("tXHP", Feature, "JESD239F §6.15.1 (p.213), Table 150 (p.301): the CA0 low pulse that exits Hibernate Self Refresh Sleep is at least tXHP = 10 ns wide"),
+    tXSH => ("tXSH", Feature, "JESD239F §6.15.1 (p.213), Table 150 (p.301): after the hibernate exit the channel stays in Self Refresh Sleep for at least tXSH = 500 us before the Self Refresh Sleep exit sequence"),
+    tSRFSLP => ("tSRFSLP", Feature, "JESD239F §6.15 (p.211), Table 150 (p.301): Self Refresh Sleep is held at least tSRFSLP (vendor cell, defined here) from the SRSE to the first WCK edge after CA0 is sampled low"),
+    tSLXFC => ("tSLXFC", Feature, "JESD239F §6.15 (p.212), Table 150 (p.301) notes 69 and 70: after a WCK frequency change (MR12 OP[8:4]) tSLXFC (vendor cell, defined here) follows tSLX before the CSP / CA training, RNOP2 / CNOP2 meanwhile"),
+    tVS => ("tVS", Feature, "JESD239F §6.18 (p.218), Table 150 (p.303) note 79: after a supply voltage change in sleep (tCPDED after the entry) tVS passes before the sleep exit (DEFINED HERE: seen through a VDD / VDDQ range change in MR12 OP[3:0])"),
+    tCAPAR2CSP => ("tCAPAR2CSP", Feature, "JESD239F §7.6 Table 125 (p.256) note 4, Table 150: a CSP is recognised for sure only CAPAR2ERR + 2 tCK4 after a CA parity error in the wait for the CSP"),
     tCSP_PRE => ("tCSP_PRE", Core, "JESD239F §10 Table 150 (p.301); §6.4, §6.15"),
     tPRESLE => ("tPRESLE", Core, "JESD239F §10 Table 150 (p.301); §6.15"),
     tREFabSLE => ("tREFabSLE", Core, "JESD239F §10 Table 150 (p.301) note 88; §6.15"),
@@ -227,7 +234,7 @@ pub enum ParamUse {
     NotChecked(&'static str),
 }
 
-const NC_SLEEP: &str = "hibernate / sleep-exit details (tXHP, tXSH, tHSLEEP, tSLXFC, tSLX_ECS, tSLX_CAT, tSRFSLP) are not checked";
+const NC_SLEEP: &str = "commands in Self Refresh with TR = H (MRS, IRD, data training, CATE: Table 103) are not modelled, so the delays from SRE to them are not checked";
 const NC_VREF: &str = "VREFCA / VREFD settling is an analog quantity";
 const NC_TRAIN: &str = "CAOSC and the CSP feedback timings are not checked";
 
@@ -240,7 +247,7 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
     let base = name.split('(').next().unwrap_or(name);
     let r = |x: Rule| Some(ParamUse::Rule(x));
     if name == "tRCK_AON_SLX(frequency change)" {
-        return Some(NotChecked(NC_SLEEP));
+        return r(Rule::tRCK_AON_SLX);
     }
     match base {
         "tRCK_AON_SLX" => r(Rule::tRCK_AON_SLX),
@@ -263,18 +270,26 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tECSint" => r(Rule::tECSint),
         "tCSP2IRD_ECS" => r(Rule::tCSP2IRD_ECS),
         "tECSC" => Some(DeviceOutput),
-        "tSLX_CAT" | "tSLXFC" | "tHSLEEP" | "tSRFSLP" | "tXHP" | "tXSH" | "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" => Some(NotChecked(NC_SLEEP)),
+        "tSLXFC" => r(Rule::tSLXFC),
+        "tHSLEEP" => r(Rule::tHSLEEP),
+        "tSRFSLP" => r(Rule::tSRFSLP),
+        "tXHP" => r(Rule::tXHP),
+        "tXSH" => r(Rule::tXSH),
+        "tSLX_CAT" => Some(DeviceOutput),
+        "tSRE2LDFF" | "tSRE2RDTR" | "tSRE2WRTR" => Some(NotChecked(NC_SLEEP)),
         "tPGM" => r(Rule::tPGM),
         "tPGM_EXIT" => r(Rule::tPGM_Exit),
         "tPGMPST" => r(Rule::tPGMPST),
         "fWCKPGM" => r(Rule::fWCKPGM),
         "tABREF" => r(Rule::tABREF),
         "tREFIPB" => r(Rule::tREFI_postpone),
-        "tVREFCA" | "tVREFCA2" | "tVREFD" | "tVREFD2" | "tVREFD_mode" | "tVS" => Some(NotChecked(NC_VREF)),
+        "tVS" => r(Rule::tVS),
+        "tVREFCA" | "tVREFCA2" | "tVREFD" | "tVREFD2" | "tVREFD_mode" => Some(NotChecked(NC_VREF)),
         "tCSP_ACK_PRE" | "tCSP_ACK_POST" => Some(DeviceOutput),
+        "tCAPAR2CSP" => r(Rule::tCAPAR2CSP),
         "tCAOSCO" => r(Rule::tCAOSCO),
         "tCAOSCINT" => r(Rule::tCAOSCINT),
-         "tPRECSP_NOP2" | "tCAPAR2CSP" => Some(NotChecked(NC_TRAIN)),
+         "tPRECSP_NOP2" => Some(NotChecked(NC_TRAIN)),
         "tINIT0" | "tINIT4" | "tVALTEMP" | "tRRF" | "tBTT" | "tCAPAR_UNKNOWN" | "tCAPAR_UNKNOWN_WR" | "tRAASRF" => Some(Definition),
         "tCK4" | "tWCK" | "fWCK" | "fWCKNRZ" | "fWCKSERCK" | "fWCKHRCK" => Some(Definition),
         "tWCKH" | "tWCKL" | "tWCK2CA" | "tCA2CA" | "tCAPW" | "tWCK2CA_VOLT" | "tWCK2CA_TEMP" | "tRCKHnD" | "tRCKLnD" | "tRCKH" | "tRCKL" | "tWCK2RCK" | "tWCK2RCK_VOLT" | "tWCK2RCK_TEMP"

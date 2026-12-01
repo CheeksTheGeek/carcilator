@@ -59,6 +59,7 @@ fn chk_every_rule() {
     other::csp_fb(&mut cov);
     other::ecctm(&mut cov);
     other::caosc(&mut cov);
+    other::sleeps(&mut cov);
     let mut missing = Vec::new();
     for &r in Rule::ALL {
         if !cov.pos.contains(&r) {

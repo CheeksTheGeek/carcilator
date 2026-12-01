@@ -149,7 +149,7 @@ fi
 CSPFB_ARGS="+CSPFB"
 if [ "${SKIP_CSPFB:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   run_pass "CSP feedback" "$first" "$CSPFB_ARGS"
-  if [ "${SKIP_NEG:-0}" != 1 ]; then run_feat_neg cspfb "$CSPFB_ARGS" "$first" 73 "CSP(retry)"; fi
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "73:CSP(retry)" "74:tCAPAR2CSP"; do run_feat_neg cspfb "$CSPFB_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
 fi
 # ECC engine test mode (7.3): error vectors and the outcome of the engine (+ECCTM)
 ECCTM_ARGS="+ECCTM"
@@ -162,6 +162,12 @@ CAOSC_ARGS="+CAOSC"
 if [ "${SKIP_CAOSC:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   run_pass "CAOSC" "$first" "$CAOSC_ARGS"
   if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "91:tCAOSCO" "92:tCAOSCINT"; do run_feat_neg caosc "$CAOSC_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
+fi
+# Hibernate, Self Refresh Sleep time, sleep exit after a WCK frequency change (retune), DVS (+SLEEPX)
+SLEEPX_ARGS="+SLEEPX"
+if [ "${SKIP_SLEEPX:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
+  run_pass "sleep refinements" "$first" "$SLEEPX_ARGS"
+  if [ "${SKIP_NEG:-0}" != 1 ]; then for r in "101:tHSLEEP" "102:tXHP" "103:tXSH" "104:tSRFSLP" "105:tSLXFC" "106:tVS"; do run_feat_neg sleepx "$SLEEPX_ARGS" "$first" "${r%%:*}" "${r##*:}"; done; fi
 fi
 if [ "${SKIP_NEG:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   d=${NEG_MODEL:-$first}

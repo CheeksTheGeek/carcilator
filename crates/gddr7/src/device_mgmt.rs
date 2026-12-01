@@ -136,6 +136,11 @@ impl Device {
         if ira == 25 { (self.hppr.avail & 0xff) as u8 } else { (self.hppr.avail >> 8) as u8 }
     }
 
+    /// tCPDED in ps (the time before the supply may change in a sleep).
+    pub fn cpded_ps(&self) -> i64 {
+        self.cpded() * self.tck4() as i64
+    }
+
     /// The RAA count the host is held to, per bank (§6.13).
     pub fn raa(&self) -> &[u32; 16] {
         &self.raa
@@ -413,5 +418,86 @@ impl Device {
             41 => (n >> 8) as u8,
             _ => 0x80 | (n >> 16) as u8,
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ hibernate, sleep exit refinements, DVS, frequency change (§6.15, §6.18)
+
+    /// Sleep entry: remember the WCK frequency code and the supply range for the exit rules; MR8 OP11 (self clearing) makes a Self Refresh Sleep entry a Hibernate entry.
+    pub(super) fn sleep_entry_state(&mut self, srse: bool) {
+        self.hib = if srse && self.mr.hibernate() { 1 } else { 0 };
+        self.mr.r[8] &= !(1 << 11);
+        self.freq_changed = false;
+        self.retune_pending = false;
+    }
+
+    /// The CA0 low pulse [s, t] of a Hibernate Self Refresh Sleep: the exit to Self Refresh Sleep (tHSLEEP, tXHP), then tXSH before the Self Refresh Sleep exit pulse. Returns true
+    /// when the pulse was a hibernate exit pulse (the channel stays in Self Refresh Sleep).
+    pub(super) fn hibernate_exit_pulse(&mut self, s: u64, t: u64) -> bool {
+        match self.hib {
+            1 => {
+                let hs = self.tm.thsleep_ps as u64;
+                if s - self.sleep_enter_t < hs {
+                    self.viol(Rule::tHSLEEP, None, None, format!("hibernate exit {} ps after the entry, tHSLEEP = {hs} ps", s - self.sleep_enter_t));
+                }
+                let xhp = self.tm.txhp_ps as u64 + crate::mutation::lit("txhp_add", 0) as u64;
+                if t - s < xhp {
+                    self.viol(Rule::tXHP, None, None, format!("CA0 low for {} ps to exit Hibernate Self Refresh Sleep, tXHP = {xhp} ps", t - s));
+                }
+                self.hib = 2;
+                self.hib_t = t;
+                true
+            }
+            2 => {
+                let xsh = self.tm.txsh_ps as u64 + crate::mutation::lit("txsh_add", 0) as u64;
+                if s - self.hib_t < xsh {
+                    self.viol(Rule::tXSH, None, None, format!("Self Refresh Sleep exit {} ps after the hibernate exit, tXSH = {xsh} ps", s - self.hib_t));
+                }
+                self.hib = 0;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// The exit pulse [s, t] of a (Self Refresh) Sleep: the frequency change (tSLXFC, a retune to the measured WCK period) and DVS (tVS).
+    pub(super) fn sleep_exit_state(&mut self, s: u64, t: u64) {
+        let changed = self.mr.wck_freq_code() != self.cfg.mr12_code();
+        self.freq_changed = changed;
+        if changed {
+            let lim = self.tm.tslxfc_ps;
+            self.cat_ready_ext = lim as u64;
+            self.retune_pending = true;
+            self.last_rise_t = None;
+            let (nom, chk) = (self.tm_pub.aon_slx_ps + lim, self.tm.aon_slx_ps + lim);
+            self.rck.set_aon_slx(nom, chk);
+        } else {
+            self.cat_ready_ext = 0;
+        }
+        let now = self.mr.r[12] & 0xf;
+        if now != self.vrange_ref {
+            // the supply changed during the sleep: the transition starts tCPDED after the entry and tVS must pass before the exit
+            let lim = self.cpded() as u64 * self.tck4() + self.tm.tvs_ps as u64 + crate::mutation::lit("tvs_add", 0) as u64;
+            if s - self.sleep_enter_t < lim {
+                self.viol(Rule::tVS, None, None, format!("sleep exit {} ps after the entry with a VDD / VDDQ range change, tCPDED + tVS = {lim} ps", s - self.sleep_enter_t));
+            }
+        }
+        let _ = t;
+    }
+
+    /// The WCK frequency changed in the sleep: the timings of the new rate apply from the first measured period (the device cannot know it before the clock runs again).
+    pub(super) fn retune(&mut self, period: u64) {
+        self.retune_pending = false;
+        if !(100..=5000).contains(&period) || period as u32 == self.cfg.twck_ps {
+            return;
+        }
+        self.cfg.twck_ps = period as u32;
+        self.tm_pub = Timings::resolve(&self.cfg);
+        let mut tm = self.tm_pub.clone();
+        crate::mutation::timings(&mut tm);
+        self.tm = tm;
+        let lim = self.tm.tslxfc_ps;
+        let (nom, chk) = (self.tm_pub.aon_slx_ps + lim, self.tm.aon_slx_ps + lim);
+        self.rck.set_limits(crate::device::rck_lim_pub(&self.tm_pub), crate::device::rck_lim_pub(&self.tm));
+        self.rck.set_aon_slx(nom, chk);
     }
 }

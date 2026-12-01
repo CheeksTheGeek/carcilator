@@ -73,6 +73,9 @@ pub struct Usb4LlHost {
     /// +U4L_SEED=n: Port A starts Lane Initialization `start_at` ps late and requests CLx after a seed-dependent residency (defined here: the seed varies the relative timing of the two Ports).
     start_at: u64,
     started_port: bool,
+    t_first_viol: Option<u64>,
+    trace: bool,
+    settle_ps: u64,
 }
 
 impl Usb4LlHost {
@@ -132,6 +135,11 @@ impl Usb4LlHost {
             self.port.clx.entered,
             self.port.clx.exited
         );
+        if self.trace {
+            for (t, m) in self.port.log.clone() {
+                io.print(&format!("USB4LL TRACE t={t} {m}\n"));
+            }
+        }
         match fail {
             Some(r) => io.print(&format!("USB4LL E2E FAIL [{}]: {r}\n", self.inst)),
             None if !ids.is_empty() => io.print(&format!("USB4LL E2E FAIL [{}]: {} rule violation(s)\n", self.inst, self.chk.violations().len())),
@@ -221,6 +229,9 @@ impl Foreign for Usb4LlHost {
             peer: pi("PEER", 0) != 0,
             start_at,
             started_port: false,
+            t_first_viol: None,
+            trace: init.test_plusarg("U4L_TRACE"),
+            settle_ps: init.plusarg("U4L_SETTLE_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(150) * US,
         }
     }
 
@@ -276,6 +287,16 @@ impl Foreign for Usb4LlHost {
         let out = a;
         let tick = self.cur_tick;
         self.drive(io, &out, tick);
+        if self.t_first_viol.is_none() && !self.chk.violations().is_empty() {
+            self.t_first_viol = Some(t);
+        }
+        if let Some(tv) = self.t_first_viol {
+            // a fault run ends a settle window after its first violation (+U4L_SETTLE_US, default 150 us): its rule IDs are the verdict, never a timeout
+            if t > tv + self.settle_ps {
+                self.finish(io, t, None);
+                return;
+            }
+        }
         if settled {
             let ok_bytes = self.port.tl_rx.len() >= 64 && self.port.tl_rx.chunks(4).all(|c| c.len() < 4 || c == usb4_ll::line::IDLE_PACKET || n == 2);
             let r = if ok_bytes { None } else { Some("no Idle Packets received".to_string()) };

@@ -29,13 +29,15 @@ pub struct CheckCfg {
     pub retimers: u8,
     /// Measurement tolerance in ps added to every timed limit (0 = ps-exact; the line model quantises edge times to the `lclk` period, README section 1).
     pub tol: u64,
+    /// The Pattern field of a SET_TX_COMPLIANCE given to the Ports under test: the Raw units are then checked as that pattern (rule U4L-K1).
+    pub comp: Option<u8>,
     /// Maximum violations kept per rule.
     pub per_rule_cap: usize,
 }
 
 impl Default for CheckCfg {
     fn default() -> CheckCfg {
-        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, tol: 0, per_rule_cap: 8 }
+        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, tol: 0, comp: None, per_rule_cap: 8 }
     }
 }
 
@@ -130,6 +132,7 @@ struct DirState {
     reg12: Option<u32>,
     resume: [bool; 3],
     tx_ever: [bool; 3],
+    tx_first_t: [u64; 3],
     lanes_active_first: Option<u64>,
     gate_checked: bool,
 }
@@ -152,6 +155,7 @@ pub struct Checker {
     /// LFPS cycles this direction had sent when the partner's first LFPS cycle appeared.
     cyc_at: [u32; 2],
     cl: [ClDir; 2],
+    pc: [[Option<crate::comp::PatCheck>; 3]; 2],
 }
 
 fn new_l23(l: usize) -> Lane23 {
@@ -230,6 +234,7 @@ impl Checker {
             counts: Default::default(),
             cyc_at: [0; 2],
             cl: [ClDir::default(), ClDir::default()],
+            pc: Default::default(),
         }
     }
 
@@ -577,6 +582,10 @@ impl Checker {
                 if g4.ei_since.is_none() {
                     g4.ei_since = Some(t);
                 }
+                // an LFPS cycle is measured inside one burst: idle ends the burst
+                g4.lfps_rise_t = 0;
+                g4.lfps_fall_t = 0;
+                g4.lfps_level = false;
                 let _ = gn;
                 self.lane_idle(d, l, t);
             }
@@ -603,6 +612,7 @@ impl Checker {
                 }
                 self.lane4_set(d, l, t, w);
             }
+            Kind::Raw if self.cfg.comp.is_some() && w.d != crate::enc23::START_RS_FEC as u128 => self.comp_unit(d, l, t, w),
             Kind::Blk | Kind::Fec | Kind::Raw => {
                 if gn == Some(Gen::G4) {
                     self.flag(Rule::UnitKind, t, format!("dir {d} lane {l}: Gen 2 / 3 unit at Gen 4"));
@@ -612,6 +622,23 @@ impl Checker {
             }
         }
         self.l4[d][l].ei_since = None;
+    }
+
+    /// A pattern unit of a transmitter in TX Compliance mode (8.3.2.2.1): the stream must be the pattern of the Pattern field.
+    fn comp_unit(&mut self, d: usize, l: usize, t: u64, w: &Word) {
+        let Some(pat) = self.cfg.comp.and_then(crate::comp::Pat::from_code) else { return };
+        let chk = self.pc[d][l].get_or_insert_with(|| crate::comp::PatCheck::new(pat));
+        let ok = if pat.is_gen4() {
+            match gen4::unpack_set(w.d as u64) {
+                Some(s) => chk.push_set(&s),
+                None => false,
+            }
+        } else {
+            chk.push_unit23(w.d)
+        };
+        if !ok {
+            self.flag(Rule::CompPattern, t, format!("dir {d} lane {l}: the stream is not {pat:?}"));
+        }
     }
 
     fn check_gate(&mut self, d: usize, t: u64) {
@@ -670,6 +697,9 @@ impl Checker {
                 ln.active = true;
                 ln.first_active_t = t;
             }
+        }
+        if !self.d[d].tx_ever[l] {
+            self.d[d].tx_first_t[l] = t;
         }
         self.d[d].tx_ever[l] = true;
         if w.kind == Kind::Blk {
@@ -1191,7 +1221,9 @@ impl Checker {
                 for l in 0..2 {
                     let active = self.l23[d][l].active || self.d[d].tx_ever[l];
                     let res = self.d[d].resume[l];
-                    if active != res {
+                    // LT_Resume follows the first valid signal; a run that ends sooner than 500 us (defined here, five sideband Transactions) after it started is not judged
+                    let young = t.saturating_sub(self.d[d].tx_first_t[l]) < 500 * US;
+                    if active != res && !(active && young) {
                         self.flag(Rule::InitLtResume, t, format!("dir {d} lane {l}: transmits {active}, LT_Resume sent {res}"));
                     }
                 }
@@ -1249,6 +1281,8 @@ impl Checker {
                 // start of a run
                 match o {
                     Os::Cl1Req | Os::Cl2Req => {
+                        // a new request starts a new exchange: the response of the previous one no longer counts
+                        self.cl[1 - d].ack_first = 0;
                         let nack = self.cl[1 - d].nack_last;
                         if nack != 0 && t < nack + T_CLX_RETRY_MIN {
                             self.flag(Rule::ClRetry, t, format!("dir {d}: request {} ps after the CL_NACK", t - nack));

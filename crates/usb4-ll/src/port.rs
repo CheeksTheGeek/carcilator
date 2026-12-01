@@ -124,6 +124,8 @@ pub struct Cfg {
     pub clx_delay: Option<u64>,
     /// Time in a low power state after which this Port initiates the exit (None: only in answer to the partner).
     pub clx_exit_delay: Option<u64>,
+    /// SET_TX_COMPLIANCE: the Pattern field (Table 8-66); every transmitter sends that pattern instead of training (a Port in TX Compliance mode, 8.3.2.2.1).
+    pub comp: Option<u8>,
 }
 
 impl Default for Cfg {
@@ -152,6 +154,7 @@ impl Default for Cfg {
             fault: 0,
             clx_delay: None,
             clx_exit_delay: None,
+            comp: None,
         }
     }
 }
@@ -295,6 +298,7 @@ pub struct LaneAd {
     pub lfps_rx_at_detect: u32,
     pub lfps_ticks: u64,
     pub lfps_rx_seen: bool,
+    pub comp: Option<crate::comp::PatGen>,
     pub ts4_last: bool,
     pub deskew_cnt: u32,
 }
@@ -340,6 +344,7 @@ impl LaneAd {
             lfps_rx_at_detect: 0,
             lfps_ticks: 0,
             lfps_rx_seen: false,
+            comp: None,
             ts4_last: false,
             deskew_cnt: 0,
         }
@@ -763,6 +768,17 @@ impl Port {
             a.rx_on = true;
         }
         self.note(&format!("lanes start gn={g:?} lanes={n}"));
+        if let Some(code) = self.cfg.comp {
+            if let Some(pat) = crate::comp::Pat::from_code(code) {
+                for l in 0..n {
+                    self.lane[l].comp = Some(crate::comp::PatGen::new(pat, l));
+                    self.lane[l].tx_on = true;
+                    self.lane[l].rx_on = false;
+                }
+                self.g4_lfps = 3;
+                self.note(&format!("TX compliance pattern {pat:?}"));
+            }
+        }
         if g == Gen::G4 {
             self.gen4_phase5 = true;
             // Start TxFFE in the partner's Tx Status byte of each enabled lane (4.1.2.4 step 4a), LFPS on Lane 0 follows
@@ -1181,7 +1197,17 @@ a.lat = [0; 8];
         }
     }
 
+    fn comp_word(&mut self, l: usize) -> Option<Word> {
+        let g4 = self.gn == Gen::G4;
+        let pg = self.lane[l].comp.as_mut()?;
+        let d = if g4 { crate::gen4::pack_set(&pg.set4()) as u128 } else { pg.unit23() };
+        Some(Word { kind: Kind::Raw, s: 0, d, first: false, unk: false })
+    }
+
     fn step_lane23(&mut self, l: usize, w: Word) -> Word {
+        if let Some(cw) = self.comp_word(l) {
+            return cw;
+        }
         if self.lane[l].rx_on && matches!(w.kind, Kind::Blk | Kind::Fec | Kind::Raw) {
             let items = self.lane[l].rx23.push(&w);
             for it in items {
@@ -1473,6 +1499,9 @@ impl Port {
     }
 
     fn step_lane4(&mut self, l: usize, w: Word) -> Word {
+        if let Some(cw) = self.comp_word(l) {
+            return cw;
+        }
         let n = self.n_lanes();
         // Lane 0 LFPS handshake of Phase 4 (4.1.2.4 step 4)
         if self.lane[l].st == AdapterState::Training && self.g4_lfps < 3 {

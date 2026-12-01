@@ -18,6 +18,7 @@
 )]
 
 pub mod checker;
+pub mod comp;
 pub mod enc23;
 pub mod gen4;
 pub mod lane;

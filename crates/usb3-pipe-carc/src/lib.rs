@@ -293,6 +293,9 @@ struct CompTester {
     next_ping: u64,
     ping_until: u64,
     done: bool,
+    /// Patterns the port under test runs (17 for a Gen 2 capable one, 9 otherwise) and where the Ping.LFPS go: 0 lane 0, 1 alternating lane 0 / lane 1, 2 lane 1 (`+USB3_PINGLANE`, two-lane PHY).
+    npat: u32,
+    ping_lane: u8,
 }
 
 impl Foreign for Usb3PipeHost {
@@ -608,7 +611,7 @@ impl Foreign for Usb3PipeHost {
                     c.iso_mps = ISO_MPS as u16;
                     c.poll_timeout = poll_to * TICK_PS / ticks_ps;
                     c.compliance = compliance;
-                    c.comp_max = if neg { 16 } else { 8 };
+                    c.comp_max = if neg && hcap2 { 16 } else { 8 };
                     // +USB3_BERTERR=n: line errors the harness declares (U3-B4 allows this many differing BDAT symbols in the slave's retransmission)
                     c.bert_channel_errors = berr;
                     if let Some(u) = ux_exit_us {
@@ -662,7 +665,7 @@ impl Foreign for Usb3PipeHost {
             bh_lane: init.plusarg("USB3_BHERR=").and_then(|v| v.split(',').nth(1).and_then(|x| x.parse().ok())).unwrap_or(0),
             rig,
             printed_h: 0,
-            comp: init.test_plusarg("USB3_COMPLIANCE").then(|| CompTester { dwell: init.plusarg("USB3_DWELL=").and_then(|v| v.parse().ok()).unwrap_or(8000), started: None, pings: 0, next_ping: 0, ping_until: 0, done: false }),
+            comp: init.test_plusarg("USB3_COMPLIANCE").then(|| CompTester { dwell: init.plusarg("USB3_DWELL=").and_then(|v| v.parse().ok()).unwrap_or(8000), started: None, pings: 0, next_ping: 0, ping_until: 0, done: false, npat: if neg && hcap2 { 17 } else { 9 }, ping_lane: init.plusarg("USB3_PINGLANE=").and_then(|v| v.parse().ok()).unwrap_or(0) }),
         }
     }
 
@@ -783,7 +786,7 @@ impl Usb3PipeHost {
         if c.started.is_some() && !c.done {
             // a Gen 2 capable port (NEG) runs CP0..CP16 (17 patterns, Table 6-14, 7.5.5.1), a Gen 1 port CP0..CP8; CP9 is dwelt on for more than its 65,536 symbol period so that the SYNC
             // ordered set repeats under the checker's eyes
-            let npat = if self.neg { 17 } else { 9 };
+            let npat = c.npat;
             if cyc >= c.next_ping && c.pings < npat {
                 c.pings += 1;
                 c.ping_until = cyc + 60;
@@ -792,7 +795,9 @@ impl Usb3PipeHost {
                 c.done = true;
             }
             if cyc < c.ping_until {
-                item = LineItem::Lfps;
+                // a Ping.LFPS on lane 1 (6.13.9: "upon receiving a Ping.LFPS on either lane") when the PHY has two lanes: odd numbered ones (mode 1) or all (mode 2)
+                let on1 = self.phy2.is_some() && (c.ping_lane == 2 || (c.ping_lane == 1 && c.pings % 2 == 0));
+                item = if on1 { LineItem::Lfps1 } else { LineItem::Lfps };
             }
         }
         self.lchk.feed_ps(0, t, item);

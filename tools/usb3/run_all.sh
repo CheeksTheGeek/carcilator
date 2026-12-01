@@ -34,6 +34,8 @@ CONFIGS=(
   "ssfb|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1 -G HNEG=0"
   "comp|-G TSEQ_SETS=64 -G QUIET=40000 -G POLL_TO=100000"
   "g2comp|-G TSEQ_SETS=64 -G QUIET=40000 -G POLL_TO=100000 -G NEG=1"
+  "x2comp|-G TSEQ_SETS=64 -G QUIET=40000 -G POLL_TO=100000 -G NEG=1 -G HCAP2=0 -G HX2=1 -G CAP2=0 -G X2=1 -G LANES=2"
+  "x22comp|-G TSEQ_SETS=64 -G QUIET=40000 -G POLL_TO=100000 -G NEG=1 -G HCAP2=1 -G HX2=1 -G CAP2=1 -G X2=1 -G LANES=2"
   "acto|-G TSEQ_SETS=64 -G QUIET=40000 -G ACT_TO=120000"
   "g2acto|-G TSEQ_SETS=64 -G QUIET=40000 -G ACT_TO=120000 -G NEG=1"
   "g2dpm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G PM=1 -G DEV_PM_IDLE=20000 -G ECHO_DELAY=40000 -G DEV_WAKE=1 -G U3_WAKE=30000 -G NEG=1"
@@ -175,6 +177,20 @@ RUNS=(
   "g2comp|FAIL:U3-Q2|+USB3_COMPLIANCE +FAULT=72"
   "g2comp|FAIL:U3-Q1|+USB3_COMPLIANCE +FAULT=73"
   "g2comp|FAIL:U3-Q1|+USB3_COMPLIANCE +USB3_PHYFAULT=5"
+  "x2comp|PASS|+USB3_COMPLIANCE|comp_pats>=9"
+  "x2comp|PASS|+USB3_COMPLIANCE +USB3_PINGLANE=1|comp_pats>=9"
+  "x2comp|PASS|+USB3_COMPLIANCE +USB3_PINGLANE=2|comp_pats>=9"
+  "x2comp|FAIL:U3-Q2|+USB3_COMPLIANCE +USB3_PINGLANE=2 +FAULT=87"
+  "x2comp|FAIL:U3-Q1|+USB3_COMPLIANCE +FAULT=88"
+  "x2comp|FAIL:U3-Q1|+USB3_COMPLIANCE +FAULT=43"
+  "x2comp|FAIL:U3-Q2|+USB3_COMPLIANCE +FAULT=44"
+  "x22comp|PASS|+USB3_COMPLIANCE|comp_pats>=17"
+  "x22comp|PASS|+USB3_COMPLIANCE +USB3_PINGLANE=1|comp_pats>=17"
+  "x22comp|FAIL:U3-Q2|+USB3_COMPLIANCE +USB3_PINGLANE=2 +FAULT=87"
+  "x22comp|FAIL:U3-Q1|+USB3_COMPLIANCE +FAULT=88"
+  "x22comp|FAIL:U3-Q1|+USB3_COMPLIANCE +FAULT=89"
+  "x22comp|FAIL:U3-Q1|+USB3_COMPLIANCE +FAULT=71"
+  "x22comp|FAIL:U3-Q2|+USB3_COMPLIANCE +FAULT=72"
   "acto|PASS|+FAULT=47 +USB3_SIZES=64|$NEED,train_dev>=2"
   "acto|FAIL:U3-T6|+FAULT=48 +USB3_SIZES=64"
   "g2acto|PASS|+FAULT=47 +USB3_SIZES=64|$NEED2,train_dev>=2"
@@ -339,7 +355,7 @@ RUNS=(
 )
 
 # "ext" selects the dual-lane / fallback / loopback / polarity / scrambling configurations that used to be run_ext.sh (EXT_CONFIGS)
-EXT_CONFIGS="g2loopskp x2loopm x2loop loopm loopskp ptm g2ptm x22 x22fb x22nb loop g2loop x22loop loopl x2pol x2iso x2dpm x2rst x22iso x22dpm x22rst"
+EXT_CONFIGS="x2comp x22comp g2loopskp x2loopm x2loop loopm loopskp ptm g2ptm x22 x22fb x22nb loop g2loop x22loop loopl x2pol x2iso x2dpm x2rst x22iso x22dpm x22rst"
 want=()
 for w in "$@"; do if [ "$w" = ext ]; then for x in $EXT_CONFIGS; do want+=("$x"); done; else want+=("$w"); fi; done
 selected() {

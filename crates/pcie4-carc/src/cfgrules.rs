@@ -132,7 +132,7 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
     let mut at = ptr;
     let (mut has_pcie, mut ok_list) = (false, true);
     while at != 0 {
-        if at < 0x40 || at > 0xfc || at & 3 != 0 || seen.contains(&at) {
+        if !(0x40..=0xfc).contains(&at) || at & 3 != 0 || seen.contains(&at) {
             ok_list = false;
             break;
         }
@@ -209,7 +209,7 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
         let (tb, pb) = (i.v(msix_cap + 4), i.v(msix_cap + 8));
         let bars = if vf { c.multi.as_ref().map(|m| m.vf_bars) } else { Some(c.bars) };
         let impl_bar = |bir: u32| bars.is_some_and(|b| b.get(bir as usize).is_some_and(|x| x.size != 0));
-        let ok = m & 0xff == 0x11 && m >> 16 & 0x7ff < 2048 && i.rw(msix_cap) >> 16 == 0xc000 && (i.ro(msix_cap + 4), i.ro(msix_cap + 8)) == (!0, !0) && impl_bar(tb & 7) && impl_bar(pb & 7) && tb & 7 <= 5 && pb & 7 <= 5;
+        let ok = m & 0xff == 0x11 && i.rw(msix_cap) >> 16 == 0xc000 && (i.ro(msix_cap + 4), i.ro(msix_cap + 8)) == (!0, !0) && impl_bar(tb & 7) && impl_bar(pb & 7) && tb & 7 <= 5 && pb & 7 <= 5;
         o.bad("CS-MSIX-01", ok, || format!("MSI-X {m:#x} table {tb:#x} PBA {pb:#x} writable {:#x}", i.rw(msix_cap)));
     }
     // --- extended capabilities
@@ -223,7 +223,7 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
     let mut first = true;
     while at != 0 {
         let h = i.v(at);
-        if (at < 0x100 || at > 0xffc || at & 3 != 0 || caps.iter().any(|c| c.0 == at) || (h == 0 && !first) || i.ro(at) != !0 || h >> 16 & 0xf != 1) && !(first && h == 0) {
+        if (!(0x100..=0xffc).contains(&at) || at & 3 != 0 || caps.iter().any(|c| c.0 == at) || (h == 0 && !first) || i.ro(at) != !0 || h >> 16 & 0xf != 1) && !(first && h == 0) {
             ok = false;
             break;
         }
@@ -382,7 +382,7 @@ mod tests {
             ("CS-HDR-03", check(&mutate(&base, 0x04, |v, _| (v, 0)), FnKind::Pf(0), &c)),
             ("CS-HDR-03", check(&mutate(&vf, 0x04, |v, _| (v, !0x0404)), FnKind::Vf, &m)),
             ("CS-HDR-04", check(&mutate(&base, 0x04, |v, r| (v & !(1 << 20), r)), FnKind::Pf(0), &c)),
-            ("CS-HDR-04", check(&mutate(&base, 0x04, |v, _| (v, 0xffff_0000 & !STATUS_INTX | 0x0547 ^ 0x0547)), FnKind::Pf(0), &c)),
+            ("CS-HDR-04", check(&mutate(&base, 0x04, |v, _| (v, 0xffff_0000 & !STATUS_INTX)), FnKind::Pf(0), &c)),
             ("CS-HDR-05", check(&mutate(&base, 0x10, |v, r| (v | 2, r)), FnKind::Pf(0), &c)),
             ("CS-HDR-05", check(&mutate(&base, 0x10, |v, _| (v, 0x0000_fff0)), FnKind::Pf(0), &c)),
             ("CS-HDR-06", check(&mutate(&base, 0x3c, |v, r| (v | 5 << 8, r)), FnKind::Pf(0), &c)),

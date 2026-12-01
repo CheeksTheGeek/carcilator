@@ -7,7 +7,6 @@
 
 use crate::host::{Host, MSIX_ADDR, MSIX_DATA};
 use crate::oss_programs::{r32, w32};
-use crate::programs::pattern;
 
 #[derive(Clone, Copy, Debug)]
 struct Rb {

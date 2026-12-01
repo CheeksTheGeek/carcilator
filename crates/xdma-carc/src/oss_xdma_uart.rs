@@ -44,7 +44,7 @@ pub async fn xdma_uart(h: &mut Host) -> Result<(), String> {
     let d = Dma::find(h).await?;
     let user = d.user.ok_or("no AXI4-Lite BAR")?;
     let st = r32(h, user + STAT).await?;
-    h.check(st & 0xff == u32::from(TXEMPTY), &format!("STAT after reset {st:#x}: TX FIFO empty, RX FIFO empty, interrupt disabled"));
+    h.check(st & 0xff == TXEMPTY, &format!("STAT after reset {st:#x}: TX FIFO empty, RX FIFO empty, interrupt disabled"));
     w32(h, user + CTRL, 3).await?; // reset both FIFOs
     // polled loopback: the bytes leave the TX pin, come back on the RX pin of the same wire
     let msg = b"xdma!\n";
@@ -65,13 +65,13 @@ pub async fn xdma_uart(h: &mut Host) -> Result<(), String> {
 
     // interrupt driven: the user interrupt 0 of the XDMA is the UART's `interrupt`
     d.wr(h, IRQ + 0x08, 1).await?; // user_int_enable w1s
-    w32(h, user + CTRL, u32::from(IE)).await?;
+    w32(h, user + CTRL, IE).await?;
     w32(h, user + TX, 0xa5).await?;
     h.wait_msi(0, 4_000_000).await?;
     let req = d.rd(h, IRQ + 0x40).await?;
     h.check(req & 1 == 1, &format!("user_int_request {req:#x} while the UART interrupt is high"));
     let s = wait_stat(h, user, RXVALID, 100).await?;
-    h.check(s & u32::from(IE) != 0, &format!("STAT {s:#x} shows the interrupt enabled"));
+    h.check(s & IE != 0, &format!("STAT {s:#x} shows the interrupt enabled"));
     let b = r32(h, user + RX).await?;
     h.check(b == 0xa5, &format!("interrupt driven byte {b:#x}"));
     // the ISR: mask the XDMA user interrupt, clear the UART's own source (interrupt off, TX-empty condition cleared)

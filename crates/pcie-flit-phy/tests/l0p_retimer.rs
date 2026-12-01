@@ -144,7 +144,7 @@ fn the_data_path_fits_tables_4_66_and_4_67_at_every_width_and_the_l0p_timer_hold
         assert_eq!(latency_limit(4, Some(mps)), Some(256 + add), "{mps}");
     }
     assert_eq!((forward_latency_worst(2, 1), forward_latency_worst(3, 16), forward_latency_worst(4, 4)), (63, 63, 63), "128b/130b: cut through, the width does not matter");
-    assert_eq!((forward_latency_worst(5, 1), forward_latency_worst(5, 2), forward_latency_worst(5, 8)), (510, 254, 62), "1b/1b: 2 x flit - 2");
+    assert_eq!((forward_latency_worst(5, 1), forward_latency_worst(5, 2), forward_latency_worst(5, 8), forward_latency_worst(5, 16)), (135, 135, 135, 135), "1b/1b: cut through too, a Control SKP Ordered Set is 40 Symbols");
     let (mut sized, mut refused) = (0, vec![]);
     for rate in 2u8..=5 {
         for lanes in [1usize, 2, 4, 8, 16] {
@@ -163,10 +163,9 @@ fn the_data_path_fits_tables_4_66_and_4_67_at_every_width_and_the_l0p_timer_hold
             }
         }
     }
-    // every width at 8.0 .. 32.0 GT/s fits (cut through: the width does not matter); at 64.0 GT/s, where a flit is stored whole, what does not fit is x1 with SRIS, 510 against 258 .. 310
-    assert!(refused.iter().all(|&(r, l, m)| r == 5 && m.is_some() && l <= 2), "{refused:?}");
-    assert!(refused.contains(&(5, 1, Some(128))) && refused.contains(&(5, 1, Some(4096))));
-    assert_eq!(sized + refused.len(), 4 * 5 * 7);
+    // every width at every rate of Flit Mode fits, with and without SRIS (cut through: the width does not matter; 64.0 GT/s x1 with SRIS: 135 against 258 .. 310)
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(sized, 4 * 5 * 7);
     // the narrowest, slowest-to-fill case at 32.0 GT/s: x1, where one flit alone is 256 Symbol Times (Table 4-66: "less than 256"), and the tightest limit, 8.0 GT/s: "less than 64"
     assert_eq!(flit_symbols(1), 256);
     assert!(sizing_for(4, 1, None).is_ok() && sizing_for(2, 1, None).is_ok() && sizing_for(5, 1, None).is_ok());

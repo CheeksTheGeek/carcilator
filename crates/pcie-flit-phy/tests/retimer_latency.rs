@@ -139,9 +139,10 @@ fn run(target: u8, lanes: usize, tlps: u16, steps: u64, align: bool) -> Run {
     r
 }
 
-/// Every rate of Flit Mode and every width: the latency of every Block that went through, in both directions, is at least the Block's own 16 Symbol Times, at most what
-/// `forward_latency_worst` derives (framing lined up 2 .. 3 Blocks behind, a SKP Ordered Set one Block more), and below the limit of Table 4-66 (`check_latency`); no Block was asked for
-/// before it arrived, no flit was replaced by a NOP flit, the Data Link Layers got every TLP in order and the lane checkers stayed silent.
+/// Every rate of Flit Mode (64.0 GT/s, 1b/1b, included) and every width: the latency of every Block that went through, in both directions, is at least the Block's own 16 Symbol Times,
+/// at most what `forward_latency_worst` derives (framing lined up behind the flit it comes from, a SKP Ordered Set more), below the limit of Table 4-66 and below every limit of Table 4-67
+/// (SRIS, 258 .. 310 at 64.0 GT/s: `check_latency`); no Block was asked for before it arrived, no flit was replaced by a NOP flit (x16 once or twice), the Data Link Layers got every TLP in
+/// order and the lane checkers stayed silent.
 #[test]
 fn the_flit_retimer_is_inside_tables_4_66_and_4_67_at_every_width_and_rate() {
     let mut measured = 0;
@@ -150,37 +151,40 @@ fn the_flit_retimer_is_inside_tables_4_66_and_4_67_at_every_width_and_rate() {
             let r = run(target, lanes, 24, 1_200_000, true);
             let tag = format!("rate {target} x{lanes}");
             let limit = latency_limit(target, None).unwrap();
-            if target < 5 {
-                for s in 0..2 {
-                    assert!(r.lags[s].len() > 100, "{tag}: side {s}: {} Blocks", r.lags[s].len());
-                    let (lo, hi) = (*r.lags[s].iter().min().unwrap(), *r.lags[s].iter().max().unwrap());
-                    assert!(lo >= 16, "{tag}: side {s}: a Block went out {lo} Symbol Times after it came in");
-                    assert!(hi <= forward_latency_worst(target, lanes), "{tag}: side {s}: {hi} against {}", forward_latency_worst(target, lanes));
-                    assert!(check_latency(&[Some(hi)], target, None).is_empty(), "{tag}: side {s}: {hi} against {limit}");
-                    for (mps, _) in LATENCY_LIMIT_SRIS {
-                        assert!(check_latency(&[Some(hi)], target, Some(mps)).is_empty(), "{tag}: side {s}: {hi} with SRIS {mps}");
-                        assert!(sizing_for(target, lanes, Some(mps)).is_ok(), "{tag}: SRIS {mps}");
-                    }
-                    measured += 1;
+            for s in 0..2 {
+                assert!(r.lags[s].len() > 100, "{tag}: side {s}: {} Blocks", r.lags[s].len());
+                let (lo, hi) = (*r.lags[s].iter().min().unwrap(), *r.lags[s].iter().max().unwrap());
+                assert!(lo >= 16, "{tag}: side {s}: a Block went out {lo} Symbol Times after it came in");
+                assert!(hi <= forward_latency_worst(target, lanes), "{tag}: side {s}: {hi} against {}", forward_latency_worst(target, lanes));
+                assert!(check_latency(&[Some(hi)], target, None).is_empty(), "{tag}: side {s}: {hi} against {limit}");
+                for (mps, _) in LATENCY_LIMIT_SRIS {
+                    assert!(check_latency(&[Some(hi)], target, Some(mps)).is_empty(), "{tag}: side {s}: {hi} with SRIS {mps}");
+                    assert!(sizing_for(target, lanes, Some(mps)).is_ok(), "{tag}: SRIS {mps}");
                 }
-                assert_eq!(r.underruns, [0, 0], "{tag}");
-                // a flit that is one Block (x16) meets the first SKP Ordered Set of a run in the clock its own first Block is asked for: a NOP flit takes its place, once or twice
-                assert!(r.starved.iter().all(|&n| n <= if lanes == 16 { 2 } else { 0 }), "{tag}: {:?} flits replaced by NOP flits", r.starved);
-                assert!(r.dropped.iter().all(|&d| d <= 2), "{tag}: {:?} idle flits dropped (the ones in front of the first flit that is forwarded)", r.dropped);
-                assert_eq!(r.misaligned, [0, 0], "{tag}");
-                assert_eq!(r.off_pins, 0, "{tag}: Blocks that were not where the model said on the pins");
-                assert!(r.held[0] + r.held[1] > 0 || lanes == 16, "{tag}: the framing of the transmit side was lined up with the receive side ({:?} slots held)", r.held);
-            } else {
-                // 1b/1b: a flit is stored whole, `forward_latency_worst` (2 x flit - 2) is the bound, and what it is against is checked here from the spec's limit
-                assert!(r.forwarded[0] > 100 && r.forwarded[1] > 100, "{tag}: {:?} flits forwarded", r.forwarded);
-                let w = forward_latency_worst(target, lanes);
-                assert!(check_latency(&[Some(w)], target, None).is_empty(), "{tag}: {w} against {limit}");
-                measured += 2;
+                measured += 1;
             }
+            assert_eq!(r.underruns, [0, 0], "{tag}");
+            // a flit that is one Block (x16) meets the first SKP Ordered Set of a run in the clock its own first Block is asked for: a NOP flit takes its place, once or twice
+            assert!(r.starved.iter().all(|&n| n <= if lanes == 16 { 2 } else { 0 }), "{tag}: {:?} flits replaced by NOP flits", r.starved);
+            assert!(r.dropped.iter().all(|&d| d <= 2), "{tag}: {:?} idle flits dropped (the ones in front of the first flit that is forwarded)", r.dropped);
+            assert_eq!(r.misaligned, [0, 0], "{tag}");
+            assert_eq!(r.off_pins, 0, "{tag}: Blocks that were not where the model said on the pins");
+            assert!(r.held[0] + r.held[1] > 0 || lanes == 16, "{tag}: the framing of the transmit side was lined up with the receive side ({:?} slots held)", r.held);
             assert_eq!(r.delivered, (r.sent, r.sent), "{tag}: TLPs delivered {:?}", r.evs);
         }
     }
     assert_eq!(measured, 4 * 5 * 2);
+}
+
+/// What the whole-flit store of the first version cost at 64.0 GT/s (`2 x flit - 2`: 510 Symbol Times at x1, 254 at x2) is inside Table 4-66's 512 and over Table 4-67's 258 .. 310 at x1: the
+/// limit that made cut-through necessary at 1b/1b, and the check says so; the cut-through data path (`forward_latency_worst`) is inside every limit of both tables at every width.
+#[test]
+fn a_whole_flit_store_at_64_gts_x1_would_be_over_the_sris_limit() {
+    assert!(check_latency(&[Some(510)], 5, None).is_empty());
+    for (mps, _) in LATENCY_LIMIT_SRIS {
+        assert_eq!(check_latency(&[Some(510)], 5, Some(mps)).iter().map(|x| x.0).collect::<Vec<_>>(), vec!["PHY-RTF-16"], "SRIS {mps}");
+        assert!(check_latency(&[Some(forward_latency_worst(5, 1))], 5, Some(mps)).is_empty(), "SRIS {mps}");
+    }
 }
 
 /// The check finds a Retimer that does not line its framing up: with the alignment off (a flit of the Data Stream starts wherever the SDS put it) a flit of x1 at 8.0 GT/s waits for its

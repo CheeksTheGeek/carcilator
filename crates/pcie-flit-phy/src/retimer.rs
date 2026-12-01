@@ -7,13 +7,13 @@
 //! Ack'ed the Retimer resizes both of its segments (defined here: each Pseudo Port carries the change out at the next SKP OS of its own segment, like any Port; the Pseudo Port
 //! on the segment that faces the requester waits for the electrical idle exit of the lanes to be activated, the other starts at once, 4.2.6.7 p.447).
 //!
-//! At 8.0 / 16.0 / 32.0 GT/s (128b/130b) the data path is cut-through. "Flits are forwarded with no modifications to any of the Symbols unless otherwise specified" (4.3.6.8
-//! p.579): a flit goes through as the 256 bytes of the wire (its CRC and FEC included), a Block of 16 Symbols on each Lane at a time ([`FlitPort::rx_chunk`], [`FlitPort::tx_chunk`]), and
-//! what the Retimer re-encodes is what a Transmitter always makes of Symbols, its own scrambling, sync headers, SKP Ordered Sets and electrical idle. The Pseudo Port transmits the first Block
-//! of a flit when the first Block of it has arrived at the other Pseudo Port, so a Symbol leaves 32 .. 48 Symbol Times after it came in, whatever the width of the Link: the flit of 256
-//! Symbol Times at x1 is not waited for ([`forward_latency_worst`]: 63, below Table 4-66 / 4-67 at every width). A store of whole flits (the first version of this module) could not do
-//! that at narrow widths (x1 at 32.0 GT/s: one flit alone is 256 Symbol Times, "less than 256"). At 64.0 GT/s (1b/1b) a flit is still stored whole: `2 x flit - 2` Symbol Times, which is inside
-//! Table 4-66 at every width and Table 4-67 at x2 and wider, not at x1 with SRIS (the cut-through variant of the node for 1b/1b is off, see [`FlitPort::set_cut`]).
+//! At every rate of Flit Mode the data path is cut-through: 8.0 / 16.0 / 32.0 GT/s (128b/130b) and 64.0 GT/s (1b/1b). "Flits are forwarded with no modifications to any of the Symbols unless otherwise specified" (4.3.6.8
+//! p.579): a flit goes through as the 256 bytes of the wire (its CRC and FEC included), 16 Symbols on each Lane at a time ([`FlitPort::rx_chunk`], [`FlitPort::tx_chunk`]), and
+//! what the Retimer re-encodes is what a Transmitter always makes of Symbols, its own scrambling, sync headers (128b/130b), SKP Ordered Sets and electrical idle. The Pseudo Port transmits the first Block
+//! of a flit when the first Blocks of it have arrived at the other Pseudo Port, so a Symbol leaves 32 .. 63 Symbol Times (128b/130b) or 80 .. 135 (1b/1b, where a Control SKP Ordered Set is 40 Symbols
+//! and the flit starts 4 Blocks behind) after it came in, whatever the width of the Link: the flit of 256 Symbol Times at x1 is not waited for ([`forward_latency_worst`], below Table 4-66 / 4-67 at every
+//! width). A store of whole flits (the first version of this module) could not do that at narrow widths (x1 at 32.0 GT/s: one flit alone is 256 Symbol Times, "less than 256"; at 64.0 GT/s `2 x flit - 2` = 510
+//! Symbol Times, inside Table 4-66's 512 but not inside Table 4-67's 258 .. 310 with SRIS).
 //!
 //! The flit framing of what a Pseudo Port transmits is its own (a Retimer's Pseudo Port is a Port: the SDS starts its Data Stream, 4.2.3.1.5 / 4.3.6.2) and a cut-through
 //! flit has to start where the flit it comes from does, a Block after it, so the Pseudo Port holds Recovery.RcvrCfg for as many slots of TS2 as it takes for its framing to line up
@@ -102,7 +102,7 @@ pub struct RetimerCore {
     skp_pending: [bool; 2],
     nonidle: [bool; 2],
     fl_on: [bool; 2],
-    /// 128b/130b: the Link of this Pseudo Port is forwarded a Block at a time (set when it reaches L0); at 1b/1b a flit is stored whole.
+    /// The Link of this Pseudo Port is forwarded a Block at a time, 128b/130b and 1b/1b (set when it reaches L0); a flit that was part way in at that moment, and the flits of a non-cut run, are stored whole (`tx` / `rx`).
     cut_mode: [bool; 2],
     fwd_blocks: [usize; 2],
     skp_debt: [u32; 2],
@@ -134,6 +134,9 @@ pub const FORWARD_BLOCKS: usize = 1;
 /// The same at 1b/1b (64.0 GT/s): the SKP Ordered Set is 40 Symbols there, 3 Blocks, and a Block more keeps a flit from finding the SKP Ordered Set it is behind not yet in.
 pub const FORWARD_BLOCKS_1B: usize = 4;
 
+/// Symbols of the Control SKP Ordered Set of 1b/1b (Table 4-54): what a SKP Ordered Set of the transmitter's own moves its flit framing by.
+pub const SKP_SYMBOLS_1B: usize = 40;
+
 /// The worst latency in Symbol Times of a Symbol in the data path at `rate` (index, 2 = 8.0 .. 5 = 64.0 GT/s, the rates of Flit Mode) on `lanes` Lanes.
 ///
 /// 128b/130b (8.0 .. 32.0 GT/s): cut through, derived from how the data path works. The transmit framing is held (`FlitPort::hold_sds`) until a flit starts `FORWARD_BLOCKS` Blocks plus up
@@ -142,11 +145,11 @@ pub const FORWARD_BLOCKS_1B: usize = 4;
 /// next one that is received is taken in its place. So the first Symbol of a Block leaves at most `(FORWARD_BLOCKS + 1) x 16 + 16 + 15` Symbol Times after the first Symbol of the Block it
 /// came in with, whatever the width: 63.
 ///
-/// 1b/1b (64.0 GT/s): a flit is stored whole (the cut-through data path above is 128b/130b only), so a Symbol is waited for until its flit is whole (`flit - 1` Symbol Times after its first
-/// Symbol was clocked in) and then for the transmit flit boundary (at most `flit - 1` more): `2 x flit - 2` with `flit = 256 / lanes`.
-pub fn forward_latency_worst(rate: u8, lanes: usize) -> usize {
+/// 1b/1b (64.0 GT/s): cut through the same way, `FORWARD_BLOCKS_1B` Blocks plus up to a Block of alignment behind the flit it comes from, and a SKP Ordered Set of the transmitter's own is
+/// 40 Symbols there (`SKP_SYMBOLS_1B`, Table 4-54) where one of 128b/130b is 16, so `(FORWARD_BLOCKS_1B + 1) x 16 + 40 + 15` = 135 Symbol Times whatever the width.
+pub fn forward_latency_worst(rate: u8, _lanes: usize) -> usize {
     if rate >= 5 {
-        2 * flit_symbols(lanes) - 2
+        (FORWARD_BLOCKS_1B + 1) * BLOCK + SKP_SYMBOLS_1B + BLOCK - 1
     } else {
         (FORWARD_BLOCKS + 1) * BLOCK + 16 + BLOCK - 1
     }
@@ -269,7 +272,7 @@ impl FlitPort for PseudoPort {
         let s = self.side.ix();
         let mut f = [0u8; 242];
         if !c.cut_mode[s] && c.ready[s] && c.fifo[s].len() >= 256 {
-            // 1b/1b: the flit that is whole in the store goes out as it is
+            // not cut through (a Link that is not in L0 yet): the flit that is whole in the store goes out as it is
             let v: Vec<u8> = c.fifo[s].drain(..256).collect();
             f.copy_from_slice(&v[..242]);
             c.tx_total[s] += 256;
@@ -317,7 +320,7 @@ impl FlitPort for PseudoPort {
                 // a flit that was part way in when the Link reached L0: its Blocks were not handed over, it is not forwarded
                 return;
             }
-            // 1b/1b: a flit is taken whole; an IDLE flit is not forwarded (each segment has its own IDLE flits) and a flit goes to the other Pseudo Port if it can send it
+            // a flit that came whole (not cut through): an IDLE flit is not forwarded (each segment has its own IDLE flits) and a flit goes to the other Pseudo Port if it can send it
             c.fl_on[s] = c.ready[1 - s] && body.iter().any(|&b| b != 0);
             if c.fl_on[s] {
                 let mut wire = [0u8; 256];

@@ -293,13 +293,13 @@ pub trait FlitPort {
     }
     /// The Link went through Recovery: it is at its configured width again (4.2.6.7 p.446).
     fn recovery(&mut self) {}
-    /// Cut-through at 128b/130b (a Retimer's Pseudo Port, 4.3.8): the port takes the flit as its Blocks arrive ([`FlitPort::rx_chunk`], 16 Symbols per Lane) and sends the Blocks of the
+    /// Cut-through at 128b/130b and 1b/1b (a Retimer's Pseudo Port, 4.3.8): the port takes the flit as its Blocks arrive ([`FlitPort::rx_chunk`], 16 Symbols per Lane) and sends the Blocks of the
     /// flit it transmits ([`FlitPort::tx_begin`], [`FlitPort::tx_chunk`]) from what has arrived, so a flit leaves 2 Blocks behind the one it comes from instead of after the whole
     /// flit. A port that answers `false` gets the flit as a whole through `tx` / `rx`, as before.
     fn cut_through(&self) -> bool {
         false
     }
-    /// The Link reached L0 using 128b/130b (`true`) or another coding: whether [`FlitPort::cut_through`] applies.
+    /// The Link reached L0 using 128b/130b or 1b/1b (`true`) or 8b/10b: whether [`FlitPort::cut_through`] applies.
     fn set_cut(&mut self, _on: bool) {}
     /// A Block of the flit being received arrived on `lanes` Lanes: the next 16 x `lanes` bytes of the flit as it is on the wire (256 bytes with its CRC and FEC, striped over the Lanes
     /// as Tables 4-10 .. 4-14: byte k is Symbol k / `lanes` of Lane k mod `lanes`), the Block's last Symbol arrived at node clock `clock`.
@@ -413,6 +413,8 @@ pub struct TrainNode {
     cut: Option<(usize, usize)>,
     /// 1b/1b receive side of a cut-through flit in progress: the descrambled Symbols of each Lane so far.
     flrx: Option<Vec<Vec<u8>>>,
+    /// 1b/1b: whether the flit being received is handed to a cut-through port Block by Block, decided at its first unit (a flit that is part way in when the Link reaches L0 is not).
+    fl_cut: Option<bool>,
     /// A cut-through flit that starts when the SKP Ordered Set sent in front of it is out.
     cut_wait: Option<Vec<TxOs>>,
     /// 128b/130b: Blocks go to a cut-through port from the first Block of a flit on (what was in progress when the Port reached L0 is not handed over).
@@ -561,6 +563,7 @@ impl TrainNode {
             tap_ready: None,
             cut: None,
             flrx: None,
+            fl_cut: None,
             cut_wait: None,
             cut_rx: false,
             cut_join: vec![],
@@ -611,6 +614,7 @@ impl TrainNode {
         self.brx = vec![BlkRx::default(); self.w];
         self.flbuf = vec![vec![]; self.w];
         self.flrx = None;
+        self.fl_cut = None;
         self.cut_rx = false;
         self.l1rx = (0..self.w).map(Lane1::new).collect();
         self.q1 = vec![VecDeque::new(); self.w];
@@ -1443,6 +1447,15 @@ impl TrainNode {
         }
         // what each lane received in the last slot
         // one OS per lane and slot; a SKP OS the partner inserted takes no slot of its own (4.2.8.4: it is not part of the TS count)
+        // Recovery.Idle of a Flit Mode Port takes one event per slot, and a slot of IDLE flits is long (256 Symbol Times at x1) where the partner's TS2 come every 16: of a run of
+        // training sets only the last one counts (any training set clears the count of IDLE flits), what stood in front of it is no longer on the Link
+        if self.core.state() == St::RecIdle && self.core.flit() && coding(self.rate) == Coding::B1b1b {
+            for q in self.pending.iter_mut() {
+                while q.len() > 1 && matches!(q[0], RxOs::Ts(_) | RxOs::Eieos) && matches!(q[1], RxOs::Ts(_) | RxOs::Eieos) {
+                    q.pop_front();
+                }
+            }
+        }
         let rx: Vec<Option<RxOs>> = (0..self.w)
             .map(|l| {
                 let mut o = self.pending[l].pop_front().map(plain_skp);
@@ -1453,7 +1466,7 @@ impl TrainNode {
             })
             .collect();
         // a Flit Mode port may hold the Port in Recovery.RcvrCfg for a slot (the SDS then leaves one slot later): `FlitPort::hold_sds`
-        self.core.rt_sds_hold = match (&mut self.port, self.core.state() == St::RcvrCfg && self.core.flit() && coding(self.core.rate()) == Coding::B128) {
+        self.core.rt_sds_hold = match (&mut self.port, self.core.state() == St::RcvrCfg && self.core.flit() && coding(self.core.rate()) != Coding::B8b10b) {
             (Some(p), true) => p.hold_sds(self.clock, if coding(self.core.rate()) == Coding::B1b1b { 72 } else { 32 }),
             _ => false,
         };
@@ -1462,7 +1475,7 @@ impl TrainNode {
             None => self.core.step(&rx, self.clock > 4),
         };
         if self.core.is_l0() && !self.was_l0 {
-            let cut = coding(self.rate) == Coding::B128;
+            let cut = coding(self.rate) != Coding::B8b10b;
             if let Some(p) = &mut self.port {
                 p.l0();
                 p.set_cut(cut);
@@ -1986,6 +1999,7 @@ impl TrainNode {
                             p.rx_chunk(&chunk, clock);
                         }
                         if have == 256 / aw {
+                            self.fl_cut = None;
                             let f = unstripe(&bufs);
                             let ev = self.flit_rx(&f);
                             for l in 0..aw {
@@ -2121,7 +2135,8 @@ impl TrainNode {
                             } else {
                                 // a flit: 256 / w symbols per lane (the Lane under test procedure: the whole flit on that one Lane)
                                 let n = if lut.is_some() { 256 } else { 256 / self.aw_rx };
-                                if lut.is_none() && self.core.is_l0() && self.port.as_ref().is_some_and(|p| p.cut_through()) {
+                                let cut_now = lut.is_none() && self.core.is_l0() && self.port.as_ref().is_some_and(|p| p.cut_through());
+                                if *self.fl_cut.get_or_insert(cut_now) {
                                     self.flrx = Some(vec![vec![]; self.aw_rx]);
                                     continue;
                                 }
@@ -2139,6 +2154,7 @@ impl TrainNode {
                                             }
                                         }
                                     }
+                                    self.fl_cut = None;
                                     self.stats.rx_idle += u64::from(idle);
                                     for l in 0..self.aw_rx {
                                         self.pending[l].push_back(if idle { RxOs::Idle } else { RxOs::Data });
@@ -2152,6 +2168,7 @@ impl TrainNode {
                                     })
                                     .collect();
                                 let f = unstripe(&lanes);
+                                self.fl_cut = None;
                                 let ev = self.flit_rx(&f);
                                 for l in 0..self.aw_rx {
                                     self.pending[l].push_back(ev.clone());

@@ -56,6 +56,8 @@ pub struct Sink {
     pub cs_blocks: Vec<[bool; 192]>,
     pub counts: Counts,
     pub infoframes: Vec<crate::packet::Packet>,
+    /// Gamut Metadata packets received (BCH correct), in order.
+    pub gamut: Vec<crate::packet::Packet>,
 }
 
 impl Default for Sink {
@@ -88,6 +90,7 @@ impl Sink {
             cs_blocks: Vec::new(),
             counts: Counts::default(),
             infoframes: Vec::new(),
+            gamut: Vec::new(),
         }
     }
 
@@ -221,6 +224,10 @@ impl Sink {
                         _ => {}
                     }
                 }
+            }
+            Kind::Gamut => {
+                self.counts.other += 1;
+                self.gamut.push(p);
             }
             _ => self.counts.other += 1,
         }

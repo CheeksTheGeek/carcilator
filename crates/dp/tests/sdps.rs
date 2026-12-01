@@ -71,6 +71,15 @@ fn the_audio_timestamp_limit_is_half_a_percent() {
 }
 
 #[test]
+fn the_audio_timestamp_limit_is_exact_to_a_hundredth_of_a_percent() {
+    // expected Maud / Naud = 512 x 100 / 512000 = 0.1: Naud 16 000 000, Maud 1 600 000 +- 0.5 %
+    let (fs, ls) = (100u64, 512_000u64);
+    assert!(check_audio_ts(&audio_timestamp(0, 1_607_970, 16_000_000), fs, ls).is_empty(), "+0.498 %");
+    assert!(check_audio_ts(&audio_timestamp(0, 1_608_000, 16_000_000), fs, ls).is_empty(), "+0.5 %");
+    assert_eq!(check_audio_ts(&audio_timestamp(0, 1_608_020, 16_000_000), fs, ls).len(), 1, "+0.501 %");
+}
+
+#[test]
 fn the_frame_schedule_rules() {
     let pps0 = pps(&[0; 128]);
     assert!(check_frame(10, &[(5, pps0.clone())], true, false).is_empty());

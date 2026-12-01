@@ -13,7 +13,8 @@ use crate::common::{Reporter, finish, idx_in, idx_out, param};
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use hdmi::checker::{CheckCfg, Checker, LinkMode};
 use hdmi::sink::Sink;
-use hdmi::source::{default_pixel, default_sample};
+use hdmi::infoframe::Vsi;
+use hdmi::source::{default_gamut, default_pixel, default_pixel_422, default_sample, default_spd};
 
 pub struct HdmiLinkSink {
     sink: Sink,
@@ -35,6 +36,15 @@ pub struct HdmiLinkSink {
     min_audio: usize,
     expect_vic: Option<u8>,
     expect_vsi: bool,
+    /// Expected colour depth in bits (24, 30, 36, 48), colour space (0 RGB, 1 YCbCr 4:4:4, 2 YCbCr 4:2:2), Vendor Specific InfoFrame (0 none, 1 HDMI_VIC `vsi_arg`, 2 3D structure
+    /// `vsi_arg` with 3D_Ext_Data `vsi_ext`, 3 HDMI_Video_Format 0), Gamut Metadata and SPD InfoFrame presence.
+    depth_bits: u32,
+    csp: u8,
+    vsi: u8,
+    vsi_arg: u8,
+    vsi_ext: u8,
+    gamut: bool,
+    spd: bool,
     clocks: u64,
 }
 
@@ -77,6 +87,13 @@ impl Foreign for HdmiLinkSink {
             min_audio: param(init, "MIN_AUDIO", 8) as usize,
             expect_vic: if ev >= 0 { Some(ev as u8) } else { None },
             expect_vsi: param(init, "EXPECT_VSI", 0) != 0,
+            depth_bits: param(init, "DEPTH", 24) as u32,
+            csp: param(init, "CSP", 0) as u8,
+            vsi: param(init, "VSI", 0) as u8,
+            vsi_arg: param(init, "VSI_ARG", 0) as u8,
+            vsi_ext: param(init, "VSI_EXT", 0) as u8,
+            gamut: param(init, "GAMUT", 0) != 0,
+            spd: param(init, "SPD", 0) != 0,
             clocks: 0,
         }
     }
@@ -148,8 +165,13 @@ impl HdmiLinkSink {
                     }
                     for (x, p) in line.iter().enumerate() {
                         cmp_px += 1;
-                        let e = default_pixel(x as u32 / rep, y as u32, k as u32);
-                        let want = [e[0] & 0xFF, e[1] & 0xFF, e[2] & 0xFF];
+                        let want = if self.csp == 2 {
+                            default_pixel_422(x as u32 / rep, y as u32, k as u32)
+                        } else {
+                            let e = default_pixel(x as u32 / rep, y as u32, k as u32);
+                            let m = ((1u32 << (self.depth_bits / 3)) - 1) as u16;
+                            [e[0] & m, e[1] & m, e[2] & m]
+                        };
                         if *p != want {
                             bad_px += 1;
                             if first_bad.is_empty() {
@@ -188,6 +210,31 @@ impl HdmiLinkSink {
         {
             why.push(format!("AVI VIC {:?}, expected {v}", s.avi.map(|a| a.vic)));
         }
+        if s.depth().bpc() * 3 != self.depth_bits {
+            why.push(format!("colour depth {} bit, expected {}", s.depth().bpc() * 3, self.depth_bits));
+        }
+        let want_y = [0u8, 2, 1][usize::from(self.csp.min(2))];
+        if let Some(a) = s.avi
+            && a.y != want_y
+        {
+            why.push(format!("AVI Y1 Y0 = {}, expected {want_y}", a.y));
+        }
+        let want_vsi = match self.vsi {
+            1 => Some(Vsi { format: 1, hdmi_vic: self.vsi_arg, ..Default::default() }),
+            2 => Some(Vsi { format: 2, structure_3d: self.vsi_arg, ext_data: self.vsi_ext, ..Default::default() }),
+            3 => Some(Vsi { format: 0, ..Default::default() }),
+            _ => None,
+        };
+        if want_vsi.is_some() && s.vsi != want_vsi {
+            why.push(format!("Vendor Specific InfoFrame {:?}, expected {want_vsi:?}", s.vsi));
+        }
+        let spd_n = s.infoframes.iter().filter(|p| p.hb[0] == 0x83).count();
+        if self.spd && (spd_n == 0 || s.infoframes.iter().filter(|p| p.hb[0] == 0x83).any(|p| *p != default_spd())) {
+            why.push(format!("SPD InfoFrame: {spd_n} received, none or not the expected one"));
+        }
+        if self.gamut && (s.gamut.is_empty() || s.gamut.iter().any(|p| *p != default_gamut())) {
+            why.push(format!("Gamut Metadata: {} packets, none or not the expected one", s.gamut.len()));
+        }
         if self.expect_vsi && s.vsi.is_none() {
             why.push("no Vendor Specific InfoFrame".into());
         }
@@ -195,7 +242,7 @@ impl HdmiLinkSink {
             // reported as rules by the checker; counted here for the line
         }
         let counters = format!(
-            "frames={} islands={} packets={} audio_pk={} audio_samples={} acr={} gcp={} infoframes={} hdmi_mode={} pix_compared={} pix_mismatch={} clocks={}",
+            "frames={} islands={} packets={} audio_pk={} audio_samples={} acr={} gcp={} infoframes={} hdmi_mode={} pix_compared={} pix_mismatch={} spd={} gamut={} depth={} clocks={}",
             s.frames_done(),
             s.counts.islands,
             s.counts.packets,
@@ -207,6 +254,9 @@ impl HdmiLinkSink {
             u8::from(s.hdmi_mode),
             cmp_px,
             bad_px,
+            spd_n,
+            s.gamut.len(),
+            s.depth().bpc() * 3,
             self.clocks
         );
         let name = self.rep.name.clone();

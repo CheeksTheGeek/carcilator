@@ -48,6 +48,10 @@ pub struct PtileCfg {
     pub port: u8,
     /// The configuration intercept interface is enabled (`CII` parameter).
     pub cii: bool,
+    /// Root Port: the hot plug interface (`sys_*`) is enabled (`HOT_PLUG` parameter): the Slot registers exist.
+    pub hot_plug: bool,
+    /// The byte parity ports are enabled (`PARITY` parameter).
+    pub parity: bool,
 }
 
 impl PtileCfg {
@@ -61,7 +65,7 @@ impl PtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false }
+        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false, hot_plug: false, parity: false }
     }
 }
 
@@ -90,6 +94,10 @@ pub struct PtileIn {
     pub rc_write: bool,
     pub rc_addr: u32,
     pub rc_wdata: u8,
+    /// Root Port hot plug interface (`sys_*`, guide 4.8 Tbl 70).
+    pub hp: crate::rp::HotIn,
+    /// A TX parity bit the application drove differs from the parity of its byte (byte parity ports enabled).
+    pub tx_par_bad: bool,
 }
 
 impl PtileIn {
@@ -114,6 +122,8 @@ impl PtileIn {
             rc_write: false,
             rc_addr: 0,
             rc_wdata: 0,
+            hp: Default::default(),
+            tx_par_bad: false,
         }
     }
 }
@@ -148,6 +158,8 @@ pub struct PtileOut {
     pub rc_data: u8,
     pub rc_valid: bool,
     pub rc_wait: bool,
+    /// `int_status_o` (Root Port mode: a hot plug event, an AER root error or a legacy interrupt of the device).
+    pub int_status: bool,
     pub log: Vec<String>,
     pub done: Option<bool>,
     pub fatal: Option<String>,
@@ -179,6 +191,7 @@ impl PtileOut {
             rc_data: 0,
             rc_valid: false,
             rc_wait: false,
+            int_status: false,
             log: Vec::new(),
             done: None,
             fatal: None,
@@ -401,6 +414,10 @@ impl PtileCore {
                 rp_sec_bus: 0,
                 rp_mem_base: 0,
                 rp_mem_limit: 0,
+                irq_src: 0,
+                rc_write: false,
+                rc_wait: false,
+                tx_par_bad: i.tx_par_bad && l.link_up,
             };
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);
@@ -507,6 +524,7 @@ impl PtileCore {
             rc_data: 0,
             rc_valid: false,
             rc_wait: false,
+            int_status: false,
             log,
             done: o.done,
             fatal,

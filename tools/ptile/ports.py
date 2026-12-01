@@ -28,7 +28,10 @@ EP_ONLY = {'p0_app_int_i', 'p0_10bits_tag_req_en_o', 'p0_msi_pnd_func_i', 'p0_ms
            'p0_flr_rcvd_pf_num_o', 'p0_flr_rcvd_vf_num_o', 'p0_flr_completed_pf_i', 'p0_flr_completed_vf_i', 'p0_flr_completed_pf_num_i', 'p0_flr_completed_vf_num_i'}
 RP_ONLY = {'p0_int_status_o', 'p0_apps_pm_xmt_turnoff_i', 'p0_app_init_rst_i'}
 LANES = {'x16': 16, 'x8': 8, '2x8': 16, '4x4': 16}
-X4_W = {'p0_rx_st_data_o': 128, 'p0_tx_st_data_i': 128, 'p0_rx_st_empty_o': 2}
+X4_W = {'p0_rx_st_data_o': 128, 'p0_tx_st_data_i': 128, 'p0_rx_st_empty_o': 2, 'p0_rx_st_data_par_o': 16, 'p0_tx_st_data_par_i': 16}
+# Port Mode (guide 5.1 "Port Mode: Root Port / Native Endpoint", Tbl 10): the roles a mode may have. x16 (Configuration Mode 0) is EP/RP/BP, 2x8 (Mode 1) EP/BP, 4x4 (Mode 2) RP/BP,
+# 1x8 (Mode 3) EP; the Port Mode is one parameter of the IP (every port of the IP has it) except in TLP Bypass, which is not modelled
+ROLES = {'x16': ('ep', 'rp'), 'x8': ('ep',), '2x8': ('ep',), '4x4': ('rp',)}
 
 # (name, dir, (w_x16, w_x8), group, source, flag, note)   flag: '' = as the guide; 'I' = the guide leaves a detail open;
 # 'opt' = optional interface not in the shell's default port set (documented, not generated)
@@ -71,10 +74,11 @@ row('p0_rx_st_func_num_o', 'output', (6, 3), 'rx', S, '', 'EP; target PF number,
 row('p0_rx_st_vf_active_o', 'output', (2, 1), 'rx', S, '', 'EP; targets a VF; with sop')
 row('p0_rx_st_vf_num_o', 'output', (22, 11), 'rx', S, '', 'EP; with vf_active & sop')
 row('p0_rx_st_tlp_abort_o', 'output', (2, 1), 'rx', S, 'opt', 'bypass mode only (ECRC error); not in the shell')
-row('p0_rx_st_data_par_o', 'output', (64, 32), 'rx', S, 'opt', 'only with Enable Byte Parity Ports; not in the shell')
-row('p0_rx_st_hdr_par_o', 'output', (32, 16), 'rx', S, 'opt', 'parity option')
-row('p0_rx_st_tlp_prfx_par_o', 'output', (8, 4), 'rx', S, 'opt', 'parity option')
-row('p0_rx_par_err_o', 'output', 1, 'rx', S, 'opt', 'parity option')
+S = f'{G} 4.4.2 Tbl 52 (byte parity ports)'
+row('p0_rx_st_data_par_o', 'output', (64, 32), 'rx', S, 'par', 'only with Enable Byte Parity Ports on Avalon-ST Interface (`parity_enabled`): one bit per byte of rx_st_data_o; x4: [15:0]')
+row('p0_rx_st_hdr_par_o', 'output', (32, 16), 'rx', S, 'par', 'parity option: one bit per byte of rx_st_hdr_o')
+row('p0_rx_st_tlp_prfx_par_o', 'output', (8, 4), 'rx', S, 'par', 'parity option: one bit per byte of rx_st_tlp_prfx_o')
+row('p0_rx_par_err_o', 'output', 1, 'rx', S, 'par', 'parity option: one cycle when a parity error was detected at the input of the RX buffer')
 # ---- RX flow control (4.4.4 Tbl 55)
 S = f'{G} 4.4.4 Tbl 55'
 row('p0_rx_buffer_limit_i', 'input', 12, 'credit', S, '', 'optional interface (disabled by default: infinite application RX buffer); in TLPs')
@@ -89,10 +93,10 @@ row('p0_tx_st_eop_i', 'input', (2, 1), 'tx', S)
 row('p0_tx_st_valid_i', 'input', (2, 1), 'tx', S)
 row('p0_tx_st_ready_o', 'output', 1, 'tx', S, '', 'readyLatency = readyAllowance = 3 (4.4.5, 4.4.6)')
 row('p0_tx_st_err_i', 'input', (2, 1), 'tx', S, '', 'with eop: nullify the packet')
-row('p0_tx_st_data_par_i', 'input', (64, 32), 'tx', S, 'opt', 'parity option')
-row('p0_tx_st_hdr_par_i', 'input', (32, 16), 'tx', S, 'opt', 'parity option')
-row('p0_tx_st_tlp_prfx_par_i', 'input', (8, 4), 'tx', S, 'opt', 'parity option')
-row('p0_tx_par_err_o', 'output', 1, 'tx', S, 'opt', 'parity option')
+row('p0_tx_st_data_par_i', 'input', (64, 32), 'tx', S, 'par', 'parity option: the application provides the parity of every byte of tx_st_data_i')
+row('p0_tx_st_hdr_par_i', 'input', (32, 16), 'tx', S, 'par', 'parity option')
+row('p0_tx_st_tlp_prfx_par_i', 'input', (8, 4), 'tx', S, 'par', 'parity option')
+row('p0_tx_par_err_o', 'output', 1, 'tx', S, 'par', 'parity option: a parity error during TX TLP transmission (the IP transmits the TLP anyway)')
 # ---- TX flow control (4.4.7 Tbl 57)
 S = f'{G} 4.4.7 Tbl 57'
 row('p0_tx_cdts_limit_o', 'output', 16, 'credit', S, '', 'cumulative link-partner credit limit, rolls over; header types use the low 12 bits')
@@ -141,6 +145,13 @@ row('p0_app_init_rst_i', 'input', 1, 'pm', S, 'rp', 'RP / TLP Bypass only: initi
 row('p0_app_req_retry_en_i', 'input', 8, 'pm', S, '', 'one bit per PF')
 row('p0_sys_aux_pwr_det_i', 'input', 1, 'pm', S, 'I', 'guide: p#_sys_aux_pwr_det_i; tie 0 (no L2)')
 row('p0_app_xfer_pending_i', 'input', 1, 'pm', S)
+# ---- hot plug (4.8 Tbl 70, RP only, available when the Slot Status register of the PCI Express capability is enabled: `hot_plug_enabled`)
+S = f'{G} 4.8 Tbl 70'
+for n, d_ in (('sys_atten_button_pressed_i', 'sets the Attention Button Pressed bit in the Slot Status register'), ('sys_pwr_fault_det_i', 'the power controller detected a power fault: Power Fault Detected'),
+              ('sys_mrl_sensor_chged_i', 'the state of the MRL sensor has changed: MRL Sensor Changed'), ('sys_pre_det_chged_i', 'the state of the card presence detector has changed: Presence Detect Changed'),
+              ('sys_cmd_cpled_int_i', 'the Hot Plug controller completed a command: Command Completed'), ('sys_pre_det_state_i', 'a card is present in the slot (1) or not (0): Presence Detect State'),
+              ('sys_mrl_sensor_state_i', 'MRL Sensor State: 0 closed, 1 open'), ('sys_eml_interlock_engaged_i', 'electromechanical interlock engaged: its status bit in the Slot Status register')):
+    row('p0_' + n, 'input', 1, 'hotplug', S, 'hp', 'RP only, optional (hot plug): ' + d_)
 # ---- configuration output (4.10 Tbl 73-75)
 S = f'{G} 4.10 Tbl 73'
 row('p0_tl_cfg_ctl_o', 'output', 16, 'cfg', S, '', 'TDM: value selected by tl_cfg_add_o (Tbl 74)')
@@ -200,11 +211,12 @@ def _width(r, cls, mode):
     return r['w'][0 if cls == 'x16' else 1]
 
 
-def ports(mode, sriov=False, include_opt=False, cii=False):
+def ports(mode, sriov=False, include_opt=False, cii=False, rp=None, hp=False, par=False):
     """[(name, dir, width, row)] for `mode`: the shared ports (clock, reference clocks, PERST, serial lanes) then every port's own group `p<k>_...`. The VF error
     flag interface (flag `sr`) only with `sriov` and on Port 0; the CII (flag `cii`) with `cii`; optional-interface rows only with include_opt."""
     classes = BIF[mode]
-    rp = ROLE[mode] == 'rp'
+    if rp is None:
+        rp = ROLE[mode] == 'rp'
 
     def keep(r, k):
         f = r['flag']
@@ -216,6 +228,10 @@ def ports(mode, sriov=False, include_opt=False, cii=False):
             return include_opt   # no SR-IOV, no CII on a Root Port
         if f == 'opt':
             return include_opt
+        if f == 'hp':
+            return (rp and hp) or include_opt
+        if f == 'par':
+            return par or include_opt
         if f == 'cii':
             return cii or include_opt
         if f == 'sr':
@@ -258,7 +274,7 @@ def gen_ports_md():
          '`2x8` and `4x4` modes of `gen_shell.py` generate them (section "Port bifurcation" below).', '',
          '| port | dir | x16 | x8 | group | source | note |', '|---|---|---|---|---|---|---|']
     for r in R:
-        if r['flag'] in ('opt', 'sr', 'cii', 'rp'):
+        if r['flag'] in ('opt', 'sr', 'cii', 'rp', 'hp', 'par'):
             continue
         L.append(f"| `{r['name']}` | {r['dir']} | {r['w'][0]} | {r['w'][1]} | {r['group']} | {r['src']} | {('**I** ' if r['flag'] == 'I' else '') + ('EP only. ' if r['name'] in EP_ONLY else '') + r['note']} |")
     L += ['', '## Port bifurcation (guide 3.1 Tbl 12, 4.1, 4.4 Tbl 51, F.2)', '',
@@ -276,11 +292,26 @@ def gen_ports_md():
           'Root Port differs from the endpoint\'s (the "EP" / "RP" column of each table of chapter 4): **absent** (EP only): `app_int_i`, `10bits_tag_req_en_o`, `msi_pnd_*`, all `flr_*`',
           '(no SR-IOV, FLR, CII, PRS, VF error flags either: a Root Port has one PF); **present** (RP only): `int_status_o`, `apps_pm_xmt_turnoff_i`, `app_init_rst_i`; the Hard IP',
           'reconfiguration interface is always enabled (4.12: "always enabled in the Root Port or TLP Bypass mode") and is how the application reaches the Root Port\'s own configuration',
-          'space (Type 1 header). `tl_cfg_*` reports that space. Hot plug (`sys_*`, 4.8, optional) is not generated (gap). Requests the application sends carry a zero requester ID field',
+          'space (Type 1 header). `tl_cfg_*` reports that space. Hot plug (`sys_*`, 4.8, optional) is generated with `hot_plug_enabled` (section below). Requests the application sends carry a zero requester ID field',
           '(`tx_st_hdr_i[95:80]`; the IP supplies the Root Port\'s ID). Rules PT-RP-01..03.', '',
           '| port | dir | x16 | x8 | source | note |', '|---|---|---|---|---|---|']
     for r in R:
         if r['flag'] == 'rp':
+            L.append(f"| `{r['name']}` | {r['dir']} | {r['w'][0]} | {r['w'][1]} | {r['src']} | {r['note']} |")
+    L += ['', '## Hot plug interface (Root Port, `hot_plug_enabled`)', '',
+          'Guide 4.8 Tbl 70 ("This interface is available only if the Slot Status Register of the PCI Express Capability Structure is enabled"): eight inputs of the Root Port; the guide\'s rev. history removed `sys_aux_pwr_det_i` from it',
+          '(the `pm` row above stays: `[I]`). Unlike the R-tile (whose Tbl 64 has states only) the P-tile has the `*_chged_i` events as inputs: they set Slot Status MRL Sensor Changed / Presence Detect',
+          'Changed, the `*_state_i` inputs are the MRL Sensor State / Presence Detect State / interlock bits. Generated for a Root Port only.', '',
+          '| port | dir | width | source | note |', '|---|---|---|---|---|']
+    for r in R:
+        if r['flag'] == 'hp':
+            L.append(f"| `{r['name']}` | {r['dir']} | 1 | {r['src']} | {r['note']} |")
+    L += ['', '## Byte parity ports (`parity_enabled`: "Enable Byte Parity Ports on Avalon-ST Interface", guide 4.4.2 Tbl 52, 4.4.5 Tbl 56)', '',
+          'One parity bit per byte of the data, header and prefix buses (x16: [63:0] / [31:0] / [7:0], x8: [31:0] / [15:0] / [3:0], x4: [15:0] / [15:0] / [3:0]); `rx_par_err_o` / `tx_par_err_o` are one-cycle error pulses ("The IP core transmits TX TLP packets',
+          'even when a parity error is detected"). The parity function (odd or even) is not stated: `[I]` the bit is the XOR of the byte (even parity), as the R-tile guide spells out for its 32:1 XOR.', '',
+          '| port | dir | x16 | x8 | source | note |', '|---|---|---|---|---|---|']
+    for r in R:
+        if r['flag'] == 'par':
             L.append(f"| `{r['name']}` | {r['dir']} | {r['w'][0]} | {r['w'][1]} | {r['src']} | {r['note']} |")
     L += ['', '## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)', '',
           'The VF error flag interface (guide 3.2.1.2.1). Tied 0 / not read by the shell (no VF error is generated: `[I]` the shell has no poisoned or aborted',

@@ -16,10 +16,11 @@
 //     model, the message-signalled interrupt is a memory write to the programmed address; it checks the written-back data, the data in the device's RAM and
 //     the status;
 //  5. writes TEST_DONE (errors [15:0], checks [31:16]): the shell prints the verdict.
-// R-tile steps (parameters AER, HP): the device's error messages and INTx and the hot plug inputs through the Root Port's AER / Slot registers and irq_status_o; faults 45 (a hot plug event never
+// P-tile and R-tile steps (parameters AER, HP; CRED: TX credit gating of the P-tile): the device's error messages and INTx and the hot plug inputs through the Root Port's AER / Slot registers and irq_status_o; faults 45 (a hot plug event never
 // serviced: RT-HP-01), 46 (an AER root error never serviced: RT-AE-01).
 // Faults (+PTILE_FAULT=<n>, +PTILE_FAULT_PORT=<port>): 4 a write above Max Payload Size (PT-ID-03), 5 a tag reused while outstanding (PT-ID-02),
-// 40 a non-zero requester ID field (PT-RP-01), 41 a configuration request for the wrong bus (PT-RP-02), 42 a memory write outside the Memory Base / Limit window (PT-RP-03).
+// 40 a non-zero requester ID field (PT-RP-01), 41 a configuration request for the wrong bus (PT-RP-02), 42 a memory write outside the Memory Base / Limit window (PT-RP-03),
+// 45 / 46 a hot plug event / an AER error never serviced (PT-HP-01 / PT-AE-01 and the R-tile's RT-HP-01 / RT-AE-01), 47 a TX TLP sent without the credits the IP granted (PT-CR-05).
 `timescale 1ps/1ps
 
 module ptile_rp_ref #(
@@ -28,6 +29,8 @@ module ptile_rp_ref #(
   parameter integer TLCFG = 1,               // 1: the tl_cfg_* bus reports the Max Payload Size and bus master enable (P-tile Tbl 74); 0: no such bus (the R-tile: rtl/rtile_rp_ref)
   parameter integer AER = 0,                 // 1: the Root Port's AER / legacy interrupt steps (R-tile: errors and INTx from the device, Root Error Status, irq_status_o)
   parameter integer HP = 0,                  // 1: the hot plug steps (R-tile `sys_*` inputs, Slot Status, irq_status_o); needs the shell's hot plug interface
+  parameter integer CRED = 0,                // 1: the application tracks the TX credits of tx_cdts_limit (P-tile guide 4.4.7: a TLP starts only when the link partner's limits cover it; +PTILE_FAULT=47 sends without)
+  parameter integer HPCHG = 0,               // 1: the P-tile's hot plug inputs have the *_chged_i events (Tbl 70): the application pulses them with the state changes
   parameter integer RID = -1                 // >= 0: the requester ID every completion the root port receives must carry (the R-tile IP's 00:0<port>.0 translation, 8 * port)
 ) (
   input  wire clk,
@@ -61,9 +64,12 @@ module ptile_rp_ref #(
   input  wire [7:0]  hip_readdata,
   input  wire        hip_readdatavalid,
   input  wire        hip_waitrequest,
-  // R-tile: irq_status_o and the hot plug inputs of the IP (unconnected on the P-tile)
+  // TX credit limits (P-tile Tbl 57; CRED = 1)
+  input  wire [15:0] tx_cdts_limit = 16'h0,
+  input  wire [2:0]  tx_cdts_idx = 3'b0,
+  // irq_status_o / int_status_o and the hot plug inputs of the IP
   input  wire        irq_status = 1'b0,
-  output reg         sys_atten, sys_pwrfault, sys_cmdcpl, sys_predet, sys_mrl, sys_emi
+  output reg         sys_atten, sys_pwrfault, sys_cmdcpl, sys_predet, sys_mrl, sys_emi, sys_mrlchg, sys_predchg
 );
   localparam integer SW = SDW * 32;
   localparam [63:0] BAR = 64'h8000_0000 + (PORTID << 20);
@@ -189,6 +195,56 @@ module ptile_rp_ref #(
     end
   end
 
+  // ---------------------------------------------------------------- TX credits (CRED = 1; guide 4.4.7 Tbl 57: cumulative limits, header types 12 bits, one type per cycle in TDM order)
+  // counters 0..2 = PH NPH CPLH, 3..5 = PD NPD CPLD (tdm idx 000 001 010 100 101 110). A first limit of half the counter range or more is an infinite grant.
+  reg [15:0] cr_lim [0:5];
+  reg [15:0] cr_cs  [0:5];
+  reg [5:0]  cr_inf, cr_seen;
+  integer    crk, crk2;
+  reg [3:0]  cr_k;
+  reg [15:0] cr_val;
+  initial begin for (crk = 0; crk < 6; crk = crk + 1) begin cr_lim[crk] = 16'h0; cr_cs[crk] = 16'h0; end cr_inf = 6'h0; cr_seen = 6'h0; end
+  always @(posedge clk) begin
+    if (rst) begin
+      cr_seen <= 6'h0; cr_inf <= 6'h0;
+      for (crk = 0; crk < 6; crk = crk + 1) cr_lim[crk] <= 16'h0;
+    end else if (CRED != 0) begin
+      case (tx_cdts_idx)
+        3'b000: cr_k = 4'd0; 3'b001: cr_k = 4'd1; 3'b010: cr_k = 4'd2; 3'b100: cr_k = 4'd3; 3'b101: cr_k = 4'd4; 3'b110: cr_k = 4'd5;
+        default: cr_k = 4'd15;
+      endcase
+      if (cr_k < 4'd6) begin
+        cr_val = (cr_k < 4'd3) ? {4'h0, tx_cdts_limit[11:0]} : tx_cdts_limit;
+        cr_lim[cr_k] <= cr_val;
+        if (!cr_seen[cr_k]) begin cr_seen[cr_k] <= 1'b1; cr_inf[cr_k] <= (cr_val >= ((cr_k < 4'd3) ? 16'h0800 : 16'h8000)); end
+      end
+    end
+  end
+  // the class and credits of the header the script / the completion job is about to send
+  function [1:0] hdr_cls(input [127:0] h);
+    reg [4:0] ty; reg [2:0] f;
+    begin
+      f = h[127:125]; ty = h[124:120];
+      hdr_cls = (ty == 5'b01010 || ty == 5'b01011) ? 2'd2 : ((ty == 5'b00000 && f[1]) || ty[4:3] == 2'b10) ? 2'd0 : 2'd1;
+    end
+  endfunction
+  function [10:0] hdr_dc(input [127:0] h);
+    reg [2:0] f; reg [10:0] len;
+    begin
+      f = h[127:125]; len = (h[105:96] == 10'd0) ? 11'd1024 : {1'b0, h[105:96]};
+      hdr_dc = (f[1] && f != 3'b100) ? ((len + 11'd3) >> 2) : 11'd0;
+    end
+  endfunction
+  function cr_ok(input [127:0] h);
+    reg [1:0] cl; reg [15:0] ah, ad;
+    begin
+      cl = hdr_cls(h);
+      ah = (cr_lim[cl] - cr_cs[cl]) & 16'h0fff;
+      ad = cr_lim[3 + cl] - cr_cs[3 + cl];
+      cr_ok = (CRED == 0) || (FAULT == 47) || ((cr_inf[cl] || ah >= 16'd1) && (cr_inf[3 + cl] || ad >= {5'h0, hdr_dc(h)}));
+    end
+  endfunction
+
   // ---------------------------------------------------------------- TX engine: the script's TLPs and the completions for the device's reads
   reg [127:0] txh;
   reg [31:0]  txd [0:1023];
@@ -206,9 +262,11 @@ module ptile_rp_ref #(
     tx_st_valid <= 1'b0; tx_st_sop <= 1'b0; tx_st_eop <= 1'b0;
     if (rst) begin
       t_open <= 1'b0; txbusy <= 1'b0; j_rp <= 6'd0; rdy_sh <= 3'b0;
+      for (crk2 = 0; crk2 < 6; crk2 = crk2 + 1) cr_cs[crk2] <= 16'h0;
     end else begin
       if (!t_open) begin
-        if (txgo && !txbusy) begin
+        if (txgo && !txbusy && cr_ok(txh)) begin
+          cr_cs[hdr_cls(txh)] <= cr_cs[hdr_cls(txh)] + 16'd1; cr_cs[3 + hdr_cls(txh)] <= cr_cs[3 + hdr_cls(txh)] + {5'h0, hdr_dc(txh)};
           txbusy <= 1'b1; t_open <= 1'b1; t_job <= 1'b0; t_hdr <= txh; t_ndw = txn; t_slot = 0;
         end else if (j_rp != j_wp && !txbusy) begin
           // a completion for a read of the device
@@ -351,7 +409,7 @@ module ptile_rp_ref #(
   reg [7:0] b8;
   integer msi0;
   initial begin
-    sys_atten = 1'b0; sys_pwrfault = 1'b0; sys_cmdcpl = 1'b0; sys_predet = 1'b0; sys_mrl = 1'b0; sys_emi = 1'b0;
+    sys_atten = 1'b0; sys_pwrfault = 1'b0; sys_cmdcpl = 1'b0; sys_predet = 1'b0; sys_mrl = 1'b0; sys_emi = 1'b0; sys_mrlchg = 1'b0; sys_predchg = 1'b0;
     hip_read = 1'b0; hip_write = 1'b0; hip_address = 21'h0; hip_writedata = 8'h0; rd_n = 0; rd_done = 1'b0;
     wait (!rst);
     wait_clk(40);
@@ -483,11 +541,13 @@ module ptile_rp_ref #(
       rc_read(12'h7a, b8); chk(b8[4] == 1'b1, "Slot Status: Command Completed");
       rc_write(12'h7a, 8'h10); wait_irq(1'b0, "irq_status_o falls after Command Completed is cleared");
       sys_predet = 1'b1;                                  // a card is inserted
+      if (HPCHG != 0) begin sys_predchg = 1'b1; wait_clk(4); sys_predchg = 1'b0; end
       wait_irq(1'b1, "irq_status_o rises with the presence change");
       rc_read(12'h7a, b8); chk(b8 == 8'h48, "Slot Status: Presence Detect Changed and Presence Detect State");
       rc_write(12'h7a, 8'h08); wait_irq(1'b0, "irq_status_o falls after Presence Detect Changed is cleared");
       rc_read(12'h7a, b8); chk(b8 == 8'h40, "Presence Detect State stays (a state, not an event)");
       sys_mrl = 1'b1;                                     // the MRL opens
+      if (HPCHG != 0) begin sys_mrlchg = 1'b1; wait_clk(4); sys_mrlchg = 1'b0; end
       wait_irq(1'b1, "irq_status_o rises with the MRL sensor change");
       rc_read(12'h7a, b8); chk(b8 == 8'h64, "Slot Status: MRL Sensor Changed, MRL Sensor State, Presence Detect State");
       rc_write(12'h7a, 8'h04); wait_irq(1'b0, "irq_status_o falls after MRL Sensor Changed is cleared");
@@ -499,7 +559,9 @@ module ptile_rp_ref #(
       rc_read(12'h7a, b8); chk(b8[0] == 1'b1, "Attention Button Pressed is logged with the interrupt disabled");
       chk(irq_status === 1'b0, "irq_status_o stays low without the Hot-Plug Interrupt Enable");
       rc_write(12'h7a, 8'h01);
-      sys_predet = 1'b0; sys_mrl = 1'b0; sys_emi = 1'b0; wait_clk(100);
+      sys_predet = 1'b0; sys_mrl = 1'b0; sys_emi = 1'b0;
+      if (HPCHG != 0) begin sys_predchg = 1'b1; sys_mrlchg = 1'b1; wait_clk(4); sys_predchg = 1'b0; sys_mrlchg = 1'b0; end
+      wait_clk(100);
       rc_write(12'h7a, 8'h0c);
     end
     // ---- 5. verdict

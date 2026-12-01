@@ -73,6 +73,12 @@ def is_rp(c):
     m = c.get('rtile_port_mode', 'endpoint')
     if m not in ('endpoint', 'root_port'):
         raise SystemExit(f'gen_shell: rtile_port_mode {m}: want endpoint or root_port')
+    # mixed per-port roles: the guide has the Port Mode as one top-level parameter of the IP ("Port Mode: Native Endpoint / Root Port / Downstream / Upstream: Specifies the port type",
+    # 5.1) and lists every native topology as EP/RP/BP per port (Tbl 2, Tbl 3) without allowing a mix; the only per-port mixes are in TL Bypass (Tbl 42: x8/x8 UP/DN, DN/UP), which is not modelled
+    for key in c:
+        if key.startswith('port') and key.endswith('_rtile_port_mode') and c[key] != m:
+            raise SystemExit(f'gen_shell: {key} = {c[key]}: the Port Mode is one parameter of the IP, every port has the same role (guide 5.1; only TL Bypass, Tbl 42, mixes Upstream and Downstream ports, '
+                             'and it is not modelled)')
     return m == 'root_port'
 
 

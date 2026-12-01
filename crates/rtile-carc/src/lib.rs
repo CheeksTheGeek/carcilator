@@ -508,7 +508,7 @@ impl Foreign for RtileCore {
             rc_wdata: p.rc_write.map_or(0, |(_, d)| io.input_u64(d) as u8),
             hp: p.hp.map_or_else(Default::default, |h| {
                 let b = |k: usize| io.input_u64(h[k]) & 1 != 0;
-                ptile_carc::rp::HotIn { atten: b(0), pwr_fault: b(1), cmd_cpled: b(2), pre_det: b(3), mrl: b(4), emi: b(5) }
+                ptile_carc::rp::HotIn { atten: b(0), pwr_fault: b(1), cmd_cpled: b(2), pre_det: b(3), mrl: b(4), emi: b(5), mrl_chged: false, pre_chged: false }
             }),
             x_tx_ctl,
             tx_par_bad,

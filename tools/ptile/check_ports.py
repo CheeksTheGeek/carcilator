@@ -34,7 +34,10 @@ def check(path, mode):
     errs = []
     sriov = 'p0_vf_err_poisonedwrreq_s0_o' in text
     cii = 'p0_cii_req_o' in text
-    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii)]
+    rp = 'p0_int_status_o' in text
+    hp = 'p0_sys_atten_button_pressed_i' in text
+    par = 'p0_rx_st_data_par_o' in text
+    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par)]
     mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])]
     if len(mods) != 1:
         return [f'expected one shell module, found {[m[0] for m in mods]}']
@@ -108,7 +111,7 @@ def main():
         print(f'check_ports: {sys.argv[1]}: {e}')
     if errs:
         raise SystemExit(1)
-    print(f'check_ports: {sys.argv[1]}: {len(P.ports(sys.argv[2], 'p0_vf_err_poisonedwrreq_s0_o' in open(sys.argv[1]).read(), False, 'p0_cii_req_o' in open(sys.argv[1]).read()))} ports match the table ({sys.argv[2]}); tie-offs and unread inputs agree')
+    print(f'check_ports: {sys.argv[1]}: {len(P.ports(sys.argv[2], 'p0_vf_err_poisonedwrreq_s0_o' in open(sys.argv[1]).read(), False, 'p0_cii_req_o' in open(sys.argv[1]).read(), 'p0_int_status_o' in open(sys.argv[1]).read(), 'p0_sys_atten_button_pressed_i' in open(sys.argv[1]).read(), 'p0_rx_st_data_par_o' in open(sys.argv[1]).read()))} ports match the table ({sys.argv[2]}); tie-offs and unread inputs agree')
 
 
 if __name__ == '__main__':

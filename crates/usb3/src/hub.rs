@@ -17,6 +17,7 @@
 use crate::hdr::*;
 use crate::mac::*;
 use crate::ptm;
+use crate::ssp;
 use std::collections::VecDeque;
 
 /// A packet queued for a port: the packet, its payload and the Deferred / Delayed / Hub Depth bits to send it with.
@@ -57,6 +58,8 @@ enum CtlStage {
 pub const PORT_RESET: u8 = 4;
 pub const PORT_LINK_STATE: u8 = 5;
 pub const PORT_POWER: u8 = 8;
+pub const PORT_U1_TIMEOUT: u8 = 23;
+pub const PORT_U2_TIMEOUT: u8 = 24;
 pub const C_PORT_CONNECTION: u8 = 16;
 pub const C_PORT_RESET: u8 = 20;
 pub const C_PORT_LINK_STATE: u8 = 25;
@@ -114,11 +117,21 @@ pub struct Port {
     warm_seen: u32,
     out: VecDeque<Out>,
     timing: Timing,
+    /// The LDM Responder of the downstream facing port (8.4.8.3.2): a hub below this port measures its link delay against it.
+    resp: ptm::Responder,
+    /// Packets received from the device and waiting for the upstream port, by class (`ssp::Class`: TP, periodic DP, asynchronous DP).
+    upq: [VecDeque<Out>; 3],
+    /// PORT_U1_TIMEOUT (us, 0 = none, FFh = never initiate, Table 10-16) and PORT_U2_TIMEOUT (x 256 us, Table 10-17), the ticks since the last packet but an ITP (10.4.1).
+    pub u1_timeout: u8,
+    pub u2_timeout: u8,
+    idle: u64,
 }
 
 impl Port {
     fn new(t: Timing) -> Port {
-        Port { mac: Mac::new(Role::Down, t.clone()), powered: false, change: 0, connected: false, reset: Reset::None, reset_seen_off_u0: false, last_pls: 5, u0_seen: 0, cap_due: false, peer_cap: false, warm_seen: 0, out: VecDeque::new(), timing: t }
+        let mut mac = Mac::new(Role::Down, t.clone());
+        mac.hub_port = true;
+        Port { mac, powered: false, change: 0, connected: false, reset: Reset::None, reset_seen_off_u0: false, last_pls: 5, u0_seen: 0, cap_due: false, peer_cap: false, warm_seen: 0, out: VecDeque::new(), timing: t, resp: ptm::Responder::new(), upq: Default::default(), u1_timeout: 0, u2_timeout: 0, idle: 0 }
     }
     /// wPortStatus (Table 10-13): connection and enable while the link is in U0..U3, reset while a reset is in progress, link state, power.
     pub fn status(&self) -> u16 {
@@ -162,6 +175,18 @@ pub struct Hub {
     ctl_setup: [u8; 8],
     ctl_data: Vec<u8>,
     pub config: u8,
+    /// Status Change endpoint (endpoint 1 IN, 10.13.1): the sequence number of the next data packet, the last request was answered with NRDY (an ERDY follows the next change).
+    sc_seq: u8,
+    sc_nrdy: bool,
+    /// Link Delay Measurement (8.4.8, README 7.48): the hub's upstream port is the LDM Requester when `ldm` is set (`Hub::enable_ldm`): `ldm_max` exchanges `ldm_gap` ticks apart once the
+    /// hub is configured; the Link Delay of the last exchange (units) is `link_delay`, used for the ITPs of the downstream ports (8.4.8.7).
+    pub ldm: Option<ptm::Requester>,
+    /// SuperSpeedPlus store and forward arbitration of the upstream port (10.8.6, README 7.48): `Some` once `enable_ssp_arbitration` was called; the packets of the downstream ports wait in
+    /// the port's queues (`Port::upq`, by class) and the arbiter picks the next one.
+    pub ssp: Option<ssp::UpArbiter>,
+    pub ldm_max: u32,
+    pub ldm_gap: u64,
+    ldm_next: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -178,8 +203,10 @@ pub struct HubStats {
 
 impl Hub {
     pub fn new(nports: usize, up_t: Timing, down_t: Timing) -> Hub {
+        let mut up = Mac::new(Role::Up, up_t);
+        up.hub_port = true;
         Hub {
-            up: Mac::new(Role::Up, up_t),
+            up,
             ports: (0..nports).map(|_| Port::new(down_t.clone())).collect(),
             depth: None,
             up_out: VecDeque::new(),
@@ -195,7 +222,66 @@ impl Hub {
             ctl_setup: [0; 8],
             ctl_data: Vec::new(),
             config: 0,
+            sc_seq: 0,
+            sc_nrdy: false,
+            ldm: None,
+            ssp: None,
+            ldm_max: 3,
+            ldm_gap: 10_000,
+            ldm_next: 0,
         }
+    }
+
+    /// SuperSpeedPlus arbitration of the upstream port (10.8.6): each downstream port gets the weight of its link speed (`link_mbps`, one entry per port).
+    pub fn enable_ssp_arbitration(&mut self, link_mbps: &[u32]) {
+        self.ssp = Some(ssp::UpArbiter::new(link_mbps.iter().map(|m| ssp::arbitration_weight(*m)).collect()));
+    }
+
+    /// Queue a packet a downstream port received for the upstream port (SuperSpeedPlus arbitration): by class, in the order received.
+    pub fn ssp_push(&mut self, port: usize, u: Out) {
+        let class = match &u.0 {
+            Pkt::Dp(d) if d.tt == TT_ISO || d.tt == TT_INT => 1,
+            Pkt::Dp(_) => 2,
+            _ => 0,
+        };
+        self.ports[port].upq[class].push_back(u);
+    }
+
+    /// The next packet for the upstream port among those of the downstream ports (10.8.6.2, 10.8.6.4): a TP before a data packet, a periodic data packet before an asynchronous one, the weighted
+    /// round robin among the ports for asynchronous data packets; the Arbitration Weight field of an asynchronous data packet header is filled (10.8.7: the port's weight when it is zero, the
+    /// sum of the weights of all ports with an asynchronous packet waiting when several wait).
+    pub fn ssp_pop(&mut self) -> Option<(usize, ssp::Class, Out)> {
+        let arb = self.ssp.as_mut()?;
+        let tp: Vec<bool> = self.ports.iter().map(|p| !p.upq[0].is_empty()).collect();
+        let per: Vec<bool> = self.ports.iter().map(|p| !p.upq[1].is_empty()).collect();
+        let asy: Vec<bool> = self.ports.iter().map(|p| !p.upq[2].is_empty()).collect();
+        let sum = ssp::sum_aw(&arb.weights, &asy);
+        let (port, class) = arb.select(&tp, &per, &asy)?;
+        let idx = match class {
+            ssp::Class::Tp => 0,
+            ssp::Class::Periodic => 1,
+            ssp::Class::Async => 2,
+        };
+        let mut out = self.ports[port].upq[idx].pop_front()?;
+        if class == ssp::Class::Async {
+            if let Pkt::Dp(d) = &mut out.0 {
+                let own = arb.weights[port];
+                let n = asy.iter().filter(|b| **b).count();
+                if n > 1 {
+                    d.route = (d.route & !0xffff) | sum;
+                } else if d.route & 0xffff == 0 {
+                    d.route |= own;
+                }
+            }
+        }
+        Some((port, class, out))
+    }
+
+    /// Make the hub an LDM Requester (a PTM capable hub measures the delay of its upstream link, 8.4.8.4).
+    pub fn enable_ldm(&mut self) {
+        let mut rq = ptm::Requester::new(ptm::lmp_tx_time_ps(self.up.cfg.gen2, self.up.x2_on()));
+        rq.enable();
+        self.ldm = Some(rq);
     }
 
     /// SET_HUB_DEPTH (10.16.2.9): "a Request Error if wValue is greater than 4".
@@ -238,6 +324,23 @@ impl Hub {
         }
     }
 
+    /// SetPortFeature(PORT_U1_TIMEOUT / PORT_U2_TIMEOUT) (10.16.2.10): the timeout is the most significant byte of wIndex; the timers restart ("The PM timers are reset ... every time a
+    /// SetPortFeature(PORT_U1_TIMEOUT) or SetPortFeature(PORT_U2_TIMEOUT) request is received", 10.4.1); PORT_U2_TIMEOUT also sends the U2 Inactivity Timeout LMP to the link partner.
+    /// Reserved values (80h..FEh for U1) are a request error.
+    pub fn set_port_timeout(&mut self, port: usize, feature: u8, value: u8) -> Result<(), ()> {
+        let p = self.ports.get_mut(port.wrapping_sub(1)).ok_or(())?;
+        match feature {
+            PORT_U1_TIMEOUT if value <= 0x7f || value == 0xff => p.u1_timeout = value,
+            PORT_U2_TIMEOUT => {
+                p.u2_timeout = value;
+                p.out.push_back((Pkt::Lmp(Lmp::u2_timeout(value)), None, Mark::default()));
+            }
+            _ => return Err(()),
+        }
+        p.idle = 0;
+        Ok(())
+    }
+
     /// ClearPortFeature (10.16.2.2): PORT_POWER and the change bits.
     pub fn clear_port_feature(&mut self, port: usize, feature: u8) -> Result<(), ()> {
         let p = self.ports.get_mut(port.wrapping_sub(1)).ok_or(())?;
@@ -245,6 +348,7 @@ impl Hub {
             PORT_POWER => {
                 p.powered = false;
                 p.mac = Mac::new(Role::Down, p.timing.clone());
+                p.mac.hub_port = true;
                 p.connected = false;
                 p.change = 0;
                 p.reset = Reset::None;
@@ -269,6 +373,11 @@ impl Hub {
             }
             _ => Err(()),
         }
+    }
+
+    /// The Hub and Port Status Change Bitmap (10.13.4): one byte, bit 0 the hub (no hub status change here), bit n port n when its wPortChange is not zero.
+    pub fn status_change_bitmap(&self) -> u8 {
+        self.ports.iter().take(7).enumerate().fold(0, |m, (i, p)| if p.change != 0 { m | 1 << (i + 1) } else { m })
     }
 
     /// GetPortStatus (10.16.2.6): `(wPortStatus, wPortChange)`.
@@ -321,6 +430,8 @@ impl Hub {
                 self.stats.class_requests += 1;
                 if wval == u16::from(PORT_LINK_STATE) {
                     self.set_port_link_state(port, (widx >> 8) as u8)?;
+                } else if wval == u16::from(PORT_U1_TIMEOUT) || wval == u16::from(PORT_U2_TIMEOUT) {
+                    self.set_port_timeout(port, wval as u8, (widx >> 8) as u8)?;
                 } else {
                     self.set_port_feature(port, wval as u8)?;
                 }
@@ -369,6 +480,19 @@ impl Hub {
                 }
                 _ => {}
             },
+            // the Status Change endpoint (10.13.1): an IN request is answered with the bitmap while a change bit is set, with NRDY otherwise (an ERDY follows the next change)
+            Pkt::Tp(t) if t.addr == self.addr && t.ep == 1 && t.dir_in && t.sub == SUB_ACK && t.nump > 0 => {
+                let map = self.status_change_bitmap();
+                if map != 0 {
+                    let d = Dph { addr: self.addr, seq: t.seq, ep: 1, dir_in: true, len: 1, ..Default::default() };
+                    self.sc_seq = t.seq.wrapping_add(1) & 31;
+                    self.sc_nrdy = false;
+                    self.up.send(Pkt::Dp(d), Some(vec![map]));
+                } else {
+                    self.sc_nrdy = true;
+                    self.up.send(Pkt::Tp(Tp { sub: SUB_NRDY, addr: self.addr, ep: 1, dir_in: true, ..Default::default() }), None);
+                }
+            }
             Pkt::Dp(d) if d.addr == self.addr && d.ep == 0 => {
                 let (data, bad) = p.dpp.unwrap_or((Vec::new(), true));
                 if d.setup {
@@ -414,6 +538,20 @@ impl Hub {
     /// One tick of the upstream port (`rx` from the wire, `far_term` the host's receiver termination).
     pub fn tick_up(&mut self, rx: Item, far_term: bool, now_ps: u64) -> Item {
         let out = self.up.tick(rx, far_term);
+        if self.ldm.is_some() {
+            let now_ps = self.up.now * self.up.cfg.tick_ps;
+            let ready = self.config != 0 && self.up.in_u0() && self.up.tx_backlog() == 0 && self.up.now >= self.ldm_next;
+            let max = self.ldm_max;
+            if let Some(rq) = self.ldm.as_mut() {
+                rq.tick(now_ps);
+                if ready && rq.exchanges < max {
+                    if let Some(l) = rq.trigger(now_ps) {
+                        self.ldm_next = self.up.now + self.ldm_gap;
+                        self.up.send(Pkt::Lmp(l), None);
+                    }
+                }
+            }
+        }
         if self.up.stats.u0_entries != self.up_u0_seen {
             self.up_u0_seen = self.up.stats.u0_entries;
             self.up_cap_due = true;
@@ -428,6 +566,14 @@ impl Hub {
                 Pkt::Lmp(l) => {
                     if l.sub == LMP_PORT_CFG {
                         self.up.send(Pkt::Lmp(Lmp::port_cfg_resp(true)), None);
+                    }
+                    if l.sub == LMP_PTM {
+                        let now = self.up.now * self.up.cfg.tick_ps;
+                        if let Some(rq) = self.ldm.as_mut() {
+                            if rq.response(&l, p.dl, now) {
+                                self.link_delay = ptm::units(rq.link_delay_ps);
+                            }
+                        }
                     }
                 }
                 Pkt::Itp { ts, corr } => {
@@ -451,6 +597,18 @@ impl Hub {
                     let (route, dl, df) = (d.route, p.dl, p.df);
                     self.route_down(p, Pkt::Dp(d), route, dl, df)
                 }
+            }
+        }
+        if self.sc_nrdy && self.status_change_bitmap() != 0 && self.up.tx_backlog() < 2 {
+            self.sc_nrdy = false;
+            self.up.send(Pkt::Tp(Tp { sub: SUB_ERDY, addr: self.addr, ep: 1, dir_in: true, ..Default::default() }), None);
+        }
+        while self.ssp.is_some() && self.up_out.is_empty() && self.up.tx_backlog() < 3 {
+            match self.ssp_pop() {
+                Some((_, _, (p, d, m))) => {
+                    self.up.send_marked(p, d, m);
+                }
+                None => break,
             }
         }
         while self.up.tx_backlog() < 3 {
@@ -557,9 +715,20 @@ impl Hub {
             p.cap_due = true;
         }
         let mut up_fwd: Vec<Out> = Vec::new();
+        let mut busy = p.out.iter().any(|(pk, _, _)| !matches!(pk, Pkt::Itp { .. }));
         while let Some(r) = p.mac.poll_rx() {
+            busy |= !matches!(r.pkt, Pkt::Itp { .. });
             match r.pkt {
                 Pkt::Lmp(l) => {
+                    if l.sub == LMP_PTM {
+                        // the LDM Responder of this downstream facing port answers a TS Request at the next opportunity (8.4.8.3.2.3)
+                        let now = p.mac.now * p.mac.cfg.tick_ps;
+                        p.resp.enable(true);
+                        p.resp.request(&l, now);
+                        if let Some(r) = p.resp.trigger(now) {
+                            p.out.push_back((Pkt::Lmp(r), None, Mark::default()));
+                        }
+                    }
                     if l.sub == LMP_PORT_CAP && !p.peer_cap {
                         p.peer_cap = true;
                         p.out.push_back((Pkt::Lmp(Lmp::port_cfg_gen(p.mac.splus())), None, Mark::default()));
@@ -573,14 +742,32 @@ impl Hub {
         while p.mac.tx_backlog() < 3 {
             match p.out.pop_front() {
                 Some((pk, d, m)) => {
+                    busy |= !matches!(pk, Pkt::Itp { .. });
                     p.mac.send_marked(pk, d, m);
                 }
                 None => break,
             }
         }
+        // the inactivity timers (10.4.1, 10.4.2.1): in U0 with no packet but ITPs for X us (Y x 256 us) the port initiates U1 (U2); 0 disables, FFh never initiates
+        if busy || st != L::U0 {
+            p.idle = 0;
+        } else {
+            p.idle += 1;
+            let u1 = (p.u1_timeout != 0 && p.u1_timeout != 0xff).then(|| p.timing.ns(u64::from(p.u1_timeout) * 1000));
+            let u2 = (p.u2_timeout != 0 && p.u2_timeout != 0xff).then(|| p.timing.ns(u64::from(p.u2_timeout) * 256_000));
+            if u1.is_some_and(|n| p.idle == n) {
+                p.mac.request_ux(Ux::U1);
+            } else if u2.is_some_and(|n| p.idle == n) {
+                p.mac.request_ux(Ux::U2);
+            }
+        }
         for u in up_fwd {
             self.stats.up_forwarded += 1;
-            self.up_out.push_back(u);
+            if self.ssp.is_some() {
+                self.ssp_push(i, u);
+            } else {
+                self.up_out.push_back(u);
+            }
         }
         out
     }

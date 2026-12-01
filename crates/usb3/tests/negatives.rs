@@ -365,6 +365,21 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.hp(0, tp(SUB_ACK, 1, true));
             w.end()
         }
+        Rule::HubDppRetry => {
+            w.c = usb3::checker::Checker::new(usb3::checker::CheckCfg { tseq_sets: common::TSEQ_SETS, hub_ports: [false, true], ..Default::default() });
+            w.to_u0();
+            let dph = Dph { addr: 5, ep: 1, dir_in: true, len: 4, ..Default::default() };
+            let rq = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 5, ep: 1, dir_in: true, nump: 1, ..Default::default() }));
+            w.ack(0, rq);
+            let s = w.dp(1, dph, &[1, 2, 3, 4]);
+            w.flush();
+            w.lc(0, Lc::Lbad);
+            w.flush();
+            w.lc(1, Lc::Lrty);
+            w.hp_seq(1, Pkt::Dp(dph), s, true);
+            w.tx[1].dpp(&[1, 2, 3, 4], crc32(&[1, 2, 3, 4]), false);
+            w.end()
+        }
         Rule::Retry => {
             w.to_u0();
             w.lc(0, Lc::Lrty);
@@ -644,7 +659,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             so_tp(&mut w, SUB_NRDY, SID_PRIME, 0, 0, false);
             w.end()
         }
-        Rule::HubDelay | Rule::HubRoute | Rule::DownLinkStateChange | Rule::DeferredHeader | Rule::ItpRegen | Rule::PayloadAbort | Rule::PortReset => hubneg::run(rule),
+        Rule::HubDelay | Rule::HubRoute | Rule::DownLinkStateChange | Rule::DeferredHeader | Rule::ItpRegen | Rule::PayloadAbort | Rule::PortReset | Rule::PmTimer | Rule::ResetProp | Rule::StatusChange | Rule::RemoteWake | Rule::HeaderBuffer | Rule::SspArbitration => hubneg::run(rule),
         Rule::DeferredDepth => {
             // a deferred transaction packet (a hub is part of the topology) with Hub Depth 5
             iso_stream_cfg(&mut w);

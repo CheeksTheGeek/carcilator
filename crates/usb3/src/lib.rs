@@ -39,6 +39,7 @@ pub mod proto;
 pub mod checker;
 pub mod pm2;
 pub mod ptm;
+pub mod ssp;
 pub mod hub;
 pub mod hubchk;
 pub mod pol;

@@ -97,6 +97,10 @@ impl TxAny {
     pub fn dpp(&mut self, d: &[u8], crc: u32, abort: bool) {
         if self.x2 && self.gen2 { self.lt2.dpp(d, crc, abort) } else if self.x2 { self.lt.dpp(d, crc, abort) } else if self.gen2 { self.g2.dpp(d, crc, abort) } else { self.g1.dpp(d, crc, abort) }
     }
+    /// A nullified data packet payload (Gen 2, 7.2.1.2.2): DPPABORT directly after the header.
+    pub fn dpp_nullified(&mut self) {
+        if self.x2 { self.lt2.dpp_nullified() } else if self.gen2 { self.g2.dpp_nullified() }
+    }
     /// A SYNC ordered set (Gen 2 only).
     pub fn sync(&mut self) {
         if self.x2 { self.lt2.sync() } else { self.g2.sync() }
@@ -548,6 +552,8 @@ pub struct RxPkt {
 /// Counters the testbenches print.
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
+    /// Data packet payloads a hub port did not send again with a re-sent data packet header (10.9.2.3, 7.2.4.1.12).
+    pub dpp_dropped: u32,
     /// Gen 2 idle states entered with data scrambling disabled (this port stops scrambling after its SDS).
     pub scr_off: u32,
     /// Lanes whose polarity this port found inverted and corrected (`rx_pol`).
@@ -636,6 +642,10 @@ pub struct Mac {
     pub role: Role,
     pub cfg: Timing,
     pub fault: Fault,
+    /// The port of a hub (README 7.48): a re-sent data packet header goes without its payload, "a hub shall not retransmit a DPP under any circumstances" (10.9.2.3, 7.2.4.1.12: "when
+    /// retransmitting a DP in SuperSpeed operation, a hub shall drop the DPP"; in SuperSpeedPlus operation it is replaced by a nullified DPP, 7.2.1.2.2). `hub_dpp_retry` is the defect.
+    pub hub_port: bool,
+    pub hub_dpp_retry: bool,
     pub st: L,
     pub now: u64,
     t_st: u64,
@@ -795,6 +805,8 @@ impl Mac {
             role,
             cfg,
             fault: Fault::None,
+            hub_port: false,
+            hub_dpp_retry: false,
             st: L::RxDetectQuiet,
             now: 0,
             t_st: 0,
@@ -2731,7 +2743,14 @@ impl Mac {
         } else {
             self.tx.hp(&b);
         }
-        if let Some(d) = &s.dpp {
+        let drop_dpp = s.resent && self.hub_port && !self.hub_dpp_retry;
+        if drop_dpp && s.dpp.is_some() {
+            self.stats.dpp_dropped += 1;
+            if self.splus() {
+                self.tx.dpp_nullified();
+            }
+        }
+        if let Some(d) = s.dpp.as_ref().filter(|_| !drop_dpp) {
             self.n_dpp += 1;
             let mut crc = crc32(d);
             if self.fault == Fault::BadCrc32(self.n_dpp) && !s.resent {

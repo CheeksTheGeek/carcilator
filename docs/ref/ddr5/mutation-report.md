@@ -6,7 +6,7 @@ Tool: `tools/ddr5/mutate.py` (cargo feature `mutation`, `crates/ddr5/src/mutatio
 scenario, catalogue) run with `DDR5_MUTATE=<kind>:<name>:<delta>`, and the mutant is `killed` when a test fails. `na` would mean the limit
 was never consulted by any test (a coverage gap). Results: `mutation-results/full-run.tsv`.
 
-## Final run (2026-11-30, JESD79-5 2020 Jul limits, with the refresh management, MPSM, ECC/ECS, PPR, ODT and DFE limits)
+## Final run (rerun of the whole list on the merged tree, 6 workers, same outcome; 2026-11-30, JESD79-5 2020 Jul limits, with the refresh management, MPSM, ECC/ECS, PPR, ODT and DFE limits)
 
 | | count |
 |---|---|

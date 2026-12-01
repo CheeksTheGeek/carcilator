@@ -74,6 +74,7 @@ pub struct Lg {
     pub pd: bool,
     pub pde_c: i64,
     pub pde_t: u64,
+    pub sre_t: u64,
     pub pdx_t: u64,
     pub pd_exit_nop_needed: bool,
     pub pd_gates: Vec<(Rule, i64)>,
@@ -105,6 +106,11 @@ pub struct Lg {
     pub first_cmd_t: Option<u64>,
     pub zq_latch_c: i64,
     pub fsp_busy_until: i64,
+    /// The last write of VREF(CA) (MR12), VREF(DQ) (MR14), VREF(CS) (MR15): (R2 cycle, the step was two codes or more).
+    pub vref_last: [Option<(i64, bool)>; 3],
+    /// End (ps) of the valid-WCK window after the last CAS(WS_OFF) (tWCKSTOP, Table 262), 0 = none; `wckstop_flagged`: already reported for this CAS.
+    pub wckstop_end: u64,
+    pub wckstop_flagged: bool,
     pub prac: HashMap<(u8, u32), u32>,
     pub abo: Abo,
     pub alert_fault: bool,
@@ -169,6 +175,7 @@ impl Lg {
             pd: false,
             pde_c: 0,
             pde_t: 0,
+            sre_t: 0,
             pdx_t: 0,
             pd_exit_nop_needed: false,
             pd_gates: Vec::new(),
@@ -200,6 +207,9 @@ impl Lg {
             first_cmd_t: None,
             zq_latch_c: i64::MIN / 2,
             fsp_busy_until: i64::MIN / 2,
+            vref_last: [None; 3],
+            wckstop_end: 0,
+            wckstop_flagged: false,
             prac: HashMap::new(),
             abo: Abo::default(),
             alert_fault: false,
@@ -230,6 +240,10 @@ pub struct Fe {
     pub edge: i64,
     pub last_rise_t: u64,
     pub ck_start_t: u64,
+    /// The last CK_t rising edge before the clock restart that set `ck_start_t` (the end of the last stop).
+    pub stop_from: u64,
+    /// Time of the last WCK edge seen.
+    pub wck_last_t: u64,
     pub tck: u64,
     st: FeState,
     r1_t: u64,
@@ -260,6 +274,8 @@ impl Fe {
             edge: 0,
             last_rise_t: 0,
             ck_start_t: 0,
+            stop_from: 0,
+            wck_last_t: 0,
             tck: 0,
             st: FeState::Idle,
             r1_t: 0,
@@ -593,6 +609,7 @@ impl Device {
             let f = &mut self.fe[p];
             let gap = if f.last_rise_t > 0 || f.edge > 0 { t - f.last_rise_t } else { 0 };
             if f.edge == 0 || gap > 8 * f.tck.max(1) {
+                f.stop_from = f.last_rise_t;
                 f.ck_start_t = t;
             }
             if f.edge > 0 && gap > 0 {
@@ -604,6 +621,17 @@ impl Device {
             f.edge += 1;
         }
         self.clock_checks(p);
+        // tWCKSTOP: at the first CK edge after the valid-WCK window that follows CAS(WS_OFF), the last WCK edge must lie within a quarter clock of its end (WCK runs at 2 x CK: an edge
+        // every quarter clock; that is the tolerance of this check, defined here)
+        if self.cfg.opt.clock_stop && self.lg[p].wckstop_end > 0 {
+            let (end, tck) = (self.lg[p].wckstop_end, self.cfg.tck_ps as u64);
+            if t >= end {
+                if self.fe[p].wck_last_t + tck / 4 < end {
+                    self.flag(Rule::tWCKSTOP, format!("last WCK edge {} ps before the end of the valid-WCK window after CAS(WS_OFF) (tWCKSTOP)", end - self.fe[p].wck_last_t));
+                }
+                self.lg[p].wckstop_end = 0;
+            }
+        }
         let edge = self.fe[p].edge;
         // second rising edge of a command
         if self.fe[p].st == FeState::WaitR2 {
@@ -670,17 +698,28 @@ impl Device {
         if !restarted {
             return;
         }
+        if !self.cfg.opt.clock_stop {
+            return;
+        }
+        // the clock was stopped: the stop must not have started before the valid-clock requirements ended (tSRECK after SRE: Max(5 ns, 3 nCK), Table 303; tCSLCK after PDE:
+        // Max(5 ns, 4 nCK), Table 306 note 1: the time AND the clock count). The last edge before the stop is `stop_from`.
         let tck = self.cfg.tck_ps as u64;
-        let lg = &self.lg[p];
-        let (sr, pd, sr_c, pde_t) = (lg.sr, lg.pd, lg.sr_c, lg.pde_t);
-        let _ = sr_c;
-        let _ = pd;
-        let _ = pde_t;
-        let _ = tck;
-        // the clock was stopped: the stop must not have started before the valid-clock requirements ended
-        let last = self.fe[p].last_rise_t;
-        let _ = last;
-        let _ = sr;
+        let stopped_at = self.fe[p].stop_from;
+        let (sr, pd, sre_t, pde_t) = (self.lg[p].sr, self.lg[p].pd, self.lg[p].sre_t, self.lg[p].pde_t);
+        if sr {
+            let need = self.lit("tSRECK", 5_000.max(3 * tck) as i64, tck as i64) as u64;
+            let got = stopped_at.saturating_sub(sre_t);
+            if got < need {
+                self.flag(Rule::tSRECK, format!("clock stopped {got} ps after SRE, tSRECK = {need} ps"));
+            }
+        }
+        if pd {
+            let need = self.lit("tCSLCK", 5_000.max(4 * tck) as i64, tck as i64) as u64;
+            let got = stopped_at.saturating_sub(pde_t);
+            if got < need {
+                self.flag(Rule::tCSLCK, format!("clock stopped {got} ps after PDE, tCSLCK = {need} ps"));
+            }
+        }
     }
 
     fn first_cs(&mut self, p: usize, t: u64) {
@@ -800,6 +839,7 @@ impl Device {
     // ------------------------------------------------------------------------------------------------ WCK edges: data beats
     fn on_wck_edge(&mut self, p: usize, sc: &ScIn, _lvl: bool) {
         let t = self.now;
+        self.fe[p].wck_last_t = t;
         let ui = self.ui();
         // writes: sample DQ
         let mut done = Vec::new();

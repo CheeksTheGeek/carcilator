@@ -118,3 +118,17 @@ tdbR2dbR_L	rule:tdbR2dbR_L:+1	killed	rules_core::t_dbr2dbr
 tdbR2dbR_L	rule:tdbR2dbR_L:-1	na	
 tdbR2dbR_S	rule:tdbR2dbR_S:+1	killed	rules_core::t_dbr2dbr  
 tdbR2dbR_S	rule:tdbR2dbR_S:-1	killed	rules_core::t_dbr2dbr  
+tCKSSR	lit:tCKSSR:+1	killed
+tCKSSR	lit:tCKSSR:-1	killed
+tCSLCK	lit:tCSLCK:+1	killed
+tCSLCK	lit:tCSLCK:-1	killed
+tSRECK	lit:tSRECK:+1	killed
+tSRECK	lit:tSRECK:-1	killed
+tVREFCA	rule:tVREFCA:+1	killed
+tVREFCA	rule:tVREFCA:-1	killed
+tVREFCS	rule:tVREFCS:+1	killed
+tVREFCS	rule:tVREFCS:-1	killed
+tVREFDQ	rule:tVREFDQ:+1	killed
+tVREFDQ	rule:tVREFDQ:-1	killed
+tWCKSTOP	lit:tWCKSTOP:+1	killed
+tWCKSTOP	lit:tWCKSTOP:-1	killed

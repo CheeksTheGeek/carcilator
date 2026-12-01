@@ -39,6 +39,9 @@ pub struct Options {
     pub temp_c: i32,
     /// tWCK2DQO the read data lags the WCK edge: 0 in the model (the shell may add delay). **Defined here.**
     pub wck2dqo_ps: u32,
+    /// Clock stop windows (JESD209-6 Tables 303 / 306): a gap of more than eight clock periods between two CK_t rising edges is a clock stop; the stop and the restart are
+    /// checked against tSRECK, tCSLCK and tCKSSR. Off by default (**defined here**): a bench that moves time without clocking would otherwise be read as stopping the clock.
+    pub clock_stop: bool,
 }
 
 impl Default for Options {
@@ -54,6 +57,7 @@ impl Default for Options {
             sub_ch_id: 0,
             temp_c: 25,
             wck2dqo_ps: 0,
+            clock_stop: false,
         }
     }
 }

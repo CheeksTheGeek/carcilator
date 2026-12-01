@@ -60,3 +60,10 @@ tRAS(max)|lit:tRAS_max
 tREFI(burst)|lit:tREFI_burst
 tREFI(postpone)|lit:tREFI_postpone
 tABO_ACT|lit:tABO_ACT
+tSRECK|lit:tSRECK
+tCSLCK|lit:tCSLCK
+tCKSSR|lit:tCKSSR
+tWCKSTOP|lit:tWCKSTOP
+tVREFCA|rule:tVREFCA
+tVREFDQ|rule:tVREFDQ
+tVREFCS|rule:tVREFCS

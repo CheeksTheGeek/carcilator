@@ -40,3 +40,12 @@ Per-row activation counters are initialised by the host (MR85 OP[2]=1, only REF/
 ## ECS (7.8.28), efficiency mode (7.8.29), PPR (7.8.16-17), training (4.2), MBIST (7.8.31), loopback (7.8.32), ZQ (4.2.2), temperature (7.8.12)
 Summarised in the model's gap list; modelled: efficiency mode SC selection, sPPR/hPPR guard key and row remap, CS training, CBT, WCK2CK leveling, RDC/WFF/RFF FIFO training, MR4 temperature/refresh multiplier, ZQ latch/reset as timed commands, DVFS/VRCG/VREF/FSP timing.
 Not modelled: electrical levels, ODT resistances beyond recording, MBIST execution, loopback, per-pin DFE, pre-emphasis, duty-cycle adjuster internals, ECS error scrubbing (counters only).
+
+## Clock-validity windows and VREF step time (added in the memory-gap work)
+* `Options::clock_stop` (off by default, defined here: a bench that moves time without clocking would read as a clock stop; a gap of more than eight clock periods between CK_t rising edges is a stop): the last CK edge before a stop in
+  self refresh must lie Max(5 ns, 3 nCK) after the SRE R2 edge (`tSRECK`, Table 303), in power-down Max(5 ns, 4 nCK) after the PDE R2 edge (`tCSLCK`, Table 306 note 1); the SRX R2 edge must follow the restart edge by 2 tCK + tXP
+  (`tCKSSR`, Table 303; tXP = Max(7 ns, 4 nCK)); `tCKCSH` (clock valid before CS high at power-down exit) is checked as before. `tWCKSTOP` (Table 262): WCK keeps toggling until Max(2 nCK, 6 ns) after the CAS(WS_OFF) R2 edge: at the first
+  CK edge after that window the last WCK edge must lie within a quarter clock of its end (tolerance defined here).
+* VREF step time (Tables 338-340, "VREF Step Time Long / Short", Min 250 / 200 ns + 0.5 tCK): consecutive MRW writes of MR12 (VREF(CA)), MR14 (VREF(DQ)) or MR15 (VREF(CS)) are at least that apart, Long after a change of two or more codes,
+  Short after a single code (the previous write's step size decides; defined here as the reading of the step time for MRW updates). `tVREF*_Weak` stay analog.
+* `tXPNT` (PDX-NT to the next valid command, Table 306) is not a check of this one-rank model: PDX-NT is the exit command of a non-target rank (note 15 of Table 255: valid only to a non-target device with dynamic write NT-ODT).

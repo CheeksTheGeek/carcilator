@@ -16,7 +16,7 @@ NEG_RATE2=${NEG_RATE2:-16:628:9}       # tRRD and tFAW can only be violated wher
 NEG_RULES2="5:tRRD 6:tFAW 15:tdbR2act"
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 # NEG id : rule name printed by the device (the controller term that is shortened)
-NEG_RULES="1:tRCDr 2:tRCDw 3:tRAS 4:tRPpb 7:tCCD 8:tWTR_L 9:tWTR_S 10:tRTW 11:nRTP 12:nWTP 14:tRFCdb 16:tSR 17:tXSR 18:tRPab 20:tPPD 21:tMRW 22:tMRR 23:RDA->ACT 24:WRA->ACT 29:tRFCab 31:tdbR2dbR_S 32:tdbR2dbR_L 33:tMRD"
+NEG_RULES="34:tVREFCA 35:tVREFDQ 36:tVREFCS 1:tRCDr 2:tRCDw 3:tRAS 4:tRPpb 7:tCCD 8:tWTR_L 9:tWTR_S 10:tRTW 11:nRTP 12:nWTP 14:tRFCdb 16:tSR 17:tXSR 18:tRPab 20:tPPD 21:tMRW 22:tMRR 23:RDA->ACT 24:WRA->ACT 29:tRFCab 31:tdbR2dbR_S 32:tdbR2dbR_L 33:tMRD"
 fail=0
 build() { # dir density tck band
   CPUS=$CPUS "$HERE/tools/lpddr6/build.sh" "$2" "$3" "$4" "$1" > "$1.build.log" 2>&1

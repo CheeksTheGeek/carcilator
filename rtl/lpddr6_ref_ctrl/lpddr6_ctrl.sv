@@ -249,13 +249,29 @@ module lpddr6_ctrl #(
     bank_rdy[b0] = c2 + P_TRFCDB; bank_rdy_id[b0] = 14; bank_rdy[b1] = c2 + P_TRFCDB; bank_rdy_id[b1] = 14;
   endtask
 
+  // VREF step time (Tables 338-340): MR12 (CA), MR14 (DQ), MR15 (CS) written again no sooner than 250 ns + 0.5 tCK after a change of two or more codes, 200 ns + 0.5 tCK after a single code
+  localparam int VR_LONG = (250000 + P_TCK_PS / 2 + P_TCK_PS - 1) / P_TCK_PS;
+  localparam int VR_SHORT = (200000 + P_TCK_PS / 2 + P_TCK_PS - 1) / P_TCK_PS;
+  longint vref_c [0:2] = '{NONE, NONE, NONE};
+  bit vref_long [0:2] = '{1, 1, 1};
+  int vref_old [0:2] = '{80, 80, 80};
+  int n_vref = 0;
   task automatic do_mrw(input int ma, input int op);
+    int vi;
+    vi = (ma == 12) ? 0 : (ma == 14) ? 1 : (ma == 15) ? 2 : -1;
     nt = 0;
     if (mrw_c != NONE) T(33, mrw_c + P_TMRD);
+    if (vi >= 0 && vref_c[vi] != NONE) T(34 + vi, vref_c[vi] + (vref_long[vi] ? VR_LONG : VR_SHORT) - 2);
     gate(0);
     slot(1, 4'b0001, 4'b0100, (ma >> 4) & 15, ma & 15, 1);
     slot(1, 4'b0001, 4'b0011, (op >> 4) & 15, op & 15, 1);
     mrw_c = cyc; any_c = cyc;
+    if (vi >= 0) begin
+      vref_long[vi] = ((vref_old[vi] > (op & 127)) ? vref_old[vi] - (op & 127) : (op & 127) - vref_old[vi]) >= 2;
+      vref_old[vi] = op & 127;
+      vref_c[vi] = cyc;
+      n_vref = n_vref + 1;
+    end
   endtask
   task automatic do_cas;      // CAS WS=1: synchronise WCK2CK
     nt = 0; gate(0);
@@ -310,6 +326,10 @@ module lpddr6_ctrl #(
     do_mrw(22, 8'h20);
     do_cas();
     repeat (4) des();
+    // ---- VREF writes (Tables 338-340): a two-code change then a single-code change of each register, each write a step time after the previous one
+    do_mrw(12, 8'h58); do_mrw(12, 8'h59); do_mrw(12, 8'h59);
+    do_mrw(14, 8'h5a); do_mrw(14, 8'h5b); do_mrw(14, 8'h5b);
+    do_mrw(15, 8'h48); do_mrw(15, 8'h49); do_mrw(15, 8'h49);
     // ---- training: MRR, RDC pattern, FIFO
     do_mrr(2, 8'h02);
     // ---- directed phase: each timing term binds

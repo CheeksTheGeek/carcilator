@@ -178,7 +178,7 @@ impl Device {
             Cmd::Act2 { row_lo } => self.do_act2(lg, &tm, row_lo, c2, r2_t),
             Cmd::Wr { long, ws, ap, col, bank, target, .. } => self.do_wr(p, lg, &tm, long, ws, ap, col, bank, target, c2, r2_t),
             Cmd::Rd { long, ws, ap, col, bank, .. } => self.do_rd(p, lg, &tm, long, ws, ap, col, bank, c2, r2_t),
-            Cmd::Cas { ws, ws_off } => self.do_cas(p, lg, &tm, ws, ws_off, c2),
+            Cmd::Cas { ws, ws_off } => self.do_cas(p, lg, &tm, ws, ws_off, c2, r2_t),
             Cmd::Mrr { ws, ma, .. } => self.do_mrr(p, lg, &tm, ws, ma, c2, r2_t),
             Cmd::Mpc { op } => self.do_mpc(p, lg, &tm, op, c2, r2_t),
             Cmd::Mrw1 { ma, bc } => {
@@ -333,6 +333,7 @@ impl Device {
         }
         self.lg[lg].sr = true;
         self.lg[lg].sr_c = c2;
+        self.lg[lg].sre_t = r2_t;
         let _ = pd;
         if pd {
             self.lg[lg].pd = true;
@@ -350,6 +351,15 @@ impl Device {
         }
         let (since, t) = (self.lg[lg].sr_c, self.cfg.max_ns_nck(15.0, 4));
         self.chk(Rule::tSR, since, t, c2, "SRE to SRX");
+        // tCKSSR (Table 303): after a clock stop in self refresh the clock must run 2 tCK + tXP before the SRX (measured at its R2 edge, defined here)
+        if self.cfg.opt.clock_stop && self.fe[p].ck_start_t > self.lg[lg].sre_t {
+            let tck = self.cfg.tck_ps as i64;
+            let need = self.lit("tCKSSR", 2 * tck + self.cfg.max_ns_nck(7.0, 4) * tck, tck) as u64;
+            let got = r2_t.saturating_sub(self.fe[p].ck_start_t);
+            if got < need {
+                self.flag(Rule::tCKSSR, format!("SRX {got} ps after the clock restart, tCKSSR = {need} ps"));
+            }
+        }
         self.lg[lg].sr = false;
         self.lg[lg].srx_c = c2;
         self.lg[lg].srx_t = r2_t;
@@ -595,7 +605,7 @@ impl Device {
         }
     }
 
-    fn do_cas(&mut self, p: usize, lg: usize, tm: &Tm, ws: bool, ws_off: bool, c2: i64) {
+    fn do_cas(&mut self, p: usize, lg: usize, tm: &Tm, ws: bool, ws_off: bool, c2: i64, r2_t: u64) {
         let _ = (p, tm);
         if ws && ws_off {
             self.flag(Rule::cas_cmd, "CAS with WS=1 and WS_OFF=1".into());
@@ -612,6 +622,10 @@ impl Device {
             self.lg[lg].wck_expiry = i64::MAX / 2;
         }
         if ws_off {
+            // tWCKSTOP (Table 262): WCK stays valid (toggling) until Max(2 nCK, 6 ns) after the CAS(WS_OFF)
+            let tck = self.cfg.tck_ps as u64;
+            self.lg[lg].wckstop_end = r2_t + self.lit("tWCKSTOP", 6_000.max(2 * tck) as i64, tck as i64) as u64;
+            self.lg[lg].wckstop_flagged = false;
             self.lg[lg].wck_sync = false;
             self.lg[lg].cas_off_c = c2;
             self.lg[lg].wck_expiry = HALF;
@@ -957,6 +971,19 @@ impl Device {
 
     fn write_mr(&mut self, lg: usize, ma: u8, op: u8, c2: i64) {
         let sp = self.lg[lg].mr.fsp_wr();
+        // VREF step time (JESD209-6 Tables 338-340, "VREF Step Time Long / Short", Min 250 / 200 ns + 0.5 tCK; Long for a change of two or more codes, Short for a single one):
+        // a write of VREF(CA) / VREF(DQ) / VREF(CS) must follow the previous write of the same register by that time (defined here as the reading of the step time for MRW updates)
+        if matches!(ma, 12 | 14 | 15) {
+            let i = [12, 14, 15].iter().position(|&x| x == ma).unwrap();
+            let (rule, old) = ([Rule::tVREFCA, Rule::tVREFDQ, Rule::tVREFCS][i], self.lg[lg].mr.raw(ma, sp) & 0x7f);
+            if let Some((since, long)) = self.lg[lg].vref_last[i] {
+                let tck = self.cfg.tck_ps as i64;
+                let need = self.cfg.ps_to_nck(if long { 250_000 } else { 200_000 } + tck / 2);
+                self.chk(rule, since, need, c2, "VREF write to the next write of the same VREF register");
+            }
+            let new = op & 0x7f;
+            self.lg[lg].vref_last[i] = Some((c2, (old as i32 - new as i32).abs() >= 2));
+        }
         let old13 = self.lg[lg].mr.raw(13, 0);
         match ma {
             13 => {

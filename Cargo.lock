@@ -261,6 +261,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "usbpd"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "vfio-user"
 version = "0.1.0"
 

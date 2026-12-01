@@ -1,0 +1,113 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The USB Type-C / USB PD rule catalogue. `C`: Type-C CC logic and attach / detach behaviour (USB Type-C R2.5 section 4). `P`: PD physical layer (USB PD R3.3 chapter 5). `L`:
+//! protocol layer (7.32, 9.1). `E`: policy engine (chapter 7, 8.3). `V`: structured VDM (6.4.4, 8.3). `B`: BIST (5.4.1, 6.4.3). `T`: TCPCI register interface (USB Type-C Port
+//! Controller Interface R2 V1.3). `docs/ref/usbpd/rules.md` is generated from this enum by `tests/catalogue.rs` and gated against it. "PD n" is USB PD R3.3 V1.0 (2026-10-16)
+//! cited by section / table, "PD-ECN <name>" an R3.2 V1.2 ECN that R3.3 folds in, "TC n" USB Type-C R2.5, "TCPCI n" the TCPCI specification; "defined here" marks a number or a
+//! choice the specifications leave open (`docs/ref/usbpd/README.md` section 3).
+
+use periph::rule_enum;
+
+rule_enum! {
+    /// A USB Type-C / USB PD rule.
+    pub enum Rule {
+        // ---- C: Type-C CC logic -----------------------------------------------------------------------------------------
+        PinDefined => ("UPD-C1", "TC 4.5.1, defined here (README 3)", "a CC pin's termination controls are known (no X / Z) and at most one of Rp, Rd, Ra is asserted on a pin"),
+        SinkOnlyRd => ("UPD-C2", "TC 4.5.2.2.3, 4.5.2.2.4", "a port that is only a Sink never presents Rp, it terminates a CC pin with Rd or leaves it open"),
+        SourceOnlyRp => ("UPD-C3", "TC 4.5.2.2.7, 4.5.2.2.8, 4.5.2.2.9", "a port that is only a Source never presents Rd or Ra, it terminates a CC pin with Rp or leaves it open"),
+        DrpPeriod => ("UPD-C4", "TC Table 4-33 (tDRP)", "a DRP that is not attached completes a Source to Sink and back advertisement every 50 .. 100 ms"),
+        DrpDuty => ("UPD-C5", "TC Table 4-33 (dcSRC.DRP)", "a DRP advertises Source (Rp) 30 .. 70 % of the time of every tDRP period"),
+        RoleGap => ("UPD-C6", "TC Table 4-33 (tDRPTransition), Table 4-34 (tErrorRecovery), 4.5.2.2.2.1", "a port without any termination for longer than tDRPTransition (1 ms) stays that way for at least tErrorRecovery (25 ms, 240 ms after VCONN)"),
+        AttachDebounce => ("UPD-C7", "TC Table 4-34 (tCCDebounce), 4.5.2.2.8.2", "a Source applies VBUS no earlier than tCCDebounce (100 ms) after the Sink's Rd was first present on the connected CC pin"),
+        VbusOn => ("UPD-C8", "TC Table 4-32 (tVBUSON), Table 4-34 (tCCDebounce)", "a Source supplies VBUS within tCCDebounce (200 ms) + tVBUSON (275 ms) after the Sink's Rd was first present (Rd present continuously, VBUS at vSafe0V)"),
+        VbusOff => ("UPD-C9", "TC Table 4-32 (tVBUSOFF), Table 4-34 (tSRCDisconnect), 4.5.2.2.9.2", "after the Sink's Rd is gone a Source removes VBUS to vSafe0V within tSRCDisconnect (20 ms) + tVBUSOFF (650 ms)"),
+        VconnOn => ("UPD-C10", "TC Table 4-32 (tVCONNON), 4.5.2.2.9.1", "a Source that supplies VCONN does so within tVCONNON (2 ms) of VBUS reaching vSafe5V"),
+        VconnPin => ("UPD-C11", "TC 4.5.2.2.9.1", "VCONN is supplied to the CC pin that is not connected through the cable, never to the connected CC pin"),
+        VconnOff => ("UPD-C12", "TC Table 4-32 (tVCONNOFF), 4.5.2.2.9.2", "a Source stops supplying VCONN within tSRCDisconnect (20 ms) + tVCONNOFF (35 ms) of the Sink's Rd being gone"),
+        NoVbusUnattached => ("UPD-C13", "TC 4.5.2.2.7.1, 4.5.2.2.8.1", "a Source does not drive VBUS while no Sink (Rd) is present on its connected CC pin"),
+        RaRaNoAttach => ("UPD-C14", "TC 4.5.2.2.8.2, revision history 2.3 (Audio Adapter Accessory Mode deprecated)", "a Source that senses Ra on both CC pins does not attach and does not apply VBUS"),
+        // ---- P: PD physical layer -----------------------------------------------------------------------------------------
+        UiRange => ("UPD-P1", "PD Table 5.9 (tUnitInterval)", "every unit interval of a transmission is 3.03 .. 3.70 us"),
+        BitRateDrift => ("UPD-P2", "PD Table 5.10 (pBitRate), 5.3.4", "the bit rate after the preamble differs from the average bit rate of the last 32 preamble bits by at most 0.25 %"),
+        Preamble => ("UPD-P3", "PD 5.3.1.1.1", "the preamble is 64 bits of alternating 0 and 1, starting with 0 and ending with 1, BMC encoded and not 4b5b encoded"),
+        BmcCoding => ("UPD-P4", "PD 5.3.1, 5.3.4", "every bit cell starts with a transition and a 1 has one more transition at mid cell"),
+        SymbolCode => ("UPD-P5", "PD Table 5.2, 5.3.2.3", "the header, data objects and CRC are 4b5b symbols of Table 5.2, K-codes appear only in the ordered set and as the EOP"),
+        OrderedSet => ("UPD-P6", "PD Tables 5.3, 5.4, 5.3.2.2", "the four K-codes after the preamble are one of the SOP*, Hard Reset or Cable Reset ordered sets"),
+        Crc32 => ("UPD-P7", "PD 5.3.1.1.4", "the CRC-32 of the payload (polynomial 04C11DB7h, initial FFFFFFFFh, complemented, residual C704DD7Bh) is correct"),
+        Eop => ("UPD-P8", "PD 5.3.1.1.5", "a message ends with exactly one EOP K-code, which is the last symbol of the transmission"),
+        ResetSignalling => ("UPD-P9", "PD 5.3.1.2, Table 5.4", "Hard Reset and Cable Reset signalling are the preamble and the four K-codes of Table 5.4 only, without payload, CRC or EOP"),
+        EndDrive => ("UPD-P10", "PD Table 5.10 (tEndDriveBMC)", "the transmitter ceases to drive the line within tEndDriveBMC (23 us) after the end of the last bit"),
+        HoldLow => ("UPD-P11", "PD Table 5.10 (tHoldLowBMC)", "after the final high-to-low transition the transmitter keeps driving for at least tHoldLowBMC (1 us)"),
+        InterFrameGap => ("UPD-P12", "PD Table 5.10 (tInterFrameGap), 5.3.4.9", "a transmission starts at least tInterFrameGap (25 us) after the end of the last bit of the previous frame on the bus"),
+        Collision => ("UPD-P13", "PD 5.2.2, 5.2.2.1", "a port does not start a transmission while the other port is driving the line (the bus is Idle only when no transition was seen)"),
+        // ---- L: protocol layer --------------------------------------------------------------------------------------------
+        GoodCrcTiming => ("UPD-L1", "PD 7.31.1 (tTransmit), Table 7.10", "the GoodCRC for a received message starts within tTransmit (195 us) of the end of the received message"),
+        GoodCrcMissing => ("UPD-L2", "PD 7.32.1.2, 6.3.1", "every message received with a good CRC and not a GoodCRC is acknowledged with a GoodCRC"),
+        GoodCrcId => ("UPD-L3", "PD 6.1.2, 6.3.1", "the MessageID of a GoodCRC is the MessageID of the message it acknowledges"),
+        GoodCrcForm => ("UPD-L4", "PD 6.1.3", "the GoodCRC of a message with Specification Revision 01b (Revision 2.0) has 01b in its own Specification Revision field"),
+        MessageIdSequence => ("UPD-L5", "PD 7.32.1.1", "a message that follows an acknowledged one carries the MessageID incremented by one (modulo 8), the first message after a reset carries 0"),
+        RetrySameId => ("UPD-L6", "PD 7.32.1.1", "a retry of an unacknowledged message is the same message with the same MessageID"),
+        RetryTiming => ("UPD-L7", "PD 7.31.1, Table 7.10 (tReceive, tRetry), 7.32.1.1", "a retry starts after the CRCReceiveTimer tReceive (900 .. 1100 us) and within tRetry (195 us) of its expiry"),
+        RetryCount => ("UPD-L8", "PD 7.32.2, Table 7.12 (nRetryCount)", "a message is retried at most nRetryCount (2) times"),
+        SoftResetId => ("UPD-L9", "PD 7.32.1.2 note, 6.3.13", "a Soft_Reset message and the Accept that answers it carry MessageID 0"),
+        ResetCounters => ("UPD-L10", "PD 7.32.1.3 rule 1", "after Hard Reset signalling or a Soft_Reset both ports restart their MessageID counters at 0"),
+        DuplicateDropped => ("UPD-L11", "PD 7.32.1.2", "a received message whose MessageID equals the stored one (a retry) is acknowledged with a GoodCRC but not processed again"),
+        HeaderRoles => ("UPD-L12", "PD Table 6.2", "the Port Power Role and Port Data Role bits of a message on SOP are the sender's present roles"),
+        RevisionField => ("UPD-L13", "PD 6.1.3, Table 6.1", "the Specification Revision a port uses is the lowest revision common to both ports and never above its own"),
+        ChunkSize => ("UPD-L14", "PD 6.5.1.1, Table 6.74", "every chunk of a chunked extended message except the last carries MaxExtendedMsgChunkLen (26) bytes, the last the remainder padded to a data object"),
+        ChunkSequence => ("UPD-L15", "PD 6.5.1, Table 6.57", "a chunk response carries the chunk number that was requested and the same message type, chunk numbers start at 0 and are at most 9"),
+        ChunkRequestTiming => ("UPD-L16", "PD 7.31.15.2 (tChunkReceiverRequest)", "the receiver of a chunk that needs another requests it within tChunkReceiverRequest (15 ms) of its GoodCRC"),
+        ChunkResponseTiming => ("UPD-L17", "PD 7.31.15.3 (tChunkReceiverResponse)", "the sender answers a chunk request within tChunkReceiverResponse (15 ms) of its GoodCRC"),
+        UnchunkedLong => ("UPD-L18", "PD 6.5.1.1, Table 6.58, 7.32.2", "an extended message of more than MaxExtendedMsgLegacyLen (26) bytes is chunked unless both ports advertised unchunked support"),
+        SourceSinkTx => ("UPD-L19", "PD 7.2, 7.31.13.1 (tSinkTx), Table 5.1", "a Source starts an AMS only after presenting Rp = SinkTxNG (1.5 A) for at least tSinkTx (16 ms)"),
+        SinkAmsRp => ("UPD-L20", "PD 7.2, 7.31.13.1, Table 5.1", "a Sink starts an AMS only while Rp is SinkTxOK (3.0 A), or tSinkDelay (5 ms) has not yet elapsed after SinkTxNG was asserted"),
+        // ---- E: policy engine -----------------------------------------------------------------------------------------------
+        FirstSourceCap => ("UPD-E1", "PD 7.31.3.3 (tFirstSourceCap)", "a Source sends its first Source_Capabilities within tFirstSourceCap (250 ms) of VBUS reaching vSafe5V"),
+        CapsContent => ("UPD-E2", "PD 6.4.1.1, 6.4.1.3, Tables 6.8 .. 6.17, Table 3-1, PD-ECN Disallow Source cap PPS APDO without AVS APDO, PD-ECN SPR Sink AVS deprecation", "a Source_Capabilities message has 1 to 7 valid PDOs, the vSafe5V fixed PDO first, then fixed, battery, variable, AVS and PPS PDOs in increasing voltage order, no repeated voltage; a PPS APDO comes with the SPR AVS APDO, the SPR AVS APDO with the 15 V fixed PDO and with Maximum Current fields equal to those of the 15 V / 20 V fixed PDOs; Sink_Capabilities carry no SPR AVS APDO"),
+        CapsInterval => ("UPD-E3", "PD 7.31.3.1 (tTypeCSendSourceCap), Table 7.12 (nCapsCount)", "a Source repeats Source_Capabilities every tTypeCSendSourceCap (100 .. 200 ms) while no GoodCRC arrives, at most nCapsCount (50) times"),
+        RequestResponse => ("UPD-E4", "PD 7.31.2 (tReceiverResponse)", "a Source answers a Request with Accept, Reject or Wait within tReceiverResponse (15 ms) of its GoodCRC"),
+        RequestValid => ("UPD-E5", "PD 6.4.2, Tables 6.19 .. 6.22", "a Request names an existing object position and asks for no more than the PDO offers, with the deprecated Maximum Operating Current equal to the Operating Current"),
+        AcceptInvalid => ("UPD-E6", "PD 6.4.2, 7.9.2", "a Source rejects (never accepts) a Request that is not valid for the offered PDO"),
+        PsRdyTiming => ("UPD-E7", "PD Table 4.7 (tSrcTransition, tSrcTransReq)", "after the GoodCRC of the Accept a Source sends PS_RDY no earlier than tSrcTransition (25 ms) and within tSrcTransReq (325 ms)"),
+        VoltageAtPsRdy => ("UPD-E8", "PD 7.9.3, 4.2.3", "when a Source sends PS_RDY VBUS is at the negotiated voltage (within 5 %)"),
+        RequestTiming => ("UPD-E9", "PD 7.31.2 (tSenderResponse), 7.9.2", "a Sink sends its Request within tSenderResponse (27 ms) of the GoodCRC of Source_Capabilities"),
+        PsTransitionTimeout => ("UPD-E10", "PD 7.31.5.1 (tPSTransition), 7.9.2", "a Sink that does not get PS_RDY within tPSTransition (450 .. 550 ms) of the Accept sends Hard Reset signalling"),
+        HardResetVbus => ("UPD-E11", "PD 4.4, 7.31.10.2 (tPSHardReset), Table 4.9 (tSafe0V)", "after Hard Reset signalling a Source takes VBUS to vSafe0V starting tPSHardReset (25 .. 35 ms) after its last bit and reaching it within tSafe0V (650 ms)"),
+        HardResetRecover => ("UPD-E12", "PD 4.4, Table 4.7 (tSrcRecover, tSrcTurnOn)", "after vSafe0V a Source waits tSrcRecover (at least 660 ms) and brings VBUS to vSafe5V within tSrcTurnOn (275 ms)"),
+        SoftResetAccept => ("UPD-E13", "PD 6.3.13, 7.7, 7.31.2 (tReceiverResponse)", "the receiver of a Soft_Reset answers with Accept within tReceiverResponse (15 ms) of its GoodCRC"),
+        SwapResponse => ("UPD-E14", "PD 7.31.2 (tReceiverResponse), 6.3.9 .. 6.3.11", "DR_Swap, PR_Swap and VCONN_Swap are answered with Accept, Reject, Wait or Not_Supported within tReceiverResponse (15 ms)"),
+        PrSwapOffTiming => ("UPD-E15", "PD 7.10, Table 4.7 (tSrcTransition, tSrcTransOff)", "after the GoodCRC of the Accept of a PR_Swap the old Source sends PS_RDY no earlier than tSrcTransition (25 ms) and within tSrcTransOff (690 ms)"),
+        PrSwapVbusOff => ("UPD-E16", "PD 7.10, 4.5", "the old Source has stopped supplying VBUS when it sends PS_RDY in a power role swap"),
+        PrSwapVbusOn => ("UPD-E17", "PD 7.10", "the new Source applies VBUS only after the PS_RDY of the old Source"),
+        PrSwapOnTiming => ("UPD-E18", "PD 7.10, Table 4.7 (tSrcTransOn)", "the new Source sends its PS_RDY with VBUS at vSafe5V within tSrcTransOn (280 ms) of the GoodCRC of the old Source's PS_RDY"),
+        SwapSourceStart => ("UPD-E19", "PD 7.31.7.1 (tSwapSourceStart), Table 7.10", "the new Source sends Source_Capabilities no earlier than tSwapSourceStart (20 ms) after the GoodCRC of its PS_RDY"),
+        VconnSwapMbb => ("UPD-E20", "PD 7.13, TC 4.5.2.2.9.1", "in a VCONN_Swap the new VCONN Source turns VCONN on before the old one turns it off (make before break)"),
+        VconnSwapTiming => ("UPD-E21", "PD 7.13, 7.31.12 (tVconnSourceOn, tVconnSourceOff)", "the new VCONN Source sends PS_RDY with VCONN on within tVconnSourceOn (50 ms) of the Accept, the old one turns VCONN off within tVconnSourceOff (25 ms) of the PS_RDY"),
+        AmsRepeat => ("UPD-E22", "PD 7.4.5, 7.31.4.2 (tAMSRepeat), PD-ECN Standardize AMS Repetition", "after Reject, Wait or Not_Supported the initiator does not repeat the same AMS (same message type and payload) for tAMSRepeat (100 ms)"),
+        NotSupported => ("UPD-E23", "PD 6.3.16, 7.4.4, Table 6.4, PD-ECN Negative AMS Acknowledgement", "a message with a reserved type or one that is not supported is answered with Not_Supported (PD 3.x), within tReceiverResponse (15 ms)"),
+        EprEnterAck => ("UPD-E24", "PD 6.4.9, 7.30.1 (EPR Mode Entry AMS), PD-ECN Update EPR Entry Flow", "the Source answers EPR_Mode Enter with Enter Acknowledged within tReceiverResponse (15 ms), then Enter Succeeded or Enter Failed, in that order"),
+        EprEnterTiming => ("UPD-E25", "PD Table 7.10 (tEnterEPR), 7.31.18.1", "Enter Succeeded or Enter Failed arrives within tEnterEPR (550 ms) of the GoodCRC of EPR_Mode Enter"),
+        EprCaps => ("UPD-E26", "PD 7.30.2, 7.31.3.3", "after Enter Succeeded the Source sends EPR_Source_Capabilities within tFirstSourceCap (250 ms), with seven SPR object positions followed by EPR PDOs"),
+        EprRequest => ("UPD-E27", "PD 6.4.8, 7.30.3", "in EPR Mode a Sink asks with EPR_Request (the RDO followed by a copy of the PDO), outside EPR Mode with Request"),
+        // ---- V: structured VDM ---------------------------------------------------------------------------------------------
+        VdmResponseTime => ("UPD-V1", "PD 7.31.11.1 (tVDMReceiverResponse)", "a responder answers a Structured VDM request within tVDMReceiverResponse (15 ms) of its GoodCRC"),
+        VdmHeader => ("UPD-V2", "PD Table 6.33", "a Structured VDM Header has VDM Type 1, version major 01b, a valid command, the object position zero for commands 1 .. 3 and 7 .. 15, never zero for Enter Mode, Exit Mode, Attention"),
+        VdmResponseType => ("UPD-V3", "PD Table 6.33, 8.3", "the response to a Structured VDM request is ACK, NAK or BUSY with the same SVID and command (an ACK to Discover Identity carries at least the ID Header, Cert Stat and Product VDO)"),
+        VdmVersion => ("UPD-V4", "PD 8.5.1, Table 6.33", "a responder uses the lower of its own and the initiator's Structured VDM version"),
+        VdmInitiator => ("UPD-V5", "PD 8.3, 8.6.5", "only a DFP initiates Discover Identity, Discover SVIDs, Discover Modes, Enter Mode and Exit Mode on SOP"),
+        CablePlugVconn => ("UPD-V7", "PD 6.1.3, 7.31.12", "only the port that is the VCONN Source sends messages on SOP' and SOP''"),
+        // ---- B: BIST -------------------------------------------------------------------------------------------------------------
+        BistDeprecated => ("UPD-B1", "PD Table 6.23, PD-ECN BIST Shared Test Mode Deprecation", "a port does not send BIST Shared Test Mode Entry or Exit (modes 1001b and 1010b are deprecated)"),
+        BistInvalidIgnored => ("UPD-B2", "PD Table 6.23", "a BIST message with a deprecated or invalid mode is acknowledged with GoodCRC and otherwise ignored (no response message)"),
+        BistCarrierEntry => ("UPD-B3", "PD 7.31.6.1 (tBISTCarrierMode), 5.4.1", "after the GoodCRC of a BIST Carrier Mode message the port starts the continuous alternating 1 / 0 BMC carrier within tBISTCarrierMode (300 ms)"),
+        BistCarrierDuration => ("UPD-B4", "PD 7.31.6.2 (tBISTContMode)", "the BIST carrier lasts 30 .. 60 ms and is not formatted as a packet"),
+        BistTestData => ("UPD-B5", "PD 6.4.3.1", "after a BIST Test Data message the port sends no message except GoodCRC until Hard Reset signalling"),
+        // ---- T: TCPCI register interface (the TCPM's use of the TCPC) ---------------------------------------------------------------
+        TcpciRegister => ("UPD-T1", "TCPCI Table 4-1", "the TCPM accesses only registers of the register map (Table 4-1)"),
+        TcpciReadOnly => ("UPD-T2", "TCPCI Table 4-1 (access column)", "the TCPM does not write a register that is read only"),
+        TcpciCommand => ("UPD-T3", "TCPCI 4.4.8, Table 4-27", "the TCPM issues only the COMMAND codes of Table 4-27 and none that is invalid in the TCPC's present state (SinkVbus while sourcing, SourceVbusDefaultVoltage while sinking, SourceVbusNondefaultVoltage while sinking or not sourcing)"),
+        TcpciTxBuffer => ("UPD-T4", "TCPCI 4.4.16, Table 4-40", "the TRANSMIT_BUFFER write has I2C_WRITE_BYTE_COUNT equal to the bytes written, at most 30 (DEVICE_CAPABILITIES_2.LongMessage = 0), a whole message (2 bytes + 4 per data object), and TRANSMIT follows a written message"),
+        TcpciTransmit => ("UPD-T5", "TCPCI 4.4.15, Table 4-39", "the reserved bits B7..6 and B3 of TRANSMIT are zero"),
+        TcpciRoleControl => ("UPD-T6", "TCPCI 4.4.5.2, Table 4-16", "with ROLE_CONTROL.DRP set CC1 and CC2 are both Rp or both Rd"),
+        TcpciRxRead => ("UPD-T7", "TCPCI 4.4.14, Table 4-37", "the TCPM reads no more than READABLE_BYTE_COUNT bytes of the RECEIVE_BUFFER after the count"),
+    }
+}

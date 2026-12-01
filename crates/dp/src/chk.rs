@@ -64,6 +64,13 @@ pub struct Checker {
     hpd_high: bool,
     fall: u64,
     last_irq_rise: Option<u64>,
+    /// Link maintenance (CTS-LL 4.3.2): the rising edge of the last IRQ_HPD still waiting for its status read, the time of a status read that showed a lost lock (a re-training is due), and the end of the
+    /// 10 ms in which a link whose locks are all set must not be re-trained.
+    irq_wait: Option<u64>,
+    /// HPD edges seen on the DFP side of the LTTPR chain (time, level) that did not reach the DPTX yet (DP-R12).
+    hpd_dfp: std::collections::VecDeque<(u64, bool)>,
+    retrain_due: Option<u64>,
+    quiet_until: u64,
     need_caps: bool,
     need_status: bool,
     // DPCD view
@@ -144,6 +151,10 @@ impl Checker {
             hpd_high: false,
             fall: 0,
             last_irq_rise: None,
+            irq_wait: None,
+            hpd_dfp: Default::default(),
+            retrain_due: None,
+            quiet_until: 0,
             need_caps: true,
             need_status: false,
             caps: [0; 256],
@@ -194,6 +205,7 @@ impl Checker {
     /// One raw main-link symbol cycle (lane `l` = `c[l]`) at time `t`.
     pub fn ml(&mut self, t: u64, c: [Sym; 4]) {
         self.t = t;
+        self.retrain_deadline(t);
         self.rx.now_ps = t;
         self.rx.push(c);
         self.drain_rx();
@@ -367,8 +379,24 @@ impl Checker {
 
     // ---- HPD -----------------------------------------------------------------------------------------------------------
 
+    /// An HPD edge on the DFP side of the LTTPR chain (the DPRX's HPD): it must reach the DPTX (`hpd`) within 200 us per repeater (DP-R12).
+    pub fn hpd_dfp(&mut self, t: u64, level: bool) {
+        self.hpd_dfp.push_back((t, level));
+    }
+
     pub fn hpd(&mut self, t: u64, level: bool) {
         self.t = t;
+        if let Some(&(t0, l0)) = self.hpd_dfp.front()
+            && l0 == level
+        {
+            self.hpd_dfp.pop_front();
+            if let Some(n) = self.lttpr.count() {
+                let lim = n as u64 * limu("R_hpd_us", 200) * US;
+                if t.saturating_sub(t0) > lim {
+                    self.v(Rule::LttprHpdDelay, format!("HPD edge passed {} us after it arrived on the DFP of the {n} LTTPRs (at most {} us)", (t - t0) / US, lim / US));
+                }
+            }
+        }
         if level == self.hpd_high {
             return;
         }
@@ -392,6 +420,7 @@ impl Checker {
             }
             self.last_irq_rise = Some(t);
             self.need_status = true;
+            self.irq_wait = Some(t);
         } else if w > limu("H_disc", 2 * MS) {
             self.need_caps = true;
             self.after_hpd = true;
@@ -407,8 +436,18 @@ impl Checker {
 
     // ---- AUX -----------------------------------------------------------------------------------------------------------
 
+    fn retrain_deadline(&mut self, t: u64) {
+        if let Some(d) = self.retrain_due
+            && t > d + limu("H_retrain_ms", 100) * MS
+        {
+            self.retrain_due = None;
+            self.v(Rule::LinkMaintenance, "the link was not re-trained within 100 ms of the status read that showed a lost lock");
+        }
+    }
+
     pub fn burst(&mut self, b: &Burst) {
         self.t = b.start;
+        self.retrain_deadline(b.start);
         let d = aux::decode(b);
         let quiet = self.dut_is_sink && b.side == Side::Source;
         if quiet {
@@ -705,9 +744,31 @@ impl Checker {
             self.need_status = false;
         }
         let ls = [st[2].or(esi[0]), st[3].or(esi[1]), st[4].or(esi[2])];
+        if (addr == 0x200 || addr == 0x2002) && let Some(t_irq) = self.irq_wait.take() {
+            self.irq_status(t_irq, t_req, ls);
+        }
         let adj = [st[6], st[7]];
         if ls[0].is_some() || adj[0].is_some() {
             self.status_read(ls, adj, t_req);
+        }
+    }
+
+    /// The first status read after an IRQ_HPD (CTS-LL 4.3.2): within 100 ms of the HPD rising edge (DP-H5); a lost lock on a trained link starts the re-training deadline, set locks
+    /// start the 10 ms in which no re-training may follow (DP-H6).
+    fn irq_status(&mut self, t_irq: u64, t_req: u64, ls: [Option<u8>; 3]) {
+        if t_req.saturating_sub(t_irq) > limu("H_status_ms", 100) * MS {
+            self.v(Rule::StatusReadTime, format!("status read {} ms after the IRQ_HPD (100 ms)", (t_req - t_irq) / MS));
+        }
+        if self.trainings_ok == 0 || self.tps != 0 {
+            return;
+        }
+        let n = self.nlanes.clamp(1, 4);
+        let lane = |l: usize| ls[l / 2].map(|b| (b >> (4 * (l % 2))) & 7);
+        let lost = (0..n).any(|l| lane(l).is_some_and(|b| b != 7)) || ls[2].is_some_and(|a| a & 1 == 0);
+        if lost {
+            self.retrain_due = Some(t_req);
+        } else {
+            self.quiet_until = t_req + limu("H_quiet_ms", 10) * MS;
         }
     }
 
@@ -939,6 +1000,13 @@ impl Checker {
                 _ => {}
             }
         }
+        if let Some(b) = tps_written
+            && b & 0xf != 0
+        {
+            if self.retrain_due.take().is_none() && t_req < self.quiet_until {
+                self.v(Rule::LinkMaintenance, "link training restarted although every lock was set after the IRQ_HPD");
+            }
+        }
         if let Some(b) = tps_written {
             self.write_tps(b, &burst_lanes, t_end);
         }
@@ -1128,6 +1196,7 @@ impl Checker {
         if self.tps != 0 && self.train_ok {
             self.v(Rule::EndOfTraining, "training succeeded but TRAINING_PATTERN_SET was never cleared");
         }
+        self.retrain_deadline(t);
         self.pwr.end();
         self.drain_pwr();
         self.drain_rx();

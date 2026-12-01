@@ -166,3 +166,9 @@ fn a_128b_capable_chain_reports_the_128b_capability_registers() {
     assert_eq!(r.data[6], 1);
     assert_eq!(r.data[7], 7);
 }
+
+#[test]
+fn the_hpd_pass_through_is_200_us_per_repeater() {
+    assert!(lttpr_neg::hpd_pulse(400_000_000).is_empty());
+    assert_eq!(lttpr_neg::hpd_pulse(400_000_001).len(), 1);
+}

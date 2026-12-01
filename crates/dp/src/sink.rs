@@ -181,6 +181,8 @@ pub struct Sink {
     aux_awake: bool,
     wake_t0: Option<u64>,
     asleep: bool,
+    /// Link maintenance (CTS-LL 5.3.2): a lost lock the DPRX reports with LINK_STATUS_UPDATED until a training pattern is selected again: 1 symbol lock, 2 clock recovery lock, 3 inter-lane alignment.
+    pub lost: u8,
     /// Acknowledged writes of 01h to SET_POWER_STATE that took the DPRX out of D3.
     pub wakes: u64,
 }
@@ -223,6 +225,7 @@ impl Sink {
             aux_awake: true,
             wake_t0: None,
             asleep: false,
+            lost: 0,
             wakes: 0,
         };
         s.init_caps();
@@ -446,11 +449,23 @@ impl Sink {
                 st[lane / 2] |= 7 << (4 * (lane % 2));
             }
         }
+        if pat != 0 {
+            self.lost = 0;
+        }
+        let mut aligned = aligned;
+        if self.lost != 0 && self.trained && pat == 0 {
+            match self.lost {
+                1 => st[0] &= !4,
+                2 => st[0] &= 0xf0,
+                _ => {}
+            }
+            aligned = false;
+        }
         self.mem[r::LANE0_1_STATUS as usize] = st[0];
         self.mem[r::LANE2_3_STATUS as usize] = st[1];
         self.mem[r::ADJUST_REQUEST_LANE0_1 as usize] = adj[0];
         self.mem[r::ADJUST_REQUEST_LANE2_3 as usize] = adj[1];
-        self.mem[r::LANE_ALIGN_STATUS_UPDATED as usize] = u8::from(aligned);
+        self.mem[r::LANE_ALIGN_STATUS_UPDATED as usize] = u8::from(aligned) | if self.lost != 0 { 0x80 } else { 0 };
         self.mem[r::SINK_STATUS as usize] = u8::from(aligned && pat == 0);
         for (a, b) in [(0x0200c, 0x00202), (0x0200d, 0x00203), (0x0200e, 0x00204), (0x0200f, 0x00205)] {
             self.mem[a] = self.mem[b];

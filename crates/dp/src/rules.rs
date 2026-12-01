@@ -62,6 +62,8 @@ rule_enum! {
         IrqSpacing => ("DP-H2", "DP2 3.3, Table 3-4 (IRQ_HPD Minimum Spacing)", "at least 2.0 ms pass between the end of an IRQ_HPD and the start of the next"),
         CapsAfterPlug => ("DP-H3", "DP2 3.5.1.2, 3.3 (Table 3-4)", "after HPD rises (or after a disconnect of more than 2 ms) the DPTX reads the receiver capability field (00000h..000FFh or 02200h..) before it writes any link configuration"),
         StatusAfterIrq => ("DP-H4", "DP2 3.3 (Table 3-4), 2.12.4.4", "after an IRQ_HPD the DPTX reads the link / sink status (00200h..00205h or the ESI registers) before it writes any link configuration"),
+        StatusReadTime => ("DP-H5", "DP2 3.3 (Table 3-4), 2.12.4.4, CTS-LL 4.3.2.1, 4.3.2.4", "after an IRQ_HPD the DPTX reads the link / sink status (00200h .. 00205h or the ESI registers) within 100 ms of the rising edge of HPD"),
+        LinkMaintenance => ("DP-H6", "CTS-LL 4.3.2.1 .. 4.3.2.4, DP2 2.12.4.4", "when the status read after an IRQ_HPD shows a lost symbol lock, clock recovery lock or inter-lane alignment on a trained link the DPTX re-trains the link (TRAINING_PATTERN_SET written) within 100 ms (defined here); when all locks are set it does not re-train within 10 ms"),
         // ---- M: 8b/10b SST main link ------------------------------------------------------------------------------------
         SymbolSet => ("DP-M1", "DP2 Table 3-9", "special symbols are only K23.7 (FE), K27.7 (BE), K28.0 (SR), K28.2 (SS), K28.3 (BF), K28.5 (BS), K28.6 (EOC), K29.7 (SE), K30.7 (FS) and K28.1 (CP); K28.4 and K28.7 are reserved"),
         BsSequence => ("DP-M2", "DP2 2.2.1.2, Table 2-4", "BS is the four-symbol sequence BS BF BF BS and SR is SR BF BF SR on every lane"),
@@ -117,6 +119,7 @@ rule_enum! {
         LttprCapValues => ("DP-R9", "DP2 Table 2-198 (F0000h..F000Fh)", "the LTTPR capability field reads: revision 14h or 20h, a link rate 06h / 0Ah / 14h / 1Eh, PHY_REPEATER_CNT 80h..01h or FFh, PHY_REPEATER_MODE 55h or AAh, 1, 2 or 4 lanes, and zero in F0008h..F000Fh"),
         LttprAck => ("DP-R10", "DP2 3.6.5.3", "an AUX write to an LTTPR register in Non-transparent mode is answered with AUX_ACK"),
         LttprWakeRequest => ("DP-R11", "DP2 Table 2-198 (F0005h), 3.6.10.3", "PHY_REPEATER_EXTENDED_WAKE_TIMEOUT reads a cumulative EXTENDED_WAKE_TIMEOUT_REQUEST (bits 6:0, 10 ms units) of at most five units per LTTPR of the chain, and zero without an LTTPR"),
+        LttprHpdDelay => ("DP-R12", "DP2 3.6.6.2 (HPD pass-through), 3.6", "an edge of HPD (IRQ_HPD, unplug, plug) received on the DFP of the LTTPR chain reaches the DPTX within 200 us per LTTPR (a chain of n repeaters: n x 200 us)"),
         // ---- W: power states and wake from SLEEP ------------------------------------------------------------------------
         PowerStateValue => ("DP-W1", "DP2 Table 2-189 (00600h), 5.1.5, 5.2.5", "SET_POWER_STATE (00600h bits 2:0) is written with 001b (D0), 010b (D3) or 101b (D3 with the AUX block fully powered), and the reserved bits 4:3 are written as zero"),
         WakeRetry => ("DP-W2", "DP2 5.1.5, 5.2.5, 5.2.5.1.1, 3.6.10.3", "a DPTX whose wake write (01h to 00600h) got no reply retries that transaction until the wake timeout (1 ms, plus the extended timeouts that were requested and granted) has expired: it does not turn to another transaction first"),

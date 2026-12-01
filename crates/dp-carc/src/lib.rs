@@ -124,6 +124,10 @@ pub struct DpSink {
     /// PR: Panel Replay (`dp::pr`): the source enters, updates and leaves Panel Replay; PASS needs the exit and `PR_FRAMES` frames after it.
     pr: bool,
     pr_frames_after: usize,
+    /// `+DP_LOSS=n` (with `+DP_IRQ`): the IRQ_HPD pulse comes with a lost lock (`Sink::lost`); PASS needs the re-training.
+    loss: u8,
+    /// `+DP_IRQ_WAIT=ms` (default 15): the run goes on this long after the IRQ_HPD pulse before it can pass.
+    irq_wait_ps: u64,
     mstb: Option<BranchE2e>,
     fskew: [std::collections::VecDeque<u16>; 4],
     rskew: [std::collections::VecDeque<Sym>; 4],
@@ -158,6 +162,10 @@ pub struct DpSink {
     irq_w: u64,
     irq_at: Option<u64>,
     glitch: bool,
+    /// LTTPR HPD pass-through: the DPRX's HPD (raw), the edges on their way and the delay per repeater (`+DP_LTTPR_HPD_US`, default 100 us).
+    hpd_raw: bool,
+    hpd_q: std::collections::VecDeque<(u64, bool)>,
+    lt_hpd_ps: u64,
     glitched: bool,
     frames_ok: usize,
     frames_checked: usize,
@@ -277,6 +285,8 @@ impl Foreign for DpSink {
             frames_post: 0,
             pr: g("PR", 0) != 0,
             pr_frames_after: 0,
+            irq_wait_ps: init.plusarg("DP_IRQ_WAIT=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(15) * 1_000_000_000,
+            loss: init.plusarg("DP_LOSS=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0),
             mstb: (g("MSTB", 0) != 0).then(|| {
                 let mut b = dp::branch::Branch::new();
                 b.fault = match init.plusarg("DP_BRFAULT=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) {
@@ -333,6 +343,9 @@ impl Foreign for DpSink {
             irq_w: init.plusarg("DP_IRQW=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(600),
             irq_at: None,
             glitch: init.test_plusarg("DP_HPDGLITCH"),
+            hpd_raw: false,
+            hpd_q: Default::default(),
+            lt_hpd_ps: init.plusarg("DP_LTTPR_HPD_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(100) * US,
             glitched: false,
             frames_ok: 0,
             frames_checked: 0,
@@ -407,6 +420,21 @@ impl DpSink {
             && t < a + self.irq_w * US
         {
             want = false;
+            self.sink.lost = self.loss;
+        }
+        if let Some(n) = self.lttpr.as_ref().map(|l| l.n as u64) {
+            if want != self.hpd_raw {
+                self.hpd_raw = want;
+                self.chk.hpd_dfp(t, want);
+                self.hpd_q.push_back((t + n * self.lt_hpd_ps, want));
+            }
+            want = self.hpd_level;
+            while let Some(&(due, l)) = self.hpd_q.front()
+                && t >= due
+            {
+                want = l;
+                self.hpd_q.pop_front();
+            }
         }
         if !self.hpd_started || want != self.hpd_level {
             if self.hpd_started {
@@ -716,7 +744,8 @@ impl DpSink {
                 }
                 viol.extend(std::mem::take(&mut br.down_chk[p].viol));
                 viol.extend(std::mem::take(&mut br.sink[p].viol));
-                viol.extend(std::mem::take(&mut br.rx[p].viol));
+                // (the video receivers only count bit-exact frames: a wrong payload is DP-T14's, reported by the port sink)
+                br.rx[p].viol.clear();
             }
             self.chk.mst_video(t, viol);
         }
@@ -789,7 +818,7 @@ impl DpSink {
             self.chk.pr.exits >= 1 && self.pr_frames_after >= 2 && self.reply.is_none()
         } else if self.pwr {
             // (the reply of the wake write is part of the run: the checker judges the wake attempts when the run ends)
-            self.sink.wakes >= 1 && self.frames_post >= self.frames_want && self.reply.is_none()
+            self.sink.wakes >= 1 && self.frames_post >= self.frames_want && self.reply.is_none() && !self.chk.pwr.awaiting_train
         } else if self.mst {
             self.mst_ok >= self.mst_want
                 && (!self.mstvid || self.vrx.iter().all(|r| r.bit_exact >= 2))
@@ -810,6 +839,8 @@ impl DpSink {
             self.idle_at_train.is_some_and(|i| self.cyc >= i + 150_000)
         } else {
             self.frames_ok >= self.frames_want
+                && (self.loss == 0 || self.chk.trainings_ok >= 2)
+                && (self.irq_after.is_none() || self.irq_at.is_some_and(|a| t > a + self.irq_w * US + self.irq_wait_ps))
         };
         let settled = self.first_violation.is_some() && t > self.first_violation_t + self.settle_ps;
         if !(done || settled) {

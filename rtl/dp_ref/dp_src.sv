@@ -18,6 +18,7 @@
 //   line has byte 3 changed (DP-V3)   68 VB-ID of line 0 with bit 8 set (DP-V4)   69 SDP RS(15,13) parity position non-zero (DP-V5)   70 AFREQ 2 % off, 71 VFREQ 2 % off (DP-V6)
 //   72 type vector of one super symbol that starts with a control symbol claims the next data symbol is control too (DP-G6)   73 CDI 0 on one super symbol that starts with a control
 //   symbol (DP-G4)   74 byte 1 of the first symbol of the first super symbol of four control symbols is wrong (DP-G5)   75 lane 1 carries a data symbol in an Active Video Fill cycle (DP-G11)
+//   link maintenance (+DP_IRQ, +DP_LOSS): 160 a lost lock is not answered with a new training (DP-H6)   161 the link is trained again although every lock is set (DP-H6)   162 the status read follows the IRQ_HPD after 101 ms (DP-H5)
 //   power states (PWR != 0): 130 SET_POWER_STATE written with 03h (DP-W1)   131 the wake write is not retried: another transaction first (DP-W2)   133 the extended wake timeout is granted without a
 //   request read (DP-W4)   134 the transmitter keeps sending the stream through the sleep and the wake, no link training after it (DP-W5)
 //   Panel Replay (PR = 1): 140 PR entered without FEC (DP-P3)   142 the entry VSC SDP in the horizontal blanking of an active line (DP-P4)   143 the entry VSC SDP 3 lines before the first active line (DP-P4)
@@ -263,6 +264,7 @@ module dp_src #(
   localparam [6:0] S_F0 = 88, S_F1 = 89;
   // power states (PWR != 0): the requests read and granted, SET_POWER_STATE, the wait, the wake write with its retries, the new link training
   localparam [6:0] S_PRC0 = 122, S_PRC1 = 123, S_PRC2 = 124;
+  reg         irq_lost;
   reg         pr_go, pr_late, pr_rd;
   integer     prcnt;
   // the frame of the VSC schedule (prf, counted from the first frame after pr_go), whether this line sends a VSC SDP, and its payload fields
@@ -403,7 +405,7 @@ module dp_src #(
     ecf_run = 0; ecf_k = 0; mframes = 0; vidx1 = 0; vidx2 = 0; ecf_act_next = 0; f112 = 0; f113 = 0; f114 = 0; ECFW = 64'h1122334455667788;
     ml_on8 = 0; st = S_RST; ret = S_RST; ax = AX_IDLE; op_go = 0; op_done = 0; failed = 0; m_mode = 0; vs = 0; pe = 0; tx_vs = 0; tx_pe = 0; aux_o = 0; aux_oe = 0;
     mi = 0; act_req = 0; mst_mtp = 0;
-    pr_go = 0; pr_late = 0; pr_rd = 0; prcnt = 0;
+    irq_lost = 0; pr_go = 0; pr_late = 0; pr_rd = 0; prcnt = 0;
     pw_done = 0; pw_try = 0; pwcnt = 0; op_wake = 0; op_giveup = 0;
     afault_done = 0; op_first = 0; hpd_cnt = 0; hpd_d = 0; irq_pend = 0; wt = 0; first_cfg = 1; retries = 0;
   end
@@ -807,10 +809,18 @@ module dp_src #(
           endcase
         end
         // an IRQ_HPD: read the link / sink status (DP2 2.12.4.4) once HPD is back
-        if (irq_pend && hpd && hpd_cnt > 10 * US) begin
+        if (irq_pend && hpd && hpd_cnt > ((fault == 8'd162) ? 101000 : 10) * US) begin
           irq_pend <= 1'b0;
-          op_cmd <= 4'b1001; op_addr <= 20'h00200; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO;
+          op_cmd <= 4'b1001; op_addr <= 20'h00200; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_IRQ_RD;
         end
+      end
+      // link maintenance (CTS-LL 4.3.2): a lost lock in the status read after the IRQ_HPD is answered with a new link training (fault 160: ignored, 161: trained although every lock is set)
+      S_IRQ_RD: begin
+        irq_lost = 1'b0;
+        for (l = 0; l < 4; l = l + 1) if (l < nl && op_rd[2 + l / 2][4 * (l % 2) +: 3] != 3'd7) irq_lost = 1'b1;
+        if (!op_rd[4][0]) irq_lost = 1'b1;
+        if ((irq_lost && fault != 8'd160) || (!irq_lost && fault == 8'd161)) begin first_cfg <= 1'b1; st <= S_CFG; end
+        else st <= S_VIDEO;
       end
       // ---- 128b/132b link training (DP2 3.5.2.16): the coding is selected first, then rate and lane count; 128b/132b_TPS1 / TPS2, TX FFE presets in TRAINING_LANEx_SET
       S_G_RATES: begin

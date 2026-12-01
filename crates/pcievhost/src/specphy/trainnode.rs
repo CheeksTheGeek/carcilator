@@ -21,7 +21,7 @@ use super::os::{self, OsKind, Rate};
 use super::pam4::{Pam4Rx, Pam4Tx};
 use super::scrambler::Lfsr;
 use super::tokens;
-use super::train::{coding, Cfg, Coding, Ltssm, RateIx, RxOs, TxOs};
+use super::train::{coding, Cfg, Coding, Ltssm, RateIx, RxOs, St, TxOs};
 use super::tsx::{TsKind, TsMsg, K_COM};
 use super::pins;
 use crate::bus::{PinsIn, PinsOut};
@@ -339,6 +339,21 @@ pub struct TrainNode {
     /// A Retimer's controller (`specphy::retltssm`) that decides what this Pseudo Port transmits each slot instead of its own LTSSM stepping on its own: it is given the
     /// Ordered Sets the lanes received and the core (to adopt into Recovery.Equalization, to set the rate of the codec).
     pub tap: Option<Box<dyn FnMut(&[Option<RxOs>], &mut Ltssm) -> Vec<TxOs>>>,
+    /// Loopback Follower of the Lane under test procedure (4.2.7.10.2 p.527): the Modified Compliance Pattern rows of the Lanes that are not under test, and the checker that
+    /// watches them; `lut_fault` is a deliberate defect for the rules' negative tests (1: the Modified Compliance Pattern although the Lead did not ask for it, 2: idle although
+    /// it did), `lut_viol` the findings of `PHY-LBK-07` / `PHY-LBK-08` (each once per entry to Loopback.Active).
+    mcp_q: VecDeque<([u16; 16], u16)>,
+    mcp_c: Option<McpChk>,
+    pub lut_fault: u8,
+    lut_viol: Vec<Violation>,
+    lut_flagged: u8,
+}
+
+/// The lane checker on the Modified Compliance Pattern a Loopback Follower sends on the Lanes not under test.
+enum McpChk {
+    C8(Checker8),
+    C128(Checker128),
+    C64(Checker64),
 }
 
 /// A width change the node is carrying out at the next SKP Ordered Set (4.2.6.7).
@@ -456,6 +471,11 @@ impl TrainNode {
             l0p_log: vec![],
             l0p_fault: 0,
             tap: None,
+            mcp_q: VecDeque::new(),
+            mcp_c: None,
+            lut_fault: 0,
+            lut_viol: vec![],
+            lut_flagged: 0,
         };
         n.tx_init(0);
         n.rx_init(0);
@@ -1892,6 +1912,13 @@ impl TrainNode {
     pub fn violations(&self) -> Vec<Violation> {
         let Some(c) = &self.chk else { return vec![] };
         let mut v = c.viol.clone();
+        v.extend(self.lut_viol.iter().cloned());
+        match &self.mcp_c {
+            Some(McpChk::C8(k)) => v.extend(k.violations.iter().cloned()),
+            Some(McpChk::C128(k)) => v.extend(k.violations.iter().cloned()),
+            Some(McpChk::C64(k)) => v.extend(k.violations.iter().cloned()),
+            None => {}
+        }
         if let Some((_, _, k)) = &c.c128 {
             v.extend(k.violations.iter().cloned());
         }
@@ -2030,33 +2057,7 @@ impl TrainNode {
         let lut = self.core.lb_lut_lane();
         self.rx_clock(&pins.link_in, (pins.elec_idle_in >> lut.unwrap_or(0)) & 1 != 0);
         if self.core.lb_echo() {
-            // Loopback Follower (4.2.7.10.2): the received bits go back unmodified, lane by lane; the core still steps once per slot to see the EIOS
-            if !self.was_echo {
-                self.was_echo = true;
-                self.txq.clear();
-                self.echo_n = 0;
-                if let Some(c) = &mut self.chk {
-                    if let Some((_, _, k)) = &mut c.c128 {
-                        k.restart();
-                    }
-                    if let Some((_, k)) = &mut c.c64 {
-                        k.restart();
-                    }
-                    if let Some((_, k)) = &mut c.c8 {
-                        k.restart();
-                    }
-                }
-            }
-            self.echo_n += 1;
-            if self.echo_n >= 16 {
-                self.echo_n = 0;
-                self.gen_slot();
-            }
-            let ei = (pins.elec_idle_in >> lut.unwrap_or(0)) & 1 != 0;
-            self.last_quiet = ei;
-            // the Lane under test procedure: the other Lanes are idle, and stay so
-            let mask = if lut.is_some() { pins.elec_idle_in } else if ei { 0xffff } else { 0 };
-            return PinsOut { link_out: pins.link_in, elec_idle_out: mask, ..Default::default() };
+            return self.echo_out(&pins);
         }
         if self.was_echo {
             self.was_echo = false;
@@ -2070,10 +2071,128 @@ impl TrainNode {
         }
         if self.txq.is_empty() && self.held.is_none() {
             self.gen_slot();
+            // the core became a Loopback Follower of the Lane under test procedure in this slot (Compliance Receive: Loopback.Active at once, the Ordered Set in progress may be
+            // truncated, 4.2.7.10.1 p.526): what goes out is the echo of this clock, not an idle row (the other entries to Loopback.Active keep the one idle row that makes the
+            // Lead's 1b/1b receiver hunt for the flit stream again)
+            if self.txq.is_empty() && self.core.lb_echo() && self.core.lb_lut().is_some() {
+                let o = self.echo_out(&pins);
+                // the core stepped in this clock: the next step is 16 clocks away
+                self.echo_n = 0;
+                return o;
+            }
         }
         let (row, mask) = self.txq.pop_front().unwrap_or(([0; 16], 0xffff));
         self.check(&row, mask == 0xffff, mask);
         PinsOut { link_out: row, elec_idle_out: mask, ..Default::default() }
+    }
+
+    /// The Lanes that are not under test of a Loopback Follower in Loopback.Active (4.2.7.10.2 p.527): the Modified Compliance Pattern when the Lead's TS1 asked for it
+    /// (`transmit_modified_compliance_pattern_in_loopback`, 4.2.7.10.1 p.525), electrical idle otherwise. `PHY-LBK-07` / `PHY-LBK-08` watch the result.
+    fn lut_others(&mut self, lut: usize, out: &mut [u16; 16], mask: &mut u16) {
+        let all: u16 = if self.w >= 16 { 0xffff } else { (1u16 << self.w) - 1 };
+        let others = all & !(1u16 << lut);
+        let active = self.core.state() == St::LoopActive;
+        let flag = self.core.lb_mcp_lanes();
+        let send = active
+            && match self.lut_fault {
+                1 => true,
+                2 => false,
+                _ => flag,
+            };
+        if send {
+            if self.mcp_q.is_empty() {
+                let saved = std::mem::take(&mut self.txq);
+                self.emit_comp(true, None, 0);
+                let rows = std::mem::replace(&mut self.txq, saved);
+                self.mcp_q.extend(rows);
+            }
+            if let Some((row, _)) = self.mcp_q.pop_front() {
+                for l in 0..self.w {
+                    if others >> l & 1 != 0 {
+                        out[l] = row[l];
+                    }
+                }
+                self.stats.cmp_rows += 1;
+                if self.chk.is_some() {
+                    self.mcp_check(&row);
+                }
+            }
+            *mask &= !others;
+        } else {
+            self.mcp_q.clear();
+            *mask |= others;
+        }
+        if active && self.chk.is_some() {
+            let busy = !*mask & others;
+            let clock = self.clock;
+            if flag && busy != others && self.lut_flagged & 2 == 0 {
+                self.lut_flagged |= 2;
+                self.lut_viol.push(Violation { id: "PHY-LBK-08", clock, detail: format!("Follower with transmit_modified_compliance_pattern_in_loopback = 1b: Lanes not under test idle ({busy:#06x} of {others:#06x} active)") });
+            }
+            if !flag && busy != 0 && self.lut_flagged & 1 == 0 {
+                self.lut_flagged |= 1;
+                self.lut_viol.push(Violation { id: "PHY-LBK-07", clock, detail: format!("Follower with transmit_modified_compliance_pattern_in_loopback = 0b: Lanes not under test transmit ({busy:#06x})") });
+            }
+        } else if !active {
+            self.lut_flagged = 0;
+        }
+    }
+
+    /// The Modified Compliance Pattern rows of the Lanes not under test through the lane checker for the pattern (the Lane under test's column is the generator's, not the wire's).
+    fn mcp_check(&mut self, row: &[u16; 16]) {
+        let rate = self.rate;
+        if self.mcp_c.is_none() {
+            self.mcp_c = Some(match coding(rate) {
+                Coding::B8b10b => McpChk::C8(Checker8::new(self.w, rate).with_compliance(true)),
+                Coding::B128 => {
+                    let p = self.ltx.first().is_some_and(|l| l.cfg.precode);
+                    McpChk::C128(Checker128::new(self.w, Rate::from_gen(u32::from(rate) + 1).unwrap_or(Rate::G3), p).with_compliance(true, None))
+                }
+                Coding::B1b1b => McpChk::C64(Checker64::new(self.w, self.l1tx.first().is_some_and(|l| l.tx.precode), false).with_compliance(true, None)),
+            });
+        }
+        match self.mcp_c.as_mut().unwrap() {
+            McpChk::C8(k) => k.clock(row),
+            McpChk::C128(k) => k.clock_masked(row, 0),
+            McpChk::C64(k) => k.clock_masked(row, 0),
+        }
+    }
+
+    /// One clock of a Loopback Follower in Loopback.Active / Exit (4.2.7.10.2): the received bits go back unmodified, lane by lane; the core still steps once per slot to
+    /// see the EIOS.
+    fn echo_out(&mut self, pins: &PinsIn) -> PinsOut {
+        let lut = self.core.lb_lut_lane();
+        // Loopback Follower (4.2.7.10.2): the received bits go back unmodified, lane by lane; the core still steps once per slot to see the EIOS
+        if !self.was_echo {
+            self.was_echo = true;
+            self.txq.clear();
+            self.echo_n = 0;
+            if let Some(c) = &mut self.chk {
+                if let Some((_, _, k)) = &mut c.c128 {
+                    k.restart();
+                }
+                if let Some((_, k)) = &mut c.c64 {
+                    k.restart();
+                }
+                if let Some((_, k)) = &mut c.c8 {
+                    k.restart();
+                }
+            }
+        }
+        self.echo_n += 1;
+        if self.echo_n >= 16 {
+            self.echo_n = 0;
+            self.gen_slot();
+        }
+        let ei = (pins.elec_idle_in >> lut.unwrap_or(0)) & 1 != 0;
+        self.last_quiet = ei;
+        // the Lane under test procedure: the other Lanes are idle, and stay so
+        let mut mask = if lut.is_some() { pins.elec_idle_in } else if ei { 0xffff } else { 0 };
+        let mut out = pins.link_in;
+        if let Some(lt) = lut {
+            self.lut_others(lt, &mut out, &mut mask);
+        }
+        PinsOut { link_out: out, elec_idle_out: mask, ..Default::default() }
     }
 
     /// Drive the link to `rate` from L0 (Downstream Port).
@@ -2248,10 +2367,17 @@ mod tests {
     /// Equalization Control 00b and Loopback.Active when the Lane under test received two TS1 with the Loopback bit. Returns the nodes, whether both reached Active at
     /// `target` and left through Loopback.Exit.
     fn bench_lb_lut(lanes: usize, target: RateIx, lut: usize, hold: u64) -> (TrainNode, TrainNode, bool) {
+        bench_lb_lut_x(lanes, target, lut, hold, false, false, 0)
+    }
+
+    /// `modified`: the Lead asks for the Modified Compliance Pattern on the Lanes not under test (Transmit Modified Compliance Pattern in Loopback), `comp_rx`: the Lead
+    /// asserts Compliance Receive in its Loopback.Entry TS1, `fault`: `TrainNode::lut_fault` of the Follower.
+    fn bench_lb_lut_x(lanes: usize, target: RateIx, lut: usize, hold: u64, modified: bool, comp_rx: bool, fault: u8) -> (TrainNode, TrainNode, bool) {
         let mut cd = Cfg::new(Role::Dsp, lanes, 5);
         let cu = Cfg::new(Role::Usp, lanes, 5);
-        cd.loop_lead = Some(LbCfg { rate: target, compliance_receive: false, modified: false, lut: Some(lut as u8) });
+        cd.loop_lead = Some(LbCfg { rate: target, compliance_receive: comp_rx, modified, lut: Some(lut as u8) });
         let (mut d, mut u) = (TrainNode::new(cd), TrainNode::new(cu));
+        u.lut_fault = fault;
         d.enable_check();
         u.enable_check();
         let mut dp = PinsOut { elec_idle_out: 0xffff, ..Default::default() };
@@ -2295,6 +2421,74 @@ mod tests {
             assert!(d.core.eq_log.iter().any(|l| l.contains("equalization at rate 4 done")), "D {:?}\nU {:?}\n{:?} {:?}\n{:?} {:?}", d.core.eq_log, u.core.eq_log, d.stats, u.stats, d.core.stats, u.core.stats);
             let v = d.violations();
             assert!(v.is_empty(), "target {target} lane {lut}: {:?}", v.iter().take(5).collect::<Vec<_>>());
+        }
+    }
+
+    fn ids(v: &[Violation]) -> Vec<&'static str> {
+        let mut i: Vec<_> = v.iter().map(|x| x.id).collect();
+        i.sort_unstable();
+        i.dedup();
+        i
+    }
+
+    /// The Follower of the Lane under test procedure transmits the Modified Compliance Pattern on the Lanes not under test when the Lead's TS1 carried the Transmit
+    /// Modified Compliance Pattern in Loopback bit, and is idle there otherwise (4.2.7.10.2 p.527); the pattern goes through the lane checker for it (`PHY-CMP-*`).
+    #[test]
+    fn the_follower_sends_the_modified_compliance_pattern_on_the_lanes_not_under_test() {
+        for (target, lut) in [(4u8, 2usize), (4, 0), (5, 3), (5, 1)] {
+            for modified in [false, true] {
+                let (d, u, ok) = bench_lb_lut_x(4, target, lut, 40_000, modified, false, 0);
+                assert!(ok, "target {target} lane {lut} modified {modified}: {:?} {:?}", d.core.state(), u.core.state());
+                assert!(d.stats.rx_idle > 20, "the Lead's valid data still comes back on the Lane under test");
+                if modified {
+                    assert!(u.stats.cmp_rows > 200, "target {target} lane {lut}: {} rows of the Modified Compliance Pattern", u.stats.cmp_rows);
+                } else {
+                    assert_eq!(u.stats.cmp_rows, 0, "target {target} lane {lut}: idle on the Lanes not under test");
+                }
+                assert!(u.violations().is_empty(), "target {target} lane {lut} modified {modified}: {:?}", u.violations().iter().take(4).collect::<Vec<_>>());
+                assert!(d.violations().is_empty(), "target {target} lane {lut} modified {modified}: {:?}", d.violations().iter().take(4).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    #[test]
+    fn neg_phy_lbk_07_modified_compliance_pattern_that_was_not_asked_for() {
+        for target in [4u8, 5] {
+            let (_, u, _) = bench_lb_lut_x(4, target, 2, 20_000, false, false, 1);
+            assert_eq!(ids(&u.violations()), vec!["PHY-LBK-07"], "target {target}: {:?}", u.violations().iter().take(3).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn neg_phy_lbk_08_idle_although_the_pattern_was_asked_for() {
+        for target in [4u8, 5] {
+            let (_, u, _) = bench_lb_lut_x(4, target, 2, 20_000, true, false, 2);
+            assert_eq!(ids(&u.violations()), vec!["PHY-LBK-08"], "target {target}: {:?}", u.violations().iter().take(3).collect::<Vec<_>>());
+        }
+    }
+
+    /// The Compliance Receive path of the Lane under test procedure: the Lead asserts Compliance Receive in its Loopback.Entry TS1; after the equalization it goes to
+    /// Loopback.Active 2 ms later without waiting for a TS1, and the Follower goes there on the bit alone (4.2.7.10.1 p.524, p.526).
+    #[test]
+    fn compliance_receive_in_the_lane_under_test_procedure() {
+        for (target, lut) in [(4u8, 0usize), (4, 2), (5, 3)] {
+            let (d, u, ok) = bench_lb_lut_x(4, target, lut, 20_000, false, true, 0);
+            assert!(ok, "target {target} lane {lut}: {:?} {:?}\nD {:?}\nU {:?}", d.core.state(), u.core.state(), d.core.eq_log.iter().rev().take(8).collect::<Vec<_>>(), u.core.eq_log.iter().rev().take(8).collect::<Vec<_>>());
+            for n in [&d, &u] {
+                assert!(n.core.eq_done(4), "target {target}: equalization at 32.0 GT/s");
+                assert_eq!(n.core.eq_done(5), target == 5);
+                assert_eq!((n.core.stats.lb_entered, n.core.stats.lb_active, n.core.stats.lb_exits), (1, 1, 1), "target {target}");
+            }
+            // the Follower goes to Loopback.Active on the bit alone as soon as the equalization is over, the Lead 2 ms after its Loopback.Entry at the target rate
+            let at = |n: &TrainNode, st: St, from: usize| n.core.log.iter().skip(from).find(|e| e.1 == st && e.2 == target).map(|e| e.0);
+            let d_entry = d.core.log.iter().rposition(|e| e.1 == St::LoopEntry && e.2 == target).expect("Lead Loopback.Entry at the target rate");
+            let (d_ent, d_act) = (d.core.log[d_entry].0, at(&d, St::LoopActive, d_entry).expect("Lead Loopback.Active"));
+            let need = d_ent + crate::specphy::train::LB_COMPLIANCE_RX_PS.div_ceil(crate::specphy::train::slot_ps(target));
+            assert!(d_act >= need, "target {target} lane {lut}: the Lead went Active after {} slots, 2 ms is {}", d_act - d_ent, need - d_ent);
+            let u_entry = u.core.log.iter().rposition(|e| e.1 == St::LoopEntry && e.2 == target).expect("Follower Loopback.Entry at the target rate");
+            assert_eq!(at(&u, St::LoopActive, u_entry), Some(u.core.log[u_entry].0), "target {target} lane {lut}: the Follower is Active in the slot it left the equalization");
+            assert!(d.violations().is_empty(), "target {target} lane {lut}: {:?}\nD {:?}\nDlog {:?}", d.violations().iter().take(4).collect::<Vec<_>>(), d.core.eq_log, d.core.log);
+            assert!(u.violations().is_empty(), "target {target} lane {lut}: {:?}\nU {:?}\nUlog {:?}\nDlog {:?}\nD {:?}", u.violations().iter().take(4).collect::<Vec<_>>(), u.core.eq_log, u.core.log, d.core.log, d.core.eq_log);
         }
     }
 

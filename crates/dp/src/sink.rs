@@ -52,6 +52,8 @@ pub struct SinkCfg {
     /// 128b/132b capable (MAIN_LINK_CHANNEL_CODING_CAP bit 1) and the supported rates (02215h: bit 0 UHBR10, 1 UHBR20, 2 UHBR13.5).
     pub c128: bool,
     pub rates128: u8,
+    /// FEC capable (FEC_CAPABILITY_0, DP2 Table 2-183).
+    pub fec: bool,
     /// The channel the sink models (README section 10): lanes physically connected, the highest rate code at which clock recovery / equalization can work, the minimum voltage
     /// swing level for clock recovery and pre-emphasis level for equalization, the largest lane count at which equalization works.
     pub ch: Channel,
@@ -76,7 +78,7 @@ impl Default for Channel {
 
 impl Default for SinkCfg {
     fn default() -> Self {
-        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, c128: true, rates128: 7, ch: Channel::default(), edid: edid_block() }
+        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, c128: true, rates128: 7, fec: true, ch: Channel::default(), edid: edid_block() }
     }
 }
 
@@ -127,6 +129,12 @@ pub enum SinkFault {
     I2cDeferData,
     /// Replies to a request that had no STOP (X11).
     ReplyToMalformed,
+    /// FEC_CAPABLE without the counter capability bits (F10).
+    FecCapPartial,
+    /// Never sets FEC_RUNNING_INDICATOR (F9).
+    FecNoRunning,
+    /// Sets FEC_RUNNING_INDICATOR 6 ms after the FEC_DECODE_EN sequence (F9).
+    FecSlowRunning,
 }
 
 pub struct Sink {
@@ -142,6 +150,12 @@ pub struct Sink {
     pub trained: bool,
     pub irq_pending: bool,
     pub writes: Vec<(u32, Vec<u8>)>,
+    /// Simulation time (ps) of the request being handled (set by the harness before `aux`), used for the FEC running indicator.
+    pub now: u64,
+    /// When the FEC_DECODE_EN sequence was detected.
+    pub fec_en_t: Option<u64>,
+    /// The FEC error counters per lane (DP2 3.5.3.3), set by the harness.
+    pub fec_cnt: [crate::fec::Counters; 4],
 }
 
 fn normal(p: Pat) -> bool {
@@ -160,9 +174,62 @@ pub fn rate_idx(code: u8) -> u8 {
 
 impl Sink {
     pub fn new(cfg: SinkCfg) -> Sink {
-        let mut s = Sink { cfg, mem: vec![0; MEM], fault: SinkFault::None, obs: LinkObs::default(), ptr: 0, last_i2c_write: None, defers: 0, trained: false, irq_pending: false, writes: vec![] };
+        let mut s = Sink {
+            cfg,
+            mem: vec![0; MEM],
+            fault: SinkFault::None,
+            obs: LinkObs::default(),
+            ptr: 0,
+            last_i2c_write: None,
+            defers: 0,
+            trained: false,
+            irq_pending: false,
+            writes: vec![],
+            now: 0,
+            fec_en_t: None,
+            fec_cnt: [crate::fec::Counters::default(); 4],
+        };
         s.init_caps();
         s
+    }
+
+    /// The DPRX detected a FEC_DECODE_EN sequence at time `t` (ps): FEC_DECODE_EN_DETECTED is set and the FEC decoding logic starts (DP2 3.5.1.5.5).
+    pub fn fec_enable(&mut self, t: u64) {
+        self.mem[0x280] |= 1;
+        self.fec_en_t = Some(t);
+    }
+
+    /// The DPRX detected a FEC_DECODE_DIS sequence: FEC_DECODE_DIS_DETECTED is set and FEC_RUNNING_INDICATOR drops.
+    pub fn fec_disable(&mut self) {
+        self.mem[0x280] |= 2;
+        self.fec_en_t = None;
+    }
+
+    /// FEC_STATUS bit 2 (FEC_RUNNING_INDICATOR) and the FEC_ERROR_COUNT register follow the FEC state and FEC_CONFIGURATION.
+    fn refresh_fec(&mut self) {
+        let delay = if self.fault == SinkFault::FecSlowRunning { 6_000_000_000 } else { 1_000_000_000 };
+        let running = self.fault != SinkFault::FecNoRunning && self.fec_en_t.is_some_and(|t| self.now >= t + delay);
+        if running {
+            self.mem[0x280] |= 4;
+        } else {
+            self.mem[0x280] &= !4;
+        }
+        let cfg = self.mem[0x120];
+        let sel = (cfg >> 1) & 7;
+        let lane = ((cfg >> 4) & 3) as usize;
+        let agg = cfg & 0x40 != 0;
+        let pick = |c: &crate::fec::Counters| match sel {
+            1 => c.uncorrected_block,
+            2 => c.corrected_block,
+            3 => c.corrected_bit,
+            4 => c.parity_block,
+            5 => c.parity_bit,
+            _ => 0,
+        };
+        let v: u32 = if agg { self.fec_cnt.iter().map(|c| u32::from(pick(c))).sum::<u32>().min(0x7fff) } else { u32::from(pick(&self.fec_cnt[lane])) };
+        let valid = cfg & 1 != 0 && (1..=5).contains(&sel);
+        self.mem[0x281] = if valid { (v & 0xff) as u8 } else { 0 };
+        self.mem[0x282] = if valid { ((v >> 8) & 0x7f) as u8 | 0x80 } else { 0 };
     }
 
     pub fn init_caps(&mut self) {
@@ -177,6 +244,12 @@ impl Sink {
         self.mem[r::MAIN_LINK_CHANNEL_CODING_CAP as usize] = 1 | if c.c128 { 2 } else { 0 };
         self.mem[0x02206] = self.mem[r::MAIN_LINK_CHANNEL_CODING_CAP as usize];
         self.mem[0x02215] = if c.c128 { c.rates128 } else { 0 };
+        // FEC_CAPABILITY_0: FEC_CAPABLE, the five counters, the running indicator and the error reporting policy (DP2 Table 2-183)
+        self.mem[0x90] = match (c.fec, self.fault) {
+            (false, _) => 0,
+            (true, SinkFault::FecCapPartial) => 0x01,
+            (true, _) => 0xff,
+        };
     }
 
     fn supported(addr: u32) -> bool {
@@ -188,7 +261,7 @@ impl Sink {
     }
 
     fn rc(addr: u32) -> bool {
-        matches!(addr, 0x00201 | 0x002c0 | 0x02003..=0x02005)
+        matches!(addr, 0x00201 | 0x00280 | 0x002c0 | 0x02003..=0x02005)
     }
 
     /// Link status / sink status registers are computed from the observation when read.
@@ -320,6 +393,7 @@ impl Sink {
         let n = req.count();
         if req.is_read() {
             self.refresh();
+            self.refresh_fec();
             if !Self::supported(req.addr) {
                 if self.fault == SinkFault::NackUnsupportedRead {
                     return Rep::nack(Some(0));

@@ -37,6 +37,8 @@ pub const REGS: &[Reg] = &[
     Reg { addr: 0x0000E, len: 1, name: "8b/10b_TRAINING_AUX_RD_INTERVAL", access: Access::Ro, table: "DP2 Table 2-183" },
     Reg { addr: 0x00021, len: 1, name: "MSTM_CAP", access: Access::Ro, table: "DP2 Table 2-183" },
     Reg { addr: 0x00030, len: 16, name: "GUID", access: Access::Ro, table: "DP2 Table 2-183" },
+    Reg { addr: 0x00090, len: 1, name: "FEC_CAPABILITY_0", access: Access::Ro, table: "DP2 Table 2-183" },
+    Reg { addr: 0x00091, len: 1, name: "FEC_CAPABILITY_1", access: Access::Ro, table: "DP2 Table 2-183" },
     Reg { addr: 0x00100, len: 1, name: "LINK_BW_SET", access: Access::Rw, table: "DP2 Table 2-184" },
     Reg { addr: 0x00101, len: 1, name: "LANE_COUNT_SET", access: Access::Rw, table: "DP2 Table 2-184" },
     Reg { addr: 0x00102, len: 1, name: "TRAINING_PATTERN_SET", access: Access::Rw, table: "DP2 Table 2-184" },
@@ -60,6 +62,8 @@ pub const REGS: &[Reg] = &[
     Reg { addr: 0x00206, len: 1, name: "ADJUST_REQUEST_LANE0_1", access: Access::Ro, table: "DP2 Table 2-185" },
     Reg { addr: 0x00207, len: 1, name: "ADJUST_REQUEST_LANE2_3", access: Access::Ro, table: "DP2 Table 2-185" },
     Reg { addr: 0x00210, len: 8, name: "SYMBOL_ERROR_COUNT_LANE0", access: Access::Ro, table: "DP2 Table 2-185" },
+    Reg { addr: 0x00280, len: 1, name: "FEC_STATUS", access: Access::Rc, table: "DP2 Table 2-185" },
+    Reg { addr: 0x00281, len: 2, name: "FEC_ERROR_COUNT", access: Access::Ro, table: "DP2 Table 2-185" },
     Reg { addr: 0x002C0, len: 1, name: "PAYLOAD_TABLE_UPDATE_STATUS", access: Access::Rc, table: "DP2 Table 2-185" },
     Reg { addr: 0x002C1, len: 63, name: "VC_PAYLOAD_ID_SLOT1", access: Access::Ro, table: "DP2 Table 2-185" },
     Reg { addr: 0x00300, len: 3, name: "IEEE_OUI", access: Access::Rw, table: "DP2 Table 2-185" },
@@ -98,6 +102,8 @@ pub const RECEIVE_PORT1_CAP_1: u32 = 0x0000B;
 pub const R_8B_10B_TRAINING_AUX_RD_INTERVAL: u32 = 0x0000E;
 pub const MSTM_CAP: u32 = 0x00021;
 pub const GUID: u32 = 0x00030;
+pub const FEC_CAPABILITY_0: u32 = 0x00090;
+pub const FEC_CAPABILITY_1: u32 = 0x00091;
 pub const LINK_BW_SET: u32 = 0x00100;
 pub const LANE_COUNT_SET: u32 = 0x00101;
 pub const TRAINING_PATTERN_SET: u32 = 0x00102;
@@ -121,6 +127,8 @@ pub const SINK_STATUS: u32 = 0x00205;
 pub const ADJUST_REQUEST_LANE0_1: u32 = 0x00206;
 pub const ADJUST_REQUEST_LANE2_3: u32 = 0x00207;
 pub const SYMBOL_ERROR_COUNT_LANE0: u32 = 0x00210;
+pub const FEC_STATUS: u32 = 0x00280;
+pub const FEC_ERROR_COUNT: u32 = 0x00281;
 pub const PAYLOAD_TABLE_UPDATE_STATUS: u32 = 0x002C0;
 pub const VC_PAYLOAD_ID_SLOT1: u32 = 0x002C1;
 pub const IEEE_OUI: u32 = 0x00300;

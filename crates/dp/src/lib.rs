@@ -6,6 +6,8 @@ pub mod c128;
 pub mod c8b10b;
 pub mod chk;
 pub mod dpcd_table;
+pub mod fec;
+pub mod fecchk;
 pub mod link;
 pub mod lt;
 pub mod ml;

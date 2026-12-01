@@ -130,6 +130,7 @@ impl Link {
         self.last_end = b.end;
         self.run_to(self.now);
         self.sink_obs();
+        self.sink.now = self.now;
         let rep = self.sink.aux(req, malformed)?;
         if self.drop_reply {
             self.drop_reply = false;
@@ -142,6 +143,26 @@ impl Link {
         self.last_end = rb.end;
         self.run_to(self.now);
         Some(rep)
+    }
+
+    /// Run an FEC-protected stretch of the 8b/10b main link (per-lane 10-bit code groups, `fec::build_stream`): every cycle goes to the FEC rule checker, the main-link
+    /// encoder is not clocked meanwhile. The sink is told when its FEC_DECODE_EN / FEC_DECODE_DIS sequence (the first K28.1 of it) is complete.
+    pub fn fec_stream(&mut self, s: &[Vec<u16>], en_len: Option<usize>, dis_at: Option<usize>) {
+        let n = s[0].len();
+        let mut t = self.ml_t.max(self.now);
+        for i in 0..n {
+            let col: Vec<u16> = s.iter().map(|l| l[i]).collect();
+            self.chk.fec_cycle(t, &col);
+            t += self.sym_ps;
+            if en_len == Some(i + 1) {
+                self.sink.fec_enable(t);
+            }
+            if dis_at.is_some_and(|d| i + 1 == d) {
+                self.sink.fec_disable();
+            }
+        }
+        self.ml_t = t;
+        self.now = t;
     }
 
     /// Link training with the given source configuration.

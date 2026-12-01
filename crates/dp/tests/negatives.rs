@@ -2,6 +2,8 @@
 //! One negative test per rule: a deliberately defective stream must be reported by exactly that rule's ID and by nothing else. `neg` is an exhaustive `match` over `Rule`, so a rule
 //! without a negative test cannot exist.
 
+mod fec_neg;
+
 use dp::Rule;
 use dp::aux::{self, Burst, Req, Side, UI_PS};
 use dp::c128::Fault128;
@@ -402,6 +404,17 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
             c.alloc(0, 2000, 10, 5400, 4);
             c.rules()
         }
+        Rule::FecParity
+        | Rule::FecPm
+        | Rule::FecCdAdj
+        | Rule::FecEnableSeq
+        | Rule::FecDisableSeq
+        | Rule::FecEnableGuard
+        | Rule::FecReady
+        | Rule::FecDuringTraining
+        | Rule::FecRunning
+        | Rule::FecCapability
+        | Rule::FecCountRead => fec_neg::neg(r),
     }
 }
 

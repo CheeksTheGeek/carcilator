@@ -165,3 +165,18 @@ clock recovery / equalization waits and loop limits, TU length, SR and Idle Patt
 +1 / -1 in their unit, and every rule can be switched off (`off:<id>`), selected by `DP_MUTATE`. Every mutant is run against all test binaries of the crate (negatives, boundary, link, aux, mst, g128, kats, ...):
 **143 mutants (60 limit shifts, 83 rule-off), 143 killed, 0 survived, 0 not reached.** The boundary tests (`tests/boundary.rs`) put each limit at its exact last good and first bad value. Limits not hooked:
 the sink's lock level model (section 10), the 16th / 64th sync symbol of the 128b/132b training pattern and idle stream, the Rx run length of a training pattern (12), the 4096 symbols of the post-training check.
+
+## 14. Forward error correction (`crates/dp/src/fec.rs`, `fecchk.rs`; DP2 3.5.1.5, 3.5.2.11, 3.5.3.3)
+
+**Codec** (`fec.rs`): RS(254,250) over GF(2^10) (primitive x^10 + x^3 + 1, G(x) = x^4 + 15x^3 + 54x^2 + 120x + 64) and RS(198,194) over GF(2^8) (x^8 + x^4 + x^3 + x^2 + 1, same G coefficients), a systematic encoder
+and a decoder that corrects up to two symbols; the four test vectors of Table 3-12 and the four of Table 3-24 are known-answer tests (`tests/fec.rs`). 8b/10b interleaving (3.5.1.5.4): a 2- or 4-lane
+link forms an interleaved FEC block of 250 LL codes per lane (lanes 0/1 and 2/3 are the pairs), two encoders E and O take the codes `c[i]` of lane `i mod 2` (E) and lane `(i+1) mod 2` (O) at position `i`;
+the single lane forms 500 codes (E = even, O = odd). Parity symbols are split into five (eleven) parity bytes and four extra bits exactly as Tables 3-14 / 3-15 list, 8b/10b encoded starting at the
+disparity of the last LL code, followed by the CD_ADJ code of Table 3-16 chosen by the case of Table 3-17 (it restores the disparity). FEC_PM (K28.1) follows every 256th (128th) block (65537 codes);
+FEC_DECODE_EN / FEC_DECODE_DIS are the control symbol sequences of Table 3-18 in the place of the six (twelve) FEC_PARITY_PH symbols plus FEC_PM. The decoder and the five 15-bit saturating error counters
+follow 3.5.3.3 (per lane / decoder, uncorrected, corrected block, corrected bit, parity block, parity bit). The pre-coding of 3.5.2.12 is a function with the Figure 3-46 example as a KAT.
+**Defined here**: which of the two interleaved encoders is "even" (E holds lane 0's code at position 0), the bit order of an RS symbol (code group bit-reversed: bit j is the most significant,
+3.5.1.5.1), `FecFault` (stream generator defects for negative tests).
+**DPCD**: FEC_CAPABILITY_0/1 (00090h / 00091h), FEC_CONFIGURATION (00120h), FEC_STATUS (00280h, detection bits clearable, running indicator), FEC_ERROR_COUNT (00281h/00282h with the VALID bit) in the sink model.
+**Rules** DP-F1 .. DP-F11 (`fecchk.rs`, plus AUX hooks in `chk.rs`); `Checker::fec_cycle` takes one 10-bit code group per lane per cycle (lane skew removed). Not modelled: the RS(198,194) block mapping on the
+PHY logical frame (super symbols, 12 CDI bits, padding), 128b/132b FEC running continuously, the 97.6 % bandwidth cap, the E2E under Carcilator (the logical-symbol interface carries no 10-bit codes).

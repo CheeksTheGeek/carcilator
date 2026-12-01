@@ -27,6 +27,7 @@ pub struct Checker {
     pub rx: LinkRx,
     pub rx128: Rx128,
     pub mst: crate::mst::MstChk,
+    pub fec: crate::fecchk::FecChk,
     pub lanes: usize,
     /// The DUT is a DPRX tested with a reference source that injects illegal requests (CTS-LL 5.2.1.9): the DPTX line / syntax rules are not reported on the source's bursts.
     pub dut_is_sink: bool,
@@ -95,6 +96,7 @@ impl Checker {
             rx: LinkRx::new(lanes),
             rx128: Rx128::new(lanes),
             mst: crate::mst::MstChk::new(),
+            fec: crate::fecchk::FecChk::new(lanes),
             lanes,
             dut_is_sink: false,
             t: 0,
@@ -174,6 +176,20 @@ impl Checker {
         self.t = t;
         self.rx128.push(c);
         for (rule, m) in self.rx128.take_viol() {
+            self.v(rule, m);
+        }
+    }
+
+    /// One 8b/10b symbol clock cycle as 10-bit code groups (one per lane, lane skew removed) for the FEC rules (`fecchk`).
+    pub fn fec_cycle(&mut self, t: u64, codes: &[u16]) {
+        self.t = t;
+        self.fec.push(t, codes);
+        self.drain_fec();
+    }
+
+    fn drain_fec(&mut self) {
+        let vs = std::mem::take(&mut self.fec.viol);
+        for (rule, m) in vs {
             self.v(rule, m);
         }
     }
@@ -451,8 +467,11 @@ impl Checker {
         }
         let n = req.count();
         if req.is_read() && rep.data.len() == n {
+            self.fec.aux_read(req.addr, &rep.data, t_req);
+            self.drain_fec();
             self.on_read(req.addr, &rep.data, t_req);
         } else if req.is_write() {
+            self.fec.aux_write(req.addr, &req.data);
             self.on_write(req.addr, &req.data, t_req, t_end);
         }
     }
@@ -774,6 +793,7 @@ impl Checker {
         let scr_dis = b & 0x20 != 0;
         if p == 0 {
             if self.tps != 0 {
+                self.fec.train_end();
                 // the end of training: a successful one leaves the Idle Pattern on the link
                 if self.train_ok {
                     self.failed = None;
@@ -804,6 +824,9 @@ impl Checker {
         }
         self.ever_tps += 1;
         let start = self.tps == 0;
+        if start {
+            self.fec.train_start();
+        }
         if p != 1 && self.coding != 2 {
             let best = if self.caps[3] & 0x80 != 0 { 7 } else if self.caps[2] & 0x40 != 0 { 3 } else { 2 };
             if p != best && self.caps_known {
@@ -898,5 +921,6 @@ impl Checker {
             self.v(Rule::EndOfTraining, "training succeeded but TRAINING_PATTERN_SET was never cleared");
         }
         self.drain_rx();
+        self.drain_fec();
     }
 }

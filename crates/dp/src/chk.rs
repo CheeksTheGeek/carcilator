@@ -38,6 +38,8 @@ pub struct Checker {
     pub lttpr: crate::lttprchk::LttprChk,
     /// Power states and the wake from SLEEP (rules DP-W1 .. DP-W5, DP-R11).
     pub pwr: crate::pwr::PwrChk,
+    /// Panel Replay (rules DP-P1 .. DP-P8).
+    pub pr: crate::pr::PrChk,
     /// A request to a PHY_REPEATERx register is being judged by the link training rules in the place of the DPRX's (Non-transparent mode): the per-hop reading of `hop_txn`.
     in_hop: bool,
     /// The source transports an audio stream: every frame has to carry an Audio_TimeStamp and an audio INFOFRAME SDP of the same packet ID in the vertical blanking (DP-Q3).
@@ -123,6 +125,7 @@ impl Checker {
             fec128: None,
             lttpr: crate::lttprchk::LttprChk::new(),
             pwr: crate::pwr::PwrChk::new(),
+            pr: crate::pr::PrChk::new(),
             in_hop: false,
             sdp_audio: false,
             sched_frames: 0,
@@ -191,6 +194,7 @@ impl Checker {
     /// One raw main-link symbol cycle (lane `l` = `c[l]`) at time `t`.
     pub fn ml(&mut self, t: u64, c: [Sym; 4]) {
         self.t = t;
+        self.rx.now_ps = t;
         self.rx.push(c);
         self.drain_rx();
         if self.pwr.awaiting_train {
@@ -263,6 +267,26 @@ impl Checker {
         self.drain_fec();
     }
 
+    /// The context the Panel Replay rules judge an event in.
+    fn pr_ctx(&self) -> crate::pr::Ctx {
+        let (hw, vh) = self.rx.msa.map_or((0, 0), |m| (m.hw, m.vh));
+        crate::pr::Ctx { fec_on: self.fec.enables > self.fec.disables || self.fec128.is_some(), trainings: self.trainings_ok, hw, vh }
+    }
+
+    /// One stream event for the Panel Replay rules (the receiver's own, or injected by a harness).
+    pub fn pr_event(&mut self, e: &crate::rx::PrEv) {
+        let c = self.pr_ctx();
+        self.pr.ev(e, c);
+        self.drain_pr();
+    }
+
+    fn drain_pr(&mut self) {
+        let vs = std::mem::take(&mut self.pr.viol);
+        for (rule, m) in vs {
+            self.v(rule, m);
+        }
+    }
+
     fn drain_pwr(&mut self) {
         let vs = std::mem::take(&mut self.pwr.viol);
         for (rule, m) in vs {
@@ -318,6 +342,9 @@ impl Checker {
         for (rule, m) in vs {
             self.v(rule, m);
         }
+        for e in std::mem::take(&mut self.rx.pr_ev) {
+            self.pr_event(&e);
+        }
         // the SDP schedule of every complete frame (DP-Q3), with the line numbers of the live stream
         for (active_start, sdps) in std::mem::take(&mut self.rx.frame_sdps) {
             self.sched_frames += 1;
@@ -370,6 +397,7 @@ impl Checker {
             self.after_hpd = true;
             self.lttpr.reset();
             self.pwr.reset();
+            self.pr.reset();
             self.tps = 0;
             self.phase = Phase::Idle;
         } else {
@@ -610,9 +638,16 @@ impl Checker {
         if req.is_read() && rep.data.len() == n {
             self.fec.aux_read(req.addr, &rep.data, t_req);
             self.drain_fec();
+            self.pr.aux_read(req.addr, &rep.data);
+            if req.addr <= crate::pr::CAP && req.addr + n as u32 > crate::pr::CAP && rep.data[(crate::pr::CAP - req.addr) as usize] & 1 != 0 {
+                self.rx.record_ev = true;
+            }
+            self.drain_pr();
             self.on_read(req.addr, &rep.data, t_req);
         } else if req.is_write() {
             self.fec.aux_write(req.addr, &req.data);
+            self.pr.aux_write(req.addr, &req.data, self.tps != 0 || self.trainings_ok > 0 || self.ever_tps > 0, self.trainings_ok);
+            self.drain_pr();
             self.on_write(req.addr, &req.data, t_req, t_end);
         }
     }

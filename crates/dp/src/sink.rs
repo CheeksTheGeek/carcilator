@@ -56,6 +56,10 @@ pub struct SinkCfg {
     pub fec: bool,
     /// DSC capable (DSC capability registers 00060h..0006Fh).
     pub dsc: bool,
+    /// Panel Replay capable (000B0h .. 000B4h, DP2 2.17.11): Selective Update support, and the X / Y granularity (SU_X_GRANULARITY, SU_Y_GRANULARITY) when needed.
+    pub pr: bool,
+    pub pr_su: bool,
+    pub pr_gran: Option<(u16, u8)>,
     /// The channel the sink models (README section 10): lanes physically connected, the highest rate code at which clock recovery / equalization can work, the minimum voltage
     /// swing level for clock recovery and pre-emphasis level for equalization, the largest lane count at which equalization works.
     pub ch: Channel,
@@ -80,7 +84,7 @@ impl Default for Channel {
 
 impl Default for SinkCfg {
     fn default() -> Self {
-        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, c128: true, rates128: 7, fec: true, dsc: false, ch: Channel::default(), edid: edid_block() }
+        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, c128: true, rates128: 7, fec: true, dsc: false, pr: false, pr_su: false, pr_gran: None, ch: Channel::default(), edid: edid_block() }
     }
 }
 
@@ -139,6 +143,8 @@ pub enum SinkFault {
     FecSlowRunning,
     /// DSC SUPPORT set but no RGB in the pixel encoding capability (Q5).
     DscNoRgb,
+    /// Reports a reserved bit in PANEL REPLAY ERROR STATUS (P8).
+    PrReserved,
     /// Needs its full wake time from SLEEP although no extended wake timeout was granted (W3).
     WakeSlow,
 }
@@ -167,6 +173,8 @@ pub struct Sink {
     pub sideband_in: Vec<Vec<u8>>,
     pub pbns: Vec<(u8, u32)>,
     pub allocs: Vec<(u32, u32)>,
+    /// The VC payload ID table writes (id, start slot, slot count) in order, for a branch device behind the DPRX.
+    pub table_writes: Vec<(u8, u8, u8)>,
     /// Power state (DP2 5.2.5): the time (ps) the DPRX needs to wake its AUX block from the SLEEP state (D3, 010b), and the state of that wake: the AUX block is awake
     /// (`aux_awake`), or the first request after the entry started the wake at `wake_t0`.
     pub wake_need_ps: u64,
@@ -210,6 +218,7 @@ impl Sink {
             sideband_in: vec![],
             pbns: vec![],
             allocs: vec![],
+            table_writes: vec![],
             wake_need_ps: 900_000_000,
             aux_awake: true,
             wake_t0: None,
@@ -225,6 +234,7 @@ impl Sink {
     fn mst_write(&mut self, addr: u32, d: &[u8]) {
         if addr == 0x1c0 && d.len() >= 3 {
             let (id, start, count) = (d[0], d[1], d[2]);
+            self.table_writes.push((id, start, count));
             if id == 0 && start == 0 && count == 0x3f {
                 self.mem[0x2c1..0x300].fill(0);
             } else {
@@ -308,6 +318,14 @@ impl Sink {
         if c.dsc {
             let r = crate::dsc::caps_regs(self.fault != SinkFault::DscNoRgb);
             self.mem[0x60..0x70].copy_from_slice(&r);
+        }
+        // Panel Replay capability registers (DP2 Table 2-183)
+        if c.pr {
+            let r = crate::pr::caps_regs(c.pr_su, c.pr_gran);
+            self.mem[0xb0..0xb5].copy_from_slice(&r);
+        }
+        if self.fault == SinkFault::PrReserved {
+            self.mem[0x2020] = 0x08;
         }
         // EXTENDED_DPRX_SLEEP_WAKE_TIMEOUT_REQUEST (02211h): the minimum timeout that covers the time this DPRX needs to wake (DP2 Table 2-193)
         self.mem[0x2211] = crate::pwr::dprx_code_for_us(self.wake_need_ps / 1_000_000);

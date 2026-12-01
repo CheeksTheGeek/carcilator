@@ -152,3 +152,189 @@ fn the_block_structure_limits_are_exact() {
     more.extend_from_slice(&full[..one_block]);
     assert!(!check_frame(&cfg, &more, &is_sync).0.is_empty());
 }
+
+// ---- the receiver of the serial lane bits (pre-coding removal, block aligner, block parser) -------------------------------------------------------------------------------------
+
+use dp::c128::W;
+use dp::fec128::{CODEWORD_BITS, Rx, block_bits, find_alignment, parse_block};
+
+/// `frames` PHY logical frames of `lanes` lanes as the 32-bit chunks that leave the lanes (serialised, pre-coded over the whole stream), and the data every lane's words must give
+/// back. The generator defect `fault` acts on the frames after the first (the aligner needs clean blocks to lock on).
+type LaneWords = Vec<Vec<(u32, Option<u8>)>>;
+
+fn stream(lanes: usize, frames: usize, fault: Fec128Fault) -> (Vec<[u32; 4]>, LaneWords) {
+    let mut s = 0x9e37_79b9u32;
+    let mut next = || {
+        s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+        s
+    };
+    let mut lane_bits: Vec<Vec<bool>> = vec![vec![]; lanes];
+    let mut words: Vec<Vec<(u32, Option<u8>)>> = vec![vec![]; lanes];
+    for f in 0..frames {
+        let cfg = Cfg { one_lane: lanes == 1, fault: if f == 0 { Fec128Fault::None } else { fault }, ..Default::default() };
+        let cdi: Vec<bool> = (0..96).map(|_| next() & 0x100 != 0).collect();
+        for l in 0..lanes {
+            let mut syms: Vec<u32> = (0..384).map(|_| next()).collect();
+            syms[380] = SYNC;
+            let items = encode_frame(&cfg, &cdi, &syms);
+            lane_bits[l].extend(serialize(&items));
+            for (k, w) in syms.iter().enumerate() {
+                words[l].push((*w, (k % 4 == 0).then(|| u8::from(cdi[k / 4]))));
+            }
+        }
+    }
+    let n = lane_bits[0].len() / 32;
+    let tx: Vec<Vec<bool>> = lane_bits.iter().map(|b| precode(b)).collect();
+    let chunks = (0..n)
+        .map(|c| {
+            let mut w = [0u32; 4];
+            for l in 0..lanes {
+                w[l] = (0..32).fold(0u32, |v, i| v | u32::from(tx[l][32 * c + i]) << i);
+            }
+            w
+        })
+        .collect();
+    (chunks, words)
+}
+
+fn run_rx(lanes: usize, chunks: &[[u32; 4]]) -> (Rx, Vec<[W; 4]>) {
+    let mut rx = Rx::new(lanes);
+    let mut out = vec![];
+    for c in chunks {
+        rx.push(*c);
+        out.extend(rx.words.drain(..));
+    }
+    (rx, out)
+}
+
+#[test]
+fn the_receiver_returns_the_link_symbols_and_the_raw_cdis_of_every_lane_and_finds_no_fault_in_a_clean_stream() {
+    for lanes in [4usize, 2, 1] {
+        let (chunks, want) = stream(lanes, 4, Fec128Fault::None);
+        let (rx, got) = run_rx(lanes, &chunks);
+        assert!(rx.viol.is_empty(), "{lanes} lanes: {:?}", rx.viol);
+        assert_eq!(rx.frames, 4, "{lanes} lanes");
+        assert_eq!(rx.blocks, if lanes == 1 { 16 } else { 32 });
+        assert_eq!(got.len(), 4 * 384);
+        for l in 0..lanes {
+            for (k, w) in got.iter().enumerate() {
+                assert_eq!((w[l].v, w[l].cdi), want[l][k], "{lanes} lanes: lane {l} cycle {k}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_receiver_reports_every_generator_defect_by_its_own_rule_and_by_nothing_else() {
+    for lanes in [4usize, 2, 1] {
+        for (f, r) in [(Fec128Fault::BadParity, Rule::RsParity128), (Fec128Fault::CdiNotXored, Rule::RsParity128), (Fec128Fault::BadPad, Rule::RsBlockLayout), (Fec128Fault::SyncMisplaced, Rule::RsBlockLayout)] {
+            let (chunks, _) = stream(lanes, 4, f);
+            let (rx, _) = run_rx(lanes, &chunks);
+            let got: BTreeSet<Rule> = rx.viol.iter().map(|v| v.0).collect();
+            assert_eq!(got, [r].into_iter().collect(), "{lanes} lanes: {f:?}: {:?}", rx.viol);
+        }
+    }
+}
+
+/// The plain (pre-coding removed) bits of lane 0 of a clean stream.
+fn plain_bits(lanes: usize, frames: usize) -> Vec<bool> {
+    let (chunks, _) = stream(lanes, frames, Fec128Fault::None);
+    let tx: Vec<bool> = chunks.iter().flat_map(|c| (0..32).map(move |i| (c[0] >> i) & 1 != 0)).collect();
+    dp::fec::deprecode(&tx)
+}
+
+#[test]
+fn the_block_aligner_finds_the_offset_of_a_stream_it_joins_in_the_middle() {
+    assert_eq!((block_bits(false), block_bits(true), CODEWORD_BITS), (1584, 3168, 1584));
+    for ol in [false, true] {
+        let bits = plain_bits(if ol { 1 } else { 4 }, 3);
+        let bb = block_bits(ol);
+        assert_eq!(find_alignment(ol, &bits, 3, [0; 4]), Some(0));
+        for off in [1usize, 7, 8, 129, 130, 1000, bb - 1] {
+            assert_eq!(find_alignment(ol, &bits[off..], 2, [0; 4]), Some(bb - off), "one lane {ol}: joined {off} bits into a block");
+        }
+        // too few bits, and a stream that is not RS blocks
+        assert_eq!(find_alignment(ol, &bits[..3 * bb - 1], 3, [0; 4]), None);
+        let junk: Vec<bool> = (0..5 * bb).map(|i| (i * 7919 + i / 13) % 3 == 0).collect();
+        assert_eq!(find_alignment(ol, &junk, 3, [0; 4]), None);
+        // parse_block rejects a wrong length and gives the items back otherwise
+        assert!(parse_block(ol, &bits[..bb - 1]).is_none());
+        let items = parse_block(ol, &bits[..bb]).unwrap();
+        assert_eq!(items.len(), if ol { 24 * 5 + 3 } else { 12 * 5 + 2 });
+    }
+}
+
+#[test]
+fn a_receiver_that_does_not_find_the_block_start_at_the_first_bit_reports_it() {
+    for lanes in [4usize, 1] {
+        let (chunks, _) = stream(lanes, 4, Fec128Fault::None);
+        // the first 32 bits of every lane are missing: the first CDI of RS Block[0] is not the first bit
+        let (rx, got) = run_rx(lanes, &chunks[1..]);
+        let rules: BTreeSet<Rule> = rx.viol.iter().map(|v| v.0).collect();
+        assert_eq!(rules, [Rule::RsBlockLayout].into_iter().collect(), "{lanes} lanes: {:?}", rx.viol);
+        assert!(got.is_empty());
+        // junk bits: no alignment at all, reported once
+        let junk: Vec<[u32; 4]> = (0..400u32).map(|i| [i.wrapping_mul(2_654_435_761); 4]).collect();
+        let (rx, _) = run_rx(lanes, &junk);
+        assert_eq!(rx.viol.len(), 1, "{lanes} lanes: {:?}", rx.viol);
+    }
+}
+
+/// Flip two adjacent bits in the middle of the parity symbol of block `k` of lane 0, in the pre-coded stream (two isolated errors after the pre-coding is removed).
+fn damage_parity(chunks: &mut [[u32; 4]], k: usize) {
+    let p = (k + 1) * 1584 - 16;
+    chunks[p / 32][0] ^= 3 << (p % 32);
+}
+
+#[test]
+fn the_aligner_needs_three_valid_blocks_not_two_and_not_four() {
+    // block 2 has a wrong parity: two valid blocks are not an alignment, the stream is not accepted (a threshold of two would lock and report a parity error instead)
+    let (mut chunks, _) = stream(4, 4, Fec128Fault::None);
+    damage_parity(&mut chunks, 2);
+    let (rx, _) = run_rx(4, &chunks);
+    let rules: BTreeSet<Rule> = rx.viol.iter().map(|v| v.0).collect();
+    assert_eq!(rules, [Rule::RsBlockLayout].into_iter().collect(), "{:?}", rx.viol);
+    // block 3 has a wrong parity: blocks 0..2 are an alignment, block 3 is a parity error (a threshold of four would not lock)
+    let (mut chunks, _) = stream(4, 4, Fec128Fault::None);
+    damage_parity(&mut chunks, 3);
+    let (rx, _) = run_rx(4, &chunks);
+    let rules: BTreeSet<Rule> = rx.viol.iter().map(|v| v.0).collect();
+    assert_eq!(rules, [Rule::RsParity128].into_iter().collect(), "{:?}", rx.viol);
+}
+
+#[test]
+fn table_3_31_differs_from_the_zero_register_parity_by_one_constant_that_no_cdi_pad_or_few_bit_change_explains() {
+    // The four lanes of Table 3-31 give parity = parity(zero registers) xor E with the same E on every lane (E = parity of 194 zero bytes with the registers preset to
+    // TABLE_3_31_PRESET). The data of the table is the scrambler output (lane dependent), so the difference is not carried state of the previous bytes of the lane. By linearity
+    // E is the parity of a bit pattern added to the data: no change of the 12 CDI bits and the 4 padded bits, and no change of one or two bits of the block, gives E.
+    let want = [0x9b9b_83e2u32, 0x47ef_b23c, 0xf631_7d69, 0x2a45_4cb7];
+    let e_of = |lane: u8| {
+        let z = encode_frame(&Cfg::default(), &raw_cdi(), &frame_syms(lane, false));
+        let z = z.iter().find_map(|i| if let Item::Par(p) = i { Some(*p) } else { None }).unwrap();
+        z ^ want[usize::from(lane)]
+    };
+    let e = e_of(0);
+    assert_ne!(e, 0);
+    for lane in 1..4 {
+        assert_eq!(e_of(lane), e, "lane {lane}");
+    }
+    // the parity (P3 P2 P1 P0) of a block with all data zero and one bit set at bit position p of the 1552 bits
+    let col = |p: usize| {
+        let mut bytes = vec![0u16; 194];
+        bytes[p / 8] = 1 << (p % 8);
+        u32::from_be_bytes(dp::fec128::parity(&bytes, [0; 4]))
+    };
+    let cols: Vec<u32> = (0..1552).map(col).collect();
+    assert!(!cols.contains(&e));
+    for (a, ca) in cols.iter().enumerate() {
+        for cb in &cols[a + 1..] {
+            assert_ne!(ca ^ cb, e);
+        }
+    }
+    // CDI and padded bit positions: no combination of the 16 columns is E
+    let pos: Vec<usize> = (0..12).map(|s| 129 * s).chain(1548..1552).collect();
+    for m in 1u32..1 << 16 {
+        let v = (0..16).filter(|i| m >> i & 1 != 0).fold(0u32, |v, i| v ^ cols[pos[i]]);
+        assert_ne!(v, e, "mask {m:#x}");
+    }
+}

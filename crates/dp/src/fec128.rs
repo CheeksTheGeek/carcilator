@@ -303,3 +303,204 @@ pub fn check_frame(cfg: &Cfg, items: &[Item], is_sync: &dyn Fn(u32) -> bool) -> 
     }
     (v, st)
 }
+
+// ---- the receiver of the serial lane bits: pre-coding removal, 1584-bit block aligner, block parser ---------------------------------------------------------------------------
+
+/// Bits of an RS(198,194) codeword on the wire: 194 data bytes (12 x 129 bits and four padded bits) and the 32-bit parity symbol (DP2 3.5.2.11: 198 x 8 = 1584).
+pub const CODEWORD_BITS: usize = 1584;
+/// Consecutive blocks with a valid RS parity that make an alignment (defined here: a wrong offset passes one block with probability 2^-32).
+pub const HUNT_BLOCKS: usize = 3;
+
+/// Bits of one block of the framing: a codeword on 4 / 2 lanes, the two interleaved codewords of an interleaved block on one lane.
+pub fn block_bits(one_lane: bool) -> usize {
+    CODEWORD_BITS * one(one_lane)
+}
+
+fn bit_field(bits: &[bool]) -> u32 {
+    bits.iter().enumerate().fold(0u32, |v, (i, &b)| v | u32::from(b) << i)
+}
+
+/// A block of serial bits (pre-coding already removed, first bit of the block first) as the items of the framing, `None` when the number of bits is not `block_bits`.
+pub fn parse_block(one_lane: bool, bits: &[bool]) -> Option<Vec<Item>> {
+    if bits.len() != block_bits(one_lane) {
+        return None;
+    }
+    let mut items = vec![];
+    let mut i = 0;
+    for _ in 0..ss_per_block(one_lane) {
+        items.push(Item::Cdi(bits[i]));
+        i += 1;
+        for _ in 0..4 {
+            items.push(Item::Sym(bit_field(&bits[i..i + 32])));
+            i += 32;
+        }
+    }
+    let pb = pad_bits(one_lane);
+    items.push(Item::Pad(bit_field(&bits[i..i + pb]) as u8));
+    i += pb;
+    for _ in 0..one(one_lane) {
+        let b: [u8; 4] = std::array::from_fn(|k| bit_field(&bits[i + 8 * k..i + 8 * k + 8]) as u8);
+        items.push(Item::Par(u32::from_be_bytes(b)));
+        i += 32;
+    }
+    debug_assert_eq!(i, bits.len());
+    Some(items)
+}
+
+/// Does the block at the start of `bits` have the parity symbol the RS(198,194) encoder gives for its data (the structure is not judged)?
+fn block_parity_ok(one_lane: bool, bits: &[bool], preset: [u8; 4]) -> bool {
+    let Some(items) = parse_block(one_lane, bits) else { return false };
+    let n = items.len() - one(one_lane);
+    let want = par_items(one_lane, &block_parity(one_lane, &items[..n], preset));
+    want == items[n..]
+}
+
+/// The block aligner of a receiver that joins a lane's bit stream (pre-coding removed): the offset in `0..block_bits` at which `blocks` consecutive blocks carry a valid RS parity
+/// symbol, the lowest such offset. `None` while there are not enough bits (offset + `blocks` x `block_bits`) or no offset qualifies.
+pub fn find_alignment(one_lane: bool, bits: &[bool], blocks: usize, preset: [u8; 4]) -> Option<usize> {
+    let bb = block_bits(one_lane);
+    (0..bb).find(|&off| (0..blocks).all(|k| bits.get(off + k * bb..off + (k + 1) * bb).is_some_and(|b| block_parity_ok(one_lane, b, preset))))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lock {
+    /// Collecting the first blocks: the alignment is looked for (the first bit after link training is the first CDI of RS Block[0], 3.5.2.13.1: offset 0 is expected).
+    Hunt,
+    Locked,
+    /// No alignment was found (reported once).
+    Lost,
+}
+
+/// The receiver of the RS(198,194) FEC of a 128b/132b link: it takes 32 serial bits per lane per clock (the stream after link training: 1-bit CDI, link symbols, padded bits and
+/// parity symbols, pre-coded), removes the pre-coding (DP2 3.5.2.12), aligns on the RS blocks, judges every PHY logical frame with `check_frame` (DP-F12 parity, DP-F13 structure,
+/// the sync symbol position) and hands the link symbols with their CDI bits (the XOR pattern of Table 3-25 removed) on as `words`, one `[W; 4]` per link symbol cycle, so that the
+/// receiver of the link layer sees the stream it would see without the FEC.
+pub struct Rx {
+    pub lanes: usize,
+    pub cfg: Cfg,
+    prev: [bool; 4],
+    bits: [Vec<bool>; 4],
+    lock: Lock,
+    frame: [Vec<Item>; 4],
+    blocks_in_frame: usize,
+    pub viol: Vec<(Rule, String)>,
+    pub words: std::collections::VecDeque<[crate::c128::W; 4]>,
+    /// Blocks and PHY logical frames received.
+    pub blocks: u64,
+    pub frames: u64,
+}
+
+impl Rx {
+    pub fn new(lanes: usize) -> Rx {
+        Rx {
+            lanes,
+            cfg: Cfg { one_lane: lanes == 1, ..Default::default() },
+            prev: [false; 4],
+            bits: Default::default(),
+            lock: Lock::Hunt,
+            frame: Default::default(),
+            blocks_in_frame: 0,
+            viol: vec![],
+            words: Default::default(),
+            blocks: 0,
+            frames: 0,
+        }
+    }
+
+    /// 32 serial bits of every lane (bit 0 of the word first).
+    pub fn push(&mut self, w: [u32; 4]) {
+        let n = self.lanes;
+        for (l, x) in w.iter().enumerate().take(n) {
+            for i in 0..32 {
+                let b = (x >> i) & 1 != 0;
+                // arx[n] = brx[n - 1] xor brx[n]
+                self.bits[l].push(self.prev[l] ^ b);
+                self.prev[l] = b;
+            }
+        }
+        let ol = self.cfg.one_lane;
+        let bb = block_bits(ol);
+        if self.lock == Lock::Hunt {
+            let hb = limu("F128_hunt", HUNT_BLOCKS as u64) as usize;
+            if self.bits[0].len() < hb * bb {
+                return;
+            }
+            let found = (0..n).map(|l| if self.bits[l].len() >= (hb + 1) * bb || block_parity_chain(ol, &self.bits[l], hb, self.cfg.preset) { find_alignment(ol, &self.bits[l], hb, self.cfg.preset) } else { None }).collect::<Vec<_>>();
+            if found.iter().all(|f| *f == Some(0)) {
+                self.lock = Lock::Locked;
+            } else if self.bits[0].len() >= (hb + 1) * bb {
+                self.lock = Lock::Lost;
+                let msg = if found.iter().all(Option::is_some) {
+                    format!("the RS blocks start at bit offsets {found:?} of the stream after link training, the first CDI field of RS Block[0] is its first bit (DP2 3.5.2.13.1)")
+                } else {
+                    format!("no RS(198,194) block alignment in the first {} bits of the stream after link training (lanes {found:?})", self.bits[0].len())
+                };
+                self.add(Rule::RsBlockLayout, msg);
+                return;
+            } else {
+                return;
+            }
+        }
+        if self.lock != Lock::Locked {
+            for b in &mut self.bits {
+                b.clear();
+            }
+            return;
+        }
+        while (0..n).all(|l| self.bits[l].len() >= bb) {
+            let blocks: Vec<Vec<Item>> = (0..n).map(|l| parse_block(ol, &self.bits[l].drain(..bb).collect::<Vec<_>>()).unwrap_or_default()).collect();
+            self.block(blocks);
+        }
+    }
+
+    fn add(&mut self, r: Rule, m: String) {
+        if !crate::mutation::off(r.id()) {
+            self.viol.push((r, m));
+        }
+    }
+
+    fn block(&mut self, blocks: Vec<Vec<Item>>) {
+        let ol = self.cfg.one_lane;
+        let n = self.lanes;
+        // the link symbols: a super symbol is a CDI bit and four symbols; the raw CDI is the transmitted one XORed with the pattern of Table 3-25
+        for k in 0..symbols_per_block(ol) {
+            let mut c = [crate::c128::W::default(); 4];
+            for (l, w) in c.iter_mut().enumerate().take(n) {
+                let (s, pos) = (k / 4, k % 4);
+                let it = blocks[l][s * 5 + 1 + pos];
+                if let Item::Sym(v) = it {
+                    w.v = v;
+                }
+                if pos == 0
+                    && let Item::Cdi(tx) = blocks[l][s * 5]
+                {
+                    w.cdi = Some(u8::from(tx ^ cdi_xor(s)));
+                }
+            }
+            self.words.push_back(c);
+        }
+        for (l, b) in blocks.into_iter().enumerate() {
+            self.frame[l].extend(b);
+        }
+        self.blocks += 1;
+        self.blocks_in_frame += 1;
+        if self.blocks_in_frame == blocks_per_frame(ol) {
+            self.blocks_in_frame = 0;
+            self.frames += 1;
+            let cfg = self.cfg;
+            for l in 0..n {
+                let items = std::mem::take(&mut self.frame[l]);
+                let (v, _) = check_frame(&cfg, &items, &crate::c128::looks_sync);
+                for (r, m) in v {
+                    self.add(r, format!("lane {l}, frame {}: {m}", self.frames - 1));
+                }
+            }
+        }
+    }
+}
+
+/// The first `blocks` blocks at offset 0 all carry a valid parity (the quick check before the offsets are scanned).
+fn block_parity_chain(one_lane: bool, bits: &[bool], blocks: usize, preset: [u8; 4]) -> bool {
+    let bb = block_bits(one_lane);
+    (0..blocks).all(|k| bits.get(k * bb..(k + 1) * bb).is_some_and(|b| block_parity_ok(one_lane, b, preset)))
+}

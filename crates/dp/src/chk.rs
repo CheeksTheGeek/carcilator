@@ -33,6 +33,8 @@ pub struct Checker {
     pub v128_frames: Vec<Vec<crate::v128::C>>,
     pub mst: crate::mst::MstChk,
     pub fec: crate::fecchk::FecChk,
+    /// The RS(198,194) FEC receiver of a 128b/132b link (`enable_fec128`): the serial lane bits after link training.
+    pub fec128: Option<crate::fec128::Rx>,
     pub lttpr: crate::lttprchk::LttprChk,
     /// A request to a PHY_REPEATERx register is being judged by the link training rules in the place of the DPRX's (Non-transparent mode): the per-hop reading of `hop_txn`.
     in_hop: bool,
@@ -116,6 +118,7 @@ impl Checker {
             v128_frames: vec![],
             mst: crate::mst::MstChk::new(),
             fec: crate::fecchk::FecChk::new(lanes),
+            fec128: None,
             lttpr: crate::lttprchk::LttprChk::new(),
             in_hop: false,
             sdp_audio: false,
@@ -216,6 +219,27 @@ impl Checker {
                 }
                 self.v128_frames.push(f);
             }
+        }
+    }
+
+    /// The 128b/132b link carries the RS(198,194) FEC after link training (DP2 3.5.2.11): from now on `fec128_cycle` takes the serial bits.
+    pub fn enable_fec128(&mut self) {
+        self.fec128 = Some(crate::fec128::Rx::new(self.lanes));
+    }
+
+    /// 32 serial bits of every lane of the FEC stream (pre-coded). The block aligner, the parity (DP-F12) and structure (DP-F13) rules run on it, and the link symbols that come out
+    /// of it go through `ml128` like the symbols of a link without the FEC.
+    pub fn fec128_cycle(&mut self, t: u64, w: [u32; 4]) {
+        self.t = t;
+        let Some(rx) = self.fec128.as_mut() else { return };
+        rx.push(w);
+        let words: Vec<[W; 4]> = rx.words.drain(..).collect();
+        let viol = std::mem::take(&mut rx.viol);
+        for (rule, m) in viol {
+            self.v(rule, m);
+        }
+        for c in words {
+            self.ml128(t, c);
         }
     }
 

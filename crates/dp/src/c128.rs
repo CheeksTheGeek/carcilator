@@ -432,7 +432,7 @@ pub struct Rx128 {
     pub ctl_syms: u64,
 }
 
-fn looks_sync(v: u32) -> bool {
+pub fn looks_sync(v: u32) -> bool {
     matches!(v, LT_RESET | POST_LT_RESET | SYNC_LT) || ((v & 0xff_ffff == 0x44_4444 || v & 0xff_ffff == 0x11_1111) && XY.iter().any(|x| u32::from(x.0) == v >> 24))
 }
 

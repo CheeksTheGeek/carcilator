@@ -18,6 +18,8 @@ A_zeros_min:+1	A_zeros_min	killed	boundary:preamble_zeros
 A_zeros_min:-1	A_zeros_min	killed	boundary:preamble_zeros
 F128_blocks:+1	F128_blocks	killed	negatives:every_rule_is_caught_by_itself_alone
 F128_blocks:-1	F128_blocks	killed	negatives:every_rule_is_caught_by_itself_alone
+F128_hunt:+1	F128_hunt	killed	fec128:a_receiver_that_does_not_find_the_block_start_at_the_first_bit_reports_it
+F128_hunt:-1	F128_hunt	killed	fec128:the_aligner_needs_three_valid_blocks_not_two_and_not_four
 F128_ss:+1	F128_ss	killed	negatives:every_rule_is_caught_by_itself_alone
 F128_ss:-1	F128_ss	killed	negatives:every_rule_is_caught_by_itself_alone
 F128_sync:+1	F128_sync	killed	negatives:every_rule_is_caught_by_itself_alone

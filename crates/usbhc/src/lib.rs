@@ -4,6 +4,7 @@
 
 pub mod legacy;
 pub mod mem;
+pub mod ohci;
 pub mod uhci;
 pub mod xhci;
 

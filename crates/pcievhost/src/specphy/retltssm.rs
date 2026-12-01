@@ -16,6 +16,8 @@
 //!
 //! The rules `PHY-RTX-nn` ([`check`]) compare the Retimer's log with the text; each has a named negative test that runs a Retimer with one deliberate [`RtFault`].
 
+#![allow(clippy::collapsible_if, clippy::type_complexity, clippy::needless_range_loop, clippy::too_many_arguments)]
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -488,7 +490,7 @@ impl RtShared {
     fn comp_load_board(&mut self, side: usize, core: &mut Ltssm) -> Vec<TxOs> {
         let n = self.lanes();
         let (a, b) = (self.cl_a, 1 - self.cl_a);
-        let ps = slot_ps(self.rate.max(0));
+        let ps = slot_ps(self.rate);
         if side == b {
             self.cl_ps += ps;
         }
@@ -1068,7 +1070,7 @@ mod tests {
             self.clk += 1;
             for i in 0..4 {
                 let peer = if i % 2 == 0 { i + 1 } else { i - 1 };
-                self.out[i] = self.nodes[i].clock(PinsIn { link_in: prev[peer].link_out, elec_idle_in: prev[peer].elec_idle_out & 0xffff, rx_detect: 0, not_reset: true });
+                self.out[i] = self.nodes[i].clock(PinsIn { link_in: prev[peer].link_out, elec_idle_in: prev[peer].elec_idle_out, rx_detect: 0, not_reset: true });
             }
             if let Some((m, until)) = self.quiet_node {
                 if self.clk < until {
@@ -1156,8 +1158,7 @@ mod tests {
         cfg.fault = fault;
         let mut b = bench(cfg, target, 2);
         b.run(40_000_000, &|b| b.ends_at(target) && b.rt.borrow().mode == RtMode::Forwarding);
-        let f = check(&b.rt.borrow().log);
-        f
+        check(&b.rt.borrow().log)
     }
 
     #[test]

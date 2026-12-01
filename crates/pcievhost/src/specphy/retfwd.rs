@@ -593,6 +593,7 @@ impl FwdLanes {
     /// One symbol time in, one out (electrical idle until the delay line is full).
     /// One symbol time of the 1b/1b forwarder: the Receiver per lane follows the stream (data parity, SDS, Control SKP OS), the Retimer bit of the Control SKP OS payload
     /// is overwritten as the symbols pass, the L0p slot passes unchanged unless `fault` (the EIOS is then sent on the lanes that received the SKP OS).
+    #[allow(clippy::collapsible_if)]
     fn clock_1b(&mut self, row: &[u16; 16], mask: u16) -> ([u16; 16], u16) {
         let (mut r, mut m) = (*row, mask);
         let live: Vec<usize> = (0..self.w).filter(|&l| (mask >> l) & 1 == 0).collect();

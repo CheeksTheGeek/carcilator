@@ -6,7 +6,7 @@ use crate::host::{Host, MSIX_ADDR, MSIX_DATA};
 use crate::programs::pattern;
 
 /// Program names of this module.
-pub const NAMES: &[&str] = &["vpcie_alveo", "litepcie_usp"];
+pub const NAMES: &[&str] = &["vpcie_alveo", "litepcie_usp", "corundum_mqnic"];
 
 pub(crate) async fn w32(h: &mut Host, a: u64, v: u32) -> Result<(), String> {
     h.mem_write(a, &v.to_le_bytes()).await
@@ -34,6 +34,7 @@ pub(crate) async fn poll(h: &mut Host, a: u64, n: u32, done: impl Fn(u32) -> boo
 pub async fn run(name: &str, h: &mut Host) -> Option<Result<(), String>> {
     match name {
         "vpcie_alveo" => Some(vpcie_alveo(h).await),
+        "corundum_mqnic" => Some(crate::oss_corundum::corundum_mqnic(h).await),
         "litepcie_usp" => Some(crate::oss_litepcie::litepcie_usp(h).await),
         _ => None,
     }

@@ -17,6 +17,7 @@ pub mod ep;
 pub mod fast;
 pub mod host;
 pub mod multifn;
+pub mod oss_corundum;
 pub mod oss_litepcie;
 pub mod oss_programs;
 pub mod programs;

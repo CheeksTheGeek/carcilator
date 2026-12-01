@@ -21,7 +21,7 @@ module hbm4_ref_ctrl #(
   parameter int SEED = 1,
   parameter int NEG = 0,
   parameter int RESET_FS = 210000000,
-  parameter int INIT3_FS = 2000000,
+  parameter longint INIT3_FS = 2000000,
   parameter int REF_MODE = 2,          // 0 REFab, 1 REFpb sets, 2 alternate
   parameter int PD_EVERY = 0,          // a power-down excursion every n refresh rounds (0 = none)
   parameter int SR_EVERY = 0,
@@ -697,6 +697,7 @@ module hbm4_ref_ctrl #(
   initial begin
     neg = NEG; ntxn = NTXN;
     if ($value$plusargs("NEG=%d", neg)) begin end
+    if (neg >= 200) neg = 0;                // ids from 200 on are the IEEE 1500 port negatives of the testbench driver
     if (neg < 0 || neg > 26) begin
       $display("HBM4: FAIL (unknown NEG id %0d: the controller defines negative runs 1..26)", neg);
       $finish;
@@ -704,7 +705,7 @@ module hbm4_ref_ctrl #(
     if ($value$plusargs("NTXN=%d", ntxn)) begin end
     trace = $test$plusargs("HBM4_TRACE") ? 1 : 0;
     if ($test$plusargs("HBM4_TRACE2")) trace = 2;
-    rs = SEED * 12345 + 1;
+    begin int sv; sv = SEED; if ($value$plusargs("SEED=%d", sv)) ; rs = sv * 12345 + 1; end
     n_reads = 0; n_writes = 0; n_refs = 0; n_rfm = 0; n_pd = 0; n_sr = 0; n_mism = 0; n_checks = 0; n_neg = 0; done = 0;
     wq_i = 0; rq_i = 0; salt_ctr = 0; wl_n = 0; ref_round = 0; last_mrs = -1000000; last_col = 0; floor_hc = 0; floor_mrs = -1;
     for (int i = 0; i < NQ; i++) begin wq_v[i] = 0; rq_v[i] = 0; end

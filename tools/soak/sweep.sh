@@ -114,6 +114,16 @@ CFG
     add lg10 "10 DIR -m legacy -f '--nobg --bl 4' -o tRC=56000 $C"
     add pc20_faw "20 DIR -m pc -o 'tRC=56000;tRRDS=2000;tRRDL=3000' $C"
     add pc20_port "20 DIR -m pc -f '--dbi-w 0 --dbi-r 0' -G PORT=1 -G HP=12000 -G INIT3_PS=120000000 -o tRC=56000 $C" ;;
+  hbm4)
+    # as tools/hbm4/run_all.sh: die, height, rate, then the build arguments; every run is +NTXN=4000
+    C="-G PD_EVERY=3 -G SR_EVERY=4"
+    for r in 4800 6400 8000; do add "g24_h8_$r" "24 8 $r DIR $C" "g24_h8_$r|+NTXN=4000"; done
+    add g32_h16_6400 "32 16 6400 DIR $C" "g32_h16_6400|+NTXN=4000"
+    add g24_h4_5600 "24 4 5600 DIR $C" "g24_h4_5600|+NTXN=4000"
+    add feat_6400 "24 8 6400 DIR $C -G WDBI=1 -G RDBI=1 -G WPAR=1 -G RPAR=1 -G MD=1" "feat_6400|+NTXN=4000"
+    add port_6400 "24 8 6400 DIR $C -G PORT=1 -G INIT3_US=40" "port_6400|+NTXN=4000"
+    add port_row_6400 "24 8 6400 DIR $C -G PORT=2 -G INIT3_US=40" "port_row_6400|+NTXN=4000"
+    add sphbm4_6400 "24 8 6400 DIR -s $C" "sphbm4_6400|+NTXN=4000" ;;
   hbm3)
     C="-G NTXN=1500 -G PD_EVERY=7 -G SR_EVERY=11 -G MRS_EVERY=9"
     for r in 48 52 56 60 64 68 72 76 80; do add "r$r" "$r DIR $C"; done

@@ -103,6 +103,9 @@ burst9pb|min|lit:burst9pb
 ckx|min|lit:ckx
 tCH_pct_hi|min|lit:tCH_pct_hi
 tCH_pct_lo|min|lit:tCH_pct_lo
+tCKTP|min|lit:tCKTP
+tCKTPH|min|lit:tCKTPH
+tCKTPL|min|lit:tCKTPL
 tCL_pct_hi|min|lit:tCL_pct_hi
 tCL_pct_lo|min|lit:tCL_pct_lo
 tINIT1|min|lit:tINIT1
@@ -113,5 +116,8 @@ tINIT5|min|lit:tINIT5
 tINIT7|min|lit:tINIT7
 tPW_RESET|min|lit:tPW_RESET
 tRAS_max|min|lit:tRAS_max
+tSLREP|min|lit:tSLREP
 tWDQS_pct_hi|min|lit:tWDQS_pct_hi
 tWDQS_pct_lo|min|lit:tWDQS_pct_lo
+tWINIT1|min|lit:tWINIT1
+tWRSTL|min|lit:tWRSTL

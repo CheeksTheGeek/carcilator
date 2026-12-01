@@ -41,6 +41,16 @@ struct InPorts {
     wdqs_t: usize,
     wdqs_c: usize,
     temp_c: usize,
+    /// The lane repair and IEEE 1500 ports exist in the channel shell of an HBM4 stack only (not in the SPHBM4 internal channel): optional.
+    ra: Option<usize>,
+    rd: Option<usize>,
+    wrck: Option<usize>,
+    wrst_n: Option<usize>,
+    wsi: Option<usize>,
+    select_wir: Option<usize>,
+    capture_wr: Option<usize>,
+    shift_wr: Option<usize>,
+    update_wr: Option<usize>,
 }
 
 /// Outputs, packed (the generated model sets every output on every evaluation):
@@ -54,6 +64,8 @@ struct OutPorts {
     dq_oe: usize,
     m: usize,
     s: usize,
+    /// po_w = { rd_v[3:0] @0, rd_u @4, rd_oe @8, wso @12 } (optional, as the input ports)
+    w: Option<usize>,
 }
 
 /// One HBM4 channel.
@@ -84,6 +96,10 @@ fn plane0(io: &Io<'_>, i: usize) -> Bits {
     let v = b.val_plane().first().copied().unwrap_or(0);
     let u = b.unk_plane().first().copied().unwrap_or(0);
     Bits::new(v, u)
+}
+
+fn opt(io: &Io<'_>, i: Option<usize>, d: Bits) -> Bits {
+    i.map_or(d, |i| plane0(io, i))
 }
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
@@ -166,6 +182,15 @@ impl Foreign for Hbm4Device {
                 wdqs_t: idx_in(init, "wdqs_t"),
                 wdqs_c: idx_in(init, "wdqs_c"),
                 temp_c: idx_in(init, "temp_c"),
+                ra: init.input_index("ra"),
+                rd: init.input_index("rd"),
+                wrck: init.input_index("wrck"),
+                wrst_n: init.input_index("wrst_n"),
+                wsi: init.input_index("wsi"),
+                select_wir: init.input_index("select_wir"),
+                capture_wr: init.input_index("capture_wr"),
+                shift_wr: init.input_index("shift_wr"),
+                update_wr: init.input_index("update_wr"),
             },
             o: OutPorts {
                 dq_v: idx_out(init, "po_dq_v"),
@@ -173,6 +198,7 @@ impl Foreign for Hbm4Device {
                 dq_oe: idx_out(init, "po_dq_oe"),
                 m: idx_out(init, "po_m"),
                 s: idx_out(init, "po_s"),
+                w: init.output_index("po_w"),
             },
             unit_fs: init.param_int("TIME_UNIT_FS").unwrap_or(1).max(1) as u64,
             strict: init.test_plusarg("HBM4_STRICT"),
@@ -210,6 +236,15 @@ impl Foreign for Hbm4Device {
             dpar: plane0(io, i.dpar),
             wdqs_t: plane0(io, i.wdqs_t),
             wdqs_c: plane0(io, i.wdqs_c),
+            ra: opt(io, i.ra, Bits::x(1)),
+            rd: opt(io, i.rd, Bits::x(4)),
+            wrck: opt(io, i.wrck, Bits::known(0)),
+            wrst_n: opt(io, i.wrst_n, Bits::known(0)),
+            wsi: opt(io, i.wsi, Bits::known(0)),
+            select_wir: opt(io, i.select_wir, Bits::known(0)),
+            capture_wr: opt(io, i.capture_wr, Bits::known(0)),
+            shift_wr: opt(io, i.shift_wr, Bits::known(0)),
+            update_wr: opt(io, i.update_wr, Bits::known(0)),
         };
         let tin = io.input(self.i.temp_c);
         let tv = tin.val_plane().first().copied().unwrap_or(25) as i64;
@@ -304,6 +339,10 @@ impl Hbm4Device {
         io.set_output(self.o.dq_oe, out.dq_oe);
         io.set_output(self.o.m, po_m);
         io.set_output(self.o.s, po_s);
+        if let Some(w) = self.o.w {
+            let (rdv, rdu) = ((out.rd.val & !out.rd.unk) & 0xf, out.rd.unk & 0xf);
+            io.set_output(w, rdv | rdu << 4 | (out.rd_oe & 0xf) << 8 | (out.wso.val & 1) << 12);
+        }
         self.last_out = Some(*out);
     }
 }

@@ -13,6 +13,8 @@ pub mod mr;
 #[cfg(feature = "mutation")]
 pub mod mutation;
 pub mod pins;
+pub mod port1500;
+pub mod remap;
 pub mod rules;
 pub mod timing;
 

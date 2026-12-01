@@ -119,6 +119,12 @@ pub struct Device {
     pub(crate) det: Vec<Violation>,
     pub(crate) fatal: Option<Violation>,
     pub(crate) last_in: PinsIn,
+    // IEEE 1500 port and lane repair (§13.2, §6.7)
+    pub(crate) wsp: crate::port1500::Wsp,
+    pub(crate) remap: crate::remap::Remap,
+    pub(crate) lane_hard: crate::remap::LaneRepair,
+    pub(crate) wsp_wso_field: u8,
+    pub(crate) hard_wso_field: u8,
     // ---- clock
     pub(crate) ck_level: Option<bool>,
     pub(crate) last_rise_t: Option<u64>,
@@ -224,6 +230,11 @@ impl Device {
             det: vec![],
             fatal: None,
             last_in: PinsIn::default(),
+            wsp: crate::port1500::Wsp::new(cfg.options.channel as u8),
+            remap: crate::remap::Remap::default(),
+            lane_hard: crate::remap::LaneRepair::default(),
+            wsp_wso_field: 0x1f,
+            hard_wso_field: 0x1f,
             ck_level: None,
             last_rise_t: None,
             last_fall_t: None,
@@ -461,6 +472,10 @@ impl Device {
         debug_assert!(t_fs >= self.now);
         self.now = t_fs;
         self.stats_evals += 1;
+        self.watch_wsp(p);
+        let wso = self.wsp.wso();
+        let mapped = self.remap.map_in(p);
+        let p = &mapped;
         self.handle_reset(p);
         if self.mode != Mode::Reset {
             self.track_ca(p);
@@ -472,7 +487,10 @@ impl Device {
             self.process_ck_in_reset(p);
         }
         self.last_in = *p;
-        self.outputs()
+        let o = self.outputs();
+        let mut o = self.remap.map_out(&o);
+        o.wso = wso;
+        o
     }
 
     fn handle_reset(&mut self, p: &PinsIn) {
@@ -510,12 +528,18 @@ impl Device {
         let sticky = self.cattrip_sticky;
         let temp = self.temperature_c;
         let (fall, ctl, powered) = (self.reset_fall_t, self.ctl_drv, self.powered_once);
+        let (wsp, hard, hard_wso) = (self.wsp.clone(), self.lane_hard, self.hard_wso_field);
         let (viol, det, fatal) = (std::mem::take(&mut self.viol), std::mem::take(&mut self.det), self.fatal.take());
         let now = self.now;
         let hc = self.hc;
         *self = Device::new(cfg);
         self.t = t;
         self.mem = mem;
+        // the port is not reset by RESET_n; RESET_n low copies the hard lane repair register into the shadow register (§13.5.15)
+        self.wsp = wsp;
+        self.lane_hard = hard;
+        self.hard_wso_field = hard_wso;
+        self.remap = crate::remap::Remap::new(hard);
         self.cattrip_sticky = sticky;
         self.temperature_c = temp;
         self.reset_fall_t = fall;

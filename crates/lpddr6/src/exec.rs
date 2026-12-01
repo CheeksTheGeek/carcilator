@@ -312,8 +312,13 @@ impl Device {
         {
             // 7.7.1: a PDE while the oscillator runs, or sooner than tOSCPD after its MPC, loses the count (and stops the oscillator)
             self.osc_tick(lg, c2);
-            let tosc = self.lit("tOSCPD", self.cfg.max_ns_nck(40.0, 8), 1);
             let since = c2 - self.lg[lg].osc_mpc_c;
+            #[allow(unused_mut)]
+            let mut tosc = self.cfg.max_ns_nck(40.0, 8);
+            #[cfg(feature = "mutation")]
+            {
+                tosc = crate::mutation::rule_limit(Rule::osc_lost.name(), tosc, Some(since & 1));
+            }
             for i in 0..2 {
                 if self.lg[lg].osc_run[i].is_some() || (since < tosc && self.lg[lg].osc_mpc_c > i64::MIN / 4 && self.lg[lg].osc_c[i] > 0) {
                     self.lg[lg].osc_lost[i] = true;
@@ -374,7 +379,7 @@ impl Device {
         // tCKSSR (Table 303): after a clock stop in self refresh the clock must run 2 tCK + tXP before the SRX (measured at its R2 edge, defined here)
         if self.cfg.opt.clock_stop && self.fe[p].ck_start_t > self.lg[lg].sre_t {
             let tck = self.cfg.tck_ps as i64;
-            let need = self.lit("tCKSSR", 2 * tck + self.cfg.max_ns_nck(7.0, 4) * tck, tck) as u64;
+            let need = self.lit("tCKSSR", 2 * tck + self.cfg.max_ns_nck(7.0, 4) * tck, 2 * tck) as u64;
             let got = r2_t.saturating_sub(self.fe[p].ck_start_t);
             if got < need {
                 self.flag(Rule::tCKSSR, format!("SRX {got} ps after the clock restart, tCKSSR = {need} ps"));

@@ -512,7 +512,7 @@ impl Device {
         let o = self.cfg.max_ns_nck(20.0, 2);
         let need = tm_wl + 2 + o + 2;
         let since = self.tr[p].lvl_wff_c;
-        self.need(Rule::tWLV_Write, since, need, c2, false, "WFF to the next command in WCK2CK leveling");
+        self.need(Rule::tWLV_Write, since, need, c2, true, "WFF to the next command in WCK2CK leveling");
     }
 }
 

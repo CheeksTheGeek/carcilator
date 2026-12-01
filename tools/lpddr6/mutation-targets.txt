@@ -85,5 +85,5 @@ tWLVWCKON|lit:tWLVWCKON
 tWLVWCKOFF|lit:tWLVWCKOFF
 tWLV_Write|rule:tWLV_Write
 tWLV_Pulse_Width|lit:tWLV_Pulse_Width
-tOSCPD|lit:tOSCPD
+OSC(lost)|rule:OSC(lost)
 tXPNT|rule:tXPNT

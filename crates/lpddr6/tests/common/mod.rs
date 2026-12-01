@@ -189,6 +189,9 @@ impl Tb {
             if self.wck_x {
                 sc.wck_t = Bits::x(1);
                 sc.wck_c = Bits::x(1);
+            } else if sc.wck_t.unk != 0 && self.wck_force.is_none() {
+                sc.wck_t = Bits::known(0);
+                sc.wck_c = Bits::known(1);
             }
         }
         pins

@@ -344,3 +344,9 @@ tVREFCA	rule:tVREFCA:+1	killed	chk::every_registered_rule_negative_and_at_limit
 tDStrain	rule:tDStrain:-1	killed	chk::every_registered_rule_negative_and_at_limit 
 tCA2DMIL	rule:tCA2DMIL:-1	killed	chk::every_registered_rule_negative_and_at_limit 
 tVREFCA	rule:tVREFCA:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+WDC_mode	rule:WDC_mode:+1	na	
+DC_seq	rule:DC_seq:+1	na	
+WDC_mode	rule:WDC_mode:-1	na	
+DC_seq	rule:DC_seq:-1	na	
+WRX_mode	rule:WRX_mode:+1	na	
+WRX_mode	rule:WRX_mode:-1	na	

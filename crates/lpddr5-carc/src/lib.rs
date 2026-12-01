@@ -100,7 +100,7 @@ impl Foreign for Lpddr5Device {
             o.check = CheckMode::Strict;
         }
         o.init_div = init.param_int("INIT_DIV").unwrap_or(1).max(1) as u64;
-        o.optional_functions = init.param_int("OPT_FUNCS").unwrap_or(0) as u8 & 0x0f;
+        o.optional_functions = init.param_int("OPT_FUNCS").unwrap_or(0) as u8 & 0x8f;
         o.wck_always_on_support = init.param_int("WCK_AON").unwrap_or(0) != 0;
         // the E2E clock is a real clock: a gap between CK edges is a clock stop, checked against tSRECK / tCSLCK / tCKCSH / tCKSSR
         o.clock_stop = !init.test_plusarg("LPDDR5_NO_CLOCK_STOP");

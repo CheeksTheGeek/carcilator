@@ -35,8 +35,8 @@ impl Device {
             }
         }
         let wrote_fsp = self.mr.fsp_wr();
-        // MR21 OP[3:0] are the read-only support bits (Table 107): a write keeps them
-        let op = if ma == 21 { (op & 0xf0) | (self.mr.get(21) & 0x0f) } else { op };
+        // MR21 OP[3:0] and OP[7] are the read-only support bits (Table 107): a write keeps them
+        let op = if ma == 21 { (op & 0x70) | (self.mr.get(21) & 0x8f) } else { op };
         self.mr.set(ma_i, op & !rfu);
         self.tr(|| format!("MRW MR{ma} = {op:08b} (FSP-WR {wrote_fsp})"));
         match ma {
@@ -61,7 +61,7 @@ impl Device {
                     self.remode();
                 }
             }
-            1 | 2 | 3 | 10 | 13 | 18 | 19 | 20 | 22 => {
+            1 | 2 | 3 | 10 | 13 | 18 | 19 | 20 | 21 | 22 => {
                 if ma == 18 {
                     self.leveling_update(op, cy);
                 }

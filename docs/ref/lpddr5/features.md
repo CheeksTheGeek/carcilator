@@ -86,5 +86,13 @@ VREF(CA)/VREF(DQ) codes are recorded (MR12/14/15); no analog behaviour.
 Masked write needs MWR; DMI = DM there (MR13 OP[5]=0, high = masked, defined here). DBI-DC for writes (MR3 OP[7]) and reads (MR3 OP[6]); DMI is DBI.
 Link ECC (MR22 OP[5:4] write, OP[7:6] read) over the matrices of Tables 331/332 (`crates/lpddr5/src/ecc_tables.rs` is generated from the specification
 numbers by `tools/lpddr5/gen_ecc.py`): the write parity stream on RDQS_t is decoded per BL16 and lane, a single-bit error is corrected, a double error is
-counted (`Device::ecc_errors()`); the read parity stream is driven on DMI. Write Data Copy / Write X / Read Data Copy (MR21 and the CAS operands) are accepted
-but have no data effect.
+counted (`Device::ecc_errors()`); the read parity stream is driven on DMI.
+
+Data copy functions (`§7.7.2`, `§7.7.3`; MR21 OP[0..3] and OP[7] are the read-only support bits, `Options::optional_functions`, a vendor choice defined here; OP[4] / OP[5] / OP[6] enable; a function that is not supported is "don't care"):
+* Write data copy (Tables 308 / 309): DC0-DC3 on the CAS (they ride on the CAS(WS_WR), Table 361 note 2, or are a standalone CAS while synchronized) flag the groups of eight UIs of the next plain WR / WR32 that carry only the
+  reference byte S[7:0] (S_j on DQ0 / DQ8 in UI j); the die writes 0xFF / 0x00 on all eight DQs of the byte in UI j, DQ[7:1] / DQ[15:9] are don't care (no X check). The recovered data goes on to the link ECC and the memory;
+  a hit group carries no write DBI (defined here). Rules: `WDC_mode` (operands while MR21 OP[4] = 0 or unsupported), `DC_seq` (the operands are followed by a masked write or a read, defined here).
+* Write X (Table 311): CAS(WRX, WXSA, WXSB) and a WR write 0x00 / 0xFF to each byte lane (steered by WXSA / WXSB when MR21 OP[7] = 1; zero only when 0) with the timing of a write, no data, no WCK2CK synchronization needed and the
+  synchronization state untouched. Rule `WRX_mode` (WRX while MR21 OP[6] = 0 or unsupported; WXSA / WXSB high while MR21 OP[7] = 0). The tWR2WCK WCK level requirement is not checked.
+* Read data copy (Tables 308 / 310, §7.7.2.3): with MR21 OP[5] a group of eight UIs whose bytes are all 0x00 / 0xFF returns S on DQ0 / DQ8, DQ[7:1] / DQ[15:9] low, and the flag on DMI at the first UI of the group; with read DBI on, DQ[7:1] of that UI are
+  all ones (more than four) and the DMI bit is the copy flag, else the DBI bit. The RL / read latency set is the one of read DBI (Table 65). Defined here: it is not combined with the read link ECC (which owns DMI).

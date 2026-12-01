@@ -23,7 +23,7 @@ module tb;
   parameter int RFM_IMT = 0;
   parameter int RFM_MULT = 0;
   parameter int TRDQ_PS = 0;
-  parameter int OPT_FUNCS = 15;      // MR21 OP[3:0] the die reports: write data copy, read data copy, write X, ODTD-CS (optional functions, a vendor choice)
+  parameter int OPT_FUNCS = 143;      // MR21 OP[3:0] and OP[7] the die reports: write data copy, read data copy, write X, ODTD-CS, write X steering (optional functions, a vendor choice)
   parameter int WCK_AON = 0;         // MR0 OP[2]: enhanced WCK always on supported
   parameter int MAXCYC = 40000000;
 
@@ -211,6 +211,10 @@ module tb;
   endtask
   task automatic c_cas(input bit ws_wr, input bit ws_rd, input bit ws_fs, input bit b3);
     cmd(7'b0001100 | {ws_fs, ws_rd, ws_wr, 4'b0}, {b3, 6'b0});
+  endtask
+  // CAS with the DC0-3 / WRX operands (Tables 309 / 311): ws_wr starts the write synchronization with them
+  task automatic c_cas_ops(input bit ws_wr, input logic [3:0] dc, input bit wrx, input bit wxsa, input bit wxsb);
+    cmd(7'b0001100 | {2'b00, ws_wr, 4'b0}, {wxsb, wxsa, wrx, dc});
   endtask
   task automatic c_mpc(input logic [7:0] op);
     cmd(7'b0110000 | {op[7], 6'b0}, op[6:0]);
@@ -557,6 +561,9 @@ module tb;
 
   logic [15:0] par_stream [0:1];
   logic [15:0] wire_v [0:31];
+  logic [15:0] wire_t [0:31];        // what goes on the DQ pins (wire_v with the write data copy hit groups reduced to the reference byte on DQ0 / DQ8 and noise on the other DQs)
+  logic [3:0] wr_dc = 0;             // write data copy hit flags (DC0-DC3) of the buffered write
+  int n_wdc = 0, n_wrx = 0, n_rdc = 0, f_wdc = 0, f_rdc = 0;
   logic [1:0] wire_m [0:31];
   logic [1:0] wire_p [0:31];
   // drive a burst of n UI (16 / 32) WL cycles after the command whose R1 edge was t_r1
@@ -572,7 +579,7 @@ module tb;
       wire_v[k] = wbuf[k];
       wire_m[k] = use_mask ? wmask[k] : 2'b00;
       wire_p[k] = 2'b00;
-      if (f_dbi_wr != 0 && !use_mask) begin
+      if (f_dbi_wr != 0 && !use_mask && !wr_dc[k / 8]) begin
         for (int l = 0; l < NL; l++) begin
           if ($countones(wire_v[k][8 * l +: 8]) > 4) begin
             wire_v[k][8 * l +: 8] = ~wire_v[k][8 * l +: 8];
@@ -597,8 +604,18 @@ module tb;
       end
     end
     for (int k = 0; k < n; k++) begin
+      wire_t[k] = wire_v[k];
+      if (wr_dc[k / 8]) begin
+        // a hit group: DQ0 / DQ8 carry S_j (the bit all eight DQs of the byte hold), the other DQs of the byte are don't care (driven with noise)
+        for (int l = 0; l < NL; l++) begin
+          nextr();
+          wire_t[k][8 * l +: 8] = {rs[6:0], wire_v[k][8 * l]};
+        end
+      end
+    end
+    for (int k = 0; k < n; k++) begin
       nd = int'(base + ui_ps(k) - $time);
-      dq_raw <= #(nd) wire_v[k];
+      dq_raw <= #(nd) wire_t[k];
       dmi_raw <= #(nd) wire_m[k];
       par_raw <= #(nd) wire_p[k];
     end
@@ -648,7 +665,12 @@ module tb;
       t = max2(t, last_wr + ((last_wr_bl32 && !last_wr_mwr) ? (5 * last_wr_n + 1) / 2 : 4 * last_wr_n));
     t = max2(t, ((last_wr > last_rd) ? last_wr : last_rd) + 16);
     wait_to(t);
-    if (!sync_alive(!is_wr)) begin
+    if (kind != 1) wr_dc = 0;        // the data copy applies to plain writes only (Table 309)
+    if (is_wr && wr_dc != 0) begin
+      // write data copy hit flags: on the CAS(WS_WR) that synchronizes (Table 361 note 2), or a standalone CAS(DC0-3) while WCK2CK is synchronized
+      c_cas_ops(!sync_alive(0), wr_dc, 0, 0, 0);
+      for (int g = 0; g < 4; g++) if (wr_dc[g] && g < n / 8) n_wdc = n_wdc + 1;
+    end else if (!sync_alive(!is_wr)) begin
       // CAS(WS_WR / WS_RD) immediately before the command: keep CAS + command contiguous, so the command lands one cycle after
       c_cas(is_wr, !is_wr, 0, 0);
     end else if (is_wr && cyc + 1 <= 0) begin end
@@ -660,6 +682,7 @@ module tb;
       pre_ok[b] = max2(pre_ok[b], cyc + wl + (bl32 ? P_BLN32_SAME_MIN : P_BLN16_SAME_MIN) + 1 + e_twr);
       synced = 1; sync_wr = 1; sync_until = cyc + wl + blm + P_WCKPST;
       drive_burst(n, kind == 2, f_wecc != 0);
+      wr_dc = 0;
       n_writes = n_writes + 1;
       if (kind == 2) n_mwr = n_mwr + 1;
       if (bl32) n_bl32 = n_bl32 + 1;
@@ -682,6 +705,7 @@ module tb;
 
   // ------------------------------------------------------------------ transactions with the shadow memory
   task automatic fill_wbuf(input int n);
+    wr_dc = 0;
     for (int k = 0; k < n; k++) begin
       nextr();
       wbuf[k] = rs[15:0];
@@ -689,6 +713,18 @@ module tb;
       wmask[k] = rs[1:0];
     end
     if (P_WIDTH == 8) for (int k = 0; k < n; k++) begin wbuf[k][15:8] = 8'h00; wmask[k][1] = 1'b0; end
+    // write data copy: some groups of eight UIs become a repeated pattern (every beat a constant byte per lane): a hit, carried as the reference byte on DQ0 / DQ8
+    if (f_wdc != 0) for (int g = 0; g < n / 8; g++) begin
+      nextr();
+      if (rs[2:0] < 3) begin
+        wr_dc[g] = 1'b1;
+        for (int j = 0; j < 8; j++) begin
+          nextr();
+          wbuf[8 * g + j] = {{8{rs[1]}}, {8{rs[0]}}};
+          if (P_WIDTH == 8) wbuf[8 * g + j][15:8] = 8'h00;
+        end
+      end
+    end
   endtask
 
   task automatic t_write(input int b, input int ri, input int blk, input bit mask, input bit ap);
@@ -719,6 +755,33 @@ module tb;
     isb32 = (f_bl32 != 0) && (blk % 2 == 0) && !B8_MODE || B8_MODE;
     n = isb32 ? 32 : 16;
     col_access(0, b, ri, blk, ap);
+    // read data copy (§7.7.2.2 / §7.7.2.3): a hit group returns the reference byte on DQ0 / DQ8, DQ[7:1] low (with read DBI: all ones in the first UI) and the flag on DMI;
+    // the die must flag exactly the groups whose stored bytes are 0x00 / 0xFF in every UI
+    if (f_rdc != 0) for (int g = 0; g < n / 8; g++) for (int l = 0; l < NL; l++) begin
+      bit flag, ehit;
+      logic [7:0] s;
+      ehit = 1;
+      for (int j = 0; j < 8; j++) begin
+        logic [7:0] eb;
+        eb = sh_d[blk_idx(b, ri, blk + (8 * g + j) / 16) * 16 + ((8 * g + j) % 16)][8 * l +: 8];
+        if (!(eb === 8'h00 || eb === 8'hff)) ehit = 0;
+      end
+      flag = rdmi[8 * g][l];
+      if (f_dbi_rd != 0) flag = flag && ($countones(rbuf[8 * g][8 * l + 1 +: 7]) > 4);
+      check(flag === ehit, "read data copy: the hit flag matches the stored bytes");
+      if (flag) begin
+        n_rdc = n_rdc + 1;
+        for (int j = 0; j < 8; j++) begin
+          s[j] = rbuf[8 * g + j][8 * l];
+          if (j == 0 && f_dbi_rd != 0) check(rbuf[8 * g][8 * l + 1 +: 7] === 7'h7f, "read data copy with read DBI: DQ[7:1] of the first UI are all ones");
+          else check(rbuf[8 * g + j][8 * l + 1 +: 7] === 7'h00, "read data copy: DQ[7:1] low in a hit group");
+        end
+        for (int j = 0; j < 8; j++) begin
+          rbuf[8 * g + j][8 * l +: 8] = s[j] ? 8'hff : 8'h00;
+          rdmi[8 * g + j][l] = 1'b0;
+        end
+      end
+    end
     for (int k = 0; k < n; k++) begin
       int idx;
       logic [15:0] got;
@@ -795,6 +858,7 @@ module tb;
       feature_modes();
       if (tests & 4) rdc_fifo_test();
       if (tests & 8) traffic(ntxn);
+      if (tests & 2048) wrx_test();
       if (tests & 128) refresh_soak();
       if (tests & 256) mwr_spacing_test();
       if (tests & 16) power_states();
@@ -835,11 +899,53 @@ module tb;
     n_tests = n_tests + 1;
   endtask
 
+  // write X (TESTS bit 11, 0x800; FEAT bit 8 enables MR21 OP[6]): CAS(WRX, WXSA, WXSB) + WR writes 0x00 / 0xFF per byte lane with no data on DQ and no WCK2CK synchronization (§7.7.3)
+  task automatic t_wrx(input int b, input int ri, input int blk, input bit sa, input bit sb);
+    int t, n, c, blm;
+    bit bl32;
+    bl32 = (f_bl32 != 0) && (blk % 2 == 0) && !B8_MODE || B8_MODE;
+    n = bl32 ? 32 : 16;
+    if (B8_MODE) c = blk >> 1; else c = blk;
+    if (is_open[b] && open_row[b] != rowv(ri)) do_pre(b);
+    if (!is_open[b]) do_act(b, rowv(ri));
+    t = max2(gate_cy, act2_cy[b] + P_TRCD_WR);
+    t = max2(t, last_rd + rl + last_rd_n + P_TWCK2DQO - wl + f_wecc + 1);
+    if (last_wr_mwr && last_wr_bank == b) t = max2(t, last_wr + 4 * last_wr_n);
+    t = max2(t, ((last_wr > last_rd) ? last_wr : last_rd) + 16);
+    wait_to(t);
+    c_cas_ops(0, 4'b0000, 1, sa, sb);
+    blm = bl_max(bl32);
+    c_col(bl32 && !B8_MODE ? 3 : 1, b, c, 0);
+    last_wr = cyc; last_wr_n = blm; last_wr_bank = b; last_wr_mwr = 0; last_wr_bl32 = bl32;
+    pre_ok[b] = max2(pre_ok[b], cyc + wl + (bl32 ? P_BLN32_SAME_MIN : P_BLN16_SAME_MIN) + 1 + e_twr);
+    for (int k = 0; k < n; k++) begin
+      int idx;
+      idx = blk_idx(b, ri, blk + k / 16) * 16 + (k % 16);
+      sh_d[idx] = {(P_WIDTH == 16 && sb) ? 8'hff : 8'h00, sa ? 8'hff : 8'h00};
+    end
+    for (int q = 0; q < n / 16; q++) sh_v[blk_idx(b, ri, blk + q)] = 1;
+    n_wrx = n_wrx + 1;
+    wait_to(cyc + 1);
+  endtask
+  task automatic wrx_test();
+    if (f_wdc == 0) return;
+    for (int rep = 0; rep < 4; rep++) begin
+      int b;
+      b = (rep * 3) % NBANK;
+      t_wrx(b, 0, 2 * rep, rep[0], rep[1]);
+      t_read(b, 0, 2 * rep, 0);
+      t_write(b, 0, 2 * rep + 1, 0, 0);          // a plain write right after (the WCK2CK state is untouched by write X)
+      t_read(b, 0, 2 * rep + 1, 0);
+    end
+    if (is_any_open()) do_prea();
+    n_tests = n_tests + 1;
+  endtask
+
   task automatic finish_up();
     idle(40);
     if (n_mism == 0 && n_fail == 0 && n_reads > 0 && n_writes > 0 || neg != 0)
-      $display("LPDDR5: PASS (%0d reads checked (%0d beats), %0d writes (%0d masked, %0d BL32), %0d refreshes, %0d RFM, %0d tests, %0d checks, %0d ODT checks (%0d with the termination active), %0d CBT mode 2 flows)",
-               n_reads, n_beats, n_writes, n_mwr, n_bl32, n_refs, n_rfm, n_tests, n_chk, n_odt, n_odt_on, n_cbt2);
+      $display("LPDDR5: PASS (%0d reads checked (%0d beats), %0d writes (%0d masked, %0d BL32), %0d refreshes, %0d RFM, %0d tests, %0d checks, %0d ODT checks (%0d with the termination active), %0d CBT mode 2 flows, %0d write data copy hit groups, %0d write X writes, %0d read data copy hit groups)",
+               n_reads, n_beats, n_writes, n_mwr, n_bl32, n_refs, n_rfm, n_tests, n_chk, n_odt, n_odt_on, n_cbt2, n_wdc, n_wrx, n_rdc);
     else
       $display("LPDDR5: FAIL (%0d reads, %0d writes, %0d mismatching beats, %0d check failures)", n_reads, n_writes, n_mism, n_fail);
     $display("LPDDR5: stats %s %0d Mbps tCK %0d ps: %0d power downs, %0d self refreshes, %0d deep sleeps, %0t simulated", (P_KIND == 1) ? "LPDDR5X" : "LPDDR5", P_RATE, P_TCK_PS, n_pd, n_sr, n_dsm, $time);
@@ -853,6 +959,12 @@ module tb;
     mr22 = (f_wecc << 4) | (f_recc << 6);
     if (mr3 != P_MR3) begin mrw(3, mr3); end
     if (mr22 != 0) mrw(22, mr22);
+    // data copy functions (MR21 OP[4] write data copy, OP[5] read data copy, OP[6] write X): FEAT bit 8 / bit 9 (read data copy is off with the read link ECC, which owns DMI)
+    if ((feat & 768) != 0) begin
+      mrw(21, (((feat >> 8) & 1) != 0 ? 8'h50 : 8'h00) | ((((feat >> 9) & 1) != 0 && f_recc == 0) ? 8'h20 : 8'h00));
+      f_wdc = (feat >> 8) & 1;
+      f_rdc = (((feat >> 9) & 1) != 0 && f_recc == 0) ? 1 : 0;
+    end
     // data bus termination (MR11 OP[2:0] target ODT RZQ/3, OP[3] non-target ODT): FEAT bit 6 / bit 7
     if ((feat & 192) != 0) begin
       mrw(11, (((feat >> 7) & 1) << 3) | (((feat >> 6) & 1) != 0 ? 3 : 0));
@@ -861,7 +973,7 @@ module tb;
     // the read latency set depends on the features (Table 65 note 4): reprogram MR2 for the feature set
     wait_to(gate_cy);
     // the features change the read latency (Table 65 notes) and the write timings (write link ECC tables)
-    if (f_recc != 0) rl = P_RL_RECC; else if (f_dbi_rd != 0) rl = P_RL_DBI;
+    if (f_recc != 0) rl = P_RL_RECC; else if (f_dbi_rd != 0 || f_rdc != 0) rl = P_RL_DBI;
     if (f_wecc != 0 && P_WTWR != 0) begin
       e_twr = P_WTWR;
       e_twtr_l = P_WTWTR_L;
@@ -1270,6 +1382,13 @@ module tb;
     int t_end;
     odt_mon = 0;                     // the termination monitor follows the first operating point only
     if (is_any_open()) do_prea();
+    if (f_rdc != 0 || f_wdc != 0) begin
+      // the second operating point has its own latency set: the data copy functions are switched off for the switch
+      f_rdc = 0; f_wdc = 0;
+      mrw(21, 8'h00);
+      wait_to(gate_cy);
+      rl = (f_recc != 0) ? P_RL_RECC : ((f_dbi_rd != 0) ? P_RL_DBI : P_RL);
+    end
     refresh_round();
     // FSP[1] <= the second operating point (WCK:CK ratio, bank organization, latencies)
     mrw(16, 8'h01);
@@ -1312,7 +1431,7 @@ module tb;
     gate_cy = cyc + 1;
     wl = P_WL; rl = P_RL;
     f_dbi_wr = sv_feat[0]; f_dbi_rd = sv_feat[1]; f_wecc = sv_feat[2]; f_recc = sv_feat[3];
-    if (f_recc != 0) rl = P_RL_RECC; else if (f_dbi_rd != 0) rl = P_RL_DBI;
+    if (f_recc != 0) rl = P_RL_RECC; else if (f_dbi_rd != 0 || f_rdc != 0) rl = P_RL_DBI;
     if (is_any_open()) do_prea();
     refresh_round();
     n_tests = n_tests + 1;
@@ -1392,6 +1511,9 @@ module tb;
       31: return "tVREFCA";
       32: return "tCA2DMIL";
       33: return "CBT_mode";
+      34: return "WDC_mode";
+      35: return "WRX_mode";
+      36: return "DC_seq";
       default: return "none";
     endcase
   endfunction
@@ -1454,6 +1576,21 @@ module tb;
       22: begin cmd(7'b1101000, 7'h00); wait_to(cyc + P_TSR - 1); cmd(7'b0101000, 0); end
       23, 24, 25, 26: clock_stop_cycle(n - 22, 1);
       27, 28, 29, 30, 31, 32, 33: cbt2_neg(n - 26);
+      34: begin                                                                        // WDC_mode: write data copy operands while MR21 OP[4] = 0
+        mrw(21, 8'h00); wait_to(gate_cy);
+        c_act1(1, 0); c_act2(5); wait_to(cyc + P_TRCD_WR + 2);
+        c_cas_ops(1, 4'b0101, 0, 0, 0); fill_wbuf(16); c_col(1, 1, 0, 0); drive_burst(16, 0, 0);
+      end
+      35: begin                                                                        // WRX_mode: CAS(WRX) while MR21 OP[6] = 0
+        mrw(21, 8'h10); wait_to(gate_cy);
+        c_act1(1, 0); c_act2(5); wait_to(cyc + P_TRCD_WR + 2);
+        c_cas_ops(1, 4'b0000, 1, 0, 0); fill_wbuf(16); c_col(1, 1, 0, 0); drive_burst(16, 0, 0);
+      end
+      36: begin                                                                        // DC_seq: the write data copy operands, then a masked write
+        mrw(21, 8'h10); wait_to(gate_cy);
+        c_act1(1, 0); c_act2(5); wait_to(cyc + P_TRCD_WR + 2);
+        c_cas_ops(1, 4'b0001, 0, 0, 0); fill_wbuf(16); c_col(2, 1, 0, 0); drive_burst(16, 1, 0);
+      end
       default: begin end
     endcase
     idle(300);

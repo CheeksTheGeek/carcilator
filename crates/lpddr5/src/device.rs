@@ -116,6 +116,8 @@ pub(crate) struct WrBurst {
     pub par: Vec<[(bool, bool); 2]>,
     pub next: [u32; 2],
     pub toggle_reported: bool,
+    /// Write data copy hit flags (DC0..DC3 of the CAS before the write): groups of eight UIs carrying the reference byte on DQ0 / DQ8 only.
+    pub dc: u8,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -184,6 +186,10 @@ pub struct Device {
     pub(crate) wsoff_cy: Option<u64>,
     pub(crate) cas_fs_cy: Option<u64>,
     pub(crate) pending_b3: bool,
+    /// The DC / write X operands of the last CAS(DC / WRX): (DC0-3, WRX, WXSA, WXSB); consumed by the next column command.
+    pub(crate) pending_dc: Option<(u8, bool, bool, bool)>,
+    /// Statistics of the data copy functions: write data copy hit groups, write X writes, read data copy hit groups.
+    pub(crate) st_copy: [u32; 3],
     // MRW / MRR
     pub(crate) mrw1: Option<(u8, u64)>,
     pub(crate) mrw_done_cy: Option<u64>,
@@ -316,6 +322,8 @@ impl Device {
             wsoff_cy: None,
             cas_fs_cy: None,
             pending_b3: false,
+            pending_dc: None,
+            st_copy: [0; 3],
             mrw1: None,
             mrw_done_cy: None,
             mrr_cy: None,
@@ -420,6 +428,11 @@ impl Device {
     pub fn raa(&self, bank: usize) -> u32 {
         self.banks[bank].raa
     }
+    /// (write data copy hit groups, write X writes, read data copy hit groups) since reset.
+    pub fn copy_stats(&self) -> (u32, u32, u32) {
+        (self.st_copy[0], self.st_copy[1], self.st_copy[2])
+    }
+
     pub fn ecc_errors(&self) -> (u32, u32) {
         (self.ecc_sbe, self.ecc_err)
     }
@@ -527,6 +540,7 @@ impl Device {
         self.wsoff_cy = None;
         self.cas_fs_cy = None;
         self.pending_b3 = false;
+        self.pending_dc = None;
         self.mrw1 = None;
         self.mrw_done_cy = None;
         self.mrr_cy = None;

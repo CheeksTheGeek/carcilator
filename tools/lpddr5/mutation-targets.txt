@@ -130,6 +130,9 @@ tCBTWCKPRE_static|rule:tCBTWCKPRE_static
 tCAENT|rule:tCAENT
 tCACD|rule:tCACD
 tXCBT|rule:tXCBT
+WDC_mode|rule:WDC_mode
+WRX_mode|rule:WRX_mode
+DC_seq|rule:DC_seq
 tDQ72DQ|rule:tDQ72DQ
 tDStrain|rule:tDStrain
 tDHtrain|rule:tDHtrain

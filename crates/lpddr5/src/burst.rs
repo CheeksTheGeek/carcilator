@@ -44,6 +44,7 @@ impl Device {
             par: vec![[(false, true); 2]; ui as usize],
             next: [0; 2],
             toggle_reported: false,
+            dc: 0,
         };
         self.wr.push(w);
     }
@@ -72,6 +73,33 @@ impl Device {
         let n = data.len();
         dmi.clear();
         dmi.resize(n, 0);
+        // read data copy (§7.7.2.2, enabled by MR21 OP[5]; not combined with the read link ECC parity, which owns DMI (defined here)): a group of eight UIs whose bytes are
+        // all 0x00 or 0xFF is a hit; it returns the reference byte S[7:0] on DQ0 (DQ8), drives DQ[7:1] (DQ[15:9]) low and flags the hit on DMI at the first UI of the group.
+        let rdc = self.mr.rd_dc_enable() && !self.mode.recc;
+        let mut hits: Vec<(usize, usize, u8)> = vec![];
+        if rdc {
+            for lane in 0..2 {
+                if lm >> lane & 1 == 0 {
+                    continue;
+                }
+                for g in 0..n / 8 {
+                    let mut s = 0u8;
+                    let mut hit = true;
+                    for j in 0..8 {
+                        let d = data[g * 8 + j];
+                        let (byte, unk) = (((d.0 >> (8 * lane)) & 0xff) as u8, ((d.1 >> (8 * lane)) & 0xff) as u8);
+                        if unk != 0 || (byte != 0 && byte != 0xff) {
+                            hit = false;
+                            break;
+                        }
+                        s |= (byte & 1) << j;
+                    }
+                    if hit {
+                        hits.push((lane, g, s));
+                    }
+                }
+            }
+        }
         if self.mode.recc {
             for lane in 0..2 {
                 if lm >> lane & 1 == 0 {
@@ -114,6 +142,20 @@ impl Device {
                         dmi[i] |= 1 << lane;
                     }
                 }
+            }
+        }
+        for (lane, g, s) in hits {
+            self.st_copy[2] += 1;
+            for j in 0..8 {
+                let i = g * 8 + j;
+                let mut byte: u16 = ((s >> j) & 1) as u16;
+                // with read DBI on, DQ[7:1] of the first UI carry a pattern of more than four ones: the DMI bit is then the copy flag, not a DBI bit (§7.7.2.3)
+                if j == 0 && self.mr.dbi_rd() {
+                    byte |= 0xfe;
+                }
+                data[i].0 = (data[i].0 & !(0xff << (8 * lane))) | byte << (8 * lane);
+                data[i].1 &= !(0xff << (8 * lane));
+                dmi[i] = (dmi[i] & !(1 << lane)) | ((j == 0) as u8) << lane;
             }
         }
     }
@@ -218,6 +260,26 @@ impl Device {
             }
         }
         let n = w.ui as usize;
+        // write data copy (§7.7.2.1 Table 308): a hit group of eight UIs carries the reference byte S[7:0] on DQ0 (DQ8) only, one bit per UI; the die copies S_j to all
+        // eight DQs of UI j. DQ[7:1] (DQ[15:9]) are don't care there. The recovered data goes through the link ECC and the memory like any other write.
+        if w.dc != 0 && w.kind == WrKind::Mem && !w.mwr {
+            for g in 0..n / 8 {
+                if (w.dc >> g) & 1 == 0 {
+                    continue;
+                }
+                self.st_copy[0] += 1;
+                for l in 0..lanes {
+                    let sh = 8 * l;
+                    for j in 0..8 {
+                        let e = &mut w.dq[g * 8 + j];
+                        let (sv, su) = ((e.0 >> sh) & 1, (e.1 >> sh) & 1);
+                        e.0 = (e.0 & !(0xff << sh)) | (if sv == 1 { 0xff } else { 0 }) << sh;
+                        e.1 = (e.1 & !(0xff << sh)) | (if su == 1 { 0xff } else { 0 }) << sh;
+                    }
+                }
+            }
+        }
+        let dc_hit = w.dc;
         // write link ECC: check / correct each BL16 chunk per lane (parity stream on RDQS_t)
         if self.mode.wecc && w.kind == WrKind::Mem {
             for lane in 0..lanes {
@@ -299,6 +361,8 @@ impl Device {
                     if dmi_hi {
                         // masked byte: skip (handled below by lane mask)
                     }
+                } else if (dc_hit >> (u / 8)) & 1 == 1 {
+                    // a data copy hit group carries no DBI (the reference byte is the data, defined here)
                 } else if dbi && dmi_hi && !dmi_unk {
                     v ^= 0xff << sh;
                 } else if dbi && dmi_unk {

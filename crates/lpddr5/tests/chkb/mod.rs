@@ -10,6 +10,8 @@ use lpddr5::Bits;
 
 mod cbt2;
 mod clockstop;
+mod copy;
+pub use copy::{s_dc_seq, s_wdc_mode, s_wrx_mode, s_wrx_steer};
 pub use cbt2::{s_cbt2_vref_first, s_tca2dmil, s_tcbtrtw, s_tdhtrain_dmi, s_tdhtrain_dq, s_tdq72dq, s_tdstrain, s_tvrefca, s_tvrefca_short};
 pub use clockstop::{s_tcslck, s_tckcsh, s_tckcsh_stopped, s_tckssr, s_tsreck};
 

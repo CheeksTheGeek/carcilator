@@ -4,6 +4,7 @@
 
 use crate::command::{CasOps, Cmd};
 use crate::device::{lim, lit, BankState, ColCmd, Device, Pm, WsNext};
+use crate::pins::Bits;
 use crate::rules::Rule;
 use crate::timing::{bl_n, ru, Org};
 
@@ -388,6 +389,13 @@ impl Device {
         self.settle_banks();
         let b = Some(bank as u32);
         let bk = self.banks[bank as usize];
+        // the DC / write X operands of the CAS before this command (Tables 309 / 311): they apply to a plain write only
+        let mut pend = self.pending_dc.take();
+        if pend.is_some() && (!is_wr || is_mwr) {
+            self.v(Rule::DC_seq, Some(name), b, format!("{name} follows a CAS with write data copy / write X operands (they apply to the following WRITE)"));
+            pend = None;
+        }
+        let wx = pend.filter(|p| p.1).map(|p| (p.2, p.3));
         // combination / latency band check once per mode
         self.mode_data_check(name);
         if bk.st != BankState::Active {
@@ -398,7 +406,8 @@ impl Device {
             self.v(Rule::STATE, Some(name), b, "column command to a bank that is auto-precharging".into());
             return;
         }
-        if !self.sync_ok_dir(name, !is_wr) {
+        // write X needs no WCK2CK synchronization and no data (§7.7.3)
+        if wx.is_none() && !self.sync_ok_dir(name, !is_wr) {
             return;
         }
         let trcd = self.nck(if is_wr && !is_mwr { "tRCD_WR" } else { "tRCD" });
@@ -466,10 +475,31 @@ impl Device {
         if is_wr {
             self.last_wr = Some(col);
             self.banks[bank as usize].last_wr = Some((cy, wl, blmin));
-            self.start_write(t0 + wl * tck, bank, row, blk, is_mwr, bl32);
-            self.odt_on_write(t0, bl32);
-            self.sync_until = Some(cy + wl + blmax + lit("wckpst", self.wckpst_nck()));
-            self.sync_wr = true;
+            if let Some((sa, sb)) = wx {
+                // write X: the die writes the constant itself, with the timing of a write, without DQ / WCK activity and without changing the WCK2CK state
+                let lm = self.lane_mask();
+                let n = if bl32 { 32 } else { 16 };
+                for u in 0..n {
+                    let mut v = 0u32;
+                    for l in 0..self.lanes() {
+                        if if l == 0 { sa } else { sb } {
+                            v |= 0xff << (8 * l);
+                        }
+                    }
+                    self.mem.write(bank, row, blk + (u / 16) as u32, u % 16, Bits::known(v), lm);
+                }
+                self.st_copy[1] += 1;
+            } else {
+                self.start_write(t0 + wl * tck, bank, row, blk, is_mwr, bl32);
+                if let Some((dc, _, _, _)) = pend {
+                    if let Some(w) = self.wr.last_mut() {
+                        w.dc = dc;
+                    }
+                }
+                self.odt_on_write(t0, bl32);
+                self.sync_until = Some(cy + wl + blmax + lit("wckpst", self.wckpst_nck()));
+                self.sync_wr = true;
+            }
         } else {
             self.last_rd = Some(col);
             self.banks[bank as usize].last_rd = Some((cy, blmin));
@@ -552,6 +582,9 @@ impl Device {
             }
             (false, false, false) => {
                 self.pending_b3 = o.wxsb_b3 && !o.wrx;
+                if o.dc != 0 || o.wrx {
+                    self.dc_cas(o, name);
+                }
             }
             _ => {
                 // WS_WR / WS_RD / WS_FS start a synchronization
@@ -562,6 +595,10 @@ impl Device {
                 self.synced = true;
                 self.sync_until = None;
                 if o.ws_wr {
+                    // Table 361 note 2: the DC0-3 / WRX operands ride on the CAS(WS_WR)
+                    if o.wrx || o.dc != 0 {
+                        self.dc_cas(o, name);
+                    }
                     self.ws_next = Some(WsNext { cy, wr: true });
                 } else if o.ws_rd {
                     self.ws_next = Some(WsNext { cy, wr: false });
@@ -570,6 +607,27 @@ impl Device {
                     self.cas_fs_cy = Some(cy);
                 }
             }
+        }
+    }
+
+    /// CAS(DC0-3) write data copy hit flags (Table 309) or CAS(WRX) write X (Table 311): checked against MR21 and kept for the next column command.
+    fn dc_cas(&mut self, o: CasOps, name: &'static str) {
+        if o.wrx {
+            if !self.mr.wx_enable() {
+                self.v(Rule::WRX_mode, Some(name), None, "CAS(WRX) while write X is not enabled (MR21 OP[6]) or not supported (OP[2])".into());
+                return;
+            }
+            let wxsb = o.wxsb_b3;
+            if (o.wxsa || wxsb) && !self.mr.wx_ones() {
+                self.v(Rule::WRX_mode, Some(name), None, "WXSA / WXSB high while MR21 OP[7] = 0 (data to be written is 0 only)".into());
+            }
+            self.pending_dc = Some((0, true, o.wxsa, wxsb));
+        } else {
+            if !self.mr.wr_dc_enable() {
+                self.v(Rule::WDC_mode, Some(name), None, "CAS(DC0-3) while write data copy is not enabled (MR21 OP[4]) or not supported (OP[0])".into());
+                return;
+            }
+            self.pending_dc = Some((o.dc, false, false, false));
         }
     }
 

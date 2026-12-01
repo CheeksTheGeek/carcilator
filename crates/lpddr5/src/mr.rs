@@ -48,7 +48,7 @@ impl ModeRegisters {
         }
         m.common[4] = 0x89; // TUF set, refresh multiplier 1x
         m.common[28] = 0b0000_0100; // ZQ interval 64 ms
-        m.common[21] = cfg.options.optional_functions & 0x0f;
+        m.common[21] = cfg.options.optional_functions & 0x8f;
         m.common[31] = 0x55;
         m.common[32] = 0x55;
         let dens = match cfg.density_gb {
@@ -165,8 +165,21 @@ impl ModeRegisters {
             _ => 13,
         }
     }
+    /// Read data copy (MR21 OP[5] enable, effective only when OP[1] says it is supported: "don't care" otherwise, Table 107 note 2).
     pub fn rd_dc_enable(&self) -> bool {
-        self.common[21] & 0x20 != 0
+        self.common[21] & 0x22 == 0x22
+    }
+    /// Write data copy (MR21 OP[4] enable with OP[0] support, Table 107 note 1).
+    pub fn wr_dc_enable(&self) -> bool {
+        self.common[21] & 0x11 == 0x11
+    }
+    /// Write X (MR21 OP[6] enable with OP[2] support, Table 107 note 3).
+    pub fn wx_enable(&self) -> bool {
+        self.common[21] & 0x44 == 0x44
+    }
+    /// Write X may write ones and select the byte (MR21 OP[7] = 1B); 0B = "data to be written is 0 only".
+    pub fn wx_ones(&self) -> bool {
+        self.common[21] & 0x80 != 0
     }
     pub fn vref_ca(&self) -> u8 {
         self.get(12) & 0x7f

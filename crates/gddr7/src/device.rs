@@ -1473,7 +1473,9 @@ impl Device {
 
     /// MR12 OP[8:4] against the WCK the channel runs at (the measured period; the configured one before WCK was measured). The power-up default 0 names any rate at or below fWCKNRZ.
     fn mr_wck_check(&mut self, name: &'static str) {
-        let p = if self.wck_period_ps != 0 && self.wck_period_ps <= 5000 { self.wck_period_ps } else { self.cfg.twck_ps as u64 };
+        let cur = self.cfg.twck_ps as u64;
+        // a measured period within the WCK monitor's tolerance of the configured one is the configured rate (a bench period is not an exact multiple, and may fall in the next MR12 range)
+        let p = if self.wck_period_ps != 0 && self.wck_period_ps <= 5000 && self.wck_period_ps.abs_diff(cur) > cur / crate::mutation::lit("fchange_div", 32) as u64 { self.wck_period_ps } else { cur };
         let code = self.mr.wck_freq_code();
         let want = crate::profile::mr12_code_of(p as u32);
         if code != want && !(code == 0 && p >= 500) {

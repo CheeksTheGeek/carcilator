@@ -261,7 +261,7 @@ module tb;
   // ------------------------------------------------------------------------------------------------------------------ bring-up
   task automatic power_up();
     int tcsp;
-    reset_n = 0; wck_t = 0; wck_c = 1; ca = 5'b11111; tw = 1000;
+    reset_n = 0; wck_t = 0; wck_c = 1; ca = 5'b11111; tw = ($test$plusargs("HPPR") && neg_i == 54) ? 5200 : 1000;
     #(RESET_PS + 20000);
     reset_n = 1;
     #(RESET_PS + 5000);
@@ -942,11 +942,14 @@ module tb;
     mrs_at(last_c + T_MODRCK + 2, 9, mr9v(0, RCKEN_N));
     quiet(T_MODRCK + 2);
     // 32 tMOD15: an MR15 CAPAR2ERR update settles in 2 x tMOD (any command earlier is reported)
+    // (FD_FLAG = 1B: with FD_FLAG = 0B the MR15 write is postponed to the next sleep and costs no tMOD15; CAPARBLK is the field that may change with CAPAR on)
     fresh();
-    mrs_at(cyc_no + 1, 15, 1 | (4 << 8));
+    mrs_at(cyc_no + 1, 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4) | (1 << 11)); quiet(T_MOD + 2);
+    mrs_at(cyc_no + 1, 15, 1 | (1 << 1) | (3 << 8));
     mrs_at(last_c + 2 * T_MOD + d_of(32), 5, 0);
     mrs_at(last_c + 2 * T_MOD + 2, 15, 1 | (3 << 8));
     quiet(2 * T_MOD + 2);
+    mrs_at(cyc_no + 1, 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
     // 33 tRPD: PREpb to REFpb (other bank) = tPPD
     fresh();
     row_at(cyc_no + 4, 1, 0, 5);
@@ -1301,7 +1304,7 @@ module tb;
     tw_save = tw;
     if (!$value$plusargs("HPPR_TPGM_PS=%d", hppr_tpgm_ps)) hppr_tpgm_ps = 10000000;
     bank = (neg_i == 52) ? 9 : 5;
-    if (neg_i == 54) tw = 400;                                  // 2.5 GHz: above fWCKPGM
+    // NEG 54: the whole power-up runs at 5200 ps (192 MHz, below fWCKPGM(min) = 200 MHz; above 2 GHz would break INIT(WCK) too); see power_up
     quiet(20);
     if (neg_i == 51) begin rck_set(3, RCKEN_N); quiet(T_MODRCK + 2); end             // RCK running at the entry
     mrs_at(cyc_no + 1, 31, 12'h8cf);

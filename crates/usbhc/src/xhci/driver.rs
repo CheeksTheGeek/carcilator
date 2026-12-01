@@ -512,11 +512,7 @@ impl<H: HostIf> XhciDriver<H> {
         }
         self.wr(o_imod, self.imod).await?;
         self.wr(o_iman, iman::IE | iman::IP).await?;
-        if !early {
-            self.wr(usbcmd, usbcmd::RS | usbcmd::INTE | usbcmd::HSEE).await?;
-        } else {
-            self.wr(usbcmd, usbcmd::RS | usbcmd::INTE | usbcmd::HSEE).await?;
-        }
+        self.wr(usbcmd, usbcmd::RS | usbcmd::INTE | usbcmd::HSEE).await?;
         self.wait_for("HCH clear", usbsts, usbsts::HCH, 0).await?;
         Ok(())
     }
@@ -971,7 +967,7 @@ impl<H: HostIf> XhciDriver<H> {
         let first_pcs = r.pcs;
         let first_is_last_on_ring = false;
         let _ = first_is_last_on_ring;
-        let cycle_bad = trbs.len() >= 1 && self.fire(DrvFault::XferCycleBad);
+        let cycle_bad = !trbs.is_empty() && self.fire(DrvFault::XferCycleBad);
         for (i, t) in trbs.iter().enumerate() {
             // later TRBs are valid at once; the first one is held back
             let ov = if i == 0 { Some(!first_pcs) } else { None };
@@ -1097,12 +1093,10 @@ impl<H: HostIf> XhciDriver<H> {
             if !dir_in {
                 self.h.mwrite(buf, out);
             }
-            let mps0 = usize::from(self.slot(slot).mps0);
+            // a single Data Stage TRB is the last of its TD: TD Size 0 (4.11.2.4)
             let mut d = Trb::data(buf, len as u32, dir_in, 0, false, false, false);
             if self.fire(DrvFault::TdSizeWrong) {
                 d.status |= 5 << 17;
-            } else {
-                d.status |= (len.div_ceil(mps0.max(1)).saturating_sub(1).min(31) as u32 & 0) << 17;
             }
             data_addr_idx = Some(trbs.len());
             trbs.push(d);

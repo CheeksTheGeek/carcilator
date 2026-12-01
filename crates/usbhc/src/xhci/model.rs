@@ -1113,30 +1113,31 @@ impl Xhc {
             }
             new_state = st::SLOT_ADDRESSED;
         }
-        let mut s = x.borrow_mut();
-        if s.fault == ModelFault::SlotStateWrong {
-            new_state = st::SLOT_DEFAULT;
+        {
+            let mut s = x.borrow_mut();
+            if s.fault == ModelFault::SlotStateWrong {
+                new_state = st::SLOT_DEFAULT;
+            }
+            let g = s.g;
+            let sl = &mut s.slots[usize::from(slot)];
+            sl.ctx_ptr = dev_ptr;
+            sl.dev = DevCtx::new(g);
+            let mut sc = ssc;
+            sc.speed = sp;
+            sc.state = new_state;
+            sc.dev_addr = if bsr { 0 } else { addr };
+            sc.entries = sc.entries.max(1);
+            sl.dev.set_slot(sc);
+            e0.state = st::EP_RUNNING;
+            e0.ep_type = ept::CONTROL;
+            sl.dev.set_ep(1, e0);
+            sl.port = port;
+            sl.addr = if bsr { 0 } else { addr };
+            sl.mps0 = e0.max_packet;
+            sl.eps = [None; 32];
+            sl.eps[1] = Some(EpRt { ctx: e0, deq: e0.tr_deq, dcs: e0.dcs, dirty: true, pending: false });
+            sl.dirty_slot = true;
         }
-        let g = s.g;
-        let sl = &mut s.slots[usize::from(slot)];
-        sl.ctx_ptr = dev_ptr;
-        sl.dev = DevCtx::new(g);
-        let mut sc = ssc;
-        sc.speed = sp;
-        sc.state = new_state;
-        sc.dev_addr = if bsr { 0 } else { addr };
-        sc.entries = sc.entries.max(1);
-        sl.dev.set_slot(sc);
-        e0.state = st::EP_RUNNING;
-        e0.ep_type = ept::CONTROL;
-        sl.dev.set_ep(1, e0);
-        sl.port = port;
-        sl.addr = if bsr { 0 } else { addr };
-        sl.mps0 = e0.max_packet;
-        sl.eps = [None; 32];
-        sl.eps[1] = Some(EpRt { ctx: e0, deq: e0.tr_deq, dcs: e0.dcs, dirty: true, pending: false });
-        sl.dirty_slot = true;
-        drop(s);
         Xhc::flush_slot(x, dma, slot).await;
         (cc::SUCCESS, slot, 0)
     }
@@ -1477,7 +1478,7 @@ impl Xhc {
         for (_, t) in trbs {
             if t.idt() {
                 out.extend_from_slice(&t.param.to_le_bytes()[..t.len().min(8) as usize]);
-            } else if t.len() > 0 {
+            } else if !t.is_empty() {
                 let mut b = vec![0u8; t.len() as usize];
                 dma.read(t.param, &mut b).await;
                 out.extend_from_slice(&b);

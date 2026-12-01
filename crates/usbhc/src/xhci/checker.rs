@@ -14,7 +14,7 @@ use crate::mem::{HostIf, Mem};
 use crate::{Ps, Violation};
 use periph::rule_enum;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 rule_enum! {
@@ -194,7 +194,6 @@ struct EpT {
     ring: XRing,
     mps: u16,
     state: EpS,
-    ep_type: u8,
 }
 
 #[derive(Default)]
@@ -252,7 +251,6 @@ pub struct Checker {
     // writes of 16 bytes since the last doorbell, per address
     wr_log: Vec<u64>,
     last_portsc: HashMap<u8, u32>,
-    seen_rules: HashSet<Rule>,
     /// Commands in flight: address -> (type, slot, ptr, bsr, add flags, drop flags)
     cmd_info: HashMap<u64, (Trb, Option<InputCtx>)>,
     pub events: u64,
@@ -300,7 +298,6 @@ impl Checker {
             expect: HashMap::new(),
             wr_log: Vec::new(),
             last_portsc: HashMap::new(),
-            seen_rules: HashSet::new(),
             cmd_info: HashMap::new(),
             events: 0,
             commands: 0,
@@ -817,7 +814,7 @@ impl Checker {
                 let (tr, dcs) = (a, ic.ep(1).dcs);
                 let ring = self.new_ring(tr & !0xf, dcs, "default control ring");
                 let s = self.slots.get_mut(&slot).unwrap();
-                s.eps.insert(1, EpT { ring, mps: m, state: EpS::Running, ep_type: ept::CONTROL });
+                s.eps.insert(1, EpT { ring, mps: m, state: EpS::Running });
             }
             ty::CONFIGURE_EP => {
                 if !self.slots.get(&slot).is_some_and(|s| s.addressed) {
@@ -847,7 +844,7 @@ impl Checker {
                     }
                     let ring = self.new_ring(e.tr_deq & !0xf, e.dcs, &format!("transfer ring of DCI {d}"));
                     let s = self.slots.entry(slot).or_default();
-                    s.eps.insert(d, EpT { ring, mps: e.max_packet, state: EpS::Running, ep_type: e.ep_type });
+                    s.eps.insert(d, EpT { ring, mps: e.max_packet, state: EpS::Running });
                 }
                 if ctl.add & 1 != 0 && maxd > 0 && i64::from(sl.entries) < lim("entries_vs_dci", i64::from(maxd)) {
                     self.v(Rule::ContextEntries, format!("Context Entries {} < highest added DCI {maxd}", sl.entries));
@@ -961,7 +958,7 @@ impl Checker {
             if t.len() as i64 > lim("trb_len_max", 65536) {
                 self.v(Rule::TrbLength, format!("{} TRB length {} > 64 KB", t.name(), t.len()));
             }
-            if !t.idt() && t.len() > 0 && i64::from(t.len()) <= lim("trb_len_max", 65536) && (t.param & 0xffff) + u64::from(t.len()) > lim("boundary", 0x1_0000) as u64 {
+            if !t.idt() && !t.is_empty() && i64::from(t.len()) <= lim("trb_len_max", 65536) && (t.param & 0xffff) + u64::from(t.len()) > lim("boundary", 0x1_0000) as u64 {
                 self.v(Rule::Boundary64k, format!("{} TRB buffer {:#x} + {} spans a 64 KB boundary", t.name(), t.param, t.len()));
             }
             sent += t.len() as usize;

@@ -177,6 +177,9 @@ impl Trb {
     pub fn len(&self) -> u32 {
         self.status & 0x1_ffff
     }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     pub fn td_size(&self) -> u32 {
         (self.status >> 17) & 0x1f
     }

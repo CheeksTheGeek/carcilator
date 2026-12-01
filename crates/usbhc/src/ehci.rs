@@ -311,8 +311,7 @@ impl Ehci {
             for (k, (qa, q)) in chain.iter().enumerate() {
                 let total = qtd::total(qw(q, 2));
                 let mut rem = 0u32;
-                if r.is_ok() && dir_in && k > 0 && k + 1 < chain.len() {
-                    let data = r.as_ref().unwrap();
+                if let (Ok(data), true) = (&r, dir_in && k > 0 && k + 1 < chain.len()) {
                     let mut put = 0usize;
                     for (pa, pl) in pages(q) {
                         let nn = pl.min(data.len().saturating_sub(off));
@@ -866,7 +865,7 @@ pub struct EhciChecker {
 
 impl EhciChecker {
     pub fn new() -> EhciChecker {
-        EhciChecker { op: u64::from(reg::CAPLEN), hch: true, ..Default::default() }
+        EhciChecker { op: reg::CAPLEN, hch: true, ..Default::default() }
     }
     pub fn rules(&self) -> Vec<EhciRule> {
         let mut v: Vec<EhciRule> = self.viol.iter().map(|x| x.rule).collect();

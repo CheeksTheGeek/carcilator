@@ -100,7 +100,6 @@ pub struct Uhci {
     flbase: u32,
     sofmod: u8,
     ports: [u16; 2],
-    attach: [bool; 2],
     pr_since: [u64; 2],
     pub now: u64,
     frame_acc: u64,
@@ -120,7 +119,7 @@ impl Default for Uhci {
 
 impl Uhci {
     pub fn new() -> Uhci {
-        Uhci { cmd: 0, sts: reg::STS_HCH, intr: 0, frnum: 0, flbase: 0, sofmod: 64, ports: [0x80; 2], attach: [false; 2], pr_since: [0; 2], now: 0, frame_acc: 0, clk_per_frame: 200, fault: UhciModelFault::None, port_addr: [0; 2], irq: 0, retired: 0 }
+        Uhci { cmd: 0, sts: reg::STS_HCH, intr: 0, frnum: 0, flbase: 0, sofmod: 64, ports: [0x80; 2], pr_since: [0; 2], now: 0, frame_acc: 0, clk_per_frame: 200, fault: UhciModelFault::None, port_addr: [0; 2], irq: 0, retired: 0 }
     }
 
     fn reset(&mut self) {
@@ -140,15 +139,16 @@ impl Uhci {
             for i in 0..2usize {
                 let port = i as u8 + 1;
                 let att = usb.attached(port).is_some();
-                let mut s = x.borrow_mut();
-                if att && s.ports[i] & reg::PORT_CCS == 0 {
-                    s.ports[i] |= reg::PORT_CCS | reg::PORT_CSC;
+                {
+                    let mut s = x.borrow_mut();
+                    if att && s.ports[i] & reg::PORT_CCS == 0 {
+                        s.ports[i] |= reg::PORT_CCS | reg::PORT_CSC;
+                    }
+                    if !att && s.ports[i] & reg::PORT_CCS != 0 {
+                        s.ports[i] &= !(reg::PORT_CCS | reg::PORT_PE);
+                        s.ports[i] |= reg::PORT_CSC;
+                    }
                 }
-                if !att && s.ports[i] & reg::PORT_CCS != 0 {
-                    s.ports[i] &= !(reg::PORT_CCS | reg::PORT_PE);
-                    s.ports[i] |= reg::PORT_CSC;
-                }
-                drop(s);
                 let reset_done = {
                     let s = x.borrow();
                     s.ports[i] & reg::PORT_PR == 0 && s.pr_since[i] != 0

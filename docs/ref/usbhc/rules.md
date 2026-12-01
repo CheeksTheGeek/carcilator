@@ -97,7 +97,7 @@ Source: OpenHCI Open Host Controller Interface Specification for USB, release 1.
 | OHCI-T4 | BufferSpan | OHCI 1.0a 4.3.1.3.1 (buffer address determination) | a TD buffer (CurrentBufferPointer to BufferEnd) lies in at most two adjacent 4 KB pages |
 | OHCI-T5 | ChainTail | OHCI 1.0a 4.2.3, 4.6 (TailP) | the TD chain of an endpoint descriptor, from HeadP, reaches TailP |
 | OHCI-V1 | FrameNumber | OHCI 1.0a 4.4.2.2 (HccaFrameNumber), 7.3.3 | HccaFrameNumber equals HcFmNumber (at most one frame behind) |
-| OHCI-V2 | CompletionCode | OHCI 1.0a 4.3.1.3.3 (condition codes), 4.6.2 | a TD on the done queue carries a completion code other than NOT ACCESSED |
+| OHCI-V2 | CompletionCode | OHCI 1.0a 4.3.1.3.3 (condition codes), 4.6 | a TD on the done queue carries a completion code other than NOT ACCESSED |
 
 ## EHCI (`usbhc::ehci::EhciRule`)
 

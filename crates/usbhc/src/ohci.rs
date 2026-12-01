@@ -286,7 +286,7 @@ impl Ohci {
         let mps = ((d0 >> 16) & 0x7ff) as u16;
         let mut cur = headp & !0xf;
         let mut c = headp & 2;
-        let mut read_td = async |dma: &mut D, a: u32| {
+        let read_td = async |dma: &mut D, a: u32| {
             let mut b = [0u8; 16];
             dma.read(u64::from(a), &mut b).await;
             (u32::from_le_bytes(b[0..4].try_into().unwrap()), u32::from_le_bytes(b[4..8].try_into().unwrap()), u32::from_le_bytes(b[8..12].try_into().unwrap()), u32::from_le_bytes(b[12..16].try_into().unwrap()))
@@ -845,7 +845,7 @@ rule_enum! {
         BufferSpan => ("OHCI-T4", "OHCI 1.0a 4.3.1.3.1 (buffer address determination)", "a TD buffer (CurrentBufferPointer to BufferEnd) lies in at most two adjacent 4 KB pages"),
         ChainTail => ("OHCI-T5", "OHCI 1.0a 4.2.3, 4.6 (TailP)", "the TD chain of an endpoint descriptor, from HeadP, reaches TailP"),
         FrameNumber => ("OHCI-V1", "OHCI 1.0a 4.4.2.2 (HccaFrameNumber), 7.3.3", "HccaFrameNumber equals HcFmNumber (at most one frame behind)"),
-        CompletionCode => ("OHCI-V2", "OHCI 1.0a 4.3.1.3.3 (condition codes), 4.6.2", "a TD on the done queue carries a completion code other than NOT ACCESSED"),
+        CompletionCode => ("OHCI-V2", "OHCI 1.0a 4.3.1.3.3 (condition codes), 4.6", "a TD on the done queue carries a completion code other than NOT ACCESSED"),
     }
 }
 

@@ -134,7 +134,7 @@ impl Rule {
             M::BadCode => Rule::EventCode,
             M::SlotIdZero => Rule::EnableSlotId,
             M::SlotStateWrong => Rule::AddressState,
-            M::ResidualTooBig => Rule::ResidualLength,
+            M::ResidualTooBig | M::ResidualOffByOne => Rule::ResidualLength,
             M::PortIdBad => Rule::PortEventId,
             M::DroppedStillRunning => Rule::ConfigState,
             M::DboffMisaligned => Rule::CapOffsets,
@@ -153,6 +153,7 @@ pub fn lim(name: &'static str, v: i64) -> i64 {
             if let Some((n, d)) = s.split_once(':') {
                 if n == name {
                     if let Ok(d) = d.parse::<i64>() {
+                        mark();
                         return v + d;
                     }
                 }
@@ -163,15 +164,32 @@ pub fn lim(name: &'static str, v: i64) -> i64 {
     v
 }
 
+/// Record that the mutated code ran (the mutation run tells a surviving mutant from one no test reached).
+#[cfg(feature = "mutation")]
+fn mark() {
+    if let Ok(p) = std::env::var("USBHC_MUTATE_MARK") {
+        let _ = std::fs::write(p, "1");
+    }
+}
+
 /// Mutation hook of a whole rule: true when the rule is switched off (`off:<id>`).
 fn rule_off(r: Rule) -> bool {
+    rule_off_id(r.id())
+}
+
+/// [`rule_off`] for any checker of this crate, by rule ID.
+pub fn rule_off_id(id: &str) -> bool {
     #[cfg(feature = "mutation")]
     {
         if let Ok(s) = std::env::var("USBHC_MUTATE") {
-            return s == format!("off:{}", r.id());
+            let off = s == format!("off:{id}");
+            if off {
+                mark();
+            }
+            return off;
         }
     }
-    let _ = r;
+    let _ = id;
     false
 }
 
@@ -438,7 +456,7 @@ impl Checker {
             }
             op::DCBAAP => {
                 self.dcbaap = Some(u64::from(v & !0x3f) | self.dcbaap.unwrap_or(0) & !0xffff_ffff);
-                if v & lim("dcbaap_mask", 0x3f) as u32 != 0 {
+                if v & 0x3f != 0 {
                     self.v(Rule::DcbaapAlign, format!("DCBAAP {v:#x} not 64-byte aligned"));
                 }
             }

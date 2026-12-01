@@ -496,6 +496,8 @@ pub struct UhciDriver<H: HostIf> {
     fired: bool,
     /// Clocks the driver holds a port reset (the minimum is `PR_MIN`).
     pub pr_hold: u64,
+    /// MaxLen of the stray TD the `MaxLenIllegal` fault queues (a boundary probe: 0x4FF is legal).
+    pub maxlen_probe: Option<u32>,
 }
 
 /// Minimum port reset time in controller clocks (the specification's 50 ms scaled to the model's frame of 200 clocks; defined here).
@@ -503,7 +505,7 @@ pub const PR_MIN: u64 = 400;
 
 impl<H: HostIf> UhciDriver<H> {
     pub fn new(h: H, base: u64) -> Self {
-        UhciDriver { h, fault: UhciFault::None, next: base, qh: 0, toggles: HashMap::new(), fired: false, pr_hold: PR_MIN + 100 }
+        UhciDriver { h, fault: UhciFault::None, next: base, qh: 0, toggles: HashMap::new(), fired: false, pr_hold: PR_MIN + 100, maxlen_probe: None }
     }
 
     fn fire(&mut self, f: UhciFault) -> bool {
@@ -733,7 +735,7 @@ impl<H: HostIf> UhciDriver<H> {
         }
         if self.fire(UhciFault::MaxLenIllegal) {
             let a = self.alloc(16, 16);
-            self.h.mwrite(a, &td::bytes(td::T, 0, td::token(td::PID_OUT, 99, 9, false, 0x600), b as u32));
+            self.h.mwrite(a, &td::bytes(td::T, 0, td::token(td::PID_OUT, 99, 9, false, self.maxlen_probe.unwrap_or(0x500)), b as u32));
         }
         if self.fire(UhciFault::TdMisaligned) {
             let a = self.alloc(32, 16) + 8;
@@ -862,6 +864,9 @@ impl UhciChecker {
         v
     }
     fn v(&mut self, r: UhciRule, msg: String) {
+        if crate::xhci::checker::rule_off_id(r.id()) {
+            return;
+        }
         self.viol.push(Violation { rule: r, t: self.t, msg });
     }
 }

@@ -541,11 +541,15 @@ pub struct EhciDriver<H: HostIf> {
     op: u64,
     head: u64,
     fired: bool,
+    /// Clocks the driver holds a port reset (default just above `PR_MIN`).
+    pub pr_hold: u64,
+    /// Total Bytes to Transfer to put in the next bulk qTD instead of its length (boundary tests).
+    pub total_override: Option<u32>,
 }
 
 impl<H: HostIf> EhciDriver<H> {
     pub fn new(h: H, base: u64) -> Self {
-        EhciDriver { h, fault: EhciFault::None, next: base, op: 0, head: 0, fired: false }
+        EhciDriver { h, fault: EhciFault::None, next: base, op: 0, head: 0, fired: false, pr_hold: PR_MIN + 50, total_override: None }
     }
     fn fire(&mut self, f: EhciFault) -> bool {
         if self.fault == f && !self.fired {
@@ -653,7 +657,7 @@ impl<H: HostIf> EhciDriver<H> {
             w |= reg::P_PEC;
         }
         self.wr(r, w).await?;
-        let hold = if self.fault == EhciFault::ShortPortReset && !self.fired { self.fired = true; 10 } else { PR_MIN + 50 };
+        let hold = if self.fault == EhciFault::ShortPortReset && !self.fired { self.fired = true; 10 } else { self.pr_hold };
         self.h.wait(hold).await;
         self.wr(r, reg::P_PP).await?;
         for _ in 0..200 {
@@ -756,11 +760,12 @@ impl<H: HostIf> EhciDriver<H> {
 
     pub async fn bulk(&mut self, dev: u8, ep: u8, dir_in: bool, data: &[u8], len: usize) -> Res<Vec<u8>> {
         let n = if dir_in { len } else { data.len() };
-        let b = self.alloc(n.max(1), 32);
+        let total = self.total_override.take().unwrap_or(n as u32);
+        let b = self.alloc((n.max(1)).max(total as usize), 32);
         if !dir_in {
             self.h.mwrite(b, data);
         }
-        let q = qtd::bytes(0, 1, qtd::token(qtd::ACTIVE, if dir_in { qtd::PID_IN } else { qtd::PID_OUT }, true, n as u32, false), b as u32, n as u32);
+        let q = qtd::bytes(0, 1, qtd::token(qtd::ACTIVE, if dir_in { qtd::PID_IN } else { qtd::PID_OUT }, true, total, false), b as u32, total);
         let toks = self.run_qh(dev, ep, 512, vec![q]).await?;
         Ok(if dir_in { self.h.mread(b, n.saturating_sub(qtd::total(toks[0]) as usize)) } else { Vec::new() })
     }
@@ -874,6 +879,9 @@ impl EhciChecker {
         v
     }
     fn v(&mut self, r: EhciRule, msg: String) {
+        if crate::xhci::checker::rule_off_id(r.id()) {
+            return;
+        }
         self.viol.push(Violation { rule: r, t: self.t, msg });
     }
 

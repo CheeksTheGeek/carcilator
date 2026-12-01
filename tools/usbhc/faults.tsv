@@ -42,6 +42,7 @@ model	BadCode	XHCI-V3
 model	SlotIdZero	XHCI-V5
 model	SlotStateWrong	XHCI-V6
 model	ResidualTooBig	XHCI-V9
+model	ResidualOffByOne	XHCI-V9
 model	PortIdBad	XHCI-V4
 model	DroppedStillRunning	XHCI-V7
 model	DboffMisaligned	XHCI-V10

@@ -108,8 +108,10 @@ pub fn gtd(dp: u32, toggle: Option<bool>, round: bool, cbp: u32, next: u32, be: 
 pub enum OhciModelFault {
     #[default]
     None,
-    /// HccaFrameNumber lags HcFmNumber by several frames (OHCI-V1).
+    /// HccaFrameNumber lags HcFmNumber by two frames (OHCI-V1).
     FrameNumberStale,
+    /// HccaFrameNumber lags HcFmNumber by one frame: legal (4.4.2.2: the frame number is written at the start of the frame).
+    FrameNumberLagsOne,
     /// A retired TD keeps the Not Accessed completion code (OHCI-V2).
     CcNotWritten,
 }
@@ -224,7 +226,11 @@ impl Ohci {
             };
             if let Some((hcca, n)) = frame {
                 if hcca != 0 {
-                    let shown = if x.borrow().fault == OhciModelFault::FrameNumberStale { n.wrapping_sub(5) & 0xffff } else { n };
+                    let shown = match x.borrow().fault {
+                        OhciModelFault::FrameNumberStale => n.wrapping_sub(2) & 0xffff,
+                        OhciModelFault::FrameNumberLagsOne => n.wrapping_sub(1) & 0xffff,
+                        _ => n,
+                    };
                     dma.write(u64::from(hcca) + 0x80, &(shown as u16).to_le_bytes()).await;
                 }
                 x.borrow_mut().intstatus |= reg::I_SF;
@@ -562,11 +568,13 @@ pub struct OhciDriver<H: HostIf> {
     bulk_ed: u64,
     fired: bool,
     toggle: [[bool; 2]; 16],
+    /// A HcPeriodicStart value to write once during init (a boundary probe), then the normal value is written again.
+    pub ps_probe: Option<u32>,
 }
 
 impl<H: HostIf> OhciDriver<H> {
     pub fn new(h: H, base: u64) -> Self {
-        OhciDriver { h, fault: OhciFault::None, next: base, hcca: 0, ctrl_ed: 0, bulk_ed: 0, fired: false, toggle: [[false; 2]; 16] }
+        OhciDriver { h, fault: OhciFault::None, next: base, hcca: 0, ctrl_ed: 0, bulk_ed: 0, fired: false, toggle: [[false; 2]; 16], ps_probe: None }
     }
     fn fire(&mut self, f: OhciFault) -> bool {
         if self.fault == f && !self.fired {
@@ -581,6 +589,10 @@ impl<H: HostIf> OhciDriver<H> {
         self.next = a + size as u64;
         self.h.mwrite(a, &vec![0u8; size]);
         a
+    }
+    /// Place the next allocation at `a` (to put a buffer across a page boundary).
+    pub fn set_alloc(&mut self, a: u64) {
+        self.next = a;
     }
     async fn rd(&mut self, off: u64) -> Res<u32> {
         self.h.r32(off).await
@@ -633,9 +645,13 @@ impl<H: HostIf> OhciDriver<H> {
         }
         let mut ps = fi * 9 / 10;
         if self.fire(OhciFault::PeriodicStartHigh) {
-            ps = fi + 100;
+            ps = fi;
         }
         self.wr(reg::PERIODICSTART, ps).await?;
+        if let Some(p) = self.ps_probe {
+            self.wr(reg::PERIODICSTART, p).await?;
+            self.wr(reg::PERIODICSTART, fi * 9 / 10).await?;
+        }
         if ps != fi * 9 / 10 {
             self.wr(reg::PERIODICSTART, fi * 9 / 10).await?;
         }
@@ -775,7 +791,7 @@ impl<H: HostIf> OhciDriver<H> {
             let mut cbp = db as u32;
             let mut be = (db + len as u64 - 1) as u32;
             if self.fire(OhciFault::BufferSpan) {
-                be = cbp + 3 * 4096;
+                be = cbp + 2 * 4096;
                 cbp += 0;
             }
             tds.push(gtd(if dir_in { 2 } else { 1 }, Some(true), true, cbp, 0, be));
@@ -868,7 +884,7 @@ impl OhciRule {
     }
     pub fn of_model_fault(f: OhciModelFault) -> Option<OhciRule> {
         match f {
-            OhciModelFault::None => None,
+            OhciModelFault::None | OhciModelFault::FrameNumberLagsOne => None,
             OhciModelFault::FrameNumberStale => Some(OhciRule::FrameNumber),
             OhciModelFault::CcNotWritten => Some(OhciRule::CompletionCode),
         }
@@ -901,6 +917,9 @@ impl OhciChecker {
         v
     }
     fn v(&mut self, r: OhciRule, msg: String) {
+        if crate::xhci::checker::rule_off_id(r.id()) {
+            return;
+        }
         self.viol.push(Violation { rule: r, t: self.t, msg });
     }
 

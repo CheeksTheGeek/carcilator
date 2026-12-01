@@ -19,6 +19,7 @@ use std::collections::VecDeque;
 impl ModelFault {
     pub const ALL: &'static [ModelFault] = &[
         ModelFault::CmdEventPtr, ModelFault::BadCode, ModelFault::SlotIdZero, ModelFault::SlotStateWrong, ModelFault::ResidualTooBig,
+        ModelFault::ResidualOffByOne,
         ModelFault::PortIdBad, ModelFault::DroppedStillRunning, ModelFault::DboffMisaligned, ModelFault::MaxSlotsZero, ModelFault::HaltNotRecorded,
         ModelFault::XferEventPtr,
     ];
@@ -45,8 +46,10 @@ pub enum ModelFault {
     SlotStateWrong,
     /// Transfer Event reports a residual larger than the TRB (XHCI-V11).
     ResidualTooBig,
-    /// A Port Status Change Event for a port number beyond MaxPorts (XHCI-V5).
+    /// A Port Status Change Event for the port number just beyond MaxPorts (XHCI-V4).
     PortIdBad,
+    /// A Transfer Event residual one byte larger than the TRB (XHCI-V9).
+    ResidualOffByOne,
     /// Configure Endpoint leaves a dropped endpoint Running in the output context (XHCI-V9).
     DroppedStillRunning,
     /// DBOFF is not 4-byte aligned (XHCI-V12).
@@ -733,7 +736,7 @@ impl Xhc {
             if notify {
                 let mut s = x.borrow_mut();
                 s.usbsts |= usbsts::PCD;
-                let id = if s.fault == ModelFault::PortIdBad { s.cfg.ports.len() as u8 + 3 } else { port };
+                let id = if s.fault == ModelFault::PortIdBad { s.cfg.ports.len() as u8 + 1 } else { port };
                 s.queue_event(0, Trb::port_status_change(id));
             }
         }
@@ -1511,6 +1514,9 @@ impl Xhc {
         let f = x.borrow().fault;
         if f == ModelFault::ResidualTooBig && code == cc::SUCCESS {
             res = t.len() + 8;
+        }
+        if f == ModelFault::ResidualOffByOne && code == cc::SUCCESS {
+            res = t.len() + 1;
         }
         if f == ModelFault::XferEventPtr {
             ptr = 0x10;

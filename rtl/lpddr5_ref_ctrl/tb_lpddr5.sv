@@ -23,6 +23,8 @@ module tb;
   parameter int RFM_IMT = 0;
   parameter int RFM_MULT = 0;
   parameter int TRDQ_PS = 0;
+  parameter int OPT_FUNCS = 15;      // MR21 OP[3:0] the die reports: write data copy, read data copy, write X, ODTD-CS (optional functions, a vendor choice)
+  parameter int WCK_AON = 0;         // MR0 OP[2]: enhanced WCK always on supported
   parameter int MAXCYC = 40000000;
 
   localparam int NL = (P_WIDTH == 16) ? 2 : 1;
@@ -70,16 +72,17 @@ module tb;
   assign rdqs0_t = par_oe[0] ? par_raw[0] : 1'bz;
   assign rdqs1_t = par_oe[1] ? par_raw[1] : 1'bz;
 
+  wire [15:0] odt_st;                // the die's termination states (test side output of the shell): [1:0] DQ, [2] NT value at rest, [4:3] CS; 0 Hi-Z, 1 turning on, 2 on, 3 turning off
   generate if (P_WIDTH == 16) begin : g_x16
     lpddr5_comp #(.DENSITY_GB(P_DENSITY), .KIND(P_KIND), .GRADE_MBPS(P_GRADE), .TCK_PS(P_TCK_PS), .INIT_DIV(INIT_DIV), .RFM_IMT(RFM_IMT),
-                  .RFM_MULT(RFM_MULT), .tRDQ_PS(TRDQ_PS)) dut (
+                  .RFM_MULT(RFM_MULT), .tRDQ_PS(TRDQ_PS), .OPT_FUNCS(OPT_FUNCS), .WCK_AON(WCK_AON)) dut (
       .CK_t(ck_d), .CK_c(ck_dc), .CS(cs_d), .CA(ca_d), .RESET_n(reset_n), .WCK0_t(wck_t), .WCK0_c(wck_c), .WCK1_t(wck_t), .WCK1_c(wck_c),
-      .DQ(dq), .DMI0(dmi0), .DMI1(dmi1), .RDQS0_t(rdqs0_t), .RDQS0_c(rdqs0_c), .RDQS1_t(rdqs1_t), .RDQS1_c(rdqs1_c));
+      .DQ(dq), .DMI0(dmi0), .DMI1(dmi1), .RDQS0_t(rdqs0_t), .RDQS0_c(rdqs0_c), .RDQS1_t(rdqs1_t), .RDQS1_c(rdqs1_c), .ODT_STATE(odt_st));
   end else begin : g_x8
     lpddr5_comp #(.DENSITY_GB(P_DENSITY), .KIND(P_KIND), .GRADE_MBPS(P_GRADE), .TCK_PS(P_TCK_PS), .INIT_DIV(INIT_DIV), .RFM_IMT(RFM_IMT),
-                  .RFM_MULT(RFM_MULT), .tRDQ_PS(TRDQ_PS)) dut (
+                  .RFM_MULT(RFM_MULT), .tRDQ_PS(TRDQ_PS), .OPT_FUNCS(OPT_FUNCS), .WCK_AON(WCK_AON)) dut (
       .CK_t(ck_d), .CK_c(ck_dc), .CS(cs_d), .CA(ca_d), .RESET_n(reset_n), .WCK0_t(wck_t), .WCK0_c(wck_c),
-      .DQ(dq[7:0]), .DMI0(dmi0), .RDQS0_t(rdqs0_t), .RDQS0_c(rdqs0_c));
+      .DQ(dq[7:0]), .DMI0(dmi0), .RDQS0_t(rdqs0_t), .RDQS0_c(rdqs0_c), .ODT_STATE(odt_st));
   end endgenerate
 
   // WCK generator: one transition per UI, locked to the CK edge it started on: toggle k at (leveled delay) + tUI/4 + k tUI (even k rise)
@@ -228,6 +231,110 @@ module tb;
       default: r1 = 7'b101 | 7'((c & 1) << 3) | 7'(((c >> 3) & 7) << 4);
     endcase
     cmd(r1, f1);
+  endtask
+
+  // ------------------------------------------------------------------ termination monitor (§7.6.4.2.2 Tables 262 / 263, §7.6.5 Tables 275-279 / 284, §7.5.7 Tables 245 / 249)
+  // Every column command registers its ODT window (the latencies of the tables relative to WL / RL, the printed limits); a monitor samples the die's termination
+  // states once per clock and compares them with the state the tables give at that instant. A sample within one clock period + 200 ps of a boundary is skipped
+  // (the die publishes a change at its next evaluation; the boundaries are probed to the picosecond by crates/lpddr5/tests/odt.rs).
+  int f_odt_t = 0, f_odt_nt = 0, n_odt = 0, n_odt_on = 0;
+  bit odt_mon = 0, odt_lp = 0, odt_pd = 0;
+  longint odt_pd_t = 0, odt_exit_t = -1;
+  longint odt_w_on [0:7], odt_w_off [0:7], odt_r_off [0:7], odt_r_on [0:7];
+  int odt_wn = 0, odt_rn = 0;
+  initial for (int i = 0; i < 8; i++) begin odt_w_on[i] = -64'sd1000000000; odt_w_off[i] = -64'sd1000000000; odt_r_off[i] = -64'sd1000000000; odt_r_on[i] = -64'sd1000000000; end
+
+  function automatic longint iabs(input longint x);
+    return x < 0 ? -x : x;
+  endfunction
+  // the command whose R1 is the last slot: register its window
+  task automatic odt_note(input bit is_wr, input bit bl32);
+    longint r1;
+    r1 = t_r1 + CK_SKEW;
+    if (f_odt_t != 0 || f_odt_nt != 0) begin
+      if (is_wr) begin
+        odt_w_on[odt_wn % 8] = r1 + (wl - P_ODTLON_REL) * tck;
+        odt_w_off[odt_wn % 8] = r1 + (wl + (bl32 ? P_ODTLOFF32_REL : P_ODTLOFF16_REL)) * tck;
+        odt_wn = odt_wn + 1;
+      end else if (f_odt_nt != 0 && P_ODTRD_VALID != 0) begin
+        odt_r_off[odt_rn % 8] = r1 + (rl - P_ODTRD_OFF_K) * tck;
+        odt_r_on[odt_rn % 8] = r1 + (rl + (bl32 ? P_ODTRD_ON_M32 : P_ODTRD_ON_M)) * tck;
+        odt_rn = odt_rn + 1;
+      end
+    end
+  endtask
+  // expected DQ termination at t: -1 = too close to a boundary, else state | nt << 2 (states 0 Hi-Z, 1 turning on, 2 on, 3 turning off)
+  function automatic int odt_dq_exp(input longint t, input longint m);
+    int st, s, rk, rs_;
+    st = 0; rk = 0;
+    for (int i = 0; i < 8; i++) begin
+      longint a, b;
+      a = odt_w_on[i]; b = odt_w_off[i];
+      if (iabs(t - (a + P_TODTON_MIN_PS)) < m || iabs(t - (a + P_TODTON_MAX_PS)) < m || iabs(t - (b + P_TODTOFF_MIN_PS)) < m || iabs(t - (b + P_TODTOFF_MAX_PS)) < m) return -1;
+      if (t < a + P_TODTON_MIN_PS) s = 0;
+      else if (t < a + P_TODTON_MAX_PS) s = 1;
+      else if (t < b + P_TODTOFF_MIN_PS) s = 2;
+      else if (t < b + P_TODTOFF_MAX_PS) s = 3;
+      else s = 0;
+      rs_ = (s == 0) ? 0 : (s == 3) ? 1 : (s == 1) ? 2 : 3;
+      if (rs_ > rk) begin rk = rs_; st = s; end
+    end
+    if (f_odt_nt == 0) return st;
+    if (st != 0) return st;
+    for (int i = 0; i < 8; i++) begin
+      longint a, b;
+      a = odt_r_off[i]; b = odt_r_on[i];
+      if (iabs(t - (a + P_TODT_RDOFF_MIN_PS)) < m || iabs(t - (a + P_TODT_RDOFF_MAX_PS)) < m || iabs(t - (b + P_TODT_RDON_MIN_PS)) < m || iabs(t - (b + P_TODT_RDON_MAX_PS)) < m) return -1;
+      if (t >= a + P_TODT_RDOFF_MIN_PS && t < b + P_TODT_RDON_MAX_PS) begin
+        if (t < a + P_TODT_RDOFF_MAX_PS) return 3;
+        if (t < b + P_TODT_RDON_MIN_PS) return 0;
+        return 1;
+      end
+    end
+    return 2 | 4;
+  endfunction
+  function automatic int odt_cs_exp(input longint t, input longint m);
+    if (odt_pd) begin
+      if (t < odt_pd_t - m) return 2;
+      if (t < odt_pd_t + tck + m) return -1;
+      if (iabs(t - (odt_pd_t + P_TPDECSODTOFF_MAX_PS)) < m) return -1;
+      return (t < odt_pd_t + P_TPDECSODTOFF_MAX_PS) ? 3 : 0;
+    end
+    if (odt_exit_t >= 0 && t < odt_exit_t + P_TPDXCSODTON_MAX_PS + m) begin
+      if (t < odt_exit_t + m || iabs(t - (odt_exit_t + P_TPDXCSODTON_MAX_PS)) < m) return -1;
+      return 1;
+    end
+    return 2;
+  endfunction
+  always @(negedge ck) if (odt_mon) begin
+    longint m;
+    int e;
+    m = tck + 200;
+    if (!odt_lp) begin
+      e = odt_dq_exp($time, m);
+      if (e >= 0) begin
+        n_odt = n_odt + 1;
+        if (e != 0) n_odt_on = n_odt_on + 1;
+        check(odt_st[2:0] === e[2:0], $sformatf("DQ termination at %0t: state %0d nt %0d (want %0d nt %0d)", $time, odt_st[1:0], odt_st[2], e[1:0], e[2]));
+      end
+    end
+    if ((OPT_FUNCS & 8) != 0) begin
+      e = odt_cs_exp($time, m);
+      if (e >= 0) begin
+        n_odt = n_odt + 1;
+        check(odt_st[4:3] === e[1:0], $sformatf("CS termination at %0t: state %0d (want %0d)", $time, odt_st[4:3], e[1:0]));
+      end
+    end
+  end
+  // power-down / self refresh / deep sleep entries and exits (the entry command's R1 edge is the reference of tPDECSODTOFF)
+  task automatic odt_enter(input bit pd);
+    odt_lp = 1;
+    if (pd) begin odt_pd = 1; odt_pd_t = t_r1 + CK_SKEW; end
+  endtask
+  // `from_pd`: the power-down state ends here (CS pulse completed); `normal`: the die is back in the idle state (data bus termination applies again)
+  task automatic odt_leave(input bit from_pd, input bit normal);
+    if (normal) odt_lp = 0;
+    if (from_pd) begin odt_pd = 0; odt_exit_t = $time + CK_SKEW; end
   endtask
 
   // ------------------------------------------------------------------ per bank timing (cycles of the command slots)
@@ -547,6 +654,7 @@ module tb;
     blm = bl_max(bl32);
     if (is_wr) begin
       c_col(kind == 2 ? 2 : (bl32 && !B8_MODE ? 3 : 1), b, c, ap);
+      odt_note(1, bl32);
       last_wr = cyc; last_wr_n = blm; last_wr_bank = b; last_wr_mwr = (kind == 2); last_wr_bl32 = bl32;
       pre_ok[b] = max2(pre_ok[b], cyc + wl + (bl32 ? P_BLN32_SAME_MIN : P_BLN16_SAME_MIN) + 1 + e_twr);
       synced = 1; sync_wr = 1; sync_until = cyc + wl + blm + P_WCKPST;
@@ -556,6 +664,7 @@ module tb;
       if (bl32) n_bl32 = n_bl32 + 1;
     end else begin
       c_col(bl32 && !B8_MODE ? 4 : 0, b, c, ap);
+      odt_note(0, bl32);
       last_rd = cyc; last_rd_n = blm;
       pre_ok[b] = max2(pre_ok[b], cyc + (bl32 ? P_BLN32_SAME_MIN : P_BLN16_SAME_MIN) + P_TRBTP);
       synced = 1; sync_wr = 0; sync_until = cyc + rl + blm + P_WCKPST;
@@ -657,6 +766,7 @@ module tb;
     mrw(1, P_MR1);
     mrw(2, P_MR2);
     wl = P_WL; rl = P_RL;
+    odt_mon = 1;
   endtask
 
   // ------------------------------------------------------------------ main
@@ -725,8 +835,8 @@ module tb;
   task automatic finish_up();
     idle(40);
     if (n_mism == 0 && n_fail == 0 && n_reads > 0 && n_writes > 0 || neg != 0)
-      $display("LPDDR5: PASS (%0d reads checked (%0d beats), %0d writes (%0d masked, %0d BL32), %0d refreshes, %0d RFM, %0d tests, %0d checks)",
-               n_reads, n_beats, n_writes, n_mwr, n_bl32, n_refs, n_rfm, n_tests, n_chk);
+      $display("LPDDR5: PASS (%0d reads checked (%0d beats), %0d writes (%0d masked, %0d BL32), %0d refreshes, %0d RFM, %0d tests, %0d checks, %0d ODT checks (%0d with the termination active))",
+               n_reads, n_beats, n_writes, n_mwr, n_bl32, n_refs, n_rfm, n_tests, n_chk, n_odt, n_odt_on);
     else
       $display("LPDDR5: FAIL (%0d reads, %0d writes, %0d mismatching beats, %0d check failures)", n_reads, n_writes, n_mism, n_fail);
     $display("LPDDR5: stats %s %0d Mbps tCK %0d ps: %0d power downs, %0d self refreshes, %0d deep sleeps, %0t simulated", (P_KIND == 1) ? "LPDDR5X" : "LPDDR5", P_RATE, P_TCK_PS, n_pd, n_sr, n_dsm, $time);
@@ -740,6 +850,11 @@ module tb;
     mr22 = (f_wecc << 4) | (f_recc << 6);
     if (mr3 != P_MR3) begin mrw(3, mr3); end
     if (mr22 != 0) mrw(22, mr22);
+    // data bus termination (MR11 OP[2:0] target ODT RZQ/3, OP[3] non-target ODT): FEAT bit 6 / bit 7
+    if ((feat & 192) != 0) begin
+      mrw(11, (((feat >> 7) & 1) << 3) | (((feat >> 6) & 1) != 0 ? 3 : 0));
+      f_odt_t = (feat >> 6) & 1; f_odt_nt = (feat >> 7) & 1;
+    end
     // the read latency set depends on the features (Table 65 note 4): reprogram MR2 for the feature set
     wait_to(gate_cy);
     // the features change the read latency (Table 65 notes) and the write timings (write link ECC tables)
@@ -944,9 +1059,11 @@ module tb;
     do_act(1, rowv(0));
     wait_to(cyc + 1 + P_TCMDPD + 1);
     cmd(7'h40, 0);                   // PDE
+    odt_enter(1);
     idle(1);
     wait_to(cyc + 1 + P_TCSPD + 2);
     cs_pulse_exit(4);
+    odt_leave(1, 1);
     wait_to(cyc + 1 + P_TXP + 3);
     gate_cy = cyc + 1;
     synced = 0;
@@ -958,8 +1075,10 @@ module tb;
     refresh_round();
     wait_to(sre_ok() + 2);
     cmd(7'b1101000, 7'h00);          // SRE
+    odt_enter(0);
     wait_to(cyc + 1 + P_TSR + 2);
     cmd(7'b0101000, 0);              // SRX
+    odt_leave(0, 1);
     ref_last_ps = $time;             // self refresh refreshed the array; the refresh schedule restarts at SRX (as the device's debt count does)
     gate_cy = cyc + P_TXSR + 2;
     wait_to(gate_cy);
@@ -969,13 +1088,16 @@ module tb;
     // deep sleep: entry, CS low for tPDN_DSM, exit pulse (-> self refresh power down), power-down exit pulse, SRX
     wait_to(sre_ok() + 2);
     cmd(7'b1101000, 7'h20);          // SRE with DSM
+    odt_enter(1);
     idle(1);
     wait_ps(4000000 + 50000);        // tPDN_DSM = 4 ms / INIT_DIV (INIT_DIV = 1000)
     cs_pulse_exit(4);                // deep sleep exit
     wait_ps(190000 + 20000);         // tXDSM_XP
     cs_pulse_exit(4);                // power-down exit -> self refresh
+    odt_leave(1, 0);
     wait_ps(200000 - 190000 + 20000);
     cmd(7'b0101000, 0);              // SRX
+    odt_leave(0, 1);
     ref_last_ps = $time;             // self refresh refreshed the array; the refresh schedule restarts at SRX (as the device's debt count does)
     gate_cy = cyc + P_TXSR + 2;
     wait_to(gate_cy);
@@ -1001,12 +1123,14 @@ module tb;
     refresh_round();
     wait_to(sre_ok() + 2);
     cmd(7'b1101000, 7'h00);                                    // SRE: the edge of this slot is the reference of tSRECK
+    odt_enter(0);
     m = int'((P_TSRECK_PS + tck - 1) / tck) - ((which == 1 && miss) ? 1 : 0);
     idle(m);                                                   // the last edge before the stop is m clocks after SRE
     ck_gap(300000);
     m = int'((P_TCKSSR_PS + tck - 1) / tck) - ((which == 2 && miss) ? 1 : 0);
     idle(m);                                                   // the restart edge is the first of these slots; SRX is m clocks after it
     cmd(7'b0101000, 0);                                        // SRX
+    odt_leave(0, 1);
     ref_last_ps = $time;
     gate_cy = cyc + P_TXSR + 2;
     wait_to(gate_cy);
@@ -1017,12 +1141,14 @@ module tb;
     do_act(1, rowv(0));
     wait_to(cyc + 1 + P_TCMDPD + 1);
     cmd(7'h40, 0);                                             // PDE
+    odt_enter(1);
     idle(1);
     m = int'((P_TCSLCK_PS + tck - 1) / tck) - 1 - ((which == 3 && miss) ? 1 : 0);
     idle(m);                                                   // the last edge before the stop is ceil(tCSLCK / tCK) clocks after PDE
     ck_gap(300000);
     idle((which == 4 && miss) ? 2 : 3);                        // restart: CS goes high 1.625 tCK (miss) or 2.625 tCK after the restart edge (tCKCSH = 2 tCK)
     cs_pulse_exit(4);
+    odt_leave(1, 1);
     wait_to(cyc + 1 + P_TXP + 3);
     gate_cy = cyc + 1;
     synced = 0;
@@ -1037,6 +1163,7 @@ module tb;
   int sv_feat [0:7];
   task automatic fsp_switch_test();
     int t_end;
+    odt_mon = 0;                     // the termination monitor follows the first operating point only
     if (is_any_open()) do_prea();
     refresh_round();
     // FSP[1] <= the second operating point (WCK:CK ratio, bank organization, latencies)

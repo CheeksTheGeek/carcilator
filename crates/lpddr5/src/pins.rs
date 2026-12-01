@@ -77,9 +77,26 @@ impl Default for PinsIn {
     }
 }
 
+/// The termination state of a pin group (JESD209-5C §7.6.4.2.2 Figure 211, §7.6.5): Hi-Z, leaving Hi-Z (between tODTon,min and tODTon,max after the latency),
+/// on, turning off (between tODToff,min and tODToff,max). For the non-target ODT the "on" at rest is the NT value; the transition states move to or from
+/// the target value (or the off state around a read).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OdtState {
+    #[default]
+    HiZ,
+    TurningOn,
+    On,
+    TurningOff,
+}
+
 /// Device outputs with output enables (the shell does `assign DQ = dq_oe ? dq : 'z` per bit).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PinsOut {
+    /// Termination of DQ / DMI / RDQS_t (data bus ODT, `odt.rs`) and of CS.
+    pub odt_dq: OdtState,
+    /// `odt_dq` is the resting non-target value (MR11 OP[3] = 1, MR41).
+    pub odt_dq_nt: bool,
+    pub odt_cs: OdtState,
     pub dq: Bits,
     pub dq_oe: u32,
     pub rdqs_t: Bits,

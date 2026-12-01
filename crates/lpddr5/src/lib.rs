@@ -23,6 +23,7 @@ pub mod generated;
 pub mod modereg;
 pub mod memory;
 pub mod mr;
+pub mod odt;
 #[cfg(feature = "mutation")]
 pub mod mutation;
 pub mod pins;
@@ -32,6 +33,6 @@ pub mod timing;
 pub mod train;
 
 pub use device::{BankState, Device, Pm};
-pub use pins::{Bits, PinsIn, PinsOut};
+pub use pins::{Bits, OdtState, PinsIn, PinsOut};
 pub use rules::{Rule, Violation};
 pub use timing::{CheckMode, Config, Kind, Options, Org, Uninit, Width};

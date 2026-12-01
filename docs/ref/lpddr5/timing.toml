@@ -4399,6 +4399,70 @@ unit = "ns"
 src = "JESD209-5C §7.5.7.4 Table 245 (p.331); Table 249"
 
 [[param]]
+id = "tODTon"
+name = "tODTon"
+group = "odt"
+cfg = "*"
+desc = "data bus ODT turn on, min = leaving Hi-Z, max = fully on (E-DVFSC off)"
+min = { ns = 1.5 }
+max = { ns = 3.5 }
+unit = "ns"
+src = "JESD209-5C §7.6.4.2.2 Table 263 (p.359); §7.6.5.2 Table 276 (p.374)"
+
+[[param]]
+id = "tODToff"
+name = "tODToff"
+group = "odt"
+cfg = "*"
+desc = "data bus ODT turn off, min = starts to turn off, max = Hi-Z (E-DVFSC off)"
+min = { ns = 1.5 }
+max = { ns = 3.5 }
+unit = "ns"
+src = "JESD209-5C §7.6.4.2.2 Table 263 (p.359); §7.6.5.2 Table 276 (p.374)"
+
+[[param]]
+id = "tODTon_edvfsc"
+name = "tODTon_edvfsc"
+group = "odt"
+cfg = "*"
+desc = "data bus ODT turn on, max with E-DVFSC"
+max = { ns = 3.9 }
+unit = "ns"
+src = "JESD209-5C §7.6.4.2.2 Table 263 (p.359) (MR19 OP[1:0] = 10B)"
+
+[[param]]
+id = "tODToff_edvfsc"
+name = "tODToff_edvfsc"
+group = "odt"
+cfg = "*"
+desc = "data bus ODT turn off, max with E-DVFSC"
+max = { ns = 3.9 }
+unit = "ns"
+src = "JESD209-5C §7.6.4.2.2 Table 263 (p.359) (MR19 OP[1:0] = 10B)"
+
+[[param]]
+id = "tODT_RDon"
+name = "tODT_RDon"
+group = "odt"
+cfg = "*"
+desc = "non-target ODT turn on after a read"
+min = { ns = 1.5 }
+max = { ns = 3.5 }
+unit = "ns"
+src = "JESD209-5C §7.6.5.2 Table 284 (p.382)"
+
+[[param]]
+id = "tODT_RDoff"
+name = "tODT_RDoff"
+group = "odt"
+cfg = "*"
+desc = "non-target ODT turn off before a read"
+min = { ns = 1.5 }
+max = { ns = 3.5 }
+unit = "ns"
+src = "JESD209-5C §7.6.5.2 Table 284 (p.382)"
+
+[[param]]
 id = "tPDN"
 name = "tPDN"
 group = "pm"

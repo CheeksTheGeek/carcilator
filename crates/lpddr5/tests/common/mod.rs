@@ -42,6 +42,10 @@ pub struct Bench {
     pub hold_cs: bool,
     /// Shift (ps, |x| < 300) of the planned WCK edges against the UI grid (leveling tests).
     pub wck_shift: i64,
+    /// Times (ps) at which the outputs are recorded in `probe_log` (the device is evaluated there with the pins held; `probe`).
+    pub probe_times: std::collections::BTreeSet<u64>,
+    pub probe_log: Vec<(u64, lpddr5::PinsOut)>,
+    last_eval: u64,
 }
 
 pub fn cfg_for(kind: Kind, width: Width, tck: u64) -> Config {
@@ -66,6 +70,9 @@ impl Bench {
             gc: 0,
             tck,
             ckr,
+            probe_times: Default::default(),
+            probe_log: vec![],
+            last_eval: 0,
             org: Org::B16,
             wck_on: true,
             wdata: HashMap::new(),
@@ -103,6 +110,9 @@ impl Bench {
             gc: 0,
             tck,
             ckr: 4,
+            probe_times: Default::default(),
+            probe_log: vec![],
+            last_eval: 0,
             org: Org::B16,
             wck_on: false,
             wdata: HashMap::new(),
@@ -124,6 +134,16 @@ impl Bench {
     /// Evaluate the device at `t` with the current pins (no clock edge).
     pub fn poke(&mut self, t: u64) {
         self.dev.eval(t, &self.pins);
+    }
+
+    /// Record the outputs at exactly `t` ps (the device is evaluated there when the tick that spans `t` runs).
+    pub fn probe(&mut self, t: u64) {
+        self.probe_times.insert(t);
+    }
+
+    /// The outputs recorded at probe time `t`.
+    pub fn probed(&self, t: u64) -> lpddr5::PinsOut {
+        self.probe_log.iter().find(|p| p.0 == t).unwrap_or_else(|| panic!("no probe at {t}")).1
     }
 
     pub fn pde(&mut self) {
@@ -160,6 +180,13 @@ impl Bench {
                 t = (t as i64 + self.skew_fall) as u64;
             }
             let gui = self.gc * n + u;
+            // probes between the previous slot and this one see the pins as they were
+            let due: Vec<u64> = self.probe_times.range(self.last_eval + 1..t).copied().collect();
+            for p in due {
+                let o = self.dev.eval(p, &self.pins);
+                self.probe_log.push((p, o));
+                self.last_eval = p;
+            }
             let mut pending_wck = None;
             let prev_pins = self.pins;
             if u == 0 {
@@ -208,6 +235,10 @@ impl Bench {
                 self.pins.rdqs_t = Bits::x(2);
             }
             let o = self.dev.eval(t, &self.pins);
+            self.last_eval = t;
+            if self.probe_times.contains(&t) {
+                self.probe_log.push((t, o));
+            }
             if o.dq_oe != 0 || o.dmi_oe != 0 {
                 self.rlog.insert(gui, (o.dq, o.dmi, o.dq_oe, o.dmi_oe));
                 self.rdqs_log.insert(gui, (o.rdqs_t, o.rdqs_c));

@@ -467,6 +467,7 @@ impl Device {
             self.last_wr = Some(col);
             self.banks[bank as usize].last_wr = Some((cy, wl, blmin));
             self.start_write(t0 + wl * tck, bank, row, blk, is_mwr, bl32);
+            self.odt_on_write(t0, bl32);
             self.sync_until = Some(cy + wl + blmax + lit("wckpst", self.wckpst_nck()));
             self.sync_wr = true;
         } else {
@@ -474,6 +475,7 @@ impl Device {
             self.banks[bank as usize].last_rd = Some((cy, blmin));
             let start = self.read_start(c, bl32);
             self.start_read(t0 + rl * tck, bank, row, blk, bl32, start);
+            self.odt_on_read(t0, bl32);
             self.sync_until = Some(cy + rl + blmax + lit("wckpst", self.wckpst_nck()));
             self.sync_wr = false;
         }

@@ -306,3 +306,27 @@ tCKSSR	rule:tCKSSR:+1	killed	chk::every_registered_rule_negative_and_at_limit
 tCKCSH	rule:tCKCSH:+1	killed	chk::every_registered_rule_negative_and_at_limit 
 tCKSSR	rule:tCKSSR:-1	killed	chk::every_registered_rule_negative_and_at_limit 
 tCKCSH	rule:tCKCSH:-1	killed	chk::every_registered_rule_negative_and_at_limit 
+tODT_RDoff_max	lit:tODT_RDoff_max:+1	killed-stage2	odt::non_target_odt_read_window 
+tODT_RDon_max	lit:tODT_RDon_max:+1	killed-stage2	odt::non_target_odt_read_window 
+tODToff_max	lit:tODToff_max:+1	killed-stage2	odt::non_target_odt_rests_on_the_nt_value_and_moves_to_the_target_value_around_a_write odt::target_odt_write_window_to_the_picosecond 
+tODToff_min	lit:tODToff_min:+1	killed-stage2	odt::e_dvfsc_stretches_the_maxima_to_3900_ps odt::non_target_odt_rests_on_the_nt_value_and_moves_to_the_target_value_around_a_write odt::target_odt_write_window_to_the_picosecond 
+tODTon_max_edvfsc	lit:tODTon_max_edvfsc:+1	killed-stage2	odt::e_dvfsc_stretches_the_maxima_to_3900_ps 
+tPDECSODTOFF_max	lit:tPDECSODTOFF_max:+1	killed-stage2	odt::cs_odt_follows_power_down 
+tODT_RDoff_max	lit:tODT_RDoff_max:-1	killed-stage2	odt::non_target_odt_read_window 
+tODT_RDon_max	lit:tODT_RDon_max:-1	killed-stage2	odt::non_target_odt_read_window 
+tODToff_max	lit:tODToff_max:-1	killed-stage2	odt::non_target_odt_rests_on_the_nt_value_and_moves_to_the_target_value_around_a_write odt::target_odt_write_window_to_the_picosecond 
+tODToff_min	lit:tODToff_min:-1	killed-stage2	odt::e_dvfsc_stretches_the_maxima_to_3900_ps odt::non_target_odt_rests_on_the_nt_value_and_moves_to_the_target_value_around_a_write odt::target_odt_write_window_to_the_picosecond 
+tODTon_max_edvfsc	lit:tODTon_max_edvfsc:-1	killed-stage2	odt::e_dvfsc_stretches_the_maxima_to_3900_ps 
+tPDECSODTOFF_max	lit:tPDECSODTOFF_max:-1	killed-stage2	odt::cs_odt_follows_power_down 
+tODT_RDoff_min	lit:tODT_RDoff_min:+1	killed-stage2	odt::non_target_odt_read_window 
+tODT_RDon_min	lit:tODT_RDon_min:+1	killed-stage2	odt::non_target_odt_read_window 
+tODToff_max_edvfsc	lit:tODToff_max_edvfsc:+1	killed-stage2	odt::e_dvfsc_stretches_the_maxima_to_3900_ps 
+tODTon_max	lit:tODTon_max:+1	killed-stage2	odt::non_target_odt_rests_on_the_nt_value_and_moves_to_the_target_value_around_a_write odt::target_odt_write_window_to_the_picosecond 
+tODTon_min	lit:tODTon_min:+1	killed-stage2	odt::e_dvfsc_stretches_the_maxima_to_3900_ps odt::non_target_odt_rests_on_the_nt_value_and_moves_to_the_target_value_around_a_write odt::target_odt_write_window_to_the_picosecond 
+tPDXCSODTON_max	lit:tPDXCSODTON_max:+1	killed-stage2	odt::cs_odt_follows_power_down 
+tODT_RDoff_min	lit:tODT_RDoff_min:-1	killed-stage2	odt::non_target_odt_read_window 
+tODT_RDon_min	lit:tODT_RDon_min:-1	killed-stage2	odt::non_target_odt_read_window 
+tODToff_max_edvfsc	lit:tODToff_max_edvfsc:-1	killed-stage2	odt::e_dvfsc_stretches_the_maxima_to_3900_ps 
+tODTon_max	lit:tODTon_max:-1	killed-stage2	odt::non_target_odt_rests_on_the_nt_value_and_moves_to_the_target_value_around_a_write odt::target_odt_write_window_to_the_picosecond 
+tODTon_min	lit:tODTon_min:-1	killed-stage2	odt::e_dvfsc_stretches_the_maxima_to_3900_ps odt::non_target_odt_rests_on_the_nt_value_and_moves_to_the_target_value_around_a_write odt::target_odt_write_window_to_the_picosecond 
+tPDXCSODTON_max	lit:tPDXCSODTON_max:-1	killed-stage2	odt::cs_odt_follows_power_down 

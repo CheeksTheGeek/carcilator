@@ -35,6 +35,8 @@ impl Device {
             }
         }
         let wrote_fsp = self.mr.fsp_wr();
+        // MR21 OP[3:0] are the read-only support bits (Table 107): a write keeps them
+        let op = if ma == 21 { (op & 0xf0) | (self.mr.get(21) & 0x0f) } else { op };
         self.mr.set(ma_i, op & !rfu);
         self.tr(|| format!("MRW MR{ma} = {op:08b} (FSP-WR {wrote_fsp})"));
         match ma {

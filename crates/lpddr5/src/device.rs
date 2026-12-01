@@ -232,6 +232,8 @@ pub struct Device {
     pub(crate) lvl: crate::train::Lvl,
     pub(crate) cbt_exit_cy: Option<u64>,
     pub(crate) prev_cmd_cy: Option<u64>,
+    /// Open on-die termination windows (`odt.rs`).
+    pub(crate) odt: crate::odt::OdtWin,
 }
 
 pub(crate) fn lim(rule: Rule, base: u64) -> u64 {
@@ -356,6 +358,7 @@ impl Device {
             lvl: Default::default(),
             cbt_exit_cy: None,
             prev_cmd_cy: None,
+            odt: Default::default(),
         }
     }
 
@@ -548,6 +551,7 @@ impl Device {
         self.first_cs_hi = None;
         self.clk_edges_since_reset = 0;
         self.pde_wait = None;
+        self.odt = Default::default();
         self.out = PinsOut::default();
         self.remode();
     }
@@ -649,6 +653,15 @@ impl Device {
 
     pub(crate) fn tm_ps(&self, name: &str) -> u64 {
         for (n, l) in crate::generated::MISC {
+            if *n == name {
+                return l.ps.max(0) as u64;
+            }
+        }
+        0
+    }
+
+    pub(crate) fn tm_ps_max(&self, name: &str) -> u64 {
+        for (n, l) in crate::generated::MISC_MAX {
             if *n == name {
                 return l.ps.max(0) as u64;
             }

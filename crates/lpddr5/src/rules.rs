@@ -208,7 +208,7 @@ pub fn classify_param(name: &str) -> Option<ParamUse> {
         "tMRWPD" => r(self::Rule::tMRWPD),
         "tZQPD" => r(self::Rule::tZQPD),
         "tOSCPD" => r(self::Rule::tOSCPD),
-        "tPDECSODTOFF" | "tPDXCSODTON" => Some(NotSimulated("CS ODT (termination is recorded, not simulated)")),
+        "tPDECSODTOFF" | "tPDXCSODTON" | "tODTon" | "tODToff" | "tODTon_edvfsc" | "tODToff_edvfsc" | "tODT_RDon" | "tODT_RDoff" => Some(DeviceOutput),
         "tPDN" => r(self::Rule::tPDN),
         "tPDN_DSM" => r(self::Rule::tPDN_DSM),
         "tXSR_DSM" => r(self::Rule::tXSR_DSM),

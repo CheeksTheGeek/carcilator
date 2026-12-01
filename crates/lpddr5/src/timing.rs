@@ -76,11 +76,25 @@ pub struct Options {
     /// after initialization is a clock stop, and the stop and the restart are checked against tSRECK, tCSLCK, tCKCSH and tCKSSR. Off by default (defined
     /// here): a bench that moves time without clocking (the CS pulses of the power-down tests) would otherwise be reported as stopping the clock.
     pub clock_stop: bool,
+    /// The optional functions this die supports (MR21 OP[3:0], read-only, Table 107 note 4: "refer to vendor's data sheet", so a choice defined here):
+    /// bit 0 write data copy, bit 1 read data copy, bit 2 write X, bit 3 ODTD-CS. 0 = none (default).
+    pub optional_functions: u8,
+    /// MR0 OP[2] (enhanced WCK always on supported, Table 59 / §7.2.1.8): the die accepts CAS(WCKSUS) and the always-on WCK modes (defined here, off by default).
+    pub wck_always_on_support: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { check: CheckMode::Report, uninit: Uninit::X, init_div: 1, rfm: None, refresh_code: 0b01001, clock_stop: false }
+        Options {
+            check: CheckMode::Report,
+            uninit: Uninit::X,
+            init_div: 1,
+            rfm: None,
+            refresh_code: 0b01001,
+            clock_stop: false,
+            optional_functions: 0,
+            wck_always_on_support: false,
+        }
     }
 }
 

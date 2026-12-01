@@ -43,6 +43,8 @@ struct InPorts {
 /// with dq_val in bits 15:0 (62 bits).
 struct OutPorts {
     po: usize,
+    /// {odt_cs[1:0], odt_dq_nt, odt_dq[1:0]} (test side output).
+    po2: usize,
 }
 
 pub struct Lpddr5Device {
@@ -98,6 +100,8 @@ impl Foreign for Lpddr5Device {
             o.check = CheckMode::Strict;
         }
         o.init_div = init.param_int("INIT_DIV").unwrap_or(1).max(1) as u64;
+        o.optional_functions = init.param_int("OPT_FUNCS").unwrap_or(0) as u8 & 0x0f;
+        o.wck_always_on_support = init.param_int("WCK_AON").unwrap_or(0) != 0;
         // the E2E clock is a real clock: a gap between CK edges is a clock stop, checked against tSRECK / tCSLCK / tCKCSH / tCKSSR
         o.clock_stop = !init.test_plusarg("LPDDR5_NO_CLOCK_STOP");
         let imt = init.param_int("RFM_IMT").unwrap_or(0);
@@ -139,7 +143,7 @@ impl Foreign for Lpddr5Device {
                 rdqs_c: idx_in(init, "rdqs_c"),
                 dmi: idx_in(init, "dmi"),
             },
-            o: OutPorts { po: idx_out(init, "po") },
+            o: OutPorts { po: idx_out(init, "po"), po2: idx_out(init, "po2") },
             unit_fs: init.param_int("TIME_UNIT_FS").unwrap_or(1000).max(1) as u64,
             strict: init.test_plusarg("LPDDR5_STRICT"),
             quiet: init.test_plusarg("LPDDR5_QUIET"),
@@ -234,6 +238,13 @@ impl Lpddr5Device {
             | (out.rdqs_t_oe as u64 & 3) << 58
             | (out.rdqs_c_oe as u64 & 3) << 60;
         io.set_output(self.o.po, po);
+        let st = |s: lpddr5::OdtState| match s {
+            lpddr5::OdtState::HiZ => 0u64,
+            lpddr5::OdtState::TurningOn => 1,
+            lpddr5::OdtState::On => 2,
+            lpddr5::OdtState::TurningOff => 3,
+        };
+        io.set_output(self.o.po2, st(out.odt_dq) | (out.odt_dq_nt as u64) << 2 | st(out.odt_cs) << 3);
         self.last_out = Some(*out);
     }
 }

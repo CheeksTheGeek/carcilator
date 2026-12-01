@@ -355,6 +355,8 @@ impl Device {
             break;
         }
         self.drive_training(&mut o);
+        (o.odt_dq, o.odt_dq_nt) = self.odt_dq_at(t);
+        o.odt_cs = self.odt_cs_at(t);
         self.out = o;
         o
     }

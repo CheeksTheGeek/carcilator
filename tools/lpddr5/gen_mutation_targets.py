@@ -13,7 +13,7 @@ import sys
 
 root = __file__.rsplit('/tools/', 1)[0]
 gen = open(f'{root}/crates/lpddr5/src/generated.rs').read()
-src = ''.join(open(f'{root}/crates/lpddr5/src/{f}').read() for f in ('device.rs', 'exec.rs', 'power.rs', 'train.rs', 'modereg.rs', 'burst.rs'))
+src = ''.join(open(f'{root}/crates/lpddr5/src/{f}').read() for f in ('device.rs', 'exec.rs', 'power.rs', 'train.rs', 'modereg.rs', 'burst.rs', 'odt.rs'))
 rules = open(f'{root}/crates/lpddr5/src/rules.rs').read()
 timing = open(f'{root}/crates/lpddr5/src/timing.rs').read()
 

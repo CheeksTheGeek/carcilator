@@ -4,7 +4,7 @@
 Question: would the `lpddr5` test suite catch a WRONG limit in the timing checker? For every limit the checker enforces, the limit is offset by +1 and -1
 (nCK; ps for the literals that are picosecond values) and the suite is run; a mutant is **killed** when some test fails, it **survives** when everything passes.
 
-**Answer.** Final run (`mutation-results/full-run.tsv`, 154 targets x 2 directions = 308 mutants): **230 killed, 78 n/a, 0 survived.** (The last four targets, rule:tSRECK / tCKSSR / tCSLCK / tCKCSH of the clock stop windows, were run on their own: 8 mutants, all killed by the CHK gate.)
+**Answer.** Final run (`mutation-results/full-run.tsv`, 154 targets x 2 directions = 308 mutants): **230 killed, 78 n/a, 0 survived.** (The last four targets, rule:tSRECK / tCKSSR / tCSLCK / tCKCSH of the clock stop windows, were run on their own: 8 mutants, all killed by the CHK gate. The 12 termination limits of `odt.rs` (`lit:tODTon_min` ... `lit:tPDXCSODTON_max`, device output limits probed to the picosecond by `tests/odt.rs`) were run on their own: 24 mutants, 24 killed (stage 2, the `odt` binary).)
 Earlier runs found real gaps, all closed: run 1 left `rule:tCBTWCKPRE_static:-1` and `rule:tCAENT:-1` alive (the CBT scenarios stepped by whole clocks, so a 1 ps limit
 error was invisible; they now place the edge to the picosecond), and showed three limits with no hook or no scenario (tRAS(max) and the clock duty percentage had no
 mutation hook; `tFC_Long` and the WCK high-frequency `tWCK2DQO` never ran), plus a test oracle that read the mutated tRAS(max). Run 2 left `tRAS_max` alive for that

@@ -120,6 +120,35 @@ fn emit(p: &str, cfg: &Config, tck: u64, ckr: u8, org: Org, out: &mut String) {
     w("TCKSSR_PS", 2 * tck + 7_000_u64.max(3 * tck));
     w("TCKCSH_PS", 2 * tck);
     w("WCKPST",5_u64.div_ceil(2 * ckr as u64));
+    // on-die termination (Tables 262 / 263 / 277-279 / 284 / 245 / 249): latencies relative to WL / RL and the printed limits (the nominal pair of the model)
+    {
+        let f = 1.0e6 / tck as f64;
+        let wl0 = lpddr5::odt::odtl_on_wr(0, ckr, f);
+        w("ODTLON_REL", (-wl0) as u64);
+        w("ODTLOFF16_REL", lpddr5::odt::odtl_off_wr(0, ckr, org, false) as u64);
+        w("ODTLOFF32_REL", lpddr5::odt::odtl_off_wr(0, ckr, org, true) as u64);
+        for (sv, rdqs) in [("ODTRD", false), ("ODTRDQS", true)] {
+            match lpddr5::odt::odtl_rd(0, ckr, f, org, false, rdqs, false) {
+                Some((off, on)) => {
+                    w(&format!("{sv}_OFF_K"), (-off) as u64);
+                    w(&format!("{sv}_ON_M"), on as u64);
+                }
+                None => {
+                    w(&format!("{sv}_OFF_K"), 0);
+                    w(&format!("{sv}_ON_M"), 0);
+                }
+            }
+            w(&format!("{sv}_ON_M32"), lpddr5::odt::odtl_rd(0, ckr, f, org, true, rdqs, false).map_or(0, |x| x.1 as u64));
+        }
+        w("ODTRD_VALID", lpddr5::odt::odtl_rd(0, ckr, f, org, false, false, false).is_some() as u64);
+        for (sv, row) in [("TODTON_MIN_PS", "tODTon"), ("TODTOFF_MIN_PS", "tODToff"), ("TODT_RDON_MIN_PS", "tODT_RDon"), ("TODT_RDOFF_MIN_PS", "tODT_RDoff")] {
+            w(sv, lpddr5::generated::MISC.iter().find(|m| m.0 == row).map_or(0, |m| m.1.ps as u64));
+        }
+        for (sv, row) in [("TODTON_MAX_PS", "tODTon"), ("TODTOFF_MAX_PS", "tODToff"), ("TODT_RDON_MAX_PS", "tODT_RDon"), ("TODT_RDOFF_MAX_PS", "tODT_RDoff"), ("TPDXCSODTON_MAX_PS", "tPDXCSODTON")] {
+            w(sv, lpddr5::generated::MISC_MAX.iter().find(|m| m.0 == row).map_or(0, |m| m.1.ps as u64));
+        }
+        w("TPDECSODTOFF_MAX_PS", 10_000 + tck);
+    }
     for (sv, bl32, same) in [("BLN16_SAME", false, true), ("BLN16_DIFF", false, false), ("BLN32_SAME", true, true), ("BLN32_DIFF", true, false)] {
         let (n, mn, mx) = bl_n(org, ckr, bl32, same);
         w(sv, n);

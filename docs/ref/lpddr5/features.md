@@ -53,6 +53,20 @@ tCSLCK", `§7.5.7.1`). After the restart, the SRX command must be at least `tCKS
 `tCKCSH` = 2 nCK after it (Table 245); CS high while the clock is still stopped is a `tCKCSH` violation too. nCK terms use the last measured clock period. The inhibition of a stop during
 tCMDPD, tESPD, tXP, tMRWPD, tZQPD, tOSCPD, tERQX, tFC and tWLWCKOFF is not checked as a separate rule (the stop in those windows is the stop right after PDE / SRE, covered by tCSLCK / tSRECK).
 
+## On-die termination at the pins (`§7.6.4`, `§7.6.5`, `§7.5.7`; `crates/lpddr5/src/odt.rs`, `tests/odt.rs`)
+Outputs `PinsOut::odt_dq` (DQ / DMI / RDQS_t), `odt_dq_nt` and `odt_cs` (`OdtState`: Hi-Z, turning on, on, turning off). They are device outputs, so their limits are probed
+to the picosecond (a boundary instant belongs to the state that starts there, defined here) and are mutation targets (`lit:tODTon_min` ...), not host-violable rules.
+* Target ODT (MR11 OP[2:0] != 0): Hi-Z; each WR / WR32 / MWR turns it on from ODTLon = WL - k to ODTLoff = WL + m (Tables 262 / 275 / 292; k by clock band and WCK:CK, m by
+  organization and burst length), tODTon 1.5-3.5 ns, tODToff 1.5-3.5 ns after those references (Table 263 / 276; 3.9 ns maxima with E-DVFSC, MR19 OP[1:0] = 10B). Overlapping windows keep it on.
+* Non-target ODT (MR11 OP[3] = 1): at rest terminated with the NT value (`odt_dq_nt`); a write moves it to the target value for the same window; a read takes it off from
+  ODTLoff_RD = RL - k to ODTLon_RD = RL + m (Table 277, RDQS enabled Table 278, MR10 OP[5:4,1] = 110B Table 279; tODT_RDon / tODT_RDoff 1.5-3.5 ns, Table 284). Defined here: MR0 OP[0] = 1B
+  (separate DQ and RDQS timing, Tables 280-283 / 294-296) and clock frequencies above 800 MHz (LPDDR5X 7500 / 8533 reads) are not reported (the NT read tables of this model end at 6400 Mbps).
+* Data bus ODT is off in power-down, self refresh and deep sleep (§7.6.4.2).
+* CS ODT (MR17 OP[4] = 0 and MR21 OP[3] = 1; `Options::optional_functions` bit 3): terminated except in the power-down states; turning off from the PDE / deep sleep entry for tPDECSODTOFF = 10 ns + 1 tCK
+  (Tables 245 / 249, from the entry command's R1 edge), turning on from the exit (the CS fall completing the exit pulse) for tPDXCSODTON = 20 ns. Only the maxima are printed, so the transitions are reported
+  as turning off / on up to them (defined here).
+* MR21 OP[3:0] (the optional function support bits, read-only) are chosen by `Options::optional_functions` (vendor choice, 0 by default).
+
 ## Mode registers and FSP (`§6`, `§7.6`)
 MRW-1 (MA) + MRW-2 (OP), tMRW / tMRD; MRR returns the register on DQ[7:0] UI 0-7 after RL + tWCK2DQO (BL16). FSP-WR selects which of the three physical copies an MRW writes;
 FSP-OP selects the copy in use (Table 254); the switch takes tFC_Short / tFC_Long and needs a valid clock tCKFSPE / tCKFSPX (Table 256). Writing a read-only register is

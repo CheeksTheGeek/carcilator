@@ -48,6 +48,7 @@ impl ModeRegisters {
         }
         m.common[4] = 0x89; // TUF set, refresh multiplier 1x
         m.common[28] = 0b0000_0100; // ZQ interval 64 ms
+        m.common[21] = cfg.options.optional_functions & 0x0f;
         m.common[31] = 0x55;
         m.common[32] = 0x55;
         let dens = match cfg.density_gb {

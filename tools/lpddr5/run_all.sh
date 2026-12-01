@@ -17,15 +17,15 @@ NTXN=${NTXN:-250}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 fail=0
 # label kind width grade tck ckr org density feat [build args]   (the second operating point of the FSP switch: -2 tck ckr org)
-DEFAULT_CONFIGS='l5_x16_6400_bg_dbi L5 16 6400 1250 4 BG 16 3 -2 2500 2 B16
-l5_x16_6400_bg_ecc L5 16 6400 1250 4 BG 16 3c -2 2500 2 B16
-l5_x16_5500_bg_mwr L5 16 5500 1455 4 BG 16 13 -2 2500 2 B16 -G RFM_IMT=8
-l5_x8_6400_bg L5 8 6400 1250 4 BG 8 28 -2 2500 2 B16
-l5_x16_3200_b16 L5 16 6400 1250 2 B16 16 13 -2 2500 2 B16
-l5_x16_6400_b8 L5 16 6400 1250 4 B8 16 20 -2 2500 2 B16
-l5x_x16_8533_bg_ecc L5X 16 8533 938 4 BG 16 3c -2 1875 2 B16
-l5x_x16_7500_bg_dbi L5X 16 7500 1067 4 BG 16 13 -2 2134 2 B16 -G RFM_IMT=16
-l5x_x16_2133_b16_to_8533 L5X 16 8533 1875 2 B16 16 3 -2 938 4 BG'
+DEFAULT_CONFIGS='l5_x16_6400_bg_dbi L5 16 6400 1250 4 BG 16 43 -2 2500 2 B16
+l5_x16_6400_bg_ecc L5 16 6400 1250 4 BG 16 fc -2 2500 2 B16
+l5_x16_5500_bg_mwr L5 16 5500 1455 4 BG 16 d3 -2 2500 2 B16 -G RFM_IMT=8
+l5_x8_6400_bg L5 8 6400 1250 4 BG 8 a8 -2 2500 2 B16
+l5_x16_3200_b16 L5 16 6400 1250 2 B16 16 53 -2 2500 2 B16
+l5_x16_6400_b8 L5 16 6400 1250 4 B8 16 e0 -2 2500 2 B16
+l5x_x16_8533_bg_ecc L5X 16 8533 938 4 BG 16 bc -2 1875 2 B16
+l5x_x16_7500_bg_dbi L5X 16 7500 1067 4 BG 16 d3 -2 2134 2 B16 -G RFM_IMT=16
+l5x_x16_2133_b16_to_8533 L5X 16 8533 1875 2 B16 16 43 -2 938 4 BG'
 CONFIGS=${CONFIGS:-$DEFAULT_CONFIGS}
 NEG_MODEL=l5_x16_6400_bg_dbi
 NEG_COUNT=26
@@ -46,7 +46,7 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN="$NTXN" +TESTS=17f +FEAT="$feat" > "$d.run.log" 2>&1
     pass=$(grep -m1 '^LPDDR5: PASS' "$d.run.log")
     viol=$(grep -m1 '^LPDDR5 VIOLATIONS:' "$d.run.log")
-    if [ -n "$pass" ] && [ "$viol" = "LPDDR5 VIOLATIONS: 0" ]; then echo "$label: $pass; $viol"; else echo "$label: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fi
+    if [ -n "$pass" ] && [ "$viol" = "LPDDR5 VIOLATIONS: 0" ] && grep -q '[1-9][0-9]* ODT checks ([1-9][0-9]* with the termination active)' <<<"$pass"; then echo "$label: $pass; $viol"; else echo "$label: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fi
     if [ "${LONG:-0}" = 1 ]; then
       for v in "refsoak:+TESTS=cf +NTXN=20 +REFSOAK=120 +FEAT=$feat:$RUN_TIMEOUT" "long:+SEED=7 +NTXN=${LONG_NTXN:-100000} +TESTS=7f +FEAT=$feat:${LONG_TIMEOUT:-14400}"; do
         n=${v%%:*}; r=${v#*:}; args=${r%:*}; to=${r##*:}

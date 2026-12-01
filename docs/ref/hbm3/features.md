@@ -47,3 +47,5 @@ RESET_n low with power stable tINIT1; CK static LOW/HIGH tINIT2 before RESET_n h
 * DCM: MR8 OP1 measures the WDQS duty cycle of each DWORD; DERR0 / DERR1 show the result (< 50 % LOW, >= 50 % HIGH, Table 65) from tDCMM (1 us, Table 134 note 37) after the enabling MRS until the monitor is disabled; the monitor sees the controller's
   WDQS pulses (also outside bursts, which are otherwise a violation) plus the DCA step. Rules: `DCM(mode)` (only REFab, REFpb, RFMab, RFMpb, RNOP, CNOP, MRS while on), `fCKDCA` (a DCA code or the DCM needs tCK <= 833 ps, i.e. fCK >= 1200 MHz), `tDCMM`
   (disabling before tDCMM has elapsed is a violation: **defined here**, §6.11.2 says the measurement cycle lasts until tDCMM is met).
+
+Mutation note (fCKDCA, lit:fCKDCA_tck_ps +-1): the two survivors are equivalent mutants. tCK is built on a half-cycle lattice and the closest valid values either side of the 833 ps limit are 832 ps and 836 ps (833 - 835 do not construct a configuration at rate 52); a limit of 832 or 834 ps classifies both alike.

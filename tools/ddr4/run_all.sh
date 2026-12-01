@@ -11,6 +11,8 @@
 # Env: GRADES (default "DDR4-1600K DDR4-2400R DDR4-3200AA"), NTXN (random transactions, default 3000), PD_EVERY, SR_EVERY, TESTS (hex mask of the
 #      directed tests, default 7ffff = all), NEG_RULES, FEAT_NEG_RULES, NEG_ONLY=1, SKIP_NEG=1, SKIP_EXTRA=1, NEG_NTXN (default 3000: tRFC needs a
 #      refresh), BL (0 BL8 | 1 OTF | 2 BC4, default 1), RUN_TIMEOUT (s, default 1500).
+#      LONG=1: also a soak run of every (width, grade) model (+SEED=7 +NTXN=${LONG_NTXN:-100000}, the directed tests included, LONG_TIMEOUT s default 14400)
+#      that must PASS with VIOLATIONS: 0 and detected == injected errors.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1; shift
@@ -71,6 +73,7 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     d=$S/x${w}_${g#DDR4-}
     if ! build "$d" "$w" "$g"; then echo "x$w $g: BUILD FAILED (see $d.build.log)"; fail=1; continue; fi
     run_pass "x$w $g" "$d"
+    if [ "${LONG:-0}" = 1 ]; then RUN_TIMEOUT=${LONG_TIMEOUT:-14400} run_pass "x$w $g long" "$d" "$TESTS" "+SEED=7 +NTXN=${LONG_NTXN:-100000}"; fi
   done; done
   if [ "${SKIP_EXTRA:-0}" != 1 ]; then
     # x4 components (16 x4 = 64 bits)
@@ -97,6 +100,15 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
       run_pass "x8 DDR4-2400R hand-typed timings" "$d"
     else echo "x8 hand: BUILD FAILED (see $d.build.log)"; fail=1; fi
   fi
+fi
+# SEED_REGRESS=1: the controller restarted its refresh debt at 0 after every self refresh while the die's debt (JESD79-4C 4.26) stands still in self refresh and is not
+# cleared by it, so the die's debt ratcheted up by ~0.85 x tREFI per self refresh round and reported tREFI(postpone) after ~10 rounds (+SEED=7, 15000 transactions,
+# traffic only). Single rank and two ranks must PASS with VIOLATIONS: 0.
+if [ "${SEED_REGRESS:-0}" = 1 ]; then
+  d=$S/x16_1600K
+  if build "$d" 16 DDR4-1600K; then run_pass "x16 DDR4-1600K refresh debt regression" "$d" 0 "+SEED=7 +NTXN=15000"; else echo "refresh debt regression: BUILD FAILED (see $d.build.log)"; fail=1; fi
+  d=$S/x8_1600K_r2
+  if build "$d" 8 DDR4-1600K -R 2; then run_pass "x8 DDR4-1600K 2 ranks refresh debt regression" "$d" 0 "+SEED=7 +NTXN=15000"; else echo "2-rank refresh debt regression: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
 if [ "${SKIP_NEG:-0}" != 1 ]; then
   d=$S/x16_2400R

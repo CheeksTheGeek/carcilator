@@ -1004,8 +1004,10 @@ module ddr5_ctrl #(
   int grp_rd [0:5];
 
   initial begin
-    int ng, nb, g, mi, t, cnt_pd, cnt_sr;
-    rng = 64'h9e3779b97f4a7c15 ^ (64'(SEED) * 64'hd1342543de82ef95);
+    int ng, nb, g, mi, t, cnt_pd, cnt_sr, sd, sv;
+    sd = SEED;
+    if ($value$plusargs("SEED=%d", sv)) sd = sv;    // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
+    rng = 64'h9e3779b97f4a7c15 ^ (64'(sd) * 64'hd1342543de82ef95);
     done = 0; reset_n = 0; cs_n = 0; ca = 0; dq_oe = 0; dqs_oe = 0; dm_oe = 0; dqs_o = 0; dq_o = 0; dm_o = 16'hffff;
     n_reads = 0; n_writes = 0; n_refs = 0; n_tests = 0; n_checks = 0; n_fail = 0; n_det_exp = 0; n_pd = 0; n_sr = 0;
     #1;

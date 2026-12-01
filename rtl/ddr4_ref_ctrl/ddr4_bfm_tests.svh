@@ -28,7 +28,7 @@
   // data with many zeros / ones per byte (exercises DBI)
   task automatic fill_dbi_data(input logic [63:0] seed);
     logic [63:0] s, r2;
-    s = seed;
+    s = seed ^ bmix;
     for (int i = 0; i < 10; i++) begin
       s = rnd(s); r2 = rnd(s); s = r2;
       wd_l[i] = (i % 3 == 0) ? (s & rnd(r2)) : (i % 3 == 1) ? (s | rnd(r2)) : s;

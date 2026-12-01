@@ -4,6 +4,7 @@
 # `LPDDR6: PASS` and `LPDDR6 VIOLATIONS: 0` at each, then one run per controller rule with +NEG=<n> (the controller shortens that rule's limit by
 # one command slot the first time it is the binding term): the run must print NEG-FIRED and the device must report exactly that rule (and no other).
 # Usage: tools/lpddr6/run_all.sh <scratch dir>        Env: RATES (list of "density:tck:band"), NEG_ONLY=1, SKIP_NEG=1, CPUS
+#      LONG=1: also a soak run at every rate (+SEED=7 +NTXN=${LONG_NTXN:-50000} per sub-channel, LONG_TIMEOUT s default 14400) that must PASS with VIOLATIONS: 0.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=${1:?scratch dir}
@@ -29,6 +30,12 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     pass=$(grep -c '^LPDDR6: PASS' "$d.log"); viol=$(grep -o 'LPDDR6 VIOLATIONS: [0-9]*' "$d.log" | tail -1)
     if [ "$pass" = 1 ] && [ "$viol" = "LPDDR6 VIOLATIONS: 0" ]; then echo "e2e ${dens}Gb tCK ${tck} ps band $band: $(grep '^LPDDR6: PASS' "$d.log")  $viol"
     else echo "e2e ${dens}Gb tCK ${tck} ps band $band: FAILED ($(grep -m1 '^LPDDR6: ' "$d.log"), $viol; see $d.log)"; fail=1; fi
+    if [ "${LONG:-0}" = 1 ]; then
+      timeout "${LONG_TIMEOUT:-14400}" taskset -c "$CPUS" "$d/obj/Vtb" +SEED=7 +NTXN="${LONG_NTXN:-50000}" > "$d.long.log" 2>&1
+      pass=$(grep -c '^LPDDR6: PASS' "$d.long.log"); viol=$(grep -o 'LPDDR6 VIOLATIONS: [0-9]*' "$d.long.log" | tail -1)
+      if [ "$pass" = 1 ] && [ "$viol" = "LPDDR6 VIOLATIONS: 0" ]; then echo "e2e ${dens}Gb tCK ${tck} ps band $band long: $(grep '^LPDDR6: PASS' "$d.long.log")  $viol"
+      else echo "e2e ${dens}Gb tCK ${tck} ps band $band long: FAILED ($(grep -m1 '^LPDDR6: ' "$d.long.log"), $viol; see $d.long.log)"; fail=1; fi
+    fi
   done
 fi
 if [ "${SKIP_NEG:-0}" != 1 ]; then

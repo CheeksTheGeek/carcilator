@@ -654,8 +654,10 @@ module ddr3_ref_ctrl #(
   int nt, rs, b, grp, k, st;
   bit bc4, ap;
   initial begin
-    int v, ce, ce2, nx;
-    seed_s = 64'h9E3779B97F4A7C15 ^ (SEED * 64'h1000193);
+    int v, ce, ce2, nx, sd;
+    sd = SEED;
+    if ($value$plusargs("SEED=%d", v)) sd = v;      // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
+    seed_s = 64'h9E3779B97F4A7C15 ^ (sd * 64'h1000193);
     if ($value$plusargs("NEG=%d", v)) neg = v;
     if ($value$plusargs("NTXN=%d", v)) ntxn = v;
     if ($value$plusargs("REFPD=%d", v)) refpd = v;

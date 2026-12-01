@@ -10,6 +10,8 @@
 # Usage: tools/ddr5/run_all.sh <scratch dir> [configs...]  (a config is <width>:<grade><bin>, e.g. 8:4800B)
 # Env: CONFIGS (default "4:4800B 8:3200A 8:4800B 8:6400C 16:4800B 16:5600B"), NTXN (default 1500), NEG_NTXN (default 1500), RUN_TIMEOUT (s),
 #      SKIP_NEG=1, NEG_ONLY=1, NEG_CONFIG (default 8:4800B; the x16 config adds the 2K-page tFAW run), NEG_IDS.
+#      LONG=1: also a soak run of every config (+SEED=7 +NTXN=${LONG_NTXN:-100000}, power-down / self refresh cadence of the gate, LONG_TIMEOUT s default 14400)
+#      that must PASS with VIOLATIONS: 0 and detected == injected CRC errors.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1; shift
@@ -118,6 +120,7 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     run_pass "$c ECC injection" "$d" "+NTXN=300 +TESTMASK=1000 +ECS_ERRS=64 +DDR5_ECC_FLIP=0:1:0:64"
     # non-target ODT commands (the device decodes them only with +DDR5_NT_ODT) and the termination latencies
     run_pass "$c ODT NT" "$d" "+NTXN=0 +TESTMASK=4000 +DDR5_NT_ODT"
+    if [ "${LONG:-0}" = 1 ]; then RUN_TIMEOUT=${LONG_TIMEOUT:-14400} run_pass "$c long" "$d" "+SEED=7 +NTXN=${LONG_NTXN:-100000} +PD_EVERY=250 +SR_EVERY=400"; fi
   done
   # FGR runs of the first model of the matrix that is x8 (REFab FGR and REFsb)
   for c in $CONFIGS; do

@@ -183,6 +183,10 @@ module hbm3_ref_ctrl #(
     wk_n[0] = 0; wk_n[1] = 0;
     burst_id[0] = 0; burst_id[1] = 0;
     rs = 64'h1234_5678_9abc_def1 ^ (64'(SEED) * 64'h9e37_79b9_7f4a_7c15);
+    begin : seed_arg   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
+      int v;
+      if ($value$plusargs("SEED=%d", v)) rs = 64'h1234_5678_9abc_def1 ^ (64'(v) * 64'h9e37_79b9_7f4a_7c15);
+    end
     neg = NEG;
     if ($value$plusargs("NEG=%d", neg)) ;
     ntxn = NTXN;

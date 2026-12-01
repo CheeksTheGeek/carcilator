@@ -8,6 +8,8 @@
 # report exactly the rule of that sequence.
 # Usage: tools/gddr7/run_all.sh <scratch dir>
 # Env: MATRIX (default "16:143 12:167 8:200 32:250"), NTXN (default 1500), PD_EVERY, SR_EVERY, NEG_MODEL (default the first matrix entry), RUN_TIMEOUT.
+#      LONG=1: also a soak run of every model (+SEED=7 +NTXN=${LONG_NTXN:-100000}, LONG_TIMEOUT s default 14400) that must PASS with VIOLATIONS: 0 and
+#      detected == injected errors. SEED_REGRESS=1: the seeds that exposed the controller bugs fixed by the seed sweep must PASS (REGRESS_SEEDS).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1
@@ -29,7 +31,7 @@ build() {
 
 run_pass() {
   local label=$1 d=$2 pass viol det exp
-  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN=$NTXN > "$d.run.log" 2>&1
+  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN=$NTXN ${3:-} > "$d.run.log" 2>&1
   pass=$(grep -m1 '^GDDR7: PASS' "$d.run.log")
   viol=$(grep -m1 '^GDDR7 VIOLATIONS:' "$d.run.log")
   det=$(grep -m1 '^GDDR7 DEVICE-DETECTED:' "$d.run.log" | sed 's/^GDDR7 DEVICE-DETECTED: //')
@@ -59,7 +61,16 @@ for m in $MATRIX; do
   [ -z "$first" ] && first=$d
   if ! build "$d" "$dens" "$tw"; then echo "$dens Gb tWCK $tw ps: BUILD FAILED (see $d.build.log)"; fail=1; continue; fi
   run_pass "$dens Gb tWCK $tw ps" "$d"
+  if [ "${LONG:-0}" = 1 ]; then RUN_TIMEOUT=${LONG_TIMEOUT:-14400} run_pass "$dens Gb tWCK $tw ps long" "$d" "+SEED=7 +NTXN=${LONG_NTXN:-100000}"; fi
 done
+# SEED_REGRESS=1: seeds that found controller bugs of the seed sweep (+SEED=<n>, default 1500 transactions, the 12 Gb / tWCK 167 ps model): REFpb followed
+# by an early PREab (tRFCpb), PDE soon after WRA (tWRPDE), REFab / PDE / SRE while an auto precharge was still running (tRP, STATE). Each must PASS cleanly.
+if [ "${SEED_REGRESS:-0}" = 1 ]; then
+  d=$S/d12_w167
+  if [ -x "$d/obj/Vtb" ] || build "$d" 12 167; then
+    for sd in ${REGRESS_SEEDS:-2 20 23 28 34}; do run_pass "seed regression +SEED=$sd" "$d" "+SEED=$sd"; done
+  else echo "seed regression: BUILD FAILED (see $d.build.log)"; fail=1; fi
+fi
 if [ "${SKIP_NEG:-0}" != 1 ] && [ -x "$first/obj/Vtb" ]; then
   d=${NEG_MODEL:-$first}
   for r in $NEG_RULES; do run_neg "controller" "$d" "${r%%:*}" "${r##*:}"; done

@@ -77,7 +77,11 @@ module tb;
     $finish;
   end
   initial begin
-    #(MAXPS);
+    longint w;
+    int v;
+    w = MAXPS;
+    if ($value$plusargs("NTXN=%d", v) && v > NTXN) w = w * (v / NTXN + 1);   // the watchdog scales with a longer +NTXN run
+    #(w);
     $display("HBM3: FAIL (timeout at %0t, %0d checks)", $time, n_chk);
     $finish;
   end

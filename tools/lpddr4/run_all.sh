@@ -7,6 +7,7 @@
 # must report exactly its rule(s) (the `LPDDR4 RULE-COUNT` lines), no other.
 # Usage: tools/lpddr4/run_all.sh <scratch dir>
 # Env: CONFIGS ("rate:density:channels ..."), NTXN (default 400), NEG_CONFIG (default 3200:8:1), SKIP_NEG=1, NEG_ONLY=1, RUN_TIMEOUT (s, default 1500).
+#      LONG=1: also a soak run of every config (+SEED=7 +NTXN=${LONG_NTXN:-100000}, LONG_TIMEOUT s default 14400) that must PASS with VIOLATIONS: 0.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1
@@ -42,7 +43,30 @@ if [ -z "${NEG_ONLY:-}" ]; then
     else
       echo "LPDDR4-$rate ${dens}Gb x$ch: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.run.log)"; fail=1
     fi
+    if [ "${LONG:-0}" = 1 ]; then
+      timeout "${LONG_TIMEOUT:-14400}" "$d/obj/Vtb" +SEED=7 +NTXN="${LONG_NTXN:-100000}" > "$d.long.log" 2>&1
+      pass=$(grep -m1 '^LPDDR4: PASS' "$d.long.log"); viol=$(grep -m1 '^LPDDR4 VIOLATIONS:' "$d.long.log")
+      if [ -n "$pass" ] && [ "$viol" = "LPDDR4 VIOLATIONS: 0" ]; then echo "LPDDR4-$rate ${dens}Gb x$ch long: $pass; $viol"
+      else echo "LPDDR4-$rate ${dens}Gb x$ch long: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.long.log)"; fail=1; fi
+    fi
   done
+fi
+
+# SEED_REGRESS=1: the controller's cycle counter wrapped at 2^31 ps (2.147 ms): refresh stalled after that point of a run. LPDDR4-533 +NTXN=10000 +SEED=1 runs
+# 2.7 ms and must PASS with VIOLATIONS: 0.
+if [ "${SEED_REGRESS:-0}" = 1 ]; then
+  d="$S/r533_d8_c1"
+  build "$d" 533 8 1
+  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +SEED=1 +NTXN=10000 > "$d.regress.log" 2>&1
+  pass=$(grep -m1 '^LPDDR4: PASS' "$d.regress.log"); viol=$(grep -m1 '^LPDDR4 VIOLATIONS:' "$d.regress.log")
+  if [ -n "$pass" ] && [ "$viol" = "LPDDR4 VIOLATIONS: 0" ]; then echo "cycle counter regression (533, +NTXN=10000): $pass; $viol"; else echo "cycle counter regression: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.regress.log)"; fail=1; fi
+  # two channels: the controller that finished first stopped refreshing its die while the other (different power-down / self refresh cadence) went on, so a long
+  # run ended with 9 x tREFI without a REFab (tREFI(postpone)). 3200:8:2 +SEED=7 +NTXN=40000 reproduced it.
+  d="$S/r3200_d8_c2"
+  build "$d" 3200 8 2
+  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +SEED=7 +NTXN=40000 > "$d.regress.log" 2>&1
+  pass=$(grep -m1 '^LPDDR4: PASS' "$d.regress.log"); viol=$(grep -m1 '^LPDDR4 VIOLATIONS:' "$d.regress.log")
+  if [ -n "$pass" ] && [ "$viol" = "LPDDR4 VIOLATIONS: 0" ]; then echo "two-channel refresh regression (3200 x2, +SEED=7 +NTXN=40000): $pass; $viol"; else echo "two-channel refresh regression: FAILED: ${pass:-no PASS line}; ${viol:-no VIOLATIONS line} (see $d.regress.log)"; fail=1; fi
 fi
 
 if [ -z "${SKIP_NEG:-}" ]; then

@@ -90,6 +90,7 @@ module usb3_dev_pipe #(
   parameter integer X2       = 0,          // with NEG: the highest PHY capability is dual-lane (Table 7-13 b6): with CAP2 0 Gen 1x2
   parameter integer LOOP_LATE = 0,        // a loopback slave stays in Polling.Idle this many cycles longer before Loopback.Active (the race of README 7.16)
   parameter integer ISO_PKTS = 2,          // data packets per isochronous IN service interval (8.12.6.1: more than two take several ACK TPs; the last packet is 40 bytes, the others 1024)
+  parameter integer LOOP_SKP = 0,          // Gen 1x1 loopback slave: clock tolerance compensation, 1 adds a SKP ordered set to every one received, 2 removes it, 3 alternates (6.8.4, 7.5.11.3.1; README 7.32)
   parameter integer LDM      = 0,          // PTM (README 7.36): the device is the LDM Requester, LDM_MAX TS Requests LDM_GAP cycles apart once configured (8.4.8.3)
   parameter integer LDM_GAP  = 3000,
   parameter integer LDM_MAX  = 3,
@@ -191,6 +192,8 @@ module usb3_dev_pipe #(
   logic [1:0] l_berc_i;
   logic [15:0] l_lfsr;
   integer     l_bdat, l_bcnt, l_brst, l_exits;
+  logic [8:0] lf_m [0:31];              // the loopback slave's elasticity buffer (LOOP_SKP): {K, symbol}
+  integer     lf_n, lf_h, lf_t, sk_n, sk_os, sk_act, lf_pre;
   logic       ts_last_two, ts_seen_any, first_seen;
   logic [15:0] r_lfsr;
   // ---- dual lane (Gen 1x2, USB 3.2 6.13): lane 1 has its own scrambler (seed 8000h), ordered sets go out on both lanes, packets are striped one symbol per lane, the receiver
@@ -2812,6 +2815,7 @@ module usb3_dev_pipe #(
             o_txei = 1;   // no symbol this clock (the data is ignored): electrical idle until the first symbol to retransmit
             l_ec = 0; l_berc_ec = 0; l_bert = 0; l_pend_com = 0; l_lock = 0; l_berc_i = 0; l_lfsr = 16'hffff; l_bdat = 0; l_bcnt = 0; l_brst = 0;
             l_lock2 = 0; l_lock2b = 0; l_txei1 = 1; l_blk_n = 0; l_blk_n1 = 0;
+            lf_n = 0; lf_h = 0; lf_t = 0; sk_n = 0; sk_os = 0; sk_act = 0; lf_pre = 0;
           end else if (ts_last_lf[0] && ever_u0) begin
             // the TS2 ordered sets of the Configuration substate carried the Reset bit: Hot Reset (7.5.12)
             hot_sent = 0; hot_clean_seen = 0; hot_clean_sent = 0;
@@ -2994,6 +2998,38 @@ module usb3_dev_pipe #(
               l_blk_n = l_blk_n + 1;
               if (l_blk_n == 3000) tx_data <= rx_data ^ 8'h01;
             end
+          end else o_txei = 1;
+        end else if (LOOP_SKP != 0 || fault == 7'd83) begin
+          // Gen 1x1 with clock tolerance compensation: an elasticity buffer between the receiver and the transmitter, primed with two SKP ordered sets at the first COM. A received SKP
+          // ordered set (two SKP symbols) is passed with one more SKP ordered set (LOOP_SKP 1), dropped (2) or both in turn (3); fault 83: one extra SKP symbol (an odd run, U3-B7)
+          if (rx_valid) begin
+            loop_sym(rx_data_k, rx_data);
+            if (l_lock) begin
+              if (lf_pre == 0) begin
+                lf_pre = 1;
+                for (di = 0; di < 4; di = di + 1) begin lf_m[lf_t] = {1'b1, K_SKP}; lf_t = (lf_t + 1) % 32; lf_n = lf_n + 1; end
+              end
+              if (l_out_k && l_out_d == K_SKP) begin
+                if (sk_n == 0) begin
+                  sk_act = (fault == 7'd83) ? 3 : (LOOP_SKP == 1) ? 1 : (LOOP_SKP == 2) ? 2 : ((sk_os % 2) == 0) ? 1 : 2;
+                  sk_os = sk_os + 1;
+                end
+                sk_n = sk_n + 1;
+                if (sk_act == 2) begin end
+                else begin
+                  if (sk_n == 1 && sk_act == 1) for (di = 0; di < 2; di = di + 1) begin lf_m[lf_t] = {1'b1, K_SKP}; lf_t = (lf_t + 1) % 32; lf_n = lf_n + 1; end
+                  if (sk_n == 1 && sk_act == 3) begin lf_m[lf_t] = {1'b1, K_SKP}; lf_t = (lf_t + 1) % 32; lf_n = lf_n + 1; end
+                  lf_m[lf_t] = {1'b1, K_SKP}; lf_t = (lf_t + 1) % 32; lf_n = lf_n + 1;
+                end
+                if (sk_n == 2) sk_n = 0;
+              end else begin
+                sk_n = 0;
+                lf_m[lf_t] = {l_out_k, l_out_d}; lf_t = (lf_t + 1) % 32; lf_n = lf_n + 1;
+              end
+            end
+          end
+          if (lf_n > 0) begin
+            tx_data <= lf_m[lf_h][7:0]; tx_data_k <= lf_m[lf_h][8]; lf_h = (lf_h + 1) % 32; lf_n = lf_n - 1;
           end else o_txei = 1;
         end else if (rx_valid) begin
           loop_sym(rx_data_k, rx_data);

@@ -134,11 +134,12 @@ fn a3_the_transactions_come_in_the_order_unbond_cl_off_switch_ack() {
     let mut c = chk();
     c.asym_hook_unbond(0, T0, 120, 2);
     c.asym_hook_cl_off(0, T0 + 200 * NS, 1, 126);
-    c.asym_hook_txn(1, T0 + 2 * MS, &ack);
+    // the time is inside tSwitchAck of time 0, so only the order can be wrong
+    c.asym_hook_txn(1, 2 * US, &ack);
     assert!(has(&c, "U4L-A3"), "ack before the switch");
     // LT_SwitchAck from the initiator's direction
     let mut c = started();
-    c.asym_hook_txn(0, T0 + 2 * MS, &ack);
+    c.asym_hook_txn(0, T0 + 1 * MS + 2 * US, &ack);
     assert!(has(&c, "U4L-A3"), "ack from the initiator");
     // LT_SwitchAck with no transition at all
     let mut c = chk();

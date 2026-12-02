@@ -322,3 +322,75 @@ fn r3_elt_recovery_only_on_a_gen_4_link_in_cl0() {
     // the first ELT of a recovery already running is not judged again
     assert!(!rids(&recovery(&Rec::default())).contains("U4L-R3"));
 }
+
+// ---- the CL_OFF run of an asymmetric transition, the Index runs of a Link with a Re-timer ----------------------------------------------------------------
+
+fn check_pre(d: [&[Lane]; 2], pre: impl Fn(&mut Checker), cfgf: impl Fn(&mut CheckCfg)) -> Checker {
+    let mut cfg = CheckCfg { tscale: 1000, a_is_dfp: true, tol: 0, ..CheckCfg::default() };
+    cfgf(&mut cfg);
+    let mut chk = Checker::new(cfg);
+    pre(&mut chk);
+    let quiet = Pins { lane: [Word::EI; 3], sb: Some(false), ssc: false };
+    let n = d.iter().map(|x| x.iter().map(|l| l.w.len()).max().unwrap_or(0)).max().unwrap_or(0) + 8;
+    for i in 0..n {
+        let mut a = quiet;
+        let mut b = quiet;
+        for (l, lane) in d[0].iter().enumerate() {
+            a.lane[l] = *lane.w.get(i).unwrap_or(&Word::EI);
+        }
+        for (l, lane) in d[1].iter().enumerate() {
+            b.lane[l] = *lane.w.get(i).unwrap_or(&Word::EI);
+        }
+        a.ssc = i > 400;
+        b.ssc = i > 400;
+        chk.feed(i as u64 * TICK_G4_PS, &a, &b);
+    }
+    chk
+}
+
+#[test]
+fn h2_the_switching_lane_of_an_asymmetric_transition_is_idle_within_ttxoff_too() {
+    let lim = ((T_TX_OFF_MAX_G4 + TICK_G4_PS) / TICK_G4_PS) as usize;
+    for (k, bad) in [(lim - 1, false), (lim + 1, true)] {
+        // lane 0 is idle at once, lane 1 (the switching lane of the transition that A started) `k` Sets late
+        let a = cl_off(126, [1, 1], [0, k], 2);
+        let c = check_pre([&a, &trained(2)], |c| c.asym_hook_unbond(0, 1000, 120, 2), |_| {});
+        assert_eq!(ids(&c).contains("U4L-H2"), bad, "{k} Sets after the last CL_OFF of the switching lane: {:?}", ids(&c));
+    }
+}
+
+#[test]
+fn h1_only_the_switching_lane_of_the_initiator_answers_to_the_asymmetric_rules() {
+    // the CL_OFF run of 100 on a lane of the other direction, or with no transition running, is a CLx entry error (U4L-H1), never U4L-A2
+    let short = cl_off(100, [1, 1], [0, 0], 2);
+    let c = check_pre([&trained(2), &short], |c| c.asym_hook_unbond(0, 1000, 120, 2), |_| {});
+    assert!(ids(&c).contains("U4L-H1") && !ids(&c).contains("U4L-A2"), "other direction: {:?}", ids(&c));
+    let c = check_pre([&short, &trained(2)], |_| {}, |_| {});
+    assert!(ids(&c).contains("U4L-H1") && !ids(&c).contains("U4L-A2"), "no transition: {:?}", ids(&c));
+    // the switching lane of the transition: the same run is U4L-A2 and not U4L-H1
+    let c = check_pre([&short, &trained(2)], |c| c.asym_hook_unbond(0, 1000, 120, 2), |_| {});
+    assert!(ids(&c).contains("U4L-A2"), "switching lane: {:?}", ids(&c));
+    // a CLx State that differs between lanes is a CLx entry error on the lane that is no switching lane of a running transition
+    let c = check_pre([&cl_off(126, [1, 2], [0, 0], 2), &trained(2)], |c| c.asym_hook_unbond(0, 1000, 120, 2), |_| {});
+    assert!(ids(&c).contains("U4L-A2"), "state 2t on the switching lane: {:?}", ids(&c));
+}
+
+fn index_runs(runs: &[(u8, usize)], lanes: usize) -> Vec<Lane> {
+    let mut v = trained(lanes);
+    for s in v.iter_mut() {
+        for &(idx, n) in runs {
+            s.tx.os_sets(Ctl::ClOff(1, idx), n);
+            s.flush();
+        }
+    }
+    v
+}
+
+#[test]
+fn h3_the_index_runs_of_a_link_with_one_retimer() {
+    for (runs, bad) in [(vec![(0u8, 126usize), (1, 126)], false), (vec![(0, 126), (2, 126)], true), (vec![(1, 126), (0, 126)], true), (vec![(0, 126), (1, 126), (2, 126)], true)] {
+        let a = index_runs(&runs, 2);
+        let c = check([&a, &trained(2)], |cfg| cfg.retimers = 1);
+        assert_eq!(ids(&c).contains("U4L-H3") || ids(&c).contains("U4L-H1"), bad, "{runs:?}: {:?}", ids(&c));
+    }
+}

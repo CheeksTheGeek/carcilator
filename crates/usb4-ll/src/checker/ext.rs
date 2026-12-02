@@ -159,6 +159,11 @@ impl Checker {
         self.ext_tl_check(d, t_start, &all);
     }
 
+    /// Event interface of U4L-D3 (ps-exact tests without a Port): SBTX of direction `d` fell for a Disconnect at `t_fall`.
+    pub fn disconnect_hook(&mut self, d: usize, t_fall: u64) {
+        self.ext_disconnect(d, t_fall);
+    }
+
     /// Event interface of U4L-D2 for a Gen 4 Link Recovery: the Port that drives direction `d` starts a restart at `t`; `rc_elt` tells whether the other Port's ELT_Recovery came first.
     pub fn restart_hook(&mut self, d: usize, t: u64, other_elt: bool) {
         self.rc.elt[1 - d] = other_elt.then_some(t);

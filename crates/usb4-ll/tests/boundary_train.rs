@@ -394,3 +394,11 @@ fn r4_the_uncorrectable_block_is_followed_by_a_recovery_within_the_limit_without
         assert_eq!(c.rule_ids().contains("U4L-R4"), bad, "dt {dt}");
     }
 }
+
+#[test]
+fn d3_a_disconnect_outside_training_is_not_early() {
+    // no Training began (the time of its start is 0): a Disconnect early in the run has no tTrainingAbort to be measured against
+    let mut c = chk(1000);
+    c.disconnect_hook(0, 1000);
+    assert!(!c.rule_ids().contains("U4L-D3"));
+}

@@ -1,0 +1,21 @@
+crates/usb/src/checker.rs:511:lit:3->4@511:61	crates/usb/src/checker.rs	511	lit	MaxPayload	if p.group() == Group::Data && rx.bytes.len() >= 3 {	3->4@511:61	SURVIVED	
+crates/usb/src/checker.rs:956:lit:18->19@956:30	crates/usb/src/checker.rs	956	lit	DeviceDescriptor	if d.len() >= 18 && d.len() != 18 {	18->19@956:30	SURVIVED	
+crates/usb/src/checker.rs:511:cmp:>=->>@511:58	crates/usb/src/checker.rs	511	cmp	MaxPayload	if p.group() == Group::Data && rx.bytes.len() >= 3 {	>=->>@511:58	SURVIVED	
+crates/usb/src/checker.rs:966:logic:||->&&@966:23	crates/usb/src/checker.rs	966	logic	StringDescriptor	if odd || bad_ty || bad_sur {	||->&&@966:23	KILLED	the_string_bos_and_iad_rules_judge_each_field_alone
+crates/usb/src/checker.rs:956:cmp:>=->>@956:27	crates/usb/src/checker.rs	956	cmp	DeviceDescriptor	if d.len() >= 18 && d.len() != 18 {	>=->>@956:27	SURVIVED	
+crates/usb/src/checker.rs:970:lit:5->4@970:37	crates/usb/src/checker.rs	970	lit	BcdUsb	dtype::BOS if d.len() >= 5 && self.cfg.rev.has(Ecn::Lpm) => {	5->4@970:37	KILLED	the_string_bos_and_iad_rules_judge_each_field_alone
+crates/usb/src/checker.rs:960:lit:2->3@960:40	crates/usb/src/checker.rs	960	lit	StringDescriptor	dtype::STRING if d.len() >= 2 && d.len() == usize::from(d[0]) && self.cfg.rev.ha	2->3@960:40	SURVIVED	
+crates/usb/src/checker.rs:960:lit:2->1@960:40	crates/usb/src/checker.rs	960	lit	StringDescriptor	dtype::STRING if d.len() >= 2 && d.len() == usize::from(d[0]) && self.cfg.rev.ha	2->1@960:40	SURVIVED	
+crates/usb/src/checker.rs:960:cmp:>=->>@960:37	crates/usb/src/checker.rs	960	cmp	StringDescriptor	dtype::STRING if d.len() >= 2 && d.len() == usize::from(d[0]) && self.cfg.rev.ha	>=->>@960:37	SURVIVED	
+crates/usb/src/checker.rs:983:lit:8->7@983:30	crates/usb/src/checker.rs	983	lit	ConfigTotalLength	if d.len() >= 8 && (d[7] & 0x80 == 0 || d[7] & 0x1F != 0) {	8->7@983:30	SURVIVED	
+crates/usb/src/checker.rs:983:cmp:>=->>@983:27	crates/usb/src/checker.rs	983	cmp	ConfigTotalLength	if d.len() >= 8 && (d[7] & 0x80 == 0 || d[7] & 0x1F != 0) {	>=->>@983:27	SURVIVED	
+crates/usb/src/checker.rs:983:lit:8->9@983:30	crates/usb/src/checker.rs	983	lit	ConfigTotalLength	if d.len() >= 8 && (d[7] & 0x80 == 0 || d[7] & 0x1F != 0) {	8->9@983:30	SURVIVED	
+crates/usb/src/checker.rs:983:lit:0x80->129@983:43	crates/usb/src/checker.rs	983	lit	ConfigTotalLength	if d.len() >= 8 && (d[7] & 0x80 == 0 || d[7] & 0x1F != 0) {	0x80->129@983:43	SURVIVED	
+crates/usb/src/checker.rs:1013:lit:0xEF->238@1013:83	crates/usb/src/checker.rs	1013	lit	IadDescriptor	let bad_cls = self.dev_class.is_some_and(|c| c != [0xEF, 0x02, 0x01]);	0xEF->238@1013:83	KILLED	the_string_bos_and_iad_rules_judge_each_field_alone
+crates/usb/src/checker.rs:1013:lit:0x02->3@1013:89	crates/usb/src/checker.rs	1013	lit	IadDescriptor	let bad_cls = self.dev_class.is_some_and(|c| c != [0xEF, 0x02, 0x01]);	0x02->3@1013:89	KILLED	the_string_bos_and_iad_rules_judge_each_field_alone
+crates/usb/src/checker.rs:1013:lit:0x01->2@1013:95	crates/usb/src/checker.rs	1013	lit	IadDescriptor	let bad_cls = self.dev_class.is_some_and(|c| c != [0xEF, 0x02, 0x01]);	0x01->2@1013:95	KILLED	the_string_bos_and_iad_rules_judge_each_field_alone
+crates/usb/src/checker.rs:1013:lit:0xEF->240@1013:83	crates/usb/src/checker.rs	1013	lit	IadDescriptor	let bad_cls = self.dev_class.is_some_and(|c| c != [0xEF, 0x02, 0x01]);	0xEF->240@1013:83	KILLED	the_string_bos_and_iad_rules_judge_each_field_alone
+crates/usb/src/checker.rs:1013:lit:0x02->1@1013:89	crates/usb/src/checker.rs	1013	lit	IadDescriptor	let bad_cls = self.dev_class.is_some_and(|c| c != [0xEF, 0x02, 0x01]);	0x02->1@1013:89	KILLED	the_string_bos_and_iad_rules_judge_each_field_alone
+crates/usb/src/checker.rs:1013:lit:0x01->0@1013:95	crates/usb/src/checker.rs	1013	lit	IadDescriptor	let bad_cls = self.dev_class.is_some_and(|c| c != [0xEF, 0x02, 0x01]);	0x01->0@1013:95	KILLED	the_string_bos_and_iad_rules_judge_each_field_alone
+crates/usb/src/checker.rs:1013:cmp:!=->==@1013:79	crates/usb/src/checker.rs	1013	cmp	IadDescriptor	let bad_cls = self.dev_class.is_some_and(|c| c != [0xEF, 0x02, 0x01]);	!=->==@1013:79	KILLED	the_string_bos_and_iad_rules_judge_each_field_alone
+crates/usb/src/checker.rs:1001:logic:||->&&@1001:27	crates/usb/src/checker.rs	1001	logic	ConfigTotalLength	if !ok || i != total {	||->&&@1001:27	SURVIVED	

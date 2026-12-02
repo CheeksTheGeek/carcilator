@@ -1,0 +1,39 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The host programs: one session per class, written against [`Pipe`], used by the unit tests (in-memory device models), by the model
+//! bus and by the Carcilator foreign module (`usbclass-carc`, over the UTMI PHY).
+
+use crate::cdc;
+use crate::xfer::Pipe;
+
+/// Which class session to run (the `CLASS` parameter of the foreign module).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cls {
+    Acm = 1,
+}
+
+impl Cls {
+    pub fn from_param(v: i64) -> Option<Cls> {
+        match v {
+            1 => Some(Cls::Acm),
+            _ => None,
+        }
+    }
+}
+
+/// Options shared by the sessions.
+#[derive(Clone, Debug, Default)]
+pub struct RunOpts {
+    pub seed: u64,
+    /// Class specific switches (bit flags, see the session).
+    pub flags: u32,
+    /// Host defect of the session (class specific, 0: none).
+    pub hfault: u32,
+}
+
+pub const F_NO_LC: u32 = 1;
+
+pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, String> {
+    match cls {
+        Cls::Acm => cdc::acm_session(p, &cdc::AcmRun { seed: o.seed, no_lc: o.flags & F_NO_LC != 0, rounds: 0, hfault: o.hfault }).await,
+    }
+}

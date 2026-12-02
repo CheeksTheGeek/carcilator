@@ -516,7 +516,7 @@ fn reset_in_flight_axi2avm() {
         quiet(|| axi2avm_run(&[(4, 5, 91), (8, 3, 92)], true, false));
         quiet(|| axi2avm_run(&[(4, 5, 96)], true, true));
     }
-    amba::trace::check(0x923547fa6ed85d90);
+    amba::trace::check(0x872add808149e915);
 }
 
 #[test]

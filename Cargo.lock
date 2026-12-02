@@ -261,6 +261,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "usb4"
+version = "0.1.0"
+dependencies = [
+ "dp",
+ "pcie4-axis",
+ "periph",
+ "usb3",
+]
+
+[[package]]
 name = "vfio-user"
 version = "0.1.0"
 

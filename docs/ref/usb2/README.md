@@ -262,6 +262,9 @@ Run everything with `tools/usb2x/run_all.sh` (one Carcilator build per configura
 run's own rule id is the one reported and nothing else); `cargo test --release -p usb` runs the negatives (one clean twin and one defective twin per
 rule, exhaustive over the rule enum), the ps-exact limit tests and the same benches against the Rust twins.
 
+Gate of the third pass (final tree): `tools/usb2x/run_all.sh` (20 seeds): 501 of 501 runs match, 14 configurations (the new ones: `otga` mode 12, `eusb2rep` 9, `eusb2l0` 10, `eusb2hsw` 11,
+`eusb2tp` 13; every new rule has a `FAIL:<rule>` run that reports exactly its ID); `tools/usb/run_all.sh`: 34 of 34; mutation: `mutation-report.md` (1288 mutants, 0 unexplained).
+
 Defined here (the digital-event interfaces of the analog / unspecified parts):
 
 * LPM, TM, HSIC, BC: as listed in the module headers; the BC comparator outputs (D+ below VLGC, D- / D+ above VDAT_REF) and the sources are events.

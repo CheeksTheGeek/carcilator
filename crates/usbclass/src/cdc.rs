@@ -500,7 +500,12 @@ pub struct AcmPorts {
 }
 
 pub fn acm_ports(cfg: &Cfg) -> Option<AcmPorts> {
-    let c = cfg.ifaces.iter().find(|f| f.class == CLS_COMM && f.sub == SUB_ACM && f.alt == 0)?;
+    acm_ports_nth(cfg, 0)
+}
+
+/// The `n`-th ACM function of the configuration (a composite device with two serial ports has two).
+pub fn acm_ports_nth(cfg: &Cfg, n: usize) -> Option<AcmPorts> {
+    let c = cfg.ifaces.iter().filter(|f| f.class == CLS_COMM && f.sub == SUB_ACM && f.alt == 0).nth(n)?;
     let caps = fds(c, fsub::ACM).first().map_or(0, |d| B(d).u8(3));
     let data_num = fds(c, fsub::UNION).first().map(|d| B(d).u8(4)).or_else(|| fds(c, fsub::CALL_MGMT).first().map(|d| B(d).u8(4)))?;
     let d = cfg.ifaces.iter().find(|f| f.num == data_num && f.class == CLS_DATA && !f.eps.is_empty())?;
@@ -561,13 +566,15 @@ pub struct AcmRun {
     /// 3 SET_LINE_CODING with wLength 6 (ACM-3), 4 the request SET_HOOK_STATE, which is not an ACM request (CDC-6 when the device
     /// accepts it), 5 SEND_BREAK with wLength 1 (ACM-6).
     pub hfault: u32,
+    /// Which ACM function of the configuration to drive (0: the first).
+    pub nth: usize,
 }
 
 /// A driver session: open the port, set / read back the line coding, raise DTR / RTS, loop data through the port, look for the
 /// SERIAL_STATE notification, drop DTR. Failures of the data path are errors of the session; protocol defects are for the checker.
 pub async fn acm_session<P: Pipe>(p: &mut P, o: &AcmRun) -> Result<String, String> {
     let cfg = Cfg::parse(&p.config());
-    let port = acm_ports(&cfg).ok_or("no CDC ACM function in the configuration")?;
+    let port = acm_ports_nth(&cfg, o.nth).ok_or("no CDC ACM function in the configuration")?;
     let mut rng = Prng::new(o.seed);
     let mut lc_ok = 0u32;
     let mut lc_n = 0u32;

@@ -30,6 +30,7 @@ pub mod eusb2_hs;
 pub mod eusb2_sim;
 pub mod otg;
 pub mod otg_sim;
+pub mod pins;
 pub mod pkt;
 pub mod rev;
 pub mod rules;

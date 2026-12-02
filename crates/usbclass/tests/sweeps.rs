@@ -224,7 +224,7 @@ fn hid_transfers() {
     use usb::link::block_on;
     use usbclass::hid::{HidRun, hid_session};
     let (cfg, evs) = recorded(usbclass::hid::HidFn::new(), Rate::Hs, |p| {
-        block_on(hid_session(p, &HidRun { seed: 2, hfault: 0 })).unwrap();
+        block_on(hid_session(p, &HidRun { seed: 2, hfault: 0, ..Default::default() })).unwrap();
     });
     golden("hid_evs", &ev_sweep(&cfg, &evs));
 }

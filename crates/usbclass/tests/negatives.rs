@@ -256,7 +256,7 @@ fn hid_run(f: HidFault) -> Vec<&'static str> {
     let mut h = HidFn::new();
     h.fault = f;
     let mut p = Checked::new(LoopPipe::new(h, Rate::Hs));
-    let _ = usb::link::block_on(hid_session(&mut p, &HidRun { seed: 3, hfault: 0 }));
+    let _ = usb::link::block_on(hid_session(&mut p, &HidRun { seed: 3, hfault: 0, ..Default::default() }));
     p.ck.ids()
 }
 

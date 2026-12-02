@@ -10,7 +10,7 @@ use usbclass::uac::{UacFn, Ver};
 use usbclass::xfer::{Ev, PktEnd, PktRec, Rate, XErr};
 
 fn rec(ep: u8, dir_in: bool, len: usize, end: PktEnd) -> PktRec {
-    PktRec { ep, dir_in, len, end, naks: 0, t: 0 }
+    PktRec { ep, dir_in, len, end, naks: 0, t: 0, pid: 0 }
 }
 
 fn ids(cfg: &[u8], rate: Rate, evs: &[Ev]) -> Vec<&'static str> {

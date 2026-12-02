@@ -246,3 +246,195 @@ impl UtmiClassHost {
         io.finish();
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// the pin-level full-speed host: a device core with raw D+ / D- pins (no UTMI / ULPI side)
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+use usb::bus::Bus;
+use usb::line::Line;
+use usb::pins::{PinBench, PinIn, PinOut};
+
+/// How long a device may take to attach (pull D+ up) before the host gives up (defined here: 3 s; the open-source core under test waits
+/// 2 s after its reset before it connects).
+const ATTACH_MAX_PS: u64 = 3_000_000_000_000;
+/// Debounce of the connect before the host resets the bus (defined here: 5 ms; USB 2.0 7.1.7.3 gives the host 100 ms, which at 170 k clocks of
+/// 60 MHz per second of Carcilator time would be 35 s of every run; a device core has nothing to do with the debounce).
+const ATTACH_DEBOUNCE_PS: u64 = 5_000_000_000;
+
+fn fs_program(mut bus: PhyBus, cls: Cls, addr: u8, o: RunOpts, shared: Arc<Mutex<Out>>) -> HostProgram {
+    Box::pin(async move {
+        // attach: the device pulls D+ up (J); the host debounces, then resets
+        let t_end = bus.now() + ATTACH_MAX_PS;
+        while bus.line() != Line::J {
+            if bus.line_change(t_end).await.is_none() {
+                return Err("no device attached: the line never went to J".to_string());
+            }
+        }
+        let t = bus.now() + ATTACH_DEBOUNCE_PS;
+        bus.sleep_until(t).await;
+        if bus.line() != Line::J {
+            return Err("the device detached during the connect debounce".to_string());
+        }
+        let host = Host::new(bus, HostCfg { hs_capable: false, ..Default::default() });
+        let mut h2 = H2::new(host);
+        h2.enumerate(addr).await?;
+        let mut ck = Checked::new(h2);
+        let r = run(cls, &mut ck, &o).await;
+        ck.p.wait(200_000_000).await;
+        let t = ck.now();
+        ck.ck.finish(t);
+        {
+            let mut s = shared.lock().map_err(|_| "poisoned".to_string())?;
+            s.viol = ck.ck.violations().iter().map(|v| v.to_string()).collect();
+            s.ids = ck.ck.ids();
+            s.events = ck.ck.events;
+            s.zlp_sent = ck.p.zlp_sent;
+        }
+        r
+    })
+}
+
+struct FsPorts {
+    reset: usize,
+    dp_i: usize,
+    dn_i: usize,
+    oe: usize,
+    dp_o: usize,
+    dn_o: usize,
+}
+
+/// The full-speed host on the D+ / D- pins of a device core + class host program + checkers (`usb::pins`). CLOCKED at the device's
+/// 60 MHz clock. Ports: inputs `clk`, `reset`, `dp_i`, `dn_i` (the resolved net the device sees), outputs `oe`, `dp_o`, `dn_o` (the host's
+/// drive; the testbench makes the net: `assign dp = oe ? dp_o : 1'bz` with the pull-up of the device). Parameters `ADDR`, `CLASS`, `SEED`,
+/// `FLAGS`, `HFAULT` and the plusargs are those of [`UtmiClassHost`].
+pub struct FsClassHost {
+    shared: Arc<Mutex<Out>>,
+    bench: PinBench,
+    p: FsPorts,
+    name: String,
+    printed_proto: usize,
+    quiet: bool,
+    trace: bool,
+    reported: bool,
+    out: PinOut,
+}
+
+impl Foreign for FsClassHost {
+    const CLOCKED: bool = true;
+
+    fn new(init: &Init<'_>) -> Self {
+        let addr = init.param_int("ADDR").unwrap_or(5) as u8;
+        let cls = Cls::from_param(init.param_int("CLASS").unwrap_or(1)).unwrap_or_else(|| panic!("usbclass-carc: unknown CLASS parameter"));
+        let seed = init.plusarg("UC_SEED=").and_then(|v| v.parse().ok()).unwrap_or(init.param_int("SEED").unwrap_or(1) as u64);
+        let flags = init.plusarg("UC_FLAGS=").and_then(|v| v.parse().ok()).unwrap_or(init.param_int("FLAGS").unwrap_or(0) as u32);
+        let hfault = init.plusarg("UC_HFAULT=").and_then(|v| v.parse().ok()).unwrap_or(init.param_int("HFAULT").unwrap_or(0) as u32);
+        let shared = Arc::new(Mutex::new(Out::default()));
+        let sh = shared.clone();
+        let o = RunOpts { seed, flags, hfault };
+        let bench = PinBench::new(CheckerCfg::new(Speed::Fs), move |bus| fs_program(bus, cls, addr, o, sh));
+        FsClassHost {
+            shared,
+            bench,
+            p: FsPorts {
+                reset: idx_in(init, "reset"),
+                dp_i: idx_in(init, "dp_i"),
+                dn_i: idx_in(init, "dn_i"),
+                oe: idx_out(init, "oe"),
+                dp_o: idx_out(init, "dp_o"),
+                dn_o: idx_out(init, "dn_o"),
+            },
+            name: init.instance.to_string(),
+            printed_proto: 0,
+            quiet: init.test_plusarg("UC_QUIET"),
+            trace: init.test_plusarg("UC_TRACE"),
+            reported: false,
+            out: PinOut::default(),
+        }
+    }
+
+    fn reset(&mut self, io: &mut Io<'_>) {
+        self.drive(io);
+    }
+
+    fn eval(&mut self, io: &mut Io<'_>) {
+        let p = &self.p;
+        let reset = io.input_has_x(p.reset) || io.input_u64(p.reset) & 1 != 0;
+        let i = PinIn {
+            reset,
+            dp: io.input_u64(p.dp_i) & 1 != 0,
+            dn: io.input_u64(p.dn_i) & 1 != 0,
+            x: io.input_has_x(p.dp_i) || io.input_has_x(p.dn_i),
+        };
+        self.out = self.bench.clock(&i);
+        self.report(io);
+        self.drive(io);
+    }
+}
+
+impl FsClassHost {
+    fn drive(&self, io: &mut Io<'_>) {
+        let o = &self.out;
+        io.set_output(self.p.oe, u64::from(o.oe));
+        io.set_output(self.p.dp_o, u64::from(o.dp));
+        io.set_output(self.p.dn_o, u64::from(o.dn));
+    }
+
+    fn report(&mut self, io: &mut Io<'_>) {
+        let pv = self.bench.protocol_violations();
+        while self.printed_proto < pv.len() {
+            if !self.quiet && self.printed_proto < PRINT_LIMIT {
+                io.print(&format!("USB VIOLATION [{}] {}\n", self.name, pv[self.printed_proto]));
+            }
+            self.printed_proto += 1;
+        }
+        if self.reported || self.bench.result.is_none() {
+            return;
+        }
+        self.reported = true;
+        self.bench.finish();
+        let pv = self.bench.protocol_violations();
+        for v in &pv[self.printed_proto.min(pv.len())..] {
+            io.print(&format!("USB VIOLATION [{}] {v}\n", self.name));
+        }
+        let (class_viol, class_ids, events, zlp) = {
+            let s = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            (s.viol.clone(), s.ids.clone(), s.events, s.zlp_sent)
+        };
+        for (n, v) in class_viol.iter().enumerate() {
+            if !self.quiet && n < PRINT_LIMIT {
+                io.print(&format!("UCLS VIOLATION [{}] {v}\n", self.name));
+            }
+        }
+        if self.trace {
+            for l in &self.bench.log {
+                io.print(&format!("UCLS TRACE [{}] {l}\n", self.name));
+            }
+        }
+        let (np, nc) = (pv.len(), class_viol.len());
+        let bad = self.bench.bad_levels;
+        let mut ids: Vec<&str> = pv.iter().map(|v| v.rule.id()).chain(class_ids.iter().copied()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let stats = format!(
+            "events={events} zlp_sent={zlp} cycles={} host_packets={} device_packets={} line_errors={} bad_levels={bad}",
+            self.bench.cycles(),
+            self.bench.tx_packets,
+            self.bench.rx_packets,
+            self.bench.rx_line_errors
+        );
+        match self.bench.result.clone() {
+            Some(Ok(s)) if np == 0 && nc == 0 && bad == 0 && self.bench.rx_line_errors == 0 => {
+                io.print(&format!("UCLS E2E PASS [{}] {s} {stats} usb_violations=0 class_violations=0\n", self.name))
+            }
+            Some(Ok(s)) => io.print(&format!(
+                "UCLS E2E FAIL [{}]: the host program passed ({s}) but there are {np} usb and {nc} class violations, {bad} SE1 / unknown line samples (first at {:?} ps) and {} packets with a line coding defect\n",
+                self.name, self.bench.first_bad, self.bench.rx_line_errors
+            )),
+            Some(Err(e)) => io.print(&format!("UCLS E2E FAIL [{}]: {e} (usb violations {np}, class violations {nc}, bad levels {bad}; {stats})\n", self.name)),
+            None => {}
+        }
+        io.print(&format!("UCLS RULES [{}] {}\n", self.name, ids.join(" ")));
+        io.finish();
+    }
+}

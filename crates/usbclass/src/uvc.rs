@@ -689,13 +689,22 @@ pub async fn uvc_session<P: Pipe>(p: &mut P, o: &UvcRun) -> Result<String, Strin
     let s = stream_of(&cfg).ok_or("no VideoStreaming interface")?;
     let (vsi, ifw) = (s.vs_if, u16::from(s.vs_if));
     let plen = 34usize;
-    let mk = |frame: u8| Probe { hint: 1, format: 1, frame, interval: UvcFn::INTERVAL, max_frame: 0, max_payload: 0 };
+    // the frame interval of the probe is one the frame descriptor lists (UVC 1.1 4.3.1.1: the host proposes, the device adjusts)
+    let mk = |frame: u8| Probe { hint: 1, format: 1, frame, interval: s.frames.iter().find(|f| f.0 == frame).and_then(|f| f.4.first().copied()).unwrap_or(UvcFn::INTERVAL), max_frame: 0, max_payload: 0 };
     if o.hfault == 1 {
         let _ = p.control(Setup::new(0x21, 0x01, 0x0200, ifw, plen as u16), &mk(1).bytes(plen)).await;
     }
     let l = p.control(Setup::new(0xA1, 0x85, 0x0100, ifw, 2), &[]).await.map_err(|e| format!("GET_LEN: {e:?}"))?;
-    // a device that does not answer GET_LEN (rule UVC-6 reports it) is driven with the 34-byte control of UVC 1.1
-    let plen = if l.len() >= 2 { usize::from(B(&l).u16(0)) } else { 34 };
+    // a device that does not answer GET_LEN with a plausible length of 26 .. 48 bytes (rule UVC-6 reports it) is driven with the length of its bcdUVC
+    let by_class = match s.bcd {
+        0x0100 => 26,
+        0x0150 => 48,
+        _ => 34,
+    };
+    let plen = match usize::from(B(&l).u16(0)) {
+        n @ 26..=48 if l.len() >= 2 => n,
+        _ => by_class,
+    };
     let frame = if o.hfault == 3 { 9 } else { 1 };
     let pb = if o.hfault == 2 { 30 } else { plen };
     p.control(Setup::new(0x21, 0x01, 0x0100, ifw, pb as u16), &mk(frame).bytes(pb)).await.map_err(|e| format!("SET_CUR probe: {e:?}"))?;

@@ -6,6 +6,7 @@
 #   configs: ref_*     the SV reference class devices (rtl/usbclass_ref; -G FUNC=1 MSC, 2 HID, 3 NCM, 4 UVC iso, 5 UAC2, 6 UVC bulk)
 #            oss_cdc   the open-source ultraembedded core_usb_cdc (CDC-ACM, pinned commit, cloned by tools/usbclass/oss_fetch.sh)
 #            oss_uvc   yang151-bit/usb2.0-HS-uvc, a high-speed UVC camera device on UTMI (pinned commit, cloned by oss_fetch.sh)
+#            oss_fs_<function>  WangXuan95/FPGA-USB-Device (full-speed cores on raw D+ / D-; -G FUNC=1 serial, 2 serial2, 3 camera, 4 disk, 5 keyboard, 6 audio)
 #            ref       the SV reference class device rtl/usbclass_ref/usbclass_dev.sv (FUNC parameter selects the class function)
 # Run:   taskset -c <cpus> timeout N <out dir>/obj/Vtb [+PLUSARGS]
 # Env: UC_TARGET_ROOT (parent of the per-config Carcilator target dirs, default /mnt/bulk/carc-target; the dir is usbclass-<config>),
@@ -26,6 +27,7 @@ CPUS=${CPUS:-1-15,17-31}
 OSS=${OSS:-/mnt/bulk/carc-scratch-models/oss}
 OSS_CDC_SHA=d61b43fbd97fcb333fde203d7b885da315e3c2d4
 OSS_UVC_SHA=22e231f4c12cecfe6bb2eb7ceef94a148070ee06
+OSS_FS_SHA=ebf0696f0b1dc604a4ed8eedee4c3eae1643e66f
 [ -f "$CARC_SRC/crates/carcilator-rt/Cargo.toml" ] || { echo "CARC_SRC=$CARC_SRC has no crates/carcilator-rt"; exit 1; }
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/usbclass-carc/Cargo.toml.in" > "$HERE/crates/usbclass-carc/Cargo.toml"
 mkdir -p "$OUT"
@@ -50,9 +52,18 @@ case "$NAME" in
     python3 -I "$HERE/tools/usbclass/patch_uvc_desc.py" "$D" "$OUT/usb_descriptor_video.v"
     FILES=("$D/usbf_crc16.v" "$D/usbf_sie_rx.v" "$D/usbf_sie_tx.v" "$D/usbf_device_core.v" "$OUT/usb_descriptor_video.v" "$D/usb_uvc_core.v" "$RTL/tb_oss_uvc.sv")
     ;;
+  oss_fs*)
+    # WangXuan95/FPGA-USB-Device: full-speed device cores behind raw D+ / D- pins, run by the pin-level host (usb::pins); the repository has no
+    # build script (read: only README and RTL); the fpga_examples tops use Altera PLL primitives and are not compiled, the testbench is ours
+    D="$OSS/fpga_usb_device"
+    [ "$(git -C "$D" rev-parse HEAD 2>/dev/null)" = "$OSS_FS_SHA" ] || { echo "$D is not at $OSS_FS_SHA: run tools/usbclass/oss_fetch.sh"; exit 1; }
+    # the core holds its pull-up off for 2 s (120 M clocks) after reset: a patched copy of usbfs_core_top.v (UC_FS_HOLD clocks) goes to the output dir
+    python3 -I "$HERE/tools/usbclass/patch_fs_core.py" "$D" "$OUT/usbfs_core_top.v" "${UC_FS_HOLD:-60000}"
+    FILES=("$OUT/usbfs_core_top.v" "$D"/RTL/usbfs_core/usbfs_transaction.v "$D"/RTL/usbfs_core/usbfs_packet_rx.v "$D"/RTL/usbfs_core/usbfs_packet_tx.v "$D"/RTL/usbfs_core/usbfs_bitlevel.v "$D"/RTL/usbfs_core/usbfs_debug_monitor.v "$D"/RTL/usbfs_core/usbfs_debug_uart_tx.v "$D"/RTL/usb_class/*.v "$RTL/tb_oss_fs.sv")
+    ;;
   ref*)
     INCS=("-I$RTL")
-    FILES=("$RTL/usbclass_dev.sv" "$RTL/uc_func.sv" "$RTL/uc_msc.sv" "$RTL/uc_hid.sv" "$RTL/uc_ncm.sv" "$RTL/uc_uvc.sv" "$RTL/uc_uac.sv" "$RTL/tb_usbclass.sv")
+    FILES=("$RTL/usbclass_dev.sv" "$RTL/usbclass_dev16.sv" "$RTL/uc_func.sv" "$RTL/uc_msc.sv" "$RTL/uc_hid.sv" "$RTL/uc_ncm.sv" "$RTL/uc_uvc.sv" "$RTL/uc_uac.sv" "$RTL/tb_usbclass.sv")
     ;;
   *) echo "unknown config $NAME"; exit 2 ;;
 esac

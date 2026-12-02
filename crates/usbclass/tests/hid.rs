@@ -9,7 +9,7 @@ fn run(fault: HidFault, rate: Rate, seed: u64, hfault: u32) -> (Result<String, S
     let mut f = HidFn::new();
     f.fault = fault;
     let mut p = Checked::new(LoopPipe::new(f, rate));
-    let r = block_on(hid_session(&mut p, &HidRun { seed, hfault }));
+    let r = block_on(hid_session(&mut p, &HidRun { seed, hfault, ..Default::default() }));
     (r, p.ck.ids())
 }
 
@@ -59,4 +59,15 @@ fn idle_rate() {
     // HID-11: an unchanged report repeated at once under an indefinite idle rate
     let (_r, ids) = run(HidFault::IdleIgnored, Rate::Hs, 3, 0);
     assert!(ids.contains(&"HID-11"), "{ids:?}");
+}
+
+#[test]
+fn generic_session_on_the_model() {
+    for rate in [Rate::Fs, Rate::Hs] {
+        let mut p = Checked::new(LoopPipe::new(HidFn::new(), rate));
+        let r = block_on(hid_session(&mut p, &HidRun { seed: 3, hfault: 0, generic: true }));
+        let s = r.unwrap_or_else(|e| panic!("{rate:?}: {e}"));
+        assert!(s.contains("interfaces=2") && s.contains("reports=8"), "{s}");
+        assert!(p.ck.ids().is_empty(), "{:?}", p.ck.ids());
+    }
 }

@@ -344,7 +344,20 @@ impl<F: Function> PktDev<F> {
             (st.ty?, st.mps)
         };
         if ty == EpType::Isochronous {
-            self.dev.f.iso_out(ep, d);
+            // a high-bandwidth isochronous OUT endpoint (USB 2.0 5.9.2): MDATA transactions carry the first parts, the transaction with
+            // DATA0 / DATA1 / DATA2 ends the microframe's data
+            let mut acc = self.eps.get(&key).map(|s| s.acc.clone()).unwrap_or_default();
+            acc.extend_from_slice(d);
+            if pid == Pid::MData {
+                if let Some(st) = self.eps.get_mut(&key) {
+                    st.acc = acc;
+                }
+            } else {
+                if let Some(st) = self.eps.get_mut(&key) {
+                    st.acc = Vec::new();
+                }
+                self.dev.f.iso_out(ep, &acc);
+            }
             return None;
         }
         if self.halted(ep, false) || self.dev.config == 0 {
@@ -392,8 +405,24 @@ impl<F: Function> PktDev<F> {
         }
         match ty {
             EpType::Isochronous => {
-                let d = self.dev.f.iso_in(ep).unwrap_or_default();
-                self.reply(Packet::Data { pid: Pid::Data0, data: d })
+                // a microframe's data of more than one packet (a high-bandwidth endpoint, USB 2.0 5.9.2) is queued: the first IN token
+                // gets DATA2 for three transactions, DATA1 for two, DATA0 for one, and the sequence counts down to DATA0
+                if self.eps.get(&key).is_some_and(|s| s.q.is_empty()) {
+                    let d = self.dev.f.iso_in(ep).unwrap_or_default();
+                    if let Some(s) = self.eps.get_mut(&key) {
+                        s.q = d.chunks(mps.max(1)).map(<[u8]>::to_vec).collect();
+                        if d.is_empty() {
+                            s.q.push_back(Vec::new());
+                        }
+                    }
+                }
+                let (d, left) = self.eps.get_mut(&key).map_or((Vec::new(), 0), |s| (s.q.pop_front().unwrap_or_default(), s.q.len()));
+                let pid = match left {
+                    0 => Pid::Data0,
+                    1 => Pid::Data1,
+                    _ => Pid::Data2,
+                };
+                self.reply(Packet::Data { pid, data: d })
             }
             _ => {
                 if self.halted(ep, true) {

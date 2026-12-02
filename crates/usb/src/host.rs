@@ -64,7 +64,7 @@ impl Default for HostCfg {
 }
 
 enum Resp {
-    Data { bit: bool, data: Vec<u8> },
+    Data { bit: bool, pid: Pid, data: Vec<u8> },
     Hs(Pid),
     None,
     Bad,
@@ -324,7 +324,7 @@ impl<B: Bus> Host<B> {
             return Resp::Bad;
         }
         match m.parsed {
-            Parsed::Ok(Packet::Data { pid, data }) => Resp::Data { bit: pid == Pid::Data1, data },
+            Parsed::Ok(Packet::Data { pid, data }) => Resp::Data { bit: pid == Pid::Data1, pid, data },
             Parsed::Ok(Packet::Handshake(h)) => Resp::Hs(h),
             _ => {
                 self.after_bad().await;
@@ -401,7 +401,7 @@ impl<B: Bus> Host<B> {
             Err(_) => PktEnd::Timeout,
         };
         let t = self.bus.now();
-        self.pkt_log.push(PktRec { ep, dir_in, len, end, naks, t });
+        self.pkt_log.push(PktRec { ep, dir_in, len, end, naks, t, pid: 0 });
     }
 
     /// One OUT transfer packet on a bulk / control / interrupt endpoint with toggle, retry, NAK and PING handling.
@@ -483,7 +483,7 @@ impl<B: Bus> Host<B> {
             let bit = *self.tog.get(&(ep, true)).unwrap_or(&false);
             self.token(Pid::In, ep, self.need_bits(max)).await;
             match self.get_resp().await {
-                Resp::Data { bit: b, data } => {
+                Resp::Data { bit: b, data, .. } => {
                     // ACK even a repeated packet (a lost ACK, 8.6.4); the data is only used when the toggle matched
                     let g = self.resp_gap();
                     self.send_pkt(&Packet::Handshake(Pid::Ack), g).await;
@@ -742,32 +742,81 @@ impl<B: Bus> Host<B> {
     }
 
     /// An isochronous OUT transaction: token and DATA0, no handshake, no retry (8.5.5).
+    /// The wMaxPacketSize of an isochronous endpoint split into the packet size and the transactions a microframe may carry (USB 2.0 9.6.6
+    /// Table 9-14: bits 12..11 are the additional transactions of a high-speed endpoint; at low and full speed there are none).
+    fn iso_geometry(&self, ep: u8, is_in: bool) -> (usize, usize) {
+        let raw = self.ep(ep, is_in).map_or(64, |e| e.max_packet);
+        let extra = if self.speed() == Speed::Hs { usize::from((raw >> 11) & 3) } else { 0 };
+        (usize::from(raw & 0x7FF), extra.min(2) + 1)
+    }
+
+    /// An isochronous OUT service interval. A high-speed endpoint with additional transactions gets as many transactions as the data
+    /// needs (not more than the descriptor allows, USB 2.0 5.9.2), each of at most wMaxPacketSize bytes, with the data PIDs of Figure 5-12:
+    /// DATA0 for one transaction, MDATA and DATA1 for two, MDATA, MDATA and DATA2 for three.
     pub async fn iso_out(&mut self, ep: u8, data: &[u8]) {
-        self.token(Pid::Out, ep, self.need_bits(data.len())).await;
-        let d = Packet::data(Pid::Data0, data);
-        self.send_pkt(&d, self.gap()).await;
-        self.stat_iso_out += 1;
-        if self.log_pkts {
-            let t = self.bus.now();
-            self.pkt_log.push(PktRec { ep, dir_in: false, len: data.len(), end: PktEnd::Iso, naks: 0, t });
+        let (size, max_tr) = self.iso_geometry(ep, false);
+        let n = if size == 0 { 1 } else { data.len().div_ceil(size).clamp(1, max_tr) };
+        let chunk = if n == 1 { data.len().max(1) } else { size };
+        let mut at = 0;
+        for k in 0..n {
+            let end = if k + 1 == n { data.len() } else { (at + chunk).min(data.len()) };
+            let part = data.get(at..end).unwrap_or(&[]);
+            let pid = if k + 1 < n {
+                Pid::MData
+            } else {
+                match n {
+                    1 => Pid::Data0,
+                    2 => Pid::Data1,
+                    _ => Pid::Data2,
+                }
+            };
+            self.token(Pid::Out, ep, self.need_bits(part.len())).await;
+            let d = Packet::data(pid, part);
+            self.send_pkt(&d, self.gap()).await;
+            self.stat_iso_out += 1;
+            if self.log_pkts {
+                let t = self.bus.now();
+                self.pkt_log.push(PktRec { ep, dir_in: false, len: part.len(), end: PktEnd::Iso, naks: 0, t, pid: pid as u8 });
+            }
+            at = end;
         }
     }
 
-    /// An isochronous IN transaction: the data (None if the endpoint did not answer or the packet was corrupted).
+    /// An isochronous IN service interval: the data (None if the endpoint did not answer or the packet was corrupted). On a high-speed
+    /// endpoint with additional transactions the first data PID tells how many transactions the endpoint needs: DATA2 three, DATA1 two,
+    /// DATA0 one; the host issues the following IN tokens until DATA0 (USB 2.0 5.9.2) and returns the concatenated data.
     pub async fn iso_in(&mut self, ep: u8) -> Option<Vec<u8>> {
-        let mps = self.ep(ep, true).map(|e| usize::from(e.max_packet)).unwrap_or(64);
-        self.token(Pid::In, ep, self.need_bits(mps)).await;
-        match self.get_resp().await {
-            Resp::Data { data, .. } => {
-                self.stat_iso_in += 1;
-                if self.log_pkts {
-                    let t = self.bus.now();
-                    self.pkt_log.push(PktRec { ep, dir_in: true, len: data.len(), end: PktEnd::Iso, naks: 0, t });
+        let (size, max_tr) = self.iso_geometry(ep, true);
+        let mut out: Vec<u8> = Vec::new();
+        for k in 0..max_tr {
+            self.token(Pid::In, ep, self.need_bits(size)).await;
+            match self.get_resp().await {
+                Resp::Data { data, pid, .. } => {
+                    self.stat_iso_in += 1;
+                    if self.log_pkts {
+                        let t = self.bus.now();
+                        self.pkt_log.push(PktRec { ep, dir_in: true, len: data.len(), end: PktEnd::Iso, naks: 0, t, pid: pid as u8 });
+                    }
+                    out.extend(data);
+                    // DATA2 announces two more transactions, DATA1 one, DATA0 none; a PID the sequence does not allow ends the microframe
+                    let left = match pid {
+                        Pid::Data2 => 2,
+                        Pid::Data1 => 1,
+                        _ => 0,
+                    };
+                    if left == 0 || k + 1 >= max_tr || left > max_tr - 1 - k {
+                        break;
+                    }
                 }
-                Some(data)
+                _ => {
+                    if k == 0 {
+                        return None;
+                    }
+                    break;
+                }
             }
-            _ => None,
         }
+        Some(out)
     }
 
     // ---------------------------------------------------------------------------------------------------------------

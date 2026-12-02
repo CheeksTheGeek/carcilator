@@ -868,6 +868,8 @@ impl Function for HidFn {
 
 #[derive(Clone, Debug, Default)]
 pub struct HidRun {
+    /// A device that is not the scripted model: [`hid_generic`].
+    pub generic: bool,
     pub seed: u64,
     /// Host defect: 1 SET_IDLE with wLength 1 (HID-7), 2 GET_REPORT with report type 4 (HID-7), 3 SET_PROTOCOL 2 (HID-7).
     pub hfault: u32,
@@ -877,9 +879,64 @@ async fn get_desc<P: Pipe>(p: &mut P, iface: u8, ty: u8, len: u16) -> R<Vec<u8>>
     p.control(Setup::new(0x81, 6, u16::from(ty) << 8, u16::from(iface), len), &[]).await
 }
 
+/// A session for a HID device that is not the scripted model: read the HID and report descriptors of every interface, SET_IDLE / GET_IDLE and
+/// the protocol requests on a boot interface (a device that answers them with a request error is judged by the checker, not by the
+/// session), and poll the interrupt endpoint for reports (the checker holds each one to the parsed report descriptor).
+pub async fn hid_generic<P: Pipe>(p: &mut P, o: &HidRun) -> Result<String, String> {
+    let cfg = Cfg::parse(&p.config());
+    let ifs: Vec<(u8, u8, u16, u8)> = hid_ifaces(&cfg)
+        .into_iter()
+        .filter(|f| f.alt == 0)
+        .map(|f| (f.num, f.eps.iter().find(|e| e.is_in() && e.ty() == 3).map_or(1, |e| e.number()), f.extra_of(T_HID).next().map_or(0, |d| B(d).u16(7)), f.sub))
+        .collect();
+    if ifs.is_empty() {
+        return Err("no HID interface".into());
+    }
+    let mut reports = 0u32;
+    let mut nonzero = 0u32;
+    for &(num, ep, rl, sub) in &ifs {
+        let ifc = u16::from(num);
+        let hd = get_desc(p, num, T_HID, 9).await.map_err(|e| format!("GET_DESCRIPTOR(HID): {e:?}"))?;
+        if hd.len() != 9 {
+            return Err(format!("HID descriptor of {} bytes", hd.len()));
+        }
+        let _rd = get_desc(p, num, T_HID_REPORT, rl).await.map_err(|e| format!("GET_DESCRIPTOR(Report): {e:?}"))?;
+        if sub == 1 {
+            let _ = p.control(class_if_out(hreq::SET_PROTOCOL, 0, ifc, 0), &[]).await;
+            let _ = p.control(class_if_in(hreq::GET_PROTOCOL, 0, ifc, 1), &[]).await;
+            let _ = p.control(class_if_out(hreq::SET_PROTOCOL, 1, ifc, 0), &[]).await;
+        }
+        let _ = p.control(class_if_out(hreq::SET_IDLE, 0, ifc, 0), &[]).await;
+        let _ = p.control(class_if_in(hreq::GET_IDLE, 0, ifc, 1), &[]).await;
+        let (mut got, mut polls) = (0u32, 0u32);
+        while got < 4 && polls < 400 {
+            match p.int_in(ep).await {
+                Ok(d) => {
+                    got += 1;
+                    nonzero += u32::from(d.iter().any(|b| *b != 0));
+                }
+                Err(XErr::Nak) => {
+                    polls += 1;
+                    p.wait(1_000_000_000).await;
+                }
+                Err(e) => return Err(format!("interrupt IN: {e:?}")),
+            }
+        }
+        if got == 0 {
+            return Err(format!("interface {num}: no report"));
+        }
+        reports += got;
+    }
+    let _ = o;
+    Ok(format!("hid generic interfaces={} reports={reports} nonzero={nonzero}", ifs.len()))
+}
+
 /// A HID session: read the HID and report descriptors, boot protocol on and off, idle rate, the reports of the keyboard against the
 /// model's script, Output / Feature reports through the control pipe, and the reports of the report-ID device.
 pub async fn hid_session<P: Pipe>(p: &mut P, o: &HidRun) -> Result<String, String> {
+    if o.generic {
+        return hid_generic(p, o).await;
+    }
     let cfg = Cfg::parse(&p.config());
     let mut rng = Prng::new(o.seed);
     let ifs: Vec<(u8, u8, u16, u8, bool)> = hid_ifaces(&cfg)

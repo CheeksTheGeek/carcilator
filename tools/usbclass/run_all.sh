@@ -26,6 +26,12 @@ CONFIGS=(
   "oss_cdc|"
   "oss_cdc_hs|-G HS=1"
   "oss_uvc|-G HS=1"
+  "oss_fs_serial|-G FUNC=1"
+  "oss_fs_serial2|-G FUNC=2"
+  "oss_fs_camera|-G FUNC=3"
+  "oss_fs_disk|-G FUNC=4"
+  "oss_fs_keyboard|-G FUNC=5"
+  "oss_fs_audio|-G FUNC=6"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -74,13 +80,17 @@ for f in msc hid ncm uac uvc uvcb; do
   for sp in fs hs; do
     # UVC payloads of the model are high-speed ones
     if [ "${f:0:3}" = uvc ] && [ "$sp" = fs ]; then continue; fi
-    hsarg=""; [ "$sp" = hs ] && hsarg=" -G HS=1"
-    name="ref_${f}_${sp}"
-    CONFIGS+=("$name|-G FUNC=${REF_FUNC[$f]}$hsarg")
-    RUNS+=("$name|PASS||${REF_NEED[$f]}")
-    SWEEP+=("$name||${REF_NEED[$f]}")
-    for fc in ${REF_FAULTS[$f]}; do
-      RUNS+=("$name|FAIL:${fc#*:}|+FAULT=${fc%%:*}|")
+    # w: "" the 8-bit UTMI interface (60 MHz), 16 the 16-bit option (30 MHz, usbclass_dev16.sv)
+    for w in "" 16; do
+      hsarg=""; [ "$sp" = hs ] && hsarg=" -G HS=1"
+      [ -n "$w" ] && hsarg="$hsarg -G WIDTH16=1"
+      name="ref_${f}_${sp}${w}"
+      CONFIGS+=("$name|-G FUNC=${REF_FUNC[$f]}$hsarg")
+      RUNS+=("$name|PASS||${REF_NEED[$f]}")
+      SWEEP+=("$name||${REF_NEED[$f]}")
+      for fc in ${REF_FAULTS[$f]}; do
+        RUNS+=("$name|FAIL:${fc#*:}|+FAULT=${fc%%:*}|")
+      done
     done
   done
 done

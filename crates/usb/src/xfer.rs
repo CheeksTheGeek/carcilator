@@ -50,6 +50,10 @@ pub struct PktRec {
     /// NAK handshakes the transaction collected before it ended.
     pub naks: u32,
     pub t: Ps,
+    /// The PID of the data packet (the 4-bit code of Table 8-1: DATA0 0011, DATA1 1011, DATA2 0111, MDATA 1111); 0 where the log does not
+    /// know it (control, bulk and interrupt transfers). The data PID sequence of a high-bandwidth isochronous endpoint (USB 2.0 5.9.2) is
+    /// judged from it.
+    pub pid: u8,
 }
 
 /// Rule USB-X12 over a transfer log: every transfer that is not delimited by its length is maximum-size packets followed by one

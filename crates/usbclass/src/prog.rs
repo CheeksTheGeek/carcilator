@@ -73,6 +73,10 @@ pub const F_NO_16: u32 = 4;
 pub const F_STREAMING: u32 = 8;
 /// Bridge: probe the device's request errors (a stimulus run, host rules are left out).
 pub const F_PROBE: u32 = 16;
+/// ACM: drive the second ACM function of a composite device.
+pub const F_SECOND: u32 = 32;
+/// HID: a device that is not the scripted model (no boot / report-ID pair, no scripted reports).
+pub const F_GENERIC: u32 = 64;
 
 pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, String> {
     match cls {
@@ -86,7 +90,7 @@ pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, St
         Cls::Sic => inst::sic_session(p).await,
         Cls::Mbim => inst::mbim_session(p, &inst::MbimRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Bridge => bridge::bridge_session(p, &bridge::BridgeRun { seed: o.seed, hfault: o.hfault, probe: o.flags & F_PROBE != 0 }).await,
-        Cls::Hid => hid::hid_session(p, &hid::HidRun { seed: o.seed, hfault: o.hfault }).await,
-        Cls::Acm => cdc::acm_session(p, &cdc::AcmRun { seed: o.seed, no_lc: o.flags & F_NO_LC != 0, rounds: 0, hfault: o.hfault }).await,
+        Cls::Hid => hid::hid_session(p, &hid::HidRun { seed: o.seed, hfault: o.hfault, generic: o.flags & F_GENERIC != 0 }).await,
+        Cls::Acm => cdc::acm_session(p, &cdc::AcmRun { seed: o.seed, no_lc: o.flags & F_NO_LC != 0, rounds: 0, hfault: o.hfault, nth: usize::from(o.flags & F_SECOND != 0) }).await,
     }
 }

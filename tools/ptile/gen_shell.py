@@ -7,7 +7,8 @@ the tie-offs listed in the header and the `ptile_carc::PtileCore` foreign instan
 Usage: gen_shell.py <config.json> <out.sv>
 Config (flat JSON): Component_Name, ptile_mode (x16 | x8), coreclkout_mhz, link_gen (1..4), PF0_VENDOR_ID, PF0_DEVICE_ID, PF0_SUBSYSTEM_*,
 PF0_CLASS_CODE, pf0_bar<i>_size (bytes) / pf0_bar<i>_flags, msi / msix / interrupt-pin fields as the samples show. `ptile_port_mode`: `endpoint` or `root_port` (the guide's Port Mode
-parameter, one role for every port of an IP; Configuration Mode 0 (x16) may be either, Mode 1 (2x8, x8) is Endpoint only and Mode 2 (4x4) Root Port only: Tbl 10); `hot_plug_enabled`
+parameter, one role for every port of an IP; Configuration Mode 0 (x16) may be either, Mode 1 (2x8, x8) is Endpoint only and Mode 2 (4x4) Root Port only: Tbl 10); `tl_bypass_upstream` /
+`tl_bypass_downstream` (TLP Bypass, guide 3.3, Tbl 41: x16 UP | DN, x8x8 UP/UP, UP/DN, DN/DN, x4x4x4x4 all UP or all DN; the roles are per port: `port<k>_ptile_port_mode`); `hot_plug_enabled`
 (Root Port: the `sys_*` interface, guide 4.8), `parity_enabled` (the byte parity ports, 4.4).
 """
 import json
@@ -68,28 +69,58 @@ HP_IN = ['p0_' + n for n in ('sys_atten_button_pressed_i', 'sys_pwr_fault_det_i'
                              'sys_pre_det_state_i', 'sys_mrl_sensor_state_i', 'sys_eml_interlock_engaged_i')]
 PAR_IN = ['p0_tx_st_data_par_i', 'p0_tx_st_hdr_par_i', 'p0_tx_st_tlp_prfx_par_i']
 PAR_OUT = ['p0_rx_st_data_par_o', 'p0_rx_st_hdr_par_o', 'p0_rx_st_tlp_prfx_par_o', 'p0_rx_par_err_o', 'p0_tx_par_err_o']
+# TLP Bypass (guide 3.3): no EP-only rows, no Root Port rows, no EP/RP rows (P.NOT_BP); the Hard IP reconfiguration interface is the Lite configuration space ("User Avalon-MM interface"),
+# `rx_st_tlp_abort_o` ("bypass mode only") is tied 0, `tl_cfg_*` ("not valid in that mode") too; Downstream has `app_init_rst_i`
+CORE_IN_BP = [n for n in CORE_IN if n not in P.EP_ONLY and n not in P.NOT_BP] + RP_HIP_IN
+CORE_OUT_BP = [n for n in CORE_OUT if n not in P.EP_ONLY and n not in P.NOT_BP] + RP_HIP_OUT
 TIED_RP = {n: v for n, v in TIED.items() if n not in RP_HIP_OUT}
+TIED_BP = dict(TIED_RP)
+TIED_BP['p0_rx_st_tlp_abort_o'] = 'no ECRC check in TLP Bypass (guide 3.3.4.5)'
+UNREAD_BP = {}
 UNREAD_RP = {n: v for n, v in UNREAD.items() if n not in RP_HIP_IN}
 UNREAD_RP['p0_apps_pm_xmt_turnoff_i'] = 'PME_Turn_Off is not modelled'
 UNREAD_RP['p0_app_init_rst_i'] = 'hot reset by the application is not modelled'
+UNREAD_BP.update({n: v for n, v in UNREAD_RP.items() if n not in ('p0_apps_pm_xmt_turnoff_i',)})
 SV_IN = {'pin_perst_n': 'PERST# (active low); with ninit_done low it releases the engines', 'ninit_done': 'active low "FPGA not configured"'}
 
 
-def is_rp(c, mode):
-    """The role of the IP: `ptile_port_mode` (one parameter for every port: a `port<k>_ptile_port_mode` that differs is refused, guide Tbl 10 / 5.1 Port Mode)."""
+PORT_MODES = {'endpoint': 'ep', 'root_port': 'rp', 'tl_bypass_upstream': 'up', 'tl_bypass_downstream': 'dn'}
+
+
+def roles_of(c, mode):
+    """The role of every port (`ep` `rp` `up` `dn`): `ptile_port_mode` and `port<k>_ptile_port_mode`. An Endpoint / Root Port IP has one role for every port (guide Tbl 10 / 5.1 Port
+    Mode: Configuration Mode 0 EP/RP/BP, Mode 1 EP/BP, Mode 2 RP/BP, Mode 3 EP); only TLP Bypass mixes ports (Tbl 41: x8x8 UP/UP, UP/DN, DN/DN)."""
     m = c.get('ptile_port_mode')
+    n = len(P.BIF[mode])
+    base = m if m is not None else ('root_port' if P.ROLES[mode][0] == 'rp' else 'endpoint')
+    out = []
+    for k in range(n):
+        v = c.get(f'port{k}_ptile_port_mode', base)
+        if v not in PORT_MODES:
+            raise SystemExit(f'gen_shell: ptile_port_mode {v}: want one of {" ".join(PORT_MODES)}')
+        out.append(PORT_MODES[v])
     for key in c:
-        if key.startswith('port') and key.endswith('_ptile_port_mode') and c[key] != m:
-            raise SystemExit(f'gen_shell: {key}: the Port Mode is one parameter of the IP, every port has the same role (guide 5.1 "Port Mode: Root Port / Native Endpoint", '
-                             'Tbl 10: Configuration Mode 0 EP/RP/BP, Mode 1 EP/BP, Mode 2 RP/BP, Mode 3 EP; only TLP Bypass, which is not modelled, mixes Upstream and Downstream ports, Tbl 85)')
-    roles = P.ROLES[mode]
-    if m is None:
-        return roles[0] == 'rp'
-    if m not in ('endpoint', 'root_port'):
-        raise SystemExit(f'gen_shell: ptile_port_mode {m}: want endpoint or root_port')
-    if ('rp' if m == 'root_port' else 'ep') not in roles:
-        raise SystemExit(f'gen_shell: ptile_port_mode {m} in mode {mode}: guide Tbl 10 has {"/".join(r.upper() for r in roles)} there (Configuration Mode 0 x16 EP/RP/BP, Mode 1 x8x8 EP/BP, Mode 2 x4 RP/BP, Mode 3 x8 EP)')
-    return m == 'root_port'
+        if key.startswith('port') and key.endswith('_ptile_port_mode') and int(key[4:-len('_ptile_port_mode')]) >= n:
+            raise SystemExit(f'gen_shell: {key}: mode {mode} has {n} port(s)')
+    bp = [r in P.BP_ROLES for r in out]
+    if any(bp):
+        if 'ep' in out and all(r in P.BP_ROLES + ('ep',) for r in out) and mode == '2x8':
+            raise SystemExit('gen_shell: TLP Bypass next to an Endpoint port (Tbl 41 EP*/UP, UP/EP*): "(*) TLP Bypass is not enabled in Endpoint mode" - the Endpoint port of a Bypass IP is not modelled')
+        if not all(bp):
+            raise SystemExit('gen_shell: TLP Bypass ports cannot be mixed with Endpoint / Root Port ports (guide 5.1; Tbl 41 mixes Upstream and Downstream ports only)')
+        if tuple(out) not in P.BP_TOPOLOGIES.get(mode, ()):
+            raise SystemExit(f'gen_shell: TLP Bypass {"/".join(r.upper() for r in out)} in mode {mode}: Tbl 41 has x16 UP | DN, x8x8 UP/UP, UP/DN, DN/DN and x4x4x4x4 UP/UP/UP/UP, DN/DN/DN/DN only')
+        return out
+    if len(set(out)) != 1:
+        raise SystemExit(f'gen_shell: the ports of an Endpoint / Root Port IP have the same role {out}: the Port Mode is one parameter of the IP (guide 5.1 "Port Mode: Root Port / Native Endpoint", '
+                         'Tbl 10: Configuration Mode 0 EP/RP/BP, Mode 1 EP/BP, Mode 2 RP/BP, Mode 3 EP; only TLP Bypass, Tbl 41, mixes Upstream and Downstream ports) (Port Mode is one parameter of the IP)')
+    if out[0] not in P.ROLES[mode]:
+        raise SystemExit(f'gen_shell: ptile_port_mode {m} in mode {mode}: guide Tbl 10 has {"/".join(r.upper() for r in P.ROLES[mode])} there (Configuration Mode 0 x16 EP/RP/BP, Mode 1 x8x8 EP/BP, Mode 2 x4 RP/BP, Mode 3 x8 EP)')
+    return out
+
+
+def is_rp(c, mode):
+    return roles_of(c, mode)[0] == 'rp'
 
 
 def truthy(v):
@@ -112,7 +143,8 @@ def params(c, port=0):
     if port >= len(P.BIF[mode]):
         raise SystemExit(f'gen_shell: mode {mode} has {len(P.BIF[mode])} port(s), not port {port}')
     cls = P.BIF[mode][port]
-    rp_role = is_rp(c, mode)
+    role = roles_of(c, mode)[port]
+    rp_role = role == 'rp'
     c = dict(c)
     for key in [k for k in c if k.startswith(f'port{port}_')]:
         c[key[len(f'port{port}_'):]] = c[key]
@@ -174,6 +206,10 @@ def params(c, port=0):
         if not rp_role:
             raise SystemExit('gen_shell: hot_plug_enabled: the hot plug interface is Root Port only (guide 4.8)')
         p['HOT_PLUG'] = 1
+    if role in P.BP_ROLES:
+        p['BP'] = 1 if role == 'up' else 2
+        if p.get('FUNCS', 1) > 1 or sum(p.get(f'VF_COUNT_{k}', 0) for k in range(8)) or p.get('CII', 0):
+            raise SystemExit('gen_shell: TLP Bypass: no SR-IOV and no CII (the application implements the configuration space; those are Endpoint interfaces)')
     if 'rtile_mode' not in c and truthy(c.get('parity_enabled', 'false')):
         p['PARITY'] = 1
     return c.get('Component_Name', 'ptile_pcie_0'), mode, int(round(half)), mhz, p
@@ -205,29 +241,43 @@ def generate(cfg_path, out_path):
         raise SystemExit(f'gen_shell: Component_Name {name!r} is not a module name')
     sriov = any(is_sriov(p) for p in plist)
     cii = any(is_cii(p) for p in plist)
-    rp = is_rp(c, mode)
+    roles = roles_of(c, mode)
+    rp = roles[0] == 'rp'
+    bpm = roles[0] in P.BP_ROLES
     if rp and (sriov or cii or any(p.get('FUNCS', 1) > 1 for p in plist)):
         raise SystemExit(f'gen_shell: a Root Port has one PF, no SR-IOV and no CII (guide 3.2.1)')
     hp = rp and plist[0].get('HOT_PLUG', 0) != 0
     par = plist[0].get('PARITY', 0) != 0
-    if rp:
-        for p in plist:
+    for k, p in enumerate(plist):
+        if roles[k] == 'rp':
             p['RP'] = 1
-    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par)]
-    tied, unread = (dict(TIED_RP), dict(UNREAD_RP)) if rp else (dict(TIED), dict(UNREAD))
-    for r in P.R:
-        if r['flag'] == 'sr' and sriov:
-            (tied if r['dir'] == 'output' else unread)[r['name']] = 'VF error flag interface: not modelled'
-    # the per-port lists of a bifurcated IP: the same ports under the prefix of each port
-    core_out_k = [[pk(n, k) for n in (CORE_OUT_RP if rp else CORE_OUT) + (CII_OUT if cii else []) + (PAR_OUT if par else [])] for k in range(nports)]
-    # the foreign modules of all ports have one signature (the simulator links them to one Rust entry point): Ports 1.. drive the 10-bit tag port
-    # Port 0 alone has in the guide into a wire of their own
-    hidden = [] if rp else [pk('p0_10bits_tag_req_en_o', k) for k in range(1, nports)]
-    core_in_k = [[pk(n, k) for n in (CORE_IN_RP if rp else CORE_IN) + (CII_IN if cii else []) + (HP_IN if hp else []) + (PAR_IN if par else [])] for k in range(nports)]
-    core_out = [n for lst in core_out_k for n in lst if n not in hidden]
-    core_in = [n for lst in core_in_k for n in lst]
+    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par, roles)]
+    role_tied = lambda role: dict(TIED_BP) if role in P.BP_ROLES else dict(TIED_RP) if role == 'rp' else dict(TIED)
+    role_unread = lambda role: {n: v for n, v in UNREAD_BP.items() if n != 'p0_app_init_rst_i'} if role in P.BP_ROLES else dict(UNREAD_RP) if role == 'rp' else dict(UNREAD)
+    # the per-port lists of a bifurcated IP: the same ports under the prefix of each port; in an IP whose ports have different roles every port's foreign module has the union
+    # (the foreign modules of all ports have one signature: the simulator links them to one Rust entry point); a port the port's role does not have is a wire of the shell's own
+    base_in = [(CORE_IN_BP + (['p0_app_init_rst_i'] if r == 'dn' else []) if r in P.BP_ROLES else CORE_IN_RP if r == 'rp' else CORE_IN) + (CII_IN if cii else []) + (HP_IN if hp else []) + (PAR_IN if par else []) for r in roles]
+    base_out = [(CORE_OUT_BP if r in P.BP_ROLES else CORE_OUT_RP if r == 'rp' else CORE_OUT) + (CII_OUT if cii else []) + (PAR_OUT if par else []) for r in roles]
+    if len(set(roles)) > 1:
+        uin = list(dict.fromkeys(n for b in base_in for n in b))
+        uout = list(dict.fromkeys(n for b in base_out for n in b))
+        base_in, base_out = [uin] * nports, [uout] * nports
+    core_in_k = [[pk(n, k) for n in base_in[k]] for k in range(nports)]
+    core_out_k = [[pk(n, k) for n in base_out[k]] for k in range(nports)]
+    dirs = {n: d for n, d, _ in rows}
+    allw = {n: w for n, _, w, _ in P.ports(mode, True, True, True, False, True, True, ['ep'] * nports)}
+    # (Ports 1.. have no 10-bit tag port: a wire of its own, the foreign module has one signature for every port)
+    hidden = [n for lst in core_out_k for n in lst if n not in dirs]
+    extra_in = [n for lst in core_in_k for n in lst if n not in dirs]
+    core_out = [n for lst in core_out_k for n in lst if n in dirs]
+    core_in = [n for lst in core_in_k for n in lst if n in dirs]
     t_all, u_all = {}, {}
     for k in range(nports):
+        tied, unread = role_tied(roles[k]), role_unread(roles[k])
+        if sriov:
+            for r in P.R:
+                if r['flag'] == 'sr':
+                    (tied if r['dir'] == 'output' else unread)[r['name']] = 'VF error flag interface: not modelled'
         for n, v in tied.items():
             t_all[pk(n, k) if (k == 0 or n.startswith('p0_')) else n] = v
         for n, v in unread.items():
@@ -236,7 +286,6 @@ def generate(cfg_path, out_path):
     for k in range(nports):
         sv_out[f'p{k}_pin_perst_n'] = 'the pin_perst_n input, passed through'
     width = {n: w for n, _, w in rows}
-    dirs = {n: d for n, d, _ in rows}
     t_all = {n: v for n, v in t_all.items() if n in dirs}
     u_all = {n: v for n, v in u_all.items() if n in dirs}
     for n, d, _ in rows:
@@ -255,7 +304,7 @@ def generate(cfg_path, out_path):
          ('// a root-complex engine that tunnels the root port application\'s TLPs to the device (a Root Port: the user logic is the root port, the model is the device behind it);'
           if rp else '// a root-complex engine running the host program chosen with +PCIE4_HOST=<name> (a port of a bifurcated IP: +PORT<n>_PCIE4_HOST=<name>);'),
          '// +PTILE_CHECK runs the Avalon-ST protocol checker.',
-         '//', '// Outputs tied to 0:']
+         '//', '// Port roles: ' + ' '.join(roles) + ('  (ep Endpoint, rp Root Port, up / dn TLP Bypass Upstream / Downstream: the user logic is the Transaction Layer)' if bpm else ''), '//', '// Outputs tied to 0:']
     for n in [r[0] for r in rows if r[0] in t_all]:
         L.append(f'//   {n:<40} {t_all[n]}')
     L.append('// Inputs not read:')
@@ -267,8 +316,8 @@ def generate(cfg_path, out_path):
         if nports > 1:
             p['PORT'] = k
             p['NPORTS'] = nports
-        core_ports = ([('input', 'coreclkout_hip', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width[n]) for n in core_in_k[k]]
-                      + [('output', n, width.get(n, 8)) for n in core_out_k[k]])
+        core_ports = ([('input', 'coreclkout_hip', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width.get(n) or allw.get(n) or 8) for n in core_in_k[k]]
+                      + [('output', n, width.get(n) or allw.get(n) or 8) for n in core_out_k[k]])
         cname = f'{name}_core' if nports == 1 else f'{name}_core_p{k}'
         L.append('(* carc_foreign = "ptile_carc::PtileCore", carc_clock = "coreclkout_hip" *)')
         L.append(f'module {cname}')
@@ -290,13 +339,15 @@ def generate(cfg_path, out_path):
     for k in range(nports):
         L.append(f'  assign p{k}_pin_perst_n = pin_perst_n;')
     for n in hidden:
-        L.append(f'  wire [7:0] {n};   // no such port on the x8 / x4 controllers: the foreign module has one signature for every port')
+        L.append(f'  wire [{(allw.get(n) or 8) - 1}:0] {n};   // a port of the foreign module this port\'s role / controller does not have (10-bit tags on the x8 / x4 controllers, ...): one signature for every port')
+    for n in extra_in:
+        L.append(f"  wire{' [' + str((allw.get(n) or 8) - 1) + ':0]' if (allw.get(n) or 8) > 1 else ''} {n} = {allw.get(n) or 8}'d0;   // an input of the foreign module this port\'s role does not have: tied 0")
     L += ['  // the engines run once PERST# is released and the device is configured', '  wire sys_reset_n = (pin_perst_n === 1\'b1) && (ninit_done === 1\'b0);', '']
     for k in range(nports):
         p = plist[k]
         cname = f'{name}_core' if nports == 1 else f'{name}_core_p{k}'
-        core_ports = ([('input', 'coreclkout_hip', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width[n]) for n in core_in_k[k]]
-                      + [('output', n, width.get(n, 8)) for n in core_out_k[k]])
+        core_ports = ([('input', 'coreclkout_hip', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width.get(n) or allw.get(n) or 8) for n in core_in_k[k]]
+                      + [('output', n, width.get(n) or allw.get(n) or 8) for n in core_out_k[k]])
         L.append(f'  {cname} #(')
         pl = list(p.items())
         for i, (pn, pv) in enumerate(pl):

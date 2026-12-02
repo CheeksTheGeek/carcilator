@@ -54,6 +54,7 @@ def check(path, mode):
         if g != t:
             errs.append(f'port {k}: shell {g}, table {t}')
     table = {n: (d, w) for n, d, w in want}
+    own_wires = set(re.findall(r'^  wire(?: \[\d+:0\])? (\w+)(?: = \d+\'d0)?;', text, re.M))
     cores = re.findall(r'^module\s+\w+_core(?:_p\d)?\s*#\(.*?\)\s*\((.*?)\);', text, re.S | re.M)
     if not cores:
         return errs + ['no foreign core module']
@@ -69,8 +70,8 @@ def check(path, mode):
     for n, (d, w) in cports.items():
         if n in ('coreclkout_hip', 'slow_clk', 'sys_reset_n'):
             continue
-        if n not in table and re.fullmatch(r'p[2-3]_msi_pnd_ready_o', n) and (roles is None or roles[int(n[1])] == 'ep'):
-            continue  # a wire of its own in the shell (MSI is Ports 0 and 1 only): see gen_shell.py
+        if n not in table and n in own_wires:
+            continue  # a wire of its own in the shell (a port of the foreign module this port's role does not have): see gen_shell.py
         if n not in table:
             errs.append(f'core port {n} is not a port of the table')
         elif table[n] != (d, w):

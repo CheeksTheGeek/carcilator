@@ -125,6 +125,25 @@ x4 controllers have no 10-bit tag requester), the VF error flag sets only on Por
 | `2x8` | 2 | x8, x8 | 16 | 161 |
 | `4x4` | 4 | x4, x4, x4, x4 | 16 | 276 |
 
+## TLP Bypass (`"ptile_port_mode": "tl_bypass_upstream"` / `"tl_bypass_downstream"`; guide 3.3, Tbl 41, Appendix D)
+
+The IP does not process the TLPs it receives (Configuration TLPs included): they go to the application, which is the Transaction Layer ("In TLP Bypass mode, the Hard IP forwards the received
+Type0/1 Configuration TLPs ...", 4.4); what the application sends is not tracked. Topologies (Tbl 41): x16: UP or DN; x8x8 (`2x8`): UP/UP, UP/DN, DN/DN (the guide also lists EP*/UP and UP/EP*:
+"(*) TLP Bypass is not enabled in Endpoint mode", the Endpoint port next to a Bypass port is **not modelled**); x4x4x4x4 (`4x4`): UP/UP/UP/UP or DN/DN/DN/DN. The Port Mode is per port in a TLP Bypass IP
+(`port<k>_ptile_port_mode`), one role for every port in every other IP. Absent in both roles: the EP-only rows (`app_int_i`, `msi_pnd_*`, `flr_*`, 10-bit tag enables, CII, VF error flags), the Root Port rows
+(`int_status_o`, `apps_pm_xmt_turnoff_i`, hot plug), the EP/RP error and completion timeout interfaces ("EP/RP", Tbl 67 / 68); Downstream has `app_init_rst_i` ("RP/BP"); `rx_st_tlp_abort_o` ("bypass
+mode only") is present and tied 0 (no ECRC check in TLP Bypass); the Hard IP reconfiguration interface is the "User Avalon-MM interface" of 3.3.3 (the Lite PCIe configuration space, TLPBYPASS_ERR_EN / _STATUS
+at 0x104194 / 0x104190, Tbl 42 / 43). The Configuration output `tl_cfg_*` is "not valid in that mode" (4.10) and tied 0 by the shell.
+
+| mode | Upstream port | Downstream port |
+|---|---|---|
+| `x16` | 60 ports | 61 ports |
+| `2x8` | 112 ports | 114 ports |
+| `4x4` | 216 ports | 220 ports |
+
+x8x8 mixed (`2x8`): UP/DN 113 ports.
+
+
 ## Root Port mode (`4x4`)
 
 In Configuration Mode 2 every port is a Root Port (guide Tbl 10 "RP/BP", 3.1 Tbl 12): the user's logic is the root port, the model is the device behind it. The port list of a

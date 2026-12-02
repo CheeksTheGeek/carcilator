@@ -186,6 +186,14 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             s[150].tx.0[1] = tlp_slots(&mwr(0x4000, 1)).remove(0);
         }),
         ("RT-PA-01", |s, _| s[150].tx_par_bad = true),
+        ("RT-BP-01", |s, c| {
+            c.bp = true;
+            c.rp = true;
+            c.cfg_limit = 50;
+            // a Type 0 configuration read forwarded to the application (requester ID 0, tag 7) that nobody completes
+            let t = Tlp { hdr: vec![0x0400_0001, 0x0000_070f, 0x0100_0000], ..Default::default() };
+            place_rx(s, 100, &[t]);
+        }),
         ("RT-PA-02", |s, _| s[150].par_st = 0x04),
         ("RT-PA-03", |s, _| s[150].par_st = 0x40),
         ("RT-PT-01", |s, _| {

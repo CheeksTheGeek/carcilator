@@ -32,6 +32,15 @@ X4_W = {'p0_rx_st_data_o': 128, 'p0_tx_st_data_i': 128, 'p0_rx_st_empty_o': 2, '
 # Port Mode (guide 5.1 "Port Mode: Root Port / Native Endpoint", Tbl 10): the roles a mode may have. x16 (Configuration Mode 0) is EP/RP/BP, 2x8 (Mode 1) EP/BP, 4x4 (Mode 2) RP/BP,
 # 1x8 (Mode 3) EP; the Port Mode is one parameter of the IP (every port of the IP has it) except in TLP Bypass, which is not modelled
 ROLES = {'x16': ('ep', 'rp'), 'x8': ('ep',), '2x8': ('ep',), '4x4': ('rp',)}
+# TLP Bypass (guide 3.3, Tbl 41; "UP = upstream port; DN = downstream port"): X16: UP | DN; X8 (the x8x8 IP): UP/UP, UP/DN, EP*/UP, UP/EP*, DN/DN; X4: UP/UP/UP/UP, DN/DN/DN/DN.
+# "(*) TLP Bypass is not enabled in Endpoint mode": the Endpoint port of EP/UP and UP/EP is not modelled (gen_shell.py refuses it, see ptile-shell.md PS13).
+BP_ROLES = ('up', 'dn')
+BP_TOPOLOGIES = {'x16': (('up',), ('dn',)), '2x8': (('up', 'up'), ('up', 'dn'), ('dn', 'dn')), '4x4': (('up',) * 4, ('dn',) * 4)}
+# rows a TLP Bypass port does not have: "EP", "RP" and "EP/RP" rows of the tables (the error interface's app_err_*, the completion timeout interface: "EP/RP"; the EP-only rows are EP_ONLY,
+# the Root Port rows RP_ONLY); `app_init_rst_i` is "RP/BP" (Downstream), `rx_st_tlp_abort_o` "bypass mode only" (both)
+NOT_BP = {'p0_app_err_valid_i', 'p0_app_err_hdr_i', 'p0_app_err_info_i', 'p0_app_err_func_num_i', 'p0_cpl_timeout_o', 'p0_cpl_timeout_avmm_clk_i', 'p0_cpl_timeout_avmm_read_i',
+          'p0_cpl_timeout_avmm_readdata_o', 'p0_cpl_timeout_avmm_readdata_valid_o', 'p0_cpl_timeout_avmm_write_i', 'p0_cpl_timeout_avmm_writedata_i', 'p0_cpl_timeout_avmm_addr_i',
+          'p0_cpl_timeout_avmm_waitrequest_o'}
 
 # (name, dir, (w_x16, w_x8), group, source, flag, note)   flag: '' = as the guide; 'I' = the guide leaves a detail open;
 # 'opt' = optional interface not in the shell's default port set (documented, not generated)
@@ -211,15 +220,30 @@ def _width(r, cls, mode):
     return r['w'][0 if cls == 'x16' else 1]
 
 
-def ports(mode, sriov=False, include_opt=False, cii=False, rp=None, hp=False, par=False):
+def ports(mode, sriov=False, include_opt=False, cii=False, rp=None, hp=False, par=False, roles=None):
     """[(name, dir, width, row)] for `mode`: the shared ports (clock, reference clocks, PERST, serial lanes) then every port's own group `p<k>_...`. The VF error
-    flag interface (flag `sr`) only with `sriov` and on Port 0; the CII (flag `cii`) with `cii`; optional-interface rows only with include_opt."""
+    flag interface (flag `sr`) only with `sriov` and on Port 0; the CII (flag `cii`) with `cii`; optional-interface rows only with include_opt. `roles`: the role of each
+    port (`ep` `rp` `up` `dn`, TLP Bypass Upstream / Downstream): a TLP Bypass port has neither the EP-only, the Root Port-only nor the EP/RP rows (`app_init_rst_i` only Downstream)."""
     classes = BIF[mode]
     if rp is None:
         rp = ROLE[mode] == 'rp'
+    if roles is None:
+        roles = ['rp' if rp else 'ep'] * len(classes)
 
     def keep(r, k):
         f = r['flag']
+        role = roles[k]
+        if role in BP_ROLES:
+            if r['name'] in EP_ONLY or r['name'] in NOT_BP or f in ('sr', 'cii', 'hp'):
+                return include_opt
+            if f == 'rp':
+                return include_opt or (role == 'dn' and r['name'] == 'p0_app_init_rst_i')
+            if f == 'par':
+                return par or include_opt
+            if f == 'opt':
+                return include_opt or r['name'] == 'p0_rx_st_tlp_abort_o'
+            return True
+        rp = role == 'rp'
         if rp and r['name'] in EP_ONLY:
             return include_opt
         if f == 'rp':
@@ -287,6 +311,18 @@ def gen_ports_md():
           '| mode | ports | width classes | serial lanes | ports in the generated shell |', '|---|---|---|---|---|']
     for m in MODES:
         L.append(f"| `{m}` | {len(BIF[m])} | {', '.join(BIF[m])} | {LANES[m]} | {len(ports(m))} |")
+    L += ['', '## TLP Bypass (`"ptile_port_mode": "tl_bypass_upstream"` / `"tl_bypass_downstream"`; guide 3.3, Tbl 41, Appendix D)', '',
+          'The IP does not process the TLPs it receives (Configuration TLPs included): they go to the application, which is the Transaction Layer ("In TLP Bypass mode, the Hard IP forwards the received',
+          'Type0/1 Configuration TLPs ...", 4.4); what the application sends is not tracked. Topologies (Tbl 41): x16: UP or DN; x8x8 (`2x8`): UP/UP, UP/DN, DN/DN (the guide also lists EP*/UP and UP/EP*:',
+          '"(*) TLP Bypass is not enabled in Endpoint mode", the Endpoint port next to a Bypass port is **not modelled**); x4x4x4x4 (`4x4`): UP/UP/UP/UP or DN/DN/DN/DN. The Port Mode is per port in a TLP Bypass IP',
+          '(`port<k>_ptile_port_mode`), one role for every port in every other IP. Absent in both roles: the EP-only rows (`app_int_i`, `msi_pnd_*`, `flr_*`, 10-bit tag enables, CII, VF error flags), the Root Port rows',
+          '(`int_status_o`, `apps_pm_xmt_turnoff_i`, hot plug), the EP/RP error and completion timeout interfaces ("EP/RP", Tbl 67 / 68); Downstream has `app_init_rst_i` ("RP/BP"); `rx_st_tlp_abort_o` ("bypass',
+          'mode only") is present and tied 0 (no ECRC check in TLP Bypass); the Hard IP reconfiguration interface is the "User Avalon-MM interface" of 3.3.3 (the Lite PCIe configuration space, TLPBYPASS_ERR_EN / _STATUS',
+          'at 0x104194 / 0x104190, Tbl 42 / 43). The Configuration output `tl_cfg_*` is "not valid in that mode" (4.10) and tied 0 by the shell.', '',
+          '| mode | Upstream port | Downstream port |', '|---|---|---|']
+    for m in BP_TOPOLOGIES:
+        L.append(f"| `{m}` | {len(ports(m, roles=['up'] * len(BIF[m])))} ports | {len(ports(m, roles=['dn'] * len(BIF[m])))} ports |")
+    L += ['', f"x8x8 mixed (`2x8`): UP/DN {len(ports('2x8', roles=['up', 'dn']))} ports.", '']
     L += ['', '## Root Port mode (`4x4`)', '',
           'In Configuration Mode 2 every port is a Root Port (guide Tbl 10 "RP/BP", 3.1 Tbl 12): the user\'s logic is the root port, the model is the device behind it. The port list of a',
           'Root Port differs from the endpoint\'s (the "EP" / "RP" column of each table of chapter 4): **absent** (EP only): `app_int_i`, `10bits_tag_req_en_o`, `msi_pnd_*`, all `flr_*`',

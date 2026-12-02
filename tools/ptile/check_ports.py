@@ -37,7 +37,12 @@ def check(path, mode):
     rp = 'p0_int_status_o' in text
     hp = 'p0_sys_atten_button_pressed_i' in text
     par = 'p0_rx_st_data_par_o' in text
-    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par)]
+    roles = None
+    m_roles = re.search(r'^// Port roles: ((?:ep|rp|up|dn)(?: (?:ep|rp|up|dn))*)', text, re.M)
+    if m_roles:
+        roles = m_roles.group(1).split()
+        rp = roles[0] == 'rp'
+    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par, roles)]
     mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])]
     if len(mods) != 1:
         return [f'expected one shell module, found {[m[0] for m in mods]}']
@@ -48,6 +53,7 @@ def check(path, mode):
         if g != t:
             errs.append(f'port {k}: shell {g}, table {t}')
     table = {n: (d, w) for n, d, w in want}
+    own_wires = set(re.findall(r'^  wire(?: \[\d+:0\])? (\w+)(?: = \d+\'d0)?;', text, re.M))
     cores = re.findall(r'^module\s+\w+_core(?:_p\d)?\s*#\(.*?\)\s*\((.*?)\);', text, re.S | re.M)
     if not cores:
         return errs + ['no foreign core module']
@@ -63,8 +69,8 @@ def check(path, mode):
     for n, (d, w) in cports.items():
         if n in ('coreclkout_hip', 'sys_reset_n'):
             continue
-        if n not in table and re.fullmatch(r'p[1-3]_10bits_tag_req_en_o', n):
-            continue  # a wire of its own in the shell: see gen_shell.py
+        if n not in table and n in own_wires:
+            continue  # a wire of its own in the shell (a port of the foreign module this port's role / controller does not have): see gen_shell.py
         if n not in table:
             errs.append(f'core port {n} is not a port of the table')
         elif table[n] != (d, w):

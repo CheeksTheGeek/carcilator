@@ -197,19 +197,26 @@ def generate(cfg_path, out_path):
     for r in P.R:
         if r['flag'] == 'sr' and sriov:
             pass
-    core_in_k, core_out_k = [], []
+    base_in, base_out = [], []
     for k, cls in enumerate(P.BIF[mode]):
         role = roles[k]
         cin = CORE_IN_RP if role == 'rp' else CORE_IN_BP + (['p0_app_init_rst_i'] if role == 'dn' else []) if role in P.BP_ROLES else CORE_IN_T
         cout = CORE_OUT_RP if role == 'rp' else CORE_OUT_BP + (['p0_msi_pnd_ready_o'] if role == 'up' and k < P.MSI_PORTS else []) if role in P.BP_ROLES else CORE_OUT_T
-        ins = [pk(n, k) for t in cin + (CII_IN if cii else []) + (HP_IN if hp else []) + (PAR_IN if par else []) + (PTM_IN if ptm else []) for n in P.seg_names(t, cls)]
-        outs = [pk(n, k) for t in cout + (CII_OUT if cii else []) + (PAR_OUT if par else []) + (PTM_OUT if ptm else []) for n in P.seg_names(t, cls)]
-        core_in_k.append(ins)
-        core_out_k.append(outs)
-    # the foreign modules of all ports share one signature: Ports 2 and 3 drive the MSI pending ready output the guide has on Ports 0 and 1 only into a wire of their own
-    hidden = [] if roles[0] != 'ep' else [pk('p0_msi_pnd_ready_o', k) for k in range(P.MSI_PORTS, nports)]
-    core_in = [n for lst in core_in_k for n in lst]
-    core_out = [n for lst in core_out_k for n in lst if n not in hidden]
+        base_in.append(cin + (CII_IN if cii else []) + (HP_IN if hp else []) + (PAR_IN if par else []) + (PTM_IN if ptm else []))
+        base_out.append(cout + (CII_OUT if cii else []) + (PAR_OUT if par else []) + (PTM_OUT if ptm else []))
+    # the foreign modules of all ports share one signature (one Rust type): in an IP whose ports have different roles every port's module has the union of the ports of the roles,
+    # the ones the port does not have (Ports 2 and 3 have no MSI pending ready output, a TL Bypass Upstream port no `app_init_rst_i`, ...) are wires of the shell's own (inputs tied 0)
+    if len(set(roles)) > 1:
+        uin = list(dict.fromkeys(n for b in base_in for n in b))
+        uout = list(dict.fromkeys(n for b in base_out for n in b))
+        base_in, base_out = [uin] * nports, [uout] * nports
+    core_in_k = [[pk(n, k) for t in base_in[k] for n in P.seg_names(t, cls)] for k, cls in enumerate(P.BIF[mode])]
+    core_out_k = [[pk(n, k) for t in base_out[k] for n in P.seg_names(t, cls)] for k, cls in enumerate(P.BIF[mode])]
+    allw = {n: w for n, _, w, _ in P.ports(mode, True, True, True, False, True, True, True, ['ep'] * nports)}
+    hidden = [n for lst in core_out_k for n in lst if n not in dirs]
+    extra_in = [n for lst in core_in_k for n in lst if n not in dirs]
+    core_in = [n for lst in core_in_k for n in lst if n in dirs]
+    core_out = [n for lst in core_out_k for n in lst if n in dirs]
     t_all, u_all = {}, {}
     for k, cls in enumerate(P.BIF[mode]):
         tied, unread = role_tied(roles[k]), role_unread(roles[k])
@@ -250,8 +257,8 @@ def generate(cfg_path, out_path):
     L += ['', '`timescale 1ps/1ps', '']
 
     def core_ports(k):
-        return ([('input', 'coreclkout_hip', 1), ('input', 'slow_clk', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width.get(n, 1)) for n in core_in_k[k]]
-                + [('output', n, width.get(n, 1)) for n in core_out_k[k]])
+        return ([('input', 'coreclkout_hip', 1), ('input', 'slow_clk', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width.get(n) or allw[n]) for n in core_in_k[k]]
+                + [('output', n, width.get(n) or allw[n]) for n in core_out_k[k]])
 
     cnames = [f'{name}_core' if nports == 1 else f'{name}_core_p{k}' for k in range(nports)]
     for k in range(nports):
@@ -280,7 +287,9 @@ def generate(cfg_path, out_path):
           '  assign pin_perst_n_o = pin_perst_n;',
           '  // the engines run once PERST# is released and the device is configured (one PERST# resets every port)', "  wire sys_reset_n = (pin_perst_n === 1'b1) && (ninit_done === 1'b0);", '']
     for n in hidden:
-        L.append(f'  wire {n};   // no such port on Ports 2 and 3 (MSI is Ports 0 and 1 only): the foreign module has one signature for every port')
+        L.append(f'  wire{" [" + str(allw[n] - 1) + ":0]" if allw[n] > 1 else ""} {n};   // a port of the foreign module this port\'s role does not have (MSI pending ready on Ports 2 / 3, ...): one signature for every port')
+    for n in extra_in:
+        L.append(f"  wire{' [' + str(allw[n] - 1) + ':0]' if allw[n] > 1 else ''} {n} = {allw[n]}'d0;   // an input of the foreign module this port\'s role does not have: tied 0")
     L.append('')
     for k in range(nports):
         p = plist[k]

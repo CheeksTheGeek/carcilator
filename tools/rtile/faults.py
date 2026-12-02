@@ -95,6 +95,13 @@ FAULTS = {
     'rp-rx-init-drops-early': (27, 'RT-CR-03', '', 'rp', 'rp16w', 0, 'RTILE_FAULT'),
 }
 
+# TL Bypass (guide 3.3; samples/rtile_x16_bp_up.json = bpup16, rtile_2x8_bp_ud.json = bp2x8ud (port 0 Upstream, port 1 Downstream), rtile_4x4_bp_up.json = bp4x4up): the
+# Upstream application never completes its first Configuration write (RT-BP-01, FAULT 60 of rtl/ptile_up_ref); a Downstream application of a mixed-role IP sends without credits
+FAULTS['bp-up-cfg-write-not-completed'] = (60, 'RT-BP-01', '', 'up', 'bpup16', 0, 'RTILE_FAULT')
+FAULTS['bp-mixed-port0-up-cfg-write-not-completed'] = (60, 'RT-BP-01', '+RTILE_FAULT_PORT=0', 'up', 'bp2x8ud', 0, 'RTILE_FAULT')
+FAULTS['bp-4x4-port3-up-cfg-write-not-completed'] = (60, 'RT-BP-01', '+RTILE_FAULT_PORT=3', 'up', 'bp4x4up', 3, 'RTILE_FAULT')
+FAULTS['bp-mixed-port1-dn-tx-without-credits'] = (28, 'RT-CR-10', '+RTILE_FAULT_PORT=1 +RTILE_PARTNER_CREDITS=small', 'rp', 'bp2x8ud', 1, 'RTILE_FAULT')
+
 # the four Root Ports of samples/rtile_4x4_rp_hp.json (hot plug interface + parity ports on every port): every hot plug / AER fault in every port; the run ends in the checker of THAT port
 for _k in range(4):
     FAULTS[f'rp4-port{_k}-hotplug-not-serviced'] = (45, 'RT-HP-01', f'+PTILE_FAULT_PORT={_k}', 'rp', 'mprphp4x4', _k, 'PTILE_FAULT')

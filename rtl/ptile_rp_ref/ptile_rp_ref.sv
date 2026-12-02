@@ -34,6 +34,8 @@ module ptile_rp_ref #(
   parameter integer SLOT = 0,                // 1 (with HP): Slot Control indicator / power controller commands and their completion (R-tile Root Port)
   parameter integer UEC = 0,                 // 1: the Root Port's own uncorrectable / correctable errors (poisoned TLP, unexpected completion, advisory non-fatal)
   parameter integer PM = 0,                  // 1: PME_Turn_Off and a hot reset (apps_pm_xmt_turnoff_i, app_init_rst_i)               // 1: the P-tile's hot plug inputs have the *_chged_i events (Tbl 70): the application pulses them with the state changes
+  parameter integer BP = 0,                  // 1: TL Bypass Downstream (R-tile guide 3.3): the application is the Transaction Layer of a downstream port, its requester ID is its own (not 0: the IP
+                                             // translates nothing), its own configuration registers are not programmed through hip_reconfig (they are the application's); the Lite space is checked
   parameter integer RID = -1                 // >= 0: the requester ID every completion the root port receives must carry (the R-tile IP's 00:0<port>.0 translation, 8 * port)
 ) (
   input  wire clk,
@@ -77,6 +79,7 @@ module ptile_rp_ref #(
 );
   localparam integer SW = SDW * 32;
   localparam [63:0] BAR = 64'h8000_0000 + (PORTID << 20);
+  localparam [15:0] RQID = (BP != 0) ? (16'h0100 + PORTID * 8) : 16'h0;   // the requester ID the application puts in every request header
   localparam [63:0] SYS = 64'h1000_1000;      // the device's DMA source in "system memory"
   localparam [63:0] MSI_ADDR = 64'hFEE0_0000;
 
@@ -309,18 +312,18 @@ module ptile_rp_ref #(
   endtask
   function [127:0] mwr_hdr(input [63:0] a, input integer ndw);
     mwr_hdr = {(a >> 32 != 0 ? 3'b011 : 3'b010), 5'b00000, 14'h0, ndw[9:0],
-               16'h0, 8'h0, (ndw == 1 ? 4'h0 : 4'hf), 4'hf,
+               RQID, 8'h0, (ndw == 1 ? 4'h0 : 4'hf), 4'hf,
                (a >> 32 != 0 ? a[63:32] : a[31:0]), (a >> 32 != 0 ? a[31:0] : 32'h0)};
   endfunction
   function [127:0] mrd_hdr(input [63:0] a, input integer ndw, input [7:0] tg);
     mrd_hdr = {(a >> 32 != 0 ? 3'b001 : 3'b000), 5'b00000, 14'h0, ndw[9:0],
-               16'h0, tg, (ndw == 1 ? 4'h0 : 4'hf), 4'hf,
+               RQID, tg, (ndw == 1 ? 4'h0 : 4'hf), 4'hf,
                (a >> 32 != 0 ? a[63:32] : a[31:0]), (a >> 32 != 0 ? a[31:0] : 32'h0)};
   endfunction
   // a Type 0 configuration request to bus `bus`, device 0, function 0, register (byte offset) `reg_`
   function [127:0] cfg_hdr(input wr, input [7:0] bus, input [11:0] reg_, input [7:0] tg);
     cfg_hdr = {(wr ? 3'b010 : 3'b000), 5'b00100, 14'h0, 10'd1,
-               16'h0, tg, 4'h0, 4'hf,
+               RQID, tg, 4'h0, 4'hf,
                bus, 5'b0, 3'b0, 4'h0, reg_[11:2], 2'b00, 32'h0};
   endfunction
   // wait for the completion(s) of the read just posted: `n` DWs in rdbuf
@@ -375,18 +378,18 @@ module ptile_rp_ref #(
   task automatic bar_write(input [15:0] off, input [31:0] v);
     begin txd[0] = v; post(mwr_hdr(BAR + off, 1), 1); end
   endtask
-  task automatic rc_write(input [11:0] a, input [7:0] d);
+  task automatic rc_write(input [15:0] a, input [7:0] d);
     begin
-      hip_address = {9'h0, a}; hip_writedata = d; hip_write = 1'b1;
+      hip_address = {5'h0, a}; hip_writedata = d; hip_write = 1'b1;
       @(posedge clk); while (hip_waitrequest) @(posedge clk);
       hip_write = 1'b0;
       @(posedge clk); while (hip_waitrequest) @(posedge clk);
     end
   endtask
-  task automatic rc_read(input [11:0] a, output [7:0] d);
+  task automatic rc_read(input [15:0] a, output [7:0] d);
     integer to;
     begin
-      hip_address = {9'h0, a}; hip_read = 1'b1;
+      hip_address = {5'h0, a}; hip_read = 1'b1;
       @(posedge clk); while (hip_waitrequest) @(posedge clk);
       hip_read = 1'b0;
       to = 0;
@@ -428,7 +431,15 @@ module ptile_rp_ref #(
     hip_read = 1'b0; hip_write = 1'b0; hip_address = 21'h0; hip_writedata = 8'h0; rd_n = 0; rd_done = 1'b0;
     wait (!rst);
     wait_clk(40);
-    // ---- 1. the Root Port's own configuration space
+    // ---- 1. the Root Port's own configuration space (TL Bypass: the application's own, not the IP's: the Lite PCIe configuration space is checked instead, Tbl 43 / 44 / 45)
+    if (BP != 0) begin
+      rc_read(16'h0040, b8); chk(b8 == 8'h01, "Lite space: Power Management capability ID is 01h");
+      rc_read(16'h1314, b8); chk(b8 == 8'h01, "TLPBYPASS_ERR_EN [7:0] resets to 01h (Tbl 43)");
+      rc_read(16'h1310, b8); chk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [7:0] resets to 0 (Tbl 44)");
+      rc_write(16'h1314, 8'h00); rc_read(16'h1314, b8); chk(b8 == 8'h00, "TLPBYPASS_ERR_EN is writable");
+      rc_write(16'h1314, 8'h01);
+      wait_clk(80);
+    end else begin
     rc_write(12'h18, 8'h00); rc_write(12'h19, 8'h01); rc_write(12'h1a, 8'h01);   // primary 0, secondary 1, subordinate 1
     rc_write(12'h20, {BAR[23:20], 4'h0}); rc_write(12'h21, BAR[31:24]);            // Memory Base (a 1 MB window)
     rc_write(12'h22, {BAR[23:20], 4'h0}); rc_write(12'h23, BAR[31:24]);            // Memory Limit
@@ -445,6 +456,7 @@ module ptile_rp_ref #(
     end else begin
       rc_read(12'h68, b8); chk(b8 == 8'h20, "Device Control reads back Max Payload Size 256 (no tl_cfg bus)");
       rc_read(12'h04, b8); chk(b8[2] == 1'b1, "Command reads back bus master enable (no tl_cfg bus)");
+    end
     end
     // ---- 2. enumerate the device
     cfg_read((FAULT == 41) ? 8'h03 : 8'h01, 12'h000, v);

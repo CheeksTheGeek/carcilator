@@ -27,7 +27,9 @@ module rtile_rp_ref #(
   parameter integer HP = 0,
   parameter integer SLOT = 0,
   parameter integer UEC = 0,
-  parameter integer PM = 0
+  parameter integer PM = 0,
+  parameter integer BP = 0,                  // 1: TL Bypass Downstream (the application's requester ID is its own: rtl/ptile_rp_ref BP = 1)
+  parameter integer UP = 0                   // 1: TL Bypass Upstream: the application is rtl/ptile_up_ref (the Transaction Layer of an upstream port)
 ) (
   input  wire clk,
   input  wire reset_status_n,
@@ -118,18 +120,35 @@ module rtile_rp_ref #(
   wire [7:0]     u_hip_writedata;
   wire           u_hip_waitrequest;
 
-  ptile_rp_ref #(.SDW(SDW), .PORTID(PORTID), .TLCFG(0), .RID(PORTID * 8), .AER(AER), .HP(HP), .SLOT(SLOT), .UEC(UEC), .PM(PM)) rp (
-    .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
-    .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
-    .rx_st_ready(u_rx_ready),
-    .tx_st_data(u_tx_data), .tx_st_hdr(u_tx_hdr), .tx_st_tlp_prfx(u_tx_prfx), .tx_st_sop(u_tx_sop), .tx_st_eop(u_tx_eop), .tx_st_valid(u_tx_valid),
-    .tx_st_ready(u_tx_ready),
-    .tl_cfg_ctl(16'h0), .tl_cfg_add(5'h0), .tl_cfg_func(3'h0),
-    .hip_address(u_hip_address), .hip_read(u_hip_read), .hip_write(u_hip_write), .hip_writedata(u_hip_writedata),
-    .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(u_hip_waitrequest),
-    .irq_status(irq_status), .sys_atten(sys_atten), .sys_pwrfault(sys_pwrfault), .sys_cmdcpl(sys_cmdcpl), .sys_predet(sys_predet), .sys_mrl(sys_mrl), .sys_emi(sys_emi),
-    .pm_turnoff(pm_turnoff), .init_rst(init_rst), .sys_mrlchg(), .sys_predchg(), .tx_cdts_limit(16'h0), .tx_cdts_idx(3'b0)
-  );
+  generate
+    if (UP != 0) begin : g_up
+      // TL Bypass Upstream: the Transaction Layer of an upstream port
+      ptile_up_ref #(.SDW(SDW), .PORTID(PORTID)) rp (
+        .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
+        .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
+        .rx_st_ready(u_rx_ready),
+        .tx_st_data(u_tx_data), .tx_st_hdr(u_tx_hdr), .tx_st_tlp_prfx(u_tx_prfx), .tx_st_sop(u_tx_sop), .tx_st_eop(u_tx_eop), .tx_st_valid(u_tx_valid),
+        .tx_st_ready(u_tx_ready),
+        .hip_address(u_hip_address), .hip_read(u_hip_read), .hip_write(u_hip_write), .hip_writedata(u_hip_writedata),
+        .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(u_hip_waitrequest)
+      );
+      assign sys_atten = 1'b0; assign sys_pwrfault = 1'b0; assign sys_cmdcpl = 1'b0; assign sys_predet = 1'b0; assign sys_mrl = 1'b0; assign sys_emi = 1'b0;
+      assign pm_turnoff = 1'b0; assign init_rst = 1'b0;
+    end else begin : g_rp
+      ptile_rp_ref #(.SDW(SDW), .PORTID(PORTID), .TLCFG(0), .RID((BP != 0) ? (16'h0100 + PORTID * 8) : PORTID * 8), .AER(AER), .HP(HP), .SLOT(SLOT), .UEC(UEC), .PM(PM), .BP(BP)) rp (
+        .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
+        .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
+        .rx_st_ready(u_rx_ready),
+        .tx_st_data(u_tx_data), .tx_st_hdr(u_tx_hdr), .tx_st_tlp_prfx(u_tx_prfx), .tx_st_sop(u_tx_sop), .tx_st_eop(u_tx_eop), .tx_st_valid(u_tx_valid),
+        .tx_st_ready(u_tx_ready),
+        .tl_cfg_ctl(16'h0), .tl_cfg_add(5'h0), .tl_cfg_func(3'h0),
+        .hip_address(u_hip_address), .hip_read(u_hip_read), .hip_write(u_hip_write), .hip_writedata(u_hip_writedata),
+        .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(u_hip_waitrequest),
+        .irq_status(irq_status), .sys_atten(sys_atten), .sys_pwrfault(sys_pwrfault), .sys_cmdcpl(sys_cmdcpl), .sys_predet(sys_predet), .sys_mrl(sys_mrl), .sys_emi(sys_emi),
+        .pm_turnoff(pm_turnoff), .init_rst(init_rst), .sys_mrlchg(), .sys_predchg(), .tx_cdts_limit(16'h0), .tx_cdts_idx(3'b0)
+      );
+    end
+  endgenerate
 
   // ------------------------------------------------------------------ Hard IP reconfiguration: an Avalon-MM master around the root port's request tasks
   // The root port raises a request and waits; this master drives the IP's ports as Avalon-MM wants them: a request (address, data, read or write) is held until an edge at

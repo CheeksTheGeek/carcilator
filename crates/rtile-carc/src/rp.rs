@@ -14,6 +14,7 @@
 //! * the verdict comes from the device: the application ends the test by writing the TEST_DONE register.
 
 use crate::core::{RtileCfg, RtileIn, RtileOut, RC_LATENCY, RC_WAIT};
+use crate::lite::LiteCfg;
 use pcie4_carc::core::Core;
 use pcie4_carc::host::HostMail;
 use ptile_carc::bridge::{trace_line, Bridge, FlrIn};
@@ -69,6 +70,8 @@ pub struct RtileRpCore {
     mail: Rc<RefCell<HostMail>>,
     dev: RpDevice,
     rpcfg: RpCfg,
+    /// TL Bypass Downstream (`cfg.bp == 2`): the Lite PCIe configuration space behind `hip_reconfig` instead of the Root Port's own configuration space.
+    lite: LiteCfg,
     check: Option<Checker>,
     tx_unpack: Unpacker,
     packer: RxPacker,
@@ -113,6 +116,7 @@ impl RtileRpCore {
         ck.credit_slack = [0, 0];
         ck.lanes = c.link_width as u8;
         ck.rp = true;
+        ck.bp = cfg.bp == 2;
         let mail = core.host_mail().clone();
         let mut p = RtileRpCore {
             br: Bridge::new(c, core)?,
@@ -125,6 +129,7 @@ impl RtileRpCore {
                 }
                 c
             },
+            lite: LiteCfg::default(),
             check: cfg.check.then(|| Checker::new(ck)),
             tx_unpack: Unpacker::for_mode(cfg.mode, true),
             packer: RxPacker::new(cfg.mode),
@@ -239,18 +244,20 @@ impl RtileRpCore {
             if self.cfg.trace {
                 log.push(trace_line("RTILE-TRACE", self.cyc, "TX app", &tl, &[]));
             }
-            if tl.hdr.len() >= 2 {
-                tl.hdr[1] = tl.hdr[1] & 0xffff | link_id(self.cfg.port) << 16;
+            if tl.hdr.len() >= 2 && self.cfg.bp == 0 {
+                tl.hdr[1] = tl.hdr[1] & 0xffff | link_id(self.cfg.port) << 16; // (TL Bypass: the application's own ID goes on the link as it is)
             }
             self.tx_pend.push_back(cost(tl.hdr[0], tl.data.len()));
             self.tx_pushed += 1;
-            self.rpcfg.track_request(&tl.hdr);
+            if self.cfg.bp == 0 {
+                self.rpcfg.track_request(&tl.hdr);
+            }
             self.mail.borrow_mut().rp.tx.push_back((tl.hdr.clone(), swap(&tl.data)));
         }
         // ---- what the link delivered to the root port goes to the application
         let arrived: Vec<(Vec<u32>, Vec<u32>)> = self.mail.borrow_mut().rp.rx.drain(..).collect();
         for (h, p) in arrived {
-            if !self.rpcfg.on_arrival(&h) {
+            if self.cfg.bp == 0 && !self.rpcfg.on_arrival(&h) {
                 continue; // error messages, INTx, PME_TO_Ack and unexpected completions terminate in the Root Port (logged in its AER / interrupt registers)
             }
             self.rx_tlps += 1;
@@ -358,10 +365,20 @@ impl RtileRpCore {
         self.rc_wait_left = self.rc_wait_left.saturating_sub(1);
         if accepted {
             if i.rc_write {
-                self.rpcfg.write(i.rc_addr, i.rc_wdata);
+                if self.cfg.bp != 0 {
+                    self.lite.write(i.rc_addr, i.rc_wdata);
+                } else {
+                    self.rpcfg.write(i.rc_addr, i.rc_wdata);
+                }
                 self.rc_writes += 1;
             } else if self.rc_state.is_none() && !rc_valid {
-                let b = if i.rc_addr == crate::core::PAR_STATUS_ADDR { i.par_status } else { self.rpcfg.read(i.rc_addr) };
+                let b = if i.rc_addr == crate::core::PAR_STATUS_ADDR {
+                    i.par_status
+                } else if self.cfg.bp != 0 {
+                    self.lite.read(i.rc_addr)
+                } else {
+                    self.rpcfg.read(i.rc_addr)
+                };
                 self.rc_state = Some((RC_LATENCY, b));
             }
             self.rc_wait_left = RC_WAIT;
@@ -408,8 +425,15 @@ impl RtileRpCore {
                     self.dev.dma_writes,
                     self.dev.irqs
                 ));
-                res.log.push(format!("RTILE: Root Port: {} configuration write(s) through hip_reconfig, requester ID on the link {:#06x}", self.rc_writes, link_id(self.cfg.port)));
-                if self.cfg.hot_plug || self.rpcfg.err_rx != [0; 3] {
+                if self.cfg.bp != 0 {
+                    res.log.push(format!(
+                        "RTILE: TL Bypass Downstream: {} write(s) through hip_reconfig (Lite configuration space), {} TLP(s) from the application sent as they are, {} to it, hot resets {}",
+                        self.rc_writes, self.tx_tlps, self.rx_tlps, self.hot_resets
+                    ));
+                } else {
+                    res.log.push(format!("RTILE: Root Port: {} configuration write(s) through hip_reconfig, requester ID on the link {:#06x}", self.rc_writes, link_id(self.cfg.port)));
+                }
+                if self.cfg.bp == 0 && (self.cfg.hot_plug || self.rpcfg.err_rx != [0; 3]) {
                     res.log.push(format!(
                         "RTILE: Root Port: error messages received ERR_COR {} ERR_NONFATAL {} ERR_FATAL {}, hot plug interface {}",
                         self.rpcfg.err_rx[0],
@@ -418,7 +442,8 @@ impl RtileRpCore {
                         if self.cfg.hot_plug { "on" } else { "off" }
                     ));
                 }
-                res.log.push(format!(
+                if self.cfg.bp == 0 {
+                    res.log.push(format!(
                     "RTILE: Root Port events: PME_Turn_Off sent {} acknowledged {}, hot resets {}, hot plug commands {} (Slot Control {:#06x}), uncorrectable errors logged {}, correctable {}",
                     self.turnoffs,
                     self.rpcfg.pme_acks,
@@ -427,7 +452,8 @@ impl RtileRpCore {
                     self.rpcfg.slot_ctl(),
                     self.rpcfg.ue_logged,
                     self.rpcfg.ce_logged
-                ));
+                    ));
+                }
                 if let Some(ck) = self.check.as_mut() {
                     ck.finish();
                     let vs = ck.take();

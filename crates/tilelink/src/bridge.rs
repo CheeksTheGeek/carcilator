@@ -57,8 +57,6 @@ pub struct TlToAxi {
     axi5: bool,
     /// the one write beat of an atomic (data, strobes)
     atom_w: Option<(Vec<u8>, u128)>,
-    /// atomic read-modify-write: the read phase is running
-    atom_reading: bool,
     /// AXI5 atomic: `B` and `R` seen
     b_done: bool,
     r_done: bool,
@@ -67,7 +65,7 @@ pub struct TlToAxi {
 
 impl TlToAxi {
     pub fn new(cfg: TlCfg, lite: bool) -> Self {
-        TlToAxi { out: SOut::default(), axi: MgrSig::default(), cfg, lite, st: T2A::Idle, first: Beat::default(), beats: Vec::new(), w_sent: 0, aw_done: false, rdata: Vec::new(), resp: 0, d_q: VecDeque::new(), transfers: 0, axi5: false, atom_w: None, atom_reading: false, b_done: false, r_done: false, atomics: 0 }
+        TlToAxi { out: SOut::default(), axi: MgrSig::default(), cfg, lite, st: T2A::Idle, first: Beat::default(), beats: Vec::new(), w_sent: 0, aw_done: false, rdata: Vec::new(), resp: 0, d_q: VecDeque::new(), transfers: 0, axi5: false, atom_w: None, b_done: false, r_done: false, atomics: 0 }
     }
 
     /// Carry atomics out as AXI5 atomic transactions (the AXI Subordinate must support them) instead of read-modify-write.
@@ -187,12 +185,10 @@ impl TlToAxi {
     }
 
     fn start_atomic(&mut self) {
-        self.rdata.clear();
         self.aw_done = false;
         self.w_sent = 0;
         self.b_done = false;
         self.r_done = false;
-        self.atom_w = None;
         self.atomics += 1;
         let strb = self.atom_strb();
         if self.axi5 {
@@ -211,7 +207,6 @@ impl TlToAxi {
             self.axi.rready = true;
         } else {
             // read-modify-write: the read first
-            self.atom_reading = true;
             self.axi.arvalid = true;
             self.axi.ar = self.atom_req(0);
             self.axi.rready = true;
@@ -228,9 +223,6 @@ impl TlToAxi {
         let mut data = vec![0u8; c.data_bytes];
         data[lo..lo + n].copy_from_slice(&new);
         self.atom_w = Some((data, self.atom_strb()));
-        self.atom_reading = false;
-        self.aw_done = false;
-        self.w_sent = 0;
         self.axi.awvalid = true;
         self.axi.aw = self.atom_req(0);
         self.axi.bready = true;
@@ -283,9 +275,9 @@ impl TlToAxi {
                         self.resp = a.r.resp;
                     }
                     self.rdata = vec![a.r.data.clone()];
-                    if self.atom_reading {
+                    // the only R of a read-modify-write is its read phase
+                    if !self.axi5 {
                         if self.resp >= SLVERR {
-                            self.atom_reading = false;
                             self.transfers += 1;
                             self.respond();
                         } else {

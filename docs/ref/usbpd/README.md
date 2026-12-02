@@ -139,12 +139,12 @@ Output: `USBPD VIOLATION [..] <id> <Name> t=<ps> ps: <msg>`, `USBPD E2E PASS [..
 `EXPECT` asks for (a contract, a data role swap, a hard reset, a soft reset, a BIST carrier); a fault run counts only if its RULES line is exactly the injected defect's rule(s); a watchdog line is never a pass.
 Further plusargs: `+LPTRY=n`, `+FRS=1` (Fast Role Swap on both ends), `+PPS=1 [+AVS=1]`, `+EPRMODE=1`, `+BUSY=1` (BUSY answer to the first Enter Mode), `+SCEN=<frs dreset vcdr alt altsvc epr ..>`. Configurations: `s2k` / `k2s` / `d2d` / `d2k` / `d2s` (Source / Sink / DRP DUT against Sink / Source / DRP partners), `s2kf` / `k2sf` / `s2d`, `tcpm` (RTL TCPM + TCPCI model, fault runs `UPD-T1 .. T7`) and `ctvpd` (RTL CTVPD, fault runs `UPD-X1 .. X6`).
 The Bridge (`UPD-X7 .. X13`) has no pin interface and no E2E run. A short preamble (`s2k +FAULT=87`, 62 preamble bits) ends with exactly `UPD-P3`: the bit rate rule `UPD-P2` measures against the last 32 bits of a 64-bit preamble (PD 5.3.4), a frame without such a preamble has no reference and is not judged by P2 (`tests/preamble.rs`).
-Last full result: 181 runs (`s2k` 75, `k2s` 44, `d2d` 24, `d2k` 7, `d2s` 9, `tcpm` 8, `ctvpd` 11, `s2kf` / `k2sf` / `s2d` 1 each), all matching; 93 of them are exact-rule fault runs. Seed sweep: SWEEPRESULT. The seed sweep (`SEEDS="1 .. 20" SKIP_BUILD=1 tools/usbpd/run_all.sh <config>`) repeats every PASS run with the partner's Type-C and policy timers picked inside their windows from each seed.
+Last full result: 181 runs (`s2k` 75, `k2s` 44, `d2d` 24, `d2k` 7, `d2s` 9, `tcpm` 8, `ctvpd` 11, `s2kf` / `k2sf` / `s2d` 1 each), all matching; 93 of them are exact-rule fault runs. Seed sweep: 20 seeds x 39 PASS runs (nego, DR_Swap, VCONN_Swap, Soft_Reset, PR_Swap both directions, FRS, Data_Reset incl. the VCONN cycle, Alternate Mode, PPS, AVS, EPR keep alive, ...) on the matching configurations: 780 of 780 matching. The seed sweep (`SEEDS="1 .. 20" SKIP_BUILD=1 tools/usbpd/run_all.sh <config>`) repeats every PASS run with the partner's Type-C and policy timers picked inside their windows from each seed.
 
 ## 11. Gates
 
 `tools/usbpd/test.sh` (cargo test, clippy `-D warnings` with and without the `mutation` feature, clippy of `usbpd-carc`), `tools/usbpd/run_all.sh` (every E2E build and run), `tools/usbpd/mutate.sh <out.tsv>` (every numeric limit
-of the checker shifted by one unit and every rule switched off, run against the test suites; `tools/usbpd/mutation-results.tsv` is the committed result: 206 mutants (57 limits shifted by +1 and -1, 92 rules switched off), 206 killed, 0 survived).
+of the checker shifted by one unit and every rule switched off, run against the test suites; `tools/usbpd/mutation-results.tsv` is the committed result: 329 mutants (96 limits shifted by +1 and -1, 137 rules switched off), 329 killed, 0 survived; each mutant runs under `prlimit --as=8589934592 -- timeout 900`, a cap or timeout kill counts as killed).
 
 ## 12. Not modelled
 

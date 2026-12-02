@@ -24,6 +24,7 @@ SUMMARY="$OUT_ROOT/summary.txt"
 # name | build-time parameters
 CONFIGS=(
   "oss_cdc|"
+  "oss_cdc_hs|-G HS=1"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -37,10 +38,17 @@ RUNS=(
   "oss_cdc|FAIL:ACM-3|+UC_FLAGS=1 +UC_HFAULT=3"
   "oss_cdc|FAIL:CDC-6|+UC_FLAGS=1 +UC_HFAULT=4"
   "oss_cdc|FAIL:ACM-6|+UC_FLAGS=1 +UC_HFAULT=5"
+  "oss_cdc_hs|PASS|+UC_FLAGS=1|bytes"
+  "oss_cdc_hs|FAIL:ACM-5||"
+  "oss_cdc_hs|FAIL:ACM-4|+UC_FLAGS=1 +UC_HFAULT=1"
+  "oss_cdc_hs|FAIL:ACM-6|+UC_FLAGS=1 +UC_HFAULT=2"
+  "oss_cdc_hs|FAIL:ACM-3|+UC_FLAGS=1 +UC_HFAULT=3"
+  "oss_cdc_hs|FAIL:CDC-6|+UC_FLAGS=1 +UC_HFAULT=4"
 )
 # configurations whose PASS run is swept over the seeds: config | plusargs | counters
 SWEEP=(
   "oss_cdc|+UC_FLAGS=1|bytes"
+  "oss_cdc_hs|+UC_FLAGS=1|bytes"
 )
 
 want=("$@")

@@ -13,6 +13,7 @@
 
 module tb;
   parameter longint WATCH_US = 800000;
+  parameter int HS = 0;                 // 1: high-speed host and core (chirp handshake; the core's USB_SPEED_HS)
   localparam int HALF = 8333;
 
   logic clk = 1'b0;
@@ -34,7 +35,7 @@ module tb;
   wire [1:0] line_state, xcvr_select, op_mode;
   wire term_select, suspend_m, tx_valid, tx_valid_h;
 
-  usb_class_host #(.WIDTH16(0), .HS(0), .ADDR(5), .SEED(1), .CLASS(1)) host (
+  usb_class_host #(.WIDTH16(0), .HS(HS), .ADDR(5), .SEED(1), .CLASS(1)) host (
     .clk(clk), .reset(rst), .xcvr_select(xcvr_select), .term_select(term_select), .suspend_m(suspend_m), .op_mode(op_mode),
     .tx_valid(tx_valid), .tx_valid_h(tx_valid_h), .data_in(data_in), .databus16_8(1'b0),
     .data_out(data_out), .rx_valid(rx_valid), .rx_valid_h(rx_valid_h), .rx_active(rx_active), .rx_error(rx_error),
@@ -67,7 +68,7 @@ module tb;
   assign tx_valid_h = 1'b0;
   assign data_in[15:8] = 8'd0;
 
-  usb_cdc_core #(.USB_SPEED_HS("False")) dut (
+  usb_cdc_core #(.USB_SPEED_HS(HS != 0 ? "True" : "False")) dut (
     .clk_i(clk), .rst_i(rst), .enable_i(enable),
     .utmi_data_in_i(data_out[7:0]), .utmi_txready_i(tx_ready), .utmi_rxvalid_i(rx_valid), .utmi_rxactive_i(rx_active),
     .utmi_rxerror_i(rx_error), .utmi_linestate_i(line_state),

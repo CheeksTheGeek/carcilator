@@ -138,7 +138,7 @@ for c in "${CONFIGS[@]}"; do
     fi
   fi
   # shellcheck disable=SC2086
-  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$bin" $runargs > "$out.run.log" 2>&1
+  taskset -c "$CPUS" prlimit --as=8589934592 timeout "$RUN_TIMEOUT" "$bin" $runargs > "$out.run.log" 2>&1
   if [ "$expect" = PASS ]; then
     if grep -q "^AMBA E2E PASS" "$out.run.log" && ! grep -q "VIOLATION\|SCOREBOARD\|AMBA E2E FAIL\|STALLED" "$out.run.log" && grep -qE "${need:-.}" "$out.run.log"; then
       echo "ok   $name: PASS; $(grep -m1 'CLEAN cycles' "$out.run.log" | sed 's/^.*CLEAN //' | cut -c1-150)" | tee -a "$SUMMARY"

@@ -194,6 +194,7 @@ impl Checker {
 
     /// One clock edge. `reset_n` is the reset as sampled (LOW = reset).
     pub fn sample(&mut self, reset_n: bool, m: &AvM, s: &AvS, x: &AvXf) {
+        amba::trace::note(&(reset_n, m, s));
         self.cycle += 1;
         self.stats.samples += 1;
         if !self.cfg_checked {

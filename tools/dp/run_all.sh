@@ -70,6 +70,13 @@ CONFIGS=(
   "f20x1|-G CODING=1 -G VIDEO=1 -G FEC128=1 -G LANES=1 -G SINK_LANES=1 -G RATE=2 -G SYM_PS=1600 -G SINK_RATE=20 -G LFRAMES=2"
   "f10i|-G CODING=1 -G FEC128=1 -G LANES=4 -G RATE=1 -G SYM_PS=3200 -G SINK_RATE=20"
   "f20i1|-G CODING=1 -G FEC128=1 -G LANES=1 -G SINK_LANES=1 -G RATE=2 -G SYM_PS=1600 -G SINK_RATE=20"
+  "pw1|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G PWR=1"
+  "pw2|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G PWR=2"
+  "pwg|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G PWR=1 -G PWRGRANT=1 -G WAKE_US=15000"
+  "pwl|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G LTTPR=2 -G LTTPR_US=340 -G LTTPR_WAKE=5 -G PWR=1 -G PWRGRANT=1 -G WAKE_US=15000"
+  "mstb|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G MST=1 -G MSTVID=1 -G MSTECF=2 -G MSTMTPS=2300 -G FRAMES=0 -G MSTB=1"
+  "pr|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G FEC=1 -G FECBLKS=2048 -G PR=1 -G VTOT=210"
+  "pwl5|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G LTTPR=1 -G LTTPR_US=340 -G PWR=2"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -82,6 +89,8 @@ NEEDRI="aux_bursts,syncs,data_syms,ctl_syms,rs_blocks>=2000,rs_frames>=200"
 NEEDL="$NEED,lttpr_hops>=2"
 NEEDLG="aux_bursts,syncs,data_syms,ctl_syms,lframes>=2,lttpr_hops>=1"
 NEEDF1="$NEED,fec_blocks>=2900,fec_en,fec_dis,fec_reads"
+NEEDP="$NEED,wakes>=1"
+NEEDPR="$NEED,fec_en,pr_vscs>=6,pr_entries>=1,pr_exits>=1,pr_su>=1,pr_crc>=2"
 RUNS=(
   "l4h3|PASS||$NEED"
   "l4h2|PASS||$NEED"
@@ -111,6 +120,12 @@ RUNS=(
   "tps2|PASS||$NEED"
   "rd|PASS||$NEED"
   "l4h|PASS|+DP_IRQ=50|$NEED"
+  "l4h|PASS|+DP_IRQ=50 +DP_LOSS=1|$NEED"
+  "l4h|PASS|+DP_IRQ=50 +DP_LOSS=2|$NEED"
+  "l4h|PASS|+DP_IRQ=50 +DP_LOSS=3|$NEED"
+  "l4h|FAIL:DP-H6|+DP_IRQ=50 +DP_LOSS=1 +FAULT=160 +DP_SETTLE=2000"
+  "l4h|FAIL:DP-H6|+DP_IRQ=50 +FAULT=161"
+  "l4h|FAIL:DP-H5|+DP_IRQ=50 +FAULT=162 +DP_IRQ_WAIT=130"
   "g10|PASS||$NEEDG"
   "g20|PASS||$NEEDG"
   "g13x2|PASS||$NEEDG"
@@ -226,6 +241,38 @@ RUNS=(
   "lg2|FAIL:DP-R5|+FAULT=103"
   "lg2|FAIL:DP-R7|+FAULT=104"
   "lg1r|FAIL:DP-R8|+FAULT=107 +DP_SETTLE=50000"
+  "pw1|PASS||$NEEDP"
+  "pw1|FAIL:DP-W1|+FAULT=130"
+  "pw1|FAIL:DP-W2|+FAULT=131"
+  "pw1|FAIL:DP-W3|+DP_SINKFAULT=18 +DP_WAKE_US=3000"
+  "pw1|FAIL:DP-W5|+FAULT=134"
+  "pw2|PASS||$NEEDP"
+  "pwg|PASS||$NEEDP"
+  "pwg|FAIL:DP-W4|+FAULT=133 +DP_WAKE_US=900"
+  "pwl|PASS||$NEEDP,lttpr_hops>=2"
+  "pwl|FAIL:DP-R11|+DP_LTTPRFAULT=4"
+  "pwl5|PASS||$NEEDP,lttpr_hops>=1"
+  "pwl5|FAIL:DP-W3|+DP_LTTPRFAULT=5"
+  "mstb|PASS||mst_ok>=2300,acts>=1,aux_bursts>=20,vid1>=3,vid2>=3,ecfs>=3,br_ok1,br_ok2,br_vid1>=3,br_vid2>=3,br_fwd>=1"
+  "mstb|FAIL:DP-T14|+DP_BRFAULT=1"
+  "mstb|FAIL:DP-T14|+DP_BRFAULT=2"
+  "mstb|FAIL:DP-T6|+DP_BRFAULT=3"
+  "mstb|FAIL:DP-T15|+DP_BRFAULT=4"
+  "mstb|FAIL:DP-T15|+DP_BRFAULT=5"
+  "mstb|FAIL:DP-T15|+DP_BRFAULT=6"
+  "pr|PASS||$NEEDPR"
+  "pr|FAIL:DP-P3|+FAULT=140"
+  "pr|FAIL:DP-P4|+FAULT=142"
+  "pr|FAIL:DP-P4|+FAULT=143"
+  "pr|FAIL:DP-P5|+FAULT=144"
+  "pr|FAIL:DP-P6|+FAULT=145"
+  "pr|FAIL:DP-P7|+FAULT=146"
+  "pr|FAIL:DP-P1|+FAULT=147"
+  "pr|FAIL:DP-P1|+FAULT=148"
+  "pr|FAIL:DP-P2|+FAULT=149"
+  "pr|FAIL:DP-P2|+FAULT=150"
+  "pr|FAIL:DP-P2|+FAULT=151"
+  "pr|FAIL:DP-P8|+DP_SINKFAULT=19"
   "fec1|PASS||$NEEDF1"
   "fec1|FAIL:DP-F1|+FAULT=80"
   "fec1|FAIL:DP-F3|+FAULT=82"
@@ -298,7 +345,7 @@ selected() {
 do_run() {
   local name=$1 expect=$2 pargs=$3 need=$4 log=$5
   # shellcheck disable=SC2086
-  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs > "$log" 2>&1
+  taskset -c "$CPUS" prlimit --as=8589934592 timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs > "$log" 2>&1
   local rules pass fail dog res
   rules=$(grep -m1 '^DP RULES' "$log" | sed 's/^DP RULES \[[^]]*\] *//')
   pass=$(grep -c '^DP E2E PASS' "$log"); fail=$(grep -c '^DP E2E FAIL' "$log"); dog=$(grep -c 'watchdog\|gave up' "$log")

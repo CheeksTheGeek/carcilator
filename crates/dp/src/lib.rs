@@ -17,6 +17,8 @@ pub mod lt;
 pub mod lttpr;
 pub mod lttprchk;
 pub mod ml;
+pub mod pr;
+pub mod pwr;
 pub mod mutation;
 pub mod mst;
 pub mod mstvid;

@@ -4,9 +4,13 @@
 //! **Source of the rules.** The document in hand as "VESA DP Dual-Mode 1.1" is the *VESA DisplayPort Interoperability Guideline, version 1.1* (January 2008, 32 pages): cable adaptors
 //! with a DisplayPort plug and a DVI 1.0 / HDMI receptacle, the dual-mode source and sink behaviour towards them (DDC / AUX CH routing, CEC, the cable adaptor discovery by CA_DET
 //! (pin 13), the DDC buffer ID, the DP_PWR user detection). It is cited here as `DPIG <section>`. The *DisplayPort Dual-Mode (DP++) Standard 1.1* (February 2013) that DP2 lists in its
-//! references is **not in hand**: so the adaptor register map beyond the ID buffer (the TMDS output enable, the maximum TMDS clock register, the type 1 / type 2 adaptor distinction by
-//! its ID string and revision) is not modelled; what DP2 itself says about DP++ is the DPCD side (DFP type DP++, Detailed Capabilities, 00080h; DP2 5.3.3.3 Table 5-7) and the LTTPR
-//! mandates of 3.6.8, none of which is a rule over the adaptor's I2C registers.
+//! references is **not in hand**: so the adaptor register map beyond the ID buffer is **defined here**, not read from a specification: register 10h is the adaptor ID (00h a type 1
+//! adaptor, A0h a type 2 adaptor), register 1Dh the maximum TMDS clock of a type 2 adaptor in units of 5 MHz, register 20h bit 0 the TMDS output disable (the offsets and the meaning are
+//! those of the DP++ standard as the Linux drm_dp_dual_mode_helper encodes them, which is a recollection of a document that is not in hand). What the documents in hand do say is the
+//! limit of a dual-mode device: DPIG 1.1 (sections 1 and 7) limits it to single-link DVI 1.0 / HDMI, which HDMI 1.4 (section 4.1, "signals less than or equal to 165 Mpixels/sec") puts at a
+//! 165 MHz TMDS clock: that is the limit of a type 1 adaptor; a type 2 adaptor reports its own limit, never above 340 MHz (HDMI 1.4 4.2.6, Category 2 cables and the TMDS clock of the
+//! specification). What DP2 itself says about DP++ is the DPCD side (DFP type DP++, Detailed Capabilities, 00080h; DP2 5.3.3.3 Table 5-7) and the LTTPR mandates of 3.6.8, none of which
+//! is a rule over the adaptor's I2C registers.
 //!
 //! **Modelled** (DPIG 1.1): the 16 byte ID of a Source-side HDMI cable adaptor in its DDC buffer at I2C device address 80h / 81h (Table 5-1; a DVI adaptor's DDC buffer must not
 //! have it), the DDC buffer and the E-DDC EDID target behind it (`hdmi::ddc`), the cable adaptor discovery of a dual-mode source (5.4.1, 5.4.2) and sink (5.4.3, 5.4.4), the
@@ -27,6 +31,17 @@ pub const ID_ADDR7: u8 = 0x40;
 /// DPIG Table 5-1: "DP-HDMI ADAPTOR" followed by 04h.
 pub const ID: [u8; 16] = [0x44, 0x50, 0x2d, 0x48, 0x44, 0x4d, 0x49, 0x20, 0x41, 0x44, 0x41, 0x50, 0x54, 0x4f, 0x52, 0x04];
 
+/// Offsets of the adaptor registers behind the ID (defined here, see the module comment): the adaptor ID, the maximum TMDS clock and the TMDS output disable.
+pub const REG_ADAPTOR_ID: u8 = 0x10;
+pub const REG_MAX_TMDS: u8 = 0x1d;
+pub const REG_TMDS_OEN: u8 = 0x20;
+/// REG_ADAPTOR_ID of a type 2 adaptor (a type 1 adaptor reads 00h).
+pub const ADAPTOR_ID_TYPE2: u8 = 0xa0;
+/// The TMDS clock limit of a type 1 adaptor in kHz: single-link DVI 1.0 / HDMI, 165 Mpixels/s (DPIG 1.1 sections 1, 7; HDMI 1.4 4.1).
+pub const TYPE1_MAX_KHZ: u64 = 165_000;
+/// No adaptor passes more than the TMDS clock of the HDMI 1.4 specification (Category 2, 340 MHz, 4.2.6).
+pub const TMDS_MAX_KHZ: u64 = 340_000;
+
 /// Logic thresholds of CA_DET in mV (defined here).
 pub const VIL_MV: u64 = 800;
 pub const VIH_MV: u64 = 2000;
@@ -35,6 +50,23 @@ pub const VIH_MV: u64 = 2000;
 pub enum Adaptor {
     Hdmi,
     Dvi,
+}
+
+/// Type 1 adaptors pass up to 165 MHz; a type 2 adaptor reports its own limit (register 1Dh, units of 5 MHz).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdaptorType {
+    Type1,
+    Type2,
+}
+
+/// The TMDS clock limit of an adaptor in kHz: type 1 165 MHz; type 2 the value of register 1Dh times 5 MHz (a zero register: the adaptor does not report one, so the type 1 limit), and
+/// never more than 340 MHz.
+pub fn adaptor_limit_khz(ty: AdaptorType, reg_max: u8) -> u64 {
+    match ty {
+        AdaptorType::Type1 => TYPE1_MAX_KHZ,
+        AdaptorType::Type2 if reg_max == 0 => TYPE1_MAX_KHZ,
+        AdaptorType::Type2 => (u64::from(reg_max) * 5_000).min(limu("E_tmds_cap", TMDS_MAX_KHZ)),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,17 +78,25 @@ pub enum Mode {
     Hdmi,
 }
 
-/// The DDC buffer of a Source-side cable adaptor: an HDMI adaptor holds the ID, a DVI adaptor's buffer must not have it.
+/// The DDC buffer of a Source-side cable adaptor: an HDMI adaptor holds the ID (offsets 00h .. 0Fh) and the registers of a DP++ adaptor (REG_ADAPTOR_ID, REG_MAX_TMDS, REG_TMDS_OEN, defined
+/// here); a DVI adaptor's buffer must not have the ID and does not answer at this address.
 pub struct IdBuf {
     pub kind: Adaptor,
     /// Fault injection: byte `i` of the ID is wrong (HDMI), or the ID is present (DVI).
     pub fault: bool,
+    pub ty: AdaptorType,
+    /// REG_MAX_TMDS of a type 2 adaptor, units of 5 MHz.
+    pub max_tmds: u8,
+    /// REG_TMDS_OEN bit 0: the TMDS outputs are disabled (the register resets to 1: disabled).
+    pub tmds_off: bool,
     ptr: usize,
+    /// Bytes written since the last write select (the first one is the register offset).
+    wn: usize,
 }
 
 impl IdBuf {
     pub fn new(kind: Adaptor, fault: bool) -> IdBuf {
-        IdBuf { kind, fault, ptr: 0 }
+        IdBuf { kind, fault, ty: AdaptorType::Type1, max_tmds: 0, tmds_off: true, ptr: 0, wn: 0 }
     }
 
     pub fn content(&self) -> Option<[u8; 16]> {
@@ -71,23 +111,46 @@ impl IdBuf {
             (Adaptor::Dvi, false) => None,
         }
     }
+
+    /// The register at `off`.
+    pub fn reg(&self, off: usize) -> u8 {
+        let c = self.content().unwrap_or([0xff; 16]);
+        match off {
+            0..=15 => c[off],
+            0x10 => match self.ty {
+                AdaptorType::Type1 => 0x00,
+                AdaptorType::Type2 => ADAPTOR_ID_TYPE2,
+            },
+            0x1d => self.max_tmds,
+            0x20 => u8::from(self.tmds_off),
+            _ => 0,
+        }
+    }
 }
 
 impl Behavior for IdBuf {
     fn select(&mut self, _t: Ps, _a7: u8, read: bool) -> bool {
         if !read {
-            self.ptr = 0;
+            self.wn = 0;
         }
         // a DVI cable adaptor does not have the ID: its DDC buffer does not answer this address
         self.content().is_some()
     }
     fn write(&mut self, _t: Ps, byte: u8) -> bool {
-        self.ptr = usize::from(byte);
+        // the first byte after the address is the register offset; the following bytes are data written from there
+        if self.wn == 0 {
+            self.ptr = usize::from(byte);
+        } else {
+            if self.ptr == usize::from(REG_TMDS_OEN) {
+                self.tmds_off = byte & 1 != 0;
+            }
+            self.ptr += 1;
+        }
+        self.wn += 1;
         true
     }
     fn read(&mut self, _t: Ps) -> u8 {
-        let c = self.content().unwrap_or([0xff; 16]);
-        let v = c[self.ptr % 16];
+        let v = self.reg(self.ptr);
         self.ptr += 1;
         v
     }
@@ -102,6 +165,13 @@ pub struct AdaptorDdc {
 impl AdaptorDdc {
     pub fn new(kind: Adaptor, fault: bool, edid: &[u8]) -> AdaptorDdc {
         AdaptorDdc { id: Target::new(TargetCfg::seven(ID_ADDR7), IdBuf::new(kind, fault)), sink: DdcSink::new(edid) }
+    }
+
+    /// A type 2 adaptor (REG_ADAPTOR_ID = A0h) reporting `max_tmds` (units of 5 MHz) in REG_MAX_TMDS.
+    pub fn type2(mut self, max_tmds: u8) -> AdaptorDdc {
+        self.id.beh.ty = AdaptorType::Type2;
+        self.id.beh.max_tmds = max_tmds;
+        self
     }
 
     pub fn wake(&self) -> Option<Ps> {
@@ -137,6 +207,12 @@ pub struct DmChk {
     discovered: bool,
     pub id_reads: u64,
     pub modes: u64,
+    /// The type and REG_MAX_TMDS of the adaptor behind the source (what the source read from the adaptor over the DDC), for the TMDS clock limit.
+    pub ty: AdaptorType,
+    pub reg_max: u8,
+    /// TMDS clock judgements, and the highest clock seen (kHz).
+    pub tmds_judged: u64,
+    pub tmds_max_khz: u64,
 }
 
 /// A voltage the checker judges (mV).
@@ -152,7 +228,7 @@ pub enum Supply {
 
 impl DmChk {
     pub fn new(adaptor: Option<Adaptor>) -> DmChk {
-        DmChk { viol: vec![], adaptor, ca_plugged: None, ddc_en: false, aux_en: false, mode: Mode::Off, id_ok: false, id_read: false, discovered: false, id_reads: 0, modes: 0 }
+        DmChk { viol: vec![], adaptor, ca_plugged: None, ddc_en: false, aux_en: false, mode: Mode::Off, id_ok: false, id_read: false, discovered: false, id_reads: 0, modes: 0, ty: AdaptorType::Type1, reg_max: 0, tmds_judged: 0, tmds_max_khz: 0 }
     }
 
     fn v(&mut self, r: Rule, m: impl Into<String>) {
@@ -227,6 +303,23 @@ impl DmChk {
     pub fn pwr_user(&mut self, _t: Ps, pin13_h: bool, pin14_h: bool, enabled: bool) {
         if let Some(m) = check_pwr_enable(pin13_h, pin14_h, enabled) {
             self.v(Rule::DmPwrUser, m);
+        }
+    }
+
+    /// The adaptor's own type and REG_MAX_TMDS (the harness knows what it plugged).
+    pub fn with_type(mut self, ty: AdaptorType, reg_max: u8) -> DmChk {
+        self.ty = ty;
+        self.reg_max = reg_max;
+        self
+    }
+
+    /// The TMDS clock the dual-mode source drives through the adaptor, in kHz (measured on the wire): at most the adaptor's limit, `adaptor_limit_khz`.
+    pub fn tmds_clock(&mut self, _t: Ps, khz: u64) {
+        self.tmds_judged += 1;
+        self.tmds_max_khz = self.tmds_max_khz.max(khz);
+        let lim = limu("E_tmds_khz", adaptor_limit_khz(self.ty, self.reg_max));
+        if khz > lim {
+            self.v(Rule::DmTmdsClock, format!("TMDS clock {khz} kHz through a {:?} adaptor whose limit is {lim} kHz", self.ty));
         }
     }
 

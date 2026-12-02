@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-//! DP++ dual-mode devices and cable adaptors (DP-E1 .. DP-E7; the Interoperability Guideline 1.1, see `dp::dual`): the adaptor ID on the I2C bus, the E-DDC EDID behind it, the
+//! DP++ dual-mode devices and cable adaptors (DP-E1 .. DP-E8; the Interoperability Guideline 1.1, see `dp::dual`): the adaptor ID on the I2C bus, the E-DDC EDID behind it, the
 //! discovery of a source and a sink, the voltage and capacitance limits to their last good value, the pin mapping and the DP_PWR user detection table.
 
 use dp::Rule;
@@ -12,7 +12,10 @@ const NS: u64 = 1_000;
 /// Run `txns` against the adaptor's DDC pins; the result of each transaction.
 fn ddc(kind: Adaptor, fault: bool, txns: Vec<Txn>) -> Vec<periph::i2c::controller::TxnResult> {
     let edid: Vec<u8> = (0..128u32).map(|i| (i * 3) as u8).collect();
-    let mut dev = AdaptorDdc::new(kind, fault, &edid);
+    ddc_dev(AdaptorDdc::new(kind, fault, &edid), txns)
+}
+
+fn ddc_dev(mut dev: AdaptorDdc, txns: Vec<Txn>) -> Vec<periph::i2c::controller::TxnResult> {
     let mut ctrl = Controller::new(ControllerCfg::standard());
     let n = txns.len();
     for t in txns {
@@ -243,4 +246,67 @@ fn dp_pwr_user_detection_table_5_2() {
         c.pwr_user(0, p13, p14, user);
         assert!(c.viol.is_empty());
     }
+}
+
+fn dev2(max: u8) -> AdaptorDdc {
+    let edid: Vec<u8> = (0..128u32).map(|i| (i * 3) as u8).collect();
+    AdaptorDdc::new(Adaptor::Hdmi, false, &edid).type2(max)
+}
+
+#[test]
+fn the_adaptor_registers_behind_the_id() {
+    // a type 1 adaptor: adaptor ID 00h, no maximum clock register, the TMDS outputs disabled until the source enables them
+    let edid: Vec<u8> = (0..128u32).map(|i| (i * 3) as u8).collect();
+    let r = ddc_dev(
+        AdaptorDdc::new(Adaptor::Hdmi, false, &edid),
+        vec![Txn::write_read(ID_ADDR7, &[REG_ADAPTOR_ID], 1), Txn::write_read(ID_ADDR7, &[REG_MAX_TMDS], 1), Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1)],
+    );
+    assert_eq!((r[0].data.clone(), r[1].data.clone(), r[2].data.clone()), (vec![0x00], vec![0], vec![1]));
+    // a type 2 adaptor reporting 300 MHz (60 x 5 MHz); the source writes 0 to the output disable register and reads it back; the ID is unchanged
+    let r = ddc_dev(
+        dev2(60),
+        vec![
+            Txn::write_read(ID_ADDR7, &[REG_ADAPTOR_ID], 1),
+            Txn::write_read(ID_ADDR7, &[REG_MAX_TMDS], 1),
+            Txn::write(ID_ADDR7, &[REG_TMDS_OEN, 0]),
+            Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1),
+            Txn::write_read(ID_ADDR7, &[0], 16),
+        ],
+    );
+    assert_eq!((r[0].data.clone(), r[1].data.clone(), r[3].data.clone(), r[4].data.clone()), (vec![ADAPTOR_ID_TYPE2], vec![60], vec![0], ID.to_vec()));
+}
+
+fn tmds(ty: AdaptorType, reg: u8, khz: u64) -> BTreeSet<Rule> {
+    let mut c = DmChk::new(Some(Adaptor::Hdmi)).with_type(ty, reg);
+    c.tmds_clock(0, khz);
+    rules(&c)
+}
+
+#[test]
+fn the_tmds_clock_limit_of_each_adaptor_type_to_the_last_good_khz() {
+    let e8: BTreeSet<Rule> = [Rule::DmTmdsClock].into_iter().collect();
+    let none = BTreeSet::new();
+    // type 1: 165 MHz (single-link DVI / HDMI, DPIG 1.1 section 1, HDMI 1.4 4.1)
+    assert_eq!(adaptor_limit_khz(AdaptorType::Type1, 0), 165_000);
+    assert_eq!((tmds(AdaptorType::Type1, 0, 25_200), tmds(AdaptorType::Type1, 0, 165_000), tmds(AdaptorType::Type1, 0, 165_001)), (none.clone(), none.clone(), e8.clone()));
+    // a type 1 adaptor ignores a stray register value
+    assert_eq!(tmds(AdaptorType::Type1, 60, 165_001), e8);
+    // type 2 reporting 300 MHz
+    assert_eq!((tmds(AdaptorType::Type2, 60, 300_000), tmds(AdaptorType::Type2, 60, 300_001)), (none.clone(), e8.clone()));
+    // type 2 reporting 250 MHz, 5 MHz (one unit)
+    assert_eq!((tmds(AdaptorType::Type2, 50, 250_000), tmds(AdaptorType::Type2, 50, 250_001)), (none.clone(), e8.clone()));
+    assert_eq!((tmds(AdaptorType::Type2, 1, 5_000), tmds(AdaptorType::Type2, 1, 5_001)), (none.clone(), e8.clone()));
+    // a type 2 adaptor that reports no limit (0) has the type 1 limit
+    assert_eq!((tmds(AdaptorType::Type2, 0, 165_000), tmds(AdaptorType::Type2, 0, 165_001)), (none.clone(), e8.clone()));
+    // nothing passes more than 340 MHz, whatever the register says (HDMI 1.4 4.2.6)
+    assert_eq!(adaptor_limit_khz(AdaptorType::Type2, 255), 340_000);
+    assert_eq!((tmds(AdaptorType::Type2, 68, 340_000), tmds(AdaptorType::Type2, 69, 340_000), tmds(AdaptorType::Type2, 100, 340_001)), (none, BTreeSet::new(), e8));
+}
+
+#[test]
+fn the_tmds_clock_is_counted() {
+    let mut c = DmChk::new(Some(Adaptor::Hdmi));
+    c.tmds_clock(0, 25_200);
+    c.tmds_clock(1, 148_500);
+    assert_eq!((c.tmds_judged, c.tmds_max_khz), (2, 148_500));
 }

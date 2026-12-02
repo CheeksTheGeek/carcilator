@@ -34,7 +34,7 @@ LIMITS = ["detect_quiet_ms", "polling_active_ms", "cto_min_us", "cto_max_ms", "m
           "skp_128b130b_lo", "x12_x32_widths"]
 RATES = [25, 50, 80, 160, 320, 640]
 MSGS = [0x00, 0x10, 0x12, 0x14, 0x18, 0x19, 0x1B, 0x20, 0x27, 0x30, 0x31, 0x33, 0x50]
-TIMEOUT = 300
+TIMEOUT = int(os.environ.get("MUT_TIMEOUT", "300"))
 CAP = 8589934592
 
 # (name, cargo package, manifest dir relative to ROOT or None, features, test selection) ; test selection: ("lib", [filters]) or ("test", name)

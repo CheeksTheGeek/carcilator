@@ -17,7 +17,7 @@ for i in (1, 2):
     PORTS += [('input', f'd{i}_rp', 2), ('input', f'd{i}_rd', 1), ('input', f'd{i}_ra', 1), ('input', f'd{i}_oe', 1), ('input', f'd{i}_tx', 1)]
 PORTS += [('input', 'd_vbus', 16), ('input', 'd_vconn', 2)]
 for i in (1, 2):
-    PORTS += [('output', f's{i}_snk', 2), ('output', f's{i}_src', 2), ('output', f's{i}_line', 1)]
+    PORTS += [('output', f's{i}_snk', 2), ('output', f's{i}_src', 2), ('output', f's{i}_line', 1), ('output', f's{i}_lo', 1)]
 PORTS += [('output', 'l_vbus', 16), ('output', 'l_vconn', 2)]
 
 

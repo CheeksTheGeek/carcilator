@@ -11,6 +11,10 @@ mod cc;
 mod pd;
 #[path = "negatives/ext.rs"]
 mod ext;
+#[path = "negatives/ka.rs"]
+mod ka;
+#[path = "negatives/dr.rs"]
+mod dr;
 #[path = "negatives/frs.rs"]
 mod frs;
 #[path = "negatives/tc.rs"]
@@ -109,6 +113,19 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         FrsRp => frs::neg_frs_rp(),
         FrsResponse => frs::neg_frs_response(),
         FrsUnsolicited => frs::neg_frs_unsolicited(),
+        DataResetResponse => dr::neg_dr_response(),
+        DataResetVconnZero => dr::neg_dr_zero(),
+        DataResetVconnReapplied => dr::neg_dr_reapplied(),
+        DataResetVconnCycle => dr::neg_dr_cycle(),
+        DataResetPsRdy => dr::neg_dr_ps_rdy(),
+        DataResetComplete => dr::neg_dr_complete(),
+        DataResetFailDfp => dr::neg_dr_fail_dfp(),
+        DataResetFailUfp => dr::neg_dr_fail_ufp(),
+        PpsKeepAlive => ka::neg_pps_keep_alive(),
+        PpsTimeout => ka::neg_pps_timeout(),
+        EprKeepAlive => ka::neg_epr_keep_alive(),
+        EprKeepAliveAck => ka::neg_epr_ack(),
+        EprSourceTimeout => ka::neg_epr_timeout(),
         VdmResponseTime => pd::neg_vdm_response_time(),
         VdmHeader => pd::neg_vdm_header(),
         VdmResponseType => pd::neg_vdm_response_type(),

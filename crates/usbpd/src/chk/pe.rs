@@ -54,7 +54,19 @@ struct Hr {
     zero_at: Option<Ps>,
 }
 
+mod dr;
+mod ka;
 mod frs;
+
+/// A Data Reset in progress.
+#[derive(Clone, Copy)]
+pub(crate) struct Dr {
+    t0: Ps,
+    dfp: Side,
+    holder: Option<Side>,
+    off_at: Option<Ps>,
+    ps_rdy_gc: Option<Ps>,
+}
 
 /// A Fast Role Swap in progress.
 #[derive(Clone, Copy)]
@@ -68,6 +80,12 @@ pub(crate) struct Frs {
 
 #[derive(Default)]
 pub(crate) struct PeSt {
+    dr: Option<Dr>,
+    /// The last Request named a PPS APDO (PPS Mode starts with the PS_RDY), the explicit contract is on a PPS APDO.
+    pps_pending: bool,
+    pps_mode: bool,
+    /// The end of the last GoodCRC on the link.
+    last_gc: Option<Ps>,
     frs: Option<Frs>,
     frs_t0: Option<Ps>,
     tx: [[PlTx; 3]; 2],
@@ -374,6 +392,7 @@ impl Checker {
         }
         self.cancel(Key::GoodCrc(ei));
         if e.gc_end.is_none() {
+            self.ka_traffic(f.end);
             self.log[ei].gc_end = Some(f.end);
             if m.hdr.id == e.msg.hdr.id {
                 self.pe_acked(ei);
@@ -386,6 +405,7 @@ impl Checker {
     fn pe_dut_msg(&mut self, idx: usize, f: &Frame) {
         let e = self.log[idx].clone();
         let m = &e.msg;
+        self.ka_dut_msg();
         self.pe.dut_msgs_since_lp.push(norm(&m.payload()));
         // a DUT message that answers a duplicate: the same response twice
         if self.pe.lp_dup_resp_from.is_some() {
@@ -449,8 +469,14 @@ impl Checker {
             match ty {
                 ctl::PS_RDY => self.dut_ps_rdy(f),
                 ctl::FR_SWAP => self.frs_dut_fr_swap(f),
+                ctl::DATA_RESET_COMPLETE => self.dr_dut_complete(f),
                 ctl::ACCEPT | ctl::REJECT | ctl::WAIT | ctl::NOT_SUPPORTED => {}
                 _ => {}
+            }
+        }
+        if let Some(k) = ka::ectl_type(m) {
+            if k == msg::ectl::EPR_KEEP_ALIVE && !self.pe.roles[Side::Dut.idx()].pr_src {
+                self.ka_dut_keep_alive(f);
             }
         }
         if m.hdr.ext && ty == ext::EPR_SOURCE_CAP && m.ext.is_some_and(|e| e.chunk_no == 0) {
@@ -478,10 +504,11 @@ impl Checker {
         match (q.hdr.ndo > 0 || q.hdr.ext, q.hdr.mtype) {
             (true, dat::REQUEST) | (true, dat::EPR_REQUEST) if !q.hdr.ext => reply(&[ctl::ACCEPT, ctl::REJECT, ctl::WAIT]),
             _ if q.hdr.is_control() && q.hdr.mtype == ctl::SOFT_RESET => reply(&[ctl::ACCEPT]),
-            _ if q.hdr.is_control() && matches!(q.hdr.mtype, ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP | ctl::FR_SWAP) => reply(&[ctl::ACCEPT, ctl::REJECT, ctl::WAIT, ctl::NOT_SUPPORTED]),
+            _ if q.hdr.is_control() && matches!(q.hdr.mtype, ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP | ctl::FR_SWAP | ctl::DATA_RESET) => reply(&[ctl::ACCEPT, ctl::REJECT, ctl::WAIT, ctl::NOT_SUPPORTED]),
             _ if q.hdr.is_control() && q.hdr.mtype == ctl::GET_SOURCE_CAP => (m.hdr.is_data() && ty == dat::SOURCE_CAP) || reply(&[ctl::REJECT, ctl::NOT_SUPPORTED]),
             _ if q.hdr.is_control() && q.hdr.mtype == ctl::GET_SINK_CAP => (m.hdr.is_data() && ty == dat::SINK_CAP) || reply(&[ctl::REJECT, ctl::NOT_SUPPORTED]),
             _ if q.hdr.is_control() && q.hdr.mtype == ctl::GET_SOURCE_CAP_EXT => (m.hdr.ext && ty == ext::SOURCE_CAP_EXT) || reply(&[ctl::NOT_SUPPORTED]),
+            _ if ka::ectl_type(q) == Some(msg::ectl::EPR_KEEP_ALIVE) => ka::ectl_type(m) == Some(msg::ectl::EPR_KEEP_ALIVE_ACK),
             _ if reserved(q) => reply(&[ctl::NOT_SUPPORTED, ctl::REJECT]),
             _ if q.hdr.is_data() && q.hdr.mtype == dat::VENDOR_DEFINED => m.hdr.is_data() && ty == dat::VENDOR_DEFINED || reply(&[ctl::NOT_SUPPORTED]),
             _ => true,
@@ -645,6 +672,7 @@ impl Checker {
     }
 
     fn dut_request(&mut self, idx: usize, f: &Frame) {
+        self.ka_dut_request(f);
         let e = self.log[idx].clone();
         let m = &e.msg;
         let epr = m.hdr.mtype == dat::EPR_REQUEST;
@@ -665,6 +693,7 @@ impl Checker {
         match pos.checked_sub(1).and_then(|i| caps.get(i)) {
             None => self.flag(Rule::RequestValid, f.start, format!("object position {pos} of {}", caps.len())),
             Some(p) => {
+                self.pe.pps_pending = matches!(p, Pdo::Pps { .. });
                 let rdo = Rdo::from_u32(rdo_w, p.is_apdo());
                 if let Err(w) = msg::rdo_valid(&rdo, p) {
                     self.flag(Rule::RequestValid, f.start, w);
@@ -713,6 +742,9 @@ impl Checker {
         if self.pe.frs.is_some() && self.frs_dut_ps_rdy(f) {
             return;
         }
+        if self.pe.dr.is_some() && self.dr_dut_ps_rdy(f) {
+            return;
+        }
         // after an Accept of a Request
         if let (Some(acc), Some(_)) = (self.pe.accept_gc, self.pe.pending_req.clone()) {
             if self.obl.iter().any(|o| o.key == Key::PsRdy) {
@@ -730,6 +762,7 @@ impl Checker {
                 }
                 self.pe.pending_req = None;
                 self.pe.accept_gc = None;
+                self.pe.pps_mode = std::mem::take(&mut self.pe.pps_pending);
                 return;
             }
         }
@@ -836,6 +869,8 @@ impl Checker {
                 match ty {
                     ctl::SOFT_RESET => reply(self, Rule::SoftResetAccept, "no Accept for a Soft_Reset within tReceiverResponse"),
                     ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP => reply(self, Rule::SwapResponse, "no answer to a swap request within tReceiverResponse"),
+                    ctl::DATA_RESET => reply(self, Rule::DataResetResponse, "no answer to Data_Reset within tReceiverResponse"),
+                    ctl::DATA_RESET_COMPLETE => self.dr_lp_complete(),
                     ctl::FR_SWAP => {
                         self.frs_lp_fr_swap(e.end);
                         reply(self, Rule::SwapResponse, "no answer to FR_Swap within tReceiverResponse")
@@ -876,6 +911,10 @@ impl Checker {
                     dat::BIST => self.lp_bist(m, t),
                     _ if reserved(m) => reply(self, Rule::NotSupported, "no Not_Supported for a reserved message type"),
                     _ => {}
+                }
+            } else if ka::ectl_type(m) == Some(msg::ectl::EPR_KEEP_ALIVE) {
+                if self.pe.epr_mode && self.pe.roles[Side::Dut.idx()].pr_src {
+                    reply(self, Rule::EprKeepAliveAck, "no EPR_KeepAlive_Ack within tReceiverResponse");
                 }
             } else if reserved(m) {
                 reply(self, Rule::NotSupported, "no Not_Supported for a reserved message type");
@@ -955,9 +994,11 @@ impl Checker {
         if let Some(p) = pos.checked_sub(1).and_then(|i| caps.get(i)) {
             let rdo = Rdo::from_u32(rdo_w, p.is_apdo());
             valid = msg::rdo_valid(&rdo, p).is_ok();
+            self.pe.pps_pending = matches!(p, Pdo::Pps { .. });
             mv = match p {
                 Pdo::Fixed { mv50, .. } => u32::from(*mv50) * 50,
-                _ => u32::from(rdo.out_raw) * 20,
+                Pdo::Pps { .. } => u32::from(rdo.out_raw) * 20,
+                _ => u32::from(rdo.out_raw) * 25,
             };
         }
         self.pe.pending_req = Some(PendingReq { valid });
@@ -980,6 +1021,7 @@ impl Checker {
                 ctl::DR_SWAP => self.flip_dfp(),
                 ctl::PR_SWAP => self.start_prs(idx, t, Side::Lp),
                 ctl::VCONN_SWAP => self.start_vcs(t),
+                ctl::DATA_RESET => self.dr_start(t),
                 ctl::FR_SWAP => {
                     // the DUT is the New Source (the Initial Sink) and waits for the PS_RDY of the New Sink: PSSourceOffTimer
                     self.frs_accept(t, false);
@@ -1015,6 +1057,7 @@ impl Checker {
                 ctl::DR_SWAP => self.flip_dfp(),
                 ctl::PR_SWAP => self.start_prs(idx, t, Side::Dut),
                 ctl::FR_SWAP => self.frs_accept(t, true),
+                ctl::DATA_RESET => self.dr_start(t),
                 ctl::VCONN_SWAP => self.start_vcs(t),
                 _ => {}
             }
@@ -1049,7 +1092,13 @@ impl Checker {
     fn lp_ps_rdy(&mut self, _idx: usize, t: Ps) {
         // PS_RDY of the LP clears the Sink's PSTransition timer
         self.cancel(Key::PsTrans);
+        if self.pe.ps_trans_gc.is_some() {
+            self.pe.pps_mode = std::mem::take(&mut self.pe.pps_pending);
+        }
         self.pe.ps_trans_gc = None;
+        if self.pe.dr.is_some() && self.dr_lp_ps_rdy(t) {
+            return;
+        }
         if let Some(fr) = self.pe.frs {
             if fr.accept_gc.is_some() {
                 if fr.new_sink == Side::Lp && fr.new_sink_ps_rdy_gc.is_none() {
@@ -1122,6 +1171,7 @@ impl Checker {
         self.init_roles();
         // PS_TRANSITION: the Sink's Hard Reset
         if f.side == Side::Dut {
+            self.ka_dut_hard_reset(f);
             if let Some(o) = self.resolve(Key::PsTrans) {
                 let gc = self.pe.ps_trans_gc.unwrap_or(0);
                 let dt = f.start.saturating_sub(gc);
@@ -1141,6 +1191,9 @@ impl Checker {
         self.pe.roles[Side::Lp.idx()] = super::pe::Roles { pr_src: !src, dfp: !src };
         self.pe.prs = None;
         self.pe.vcs = None;
+        self.pe.dr = None;
+        self.pe.pps_mode = false;
+        self.pe.pps_pending = false;
         self.pe.pending_req = None;
         self.pe.accept_gc = None;
         self.pe.epr_mode = false;
@@ -1227,6 +1280,9 @@ impl Checker {
     }
 
     pub(crate) fn pe_vconn(&mut self, t: Ps, side: Side, _pin: usize, on: bool) {
+        if side == Side::Dut {
+            self.dr_dut_vconn(t, on);
+        }
         if side == Side::Dut && !on {
             // make before break: the new VCONN Source has to be on before the old one lets go
             if let Some((Side::Dut, until)) = self.pe.vconn_watch {
@@ -1287,6 +1343,8 @@ impl Checker {
         self.pe.tx[o][0] = PlTx { last: None, expect: Some(0) };
         self.pe.pending_req = None;
         self.pe.accept_gc = None;
+        self.pe.pps_mode = false;
+        self.pe.pps_pending = false;
         self.pe.prs = None;
         self.pe.vcs = None;
         self.cancel(Key::PsRdy);
@@ -1302,7 +1360,7 @@ impl Checker {
             return;
         }
         self.frs_dut_open(t);
-        for (key, t0, min, name) in [(Key::PrsOffEr, self.pe.prs_off_t0, limu("tPSSourceOff_min_ms", 750), "tPSSourceOff"), (Key::PrsOnEr, self.pe.prs_on_t0, limu("tPSSourceOn_min_ms", 390), "tPSSourceOn")] {
+        for (key, t0, min, name) in [(Key::PrsOffEr, self.pe.prs_off_t0, limu("tPSSourceOff_min_ms", 750), "tPSSourceOff"), (Key::PrsOnEr, self.pe.prs_on_t0, limu("tPSSourceOn_min_ms", 390), "tPSSourceOn"), (Key::DrFail, self.pe.dr.map(|d| d.t0), limu("tDataResetFail_min_ms", 300), "tDataResetFail"), (Key::DrFailUfp, self.pe.dr.map(|d| d.t0), limu("tDataResetFailUFP_min_ms", 450), "tDataResetFailUFP")] {
             if let (Some(o), Some(t0)) = (self.resolve(key), t0) {
                 if t < t0 + min * MS {
                     self.flag(o.rule, t, format!("ErrorRecovery {} ms after the start of the timer, before {name}", t.saturating_sub(t0) / MS));

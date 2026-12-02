@@ -21,6 +21,9 @@
 //   53 new Source PS_RDY 300 ms after the old one (UPD-E18)   54 Source_Capabilities 10 ms after the new Source's PS_RDY (UPD-E19)   55 old Source discharges VBUS in 680 ms (UPD-E28)
 //   56 old Source asserts Rd after its PS_RDY (UPD-E29)   57 no ErrorRecovery when the old Source's PS_RDY does not come (UPD-E30)   58 no ErrorRecovery when the new Source's PS_RDY does not come (UPD-E31)
 //   59 PR_Swap Accept 16 ms late (UPD-E14)
+//   Fast Role Swap: 60 FRS signal of 130 us (UPD-F1)   62 New Sink asserts Rd after its PS_RDY (UPD-F5)   63 New Sink PS_RDY 20 ms after the Accept (UPD-F4)   64 no ErrorRecovery without FR_Swap (UPD-F8)
+//   65 FR_Swap 20 ms after the detection (UPD-F2)   66 New Source VBUS 300 us late (UPD-F3)   67 no ErrorRecovery when the New Sink's PS_RDY does not come (UPD-E30)
+//   68 New Source asserts Rp after its PS_RDY (UPD-F7)   69 New Source PS_RDY 20 ms after the New Sink's (UPD-F6)
 `timescale 1ps/1ps
 
 module usbpd_port #(
@@ -31,6 +34,8 @@ module usbpd_port #(
   input  wire [7:0]  ract,                  // an AMS the port starts after the first contract: 1 Get_Source_Cap 2 Soft_Reset 3 Hard_Reset 4 DR_Swap 5 VCONN_Swap 6 Discover Identity 7 Get_Sink_Cap 8 BIST carrier
   input  wire [15:0] ract_ms,
   input  wire [15:0] snk_mv,                // the highest fixed voltage a Sink asks for (mV)
+  input  wire        frs_en,                // Fast Role Swap enabled: an Initial Sink watches CC for the FRS signal, ract 11 signals one, ract 12 sends FR_Swap without a signal
+  input  wire        s1_lo, input wire s2_lo,   // the line is held low by the partner's strong driver (the FRS signal)
   output reg  [1:0]  c1_rp, output reg c1_rd, output reg c1_ra, output reg c1_oe, output reg c1_tx,
   output reg  [1:0]  c2_rp, output reg c2_rd, output reg c2_ra, output reg c2_oe, output reg c2_tx,
   input  wire [1:0]  s1_snk, input wire [1:0] s1_src, input wire s1_line,
@@ -45,6 +50,7 @@ module usbpd_port #(
                    P_WAIT_ACCEPT = 10, P_WAIT_PSRDY = 11, P_HR_SENT = 12, P_HR_SRC_WAIT = 13, P_HR_SRC_OFF = 14, P_HR_SRC_ON = 15, P_HR_SNK = 16, P_WAIT_RESP = 17, P_REPLY_SENT = 18,
                    P_SOFT_SENT = 19, P_CAPS_RETRY = 20, P_VC_WAIT = 21, P_VC_PSRDY = 22,
                    P_PRS_OLD_WAIT = 23, P_PRS_PSRDY_SENT = 24, P_PRS_OLD_WAITON = 25, P_PRS_NEW_WAIT = 26, P_PRS_NEW_VBUS = 27, P_PRS_NEW_PSRDY = 28;
+  localparam [5:0] P_FRS_WAIT = 32, P_FRS_NS_PSRDY = 33, P_FRS_NS_SENT = 34, P_FRS_NS_WAIT = 35, P_FRS_NSRC_VBUS = 36, P_FRS_NSRC_INIT = 37, P_FRS_NSRC_SENT = 38, P_FRS_NSRC_ACC = 39, P_FRS_NSRC_OFF = 40, P_FRS_NSRC_RP = 41, P_FRS_NSRC_PSRDY = 42;
   localparam [2:0] T_USNK = 0, T_AWSNK = 1, T_ASNK = 2, T_USRC = 3, T_AWSRC = 4, T_ASRC = 5, T_GAP = 6;
   localparam integer UI = 10;
 
@@ -112,7 +118,8 @@ module usbpd_port #(
   reg [31:0] pm_obj [0:6];
   reg [31:0] rm_obj [0:6];
   // policy engine
-  reg [4:0]  pe_st;
+  reg [5:0]  pe_st;
+  integer    lo_cnt, frs_t0;
   integer    prs_t0, prs_off_at, prs_ps_at, prs_rx_at, er_len;
   reg        prs_a, prs_b, er_act;
   integer    pe_due, caps_n, hr_cnt, ract_at, low_at, bist_at, carrier_len_us;
@@ -141,6 +148,7 @@ module usbpd_port #(
     lvl_d = 0; half = 0; rx_act = 0; rx_hi = 0; rx_err = 0; rx_msg = 0; rx_hr = 0; ic = 255; idle_c = 0; rsb = 0; rxn = 0; rx_end_us = 0; last_busy_us = 0; win = 0; rsym = 0; rx_lo = 0; rcrc = 0;
     tx_id = 0; rid = 0; gc_id = 0; sent_id = 0; sent_ty = 0; jump_used = 0; rid_v = 0; gc_pend = 0; pl_req = 0; pl_sent = 0; pl_ok = 0; pl_fail = 0; ca_wait = 0; fault_used = 0; pm_ext = 0; rm_p = 0; hr_tx_p = 0;
     gc_at = 0; pl_not_before = 0; pl_deadline = 0; pl_retry = 0; pm_hdr = 0; rm_hdr = 0; pm_ndo = 0;
+    lo_cnt = 0; frs_t0 = 0;
     prs_t0 = 0; prs_off_at = 0; prs_ps_at = 0; prs_rx_at = 0; er_len = 0; prs_a = 0; prs_b = 0; er_act = 0;
     pe_st = P_OFF; pe_due = 0; caps_n = 0; hr_cnt = 0; ract_at = 0; low_at = 0; bist_at = 0; pr_src = 0; dfp = 0; have_contract = 0; ract_arm = 0; ract_done = 0; saw_low = 0; bist_td = 0;
     bist_pend = 0; pe_att_d = 0; low_seen = 0; flip_pend = 0; vc_i_on = 0; act = 0; c_mv = 0;
@@ -223,7 +231,7 @@ module usbpd_port #(
   // ErrorRecovery (TC 4.5.2.2.2): both terminations off for tErrorRecovery (25 ms, 240 ms after VCONN was supplied), then the port starts over
   task enter_er;
     begin
-      er_act = 1; er_len = (vconn_en || vconn_swap_on) ? 240000 : 25000;
+      er_act = 1; er_len = (vconn_en || vconn_swap_on) ? 240100 : 25100;
       att = 0; vbus_pend = 0; vconn_pend = 0; vbus_on = 0; pe_vbus_ovr = 0; vbus_hr_off = 0;
       if (vconn_en || vconn_swap_on) begin vconn_off_pend = 1; vconn_off_due = now + 20000; end
       tc_st = T_GAP; tc_to = (ROLE == 2) ? T_USNK : (ROLE == 0 ? T_USRC : T_USNK); tc_t0 = now;
@@ -242,6 +250,15 @@ module usbpd_port #(
         pe_st = P_PRS_NEW_WAIT; pe_due = now + ((fault == 8'd57) ? 100000000 : 835000);
         if (fault == 8'd52) begin tc_st = T_ASRC; att_src = 1; rp_lvl = 3; vbus_on = 1; pe_vbus_ovr = 0; prs_a = 1; end
       end
+    end
+  endtask
+
+  // Fast Role Swap, Initial Source: discard the messages, stop sourcing VBUS and pull CC low for tFRSwapTx (PD 10.3)
+  task frs_signal;
+    begin
+      pl_req = 0; pl_sent = 0; gc_pend = 0; tc_hold = 1; vbus_on = 0; pe_vbus_ovr = 0; prs_b = 0;
+      tx_gc = 1; tx_busy = 0; tx_oe = 1; tx_lvl = 0; tx_hold = (fault == 8'd60) ? 390 : 270;
+      pe_st = P_FRS_WAIT; pe_due = now + ((fault == 8'd64) ? 100000000 : 50000);
     end
   endtask
 
@@ -387,6 +404,18 @@ module usbpd_port #(
     ready = (pe_st == P_READY);
     if (att_src && att && pe_st == P_OFF && bus >= 4750 && vbus_out != 0) pe_start_src;
 
+    // Fast Role Swap, Initial Sink: the line held low for 40 us is the FRS signal; a sink with a contract does not take the loss of VBUS for a disconnect
+    if (frs_en && att && !att_src && !pr_src && have_contract && tc_st == T_ASNK) begin
+      tc_hold = 1;
+      if (pe_st == P_READY) begin
+        if (orient ? s2_lo : s1_lo) begin if (lo_cnt < 1000) lo_cnt = lo_cnt + 1; end else lo_cnt = 0;
+        if (lo_cnt == 120) begin
+          frs_t0 = now; pl_req = 0; pl_sent = 0; gc_pend = 0; ca_wait = 0;
+          pe_st = P_FRS_NSRC_VBUS; pe_due = now + ((fault == 8'd66) ? 300 : 0);
+        end
+      end
+    end else lo_cnt = 0;
+
     case (pe_st)
       P_SRC_STARTUP: if (now >= pe_due) send_caps;
       P_CAPS_SENT: begin
@@ -438,6 +467,7 @@ module usbpd_port #(
           end
           5: begin pe_st = P_TRANS; pe_due = now + ((fault == 8'd24) ? 10000 : 30000); end
           6: begin prs_begin; end
+          8: begin pe_st = P_FRS_NS_PSRDY; pe_due = now + ((fault == 8'd63) ? 20000 : 3000); end
           default: pe_st = P_READY;
         endcase
         act = 0;
@@ -471,6 +501,34 @@ module usbpd_port #(
           tc_hold = 0; have_contract = 0; ready = 0; caps_n = 0; pe_st = P_SRC_STARTUP; pe_due = now + ((fault == 8'd54) ? 10000 : 30000);
         end else if (pl_fail) enter_er;
       end
+      P_FRS_WAIT: if (now >= pe_due && !rm_p) enter_er;
+      P_FRS_NS_PSRDY: if (now >= pe_due && !pl_req && !pl_sent) begin
+        if (fault != 8'd62) begin tc_st = T_ASNK; att_src = 0; end
+        pr_src = 0; pe_msg(5'd6, 3'd0, 0, 0, 0, 0, 1'b0, 0); pe_st = P_FRS_NS_SENT; prs_ps_at = now;
+      end
+      P_FRS_NS_SENT: begin
+        if (fault == 8'd62 && !prs_b && now >= prs_ps_at + 1000) begin prs_b = 1; tc_st = T_ASNK; att_src = 0; end
+        if (pl_ok) begin pe_st = P_FRS_NS_WAIT; pe_due = now + 480000; end else if (pl_fail) enter_er;
+      end
+      P_FRS_NS_WAIT: if (now >= pe_due && !rm_p) enter_er;
+      P_FRS_NSRC_VBUS: if (now >= pe_due && bus <= 5500) begin
+        vbus_on = 1; pe_vbus_ovr = 0; pe_st = P_FRS_NSRC_INIT; pe_due = frs_t0 + ((fault == 8'd65) ? 20000 : 2000);
+      end
+      P_FRS_NSRC_INIT: if (now >= pe_due && !pl_req && !pl_sent) begin pe_msg(5'd19, 3'd0, 0, 0, 0, 0, 1'b0, 0); pe_st = P_FRS_NSRC_SENT; end
+      P_FRS_NSRC_SENT: begin
+        if (pl_ok) begin pe_st = P_FRS_NSRC_ACC; pe_due = now + 30000; end else if (pl_fail) enter_er;
+      end
+      P_FRS_NSRC_ACC: if (now >= pe_due && !rm_p) enter_er;
+      P_FRS_NSRC_OFF: if (now >= pe_due && !rm_p) enter_er;
+      P_FRS_NSRC_RP: if (now >= pe_due && !pl_req && !pl_sent) begin
+        if (fault != 8'd68) begin tc_st = T_ASRC; att_src = 1; rp_lvl = 3; end
+        pr_src = 1; pe_msg(5'd6, 3'd0, 0, 0, 0, 0, 1'b0, 0); pe_st = P_FRS_NSRC_PSRDY; prs_ps_at = now; prs_b = 0;
+      end
+      P_FRS_NSRC_PSRDY: begin
+        if (fault == 8'd68 && !prs_b && now >= prs_ps_at + 1000) begin prs_b = 1; tc_st = T_ASRC; att_src = 1; rp_lvl = 3; end
+        if (pl_ok) begin tc_hold = 0; have_contract = 0; ready = 0; caps_n = 0; pe_st = P_SRC_STARTUP; pe_due = now + 30000; end
+        else if (pl_fail) enter_er;
+      end
       P_VC_PSRDY: if (now >= pe_due && vc_i_on) begin pe_msg(5'd6, 3'd0, 0, 0, 0, 0, 1'b0, 0); vc_i_on = 0; end else if (!vc_i_on && pl_ok) pe_st = P_READY;
       P_VC_WAIT: if (now >= pe_due) pe_st = P_READY;
       P_WAIT_RESP: if (now >= pe_due && !rm_p) pe_st = P_READY;
@@ -487,6 +545,8 @@ module usbpd_port #(
             6: begin pe_msg(5'd15, 3'd1, 32'hFF00A801, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
             7: begin pe_msg(5'd8, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
             8: begin pe_msg(5'd3, 3'd1, 32'h50000000, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
+            11: begin frs_signal; end
+            12: begin pe_msg(5'd19, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
             10: begin pe_msg(5'd10, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; act = 7; end
             9: begin pe_msg(5'd7, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
             default: begin end
@@ -637,6 +697,7 @@ module usbpd_port #(
             else if (pe_st == P_SOFT_SENT) begin rid_v = 0; pe_start_src_or_wait; end
             else if (pe_st == P_WAIT_RESP && act == 3) begin dfp = ~dfp; act = 0; pe_st = P_READY; end
             else if (pe_st == P_WAIT_RESP && act == 7) begin act = 0; prs_begin; end
+            else if (pe_st == P_FRS_NSRC_ACC) begin pe_st = P_FRS_NSRC_OFF; pe_due = now + ((fault == 8'd67) ? 100000000 : 835000); end
             else if (pe_st == P_WAIT_RESP && act == 4) begin
               act = 0;
               if (vconn_en || vconn_swap_on) begin pe_st = P_VC_WAIT; pe_due = now + 150000; end
@@ -654,6 +715,11 @@ module usbpd_port #(
               // the new Source is up: this port is the Sink now
               pr_src = 0; att_src = 0; tc_hold = 0; rid_v = 0; have_contract = 0; ready = 0; pe_st = P_SNK_WAIT_CAPS; pe_due = now + 465000;
             end
+            else if (pe_st == P_FRS_NS_WAIT) begin
+              // the New Source is up: this port is the Sink now
+              tc_hold = 0; rid_v = 0; have_contract = 0; ready = 0; pe_st = P_SNK_WAIT_CAPS; pe_due = now + 465000;
+            end
+            else if (pe_st == P_FRS_NSRC_OFF) begin rid_v = 0; pe_st = P_FRS_NSRC_RP; pe_due = now + ((fault == 8'd69) ? 20000 : 3000); end
             else if (pe_st == P_PRS_NEW_WAIT) begin rid_v = 0; prs_a = (fault == 8'd52); prs_rx_at = now; pe_st = P_PRS_NEW_VBUS; end
           end
           5'd7: begin  // Get_Source_Cap
@@ -672,6 +738,10 @@ module usbpd_port #(
           5'd13: begin  // Soft_Reset
             tx_id = 0; rid_v = 1; rid = 0; pl_req = 0; pl_sent = 0; have_contract = 0; pe_vbus_ovr = pe_vbus_ovr;
             pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, 0); act = 2; pe_st = P_REPLY_SENT;
+          end
+          5'd19: begin  // FR_Swap: only the Initial Source that signalled expects it
+            if (pe_st == P_FRS_WAIT) begin pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, 0); act = 8; pe_st = P_REPLY_SENT; end
+            else pe_msg(5'd16, 3'd0, 0, 0, 0, 0, 1'b0, 0);
           end
           5'd10: begin  // PR_Swap: a DRP with a contract accepts, the roles swap after the Accept's GoodCRC
             if (ROLE == 2 && have_contract && pe_st == P_READY) begin pe_msg(5'd3, 3'd0, 0, 0, 0, 0, 1'b0, (fault == 8'd59) ? 16000 : 0); act = 6; pe_st = P_REPLY_SENT; end

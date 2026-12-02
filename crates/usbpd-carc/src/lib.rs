@@ -26,7 +26,7 @@ use usbpd::typec::{PortRole, TryMode};
 const PRINT_LIMIT: usize = 40;
 
 /// The partner faults of `+LPFAULT=n` (1-based).
-pub const FAULTS: &[Fault] = &[Fault::NoPsRdy, Fault::IgnoreFirstGoodCrc, Fault::OverCurrentRequest, Fault::GoodCrcLate, Fault::NoGoodCrc, Fault::NoSourceCapAfterReset, Fault::NoPrsPsRdyOld, Fault::NoPrsPsRdyNew];
+pub const FAULTS: &[Fault] = &[Fault::NoPsRdy, Fault::IgnoreFirstGoodCrc, Fault::OverCurrentRequest, Fault::GoodCrcLate, Fault::NoGoodCrc, Fault::NoSourceCapAfterReset, Fault::NoPrsPsRdyOld, Fault::NoPrsPsRdyNew, Fault::NoFrSwap];
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
     init.input_index(n).unwrap_or_else(|| panic!("usbpd-carc: instance {} has no input port `{n}`", init.instance))
@@ -45,6 +45,7 @@ struct PinPorts {
     snk: usize,
     src: usize,
     line: usize,
+    lo: usize,
 }
 
 struct Ports {
@@ -116,6 +117,7 @@ fn script(name: &str) -> Vec<(Ps, Act)> {
         "scext" => vec![a(100, Act::GetSourceCapExt)],
         "req" => vec![a(100, Act::Request(1, 90))],
         "epr" => vec![a(100, Act::EnterEpr)],
+        "frs" => vec![a(100, Act::FastRoleSwap)],
         "bist" => vec![a(100, Act::BistCarrier)],
         "bistbad" => vec![a(100, Act::BistRaw(9 << 28))],
         "bisttd" => vec![a(100, Act::BistRaw(8 << 28))],
@@ -148,6 +150,7 @@ impl Foreign for UsbpdLp {
             snk: idx_out(init, &format!("s{i}_snk")),
             src: idx_out(init, &format!("s{i}_src")),
             line: idx_out(init, &format!("s{i}_line")),
+            lo: idx_out(init, &format!("s{i}_lo")),
         };
         let p = Ports { pins: [pin(1), pin(2)], vbus: idx_in(init, "d_vbus"), vconn: idx_in(init, "d_vconn"), l_vbus: idx_out(init, "l_vbus"), l_vconn: idx_out(init, "l_vconn") };
         let role = match g("LP_ROLE", 1) {
@@ -166,6 +169,7 @@ impl Foreign for UsbpdLp {
         cfg.ui = 10 * clk_ps;
         cfg.pd = g("PD", 1) != 0;
         cfg.epr = g("EPR", 0) != 0;
+        cfg.frs = init.plusarg("FRS=").is_some_and(|v| v != "0");
         if role == PortRole::Drp {
             cfg.tc.timers.drp = (61 + seed % 13) * MS;
         }
@@ -310,6 +314,7 @@ impl UsbpdLp {
                 Src::Rd => 2,
             });
             io.set_output(pp.line, u64::from(s.line == Line::Hi));
+            io.set_output(pp.lo, u64::from(s.line == Line::Lo));
         }
         let (lv, lc) = if self.plugged { (self.lp_vbus, self.lp_vconn) } else { (0, [false; 2]) };
         io.set_output(self.p.l_vbus, u64::from(lv));

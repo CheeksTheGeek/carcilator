@@ -11,6 +11,7 @@ impl Node {
 
     pub(super) fn on_msg_frame(&mut self, t: Ps, t_end: Ps, m: Msg) {
         let pos = pos_of(m.sop);
+        self.last_traffic = t_end;
         if m.hdr.is_control() && m.hdr.mtype == ctl::GOOD_CRC {
             let mut hit = self.infl.as_ref().is_some_and(|i| i.id == m.hdr.id && i.msg.sop == m.sop && i.timer.is_some());
             if hit && self.has(Fault::IgnoreFirstGoodCrc) && !self.ignored_gc {
@@ -155,6 +156,11 @@ impl Node {
                     self.s = S::SwapSourceStart(at);
                     self.arm(at);
                 }
+                (ctl::DATA_RESET_COMPLETE, S::DrRun) => {
+                    self.dr = None;
+                    self.dr_done += 1;
+                    self.become_ready(t);
+                }
                 (ctl::PS_RDY, S::VcOn(_)) => {
                     let by = t + self.pick(t::T_VCONN_SOURCE_TIMEOUT);
                     let _ = by;
@@ -166,7 +172,7 @@ impl Node {
                     self.s = S::SoftWait(by);
                     self.arm(by);
                 }
-                (ctl::GET_SOURCE_CAP | ctl::GET_SINK_CAP | ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP | ctl::GET_SOURCE_CAP_EXT | ctl::FR_SWAP, S::WaitResp(a, _)) => {
+                (ctl::GET_SOURCE_CAP | ctl::GET_SINK_CAP | ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP | ctl::GET_SOURCE_CAP_EXT | ctl::FR_SWAP | ctl::DATA_RESET, S::WaitResp(a, _)) => {
                     let by = t + self.pick(t::T_SENDER_RESPONSE);
                     self.s = S::WaitResp(a, by);
                     self.arm(by);
@@ -463,19 +469,23 @@ impl Node {
                 if t >= at {
                     // the New Sink's PS_RDY carries the Sink role (PD 10.4)
                     self.pr_src = false;
-                    self.ctl(t, ctl::PS_RDY, false);
+                    if !self.has(Fault::NoPrsPsRdyOld) {
+                        self.ctl(t, ctl::PS_RDY, false);
+                    }
                     self.s = S::PrOldSrcOff(Ps::MAX);
                 } else {
                     self.arm(at);
                 }
             }
             S::Hr(ph, at) => self.hr_step(t, ph, at),
+            S::DrRun => self.dr_step(t),
             S::Ready => {
                 if self.pending_epr_caps && self.txq.is_empty() && self.infl.is_none() {
                     self.pending_epr_caps = false;
                     self.send_epr_caps(t);
                     return;
                 }
+                self.keep_alive(t);
                 self.run_script(t);
             }
             _ => {}
@@ -509,6 +519,43 @@ impl Node {
         }
         self.ext_msg(t, ext::EPR_SOURCE_CAP, b);
         self.s = S::SrcWaitReq(Ps::MAX);
+    }
+
+    /// The keep alive duties of PPS Mode and EPR Mode (PD 7.31.16, 7.31.18, 7.30.5).
+    fn keep_alive(&mut self, t: Ps) {
+        if !self.txq.is_empty() || self.infl.is_some() || self.tx.is_some() || self.pending_gc.is_some() {
+            return;
+        }
+        if self.pr_src {
+            let (limit, why) = if self.epr_mode { (t::T_SOURCE_EPR_KEEP_ALIVE, "SourceEPRKeepAliveTimer") } else if self.contract.as_ref().is_some_and(|c| c.pps) { (t::T_PPS_TIMEOUT.0 + (t::T_PPS_TIMEOUT.1 - t::T_PPS_TIMEOUT.0) / 2, "SourcePPSCommTimer") } else { return };
+            let due = self.last_traffic + limit;
+            if t >= due {
+                self.note(t, format!("{why} expired"));
+                self.send_hard_reset(t);
+            } else {
+                self.arm(due);
+            }
+            return;
+        }
+        if self.epr_mode && !self.has(Fault::NoEprKeepAlive) {
+            let due = self.last_traffic + t::T_SINK_EPR_KEEP_ALIVE;
+            if t >= due {
+                self.ext_msg(t, ext::EXTENDED_CONTROL, vec![msg::ectl::EPR_KEEP_ALIVE, 0]);
+                self.last_traffic = t;
+            } else {
+                self.arm(due);
+            }
+        } else if self.contract.as_ref().is_some_and(|c| c.pps) && !self.has(Fault::NoPpsKeepAlive) {
+            let due = self.last_traffic + t::T_PPS_REQUEST_NOM;
+            if t >= due {
+                if let Some((pos, p, epr)) = self.apdo_req {
+                    self.send_request_apdo(t, pos, p, epr);
+                    self.last_traffic = t;
+                }
+            } else {
+                self.arm(due);
+            }
+        }
     }
 
     fn run_script(&mut self, t: Ps) {
@@ -604,11 +651,60 @@ impl Node {
                 self.s = S::FrsWaitSwap(by);
                 self.arm(by);
             }
+            Act::DataReset => {
+                self.ctl(t, ctl::DATA_RESET, true);
+                self.s = S::WaitResp(Ams::DataReset, by);
+            }
             Act::BistCarrier => {
                 self.data(t, dat::BIST, vec![5 << 28], true);
                 self.s = S::WaitResp(Ams::Other, by);
             }
         }
+    }
+
+    /// The PDOs of the Source's EPR_Source_Capabilities: seven SPR positions, then the EPR PDOs.
+    fn epr_pdo_list(&self) -> Vec<Pdo> {
+        let mut v: Vec<Pdo> = self.cfg.src_pdos.clone();
+        v.resize(7, Pdo::fixed(0, 0));
+        v.push(Pdo::fixed(28000, 5000));
+        v.push(Pdo::EprAvs { peak: 0, max_mv100: 280, min_mv100: 150, pdp_w: 140 });
+        v
+    }
+
+    /// The APDO the Sink asks for (`epr`: in EPR Mode, from the EPR capabilities): the PPS APDO, or the AVS APDO.
+    fn apdo_choice(&self, epr: bool) -> Option<(u8, Pdo)> {
+        let find = |f: &dyn Fn(&Pdo) -> bool| self.src_caps_rx.iter().position(f).map(|i| (i as u8 + 1, self.src_caps_rx[i]));
+        if self.cfg.snk_avs {
+            let r = if epr { find(&|p| matches!(p, Pdo::EprAvs { .. })) } else { find(&|p| matches!(p, Pdo::SprAvs { .. })) };
+            if r.is_some() {
+                return r;
+            }
+        }
+        if self.cfg.snk_pps && !epr {
+            return find(&|p| matches!(p, Pdo::Pps { .. }));
+        }
+        None
+    }
+
+    /// Request an APDO: PPS 9 V (20 mV units) / AVS 9 V (SPR) or 20 V (EPR) in 25 mV units, 2 A.
+    fn send_request_apdo(&mut self, t: Ps, pos: u8, p: Pdo, epr: bool) {
+        let (out_raw, mv, pps) = match p {
+            Pdo::Pps { .. } => (450u16, 9000, true),
+            Pdo::SprAvs { .. } => (360, 9000, false),
+            _ => (800, 20000, false),
+        };
+        let r = Rdo { pos, epr_capable: self.cfg.epr, out_raw, op: 40, ..Default::default() };
+        let mut objs = vec![r.to_u32_apdo()];
+        if epr {
+            objs.push(p.to_u32());
+        }
+        self.pending_pdo = Some(p);
+        self.contract_pending = Some(Contract { pos, mv, ma: 2000, apdo: true, pps });
+        self.apdo_req = Some((pos, p, epr));
+        let h = self.hdr(if epr { dat::EPR_REQUEST } else { dat::REQUEST }, Sop::Sop);
+        self.queue(t, Sop::Sop, Msg::data(Sop::Sop, h, objs), true, 0);
+        self.req_pos = pos;
+        self.s = S::SnkWaitAccept(Ps::MAX);
     }
 
     fn pdo_choice(&self) -> Option<(u8, Pdo)> {
@@ -807,6 +903,15 @@ impl Node {
                 self.swap_kind = Some(Ams::FrSwap);
                 self.reply(t, ctl::ACCEPT);
             }
+            ctl::DATA_RESET if self.cfg.data_reset && self.contract.is_some() => {
+                self.swap_kind = Some(Ams::DataReset);
+                self.reply(t, ctl::ACCEPT);
+            }
+            ctl::DATA_RESET_COMPLETE if matches!(self.s, S::DrRun) && !self.dfp => {
+                self.dr = None;
+                self.dr_done += 1;
+                self.become_ready(t);
+            }
             ctl::GET_STATUS | ctl::GET_PPS_STATUS | ctl::GET_COUNTRY_CODES | ctl::GET_SINK_CAP_EXT | ctl::GET_SOURCE_INFO | ctl::GET_REVISION | ctl::FR_SWAP | ctl::DATA_RESET | ctl::GOTO_MIN | ctl::PING => {
                 self.not_supported(t);
             }
@@ -869,6 +974,10 @@ impl Node {
                     }
                 }
             }
+            Some(Ams::DataReset) => {
+                self.swap_kind = None;
+                self.dr_begin(t_end);
+            }
             Some(Ams::FrSwap) => {
                 self.tc.hold = true;
                 if self.pr_src {
@@ -903,6 +1012,79 @@ impl Node {
             }
             _ => {}
         }
+    }
+
+    fn dr_begin(&mut self, t0: Ps) {
+        self.note(t0, "Data Reset begins");
+        self.dr = Some(Dr { t0, holder_me: self.vconn_src, off_at: None, on_done: false, ps_queued: false, ps_gc: None });
+        self.s = S::DrRun;
+        self.arm(t0 + 20 * MS);
+    }
+
+    /// The Data Reset process (PD 7.1.2, 4.6): the VCONN power cycle, then after tDataReset the DFP sends Data_Reset_Complete.
+    fn dr_step(&mut self, t: Ps) {
+        let Some(mut d) = self.dr else {
+            self.become_ready(t);
+            return;
+        };
+        let dfp = self.dfp;
+        if d.holder_me && d.off_at.is_none() && t >= d.t0 + 20 * MS {
+            self.tc.vconn_ovr = Some(false);
+            self.vconn_src = false;
+            d.off_at = Some(t);
+            self.arm(t + US);
+            self.note(t, "Data Reset: VCONN off");
+        }
+        if let Some(off) = d.off_at {
+            if d.holder_me && dfp && !d.on_done && t >= off + 15 * MS {
+                self.tc.vconn_ovr = Some(true);
+                self.vconn_src = true;
+                d.on_done = true;
+                self.arm(t + US);
+            }
+            if d.holder_me && !dfp && !d.ps_queued && t >= off + 2 * MS {
+                self.ctl(t, ctl::PS_RDY, false);
+                d.ps_queued = true;
+            }
+        }
+        if !d.holder_me && dfp && !d.on_done {
+            if let Some(g) = d.ps_gc {
+                if t >= g + 15 * MS {
+                    self.tc.vconn_ovr = Some(true);
+                    self.vconn_src = true;
+                    d.on_done = true;
+                    self.arm(t + US);
+                }
+            }
+        }
+        let cycle_done = if d.holder_me { d.on_done || !dfp } else { d.on_done || d.ps_gc.is_none() && t >= d.t0 + 100 * MS };
+        if dfp {
+            let at = d.t0 + 225 * MS;
+            if t >= at && cycle_done && self.txq.is_empty() && self.infl.is_none() && self.tx.is_none() {
+                if self.has(Fault::NoDataResetComplete) {
+                    self.dr = Some(d);
+                    return;
+                }
+                self.ctl(t, ctl::DATA_RESET_COMPLETE, false);
+                self.dr = Some(d);
+                self.s = S::DrRun;
+                return;
+            }
+            self.arm(at.max(t + US));
+        } else if t >= d.t0 + t::T_DATA_RESET_FAIL_UFP_MIN + 50 * MS {
+            self.note(t, "DataResetFailUFPTimer expired: ErrorRecovery");
+            self.dr = None;
+            self.tc.direct_error_recovery(t);
+            return;
+        } else {
+            self.arm(d.t0 + t::T_DATA_RESET_FAIL_UFP_MIN + 50 * MS);
+        }
+        if let Some(off) = d.off_at {
+            if !d.on_done {
+                self.arm((off + 15 * MS).max(t + US));
+            }
+        }
+        self.dr = Some(d);
     }
 
     fn is_initiator_marker(&self) -> bool {
@@ -951,6 +1133,11 @@ impl Node {
                 self.swap_kind = None;
                 self.become_ready(t);
             }
+            S::DrRun => {
+                if let Some(d) = self.dr.as_mut() {
+                    d.ps_gc = Some(t_end + 600 * US);
+                }
+            }
             S::WaitResp(..) | S::Ready => {}
             _ => {}
         }
@@ -966,13 +1153,17 @@ impl Node {
                     self.not_supported(t);
                     return;
                 }
+                if let Some((pos, p)) = self.apdo_choice(false) {
+                    self.send_request_apdo(t, pos, p, false);
+                    return;
+                }
                 if let Some((pos, p)) = self.pdo_choice() {
                     let ma = match p {
                         Pdo::Fixed { ma10, .. } => ma10,
                         _ => 0,
                     };
                     let mv = p.fixed_mv().unwrap_or(0);
-                    self.contract_pending = Some(Contract { pos, mv, ma: u32::from(ma) * 10, apdo: false });
+                    self.contract_pending = Some(Contract { pos, mv, ma: u32::from(ma) * 10, apdo: false, pps: false });
                     self.send_request(t, pos, self.cfg.snk_op_ma10);
                 }
             }
@@ -984,7 +1175,10 @@ impl Node {
                 self.s = S::SrcWaitReq(Ps::MAX);
                 let o = m.objs[0];
                 let pos = (o >> 28) as usize;
-                let caps = self.cfg.src_pdos.clone();
+                let mut caps = self.cfg.src_pdos.clone();
+                if m.hdr.mtype == dat::EPR_REQUEST {
+                    caps = self.epr_pdo_list();
+                }
                 let pdo = if pos >= 1 { caps.get(pos - 1).copied() } else { None };
                 let Some(pdo) = pdo else {
                     self.slow_reply(t, ctl::REJECT);
@@ -999,9 +1193,10 @@ impl Node {
                 }
                 let (mv, ma) = match pdo {
                     Pdo::Fixed { mv50, .. } => (u32::from(mv50) * 50, u32::from(rdo.op) * 10),
-                    _ => (u32::from(rdo.out_raw) * 20, u32::from(rdo.op) * 50),
+                    Pdo::Pps { .. } => (u32::from(rdo.out_raw) * 20, u32::from(rdo.op) * 50),
+                    _ => (u32::from(rdo.out_raw) * 25, u32::from(rdo.op) * 50),
                 };
-                self.contract_pending = Some(Contract { pos: pos as u8, mv, ma, apdo: pdo.is_apdo() });
+                self.contract_pending = Some(Contract { pos: pos as u8, mv, ma, apdo: pdo.is_apdo(), pps: matches!(pdo, Pdo::Pps { .. }) });
                 self.req_pos = pos as u8;
                 self.slow_reply(t, ctl::ACCEPT);
             }
@@ -1103,6 +1298,14 @@ impl Node {
 
     fn on_ext(&mut self, t: Ps, t_end: Ps, m: Msg, eh: msg::ExtHdr) {
         let _ = t_end;
+        if m.hdr.mtype == ext::EXTENDED_CONTROL {
+            match m.bytes.first().copied() {
+                Some(msg::ectl::EPR_KEEP_ALIVE) if self.pr_src && self.epr_mode => self.ext_msg(t, ext::EXTENDED_CONTROL, vec![msg::ectl::EPR_KEEP_ALIVE_ACK, 0]),
+                Some(msg::ectl::EPR_KEEP_ALIVE_ACK) => {}
+                _ => self.not_supported(t),
+            }
+            return;
+        }
         if eh.chunked && eh.req_chunk {
             // the partner asks for chunk n of our message
             let n = eh.chunk_no as usize;
@@ -1143,8 +1346,12 @@ impl Node {
             // EPR: object positions 1..7 are the SPR PDOs, 8.. the EPR PDOs; ask for the 28 V fixed one when the sink wants it
             let pos = (self.src_caps_rx.iter().position(|p| p.fixed_mv() == Some(self.cfg.snk_max_mv.max(5000))).unwrap_or(0) + 1) as u8;
             let pos = if self.cfg.snk_max_mv >= 28000 { 8 } else { pos };
+            if let Some((apos, p)) = self.apdo_choice(true) {
+                self.send_request_apdo(t, apos, p, true);
+                return;
+            }
             let p = self.src_caps_rx[pos as usize - 1];
-            self.contract_pending = Some(Contract { pos, mv: p.fixed_mv().unwrap_or(5000), ma: 0, apdo: false });
+            self.contract_pending = Some(Contract { pos, mv: p.fixed_mv().unwrap_or(5000), ma: 0, apdo: false, pps: false });
             self.send_request(t, pos, 100);
         } else if matches!(self.s, S::WaitResp(Ams::GetSourceCapExt, _)) {
             self.become_ready(t);

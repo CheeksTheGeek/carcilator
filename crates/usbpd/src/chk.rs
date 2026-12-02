@@ -111,6 +111,14 @@ pub(crate) enum Key {
     Frs5V,
     FrsComplete,
     FrsResp,
+    DrOff,
+    DrOn,
+    DrFail,
+    DrFailUfp,
+    PpsReq,
+    PpsTimeout,
+    EprKa,
+    EprSrcKa,
 }
 
 #[derive(Clone, Debug)]

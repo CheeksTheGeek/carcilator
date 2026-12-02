@@ -49,7 +49,9 @@ fn tl_to_axi_atomics(level: Level, w: usize, lite: bool, seed: u64, atom: Atom) 
     }
     let mut mst = Master::new(tl_master_cfg(&cfg, seed, 400, atom != Atom::Off));
     let mut br = TlToAxi::new(cfg.clone(), lite).with_axi5_atomics(atom == Atom::Axi5);
-    let mut sub = Subordinate::new(SubCfg::stress(ac.clone(), seed));
+    let mut sc = SubCfg::stress(ac.clone(), seed);
+    sc.err = amba::trace::errs();
+    let mut sub = Subordinate::new(sc);
     let mut lc = cfg.clone();
     lc.timeout = 5000;
     let mut tck = Checker::new(lc);
@@ -229,4 +231,19 @@ fn sweep_tl_bridges() {
         }
     }
     amba::trace::check(0x705e276ad54bbb4d);
+}
+
+#[test]
+fn sweep_tl2axi_with_axi_errors() {
+    amba::trace::enable();
+    amba::trace::cap_cycles(8000);
+    amba::trace::set_errors(true);
+    for seed in 1..=3u64 {
+        for w in [4usize, 8] {
+            quiet(|| tl_to_axi(Level::Uh, w, false, seed));
+            quiet(|| tl_to_axi(Level::Ul, w, true, seed));
+            quiet(|| tl_to_axi_atomics(Level::Uh, w, false, seed, Atom::Axi5));
+        }
+    }
+    amba::trace::check(0x68bef289ebd4432d);
 }

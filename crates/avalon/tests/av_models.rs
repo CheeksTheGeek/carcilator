@@ -300,9 +300,7 @@ fn axi_mgr_cfg(c: &AxiCfg, seed: u64, n: u32) -> MgrCfg {
     m
 }
 
-#[test]
-fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
-    amba::trace::enable();
+fn avalon_host_through_avm2axi_into_an_axi_subordinate_run() {
     for (bytes, seed) in [(4usize, 81u64), (8, 82)] {
         let mut c = bursting(bytes);
         c.beginburst = true;
@@ -315,7 +313,9 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
         hc.n_ops = if bytes == 8 { 900 } else { 300 };
         let mut host = Host::new(hc);
         let mut br = AvmToAxi::new(c.clone());
-        let mut sub = Subordinate::new(SubCfg::stress(ac.clone(), seed));
+        let mut sc = SubCfg::stress(ac.clone(), seed);
+        sc.err = amba::trace::errs();
+        let mut sub = Subordinate::new(sc);
         let mut vck = Checker::new(c.clone());
         let mut ack = AxiChecker::new(ac);
         for cyc in 0..amba::trace::limit(3_000_000) {
@@ -345,6 +345,12 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
             assert_eq!(sub.mem.read_byte(a), host.shadow().read_byte(a), "byte {a:#x}");
         }
     }
+}
+
+#[test]
+fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
+    amba::trace::enable();
+    avalon_host_through_avm2axi_into_an_axi_subordinate_run();
     amba::trace::check(0xaca400def5fe6478);
 }
 
@@ -527,4 +533,13 @@ fn sweep_axi2avm() {
         }
     }
     amba::trace::check(0xd3ec786946d12b66);
+}
+
+#[test]
+fn sweep_avm2axi_with_axi_errors() {
+    amba::trace::enable();
+    amba::trace::cap_cycles(6000);
+    amba::trace::set_errors(true);
+    quiet(avalon_host_through_avm2axi_into_an_axi_subordinate_run);
+    amba::trace::check(0xce8141b2b40f8005);
 }

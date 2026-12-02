@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::fmt::{Debug, Write};
 
 thread_local! {
+    static ERR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CAP: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static RST: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static D: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
@@ -71,4 +72,17 @@ pub fn cap_cycles(n: u64) {
 /// The same for a bridge whose reset input is active high.
 pub fn br_rst_hi(cyc: u64, rst: bool) -> bool {
     rst || RST.with(|r| r.get()).is_some_and(|a| cyc >= a && cyc < a + 2)
+}
+
+/// Sweep tests: the AXI subordinates of the drivers answer the windows of [`errs`] with SLVERR.
+pub fn set_errors(on: bool) {
+    ERR.with(|e| e.set(on));
+}
+
+/// The error windows of the AXI subordinate of a driver (none unless [`set_errors`]): 64 bytes in every 1 KB of the first 64 KB, reads and writes, SLVERR.
+pub fn errs() -> Vec<crate::sub::ErrRange> {
+    if !ERR.with(|e| e.get()) {
+        return Vec::new();
+    }
+    (0..64u64).map(|k| crate::sub::ErrRange { lo: k * 0x400 + 0x40, hi: k * 0x400 + 0x80, resp: 2, read: true, write: true, beat: None }).collect()
 }

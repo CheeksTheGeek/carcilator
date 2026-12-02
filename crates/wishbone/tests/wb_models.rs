@@ -206,9 +206,7 @@ fn axi_mgr_cfg(c: &AxiCfg, seed: u64, n: u32, hi: u64) -> MgrCfg {
     m
 }
 
-#[test]
-fn wb_master_through_wb2axi_into_an_axi_subordinate() {
-    amba::trace::enable();
+fn wb_master_through_wb2axi_into_an_axi_subordinate_run() {
     for (pipelined, seed) in [(false, 61u64), (true, 62)] {
         let mut wc = WbCfg::new(4);
         wc.pipelined = pipelined;
@@ -221,7 +219,9 @@ fn wb_master_through_wb2axi_into_an_axi_subordinate() {
         mc.err = vec![];
         let mut mst = wishbone::master::Master::new(mc);
         let mut br = WbToAxi::new(wc.clone());
-        let mut sub = Subordinate::new(SubCfg::stress(ac.clone(), seed));
+        let mut sc = SubCfg::stress(ac.clone(), seed);
+        sc.err = amba::trace::errs();
+        let mut sub = Subordinate::new(sc);
         let mut wck = Checker::new(wc.clone());
         let mut ack = AxiChecker::new(ac);
         for cyc in 0..2_000_000u64 {
@@ -251,6 +251,12 @@ fn wb_master_through_wb2axi_into_an_axi_subordinate() {
             assert_eq!(sub.mem.read_byte(a), mst.shadow().read_byte(a), "byte {a:#x}");
         }
     }
+}
+
+#[test]
+fn wb_master_through_wb2axi_into_an_axi_subordinate() {
+    amba::trace::enable();
+    wb_master_through_wb2axi_into_an_axi_subordinate_run();
     amba::trace::check(0x1dfb47f2614173ec);
 }
 
@@ -358,4 +364,13 @@ fn sweep_axi2wb() {
         }
     }
     amba::trace::check(0xc0332053f33d8628);
+}
+
+#[test]
+fn sweep_wb2axi_with_axi_errors() {
+    amba::trace::enable();
+    amba::trace::cap_cycles(6000);
+    amba::trace::set_errors(true);
+    quiet(wb_master_through_wb2axi_into_an_axi_subordinate_run);
+    amba::trace::check(0x8f8fe2fbfa2cc7ab);
 }

@@ -227,5 +227,6 @@ pub const RUNS: &[(&str, &str)] = &[
     ("pipe fault 3.0: Equalization Control step skipped (r2, `+BLK_FAULT=1`)", "PHY-EQ-01 reported at 3.0, absent at 2.0"),
     ("pipe fault 4.0: bad Control SKP OS (r3, `+BLK_FAULT=11`)", "PHY-SKP-05 reported at 4.0, absent at 3.0"),
     ("pipe fault 5.0: Transmitter Precoding On below 32 GT/s (r2, `+BLK_FAULT=3`)", "PHY-TS-04 reported at 5.0, absent at 4.0"),
+    ("mutation of the version data (`tools/pcie-rev/mutate.py`)", "500 mutants (rule intro / eff, limits, rate and message tables), 500 killed by checker sweeps or the hand-written oracle, 0 survived; report and per-mutant results in `docs/ref/pcie-rev/`"),
     ("fault 6.0", "none: no rule that exists only from 6.0 (Flit, 1b/1b, L0p) is reachable in the existing pcie4 / pipe environments (no 64 GT/s PHY, no Flit TLP path to CHK-TL); the 6.0 behaviour is covered by the unit sweeps (`PHY6-*`, Flit) and the default runs"),
 ];

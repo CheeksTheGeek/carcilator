@@ -39,5 +39,7 @@ for prog in tl_fault_atomic:AtomicLength; do
     else echo "FAIL  $p @ $rev: CHK-TL:$rule hit=$hit want=$want: $(grep -m1 '^CHK-TL' "$log" | cut -c1-200)"; fail=$((fail + 1)); fi
   done
 done
-[ "$fail" = 0 ] && echo "ALL PASS" || echo "$fail FAILURE(S)"
+n=$(ls "$S"/*/run.log "$S"/tl_fault_*.log 2>/dev/null | wc -l)
+[ "$n" -gt 0 ] || { echo "no run executed"; exit 1; }
+[ "$fail" = 0 ] && echo "ALL PASS ($n runs)" || echo "$fail FAILURE(S) ($n runs)"
 exit "$fail"

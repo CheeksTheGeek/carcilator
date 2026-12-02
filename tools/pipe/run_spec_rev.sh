@@ -16,6 +16,7 @@ ROOT=${1:?usage: run_spec_rev.sh <out root>}
 CPUS=${CPUS:-1-15,17-31}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 mkdir -p "$ROOT"
+rm -f "$ROOT/.ran"
 fail=0
 if [ -z "${SKIP_BUILD:-}" ]; then
   for g in 1 2; do
@@ -28,6 +29,7 @@ fi
 # run <log> <dir> <args...>
 run() {
   local log=$1 dir=$2; shift 2
+  echo "$log" >> "$ROOT/.ran"
   (cd "$dir" && taskset -c "$CPUS" timeout "$RUN_TIMEOUT" ./obj/Vtb "$@" > "$log" 2>&1)
 }
 clean() { # name dir rev args...: the run passes with no violation
@@ -69,5 +71,7 @@ fault   f4_skp_05_at_4.0     "$ROOT/r3" 4.0 PHY-SKP-05 $BLK +BLK_FAULT=11
 absent  f4_skp_05_at_3.0     "$ROOT/r3" 3.0 PHY-SKP-05 $BLK +BLK_FAULT=11
 fault   f5_ts_04_at_5.0      "$ROOT/r2" 5.0 PHY-TS-04 $BLK +BLK_FAULT=3
 absent  f5_ts_04_at_4.0      "$ROOT/r2" 4.0 PHY-TS-04 $BLK +BLK_FAULT=3
-[ "$fail" = 0 ] && echo "ALL PASS" || echo "$fail FAILURE(S)"
+n=$(grep -c . "$ROOT/.ran" 2>/dev/null || echo 0)
+[ "$n" -gt 0 ] || { echo "no run executed"; exit 1; }
+[ "$fail" = 0 ] && echo "ALL PASS ($n runs)" || echo "$fail FAILURE(S) ($n runs)"
 exit "$fail"

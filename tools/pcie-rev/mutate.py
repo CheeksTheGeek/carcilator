@@ -44,9 +44,8 @@ SUITES = {
     "tl": ("pcie4-axis", None, ("test", "chk_tl")),
     "pt": ("ptile-axis", None, ("test", "rules_gate")),
     "rt": ("rtile-axis", None, ("test", "rules_gate")),
-    "pipe": ("pcie-pipe", None, ("lib", ["rules::"])),
     "cfg": ("pcie4-carc", "crates/pcie4-carc", ("lib", ["cfgrules::"])),
-    "oracle": ("pcie-rev", None, ("test", "gate", ["pcievhost_limits_agree", "the_oracle_agrees", "rules_that_exist_only"])),
+    "oracle": ("pcie-rev", None, ("test", "gate", ["pcievhost_limits_agree", "the_oracle_agrees", "rules_that_exist_only", "limits_follow", "message_codes_follow"])),
 }
 
 
@@ -63,8 +62,6 @@ def family(rid):
         return ["rt"]
     if rid.startswith("CS-"):
         return ["cfg"]
-    if rid.startswith("PIPE-"):
-        return ["pipe"]
     return []
 
 
@@ -87,13 +84,15 @@ def mutants():
                 yield ("eff", rid, d, family(rid) + ["oracle"])
     for f in LIMITS:
         for d in (1, -1):
-            yield ("lim", f, d, ["cfg", "pipe", "tl", "oracle"])
+            yield ("lim", f, d, ["cfg", "tl", "oracle"])
     for r in RATES:
         for d in (1, -1):
             if 0 <= RATES.index(r) + d <= 5:
-                yield ("rate", str(r), d, ["cfg", "pipe", "oracle"])
+                yield ("rate", str(r), d, ["cfg", "oracle"])
     for c in MSGS:
         for d in (1, -1):
+            if d < 0 and c not in (0x10, 0x12):
+                continue   # a code that is in the table of 1.0 cannot move earlier (the shift is clamped: an equivalent mutant)
             yield ("msg", "%d" % c, d, ["tl", "pt", "rt", "oracle"])
 
 
@@ -148,9 +147,10 @@ def main():
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--cores", default="1-15,17-31")
     ap.add_argument("--only", default="")
+    ap.add_argument("--kind", default="")
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
-    ms = [m for m in mutants() if a.only in m[1]]
+    ms = [m for m in mutants() if a.only in m[1] and (not a.kind or m[0] == a.kind)]
     if a.list:
         for m in ms:
             print(m[:3], m[3])

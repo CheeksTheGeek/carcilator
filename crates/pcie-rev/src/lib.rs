@@ -23,8 +23,10 @@ mod mutation {
     use std::sync::LazyLock;
     static CUR: LazyLock<Option<(String, String, i32)>> = LazyLock::new(|| {
         let v = std::env::var("PCIE_REV_MUT").ok()?;
-        let mut p = v.splitn(3, ':');
-        Some((p.next()?.to_string(), p.next()?.to_string(), p.next()?.parse().ok()?))
+        // <kind>:<key>:<delta>; the key may contain ':' (CHK-TL:Rule)
+        let (kind, rest) = v.split_once(':')?;
+        let (key, delta) = rest.rsplit_once(':')?;
+        Some((kind.to_string(), key.to_string(), delta.parse().ok()?))
     });
     /// `idx` moved by the delta of the mutation if it names (`kind`, `key`), clamped to 0..=5.
     pub fn shift(kind: &str, key: &str, idx: usize) -> usize {

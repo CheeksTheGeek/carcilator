@@ -87,6 +87,7 @@ CONFIGS=(
   "m10|-G CODING=1 -G VIDEO=1 -G MST=1 -G LANES=4 -G RATE=1 -G SYM_PS=3200 -G SINK_RATE=20 -G FRAMES=0 -G LFRAMES=4"
   "m20|-G CODING=1 -G VIDEO=1 -G MST=1 -G LANES=4 -G RATE=2 -G SYM_PS=1600 -G SINK_RATE=20 -G FRAMES=0 -G LFRAMES=4"
   "pwl5|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G LTTPR=1 -G LTTPR_US=340 -G PWR=2"
+  "mst3|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G MST=1 -G FRAMES=0 -G TPS4=0 -G TPS3=0"
   "dm|-T dm"
 )
 
@@ -106,9 +107,9 @@ NEEDBW="frames,lines,idle_seqs,aux_bursts,fec_blocks>=5800,fec_en,fec_dis,fec_re
 RUNS=(
   "l4h3|PASS||$NEED"
   "l4h2|PASS||$NEED"
-  "l4h|PASS|+DP_REV=1.1|$NEED"
-  "l4h2|PASS|+DP_REV=1.2|$NEED"
-  "mst|PASS|+DP_REV=1.2|mst_ok>=300,acts>=1,aux_bursts>=20"
+  "tps2|PASS|+DP_REV=1.1|$NEED"
+  "tps3|PASS|+DP_REV=1.2|$NEED"
+  "mst3|PASS|+DP_REV=1.2|mst_ok>=300,acts>=1,aux_bursts>=20"
   "l4h3|PASS|+DP_REV=1.4|$NEED"
   "fec4|PASS|+DP_REV=1.4|$NEEDF"
   "g20|PASS|+DP_REV=2.0|$NEEDG"

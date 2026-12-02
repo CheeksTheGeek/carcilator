@@ -266,6 +266,19 @@ fn scenario(rule: Rule, bad: bool) -> Wire {
             let d: &[u8] = if bad { &[0] } else { &[] };
             t.inn(0, Pid::Data1, d, true);
         }
+        NakRate => {
+            // a high-speed bulk OUT endpoint with bInterval 4 NAKs at most once per 4 microframes
+            let mut c = cfg(Speed::Hs);
+            c.eps[2].interval = 4;
+            t = T { w: Wire::new(c), hs: true };
+            let second = if bad { 3 } else { 4 };
+            for uf in 0..=4u64 {
+                t.w.send_at(H, &Packet::Sof { frame: 1 }, 100 * US + uf * 125 * US);
+                if uf == 0 || uf == second {
+                    t.out(1, Pid::Data0, &[1], Some(Pid::Nak));
+                }
+            }
+        }
         // ---- D
         DeviceDescriptor => {
             let mut d = Descriptors::bulk_loopback(64, false).device();
@@ -295,6 +308,24 @@ fn scenario(rule: Rule, bad: bool) -> Wire {
         }
         SetAddressStatus => {
             t.setup(Setup::new(0, 5, if bad { 200 } else { 7 }, 0, 0), Pid::Data0, Pid::Ack);
+        }
+        BcdUsb => {
+            let mut d = Descriptors::bulk_loopback(64, false).device();
+            if bad {
+                d[3] = 0x01; // bcdUSB 0100H
+            }
+            t.ctl_read(Setup::get_descriptor(dtype::DEVICE, 0, 18), &d, 8);
+        }
+        IadDescriptor => {
+            let mut c = Descriptors::bulk_loopback(64, false).configuration();
+            let iad = [8, 0x0B, 0, if bad { 0 } else { 2 }, 0xEF, 2, 1, 0];
+            c.splice(9..9, iad);
+            c[2] = c.len() as u8;
+            t.ctl_read(Setup::get_descriptor(dtype::CONFIGURATION, 0, 255), &c, 8);
+        }
+        StringDescriptor => {
+            let d: &[u8] = if bad { &[4, 3, 0x00, 0xD8] } else { &[6, 3, b'U', 0, b'S', 0] };
+            t.ctl_read(Setup::get_descriptor(dtype::STRING, 1, 255), d, 8);
         }
         // ---- L
         Sync => {
@@ -485,4 +516,47 @@ fn descriptor_field_defects_are_d2_or_d3() {
     for (what, want, tweak) in cases {
         assert_eq!(run(&*tweak), vec![want], "{what}");
     }
+}
+
+#[test]
+fn the_string_bos_and_iad_rules_judge_each_field_alone() {
+    // USB-D8: UTF-16LE strings
+    let s = |d: &[u8]| {
+        let mut t = T::new(Speed::Fs);
+        t.ctl_read(Setup::get_descriptor(dtype::STRING, 1, 255), d, 8);
+        t.finish().chk.rules()
+    };
+    assert_eq!(s(&[6, 3, b'U', 0, b'S', 0]), vec![]);
+    assert_eq!(s(&[2, 3]), vec![], "an empty string has no code unit to judge");
+    assert_eq!(s(&[1]), vec![], "a single byte is no descriptor");
+    assert_eq!(s(&[3, 3, 0x41]), vec![Rule::StringDescriptor], "odd bLength");
+    assert_eq!(s(&[4, 2, b'U', 0]), vec![Rule::StringDescriptor], "wrong bDescriptorType");
+    assert_eq!(s(&[4, 3, 0x00, 0xD8]), vec![Rule::StringDescriptor], "unpaired surrogate");
+    // USB-D6: a BOS descriptor of a device that reports bcdUSB 0200H
+    let dev = Descriptors::bulk_loopback(64, false).device();
+    let bos = |b: &[u8]| {
+        let mut t = T::new(Speed::Fs);
+        t.ctl_read(Setup::get_descriptor(dtype::DEVICE, 0, 18), &dev, 8);
+        t.ctl_read(Setup::get_descriptor(dtype::BOS, 0, 255), b, 8);
+        t.finish().chk.rules()
+    };
+    assert_eq!(bos(&[5, 0x0F, 5, 0, 0]), vec![Rule::BcdUsb]);
+    assert_eq!(bos(&[4, 0x0F, 4, 0]), vec![], "less than the 5 bytes of a BOS header is not judged");
+    // USB-D7: the interface association descriptor of a device with the class EF / 02 / 01
+    let iad = |class: [u8; 3], count: u8, len: u8| {
+        let mut d = dev.clone();
+        d[4..7].copy_from_slice(&class);
+        let mut c = Descriptors::bulk_loopback(64, false).configuration();
+        c.splice(9..9, [len, 0x0B, 0, count, 0xEF, 2, 1, 0]);
+        c[2] = c.len() as u8;
+        let mut t = T::new(Speed::Fs);
+        t.ctl_read(Setup::get_descriptor(dtype::DEVICE, 0, 18), &d, 8);
+        t.ctl_read(Setup::get_descriptor(dtype::CONFIGURATION, 0, 255), &c, 8);
+        t.finish().chk.rules()
+    };
+    assert_eq!(iad([0xEF, 2, 1], 2, 8), vec![]);
+    for class in [[0, 0, 0], [0xEE, 2, 1], [0xF0, 2, 1], [0xEF, 1, 1], [0xEF, 3, 1], [0xEF, 2, 0], [0xEF, 2, 2]] {
+        assert_eq!(iad(class, 2, 8), vec![Rule::IadDescriptor], "device class {class:02x?}");
+    }
+    assert_eq!(iad([0xEF, 2, 1], 0, 8), vec![Rule::IadDescriptor], "bInterfaceCount 0");
 }

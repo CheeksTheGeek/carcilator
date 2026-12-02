@@ -32,3 +32,45 @@ count, and the descriptor walk covers the whole set). No checker defect was foun
 | `checker.rs:916` | `!ok \|\| i != total` -> `&&` | The walk stops with `ok == false` only at `i < d.len() == total`, and it never overshoots (`i + l > d.len()` breaks first), so `ok` implies `i == total` and the two operands are equal. |
 
 (One row stands for the several mutants of one line.)
+
+## The extension modules (2025 bundle, second pass)
+
+The same driver over `lpm.rs`, `tm.rs`, `hsic.rs`, `bc.rs`, `connect.rs`, `otg.rs` and `eusb2.rs` (every `self.viol(XRule::..)` site), and over the new
+sites of `checker.rs` (USB-X11, USB-D6 - D8; the whole file was rerun because the line numbers moved). Raw rows: `mutation-results/ext-run1.tsv`
+(first run), `ext-run2.tsv` (after the closing tests), `ext-run3.tsv` (the four files that still had survivors), `ext-rerun.tsv`, `checker-run.tsv`,
+`checker-rerun.tsv`.
+
+| run | mutants | killed | survived | not compiled |
+|---|---|---|---|---|
+| first run, seven files | 773 | 654 | 119 | 0 |
+| after tests and the removal of dead code (seven files) | 712 | 676 | 18 | 18 |
+| four files again | 535 | 518 | 4 | 17 |
+| `checker.rs` (whole file, after the new D6 - D8 tests) | 411 | 390 | 21 (the 9 below plus 12 closed by the next row) | 0 |
+| the 21 and the 4 again | 25 | 10 | 15 (all equivalent, below) | 0 |
+
+**Unexplained survivors: 0.** What the first run found:
+
+* *dead or redundant code, removed* (so that no mutant of it exists any more): `BcChecker::finish` had an empty block, `ConnChecker::check_draw_now` a
+  branch that did nothing, `lpm.rs` parsed the EXT token address and never used it, `hsic.rs` a second CONNECT arm behind `reconnect_pending()` (always false),
+  `otg.rs` a branch of the ADP deadline that `deadlines` always reported first, a redundant `t > c &&` before `t - c > ..` in `bc.rs`, and a redundant first
+  disjunct in `tm.rs` (`parsed == Nak || matches!(parsed, Ok(_))`).
+* *a sub-check no test reached on its own*: each statement of the CM clock rule (period, duty, TD, setup, hold, data before the first clock, 9 / 11 clocks, the
+  acknowledge frame) and of the RAP format rule (truncation, trailer, turnaround, start bit, data, extra clocks) is now asserted by its message
+  (`tests/eusb2.rs`: `every_clock_is_judged_not_only_the_first`, `data_setup_and_hold_are_25_ns_each_to_the_ps`, `rap_framing_is_checked_clock_by_clock`, ...);
+  the hold, setup, duty (45 / 55 percent with an exact 200 000 ps period) and 8X limits are pinned to the ps; HSIC idle hold (release, STROBE change, DATA
+  change), keepers, suspend and remote-wake idle to the ps, STROBE frequency at exactly 239.88 / 240.12 MHz (5997 / 6003 cycles in 25 us) and the 17-edge threshold,
+  reset width, AUX edges (`tests/hsic.rs`); BC DCD debounce at 300 ms, IDP_SINK at 10 ms, VDP / VDM exclusivity both ways, the end-of-run checks (`tests/bc.rs`); the
+  LPM ENDP field, the SOF grid (`sof_grid`, now a function) and a second device K (`tests/lpm.rs`); the TM answer window and a wrong answer (`tests/tm.rs`); the
+  HNP preconditions (`tests/otg.rs`); an instant draw (`tests/connect.rs`); the string, BOS and IAD fields one by one (`tests/negatives.rs`).
+
+### Equivalent mutants (15 rows, 6 sites), with the reason
+
+| site | mutant | why no test can tell it apart |
+|---|---|---|
+| `hsic.rs` `n >= 17` (the STROBE frequency measures packets of 17 or more edges) | `> 17`, `>= 18` | A packet starts with STROBE low and ends in IDLE with STROBE high, so the number of STROBE edges `n` is always even; 17 is never an `n`. (`>= 16` is killed.) |
+| `eusb2.rs` `*e <= f + T_CM_HOLD` (a data edge in the 25 ns after the falling edge) | `< f + T_CM_HOLD` | Inside the block a hold violation is reported only for `*e < f + T_CM_HOLD`, so an edge exactly 25 ns after the falling edge is not reported either way. |
+| `checker.rs` `dtype::STRING if d.len() >= 2 && ..` | `>= 3`, `> 2` | A string descriptor of exactly 2 bytes has no code unit: nothing in it can be judged. (`>= 1` is killed: the arm would slice past a 1-byte reply.) |
+| `checker.rs` `rx.bytes.len() >= 3`, `d.len() >= 18 && != 18`, `d.len() >= 8` with `d[7] & 0x80`, `!ok \|\| i != total` | as the table above (lines 497, 889, 898, 916) | unchanged code, lines moved (511, 956, 983, 1001) |
+
+Run: `tools/mutate/mutate.py --workers 6 --pkg usb --cargo-args=--release --files crates/usb/src/{lpm,tm,hsic,bc,connect,otg,eusb2}.rs --out out.tsv`.
+The mechanical `cargo clippy --fix` (collapsed `if let` chains) was applied between the first and the second run; it does not change behaviour.

@@ -11,6 +11,7 @@ use crate::Ps;
 use crate::desc::{EpDesc, EpType, Setup, dtype, parse_endpoints, req};
 use crate::line::{Line, PacketDecoder, RxPacket, Speed, Src};
 use crate::pkt::{Group, Packet, Parsed, Pid, parse};
+use crate::rev::{Ecn, Rev};
 use crate::rules::Rule;
 use periph::Violation;
 use std::collections::HashMap;
@@ -30,11 +31,15 @@ pub struct CheckerCfg {
     pub ls_via_hub: bool,
     /// Allowed rate error in ppm over the SYNC pattern (defined here: HS 500, FS 2500, LS 15000 when `None`).
     pub rate_tol_ppm: Option<f64>,
+    /// The errata / ECNs the checker holds the bus to (default: all, `docs/ref/usb2/versions.md`).
+    pub rev: Rev,
+    /// The device is a directly connected inbox native eUSB2 device (bcdUSB 0220H is allowed, Double Isochronous IN ECN).
+    pub eusb2_native: bool,
 }
 
 impl CheckerCfg {
     pub fn new(speed: Speed) -> CheckerCfg {
-        CheckerCfg { speed, dev_addr: 0, eps: Vec::new(), ls_via_hub: false, rate_tol_ppm: None }
+        CheckerCfg { speed, dev_addr: 0, eps: Vec::new(), ls_via_hub: false, rate_tol_ppm: None, rev: Rev::LATEST, eusb2_native: false }
     }
 }
 
@@ -140,6 +145,11 @@ pub struct Checker {
     pub resumes_dev: u32,
     /// The idle time (ps) before the last device-driven resume K, as rule USB-L19 measured it.
     pub wake_idle_ps: Option<Ps>,
+    /// high-speed SOFs seen (the microframe clock of the NAK-rate rule USB-X11)
+    uframes: u64,
+    nak_last: HashMap<u8, u64>,
+    bcd_usb: Option<u16>,
+    dev_class: Option<[u8; 3]>,
 }
 
 impl Checker {
@@ -174,6 +184,10 @@ impl Checker {
             resumes_host: 0,
             resumes_dev: 0,
             wake_idle_ps: None,
+            uframes: 0,
+            nak_last: HashMap::new(),
+            bcd_usb: None,
+            dev_class: None,
             cfg,
         };
         for e in c.cfg.eps.clone() {
@@ -527,11 +541,14 @@ impl Checker {
             _ => None,
         };
         let sp = rx.speed;
+        if sp == Speed::Hs {
+            self.uframes += 1;
+        }
         let nominal = if sp == Speed::Hs { 125 * US } else { MS };
         let tol = if sp == Speed::Hs { 62_500 } else { 500_000 };
         if let Some((t_prev, f_prev, run)) = self.last_sof {
             let dt = rx.sop - t_prev;
-            if dt >= nominal + nominal / 2 {
+            if dt >= nominal + nominal / 2 && self.cfg.rev.has(Ecn::PhaseLockedSof) {
                 // a gap (a selective suspend): the host kept its frame timer running, so the SOFs after it are phase-locked to those
                 // before it (Phase-locked SOFs ECN, 7.1.7.7 / 10.2.3): the gap is a whole number of intervals
                 let k = (dt + nominal / 2) / nominal;
@@ -779,6 +796,9 @@ impl Checker {
                     if !ok {
                         self.viol(Rule::HandshakeKind, t, format!("{} after OUT data", h.name()));
                     }
+                    if h == Pid::Nak && hs {
+                        self.nak_rate(c.ep, t);
+                    }
                 }
                 if matches!(h, Pid::Ack | Pid::Nyet) {
                     self.acked += 1;
@@ -787,8 +807,14 @@ impl Checker {
                 }
             }
             (Kind::Ping, Src::Device) => {
-                if !matches!(h, Pid::Ack | Pid::Nak | Pid::Stall) {
+                // 8.5.1: "a NAK or an ACK handshake"; the errata of 2000-12-07 add STALL (8.5.1, 8.5.1.1)
+                let stall_ok = self.cfg.rev.has(Ecn::Errata2000);
+                if !(matches!(h, Pid::Ack | Pid::Nak) || (stall_ok && h == Pid::Stall)) {
                     self.viol(Rule::HandshakeKind, t, format!("{} after PING", h.name()));
+                }
+                // before the errata every NAK counted against the NAK rate, a NAK to a PING included
+                if h == Pid::Nak && !self.cfg.rev.has(Ecn::Errata2000) {
+                    self.nak_rate(c.ep, t);
                 }
             }
             (Kind::In, Src::Device) if c.data.is_none() => {
@@ -811,6 +837,25 @@ impl Checker {
             }
             _ => {}
         }
+    }
+
+    /// Rule USB-X11: a high-speed bulk / control OUT endpoint NAKs at most once per bInterval microframes; bInterval 0 says it never NAKs
+    /// (8.5.1.1, Table 9-13 with the errata of 2000-12-07 and 2002-05-28). Windows are sliding, counted in SOFs ("defined here").
+    fn nak_rate(&mut self, ep: u8, t: Ps) {
+        let Some(e) = self.eps.get(&(ep, false)) else { return };
+        if !matches!(e.ty, EpType::Bulk | EpType::Control) {
+            return;
+        }
+        let b = u64::from(e.interval);
+        let now = self.uframes;
+        if b == 0 {
+            self.viol(Rule::NakRate, t, format!("ep {ep} NAKs although its bInterval 0 says it never does"));
+        } else if let Some(&last) = self.nak_last.get(&ep)
+            && now - last < b
+        {
+            self.viol(Rule::NakRate, t, format!("ep {ep} NAKs twice within {} microframes (bInterval {b})", now - last));
+        }
+        self.nak_last.insert(ep, now);
     }
 
     /// Control-transfer bookkeeping when a data packet of endpoint 0 was acknowledged.
@@ -874,6 +919,20 @@ impl Checker {
         }
     }
 
+    /// Rule USB-D6: the bcdUSB the device reports (9.6.1; errata 2002-05-28; LPM ECN; Double Isochronous IN ECN).
+    fn check_bcd(&mut self, bcd: u16, t: Ps) {
+        let r = self.cfg.rev;
+        let ok = if r.has(Ecn::Errata2002) {
+            matches!(bcd, 0x0200 | 0x0201 | 0x0210) || (bcd == 0x0220 && r.has(Ecn::DoubleIsoIn) && self.cfg.eusb2_native)
+        } else {
+            // the base text: a high-speed capable device reports 2.0 (9.6.1); nothing is said about the others
+            self.speed != Speed::Hs || bcd == 0x0200
+        };
+        if !ok {
+            self.viol(Rule::BcdUsb, t, format!("bcdUSB {bcd:#06x}"));
+        }
+    }
+
     fn check_descriptor(&mut self, s: &Setup, d: &[u8]) {
         // bytes beyond wLength are rule USB-D4's business: the descriptor rules look at the part that was asked for
         let d = &d[..d.len().min(usize::from(s.w_length))];
@@ -886,8 +945,34 @@ impl Checker {
                     self.viol(Rule::DeviceDescriptor, t, format!("device descriptor bLength {} type {} bMaxPacketSize0 {}", d[0], d[1], mps));
                 }
                 self.mps0 = mps;
+                if d.len() >= 4 {
+                    let bcd = u16::from(d[2]) | (u16::from(d[3]) << 8);
+                    self.bcd_usb = Some(bcd);
+                    self.check_bcd(bcd, t);
+                }
+                if d.len() >= 8 {
+                    self.dev_class = Some([d[4], d[5], d[6]]);
+                }
                 if d.len() >= 18 && d.len() != 18 {
                     self.viol(Rule::DeviceDescriptor, t, format!("device descriptor of {} bytes", d.len()));
+                }
+            }
+            dtype::STRING if d.len() >= 2 && d.len() == usize::from(d[0]) && self.cfg.rev.has(Ecn::Unicode) => {
+                // UTF-16LE (Unicode ECN): bLength = 2 + 2n and well-formed surrogate pairs
+                let units: Vec<u16> = d[2..].chunks(2).map(|c| u16::from(c[0]) | (u16::from(*c.get(1).unwrap_or(&0)) << 8)).collect();
+                let odd = !d.len().is_multiple_of(2);
+                let bad_ty = d[1] != dtype::STRING;
+                let bad_sur = char::decode_utf16(units.iter().copied()).any(|r| r.is_err());
+                if odd || bad_ty || bad_sur {
+                    self.viol(Rule::StringDescriptor, t, format!("string descriptor bLength {} type {}: odd length {odd}, bad type {bad_ty}, unpaired surrogate {bad_sur}", d[0], d[1]));
+                }
+            }
+            dtype::BOS if d.len() >= 5 && self.cfg.rev.has(Ecn::Lpm) => {
+                // a device that returns a BOS descriptor reports bcdUSB 0201H or more (LPM ECN, section 3)
+                if let Some(b) = self.bcd_usb
+                    && b < 0x0201
+                {
+                    self.viol(Rule::BcdUsb, t, format!("BOS descriptor returned by a device with bcdUSB {b:#06x}"));
                 }
             }
             dtype::CONFIGURATION if d.len() >= 9 => {
@@ -923,6 +1008,12 @@ impl Checker {
                             let l = usize::from(d[j]);
                             if d[j + 1] == dtype::INTERFACE && l >= 4 {
                                 alt = d[j + 3];
+                            }
+                            if d[j + 1] == dtype::IAD && self.cfg.rev.has(Ecn::Iad) {
+                                let bad_cls = self.dev_class.is_some_and(|c| c != [0xEF, 0x02, 0x01]);
+                                if l != 8 || d[j + 3] == 0 || bad_cls {
+                                    self.viol(Rule::IadDescriptor, t, format!("interface association descriptor bLength {l} bInterfaceCount {} device class {:02x?}", d.get(j + 3).unwrap_or(&0), self.dev_class));
+                                }
                             }
                             if d[j + 1] == dtype::ENDPOINT {
                                 if l != 7 || d[j + 2] & 0x70 != 0 {

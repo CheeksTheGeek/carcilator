@@ -1,0 +1,4 @@
+crates/usb/src/hsic.rs:498:lit:17->18@498:16	crates/usb/src/hsic.rs	498	lit	StrobeFrequency	if n >= 17 {	17->18@498:16	SURVIVED	
+crates/usb/src/eusb2.rs:772:cmp:>=->>@772:82	crates/usb/src/eusb2.rs	772	cmp	CmClock	if *e > f.saturating_sub(T_CM_SETUP) && *e <= f + T_CM_HOLD && *e >= rise[0] {	>=->>@772:82	KILLED	duty_and_setup_boundaries_with_exact_ratios
+crates/usb/src/hsic.rs:498:cmp:>=->>@498:13	crates/usb/src/hsic.rs	498	cmp	StrobeFrequency	if n >= 17 {	>=->>@498:13	SURVIVED	
+crates/usb/src/eusb2.rs:772:cmp:<=-><@772:59	crates/usb/src/eusb2.rs	772	cmp	CmClock	if *e > f.saturating_sub(T_CM_SETUP) && *e <= f + T_CM_HOLD && *e >= rise[0] {	<=-><@772:59	SURVIVED	

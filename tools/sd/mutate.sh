@@ -24,7 +24,7 @@ for b in sd_rules sd_bounds sd_core sd_models; do [ -n "${BIN[$b]:-}" ] || { ech
 MARK=$OUT.mark
 run() { # run <core> <spec> <binary-name>: prints the failing test names, prefixed with the binary name
   local core=$1 spec=$2 b=$3 out rc
-  out=$(SD_MUTATE="$spec" SD_MUTATE_MARK="$MARK.$core" timeout "${MUT_TIMEOUT:-90}" taskset -c "$core" "${BIN[$b]}" --test-threads=1 2>&1)
+  out=$(SD_MUTATE="$spec" SD_MUTATE_MARK="$MARK.$core" prlimit --as=8589934592 -- timeout "${MUT_TIMEOUT:-90}" taskset -c "$core" "${BIN[$b]}" --test-threads=1 2>&1)
   rc=$?
   if grep -q '\.\.\. FAILED' <<<"$out"; then
     grep -o 'test [^ ]* \.\.\. FAILED' <<<"$out" | sed 's/test \(.*\) \.\.\. FAILED/\1/' | sed "s/^/$b::/"

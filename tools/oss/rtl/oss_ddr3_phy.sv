@@ -74,8 +74,12 @@ module oss_ddr3_phy #(
   logic [1:0] dqs_o = 2'b00;
   logic dqs_oe = 1'b0;
   initial ddr3_dm_o = 2'b00;
+  // fault injection for the bench's own sanity check (+PHY_FLIP_WR=<n>: bit 3 of the first beat of the n-th write flips): the bench's data compare must catch it
+  integer flip_at = -1, nwr = 0;
+  initial if (!$value$plusargs("PHY_FLIP_WR=%d", flip_at)) flip_at = -1;
   always @(posedge clk_q) begin           // E + 2.25 tCK + k: first beat
-    dq_o <= w2[15:0];
+    dq_o <= w2[15:0] ^ ((wv2 && !wv3 && flip_at >= 0 && nwr == flip_at) ? 16'h0008 : 16'h0000);
+    if (wv2 && !wv3) nwr <= nwr + 1;
     dq_oe <= wv2;
     ddr3_dm_o <= wv2 ? {m2[1], m2[0]} : 2'b00;
   end

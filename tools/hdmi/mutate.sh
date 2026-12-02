@@ -29,7 +29,7 @@ one() {
   local failed="" applied=0 b out rc
   rm -f "$MARK.$core"
   for b in "${!BIN[@]}"; do
-    out=$(HDMI_MUTATE="$spec" HDMI_MUTATE_MARK="$MARK.$core" timeout 600 taskset -c "$core" "${BIN[$b]}" --test-threads=1 2>&1)
+    out=$(HDMI_MUTATE="$spec" HDMI_MUTATE_MARK="$MARK.$core" prlimit --as=8589934592 -- timeout 600 taskset -c "$core" "${BIN[$b]}" --test-threads=1 2>&1)
     rc=$?
     if [ $rc != 0 ]; then
       f=$(grep -o 'test [^ ]* \.\.\. FAILED' <<<"$out" | sed 's/test \(.*\) \.\.\. FAILED/\1/' | sed "s/^/$b::/" | tr '\n' ' ')

@@ -26,7 +26,7 @@ run() {
   [ $# -gt 0 ] && args+=(--exact)
   local out rc
   rm -f "$MARK.$core"
-  out=$(DDR3_MUTATE="$spec" DDR3_MUTATE_MARK="$MARK.$core" timeout 600 taskset -c "$core" "${BIN[$b]}" --test-threads=1 "${args[@]}" 2>&1)
+  out=$(DDR3_MUTATE="$spec" DDR3_MUTATE_MARK="$MARK.$core" prlimit --as=8589934592 -- timeout 600 taskset -c "$core" "${BIN[$b]}" --test-threads=1 "${args[@]}" 2>&1)
   rc=$?
   [ $rc != 0 ] && ! grep -q '\.\.\. FAILED' <<<"$out" && RES+="$b::exit$rc"$'\n'
   [ -e "$MARK.$core" ] && APPLIED=1

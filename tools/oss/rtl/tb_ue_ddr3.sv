@@ -2,14 +2,14 @@
 //
 // OSS bench: ultraembedded/core_ddr3_controller (ddr3_axi: an AXI-4 DDR3 controller with a DFI interface, DLL-off, CL 6, CWL 6, DDR_MHZ = 100) driving our
 // DDR3 SDRAM component model (crates/ddr3-carc: x16, 2 Gb, DLL-off clock, timing checker) through oss_ddr3_phy (the behavioural stand-in of the design's Xilinx
-// 7-series PHY, see its header). The bench is an AXI-4 master with a shadow memory: INCR bursts of 1..16 beats with random byte strobes to 16 pages spread over
+// 7-series PHY, see its header). The bench is an AXI-4 master with a shadow memory: INCR bursts of 1, 2, 4, 8 or 16 beats aligned to their size (all the design supports) with random byte strobes to 16 pages spread over
 // all eight banks, then every written word is read back (single and burst reads, interleaved with new writes) and compared. The device model's timing and
 // protocol checker prints a `DDR3 VIOLATION` line for every rule the controller breaks.
 // Output: "UE-DDR3: PASS (<n> words checked)" / "UE-DDR3: FAIL ...", the model's "DDR3 VIOLATIONS: <n>" at the end.
 `timescale 1ps/1ps
 
 module tb;
-  parameter int NOPS = 300;
+  parameter int NOPS = 1500;
   parameter int SEED = 7;
   parameter longint WATCH_US = 40000;
   parameter int TCK_PS = 10000;
@@ -133,7 +133,7 @@ module tb;
     for (int op = 0; op < NOPS; op++) begin
       int pg, w0, len;
       cur_op = op; where = "random ops";
-      pg = rnd(NPAGES); len = 1 + rnd(16); w0 = rnd(PW - len);
+      pg = rnd(NPAGES); len = 1 << rnd(5); w0 = rnd(PW / len) * len;   // the design supports bursts of 1, 2, 4, 8, 16 beats aligned to their size only (ddr3_axi_pmem.v assertions)
       case (rnd(3))
         0: begin axi_write(pg, w0, len); axi_read_check(pg, w0, len); end
         1: axi_write(pg, w0, len);
@@ -147,6 +147,34 @@ module tb;
     if (errors == 0) $display("UE-DDR3: PASS (%0d bytes checked, %0d bursts written, %0d read)", words_checked, nwrites, nreads);
     else $display("UE-DDR3: FAIL (%0d errors)", errors);
     $finish;
+  end
+
+  // ---- diagnostics: +TR_FROM_US=<n> +TR_TO_US=<m> prints, at every clock where one of them changes, the controller's state machine, its request / accept / id-FIFO handshake,
+  // the DFI command pins and the read data valid (used to root-cause docs/ref/oss-ue-ddr3.md); off by default
+  longint tr_from = -1, tr_to = -1;
+  initial begin
+    if ($value$plusargs("TR_FROM_US=%d", tr_from) && !$value$plusargs("TR_TO_US=%d", tr_to)) tr_to = tr_from + 20;
+  end
+  logic [63:0] tr_prev = 64'd0;
+  always @(posedge clk) if (tr_from >= 0 && $time >= tr_from * 1000000 && $time <= tr_to * 1000000) begin
+    logic [63:0] cur;
+    cur = {dut.u_core.state_q, dut.u_core.target_state_q, dut.u_core.refresh_q, dut.u_core.cmd_accept_w, dut.u_core.ram_req_w, dut.u_core.ram_rd_w, dut.u_core.id_fifo_space_w,
+           dut.u_core.ram_accept_w, dut.u_core.ram_ack_w, dfi_cs_n, dfi_ras_n, dfi_cas_n, dfi_we_n, dfi_rddata_en, dfi_rddata_valid, dfi_wrdata_en,
+           dut.u_core.u_id_fifo.count};
+    if (cur !== tr_prev) begin
+      $display("UE-TRACE t=%0t state=%0d tgt=%0d refresh=%b cmd_accept=%b req=%b rd=%b idspace=%b idcnt=%0d accept=%b ack=%b cmd=%b%b%b%b delay=%0d rden=%b rdvalid=%b wren=%b",
+               $time, dut.u_core.state_q, dut.u_core.target_state_q, dut.u_core.refresh_q, dut.u_core.cmd_accept_w, dut.u_core.ram_req_w, dut.u_core.ram_rd_w, dut.u_core.id_fifo_space_w,
+               dut.u_core.u_id_fifo.count, dut.u_core.ram_accept_w, dut.u_core.ram_ack_w, dfi_cs_n, dfi_ras_n, dfi_cas_n, dfi_we_n, dut.u_core.u_seq.delay_q, dfi_rddata_en, dfi_rddata_valid, dfi_wrdata_en);
+      tr_prev = cur;
+    end
+  end
+  logic [7:0] tra_prev = 8'd0;
+  always @(posedge clk) if (tr_from >= 0 && $time >= tr_from * 1000000 && $time <= tr_to * 1000000) begin
+    if ({arvalid, arready, awvalid, awready, wvalid, wready, bvalid, rvalid} !== tra_prev) begin
+      $display("UE-TRACE-AXI t=%0t arvalid=%b arready=%b awvalid=%b awready=%b wvalid=%b wready=%b bvalid=%b rvalid=%b core: rd=%b wr=%h addr=%h", $time, arvalid, arready, awvalid, awready,
+               wvalid, wready, bvalid, rvalid, dut.u_core.ram_rd_w, dut.u_core.ram_wr_w, dut.u_core.ram_addr_w);
+      tra_prev = {arvalid, arready, awvalid, awready, wvalid, wready, bvalid, rvalid};
+    end
   end
   initial begin
     #(WATCH_US * 64'd1000000);

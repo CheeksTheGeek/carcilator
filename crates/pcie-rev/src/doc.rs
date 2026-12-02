@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Renders `docs/ref/pcie-versions.md` from the data of this crate (the test `doc_is_current` compares the file with [`render`]).
 
-use crate::{DECISIONS, HISTORY, Hist, Kind, MSG_CODES, SPEC_RATES, SpecRev};
+use crate::{DECISIONS, HISTORY, Hist, Kind, MSG_CODES, RUNS, SETTINGS, SPEC_RATES, SpecRev};
 use std::fmt::Write;
 
-/// The groups of the catalogue tables: title, source of the rules, ID prefix test.
-const GROUPS: &[(&str, &str, fn(&str) -> bool)] = &[
+/// One group of the catalogue tables: title, source of the rules, ID prefix test.
+type Group = (&'static str, &'static str, fn(&str) -> bool);
+
+const GROUPS: &[Group] = &[
     ("Lane checker: 8b/10b, 128b/130b, training sets, loopback, compliance, Retimer lane rules", "`crates/pcievhost/src/specphy` (`checker.rs`, `checker8.rs`, `retfwd.rs`, `retltssm.rs`), `docs/ref/pcie-phy/rules.md`", |i| i.starts_with("PHY-")),
     ("Lane checker: Flit Mode, 1b/1b, 64.0 GT/s, L0p", "`crates/pcievhost/src/specphy` (`checker.rs`, `l0plink.rs`)", |i| i.starts_with("PHY6-")),
     ("Flit Mode checker (TL, PL, DL, FC, LP, NG)", "`crates/pcie-flit/src/check.rs`, `docs/ref/pcie-flit/rules.md`", |i| {
@@ -128,6 +130,22 @@ pub fn render() -> String {
         }
         let _ = writeln!(o);
     }
+
+    let _ = writeln!(o, "## The `spec_rev` setting of each checker\n");
+    let _ = writeln!(o, "Default 6.0: every rule, every limit as before the setting existed (the single-function diff of `tools/pcie4/run_all.sh` is identical). A rule that does not exist at the revision is not reported; the limits of the revision replace the 6.0 ones. Every negative test of every checker runs the same defect at all six revisions and expects exactly its own rule ID where the rule exists and nothing where it does not, against the hand-written `pcie_rev::oracle`.\n");
+    let _ = writeln!(o, "| checker | setting | what the revision changes beyond switching rules off |");
+    let _ = writeln!(o, "|---|---|---|");
+    for (c, h, w) in SETTINGS {
+        let _ = writeln!(o, "| {c} | {h} | {w} |");
+    }
+    let _ = writeln!(o, "\n## Carcilator runs per era\n");
+    let _ = writeln!(o, "Reading of \"a fault run per revision that only that revision flags\": a limit that changed at a revision and a rule that exists from it are step functions, so a fault run is one whose rule ID is reported at the revision and not at the revision before it (each is also run at the revision before, to the end, and its ID must be absent).\n");
+    let _ = writeln!(o, "| run | result |");
+    let _ = writeln!(o, "|---|---|");
+    for (r, x) in RUNS {
+        let _ = writeln!(o, "| {r} | {x} |");
+    }
+    let _ = writeln!(o);
 
     // decisions
     let _ = writeln!(o, "## Where the 6.0-based model contradicts an older revision (decisions)\n");

@@ -7,6 +7,10 @@ publish = false
 edition.workspace = true
 version.workspace = true
 
+[features]
+# a runtime mutation hook (tools/pcie-rev/mutate.py): PCIE_REV_MUT=<kind>:<key>:<delta> moves one datum after it is read
+mutation = []
+
 [dependencies]
 
 [dev-dependencies]

@@ -618,6 +618,36 @@ Source: `crates/pcie4-carc/src/cfgrules.rs`. 25 rules.
 | CS-SRIOV-02 | base | 4.0 (applied from 3.0) | - | - | - | 9.3.3 | 9.3.3 | 9.3.3 | "4.0 Version 1.0 9.2.1.2 VF Discovery The First VF Offset and VF Stride fields in the SR-IOV extended capability are 16-bit Routing ID offsets." | note: SR-IOV is a companion specification (2007) before it is in the Base text of 4.0; cores built to Base 3.0 (PG023-era) implement it, so the checkers apply the rule from 3.0 |
 | CS-SRIOV-03 | base | 4.0 (applied from 3.0) | - | - | - | 9.3.3 | 9.3.3 | 9.3.3 | "4.0 Version 1.0 9.2.1.2 VF Discovery The First VF Offset and VF Stride fields in the SR-IOV extended capability are 16-bit Routing ID offsets." | note: SR-IOV is a companion specification (2007) before it is in the Base text of 4.0; cores built to Base 3.0 (PG023-era) implement it, so the checkers apply the rule from 3.0 |
 
+## The `spec_rev` setting of each checker
+
+Default 6.0: every rule, every limit as before the setting existed (the single-function diff of `tools/pcie4/run_all.sh` is identical). A rule that does not exist at the revision is not reported; the limits of the revision replace the 6.0 ones. Every negative test of every checker runs the same defect at all six revisions and expects exactly its own rule ID where the rule exists and nothing where it does not, against the hand-written `pcie_rev::oracle`.
+
+| checker | setting | what the revision changes beyond switching rules off |
+|---|---|---|
+| CHK-TL (PG213 AXI4-Stream) | `pcie4_axis::check::Checker::set_spec_rev`; Carcilator `+PCIE4_SPEC_REV=` | AtomicOp types from 3.0, LTR / OBFF message codes from 3.0, I/O and Configuration restrictions from 2.0 |
+| P-tile / R-tile Avalon-ST | `CheckCfg::spec_rev` (`ptile_axis`, `rtile_axis`); the shared `tlprules::check_request_at` | as CHK-TL; 10-bit tag rules from 4.0, SR-IOV rules from 3.0, FLR from 2.0 |
+| Lane checker (128b/130b, 1b/1b, 8b/10b) | `Checker128/64/8::with_spec_rev(RevFilter)` (`pcievhost::specrev`); `ids()`, `reported()`, `ids_at()` | PHY-WID-01 accepts x12 below 6.0; 128b/130b rules from 3.0, Control SKP / Retimer from 4.0, precoding from 5.0, Flit / 1b/1b / L0p at 6.0 |
+| Retimer forwarding / Execution checks | `RevFilter::keep_found` over the `Found` lists of `retfwd`, `retltssm`, `l0plink` | Retimer rules from 4.0, Enhanced Link Behavior Control from 5.0 |
+| Flit Mode checker | `pcie_flit::check::CheckerConfig::spec_rev`; `rules_hit`, `count`, `reported` | Flit rules at 6.0, the byte enable / ECRC / INTx rules from 1.0, Data Link Feature rules from 4.0 |
+| PIPE protocol checker | `pcie_pipe::rules::CheckCfg::rev`; Carcilator `+PIPE_SPEC_REV=` | PIPE-RATE-02 flags Rate encodings the revision does not define; PIPE-DET-04 (Detect.Quiet 64 ms at 1.0, 12 ms from 2.0) |
+| Configuration space rules | `pcie4_carc::cfgrules::check_at` | Capability Version 1 at 1.0, Link Capabilities speeds up to the revision's highest rate, ASPM Optionality Compliance from 3.0 |
+
+## Carcilator runs per era
+
+Reading of "a fault run per revision that only that revision flags": a limit that changed at a revision and a rule that exists from it are step functions, so a fault run is one whose rule ID is reported at the revision and not at the revision before it (each is also run at the revision before, to the end, and its ID must be absent).
+
+| run | result |
+|---|---|
+| pcie4 Gen1 (2.5 GT/s) @ 1.0, Gen2 @ 2.0, Gen3 @ 3.0, Gen4 @ 4.0, Gen5 @ 5.0 | dma_e2e on the width-64 reference endpoint: `PCIE4: PASS`, `CHK-TL: PASS`, 0 violations in all five |
+| pcie4 fault: FetchAdd of 3 DW (`tl_fault_atomic`) at 1.0 .. 6.0 | `CHK-TL:AtomicLength` not reported at 1.0 and 2.0, reported at 3.0, 4.0, 5.0 and 6.0 |
+| pipe Gen1 @ 1.0, Gen2 @ 2.0, Gen3 @ 3.0, Gen4 @ 4.0, Gen5 @ 5.0 | `PIPE E2E PASS` / `BLK E2E PASS`, no violation |
+| pipe fault 1.0: Gen2 build at 1.0 | PIPE-RATE-02 reported (Rate 5.0 GT/s is not defined by 1.0), absent at 2.0 |
+| pipe fault 2.0: Detect.Quiet of 30 ms (`+PIPE_MAC_FAULT=30`) | PIPE-DET-04 reported at 2.0 (dwell 12000 us, limit 12 ms), absent at 1.0 (limit 64 ms) |
+| pipe fault 3.0: Equalization Control step skipped (r2, `+BLK_FAULT=1`) | PHY-EQ-01 reported at 3.0, absent at 2.0 |
+| pipe fault 4.0: bad Control SKP OS (r3, `+BLK_FAULT=11`) | PHY-SKP-05 reported at 4.0, absent at 3.0 |
+| pipe fault 5.0: Transmitter Precoding On below 32 GT/s (r2, `+BLK_FAULT=3`) | PHY-TS-04 reported at 5.0, absent at 4.0 |
+| fault 6.0 | none: no rule that exists only from 6.0 (Flit, 1b/1b, L0p) is reachable in the existing pcie4 / pipe environments (no 64 GT/s PHY, no Flit TLP path to CHK-TL); the 6.0 behaviour is covered by the unit sweeps (`PHY6-*`, Flit) and the default runs |
+
 ## Where the 6.0-based model contradicts an older revision (decisions)
 
 | topic | the contradiction | older IP | decision |
@@ -629,8 +659,11 @@ Source: `crates/pcie4-carc/src/cfgrules.rs`. 25 rules.
 | 10-bit Tags | PT-ID-05/06, PT-MP-01, RT-ID-04/05 (T9/T8) exist only from Base 4.0; Base 3.0 and earlier have Tag[7:0] (Extended Tag Field Enable: 8 bit, default 5 bit) | PG213 (Gen4, Base 4.0) cores offer 10-bit tags as an option; PG023 / PG054 / UltraScale cores built to 3.0 never set bits 23 and 19 of DW0 | the T9/T8 rules are off below 4.0; at spec_rev < 4.0 a set T9 or T8 bit is a Reserved bit (the tag is Tag[7:0]) |
 | Request Retry Status naming | 6.0 names completion status 010b RRS; 1.0 to 5.0 call it Configuration Request Retry Status (CRS) and give it to Configuration requests only | every pre-6.0 core | the code point is the same; CplStatusReserved is unchanged at every revision (only the name differs, noted in the history) |
 | Link widths x12 and x32 | the 6.0 lane checker flags x12 (and x32); Base 1.0 to 5.0 list x1, x2, x4, x8, x12, x16, x32 | x12 Links exist in 1.0 to 5.0 era chipsets | PHY-WID-01 accepts x12 / x32 at spec_rev < 6.0 (the existing `allow_x12` is now `spec_rev`-driven) |
-| Detect.Quiet and Polling.Active timeouts | the LTSSM model and its checkers use the 6.0 timeouts: Detect.Quiet 12 ms, Polling.Active 24 ms; Base 1.0 has 64 ms and no Polling.Active timeout | a Base 1.0 Gen1 core waits 64 ms in Detect.Quiet | `Limits::detect_quiet_ms` / `polling_active_ms` carry the revision's value; the models count scaled slots, so the figure is a checker bound (LBK entry timeout), not a model constant, and the default is unchanged |
-| Completion Timeout | the model's Requester engines time out at the 6.0 default (50 us to 50 ms, Flit Mode 40 to 50 ms); Base 1.0 says the timer must not expire in less than 10 ms | a Base 1.0 core never reports a timeout before 10 ms; programmable ranges A to D are 2.0 | `Limits::cto_min_us` / `cto_ranges` carry the figure; no checker enforces a minimum, so nothing is flagged and the default behaviour is unchanged |
+| Detect.Quiet and Polling.Active timeouts | the LTSSM models count scaled slots and use the 6.0 timeouts: Detect.Quiet 12 ms, Polling.Active 24 ms; Base 1.0 has 64 ms and no Polling.Active timeout | a Base 1.0 Gen1 core waits up to 64 ms in Detect.Quiet | PIPE-DET-04 (new, observed on the PIPE pins: TxDetectRx within the Detect.Quiet timeout of the revision) enforces the limit: 30 ms is legal at 1.0 and flagged from 2.0 (Carcilator fault 30). The Polling.Active timeout is in `Limits` but nothing observable at the PIPE pins or on a lane carries it: it is documented, not enforced |
+| Completion Timeout | Base 1.0: the timer must not expire in less than 10 ms; 2.0 on: default range 50 us to 50 ms, programmable ranges A to D; 6.0 Flit Mode Functions 40 to 50 ms | a Base 1.0 core never reports a Completion Timeout before 10 ms | `Limits::cto_min_us` / `cto_max_ms` / `cto_ranges` carry the revision's values (documented above); no checker of this repository observes the Completion Timeout (the model Requesters do not time out), so nothing is enforced and nothing is flagged at any revision |
+| Base 1.1 and the point releases | the evidence set is the 1.0 text (2002 layout: parameter R, 64 ms Detect.Quiet), 2.0, 3.0, 4.0, 5.0 and 6.0; real Gen1 IP targets 1.1 | Gen1 cores (Base 1.1) | `spec_rev 1.1` is rejected; the Gen1 runs are labelled 1.0. A difference between 1.0 and 1.1 is not modelled |
+| SR-IOV before Base 4.0 | the Base text carries SR-IOV from 4.0; the SR-IOV 1.0 specification (2007) is a companion of 2.0 / 2.1 that cores built to 3.0 implement | PG023-era (Base 3.0) cores with SR-IOV | CS-SRIOV-*, PT/RT-VF-* and the VF FLR rules are applied from 3.0 (`eff`), though their text is 4.0 |
+| PIPE and interface-guide rules | PIPE-* (PIPE 7.1), CHK-TL AXI4-Stream, PT-* / RT-* Avalon-ST interface rules have no Base revision | any | never switched by `spec_rev` (the revision in the table is the one that first needs the feature, informational); the only revision-dependent PIPE behaviour is PIPE-RATE-02 (rates the revision defines) and PIPE-DET-04 |
 | Data rates and encoding | a 128b/130b wire (8.0 GT/s and above) is outside Base 1.0 and 2.0; 32.0 and 64.0 GT/s are outside 4.0 | Gen2 cores (PG054) do not implement 128b/130b | PIPE-RATE-02 flags a Rate encoding the revision does not define; the 128b/130b lane rules are off below 3.0 (a lane checker is built for one rate: a rate the revision lacks is outside the revision, and the Rate that selects it is what PIPE-RATE-02 reports) |
 | Flit Mode | the Flit checker's rules (DL, FC, LP, NG, PL, TL) assume Flit Mode, which exists only in Base 6.0 | every pre-6.0 core is Non-Flit | all Flit-specific rules are off below 6.0; the TL rules whose text is the same in the non-Flit TLP (byte enables, ECRC, INTx on TC0) are 1.0 rules |
 | Read Completion Boundary | the checker's Split Completion rule uses RCB 64 B as the smallest; Base 1.0 calls the boundary parameter R (64 B or 128 B for a Root Complex, 128 B for other elements) | a Base 1.0 Endpoint or Switch completes on 128 B boundaries | unchanged: 64 B is the smallest boundary that any revision allows, so no valid older stream is flagged |

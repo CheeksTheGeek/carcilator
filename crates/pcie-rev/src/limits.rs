@@ -40,7 +40,7 @@ pub const MSG_CODES: &[MsgCode] = &[
 
 /// Is message `code` one of the fixed-definition codes that exist at `rev`?
 pub fn msg_defined(code: u8, rev: SpecRev) -> bool {
-    MSG_CODES.iter().any(|m| m.code == code && rev >= m.intro)
+    MSG_CODES.iter().any(|m| m.code == code && rev.index() >= crate::shift_rev("msg", &m.code.to_string(), m.intro.index()))
 }
 
 /// The numeric limits of one revision.
@@ -71,8 +71,25 @@ pub struct Limits {
 }
 
 pub(crate) fn limits(rev: SpecRev) -> Limits {
+    let l = limits_raw(rev);
+    let d = |k: &str, v: u32| (i64::from(v) + crate::lim_delta(k)).max(0) as u32;
     Limits {
-        max_rate_x10: SPEC_RATES.iter().rev().find(|&&(_, i)| rev >= i).map_or(25, |&(r, _)| r),
+        detect_quiet_ms: d("detect_quiet_ms", l.detect_quiet_ms),
+        polling_active_ms: l.polling_active_ms.map(|v| d("polling_active_ms", v)),
+        cto_min_us: d("cto_min_us", l.cto_min_us),
+        cto_max_ms: d("cto_max_ms", l.cto_max_ms),
+        max_tag_bits: d("max_tag_bits", l.max_tag_bits),
+        pcie_cap_version: d("pcie_cap_version", u32::from(l.pcie_cap_version)) as u8,
+        skp_8b10b: (d("skp_8b10b_lo", l.skp_8b10b.0), d("skp_8b10b_hi", l.skp_8b10b.1)),
+        skp_128b130b: l.skp_128b130b.map(|(a, b)| (d("skp_128b130b_lo", a), b)),
+        x12_x32_widths: l.x12_x32_widths ^ (crate::lim_delta("x12_x32_widths") != 0),
+        ..l
+    }
+}
+
+fn limits_raw(rev: SpecRev) -> Limits {
+    Limits {
+        max_rate_x10: SPEC_RATES.iter().rev().find(|&&(r, i)| rev.index() >= crate::shift_rev("rate", &r.to_string(), i.index())).map_or(25, |&(r, _)| r),
         detect_quiet_ms: if rev >= V2_0 { 12 } else { 64 },
         polling_active_ms: if rev >= V2_0 { Some(24) } else { None },
         cto_min_us: if rev >= V2_0 { 50 } else { 10_000 },
@@ -141,15 +158,33 @@ pub const DECISIONS: &[Decision] = &[
     },
     Decision {
         topic: "Detect.Quiet and Polling.Active timeouts",
-        contradiction: "the LTSSM model and its checkers use the 6.0 timeouts: Detect.Quiet 12 ms, Polling.Active 24 ms; Base 1.0 has 64 ms and no Polling.Active timeout",
-        older_ip: "a Base 1.0 Gen1 core waits 64 ms in Detect.Quiet",
-        decision: "`Limits::detect_quiet_ms` / `polling_active_ms` carry the revision's value; the models count scaled slots, so the figure is a checker bound (LBK entry timeout), not a model constant, and the default is unchanged",
+        contradiction: "the LTSSM models count scaled slots and use the 6.0 timeouts: Detect.Quiet 12 ms, Polling.Active 24 ms; Base 1.0 has 64 ms and no Polling.Active timeout",
+        older_ip: "a Base 1.0 Gen1 core waits up to 64 ms in Detect.Quiet",
+        decision: "PIPE-DET-04 (new, observed on the PIPE pins: TxDetectRx within the Detect.Quiet timeout of the revision) enforces the limit: 30 ms is legal at 1.0 and flagged from 2.0 (Carcilator fault 30). The Polling.Active timeout is in `Limits` but nothing observable at the PIPE pins or on a lane carries it: it is documented, not enforced",
     },
     Decision {
         topic: "Completion Timeout",
-        contradiction: "the model's Requester engines time out at the 6.0 default (50 us to 50 ms, Flit Mode 40 to 50 ms); Base 1.0 says the timer must not expire in less than 10 ms",
-        older_ip: "a Base 1.0 core never reports a timeout before 10 ms; programmable ranges A to D are 2.0",
-        decision: "`Limits::cto_min_us` / `cto_ranges` carry the figure; no checker enforces a minimum, so nothing is flagged and the default behaviour is unchanged",
+        contradiction: "Base 1.0: the timer must not expire in less than 10 ms; 2.0 on: default range 50 us to 50 ms, programmable ranges A to D; 6.0 Flit Mode Functions 40 to 50 ms",
+        older_ip: "a Base 1.0 core never reports a Completion Timeout before 10 ms",
+        decision: "`Limits::cto_min_us` / `cto_max_ms` / `cto_ranges` carry the revision's values (documented above); no checker of this repository observes the Completion Timeout (the model Requesters do not time out), so nothing is enforced and nothing is flagged at any revision",
+    },
+    Decision {
+        topic: "Base 1.1 and the point releases",
+        contradiction: "the evidence set is the 1.0 text (2002 layout: parameter R, 64 ms Detect.Quiet), 2.0, 3.0, 4.0, 5.0 and 6.0; real Gen1 IP targets 1.1",
+        older_ip: "Gen1 cores (Base 1.1)",
+        decision: "`spec_rev 1.1` is rejected; the Gen1 runs are labelled 1.0. A difference between 1.0 and 1.1 is not modelled",
+    },
+    Decision {
+        topic: "SR-IOV before Base 4.0",
+        contradiction: "the Base text carries SR-IOV from 4.0; the SR-IOV 1.0 specification (2007) is a companion of 2.0 / 2.1 that cores built to 3.0 implement",
+        older_ip: "PG023-era (Base 3.0) cores with SR-IOV",
+        decision: "CS-SRIOV-*, PT/RT-VF-* and the VF FLR rules are applied from 3.0 (`eff`), though their text is 4.0",
+    },
+    Decision {
+        topic: "PIPE and interface-guide rules",
+        contradiction: "PIPE-* (PIPE 7.1), CHK-TL AXI4-Stream, PT-* / RT-* Avalon-ST interface rules have no Base revision",
+        older_ip: "any",
+        decision: "never switched by `spec_rev` (the revision in the table is the one that first needs the feature, informational); the only revision-dependent PIPE behaviour is PIPE-RATE-02 (rates the revision defines) and PIPE-DET-04",
     },
     Decision {
         topic: "Data rates and encoding",
@@ -169,4 +204,28 @@ pub const DECISIONS: &[Decision] = &[
         older_ip: "a Base 1.0 Endpoint or Switch completes on 128 B boundaries",
         decision: "unchanged: 64 B is the smallest boundary that any revision allows, so no valid older stream is flagged",
     },
+];
+
+/// The `spec_rev` setting of each checker: (checker, how it is set, what the revision changes beyond switching rules off).
+pub const SETTINGS: &[(&str, &str, &str)] = &[
+    ("CHK-TL (PG213 AXI4-Stream)", "`pcie4_axis::check::Checker::set_spec_rev`; Carcilator `+PCIE4_SPEC_REV=`", "AtomicOp types from 3.0, LTR / OBFF message codes from 3.0, I/O and Configuration restrictions from 2.0"),
+    ("P-tile / R-tile Avalon-ST", "`CheckCfg::spec_rev` (`ptile_axis`, `rtile_axis`); the shared `tlprules::check_request_at`", "as CHK-TL; 10-bit tag rules from 4.0, SR-IOV rules from 3.0, FLR from 2.0"),
+    ("Lane checker (128b/130b, 1b/1b, 8b/10b)", "`Checker128/64/8::with_spec_rev(RevFilter)` (`pcievhost::specrev`); `ids()`, `reported()`, `ids_at()`", "PHY-WID-01 accepts x12 below 6.0; 128b/130b rules from 3.0, Control SKP / Retimer from 4.0, precoding from 5.0, Flit / 1b/1b / L0p at 6.0"),
+    ("Retimer forwarding / Execution checks", "`RevFilter::keep_found` over the `Found` lists of `retfwd`, `retltssm`, `l0plink`", "Retimer rules from 4.0, Enhanced Link Behavior Control from 5.0"),
+    ("Flit Mode checker", "`pcie_flit::check::CheckerConfig::spec_rev`; `rules_hit`, `count`, `reported`", "Flit rules at 6.0, the byte enable / ECRC / INTx rules from 1.0, Data Link Feature rules from 4.0"),
+    ("PIPE protocol checker", "`pcie_pipe::rules::CheckCfg::rev`; Carcilator `+PIPE_SPEC_REV=`", "PIPE-RATE-02 flags Rate encodings the revision does not define; PIPE-DET-04 (Detect.Quiet 64 ms at 1.0, 12 ms from 2.0)"),
+    ("Configuration space rules", "`pcie4_carc::cfgrules::check_at`", "Capability Version 1 at 1.0, Link Capabilities speeds up to the revision's highest rate, ASPM Optionality Compliance from 3.0"),
+];
+
+/// The Carcilator runs of the era table and the result of each (`tools/pcie4/run_spec_rev.sh`, `tools/pipe/run_spec_rev.sh`).
+pub const RUNS: &[(&str, &str)] = &[
+    ("pcie4 Gen1 (2.5 GT/s) @ 1.0, Gen2 @ 2.0, Gen3 @ 3.0, Gen4 @ 4.0, Gen5 @ 5.0", "dma_e2e on the width-64 reference endpoint: `PCIE4: PASS`, `CHK-TL: PASS`, 0 violations in all five"),
+    ("pcie4 fault: FetchAdd of 3 DW (`tl_fault_atomic`) at 1.0 .. 6.0", "`CHK-TL:AtomicLength` not reported at 1.0 and 2.0, reported at 3.0, 4.0, 5.0 and 6.0"),
+    ("pipe Gen1 @ 1.0, Gen2 @ 2.0, Gen3 @ 3.0, Gen4 @ 4.0, Gen5 @ 5.0", "`PIPE E2E PASS` / `BLK E2E PASS`, no violation"),
+    ("pipe fault 1.0: Gen2 build at 1.0", "PIPE-RATE-02 reported (Rate 5.0 GT/s is not defined by 1.0), absent at 2.0"),
+    ("pipe fault 2.0: Detect.Quiet of 30 ms (`+PIPE_MAC_FAULT=30`)", "PIPE-DET-04 reported at 2.0 (dwell 12000 us, limit 12 ms), absent at 1.0 (limit 64 ms)"),
+    ("pipe fault 3.0: Equalization Control step skipped (r2, `+BLK_FAULT=1`)", "PHY-EQ-01 reported at 3.0, absent at 2.0"),
+    ("pipe fault 4.0: bad Control SKP OS (r3, `+BLK_FAULT=11`)", "PHY-SKP-05 reported at 4.0, absent at 3.0"),
+    ("pipe fault 5.0: Transmitter Precoding On below 32 GT/s (r2, `+BLK_FAULT=3`)", "PHY-TS-04 reported at 5.0, absent at 4.0"),
+    ("fault 6.0", "none: no rule that exists only from 6.0 (Flit, 1b/1b, L0p) is reachable in the existing pcie4 / pipe environments (no 64 GT/s PHY, no Flit TLP path to CHK-TL); the 6.0 behaviour is covered by the unit sweeps (`PHY6-*`, Flit) and the default runs"),
 ];

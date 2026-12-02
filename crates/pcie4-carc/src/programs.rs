@@ -5,7 +5,7 @@ use crate::host::Host;
 
 /// Every program name.
 pub const NAMES: &[&str] = &[
-    "pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq", "retrain_cfg", "quiet_status", "intx_disable", "flr_only", "msix_pba",
+    "pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq", "retrain_cfg", "quiet_status", "intx_disable", "flr_only", "msix_pba", "tl_fault_atomic",
 ];
 
 /// A host program registered by another crate (the xdma shell's programs): the boxed future borrows the host.
@@ -47,6 +47,7 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "intx_disable" => intx_disable(h).await,
         "flr_only" => flr_only(h).await,
         "msix_pba" => msix_pba(h).await,
+        "tl_fault_atomic" => tl_fault(h, true).await,
         "vfio_user" => crate::vfio::run(h).await,
         "retrain" => retrain(h).await,
         "retrain_seq" => retrain_seq(h).await,
@@ -54,6 +55,28 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "quiet_status" => quiet_status(h).await,
         _ => Err(format!("no host program '{name}' (known: {})", NAMES.join(", "))),
     }
+}
+
+/// A host that sends the endpoint one TLP that breaks a rule which exists only from some Base revision (the `+PCIE4_SPEC_REV=` fault runs of
+/// `tools/pcie4/run_spec_rev.sh`): `atomic`: a FetchAdd of 3 DW (an AtomicOp has 1 or 2 DW: Base 3.0 and later, `CHK-TL:AtomicLength`). The
+/// program ends after the TLP has crossed the link; the verdict is the checker's (a violation turns the run into `CHK-TL: FAIL`). (An LTR
+/// message with TC 1 was tried too: the core terminates a local message and does not deliver it on CQ, so CHK-TL never sees it.)
+async fn tl_fault(h: &mut Host, atomic: bool) -> Result<(), String> {
+    let en = h.enumerate().await?;
+    let (bar, _) = en.bars[0];
+    let id = u32::from(crate::host::HOST_ID) << 16;
+    if atomic {
+        // Fmt 010 (3 DW header, data), Type 01100 (FetchAdd), Length 3: no operand size
+        let hdr = [2 << 29 | 0b01100 << 24 | 3, id | 1 << 8 | 0xf, (bar as u32) & !3];
+        h.send_raw_tlp(&hdr, &[1, 2, 3]).await;
+    } else {
+        // Fmt 001 (4 DW header, no data), Type 10100 (Msg, routed to the receiver), TC 1, code 10h
+        let hdr = [1 << 29 | 0b10100 << 24 | 1 << 20, id | 0x10, 0, 0];
+        h.send_raw_tlp(&hdr, &[]).await;
+    }
+    h.idle(2000).await;
+    h.print(&format!("PCIE4: tl_fault: {} sent", if atomic { "FetchAdd of 3 DW" } else { "LTR message with TC 1" }));
+    Ok(())
 }
 
 /// A deterministic byte pattern for a transfer.

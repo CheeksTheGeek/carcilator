@@ -121,6 +121,7 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
   // ------------------------------------------------------------------ state
   reg [4:0]  st;
   reg [15:0] cnt, waitc, cad;
+  reg [31:0] qlong;   // fault 30: PCLKs spent in Detect.Quiet
   reg [2:0]  sub;
   reg        rate_cur;                   // 0 = 2.5 GT/s, 1 = 5.0 GT/s
   reg        ps_prev;
@@ -220,7 +221,7 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
     reset_n = 1'b0; tx_data = 0; tx_data_k = 0; tx_data_valid = {NL{1'b1}}; tx_elec_idle = {NL{1'b1}}; tx_detect_rx = 0;
     tx_compliance = 0; power_down = {NL{4'd2}}; rate = 0; width = 0; rx_standby = {NL{1'b1}}; m2p_message_bus = 0; pclk_change_ack = 0;
     done = 1'b0; l0_seen = 1'b0; final_rate = 8'h0; mb_ok = 1'b0; stat_drops = 0; stat_depth = 0; pol_written = 0;
-    st = S_RSTA; cnt = 0; waitc = 0; cad = 0; sub = 0; rate_cur = 0; ps_prev = 0;
+    st = S_RSTA; cnt = 0; qlong = 0; waitc = 0; cad = 0; sub = 0; rate_cur = 0; ps_prev = 0;
     s_reset = 0; s_idle = 1; s_detect = 0; s_standby = 1; s_comp = 0; s_valid = 1; s_power = 4'd2; s_rate = 0;
     f_idle = 1; f_detect = 0; f_comp = 0; f_valid = 1; f_power = 4'd2; f_rate = 0; f_width = 0;
     u_kind = U_NONE; u_idx = 0; u_len = 0; u_id = 0; u_link_pad = 1; u_lane_pad = 1; u_speed = 0;
@@ -583,9 +584,10 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
       S_RSTW: if (!phy_status[0]) goto_state(S_QUIET);
       S_QUIET: begin
         cnt = cnt + 1;
+        qlong = qlong + 1;
         if (fault == 5 && cnt >= 2 && cnt < 8 && strobe) f_idle = 0;         // TxElecIdle=0 in P1
         if (fault == 13 && cnt == 3) f_comp = 1;                              // TxCompliance in P1
-        if (cnt > 40) begin
+        if (cnt > 40 && (fault != 30 || qlong > 32'd15000000)) begin   // fault 30: leave Detect.Quiet after 30 ms (15 M PCLK at 500 MHz)
           w_idle(1);
           if (fault == 7) f_idle = 0;                                          // detect without TxElecIdle
           w_detect(1); goto_state(S_DETA);
@@ -784,4 +786,5 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
   //   10 TxElecIdle toggles without TxDataValid  11 wrong reset values  12 operate before PhyStatus  13 TxCompliance in P1
   //   14 second power request while one is pending  15 Rate differs on the lane  16 Width differs on the lane
   //   17 TxElecIdle asserted while loopback is still asserted (needs +LOOPBACK=1)
+  //   30 Detect.Quiet lasts 30 ms (PIPE-DET-04: legal at Base 1.0, whose timeout is 64 ms; over the 12 ms of 2.0 and later)
 endmodule

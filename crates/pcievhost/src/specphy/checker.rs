@@ -2282,7 +2282,7 @@ mod tests {
     fn only(c: &Checker128, id: &'static str) {
         assert_eq!(c.ids(), vec![id], "{:?}", c.violations);
         for rev in crate::specrev::SpecRev::ALL {
-            let want = if pcie_rev::applies(id, pcie_rev::SpecRev::ALL[rev.index()]) { vec![id] } else { vec![] };
+            let want = if pcie_rev::oracle::applies(id, pcie_rev::SpecRev::ALL[rev.index()]) { vec![id] } else { vec![] };
             assert_eq!(c.ids_at(rev_filter(rev)), want, "{id} at spec_rev {}", rev.label());
         }
     }
@@ -2904,12 +2904,10 @@ mod tests {
     #[test]
     fn neg_phy_wid_01_x12_and_x32_by_spec_rev() {
         for rev in crate::specrev::SpecRev::ALL {
-            for w in [12usize] {
-                let mut c = Checker128::new(w, Rate::G3, false).with_spec_rev(rev_filter(rev));
-                c.clock(&[pins::pack(0, 0); 16]);
-                let want = if rev < crate::specrev::SpecRev::V6_0 { vec![] } else { vec!["PHY-WID-01"] };
-                assert_eq!(c.ids(), want, "x{w} at spec_rev {}", rev.label());
-            }
+            let mut c = Checker128::new(12, Rate::G3, false).with_spec_rev(rev_filter(rev));
+            c.clock(&[pins::pack(0, 0); 16]);
+            let want = if rev < crate::specrev::SpecRev::V6_0 { vec![] } else { vec!["PHY-WID-01"] };
+            assert_eq!(c.ids(), want, "x12 at spec_rev {}", rev.label());
             // a width that no revision has
             let mut c = Checker128::new(3, Rate::G3, false).with_spec_rev(rev_filter(rev));
             c.clock(&[pins::pack(0, 0); 16]);
@@ -3481,7 +3479,7 @@ mod tests {
     fn only64(c: &Checker64, id: &'static str) {
         assert_eq!(c.ids(), vec![id], "{:?}", c.violations);
         for rev in crate::specrev::SpecRev::ALL {
-            let want = if pcie_rev::applies(id, pcie_rev::SpecRev::ALL[rev.index()]) { vec![id] } else { vec![] };
+            let want = if pcie_rev::oracle::applies(id, pcie_rev::SpecRev::ALL[rev.index()]) { vec![id] } else { vec![] };
             assert_eq!(c.ids_at(rev_filter(rev)), want, "{id} at spec_rev {}", rev.label());
         }
     }

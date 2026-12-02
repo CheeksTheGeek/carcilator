@@ -431,6 +431,10 @@ pub fn build_core_host(init: &Init<'_>, mut cfg: cfg::CoreCfg, prefix: &str, for
         // +PCIE4_CHECK (or +PCIE4_CHECK=1): the CHK-TL protocol checker; +PCIE4_CHECK=0 turns it off
         if pa("PCIE4_CHECK").is_some_and(|v| v != "=0") {
             core.enable_check().unwrap_or_else(|e| panic!("pcie4: {}: CHK-TL: {e}", init.instance));
+            // +PCIE4_SPEC_REV=<1.0..6.0>: the Base Specification revision whose rules and limits CHK-TL applies (default 6.0)
+            if let Some(v) = pa("PCIE4_SPEC_REV=") {
+                core.set_spec_rev(pcie_rev::SpecRev::parse(v).unwrap_or_else(|| die(format!("+PCIE4_SPEC_REV={v}: want 1.0, 2.0, 3.0, 4.0, 5.0 or 6.0"))));
+            }
         }
     core
 }

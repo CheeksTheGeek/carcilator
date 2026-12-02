@@ -460,6 +460,11 @@ impl Host {
     }
 
     /// Send one TLP (header and payload DWs in wire order): through the engine, or onto the fast path's link.
+    /// Send a TLP exactly as given (header DWs `h`, payload DWs `p`): the host programs that inject a defect (`tl_fault_*`).
+    pub async fn send_raw_tlp(&mut self, h: &[u32], p: &[u32]) {
+        self.send_tlp(h, p).await;
+    }
+
     async fn send_tlp(&mut self, h: &[u32], p: &[u32]) {
         {
             let mut m = self.mail.borrow_mut();

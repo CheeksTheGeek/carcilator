@@ -506,7 +506,7 @@ fn every_negative_follows_the_spec_rev() {
             f(&mut s, &mut cfg);
             cfg.spec_rev = rev;
             let c = run(&s, cfg);
-            let want = pcie_rev::applies(id, rev);
+            let want = pcie_rev::oracle::applies(id, rev);
             if fired(&c, id) != want {
                 bad.push(format!("{id} at spec_rev {rev}: fired {} want {want}", fired(&c, id)));
             }

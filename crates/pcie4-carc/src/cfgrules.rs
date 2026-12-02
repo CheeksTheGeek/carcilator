@@ -456,7 +456,7 @@ mod tests {
             for rev in pcie_rev::SpecRev::ALL {
                 let got = f(rev);
                 let flagged = got.iter().any(|v| v.rule == *want);
-                assert_eq!(flagged, pcie_rev::applies(want, rev), "{want} at spec_rev {rev}: {:?}", rules(&got));
+                assert_eq!(flagged, pcie_rev::oracle::applies(want, rev), "{want} at spec_rev {rev}: {:?}", rules(&got));
                 if flagged { on += 1 } else { off += 1 }
             }
         }

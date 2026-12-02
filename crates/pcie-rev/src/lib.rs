@@ -16,9 +16,62 @@
 pub mod doc;
 mod data;
 mod limits;
+pub mod oracle;
+
+#[cfg(feature = "mutation")]
+mod mutation {
+    use std::sync::LazyLock;
+    static CUR: LazyLock<Option<(String, String, i32)>> = LazyLock::new(|| {
+        let v = std::env::var("PCIE_REV_MUT").ok()?;
+        let mut p = v.splitn(3, ':');
+        Some((p.next()?.to_string(), p.next()?.to_string(), p.next()?.parse().ok()?))
+    });
+    /// `idx` moved by the delta of the mutation if it names (`kind`, `key`), clamped to 0..=5.
+    pub fn shift(kind: &str, key: &str, idx: usize) -> usize {
+        match &*CUR {
+            Some((k, n, d)) if k == kind && n == key => (idx as i32 + d).clamp(0, 5) as usize,
+            _ => idx,
+        }
+    }
+    /// The delta of a numeric-limit mutation of field `key`.
+    pub fn delta(key: &str) -> i64 {
+        match &*CUR {
+            Some((k, n, d)) if k == "lim" && n == key => i64::from(*d),
+            _ => 0,
+        }
+    }
+}
+
+/// `idx` (a revision index) as the mutation hook sees it; the identity without the `mutation` feature.
+#[inline]
+pub(crate) fn shift_rev(kind: &str, key: &str, idx: usize) -> usize {
+    #[cfg(feature = "mutation")]
+    {
+        mutation::shift(kind, key, idx)
+    }
+    #[cfg(not(feature = "mutation"))]
+    {
+        let _ = (kind, key);
+        idx
+    }
+}
+
+/// The delta a numeric-limit mutation adds to field `key` (0 without the `mutation` feature).
+#[inline]
+pub(crate) fn lim_delta(key: &str) -> i64 {
+    #[cfg(feature = "mutation")]
+    {
+        mutation::delta(key)
+    }
+    #[cfg(not(feature = "mutation"))]
+    {
+        let _ = key;
+        0
+    }
+}
 
 pub use data::HISTORY;
-pub use limits::{DECISIONS, Decision, Limits, MSG_CODES, MsgCode, SPEC_RATES, msg_defined};
+pub use limits::{DECISIONS, Decision, Limits, MSG_CODES, MsgCode, RUNS, SETTINGS, SPEC_RATES, msg_defined};
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -69,7 +122,7 @@ impl SpecRev {
 
     /// Is the data rate (in units of 0.1 GT/s: 25, 50, 80, 160, 320, 640) defined by this revision?
     pub fn rate_defined(self, gts_x10: u32) -> bool {
-        SPEC_RATES.iter().any(|&(r, intro)| r == gts_x10 && self >= intro)
+        SPEC_RATES.iter().any(|&(r, intro)| r == gts_x10 && self.index() >= shift_rev("rate", &r.to_string(), intro.index()))
     }
 
     /// The Standard SKP / 128b/130b framing exists (8.0 GT/s and above): Base 3.0 on.
@@ -150,7 +203,7 @@ impl Hist {
         match self.kind {
             // PIPE and interface-guide rules do not change with the Base revision: `intro` records the Base revision that first needs the feature
             Kind::Pipe | Kind::Vendor => true,
-            Kind::Base | Kind::Model => rev >= self.eff && self.gone.is_none_or(|g| rev < g),
+            Kind::Base | Kind::Model => rev.index() >= shift_rev("eff", self.id, shift_rev("intro", self.id, self.eff.index())) && self.gone.is_none_or(|g| rev < g),
         }
     }
 

@@ -49,7 +49,7 @@ struct Tb {
 /// One thing done to the checker.
 #[derive(Clone)]
 enum Ev {
-    Sample(Sample),
+    Sample(Box<Sample>),
     Reset,
     Rcb(u32),
     Finish,
@@ -73,7 +73,7 @@ impl Tb {
         s.side = self.side;
         f(&mut s);
         self.c.sample(&s);
-        self.log.push(Ev::Sample(s));
+        self.log.push(Ev::Sample(Box::new(s)));
     }
 
     fn finish(&mut self) {
@@ -134,14 +134,14 @@ impl Tb {
             c.set_spec_rev(rev);
             for e in &self.log {
                 match e {
-                    Ev::Sample(s) => c.sample(s),
+                    Ev::Sample(s) => c.sample(s.as_ref()),
                     Ev::Reset => c.reset(),
                     Ev::Rcb(b) => c.set_rcb(*b),
                     Ev::Finish => c.finish(),
                 }
             }
             let got: BTreeSet<Rule> = c.violations().iter().map(|v| v.rule).collect();
-            let want = if pcie_rev::applies(&id, rev) { BTreeSet::from([r]) } else { BTreeSet::new() };
+            let want = if pcie_rev::oracle::applies(&id, rev) { BTreeSet::from([r]) } else { BTreeSet::new() };
             assert_eq!(got, want, "{id} at spec_rev {rev}");
             SWEPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }

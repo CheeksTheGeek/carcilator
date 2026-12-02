@@ -527,6 +527,13 @@ impl Core {
         Ok(())
     }
 
+    /// Check against Base Specification revision `rev` (`+PCIE4_SPEC_REV=`, default 6.0): the CHK-TL rules and limits of that revision.
+    pub fn set_spec_rev(&mut self, rev: pcie_rev::SpecRev) {
+        if let Some(c) = self.checker.as_mut() {
+            c.set_spec_rev(rev);
+        }
+    }
+
     /// Record the TLP sequences of the run ([`Core::trace`]).
     pub fn enable_trace(&mut self) {
         self.trace_ep_rx = Some(Vec::new());

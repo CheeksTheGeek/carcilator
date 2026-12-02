@@ -715,7 +715,7 @@ fn every_rule_has_a_negative_scenario_that_reports_its_own_id() {
     for &r in Rule::ALL {
         let c = scenario(r);
         for rev in pcie_rev::SpecRev::ALL {
-            let want = pcie_rev::applies(r.id(), rev);
+            let want = pcie_rev::oracle::applies(r.id(), rev);
             assert_eq!(c.count_at(r, rev) > 0, want, "{} at spec_rev {rev}", r.id());
             assert_eq!(c.rules_hit_at(rev).contains(&r), want, "{} at spec_rev {rev}", r.id());
             if want { on += 1 } else { off += 1 }

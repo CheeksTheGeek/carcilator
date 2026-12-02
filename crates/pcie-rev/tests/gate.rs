@@ -101,6 +101,17 @@ fn the_document_is_the_rendering_of_the_data() {
     assert!(have == want, "docs/ref/pcie-versions.md is stale: run `PCIE_REV_BLESS=1 cargo test -p pcie-rev --test gate`");
 }
 
+/// The hand-written oracle of the checker sweeps agrees with the generated history: first revision of every switched rule; a PIPE or
+/// interface-guide rule is never switched.
+#[test]
+fn the_oracle_agrees_with_the_history() {
+    for h in HISTORY {
+        for r in SpecRev::ALL {
+            assert_eq!(pcie_rev::oracle::applies(h.id, r), pcie_rev::applies(h.id, r), "{} at {r}", h.id);
+        }
+    }
+}
+
 /// The few limits the GPL crates carry (they cannot depend on this crate) agree with `Limits` and `SPEC_RATES`.
 #[test]
 fn pcievhost_limits_agree() {

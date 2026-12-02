@@ -328,6 +328,38 @@ fn tl_atomics_as_axi5_atomics_and_as_read_modify_write() {
 }
 
 #[test]
+fn tl_default_bridge_carries_atomics_out_as_read_modify_write() {
+    // `TlToAxi::new` without `with_axi5_atomics`: the AXI4 subordinate has no atomics
+    let cfg = TlCfg::new(Level::Uh, 4);
+    let mut br = TlToAxi::new(cfg.clone(), false);
+    let mut sub = Subordinate::new(SubCfg::new(AxiCfg::axi4(4)));
+    sub.mem.write(0x100, &[1, 0, 0, 0]);
+    let beat = Beat { opcode: A_ARITH, param: ARITH_ADD, size: 2, address: 0x100, mask: 0xf, data: vec![5, 0, 0, 0], ..Default::default() };
+    let mut seen = Vec::new();
+    let mut taken = false;
+    for _ in 0..200 {
+        let m = MOut { a: Out { valid: !taken, beat: beat.clone() }, d_ready: true, ..Default::default() };
+        taken |= !taken && br.out.a_ready;
+        let b = sub.sig.clone();
+        let a = br.axi.clone();
+        if a.arvalid && b.arready {
+            seen.push("ar");
+        }
+        if a.awvalid && b.awready {
+            seen.push("aw");
+        }
+        let d = br.out.d.clone();
+        br.clock(false, &m, &b);
+        sub.clock(true, &a);
+        if d.valid {
+            assert_eq!(d.beat.data, vec![1, 0, 0, 0]);
+        }
+    }
+    assert_eq!(seen, vec!["ar", "aw"]);
+    assert_eq!(sub.mem.read(0x100, 4), vec![6, 0, 0, 0]);
+}
+
+#[test]
 fn tl_atomic_strobes_are_the_mask_restricted_to_the_active_lanes() {
     for axi5 in [true, false] {
         let mut r = RigT::new(Level::Uh, 8, false, Some(axi5), Vec::new());

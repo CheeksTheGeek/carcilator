@@ -141,8 +141,8 @@ impl TlToAxi {
             }
             A_PUT_FULL | A_PUT_PARTIAL => self.d_q.push_back(mk(D_ACCESS_ACK)),
             A_INTENT => self.d_q.push_back(mk(D_HINT_ACK)),
-            A_ARITH | A_LOGIC if !(self.lite || self.first.size > self.cfg.log2w() || self.first.size > 3) => {
-                // the old value (AccessAckData); an error is denied and corrupt
+            A_ARITH | A_LOGIC => {
+                // the old value (AccessAckData); an error, or an atomic the bridge cannot carry out (`resp` is DECERR then), is denied and corrupt
                 let mut b = mk(D_ACCESS_ACK_DATA);
                 b.corrupt = denied;
                 if !denied && let Some(d) = self.rdata.first() {

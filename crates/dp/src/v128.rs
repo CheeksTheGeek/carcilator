@@ -72,6 +72,8 @@ pub enum Fault {
 pub struct Cfg {
     /// Time slots (link symbol cycles per MTP) allocated to the stream.
     pub slots: usize,
+    /// Pixels the test pattern is shifted by (stream `id` of a multi-stream link shows it shifted by `8 (id - 1)`).
+    pub shift: usize,
     pub pixel_rate_hz: u64,
     pub audio_fs_hz: u64,
     pub fault: Fault,
@@ -79,7 +81,7 @@ pub struct Cfg {
 
 impl Default for Cfg {
     fn default() -> Cfg {
-        Cfg { slots: 32, pixel_rate_hz: 148_500_000, audio_fs_hz: 48_000, fault: Fault::None }
+        Cfg { slots: 32, shift: 0, pixel_rate_hz: 148_500_000, audio_fs_hz: 48_000, fault: Fault::None }
     }
 }
 
@@ -95,7 +97,7 @@ pub fn frame_cycles(cfg: &Cfg) -> Vec<C> {
         if y < VH {
             v.push(C::Ctl(ctl::BE));
             // lane l carries pixels l, l + 4, ..: R G B of each, four bytes per symbol
-            let lane_bytes: Vec<Vec<u8>> = (0..4).map(|l| (0..HW / 4).flat_map(|k| pixel(4 * k + l, y)).collect()).collect();
+            let lane_bytes: Vec<Vec<u8>> = (0..4).map(|l| (0..HW / 4).flat_map(|k| pixel(4 * k + l + cfg.shift, y)).collect()).collect();
             let n = lane_bytes[0].len().div_ceil(4);
             for s in 0..n {
                 let mut w = [0u32; 4];
@@ -241,10 +243,25 @@ pub fn check_frame(c: &[C], slots: usize, pixel_rate_hz: u64, audio_fs_hz: u64) 
     }
     // the stream: the allocated slots in order
     let st: Vec<C> = body.iter().enumerate().filter(|(i, _)| i % MTP_LEN < slots).map(|(_, s)| *s).collect();
+    for (r, m) in check_stream(&st, 0, ctl::AVF, pixel_rate_hz, audio_fs_hz) {
+        add(r, m);
+    }
+    v
+}
+
+/// The video mapping rules over the link symbol cycles of one stream (its allocated time slots in order), the test pattern shifted by `shift` pixels; `fill` is the control link
+/// symbol the stream's idle slots carry (the multi-stream `mst128` passes VCPF and judges it there). Rules DP-V3 .. DP-V6.
+pub fn check_stream(st: &[C], shift: usize, fill: u8, pixel_rate_hz: u64, audio_fs_hz: u64) -> Vec<(Rule, String)> {
+    let mut v = vec![];
+    let mut add = |r: Rule, m: String| {
+        if !crate::mutation::off(r.id()) {
+            v.push((r, m));
+        }
+    };
     let ctl_at = |i: usize| st.get(i).copied();
     let mut i = 0;
     let mut y = 0usize;
-    while i < st.len() && st[i] != C::Ctl(ctl::AVF) && y < VT {
+    while i < st.len() && st[i] != C::Ctl(fill) && y < VT {
         if y < VH {
             if ctl_at(i) != Some(C::Ctl(ctl::BE)) {
                 add(Rule::PixelPacking128, format!("line {y} does not start with BE: {:?}", ctl_at(i)));
@@ -258,7 +275,7 @@ pub fn check_frame(c: &[C], slots: usize, pixel_rate_hz: u64, audio_fs_hz: u64) 
                     return v;
                 };
                 for (l, wl) in w.iter().enumerate() {
-                    let bytes: Vec<u8> = (0..HW / 4).flat_map(|k| pixel(4 * k + l, y)).collect();
+                    let bytes: Vec<u8> = (0..HW / 4).flat_map(|k| pixel(4 * k + l + shift, y)).collect();
                     let want: Vec<u8> = (0..4).map(|b| bytes.get(4 * s + b).copied().unwrap_or(0)).collect();
                     if wl.to_le_bytes().to_vec() != want {
                         add(Rule::PixelPacking128, format!("line {y} lane {l} symbol {s}: {wl:08x}, expected {want:02x?} (zero padded)"));

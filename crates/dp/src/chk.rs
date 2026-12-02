@@ -36,6 +36,19 @@ pub struct Checker {
     /// The RS(198,194) FEC receiver of a 128b/132b link (`enable_fec128`): the serial lane bits after link training.
     pub fec128: Option<crate::fec128::Rx>,
     pub lttpr: crate::lttprchk::LttprChk,
+    /// Power states and the wake from SLEEP (rules DP-W1 .. DP-W5, DP-R11).
+    pub pwr: crate::pwr::PwrChk,
+    /// Panel Replay (rules DP-P1 .. DP-P8).
+    pub pr: crate::pr::PrChk,
+    /// MST sideband message transactions (rules DP-B1 .. DP-B12).
+    pub sb: crate::sbchk::SbChk,
+    /// Audio_Stream payloads and InfoFrame bodies (rules DP-Q6 .. DP-Q11).
+    pub audio: crate::audio::AudioChk,
+    /// MST over 128b/132b (rules DP-T16 .. DP-T19, and the video of its streams).
+    pub mst128: crate::mst128::Mst128,
+    /// The DisplayPort revision the DUT is checked against (default: the latest, which leaves every trace as it was) and the features that revision lacks that were used.
+    pub spec_rev: crate::rev::Rev,
+    used_feats: std::collections::BTreeSet<&'static str>,
     /// A request to a PHY_REPEATERx register is being judged by the link training rules in the place of the DPRX's (Non-transparent mode): the per-hop reading of `hop_txn`.
     in_hop: bool,
     /// The source transports an audio stream: every frame has to carry an Audio_TimeStamp and an audio INFOFRAME SDP of the same packet ID in the vertical blanking (DP-Q3).
@@ -60,6 +73,13 @@ pub struct Checker {
     hpd_high: bool,
     fall: u64,
     last_irq_rise: Option<u64>,
+    /// Link maintenance (CTS-LL 4.3.2): the rising edge of the last IRQ_HPD still waiting for its status read, the time of a status read that showed a lost lock (a re-training is due), and the end of the
+    /// 10 ms in which a link whose locks are all set must not be re-trained.
+    irq_wait: Option<u64>,
+    /// HPD edges seen on the DFP side of the LTTPR chain (time, level) that did not reach the DPTX yet (DP-R12).
+    hpd_dfp: std::collections::VecDeque<(u64, bool)>,
+    retrain_due: Option<u64>,
+    quiet_until: u64,
     need_caps: bool,
     need_status: bool,
     // DPCD view
@@ -120,6 +140,13 @@ impl Checker {
             fec: crate::fecchk::FecChk::new(lanes),
             fec128: None,
             lttpr: crate::lttprchk::LttprChk::new(),
+            pwr: crate::pwr::PwrChk::new(),
+            pr: crate::pr::PrChk::new(),
+            sb: crate::sbchk::SbChk::new(),
+            audio: crate::audio::AudioChk::new(),
+            mst128: crate::mst128::Mst128::new(),
+            spec_rev: crate::rev::Rev::V20,
+            used_feats: Default::default(),
             in_hop: false,
             sdp_audio: false,
             sched_frames: 0,
@@ -138,6 +165,10 @@ impl Checker {
             hpd_high: false,
             fall: 0,
             last_irq_rise: None,
+            irq_wait: None,
+            hpd_dfp: Default::default(),
+            retrain_due: None,
+            quiet_until: 0,
             need_caps: true,
             need_status: false,
             caps: [0; 256],
@@ -176,8 +207,48 @@ impl Checker {
         self.viol.iter().map(|v| v.rule).collect()
     }
 
+    /// Check against an older DisplayPort revision (the rules of features it does not have are not applied; the features used are reported as DP-Y1).
+    pub fn set_spec_rev(&mut self, r: crate::rev::Rev) {
+        self.spec_rev = r;
+        // GET_MESSAGE_TRANSACTION_VERSION: 01h is the version of DP v1.2a, 02h from DP v1.3
+        self.sb.min_version = if r >= crate::rev::Rev::V14 { 2 } else { 1 };
+    }
+
+    /// The DUT used a feature that first appears in the specification text of `key`'s revision: DP-Y1 when that is newer than `spec_rev` (once per feature).
+    fn uses(&mut self, key: &'static str, what: &str) {
+        if let Some(since) = crate::rev::feature_since(key)
+            && since > self.spec_rev
+            && self.used_feats.insert(key)
+        {
+            self.v(Rule::FeatureNotInRevision, format!("{what}: a feature of DP {} used under DP {}", since.name(), self.spec_rev.name()));
+        }
+    }
+
+    fn feature_writes(&mut self, addr: u32, data: &[u8]) {
+        for (i, &b) in data.iter().enumerate() {
+            match addr + i as u32 {
+                0x100 if b == 0x14 => self.uses("rate_hbr2", "LINK_BW_SET 14h (HBR2)"),
+                0x100 if b == 0x1e => self.uses("rate_hbr3", "LINK_BW_SET 1Eh (HBR3)"),
+                0x102 if b & 15 == 3 => self.uses("lt_tps3", "TPS3 selected"),
+                0x102 if b & 15 == 7 => self.uses("lt_tps4", "TPS4 selected"),
+                0x108 if b == 2 => self.uses("g128", "MAIN_LINK_CHANNEL_CODING_SET 02h (128b/132b)"),
+                0x111 if b & 1 != 0 => self.uses("mst", "MSTM_CTRL MST_EN"),
+                0x119 if b & 1 != 0 => self.uses("ext_wake", "the extended wake timeout granted (00119h)"),
+                0x120 if b & 1 != 0 => self.uses("fec", "FEC_READY"),
+                0x160 if b & 1 != 0 => self.uses("dsc", "DSC_ENABLE"),
+                0x1b0 if b & 1 != 0 => self.uses("panel_replay", "Panel Replay enabled"),
+                0xf0000..=0xf00ff => self.uses("lttpr", "a write to the LTTPR field F0000h"),
+                _ => {}
+            }
+        }
+    }
+
     fn v(&mut self, rule: Rule, msg: impl Into<String>) {
         if off(rule.id()) {
+            return;
+        }
+        // the feature of the rule does not exist in the revision the DUT is checked against
+        if rule != Rule::FeatureNotInRevision && crate::rev::since(rule) > self.spec_rev {
             return;
         }
         self.viol.push(Violation { rule, t: self.t, msg: msg.into() });
@@ -188,8 +259,16 @@ impl Checker {
     /// One raw main-link symbol cycle (lane `l` = `c[l]`) at time `t`.
     pub fn ml(&mut self, t: u64, c: [Sym; 4]) {
         self.t = t;
+        self.retrain_deadline(t);
+        self.rx.now_ps = t;
         self.rx.push(c);
         self.drain_rx();
+        self.drain_bw();
+        if self.pwr.awaiting_train {
+            let (normal, trained) = (matches!(self.rx.pattern(0), Pat::Normal), self.trainings_ok > self.pwr.trainings_at_wake);
+            self.pwr.link_cycle(normal, trained);
+            self.drain_pwr();
+        }
         if self.cleared_ok && self.tps == 0 {
             self.post_cnt += 1;
             if self.post_cnt > 4096 && !self.post_rep && matches!(self.rx.pattern(0), Pat::Tps2 | Pat::Tps3 | Pat::Tps4) {
@@ -206,13 +285,26 @@ impl Checker {
         for (rule, m) in self.rx128.take_viol() {
             self.v(rule, m);
         }
+        if self.pwr.awaiting_train {
+            let (normal, trained) = (matches!(self.rx128.pat, Pat::Normal | Pat::N128), self.trainings_ok > self.pwr.trainings_at_wake);
+            self.pwr.link_cycle(normal, trained);
+            self.drain_pwr();
+        }
         for so in self.rx128.take_out() {
             self.link128.push(&so);
         }
         for (rule, m) in std::mem::take(&mut self.link128.viol) {
             self.v(rule, m);
         }
-        if let Some(cfg) = self.v128 {
+        if self.mst128.used {
+            for f in std::mem::take(&mut self.link128.frames) {
+                self.mst128.frame(&f, 148_500_000, 48_000);
+                self.v128_frames.push(f);
+            }
+            for (rule, m) in std::mem::take(&mut self.mst128.viol) {
+                self.v(rule, m);
+            }
+        } else if let Some(cfg) = self.v128 {
             for f in std::mem::take(&mut self.link128.frames) {
                 for (rule, m) in crate::v128::check_frame(&f, cfg.slots, cfg.pixel_rate_hz, cfg.audio_fs_hz) {
                     self.v(rule, m);
@@ -246,8 +338,52 @@ impl Checker {
     /// One 8b/10b symbol clock cycle as 10-bit code groups (one per lane, lane skew removed) for the FEC rules (`fecchk`).
     pub fn fec_cycle(&mut self, t: u64, codes: &[u16]) {
         self.t = t;
+        let before = self.fec.ll_n;
         self.fec.push(t, codes);
+        if self.fec.ll_n == before {
+            // an FEC code group (parity, FEC_PM, EN / DIS) is a link cycle that carries no Link Layer symbol
+            self.rx.bw.other();
+        }
         self.drain_fec();
+        self.drain_bw();
+    }
+
+    /// Judge the complete 97.6 % windows of the stream (DP-F14) once the DPTX set FEC_READY.
+    fn drain_bw(&mut self) {
+        for (counted, total) in std::mem::take(&mut self.rx.bw.closed) {
+            if self.fec.ready()
+                && let Some(m) = crate::fecbw::judge(counted, total)
+            {
+                self.v(Rule::FecBandwidth, m);
+            }
+        }
+    }
+
+    /// The context the Panel Replay rules judge an event in.
+    fn pr_ctx(&self) -> crate::pr::Ctx {
+        let (hw, vh) = self.rx.msa.map_or((0, 0), |m| (m.hw, m.vh));
+        crate::pr::Ctx { fec_on: self.fec.enables > self.fec.disables || self.fec128.is_some(), trainings: self.trainings_ok, hw, vh }
+    }
+
+    /// One stream event for the Panel Replay rules (the receiver's own, or injected by a harness).
+    pub fn pr_event(&mut self, e: &crate::rx::PrEv) {
+        let c = self.pr_ctx();
+        self.pr.ev(e, c);
+        self.drain_pr();
+    }
+
+    fn drain_pr(&mut self) {
+        let vs = std::mem::take(&mut self.pr.viol);
+        for (rule, m) in vs {
+            self.v(rule, m);
+        }
+    }
+
+    fn drain_pwr(&mut self) {
+        let vs = std::mem::take(&mut self.pwr.viol);
+        for (rule, m) in vs {
+            self.v(rule, m);
+        }
     }
 
     fn drain_fec(&mut self) {
@@ -282,7 +418,16 @@ impl Checker {
     /// A VC payload allocation of `slots` time slots for `pbn` on the current link.
     pub fn alloc(&mut self, t: u64, pbn: u32, slots: u32, rate_mbps: u32, lanes: u32) {
         self.t = t;
-        self.mst.viol.extend(crate::mst::check_alloc(pbn, slots, rate_mbps, lanes));
+        if self.coding == 2 {
+            self.mst128.rate = self.bw;
+            self.mst128.lanes = lanes;
+            self.mst128.alloc_pbn(pbn, slots);
+            for (rule, m) in std::mem::take(&mut self.mst128.viol) {
+                self.v(rule, m);
+            }
+        } else {
+            self.mst.viol.extend(crate::mst::check_alloc(pbn, slots, rate_mbps, lanes));
+        }
         self.drain_mst();
     }
 
@@ -297,6 +442,9 @@ impl Checker {
         let vs = self.rx.take_viol();
         for (rule, m) in vs {
             self.v(rule, m);
+        }
+        for e in std::mem::take(&mut self.rx.pr_ev) {
+            self.pr_event(&e);
         }
         // the SDP schedule of every complete frame (DP-Q3), with the line numbers of the live stream
         for (active_start, sdps) in std::mem::take(&mut self.rx.frame_sdps) {
@@ -320,8 +468,24 @@ impl Checker {
 
     // ---- HPD -----------------------------------------------------------------------------------------------------------
 
+    /// An HPD edge on the DFP side of the LTTPR chain (the DPRX's HPD): it must reach the DPTX (`hpd`) within 200 us per repeater (DP-R12).
+    pub fn hpd_dfp(&mut self, t: u64, level: bool) {
+        self.hpd_dfp.push_back((t, level));
+    }
+
     pub fn hpd(&mut self, t: u64, level: bool) {
         self.t = t;
+        if let Some(&(t0, l0)) = self.hpd_dfp.front()
+            && l0 == level
+        {
+            self.hpd_dfp.pop_front();
+            if let Some(n) = self.lttpr.count() {
+                let lim = n as u64 * limu("R_hpd_us", 200) * US;
+                if t.saturating_sub(t0) > lim {
+                    self.v(Rule::LttprHpdDelay, format!("HPD edge passed {} us after it arrived on the DFP of the {n} LTTPRs (at most {} us)", (t - t0) / US, lim / US));
+                }
+            }
+        }
         if level == self.hpd_high {
             return;
         }
@@ -345,10 +509,13 @@ impl Checker {
             }
             self.last_irq_rise = Some(t);
             self.need_status = true;
+            self.irq_wait = Some(t);
         } else if w > limu("H_disc", 2 * MS) {
             self.need_caps = true;
             self.after_hpd = true;
             self.lttpr.reset();
+            self.pwr.reset();
+            self.pr.reset();
             self.tps = 0;
             self.phase = Phase::Idle;
         } else {
@@ -358,8 +525,18 @@ impl Checker {
 
     // ---- AUX -----------------------------------------------------------------------------------------------------------
 
+    fn retrain_deadline(&mut self, t: u64) {
+        if let Some(d) = self.retrain_due
+            && t > d + limu("H_retrain_ms", 100) * MS
+        {
+            self.retrain_due = None;
+            self.v(Rule::LinkMaintenance, "the link was not re-trained within 100 ms of the status read that showed a lost lock");
+        }
+    }
+
     pub fn burst(&mut self, b: &Burst) {
         self.t = b.start;
+        self.retrain_deadline(b.start);
         let d = aux::decode(b);
         let quiet = self.dut_is_sink && b.side == Side::Source;
         if quiet {
@@ -397,7 +574,7 @@ impl Checker {
                 if let Some((e, hot)) = self.unanswered.take() {
                     // the reduced 400 us timeout is allowed only when no LTTPR is present (DP2 2.11.2)
                     let lttpr = self.lttpr.count().is_some_and(|n| n > 0);
-                    let lim = if hot || lttpr { limu("A_spacing_hot", 3200 * US) } else { limu("A_spacing", 400 * US) };
+                    let lim = if (hot || lttpr) && self.spec_rev >= crate::rev::Rev::V14 { limu("A_spacing_hot", 3200 * US) } else { limu("A_spacing", 400 * US) };
                     if b.start - e < lim {
                         self.v(Rule::RequestSpacing, format!("request {} us after an unanswered one (>= {} us)", (b.start - e) / US, lim / US));
                     }
@@ -408,6 +585,8 @@ impl Checker {
                     None => self.expect_no_reply = true,
                     Some(req) => {
                         self.check_req(&req);
+                        self.pwr.request(&req, b.start);
+                        self.drain_pwr();
                         self.pending = Some((req, b.start, b.end));
                         self.unanswered = Some((b.end, self.after_hpd));
                     }
@@ -425,7 +604,7 @@ impl Checker {
                 // the DPRX replies within 300 us; every LTTPR on the way adds its AUX request and response delays, together at most 350 us (DP2 3.6.5.3)
                 // (a request to the LTTPR field F0000h .. F02FFh is answered by an LTTPR, which may be the first sign of one: one delay is allowed there, defined here)
                 let in_field = req.addr >= crate::lttpr::CAP && req.addr < crate::lttpr::END;
-                let n_lttpr = self.lttpr.count().unwrap_or(0).max(usize::from(in_field)) as u64;
+                let n_lttpr = if self.spec_rev >= crate::rev::Rev::V14 { self.lttpr.count().unwrap_or(0).max(usize::from(in_field)) as u64 } else { 0 };
                 let lim = limu("A_reply", 300 * US) + n_lttpr * limu("A_lttpr", 350 * US);
                 if b.start - re > lim {
                     self.v(Rule::ReplyLatency, format!("reply {} us after the request (limit {} us)", (b.start - re) / US, lim / US));
@@ -569,6 +748,23 @@ impl Checker {
         for (rule, m) in vs {
             self.v(rule, m);
         }
+        if req.is_native() && rep.native == 0 {
+            if req.is_write() {
+                self.sb.write(t_req, req.addr, &req.data);
+            } else if req.is_read() {
+                self.sb.read(t_end, req.addr, &rep.data);
+            }
+            for (rule, m) in std::mem::take(&mut self.sb.viol) {
+                self.v(rule, m);
+            }
+        }
+        self.pwr.set_lttprs(self.lttpr.count().unwrap_or(0));
+        let w0 = self.pwr.wakes;
+        self.pwr.reply(req, rep);
+        if self.pwr.wakes > w0 {
+            self.pwr.trainings_at_wake = self.trainings_ok;
+        }
+        self.drain_pwr();
         if !req.is_native() || rep.native != 0 {
             return;
         }
@@ -580,9 +776,16 @@ impl Checker {
         if req.is_read() && rep.data.len() == n {
             self.fec.aux_read(req.addr, &rep.data, t_req);
             self.drain_fec();
+            self.pr.aux_read(req.addr, &rep.data);
+            if req.addr <= crate::pr::CAP && req.addr + n as u32 > crate::pr::CAP && rep.data[(crate::pr::CAP - req.addr) as usize] & 1 != 0 {
+                self.rx.record_ev = true;
+            }
+            self.drain_pr();
             self.on_read(req.addr, &rep.data, t_req);
         } else if req.is_write() {
             self.fec.aux_write(req.addr, &req.data);
+            self.pr.aux_write(req.addr, &req.data, self.tps != 0 || self.trainings_ok > 0 || self.ever_tps > 0, self.trainings_ok);
+            self.drain_pr();
             self.on_write(req.addr, &req.data, t_req, t_end);
         }
     }
@@ -617,6 +820,12 @@ impl Checker {
     }
 
     fn on_read(&mut self, addr: u32, data: &[u8], t_req: u64) {
+        if (0x2200..0x2300).contains(&addr) {
+            self.uses("dpcd_ext_caps", "a read of the extended receiver capability field (02200h)");
+        }
+        if (crate::lttpr::CAP..crate::lttpr::END).contains(&addr) {
+            self.uses("lttpr", "a read of the LTTPR capability field (F0000h)");
+        }
         let mut st = [None::<u8>; 8]; // 0x200..0x207
         let mut esi = [None::<u8>; 4]; // 0x200c..0x200f
         for (i, &b) in data.iter().enumerate() {
@@ -640,9 +849,31 @@ impl Checker {
             self.need_status = false;
         }
         let ls = [st[2].or(esi[0]), st[3].or(esi[1]), st[4].or(esi[2])];
+        if (addr == 0x200 || addr == 0x2002) && let Some(t_irq) = self.irq_wait.take() {
+            self.irq_status(t_irq, t_req, ls);
+        }
         let adj = [st[6], st[7]];
         if ls[0].is_some() || adj[0].is_some() {
             self.status_read(ls, adj, t_req);
+        }
+    }
+
+    /// The first status read after an IRQ_HPD (CTS-LL 4.3.2): within 100 ms of the HPD rising edge (DP-H5); a lost lock on a trained link starts the re-training deadline, set locks
+    /// start the 10 ms in which no re-training may follow (DP-H6).
+    fn irq_status(&mut self, t_irq: u64, t_req: u64, ls: [Option<u8>; 3]) {
+        if t_req.saturating_sub(t_irq) > limu("H_status_ms", 100) * MS {
+            self.v(Rule::StatusReadTime, format!("status read {} ms after the IRQ_HPD (100 ms)", (t_req - t_irq) / MS));
+        }
+        if self.trainings_ok == 0 || self.tps != 0 {
+            return;
+        }
+        let n = self.nlanes.clamp(1, 4);
+        let lane = |l: usize| ls[l / 2].map(|b| (b >> (4 * (l % 2))) & 7);
+        let lost = (0..n).any(|l| lane(l).is_some_and(|b| b != 7)) || ls[2].is_some_and(|a| a & 1 == 0);
+        if lost {
+            self.retrain_due = Some(t_req);
+        } else {
+            self.quiet_until = t_req + limu("H_quiet_ms", 10) * MS;
         }
     }
 
@@ -764,7 +995,7 @@ impl Checker {
             if wait < limu("L_cr_wait", 100 * US) {
                 self.v(Rule::CrWait, format!("status read {} us after the pattern / lane write", wait / US));
             }
-        } else if self.phase == Phase::Eq && !self.in_hop {
+        } else if self.phase == Phase::Eq && !self.in_hop && self.spec_rev >= crate::rev::Rev::V12 {
             let iv = self.caps[0x0e] & 0x7f;
             let need = if iv == 0 { limu("L_eq_base", 400 * US) } else { u64::from(iv) * limu("L_eq_unit", 4 * MS) };
             if wait < need {
@@ -817,6 +1048,10 @@ impl Checker {
 
     fn on_write(&mut self, addr: u32, data: &[u8], t_req: u64, t_end: u64) {
         let _ = t_req;
+        self.feature_writes(addr, data);
+        if addr == 0x1c0 && data.len() >= 3 && self.coding == 2 {
+            self.mst128.table_write(data[0], data[1], data[2]);
+        }
         if addr == 0x1c0 && data.len() >= 3 {
             self.mst.table_write(data[0], data[1], data[2]);
         }
@@ -858,7 +1093,7 @@ impl Checker {
                     if !matches!(n, 1 | 2 | 4) || (self.caps_known && n > (self.caps[2] & 0x1f) as usize) {
                         self.v(Rule::LinkConfigValues, format!("LANE_COUNT_SET {n}"));
                     }
-                    if self.coding != 2 && self.caps_known && self.caps[2] & 0x80 != 0 && b & 0x80 == 0 {
+                    if self.coding != 2 && self.caps_known && self.caps[2] & 0x80 != 0 && b & 0x80 == 0 && self.spec_rev >= crate::rev::Rev::V12 {
                         self.v(Rule::EnhancedFraming, "ENHANCED_FRAME_EN not set");
                     }
                     self.nlanes = n;
@@ -873,6 +1108,13 @@ impl Checker {
                 0x108 => self.coding = b,
                 _ => {}
             }
+        }
+        if let Some(b) = tps_written
+            && b & 0xf != 0
+            && self.retrain_due.take().is_none()
+            && t_req < self.quiet_until
+        {
+            self.v(Rule::LinkMaintenance, "link training restarted although every lock was set after the IRQ_HPD");
         }
         if let Some(b) = tps_written {
             self.write_tps(b, &burst_lanes, t_end);
@@ -1042,6 +1284,23 @@ impl Checker {
         for (rule, m) in crate::sdps::check_header(p.header) {
             self.v(rule, m);
         }
+        match p.header[1] {
+            0x05 => self.uses("sdp_acm", "an Audio_CopyManagement SDP"),
+            0x06 => self.uses("sdp_isrc", "an ISRC SDP"),
+            0x07 => self.uses("sdp_vsc", "a Video_Stream_Configuration SDP"),
+            0x10 => self.uses("sdp_pps", "a PPS SDP"),
+            h if h >= 0x80 => self.uses("sdp_infoframe", "an INFOFRAME SDP"),
+            _ => {}
+        }
+        self.audio.stream(p);
+        let mut av = std::mem::take(&mut self.audio.viol);
+        av.extend(crate::audio::check_infoframe(p));
+        if let Some(c) = self.audio.last_coding {
+            av.extend(crate::audio::check_audio_pair(c, p));
+        }
+        for (rule, m) in av {
+            self.v(rule, m);
+        }
         for i in 0..4 {
             if p.hpar[i] != crate::sdp::parity_byte(&p.header[i..i + 1]) {
                 self.v(Rule::EccHeader, format!("header byte {i} parity {:02x}", p.hpar[i]));
@@ -1054,6 +1313,13 @@ impl Checker {
         }
     }
 
+    /// End of a run that was cut short at `t` (a fault run that stopped after its settle time): as `end`, but a sideband message that was read and whose ready bit the DPTX had not
+    /// cleared yet is not reported (DP-B12 judges a run that completed).
+    pub fn end_cut(&mut self, t: u64) {
+        self.sb.cut = true;
+        self.end(t);
+    }
+
     /// End of the run (time `t`).
     pub fn end(&mut self, t: u64) {
         self.t = t;
@@ -1062,6 +1328,13 @@ impl Checker {
         }
         if self.tps != 0 && self.train_ok {
             self.v(Rule::EndOfTraining, "training succeeded but TRAINING_PATTERN_SET was never cleared");
+        }
+        self.retrain_deadline(t);
+        self.pwr.end();
+        self.drain_pwr();
+        self.sb.end(t);
+        for (rule, m) in std::mem::take(&mut self.sb.viol) {
+            self.v(rule, m);
         }
         self.drain_rx();
         self.drain_fec();

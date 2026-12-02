@@ -15,6 +15,7 @@ publish = false
 [dependencies]
 carcilator-rt = { path = "@CARC_RT@" }
 dp = { path = "../dp" }
+periph = { path = "../periph" }
 
 [profile.release]
 debug = 1

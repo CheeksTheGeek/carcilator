@@ -249,6 +249,7 @@ impl Checker {
 
     /// One clock edge. `rst` is `RST_I` as sampled (HIGH = reset).
     pub fn sample(&mut self, rst: bool, m: &WbM, s: &WbS, x: &WbXf) {
+        amba::trace::note(&(rst, m, s));
         self.cycle += 1;
         self.stats.samples += 1;
         if !self.cfg_checked {

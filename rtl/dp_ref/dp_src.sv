@@ -18,6 +18,13 @@
 //   line has byte 3 changed (DP-V3)   68 VB-ID of line 0 with bit 8 set (DP-V4)   69 SDP RS(15,13) parity position non-zero (DP-V5)   70 AFREQ 2 % off, 71 VFREQ 2 % off (DP-V6)
 //   72 type vector of one super symbol that starts with a control symbol claims the next data symbol is control too (DP-G6)   73 CDI 0 on one super symbol that starts with a control
 //   symbol (DP-G4)   74 byte 1 of the first symbol of the first super symbol of four control symbols is wrong (DP-G5)   75 lane 1 carries a data symbol in an Active Video Fill cycle (DP-G11)
+//   link maintenance (+DP_IRQ, +DP_LOSS): 160 a lost lock is not answered with a new training (DP-H6)   161 the link is trained again although every lock is set (DP-H6)   162 the status read follows the IRQ_HPD after 101 ms (DP-H5)
+//   power states (PWR != 0): 130 SET_POWER_STATE written with 03h (DP-W1)   131 the wake write is not retried: another transaction first (DP-W2)   133 the extended wake timeout is granted without a
+//   request read (DP-W4)   134 the transmitter keeps sending the stream through the sleep and the wake, no link training after it (DP-W5)
+//   Panel Replay (PR = 1): 140 PR entered without FEC (DP-P3)   142 the entry VSC SDP in the horizontal blanking of an active line (DP-P4)   143 the entry VSC SDP 3 lines before the first active line (DP-P4)
+//   144 the entry VSC SDP names a partial region (DP-P5)   145 the SU VSC SDP ends 25 symbols (93 ns) before the BE of the region's first line (DP-P6)   146 a CRC VSC SDP before the first active frame (DP-P7)
+//   147 SU region of width 6 (DP-P1)   148 reserved bit 4 of DB1 in a CRC VSC SDP (DP-P1)   149 enabled without reading the capability (DP-P2)   150 configuration and enable in one write (DP-P2)
+//   151 enabled after the link training (DP-P2)
 //   128b/132b RS(198,194) FEC (FEC128 = 1): 90 one parity bit of block 20 flipped (DP-F12)   91 the encoder of block 20 works on inverted CDIs (DP-F12)   92 padded bits 0010b in block 20 (DP-F13)
 `timescale 1ps/1ps
 
@@ -28,7 +35,7 @@ module dp_src #(
   parameter integer SYM_PS  = 3704,      // period of lclk in ps
   parameter integer IDLE_LEN = 8192,     // Idle Pattern BS interval
   parameter integer MST     = 0,         // 1: after link training two MST streams (VC payloads 1 and 2): sideband ALLOCATE_PAYLOAD, VC payload ID table, ACT, time slot stream on lane 0
-  parameter integer SDP     = 0,        // 8b/10b, 1 / 2 / 4 lanes: 1: an Audio INFOFRAME SDP in the blanking line after the MSA line; 2: an Audio_TimeStamp SDP there and the INFOFRAME SDP in the next line
+  parameter integer SDP     = 0,        // 8b/10b, 1 / 2 / 4 lanes (3: as 2, and an Audio_Stream SDP in every active line, an AVI InfoFrame SDP in the line VH + 3; VTOT >= VH + 4): 1: an Audio INFOFRAME SDP in the blanking line after the MSA line; 2: an Audio_TimeStamp SDP there and the INFOFRAME SDP in the next line
   parameter integer PROBE   = 0,        // 1: three DPCD probes after the capability read (write to the read-only field, read of an unsupported address, read of SINK_COUNT)
   parameter integer VIDEO   = 0,        // 1 (CODING = 1): after training the 128b/132b Link Layer frames of one 8 bpc RGB stream (crates/dp/src/v128.rs) are sent in the idle stream's place
   parameter integer VSLOTS  = 32,       // time slots (link symbol cycles per MTP) of that stream
@@ -37,6 +44,17 @@ module dp_src #(
   parameter integer LTTPR   = 0,        // 1: the source is LTTPR-aware (DP2 3.6): recognition at F0000h, Non-transparent mode, every link trained in turn from the DPTX side
   parameter integer MSTVID  = 0,        // 1 (MST = 1): the two VC payloads carry video (crates/dp/src/mstvid.rs) instead of the counter pattern
   parameter integer MSTECF  = 0,        // MST: 1 four ECFs in the fixed location of every Link Frame, 2 and in front of the ACT as well (DP2 2.6.11.1)
+  parameter integer PWR     = 0,        // 8b/10b: 1: after the stream has run, SET_POWER_STATE D3 (02h), 2: D3 with the AUX block powered (05h); 200 us later the wake write (01h, retried) and a new link training (DP2 5.1.5, 5.2.5)
+  parameter integer MSTB    = 0,        // MST = 1: the device behind the DPTX is a branch device (crates/dp/src/branch.rs): after the two ALLOCATE_PAYLOAD messages a third sideband message goes to a device behind the branch (LCT 3, RAD 2.2, DP2 2.14.5)
+  parameter integer PR      = 0,        // 8b/10b with FEC = 1: Panel Replay (DP2 2.17): PANEL REPLAY enable before the training, after FEC_DECODE_EN VSC SDPs (crates/dp/src/pr.rs) enter PR with a full frame, send a CRC, a no-update frame, a selective update and exit
+  parameter integer VTOT    = 9,        // lines of a frame (a Panel Replay run needs a vertical blanking period of at least 50 us)
+  parameter integer PWRGRANT = 0,       // 1 (PWR != 0): read the DPRX / LTTPR wake timeout requests and grant them (00119h bit 0, F0005h bit 7) before the sleep (DP2 5.2.5.1.1, 3.6.10.3)
+  parameter integer HWP     = 32,       // pixels of an active line (8b/10b video; the MSA packet describes them)
+  parameter integer VHP     = 6,        // active lines of a frame (VTOT counts all lines: VTOT >= VHP + 1)
+  parameter integer VALIDP  = 20,       // valid symbols per 32-symbol transfer unit (the rest is stuffing; fault 170: 32, no stuffing); 31: one stuffing symbol (FE alone)
+  parameter integer SBM     = 0,        // MST = 1: after MSTM_CTRL the sideband program of crates/dp/src/sbdev.rs (rtl/dp_ref/sb_rom.svh) runs before the ALLOCATE_PAYLOAD messages
+  parameter integer ILACE   = 0,        // 8b/10b video: 1 interlaced with an odd number of lines per frame (top field VTOT lines, bottom VTOT + 1), 2 even (DP2 2.2.4.2; VHP active lines per field)
+  parameter integer HBLK    = 40,       // dummy symbols after the VB-ID of a line (56 with SDP != 0 of the default build: the larger of the two)
   parameter integer FEC128  = 0         // 1 (CODING = 1): after link training the RS(198,194) FEC framer of DP2 3.5.2.11 puts the lane streams out as 32 serial bits per lane per clock (ml_sb0..3) with the pre-coding of 3.5.2.12
 ) (
   input  wire        lclk,
@@ -80,6 +98,8 @@ module dp_src #(
   reg  [7:0]  op_rd [0:15];
   reg  [4:0]  op_rn;
   reg  [3:0]  op_first;           // 1: the first request after the hot plug (reply timeout 3.2 ms)
+  reg         op_wake;            // 1: the wake write of the power-saving state: retried until the wake timeout of DP2 5.2.5.1.1 / 3.6.10.3 has run out (up to 100 ms + 50 ms per LTTPR)
+  reg         op_giveup;          // fault 131: the request is given up after the first missing reply (the DPTX turns to another transaction)
 
   localparam [3:0] AX_IDLE = 0, AX_TX = 1, AX_WAIT = 2, AX_RX = 3, AX_DEFER = 4, AX_RETRY = 5;
   reg  [3:0]  ax;
@@ -171,8 +191,8 @@ module dp_src #(
           rp <= 0;
           ax <= AX_RX;
         end else if (wt > ((op_first != 0 || lt_on) ? 3300 : 450) * US) begin
-          if (retries >= 3) begin
-            failed <= 1'b1;
+          if (op_giveup || retries >= (op_wake ? 400 : 3)) begin
+            failed <= !op_giveup;
             op_done <= 1'b1;
             op_ack <= 1'b0;
             op_rn <= 0;
@@ -246,8 +266,33 @@ module dp_src #(
                    S_C0 = 24, S_C1 = 25, S_C2 = 26, S_C3 = 27, S_C4 = 28, S_C5 = 29, S_C6 = 30, S_C7 = 31, S_C8 = 32, S_C9 = 33, S_C10 = 34, S_C11 = 35, S_C12 = 36, S_C13 = 37, S_C14 = 38;
   localparam [6:0] S_M0 = 64, S_M1 = 65, S_M2 = 66, S_M3 = 67, S_M3W = 68, S_M4 = 69, S_M5 = 70, S_M6 = 71, S_M7 = 72, S_M8 = 73, S_M9 = 74, S_M10 = 75, S_M10W = 76,
                    S_M11 = 77, S_M12 = 78, S_M13 = 79, S_M14 = 80, S_M14W = 81, S_M15 = 82, S_M16 = 83;
-  reg  [6:0]  st, ret;
+  reg  [7:0]  st, ret;
   localparam [6:0] S_F0 = 88, S_F1 = 89;
+  // the sideband program (SBM): operations of the ROM, see the header of rtl/dp_ref/sb_rom.svh
+  localparam [7:0] S_SB0 = 128, S_SBW = 129, S_SBW2 = 130, S_SBR0 = 131, S_SBR1 = 132, S_SBR1W = 133, S_SBR2 = 134, S_SBR3 = 135, S_SBR4 = 136, S_SBR4W = 137, S_SBR5 = 138, S_SBR6 = 139;
+  integer     sbi, sbk, sbl, sbo, sbt, sbn, sbpl, sbbase, sblct, sbhl, sbbl;
+  reg  [7:0]  sbbit;
+  reg  [25:0] sbw;
+  reg         sbemt;
+  `include "sb_rom.svh"
+  // the variant of the ROM the fault selects: 190 .. 197 are the defects 1 .. 8 (195: the first request written 16 bytes into the buffer, 196: the ready bit of the last up request not cleared)
+  function integer sbvar(input integer x);
+    sbvar = (fault >= 8'd190 && fault <= 8'd197) ? fault - 189 : 0;
+  endfunction
+  // power states (PWR != 0): the requests read and granted, SET_POWER_STATE, the wait, the wake write with its retries, the new link training
+  localparam [6:0] S_PRC0 = 122, S_PRC1 = 123, S_PRC2 = 124;
+  reg         irq_lost;
+  reg         pr_go, pr_late, pr_rd;
+  integer     prcnt;
+  // the frame of the VSC schedule (prf, counted from the first frame after pr_go), whether this line sends a VSC SDP, and its payload fields
+  reg         pr_run, pr_send;
+  integer     pr_off;
+  integer     prf;
+  reg  [7:0]  prb1;
+  reg  [15:0] prx, prw, pry, prh;
+  localparam [6:0] S_W0 = 112, S_W1 = 113, S_W1B = 114, S_W1C = 115, S_W2 = 116, S_W3 = 117, S_W4 = 118, S_W5 = 119, S_W6 = 120, S_W7 = 121;
+  reg         pw_done, pw_try;
+  integer     pwcnt;
   localparam [6:0] S_L0 = 96, S_L1 = 97, S_L2 = 98, S_L3 = 99, S_L3B = 100, S_LINIT = 101, S_LSETUP = 102, S_L4 = 103, S_L5 = 104, S_LGO = 105, S_LNEXT = 106, S_L6 = 107, S_L7 = 108;
   integer     nrep, hop;                 // LTTPRs in the chain (PHY_REPEATER_CNT), the link being trained: 0 = the DPRX, x = the link into repeater x (repeater n is nearest the DPTX)
   reg  [19:0] a_tps, a_lane, a_st;       // TRAINING_PATTERN_SET, TRAINING_LANE0_SET and the first status register of the link being trained
@@ -307,10 +352,13 @@ module dp_src #(
     reg [15:0] pbn;
     begin
       pbn = (m == 0) ? 16'd400 : 16'd200;
+      // message 2: a request for a device behind the branch, header LCT = 3, LCR = 2, RAD = 2.2, SMT = EMT = 1, body length 2, CRC-4 6, request 01h, CRC-8 d5 (crates/dp/src/mst.rs encode)
+      if (m == 2) begin mpack = {8'h32, 8'h22, 8'h02, 8'hc6, 8'h01, 8'hd5, 24'd0}; end else begin
       d0 = 8'h11; d1 = {(m == 0) ? 4'd1 : 4'd2, 4'h0}; d2 = (m == 0) ? 8'd1 : 8'd2; d3 = pbn[15:8]; d4 = pbn[7:0];
       h2 = 8'hc0 | {4'h0, crc4h({8'h11, 8'h06, 8'hc0})};
       c8 = crc8d({d0, d1, d2, d3, d4}) ^ ((fault == 8'd39) ? 8'h40 : 8'h00);
       mpack = {8'h11, 8'h06, h2, d0, d1, d2, d3, d4, c8};
+      end
     end
   endfunction
   reg  [7:0]  caps [0:15];
@@ -374,6 +422,8 @@ module dp_src #(
     ecf_run = 0; ecf_k = 0; mframes = 0; vidx1 = 0; vidx2 = 0; ecf_act_next = 0; f112 = 0; f113 = 0; f114 = 0; ECFW = 64'h1122334455667788;
     ml_on8 = 0; st = S_RST; ret = S_RST; ax = AX_IDLE; op_go = 0; op_done = 0; failed = 0; m_mode = 0; vs = 0; pe = 0; tx_vs = 0; tx_pe = 0; aux_o = 0; aux_oe = 0;
     mi = 0; act_req = 0; mst_mtp = 0;
+    irq_lost = 0; pr_go = 0; pr_late = 0; pr_rd = 0; prcnt = 0;
+    pw_done = 0; pw_try = 0; pwcnt = 0; op_wake = 0; op_giveup = 0;
     afault_done = 0; op_first = 0; hpd_cnt = 0; hpd_d = 0; irq_pend = 0; wt = 0; first_cfg = 1; retries = 0;
   end
 
@@ -432,7 +482,7 @@ module dp_src #(
           rdi <= caps[14][6:0];
         end
         if (FEC != 0) begin
-          fec_next <= (PROBE != 0) ? S_PR0 : (CODING != 0) ? S_G_RATES : S_CFG;
+          fec_next <= (PR != 0) ? S_PRC0 : (PROBE != 0) ? S_PR0 : (CODING != 0) ? S_G_RATES : S_CFG;
           st <= S_F0;
         end else
         st <= (PROBE != 0) ? S_PR0 : (CODING != 0) ? S_G_RATES : S_CFG;
@@ -671,12 +721,77 @@ module dp_src #(
       end
       // ---- MST (DP2 2.6, 2.14): the MTP stream runs (m_mode 10); MSTM_CTRL, the two ALLOCATE_PAYLOAD sideband messages with their replies, the VC payload ID table, the ACT
       S_M0: begin
-        op_cmd <= 4'b1000; op_addr <= 20'h00111; op_n <= 5'd1; op_wd[0] <= 8'h07; op_go <= 1'b1; st <= S_OP; ret <= S_M1;
+        op_cmd <= 4'b1000; op_addr <= 20'h00111; op_n <= 5'd1; op_wd[0] <= 8'h07; op_go <= 1'b1; st <= S_OP; ret <= (SBM != 0) ? S_SB0 : S_M1; sbi <= 0;
+      end
+      // ---- the sideband program: write packets to DOWN_REQ / UP_REP, read replies / up requests (header driven: the packet length and EMT come from the header), clear the ready bit
+      S_SB0: begin
+        if (sbi >= sb_nops(sbvar(0))) st <= S_M1;
+        else begin
+          sbw = sb_op(sbvar(0), sbi);
+          sbt <= sbw[25:24]; sbl <= sbw[23:16]; sbo <= sbw[15:0]; sbk <= 0;
+          case (sbw[25:24])
+            2'd0: begin sbbase <= 20'h01000; st <= S_SBW; end
+            2'd1: begin sbbase <= 20'h01400; sbbit <= 8'h10; st <= S_SBR0; end
+            2'd2: begin sbbase <= 20'h01600; sbbit <= 8'h20; st <= S_SBR0; end
+            default: begin sbbase <= 20'h01200; st <= S_SBW; end
+          endcase
+        end
+      end
+      S_SBW: begin
+        sbn <= (sbl - sbk > 16) ? 16 : sbl - sbk;
+        op_cmd <= 4'b1000;
+        op_addr <= sbbase + sbk + ((fault == 8'd195 && sbi == 0 && sbk == 0) ? 16 : 0);
+        op_n <= ((sbl - sbk > 16) ? 16 : sbl - sbk);
+        for (l = 0; l < 16; l = l + 1) op_wd[l] <= sb_byte(sbo + sbk + l);
+        op_go <= 1'b1; st <= S_OP; ret <= S_SBW2;
+      end
+      S_SBW2: begin
+        sbk <= sbk + sbn;
+        if (sbk + sbn >= sbl) begin sbi <= sbi + 1; st <= S_SB0; end else st <= S_SBW;
+      end
+      S_SBR0: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h02003; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_SBR1; wcnt <= 0;
+      end
+      S_SBR1: begin
+        if ((op_rd[0] & sbbit) != 8'd0) st <= S_SBR2; else st <= S_SBR1W;
+      end
+      S_SBR1W: begin
+        wcnt <= wcnt + 1;
+        if (wcnt > 100 * US) st <= S_SBR0;
+      end
+      S_SBR2: begin
+        op_cmd <= 4'b1001; op_addr <= sbbase; op_n <= 5'd16; op_go <= 1'b1; st <= S_OP; ret <= S_SBR3;
+      end
+      S_SBR3: begin
+        // the header: hl = 1 + LCT / 2 + 2 bytes, the body length in the byte before the last, EMT in the last one (DP2 Table 2-213)
+        sblct = op_rd[0][7:4];
+        sbhl = 3 + sblct / 2;
+        sbbl = op_rd[sbhl - 2] & 8'h3f;
+        sbpl <= sbhl + sbbl;
+        sbemt <= op_rd[sbhl - 1][6];
+        sbk <= 16;
+        if (sbhl + sbbl > 16) st <= S_SBR4; else st <= S_SBR5;
+      end
+      S_SBR4: begin
+        sbn <= (sbpl - sbk > 16) ? 16 : sbpl - sbk;
+        op_cmd <= 4'b1001; op_addr <= sbbase + sbk; op_n <= ((sbpl - sbk > 16) ? 16 : sbpl - sbk); op_go <= 1'b1; st <= S_OP; ret <= S_SBR4W;
+      end
+      S_SBR4W: begin
+        sbk <= sbk + sbn;
+        if (sbk + sbn >= sbpl) st <= S_SBR5; else st <= S_SBR4;
+      end
+      S_SBR5: begin
+        if (fault == 8'd196 && sbt == 2 && sbi == sb_nops(sbvar(0)) - 2) st <= S_SBR6;       // the ready bit of the last up request is not cleared (DP-B12)
+        else begin op_cmd <= 4'b1000; op_addr <= 20'h02003; op_n <= 5'd1; op_wd[0] <= sbbit; op_go <= 1'b1; st <= S_OP; ret <= S_SBR6; end
+      end
+      S_SBR6: begin
+        if (sbemt) begin sbi <= sbi + 1; st <= S_SB0; end else st <= S_SBR0;
       end
       S_M1: begin
-        op_cmd <= 4'b1000; op_addr <= 20'h01000; op_n <= 5'd9;
+        op_cmd <= 4'b1000; op_addr <= 20'h01000; op_n <= (mi == 2) ? 5'd6 : 5'd9;
         for (l = 0; l < 9; l = l + 1) op_wd[l] <= mpack(mi) >> (8 * (8 - l));
-        op_go <= 1'b1; st <= S_OP; ret <= S_M2;
+        // the message for a device behind the branch is not answered by the branch: the next step does not wait for a reply
+        op_go <= 1'b1; st <= S_OP; ret <= (mi == 2) ? S_M7 : S_M2;
       end
       S_M2: begin
         op_cmd <= 4'b1001; op_addr <= 20'h02003; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_M3; wcnt <= 0;
@@ -695,13 +810,13 @@ module dp_src #(
         op_cmd <= 4'b1000; op_addr <= 20'h02003; op_n <= 5'd1; op_wd[0] <= 8'h10; op_go <= 1'b1; st <= S_OP; ret <= S_M6;
       end
       S_M6: begin
-        if (mi == 0) begin mi <= 1; st <= S_M1; end else st <= S_M7;
+        if (mi == 0) begin mi <= 1; st <= S_M1; end else if (mi == 1 && MSTB != 0) begin mi <= 2; st <= S_M1; end else st <= S_M7;
       end
       S_M7: begin
-        op_cmd <= 4'b1000; op_addr <= 20'h001c0; op_n <= 5'd3; op_wd[0] <= 8'd1; op_wd[1] <= ST1; op_wd[2] <= C1; op_go <= 1'b1; st <= S_OP; ret <= S_M8;
+        op_cmd <= 4'b1000; op_addr <= 20'h001c0; op_n <= 5'd3; op_wd[0] <= 8'd1; op_wd[1] <= (M128 != 0) ? 8'd0 : ST1; op_wd[2] <= (M128 != 0) ? c1t(0) : C1; op_go <= 1'b1; st <= S_OP; ret <= S_M8;
       end
       S_M8: begin
-        op_cmd <= 4'b1000; op_addr <= 20'h001c0; op_n <= 5'd3; op_wd[0] <= 8'd2; op_wd[1] <= ST2; op_wd[2] <= C2; op_go <= 1'b1; st <= S_OP; ret <= S_M9;
+        op_cmd <= 4'b1000; op_addr <= 20'h001c0; op_n <= 5'd3; op_wd[0] <= 8'd2; op_wd[1] <= (M128 != 0) ? c1g(0) : ST2; op_wd[2] <= (M128 != 0) ? C2G : C2; op_go <= 1'b1; st <= S_OP; ret <= S_M9;
       end
       S_M9: begin
         op_cmd <= 4'b1001; op_addr <= 20'h002c0; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_M10; wcnt <= 0;
@@ -719,7 +834,8 @@ module dp_src #(
         for (l = 1; l < 64; l = l + 1) stag[l] <= (l >= ST1 && l < ST1 + C1) ? 8'd1 : (l >= ST2 && l < ST2 + C2) ? 8'd2 : 8'd0;
       end
       S_M12: begin
-        act_req <= 1'b1;
+        if (M128 != 0) begin act_arm <= 1'b1; m_mode <= 4'd11; end                // the next LLCP carries ACT and the video starts
+        else act_req <= 1'b1;
         st <= S_M13;
       end
       S_M13: begin
@@ -740,12 +856,28 @@ module dp_src #(
       end
       S_VIDEO: begin
         if (CODING != 0 && VIDEO != 0) m_mode <= 4'd11;
+        // Panel Replay: the late enable of fault 151, the start of the VSC schedule of the generator once FEC runs (fault 140: FEC never does), the status read near its end
+        if (PR != 0) begin
+          prcnt <= prcnt + 1;
+          if (fault == 8'd151 && !pr_late && prcnt > 50 * US) begin
+            pr_late <= 1'b1;
+            op_cmd <= 4'b1000; op_addr <= 20'h001b0; op_n <= 5'd1; op_wd[0] <= 8'h41; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO;
+          end else if (!pr_go && prcnt > 150 * US && (fault == 8'd140 || fec_started) && (fault != 8'd151 || pr_late)) pr_go <= 1'b1;
+          else if (pr_go && !pr_rd && pr_run && prf >= 2) begin
+            pr_rd <= 1'b1;
+            op_cmd <= 4'b1001; op_addr <= 20'h02020; op_n <= 5'd3; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO;
+          end
+        end
+        if (PWR != 0 && !pw_done) begin
+          pwcnt <= pwcnt + 1;
+          if (pwcnt > 300 * US) begin pwcnt <= 0; pw_done <= 1'b1; st <= (PWRGRANT != 0) ? S_W0 : S_W2; end
+        end
         // FEC: the DPCD side of the run. Phase 0: the idle / video stream runs for 100 us, FEC_DECODE_EN is asked for; 1: 5.2 ms later FEC_STATUS is read (the running indicator
         // must be set within 5 ms of the sequence); 2: the error counter select is written and FEC_ERROR_COUNT read (fault 88 reads only 00282h); 3: done
         if (FEC != 0 && !(irq_pend && hpd && hpd_cnt > 10 * US)) begin
           fcnt <= fcnt + 1;
           case (fphase)
-            0: if (fcnt > 100 * US) begin fec_req <= 1'b1; fphase <= 1; fcnt <= 0; end
+            0: if (fcnt > 100 * US) begin fec_req <= (fault != 8'd140); fphase <= 1; fcnt <= 0; end
             1: if (fcnt > 5200 * US && fec_started) begin
                  op_cmd <= 4'b1001; op_addr <= 20'h00280; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO; fphase <= 2;
                end
@@ -759,10 +891,18 @@ module dp_src #(
           endcase
         end
         // an IRQ_HPD: read the link / sink status (DP2 2.12.4.4) once HPD is back
-        if (irq_pend && hpd && hpd_cnt > 10 * US) begin
+        if (irq_pend && hpd && hpd_cnt > ((fault == 8'd162) ? 101000 : 10) * US) begin
           irq_pend <= 1'b0;
-          op_cmd <= 4'b1001; op_addr <= 20'h00200; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_VIDEO;
+          op_cmd <= 4'b1001; op_addr <= 20'h00200; op_n <= 5'd6; op_go <= 1'b1; st <= S_OP; ret <= S_IRQ_RD;
         end
+      end
+      // link maintenance (CTS-LL 4.3.2): a lost lock in the status read after the IRQ_HPD is answered with a new link training (fault 160: ignored, 161: trained although every lock is set)
+      S_IRQ_RD: begin
+        irq_lost = 1'b0;
+        for (l = 0; l < 4; l = l + 1) if (l < nl && op_rd[2 + l / 2][4 * (l % 2) +: 3] != 3'd7) irq_lost = 1'b1;
+        if (!op_rd[4][0]) irq_lost = 1'b1;
+        if ((irq_lost && fault != 8'd160) || (!irq_lost && fault == 8'd161)) begin first_cfg <= 1'b1; st <= S_CFG; end
+        else st <= S_VIDEO;
       end
       // ---- 128b/132b link training (DP2 3.5.2.16): the coding is selected first, then rate and lane count; 128b/132b_TPS1 / TPS2, TX FFE presets in TRAINING_LANEx_SET
       S_G_RATES: begin
@@ -887,7 +1027,7 @@ module dp_src #(
         // the idle stream runs for 100 us, then TRAINING_PATTERN_SET is cleared
         wcnt <= wcnt + 1;
         if (wcnt > ((hop != 0) ? 5 : 100) * US) begin
-          op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= (hop != 0) ? S_LNEXT : S_VIDEO;
+          op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= (hop != 0) ? S_LNEXT : (MST != 0) ? S_M0 : S_VIDEO;
         end
       end
       S_G_FAIL: begin
@@ -906,6 +1046,70 @@ module dp_src #(
       end
       S_FAIL: begin
         failed <= 1'b1;
+      end
+      // ---- Panel Replay (PR = 1; DP2 2.17.4, Figure 2-153): the capability read (fault 149: not), the configuration with the enable bit clear (150: not written, bit 0 is set together with it), then the enable
+      //      write before the link training (151: after it, in S_VIDEO)
+      S_PRC0: begin
+        if (fault == 8'd149) st <= S_PRC1;
+        else begin op_cmd <= 4'b1001; op_addr <= 20'h000b0; op_n <= 5'd5; op_go <= 1'b1; st <= S_OP; ret <= S_PRC1; end
+      end
+      S_PRC1: begin
+        if (fault == 8'd150) st <= S_PRC2;
+        else begin op_cmd <= 4'b1000; op_addr <= 20'h001b0; op_n <= 5'd1; op_wd[0] <= 8'h40; op_go <= 1'b1; st <= S_OP; ret <= S_PRC2; end
+      end
+      S_PRC2: begin
+        if (fault == 8'd151) st <= S_CFG;
+        else begin op_cmd <= 4'b1000; op_addr <= 20'h001b0; op_n <= 5'd1; op_wd[0] <= 8'h41; op_go <= 1'b1; st <= S_OP; ret <= S_CFG; end
+      end
+      // ---- power states (PWR != 0; DP2 5.1.5, 5.2.5, 5.2.5.1.1, 3.6.10): the wake timeout requests are read and granted (PWRGRANT), SET_POWER_STATE D3 (02h / 05h, fault 130: 03h) and the main link
+      //      off, 2 ms later the wake write (01h) retried until it is answered (fault 131: it is given up after the first missing reply and another transaction follows inside the wake timeout),
+      //      then a new link training (fault 134: none, the stream goes on)
+      S_W0: begin
+        if (fault == 8'd133) st <= S_W1;                          // the request is not read
+        else begin op_cmd <= 4'b1001; op_addr <= 20'h02211; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_W1; end
+      end
+      S_W1: begin
+        if (fault == 8'd133 || op_rd[0] != 8'd0) begin
+          op_cmd <= 4'b1000; op_addr <= 20'h00119; op_n <= 5'd1; op_wd[0] <= 8'h01; op_go <= 1'b1; st <= S_OP; ret <= (nrep != 0) ? S_W1B : S_W2;
+        end else st <= (nrep != 0) ? S_W1B : S_W2;
+      end
+      S_W1B: begin
+        op_cmd <= 4'b1001; op_addr <= 20'hf0005; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_W1C;
+      end
+      S_W1C: begin
+        if (op_rd[0][6:0] != 7'd0) begin
+          op_cmd <= 4'b1000; op_addr <= 20'hf0005; op_n <= 5'd1; op_wd[0] <= 8'h80; op_go <= 1'b1; st <= S_OP; ret <= S_W2;
+        end else st <= S_W2;
+      end
+      S_W2: begin
+        op_cmd <= 4'b1000; op_addr <= 20'h00600; op_n <= 5'd1; op_wd[0] <= (fault == 8'd130) ? 8'h03 : (PWR == 2) ? 8'h05 : 8'h02; op_go <= 1'b1; st <= S_OP; ret <= S_W3;
+        pwcnt <= 0;
+      end
+      S_W3: begin
+        if (fault != 8'd134) m_mode <= 4'd0;                      // fault 134: the transmitter keeps sending the stream through the sleep and the wake
+        pwcnt <= pwcnt + 1;
+        if (pwcnt > 2000 * US) begin pwcnt <= 0; st <= S_W4; end
+      end
+      S_W4: begin
+        op_wake <= 1'b1; op_giveup <= (fault == 8'd131) && !pw_try;
+        op_cmd <= 4'b1000; op_addr <= 20'h00600; op_n <= 5'd1; op_wd[0] <= 8'h01; op_go <= 1'b1; st <= S_OP; ret <= S_W5;
+      end
+      S_W5: begin
+        op_wake <= 1'b0; op_giveup <= 1'b0;
+        if (!op_ack) begin
+          pw_try <= 1'b1;
+          op_cmd <= 4'b1001; op_addr <= 20'h00000; op_n <= 5'd16; op_go <= 1'b1; st <= S_OP; ret <= S_W6;
+          pwcnt <= 0;
+        end else st <= S_W7;
+      end
+      S_W6: begin
+        pwcnt <= pwcnt + 1;
+        if (pwcnt > 3300 * US) begin pwcnt <= 0; st <= S_W4; end
+      end
+      S_W7: begin
+        if (fault == 8'd134) st <= S_VIDEO;
+        else if (CODING != 0) begin first_cfg <= 1'b1; cr_seen <= 1'b0; st <= S_G_CFGA; end   // 128b/132b: the coding is selected again, then rate and lane count (DP2 3.5.2.16)
+        else begin first_cfg <= 1'b1; st <= S_CFG; end
       end
       S_OP: begin
         if (op_done) begin
@@ -1166,21 +1370,34 @@ module dp_src #(
   // ---------------------------------------------------------------------------------------------------------------------------------
   // The 8b/10b main link at the logical-symbol level (crates/dp/src/ml.rs SstEnc)
   // ---------------------------------------------------------------------------------------------------------------------------------
-  localparam integer HW = 32, VH = 6, VT = 9, VALID = 20, HBLANK = (SDP != 0) ? 56 : 40;
+  localparam integer HW = HWP, VH = VHP, VT = VTOT, HBLANK = (SDP != 0 && HBLK < 56) ? 56 : HBLK;
+  localparam integer VSTART = (VT - VH >= 2) ? 2 : 1;
+  // valid symbols per transfer unit: fault 170 sends the stream without any stuffing (the link layer fully subscribed)
+  function integer vv(input integer x);
+    vv = (fault == 8'd170) ? 32 : VALIDP;
+  endfunction
   localparam integer SDPR = 1 + 2 * (4 / LANES) + 5 * (8 / LANES) + 1;     // rows of an SDP (14 / 26 / 50 on 4 / 2 / 1 lane)
   localparam integer NPX = (HW + LANES - 1) / LANES;
   localparam integer NDATA = NPX * 3;
-  localparam integer NGRP = (NDATA - 1) / VALID;
-  localparam integer AP_LEN = 1 + NDATA + NGRP * 12;
   localparam integer REPV = 4 / LANES;
-  localparam integer T_VB = AP_LEN + 4;
-  localparam integer T_MSA = T_VB + 3 * REPV;
-  localparam integer LP = AP_LEN + 4 + 3 * REPV + HBLANK;
+  function integer apl(input integer x);
+    apl = 1 + NDATA + ((NDATA - 1) / vv(0)) * (32 - vv(0));
+  endfunction
+  function integer tvb(input integer x);
+    tvb = apl(0) + 4;
+  endfunction
+  function integer tmsa(input integer x);
+    tmsa = apl(0) + 4 + 3 * REPV;
+  endfunction
+  function integer lpn(input integer x);
+    lpn = apl(0) + 4 + 3 * REPV + HBLANK;
+  endfunction
   localparam integer MSA_LEN = (LANES == 4) ? 12 : (LANES == 2) ? 21 : 40;
   localparam [7:0] K_BE = 8'hfb, K_FS = 8'hfe, K_FE = 8'hf7, K_BS = 8'hbc, K_SR = 8'h1c, K_BF = 8'h7c, K_SS = 8'h5c, K_SE = 8'hfd, K_RES = 8'h9c;
 
   reg  [3:0]  g_mode;
   integer     ti, lc, y, bsn, ic, vbn;
+  integer     fld;                              // interlaced video: the field of line y (0 top, 1 bottom)
   // MST time slot generator (g_mode 10, crates/dp/src/mst.rs MstEnc): one time slot per cycle on lane 0
   integer     msl, mpos, mtpn, act_left, mk_i;
   integer     ecf_run, ecf_k, mframes, vidx1, vidx2, vn, vy, vr, vb;
@@ -1284,8 +1501,8 @@ module dp_src #(
     integer gi;
     begin
       m2 = 8'h01; m1 = 8'h23; m0 = 8'h45; n2 = 8'h08; n1 = 8'h00; n0 = 8'h00;
-      ht0 = 8'h00; ht1 = 8'h30; hs0 = 8'h00; hs1 = 8'h06; hw0 = 8'h00; hw1 = 8'h20; vt0 = 8'h00; vt1 = 8'h09; vs0 = 8'h00; vs1 = 8'h02; vh0 = 8'h00; vh1 = 8'h06;
-      hsp = 8'h80; vsp = 8'h80; hswl = 8'h02; vswl = 8'h01; mi0 = 8'h21; mi1 = 8'h00;
+      ht0 = ((HW + 16) >> 8) & 255; ht1 = (HW + 16) & 255; hs0 = 8'h00; hs1 = 8'h06; hw0 = (HW >> 8) & 255; hw1 = HW & 255; vt0 = (VTOT >> 8) & 255; vt1 = VTOT & 255; vs0 = 8'h00; vs1 = VSTART; vh0 = (VH >> 8) & 255; vh1 = VH & 255;
+      hsp = 8'h80; vsp = 8'h80; hswl = 8'h02; vswl = 8'h01; mi0 = 8'h21; mi1 = ((ILACE == 2) ? 8'h01 : 8'h00) | ((fault == 8'd183) ? 8'h02 : 8'h00);
       ss = {1'b1, K_SS}; se = {1'b1, K_SE};
       msa_sym = 9'd0;
       if (LANES == 4) begin
@@ -1390,7 +1607,7 @@ module dp_src #(
   endfunction
 
   function [7:0] sdp_pl(input integer i);
-    sdp_pl = (i < 28) ? ((7 * i + 3) & 255) : 8'd0;
+    sdp_pl = (i == 0) ? 8'h11 : (i == 1) ? 8'h0d : 8'd0;   // the Audio InfoFrame body of crates/dp/src/sdps.rs e2e_sdp: CT 1 CC 1, SF 3 SS 1
   endfunction
 
   // the header byte `i` of the SDP of kind 0 (Audio INFOFRAME SDP v1.2, HB = 00h 84h 1Bh 48h) or kind 1 (Audio_TimeStamp, 00h 01h 17h 48h); fault 116 changes the packet ID of
@@ -1399,10 +1616,30 @@ module dp_src #(
     begin
       case (i)
         0: sdp_hb = (kind == 0 && fault == 8'd116) ? 8'h01 : 8'h00;
-        1: sdp_hb = (kind == 0) ? 8'h84 : 8'h01;
-        2: sdp_hb = (kind == 0) ? ((fault == 8'd118) ? 8'h1a : 8'h1b) : 8'h17;
-        default: sdp_hb = 8'h48;
+        1: sdp_hb = (kind == 2) ? 8'h07 : (kind == 0) ? 8'h84 : (kind == 3) ? 8'h02 : (kind == 4) ? 8'h82 : 8'h01;
+        2: sdp_hb = (kind == 2) ? 8'h06 : (kind == 0) ? ((fault == 8'd118) ? 8'h1a : 8'h1b) : (kind == 3) ? 8'h00 : (kind == 4) ? 8'h1d : 8'h17;
+        default: sdp_hb = (kind == 2) ? 8'h10 : (kind == 3) ? ((fault == 8'd205 && y == VH - 1) ? 8'h31 : 8'h01) : (kind == 4) ? 8'h4c : 8'h48;
       endcase
+    end
+  endfunction
+
+  // payload byte `i` of the Audio_Stream SDP number asn (stereo, IEC 60958-like, crates/dp/src/audio.rs frame / sample): sample s = i / 8, channel c = (i % 8) / 4, byte b = i % 4
+  integer     asn;                              // SDP = 3: the number of the Audio_Stream SDP being sent (frame x active lines + line)
+  function [7:0] as_byte(input integer i);
+    integer k, c, b, cb, par, n;
+    reg [23:0] smp;
+    reg [7:0] b3;
+    begin
+      k = 4 * asn + i / 8; c = (i % 8) / 4; b = i % 4;
+      smp = (k * 32'h010203 + c * 32'h0f0f0f + 32'h123456) & 32'hffffff;
+      cb = ((k + c) % 7 == 0) ? 1 : 0;
+      par = cb;
+      for (n = 0; n < 24; n = n + 1) par = par ^ smp[n];
+      b3 = {1'b1, 1'b0, (c == 1) ? 2'd2 : (k % 192 == 0) ? 2'd0 : 2'd1, par[0], cb[0], 1'b0, 1'b0};
+      if (fault == 8'd200 && asn == 5 && i == 15) b3[3] = ~b3[3];                              // the parity bit of one sub-frame (DP-Q8)
+      if (fault == 8'd201 && asn == 5 && i == 15) b3[6] = 1'b1;                                // the reserved bit (DP-Q6)
+      if (fault == 8'd202 && asn == 48 && i == 3) b3[5:4] = 2'd1;                              // the preamble of channel 1 at the start of the first audio block (frame 192): 01b (DP-Q7)
+      as_byte = (b == 0) ? smp[7:0] : (b == 1) ? smp[15:8] : (b == 2) ? smp[23:16] : b3;
     end
   endfunction
 
@@ -1413,7 +1650,29 @@ module dp_src #(
       maud = (fault == 8'd119) ? 1024 : 512;
       naud = (bw / 2) * 1125;
       if (kind == 0) sdp_pb = sdp_pl(i);
-      else case (i)
+      else if (kind == 3) sdp_pb = as_byte(i);
+      else if (kind == 4) sdp_pb = (i == 0) ? ((fault == 8'd204) ? 8'hb0 : 8'h30) : (i == 3) ? 8'h10 : (i == 20 && fault == 8'd203) ? 8'h55 : 8'd0;   // AVI InfoFrame: Y 01b, A0, VIC 16 (crates/dp/src/audio.rs Avi)
+      else if (kind == 2) begin
+        // the VSC SDP for Panel Replay (Table 2-234): DB1, the CRCs (DB2 .. DB7, only with CRC_VALID), the region
+        case (i)
+          1: sdp_pb = prb1;
+          2: sdp_pb = prb1[2] ? 8'h34 : 8'h00;
+          3: sdp_pb = prb1[2] ? 8'h12 : 8'h00;
+          4: sdp_pb = prb1[2] ? 8'h78 : 8'h00;
+          5: sdp_pb = prb1[2] ? 8'h56 : 8'h00;
+          6: sdp_pb = prb1[2] ? 8'hbc : 8'h00;
+          7: sdp_pb = prb1[2] ? 8'h9a : 8'h00;
+          8: sdp_pb = prx[7:0];
+          9: sdp_pb = prx[15:8];
+          10: sdp_pb = prw[7:0];
+          11: sdp_pb = prw[15:8];
+          12: sdp_pb = pry[7:0];
+          13: sdp_pb = pry[15:8];
+          14: sdp_pb = prh[7:0];
+          15: sdp_pb = prh[15:8];
+          default: sdp_pb = 8'd0;
+        endcase
+      end else case (i)
         0: sdp_pb = maud >> 16;
         1: sdp_pb = maud >> 8;
         2: sdp_pb = maud;
@@ -1493,7 +1752,8 @@ module dp_src #(
   endfunction
 
   initial begin
-    g_mode = 0; ti = 0; lc = 0; y = VH; bsn = 0; ic = 0; frames = 0; fdone = 0; ml_d = 0; ml_k = 0; vbid_done = 0;
+    pr_run = 0; pr_send = 0; pr_off = 0; prf = 0; prb1 = 0; prx = 0; prw = 0; pry = 0; prh = 0;
+    g_mode = 0; ti = 0; lc = 0; y = VH; fld = (ILACE != 0) ? 1 : 0; bsn = 0; ic = 0; frames = 0; fdone = 0; ml_d = 0; ml_k = 0; vbid_done = 0;
     for (q = 0; q < 4; q = q + 1) begin
       lfsr[q] = 16'hffff; hist[q] = 3'd0;
       for (r2 = 0; r2 < 8; r2 = r2 + 1) dly[q][r2] = 9'd0;
@@ -1508,7 +1768,7 @@ module dp_src #(
       end else begin
         if (g_mode == 4'd0 || (g_mode >= 4'd1 && g_mode <= 4'd4) || (m_mode >= 4'd1 && m_mode <= 4'd4)) bsn = 0;
         g_mode = m_mode;
-        ti = 0; lc = 0; ic = 0; y = VH; fdone = 0;
+        ti = 0; lc = 0; ic = 0; y = VH; fdone = 0; fld = (ILACE != 0) ? 1 : 0;
         if (m_mode == 4'd10) begin
           msl = 0; mpos = 0; mtpn = 0; sr_sent = 0; act_left = 0; act_want = 0;
           for (q = 0; q < 64; q = q + 1) actv[q] = 8'd0;
@@ -1554,20 +1814,45 @@ module dp_src #(
         end
         4'd6: begin
           // ---- video line y at cycle lc
-          if (lc == AP_LEN) bsn = bsn + 1;
+          // Panel Replay: the VSC SDP of this line (the schedule of the file header: entry, CRC, no update, selective update, CRC, exit; frame prf)
+          if (PR != 0 && lc == 0) begin
+            pr_send = 0; pr_off = 0; prb1 = 8'h00; prx = 0; prw = 0; pry = 0; prh = 0;
+            if (pr_run) begin
+              case (prf)
+                0: begin
+                  if (y == ((fault == 8'd142) ? 2 : (fault == 8'd143) ? VT - 3 : VH + 1)) begin
+                    pr_send = 1; prb1 = 8'h09;
+                    if (fault == 8'd144) begin prx = 16; prw = 8; pry = 1; prh = 2; end else begin prw = HW; prh = VH; end
+                  end
+                  if (fault == 8'd146 && y == VH + 2) begin pr_send = 1; prb1 = 8'h05; end
+                end
+                1: if (y == VH + 1) begin pr_send = 1; prb1 = 8'h05 | ((fault == 8'd148) ? 8'h10 : 8'h00); end
+                2: if (y == VH + 1) begin pr_send = 1; prb1 = 8'h01; end
+                3: if (y == VH + 1 && fault != 8'd145) begin pr_send = 1; prb1 = 8'h09; prx = 16; prw = (fault == 8'd147) ? 6 : 8; pry = 1; prh = 2; end
+                4: begin
+                  if (y == 0 && fault == 8'd145) begin pr_send = 1; pr_off = 2; prb1 = 8'h09; prx = 16; prw = 8; pry = 1; prh = 2; end
+                  if (y == VH + 1) begin pr_send = 1; prb1 = 8'h05; end
+                end
+                5: if (y == VH + 1) begin pr_send = 1; prb1 = 8'h00; end
+                default: ;
+              endcase
+            end
+          end
+          if (lc == 0) asn = ((frames > 0) ? frames - 1 : 0) * VH + y;   // the first video frame starts after the blanking lines that began the run
+          if (lc == apl(0)) bsn = bsn + 1;
           for (q = 0; q < 4; q = q + 1) begin
             sym[q] = 9'd0;
-            if (lc < AP_LEN) begin
+            if (lc < apl(0)) begin
               if (y < VH) begin
                 if (lc == 0) sym[q] = {1'b1, K_BE};
                 else begin
                   cc = lc - 1;
-                  if (cc % 32 < VALID) begin
-                    di = (cc / 32) * VALID + (cc % 32);
+                  if (cc % 32 < vv(0)) begin
+                    di = (cc / 32) * vv(0) + (cc % 32);
                     px = di / 3;
                     xx = px * LANES + q;
-                    sym[q] = (xx < HW) ? {1'b0, pixel(xx, y, di % 3)} : 9'd0;
-                  end else if (cc % 32 == VALID) sym[q] = {1'b1, K_FS};
+                    sym[q] = (xx < HW) ? {1'b0, pixel(xx, (ILACE != 0) ? 2 * y + fld : y, di % 3)} : 9'd0;
+                  end else if (cc % 32 == vv(0) && vv(0) < 31) sym[q] = {1'b1, K_FS};   // 31: one stuffing symbol, FE alone (DP2 2.2.1.4)
                   else if (cc % 32 == 31) sym[q] = {1'b1, K_FE};
                   else sym[q] = 9'd0;
                 end
@@ -1578,37 +1863,58 @@ module dp_src #(
                 if (fault == 8'd26 && y == VH + 1 && lc == 1) sym[q] = {1'b1, K_RES};
               end
               if (fault == 8'd27 && y == 1 && lc == 0 && q == 1) sym[q] = 9'h011;
-            end else if (lc < T_VB) begin
-              sym[q] = bs_sym(lc - AP_LEN, ((fault == 8'd18) ? (bsn > 1 && ((bsn - 1) % 512) == 0) : (fault == 8'd25) ? (((bsn - 1) % 10) == 0) : (((bsn - 1) % 512) == 0)));
-              if (lc - AP_LEN == 2 && fault == 8'd16 && !fdone && y == VH + 1) sym[q] = {1'b1, K_BS};
-            end else if (lc < T_MSA) begin
-              cc = (lc - T_VB) % 3;
+            end else if (lc < tvb(0)) begin
+              sym[q] = bs_sym(lc - apl(0), ((fault == 8'd18) ? (bsn > 1 && ((bsn - 1) % 512) == 0) : (fault == 8'd25) ? (((bsn - 1) % 10) == 0) : (((bsn - 1) % 512) == 0)));
+              if (lc - apl(0) == 2 && fault == 8'd16 && !fdone && y == VH + 1) sym[q] = {1'b1, K_BS};
+            end else if (lc < tmsa(0)) begin
+              cc = (lc - tvb(0)) % 3;
               vbb = (y + 1 >= VH) ? 8'h01 : 8'h00;
+              if (ILACE != 0) begin
+                // Interlace_Flag in every line, FieldID_Flag changes at the VB-ID of the last active line of a field (Table 2-6)
+                vbb = vbb | 8'h04 | ((fault == 8'd181) ? 8'h02 : ((y + 1 >= VH) ? ((fld != 0) ? 8'h02 : 8'h00) : ((fld != 0) ? 8'h00 : 8'h02)));
+                if (fault == 8'd180 && frames == 1 && fld == 0 && y == 1) vbb = vbb & 8'hfb;   // the Interlace_Flag of one line (every lane and copy) is clear
+              end
               if (fault == 8'd17 && !fdone) vbb = vbb | 8'h80;
               sym[q] = (cc == 0) ? {1'b0, vbb} : (cc == 1) ? 9'h045 : 9'd0;
-            end else if (y == VH && lc - T_MSA < MSA_LEN && fault != 8'd22) begin
-              sym[q] = msa_sym(q, lc - T_MSA);
-            end else if (y == VH && fault == 8'd22 && lc - T_MSA < MSA_LEN - 1) begin
-              sym[q] = (lc - T_MSA == MSA_LEN - 2) ? {1'b1, K_SE} : msa_sym(q, lc - T_MSA);
-            end else if (SDP != 0 && y == VH + 1 && lc - T_MSA < SDPR && !(SDP == 2 && fault == 8'd115)) begin
+            end else if (y == VH && (ILACE == 0 || fld == 1) && lc - tmsa(0) < MSA_LEN && fault != 8'd22) begin
+              sym[q] = msa_sym(q, lc - tmsa(0));
+            end else if (y == VH && (ILACE == 0 || fld == 1) && fault == 8'd22 && lc - tmsa(0) < MSA_LEN - 1) begin
+              sym[q] = (lc - tmsa(0) == MSA_LEN - 2) ? {1'b1, K_SE} : msa_sym(q, lc - tmsa(0));
+            end else if (PR != 0 && pr_send && lc >= tmsa(0) + pr_off && lc - tmsa(0) - pr_off < SDPR) begin
+              sym[q] = sdp_sym(2, q, lc - tmsa(0) - pr_off);
+            end else if (SDP != 0 && y == VH + 1 && lc - tmsa(0) < SDPR && !(SDP >= 2 && fault == 8'd115)) begin
               // SDP = 1: the Audio INFOFRAME SDP; SDP = 2: the Audio_TimeStamp SDP here (fault 115 leaves it out, DP-Q3), the INFOFRAME SDP in the next line
-              sym[q] = sdp_sym((SDP == 2) ? 1 : 0, q, lc - T_MSA);
-            end else if (SDP == 2 && y == VH + 2 && lc - T_MSA < SDPR) begin
-              sym[q] = sdp_sym(0, q, lc - T_MSA);
-            end else if (SDP == 2 && fault == 8'd117 && y == VH - 2 && lc - T_MSA < SDPR) begin
+              sym[q] = sdp_sym((SDP >= 2) ? 1 : 0, q, lc - tmsa(0));
+            end else if (SDP >= 2 && y == VH + 2 && lc - tmsa(0) < SDPR) begin
+              sym[q] = sdp_sym(0, q, lc - tmsa(0));
+            end else if (SDP == 2 && fault == 8'd117 && y == VH - 2 && lc - tmsa(0) < SDPR) begin
               // an INFOFRAME SDP in the horizontal blanking of an active line (DP-Q3: the audio SDPs belong in the vertical blanking)
-              sym[q] = sdp_sym(0, q, lc - T_MSA);
-            end else if (fault == 8'd24 && y == VH + 1 && lc == T_MSA) begin
+              sym[q] = sdp_sym(0, q, lc - tmsa(0));
+            end else if (SDP == 3 && y == VH + 3 && lc - tmsa(0) < SDPR) begin
+              sym[q] = sdp_sym(4, q, lc - tmsa(0));                       // the AVI InfoFrame SDP v1.3
+            end else if (SDP == 3 && y < VH && lc - tmsa(0) < SDPR) begin
+              sym[q] = sdp_sym(3, q, lc - tmsa(0));                       // an Audio_Stream SDP in the horizontal blanking of every active line
+            end else if (fault == 8'd24 && y == VH + 1 && lc == tmsa(0)) begin
               sym[q] = {1'b1, K_SS};
             end
           end
-          if (lc == AP_LEN + 3 && fault == 8'd16 && y == VH + 1) fdone = 1;
-          if (lc == T_MSA - 1 && fault == 8'd17) fdone = 1;
+          if (lc == apl(0) + 3 && fault == 8'd16 && y == VH + 1) fdone = 1;
+          if (lc == tmsa(0) - 1 && fault == 8'd17) fdone = 1;
           lc = lc + 1;
-          if (lc >= LP) begin
+          if (lc >= lpn(0)) begin
             lc = 0;
             y = y + 1;
-            if (y >= VT) begin y = 0; frames = frames + 1; end
+            if (y >= VT + (((ILACE == 1 && fld == 1) ? 1 : 0)) + (((fault == 8'd182 && ILACE != 0 && fld == 1) ? 1 : 0))) begin
+              y = 0;
+              if (ILACE != 0) begin
+                fld = 1 - fld;
+                if (fld == 0) frames = frames + 1;
+              end else frames = frames + 1;
+              if (PR != 0) begin
+                if (pr_go && !pr_run) begin pr_run = 1; prf = 0; end
+                else if (pr_run) prf = prf + 1;
+              end
+            end
           end
         end
         4'd10: begin
@@ -2025,12 +2331,24 @@ module dp_src #(
   // symbol type vector, the CDI bit, the per-lane scrambler.
   localparam integer VR     = 4 / LANES;                       // link symbols per link layer cycle on a physical lane
   localparam integer VFRAME = 4 + 1024 * 64;                   // link symbol cycles of a Link Layer frame
+  function integer c1t(input integer z);
+    c1t = C1G - ((fault == 8'd213) ? 1 : 0);                     // fault 213: one time slot too few for PBN 400 in the table (DP-T19)
+  endfunction
+  function integer c1g(input integer z);
+    c1g = c1t(0) - ((fault == 8'd211) ? 1 : 0);                  // fault 211: payload 2 starts one slot early: the table overlaps (DP-T16)
+  endfunction
+  localparam integer M128   = (MST != 0 && CODING != 0 && VIDEO != 0) ? 1 : 0;
+  localparam integer PS100  = (MAXRATE == 2) ? ((LANES == 4) ? 17909 : (LANES == 2) ? 8955 : 4477) : (MAXRATE == 4) ? ((LANES == 4) ? 12089 : (LANES == 2) ? 6044 : 3022) : ((LANES == 4) ? 8955 : (LANES == 2) ? 4477 : 2239);
+  localparam integer C1G    = (40000 + PS100 - 1) / PS100;     // time slots of VC payload 1 (PBN 400) and 2 (PBN 200) on a 128b/132b link (crates/dp/src/mst128.rs pbn_slots)
+  localparam integer C2G    = (20000 + PS100 - 1) / PS100;
+  reg         act_arm, llcp_act, alloc_on;                     // MST over 128b/132b: the ACT bit of the next LLCP, of the frame being sent, the allocation applies
+  integer     fr_seen;
   localparam integer NST    = 78;                              // link symbol cycles of the video frame (v128::frame_cycles)
-  reg         st_ctl [0:127];
-  reg  [3:0]  st_val [0:127];
-  reg  [127:0] st_w  [0:127];                                  // data words of lanes 3..0 (lane 0 in the low 32 bits)
-  reg  [127:0] st_wa [0:127];                                  // the same with the defect of the fault `st_tag` selects (65 + tag, 0: none)
-  reg  [3:0]  st_tag [0:127];
+  reg         st_ctl [0:255];
+  reg  [3:0]  st_val [0:255];
+  reg  [127:0] st_w  [0:255];                                  // data words of lanes 3..0 (lane 0 in the low 32 bits)
+  reg  [127:0] st_wa [0:255];                                  // the same with the defect of the fault `st_tag` selects (65 + tag, 0: none)
+  reg  [3:0]  st_tag [0:255];
   integer     stb_n;
   reg         vc_ctl;
   reg  [3:0]  vc_val;
@@ -2061,7 +2379,7 @@ module dp_src #(
   endtask
 
   // the video frame as v128::frame_cycles: per line BE and the pixel data of an active line, BS, VB-ID; the MSA packet, the Audio_TimeStamp SDP and a 32 byte SDP in the blanking lines
-  task automatic st_build;
+  task automatic st_build(input integer sh, input integer base);
     integer y, s, k, ln, bi;
     reg [127:0] w, wa;
     reg [7:0] byt [0:23];
@@ -2069,7 +2387,7 @@ module dp_src #(
     reg [47:0] vf, vfa, af, afa;
     integer q2;
     begin
-      stb_n = 0;
+      stb_n = base;
       vf = 48'd148500000; vfa = 48'd148500000 * 102 / 100; af = 48'd512 * 48000; afa = 48'd512 * 48000 * 102 / 100;
       for (y = 0; y < VT; y = y + 1) begin
         if (y < VH) begin
@@ -2077,7 +2395,7 @@ module dp_src #(
           for (s = 0; s < 6; s = s + 1) begin
             w = 128'd0;
             for (ln = 0; ln < 4; ln = ln + 1) begin
-              for (k = 0; k < 8; k = k + 1) for (q2 = 0; q2 < 3; q2 = q2 + 1) byt[3 * k + q2] = pixel(4 * k + ln, y, q2);
+              for (k = 0; k < 8; k = k + 1) for (q2 = 0; q2 < 3; q2 = q2 + 1) byt[3 * k + q2] = pixel(4 * k + ln + sh, y, q2);
               x32 = pack4(byt[4 * s], byt[4 * s + 1], byt[4 * s + 2], byt[4 * s + 3]);
               w[32 * ln +: 32] = x32;
             end
@@ -2141,10 +2459,30 @@ module dp_src #(
     begin
       kk = kc % VFRAME;
       vc_ctl = 1'b0; vc_val = 4'd0; vc_w = 128'd0;
+      if (kk == 0 && (kc / VFRAME) != fr_seen) begin
+        // the frame boundary: the ACT bit of this LLCP (armed after the table update; fault 210: also in the second frame without a table update) and the allocation it triggers
+        fr_seen = kc / VFRAME;
+        llcp_act = act_arm || (fault == 8'd210 && fr_seen == 1);
+        if (act_arm) begin alloc_on = 1'b1; act_arm = 1'b0; end
+      end
       if (kk == 0) begin vc_ctl = 1'b1; vc_val = 4'd10; end                              // LLCP_MARKER
       else if (kk < 4) begin
         // LLCP data link symbols 0..2 (ACT and the HDCP indicator clear, the rest reserved zero); fault 64 sets bit 7 of data symbol 0
         if (kk == 1 && fault == 8'd64) vc_w = {4{32'h80}};
+        if (kk == 1 && M128 != 0 && llcp_act) vc_w = {4{32'd1}};
+      end else if (M128 != 0) begin
+        // MST over 128b/132b: VC payload 1 in the slots 0 .. C1G - 1, VC payload 2 in the next C2G slots (fault 211: one slot more: the payloads overlap), zero in the rest;
+        // an idle allocated slot carries VCPF (fault 212: Active Video Fill in stream 2)
+        b = kk - 4; mtp = b / 64; s = b % 64;
+        if (alloc_on && s < c1g(0)) begin
+          p = mtp * c1g(0) + s;
+          if (p < NST) begin vc_ctl = st_ctl[p]; vc_val = st_val[p]; vc_w = st_w[p]; end
+          else begin vc_ctl = 1'b1; vc_val = 4'd9; end
+        end else if (alloc_on && s >= c1g(0) && s < c1g(0) + C2G) begin
+          p = mtp * C2G + (s - c1g(0));
+          if (p < NST) begin vc_ctl = st_ctl[128 + p]; vc_val = st_val[128 + p]; vc_w = st_w[128 + p]; end
+          else begin vc_ctl = 1'b1; vc_val = (fault == 8'd212) ? 4'd11 : 4'd9; end
+        end
       end else begin
         b = kk - 4; mtp = b / 64; s = b % 64;
         if (s < VSLOTS) begin
@@ -2166,8 +2504,10 @@ module dp_src #(
   endfunction
 
   initial begin
-    st_build;
+    st_build(0, 0);
     if (stb_n != NST) $display("DP SRC: the video table has %0d entries, %0d expected", stb_n, NST);
+    st_build(8, 128);
+    act_arm = 0; llcp_act = 0; alloc_on = 0; fr_seen = -1;
     lj = 0; vf72 = 0; vf73 = 0; vf74 = 0; vf75 = 0; gcl = 0;
   end
 

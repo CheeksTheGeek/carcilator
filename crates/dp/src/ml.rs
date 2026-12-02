@@ -31,6 +31,17 @@ impl Default for Video {
     }
 }
 
+impl Video {
+    /// The MSA timing of an interlaced stream of `frame_lines` lines per frame (DP2 2.2.4.2: "the timing parameters of the top field shall always be conveyed in the MSA packet"):
+    /// Vertical Total is the number of lines of the top field, `frame_lines / 2` (Figure 2-20: 25 lines per frame, Vertical Total 12; Figure 2-21: 26 lines, 13), and MISC1 bit 0
+    /// is set when the number of lines per frame is even (Table 2-94). `vh` is the number of active lines of one field.
+    pub fn interlaced(mut self, frame_lines: u16) -> Video {
+        self.vtotal = frame_lines / 2;
+        self.misc1 = (self.misc1 & !1) | u8::from(frame_lines.is_multiple_of(2));
+        self
+    }
+}
+
 pub const BPP: usize = 3;
 
 /// The test pattern pixel (x, y) (defined here): red ramps along x, green along y, blue is a checker.
@@ -124,6 +135,16 @@ pub enum MlFault {
     NoMsa,
     /// VerticalBlanking flag wrong (M5).
     VbFlag,
+    /// Interlaced: Interlace_Flag cleared in one line of the first frame (I1).
+    IlaceFlagDrop,
+    /// Interlaced: FieldID_Flag does not change after the last active line of the top field (I2).
+    FieldIdStuck,
+    /// Interlaced: the bottom field has one blanking line too many (I3).
+    FieldLinesLong,
+    /// Interlaced: MISC1 bit 2:1 (stereo attribute) set (I4).
+    IlaceStereo,
+    /// Progressive: FieldID_Flag set in a line (I2).
+    ProgFieldId,
 }
 
 #[derive(Clone, Debug)]
@@ -132,6 +153,12 @@ pub struct SstCfg {
     pub tu: usize,
     pub valid: usize,
     pub hblank: usize,
+    /// 0: progressive video, 1: interlaced with an odd number of lines per frame, 2: interlaced with an even number (DP2 2.2.4.2, Figures 2-20, 2-21). With an interlaced stream
+    /// `video` is the timing of the top field (Vertical Total lines, VHeight active lines, MISC1 bit 0 = the frame has an even number of lines, see `Video::interlaced`); the
+    /// frame is the top field then the bottom field (Vertical Total + 1 lines when the frame has an odd number of lines): field `f` carries the frame lines 2 k + f.
+    pub interlace: u8,
+    /// Lines added to (or taken from) the top and the bottom field of an interlaced stream (a test knob for the line-count limits of `DP-I3`).
+    pub field_extra: [i32; 2],
     pub video: Video,
     pub fault: MlFault,
     pub idle_period: usize,
@@ -142,7 +169,7 @@ pub struct SstCfg {
 
 impl Default for SstCfg {
     fn default() -> Self {
-        SstCfg { lanes: 4, tu: 32, valid: 20, hblank: 40, video: Video::default(), fault: MlFault::None, idle_period: 8192, skew: 2, sr_period: 512 }
+        SstCfg { lanes: 4, tu: 32, valid: 20, hblank: 40, interlace: 0, field_extra: [0; 2], video: Video::default(), fault: MlFault::None, idle_period: 8192, skew: 2, sr_period: 512 }
     }
 }
 
@@ -199,8 +226,9 @@ pub struct SstEnc {
     q: VecDeque<Cycle>,
     lane: [LaneTx; 4],
     bs_count: u64,
-    /// Next line of the frame (0..vtotal).
+    /// Next line of the frame (0..vtotal) or of the field when interlaced, and the field (0 top, 1 bottom).
     y: usize,
+    fld: usize,
     pub frames: u64,
     tps_idx: usize,
     /// Cycles since the mode started (for faults).
@@ -212,7 +240,7 @@ pub struct SstEnc {
 impl SstEnc {
     pub fn new(cfg: SstCfg) -> SstEnc {
         let lane = std::array::from_fn(|l| LaneTx { scr: Scr8::default(), hist: [Sym::d(0); 3], delay: std::iter::repeat_n(Sym::d(0), cfg.skew * l).collect() });
-        SstEnc { cfg, mode: Mode::Off, q: VecDeque::new(), lane, bs_count: 0, y: 0, frames: 0, tps_idx: 0, n: 0, fault_done: false, next_mode: None }
+        SstEnc { cfg, mode: Mode::Off, q: VecDeque::new(), lane, bs_count: 0, y: 0, fld: 0, frames: 0, tps_idx: 0, n: 0, fault_done: false, next_mode: None }
     }
 
     pub fn mode(&self) -> Mode {
@@ -244,6 +272,8 @@ impl SstEnc {
         self.q.clear();
         self.tps_idx = 0;
         self.y = self.cfg.video.vh as usize;
+        // an interlaced stream starts in the blanking that ends a frame (after the bottom field), which carries the MSA packet
+        self.fld = usize::from(self.cfg.interlace != 0);
         self.fault_done = false;
         self.n = 0;
     }
@@ -286,6 +316,24 @@ impl SstEnc {
         if self.cfg.fault == MlFault::VbFlag && video && !vblank && self.y == 2 && !self.fault_done {
             self.fault_done = true;
             b |= 1;
+        }
+        if video && self.cfg.interlace != 0 {
+            // Interlace_Flag set in every line; FieldID_Flag changes at the VB-ID of the last active line of a field (to 0 after the top field's, to 1 after the bottom field's)
+            b |= 4;
+            let last = self.y + 1 >= self.cfg.video.vh as usize;
+            let mut fid = if last { self.fld } else { 1 - self.fld };
+            if self.cfg.fault == MlFault::FieldIdStuck {
+                fid = 1;
+            }
+            b |= (fid as u8) << 1;
+            if self.cfg.fault == MlFault::IlaceFlagDrop && !self.fault_done && self.fld == 0 && self.y == 1 {
+                self.fault_done = true;
+                b &= !4;
+            }
+        }
+        if video && self.cfg.interlace == 0 && self.cfg.fault == MlFault::ProgFieldId && !self.fault_done && self.y == 2 {
+            self.fault_done = true;
+            b |= 2;
         }
         let mv = if video { self.cfg.video.mvid as u8 } else { 0 };
         let reps = if self.cfg.fault == MlFault::VbidOnce && self.cfg.lanes == 1 && self.bs_count == 2 { 1 } else { 4 / self.cfg.lanes };
@@ -335,7 +383,9 @@ impl SstEnc {
             i += take;
             if i < bytes.len() || (self.cfg.fault == MlFault::StuffLastTu && y.is_some()) {
                 let stuff = tu - take;
-                if stuff == 1 {
+                if stuff == 0 {
+                    // a transfer unit of valid symbols only: no stuffing (the link is fully subscribed)
+                } else if stuff == 1 {
                     out.push(Self::all(Sym::k(FE)));
                 } else {
                     out.push(Self::all(Sym::k(FS)));
@@ -356,7 +406,8 @@ impl SstEnc {
         let mut out: Vec<Cycle> = Vec::new();
         let lp = ap_len + 4 + 3 * (4 / self.cfg.lanes) + self.cfg.hblank;
         if active {
-            out.extend(self.active_part(Some(y)));
+            let row = if self.cfg.interlace != 0 { 2 * y + self.fld } else { y };
+            out.extend(self.active_part(Some(row)));
         } else {
             for _ in 0..ap_len {
                 let d = self.dummy();
@@ -383,8 +434,12 @@ impl SstEnc {
         // VerticalBlanking: set at the end of the last active line and during the blanking
         let vblank = y + 1 >= v.vh as usize;
         self.vbid(&mut out, true, vblank);
-        if !active && y == v.vh as usize && self.cfg.fault != MlFault::NoMsa {
-            let mut m = msa_lane_syms(&v, self.cfg.lanes);
+        if !active && y == v.vh as usize && self.cfg.fault != MlFault::NoMsa && (self.cfg.interlace == 0 || self.fld == 1) {
+            let mut vm = v;
+            if self.cfg.fault == MlFault::IlaceStereo {
+                vm.misc1 |= 2;
+            }
+            let mut m = msa_lane_syms(&vm, self.cfg.lanes);
             if self.cfg.fault == MlFault::MsaShort {
                 // one row of the packet missing: drop the symbol before the SE on every lane
                 for l in &mut m {
@@ -443,9 +498,27 @@ impl SstEnc {
                 let y = self.y;
                 self.line(y);
                 self.y += 1;
-                if self.y >= self.cfg.video.vtotal as usize {
+                // lines of this frame, or of this field: the top field has Vertical Total lines, the bottom field one more when the frame has an odd number of lines
+                let mut n = self.cfg.video.vtotal as usize;
+                if self.cfg.interlace == 1 && self.fld == 1 {
+                    n += 1;
+                }
+                if self.cfg.fault == MlFault::FieldLinesLong && self.cfg.interlace != 0 && self.fld == 1 {
+                    n += 1;
+                }
+                if self.cfg.interlace != 0 {
+                    n = (n as i32 + self.cfg.field_extra[self.fld]).max(1) as usize;
+                }
+                if self.y >= n {
                     self.y = 0;
-                    self.frames += 1;
+                    if self.cfg.interlace != 0 {
+                        self.fld = 1 - self.fld;
+                        if self.fld == 0 {
+                            self.frames += 1;
+                        }
+                    } else {
+                        self.frames += 1;
+                    }
                 }
             }
         }

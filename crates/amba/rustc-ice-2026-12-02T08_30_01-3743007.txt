@@ -1,0 +1,47 @@
+thread 'coordinator' panicked at /rustc-dev/5df8c02afdf6b882bc301442cea70f026e3d3974/compiler/rustc_codegen_ssa/src/back/write.rs:1907:10:
+failed to spawn work thread: Os { code: 11, kind: WouldBlock, message: "Resource temporarily unavailable" }
+stack backtrace:
+   0:     0x77a32fff6ee5 - <std[fb80353258e89686]::backtrace::Backtrace>::create
+   1:     0x77a32fff6e35 - <std[fb80353258e89686]::backtrace::Backtrace>::force_capture
+   2:     0x77a32ed7c472 - std[fb80353258e89686]::panicking::update_hook::<alloc[853481b65ea3acd4]::boxed::Box<rustc_driver_impl[4017350140c73312]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x77a33000ca62 - std[fb80353258e89686]::panicking::panic_with_hook
+   4:     0x77a32ffea112 - std[fb80353258e89686]::panicking::panic_handler::{closure#0}
+   5:     0x77a32ffe2789 - std[fb80353258e89686]::sys::backtrace::__rust_end_short_backtrace::<std[fb80353258e89686]::panicking::panic_handler::{closure#0}, !>
+   6:     0x77a32ffebe6d - __rustc[c8e27d340f631b6a]::rust_begin_unwind
+   7:     0x77a32c871ecc - core[d05945f167f7bcf4]::panicking::panic_fmt
+   8:     0x77a32cc508a2 - core[d05945f167f7bcf4]::result::unwrap_failed::unwrap_failed_inner
+   9:     0x77a32eb259d0 - core[d05945f167f7bcf4]::result::unwrap_failed::<core[d05945f167f7bcf4]::io::error::Error>
+  10:     0x77a331963842 - rustc_codegen_ssa[c0b5b53d2648dd96]::back::write::spawn_work::<rustc_codegen_llvm[eeca71451aeafa8d]::back::llvm_backend::LlvmCodegenBackend>
+  11:     0x77a33196bd23 - rustc_codegen_ssa[c0b5b53d2648dd96]::back::write::start_executing_work::<rustc_codegen_llvm[eeca71451aeafa8d]::back::llvm_backend::LlvmCodegenBackend>::{closure#3}
+  12:     0x77a33196aacf - std[fb80353258e89686]::sys::backtrace::__rust_begin_short_backtrace::<rustc_codegen_ssa[c0b5b53d2648dd96]::back::write::start_executing_work<rustc_codegen_llvm[eeca71451aeafa8d]::back::llvm_backend::LlvmCodegenBackend>::{closure#3}, core[d05945f167f7bcf4]::result::Result<rustc_codegen_ssa[c0b5b53d2648dd96]::back::write::MaybeLtoModules<rustc_codegen_llvm[eeca71451aeafa8d]::back::llvm_backend::LlvmCodegenBackend>, ()>>
+  13:     0x77a331965b3b - <std[fb80353258e89686]::thread::lifecycle::spawn_unchecked<rustc_codegen_ssa[c0b5b53d2648dd96]::back::write::start_executing_work<rustc_codegen_llvm[eeca71451aeafa8d]::back::llvm_backend::LlvmCodegenBackend>::{closure#3}, core[d05945f167f7bcf4]::result::Result<rustc_codegen_ssa[c0b5b53d2648dd96]::back::write::MaybeLtoModules<rustc_codegen_llvm[eeca71451aeafa8d]::back::llvm_backend::LlvmCodegenBackend>, ()>>::{closure#1} as core[d05945f167f7bcf4]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  14:     0x77a33195f1e3 - <std[fb80353258e89686]::sys::thread::unix::Thread>::new::thread_start
+  15:     0x77a32aa9eb7b - <unknown>
+  16:     0x77a32ab1c7f8 - <unknown>
+  17:                0x0 - <unknown>
+
+
+rustc version: 1.102.0-nightly (5df8c02af 2026-11-16)
+platform: x86_64-unknown-linux-gnuthread 'rustc' panicked at /rustc-dev/5df8c02afdf6b882bc301442cea70f026e3d3974/compiler/rustc_codegen_ssa/src/back/write.rs:2125:17:
+panic during codegen/LLVM phase
+stack backtrace:
+   0:     0x77a32fff6ee5 - <std[fb80353258e89686]::backtrace::Backtrace>::create
+   1:     0x77a32fff6e35 - <std[fb80353258e89686]::backtrace::Backtrace>::force_capture
+   2:     0x77a32ed7c472 - std[fb80353258e89686]::panicking::update_hook::<alloc[853481b65ea3acd4]::boxed::Box<rustc_driver_impl[4017350140c73312]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x77a33000ca62 - std[fb80353258e89686]::panicking::panic_with_hook
+   4:     0x77a32fb99206 - std[fb80353258e89686]::panicking::begin_panic::<alloc[853481b65ea3acd4]::string::String>::{closure#0}
+   5:     0x77a32fb97166 - std[fb80353258e89686]::sys::backtrace::__rust_end_short_backtrace::<std[fb80353258e89686]::panicking::begin_panic<alloc[853481b65ea3acd4]::string::String>::{closure#0}, !>
+   6:     0x77a32fb97153 - std[fb80353258e89686]::panicking::begin_panic::<alloc[853481b65ea3acd4]::string::String>
+   7:     0x77a32c512be7 - rustc_span[3116a6fa6fcaeb24]::macros::bug_impl
+   8:     0x77a331b8e0ab - <rustc_codegen_llvm[eeca71451aeafa8d]::back::llvm_backend::LlvmCodegenBackend as rustc_codegen_ssa[c0b5b53d2648dd96]::traits::backend::CodegenBackend>::join_codegen
+   9:     0x77a331b8f52e - <rustc_interface[b7da42965084f0ea]::queries::Linker>::link
+  10:     0x77a3318e97e7 - rustc_interface[b7da42965084f0ea]::interface::run_compiler::<(), rustc_driver_impl[4017350140c73312]::compiler_entrypoint::{closure#0}>::{closure#2}
+  11:     0x77a331bdf27a - <rustc_thread_pool[22e63e7495d6baf6]::job::StackJob<rustc_thread_pool[22e63e7495d6baf6]::latch::LatchRef<rustc_thread_pool[22e63e7495d6baf6]::latch::LockLatch>, <rustc_thread_pool[22e63e7495d6baf6]::registry::Registry>::in_worker_cold<<rustc_thread_pool[22e63e7495d6baf6]::thread_pool::ThreadPool>::install<rustc_interface[b7da42965084f0ea]::util::run_in_thread_pool_with_globals<rustc_interface[b7da42965084f0ea]::interface::run_compiler<(), rustc_driver_impl[4017350140c73312]::compiler_entrypoint::{closure#0}>::{closure#2}, ()>::{closure#6}::{closure#0}::{closure#1}::{closure#0}, ()>::{closure#0}, ()>::{closure#0}::{closure#0}, ()> as rustc_thread_pool[22e63e7495d6baf6]::job::Job>::execute
+  12:     0x77a331bdebb6 - <rustc_thread_pool[22e63e7495d6baf6]::registry::WorkerThread>::wait_or_steal_until_cold
+  13:     0x77a331bdf9e3 - <rustc_thread_pool[22e63e7495d6baf6]::registry::ThreadBuilder>::run
+  14:     0x77a331bdf82e - std[fb80353258e89686]::sys::backtrace::__rust_begin_short_backtrace::<<rustc_thread_pool[22e63e7495d6baf6]::ThreadPoolBuilder>::build_scoped<rustc_interface[b7da42965084f0ea]::util::run_in_thread_pool_with_globals<rustc_interface[b7da42965084f0ea]::interface::run_compiler<(), rustc_driver_impl[4017350140c73312]::compiler_entrypoint::{closure#0}>::{closure#2}, ()>::{closure#6}::{closure#0}::{closure#0}, rustc_interface[b7da42965084f0ea]::util::run_in_thread_pool_with_globals<rustc_interface[b7da42965084f0ea]::interface::run_compiler<(), rustc_driver_impl[4017350140c73312]::compiler_entrypoint::{closure#0}>::{closure#2}, ()>::{closure#6}::{closure#0}::{closure#1}, ()>::{closure#0}::{closure#0}::{closure#0}, ()>
+  15:     0x77a331bdf6d4 - <std[fb80353258e89686]::thread::lifecycle::spawn_unchecked<<rustc_thread_pool[22e63e7495d6baf6]::ThreadPoolBuilder>::build_scoped<rustc_interface[b7da42965084f0ea]::util::run_in_thread_pool_with_globals<rustc_interface[b7da42965084f0ea]::interface::run_compiler<(), rustc_driver_impl[4017350140c73312]::compiler_entrypoint::{closure#0}>::{closure#2}, ()>::{closure#6}::{closure#0}::{closure#0}, rustc_interface[b7da42965084f0ea]::util::run_in_thread_pool_with_globals<rustc_interface[b7da42965084f0ea]::interface::run_compiler<(), rustc_driver_impl[4017350140c73312]::compiler_entrypoint::{closure#0}>::{closure#2}, ()>::{closure#6}::{closure#0}::{closure#1}, ()>::{closure#0}::{closure#0}::{closure#0}, ()>::{closure#1} as core[d05945f167f7bcf4]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  16:     0x77a33195f1e3 - <std[fb80353258e89686]::sys::thread::unix::Thread>::new::thread_start
+  17:     0x77a32aa9eb7b - <unknown>
+  18:     0x77a32ab1c7f8 - <unknown>
+  19:                0x0 - <unknown>

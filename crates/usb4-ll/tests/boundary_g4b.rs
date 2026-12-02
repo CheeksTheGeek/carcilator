@@ -264,7 +264,7 @@ fn a_clean_recovery_is_quiet() {
 fn r1_the_response_comes_within_trecoveryresponse_of_the_first_elt() {
     // the first ELT_Recovery ends at 100 us + 30 UI; the response must start within 200 us of that
     let end0 = 100 * US + 30 * SB_UI_NOM;
-    for (start1, bad) in [(end0 + T_RECOVERY_RESPONSE_MAX - 2 * US, false), (end0 + T_RECOVERY_RESPONSE_MAX - US, false), (end0 + T_RECOVERY_RESPONSE_MAX + 2 * US, true), (end0 + T_RECOVERY_RESPONSE_MAX + 20 * US, true)] {
+    for (start1, bad) in [(end0 + T_RECOVERY_RESPONSE_MAX - 2 * US, false), (end0 + T_RECOVERY_RESPONSE_MAX - 500 * NS, false), (end0 + T_RECOVERY_RESPONSE_MAX + 500 * NS, true), (end0 + T_RECOVERY_RESPONSE_MAX + 2 * US, true), (end0 + T_RECOVERY_RESPONSE_MAX + 20 * US, true)] {
         // dir 1 is idle 60 us after the first ELT_Recovery ended, dir 0 60 us after the response: both inside tRecoveryTxOff
         let r = Rec { elt: [Some(100 * US), Some(start1)], off: [Some(start1 + 60 * US), Some(end0 + 60 * US)], end: start1 + 100 * US, ..Rec::default() };
         let c = recovery(&r);
@@ -297,9 +297,13 @@ fn r2_no_disconnect_when_the_link_is_not_in_cl0_after_trecoveryabort() {
     // no low on SBTX: both directions are flagged once the time has passed
     let r = Rec { end: judged + 40 * US, ..Rec::default() };
     assert!(rids(&recovery(&r)).contains("U4L-R2"));
-    // before the limit: nothing
+    // before the limit: nothing; the limit is exact to half a microsecond
     let r = Rec { end: judged - 40 * US, ..Rec::default() };
     assert!(!rids(&recovery(&r)).contains("U4L-R2"));
+    let r = Rec { end: judged - 500 * NS, ..Rec::default() };
+    assert!(!rids(&recovery(&r)).contains("U4L-R2"));
+    let r = Rec { end: judged + 500 * NS, ..Rec::default() };
+    assert!(rids(&recovery(&r)).contains("U4L-R2"));
     // a Disconnect (a low of 30 us or more on SBTX) of both directions after their ELT: fine; a low of 20 us is a Symbol's worth, not a Disconnect
     for (dur, bad) in [(20 * US, true), (29 * US, true), (31 * US, false), (60 * US, false)] {
         let r = Rec { low: [Some((e0 + abort, dur)), Some((e0 + abort, dur))], end: judged + 80 * US, ..Rec::default() };

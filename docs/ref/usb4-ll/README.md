@@ -119,7 +119,9 @@ A SBTX low longer than any Symbol can be low (more than 10 UI) is a Disconnect (
   `CheckCfg::tscale`; the specification values run with `tscale 1`. A Broadcast RT takes 80 us on the wire, so its interval never goes below 250 us (max 300 us): defined here.
   Timers below 1 ms (every limit of the lane datapath) are never scaled.
 * **Tests** (`crates/usb4-ll/tests/`): known answers (`rs`, `scr23`, `gen4`, `enc23`, `sb`), clean links (`init`, `gen4_init`, `clean`, `clx23`, `iface`), one negative per rule (`neg`, `neg_sb`, `neg_clx`, `neg_clx4`,
-  `neg_rec`, `neg_comp`, `neg_rt`; a fault run counts only when exactly its rule appears), the gates `catalogue` (rules.md equals the enum, every rule id is quoted by a negative test) and `cts_map`.
+  `neg_rec`, `neg_comp`, `neg_rt`; a fault run counts only when exactly its rule appears), the boundary tests that pin every field value and limit one step either side (`boundary_sb`, `boundary_g23`, `boundary_order`,
+  `boundary_clx`, `boundary_g4`, `boundary_g4b`, `boundary_init`, `boundary_rt`: synthetic streams built with the codecs, so a case costs microseconds), and the gates `catalogue` (rules.md equals the enum, every
+  rule id is quoted by a negative test) and `cts_map`. The mutation report is `docs/ref/usb4-ll/mutation-report.md`.
 * **Carcilator** (`tools/usb4-ll/run_all.sh`): the Rust Port A with the checker and a partner on the pins of a generated SV testbench. Partners: the SystemVerilog link partner `rtl/usb4_ll_ref/usb4_ll_ref.sv`
   (Gen 3, one lane, no RS-FEC, CL1 responder; configs `sv`, `svclx` with `+FAULT=1..10` defects of its own) and a second Rust Port (configs `g3 g3fec g3x2 g2 g2x2 g4 cl1 cl1fec cl2 cl0s clx2 g4clx g4rec`, faults by
   `+U4L_FAULT` / `+U4L_FAULTB`). Every run is PASS or `FAIL:<rule ids>` and must match exactly; `run_all.sh sweep` repeats every PASS config with 20 seeds (`+U4L_SEED`, start skew and CLx timing jitter).

@@ -58,6 +58,7 @@
 //  23 the first Gen 2 data packet header carries a wrong length replica                  U3-G6   (Gen 2)
 //  24 the first Gen 2 bulk IN payload ends in DPPABORT although its CRC-32 is good        U3-G7   (Gen 2)
 //  26 two SKP ordered sets within 128 TSEQ in Polling.RxEQ                                U3-G9   (Gen 2)
+// 110 the receiver checks symbols 14 and 15 of a TS ordered set against the identifier: a TS1 with a re-timer's DC-balance pair is not counted   U3-T7   (Gen 2, host: +USB3_TSXODD)
 //  78 after answering a host-initiated Ux exit the device sends nothing in Recovery          U3-P13  (host: +USB3_NOUXTIMER +USB3_UXEXIT=us)
 //  79 the device keeps scrambling its data although the host's TS2 had Disable Scrambling      U3-G10 (Gen 1 and Gen 2, host: +USB3_NOSCR)
 //  80 the device (LAU sender) answers an exit LFPS before its PM_ENTRY_TIMER ran out         U3-P14  (host: +USB3_NOLPMA)
@@ -2288,6 +2289,7 @@ module usb3_dev_pipe #(
             for (j = 6; j < 14; j = j + 1) if (tp[j] != rg_kind[7:0]) ok = 0;
             if (tp[4] != 8'h00) ok = 0;
             if (tseq && tp[5] != 8'h00) ok = 0;
+            if (fault == 7'd110) for (j = 14; j < 16; j = j + 1) if (tp[j] != rg_kind[7:0]) ok = 0;   // fault 110: symbols 14 / 15 are checked
             if (tseq) begin
               idle_consec = 0;
               if (st == S_U0) want_rec = 1;

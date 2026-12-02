@@ -330,6 +330,8 @@ pub struct Timing {
     /// Gen 1x2: the number of re-timers this port detected in the re-timer presence announcement (E.3.4.2.1; the announcement itself is not modelled, the number is given): a scheduled
     /// insertion is the integer result of Y/354 times one plus this number of SKP ordered sets (6.4.3.2, ECN Gen 1x2 SKP OS Correction).
     pub retimers: u8,
+    /// Gen 2: every TS1 / TS2 this port sends carries a re-timer's odd DC-balance pair in symbols 14 / 15 (`SymTx2::odd_dc`, ECN TSx Symbols 14 & 15 No Check; fault injection for U3-T7).
+    pub odd_dc: bool,
     /// SuperSpeedPlus Gen 2x1 operation (128b/132b, 4-bit sequence numbers, Type 1 / Type 2 credits).
     pub gen2: bool,
     /// Symbol time of this MAC (ps): 2000 (Gen 1) or 825 (Gen 2).
@@ -398,6 +400,7 @@ impl Timing {
             skp_interval: 640,
             rev: crate::rev::Rev::LATEST,
             retimers: 0,
+            odd_dc: false,
             gen2: true,
             tick_ps: G2_TICK_PS,
             ssp: false,
@@ -463,6 +466,7 @@ impl Default for Timing {
             skp_interval: 354,
             rev: crate::rev::Rev::LATEST,
             retimers: 0,
+            odd_dc: false,
             gen2: false,
             tick_ps: TICK_PS,
             ssp: false,
@@ -947,6 +951,7 @@ impl Mac {
         m.alt = alt;
         m.cap_gen2 = cap_gen2 && m.alt.is_some();
         m.fb = m.cfg.fb;
+        m.tx.g2.odd_dc = m.cfg.odd_dc;
         m.ncred = if m.cfg.gen2 && x2 { 7 } else { 4 };
         m.local_free = [m.ncred; 2];
         m.set(L::RxDetectQuiet);
@@ -985,6 +990,7 @@ impl Mac {
         }
         self.x2_on = x2;
         self.tx = TxAny::with_lanes(gen2, x2);
+        self.tx.g2.odd_dc = self.cfg.odd_dc;
         self.rx = RxAny::with_lanes(gen2, x2);
         self.smask = if gen2 || x2 { 15 } else { 7 };
         self.ncred = if gen2 && x2 { 7 } else { 4 };

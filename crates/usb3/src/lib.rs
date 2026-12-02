@@ -47,3 +47,5 @@ pub mod gen2;
 pub mod rev;
 pub mod ess;
 pub mod retimer;
+pub mod ssic;
+pub mod otg3;

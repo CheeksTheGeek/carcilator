@@ -127,7 +127,7 @@ fn revision_sets_and_flags_are_consistent() {
 
 #[test]
 fn every_rule_named_exists_and_every_history_is_carried() {
-    let known: Vec<&str> = Rule::ALL.iter().map(|r| r.id()).collect();
+    let known: Vec<&str> = Rule::ALL.iter().map(|r| r.id()).chain(usb3::ssic::SsicRule::ALL.iter().map(|r| r.id())).chain(usb3::otg3::OtgRule::ALL.iter().map(|r| r.id())).collect();
     for a in AUDIT {
         for r in a.rules {
             assert!(known.contains(r), "audit row {}: unknown rule {r}", a.doc);
@@ -156,7 +156,7 @@ fn every_rule_named_exists_and_every_history_is_carried() {
         }
     }
     // every rule an applied document names has a history (its text differs by revision) or is created by that document
-    for a in AUDIT {
+    for a in AUDIT.iter().filter(|a| a.ecn.is_some()) {
         for r in a.rules {
             assert!(HISTORY.iter().any(|h| h.id == *r && h.changes.iter().any(|(e, _)| Some(*e) == a.ecn)), "audit row {}: rule {r} has no history entry for its flag", a.doc);
         }

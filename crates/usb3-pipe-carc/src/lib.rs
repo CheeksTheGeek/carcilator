@@ -455,6 +455,27 @@ impl Foreign for Usb3PipeHost {
         if let Some(alt) = timing.alt.as_mut() {
             alt.polling_lfps_timeout = poll_to * TICK_PS / G2_TICK_PS;
         }
+        // +USB3_REV=<r1.0 | r1.1 | latest>[+<ECN name>...]: the revision of the specification the checkers hold the link to (usb3::rev, docs/ref/usb3/versions.md; default: the latest)
+        let rev = match init.plusarg("USB3_REV=") {
+            Some(v) => usb3::rev::Rev::parse(&v).unwrap_or_else(|| panic!("+USB3_REV={v}: expected r1.0, r1.1 or latest, optionally followed by +<ECN name>")),
+            None => usb3::rev::Rev::LATEST,
+        };
+        // +USB3_RETIMERS=h,d: the number of re-timers the host / the device port detected in the presence announcement (Gen 1x2, ECN Gen 1x2 SKP OS Correction): the host model inserts Y/354 x
+        // (1 + h) SKP ordered sets, the checker (rule U3-C7) expects (1 + h) from the host and (1 + d) from the device (the RTL sends Y/354: a d above zero is its defect)
+        let retimers: [u8; 2] = init.plusarg("USB3_RETIMERS=").map_or([0, 0], |v| {
+            let mut it = v.split(',').map(|x| x.parse::<u8>().unwrap_or(0));
+            [it.next().unwrap_or(0), it.next().unwrap_or(0)]
+        });
+        timing.retimers = retimers[0];
+        if let Some(alt) = timing.alt.as_mut() {
+            alt.retimers = retimers[0];
+        }
+        // +USB3_TSXODD: every TS1 / TS2 of the host at Gen 2 carries a re-timer's odd DC-balance pair in symbols 14 / 15 (ECN TSx Symbols 14 & 15 No Check); the RTL does not check them, its
+        // fault 110 does (rule U3-T7)
+        timing.odd_dc = init.test_plusarg("USB3_TSXODD");
+        if let Some(alt) = timing.alt.as_mut() {
+            alt.odd_dc = timing.odd_dc;
+        }
         let compliance = init.test_plusarg("USB3_COMPLIANCE");
         let berr = init.plusarg("USB3_BERTERR=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
         // ACT_TO: tPollingActiveTimeout / tPollingConfigurationTimeout in cycles (specification 12 ms = 6,000,000), Polling.Idle a sixth of it (2 ms)
@@ -984,6 +1005,8 @@ impl Foreign for Usb3PipeHost {
             pchk: pipe_chk(init.param_int("BHASSOC").unwrap_or(0) != 0),
             lchk: Checker::new({
                 let mk = |mut c: CheckCfg, ticks_ps: u64| {
+                    c.rev = rev;
+                    c.retimers = retimers;
                     c.tseq_sets = tseq;
                     c.stream_eps = 1 << EP_STREAM;
                     c.stream_out_eps = 1 << EP_STREAM_OUT;

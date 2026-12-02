@@ -435,6 +435,26 @@ RUNS=(
   "x22rst|FAIL:U3-T4|+FAULT=12 +USB3_SIZES=64"
   "x22rst|FAIL:U3-P11|+FAULT=76 +USB3_SIZES=64"
   "x22rst|FAIL:U3-P10|+USB3_WARMSHORT +USB3_SIZES=64"
+  # ---- revisions of the specification (usb3::rev, docs/ref/usb3/versions.md, README 13): the same stimulus held to R1.0 / R1.1 / the latest text with +USB3_REV=<name>, in pairs ----
+  # U3-C6 (ECN Gen 1x2 SKP OS Correction, placement): the SKP ordered sets after ITPs and link commands are wrong in R1.0 and R1.1 as printed, right from the ECN on (the PASS runs of every
+  # Gen 1 configuration are the latest-text side; the last run is R1.0 with the ECN added)
+  "quick|FAIL:U3-C6|+USB3_REV=r1.0 +USB3_SIZES=64"
+  "quick|FAIL:U3-C6|+USB3_REV=r1.1 +USB3_SIZES=64"
+  "quick|PASS|+USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|$NEED"
+  # U3-G9 (ECN Gen 2 SKP OS Insertion in Polling.RxEQ): no SKP ordered set in 524,288 TSEQ is right from the ECN on (the PASS run of g2full), wrong in R1.0 (once every 128)
+  "g2full|FAIL:U3-G9|+USB3_REV=r1.0 +USB3_SIZES=64"
+  # U3-G7 (ECN SSP partially nullified DPP CRC-32): the FAULT=24 run above is FAIL:U3-G7; R1.0 allows the valid CRC-32
+  "g2|PASS|+FAULT=24 +USB3_REV=r1.0 +USB3_SIZES=64|$NEED2"
+  # U3-X10 (ECN NRDY ERDY Behavior): the dpm run above with +USB3_HOSTFAULT is FAIL:U3-X10; R1.1 (and R1.0), with the placement ECN so that U3-C6 does not speak, has no such rule
+  "dpm|PASS|+USB3_HOSTFAULT +USB3_SIZES=64 +USB3_REV=r1.1+Gen1x2-SKP-OS-placement|controls,bulk_out,bulk_in,u1_entries,u2_entries,dev_ux_entries"
+  # U3-T7 (ECN TSx Symbols 14 & 15 No Check): the host's TS1 / TS2 carry a re-timer's odd DC-balance pair; the RTL goes on to TS2 (fault 110: it checks the symbols and does not)
+  "g2|PASS|+USB3_TSXODD +USB3_SIZES=64|$NEED2"
+  "g2|FAIL:U3-T7|+USB3_TSXODD +FAULT=110 +USB3_SIZES=64"
+  # U3-C7 (ECN Gen 1x2 SKP OS Correction, count): the host inserts Y/354 x (1 + 1) with one re-timer announced; the RTL's Y/354 where the checker is told it announced one is wrong from
+  # R1.1 on and right as printed in R1.0 (factor 1 re-timer)
+  "x2|PASS|+USB3_RETIMERS=1,0 +USB3_SIZES=64|$NEED1,x2"
+  "x2|FAIL:U3-C7|+USB3_RETIMERS=0,1 +USB3_SIZES=64"
+  "x2|PASS|+USB3_RETIMERS=0,1 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|$NEED1,x2"
 )
 
 # "ext" selects the dual-lane / fallback / loopback / polarity / scrambling configurations that used to be run_ext.sh (EXT_CONFIGS)

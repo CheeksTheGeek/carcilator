@@ -314,11 +314,11 @@ pub const AUDIT: &[Audit] = &[
     row!("USB_3.2_Updated_Appendix_E_REDLINE.txt", "Updated Appendix E (redline)", A, Fold::Yes, Some(Ecn::AppendixE), [],
         "Appendix E as printed in R1.1 (the redline against R1.0): re-driver scope (E.1), re-timer wording (E.2, E.3), the re-timer ECNs above, and the new section E.6 on re-drivers (analog and an internal state machine with no link-level behaviour of its own; not modelled)",
         "Re-drivers are beyond the scope of this document", "Re-driver Architectural Overview and Requirement"),
-    row!("superspeed_inter-chip_supplement_1_02_19may2014.txt", "SuperSpeed Inter-Chip (SSIC) supplement 1.02", N, Fold::NotAnEcn, None, [],
-        "M-PHY based physical layer; only the digital link behaviour it specifies is modelled",
+    row!("superspeed_inter-chip_supplement_1_02_19may2014.txt", "SuperSpeed Inter-Chip (SSIC) supplement 1.02", A, Fold::NotAnEcn, None, ["SSIC-1", "SSIC-2", "SSIC-3", "SSIC-4", "SSIC-5", "SSIC-6"],
+        "USB 3.0 over the MIPI M-PHY: the digital protocol it specifies of its own, the Remote Register Access Protocol (RRAP) with its response times and the Table 3-2 link timers, is modelled at the Rust level; every section is classified (modelled / reused / gap / M-PHY / info) in docs/ref/usb3/ssic.md, the rules are in docs/ref/usb3/ssic_rules.md; the M-PHY physical layer and its state machine are not USB link behaviour and the PIPE testbench has no M-PHY, so there is no Carcilator run",
         "", ""),
-    row!("usb_otg_and_eh_3-0_release_1_1_10may2012.txt", "On-The-Go and Embedded Host supplement 3.0 (1.1)", N, Fold::NotAnEcn, None, [],
-        "the OTG 3.0 additions to USB 3.x are the OTG field of the Port Capability LMP and the SuperSpeed OTG descriptors, plus HNP / SRP / ADP over USB 2.0 signalling",
+    row!("usb_otg_and_eh_3-0_release_1_1_10may2012.txt", "On-The-Go and Embedded Host supplement 3.0 (1.1)", A, Fold::NotAnEcn, None, ["OTG3-1", "OTG3-2", "OTG3-3", "OTG3-4", "OTG3-5"],
+        "the OTG descriptor, the feature selectors NTF_HOST_REL / B3_RSP_ENABLE, the HOST_ROLE_REQUEST notification and the Role Swap Protocol with its Table 5-4 timers are modelled at the event level (Rust); every section is classified in docs/ref/usb3/otg3.md, the rules are in docs/ref/usb3/otg3_rules.md; HNP, SRP and ADP are the OTG 2.0 protocols of crates/usb; connectors, electrical and the controller state diagrams are not link behaviour",
         "", ""),
 ];
 

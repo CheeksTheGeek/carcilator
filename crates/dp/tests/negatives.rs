@@ -460,6 +460,13 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::LttprHpdDelay => lttpr_neg::neg(r),
         Rule::StatusReadTime | Rule::LinkMaintenance => maint_neg::neg(r),
         Rule::PowerStateValue | Rule::WakeRetry | Rule::WakeLatency | Rule::WakeGrant | Rule::LinkAfterWake | Rule::LttprWakeRequest => pwr_neg::neg(r),
+        Rule::ConnectedOff => {
+            let mut c = dp::connoff::ConnOff::new();
+            c.request(0);
+            c.upstream_clear(500_000_000_000);
+            c.hpd(1_000_000_000_000, false);
+            c.viol.iter().map(|v| v.0).collect()
+        }
         Rule::PrVscPayload | Rule::PrConfig | Rule::PrEntry | Rule::PrVscTiming | Rule::PrFullFrame | Rule::PrSuTiming | Rule::PrCrc | Rule::PrSinkRegs => pr_neg::neg(r),
         Rule::LinkFrame128
         | Rule::UnallocatedZero128

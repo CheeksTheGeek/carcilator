@@ -58,6 +58,7 @@ FEATURES = {
     "dsc": r"DSC_ENABLE|DSC bitstream",
     "lttpr": r"PHY_REPEATER_MODE|LT-tunable PHY Repeater",
     "power_state": r"SET_POWER",
+    "connected_off": r"CONNECTED_OFF",
     "ext_wake": r"EXTENDED_DPRX_SLEEP_WAKE_TIMEOUT",
     "panel_replay": r"Panel Replay",
     "g128": r"Link Layer Control Packet|LLCP|128b/132b Link Layer",

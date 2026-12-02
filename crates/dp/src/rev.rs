@@ -98,6 +98,7 @@ pub fn feature(r: Rule) -> &'static str {
         LttprRecognition | LttprMode | LttprTransparent | LttprHopOrder | LttprDprxWait | LttprPatterns | LttprCapsFirst | LttprRdInterval | LttprCapValues | LttprAck | LttprHpdDelay => "lttpr",
         PowerStateValue | LinkAfterWake => "power_state",
         WakeRetry | WakeLatency | WakeGrant | LttprWakeRequest => "ext_wake",
+        ConnectedOff => "connected_off",
         SdpHeader | AudioTimestampRatio | SdpSchedule => "sdp_audio_ts",
         DscEnable | DscCaps => "dsc",
         AudioSubframe | AudioPreamble | AudioParity => "sdp_audio_stream",

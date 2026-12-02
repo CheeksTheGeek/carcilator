@@ -7,6 +7,7 @@ pub mod branch;
 pub mod c128;
 pub mod c8b10b;
 pub mod chk;
+pub mod connoff;
 pub mod dpcd_table;
 pub mod dsc;
 pub mod fec;

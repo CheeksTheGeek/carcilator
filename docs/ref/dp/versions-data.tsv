@@ -126,6 +126,7 @@ fec	1.4	2.2.1.4.2	Transfer Unit Generation with FEC Encoding/Decoding Enabled	51
 dsc	1.4	2.6.1.1.1	Virtual DP Peer Device with DPCD Registers	11959
 lttpr	1.4	Table 2-154	DPCD Field Address Mapping	17043
 power_state	1.4	Table 2-125	Rules of DP_PWR State for a Sink Device	9712
+connected_off	1.4	Table 2-164	Address Mapping within DPCD DPRX Event Status Indicator Field	20501
 ext_wake	1.4	Table 2-156	Address Mapping within DPCD Link Configuration Field	18918
 post_lt_adjust	1.4	Table 2-155	Address Mapping within DPCD Receiver Capability Field	17162
 aux_manchester	2.0	3	DSC ENABLE                                              01h            Enable DSC decoder.	20291
@@ -171,6 +172,7 @@ fec	2.0	Table 2-92	TU of 30bpp RGB Video over 2.7Gbps/lane Main-Linka	6722
 dsc	2.0	Table 2-152	XOR’ing/Non-XOR’ing of LLCP with Key Stream	18140
 lttpr	2.0	Table 2-172	Reply Command Definition, Bits 3:0	20492
 power_state	2.0	Table 2-130	DP Sink Device DP_PWR State Rules	11541
+connected_off	2.0	Table 2-192	Address Mapping within DPCD DPRX Event Status Indicator Field	26976
 ext_wake	2.0	Table 2-184	Address Mapping within DPCD Link Configuration Field	25038
 panel_replay	2.0	Table 2-98	SDP Types	7710
 g128	2.0	Table 2-132	DPRX AUX_CH State and Event Descriptions	11704

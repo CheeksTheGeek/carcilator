@@ -1,0 +1,117 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The xHCI driver as a PCIe host program (`+PCIE4_HOST=usbhc_xhci`): it enumerates the endpoint through the pcie4 host, takes BAR 0 as
+//! the xHCI register space, and runs `usbhc::xhci::scenario::session` over it: register accesses are PCIe memory reads / writes of the
+//! BAR, the driver's structures live in host memory the controller reaches by DMA, events arrive as MSI.
+
+use carcilator_rt::foreign::Init;
+use pcie4_carc::host::Host;
+use pcie4_carc::programs::{ExtraFn, register};
+use std::cell::RefCell;
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use usbhc::mem::HostIf;
+use usbhc::xhci::checker::{Checker, Traced};
+use usbhc::xhci::driver::{DrvFault, XhciDriver};
+use usbhc::xhci::scenario::{Opts, session};
+
+#[derive(Clone, Copy)]
+struct Cfg {
+    fault: DrvFault,
+    seed: u64,
+    port: u8,
+    irq: bool,
+    stall: bool,
+    cmd_only: bool,
+}
+
+thread_local! {
+    static CFG: RefCell<Cfg> = const { RefCell::new(Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: false, stall: true, cmd_only: false }) };
+}
+
+/// Read the plusargs of the run (called when the shell is built).
+pub fn configure(init: &Init<'_>) {
+    let mut c = Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: init.test_plusarg("USBHC_IRQ"), stall: !init.test_plusarg("USBHC_NOSTALL"), cmd_only: init.plusarg("USBHC_SCEN=") == Some("cmd") };
+    if let Some(n) = init.plusarg("USBHC_FAULT=") {
+        c.fault = DrvFault::parse(n).unwrap_or_else(|| panic!("usbhc-carc: unknown +USBHC_FAULT={n}"));
+    }
+    if let Some(n) = init.plusarg("USBHC_SEED=") {
+        c.seed = n.parse().unwrap_or_else(|_| panic!("usbhc-carc: bad +USBHC_SEED={n}"));
+    }
+    if let Some(n) = init.plusarg("USBHC_PORT=") {
+        c.port = n.parse().unwrap_or_else(|_| panic!("usbhc-carc: bad +USBHC_PORT={n}"));
+    }
+    CFG.with(|x| *x.borrow_mut() = c);
+}
+
+type Fut<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + 'a>>;
+
+fn xhci_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(xhci_main(h))
+}
+
+/// Register the host programs with the pcie4-carc program table (before the core is built).
+pub fn register_all() {
+    register("usbhc_xhci", xhci_entry as ExtraFn);
+}
+
+/// The driver's view of the controller over the PCIe host: BAR 0 accesses and host memory.
+struct PcieIf<'a> {
+    h: &'a mut Host,
+    bar: u64,
+}
+
+impl HostIf for PcieIf<'_> {
+    async fn r32(&mut self, off: u64) -> Result<u32, String> {
+        let d = self.h.mem_read(self.bar + off, 4).await?;
+        Ok(u32::from_le_bytes(d[0..4].try_into().map_err(|_| "short BAR read".to_string())?))
+    }
+    async fn w32(&mut self, off: u64, v: u32) -> Result<(), String> {
+        self.h.mem_write(self.bar + off, &v.to_le_bytes()).await
+    }
+    fn mread(&mut self, addr: u64, len: usize) -> Vec<u8> {
+        self.h.host_mem_read(addr, len)
+    }
+    fn mwrite(&mut self, addr: u64, data: &[u8]) {
+        self.h.host_mem_write(addr, data)
+    }
+    async fn wait(&mut self, n: u64) {
+        self.h.idle(n).await
+    }
+    async fn wait_irq(&mut self, n: u64) -> bool {
+        self.h.wait_msi(0, n).await.is_ok()
+    }
+}
+
+pub async fn xhci_main(h: &mut Host) -> Result<(), String> {
+    let cfg = CFG.with(|c| *c.borrow());
+    let en = h.enumerate().await?;
+    let (bar, size) = en.bars[0];
+    h.check(size >= 0x1000, &format!("BAR 0 is {size:#x} bytes"));
+    let name = h.name.clone();
+    h.print(&format!("USBHC: xhci driver on BAR 0 {bar:#x} ({size:#x} bytes), fault {:?}, seed {}, port {}", cfg.fault, cfg.seed, cfg.port));
+    let chk = Rc::new(RefCell::new(Checker::new()));
+    let res = {
+        let mut t = Traced::new(PcieIf { h, bar }, chk.clone());
+        t.ps_per_clock = 4000;
+        let mut d = XhciDriver::new(t, 0x10_0000);
+        d.fault = cfg.fault;
+        d.use_irq = cfg.irq;
+        session(&mut d, Opts { port: cfg.port, stall: cfg.stall, seed: cfg.seed, irq: cfg.irq, cmd_only: cfg.cmd_only }).await
+    };
+    let c = chk.borrow();
+    for v in c.viol.iter().take(40) {
+        h.print(&format!("USBHC VIOLATION [{name}] {v}"));
+    }
+    let ids: Vec<&str> = c.rules().iter().map(|r| r.id()).collect();
+    h.print(&format!("USBHC RULES [{name}] {}", ids.join(" ")));
+    match res {
+        Ok(k) if ids.is_empty() => h.print(&format!(
+            "USBHC E2E PASS [{name}] commands={} control={} bulk_out={} bulk_in={} interrupt={} iso_out={} iso_in={} stalls={} recoveries={} stops={} resets={} cmd_stops={} irqs={} events={} xfer_trbs={}",
+            k.commands, k.control, k.bulk_out, k.bulk_in, k.interrupt, k.iso_out, k.iso_in, k.stalls, k.recoveries, k.stops, k.resets, k.cmd_stops, k.irqs, c.events, c.transfers
+        )),
+        Ok(_) => h.print(&format!("USBHC E2E FAIL [{name}]: rule violation(s) {}", ids.join(" "))),
+        Err(e) => h.print(&format!("USBHC E2E FAIL [{name}]: {e}")),
+    }
+    Ok(())
+}

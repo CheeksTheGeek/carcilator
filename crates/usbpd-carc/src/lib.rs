@@ -183,6 +183,7 @@ impl Foreign for UsbpdLp {
         let on = |n: &str| init.plusarg(n).is_some_and(|v| v != "0");
         cfg.epr |= on("EPRMODE=");
         cfg.busy_enter = u32::from(on("BUSY="));
+        cfg.snk_avs |= on("AVS=");
         if on("PPS=") {
             // a Source offers the SPR AVS and PPS APDOs, a Sink asks for the PPS APDO (+AVS=1: the AVS APDO)
             cfg.src_pdos = vec![Pdo::fixed(5000, 3000), Pdo::fixed(9000, 3000), Pdo::fixed(15000, 3000), Pdo::fixed(20000, 3250), Pdo::SprAvs { peak: 0, ma10_15v: 300, ma10_20v: 325 }, Pdo::Pps { limited: false, max_mv100: 210, min_mv100: 33, ma50: 60 }];

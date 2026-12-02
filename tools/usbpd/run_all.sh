@@ -90,6 +90,10 @@ RUNS=(
   "d2d|PASS|+RACT=10 +LPTRY=2 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
   "d2d|PASS|+SCEN=prs +LPTRY=2 +LPFAULT=7 +RUN_MS=2500 +EXPECT=0|"
   "d2d|PASS|+SCEN=prs +LPTRY=2 +LPFAULT=8 +RUN_MS=2500 +EXPECT=0|"
+  "d2d|PASS|+SEED=2 +SCEN=prs +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
+  "d2d|PASS|+SEED=2 +RACT=10 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
+  "d2d|PASS|+SEED=2 +SCEN=prs +LPFAULT=7 +RUN_MS=2500 +EXPECT=0|"
+  "d2d|PASS|+SEED=2 +SCEN=prs +LPFAULT=8 +RUN_MS=2500 +EXPECT=0|"
   "d2k|PASS|+RUN_MS=1500|$N"
   "d2k|PASS|+FRS=1 +RACT=11 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
   "d2k|PASS|+FRS=1 +RACT=11 +LPFAULT=9 +RUN_MS=800 +EXPECT=0|"
@@ -109,6 +113,8 @@ RUNS=(
   "k2s|PASS|+PPS=1 +AVS=1 +RUN_MS=1500|$N,avs"
   "k2s|PASS|+PPS=1 +RUN_MS=11500|$N,pps"
   "k2s|PASS|+EPRMODE=1 +RACT=14 +RUN_MS=3000|$N,epr,keepalive>=2"
+  "k2s|PASS|+EPRMODE=1 +AVS=1 +RACT=14 +RUN_MS=3000|$N,epr,avs,keepalive>=2"
+  "s2k|PASS|+EPRMODE=1 +AVS=1 +SCEN=epr +RUN_MS=3000|$N,epr,avs,keepalive>=2"
   "s2k|PASS|+PPS=1 +RUN_MS=1500|$N,pps"
   "s2k|PASS|+PPS=1 +AVS=1 +RUN_MS=1500|$N,avs"
   "s2k|PASS|+PPS=1 +RUN_MS=11500|$N,pps"
@@ -169,6 +175,10 @@ RUNS=(
   "d2d|FAIL:UPD-E29|+FAULT=56 +SCEN=prs +LPTRY=2 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
   "d2d|FAIL:UPD-E31|+FAULT=58 +SCEN=prs +LPTRY=2 +LPFAULT=8 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
   "d2d|FAIL:UPD-E14|+FAULT=59 +SCEN=prs +LPTRY=2 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E17|+SEED=2 +FAULT=52 +SCEN=prs +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E18|+SEED=2 +FAULT=53 +SCEN=prs +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E19|+SEED=2 +FAULT=54 +SCEN=prs +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E30|+SEED=2 +FAULT=57 +SCEN=prs +LPFAULT=7 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
   "d2k|FAIL:UPD-F1|+FAULT=60 +FRS=1 +RACT=11 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
   "d2k|FAIL:UPD-F5|+FAULT=62 +FRS=1 +RACT=11 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
   "d2k|FAIL:UPD-F4|+FAULT=63 +FRS=1 +RACT=11 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
@@ -266,6 +276,7 @@ for c in "${CONFIGS[@]}"; do
     IFS='|' read -r rc expect pargs need <<< "$r"
     [ "$rc" = "$name" ] || continue
     if [ -n "$SEEDS" ] && [ "$expect" != PASS ]; then continue; fi
+    if [ -n "$SEEDS" ] && echo "$pargs" | grep -q "+SEED="; then continue; fi
     if [ -n "$SEEDS" ] && ! echo "$pargs" | grep -qE "${SWEEP_RE:-^\+RUN_MS=1500|SCEN=dr |SCEN=vc |SCEN=soft |SCEN=prs |RACT=10 |RACT=11 |SCEN=frs |SCEN=dreset |RACT=13 \+RUN|SCEN=vcdr|SCEN=alt |SCEN=altsvc|RACT=15 \+RUN|PPS=1( \+AVS=1)? \+RUN_MS=1500|EPRMODE=1 \+(RACT=14|SCEN=epr) \+RUN_MS=3000}"; then continue; fi
     for seed in ${SEEDS:-""}; do
       sa=""; [ -n "$seed" ] && sa="+SEED=$seed"

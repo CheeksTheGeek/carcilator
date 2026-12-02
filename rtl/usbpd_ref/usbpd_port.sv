@@ -943,7 +943,7 @@ module usbpd_port #(
             case (o0[31:24])
               8'd1: begin  // Enter: a Source with EPR acknowledges, then enters
                 if (pr_src && epr_en && have_contract && pe_st == P_READY) begin pe_msg(5'd10, 3'd1, 32'h02000000, 0, 0, 0, 1'b0, 0); act = 11; pe_st = P_REPLY_SENT; end
-                else pe_msg(5'd10, 3'd1, 32'h04040000, 0, 0, 0, 1'b0, 0);
+                else pe_msg(5'd16, 3'd0, 0, 0, 0, 0, 1'b0, 0);
               end
               8'd3: begin if (!pr_src && pe_st == P_EPR_WAIT) begin epr_mode = 1; pe_st = P_EPR_CAPS; pe_due = now + 600000; end end
               8'd4: begin if (!pr_src && pe_st == P_EPR_WAIT) pe_st = P_READY; end

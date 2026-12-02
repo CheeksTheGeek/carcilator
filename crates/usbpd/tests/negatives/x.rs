@@ -26,8 +26,8 @@ pub fn ct_trace() -> Vec<CtEv> {
     while t <= 1100 * MS {
         let i = ct_env(t);
         let o = m.eval(t, &i);
-        for p in 0..2 {
-            if ls[p] != i.ct_snk[p] || t == 0 {
+        for (p, l) in ls.iter().enumerate() {
+            if *l != i.ct_snk[p] || t == 0 {
                 evs.push(CtEv::Snk { t, pin: p, snk: i.ct_snk[p] });
             }
         }
@@ -202,10 +202,9 @@ fn ctvpd_detach_limits() {
 fn ct_disable(rel: Ps, again: Option<Ps>) -> BTreeSet<Rule> {
     let mut e = ct_trace();
     let lost = e.iter().find(|x| matches!(x, CtEv::Vconn { on: false, .. })).map(|x| x.t()).unwrap();
-    for i in 0..e.len() {
-        let t = e[i].t();
-        if t >= lost && !matches!(e[i], CtEv::Vconn { .. }) {
-            set_t(&mut e[i], lost + rel);
+    for x in e.iter_mut() {
+        if x.t() >= lost && !matches!(x, CtEv::Vconn { .. }) {
+            set_t(x, lost + rel);
         }
     }
     if let Some(a) = again {

@@ -221,10 +221,11 @@ impl Node {
                         self.s = S::EprWaitSucceeded(at);
                         self.arm(at);
                     } else if d == epr::ENTER_SUCCEEDED {
+                        // the Source is in EPR Mode: it sends EPR_Source_Capabilities, never Source_Capabilities (PD 7.30.2, 7.30.5)
                         self.epr_mode = true;
-                        let at = t + 10 * MS;
-                        self.s = S::SrcStartup(at);
-                        self.arm(at);
+                        self.pending_epr_caps = true;
+                        self.become_ready(t);
+                        self.arm(t + MS);
                     }
                 }
                 _ => {}

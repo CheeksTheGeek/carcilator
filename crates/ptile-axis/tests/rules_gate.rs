@@ -533,3 +533,37 @@ fn tx_sop_eop_without_valid_are_ignored_rx_ones_are_not() {
     s[5].rx.0[0].sop = true;
     assert!(fired(&run(&s, cfg), "PT-FR-01"), "RX sop without valid must still be reported");
 }
+
+/// `spec_rev`: every negative at every Base revision. A rule of the Base Specification that did not exist at the revision (the I/O and
+/// Configuration restrictions before 2.0, AtomicOp before 3.0, the 10-bit tag rules before 4.0, SR-IOV before the revision it is applied from) is
+/// off there and fires from the revision that has it; a rule of the interface guide fires at every revision.
+#[test]
+fn every_negative_follows_the_spec_rev() {
+    let mut bad = Vec::new();
+    let (mut off, mut on) = (0, 0);
+    for (id, f) in negatives() {
+        for rev in pcie_rev::SpecRev::ALL {
+            let (mut s, mut cfg) = baseline(M);
+            f(&mut s, &mut cfg);
+            cfg.spec_rev = rev;
+            let c = run(&s, cfg);
+            let want = pcie_rev::applies(id, rev);
+            if fired(&c, id) != want {
+                bad.push(format!("{id} at spec_rev {rev}: fired {} want {want}", fired(&c, id)));
+            }
+            if want { on += 1 } else { off += 1 }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert!(off > 0 && on > 0, "the sweep never saw a rule switched off ({off}) or on ({on})");
+    println!("SPEC-REV: {on} negatives fired, {off} correctly silent across 6 revisions");
+}
+
+/// The default revision is 6.0 and every rule of the catalogue applies at it.
+#[test]
+fn the_default_spec_rev_is_6_0() {
+    assert_eq!(CheckCfg::new(M).spec_rev, pcie_rev::SpecRev::V6_0);
+    for (id, _) in RULES {
+        assert!(pcie_rev::applies(id, pcie_rev::SpecRev::V6_0), "{id}");
+    }
+}

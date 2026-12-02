@@ -67,3 +67,27 @@ A mutant is equivalent when no input can make its rule verdict differ from the o
 
 The killed mutants of the 28-mutant rounds 3 and 4 and the lines they were killed by are in `mutation-results/round*.tsv` (columns: id, file,
 line, kind, rules, original, mutated, status, killers).
+
+## Third pass (this tree: Bridge, UVC-11, PKT-6 / PKT-7, high-bandwidth, 16-bit, FPGA-USB-Device lane)
+
+Same tool and limits (`tools/usbclass/mutate.sh`, every mutant under `prlimit --as=8589934592 -- timeout 900`, 8 workers); files `cdc.rs msc.rs hid.rs net.rs uac.rs uac4.rs uvc.rs uasp.rs inst.rs pkt.rs bridge.rs`;
+tests `negatives sweeps boundary fuzz grids limits pkt pkt_limits bridge hb`.
+
+| Run | Mutants | Killed | Survived | Not compiled | Result file |
+|---|---|---|---|---|---|
+| full | 2359 | 2314 | 42 | 3 | `mutation-results/pass3-all.tsv` |
+| the 42 after boundary tests (`tests/bridge.rs`, `tests/hb.rs`) | 42 | 14 | 28 | 0 | `mutation-results/pass3-survivors-rerun.tsv` |
+| `bridge.rs:819`, `bridge.rs:1030` after two more vectors | 2 | 2 | 0 | 0 | `mutation-results/pass3-bridge-rerun2.tsv` |
+
+Final: 26 survivors, **every one equivalent, 0 unexplained**: the 20 of the second pass (same sites, lines shifted: `uvc.rs:315 / 390 / 407` and `pkt.rs:67` among them; the `uvc.rs:404` pair of the first pass is
+now `uvc.rs:407`) and these six in `bridge.rs`:
+
+| Site | Mutation | Why no input can tell it apart |
+|---|---|---|
+| `bridge.rs:130` | `b.len() != 7 \|\| b.u8(0) != 7` to `&&` | the descriptor slice is cut by its own bLength, so `len` and `u8(0)` are the same number |
+| `bridge.rs:675`, `bridge.rs:708` | `w_index >> 8 != 0` to `>> 7` | the request is judged only when the low byte of wIndex is the interface number (0 .. 127), so bit 7 is clear and `>> 7` equals `>> 8` |
+| `bridge.rs:810` | `v & !1 != 0` to `!0` / `!2` | `!0`: the second term (bit 0 clear) already excludes the case that differs (v = 1); `!2`: differs only for v = 2, a reserved bit that the line above reports as the same rule `BRG-5` |
+| `bridge.rs:872` | mask `0x01FF_0000` to `0x01FF_0001` | bit 0 is tested by the first term of the same `\|\|` |
+
+New real findings of the pass: the first tests of the Bridge checker did not cover the boundary of the 64-byte notification (`>` vs `>=` at 40h), the Billboard-only attribute combinations, a GET_PD_DATA of the wrong
+direction and the Source Capabilities Type field of GET_PDOS; the vectors are in `tests/bridge.rs`; the SCR reserved bits (UVC-11) have the vectors of `tests/hb.rs` (`uvc_scr_reserved_bits`).

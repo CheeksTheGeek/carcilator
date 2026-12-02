@@ -8,7 +8,7 @@ run at transfer level (`Dev`) and at packet level (`PktDev`: tokens, data packet
 checked line of the `usb` crate), and as SystemVerilog reference devices on UTMI (`rtl/usbclass_ref`: mass storage, HID, CDC-NCM, UVC, UAC2; 8 bits / 60 MHz or
 16 bits / 30 MHz; the UVC and UAC2 devices also with a high-bandwidth isochronous endpoint). The USB Type-C Bridge class 1.1 (the PPM commands of UCSI over USB) is a class
 of its own (`bridge.rs`). The host model also drives the D+ / D- pins of a full-speed device core that has no UTMI side (`usb::pins`).
-Rule catalogue: `rules.md` (generated from `usbclass::Rule`, gated by `tests/catalogue.rs`; 150+ rules, each with a source citation or
+Rule catalogue: `rules.md` (generated from `usbclass::Rule`, gated by `tests/catalogue.rs`; 137 rules, each with a source citation or
 "defined here"). Compliance map: `compliance-map.md` / `.tsv` (every item of the USB-IF compliance specifications mapped to a rule, a run or
 a reason). Sources: `/mnt/ssd/carc-models-specs/usbclass` and `usbcts`; short cited quotes only.
 

@@ -277,6 +277,8 @@ fn command_and_notification_boundaries() {
     assert!(ev_ids(&c, &[send(pdo_cmd([1, 0, 0x04 | (2 << 3), 0, 0, 0]), true)]).iter().all(|r| *r != "BRG-5"));
     assert_eq!(ev_ids(&c, &[send(pdo_cmd([1, 0, 0x04 | (2 << 3) | 1, 0, 0, 0]), true)])[0], "BRG-5");
     assert_eq!(ev_ids(&c, &[send(pdo_cmd([1, 0, 0x04 | (3 << 3), 0, 0, 0]), true)])[0], "BRG-5");
+    // Source Capabilities Type 1 (Advertised) with the source bit: valid
+    assert!(ev_ids(&c, &[send(pdo_cmd([1, 0, 0x04 | (1 << 3), 0, 0, 0]), true)]).iter().all(|r| *r != "BRG-5"));
     // a 64-byte notification with 56 bytes of data is the largest allowed: 14 PDOs
     let mut e = en(1);
     e.push(send(ack(false, true), true));
@@ -320,6 +322,9 @@ fn pd_and_billboard_notifications() {
     // an unrelated control transfer after a Success notification is not a GET_PD_DATA
     let other = Ev::Ctl { s: Setup::new(0x80, 6, 0x0100, 0, 18), out: vec![], res: Ok(vec![]) };
     assert!(ev_ids(&c, &[pd(2, 1, 0, 0), other]).is_empty());
+    // a GET_PD_DATA request of the wrong direction after Success: BRG-4 only
+    let wrong = Ev::Ctl { s: Setup::new(0x21, 3, 1, 0x0200, 0), out: vec![], res: Ok(vec![]) };
+    assert_eq!(ev_ids(&c, &[pd(2, 1, 0, 0), wrong]), vec!["BRG-4"]);
     // GET_PD_DATA with data after Success is fine, without data is BRG-12
     let get = |d: Vec<u8>| Ev::Ctl { s: Setup::new(0xA1, 3, 1, 0x0200, 64), out: vec![], res: Ok(d) };
     assert!(ev_ids(&c, &[pd(2, 1, 0, 0), get(vec![1])]).is_empty());

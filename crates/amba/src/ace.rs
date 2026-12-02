@@ -11,7 +11,7 @@
 //!
 //! Citations: `H` = IHI0022 Issue H.c (Part D), `E` = Issue E (Part C, identical tables), `L` = Issue L.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use crate::types::{FIXED, INCR, WRAP};
@@ -798,8 +798,8 @@ struct Mgr {
     snoops: VecDeque<Snp>,
     rbar: VecDeque<(u32, u8, u8, u8)>,
     wbar: VecDeque<(u32, u8, u8, u8)>,
-    bar_ids: HashMap<u32, u32>,
-    plain_ids: HashMap<u32, u32>,
+    bar_ids: BTreeMap<u32, u32>,
+    plain_ids: BTreeMap<u32, u32>,
 }
 
 /// The ACE protocol checker. Feed it [`Ev`] events; read [`Checker::violations`].
@@ -807,8 +807,8 @@ pub struct Checker {
     cfg: AceCfg,
     cycle: u64,
     m: Vec<Mgr>,
-    possible: HashMap<(usize, u64), Set>,
-    reported: HashMap<(usize, u64), St>,
+    possible: BTreeMap<(usize, u64), Set>,
+    reported: BTreeMap<(usize, u64), St>,
     seq: u64,
     /// The minimum PoS exclusive monitor (H D9.3.1): per Manager, a registered Exclusive sequence.
     pos_reg: Vec<bool>,
@@ -819,13 +819,13 @@ pub struct Checker {
     dvm_seq: u64,
     pub violations: Vec<Violation>,
     /// Number of events accepted per kind (for coverage assertions).
-    pub counts: HashMap<&'static str, u64>,
+    pub counts: BTreeMap<&'static str, u64>,
 }
 
 impl Checker {
     pub fn new(cfg: AceCfg) -> Self {
         let n = cfg.classes.len();
-        Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: HashMap::new(), reported: HashMap::new(), seq: 0, pos_reg: vec![false; n], dvm_part2: vec![None; n], dvm: Vec::new(), dvm_syncs: Vec::new(), dvm_seq: 0, violations: Vec::new(), counts: HashMap::new() }
+        Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: BTreeMap::new(), reported: BTreeMap::new(), seq: 0, pos_reg: vec![false; n], dvm_part2: vec![None; n], dvm: Vec::new(), dvm_syncs: Vec::new(), dvm_seq: 0, violations: Vec::new(), counts: BTreeMap::new() }
     }
     pub fn cfg(&self) -> &AceCfg {
         &self.cfg

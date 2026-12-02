@@ -8,7 +8,7 @@
 //!
 //! `E.b` = IHI0050 Issue E.b. Section and table numbers are that issue's.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// One protocol rule. IDs, issues and sources are in `docs/ref/chi/rules.md`.
@@ -759,23 +759,23 @@ pub struct Checker {
     cfg: ChiCfg,
     cycle: u64,
     dirs: Vec<[LinkDir; 2]>,
-    active: HashMap<TKey, Tx>,
-    dbids: HashMap<TKey, TKey>,
+    active: BTreeMap<TKey, Tx>,
+    dbids: BTreeMap<TKey, TKey>,
     retries: Vec<Retry>,
-    grants: HashMap<TKey, u32>,
-    snoops: HashMap<(usize, u16), Snp>,
-    reported: HashMap<(u16, u64), St>,
+    grants: BTreeMap<TKey, u32>,
+    snoops: BTreeMap<(usize, u16), Snp>,
+    reported: BTreeMap<(u16, u64), St>,
     /// Direct responses of a Subordinate: (link, `ReturnNID`, `ReturnTxnID`) of a Home to Subordinate request -> that request.
-    ret_index: HashMap<TKey, TKey>,
+    ret_index: BTreeMap<TKey, TKey>,
     /// Requests that already got a Forwarding snoop (one RN-F only, E.b 4.3).
-    fwd_seen: HashSet<TKey>,
+    fwd_seen: BTreeSet<TKey>,
     /// The snoops of each DVMOp request: (link, TxnID, answered).
-    dvm_snoops: HashMap<TKey, Vec<(usize, u16, bool)>>,
+    dvm_snoops: BTreeMap<TKey, Vec<(usize, u16, bool)>>,
     saw_state: bool,
     saw_pend: bool,
     pub violations: Vec<Violation>,
     /// Event counts per request / snoop name (coverage assertions).
-    pub counts: HashMap<&'static str, u64>,
+    pub counts: BTreeMap<&'static str, u64>,
 }
 
 impl Checker {
@@ -785,19 +785,19 @@ impl Checker {
             cfg,
             cycle: 0,
             dirs: (0..n).map(|_| [LinkDir::default(), LinkDir::default()]).collect(),
-            active: HashMap::new(),
-            dbids: HashMap::new(),
+            active: BTreeMap::new(),
+            dbids: BTreeMap::new(),
             retries: Vec::new(),
-            grants: HashMap::new(),
-            snoops: HashMap::new(),
-            reported: HashMap::new(),
-            ret_index: HashMap::new(),
-            fwd_seen: HashSet::new(),
-            dvm_snoops: HashMap::new(),
+            grants: BTreeMap::new(),
+            snoops: BTreeMap::new(),
+            reported: BTreeMap::new(),
+            ret_index: BTreeMap::new(),
+            fwd_seen: BTreeSet::new(),
+            dvm_snoops: BTreeMap::new(),
             saw_state: false,
             saw_pend: false,
             violations: Vec::new(),
-            counts: HashMap::new(),
+            counts: BTreeMap::new(),
         }
     }
     /// The Request Node links that receive SnpDVMOp (bit per link); enables the completeness check of DVM-5.

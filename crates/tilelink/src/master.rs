@@ -6,7 +6,7 @@
 //! race free and its effect on the shadow memory and its expected response (data, `denied`, `corrupt`) are computed when it is issued.
 //! Registered outputs: [`Master::out`] is the drive of the current cycle.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use amba::mem::Memory;
 use amba::types::Rng;
@@ -140,7 +140,7 @@ pub struct Master {
     rng: Rng,
     shadow: Memory,
     issued: u32,
-    inflight: HashMap<u32, Op>,
+    inflight: BTreeMap<u32, Op>,
     /// the operation whose beats are being sent
     cur: Option<u32>,
     pub errors: Vec<String>,
@@ -153,7 +153,7 @@ pub struct Master {
 impl Master {
     pub fn new(cfg: MasterCfg) -> Self {
         let rng = Rng::new(cfg.seed);
-        Master { out: MOut::default(), cfg, rng, shadow: Memory::new(), issued: 0, inflight: HashMap::new(), cur: None, errors: Vec::new(), stats: MasterStats::default(), cycle: 0, seq: 0, last_resp_seq: 0 }
+        Master { out: MOut::default(), cfg, rng, shadow: Memory::new(), issued: 0, inflight: BTreeMap::new(), cur: None, errors: Vec::new(), stats: MasterStats::default(), cycle: 0, seq: 0, last_resp_seq: 0 }
     }
 
     /// Preset the private windows of `ranges` to the initial memory content `f` (the shadow starts zeroed otherwise).

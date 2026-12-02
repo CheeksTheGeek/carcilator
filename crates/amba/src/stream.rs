@@ -7,7 +7,7 @@
 //! information and are dropped by the sink. The scoreboard checks that data bytes (value, order, user bits), position bytes
 //! (count, place) and the packet boundaries of each (`TID`,`TDEST`) stream arrive as sent (S 2.6, 4.2).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use crate::types::Rng;
@@ -470,8 +470,8 @@ impl StreamSource {
 /// Packets expected per stream, packets received per stream.
 #[derive(Default)]
 pub struct StreamScoreboard {
-    expected: HashMap<(u32, u32), VecDeque<Packet>>,
-    partial: HashMap<(u32, u32), Vec<Elem>>,
+    expected: BTreeMap<(u32, u32), VecDeque<Packet>>,
+    partial: BTreeMap<(u32, u32), Vec<Elem>>,
     pub errors: Vec<String>,
     pub packets: u64,
     pub bytes: u64,

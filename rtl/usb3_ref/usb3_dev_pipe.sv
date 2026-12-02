@@ -1628,7 +1628,7 @@ module usb3_dev_pipe #(
         if (!fw_wait) begin
           fw_wait = 1; fw_done_s = 0; hold = 1;
           if (dbg) $display("DBG %m fwd cyc=%0d ty=%0d len=%0d", cyc, ty, d1[26:16]);
-          fw_hdr_r = {d2, d1, d0}; fw_len_r = (ty == 5'b01000 && !q_df[q_rd]) ? d1[26:16] : 11'd0; fw_df_r = q_df[q_rd]; fw_dl_r = (cyc - q_t[q_rd] > 100);   // a packet that sat in the receive queue for more than 200 ns is forwarded marked delayed (10.9.4.4.1) fw_depth_r = q_hub[q_rd];
+          fw_hdr_r = {d2, d1, d0}; fw_len_r = (ty == 5'b01000 && !q_df[q_rd]) ? d1[26:16] : 11'd0; fw_df_r = q_df[q_rd]; fw_dl_r = (cyc - q_t[q_rd] > 100); fw_depth_r = q_hub[q_rd];   // a packet that sat in the receive queue for more than 200 ns is forwarded marked delayed (10.9.4.4.1)
           fw_port_r = (DSP != 0) ? 4'd0 : fwd_nib(d0); fw_req_r = 1;
         end else if (!fw_done_s || !q_dend[q_rd]) hold = 1;
         else begin fw_wait = 0; fw_req_r = 0; end
@@ -3434,7 +3434,7 @@ module usb3_dev_pipe #(
           out_dw0 = fi_hdr[31:0]; out_dw1 = fi_hdr[63:32]; out_dw2 = fi_hdr[95:64];
           out_has_dpp = (fi_hdr[4:0] == 5'b01000) && !fi_df;
           tx_dl = fi_dl;
-          if (dbg) $display("DBG %m fi cyc=%0d dw0=%h len=%0d", cyc, fi_hdr[31:0], fi_len);
+          if (dbg) $display("DBG %m fi cyc=%0d dw0=%h len=%0d df=%0d depth=%0d", cyc, fi_hdr[31:0], fi_len, fi_df, fi_depth);
           tx_dpp_len = fi_len; fi_crc = 32'hffffffff; tx_dpp_crc = 32'h0; fi_abort_s = 1'b0;
           tx_df = (fault == 7'd92) ? 1'b0 : fi_df; tx_depth = (fault == 7'd92) ? 3'd1 : fi_depth;
           // fault 94: the ACK that ends a stream's Move Data (IN stream endpoint 2, NumP 0, PP 0) is forwarded with the Retry bit set (U3-S7 on the link below the hub)

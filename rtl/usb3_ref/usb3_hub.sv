@@ -95,7 +95,7 @@ module usb3_hub_txq #(
       end
       if (in_done && opn) begin edone[wcur] = 1'b1; if (in_abort) eab[wcur] = 1'b1; opn = 0; end
       if (ph != 0 && !o_ready) acc = 1;
-      if (dbg && (in_valid || in2_valid || in_done || o_valid)) $display("DBG %m txq cyc=%0d in_valid=%0d in_done=%0d n=%0d ph=%0d o_ready=%0d room=%0d", cyc, in_valid, in_done, n, ph, o_ready, room);
+      if (dbg && (in_valid || in2_valid || in_done || o_valid)) $display("DBG %m txq cyc=%0d in_valid=%0d in_done=%0d n=%0d ph=%0d o_ready=%0d room=%0d in_df=%0d in_depth=%0d o_depth=%0d", cyc, in_valid, in_done, n, ph, o_ready, room, in_df, in_depth, o_depth);
       // send the oldest
       case (ph)
         0: if (n > 0 && o_ready) begin

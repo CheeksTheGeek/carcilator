@@ -541,5 +541,5 @@ fn sweep_avm2axi_with_axi_errors() {
     amba::trace::cap_cycles(6000);
     amba::trace::set_errors(true);
     quiet(avalon_host_through_avm2axi_into_an_axi_subordinate_run);
-    amba::trace::check(0xce8141b2b40f8005);
+    amba::trace::check(0xcbeaed0ffef778bc);
 }

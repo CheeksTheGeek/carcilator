@@ -245,5 +245,5 @@ fn sweep_tl2axi_with_axi_errors() {
             quiet(|| tl_to_axi_atomics(Level::Uh, w, false, seed, Atom::Axi5));
         }
     }
-    amba::trace::check(0x68bef289ebd4432d);
+    amba::trace::check(0xa1ea63230e513c98);
 }

@@ -372,5 +372,5 @@ fn sweep_wb2axi_with_axi_errors() {
     amba::trace::cap_cycles(6000);
     amba::trace::set_errors(true);
     quiet(wb_master_through_wb2axi_into_an_axi_subordinate_run);
-    amba::trace::check(0x8f8fe2fbfa2cc7ab);
+    amba::trace::check(0x10f91f65f4447bb1);
 }

@@ -79,10 +79,10 @@ pub fn set_errors(on: bool) {
     ERR.with(|e| e.set(on));
 }
 
-/// The error windows of the AXI subordinate of a driver (none unless [`set_errors`]): 64 bytes in every 1 KB of the first 64 KB, reads and writes, SLVERR.
+/// The error windows of the AXI subordinate of a driver (none unless [`set_errors`]): 512 bytes in every 1 KB of the first 64 KB, reads and writes, SLVERR and DECERR alternately.
 pub fn errs() -> Vec<crate::sub::ErrRange> {
     if !ERR.with(|e| e.get()) {
         return Vec::new();
     }
-    (0..64u64).map(|k| crate::sub::ErrRange { lo: k * 0x400 + 0x40, hi: k * 0x400 + 0x80, resp: 2, read: true, write: true, beat: None }).collect()
+    (0..64u64).map(|k| crate::sub::ErrRange { lo: k * 0x400 + 0x100, hi: k * 0x400 + 0x300, resp: if k % 2 == 0 { 2 } else { 3 }, read: true, write: true, beat: None }).collect()
 }

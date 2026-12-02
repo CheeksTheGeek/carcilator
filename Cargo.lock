@@ -167,6 +167,9 @@ dependencies = [
 [[package]]
 name = "pcie4-axis"
 version = "0.1.0"
+dependencies = [
+ "pcie-rev",
+]
 
 [[package]]
 name = "pcievhost"

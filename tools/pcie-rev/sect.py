@@ -15,7 +15,7 @@ import sys
 D6 = "/mnt/ssd/carc-models-specs/pcie-base/tl/pcie6.txt"
 D = "/mnt/ssd/carc-models-specs/pcie-base/versions/base-Revision%d.txt"
 REVS = [10, 20, 30, 40, 50, 60]
-HEAD = re.compile(r"^\s{0,12}(?:\d{1,2}\s{1,8}(?=\d+\.\d))?(\d{1,2}(?:\.\d{1,3}){1,6})\.?\s{1,12}([A-Za-z][^\n]{2,90}?)\s*§?\s*$")
+HEAD = re.compile(r"^\s{0,12}(?:\d{1,2}\s{1,8}(?=\d+\.\d))?(\d{1,2}(?:\.\d{1,3}){1,6})\.?\s{1,40}([A-Za-z][^\n]{2,90}?)\s*§?\s*$")
 
 
 def lines(rev):

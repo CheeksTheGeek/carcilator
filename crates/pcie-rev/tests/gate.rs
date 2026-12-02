@@ -65,12 +65,13 @@ fn every_rule_of_every_catalogue_has_a_history() {
 fn every_entry_is_complete() {
     for h in HISTORY {
         assert!(!h.topic.is_empty(), "{}: no topic", h.id);
+        assert!(h.eff <= h.intro, "{}: eff after intro", h.id);
         if let Some(g) = h.gone {
             assert!(g > h.intro, "{}: gone before intro", h.id);
         }
         for r in SpecRev::ALL {
             let c = h.clause[r.index()];
-            if h.applies(r) {
+            if h.in_text(r) {
                 assert!(!c.is_empty(), "{}: no clause in {r}", h.id);
             } else {
                 assert!(c.is_empty(), "{}: clause {c} in {r} where the rule does not exist", h.id);
@@ -119,7 +120,12 @@ fn rules_that_exist_only_from_a_revision_are_off_before_it() {
         let h = pcie_rev::history(id).unwrap_or_else(|| panic!("{id}"));
         assert_eq!(h.intro, first, "{id}");
         for r in SpecRev::ALL {
-            assert_eq!(pcie_rev::applies(id, r), r >= first, "{id} at {r}");
+            // a PIPE or interface-guide rule is never switched by spec_rev; SR-IOV is applied from 3.0 though the Base text of 4.0 carries it
+            let want = match h.kind {
+                pcie_rev::Kind::Pipe | pcie_rev::Kind::Vendor => true,
+                _ => r >= h.eff,
+            };
+            assert_eq!(pcie_rev::applies(id, r), want, "{id} at {r}");
         }
     }
 }

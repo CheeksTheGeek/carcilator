@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use crate::tlp;
+use pcie_rev::SpecRev;
 
 /// Which family of Base Specification rule a [`Finding`] belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,6 +71,15 @@ pub fn edge_last(be: u8) -> bool {
 
 /// Message codes of PCIe Base 6.0 with a fixed routing and payload: (r[2:0], payload DWs). TC must be 0 for all of them.
 pub fn msg_rule(code: u8) -> Option<(u8, usize)> {
+    msg_rule_at(code, SpecRev::V6_0)
+}
+
+/// [`msg_rule`] at Base revision `rev`: LTR (10h) and OBFF (12h) are in the message code table from 3.0 only; below it they are not
+/// fixed-definition messages and nothing is judged about them.
+pub fn msg_rule_at(code: u8, rev: SpecRev) -> Option<(u8, usize)> {
+    if !pcie_rev::msg_defined(code, rev) {
+        return None;
+    }
     match code {
         0x20..=0x27 | 0x14 | 0x10 | 0x12 => Some((4, 0)), // INTx (T2-21), PM_Active_State_Nak (T2-23), LTR (T2-33), OBFF
         0x18 | 0x30 | 0x31 | 0x33 => Some((0, 0)),         // PM_PME (T2-23), ERR_COR/NONFATAL/FATAL (T2-24)
@@ -87,6 +97,34 @@ pub fn tag10(hdr: &[u32]) -> u16 {
 
 /// Rules of a request TLP; `hdr` is the header (3 or 4 DWs per Fmt). Completions, prefixes and unknown types return nothing.
 pub fn check_request(hdr: &[u32]) -> Vec<Finding> {
+    check_request_at(hdr, SpecRev::V6_0)
+}
+
+/// The rule id (of the P-tile catalogue; the R-tile ids have the same revision history) that a finding class belongs to.
+pub fn class_rule_id(c: Class) -> &'static str {
+    match c {
+        Class::Be => "PT-TL-01",
+        Class::Addr => "PT-TL-02",
+        Class::IoCfg => "PT-TL-03",
+        Class::Atomic => "PT-TL-04",
+        Class::Msg => "PT-TL-05",
+        Class::CplFields => "PT-TL-06",
+        Class::Split => "PT-TL-07",
+        Class::CplVsReq => "PT-TL-08",
+    }
+}
+
+/// [`check_request`] at Base revision `rev`: a class whose rule did not exist yet is not judged (IoCfg restrictions from 2.0, AtomicOp
+/// from 3.0) and LTR / OBFF messages are not fixed-definition messages below 3.0. At 6.0 identical to [`check_request`].
+pub fn check_request_at(hdr: &[u32], rev: SpecRev) -> Vec<Finding> {
+    let mut out = check_request_all(hdr, rev);
+    if rev != SpecRev::V6_0 {
+        out.retain(|f| pcie_rev::applies(class_rule_id(f.class), rev));
+    }
+    out
+}
+
+fn check_request_all(hdr: &[u32], rev: SpecRev) -> Vec<Finding> {
     let mut out = Vec::new();
     if hdr.len() < 3 {
         return out;
@@ -150,7 +188,7 @@ pub fn check_request(hdr: &[u32]) -> Vec<Finding> {
             }
         }
         // AtomicOps
-        0b01100..=0b01110 if fmt & 2 != 0 => {
+        0b01100..=0b01110 if fmt & 2 != 0 && rev >= SpecRev::V3_0 => {
             let cas = ty == 0b01110;
             if (cas && !matches!(len, 2 | 4 | 8)) || (!cas && !matches!(len, 1 | 2)) {
                 out.push(f(Class::Atomic, format!("{} with Length {len} DW", if cas { "CAS" } else { "FetchAdd/Swap" })));
@@ -171,7 +209,7 @@ pub fn check_request(hdr: &[u32]) -> Vec<Finding> {
             }
             let code = (hdr[1] & 0xff) as u8;
             let route = t & 7;
-            if let Some((want_route, want_dws)) = msg_rule(code) {
+            if let Some((want_route, want_dws)) = msg_rule_at(code, rev) {
                 if tc != 0 {
                     out.push(f(Class::Msg, format!("message {code:#04x} with TC {tc}: must be TC0")));
                 }

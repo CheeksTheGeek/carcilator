@@ -23,7 +23,8 @@ use std::fmt;
 
 use crate::bits::{desc_bits, get_bits};
 use crate::straddle::{BadKind, Decoder};
-use crate::tlprules::{edge_first, edge_last, first_lower_bits, msg_rule, read_byte_count};
+use crate::tlprules::{edge_first, edge_last, first_lower_bits, msg_rule_at, read_byte_count};
+use pcie_rev::SpecRev;
 use crate::tuser::{field, tuser_width};
 use crate::{
     Alignment, AxiConfig, Beat, CcDesc, Error, Interface, RcDesc, RequestType, Width, payload_start, rq_descriptor_tag,
@@ -667,6 +668,8 @@ pub struct Checker {
     split: [BTreeMap<(u16, u8), Split>; 2],
     /// Read Completion Boundary in bytes (64 or 128).
     rcb: u32,
+    /// The Base Specification revision whose rules and limits are checked (default 6.0).
+    spec_rev: SpecRev,
     /// Non-posted requests whose completion is still expected: index 0 CQ requests (key requester id, tag; completed on CC),
     /// 1 RQ requests with client-managed tags (key (0, tag); completed on RC).
     pend: [BTreeMap<(u16, u8), Pend>; 2],
@@ -698,12 +701,23 @@ impl Checker {
             seq_pending: BTreeMap::new(),
             split: [BTreeMap::new(), BTreeMap::new()],
             rcb: 64,
+            spec_rev: SpecRev::V6_0,
             pend: [BTreeMap::new(), BTreeMap::new()],
         })
     }
 
     /// Read Completion Boundary of the link partner / root complex, 64 or 128 bytes (default 64, the smallest and so never
     /// a false report; PCIe Base 6.0 2.3.1.1).
+    /// Check against Base Specification revision `rev` (default 6.0, the behaviour before this setting existed): a rule that did not exist
+    /// at `rev` is off (`pcie_rev::HISTORY`), the message codes and AtomicOp types are those of `rev`.
+    pub fn set_spec_rev(&mut self, rev: SpecRev) {
+        self.spec_rev = rev;
+    }
+
+    pub fn spec_rev(&self) -> SpecRev {
+        self.spec_rev
+    }
+
     pub fn set_rcb(&mut self, bytes: u32) {
         assert!(bytes == 64 || bytes == 128, "RCB is 64 or 128 bytes");
         self.rcb = bytes;
@@ -780,6 +794,9 @@ impl Checker {
     }
 
     fn report(&mut self, rule: Rule, interface: Interface, beat: usize, detail: String) {
+        if self.spec_rev != SpecRev::V6_0 && !pcie_rev::applies(&format!("CHK-TL:{rule:?}"), self.spec_rev) {
+            return;
+        }
         self.v.push(Violation { rule, interface, cycle: self.cycle, beat, detail });
     }
 
@@ -1245,7 +1262,7 @@ impl Checker {
         }
         if rt == RequestType::Message {
             let (code, route) = (((d[3] >> 8) & 0xff) as u8, ((d[3] >> 16) & 7) as u8);
-            if let Some((want_route, want_dws)) = msg_rule(code) {
+            if let Some((want_route, want_dws)) = msg_rule_at(code, self.spec_rev) {
                 if tc != 0 {
                     self.report(Rule::MsgRule, i, beat, format!("message {code:#04x} with TC {tc}"));
                 }

@@ -108,3 +108,4 @@ tools/riscv-debug/__pycache__/
 crates/stapl-carc/Cargo.toml
 crates/stapl-carc/Cargo.lock
 tools/stapl/__pycache__/
+__pycache__/

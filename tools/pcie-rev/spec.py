@@ -39,6 +39,20 @@ def rule(ids, topic, intro, anchor=None, **kw):
     RULES.append(d)
 
 
+def vtopic(key, title, clause="n/a"):
+    TOPICS.append({"key": key, "title": title, "rx": r"^\x00never$", "explicit": {r: clause for r in (10, 20, 30, 40, 50, 60)}})
+
+
+def ftopic(key, title, c60):
+    """A topic that exists only in 6.0 (Flit Mode): the 6.0 clause is given."""
+    TOPICS.append({"key": key, "title": title, "rx": r"^\x00never$", "explicit": {60: c60}})
+
+
+topic("tl_be", "First/Last DW byte enable rules", r"^First/Last DW Byte Enable")
+topic("tl_ecrc", "ECRC rules", r"^ECRC Rules$")
+topic("tl_intx", "INTx interrupt signaling rules", r"^INTx Interrupt Signaling", r10="2.7.1")
+topic("dlf", "Data Link Feature exchange", r"^Data Link Feature Exchange$")
+
 # ------------------------------------------------------------------------------------------------------------------------------
 # Physical layer: lane level (specphy checker)
 # ------------------------------------------------------------------------------------------------------------------------------
@@ -55,30 +69,35 @@ topic("eqproc", "Link Equalization Procedure", r"^Link Equalization Procedure")
 topic("width", "Link width and Lane sequence negotiation", r"^Link Width and Lane Sequence Negotiation")
 topic("lbk", "Loopback (LTSSM state)", r"^Loopback$", r20="4.2.6.10", r30="4.2.6.10", r40="4.2.6.10")
 topic("cmp8", "Compliance Pattern, 8b/10b", r"^Compliance Pattern( in 8b/10b Encoding)?$")
-topic("mcmp8", "Modified Compliance Pattern, 8b/10b", r"^Modified Compliance Pattern in 8b/10b")
+topic("mcmp8", "Modified Compliance Pattern, 8b/10b", r"^Modified Compliance Pattern( in 8b/10b Encoding)?$")
 topic("cmp128", "Compliance Pattern, 128b/130b", r"^Compliance Pattern in 128b/130b")
 topic("mcmp128", "Modified Compliance Pattern, 128b/130b", r"^Modified Compliance Pattern in 128b/130b")
 topic("jit", "Jitter Measurement Pattern", r"^Jitter Measurement Pattern")
+topic("rec_idle", "Recovery.Idle", r"^Recovery\.Idle$")
+topic("rec_eq", "Recovery.Equalization", r"^Recovery\.Equalization$")
+topic("precode", "Precoding", r"^Precoding$")
 topic("rtlane", "Training Sequences (Retimer bits of TS1/TS2)", r"^Training Sequences$")
 
 
 # ---- 128b/130b framing (introduced with 8.0 GT/s, Base 3.0)
 S3 = dict(kind="base")
 rule(r"PHY-SYNC-0[12]", "lane128", "3.0", r"Sync Header")
-rule(r"PHY-BLK-0[123]", "osblk", "3.0", r"Start of Data Stream|SDS Ordered Set")
+rule(r"PHY-BLK-0[13]", "lane128", "3.0", r"Start of Data Stream|SDS Ordered Set")
+rule(r"PHY-BLK-02", "datablk", "3.0", r"Start of Data Stream|SDS Ordered Set")
 rule(r"PHY-EDS-0[123]", "datablk", "3.0", r"End of Data Stream|EDS token")
 rule(r"PHY-TOK-0[1234]", "datablk", "3.0", r"STP Token|SDP Token|EDB Token")
 rule(r"PHY-OS-0[123]", "osblk", "3.0", r"Ordered Set block|Ordered Set Blocks")
 rule(r"PHY-SDS-01", "sds", "3.0", r"SDS Ordered Set")
-rule(r"PHY-SDS-02", "sds", "4.0", r"Control SKP Ordered Set", anchor_late_ok=True)
+rule(r"PHY-SDS-02", "rec_idle", "4.0", r"Control SKP Ordered Set", anchor_late_ok=True)
 rule(r"PHY-SKP-0[1-3]", "skp128", "3.0", r"SKP Ordered Set for 128b/130b|Standard SKP Ordered Set")
 rule(r"PHY-SKP-04", "skpsched", "3.0", r"370 to 375 blocks")
 rule(r"PHY-SKP-05", "skp128", "4.0", r"Control SKP Ordered Set")
-rule(r"PHY-SKP-0[678]", "skp8", "1.0", r"1180")
+rule(r"PHY-SKP-06", "skp8", "1.0", r"1180")
+rule(r"PHY-SKP-0[78]", "skpsched", "1.0", r"1180", explicit={10: "4.2.7"})
 rule(r"PHY-TS-0[1-3]", "ts", "3.0", r"Reject Coefficient|Equalization Control")
-rule(r"PHY-TS-04", "ts", "5.0", r"Transmitter Precoding")
+rule(r"PHY-TS-04", "precode", "5.0", r"Transmitter Precoding")
 rule(r"PHY-TS-05", "ts", "4.0", r"Retimer Equalization Extend")
-rule(r"PHY-EQ-01", "eqproc", "3.0", r"Equalization Control")
+rule(r"PHY-EQ-01", "rec_eq", "3.0", r"Equalization Control")
 rule(r"PHY-EI-01", "eios", "1.0", r"Electrical Idle")
 rule(r"PHY-WID-01", "width", "1.0", r"x8, x12, x16, and x32 Links", chg=[("6.0", "x12 and x32 are no longer Link widths (Link widths x1, x2, x4, x8, x16)", r"x8, x12, x16, and x32 Links", "removed")])
 
@@ -87,11 +106,13 @@ rule(r"PHY-LBK-01", "lbk", "1.0", r"Loopback bit")
 rule(r"PHY-LBK-0[234]", "lbk", "2.0", r"16 consecutive TS1")
 rule(r"PHY-LBK-0[5678]", "lbk", "5.0", r"Lane under test")
 topic("cmp8b", "Compliance Pattern and Modified Compliance Pattern, 8b/10b", r"^(Compliance Pattern( in 8b/10b Encoding)?|Modified Compliance Pattern in 8b/10b Encoding)$")
-rule(r"PHY-CMP-0[12345]", "cmp128", "3.0", r"Compliance Pattern in 128b/130b|36 blocks")
+rule(r"PHY-CMP-0[1234]", "cmp128", "3.0", r"Compliance Pattern in 128b/130b|36 blocks")
+rule(r"PHY-CMP-05", "mcmp128", "3.0", r"Modified Compliance Pattern in 128b/130b|Error_Status")
 rule(r"PHY-CMP-06", "jit", "4.0", r"Jitter Measurement Pattern")
 rule(r"PHY-CMP-07", "cmp8", "1.0", r"Compliance Pattern", chg=[("2.0", "the Modified Compliance Pattern is added (Polling.Compliance entered from Polling.Active)", r"Modified Compliance Pattern")])
-rule(r"PHY-CMP-08", "cmp8", "2.0", r"Modified Compliance Pattern")
-rule(r"PHY-RT-0[1-4]", "rtlane", "4.0", r"Retimer Present")
+rule(r"PHY-CMP-08", "mcmp8", "2.0", r"Modified Compliance Pattern")
+rule(r"PHY-RT-0[12]", "rtlane", "4.0", r"Retimer Present")
+rule(r"PHY-RT-0[34]", "rt_osmod", "4.0", r"Retimer Present")
 
 # ---- retimers (Base 4.0 first defines them)
 topic("rt_fwd", "Retimer forwarding rules", r"^Forwarding Rules$")
@@ -103,11 +124,12 @@ topic("rt_loop", "Retimer Slave / Follower Loopback", r"^(Slave|Follower) Loopba
 topic("rt_clb", "Retimer CompLoadBoard rules", r"^CompLoadBoard Rules$")
 topic("rt_sw", "Retimer switching between modes", r"^Switching Between Modes$")
 topic("rt_lat", "Retimer latency limit", r"^Maximum Limit on Retimer Latency$")
-rule(r"PHY-RTX-0[14]|PHY-RTX-12", "rt_fwd", "4.0", r"Execution mode")
+rule(r"PHY-RTX-01|PHY-RTX-12|PHY-RTX-21", "rt_fwd", "4.0", r"Execution mode")
+rule(r"PHY-RTX-04", "rt_eq", "4.0", r"Phase 3 Passive|Phase 3 Active")
 rule(r"PHY-RTX-0[235]", "rt_eq", "4.0", r"Phase 3 Active|Retimer Equalization Extend")
 rule(r"PHY-RTX-0[6789]|PHY-RTX-18", "rt_force", "4.0", r"Force Timeout")
 rule(r"PHY-RTX-10|PHY-RTX-11", "rt_loop", "4.0", r"Slave Loopback|Follower Loopback")
-rule(r"PHY-RTX-1[345]|PHY-RTX-19|PHY-RTX-2[01]", "rt_clb", "4.0", r"CompLoadBoard")
+rule(r"PHY-RTX-1[345]|PHY-RTX-19|PHY-RTX-20", "rt_clb", "4.0", r"CompLoadBoard")
 rule(r"PHY-RTX-1[67]", "rt_sw", "4.0", r"Switching Between Modes")
 rule(r"PHY-RTF-0[1-3]|PHY-RTF-0[4-7]|PHY-RTF-09|PHY-RTF-1[01]|PHY-RTF-13", "rt_osmod", "4.0", r"Ordered Set Modification Rules")
 rule(r"PHY-RTF-08", "rt_osmod", "5.0", r"Enhanced Link Behavior Control")
@@ -130,34 +152,29 @@ topic("l0p", "L0p Overview / rules", r"^L0p Overview$")
 
 topic("pam4", "Compliance / jitter / toggle patterns, 1b/1b", r"^Compliance Pattern in 1b/1b Encoding$")
 topic("eios1b", "Electrical Idle sequences (EIOS) at 64.0 GT/s", r"^Electrical Idle Sequences", r60="4.2.5.3")
-rule(r"PHY6-L0P-.*", "l0p", "6.0", r"L0p")
+rule(r"PHY6-L0P-11", "eios1b", "6.0", r"L0p")
+rule(r"PHY6-L0P-(0[1-9]|10|12)", "l0p", "6.0", r"L0p")
 rule(r"PHY6-FLT-.*", "flit_fec", "6.0", r"Flit Mode")
 rule(r"PHY6-DLP-.*", "flit_dlp", "6.0", r"Flit Mode")
-rule(r"PHY6-SKP-0[1-3]", "skp1b", "6.0", r"1b/1b")
+ftopic("f_osins", "Ordered Set insertion in the Flit Mode data stream", "4.2.3.4.5")
+rule(r"PHY6-SKP-0[12]", "f_osins", "6.0", r"1b/1b")
+rule(r"PHY6-SKP-03", "skp1b", "6.0", r"1b/1b")
 rule(r"PHY6-SKP-0[456]", "skp1b", "6.0", r"1b/1b")
-rule(r"PHY6-TS-.*", "ts1b", "6.0", r"1b/1b")
-rule(r"PHY6-EQ-.*", "ts1b", "6.0", r"TS0")
+ftopic("f_ts0", "TS0 / 1b/1b training sets: NRZ levels", "4.2.3.1.2")
+rule(r"PHY6-TS-03", "f_ts0", "6.0", r"1b/1b")
+rule(r"PHY6-TS-06", "ts1b", "6.0", r"1b/1b", explicit={60: "4.2.5.1"}, clause_waive=True)
+rule(r"PHY6-TS-0[1245]", "ts1b", "6.0", r"1b/1b")
+rule(r"PHY6-EQ-01", "ts1b", "6.0", r"TS0")
+rule(r"PHY6-EQ-02", "rec_eq", "6.0", r"TS0")
 rule(r"PHY6-OS-.*", "flit_os", "6.0", r"1b/1b")
 rule(r"PHY6-EI-01", "eios1b", "6.0", r"1b/1b")
-rule(r"PHY6-CMP-.*", "pam4", "6.0", r"1b/1b")
+ftopic("f_jit1b", "Jitter Measurement and Toggle Patterns, 1b/1b", "4.2.16")
+rule(r"PHY6-CMP-01", "pam4", "6.0", r"1b/1b")
+rule(r"PHY6-CMP-02", "f_jit1b", "6.0", r"1b/1b")
 
 
 # ------------------------------------------------------------------------------------------------------------------------------
-# Helpers for rules of interface guides: one fixed clause text in every revision
 # ------------------------------------------------------------------------------------------------------------------------------
-def vtopic(key, title, clause="n/a"):
-    TOPICS.append({"key": key, "title": title, "rx": r"^\x00never$", "explicit": {r: clause for r in (10, 20, 30, 40, 50, 60)}})
-
-
-def ftopic(key, title, c60):
-    """A topic that exists only in 6.0 (Flit Mode): the 6.0 clause is given."""
-    TOPICS.append({"key": key, "title": title, "rx": r"^\x00never$", "explicit": {60: c60}})
-
-
-topic("tl_be", "First/Last DW byte enable rules", r"^First/Last DW Byte Enable")
-topic("tl_ecrc", "ECRC rules", r"^ECRC Rules$")
-topic("tl_intx", "INTx interrupt signaling rules", r"^INTx Interrupt Signaling", r10="2.7.1")
-topic("dlf", "Data Link Feature exchange", r"^Data Link Feature Exchange$")
 # ------------------------------------------------------------------------------------------------------------------------------
 # Flit Mode checker (pcie-flit): Flit Mode exists from Base 6.0
 # ------------------------------------------------------------------------------------------------------------------------------
@@ -174,7 +191,8 @@ ftopic("f_place", "Flit TLP placement", "4.2.3.4.1")
 ftopic("f_feat", "Data Link Feature exchange in Flit Mode", "3.3")
 ftopic("f_dllp", "Flit Mode DLLP formats", "3.5")
 rule(r"TL-0[1-3]|TL-28", "f_hdr", "6.0", r"OHC-A1|Flit Mode TLP|Flit Mode")
-rule(r"TL-04|TL-05|TL-07", "f_req", "6.0", r"OHC-A2|OHC-A3")
+rule(r"TL-04", "f_be", "6.0", r"OHC-A2|OHC-A3")
+rule(r"TL-05|TL-07", "f_req", "6.0", r"OHC-A2|OHC-A3")
 rule(r"TL-06", "f_cpl", "6.0", r"OHC-A5")
 rule(r"TL-08|TL-09|TL-10|TL-11", "tl_be", "1.0", r"1st DW BE|First DW BE|first DW Byte Enables", note="Flit Mode form of 2.2.5.1; the non-Flit rule is the same text since Base 1.0 (the Flit checker is not run below 6.0)")
 rule(r"TL-1[234]", "f_hdr", "6.0", r"OHC-B")
@@ -183,7 +201,8 @@ rule(r"TL-19|TL-20", "f_hdr", "6.0", r"OHC-A1|OHC-A4")
 rule(r"TL-2[345]", "f_ohce", "6.0", r"OHC-E")
 rule(r"TL-26", "tl_ecrc", "1.0", r"ECRC", note="ECRC rules of 2.7.1 (2.10.2 in 1.0); Flit Mode adds the TS encodings")
 rule(r"TL-27", "tl_intx", "1.0", r"Assert_INTx", note="INTx messages use TC0 in every revision (2.2.8.1)")
-rule(r"PL-0[1-4]", "f_place", "6.0", r"Flit Mode")
+rule(r"PL-03", "f_hdr", "6.0", r"Flit Mode")
+rule(r"PL-0[124]", "f_place", "6.0", r"Flit Mode")
 rule(r"DL-0[1-9]|DL-1[0-9]|DL-2[01]", "f_flit", "6.0", r"Flit Sequence Number|Flit Mode")
 rule(r"DL-22", "f_dllp", "6.0", r"Flit Mode")
 rule(r"FC-0[1-4]", "f_fcinit", "6.0", r"dedicated credit|Shared Credit|shared credit")
@@ -263,7 +282,7 @@ rule(r"(PT|RT)-TL-06", "tl_cpl", "1.0", r"Configuration Request Retry Status",
 rule(r"(PT|RT)-TL-07", "tl_split", "1.0", r"naturally aligned address boundaries|Read Completion Boundary", anchor_late_ok=True)
 rule(r"(PT|RT)-TL-08", "tl_cpl", "1.0", r"Completion headers must supply the same values for the Requester ID, Tag, Attribute")
 rule(r"(PT|RT)-FL-01", "tl_flr", "2.0", r"Function Level Reset")
-rule(r"(PT|RT)-FL-06|(PT|RT)-VF-0[1-4]", "tl_sriov", "4.0", r"Virtual Function")
+rule(r"(PT|RT)-FL-06|(PT|RT)-VF-0[1-4]", "tl_sriov", "4.0", r"Virtual Function", eff="3.0", note="SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)")
 rule(r"(PT|RT)-RP-0[23]", "tl_rp", "1.0", r"Type 1 Configuration Space Header")
 rule(r"RT-PT-01", "tl_ptm", "4.0", r"Precision Time Measurement")
 
@@ -287,7 +306,9 @@ topic("c_dsn", "Device Serial Number extended capability", r"^Device Serial Numb
 topic("c_ari", "ARI extended capability", r"^ARI Extended Capability$", r30="7.8.7", r40="7.8.7")
 topic("c_sriov", "SR-IOV extended capability", r"^SR-IOV Extended Capability$")
 topic("c_flr", "Function Level Reset", r"^Function.Level Reset \(FLR\)$")
-rule(r"CS-HDR-0[1-6]|CS-CAP-01", "c_hdr", "1.0", r"Header Type|Capabilities Pointer", anchor_late_ok=True)
+rule(r"CS-HDR-0[1-46]|CS-CAP-01", "c_hdr", "1.0", r"Header Type|Capabilities Pointer", anchor_late_ok=True)
+topic("c_bar", "Base Address Registers", r"^Base Address Registers")
+rule(r"CS-HDR-05", "c_bar", "1.0", r"Base Address Register", anchor_late_ok=True, explicit={10: "5.5.2"})
 rule(r"CS-PM-01", "c_pm", "1.0", r"No_Soft_Reset", chg=[("2.0", "No_Soft_Reset bit and PCI Power Management version 1.2 (PM capability version 011b)", r"No_Soft_Reset")], anchor_late_ok=True)
 rule(r"CS-MSI-01", "c_msi", "2.0", r"Multiple Message Enable", anchor_late_ok=True)
 rule(r"CS-PCIE-01", "c_pcie", "1.0", r"Capability Version", chg=[("2.0", "Capability Version is 2h (1h in 1.0); software must accept higher versions", r"hardwired to 2h")])
@@ -303,10 +324,11 @@ rule(r"CS-PCIE-07", "c_linkctl2", "2.0", r"Target Link Speed")
 rule(r"CS-PCIE-08", "c_devctl2", "2.0", r"Completion Timeout Value",
      chg=[("4.0", "10-Bit Tag Requester Enable (bit 12) is added to Device Control 2", r"10-Bit Tag Requester Enable")])
 rule(r"CS-MSIX-01", "c_msix", "2.0", r"MSI-X")
-rule(r"CS-EXT-01", "c_ext", "1.0", r"Next Capability Offset")
+topic("c_exth", "PCI Express Extended Capability Header", r"^PCI Express Extended Capability Header$", r10="5.9.1", r20="7.9.1", r30="7.9.1")
+rule(r"CS-EXT-01", "c_exth", "1.0", r"Next Capability Offset")
 rule(r"CS-EXT-02", "c_dsn", "1.0", r"Device Serial Number")
 rule(r"CS-EXT-03", "c_ari", "3.0", r"Alternative Routing-ID")
-rule(r"CS-SRIOV-0[123]", "c_sriov", "4.0", r"First VF Offset", note="SR-IOV (a separate specification before) is part of Base from 4.0")
+rule(r"CS-SRIOV-0[123]", "c_sriov", "4.0", r"First VF Offset", eff="3.0", note="SR-IOV is a companion specification (2007) before it is in the Base text of 4.0; cores built to Base 3.0 (PG023-era) implement it, so the checkers apply the rule from 3.0")
 rule(r"CS-FLR-01", "c_flr", "2.0", r"Function Level Reset")
 
 

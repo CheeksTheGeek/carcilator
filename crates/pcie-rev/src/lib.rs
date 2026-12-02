@@ -23,7 +23,7 @@ pub use limits::{DECISIONS, Decision, Limits, MSG_CODES, MsgCode, SPEC_RATES, ms
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-/// A Base Specification revision. Base 1.1 is not in the text set that was read; it is accepted by [`SpecRev::parse`] as 1.0.
+/// A Base Specification revision. Base 1.1 is not in the text set that was read and is not accepted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum SpecRev {
     V1_0,
@@ -49,10 +49,10 @@ impl SpecRev {
         self as usize
     }
 
-    /// `"1.0"`, `"1.1"` (read as 1.0), `"2.0"` .. `"6.0"`, also `"10"`, `"20"` .. `"60"` and `"V3_0"`.
+    /// `"1.0"` .. `"6.0"`, also `"10"`, `"20"` .. `"60"` and `"V3_0"`; `"1.1"` is rejected (no text of it was read).
     pub fn parse(s: &str) -> Option<SpecRev> {
         match s.trim().trim_start_matches(['v', 'V']).replace('_', ".").as_str() {
-            "1.0" | "1.1" | "10" | "11" => Some(SpecRev::V1_0),
+            "1.0" | "10" => Some(SpecRev::V1_0),
             "2.0" | "20" => Some(SpecRev::V2_0),
             "3.0" | "30" => Some(SpecRev::V3_0),
             "4.0" | "40" => Some(SpecRev::V4_0),
@@ -127,8 +127,11 @@ pub struct Change {
 pub struct Hist {
     pub id: &'static str,
     pub kind: Kind,
-    /// First revision in which the rule exists.
+    /// First revision whose Base text carries the rule.
     pub intro: SpecRev,
+    /// First revision at which the checkers apply the rule: `intro`, or earlier where the feature was delivered by a companion
+    /// specification or an ECN that cores of that era implement (SR-IOV).
+    pub eff: SpecRev,
     /// First revision in which it no longer exists.
     pub gone: Option<SpecRev>,
     /// The section the rule belongs to.
@@ -144,6 +147,15 @@ pub struct Hist {
 impl Hist {
     /// Does the rule exist at `rev`?
     pub fn applies(&self, rev: SpecRev) -> bool {
+        match self.kind {
+            // PIPE and interface-guide rules do not change with the Base revision: `intro` records the Base revision that first needs the feature
+            Kind::Pipe | Kind::Vendor => true,
+            Kind::Base | Kind::Model => rev >= self.eff && self.gone.is_none_or(|g| rev < g),
+        }
+    }
+
+    /// Does the Base text of `rev` carry the rule? (The clause columns of the documentation follow this, not [`Hist::applies`].)
+    pub fn in_text(&self, rev: SpecRev) -> bool {
         rev >= self.intro && self.gone.is_none_or(|g| rev < g)
     }
 }
@@ -172,7 +184,7 @@ mod tests {
     #[test]
     fn parse_and_order() {
         assert_eq!(SpecRev::default(), SpecRev::V6_0);
-        assert_eq!(SpecRev::parse("1.1"), Some(SpecRev::V1_0));
+        assert_eq!(SpecRev::parse("1.1"), None);
         assert_eq!(SpecRev::parse("v3_0"), Some(SpecRev::V3_0));
         assert_eq!(SpecRev::parse("7.0"), None);
         for (i, r) in SpecRev::ALL.iter().enumerate() {

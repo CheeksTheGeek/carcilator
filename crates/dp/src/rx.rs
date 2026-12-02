@@ -309,12 +309,13 @@ impl LinkRx {
             if s == Sym::k(BF) && matches!(ln.h(1), Some(x) if x == Sym::k(BS) || x == Sym::k(SR)) {
                 ln.pat = Pat::Normal;
             }
-            // default framing: the first BS / SR after the training pattern was switched off that is not the comma of TPS2 / TPS3 (D11.6 / D30.3 follow it)
+            // default framing: the first BS / SR after the training pattern was switched off that is followed by a data symbol other than the D11.6 / D30.3 of the TPS2 / TPS3 comma (a BS is never followed by a
+            // control symbol in the default framing mode: a K28.5 before a control symbol is the last comma of a training pattern that was cut off)
             if !enh
                 && train_over
                 && ln.pat != Pat::Normal
                 && matches!(ln.h(1), Some(x) if x == Sym::k(BS) || x == Sym::k(SR))
-                && (s.k || (s.d != D11_6 && s.d != D30_3))
+                && !s.k && s.d != D11_6 && s.d != D30_3
             {
                 ln.pat = Pat::Normal;
             }
@@ -402,7 +403,7 @@ impl LinkRx {
                     && self.train_over
                     && (prev[0] == Sym::k(BS) || prev[0] == Sym::k(SR))
                     && self.lanes_same(&prev)
-                    && (c[0].k || (c[0].d != D11_6 && c[0].d != D30_3))
+                    && !c[0].k && c[0].d != D11_6 && c[0].d != D30_3
                 {
                     // default framing: the lone BS / SR of the first sequence after the training pattern; this cycle is the first VB-ID symbol
                     self.seq_start = self.t - 2;

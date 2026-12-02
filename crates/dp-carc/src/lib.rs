@@ -14,7 +14,7 @@
 //! (an IRQ_HPD pulse of 600 us once the first frame has been received, after `us`), `+DP_IRQW=us` (its width), `+DP_SLOWREPLY` (the reply starts 400 us late),
 //! `+DP_HPDGLITCH` (a 300 us HPD low pulse).
 //!
-//! Output lines: `DP VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` per violation (at most 40), at the end `DP E2E PASS [<instance>] <counters>` or
+//! Output lines: `DP VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` per violation (at most 5 per rule id), at the end `DP E2E PASS [<instance>] <counters>` or
 //! `DP E2E FAIL [<instance>]: <reason>`, then `DP RULES [<instance>] <sorted ids>`, then `$finish`.
 
 mod dm;
@@ -29,7 +29,8 @@ use dp::lttpr::Lttpr;
 use dp::sink::{LaneObs, Pat, Sink, SinkCfg, SinkFault};
 use dp::sym::Sym;
 
-const PRINT_LIMIT: usize = 40;
+/// Violation lines printed per rule id.
+const PER_RULE_PRINT: u32 = 5;
 const US: u64 = 1_000_000;
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
@@ -183,6 +184,8 @@ pub struct DpSink {
     first_frame_t: Option<u64>,
     n128_syncs0: Option<u64>,
     printed: usize,
+    /// Violation lines printed per rule id (at most `PER_RULE_PRINT` each: a source that breaks one rule on every symbol must not hide the other rules).
+    printed_by: std::collections::BTreeMap<&'static str, u32>,
     first_violation: Option<u64>,
     first_violation_t: u64,
     settle_ps: u64,
@@ -194,6 +197,8 @@ pub struct DpSink {
     reported: bool,
     aux_bursts: u64,
     expect: Video,
+    /// `FOREIGN = 1`: the source is not ours (an open-source design, tools/oss/dpv.sh): the video the sink expects is the documented 800x600 stream of that design, every pixel CCh (its constant PIX_80 is 9'b011001100 = 0CCh).
+    foreign: bool,
     last_t: u64,
 }
 
@@ -390,6 +395,7 @@ impl Foreign for DpSink {
             first_frame_t: None,
             n128_syncs0: None,
             printed: 0,
+            printed_by: std::collections::BTreeMap::new(),
             first_violation: None,
             first_violation_t: 0,
             settle_ps: init.plusarg("DP_SETTLE=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(1500) * US,
@@ -399,7 +405,13 @@ impl Foreign for DpSink {
             cyc: 0,
             reported: false,
             aux_bursts: 0,
-            expect: Video { vtotal: g("VTOT", 9) as u16, hw: g("HWP", 32) as u16, htotal: g("HWP", 32) as u16 + 16, vh: g("VHP", 6) as u16, vstart: if g("VTOT", 9) - g("VHP", 6) >= 2 { 2 } else { 1 }, misc1: u8::from(g("ILACE", 0) == 2), ..Video::default() },
+            foreign: g("FOREIGN", 0) != 0,
+            expect: if g("FOREIGN", 0) != 0 {
+                // the header of hamsternz/DisplayPort_Verilog src/test_streams/test_source_800_600_RGB_444_ch2.v: 800x600 in 1056x628, sync 128 / 4, start 216 / 27 (V_start is 12'h01b = 27; the comment of the file says 37), active low syncs, M 012F68h N 080000h, synchronous clock RGB 8 bpc
+                Video { hw: 800, vh: 600, htotal: 1056, vtotal: 628, hstart: 216, vstart: 27, hsw: 128, vsw: 4, hsp: false, vsp: false, misc0: 0x21, misc1: 0, mvid: 0x01_2F68, nvid: 0x08_0000 }
+            } else {
+                Video { vtotal: g("VTOT", 9) as u16, hw: g("HWP", 32) as u16, htotal: g("HWP", 32) as u16 + 16, vh: g("VHP", 6) as u16, vstart: if g("VTOT", 9) - g("VHP", 6) >= 2 { 2 } else { 1 }, misc1: u8::from(g("ILACE", 0) == 2), ..Video::default() }
+            },
             last_t: 0,
         }
     }
@@ -840,8 +852,9 @@ impl DpSink {
                     for (x, px) in row.iter().enumerate() {
                         // an interlaced field carries the frame lines 2 k + field
                         let fy = f.field.map_or(y, |fl| 2 * y + usize::from(fl));
-                        if *px != pixel(x, fy) {
-                            bad = Some(format!("pixel ({x},{fy}) is {px:02x?}, {:02x?} expected", pixel(x, fy)));
+                        let want = if self.foreign { [0xcc; 3] } else { pixel(x, fy) };
+                        if *px != want {
+                            bad = Some(format!("pixel ({x},{fy}) is {px:02x?}, {want:02x?} expected"));
                             break 'o;
                         }
                     }
@@ -875,7 +888,10 @@ impl DpSink {
             self.first_violation_t = t;
         }
         while self.printed < self.chk.viol.len() {
-            if !self.quiet && self.printed < PRINT_LIMIT {
+            let id = self.chk.viol[self.printed].rule.id();
+            let n = self.printed_by.entry(id).or_insert(0);
+            *n += 1;
+            if !self.quiet && *n <= PER_RULE_PRINT {
                 io.print(&format!("DP VIOLATION [{}] {}\n", self.name, self.chk.viol[self.printed]));
             }
             self.printed += 1;

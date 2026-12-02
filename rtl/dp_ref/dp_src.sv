@@ -367,6 +367,8 @@ module dp_src #(
   initial fb_eq = 1'b0;
   integer     nl;
   reg         enh, tps3, tps4;
+  // framing (DP 1.1 2.2.1.1 / 2.2.1.2): ENHANCED_FRAME_EN as written to the sink (fault 7 leaves it out: DP-D5) selects BS BF BF BS (4 symbols) or the lone BS / SR
+  wire        enhf = enh && (fault != 8'd7);
   reg  [6:0]  rdi;
   reg  [7:0]  vs, pe;               // per lane 2 bits
   reg  [7:0]  lastadj0, lastadj1;
@@ -1383,14 +1385,17 @@ module dp_src #(
   function integer apl(input integer x);
     apl = 1 + NDATA + ((NDATA - 1) / vv(0)) * (32 - vv(0));
   endfunction
+  function integer sq(input integer x);
+    sq = enhf ? 4 : 1;                // symbols of a BS / SR sequence
+  endfunction
   function integer tvb(input integer x);
-    tvb = apl(0) + 4;
+    tvb = apl(0) + sq(0);
   endfunction
   function integer tmsa(input integer x);
-    tmsa = apl(0) + 4 + 3 * REPV;
+    tmsa = apl(0) + sq(0) + 3 * REPV;
   endfunction
   function integer lpn(input integer x);
-    lpn = apl(0) + 4 + 3 * REPV + HBLANK;
+    lpn = apl(0) + sq(0) + 3 * REPV + HBLANK;
   endfunction
   localparam integer MSA_LEN = (LANES == 4) ? 12 : (LANES == 2) ? 21 : 40;
   localparam [7:0] K_BE = 8'hfb, K_FS = 8'hfe, K_FE = 8'hf7, K_BS = 8'hbc, K_SR = 8'h1c, K_BF = 8'h7c, K_SS = 8'h5c, K_SE = 8'hfd, K_RES = 8'h9c;
@@ -1801,13 +1806,13 @@ module dp_src #(
         4'd5: begin
           // Idle Pattern: BS sequence, VB-ID, Mvid, Maud, zeros up to the period
           for (q = 0; q < 4; q = q + 1) sym[q] = 9'd0;
-          if (ic < 4) begin
+          if (ic < sq(0)) begin
             if (ic == 0) bsn = bsn + 1;
             if (ic == 0 && $test$plusargs("DP_DBGIDLE")) $display("IDLE BS %0d at %0t", bsn, $time);
             for (q = 0; q < 4; q = q + 1) sym[q] = bs_sym(ic, ((fault == 8'd18) ? (bsn > 1 && ((bsn - 1) % 512) == 0) : (fault == 8'd25) ? (((bsn - 1) % 10) == 0) : (((bsn - 1) % 512) == 0)));
-          end else if (ic < 4 + 3 * REPV) begin
+          end else if (ic < sq(0) + 3 * REPV) begin
             vbb = 8'h09;
-            for (q = 0; q < 4; q = q + 1) sym[q] = ((ic - 4) % 3 == 0) ? {1'b0, vbb} : 9'd0;
+            for (q = 0; q < 4; q = q + 1) sym[q] = ((ic - sq(0)) % 3 == 0) ? {1'b0, vbb} : 9'd0;
           end
           ic = ic + 1;
           if (ic >= ((fault == 8'd23) ? 4096 : IDLE_LEN)) ic = 0;
@@ -1996,7 +2001,7 @@ module dp_src #(
         if (scr_on && !sym[q][8]) outs[q] = {1'b0, sym[q][7:0] ^ mk};
         srsym = sym[q][8] && sym[q][7:0] == K_SR;
         if (scr_on) lfsr[q] = scr_next(lfsr[q]);
-        if (scr_on && srsym && hist[q][2]) lfsr[q] = 16'hffff;
+        if (scr_on && srsym && (!enhf || hist[q][2])) lfsr[q] = 16'hffff;
         hist[q] = {hist[q][1:0], srsym};
       end
       end

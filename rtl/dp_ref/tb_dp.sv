@@ -22,6 +22,8 @@ module tb;
   parameter integer NEED_VS   = 1;
   parameter integer NEED_PE   = 1;
   parameter integer RD_INTERVAL = 0;
+  parameter integer DPCD_REV  = 20;         // DPCD revision of the sink (0x14); 17 (0x11) with ENH_FRAME = 0: a DisplayPort 1.1 sink, the source then uses the default (single symbol) framing
+  parameter integer ENH_FRAME = 1;          // ENHANCED_FRAME_CAP of the sink
   parameter integer TPS3      = 1;
   parameter integer TPS4      = 1;
   parameter integer FRAMES    = 3;
@@ -86,7 +88,7 @@ module tb;
   wire aux_o, aux_oe, aux_rx, aux_rx_oe, hpd, failed;
 
   dp_sink #(.LANES(LANES), .CODING(CODING), .SINK_RATE(SINK_RATE), .SINK_LANES(SINK_LANES), .CR_MAX_RATE(CR_MAX_RATE), .EQ_MAX_RATE(EQ_MAX_RATE), .EQ_MAX_LANES(EQ_MAX_LANES),
-            .NEED_VS(NEED_VS), .NEED_PE(NEED_PE), .RD_INTERVAL(RD_INTERVAL), .TPS3(TPS3), .TPS4(TPS4), .FRAMES(FRAMES), .HPD_US(HPD_US), .REPLY_US(REPLY_US),
+            .NEED_VS(NEED_VS), .NEED_PE(NEED_PE), .RD_INTERVAL(RD_INTERVAL), .DPCD_REV(DPCD_REV), .ENH_FRAME(ENH_FRAME), .TPS3(TPS3), .TPS4(TPS4), .FRAMES(FRAMES), .HPD_US(HPD_US), .REPLY_US(REPLY_US),
             .IDLE_SYNCS(IDLE_SYNCS), .RATES128(RATES128), .SDP(SDP), .MST(MST), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .LFRAMES(LFRAMES), .FEC(FEC), .FECBLKS(FECBLKS), .FEC128(FEC128), .LTTPR(LTTPR), .LTTPR_US(LTTPR_US), .LTTPR_RDI(LTTPR_RDI), .MSTVID(MSTVID), .MSTMTPS(MSTMTPS), .PWR(PWR), .WAKE_US(WAKE_US), .LTTPR_WAKE(LTTPR_WAKE), .PR(PR), .VTOT(VTOT), .MSTB(MSTB), .HWP(HWP), .VHP(VHP), .ILACE(ILACE), .SBM(SBM)) sink (
     .lclk(lclk), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv), .ml_c(ml_c), .ml_cv(ml_cv),
     .ml_sb0(ml_sb0), .ml_sb1(ml_sb1), .ml_sb2(ml_sb2), .ml_sb3(ml_sb3), .ml_sbv(ml_sbv), .ml_wv(ml_wv),

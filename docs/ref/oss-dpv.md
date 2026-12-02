@@ -39,10 +39,21 @@ the 3840x2160 YCbCr 4:2:2 stream, which needs 10 M symbol clocks per frame; the 
 | `DP-L6` HonourAdjust (2) | after the sink's ADJUST_REQUEST asks for voltage swing level 1, the design writes level 0 again to TRAINING_LANEx_SET: its `clock_voltage_*` states walk the swing levels themselves and only read the request in the `clock_adjust` state | design |
 | `DP-L11` PatternSelect (1, only towards a TPS3 / TPS4 sink) | equalization always uses TPS2; the DPCD says TPS3 and TPS4 are supported (DP2 3.5.1.2: use the highest) | design; the second run (`tps12`: a sink without TPS3 / TPS4) shows it gone |
 
-Model limitation, not fixed: after the training the sink model returns from "training pattern" to "normal" only on `BS BF` (enhanced framing). This design's non-enhanced idle pattern
-(BS, VB-ID, Mvid, Maud) is therefore not recognised: `idle_seqs=0 lines=0`, and with a DPCD 1.1 sink (`+DPCD_REV=0x11 +ENH_FRAME=0`, config `dp11` of the script, kept out of the default gate) `DP-L13`
-(a training pattern still on the link) is reported although the link carries the idle pattern. The main-link video of this design is therefore not judged. Supporting non-enhanced framing needs
-the receiver in `crates/dp/src/rx.rs` to know the framing mode (`Checker::enh` already tracks ENHANCED_FRAME_EN) and the framing rules (BsSequence) to accept a single BS; that is a change of the
-catalogue, not done here. `DPCD_REV` and `ENH_FRAME` are new parameters of `dp_sink` (default 0x14 / 1, unchanged behaviour).
+Model limitation, **fixed** (2026-12): the sink model used to return from "training pattern" to "normal" only on `BS BF` (enhanced framing), so this design's idle pattern (a lone BS, VB-ID, Mvid,
+Maud) was not recognised and a DPCD 1.1 sink got `DP-L13`. Non-enhanced framing is legal (DP 1.1 2.2.1.1, 2.2.1.2, Table 2-1: ENHANCED_FRAME_EN, DPCD 00101h bit 7, is written only when both ends
+support it; DP 1.2 and later require it, DP-D5). The receiver (`crates/dp/src/rx.rs`) now takes the framing mode from the link configuration (the checker and the sink observe 00101h, `LinkRx::enhanced`) and
+parses BS / SR as single symbols in the default mode; the end of the training pattern is the first BS / SR after TRAINING_PATTERN_SET was written to 00h that is followed by a data symbol other than the
+D11.6 / D30.3 of the TPS2 / TPS3 comma (`LinkRx::train_over`); the scrambler resets at the single SR. Tests: `crates/dp/tests/framing.rs`; E2E configs `d11`, `d11x1` of `tools/dp/run_all.sh` (our own source,
+`dp_src.sv`, frames its stream by the ENHANCED_FRAME_EN it wrote).
+
+Config `dp11` of the script (a DPCD 1.1 sink without enhanced framing, in the default gate): training, then the idle pattern; the checker reports exactly `DP-A2 DP-L6 DP-M6` (no `DP-L13`, no
+`DP-D5` since the sink has no ENHANCED_FRAME_CAP): `DP-M6` is the design's first BS sequence being a BS where DP2 3.1.6 wants an SR (the design sends SR at its own cadence, sequence 283 and every 512 after
+that, and its scrambler is only reset then).
+
+Config `dp11v` (in the default gate): the same link with the design's own 800x600 video. The sink judges the stream and compares each received frame with the stream documented in the design's source
+(`src/test_streams/test_source_800_600_RGB_444_ch2.v`): MSA hw 800, vh 600, htotal 1056, vtotal 628, hsw 128, vsw 4, hstart 216, vstart 27 (the file's constant is 12'h01b, its comment says 37), active-low
+syncs, Mvid 012F68h, Nvid 080000h, 800 x 600 pixels of CCh (the constant the file calls PIX_80 is 9'b011001100). **Result: the first frame is bit-exact** (`frames=1 lines=995`), and the script requires
+at least one frame and none that differs; the other rules reported are the design's: `DP-M7` (its dummy symbols are 03h, DP2 2.2.1.4 wants all zeros before scrambling; DP 1.1 does not state a value, so
+this is a DP2 finding), `DP-M11` (the stream starts mid-frame: no MSA packet in the vertical blanking before the first frame), `DP-M6` (as above) and the earlier `DP-A2`, `DP-L6`.
 
 Other changes: the sink's `DP E2E FAIL` line now ends with `(trainings_ok= frames= lines= idle_seqs= aux_bursts=)` (the script reads `trainings_ok`).

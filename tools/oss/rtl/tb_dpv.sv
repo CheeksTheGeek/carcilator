@@ -18,8 +18,9 @@ module tb;
   parameter int FRAMES = 0;           // 0: the run ends shortly after the link training; >= 1: the sink also judges the video it receives (its bit-exact frame comparison fails against this design's test pattern, the rules it reports are what is read)
   parameter int DPCD_REV = 20;        // DPCD revision of the sink (0x14), 17 (0x11): a DisplayPort 1.1 sink
   parameter int ENH_FRAME = 1;        // ENHANCED_FRAME_CAP of the sink
+  parameter int FOREIGN = 0;          // 1: the sink expects this design's documented 800x600 stream (MSA fields and grey pixels) instead of its own test pattern
   parameter int TPS34 = 1;            // 1: the sink supports TPS3 and TPS4 (the sink model's default), 0: only TPS1 / TPS2 (a DisplayPort 1.1 era sink)
-  parameter longint WATCH_MS = 40;
+  parameter longint WATCH_MS = 40;   // (the video runs set -GWATCH_MS: an 800x600 frame is 16.6 ms of link time)
 
   logic clk100 = 1'b0;
   always #5000 clk100 = ~clk100;
@@ -71,7 +72,7 @@ module tb;
   wire [3:0] vs = swing_0p8 ? 4'd2 : swing_0p6 ? 4'd1 : 4'd0;
   wire [3:0] pe = preemp_6p0 ? 4'd2 : preemp_3p5 ? 4'd1 : 4'd0;
 
-  dp_sink #(.LANES(LANES), .CODING(0), .SINK_RATE(8'h0a), .SINK_LANES(LANES), .CR_MAX_RATE(8'h0a), .EQ_MAX_RATE(8'h0a), .EQ_MAX_LANES(LANES), .TPS3(TPS34), .TPS4(TPS34), .DPCD_REV(DPCD_REV), .ENH_FRAME(ENH_FRAME), .FRAMES(FRAMES)) sink (
+  dp_sink #(.LANES(LANES), .CODING(0), .SINK_RATE(8'h0a), .SINK_LANES(LANES), .CR_MAX_RATE(8'h0a), .EQ_MAX_RATE(8'h0a), .EQ_MAX_LANES(LANES), .TPS3(TPS34), .TPS4(TPS34), .DPCD_REV(DPCD_REV), .ENH_FRAME(ENH_FRAME), .FRAMES(FRAMES), .FOREIGN(FOREIGN)) sink (
     .lclk(lclk), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(32'd0), .ml_w1(32'd0), .ml_w2(32'd0), .ml_w3(32'd0), .ml_cdi(16'd0), .ml_cdiv(4'd0), .ml_c(40'd0),
     .ml_cv(1'b0), .ml_sb0(32'd0), .ml_sb1(32'd0), .ml_sb2(32'd0), .ml_sb3(32'd0), .ml_sbv(1'b0), .ml_wv(1'b0),
     .tx_vs({4{vs}}), .tx_pe({4{pe}}), .mst_mtp(1'b0), .aux_tx(auxch_out), .aux_tx_oe(~auxch_tri), .aux_rx(aux_rx), .aux_rx_oe(aux_rx_oe), .hpd(hpd));

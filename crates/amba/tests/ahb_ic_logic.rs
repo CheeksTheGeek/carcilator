@@ -201,6 +201,35 @@ fn multibus_reset_in_flight() {
     }
 }
 
+/// A reset while a handover is in progress, with Managers that jitter (random early changes, junk): the cycles after the reset depend on which Manager the reset left
+/// in its data phase, so the pins of the whole run are pinned (the digest is a characterisation, the rules are checked on the same log).
+#[test]
+fn multibus_reset_with_jittering_managers_pinned() {
+    amba::trace::enable();
+    let c = cfg();
+    for at in [9usize, 13, 17, 22, 30, 41] {
+        let mk = |n: u32, base: u64, early: u32| {
+            let b: Vec<Burst> = (0..8u64).map(|k| if k % 3 == 0 { wr4(base + k * 0x40, k as u8 * 16, k, (k % u64::from(n)) as u32, k == 3) } else { wr(base + k * 0x40, k as u8 * 16 + 1, k + 8, (k % u64::from(n)) as u32, k == 4, (k % 2) as u32) }).collect();
+            mgr(&c, n, early, b)
+        };
+        let mut r = Run::new(vec![mk(3, 0x800, 50), mk(2, 0xc00, 80), mk(4, 0x1000, 30)], &c);
+        for _ in 0..at {
+            r.step(true);
+        }
+        r.step(false);
+        r.step(false);
+        for _ in 0..120 {
+            r.step(true);
+        }
+        let (h, _) = check_rules(&r.log, 4);
+        assert_eq!(r.mb.handovers, h, "at {at}");
+        for cyc in &r.log {
+            amba::trace::note(&(cyc.owner, &cyc.sig, &cyc.view, &cyc.mgr));
+        }
+    }
+    amba::trace::check(0x4f206ea958bb1173);
+}
+
 #[test]
 fn bus_idle_tracks_the_data_phase_and_reset_clears_it() {
     let c = cfg();

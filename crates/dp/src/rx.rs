@@ -56,6 +56,8 @@ enum St {
 pub struct Frame {
     pub msa: Video,
     pub rows: Vec<Vec<[u8; 3]>>,
+    /// Interlaced stream: the field the rows belong to (0 top, 1 bottom; row `k` is frame line `2 k + field`), `None` for progressive video.
+    pub field: Option<u8>,
 }
 
 /// What the Panel Replay rules need of the stream (`pr.rs`): a complete VSC SDP (time of its SE, whether the line it follows is in the vertical blanking period) and the BE of an
@@ -118,6 +120,12 @@ pub struct LinkRx {
     pub record_ev: bool,
     pub pr_ev: Vec<PrEv>,
     last_vb: bool,
+    /// Interlaced video: the Interlace_Flag of the stream (None before the first video line or after an Idle Pattern) and the field of the current or last active run (1 before
+    /// the first one: the blanking that ends a frame comes after the bottom field).
+    pub il_stream: Option<bool>,
+    field: usize,
+    /// The link cycle accounting of the 97.6 % cap (`fecbw`).
+    pub bw: crate::fecbw::FecBw,
     /// Number of symbols the descrambler of lane 0 considers valid data (statistics).
     pub data_checked: u64,
     quiet: u32,
@@ -188,6 +196,9 @@ impl LinkRx {
             record_ev: false,
             pr_ev: vec![],
             last_vb: false,
+            il_stream: None,
+            field: 1,
+            bw: crate::fecbw::FecBw::new(),
             frame_sdps: vec![],
             fr_lines: 0,
             fr_active_start: None,
@@ -253,6 +264,8 @@ impl LinkRx {
         self.cur_rows.clear();
         self.prev_blank = true;
         self.msa_seen_blank = false;
+        self.il_stream = None;
+        self.field = 1;
         for l in &mut self.lane {
             l.valid = false;
         }
@@ -346,6 +359,15 @@ impl LinkRx {
                 self.v(Rule::SymbolSet, format!("reserved special symbol K{}.{} on lane {i}", s.d & 31, s.d >> 5));
             }
         }
+        let has_k = c.iter().take(n).any(|s| s.k);
+        let framing = has_k && matches!(c[0].d, BE | BS | SR | SS | SE);
+        let counted = match &self.st {
+            St::Train => false,
+            St::Seq { .. } | St::Vbid { .. } | St::Sdp { .. } => true,
+            St::Blank => framing,
+            St::Active => if has_k { framing } else { !self.in_stuff },
+        };
+        self.bw.cycle(counted);
         let st = std::mem::replace(&mut self.st, St::Blank);
         let prev = self.prev;
         self.prev = c;
@@ -477,9 +499,6 @@ impl LinkRx {
         if vb & 0x80 != 0 {
             m5.push("reserved bit 7 set");
         }
-        if vb & 6 != 0 {
-            m5.push("Interlace / FieldID set for progressive video");
-        }
         if nvs && vb & 1 == 0 {
             m5.push("NoVideoStream without VerticalBlanking");
         }
@@ -488,7 +507,7 @@ impl LinkRx {
         }
         if !nvs && let Some(m) = self.msa {
             let (vh, vt) = (m.vh as usize, m.vtotal as usize);
-            let must: Option<bool> = match self.kind {
+            let mut must: Option<bool> = match self.kind {
                 Kind::Active => {
                     self.a_idx += 1;
                     self.b_idx = 0;
@@ -499,6 +518,12 @@ impl LinkRx {
                     if self.b_idx == vt - vh { None } else { Some(true) }
                 }
             };
+            if self.il_stream == Some(true) && self.kind == Kind::Blank {
+                // the blanking after field `f` has the lines of that field: Vertical Total, one more after the bottom field of a frame with an odd number of lines
+                let odd = m.misc1 & 1 == 0;
+                let n = vt - vh + self.odd_extra(odd);
+                must = if self.b_idx == n { None } else { Some(true) };
+            }
             if let Some(f) = must
                 && (vb & 1 != 0) != f
                 && !self.line_bad
@@ -507,6 +532,41 @@ impl LinkRx {
             }
         } else if !nvs {
             if self.kind == Kind::Blank { self.b_idx += 1 } else { self.a_idx += 1 }
+        }
+        // interlaced video (DP2 2.2.4.2, Table 2-6): Interlace_Flag and FieldID_Flag
+        if nvs {
+            if vb & 4 != 0 {
+                self.v(Rule::InterlaceFlag, format!("VB-ID {vb:02x}: Interlace_Flag set while no video stream is transported"));
+            }
+            self.il_stream = None;
+            self.field = 1;
+        } else if !bad {
+            let il = vb & 4 != 0;
+            match self.il_stream {
+                Some(s) if s != il => {
+                    self.v(Rule::InterlaceFlag, format!("VB-ID {vb:02x}: Interlace_Flag {} where the stream had it {}", u8::from(il), u8::from(s)));
+                }
+                None => self.il_stream = Some(il),
+                _ => {}
+            }
+            // the stream's mode decides the FieldID reading (a line with a stray Interlace_Flag is reported once, by DP-I1)
+            let il = self.il_stream == Some(true);
+            let fid = vb & 2 != 0;
+            if !il {
+                if fid {
+                    self.v(Rule::FieldId, format!("VB-ID {vb:02x}: FieldID_Flag set in progressive video"));
+                }
+            } else if let Some(m) = self.msa {
+                // the VB-ID follows its line: after the last active line of field f (and in the blanking after it) FieldID is f, in the other active lines of field f it is 1 - f
+                let last = self.kind == Kind::Active && self.a_idx >= m.vh as usize;
+                let want = match self.kind {
+                    Kind::Active if !last => self.field == 0,
+                    _ => self.field == 1,
+                };
+                if fid != want && !self.line_bad {
+                    self.v(Rule::FieldId, format!("VB-ID {vb:02x}: FieldID_Flag {} in the {} of the {} field, {} expected", u8::from(fid), if last { "last active line" } else if self.kind == Kind::Active { "active line" } else { "blanking" }, if self.field == 0 { "top" } else { "bottom" }, u8::from(want)));
+                }
+            }
         }
         if !m5.is_empty() && !bad {
             self.v(Rule::VbidBits, format!("VB-ID {vb:02x}: {}", m5.join(", ")));
@@ -530,6 +590,11 @@ impl LinkRx {
             self.last_seq_start = None;
         }
         self.line_bad = false;
+    }
+
+    /// The lines the bottom field has more than the top field: one in a frame with an odd number of lines (Figure 2-20: 25 lines, 12 + 13).
+    fn odd_extra(&self, odd: bool) -> usize {
+        if self.field == 1 && odd { crate::mutation::limu("I_odd_extra", 1) as usize } else { 0 }
     }
 
     fn end_line_seq(&mut self, first: u8) {
@@ -573,7 +638,24 @@ impl LinkRx {
 
     fn start_active(&mut self) {
         let mut m9 = None;
-        if self.prev_blank {
+        if self.prev_blank && self.il_stream == Some(true) {
+            // interlaced: the blanking after the bottom field ends the frame and carries the MSA packet, the next active run is the top field
+            if let Some(m) = self.msa {
+                let odd = m.misc1 & 1 == 0;
+                let want = m.vtotal as usize - m.vh as usize + self.odd_extra(odd);
+                if self.b_idx != want {
+                    self.v(Rule::FieldLines, format!("{} blanking lines after the {} field, {} expected (Vertical Total {}, VHeight {}, {} lines per frame)", self.b_idx, if self.field == 0 { "top" } else { "bottom" }, want, m.vtotal, m.vh, if odd { "an odd number of" } else { "an even number of" }));
+                }
+            }
+            if self.field == 1 {
+                if !self.msa_seen_blank {
+                    self.v(Rule::MsaPacket, "no MSA packet in the vertical blanking period before the frame".into());
+                }
+                self.msa_seen_blank = false;
+            }
+            self.field = 1 - self.field;
+            self.a_idx = 0;
+        } else if self.prev_blank {
             let early = self.msa.is_some_and(|m| self.b_idx < m.vtotal as usize - m.vh as usize);
             if early {
                 m9 = Some(format!("BE after {} blank lines", self.b_idx));
@@ -602,6 +684,10 @@ impl LinkRx {
         self.in_stuff = false;
         self.last_fe = false;
         self.st = St::Active;
+        if !self.bw.running() {
+            self.bw.start();
+            self.bw.cycle(true);
+        }
         if self.record_ev {
             self.pr_ev.push(PrEv::Be { t: self.now_ps, line: self.a_idx as u32 });
         }
@@ -681,7 +767,8 @@ impl LinkRx {
         self.cur_rows.push(row);
         self.lines += 1;
         if self.cur_rows.len() == m.vh as usize {
-            self.frames.push(Frame { msa: m, rows: std::mem::take(&mut self.cur_rows) });
+            let field = (self.il_stream == Some(true)).then_some(self.field as u8);
+            self.frames.push(Frame { msa: m, rows: std::mem::take(&mut self.cur_rows), field });
         }
     }
 
@@ -725,6 +812,11 @@ impl LinkRx {
         if !same || !sane {
             self.v(Rule::MsaPacket, format!("MSA packet inconsistent ({})", if same { "fields do not fit the totals" } else { "layout" }));
         } else {
+            match self.il_stream {
+                Some(true) if v.misc1 & (crate::mutation::lim("I_stereo", 6) as u8) != 0 => self.v(Rule::InterlaceMsa, format!("MISC1 {:02x}: stereo attribute (bits 2:1) not 00b in an interlaced stream", v.misc1)),
+                Some(false) if v.misc1 & 1 != 0 => self.v(Rule::InterlaceMsa, format!("MISC1 {:02x}: bit 0 (Interlaced Vertical Total Even) set in a progressive stream", v.misc1)),
+                _ => {}
+            }
             self.msa = Some(v);
         }
     }

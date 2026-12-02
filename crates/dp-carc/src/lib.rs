@@ -360,7 +360,7 @@ impl Foreign for DpSink {
             cyc: 0,
             reported: false,
             aux_bursts: 0,
-            expect: Video { vtotal: g("VTOT", 9) as u16, ..Video::default() },
+            expect: Video { vtotal: g("VTOT", 9) as u16, hw: g("HWP", 32) as u16, htotal: g("HWP", 32) as u16 + 16, vh: g("VHP", 6) as u16, vstart: if g("VTOT", 9) - g("VHP", 6) >= 2 { 2 } else { 1 }, misc1: u8::from(g("ILACE", 0) == 2), ..Video::default() },
             last_t: 0,
         }
     }
@@ -777,8 +777,10 @@ impl DpSink {
                         break;
                     }
                     for (x, px) in row.iter().enumerate() {
-                        if *px != pixel(x, y) {
-                            bad = Some(format!("pixel ({x},{y}) is {px:02x?}, {:02x?} expected", pixel(x, y)));
+                        // an interlaced field carries the frame lines 2 k + field
+                        let fy = f.field.map_or(y, |fl| 2 * y + usize::from(fl));
+                        if *px != pixel(x, fy) {
+                            bad = Some(format!("pixel ({x},{fy}) is {px:02x?}, {:02x?} expected", pixel(x, fy)));
                             break 'o;
                         }
                     }
@@ -865,8 +867,8 @@ impl DpSink {
             let rx = &self.chk.rx;
             let r128 = &self.chk.rx128;
             io.print(&format!(
-                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} rs_blocks={} rs_frames={} wakes={} pr_vscs={} pr_entries={} pr_exits={} pr_su={} pr_crc={} br_ok1={} br_ok2={} br_vid1={} br_vid2={} br_fwd={} cycles={} link_violations=0\n",
-                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.chk.fec128.as_ref().map_or(0, |r| r.blocks), self.chk.fec128.as_ref().map_or(0, |r| r.frames), self.sink.wakes, self.chk.pr.vscs, self.chk.pr.entries, self.chk.pr.exits, self.chk.pr.su_vscs, self.chk.pr.crc_vscs, self.mstb.as_ref().map_or(0, |b| b.sink[0].ok), self.mstb.as_ref().map_or(0, |b| b.sink[1].ok), self.mstb.as_ref().map_or(0, |b| b.rx[0].bit_exact), self.mstb.as_ref().map_or(0, |b| b.rx[1].bit_exact), self.mstb.as_ref().map_or(0, |b| b.fwd), self.cyc
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} rs_blocks={} rs_frames={} wakes={} pr_vscs={} pr_entries={} pr_exits={} pr_su={} pr_crc={} br_ok1={} br_ok2={} br_vid1={} br_vid2={} br_fwd={} bw_windows={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.chk.fec128.as_ref().map_or(0, |r| r.blocks), self.chk.fec128.as_ref().map_or(0, |r| r.frames), self.sink.wakes, self.chk.pr.vscs, self.chk.pr.entries, self.chk.pr.exits, self.chk.pr.su_vscs, self.chk.pr.crc_vscs, self.mstb.as_ref().map_or(0, |b| b.sink[0].ok), self.mstb.as_ref().map_or(0, |b| b.sink[1].ok), self.mstb.as_ref().map_or(0, |b| b.rx[0].bit_exact), self.mstb.as_ref().map_or(0, |b| b.rx[1].bit_exact), self.mstb.as_ref().map_or(0, |b| b.fwd), self.chk.rx.bw.windows, self.cyc
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));

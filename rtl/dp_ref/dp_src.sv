@@ -49,6 +49,11 @@ module dp_src #(
   parameter integer PR      = 0,        // 8b/10b with FEC = 1: Panel Replay (DP2 2.17): PANEL REPLAY enable before the training, after FEC_DECODE_EN VSC SDPs (crates/dp/src/pr.rs) enter PR with a full frame, send a CRC, a no-update frame, a selective update and exit
   parameter integer VTOT    = 9,        // lines of a frame (a Panel Replay run needs a vertical blanking period of at least 50 us)
   parameter integer PWRGRANT = 0,       // 1 (PWR != 0): read the DPRX / LTTPR wake timeout requests and grant them (00119h bit 0, F0005h bit 7) before the sleep (DP2 5.2.5.1.1, 3.6.10.3)
+  parameter integer HWP     = 32,       // pixels of an active line (8b/10b video; the MSA packet describes them)
+  parameter integer VHP     = 6,        // active lines of a frame (VTOT counts all lines: VTOT >= VHP + 1)
+  parameter integer VALIDP  = 20,       // valid symbols per 32-symbol transfer unit (the rest is stuffing; fault 170: 32, no stuffing); 31: one stuffing symbol (FE alone)
+  parameter integer ILACE   = 0,        // 8b/10b video: 1 interlaced with an odd number of lines per frame (top field VTOT lines, bottom VTOT + 1), 2 even (DP2 2.2.4.2; VHP active lines per field)
+  parameter integer HBLK    = 40,       // dummy symbols after the VB-ID of a line (56 with SDP != 0 of the default build: the larger of the two)
   parameter integer FEC128  = 0         // 1 (CODING = 1): after link training the RS(198,194) FEC framer of DP2 3.5.2.11 puts the lane streams out as 32 serial bits per lane per clock (ml_sb0..3) with the pre-coding of 3.5.2.12
 ) (
   input  wire        lclk,
@@ -1287,21 +1292,34 @@ module dp_src #(
   // ---------------------------------------------------------------------------------------------------------------------------------
   // The 8b/10b main link at the logical-symbol level (crates/dp/src/ml.rs SstEnc)
   // ---------------------------------------------------------------------------------------------------------------------------------
-  localparam integer HW = 32, VH = 6, VT = VTOT, VALID = 20, HBLANK = (SDP != 0) ? 56 : 40;
+  localparam integer HW = HWP, VH = VHP, VT = VTOT, HBLANK = (SDP != 0 && HBLK < 56) ? 56 : HBLK;
+  localparam integer VSTART = (VT - VH >= 2) ? 2 : 1;
+  // valid symbols per transfer unit: fault 170 sends the stream without any stuffing (the link layer fully subscribed)
+  function integer vv(input integer x);
+    vv = (fault == 8'd170) ? 32 : VALIDP;
+  endfunction
   localparam integer SDPR = 1 + 2 * (4 / LANES) + 5 * (8 / LANES) + 1;     // rows of an SDP (14 / 26 / 50 on 4 / 2 / 1 lane)
   localparam integer NPX = (HW + LANES - 1) / LANES;
   localparam integer NDATA = NPX * 3;
-  localparam integer NGRP = (NDATA - 1) / VALID;
-  localparam integer AP_LEN = 1 + NDATA + NGRP * 12;
   localparam integer REPV = 4 / LANES;
-  localparam integer T_VB = AP_LEN + 4;
-  localparam integer T_MSA = T_VB + 3 * REPV;
-  localparam integer LP = AP_LEN + 4 + 3 * REPV + HBLANK;
+  function integer apl(input integer x);
+    apl = 1 + NDATA + ((NDATA - 1) / vv(0)) * (32 - vv(0));
+  endfunction
+  function integer tvb(input integer x);
+    tvb = apl(0) + 4;
+  endfunction
+  function integer tmsa(input integer x);
+    tmsa = apl(0) + 4 + 3 * REPV;
+  endfunction
+  function integer lpn(input integer x);
+    lpn = apl(0) + 4 + 3 * REPV + HBLANK;
+  endfunction
   localparam integer MSA_LEN = (LANES == 4) ? 12 : (LANES == 2) ? 21 : 40;
   localparam [7:0] K_BE = 8'hfb, K_FS = 8'hfe, K_FE = 8'hf7, K_BS = 8'hbc, K_SR = 8'h1c, K_BF = 8'h7c, K_SS = 8'h5c, K_SE = 8'hfd, K_RES = 8'h9c;
 
   reg  [3:0]  g_mode;
   integer     ti, lc, y, bsn, ic, vbn;
+  integer     fld;                              // interlaced video: the field of line y (0 top, 1 bottom)
   // MST time slot generator (g_mode 10, crates/dp/src/mst.rs MstEnc): one time slot per cycle on lane 0
   integer     msl, mpos, mtpn, act_left, mk_i;
   integer     ecf_run, ecf_k, mframes, vidx1, vidx2, vn, vy, vr, vb;
@@ -1405,8 +1423,8 @@ module dp_src #(
     integer gi;
     begin
       m2 = 8'h01; m1 = 8'h23; m0 = 8'h45; n2 = 8'h08; n1 = 8'h00; n0 = 8'h00;
-      ht0 = 8'h00; ht1 = 8'h30; hs0 = 8'h00; hs1 = 8'h06; hw0 = 8'h00; hw1 = 8'h20; vt0 = (VTOT >> 8) & 255; vt1 = VTOT & 255; vs0 = 8'h00; vs1 = 8'h02; vh0 = 8'h00; vh1 = 8'h06;
-      hsp = 8'h80; vsp = 8'h80; hswl = 8'h02; vswl = 8'h01; mi0 = 8'h21; mi1 = 8'h00;
+      ht0 = ((HW + 16) >> 8) & 255; ht1 = (HW + 16) & 255; hs0 = 8'h00; hs1 = 8'h06; hw0 = (HW >> 8) & 255; hw1 = HW & 255; vt0 = (VTOT >> 8) & 255; vt1 = VTOT & 255; vs0 = 8'h00; vs1 = VSTART; vh0 = (VH >> 8) & 255; vh1 = VH & 255;
+      hsp = 8'h80; vsp = 8'h80; hswl = 8'h02; vswl = 8'h01; mi0 = 8'h21; mi1 = ((ILACE == 2) ? 8'h01 : 8'h00) | ((fault == 8'd183) ? 8'h02 : 8'h00);
       ss = {1'b1, K_SS}; se = {1'b1, K_SE};
       msa_sym = 9'd0;
       if (LANES == 4) begin
@@ -1635,7 +1653,7 @@ module dp_src #(
 
   initial begin
     pr_run = 0; pr_send = 0; pr_off = 0; prf = 0; prb1 = 0; prx = 0; prw = 0; pry = 0; prh = 0;
-    g_mode = 0; ti = 0; lc = 0; y = VH; bsn = 0; ic = 0; frames = 0; fdone = 0; ml_d = 0; ml_k = 0; vbid_done = 0;
+    g_mode = 0; ti = 0; lc = 0; y = VH; fld = (ILACE != 0) ? 1 : 0; bsn = 0; ic = 0; frames = 0; fdone = 0; ml_d = 0; ml_k = 0; vbid_done = 0;
     for (q = 0; q < 4; q = q + 1) begin
       lfsr[q] = 16'hffff; hist[q] = 3'd0;
       for (r2 = 0; r2 < 8; r2 = r2 + 1) dly[q][r2] = 9'd0;
@@ -1650,7 +1668,7 @@ module dp_src #(
       end else begin
         if (g_mode == 4'd0 || (g_mode >= 4'd1 && g_mode <= 4'd4) || (m_mode >= 4'd1 && m_mode <= 4'd4)) bsn = 0;
         g_mode = m_mode;
-        ti = 0; lc = 0; ic = 0; y = VH; fdone = 0;
+        ti = 0; lc = 0; ic = 0; y = VH; fdone = 0; fld = (ILACE != 0) ? 1 : 0;
         if (m_mode == 4'd10) begin
           msl = 0; mpos = 0; mtpn = 0; sr_sent = 0; act_left = 0; act_want = 0;
           for (q = 0; q < 64; q = q + 1) actv[q] = 8'd0;
@@ -1720,20 +1738,20 @@ module dp_src #(
               endcase
             end
           end
-          if (lc == AP_LEN) bsn = bsn + 1;
+          if (lc == apl(0)) bsn = bsn + 1;
           for (q = 0; q < 4; q = q + 1) begin
             sym[q] = 9'd0;
-            if (lc < AP_LEN) begin
+            if (lc < apl(0)) begin
               if (y < VH) begin
                 if (lc == 0) sym[q] = {1'b1, K_BE};
                 else begin
                   cc = lc - 1;
-                  if (cc % 32 < VALID) begin
-                    di = (cc / 32) * VALID + (cc % 32);
+                  if (cc % 32 < vv(0)) begin
+                    di = (cc / 32) * vv(0) + (cc % 32);
                     px = di / 3;
                     xx = px * LANES + q;
-                    sym[q] = (xx < HW) ? {1'b0, pixel(xx, y, di % 3)} : 9'd0;
-                  end else if (cc % 32 == VALID) sym[q] = {1'b1, K_FS};
+                    sym[q] = (xx < HW) ? {1'b0, pixel(xx, (ILACE != 0) ? 2 * y + fld : y, di % 3)} : 9'd0;
+                  end else if (cc % 32 == vv(0) && vv(0) < 31) sym[q] = {1'b1, K_FS};   // 31: one stuffing symbol, FE alone (DP2 2.2.1.4)
                   else if (cc % 32 == 31) sym[q] = {1'b1, K_FE};
                   else sym[q] = 9'd0;
                 end
@@ -1744,40 +1762,49 @@ module dp_src #(
                 if (fault == 8'd26 && y == VH + 1 && lc == 1) sym[q] = {1'b1, K_RES};
               end
               if (fault == 8'd27 && y == 1 && lc == 0 && q == 1) sym[q] = 9'h011;
-            end else if (lc < T_VB) begin
-              sym[q] = bs_sym(lc - AP_LEN, ((fault == 8'd18) ? (bsn > 1 && ((bsn - 1) % 512) == 0) : (fault == 8'd25) ? (((bsn - 1) % 10) == 0) : (((bsn - 1) % 512) == 0)));
-              if (lc - AP_LEN == 2 && fault == 8'd16 && !fdone && y == VH + 1) sym[q] = {1'b1, K_BS};
-            end else if (lc < T_MSA) begin
-              cc = (lc - T_VB) % 3;
+            end else if (lc < tvb(0)) begin
+              sym[q] = bs_sym(lc - apl(0), ((fault == 8'd18) ? (bsn > 1 && ((bsn - 1) % 512) == 0) : (fault == 8'd25) ? (((bsn - 1) % 10) == 0) : (((bsn - 1) % 512) == 0)));
+              if (lc - apl(0) == 2 && fault == 8'd16 && !fdone && y == VH + 1) sym[q] = {1'b1, K_BS};
+            end else if (lc < tmsa(0)) begin
+              cc = (lc - tvb(0)) % 3;
               vbb = (y + 1 >= VH) ? 8'h01 : 8'h00;
+              if (ILACE != 0) begin
+                // Interlace_Flag in every line, FieldID_Flag changes at the VB-ID of the last active line of a field (Table 2-6)
+                vbb = vbb | 8'h04 | ((fault == 8'd181) ? 8'h02 : ((y + 1 >= VH) ? ((fld != 0) ? 8'h02 : 8'h00) : ((fld != 0) ? 8'h00 : 8'h02)));
+                if (fault == 8'd180 && frames == 1 && fld == 0 && y == 1) vbb = vbb & 8'hfb;   // the Interlace_Flag of one line (every lane and copy) is clear
+              end
               if (fault == 8'd17 && !fdone) vbb = vbb | 8'h80;
               sym[q] = (cc == 0) ? {1'b0, vbb} : (cc == 1) ? 9'h045 : 9'd0;
-            end else if (y == VH && lc - T_MSA < MSA_LEN && fault != 8'd22) begin
-              sym[q] = msa_sym(q, lc - T_MSA);
-            end else if (y == VH && fault == 8'd22 && lc - T_MSA < MSA_LEN - 1) begin
-              sym[q] = (lc - T_MSA == MSA_LEN - 2) ? {1'b1, K_SE} : msa_sym(q, lc - T_MSA);
-            end else if (PR != 0 && pr_send && lc >= T_MSA + pr_off && lc - T_MSA - pr_off < SDPR) begin
-              sym[q] = sdp_sym(2, q, lc - T_MSA - pr_off);
-            end else if (SDP != 0 && y == VH + 1 && lc - T_MSA < SDPR && !(SDP == 2 && fault == 8'd115)) begin
+            end else if (y == VH && (ILACE == 0 || fld == 1) && lc - tmsa(0) < MSA_LEN && fault != 8'd22) begin
+              sym[q] = msa_sym(q, lc - tmsa(0));
+            end else if (y == VH && (ILACE == 0 || fld == 1) && fault == 8'd22 && lc - tmsa(0) < MSA_LEN - 1) begin
+              sym[q] = (lc - tmsa(0) == MSA_LEN - 2) ? {1'b1, K_SE} : msa_sym(q, lc - tmsa(0));
+            end else if (PR != 0 && pr_send && lc >= tmsa(0) + pr_off && lc - tmsa(0) - pr_off < SDPR) begin
+              sym[q] = sdp_sym(2, q, lc - tmsa(0) - pr_off);
+            end else if (SDP != 0 && y == VH + 1 && lc - tmsa(0) < SDPR && !(SDP == 2 && fault == 8'd115)) begin
               // SDP = 1: the Audio INFOFRAME SDP; SDP = 2: the Audio_TimeStamp SDP here (fault 115 leaves it out, DP-Q3), the INFOFRAME SDP in the next line
-              sym[q] = sdp_sym((SDP == 2) ? 1 : 0, q, lc - T_MSA);
-            end else if (SDP == 2 && y == VH + 2 && lc - T_MSA < SDPR) begin
-              sym[q] = sdp_sym(0, q, lc - T_MSA);
-            end else if (SDP == 2 && fault == 8'd117 && y == VH - 2 && lc - T_MSA < SDPR) begin
+              sym[q] = sdp_sym((SDP == 2) ? 1 : 0, q, lc - tmsa(0));
+            end else if (SDP == 2 && y == VH + 2 && lc - tmsa(0) < SDPR) begin
+              sym[q] = sdp_sym(0, q, lc - tmsa(0));
+            end else if (SDP == 2 && fault == 8'd117 && y == VH - 2 && lc - tmsa(0) < SDPR) begin
               // an INFOFRAME SDP in the horizontal blanking of an active line (DP-Q3: the audio SDPs belong in the vertical blanking)
-              sym[q] = sdp_sym(0, q, lc - T_MSA);
-            end else if (fault == 8'd24 && y == VH + 1 && lc == T_MSA) begin
+              sym[q] = sdp_sym(0, q, lc - tmsa(0));
+            end else if (fault == 8'd24 && y == VH + 1 && lc == tmsa(0)) begin
               sym[q] = {1'b1, K_SS};
             end
           end
-          if (lc == AP_LEN + 3 && fault == 8'd16 && y == VH + 1) fdone = 1;
-          if (lc == T_MSA - 1 && fault == 8'd17) fdone = 1;
+          if (lc == apl(0) + 3 && fault == 8'd16 && y == VH + 1) fdone = 1;
+          if (lc == tmsa(0) - 1 && fault == 8'd17) fdone = 1;
           lc = lc + 1;
-          if (lc >= LP) begin
+          if (lc >= lpn(0)) begin
             lc = 0;
             y = y + 1;
-            if (y >= VT) begin
-              y = 0; frames = frames + 1;
+            if (y >= VT + (((ILACE == 1 && fld == 1) ? 1 : 0)) + (((fault == 8'd182 && ILACE != 0 && fld == 1) ? 1 : 0))) begin
+              y = 0;
+              if (ILACE != 0) begin
+                fld = 1 - fld;
+                if (fld == 0) frames = frames + 1;
+              end else frames = frames + 1;
               if (PR != 0) begin
                 if (pr_go && !pr_run) begin pr_run = 1; prf = 0; end
                 else if (pr_run) prf = prf + 1;

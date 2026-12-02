@@ -4,6 +4,7 @@
 
 mod branch_neg;
 mod fec_neg;
+mod ilace_neg;
 mod lttpr_neg;
 mod maint_neg;
 mod pr_neg;
@@ -441,7 +442,8 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::FecDuringTraining
         | Rule::FecRunning
         | Rule::FecCapability
-        | Rule::FecCountRead => fec_neg::neg(r),
+        | Rule::FecCountRead
+        | Rule::FecBandwidth => fec_neg::neg(r),
         Rule::LttprRecognition
         | Rule::LttprMode
         | Rule::LttprTransparent
@@ -463,6 +465,7 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::SdpMapping128
         | Rule::FreqAccuracy128 => v128neg::neg(r),
         Rule::LinkCycleTypes128 => v128neg::phy(4, Fault128::VidLaneMix, dp::v128::Fault::None, 1).0,
+        Rule::InterlaceFlag | Rule::FieldId | Rule::FieldLines | Rule::InterlaceMsa => ilace_neg::neg(r),
         Rule::SdpHeader | Rule::AudioTimestampRatio | Rule::SdpSchedule | Rule::DscEnable | Rule::DscCaps => sdps_neg::neg(r),
     }
 }

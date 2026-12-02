@@ -48,6 +48,11 @@ module tb;
   parameter integer PR        = 0;         // 8b/10b with FEC = 1: Panel Replay (README section 28)
   parameter integer VTOT      = 9;         // lines of a frame
   parameter integer PWR       = 0;         // 8b/10b: the source sleeps the DPRX (1: D3, 2: D3 with the AUX block powered) and wakes it again
+  parameter integer HWP       = 32;        // pixels per active line of the 8b/10b video
+  parameter integer VHP       = 6;         // active lines per frame
+  parameter integer VALIDP    = 20;        // valid symbols per 32-symbol transfer unit
+  parameter integer HBLK      = 40;        // dummy symbols after the VB-ID
+  parameter integer ILACE     = 0;         // 8b/10b interlaced video: 1 odd, 2 even number of lines per frame
   parameter integer PWRGRANT  = 0;         // PWR: the wake timeout requests are read and granted
   parameter integer WAKE_US   = 900;       // time (us) the DPRX needs to wake its AUX block (+DP_WAKE_US overrides)
   parameter integer LTTPR_WAKE = 0;        // EXTENDED_WAKE_TIMEOUT_REQUEST of every LTTPR (10 ms units, at most 5)
@@ -80,12 +85,12 @@ module tb;
 
   dp_sink #(.LANES(LANES), .CODING(CODING), .SINK_RATE(SINK_RATE), .SINK_LANES(SINK_LANES), .CR_MAX_RATE(CR_MAX_RATE), .EQ_MAX_RATE(EQ_MAX_RATE), .EQ_MAX_LANES(EQ_MAX_LANES),
             .NEED_VS(NEED_VS), .NEED_PE(NEED_PE), .RD_INTERVAL(RD_INTERVAL), .TPS3(TPS3), .TPS4(TPS4), .FRAMES(FRAMES), .HPD_US(HPD_US), .REPLY_US(REPLY_US),
-            .IDLE_SYNCS(IDLE_SYNCS), .RATES128(RATES128), .SDP(SDP), .MST(MST), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .LFRAMES(LFRAMES), .FEC(FEC), .FECBLKS(FECBLKS), .FEC128(FEC128), .LTTPR(LTTPR), .LTTPR_US(LTTPR_US), .LTTPR_RDI(LTTPR_RDI), .MSTVID(MSTVID), .MSTMTPS(MSTMTPS), .PWR(PWR), .WAKE_US(WAKE_US), .LTTPR_WAKE(LTTPR_WAKE), .PR(PR), .VTOT(VTOT), .MSTB(MSTB)) sink (
+            .IDLE_SYNCS(IDLE_SYNCS), .RATES128(RATES128), .SDP(SDP), .MST(MST), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .LFRAMES(LFRAMES), .FEC(FEC), .FECBLKS(FECBLKS), .FEC128(FEC128), .LTTPR(LTTPR), .LTTPR_US(LTTPR_US), .LTTPR_RDI(LTTPR_RDI), .MSTVID(MSTVID), .MSTMTPS(MSTMTPS), .PWR(PWR), .WAKE_US(WAKE_US), .LTTPR_WAKE(LTTPR_WAKE), .PR(PR), .VTOT(VTOT), .MSTB(MSTB), .HWP(HWP), .VHP(VHP), .ILACE(ILACE)) sink (
     .lclk(lclk), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv), .ml_c(ml_c), .ml_cv(ml_cv),
     .ml_sb0(ml_sb0), .ml_sb1(ml_sb1), .ml_sb2(ml_sb2), .ml_sb3(ml_sb3), .ml_sbv(ml_sbv), .ml_wv(ml_wv),
     .tx_vs(tx_vs), .tx_pe(tx_pe), .mst_mtp(mst_mtp), .aux_tx(aux_o), .aux_tx_oe(aux_oe), .aux_rx(aux_rx), .aux_rx_oe(aux_rx_oe), .hpd(hpd));
 
-  dp_src #(.LANES(LANES), .CODING(CODING), .MAXRATE(RATE), .SYM_PS(SYM_PS), .IDLE_LEN(IDLE_LEN), .SDP(SDP), .MST(MST), .PROBE(PROBE), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .FEC(FEC), .FECBLKS(FECBLKS), .FEC128(FEC128), .LTTPR(LTTPR), .MSTVID(MSTVID), .MSTECF(MSTECF), .PWR(PWR), .PWRGRANT(PWRGRANT), .PR(PR), .VTOT(VTOT), .MSTB(MSTB)) src (
+  dp_src #(.LANES(LANES), .CODING(CODING), .MAXRATE(RATE), .SYM_PS(SYM_PS), .IDLE_LEN(IDLE_LEN), .SDP(SDP), .MST(MST), .PROBE(PROBE), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .FEC(FEC), .FECBLKS(FECBLKS), .FEC128(FEC128), .LTTPR(LTTPR), .MSTVID(MSTVID), .MSTECF(MSTECF), .PWR(PWR), .PWRGRANT(PWRGRANT), .PR(PR), .VTOT(VTOT), .MSTB(MSTB), .HWP(HWP), .VHP(VHP), .VALIDP(VALIDP), .HBLK(HBLK), .ILACE(ILACE)) src (
     .lclk(lclk), .fault(fault), .hpd(hpd), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv), .ml_c(ml_c), .ml_cv(ml_cv),
     .ml_sb0(ml_sb0), .ml_sb1(ml_sb1), .ml_sb2(ml_sb2), .ml_sb3(ml_sb3), .ml_sbv(ml_sbv), .ml_wv(ml_wv),
     .tx_vs(tx_vs), .tx_pe(tx_pe), .mst_mtp(mst_mtp), .aux_o(aux_o), .aux_oe(aux_oe), .aux_i(aux_rx), .aux_ie(aux_rx_oe), .failed(failed));

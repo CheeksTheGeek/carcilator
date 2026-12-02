@@ -209,6 +209,7 @@ impl Checker {
         self.rx.now_ps = t;
         self.rx.push(c);
         self.drain_rx();
+        self.drain_bw();
         if self.pwr.awaiting_train {
             let (normal, trained) = (matches!(self.rx.pattern(0), Pat::Normal), self.trainings_ok > self.pwr.trainings_at_wake);
             self.pwr.link_cycle(normal, trained);
@@ -275,8 +276,25 @@ impl Checker {
     /// One 8b/10b symbol clock cycle as 10-bit code groups (one per lane, lane skew removed) for the FEC rules (`fecchk`).
     pub fn fec_cycle(&mut self, t: u64, codes: &[u16]) {
         self.t = t;
+        let before = self.fec.ll_n;
         self.fec.push(t, codes);
+        if self.fec.ll_n == before {
+            // an FEC code group (parity, FEC_PM, EN / DIS) is a link cycle that carries no Link Layer symbol
+            self.rx.bw.other();
+        }
         self.drain_fec();
+        self.drain_bw();
+    }
+
+    /// Judge the complete 97.6 % windows of the stream (DP-F14) once the DPTX set FEC_READY.
+    fn drain_bw(&mut self) {
+        for (counted, total) in std::mem::take(&mut self.rx.bw.closed) {
+            if self.fec.ready()
+                && let Some(m) = crate::fecbw::judge(counted, total)
+            {
+                self.v(Rule::FecBandwidth, m);
+            }
+        }
     }
 
     /// The context the Panel Replay rules judge an event in.

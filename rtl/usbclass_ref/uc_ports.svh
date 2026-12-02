@@ -38,6 +38,7 @@
   output logic [5:0]  in_st,
   output logic [32:0] in_len,
   output logic [2:0]  in_iso,
+  output logic [5:0]  in_hb,
   output logic [5:0]  out_st,
   output logic [2:0]  out_iso,
   input  logic [1:0]  rd_ep,

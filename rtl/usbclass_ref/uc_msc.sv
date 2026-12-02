@@ -30,6 +30,7 @@ module uc_msc (
   assign ep_if_out = 6'd0;
   assign in_iso = 3'd0;
   assign out_iso = 3'd0;
+  assign in_hb = 6'd0;
 
   logic [7:0] disk [0:65535];
   logic [7:0] cbuf [0:31];

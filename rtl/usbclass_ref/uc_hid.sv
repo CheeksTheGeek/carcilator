@@ -23,6 +23,7 @@ module uc_hid (
   assign ep_if_out = 6'd0;
   assign in_iso = 3'd0;
   assign out_iso = 3'd0;
+  assign in_hb = 6'd0;
   assign out_st = 6'd0;
 
   logic        protocol;

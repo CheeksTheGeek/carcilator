@@ -7,19 +7,25 @@
 // +FAULT: 1 GET_CUR returns another rate than SET_CUR set (UAC-7), 2 GET_RANGE with a wNumSubRanges that does not match its length
 // (UAC-6), 3 the feedback is twice the nominal value (UAC-8), 4 the feedback has the wrong number of bytes (UAC-8), 5 the clock
 // validity control returns 2 (UAC-6).
+// HB 1: the high-bandwidth speaker (high speed): one sampling frequency, 3.072 MHz (GET_RANGE of one subrange), 384 audio frames (1536 bytes) per
+// microframe on an endpoint with wMaxPacketSize 0C00h (two transactions of at most 1024 bytes: the host sends MDATA and DATA1, USB 2.0 5.9.2;
+// every transaction is a packet for this function, the bytes of both count for the feedback and the statistics).
 `timescale 1ps/1ps
 
-module uc_uac (
+module uc_uac #(
+  parameter HB = 0
+) (
 `include "uc_ports.svh"
 );
 `include "rom/uc_uac_rom.svh"
-  localparam VARIANT = 0;
+  localparam VARIANT = HB;
 `include "uc_desc.svh"
 
   assign n_if = 3'd2;
   assign alt_max = 8'b0000_0100;
   assign ep_if_in = 6'b00_01_00;
   assign ep_if_out = 6'b00_00_01;
+  assign in_hb = 6'd0;
   assign in_iso = 3'b010;
   assign out_iso = 3'b001;
 
@@ -55,7 +61,12 @@ module uc_uac (
     reg [2:0] j;
     begin
       range_byte = 8'h00;
-      if (i == 6'd0) range_byte = (fault == 4'd2) ? 8'd4 : 8'd3;
+      if (HB != 0) begin
+        // one subrange: 3.072 MHz, minimum = maximum, resolution 0
+        r = 32'd3072000;
+        if (i == 6'd0) range_byte = (fault == 4'd2) ? 8'd2 : 8'd1;
+        else if (i >= 6'd2 && i < 6'd10) range_byte = r[8 * ((i - 6'd2) % 6'd4) +: 8];
+      end else if (i == 6'd0) range_byte = (fault == 4'd2) ? 8'd4 : 8'd3;
       else if (i >= 6'd2 && i < 6'd38) begin
         j = (i - 6'd2) / 6'd12;
         r = (j == 3'd0) ? 32'd44100 : (j == 3'd1) ? 32'd48000 : 32'd96000;
@@ -82,7 +93,7 @@ module uc_uac (
 
   always @(posedge clk) begin
     if (rst || bus_rst_p) begin
-      rate <= 32'd48000; cl_sel <= 4'd0; rx_bytes <= 32'd0; packets <= 32'd0;
+      rate <= (HB != 0) ? 32'd3072000 : 32'd48000; cl_sel <= 4'd0; rx_bytes <= 32'd0; packets <= 32'd0;
       if (rst) begin cls_st <= 2'd0; cls_len <= 12'd0; end
     end else begin
       if (out_commit_p && out_commit_ep == 2'd0) begin rx_bytes <= rx_bytes + {21'd0, out_commit_len}; packets <= packets + 32'd1; end
@@ -90,7 +101,7 @@ module uc_uac (
       if (cw_commit_p) begin
         nrate = {cwb[3], cwb[2], cwb[1], cwb[0]};
         // a rate outside the GET_RANGE is a request error (UAC2 5.2.5.1.1): the status stage STALLs
-        if (nrate == 32'd44100 || nrate == 32'd48000 || nrate == 32'd96000) rate <= nrate;
+        if ((HB == 0 && (nrate == 32'd44100 || nrate == 32'd48000 || nrate == 32'd96000)) || (HB != 0 && nrate == 32'd3072000)) rate <= nrate;
         else cls_st <= 2'd1;
       end
       if (cls_p) begin
@@ -99,7 +110,7 @@ module uc_uac (
           case ({s_req, cn})
             {8'h01, 8'd1}: if (s_len == 16'd4 && !s_bm[7]) cls_st <= 2'd2;
             {8'h81, 8'd1}: begin cl_sel <= 4'd1; cls_len <= 12'd4; cls_st <= 2'd3; end
-            {8'h82, 8'd1}: begin cl_sel <= 4'd2; cls_len <= (fault == 4'd2) ? 12'd38 : 12'd38; cls_st <= 2'd3; end
+            {8'h82, 8'd1}: begin cl_sel <= 4'd2; cls_len <= (HB != 0) ? 12'd14 : 12'd38; cls_st <= 2'd3; end
             {8'h81, 8'd2}: begin cl_sel <= 4'd3; cls_len <= 12'd1; cls_st <= 2'd3; end
             default: ;
           endcase

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-// The class function behind the front end: FUNC 1 uc_msc, 2 uc_hid, 3 uc_ncm, 4 uc_uvc (isochronous), 5 uc_uac, 6 uc_uvc (bulk).
+// The class function behind the front end: FUNC 1 uc_msc, 2 uc_hid, 3 uc_ncm, 4 uc_uvc (isochronous), 5 uc_uac, 6 uc_uvc (bulk),
+// 7 uc_uvc (isochronous, high bandwidth), 8 uc_uac (high bandwidth).
 `timescale 1ps/1ps
 
 module uc_func #(
@@ -28,8 +29,16 @@ module uc_func #(
       uc_uac f (
 `include "uc_conn.svh"
       );
-    end else begin : g_uvcb
+    end else if (FUNC == 6) begin : g_uvcb
       uc_uvc #(.BULK(1)) f (
+`include "uc_conn.svh"
+      );
+    end else if (FUNC == 7) begin : g_uvchb
+      uc_uvc #(.BULK(2)) f (
+`include "uc_conn.svh"
+      );
+    end else begin : g_uachb
+      uc_uac #(.HB(1)) f (
 `include "uc_conn.svh"
       );
     end

@@ -25,6 +25,7 @@ module uc_ncm (
   assign ep_if_out = 6'b00_01_00;
   assign in_iso = 3'd0;
   assign out_iso = 3'd0;
+  assign in_hb = 6'd0;
 
   localparam [31:0] IN_MAX = 32'd4096;
 

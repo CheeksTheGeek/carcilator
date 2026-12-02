@@ -45,8 +45,9 @@ fn cfgs<F: Function>(mk: impl Fn() -> F) -> (Vec<u8>, Vec<u8>) {
     (get(&mut fs, 0x80, 2, 0, 0), get(&mut hs, 0x80, 2, 0, 0))
 }
 
-/// `extra`: further configuration variants (selector 2 and 3: full / high speed of the second variant, the bulk UVC camera).
-fn dump<F: Function>(mk: impl Fn() -> F, extra: Option<(Vec<u8>, Vec<u8>)>) -> String {
+/// `extra`: further configuration variants, each as (full speed, high speed): selectors 2 and 3 are the second variant (the bulk UVC camera),
+/// 4 and 5 the third (the high-bandwidth UVC camera, the high-bandwidth UAC speaker as its first).
+fn dump<F: Function>(mk: impl Fn() -> F, extra: Vec<(Vec<u8>, Vec<u8>)>) -> String {
     let mut fs = Dev::new(mk(), Rate::Fs);
     fs.config = 1;
     let mut hs = Dev::new(mk(), Rate::Hs);
@@ -58,11 +59,11 @@ fn dump<F: Function>(mk: impl Fn() -> F, extra: Option<(Vec<u8>, Vec<u8>)>) -> S
     emit(&mut out, "rom_dev", 1, &[(0, get(&mut fs, 0x80, 1, 0, 0))]);
     // configuration: selector {variant, high speed}
     let mut cf = vec![(0, get(&mut fs, 0x80, 2, 0, 0)), (1, get(&mut hs, 0x80, 2, 0, 0))];
-    if let Some((a, b)) = extra {
-        cf.push((2, a));
-        cf.push((3, b));
+    for (k, (a, b)) in extra.into_iter().enumerate() {
+        cf.push((2 * (k as u32 + 1), a));
+        cf.push((2 * (k as u32 + 1) + 1, b));
     }
-    emit(&mut out, "rom_cfg", 2, &cf);
+    emit(&mut out, "rom_cfg", 3, &cf);
     // strings 0 .. 7
     let strs: Vec<(u32, Vec<u8>)> = (0..8u8).map(|n| (u32::from(n), get(&mut fs, 0x80, 3, n, 0))).filter(|(_, d)| !d.is_empty()).collect();
     emit(&mut out, "rom_str", 3, &strs);
@@ -83,11 +84,11 @@ fn dump<F: Function>(mk: impl Fn() -> F, extra: Option<(Vec<u8>, Vec<u8>)>) -> S
 /// The SV include file of function `name` (one of [`NAMES`]).
 pub fn svh(name: &str) -> Option<String> {
     Some(match name {
-        "msc" => dump(|| BotFn::new(1), None),
-        "hid" => dump(HidFn::new, None),
-        "ncm" => dump(|| NetFn::new(true), None),
-        "uvc" => dump(|| UvcFn::new(false), Some(cfgs(|| UvcFn::new(true)))),
-        "uac" => dump(|| UacFn::new(Ver::V2), None),
+        "msc" => dump(|| BotFn::new(1), Vec::new()),
+        "hid" => dump(HidFn::new, Vec::new()),
+        "ncm" => dump(|| NetFn::new(true), Vec::new()),
+        "uvc" => dump(|| UvcFn::new(false), vec![cfgs(|| UvcFn::new(true)), cfgs(UvcFn::new_hb)]),
+        "uac" => dump(|| UacFn::new(Ver::V2), vec![cfgs(UacFn::new_hb)]),
         _ => return None,
     })
 }

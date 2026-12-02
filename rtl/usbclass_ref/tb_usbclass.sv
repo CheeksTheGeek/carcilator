@@ -2,7 +2,8 @@
 //
 // E2E-USBCLASS testbench around the SV reference class devices (usbclass_dev.sv with the function FUNC): the UTMI PHY + USB 2.0
 // host + class driver + class and protocol checkers (usb_class_host, a Carcilator foreign module of crates/usbclass-carc) <-> the
-// device over UTMI. FUNC 1 mass storage Bulk-Only, 2 HID, 3 CDC-NCM, 4 UVC (isochronous payload), 5 UAC2, 6 UVC (bulk payload).
+// device over UTMI. FUNC 1 mass storage Bulk-Only, 2 HID, 3 CDC-NCM, 4 UVC (isochronous payload), 5 UAC2, 6 UVC (bulk payload),
+// 7 UVC (isochronous, high bandwidth: three transactions per microframe), 8 UAC2 (high bandwidth: two transactions per microframe), both high speed only.
 //   +FAULT=n      device defect (class specific, see uc_<function>.sv); every defect is reported by exactly its own rule
 //   +UC_SEED=n    seed of the session   +UC_FLAGS=n   session switches   +UC_HFAULT=n   host defect   +UC_QUIET
 //   -G HS=1       high-speed host and device (chirp handshake)
@@ -15,7 +16,7 @@ module tb;
   parameter int HS = 0;
   parameter int WIDTH16 = 0;
   parameter int FUNC = 1;
-  localparam int CLS = (FUNC == 1) ? 2 : (FUNC == 2) ? 3 : (FUNC == 3) ? 5 : (FUNC == 5) ? 7 : 9;
+  localparam int CLS = (FUNC == 1) ? 2 : (FUNC == 2) ? 3 : (FUNC == 3) ? 5 : (FUNC == 5 || FUNC == 8) ? 7 : 9;
   localparam int HALF = 8333;
 
   // clk: the UTMI interface clock (60 MHz for the 8-bit interface, 30 MHz for the 16-bit one); clk2x: the 60 MHz clock of the 16-bit variant's

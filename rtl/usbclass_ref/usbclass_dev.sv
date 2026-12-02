@@ -57,7 +57,7 @@ module usbclass_dev #(
   localparam WAIT_HS     = 2;
 
   localparam [3:0] P_OUT = 4'h1, P_IN = 4'h9, P_SOF = 4'h5, P_SETUP = 4'hD, P_DATA0 = 4'h3, P_DATA1 = 4'hB,
-                   P_ACK = 4'h2, P_NAK = 4'hA, P_STALL = 4'hE, P_PING = 4'h4, P_NYET = 4'h6;
+                   P_ACK = 4'h2, P_NAK = 4'hA, P_STALL = 4'hE, P_PING = 4'h4, P_NYET = 4'h6, P_DATA2 = 4'h7, P_MDATA = 4'hF;
 
   // ---------------------------------------------------------------------------------------------------------------------------
   // function interface
@@ -86,6 +86,7 @@ module usbclass_dev #(
   wire  [5:0]  in_st, out_st;
   wire  [32:0] in_len;
   wire  [2:0]  in_iso, out_iso;
+  wire  [5:0]  in_hb;
   logic [1:0]  rd_ep;
   logic [10:0] rd_idx;
   wire  [7:0]  rd_data;
@@ -105,7 +106,7 @@ module usbclass_dev #(
     .d_sel(d_sel), .d_idx(d_idx), .d_off(d_off), .d_byte(d_byte), .q_sel(q_sel), .q_idx(q_idx), .q_len(q_len),
     .cls_p(cls_p), .s_bm(s_bm), .s_req(s_req), .s_val(s_val), .s_idx(s_idx), .s_len(s_len), .cls_st(cls_st), .cls_len(cls_len),
     .cls_rdi(cls_rdi), .cls_rdb(cls_rdb), .cw_valid(cw_valid), .cw_idx(cw_idx), .cw_data(cw_data), .cw_commit_p(cw_commit_p),
-    .in_st(in_st), .in_len(in_len), .in_iso(in_iso), .out_st(out_st), .out_iso(out_iso), .rd_ep(rd_ep), .rd_idx(rd_idx), .rd_data(rd_data),
+    .in_st(in_st), .in_len(in_len), .in_iso(in_iso), .in_hb(in_hb), .out_st(out_st), .out_iso(out_iso), .rd_ep(rd_ep), .rd_idx(rd_idx), .rd_data(rd_data),
     .in_ack_p(in_ack_p), .in_ack_ep(in_ack_ep), .wr_valid(wr_valid), .wr_ep(wr_ep), .wr_idx(wr_idx), .wr_data(wr_data),
     .out_commit_p(out_commit_p), .out_commit_ep(out_commit_ep), .out_commit_len(out_commit_len),
     .n_if(n_if), .alt_max(alt_max), .ep_if_in(ep_if_in), .ep_if_out(ep_if_out));
@@ -420,7 +421,7 @@ module usbclass_dev #(
                       start_tx(P_STALL, 1'b0, 2'd1, e1, 11'd0, rwait);
                     end
                     2'd3: begin
-                      start_tx(in_iso[e1] ? P_DATA0 : (tog_i[t_ep_f[1:0]] ? P_DATA1 : P_DATA0), 1'b1, 2'd1, e1, in_len[11*e1 +: 11], rwait);
+                      start_tx(in_iso[e1] ? ((in_hb[2*e1 +: 2] == 2'd2) ? P_DATA2 : (in_hb[2*e1 +: 2] == 2'd1) ? P_DATA1 : P_DATA0) : (tog_i[t_ep_f[1:0]] ? P_DATA1 : P_DATA0), 1'b1, 2'd1, e1, in_len[11*e1 +: 11], rwait);
                       if (in_iso[e1]) begin
                         // isochronous: no handshake; the function is told when the packet has been sent
                         iso_tx <= 1'b1; iso_ep <= e1;
@@ -440,7 +441,7 @@ module usbclass_dev #(
               end
             end
           // ---- data after OUT / SETUP
-          end else if (is_data_pid && rxn >= 3 && dcrc_ok && tk_valid && (tk_pid == P_OUT || tk_pid == P_SETUP)) begin
+          end else if ((is_data_pid || (hs && (rb0[3:0] == P_DATA2 || rb0[3:0] == P_MDATA) && tk_pid == P_OUT && tk_ep >= 4'd1 && tk_ep <= 4'd3 && out_iso[tk_ep[1:0] - 2'd1])) && rxn >= 3 && dcrc_ok && tk_valid && (tk_pid == P_OUT || tk_pid == P_SETUP)) begin
             tk_valid <= 1'b0;
             h_ok = (rb0[3:0] == P_DATA1);
             if (tk_pid == P_SETUP && tk_ep == 4'd0 && rb0[3:0] == P_DATA0 && dlen == 11'd8) begin

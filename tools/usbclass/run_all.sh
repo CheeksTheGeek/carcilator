@@ -66,8 +66,8 @@ SWEEP=(
 
 # ---- the SV reference class devices (rtl/usbclass_ref, build config ref_<function>_<speed>, -G FUNC=n): one build per function and
 # speed, the PASS run, one run per +FAULT code (each caught by exactly its own rule), and the seed sweep. Faults: uc_<function>.sv.
-declare -A REF_FUNC=( [msc]=1 [hid]=2 [ncm]=3 [uac]=5 [uvc]=4 [uvcb]=6 )
-declare -A REF_NEED=( [msc]=blocks_w [hid]=reports [ncm]=frames [uac]=feedback [uvc]=frames [uvcb]=frames )
+declare -A REF_FUNC=( [msc]=1 [hid]=2 [ncm]=3 [uac]=5 [uvc]=4 [uvcb]=6 [uvchb]=7 [uachb]=8 )
+declare -A REF_NEED=( [msc]=blocks_w [hid]=reports [ncm]=frames [uac]=feedback [uvc]=frames [uvcb]=frames [uvchb]=frames [uachb]=feedback )
 declare -A REF_FAULTS=(
   [msc]="1:BOT-10 2:BOT-11 3:BOT-12 4:BOT-13 5:BOT-15 6:BOT-17 7:SCSI-1 8:SCSI-2 9:SCSI-5 10:SCSI-3 11:SCSI-4"
   [hid]="1:HID-9 2:HID-10 3:HID-10 4:HID-11 5:HID-8 6:HID-8 7:HID-12 8:HID-12 9:HID-8"
@@ -75,11 +75,14 @@ declare -A REF_FAULTS=(
   [uac]="1:UAC-7 2:UAC-6 3:UAC-8 4:UAC-8 5:UAC-6"
   [uvc]="1:UVC-6 2:UVC-6 3:UVC-6 4:UVC-9 5:UVC-9 6:UVC-8 7:UVC-10"
   [uvcb]="1:UVC-6 2:UVC-6 3:UVC-6 4:UVC-9 5:UVC-9 6:UVC-8 7:UVC-10"
+  [uvchb]="1:UVC-6 2:UVC-6 3:UVC-6 4:UVC-9 5:UVC-9 6:UVC-8"
+  [uachb]="1:UAC-7 2:UAC-6 3:UAC-8 4:UAC-8 5:UAC-6"
 )
-for f in msc hid ncm uac uvc uvcb; do
+for f in msc hid ncm uac uvc uvcb uvchb uachb; do
   for sp in fs hs; do
     # UVC payloads of the model are high-speed ones
-    if [ "${f:0:3}" = uvc ] && [ "$sp" = fs ]; then continue; fi
+    # the high-bandwidth endpoints exist at high speed only (USB 2.0 5.9.2)
+    if { [ "${f:0:3}" = uvc ] || [ "${f: -2}" = hb ]; } && [ "$sp" = fs ]; then continue; fi
     # w: "" the 8-bit UTMI interface (60 MHz), 16 the 16-bit option (30 MHz, usbclass_dev16.sv)
     for w in "" 16; do
       hsarg=""; [ "$sp" = hs ] && hsarg=" -G HS=1"

@@ -176,6 +176,18 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             w.ack(0, s);
             w.end()
         }
+        Rule::DisabledExit => {
+            // a hub's upstream port that follows the R1.0 exit table leaves eSS.Disabled on a USB 2.0 bus reset; R1.1 has no such exit
+            use usb3::ess::{Ev, Kind};
+            return (common::ess_run(Kind::HubUfp, usb3::rev::Rev::BASE, usb3::rev::Rev::LATEST, &[(100, Ev::Usb2BusReset)]), w);
+        }
+        Rule::RetimerExit => {
+            // a re-timer that follows R1.0 (one timer, started when the handshake has completed at both receivers) starts Polling.RxEQ 20 us after the timer of the first port expired
+            let log = usb3::retimer::SpeedDetect { hs: [Some(0), Some(20_000_000)], scd2: [None; 2], bursts: [Some(5_000_000); 2] };
+            let mut c = usb3::retimer::RetimerChecker::new(usb3::rev::Rev::LATEST);
+            c.observe(&log, log.due(usb3::rev::Rev::BASE), 200_000_000);
+            return (c.rule_set(), w);
+        }
         Rule::SkpCountX2 => return (common::x2skp(usb3::rev::Rev::LATEST, 0, 1), w),
         Rule::DecodeError => {
             w.to_u0();

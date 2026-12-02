@@ -33,6 +33,34 @@ pub struct W {
 
 pub const TSEQ_SETS: u32 = 3;
 
+/// A port of `kind` in eSS.Disabled that follows revision `mac_rev` of the exit table (`Mac::go_disabled`, `Mac::ess_event`) is given the events `evs` (tick, event; the tick is 2000 ps) and
+/// watched by an `EssChecker` that holds it to `chk_rev`: the IDs reported (`U3-P16`).
+pub fn ess_run(kind: usb3::ess::Kind, mac_rev: usb3::rev::Rev, chk_rev: usb3::rev::Rev, evs: &[(u64, usb3::ess::Ev)]) -> Vec<&'static str> {
+    use usb3::mac::{Item, Mac, Role, Timing, L};
+    let role = if kind == usb3::ess::Kind::Dfp { Role::Down } else { Role::Up };
+    let mut m = Mac::new(role, Timing { rev: mac_rev, ..Timing::default() });
+    m.go_disabled(kind);
+    let mut c = usb3::ess::EssChecker::new(kind, chk_rev);
+    c.enter(0);
+    let mut was = true;
+    for t in 0..2_000u64 {
+        for (te, ev) in evs {
+            if *te == t {
+                m.ess_event(*ev);
+                c.ev(t * 2000, *ev);
+            }
+        }
+        m.tick(Item::Idle, false);
+        let dis = m.st == L::Disabled;
+        if was && !dis {
+            c.rx_detect(t * 2000);
+        }
+        was = dis;
+        c.advance(t * 2000);
+    }
+    c.rule_set()
+}
+
 /// A Gen 1x2 model-to-model run (the bench of `tests/x2.rs`) whose ports insert the SKP ordered sets of `sender` re-timers (`Timing::retimers`), held by a checker of revision `rev` to
 /// `checker` re-timers in each direction: the IDs it reports.
 pub fn x2skp(rev: usb3::rev::Rev, sender: u8, checker: u8) -> Vec<&'static str> {

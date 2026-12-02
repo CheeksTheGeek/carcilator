@@ -325,6 +325,8 @@ pub struct Timing {
     /// A master directed to enter Loopback from Recovery (`Mac::set_loopback_master_from_recovery`) goes to Recovery this long after it entered U0.
     pub lb_rec_delay: u64,
     pub skp_interval: u32,
+    /// The revision of the specification the port follows where the text differs (`usb3::rev`; today: the eSS.Disabled exit events, `ess::exits`).
+    pub rev: crate::rev::Rev,
     /// Gen 1x2: the number of re-timers this port detected in the re-timer presence announcement (E.3.4.2.1; the announcement itself is not modelled, the number is given): a scheduled
     /// insertion is the integer result of Y/354 times one plus this number of SKP ordered sets (6.4.3.2, ECN Gen 1x2 SKP OS Correction).
     pub retimers: u8,
@@ -394,6 +396,7 @@ impl Timing {
             bh_assoc: false,
             lb_rec_delay: 0,
             skp_interval: 640,
+            rev: crate::rev::Rev::LATEST,
             retimers: 0,
             gen2: true,
             tick_ps: G2_TICK_PS,
@@ -458,6 +461,7 @@ impl Default for Timing {
             bh_assoc: false,
             lb_rec_delay: 0,
             skp_interval: 354,
+            rev: crate::rev::Rev::LATEST,
             retimers: 0,
             gen2: false,
             tick_ps: TICK_PS,
@@ -724,6 +728,8 @@ pub struct Mac {
     poll_timeout_count: u32,
     // skp
     skp_y: u32,
+    /// eSS.Disabled (7.5.1): the exit table and tDisabledCount of the port, once it has been directed into the state (`go_disabled`).
+    ess: Option<crate::ess::Disabled>,
     // link layer
     tx_pending: VecDeque<(Pkt, Option<Vec<u8>>, Mark)>,
     /// Route string of the downstream directed packets a downstream facing port (the host) sends: the device is behind hubs (8.9, README 7.31).
@@ -877,6 +883,7 @@ impl Mac {
             last_ping_rx: 0,
             poll_timeout_count: 0,
             skp_y: 0,
+            ess: None,
             tx_pending: VecDeque::new(),
             tx_route: 0,
             txbuf: VecDeque::new(),
@@ -986,6 +993,24 @@ impl Mac {
         self.lfps_rx_prev = false;
         self.lfps_idle_len = 0;
         self.script.clear();
+    }
+
+    /// Enter eSS.Disabled as a port of this kind (7.5.1: a downstream port when directed, a hub's upstream port, a peripheral's eSS.Disabled.Default, whose tDisabledCount counts the entries).
+    pub fn go_disabled(&mut self, kind: crate::ess::Kind) {
+        let count = self.ess.map_or(0, |e| e.count);
+        self.ess = Some(crate::ess::Disabled::enter(kind, self.cfg.rev, count));
+        self.set(L::Disabled);
+    }
+
+    /// An event of eSS.Disabled (VBUS, a USB 2.0 bus reset, "directed", a successful port configuration): true when the port left the state for Rx.Detect.
+    pub fn ess_event(&mut self, ev: crate::ess::Ev) -> bool {
+        let Some(d) = self.ess.as_mut() else { return false };
+        let exit = d.event(ev);
+        if self.st == L::Disabled && exit == crate::ess::Exit::RxDetect {
+            self.set(L::RxDetectQuiet);
+            return true;
+        }
+        false
     }
 
     fn set(&mut self, s: L) {

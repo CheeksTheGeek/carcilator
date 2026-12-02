@@ -263,7 +263,7 @@ pub const AUDIT: &[Audit] = &[
     row!("USB_3.2_ECN_NRDY_ERDY_Behavior.txt", "NRDY / ERDY Behavior", A, Fold::No, Some(Ecn::NrdyErdy), ["U3-X10"],
         "8.12.1.2, 8.12.1.4.2.6, 8.12.1.4.2.8, 8.12.4.1: an NRDY (or the Deferred bit) answering an ACK with the Retry bit set has priority; the host ends the retry and the next transaction has no Retry bit. Not in R1.1: R1.1 and R1.0 have no such rule",
         "priority is given to the NRDY", ""),
-    row!("USB_3.2_ECN_Re-timer_tPollingSCDLFPSTimeout_Timer_Update.txt", "tPollingSCDLFPSTimeout Timer Definition Update", A, Fold::Yes, Some(Ecn::RetimerPollTimerUpdate), [],
+    row!("USB_3.2_ECN_Re-timer_tPollingSCDLFPSTimeout_Timer_Update.txt", "tPollingSCDLFPSTimeout Timer Definition Update", A, Fold::Yes, Some(Ecn::RetimerPollTimerUpdate), ["U3-R1"],
         "E.3.4.1.1 / E.3.4.1.2: a timer at both ports, started when the Polling.LFPS handshake completes at its receiver, disabled on a successful SCD2 handshake; Polling.RxEQ on a timeout of either port's timer (R1.0: one timer, both ports, exit on the timeout)",
         "upon detecting successful SCD2 handshake", "upon detecting successful SCD2 handshake"),
     row!("USB_3.2_ECN_Remove_WiMax_Friendly_SSC.txt", "Remove WiMax Friendly SSC", N, Fold::Yes, Some(Ecn::RemoveWimax), [],
@@ -275,7 +275,7 @@ pub const AUDIT: &[Audit] = &[
     row!("USB_3.2_ECN_Retimer_Gen1_Clock_Switch_SSCdf_dt.txt", "BLR Gen1 SSCdf/dt Clock Switch Limit", N, Fold::Yes, Some(Ecn::RetimerClockSwitch), [],
         "electrical: Table E-x SSCdf/dt_A < 1400 ppm in 0.2 us and SSCdf/dt_B < 2200 ppm in 1.0 us at the clock switching point of a bit-level re-timer; the ECN calls it informative; a frequency step is not a digital event",
         "short-term SSCdf/dt clock switching requirement", "SSCdf/dt_A"),
-    row!("USB_3.2_ECN_Retimer_tPollingSCDLFPSTimeout_timer.txt", "tPollingSCDLFPSTimeout timer definition change", A, Fold::Yes, Some(Ecn::RetimerPollTimer), [],
+    row!("USB_3.2_ECN_Retimer_tPollingSCDLFPSTimeout_timer.txt", "tPollingSCDLFPSTimeout timer definition change", A, Fold::Yes, Some(Ecn::RetimerPollTimer), ["U3-R1"],
         "E.3.4.1.1 / E.3.4.1.2: the same change as the update ECN without the SCD2 disable: a timer at each port, Polling.RxEQ on the timeout of either",
         "Upon timeout of the tPollingSCDLFPSTimeout timer on either one of the ports", "timeout of the tPollingSCDLFPSTimeout timer on either one of the"),
     row!("USB_3.2_ECN_SSP_Partially_Nullified_DPP_CRC32.txt", "SSP partially nullified DPP CRC-32", A, Fold::Yes, Some(Ecn::SspNullDpp), ["U3-G7"],
@@ -290,7 +290,7 @@ pub const AUDIT: &[Audit] = &[
     row!("USB_3.2_ECN_TxEQ_Equalization_Settings.txt", "TxEQ Equalization Settings", N, Fold::Part, Some(Ecn::TxEq), [],
         "electrical: Table 6-21 pre-shoot 1.2 - 3.2 dB and de-emphasis 2.1 - 7.0 dB become a range (R1.1 carries the table, not the sentence 'provides the normative range'); a transmitter equalizer is not modelled",
         "Table 6-21 provides the normative range of pre-shoot and de-emphasis values", "Preshoot (dB) 1.2 3.2 Normative requirement 1"),
-    row!("USB_3.2_ECN_UFP_Exit_Condition_Clarification.txt", "UFP Exit Condition Clarification", A, Fold::Yes, Some(Ecn::UfpExit), [],
+    row!("USB_3.2_ECN_UFP_Exit_Condition_Clarification.txt", "UFP Exit Condition Clarification", A, Fold::Yes, Some(Ecn::UfpExit), ["U3-P16"],
         "7.5.1.1.2, 7.5.1.2.3: an upstream port leaves eSS.Disabled for Rx.Detect when VBUS becomes valid or when directed (R1.0: VBUS valid or a USB 2.0 bus reset, no 'directed'; a peripheral's eSS.Disabled.Default also 'when directed', for a PD Data Reset)",
         "transition to Rx.Detect when V BUS transitions to valid or when directed", "transition to Rx.Detect only when V BUS transitions to valid or when directed"),
     row!("USB_3.2_ECN_USB_FW_Update.txt", "USB FW Update", A, Fold::Yes, Some(Ecn::FwUpdate), [],
@@ -401,6 +401,10 @@ pub const HISTORY: &[History] = &[
         changes: &[(Ecn::Skp1x2Count, "Y/354 multiplied by one plus the number of re-timers detected in the presence announcement")] },
     History { id: "U3-B8", base: "a Gen 1 loopback slave shall not modify the received symbols: it retransmits the received code groups (10b domain, 7.5.11.3.1)",
         changes: &[(Ecn::Gen1Passthrough, "or the decoded 8b symbols with every invalid group replaced by K28.4 and its own running disparity (8b domain); a re-timer in pass-through loopback likewise (E.3.12.1)")] },
+    History { id: "U3-P16", base: "eSS.Disabled exits: a downstream port when directed; a hub's upstream port on VBUS valid or a USB 2.0 bus reset (7.5.1.1.2); a peripheral's upstream port on VBUS valid or a bus reset with tDisabledCount below 3 (7.5.1.2.3)",
+        changes: &[(Ecn::UfpExit, "a hub's upstream port: VBUS valid or when directed (the bus reset exit leaves); a peripheral's upstream port: also when directed (PD Data Reset)")] },
+    History { id: "U3-R1", base: "a re-timer has one tPollingSCDLFPSTimeout timer for both ports and leaves Polling.SpeedDetect for Polling.RxEQ on its timeout (E.3.4.1.1, E.3.4.1.2; read here as started when the handshake completed at both receivers)",
+        changes: &[(Ecn::RetimerPollTimer, "a timer at each port, started when the Polling.LFPS handshake completes at that port's receiver; Polling.RxEQ on the timeout of either port's timer"), (Ecn::RetimerPollTimerUpdate, "the timer of a port is disabled by a successful SCD2 handshake")] },
 ];
 
 /// The `vers` text of a rule: `base` when no document changed it.

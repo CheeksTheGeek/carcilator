@@ -223,6 +223,93 @@ fn b8_gen1_loopback_domain_by_revision() {
     }
 }
 
+/// U3-P16. The exit table of eSS.Disabled by revision (7.5.1.1.2, 7.5.1.2.3, ECN UFP Exit Condition Clarification).
+#[test]
+fn p16_disabled_exit_by_revision() {
+    use usb3::ess::{Ev, Kind};
+    let p16 = vec![Rule::DisabledExit.id()];
+    let none = Vec::<&str>::new();
+    let run = |k: Kind, m: Rev, c: Rev, ev: Ev| common::ess_run(k, m, c, &[(100, ev)]);
+    // a hub's upstream port: VBUS valid takes it out in every revision
+    for (n, r) in REVS {
+        assert_eq!(run(Kind::HubUfp, r, r, Ev::VbusValid), none, "{n}: VBUS valid");
+        assert_eq!(run(Kind::Dfp, r, r, Ev::Directed), none, "{n}: a downstream port when directed");
+        // events that take no port of that kind out leave it in and are not violations
+        assert_eq!(run(Kind::Dfp, r, r, Ev::Usb2BusReset), none, "{n}");
+    }
+    // 'when directed': a hub's upstream port that follows R1.0 stays; one that follows R1.1 leaves
+    assert_eq!(run(Kind::HubUfp, Rev::LATEST, Rev::LATEST, Ev::Directed), none);
+    assert_eq!(run(Kind::HubUfp, Rev::BASE, Rev::LATEST, Ev::Directed), p16, "R1.0 behaviour held to R1.1: it did not leave when directed");
+    assert_eq!(run(Kind::HubUfp, Rev::BASE, Rev::BASE, Ev::Directed), none);
+    assert_eq!(run(Kind::HubUfp, Rev::LATEST, Rev::BASE, Ev::Directed), p16, "R1.1 behaviour held to R1.0: it left without an event that takes it out");
+    // the USB 2.0 bus reset takes a hub's upstream port out at R1.0 only
+    assert_eq!(run(Kind::HubUfp, Rev::BASE, Rev::BASE, Ev::Usb2BusReset), none);
+    assert_eq!(run(Kind::HubUfp, Rev::BASE, Rev::LATEST, Ev::Usb2BusReset), p16);
+    assert_eq!(run(Kind::HubUfp, Rev::LATEST, Rev::LATEST, Ev::Usb2BusReset), none);
+    assert_eq!(run(Kind::HubUfp, Rev::LATEST, Rev::BASE, Ev::Usb2BusReset), p16);
+    // a peripheral's upstream port: a bus reset takes it out (tDisabledCount below 3) in every revision, 'directed' from the ECN on
+    for (n, r) in REVS {
+        assert_eq!(run(Kind::PeriphUfp, r, r, Ev::Usb2BusReset), none, "{n}");
+    }
+    assert_eq!(run(Kind::PeriphUfp, Rev::LATEST, Rev::LATEST, Ev::Directed), none);
+    assert_eq!(run(Kind::PeriphUfp, Rev::BASE, Rev::LATEST, Ev::Directed), p16);
+    assert_eq!(run(Kind::PeriphUfp, Rev::LATEST, Rev::BASE, Ev::Directed), p16);
+    // tDisabledCount: the third entry without a configuration is eSS.Disabled.Error, a bus reset no longer takes the port out
+    let mut c = usb3::ess::EssChecker::new(Kind::PeriphUfp, Rev::LATEST);
+    for _ in 0..3 {
+        c.enter(0);
+        c.rx_detect(10);
+        c.enter(0);
+    }
+    // (two entries per loop: the count is 6 here, well past 3)
+    c.ev(100, Ev::Usb2BusReset);
+    c.rx_detect(200);
+    assert_eq!(c.rule_set(), p16, "a bus reset in eSS.Disabled.Error does not take the port out");
+}
+
+/// U3-R1. The re-timer's Polling.SpeedDetect exit by revision (the two tPollingSCDLFPSTimeout ECNs).
+#[test]
+fn r1_retimer_speed_detect_exit_by_revision() {
+    use usb3::retimer::{RetimerChecker, SpeedDetect};
+    let us = |n: u64| n * 1_000_000;
+    let r1 = vec![Rule::RetimerExit.id()];
+    let none = Vec::<&str>::new();
+    // the handshake completes at port 0 at 0 us and at port 1 at 20 us; both ports have their four bursts by 5 us
+    let log = SpeedDetect { hs: [Some(0), Some(us(20))], scd2: [None; 2], bursts: [Some(us(5)); 2] };
+    assert_eq!([log.due(Rev::BASE), log.due(Rev::R1_1), log.due(Rev::LATEST)], [Some(us(80)), Some(us(60)), Some(us(60))]);
+    let seen = |dut: Rev, chk: Rev, log: &SpeedDetect| {
+        let mut c = RetimerChecker::new(chk);
+        c.observe(log, log.due(dut), us(300));
+        c.rule_set()
+    };
+    for (n, r) in REVS {
+        assert_eq!(seen(r, r, &log), none, "{n}: a re-timer that follows its own revision");
+    }
+    assert_eq!(seen(Rev::BASE, Rev::LATEST, &log), r1, "R1.0 behaviour (80 us) held to the ECN (60 us): late");
+    assert_eq!(seen(Rev::LATEST, Rev::BASE, &log), r1, "ECN behaviour (60 us) held to R1.0 (80 us): early");
+    assert_eq!(seen(Rev::BASE, Rev::BASE.with(Ecn::RetimerPollTimer), &log), r1);
+    // a successful SCD2 handshake at port 0 disables its timer (the update ECN, not the older one)
+    let scd = SpeedDetect { scd2: [Some(us(30)), None], ..log };
+    assert_eq!([scd.due(Rev::LATEST), scd.due(Rev::BASE.with(Ecn::RetimerPollTimer)), scd.due(Rev::BASE)], [Some(us(80)), Some(us(60)), Some(us(80))]);
+    assert_eq!(seen(Rev::BASE.with(Ecn::RetimerPollTimer), Rev::LATEST, &scd), r1);
+    assert_eq!(seen(Rev::LATEST, Rev::BASE.with(Ecn::RetimerPollTimer), &scd), r1);
+    // the four bursts at each port come first when they come late; no timer can make the exit earlier than that
+    let late = SpeedDetect { bursts: [Some(us(5)), Some(us(100))], ..log };
+    for (n, r) in REVS {
+        assert_eq!(late.due(r), Some(us(100)), "{n}");
+    }
+    // a re-timer that never starts Polling.RxEQ, or starts it before the bursts: flagged
+    let mut c = RetimerChecker::new(Rev::LATEST);
+    c.observe(&log, None, us(100));
+    assert_eq!(c.rule_set(), r1);
+    let mut c = RetimerChecker::new(Rev::LATEST);
+    c.observe(&SpeedDetect { bursts: [Some(us(5)), None], ..log }, Some(us(70)), us(100));
+    assert_eq!(c.rule_set(), r1);
+    let mut c = RetimerChecker::new(Rev::LATEST);
+    c.observe(&log, None, us(61));
+    assert_eq!(c.rule_set(), none, "the 1 us of slack");
+}
+
 /// A negotiated line keeps its revision across the rate change (`CheckCfg::auto`, `set_gen2`).
 #[test]
 fn the_revision_survives_a_rate_change() {
@@ -241,7 +328,7 @@ fn the_revision_survives_a_rate_change() {
 #[test]
 fn every_history_row_has_a_version_test() {
     // the rows of HISTORY and the tests of this file that exercise them
-    let tested = ["U3-G9", "U3-G7", "U3-X10", "U3-T7", "U3-C6", "U3-C7", "U3-B8"];
+    let tested = ["U3-G9", "U3-G7", "U3-X10", "U3-T7", "U3-C6", "U3-C7", "U3-B8", "U3-P16", "U3-R1"];
     for h in HISTORY {
         assert!(tested.contains(&h.id), "rule {} has a history but no version test in tests/versions.rs", h.id);
     }

@@ -249,3 +249,50 @@ fn l9_the_exit_lfps_bursts() {
         assert_eq!(r.contains("U4L-L9"), n1 < 5 || n1 > max, "response {n1} cycles: {r:?}");
     }
 }
+
+#[test]
+fn l6_with_rs_fec_the_transmitter_may_stay_on_for_one_more_block() {
+    // RS-FEC: every item of a block of 12 Symbols arrives with the block; tTxOff then counts from the last CL_OFF in a block, 25 units later at the latest
+    let flagged = |k: usize| {
+        let mut tx = LaneTx23::new(Gen::G3);
+        tx.slos(false);
+        tx.slos(false);
+        tx.slos(true);
+        tx.slos(true);
+        tx.start_fec();
+        for _ in 0..16 {
+            tx.ts(Ts::new(false, 0, 0));
+        }
+        for _ in 0..8 {
+            tx.ts(Ts::new(true, 0, 0));
+        }
+        for _ in 0..375 {
+            tx.os(Os::ClOff);
+        }
+        tx.pad_fec();
+        // the next block: its first (k - 25) chunks, then idle
+        let mut w: Vec<Word> = tx.q.drain(..).collect();
+        for _ in 0..36 {
+            let b: Vec<u8> = (0..16).map(|i| IDLE_PACKET[i % 4]).collect();
+            tx.data_sym(&b);
+        }
+        let next: Vec<Word> = tx.q.drain(..).collect();
+        // the idle starts k units after the last chunk of the CL_OFF block
+        w.extend(next.into_iter().take(k - 1));
+        let d0 = Dir { tx: LaneTx23::new(Gen::G3), w };
+        let d1 = Dir { tx: LaneTx23::new(Gen::G3), w: Vec::new() };
+        check(&d0, &d1, true).contains("U4L-L6")
+    };
+    // the idle starts k units after the last CL_OFF block; the limit is 100 ns + one unit + 25 units (the block), measured from the last CL_OFF Symbol of the block
+    let lim_units = ((T_TX_OFF_MAX_G23 + TICK_G23_PS + 25 * TICK_G23_PS) / TICK_G23_PS) as usize;
+    let first_flagged = (lim_units - 3..lim_units + 6).find(|&k| flagged(k)).expect("a late idle is flagged");
+    assert!(first_flagged >= lim_units && first_flagged <= lim_units + 2, "first flagged {first_flagged} (nominal {})", lim_units + 1);
+    for k in lim_units - 3..first_flagged {
+        assert!(!flagged(k), "{k}");
+    }
+    for k in first_flagged..lim_units + 6 {
+        assert!(flagged(k), "{k}");
+    }
+    // pinned: the threshold of this stream (one unit of the block latency moves it)
+    assert_eq!(first_flagged, lim_units + 1, "threshold");
+}

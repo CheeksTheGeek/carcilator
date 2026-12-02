@@ -477,6 +477,16 @@ fn s1_exact_limit_of_a_low_that_is_a_framing_error() {
 #[test]
 fn g2_g3_the_message_names_the_fields_as_decoded() {
     let hdr = |ind: u32, comp: u32, ctr: u32| header_of_bits(0x7E0 << 16 | ind << 12 | comp << 8 | ctr);
+    // an Indication of a TS with a complement that is not its complement is named as it was read
+    for ind in 1..=6u32 {
+        for comp in 0..16u32 {
+            if comp == !ind & 0xF {
+                continue;
+            }
+            let (_, m) = with_header_msgs(TsKind::Ts1, hdr(ind, comp, 0x0F));
+            assert!(m.iter().any(|x| x.starts_with("U4L-G2") && x.contains(&format!("Indication {ind:x} complement {comp:x}"))), "{ind:x} {comp:x}: {m:?}");
+        }
+    }
     for ind in [0u32, 7, 9, 14] {
         for comp in [!ind & 0xF, 0, 5] {
             let (_, m) = with_header_msgs(TsKind::Ts1, hdr(ind, comp, 0x0F));
@@ -591,7 +601,7 @@ fn i7_both_directions_start_lfps_in_the_same_unit() {
     }
     let first = allowed[0];
     assert!(allowed.iter().all(|&m| m >= first), "{allowed:?}");
-    // the partner began in the same unit: 16 cycles after the detection (one of slack)
-    assert!((15..=17).contains(&first), "first allowed {first}");
+    // the partner began in the same unit: dir 0 had counted its first cycle already, so 16 cycles in all are needed
+    assert_eq!(first, 16, "first allowed {first}");
     assert!(build(first - 1) && !build(first));
 }

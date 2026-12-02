@@ -178,3 +178,86 @@ fn c7_group_size_limit_is_four_times_the_multiple() {
 }
 
 const C7_FIRST_INTERVAL: u32 = 131;
+
+// ---- U3-P16: tDisabledCount and the 1 us the port has to leave eSS.Disabled ----
+
+#[test]
+fn ess_count_and_exit_table_boundaries() {
+    use usb3::ess::{exits, Disabled, Ev, Exit, Kind};
+    // a peripheral's bus reset exit needs tDisabledCount below 3
+    for (c, ok) in [(0u8, true), (2, true), (3, false), (4, false)] {
+        assert_eq!(exits(Kind::PeriphUfp, Rev::LATEST, Ev::Usb2BusReset, c), ok, "count {c}");
+    }
+    // the count of an entry: peripherals count entries (and saturate), other ports have none
+    assert_eq!(Disabled::enter(Kind::PeriphUfp, Rev::LATEST, 0).count, 1);
+    assert_eq!(Disabled::enter(Kind::PeriphUfp, Rev::LATEST, 1).count, 2);
+    assert_eq!(Disabled::enter(Kind::PeriphUfp, Rev::LATEST, 255).count, 255);
+    assert_eq!(Disabled::enter(Kind::HubUfp, Rev::LATEST, 5).count, 0);
+    assert_eq!(Disabled::enter(Kind::Dfp, Rev::LATEST, 5).count, 0);
+    // eSS.Disabled.Error from the third entry on, for a peripheral only
+    assert!(!Disabled::enter(Kind::PeriphUfp, Rev::LATEST, 1).error());
+    assert!(Disabled::enter(Kind::PeriphUfp, Rev::LATEST, 2).error());
+    assert!(Disabled::enter(Kind::PeriphUfp, Rev::LATEST, 3).error());
+    assert!(!Disabled { kind: Kind::HubUfp, rev: Rev::LATEST, count: 9 }.error());
+    // in the Error state nothing takes the port out; a bus reset takes it out below
+    let mut d = Disabled { kind: Kind::PeriphUfp, rev: Rev::LATEST, count: 3 };
+    assert_eq!((d.event(Ev::Usb2BusReset), d.event(Ev::VbusValid), d.event(Ev::Directed)), (Exit::Stay, Exit::Stay, Exit::Stay));
+    let mut d = Disabled { kind: Kind::PeriphUfp, rev: Rev::LATEST, count: 2 };
+    assert_eq!(d.event(Ev::Usb2BusReset), Exit::RxDetect);
+    // invalid VBUS and a successful configuration reset the count
+    for ev in [Ev::VbusInvalid, Ev::ConfigDone] {
+        let mut d = Disabled { kind: Kind::PeriphUfp, rev: Rev::LATEST, count: 3 };
+        assert_eq!(d.event(ev), Exit::Stay);
+        assert_eq!(d.count, 0, "{ev:?}");
+        assert_eq!(d.event(Ev::Usb2BusReset), Exit::RxDetect);
+    }
+}
+
+#[test]
+fn the_ess_checker_counts_entries_and_holds_the_one_microsecond() {
+    use usb3::ess::{EssChecker, Ev, Kind, EXIT_PS};
+    // the one microsecond: on the instant right, 1 ps later wrong (a late Rx.Detect; a port still in eSS.Disabled at advance)
+    for (dt, bad) in [(EXIT_PS, false), (EXIT_PS + 1, true)] {
+        let mut c = EssChecker::new(Kind::HubUfp, Rev::LATEST);
+        c.enter(0);
+        c.ev(100, Ev::Directed);
+        c.rx_detect(100 + dt);
+        assert_eq!(!c.v.is_empty(), bad, "rx_detect {dt}");
+        let mut c = EssChecker::new(Kind::HubUfp, Rev::LATEST);
+        c.enter(0);
+        c.ev(100, Ev::Directed);
+        c.advance(100 + dt);
+        assert_eq!(!c.v.is_empty(), bad, "advance {dt}");
+    }
+    // the messages carry the time in ns
+    let mut c = EssChecker::new(Kind::HubUfp, Rev::LATEST);
+    c.enter(0);
+    c.ev(0, Ev::Directed);
+    c.rx_detect(3_000_000);
+    assert!(c.v[0].msg.contains("3000 ns"), "{}", c.v[0].msg);
+    let mut c = EssChecker::new(Kind::HubUfp, Rev::LATEST);
+    c.enter(0);
+    c.ev(0, Ev::Directed);
+    c.advance(4_000_000);
+    assert!(c.v[0].msg.contains("4000 ns"), "{}", c.v[0].msg);
+    // tDisabledCount of the checker: the first and second entry accept a bus reset, the third is eSS.Disabled.Error; invalid VBUS / a configuration start over
+    let leave = |c: &mut EssChecker, t: u64, ev: Ev| {
+        c.enter(t);
+        c.ev(t + 1, ev);
+        c.rx_detect(t + 2);
+    };
+    let mut c = EssChecker::new(Kind::PeriphUfp, Rev::LATEST);
+    leave(&mut c, 0, Ev::Usb2BusReset);
+    leave(&mut c, 10, Ev::Usb2BusReset);
+    assert!(c.v.is_empty(), "two entries");
+    leave(&mut c, 20, Ev::Usb2BusReset);
+    assert_eq!(c.v.len(), 1, "the third entry is the Error state: a bus reset does not take it out");
+    for reset in [Ev::VbusInvalid, Ev::ConfigDone] {
+        let mut c = EssChecker::new(Kind::PeriphUfp, Rev::LATEST);
+        leave(&mut c, 0, Ev::Usb2BusReset);
+        leave(&mut c, 10, Ev::Usb2BusReset);
+        c.ev(15, reset);
+        leave(&mut c, 20, Ev::Usb2BusReset);
+        assert!(c.v.is_empty(), "{reset:?} resets the count");
+    }
+}

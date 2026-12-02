@@ -122,11 +122,12 @@ impl EssChecker {
     }
     /// An event at `t`.
     pub fn ev(&mut self, t: u64, ev: Ev) {
-        if !self.in_dis {
-            return;
-        }
+        // invalid VBUS and a successful port configuration reset tDisabledCount wherever the port is (7.5.1.2.2)
         if matches!(ev, Ev::VbusInvalid | Ev::ConfigDone) {
             self.count = 0;
+            return;
+        }
+        if !self.in_dis {
             return;
         }
         let d = Disabled { kind: self.kind, rev: self.rev, count: self.count };

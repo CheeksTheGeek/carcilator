@@ -92,7 +92,8 @@ impl PktCheck {
         if u.max_only && !data.is_empty() && data.len() != u.mps {
             self.vs.viol(Rule::PktUacMax, format!("isochronous packet of {} bytes on an endpoint that always needs wMaxPacketSize ({}) packets", data.len(), u.mps));
         }
-        if u.max_only {
+        // a MaxPacketsOnly endpoint gets full packets, and a packet over wMaxPacketSize is rule UAC-9's (and USB-P10's) business
+        if u.max_only || data.len() > u.mps {
             return;
         }
         let Some(hz) = u.rate_hz else { return };

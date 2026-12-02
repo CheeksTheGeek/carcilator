@@ -153,6 +153,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pcie-rev"
+version = "0.1.0"
+dependencies = [
+ "pcie-flit",
+ "pcie-pipe",
+ "pcie4-axis",
+ "pcievhost",
+ "ptile-axis",
+ "rtile-axis",
+]
+
+[[package]]
 name = "pcie4-axis"
 version = "0.1.0"
 

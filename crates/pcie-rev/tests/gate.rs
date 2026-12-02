@@ -1,0 +1,125 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Gates of `docs/ref/pcie-versions.md`: every rule ID of every PCIe catalogue has a history entry, every entry names a rule, every entry is
+//! complete, and the document is the rendering of the data.
+
+use pcie_rev::{HISTORY, SpecRev};
+use std::collections::BTreeSet;
+
+fn catalogue_ids() -> BTreeSet<String> {
+    let mut s = BTreeSet::new();
+    for r in pcie_pipe::rules::RULES {
+        s.insert(r.id.to_string());
+    }
+    for r in pcie_pipe::regrules::REG_RULES {
+        s.insert(r.id.to_string());
+    }
+    for r in pcie_flit::check::Rule::ALL {
+        s.insert(r.id().to_string());
+    }
+    for r in pcievhost::specphy::checker::RULES {
+        s.insert(r.id.to_string());
+    }
+    for r in pcievhost::specphy::l0plink::RULES {
+        s.insert(r.id.to_string());
+    }
+    for r in pcievhost::specphy::retltssm::RULES {
+        s.insert(r.id.to_string());
+    }
+    for r in pcievhost::specphy::retfwd::RULES {
+        s.insert(r.id.to_string());
+    }
+    for r in ptile_axis::check::RULES {
+        s.insert(r.0.to_string());
+    }
+    for r in rtile_axis::check::RULES {
+        s.insert(r.0.to_string());
+    }
+    for r in pcie4_axis::check::Rule::ALL {
+        s.insert(format!("CHK-TL:{r:?}"));
+    }
+    // the configuration space rules live in pcie4-carc (built by tools/pcie4/test.sh, not a workspace member): read its catalogue
+    let cfg = include_str!("../../pcie4-carc/src/cfgrules.rs");
+    let start = cfg.find("pub const RULES").expect("cfgrules RULES");
+    let end = start + cfg[start..].find("\n];").expect("end of RULES");
+    for l in cfg[start..end].lines() {
+        if let Some(rest) = l.trim_start().strip_prefix("(\"") {
+            s.insert(rest.split('"').next().unwrap().to_string());
+        }
+    }
+    s
+}
+
+#[test]
+fn every_rule_of_every_catalogue_has_a_history() {
+    let ids = catalogue_ids();
+    assert!(ids.len() >= 500, "only {} catalogue ids", ids.len());
+    let have: BTreeSet<String> = HISTORY.iter().map(|h| h.id.to_string()).collect();
+    let missing: Vec<_> = ids.difference(&have).collect();
+    assert!(missing.is_empty(), "rules without a version history: {missing:?}");
+    let stale: Vec<_> = have.difference(&ids).collect();
+    assert!(stale.is_empty(), "history entries that name no rule: {stale:?}");
+    assert_eq!(have.len(), HISTORY.len(), "duplicate history ids");
+}
+
+#[test]
+fn every_entry_is_complete() {
+    for h in HISTORY {
+        assert!(!h.topic.is_empty(), "{}: no topic", h.id);
+        if let Some(g) = h.gone {
+            assert!(g > h.intro, "{}: gone before intro", h.id);
+        }
+        for r in SpecRev::ALL {
+            let c = h.clause[r.index()];
+            if h.applies(r) {
+                assert!(!c.is_empty(), "{}: no clause in {r}", h.id);
+            } else {
+                assert!(c.is_empty(), "{}: clause {c} in {r} where the rule does not exist", h.id);
+            }
+        }
+        let mut prev = h.intro;
+        for c in h.changes {
+            assert!(c.rev > h.intro || h.intro == SpecRev::V1_0 && c.rev > SpecRev::V1_0, "{}: change in {} not after intro {}", h.id, c.rev, h.intro);
+            assert!(c.rev >= prev, "{}: changes out of order", h.id);
+            assert!(!c.what.is_empty() && !c.quote.is_empty(), "{}: change without text", h.id);
+            prev = c.rev;
+        }
+        if h.kind == pcie_rev::Kind::Base && h.intro != SpecRev::V6_0 && h.quote.is_empty() && h.note.is_empty() {
+            panic!("{}: a Base rule that is not Flit-only has neither a quote nor a note", h.id);
+        }
+    }
+}
+
+#[test]
+fn the_document_is_the_rendering_of_the_data() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/pcie-versions.md");
+    let want = pcie_rev::doc::render();
+    if std::env::var("PCIE_REV_BLESS").is_ok() {
+        std::fs::write(path, &want).unwrap();
+    }
+    let have = std::fs::read_to_string(path).expect("docs/ref/pcie-versions.md (PCIE_REV_BLESS=1 cargo test -p pcie-rev writes it)");
+    assert!(have == want, "docs/ref/pcie-versions.md is stale: run `PCIE_REV_BLESS=1 cargo test -p pcie-rev --test gate`");
+}
+
+#[test]
+fn rules_that_exist_only_from_a_revision_are_off_before_it() {
+    // spot checks of the decisions the checkers rely on
+    for (id, first) in [
+        ("PHY-SYNC-01", SpecRev::V3_0),
+        ("PHY-SKP-05", SpecRev::V4_0),
+        ("PHY-TS-04", SpecRev::V5_0),
+        ("PHY6-L0P-01", SpecRev::V6_0),
+        ("PHY-RTF-01", SpecRev::V4_0),
+        ("CHK-TL:AtomicLength", SpecRev::V3_0),
+        ("CHK-TL:IoCfgTcAttr", SpecRev::V2_0),
+        ("PT-ID-05", SpecRev::V4_0),
+        ("PIPE-REG-13", SpecRev::V4_0),
+        ("CS-PCIE-05", SpecRev::V3_0),
+        ("CS-SRIOV-01", SpecRev::V4_0),
+    ] {
+        let h = pcie_rev::history(id).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(h.intro, first, "{id}");
+        for r in SpecRev::ALL {
+            assert_eq!(pcie_rev::applies(id, r), r >= first, "{id} at {r}");
+        }
+    }
+}

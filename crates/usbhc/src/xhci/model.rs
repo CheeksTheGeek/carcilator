@@ -22,7 +22,7 @@ impl ModelFault {
         ModelFault::ResidualOffByOne,
         ModelFault::PortIdBad, ModelFault::DroppedStillRunning, ModelFault::DboffMisaligned, ModelFault::MaxSlotsZero, ModelFault::HaltNotRecorded,
         ModelFault::XferEventPtr, ModelFault::StreamDeqStale, ModelFault::HubFieldsDropped, ModelFault::PlsIgnored, ModelFault::BeiRaisesInterrupt,
-        ModelFault::StoppedEventMissing, ModelFault::PaeSkipsEventData, ModelFault::IntervalIgnored,
+        ModelFault::StoppedEventMissing, ModelFault::PaeSkipsEventData, ModelFault::IntervalIgnored, ModelFault::HwLpmWithoutHle,
     ];
     pub fn parse(s: &str) -> Option<ModelFault> {
         if s.is_empty() || s == "None" {
@@ -75,6 +75,8 @@ pub enum ModelFault {
     PaeSkipsEventData,
     /// An interrupt endpoint is served again at once, not once per service interval (XHCI-V18).
     IntervalIgnored,
+    /// A USB 2 port enters L1 on its own after the inactivity time although Hardware LPM is not enabled (XHCI-V19).
+    HwLpmWithoutHle,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -209,6 +211,8 @@ pub struct Xhc {
 }
 
 const CMD_FIELD_ERR: u8 = cc::TRB_ERROR;
+/// PORTPMSC.HLE, Hardware LPM Enable of a USB 2 port (Table 5-31).
+const PMSC_HLE: u32 = 1 << 16;
 /// Offset of the test hook register in the BAR (defined here).
 pub const HOOK_BASE: u64 = 0xf00;
 
@@ -587,7 +591,14 @@ impl Xhc {
                 }
             }
             // USB 3: U1 / U2 Timeout (5.4.9.1); USB 2: L1S is read only (5.4.9.2)
-            op::PORTPMSC => p.pmsc = if p.proto == Proto::Usb3 { v & 0xffff } else { (v & !7) | (p.pmsc & 7) },
+            op::PORTPMSC => {
+                let old = p.pmsc;
+                p.pmsc = if p.proto == Proto::Usb3 { v & 0xffff } else { (v & !7) | (p.pmsc & 7) };
+                // HLE cleared while the link is in L1: the port exits L1 by itself (4.23.5.1.1.1)
+                if p.proto == Proto::Usb2 && old & PMSC_HLE != 0 && p.pmsc & PMSC_HLE == 0 && (p.sc & portsc::PLS_MASK) >> portsc::PLS_SHIFT == 2 {
+                    p.sc = (p.sc & !portsc::PLS_MASK) | (portsc::U0 << portsc::PLS_SHIFT);
+                }
+            }
             op::PORTLI => {}
             _ => p.hlpmc = v,
         }
@@ -602,6 +613,10 @@ impl Xhc {
             if p.proto == Proto::Usb3 && matches!(pls, 1 | 2) && p.sc & portsc::PED != 0 {
                 p.sc = (p.sc & !portsc::PLS_MASK) | (portsc::U0 << portsc::PLS_SHIFT);
             }
+            // Hardware LPM: an xHC initiated L1 exit on activity; the PLC flag is not set (4.23.5.1.1.1)
+            if p.proto == Proto::Usb2 && pls == 2 && p.pmsc & PMSC_HLE != 0 && p.sc & portsc::PED != 0 {
+                p.sc = (p.sc & !portsc::PLS_MASK) | (portsc::U0 << portsc::PLS_SHIFT);
+            }
         }
     }
 
@@ -609,7 +624,20 @@ impl Xhc {
     fn step_link_timers(&mut self) {
         let us = u64::from((self.clk_per_uframe / 125).max(1));
         let now = self.now;
+        let fault = self.fault;
         for p in self.ports.iter_mut() {
+            // USB 2 Hardware LPM: L1 after the L1 Timeout of inactivity (PORTHLPMC bits 9:2, 128 us for 0 and n x 256 us), 4.23.5.1.1.1
+            if p.proto == Proto::Usb2 {
+                if (p.pmsc & PMSC_HLE != 0 || fault == ModelFault::HwLpmWithoutHle) && p.sc & portsc::PED != 0 && (p.sc & portsc::PLS_MASK) >> portsc::PLS_SHIFT == portsc::U0 {
+                    let n = u64::from(p.hlpmc >> 2 & 0xff);
+                    let t = if n == 0 { 128 } else { n * 256 };
+                    if now.saturating_sub(p.last_act) >= t * us {
+                        p.sc = (p.sc & !portsc::PLS_MASK) | (2 << portsc::PLS_SHIFT);
+                        p.pmsc = (p.pmsc & !7) | 1;
+                    }
+                }
+                continue;
+            }
             if p.proto != Proto::Usb3 || p.sc & portsc::PED == 0 || (p.sc & portsc::PLS_MASK) >> portsc::PLS_SHIFT != portsc::U0 {
                 continue;
             }
@@ -1585,6 +1613,8 @@ impl Xhc {
         }
         let mut progressed = false;
         loop {
+            let start = cur;
+            let Some(first) = Xhc::fetch(dma, &mut cur).await else { break };
             // service interval (4.14.2): an interrupt endpoint is served once per 2^Interval microframes
             if periodic {
                 let mut s = x.borrow_mut();
@@ -1592,12 +1622,12 @@ impl Xhc {
                 let e = s.slots[usize::from(slot)].eps[usize::from(dci)].as_mut().unwrap();
                 if now < e.next_ok && fault != ModelFault::IntervalIgnored {
                     e.pending = true;
+                    e.pend_trb = first.0;
+                    e.pend_len = first.1.len();
                     e.pend_stream = stream;
                     break;
                 }
             }
-            let start = cur;
-            let Some(first) = Xhc::fetch(dma, &mut cur).await else { break };
             let res = if dci == 1 {
                 Xhc::do_control(x, dma, usb, slot, dci, port, addr, &mut cur, first).await
             } else {

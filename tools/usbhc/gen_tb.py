@@ -13,7 +13,7 @@ module of rtl/usbhc_ref/xhci_ref.sv with the same ports. Parameters PLUG1..PLUG4
 import argparse
 import re
 
-KINDS = {'none': 0, 'fs': 1, 'hs': 2, 'ss': 3}
+KINDS = {'none': 0, 'fs': 1, 'hs': 2, 'ss': 3, 'hub': 4}
 # user design -> (foreign module path or None for an SV design, module name, clocks per microframe / frame the model is built with)
 USERS = {
     'model': ('usbhc_carc::XhciUser', 'xhci_user', 250),

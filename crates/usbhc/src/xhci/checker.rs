@@ -92,6 +92,10 @@ rule_enum! {
         U1Timeout => ("XHCI-L3", "xHCI 2.0 5.4.9.1 (Table 5-30, U1 Timeout)", "the U1 Timeout of a USB 3 port is 00h .. 7Fh or FFh; 80h .. FEh are reserved"),
         L1DeviceSlot => ("XHCI-L4", "xHCI 2.0 5.4.9.2 (Table 5-31, L1 Device Slot), 4.23.5.1", "an L1 request (PLS = 2 on a USB 2 port) is made with PORTPMSC.L1 Device Slot naming the slot of the device attached to the port"),
         SuspendStops => ("XHCI-L5", "xHCI 2.0 4.15.1.1 (Selective Suspend)", "every endpoint of the device is stopped (Stop Endpoint with SP = 1) before its port is suspended"),
+        HleBesl => ("XHCI-L6", "xHCI 2.0 4.23.5.1.1.1 (Hardware Controlled LPM), 5.4.11 (HIRDM)", "with HIRD mode 1 (PORTHLPMC.HIRDM = 1) the BESL field of PORTPMSC is smaller than the BESLD field of PORTHLPMC"),
+        HleNoL1 => ("XHCI-L7", "xHCI 2.0 4.23.5.1.1.1 (Hardware Controlled LPM)", "while Hardware LPM is enabled (HLE = 1) software does not request L1 (PORTSC write with PLS = 2 and LWS = 1)"),
+        HleMaxExit => ("XHCI-L8", "xHCI 2.0 4.23.5.1.1.1 (Note), 4.23.5.2 (Max Exit Latency)", "Hardware LPM is enabled only when the Slot Context of the device named by L1 Device Slot has a nonzero Max Exit Latency"),
+        SpontaneousL1 => ("XHCI-V19", "xHCI 2.0 4.23.5.1.1.1 (If Hardware LPM is disabled, the LPM Timer is disabled)", "a USB 2 port with HLE = 0 stays in U0 unless software requested L1 (the controller never starts L1 on its own)"),
         PlsReached => ("XHCI-V14", "xHCI 2.0 4.15.1, 4.23.5.1, 5.4.8 (PLS, PLC)", "a Port Link State request (U3, L1, U0 / Resume) has taken effect when PORTSC is read one frame later (defined here: 1000 clocks, 8 microframes): PLS shows the requested state"),
         // ---- E: TRB flags and events -------------------------------------------------------------------------------------
         BeiIoc => ("XHCI-E1", "xHCI 2.0 6.4.1.1 (BEI)", "a TRB with BEI also has IOC: BEI only blocks the interrupt of the Transfer Event IOC generates"),
@@ -168,6 +172,9 @@ impl Rule {
             D::EntNoEventData => Rule::EntEventData,
             D::IntervalOutOfRange => Rule::IntervalRange,
             D::EsitTooSmall => Rule::EsitPayload,
+            D::HleBeslOrder => Rule::HleBesl,
+            D::L1WhileHle => Rule::HleNoL1,
+            D::HleNoLatency => Rule::HleMaxExit,
         })
     }
 
@@ -194,6 +201,7 @@ impl Rule {
             M::StoppedEventMissing => Rule::StoppedEvent,
             M::PaeSkipsEventData => Rule::PaeEventData,
             M::IntervalIgnored => Rule::ServiceInterval,
+            M::HwLpmWithoutHle => Rule::SpontaneousL1,
         })
     }
 }
@@ -299,6 +307,8 @@ struct SlT {
     eps: HashMap<u8, EpT>,
     route: u32,
     hub: bool,
+    /// Max Exit Latency of the Slot Context (last Input Slot Context that set it).
+    mel: u16,
 }
 
 /// What the Output Device Context must show once the driver reads it (set by a completion, checked on the read).
@@ -354,6 +364,8 @@ pub struct Checker {
     max_psa: u8,
     /// PORTPMSC as last written, per port.
     pmsc: HashMap<u8, u32>,
+    /// Ports whose L1 software requested (PLS = 2 written with LWS) and not yet resumed.
+    sw_l1: std::collections::HashSet<u8>,
     /// A Port Link State request in flight: port -> (state asked for, time of the write).
     pls_expect: HashMap<u8, (u32, Ps)>,
     /// Stream Contexts the driver is expected to read back: (address, dequeue pointer before the TD).
@@ -413,6 +425,7 @@ impl Checker {
             cmd_info: HashMap::new(),
             max_psa: 0,
             pmsc: HashMap::new(),
+            sw_l1: std::collections::HashSet::new(),
             pls_expect: HashMap::new(),
             stream_expect: Vec::new(),
             bei_block: false,
@@ -500,6 +513,11 @@ impl Checker {
                 if r % 0x10 == 0 {
                     let port = (r / 0x10) as u8 + 1;
                     self.last_portsc.insert(port, v);
+                    let hle = self.pmsc.get(&port).copied().unwrap_or(0) & (1 << 16) != 0;
+                    let usb2 = (v & portsc::SPEED_MASK) >> portsc::SPEED_SHIFT < u32::from(speed::SUPER);
+                    if usb2 && v & portsc::PED != 0 && (v >> portsc::PLS_SHIFT) & 0xf == 2 && !hle && !self.sw_l1.contains(&port) {
+                        self.v(Rule::SpontaneousL1, format!("PORTSC{port} {v:#x}: the port is in L1 without Hardware LPM and without a software request"));
+                    }
                     if let Some(&(want, t0)) = self.pls_expect.get(&port) {
                         if (v >> portsc::PLS_SHIFT) & 0xf == want {
                             self.pls_expect.remove(&port);
@@ -533,6 +551,14 @@ impl Checker {
             if !running.is_empty() {
                 self.v(Rule::SuspendStops, format!("port {port} suspended while endpoints {running:?} (slot, DCI) are not stopped"));
             }
+        }
+        if new == 2 && usb2 && self.pmsc.get(&port).copied().unwrap_or(0) & (1 << 16) != 0 {
+            self.v(Rule::HleNoL1, format!("L1 request for port {port} while Hardware LPM is enabled"));
+        }
+        if new == 2 && usb2 {
+            self.sw_l1.insert(port);
+        } else if old == 2 && usb2 {
+            self.sw_l1.remove(&port);
         }
         if new == 2 && usb2 {
             let l1 = ((self.pmsc.get(&port).copied().unwrap_or(0) >> 8) & 0xff) as u8;
@@ -572,9 +598,23 @@ impl Checker {
                 if v & portsc::LWS != 0 {
                     self.on_pls_write(port, new, last);
                 }
+            } else if r % 0x10 == op::PORTHLPMC {
+                let port = (r / 0x10) as u8 + 1;
+                let besl = (self.pmsc.get(&port).copied().unwrap_or(0) >> 4) & 0xf;
+                let besld = (v >> 10) & 0xf;
+                if v & 3 == 1 && besl >= besld {
+                    self.v(Rule::HleBesl, format!("PORTHLPMC{port} {v:#x}: HIRD mode 1 with BESLD {besld} not above BESL {besl}"));
+                }
             } else if r % 0x10 == op::PORTPMSC {
                 let port = (r / 0x10) as u8 + 1;
                 self.pmsc.insert(port, v);
+                if v & (1 << 16) != 0 {
+                    let l1 = ((v >> 8) & 0xff) as u8;
+                    let mel = self.slots.get(&l1).map_or(0, |s| s.mel);
+                    if mel == 0 {
+                        self.v(Rule::HleMaxExit, format!("PORTPMSC{port} {v:#x} enables Hardware LPM, Max Exit Latency of slot {l1} is 0"));
+                    }
+                }
                 let sp = (self.last_portsc.get(&port).copied().unwrap_or(0) & portsc::SPEED_MASK) >> portsc::SPEED_SHIFT;
                 let u1 = v & 0xff;
                 if sp >= u32::from(speed::SUPER) && !(u1 <= 0x7f || u1 == 0xff) {
@@ -1113,6 +1153,9 @@ impl Checker {
         let ctl = ic.ctl();
         let slot = t.slot_id();
         let sl = ic.slot();
+        if ctl.add & 1 != 0 {
+            self.slots.entry(slot).or_default().mel = sl.max_exit_latency;
+        }
         match t.typ() {
             ty::ADDRESS_DEVICE => {
                 if ctl.add != 3 || ctl.drop != 0 || i64::from(sl.entries) != lim("addr_entries", 1) {

@@ -221,8 +221,9 @@ impl Foreign for XhciUser {
                 (_, 0) => {}
                 (1 | 2, 1) => hub.plug(port, Plug::Fs),
                 (1 | 2, 2) => hub.plug(port, Plug::Hs),
+                (1 | 2, 4) => hub.plug(port, Plug::Hub),
                 (3 | 4, 3) => hub.plug(port, Plug::Ss),
-                _ => panic!("usbhc-carc: PLUG{port}={v}: ports 1, 2 are USB 2.0 (1 full speed, 2 high speed), ports 3, 4 SuperSpeed (3)"),
+                _ => panic!("usbhc-carc: PLUG{port}={v}: ports 1, 2 are USB 2.0 (1 full speed, 2 high speed, 4 a High-speed hub with a full-speed function), ports 3, 4 SuperSpeed (3)"),
             }
         }
         let xhc = Rc::new(RefCell::new(xhc));

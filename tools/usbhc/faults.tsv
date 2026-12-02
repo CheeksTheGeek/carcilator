@@ -54,6 +54,9 @@ driver	BeiNoIoc	XHCI-E1	fs
 driver	EntNoEventData	XHCI-E2	fs
 driver	IntervalOutOfRange	XHCI-I1	fs
 driver	EsitTooSmall	XHCI-I2	fs
+driver	HleBeslOrder	XHCI-L6	fs
+driver	L1WhileHle	XHCI-L7	fs
+driver	HleNoLatency	XHCI-L8	fs
 model	CmdEventPtr	XHCI-V1	base
 model	BadCode	XHCI-V3	base
 model	SlotIdZero	XHCI-V5	base
@@ -73,3 +76,4 @@ model	BeiRaisesInterrupt	XHCI-V15	fs
 model	StoppedEventMissing	XHCI-V16	fs
 model	PaeSkipsEventData	XHCI-V17	fs
 model	IntervalIgnored	XHCI-V18	fs
+model	HwLpmWithoutHle	XHCI-V19	fs

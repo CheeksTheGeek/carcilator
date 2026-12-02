@@ -72,6 +72,10 @@ R = registers and initialisation, D = doorbells, T = rings and TRBs, C = command
 | XHCI-L3 | U1Timeout | xHCI 2.0 5.4.9.1 (Table 5-30, U1 Timeout) | the U1 Timeout of a USB 3 port is 00h .. 7Fh or FFh; 80h .. FEh are reserved |
 | XHCI-L4 | L1DeviceSlot | xHCI 2.0 5.4.9.2 (Table 5-31, L1 Device Slot), 4.23.5.1 | an L1 request (PLS = 2 on a USB 2 port) is made with PORTPMSC.L1 Device Slot naming the slot of the device attached to the port |
 | XHCI-L5 | SuspendStops | xHCI 2.0 4.15.1.1 (Selective Suspend) | every endpoint of the device is stopped (Stop Endpoint with SP = 1) before its port is suspended |
+| XHCI-L6 | HleBesl | xHCI 2.0 4.23.5.1.1.1 (Hardware Controlled LPM), 5.4.11 (HIRDM) | with HIRD mode 1 (PORTHLPMC.HIRDM = 1) the BESL field of PORTPMSC is smaller than the BESLD field of PORTHLPMC |
+| XHCI-L7 | HleNoL1 | xHCI 2.0 4.23.5.1.1.1 (Hardware Controlled LPM) | while Hardware LPM is enabled (HLE = 1) software does not request L1 (PORTSC write with PLS = 2 and LWS = 1) |
+| XHCI-L8 | HleMaxExit | xHCI 2.0 4.23.5.1.1.1 (Note), 4.23.5.2 (Max Exit Latency) | Hardware LPM is enabled only when the Slot Context of the device named by L1 Device Slot has a nonzero Max Exit Latency |
+| XHCI-V19 | SpontaneousL1 | xHCI 2.0 4.23.5.1.1.1 (If Hardware LPM is disabled, the LPM Timer is disabled) | a USB 2 port with HLE = 0 stays in U0 unless software requested L1 (the controller never starts L1 on its own) |
 | XHCI-V14 | PlsReached | xHCI 2.0 4.15.1, 4.23.5.1, 5.4.8 (PLS, PLC) | a Port Link State request (U3, L1, U0 / Resume) has taken effect when PORTSC is read one frame later (defined here: 1000 clocks, 8 microframes): PLS shows the requested state |
 | XHCI-E1 | BeiIoc | xHCI 2.0 6.4.1.1 (BEI) | a TRB with BEI also has IOC: BEI only blocks the interrupt of the Transfer Event IOC generates |
 | XHCI-E2 | EntEventData | xHCI 2.0 4.12.3 (Evaluate Next TRB), 6.4.1.1 (ENT) | a TRB with ENT is chained to an Event Data TRB (defined here from 4.12.3: ENT forces the terminating Event Data TRB of a stream) |

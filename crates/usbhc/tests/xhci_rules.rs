@@ -24,8 +24,8 @@ pub fn ext_scen(df: DrvFault, mf: ModelFault) -> Option<&'static str> {
     use DrvFault as D;
     use ModelFault as M;
     match (df, mf) {
-        (D::StreamsNonSs | D::IntervalOutOfRange | D::EsitTooSmall | D::PlsNoStrobe | D::SuspendDisabledPort | D::L1SlotZero | D::SuspendRunning | D::BeiNoIoc | D::EntNoEventData, _) => Some("fs"),
-        (_, M::PlsIgnored | M::BeiRaisesInterrupt | M::StoppedEventMissing | M::PaeSkipsEventData | M::IntervalIgnored) => Some("fs"),
+        (D::StreamsNonSs | D::IntervalOutOfRange | D::EsitTooSmall | D::HleBeslOrder | D::L1WhileHle | D::HleNoLatency | D::PlsNoStrobe | D::SuspendDisabledPort | D::L1SlotZero | D::SuspendRunning | D::BeiNoIoc | D::EntNoEventData, _) => Some("fs"),
+        (_, M::HwLpmWithoutHle | M::PlsIgnored | M::BeiRaisesInterrupt | M::StoppedEventMissing | M::PaeSkipsEventData | M::IntervalIgnored) => Some("fs"),
         (D::StreamsTooMany | D::StreamIdReserved | D::StreamCtxBadType | D::U1TimeoutReserved, _) | (_, M::StreamDeqStale) => Some("ss"),
         (D::RouteHole | D::HubNoPorts | D::TtMissing | D::ParentNotHub, _) | (_, M::HubFieldsDropped) => Some("hub"),
         _ => None,
@@ -165,6 +165,10 @@ pub fn fault_for(r: Rule) -> (DrvFault, ModelFault) {
         Rule::IntervalRange => (D::IntervalOutOfRange, M::None),
         Rule::EsitPayload => (D::EsitTooSmall, M::None),
         Rule::ServiceInterval => (D::None, M::IntervalIgnored),
+        Rule::HleBesl => (D::HleBeslOrder, M::None),
+        Rule::HleNoL1 => (D::L1WhileHle, M::None),
+        Rule::HleMaxExit => (D::HleNoLatency, M::None),
+        Rule::SpontaneousL1 => (D::None, M::HwLpmWithoutHle),
     }
 }
 

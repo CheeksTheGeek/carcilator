@@ -22,6 +22,7 @@ SUMMARY="$OUT_ROOT/summary.txt"
 # name | build arguments
 CONFIGS=(
   "model|--user model --plug 1=fs,2=hs,3=ss"
+  "hub|--user model --plug 1=fs,2=hub,3=ss"
   "ref|--user ref --plug 1=fs"
   "ehci|--user ehci --plug 1=hs,2=hs"
   "ohci|--user ohci --plug 1=fs,2=fs"
@@ -40,14 +41,30 @@ for s in $(seq 1 "$SEEDS"); do
   RUNS+=("model|PASS|+USBHC_PORT=3 +USBHC_NOSTALL +USBHC_SEED=$s|$SSFEAT")
 done
 RUNS+=("model|PASS|+USBHC_PORT=1 +USBHC_IRQ|$FSFEAT,irqs")
+# the extended session (streams, hubs, link power management, BEI / ENT / Event Data, Stop Endpoint events, service intervals): 20 seeds on a
+# full-, a high- and a SuperSpeed device and on a High-speed hub with a full-speed function behind it
+XFS="flags,stop_events,intervals,pm"
+XSS="streams,flags,stop_events,pm"
+for s in $(seq 1 "$SEEDS"); do
+  RUNS+=("model|PASS|+USBHC_EXT +USBHC_PORT=1 +USBHC_NOSTALL +USBHC_SEED=$s|$XFS")
+  RUNS+=("model|PASS|+USBHC_EXT +USBHC_PORT=2 +USBHC_NOSTALL +USBHC_SEED=$s|$XFS")
+  RUNS+=("model|PASS|+USBHC_EXT +USBHC_PORT=3 +USBHC_NOSTALL +USBHC_SEED=$s|$XSS")
+  RUNS+=("hub|PASS|+USBHC_EXT +USBHC_HUB +USBHC_PORT=2 +USBHC_NOSTALL +USBHC_SEED=$s|hubs")
+done
 n=0
-while IFS=$'\t' read -r kind name rule; do
+while IFS=$'\t' read -r kind name rule scen; do
   case "$kind" in '#'*|'') continue ;; esac
   n=$((n + 1)); seed=$(( (n % SEEDS) + 1 ))
+  case "$scen" in
+    fs) cfg=model; pa="+USBHC_EXT +USBHC_PORT=1 +USBHC_NOSTALL" ;;
+    ss) cfg=model; pa="+USBHC_EXT +USBHC_PORT=3 +USBHC_NOSTALL" ;;
+    hub) cfg=hub; pa="+USBHC_EXT +USBHC_HUB +USBHC_PORT=2 +USBHC_NOSTALL" ;;
+    *) cfg=model; pa="+USBHC_PORT=1" ;;
+  esac
   if [ "$kind" = driver ]; then
-    RUNS+=("model|FAIL:$rule|+USBHC_PORT=1 +USBHC_SEED=$seed +USBHC_FAULT=$name|")
+    RUNS+=("$cfg|FAIL:$rule|$pa +USBHC_SEED=$seed +USBHC_FAULT=$name|")
   else
-    RUNS+=("model|FAIL:$rule|+USBHC_PORT=1 +USBHC_SEED=$seed +USBHC_MFAULT=$name|")
+    RUNS+=("$cfg|FAIL:$rule|$pa +USBHC_SEED=$seed +USBHC_MFAULT=$name|")
   fi
 done < "$HERE/tools/usbhc/faults.tsv"
 # the SV reference controller (rtl/usbhc_ref/xhci_ref.sv implements the command / event ring / port subset: scenario cmd): correct runs and the

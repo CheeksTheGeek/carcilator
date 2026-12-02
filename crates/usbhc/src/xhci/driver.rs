@@ -132,6 +132,12 @@ pub enum DrvFault {
     IntervalOutOfRange,
     /// XHCI-I2: an interrupt endpoint with a Max ESIT Payload below its Max Packet Size.
     EsitTooSmall,
+    /// XHCI-L6: Hardware LPM with HIRD mode 1 and a BESL not smaller than BESLD.
+    HleBeslOrder,
+    /// XHCI-L7: an L1 request written while Hardware LPM is enabled.
+    L1WhileHle,
+    /// XHCI-L8: Hardware LPM enabled while the slot's Max Exit Latency is 0.
+    HleNoLatency,
 }
 
 impl DrvFault {
@@ -146,6 +152,7 @@ impl DrvFault {
         DrvFault::StreamsNonSs, DrvFault::StreamsTooMany, DrvFault::StreamIdReserved, DrvFault::StreamCtxBadType, DrvFault::RouteHole, DrvFault::HubNoPorts,
         DrvFault::TtMissing, DrvFault::ParentNotHub, DrvFault::PlsNoStrobe, DrvFault::SuspendDisabledPort, DrvFault::U1TimeoutReserved, DrvFault::L1SlotZero,
         DrvFault::SuspendRunning, DrvFault::BeiNoIoc, DrvFault::EntNoEventData, DrvFault::IntervalOutOfRange, DrvFault::EsitTooSmall,
+        DrvFault::HleBeslOrder, DrvFault::L1WhileHle, DrvFault::HleNoLatency,
     ];
     /// The fault named `s` (its variant name; `None` and the empty string are no fault).
     pub fn parse(s: &str) -> Option<DrvFault> {

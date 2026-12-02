@@ -249,3 +249,70 @@ fn ehci_port_reset_time_and_total_bytes_limits() {
     });
     assert_eq!(c.borrow().rules(), vec![]);
 }
+
+// ---- the limits of the extended rules (streams, intervals, Max ESIT Payload, link states)
+
+use usbhc::xhci::ctx::{EpCtx, ept};
+use usbhc::xhci::model::ModelFault;
+use usbhc::xhci::regs::{MAX_PSA_SIZE, op, portsc};
+
+fn spare_int(interval: u8, esit: u16, mps: u16) -> EpCtx {
+    EpCtx { ep_type: ept::INT_OUT, max_packet: mps, interval, max_esit_lo: esit, cerr: 3, avg_trb_len: mps, ..Default::default() }
+}
+
+#[test]
+fn max_primary_streams_up_to_maxpsasize_is_legal_one_more_is_not() {
+    let (mut d, c) = xd(&[(3, Plug::Ss)]);
+    block_on(async {
+        let slot = up(&mut d, 3).await;
+        d.configure_streams(slot, 1, MAX_PSA_SIZE, true, &[1]).await.unwrap();
+    });
+    assert_eq!(c.borrow().rules(), vec![]);
+    let (mut d, c) = xd(&[(3, Plug::Ss)]);
+    d.fault = DrvFault::StreamsTooMany;
+    block_on(async {
+        let slot = up(&mut d, 3).await;
+        d.ext_bad_endpoint(slot).await.unwrap();
+    });
+    assert_eq!(c.borrow().rules(), vec![Rule::StreamsMax]);
+    // without the Linear Stream Array flag at most 7 primary streams are addressable: 7 passes the second clause when MaxPSASize allows it
+}
+
+#[test]
+fn full_speed_interrupt_interval_10_is_legal_11_is_not_and_the_esit_payload_bound_is_exact() {
+    let (mut d, c) = xd(&[(1, Plug::Fs)]);
+    block_on(async {
+        let slot = up(&mut d, 1).await;
+        d.configure_spare(slot, spare_int(10, 64, 64)).await.unwrap();
+        d.configure_spare(slot, spare_int(3, 64, 64)).await.unwrap();
+    });
+    assert_eq!(c.borrow().rules(), vec![]);
+    for (iv, esit, rule) in [(11u8, 64u16, Rule::IntervalRange), (2, 64, Rule::IntervalRange), (5, 63, Rule::EsitPayload)] {
+        let (mut d, c) = xd(&[(1, Plug::Fs)]);
+        block_on(async {
+            let slot = up(&mut d, 1).await;
+            d.configure_spare(slot, spare_int(iv, esit, 64)).await.unwrap();
+        });
+        assert_eq!(c.borrow().rules(), vec![rule], "interval {iv} esit {esit}");
+    }
+}
+
+/// A Port Link State request that the controller ignores is reported exactly one frame (1000 clocks) after the write, not a clock earlier.
+#[test]
+fn a_link_state_request_is_checked_exactly_1000_clocks_after_the_write() {
+    for (wait, bad) in [(999u64, false), (1000, true)] {
+        let (mut d, c) = xd(&[(1, Plug::Fs)]);
+        d.h.h.fault(ModelFault::PlsIgnored);
+        block_on(async {
+            d.init().await.unwrap();
+            d.connected_ports().await.unwrap();
+            d.reset_port(1).await.unwrap();
+            let off = d.caps.caplength + op::PORT_BASE;
+            let v = d.portsc(1).await.unwrap();
+            d.h.w32(off, (v & (portsc::PP | portsc::PIC_MASK)) | portsc::LWS | (portsc::U3 << portsc::PLS_SHIFT)).await.unwrap();
+            d.h.wait(wait).await;
+            d.portsc(1).await.unwrap();
+        });
+        assert_eq!(c.borrow().rules(), if bad { vec![Rule::PlsReached] } else { vec![] }, "read after {wait} clocks");
+    }
+}

@@ -191,20 +191,41 @@ impl<H: HostIf> XhciDriver<H> {
         Ok(())
     }
 
-    /// An Endpoint Context with an illegal field on a spare endpoint (DCI 30, endpoint 15 OUT) that is dropped again at once: the
-    /// defects of the Endpoint Context rules (`StreamsNonSs`, `StreamsTooMany`, `IntervalOutOfRange`, `EsitTooSmall`).
+    /// Configure Endpoint with the Endpoint Context `e` on a spare endpoint (endpoint 15 OUT, DCI 30) that is dropped again at once; returns the
+    /// completion code of the Configure Endpoint command. (The device has no such endpoint: the Endpoint Context rules are what is under test.)
+    pub async fn configure_spare(&mut self, slot: u8, mut e: EpCtx) -> Res<u8> {
+        let s = self.slot(slot).clone();
+        let spare_dci = dci(15, false);
+        let ring_base = self.alloc(XFER_RING_TRBS * 16, 16);
+        let _ring = self.new_ring(ring_base, XFER_RING_TRBS, true);
+        if e.tr_deq == 0 {
+            e.tr_deq = ring_base;
+        }
+        e.dcs = true;
+        let mut ic = InputCtx::new(self.g);
+        ic.set_ctl(InputCtl { add: 1 | 1 << spare_dci, ..Default::default() });
+        ic.set_slot(SlotCtx { speed: s.speed, entries: spare_dci, root_port: s.port, ..Default::default() });
+        ic.set_ep(spare_dci, e);
+        self.h.mwrite(s.in_ctx, &ic.bytes);
+        let r = self.command(Trb::configure_ep(s.in_ctx, slot, false)).await?;
+        // take the spare endpoint away again
+        let mut ic = InputCtx::new(self.g);
+        ic.set_ctl(InputCtl { drop: 1 << spare_dci, ..Default::default() });
+        self.h.mwrite(s.in_ctx, &ic.bytes);
+        let _ = self.command(Trb::configure_ep(s.in_ctx, slot, false)).await?;
+        Ok(r.code)
+    }
+
+    /// An Endpoint Context with an illegal field on a spare endpoint: the defects of the Endpoint Context rules (`StreamsNonSs`,
+    /// `StreamsTooMany`, `IntervalOutOfRange`, `EsitTooSmall`).
     pub async fn ext_bad_endpoint(&mut self, slot: u8) -> Res<()> {
         let f = self.fault;
         if !matches!(f, DrvFault::StreamsNonSs | DrvFault::StreamsTooMany | DrvFault::IntervalOutOfRange | DrvFault::EsitTooSmall) || self.fault_done {
             return Ok(());
         }
         self.fault_done = true;
-        let s = self.slot(slot).clone();
-        let spare_dci = dci(15, false);
-        let ring_base = self.alloc(XFER_RING_TRBS * 16, 16);
-        let ring = self.new_ring(ring_base, XFER_RING_TRBS, true);
-        let mut e = EpCtx { ep_type: ept::BULK_OUT, max_packet: 64, cerr: 3, tr_deq: ring_base, dcs: true, avg_trb_len: 64, ..Default::default() };
-        let ss = s.speed >= speed::SUPER;
+        let sp = self.slot(slot).speed;
+        let mut e = EpCtx { ep_type: ept::BULK_OUT, max_packet: 64, cerr: 3, avg_trb_len: 64, ..Default::default() };
         match f {
             DrvFault::StreamsNonSs => {
                 e.max_pstreams = 2;
@@ -219,28 +240,15 @@ impl<H: HostIf> XhciDriver<H> {
             DrvFault::IntervalOutOfRange => {
                 e.ep_type = ept::INT_OUT;
                 e.max_esit_lo = 64;
-                e.interval = if s.speed == speed::FULL || s.speed == speed::LOW { 11 } else { 16 };
+                e.interval = if sp == speed::FULL || sp == speed::LOW { 11 } else { 16 };
             }
             _ => {
                 e.ep_type = ept::INT_OUT;
-                e.interval = if s.speed == speed::FULL || s.speed == speed::LOW { 4 } else { 3 };
+                e.interval = if sp == speed::FULL || sp == speed::LOW { 4 } else { 3 };
                 e.max_esit_lo = 8;
             }
         }
-        let _ = ss;
-        let mut ic = InputCtx::new(self.g);
-        ic.set_ctl(InputCtl { add: 1 | 1 << spare_dci, ..Default::default() });
-        ic.set_slot(SlotCtx { speed: s.speed, entries: spare_dci, root_port: s.port, ..Default::default() });
-        ic.set_ep(spare_dci, e);
-        self.h.mwrite(s.in_ctx, &ic.bytes);
-        let r = self.command(Trb::configure_ep(s.in_ctx, slot, false)).await?;
-        let _ = (r, ring);
-        // take the spare endpoint away again
-        let mut ic = InputCtx::new(self.g);
-        ic.set_ctl(InputCtl { drop: 1 << spare_dci, ..Default::default() });
-        self.h.mwrite(s.in_ctx, &ic.bytes);
-        let _ = self.command(Trb::configure_ep(s.in_ctx, slot, false)).await?;
-        Ok(())
+        self.configure_spare(slot, e).await.map(|_| ())
     }
 
     // ------------------------------------------------------------------------------------------------------------------
@@ -572,6 +580,7 @@ impl<H: HostIf> XhciDriver<H> {
         self.clear_plc(port).await?;
         self.pls_request(port, portsc::RESUME, true).await?;
         self.clear_plc(port).await?;
+        self.ext_hw_lpm(slot, port).await?;
         self.suspend_resume(slot, port).await?;
         let v = self.bulk_out(slot, 1, &[9, 8, 7]).await?;
         if v.code != cc::SUCCESS {
@@ -581,6 +590,54 @@ impl<H: HostIf> XhciDriver<H> {
         if b.data != [9, 8, 7] {
             return Err("loopback after resume differs".into());
         }
+        Ok(())
+    }
+
+    /// Hardware LPM (4.23.5.1.1.1): the port stays in U0 while HLE = 0 however long it idles; with HLE = 1, BESL < BESLD (HIRD mode 1), the
+    /// L1 Timeout and a nonzero Max Exit Latency the xHC puts an idle port into L1 by itself and takes it out again on activity.
+    pub async fn ext_hw_lpm(&mut self, slot: u8, port: u8) -> Res<()> {
+        let pm = self.portpmsc_off(port);
+        let hlpmc = pm + 8;
+        self.h.wait(self.poll_clocks * 120).await;
+        let v = self.portsc(port).await?;
+        if (v & portsc::PLS_MASK) >> portsc::PLS_SHIFT != portsc::U0 {
+            return Err(format!("port {port} left U0 by itself without Hardware LPM (PORTSC {v:#x})"));
+        }
+        // Max Exit Latency (Evaluate Context), then PORTHLPMC (HIRDM 1, L1 Timeout 1 = 256 us, BESLD) and PORTPMSC (L1 Device Slot, BESL, HLE)
+        if !self.fire(DrvFault::HleNoLatency) {
+            let s = self.slot(slot).clone();
+            let mut ic = InputCtx::new(self.g);
+            ic.set_ctl(InputCtl { add: 1, ..Default::default() });
+            ic.set_slot(SlotCtx { speed: s.speed, entries: 1, root_port: s.port, max_exit_latency: 1000, ..Default::default() });
+            self.h.mwrite(s.in_ctx, &ic.bytes);
+            self.ok_cmd(Trb::evaluate_ctx(s.in_ctx, slot)).await?;
+        }
+        let besld: u32 = if self.fire(DrvFault::HleBeslOrder) { 2 } else { 8 };
+        self.wr(pm, (u32::from(slot) << 8) | (4 << 4)).await?;
+        self.wr(hlpmc, 1 | (1 << 2) | (besld << 10)).await?;
+        self.wr(pm, (u32::from(slot) << 8) | (4 << 4) | (1 << 16)).await?;
+        if self.fault == DrvFault::L1WhileHle && !self.fault_done {
+            self.fault_done = true;
+            let _ = self.pls_request(port, 2, true).await;
+        }
+        self.h.wait(self.poll_clocks * 160).await;
+        let v = self.portsc(port).await?;
+        if (v & portsc::PLS_MASK) >> portsc::PLS_SHIFT != 2 {
+            return Err(format!("port {port} did not enter L1 on its own with Hardware LPM enabled (PORTSC {v:#x})"));
+        }
+        // activity: the xHC takes the link out of L1
+        let o = self.bulk_out(slot, 1, &[4, 5]).await?;
+        if o.code != cc::SUCCESS {
+            return Err("bulk OUT out of L1".into());
+        }
+        let v = self.portsc(port).await?;
+        if (v & portsc::PLS_MASK) >> portsc::PLS_SHIFT != portsc::U0 {
+            return Err(format!("port {port} still in L1 after a transfer (PORTSC {v:#x})"));
+        }
+        self.bulk_in(slot, 1, 16).await?;
+        // HLE off: the port is in U0 and stays there
+        self.wr(pm, (u32::from(slot) << 8) | (4 << 4)).await?;
+        self.clear_plc(port).await?;
         Ok(())
     }
 
@@ -600,6 +657,13 @@ impl<H: HostIf> XhciDriver<H> {
         // activity brings the link back to U0 (4.19.4); the next transfer proves the link works
         self.bulk_out(slot, 1, &[1, 2, 3]).await?;
         self.bulk_in(slot, 1, 16).await?;
+        // the U2 Timeout (256 us units): U2 after the idle time as well, entered directly from U0 (4.19.4.1)
+        self.wr(off, 1 << 8).await?;
+        self.h.wait(self.poll_clocks * 160).await;
+        let v = self.portsc(port).await?;
+        if (v & portsc::PLS_MASK) >> portsc::PLS_SHIFT != 2 {
+            return Err(format!("port {port} did not enter U2 after its timeout (PORTSC {v:#x})"));
+        }
         self.wr(off, 0).await?;
         self.suspend_resume(slot, port).await?;
         Ok(())

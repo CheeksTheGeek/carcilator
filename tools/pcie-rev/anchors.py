@@ -169,8 +169,8 @@ a("PHY-RTF-15", r"Retimer latency shall be less than the following limit, when n
   chg=[("5.0", "a 32.0 GT/s row (256 Symbol Times) is added", r"Maximum Latency 32 32 64 128 256"),
        ("6.0", "a 64.0 GT/s row (512 Symbol Times) is added", r"Maximum Latency 32 32 64 128 256 512")])
 a("PHY-RTF-16", r"Retimer latency must be less than the following limit for the current supported Max_Payload_Size, with SRIS",
-  chg=[("5.0", "32.0 GT/s columns are added to the SRIS table", r"Retimer Latency Limit SRIS"),
-       ("6.0", "64.0 GT/s columns are added to the SRIS table", r"Retimer Latency Limit SRIS")])
+  chg=[("5.0", "a 32.0 GT/s column is added to the SRIS table", r"Retimer Latency Limit SRIS.{0,2}\(Symbol times\) Max_Payload_Size 2\.5 GT/s 5\.0 GT/s 8\.0 GT/s 16\.0 GT/s 32\.0 GT/s 128 Bytes"),
+       ("6.0", "a 64.0 GT/s column is added to the SRIS table", r"Retimer Latency Limit SRIS.{0,2}\(Symbol times\) Max_Payload_Size 2\.5 GT/s 5\.0 GT/s 8\.0 GT/s 16\.0 GT/s 32\.0 GT/s 64\.0 GT/s 128 Bytes")])
 
 
 # ==============================================================================================================================
@@ -395,3 +395,26 @@ feature(["PIPE-RATE-02"], r"2\.5 GT/s|2\.5 Gb/s", "PIPE Rate / Width encodings: 
              ("4.0", "16.0 GT/s is a defined rate", r"16\.0 GT/s"),
              ("5.0", "32.0 GT/s is a defined rate", r"32\.0 GT/s"),
              ("6.0", "64.0 GT/s is a defined rate", r"64\.0 GT/s")])
+
+
+# ---- change entries: the rule's own sentence in the revision that changes it
+_CRS = [("6.0", "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", r"010 Request Retry Status \(RRS\)")]
+for _i in ["CHK-TL:CplStatusReserved", "PT-TL-06", "RT-TL-06"]:
+    amend(_i, chg=_CRS)
+_OBFF = [("3.0", "LTR and OBFF messages join the fixed-definition messages (TC0, routing, no payload)", r"OBFF MESSAGE \.+ \d+")]
+for _i in ["CHK-TL:MsgRule", "PT-TL-05", "RT-TL-05"]:
+    amend(_i, chg=_OBFF)
+amend("CHK-TL:RxTooLarge", chg=[("6.0", "the limit is named Rx_MPS_Limit (Max_Payload_Size or the programmed Rx limit)", r"must not exceed.{0,80}Rx_MPS_Limit")])
+_RCB = [("2.0", "the parameter R (64 B or 128 B for a Root Complex, 128 B for every other element) becomes the Read Completion Boundary (RCB), a Link Control bit",
+         r"The Read Completion Boundary \(RCB\) parameter determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Completions")]
+for _i in ["CHK-TL:SplitRcb", "PT-TL-07", "RT-TL-07"]:
+    amend(_i, chg=_RCB)
+amend("CS-PCIE-01", chg=[("2.0", "Capability Version is 2h (1h in 1.0); software must accept higher versions", r"Must be hardwired to 2h for Functions compliant to this specification")])
+amend("CS-PCIE-02", chg=[("2.0", "Initiate Function Level Reset (bit 15) is added to Device Control (FLR Capable in Device Capabilities)", r"Initiate Function Level Reset . A write of 1b initiates Function")])
+amend("CS-PCIE-03", chg=[])
+amend("CS-PCIE-04", chg=[("2.0", "Maximum Link Speed 0010b = 5.0 GT/s", r"0010b 5\.0 GT/s and 2\.5 GT/s Link speeds supported"),
+                         ("3.0", "ASPM Optionality Compliance bit; Maximum Link Speed 0011b = 8.0 GT/s", r"ASPM Optionality Compliance . This bit must be set to 1b in HwInit all Functions")])
+amend("CS-PCIE-08", chg=[("4.0", "10-Bit Tag Requester Enable (bit 12) is added to Device Control 2", r"10-Bit Tag Requester Enable . This bit, in combination with RW the Extended Tag Field Enable bit in the Device Control register")])
+amend("PHY-CMP-07", chg=[("2.0", "the Modified Compliance Pattern is added (Polling.Compliance entered from Polling.Active)", r"Enter Modified Compliance . When this bit is set to 1b, the RWS/RsvdP device transmits Modified Compliance Pattern")])
+for _i in ["PT-ID-02", "RT-ID-02"]:
+    amend(_i, chg=[("4.0", "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", r"are not contiguous with other Tag\[7:0\] bits in the TLP Header")])

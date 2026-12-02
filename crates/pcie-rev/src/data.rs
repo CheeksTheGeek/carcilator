@@ -317,7 +317,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &["PT-TL-06", "RT-TL-06"],
         changes: &[
-            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer", anchor: "RRS" },
+            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer", anchor: "010 Request Retry Status \\(RRS\\)" },
         ],
     },
     Hist {
@@ -499,7 +499,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &["PT-TL-05", "RT-TL-05"],
         changes: &[
-            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages (TC0, routing, no payload)", quote: "OPTIMIZED BUFFER FLUSH/FILL (OBFF) MECHANISM ............................................", anchor: "OBFF" },
+            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages (TC0, routing, no payload)", quote: "96 FIGURE 2-27: OBFF MESSAGE ..................................................................................................... 97 FIGURE 2-28: COM", anchor: "OBFF MESSAGE \\.+ \\d+" },
         ],
     },
     Hist {
@@ -666,7 +666,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &["PT-RX-04"],
         changes: &[
-            Change { rev: V6_0, what: "the limit is named Rx_MPS_Limit (Max_Payload_Size or the programmed Rx limit)", quote: "Rx_MPS_Limit The computed data payload size limit for a Function receivi", anchor: "Rx_MPS_Limit" },
+            Change { rev: V6_0, what: "the limit is named Rx_MPS_Limit (Max_Payload_Size or the programmed Rx limit)", quote: "The data payload size in a Received TLP as indicated by the TLP's Length field must not exceed a computed Rx_MPS_Limit for the receiving Function, as ", anchor: "must not exceed.{0,80}Rx_MPS_Limit" },
         ],
     },
     Hist {
@@ -743,7 +743,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &["PT-TL-07", "RT-TL-07"],
         changes: &[
-            Change { rev: V2_0, what: "the parameter R (64 B or 128 B for a Root Complex, 128 B for every other element) becomes the Read Completion Boundary (RCB), a Link Control bit", quote: "2.0 in this specification (e.g., Max_Payload_Size, Read Completion Boundary, etc.).", anchor: "Read Completion Boundary" },
+            Change { rev: V2_0, what: "the parameter R (64 B or 128 B for a Root Complex, 128 B for every other element) becomes the Read Completion Boundary (RCB), a Link Control bit", quote: "ompleted with one, or in some cases, multiple Completions  The Read Completion Boundary (RCB) parameter determines the naturally aligned address boun", anchor: "The Read Completion Boundary \\(RCB\\) parameter determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Completions" },
         ],
     },
     Hist {
@@ -1405,7 +1405,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "Capability Version is 2h (1h in 1.0); software must accept higher versions", quote: "Must be hardwired to 2h for Functions compliant to this specification.", anchor: "hardwired to 2h" },
+            Change { rev: V2_0, what: "Capability Version is 2h (1h in 1.0); software must accept higher versions", quote: "Must be hardwired to 2h for Functions compliant to this specification.", anchor: "Must be hardwired to 2h for Functions compliant to this specification" },
         ],
     },
     Hist {
@@ -1422,7 +1422,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "Initiate Function Level Reset (bit 15) is added to Device Control (FLR Capable in Device Capabilities)", quote: "After an FLR has been initiated by writing a 1b to the Initiate Function Level Reset bit, the Function must complete the FLR within 100 ms.", anchor: "Initiate Function Level Reset" },
+            Change { rev: V2_0, what: "Initiate Function Level Reset (bit 15) is added to Device Control (FLR Capable in Device Capabilities)", quote: "Endpoints with Function Level Reset Capability set to 1b: FLR Capable Endpoints: Initiate Function Level Reset – A write of 1b initiates Function RW L", anchor: "Initiate Function Level Reset . A write of 1b initiates Function" },
         ],
     },
     Hist {
@@ -1438,9 +1438,7 @@ pub const HISTORY: &[Hist] = &[
         anchor: "Phantom Functions Enable Unsupported Request Severity Extended Tag Field Enable Max Payload Size",
         feature: "",
         shared: &[],
-        changes: &[
-            Change { rev: V2_0, what: "Initiate Function Level Reset (bit 15) is added to Device Control (FLR Capable in Device Capabilities)", quote: "After an FLR has been initiated by writing a 1b to the Initiate Function Level Reset bit, the Function must complete the FLR within 100 ms.", anchor: "Initiate Function Level Reset" },
-        ],
+        changes: &[],
     },
     Hist {
         id: "CS-PCIE-04",
@@ -1456,8 +1454,8 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "Maximum Link Speed 0010b = 5.0 GT/s", quote: "Binary numbers larger than four digits are written with a space dividing each group of four digits, as in 1000 0101 0010b.", anchor: "0010b" },
-            Change { rev: V3_0, what: "ASPM Optionality Compliance bit; Maximum Link Speed 0011b = 8.0 GT/s", quote: "22 ASPM Optionality Compliance – This bit must be set to 1b in HwInit all Functions.", anchor: "ASPM Optionality Compliance" },
+            Change { rev: V2_0, what: "Maximum Link Speed 0010b = 5.0 GT/s", quote: "Defined encodings are: 0001b 2.5 GT/s Link speed supported 0010b 5.0 GT/s and 2.5 GT/s Link speeds supported All other encodings are reserved.", anchor: "0010b 5\\.0 GT/s and 2\\.5 GT/s Link speeds supported" },
+            Change { rev: V3_0, what: "ASPM Optionality Compliance bit; Maximum Link Speed 0011b = 8.0 GT/s", quote: "22 ASPM Optionality Compliance – This bit must be set to 1b in HwInit all Functions.", anchor: "ASPM Optionality Compliance . This bit must be set to 1b in HwInit all Functions" },
         ],
     },
     Hist {
@@ -1519,7 +1517,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &[],
         changes: &[
-            Change { rev: V4_0, what: "10-Bit Tag Requester Enable (bit 12) is added to Device Control 2", quote: "o Receivers/Completers that support 10-Bit Tag Completer capability must handle 10-Bit Tag values correctly, regardless of their 10-Bit Tag Requester ", anchor: "10-Bit Tag Requester Enable" },
+            Change { rev: V4_0, what: "10-Bit Tag Requester Enable (bit 12) is added to Device Control 2", quote: "12 10-Bit Tag Requester Enable – This bit, in combination with RW the Extended Tag Field Enable bit in the Device Control register, determines how man", anchor: "10-Bit Tag Requester Enable . This bit, in combination with RW the Extended Tag Field Enable bit in the Device Control register" },
         ],
     },
     Hist {
@@ -2451,7 +2449,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "the Modified Compliance Pattern is added (Polling.Compliance entered from Polling.Active)", quote: "Modified Compliance Pattern.............................................................................", anchor: "Modified Compliance Pattern" },
+            Change { rev: V2_0, what: "the Modified Compliance Pattern is added (Polling.Compliance entered from Polling.Active)", quote: "Enter Modified Compliance – When this bit is set to 1b, the RWS/RsvdP device transmits Modified Compliance Pattern if the LTSSM (see enters Polling.Co", anchor: "Enter Modified Compliance . When this bit is set to 1b, the RWS/RsvdP device transmits Modified Compliance Pattern" },
         ],
     },
     Hist {
@@ -3011,8 +3009,8 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &[],
         changes: &[
-            Change { rev: V5_0, what: "32.0 GT/s columns are added to the SRIS table", quote: ".............................................433 Table 4-30 Retimer Latency Limit SRIS (Symbol times).............................................", anchor: "Retimer Latency Limit SRIS" },
-            Change { rev: V6_0, what: "64.0 GT/s columns are added to the SRIS table", quote: ".............................................592 Table 4-67 Retimer Latency Limit SRIS (Symbol times).............................................", anchor: "Retimer Latency Limit SRIS" },
+            Change { rev: V5_0, what: "a 32.0 GT/s column is added to the SRIS table", quote: "Table 4-30 Retimer Latency Limit SRIS (Symbol times) Max_Payload_Size 2.5 GT/s 5.0 GT/s 8.0 GT/s 16.0 GT/s 32.0 GT/s 128 Bytes 34 (max) 34 (max) 66 (m", anchor: "Retimer Latency Limit SRIS.{0,2}\\(Symbol times\\) Max_Payload_Size 2\\.5 GT/s 5\\.0 GT/s 8\\.0 GT/s 16\\.0 GT/s 32\\.0 GT/s 128 Bytes" },
+            Change { rev: V6_0, what: "a 64.0 GT/s column is added to the SRIS table", quote: "Table 4-67 Retimer Latency Limit SRIS§(Symbol times) Max_Payload_Size 2.5 GT/s 5.0 GT/s 8.0 GT/s 16.0 GT/s 32.0 GT/s 64.0 GT/s 128 Bytes 34 (max) 34 (", anchor: "Retimer Latency Limit SRIS.{0,2}\\(Symbol times\\) Max_Payload_Size 2\\.5 GT/s 5\\.0 GT/s 8\\.0 GT/s 16\\.0 GT/s 32\\.0 GT/s 64\\.0 GT/s 128 Bytes" },
         ],
     },
     Hist {
@@ -5695,7 +5693,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &["RT-ID-02"],
         changes: &[
-            Change { rev: V4_0, what: "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO", anchor: "10-Bit Tag" },
+            Change { rev: V4_0, what: "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", quote: "The two additional Tag bits, Tag[8] and Tag[9], are not contiguous with other Tag[7:0] bits in the TLP Header.", anchor: "are not contiguous with other Tag\\[7:0\\] bits in the TLP Header" },
         ],
     },
     Hist {
@@ -6164,7 +6162,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &["CHK-TL:MsgRule", "RT-TL-05"],
         changes: &[
-            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages", quote: "OPTIMIZED BUFFER FLUSH/FILL (OBFF) MECHANISM ............................................", anchor: "OBFF" },
+            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages (TC0, routing, no payload)", quote: "96 FIGURE 2-27: OBFF MESSAGE ..................................................................................................... 97 FIGURE 2-28: COM", anchor: "OBFF MESSAGE \\.+ \\d+" },
         ],
     },
     Hist {
@@ -6181,7 +6179,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &["CHK-TL:CplStatusReserved", "RT-TL-06"],
         changes: &[
-            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer", anchor: "RRS" },
+            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer", anchor: "010 Request Retry Status \\(RRS\\)" },
         ],
     },
     Hist {
@@ -6197,7 +6195,9 @@ pub const HISTORY: &[Hist] = &[
         anchor: "There is a parameter, R, which determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Completions",
         feature: "",
         shared: &["CHK-TL:SplitRcb", "RT-TL-07"],
-        changes: &[],
+        changes: &[
+            Change { rev: V2_0, what: "the parameter R (64 B or 128 B for a Root Complex, 128 B for every other element) becomes the Read Completion Boundary (RCB), a Link Control bit", quote: "ompleted with one, or in some cases, multiple Completions  The Read Completion Boundary (RCB) parameter determines the naturally aligned address boun", anchor: "The Read Completion Boundary \\(RCB\\) parameter determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Completions" },
+        ],
     },
     Hist {
         id: "PT-TL-08",
@@ -6858,7 +6858,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &["PT-ID-02"],
         changes: &[
-            Change { rev: V4_0, what: "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO", anchor: "10-Bit Tag" },
+            Change { rev: V4_0, what: "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", quote: "The two additional Tag bits, Tag[8] and Tag[9], are not contiguous with other Tag[7:0] bits in the TLP Header.", anchor: "are not contiguous with other Tag\\[7:0\\] bits in the TLP Header" },
         ],
     },
     Hist {
@@ -7282,7 +7282,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &["CHK-TL:MsgRule", "PT-TL-05"],
         changes: &[
-            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages", quote: "OPTIMIZED BUFFER FLUSH/FILL (OBFF) MECHANISM ............................................", anchor: "OBFF" },
+            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages (TC0, routing, no payload)", quote: "96 FIGURE 2-27: OBFF MESSAGE ..................................................................................................... 97 FIGURE 2-28: COM", anchor: "OBFF MESSAGE \\.+ \\d+" },
         ],
     },
     Hist {
@@ -7299,7 +7299,7 @@ pub const HISTORY: &[Hist] = &[
         feature: "",
         shared: &["CHK-TL:CplStatusReserved", "PT-TL-06"],
         changes: &[
-            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer", anchor: "RRS" },
+            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer", anchor: "010 Request Retry Status \\(RRS\\)" },
         ],
     },
     Hist {
@@ -7315,7 +7315,9 @@ pub const HISTORY: &[Hist] = &[
         anchor: "There is a parameter, R, which determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Completions",
         feature: "",
         shared: &["CHK-TL:SplitRcb", "PT-TL-07"],
-        changes: &[],
+        changes: &[
+            Change { rev: V2_0, what: "the parameter R (64 B or 128 B for a Root Complex, 128 B for every other element) becomes the Read Completion Boundary (RCB), a Link Control bit", quote: "ompleted with one, or in some cases, multiple Completions  The Read Completion Boundary (RCB) parameter determines the naturally aligned address boun", anchor: "The Read Completion Boundary \\(RCB\\) parameter determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Completions" },
+        ],
     },
     Hist {
         id: "RT-TL-08",

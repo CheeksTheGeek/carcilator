@@ -325,7 +325,8 @@ fn scenario(rule: Rule, bad: bool) -> Wire {
         BcdUsb => {
             let mut d = Descriptors::bulk_loopback(64, false).device();
             if bad {
-                d[3] = 0x01; // bcdUSB 0100H
+                d[2] = 0x1A; // bcdUSB 011AH: not BCD
+                d[3] = 0x01;
             }
             t.ctl_read(Setup::get_descriptor(dtype::DEVICE, 0, 18), &d, 8);
         }

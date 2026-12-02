@@ -142,7 +142,22 @@ fn bcd_usb_follows_the_errata_lpm_and_double_iso() {
     };
     // base text: a full-speed device may report anything (1.1 devices exist); a high-speed one reports 0200H
     assert!(run(Speed::Fs, Rev::BASE, 0x0110, false).is_empty());
-    assert_eq!(run(Speed::Fs, Rev::BASE.with(Ecn::Errata2002), 0x0110, false), vec![Rule::BcdUsb]);
+    // a full-speed-only USB 1.1 device legitimately reports 0110H (the errata's "designed to 2.0" is not observable; CV TD 9.1)
+    for rev in [Rev::BASE.with(Ecn::Errata2002), Rev::LATEST] {
+        for ok in [0x0100, 0x0101, 0x0110, 0x0200] {
+            assert!(run(Speed::Fs, rev, ok, false).is_empty(), "{ok:#06x}");
+        }
+        // not BCD, not a defined version
+        for bad in [0x011A, 0x0F00, 0x0111, 0x0120, 0x0300, 0x0000, 0x0220] {
+            assert_eq!(run(Speed::Fs, rev, bad, false), vec![Rule::BcdUsb], "{bad:#06x}");
+        }
+    }
+    // a high-speed device never reports a 1.x version, BCD or not
+    for bad in [0x0110, 0x0101, 0x0100, 0x02A0] {
+        assert_eq!(run(Speed::Hs, Rev::LATEST, bad, false), vec![Rule::BcdUsb], "{bad:#06x} high speed");
+        assert_eq!(run(Speed::Hs, Rev::BASE, bad, false), vec![Rule::BcdUsb], "{bad:#06x} high speed, base");
+    }
+    assert_eq!(run(Speed::Fs, Rev::BASE, 0x011A, false), vec![Rule::BcdUsb], "non-BCD at every revision");
     assert_eq!(run(Speed::Hs, Rev::BASE, 0x0201, false), vec![Rule::BcdUsb]);
     assert!(run(Speed::Hs, Rev::LATEST, 0x0201, false).is_empty());
     assert!(run(Speed::Hs, Rev::LATEST, 0x0200, false).is_empty());
@@ -152,6 +167,26 @@ fn bcd_usb_follows_the_errata_lpm_and_double_iso() {
     assert!(run(Speed::Hs, Rev::LATEST, 0x0220, true).is_empty());
     assert_eq!(run(Speed::Hs, Rev::LATEST.without(Ecn::DoubleIsoIn), 0x0220, true), vec![Rule::BcdUsb]);
     assert_eq!(run(Speed::Hs, Rev::LATEST, 0x0300, true), vec![Rule::BcdUsb]);
+}
+
+#[test]
+fn a_device_below_2_0_does_not_answer_device_qualifier_or_other_speed() {
+    // 9.6.1: a device below 2.0 answers with a request error; a qualifier carries 2.0 (CV 1.2.120, TD 9.18)
+    let run = |rev: Rev, bcd: u16, ty: u8, q: &[u8]| {
+        let mut w = Wire::new(cfg(Speed::Fs, rev, 0));
+        read_device(&mut w, bcd);
+        control_read(&mut w, Setup::get_descriptor(ty, 0, q.len() as u16), q, 64, false);
+        rules(&mut w)
+    };
+    let qual = |hi: u8| [10u8, 6, 0, hi, 0, 0, 0, 64, 1, 0];
+    let latest = Rev::LATEST;
+    assert!(run(latest, 0x0200, 6, &qual(2)).is_empty());
+    assert_eq!(run(latest, 0x0110, 6, &qual(2)), vec![Rule::BcdUsb], "a 1.1 device that answers the qualifier");
+    assert_eq!(run(latest, 0x0110, 7, &[9u8, 7, 9, 0, 1, 1, 0, 0x80, 50]), vec![Rule::BcdUsb], "other_speed");
+    assert_eq!(run(latest, 0x0200, 6, &qual(1)), vec![Rule::BcdUsb], "qualifier bcdUSB 01xxH");
+    assert_eq!(run(latest, 0x0200, 6, &qual(0)), vec![Rule::BcdUsb], "qualifier bcdUSB 00xxH");
+    // before the errata the text does not say it
+    assert!(run(Rev::BASE, 0x0110, 6, &qual(2)).is_empty());
 }
 
 #[test]

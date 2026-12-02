@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 pub type Ps = u64;
 pub const US: Ps = 1_000_000;
 pub const MS: Ps = 1_000_000_000;
+pub const NS: Ps = 1_000;
 /// tCredits, tSync, tCPResponse, tCPForward (Tables 5-16, 6-13).
 pub const T_CREDITS: Ps = 200 * US;
 pub const T_SYNC: Ps = 64 * MS;
@@ -142,6 +143,11 @@ pub struct Router {
     pub retx: u32,
     /// Fault injection: extra delay of every response (for the response timing rule).
     pub fault_response_delay: Ps,
+    /// USB3 bandwidth negotiation (9.1.2): the time the Router takes to set the Host Controller Ack bit after the Connection Manager Request bit, per Adapter the time the Request was set.
+    pub hca_delay: Ps,
+    hca_req: Vec<Option<Ps>>,
+    /// What the Internal USB3 Host Controller would consume (upstream, downstream) in units of the bandwidth fields.
+    pub usb3_demand: (u32, u32),
     pub stats: Stats,
 }
 
@@ -164,7 +170,7 @@ fn mkvec<T: Clone>(v: T) -> Vec<T> {
 impl Adapter {
     fn new(kind: Kind, number: u8, spec: &RouterSpec) -> Adapter {
         let max_in = spec.max_in_hopid;
-        let p = AdpParams { kind, number, max_in_hopid: max_in, max_out_hopid: max_in, total_buffers: spec.buffers, counter_sets: if kind.is_lane() { spec.counter_sets } else { 0 } };
+        let p = AdpParams { kind, number, max_in_hopid: max_in, max_out_hopid: max_in, total_buffers: spec.buffers, counter_sets: if kind.is_lane() { spec.counter_sets } else { 0 }, host: spec.host };
         let cs = adapter_space(&p);
         let mut paths = PathSpace::new(kind, max_in);
         if paths.has_path0 {
@@ -303,6 +309,9 @@ impl Router {
             crc_drops: 0,
             retx: 0,
             fault_response_delay: 0,
+            hca_delay: 20 * US,
+            hca_req: vec![None; n_adp],
+            usb3_demand: (300, 500),
             stats: Stats::default(),
         };
         r.reset_cs_defaults();
@@ -934,10 +943,39 @@ impl Router {
         }
     }
 
-    fn write_adapter_dw(&mut self, n: u8, dw: usize, v: u32) {
+    /// USB3 bandwidth negotiation (9.1.2, Figure 9-12) of a Host Router's USB3 Gen X Downstream Adapter: the Request bit starts the Router's Ack, clearing it clears the Ack and the
+    /// Internal Host Controller consumes what the Allocated Bandwidth leaves it.
+    fn bw_hook(&mut self, n: u8, dw: usize, old: u32) {
+        if !self.spec.host || !matches!(self.adapters[n as usize].kind, Kind::Usb3GxDown) || dw != adp::CAPS + usb3::CS_2 {
+            return;
+        }
+        let new = self.adapters[n as usize].cs.regs[dw];
+        if new & usb3::CMR != 0 && old & usb3::CMR == 0 {
+            self.hca_req[n as usize] = Some(self.now);
+        }
+        if new & usb3::CMR == 0 && old & usb3::CMR != 0 {
+            self.hca_req[n as usize] = None;
+            self.adapters[n as usize].cs.regs[adp::CAPS + usb3::CS_1] &= !usb3::HCA;
+            self.usb3_consume(n);
+        }
+    }
+
+    /// The Internal USB3 Host Controller updates the Consumed Bandwidth fields while the Ack bit is 0: what it needs, at most what is allocated (9.1.2).
+    fn usb3_consume(&mut self, n: u8) {
+        let (du, dd) = self.usb3_demand;
         let a = &mut self.adapters[n as usize];
-        let old = a.cs.write(dw, v);
+        let al = a.cs.regs[adp::CAPS + usb3::CS_2];
+        let c = &mut a.cs.regs[adp::CAPS + usb3::CS_1];
+        if *c & usb3::HCA == 0 {
+            *c = (du.min(al & 0xfff)) | (dd.min((al >> 12) & 0xfff) << 12);
+        }
+    }
+
+    fn write_adapter_dw(&mut self, n: u8, dw: usize, v: u32) {
+        let old = self.adapters[n as usize].cs.write(dw, v);
         let Some(old) = old else { return };
+        self.bw_hook(n, dw, old);
+        let a = &mut self.adapters[n as usize];
         if a.kind.is_lane() && a.is_lane0() {
             let pc = a.port_cap().unwrap();
             if dw == pc + port::CS_19 && old & port::DPR == 0 && a.cs.regs[dw] & port::DPR != 0 {
@@ -1043,6 +1081,20 @@ impl Router {
     /// Time-driven work: retransmission, credit grants, credit sync. Call regularly (the model is correct for any call rate up to the periods used).
     pub fn tick(&mut self, now: Ps) {
         self.now = now;
+        if self.spec.host {
+            for n in 1..self.adapters.len() {
+                if !matches!(self.adapters[n].kind, Kind::Usb3GxDown) {
+                    continue;
+                }
+                if let Some(t0) = self.hca_req[n]
+                    && now >= t0 + self.hca_delay
+                {
+                    self.hca_req[n] = None;
+                    self.adapters[n].cs.regs[adp::CAPS + usb3::CS_1] |= usb3::HCA;
+                }
+                self.usb3_consume(n as u8);
+            }
+        }
         let timeout = self.notif_timeout_ps().max(MS);
         let up = self.upstream as usize;
         // pending events (one Hot Plug and one acknowledged Notification at a time)

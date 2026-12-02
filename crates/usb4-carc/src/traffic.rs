@@ -79,6 +79,9 @@ pub fn plan_of(t: &Tunnel, id: u32, kind: Kind, count: u32, seed: u64, fault: u3
     Plan { id, kind, dirs: t.paths.iter().zip(protos).map(|(p, pr)| ends_of(p, pr)).collect(), count, seed, fault }
 }
 
+/// ITPs a USB3 tunnel carries in a run.
+const ITP_N: u32 = 8;
+
 struct Active {
     plan: Plan,
     sent: Vec<u32>,
@@ -91,6 +94,9 @@ struct Active {
     sink: ::dp::sink::Sink,
     fault_done: bool,
     window: u32,
+    /// ITPs of a USB3 tunnel: how many were sent and when the next one is due.
+    itp_sent: u32,
+    itp_next: Ps,
 }
 
 pub struct Traffic {
@@ -133,6 +139,8 @@ impl Traffic {
             sink: new_sink(),
             fault_done: false,
             window: 145_000_000,
+            itp_sent: 0,
+            itp_next: t + 30 * US,
         });
     }
 
@@ -202,6 +210,23 @@ impl Traffic {
                     }
                     continue;
                 }
+                if a.plan.kind == Kind::Usb3 && d == 0 && a.itp_sent < ITP_N && t >= a.itp_next && a.expect[0].len() < self.inflight {
+                    // the Downstream USB3 Adapter Layer sends an ITP every 125 us with the Host Router Time as TMU Time Capture (9.1.1.7); faults 14 / 15 spoil the fourth one
+                    let e = a.plan.dirs[0].clone();
+                    let ns = t / 1000;
+                    let cap = match (a.plan.fault, a.itp_sent) {
+                        (14, 3) => ns + 5000,
+                        (15, 3) => 0,
+                        _ => ns,
+                    };
+                    let p = u3::itp_packet(e.src_hop, false, a.itp_sent & 0x7ff_ffff, 0, Lcw::default(), cap);
+                    let (p, w) = remap(p, e.dst_hop);
+                    sends.push((e.src, p.to_dws()));
+                    a.expect[0].push_back(w);
+                    self.pkts += 1;
+                    a.itp_sent += 1;
+                    a.itp_next = t.max(a.itp_next) + 125 * US;
+                }
                 // the Protocol Adapter's stream port has back pressure (`rx_rdy`, the OutQ holds a packet until the Router is ready): the packets in flight are bounded by the plusarg
                 // and, on a flow controlled Path, by the credits
                 if a.sent[d] >= a.plan.count || t < a.next_t[d] || a.expect[d].len() >= self.inflight {
@@ -239,7 +264,7 @@ impl Traffic {
     pub fn take_done(&mut self) -> Vec<u32> {
         let mut v = vec![];
         for a in self.active.iter_mut() {
-            let all = (0..a.plan.dirs.len()).all(|d| a.sent[d] >= (if d == 2 && a.plan.kind == Kind::Dp { 1 } else { a.plan.count }) && a.expect[d].is_empty());
+            let all = (0..a.plan.dirs.len()).all(|d| a.sent[d] >= (if d == 2 && a.plan.kind == Kind::Dp { 1 } else { a.plan.count }) && a.expect[d].is_empty()) && (a.plan.kind != Kind::Usb3 || a.itp_sent >= ITP_N);
             if all && !a.signalled {
                 a.signalled = true;
                 v.push(a.plan.id);

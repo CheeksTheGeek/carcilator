@@ -70,6 +70,8 @@ pub struct Summary {
     pub drom_ok: usize,
     pub tunnels: usize,
     pub hot_plugs: u32,
+    /// USB3 bandwidth negotiations completed (9.1.2).
+    pub bw_nego: u32,
     pub log: Vec<String>,
 }
 
@@ -167,6 +169,8 @@ pub struct Opts {
     /// How long the traffic of a tunnel may take in simulated ms (`+USB4_TRAFFIC_MS`).
     pub traffic_ms: u64,
     pub notmu: bool,
+    /// A defect of the Connection Manager (`+USB4_CMFAULT=n`, `usb4::cm::Cm::bw_fault`).
+    pub cmfault: u32,
     /// Packets in flight per direction of a tunnel (`+USB4_INFLIGHT`): the Router's back pressure holds the sources, the credits bound the rest.
     pub inflight: usize,
 }
@@ -187,8 +191,15 @@ fn run_tunnel(cm: &mut Cm<ChanIo>, o: &Opts, kind: traffic::Kind, dev: usize, id
     };
     let t = t.map_err(|e| format!("{name} tunnel: {e:?}"))?;
     sum.tunnels += 1;
+    if kind == traffic::Kind::Usb3 {
+        // the Internal USB3 Host Controller negotiates its bandwidth with the Connection Manager (Figures 9-12, 9-13): twice, growing the allocation
+        for (up, down) in [(200, 400), (600, 800)] {
+            cm.negotiate_usb3_bw(up, down, 0).map_err(|e| format!("USB3 bandwidth negotiation: {e:?} ({:?})", cm.log.iter().rev().take(2).collect::<Vec<_>>()))?;
+            sum.bw_nego += 1;
+        }
+    }
     let fault = match (kind, o.tfault) {
-        (traffic::Kind::Pcie, 1..=4) | (traffic::Kind::Usb3, 5..=7) | (traffic::Kind::Dp, 9..=13) => o.tfault,
+        (traffic::Kind::Pcie, 1..=4) | (traffic::Kind::Usb3, 5..=7 | 14 | 15) | (traffic::Kind::Dp, 9..=13) => o.tfault,
         _ => 0,
     };
     let count = if kind == traffic::Kind::Dp { o.pkts.max(12) } else { o.pkts };
@@ -216,6 +227,7 @@ fn cm_main(io: ChanIo, o: Opts) -> Result<Summary, String> {
     cm.retry_limit = o.retry;
     cm.notif_timeout_ms = o.tmo;
     cm.credits = o.credits;
+    cm.bw_fault = o.cmfault as u8;
     let mut rng = Rng::new(o.seed);
     // the Host Router (no Link yet)
     cm.enumerate_domain().map_err(|e| format!("host enumeration: {e:?}"))?;
@@ -417,6 +429,7 @@ impl Foreign for Usb4Env {
             tfault: num("USB4_TFAULT=", 0) as u32,
             traffic_ms: num("USB4_TRAFFIC_MS=", 600),
             notmu: init.test_plusarg("USB4_NOTMU"),
+            cmfault: num("USB4_CMFAULT=", 0) as u32,
             inflight: num("USB4_INFLIGHT=", 64) as usize,
         };
         let burst = o.burst;
@@ -660,12 +673,13 @@ impl Usb4Env {
                     let s = self.summary.clone().unwrap().unwrap();
                     let st = &self.chk.stats;
                     io.print(&format!(
-                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={} max_inflight={}\n",
+                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} bw_nego={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={} itps={} max_inflight={}\n",
                         self.name,
                         s.routers,
                         s.drom_ok,
                         s.tunnels,
                         s.hot_plugs,
+                        s.bw_nego,
                         self.traffic.counters(),
                         st.grants,
                         st.syncs,
@@ -674,6 +688,7 @@ impl Usb4Env {
                         st.acks,
                         st.tunneled,
                         st.followups,
+                        self.chk.proto.itps,
                         self.traffic.max_inflight
                     ));
                 }

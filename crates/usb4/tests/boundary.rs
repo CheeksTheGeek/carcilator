@@ -167,3 +167,41 @@ fn a_router_operation_may_take_100_ms() {
         assert_eq!(rules(&w) == vec![Rule::OpComplete], bad, "after {after}");
     }
 }
+
+/// A Request at `t` and its Response `after` later (both at the Connection Manager boundary of the Host Router).
+fn xact(w: &mut W, t: Ps, after: Ps, body_req: Body, body_resp: Body) {
+    let host = Route::to_router(&[]);
+    w.c.hi(t, Dir::Down, &Ctrl { route: host, body: body_req }.to_tlp().to_dws());
+    w.c.hi(t + after, Dir::Up, &Ctrl { route: host.response(), body: body_resp }.to_tlp().to_dws());
+}
+
+#[test]
+fn host_controller_ack_is_due_within_tsethca_plus_the_observation_skew() {
+    use usb4::cfg::{Kind, adp, usb3};
+    let cs1 = (adp::CAPS + usb3::CS_1) as u16;
+    let cs2 = (adp::CAPS + usb3::CS_2) as u16;
+    for (wait, bad) in [(100 * MS + 50 * US, false), (100 * MS + 50 * US + 1, true)] {
+        let mut w = W::new();
+        xact(&mut w, 10 * MS, 1, Body::ReadReq { addr: 2, size: 1, adp: 5, cs: Cs::Adapter, sn: 1 }, Body::ReadResp { addr: 2, size: 1, adp: 5, cs: Cs::Adapter, sn: 1, data: vec![Kind::Usb3GxDown.type_reg()] });
+        let t0 = 11 * MS;
+        xact(&mut w, t0, 1, Body::WriteReq { addr: cs2, size: 1, adp: 5, cs: Cs::Adapter, sn: 2, data: vec![usb3::CMR] }, Body::WriteResp { addr: cs2, size: 1, adp: 5, cs: Cs::Adapter, sn: 2 });
+        xact(&mut w, t0 + wait, 0, Body::ReadReq { addr: cs1, size: 1, adp: 5, cs: Cs::Adapter, sn: 3 }, Body::ReadResp { addr: cs1, size: 1, adp: 5, cs: Cs::Adapter, sn: 3, data: vec![0] });
+        assert_eq!(rules(&w) == vec![Rule::HcaTime], bad, "wait {wait}: {:?}", rules(&w));
+        assert!(bad || rules(&w).is_empty());
+    }
+}
+
+#[test]
+fn itp_packets_are_125_us_plus_or_minus_1_us_apart() {
+    use usb4::chk::Proto;
+    for (gap, bad) in [(124_000u64, false), (123_999, true), (126_000, false), (126_001, true)] {
+        let mut w = W::new();
+        w.c.declare_path(0, Dir::Down, 9, Proto::Usb3);
+        for (i, cap) in [5_000_000u64, 5_000_000 + gap].iter().enumerate() {
+            let p = usb4::usb3::itp_packet(9, false, i as u32, 0, ::usb3::hdr::Lcw::default(), *cap);
+            w.c.pkt(10 * MS + i as u64 * US, 0, Dir::Down, &p.to_dws());
+        }
+        assert_eq!(rules(&w) == vec![Rule::ItpInterval], bad, "gap {gap}: {:?}", rules(&w));
+        assert!(bad || rules(&w).is_empty());
+    }
+}

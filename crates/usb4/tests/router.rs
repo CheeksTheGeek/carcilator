@@ -35,6 +35,33 @@ fn default_router_and_adapter_configuration_spaces() {
 }
 
 #[test]
+fn usb3_bandwidth_negotiation_follows_figures_9_12_and_9_13() {
+    use usb4::cfg::usb3;
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    // nothing is allocated: the Host Controller consumes nothing
+    let (c1, c2) = cm.negotiate_usb3_bw(200, 400, 0).unwrap();
+    assert_eq!(c1, (0, 0), "{:?}", cm.log);
+    assert_eq!(c2, (200, 400), "the Host Controller consumes what it needs up to the allocation");
+    let (c1, c2) = cm.negotiate_usb3_bw(1000, 1000, 1).unwrap();
+    assert_eq!(c1, (200, 400), "Consumed Bandwidth is stable while the Ack bit is 1");
+    assert_eq!(c2, (300, 500));
+    // the Host Router's Adapter: Allocated Bandwidth and Scale stuck, the Ack bit cleared
+    let a = *cm.routers[0].adapters_of(usb4::cfg::Kind::Usb3GxDown).first().unwrap();
+    let r = &cm.io.routers[0].adapters[a as usize].cs;
+    assert_eq!(r.peek(adp::CAPS + usb3::CS_1) & usb3::HCA, 0);
+    assert_eq!(r.peek(adp::CAPS + usb3::CS_2) & usb3::BW_MASK, 1000 | (1000 << 12));
+    assert_eq!(r.peek(adp::CAPS + usb3::CS_3) & 0x3f, 1);
+    // a Device Router's bandwidth fields are hardwired to 0
+    let dev = cm.io.routers[1].adapters.iter().find(|x| x.kind == usb4::cfg::Kind::Usb3GxUp).unwrap();
+    assert_eq!(dev.cs.acc[adp::CAPS + usb3::CS_2].rw, 0);
+    assert_eq!(dev.cs.acc[adp::CAPS + usb3::CS_3].rw, 0);
+    let mut c = usb4::chk::Checker::new();
+    cm.io.replay(&mut c);
+    assert!(c.viol.is_empty(), "{:?}", c.viol.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+}
+
+#[test]
 fn path_zero_only_takes_counter_fields() {
     let mut ps = usb4::cfg::PathSpace::new(usb4::cfg::Kind::Lane { upstream: true, lane1: false }, 31);
     let before = ps.read(0).unwrap();

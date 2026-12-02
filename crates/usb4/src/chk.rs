@@ -143,6 +143,9 @@ pub struct Checker {
     tmu_unsup: BTreeSet<u64>,
     ids_out: BTreeMap<(u64, u8), (u32, Ps)>,
     ids_blk: Option<(usize, Vec<u32>)>,
+    pub(crate) ext: crate::chk_ext::Ext,
+    /// The Host Interface programming interface (Memory BAR accesses, interrupt causes and messages, the DVSEC).
+    pub nhi: crate::chk_nhi::NhiChk,
 }
 
 fn dir_i(d: Dir) -> usize {
@@ -191,6 +194,8 @@ impl Checker {
             tmu_unsup: BTreeSet::new(),
             ids_out: BTreeMap::new(),
             ids_blk: None,
+            ext: crate::chk_ext::Ext::default(),
+            nhi: crate::chk_nhi::NhiChk::default(),
         }
     }
 
@@ -487,10 +492,44 @@ impl Checker {
 
     // ---- time -------------------------------------------------------------------------------------------------------------------
 
+    /// The harness declares the Host Interface under test: the number of rings (Total Paths) and the interrupt mode (MSI-X or MSI).
+    pub fn nhi_declare(&mut self, n: usize, msix: bool) {
+        self.nhi.declare(n, msix);
+    }
+
+    /// An access of the Host Interface Memory BAR (`write`: a write of `val`, else a read that returned `val`) at time `t`.
+    pub fn nhi_bar(&mut self, t: Ps, write: bool, off: u32, val: u32) {
+        self.advance(t);
+        let f = self.nhi.bar(t, write, off, val);
+        self.put_ext(f);
+    }
+
+    /// The Host Interface raised interrupt cause `c` (descriptor write-back with Interrupt Enable, vacancy).
+    pub fn nhi_cause(&mut self, t: Ps, c: usize) {
+        self.advance(t);
+        self.nhi.cause(t, c);
+    }
+
+    /// The Host Interface issued an interrupt message for `vector`.
+    pub fn nhi_irq(&mut self, t: Ps, vector: usize) {
+        self.advance(t);
+        let f = self.nhi.irq(t, vector);
+        self.put_ext(f);
+    }
+
+    /// The USB4 DVSEC (four DWs) read from PCI configuration space.
+    pub fn dvsec(&mut self, t: Ps, d: &[u32; 4]) {
+        self.advance(t);
+        let f = self.nhi.dvsec(d);
+        self.put_ext(f);
+    }
+
     /// Time passes to `t`: obligations that have run out are reported.
     pub fn advance(&mut self, t: Ps) {
         self.t = self.t.max(t);
         let t = self.t;
+        let f = self.nhi.advance(t);
+        self.put_ext(f);
         // Credit Grant Records every tCredits; first record after the Link became Active
         let mut late = vec![];
         for (k, h) in &self.hops {
@@ -730,6 +769,10 @@ impl Checker {
         if !self.dut_is_router && (size == 0 || size as u32 > ctrl::MAX_RW_DWS || (cs == Cs::Router && adp_n != 0)) {
             self.vcm(Rule::ReqSize, format!("Request size {size} adapter {adp_n} cs {cs:?}"));
         }
+        if write {
+            let f = self.ext.cfg_write(self.t, topo, cs, adp_n, addr, &data);
+            self.put_ext(f);
+        }
         if !write {
             return;
         }
@@ -963,7 +1006,20 @@ impl Checker {
         }
     }
 
+    /// Record what the extension rules (`chk_ext.rs`) found: Connection Manager rules are not reported when the Connection Manager side is a Router test stimulus.
+    fn put_ext(&mut self, f: crate::chk_ext::Found) {
+        for (r, m) in f {
+            if crate::chk_ext::is_cm_rule(r) {
+                self.vcm(r, m);
+            } else {
+                self.v(r, m);
+            }
+        }
+    }
+
     fn read_back(&mut self, topo: u64, cs: Cs, adp_n: u8, addr: u16, data: &[u32]) {
+        let f = self.ext.cfg_read(self.t, topo, cs, adp_n, addr, data);
+        self.put_ext(f);
         let space = match cs {
             Cs::Path => 0,
             Cs::Adapter => 1,

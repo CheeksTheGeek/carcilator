@@ -14,6 +14,8 @@
 //   10 Notification retransmissions come after 3x the timeout (U4-N2) 11 ROP_CMPLT is not sent after a Router Operation (U4-O1) 12 Hot Plug Events are not alternating: a Hot Plug is repeated (U4-N7)
 //   13 the Sq bit never flips (U4-N8)                               14 a Write Request with a wrong Length is answered with a Write Response (U4-R2)
 //   15 the Lock bit of a Downstream Facing Port is ignored (U4-R4)  16 a new Hot Plug Event is sent while one is pending (U4-N6)  17 Get PCIe Downstream Entry Mapping does not restart at index 0 (U4-O4)
+//   19 the Host Controller Ack bit of the USB3 bandwidth negotiation comes 101 ms after the Request (U4-U5)  20 the Consumed Bandwidth exceeds the Allocated Bandwidth (U4-U8)
+//   21 the Host Controller Ack bit is set without a Request (U4-U6)
 //   18 a Tunneled Packet is sent when PCL - PCC = 0, one packet beyond the credits (credit counter overflow, needs credit limited traffic) (U4-F1)
 // Back pressure: `rx_rdy[a]` of a Protocol Adapter / Host Interface Adapter stream is 1 while at least FREE_RES packet buffers are free and the Adapter holds fewer than PA_MAX packets;
 // a stream starts a packet only while it is 1 (a packet already started is accepted whole).
@@ -95,6 +97,9 @@ module usb4_router #(
   reg        efcf [0:NADP*HS-1];
   reg [31:0] drr  [0:NADP*NADP*HS-1];
   reg [63:0] fu_t [0:NADP-1];                          // time of the last Follow-Up Packet of a Downstream Facing Port
+  reg        hca_p [0:NADP-1];                         // USB3 Request seen, Ack pending
+  reg [63:0] hca_t [0:NADP-1];
+  reg [31:0] bwc;
   reg [31:0] fu_n [0:NADP-1];
 
   // ingress assembly
@@ -428,6 +433,14 @@ module usb4_router #(
       end else if (cs == 2'd1) begin
         old = acs[aidx(ad, dw)];
         acs[aidx(ad, dw)] = wmerge(old, v, arw[aidx(ad, dw)], awclr[aidx(ad, dw)]);
+        // USB3 bandwidth negotiation (9.1.2, Figure 9-12) of the Host Router's USB3 Gen X Downstream Adapter: the Request bit (ADP_USB3_GX_CS_2 bit 31) starts the Ack, clearing it clears the Ack
+        if (HOST != 0 && kind[ad] == 11 && dw == 11) begin
+          if (acs[aidx(ad, dw)][31] && !old[31]) begin hca_p[ad] = 1; hca_t[ad] = cyc; end
+          if (!acs[aidx(ad, dw)][31] && old[31]) begin
+            hca_p[ad] = 0;
+            if (!fa(21)) acs[aidx(ad, 10)] = acs[aidx(ad, 10)] & ~32'h8000_0000;
+          end
+        end
       end else if (cs == 2'd0) begin
         q = dw / 2;
         if (path_ok(ad, q)) begin
@@ -765,6 +778,7 @@ module usb4_router #(
     for (i = 0; i < NADP * NADP * HS; i = i + 1) drr[i] = 0;
     for (i = 0; i < NADP; i = i + 1) begin eg_b[i] = 0; sta[i] = 0; stn[i] = 0; eg_gap[i] = 0; fu_t[i] = 0; fu_n[i] = 0; end
     for (i = 0; i < 8; i = i + 1) caps[i] = 0;
+    for (i = 0; i < NADP; i = i + 1) begin hca_p[i] = 0; hca_t[i] = 0; end
     // Path 0 of every Lane Adapter: 4 credits
     for (i = 1; i < NADP; i = i + 1) pt0[pidx(i, 0)] = 32'h0000_0000 | (32'd4 << 17);
     stim_a = 0; stim_b = 0;
@@ -804,6 +818,18 @@ module usb4_router #(
       end
     end
     lu_q = link_up;
+    // ---- the Internal USB3 Host Controller of the Host Router: Ack after the Request (within tSetHCA; defect 19 takes 101 ms), Consumed Bandwidth while the Ack bit is 0: what it needs (up 300,
+    // down 500 units) at most the Allocated Bandwidth (defect 20 does not limit it); defect 21 raises the Ack bit without a Request
+    for (a = 1; a < NADP; a = a + 1) if (HOST != 0 && kind[a] == 11) begin
+      if (hca_p[a] && cyc >= hca_t[a] + (fa(19) ? 101000 : 20) * US) begin hca_p[a] = 0; acs[aidx(a, 10)] = acs[aidx(a, 10)] | 32'h8000_0000; end
+      if (fa(21) && cyc > 5000 * US) acs[aidx(a, 10)] = acs[aidx(a, 10)] | 32'h8000_0000;
+      if (!acs[aidx(a, 10)][31]) begin
+        bwc = 0;
+        bwc[11:0]  = (fa(20) || acs[aidx(a, 11)][11:0] > 300) ? 12'd300 : acs[aidx(a, 11)][11:0];
+        bwc[23:12] = (fa(20) || acs[aidx(a, 11)][23:12] > 500) ? 12'd500 : acs[aidx(a, 11)][23:12];
+        acs[aidx(a, 10)] = bwc;
+      end
+    end
     // ---- ingress assembly
     for (a = 1; a < NADP; a = a + 1) begin
       if (rx_v[a]) begin

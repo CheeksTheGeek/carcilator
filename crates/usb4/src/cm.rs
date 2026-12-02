@@ -144,6 +144,8 @@ pub struct Cm<I: CmIo> {
     pub noack_hp: bool,
     /// Path Credits Allocated of the flow controlled Paths this CM sets up.
     pub credits: u8,
+    /// A defect of this Connection Manager (`+USB4_CMFAULT`): 1: the USB3 Allocated Bandwidth is written without the Request / Ack handshake.
+    pub bw_fault: u8,
 }
 
 pub fn decode_kind(cs2: u32) -> Kind {
@@ -166,7 +168,7 @@ pub fn decode_kind(cs2: u32) -> Kind {
 
 impl<I: CmIo> Cm<I> {
     pub fn new(io: I) -> Cm<I> {
-        Cm { io, routers: vec![], tunnels: vec![], events: VecDeque::new(), sn: 0, log: vec![], seq_notif: true, notif_timeout_ms: 10, retry_limit: None, weight: 4, accepted_hp: 0, noack: false, noack_hp: false, credits: 8 }
+        Cm { io, routers: vec![], tunnels: vec![], events: VecDeque::new(), sn: 0, log: vec![], seq_notif: true, notif_timeout_ms: 10, retry_limit: None, weight: 4, accepted_hp: 0, noack: false, noack_hp: false, credits: 8, bw_fault: 0 }
     }
 
     fn next_sn(&mut self) -> u8 {
@@ -648,6 +650,39 @@ impl<I: CmIo> Cm<I> {
         let dfp = *cpath.last().unwrap();
         self.write(&parent_path, Cs::Adapter, dfp, off, &data)?;
         Ok(true)
+    }
+
+    /// USB3 bandwidth negotiation with the Internal USB3 Host Controller of the Host Router (USB4 9.1.2, Figure 9-13): wait for Ack = 0, set Request, wait for Ack = 1, read the Consumed
+    /// Bandwidth, write Scale and the Allocated Upstream / Downstream Bandwidth, clear Request, wait for Ack = 0. Returns the Consumed Bandwidth (upstream, downstream) read while the
+    /// Ack bit was 1 and the one read after the negotiation.
+    pub fn negotiate_usb3_bw(&mut self, alloc_up: u16, alloc_down: u16, scale: u8) -> Res<((u16, u16), (u16, u16))> {
+        let a = *self.routers[0].adapters_of(Kind::Usb3GxDown).first().ok_or(CmErr::NotSupported)?;
+        let (cs1, cs2, cs3) = ((adp::CAPS + usb3::CS_1) as u16, (adp::CAPS + usb3::CS_2) as u16, (adp::CAPS + usb3::CS_3) as u16);
+        let wait_ack = |cm: &mut Self, want: bool| -> Res<u32> {
+            for _ in 0..(if want { 200 } else { 20 }) {
+                let v = cm.read(&[], Cs::Adapter, a, cs1, 1)?[0];
+                if (v & usb3::HCA != 0) == want {
+                    return Ok(v);
+                }
+                cm.io.wait(MS);
+            }
+            Err(CmErr::Other(format!("Host Controller Ack did not become {want}")))
+        };
+        self.read(&[], Cs::Adapter, a, (adp::CAPS + usb3::CS_4) as u16, 1)?;
+        wait_ack(self, false)?;
+        if self.bw_fault == 1 {
+            self.write(&[], Cs::Adapter, a, cs2, &[(alloc_up as u32 & 0xfff) | ((alloc_down as u32 & 0xfff) << 12)])?;
+        }
+        let cur = self.read(&[], Cs::Adapter, a, cs2, 1)?[0] & usb3::BW_MASK;
+        self.write(&[], Cs::Adapter, a, cs2, &[cur | usb3::CMR])?;
+        let c = wait_ack(self, true)?;
+        let consumed = ((c & 0xfff) as u16, ((c >> 12) & 0xfff) as u16);
+        self.write(&[], Cs::Adapter, a, cs3, &[scale as u32])?;
+        let new = (alloc_up as u32 & 0xfff) | ((alloc_down as u32 & 0xfff) << 12);
+        self.write(&[], Cs::Adapter, a, cs2, &[new | usb3::CMR])?;
+        self.write(&[], Cs::Adapter, a, cs2, &[new])?;
+        let c = wait_ack(self, false)?;
+        Ok((consumed, ((c & 0xfff) as u16, ((c >> 12) & 0xfff) as u16)))
     }
 
     /// Handle the Hot Plug Events received so far: a Hot Unplug removes the Routers behind that Adapter from the Domain (and its tunnels), a Hot Plug is found by the next

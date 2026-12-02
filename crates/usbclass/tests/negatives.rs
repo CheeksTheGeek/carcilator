@@ -12,6 +12,7 @@ use usbclass::hid::{HidFault, HidFn, HidRun, boot_keyboard_report, hid_session};
 use usbclass::mon::{Checked, Side};
 use usbclass::net::{NetFault, NetFn, NetRun, net_session};
 use usbclass::uac::{UacFault, UacFn, UacRun, Ver as UacVer, uac_session};
+use usbclass::uvc::{UvcFault, UvcFn, UvcRun, uvc_session};
 use usbclass::msc_dev::{BotFault, BotFn};
 use usbclass::msc_host::{MscRun, hf, msc_session};
 use usbclass::walk::{T_CS_INTERFACE, T_ENDPOINT, T_INTERFACE};
@@ -363,8 +364,68 @@ fn uac_r(r: Rule) -> Vec<&'static str> {
     }
 }
 
+// ---- UVC ------------------------------------------------------------------------------------------------------------------------
+
+fn uvc_run(f: UvcFault, h: u32) -> Vec<&'static str> {
+    let mut u = UvcFn::new(false);
+    u.fault = f;
+    let mut p = Checked::new(LoopPipe::new(u, Rate::Hs));
+    let _ = usb::link::block_on(uvc_session(&mut p, &UvcRun { seed: 3, hfault: h }));
+    p.ck.ids()
+}
+
+fn uvc_r(r: Rule) -> Vec<&'static str> {
+    let c = cfg_of(UvcFn::new(false), Rate::Hs);
+    let mut v = c;
+    match r {
+        Rule::UvcHeader => {
+            let at = find(&v, T_CS_INTERFACE, Some(1), 0);
+            v[at + 5] = v[at + 5].wrapping_add(1);
+            cfg_ids(&v)
+        }
+        Rule::UvcTerminal => {
+            let at = find(&v, T_CS_INTERFACE, Some(3), 0);
+            v[at + 7] = 9;
+            cfg_ids(&v)
+        }
+        Rule::UvcStreamHeader => {
+            let at = find(&v, T_CS_INTERFACE, Some(1), 1);
+            v[at + 6] = 0x85;
+            cfg_ids(&v)
+        }
+        Rule::UvcFormat => {
+            let at = find(&v, T_CS_INTERFACE, Some(5), 0);
+            v[at + 17] = 1;
+            v[at + 18] = 0;
+            cfg_ids(&v)
+        }
+        Rule::UvcEndpoint => {
+            let at = find(&v, T_ENDPOINT, None, 0);
+            v[at + 4] = 0x58;
+            v[at + 5] = 2;
+            cfg_ids(&v)
+        }
+        Rule::UvcProbe => uvc_run(UvcFault::ProbeShort, 0),
+        Rule::UvcCommit => uvc_run(UvcFault::None, 1),
+        Rule::UvcPayloadHeader => uvc_run(UvcFault::BadHeaderLength, 0),
+        Rule::UvcFrame => uvc_run(UvcFault::FidStuck, 0),
+        Rule::UvcPayloadSize => uvc_run(UvcFault::OversizePayload, 0),
+        _ => unreachable!(),
+    }
+}
+
 fn neg(r: Rule) -> Vec<&'static str> {
     match r {
+        Rule::UvcHeader
+        | Rule::UvcTerminal
+        | Rule::UvcStreamHeader
+        | Rule::UvcFormat
+        | Rule::UvcEndpoint
+        | Rule::UvcProbe
+        | Rule::UvcCommit
+        | Rule::UvcPayloadHeader
+        | Rule::UvcFrame
+        | Rule::UvcPayloadSize => uvc_r(r),
         Rule::UacHeader
         | Rule::UacEntity
         | Rule::UacStream

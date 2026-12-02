@@ -66,6 +66,23 @@ fn recorded<F: usbclass::dev::Function>(f: F, rate: Rate, go: impl FnOnce(&mut u
 }
 
 #[test]
+fn uvc_descriptors_and_transfers() {
+    use usb::link::block_on;
+    use usbclass::uvc::{UvcFn, UvcRun, uvc_session};
+    for (name, bulk) in [("uvc_cfg_iso", false), ("uvc_cfg_bulk", true)] {
+        golden(name, &cfg_sweep(&cfg_of(UvcFn::new(bulk), Rate::Hs)));
+    }
+    for (name, bulk) in [("uvc_evs_iso", false), ("uvc_evs_bulk", true)] {
+        let (cfg, evs) = recorded(UvcFn::new(bulk), Rate::Hs, |p| {
+            block_on(uvc_session(p, &UvcRun { seed: 2, hfault: 0 })).unwrap();
+        });
+        // the first two frames' worth of payloads are enough to pin the payload header rules
+        let evs: Vec<Ev> = evs.into_iter().take(14).collect();
+        golden(name, &ev_sweep(&cfg, &evs));
+    }
+}
+
+#[test]
 fn uac_descriptors_and_transfers() {
     use usb::link::block_on;
     use usbclass::uac::{UacFn, UacRun, Ver, uac_session};

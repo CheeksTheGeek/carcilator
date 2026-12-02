@@ -514,7 +514,12 @@ module usb3_hub #(
       .o_valid(d_fi_valid[p]), .o_hdr(d_fi_hdr[96*p +: 96]), .o_len(d_fi_len[11*p +: 11]), .o_df(d_fi_df[p]), .o_dl(d_fi_dl[p]), .o_depth(d_fi_depth[3*p +: 3]),
       .o_wr_en(d_fi_wr_en[p]), .o_wr_addr(d_fi_wr_addr[11*p +: 11]), .o_wr_data(d_fi_wr_data[8*p +: 8]), .o_abort(d_fi_abort[p]),
       .o_ready(d_fi_ready[p]), .flush(!(d_pls[4*p +: 4] == 4'd0 || d_pls[4*p +: 4] == 4'd1 || d_pls[4*p +: 4] == 4'd2 || d_pls[4*p +: 4] == 4'd8)), .fault(fault));
-    assign d_wake[p]       = (c_dn_wake && (dn_sel == p + 1)) || (q_cnt[4*p +: 4] != 4'd0 && (d_pls[4*p +: 4] == 4'd1 || d_pls[4*p +: 4] == 4'd2));
+    // a packet waits in the Tx queue of a link in U1 / U2: the hub initiates U0 entry at once; fault 99: 1.2 us late (600 clocks, U3-H3)
+    logic [9:0] qw_wd;
+    initial qw_wd = 10'd0;
+    wire q_sleep = (q_cnt[4*p +: 4] != 4'd0 && (d_pls[4*p +: 4] == 4'd1 || d_pls[4*p +: 4] == 4'd2));
+    always @(posedge pclk) qw_wd <= q_sleep ? ((qw_wd < 10'd600) ? qw_wd + 10'd1 : qw_wd) : 10'd0;
+    assign d_wake[p]       = (c_dn_wake && (dn_sel == p + 1)) || (q_sleep && (fault != 7'd99 || qw_wd >= 10'd600));
   end endgenerate
 
   // ---- downstream -> upstream: one copy engine per downstream port; the upstream port takes one packet at a time (arbitration among the downstream ports and the hub controller

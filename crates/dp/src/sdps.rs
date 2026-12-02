@@ -163,9 +163,16 @@ pub fn check_header(h: [u8; 4]) -> Vec<(Rule, String)> {
                 bad.push(format!("VSC_EXT HB2/HB3 {:02x} {:02x}", h[2], h[3]));
             }
         }
-        t if t >= ty::INFOFRAME => {
+        t if t == ty::INFOFRAME + 4 => {
+            // the Audio INFOFRAME SDP v1.2 (Table 2-125)
             if h[2] != 0x1b || h[3] != 0x12 << 2 {
-                bad.push(format!("INFOFRAME SDP HB2/HB3 {:02x} {:02x} (1Bh, 48h)", h[2], h[3]));
+                bad.push(format!("Audio INFOFRAME SDP HB2/HB3 {:02x} {:02x} (1Bh, 48h)", h[2], h[3]));
+            }
+        }
+        t if t >= ty::INFOFRAME => {
+            // every other CTA InfoFrame as INFOFRAME SDP v1.3 (Table 2-127): HB0 00h, 30 data bytes, version 13h
+            if h[0] != 0 || h[2] != 0x1d || h[3] != 0x13 << 2 {
+                bad.push(format!("INFOFRAME SDP v1.3 HB0/HB2/HB3 {:02x} {:02x} {:02x} (00h, 1Dh, 4Ch)", h[0], h[2], h[3]));
             }
         }
         0x04 | 0x08..=0x0f | 0x22 => {}

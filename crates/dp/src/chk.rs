@@ -40,6 +40,10 @@ pub struct Checker {
     pub pwr: crate::pwr::PwrChk,
     /// Panel Replay (rules DP-P1 .. DP-P8).
     pub pr: crate::pr::PrChk,
+    /// MST sideband message transactions (rules DP-B1 .. DP-B12).
+    pub sb: crate::sbchk::SbChk,
+    /// Audio_Stream payloads and InfoFrame bodies (rules DP-Q6 .. DP-Q11).
+    pub audio: crate::audio::AudioChk,
     /// A request to a PHY_REPEATERx register is being judged by the link training rules in the place of the DPRX's (Non-transparent mode): the per-hop reading of `hop_txn`.
     in_hop: bool,
     /// The source transports an audio stream: every frame has to carry an Audio_TimeStamp and an audio INFOFRAME SDP of the same packet ID in the vertical blanking (DP-Q3).
@@ -133,6 +137,8 @@ impl Checker {
             lttpr: crate::lttprchk::LttprChk::new(),
             pwr: crate::pwr::PwrChk::new(),
             pr: crate::pr::PrChk::new(),
+            sb: crate::sbchk::SbChk::new(),
+            audio: crate::audio::AudioChk::new(),
             in_hop: false,
             sdp_audio: false,
             sched_frames: 0,
@@ -677,6 +683,16 @@ impl Checker {
         for (rule, m) in vs {
             self.v(rule, m);
         }
+        if req.is_native() && rep.native == 0 {
+            if req.is_write() {
+                self.sb.write(t_req, req.addr, &req.data);
+            } else if req.is_read() {
+                self.sb.read(t_end, req.addr, &rep.data);
+            }
+            for (rule, m) in std::mem::take(&mut self.sb.viol) {
+                self.v(rule, m);
+            }
+        }
         self.pwr.set_lttprs(self.lttpr.count().unwrap_or(0));
         let w0 = self.pwr.wakes;
         self.pwr.reply(req, rep);
@@ -1193,6 +1209,15 @@ impl Checker {
         for (rule, m) in crate::sdps::check_header(p.header) {
             self.v(rule, m);
         }
+        self.audio.stream(p);
+        let mut av = std::mem::take(&mut self.audio.viol);
+        av.extend(crate::audio::check_infoframe(p));
+        if let Some(c) = self.audio.last_coding {
+            av.extend(crate::audio::check_audio_pair(c, p));
+        }
+        for (rule, m) in av {
+            self.v(rule, m);
+        }
         for i in 0..4 {
             if p.hpar[i] != crate::sdp::parity_byte(&p.header[i..i + 1]) {
                 self.v(Rule::EccHeader, format!("header byte {i} parity {:02x}", p.hpar[i]));
@@ -1217,6 +1242,10 @@ impl Checker {
         self.retrain_deadline(t);
         self.pwr.end();
         self.drain_pwr();
+        self.sb.end(t);
+        for (rule, m) in std::mem::take(&mut self.sb.viol) {
+            self.v(rule, m);
+        }
         self.drain_rx();
         self.drain_fec();
     }

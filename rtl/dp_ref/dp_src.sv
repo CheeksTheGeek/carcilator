@@ -35,7 +35,7 @@ module dp_src #(
   parameter integer SYM_PS  = 3704,      // period of lclk in ps
   parameter integer IDLE_LEN = 8192,     // Idle Pattern BS interval
   parameter integer MST     = 0,         // 1: after link training two MST streams (VC payloads 1 and 2): sideband ALLOCATE_PAYLOAD, VC payload ID table, ACT, time slot stream on lane 0
-  parameter integer SDP     = 0,        // 8b/10b, 1 / 2 / 4 lanes: 1: an Audio INFOFRAME SDP in the blanking line after the MSA line; 2: an Audio_TimeStamp SDP there and the INFOFRAME SDP in the next line
+  parameter integer SDP     = 0,        // 8b/10b, 1 / 2 / 4 lanes (3: as 2, and an Audio_Stream SDP in every active line, an AVI InfoFrame SDP in the line VH + 3; VTOT >= VH + 4): 1: an Audio INFOFRAME SDP in the blanking line after the MSA line; 2: an Audio_TimeStamp SDP there and the INFOFRAME SDP in the next line
   parameter integer PROBE   = 0,        // 1: three DPCD probes after the capability read (write to the read-only field, read of an unsupported address, read of SINK_COUNT)
   parameter integer VIDEO   = 0,        // 1 (CODING = 1): after training the 128b/132b Link Layer frames of one 8 bpc RGB stream (crates/dp/src/v128.rs) are sent in the idle stream's place
   parameter integer VSLOTS  = 32,       // time slots (link symbol cycles per MTP) of that stream
@@ -52,6 +52,7 @@ module dp_src #(
   parameter integer HWP     = 32,       // pixels of an active line (8b/10b video; the MSA packet describes them)
   parameter integer VHP     = 6,        // active lines of a frame (VTOT counts all lines: VTOT >= VHP + 1)
   parameter integer VALIDP  = 20,       // valid symbols per 32-symbol transfer unit (the rest is stuffing; fault 170: 32, no stuffing); 31: one stuffing symbol (FE alone)
+  parameter integer SBM     = 0,        // MST = 1: after MSTM_CTRL the sideband program of crates/dp/src/sbdev.rs (rtl/dp_ref/sb_rom.svh) runs before the ALLOCATE_PAYLOAD messages
   parameter integer ILACE   = 0,        // 8b/10b video: 1 interlaced with an odd number of lines per frame (top field VTOT lines, bottom VTOT + 1), 2 even (DP2 2.2.4.2; VHP active lines per field)
   parameter integer HBLK    = 40,       // dummy symbols after the VB-ID of a line (56 with SDP != 0 of the default build: the larger of the two)
   parameter integer FEC128  = 0         // 1 (CODING = 1): after link training the RS(198,194) FEC framer of DP2 3.5.2.11 puts the lane streams out as 32 serial bits per lane per clock (ml_sb0..3) with the pre-coding of 3.5.2.12
@@ -265,8 +266,19 @@ module dp_src #(
                    S_C0 = 24, S_C1 = 25, S_C2 = 26, S_C3 = 27, S_C4 = 28, S_C5 = 29, S_C6 = 30, S_C7 = 31, S_C8 = 32, S_C9 = 33, S_C10 = 34, S_C11 = 35, S_C12 = 36, S_C13 = 37, S_C14 = 38;
   localparam [6:0] S_M0 = 64, S_M1 = 65, S_M2 = 66, S_M3 = 67, S_M3W = 68, S_M4 = 69, S_M5 = 70, S_M6 = 71, S_M7 = 72, S_M8 = 73, S_M9 = 74, S_M10 = 75, S_M10W = 76,
                    S_M11 = 77, S_M12 = 78, S_M13 = 79, S_M14 = 80, S_M14W = 81, S_M15 = 82, S_M16 = 83;
-  reg  [6:0]  st, ret;
+  reg  [7:0]  st, ret;
   localparam [6:0] S_F0 = 88, S_F1 = 89;
+  // the sideband program (SBM): operations of the ROM, see the header of rtl/dp_ref/sb_rom.svh
+  localparam [7:0] S_SB0 = 128, S_SBW = 129, S_SBW2 = 130, S_SBR0 = 131, S_SBR1 = 132, S_SBR1W = 133, S_SBR2 = 134, S_SBR3 = 135, S_SBR4 = 136, S_SBR4W = 137, S_SBR5 = 138, S_SBR6 = 139;
+  integer     sbi, sbk, sbl, sbo, sbt, sbn, sbpl, sbbase, sblct, sbhl, sbbl;
+  reg  [7:0]  sbbit;
+  reg  [25:0] sbw;
+  reg         sbemt;
+  `include "sb_rom.svh"
+  // the variant of the ROM the fault selects: 190 .. 197 are the defects 1 .. 8 (195: the first request written 16 bytes into the buffer, 196: the ready bit of the last up request not cleared)
+  function integer sbvar(input integer x);
+    sbvar = (fault >= 8'd190 && fault <= 8'd197) ? fault - 189 : 0;
+  endfunction
   // power states (PWR != 0): the requests read and granted, SET_POWER_STATE, the wait, the wake write with its retries, the new link training
   localparam [6:0] S_PRC0 = 122, S_PRC1 = 123, S_PRC2 = 124;
   reg         irq_lost;
@@ -709,7 +721,71 @@ module dp_src #(
       end
       // ---- MST (DP2 2.6, 2.14): the MTP stream runs (m_mode 10); MSTM_CTRL, the two ALLOCATE_PAYLOAD sideband messages with their replies, the VC payload ID table, the ACT
       S_M0: begin
-        op_cmd <= 4'b1000; op_addr <= 20'h00111; op_n <= 5'd1; op_wd[0] <= 8'h07; op_go <= 1'b1; st <= S_OP; ret <= S_M1;
+        op_cmd <= 4'b1000; op_addr <= 20'h00111; op_n <= 5'd1; op_wd[0] <= 8'h07; op_go <= 1'b1; st <= S_OP; ret <= (SBM != 0) ? S_SB0 : S_M1; sbi <= 0;
+      end
+      // ---- the sideband program: write packets to DOWN_REQ / UP_REP, read replies / up requests (header driven: the packet length and EMT come from the header), clear the ready bit
+      S_SB0: begin
+        if (sbi >= sb_nops(sbvar(0))) st <= S_M1;
+        else begin
+          sbw = sb_op(sbvar(0), sbi);
+          sbt <= sbw[25:24]; sbl <= sbw[23:16]; sbo <= sbw[15:0]; sbk <= 0;
+          case (sbw[25:24])
+            2'd0: begin sbbase <= 20'h01000; st <= S_SBW; end
+            2'd1: begin sbbase <= 20'h01400; sbbit <= 8'h10; st <= S_SBR0; end
+            2'd2: begin sbbase <= 20'h01600; sbbit <= 8'h20; st <= S_SBR0; end
+            default: begin sbbase <= 20'h01200; st <= S_SBW; end
+          endcase
+        end
+      end
+      S_SBW: begin
+        sbn <= (sbl - sbk > 16) ? 16 : sbl - sbk;
+        op_cmd <= 4'b1000;
+        op_addr <= sbbase + sbk + ((fault == 8'd195 && sbi == 0 && sbk == 0) ? 16 : 0);
+        op_n <= ((sbl - sbk > 16) ? 16 : sbl - sbk);
+        for (l = 0; l < 16; l = l + 1) op_wd[l] <= sb_byte(sbo + sbk + l);
+        op_go <= 1'b1; st <= S_OP; ret <= S_SBW2;
+      end
+      S_SBW2: begin
+        sbk <= sbk + sbn;
+        if (sbk + sbn >= sbl) begin sbi <= sbi + 1; st <= S_SB0; end else st <= S_SBW;
+      end
+      S_SBR0: begin
+        op_cmd <= 4'b1001; op_addr <= 20'h02003; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_SBR1; wcnt <= 0;
+      end
+      S_SBR1: begin
+        if ((op_rd[0] & sbbit) != 8'd0) st <= S_SBR2; else st <= S_SBR1W;
+      end
+      S_SBR1W: begin
+        wcnt <= wcnt + 1;
+        if (wcnt > 100 * US) st <= S_SBR0;
+      end
+      S_SBR2: begin
+        op_cmd <= 4'b1001; op_addr <= sbbase; op_n <= 5'd16; op_go <= 1'b1; st <= S_OP; ret <= S_SBR3;
+      end
+      S_SBR3: begin
+        // the header: hl = 1 + LCT / 2 + 2 bytes, the body length in the byte before the last, EMT in the last one (DP2 Table 2-213)
+        sblct = op_rd[0][7:4];
+        sbhl = 3 + sblct / 2;
+        sbbl = op_rd[sbhl - 2] & 8'h3f;
+        sbpl <= sbhl + sbbl;
+        sbemt <= op_rd[sbhl - 1][6];
+        sbk <= 16;
+        if (sbhl + sbbl > 16) st <= S_SBR4; else st <= S_SBR5;
+      end
+      S_SBR4: begin
+        sbn <= (sbpl - sbk > 16) ? 16 : sbpl - sbk;
+        op_cmd <= 4'b1001; op_addr <= sbbase + sbk; op_n <= ((sbpl - sbk > 16) ? 16 : sbpl - sbk); op_go <= 1'b1; st <= S_OP; ret <= S_SBR4W;
+      end
+      S_SBR4W: begin
+        sbk <= sbk + sbn;
+        if (sbk + sbn >= sbpl) st <= S_SBR5; else st <= S_SBR4;
+      end
+      S_SBR5: begin
+        if (fault == 8'd196 && sbt == 2 && sbi == sb_nops(sbvar(0)) - 2) st <= S_SBR6;       // the ready bit of the last up request is not cleared (DP-B12)
+        else begin op_cmd <= 4'b1000; op_addr <= 20'h02003; op_n <= 5'd1; op_wd[0] <= sbbit; op_go <= 1'b1; st <= S_OP; ret <= S_SBR6; end
+      end
+      S_SBR6: begin
+        if (sbemt) begin sbi <= sbi + 1; st <= S_SB0; end else st <= S_SBR0;
       end
       S_M1: begin
         op_cmd <= 4'b1000; op_addr <= 20'h01000; op_n <= (mi == 2) ? 5'd6 : 5'd9;
@@ -1529,7 +1605,7 @@ module dp_src #(
   endfunction
 
   function [7:0] sdp_pl(input integer i);
-    sdp_pl = (i < 28) ? ((7 * i + 3) & 255) : 8'd0;
+    sdp_pl = (i == 0) ? 8'h11 : (i == 1) ? 8'h0d : 8'd0;   // the Audio InfoFrame body of crates/dp/src/sdps.rs e2e_sdp: CT 1 CC 1, SF 3 SS 1
   endfunction
 
   // the header byte `i` of the SDP of kind 0 (Audio INFOFRAME SDP v1.2, HB = 00h 84h 1Bh 48h) or kind 1 (Audio_TimeStamp, 00h 01h 17h 48h); fault 116 changes the packet ID of
@@ -1538,10 +1614,30 @@ module dp_src #(
     begin
       case (i)
         0: sdp_hb = (kind == 0 && fault == 8'd116) ? 8'h01 : 8'h00;
-        1: sdp_hb = (kind == 2) ? 8'h07 : (kind == 0) ? 8'h84 : 8'h01;
-        2: sdp_hb = (kind == 2) ? 8'h06 : (kind == 0) ? ((fault == 8'd118) ? 8'h1a : 8'h1b) : 8'h17;
-        default: sdp_hb = (kind == 2) ? 8'h10 : 8'h48;
+        1: sdp_hb = (kind == 2) ? 8'h07 : (kind == 0) ? 8'h84 : (kind == 3) ? 8'h02 : (kind == 4) ? 8'h82 : 8'h01;
+        2: sdp_hb = (kind == 2) ? 8'h06 : (kind == 0) ? ((fault == 8'd118) ? 8'h1a : 8'h1b) : (kind == 3) ? 8'h00 : (kind == 4) ? 8'h1d : 8'h17;
+        default: sdp_hb = (kind == 2) ? 8'h10 : (kind == 3) ? ((fault == 8'd205 && y == VH - 1) ? 8'h31 : 8'h01) : (kind == 4) ? 8'h4c : 8'h48;
       endcase
+    end
+  endfunction
+
+  // payload byte `i` of the Audio_Stream SDP number asn (stereo, IEC 60958-like, crates/dp/src/audio.rs frame / sample): sample s = i / 8, channel c = (i % 8) / 4, byte b = i % 4
+  integer     asn;                              // SDP = 3: the number of the Audio_Stream SDP being sent (frame x active lines + line)
+  function [7:0] as_byte(input integer i);
+    integer k, c, b, cb, par, n;
+    reg [23:0] smp;
+    reg [7:0] b3;
+    begin
+      k = 4 * asn + i / 8; c = (i % 8) / 4; b = i % 4;
+      smp = (k * 32'h010203 + c * 32'h0f0f0f + 32'h123456) & 32'hffffff;
+      cb = ((k + c) % 7 == 0) ? 1 : 0;
+      par = cb;
+      for (n = 0; n < 24; n = n + 1) par = par ^ smp[n];
+      b3 = {1'b1, 1'b0, (c == 1) ? 2'd2 : (k % 192 == 0) ? 2'd0 : 2'd1, par[0], cb[0], 1'b0, 1'b0};
+      if (fault == 8'd200 && asn == 5 && i == 15) b3[3] = ~b3[3];                              // the parity bit of one sub-frame (DP-Q8)
+      if (fault == 8'd201 && asn == 5 && i == 15) b3[6] = 1'b1;                                // the reserved bit (DP-Q6)
+      if (fault == 8'd202 && asn == 48 && i == 3) b3[5:4] = 2'd1;                              // the preamble of channel 1 at the start of the first audio block (frame 192): 01b (DP-Q7)
+      as_byte = (b == 0) ? smp[7:0] : (b == 1) ? smp[15:8] : (b == 2) ? smp[23:16] : b3;
     end
   endfunction
 
@@ -1552,6 +1648,8 @@ module dp_src #(
       maud = (fault == 8'd119) ? 1024 : 512;
       naud = (bw / 2) * 1125;
       if (kind == 0) sdp_pb = sdp_pl(i);
+      else if (kind == 3) sdp_pb = as_byte(i);
+      else if (kind == 4) sdp_pb = (i == 0) ? ((fault == 8'd204) ? 8'hb0 : 8'h30) : (i == 3) ? 8'h10 : (i == 20 && fault == 8'd203) ? 8'h55 : 8'd0;   // AVI InfoFrame: Y 01b, A0, VIC 16 (crates/dp/src/audio.rs Avi)
       else if (kind == 2) begin
         // the VSC SDP for Panel Replay (Table 2-234): DB1, the CRCs (DB2 .. DB7, only with CRC_VALID), the region
         case (i)
@@ -1738,6 +1836,7 @@ module dp_src #(
               endcase
             end
           end
+          if (lc == 0) asn = frames * VH + y;
           if (lc == apl(0)) bsn = bsn + 1;
           for (q = 0; q < 4; q = q + 1) begin
             sym[q] = 9'd0;
@@ -1781,14 +1880,18 @@ module dp_src #(
               sym[q] = (lc - tmsa(0) == MSA_LEN - 2) ? {1'b1, K_SE} : msa_sym(q, lc - tmsa(0));
             end else if (PR != 0 && pr_send && lc >= tmsa(0) + pr_off && lc - tmsa(0) - pr_off < SDPR) begin
               sym[q] = sdp_sym(2, q, lc - tmsa(0) - pr_off);
-            end else if (SDP != 0 && y == VH + 1 && lc - tmsa(0) < SDPR && !(SDP == 2 && fault == 8'd115)) begin
+            end else if (SDP != 0 && y == VH + 1 && lc - tmsa(0) < SDPR && !(SDP >= 2 && fault == 8'd115)) begin
               // SDP = 1: the Audio INFOFRAME SDP; SDP = 2: the Audio_TimeStamp SDP here (fault 115 leaves it out, DP-Q3), the INFOFRAME SDP in the next line
-              sym[q] = sdp_sym((SDP == 2) ? 1 : 0, q, lc - tmsa(0));
-            end else if (SDP == 2 && y == VH + 2 && lc - tmsa(0) < SDPR) begin
+              sym[q] = sdp_sym((SDP >= 2) ? 1 : 0, q, lc - tmsa(0));
+            end else if (SDP >= 2 && y == VH + 2 && lc - tmsa(0) < SDPR) begin
               sym[q] = sdp_sym(0, q, lc - tmsa(0));
             end else if (SDP == 2 && fault == 8'd117 && y == VH - 2 && lc - tmsa(0) < SDPR) begin
               // an INFOFRAME SDP in the horizontal blanking of an active line (DP-Q3: the audio SDPs belong in the vertical blanking)
               sym[q] = sdp_sym(0, q, lc - tmsa(0));
+            end else if (SDP == 3 && y == VH + 3 && lc - tmsa(0) < SDPR) begin
+              sym[q] = sdp_sym(4, q, lc - tmsa(0));                       // the AVI InfoFrame SDP v1.3
+            end else if (SDP == 3 && y < VH && lc - tmsa(0) < SDPR) begin
+              sym[q] = sdp_sym(3, q, lc - tmsa(0));                       // an Audio_Stream SDP in the horizontal blanking of every active line
             end else if (fault == 8'd24 && y == VH + 1 && lc == tmsa(0)) begin
               sym[q] = {1'b1, K_SS};
             end

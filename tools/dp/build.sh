@@ -32,6 +32,6 @@ export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/dp2}
 mkdir -p "$TMPDIR"
 cd "$OUT"
 # shellcheck disable=SC2086
-taskset -c "$CPUS" prlimit --as=34359738368 "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
+taskset -c "$CPUS" prlimit --as=34359738368 "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "-I$RTL" "${GARGS[@]}" "$@" \
   "$OUT/shell.sv" "$RTL/dp_src.sv" "$RTL/tb_dp.sv" \
   --rust-dep dp-carc="$HERE/crates/dp-carc"

@@ -12,7 +12,7 @@ HPD is driven by the sink.
 import argparse
 
 PARAMS = {'LANES': 4, 'CODING': 0, 'SINK_RATE': 0x1e, 'SINK_LANES': 4, 'CR_MAX_RATE': 0x1e, 'EQ_MAX_RATE': 0x1e, 'EQ_MAX_LANES': 4, 'NEED_VS': 1, 'NEED_PE': 1,
-          'RD_INTERVAL': 0, 'TPS3': 1, 'TPS4': 1, 'FRAMES': 3, 'HPD_US': 200, 'REPLY_US': 60, 'IDLE_SYNCS': 1000, 'RATES128': 7, 'SDP': 0, 'MST': 0, 'VIDEO': 0, 'VSLOTS': 32, 'LFRAMES': 3, 'FEC': 0, 'FECBLKS': 512, 'FEC128': 0, 'LTTPR': 0, 'LTTPR_US': 100, 'LTTPR_RDI': 0, 'MSTVID': 0, 'MSTMTPS': 300, 'PWR': 0, 'WAKE_US': 900, 'LTTPR_WAKE': 0, 'PR': 0, 'VTOT': 9, 'MSTB': 0, 'HWP': 32, 'VHP': 6, 'ILACE': 0}
+          'RD_INTERVAL': 0, 'TPS3': 1, 'TPS4': 1, 'FRAMES': 3, 'HPD_US': 200, 'REPLY_US': 60, 'IDLE_SYNCS': 1000, 'RATES128': 7, 'SDP': 0, 'MST': 0, 'VIDEO': 0, 'VSLOTS': 32, 'LFRAMES': 3, 'FEC': 0, 'FECBLKS': 512, 'FEC128': 0, 'LTTPR': 0, 'LTTPR_US': 100, 'LTTPR_RDI': 0, 'MSTVID': 0, 'MSTMTPS': 300, 'PWR': 0, 'WAKE_US': 900, 'LTTPR_WAKE': 0, 'PR': 0, 'VTOT': 9, 'MSTB': 0, 'HWP': 32, 'VHP': 6, 'ILACE': 0, 'SBM': 0}
 
 PORTS = [
     ('input', 'lclk', 1), ('input', 'ml_on', 1), ('input', 'ml_d', 32), ('input', 'ml_k', 4),

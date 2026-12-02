@@ -4,6 +4,7 @@
 // foreign module of crates/dp-carc). The sink answers on AUX, observes the main link at the logical-symbol level, receives the video frames and compares them bit-exactly with the
 // test pattern; the rule checker watches AUX, HPD and the main link.
 //   +FAULT=n         source fault (see the header of dp_src.sv)       +DP_SINKFAULT=n   sink fault (crates/dp/src/sink.rs SinkFault, 1-based)
+//   +DP_SBFAULT=n    sideband device defect (crates/dp/src/sbdev.rs SbFault, 1-based)
 //   +DP_SETTLE=n     us to keep running after the first violation (default 1500)   +DP_QUIET   +DP_IRQ=us +DP_IRQW=us   +DP_SLOWREPLY   +DP_HPDGLITCH
 // Output: "DP E2E PASS" or "DP E2E FAIL ..." and "DP RULES <ids>" (printed by the foreign module, which then calls $finish); a watchdog failure if nothing ends the run.
 `timescale 1ps/1ps
@@ -52,6 +53,7 @@ module tb;
   parameter integer VHP       = 6;         // active lines per frame
   parameter integer VALIDP    = 20;        // valid symbols per 32-symbol transfer unit
   parameter integer HBLK      = 40;        // dummy symbols after the VB-ID
+  parameter integer SBM       = 0;         // MST = 1: the source runs the sideband program (crates/dp/src/sbdev.rs, rtl/dp_ref/sb_rom.svh) before the allocations
   parameter integer ILACE     = 0;         // 8b/10b interlaced video: 1 odd, 2 even number of lines per frame
   parameter integer PWRGRANT  = 0;         // PWR: the wake timeout requests are read and granted
   parameter integer WAKE_US   = 900;       // time (us) the DPRX needs to wake its AUX block (+DP_WAKE_US overrides)
@@ -85,12 +87,12 @@ module tb;
 
   dp_sink #(.LANES(LANES), .CODING(CODING), .SINK_RATE(SINK_RATE), .SINK_LANES(SINK_LANES), .CR_MAX_RATE(CR_MAX_RATE), .EQ_MAX_RATE(EQ_MAX_RATE), .EQ_MAX_LANES(EQ_MAX_LANES),
             .NEED_VS(NEED_VS), .NEED_PE(NEED_PE), .RD_INTERVAL(RD_INTERVAL), .TPS3(TPS3), .TPS4(TPS4), .FRAMES(FRAMES), .HPD_US(HPD_US), .REPLY_US(REPLY_US),
-            .IDLE_SYNCS(IDLE_SYNCS), .RATES128(RATES128), .SDP(SDP), .MST(MST), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .LFRAMES(LFRAMES), .FEC(FEC), .FECBLKS(FECBLKS), .FEC128(FEC128), .LTTPR(LTTPR), .LTTPR_US(LTTPR_US), .LTTPR_RDI(LTTPR_RDI), .MSTVID(MSTVID), .MSTMTPS(MSTMTPS), .PWR(PWR), .WAKE_US(WAKE_US), .LTTPR_WAKE(LTTPR_WAKE), .PR(PR), .VTOT(VTOT), .MSTB(MSTB), .HWP(HWP), .VHP(VHP), .ILACE(ILACE)) sink (
+            .IDLE_SYNCS(IDLE_SYNCS), .RATES128(RATES128), .SDP(SDP), .MST(MST), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .LFRAMES(LFRAMES), .FEC(FEC), .FECBLKS(FECBLKS), .FEC128(FEC128), .LTTPR(LTTPR), .LTTPR_US(LTTPR_US), .LTTPR_RDI(LTTPR_RDI), .MSTVID(MSTVID), .MSTMTPS(MSTMTPS), .PWR(PWR), .WAKE_US(WAKE_US), .LTTPR_WAKE(LTTPR_WAKE), .PR(PR), .VTOT(VTOT), .MSTB(MSTB), .HWP(HWP), .VHP(VHP), .ILACE(ILACE), .SBM(SBM)) sink (
     .lclk(lclk), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv), .ml_c(ml_c), .ml_cv(ml_cv),
     .ml_sb0(ml_sb0), .ml_sb1(ml_sb1), .ml_sb2(ml_sb2), .ml_sb3(ml_sb3), .ml_sbv(ml_sbv), .ml_wv(ml_wv),
     .tx_vs(tx_vs), .tx_pe(tx_pe), .mst_mtp(mst_mtp), .aux_tx(aux_o), .aux_tx_oe(aux_oe), .aux_rx(aux_rx), .aux_rx_oe(aux_rx_oe), .hpd(hpd));
 
-  dp_src #(.LANES(LANES), .CODING(CODING), .MAXRATE(RATE), .SYM_PS(SYM_PS), .IDLE_LEN(IDLE_LEN), .SDP(SDP), .MST(MST), .PROBE(PROBE), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .FEC(FEC), .FECBLKS(FECBLKS), .FEC128(FEC128), .LTTPR(LTTPR), .MSTVID(MSTVID), .MSTECF(MSTECF), .PWR(PWR), .PWRGRANT(PWRGRANT), .PR(PR), .VTOT(VTOT), .MSTB(MSTB), .HWP(HWP), .VHP(VHP), .VALIDP(VALIDP), .HBLK(HBLK), .ILACE(ILACE)) src (
+  dp_src #(.LANES(LANES), .CODING(CODING), .MAXRATE(RATE), .SYM_PS(SYM_PS), .IDLE_LEN(IDLE_LEN), .SDP(SDP), .MST(MST), .PROBE(PROBE), .VIDEO(VIDEO), .VSLOTS(VSLOTS), .FEC(FEC), .FECBLKS(FECBLKS), .FEC128(FEC128), .LTTPR(LTTPR), .MSTVID(MSTVID), .MSTECF(MSTECF), .PWR(PWR), .PWRGRANT(PWRGRANT), .PR(PR), .VTOT(VTOT), .MSTB(MSTB), .HWP(HWP), .VHP(VHP), .VALIDP(VALIDP), .HBLK(HBLK), .ILACE(ILACE), .SBM(SBM)) src (
     .lclk(lclk), .fault(fault), .hpd(hpd), .ml_on(ml_on), .ml_d(ml_d), .ml_k(ml_k), .ml_w0(ml_w0), .ml_w1(ml_w1), .ml_w2(ml_w2), .ml_w3(ml_w3), .ml_cdi(ml_cdi), .ml_cdiv(ml_cdiv), .ml_c(ml_c), .ml_cv(ml_cv),
     .ml_sb0(ml_sb0), .ml_sb1(ml_sb1), .ml_sb2(ml_sb2), .ml_sb3(ml_sb3), .ml_sbv(ml_sbv), .ml_wv(ml_wv),
     .tx_vs(tx_vs), .tx_pe(tx_pe), .mst_mtp(mst_mtp), .aux_o(aux_o), .aux_oe(aux_oe), .aux_i(aux_rx), .aux_ie(aux_rx_oe), .failed(failed));

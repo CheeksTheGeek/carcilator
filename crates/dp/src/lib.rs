@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Simulator-independent DisplayPort models (VESA DisplayPort Standard 2.0; `docs/ref/dp/README.md`).
 
+pub mod audio;
 pub mod aux;
 pub mod branch;
 pub mod c128;
@@ -25,6 +26,9 @@ pub mod mst;
 pub mod mstvid;
 pub mod rules;
 pub mod rx;
+pub mod sbchk;
+pub mod sbdev;
+pub mod sbmsg;
 pub mod sdp;
 pub mod sdps;
 pub mod sink;

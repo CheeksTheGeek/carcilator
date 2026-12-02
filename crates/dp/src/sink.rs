@@ -175,6 +175,10 @@ pub struct Sink {
     pub allocs: Vec<(u32, u32)>,
     /// The VC payload ID table writes (id, start slot, slot count) in order, for a branch device behind the DPRX.
     pub table_writes: Vec<(u8, u8, u8)>,
+    /// The sideband device behind DOWN_REQ / DOWN_REP / UP_REQ / UP_REP (`sbdev`), and the number of executed message transactions after which it raises its up requests (0: never).
+    pub sb: crate::sbdev::SbDev,
+    pub sb_up_after: u64,
+    sb_up_done: bool,
     /// Power state (DP2 5.2.5): the time (ps) the DPRX needs to wake its AUX block from the SLEEP state (D3, 010b), and the state of that wake: the AUX block is awake
     /// (`aux_awake`), or the first request after the entry started the wake at `wake_t0`.
     pub wake_need_ps: u64,
@@ -221,6 +225,9 @@ impl Sink {
             pbns: vec![],
             allocs: vec![],
             table_writes: vec![],
+            sb: crate::sbdev::SbDev::default(),
+            sb_up_after: 0,
+            sb_up_done: false,
             wake_need_ps: 900_000_000,
             aux_awake: true,
             wake_t0: None,
@@ -252,18 +259,61 @@ impl Sink {
             }
             self.mem[0x2c0] |= 1;
         }
-        if (0x1000..0x1200).contains(&addr) && d.len() >= 6 {
-            self.sideband_in.push(d.to_vec());
-            // ALLOCATE_PAYLOAD (request id 11h): port, VC payload id, PBN; the reply echoes id and PBN
-            let hl = 1 + usize::from(d[0] >> 4).saturating_sub(1).div_ceil(2) + 2;
-            if d.len() > hl + 4 && d[hl] == 0x11 {
-                let (id, pbn) = (d[hl + 2], u32::from(d[hl + 3]) << 8 | u32::from(d[hl + 4]));
-                self.pbns.push((id, pbn));
-                let h = crate::mst::SbHeader { lct: 1, lcr: 1, rad: vec![], broadcast: false, path: false, smt: true, emt: true, msn: false };
-                let rep = crate::mst::encode(&h, &[0x11, d[hl + 1], id, d[hl + 3], d[hl + 4]], 0);
-                self.mem[0x1400..0x1400 + rep.len()].copy_from_slice(&rep);
-                self.mem[0x2003] |= 0x10;
+        if (0x1000..0x1200).contains(&addr) {
+            // sideband MSG packets, possibly in several AUX writes: the device model puts them together and executes the message transactions
+            if let Some(p) = self.sb.down_write((addr - 0x1000) as usize, d) {
+                self.sideband_in.push(p);
+                if let Some(crate::sbmsg::Req::Alloc { vcpi, pbn, .. }) = self.sb.last_req.take() {
+                    self.pbns.push((vcpi, u32::from(pbn)));
+                }
+                self.sb_load_down_rep();
+                if self.sb_up_after > 0 && !self.sb_up_done && self.sb.executed >= self.sb_up_after {
+                    self.sb_up_done = true;
+                    for e in self.sb.up_events() {
+                        self.sb.originate(&e);
+                    }
+                    self.sb_load_up_req();
+                }
             }
+        }
+        if (0x1200..0x1400).contains(&addr) && crate::sbchk::parse_hdr(d).is_some_and(|h| d.len() >= h.hl + h.len) {
+            self.sideband_in.push(d.to_vec());
+            self.sb.up_rep(d);
+        }
+        if (addr == 0x201 || addr == 0x2003) && let Some(&b) = d.first() {
+            // the ready bits are write-one-to-clear; the two registers mirror each other
+            if b & 0x10 != 0 {
+                self.mem[0x201] &= !0x10;
+                self.mem[0x2003] &= !0x10;
+                self.sb_load_down_rep();
+            }
+            if b & 0x20 != 0 {
+                self.mem[0x201] &= !0x20;
+                self.mem[0x2003] &= !0x20;
+                self.sb_load_up_req();
+            }
+        }
+    }
+
+    /// The next reply packet of the sideband device into DOWN_REP with DOWN_REP_MSG_RDY (DP2 2.14.4.1.3), when the buffer is free.
+    fn sb_load_down_rep(&mut self) {
+        if self.mem[0x2003] & 0x10 == 0
+            && let Some(p) = self.sb.next_down_rep()
+        {
+            self.mem[0x1400..0x1400 + p.len()].copy_from_slice(&p);
+            self.mem[0x2003] |= 0x10;
+            self.mem[0x201] |= 0x10;
+        }
+    }
+
+    /// The next up request packet into UP_REQ with UP_REQ_MSG_RDY (DP2 2.14.4.1.4).
+    fn sb_load_up_req(&mut self) {
+        if self.mem[0x2003] & 0x20 == 0
+            && let Some(p) = self.sb.next_up_req()
+        {
+            self.mem[0x1600..0x1600 + p.len()].copy_from_slice(&p);
+            self.mem[0x2003] |= 0x20;
+            self.mem[0x201] |= 0x20;
         }
     }
 

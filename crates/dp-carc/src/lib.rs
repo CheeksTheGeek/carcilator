@@ -139,6 +139,8 @@ pub struct DpSink {
     /// MST video (parameter `MSTVID`): per VC payload the receiver of its video frames and the index of the next symbol; `mst_want` MTPs are verified before PASS (`MSTMTPS`).
     mstvid: bool,
     mst_want: u64,
+    /// SBM: the sideband program runs before the allocations.
+    sbm: bool,
     vrx: [dp::mstvid::StreamRx; 2],
     vcnt: [u64; 3],
     /// MST (parameter `MST`): the receiver state of the time slot stream.
@@ -231,6 +233,21 @@ impl Foreign for DpSink {
         let mut sink = Sink::new(cfg);
         sink.wake_need_ps = init.plusarg("DP_WAKE_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("WAKE_US", 900) as u64) * US;
         sink.fault = fault_of(init.plusarg("DP_SINKFAULT=").and_then(|v| v.parse().ok()).unwrap_or(0));
+        // SBM: the sideband program (`dp::sbdev::program`): the sink raises its up requests after the down requests of it; `+DP_SBFAULT=n` makes the device answer wrongly
+        let sbm = g("SBM", 0) != 0;
+        if sbm {
+            sink.sb_up_after = dp::sbdev::program_downs();
+            sink.sb.fault = match init.plusarg("DP_SBFAULT=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) {
+                1 => dp::sbdev::SbFault::TrailingByte,
+                2 => dp::sbdev::SbFault::WrongId,
+                3 => dp::sbdev::SbFault::NakReason,
+                4 => dp::sbdev::SbFault::PortNotEchoed,
+                5 => dp::sbdev::SbFault::OldVersion,
+                6 => dp::sbdev::SbFault::ReservedBit,
+                7 => dp::sbdev::SbFault::AvailAboveFull,
+                _ => dp::sbdev::SbFault::None,
+            };
+        }
         sink.init_caps();
         let p = Ports {
             ml_on: idx_in(init, "ml_on"),
@@ -314,6 +331,7 @@ impl Foreign for DpSink {
             fec_reads: 0,
             mstvid: g("MSTVID", 0) != 0,
             mst_want: g("MSTMTPS", 300) as u64,
+            sbm: g("SBM", 0) != 0,
             vrx: [dp::mstvid::StreamRx::new(1), dp::mstvid::StreamRx::new(2)],
             vcnt: [0; 3],
             video128,
@@ -823,6 +841,7 @@ impl DpSink {
             self.sink.wakes >= 1 && self.frames_post >= self.frames_want && self.reply.is_none() && !self.chk.pwr.awaiting_train
         } else if self.mst {
             self.mst_ok >= self.mst_want
+                && (!self.sbm || (self.sink.sb.up_replies >= 3 && self.chk.sb.replies >= self.chk.sb.requests))
                 && (!self.mstvid || self.vrx.iter().all(|r| r.bit_exact >= 2))
                 && self.mstb.as_ref().is_none_or(|b| b.sink.iter().all(|s| s.ok > 0) && b.rx.iter().all(|r| r.bit_exact >= 2) && b.fwd >= 1)
         } else if self.fec {
@@ -867,8 +886,8 @@ impl DpSink {
             let rx = &self.chk.rx;
             let r128 = &self.chk.rx128;
             io.print(&format!(
-                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} rs_blocks={} rs_frames={} wakes={} pr_vscs={} pr_entries={} pr_exits={} pr_su={} pr_crc={} br_ok1={} br_ok2={} br_vid1={} br_vid2={} br_fwd={} bw_windows={} cycles={} link_violations=0\n",
-                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.chk.fec128.as_ref().map_or(0, |r| r.blocks), self.chk.fec128.as_ref().map_or(0, |r| r.frames), self.sink.wakes, self.chk.pr.vscs, self.chk.pr.entries, self.chk.pr.exits, self.chk.pr.su_vscs, self.chk.pr.crc_vscs, self.mstb.as_ref().map_or(0, |b| b.sink[0].ok), self.mstb.as_ref().map_or(0, |b| b.sink[1].ok), self.mstb.as_ref().map_or(0, |b| b.rx[0].bit_exact), self.mstb.as_ref().map_or(0, |b| b.rx[1].bit_exact), self.mstb.as_ref().map_or(0, |b| b.fwd), self.chk.rx.bw.windows, self.cyc
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} rs_blocks={} rs_frames={} wakes={} pr_vscs={} pr_entries={} pr_exits={} pr_su={} pr_crc={} br_ok1={} br_ok2={} br_vid1={} br_vid2={} br_fwd={} bw_windows={} sb_req={} sb_rep={} sb_up={} sb_nak={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.chk.fec128.as_ref().map_or(0, |r| r.blocks), self.chk.fec128.as_ref().map_or(0, |r| r.frames), self.sink.wakes, self.chk.pr.vscs, self.chk.pr.entries, self.chk.pr.exits, self.chk.pr.su_vscs, self.chk.pr.crc_vscs, self.mstb.as_ref().map_or(0, |b| b.sink[0].ok), self.mstb.as_ref().map_or(0, |b| b.sink[1].ok), self.mstb.as_ref().map_or(0, |b| b.rx[0].bit_exact), self.mstb.as_ref().map_or(0, |b| b.rx[1].bit_exact), self.mstb.as_ref().map_or(0, |b| b.fwd), self.chk.rx.bw.windows, self.chk.sb.requests, self.chk.sb.replies, self.chk.sb.up_requests, self.chk.sb.naks, self.cyc
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));

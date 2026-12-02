@@ -6,10 +6,10 @@
 // strobe periods plus a tick, answers every received packet with a 41-bit packet, suspends after 3.1 ms of IDLE, drives a remote wake
 // of 10 ms after 5.1 ms of IDLE when asked, and disconnects on the rising edge of AUX; the bring-up needs AUX asserted again.
 //   a (bench -> RTL): [8] bus_s [9] bus_d (the resolved bus) [11] aux [12] wake_req
-//   b (RTL -> bench): [0] oe [1] s [2] d [3] connected [4] suspended [5] rx_active
+//   b (RTL -> bench): [0] oe [1] s [2] d [3] connected [4] suspended [5] rx_active [6] weak driver (slow edges)
 // fault: 1 CONNECT of one tick (HSIC-2), 2 CONNECT before any IDLE (HSIC-1), 3 IDLE hold of 3 ticks (HSIC-3), 4 wake K of 0.5 ms
 //        (HSIC-11), 5 wake after 4 ms of IDLE (HSIC-12), 6 DATA still high 3 ticks after the last STROBE edge (HSIC-5),
-//        7 suspend after 2 ms of IDLE (HSIC-13).
+//        7 suspend after 2 ms of IDLE (HSIC-13), 8 a weak driver: edges of 700 ps from 30 % to 70 % (HSIC-19).
 `timescale 1ps/1ps
 
 module hsic_dev #(
@@ -146,7 +146,7 @@ module hsic_dev #(
       st <= n_st; cnt <= n_cnt; idle_cnt <= n_idle_cnt; rx_idle <= n_rx_idle; low_cnt <= n_low_cnt; pwr_cnt <= n_pwr_cnt;
       prev_idle <= n_prev_idle; rx_active <= n_rx_active; need_aux <= n_need_aux; susp <= n_susp; prev_aux <= aux;
       aux_low_seen <= n_aux_low_seen;
-      b <= {26'd0, rx_active, susp, (st == UP || st == TXW || st == TX || st == WAKE), o_d, o_s, o_oe};
+      b <= {25'd0, (fault == 4'd8), rx_active, susp, (st == UP || st == TXW || st == TX || st == WAKE), o_d, o_s, o_oe};
     end
   end
 endmodule

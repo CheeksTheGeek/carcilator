@@ -624,6 +624,7 @@ pub struct HsicBench {
     host: (bool, bool, bool),
     last_host: (bool, bool, bool),
     last_dev: (bool, bool, bool),
+    dev_slow: bool,
     keeper: bool,
     aux_h: bool,
     wake: bool,
@@ -676,6 +677,7 @@ impl HsicBench {
             host: (true, false, false),
             last_host: (false, false, false),
             last_dev: (false, false, false),
+            dev_slow: false,
             keeper: false,
             aux_h: false,
             wake: false,
@@ -732,6 +734,19 @@ impl HsicBench {
         }
         let st = |x: Ps| t0 + ((x - t0.min(x)) as i128 * (1_000_000 + i128::from(stretch_ppm)) / 1_000_000) as Ps;
         let (t_s, t_d) = if stretch_ppm != 0 { (st(t), st(t).saturating_sub(setup)) } else { (t, t.saturating_sub(setup)) };
+        // the analog edges of the pins that change (30 % - 70 % crossing times, defined here: 500 ps nominal at VDD 1.2 V)
+        if new.0 {
+            let slow = if side == Side::Host { self.hf == 18 } else { self.dev_slow };
+            let rise_ps = if slow { 700 } else { 500 };
+            let vdd_mv = if side == Side::Host && self.hf == 19 { 1_400 } else { 1_200 };
+            if !old.0 || new.1 != old.1 {
+                self.push(t_s, HsicEv::Edge { t: t_s, strobe: true, rise_ps, vdd_mv });
+            }
+            if !old.0 || new.2 != old.2 {
+                let td = if new.0 && old.0 && new.2 != old.2 && setup > 0 { t_d } else { t_s };
+                self.push(td, HsicEv::Edge { t: td, strobe: false, rise_ps, vdd_mv });
+            }
+        }
         if new.0 && old.0 && new.2 != old.2 && setup > 0 {
             self.push(t_d, HsicEv::Drive { t: t_d, side, oe: true, s: old.1, d: new.2 });
             if new.1 != old.1 {
@@ -753,6 +768,7 @@ impl TickBench for HsicBench {
         let half = self.half();
         // the device's registered output of the previous tick
         let dev = (out.oe, out.s, out.d);
+        self.dev_slow = out.slow;
         let s_changed = dev.1 != self.last_dev.1 || dev.0 != self.last_dev.0;
         if dev != self.last_dev {
             let stretch = 0;

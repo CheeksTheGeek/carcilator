@@ -31,14 +31,16 @@ pub struct HsOut {
     pub connected: bool,
     pub suspended: bool,
     pub rx_active: bool,
+    /// the driver's edges are slow (a weak driver: 700 ps from 30 % to 70 % instead of 500 ps), the defect of fault 8
+    pub slow: bool,
 }
 
 impl HsOut {
     pub fn to_word(&self) -> u32 {
-        u32::from(self.oe) | (u32::from(self.s) << 1) | (u32::from(self.d) << 2) | (u32::from(self.connected) << 3) | (u32::from(self.suspended) << 4) | (u32::from(self.rx_active) << 5)
+        u32::from(self.oe) | (u32::from(self.s) << 1) | (u32::from(self.d) << 2) | (u32::from(self.connected) << 3) | (u32::from(self.suspended) << 4) | (u32::from(self.rx_active) << 5) | (u32::from(self.slow) << 6)
     }
     pub fn from_word(w: u32) -> HsOut {
-        HsOut { oe: w & 1 != 0, s: w & 2 != 0, d: w & 4 != 0, connected: w & 8 != 0, suspended: w & 0x10 != 0, rx_active: w & 0x20 != 0 }
+        HsOut { oe: w & 1 != 0, s: w & 2 != 0, d: w & 4 != 0, connected: w & 8 != 0, suspended: w & 0x10 != 0, rx_active: w & 0x20 != 0, slow: w & 0x40 != 0 }
     }
 }
 
@@ -119,7 +121,7 @@ impl HsicDevice {
         let idle = i.bus_s && !i.bus_d;
         self.idle_cnt = if idle { self.idle_cnt + 1 } else { 0 };
         // the Moore output of the state the tick starts in
-        let mut o = HsOut { connected: matches!(self.st, St::Up | St::TxWait | St::Tx | St::Wake), suspended: self.susp, rx_active: self.rx_active, ..HsOut::default() };
+        let mut o = HsOut { connected: matches!(self.st, St::Up | St::TxWait | St::Tx | St::Wake), suspended: self.susp, rx_active: self.rx_active, slow: self.fault == 8, ..HsOut::default() };
         match self.st {
             St::Conn => (o.oe, o.s, o.d) = (true, false, true),
             St::Hold => (o.oe, o.s, o.d) = (true, true, false),

@@ -140,6 +140,8 @@ Every row has a negative test (`tests/negatives.rs` and the per-protocol test fi
 | HSIC-16 | ResetAfterAux | Disconnect Supplement Table 1 (TDISCONNECT_TO_RESET) | the host signals RESET not earlier than 1 ms after the deassertion of AUX |
 | HSIC-17 | Residency | Disconnect Supplement Table 1 (TDISCONNECT_RESIDENCY) | link bring-up (AUX asserted again) is requested not earlier than 5 ms after the deassertion of AUX that ended the disconnect |
 | HSIC-18 | AuxDeassert | Disconnect Supplement Table 1 (TDEASSERT) and 2.2 step 8 | after the peripheral has signalled CONNECT in a reconnect, AUX is deasserted within 3 ms |
+| HSIC-19 | SlewRate | HSIC 1.0 section 4 (Tslew 0.60 * VDD min, 1.2 V/ns max, averaged from the 30 % - 70 % points, STROBE and DATA) | every STROBE / DATA edge crosses from 30 % to 70 % of VDD at a slew rate of 0.60 * VDD to 1.2 V/ns, i.e. in at most 667 ps and at least VDD / 3 ps (VDD in mV) |
+| HSIC-20 | SignalVoltage | HSIC 1.0 section 4 (VDD 1.1 - 1.3 V) | the HSIC signalling voltage VDD, with which an edge is judged, is 1.1 to 1.3 V |
 
 ## Battery Charging 1.2 detection rules
 

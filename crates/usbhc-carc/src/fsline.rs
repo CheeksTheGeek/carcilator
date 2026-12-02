@@ -45,7 +45,7 @@ fn line_of(w: bool, we: bool, w2: bool, we2: bool) -> Option<Line> {
     if !we && !we2 {
         return None;
     }
-    Some(match (we.then_some(w).unwrap_or(false), we2.then_some(w2).unwrap_or(false)) {
+    Some(match (we && w, we2 && w2) {
         (true, false) => Line::J,
         (false, true) => Line::K,
         _ => Line::Se0,
@@ -87,7 +87,7 @@ impl Foreign for FsLine {
 
     fn eval(&mut self, io: &mut Io<'_>) {
         self.cyc += 1;
-        if self.trace && (self.cyc == ATTACH_CYCLES || self.cyc % 200_000 == 0) {
+        if self.trace && (self.cyc == ATTACH_CYCLES || self.cyc.is_multiple_of(200_000)) {
             io.print(&format!("FSLINE cyc={} host_we={}{}\n", self.cyc, io.input_u64(self.dp_we), io.input_u64(self.dm_we)));
         }
         let now = self.cyc * CYC_PS;
@@ -165,13 +165,11 @@ impl Foreign for FsLine {
         }
         self.last = host;
         // the device's answer
-        if let Some((bytes, start)) = &self.answer {
-            if now >= *start {
-                let w = encode(Speed::Fs, *start, bytes, false, &TxOpts::default());
-                let end = w.end + 2 * BIT_PS;
-                self.wave = Some((w.edges, end));
-                self.answer = None;
-            }
+        if let Some((bytes, start)) = self.answer.as_ref().filter(|(_, start)| now >= *start) {
+            let w = encode(Speed::Fs, *start, bytes, false, &TxOpts::default());
+            let end = w.end + 2 * BIT_PS;
+            self.wave = Some((w.edges, end));
+            self.answer = None;
         }
         let mut dev_line = None;
         if let Some((edges, end)) = &self.wave {

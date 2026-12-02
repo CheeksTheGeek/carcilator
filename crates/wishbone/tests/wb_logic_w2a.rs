@@ -30,6 +30,8 @@ struct Rig {
     /// the AXI bursts the next bus cycle is expected to produce: the bridge is not idle from its first posted acknowledge until their last B
     jobs: usize,
     open_until: Option<usize>,
+    /// carry on with the bus cycle after an ERR (the default aborts it)
+    keep_going: bool,
 }
 
 fn beat(write: bool, adr: u64, dat: u64, cti: u8, bte: u8) -> Beat {
@@ -41,7 +43,7 @@ impl Rig {
         let ac = AxiCfg::axi4(cfg.data_bytes);
         let mut sc = SubCfg::new(ac);
         sc.err = err;
-        let mut r = Rig { br: WbToAxi::new(cfg), sub: Subordinate::new(sc), cyc: 0, jobs: 0, open_until: None };
+        let mut r = Rig { br: WbToAxi::new(cfg), sub: Subordinate::new(sc), cyc: 0, jobs: 0, open_until: None, keep_going: false };
         for _ in 0..3 {
             r.clock(true, &WbM::default(), &mut Out::default());
         }
@@ -95,7 +97,7 @@ impl Rig {
                     self.open_until = Some(self.jobs);
                 }
                 i += 1;
-                m = if s.err || i >= n { WbM::default() } else { mk(&beats[i]) };
+                m = if (s.err && !self.keep_going) || i >= n { WbM::default() } else { mk(&beats[i]) };
             } else if !m.cyc {
                 // the idle cycles after the bus cycle: enough for the bridge to write out / drain
                 break;
@@ -340,11 +342,18 @@ fn w2a_read_prefetch_serves_a_burst_and_drains_the_rest() {
     assert!(r.br.idle(), "the unused prefetched beats were drained");
     assert_eq!((r.br.transfers, r.br.merged), (4, 1));
     // next to the end of a page the prefetch stops there: 4 words left
-    for (adr, want_len) in [(0x3fcu64, 3u8), (0x3fd, 2), (0x3ff, 0), (0x3f0, 15), (0x3e0, 15), (0x3ec, 15), (0x3ee, 15), (0x3f1, 14)] {
+    for (adr, want_len) in [(0x3fcu64, 3u8), (0x3fd, 2), (0x3fe, 1), (0x3ff, 0), (0x3f0, 15), (0x3e0, 15), (0x3ec, 15), (0x3ee, 15), (0x3f1, 14), (0x7fc, 3), (0x7ff, 0), (0xbfd, 2)] {
         let mut r = Rig::new(WbCfg::new(4), Vec::new());
         fill(&mut r, 0, 0x2000);
         let o = r.cycle(&[rd(adr, CTI_INC, 0), rd(adr + 1, CTI_EOB, 0)][..if want_len == 0 { 1 } else { 2 }], None);
         assert_eq!(o.ars[0].1, req(adr * 4, want_len, 2, INCR), "adr {adr:#x}");
+        assert_eq!(r.br.merged, u64::from(want_len > 0), "a prefetch of more than one beat is counted, one of a single beat is not (adr {adr:#x})");
+    }
+    // one-byte words: the page is 4096 words
+    for (adr, want_len) in [(0xffeu64, 1u8), (0xfffu64, 0), (0xff0, 15), (0xfe0, 15), (0x1ffe, 1), (0x1fff, 0)] {
+        let mut r = Rig::new(WbCfg { adr_bits: 16, ..WbCfg::new(1) }, Vec::new());
+        let o = r.cycle(&[rd(adr, CTI_INC, 0), rd(adr + 1, CTI_EOB, 0)][..if want_len == 0 { 1 } else { 2 }], None);
+        assert_eq!(o.ars[0].1, req(adr, want_len, 0, INCR), "1-byte adr {adr:#x}");
     }
     // a wrap burst of 4 / 8 / 16 words: one WRAP read of that many beats
     for (bte, n) in [(1u8, 4u8), (2, 8), (3, 16)] {
@@ -405,6 +414,23 @@ fn w2a_read_prefetch_does_not_outlive_the_bus_cycle_or_a_write() {
     assert_eq!(o.ends[0].3, word_at(0x80, 4));
     assert_eq!(o.ends[2].3, 0xabcd_0123, "the read after the write is not served from the prefetch");
     assert_eq!(o.ars.len(), 2);
+    // two bursts in one bus cycle: the end-of-burst beat ends the prefetch, the second burst fetches again; so does a classic beat in the middle of a burst
+    let mut r = Rig::new(WbCfg::new(4), Vec::new());
+    fill(&mut r, 0, 0x400);
+    let o = r.cycle(&[rd(0x20, CTI_INC, 0), rd(0x21, CTI_EOB, 0), rd(0x22, CTI_INC, 0), rd(0x23, CTI_EOB, 0)], None);
+    assert_eq!(o.ars.iter().map(|x| x.1.addr).collect::<Vec<_>>(), vec![0x80, 0x88]);
+    assert_eq!(o.ends.iter().map(|e| e.3).collect::<Vec<_>>(), (0..4).map(|i| word_at(0x80 + 4 * i, 4)).collect::<Vec<_>>());
+    let mut r = Rig::new(WbCfg::new(4), Vec::new());
+    fill(&mut r, 0, 0x400);
+    let o = r.cycle(&[rd(0x20, CTI_INC, 0), rd(0x21, CTI_CLASSIC, 0), rd(0x22, CTI_CLASSIC, 0)], None);
+    assert_eq!(o.ars.iter().map(|x| x.1.addr).collect::<Vec<_>>(), vec![0x80, 0x88], "a classic beat ends the prefetch");
+    // a failing prefetch beat that the master does not abort on: the prefetch is over, the next read fetches again
+    let mut r = Rig::new(WbCfg::new(4), vec![AxiErr { lo: 0x84, hi: 0x88, resp: SLVERR, read: true, write: true, beat: Some(1) }]);
+    fill(&mut r, 0, 0x400);
+    r.keep_going = true;
+    let o = r.cycle(&[rd(0x20, CTI_INC, 0), rd(0x21, CTI_INC, 0), rd(0x22, CTI_INC, 0)], None);
+    assert_eq!(o.ends.iter().map(|e| (e.1, e.2)).collect::<Vec<_>>(), vec![(true, false), (false, true), (true, false)]);
+    assert_eq!(o.ars.iter().map(|x| x.1.addr).collect::<Vec<_>>(), vec![0x80, 0x88]);
     // a burst longer than one prefetch (16 beats) is carried on by a second one
     let mut r = Rig::new(WbCfg::new(4), Vec::new());
     fill(&mut r, 0, 0x400);
@@ -426,7 +452,7 @@ fn w2a_a_freshly_built_bridge_works_without_a_reset() {
     assert_eq!((br.transfers, br.merged), (0, 0));
     // no reset clock at all: a prefetched read and a merged write straight away
     let ac = AxiCfg::axi4(4);
-    let mut r = Rig { br, sub: Subordinate::new(SubCfg::new(ac)), cyc: 0, jobs: 0, open_until: None };
+    let mut r = Rig { br, sub: Subordinate::new(SubCfg::new(ac)), cyc: 0, jobs: 0, open_until: None, keep_going: false };
     fill(&mut r, 0, 0x400);
     let o = r.cycle(&[rd(0x20, CTI_INC, 0), rd(0x21, CTI_EOB, 0)], None);
     assert_eq!(o.ends.iter().map(|e| e.3).collect::<Vec<_>>(), vec![word_at(0x80, 4), word_at(0x84, 4)]);

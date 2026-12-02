@@ -37,6 +37,12 @@ PKG = {
 }
 # files whose mutants need fewer test binaries than the package default (the others never link the module)
 FILE_FAST = {
+    "crates/avalon/src/mm/host.rs": "--lib --test av_models --test av_logic --test av_rules",
+    "crates/avalon/src/mm/agent.rs": "--lib --test av_models --test av_logic --test av_rules",
+    "crates/avalon/src/mm/check.rs": "--lib --test av_models --test av_logic --test av_rules",
+    "crates/avalon/src/mm/mod.rs": "--lib --test av_models --test av_logic --test av_rules",
+    "crates/avalon/src/mm/harness.rs": "--lib --test av_models --test av_logic --test av_rules",
+    "crates/amba/src/chi_fabric.rs": "--lib --test chi_pins --test chi_system --test chi_rules",
     "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_logic_a --test tl_models --test tl_rules",
     "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_logic_b --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",
 }
@@ -49,6 +55,13 @@ FILES = {
     "crates/avalon/src/bridge.rs": "avalon",
     "crates/tilelink/src/bridge.rs": "tilelink",
     "crates/tilelink/src/xbar.rs": "tilelink",
+    # the models and monitors that were first left out: see docs/ref/bridges/mutation-report.md
+    "crates/avalon/src/mm/host.rs": "avalon",
+    "crates/avalon/src/mm/agent.rs": "avalon",
+    "crates/avalon/src/mm/check.rs": "avalon",
+    "crates/avalon/src/mm/mod.rs": "avalon",
+    "crates/avalon/src/mm/harness.rs": "avalon",
+    "crates/amba/src/chi_fabric.rs": "amba",
 }
 
 SKIP = re.compile(r"^\s*(//|#\[|use |pub use |mod |assert|debug_assert|panic!|unreachable!|println!|eprintln!|write!|writeln!|format!)")
@@ -195,7 +208,7 @@ def main():
         env = dict(os.environ, CARGO_TARGET_DIR=f"{tbase}-{w}", TMPDIR=os.path.join(scratch, f"t{tag}{w}"), CARGO_INCREMENTAL="1")
         os.makedirs(env["TMPDIR"], exist_ok=True)
         core = cores[w % len(cores)]
-        pk = set(FILES.values())
+        pk = {FILES[f] for f in a.files}  # baseline of the packages whose files are being mutated
         base = ["taskset", "-c", core, "prlimit", "--as=8589934592", "cargo", "test", "-j4", "--release"]  # every mutant process under an 8 GB address-space cap
         sel = lambda f: ["-p", FILES[f]] + ([] if a.full else (FILE_FAST.get(f) or PKG[FILES[f]]).split())
         for p in sorted(pk):

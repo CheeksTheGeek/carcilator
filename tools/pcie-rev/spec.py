@@ -245,7 +245,7 @@ rule(r"CHK-TL:RxTooLarge", "tl_cmn", "1.0", r"Max_Payload_Size",
 rule(r"CHK-TL:Rq4kCrossing", "tl_addr", "1.0", r"4096|4 KB|4KB")
 rule(r"CHK-TL:(CplDwordCount|CplKind)", "tl_cpl", "1.0", r"Byte Count|Lower Address|Completion Status")
 rule(r"CHK-TL:(SplitByteCount|SplitLowerAddr|CplFirstByteCount|CplFirstLowerAddr|CplNoDataFields)", "tl_cpl", "2.0", r"Byte Count|Lower Address",
-     note="the Completion header of Base 1.0 (Figure 2-17, page 76 of the PDF) has no Byte Count and no Lower Address field (the DWs are Reserved): the fields and the rules of their values are first written in 2.0")
+     note="the Completion header of Base 1.0 (the 4/29/02 initial release; Figure 2-17, PDF page 76) has no Byte Count and no Lower Address field (the DWs are Reserved): the fields and the rules of their values are first written in 2.0")
 rule(r"CHK-TL:CplTcAttr", "tl_cpl", "1.0", r"Completion headers must supply the same values for the Requester ID, Tag, Attribute")
 rule(r"CHK-TL:SplitRcb", "tl_split", "1.0", r"parameter, R, which determines the naturally aligned address boundaries|Read Completion Boundary",
      chg=[("2.0", "the parameter R (64 B or 128 B for a Root Complex, 128 B for every other element) becomes the Read Completion Boundary (RCB), a Link Control bit", r"Read Completion Boundary")])

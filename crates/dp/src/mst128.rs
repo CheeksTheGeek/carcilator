@@ -100,6 +100,12 @@ pub struct Mst128 {
     pub lanes: u32,
 }
 
+impl Default for Mst128 {
+    fn default() -> Mst128 {
+        Mst128::new()
+    }
+}
+
 impl Mst128 {
     pub fn new() -> Mst128 {
         Mst128 { viol: vec![], staged: vec![], active: [0; 64], pending: false, used: false, acts: 0, frames: 0, stream_frames: Default::default(), rate: 1, lanes: 4 }

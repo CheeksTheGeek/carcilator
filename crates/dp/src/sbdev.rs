@@ -204,7 +204,7 @@ impl SbDev {
                         msg_cap: i == 0,
                         dp_plug: p.dp_plug,
                         ccs: None,
-                        out: (i != 0).then(|| OutPort { legacy: p.legacy, dpcd_rev: if p.dp_plug { p.dpcd_rev } else { 0 }, peer_guid: if p.dp_plug && p.dpcd_rev >= 0x12 { p.guid } else { [0; 16] }, sdp_streams: p.sdp_streams, sdp_sinks: p.sdp_sinks }),
+                        out: (i != 0).then_some(OutPort { legacy: p.legacy, dpcd_rev: if p.dp_plug { p.dpcd_rev } else { 0 }, peer_guid: if p.dp_plug && p.dpcd_rev >= 0x12 { p.guid } else { [0; 16] }, sdp_streams: p.sdp_streams, sdp_sinks: p.sdp_sinks }),
                     })
                     .collect();
                 ack(Ack::LinkAddress { guid: self.guid, ports })

@@ -47,7 +47,9 @@ fn the_default_is_the_latest_revision() {
 // ---- DP-Y1: a feature the revision does not have -------------------------------------------------------------------------------------------
 
 /// One action of a DUT on the link and the feature it uses with the revision that introduced it.
-fn actions() -> Vec<(&'static str, Rev, Box<dyn Fn(&mut Link)>)> {
+type Action = Box<dyn Fn(&mut Link)>;
+
+fn actions() -> Vec<(&'static str, Rev, Action)> {
     let w = |a: u32, d: &'static [u8]| -> Box<dyn Fn(&mut Link)> {
         Box::new(move |l: &mut Link| {
             l.aux(&Req::native_write(a, d));

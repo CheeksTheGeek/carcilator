@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Audio_Stream SDP payloads (IEC 60958-like coding) and CTA InfoFrame bodies in INFOFRAME SDPs: layouts, a clean stream across audio blocks, every defect, the exact block length.
+#![allow(clippy::unusual_byte_groupings)] // the binary literals are grouped by bit field of the packed word, not by nibble
 
 mod audio_neg;
 

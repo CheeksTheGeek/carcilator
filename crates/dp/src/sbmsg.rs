@@ -159,7 +159,7 @@ struct BitW {
 impl BitW {
     fn put(&mut self, v: u32, bits: usize) {
         for i in (0..bits).rev() {
-            if self.n % 8 == 0 {
+            if self.n.is_multiple_of(8) {
                 self.b.push(0);
             }
             let l = self.b.len() - 1;

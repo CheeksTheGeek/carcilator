@@ -22,10 +22,10 @@ fn runs() -> BTreeSet<String> {
         let l = l.trim();
         if let Some(q) = l.strip_prefix('"') {
             let mut p = q.split('|');
-            if let (Some(cfg), Some(exp)) = (p.next(), p.next()) {
-                if exp == "PASS" || exp.starts_with("FAIL:") {
-                    s.insert(format!("{cfg}:{exp}"));
-                }
+            if let (Some(cfg), Some(exp)) = (p.next(), p.next())
+                && (exp == "PASS" || exp.starts_with("FAIL:"))
+            {
+                s.insert(format!("{cfg}:{exp}"));
             }
         }
     }

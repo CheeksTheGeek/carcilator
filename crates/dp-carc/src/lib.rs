@@ -282,7 +282,7 @@ impl Foreign for DpSink {
         };
         let mut chk = Checker::new(lanes);
         // `+DP_REV=1.1` (1.1a, 1.2, 1.4, 2.0): the DisplayPort revision the devices are checked against (default: the latest); a feature of a newer revision is DP-Y1
-        if let Some(r) = init.plusarg("DP_REV=").and_then(|v| dp::rev::Rev::parse(&v)) {
+        if let Some(r) = init.plusarg("DP_REV=").and_then(dp::rev::Rev::parse) {
             chk.set_spec_rev(r);
         }
         chk.hpd(0, false);
@@ -644,9 +644,7 @@ impl DpSink {
                         self.frames_bad.push(format!("Audio_Stream SDP {} differs from the expected one", self.as_n));
                     }
                     self.as_n += 1;
-                } else if s == dp::sdps::e2e_avi() {
-                    self.sdp_ok += 1;
-                } else if s == dp::sdps::e2e_sdp() {
+                } else if s == dp::sdps::e2e_avi() || s == dp::sdps::e2e_sdp() {
                     self.sdp_ok += 1;
                 } else if s == dp::sdps::e2e_audio_ts(ls) {
                     self.sdp_ok += 1;
@@ -863,7 +861,7 @@ impl DpSink {
     }
 
     fn report(&mut self, t: u64, io: &mut Io<'_>) {
-        if self.progress && self.cyc % 100_000 == 0 {
+        if self.progress && self.cyc.is_multiple_of(100_000) {
             io.print(&format!(
                 "DP PROGRESS cyc={} t={}ps trainings_ok={} lframes_ok={} lframes_checked={} acts={} stream_frames={} esi={:#x} frames_ok={} viol={}\n",
                 self.cyc, t, self.chk.trainings_ok, self.lframes_ok, self.lframes_checked, self.chk.mst128.acts, self.chk.mst128.stream_frames.len(), self.sink.mem[0x2c0], self.frames_ok, self.chk.viol.len()

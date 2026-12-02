@@ -40,7 +40,7 @@ struct Txn {
 
 impl Decoder {
     fn step(&mut self, b: Bus) -> Option<Txn> {
-        let Some(p) = self.prev.replace(b) else { return None };
+        let p = self.prev.replace(b)?;
         let mut done = None;
         if p.scl && b.scl && p.sda && !b.sda {
             // START or repeated START

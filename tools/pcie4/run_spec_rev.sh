@@ -52,6 +52,12 @@ for prog in tl_fault_atomic:AtomicLength:3.0: cto_fault:CplTimeout:2.0:+PCIE4_DE
     else echo "FAIL  $p @ $rev: CHK-TL:$rule hit=$hit want=$want: $(grep -m1 '^CHK-TL' "$log" | cut -c1-200)"; fail=$((fail + 1)); fi
   done
 done
+# Device Capabilities 2 without a Completion Timeout range (the default core): the Completion Timeout Value is RsvdP, the program reads Device Control 2 back
+# and fails with the reason, so a range the endpoint does not advertise is never "programmed"
+log=$S/cto_fault.nodevcap.log
+(cd "$S/g3cto" && timeout 1800 taskset -c "$CPUS" ./obj/Vtb +PCIE4_HOST=cto_fault +PCIE4_CHECK +PCIE4_SPEC_REV=6.0 +PCIE4_CTO_CHECK > "$log" 2>&1)
+if grep -q 'advertises no such range' "$log" && grep -q '^PCIE4: FAIL' "$log"; then echo "PASS  cto_fault without +PCIE4_DEVCAP2_CTO: Completion Timeout Value is RsvdP, the program fails on the read back"
+else echo "FAIL  cto_fault without +PCIE4_DEVCAP2_CTO: $(grep -m1 -E '^PCIE4: (PASS|FAIL)' "$log" | cut -c1-160)"; fail=$((fail + 1)); fi
 n=$(ls "$S"/*/run.log "$S"/tl_fault_*.log "$S"/cto_fault.*.log 2>/dev/null | wc -l)
 [ "$n" -gt 0 ] || { echo "no run executed"; exit 1; }
 [ "$fail" = 0 ] && echo "ALL PASS ($n runs)" || echo "$fail FAILURE(S) ($n runs)"

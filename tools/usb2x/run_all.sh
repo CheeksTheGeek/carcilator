@@ -30,6 +30,7 @@ CONFIGS=(
   "otg|6|100000000|otg_b|otg_b.sv"
   "eusb2|4|20833|eusb2_port|eusb2_port.sv"
   "eusb2hs|8|1042|eusb2_hs|eusb2_hs.sv"
+  "otga|12|1000000|otg_a|otg_a.sv"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -170,6 +171,25 @@ RUNS=(
   "otg|FAIL:OTG-17|+OTG_SCEN=2 +HFAULT=9|"
   "otg|FAIL:OTG-18|+OTG_SCEN=3 +HFAULT=7|"
   "otg|FAIL:OTG-19|+OTG_SCEN=1 +HFAULT=11|"
+  "otga|PASS|+OTGA_SCEN=1|transitions"
+  "otga|PASS|+OTGA_SCEN=2|transitions"
+  "otga|PASS|+OTGA_SCEN=3|transitions,b_conns"
+  "otga|PASS|+OTGA_SCEN=4 +SEED=1|transitions"
+  "otga|PASS|+OTGA_SCEN=5|transitions,b_conns"
+  "otga|FAIL:OTG-20|+OTGA_SCEN=3 +FAULT=1|"
+  "otga|FAIL:OTG-21|+OTGA_SCEN=1 +FAULT=2|"
+  "otga|FAIL:OTG-22|+OTGA_SCEN=1 +FAULT=3|"
+  "otga|FAIL:OTG-23|+OTGA_SCEN=1 +FAULT=4|"
+  "otga|FAIL:OTG-24|+OTGA_SCEN=1 +FAULT=5|"
+  "otga|FAIL:OTG-25|+OTGA_SCEN=3 +FAULT=6|"
+  "otga|FAIL:OTG-26|+OTGA_SCEN=3 +FAULT=7|"
+  "otga|FAIL:OTG-26|+OTGA_SCEN=3 +FAULT=8|"
+  "otga|FAIL:OTG-27|+OTGA_SCEN=1 +FAULT=9|"
+  "otga|FAIL:OTG-27|+OTGA_SCEN=1 +FAULT=10|"
+  "otga|FAIL:OTG-27|+OTGA_SCEN=1 +FAULT=11|"
+  "otga|FAIL:OTG-27|+OTGA_SCEN=1 +FAULT=12|"
+  "otga|FAIL:OTG-27|+OTGA_SCEN=3 +FAULT=13|"
+  "otga|FAIL:OTG-25|+OTGA_SCEN=3 +FAULT=14|"
   "eusb2|PASS|+EU_SCEN=1|cms,raps,configs,wakes,resumes"
   "eusb2|PASS|+EU_SCEN=2|raps,configs,wakes"
   "eusb2hs|PASS|+EU_SCEN=1|packets"
@@ -235,6 +255,7 @@ for ((i=1; i<=SEEDS; i++)); do
   RUNS+=("otg|PASS|+SEED=$i|")
   RUNS+=("eusb2|PASS|+SEED=$i|raps")
   RUNS+=("eusb2hs|PASS|+SEED=$i|")
+  RUNS+=("otga|PASS|+OTGA_SCEN=$(( 1 + i % 5 )) +SEED=$i|transitions")
 done
 
 want=("$@")

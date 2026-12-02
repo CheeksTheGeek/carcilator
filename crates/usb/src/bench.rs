@@ -51,6 +51,8 @@ pub fn make(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn TickBench + Sen
         6 => Some(Box::new(OtgBench::new(tick, a))),
         4 => Some(Box::new(crate::eusb2_bench::EusbBench::new(a))),
         8 => Some(Box::new(crate::eusb2_bench::EusbHsBench::new(a))),
+        12 => Some(Box::new(crate::otg_a_bench::OtgABench::new(a))),
+        9 => Some(Box::new(crate::eusb2x_bench::RsmBench::new(a))),
         _ => None,
     }
 }
@@ -556,6 +558,14 @@ pub fn twin(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn FnMut(u32) -> u
         7 => {
             let mut dev = EhsetHost::new(fault);
             Some(Box::new(move |w| dev.tick(&EhIn::from_word(w)).to_word()))
+        }
+        12 => {
+            let mut dev = crate::otg_a_sim::ADevice::new(fault);
+            Some(Box::new(move |w| dev.tick(w)))
+        }
+        9 => {
+            let mut dev = crate::eusb2_rsm::RepDevice::new(fault);
+            Some(Box::new(move |w| dev.tick(w)))
         }
         _ => None,
     }

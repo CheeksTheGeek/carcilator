@@ -132,7 +132,7 @@ A SBTX low longer than any Symbol can be low (more than 10 UI) is a Disconnect (
   `boundary_asym`, `boundary_rec2`: synthetic streams built with the codecs or the event interface of the checker, so a case costs microseconds), and the gates `catalogue` (rules.md equals the enum, every
   rule id is quoted by a negative test) and `cts_map`. The mutation report is `docs/ref/usb4-ll/mutation-report.md`.
 * **Carcilator** (`tools/usb4-ll/run_all.sh`): the Rust Port A with the checker and a partner on the pins of a generated SV testbench. Partners: the SystemVerilog link partner `rtl/usb4_ll_ref/usb4_ll_ref.sv`
-  (Gen 3, one lane, no RS-FEC, CL1 responder; configs `sv`, `svclx` with `+FAULT=1..10` defects of its own) and a second Rust Port (configs `g3 g3fec g3x2 g2 g2x2 g4 cl1 cl1fec cl2 cl0s clx2 g4clx g4rec g4cl0s g4asym
+  (Gen 2 and Gen 3, one lane, no RS-FEC, CL1 / CL2 responder; configs `sv`, `svclx`, `svcl2`, `svg2` with `+FAULT=1..10` defects of its own, each caught by its own rule) and a second Rust Port (configs `g3 g3fec g3x2 g2 g2x2 g4 cl1 cl1fec cl2 cl0s clx2 g4clx g4rec g4cl0s g4asym
   g4rxc g3rxc g4err g3skew g3train g4rt1 g4rt2 g3rt2 g2rt1`, faults by `+U4L_FAULT` / `+U4L_FAULTB`; Re-timers `+U4L_RTFAULT`, `+U4L_RTFAULT2`). The host instance applies the Re-timer chain (`RTS`), lane skew (`SKEW_NS`),
   one injected uncorrectable block (`ERR_US`) or illegal sync header (`SYNC_ERR_US`), SET_RX_COMPLIANCE (`RXC_US`) and the asymmetric transition (`ASYM`, `ASYM_US`) to its own Port. Every run is PASS or `FAIL:<rule ids>` and must match exactly; `run_all.sh sweep` repeats every PASS config with 20 seeds (`+U4L_SEED`, start skew and CLx timing jitter).
 
@@ -178,8 +178,9 @@ as the table says "first bit"); a Disconnect is an SBTX low longer than 10 UI; t
 * **Compliance**: the pattern after `Cfg::comp` (SET_TX_COMPLIANCE) is generated and checked; the Port Operation handshake of SET_TX_COMPLIANCE itself and BER counting are not modelled. PRBS7 matches the example of Table 8-66.
 * Sleep and wake (4.5), the Scrambler Re-Synchronization debug feature (4.4.8), lane margining, BER Port Operations other than the pattern generators: Configuration-Space protocols / debug / electrical.
 * TxFFE negotiation content: one request cycle with a fixed preset; the receiver "evaluation" is immediate.
-* The SystemVerilog partner is Gen 3, one lane, no RS-FEC and answers CL1 only: it is a second independent implementation of Lane Initialization, SLOS / TS / CL0 and the CL1 exchange, not of the whole Logical Layer.
-  Gen 2, Gen 4, two lanes, RS-FEC and CL0s / CL2 are exercised by the Rust partner only.
+* The SystemVerilog partner (`rtl/usb4_ll_ref`) is one lane, no RS-FEC, Gen 2 (64b/66b, 32-block SLOS, 32 TS1 / 16 TS2) and Gen 3, and answers CL1 and CL2: it is a second independent implementation of Lane Initialization,
+  SLOS / TS / CL0 and the CL1 / CL2 exchange, not of the whole Logical Layer. **Gen 4 (PAM3, RS(504,480), TS1 .. TS4, LFPS handshake), two lanes, RS-FEC and CL0s are exercised by the Rust partner only**:
+  an independent SystemVerilog implementation of them (a GF(2^8) RS codec, the Gen 4 scrambler / pre-coder, bonding and de-skew) was not written.
 
 ## 12. Running
 

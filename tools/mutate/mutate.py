@@ -290,6 +290,9 @@ def main():
         d = prep(w)
         env = dict(os.environ, CARGO_TARGET_DIR=f"{tbase}-{tag}{w}", TMPDIR=os.path.join(scratch, f"t{tag}{w}"), CARGO_INCREMENTAL="1")
         os.makedirs(env["TMPDIR"], exist_ok=True)
+        if os.environ.get("MUT_RUNNER"):
+            # every test binary runs under this wrapper (e.g. "prlimit --as=8589934592 -- timeout 1200"): a binary killed by the cap or the timeout is a failing run, i.e. the mutant is killed
+            env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER"] = os.environ["MUT_RUNNER"]
         core = cores[w % len(cores)]
         cmd = ["taskset", "-c", core, "cargo", "test", "-j2", "-p", a.pkg] + a.cargo_args.split()
         wd = os.path.join(d, a.subdir)

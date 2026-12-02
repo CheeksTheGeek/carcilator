@@ -5,9 +5,9 @@
 // clean-path subset the Carcilator runs need:
 //   * the sideband channel: Start/Stop Symbols, DLE stuffing, CRC-16, the receive state machine of Table 4-14, AT Commands against registers 0, 1, 12, 13, Broadcast RT,
 //     LT_Resume (USB4 4.1.1), Lane Initialization Phases 2 .. 4 as a Device Router (4.1.2), TxFFE status polling (4.1.2.5.1.2.1);
-//   * Gen 3 single lane without RS-FEC: SLOS1 / SLOS2 from PRBS11, TS1 / TS2 with the 23-bit scrambler, CL0 with Idle Packets (4.2.1.3, 4.3.1);
-//   * CL1 as a responding Port: CL1_ACK x 375, transmitter off, CL_OFF, LFPS wake and re-training (4.2.1.6).
-// RS-FEC, Gen 2, Gen 4, bonding, CL0s / CL2 and the error-correction limits are not implemented here: they are exercised by the Rust partner (crates/usb4-ll, README section 7).
+//   * Gen 2 (64b/66b, one 66-bit block per unit, 32-block SLOS) and Gen 3 (128b/132b) single lane without RS-FEC: SLOS1 / SLOS2 from PRBS11, TS1 / TS2 with the 23-bit scrambler, CL0 with Idle Packets (4.2.1.3, 4.3.1);
+//   * CL1 and CL2 as a responding Port: CL1_ACK / CL2_ACK x 375 (Tables 4-50 / 4-49), transmitter off, CL_OFF, LFPS wake and re-training (4.2.1.6).
+// RS-FEC, Gen 4, bonding, CL0s and the error-correction limits are not implemented here: they are exercised by the Rust partner (crates/usb4-ll, README section 7).
 // +FAULT=n injects one local defect (the rule it breaks is in tools/usb4-ll/run_all.sh): 1 TS1 lane number, 2 sync bits 11b once, 3 four TS1 only, 4 no LT_Resume,
 // 5 Gen 2 announced in the Broadcast RT, 6 SBTX high at once, 7 SLOS out of order, 8 CL1_ACK x 300, 9 LFPS response of 2 cycles, 10 no Phase 3 read.
 `timescale 1ps/1ps
@@ -45,6 +45,9 @@ module usb4_ll_ref #(
   // ---------------------------------------------------------------- SLOS table (wire order: bit 0 = first bit) ---------------------------------------------------
   reg [127:0] slos1 [0:15];
   reg [127:0] slos2 [0:15];
+  reg [63:0]  slos1_g2 [0:31];   // 64b/66b: the 32 words of 64 bits of the same bit pattern (Table 4-35)
+  reg [63:0]  slos2_g2 [0:31];
+  reg         g2;            // the Link runs at Gen 2 (64b/66b)
   integer si, sj;
   reg [10:0] prb;
   reg prbo;
@@ -63,6 +66,11 @@ module usb4_ll_ref #(
       end
       slos2[si] = ~slos1[si];
     end
+    for (si = 0; si < 16; si = si + 1) begin
+      slos1_g2[2*si] = slos1[si][63:0]; slos1_g2[2*si+1] = slos1[si][127:64];
+      slos2_g2[2*si] = ~slos1[si][63:0]; slos2_g2[2*si+1] = ~slos1[si][127:64];
+    end
+    g2 = 1'b0;
   end
 
   // ---------------------------------------------------------------- scrambler, OS constants --------------------------------------------------------------------
@@ -107,6 +115,7 @@ module usb4_ll_ref #(
   localparam [53:0] C_CL1_REQ = {6'b111011, 16'b0000010001111011, 16'b0000010001111011, 16'b0000010001111011};
   localparam [53:0] C_CL2_REQ = {6'b111011, 16'b0000010010111011, 16'b0000010010111011, 16'b0000010010111000};
   localparam [53:0] C_CL1_ACK = {6'b101011, 16'b0000010001101011, 16'b0000010001101011, 16'b0000010001101011};
+  localparam [53:0] C_CL2_ACK = {6'b101011, 16'b0000010010101011, 16'b0000010010101011, 16'b0000010010111100};
   localparam [53:0] C_CL_OFF  = {6'b000011, 16'b1111110000111111, 16'b1100001111111100, 16'b0011111111000100};
   function automatic [63:0] os_word(input [53:0] c);
     reg [63:0] v;
@@ -407,8 +416,23 @@ module usb4_ll_ref #(
 
   // send one 132-bit block: kind 2 (BLK), sync 4 bits
   task automatic put_blk(input [3:0] s, input [127:0] d);
-    begin b_k0 <= 3'd2; b_s0 <= s; b_d0 <= d; b_f0 <= 1'b0; end
+    begin
+      b_k0 <= 3'd2; b_f0 <= 1'b0;
+      if (g2) begin
+        // 64b/66b: 2 sync bits (10b Ordered Set, 01b data, 11b only as a defect), 64 payload bits
+        b_s0 <= (s == 4'b1010) ? 4'b0010 : (s == 4'b0101) ? 4'b0001 : 4'b0011;
+        b_d0 <= {64'd0, d[63:0]};
+      end else begin
+        b_s0 <= s; b_d0 <= d;
+      end
+    end
   endtask
+  function automatic [127:0] pick_slos1(input integer n);
+    pick_slos1 = g2 ? {64'd0, slos1_g2[n]} : slos1[n];
+  endfunction
+  function automatic [127:0] pick_slos2(input integer n);
+    pick_slos2 = g2 ? {64'd0, slos2_g2[n]} : slos2[n];
+  endfunction
   task automatic put_ei;
     begin b_k0 <= 3'd0; b_s0 <= 4'd0; b_d0 <= 128'd0; b_f0 <= 1'b0; end
   endtask
@@ -430,8 +454,11 @@ module usb4_ll_ref #(
     reg [63:0] a, b;
     begin
       tx_os_copy(w, a);
-      tx_os_copy(w, b);
-      put_blk(4'b1010, {b, a});
+      if (g2) put_blk(4'b1010, {64'd0, a});
+      else begin
+        tx_os_copy(w, b);
+        put_blk(4'b1010, {b, a});
+      end
       if ($test$plusargs("SVDBG") && tx_ts1 < 2 && tx_st == 3) $display("SVTS1 %h w=%h", {b, a}, w);
     end
   endtask
@@ -440,8 +467,13 @@ module usb4_ll_ref #(
     reg [22:0] sn;
     begin
       lfsr64(tx_lfsr, sn, m1);
-      lfsr64(sn, tx_lfsr, m2);
-      put_blk(4'b0101, d ^ {m2, m1});
+      if (g2) begin
+        tx_lfsr = sn;
+        put_blk(4'b0101, {64'd0, d[63:0] ^ m1});
+      end else begin
+        lfsr64(sn, tx_lfsr, m2);
+        put_blk(4'b0101, d ^ {m2, m1});
+      end
     end
   endtask
 
@@ -449,30 +481,37 @@ module usb4_ll_ref #(
   task automatic rx_block(input [3:0] s, input [127:0] d);
     reg [63:0] m, lo, hi, ulo, uhi;
     reg [22:0] sn;
-    reg is_slos1, is_slos2, is_ts1, is_ts2, is_off, is_req;
+    reg is_slos1, is_slos2, is_ts1, is_ts2, is_off, is_req, is_req2;
     integer q;
     reg [127:0] x;
     begin
-      is_slos1 = 1'b0; is_slos2 = 1'b0; is_ts1 = 1'b0; is_ts2 = 1'b0; is_off = 1'b0; is_req = 1'b0;
+      is_slos1 = 1'b0; is_slos2 = 1'b0; is_ts1 = 1'b0; is_ts2 = 1'b0; is_off = 1'b0; is_req = 1'b0; is_req2 = 1'b0;
       if (s == 4'b1010) begin
         for (q = 0; q < 16; q = q + 1) begin
-          if (d == slos1[q]) is_slos1 = 1'b1;
-          if (d == slos2[q]) is_slos2 = 1'b1;
+          if (!g2 && d == slos1[q]) is_slos1 = 1'b1;
+          if (!g2 && d == slos2[q]) is_slos2 = 1'b1;
+        end
+        for (q = 0; q < 32; q = q + 1) begin
+          if (g2 && d[63:0] == slos1_g2[q]) is_slos1 = 1'b1;
+          if (g2 && d[63:0] == slos2_g2[q]) is_slos2 = 1'b1;
         end
         if (is_slos1 || is_slos2) rx_seeded = 1'b0;
         else begin
           if (!rx_seeded) begin rx_lfsr = 23'h1FEEDD; rx_seeded = 1'b1; end
           lfsr64(rx_lfsr, sn, m); rx_lfsr = sn; ulo = d[63:0] ^ (m & ~scr_mask(0));
-          lfsr64(rx_lfsr, sn, m); rx_lfsr = sn; uhi = d[127:64] ^ (m & ~scr_mask(0));
+          if (g2) uhi = ulo;
+          else begin lfsr64(rx_lfsr, sn, m); rx_lfsr = sn; uhi = d[127:64] ^ (m & ~scr_mask(0)); end
           if (ulo == uhi) begin
             if (ulo == ts_word(1'b0, 8'd0)) is_ts1 = 1'b1;
             if (ulo == ts_word(1'b1, 8'd0)) is_ts2 = 1'b1;
             if (ulo == os_word(C_CL_OFF)) is_off = 1'b1;
-            if (ulo == os_word(C_CL1_REQ) || ulo == os_word(C_CL2_REQ)) is_req = 1'b1;
+            if (ulo == os_word(C_CL1_REQ)) is_req = 1'b1;
+            if (ulo == os_word(C_CL2_REQ)) is_req2 = 1'b1;
           end
         end
       end else if (s == 4'b0101) begin
-        lfsr64(rx_lfsr, sn, m); lfsr64(sn, rx_lfsr, hi);
+        if (g2) begin lfsr64(rx_lfsr, sn, m); rx_lfsr = sn; end
+        else begin lfsr64(rx_lfsr, sn, m); lfsr64(sn, rx_lfsr, hi); end
       end
       // counters
       rx_slos_run = (is_slos1 || is_slos2) ? rx_slos_run + 1 : 0;
@@ -483,7 +522,7 @@ module usb4_ll_ref #(
       if (rx_slos2_run > lat_slos2) lat_slos2 = rx_slos2_run;
       if (rx_ts1_run > lat_ts1) lat_ts1 = rx_ts1_run;
       if (rx_ts2_run > lat_ts2) lat_ts2 = rx_ts2_run;
-      if (is_req && tx_st == 5 && clx_kind == 0) begin clx_kind = 1; ack_left = (fault == 8) ? 300 : 375; tx_st = 6; end
+      if ((is_req || is_req2) && tx_st == 5 && clx_kind == 0) begin clx_kind = is_req2 ? 2 : 1; ack_left = (fault == 8) ? 300 : 375; tx_st = 6; end
       if (is_off && (tx_st == 6 || tx_st == 7)) off_seen = 1;
     end
   endtask
@@ -529,7 +568,7 @@ module usb4_ll_ref #(
         end
         // transmitters start after tLTPhase4 (25 ms / TSCALE), two Broadcast RT sent and one received
         if (!lanes_on && bc_tx >= 2 && bc_rx >= 1 && now >= t_p2 + (64'd25000000000 / TSCALE) + 64'd200000000) begin
-          lanes_on = 1'b1; phase = 5; tx_st = 1; slos_n = 0; tx_slos1_full = 0; reg13[23:16] = 8'h80;
+          lanes_on = 1'b1; phase = 5; tx_st = 1; slos_n = 0; tx_slos1_full = 0; reg13[23:16] = 8'h80; g2 = (gen_sel == 2);
           if (fault != 4) begin q_lt(8'h80 | 8'h02); end
           read13_pending = 1'b1; q_txn_begin(8'h05); q_txn_data(8'd13); q_txn_data(8'd4); q_txn_end;
           lanes_rx = 1'b1; reset_counters;
@@ -546,22 +585,23 @@ module usb4_ll_ref #(
       end else begin
         lfps_prev = 1'b0;
       end
-      if (lanes_rx && a_k0 == 3'd2 && (tx_st == 1 || tx_st == 2 || tx_st == 3 || tx_st == 4 || tx_st == 5 || tx_st == 6)) rx_block(a_s0, a_d0);
+      if (lanes_rx && a_k0 == 3'd2 && (tx_st == 1 || tx_st == 2 || tx_st == 3 || tx_st == 4 || tx_st == 5 || tx_st == 6))
+        rx_block(g2 ? ((a_s0[1:0] == 2'b10) ? 4'b1010 : (a_s0[1:0] == 2'b01) ? 4'b0101 : 4'b1111) : a_s0, a_d0);
 
       // ---------------- lane transmit ----------------
       case (tx_st)
         0: put_ei;
         1: begin  // LOCK1
-             if (fault == 7 && slos_n == 3 && tx_slos1_full == 0) put_blk(4'b1010, slos1[9]);
-             else put_blk(4'b1010, slos1[slos_n]);
-             if (slos_n == 15) begin
+             if (fault == 7 && slos_n == 3 && tx_slos1_full == 0) put_blk(4'b1010, pick_slos1(9));
+             else put_blk(4'b1010, pick_slos1(slos_n));
+             if (slos_n == (g2 ? 31 : 15)) begin
                slos_n <= 0; tx_slos1_full = tx_slos1_full + 1;
                if (lat_slos >= 2 && tx_slos1_full >= 2 && rx_locked) begin tx_st = 2; tx_slos2_full = 0; slos_n <= 0; end
              end else slos_n <= slos_n + 1;
            end
         2: begin  // LOCK2
-             put_blk(4'b1010, slos2[slos_n]);
-             if (slos_n == 15) begin
+             put_blk(4'b1010, pick_slos2(slos_n));
+             if (slos_n == (g2 ? 31 : 15)) begin
                slos_n <= 0;
                if (lat_slos2 >= 2) tx_slos2_full = tx_slos2_full + 1;
                if (lat_slos2 >= 2 && tx_slos2_full >= 2) begin tx_st = 3; tx_ts1 = 0; tx_lfsr = 23'h1FEEDD; end
@@ -571,20 +611,20 @@ module usb4_ll_ref #(
              ts_lane = (fault == 1) ? 1 : 0;
              tx_os(ts_word(1'b0, ts_lane[7:0]));
              tx_ts1 = tx_ts1 + 1;
-             if (lat_ts1 >= 2 && tx_ts1 >= ((fault == 3) ? 4 : 16)) begin tx_st = 4; tx_ts2 = 0; end
+             if (lat_ts1 >= 2 && tx_ts1 >= ((fault == 3) ? 4 : (g2 ? 32 : 16))) begin tx_st = 4; tx_ts2 = 0; end
            end
         4: begin  // TS2
              tx_os(ts_word(1'b1, 8'd0));
              tx_ts2 = tx_ts2 + 1;
-             if (lat_ts2 >= 2 && tx_ts2 >= 8) begin tx_st = 5; dat_n = 0; end
+             if (lat_ts2 >= 2 && tx_ts2 >= (g2 ? 16 : 8)) begin tx_st = 5; dat_n = 0; end
            end
         5: begin  // CL0
              if (fault == 2 && !once_sync_fault && dat_n == 40) begin once_sync_fault = 1'b1; put_blk(4'b1111, idle_sym); end
              else tx_data(idle_sym);
              dat_n = dat_n + 1;
            end
-        6: begin  // CL1_ACK x 375 (the responder, 4.2.1.6.1.2), then the transmitter is off
-             tx_os(os_word(C_CL1_ACK));
+        6: begin  // CL1_ACK / CL2_ACK x 375 (the responder, 4.2.1.6.1.2), then the transmitter is off
+             tx_os(os_word((clx_kind == 2) ? C_CL2_ACK : C_CL1_ACK));
              ack_left = ack_left - 1;
              if (ack_left == 0) begin tx_st = 7; lfps_rx_cycles = 0; t_resp = 64'd0; lfps_tx_left = 0; end
            end

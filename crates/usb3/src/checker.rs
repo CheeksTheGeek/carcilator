@@ -2834,7 +2834,7 @@ impl Checker {
                     self.end_cfg_get(t0);
                     self.end_fw(t0);
                     if let Some(sd) = &dpp {
-                        let (rt, rq) = (sd.get(0).copied().unwrap_or(0), sd.get(1).copied().unwrap_or(0));
+                        let (rt, rq) = (sd.first().copied().unwrap_or(0), sd.get(1).copied().unwrap_or(0));
                         let kind = match (rt, rq) {
                             (0x80, 0x1a) => Some(0),
                             (0x00, 0x1b) => Some(1),

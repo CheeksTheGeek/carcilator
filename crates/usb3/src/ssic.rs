@@ -89,14 +89,9 @@ pub fn reserved_register(upper: u8, lower: u8) -> bool {
 
 /// A Target's register file: the registers of PAIR0..3 (`0x0..0x3`, 256 each, written into a shadow bank), DSP_DISCONNECT (4H / 00H), PAIR_CAPABILITY (5H / 00H), the vendor space (FH) and the
 /// reserved addresses; a response is made for every command received with valid parity.
+#[derive(Default)]
 pub struct Target {
     regs: std::collections::BTreeMap<(u8, u8), u8>,
-}
-
-impl Default for Target {
-    fn default() -> Self {
-        Target { regs: std::collections::BTreeMap::new() }
-    }
 }
 
 impl Target {

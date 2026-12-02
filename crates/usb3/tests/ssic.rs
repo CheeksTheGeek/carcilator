@@ -68,7 +68,9 @@ fn a_target_keeps_registers_and_reads_reserved_ones_as_zero() {
 }
 
 /// A Master / Target exchange: (time of the Command ms, word, time of the response ms or none, word).
-fn run(ex: &[(u64, u32, Option<(u64, u32)>)], end_ms: u64) -> Vec<&'static str> {
+type Exchange = (u64, u32, Option<(u64, u32)>);
+
+fn run(ex: &[Exchange], end_ms: u64) -> Vec<&'static str> {
     let mut c = RrapChecker::new();
     for (t, w, r) in ex {
         c.master(t * MS, *w);
@@ -95,7 +97,7 @@ fn the_rules_each_have_a_defect_that_ends_with_their_own_id() {
     assert_eq!(run(&[(0, cmd_w(7, 0x10, 0), Some((1, rsp_r(0))))], 5), vec![SsicRule::Pairing.id()]);
     assert_eq!(run(&[(0, cmd_r(0x10, 0), Some((1, rsp_w())))], 5), vec![SsicRule::Pairing.id()]);
     let mut c = RrapChecker::new();
-    c.target(1 * MS, rsp_w());
+    c.target(MS, rsp_w());
     assert_eq!(c.rule_set(), vec![SsicRule::Pairing.id()]);
     assert_eq!(run(&[(0, cmd_w(7, 0x10, 0) ^ 1 << 31, Some((1, rsp_w())))], 5), vec![SsicRule::Parity.id(), SsicRule::Pairing.id()]);
     // SSIC-4: 50 ms is in time, 51 ms is not; no response at all within 50 ms (a command whose parity is valid)

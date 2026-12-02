@@ -114,11 +114,12 @@ impl Device {
                 None,
                 format!("clock stable for {} cycles / {stable_ps} ps before CKE high (need 5 tCK and 10 ns)", self.stable),
             );
-        } else if f.cs_n.level() != Some(true) {
+        } else if !is_des_or_nop(f) {
+            // JESD79-3F 3.3.1 step 3: "a NOP or Deselect command must be registered (with tIS set up time to clock) before CKE goes high"
             self.report(
                 Rule::init_clock,
                 None,
-                "DES not registered at the CKE-high edge".into(),
+                "neither DES nor NOP registered at the CKE-high edge".into(),
             );
         }
         self.rank = Rank::Init;
@@ -644,4 +645,10 @@ impl Device {
             }
         }
     }
+}
+
+
+/// DES (CS# high) or NOP (CS# low with RAS#, CAS#, WE# high): the two encodings JESD79-3F 3.3.1 step 3 allows at the edge where CKE is first registered high.
+fn is_des_or_nop(f: &CaFrame) -> bool {
+    f.cs_n.level() == Some(true) || (f.cs_n.level() == Some(false) && f.ras_n.level() == Some(true) && f.cas_n.level() == Some(true) && f.we_n.level() == Some(true))
 }

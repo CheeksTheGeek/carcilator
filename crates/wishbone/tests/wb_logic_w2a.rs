@@ -146,7 +146,7 @@ fn w2a_incrementing_burst_becomes_incr_bursts_cut_at_4kb_and_256_beats() {
         assert!(aws(&o).iter().all(|q| q.burst == INCR && q.size == 2));
         // every beat reached the AXI subordinate memory
         for i in 0..6u64 {
-            assert_eq!(r.sub.mem.read(((start + i) * 4) as u64, 4), word(4, 0x1000 + i), "beat {i} of {start:#x}");
+            assert_eq!(r.sub.mem.read((start + i) * 4, 4), word(4, 0x1000 + i), "beat {i} of {start:#x}");
         }
     }
     // 1-byte words: 300 beats in one page split at 256, and a start 256 words before the page end splits at the boundary
@@ -626,14 +626,14 @@ fn w2a_non_merging_modes_issue_one_axi_transfer_per_beat() {
                 let sz = db.trailing_zeros() as u8;
                 assert_eq!(o.aws.iter().map(|a| (a.1.addr, a.1.len, a.1.size, a.1.burst)).collect::<Vec<_>>(), vec![(0x10 * db as u64, 0, sz, INCR), (0x11 * db as u64, 0, sz, INCR), (0x12 * db as u64, 0, sz, INCR)], "pipelined {pipelined} cti {cti} db {db}");
                 assert_eq!(o.ars.iter().map(|a| (a.1.addr, a.1.len, a.1.size, a.1.burst)).collect::<Vec<_>>(), vec![(0x10 * db as u64, 0, sz, INCR), (0x11 * db as u64, 0, sz, INCR), (0x12 * db as u64, 0, sz, INCR)]);
-                assert_eq!(o.ws.iter().map(|x| (x.1.strb, x.1.last)).collect::<Vec<_>>(), vec![(u128::from(0xffu8 & mask), true), (u128::from(0x5au8 & mask), true), (u128::from(0x81u8 & mask), true)]);
+                assert_eq!(o.ws.iter().map(|x| (x.1.strb, x.1.last)).collect::<Vec<_>>(), vec![(u128::from(mask), true), (u128::from(0x5au8 & mask), true), (u128::from(0x81u8 & mask), true)]);
                 assert_eq!(o.ws.iter().map(|x| x.1.data.clone()).collect::<Vec<_>>(), vec![word(db, 0x1122_3344_5566_7788), word(db, 0x99aa_bbcc_ddee_ff00), word(db, 0x0f0e_0d0c_0b0a_0908)]);
                 // the reads see the writes of the cycle before, with the strobes applied
                 assert_eq!(res.len(), 3);
                 assert!(res.iter().all(|c| !c.err));
                 let model = |adr: u64| -> u64 {
                     let base = adr * db as u64;
-                    let strb = if adr == 0x10 { 0xff & mask } else if adr == 0x11 { 0x5a & mask } else { 0 };
+                    let strb = if adr == 0x10 { mask } else if adr == 0x11 { 0x5a & mask } else { 0 };
                     let new = if adr == 0x10 { 0x1122_3344_5566_7788u64 } else { 0x99aa_bbcc_ddee_ff00 };
                     (0..db).fold(0u64, |v, l| v | u64::from(if strb >> l & 1 != 0 { (new >> (8 * l)) as u8 } else { (((base + l as u64) as u8).wrapping_mul(13)) ^ 0x6b }) << (8 * l))
                 };
@@ -698,11 +698,6 @@ fn until(r: &mut Rig, out: &mut Out, m: &WbM, cond: impl Fn(&Rig) -> bool) {
 fn w2a_reset_in_every_state_of_the_merging_path() {
     // the offset (in clocks) from the first request clock to its acknowledge on a fresh bridge
     let beats = seq_write(0x40, 2, 0, CTI_INC);
-    let fresh_ack = {
-        let mut r = Rig::new(WbCfg::new(4), Vec::new());
-        r.cycle(&beats[..1], None).ends[0].0 - r.cyc.min(0)
-    };
-    let _ = fresh_ack;
     for stage in 0..7 {
         let mut r = Rig::new(WbCfg::new(4), Vec::new());
         fill(&mut r, 0, 0x2000);

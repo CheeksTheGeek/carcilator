@@ -257,7 +257,7 @@ fn axi_ahb_issues_the_specified_ahb_bursts_for_every_axi_burst() {
                         let lo = (*a as usize) & (bytes - 1) & !(sz - 1);
                         let mut s = 0u128;
                         for l in 0..sz {
-                            if (i + k + l as usize) % 3 != 1 {
+                            if (i + k + l) % 3 != 1 {
                                 s |= 1u128 << (lo + l);
                             }
                         }

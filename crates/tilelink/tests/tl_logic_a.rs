@@ -245,8 +245,8 @@ fn atomic_ref(arith: bool, param: u8, size: u8, old: u64, opd: u64) -> u64 {
     let (old, opd) = (old & mask, opd & mask);
     let r = if arith {
         match param {
-            ARITH_MIN => (if sx(old) <= sx(opd) { old } else { opd }) as u64,
-            ARITH_MAX => (if sx(old) >= sx(opd) { old } else { opd }) as u64,
+            ARITH_MIN => if sx(old) <= sx(opd) { old } else { opd },
+            ARITH_MAX => if sx(old) >= sx(opd) { old } else { opd },
             ARITH_MINU => old.min(opd),
             ARITH_MAXU => old.max(opd),
             _ => old.wrapping_add(opd),
@@ -414,7 +414,7 @@ fn tl_atomic_errors() {
         let mut r = RigT::new(Level::Uh, 8, false, Some(axi5), vec![e(0x5000, 0x5010, true, axi5)]);
         let beat = Beat { opcode: A_ARITH, param: ARITH_ADD, size: 3, address: 0x5000, mask: 0xff, data: vec![1; 8], ..Default::default() };
         let before = r.sub.mem.read(0x5000, 8);
-        let d = r.op(&[beat.clone()], 0, 1);
+        let d = r.op(std::slice::from_ref(&beat), 0, 1);
         assert_eq!((d[0].denied, d[0].corrupt, d[0].data.clone()), (true, true, vec![0; 8]), "axi5 {axi5}");
         if !axi5 {
             assert_eq!(r.aws.len(), 0, "a failed read issues no write");
@@ -428,7 +428,7 @@ fn tl_atomic_errors() {
         assert_eq!(r.br.atomics, 2);
         // write error (RMW: B error; AXI5: B error)
         let mut r = RigT::new(Level::Uh, 8, false, Some(axi5), vec![e(0x5000, 0x5010, false, true)]);
-        let d = r.op(&[beat.clone()], 0, 1);
+        let d = r.op(std::slice::from_ref(&beat), 0, 1);
         assert_eq!((d[0].denied, d[0].corrupt), (true, true), "axi5 {axi5}: B error");
         let d = r.op(&[Beat { address: 0x5100, ..beat }], 0, 1);
         assert!(!d[0].denied);
@@ -671,7 +671,8 @@ fn shape(r: &RigX) -> Vec<(u8, u8, u64)> {
 #[test]
 fn axi_incr_bursts_are_split_greedily_into_aligned_power_of_two_tl_operations() {
     // (bus bytes, start, beats, expected (size, address)); writes use PutFull, reads Get
-    let cases: Vec<(usize, u64, usize, Vec<(u8, u64)>)> = vec![
+    type Case = (usize, u64, usize, Vec<(u8, u64)>);
+    let cases: Vec<Case> = vec![
         (8, 0x1000, 16, vec![(6, 0x1000), (6, 0x1040)]),
         (8, 0x1008, 16, vec![(3, 0x1008), (4, 0x1010), (5, 0x1020), (6, 0x1040), (3, 0x1080)]),
         (8, 0x1000, 1, vec![(3, 0x1000)]),

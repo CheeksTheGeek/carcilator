@@ -3,7 +3,7 @@
 //! against hand-derived expectations of the rules in the module documentation (B4 4.1 Table 4-2 / 4-3, RULE 4.35 / 4.40), the AXI responses, back-pressure on B / R,
 //! the W-before-AW buffer limit, `idle()` against the transaction state and a reset in every state.
 
-use amba::types::{Cfg as AxiCfg, MgrSig, Req, SLVERR, SubSig, WBeat};
+use amba::types::{MgrSig, Req, SLVERR, SubSig, WBeat};
 use wishbone::bridge::AxiToWb;
 use wishbone::slave::{Slave, SlaveCfg};
 use wishbone::*;

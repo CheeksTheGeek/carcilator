@@ -147,10 +147,7 @@ fn monitor_reset_forgets_everything_it_tracked() {
     let beat = |k: u8, first: bool| AvM { write: true, address: if first { 0x20 } else { 0 }, burstcount: if first { 2 } else { 1 }, byteenable: 0xf, writedata: vec![k; 4], beginbursttransfer: first, ..Default::default() };
     ck.sample(true, &beat(1, true), &s0, &x);
     ck.sample(true, &beat(2, false), &s0, &x);
-    for _ in 0..4 {
-        ck.sample(true, &AvM::default(), &AvS { writeresponsevalid: true, readdata: vec![0; 4], ..Default::default() }, &x);
-        break;
-    }
+    ck.sample(true, &AvM::default(), &AvS { writeresponsevalid: true, readdata: vec![0; 4], ..Default::default() }, &x);
     ck.finish();
     assert_eq!(ck.violations.len(), n_before, "{:?}", ck.violations.iter().skip(n_before).map(|v| v.to_string()).collect::<Vec<_>>());
     assert_eq!(ck.stats.writes, 1, "only the clean burst completed");

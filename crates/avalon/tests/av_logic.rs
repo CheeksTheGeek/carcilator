@@ -169,9 +169,9 @@ fn avm_write_burst_becomes_an_axi_incr_burst_with_byteenables_as_strobes() {
         assert_eq!((r.br.transfers, r.br.splits), (1, 0));
         // the memory holds the strobed bytes only
         for (i, (d, be)) in beats.iter().enumerate() {
-            for l in 0..nb {
+            for (l, byte) in d.iter().enumerate() {
                 let a = (0x10 + i as u64) * nb as u64 + l as u64;
-                assert_eq!(r.sub.mem.read_byte(a), if be >> l & 1 != 0 { d[l] } else { 0 }, "nb {nb} beat {i} lane {l}");
+                assert_eq!(r.sub.mem.read_byte(a), if be >> l & 1 != 0 { *byte } else { 0 }, "nb {nb} beat {i} lane {l}");
             }
         }
     }
@@ -184,7 +184,8 @@ fn avm_write_burst_becomes_an_axi_incr_burst_with_byteenables_as_strobes() {
 #[test]
 fn avm_bursts_are_split_at_4kb() {
     // (bytes per word, start word, beats) -> the AXI bursts (byte address, beats)
-    let cases: Vec<(usize, u64, usize, Vec<(u64, usize)>)> = vec![
+    type Case = (usize, u64, usize, Vec<(u64, usize)>);
+    let cases: Vec<Case> = vec![
         (4, 0x3fe, 6, vec![(0xff8, 2), (0x1000, 4)]),
         (4, 0x3ff, 3, vec![(0xffc, 1), (0x1000, 2)]),
         (4, 0x400, 5, vec![(0x1000, 5)]),
@@ -633,7 +634,7 @@ fn axi_strobes_become_runs_of_adjacent_byteenables() {
     for (strb, runs) in strobes {
         let mut r = RigB::new(cfg(4, 5), Vec::new());
         let beat = (vec![0xa1, 0xa2, 0xa3, 0xa4], strb);
-        r.write(&req(0, 0x20, 0, 2, INCR), &[beat.clone()], 0);
+        r.write(&req(0, 0x20, 0, 2, INCR), std::slice::from_ref(&beat), 0);
         assert_eq!(r.cmds.len(), runs.len(), "strb {strb:#b}");
         for (c, run) in r.cmds.iter().zip(&runs) {
             assert_eq!((c.write, c.addr, c.n, c.beats.len()), (true, 8, 1, 1));

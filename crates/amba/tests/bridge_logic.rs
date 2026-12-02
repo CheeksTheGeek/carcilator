@@ -119,7 +119,7 @@ fn ahb_apb_write_pins_match_the_specification_for_every_lane_size_and_strobe() {
                         let su = &t[1];
                         assert!(su.apb.psel && !su.apb.penable, "setup");
                         assert_eq!(su.psel, vec![true, false], "PSEL of completer 0 only");
-                        assert_eq!(su.apb.paddr, addr - 0x400 & !3);
+                        assert_eq!(su.apb.paddr, (addr - 0x400) & !3);
                         assert!(su.apb.pwrite);
                         assert_eq!(su.apb.pwdata, want_d, "{bus} {ws} {ver:?} {size} {k}");
                         assert_eq!(su.apb.pstrb, want_s, "{bus} {ws} {ver:?} {size} {k} pat {pat:#x}");
@@ -134,7 +134,7 @@ fn ahb_apb_write_pins_match_the_specification_for_every_lane_size_and_strobe() {
                         assert_eq!(ac.psel, vec![true, false]);
                         // completion
                         let last = t.last().unwrap();
-                        assert_eq!(t.len(), 4 + x.waits as usize - usize::from(ver < Version::Apb3) * 0);
+                        assert_eq!(t.len(), 4 + x.waits as usize);
                         assert!(last.ahb.hready && !last.ahb.hresp, "OKAY response");
                         assert!(!last.apb.psel && !last.apb.penable && !last.apb.pwakeup, "completion clears PSEL, PENABLE and PWAKEUP");
                         assert!(last.psel.iter().all(|p| !p), "every per-completer PSEL cleared");
@@ -155,7 +155,7 @@ fn ahb_apb_read_pins_and_data_lanes() {
     for bus in [4usize, 8] {
         for ver in [Version::Apb3, Version::Apb4, Version::Apb5] {
             for k in 0..8u64 {
-                let addr = 0x400 + k * 4 + 0x400 * (k & 1) * 0;
+                let addr = 0x400 + k * 4;
                 let sel = 0usize;
                 let mut br = AhbApb::new(a2p_cfg(bus, true, ver, 2, 0x400, 0x400));
                 let mut x = xfer(addr, false, 2);
@@ -171,7 +171,7 @@ fn ahb_apb_read_pins_and_data_lanes() {
                 assert!(su.apb.psel && !su.apb.penable && su.psel[sel], "read setup");
                 assert!(!su.apb.pwrite);
                 assert_eq!((su.apb.pwdata, su.apb.pstrb, su.apb.pwuser), (0, 0, 0), "a read drives no write data");
-                assert_eq!(su.apb.paddr, addr - 0x400 & !3);
+                assert_eq!(su.apb.paddr, (addr - 0x400) & !3);
                 assert_eq!(su.apb.pprot, (x.prot >> 1 & 1) | u8::from(x.nonsec) << 1 | u8::from(x.prot & 1 == 0) << 2);
                 assert_eq!(su.apb.pauser, x.auser);
                 assert_eq!(su.apb.pwakeup, ver >= Version::Apb5);
@@ -308,7 +308,7 @@ fn ahb_apb_reset_in_every_state() {
             br.clock(false, &AhbM::default(), true, true, &ApbS::default());
             assert!(br.idle());
             assert_eq!(br.apb, ApbM::default());
-            assert_eq!(br.ahb.hready, true);
+            assert!(br.ahb.hready);
             assert!(!br.ahb.hresp && br.ahb.hrdata == vec![0; 8]);
             assert!(br.psel.iter().all(|p| !p));
             // the first cycle after reset: idle bus, nothing driven; the next transfer works

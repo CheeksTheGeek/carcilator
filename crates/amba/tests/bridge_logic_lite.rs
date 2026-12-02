@@ -35,7 +35,7 @@ fn lite_write_and_read_pins() {
         let m = MgrSig { awvalid: true, aw: lite_req(5, 0x1002, 0b101), wvalid: true, w: lite_w([1, 2, 3, 4], 0b1010), bready: false, ..Default::default() };
         lclk(&mut br, &m, false, 0, false);
         let strb = if ver >= Version::Apb4 { 0b1010 } else { 0 };
-        let pprot = if ver >= Version::Apb4 { 0b101 } else { 0b101 };
+        let pprot = 0b101;
         assert_eq!(br.apb, ApbM { psel: true, pwrite: true, paddr: 0x1000, pwdata: 0x0403_0201, pstrb: strb, pprot, ..Default::default() }, "{ver:?} setup");
         assert!(!br.axi.awready && !br.axi.wready && !br.axi.arready && !br.idle(), "busy: no further address is taken");
         lclk(&mut br, &MgrSig::default(), false, 0, false);
@@ -121,7 +121,6 @@ fn lite_channel_order_write_priority_and_ready_outputs() {
         ar: lite_req(3, 0x20, 0),
         bready: true,
         rready: true,
-        ..Default::default()
     };
     lclk(&mut br, &m, false, 0, false);
     assert!(br.apb.pwrite && br.apb.paddr == 0x10, "the write starts first");

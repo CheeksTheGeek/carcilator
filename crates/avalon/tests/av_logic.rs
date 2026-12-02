@@ -600,6 +600,27 @@ fn axi_linewrap_interface_cuts_incr_runs_at_aligned_power_of_two_lines() {
         r.write(&req(0, start * 4, n as u8 - 1, 2, INCR), &wbeats(4, n), 0);
         assert_eq!(summary(&r.cmds), want.iter().map(|&(a, k)| (true, a, k)).collect::<Vec<_>>(), "start {start} n {n}");
     }
+    // the line-aligned cut never exceeds the longest burst (burst_bits 3: 4 words)
+    let mut c4 = cfg(4, 3);
+    c4.linewrap = true;
+    for (start, n, want) in [(0u64, 8usize, vec![(0u64, 4u32), (4, 4)]), (0, 12, vec![(0, 4), (4, 4), (8, 4)]), (2, 8, vec![(2, 2), (4, 2), (6, 2), (8, 2)]), (0, 5, vec![(0, 4), (4, 1)])] {
+        let mut r = RigB::new(c4.clone(), Vec::new());
+        r.write(&req(0, start * 4, n as u8 - 1, 2, INCR), &wbeats(4, n), 0);
+        assert_eq!(summary(&r.cmds), want.iter().map(|&(a, k)| (true, a, k)).collect::<Vec<_>>(), "start {start} n {n}");
+    }
+    // any start: every burst is a power of two, no longer than 4, aligned to its own length, and together they walk the words in order
+    for start in 0..8u64 {
+        for n in 1..=12usize {
+            let mut r = RigB::new(c4.clone(), Vec::new());
+            r.write(&req(0, start * 4, n as u8 - 1, 2, INCR), &wbeats(4, n), 0);
+            let mut next = start;
+            for c in &r.cmds {
+                assert!(c.n.is_power_of_two() && c.n <= 4 && c.addr % u64::from(c.n) == 0 && c.addr == next, "start {start} n {n}: {:?}", summary(&r.cmds));
+                next += u64::from(c.n);
+            }
+            assert_eq!(next, start + n as u64, "start {start} n {n}");
+        }
+    }
     // reads are planned the same way
     let mut r = RigB::new(c, Vec::new());
     r.read(&req(0, 4, 5, 2, INCR), 0);

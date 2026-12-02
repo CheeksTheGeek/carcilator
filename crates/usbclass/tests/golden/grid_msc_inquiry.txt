@@ -1,0 +1,8 @@
+812 cases, digest 329f209f1bbc1e0c
+   148  []
+     1  [BOT-15]
+   327  [BOT-17]
+   186  [BOT-17,SCSI-1]
+   101  [BOT-18]
+    16  [BOT-18,SCSI-1]
+    33  [SCSI-1]

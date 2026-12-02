@@ -1,0 +1,3 @@
+48 cases, digest d53ad3df79962198
+    32  []
+    16  [SCSI-5]

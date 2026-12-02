@@ -24,6 +24,16 @@ PORTS = [
 ]
 
 
+# the DP++ dual-mode fixture (crates/dp-carc/src/dm.rs): the cable adaptor, CA_DET, the I2C bus and the DP++ rule checker around the dual-mode device of rtl/dp_ref/dp_dm.sv
+DM_PARAMS = {'ROLE': 0, 'ADAPTOR': 1}
+DM_PORTS = [
+    ('input', 'clk', 1), ('input', 'scl_lo', 1), ('input', 'sda_lo', 1), ('input', 'ddc_en', 1), ('input', 'aux_en', 1), ('input', 'mode', 2), ('input', 'mode_v', 1),
+    ('input', 'pwr_mv', 16), ('input', 'pull_mv', 16), ('input', 'term_mv', 16), ('input', 'cap_pf', 8), ('input', 'lane_map', 8), ('input', 'aux_map', 4), ('input', 'hpd', 1),
+    ('input', 'pwr_en', 1), ('input', 'pwr_v', 1), ('input', 'done', 1), ('input', 'co_req', 1),
+    ('output', 'ca_det_mv', 16), ('output', 'scl_i', 1), ('output', 'sda_i', 1), ('output', 'pin13', 1), ('output', 'pin14', 1), ('output', 'co_clr', 1),
+]
+
+
 def decl(d, w, n):
     return f'{d} [{w - 1}:0] {n}' if w > 1 else f'{d} {n}'
 
@@ -37,6 +47,11 @@ def emit():
     L.append(',\n'.join(f'  parameter longint {k} = {v}' for k, v in PARAMS.items()))
     L.append(') (')
     L.append(',\n'.join('  ' + decl(d, w, n) for d, n, w in PORTS))
+    L += [');', 'endmodule', '']
+    L += ['(* carc_foreign = "dp_carc::DmPort", carc_clock = "clk" *)', 'module dm_port #(']
+    L.append(',\n'.join(f'  parameter longint {k} = {v}' for k, v in DM_PARAMS.items()))
+    L.append(') (')
+    L.append(',\n'.join('  ' + decl(d, w, n) for d, n, w in DM_PORTS))
     L += [');', 'endmodule', '']
     return '\n'.join(L)
 

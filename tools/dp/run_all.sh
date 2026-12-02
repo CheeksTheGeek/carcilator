@@ -87,6 +87,7 @@ CONFIGS=(
   "m10|-G CODING=1 -G VIDEO=1 -G MST=1 -G LANES=4 -G RATE=1 -G SYM_PS=3200 -G SINK_RATE=20 -G FRAMES=0 -G LFRAMES=4"
   "m20|-G CODING=1 -G VIDEO=1 -G MST=1 -G LANES=4 -G RATE=2 -G SYM_PS=1600 -G SINK_RATE=20 -G FRAMES=0 -G LFRAMES=4"
   "pwl5|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G LTTPR=1 -G LTTPR_US=340 -G PWR=2"
+  "dm|-T dm"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -402,6 +403,29 @@ RUNS=(
   "f20i1|FAIL:DP-F12|+FAULT=90"
   "f20i1|FAIL:DP-F12|+FAULT=91"
   "f20i1|FAIL:DP-F13|+FAULT=92"
+  "dm|PASS||id_reads,id_ok,edid_ok,modes,mode_hdmi"
+  "dm|FAIL:DP-E2|+FAULT=1"
+  "dm|FAIL:DP-E4|+FAULT=2"
+  "dm|FAIL:DP-E5|+FAULT=3"
+  "dm|FAIL:DP-E6|+FAULT=4"
+  "dm|FAIL:DP-E5|+FAULT=5"
+  "dm|FAIL:DP-E1|+DP_ADFAULT=1"
+  "dm|PASS|+DP_ADAPTOR=2|id_reads,modes,mode_dvi"
+  "dm|FAIL:DP-E1|+DP_ADAPTOR=2 +DP_ADFAULT=1"
+  "dm|PASS|+DP_ADAPTOR=0|modes,mode_dp"
+  "dm|FAIL:DP-E2|+DP_ADAPTOR=0 +FAULT=1"
+  "dm|PASS|+DP_ROLE=1|modes,mode_dvi"
+  "dm|PASS|+DP_ROLE=1 +DP_ADAPTOR=0|modes,mode_dp"
+  "dm|PASS|+DP_ROLE=1 +DP_PIN13=1|modes"
+  "dm|FAIL:DP-E3|+DP_ROLE=1 +FAULT=6"
+  "dm|FAIL:DP-E5|+DP_ROLE=1 +FAULT=7"
+  "dm|FAIL:DP-E5|+DP_ROLE=1 +FAULT=8"
+  "dm|FAIL:DP-E7|+DP_ROLE=1 +FAULT=9"
+  "dm|FAIL:DP-E7|+DP_ROLE=1 +DP_PIN13=1 +FAULT=9"
+  "dm|PASS|+DP_ROLE=2 +DP_ADAPTOR=0|co_entered"
+  "dm|PASS|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0|co_timed_out"
+  "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +FAULT=10"
+  "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0 +FAULT=11"
 )
 
 want=("$@")

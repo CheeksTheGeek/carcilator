@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-//! DP++ dual-mode devices and cable adaptors (rules `DP-E1` .. `DP-E8`).
+//! DP++ dual-mode devices and cable adaptors (rules `DP-E1` .. `DP-E8`). The E2E run (reference RTL `rtl/dp_ref/dp_dm.sv` against `dp-carc` `DmPort`) is README section 37.
 //!
 //! **Source of the rules.** The document in hand as "VESA DP Dual-Mode 1.1" is the *VESA DisplayPort Interoperability Guideline, version 1.1* (January 2008, 32 pages): cable adaptors
 //! with a DisplayPort plug and a DVI 1.0 / HDMI receptacle, the dual-mode source and sink behaviour towards them (DDC / AUX CH routing, CEC, the cable adaptor discovery by CA_DET

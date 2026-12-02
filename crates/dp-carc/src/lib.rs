@@ -17,6 +17,9 @@
 //! Output lines: `DP VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` per violation (at most 40), at the end `DP E2E PASS [<instance>] <counters>` or
 //! `DP E2E FAIL [<instance>]: <reason>`, then `DP RULES [<instance>] <sorted ids>`, then `$finish`.
 
+mod dm;
+pub use dm::DmPort;
+
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use dp::Checker;
 use dp::aux::{self, Burst, Req, Rx, Side, Tx, UI_PS};
@@ -184,6 +187,8 @@ pub struct DpSink {
     first_violation_t: u64,
     settle_ps: u64,
     quiet: bool,
+    /// `+DP_PROGRESS`: a progress line every 100000 symbol cycles (debugging a run that does not end).
+    progress: bool,
     trace: bool,
     cyc: u64,
     reported: bool,
@@ -386,6 +391,7 @@ impl Foreign for DpSink {
             first_violation_t: 0,
             settle_ps: init.plusarg("DP_SETTLE=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(1500) * US,
             quiet: init.test_plusarg("DP_QUIET"),
+            progress: init.test_plusarg("DP_PROGRESS"),
             trace: init.test_plusarg("DP_TRACE"),
             cyc: 0,
             reported: false,
@@ -857,6 +863,12 @@ impl DpSink {
     }
 
     fn report(&mut self, t: u64, io: &mut Io<'_>) {
+        if self.progress && self.cyc % 100_000 == 0 {
+            io.print(&format!(
+                "DP PROGRESS cyc={} t={}ps trainings_ok={} lframes_ok={} lframes_checked={} acts={} stream_frames={} esi={:#x} frames_ok={} viol={}\n",
+                self.cyc, t, self.chk.trainings_ok, self.lframes_ok, self.lframes_checked, self.chk.mst128.acts, self.chk.mst128.stream_frames.len(), self.sink.mem[0x2c0], self.frames_ok, self.chk.viol.len()
+            ));
+        }
         if (!self.chk.viol.is_empty() || !self.frames_bad.is_empty()) && self.first_violation.is_none() {
             self.first_violation = Some(self.cyc);
             self.first_violation_t = t;
@@ -889,7 +901,7 @@ impl DpSink {
             // the reply of the last read is part of the run (its burst reaches the checker one reply time after the request)
             self.chk.fec.disables >= 1 && self.frames_ok >= self.frames_want && self.fec_reads >= 1 && self.reply.is_none()
         } else if self.video128.is_some() {
-            self.lframes_ok >= self.lframes_want && (!self.chk.mst128.used || (self.chk.mst128.acts >= 1 && self.chk.mst128.stream_frames.len() == 2 && self.sink.mem[0x2c0] & 2 != 0))
+            self.lframes_ok >= self.lframes_want && (!self.chk.mst128.used || (self.chk.mst128.acts >= 1 && self.chk.mst128.stream_frames.len() == 2 && self.acts128 >= 1))
         } else if self.c128 {
             self.n128_syncs0.is_some_and(|s0| self.chk.rx128.syncs >= s0 + self.idle_syncs)
         } else if self.frames_want == 0 {

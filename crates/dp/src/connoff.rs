@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The CONNECTED_OFF power state of a DP sink (DP2 5.2.5.1.2, 5.2.5.1.2.1, 5.2.5.1.2.2; CONNECTED_OFF_ENTRY_REQUESTED, 02005h bit 4, Table 2-192 LINK_SERVICE_IRQ_VECTOR_ESI0).
 //! The sink sets the bit and pulses IRQ_HPD to ask for the state. If the upstream device writes 1 to clear the bit within 1 s of the IRQ_HPD, the sink enters CONNECTED_OFF, which is
-//! the OFF state with HPD kept asserted; otherwise the sink de-asserts HPD, clears the bit and is OFF (not CONNECTED_OFF). The rule is DP-W6. The 1 s timer is Rust level only: an
-//! E2E run of it would wait one simulated second of link time (README section 35 says so).
+//! the OFF state with HPD kept asserted; otherwise the sink de-asserts HPD, clears the bit and is OFF (not CONNECTED_OFF). The rule is DP-W6. The 1 s timer cannot run in a symbol-clock testbench (one simulated
+//! second of link time); the E2E run is the dual-mode testbench with a 1 us clock (`rtl/dp_ref/dp_dm.sv` role 2, README section 35).
 
 use crate::rules::Rule;
 

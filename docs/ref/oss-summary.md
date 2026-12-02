@@ -3,7 +3,7 @@
 Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 
 Gate: every `tools/oss/*.sh` prints `OSS <name>: PASS`. A PASS means the design's traffic / data checks hold and the checker reports **exactly the documented findings** (design violations, each with our
-rule ID, in the design's `docs/ref/oss-*.md`). Designs that do not pass yet live in `tools/oss/wip/` (out of the gate) with their state written down.
+rule ID, in the design's `docs/ref/oss-*.md`). Every design of the table passes its script; the findings (rule IDs of our checkers against the design) are the documented, exactly-gated part of the result.
 
 | design (pinned in its script) | model it runs against | script | state | doc |
 |---|---|---|---|---|
@@ -19,8 +19,8 @@ rule ID, in the design's `docs/ref/oss-*.md`). Designs that do not pass yet live
 | alexforencich/verilog-i2c | I2C 24C02 target model | `vi2c.sh` | PASS, I2C-T3, T10, P7 | `oss-vi2c.md` |
 | hdl-util/hdmi | HDMI link sink | `hdmi_util.sh` | PASS, HDMI-I3, A3 (+ B1 / A4 / B2 four-state); **model bug fixed** (HDMI-I3 polarity) | `oss-hdmi-util.md` |
 | hamsternz/DisplayPort_Verilog | DP sink and checker | `dpv.sh` | PASS, DP-A2, D5, L6, L11; non-enhanced framing is a recorded model limitation | `oss-dpv.md` |
-| ultraembedded/core_ddr3_controller | DDR3 component model | `wip/ue_ddr3.sh` | **not passing**: stops after 7 operations; **model bug fixed** (INIT(clock stable) accepts NOP) | `oss-ue-ddr3.md` |
-| LiteDRAM LPDDR4SimPHY | LPDDR4 die model | `wip/ld_lpddr4.sh` | **not passing**: init accepted, first write violates tDQSS / tWPRE | `oss-ld-lpddr4.md` |
+| ultraembedded/core_ddr3_controller | DDR3 component model | `ue_ddr3.sh` | PASS with data checking (1500 random operations + sweep); **the stop after 7 operations was our bench** (unaligned bursts the design does not support, its own `SIMULATION` assertions fire); **design finding: `tREFI(postpone)`** (refresh period 782 clocks = 7.82 us > tREFI, first after ~22.5 ms, gated in an idle-tail run); **model bug fixed** (INIT(clock stable) accepts NOP) | `oss-ue-ddr3.md` |
+| LiteDRAM LPDDR4SimPHY | LPDDR4 die model | `ld_lpddr4.sh` | PASS as findings + data check: the simulation PHY as generated violates **`tDQSS`, `tWPRE`, `WR(strobe)`, `X(write data)`** on the first write (strobe toggles before / after the burst: functional PHY, root-caused); the data check (200 random full / masked writes, read bitslip scan, 0 violations) holds **only with the bench's DQS pad gate** `+DQSGATE`; fault run (flipped bit) caught; bench tDQSCK fixed | `oss-ld-lpddr4.md` |
 
 Not done (stated, not hidden): LiteDRAM generated for DDR3 (USDDRPHY / K7DDRPHY with the staged unisims; the DDR4 flow of `tools/litedram/` would need a DDR3 driver and a read-leveling scan without MPR),
 LiteDRAM LPDDR5 (`LPDDR5SimPHY` would reuse `tools/oss/gen/litedram_simphy.py`), an open SPI-flash controller.

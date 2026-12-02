@@ -17,6 +17,7 @@ pub mod mon;
 pub mod msc;
 pub mod msc_dev;
 pub mod msc_host;
+pub mod net;
 pub mod prog;
 pub mod scsi;
 pub mod rules;
@@ -36,6 +37,7 @@ pub fn validate(cfg: &Cfg, cx: &msc::Ctx, vs: &mut Vs) {
     cdc::validate(cfg, vs);
     msc::validate(cfg, cx, vs);
     hid::validate(cfg, vs);
+    net::validate(cfg, vs);
 }
 
 /// The descriptor rules on the device descriptor.
@@ -46,6 +48,9 @@ pub fn validate_device(d: &[u8], vs: &mut Vs) {
 /// The class checkers a configuration needs.
 pub fn checkers_for(cfg: &Cfg, cx: &msc::Ctx) -> Vec<Box<dyn ClassCheck>> {
     let mut v: Vec<Box<dyn ClassCheck>> = Vec::new();
+    for (num, sub) in net::net_ifaces(cfg) {
+        v.push(Box::new(net::NetCheck::new(cfg, num, sub)));
+    }
     if hid::hid_ifaces(cfg).iter().any(|f| f.alt == 0) {
         v.push(Box::new(hid::HidCheck::new(cfg)));
     }

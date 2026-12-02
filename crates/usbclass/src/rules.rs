@@ -78,6 +78,19 @@ rule_enum! {
         HidInValue => ("HID-10", "HID 1.11 6.2.2.7 (Logical Minimum / Maximum), Appendix B.1 (byte 1 of the boot keyboard report is reserved)", "every data value of an Input report is within Logical Minimum..Maximum (unless the field has a null state) and constant fields are zero"),
         HidIdle => ("HID-11", "HID 1.11 7.2.4 (an indefinite idle rate inhibits an unchanged report; a repeat comes after the duration within +-(10% + 2 ms)), Appendix C", "with Set_Idle duration 0 an unchanged report is not sent again, and with a non-zero duration it is not repeated earlier than the duration minus (10% + 2 ms)"),
         HidStall => ("HID-12", "HID 1.11 7.2.5, 7.2.6 (Get_Protocol / Set_Protocol are supported by devices in the boot subclass), Appendix B", "Get_Protocol and Set_Protocol are accepted by a boot interface and STALLed by an interface that is not a boot interface"),
+        // ---- ECM / NCM ------------------------------------------------------------------------------------------------------------
+        EcmDesc => ("ECM-1", "ECM 1.2 Table 3 (Ethernet Networking Functional Descriptor: 13 bytes, iMACAddress non-zero, wMaxSegmentSize typically 1514)", "an ECM or NCM communications interface has exactly one Ethernet Networking Functional Descriptor of 13 bytes with a non-zero iMACAddress and a wMaxSegmentSize of at least 64 (defined here: the Ethernet minimum frame)"),
+        EcmData => ("ECM-2", "ECM 1.2 3.3, 5.2 (the data interface: alternate setting 0 has no endpoints, a second alternate setting has the bulk IN and bulk OUT endpoints); NCM 1.1 6.3", "the data interface of an ECM / NCM function has alternate setting 0 without endpoints and another alternate setting with one bulk IN and one bulk OUT endpoint"),
+        EcmFilter => ("ECM-3", "ECM 1.2 6.2.4, Table 8 (packet filter bitmap: bits 15..5 reserved), SET_ETHERNET_PACKET_FILTER 43h with wLength 0", "SET_ETHERNET_PACKET_FILTER has wLength 0 and wValue bits 15..5 zero"),
+        NcmDesc => ("NCM-1", "NCM 1.1 6.2, 6.2.1, Table 6-2 (NCM Functional Descriptor: 6 bytes, bcdNCMVersion 01xxh), 6.3 (data interface protocol 01h), Table 6-1 (interrupt endpoint)", "an NCM communications interface has one 6-byte NCM Functional Descriptor with bcdNCMVersion 0100h or 0110h, an interrupt IN endpoint, and its data interface has bInterfaceProtocol 01h"),
+        NcmParams => ("NCM-2", "NCM 1.1 7.2.1, Table 7-3 (wLength 1Ch, bit 0 of bmNtbFormatsSupported set, alignments a power of 2 and at least 4)", "GET_NTB_PARAMETERS returns the 28-byte NTB Parameter Structure with bmNtbFormatsSupported bit 0 set, NTB maximum sizes of at least 2048 (defined here), NDP alignments a power of two of at least 4 and the reserved field zero"),
+        NtbHeader => ("NCM-3", "NCM 1.1 3.2.1, 3.2.2, Tables 3-1, 3-2 (signature, wHeaderLength 0Ch / 10h, wBlockLength, wNdpIndex a multiple of 4 and >= the header length)", "an NTB starts with an NTH16 (NCMH, header length 12) or NTH32 (ncmh, 16) of the negotiated format, its block length equals the transfer length (or is 0) and wNdpIndex is a multiple of 4 not below the header length"),
+        NtbNdp => ("NCM-4", "NCM 1.1 3.3.1, 3.3.2, Tables 3-3, 3-4 (NDP signature, wLength multiple of 4 / 8 and at least 16 / 32, datagrams at or after the header, length >= 14, terminating zero entry), 3.7", "an NDP has a valid signature and length, every datagram lies inside the NTB past the header with at least 14 bytes, and the entries end with a zero entry"),
+        NtbAlign => ("NCM-5", "NCM 1.1 3.3.4 (payload offset mod wNdpXxDivisor = wNdpXxPayloadRemainder), Table 7-3 (wNdpXxAlignment)", "the NDP is at a multiple of the NDP alignment and the payload of each datagram (after its 14-byte Ethernet header) is at the offset the divisor and remainder of the pipe require"),
+        NtbSequence => ("NCM-6", "NCM 1.1 Tables 3-1, 3-2 (wSequence is zero in the first NTB after a function reset and increments for every NTB)", "wSequence of the first NTB after the data interface is selected is 0 and increments by one per NTB, per direction"),
+        NcmRequest => ("NCM-7", "NCM 1.1 7.2.4, 7.2.5 (Get / SetNtbFormat: wValue 0 or 1), 7.2.6, 7.2.7 (NTB input size: 4 or 8 bytes), Table 7-2", "NCM class requests have the request type, wValue and wLength of 7.2: SET_NTB_FORMAT wValue 0 or 1 and wLength 0, GET_NTB_FORMAT wLength 2, SET_NTB_INPUT_SIZE with a 4 or 8 byte data stage, GET_NTB_INPUT_SIZE wLength of at least 4"),
+        NcmNotify => ("NCM-8", "CDC 1.2 6.3.3 (a ConnectionSpeedChange notification immediately follows every NetworkConnection notification; 8 data bytes), NCM 1.1 7.3", "NetworkConnection is followed by ConnectionSpeedChange, whose data is two 32-bit bit rates (8 bytes)"),
+        NtbSize => ("NCM-9", "NCM 1.1 3.4 (NTBs not larger than dwNtbInMaxSize / dwNtbOutMaxSize or the size set by SetNtbInputSize), 7.2.6", "an NTB is not larger than the maximum size in force for its direction, and GET_NTB_INPUT_SIZE returns the size last set"),
     }
 }
 
@@ -85,6 +98,8 @@ rule_enum! {
 /// leave them out: [`crate::mon::Checker::side`]).
 pub const HOST_RULES: &[Rule] = &[
     Rule::HidRequest,
+    Rule::EcmFilter,
+    Rule::NcmRequest,
     Rule::BotCbwFlags,
     Rule::BotCbLength,
     Rule::BotLun,

@@ -65,6 +65,40 @@ fn recorded<F: usbclass::dev::Function>(f: F, rate: Rate, go: impl FnOnce(&mut u
     (cfg, log)
 }
 
+#[test]
+fn net_descriptors_and_transfers() {
+    use usb::link::block_on;
+    use usbclass::net::{NetFn, NetRun, NtbParams, build_ntb, net_session};
+    for (name, ncm, rate) in [("ecm_cfg_hs", false, Rate::Hs), ("ncm_cfg_hs", true, Rate::Hs), ("ncm_cfg_ss", true, Rate::Ss)] {
+        golden(name, &cfg_sweep(&cfg_of(NetFn::new(ncm), rate)));
+    }
+    let (cfg, evs) = recorded(NetFn::new(true), Rate::Hs, |p| {
+        block_on(net_session(p, &NetRun { seed: 2, hfault: 0 })).unwrap();
+    });
+    golden("ncm_evs", &ev_sweep(&cfg, &evs));
+    let (cfg, evs) = recorded(NetFn::new(false), Rate::Hs, |p| {
+        block_on(net_session(p, &NetRun { seed: 2, hfault: 0 })).unwrap();
+    });
+    golden("ecm_evs", &ev_sweep(&cfg, &evs));
+    // every byte of an NTB16 and an NTB32 on the IN pipe
+    let params = NtbParams::model();
+    let frames = vec![vec![0xAA; 60], vec![0xBB; 100], vec![0xCC; 14]];
+    for (name, fmt32) in [("ntb16", false), ("ntb32", true)] {
+        let ntb = build_ntb(fmt32, 0, &frames, params.in_div, params.in_rem, params.in_align, false);
+        let c = cfg_of(NetFn::new(true), Rate::Hs);
+        let run = |d: &[u8]| {
+            let mut evs = vec![ctl(Setup::new(0xA1, 0x80, 0, 0, 28), &[], Ok(params.bytes()))];
+            if fmt32 {
+                evs.push(ctl(Setup::new(0x21, 0x84, 1, 0, 0), &[], Ok(vec![])));
+            }
+            evs.push(Ev::SetIf { iface: 1, alt: 1, res: Ok(()) });
+            evs.push(Ev::BulkIn { ep: 0x82, sid: 0, max: 4160, res: Ok(d.to_vec()) });
+            ev_ids(&c, &evs).join(",")
+        };
+        golden(name, &common::sweep::bytes_sweep(&ntb, run));
+    }
+}
+
 fn hid_cfg(len: usize) -> Vec<u8> {
     let mut v = cfg_of(usbclass::hid::HidFn::new(), Rate::Hs);
     let at = find(&v, usbclass::walk::T_HID, None, 0);

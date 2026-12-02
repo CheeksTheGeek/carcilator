@@ -10,6 +10,7 @@ use usbclass::cdc::{AcmFn, creq};
 use usbclass::dev::LoopPipe;
 use usbclass::hid::{HidFault, HidFn, HidRun, boot_keyboard_report, hid_session};
 use usbclass::mon::{Checked, Side};
+use usbclass::net::{NetFault, NetFn, NetRun, net_session};
 use usbclass::msc_dev::{BotFault, BotFn};
 use usbclass::msc_host::{MscRun, hf, msc_session};
 use usbclass::walk::{T_CS_INTERFACE, T_ENDPOINT, T_INTERFACE};
@@ -260,8 +261,69 @@ fn hid_r(r: Rule) -> Vec<&'static str> {
     }
 }
 
+// ---- ECM / NCM ------------------------------------------------------------------------------------------------------------------
+
+fn net_run(ncm: bool, f: NetFault, h: u32) -> Vec<&'static str> {
+    let mut n = NetFn::new(ncm);
+    n.fault = f;
+    let mut p = Checked::new(LoopPipe::new(n, Rate::Hs));
+    let _ = usb::link::block_on(net_session(&mut p, &NetRun { seed: 3, hfault: h }));
+    p.ck.ids()
+}
+
+fn net_r(r: Rule) -> Vec<&'static str> {
+    let c = cfg_of(NetFn::new(true), Rate::Hs);
+    match r {
+        Rule::EcmDesc => {
+            let mut v = c;
+            let at = find(&v, T_CS_INTERFACE, Some(0x0F), 0);
+            v[at + 3] = 0;
+            cfg_ids(&v)
+        }
+        Rule::EcmData => {
+            let mut v = c;
+            // the alternate setting 1 interface descriptor with its two endpoints is removed
+            let at = find(&v, T_ENDPOINT, None, 1);
+            remove(&mut v, at);
+            let at = find(&v, T_ENDPOINT, None, 1);
+            remove(&mut v, at);
+            let at = find(&v, T_INTERFACE, None, 2);
+            remove(&mut v, at);
+            cfg_ids(&v)
+        }
+        Rule::EcmFilter => net_run(false, NetFault::None, 1),
+        Rule::NcmDesc => {
+            let mut v = c;
+            let at = find(&v, T_CS_INTERFACE, Some(0x1A), 0);
+            v[at + 4] = 2;
+            cfg_ids(&v)
+        }
+        Rule::NcmParams => net_run(true, NetFault::NoNtb16, 0),
+        Rule::NtbHeader => net_run(true, NetFault::BlockLength, 0),
+        Rule::NtbNdp => net_run(true, NetFault::NoTerminator, 0),
+        Rule::NtbAlign => net_run(true, NetFault::Misaligned, 0),
+        Rule::NtbSequence => net_run(true, NetFault::SeqStart, 0),
+        Rule::NcmRequest => net_run(true, NetFault::None, 2),
+        Rule::NcmNotify => net_run(true, NetFault::NoSpeedChange, 0),
+        Rule::NtbSize => net_run(true, NetFault::TooBig, 0),
+        _ => unreachable!(),
+    }
+}
+
 fn neg(r: Rule) -> Vec<&'static str> {
     match r {
+        Rule::EcmDesc
+        | Rule::EcmData
+        | Rule::EcmFilter
+        | Rule::NcmDesc
+        | Rule::NcmParams
+        | Rule::NtbHeader
+        | Rule::NtbNdp
+        | Rule::NtbAlign
+        | Rule::NtbSequence
+        | Rule::NcmRequest
+        | Rule::NcmNotify
+        | Rule::NtbSize => net_r(r),
         Rule::HidDesc
         | Rule::HidIface
         | Rule::HidReportItems

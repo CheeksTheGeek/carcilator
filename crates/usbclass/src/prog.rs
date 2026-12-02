@@ -4,6 +4,7 @@
 
 use crate::cdc;
 use crate::hid;
+use crate::net;
 use crate::msc_host;
 use crate::xfer::Pipe;
 
@@ -13,6 +14,8 @@ pub enum Cls {
     Acm = 1,
     Msc = 2,
     Hid = 3,
+    Ecm = 4,
+    Ncm = 5,
 }
 
 impl Cls {
@@ -21,6 +24,8 @@ impl Cls {
             1 => Some(Cls::Acm),
             2 => Some(Cls::Msc),
             3 => Some(Cls::Hid),
+            4 => Some(Cls::Ecm),
+            5 => Some(Cls::Ncm),
             _ => None,
         }
     }
@@ -43,6 +48,7 @@ pub const F_NO_16: u32 = 4;
 pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, String> {
     match cls {
         Cls::Msc => msc_host::msc_session(p, &msc_host::MscRun { seed: o.seed, hfault: o.hfault, no_cases: o.flags & F_NO_CASES != 0, no_16: o.flags & F_NO_16 != 0 }).await,
+        Cls::Ecm | Cls::Ncm => net::net_session(p, &net::NetRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Hid => hid::hid_session(p, &hid::HidRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Acm => cdc::acm_session(p, &cdc::AcmRun { seed: o.seed, no_lc: o.flags & F_NO_LC != 0, rounds: 0, hfault: o.hfault }).await,
     }

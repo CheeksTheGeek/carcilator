@@ -39,7 +39,11 @@ FILES=("$OUT/shell.sv" "$HERE/rtl/usbhc_ref/axi_adapt.sv")
 # the third-party OHCI core of LiteX: generated Verilog from the pinned pythondata-misc-usb_ohci checkout (never committed; set LITEX_OHCI_V to the file)
 if [ "$USER" = litex ]; then
   [ -f "${LITEX_OHCI_V:-}" ] || { echo "LITEX_OHCI_V must name UsbOhciWishbone_Dw32_Pc1_Pf48000000.v"; exit 2; }
-  FILES+=("$LITEX_OHCI_V" "$HERE/rtl/usbhc_ref/litex_ohci_adapt.sv")
+  # SpinalHDL writes its combinational logic as `always @ (*)`; IEEE 1800-2023 9.2.2.2.2: "always_comb automatically executes once at time zero, whereas
+  # always @* waits until a change occurs", so an output of a constant or never-changing input stays X in a four-state run (the buffer address of the core's
+  # data DMA did). The copy in the output directory (the pinned file is not touched) uses always_comb.
+  sed 's/always @ (\*)/always_comb/' "$LITEX_OHCI_V" > "$OUT/litex_ohci_core.v"
+  FILES+=("$OUT/litex_ohci_core.v" "$HERE/rtl/usbhc_ref/litex_ohci_adapt.sv")
 fi
 case "$PINS" in *=fs*|*=hs*) FILES+=("$HERE/rtl/usb_ref/usb_dev_utmi.sv") ;; esac
 case "$PINS" in *=ss*) FILES+=("$HERE/rtl/usb3_ref/usb3_dev_pipe.sv") ;; esac

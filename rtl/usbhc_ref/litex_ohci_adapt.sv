@@ -23,6 +23,10 @@ module lx_ohci_user (
   wire phy_reset = prst_sr[3];
 
   // ---- control Wishbone
+  // the core's own reset synchronisers need a few clocks after the reset is released before it answers a register access (defined here: 64 clocks)
+  reg [6:0] up = 7'd0;
+  always @(posedge clk) up <= !rstn ? 7'd0 : (up == 7'd127 ? up : up + 7'd1);
+  wire core_up = up[6];
   reg wb_cyc, rb_wait;
   wire        wb_ack;
   wire [31:0] wb_rdata;
@@ -31,7 +35,7 @@ module lx_ohci_user (
     if (!rstn) begin wb_cyc <= 1'b0; rb_wait <= 1'b0; rb_rdata <= 32'b0; end
     else begin
       if (!rb_req) rb_wait <= 1'b0;
-      if (rb_req && !wb_cyc && !rb_wait) wb_cyc <= 1'b1;
+      if (rb_req && !wb_cyc && !rb_wait && core_up) wb_cyc <= 1'b1;
       else if (wb_cyc && wb_ack) begin wb_cyc <= 1'b0; rb_ack <= 1'b1; rb_rdata <= wb_rdata; rb_wait <= 1'b1; end
     end
   end
@@ -66,6 +70,10 @@ module lx_ohci_user (
   always @(posedge clk) if (lxtrace && dma_busy && dm_ack) $display("LXDMA %s adr %08x lane %0d dat %08x", l_we ? "WR" : "RD", {dm_addr[31:4], 4'b0} + 4 * l_lane, l_lane, l_we ? dm_wdata[32 * l_lane +: 32] : dm_rdata[32 * l_lane +: 32]);
   always @(posedge clk) if (lxtrace && dma_cyc && dma_stb && !dma_ack && !dma_busy) $display("LXREQ %s adr %08x sel %x", dma_we ? "WR" : "RD", {dma_adr, 2'b00}, dma_sel);
   always @(posedge clk) if (lxtrace && wb_cyc && wb_ack) $display("LXREG %s off %03x dat %08x", rb_we ? "WR" : "RD", {rb_addr[11:2], 2'b0}, rb_we ? rb_wdata : wb_rdata);
+
+
+
+
 
   UsbOhciWishbone_Dw32_Pc1_Pf48000000 core (
     .io_dma_CYC(dma_cyc), .io_dma_STB(dma_stb), .io_dma_ACK(dma_ack), .io_dma_WE(dma_we), .io_dma_ADR(dma_adr),

@@ -667,6 +667,13 @@ impl<H: HostIf> OhciDriver<H> {
         self.wr(reg::CONTROL, (reg::HCFS_OPERATIONAL << reg::C_HCFS_SHIFT) | reg::C_CLE | reg::C_BLE).await?;
         // power the ports (7.4.3 SetGlobalPower)
         self.wr(reg::RHSTATUS, 1 << 16).await?;
+        // HcRhDescriptorA.PSM (bit 8) = 1: the ports are powered one by one (7.4.4 SetPortPower), global power alone leaves them off
+        let a = self.rd(reg::RHDESCA).await?;
+        if a & (1 << 8) != 0 {
+            for p in 0..(a & 0xff).min(2) {
+                self.wr(reg::RHPORT1 + 4 * u64::from(p), reg::P_PPS).await?;
+            }
+        }
         Ok(())
     }
 

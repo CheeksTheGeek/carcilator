@@ -13,6 +13,8 @@ use usb::pkt::parse;
 
 const CYC_PS: u64 = 20_833;
 const BIT_PS: u64 = 83_333;
+/// Defined here: 5000 PHY cycles (about 100 us at 48 MHz) after the start the device is plugged in.
+const ATTACH_CYCLES: u64 = 5000;
 
 pub struct FsLine {
     dp_w: usize,
@@ -85,6 +87,9 @@ impl Foreign for FsLine {
 
     fn eval(&mut self, io: &mut Io<'_>) {
         self.cyc += 1;
+        if self.trace && (self.cyc == ATTACH_CYCLES || self.cyc % 200_000 == 0) {
+            io.print(&format!("FSLINE cyc={} host_we={}{}\n", self.cyc, io.input_u64(self.dp_we), io.input_u64(self.dm_we)));
+        }
         let now = self.cyc * CYC_PS;
         let known = |i: usize| !io.input_has_x(i);
         let (dpw, dpe, dmw, dme) = (
@@ -177,7 +182,8 @@ impl Foreign for FsLine {
             }
         }
         // the resolved line: the host's drive, else the device's, else the pull-up
-        let seen = host.or(dev_line).unwrap_or(Line::J);
+        // the device attaches (its pull-up shows J) ATTACH_CYCLES after the start; before that nothing is plugged in and the line floats at SE0
+        let seen = host.or(dev_line).unwrap_or(if self.cyc < ATTACH_CYCLES { Line::Se0 } else { Line::J });
         let (dp, dm) = match seen {
             Line::J => (1, 0),
             Line::K => (0, 1),

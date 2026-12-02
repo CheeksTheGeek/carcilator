@@ -31,6 +31,8 @@ CONFIGS=(
   "ohci|--user ohci --plug 1=fs,2=fs"
   "uhci|--user uhci --plug 1=fs,2=fs"
 )
+# the third-party OHCI core of LiteX (generated Verilog, never committed) runs only when LITEX_OHCI_V names the file
+[ -f "${LITEX_OHCI_V:-}" ] && CONFIGS+=("litex|--user litex --plug 1=fs")
 
 FSFEAT="commands,control,bulk_out,bulk_in,interrupt,iso_out,iso_in,stalls,recoveries,stops,resets,cmd_stops"
 HSFEAT="commands,control,bulk_out,bulk_in,interrupt,iso_out,iso_in,stops,resets,cmd_stops"
@@ -131,6 +133,11 @@ for lc in ehci ohci uhci; do
   done < "$HERE/tools/usbhc/faults_$lc.tsv"
 done
 
+# the OHCI driver on the LiteX core's own full-speed line: three seeds (the core's port reset alone is 50 ms of a 48 MHz clock, hence USBHC_SLOW)
+if [ -f "${LITEX_OHCI_V:-}" ]; then
+  for s in 1 2 3; do RUNS+=("litex|PASS|+USBHC_PORT=1 +USBHC_SEED=$s +USBHC_SLOW=400|control,bulk_out,bulk_in"); done
+fi
+
 want=("$@")
 selected() {
   [ ${#want[@]} -eq 0 ] && return 0
@@ -143,7 +150,8 @@ for c in "${CONFIGS[@]}"; do
   name=${c%%|*}; args=${c#*|}
   selected "$name" || continue
   [ -f "$HERE/rtl/usbhc_ref/xhci_ref.sv" ] || [ "$name" != ref ] || continue
-  case "$name" in ehci|ohci|uhci) prog=usbhc_$name ;; *) prog=usbhc_xhci ;; esac
+  case "$name" in ehci|ohci|uhci) prog=usbhc_$name ;; litex) prog=usbhc_ohci ;; *) prog=usbhc_xhci ;; esac
+  tmo=$RUN_TIMEOUT; [ "$name" = litex ] && tmo=${RUN_TIMEOUT_LITEX:-3400}
   if [ -z "${SKIP_BUILD:-}" ]; then
     echo "== build $name ($args)" | tee -a "$SUMMARY"
     # shellcheck disable=SC2086
@@ -158,7 +166,7 @@ for c in "${CONFIGS[@]}"; do
     (
       log="$OUT_ROOT/$name.$(echo "$pargs" | tr -c 'A-Za-z0-9=\n' '_').log"
       # shellcheck disable=SC2086
-      taskset -c "$CPUS" prlimit --as=17179869184 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" +PCIE4_HOST=$prog +PCIE4_CHECK +PCIE4_PATH=composed $pargs > "$log" 2>&1
+      taskset -c "$CPUS" prlimit --as=17179869184 -- timeout "$tmo" "$OUT_ROOT/$name/obj/Vtb" +PCIE4_HOST=$prog +PCIE4_CHECK +PCIE4_PATH=composed $pargs > "$log" 2>&1
       rules=$(grep -m1 '^USBHC RULES' "$log" | sed 's/^USBHC RULES \[[^]]*\] *//')
       pass=$(grep -c '^USBHC E2E PASS' "$log"); fail=$(grep -c '^USBHC E2E FAIL' "$log"); tmo=$(grep -c 'TIMEOUT\|time limit\|watchdog' "$log")
       case "$expect" in

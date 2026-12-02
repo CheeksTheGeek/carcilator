@@ -129,8 +129,24 @@ No open-source xHCI, EHCI or OHCI controller RTL runnable under Carcilator with 
   own registers and a host-side UTMI PHY + device model, which this repository does not have (`crates/usb` has the PHY of the peripheral side).
 * An OpenCores USB host core (GPL, USB 1.1): the same class (not a standard host interface).
 * `partsfoundry/extensible_host_controller_interface`: xHCI register / TRB / ring logic as Rust "pure computation", not RTL.
-* `enjoy-digital/usb3_pipe`: a USB 3 device core, not a host. LiteX's generated `UsbOhci` Verilog (SpinalHDL) was not examined: it is OHCI and
-  would need a D+/D- line-level device model.
+* `enjoy-digital/usb3_pipe`: a USB 3 device core, not a host.
+* **LiteX's generated OHCI core runs under Carcilator with our OHCI driver** (item 5; `tools/usbhc/run_all.sh litex`, only when `LITEX_OHCI_V` names the file).
+  Source: `pythondata-misc-usb_ohci` at commit `17c1d3d` (the SpinalHDL `UsbOhci` of SpinalHDL's `spinal.lib.com.usb.ohci`), pre-generated
+  `UsbOhciWishbone_Dw32_Pc1_Pf48000000.v` (one port, 48 MHz PHY clock, sha256 `ab0e0476fdf41e1581ccd952642fc62ea82dab3656517b17b816ef73f57d8228`),
+  kept under `/mnt/bulk/carc-scratch-models/oss/litex-usbohci` and never committed. The package's build scripts were read before anything was run:
+  `Makefile` is the maintainers' sdist / PyPI-upload recipe and `generate.py` is a bare `#TODO`; none of it was run (the Verilog is checked in, the package was only unpacked).
+  Our side is `rtl/usbhc_ref/litex_ohci_adapt.sv` (register bus to the core's control Wishbone slave, its DMA Wishbone master to the 16-byte DMA bus word by
+  word, a PHY clock of 187.5 MHz counted as 48 MHz) and the Rust `FsLine` foreign module (the D+/D- end of a full-speed bulk-loopback device built on the
+  `usb` crate's `line` encoder / decoder and `Device`). Result: `USBHC E2E PASS control=4 bulk_out=53 bulk_in=53` with no rule ID, driven through the PCIe
+  stack, the packets crossing the core's real PHY pins (SETUP / DATA0 / ACK on the line). Three things the run needed, none a driver workaround:
+  1. the core's combinational logic is written `always @ (*)`, which IEEE 1800-2023 9.2.2.2.2 says "waits until a change occurs" (always_comb "executes
+     once at time zero"), so outputs of constants stayed X in the four-state run (the data buffer address of the first DMA read); `build.sh` writes a copy
+     of the core with `always_comb` in the output directory (the pinned file is not edited);
+  2. the core's port reset is 50 ms of its 48 MHz clock (2.4 M PHY cycles), so the driver's polls are scaled with `+USBHC_SLOW=400` (the driver polls
+     rather than sleeps; the run table passes it);
+  3. the OHCI driver now honours HcRhDescriptorA.PSM (OHCI 7.4.4: with individual power switching a port is powered with SetPortPower, global power
+     alone leaves it off); the controller model reports PSM = 0, so its runs are unchanged.
+  The core is third-party and unmodified; faults of its own are not injected (no defect catalogue for a foreign RTL), so the runs are PASS runs only.
 
 ## Limits (defined here or not modelled)
 

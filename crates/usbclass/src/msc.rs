@@ -374,7 +374,7 @@ impl BotCheck {
         if c.phase != Ph::Data {
             return;
         }
-        c.moved += data.len() as u32;
+        c.moved = c.moved.saturating_add(data.len() as u32);
         c.data_out.extend_from_slice(data);
         if c.moved > c.cbw.dtl {
             self.vs.viol(Rule::BotDataLength, format!("{} bytes of Data-Out for dCBWDataTransferLength {}", c.moved, c.cbw.dtl));
@@ -408,10 +408,10 @@ impl BotCheck {
         if c.phase == Ph::Data && c.cbw.dir_in() {
             match res {
                 Ok(d) => {
-                    if c.moved + d.len() as u32 > c.cbw.dtl {
-                        self.vs.viol(Rule::BotOverrun, format!("{} bytes of Data-In for dCBWDataTransferLength {}", c.moved + d.len() as u32, c.cbw.dtl));
+                    if c.moved.saturating_add(d.len() as u32) > c.cbw.dtl {
+                        self.vs.viol(Rule::BotOverrun, format!("{} bytes of Data-In for dCBWDataTransferLength {}", c.moved.saturating_add(d.len() as u32), c.cbw.dtl));
                     }
-                    c.moved += d.len() as u32;
+                    c.moved = c.moved.saturating_add(d.len() as u32);
                     c.data_in.extend_from_slice(d);
                     if d.len() < max || c.moved >= c.cbw.dtl {
                         c.phase = Ph::Status;
@@ -575,7 +575,7 @@ impl BotCheck {
                     let bs = self.bs;
                     for i in 0..n.min(64) {
                         let s = i as usize * bs;
-                        self.shadow.insert(l + i, c.data_out.get(s..s + bs).unwrap_or(&[]).to_vec());
+                        self.shadow.insert(l.saturating_add(i), c.data_out.get(s..s + bs).unwrap_or(&[]).to_vec());
                     }
                 }
             }
@@ -584,10 +584,10 @@ impl BotCheck {
                     let bs = self.bs;
                     for i in 0..n.min(64) {
                         let s = i as usize * bs;
-                        if let Some(w) = self.shadow.get(&(l + i))
+                        if let Some(w) = self.shadow.get(&l.saturating_add(i))
                             && d.get(s..s + bs) != Some(w.as_slice())
                         {
-                            self.vs.viol(Rule::ScsiData, format!("block {} read back differently from what was written", l + i));
+                            self.vs.viol(Rule::ScsiData, format!("block {} read back differently from what was written", l.saturating_add(i)));
                         }
                     }
                 }

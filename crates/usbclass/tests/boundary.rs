@@ -157,6 +157,45 @@ fn ncm_device_numbers_cannot_hang_or_overflow() {
 }
 
 #[test]
+fn device_and_host_numbers_cannot_overflow() {
+    use usbclass::msc::{Cbw, Csw};
+    use usbclass::msc_dev::BotFn;
+    use usbclass::scsi;
+    use usbclass::uvc::UvcFn;
+    // UVC: a frame descriptor of 0xFFFF x 0xFFFF with 0xFF bits per pixel and a probe with dwMaxVideoFrameSize 0xFFFFFFFF
+    let mut v = cfg_of(UvcFn::new(false), Rate::Hs);
+    let at = find(&v, T_CS_INTERFACE, Some(5), 0);
+    for k in [5, 6, 7, 8] {
+        v[at + k] = 0xFF;
+    }
+    let f = find(&v, T_CS_INTERFACE, Some(4), 0);
+    v[f + 21] = 0xFF;
+    let _ = cfg_ids(&v);
+    let mut p = usbclass::uvc::Probe { format: 1, frame: 1, interval: UvcFn::INTERVAL, max_frame: u32::MAX, max_payload: u32::MAX, hint: 1 }.bytes(34);
+    p.truncate(34);
+    let evs = [Ev::Ctl { s: usb::desc::Setup::new(0xA1, 0x81, 0x0100, 1, 34), out: vec![], res: Ok(p) }];
+    let _ = ev_ids(&v, &evs);
+    // MSC: a WRITE(16) / READ(16) at the top of the LBA space and a Data-Out / Data-In of the announced length
+    let cfg = cfg_of(BotFn::new(1), Rate::Hs);
+    for dir_in in [false, true] {
+        let cdb = scsi::cdb_rw16(!dir_in, u64::MAX - 1, 3);
+        let cbw = Cbw::new(7, 1536, dir_in, 0, &cdb);
+        let mut evs = vec![Ev::BulkOut { ep: 1, sid: 0, data: cbw.bytes(), zlp: false, res: Ok(()) }];
+        if dir_in {
+            evs.push(Ev::BulkIn { ep: 0x81, sid: 0, max: 1536, res: Ok(vec![0; 1536]) });
+        } else {
+            evs.push(Ev::BulkOut { ep: 1, sid: 0, data: vec![0; 1536], zlp: false, res: Ok(()) });
+        }
+        evs.push(Ev::BulkIn { ep: 0x81, sid: 0, max: 13, res: Ok(Csw { tag: 7, residue: 0, status: 0 }.bytes()) });
+        let _ = ev_ids(&cfg, &evs);
+    }
+    // a CBW whose dCBWDataTransferLength is 0xFFFFFFFF with a huge residue
+    let cbw = Cbw::new(8, u32::MAX, true, 0, &scsi::cdb_tur());
+    let evs = [Ev::BulkOut { ep: 1, sid: 0, data: cbw.bytes(), zlp: false, res: Ok(()) }, Ev::BulkIn { ep: 0x81, sid: 0, max: 13, res: Ok(Csw { tag: 8, residue: u32::MAX, status: 1 }.bytes()) }];
+    let _ = ev_ids(&cfg, &evs);
+}
+
+#[test]
 fn hid_parser_is_bounded() {
     use usbclass::hid::{Issue, MAX_REPORT_BITS, MAX_USAGES, parse_report};
     let base = |size: &[u8], count: &[u8]| {

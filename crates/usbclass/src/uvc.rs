@@ -307,8 +307,8 @@ impl UvcCheck {
             }
         }
         if !set {
-            let need = u32::from(f.1) * u32::from(f.2) * u32::from(f.3) / 8;
-            if p.max_frame != need {
+            let need = u64::from(f.1) * u64::from(f.2) * u64::from(f.3) / 8;
+            if u64::from(p.max_frame) != need {
                 let msg = format!("{what}: dwMaxVideoFrameSize {} for a {}x{} frame of {need} bytes", p.max_frame, f.1, f.2);
                 self.vs.viol(Rule::UvcProbe, msg);
             }

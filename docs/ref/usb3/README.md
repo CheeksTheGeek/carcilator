@@ -601,6 +601,10 @@ Not observable at the PIPE pins of the Carcilator testbench, hence Rust-level pa
 `U3-R1` (no re-timer in the testbench), `U3-X11` (the RTL device has no FWStatus capability and STALLs the requests, which is right at every revision). Electrical ECNs (Gen 1 SSCdf/dt, WiMax-friendly SSC, TxEQ, VCM / TXDetect, BLR jitter gain, re-timer clock switch, system RFI) and editorial ones
 are not applicable (`ecn-audit.md` says why). RTL faults added: 110. Plusargs added: `+USB3_REV`, `+USB3_RETIMERS`, `+USB3_TSXODD`.
 
+**Gates of this work** (final tree): `tools/usb3/test.sh` (usb3 + usb3-pipe, 424 tests, clippy `-D warnings`, usb3-pipe-carc clippy) green; `cargo test --workspace --release` 4,155 tests, 0 failed; `cargo clippy --workspace --all-targets -- -D warnings` clean;
+`RUN_TIMEOUT=5000 tools/usb3/run_all.sh` (69 configurations, run in 14 parallel groups): **350 runs, 350 match their expectation** (every run the earlier gate had, unchanged at the default revision, plus 11 new ones: `quick` x3, `g2full`, `g2` x3, `dpm`, `x2` x3, the
+pairs of section 13); mutation of the new and changed rule code (`mutation-report.md`, last section): 283 mutants, 0 unexplained. Section 10's earlier counts (338 runs) are those of the work before the revisions.
+
 ## 14. Supplements and the USB Command Verifier
 * `ssic.md`, `ssic_rules.md` (`crates/usb3/src/ssic.rs`, `tests/ssic.rs`): the SuperSpeed Inter-Chip supplement 1.02, section by section (modelled / reused / gap / M-PHY / info, gated against the supplement's headings): RRAP codec, Target, checker `SSIC-1 .. SSIC-6`, the Table 3-2 timers as a Gen 1
   timing profile. Rust level only (no M-PHY in the testbench).

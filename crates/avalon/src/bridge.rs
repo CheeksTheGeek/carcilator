@@ -245,7 +245,7 @@ fn plan_runs(words: &[u64], single: &[bool], max: usize, c: &AvmCfg, true_wrap: 
             let mut f = i;
             while f < j {
                 let mut k = 1;
-                while k * 2 <= j - f && k * 2 <= max && words[f].is_multiple_of(k as u64 * 2) {
+                while k * 2 <= j - f && words[f].is_multiple_of(k as u64 * 2) {
                     k *= 2;
                 }
                 out.push((f, k));

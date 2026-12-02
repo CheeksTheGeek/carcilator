@@ -80,7 +80,7 @@ impl Stream {
             self.idle(2);
         }
         if prev == 6 {
-            self.os(Os::Skip, 1);
+            self.os(Os::Tsnos, 1);
         }
         self
     }
@@ -195,4 +195,15 @@ fn c11_the_first_bytes_of_a_symmetric_link_are_interleaved_idle_packet_bytes() {
             }
         }
     }
+}
+
+#[test]
+fn c7_start_rs_fec_after_exactly_one_complete_slos2() {
+    // the Port sends two SLOS2 before START_RS_FEC; the rule asks for the last SLOS2 to be complete, whatever number of them came before
+    let mut s = Stream::new(Gen::G3, 0);
+    s.slos(false, 2).slos(true, 1);
+    s.tx.start_fec();
+    s.ts(false, 4, 0);
+    let r = check(&s.words(), 0);
+    assert!(!r.contains("U4L-C7"), "{r:?}");
 }

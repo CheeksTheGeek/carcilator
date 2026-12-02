@@ -137,7 +137,8 @@ fn t4_ts2_count_before_data() {
         let (n1, n2) = limits(g);
         for c in [n2 - 1, n2, n2 + 1] {
             let mut s = Stream::new(g, 0);
-            s.slos(false, 2).slos(true, 2).ts(false, n1, 0).ts(true, c, 0).idle(6);
+            // exactly one item follows the TS2 run: the count is judged at the first item after it
+            s.slos(false, 2).slos(true, 2).ts(false, n1, 0).ts(true, c, 0).idle(1);
             assert_eq!(check(&s.words(), 0).contains("U4L-T4"), c < n2, "{g:?}: {c} TS2");
         }
     }

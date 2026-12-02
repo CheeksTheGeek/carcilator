@@ -284,7 +284,7 @@ pub const AUDIT: &[Audit] = &[
     row!("USB_3.2_ECN_System_RFI_spec_add_CP0.txt", "System RFI spec: add CP0", N, Fold::No, Some(Ecn::SystemRfi), [],
         "electrical: a new section 6.14, radiated RFI of a Type C port measured with a test fixture in a shielded chamber with a spectrum analyser; CP0 itself is unchanged (rule U3-Q1). Not in R1.1",
         "system level RFI", ""),
-    row!("USB_3.2_ECN_TSx_Symbols14_15_No_Check.txt", "TSx Symbols 14 & 15 No Check", A, Fold::Yes, Some(Ecn::TsxNoCheck), [],
+    row!("USB_3.2_ECN_TSx_Symbols14_15_No_Check.txt", "TSx Symbols 14 & 15 No Check", A, Fold::Yes, Some(Ecn::TsxNoCheck), ["U3-T7"],
         "6.4.1.2.2: R1.0 receivers may check symbols 14 and 15 of a TS ordered set (identifier or DC balance symbol); the ECN: receivers shall not, so a SRIS re-timer's odd DC balance pair never makes a TS invalid",
         "Receivers shall not check Symbols 14 and 15", "Receivers shall not check Symbols 14 and 15"),
     row!("USB_3.2_ECN_TxEQ_Equalization_Settings.txt", "TxEQ Equalization Settings", N, Fold::Part, Some(Ecn::TxEq), [],
@@ -393,6 +393,8 @@ pub const HISTORY: &[History] = &[
         changes: &[(Ecn::SspNullDpp, "it shall invalidate the CRC-32 field")] },
     History { id: "U3-X10", base: "no rule: R1.0 and R1.1 say nothing about a Retry request answered by NRDY (8.12.1.2)",
         changes: &[(Ecn::NrdyErdy, "an NRDY, or the Deferred bit, in answer to an ACK with Retry cancels the retry: the next ACK TP to the endpoint has no Retry bit")] },
+    History { id: "U3-T7", base: "no rule: a receiver may check symbols 14 and 15 of a TS ordered set and treat one with odd values as invalid (6.4.1.2.2)",
+        changes: &[(Ecn::TsxNoCheck, "receivers shall not check symbols 14 and 15: a port that receives TS1 with odd symbols 14 / 15 goes on to TS2 within 16 TS1 after the 8 consecutive ones")] },
 ];
 
 /// The `vers` text of a rule: `base` when no document changed it.

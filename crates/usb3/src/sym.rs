@@ -169,7 +169,8 @@ pub enum RxErr {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RxEv {
     /// TS1 (`two` false) or TS2; `ok` = the whole 16-symbol pattern is correct for its type.
-    Ts { two: bool, linkfn: u8, ok: bool },
+    /// `dc`: symbols 14 and 15 (Gen 2) are the identifier or the DC-balance symbols the balance calls for; receivers do not check them (6.4.1.2.2, ECN TSx Symbols 14 & 15 No Check), `ok` leaves them out.
+    Ts { two: bool, linkfn: u8, ok: bool, dc: bool },
     /// TSEQ; `ok` = all 32 symbols correct.
     Tseq { ok: bool },
     Skp,
@@ -313,7 +314,7 @@ impl SymRx {
                     if two {
                         self.chk = 16;
                     }
-                    self.emit(t0, now, RxEv::Ts { two, linkfn: buf[5].d, ok });
+                    self.emit(t0, now, RxEv::Ts { two, linkfn: buf[5].d, ok, dc: true });
                 } else {
                     let ok = buf[0].k
                         && buf[0].d == COM

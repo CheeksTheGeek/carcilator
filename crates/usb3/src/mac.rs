@@ -1516,7 +1516,7 @@ impl Mac {
     fn on_ev(&mut self, e: Ev) {
         match self.st {
             L::PollActive | L::PollConfig | L::RecActive | L::RecConfig | L::HotActive => {
-                if let RxEv::Ts { two, linkfn, ok } = e.ev {
+                if let RxEv::Ts { two, linkfn, ok, .. } = e.ev {
                     self.on_ts(two, linkfn, ok);
                 }
             }

@@ -251,6 +251,14 @@ struct Req {
     start: u64,
 }
 
+/// TS1 ordered sets one direction sent while the other port was still sending TS1 (rule `U3-T7`).
+#[derive(Clone, Copy, Default)]
+struct Tsx {
+    run: u32,
+    odd: bool,
+    flagged: bool,
+}
+
 struct Dir {
     rd: Rd,
     rd_free: bool,
@@ -458,6 +466,8 @@ pub struct Checker {
     /// The Deferred bit of the header packet being judged, and the sequence number of the last IN data packet of each endpoint (`U3-S7`).
     pkt_df: bool,
     in_last: [Option<u8>; 16],
+    /// The TS1 run of each direction towards a port that still sends TS1 (rule `U3-T7`).
+    tsx: [Tsx; 2],
     bh_pend: Vec<BhPend>,
     pub(crate) pm2: crate::pm2::Pm2,
     neg: [NegDir; 2],
@@ -568,7 +578,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: Default::default(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
+        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: Default::default(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16], tsx: [Tsx::default(); 2] }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -1962,7 +1972,7 @@ impl Checker {
                     self.g2l[1].active[dir] = true;
                 }
             }
-            RxEv::Ts { two, linkfn, ok } => {
+            RxEv::Ts { two, linkfn, ok, dc } => {
                 if !two && !self.bh_pend.is_empty() {
                     self.bh_ts1(dir, t0);
                 }
@@ -1998,6 +2008,21 @@ impl Checker {
                     }
                 }
                 self.on_training(dir, t0);
+                if self.cfg.gen2 && self.cfg.rev.has(Ecn::TsxNoCheck) {
+                    // U3-T7: TS1 ordered sets with odd symbols 14 / 15 are valid ones; the port that receives them goes on to TS2
+                    if two {
+                        self.tsx[1 - dir] = Tsx::default();
+                    } else if ok && self.d[1 - dir].act0.is_some() {
+                        let t = &mut self.tsx[dir];
+                        t.run += 1;
+                        t.odd |= !dc;
+                        if t.run > 8 + 16 && t.odd && !t.flagged {
+                            t.flagged = true;
+                            let n = t.run;
+                            self.flag(Rule::TsxIgnore, t0, format!("the {} port received {n} consecutive TS1 ordered sets (some with odd symbols 14 / 15) and still sends TS1", ["upstream", "downstream"][dir]));
+                        }
+                    }
+                }
                 // U3-T6: the TS1 train of one attempt (Polling.Active, Recovery.Active) ends with the first TS2 within 1.5 x the 12 ms timer
                 let tp = self.tick_ps();
                 if two {

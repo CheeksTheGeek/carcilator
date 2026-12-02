@@ -7,7 +7,7 @@ mod common;
 mod gen2neg;
 
 use common::W;
-use gen2neg::{dph, W2};
+use gen2neg::{dph, tsx_stream, W2};
 use usb3::hdr::*;
 use usb3::rev::{Ecn, Rev, HISTORY};
 use usb3::Rule;
@@ -105,6 +105,30 @@ fn x10_retry_after_nrdy_by_revision() {
     assert_eq!(retry_after_nrdy(Rev::BASE.with(Ecn::NrdyErdy)), vec![Rule::RetryAfterNrdy.id()]);
 }
 
+/// U3-T7. R1.0: receivers may check symbols 14 / 15; the ECN: they shall not, so a port goes on to TS2 whatever those symbols are.
+fn tsx(rev: Rev, odd: bool, ts2_after: Option<u32>) -> Vec<&'static str> {
+    let mut w = W2::with_rev(rev);
+    w.tx[0].odd_dc = odd;
+    tsx_stream(&mut w, 40, ts2_after);
+    w.end()
+}
+
+#[test]
+fn t7_symbols_14_15_are_not_checked_by_revision() {
+    let t7 = vec![Rule::TsxIgnore.id()];
+    // the port that receives the odd TS1 ordered sets keeps sending TS1: wrong from the ECN on, allowed at R1.0
+    assert_eq!(tsx(Rev::BASE, true, None), Vec::<&str>::new());
+    assert_eq!(tsx(Rev::R1_1, true, None), t7);
+    assert_eq!(tsx(Rev::LATEST, true, None), t7);
+    assert_eq!(tsx(Rev::BASE.with(Ecn::TsxNoCheck), true, None), t7);
+    // it goes on to TS2 (after 12 of them): right in every revision
+    for (n, r) in REVS {
+        assert_eq!(tsx(r, true, Some(12)), Vec::<&str>::new(), "{n}: the odd TS1 are accepted");
+        // the same silence towards well-formed TS1 is no T7 violation (the timers decide, not this rule)
+        assert_eq!(tsx(r, false, None), Vec::<&str>::new(), "{n}: well-formed TS1");
+    }
+}
+
 /// A negotiated line keeps its revision across the rate change (`CheckCfg::auto`, `set_gen2`).
 #[test]
 fn the_revision_survives_a_rate_change() {
@@ -123,7 +147,7 @@ fn the_revision_survives_a_rate_change() {
 #[test]
 fn every_history_row_has_a_version_test() {
     // the rows of HISTORY and the tests of this file that exercise them
-    let tested = ["U3-G9", "U3-G7", "U3-X10"];
+    let tested = ["U3-G9", "U3-G7", "U3-X10", "U3-T7"];
     for h in HISTORY {
         assert!(tested.contains(&h.id), "rule {} has a history but no version test in tests/versions.rs", h.id);
     }

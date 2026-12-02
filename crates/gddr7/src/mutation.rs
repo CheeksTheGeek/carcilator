@@ -70,7 +70,7 @@ pub fn timings(t: &mut Timings) {
     if let Some(s) = imp::spec().filter(|s| s.kind == "param") {
         fields!(
             t, s, trcdrd, trcdwr, trcdtr, tras_min, tras_max, trp, trrd, trrefd, trtpsb, twr, twtr, twtrsb, trfcab, trfcpb, tko, trfmab, trfmpb, tref_i, tmrd, tmod,
-            txp, tpd_max, tsr, tsleep, tslx, tcsp_pre, tcsp_post, tcatx, tdrfm_per_brc, tltltr, tltrtr, tird2ird, rck_hs_min, rck2lz, rck2hz, tmodrck,
+            txp, tpd_max, tsr, tsre2ldff, tsre2rdtr, tsre2wrtr, tsleep, tslx, tcsp_pre, tcsp_post, tcatx, tdrfm_per_brc, tltltr, tltrtr, tird2ird, rck_hs_min, rck2lz, rck2hz, tmodrck,
             tdcc, tdqe_post_ps, tcate_ps, tslx_cat_ps, rck_lz_ps, rck_hz_ps, cate2rck_ps, slxcat2rck_ps, aon_catx_ps, aon_slx_ps, catx_stop_ps, tslx_ecs_ps, tcsp2ird_ecs_ps, tsrfslp_ps, thsleep_ps, tslxfc_ps, tvs_ps, txhp_ps, txsh_ps, tpgm_ps, tpgmpst_ps, tref_ecs_pde
         );
     }

@@ -5,6 +5,8 @@
 
 #[path = "chk/matrix.rs"]
 mod matrix;
+#[path = "chk/fdwck.rs"]
+mod fdwck;
 #[path = "chk/other.rs"]
 mod other;
 
@@ -61,6 +63,8 @@ fn chk_every_rule() {
     other::caosc(&mut cov);
     other::sleeps(&mut cov);
     other::dpp(&mut cov);
+    fdwck::fd_wck(&mut cov);
+    fdwck::sr_tr(&mut cov);
     let mut missing = Vec::new();
     for &r in Rule::ALL {
         if !cov.pos.contains(&r) {

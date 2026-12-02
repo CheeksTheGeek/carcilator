@@ -1,440 +1,440 @@
 AP(precharge)	AP(precharge):ck:+1	killed	chk::rule_cases 
-AP(precharge)	AP(precharge):ck:-1	killed	chk::rule_cases 
-AP(precharge)	AP(precharge):ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-AP(precharge)	AP(precharge):ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-RAAMMT	RAAMMT:ck:+1	killed	chk::rule_cases 
-RAAMMT	RAAMMT:ck:-1	killed	chk::rule_cases 
 RAAMMT	RAAMMT:ps:+1	killed	chk::rule_cases 
-RAAMMT	RAAMMT:ps:-1	killed	chk::rule_cases 
-RAA_dec	RAA_dec:ck:+1	killed	chk::rule_cases 
-RAA_dec	RAA_dec:ck:-1	killed	chk::rule_cases 
-RAA_dec	RAA_dec:ps:+1	killed	chk::rule_cases 
-RAA_dec	RAA_dec:ps:-1	killed	chk::rule_cases 
 TdIVW_total	TdIVW_total:ck:+1	killed	chk::rule_cases 
-TdIVW_total	TdIVW_total:ck:-1	killed	chk::rule_cases 
-TdIVW_total	TdIVW_total:ps:+1	killed	chk::rule_cases 
-TdIVW_total	TdIVW_total:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tAD2DQ7	tAD2DQ7:ck:+1	killed	chk::rule_cases 
-tAD2DQ7	tAD2DQ7:ck:-1	killed	chk::rule_cases 
 tAD2DQ7	tAD2DQ7:ps:+1	killed	chk::rule_cases 
-tAD2DQ7	tAD2DQ7:ps:-1	killed	chk::rule_cases 
-tADR	tADR:ck:+1	killed	chk::rule_cases 
-tADR	tADR:ck:-1	killed	chk::rule_cases 
-tADR	tADR:ps:+1	killed	chk::rule_cases 
-tADR	tADR:ps:-1	killed	chk::rule_cases 
 tADSPW	tADSPW:ck:+1	killed	chk::rule_cases 
-tADSPW	tADSPW:ck:-1	killed	chk::rule_cases 
-tADSPW	tADSPW:ps:+1	killed	chk::rule_cases 
-tADSPW	tADSPW:ps:-1	killed	chk::rule_cases 
-tCACD_m2	tCACD_m2:ck:+1	killed	chk::rule_cases 
-tCACD_m2	tCACD_m2:ck:-1	killed	chk::rule_cases 
 tCACD_m2	tCACD_m2:ps:+1	killed	chk::rule_cases 
-tCACD_m2	tCACD_m2:ps:-1	killed-stage2	exact::exact_scenarios 
-tCAENT	tCAENT:ck:+1	killed	chk::rule_cases 
-tCAENT	tCAENT:ck:-1	killed	chk::rule_cases 
-tCAENT	tCAENT:ps:+1	killed	chk::rule_cases 
-tCAENT	tCAENT:ps:-1	killed	chk::rule_cases 
 tCBTRTW	tCBTRTW:ck:+1	killed	chk::rule_cases 
-tCBTRTW	tCBTRTW:ck:-1	killed	chk::rule_cases 
-tCBTRTW	tCBTRTW:ps:+1	killed-stage2	exact::exact_scenarios 
-tCBTRTW	tCBTRTW:ps:-1	killed-stage2	exact::exact_scenarios 
-tCCD	tCCD:ck:+1	killed	chk::rule_cases 
-tCCD	tCCD:ck:-1	killed	chk::rule_cases 
 tCCD	tCCD:ps:+1	killed	chk::rule_cases 
-tCCD	tCCD:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCCDMW	tCCDMW:ck:+1	killed	chk::rule_cases 
-tCCDMW	tCCDMW:ck:-1	killed	chk::rule_cases 
-tCCDMW	tCCDMW:ps:+1	killed	chk::rule_cases 
-tCCDMW	tCCDMW:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tCH(abs)	tCH(abs):ck:+1	killed	chk::rule_cases 
-tCH(abs)	tCH(abs):ck:-1	killed	chk::rule_cases 
-tCH(abs)	tCH(abs):ps:+1	killed	chk::rule_cases 
-tCH(abs)	tCH(abs):ps:-1	killed	chk::rule_cases 
-tCK(abs)	tCK(abs):ck:+1	killed	chk::rule_cases 
-tCK(abs)	tCK(abs):ck:-1	killed	chk::rule_cases 
 tCK(abs)	tCK(abs):ps:+1	killed	chk::rule_cases 
-tCK(abs)	tCK(abs):ps:-1	killed	chk::rule_cases 
-tCKCKEH	tCKCKEH:ck:+1	killed	chk::rule_cases 
-tCKCKEH	tCKCKEH:ck:-1	killed	chk::rule_cases 
-tCKCKEH	tCKCKEH:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKCKEH	tCKCKEH:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tCKE	tCKE:ck:+1	killed	chk::rule_cases 
-tCKE	tCKE:ck:-1	killed	chk::rule_cases 
-tCKE	tCKE:ps:+1	killed	chk::rule_cases 
-tCKE	tCKE:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKEHCS	tCKEHCS:ck:+1	killed	chk::rule_cases 
-tCKEHCS	tCKEHCS:ck:-1	killed	chk::rule_cases 
 tCKEHCS	tCKEHCS:ps:+1	killed	chk::rule_cases 
-tCKEHCS	tCKEHCS:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKEHODToff	tCKEHODToff:ck:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tCKEHODToff	tCKEHODToff:ck:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tCKEHODToff	tCKEHODToff:ps:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tCKEHODToff	tCKEHODToff:ps:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
 tCKELCK	tCKELCK:ck:+1	killed	chk::rule_cases 
-tCKELCK	tCKELCK:ck:-1	killed	chk::rule_cases 
-tCKELCK	tCKELCK:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKELCK	tCKELCK:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKELCS	tCKELCS:ck:+1	killed	chk::rule_cases 
-tCKELCS	tCKELCS:ck:-1	killed	chk::rule_cases 
 tCKELCS	tCKELCS:ps:+1	killed	chk::rule_cases 
-tCKELCS	tCKELCS:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKELODTon_m2	tCKELODTon_m2:ck:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tCKELODTon_m2	tCKELODTon_m2:ck:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tCKELODTon_m2	tCKELODTon_m2:ps:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tCKELODTon_m2	tCKELODTon_m2:ps:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
 tCKFSPE	tCKFSPE:ck:+1	killed	chk::rule_cases 
-tCKFSPE	tCKFSPE:ck:-1	killed	chk::rule_cases 
-tCKFSPE	tCKFSPE:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKFSPE	tCKFSPE:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKFSPX	tCKFSPX:ck:+1	killed	chk::rule_cases 
-tCKFSPX	tCKFSPX:ck:-1	killed	chk::rule_cases 
-tCKFSPX	tCKFSPX:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKFSPX	tCKFSPX:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKPRECS	tCKPRECS:ck:+1	killed	chk::rule_cases 
-tCKPRECS	tCKPRECS:ck:-1	killed	chk::rule_cases 
-tCKPRECS	tCKPRECS:ps:+1	killed	chk::rule_cases 
-tCKPRECS	tCKPRECS:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
+tCKFSPX	tCKFSPX:ps:+1	killed-stage2	exact::exact_scenarios 
 tCKPSTCS	tCKPSTCS:ck:+1	killed	chk::rule_cases 
-tCKPSTCS	tCKPSTCS:ck:-1	killed	chk::rule_cases 
-tCKPSTCS	tCKPSTCS:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCKPSTCS	tCKPSTCS:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCL(abs)	tCL(abs):ck:+1	killed	chk::rule_cases 
-tCL(abs)	tCL(abs):ck:-1	killed	chk::rule_cases 
 tCL(abs)	tCL(abs):ps:+1	killed	chk::rule_cases 
-tCL(abs)	tCL(abs):ps:-1	killed	chk::rule_cases 
-tCMDCKE	tCMDCKE:ck:+1	killed	chk::rule_cases 
-tCMDCKE	tCMDCKE:ck:-1	killed	chk::rule_cases 
-tCMDCKE	tCMDCKE:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCMDCKE	tCMDCKE:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tCSCKE	tCSCKE:ck:+1	killed	chk::rule_cases 
-tCSCKE	tCSCKE:ck:-1	killed	chk::rule_cases 
-tCSCKE	tCSCKE:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCSCKE	tCSCKE:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCSCKEH	tCSCKEH:ck:+1	killed	chk::rule_cases 
-tCSCKEH	tCSCKEH:ck:-1	killed	chk::rule_cases 
-tCSCKEH	tCSCKEH:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCSCKEH	tCSCKEH:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tCS_VREF	tCS_VREF:ck:+1	killed	chk::rule_cases 
-tCS_VREF	tCS_VREF:ck:-1	killed	chk::rule_cases 
-tCS_VREF	tCS_VREF:ps:+1	killed	chk::rule_cases 
-tCS_VREF	tCS_VREF:ps:-1	killed	chk::rule_cases 
+tCSCKEH	tCSCKEH:ps:+1	killed-stage2	exact::exact_scenarios 
 tDHtrain	tDHtrain:ck:+1	killed	chk::rule_cases 
-tDHtrain	tDHtrain:ck:-1	killed	chk::rule_cases 
-tDHtrain	tDHtrain:ps:+1	killed	chk::rule_cases 
-tDHtrain	tDHtrain:ps:-1	killed	chk::rule_cases 
-tDQ7SH	tDQ7SH:ck:+1	killed	chk::rule_cases 
-tDQ7SH	tDQ7SH:ck:-1	killed	chk::rule_cases 
 tDQ7SH	tDQ7SH:ps:+1	killed	chk::rule_cases 
-tDQ7SH	tDQ7SH:ps:-1	killed	chk::rule_cases 
-tDQSCKE	tDQSCKE:ck:+1	killed	chk::rule_cases 
-tDQSCKE	tDQSCKE:ck:-1	killed	chk::rule_cases 
-tDQSCKE	tDQSCKE:ps:+1	killed	chk::rule_cases 
-tDQSCKE	tDQSCKE:ps:-1	killed	chk::rule_cases 
 tDQSH	tDQSH:ck:+1	killed	chk::rule_cases 
-tDQSH	tDQSH:ck:-1	killed	chk::rule_cases 
-tDQSH	tDQSH:ps:+1	killed	chk::rule_cases 
-tDQSH	tDQSH:ps:-1	killed	chk::rule_cases 
-tDQSICYC_max	tDQSICYC_max:ck:+1	killed	chk::rule_cases 
-tDQSICYC_max	tDQSICYC_max:ck:-1	killed	chk::rule_cases 
 tDQSICYC_max	tDQSICYC_max:ps:+1	killed	chk::rule_cases 
-tDQSICYC_max	tDQSICYC_max:ps:-1	killed	chk::rule_cases 
-tDQSICYC_min	tDQSICYC_min:ck:+1	killed	chk::rule_cases 
-tDQSICYC_min	tDQSICYC_min:ck:-1	killed	chk::rule_cases 
-tDQSICYC_min	tDQSICYC_min:ps:+1	killed	chk::rule_cases 
-tDQSICYC_min	tDQSICYC_min:ps:-1	killed	chk::rule_cases 
 tDQSL	tDQSL:ck:+1	killed	chk::rule_cases 
-tDQSL	tDQSL:ck:-1	killed	chk::rule_cases 
-tDQSL	tDQSL:ps:+1	killed	chk::rule_cases 
-tDQSL	tDQSL:ps:-1	killed	chk::rule_cases 
-tDQSS	tDQSS:ck:+1	killed	chk::rule_cases 
-tDQSS	tDQSS:ck:-1	killed	chk::rule_cases 
 tDQSS	tDQSS:ps:+1	killed	chk::rule_cases 
-tDQSS	tDQSS:ps:-1	killed	chk::rule_cases 
-tDSH	tDSH:ck:+1	killed	chk::rule_cases 
-tDSH	tDSH:ck:-1	killed	chk::rule_cases 
-tDSH	tDSH:ps:+1	killed	chk::rule_cases 
-tDSH	tDSH:ps:-1	killed	chk::rule_cases 
 tDSS	tDSS:ck:+1	killed	chk::rule_cases 
-tDSS	tDSS:ck:-1	killed	chk::rule_cases 
-tDSS	tDSS:ps:+1	killed	chk::rule_cases 
-tDSS	tDSS:ps:-1	killed	chk::rule_cases 
-tDStrain	tDStrain:ck:+1	killed	chk::rule_cases 
-tDStrain	tDStrain:ck:-1	killed	chk::rule_cases 
 tDStrain	tDStrain:ps:+1	killed	chk::rule_cases 
-tDStrain	tDStrain:ps:-1	killed	chk::rule_cases 
-tESCKE	tESCKE:ck:+1	killed	chk::rule_cases 
-tESCKE	tESCKE:ck:-1	killed	chk::rule_cases 
-tESCKE	tESCKE:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tESCKE	tESCKE:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tFAW	tFAW:ck:+1	killed	chk::rule_cases 
-tFAW	tFAW:ck:-1	killed	chk::rule_cases 
-tFAW	tFAW:ps:+1	killed	chk::rule_cases 
-tFAW	tFAW:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tFC_Long	tFC_Long:ck:+1	killed	chk::rule_cases 
-tFC_Long	tFC_Long:ck:-1	killed	chk::rule_cases 
 tFC_Long	tFC_Long:ps:+1	killed	chk::rule_cases 
-tFC_Long	tFC_Long:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tFC_Middle	tFC_Middle:ck:+1	killed	chk::rule_cases 
-tFC_Middle	tFC_Middle:ck:-1	killed	chk::rule_cases 
-tFC_Middle	tFC_Middle:ps:+1	killed	chk::rule_cases 
-tFC_Middle	tFC_Middle:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tFC_Short	tFC_Short:ck:+1	killed	chk::rule_cases 
-tFC_Short	tFC_Short:ck:-1	killed	chk::rule_cases 
-tFC_Short	tFC_Short:ps:+1	killed	chk::rule_cases 
-tFC_Short	tFC_Short:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tHZ2VREF	tHZ2VREF:ck:+1	killed	chk::rule_cases 
-tHZ2VREF	tHZ2VREF:ck:-1	killed	chk::rule_cases 
 tHZ2VREF	tHZ2VREF:ps:+1	killed	chk::rule_cases 
-tHZ2VREF	tHZ2VREF:ps:-1	killed	chk::rule_cases 
-tINIT1	tINIT1:ck:+1	killed	chk::rule_cases 
-tINIT1	tINIT1:ck:-1	killed	chk::rule_cases 
-tINIT1	tINIT1:ps:+1	killed	chk::rule_cases 
-tINIT1	tINIT1:ps:-1	killed	chk::rule_cases 
 tINIT2	tINIT2:ck:+1	killed	chk::rule_cases 
-tINIT2	tINIT2:ck:-1	killed	chk::rule_cases 
-tINIT2	tINIT2:ps:+1	killed	chk::rule_cases 
-tINIT2	tINIT2:ps:-1	killed	chk::rule_cases 
-tINIT3	tINIT3:ck:+1	killed	chk::rule_cases 
-tINIT3	tINIT3:ck:-1	killed	chk::rule_cases 
 tINIT3	tINIT3:ps:+1	killed	chk::rule_cases 
-tINIT3	tINIT3:ps:-1	killed	chk::rule_cases 
-tINIT4	tINIT4:ck:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tINIT4	tINIT4:ck:-1	killed	chk::rule_cases 
-tINIT4	tINIT4:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tINIT4	tINIT4:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tINIT5	tINIT5:ck:+1	killed	chk::rule_cases 
-tINIT5	tINIT5:ck:-1	killed	chk::rule_cases 
-tINIT5	tINIT5:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tINIT5	tINIT5:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tMPCWR	tMPCWR:ck:+1	killed	chk::rule_cases 
-tMPCWR	tMPCWR:ck:-1	killed	chk::rule_cases 
-tMPCWR	tMPCWR:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tMPCWR	tMPCWR:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tMRD	tMRD:ck:+1	killed	chk::rule_cases 
-tMRD	tMRD:ck:-1	killed	chk::rule_cases 
-tMRD	tMRD:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tMRD	tMRD:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
+tMPCWR	tMPCWR:ps:+1	killed-stage2	exact::exact_scenarios 
 tMRR	tMRR:ck:+1	killed	chk::rule_cases 
-tMRR	tMRR:ck:-1	killed	chk::rule_cases 
-tMRR	tMRR:ps:+1	killed	chk::rule_cases 
-tMRR	tMRR:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tMRRI	tMRRI:ck:+1	killed	chk::rule_cases 
-tMRRI	tMRRI:ck:-1	killed	chk::rule_cases 
-tMRRI	tMRRI:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tMRRI	tMRRI:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tMRW	tMRW:ck:+1	killed	chk::rule_cases 
-tMRW	tMRW:ck:-1	killed	chk::rule_cases 
-tMRW	tMRW:ps:+1	killed	chk::rule_cases 
-tMRW	tMRW:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
+tMRRI	tMRRI:ps:+1	killed-stage2	exact::exact_scenarios 
 tMRWCKEL	tMRWCKEL:ck:+1	killed	chk::rule_cases 
-tMRWCKEL	tMRWCKEL:ck:-1	killed	chk::rule_cases 
-tMRWCKEL	tMRWCKEL:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tMRWCKEL	tMRWCKEL:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tODToffCBT	tODToffCBT:ck:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tODToffCBT	tODToffCBT:ck:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
 tODToffCBT	tODToffCBT:ps:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tODToffCBT	tODToffCBT:ps:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tODToff_max	tODToff_max:ck:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODToff_max	tODToff_max:ck:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODToff_max	tODToff_max:ps:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODToff_max	tODToff_max:ps:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
 tODToff_min	tODToff_min:ck:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODToff_min	tODToff_min:ck:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODToff_min	tODToff_min:ps:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODToff_min	tODToff_min:ps:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODTonCBT	tODTonCBT:ck:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tODTonCBT	tODTonCBT:ck:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
 tODTonCBT	tODTonCBT:ps:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tODTonCBT	tODTonCBT:ps:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
-tODTon_max	tODTon_max:ck:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODTon_max	tODTon_max:ck:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODTon_max	tODTon_max:ps:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODTon_max	tODTon_max:ps:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
 tODTon_min	tODTon_min:ck:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODTon_min	tODTon_min:ck:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODTon_min	tODTon_min:ps:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tODTon_min	tODTon_min:ps:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
-tOSCO	tOSCO:ck:+1	killed	chk::rule_cases 
-tOSCO	tOSCO:ck:-1	killed	chk::rule_cases 
 tOSCO	tOSCO:ps:+1	killed	chk::rule_cases 
-tOSCO	tOSCO:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tPPD	tPPD:ck:+1	killed	chk::rule_cases 
-tPPD	tPPD:ck:-1	killed	chk::rule_cases 
-tPPD	tPPD:ps:+1	killed	chk::rule_cases 
-tPPD	tPPD:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tPW_RESET	tPW_RESET:ck:+1	killed	chk::rule_cases 
-tPW_RESET	tPW_RESET:ck:-1	killed	chk::rule_cases 
-tPW_RESET	tPW_RESET:ps:+1	killed	chk::rule_cases 
-tPW_RESET	tPW_RESET:ps:-1	killed	chk::rule_cases 
-tRAS	tRAS:ck:+1	killed	chk::rule_cases 
-tRAS	tRAS:ck:-1	killed	chk::rule_cases 
-tRAS	tRAS:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRAS	tRAS:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRAS(max)	tRAS(max):ck:+1	killed	chk::rule_cases 
-tRAS(max)	tRAS(max):ck:-1	killed	chk::rule_cases 
-tRAS(max)	tRAS(max):ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRAS(max)	tRAS(max):ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRC	tRC:ck:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRC	tRC:ck:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRC	tRC:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRC	tRC:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRCD	tRCD:ck:+1	killed	chk::rule_cases 
-tRCD	tRCD:ck:-1	killed	chk::rule_cases 
-tRCD	tRCD:ps:+1	killed-stage2	exact::exact_scenarios func::every_speed_class_and_density_writes_and_reads kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRCD	tRCD:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tREFI	tREFI:ck:+1	killed	chk::rule_cases 
-tREFI	tREFI:ck:-1	killed	chk::rule_cases 
-tREFI	tREFI:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tREFI	tREFI:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
+tRAS	tRAS:ps:+1	killed-stage2	exact::exact_scenarios 
+tRC	tRC:ck:+1	killed-stage2	exact::exact_scenarios 
+tRCD	tRCD:ps:+1	killed-stage2	exact::exact_scenarios func::every_speed_class_and_density_writes_and_reads 
 tREFI(burst)	tREFI(burst):ck:+1	killed	chk::rule_cases 
-tREFI(burst)	tREFI(burst):ck:-1	killed	chk::rule_cases 
-tREFI(burst)	tREFI(burst):ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tREFI(burst)	tREFI(burst):ps:-1	killed	chk::rule_cases 
-tREFI(postpone)	tREFI(postpone):ck:+1	killed	chk::rule_cases 
-tREFI(postpone)	tREFI(postpone):ck:-1	killed	chk::rule_cases 
-tREFI(postpone)	tREFI(postpone):ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tREFI(postpone)	tREFI(postpone):ps:-1	killed	chk::rule_cases 
-tRFMab	tRFMab:ck:+1	killed	chk::rule_cases 
-tRFMab	tRFMab:ck:-1	killed	chk::rule_cases 
-tRFMab	tRFMab:ps:+1	killed	chk::rule_cases 
-tRFMab	tRFMab:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
+tREFI(postpone)	tREFI(postpone):ps:+1	killed-stage2	exact::exact_scenarios 
 tRFMpb	tRFMpb:ck:+1	killed	chk::rule_cases 
-tRFMpb	tRFMpb:ck:-1	killed	chk::rule_cases 
-tRFMpb	tRFMpb:ps:+1	killed	chk::rule_cases 
-tRFMpb	tRFMpb:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRPab	tRPab:ck:+1	killed	chk::rule_cases 
-tRPab	tRPab:ck:-1	killed	chk::rule_cases 
-tRPab	tRPab:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRPab	tRPab:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRPpb	tRPpb:ck:+1	killed	chk::rule_cases 
-tRPpb	tRPpb:ck:-1	killed	chk::rule_cases 
-tRPpb	tRPpb:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRPpb	tRPpb:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
+tRPab	tRPab:ps:+1	killed-stage2	exact::exact_scenarios 
 tRRD	tRRD:ck:+1	killed	chk::rule_cases 
-tRRD	tRRD:ck:-1	killed	chk::rule_cases 
-tRRD	tRRD:ps:+1	killed	chk::rule_cases 
-tRRD	tRRD:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRTP	tRTP:ck:+1	killed	chk::rule_cases 
-tRTP	tRTP:ck:-1	killed	chk::rule_cases 
 tRTP	tRTP:ps:+1	killed	chk::rule_cases 
-tRTP	tRTP:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tRTRRD	tRTRRD:ck:+1	killed	chk::rule_cases 
-tRTRRD	tRTRRD:ck:-1	killed	chk::rule_cases 
-tRTRRD	tRTRRD:ps:+1	killed	chk::rule_cases 
-tRTRRD	tRTRRD:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tRTW	tRTW:ck:+1	killed	chk::rule_cases 
-tRTW	tRTW:ck:-1	killed	chk::rule_cases 
-tRTW	tRTW:ps:+1	killed	chk::rule_cases 
-tRTW	tRTW:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tSR	tSR:ck:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tSR	tSR:ck:-1	killed	chk::rule_cases 
-tSR	tSR:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tSR	tSR:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tVRCG_DISABLE	tVRCG_DISABLE:ck:+1	killed	chk::rule_cases 
-tVRCG_DISABLE	tVRCG_DISABLE:ck:-1	killed	chk::rule_cases 
-tVRCG_DISABLE	tVRCG_DISABLE:ps:+1	killed	chk::rule_cases 
-tVRCG_DISABLE	tVRCG_DISABLE:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
+tSR	tSR:ps:+1	killed-stage2	exact::exact_scenarios 
 tVRCG_ENABLE	tVRCG_ENABLE:ck:+1	killed	chk::rule_cases 
-tVRCG_ENABLE	tVRCG_ENABLE:ck:-1	killed	chk::rule_cases 
-tVRCG_ENABLE	tVRCG_ENABLE:ps:+1	killed	chk::rule_cases 
-tVRCG_ENABLE	tVRCG_ENABLE:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tVREFCA2_LONG	tVREFCA2_LONG:ck:+1	killed	chk::rule_cases 
-tVREFCA2_LONG	tVREFCA2_LONG:ck:-1	killed	chk::rule_cases 
 tVREFCA2_LONG	tVREFCA2_LONG:ps:+1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
-tVREFCA2_LONG	tVREFCA2_LONG:ps:-1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
-tVREFCA2_MIDDLE	tVREFCA2_MIDDLE:ck:+1	killed	chk::rule_cases 
-tVREFCA2_MIDDLE	tVREFCA2_MIDDLE:ck:-1	killed	chk::rule_cases 
-tVREFCA2_MIDDLE	tVREFCA2_MIDDLE:ps:+1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
-tVREFCA2_MIDDLE	tVREFCA2_MIDDLE:ps:-1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
 tVREFCA2_SHORT	tVREFCA2_SHORT:ck:+1	killed	chk::rule_cases 
-tVREFCA2_SHORT	tVREFCA2_SHORT:ck:-1	killed	chk::rule_cases 
-tVREFCA2_SHORT	tVREFCA2_SHORT:ps:+1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
-tVREFCA2_SHORT	tVREFCA2_SHORT:ps:-1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
-tVREFCA_LONG	tVREFCA_LONG:ck:+1	killed	chk::rule_cases 
-tVREFCA_LONG	tVREFCA_LONG:ck:-1	killed	chk::rule_cases 
-tVREFCA_LONG	tVREFCA_LONG:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tVREFCA_LONG	tVREFCA_LONG:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tVREFCA_SHORT	tVREFCA_SHORT:ck:+1	killed	chk::rule_cases 
-tVREFCA_SHORT	tVREFCA_SHORT:ck:-1	killed	chk::rule_cases 
-tVREFCA_SHORT	tVREFCA_SHORT:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tVREFCA_SHORT	tVREFCA_SHORT:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
+tVREFCA_LONG	tVREFCA_LONG:ps:+1	killed-stage2	exact::exact_scenarios 
 tWLDQSEN	tWLDQSEN:ck:+1	killed	chk::rule_cases 
-tWLDQSEN	tWLDQSEN:ck:-1	killed	chk::rule_cases 
-tWLDQSEN	tWLDQSEN:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tWLDQSEN	tWLDQSEN:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tWLH	tWLH:ck:+1	killed	chk::rule_cases 
-tWLH	tWLH:ck:-1	killed	chk::rule_cases 
 tWLH	tWLH:ps:+1	killed	chk::rule_cases 
-tWLH	tWLH:ps:-1	killed	chk::rule_cases 
-tWLMRD	tWLMRD:ck:+1	killed	chk::rule_cases 
-tWLMRD	tWLMRD:ck:-1	killed	chk::rule_cases 
-tWLMRD	tWLMRD:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tWLMRD	tWLMRD:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tWLS	tWLS:ck:+1	killed	chk::rule_cases 
-tWLS	tWLS:ck:-1	killed	chk::rule_cases 
-tWLS	tWLS:ps:+1	killed	chk::rule_cases 
-tWLS	tWLS:ps:-1	killed	chk::rule_cases 
-tWPRE	tWPRE:ck:+1	killed	chk::rule_cases 
-tWPRE	tWPRE:ck:-1	killed	chk::rule_cases 
 tWPRE	tWPRE:ps:+1	killed	chk::rule_cases 
-tWPRE	tWPRE:ps:-1	killed	chk::rule_cases 
-tWPST	tWPST:ck:+1	killed	chk::rule_cases 
-tWPST	tWPST:ck:-1	killed	chk::rule_cases 
-tWPST	tWPST:ps:+1	killed	chk::rule_cases 
-tWPST	tWPST:ps:-1	killed	chk::rule_cases 
 tWR	tWR:ck:+1	killed	chk::rule_cases 
-tWR	tWR:ck:-1	killed	chk::rule_cases 
-tWR	tWR:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tWR	tWR:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tWRWTR	tWRWTR:ck:+1	killed	chk::rule_cases 
-tWRWTR	tWRWTR:ck:-1	killed	chk::rule_cases 
 tWRWTR	tWRWTR:ps:+1	killed	chk::rule_cases 
-tWRWTR	tWRWTR:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tWTR	tWTR:ck:+1	killed	chk::rule_cases 
-tWTR	tWTR:ck:-1	killed	chk::rule_cases 
-tWTR	tWTR:ps:+1	killed	chk::rule_cases 
-tWTR	tWTR:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tXCBT_Long	tXCBT_Long:ck:+1	killed	chk::rule_cases 
-tXCBT_Long	tXCBT_Long:ck:-1	killed	chk::rule_cases 
-tXCBT_Long	tXCBT_Long:ps:+1	killed	chk::rule_cases 
-tXCBT_Long	tXCBT_Long:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tXCBT_Middle	tXCBT_Middle:ck:+1	killed	chk::rule_cases 
-tXCBT_Middle	tXCBT_Middle:ck:-1	killed	chk::rule_cases 
 tXCBT_Middle	tXCBT_Middle:ps:+1	killed	chk::rule_cases 
-tXCBT_Middle	tXCBT_Middle:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tXCBT_Short	tXCBT_Short:ck:+1	killed	chk::rule_cases 
-tXCBT_Short	tXCBT_Short:ck:-1	killed	chk::rule_cases 
-tXCBT_Short	tXCBT_Short:ps:+1	killed	chk::rule_cases 
-tXCBT_Short	tXCBT_Short:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tXP	tXP:ck:+1	killed	chk::rule_cases 
-tXP	tXP:ck:-1	killed	chk::rule_cases 
-tXP	tXP:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tXP	tXP:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tXSR	tXSR:ck:+1	killed	chk::rule_cases 
-tXSR	tXSR:ck:-1	killed	chk::rule_cases 
 tXSR	tXSR:ps:+1	killed	chk::rule_cases 
-tXSR	tXSR:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tXSR_abort	tXSR_abort:ck:+1	killed	chk::rule_cases 
-tXSR_abort	tXSR_abort:ck:-1	killed	chk::rule_cases 
-tXSR_abort	tXSR_abort:ps:+1	killed	chk::rule_cases 
-tXSR_abort	tXSR_abort:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
 tZQCAL	tZQCAL:ck:+1	killed	chk::rule_cases 
-tZQCAL	tZQCAL:ck:-1	killed	chk::rule_cases 
-tZQCAL	tZQCAL:ps:+1	killed	chk::rule_cases 
-tZQCAL	tZQCAL:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tZQCKE	tZQCKE:ck:+1	killed	chk::rule_cases 
-tZQCKE	tZQCKE:ck:-1	killed	chk::rule_cases 
-tZQCKE	tZQCKE:ps:+1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tZQCKE	tZQCKE:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tZQLAT	tZQLAT:ck:+1	killed	chk::rule_cases 
-tZQLAT	tZQLAT:ck:-1	killed	chk::rule_cases 
-tZQLAT	tZQLAT:ps:+1	killed	chk::rule_cases 
-tZQLAT	tZQLAT:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
+tZQCKE	tZQCKE:ps:+1	killed-stage2	exact::exact_scenarios 
 tZQRESET	tZQRESET:ck:+1	killed	chk::rule_cases 
-tZQRESET	tZQRESET:ck:-1	killed	chk::rule_cases 
-tZQRESET	tZQRESET:ps:+1	killed	chk::rule_cases 
-tZQRESET	tZQRESET:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
-tpbR2pbR	tpbR2pbR:ck:+1	killed	chk::rule_cases 
-tpbR2pbR	tpbR2pbR:ck:-1	killed	chk::rule_cases 
 tpbR2pbR	tpbR2pbR:ps:+1	killed	chk::rule_cases 
-tpbR2pbR	tpbR2pbR:ps:-1	killed-stage2	exact::exact_scenarios kat::every_looked_up_timing_row_exists_for_every_configuration 
+AP(precharge)	AP(precharge):ck:-1	killed	chk::rule_cases 
+RAAMMT	RAAMMT:ps:-1	killed	chk::rule_cases 
+TdIVW_total	TdIVW_total:ck:-1	killed	chk::rule_cases 
+tAD2DQ7	tAD2DQ7:ps:-1	killed	chk::rule_cases 
+tADSPW	tADSPW:ck:-1	killed	chk::rule_cases 
+tCACD_m2	tCACD_m2:ps:-1	killed-stage2	exact::exact_scenarios 
+tCBTRTW	tCBTRTW:ck:-1	killed	chk::rule_cases 
+tCCD	tCCD:ps:-1	killed-stage2	exact::exact_scenarios 
+tCH(abs)	tCH(abs):ck:-1	killed	chk::rule_cases 
+tCK(abs)	tCK(abs):ps:-1	killed	chk::rule_cases 
+tCKE	tCKE:ck:-1	killed	chk::rule_cases 
+tCKEHCS	tCKEHCS:ps:-1	killed-stage2	exact::exact_scenarios 
+tCKELCK	tCKELCK:ck:-1	killed	chk::rule_cases 
+tCKELCS	tCKELCS:ps:-1	killed-stage2	exact::exact_scenarios 
+tCKFSPE	tCKFSPE:ck:-1	killed	chk::rule_cases 
+tCKFSPX	tCKFSPX:ps:-1	killed-stage2	exact::exact_scenarios 
+tCKPSTCS	tCKPSTCS:ck:-1	killed	chk::rule_cases 
+tCL(abs)	tCL(abs):ps:-1	killed	chk::rule_cases 
+tCSCKE	tCSCKE:ck:-1	killed	chk::rule_cases 
+tCSCKEH	tCSCKEH:ps:-1	killed-stage2	exact::exact_scenarios 
+tDHtrain	tDHtrain:ck:-1	killed	chk::rule_cases 
+tDQ7SH	tDQ7SH:ps:-1	killed	chk::rule_cases 
+tDQSH	tDQSH:ck:-1	killed	chk::rule_cases 
+tDQSICYC_max	tDQSICYC_max:ps:-1	killed	chk::rule_cases 
+tDQSL	tDQSL:ck:-1	killed	chk::rule_cases 
+tDQSS	tDQSS:ps:-1	killed	chk::rule_cases 
+tDSS	tDSS:ck:-1	killed	chk::rule_cases 
+tDStrain	tDStrain:ps:-1	killed	chk::rule_cases 
+tFAW	tFAW:ck:-1	killed	chk::rule_cases 
+tFC_Long	tFC_Long:ps:-1	killed-stage2	exact::exact_scenarios 
+tFC_Short	tFC_Short:ck:-1	killed	chk::rule_cases 
+tHZ2VREF	tHZ2VREF:ps:-1	killed	chk::rule_cases 
+tINIT2	tINIT2:ck:-1	killed	chk::rule_cases 
+tINIT3	tINIT3:ps:-1	killed	chk::rule_cases 
+tINIT5	tINIT5:ck:-1	killed	chk::rule_cases 
+tMPCWR	tMPCWR:ps:-1	killed-stage2	exact::exact_scenarios 
+tMRR	tMRR:ck:-1	killed	chk::rule_cases 
+tMRRI	tMRRI:ps:-1	killed-stage2	exact::exact_scenarios 
+tMRWCKEL	tMRWCKEL:ck:-1	killed	chk::rule_cases 
+tODToffCBT	tODToffCBT:ps:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tODToff_min	tODToff_min:ck:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tODTonCBT	tODTonCBT:ps:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tODTon_min	tODTon_min:ck:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tOSCO	tOSCO:ps:-1	killed-stage2	exact::exact_scenarios 
+tPW_RESET	tPW_RESET:ck:-1	killed	chk::rule_cases 
+tRAS	tRAS:ps:-1	killed-stage2	exact::exact_scenarios 
+tRC	tRC:ck:-1	killed-stage2	exact::exact_scenarios 
+tRCD	tRCD:ps:-1	killed-stage2	exact::exact_scenarios 
+tREFI(burst)	tREFI(burst):ck:-1	killed	chk::rule_cases 
+tREFI(postpone)	tREFI(postpone):ps:-1	killed	chk::rule_cases 
+tRFMpb	tRFMpb:ck:-1	killed	chk::rule_cases 
+tRPab	tRPab:ps:-1	killed-stage2	exact::exact_scenarios 
+tRRD	tRRD:ck:-1	killed	chk::rule_cases 
+tRTP	tRTP:ps:-1	killed-stage2	exact::exact_scenarios 
+tRTW	tRTW:ck:-1	killed	chk::rule_cases 
+tSR	tSR:ps:-1	killed-stage2	exact::exact_scenarios 
+tVRCG_ENABLE	tVRCG_ENABLE:ck:-1	killed	chk::rule_cases 
+tVREFCA2_LONG	tVREFCA2_LONG:ps:-1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
+tVREFCA2_SHORT	tVREFCA2_SHORT:ck:-1	killed	chk::rule_cases 
+tVREFCA_LONG	tVREFCA_LONG:ps:-1	killed-stage2	exact::exact_scenarios 
+tWLDQSEN	tWLDQSEN:ck:-1	killed	chk::rule_cases 
+tWLH	tWLH:ps:-1	killed	chk::rule_cases 
+tWLS	tWLS:ck:-1	killed	chk::rule_cases 
+tWPRE	tWPRE:ps:-1	killed	chk::rule_cases 
+tWR	tWR:ck:-1	killed	chk::rule_cases 
+tWRWTR	tWRWTR:ps:-1	killed-stage2	exact::exact_scenarios 
+tXCBT_Long	tXCBT_Long:ck:-1	killed	chk::rule_cases 
+tXCBT_Middle	tXCBT_Middle:ps:-1	killed-stage2	exact::exact_scenarios 
+tXP	tXP:ck:-1	killed	chk::rule_cases 
+tXSR	tXSR:ps:-1	killed-stage2	exact::exact_scenarios 
+tZQCAL	tZQCAL:ck:-1	killed	chk::rule_cases 
+tZQCKE	tZQCKE:ps:-1	killed-stage2	exact::exact_scenarios 
+tZQRESET	tZQRESET:ck:-1	killed	chk::rule_cases 
+tpbR2pbR	tpbR2pbR:ps:-1	killed-stage2	exact::exact_scenarios 
+AP(precharge)	AP(precharge):ps:+1	killed-stage2	exact::exact_scenarios 
+RAA_dec	RAA_dec:ck:+1	killed	chk::rule_cases 
+TdIVW_total	TdIVW_total:ps:+1	killed	chk::rule_cases 
+tADR	tADR:ck:+1	killed	chk::rule_cases 
+tADSPW	tADSPW:ps:+1	killed	chk::rule_cases 
+tCAENT	tCAENT:ck:+1	killed	chk::rule_cases 
+tCBTRTW	tCBTRTW:ps:+1	killed-stage2	exact::exact_scenarios 
+tCCDMW	tCCDMW:ck:+1	killed	chk::rule_cases 
+tCH(abs)	tCH(abs):ps:+1	killed	chk::rule_cases 
+tCKCKEH	tCKCKEH:ck:+1	killed	chk::rule_cases 
+tCKE	tCKE:ps:+1	killed	chk::rule_cases 
+tCKEHODToff	tCKEHODToff:ck:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tCKELCK	tCKELCK:ps:+1	killed-stage2	exact::exact_scenarios 
+tCKELODTon_m2	tCKELODTon_m2:ck:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tCKFSPE	tCKFSPE:ps:+1	killed-stage2	exact::exact_scenarios 
+tCKPRECS	tCKPRECS:ck:+1	killed	chk::rule_cases 
+tCKPSTCS	tCKPSTCS:ps:+1	killed-stage2	exact::exact_scenarios 
+tCMDCKE	tCMDCKE:ck:+1	killed	chk::rule_cases 
+tCSCKE	tCSCKE:ps:+1	killed-stage2	exact::exact_scenarios 
+tCS_VREF	tCS_VREF:ck:+1	killed	chk::rule_cases 
+tDHtrain	tDHtrain:ps:+1	killed	chk::rule_cases 
+tDQSCKE	tDQSCKE:ck:+1	killed	chk::rule_cases 
+tDQSH	tDQSH:ps:+1	killed	chk::rule_cases 
+tDQSICYC_min	tDQSICYC_min:ck:+1	killed	chk::rule_cases 
+tDQSL	tDQSL:ps:+1	killed	chk::rule_cases 
+tDSH	tDSH:ck:+1	killed	chk::rule_cases 
+tDSS	tDSS:ps:+1	killed	chk::rule_cases 
+tESCKE	tESCKE:ck:+1	killed	chk::rule_cases 
+tFAW	tFAW:ps:+1	killed	chk::rule_cases 
+tFC_Middle	tFC_Middle:ck:+1	killed	chk::rule_cases 
+tFC_Short	tFC_Short:ps:+1	killed	chk::rule_cases 
+tINIT1	tINIT1:ck:+1	killed	chk::rule_cases 
+tINIT2	tINIT2:ps:+1	killed	chk::rule_cases 
+tINIT4	tINIT4:ck:+1	killed-stage2	exact::exact_scenarios 
+tINIT5	tINIT5:ps:+1	killed-stage2	exact::exact_scenarios 
+tMRD	tMRD:ck:+1	killed	chk::rule_cases 
+tMRR	tMRR:ps:+1	killed	chk::rule_cases 
+tMRW	tMRW:ck:+1	killed	chk::rule_cases 
+tMRWCKEL	tMRWCKEL:ps:+1	killed-stage2	exact::exact_scenarios 
+tODToff_max	tODToff_max:ck:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tODToff_min	tODToff_min:ps:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tODTon_max	tODTon_max:ck:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tODTon_min	tODTon_min:ps:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tPPD	tPPD:ck:+1	killed	chk::rule_cases 
+tPW_RESET	tPW_RESET:ps:+1	killed	chk::rule_cases 
+tRAS(max)	tRAS(max):ck:+1	killed	chk::rule_cases 
+tRC	tRC:ps:+1	killed-stage2	exact::exact_scenarios 
+tREFI	tREFI:ck:+1	killed	chk::rule_cases 
+tREFI(burst)	tREFI(burst):ps:+1	killed-stage2	exact::exact_scenarios 
+tRFMab	tRFMab:ck:+1	killed	chk::rule_cases 
+tRFMpb	tRFMpb:ps:+1	killed	chk::rule_cases 
+tRPpb	tRPpb:ck:+1	killed	chk::rule_cases 
+tRRD	tRRD:ps:+1	killed	chk::rule_cases 
+tRTRRD	tRTRRD:ck:+1	killed	chk::rule_cases 
+tRTW	tRTW:ps:+1	killed	chk::rule_cases 
+tVRCG_DISABLE	tVRCG_DISABLE:ck:+1	killed	chk::rule_cases 
+tVRCG_ENABLE	tVRCG_ENABLE:ps:+1	killed	chk::rule_cases 
+tVREFCA2_MIDDLE	tVREFCA2_MIDDLE:ck:+1	killed	chk::rule_cases 
+tVREFCA2_SHORT	tVREFCA2_SHORT:ps:+1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
+tVREFCA_SHORT	tVREFCA_SHORT:ck:+1	killed	chk::rule_cases 
+tWLDQSEN	tWLDQSEN:ps:+1	killed-stage2	exact::exact_scenarios 
+tWLMRD	tWLMRD:ck:+1	killed	chk::rule_cases 
+tWLS	tWLS:ps:+1	killed	chk::rule_cases 
+tWPST	tWPST:ck:+1	killed	chk::rule_cases 
+tWR	tWR:ps:+1	killed-stage2	exact::exact_scenarios 
+tWTR	tWTR:ck:+1	killed	chk::rule_cases 
+tXCBT_Long	tXCBT_Long:ps:+1	killed	chk::rule_cases 
+tXCBT_Short	tXCBT_Short:ck:+1	killed	chk::rule_cases 
+tXP	tXP:ps:+1	killed-stage2	exact::exact_scenarios 
+tXSR_abort	tXSR_abort:ck:+1	killed	chk::rule_cases 
+tZQCAL	tZQCAL:ps:+1	killed	chk::rule_cases 
+tZQLAT	tZQLAT:ck:+1	killed	chk::rule_cases 
+tZQRESET	tZQRESET:ps:+1	killed	chk::rule_cases 
+AP(precharge)	AP(precharge):ps:-1	killed-stage2	exact::exact_scenarios 
+RAA_dec	RAA_dec:ck:-1	killed	chk::rule_cases 
+TdIVW_total	TdIVW_total:ps:-1	killed-stage2	exact::exact_scenarios 
+tADR	tADR:ck:-1	killed	chk::rule_cases 
+tADSPW	tADSPW:ps:-1	killed	chk::rule_cases 
+tCAENT	tCAENT:ck:-1	killed	chk::rule_cases 
+tCBTRTW	tCBTRTW:ps:-1	killed-stage2	exact::exact_scenarios 
+tCCDMW	tCCDMW:ck:-1	killed	chk::rule_cases 
+tCH(abs)	tCH(abs):ps:-1	killed	chk::rule_cases 
+tCKCKEH	tCKCKEH:ck:-1	killed	chk::rule_cases 
+tCKE	tCKE:ps:-1	killed-stage2	exact::exact_scenarios 
+tCKEHODToff	tCKEHODToff:ck:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tCKELCK	tCKELCK:ps:-1	killed-stage2	exact::exact_scenarios 
+tCKELODTon_m2	tCKELODTon_m2:ck:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tCKFSPE	tCKFSPE:ps:-1	killed-stage2	exact::exact_scenarios 
+tCKPRECS	tCKPRECS:ck:-1	killed	chk::rule_cases 
+tCKPSTCS	tCKPSTCS:ps:-1	killed-stage2	exact::exact_scenarios 
+tCMDCKE	tCMDCKE:ck:-1	killed	chk::rule_cases 
+tCSCKE	tCSCKE:ps:-1	killed-stage2	exact::exact_scenarios 
+tCS_VREF	tCS_VREF:ck:-1	killed	chk::rule_cases 
+tDHtrain	tDHtrain:ps:-1	killed	chk::rule_cases 
+tDQSCKE	tDQSCKE:ck:-1	killed	chk::rule_cases 
+tDQSH	tDQSH:ps:-1	killed	chk::rule_cases 
+tDQSICYC_min	tDQSICYC_min:ck:-1	killed	chk::rule_cases 
+tDQSL	tDQSL:ps:-1	killed	chk::rule_cases 
+tDSH	tDSH:ck:-1	killed	chk::rule_cases 
+tDSS	tDSS:ps:-1	killed	chk::rule_cases 
+tESCKE	tESCKE:ck:-1	killed	chk::rule_cases 
+tFAW	tFAW:ps:-1	killed-stage2	exact::exact_scenarios 
+tFC_Middle	tFC_Middle:ck:-1	killed	chk::rule_cases 
+tFC_Short	tFC_Short:ps:-1	killed-stage2	exact::exact_scenarios 
+tINIT1	tINIT1:ck:-1	killed	chk::rule_cases 
+tINIT2	tINIT2:ps:-1	killed	chk::rule_cases 
+tINIT4	tINIT4:ck:-1	killed	chk::rule_cases 
+tINIT5	tINIT5:ps:-1	killed-stage2	exact::exact_scenarios 
+tMRD	tMRD:ck:-1	killed	chk::rule_cases 
+tMRR	tMRR:ps:-1	killed-stage2	exact::exact_scenarios 
+tMRW	tMRW:ck:-1	killed	chk::rule_cases 
+tMRWCKEL	tMRWCKEL:ps:-1	killed-stage2	exact::exact_scenarios 
+tODToff_max	tODToff_max:ck:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tODToff_min	tODToff_min:ps:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tODTon_max	tODTon_max:ck:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tODTon_min	tODTon_min:ps:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tPPD	tPPD:ck:-1	killed	chk::rule_cases 
+tPW_RESET	tPW_RESET:ps:-1	killed	chk::rule_cases 
+tRAS(max)	tRAS(max):ck:-1	killed	chk::rule_cases 
+tRC	tRC:ps:-1	killed-stage2	exact::exact_scenarios 
+tREFI	tREFI:ck:-1	killed	chk::rule_cases 
+tREFI(burst)	tREFI(burst):ps:-1	killed	chk::rule_cases 
+tRFMab	tRFMab:ck:-1	killed	chk::rule_cases 
+tRFMpb	tRFMpb:ps:-1	killed-stage2	exact::exact_scenarios 
+tRPpb	tRPpb:ck:-1	killed	chk::rule_cases 
+tRRD	tRRD:ps:-1	killed-stage2	exact::exact_scenarios 
+tRTRRD	tRTRRD:ck:-1	killed	chk::rule_cases 
+tRTW	tRTW:ps:-1	killed-stage2	exact::exact_scenarios 
+tVRCG_DISABLE	tVRCG_DISABLE:ck:-1	killed	chk::rule_cases 
+tVRCG_ENABLE	tVRCG_ENABLE:ps:-1	killed-stage2	exact::exact_scenarios 
+tVREFCA2_MIDDLE	tVREFCA2_MIDDLE:ck:-1	killed	chk::rule_cases 
+tVREFCA2_SHORT	tVREFCA2_SHORT:ps:-1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
+tVREFCA_SHORT	tVREFCA_SHORT:ck:-1	killed	chk::rule_cases 
+tWLDQSEN	tWLDQSEN:ps:-1	killed-stage2	exact::exact_scenarios 
+tWLMRD	tWLMRD:ck:-1	killed	chk::rule_cases 
+tWLS	tWLS:ps:-1	killed	chk::rule_cases 
+tWPST	tWPST:ck:-1	killed	chk::rule_cases 
+tWR	tWR:ps:-1	killed-stage2	exact::exact_scenarios 
+tWTR	tWTR:ck:-1	killed	chk::rule_cases 
+tXCBT_Long	tXCBT_Long:ps:-1	killed-stage2	exact::exact_scenarios 
+tXCBT_Short	tXCBT_Short:ck:-1	killed	chk::rule_cases 
+tXP	tXP:ps:-1	killed-stage2	exact::exact_scenarios 
+tXSR_abort	tXSR_abort:ck:-1	killed	chk::rule_cases 
+tZQCAL	tZQCAL:ps:-1	killed-stage2	exact::exact_scenarios 
+tZQLAT	tZQLAT:ck:-1	killed	chk::rule_cases 
+tZQRESET	tZQRESET:ps:-1	killed-stage2	exact::exact_scenarios 
+RAAMMT	RAAMMT:ck:+1	killed	chk::rule_cases 
+RAA_dec	RAA_dec:ps:+1	killed	chk::rule_cases 
+tAD2DQ7	tAD2DQ7:ck:+1	killed	chk::rule_cases 
+tADR	tADR:ps:+1	killed	chk::rule_cases 
+tCACD_m2	tCACD_m2:ck:+1	killed	chk::rule_cases 
+tCAENT	tCAENT:ps:+1	killed	chk::rule_cases 
+tCCD	tCCD:ck:+1	killed	chk::rule_cases 
+tCCDMW	tCCDMW:ps:+1	killed	chk::rule_cases 
+tCK(abs)	tCK(abs):ck:+1	killed	chk::rule_cases 
+tCKCKEH	tCKCKEH:ps:+1	killed-stage2	exact::exact_scenarios 
+tCKEHCS	tCKEHCS:ck:+1	killed	chk::rule_cases 
+tCKEHODToff	tCKEHODToff:ps:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tCKELCS	tCKELCS:ck:+1	killed	chk::rule_cases 
+tCKELODTon_m2	tCKELODTon_m2:ps:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tCKFSPX	tCKFSPX:ck:+1	killed	chk::rule_cases 
+tCKPRECS	tCKPRECS:ps:+1	killed	chk::rule_cases 
+tCL(abs)	tCL(abs):ck:+1	killed	chk::rule_cases 
+tCMDCKE	tCMDCKE:ps:+1	killed-stage2	exact::exact_scenarios 
+tCSCKEH	tCSCKEH:ck:+1	killed	chk::rule_cases 
+tCS_VREF	tCS_VREF:ps:+1	killed	chk::rule_cases 
+tDQ7SH	tDQ7SH:ck:+1	killed	chk::rule_cases 
+tDQSCKE	tDQSCKE:ps:+1	killed	chk::rule_cases 
+tDQSICYC_max	tDQSICYC_max:ck:+1	killed	chk::rule_cases 
+tDQSICYC_min	tDQSICYC_min:ps:+1	killed	chk::rule_cases 
+tDQSS	tDQSS:ck:+1	killed	chk::rule_cases 
+tDSH	tDSH:ps:+1	killed	chk::rule_cases 
+tDStrain	tDStrain:ck:+1	killed	chk::rule_cases 
+tESCKE	tESCKE:ps:+1	killed-stage2	exact::exact_scenarios 
+tFC_Long	tFC_Long:ck:+1	killed	chk::rule_cases 
+tFC_Middle	tFC_Middle:ps:+1	killed	chk::rule_cases 
+tHZ2VREF	tHZ2VREF:ck:+1	killed	chk::rule_cases 
+tINIT1	tINIT1:ps:+1	killed	chk::rule_cases 
+tINIT3	tINIT3:ck:+1	killed	chk::rule_cases 
+tINIT4	tINIT4:ps:+1	killed-stage2	exact::exact_scenarios 
+tMPCWR	tMPCWR:ck:+1	killed	chk::rule_cases 
+tMRD	tMRD:ps:+1	killed-stage2	exact::exact_scenarios 
+tMRRI	tMRRI:ck:+1	killed	chk::rule_cases 
+tMRW	tMRW:ps:+1	killed	chk::rule_cases 
+tODToffCBT	tODToffCBT:ck:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tODToff_max	tODToff_max:ps:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tODTonCBT	tODTonCBT:ck:+1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tODTon_max	tODTon_max:ps:+1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tOSCO	tOSCO:ck:+1	killed	chk::rule_cases 
+tPPD	tPPD:ps:+1	killed	chk::rule_cases 
+tRAS	tRAS:ck:+1	killed	chk::rule_cases 
+tRAS(max)	tRAS(max):ps:+1	killed-stage2	exact::exact_scenarios 
+tRCD	tRCD:ck:+1	killed	chk::rule_cases 
+tREFI	tREFI:ps:+1	killed-stage2	exact::exact_scenarios 
+tREFI(postpone)	tREFI(postpone):ck:+1	killed	chk::rule_cases 
+tRFMab	tRFMab:ps:+1	killed	chk::rule_cases 
+tRPab	tRPab:ck:+1	killed	chk::rule_cases 
+tRPpb	tRPpb:ps:+1	killed-stage2	exact::exact_scenarios 
+tRTP	tRTP:ck:+1	killed	chk::rule_cases 
+tRTRRD	tRTRRD:ps:+1	killed	chk::rule_cases 
+tSR	tSR:ck:+1	killed-stage2	exact::exact_scenarios 
+tVRCG_DISABLE	tVRCG_DISABLE:ps:+1	killed	chk::rule_cases 
+tVREFCA2_LONG	tVREFCA2_LONG:ck:+1	killed	chk::rule_cases 
+tVREFCA2_MIDDLE	tVREFCA2_MIDDLE:ps:+1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
+tVREFCA_LONG	tVREFCA_LONG:ck:+1	killed	chk::rule_cases 
+tVREFCA_SHORT	tVREFCA_SHORT:ps:+1	killed-stage2	exact::exact_scenarios 
+tWLH	tWLH:ck:+1	killed	chk::rule_cases 
+tWLMRD	tWLMRD:ps:+1	killed-stage2	exact::exact_scenarios 
+tWPRE	tWPRE:ck:+1	killed	chk::rule_cases 
+tWPST	tWPST:ps:+1	killed	chk::rule_cases 
+tWRWTR	tWRWTR:ck:+1	killed	chk::rule_cases 
+tWTR	tWTR:ps:+1	killed	chk::rule_cases 
+tXCBT_Middle	tXCBT_Middle:ck:+1	killed	chk::rule_cases 
+tXCBT_Short	tXCBT_Short:ps:+1	killed	chk::rule_cases 
+tXSR	tXSR:ck:+1	killed	chk::rule_cases 
+tXSR_abort	tXSR_abort:ps:+1	killed	chk::rule_cases 
+tZQCKE	tZQCKE:ck:+1	killed	chk::rule_cases 
+tZQLAT	tZQLAT:ps:+1	killed	chk::rule_cases 
+tpbR2pbR	tpbR2pbR:ck:+1	killed	chk::rule_cases 
+RAAMMT	RAAMMT:ck:-1	killed	chk::rule_cases 
+RAA_dec	RAA_dec:ps:-1	killed	chk::rule_cases 
+tAD2DQ7	tAD2DQ7:ck:-1	killed	chk::rule_cases 
+tADR	tADR:ps:-1	killed	chk::rule_cases 
+tCACD_m2	tCACD_m2:ck:-1	killed	chk::rule_cases 
+tCAENT	tCAENT:ps:-1	killed	chk::rule_cases 
+tCCD	tCCD:ck:-1	killed	chk::rule_cases 
+tCCDMW	tCCDMW:ps:-1	killed-stage2	exact::exact_scenarios 
+tCK(abs)	tCK(abs):ck:-1	killed	chk::rule_cases 
+tCKCKEH	tCKCKEH:ps:-1	killed-stage2	exact::exact_scenarios 
+tCKEHCS	tCKEHCS:ck:-1	killed	chk::rule_cases 
+tCKEHODToff	tCKEHODToff:ps:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tCKELCS	tCKELCS:ck:-1	killed	chk::rule_cases 
+tCKELODTon_m2	tCKELODTon_m2:ps:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tCKFSPX	tCKFSPX:ck:-1	killed	chk::rule_cases 
+tCKPRECS	tCKPRECS:ps:-1	killed-stage2	exact::exact_scenarios 
+tCL(abs)	tCL(abs):ck:-1	killed	chk::rule_cases 
+tCMDCKE	tCMDCKE:ps:-1	killed-stage2	exact::exact_scenarios 
+tCSCKEH	tCSCKEH:ck:-1	killed	chk::rule_cases 
+tCS_VREF	tCS_VREF:ps:-1	killed	chk::rule_cases 
+tDQ7SH	tDQ7SH:ck:-1	killed	chk::rule_cases 
+tDQSCKE	tDQSCKE:ps:-1	killed	chk::rule_cases 
+tDQSICYC_max	tDQSICYC_max:ck:-1	killed	chk::rule_cases 
+tDQSICYC_min	tDQSICYC_min:ps:-1	killed	chk::rule_cases 
+tDQSS	tDQSS:ck:-1	killed	chk::rule_cases 
+tDSH	tDSH:ps:-1	killed	chk::rule_cases 
+tDStrain	tDStrain:ck:-1	killed	chk::rule_cases 
+tESCKE	tESCKE:ps:-1	killed-stage2	exact::exact_scenarios 
+tFC_Long	tFC_Long:ck:-1	killed	chk::rule_cases 
+tFC_Middle	tFC_Middle:ps:-1	killed-stage2	exact::exact_scenarios 
+tHZ2VREF	tHZ2VREF:ck:-1	killed	chk::rule_cases 
+tINIT1	tINIT1:ps:-1	killed	chk::rule_cases 
+tINIT3	tINIT3:ck:-1	killed	chk::rule_cases 
+tINIT4	tINIT4:ps:-1	killed-stage2	exact::exact_scenarios 
+tMPCWR	tMPCWR:ck:-1	killed	chk::rule_cases 
+tMRD	tMRD:ps:-1	killed-stage2	exact::exact_scenarios 
+tMRRI	tMRRI:ck:-1	killed	chk::rule_cases 
+tMRW	tMRW:ps:-1	killed-stage2	exact::exact_scenarios 
+tODToffCBT	tODToffCBT:ck:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tODToff_max	tODToff_max:ps:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tODTonCBT	tODTonCBT:ck:-1	killed-stage2	cbt2::cbt_mode_2_termination_timing_to_the_picosecond 
+tODTon_max	tODTon_max:ps:-1	killed-stage2	cbt2::write_odt_follows_odtlon_odtloff_to_the_picosecond 
+tOSCO	tOSCO:ck:-1	killed	chk::rule_cases 
+tPPD	tPPD:ps:-1	killed-stage2	exact::exact_scenarios 
+tRAS	tRAS:ck:-1	killed	chk::rule_cases 
+tRAS(max)	tRAS(max):ps:-1	killed-stage2	exact::exact_scenarios 
+tRCD	tRCD:ck:-1	killed	chk::rule_cases 
+tREFI	tREFI:ps:-1	killed-stage2	exact::exact_scenarios 
+tREFI(postpone)	tREFI(postpone):ck:-1	killed	chk::rule_cases 
+tRFMab	tRFMab:ps:-1	killed-stage2	exact::exact_scenarios 
+tRPab	tRPab:ck:-1	killed	chk::rule_cases 
+tRPpb	tRPpb:ps:-1	killed-stage2	exact::exact_scenarios 
+tRTP	tRTP:ck:-1	killed	chk::rule_cases 
+tRTRRD	tRTRRD:ps:-1	killed-stage2	exact::exact_scenarios 
+tSR	tSR:ck:-1	killed	chk::rule_cases 
+tVRCG_DISABLE	tVRCG_DISABLE:ps:-1	killed-stage2	exact::exact_scenarios 
+tVREFCA2_LONG	tVREFCA2_LONG:ck:-1	killed	chk::rule_cases 
+tVREFCA2_MIDDLE	tVREFCA2_MIDDLE:ps:-1	killed-stage2	cbt2::settling_boundaries_to_the_picosecond 
+tVREFCA_LONG	tVREFCA_LONG:ck:-1	killed	chk::rule_cases 
+tVREFCA_SHORT	tVREFCA_SHORT:ps:-1	killed-stage2	exact::exact_scenarios 
+tWLH	tWLH:ck:-1	killed	chk::rule_cases 
+tWLMRD	tWLMRD:ps:-1	killed-stage2	exact::exact_scenarios 
+tWPRE	tWPRE:ck:-1	killed	chk::rule_cases 
+tWPST	tWPST:ps:-1	killed	chk::rule_cases 
+tWRWTR	tWRWTR:ck:-1	killed	chk::rule_cases 
+tWTR	tWTR:ps:-1	killed-stage2	exact::exact_scenarios 
+tXCBT_Middle	tXCBT_Middle:ck:-1	killed	chk::rule_cases 
+tXCBT_Short	tXCBT_Short:ps:-1	killed-stage2	exact::exact_scenarios 
+tXSR	tXSR:ck:-1	killed	chk::rule_cases 
+tXSR_abort	tXSR_abort:ps:-1	killed-stage2	exact::exact_scenarios 
+tZQCKE	tZQCKE:ck:-1	killed	chk::rule_cases 
+tZQLAT	tZQLAT:ps:-1	killed-stage2	exact::exact_scenarios 
+tpbR2pbR	tpbR2pbR:ck:-1	killed	chk::rule_cases 

@@ -1343,6 +1343,7 @@ module tb;
   initial begin
     parse_args();
     rng = 32'h1234_5678 ^ SEED;
+    begin int sv; if ($value$plusargs("SEED=%d", sv)) rng = 32'h1234_5678 ^ sv; end   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
     #(UI);
     bring_up();
     $display("GDDR5X: up at %0t trained", $time);

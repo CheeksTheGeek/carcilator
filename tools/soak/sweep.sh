@@ -5,7 +5,7 @@
 # configuration with `+SEED=<n>` for every seed, in parallel under `taskset -c $CPUS`. A run counts as PASS only with its `<FAM>: PASS` line, its
 # `<FAM> VIOLATIONS: 0` line and, where the family prints them, DEVICE-DETECTED == BFM EXPECTED-DETECTIONS; a timeout is a failure.
 # Usage: tools/soak/sweep.sh <family> <scratch dir> <seeds> [extra plusargs ...]
-#   family: ddr3 ddr4 ddr5 lpddr4 lpddr5 lpddr6 gddr6 gddr7 hbm2 hbm3 hbm4
+#   family: ddr3 ddr4 ddr5 lpddr1 lpddr2 lpddr4 lpddr4x-nvm lpddr5 lpddr6 gddr4 gddr5 gddr5x gddr6 gddr7 hbm2 hbm3 hbm4 sphbm4
 #   seeds : N (seeds 1..N), A-B (inclusive range) or a comma list (7,11,13)
 #   extra plusargs go to every run BEFORE the configuration's own plusargs (the first occurrence of a plusarg wins, so +NTXN=100000 for a long soak
 #   overrides a configuration's +NTXN=1500)
@@ -31,6 +31,8 @@ if [ -n "${CARGO_TARGET_DIR:-}" ]; then
   export DDR3_CARGO_TARGET=$CARGO_TARGET_DIR DDR4_CARGO_TARGET=$CARGO_TARGET_DIR DDR5_CARGO_TARGET=$CARGO_TARGET_DIR LPDDR4_CARGO_TARGET=$CARGO_TARGET_DIR
   export LPDDR5_CARGO_TARGET=$CARGO_TARGET_DIR HBM2_CARGO_TARGET=$CARGO_TARGET_DIR HBM4_CARGO_TARGET=$CARGO_TARGET_DIR
   export LPDDR6_CARGO_TARGET=$CARGO_TARGET_DIR GDDR6_CARGO_TARGET=$CARGO_TARGET_DIR GDDR7_CARGO_TARGET=$CARGO_TARGET_DIR HBM3_CARGO_TARGET=$CARGO_TARGET_DIR
+  export LPDDR1_CARGO_TARGET=$CARGO_TARGET_DIR LPDDR2_CARGO_TARGET=$CARGO_TARGET_DIR NVM_PARAMS_TARGET=$CARGO_TARGET_DIR GDDR4_CARGO_TARGET=$CARGO_TARGET_DIR
+  export GDDR5_CARGO_TARGET=$CARGO_TARGET_DIR GDDR5X_CARGO_TARGET=$CARGO_TARGET_DIR SPHBM4_CARGO_TARGET=$CARGO_TARGET_DIR
 fi
 
 case "$SEEDS" in
@@ -142,7 +144,57 @@ CFG
     add r64_port "64 DIR $C -G PORT=1 -G INIT3_PS=80000000"; add r64_port_row "64 DIR $C -G PORT=2 -G INIT3_PS=80000000"
     # the loopback / DCM testbench (rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv): deterministic, the seed does not change it
     add lb "64 DIR -T rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv -f '--wdbi --rdbi'"; add lb_par "64 DIR -T rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv -f '--wdbi --rdbi --wpar --rpar --pl 2 --md'" ;;
-  *) echo "unknown family $FAM (ddr3 ddr4 ddr5 lpddr4 lpddr5 lpddr6 gddr6 gddr7 hbm2 hbm3 hbm4)"; exit 2 ;;
+  lpddr1)
+    # as tools/lpddr1/run_all.sh: width:density:grade:bin[:tck[:CL0[:BL0[:IO_1V2[:DQSS_D]]]]], every run is the default stimulus (+SEED only)
+    for c in 32:512:4:0 16:512:4:1 32:1024:3:0 16:2048:2:1 16:64:0:0 32:128:1:0 16:256:2:0 32:2048:4:1:6000:2:8 16:1024:3:1:5400:4:16 32:256:2:0:7500:3:2 16:512:4:0::::1 32:512:3:0::::0:1349; do
+      IFS=: read -r w dens g b tck cl bl io dqss <<< "$c"
+      a="$w $dens $g $b DIR -G NTXN=300"
+      [ -n "${tck:-}" ] && a+=" -t $tck"; [ -n "${cl:-}" ] && a+=" -G CL0=$cl"; [ -n "${bl:-}" ] && a+=" -G BL0=$bl"; [ -n "${io:-}" ] && a+=" -G IO_1V2=$io"; [ -n "${dqss:-}" ] && a+=" -G DQSS_D=$dqss"
+      add "$(echo "$c" | tr ':' '_')" "$a"
+    done ;;
+  lpddr2)
+    # as tools/lpddr2/run_all.sh: kind:width:density:bin[:rdb:rb8:nvm_trcd_ps]
+    for c in S4:16:4Gb:800 S4:32:2Gb:1066 S4:16:1Gb:333 S4:32:512Mb:533 S4:16:6Gb:667 S4:8:1Gb:400 S2:16:1Gb:800 S2:32:512Mb:400 S2:8:256Mb:933 NVM:16:1Gb:800 NVM:32:1Gb:400:64:0:60000 NVM:16:1Gb:200:32:1:100000 NVM:8:512Mb:466 NVM:32:2Gb:1066:128:0:15000; do
+      IFS=: read -r kind width dens bin rdb rb8 trcd <<< "$c"
+      a="$kind $width $dens $bin DIR"
+      [ -n "${rdb:-}" ] && a+=" -n $rdb $rb8 $trcd"
+      add "$(echo "$c" | tr ':' '_')" "$a -G NTXN=1500"
+    done ;;
+  gddr4)
+    # as tools/gddr4/run_all.sh: name:density:page:bin[:tck]; the mode run of the 1 Gb / 2 KB / GDDR4-3200 model with every mode on
+    for c in g1_2k_3200:1024:2:GDDR4-3200 g1_4k_3200:1024:4:GDDR4-3200 m512_2k_3200:512:2:GDDR4-3200 m512_4k_3200:512:4:GDDR4-3200 m256_3200:256:2:GDDR4-3200 g1_2k_2800:1024:2:GDDR4-2800 g1_2k_2400:1024:2:GDDR4-2400 g1_2k_2000:1024:2:GDDR4-2000 g1_2k_2000_1500:1024:2:GDDR4-2000:1500; do
+      IFS=: read -r name dens page bin tck <<< "$c"
+      a="$dens $page $bin DIR -G NTXN=400"; [ -n "${tck:-}" ] && a+=" -t $tck"
+      if [ "$name" = g1_2k_3200 ]; then add "$name" "$a" "$name|" "${name}_modes|+RDBI=1 +WDBI=1 +AC=1 +PRE=4 +WL=4 +CLX=1 +TERM=3 +CATERM=2 +MF=1"; else add "$name" "$a"; fi
+    done ;;
+  gddr5)
+    # as tools/gddr5/run_all.sh: name:width:mf:density idx:grade idx, plain and +DBI=1 +BG=1
+    for c in x32g4:32:0:3:0 x32g5:32:0:4:1 x32g6:32:0:3:2 x32g7:32:0:0:3 x32g8:32:0:2:4 x16m0g6:16:0:3:2 x16m1g6:16:1:3:2 x16m1g8:16:1:1:4; do
+      IFS=: read -r name w mf dens grade <<< "$c"
+      add "$name" "$w $mf $dens $grade DIR -G NTXN=300" "$name|" "${name}_dbi_bg|+DBI=1 +BG=1"
+    done ;;
+  gddr5x)
+    # as tools/gddr5x/run_all.sh: plain, +DBI=1 +BG=1, the QDR mode, QDR with DBI / bank groups / DQ read preamble
+    for c in x32q10:32:0:0:0 x32q11:32:0:1:1 x32q12:32:0:2:2 x32q13:32:0:3:3 x32q14:32:0:4:4 x16m0q12:16:0:2:2 x16m1q12:16:1:2:2 x16m1q14:16:1:3:4; do
+      IFS=: read -r name w mf dens grade <<< "$c"
+      add "$name" "$w $mf $dens $grade DIR -G NTXN=300" "$name|" "${name}_dbi_bg|+DBI=1 +BG=1" "${name}_qdr|+QDR=1" "${name}_qdr_dbi_bg_pre|+QDR=1 +DBI=1 +BG=1 +PRE=1"
+    done ;;
+  sphbm4)
+    # as tools/sphbm4/run_all.sh: bin:period_fs:height:die, the 16-high / 4-high / AW_L = 2 / metadata variants; every run is +NTXN=400
+    C="-G PD_EVERY=2 -G SR_EVERY=3"
+    for c in 0:250000:8:32 1:200000:8:24 2:125000:8:32; do IFS=: read -r bin per ht die <<< "$c"; add "b${bin}_p${per}_h${ht}_g${die}" "$bin $per $ht $die DIR $C" "b${bin}_p${per}_h${ht}_g${die}|+NTXN=400"; done
+    add g32_h16 "0 250000 16 32 DIR $C" "g32_h16|+NTXN=400"
+    add g24_h4 "0 250000 4 24 DIR $C" "g24_h4|+NTXN=400"
+    add aw2 "0 250000 8 32 DIR -a 2 $C" "aw2|+NTXN=400"
+    add md "0 250000 8 32 DIR $C -G MD=1" "md|+NTXN=400"
+    add fast_b2_p68000 "2 68000 8 32 DIR $C" "fast_b2_p68000|+NTXN=400" ;;
+  lpddr4x-nvm)
+    # as tools/lpddr4x-nvm/run_all.sh: proto:bl:density_mbit:rate
+    for c in 1:16:256:3200 1:16:256:533 1:16:256:4266 0:16:256:1600 1:32:256:3200 2:16:256:2133 3:16:256:3200 3:32:256:1066; do
+      IFS=: read -r proto bl dens rate <<< "$c"
+      add "p${proto}_bl${bl}_d${dens}_r${rate}" "$proto $bl $dens $rate DIR"
+    done ;;
+  *) echo "unknown family $FAM (ddr3 ddr4 ddr5 lpddr1 lpddr2 lpddr4 lpddr4x-nvm lpddr5 lpddr6 gddr4 gddr5 gddr5x gddr6 gddr7 hbm2 hbm3 hbm4 sphbm4)"; exit 2 ;;
 esac
 FU=$(echo "$FAM" | tr a-z A-Z)
 

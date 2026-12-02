@@ -875,6 +875,7 @@ module lpddr1_ref_ctrl #(
     if ($value$plusargs("NEG=%d", neg)) ;
     if ($value$plusargs("NTXN=%d", ntxn)) ;
     if ($test$plusargs("TRACE")) trace = 1;
+    begin int sv; if ($value$plusargs("SEED=%d", sv)) rng = 64'h9E3779B97F4A7C15 ^ (64'(sv) * 64'h1234567); end   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
     et = LO - TCK;
     cur_cl = CL0; cur_bl = BL0;
     if (((P_CLMASK >> cur_cl) & 1) == 0) cur_cl = 3;

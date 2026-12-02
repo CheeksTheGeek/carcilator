@@ -33,7 +33,7 @@ checked against the printed tables by KAT-GDDR7 (all 2048 rows of Table 8).
 profile DEFINED HERE (`gddr7::Profile`): one self-consistent set of ns values legal in every MR range; numbers the specification prints (tREFI 1.9 us, tRRF, tINIT*, tATS, ...)
 and every printed formula (tRC, tCCD = BL/8, tRTW, tWR / tWTR sums, tCPDED, tCATX, ...) are used exactly. A rule that depends on a profile value says so (`Rule::basis`).
 
-**GD5. Timing checker.** Every `timing.toml` parameter is classified (`rules::classify_param`): checked by a named rule (158 rules, each with its JESD239F citation), a device
+**GD5. Timing checker.** Every `timing.toml` parameter is classified (`rules::classify_param`): checked by a named rule (168 rules, each with its JESD239F citation), a device
 output, an analog quantity, a definition, or NOT checked (listed below). Violations are reported (default) or fatal (+GDDR7_STRICT); an access that violated a rule returns / stores X.
 The command-to-command delays are one table (`gap.rs`, Table 90 + Table 150 rows).
 
@@ -108,9 +108,25 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
   defined here) is the minimum of the plain Self Refresh Sleep. WCK frequency change: with MR12 OP[8:4] different from the clock the device runs at, tSLXFC (vendor cell, 100 ns defined here) follows tSLX before the CSP
   / CA training and the always-on RCK restart limit grows by it; the device retunes all its nCK4 limits to the WCK period measured from the first two edges after the exit (the configured rate is the
   rate at power-up only). DVS: a change of the VDD / VDDQ range (MR12 OP[3:0], the only trace a supply change leaves at the pins) between two CSPs needs tCPDED + tVS (vendor cell, 10 us) between the sleep
-  entry and its exit pulse (rule tVS, defined here). A WCK frequency change outside sleep is not reported (the initialisation switches from the 1 GHz rate to the operating rate after MR12 without a
-  sleep: the rule would need the §3.1 state machine). FD_FLAG postponement of MR10 - MR15 is not modelled. tSLX_CAT is a device output (the CA training echo start).
-* CA-training entry time (tCATE) and tDQE_POST are checked as before; Self Refresh with TR = H commands (MRS, IRD, data training, CATE: Table 103) are not modelled, so tSRE2LDFF / tSRE2RDTR / tSRE2WRTR stay unchecked.
+  entry and its exit pulse (rule tVS, defined here). tSLX_CAT is a device output (the CA training echo start).
+* WCK frequency and the §3.1 sequence (`device_mgmt.rs` `wck_monitor`, rule WCK(fchange)): the device starts at the initialisation rate (WCK at most fWCKNRZ = 2 GHz, rule INIT(WCK)) and the
+  operating rate is reached the way §3.1 step 14 and §6.17 prescribe: the MR12 code is written (postponed, below), the channel sleeps (SLE), WCK is stopped and restarted at the operating rate, the CA0 low
+  pulse exits the sleep, tSLXFC follows tSLX (the MR12 code differs from the one of the rate the channel ran at, `run_code`; 0 = the power-up default), then CSP. The bench (`Bench::bring_up`,
+  `Bench::sleep_retune`) and the E2E controller do exactly this. Outside sleep the measured WCK period (two consecutive rising edges) may deviate from its reference (the first period after the clock
+  started or restarted, or the one last reported) by at most 1/32 of the reference: DEFINED HERE, the specification prints no tolerance (a bench / controller whose period is not a whole number of ps
+  stays inside it, and a measured period within it never retunes the limits). A change takes a transitional period (between the last old and the first new edge) and the first full new period: at most two
+  reports. NOT detected: a WCK stop outside sleep (a gap longer than 5000 ps = fWCK(min) 200 MHz is not a frequency: a testbench may skip simulated time with a static WCK, so those periods restart the
+  reference) and WCK that is static between the sleep exit pulse and the CSP. MR12 OP[8:4] is checked against the measured WCK range at ACT / RD / WR (rule MR(WCK frequency); the default 0 names any rate
+  at or below 2 GHz).
+* FD_FLAG (§4 p.39-40, rules FD_FLAG(pending), FD_FLAG(MR12), FD_FLAG(CAPAR)): with MR0 OP11 = 0B a write to MR10 - MR15 is kept (only the last code of each register; writing the current code back
+  cancels it) and takes effect at the next sleep exit (the sleep entry + exit sequence of §6.17 steps 2 - 5; the exit is when the model applies it, CAPAR checking begins from the CSP, no tMOD15); MRS
+  value checks (RFU, latency ranges, feature combinations) run on the written code at the MRS. With FD_FLAG = 1B the FDMRs behave like any other register (tMOD / tMOD15). FD_FLAG 0B -> 1B with a
+  change pending, MR12 written with FD_FLAG = 1B, CAPAR2ERR changed with FD_FLAG = 1B while CAPAR is on and CAPARBLK_LAT changed while CAPAR and CAPARBLK are on are reported.
+* Self Refresh (§6.14, Table 103, Figure 112 note 1): `St::Sr` remembers the TR bit of the SRE (`sr_tr`). With TR = H the channel accepts MRS, IRD, RCKSTRT / RCKSTOP and data training (LDFF,
+  RDTR, WRTR, RDWTEC; no open bank is needed: Self Refresh requires all banks precharged); with TR = L these are rule SR(TR) and are dropped; CATE and SLE are accepted regardless. tSRE2LDFF /
+  tSRE2RDTR / tSRE2WRTR (Table 150 vendor cells, DEFINED HERE: 50 / 60 / 70 ns, each above tCPDED and distinct; RDWTEC uses tSRE2RDTR, Table 150 lists no tSRE2 row for it) count from the SRE. After a
+  CATE in Self Refresh (Table 103 note 3) and after a Self Refresh Sleep exit (SRSE, or SLE in Self Refresh: Table 103 note 4, §6.15 p.211) the CSP returns the channel to Self Refresh with TR = H; SRX and
+  tXS follow (tSR counts real time from the SRE / SRSE: the WCK stops in a Self Refresh Sleep). The SRE is not recorded as a REFab for the delay matrix (REFab-to-training rows do not apply).
 * Info Read: every IRA is decoded per Tables 76-87. The optional features are advertised as the options of `Options` / `Feat` have them (SEV2ERR, CSP feedback, scramble, DPP, ECS UE count / column logging,
   RFM / ARFM, ECC_ENG_CE, hPPR resources per bank); defaults: not supported, except RFM which the generic device requires. ECS logs (IRA 16 / 18-24), the hPPR resources (IRA 25 / 26), the CAOSC count (IRA 40 - 42),
   the write DPP parity error flag (IRA 15) and the RFM registers (IRA 4 - 7) read the state of the functions above; the manufacturer ID is the reserved code 0000B and the serial ID 0 unless set through `Options`.
@@ -119,7 +135,7 @@ to cross-check); the independent checks are the KATs against docs/ref/gddr7.
 ## Gates
 
 * KAT-GDDR7 (`crates/gddr7/tests/kat_pam3.rs`, `kat_ca.rs`): the PAM3 codes against pam3.toml, Table 75 against commands.toml, CABI / CAPAR.
-* CHK-GDDR7 (`tests/chk.rs`): for every one of the 158 rules a negative run (one nCK4 on the violating side: that rule is reported) and a positive run at exactly the limit; the delay
+* CHK-GDDR7 (`tests/chk.rs`): for every one of the 168 rules a negative run (one nCK4 on the violating side: that rule is reported) and a positive run at exactly the limit; the delay
   matrix at three data rates; the catalogue gate fails if a rule has no run or a timing.toml parameter is unclassified.
 * Device scenarios (`tests/features.rs`), mutation (`tools/gddr7/mutate.sh`, tools/gddr7/mutation-report.md).
 * E2E-GDDR7 (`tools/gddr7/run_all.sh`): a reference controller in SV drives the channel under Carcilator at several data rates / densities: init, training, random traffic with refresh,

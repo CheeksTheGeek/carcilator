@@ -459,19 +459,59 @@ impl Device {
         }
     }
 
-    /// The exit pulse [s, t] of a (Self Refresh) Sleep: the frequency change (tSLXFC, a retune to the measured WCK period) and DVS (tVS).
+    /// The WCK monitor of §3.1 step 7 / §6.17 (rule WCK(fchange)): a measured period (two consecutive rising edges) outside sleep may differ from the reference period (the first one
+    /// after the clock started or restarted in sleep, or the one that was last reported) by at most 1/32 of it (defined here: the specification prints no tolerance). A gap longer than
+    /// the slowest WCK period of the device (fWCK(min) = 200 MHz = 5000 ps) is not a frequency: a testbench may skip simulated time with a static WCK, so a WCK stop outside sleep is
+    /// NOT detected (listed in docs/design/gddr7.md); the reference restarts after it.
+    pub(super) fn wck_monitor(&mut self, period: u64) {
+        if period > 5000 {
+            self.fc_prev = 0;
+            return;
+        }
+        if self.fc_prev == 0 {
+            self.fc_prev = period;
+            return;
+        }
+        let tol = self.fc_prev / crate::mutation::lit("fchange_div", 32) as u64;
+        if period.abs_diff(self.fc_prev) > tol {
+            self.viol(Rule::WCK_fchange, None, None, format!("WCK period {} ps against {} ps outside sleep (tolerance {tol} ps): the frequency changes only in Sleep / Self Refresh Sleep (§3.1 step 7, §6.17)", period, self.fc_prev));
+            self.fc_prev = period;
+        }
+    }
+
+    /// Apply the postponed FDMR codes (MR10 - MR15, FD_FLAG = 0B) at a sleep exit (§4 p.39, §6.17 steps 2 and 5).
+    pub(super) fn fd_apply(&mut self) {
+        let c = self.cyc();
+        for i in 0..6 {
+            if let Some(op) = self.fd_pend[i].take() {
+                let mr = 10 + i as u8;
+                self.mr.r[mr as usize] = op & 0xfff;
+                if mr == 15 {
+                    self.err_mr(c, 15, "MRS");
+                }
+            }
+        }
+    }
+
+    /// The exit pulse [s, t] of a (Self Refresh) Sleep: the postponed FDMR codes take effect, the frequency change (tSLXFC, a retune to the measured WCK period) and DVS (tVS).
     pub(super) fn sleep_exit_state(&mut self, s: u64, t: u64) {
-        let changed = self.mr.wck_freq_code() != self.cfg.mr12_code();
+        self.fd_apply();
+        let code = self.mr.wck_freq_code();
+        let changed = code != self.run_code;
+        self.run_code = code;
         self.freq_changed = changed;
+        self.last_rise_t = None;
+        self.fc_prev = 0;
+        self.wck_period_ps = 0;
         if changed {
             let lim = self.tm.tslxfc_ps;
             self.cat_ready_ext = lim as u64;
             self.retune_pending = true;
-            self.last_rise_t = None;
             let (nom, chk) = (self.tm_pub.aon_slx_ps + lim, self.tm.aon_slx_ps + lim);
             self.rck.set_aon_slx(nom, chk);
         } else {
             self.cat_ready_ext = 0;
+            self.rck.set_aon_slx(self.tm_pub.aon_slx_ps, self.tm.aon_slx_ps);
         }
         let now = self.mr.r[12] & 0xf;
         if now != self.vrange_ref {
@@ -487,7 +527,9 @@ impl Device {
     /// The WCK frequency changed in the sleep: the timings of the new rate apply from the first measured period (the device cannot know it before the clock runs again).
     pub(super) fn retune(&mut self, period: u64) {
         self.retune_pending = false;
-        if !(100..=5000).contains(&period) || period as u32 == self.cfg.twck_ps {
+        // a period within 1/32 of the configured one (the tolerance of the WCK monitor) is the configured rate: the wave is not a perfect multiple of the nominal period
+        let cur = self.cfg.twck_ps as u64;
+        if !(100..=5000).contains(&period) || period.abs_diff(cur) <= cur / crate::mutation::lit("fchange_div", 32) as u64 {
             return;
         }
         self.cfg.twck_ps = period as u32;

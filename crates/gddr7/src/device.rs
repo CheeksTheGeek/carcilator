@@ -282,6 +282,17 @@ pub struct Device {
     sr_ecs_t: Option<u64>,
     slx_start_t: u64,
     cat_after_srsleep: bool,
+    /// Self Refresh (§6.14): the TR bit of the SRE (training commands, MRS and IRD only with TR = H), the CK4 cycle of the SRE, and whether a CSP returns the channel to Self Refresh
+    /// (after CATE or SLE issued in Self Refresh, and after a Self Refresh Sleep exit: §6.15 p.211) instead of to bank idle.
+    sr_tr: bool,
+    resume_sr: bool,
+    /// Time of the SRE / SRSE (ps): tSR counts real time, the WCK stops in a Self Refresh Sleep.
+    sr_enter_t: u64,
+    /// Frequency dependent mode registers (MR10 - MR15, §4 p.39-40): the last code written while FD_FLAG = 0B, applied at the next sleep exit.
+    fd_pend: [Option<u16>; 6],
+    /// The MR12 OP[8:4] code of the WCK range the channel last ran in (0 = the power-up rate, at most fWCKNRZ), and the previous measured WCK period (ps, 0 = none).
+    run_code: u8,
+    fc_prev: u64,
     ecs_ird_guard_until: u64,
     pending_inject: Vec<(u8, u32, u8, u8)>,
     pub cmd_log: Vec<(i64, &'static str)>,
@@ -441,6 +452,12 @@ impl Device {
             sr_ecs_t: None,
             slx_start_t: 0,
             cat_after_srsleep: false,
+            sr_tr: false,
+            resume_sr: false,
+            sr_enter_t: 0,
+            fd_pend: [None; 6],
+            run_code: 0,
+            fc_prev: 0,
             ecs_ird_guard_until: 0,
             pending_inject: inject,
             cmd_log: Vec::new(),
@@ -671,6 +688,9 @@ impl Device {
             if self.retune_pending {
                 self.retune(period);
             }
+            if !matches!(self.st, St::Sleep | St::SrSleep) {
+                self.wck_monitor(period);
+            }
             if matches!(self.st, St::Init | St::CaTrain | St::AwaitCsp) && (period as i64) < crate::mutation::lit("init_wck_ps", 500) && !self.csp_seen && !self.init_wck_flag && self.first_wck_seen {
                 self.init_wck_flag = true;
                 self.viol(Rule::init_wck, None, None, format!("WCK period {period} ps during initialisation, fWCK must stay at or below 2 GHz"));
@@ -884,7 +904,7 @@ impl Device {
         self.vrange_ref = self.mr.r[12] & 0xf; // the supply range of the stable operation after this CSP (DVS reference)
         let s = self.csp_start_ridx;
         self.off = (-s).rem_euclid(4);
-        self.st = St::Normal;
+        self.st = if self.resume_sr { St::Sr } else { St::Normal };
         self.csp_seen = true;
         self.csp_prog = 0;
         self.csp_phase_flag = false;
@@ -949,6 +969,9 @@ impl Device {
                     self.csp_phase_flag = false;
                     self.wck_lvl = None;
                     self.cat_after_srsleep = slx2cat && self.sleep_enter_srse;
+                    // §6.15 (p.211): the device returns to Self Refresh with TR = H after a Self Refresh Sleep exit (SRX and tXS follow), to bank idle after a Sleep exit
+                    self.resume_sr = self.sleep_enter_srse;
+                    self.sr_tr = true;
                     if slx2cat {
                         self.rck.async_start(true, t, crate::rck::Trig::SlxCat);
                         self.cat_ready_t = t + self.tm.tslx_cat_ps as u64 + self.cat_ready_ext;
@@ -1448,14 +1471,17 @@ impl Device {
         bad
     }
 
+    /// MR12 OP[8:4] against the WCK the channel runs at (the measured period; the configured one before WCK was measured). The power-up default 0 names any rate at or below fWCKNRZ.
     fn mr_wck_check(&mut self, name: &'static str) {
-        if let Some(lt) = self.last_rise_t {
-            let _ = lt;
-        }
-        if self.mr.wck_freq_code() != self.cfg.mr12_code() {
-            let code = self.mr.wck_freq_code();
-            let want = self.cfg.mr12_code();
-            self.viol(Rule::mr_wck, Some(name), None, format!("MR12 WCK frequency code {code} but the running fWCK {:.0} MHz needs {want}", self.cfg.fwck_mhz()));
+        let cur = self.cfg.twck_ps as u64;
+        // a measured period within the WCK monitor's tolerance of the configured one is the configured rate (a bench period is not an exact multiple, and may fall in the next MR12 range)
+        let p = if self.wck_period_ps != 0 && self.wck_period_ps <= 5000 && self.wck_period_ps.abs_diff(cur) > cur / crate::mutation::lit("fchange_div", 32) as u64 { self.wck_period_ps } else { cur };
+        let code = self.mr.wck_freq_code();
+        let want = crate::profile::mr12_code_of(p as u32);
+        // the power-up default 0 also covers a clock slower than the 200 MHz minimum (reported by the hPPR / init rules), never a clock above fWCKNRZ
+        let slow = self.wck_period_ps >= 500;
+        if code != want && !(code == 0 && (p >= 500 || slow)) {
+            self.viol(Rule::mr_wck, Some(name), None, format!("MR12 WCK frequency code {code} but the running fWCK {:.0} MHz needs {want}", 1_000_000.0 / p as f64));
         }
     }
 
@@ -1476,8 +1502,17 @@ impl Device {
                 return;
             }
             St::Sr => {
-                if r == RowCmd::PdxSrx {
+                if matches!(r, RowCmd::Mrs { .. } | RowCmd::Ldff { .. }) {
+                    // Table 103: MRS and data training in Self Refresh only with TR = H; they run like in bank idle (no bank is open)
+                    if !self.sr_tr {
+                        self.viol(Rule::SR_tr, Some(name), None, format!("{name} in Self Refresh entered with TR = L (MRS, IRD, RCK and data training need TR = H)"));
+                        return;
+                    }
+                } else if matches!(r, RowCmd::Cate) {
+                    // CATE regardless of TR: the CSP after the CATX returns the channel to Self Refresh (Table 103 note 3)
+                } else if r == RowCmd::PdxSrx {
                     self.srx(c);
+                    return;
                 } else if r == RowCmd::Sle {
                     // Sleep entry from Self Refresh: Self Refresh Sleep (Table 103), Hibernate Self Refresh Sleep when MR8 OP11 is set (§6.15.1); the SRE gives no tREFabSLE here
                     self.record(c, K::Sle, None, false);
@@ -1489,10 +1524,11 @@ impl Device {
                     let nom = (self.mr.capar2err() as i64 + 2).max(10) * self.tm_pub.tck4_ps as i64;
                     self.rck.async_stop(t, Some(Rule::RCK_sleep), nom, self.cpded() * self.tck4() as i64);
                     self.slx_low_since = None;
+                    return;
                 } else {
-                    self.viol(Rule::state, Some(name), None, "only SRX is legal in self refresh".into());
+                    self.viol(Rule::state, Some(name), None, "only MRS, data training, CATE, SLE and SRX are legal in self refresh".into());
+                    return;
                 }
-                return;
             }
             St::Sleep | St::SrSleep => {
                 self.viol(Rule::state, Some(name), None, "no command is legal in sleep (exit with CA0)".into());
@@ -1584,7 +1620,9 @@ impl Device {
                 self.refpb_done = 0;
                 self.last_ref_c = c;
                 self.ref_flagged = false;
-                self.record(c, K::Refab, None, tr);
+                if !sre {
+                    self.record(c, K::Refab, None, tr);
+                }
                 if self.mr.ecs_on() && !tr {
                     if sre {
                         self.sr_ecs_t = Some(self.t);
@@ -1596,7 +1634,10 @@ impl Device {
                 }
                 if sre {
                     self.st = St::Sr;
+                    self.sr_tr = tr;
+                    self.resume_sr = false;
                     self.sr_enter_c = c;
+                    self.sr_enter_t = t;
                     self.nop_until = c + 1 + self.cpded();
                 }
             }
@@ -1615,7 +1656,9 @@ impl Device {
             RowCmd::Mrs { mr, op } => self.mrs(c, mr, op),
             RowCmd::Ldff { b, d } => {
                 self.check(c, K::Ldff, None);
-                if !self.banks.iter().any(|x| x.row.is_some()) {
+                if self.st == St::Sr {
+                    self.sre_delay(c, name, Rule::tSRE2LDFF, self.tm.tsre2ldff);
+                } else if !self.banks.iter().any(|x| x.row.is_some()) {
                     self.viol(Rule::train_seq, Some(name), None, "LDFF needs an open bank (§5.4)".into());
                 }
                 if self.mr.dt_lfsr() {
@@ -1644,6 +1687,10 @@ impl Device {
                 self.record(c, K::Sle, None, false);
                 self.nop_until = c + 1 + self.cpded();
                 self.st = if srse { St::SrSleep } else { St::Sleep };
+                if srse {
+                    self.sr_enter_c = c;
+                    self.sr_enter_t = t;
+                }
                 self.sleep_enter_t = t;
                 self.sleep_enter_srse = srse;
                 self.sleep_entry_state(srse);
@@ -1665,6 +1712,7 @@ impl Device {
                 if self.banks.iter().any(|b| b.row.is_some() || b.ap_at.is_some()) {
                     self.viol(Rule::state, Some(name), None, "CATE needs all banks precharged".into());
                 }
+                self.resume_sr = self.st == St::Sr;
                 self.st = St::CaTrain;
                 self.cat_ready_t = t + self.tm.tcate_ps as u64;
                 self.rck.async_start(true, t, crate::rck::Trig::Cate);
@@ -1674,6 +1722,14 @@ impl Device {
                 self.ca_ret_cur = None;
                 self.dec.clear();
             }
+        }
+    }
+
+    /// Self Refresh entry to a data training command (Table 150 tSRE2LDFF / tSRE2RDTR / tSRE2WRTR, vendor cells defined here), counted from the SRE.
+    fn sre_delay(&mut self, c: i64, name: &'static str, rule: Rule, lim: i64) {
+        let d = c - self.sr_enter_c;
+        if d < lim {
+            self.viol(rule, Some(name), None, format!("{name} {d} nCK4 after the SRE, {} = {lim}", rule.name()));
         }
     }
 
@@ -1688,7 +1744,7 @@ impl Device {
     }
 
     fn srx(&mut self, c: i64) {
-        let d = c - self.sr_enter_c;
+        let d = (c - self.sr_enter_c).max(((self.t - self.sr_enter_t) / self.tm.tck4_ps) as i64);
         if d < self.tm.tsr {
             self.viol(Rule::tSR, Some("SRX"), None, format!("self refresh lasted {d} nCK4, tSR = {}", self.tm.tsr));
         }
@@ -1696,6 +1752,8 @@ impl Device {
         self.raa_sr_exit(self.t);
         self.last_refab_t = self.t;
         self.st = St::Normal;
+        self.sr_tr = false;
+        self.resume_sr = false;
         self.quiet_until = c + self.tm.trfcab;
         self.quiet_rule = Rule::tXS;
         self.last_ref_c = c;
@@ -1726,6 +1784,42 @@ impl Device {
         }
         self.ecs_credit_t = self.t;
         self.ecs_flagged = false;
+    }
+
+    /// The legality of the value just written to `mr` (latency ranges of the data rate, feature combinations): run on the written value also when an FDMR write is postponed.
+    fn mr_value_checks(&mut self, mr: u8, name: &'static str) {
+        // latency legality: the programmed value may not undercut the device's own minimum at this data rate (profile, defined here)
+        let t = self.tm.clone();
+        let lat = self.lat();
+        let chk = |v: i64, min: i64, what: &str| -> Option<String> { if v < min { Some(format!("{what} = {v} below the minimum {min} nCK4 of this rate")) } else { None } };
+        let mut msgs = Vec::new();
+        match mr {
+            1 => msgs.extend(chk(lat.rl, t.rl_min as i64, "RL")),
+            2 => {
+                msgs.extend(chk(lat.wl, t.wl_min as i64, "WL"));
+                msgs.extend(chk(lat.wrcrc2err, t.wrcrc2err_min as i64, "WRCRC2ERR"));
+            }
+            3 => msgs.extend(chk(lat.ras, t.tras_min, "RAS")),
+            4 => {
+                msgs.extend(chk(lat.wr, t.twr, "WR"));
+                msgs.extend(chk(lat.rtpsb, t.trtpsb, "RTPSB"));
+            }
+            9 => msgs.extend(chk(self.mr.rcken() as i64, self.cfg.profile.rcken_min as i64, "RCKEN")),
+            15 => msgs.extend(chk(self.mr.capar2err() as i64, if self.mr.capar() { self.cfg.profile.capar2err_min as i64 } else { 0 }, "CAPAR2ERR")),
+            _ => {}
+        }
+        for m in msgs {
+            self.viol(Rule::mr_latency, Some(name), None, m);
+        }
+        if mr == 5 && self.mr.sev2err() && !self.cfg.options.opt_sev2err {
+            self.viol(Rule::mr_combination, Some(name), None, "SEV2ERR is not supported by this device".into());
+        }
+        if mr == 0 && self.mr.poison() && !self.mr.severity() {
+            self.viol(Rule::poison_mode, Some(name), None, "POISON on needs SEVERITY on".into());
+        }
+        if mr == 15 && self.mr.csp_fb() && !self.cfg.options.opt_csp_fb {
+            self.viol(Rule::mr_combination, Some(name), None, "CSP feedback is not supported by this device".into());
+        }
     }
 
     fn mrs(&mut self, c: i64, mr: u8, op: u16) {
@@ -1774,6 +1868,33 @@ impl Device {
                 }
             }
         }
+        if mr == 0 && old >> 11 & 1 == 0 && op >> 11 & 1 != 0 && self.fd_pend.iter().any(|p| p.is_some()) {
+            self.viol(Rule::FD_FLAG_pending, Some(name), None, "FD_FLAG set to 1B while MR10 - MR15 changes wait for the next sleep entry".into());
+        }
+        if (10..=15).contains(&mr) {
+            let fd = self.mr.r[0] >> 11 & 1 != 0;
+            if fd && mr == 12 {
+                self.viol(Rule::FD_FLAG_mr12, Some(name), None, "MR12 written with FD_FLAG = 1B (MR12 changes only in sleep, with FD_FLAG = 0B)".into());
+            }
+            if fd && mr == 15 && old & 1 != 0 {
+                if (old ^ op) >> 8 & 0xf != 0 {
+                    self.viol(Rule::FD_FLAG_capar, Some(name), None, "CAPAR2ERR changed with FD_FLAG = 1B while CAPAR is enabled".into());
+                }
+                if old >> 1 & 1 != 0 && (old ^ op) >> 3 & 7 != 0 {
+                    self.viol(Rule::FD_FLAG_capar, Some(name), None, "CAPARBLK_LAT changed with FD_FLAG = 1B while CAPAR and CAPARBLK are enabled".into());
+                }
+            }
+            if !fd {
+                // FD_FLAG = 0B: only the last code of each FDMR is kept and takes effect at the next sleep exit (writing the current code back cancels it)
+                self.fd_pend[mr as usize - 10] = if op & 0xfff != old { Some(op & 0xfff) } else { None };
+                self.mr.written |= 1 << mr;
+                self.mr.r[mr as usize] = op & 0xfff;
+                self.mr_value_checks(mr, name);
+                self.mr.r[mr as usize] = old;
+                self.record(c, K::Mrs, None, false);
+                return;
+            }
+        }
         if mr == 15 && (old ^ op) & (0b11 | 0xf00) != 0 {
             self.mod15_until = c + crate::mutation::lit("tmod15_mult", 2) * self.tm.tmod;
         }
@@ -1820,38 +1941,7 @@ impl Device {
             }
             self.mr.r[22] &= !((1 << 9) | (1 << 10)); // ECS_FLAG_RESET and ECS_RESET are self clearing
         }
-        // latency legality: the programmed value may not undercut the device's own minimum at this data rate (profile, defined here)
-        let t = self.tm.clone();
-        let lat = self.lat();
-        let chk = |v: i64, min: i64, what: &str| -> Option<String> { if v < min { Some(format!("{what} = {v} below the minimum {min} nCK4 of this rate")) } else { None } };
-        let mut msgs = Vec::new();
-        match mr {
-            1 => msgs.extend(chk(lat.rl, t.rl_min as i64, "RL")),
-            2 => {
-                msgs.extend(chk(lat.wl, t.wl_min as i64, "WL"));
-                msgs.extend(chk(lat.wrcrc2err, t.wrcrc2err_min as i64, "WRCRC2ERR"));
-            }
-            3 => msgs.extend(chk(lat.ras, t.tras_min, "RAS")),
-            4 => {
-                msgs.extend(chk(lat.wr, t.twr, "WR"));
-                msgs.extend(chk(lat.rtpsb, t.trtpsb, "RTPSB"));
-            }
-            9 => msgs.extend(chk(self.mr.rcken() as i64, self.cfg.profile.rcken_min as i64, "RCKEN")),
-            15 => msgs.extend(chk(self.mr.capar2err() as i64, if self.mr.capar() { self.cfg.profile.capar2err_min as i64 } else { 0 }, "CAPAR2ERR")),
-            _ => {}
-        }
-        for m in msgs {
-            self.viol(Rule::mr_latency, Some(name), None, m);
-        }
-        if mr == 5 && self.mr.sev2err() && !self.cfg.options.opt_sev2err {
-            self.viol(Rule::mr_combination, Some(name), None, "SEV2ERR is not supported by this device".into());
-        }
-        if mr == 0 && self.mr.poison() && !self.mr.severity() {
-            self.viol(Rule::poison_mode, Some(name), None, "POISON on needs SEVERITY on".into());
-        }
-        if mr == 15 && self.mr.csp_fb() && !self.cfg.options.opt_csp_fb {
-            self.viol(Rule::mr_combination, Some(name), None, "CSP feedback is not supported by this device".into());
-        }
+        self.mr_value_checks(mr, name);
         if mr == 24 || mr == 25 {
             if mr == 25 && self.mr.lfsr_prbs11() && op as i64 & crate::mutation::lit("prbs11_seed_mask", 0x1e) != 0 {
                 self.viol(Rule::lfsr_seed, Some(name), None, "MR25 OP[4:1] (seed bits [14:11]) must be 0000B when PRBS11 is selected".into());
@@ -1914,7 +2004,14 @@ impl Device {
             return;
         }
         let name = x.name();
-        if !matches!(self.st, St::Normal) {
+        let in_sr = self.st == St::Sr && matches!(x, ColCmd::Ird { .. } | ColCmd::Rdtr | ColCmd::Rdwtec | ColCmd::Wrtr | ColCmd::Rckstrt | ColCmd::Rckstop);
+        if in_sr {
+            // Table 103 / Figure 112 note 1: IRD, RCKSTRT / RCKSTOP and data training in Self Refresh only with TR = H
+            if !self.sr_tr {
+                self.viol(Rule::SR_tr, Some(name), None, format!("{name} in Self Refresh entered with TR = L (MRS, IRD, RCK and data training need TR = H)"));
+                return;
+            }
+        } else if !matches!(self.st, St::Normal) {
             if !matches!(self.st, St::Pd | St::Sr | St::Sleep | St::SrSleep) {
                 return;
             }
@@ -2008,7 +2105,9 @@ impl Device {
                 let k = if x == ColCmd::Rdtr { K::Rdtr } else { K::Rdwtec };
                 self.rck_read(c, name);
                 self.check(c, k, None);
-                if !self.banks.iter().any(|b| b.row.is_some()) {
+                if in_sr {
+                    self.sre_delay(c, name, Rule::tSRE2RDTR, self.tm.tsre2rdtr);
+                } else if !self.banks.iter().any(|b| b.row.is_some()) {
                     self.viol(Rule::train_seq, Some(name), None, "training read needs an open bank (§5.4)".into());
                 }
                 if k == K::Rdwtec && !self.mr.dt_lfsr() {
@@ -2041,7 +2140,9 @@ impl Device {
             }
             ColCmd::Wrtr => {
                 self.check(c, K::Wrtr, None);
-                if !self.banks.iter().any(|b| b.row.is_some()) {
+                if in_sr {
+                    self.sre_delay(c, name, Rule::tSRE2WRTR, self.tm.tsre2wrtr);
+                } else if !self.banks.iter().any(|b| b.row.is_some()) {
                     self.viol(Rule::train_seq, Some(name), None, "WRTR needs an open bank (§5.4)".into());
                 }
                 let mut exp = None;

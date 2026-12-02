@@ -6,7 +6,7 @@ minimum AND the maximum side of a limit move together) through the single access
 runs the CHK suite (stage 1) and, if it passes, every other test binary (stage 2). The marker file `HBM2_MUTATE_MARK` is created the first time the mutated limit is
 evaluated: `na` = the limit was never evaluated by any test, so an unhooked target cannot pass silently. Raw results: `mutation-results.tsv`.
 
-Result (210 mutants = 105 rules x 2): **killed 158** (all by the CHK suite), **survived 4**, **n/a 48**.
+Result (222 mutants = 111 rules x 2, rerun on the merged tree with the loopback / DCM rules): **killed 162** (all by the CHK suite), **survived 4**, **n/a 56**. The six rules added by the loopback work: tSMISR and tCMISR are killed (ps / nCK limits), `LB(command)` / `LB(both)` / `LB(PL)` / `AWORD(entry)` are protocol rules without a numeric limit (n/a below).
 
 | group | killed | survived | n/a |
 |---|---|---|---|
@@ -31,9 +31,9 @@ Result (210 mutants = 105 rules x 2): **killed 158** (all by the CHK suite), **s
 These four limits are exactly 1 nCK ("at least one clock between the command and the power-down entry"): the mutated limit 0 can never be violated, and the
 violating spacing (0) would put two commands in one bus slot (the CHK harness lists them as STRUCTURAL: positive case only). The +1 mutants of the same rules are killed.
 
-## n/a: rules without a numeric limit (24 rules, nothing to offset)
+## n/a: rules without a numeric limit (28 rules, nothing to offset)
 
-`act_open`, `bg_bl2_legacy`, `bus_pairing`, `ca_parity_error`, `cke_cnop`, `dm_ecc_combo`, `dq_parity_error`, `dq_unknown`, `fckbg`, `mrs_reserved`, `mrs_state`, `pc_bl4`, `prea_impre`, `rdwr_idle`, `ref_not_idle`, `refsb_cycle`, `refsb_not_idle`, `reserved_cmd`, `sre_not_idle`, `srx_extra_ref`, `trr_ref`, `wdqs_missing`, `wsp_protocol`, `x_pin`
+`act_open`, `aword_entry`, `bg_bl2_legacy`, `bus_pairing`, `ca_parity_error`, `cke_cnop`, `dm_ecc_combo`, `dq_parity_error`, `dq_unknown`, `fckbg`, `lb_both`, `lb_cmd`, `lb_pl`, `mrs_reserved`, `mrs_state`, `pc_bl4`, `prea_impre`, `rdwr_idle`, `ref_not_idle`, `refsb_cycle`, `refsb_not_idle`, `reserved_cmd`, `sre_not_idle`, `srx_extra_ref`, `trr_ref`, `wdqs_missing`, `wsp_protocol`, `x_pin`
 
 They are protocol / state / pin-level checks (open row, reserved encoding, bus pairing, unknown pins, MRS state, parity detection, BL / bank group
 combination, ...): each has a CHK negative and positive case (`tests/chk.rs` catalogue gate) but no limit that +-1 could move.

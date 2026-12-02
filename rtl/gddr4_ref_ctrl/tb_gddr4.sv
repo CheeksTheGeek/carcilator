@@ -1198,6 +1198,7 @@ module tb;
     wl = wl_n;
     wr_p = P_WR;
     rng = 32'h9e3779b9 ^ SEED;
+    begin int sv; if ($value$plusargs("SEED=%d", sv)) rng = 32'h9e3779b9 ^ sv; end   // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
     init_addr();
     $display("GDDR4: start (%0d Mb %0d KB page %s tCK %0d ps CL %0d WL %0d WR %0d preamble %0d RDBI %0d WDBI %0d AC %0d TERM %0d CATERM %0d MF %0d neg %0d)",
              P_DENSITY_MB, P_PAGE_KB, P_BIN, TCK, cl, wl, wr_p, pre_n, rdbi, wdbi, acm, term, caterm, mfm, neg);

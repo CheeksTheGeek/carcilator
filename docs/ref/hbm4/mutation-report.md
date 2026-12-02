@@ -4,7 +4,7 @@
 Question: would the `hbm4` test suites catch a WRONG limit in the checker? Every limit the checker reads is offset by one unit, tighter and looser, and the
 suites are run; a mutant is **killed** when some test fails and **survives** when everything passes.
 
-**Answer.** 246 mutants (123 limits x 2 directions): **192 killed, 54 survived, 0 unexplained** (every survivor is an equivalent mutant with a stated
+**Answer.** 252 mutants (126 limits x 2 directions; rerun on the merged tree with the loopback / DCM limits, the six new mutants (tDCMM, tSMISR, tCMISR) are all killed): **198 killed, 54 survived, 0 unexplained** (every survivor is an equivalent mutant with a stated
 mechanism; none is "never evaluated": the marker of every limit fired). Raw results: `mutation-results/full-run.tsv` (label, spec, status, killing tests).
 The survivors were then re-run at +-2 (the next point of the half-clock lattice): `mutation-results/survivors-plus-minus-2.tsv`, see "Check".
 

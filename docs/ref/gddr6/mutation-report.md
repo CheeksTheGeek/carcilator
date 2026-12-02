@@ -18,7 +18,7 @@ mutation marker never fired.
 * Exact boundaries: where a limit is in ps the scenarios place the pins to the picosecond (`tests/common/neg.rs`: `frozen` / `drive` / `ck` drive CK, CA, CKE_n
   at arbitrary times; the tABREF / tREFI(postpone) / tXSH scenarios evaluate the device at exactly `limit` and `limit + 1 ps`).
 
-## Result (final state)
+## Result (final state; the whole list was rerun on the merged tree with 6 workers: the same 211 killed / 105 survived, all explained)
 
 | | first report | final run |
 |---|---|---|

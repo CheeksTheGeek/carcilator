@@ -636,6 +636,7 @@ module sphbm4_ref_ctrl #(
     trace = $test$plusargs("SPHBM4_TRACE") ? 1 : 0;
     if ($test$plusargs("SPHBM4_TRACE2")) trace = 2;
     rs = SEED * 12345 + 1;
+    begin int sv; if ($value$plusargs("SEED=%d", sv)) rs = (SEED + sv - 1) * 12345 + 1; end   // +SEED=<n> replaces the SEED parameter (+SEED=1 is the default stimulus; the instance offset stays)
     n_reads = 0; n_writes = 0; n_refs = 0; n_rfm = 0; n_pd = 0; n_sr = 0; n_mism = 0; n_checks = 0; n_neg = 0; done = 0;
     wq_i = 0; rq_i = 0; salt_ctr = 0; wl_n = 0; ref_round = 0; last_mrs = -1000000; last_col = 0; floor_hc = 0; floor_mrs = -1;
     for (int i = 0; i < NQ; i++) begin wq_v[i] = 0; rq_v[i] = 0; end

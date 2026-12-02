@@ -114,14 +114,14 @@ fn err_is_high_z_while_no_feature_uses_it() {
     let (mut b, _) = up(&[]);
     let hh = |b: &Bench| 2 * (b.n - 2);
     // the default programming enables CAPAR? no: CAPAR / WRCRC are off after bring_up unless programmed; MR0 of the bench enables WRCRC
-    mrs(&mut b, 0, 0); // WRCRC / RDCRC / PAM3 off
+    mrs(&mut b, 0, 1 << 11); // WRCRC / RDCRC / PAM3 off, FD_FLAG = 1B: MR15 takes effect at once
     b.idle_to(b.cyc + 4);
     assert!(b.err_at(hh(&b)).is_none(), "ERR High-Z with CAPAR, WRCRC, SEV2ERR, DPP and CSP feedback all off");
     mrs(&mut b, 15, 1 | 3 << 8); // CAPAR on
     b.par_en = true;
     b.idle_to(b.cyc + 2 * b.dev.timings().tmod + 8); // tMOD15
     assert_eq!(b.err_at(hh(&b)), Some(Level::P1), "CAPAR on: ERR driven +1");
-    mrs(&mut b, 15, 0);
+    mrs(&mut b, 15, 3 << 8); // CAPAR off (CAPAR2ERR may not change while CAPAR is on with FD_FLAG = 1B)
     b.par_en = false;
     // High-Z tMOD after the last feature was disabled
     let tm = b.dev.timings().clone();

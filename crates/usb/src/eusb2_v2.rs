@@ -63,7 +63,7 @@ impl Gen {
         Gen { tp, i: 0, l16: 0xFFFF, l7: 0x7F, ones: 0 }
     }
     /// The next wire bit of the body.
-    pub fn next(&mut self) -> bool {
+    pub fn bit(&mut self) -> bool {
         let i = self.i;
         self.i += 1;
         match self.tp {
@@ -243,7 +243,7 @@ impl V2Checker {
                 if prev != Phase::Body(true) && prev != Phase::Body(false) {
                     self.run = 0;
                 }
-                let want = self.pg.as_mut().map(|g| g.next());
+                let want = self.pg.as_mut().map(|g| g.bit());
                 if want.is_some_and(|w| w != bit) {
                     let n = self.body_bits;
                     self.viol(V2Rule::TpPattern, t, format!("TP({}) body bit {n} is {}, the pattern has {}", self.tp, u8::from(bit), u8::from(!bit)));

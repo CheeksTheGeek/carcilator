@@ -82,7 +82,7 @@ impl Sc {
         self.u2(S2::WaitBcon)
     }
     /// A downstream link up to a3_ds_host.
-    fn to_ds_host(&mut self) -> &mut Sc {
+    fn ds_host_up(&mut self) -> &mut Sc {
         self.to3(i::A3_B_RX_TERM, S3::DsTraining);
         self.to3(i::A3_DS_TRAINING_SUCCESS, S3::DsHost)
     }
@@ -109,7 +109,7 @@ fn scen1(rng: &mut periph::Rng, seeded: bool) -> Vec<Step> {
     s.s(i::POLL_SUB0, poll & 1 == 1).s(i::POLL_SUB1, poll >= 2).s(i::REC_SUB0, false).s(i::REC_SUB1, true);
     s.session();
     s.u3(S3::DsDisconnected);
-    s.to_ds_host();
+    s.ds_host_up();
     s.swap_to_us();
     // back down: us_disconnected -> us_training -> us_peripheral -> us_rsp -> us_swapping -> ds_disconnected
     s.to3(i::A3_B_RX_TERM, S3::UsTraining);
@@ -121,7 +121,7 @@ fn scen1(rng: &mut periph::Rng, seeded: bool) -> Vec<Step> {
     s.s(i::B3_NTF_HOST_REL, false);
     s.to3(i::WRESET_RSP_COMPLETE, S3::DsDisconnected);
     // the downstream error and reset paths
-    s.to_ds_host();
+    s.ds_host_up();
     s.to3(i::A3_PORT_CFG_ERROR, S3::DsError);
     s.to3(i::A3_WARM_RESET, S3::DsResetting);
     s.to3(i::A3_RESET_COMPLETE, S3::DsHost);
@@ -147,7 +147,7 @@ fn scen1(rng: &mut periph::Rng, seeded: bool) -> Vec<Step> {
     s.w(500);
     s.s(i::A3_SS_DISABLED, false);
     s.u3(S3::DsDisconnected);
-    s.to_ds_host();
+    s.ds_host_up();
     s.s(i::LINK_RECOV, true);
     s.u3(S3::DsError); // the recovery timer
     s.s(i::LINK_RECOV, false);
@@ -167,7 +167,7 @@ fn scen2() -> Vec<Step> {
     s.s(i::POLL_SUB0, false).s(i::POLL_SUB1, true).s(i::REC_SUB0, false).s(i::REC_SUB1, true);
     s.session();
     s.u3(S3::DsDisconnected);
-    s.to_ds_host();
+    s.ds_host_up();
     s.swap_to_us();
     s.to3(i::US_RX_DETECT_LIMIT_REACHED, S3::UsError);
     s.to3(i::A3_B_WRESET_DETECT, S3::UsDisconnected);
@@ -204,7 +204,7 @@ fn scen2() -> Vec<Step> {
     // a ds path with the RSP confirm error timer: ds_rsp without CONFIRM
     s.session();
     s.u3(S3::DsDisconnected);
-    s.to_ds_host();
+    s.ds_host_up();
     s.s(i::CFG_SEL, true);
     s.v.push(Step::Until(Cond::RspEn, 2_400_000));
     s.s(i::B3_NTF_HOST_REQ_INIT, true);
@@ -303,7 +303,7 @@ fn scen5() -> Vec<Step> {
     s.s(i::BPU, true);
     s.w(1_000);
     s.s(i::BPU, false); // a USB 2.0 connect during the SuperSpeed session is held (the a_wait_bcon state stays)
-    s.to_ds_host();
+    s.ds_host_up();
     s.s(i::A_BUS_REQ, true);
     s.to3(i::A_BUS_DROP, S3::None);
     s.u2(S2::AIdle);
@@ -382,7 +382,7 @@ impl OtgABench {
 
     /// The random sweep of scenario 4: flip a random input every few ticks (the sweep checks the device against the reference function).
     fn random_inputs(&mut self) {
-        if self.n % 7 == 0 && self.queue.is_empty() {
+        if self.n.is_multiple_of(7) && self.queue.is_empty() {
             // inputs that carry the machine through its states: everything except the configuration constants
             let idx = (self.rng.next_u64() % 38) as u32;
             let skip = [i::CFG_SEL, i::NTF_CONFIRM, i::LINK_RECOV];
@@ -391,9 +391,9 @@ impl OtgABench {
             }
             // weights: a few inputs are held high most of the time (a_vbus_vld, a_bus_req)
             let v = match idx {
-                i::A_VBUS_VLD | i::A_BUS_REQ => self.rng.next_u64() % 8 != 0,
-                i::ID | i::A_BUS_DROP | i::A_CLR_ERR | i::A3_SS_DISABLED => self.rng.next_u64() % 12 == 0,
-                _ => self.rng.next_u64() % 3 == 0,
+                i::A_VBUS_VLD | i::A_BUS_REQ => !self.rng.next_u64().is_multiple_of(8),
+                i::ID | i::A_BUS_DROP | i::A_CLR_ERR | i::A3_SS_DISABLED => self.rng.next_u64().is_multiple_of(12),
+                _ => self.rng.next_u64().is_multiple_of(3),
             };
             self.queue.push_back(write_word(idx, v));
         }

@@ -25,7 +25,7 @@ import argparse, os, re, shutil, subprocess, sys, threading, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 EMIT_FN = r"(?:viol|flag|flag_ps|v|report|check|event)"
-RULE_TOK = re.compile(r'\b(?:[A-Za-z]*Rule|Class)::([A-Za-z0-9_]+)|"([A-Z]{2,5}-[A-Z0-9-]+)"')
+RULE_TOK = re.compile(r'\b(?:[A-Za-z0-9]*Rule|Class)::([A-Za-z0-9_]+)|"([A-Z]{2,5}-[A-Z0-9-]+)"')
 # `out.push(f(Class::X, ..))` (the pure-function rules of pcie4-axis/src/tlprules.rs) is an emission statement too
 STMT_START = re.compile(r"\b(?:self\.)?" + EMIT_FN + r"\(|\bout\.push\(f\(")
 INT = re.compile(r"(?<!\w)(0x[0-9a-fA-F_]+|\d[\d_]*)((?:u|i)(?:8|16|32|64|128|size))?(?!\w|\.\d)")
@@ -255,6 +255,7 @@ def main():
     ap.add_argument("--region", action="append", default=[], help="file:first-last[:name]: token mutants over a line range (checks not reached through an emit call)")
     ap.add_argument("--subdir", default="", help="run cargo in this directory of the tree (a crate outside the workspace, e.g. crates/pcie4-carc)")
     ap.add_argument("--filter", default="", help="regex on the mutant id")
+    ap.add_argument("--cap-as", type=int, default=0, help="run every cargo test under `prlimit --as=N -- timeout --timeout`; a mutant that hits the memory cap or the timeout is KILLED (cap-timeout)")
     a = ap.parse_args()
     allm = []
     for r in a.region:
@@ -291,9 +292,14 @@ def main():
         env = dict(os.environ, CARGO_TARGET_DIR=f"{tbase}-{tag}{w}", TMPDIR=os.path.join(scratch, f"t{tag}{w}"), CARGO_INCREMENTAL="1")
         os.makedirs(env["TMPDIR"], exist_ok=True)
         core = cores[w % len(cores)]
-        cmd = ["taskset", "-c", core, "cargo", "test", "-j2", "-p", a.pkg] + a.cargo_args.split()
+        cargo = ["cargo", "test", "-j2", "-p", a.pkg] + a.cargo_args.split()
         wd = os.path.join(d, a.subdir)
-        rc, out, _ = run(cmd, wd, env, 3600)
+        if a.cap_as:
+            cmd = ["taskset", "-c", core, "prlimit", f"--as={a.cap_as}", "--", "timeout", str(a.timeout)] + cargo
+            base_cmd = ["taskset", "-c", core, "prlimit", f"--as={a.cap_as}", "--", "timeout", "3600"] + cargo
+        else:
+            cmd = base_cmd = ["taskset", "-c", core] + cargo
+        rc, out, _ = run(base_cmd, wd, env, 3700)
         if rc != 0:
             print(f"worker {w}: baseline FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)
         while True:
@@ -306,10 +312,11 @@ def main():
             open(fp, "w").write("\n".join(lines))
             try:
                 t0 = time.time()
-                rc, out, to = run(cmd, wd, env, a.timeout)
+                rc, out, to = run(cmd, wd, env, a.timeout + 120 if a.cap_as else a.timeout)
             finally:
                 open(fp, "w").write(orig)
-            if to: st, k = "TIMEOUT", ""
+            if a.cap_as and rc == 124: st, k = "KILLED", "cap-timeout"
+            elif to: st, k = "TIMEOUT", ""
             elif rc == 0: st, k = "SURVIVED", ""
             elif "could not compile" in out and "test result" not in out and "FAILED" not in out and not re.search(r"^test .* FAILED", out, re.M): st, k = "CFAIL", ""
             else:

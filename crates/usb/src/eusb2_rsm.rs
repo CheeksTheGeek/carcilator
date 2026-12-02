@@ -437,10 +437,10 @@ pub fn path_to(target: Rs) -> Vec<Ev> {
     while let Some(s) = q.pop_front() {
         let p = best[&s].clone();
         for r in TABLE.iter().filter(|r| r.0 == s) {
-            if !best.contains_key(&r.2) {
+            if let std::collections::hash_map::Entry::Vacant(e) = best.entry(r.2) {
                 let mut np = p.clone();
                 np.push(r.1);
-                best.insert(r.2, np);
+                e.insert(np);
                 q.push_back(r.2);
             }
         }

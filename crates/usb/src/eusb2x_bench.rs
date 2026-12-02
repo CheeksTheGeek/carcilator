@@ -86,7 +86,7 @@ impl TickBench for RsmBench {
             }
         }
         // the next event (sometimes with a quiet tick in between: the random scenario and every fifth event)
-        let quiet = self.scen == 4 && self.rng.next_u64() % 5 == 0;
+        let quiet = self.scen == 4 && self.rng.next_u64().is_multiple_of(5);
         let ev = if quiet || self.pc >= self.events.len() {
             None
         } else {

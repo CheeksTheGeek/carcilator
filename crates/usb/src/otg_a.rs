@@ -880,9 +880,9 @@ impl AChecker {
     /// The end of the run: open deadlines are judged.
     pub fn finish(&mut self, t: Ps) {
         let limits = [T_RSP_ENABLE, T_RSP_ACK, T_RSP_CNF, T_RSP_WRST, T_A_BCON_ARST];
-        for k in 0..5 {
+        for (k, limit) in limits.iter().enumerate() {
             if let Some(s) = self.pending[k]
-                && t - s > limits[k]
+                && t - s > *limit
             {
                 self.pending[k] = None;
                 self.viol(AdevRule::RspTiming, t, format!("RSP / reset deadline {k} not met at the end of the run"));

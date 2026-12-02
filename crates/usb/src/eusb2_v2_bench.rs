@@ -69,20 +69,17 @@ impl TpDev {
         // ---- the transmitter
         let mut phase = 0u32;
         let mut bit = false;
-        match self.stage {
-            1 => {
-                self.cnt -= 1;
-                if self.cnt == 0 {
-                    self.stage = 2;
-                    self.cnt = 0;
-                    self.pg = Gen::new(self.tp);
-                    self.body_i = 0;
-                    if f == 2 {
-                        self.d7 = false;
-                    }
+        if self.stage == 1 {
+            self.cnt -= 1;
+            if self.cnt == 0 {
+                self.stage = 2;
+                self.cnt = 0;
+                self.pg = Gen::new(self.tp);
+                self.body_i = 0;
+                if f == 2 {
+                    self.d7 = false;
                 }
             }
-            _ => {}
         }
         match self.stage {
             2 => {
@@ -95,7 +92,7 @@ impl TpDev {
             }
             3 => {
                 phase = 2;
-                let mut b = self.pg.next();
+                let mut b = self.pg.bit();
                 if f == 5 && self.tp == 5 && self.body_i == 5_000 {
                     b = !b;
                 }
@@ -143,10 +140,10 @@ impl TpDev {
 
 #[derive(Clone, Copy, Debug)]
 enum Op {
-    WriteOp(u8),
+    SetMode(u8),
     WriteCount(u8),
     Rx(u8),
-    ReadOp,
+    GetMode,
     ReadCount,
 }
 
@@ -170,7 +167,7 @@ impl V2Bench {
     pub fn new(a: &dyn Args) -> V2Bench {
         let tp = a.num("V2_TP").unwrap_or(5) as u8 & 7;
         let ops = vec![
-            (10, Op::WriteOp(0x01)),
+            (10, Op::SetMode(0x01)),
             (30, Op::ReadCount),
             (40, Op::Rx(100)),
             (50, Op::Rx(100)),
@@ -181,10 +178,10 @@ impl V2Bench {
             (130, Op::ReadCount),
             (140, Op::Rx(5)),
             (160, Op::ReadCount),
-            (170, Op::WriteOp(0x02)),
+            (170, Op::SetMode(0x02)),
             (190, Op::ReadCount),
-            (300, Op::WriteOp(0x80 | (tp << 3) | 0x01)),
-            (320, Op::ReadOp),
+            (300, Op::SetMode(0x80 | (tp << 3) | 0x01)),
+            (320, Op::GetMode),
         ];
         V2Bench { chk: V2Checker::new(), tp, ops, pc: 0, n: 0, written: 0, next_poll: 50_000, trig_at: 300, started: false, done_at: None, last_phase: 0, end_read: None, bursts_seen: 0 }
     }
@@ -235,7 +232,7 @@ impl TickBench for V2Bench {
                 self.pc += 1;
                 let tn = n;
                 match op {
-                    Op::WriteOp(v) => {
+                    Op::SetMode(v) => {
                         self.written = v;
                         a = 0x100 | u32::from(v);
                         self.chk.ev(&V2Ev::OpWrite { t: tn, val: v });
@@ -248,7 +245,7 @@ impl TickBench for V2Bench {
                         a = 0x100 | (2 << 16) | u32::from(k);
                         self.chk.ev(&V2Ev::RxErrors { t: tn, n: u32::from(k) });
                     }
-                    Op::ReadOp => self.chk.ev(&V2Ev::OpRead { t, val: (self.written & 0x7F) | (u8::from(d7) << 7) }),
+                    Op::GetMode => self.chk.ev(&V2Ev::OpRead { t, val: (self.written & 0x7F) | (u8::from(d7) << 7) }),
                     Op::ReadCount => self.chk.ev(&V2Ev::CountRead { t, val: (b >> 8 & 0xFF) as u8 }),
                 }
             }

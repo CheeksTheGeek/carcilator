@@ -121,7 +121,6 @@ impl L0Dev {
         } else {
             self.se0_cnt = 0;
         }
-        let o_ep;
         if se0 && !self.se0_prev {
             self.ep = true;
             self.in_eop = false;
@@ -153,7 +152,7 @@ impl L0Dev {
                 self.in_eop = false;
             }
         }
-        o_ep = self.ep;
+        let o_ep = self.ep;
         let em = !dp && dm;
         let mut drv_out = false;
         if !self.ep && self.drv > 0 {
@@ -351,7 +350,7 @@ fn scen4(w: &mut Wave, seed: u64) {
         }
         t += 12 * 18;
         // the EOP: SE0 of 2 UI (or 1.5 UI, 3 ticks short) then J
-        let se0 = if (p as u64 + seed) % 2 == 0 { 24 } else { 18 };
+        let se0 = if (p as u64 + seed).is_multiple_of(2) { 24 } else { 18 };
         for x in 0..se0 {
             w.a[t + x] &= !0xC;
         }

@@ -27,7 +27,7 @@ fn burst(c: &mut V2Checker, t0: u64, tp: u8, flip: Option<u64>) -> u64 {
     let (_, len) = tp_plan(tp).unwrap();
     let mut g = Gen::new(tp);
     for i in 0..len {
-        let b = g.next() ^ (flip == Some(i));
+        let b = g.bit() ^ (flip == Some(i));
         c.bit(t, Phase::Body(b));
         t += 1;
     }
@@ -159,7 +159,7 @@ fn the_trigger_the_error_count_and_the_lengths_are_exact() {
         }
         let mut g = Gen::new(4);
         for _ in 0..body {
-            c.bit(t, Phase::Body(g.next()));
+            c.bit(t, Phase::Body(g.bit()));
             t += 1;
         }
         for _ in 0..eop {
@@ -213,20 +213,20 @@ fn the_generators_match_independent_implementations() {
     }
     let mut g = Gen::new(1);
     for (i, w) in want.iter().take(3_000).enumerate() {
-        assert_eq!(g.next(), *w, "PRBS16 bit {i}");
+        assert_eq!(g.bit(), *w, "PRBS16 bit {i}");
     }
     // TP(5): 64 zeros, 64 ones; TP(0): 0 1 0 1
     let mut g = Gen::new(5);
     for i in 0..1_000u64 {
-        assert_eq!(g.next(), (i % 128) >= 64, "TP(5) bit {i}");
+        assert_eq!(g.bit(), (i % 128) >= 64, "TP(5) bit {i}");
     }
     let mut g = Gen::new(0);
     for i in 0..100u64 {
-        assert_eq!(g.next(), i % 2 == 1);
+        assert_eq!(g.bit(), i % 2 == 1);
     }
     // PRBS7 has the period of a maximal 7 bit sequence: 127
     let mut g = Gen::new(3);
-    let seq: Vec<bool> = (0..254).map(|_| g.next()).collect();
+    let seq: Vec<bool> = (0..254).map(|_| g.bit()).collect();
     assert_eq!(seq[..127], seq[127..], "PRBS7 period");
     assert!(seq[..127].iter().filter(|b| **b).count() == 64);
     // every table row

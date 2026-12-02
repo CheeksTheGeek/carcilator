@@ -25,7 +25,7 @@ fn pins(eop: &[(Ps, bool)], data: &[(Ps, bool)], ls: bool) -> Vec<L0Ev> {
     let mut times: Vec<Ps> = eop.iter().chain(data.iter()).map(|e| e.0).collect();
     times.sort_unstable();
     times.dedup();
-    let level = |v: &[(Ps, bool)], t: Ps| v.iter().filter(|e| e.0 <= t).next_back().is_some_and(|e| e.1);
+    let level = |v: &[(Ps, bool)], t: Ps| v.iter().rfind(|e| e.0 <= t).is_some_and(|e| e.1);
     times
         .into_iter()
         .map(|t| {

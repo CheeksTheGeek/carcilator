@@ -395,7 +395,7 @@ impl HswChecker {
             self.viol(HswRule::PacketWire, t_start, "a seventh 1 where a stuffed 0 belongs".to_string());
             return;
         }
-        if out.len() % 8 != 0 || out.is_empty() {
+        if !out.len().is_multiple_of(8) || out.is_empty() {
             self.viol(HswRule::PacketWire, t_start, format!("{} data bits after the SYNC: no whole bytes", out.len()));
             return;
         }

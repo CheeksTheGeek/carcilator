@@ -18,6 +18,9 @@ carcilator-rt = { path = "@CARC_RT@" }
 pcie4-carc = { path = "../pcie4-carc" }
 xdma-carc = { path = "../xdma-carc" }
 usbhc = { path = "../usbhc" }
+usb = { path = "../usb" }
+usb3 = { path = "../usb3" }
+usb3-pipe-carc = { path = "../usb3-pipe-carc" }
 
 [profile.release]
 debug = 1

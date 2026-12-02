@@ -213,7 +213,7 @@ module xhci_ref #(
       for (i = 0; i < 2; i = i + 1) begin fifo_r[i] <= 0; fifo_w[i] <= 0; end
       td_n <= 0; td_i <= 0; loops <= 0; progressed <= 0;
     end else begin
-      rb_ack <= 0; jb_done <= 0;
+      rb_ack <= 0; jb_done <= 0; jb_start <= 0;
       // ---- CNR countdown, run/stop
       if (cnr_cnt != 0) begin cnr_cnt <= cnr_cnt - 1; if (cnr_cnt == 1) cnr_pending <= 0; end
       if (run && hch) hch <= 0;
@@ -366,7 +366,7 @@ module xhci_ref #(
           ctrb <= {bm[15], bm[14], bm[13], bm[12], bm[11], bm[10], bm[9], bm[8], bm[7], bm[6], bm[5], bm[4], bm[3], bm[2], bm[1], bm[0]};
           if (bm[12][0] != cmd_ccs) begin cmd_rung <= 0; st <= S_IDLE; end                       // ring empty: stays running (CRR = 1)
           else if (bm[13][7:2] == 6'd6) begin                                                       // Link TRB
-            cmd_deq <= {r32(BM_TRB + 13'd4), r32(BM_TRB) & 32'hffff_fff0}; if (bm[13][1]) cmd_ccs <= ~cmd_ccs; st <= S_IDLE;
+            cmd_deq <= {r32(BM_TRB + 13'd4), r32(BM_TRB) & 32'hffff_fff0}; if (bm[12][1]) cmd_ccs <= ~cmd_ccs; st <= S_IDLE;
           end else begin
             cmd_deq <= cmd_deq + 16; code <= 8'd5; slot_out <= 0;
             c_slot <= bm[15][3:0]; c_dci <= bm[14][4:0];
@@ -397,7 +397,7 @@ module xhci_ref #(
                   if (s_st[bm[15]-1] != 3) begin code <= 8'd19; st <= S_CDONE; end
                   else begin
                     c_add <= 0; c_drop <= 32'hffff_fffc;
-                    job(1'b0, dcbaap[31:0] + {bm[15], 3'b000}, BM_TRB, 13'd8, S_CE2);
+                    job(1'b0, dcbaap[31:0] + {bm[15], 3'b000}, BM_TRB + 13'd32, 13'd8, S_CE2);
                   end
                 end
                 else job(1'b0, {r32(BM_TRB) & 32'hffff_ffc0}, BM_CTX, 13'd288, S_CE1);
@@ -429,9 +429,8 @@ module xhci_ref #(
         // ---- Address Device
         S_AD1: begin
           c_add <= r32(BM_CTX + 13'd4); c_drop <= r32(BM_CTX);
-          if (r32(BM_CTX + 13'd4) != 32'd3 && r32(BM_CTX + 13'd4) != 32'd7 && r32(BM_CTX + 13'd4) != 32'd3 || r32(BM_CTX) != 0 || r32(BM_CTX + 13'd36)[23:16] == 0 || r32(BM_CTX + 13'd36)[23:16] > 3 ||
+          if (r32(BM_CTX + 13'd4)[1:0] != 2'b11 || r32(BM_CTX) != 0 || r32(BM_CTX + 13'd36)[23:16] == 0 || r32(BM_CTX + 13'd36)[23:16] > 3 ||
               r32(BM_CTX + 13'd68)[31:16] == 0) begin code <= 8'd17; st <= S_CDONE; end
-          else if (!(r32(BM_CTX + 13'd4)[1:0] == 2'b11)) begin code <= 8'd17; st <= S_CDONE; end
           else if (!(s_st[c_slot-1] == 0 || (s_st[c_slot-1] == 1 && !ctrb[105]))) begin code <= 8'd19; st <= S_CDONE; end
           else if (!portsc[r32(BM_CTX + 13'd36)[23:16] - 1][1]) begin code <= 8'd17; st <= S_CDONE; end
           else begin
@@ -614,7 +613,7 @@ module xhci_ref #(
             t_res <= 2'd1; st <= (td_n == 0) ? S_TNEXT : S_TS;
             if (td_n == 0) t_res <= 2'd0;
           end else if (bm[13][7:2] == 6'd6) begin                         // Link TRB
-            cur_deq <= {r32(BM_TRB + 13'd4), r32(BM_TRB) & 32'hffff_fff0}; if (bm[13][1]) cur_dcs <= ~cur_dcs;
+            cur_deq <= {r32(BM_TRB + 13'd4), r32(BM_TRB) & 32'hffff_fff0}; if (bm[12][1]) cur_dcs <= ~cur_dcs;
             loops <= loops + 1; st <= (loops == 4'd8) ? S_TNEXT : S_TF1;
           end else begin
             td_trb[td_n] <= {bm[15], bm[14], bm[13], bm[12], bm[11], bm[10], bm[9], bm[8], bm[7], bm[6], bm[5], bm[4], bm[3], bm[2], bm[1], bm[0]};
@@ -626,7 +625,7 @@ module xhci_ref #(
               else if (td_n == 7) begin t_res <= 2'd3; st <= S_TS; end
               else st <= S_TF1;
             end else begin
-              if (!bm[13][4] || td_n == 7) st <= S_TG1; else st <= S_TF1;                            // chained TRBs belong to the TD
+              if (!bm[12][4] || td_n == 7) st <= S_TG1; else st <= S_TF1;                            // chained TRBs belong to the TD
             end
           end
         end
@@ -740,9 +739,9 @@ module xhci_ref #(
             w32(BM_OUT + 13'd12, cur_deq[63:32]);
             progressed <= 1;
             if (t_dci == 1) begin
-              if (td_trb[td_n - 1][5]) begin t_ev <= 1; t_ev_i <= td_n - 1; end                         // the Status Stage with IOC
+              if (td_trb[td_n - 1][101]) begin t_ev <= 1; t_ev_i <= td_n - 1; end                         // the Status Stage with IOC
             end else if (!t_dci[0]) begin
-              if (td_trb[td_n - 1][5]) begin t_ev <= 1; t_ev_i <= td_n - 1; end
+              if (td_trb[td_n - 1][101]) begin t_ev <= 1; t_ev_i <= td_n - 1; end
             end else begin
               if (t_got < t_total) begin
                 // short packet (4.10.1.1): the event is on the TRB where the data ended if it has ISP, else on the last TRB if it has IOC
@@ -753,10 +752,10 @@ module xhci_ref #(
                     if (c < t_got) begin e = j; used = c; end
                     c = c + td_trb[j][80:64];
                   end
-                  if (td_trb[e][2]) begin t_ev <= 1; t_ev_i <= e; t_ev_code <= 8'd13; t_ev_res <= td_trb[e][80:64] - (t_got - used); end
-                  else if (td_trb[td_n - 1][5]) begin t_ev <= 1; t_ev_i <= td_n - 1; t_ev_code <= 8'd13; t_ev_res <= t_total - t_got; end
+                  if (td_trb[e][98]) begin t_ev <= 1; t_ev_i <= e; t_ev_code <= 8'd13; t_ev_res <= td_trb[e][80:64] - (t_got - used); end
+                  else if (td_trb[td_n - 1][101]) begin t_ev <= 1; t_ev_i <= td_n - 1; t_ev_code <= 8'd13; t_ev_res <= t_total - t_got; end
                 end
-              end else if (td_trb[td_n - 1][5]) begin t_ev <= 1; t_ev_i <= td_n - 1; end
+              end else if (td_trb[td_n - 1][101]) begin t_ev <= 1; t_ev_i <= td_n - 1; end
             end
             if (t_dci == 5 && !t_dev) int_seq <= int_seq + 1;
             st <= S_TE2;

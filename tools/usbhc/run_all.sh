@@ -23,7 +23,7 @@ SUMMARY="$OUT_ROOT/summary.txt"
 CONFIGS=(
   "model|--user model --plug 1=fs,2=hs,3=ss"
   "hub|--user model --plug 1=fs,2=hub,3=ss"
-  "ref|--user ref --plug 1=fs"
+  "ref|--user ref --plug 1=fs,3=ss"
   "ehci|--user ehci --plug 1=hs,2=hs"
   "ohci|--user ohci --plug 1=fs,2=fs"
   "uhci|--user uhci --plug 1=fs,2=fs"
@@ -67,17 +67,25 @@ while IFS=$'\t' read -r kind name rule scen; do
     RUNS+=("$cfg|FAIL:$rule|$pa +USBHC_SEED=$seed +USBHC_MFAULT=$name|")
   fi
 done < "$HERE/tools/usbhc/faults.tsv"
-# the SV reference controller (rtl/usbhc_ref/xhci_ref.sv implements the command / event ring / port subset: scenario cmd): correct runs and the
-# driver defects whose action happens within that subset
-REF_FAULTS="RunBeforeInit WriteDuringReset MaxSlotsEnTooBig DcbaapMisaligned CrcrMisaligned ErstszTooBig ErstbaFirst ErstbaMisaligned ErstSegSmall ErdpAhead DoorbellTarget CmdCycleBad CrcrWhileRunning SlotIdZero PortscClearsUnseen"
-for s in $(seq 1 "$SEEDS"); do RUNS+=("ref|PASS|+USBHC_SCEN=cmd +USBHC_PORT=1 +USBHC_SEED=$s|commands,cmd_stops"); done
-RUNS+=("ref|PASS|+USBHC_SCEN=cmd +USBHC_PORT=1 +USBHC_IRQ|commands,cmd_stops,irqs")
-n=0
-for f in $REF_FAULTS; do
-  rule=$(awk -F'\t' -v n="$f" '$1=="driver" && $2==n {print $3}' "$HERE/tools/usbhc/faults.tsv")
-  n=$((n + 1)); seed=$(( (n % SEEDS) + 1 ))
-  RUNS+=("ref|FAIL:$rule|+USBHC_SCEN=cmd +USBHC_PORT=1 +USBHC_SEED=$seed +USBHC_FAULT=$f|")
+# the SV reference controller (rtl/usbhc_ref/xhci_ref.sv: contexts, Address Device / Configure Endpoint, control / bulk / interrupt transfers, a
+# full-speed port 1 and a SuperSpeed port 3, no isochronous endpoints and no STALL hook): the full driver session on both ports for 20 seeds
+# (+USBHC_NOSTALL: the reference has no stall hook), the command subset session (+USBHC_SCEN=cmd), the interrupt-driven run, and every driver
+# defect of the basic session on the full-speed port
+REFFS="commands,control,bulk_out,bulk_in,interrupt,stops,resets,cmd_stops"
+REFSS="commands,control,bulk_out,bulk_in,stops,resets,cmd_stops"
+for s in $(seq 1 "$SEEDS"); do
+  RUNS+=("ref|PASS|+USBHC_PORT=1 +USBHC_NOSTALL +USBHC_SEED=$s|$REFFS")
+  RUNS+=("ref|PASS|+USBHC_PORT=3 +USBHC_NOSTALL +USBHC_SEED=$s|$REFSS")
+  RUNS+=("ref|PASS|+USBHC_SCEN=cmd +USBHC_PORT=1 +USBHC_SEED=$s|commands,cmd_stops")
 done
+RUNS+=("ref|PASS|+USBHC_PORT=1 +USBHC_NOSTALL +USBHC_IRQ|$REFFS,irqs")
+n=0
+while IFS=$'\t' read -r kind name rule scen; do
+  case "$kind" in '#'*|'') continue ;; esac
+  [ "$kind" = driver ] && [ "$scen" = base ] || continue
+  n=$((n + 1)); seed=$(( (n % SEEDS) + 1 ))
+  RUNS+=("ref|FAIL:$rule|+USBHC_PORT=1 +USBHC_NOSTALL +USBHC_SEED=$seed +USBHC_FAULT=$name|")
+done < "$HERE/tools/usbhc/faults.tsv"
 
 # the legacy controllers (EHCI, OHCI, UHCI): each controller model is a foreign module behind the PCIe / xdma shell and its driver is the host
 # program usbhc_<name>; 20 seeds (the seed varies the loopback length and pattern, the device sits on port 1 + seed % 2), then one run per

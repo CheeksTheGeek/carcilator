@@ -28,9 +28,11 @@ use usbhc::xhci::regs::XhciCfg;
 use xdma_carc::XdmaCore;
 
 pub mod legacy;
+pub mod pins;
 pub mod programs;
 
 pub use legacy::{EhciUser, OhciUser, UhciUser};
+pub use pins::{PipeLink, UtmiLink};
 
 pub struct DmaShared {
     pub req: Option<DmaReq>,
@@ -215,7 +217,19 @@ impl Foreign for XhciUser {
         }
         xhc.clk_per_uframe = init.param_int("CLK_PER_UFRAME").unwrap_or(250).max(1) as u32;
         let mut hub = RootHub::new(4);
+        // PIN<n>: root port n is a pin-level link (1: UTMI full speed, 2: UTMI high speed); its mailbox is served by the UtmiLink foreign module
+        let mut pins: Vec<Option<(usbhc::xhci::pinlink::Link, u8)>> = vec![None; 4];
         for port in 1..=4u8 {
+            let pin = init.param_int(&format!("PIN{port}")).unwrap_or(0);
+            if pin != 0 {
+                pins[usize::from(port) - 1] = Some((usbhc::xhci::pinlink::link(port), match pin {
+                    1 => 1,
+                    2 => 3,
+                    3 => 4,
+                    _ => panic!("usbhc-carc: PIN{port}={pin}: 1 UTMI full speed, 2 UTMI high speed, 3 PIPE SuperSpeed"),
+                }));
+                continue;
+            }
             let v = init.param_int(&format!("PLUG{port}")).unwrap_or(0);
             match (port, v) {
                 (_, 0) => {}
@@ -231,7 +245,7 @@ impl Foreign for XhciUser {
         let (x2, d2) = (xhc.clone(), dma.clone());
         let fut = Box::pin(async move {
             let mut dm = CarcDma(d2);
-            let mut hub = hub;
+            let mut hub = usbhc::xhci::pinlink::PinHub { inner: hub, stall_ep: None, pins };
             Xhc::run(&x2, &mut dm, &mut hub).await;
         });
         XhciUser { p, xhc, dma, fut, ack_last: false, dm_active: false, dm_gap: 0, irq_active: false, irq_gap: 0 }

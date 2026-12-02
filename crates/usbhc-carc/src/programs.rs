@@ -122,7 +122,10 @@ pub async fn xhci_main(h: &mut Host) -> Result<(), String> {
     for v in c.viol.iter().take(40) {
         h.print(&format!("USBHC VIOLATION [{name}] {v}"));
     }
-    let ids: Vec<&str> = c.rules().iter().map(|r| r.id()).collect();
+    // the rules the checkers on the pins of the links reported join those of the driver-visible checker
+    let mut ids: Vec<String> = c.rules().iter().map(|r| r.id().to_string()).chain(usbhc::xhci::pinlink::pin_rules()).collect();
+    ids.sort();
+    ids.dedup();
     h.print(&format!("USBHC RULES [{name}] {}", ids.join(" ")));
     match res {
         Ok(k) if ids.is_empty() => h.print(&format!(

@@ -18,6 +18,7 @@ carcilator-rt = { path = "/mnt/bulk/carc-scratch-models/carc-e97c/crates/carcila
 pcie4-carc = { path = "../pcie4-carc" }
 xdma-carc = { path = "../xdma-carc" }
 usbhc = { path = "../usbhc" }
+usb = { path = "../usb" }
 
 [profile.release]
 debug = 1

@@ -43,14 +43,88 @@ USER_PORTS = [
     ('output', 'irq', 1), ('input', 'irq_ack', 1),
 ]
 PARAMS = ['PLUG1', 'PLUG2', 'PLUG3', 'PLUG4', 'CLK_PER_UFRAME']
+PIN_KINDS = {'fs': 1, 'hs': 2, 'ss': 3}
+# the UTMI link foreign module `usb_utmi_link` (crates/usbhc-carc `UtmiLink`) and the pins it shares with the RTL device controller
+UTMI_PORTS = [
+    ('input', 'clk', 1), ('input', 'reset', 1), ('input', 'xcvr_select', 2), ('input', 'term_select', 1), ('input', 'suspend_m', 1),
+    ('input', 'op_mode', 2), ('input', 'tx_valid', 1), ('input', 'tx_valid_h', 1), ('input', 'data_in', 16), ('input', 'databus16_8', 1),
+    ('output', 'data_out', 16), ('output', 'rx_valid', 1), ('output', 'rx_valid_h', 1), ('output', 'rx_active', 1), ('output', 'rx_error', 1),
+    ('output', 'tx_ready', 1), ('output', 'line_state', 2),
+]
+
+
+def _usb3():
+    import importlib.util, os
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location('usb3_gen_shell', os.path.join(here, '..', 'usb3', 'gen_shell.py'))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def pipe_decl():
+    """`usb3_pipe_link`: the declaration of tools/usb3/gen_shell.py with the foreign module of crates/usbhc-carc and the parameters LINK and EXT."""
+    g = _usb3()
+    params = dict(g.PARAMS)
+    params.update({'LINK': 3, 'EXT': 1})
+    L = ['(* carc_foreign = "usbhc_carc::PipeLink", carc_clock = "pclk" *)', 'module usb3_pipe_link #(']
+    L.append(',\n'.join(f'  parameter longint {k} = {v}' for k, v in params.items()))
+    L.append(') (')
+    L.append(',\n'.join('  ' + decl(d, w, n) for d, n, w in g.PORTS))
+    L += [');', 'endmodule', '']
+    return '\n'.join(L)
+
+
+HUBTIE = (".fw_req(), .fw_hdr(), .fw_len(), .fw_df(), .fw_dl(), .fw_depth(), .fw_port(), .fw_avail(), .fw_end(), .fw_err(), .fw_data(), .fw_addr(11'd0), .fw_done(1'b0), "
+          ".fi_abort(1'b0), .fi_valid(1'b0), .fi_hdr(96'd0), .fi_len(11'd0), .fi_df(1'b0), .fi_dl(1'b0), .fi_depth(3'd0), .fi_wr_en(1'b0), .fi_wr_addr(11'd0), .fi_wr_data(8'd0), "
+          ".fi_ready(), .hub_conn(8'd0), .hub_en(8'd0), .hub_pen(8'hff), .hub_pls(32'd0), .hub_rdone(8'd0), .hub_hot(1'b0), .hub_go(3'd0), .hub_go_v(1'b0), .hub_wake(1'b0), "
+          ".itp_v(1'b0), .itp_ts(27'd0), .itp_corr(14'd0), .itp_rxc(32'd0), .itp_o_v(), .itp_o_ts(), .itp_o_corr(), .itp_o_rxc(), .hub_depth_o(), .hub_go_o(), .hub_go_vo(), "
+          ".rdone_o(), .pls_o(), .conn_o(), .en_o(), .hub_power(), .hub_reset(), .st_o()")
+
+
+def pipe_block(n):
+    """The PIPE link of root port n: a PCLK that follows the PHY's rate, the foreign module (PHY, USB 3 host, checkers) and the RTL device controller."""
+    g = _usb3()
+    main = [(d, nm, w) for d, nm, w in g.PORTS if not re.match(r'[dv]\d+_', nm) and nm not in ('pclk', 'phy_g2')]
+    L = [f"  wire p{n}_g2; logic pclk{n} = 1'b0;",
+         f"  always begin #(p{n}_g2 ? 412 : 1000) pclk{n} = 1'b1; #(p{n}_g2 ? 413 : 1000) pclk{n} = 1'b0; end",
+         f"  logic [6:0] pfault; integer pfv;",
+         "  initial begin pfault = 7'd0; if ($value$plusargs(\"FAULT=%d\", pfv)) pfault = pfv[6:0]; end"]
+    for d, nm, w in main:
+        L.append(f"  wire {'[' + str(w - 1) + ':0] ' if w > 1 else ''}p{n}_{nm};")
+    conn = [f".pclk(pclk{n})", f".phy_g2(p{n}_g2)"]
+    for d, nm, w in g.PORTS:
+        if nm in ('pclk', 'phy_g2'):
+            continue
+        if re.match(r'[dv]\d+_', nm):
+            conn.append(f".{nm}({w}'d0)" if d == 'input' else f".{nm}()")
+        else:
+            conn.append(f".{nm}(p{n}_{nm})")
+    L.append(f"  usb3_pipe_link #(.LINK({n}), .EXT(1), .TSEQ_SETS(64), .QUIET(100), .UX(0), .ADDR(5)) plink{n} (" + ", ".join(conn) + ");")
+    # the RTL device controller: the PHY side signals of lane 0 and lane 1, as tb_usb3.sv wires them
+    dev = [f".pclk(pclk{n})"]
+    for d, nm, w in main:
+        dev.append(f".{nm}(p{n}_{nm})")
+    L.append(f"  usb3_dev_pipe #(.TSEQ_SETS(64), .QUIET(100)) pdev{n} (" + ", ".join(dev) + f", .fault(pfault), {HUBTIE});")
+    return L
+
+
+def utmi_decl():
+    L = ['(* carc_foreign = "usbhc_carc::UtmiLink", carc_clock = "clk" *)', 'module usb_utmi_link #(', '  parameter longint LINK = 1,', '  parameter longint HS = 0,', '  parameter longint WIDTH16 = 0', ') (']
+    L.append(',\n'.join('  ' + decl(d, w, n) for d, n, w in UTMI_PORTS))
+    L += [');', 'endmodule', '']
+    return '\n'.join(L)
+
 
 
 def decl(d, w, n):
     return f'{d} wire [{w - 1}:0] {n}' if w > 1 else f'{d} wire {n}'
 
 
-def user_decl(plugs, user):
+def user_decl(plugs, user, pins=None):
     p = {f'PLUG{i}': plugs.get(i, 0) for i in range(1, 5)}
+    if user != 'ref':
+        p.update({f'PIN{i}': (pins or {}).get(i, 0) for i in range(1, 5)})
     p['CLK_PER_UFRAME'] = USERS[user][2]
     L = [f'(* carc_foreign = "{USERS[user][0]}", carc_clock = "clk" *)', f'module {USERS[user][1]} #(']
     L.append(',\n'.join(f'  parameter longint {k} = {v}' for k, v in p.items()))
@@ -66,6 +140,7 @@ def main():
     ap.add_argument('--user', choices=sorted(USERS), required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--plug', default='1=fs')
+    ap.add_argument('--pins', default='', help='root ports whose bus is a UTMI link to an RTL device: 1=fs,2=hs')
     ap.add_argument('--limit-ns', type=int, default=400_000_000)
     a = ap.parse_args()
     plugs = {}
@@ -77,9 +152,18 @@ def main():
     d = {n: (di, w) for n, di, w in ports}
     L = ['// GENERATED by tools/usbhc/gen_tb.py; Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.',
          '`timescale 1ps/1ps']
-    decl_sv, params = user_decl(plugs, a.user)
+    pins = {}
+    for kv in a.pins.split(','):
+        if kv:
+            k, v = kv.split('=')
+            pins[int(k)] = PIN_KINDS[v]
+    decl_sv, params = user_decl(plugs, a.user, pins)
     if a.user != 'ref':
         L.append(decl_sv)
+    if any(k != 3 for k in pins.values()):
+        L.append(utmi_decl())
+    if any(k == 3 for k in pins.values()):
+        L.append(pipe_decl())
     L.append('module tb;')
     for n, di, w in ports:
         if n in ('sys_clk', 'sys_clk_gt', 'sys_rst_n'):
@@ -107,7 +191,7 @@ def main():
              f'.dm_be(dm_be), .dm_ack(dm_ack), .dm_rdata(dm_rdata), {conn});')
     used |= {f's_axib_{p}' for p in ms} | {'s_axib_bid', 's_axib_rid', 's_axib_rlast'}
     # the user
-    ps = ', '.join(f'.{k}({v})' for k, v in params.items()) if a.user != 'ref' else ''
+    ps = ', '.join(f'.{k}({v})' for k, v in params.items())
     mod = USERS[a.user][1]
     L.append(f'  {mod} {"#(" + ps + ") " if ps else ""}user (.clk(axi_aclk), .rstn(axi_aresetn), .rb_req(rb_req), .rb_we(rb_we), .rb_addr(rb_addr), .rb_wdata(rb_wdata), '
              '.rb_be(rb_be), .rb_ack(rb_ack), .rb_rdata(rb_rdata), .dm_req(dm_req), .dm_we(dm_we), .dm_addr(dm_addr), .dm_wdata(dm_wdata), .dm_be(dm_be), '
@@ -117,6 +201,24 @@ def main():
     for n, di, w in ports:
         if di == 'input' and n not in used:
             L.append(f"  assign {n} = {w}'d0;")
+    # ---- the UTMI links: a 2 GHz clock (defined here: every UTMI timing is counted in UTMI clocks, nominally 60 MHz, so the clock only sets how fast it passes against the controller's 250 MHz) and reset of their own, the host side (UtmiLink) and the RTL device controller of each pinned port
+    if pins:
+        if any(k != 3 for k in pins.values()):
+            L += ["  logic [3:0] ufault; integer ufv;", "  initial begin ufault = 4'd0; if ($value$plusargs(\"FAULT=%d\", ufv)) ufault = ufv[3:0]; end"]
+        for n, kind in sorted(pins.items()):
+            if kind == 3:
+                L += pipe_block(n)
+                continue
+            hs = 1 if kind == 2 else 0
+            L += [f"  logic uclk{n} = 1'b0; always #250 uclk{n} = ~uclk{n};",
+                  f"  logic urst{n} = 1'b1; initial begin repeat (16) @(posedge uclk{n}); urst{n} <= 1'b0; end",
+                  f"  wire [15:0] u{n}_do, u{n}_di; wire u{n}_rv, u{n}_rvh, u{n}_ra, u{n}_re, u{n}_tr, u{n}_tv, u{n}_tvh, u{n}_ts, u{n}_sm; wire [1:0] u{n}_ls, u{n}_xs, u{n}_om;",
+                  f"  usb_utmi_link #(.LINK({n}), .HS({hs}), .WIDTH16(0)) ulink{n} (.clk(uclk{n}), .reset(urst{n}), .xcvr_select(u{n}_xs), .term_select(u{n}_ts), .suspend_m(u{n}_sm), .op_mode(u{n}_om),",
+                  f"    .tx_valid(u{n}_tv), .tx_valid_h(u{n}_tvh), .data_in(u{n}_di), .databus16_8(1'b0), .data_out(u{n}_do), .rx_valid(u{n}_rv), .rx_valid_h(u{n}_rvh), .rx_active(u{n}_ra),",
+                  f"    .rx_error(u{n}_re), .tx_ready(u{n}_tr), .line_state(u{n}_ls));",
+                  f"  usb_dev_utmi #(.WIDTH16(0), .HS_CAP({hs})) udev{n} (.clk(uclk{n}), .rst(urst{n}), .rx_data(u{n}_do), .rx_valid(u{n}_rv), .rx_valid_h(u{n}_rvh), .rx_active(u{n}_ra), .rx_error(u{n}_re),",
+                  f"    .tx_ready(u{n}_tr), .line_state(u{n}_ls), .xcvr_select(u{n}_xs), .term_select(u{n}_ts), .suspend_m(u{n}_sm), .op_mode(u{n}_om), .tx_valid(u{n}_tv), .tx_valid_h(u{n}_tvh),",
+                  f"    .tx_data(u{n}_di), .fault(ufault));"]
     L.append(f'  {name} dut (')
     L.append(',\n'.join(f'    .{n}({n})' for n, _, _ in ports))
     L += ['  );', 'endmodule']

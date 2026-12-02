@@ -667,7 +667,7 @@ impl<H: HostIf> XhciDriver<H> {
             self.ring_db(0, 1).await?;
         }
         self.ring_db(0, 0).await?;
-        for _ in 0..4000 {
+        for _ in 0..60000 {
             self.poll_events().await?;
             if let Some(i) = self.cmd_events.iter().position(|e| e.ptr == addr) {
                 return Ok(self.cmd_events.remove(i).unwrap());
@@ -737,7 +737,7 @@ impl<H: HostIf> XhciDriver<H> {
         }
         self.wr_portsc(port, w).await?;
         let mut v = 0;
-        for _ in 0..4000 {
+        for _ in 0..40000 {
             v = self.portsc(port).await?;
             if v & portsc::PRC != 0 {
                 break;
@@ -1081,7 +1081,7 @@ impl<H: HostIf> XhciDriver<H> {
 
     /// Wait for the transfer event of the TRB at `addr` (or an error event of the endpoint).
     async fn wait_xfer(&mut self, slot: u8, d: u8, addr: u64, extra: &[u64]) -> Res<XferEv> {
-        for _ in 0..8000 {
+        for _ in 0..60000 {
             self.poll_events().await?;
             if let Some(i) = self.xfer_events.iter().position(|e| e.slot == slot && e.ep_id == d && (e.ptr == addr || extra.contains(&e.ptr) || e.code != cc::SUCCESS && e.code != cc::SHORT_PACKET)) {
                 let ev = self.xfer_events.remove(i).unwrap();
@@ -1390,7 +1390,7 @@ impl<H: HostIf> XhciDriver<H> {
         let bit = if abort { 4 } else { 2 };
         self.wr(self.op(op::CRCR), bit).await?;
         let mut stopped = false;
-        for _ in 0..4000 {
+        for _ in 0..40000 {
             self.poll_events().await?;
             if let Some(i) = self.cmd_events.iter().position(|e| e.code == cc::COMMAND_RING_STOPPED) {
                 self.cmd_events.remove(i);

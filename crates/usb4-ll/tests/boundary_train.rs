@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Rules U4L-D1 .. U4L-D4 at the limit and one step beyond: synthetic streams with exact times (no Port).
 use usb4_ll::checker::{CheckCfg, Checker};
 use usb4_ll::enc23::{Os, Ts};
@@ -363,5 +363,34 @@ fn d1_de_skew_block_shares_of_the_lanes_at_gen_4() {
             c.feed(100_000 + i as u64 * TICK_G4_PS, &a, &QUIET);
         }
         assert_eq!(c.rule_ids().contains("U4L-D1"), bad, "{k} extra TS4: {:?}", c.violations());
+    }
+}
+
+#[test]
+fn d2_a_restart_early_in_the_run_without_any_anomaly_has_no_cause() {
+    // a time of 0 means "no anomaly yet": a restart within 20 us of the start of the run is no more caused than one at 2 ms
+    let mut c = chk(1000);
+    let t_s = 10 * US;
+    let n = 1000usize;
+    let data = idle_words(n);
+    for (i, w) in data.iter().enumerate() {
+        let mut a = QUIET;
+        a.lane[0] = *w;
+        c.feed(t_s - (n - i) as u64 * TICK_G23_PS, &a, &QUIET);
+    }
+    feed0(&mut c, t_s, 0, &slos1_words());
+    assert!(c.rule_ids().contains("U4L-D2"));
+}
+
+#[test]
+fn r4_the_uncorrectable_block_is_followed_by_a_recovery_within_the_limit_without_an_elt_recovery() {
+    // the tick path of U4L-R4: no ELT_Recovery arrives at all
+    for (dt, bad) in [(T_RECOVERY_RX_ERR_MAX, false), (T_RECOVERY_RX_ERR_MAX + 1, true)] {
+        let mut c = Checker::new(CheckCfg { tscale: 5, tol: 0, ..CheckCfg::default() });
+        c.assume_gen(0, Gen::G4);
+        c.assume_gen(1, Gen::G4);
+        c.note_line_unc(0, 10 * MS);
+        c.feed(10 * MS + dt, &QUIET, &QUIET);
+        assert_eq!(c.rule_ids().contains("U4L-R4"), bad, "dt {dt}");
     }
 }

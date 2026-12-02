@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Rules U4L-A1 .. U4L-A7 at the limit and one picosecond beyond: the event interface of the asymmetric transition checker (`Checker::asym_hook_*`), no Port.
 use usb4_ll::checker::{CheckCfg, Checker};
 use usb4_ll::line::*;
@@ -113,4 +113,39 @@ fn a7_a_transition_that_hangs_ends_in_a_disconnect() {
     assert!(!has(&c, "U4L-A7"));
     c.asym_hook_tick(T0 + min * 3 / 2 + 1);
     assert!(has(&c, "U4L-A7"));
+}
+
+#[test]
+fn a3_the_transactions_come_in_the_order_unbond_cl_off_switch_ack() {
+    let sw = Txn::lt(LtKind::SwitchRx2Tx, 1);
+    let ack = Txn::lt(LtKind::SwitchAck, 1);
+    // LT_SwitchRx2Tx from the partner of the initiator
+    let mut c = chk();
+    c.asym_hook_unbond(0, T0, 120, 2);
+    c.asym_hook_cl_off(0, T0 + 200 * NS, 1, 126);
+    c.asym_hook_txn(1, T0 + 1 * MS, &sw);
+    assert!(has(&c, "U4L-A3"), "wrong direction");
+    // LT_SwitchRx2Tx before the CL_OFF run of the switching lane ended
+    let mut c = chk();
+    c.asym_hook_unbond(0, T0, 120, 2);
+    c.asym_hook_txn(0, T0 + 1 * MS, &sw);
+    assert!(has(&c, "U4L-A3"), "before the CL_OFF run");
+    // LT_SwitchAck without LT_SwitchRx2Tx
+    let mut c = chk();
+    c.asym_hook_unbond(0, T0, 120, 2);
+    c.asym_hook_cl_off(0, T0 + 200 * NS, 1, 126);
+    c.asym_hook_txn(1, T0 + 2 * MS, &ack);
+    assert!(has(&c, "U4L-A3"), "ack before the switch");
+    // LT_SwitchAck from the initiator's direction
+    let mut c = started();
+    c.asym_hook_txn(0, T0 + 2 * MS, &ack);
+    assert!(has(&c, "U4L-A3"), "ack from the initiator");
+    // LT_SwitchAck with no transition at all
+    let mut c = chk();
+    c.asym_hook_txn(1, T0, &ack);
+    assert!(has(&c, "U4L-A3"), "ack without a transition");
+    // the right order is clean
+    let mut c = started();
+    c.asym_hook_txn(1, T0 + 1 * MS + 1_000_000, &ack);
+    assert!(!has(&c, "U4L-A3"));
 }

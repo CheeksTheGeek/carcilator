@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Lane skew and the Gen 2 / Gen 3 training timers (USB4 4.2.1.3.3, 4.4.2 Table 4-67, 4.4.4; CTS TD 4.020, 4.032, 4.033, 4.042, 4.043): rules U4L-D1 .. U4L-D4, each with its
 //! negative test and the clean flow it protects.
 mod common;

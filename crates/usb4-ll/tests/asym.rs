@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Gen 4 asymmetric Link transitions between two reference Ports (USB4 4.2.2.5, 4.2.2.6, CTS TD 4.105, 4.106): Symmetric to 3 receivers / 3 transmitters and back.
 mod common;
 use common::Pair;

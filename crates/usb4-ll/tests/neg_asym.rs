@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Negative tests of the asymmetric transition rules U4L-A1 .. U4L-A6 (USB4 4.2.2.5, 4.2.2.6): one faulty Port, exactly one rule. U4L-A7 is at the limit in `boundary_asym.rs`.
 mod common;
 use common::Pair;

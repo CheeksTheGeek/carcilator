@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! The lane behaviour of on-board Re-timers (Re-Timer Specification 2.0, 4.2, 4.6; CTS TD 4.130 .. 4.144 of the Re-timer rows): a Link with one and with two Re-timers between
 //! the Ports at Gen 2, Gen 3 and Gen 4, Lane Initialization through them, data in both directions, Gen 4 CL0s / CL1 / CL2 entry (the Re-timer shuts down on its Index) and exit.
 mod common;
@@ -227,4 +227,20 @@ fn x4_a_unit_that_was_not_received_is_an_addition() {
     pins.lane[0] = set_word(5);
     c.feed(1000, 0, &Pins::IDLE, &pins);
     assert_eq!(c.rule_ids().into_iter().collect::<Vec<_>>(), ["U4L-X4"]);
+}
+
+#[test]
+fn x4_a_unit_that_never_leaves_is_a_discard_after_twice_tlatency() {
+    let tick = Gen::G4.tick_ps();
+    let t0 = 1_000_000u64;
+    // 2 * 30 ns + one unit of tolerance = 61094 ps: 56 units flag it, 55 units do not
+    for (units, bad) in [(55u64, false), (56, true)] {
+        let rt = LaneRt::new(Gen::G4, 1, 1, 2, 0);
+        let mut c = LaneRtChk::new(Gen::G4, &rt, 2);
+        let mut pins = Pins::IDLE;
+        pins.lane[0] = set_word(5);
+        c.feed(t0, 0, &pins, &Pins::IDLE);
+        c.feed(t0 + units * tick, 0, &Pins::IDLE, &Pins::IDLE);
+        assert_eq!(c.rule_ids().contains("U4L-X4"), bad, "{units} units");
+    }
 }

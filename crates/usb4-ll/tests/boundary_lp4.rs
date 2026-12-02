@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Rules U4L-H4 .. U4L-H10 at the limit and one picosecond beyond: the event interface of the Gen 4 low power checker (`Checker::lp_*`) with exact times (no Port).
 use usb4_ll::checker::{CheckCfg, Checker};
 use usb4_ll::gen4::{Ctl, TsKind};
@@ -276,4 +276,79 @@ fn h10_without_link_recovery_a_disconnect_after_tTrainingAbort2() {
         c.lp_tick(t);
         assert_eq!(has(&c, "U4L-H10"), bad, "at {t}");
     }
+}
+
+// ---- the other direction, the phases that a first test left out ------------------------------------------------------------------------------------
+
+fn exit_started_by(init: usize, a_is_dfp: bool) -> Checker {
+    let mut c = chk(a_is_dfp, true);
+    c.lp_set_off(init, T0 - 1_000_000, 1);
+    c.lp_lfps_rise(init, T0);
+    c
+}
+
+#[test]
+fn h6_the_responder_is_the_direction_the_initiator_is_not() {
+    // tTrainingTransition of the responding Router: 7 us for the Host Router (the DFP), 1 us for a Device Router
+    for (init, a_dfp, lim) in [(1usize, true, T_TRAINING_TRANSITION_MAX_HOST), (0, true, T_TRAINING_TRANSITION_MAX_DEVICE), (1, false, T_TRAINING_TRANSITION_MAX_DEVICE), (0, false, T_TRAINING_TRANSITION_MAX_HOST)] {
+        for (t, bad) in [(T0 + lim, false), (T0 + lim + 1, true)] {
+            let mut c = exit_started_by(init, a_dfp);
+            c.lp_tick(t);
+            assert_eq!(has(&c, "U4L-H6"), bad, "initiator {init} a_is_dfp {a_dfp} at {t}");
+        }
+    }
+}
+
+#[test]
+fn h6_a_missing_phase_01t_is_late_after_tWarmUpCL0s_plus_tTrainingTransition() {
+    for (dt, bad) in [(50 * US + T_TRAINING_TRANSITION_MAX_DEVICE, false), (50 * US + T_TRAINING_TRANSITION_MAX_DEVICE + 1, true)] {
+        let mut c = exit_started(true);
+        c.lp_block(1, T0 + 200 * NS, T0 + 270 * NS, Some((Ctl::Cl0sExit(0), 24)), false);
+        let ts_done = T0 + 700 * NS;
+        c.lp_ts(0, ts_done - 17 * NS, ts_done, TsKind::Ts1, 2);
+        c.lp_tick(ts_done + dt);
+        assert_eq!(has(&c, "U4L-H6"), bad, "dt {dt}");
+    }
+}
+
+#[test]
+fn h6_a_missing_phase_10t_is_late_too() {
+    let mut c = exit_started(true);
+    cl0s_to_phase(&mut c, 2);
+    c.lp_tick(T0 + 1 * MS);
+    assert!(has(&c, "U4L-H6"));
+}
+
+#[test]
+fn h5_a_block_that_starts_at_the_instant_of_its_event_is_not_early() {
+    let mut c = exit_started(true);
+    c.lp_block(1, T0, T0 + 70 * NS, Some((Ctl::Cl0sExit(0), 24)), false);
+    assert!(!has(&c, "U4L-H5"));
+}
+
+#[test]
+fn h5_cl0s_exit_ordered_sets_belong_to_the_responder_of_a_cl0s_exit() {
+    // a CL1 / CL2 exit (both directions are off): no CL0s_EXIT Ordered Sets
+    let mut c = chk(true, true);
+    c.lp_set_off(0, T0 - 1_000_000, 1);
+    c.lp_set_off(1, T0 - 1_000_000, 1);
+    c.lp_lfps_rise(0, T0);
+    c.lp_block(1, T0 + 500 * NS, T0 + 570 * NS, Some((Ctl::Cl0sExit(0), 24)), false);
+    assert!(has(&c, "U4L-H5"), "in a CL1 exit");
+    // the initiator's own direction
+    let mut c = exit_started(true);
+    c.lp_block(0, T0 + 500 * NS, T0 + 570 * NS, Some((Ctl::Cl0sExit(0), 24)), false);
+    assert!(has(&c, "U4L-H5"), "from the initiator");
+}
+
+#[test]
+fn h8_only_the_first_lfps_of_the_responder_is_timed() {
+    let mut c = chk(true, true);
+    c.lp_set_off(0, T0 - 1_000_000, 1);
+    c.lp_set_off(1, T0 - 1_000_000, 1);
+    c.lp_lfps_rise(0, T0);
+    c.lp_lfps_rise(1, T0 + 1000 * NS);
+    c.lp_lfps_end(1, T0 + 2000 * NS);
+    c.lp_lfps_rise(1, T0 + 100 * T_WARMUP_CL1_MAX);
+    assert!(!has(&c, "U4L-H8"));
 }

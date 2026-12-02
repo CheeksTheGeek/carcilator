@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Gen 4 CL0s (TX alone / RX alone), the CL_OFF series of a Link with Re-timers, the CL0s exit flow, the CL1 / CL2 exit timers (USB4 4.2.1.6.2.2, 4.2.1.6.5.1.2, 4.2.1.6.5.4,
 //! CTS TD 4.102 .. 4.104, 4.110, 4.115): the clean flows end to end between two reference Ports.
 mod common;

@@ -159,6 +159,12 @@ impl Checker {
         self.ext_tl_check(d, t_start, &all);
     }
 
+    /// Event interface of U4L-D2 for a Gen 4 Link Recovery: the Port that drives direction `d` starts a restart at `t`; `rc_elt` tells whether the other Port's ELT_Recovery came first.
+    pub fn restart_hook(&mut self, d: usize, t: u64, other_elt: bool) {
+        self.rc.elt[1 - d] = other_elt.then_some(t);
+        self.ext_recovery_cause(d, t);
+    }
+
     /// A line error injected downstream of the observation point (the checker looks at the transmitter): the other Port's restart has a cause.
     pub fn note_line_error(&mut self, d: usize, t: u64) {
         self.ext.anom_t[d] = t.max(1);

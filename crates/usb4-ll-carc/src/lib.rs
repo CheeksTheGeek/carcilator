@@ -451,11 +451,9 @@ impl Foreign for Usb4LlHost {
                 return;
             }
         }
-        if let Some(sp) = self.stop_ps {
-            if t >= sp && self.t_first_viol.is_none() {
-                self.finish(io, t, None);
-                return;
-            }
+        if self.stop_ps.is_some_and(|sp| t >= sp) && self.t_first_viol.is_none() {
+            self.finish(io, t, None);
+            return;
         }
         let scen_done = if self.asym_us != 0 {
             self.port.asym_done >= 1 && all_cl0

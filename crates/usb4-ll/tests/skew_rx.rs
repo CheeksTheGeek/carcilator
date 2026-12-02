@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Receiver de-skew (USB4 4.4.4, Table 4-67 De-skew Buffer Error, CTS TD 4.043): the Port runs a Symmetric Link with lane-to-lane skew up to 44 ns at Gen 2 / Gen 3 /
 //! Gen 4 (the line applies the skew, `Pair::skew`), and reports a De-skew Buffer Error for more.
 mod common;

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! Gen 4 Link Recovery raised by the Port itself on an uncorrectable RS-FEC block (USB4 4.4.2 Table 4-67, 4.4.7): rules U4L-R4 (tRecoveryRxErr) and U4L-R5 (tRecoveryTLPause).
 mod common;
 use common::Pair;

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! SET_RX_COMPLIANCE (USB4 8.3, Tables 8-67 / 8-68, CTS TD 4.121 .. 4.126): the Port in RX Compliance mode (U4L-K2 .. U4L-K5), clean and one faulty Port per rule.
 mod common;
 use common::Pair;
@@ -177,6 +177,20 @@ fn k3_receiver_state_follows_the_operations() {
         }
         c.rxcm_hook_completion(0, 1, Some(st));
         assert_eq!(c.rule_ids().contains("U4L-K4"), bad, "ops {ops:?} state {st}");
+    }
+}
+
+#[test]
+fn k5_lfps_at_the_instant_the_operation_arrived_is_older_than_the_operation() {
+    let lfps = |lvl: bool| Pins { lane: [Word::lfps(lvl), Word::EI, Word::EI], sb: Some(true), ssc: false };
+    let quiet = Pins { lane: [Word::EI; 3], sb: Some(true), ssc: false };
+    for (dt, bad) in [(0u64, false), (1, true)] {
+        let mut c = chk4();
+        let t_op = 5 * MS;
+        c.rxcm_hook_op(0, t_op, 0);
+        // a rising edge of the LFPS level at t_op + dt
+        c.feed(t_op + dt, &lfps(true), &quiet);
+        assert_eq!(c.rule_ids().contains("U4L-K5"), bad, "dt {dt}");
     }
 }
 

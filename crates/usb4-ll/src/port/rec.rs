@@ -52,7 +52,7 @@ impl Port {
     fn begin_recovery(&mut self, why: &str) {
         self.note(why);
         // the Router stops scheduling Transport Layer Packets other than Idle Packets (4.4.7 step 2)
-        self.tl_pause_at = self.t_now.max(1) + if self.cfg.fault == fault::REC_TL_KEEPS { 30 * US } else { 0 };
+        self.tl_pause_at = self.t_now.max(1) + if self.cfg.fault == fault::REC_TL_KEEPS { 100 * US } else { 0 };
         self.rec = Some(Rec::default());
         self.rec_shut_rx();
         self.sb.send(&Txn::elt(EltKind::Recovery));

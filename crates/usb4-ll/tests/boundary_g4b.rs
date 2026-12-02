@@ -394,3 +394,21 @@ fn h3_the_index_runs_of_a_link_with_one_retimer() {
         assert_eq!(ids(&c).contains("U4L-H3") || ids(&c).contains("U4L-H1"), bad, "{runs:?}: {:?}", ids(&c));
     }
 }
+
+#[test]
+fn h3_the_index_runs_must_be_in_order_with_one_run_per_retimer() {
+    // (Re-timers, runs, the Index series is wrong): every Index is at most the number of Re-timers, so only the series itself is wrong
+    for (rt, runs, bad) in [
+        (1u8, vec![(0u8, 126usize), (1, 126)], false),
+        (1, vec![(0, 126), (0, 126)], true),
+        (2, vec![(0, 126), (1, 126), (2, 126)], false),
+        (2, vec![(0, 126), (2, 126), (1, 126)], true),
+        (2, vec![(0, 126), (0, 126), (1, 126)], true),
+        (2, vec![(0, 126), (1, 126), (1, 126)], true),
+    ] {
+        let a = index_runs(&runs, 2);
+        let c = check([&a, &trained(2)], |cfg| cfg.retimers = rt);
+        assert_eq!(ids(&c).contains("U4L-H3"), bad, "{rt} Re-timers, runs {runs:?}: {:?}", ids(&c));
+        assert!(!ids(&c).contains("U4L-H1"), "{runs:?}: {:?}", ids(&c));
+    }
+}

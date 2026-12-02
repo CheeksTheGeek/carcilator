@@ -13,6 +13,17 @@ sv +FAULT=10 -> expect FAIL:U4L-I2: match
 svclx  -> expect PASS: match
 svclx +FAULT=8 -> expect FAIL:U4L-L2: match
 svclx +FAULT=9 -> expect FAIL:U4L-L9: match
+== build svg2 (-G PARTNER=0 -G RSFEC=0 -G GEN3=0 -G LANES=1)
+svg2  -> expect PASS: match
+svg2 +FAULT=1 -> expect FAIL:U4L-C3: match
+svg2 +FAULT=2 -> expect FAIL:U4L-C1: match
+svg2 +FAULT=3 -> expect FAIL:U4L-T3: match
+svg2 +FAULT=4 -> expect FAIL:U4L-I6: match
+svg2 +FAULT=7 -> expect FAIL:U4L-C2: match
+== build svcl2 (-G PARTNER=0 -G RSFEC=0 -G GEN3=1 -G LANES=1 -G CL1=1 -G CL2=1 -G CLX_US=20 -G CLX_EXIT_US=30)
+svcl2  -> expect PASS: match
+svcl2 +FAULT=8 -> expect FAIL:U4L-L2: match
+svcl2 +FAULT=9 -> expect FAIL:U4L-L9: match
 == build g3 (-G PARTNER=1 -G RSFEC=0 -G LANES=1)
 g3  -> expect PASS: match
 == build g3fec (-G PARTNER=1 -G RSFEC=1 -G LANES=1)
@@ -44,8 +55,89 @@ g4rec  -> expect PASS: match
 g4rec +U4L_FAULTB=34 -> expect FAIL:U4L-R1: match
 g4rec +U4L_FAULTB=35 -> expect FAIL:U4L-R1: match
 g4rec +U4L_FAULT=36 +U4L_FAULTB=37 -> expect FAIL:U4L-R2: match
-runs matching their expectation: 30, not: 0
-
-# 20-seed sweep (run_all.sh sweep): every PASS configuration, +U4L_SEED=1..20
-runs matching their expectation: 300, not: 0
-runs per configuration: cl0s 20, cl1 20, cl1fec 20, cl2 20, clx2 20, g2 20, g2x2 20, g3 20, g3fec 20, g3x2 20, g4 20, g4clx 20, g4rec 20, sv 20, svclx 20
+== build g4cl0s (-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G CL0S=1 -G CL1=1 -G CL2=1 -G CLX_US=20 -G CLX_EXIT_US=30 -G WATCH_US=60000)
+g4cl0s  -> expect PASS: match
+g4cl0s +U4L_FAULTB=55 -> expect FAIL:U4L-H5: match
+g4cl0s +U4L_FAULTB=51 -> expect FAIL:U4L-H6: match
+g4cl0s +U4L_FAULTB=52 -> expect FAIL:U4L-H6: match
+g4cl0s +U4L_FAULT=58 -> expect FAIL:U4L-H7: match
+g4cl0s +U4L_FAULT=50 +U4L_SETTLE_US=30 -> expect FAIL:U4L-H9: match
+g4cl0s +U4L_FAULT=57 +U4L_CLX_EXIT_NS=150 -> expect FAIL:U4L-H4: match
+== build g4rt1 (-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G CL0S=1 -G CL1=1 -G CL2=1 -G CLX_US=20 -G CLX_EXIT_US=30 -G RTS=1 -G WATCH_US=60000)
+g4rt1  -> expect PASS: match
+g4rt1 +U4L_RTFAULT=1 -> expect FAIL:U4L-X3: match
+g4rt1 +U4L_RTFAULT=2 -> expect FAIL:U4L-X4: match
+g4rt1 +U4L_RTFAULT=4 -> expect FAIL:U4L-X5: match
+== build g4rt2 (-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G CL0S=1 -G CL1=1 -G CL2=1 -G CLX_US=20 -G CLX_EXIT_US=30 -G RTS=2 -G WATCH_US=60000)
+g4rt2  -> expect PASS: match
+g4rt2 +U4L_RTFAULT2=1 -> expect FAIL:U4L-X3: match
+g4rt2 +U4L_RTFAULT2=2 -> expect FAIL:U4L-X4: match
+g4rt2 +U4L_RTFAULT=3 -> expect FAIL:U4L-X5: match
+g4rt2 +U4L_FAULT=49 -> expect FAIL:U4L-H3: match
+== build g3rt2 (-G PARTNER=1 -G RSFEC=1 -G LANES=2 -G BOND=1 -G RTS=2 -G WATCH_US=60000)
+g3rt2  -> expect PASS: match
+== build g2rt1 (-G PARTNER=1 -G GEN3=0 -G RSFEC=0 -G LANES=1 -G RTS=1 -G WATCH_US=60000)
+g2rt1  -> expect PASS: match
+== build g4asym (-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G ASYM=1 -G ASYM_US=50 -G WATCH_US=80000)
+g4asym  -> expect PASS: match
+g4asym +U4L_FAULT=64 -> expect FAIL:U4L-A1: match
+g4asym +U4L_FAULT=65 -> expect FAIL:U4L-A2: match
+g4asym +U4L_FAULTB=62 -> expect FAIL:U4L-A3: match
+g4asym +U4L_FAULTB=63 -> expect FAIL:U4L-A4: match
+g4asym +U4L_FAULTB=66 +U4L_NO_READ12 -> expect FAIL:U4L-A5: match
+g4asym +U4L_FAULTB=67 -> expect FAIL:U4L-A6: match
+== build g4rxc (-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G RXC_US=1000 -G WATCH_US=20000)
+g4rxc  -> expect PASS: match
+g4rxc +U4L_FAULT=69 -> expect FAIL:U4L-K3: match
+g4rxc +U4L_FAULT=70 -> expect FAIL:U4L-K4: match
+g4rxc +U4L_FAULT=71 -> expect FAIL:U4L-K5: match
+== build g3rxc (-G PARTNER=1 -G GEN3=1 -G RSFEC=0 -G LANES=1 -G RXC_US=1000 -G WATCH_US=140000)
+g3rxc +U4L_FAULTB=40 +U4L_STOP_MS=75 -> expect PASS: match
+g3rxc +U4L_FAULT=68 +U4L_FAULTB=40 +U4L_STOP_MS=75 -> expect FAIL:U4L-K2: match
+== build g4err (-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G ERR_US=30 -G TSCALE=5 -G WATCH_US=60000)
+g4err  -> expect PASS: match
+g4err +U4L_FAULT=59 -> expect FAIL:U4L-R4: match
+g4err +U4L_FAULT=60 -> expect FAIL:U4L-R4: match
+g4err +U4L_FAULT=61 -> expect FAIL:U4L-R5: match
+== build g3skew (-G PARTNER=1 -G RSFEC=1 -G LANES=2 -G BOND=1 -G SKEW_NS=40 -G WATCH_US=140000)
+g3skew  -> expect PASS: match
+g3skew +U4L_FAULTB=44 +U4L_SKEW_NS=0 -> expect FAIL:U4L-D1: match
+g3skew +U4L_FAULT=45 -> expect FAIL:U4L-D2: match
+g3skew +U4L_FAULTB=40 +U4L_STOP_MS=70 -> expect PASS: match
+g3skew +U4L_FAULT=42 +U4L_FAULTB=40 +U4L_STOP_MS=80 -> expect FAIL:U4L-D3: match
+g3skew +U4L_FAULT=43 +U4L_FAULTB=40 +U4L_STOP_MS=80 -> expect FAIL:U4L-D3: match
+== build g3train (-G PARTNER=1 -G RSFEC=0 -G LANES=1 -G TSCALE=25 -G SYNC_ERR_US=50 -G WATCH_US=140000)
+g3train  -> expect PASS: match
+g3train +U4L_FAULTB=46 -> expect PASS: match
+g3train +U4L_FAULTB=47 -> expect FAIL:U4L-D4: match
+# runs matching their expectation: 83, not: 0
+# sweep (run_all.sh <config> sweep: 20 seeds of every PASS configuration, +U4L_SEED=1..20):
+sweep sv: 20 of 20 seeds match
+sweep svclx: 20 of 20 seeds match
+sweep svg2: 20 of 20 seeds match
+sweep svcl2: 20 of 20 seeds match
+sweep g3: 20 of 20 seeds match
+sweep g3fec: 20 of 20 seeds match
+sweep g3x2: 20 of 20 seeds match
+sweep g2: 20 of 20 seeds match
+sweep g2x2: 20 of 20 seeds match
+sweep g4: 20 of 20 seeds match
+sweep cl1: 20 of 20 seeds match
+sweep cl1fec: 20 of 20 seeds match
+sweep cl2: 20 of 20 seeds match
+sweep cl0s: 20 of 20 seeds match
+sweep clx2: 20 of 20 seeds match
+sweep g4clx: 20 of 20 seeds match
+sweep g4rec: 20 of 20 seeds match
+sweep g4cl0s: 20 of 20 seeds match
+sweep g4rt1: 20 of 20 seeds match
+sweep g4rt2: 20 of 20 seeds match
+sweep g3rt2: 20 of 20 seeds match
+sweep g2rt1: 20 of 20 seeds match
+sweep g4asym: 20 of 20 seeds match
+sweep g4rxc: not run (the RX Compliance configurations never reach CL0)
+sweep g3rxc: not run (the RX Compliance configurations never reach CL0)
+sweep g4err: 20 of 20 seeds match
+sweep g3skew: 20 of 20 seeds match
+sweep g3train: 20 of 20 seeds match
+# sweep runs matching: 520, not: 0

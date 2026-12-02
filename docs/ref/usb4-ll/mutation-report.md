@@ -52,3 +52,40 @@ pinned the reserved bit 5 of the AT STX (Table 4-7 reserves it; the checker does
 The Port (`port.rs`, `port/*.rs`), the codecs (`rs.rs`, `scr23.rs`, `enc23.rs`, `gen4.rs`, `sb.rs`, `sbp.rs`, `lane.rs`, `comp.rs`) and the Re-timer model (`retimer.rs` is mutated only in its checker half): they
 are the reference the checker is run against. The codecs are held by the known answers of the specification (`rs`, `scr23`, `gen4`, `enc23`, `sb`, `neg_comp` tests); the Port by the clean-link tests and
 the Carcilator runs.
+
+## Round 2: the checker code of the Gen 4 CL0s / asymmetric / RX Compliance / Link Recovery / Re-timer lane work
+
+Files: `crates/usb4-ll/src/checker/ext.rs`, `checker/lp4.rs`, `checker/asym.rs`, `checker/rxc.rs`, `lane_rt.rs` (the Re-timer observer). Same operators as above (`tools/mutate/mutate.py`), 336 mutants. Each mutant is built in a private copy of the tree
+and tested in two stages (`--stage1`): the test binaries that exercise the file, then, only for a mutant that survives them, the whole `cargo test --release -p usb4-ll`. Every test binary ran under
+`prlimit --as=8589934592 -- timeout 1200` (`MUT_RUNNER`; a binary killed by the cap or by the timeout is a failing test: the mutant is killed). `usb4ll-new-checker-pass*.tsv` hold the passes: pass 1 (the new fast tests only),
+pass 2 (the survivors against every new binary), pass 3 (after the boundary tests written for the survivors), pass 4 (the last survivors against the whole suite), pass 5 (the two mutants whose line moved).
+
+| file | mutants | killed | explained (equivalent) | unexplained |
+|---|---|---|---|---|
+| `checker/ext.rs`, `checker/lp4.rs`, `checker/asym.rs`, `checker/rxc.rs`, `lane_rt.rs` | 336 | 327 | 9 | **0** |
+
+Pass 1 killed 285; 51 survived the fast tests. The survivors were closed by boundary tests on the event interface of the checker (no Port): `boundary_rec2.rs` (the restart cause of U4L-D2 at the limit and beyond, with and without the other Port's ELT_Recovery, a time of
+0 meaning "no anomaly yet", the tick path of U4L-R4), `boundary_asym.rs` (the order UNBOND, CL_OFF, LT_SwitchRx2Tx, LT_SwitchAck for the wrong direction, the wrong stage and no transition at all, with times inside tSwitchAck so only the order can be wrong),
+`boundary_lp4.rs` (the responding direction of a CL0s exit for both initiators and both Host / Device assignments, a missing Phase 01t after tWarmUpCL0s, a missing Phase 10t, a block at the very instant of its event, CL0s_EXIT Ordered Sets in a
+CL1 exit or from the initiator, only the first LFPS of the responder timed), `boundary_g4b.rs` (the switching lane of an asymmetric transition: U4L-H2 on it, U4L-A2 and not U4L-H1 for a short run, the Index series of a Link with one and two Re-timers),
+`boundary_train.rs` (a Disconnect outside Training, a restart in the first 20 us of the run), `neg_rxc.rs` (the LFPS at the instant of the operation), `neg_rtlane.rs` (a discarded unit after twice tLatency).
+
+The 9 equivalent mutants (each survived the whole suite):
+
+1. `ext.rs` byte assembly `fold(0u8, ..)` to `fold(1u8, ..)` (1): the start value is shifted out of the `u8` by the eight `<< 1` of a byte.
+2. `lp4.rs:83` and `lp4.rs:102`, `>` to `>=` of the tTxOff limit `last + 1094 ps + 150 ns + tol` (2): the compared instants are multiples of the 1094 ps line grid at the checker's input, the limit (151094 ps) is not one: the two operators agree on every
+   instant the checker can see.
+3. `lp4.rs:90`, `rt > 0` to `rt >= 0` (1): with no Re-timer the only run that passes the count test is one run of 126 with Index 0t, which satisfies the Index test too.
+4. `rxc.rs:40`, `v >> 4` to `v >> 3` (1): a Receiver State with bit 3 set is above 2 and rejected by the second test of the same condition.
+5. `lane_rt.rs:218`, `:227`, `:250` twice (4): the latency, the discard and the tRtTxOff limits plus the tolerance of one grid unit (31094, 61094, 48906 and 151094 ps) are no multiples of 1094 ps, so `<` / `<=` and `>` / `>=` agree on every sample.
+
+## Round 2: the Port timer and state code (`tools/usb4-ll/mutate_port.py`)
+
+`mutate.py` mutates the sites around `flag(Rule::..)`, which a Port has none of. `mutate_port.py` mutates every line of `port/train.rs`, `port/asym.rs`, `port/rxc.rs`, `port/rec.rs` and `port/clx4.rs` that holds a comparison, a boolean connective or a time literal
+(comparison to its boundary twin, `&&` / `||`, `N * US` / `NS` / `MS` by +-1, the condition of an `if` negated: 382 mutants), builds each in a private copy and runs the test binaries that exercise the file, then the whole suite for a survivor, under the same
+`prlimit --as=8589934592 -- timeout` runner.
+
+**This run is not finished.** `usb4ll-port-partial.tsv` is the state when the work ended: 182 of 382 mutants run (121 killed, 58 survived, 3 timed out, 0 did not compile). The survivors by file: {'port/train.rs': 10, 'port/asym.rs': 17, 'port/rxc.rs': 22, 'port/rec.rs': 12}.
+They are **not explained**: this is the part of "mutation 0 unexplained" that is not met. Known classes among them: the `>` / `>=` of timer comparisons on the line grid (equivalent, like the checker's), the Transmitter Skew and De-skew buffer
+literals of the faults `TX_SKEW` / `DESKEW_SMALL` (33 ns and 20 ns: every value between the limit and the injected skew is caught by the same rule), and the start conditions of `asym.rs` (`asym_possible`, `all_up`) and the metadata checks of `rxc.rs`, for which
+`neg_rxc.rs::the_metadata_is_validated_against_the_link_in_force` was written after the run began (the run did not see it).

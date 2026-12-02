@@ -186,6 +186,8 @@ for c in "${CONFIGS[@]}"; do
     CPUS=$CPUS "$HERE/tools/usb4-ll/build.sh" "$name" "$OUT_ROOT/$name" $args > "$OUT_ROOT/$name.build.log" 2>&1 || { echo "BUILD FAILED $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"; n_bad=$((n_bad+1)); continue; }
   fi
   if [ "$SWEEP" = 1 ]; then
+    # the RX Compliance configs never reach CL0 (the test equipment does not train): their PASS needs a stop time and the counter rxc, not `cl0`
+    case " g4rxc g3rxc " in *" $name "*) continue ;; esac
     for s in $(seq 1 "$SEEDS"); do run_one "$name" PASS "+U4L_SEED=$s +U4L_QUIET" "$NEED"; done
     continue
   fi

@@ -155,7 +155,7 @@ pub mod fault {
     pub const REC_ERR_SLOW: u32 = 59;
     /// A Gen 4 Port does not start a Link Recovery for an RS-FEC Decoder Error (U4L-R4).
     pub const REC_ERR_IGNORED: u32 = 60;
-    /// A Gen 4 Port goes on scheduling Transport Layer Packets for 30 us after it started a Link Recovery for an error (U4L-R5).
+    /// A Gen 4 Port goes on scheduling Transport Layer Packets for 100 us after it decided on a Link Recovery for an error, so for longer than tRecoveryTLPause after the ELT_Recovery left, which a busy sideband delays (U4L-R5).
     pub const REC_TL_KEEPS: u32 = 61;
     /// LT_SwitchAck 0.3 ms after LT_SwitchRx2Tx, before the 1 ms minimum of tSwitchAck (U4L-A3).
     pub const ASYM_FAST_ACK: u32 = 62;

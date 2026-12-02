@@ -78,6 +78,32 @@ fn rx_compliance_mode_ends_when_sbrx_is_low_for_tdisconnectrx() {
 }
 
 #[test]
+fn the_metadata_is_validated_against_the_link_in_force() {
+    use usb4_ll::port::{Cfg, Port};
+    let m = |ad: u8, tx: u8| RxcMeta { port: 0, adapter: ad, tx_state: tx, clock_switch: false }.to_dw();
+    // before Lane Initialization only the ranges of the fields are known: Adapter RX0 / RX1 (RX2 only with 3 receivers), Transmitter State 000b .. 011b
+    for (asym3rx, ad, tx, ok) in [(false, 0u8, 0u8, true), (false, 1, 3, true), (false, 0, 4, false), (false, 2, 0, false), (true, 2, 0, true), (true, 3, 0, false), (false, 1, 1, true), (false, 0, 2, true)] {
+        let mut cfg = Cfg::default();
+        cfg.asym3rx = asym3rx;
+        let mut port = Port::new(cfg);
+        assert_eq!(port.set_rx_compliance(m(ad, tx)).is_some(), ok, "asym3rx {asym3rx} adapter {ad} state {tx}");
+        assert_eq!(port.rx_comp, ok);
+    }
+    // in Lane Initialization the Transmitter State must exist at the speed: PAM2 with SSC only at Gen 2 / 3, and not 001b at Gen 4
+    for (g4, tx, ok) in [(false, 0u8, true), (false, 1, true), (false, 2, false), (false, 3, false), (true, 0, true), (true, 1, false), (true, 2, true), (true, 3, true), (true, 4, false)] {
+        let (mut a, mut b) = Pair::default_cfgs(20);
+        for c in [&mut a, &mut b] {
+            c.gen4 = g4;
+            c.cable_gen4 = g4;
+        }
+        let mut p = Pair::new(a, b);
+        assert!(p.run_until(|p| p.a.lane[0].st == AdapterState::Training, 8 * MS));
+        let r = p.a.set_rx_compliance(m(0, tx));
+        assert_eq!(r.is_some(), ok, "gen4 {g4} state {tx}");
+    }
+}
+
+#[test]
 fn reserved_values_of_the_metadata_are_refused() {
     let (a, b) = Pair::default_cfgs(20);
     let mut p = Pair::new(a, b);

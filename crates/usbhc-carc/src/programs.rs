@@ -24,17 +24,19 @@ struct Cfg {
     irq: bool,
     stall: bool,
     cmd_only: bool,
+    ext: bool,
+    hub: bool,
 }
 
 thread_local! {
     /// `+USBHC_FAULT=` as given (the legacy drivers parse it with their own fault enum).
     static FAULT_NAME: RefCell<String> = const { RefCell::new(String::new()) };
-    static CFG: RefCell<Cfg> = const { RefCell::new(Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: false, stall: true, cmd_only: false }) };
+    static CFG: RefCell<Cfg> = const { RefCell::new(Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: false, stall: true, cmd_only: false, ext: false, hub: false }) };
 }
 
 /// Read the plusargs of the run (called when the shell is built).
 pub fn configure(init: &Init<'_>) {
-    let mut c = Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: init.test_plusarg("USBHC_IRQ"), stall: !init.test_plusarg("USBHC_NOSTALL"), cmd_only: init.plusarg("USBHC_SCEN=") == Some("cmd") };
+    let mut c = Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: init.test_plusarg("USBHC_IRQ"), stall: !init.test_plusarg("USBHC_NOSTALL"), cmd_only: init.plusarg("USBHC_SCEN=") == Some("cmd"), ext: init.test_plusarg("USBHC_EXT"), hub: init.test_plusarg("USBHC_HUB") };
     FAULT_NAME.with(|f| *f.borrow_mut() = init.plusarg("USBHC_FAULT=").unwrap_or("").to_string());
     if let Some(n) = init.plusarg("USBHC_FAULT=") {
         // the xHCI driver defects; a legacy run names its own driver defect, which is not an xHCI one
@@ -109,11 +111,13 @@ pub async fn xhci_main(h: &mut Host) -> Result<(), String> {
     let res = {
         let mut t = Traced::new(PcieIf { h, bar }, chk.clone());
         t.ps_per_clock = 4000;
+        t.chk.borrow_mut().uframe_clk = 250;
         let mut d = XhciDriver::new(t, 0x10_0000);
         d.fault = cfg.fault;
         d.use_irq = cfg.irq;
-        session(&mut d, Opts { port: cfg.port, stall: cfg.stall, seed: cfg.seed, irq: cfg.irq, cmd_only: cfg.cmd_only }).await
+        session(&mut d, Opts { port: cfg.port, stall: cfg.stall, seed: cfg.seed, irq: cfg.irq, cmd_only: cfg.cmd_only, ext: cfg.ext, hub: cfg.hub }).await
     };
+    chk.borrow_mut().finish();
     let c = chk.borrow();
     for v in c.viol.iter().take(40) {
         h.print(&format!("USBHC VIOLATION [{name}] {v}"));
@@ -122,8 +126,8 @@ pub async fn xhci_main(h: &mut Host) -> Result<(), String> {
     h.print(&format!("USBHC RULES [{name}] {}", ids.join(" ")));
     match res {
         Ok(k) if ids.is_empty() => h.print(&format!(
-            "USBHC E2E PASS [{name}] commands={} control={} bulk_out={} bulk_in={} interrupt={} iso_out={} iso_in={} stalls={} recoveries={} stops={} resets={} cmd_stops={} irqs={} events={} xfer_trbs={}",
-            k.commands, k.control, k.bulk_out, k.bulk_in, k.interrupt, k.iso_out, k.iso_in, k.stalls, k.recoveries, k.stops, k.resets, k.cmd_stops, k.irqs, c.events, c.transfers
+            "USBHC E2E PASS [{name}] commands={} control={} bulk_out={} bulk_in={} interrupt={} iso_out={} iso_in={} stalls={} recoveries={} stops={} resets={} cmd_stops={} irqs={} streams={} flags={} stop_events={} intervals={} pm={} hubs={} events={} xfer_trbs={}",
+            k.commands, k.control, k.bulk_out, k.bulk_in, k.interrupt, k.iso_out, k.iso_in, k.stalls, k.recoveries, k.stops, k.resets, k.cmd_stops, k.irqs, k.streams, k.flags, k.stop_events, k.intervals, k.pm, k.hubs, c.events, c.transfers
         )),
         Ok(_) => h.print(&format!("USBHC E2E FAIL [{name}]: rule violation(s) {}", ids.join(" "))),
         Err(e) => h.print(&format!("USBHC E2E FAIL [{name}]: {e}")),

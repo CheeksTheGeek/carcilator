@@ -73,6 +73,9 @@ impl super::backend::UsbBackend for SharedHub {
     fn set_stall(&mut self, ep: Option<u8>) {
         self.0.borrow_mut().set_stall(ep)
     }
+    fn set_route(&mut self, port: u8, route: u32) {
+        self.0.borrow_mut().set_route(port, route)
+    }
 }
 
 impl Sim {

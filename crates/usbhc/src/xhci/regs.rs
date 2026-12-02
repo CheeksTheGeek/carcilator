@@ -185,6 +185,8 @@ impl Default for XhciCfg {
 }
 
 pub const CAPLENGTH_V: u64 = 0x20;
+/// HCCPARAMS1.MaxPSASize of the model (5.3.6, Table 5-13): the Primary Stream Array holds 2^(4+1) = 32 Stream Contexts (defined here); PAE is set.
+pub const MAX_PSA_SIZE: u8 = 4;
 pub const HCIVERSION_V: u32 = 0x0100;
 pub const RTSOFF_V: u64 = 0x600;
 pub const DBOFF_V: u64 = 0x800;
@@ -212,7 +214,7 @@ impl XhciCfg {
         u32::from(self.ist) | (u32::from(self.erst_max) << 4) | ((sp >> 5 & 0x1f) << 21) | ((sp & 0x1f) << 27) | (u32::from(self.scratchpads > 0) << 26)
     }
     pub fn hccparams1(&self) -> u32 {
-        u32::from(self.ac64) | (u32::from(self.csz64) << 2) | (((XECP_OFF / 4) as u32) << 16)
+        u32::from(self.ac64) | (u32::from(self.csz64) << 2) | (1 << 8) | (u32::from(MAX_PSA_SIZE) << 12) | (((XECP_OFF / 4) as u32) << 16)
     }
 }
 

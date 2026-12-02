@@ -74,6 +74,35 @@ rule_enum! {
         ResidualLength => ("XHCI-V9", "xHCI 2.0 6.4.2.1 (TRB Transfer Length of a Transfer Event)", "the residual of a Transfer Event is at most the TRB Transfer Length of the TRB it names"),
         CapOffsets => ("XHCI-V10", "xHCI 2.0 5.3.7 (DBOFF), 5.3.8 (RTSOFF)", "DBOFF is 4-byte aligned and RTSOFF 32-byte aligned"),
         CapSanity => ("XHCI-V11", "xHCI 2.0 5.3.3 (HCSPARAMS1)", "MaxSlots, MaxIntrs and MaxPorts are at least 1"),
+        // ---- S: streams ------------------------------------------------------------------------------------------------
+        StreamsSsBulk => ("XHCI-S1", "xHCI 2.0 6.2.3 (Max Primary Streams)", "Max Primary Streams is nonzero only for a SuperSpeed Bulk endpoint (it is 0 for control, isochronous and interrupt endpoints and for every non-SuperSpeed endpoint)"),
+        StreamsMax => ("XHCI-S2", "xHCI 2.0 6.2.3 (Max Primary Streams, LSA), 5.3.6 (MaxPSASize)", "Max Primary Streams is at most HCCPARAMS1.MaxPSASize, and at most 7 when the Linear Stream Array flag is 0"),
+        StreamDoorbell => ("XHCI-S3", "xHCI 2.0 5.6 (DB Stream ID), 4.12", "a doorbell of a streams endpoint carries a Stream ID that is not 0, 65534 (Prime) or 65535 (No Stream) and that its Primary Stream Array can address; a doorbell of an endpoint without streams carries 0"),
+        StreamContext => ("XHCI-S4", "xHCI 2.0 6.2.4 (Stream Context Type), 4.12.2", "the Stream Context a doorbell selects has a Stream Context Type its array allows: Primary Transfer Ring (1) in a linear array, Primary Transfer Ring or a Secondary Stream Array of 8 .. 256 entries (2 .. 7) otherwise, Secondary Transfer Ring (0) in a Secondary Stream Array"),
+        StreamDeq => ("XHCI-V12", "xHCI 2.0 4.12.1, 6.2.4 (Stream Context, TR Dequeue Pointer)", "after the Transfer Event of a TD of a stream, the TR Dequeue Pointer of the stream's Stream Context has moved past the TD"),
+        // ---- H: hubs ---------------------------------------------------------------------------------------------------
+        RouteString => ("XHCI-H1", "xHCI 2.0 6.2.2 (Route String), 4.3.3", "a Route String is a path of hub ports from the root: nibbles from the lowest up are nonzero until the path ends, with no nonzero nibble above a zero one"),
+        HubPorts => ("XHCI-H2", "xHCI 2.0 6.2.2 (Hub, Number of Ports), 4.6.6", "a Slot Context that sets Hub = 1 has Number of Ports of at least 1"),
+        TtFields => ("XHCI-H3", "xHCI 2.0 4.3.7 (Low-Speed/Full-Speed Device Support), 6.2.2 (Parent Hub Slot ID, Parent Port Number)", "Parent Hub Slot ID and Parent Port Number are nonzero for a Low- or Full-speed device behind a High-speed hub and zero for every other device"),
+        ParentIsHub => ("XHCI-H4", "xHCI 2.0 4.3.7, 6.2.2 (Parent Hub Slot ID)", "a nonzero Parent Hub Slot ID names an enabled slot whose Slot Context has Hub = 1"),
+        HubContext => ("XHCI-V13", "xHCI 2.0 4.6.6, 6.2.2 (Hub, Number of Ports)", "after a successful Configure Endpoint that sets Hub = 1 the Output Slot Context shows the Hub flag and the Number of Ports of the Input Slot Context"),
+        // ---- L: link power management --------------------------------------------------------------------------------
+        PlsStrobe => ("XHCI-L1", "xHCI 2.0 5.4.8 (PORTSC, LWS), 4.15.1", "a PORTSC write with a nonzero Port Link State field has the Port Link State Write Strobe set (without it the field is ignored)"),
+        SuspendEnabled => ("XHCI-L2", "xHCI 2.0 4.15.1 (Port Suspend)", "a port is suspended (PLS = U3) only while it is enabled and not yet suspended (PED = 1, PLS < 3)"),
+        U1Timeout => ("XHCI-L3", "xHCI 2.0 5.4.9.1 (Table 5-30, U1 Timeout)", "the U1 Timeout of a USB 3 port is 00h .. 7Fh or FFh; 80h .. FEh are reserved"),
+        L1DeviceSlot => ("XHCI-L4", "xHCI 2.0 5.4.9.2 (Table 5-31, L1 Device Slot), 4.23.5.1", "an L1 request (PLS = 2 on a USB 2 port) is made with PORTPMSC.L1 Device Slot naming the slot of the device attached to the port"),
+        SuspendStops => ("XHCI-L5", "xHCI 2.0 4.15.1.1 (Selective Suspend)", "every endpoint of the device is stopped (Stop Endpoint with SP = 1) before its port is suspended"),
+        PlsReached => ("XHCI-V14", "xHCI 2.0 4.15.1, 4.23.5.1, 5.4.8 (PLS, PLC)", "a Port Link State request (U3, L1, U0 / Resume) has taken effect when PORTSC is read one frame later (defined here: 1000 clocks, 8 microframes): PLS shows the requested state"),
+        // ---- E: TRB flags and events -------------------------------------------------------------------------------------
+        BeiIoc => ("XHCI-E1", "xHCI 2.0 6.4.1.1 (BEI)", "a TRB with BEI also has IOC: BEI only blocks the interrupt of the Transfer Event IOC generates"),
+        EntEventData => ("XHCI-E2", "xHCI 2.0 4.12.3 (Evaluate Next TRB), 6.4.1.1 (ENT)", "a TRB with ENT is chained to an Event Data TRB (defined here from 4.12.3: ENT forces the terminating Event Data TRB of a stream)"),
+        BeiNoInterrupt => ("XHCI-V15", "xHCI 2.0 4.17.5 (Interrupt Blocking), 6.4.1.1 (BEI)", "a Transfer Event generated by a TRB with BEI does not set Interrupt Pending (IMAN.IP)"),
+        StoppedEvent => ("XHCI-V16", "xHCI 2.0 4.6.9 (Stop Endpoint), 6.4.5 (Stopped completion codes)", "Stop Endpoint on an endpoint with a TD in progress is preceded by a Transfer Event with completion code Stopped (26), Stopped - Length Invalid (27) or Stopped - Short Packet (28)"),
+        PaeEventData => ("XHCI-V17", "xHCI 2.0 4.10.1.1.1 (Short Transfers when using Event Data TRBs), 5.3.6 (PAE)", "with HCCPARAMS1.PAE = 1 an Event Data TRB with IOC behind a short packet generates its Event Data event"),
+        // ---- I: interval scheduling ------------------------------------------------------------------------------------
+        IntervalRange => ("XHCI-I1", "xHCI 2.0 6.2.3.6 (Interval), Table 6-12", "the Interval of an interrupt or isochronous endpoint is in the range of its type and speed: 3 - 10 for a Low- / Full-speed interrupt, 3 - 18 for a Full-speed isochronous, 0 - 15 for a High- / SuperSpeed interrupt or isochronous endpoint"),
+        EsitPayload => ("XHCI-I2", "xHCI 2.0 6.2.3 (Max ESIT Payload), 6.2.3.8", "the Max ESIT Payload of an interrupt or isochronous endpoint is at least Max Packet Size x (Max Burst Size + 1) and at most 48 KB (HCCPARAMS2.LEC = 0)"),
+        ServiceInterval => ("XHCI-V18", "xHCI 2.0 4.14.3 (Interrupt Transfer Ring Scheduling), 6.2.3.6", "an interrupt endpoint is served once per service interval: two Transfer Events of one interrupt endpoint are at least 2^Interval microframes apart (defined here: the microframe is the controller's CLK_PER_UFRAME clocks, the driver observes events with a granularity of 16 clocks)"),
     }
 }
 
@@ -122,6 +151,23 @@ impl Rule {
             D::CrcrWhileRunning => Rule::CrcrWhileRunning,
             D::PortscClearsUnseen => Rule::PortscChangeBits,
             D::AddressBeforeEnable => Rule::AddressPortEnabled,
+            D::StreamsNonSs => Rule::StreamsSsBulk,
+            D::StreamsTooMany => Rule::StreamsMax,
+            D::StreamIdReserved => Rule::StreamDoorbell,
+            D::StreamCtxBadType => Rule::StreamContext,
+            D::RouteHole => Rule::RouteString,
+            D::HubNoPorts => Rule::HubPorts,
+            D::TtMissing => Rule::TtFields,
+            D::ParentNotHub => Rule::ParentIsHub,
+            D::PlsNoStrobe => Rule::PlsStrobe,
+            D::SuspendDisabledPort => Rule::SuspendEnabled,
+            D::U1TimeoutReserved => Rule::U1Timeout,
+            D::L1SlotZero => Rule::L1DeviceSlot,
+            D::SuspendRunning => Rule::SuspendStops,
+            D::BeiNoIoc => Rule::BeiIoc,
+            D::EntNoEventData => Rule::EntEventData,
+            D::IntervalOutOfRange => Rule::IntervalRange,
+            D::EsitTooSmall => Rule::EsitPayload,
         })
     }
 
@@ -141,6 +187,13 @@ impl Rule {
             M::MaxSlotsZero => Rule::CapSanity,
             M::HaltNotRecorded => Rule::HaltState,
             M::XferEventPtr => Rule::XferEventPointer,
+            M::StreamDeqStale => Rule::StreamDeq,
+            M::HubFieldsDropped => Rule::HubContext,
+            M::PlsIgnored => Rule::PlsReached,
+            M::BeiRaisesInterrupt => Rule::BeiNoInterrupt,
+            M::StoppedEventMissing => Rule::StoppedEvent,
+            M::PaeSkipsEventData => Rule::PaeEventData,
+            M::IntervalIgnored => Rule::ServiceInterval,
         })
     }
 }
@@ -208,10 +261,32 @@ struct XRing {
     ccs: bool,
 }
 
+/// The streams of an endpoint: the Primary Stream Array, and the rings the checker follows (by Stream ID) with the address of the Stream
+/// Context that holds each ring's dequeue pointer and the pointer when the doorbell was rung.
+struct StreamT {
+    max_p: u8,
+    lsa: bool,
+    array: u64,
+    rings: HashMap<u16, (XRing, u64, u64)>,
+}
+
 struct EpT {
     ring: XRing,
     mps: u16,
     state: EpS,
+    ty: u8,
+    interval: u8,
+    streams: Option<StreamT>,
+    /// TDs queued whose Transfer Events have not been seen, and whether a Stopped event came since the last Stop Endpoint.
+    open: u32,
+    stopped_ev: bool,
+    last_event: Option<Ps>,
+}
+
+impl EpT {
+    fn new(ring: XRing, mps: u16, ty: u8, interval: u8) -> EpT {
+        EpT { ring, mps, state: EpS::Running, ty, interval, streams: None, open: 0, stopped_ev: false, last_event: None }
+    }
 }
 
 #[derive(Default)]
@@ -222,6 +297,8 @@ struct SlT {
     speed: u8,
     dev_ctx: u64,
     eps: HashMap<u8, EpT>,
+    route: u32,
+    hub: bool,
 }
 
 /// What the Output Device Context must show once the driver reads it (set by a completion, checked on the read).
@@ -229,6 +306,8 @@ struct SlT {
 struct Expect {
     slot_state: Option<u8>,
     ep_states: Vec<(u8, u8)>,
+    /// A hub's Number of Ports the Output Slot Context must show.
+    hub_ports: Option<u8>,
 }
 
 pub struct Checker {
@@ -271,6 +350,21 @@ pub struct Checker {
     last_portsc: HashMap<u8, u32>,
     /// Commands in flight: address -> (type, slot, ptr, bsr, add flags, drop flags)
     cmd_info: HashMap<u64, (Trb, Option<InputCtx>)>,
+    /// HCCPARAMS1.MaxPSASize and PAE.
+    max_psa: u8,
+    /// PORTPMSC as last written, per port.
+    pmsc: HashMap<u8, u32>,
+    /// A Port Link State request in flight: port -> (state asked for, time of the write).
+    pls_expect: HashMap<u8, (u32, Ps)>,
+    /// Stream Contexts the driver is expected to read back: (address, dequeue pointer before the TD).
+    stream_expect: Vec<(u64, u64)>,
+    /// The last Transfer Event came from a TRB with BEI: IMAN.IP must not be set by it.
+    bei_block: bool,
+    /// Event Data TRBs queued with IOC whose event has not been seen (their Event Data value).
+    ed_expect: std::collections::HashSet<u64>,
+    /// Picoseconds per clock and clocks per microframe (defined here; the Carcilator host program sets 250).
+    pub clk_ps: Ps,
+    pub uframe_clk: u64,
     pub events: u64,
     pub commands: u64,
     pub transfers: u64,
@@ -317,6 +411,14 @@ impl Checker {
             wr_log: Vec::new(),
             last_portsc: HashMap::new(),
             cmd_info: HashMap::new(),
+            max_psa: 0,
+            pmsc: HashMap::new(),
+            pls_expect: HashMap::new(),
+            stream_expect: Vec::new(),
+            bei_block: false,
+            ed_expect: std::collections::HashSet::new(),
+            clk_ps: 4000,
+            uframe_clk: 125,
             events: 0,
             commands: 0,
             transfers: 0,
@@ -325,6 +427,15 @@ impl Checker {
 
     pub fn set_time(&mut self, t: Ps) {
         self.t = t;
+    }
+
+    /// The end of the run: what the controller still owes the driver (Event Data events of TDs the driver queued with IOC).
+    pub fn finish(&mut self) {
+        let mut left: Vec<u64> = self.ed_expect.drain().collect();
+        left.sort_unstable();
+        for d in left {
+            self.v(Rule::PaeEventData, format!("the Event Data TRB with value {d:#x} generated no Event Data event"));
+        }
     }
 
     pub fn rules(&self) -> Vec<Rule> {
@@ -362,7 +473,10 @@ impl Checker {
                 }
             }
             cap::HCSPARAMS2 => self.erst_max = ((v >> 4) & 0xf) as u8,
-            cap::HCCPARAMS1 => self.csz64 = v & 4 != 0,
+            cap::HCCPARAMS1 => {
+                self.csz64 = v & 4 != 0;
+                self.max_psa = (v >> 12 & 0xf) as u8;
+            }
             cap::DBOFF => {
                 self.dboff = u64::from(v & !3);
                 if v & 3 != 0 {
@@ -384,10 +498,51 @@ impl Checker {
             o if o >= self.caplength + op::PORT_BASE && o < self.caplength + op::PORT_BASE + 0x10 * u64::from(self.max_ports) => {
                 let r = o - self.caplength - op::PORT_BASE;
                 if r % 0x10 == 0 {
-                    self.last_portsc.insert((r / 0x10) as u8 + 1, v);
+                    let port = (r / 0x10) as u8 + 1;
+                    self.last_portsc.insert(port, v);
+                    if let Some(&(want, t0)) = self.pls_expect.get(&port) {
+                        if (v >> portsc::PLS_SHIFT) & 0xf == want {
+                            self.pls_expect.remove(&port);
+                        } else if self.t >= t0 + (lim("pls_wait", 1000) as u64) * self.clk_ps {
+                            self.pls_expect.remove(&port);
+                            self.v(Rule::PlsReached, format!("PORTSC{port} {v:#x} still shows PLS {} one frame after the request for {want}", (v >> portsc::PLS_SHIFT) & 0xf));
+                        }
+                    }
+                }
+            }
+            o if o == self.rtsoff + rt::IR_BASE + rt::IMAN => {
+                if self.bei_block && v & iman::IP != 0 {
+                    self.v(Rule::BeiNoInterrupt, format!("IMAN {v:#x}: Interrupt Pending set although the last Transfer Event came from a TRB with BEI"));
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A PORTSC write with the Write Strobe: the link state requests (5.4.8, 4.15, 4.23.5.1).
+    fn on_pls_write(&mut self, port: u8, new: u32, last: u32) {
+        let old = (last >> portsc::PLS_SHIFT) & 0xf;
+        let usb2 = (last & portsc::SPEED_MASK) >> portsc::SPEED_SHIFT < u32::from(speed::SUPER);
+        let mut valid = true;
+        if new == portsc::U3 {
+            if last & portsc::PED == 0 || old >= portsc::U3 {
+                valid = false;
+                self.v(Rule::SuspendEnabled, format!("suspend request for port {port} with PORTSC {last:#x} (PED {}, PLS {old})", u8::from(last & portsc::PED != 0)));
+            }
+            let running: Vec<(u8, u8)> = self.slots.iter().filter(|(_, s)| s.port == port).flat_map(|(&id, s)| s.eps.iter().filter(|(_, e)| e.state == EpS::Running).map(move |(&d, _)| (id, d))).collect();
+            if !running.is_empty() {
+                self.v(Rule::SuspendStops, format!("port {port} suspended while endpoints {running:?} (slot, DCI) are not stopped"));
+            }
+        }
+        if new == 2 && usb2 {
+            let l1 = ((self.pmsc.get(&port).copied().unwrap_or(0) >> 8) & 0xff) as u8;
+            if !self.slots.get(&l1).is_some_and(|s| s.enabled && s.port == port) {
+                self.v(Rule::L1DeviceSlot, format!("L1 request for port {port} with PORTPMSC L1 Device Slot {l1}, which is not a slot of a device on the port"));
+            }
+        }
+        let target = if new == portsc::RESUME { portsc::U0 } else { new };
+        if valid && last & portsc::PED != 0 && target != old && matches!(target, 0 | 2 | 3) {
+            self.pls_expect.insert(port, (target, self.t));
         }
     }
 
@@ -409,6 +564,21 @@ impl Checker {
                 let bad = v & portsc::CHANGE & !last;
                 if bad != 0 {
                     self.v(Rule::PortscChangeBits, format!("PORTSC{port} write {v:#x} sets change bits {bad:#x} that the last read ({last:#x}) did not show"));
+                }
+                let new = (v >> portsc::PLS_SHIFT) & 0xf;
+                if new != 0 && v & portsc::LWS == 0 {
+                    self.v(Rule::PlsStrobe, format!("PORTSC{port} write {v:#x} has PLS {new} without the Write Strobe"));
+                }
+                if v & portsc::LWS != 0 {
+                    self.on_pls_write(port, new, last);
+                }
+            } else if r % 0x10 == op::PORTPMSC {
+                let port = (r / 0x10) as u8 + 1;
+                self.pmsc.insert(port, v);
+                let sp = (self.last_portsc.get(&port).copied().unwrap_or(0) & portsc::SPEED_MASK) >> portsc::SPEED_SHIFT;
+                let u1 = v & 0xff;
+                if sp >= u32::from(speed::SUPER) && !(u1 <= 0x7f || u1 == 0xff) {
+                    self.v(Rule::U1Timeout, format!("PORTPMSC{port} write {v:#x}: U1 Timeout {u1:#x} is reserved"));
                 }
             }
         } else if off >= self.rtsoff && off < self.rtsoff + 0x20 + 0x20 * self.max_intrs {
@@ -600,7 +770,55 @@ impl Checker {
             self.v(Rule::DoorbellSlot, format!("doorbell of slot {n}, which is not enabled"));
             return;
         }
-        self.scan_transfers(n, dci);
+        let sid = (v >> 16) as u16;
+        if let Some(e) = self.slots.get_mut(&n).and_then(|s| s.eps.get_mut(&dci)) {
+            if e.state == EpS::Stopped {
+                e.state = EpS::Running;
+            }
+        }
+        if self.stream_doorbell(n, dci, sid) {
+            self.scan_transfers(n, dci, sid);
+        }
+    }
+
+    /// The Stream ID of a doorbell and the Stream Context it selects (5.6, 6.2.4, 4.12.2); false when the doorbell cannot name a ring.
+    fn stream_doorbell(&mut self, slot: u8, dci: u8, sid: u16) -> bool {
+        let Some(e) = self.slots.get(&slot).and_then(|s| s.eps.get(&dci)) else { return true };
+        let Some(st) = &e.streams else {
+            if sid != 0 {
+                self.v(Rule::StreamDoorbell, format!("doorbell of slot {slot} DCI {dci} (no streams) with Stream ID {sid}"));
+            }
+            return true;
+        };
+        let (max_p, lsa, array) = (st.max_p, st.lsa, st.array);
+        let np = 1u32 << (u32::from(max_p) + 1);
+        if sid == 0 || sid >= 0xfffe || (lsa && u32::from(sid) >= np) {
+            self.v(Rule::StreamDoorbell, format!("doorbell of slot {slot} DCI {dci} with Stream ID {sid} (Primary Stream Array of {np} entries, LSA {})", u8::from(lsa)));
+            return false;
+        }
+        let (pidx, sidx) = if lsa { (u64::from(sid), 0) } else { (u64::from(sid) & u64::from(np - 1), u64::from(sid) >> (max_p + 1)) };
+        let pa = array + 16 * pidx;
+        let w = u64::from_le_bytes(self.shadow.vec(pa, 8).try_into().unwrap());
+        let sct = (w >> 1 & 7) as u8;
+        let (ctx_addr, deq_word) = if sct == 1 {
+            (pa, w)
+        } else if !lsa && (2..=7).contains(&sct) && sidx < (8u64 << (sct - 2)) {
+            let sa = (w & !0xf) + 16 * sidx;
+            let w2 = u64::from_le_bytes(self.shadow.vec(sa, 8).try_into().unwrap());
+            if (w2 >> 1 & 7) != 0 {
+                self.v(Rule::StreamContext, format!("Stream {sid}: the Secondary Stream Context at {sa:#x} has SCT {}", w2 >> 1 & 7));
+                return false;
+            }
+            (sa, w2)
+        } else {
+            self.v(Rule::StreamContext, format!("Stream {sid}: the Stream Context at {pa:#x} has SCT {sct} (LSA {})", u8::from(lsa)));
+            return false;
+        };
+        let (ring, deq, ccs) = (deq_word & !0xf, deq_word & !0xf, deq_word & 1 != 0);
+        let key = sid;
+        let st = self.slots.get_mut(&slot).and_then(|s| s.eps.get_mut(&dci)).and_then(|e| e.streams.as_mut()).unwrap();
+        st.rings.entry(key).or_insert_with(|| (XRing { base: ring, end: ring + 16 * 64, scan: ring, ccs }, ctx_addr, deq)).2 = deq;
+        true
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -623,6 +841,15 @@ impl Checker {
 
     pub fn mem_rd(&mut self, addr: u64, data: &[u8]) {
         self.shadow.write(addr, data);
+        if data.len() >= 8 {
+            if let Some(i) = self.stream_expect.iter().position(|e| e.0 == addr) {
+                let (_, before) = self.stream_expect.remove(i);
+                let deq = u64::from_le_bytes(data[0..8].try_into().unwrap()) & !0xf;
+                if deq == before {
+                    self.v(Rule::StreamDeq, format!("the Stream Context at {addr:#x} still has TR Dequeue Pointer {deq:#x} after the TD completed"));
+                }
+            }
+        }
         if data.len() == 16 {
             if let Some(i) = self.ev_index(addr) {
                 let total = self.ev_total.max(1);
@@ -648,6 +875,12 @@ impl Checker {
     fn check_dev_ctx(&mut self, slot: u8, b: &[u8]) {
         let Some(ex) = self.expect.remove(&slot) else { return };
         let dc = ctx::DevCtx::from_bytes(self.g(), b);
+        if let Some(n) = ex.hub_ports {
+            let sc = dc.slot();
+            if !sc.hub || sc.num_ports != n {
+                self.v(Rule::HubContext, format!("slot {slot} Output Slot Context: Hub {} Number of Ports {}, the Input Slot Context gave {n}", u8::from(sc.hub), sc.num_ports));
+            }
+        }
         if let Some(want) = ex.slot_state {
             let got = dc.slot().state;
             if got != want {
@@ -733,6 +966,80 @@ impl Checker {
         self.wr_log = keep;
     }
 
+    /// The Endpoint Context rules of Configure Endpoint (6.2.3): streams (S1, S2) and the periodic parameters (I1, I2).
+    fn endpoint_ctx_checks(&mut self, slot: u8, d: u8, e: &ctx::EpCtx) {
+        let spd = self.slots.get(&slot).map_or(0, |s| s.speed);
+        let bulk = matches!(e.ep_type, ept::BULK_IN | ept::BULK_OUT);
+        let ss = spd >= speed::SUPER;
+        if e.max_pstreams != 0 && !(ss && bulk) {
+            self.v(Rule::StreamsSsBulk, format!("DCI {d}: Max Primary Streams {} on a {} endpoint of a speed ID {spd} device", e.max_pstreams, if bulk { "bulk" } else { "non-bulk" }));
+        }
+        if e.max_pstreams != 0 && (i64::from(e.max_pstreams) > lim("max_psa", i64::from(self.max_psa)) || !e.lsa && e.max_pstreams > 7) {
+            self.v(Rule::StreamsMax, format!("DCI {d}: Max Primary Streams {} (MaxPSASize {}, LSA {})", e.max_pstreams, self.max_psa, u8::from(e.lsa)));
+        }
+        let periodic = matches!(e.ep_type, ept::INT_IN | ept::INT_OUT | ept::ISOCH_IN | ept::ISOCH_OUT);
+        if periodic {
+            let isoch = matches!(e.ep_type, ept::ISOCH_IN | ept::ISOCH_OUT);
+            let (lo, hi) = match (spd, isoch) {
+                (speed::FULL | speed::LOW, false) => (3, lim("int_max", 10)),
+                (speed::FULL, true) => (3, 18),
+                _ => (0, 15),
+            };
+            if i64::from(e.interval) < lo || i64::from(e.interval) > hi {
+                self.v(Rule::IntervalRange, format!("DCI {d}: Interval {} outside {lo}..{hi} (speed ID {spd})", e.interval));
+            }
+            let esit = u32::from(e.max_esit_lo) | u32::from(e.max_esit_hi) << 16;
+            let need = i64::from(e.max_packet) * (i64::from(e.max_burst) + 1);
+            if i64::from(esit) < lim("esit_min", need) || esit > 48 * 1024 {
+                self.v(Rule::EsitPayload, format!("DCI {d}: Max ESIT Payload {esit} (Max Packet Size {} x {} bursts)", e.max_packet, e.max_burst + 1));
+            }
+        }
+    }
+
+    /// The topology fields of a Slot Context (6.2.2): the Route String (H1), the hub flag (H2) and the Transaction Translator fields (H3, H4).
+    fn topology_checks(&mut self, slot: u8, sl: &ctx::SlotCtx, address: bool) {
+        let mut gap = false;
+        for i in 0..5 {
+            let n = (sl.route >> (4 * i)) & 0xf;
+            if n == 0 {
+                gap = true;
+            } else if gap {
+                self.v(Rule::RouteString, format!("Route String {:#x} has a zero nibble below nibble {i}", sl.route));
+                break;
+            }
+        }
+        if sl.hub {
+            if sl.num_ports == 0 {
+                self.v(Rule::HubPorts, format!("Slot {slot}: Hub = 1 with Number of Ports 0"));
+            }
+            self.slots.entry(slot).or_default().hub = true;
+        }
+        if !address {
+            return;
+        }
+        // the device's parent in the topology: the slot on the same root port whose route is this route without its last tier
+        let parent_route = if sl.route == 0 {
+            None
+        } else {
+            let tiers = (0..5).take_while(|i| (sl.route >> (4 * i)) & 0xf != 0).count();
+            if tiers == 0 { None } else { Some(sl.route & ((1u32 << (4 * (tiers - 1))) - 1)) }
+        };
+        let parent_speed = parent_route.and_then(|r| self.slots.iter().find(|(id, s)| **id != slot && s.port == sl.root_port && s.route == r && s.addressed).map(|(_, s)| s.speed));
+        let behind_hs = parent_speed == Some(speed::HIGH);
+        let ls_fs = matches!(sl.speed, speed::LOW | speed::FULL);
+        let want = ls_fs && behind_hs;
+        let have = sl.tt_hub_slot != 0 && sl.tt_port != 0;
+        let any = sl.tt_hub_slot != 0 || sl.tt_port != 0;
+        if want != have || (!want && any) {
+            self.v(Rule::TtFields, format!("Slot {slot}: speed ID {}, route {:#x}, Parent Hub Slot ID {} Parent Port Number {} (behind a High-speed hub: {behind_hs})", sl.speed, sl.route, sl.tt_hub_slot, sl.tt_port));
+        }
+        if sl.tt_hub_slot != 0 && !self.slots.get(&sl.tt_hub_slot).is_some_and(|p| p.enabled && p.hub) && sl.tt_hub_slot != slot {
+            self.v(Rule::ParentIsHub, format!("Slot {slot}: Parent Hub Slot ID {} is not an enabled hub slot", sl.tt_hub_slot));
+        } else if sl.tt_hub_slot == slot {
+            self.v(Rule::ParentIsHub, format!("Slot {slot}: Parent Hub Slot ID {} is the device's own slot", sl.tt_hub_slot));
+        }
+    }
+
     fn scan_commands(&mut self) {
         let Some(c) = self.crcr else { return };
         if self.cmd_ring.is_none() {
@@ -785,6 +1092,11 @@ impl Checker {
                 self.slot_cmd_check(&t);
                 let (s, d) = (t.slot_id(), t.ep_id());
                 let state = self.slots.get(&s).and_then(|x| x.eps.get(&d)).map(|e| e.state);
+                if t.typ() == ty::STOP_EP {
+                    if let Some(e) = self.slots.get_mut(&s).and_then(|x| x.eps.get_mut(&d)) {
+                        e.stopped_ev = false;
+                    }
+                }
                 if t.typ() == ty::RESET_EP && state.is_some_and(|x| x != EpS::Halted) {
                     self.v(Rule::ResetEpState, format!("Reset Endpoint for slot {s} DCI {d} in state {state:?}"));
                 }
@@ -825,14 +1137,16 @@ impl Checker {
                     self.v(Rule::AddressPortEnabled, format!("Address Device for root port {} whose last PORTSC {:#x} shows PED = 0", sl.root_port, sc.unwrap()));
                 }
                 let (port, spd) = (sl.root_port, sl.speed);
+                self.topology_checks(slot, &sl, true);
                 let s = self.slots.entry(slot).or_default();
                 s.port = port;
                 s.speed = spd;
+                s.route = sl.route;
                 let (a, m) = (ic.ep(1).tr_deq, ic.ep(1).max_packet);
                 let (tr, dcs) = (a, ic.ep(1).dcs);
                 let ring = self.new_ring(tr & !0xf, dcs, "default control ring");
                 let s = self.slots.get_mut(&slot).unwrap();
-                s.eps.insert(1, EpT { ring, mps: m, state: EpS::Running });
+                s.eps.insert(1, EpT::new(ring, m, ept::CONTROL, 0));
             }
             ty::CONFIGURE_EP => {
                 if !self.slots.get(&slot).is_some_and(|s| s.addressed) {
@@ -860,9 +1174,17 @@ impl Checker {
                     if e.max_packet == 0 {
                         self.v(Rule::EpMaxPacket, format!("DCI {d}: Max Packet Size 0"));
                     }
-                    let ring = self.new_ring(e.tr_deq & !0xf, e.dcs, &format!("transfer ring of DCI {d}"));
+                    self.endpoint_ctx_checks(slot, d, &e);
+                    let ring = if e.max_pstreams > 0 { XRing { base: 0, end: 0, scan: 0, ccs: false } } else { self.new_ring(e.tr_deq & !0xf, e.dcs, &format!("transfer ring of DCI {d}")) };
                     let s = self.slots.entry(slot).or_default();
-                    s.eps.insert(d, EpT { ring, mps: e.max_packet, state: EpS::Running });
+                    let mut ept_ = EpT::new(ring, e.max_packet, e.ep_type, e.interval);
+                    if e.max_pstreams > 0 {
+                        ept_.streams = Some(StreamT { max_p: e.max_pstreams, lsa: e.lsa, array: e.tr_deq & !0xf, rings: HashMap::new() });
+                    }
+                    s.eps.insert(d, ept_);
+                }
+                if ctl.add & 1 != 0 {
+                    self.topology_checks(slot, &sl, false);
                 }
                 if ctl.add & 1 != 0 && maxd > 0 && i64::from(sl.entries) < lim("entries_vs_dci", i64::from(maxd)) {
                     self.v(Rule::ContextEntries, format!("Context Entries {} < highest added DCI {maxd}", sl.entries));
@@ -891,11 +1213,21 @@ impl Checker {
         }
     }
 
-    fn scan_transfers(&mut self, slot: u8, dci: u8) {
+    fn scan_transfers(&mut self, slot: u8, dci: u8, sid: u16) {
         let Some(mut ep) = self.slots.get_mut(&slot).and_then(|s| s.eps.remove(&dci)) else { return };
-        let new = self.collect(&mut ep.ring);
-        let (b, e, s, c) = (ep.ring.base, ep.ring.end, ep.ring.scan, ep.ring.ccs);
+        let mut ring = match ep.streams.as_mut().and_then(|st| st.rings.remove(&sid)) {
+            Some(r) => r,
+            None => (std::mem::replace(&mut ep.ring, XRing { base: 0, end: 0, scan: 0, ccs: false }), 0, 0),
+        };
+        let new = self.collect(&mut ring.0);
+        let (b, e, s, c) = (ring.0.base, ring.0.end, ring.0.scan, ring.0.ccs);
         self.check_cycle(b, e, s, c, &format!("transfer ring of slot {slot} DCI {dci}"));
+        if let Some(st) = ep.streams.as_mut() {
+            st.rings.insert(sid, ring);
+        } else {
+            ep.ring = ring.0;
+        }
+        ep.open += new.iter().filter(|(_, t)| matches!(t.typ(), ty::NORMAL | ty::ISOCH | ty::STATUS) && !t.chain()).count() as u32;
         self.transfers += new.len() as u64;
         self.check_tds(dci, &ep, &new);
         self.slots.get_mut(&slot).unwrap().eps.insert(dci, ep);
@@ -960,7 +1292,24 @@ impl Checker {
                     }
                 }
                 self.td_checks(&td, mps, false);
+                self.flag_checks(&td);
                 i = j;
+            }
+        }
+    }
+
+    /// BEI without IOC (E1), ENT without a following Event Data TRB (E2), and the Event Data events the controller now owes (V17).
+    fn flag_checks(&mut self, td: &[Trb]) {
+        let n = td.len();
+        for (k, t) in td.iter().enumerate() {
+            if t.bei() && !t.ioc() {
+                self.v(Rule::BeiIoc, format!("{} TRB {k} of {n} has BEI without IOC", t.name()));
+            }
+            if t.ent() && !(k + 1 < n && td[k + 1].typ() == ty::EVENT_DATA) {
+                self.v(Rule::EntEventData, format!("{} TRB {k} of {n} has ENT but no Event Data TRB follows", t.name()));
+            }
+            if t.typ() == ty::EVENT_DATA && t.ioc() {
+                self.ed_expect.insert(t.param);
             }
         }
     }
@@ -994,6 +1343,9 @@ impl Checker {
     fn on_event(&mut self, t: Trb) {
         self.events += 1;
         let typ = t.typ();
+        if typ != ty::TRANSFER_EVENT {
+            self.bei_block = false;
+        }
         if !(32..=39).contains(&typ) && !(48..=63).contains(&typ) {
             self.v(Rule::EventCode, format!("Event Ring holds a TRB of type {typ}, which is not an event"));
             return;
@@ -1052,12 +1404,15 @@ impl Checker {
                     s.addressed = true;
                 }
                 let want = if cmd.flag(9) { st::SLOT_DEFAULT } else { st::SLOT_ADDRESSED };
-                self.expect.insert(slot, Expect { slot_state: Some(want), ep_states: vec![(1, st::EP_RUNNING)] });
+                self.expect.insert(slot, Expect { slot_state: Some(want), ep_states: vec![(1, st::EP_RUNNING)], hub_ports: None });
             }
             ty::CONFIGURE_EP => {
                 if let Some(ic) = ic {
                     let ctl = ic.ctl();
                     let mut ex = Expect::default();
+                    if ctl.add & 1 != 0 && ic.slot().hub {
+                        ex.hub_ports = Some(ic.slot().num_ports);
+                    }
                     let mut any = false;
                     for d in 2..32u8 {
                         if ctl.add >> d & 1 != 0 {
@@ -1082,8 +1437,14 @@ impl Checker {
                 }
             }
             ty::STOP_EP => {
+                let mut owed = false;
                 if let Some(e) = self.slots.get_mut(&slot).and_then(|s| s.eps.get_mut(&cmd.ep_id())) {
                     e.state = EpS::Stopped;
+                    owed = e.open > 0 && !e.stopped_ev;
+                    e.open = 0;
+                }
+                if owed {
+                    self.v(Rule::StoppedEvent, format!("Stop Endpoint for slot {slot} DCI {} completed with a TD in progress and no Stopped Transfer Event", cmd.ep_id()));
                 }
             }
             ty::SET_TR_DEQ => {
@@ -1105,10 +1466,24 @@ impl Checker {
             self.v(Rule::XferEventPointer, format!("Transfer Event for slot {slot} DCI {d}, which is not a configured endpoint"));
             return;
         };
-        let (base, end) = (ep.ring.base, ep.ring.end);
+        let (mut base, mut end) = (ep.ring.base, ep.ring.end);
+        let mut stream_hit = None;
+        if let Some(st) = &ep.streams {
+            if let Some((&sid, r)) = st.rings.iter().find(|(_, r)| t.param >= r.0.base && t.param < r.0.end) {
+                (base, end) = (r.0.base, r.0.end);
+                stream_hit = Some((sid, r.1, r.2));
+            }
+        }
+        let (ep_ty, ep_interval) = (ep.ty, ep.interval);
+        let mut bei = false;
         if !ed {
             let p = t.param;
-            if p & 0xf != 0 || p < base || p >= end {
+            let ok_ptr = p & 0xf == 0 && p >= base && p < end;
+            if ok_ptr {
+                let trb = Trb::from_bytes(&self.shadow.vec(p, 16));
+                bei = trb.bei() && trb.ioc();
+            }
+            if !ok_ptr {
                 self.v(Rule::XferEventPointer, format!("Transfer Event TRB Pointer {p:#x} is outside the ring {base:#x}..{end:#x} of slot {slot} DCI {d}"));
             } else {
                 let trb = Trb::from_bytes(&self.shadow.vec(p, 16));
@@ -1116,6 +1491,37 @@ impl Checker {
                     self.v(Rule::ResidualLength, format!("Transfer Event residual {} exceeds the TRB length {}", t.status & 0xff_ffff, trb.len()));
                 }
             }
+        }
+        self.bei_block = bei;
+        if ed {
+            self.ed_expect.remove(&t.param);
+        }
+        let stopped = matches!(code, cc::STOPPED | cc::STOPPED_LENGTH_INVALID | cc::STOPPED_SHORT_PACKET);
+        let now = self.t;
+        let (uf, cps) = (self.uframe_clk, self.clk_ps);
+        let mut late = None;
+        if let Some(e) = self.slots.get_mut(&slot).and_then(|s| s.eps.get_mut(&d)) {
+            if stopped {
+                e.stopped_ev = true;
+            } else if !ed {
+                e.open = e.open.saturating_sub(1);
+            }
+            if matches!(ep_ty, ept::INT_IN | ept::INT_OUT) && !ed && matches!(code, cc::SUCCESS | cc::SHORT_PACKET) {
+                if let Some(prev) = e.last_event {
+                    let need = (1u64 << ep_interval.min(15)) * uf * cps;
+                    let slack = lim("sched_tol", 16) as u64 * cps;
+                    if now - prev + slack < need {
+                        late = Some((now - prev, need));
+                    }
+                }
+                e.last_event = Some(now);
+            }
+        }
+        if let Some((got, need)) = late {
+            self.v(Rule::ServiceInterval, format!("two Transfer Events of slot {slot} DCI {d} {got} ps apart, the service interval is {need} ps"));
+        }
+        if let (Some((_, ctx_addr, before)), true) = (stream_hit, matches!(code, cc::SUCCESS | cc::SHORT_PACKET)) {
+            self.stream_expect.push((ctx_addr, before));
         }
         if code == cc::TRB_ERROR {
             if let Some(e) = self.slots.get_mut(&slot).and_then(|s| s.eps.get_mut(&d)) {
@@ -1154,6 +1560,7 @@ impl<H: HostIf> Traced<H> {
 impl<H: HostIf> HostIf for Traced<H> {
     async fn r32(&mut self, off: u64) -> Result<u32, String> {
         let v = self.h.r32(off).await?;
+        self.chk.borrow_mut().set_time(self.now * self.ps_per_clock);
         self.chk.borrow_mut().rd(off, v);
         Ok(v)
     }
@@ -1164,6 +1571,7 @@ impl<H: HostIf> HostIf for Traced<H> {
     }
     fn mread(&mut self, addr: u64, len: usize) -> Vec<u8> {
         let d = self.h.mread(addr, len);
+        self.chk.borrow_mut().set_time(self.now * self.ps_per_clock);
         self.chk.borrow_mut().mem_rd(addr, &d);
         d
     }

@@ -6,9 +6,11 @@
 #    exist there, or its limit was another): 1.0 PIPE-RATE-02 (a Gen2 build: Rate 5.0 GT/s is not defined by 1.0; 2.0 and later accept it),
 #    2.0 PIPE-DET-04 (Detect.Quiet of 30 ms: Base 1.0 allows 64 ms, 2.0 and later 12 ms), 3.0 PHY-EQ-01 (an Equalization Control step skipped:
 #    Recovery.Equalization is from 3.0), 4.0 PHY-SKP-05 (a bad Control SKP OS: from 4.0), 5.0 PHY-TS-04 (Transmitter Precoding On below 32 GT/s: 5.0).
+#    2.0 PIPE-POL-01 (Polling.Active of 30 ms, +PIPE_MAC_FAULT=31: Base 1.0 has no Polling.Active timeout, 2.0 and later 24 ms),
 #    Each fault is also run at the revision before, with +PIPE_STOP_ON_VIOLATION=0 so that it runs to the end, and its rule ID must be absent.
-#    Base 6.0: no rule that exists only from 6.0 (Flit, 1b/1b, L0p) is reachable in this environment (no 64 GT/s PHY); the clean run at 6.0 is the
-#    default of the other scripts.
+#    Base 6.0: no rule that exists only from 6.0 (Flit, 1b/1b, L0p) is reachable in this environment (no 64 GT/s PHY): the 6.0 fault runs (Flit CRC,
+#    Flit sequence number) are in tools/pcie-rev/run_flit_rev.sh, on the pcieVhost back-to-back Flit scenarios; the clean run at 6.0 is the default
+#    of the other scripts.
 # Usage: tools/pipe/run_spec_rev.sh <out root>     Env: CPUS (default 1-15,17-31), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -65,6 +67,8 @@ fault   f1_rate_02_at_1.0    "$ROOT/g2" 1.0 PIPE-RATE-02
 absent  f1_rate_02_at_2.0    "$ROOT/g2" 2.0 PIPE-RATE-02
 fault   f2_det_04_at_2.0     "$ROOT/g2" 2.0 PIPE-DET-04 +PIPE_MAC_FAULT=30
 absent  f2_det_04_at_1.0     "$ROOT/g2" 1.0 PIPE-DET-04 +PIPE_MAC_FAULT=30
+fault   f2_pol_01_at_2.0     "$ROOT/g2" 2.0 PIPE-POL-01 +PIPE_MAC_FAULT=31
+absent  f2_pol_01_at_1.0     "$ROOT/g2" 1.0 PIPE-POL-01 +PIPE_MAC_FAULT=31
 fault   f3_eq_01_at_3.0      "$ROOT/r2" 3.0 PHY-EQ-01 $BLK +BLK_FAULT=1
 absent  f3_eq_01_at_2.0      "$ROOT/r2" 2.0 PHY-EQ-01 $BLK +BLK_FAULT=1
 fault   f4_skp_05_at_4.0     "$ROOT/r3" 4.0 PHY-SKP-05 $BLK +BLK_FAULT=11

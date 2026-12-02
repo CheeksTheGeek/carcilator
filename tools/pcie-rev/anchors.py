@@ -374,6 +374,7 @@ a("CS-FLR-01", r"FLR modifies the Function state described by this specification
 # sequencing): for those `feature` records the Base text that first mentions the feature the rule needs, which dates `intro`.
 # ==============================================================================================================================
 a("PIPE-DET-04", r"Detect\.Active after a (64|12) ms timeout")
+a("PIPE-POL-01", r"Otherwise, after a 24 ms timeout the next state is")
 a("PIPE-BCN-01", r"Beacon 30 kHz.500 MHz signal used to exit L2")
 a("PIPE-BCN-02", r"a downstream port must be able to receive a wakeup signal referred to as a Beacon")
 a("PIPE-ASY-01", r"Both Upstream and Downstream Ports are permitted to deactivate mechanisms for electrical idle \(EI\) exit detection and Refclk activity detection if implemented, however both ports must maintain common mode")

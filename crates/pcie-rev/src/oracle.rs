@@ -50,7 +50,8 @@ pub fn first_rev(id: &str) -> SpecRev {
     }
     // ---- PIPE: never switched, except the Detect.Quiet timeout, a Base LTSSM rule observed at the pins (1.0: 64 ms)
     if id.starts_with("PIPE-") {
-        return V1_0;
+        // PIPE-POL-01 (Polling.Active timeout): Base 1.0 has no such timeout
+        return if id == "PIPE-POL-01" { V2_0 } else { V1_0 };
     }
     // ---- CHK-TL (PG213): only the rules that quote the Base Specification are switched
     if let Some(r) = id.strip_prefix("CHK-TL:") {

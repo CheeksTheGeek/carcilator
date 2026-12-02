@@ -122,6 +122,7 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
   reg [4:0]  st;
   reg [15:0] cnt, waitc, cad;
   reg [31:0] qlong;   // fault 30: PCLKs spent in Detect.Quiet
+  reg [31:0] plong;   // fault 31: PCLKs spent in Polling.Active
   reg [2:0]  sub;
   reg        rate_cur;                   // 0 = 2.5 GT/s, 1 = 5.0 GT/s
   reg        ps_prev;
@@ -221,7 +222,7 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
     reset_n = 1'b0; tx_data = 0; tx_data_k = 0; tx_data_valid = {NL{1'b1}}; tx_elec_idle = {NL{1'b1}}; tx_detect_rx = 0;
     tx_compliance = 0; power_down = {NL{4'd2}}; rate = 0; width = 0; rx_standby = {NL{1'b1}}; m2p_message_bus = 0; pclk_change_ack = 0;
     done = 1'b0; l0_seen = 1'b0; final_rate = 8'h0; mb_ok = 1'b0; stat_drops = 0; stat_depth = 0; pol_written = 0;
-    st = S_RSTA; cnt = 0; qlong = 0; waitc = 0; cad = 0; sub = 0; rate_cur = 0; ps_prev = 0;
+    st = S_RSTA; cnt = 0; qlong = 0; plong = 0; waitc = 0; cad = 0; sub = 0; rate_cur = 0; ps_prev = 0;
     s_reset = 0; s_idle = 1; s_detect = 0; s_standby = 1; s_comp = 0; s_valid = 1; s_power = 4'd2; s_rate = 0;
     f_idle = 1; f_detect = 0; f_comp = 0; f_valid = 1; f_power = 4'd2; f_rate = 0; f_width = 0;
     u_kind = U_NONE; u_idx = 0; u_len = 0; u_id = 0; u_link_pad = 1; u_lane_pad = 1; u_speed = 0;
@@ -611,6 +612,7 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
         if (waitc == 1 && strobe) begin s_standby = 0; w_idle(0); goto_state(S_POLLA); end
       end
       S_POLLA: begin
+        plong = plong + 1;
         // rate and width driven differently on one lane for a couple of cycles (lane-to-lane consistency)
         f_rate = (fault == 15 && (cycle % 97) < 2) ? 4'd1 : s_rate;
         f_width = (fault == 16 && (cycle % 97) < 2) ? 3'd1 : ((WSYM == 1) ? 3'd0 : (WSYM == 2) ? 3'd1 : 3'd2);
@@ -677,7 +679,7 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
         if (tcnt1[ln] + tcnt2[ln] < 8) a_ts8 = 0;
       end
       case (st)
-        S_POLLA: if (sent_ts >= 16 && a_ts8) goto_state(S_POLLC);
+        S_POLLA: if (sent_ts >= 16 && a_ts8 && (fault != 31 || plong > 32'd15000000)) goto_state(S_POLLC);   // fault 31: leave Polling.Active after 30 ms (15 M PCLK at 500 MHz)
         S_POLLC: if (a_t2_8 && sent_ts >= 16) goto_state(S_LWS);
         S_LWS:   if (tcnt1[0] >= 2) goto_state(S_LWA);
         S_LWA:   if (a_t1_2) goto_state(S_CCOMP);
@@ -787,4 +789,5 @@ module pipe_mac #(parameter MAX_RATE = 1, parameter WSYM = 1, parameter NL = 1, 
   //   14 second power request while one is pending  15 Rate differs on the lane  16 Width differs on the lane
   //   17 TxElecIdle asserted while loopback is still asserted (needs +LOOPBACK=1)
   //   30 Detect.Quiet lasts 30 ms (PIPE-DET-04: legal at Base 1.0, whose timeout is 64 ms; over the 12 ms of 2.0 and later)
+  //   31 Polling.Active lasts 30 ms (PIPE-POL-01: legal at Base 1.0, which has no Polling.Active timeout; over the 24 ms of 2.0 and later)
 endmodule

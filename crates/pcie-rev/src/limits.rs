@@ -160,7 +160,7 @@ pub const DECISIONS: &[Decision] = &[
         topic: "Detect.Quiet and Polling.Active timeouts",
         contradiction: "the LTSSM models count scaled slots and use the 6.0 timeouts: Detect.Quiet 12 ms, Polling.Active 24 ms; Base 1.0 has 64 ms and no Polling.Active timeout",
         older_ip: "a Base 1.0 Gen1 core waits up to 64 ms in Detect.Quiet",
-        decision: "PIPE-DET-04 (new, observed on the PIPE pins: TxDetectRx within the Detect.Quiet timeout of the revision) enforces the limit: 30 ms is legal at 1.0 and flagged from 2.0 (Carcilator fault 30). The Polling.Active timeout is in `Limits` but nothing observable at the PIPE pins or on a lane carries it: it is documented, not enforced",
+        decision: "PIPE-DET-04 (new, observed on the PIPE pins: TxDetectRx within the Detect.Quiet timeout of the revision) enforces the limit: 30 ms is legal at 1.0 and flagged from 2.0 (Carcilator fault 30). PIPE-POL-01 (new, observed on the PIPE pins: the stretch of TS1 with PAD Link and Lane numbers at 2.5 GT/s ends with the first TS2 within the Polling.Active timeout of the revision) enforces the Polling.Active limit: 30 ms is legal at 1.0 (no timeout) and flagged from 2.0 (24 ms; Carcilator fault 31)",
     },
     Decision {
         topic: "Completion Timeout",
@@ -224,6 +224,7 @@ pub const RUNS: &[(&str, &str)] = &[
     ("pipe Gen1 @ 1.0, Gen2 @ 2.0, Gen3 @ 3.0, Gen4 @ 4.0, Gen5 @ 5.0", "`PIPE E2E PASS` / `BLK E2E PASS`, no violation"),
     ("pipe fault 1.0: Gen2 build at 1.0", "PIPE-RATE-02 reported (Rate 5.0 GT/s is not defined by 1.0), absent at 2.0"),
     ("pipe fault 2.0: Detect.Quiet of 30 ms (`+PIPE_MAC_FAULT=30`)", "PIPE-DET-04 reported at 2.0 (dwell 12000 us, limit 12 ms), absent at 1.0 (limit 64 ms)"),
+    ("pipe fault 2.0: Polling.Active of 30 ms (`+PIPE_MAC_FAULT=31`)", "PIPE-POL-01 reported at 2.0 (dwell over the 24 ms limit), absent at 1.0 (Base 1.0 has no Polling.Active timeout)"),
     ("pipe fault 3.0: Equalization Control step skipped (r2, `+BLK_FAULT=1`)", "PHY-EQ-01 reported at 3.0, absent at 2.0"),
     ("pipe fault 4.0: bad Control SKP OS (r3, `+BLK_FAULT=11`)", "PHY-SKP-05 reported at 4.0, absent at 3.0"),
     ("pipe fault 5.0: Transmitter Precoding On below 32 GT/s (r2, `+BLK_FAULT=3`)", "PHY-TS-04 reported at 5.0, absent at 4.0"),

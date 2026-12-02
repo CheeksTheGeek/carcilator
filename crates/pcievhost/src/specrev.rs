@@ -55,6 +55,11 @@ impl SpecRev {
         if self >= SpecRev::V2_0 { 12 } else { 64 }
     }
 
+    /// Polling.Active timeout in ms: none in Base 1.0, 24 from 2.0 ("Otherwise, after a 24 ms timeout the next state is ...").
+    pub fn polling_active_ms(self) -> Option<u64> {
+        if self >= SpecRev::V2_0 { Some(24) } else { None }
+    }
+
     /// x12 and x32 are Link widths (Base 1.0 to 5.0; 6.0 lists x1, x2, x4, x8, x16).
     pub fn x12_x32_widths(self) -> bool {
         self < SpecRev::V6_0

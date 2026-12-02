@@ -344,6 +344,8 @@ topic("pipe_mrg", "Lane Margining at Receiver", r"^Lane Margining at Receiver$")
 topic("pipe_beacon", "Beacon", r"^Beacon$", r40="4.2.7.8", r50="4.2.7.8", r60="4.2.7.8")
 PI = dict(kind="pipe")
 topic("dq", "Detect.Quiet", r"^Detect\.Quiet$")
+topic("pa", "Polling.Active", r"^Polling\.Active$")
+rule(r"PIPE-POL-01", "pa", "2.0", r"after a 24 ms timeout the next state is", note="the Polling.Active timeout is a Base LTSSM rule observed on the PIPE pins (like PIPE-DET-04): 24 ms from Base 2.0; Base 1.0 has none, so the rule does not exist there")
 rule(r"PIPE-DET-04", "dq", "1.0", r"Detect\.Active after a (64|12) ms timeout",
      chg=[("2.0", "the Detect.Quiet timeout is 12 ms (64 ms in 1.0) and Electrical Idle being broken also leaves the state", r"Detect\.Active after a 12 ms timeout"),
           ("6.0", "Electrical Idle Exit (not Electrical Idle broken) on any Lane leaves Detect.Quiet", r"12 ms timeout or if Electrical Idle Exit is detected")])

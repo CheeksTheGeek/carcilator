@@ -43,6 +43,7 @@ rules![
     ("PIPE-DET-01", Mac, "8.7 p.130, Table 8-5 p.153", "receiver detect only in P1/P2 with TxElecIdle=1"),
     ("PIPE-DET-02", Mac, "8.7 p.130", "TxDetectRx held until PhyStatus"),
     ("PIPE-DET-03", Phy, "8.7 Fig 8-19 p.131", "receiver detect result RxStatus 011 or 000"),
+    ("PIPE-POL-01", Mac, "Base 4.2.6.2.2 (1.0), 4.2.6.2.1 (2.0 to 5.0), 4.2.7.2.1 (6.0)", "Polling.Active (TS1 with PAD Link and Lane numbers at 2.5 GT/s) is left (the first TS2 is sent) within the Base timeout of the checked revision: 24 ms from Base 2.0, none at 1.0"),
     ("PIPE-DET-04", Mac, "Base 4.2.7.1.1 (6.0), 4.2.6.1.1 (1.0 to 5.0)", "Detect.Quiet is left (TxDetectRx asserted) within the revision's timeout: 12 ms, 64 ms at Base 1.0"),
     ("PIPE-EI-01", Mac, "Table 6-5 sheet 2 p.50, 8.19 p.143", "TxDataValid=1 when TxElecIdle changes"),
     ("PIPE-DV-01", Mac, "Table 3-1 p.28, 8.27 p.156", "TxDataValid cadence 1 in N"),
@@ -177,11 +178,63 @@ pub struct Checker {
     p2m: Mon,
     /// Detect.Quiet entered at this PCLK (after Reset#, or after a receiver detect that found nothing), not yet left by TxDetectRx.
     quiet_since: Option<u64>,
+    /// Polling.Active entered at this PCLK (the first TS1 with PAD Link and Lane numbers at 2.5 GT/s in P0), not yet left by a TS2.
+    pol_since: Option<u64>,
+    /// Symbols since the last COM of the transmitted stream (8b/10b), with the first bytes of the Ordered Set: the Polling.Active parser.
+    ts_pos: u32,
+    ts_hdr: [u8; 3],
     /// Count of PhyStatus pulses seen and requests made, for statistics.
     pub completions: u64,
 }
 
 impl Checker {
+    /// The Polling.Active observer (PIPE-POL-01): parse the transmitted 8b/10b symbols for TS1 / TS2 with PAD Link and Lane numbers.
+    fn poll_active(&mut self, m: &MacSigs) {
+        const COM: u8 = 0xBC;
+        const PAD: u8 = 0xF7;
+        if m.tx_elec_idle || m.power_down != pd::P0 || m.rate != 0 || m.tx_compliance {
+            self.pol_since = None;
+            self.ts_pos = u32::MAX;
+            return;
+        }
+        if m.tx_data_valid {
+            let n = 1usize << m.width.min(2);
+            for i in 0..n {
+                let b = (m.tx_data >> (8 * i)) as u8;
+                let k = m.tx_data_k >> i & 1 != 0;
+                if k && b == COM {
+                    self.ts_pos = 0;
+                    continue;
+                }
+                if self.ts_pos == u32::MAX {
+                    continue;
+                }
+                self.ts_pos += 1;
+                match self.ts_pos {
+                    1 | 2 => self.ts_hdr[self.ts_pos as usize - 1] = if k { b } else { 0 },
+                    6 => {
+                        // symbol 6 is the first identifier symbol: D10.2 (4Ah) TS1, D5.2 (45h) TS2
+                        let pad = self.ts_hdr[0] == PAD && self.ts_hdr[1] == PAD;
+                        if pad && !k && b == 0x4A && self.pol_since.is_none() {
+                            self.pol_since = Some(self.cycle);
+                        } else if pad && !k && b == 0x45 {
+                            self.pol_since = None;
+                        }
+                    }
+                    16.. => self.ts_pos = u32::MAX,
+                    _ => {}
+                }
+            }
+        }
+        if let (Some(t0), Some(limit_ms)) = (self.pol_since, self.cfg.rev.polling_active_ms()) {
+            let dwell_ns = (self.cycle - t0) * 1000 / u64::from(self.cfg.pclk_mhz.max(1));
+            if dwell_ns > limit_ms * 1_000_000 {
+                self.pol_since = None;
+                self.event("PIPE-POL-01", format!("Polling.Active lasted {} us, the limit of Base {} is {} ms", dwell_ns / 1000, self.cfg.rev.label(), limit_ms));
+            }
+        }
+    }
+
     pub fn new(cfg: CheckCfg) -> Self {
         Checker {
             cfg,
@@ -209,6 +262,9 @@ impl Checker {
             m2p: Mon::default(),
             p2m: Mon::default(),
             quiet_since: None,
+            pol_since: None,
+            ts_pos: u32::MAX,
+            ts_hdr: [0; 3],
             completions: 0,
         }
     }
@@ -402,6 +458,11 @@ impl Checker {
                 self.event("PIPE-DET-04", format!("Detect.Quiet lasted {} us, the limit of Base {} is {} ms", dwell_ns / 1000, self.cfg.rev.label(), self.cfg.rev.detect_quiet_ms()));
             }
         }
+
+        // ---- Polling.Active is left within its timeout (Base 4.2.6.2.2: "Otherwise, after a 24 ms timeout the next state is ..." from 2.0; 1.0 has none).
+        // Polling.Active is the stretch of TS1 with PAD Link and Lane numbers (symbols 1 and 2 of the Ordered Set are K23.7) at 2.5 GT/s in P0 that
+        // ends with the first TS2 of that kind (Polling.Configuration), electrical idle, another power state or another rate.
+        self.poll_active(m);
 
         // ---- power state / electrical idle legality (level rules)
         if !self.in_reset {
@@ -824,7 +885,7 @@ mod tests {
     /// Every rule has a case here (the catalogue gate checks that the list covers RULES).
     pub const CASES: &[&str] = &[
         "PIPE-RST-01", "PIPE-RST-02", "PIPE-STA-01", "PIPE-STA-02", "PIPE-STA-03", "PIPE-PWR-01", "PIPE-PWR-02", "PIPE-PWR-03",
-        "PIPE-PWR-04", "PIPE-RATE-01", "PIPE-RATE-02", "PIPE-RATE-03", "PIPE-DET-01", "PIPE-DET-02", "PIPE-DET-03", "PIPE-DET-04", "PIPE-EI-01",
+        "PIPE-PWR-04", "PIPE-RATE-01", "PIPE-RATE-02", "PIPE-RATE-03", "PIPE-DET-01", "PIPE-DET-02", "PIPE-DET-03", "PIPE-DET-04", "PIPE-POL-01", "PIPE-EI-01",
         "PIPE-DV-01", "PIPE-DV-02", "PIPE-DV-03", "PIPE-RX-01", "PIPE-RX-02", "PIPE-RX-03", "PIPE-MB-01", "PIPE-MB-02",
         "PIPE-MB-03", "PIPE-MB-04", "PIPE-MB-05", "PIPE-MB-06", "PIPE-MB-07", "PIPE-MB-08", "PIPE-LNK-01",
         "PIPE-EB-02", "PIPE-EB-03", "PIPE-EB-04", "PIPE-LPB-01", "PIPE-LPB-02", "PIPE-BCN-01", "PIPE-BCN-02", "PIPE-ASY-01", "PIPE-ASY-02",
@@ -962,6 +1023,64 @@ mod tests {
             assert_eq!(quiet_run(rev, 100), vec!["PIPE-DET-04"], "100 ms at {}", rev.label());
             let want = if rev == SpecRev::V1_0 { vec![] } else { vec!["PIPE-DET-04"] };
             assert_eq!(quiet_run(rev, 30), want, "30 ms at {}", rev.label());
+        }
+    }
+
+    /// PIPE-POL-01 (Polling.Active is left within the revision's timeout) at a PCLK of 1 MHz (1 cycle = 1 us), 8-bit data: after the boot and a receiver detect the MAC leaves
+    /// electrical idle in P0 and sends TS1 (COM, PAD, PAD, N_FTS, rate, control, ten D10.2) for `ms`, then a TS2. 30 ms is legal at Base 1.0 (no timeout)
+    /// and a violation from 2.0 (24 ms); 5 ms is legal at every revision; 100 ms is legal at 1.0 and a violation from 2.0.
+    fn polling_run(rev: pcievhost::specrev::SpecRev, ms: u32, then_ts2: bool) -> Vec<&'static str> {
+        let mut t = Tb::new();
+        t.c = Checker::new(CheckCfg::new(1, 1, 0).with_spec_rev(rev));
+        t.boot();
+        t.m.tx_detect_rx = true;
+        t.tick();
+        t.p.rx_status = rxs::DETECTED;
+        t.pulse();
+        t.m.tx_detect_rx = false;
+        t.p.rx_status = 0;
+        t.ticks(2);
+        t.to_p0();
+        t.align(true);
+        t.m.tx_elec_idle = false;
+        t.m.rx_standby = false;
+        t.align(true);
+        t.ticks(6);
+        // one symbol per PCLK (8-bit interface): COM, PAD, PAD, N_FTS, rate, control, ten identifier symbols
+        let ts = |id: u8| -> Vec<(u8, bool)> {
+            let mut v = vec![(0xBC, true), (0xF7, true), (0xF7, true), (0x40, false), (0x02, false), (0x00, false)];
+            v.extend([(id, false); 10]);
+            v
+        };
+        t.p.rx_standby_status = false;
+        let n = n_or_1(500, t.m.width, t.m.rate) as u64;
+        // a symbol rides on every PCLK in which TxDataValid is high (one in `n`)
+        let mut feed = |t: &mut Tb, ticks: u64, id: u8| {
+            let mut sym = ts(id).into_iter().cycle();
+            for _ in 0..ticks {
+                if (t.cyc + 1) % n == 0 {
+                    let (b, k) = sym.next().unwrap();
+                    t.m.tx_data = u32::from(b);
+                    t.m.tx_data_k = u8::from(k);
+                }
+                t.tick();
+            }
+        };
+        feed(&mut t, u64::from(ms) * 1000, 0x4A);
+        if then_ts2 {
+            feed(&mut t, 16 * n, 0x45);
+        }
+        t.rules()
+    }
+
+    #[test]
+    fn negative_pol_01() {
+        use pcievhost::specrev::SpecRev;
+        for rev in SpecRev::ALL {
+            assert_eq!(polling_run(rev, 5, true), Vec::<&str>::new(), "5 ms at {}", rev.label());
+            let want = if rev == SpecRev::V1_0 { vec![] } else { vec!["PIPE-POL-01"] };
+            assert_eq!(polling_run(rev, 30, true), want, "30 ms at {}", rev.label());
+            assert_eq!(polling_run(rev, 100, false), want, "100 ms without a TS2 at {}", rev.label());
         }
     }
 

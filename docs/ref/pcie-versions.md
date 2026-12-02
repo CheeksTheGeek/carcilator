@@ -17,13 +17,13 @@ Notation: `-` = the rule does not exist in that revision. `kind`: **base** = a r
 | revision | rules introduced (all kinds) | of which Base rules |
 |---|---|---|
 | 1.0 | 262 | 70 |
-| 2.0 | 18 | 18 |
+| 2.0 | 19 | 19 |
 | 3.0 | 52 | 37 |
 | 4.0 | 71 | 66 |
 | 5.0 | 6 | 6 |
 | 6.0 | 108 | 108 |
 
-517 rules in total; 24 carry at least one change entry.
+518 rules in total; 24 carry at least one change entry.
 
 ## Limits that differ between revisions (`SpecRev::limits`)
 
@@ -275,7 +275,7 @@ Source: `crates/pcie-flit/src/check.rs`, `docs/ref/pcie-flit/rules.md`. 80 rules
 
 ## PIPE protocol checker
 
-Source: `crates/pcie-pipe/src/rules.rs`, `regrules.rs`, `docs/ref/pipe/rules.md`. 57 rules.
+Source: `crates/pcie-pipe/src/rules.rs`, `regrules.rs`, `docs/ref/pipe/rules.md`. 58 rules.
 
 | id | kind | from | 1.0 | 2.0 | 3.0 | 4.0 | 5.0 | 6.0 | quote of the introducing text | changes |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -305,6 +305,7 @@ Source: `crates/pcie-pipe/src/rules.rs`, `regrules.rs`, `docs/ref/pipe/rules.md`
 | PIPE-MB-06 | pipe | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: PIPE interface rule; no Base text and no Base revision dependency |
 | PIPE-MB-07 | pipe | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: PIPE interface rule; no Base text and no Base revision dependency |
 | PIPE-MB-08 | pipe | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: PIPE interface rule; no Base text and no Base revision dependency |
+| PIPE-POL-01 | base | 2.0 | - | 4.2.6.2.1 | 4.2.6.2.1 | 4.2.6.2.1 | 4.2.6.2.1 | 4.2.7.2.1 | " Otherwise, after a 24 ms timeout the next state is:" | note: the Polling.Active timeout is a Base LTSSM rule observed on the PIPE pins (like PIPE-DET-04): 24 ms from Base 2.0; Base 1.0 has none, so the rule does not exist there |
 | PIPE-PWR-01 | pipe | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: PIPE interface rule; no Base text and no Base revision dependency |
 | PIPE-PWR-02 | pipe | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: PIPE interface rule; no Base text and no Base revision dependency |
 | PIPE-PWR-03 | pipe | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: PIPE interface rule; no Base text and no Base revision dependency |
@@ -643,6 +644,7 @@ Reading of "a fault run per revision that only that revision flags": a limit tha
 | pipe Gen1 @ 1.0, Gen2 @ 2.0, Gen3 @ 3.0, Gen4 @ 4.0, Gen5 @ 5.0 | `PIPE E2E PASS` / `BLK E2E PASS`, no violation |
 | pipe fault 1.0: Gen2 build at 1.0 | PIPE-RATE-02 reported (Rate 5.0 GT/s is not defined by 1.0), absent at 2.0 |
 | pipe fault 2.0: Detect.Quiet of 30 ms (`+PIPE_MAC_FAULT=30`) | PIPE-DET-04 reported at 2.0 (dwell 12000 us, limit 12 ms), absent at 1.0 (limit 64 ms) |
+| pipe fault 2.0: Polling.Active of 30 ms (`+PIPE_MAC_FAULT=31`) | PIPE-POL-01 reported at 2.0 (dwell over the 24 ms limit), absent at 1.0 (Base 1.0 has no Polling.Active timeout) |
 | pipe fault 3.0: Equalization Control step skipped (r2, `+BLK_FAULT=1`) | PHY-EQ-01 reported at 3.0, absent at 2.0 |
 | pipe fault 4.0: bad Control SKP OS (r3, `+BLK_FAULT=11`) | PHY-SKP-05 reported at 4.0, absent at 3.0 |
 | pipe fault 5.0: Transmitter Precoding On below 32 GT/s (r2, `+BLK_FAULT=3`) | PHY-TS-04 reported at 5.0, absent at 4.0 |
@@ -662,7 +664,7 @@ Reading of "a fault run per revision that only that revision flags": a limit tha
 | 10-bit Tags | PT-ID-05/06, PT-MP-01, RT-ID-04/05 (T9/T8) exist only from Base 4.0; Base 3.0 and earlier have Tag[7:0] (Extended Tag Field Enable: 8 bit, default 5 bit) | PG213 (Gen4, Base 4.0) cores offer 10-bit tags as an option; PG023 / PG054 / UltraScale cores built to 3.0 never set bits 23 and 19 of DW0 | the T9/T8 rules are off below 4.0; at spec_rev < 4.0 a set T9 or T8 bit is a Reserved bit (the tag is Tag[7:0]) |
 | Request Retry Status naming | 6.0 names completion status 010b RRS; 1.0 to 5.0 call it Configuration Request Retry Status (CRS) and give it to Configuration requests only | every pre-6.0 core | the code point is the same; CplStatusReserved is unchanged at every revision (only the name differs, noted in the history) |
 | Link widths x12 and x32 | the 6.0 lane checker flags x12 (and x32); Base 1.0 to 5.0 list x1, x2, x4, x8, x12, x16, x32 | x12 Links exist in 1.0 to 5.0 era chipsets | PHY-WID-01 accepts x12 / x32 at spec_rev < 6.0 (the existing `allow_x12` is now `spec_rev`-driven) |
-| Detect.Quiet and Polling.Active timeouts | the LTSSM models count scaled slots and use the 6.0 timeouts: Detect.Quiet 12 ms, Polling.Active 24 ms; Base 1.0 has 64 ms and no Polling.Active timeout | a Base 1.0 Gen1 core waits up to 64 ms in Detect.Quiet | PIPE-DET-04 (new, observed on the PIPE pins: TxDetectRx within the Detect.Quiet timeout of the revision) enforces the limit: 30 ms is legal at 1.0 and flagged from 2.0 (Carcilator fault 30). The Polling.Active timeout is in `Limits` but nothing observable at the PIPE pins or on a lane carries it: it is documented, not enforced |
+| Detect.Quiet and Polling.Active timeouts | the LTSSM models count scaled slots and use the 6.0 timeouts: Detect.Quiet 12 ms, Polling.Active 24 ms; Base 1.0 has 64 ms and no Polling.Active timeout | a Base 1.0 Gen1 core waits up to 64 ms in Detect.Quiet | PIPE-DET-04 (new, observed on the PIPE pins: TxDetectRx within the Detect.Quiet timeout of the revision) enforces the limit: 30 ms is legal at 1.0 and flagged from 2.0 (Carcilator fault 30). PIPE-POL-01 (new, observed on the PIPE pins: the stretch of TS1 with PAD Link and Lane numbers at 2.5 GT/s ends with the first TS2 within the Polling.Active timeout of the revision) enforces the Polling.Active limit: 30 ms is legal at 1.0 (no timeout) and flagged from 2.0 (24 ms; Carcilator fault 31) |
 | Completion Timeout | Base 1.0: the timer must not expire in less than 10 ms; 2.0 on: default range 50 us to 50 ms, programmable ranges A to D; 6.0 Flit Mode Functions 40 to 50 ms | a Base 1.0 core never reports a Completion Timeout before 10 ms | `Limits::cto_min_us` / `cto_max_ms` / `cto_ranges` carry the revision's values (documented above); no checker of this repository observes the Completion Timeout (the model Requesters do not time out), so nothing is enforced and nothing is flagged at any revision |
 | Base 1.1 and the point releases | the evidence set is the 1.0 text (2002 layout: parameter R, 64 ms Detect.Quiet), 2.0, 3.0, 4.0, 5.0 and 6.0; real Gen1 IP targets 1.1 | Gen1 cores (Base 1.1) | `spec_rev 1.1` is rejected; the Gen1 runs are labelled 1.0. A difference between 1.0 and 1.1 is not modelled |
 | SR-IOV before Base 4.0 | the Base text carries SR-IOV from 4.0; the SR-IOV 1.0 specification (2007) is a companion of 2.0 / 2.1 that cores built to 3.0 implement | PG023-era (Base 3.0) cores with SR-IOV | CS-SRIOV-*, PT/RT-VF-* and the VF FLR rules are applied from 3.0 (`eff`), though their text is 4.0 |

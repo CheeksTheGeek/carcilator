@@ -14,6 +14,7 @@ pipe|PIPE-DET-01|8.7 p.130, Table 8-5 p.153|receiver detect only in P1/P2 with T
 pipe|PIPE-DET-02|8.7 p.130|TxDetectRx held until PhyStatus
 pipe|PIPE-DET-03|8.7 Fig 8-19 p.131|receiver detect result RxStatus 011 or 000
 pipe|PIPE-DET-04|Base 4.2.7.1.1 (6.0), 4.2.6.1.1 (1.0 to 5.0)|Detect.Quiet is left (TxDetectRx asserted) within the revision's timeout: 12 ms, 64 ms at Base 1.0
+pipe|PIPE-POL-01|Base 4.2.6.2.2 (1.0), 4.2.6.2.1 (2.0 to 5.0), 4.2.7.2.1 (6.0)|Polling.Active (TS1 with PAD Link and Lane numbers at 2.5 GT/s) is left (the first TS2 is sent) within the Base timeout of the checked revision: 24 ms from Base 2.0, none at 1.0
 pipe|PIPE-EI-01|Table 6-5 sheet 2 p.50, 8.19 p.143|TxDataValid=1 when TxElecIdle changes
 pipe|PIPE-DV-01|Table 3-1 p.28, 8.27 p.156|TxDataValid cadence 1 in N
 pipe|PIPE-DV-02|Table 6-20 p.73|no RxDataValid while RxValid=0

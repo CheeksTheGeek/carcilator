@@ -50,7 +50,6 @@ pub struct TlToAxi {
     w_sent: usize,
     aw_done: bool,
     rdata: Vec<Vec<u8>>,
-    got: usize,
     resp: u8,
     d_q: VecDeque<Beat>,
     pub transfers: u64,
@@ -68,7 +67,7 @@ pub struct TlToAxi {
 
 impl TlToAxi {
     pub fn new(cfg: TlCfg, lite: bool) -> Self {
-        TlToAxi { out: SOut::default(), axi: MgrSig::default(), cfg, lite, st: T2A::Idle, first: Beat::default(), beats: Vec::new(), w_sent: 0, aw_done: false, rdata: Vec::new(), got: 0, resp: 0, d_q: VecDeque::new(), transfers: 0, axi5: false, atom_w: None, atom_reading: false, b_done: false, r_done: false, atomics: 0 }
+        TlToAxi { out: SOut::default(), axi: MgrSig::default(), cfg, lite, st: T2A::Idle, first: Beat::default(), beats: Vec::new(), w_sent: 0, aw_done: false, rdata: Vec::new(), resp: 0, d_q: VecDeque::new(), transfers: 0, axi5: false, atom_w: None, atom_reading: false, b_done: false, r_done: false, atomics: 0 }
     }
 
     /// Carry atomics out as AXI5 atomic transactions (the AXI Subordinate must support them) instead of read-modify-write.
@@ -152,8 +151,8 @@ impl TlToAxi {
                 self.d_q.push_back(b);
             }
             _ => {
+                // `resp` is DECERR here (start_axi): an operation the bridge cannot carry out, answered denied and corrupt
                 let mut b = mk(D_ACCESS_ACK_DATA);
-                b.denied = true;
                 b.corrupt = true;
                 self.d_q.push_back(b);
             }
@@ -168,8 +167,6 @@ impl TlToAxi {
                 self.axi.ar = self.req();
                 self.axi.rready = true;
                 self.rdata.clear();
-                self.got = 0;
-                self.aw_done = false;
                 self.st = T2A::Axi;
             }
             A_PUT_FULL | A_PUT_PARTIAL => {
@@ -180,10 +177,7 @@ impl TlToAxi {
                 self.w_sent = 0;
                 self.st = T2A::Axi;
             }
-            A_INTENT => {
-                self.resp = 0;
-                self.respond();
-            }
+            A_INTENT => self.respond(),
             A_ARITH | A_LOGIC if !self.lite && self.first.size <= self.cfg.log2w() && self.first.size <= 3 => self.start_atomic(),
             _ => {
                 self.resp = DECERR; // an atomic through an AXI4-Lite bridge, or wider than the bus or 8 bytes
@@ -336,7 +330,6 @@ impl TlToAxi {
                 if a.r.resp >= SLVERR {
                     self.resp = a.r.resp;
                 }
-                self.got += 1;
                 if a.r.last {
                     self.axi.rready = false;
                     self.transfers += 1;

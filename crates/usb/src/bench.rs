@@ -54,6 +54,7 @@ pub fn make(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn TickBench + Sen
         12 => Some(Box::new(crate::otg_a_bench::OtgABench::new(a))),
         9 => Some(Box::new(crate::eusb2x_bench::RsmBench::new(a))),
         10 => Some(Box::new(crate::eusb2_l0_bench::L0Bench::new(a))),
+        11 => Some(Box::new(crate::eusb2_hsw_bench::HswBench::new(a))),
         _ => None,
     }
 }
@@ -570,6 +571,10 @@ pub fn twin(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn FnMut(u32) -> u
         }
         10 => {
             let mut dev = crate::eusb2_l0_bench::L0Dev::new(fault);
+            Some(Box::new(move |w| dev.tick(w)))
+        }
+        11 => {
+            let mut dev = crate::eusb2_hsw_bench::HswDev::new(fault);
             Some(Box::new(move |w| dev.tick(w)))
         }
         _ => None,

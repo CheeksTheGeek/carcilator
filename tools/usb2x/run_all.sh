@@ -33,6 +33,7 @@ CONFIGS=(
   "otga|12|1000000|otg_a|otg_a.sv"
   "eusb2rep|9|62500|eusb2_rep|eusb2_rep.sv"
   "eusb2l0|10|6944|eusb2_l0|eusb2_l0.sv"
+  "eusb2hsw|11|1042|eusb2_hsw|eusb2_hsw.sv"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -223,6 +224,18 @@ RUNS=(
   "eusb2l0|FAIL:EUSB-43|+L0_SCEN=5 +FAULT=8|"
   "eusb2l0|FAIL:EUSB-44|+L0_SCEN=5 +FAULT=9|"
   "eusb2l0|FAIL:EUSB-44|+L0_SCEN=5 +FAULT=10|"
+  "eusb2hsw|PASS||packets,sofs,pings,acks,declares"
+  "eusb2hsw|FAIL:EUSB-45|+FAULT=1|"
+  "eusb2hsw|FAIL:EUSB-46|+FAULT=2|"
+  "eusb2hsw|FAIL:EUSB-46|+FAULT=3|"
+  "eusb2hsw|FAIL:EUSB-47|+FAULT=4|"
+  "eusb2hsw|FAIL:EUSB-47|+FAULT=5|"
+  "eusb2hsw|FAIL:EUSB-47|+FAULT=6|"
+  "eusb2hsw|FAIL:EUSB-48|+FAULT=7|"
+  "eusb2hsw|FAIL:EUSB-13|+FAULT=8|"
+  "eusb2hsw|FAIL:EUSB-15|+HFAULT=1|"
+  "eusb2hsw|FAIL:EUSB-46|+HFAULT=2|"
+  "eusb2hsw|FAIL:EUSB-49|+HFAULT=3|"
   "eusb2|PASS|+EU_SCEN=1|cms,raps,configs,wakes,resumes"
   "eusb2|PASS|+EU_SCEN=2|raps,configs,wakes"
   "eusb2hs|PASS|+EU_SCEN=1|packets"

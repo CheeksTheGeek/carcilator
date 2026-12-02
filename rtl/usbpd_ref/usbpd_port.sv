@@ -269,7 +269,6 @@ module usbpd_port #(
         prs_ps_at  = now + ((fault == 8'd55) ? 685000 : (fault == 8'd50) ? 700000 : (fault == 8'd51) ? 40000 : 30000);
       end else begin
         pe_st = P_PRS_NEW_WAIT; pe_due = now + ((fault == 8'd57) ? 100000000 : 835000);
-        if (fault == 8'd52) begin tc_st = T_ASRC; att_src = 1; rp_lvl = 3; vbus_on = 1; pe_vbus_ovr = 0; prs_a = 1; end
       end
     end
   endtask
@@ -530,7 +529,11 @@ module usbpd_port #(
         else if (pl_fail) enter_er;
       end
       P_PRS_OLD_WAITON: if (now >= pe_due && !rm_p) enter_er;
-      P_PRS_NEW_WAIT: if (now >= pe_due && !rm_p) enter_er;
+      P_PRS_NEW_WAIT: begin
+        // fault 52: VBUS (and Rp) before the PS_RDY of the old Source, a little after the Accept was acknowledged
+        if (fault == 8'd52 && !prs_a && now >= prs_t0 + 20) begin tc_st = T_ASRC; att_src = 1; rp_lvl = 3; vbus_on = 1; pe_vbus_ovr = 0; prs_a = 1; end
+        if (now >= pe_due && !rm_p) enter_er;
+      end
       P_PRS_NEW_VBUS: begin
         // new Source: the old Source's PS_RDY is in; wait for VBUS to be gone, assert Rp, supply vSafe5V, then PS_RDY
         if (!prs_a && bus <= 800 && !gc_pend && !tx_busy && !tx_oe && now >= prs_rx_at + ((fault == 8'd53) ? 300000 : 0)) begin

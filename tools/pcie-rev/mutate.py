@@ -78,9 +78,11 @@ def mutants():
         if kind not in ("Base", "Model"):
             continue
         for d in (1, -1):
-            if 0 <= intro + d <= 5:
+            # a rule that is applied later than its text (eff > intro: FC-06, the Flit checker's rule with a 4.0 text) is driven by `eff` alone; its `intro`
+            # only dates the text (clause columns), which no checker reads: not a behavioural datum
+            if 0 <= intro + d <= 5 and eff <= intro:
                 yield ("intro", rid, d, family(rid) + ["oracle"])
-            if eff < intro and 0 <= eff + d <= intro:
+            if eff != intro and 0 <= eff + d <= 5 and (eff > intro or eff + d <= intro):
                 yield ("eff", rid, d, family(rid) + ["oracle"])
     for f in LIMITS:
         for d in (1, -1):

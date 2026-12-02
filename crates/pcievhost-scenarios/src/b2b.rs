@@ -4,9 +4,11 @@
 //! partner's output of the previous edge), electrical idle wired straight through (node 1 sees node 0's write of the same
 //! edge, node 0 sees node 1's of the previous edge: the oracle's order). For fast debugging; the shipped path is Carcilator.
 //!
-//! Usage: b2b <scenario> [--edges N] [--reset-edge K] [--trace DIR] [--spec] [--check] [--fault crc@K|seq0@K]   (exits when a node finishes the simulation)
+//! Usage: b2b <scenario> [--edges N] [--reset-edge K] [--trace DIR] [--spec] [--check] [--fault crc@K|seq0@K] [--cto V]   (exits when a node finishes the simulation)
+//! `--cto V`: the Completion Timeout observer on node 0 (the requester, rule CHK-TL:CplTimeout) with the Completion Timeout Value V (0..15, Device Control 2 bits 3:0).
 
 use pcievhost::bus::{Control, Params, PinsIn, PinsOut};
+use pcievhost::cto::CtoWatch;
 use pcievhost::specphy::link6::FlitFault;
 use pcievhost::specrev::RevFilter;
 use pcievhost::exec::Runner;
@@ -48,6 +50,13 @@ enum N {
 }
 
 impl N {
+    fn runner(&self) -> &Runner {
+        match self {
+            N::R(r) => r,
+            N::S(s) => &s.runner,
+        }
+    }
+
     fn clock(&mut self, p: PinsIn) -> PinsOut {
         match self {
             N::R(r) => r.clock(p),
@@ -74,9 +83,44 @@ fn node_summary(n: &[N; 2], rev: Option<RevFilter>) {
     }
 }
 
+/// The Completion Timeout observer of node 0: the longest a Non-Posted Request stayed outstanding and the rule it reports at the revision (and at any).
+fn cto_summary(w: &Option<CtoWatch>, rev: Option<RevFilter>) {
+    if let Some(w) = w {
+        let f = rev.unwrap_or_default();
+        let bounds = f.rev.cto_bounds_us(w.value).map(|b| b.1);
+        println!(
+            "cto observer node 0: requests {} longest outstanding {} ns (tag {:?}) Completion Timeout Value {:04b} upper bound {:?} us (spec_rev {}) violations {:?}, found at any revision {:?}",
+            w.seen,
+            w.peak_ns,
+            w.peak_tag,
+            w.value,
+            bounds,
+            f.rev.label(),
+            w.violations(f),
+            w.violations_raw(f.rev)
+        );
+    }
+}
+
 /// The harness: `args` as the command line of `b2b` (without the program name); `rev` is the Base Specification revision the lane checkers apply
 /// (the filter comes from the caller, `pcie-rev` being proprietary: `crates/pcie-rev/examples/b2b_rev.rs`), `None` = every rule.
 pub fn run(args: Vec<String>, rev: Option<RevFilter>) {
+    run_report(args, rev);
+}
+
+/// What a run of [`run_report`] ended with.
+#[derive(Debug)]
+pub struct Report {
+    /// A node finished the simulation (`PVH_FINISH`): not a timeout of the harness.
+    pub finished: bool,
+    /// The edge of the finish, or the number of edges run.
+    pub edges: u64,
+    /// The Completion Timeout observer of node 0 (`--cto`).
+    pub cto: Option<CtoWatch>,
+}
+
+/// [`run`] returning what the run observed.
+pub fn run_report(args: Vec<String>, rev: Option<RevFilter>) -> Report {
     let mut args = args.into_iter();
     let scenario = args.next().unwrap_or_else(|| "usercode".into());
     let (mut edges, mut reset_edge, mut trace): (u64, u64, Option<String>) = (5_000_000, 3, None);
@@ -87,6 +131,7 @@ pub fn run(args: Vec<String>, rev: Option<RevFilter>) {
     let mut skp: Option<u32> = None;
     let mut drop_limit: Option<usize> = None;
     let mut fault: Option<(FlitFault, u64)> = None;
+    let mut cto: Option<CtoWatch> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--edges" => edges = args.next().unwrap().parse().unwrap(),
@@ -97,6 +142,7 @@ pub fn run(args: Vec<String>, rev: Option<RevFilter>) {
             "--tap" => tap = true,
             "--pipe" => pipe = true,
             "--skp" => skp = args.next().and_then(|v| v.parse().ok()),
+            "--cto" => cto = Some(CtoWatch::new(args.next().unwrap().parse().unwrap())),
             "--drop-limit" => drop_limit = args.next().and_then(|v| v.parse().ok()),
             // a deliberate defect of node 0's Flit Mode transmitter: <kind>@<index of the Payload flit>
             "--fault" => {
@@ -110,7 +156,10 @@ pub fn run(args: Vec<String>, rev: Option<RevFilter>) {
     let mk = |node: u32| {
         let make = crate::program(&scenario, node).unwrap_or_else(|| panic!("no scenario {scenario}"));
         let params = Params { node, link_width: 16, endpoint: node, disable_scrambling: 0, disable_8b10b: 0 };
-        let r = Runner::new(params, make);
+        let mut r = Runner::new(params, make);
+        if node == 0 && cto.is_some() {
+            CtoWatch::enable(&mut r);
+        }
         if spec {
             let mut sn = SpecNode::new(r, 16);
             if check {
@@ -150,6 +199,9 @@ pub fn run(args: Vec<String>, rev: Option<RevFilter>) {
             rx_detect: 0,
             not_reset,
         });
+        if let Some(w) = cto.as_mut() {
+            w.clock(n[0].runner());
+        }
         let out1 = n[1].clock(PinsIn { link_in: last[0].link_out, elec_idle_in: out0.elec_idle_out & 1, rx_detect: 0, not_reset });
         for (k, o) in [out0, out1].iter().enumerate() {
             if let Some(w) = tr[k].as_mut() {
@@ -195,10 +247,13 @@ pub fn run(args: Vec<String>, rev: Option<RevFilter>) {
                     }
                 }
                 node_summary(&n, rev);
-                return;
+                cto_summary(&cto, rev);
+                return Report { finished: true, edges: e, cto };
             }
         }
     }
     println!("b2b: {edges} edges, no finish");
     node_summary(&n, rev);
+    cto_summary(&cto, rev);
+    Report { finished: false, edges, cto }
 }

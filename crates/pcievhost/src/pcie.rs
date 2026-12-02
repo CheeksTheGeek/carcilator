@@ -517,6 +517,7 @@ impl Engine {
             // -- no effect unless CONFIG_CPL_STATUS_CHECK is enabled.
             let tag = get_tlp_tag(&self.pkts[p]) as usize;
             self.outstanding_tags[tag] = 1;
+            self.cto_issue(tag as u8);
         }
     }
 
@@ -2742,6 +2743,7 @@ impl Engine {
         self.rx_nak_one = 0;
         self.completion_event = 0;
         self.outstanding_completions = 0;
+        self.cto_reset();
         self.cpl_id = 0;
         self.vuser_cb = None;
         self.tl_cb = None;

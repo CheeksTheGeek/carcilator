@@ -177,6 +177,17 @@ impl Runner {
         self.shared.borrow().bus.spec_mode
     }
 
+    /// Switch the Completion Timeout observer of this node's engine on (`cto`).
+    pub fn cto_enable(&mut self) {
+        self.shared.borrow_mut().bus.cto_en = true;
+    }
+
+    /// The oldest outstanding Non-Posted Request the engine published: `(tag or cto::NONE, CLK_COUNT at its issue, symbol time in 1/32 ns, CLK_COUNT now)`.
+    pub fn cto_state(&self) -> (u32, u32, u32, u32) {
+        let b = &self.shared.borrow().bus;
+        (b.cto_tag, b.cto_t0, b.cto_sym, b.clk_count())
+    }
+
     /// Has the program returned?
     pub fn finished(&self) -> bool {
         self.program.is_none()

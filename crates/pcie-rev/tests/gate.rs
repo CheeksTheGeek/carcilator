@@ -126,6 +126,10 @@ fn pcievhost_limits_agree() {
         for (rate, _) in pcie_rev::SPEC_RATES {
             assert_eq!(g.rate_defined(*rate), r.rate_defined(*rate), "rate {rate} at {r}");
         }
+        // the Completion Timeout bounds of every Completion Timeout Value (the pcieVhost observer's table)
+        for v in 0..16u8 {
+            assert_eq!(g.cto_bounds_us(v), r.limits().cto_bounds_us(v), "Completion Timeout Value {v:04b} at {r}");
+        }
         for id in ["PHY-SYNC-01", "PHY-RTF-01", "PHY6-L0P-01", "CHK-TL:AtomicLength", "CS-PCIE-05"] {
             assert_eq!(pcie_rev::applies_index(id, i), pcie_rev::applies(id, *r));
         }

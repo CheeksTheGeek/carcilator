@@ -90,6 +90,11 @@ pub struct Bus {
     /// `specphy`: the spec-mode physical layer is on (set by the shell), and the mode the engine last published.
     pub spec_en: bool,
     pub spec_mode: u32,
+    /// `cto`: the Completion Timeout observer switch (harness) and the oldest outstanding Non-Posted Request (engine): tag, issue `CLK_COUNT`, symbol time.
+    pub cto_en: bool,
+    pub cto_tag: u32,
+    pub cto_t0: u32,
+    pub cto_sym: u32,
 }
 
 impl Bus {
@@ -111,7 +116,16 @@ impl Bus {
             control: Control::Run,
             spec_en: false,
             spec_mode: 0,
+            cto_en: false,
+            cto_tag: crate::cto::NONE,
+            cto_t0: 0,
+            cto_sym: 0,
         }
+    }
+
+    /// `CLK_COUNT` as the program reads it.
+    pub fn clk_count(&self) -> u32 {
+        self.clk_count
     }
 
     /// Start of a clock: the pins of this edge. `ClkCount`/`notResetLast` keep the values of the previous edge until
@@ -196,6 +210,25 @@ impl Bus {
                     self.elec_idle_out = ((u32::from(self.elec_idle_out) & !mask) | (data & mask)) as u16;
                 }
                 (u32::from(self.pins_in.rx_detect) << 16) | u32::from(self.pins_in.elec_idle_in)
+            }
+            crate::cto::REG_CTO_EN => u32::from(self.cto_en),
+            crate::cto::REG_CTO_TAG => {
+                if we {
+                    self.cto_tag = data;
+                }
+                self.cto_tag
+            }
+            crate::cto::REG_CTO_T0 => {
+                if we {
+                    self.cto_t0 = data;
+                }
+                self.cto_t0
+            }
+            crate::cto::REG_CTO_SYM => {
+                if we {
+                    self.cto_sym = data;
+                }
+                self.cto_sym
             }
             crate::specphy::REG_EN => u32::from(self.spec_en),
             crate::specphy::REG_MODE => {

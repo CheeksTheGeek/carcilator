@@ -60,6 +60,30 @@ impl SpecRev {
         if self >= SpecRev::V2_0 { Some(24) } else { None }
     }
 
+    /// The Completion Timeout bounds `(lower, upper)` in microseconds for the Completion Timeout Value `value` of Device Control 2 (bits 3:0).
+    /// Base 1.0 has no Device Control 2 ("must not expire in less than 10 ms", "must expire if a Request is not completed in 50 ms"): every
+    /// value is the one range 10 ms to 50 ms. From 2.0: 0000b the default range 50 us to 50 ms; Range A 0001b 50 us to 100 us, 0010b 1 ms to
+    /// 10 ms; Range B 0101b 16 ms to 55 ms, 0110b 65 ms to 210 ms; Range C 1001b 260 ms to 900 ms, 1010b 1 s to 3.5 s; Range D 1101b 4 s to
+    /// 13 s, 1110b 17 s to 64 s; every other value is reserved (`None`). (`pcie_rev::Limits::cto_bounds_us` is the same table; the pcie-rev test
+    /// `pcievhost_limits_agree` compares all sixteen values at all six revisions.)
+    pub fn cto_bounds_us(self, value: u8) -> Option<(u64, u64)> {
+        if self < SpecRev::V2_0 {
+            return Some((10_000, 50_000));
+        }
+        Some(match value & 0xF {
+            0b0000 => (50, 50_000),
+            0b0001 => (50, 100),
+            0b0010 => (1_000, 10_000),
+            0b0101 => (16_000, 55_000),
+            0b0110 => (65_000, 210_000),
+            0b1001 => (260_000, 900_000),
+            0b1010 => (1_000_000, 3_500_000),
+            0b1101 => (4_000_000, 13_000_000),
+            0b1110 => (17_000_000, 64_000_000),
+            _ => return None,
+        })
+    }
+
     /// x12 and x32 are Link widths (Base 1.0 to 5.0; 6.0 lists x1, x2, x4, x8, x16).
     pub fn x12_x32_widths(self) -> bool {
         self < SpecRev::V6_0

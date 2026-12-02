@@ -315,6 +315,8 @@ pub struct Engine {
     pub rx_nak_one: i32,
     pub completion_event: i32,
     pub outstanding_completions: i32,
+    /// Completion Timeout observer (`cto`): the outstanding Non-Posted Requests; bookkeeping only, off unless the harness enables it.
+    pub cto: crate::cto::CtoObs,
     pub cpl_id: i32,
     /// `vuser_cb` (`usrptr` is the closure's captures).
     pub vuser_cb: Option<PktCallback>,
@@ -454,6 +456,7 @@ impl Engine {
             rx_nak_one: 0,
             completion_event: 0,
             outstanding_completions: 0,
+            cto: Default::default(),
             cpl_id: 0,
             vuser_cb: None,
             tl_cb: None,

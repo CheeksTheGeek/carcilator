@@ -22,6 +22,7 @@ mod uc_1k;
 mod uc_aspm_l1;
 mod uc_cpl_delay;
 mod uc_cpl_timeout;
+mod uc_cto_fault;
 mod uc_crc_err;
 mod uc_crs;
 mod uc_dyn_rate;
@@ -168,6 +169,8 @@ pub fn program(name: &str, node: u32) -> Option<Make> {
         "usercodeAspmL1" => Some(two(node, uc_aspm_l1::host, uc_aspm_l1::endpoint)),
         "usercodeCplDelay" => Some(two(node, uc_cpl_delay::host, uc_cpl_delay::endpoint)),
         "usercodeCplTimeout" => Some(two(node, uc_cpl_timeout::host, uc_cpl_timeout::endpoint)),
+        // model-defined (no C oracle, not in `names()`): the fault run of the Completion Timeout observer
+        "usercodeCtoFault" => Some(two(node, uc_cto_fault::host, uc_cto_fault::endpoint)),
         "usercodeCrcErr" => Some(two(node, uc_crc_err::host, uc_crc_err::endpoint)),
         "usercodeCrs" => Some(two(node, uc_crs::host, uc_crs::endpoint)),
         "usercodeDynRate" => Some(two(node, uc_dyn_rate::host, uc_dyn_rate::endpoint)),

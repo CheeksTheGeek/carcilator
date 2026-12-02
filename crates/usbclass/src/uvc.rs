@@ -491,6 +491,8 @@ pub struct UvcFn {
     /// A high-bandwidth isochronous camera (high speed): alternate setting 1 has three transactions of 1024 bytes per microframe (wMaxPacketSize
     /// 1400h), payloads of 3072 bytes (a 6-byte header and 3066 bytes of pixels) and frames of exactly two payloads (146 x 21 YUY2, 6132 bytes).
     pub hb: bool,
+    /// Payload headers with an SCR whose last byte (D47..D40) is this (the fault [`UvcFault::ScrReserved`] uses 0xF8).
+    pub scr: Option<u8>,
     probe: Probe,
     committed: bool,
     alt: u8,
@@ -504,7 +506,7 @@ impl UvcFn {
     pub const MAX_PAYLOAD: u32 = 256;
 
     pub fn new(bulk: bool) -> UvcFn {
-        UvcFn { fault: UvcFault::None, bulk, w: 32, h: 16, hb: false, probe: Probe::default(), committed: false, alt: 0, frame_no: 0, pos: 0, frames_sent: 0 }
+        UvcFn { fault: UvcFault::None, bulk, w: 32, h: 16, hb: false, scr: None, probe: Probe::default(), committed: false, alt: 0, frame_no: 0, pos: 0, frames_sent: 0 }
     }
 
     /// The high-bandwidth variant (see [`UvcFn::hb`]).
@@ -585,7 +587,7 @@ impl UvcFn {
         let fb = self.frame_bytes() - usize::from(self.fault == UvcFault::ShortFrame);
         let pl = if self.fault == UvcFault::OversizePayload { 300 } else { self.max_payload() as usize };
         let first = self.pos == 0;
-        let scr = self.fault == UvcFault::ScrReserved;
+        let scr = self.fault == UvcFault::ScrReserved || self.scr.is_some();
         let hdr_len = if scr { 12 } else { 6 };
         let n = (pl - hdr_len).min(fb - self.pos);
         let last = self.pos + n >= fb;
@@ -598,7 +600,7 @@ impl UvcFn {
         if scr {
             // scrSourceClock: STC (4 bytes), SOF counter D42..D32, reserved D47..D43 (set here, UVC-11)
             d.extend_from_slice(&(self.frame_no * 1000 + (self.pos as u32)).to_le_bytes());
-            d.extend_from_slice(&[0x01, 0xF8]);
+            d.extend_from_slice(&[0x01, self.scr.unwrap_or(0xF8)]);
         }
         let _ = first;
         d.extend((self.pos..self.pos + n).map(|i| UvcFn::pixel(self.frame_no, i)));

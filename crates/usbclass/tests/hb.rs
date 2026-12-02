@@ -53,3 +53,17 @@ fn uac_packet_level() {
     assert!(cls.is_empty() && usb.is_empty(), "{cls:?} {usb:?} {:?}", rig.messages());
     assert!(rig.ck.p.host.stat_iso_out >= 40, "{}", rig.ck.p.host.stat_iso_out);
 }
+
+#[test]
+fn uvc_scr_reserved_bits() {
+    // UVC-11: D47..D43 of the SCR are the five high bits of its last byte
+    for (b, bad) in [(0x00u8, false), (0x01, false), (0x07, false), (0x08, true), (0x10, true), (0x80, true), (0xF8, true), (0xFF, true)] {
+        let mut f = UvcFn::new(false);
+        f.scr = Some(b);
+        let mut p = Checked::new(LoopPipe::new(f, Rate::Hs));
+        let _ = block_on(uvc_session(&mut p, &UvcRun { seed: 2, ..Default::default() }));
+        let ids = p.ck.ids();
+        assert_eq!(ids == vec!["UVC-11"], bad, "SCR byte {b:#04x}: {ids:?}");
+        assert!(bad || ids.is_empty(), "SCR byte {b:#04x}: {ids:?}");
+    }
+}

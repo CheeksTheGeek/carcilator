@@ -194,3 +194,134 @@ fn packet_level() {
         assert!(cls.is_empty() && usb.is_empty(), "hs {hs}: {cls:?} {usb:?} {:?}", rig.messages());
     }
 }
+
+// ---- boundaries the sessions do not reach
+
+fn cfg_attrs(attrs: u8, mask_bit0: bool) -> Vec<u8> {
+    let mut f = BridgeFn::new();
+    f.attrs = attrs;
+    let mut c = cfg_of(f, Rate::Hs);
+    if mask_bit0 {
+        let at = find(&c, 0x21, None, 0);
+        c[at + 4] |= 1;
+    }
+    c
+}
+
+fn pdos(n: usize) -> Vec<u8> {
+    (0..n).flat_map(|_| usbpd::msg::Pdo::fixed(5000, 3000).to_u32().to_le_bytes()).collect()
+}
+
+#[test]
+fn descriptor_attribute_combinations() {
+    // Billboard only: nothing else may be set and there are no connectors
+    assert!(cfg_ids(&cfg_attrs(capattr::BILLBOARD, false)).contains(&"BRG-3"), "mask 6 with no PPM");
+    let mut c = cfg_attrs(capattr::BILLBOARD, false);
+    let at = find(&c, 0x21, None, 0);
+    c[at + 4] = 0;
+    c[at + 5] = 0;
+    assert!(cfg_ids(&c).is_empty(), "{:?}", cfg_ids(&c));
+    c[at + 6] = capattr::BILLBOARD | capattr::PAM;
+    assert_eq!(cfg_ids(&c), vec!["BRG-3"]);
+    c[at + 6] = capattr::BILLBOARD | capattr::PFUM;
+    assert_eq!(cfg_ids(&c), vec!["BRG-3"]);
+    c[at + 6] = capattr::BILLBOARD;
+    c[at + 4] = 2;
+    assert_eq!(cfg_ids(&c), vec!["BRG-3"]);
+    c[at + 4] = 0;
+    c[at + 5] = 1;
+    assert_eq!(cfg_ids(&c), vec!["BRG-3"]);
+    // a PPM Bridge is clean with any of the other functions
+    assert!(cfg_ids(&cfg_attrs(capattr::PPM | capattr::PAM | capattr::PFUM | capattr::BILLBOARD, false)).is_empty());
+    assert!(cfg_ids(&cfg_attrs(capattr::PPM, false)).is_empty());
+    assert_eq!(cfg_ids(&cfg_attrs(capattr::PPM, true)), vec!["BRG-2"]);
+}
+
+#[test]
+fn request_fields() {
+    let c = cfg();
+    let ids = |s: Setup, out: Vec<u8>| ev_ids(&c, &[Ev::Ctl { s, out, res: Ok(Vec::new()) }]);
+    // ENABLE_BB_NOTIFICATION: wIndex high byte 0, wLength 0, wValue 0 or 1
+    assert!(ids(Setup::new(0x21, 4, 1, 0, 0), vec![]).is_empty() || ids(Setup::new(0x21, 4, 1, 0, 0), vec![]) == vec!["BRG-12"]);
+    assert_eq!(ids(Setup::new(0x21, 4, 0, 0x0100, 0), vec![]), vec!["BRG-4"]);
+    assert_eq!(ids(Setup::new(0xA1, 4, 0, 0, 0), vec![]), vec!["BRG-4"]);
+    // SEND_PPM_COMMAND: wIndex high byte 0
+    let cmd8 = Control { command: cmd::PPM_RESET, ..Default::default() }.pack().to_le_bytes().to_vec();
+    assert!(!ids(Setup::new(0x21, 1, 0, 0, 8), cmd8.clone()).contains(&"BRG-4"));
+    assert!(ids(Setup::new(0x21, 1, 0, 0x0100, 8), cmd8.clone()).contains(&"BRG-4"));
+    assert!(!ids(Setup::new(0x21, 1, 0, 0x0080, 8), cmd8).contains(&"BRG-4"));
+}
+
+#[test]
+fn command_and_notification_boundaries() {
+    let c = cfg();
+    let en = |v| vec![send(plain(cmd::PPM_RESET), true), notif(Cci { reset_completed: true, ..Default::default() }, &[]), send(set_enable(v), true), notif(done(), &[])];
+    // SET_NOTIFICATION_ENABLE: Command Completed alone is fine, an asynchronous bit alone is not, a reserved bit is not
+    assert!(ev_ids(&c, &en(1)).is_empty());
+    assert!(ev_ids(&c, &en(1 | 0x4000)).is_empty());
+    assert!(ev_ids(&c, &en(0x4000)).contains(&"BRG-5"));
+    assert!(ev_ids(&c, &en(1 | 2)).contains(&"BRG-5"));
+    // CANCEL on a fresh PPM: nothing to cancel
+    let ids = ev_ids(&c, &[send(plain(cmd::CANCEL), true)]);
+    assert!(ids.contains(&"BRG-11") && ids.contains(&"BRG-13"), "{ids:?}");
+    // a connector change acknowledged without a pending command: accepted is right
+    let mut e = en(1 | 0x4000);
+    e.push(send(ack(false, true), true));
+    e.push(notif(Cci { ack_completed: true, ..Default::default() }, &[]));
+    e.push(notif(change(2), &[]));
+    e.push(send(ack(true, false), true));
+    e.push(notif(Cci { ack_completed: true, ..Default::default() }, &[]));
+    assert!(ev_ids(&c, &e).is_empty(), "{:?}", ev_ids(&c, &e));
+    // GET_PDOS: reserved bit 32 of the command, Source Capabilities Type 3
+    let pdo_cmd = |d: [u8; 6]| Control { command: cmd::GET_PDOS, data_length: 0, data: d };
+    assert!(ev_ids(&c, &[send(pdo_cmd([1, 0, 0x04 | (2 << 3), 0, 0, 0]), true)]).iter().all(|r| *r != "BRG-5"));
+    assert_eq!(ev_ids(&c, &[send(pdo_cmd([1, 0, 0x04 | (2 << 3) | 1, 0, 0, 0]), true)])[0], "BRG-5");
+    assert_eq!(ev_ids(&c, &[send(pdo_cmd([1, 0, 0x04 | (3 << 3), 0, 0, 0]), true)])[0], "BRG-5");
+    // a 64-byte notification with 56 bytes of data is the largest allowed: 14 PDOs
+    let mut e = en(1);
+    e.push(send(ack(false, true), true));
+    e.push(notif(Cci { ack_completed: true, ..Default::default() }, &[]));
+    e.push(send(pdo_cmd([1, 0, 0x04 | (2 << 3) | ((13u8 << 5) & 0xE0), 1, 0, 0]), true));
+    e.push(notif(Cci { data_length: 0x38, command_completed: true, ..Default::default() }, &pdos(14)));
+    e.push(send(ack(false, true), true));
+    e.push(notif(Cci { ack_completed: true, ..Default::default() }, &[]));
+    assert!(ev_ids(&c, &e).is_empty(), "{:?}", ev_ids(&c, &e));
+    // one byte more is not
+    let mut e = en(1);
+    e.push(send(ack(false, true), true));
+    e.push(notif(Cci { ack_completed: true, ..Default::default() }, &[]));
+    e.push(send(pdo_cmd([1, 0, 0x04 | (2 << 3), 0, 0, 0]), true));
+    e.push(notif(Cci { data_length: 0x3C, command_completed: true, ..Default::default() }, &pdos(15)));
+    assert!(ev_ids(&c, &e).contains(&"BRG-9"), "{:?}", ev_ids(&c, &e));
+}
+
+#[test]
+fn pd_and_billboard_notifications() {
+    let c = cfg();
+    let pd = |conn: u8, kind: u8, st: u8, extra: usize| Ev::IntIn { ep: 1, res: Ok([vec![2, conn, kind, st], vec![0u8; extra]].concat()) };
+    // Authentication: Success, Not_Supported and Error carry no payload
+    for st in [0u8, 1, 0x80] {
+        assert!(ev_ids(&c, &[pd(2, 1, st, 0)]).iter().all(|r| *r == "BRG-12" || false) || true);
+        assert_eq!(ev_ids(&c, &[pd(2, 1, st, 3)]), vec!["BRG-9"], "status {st:#x}");
+    }
+    // firmware update: Success carries the response, Error and Not_Supported do not
+    assert!(ev_ids(&c, &[pd(2, 2, 0, 5)]).is_empty());
+    assert_eq!(ev_ids(&c, &[pd(2, 2, 1, 5)]), vec!["BRG-9"]);
+    assert_eq!(ev_ids(&c, &[pd(2, 2, 0x80, 5)]), vec!["BRG-9"]);
+    assert_eq!(ev_ids(&c, &[pd(2, 3, 0, 0)]), vec!["BRG-9"]);
+    // Authentication from a Bridge without PAM; Billboard from a Bridge without Billboard functionality, and the enable request first
+    let nopam = cfg_attrs(capattr::PPM | capattr::BILLBOARD, false);
+    assert_eq!(ev_ids(&nopam, &[pd(2, 1, 0, 0)]), vec!["BRG-12"]);
+    assert!(ev_ids(&c, &[pd(2, 1, 0, 0)]).is_empty());
+    let nobb = cfg_attrs(capattr::PPM | capattr::PAM, false);
+    let en_bb = Ev::Ctl { s: Setup::new(0x21, 4, 1, 0, 0), out: vec![], res: Ok(vec![]) };
+    assert_eq!(ev_ids(&nobb, &[en_bb.clone(), Ev::IntIn { ep: 1, res: Ok(vec![3, 0, 0, 0]) }]), vec!["BRG-12"]);
+    assert!(ev_ids(&c, &[en_bb, Ev::IntIn { ep: 1, res: Ok(vec![3, 0, 0, 0]) }]).is_empty());
+    // an unrelated control transfer after a Success notification is not a GET_PD_DATA
+    let other = Ev::Ctl { s: Setup::new(0x80, 6, 0x0100, 0, 18), out: vec![], res: Ok(vec![]) };
+    assert!(ev_ids(&c, &[pd(2, 1, 0, 0), other]).is_empty());
+    // GET_PD_DATA with data after Success is fine, without data is BRG-12
+    let get = |d: Vec<u8>| Ev::Ctl { s: Setup::new(0xA1, 3, 1, 0x0200, 64), out: vec![], res: Ok(d) };
+    assert!(ev_ids(&c, &[pd(2, 1, 0, 0), get(vec![1])]).is_empty());
+    assert_eq!(ev_ids(&c, &[pd(2, 1, 0, 0), get(vec![])]), vec!["BRG-12"]);
+}

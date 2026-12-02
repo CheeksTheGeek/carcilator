@@ -165,7 +165,7 @@ The symbol clock periods (6173 / 3704 / 1852 / 1235 ps for RBR / HBR / HBR2 / HB
 With the cargo feature `mutation` the checker's numeric limits (30 hooks `lim("<name>", v)`: AUX unit interval, preamble zeros, bus park, reply latency, request spacing, HPD pulse widths and spacing, DEFER count,
 clock recovery / equalization waits and loop limits, TU length, SR and Idle Pattern intervals, the PHY frame length, the MTP SR interval, ACT keep-out edges, sideband packet size, payload slot count) can be shifted by
 +1 / -1 in their unit, and every rule can be switched off (`off:<id>`), selected by `DP_MUTATE`. Every mutant is run against all test binaries of the crate (negatives, boundary, link, aux, mst, g128, kats, ...):
-**212 mutants (90 limit shifts, 122 rule-off; the FEC, LTTPR, SDP, 128b/132b-mapping hooks included), 212 killed, 0 survived, 0 not reached.** The boundary tests (`tests/boundary.rs`) put each limit at its exact last good and first bad value. Limits not hooked:
+**253 mutants (114 limit shifts of 57 hooks, 139 rule-off; the FEC, LTTPR, SDP, 128b/132b-mapping, power / wake, Panel Replay and link maintenance hooks included), 253 killed, 0 survived, 0 not reached** (final tree; run under `prlimit --as=8589934592`). The boundary tests (`tests/boundary.rs`) put each limit at its exact last good and first bad value. Limits not hooked:
 the sink's lock level model (section 10), the 16th / 64th sync symbol of the 128b/132b training pattern and idle stream, the Rx run length of a training pattern (12), the 4096 symbols of the post-training check.
 
 ## 14. Forward error correction (`crates/dp/src/fec.rs`, `fecchk.rs`; DP2 3.5.1.5, 3.5.2.11, 3.5.3.3)

@@ -40,10 +40,18 @@ expect_pass() {
   local log=$S/$1.run.log
   grep -aq '^PCIE4: PASS' "$log" && grep -aq '^RTILE-CHK: PASS' "$log" && [ "$rc" -eq 0 ] || fail=1
 }
-expect_fail() {  # label rule-regex
-  local log=$S/$1.run.log
-  if [ "$rc" -ne 0 ] && grep -aq "^PCIE4: FAIL.*$2" "$log" && ! grep -aq '^PCIE4: PASS' "$log"; then echo "    (expected failure naming '$2': seen)"
-  else echo "    (expected a failure naming '$2': NOT seen)"; fail=1; fi
+expect_fail() {  # label rule-regex [port]
+  # single port: the run fails naming the rule and prints no PASS verdict. With a port (a bifurcated IP): the other ports may well have printed their PASS verdicts before the
+  # late failure of this one, so the expectation is per port: exactly one FAIL line, naming the rule and the instance of port <port>, and no PASS verdict of that port.
+  local log=$S/$1.run.log p=${3:-}
+  if [ -z "$p" ]; then
+    if [ "$rc" -ne 0 ] && grep -aq "^PCIE4: FAIL.*$2" "$log" && ! grep -aq '^PCIE4: PASS' "$log"; then echo "    (expected failure naming '$2': seen)"
+    else echo "    (expected a failure naming '$2': NOT seen)"; fail=1; fi
+  else
+    if [ "$rc" -ne 0 ] && [ "$(grep -ac '^PCIE4: FAIL' "$log")" = 1 ] && grep -aq "^PCIE4: FAIL.*$2.*instance tb.dut.core_p$p)" "$log" && ! grep -aq "^PCIE4: PASS (port $p:" "$log"; then
+      echo "    (expected failure naming '$2' in port $p only: seen; $(grep -ac '^PCIE4: PASS' "$log") other port(s) had already passed)"
+    else echo "    (expected a failure naming '$2' in port $p only: NOT seen)"; fail=1; fi
+  fi
 }
 expect_vf_probe() {  # label: VF configuration read through hip_reconfig: the two VFs the program enabled read Vendor ID and Device ID FFFFh (PCIe Base 9.3.4.1.1 / 9.3.4.1.2), the one it never enabled and the one beyond TotalVFs read 0 (no probe line)
   local log=$S/$1.run.log
@@ -74,6 +82,10 @@ expect_rp_events() {  # label hp [ports]: the Root Port's own events: PME_Turn_O
   local log=$S/$1.run.log n=${3:-1} cmds=0 ctl=0x0000
   [ "$2" = 1 ] && { cmds=6; ctl=0x001f; }
   [ "$(grep -ac "RTILE: Root Port events: PME_Turn_Off sent 1 acknowledged 1, hot resets 1, hot plug commands $cmds (Slot Control $ctl), uncorrectable errors logged 2, correctable 1" "$log")" = "$n" ] || { echo "    (expected the Root Port's PME_Turn_Off / hot reset / Slot Control / error events on $n port(s): NOT seen)"; fail=1; }
+}
+expect_rp_irq_n() {  # label ports: every port's Root Port received the device's error messages and had the hot plug interface on
+  local log=$S/$1.run.log
+  [ "$(grep -ac 'RTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 3 ERR_FATAL 1, hot plug interface on' "$log")" = "$2" ] || { echo "    (expected the error messages and the hot plug interface on $2 port(s): NOT seen)"; fail=1; }
 }
 expect_ptm() {  # label n: n ports ran the testbench's PTM test (three manual updates, one clk_updated_o pulse each, the local clock advancing)
   local log=$S/$1.run.log
@@ -163,6 +175,8 @@ if [[ " $MODES " == *" bif "* ]]; then
   build rp8 "$HERE/tools/rtile/samples/rtile_x8_rp.json" && for path in composed fast; do
     l="rp8-$path"; run "$l" rp8 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_events "$l" 0
     l="rp8-$path-stall"; run "$l" rp8 rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"; expect_rp_events "$l" 0
+    # a link partner with a tiny receive buffer: the credit limit is reached and the application waits for the credits to come back
+    l="rp8-$path-small-credits"; run "$l" rp8 rp +PCIE4_PATH=$path +RTILE_PARTNER_CREDITS=small; expect_pass "$l"
   done
   build rp16w "$HERE/tools/rtile/samples/rtile_x16w_rp.json" && for path in composed fast; do
     l="rp16w-$path"; run "$l" rp16w rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_events "$l" 0
@@ -180,8 +194,19 @@ if [[ " $MODES " == *" bif "* ]]; then
   build ptm2x8w "$HERE/tools/rtile/samples/rtile_2x8w_ptm.json" && for path in composed fast; do
     l="ptm2x8w-$path"; run "$l" ptm2x8w pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_ptm "$l" 2
   done
+  # PTM with several functions: the PTM capability is in PF0 only, at the end of its list (PCIe Base 6.0 7.9.15: "required in exactly one Function of the Upstream Port"), after ARI and
+  # SR-IOV; one PTM dialogue per context refresh of the multi-function device (6.21.3.1): 2 PFs with 4 + 2 VFs, and 3 PFs without VFs
+  build sr8ptm "$HERE/tools/rtile/samples/rtile_x8_sriov_ptm.json" && for path in composed fast; do
+    l="sr8ptm-ptile_sriov-$path"; run "$l" sr8ptm ptile_sriov +PCIE4_PATH=$path; expect_pass "$l"; expect_ptm "$l" 1
+  done
+  build pf3ptm "$HERE/tools/rtile/samples/rtile_x8_pf3_ptm.json" && for path in composed fast; do
+    l="pf3ptm-ptile_intx_pf-$path"; run "$l" pf3ptm ptile_intx_pf +PCIE4_PATH=$path; expect_pass "$l"; expect_ptm "$l" 1
+  done
   build par4x4 "$HERE/tools/rtile/samples/rtile_4x4_par.json" && for path in composed fast; do
     l="par4x4-$path"; run "$l" par4x4 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=msix_pba +PORT3_PCIE4_HOST=ptile_intx +PCIE4_PATH=$path; expect_pass_n "$l" 4
+  done
+  build mprphp4x4 "$HERE/tools/rtile/samples/rtile_4x4_rp_hp.json" && for path in composed fast; do
+    l="mprphp4x4-$path"; run "$l" mprphp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_rp_irq_n "$l" 4; expect_rp_events "$l" 1 4
   done
   build mprp4x4 "$HERE/tools/rtile/samples/rtile_4x4_rp.json" && for path in composed fast; do
     l="mprp4x4-$path"; run "$l" mprp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_rp_events "$l" 0 4
@@ -194,10 +219,15 @@ if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" bif "* ]]; then
     ftag=$(python3 -I "$HERE/tools/rtile/faults.py" --tag "$f")
     [ "$ftag" = x16w ] && continue
     tag=fault-$f
-    { run "$tag" "$ftag" "$(python3 -I "$HERE/tools/rtile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/rtile/faults.py" --args "$f"); expect_fail "$tag" "RTILE-CHK $(python3 -I "$HERE/tools/rtile/faults.py" --rule "$f")"; }
-    # a fault of port <n> of a bifurcated IP ends in the checker of THAT port
-    case "$ftag" in par4x4) fp=$(python3 -I "$HERE/tools/rtile/faults.py" --port "$f"); grep -aq "instance tb.dut.core_p$fp)" "$S/$tag.run.log" && grep -aq 'RTILE: parity error status registers (hip_reconfig 0x1319: bit 5 tx_parity_err): port 0 0x00, port 1 0x00, port 2 0x20, port 3 0x00' "$S/$tag.run.log" && echo "    (in port $fp only: tx_parity_err set in its status register and no other: seen)" || { echo "    (expected the failure and the status bit in port $fp only: NOT seen)"; fail=1; } ;; esac
-    case "$ftag" in mp*) fp=$(python3 -I "$HERE/tools/rtile/faults.py" --port "$f"); grep -aq "instance tb.dut.core_p$fp)" "$S/$tag.run.log" && echo "    (in port $fp: seen)" || { echo "    (expected the failure in port $fp: NOT seen)"; fail=1; } ;; esac
+    rule=$(python3 -I "$HERE/tools/rtile/faults.py" --rule "$f"); fp=$(python3 -I "$HERE/tools/rtile/faults.py" --port "$f")
+    # a fault of port <n> of a bifurcated IP ends in the checker of THAT port (per-port expectation: the other ports' PASS verdicts are no defence)
+    case "$ftag" in mp*|par4x4) pe=$fp ;; *) pe= ;; esac
+    { run "$tag" "$ftag" "$(python3 -I "$HERE/tools/rtile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/rtile/faults.py" --args "$f"); expect_fail "$tag" "RTILE-CHK $rule" "$pe"; }
+    # the parity faults set exactly their bit of the error status register 0x1319 of their port (bit 5 front-end TX parity, bit 2 RX parity, bit 6 back-end TX parity), the other ports' registers stay 0
+    case "$rule" in RT-PA-01|RT-PA-02|RT-PA-03)
+      case "$rule" in RT-PA-01) bit=32 ;; RT-PA-02) bit=4 ;; *) bit=64 ;; esac
+      want=""; for k in 0 1 2 3; do v=0; [ "$k" = "$fp" ] && v=$bit; want="$want${want:+, }port $k $(printf '0x%02x' $v)"; done
+      grep -aq "RTILE: parity error status registers (hip_reconfig 0x1319: bit 2 rx_parity_err, bit 5 / 6 tx_parity_err front / back end): $want\$" "$S/$tag.run.log" && echo "    (status register: $want: seen)" || { echo "    (expected the status registers '$want': NOT seen)"; fail=1; } ;; esac
   done
 fi
 if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x16w "* ]]; then

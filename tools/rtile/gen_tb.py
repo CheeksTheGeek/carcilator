@@ -171,7 +171,7 @@ def main():
                     L.append(f'  assign {nm} = {src};')
     if par:
         L += ["  // Enable Parity Ports (guide 4.3.1.3 / 4.3.1.4): the application's TX parity is the XOR of every 32 bits of its buses (+RTILE_PAR_FAULT flips one header parity bit of the first TLP);",
-              '  // the RX parity of the IP is checked against the same XOR whenever the segment carries data / a header / a prefix',
+              '  // the RX parity of the IP is checked against the same XOR whenever the segment carries data / a header / a prefix (not with +RTILE_RX_PAR_FAULT: the IP\'s own check of the injected corruption, bit 2 of 0x1319, is the rule RT-PA-02)',
               "  reg par_fault_done = 1'b0;", '  integer pfp;', '  initial if (!$value$plusargs("RTILE_PAR_FAULT_PORT=%d", pfp)) pfp = 0;']
         for k in range(nports):
             cls = P.BIF[mode][k]
@@ -189,8 +189,8 @@ def main():
                 rh = ', '.join(f'^{rxh}[{32 * j + 31}:{32 * j}]' for j in reversed(range(4)))
                 L.append(f'  always @(posedge coreclkout_hip) begin')
                 L.append(f'    if ({pn(f"p0_tx_st{s_}_hvalid_i", k)} && pfp == {k} && $test$plusargs("RTILE_PAR_FAULT")) par_fault_done <= 1\'b1;')
-                L.append(f'    if ({rxd.replace("_data_o", "_dvalid_o")} === 1\'b1 && {pn(f"p0_rx_st{s_}_data_par_o", k)} !== {{{rd}}}) begin $display("PCIE4: FAIL (RX data parity port {k} segment {s_})"); $fatal(1); end')
-                L.append(f'    if ({rxd.replace("_data_o", "_hvalid_o")} === 1\'b1 && {pn(f"p0_rx_st{s_}_hdr_par_o", k)} !== {{{rh}}}) begin $display("PCIE4: FAIL (RX header parity port {k} segment {s_})"); $fatal(1); end')
+                L.append(f'    if (!$test$plusargs("RTILE_RX_PAR_FAULT") && {rxd.replace("_data_o", "_dvalid_o")} === 1\'b1 && {pn(f"p0_rx_st{s_}_data_par_o", k)} !== {{{rd}}}) begin $display("PCIE4: FAIL (RX data parity port {k} segment {s_})"); $fatal(1); end')
+                L.append(f'    if (!$test$plusargs("RTILE_RX_PAR_FAULT") && {rxd.replace("_data_o", "_hvalid_o")} === 1\'b1 && {pn(f"p0_rx_st{s_}_hdr_par_o", k)} !== {{{rh}}}) begin $display("PCIE4: FAIL (RX header parity port {k} segment {s_})"); $fatal(1); end')
                 L.append('  end')
     if ptm:
         L += ['  // PTM (guide 4.3.2): manual updates through ptm_manual_update_i (one cycle each); the result must arrive with a one-cycle clk_updated_o, ptm_context_valid_o low meanwhile,',

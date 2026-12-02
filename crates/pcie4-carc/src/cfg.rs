@@ -94,7 +94,8 @@ pub struct CoreCfg {
     pub intx_pin: u8,
     /// Device Serial Number extended capability at 0x100 (`pf0_dsn_cap_enable`); the value is the `cfg_dsn` port.
     pub dsn_enabled: bool,
-    /// PTM Requester capability (PCIe Base 6.0 7.9.15) after the DSN: single-function cores only (the R-tile guide: PTM on Ports 0 and 1, Endpoint).
+    /// PTM Requester capability (PCIe Base 6.0 7.9.15): after the DSN of a single-function core; with several functions in PF0 only, after ARI / SR-IOV
+    /// (`cfgspace::ptm_cap`). The R-tile guide: PTM on Ports 0 and 1, Endpoint.
     pub ptm: bool,
     /// Device Capabilities Max_Payload_Size Supported (0 = 128 B .. 3 = 1024 B).
     pub max_payload_cap: u8,
@@ -567,9 +568,6 @@ impl CoreCfg {
                 }
             }
             i += if b.is64 { 2 } else { 1 };
-        }
-        if self.ptm && self.multi.is_some() {
-            return e("PTM with several functions is not modelled (the PTM capability sits after the DSN of a single-function core)".to_string());
         }
         if let Some(m) = &self.multi {
             if !(1..=8).contains(&m.pfs) {

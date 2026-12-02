@@ -199,14 +199,40 @@ def _width(r, name, cls, mode):
     return r['w']
 
 
-def ports(mode, sriov=False, include_opt=False, cii=False, rp=False, hp=False, par=False, ptm=False):
+# the role of a port: `ep` Endpoint, `rp` Root Port, `up` / `dn` TL Bypass Upstream / Downstream (guide Tbl 2 / 3 / 42; "Port Mode: Native Endpoint / Root Port / Downstream /
+# Upstream", 5.1). Table 42 lists the TL Bypass topologies: x16 UP | DN; x8/x8 UP/UP, UP/DN, DN/UP, DN/DN; x4/x4/x4/x4 UP/UP/UP/UP, DN/DN/DN/DN.
+ROLES = ('ep', 'rp', 'up', 'dn')
+BP_ROLES = ('up', 'dn')
+BP_MODES = ('x16', 'x16w', '2x8', '2x8w', '4x4', '4x4w')
+# the "EP/RP/BP" column of the guide's tables (Tbl 64, 65, 66, 70, 72, 75, 78, 79, 80, 63; the role words are re-read from the guide text by tools/rtile/test_check_ports.py's
+# companion analysis): the rows a TL Bypass port does NOT have are those of EP (`app_int_*`, `flr_*`, CII, VF error flags, PTM), RP (`irq_status_o`, `sys_*`,
+# `apps_pm_xmt_turnoff_i`) and EP/RP (`app_err_*`); `msi_pnd_*` are "EP/BP" (Upstream, Table 74: "EP/BP UP"), `app_init_rst_i` "RP/BP" (Downstream: "This port is now exposed when
+# the IP is in the TL Bypass Downstream mode", Tbl 75).
+
+
+def ports(mode, sriov=False, include_opt=False, cii=False, rp=False, hp=False, par=False, ptm=False, roles=None):
     """[(name, dir, width, row)] for `mode`: the shared ports (clocks, reference clocks, PERST, serial lanes, VF error `user_*` inputs) first, then every port's own
     group `p<k>_...` (segment numbers expanded). The VF error flag interface (flag `sr`) only with `sriov` (its `p0_` set on Port 0 only), the CII (flag `cii`)
-    with `cii`; optional-interface rows only with include_opt. `rp`: Root Port mode: the EP-only rows, the CII and the VF error flags are absent, the `rp` rows present."""
+    with `cii`; optional-interface rows only with include_opt. `rp`: Root Port mode: the EP-only rows, the CII and the VF error flags are absent, the `rp` rows present.
+    `roles`: the role of each port (`ep` `rp` `up` `dn`, default every port `rp` / `ep` as `rp` says): TL Bypass ports have neither the EP-only rows nor the Root Port ones."""
     classes = BIF[mode]
+    if roles is None:
+        roles = ['rp' if rp else 'ep'] * len(classes)
 
     def keep(r, k):
         f = r['flag']
+        role = roles[k]
+        if role in BP_ROLES:
+            if r['name'] in EP_ONLY:
+                return include_opt or (role == 'up' and r['name'] in MSI_PND and k < MSI_PORTS)
+            if f in ('cii', 'sr', 'ptm', 'hp', 'opt'):
+                return include_opt
+            if f == 'rp':
+                return include_opt or (role == 'dn' and r['name'] == 'p0_app_init_rst_i')
+            if f == 'par':
+                return par or include_opt
+            return True
+        rp = role == 'rp'
         if rp and (r['name'] in EP_ONLY or f in ('cii', 'sr', 'ptm')):
             return include_opt
         if f == 'rp':
@@ -290,6 +316,20 @@ def gen_ports_md():
         if r['flag'] == 'rp':
             L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {r['note']} |")
     L += ['', ' '.join(f'{len(ports(m, rp=True))} ports in {m} Root Port mode,' for m in MODES).rstrip(',') + '.']
+    L += ['', '## TL Bypass (`"rtile_port_mode": "tl_bypass_upstream"` / `"tl_bypass_downstream"`; guide 3.3, Tbl 42, Appendix D)', '',
+          'The IP does not process the TLPs it receives: it forwards them (Configuration TLPs included) to the application, which implements the Transaction Layer ("the R-Tile Avalon-ST IP does not process',
+          'received TLPs internally but outputs them to the user application (this includes the processing of Configuration TLPs, which are forwarded to the application logic)", 3.3.1); what the application',
+          'sends is "sent out as-is, without any tracking for completion" (3.3.4.2). The same Avalon-ST interfaces, credit handshakes and Hard IP reconfiguration interface (the "Lite PCIe Configuration Space")',
+          'are used. Supported topologies (Tbl 42, `UP` upstream port, `DN` downstream port): x16: UP or DN; x8/x8: UP/UP, UP/DN, DN/UP, DN/DN (**the only mixed roles**); x4/x4/x4/x4: UP/UP/UP/UP or DN/DN/DN/DN.',
+          'The Port Mode is a parameter of the IP in the guide (5.1: "Port Mode: Native Endpoint / Root Port / Downstream / Upstream: Specifies the port type"); the generator takes it per port in a TL Bypass IP',
+          '(`port<k>_rtile_port_mode`), one role for every port in every other mode. Port set = the guide\'s "EP/RP/BP" column: **absent** in both TL Bypass roles: `app_int_i`, `app_int_ready_o` (EP), `flr_*` (EP), the CII (EP),',
+          'the VF error flags (EP), PTM (EP), `app_err_*` (EP/RP), `irq_status_o`, `sys_*`, `apps_pm_xmt_turnoff_i` (RP); Upstream (Tbl 74 "EP/BP UP"): `msi_pnd_*` (Ports 0 and 1) present; Downstream ("RP/BP DN"):',
+          '`app_init_rst_i` present ("This port is now exposed when the IP is in the TL Bypass Downstream mode", Tbl 75). `hip_reconfig_write_i` / `_writedata_i` are read (the application writes the',
+          'capability registers back into the Lite space, Tbl 45).', '',
+          '| mode | Upstream port | Downstream port |', '|---|---|---|']
+    for m in BP_MODES:
+        L.append(f"| `{m}` | {len(ports(m, roles=['up'] * len(BIF[m])))} ports | {len(ports(m, roles=['dn'] * len(BIF[m])))} ports |")
+    L += ['', 'x8/x8 mixed (`2x8`): UP/DN {} ports, DN/UP {} ports.'.format(len(ports('2x8', roles=['up', 'dn'])), len(ports('2x8', roles=['dn', 'up']))), '']
     L += ['', '## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)', '',
           'The VF error flag interface (guide 3.2.1.2.1 Tbl 16). Tied 0 / not read by the shell (no VF error is generated: `[I]` the shell has no poisoned or aborted',
           'VF request path); the application may still use `p0_flr_*_vf*` (always present), `rx_st<N>_vf*` and the `tx_st<N>_hdr_i` VF fields.', '',
@@ -318,7 +358,9 @@ def gen_ports_md():
 
 def ports_json():
     ent = lambda m, *a: [{'name': n, 'dir': d, 'width': w, 'group': r['group'], 'src': r['src'], 'flag': r['flag']} for n, d, w, r in ports(m, *a)]
-    return {'doc': '683501', 'version': '26.1.1', 'modes': {m: ent(m, True, True, True) for m in MODES}, 'root_port_modes': {m: ent(m, False, False, False, True) for m in MODES}}
+    return {'doc': '683501', 'version': '26.1.1', 'modes': {m: ent(m, True, True, True) for m in MODES}, 'root_port_modes': {m: ent(m, False, False, False, True) for m in MODES},
+            'tl_bypass_upstream': {m: ent(m, False, False, False, False, False, False, False, ['up'] * len(BIF[m])) for m in BP_MODES},
+            'tl_bypass_downstream': {m: ent(m, False, False, False, False, False, False, False, ['dn'] * len(BIF[m])) for m in BP_MODES}}
 
 
 if __name__ == '__main__':

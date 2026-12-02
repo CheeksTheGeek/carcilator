@@ -64,10 +64,16 @@ FAULTS = {
     'ptm-manual-update-held': (0, 'RT-PT-01', '+RTILE_PTM_FAULT', 'dma_e2e', 'ptm16', 0, 'RTILE_FAULT'),
     'par-wrong-tx-parity': (0, 'RT-PA-01', '+RTILE_PAR_FAULT', 'dma_e2e', 'ptm16', 0, 'RTILE_FAULT'),
     'par-wrong-tx-parity-port2': (0, 'RT-PA-01', '+RTILE_PAR_FAULT +RTILE_PAR_FAULT_PORT=2 +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=dma_e2e +PORT3_PCIE4_HOST=dma_e2e', 'dma_e2e', 'par4x4', 2, 'RTILE_FAULT'),
+    # the parity sources of the error status register 0x1319 (guide 4.3.1.3): bit 2 rx_parity_err (one data bit of the first RX TLP with data corrupted after the parity was generated:
+    # the IP's own check fires, RT-PA-02), bit 6 tx_parity_err at the back end of the datapath (RT-PA-03); each in the port the _PORT plusarg names
+    'par-rx-parity-port0': (0, 'RT-PA-02', '+RTILE_RX_PAR_FAULT +RTILE_RX_PAR_FAULT_PORT=0', 'dma_e2e', 'ptm16', 0, 'RTILE_FAULT'),
+    'par-rx-parity-port1': (0, 'RT-PA-02', '+RTILE_RX_PAR_FAULT +RTILE_RX_PAR_FAULT_PORT=1 +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=dma_e2e +PORT3_PCIE4_HOST=dma_e2e', 'dma_e2e', 'par4x4', 1, 'RTILE_FAULT'),
+    'par-tx-backend-port3': (0, 'RT-PA-03', '+RTILE_TX_PAR_FAULT +RTILE_TX_PAR_FAULT_PORT=3 +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=dma_e2e +PORT3_PCIE4_HOST=dma_e2e', 'dma_e2e', 'par4x4', 3, 'RTILE_FAULT'),
+    'par-tx-backend-port0': (0, 'RT-PA-03', '+RTILE_TX_PAR_FAULT +RTILE_TX_PAR_FAULT_PORT=0', 'dma_e2e', 'ptm16', 0, 'RTILE_FAULT'),
     # Root Port: hot plug and AER events that are never serviced (the checker's watchdog on irq_status_o), a TX TLP without credits (the finite TX credits of the Root Port IP)
     'rp-hotplug-not-serviced': (45, 'RT-HP-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
     'rp-aer-not-serviced': (46, 'RT-AE-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
-    'rp-tx-without-credits': (28, 'RT-CR-10', '', 'rp', 'rp8', 0, 'RTILE_FAULT'),
+    'rp-tx-without-credits': (28, 'RT-CR-10', '+RTILE_PARTNER_CREDITS=small', 'rp', 'rp8', 0, 'RTILE_FAULT'),   # (a link partner with a tiny receive buffer: the guide's Endpoint credits are never exhausted by a run)
     # Root Port: the Slot Control hot plug command that is never completed, an uncorrectable error nobody services, PME_Turn_Off held / repeated, the hot reset request held, a TLP while the link is down
     'rp-ue-not-serviced': (49, 'RT-AE-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
     'rp-slot-command-not-completed': (50, 'RT-HP-02', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
@@ -88,6 +94,13 @@ FAULTS = {
     'rp-rx-update-before-ack': (26, 'RT-CR-02', '', 'rp', 'rp8', 0, 'RTILE_FAULT'),
     'rp-rx-init-drops-early': (27, 'RT-CR-03', '', 'rp', 'rp16w', 0, 'RTILE_FAULT'),
 }
+
+# the four Root Ports of samples/rtile_4x4_rp_hp.json (hot plug interface + parity ports on every port): every hot plug / AER fault in every port; the run ends in the checker of THAT port
+for _k in range(4):
+    FAULTS[f'rp4-port{_k}-hotplug-not-serviced'] = (45, 'RT-HP-01', f'+PTILE_FAULT_PORT={_k}', 'rp', 'mprphp4x4', _k, 'PTILE_FAULT')
+    FAULTS[f'rp4-port{_k}-aer-not-serviced'] = (46, 'RT-AE-01', f'+PTILE_FAULT_PORT={_k}', 'rp', 'mprphp4x4', _k, 'PTILE_FAULT')
+    FAULTS[f'rp4-port{_k}-ue-not-serviced'] = (49, 'RT-AE-01', f'+PTILE_FAULT_PORT={_k}', 'rp', 'mprphp4x4', _k, 'PTILE_FAULT')
+    FAULTS[f'rp4-port{_k}-slot-command-not-completed'] = (50, 'RT-HP-02', f'+PTILE_FAULT_PORT={_k}', 'rp', 'mprphp4x4', _k, 'PTILE_FAULT')
 
 if __name__ == '__main__':
     a = sys.argv[1:]

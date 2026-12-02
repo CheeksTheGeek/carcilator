@@ -186,6 +186,8 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             s[150].tx.0[1] = tlp_slots(&mwr(0x4000, 1)).remove(0);
         }),
         ("RT-PA-01", |s, _| s[150].tx_par_bad = true),
+        ("RT-PA-02", |s, _| s[150].par_st = 0x04),
+        ("RT-PA-03", |s, _| s[150].par_st = 0x40),
         ("RT-PT-01", |s, _| {
             for x in s.iter_mut() {
                 x.ptm_en = true;

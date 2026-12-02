@@ -137,6 +137,30 @@ translates it to the port's B:D.F (00:00.0 .. 00:03.0, 4.3.1.4). Hot plug (`sys_
 
 68 ports in x8 Root Port mode, 88 ports in x16 Root Port mode, 129 ports in x16w Root Port mode, 125 ports in 2x8 Root Port mode, 239 ports in 4x4 Root Port mode, 167 ports in 2x8w Root Port mode, 323 ports in 4x4w Root Port mode.
 
+## TL Bypass (`"rtile_port_mode": "tl_bypass_upstream"` / `"tl_bypass_downstream"`; guide 3.3, Tbl 42, Appendix D)
+
+The IP does not process the TLPs it receives: it forwards them (Configuration TLPs included) to the application, which implements the Transaction Layer ("the R-Tile Avalon-ST IP does not process
+received TLPs internally but outputs them to the user application (this includes the processing of Configuration TLPs, which are forwarded to the application logic)", 3.3.1); what the application
+sends is "sent out as-is, without any tracking for completion" (3.3.4.2). The same Avalon-ST interfaces, credit handshakes and Hard IP reconfiguration interface (the "Lite PCIe Configuration Space")
+are used. Supported topologies (Tbl 42, `UP` upstream port, `DN` downstream port): x16: UP or DN; x8/x8: UP/UP, UP/DN, DN/UP, DN/DN (**the only mixed roles**); x4/x4/x4/x4: UP/UP/UP/UP or DN/DN/DN/DN.
+The Port Mode is a parameter of the IP in the guide (5.1: "Port Mode: Native Endpoint / Root Port / Downstream / Upstream: Specifies the port type"); the generator takes it per port in a TL Bypass IP
+(`port<k>_rtile_port_mode`), one role for every port in every other mode. Port set = the guide's "EP/RP/BP" column: **absent** in both TL Bypass roles: `app_int_i`, `app_int_ready_o` (EP), `flr_*` (EP), the CII (EP),
+the VF error flags (EP), PTM (EP), `app_err_*` (EP/RP), `irq_status_o`, `sys_*`, `apps_pm_xmt_turnoff_i` (RP); Upstream (Tbl 74 "EP/BP UP"): `msi_pnd_*` (Ports 0 and 1) present; Downstream ("RP/BP DN"):
+`app_init_rst_i` present ("This port is now exposed when the IP is in the TL Bypass Downstream mode", Tbl 75). `hip_reconfig_write_i` / `_writedata_i` are read (the application writes the
+capability registers back into the Lite space, Tbl 45).
+
+| mode | Upstream port | Downstream port |
+|---|---|---|
+| `x16` | 89 ports | 86 ports |
+| `x16w` | 130 ports | 127 ports |
+| `2x8` | 127 ports | 121 ports |
+| `2x8w` | 169 ports | 163 ports |
+| `4x4` | 235 ports | 231 ports |
+| `4x4w` | 319 ports | 315 ports |
+
+x8/x8 mixed (`2x8`): UP/DN 124 ports, DN/UP 124 ports.
+
+
 ## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)
 
 The VF error flag interface (guide 3.2.1.2.1 Tbl 16). Tied 0 / not read by the shell (no VF error is generated: `[I]` the shell has no poisoned or aborted

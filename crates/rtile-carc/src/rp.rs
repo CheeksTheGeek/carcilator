@@ -35,14 +35,32 @@ pub fn link_id(port: u8) -> u32 {
     u32::from(port) << 3
 }
 
-/// The TX credits the IP advertises in Root Port mode (the link partner's receive buffer `[I]`: the guide gives infinite completion credits, Tbl 2, and no
-/// sizes for the others): header P / NP / Cpl, data P / NP / Cpl (16-byte units), 0 = infinite.
-pub const TX_CREDITS: [u32; 6] = [4, 4, 0, 32, 4, 0];
-/// `coreclkout_hip` cycles from the device taking a TLP to the credits coming back (UpdateFC round trip `[I]`).
+/// The TX credits the IP gets from the link partner in Root Port mode: header P / NP / Cpl, data P / NP / Cpl (16-byte units), 0 = infinite. The guide gives no number for the
+/// partner's receive buffer (it depends on the partner); the model's device is read as an R-Tile Endpoint of the same port, whose advertised credits are the guide's Table 52
+/// ("Credits Advertised by the R-Tile Avalon-ST IP for PCIe to the Link Partner", Endpoint rows: Port 0 PH 784 PD 1456 NPH 784 NPD 392, Port 1 392 / 760 / 392 / 196,
+/// Ports 2 and 3 224 / 444 / 224 / 112, completion credits "0 (infinite)"). `small`: a link partner with a tiny receive buffer ([`SMALL_PARTNER_CREDITS`], `+RTILE_PARTNER_CREDITS=small`),
+/// which makes the credit limit reachable in a run (RT-CR-10 fault run, the credit gating of the application).
+pub fn partner_credits(port: u8, small: bool) -> [u32; 6] {
+    if small {
+        return SMALL_PARTNER_CREDITS;
+    }
+    match port {
+        0 => [784, 784, 0, 1456, 392, 0],
+        1 => [392, 392, 0, 760, 196, 0],
+        _ => [224, 224, 0, 444, 112, 0],
+    }
+}
+/// A link partner with a tiny receive buffer `[I]` (defined here, not from the guide): header P / NP 4, data P 32 (512 B) / NP 4.
+pub const SMALL_PARTNER_CREDITS: [u32; 6] = [4, 4, 0, 32, 4, 0];
+/// `coreclkout_hip` cycles from the device taking a TLP to the credits coming back (UpdateFC round trip): defined here `[I]`. The guide and PCIe Base 6.0 bound it from above only:
+/// "Update FCPs ... for each enabled type of non-infinite FC credit must be scheduled for transmission at least once every 30 us (-0%/+50%)" (Base 6.0 2.6.1), the guide's
+/// flow control protocol error is "not receiv[ing] updated flow control credits with[in] the 200 us limit" (683501, Troubleshooting); 48 cycles is far below both.
 pub const CREDIT_RTT: u64 = 48;
-/// `coreclkout_hip` cycles the link is down after `app_init_rst_i` (the hot reset: training and the device's reset `[I]`).
+/// `coreclkout_hip` cycles the link is down after `app_init_rst_i` (the hot reset): defined here `[I]`. PCIe Base 6.0 4.2.7.11 gives only the Hot Reset state's 2 ms timeout when the
+/// partner does not answer (it leaves for Detect as soon as two consecutive TS1 with the Hot Reset bit come back); neither guide gives a link-down time.
 pub const HOT_RESET_CYCLES: u32 = 400;
-/// `coreclkout_hip` cycles a PME_Turn_Off message takes from the pulse to being transmitted on the link `[I]`.
+/// `coreclkout_hip` cycles a PME_Turn_Off message takes from the pulse to being transmitted on the link: defined here `[I]` (the guide only says the application must not pulse again
+/// "until the previous message has been transmitted"; neither guide nor Base 6.0 5.3.3.2.1 gives a transmit latency).
 pub const PM_TX_CYCLES: u64 = 24;
 
 pub struct RtileRpCore {
@@ -58,6 +76,8 @@ pub struct RtileRpCore {
     txgen: TxGen,
     /// The limits the IP reports (absolute) and the credits on their way back (due cycle, counter, header credits, data credits).
     tx_lim: [u32; 6],
+    /// The limits at reset / hot reset (the link partner's receive buffer, [`partner_credits`]).
+    credits0: [u32; 6],
     tx_back: VecDeque<(u64, usize, u32, u32)>,
     /// The costs of the TLPs queued for the link, in order (they leave the tunnel's queue when the link takes them).
     tx_pend: VecDeque<Option<(usize, u32, u32)>>,
@@ -110,7 +130,8 @@ impl RtileRpCore {
             packer: RxPacker::new(cfg.mode),
             grant: RxGrant::default(),
             txgen: TxGen::default(),
-            tx_lim: TX_CREDITS,
+            tx_lim: partner_credits(cfg.port, cfg.small_credits),
+            credits0: partner_credits(cfg.port, cfg.small_credits),
             tx_back: VecDeque::new(),
             tx_pend: VecDeque::new(),
             last: RtileOut::idle(cfg.mode),
@@ -195,6 +216,8 @@ impl RtileRpCore {
                 pm_pending: self.pm_msg.is_some(),
                 init_rst: i.init_rst,
                 hot_reset: self.hot_rst_left > 0,
+                tx_par_bad: i.tx_par_bad && l.link_up,
+                par_st: i.par_status,
                 cfg: self.cfg_snap(),
                 ..Sample::idle(mode)
             };
@@ -240,7 +263,7 @@ impl RtileRpCore {
             self.dev.hot_reset();
             self.tx_pend.clear();
             self.tx_back.clear();
-            self.tx_lim = TX_CREDITS;
+            self.tx_lim = self.credits0;
             self.mail.borrow_mut().rp.tx.clear();
             self.mail.borrow_mut().rp.rx.clear();
             self.grant = RxGrant::default();
@@ -310,7 +333,7 @@ impl RtileRpCore {
         } else {
             Cycle::idle(mode)
         };
-        // ---- TX ready and credits (finite: `TX_CREDITS`, returned `CREDIT_RTT` cycles after the device took a TLP; completion credits are infinite)
+        // ---- TX ready and credits (finite: `partner_credits`, returned `CREDIT_RTT` cycles after the device took a TLP; completion credits are infinite)
         let (period, low) = self.cfg.tx_stall;
         let stalled = period != 0 && (self.cyc % u64::from(period)) < u64::from(low);
         let tx_ready = o.lnk_up && self.mail.borrow().rp.tx.len() < self.cfg.tx_backlog && !stalled;

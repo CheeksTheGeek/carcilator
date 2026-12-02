@@ -49,10 +49,18 @@ expect_rp_hp() {  # label ports seg1: every port's Root Port saw the device's th
     grep -aE 'PTILE: Root Port: .* [1-9][0-9]* TX TLP\(s\) and [0-9]+ RX TLP\(s\) started in segment 1 \(2 segments\)' "$log" > /dev/null || { echo "    (expected TLPs started in segment 1 by the application: NOT seen)"; fail=1; }
   fi
 }
-expect_fail() {  # label rule-regex
-  local log=$S/$1.run.log
-  if [ "$rc" -ne 0 ] && grep -q "^PCIE4: FAIL.*$2" "$log" && ! grep -q '^PCIE4: PASS' "$log"; then echo "    (expected failure naming '$2': seen)"
-  else echo "    (expected a failure naming '$2': NOT seen)"; fail=1; fi
+expect_fail() {  # label rule-regex [port]
+  # single port: the run fails naming the rule and prints no PASS verdict. With a port (a bifurcated IP): the other ports may well have printed their PASS verdicts before the
+  # late failure of this one, so the expectation is per port: exactly one FAIL line, naming the rule and the instance of port <port>, and no PASS verdict of that port.
+  local log=$S/$1.run.log p=${3:-}
+  if [ -z "$p" ]; then
+    if [ "$rc" -ne 0 ] && grep -q "^PCIE4: FAIL.*$2" "$log" && ! grep -q '^PCIE4: PASS' "$log"; then echo "    (expected failure naming '$2': seen)"
+    else echo "    (expected a failure naming '$2': NOT seen)"; fail=1; fi
+  else
+    if [ "$rc" -ne 0 ] && [ "$(grep -c '^PCIE4: FAIL' "$log")" = 1 ] && grep -q "^PCIE4: FAIL.*$2.*instance tb.dut.core_p$p)" "$log" && ! grep -q "^PCIE4: PASS (port $p:" "$log"; then
+      echo "    (expected failure naming '$2' in port $p only: seen; $(grep -c '^PCIE4: PASS' "$log") other port(s) had already passed)"
+    else echo "    (expected a failure naming '$2' in port $p only: NOT seen)"; fail=1; fi
+  fi
 }
 for m in $MODES; do
   cfg=$HERE/tools/ptile/samples/ptile_$m.json
@@ -108,6 +116,8 @@ if [[ " $MODES " == *" x16 "* ]]; then
   build xrp16 "$HERE/tools/ptile/samples/ptile_x16_rp.json" && for path in composed fast; do
     l="xrp16-$path"; run "$l" xrp16 rp +PCIE4_PATH=$path; expect_pass "$l"
     l="xrp16-$path-stall"; run "$l" xrp16 rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=7,3; expect_pass "$l"
+    # a link partner with a tiny receive buffer: the credit limit is reached and the application waits for the credits to come back
+    l="xrp16-$path-small-credits"; run "$l" xrp16 rp +PCIE4_PATH=$path +PTILE_PARTNER_CREDITS=small; expect_pass "$l"
   done
   build xrphp16 "$HERE/tools/ptile/samples/ptile_x16_rp_hp.json" && for path in composed fast; do
     l="xrphp16-$path"; run "$l" xrphp16 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_hp "$l" 1 1
@@ -148,9 +158,9 @@ if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then
   for f in $(python3 -I "$HERE/tools/ptile/faults.py" --list); do
     tag=fault-$f
     ftag=$(python3 -I "$HERE/tools/ptile/faults.py" --tag "$f")
-    { run "$tag" "$ftag" "$(python3 -I "$HERE/tools/ptile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/ptile/faults.py" --args "$f"); expect_fail "$tag" "PTILE-CHK $(python3 -I "$HERE/tools/ptile/faults.py" --rule "$f")"; }
-    # a fault of port <n> of a bifurcated IP ends in the checker of THAT port
-    case "$ftag" in mp*) fp=$(python3 -I "$HERE/tools/ptile/faults.py" --port "$f"); grep -q "instance tb.dut.core_p$fp)" "$S/$tag.run.log" && echo "    (in port $fp: seen)" || { echo "    (expected the failure in port $fp: NOT seen)"; fail=1; } ;; esac
+    # a fault of port <n> of a bifurcated IP ends in the checker of THAT port (per-port expectation: the other ports' PASS verdicts are no defence)
+    case "$ftag" in mp*) pe=$(python3 -I "$HERE/tools/ptile/faults.py" --port "$f") ;; *) pe= ;; esac
+    { run "$tag" "$ftag" "$(python3 -I "$HERE/tools/ptile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/ptile/faults.py" --args "$f"); expect_fail "$tag" "PTILE-CHK $(python3 -I "$HERE/tools/ptile/faults.py" --rule "$f")" "$pe"; }
   done
 fi
 exit $fail

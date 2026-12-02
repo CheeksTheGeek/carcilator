@@ -28,7 +28,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-TL-01", "AM"), ("PT-TL-02", "AM"), ("PT-TL-03", "AM"), ("PT-TL-04", "AM"), ("PT-TL-05", "AM"), ("PT-TL-06", "AM"),
     ("PT-TL-07", "AM"), ("PT-TL-08", "AM"),
     ("PT-RP-01", "A"), ("PT-RP-02", "A"), ("PT-RP-03", "A"),
-    ("PT-HP-01", "A"), ("PT-AE-01", "A"), ("PT-PA-01", "A"),
+    ("PT-HP-01", "A"), ("PT-AE-01", "A"), ("PT-PA-01", "A"), ("PT-PA-02", "M"),
 ];
 
 /// Configuration intercept interface timing of the model (`[I]`: the guide's Fig. 41 gives no numbers): `cii_req_o` is high at least this many cycles,
@@ -130,6 +130,8 @@ pub struct Sample {
     pub rc_wait: bool,
     /// A TX parity bit the application drove (byte parity ports enabled) differs from the parity of its byte: PT-PA-01.
     pub tx_par_bad: bool,
+    /// `rx_par_err_o` was asserted on the previous cycle (the IP found a parity error at the input of its RX buffer): PT-PA-02.
+    pub rx_par_err: bool,
 }
 
 impl Sample {
@@ -184,6 +186,7 @@ impl Sample {
             rc_write: false,
             rc_wait: false,
             tx_par_bad: false,
+            rx_par_err: false,
         }
     }
 }
@@ -477,6 +480,10 @@ impl Checker {
         // PT-PA-01: the TX parity the application supplies is the parity of its bytes (guide 4.4.5 Tbl 56: the IP uses the provided bits)
         if s.tx_par_bad {
             self.v("PT-PA-01", "tx_st_{data,hdr,tlp_prfx}_par_i differs from the parity of the bytes it covers".to_string());
+        }
+        // PT-PA-02: rx_par_err_o is a single-cycle pulse that says the IP's RX buffer input saw a parity error: the Hard IP must be reset (guide 4.4.5 Tbl 56)
+        if s.rx_par_err {
+            self.v("PT-PA-02", "rx_par_err_o asserted: a parity error at the input of the RX buffer (the Hard IP must be reset)".to_string());
         }
         self.rp_irq(s);
     }

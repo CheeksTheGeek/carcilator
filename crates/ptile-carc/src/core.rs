@@ -52,6 +52,8 @@ pub struct PtileCfg {
     pub hot_plug: bool,
     /// The byte parity ports are enabled (`PARITY` parameter).
     pub parity: bool,
+    /// Root Port: the link partner has a tiny receive buffer (`+PTILE_PARTNER_CREDITS=small`, `rp::SMALL_PARTNER_CREDITS`) instead of the guide's Endpoint credits.
+    pub small_credits: bool,
 }
 
 impl PtileCfg {
@@ -65,7 +67,7 @@ impl PtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false, hot_plug: false, parity: false }
+        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false, hot_plug: false, parity: false, small_credits: false }
     }
 }
 
@@ -98,6 +100,8 @@ pub struct PtileIn {
     pub hp: crate::rp::HotIn,
     /// A TX parity bit the application drove differs from the parity of its byte (byte parity ports enabled).
     pub tx_par_bad: bool,
+    /// `rx_par_err_o` as driven on the previous edge (the IP-internal RX parity check of the injected fault, `+PTILE_RX_PAR_FAULT`).
+    pub rx_par_err: bool,
 }
 
 impl PtileIn {
@@ -124,6 +128,7 @@ impl PtileIn {
             rc_wdata: 0,
             hp: Default::default(),
             tx_par_bad: false,
+            rx_par_err: false,
         }
     }
 }
@@ -418,6 +423,7 @@ impl PtileCore {
                 rc_write: false,
                 rc_wait: false,
                 tx_par_bad: i.tx_par_bad && l.link_up,
+                rx_par_err: i.rx_par_err,
             };
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);

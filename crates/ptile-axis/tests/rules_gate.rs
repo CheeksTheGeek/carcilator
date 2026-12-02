@@ -424,6 +424,7 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             }
         }),
         ("PT-PA-01", |s, _| s[150].tx_par_bad = true),
+        ("PT-PA-02", |s, _| s[150].rx_par_err = true),
         ("PT-RP-03", |s, c| {
             c.rp = true;
             for x in s.iter_mut() {

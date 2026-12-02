@@ -154,19 +154,35 @@ fn image_base(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
         w(DSN_CAP + 4, 0, 0xffff_ffff);
         w(DSN_CAP + 8, 0, 0xffff_ffff);
     }
-    if c.ptm {
-        // PTM extended capability (ID 001Fh, version 1; 7.9.15): PTM Requester Capable, Local Clock Granularity 4 ns; PTM Control: PTM Enable and Effective Granularity writable
-        w(ptm_cap(c), 0x0001_001f, 0xffff_ffff);
-        w(ptm_cap(c) + 4, PTM_CAPABILITY, 0xffff_ffff);
-        w(ptm_cap(c) + 8, 0, !(PTM_CTL_ENABLE | 0xff00));
+    if c.ptm && c.multi.is_none() {
+        v.extend(ptm_words(c));
     }
     v
 }
 
-/// The PTM extended capability of a single-function core (after the DSN, if there is one): its offset; PTM Capability register (Requester Capable, granularity 4 ns), PTM Enable.
-pub fn ptm_cap(c: &CoreCfg) -> u32 {
-    if c.dsn_enabled { DSN_CAP + 12 } else { DSN_CAP }
+/// The PTM extended capability (ID 001Fh, version 1; 7.9.15): PTM Requester Capable, Local Clock Granularity 4 ns; PTM Control: PTM Enable and Effective Granularity writable.
+fn ptm_words(c: &CoreCfg) -> [(u32, u32, u32); 3] {
+    let o = ptm_cap(c);
+    [(o, 0x0001_001f, 0xffff_ffff), (o + 4, PTM_CAPABILITY, 0xffff_ffff), (o + 8, 0, !(PTM_CTL_ENABLE | 0xff00))]
 }
+
+/// The PTM extended capability: its offset; PTM Capability register (Requester Capable, granularity 4 ns), PTM Enable. A single-function core has it after the DSN (if there is one);
+/// with several functions it is in PF0 only, the last capability of its list: after ARI and, when PF0 has VFs, after the 0x40 bytes of SR-IOV. PCIe Base 6.0 7.9.15: "For
+/// Endpoints and Switch Upstream Ports that support PTM, this Capability is required in exactly one Function of the Upstream Port and that Capability controls the PTM behavior
+/// of all PTM capable Functions associated with that Upstream Port"; the function is PF0 (the function the core's PTM requester sends as).
+pub fn ptm_cap(c: &CoreCfg) -> u32 {
+    match &c.multi {
+        None => {
+            if c.dsn_enabled { DSN_CAP + 12 } else { DSN_CAP }
+        }
+        Some(m) => {
+            if m.vf_count(0) != 0 { sriov_cap(c) + SRIOV_SIZE } else { ari_cap(c) + 8 }
+        }
+    }
+}
+
+/// Size of the SR-IOV extended capability (PCIe Base 6.0 9.3.3): 0x40 bytes.
+pub const SRIOV_SIZE: u32 = 0x40;
 
 pub const PTM_CAPABILITY: u32 = 1 | 4 << 8;
 pub const PTM_CTL_ENABLE: u32 = 1;
@@ -200,17 +216,20 @@ pub fn image_pf(c: &CoreCfg, pf: usize) -> Vec<(u32, u32, u32)> {
     let mut v = image_base(&cc);
     let (ari, sr) = (ari_cap(c), sriov_cap(c));
     let has_sr = m.vf_count(pf) != 0;
+    // PF0 carries the PTM capability (when the core has one) at the end of its list
+    let ptm0 = c.ptm && pf == 0;
     if let Some(d) = v.iter_mut().find(|w| w.0 == DSN_CAP) {
         d.1 = 0x0001_0003 | ari << 20;
     }
     let all = 0xffff_ffff;
-    let next = if has_sr { sr } else { 0 };
+    let tail = if ptm0 { ptm_cap(c) } else { 0 };
+    let next = if has_sr { sr } else { tail };
     v.push((ari, 0x0001_000e | next << 20, all));
     let nf = if pf + 1 < m.pfs as usize { pf as u32 + 1 } else { 0 };
     v.push((ari + 4, nf << 8, all)); // ARI capability: next function number [15:8]; control read-only 0
     if has_sr {
         let n = u32::from(m.vf_count(pf));
-        v.push((sr, 0x0001_0010, all));
+        v.push((sr, 0x0001_0010 | tail << 20, all));
         v.push((sr + 4, 0, all)); // SR-IOV capabilities
         // control writable, status read-only; ARI Capable Hierarchy (bit 4) is RW in the lowest-numbered PF and hardwired 0 in the
         // others (PCIe Base 6.0 9.3.3.3.5)
@@ -241,6 +260,9 @@ pub fn image_pf(c: &CoreCfg, pf: usize) -> Vec<(u32, u32, u32)> {
             }
         }
         v.push((sr + 0x3c, 0, all));
+    }
+    if ptm0 {
+        v.extend(ptm_words(c));
     }
     v
 }
@@ -499,6 +521,45 @@ mod tests {
         let tag10 = image(&CoreCfg { tag10_req: true, ..cfg() });
         assert_eq!(word(&tag10, PCIE_CAP + 0x24).0 & DEVCAP2_TAG10_REQ, DEVCAP2_TAG10_REQ);
         assert_eq!(!word(&tag10, PCIE_CAP + 0x28).1 & 0xffff, DEVCTL2_RW | DEVCTL2_TAG10_EN);
+    }
+
+    /// The extended capability IDs of a configuration space image, in list order (the chain walked from 0x100 as software does).
+    fn ext_chain(img: &[(u32, u32, u32)]) -> Vec<(u32, u32)> {
+        let (mut off, mut out) = (0x100u32, Vec::new());
+        while off != 0 && out.len() < 16 {
+            let h = word(img, off).0;
+            if h == 0 {
+                break;
+            }
+            out.push((off, h & 0xffff));
+            off = (h >> 20) & 0xffc;
+        }
+        out
+    }
+
+    #[test]
+    fn the_ptm_capability_is_in_pf0_only_at_the_end_of_its_list() {
+        // PCIe Base 6.0 7.9.15: "this Capability is required in exactly one Function of the Upstream Port and that Capability controls the PTM behavior of all PTM capable Functions"
+        for (vfs, dsn) in [([2u16, 1, 0, 0], true), ([2, 1, 0, 0], false), ([0, 0, 0, 0], true), ([0, 0, 0, 0], false)] {
+            let c = CoreCfg { ptm: true, dsn_enabled: dsn, multi: Some(crate::cfg::MultiCfg { pfs: 3, vfs, vfs_hi: [0; 4], vf_device_id: 0xa03f, vf_bars: Default::default(), vf_msix_table_size: 2, vf_msix_table_off: 0, vf_msix_pba_off: 0x100 }), ..cfg() };
+            let ids = |pf| ext_chain(&image_pf(&c, pf)).into_iter().map(|x| x.1).collect::<Vec<_>>();
+            let base = if dsn { vec![0x03, 0x0e] } else { vec![0x0e] };
+            let with = |extra: &[u32]| base.iter().chain(extra).copied().collect::<Vec<_>>();
+            if vfs[0] != 0 {
+                assert_eq!(ids(0), with(&[0x10, 0x1f]), "PF0: [DSN] ARI SR-IOV PTM");
+                assert_eq!(ext_chain(&image_pf(&c, 0)).last().map(|x| x.0), Some(ptm_cap(&c)), "the PTM capability is at ptm_cap()");
+                assert_eq!(ptm_cap(&c), sriov_cap(&c) + SRIOV_SIZE);
+            } else {
+                assert_eq!(ids(0), with(&[0x1f]), "PF0: [DSN] ARI PTM");
+                assert_eq!(ptm_cap(&c), ari_cap(&c) + 8);
+            }
+            let pf0 = image_pf(&c, 0);
+            assert_eq!(word(&pf0, ptm_cap(&c) + 4).0, PTM_CAPABILITY, "Requester Capable, 4 ns");
+            assert_eq!(!word(&pf0, ptm_cap(&c) + 8).1 & 0xffff, PTM_CTL_ENABLE | 0xff00, "PTM Enable and Effective Granularity writable");
+            for pf in 1..3 {
+                assert!(!ids(pf).contains(&0x1f), "PF{pf} has no PTM capability");
+            }
+        }
     }
 
     #[test]

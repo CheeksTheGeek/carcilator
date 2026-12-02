@@ -31,6 +31,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("RT-FR-11", "A"),
     ("RT-HP-01", "A"), ("RT-AE-01", "A"), ("RT-PA-01", "A"), ("RT-PT-01", "A"),
     ("RT-HP-02", "A"), ("RT-PM-01", "A"), ("RT-PM-02", "A"), ("RT-RS-01", "A"), ("RT-RS-02", "A"), ("RT-PT-02", "A"), ("RT-PT-03", "M"), ("RT-PT-04", "M"),
+    ("RT-PA-02", "M"), ("RT-PA-03", "M"),
 ];
 
 /// The RT-TL rule of a PCIe Base Specification finding (`pcie4_axis::tlprules`).
@@ -120,6 +121,8 @@ pub struct Sample {
     pub irq_src: u8,
     /// A TX parity bit the application drove (parity ports enabled) differs from the XOR of its 32 bits: RT-PA-01.
     pub tx_par_bad: bool,
+    /// The parity error status register of the IP (`hip_reconfig` 0x1319, guide 4.3.1.3): bit 2 `rx_parity_err` (RT-PA-02), bit 6 `tx_parity_err` at the back end of the datapath (RT-PA-03).
+    pub par_st: u8,
     /// `ptm_manual_update_i`: RT-PT-01.
     pub ptm_manual: bool,
     /// PTM Enable of the PTM Control register (RT-PT-02), `ptm_context_valid_o` and `clk_updated_o` (RT-PT-03).
@@ -191,6 +194,7 @@ impl Sample {
             app_int_ready: 0xff,
             irq_src: 0,
             tx_par_bad: false,
+            par_st: 0,
             ptm_manual: false,
             ptm_en: false,
             ptm_valid: false,
@@ -325,6 +329,7 @@ pub struct Checker {
     irq_hp_cnt: u64,
     irq_aer_cnt: u64,
     ptm_prev: bool,
+    par_prev: u8,
     cmd_cnt: u64,
     pm_prev: bool,
     rst_prev: bool,
@@ -408,6 +413,7 @@ impl Checker {
             irq_hp_cnt: 0,
             irq_aer_cnt: 0,
             ptm_prev: false,
+            par_prev: 0,
             cmd_cnt: 0,
             pm_prev: false,
             rst_prev: false,
@@ -481,6 +487,13 @@ impl Checker {
         if s.tx_par_bad {
             self.v("RT-PA-01", "tx_stN_{data,hdr,prefix}_par_i differs from the 32:1 XOR of the bits it covers".to_string());
         }
+        // RT-PA-02 / RT-PA-03: the IP's own parity checks stay clean: bit 2 (RX) and bit 6 (TX, back end of the datapath) of the error status register 0x1319 are never set (guide 4.3.1.3)
+        for (bit, rule, what) in [(0x04u8, "RT-PA-02", "rx_parity_err (bit 2): the IP's parity check of the received data failed"), (0x40, "RT-PA-03", "tx_parity_err at the back end of the datapath (bit 6)")] {
+            if s.par_st & bit != 0 && self.par_prev & bit == 0 {
+                self.v(rule, format!("hip_reconfig 0x1319 {what}: the Hard IP datapath was corrupted"));
+            }
+        }
+        self.par_prev = s.par_st;
         // RT-PT-01: ptm_manual_update_i is asserted for one coreclkout_hip clock (guide 4.3.2 Tbl 63)
         if s.ptm_manual && self.ptm_prev {
             self.v("RT-PT-01", "ptm_manual_update_i held for more than one coreclkout_hip cycle".to_string());

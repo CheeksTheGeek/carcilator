@@ -65,9 +65,25 @@ const RCB: u64 = 64;
 /// `coreclkout_hip` cycles from an accepted `hip_reconfig` access to its data / the end of waitrequest `[I]`.
 const RC_LATENCY: u32 = 4;
 const RC_WAIT: u32 = 2;
-/// The TX credits the IP advertises in Root Port mode (the link partner's receive buffer `[I]`: the guide gives no sizes; Completion credits are infinite): header P / NP / Cpl, data P / NP / Cpl (16-byte units), 0 = infinite.
-pub const TX_CREDITS: [u32; 6] = [4, 4, 0, 32, 4, 0];
-/// `coreclkout_hip` cycles from the link taking a TLP to its credits coming back (UpdateFC round trip `[I]`).
+/// The TX credits the IP gets from the link partner in Root Port mode: header P / NP / Cpl, data P / NP / Cpl (16-byte units), 0 = infinite (a Completion header credit of 0xFFF and
+/// data credit of 0xFFFF, guide 4.4.7). The guide gives no number for the partner's receive buffer; the model's device is read as a P-tile Endpoint of the same port, whose
+/// advertised credits are the guide's Table 54 ("Credits Advertised by the P-tile PCIe Hard IP", Scaled Flow Control disabled: core_x16 (Port 0) PH 127 PD 1456 NPH 127 NPD 392,
+/// core_x8 (Port 1) 127 / 760 / 127 / 196, core_x4 (Ports 2 / 3) 127 / 396 / 127 / 112). The Completion credits of an Endpoint partner are infinite (Tbl 59 / 4.4.8.1: "In Endpoint
+/// mode, when Completion credits are infinite"). `small`: a partner with a tiny receive buffer ([`SMALL_PARTNER_CREDITS`], `+PTILE_PARTNER_CREDITS=small`).
+pub fn partner_credits(port: u8, small: bool) -> [u32; 6] {
+    if small {
+        return SMALL_PARTNER_CREDITS;
+    }
+    match port {
+        0 => [127, 127, 0, 1456, 392, 0],
+        1 => [127, 127, 0, 760, 196, 0],
+        _ => [127, 127, 0, 396, 112, 0],
+    }
+}
+/// A link partner with a tiny receive buffer `[I]` (defined here, not from the guide): header P / NP 4, data P 32 (512 B) / NP 4.
+pub const SMALL_PARTNER_CREDITS: [u32; 6] = [4, 4, 0, 32, 4, 0];
+/// `coreclkout_hip` cycles from the link taking a TLP to its credits coming back (UpdateFC round trip): defined here `[I]` (PCIe Base 6.0 2.6.1 only bounds the interval of the
+/// UpdateFC DLLPs from above: 30 us (-0%/+50%); the guide's flow control protocol error is the 200 us limit).
 pub const CREDIT_RTT: u64 = 48;
 
 fn dw0(fmt: u32, ty: u32, len: usize) -> u32 {
@@ -853,7 +869,7 @@ impl RpCore {
             packer: Packer::new(cfg.mode),
             cdts: CdtsModel::default(),
             cons: [[0; 4]; 3],
-            tx_lim: TX_CREDITS,
+            tx_lim: partner_credits(cfg.port, cfg.small_credits),
             tx_back: VecDeque::new(),
             tx_pend: VecDeque::new(),
             cyc: 0,
@@ -944,6 +960,7 @@ impl RpCore {
             s.rc_write = i.rc_write;
             s.rc_wait = l.rc_wait;
             s.tx_par_bad = i.tx_par_bad && l.link_up;
+            s.rx_par_err = i.rx_par_err;
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);
             for v in ck.take() {

@@ -139,6 +139,11 @@ pub struct PtileCore {
     stopped: bool,
     port: usize,
     multi: bool,
+    /// `+PTILE_RX_PAR_FAULT` (`+PTILE_RX_PAR_FAULT_PORT=<k>` chooses the port): one data bit of the first RX TLP with data is corrupted after the parity was generated, so
+    /// that the IP's check at the input of its RX buffer fires (`rx_par_err_o`, one cycle); `rx_par_done` once injected, `rx_par_prev` the value of `rx_par_err_o` of the last edge.
+    rx_par_armed: bool,
+    rx_par_done: bool,
+    rx_par_prev: bool,
 }
 
 // SAFETY: as `pcie4_carc::Pcie4Core`: everything reachable through `Rc`/`RefCell` (the engines, their programs and mailboxes) is created
@@ -246,7 +251,13 @@ impl PtileCore {
         bad
     }
 
-    fn drive(&self, io: &mut Io<'_>, o: &PtileOut) {
+    /// The segment of the RX cycle that carries TLP data (a continuation, or a first segment whose header says the TLP has data), the first one.
+    fn rx_data_seg(o: &PtileOut) -> Option<usize> {
+        o.rx.0.iter().position(|g| g.valid && (!g.sop || ptile_axis::has_data(g.hdr[3])))
+    }
+
+    /// `corrupt`: flip bit 0 of data DW 0 of that RX segment after the parity bits were computed from the intact data.
+    fn drive(&self, io: &mut Io<'_>, o: &PtileOut, corrupt: Option<usize>) {
         let p = &self.p;
         let segs = self.mode.segs();
         let words = |bits: usize| vec![0u64; bits.div_ceil(64)];
@@ -274,7 +285,11 @@ impl PtileCore {
                 }
             }
         }
-        io.set_output_planes(p.rx_data, &d, &[]);
+        let mut d_out = d.clone();
+        if let Some(s) = corrupt {
+            d_out[s * SD / 64] ^= 1u64 << (s * SD % 64);
+        }
+        io.set_output_planes(p.rx_data, &d_out, &[]);
         io.set_output_planes(p.rx_hdr, &h, &[]);
         io.set_output_planes(p.rx_prfx, &f, &[]);
         io.set_output(p.rx_sop, sop);
@@ -316,7 +331,7 @@ impl PtileCore {
             io.set_output_planes(q[0], &byte_parity(&d, segs * self.mode.seg_dws() * 32), &[]);
             io.set_output_planes(q[1], &byte_parity(&h, segs * SH), &[]);
             io.set_output_planes(q[2], &byte_parity(&f, segs * SP), &[]);
-            io.set_output(q[3], 0);
+            io.set_output(q[3], u64::from(corrupt.is_some()));
         }
         if let Some(r) = &p.rc {
             io.set_output(r.readdata, u64::from(o.rc_data));
@@ -377,6 +392,7 @@ impl Foreign for PtileCore {
         let cfg_par = init.param_int("PARITY").unwrap_or(0) != 0;
         cfg.hot_plug = cfg_hot_plug;
         cfg.parity = cfg_par;
+        cfg.small_credits = pa("PTILE_PARTNER_CREDITS=").is_some_and(|v| v == "small");
         let shell = if rp {
             Shell::Rp(Box::new(RpCore::new(cfg, core).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance))))
         } else {
@@ -466,12 +482,12 @@ impl Foreign for PtileCore {
                 dout: op("cii_dout_o"),
             }),
         };
-        PtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, port: port as usize, multi: nports > 1 }
+        PtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, port: port as usize, multi: nports > 1, rx_par_armed: cfg_par && pa("PTILE_RX_PAR_FAULT").is_some() && num("PTILE_RX_PAR_FAULT_PORT=").is_none_or(|k| k == port as u32), rx_par_done: false, rx_par_prev: false }
     }
 
     /// Time-0 outputs: link down, every interface idle (no output is ever left X).
     fn reset(&mut self, io: &mut Io<'_>) {
-        self.drive(io, &PtileOut::idle(self.mode));
+        self.drive(io, &PtileOut::idle(self.mode), None);
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
@@ -508,6 +524,7 @@ impl Foreign for PtileCore {
                 crate::rp::HotIn { atten: b(0), pwr_fault: b(1), mrl_chged: b(2), pre_chged: b(3), cmd_cpled: b(4), pre_det: b(5), mrl: b(6), emi: b(7) }
             }),
             tx_par_bad,
+            rx_par_err: self.rx_par_prev,
             cii_halt: p.cii.as_ref().is_some_and(|c| io.input_u64(c.halt) & 1 != 0),
             cii_override_en: p.cii.as_ref().is_some_and(|c| io.input_u64(c.ov_en) & 1 != 0 && !io.input_has_x(c.ov_en)),
             cii_override_din: p.cii.as_ref().map_or(0, |c| io.input_u64(c.ov_din) as u32),
@@ -517,7 +534,10 @@ impl Foreign for PtileCore {
             x_err,
         };
         let out = self.shell.tick(&inp);
-        self.drive(io, &out);
+        let corrupt = if self.rx_par_armed && !self.rx_par_done && out.link_up { Self::rx_data_seg(&out) } else { None };
+        self.drive(io, &out, corrupt);
+        self.rx_par_done |= corrupt.is_some();
+        self.rx_par_prev = corrupt.is_some();
         if let Some(q) = &self.p.par_out {
             io.set_output(q[4], u64::from(tx_par_bad && out.link_up));
         }

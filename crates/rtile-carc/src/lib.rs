@@ -156,6 +156,13 @@ pub struct RtileCore {
     /// Parity error status register and the link state of the last edge.
     par_st: u8,
     last_link_up: bool,
+    /// `+RTILE_RX_PAR_FAULT` / `+RTILE_TX_PAR_FAULT` (`..._PORT=<k>` chooses the port): one data bit of the first RX TLP with data is corrupted after the parity was generated
+    /// (the IP's check of the received data fires: bit 2 of 0x1319); the first TX TLP with data suffers a corruption between the front-end and the back-end parity checks
+    /// of the datapath (bit 6). Each once (`..._done`).
+    rx_par_armed: bool,
+    rx_par_done: bool,
+    tx_par_armed: bool,
+    tx_par_done: bool,
 }
 
 // SAFETY: as `pcie4_carc::Pcie4Core`: everything reachable through `Rc`/`RefCell` is created by and owned by this one value; no clone escapes it,
@@ -237,7 +244,8 @@ impl RtileCore {
         (c, xflag, par_bad)
     }
 
-    fn drive(&self, io: &mut Io<'_>, o: &RtileOut) {
+    /// `corrupt`: the segment whose data DW 0 loses bit 0 after the parity bits were computed from the intact data (the injected RX fault).
+    fn drive(&self, io: &mut Io<'_>, o: &RtileOut, corrupt: Option<usize>) {
         let p = &self.p;
         for (s, g) in o.rx.0.iter().enumerate() {
             let sp = &p.rx[s];
@@ -251,6 +259,9 @@ impl RtileCore {
                         set_bits(&mut h, 32 * k, 32, u64::from(g.hdr[k]));
                     }
                 }
+            }
+            if corrupt == Some(s) {
+                d[0] ^= 1;
             }
             io.set_output_planes(sp.data, &d, &[]);
             io.set_output_planes(sp.hdr, &h, &[]);
@@ -341,6 +352,8 @@ impl Foreign for RtileCore {
         let prefix = if nports > 1 { format!("PORT{port}_") } else { String::new() };
         let pa = |n: &str| -> Option<&str> { if nports > 1 { init.plusarg(&format!("{prefix}{n}")).or_else(|| init.plusarg(n)) } else { init.plusarg(n) } };
         cfg.port = port as u8;
+        cfg.small_credits = pa("RTILE_PARTNER_CREDITS=").is_some_and(|v| v == "small");
+        let fault_port = |n: &str| pa(n).is_some() && pa(&format!("{n}_PORT=")).is_none_or(|k| k.parse::<i64>().is_ok_and(|k| k == port));
         let rp = init.param_int("RP").unwrap_or(0) != 0;
         cfg.rp = rp;
         TOTAL.fetch_add(1, Ordering::SeqCst);
@@ -466,12 +479,12 @@ impl Foreign for RtileCore {
                 dout: o("cii_dout_o"),
             }),
         };
-        RtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, debug_x: pa("RTILE_TRACE").is_some(), port: port as usize, multi: nports > 1, par_st: 0, last_link_up: false }
+        RtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, debug_x: pa("RTILE_TRACE").is_some(), port: port as usize, multi: nports > 1, par_st: 0, last_link_up: false, rx_par_armed: fault_port("RTILE_RX_PAR_FAULT"), rx_par_done: false, tx_par_armed: fault_port("RTILE_TX_PAR_FAULT"), tx_par_done: false }
     }
 
     /// Time-0 outputs: link down, every interface idle (no output is ever left X).
     fn reset(&mut self, io: &mut Io<'_>) {
-        self.drive(io, &RtileOut::idle(self.mode));
+        self.drive(io, &RtileOut::idle(self.mode), None);
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
@@ -482,6 +495,10 @@ impl Foreign for RtileCore {
         let (tx, x_tx_ctl, tx_par_bad) = self.read_tx(io);
         if tx_par_bad && self.last_link_up {
             self.par_st |= 0x20; // tx_parity_err at the front end of the datapath
+        }
+        if self.tx_par_armed && !self.tx_par_done && self.last_link_up && tx.0.iter().any(|g| g.dvalid) {
+            self.tx_par_done = true;
+            self.par_st |= 0x40; // tx_parity_err at the back end of the datapath: the front end accepted the TLP
         }
         PAR_ST[self.port].store(self.par_st, Ordering::SeqCst);
         let cnt_h = io.input_u64(p.rx_cnt[0]);
@@ -530,11 +547,17 @@ impl Foreign for RtileCore {
             init_rst: p.pm.is_some_and(|q| io.input_u64(q[1]) & 1 != 0),
         };
         let out = self.shell.tick(&inp);
-        self.drive(io, &out);
+        let corrupt = if self.rx_par_armed && !self.rx_par_done && out.link_up { out.rx.0.iter().position(|g| g.dvalid) } else { None };
+        self.drive(io, &out, corrupt);
+        if corrupt.is_some() {
+            self.rx_par_done = true;
+            self.par_st |= 0x04; // rx_parity_err: the IP's own check of the received data
+            PAR_ST[self.port].store(self.par_st, Ordering::SeqCst);
+        }
         self.last_link_up = out.link_up;
-        if out.fatal.as_deref().is_some_and(|f| f.contains("RT-PA-01")) {
+        if out.fatal.as_deref().is_some_and(|f| f.contains("RT-PA-0")) {
             let st: Vec<String> = (0..4).map(|k| format!("port {k} {:#04x}", PAR_ST[k].load(Ordering::SeqCst))).collect();
-            io.print(&format!("RTILE: parity error status registers (hip_reconfig 0x1319: bit 5 tx_parity_err): {}\n", st.join(", ")));
+            io.print(&format!("RTILE: parity error status registers (hip_reconfig 0x1319: bit 2 rx_parity_err, bit 5 / 6 tx_parity_err front / back end): {}\n", st.join(", ")));
         }
         for l in &out.log {
             // several ports: the verdict lines say which port they are (`PCIE4: PASS (port 1: dma_e2e: 20 checks)`)

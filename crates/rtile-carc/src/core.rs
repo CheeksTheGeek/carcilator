@@ -32,6 +32,8 @@ pub const PTM_ACCURACY_NS: u64 = 50;
 pub const PAR_STATUS_ADDR: u32 = 0x1319;
 /// Cycles one PTM dialogue takes at least in the IP (`ptm_context_valid_o` stays low) `[I]`.
 const PTM_DIALOGUE: u64 = 96;
+/// The least time between a PTM Response and the next PTM Request, ps (PCIe Base 6.0 6.21.3.1: "must wait at least 1 us").
+const PTM_SPACING_PS: u64 = 1_000_000;
 /// Cycles `app_int_ready_o` stays low after a change of `app_int_i` `[I]`.
 pub const INT_BUSY: u32 = 4;
 /// Cycles `flr_rcvd_pf_o` is high (one `slow_clk` cycle).
@@ -63,6 +65,8 @@ pub struct RtileCfg {
     /// Precision Time Measurement ports (Endpoint, Ports 0 and 1) and the clock period in ps for the local clock.
     pub ptm: bool,
     pub clk_ps: u64,
+    /// Root Port: the link partner has a tiny receive buffer (`+RTILE_PARTNER_CREDITS=small`, `rp::SMALL_PARTNER_CREDITS`) instead of the guide's Endpoint credits.
+    pub small_credits: bool,
 }
 
 impl RtileCfg {
@@ -77,7 +81,7 @@ impl RtileCfg {
         core.straddle = 0;
         core.client_tag = true;
         core.tag10_req = true; // RT-ID-04: 10-bit tags are requested with Device Control 2 bit 12
-        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false, ptm: false, clk_ps: 2500 }
+        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false, ptm: false, clk_ps: 2500, small_credits: false }
     }
 }
 
@@ -256,6 +260,9 @@ pub struct RtileCore {
     ptm_err_max: u64,
     ptm_err_last: u32,
     ptm_en: bool,
+    /// The cycle the last PTM Response / ResponseD arrived (0: none yet) and a manual update request that waits for the 1 us spacing.
+    ptm_last_resp: u64,
+    ptm_manual_pending: bool,
     // FLR pulses: the inner core's per-PF levels (bit = PF), notifications waiting for the link, the remaining cycles of each PF's pulse
     flr_prev: u8,
     flr_pulse: [u64; 8],
@@ -329,6 +336,8 @@ impl RtileCore {
             ptm_err_max: 0,
             ptm_err_last: 0,
             ptm_en: false,
+            ptm_last_resp: 0,
+            ptm_manual_pending: false,
             flr_prev: 0,
             flr_pulse: [0; 8],
             flr_pending: 0,
@@ -490,6 +499,7 @@ impl RtileCore {
                 cii_halt: i.cii_halt,
                 cii_override_en: i.cii_override_en,
                 tx_par_bad: i.tx_par_bad && l.link_up,
+                par_st: i.par_status,
                 ptm_manual: i.ptm_manual,
                 ptm_en: self.ptm_en,
                 ptm_valid: l.ptm_valid,
@@ -545,8 +555,16 @@ impl RtileCore {
             // the root complex's master time: the PTM responder of the host answers with it
             self.br.core().host_mail().borrow_mut().ptm_now_ns = now_ns + PTM_MASTER_BASE_NS;
             // a dialogue starts when software enabled PTM and the link is up (the first context), and at every manual update request; one request is in flight at a time
+            // PCIe Base 6.0 6.21.3.1: "Upon receiving a PTM Response, the Upstream Port must wait at least 1 us before issuing another PTM Request Message": a request that comes sooner is
+            // held (the context is invalid from the manual update on: "Hardware deasserts this bit whenever a PTM dialogue is requested")
             let manual = i.ptm_manual && !self.ptm_prev;
-            if self.ptm_en && self.last.link_up && !self.ptm_wait && (self.ptm_n == 0 && self.ptm_t1 == 0 || manual) {
+            if manual && self.ptm_en {
+                self.ptm_manual_pending = true;
+                self.ptm_valid = false;
+            }
+            let spaced = self.ptm_last_resp == 0 || self.cyc >= self.ptm_last_resp + PTM_SPACING_PS / self.cfg.clk_ps;
+            if self.ptm_en && self.last.link_up && !self.ptm_wait && spaced && (self.ptm_n == 0 && self.ptm_t1 == 0 || self.ptm_manual_pending) {
+                self.ptm_manual_pending = false;
                 self.ptm_wait = true;
                 self.ptm_req_cyc = self.cyc;
                 self.ptm_t1 = now_ns + PTM_LOCAL_OFFSET_NS;
@@ -570,6 +588,7 @@ impl RtileCore {
             // (PCIe Base 6.0 Equation 6-2); a Response without timing (the root has no previous dialogue yet) only stores this dialogue's timestamps and asks for the next one at once
             let now_ns = self.cyc * self.cfg.clk_ps / 1000;
             if let Some((data, master, delay)) = o.ptm_resp {
+                self.ptm_last_resp = self.cyc;
                 // (the IP spends PTM_DIALOGUE cycles per dialogue `[I]`: the result is published when they are over; t4 is the arrival)
                 self.ptm_hold = Some((data, master, delay, now_ns + PTM_LOCAL_OFFSET_NS, self.ptm_req_cyc + PTM_DIALOGUE));
             }

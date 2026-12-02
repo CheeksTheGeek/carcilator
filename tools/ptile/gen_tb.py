@@ -165,7 +165,7 @@ def main():
         L.append('  );')
     if par:
         L += ["  // Enable Byte Parity Ports (guide 4.4): the application's TX parity is the parity (the XOR, [I]) of every byte of its buses (+PTILE_PAR_FAULT flips one header parity bit of the first TLP,",
-              '  // of port +PTILE_PAR_FAULT_PORT=<k>, default 0); the IP\'s RX parity is checked against the same function whenever the segment carries data / a header',
+              '  // of port +PTILE_PAR_FAULT_PORT=<k>, default 0); the IP\'s RX parity is checked against the same function whenever the segment carries data / a header (not with +PTILE_RX_PAR_FAULT: the IP\'s own check of the injected corruption, rx_par_err_o, is the rule PT-PA-02)',
               "  reg par_fault_done = 1'b0;", "  integer pfp;", '  initial if (!$value$plusargs("PTILE_PAR_FAULT_PORT=%d", pfp)) pfp = 0;']
         wset = set()
         for k in range(nports):
@@ -187,8 +187,8 @@ def main():
                 rd, rh = q('p0_rx_st_data_o'), q('p0_rx_st_hdr_o')
                 dseg, hseg = wd_ // segs, wh_ // segs
                 sel = f'[{s_}]' if segs > 1 else ''
-                L.append(f"    if ({q('p0_rx_st_valid_o')}{sel} === 1'b1 && {q('p0_rx_st_data_par_o')}[{s_ * dseg // 8} +: {dseg // 8}] !== bpar{dseg}({rd}[{s_ * dseg} +: {dseg}])) begin $display(\"PCIE4: FAIL (RX data parity port {k} segment {s_})\"); $fatal(1); end")
-                L.append(f"    if ({q('p0_rx_st_valid_o')}{sel} === 1'b1 && {q('p0_rx_st_sop_o')}{sel} === 1'b1 && {q('p0_rx_st_hdr_par_o')}[{s_ * hseg // 8} +: {hseg // 8}] !== bpar{hseg}({rh}[{s_ * hseg} +: {hseg}])) begin $display(\"PCIE4: FAIL (RX header parity port {k} segment {s_})\"); $fatal(1); end")
+                L.append(f"    if (!$test$plusargs(\"PTILE_RX_PAR_FAULT\") && {q('p0_rx_st_valid_o')}{sel} === 1'b1 && {q('p0_rx_st_data_par_o')}[{s_ * dseg // 8} +: {dseg // 8}] !== bpar{dseg}({rd}[{s_ * dseg} +: {dseg}])) begin $display(\"PCIE4: FAIL (RX data parity port {k} segment {s_})\"); $fatal(1); end")
+                L.append(f"    if (!$test$plusargs(\"PTILE_RX_PAR_FAULT\") && {q('p0_rx_st_valid_o')}{sel} === 1'b1 && {q('p0_rx_st_sop_o')}{sel} === 1'b1 && {q('p0_rx_st_hdr_par_o')}[{s_ * hseg // 8} +: {hseg // 8}] !== bpar{hseg}({rh}[{s_ * hseg} +: {hseg}])) begin $display(\"PCIE4: FAIL (RX header parity port {k} segment {s_})\"); $fatal(1); end")
             L.append('  end')
     if no_flr:
         L.append("  assign p0_flr_completed_pf_i = 8'd0;")

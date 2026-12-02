@@ -34,6 +34,7 @@ CONFIGS=(
   "eusb2rep|9|62500|eusb2_rep|eusb2_rep.sv"
   "eusb2l0|10|6944|eusb2_l0|eusb2_l0.sv"
   "eusb2hsw|11|1042|eusb2_hsw|eusb2_hsw.sv"
+  "eusb2tp|13|2083|eusb2_tp|eusb2_tp.sv"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -236,6 +237,19 @@ RUNS=(
   "eusb2hsw|FAIL:EUSB-15|+HFAULT=1|"
   "eusb2hsw|FAIL:EUSB-46|+HFAULT=2|"
   "eusb2hsw|FAIL:EUSB-49|+HFAULT=3|"
+  "eusb2tp|PASS|+V2_TP=0|bursts,reads"
+  "eusb2tp|PASS|+V2_TP=1|bursts,reads"
+  "eusb2tp|PASS|+V2_TP=2|bursts,reads"
+  "eusb2tp|PASS|+V2_TP=3|bursts,reads"
+  "eusb2tp|PASS|+V2_TP=4|bursts,reads"
+  "eusb2tp|PASS|+V2_TP=5|bursts,reads"
+  "eusb2tp|FAIL:EUSB-50|+V2_TP=5 +FAULT=1|"
+  "eusb2tp|FAIL:EUSB-50|+V2_TP=5 +FAULT=2|"
+  "eusb2tp|FAIL:EUSB-51|+V2_TP=5 +FAULT=3|"
+  "eusb2tp|FAIL:EUSB-51|+V2_TP=5 +FAULT=4|"
+  "eusb2tp|FAIL:EUSB-52|+V2_TP=5 +FAULT=5|"
+  "eusb2tp|FAIL:EUSB-53|+V2_TP=2 +FAULT=6|"
+  "eusb2tp|FAIL:EUSB-50|+V2_TP=5 +FAULT=7|"
   "eusb2|PASS|+EU_SCEN=1|cms,raps,configs,wakes,resumes"
   "eusb2|PASS|+EU_SCEN=2|raps,configs,wakes"
   "eusb2hs|PASS|+EU_SCEN=1|packets"

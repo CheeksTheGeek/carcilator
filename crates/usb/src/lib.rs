@@ -33,6 +33,8 @@ pub mod eusb2_l0;
 pub mod eusb2_l0_bench;
 pub mod eusb2_rsm;
 pub mod eusb2_sim;
+pub mod eusb2_v2;
+pub mod eusb2_v2_bench;
 pub mod eusb2x_bench;
 pub mod otg;
 pub mod otg_a;

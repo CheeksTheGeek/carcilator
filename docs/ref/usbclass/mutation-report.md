@@ -15,6 +15,23 @@ kill counts as killed). Tests used: `negatives sweeps boundary fuzz grids limits
 
 Final: 1972 mutants, 1953 killed, **19 survivors, every one an equivalent mutant (below), 0 unexplained**.
 
+## Second pass (this tree: packet-level rules, SV devices, harness change)
+
+`tools/usbclass/mutate.sh` now runs every mutant under `prlimit --as=8589934592 -- timeout 900` (`mutate.py --cap`): a timeout or a cap kill is
+KILLED (reason `timeout` / `cap`; none occurred). Files: `cdc.rs msc.rs hid.rs net.rs uac.rs uac4.rs uvc.rs uasp.rs inst.rs pkt.rs`; tests `negatives sweeps
+boundary fuzz grids limits pkt` (+ `pkt_limits` for the rerun).
+
+| Run | Mutants | Killed | Survived | Not compiled | Result file |
+|---|---|---|---|---|---|
+| full | 2009 | 1975 | 31 | 3 | `mutation-results/pass2-all.tsv` |
+| `pkt.rs` after `tests/pkt_limits.rs` (final code) | 36 | 35 | 1 | 1 | `mutation-results/pass2-pkt-final.tsv` |
+| `net.rs:436` `!=` to `==` (the survivor of the first pass, killed by `net_format_mismatch_with_other_issue`) | 1 | 1 | 0 | 0 | `mutation-results/pass2-net436-rerun.tsv` |
+
+The 31 survivors of the full run are the 19 equivalent mutants below (same sites, shifted lines: `msc.rs:143 / 544 / 570`, `inst.rs:398 / 410 / 429 / 699`)
+and 12 in `pkt.rs`, which then had its boundary vectors (`tests/pkt_limits.rs`); on the final code one is left: **`pkt.rs:65` `0` to `1` in
+`got > 0` is equivalent** (the packets counted are all full control packets of at least 8 bytes, so `got > 1` holds whenever `got > 0` does). Total: 20 survivors, all
+equivalent, **0 unexplained**.
+
 ## Real defects the mutation run found
 
 * `inst.rs` MBIM functional descriptor: `wMaxSegmentSize` was read at offset 8 instead of 9 (byte 8 is the high byte of `wMaxControlMessage`). Fixed.

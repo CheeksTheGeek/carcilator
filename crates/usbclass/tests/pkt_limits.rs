@@ -108,6 +108,7 @@ fn pkt5_packet_size_within_one_frame_of_the_nominal() {
     assert!(uac_case(47_999, 47, Rate::Fs).is_empty(), "47 + 1 frame reaches 47.999");
     assert!(uac_case(47_999, 48, Rate::Fs).is_empty());
     assert_eq!(uac_case(47_998, 49, Rate::Fs), vec!["PKT-5"], "49 frames is above 47.998 + 1");
+    assert_eq!(uac_case(47_999, 49, Rate::Fs), vec!["PKT-5"], "49 frames is above 47.999 + 1 by one thousandth");
     assert!(uac_case(47_999, 48, Rate::Fs).is_empty());
     // high speed: bInterval 4 means 8 microframes, so the nominal is the same as at full speed
     assert!(uac_case(48_000, 48, Rate::Hs).is_empty());

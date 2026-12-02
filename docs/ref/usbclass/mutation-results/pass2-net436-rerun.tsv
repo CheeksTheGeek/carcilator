@@ -1,0 +1,1 @@
+crates/usbclass/src/net.rs:436:cmp:!=->==@436:68	crates/usbclass/src/net.rs	436	cmp	NtbHeader	if n.fmt32 != self.fmt32 && n.issues.iter().all(|(r, _)| *r != Rule::NtbHeader) 	!=->==@436:68	KILLED	net_format_mismatch_with_other_issue

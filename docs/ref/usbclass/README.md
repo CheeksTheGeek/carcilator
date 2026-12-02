@@ -108,4 +108,7 @@ Findings (reproducible with `tools/usbclass/run_all.sh oss_cdc oss_cdc_hs`):
 | Billboard, USBTMC, Still Image / MTP | done |
 | open-source RTL (`core_usb_cdc`) on Carcilator FS + HS with fault runs and a 20-seed sweep | done |
 | compliance map | done |
-| mutation | done: 1972 mutants, 19 equivalent survivors explained (`mutation-report.md`) |
+| packet-level device models (`PktDev`) and rules PKT-1 .. PKT-5 with negatives and limit vectors | done |
+| SV reference class devices: MSC BOT + SCSI, HID, CDC-NCM, UVC (iso, bulk), UAC2 on UTMI, FS / HS, PASS, fault runs, 20-seed sweeps | done |
+| open-source UVC core (`yang151-bit/usb2.0-HS-uvc`) run, findings recorded (`oss-search.md`) | done |
+| mutation | done: 2009 + 36 mutants over two passes, 20 equivalent survivors explained, 0 unexplained (`mutation-report.md`) |

@@ -7,8 +7,7 @@ quote and the regex as its `anchor`, and fails when two rules end up on one sent
 both and they are listed together in SHARED, with the reason.
 
 An entry may also carry (overriding the group assignment of spec.py): `intro` / `eff` (the per-rule reading of the revision), `chg` (the
-rule's own change entries: (revision, what, regex[, "removed"])), `note`, `late_ok` (the text exists only in a figure or table the extract
-does not carry, or in a later wording: the anchor first matches after `intro`), `explicit` (clause per revision), `clause_waive`.
+rule's own change entries: (revision, what, regex[, "removed"])), `note`, `explicit` (clause per revision), `clause_waive`.
 """
 
 A = {}
@@ -53,7 +52,7 @@ a("PHY-TOK-03", r"If the TLP is nullified, an EDB Token must be transmitted imme
 a("PHY-TOK-04", r"The TLP Length field is the total amount of information transferred")
 a("PHY-OS-01", r"the 130 bits of the Electrical Idle Exit Ordered Set \(EIEOS\) are a unique bit pattern")
 a("PHY-OS-02", r"An Ordered Set Block contains a Sync Header followed by one Ordered Set")
-a("PHY-OS-03", r"Electrical Idle Ordered Set \(EIOS\) for 8\.0 GT/s and Above Data Rates Symbol Numbers Value", late_ok=True)
+a("PHY-OS-03", r"Table 4-8: Electrical Idle Ordered Set \(EIOS\) for 8\.0 GT/s and Above Data Rates Symbol Numbers Value Description 0-15 66h EIOS Identifier and Payload")
 a("PHY-SDS-01", r"SDS Ordered Set \(for 8\.0 GT/s and Above Data Rate\) Symbol Number Value Description 0 E1")
 a("PHY-SKP-01", r"0 through \(4\*N - 1\) AAh SKP Symbol")
 a("PHY-SKP-02", r"Bit\[6:0\] = LFSR\[22:16\]")
@@ -70,7 +69,7 @@ a("PHY-LBK-01", r"Loopback is entered whenever two consecutive TS1 or TS2 ordere
 a("PHY-LBK-02", r"The loopback master must transmit 16 consecutive TS1 Ordered Sets with the Data Rate field")
 a("PHY-LBK-03", r"The loopback master sends an EIOS for components that support only the 2\.5 GT/s data rate and eight consecutive sets of EIOSs")
 a("PHY-LBK-04", r"The loopback slave must send an EIOS and immediately go to Electrical Idle for 2 ms")
-a("PHY-LBK-05", r"the equalization procedure is only performed on the Lane under test")
+a("PHY-LBK-05", r"If the highest common data rate is 32\.0 GT/s, the equalization_done_32GT_data_rate variable is 0b, and the equalization procedure is to be executed, the 16 consecutive TS1 Ordered Sets transmitted on the Lane under test prior to the data rate change to the highest common data rate must have the bits listed below as follows:.{0,6}The Enhanced Link Behavior Control bits must be set to 01b")
 a("PHY-LBK-06", r"If Loopback\.Entry was entered from Recovery\.Equalization, the EC field of the transmitted TS1 Ordered Sets must be set to 00b")
 a("PHY-LBK-07", r"A Loopback Slave that entered Loopback\.Active from Recovery\.Equalization must transmit")
 a("PHY-LBK-08", r"not under test if the transmit_modified_compliance_pattern_in_loopback variable is set to 1b")
@@ -164,7 +163,7 @@ a("PHY-RTF-10", r"The Retimer is permitted to adjust the length of SKP Ordered S
 a("PHY-RTF-11", r"overwrite the 8\.0 GT/s Transmitter Preset field in EQ TS2 Ordered Sets in the Downstream direction")
 a("PHY-RTF-12", r"If an EIOS is received on a Lane, then the EIOSQ is forwarded on that Lane and only that Lane places its Transmitter in Electrical Idle")
 a("PHY-RTF-13", r"The Retimer must modify the First Retimer Data Parity, or the Second Retimer Data Parity, of the Control SKP Ordered Set")
-a("PHY-RTF-14", r"Lane De-skew is achieved on all Lanes that received two consecutive TS1")
+a("PHY-RTF-14", r"Forwarded Symbols must always be de-skewed when more than one Lane is forwarding Symbols")
 a("PHY-RTF-15", r"Retimer latency shall be less than the following limit, when not operating in SRIS",
   chg=[("5.0", "a 32.0 GT/s row (256 Symbol Times) is added", r"Maximum Latency 32 32 64 128 256"),
        ("6.0", "a 64.0 GT/s row (512 Symbol Times) is added", r"Maximum Latency 32 32 64 128 256 512")])
@@ -228,7 +227,8 @@ a("FC-02", r"The three \(or six\) InitFC1 DLLPs must be transmitted at least onc
 a("FC-03", r"In Flit Mode infinite is indicated with Scale Factor 00b HdrCredits 00h")
 a("FC-04", r"When only a single VC is supported, there is a single .shared. credit pool and VC0 is initialized with zero dedicated credits")
 a("FC-05", r"If UpdateFC DLLPs or Optimized_Update_FCs are sent, the credit value fields must be Clear and must be ignored by the Receiver")
-a("FC-06", r"If Scaled Flow Control is activated, the HdrScale and DataScale fields in the UpdateFCs must match the values advertised during initialization", late_ok=True, note="the sentence is Base 4.0 text (Scaled Flow Control); the Flit checker applies it in Flit Mode, which exists from 6.0")
+a("FC-06", r"If Scaled Flow Control is activated, the HdrScale and DataScale fields in the UpdateFCs must match the values advertised during initialization", intro="4.0", eff="6.0",
+  explicit={"r40": "2.6.1", "r50": "2.6.1"}, note="the sentence is Base 4.0 text (Scaled Flow Control, UpdateFC DLLPs); the Flit checker applies it in Flit Mode, which exists from 6.0")
 a("FC-07", r"On receipt of an UpdateFC releasing shared credit from VC\[i\]")
 a("FC-08", r"Update FCPs or Optimized_Update_FCs for each enabled type of non-infinite FC credit must be scheduled for transmission at least once every 30 .s")
 a("FC-09", r"Equation 2-8 Shared Transmitter Gate")
@@ -273,7 +273,8 @@ shared(["TL-11", "CHK-TL:BeNotContiguous"], r"must enable only bytes that are co
 a("CHK-TL:IoCfgLength", r"Length\[9:0\] must be 00 0000 0001b")
 shared(["CHK-TL:IoCfgTcAttr", "PT-TL-03", "RT-TL-03"], r"TC\[2:0\] must be 000b",
        "the restrictions of I/O and Configuration Requests (TC, Attr) are one list; the AXI4-Stream checker and the Avalon-ST I/O and Configuration class check it")
-a("CHK-TL:IoAddr32", r"I/O Requests route by address, using 32-bit Addressing", late_ok=True)
+a("CHK-TL:IoAddr32", r"I/O Read Requests and I/O Write Requests use the format shown in Figure 2-11",
+  chg=[("2.0", "the I/O Request address rule is written as a sentence", r"I/O Requests route by address, using 32-bit Addressing")])
 shared(["CHK-TL:AtomicLength", "PT-TL-04", "RT-TL-04"], r"For AtomicOp Requests, architected operand sizes and their associated Length field values are specified in Table 2-13",
        "the AtomicOp operand size rule is one sentence; the AXI4-Stream checker and the Avalon-ST AtomicOp class check it")
 a("CHK-TL:AtomicAlign", r"For AtomicOp Requests, the Address must be naturally aligned with the operand size")
@@ -290,8 +291,8 @@ a("CHK-TL:SplitByteCount", r"Byte Count\[11:0\] . The remaining byte count for R
 a("CHK-TL:SplitLowerAddr", r"Lower Address\[6:0\] . lower byte address for starting byte of Completion")
 shared(["CHK-TL:CplStatusReserved", "PT-TL-06", "RT-TL-06"], r"Completions with a Reserved Completion Status value are treated as if the Completion Status was Unsupported Request",
        "the Completion Status rule is one sentence; the AXI4-Stream checker and the Avalon-ST completion field class check it")
-a("CHK-TL:CplNoDataFields", r"This field is set to all 0.s for all types of Completions other than Memory Read Completions", late_ok=True,
-  note="Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract: 'Byte Count' does not occur in it); the prose rule of the field values is the 2.0 text")
+a("CHK-TL:CplNoDataFields", r"For all other types of Completions, the Byte Count (field|value) must be 4",
+  note="the Byte Count half of the rule; the Lower Address half is the next bullet ('set to all 0's for all types of Completions other than Memory Read Completions' in 2.0, 'all remaining types' from 3.0)")
 shared(["CHK-TL:SplitRcb", "PT-TL-07", "RT-TL-07"], r"There is a parameter, R, which determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Completions",
        "the Read Completion Boundary rule is one sentence; the AXI4-Stream checker and the Avalon-ST split class check it")
 a("CHK-TL:CplFirstByteCount", r"Calculating Byte Count from Length and Byte Enables")
@@ -314,12 +315,14 @@ amend("RT-TL-01", chg=[("2.0", "the contiguous Byte Enables rule is added to the
 shared(["PT-FR-08", "RT-FR-05"], r"A TLP that contains a TLP Prefix must have an underlying TLP Header",
        "one sentence: a TLP Prefix is followed by a TLP Header; the P-tile and R-tile checkers each check the prefix word")
 shared(["PT-ID-02", "RT-ID-02"], r"Requester ID and Tag combined form a global identifier for each Transaction within a Hierarchy",
-       "one sentence: Requester ID and Tag identify a Transaction; the P-tile and R-tile checkers each check Tag uniqueness and range", late_ok=True)
+       "one sentence: Requester ID and Tag identify a Transaction; the P-tile and R-tile checkers each check Tag uniqueness and range")
 shared(["PT-ID-05", "RT-ID-05"], r"must handle 10-Bit Tag values correctly, regardless of their 10-Bit Tag Requester Enable bit setting",
        "one sentence: a Completer reflects the 10-bit Tag; the P-tile and R-tile checkers each check it")
 shared(["PT-ID-06", "RT-ID-04", "PT-MP-01"], r"Requesters that do not support 10-Bit Tag Requester capability must set Tag\[9:8\] to 00b",
        "one sentence: a Requester without the 10-Bit Tag Requester capability (disabled, or a port that has none) keeps Tag[9:8] clear; checked by P-tile (PT-ID-06, PT-MP-01) and R-tile (RT-ID-04)")
-a("PT-CF-02", r"Permissible values that can be programmed are indicated by the Max_Read_Request_Size Supported in the Device Capabilities register")
+a("PT-CF-02", r"101b 4096B max payload size 110b Reserved 111b Reserved",
+  explicit={"r10": "5.8.4", "r20": "7.8.4", "r30": "7.8.4", "r40": "7.5.3.4", "r50": "7.5.3.4", "r60": "7.5.3.4"},
+  note="the Max_Payload_Size and Max_Read_Request_Size encodings of Device Control (101b = 4096 B, 110b and 111b Reserved): the tl_cfg bits the checker decodes; link speed and width are the Link Status encodings")
 shared(["PT-FL-01", "RT-FL-01"], r"the Function must complete the FLR within 100 ms",
        "one sentence: the FLR completes within 100 ms; the P-tile and R-tile checkers each check the flr_completed handshake")
 shared(["PT-FL-06", "RT-FL-06"], r"VFs must support Function Level Reset \(FLR\)",
@@ -336,23 +339,33 @@ shared(["PT-RP-02", "RT-RP-02"], r"equal to the bus number assigned to secondary
        "one sentence: Type 0 configuration requests reach the bus below the Root Port; checked by P-tile and R-tile")
 shared(["PT-RP-03", "RT-RP-03"], r"I/O Limit I/O Base 1Ch Memory Limit Memory Base 20h",
        "one figure line: the Type 1 header Memory Base / Limit; checked by P-tile and R-tile")
-a("RT-PT-01", r"A PTM Requester must update its stored t1 timestamp when transmitting a PTM Request Message, even if that transmission is a replay")
+a("RT-PT-01", r"PTM Requesters are permitted to request PTM Master Time only when PTM is enabled",
+  note="the guide pin ptm_manual_update_i (one coreclkout_hip clock) directs the PTM Requester to request PTM Master Time; the Base sentence states the condition (PTM enabled) and leaves the mechanism implementation specific")
 
 
 # ==============================================================================================================================
 # Configuration space rules (pcie4-carc cfgrules). The register definitions are tables and figures of the text extracts: the anchor
 # is the text of the row or sentence that defines the register or field the rule checks.
 # ==============================================================================================================================
-a("CS-HDR-01", r"BIST Header Type Cache Line Size 0Ch")
-a("CS-HDR-02", r"Device ID Vendor ID 00h")
-a("CS-HDR-03", r"Status Command 04h")
-a("CS-HDR-04", r"Capabilities List . Indicates the presence of an extended")
-a("CS-HDR-05", r"Base Address Registers 1Ch 20h 24h Cardbus CIS Pointer 28h")
-a("CS-HDR-06", r"As in PCI 2\.3, the Interrupt Line register communicates interrupt line routing information")
-a("CS-CAP-01", r"Reserved Capabilities Pointer 34h Reserved")
-a("CS-PM-01", r"If the No_Soft_Reset bit is Clear, functional context is not required to be maintained by the Function in the D3hot state", intro="2.0", chg=[],
+# Base 1.0 to 3.0 do not describe the Header Type, Vendor ID and Device ID registers (the figure of the header only places them): they are those of PCI 2.3,
+# which the first sentence of 5.5 adopts; the register text is first written out in 4.0 (7.5.1.1.x)
+shared(["CS-HDR-01", "CS-HDR-02"], r"All registers and fields not described in this section are assumed to have the exact same definition as in PCI 2\.3",
+       "Base 1.0 adopts the PCI 2.3 definition of every register of the header it does not describe (Header Type with the Multi-Function Device bit, Vendor ID, Device ID); 4.0 writes the two registers out")
+amend("CS-HDR-01", chg=[("4.0", "the Header Type register is written out (Header Layout 000 0000b for Type 0, Multi-Function Device bit 7)", r"For Functions that implement a Type 0 Configuration Space header the encoding 000 0000b must be used")])
+amend("CS-HDR-02", chg=[("4.0", "the Vendor ID and Device ID registers are written out (HwInit; Vendor ID FFFFh indicates that no Function is present)", r"a value of FFFFh indicates that no Function is present")])
+a("CS-HDR-03", r"Special Cycle Enable . Does not apply to PCI Express\. Must (RO )?be hardwired to 0",
+  note="the first of the Command bits that do not apply to PCI Express and are hardwired to 0 (Special Cycle Enable, Memory Write and Invalidate, VGA Palette Snoop, IDSEL Stepping, Fast Back-to-Back Enable)")
+a("CS-HDR-04", r"Capabilities List . Indicates the presence of an extended (RO )?capability list item\. Since all PCI Express devices are required to implement the PCI Express capability structure, this bit must be set to 1")
+a("CS-HDR-05", r"The PCI Express-specific interpretation of registers specific to Type 0 PCI 2\.3 Configuration Space Header is defined in this section",
+  chg=[("2.0", "the Base Address Register text is written (Prefetchable bit, 64-bit addressing, 128 B minimum range)", r"A PCI Express Function requesting Memory Space through a BAR must set the BAR.s Prefetchable bit")],
+  note="Base 1.0 adopts the PCI 2.3 Base Address Registers (the memory/IO type bits and the size encoding are PCI 2.3's); the PCI Express additions are first written in 2.0")
+a("CS-HDR-06", r"The Interrupt Pin is a read-only register that identifies the legacy interrupt message\(s\) the device \(or device function\) uses")
+a("CS-CAP-01", r"The PCI Express Capability List register enumerates the PCI Express Capability Structure in the PCI 2\.3 configuration space capability list",
+  chg=[("4.0", "the Capabilities Pointer is written out: the Power Management and PCI Express capability structures must be in the linked list; the bottom two bits are Reserved", r"these structures must be included somewhere in the linked list")])
+a("CS-PM-01", r"Functional context is required to be maintained by Functions in the D3hot state if the No_Soft_Reset field in the PMCSR is Set", intro="2.0", chg=[],
   note="the rule checks PM version 011b and No_Soft_Reset, both first written in Base 2.0 (1.0 has capability version 010b and no No_Soft_Reset bit)")
-a("CS-MSI-01", r"software writes to the Multiple Message Enable field in the MSI Message Control register")
+a("CS-MSI-01", r"Definition of register structure associated with MSI is compatible with PCI 2\.3 specification",
+  chg=[("2.0", "the MSI Capability structure is defined by reference to the PCI Local Bus Specification 3.0 (MSI-X is added)", r"MSI and the MSI Capability structures are defined in the PCI Local Bus Specification")])
 a("CS-PCIE-01", r"Capability Version . Indicates PCI-SIG defined PCI Express RO capability structure version number")
 a("CS-PCIE-02", r"Correctable Error Reporting Enable Max Read Request Size Non-Fatal Error Reporting Enable")
 a("CS-PCIE-03", r"Phantom Functions Enable Unsupported Request Severity Extended Tag Field Enable Max Payload Size")
@@ -381,7 +394,6 @@ a("PIPE-POL-01", r"Otherwise, after a 24 ms timeout the next state is")
 a("PIPE-BCN-01", r"Beacon 30 kHz.500 MHz signal used to exit L2")
 a("PIPE-BCN-02", r"a downstream port must be able to receive a wakeup signal referred to as a Beacon")
 a("PIPE-ASY-01", r"Both Upstream and Downstream Ports are permitted to deactivate mechanisms for electrical idle \(EI\) exit detection and Refclk activity detection if implemented, however both ports must maintain common mode")
-a("PIPE-ASY-02", r"TriState Drive Low or TriState CLKREQ# Up/Downstream Port Enabled Disabled Enabled EI Exit Detect CLKREQ# REFCLK valid valid")
 a("PIPE-REG-01", r"the EC field is set to 01b, and the FS, LF, and Post-cursor Coefficient fields of each Lane are set to values corresponding to the Lane.s current Transmitter settings")
 a("PIPE-REG-03", r"and the FS, LF, and Post-cursor Coefficient fields are set to values corresponding to the Transmitter Preset field")
 a("PIPE-REG-07", r"Transmitter Preset Encoding")
@@ -392,6 +404,8 @@ a("PIPE-REG-15", r"Margin Commands and Corresponding Responses")
 feature(["PIPE-REG-02", "PIPE-REG-04", "PIPE-REG-05", "PIPE-REG-06", "PIPE-REG-09", "PIPE-REG-10", "PIPE-REG-11", "PIPE-REG-12", "PIPE-REG-16"],
         r"Equalization Control",
         "PIPE register handshake of the equalization procedure (write_ack / write_committed sequencing, RxEqEval / RxEqInProgress, LocalPresetIndex): the PIPE specification defines it, Base defines only the equalization it serves")
+feature(["PIPE-ASY-02"], r"L1 PM Substates",
+        "the MAC side of the AsyncPowerChangeAck handshake is PIPE protocol (the PHY holds PhyStatus of a power change between states without PCLK until the MAC acknowledges); Base defines only the L1 PM Substates whose states have no PCLK")
 feature(["PIPE-RATE-02"], r"2\.5 GT/s|2\.5 Gb/s", "PIPE Rate / Width encodings: Base defines the data rates, the encodings are PIPE's",
         chg=[("2.0", "5.0 GT/s is a defined rate (Rate encoding 01b)", r"5\.0 GT/s"),
              ("3.0", "8.0 GT/s is a defined rate (Rate encoding 10b)", r"8\.0 GT/s"),

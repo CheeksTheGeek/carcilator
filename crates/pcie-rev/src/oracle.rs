@@ -57,6 +57,8 @@ pub fn first_rev(id: &str) -> SpecRev {
     if let Some(r) = id.strip_prefix("CHK-TL:") {
         return match r {
             "IoCfgLength" | "IoCfgTcAttr" => V2_0,
+            // the Completion header of Base 1.0 has no Byte Count and no Lower Address field (Figure 2-17): they are first written in 2.0
+            "SplitByteCount" | "SplitLowerAddr" | "CplFirstByteCount" | "CplFirstLowerAddr" | "CplNoDataFields" => V2_0,
             // the contiguous Byte Enables rule is first written in 2.0
             "BeNotContiguous" => V2_0,
             "AtomicLength" | "AtomicAlign" => V3_0,
@@ -76,7 +78,7 @@ pub fn first_rev(id: &str) -> SpecRev {
     }
     // ---- configuration space
     match id {
-        "CS-MSI-01" | "CS-PM-01" | "CS-MSIX-01" | "CS-PCIE-07" | "CS-PCIE-08" | "CS-FLR-01" => V2_0,
+        "CS-PM-01" | "CS-MSIX-01" | "CS-PCIE-07" | "CS-PCIE-08" | "CS-FLR-01" => V2_0,
         "CS-PCIE-05" | "CS-EXT-03" | "CS-SRIOV-01" | "CS-SRIOV-02" | "CS-SRIOV-03" => V3_0,
         _ => V1_0,
     }

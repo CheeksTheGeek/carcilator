@@ -88,7 +88,7 @@ rule(r"PHY-EDS-0[123]", "datablk", "3.0", r"End of Data Stream|EDS token")
 rule(r"PHY-TOK-0[1234]", "datablk", "3.0", r"STP Token|SDP Token|EDB Token")
 rule(r"PHY-OS-0[123]", "osblk", "3.0", r"Ordered Set block|Ordered Set Blocks")
 rule(r"PHY-SDS-01", "sds", "3.0", r"SDS Ordered Set")
-rule(r"PHY-SDS-02", "rec_idle", "4.0", r"Control SKP Ordered Set", anchor_late_ok=True)
+rule(r"PHY-SDS-02", "rec_idle", "4.0", r"Control SKP Ordered Set")
 rule(r"PHY-SKP-0[1-3]", "skp128", "3.0", r"SKP Ordered Set for 128b/130b|Standard SKP Ordered Set")
 rule(r"PHY-SKP-04", "skpsched", "3.0", r"370 to 375 blocks")
 rule(r"PHY-SKP-05", "skp128", "4.0", r"Control SKP Ordered Set")
@@ -210,7 +210,7 @@ rule(r"FC-0[5-7]|FC-09|FC-10", "f_fc", "6.0", r"Shared Credit|shared credit|dedi
 rule(r"FC-08", "f_flit", "6.0", r"Optimized_Update_FC")
 rule(r"LP-.*", "l0p", "6.0", r"L0p")
 rule(r"NG-0[134]", "dlf", "4.0", r"Data Link Feature")
-rule(r"NG-02", "f_feat", "6.0", r"Scaled Flow Control", anchor_late_ok=True, note="Scaled Flow Control and the Feature Supported field exist from 4.0; the Flit Mode rule that Scaled Flow Control is Clear is 6.0 only")
+rule(r"NG-02", "f_feat", "6.0", r"Scaled Flow Control", note="Scaled Flow Control and the Feature Supported field exist from 4.0; the Flit Mode rule that Scaled Flow Control is Clear is 6.0 only")
 
 
 # ------------------------------------------------------------------------------------------------------------------------------
@@ -229,8 +229,8 @@ topic("tl_cto", "Completion Timeout Mechanism", r"^Completion Timeout Mechanism$
 topic("tl_ido", "Attribute field", r"^Transaction Descriptor . Attributes Field$", r10="2.4.3")
 
 rule(r"CHK-TL:(LastBeOnSingleDw|BeZeroOnMultiDw|BeNotContiguous)", "tl_be", "1.0", r"1st DW Byte Enables|First DW Byte Enables")
-rule(r"CHK-TL:IoAddr32", "tl_req", "1.0", r"I/O Requests route by address, using 32-bit Addressing", anchor_late_ok=True,
-     note="Base 1.0 has the I/O Request format with a 32-bit address (Figure 2-15); its prose is the 2.0 sentence")
+rule(r"CHK-TL:IoAddr32", "tl_req", "1.0", r"I/O Read Requests and I/O Write Requests use the format shown in Figure 2-11",
+     note="Base 1.0 states it by the format of its Figure 2-11 (a 3 DW header with Address[31:2]); from 2.0 the sentence is 'I/O Requests route by address, using 32-bit Addressing'")
 rule(r"CHK-TL:(IoCfgLength|IoCfgTcAttr)", "tl_req", "2.0", r"TC\[2:0\] must be 000b",
      note="Base 1.0 has no such list of restrictions for I/O and Configuration requests: the restrictions are first written in 2.0")
 rule(r"CHK-TL:(AtomicLength|AtomicAlign)", "tl_req", "3.0", r"AtomicOp", kind="base",
@@ -242,12 +242,13 @@ rule(r"CHK-TL:CplTimeout", "tl_cto", "1.0", r"Completion Timeout timer must expi
      note="observed on the AXI4-Stream interface (Checker::set_cto): the upper bound of the Completion Timeout range; the limit changes with the revision (Limits::cto_bounds_us)")
 rule(r"CHK-TL:RxTooLarge", "tl_cmn", "1.0", r"Max_Payload_Size",
      chg=[("6.0", "the limit is named Rx_MPS_Limit (Max_Payload_Size or the programmed Rx limit)", r"Rx_MPS_Limit")])
-rule(r"CHK-TL:Rq4kCrossing", "tl_addr", "1.0", r"4096|4 KB|4KB", anchor_late_ok=True)
-rule(r"CHK-TL:(CplDwordCount|SplitByteCount|SplitLowerAddr|CplFirstByteCount|CplFirstLowerAddr|CplNoDataFields|CplKind)", "tl_cpl", "1.0", r"Byte Count|Lower Address|Completion Status", anchor_late_ok=True,
-     note="Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract); the prose rules of the field values are the 2.0 text")
+rule(r"CHK-TL:Rq4kCrossing", "tl_addr", "1.0", r"4096|4 KB|4KB")
+rule(r"CHK-TL:(CplDwordCount|CplKind)", "tl_cpl", "1.0", r"Byte Count|Lower Address|Completion Status")
+rule(r"CHK-TL:(SplitByteCount|SplitLowerAddr|CplFirstByteCount|CplFirstLowerAddr|CplNoDataFields)", "tl_cpl", "2.0", r"Byte Count|Lower Address",
+     note="the Completion header of Base 1.0 (Figure 2-17, page 76 of the PDF) has no Byte Count and no Lower Address field (the DWs are Reserved): the fields and the rules of their values are first written in 2.0")
 rule(r"CHK-TL:CplTcAttr", "tl_cpl", "1.0", r"Completion headers must supply the same values for the Requester ID, Tag, Attribute")
 rule(r"CHK-TL:SplitRcb", "tl_split", "1.0", r"parameter, R, which determines the naturally aligned address boundaries|Read Completion Boundary",
-     chg=[("2.0", "the parameter R (64 B or 128 B for a Root Complex, 128 B for every other element) becomes the Read Completion Boundary (RCB), a Link Control bit", r"Read Completion Boundary")], anchor_late_ok=True)
+     chg=[("2.0", "the parameter R (64 B or 128 B for a Root Complex, 128 B for every other element) becomes the Read Completion Boundary (RCB), a Link Control bit", r"Read Completion Boundary")])
 rule(r"CHK-TL:CplStatusReserved", "tl_cpl", "1.0", r"Configuration Request Retry Status",
      chg=[("6.0", "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", r"RRS")])
 
@@ -271,18 +272,18 @@ rule(r"RT-(FR-(0[1-4789]|1[01])|RD-.*|RX-.*|CR-.*|ID-01|IN-.*|RC-.*|FL-0[2-5]|FL
 rule(r"PT-FR-07|RT-FR-06", "tl_cmn", "1.0", r"Length", note="the data DW count equals the Length field (Length 0 = 1024 DW) in every revision")
 rule(r"PT-FR-08|RT-FR-05", "tl_pfx", "3.0", r"TLP Prefix", note="TLP Prefixes are an ECN to 2.1 contained in Base 3.0")
 rule(r"PT-RX-04|PT-ID-03|RT-ID-03|PT-CF-02", "tl_cmn", "1.0", r"Max_Payload_Size")
-rule(r"PT-ID-02|RT-ID-02", "tl_tag", "1.0", r"Tag", anchor_late_ok=True,
+rule(r"PT-ID-02|RT-ID-02", "tl_tag", "1.0", r"Tag",
      chg=[("4.0", "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", r"10-Bit Tag")])
 rule(r"PT-ID-0[56]|PT-MP-01|RT-ID-0[45]", "tl_tag", "4.0", r"10-Bit Tag")
 rule(r"(PT|RT)-TL-01", "tl_be", "1.0", r"1st DW Byte Enables|First DW Byte Enables")
-rule(r"(PT|RT)-TL-02", "tl_addr", "1.0", r"4096|4 KB|4KB", anchor_late_ok=True)
+rule(r"(PT|RT)-TL-02", "tl_addr", "1.0", r"4096|4 KB|4KB")
 rule(r"(PT|RT)-TL-03", "tl_req", "2.0", r"TC\[2:0\] must be 000b", note="Base 1.0 has no such list of restrictions: first written in 2.0")
 rule(r"(PT|RT)-TL-04", "tl_req", "3.0", r"AtomicOp")
 rule(r"(PT|RT)-TL-05", "tl_msg", "1.0", r"Set_Slot_Power_Limit",
      chg=[("3.0", "LTR and OBFF messages join the fixed-definition messages", r"OBFF")])
 rule(r"(PT|RT)-TL-06", "tl_cpl", "1.0", r"Configuration Request Retry Status",
      chg=[("6.0", "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", r"RRS")])
-rule(r"(PT|RT)-TL-07", "tl_split", "1.0", r"naturally aligned address boundaries|Read Completion Boundary", anchor_late_ok=True)
+rule(r"(PT|RT)-TL-07", "tl_split", "1.0", r"naturally aligned address boundaries|Read Completion Boundary")
 rule(r"(PT|RT)-TL-08", "tl_cpl", "1.0", r"Completion headers must supply the same values for the Requester ID, Tag, Attribute")
 rule(r"(PT|RT)-FL-01", "tl_flr", "2.0", r"Function Level Reset")
 rule(r"(PT|RT)-FL-06|(PT|RT)-VF-0[1-4]", "tl_sriov", "4.0", r"Virtual Function", eff="3.0", note="SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)")
@@ -309,11 +310,11 @@ topic("c_dsn", "Device Serial Number extended capability", r"^Device Serial Numb
 topic("c_ari", "ARI extended capability", r"^ARI Extended Capability$", r30="7.8.7", r40="7.8.7")
 topic("c_sriov", "SR-IOV extended capability", r"^SR-IOV Extended Capability$")
 topic("c_flr", "Function Level Reset", r"^Function.Level Reset \(FLR\)$")
-rule(r"CS-HDR-0[1-46]|CS-CAP-01", "c_hdr", "1.0", r"Header Type|Capabilities Pointer", anchor_late_ok=True)
+rule(r"CS-HDR-0[1-46]|CS-CAP-01", "c_hdr", "1.0", r"Header Type|Capabilities Pointer")
 topic("c_bar", "Base Address Registers", r"^Base Address Registers")
-rule(r"CS-HDR-05", "c_bar", "1.0", r"Base Address Register", anchor_late_ok=True, explicit={10: "5.5.2"})
-rule(r"CS-PM-01", "c_pm", "1.0", r"No_Soft_Reset", chg=[("2.0", "No_Soft_Reset bit and PCI Power Management version 1.2 (PM capability version 011b)", r"No_Soft_Reset")], anchor_late_ok=True)
-rule(r"CS-MSI-01", "c_msi", "2.0", r"Multiple Message Enable", anchor_late_ok=True)
+rule(r"CS-HDR-05", "c_bar", "1.0", r"Base Address Register", explicit={10: "5.5.2"})
+rule(r"CS-PM-01", "c_pm", "1.0", r"No_Soft_Reset")
+rule(r"CS-MSI-01", "c_msi", "1.0", r"MSI Capability", explicit={10: "5.7"})
 rule(r"CS-PCIE-01", "c_pcie", "1.0", r"Capability Version", chg=[("2.0", "Capability Version is 2h (1h in 1.0); software must accept higher versions", r"hardwired to 2h")])
 rule(r"CS-PCIE-0[23]", "c_devctl", "1.0", r"Extended Tag Field Enable|Phantom Functions",
      chg=[("2.0", "Initiate Function Level Reset (bit 15) is added to Device Control (FLR Capable in Device Capabilities)", r"Initiate Function Level Reset")])

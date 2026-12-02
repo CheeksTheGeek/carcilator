@@ -81,7 +81,7 @@ def find(rx, rev, nth=0, pos=False):
     # a sentence ends at ". " and a bullet of a list (the normative unit of the lists) at the next bullet mark
     lo = max(0, m.start() - 150)
     ends = [x.end() for x in re.finditer(r"\. |[\u2022\u25e6\u25aa\u2666\u25a0\u25ba\uf000-\uf0ff] | o (?=[A-Z])", joined[lo:m.start()])]
-    a = lo + ends[-1] if ends else max(0, m.start() - 60)
+    a = lo + ends[-1] if ends else (m.start() if joined[m.start()].isupper() else max(0, m.start() - 60))
     nx = re.search(r"\. |(?<= )[\u2022\u25e6\u25aa\u2666\u25a0\u25ba\uf000-\uf0ff](?= )| o (?=[A-Z])", joined[m.end():m.end() + 150])
     b = m.end() + nx.start() + (1 if nx.group().startswith(".") else 0) if nx else min(len(joined), m.end() + 60)
     t = joined[a:b].strip()
@@ -122,6 +122,16 @@ def clause_ok(c60, cite):
 
 def cat(i):
     return "CHK-TL" if i.startswith("CHK-TL:") else i.split("-")[0]
+
+
+ATTR = re.compile(r"\s(?:RO|RW|RW1C|RWS|RW1CS|ROS|HwInit|RsvdP)(?=\s)")
+BITLOC = re.compile(r"^\d+(?::\d+)?\s+(?=[A-Z])")
+
+
+def tidy(q):
+    """A stored quote without the layout noise of the register tables (the attribute column that interleaves a description, the leading bit location)."""
+    q = re.sub(r"\s+(?:\d+\s+)?PCI Express Base Specification,? Rev.*$", "", q, flags=re.I)
+    return BITLOC.sub("", ATTR.sub("", q)).strip()
 
 
 def rs(s):
@@ -184,7 +194,6 @@ def main():
             anchor = own or feat or (legacy if cat(i) in LEGACY else None)
             if legacy and not own and not feat and cat(i) not in LEGACY:
                 errs.append("%s: group anchor only, no per-rule anchor (tools/pcie-rev/anchors.py)" % i)
-            late_ok = ov.get("late_ok", ru.get("anchor_late_ok"))
             if anchor:
                 qpos = None
                 for r in REVS:
@@ -198,7 +207,7 @@ def main():
                     _, q, ps = find(anchor, first, ov.get("nth", 0), True)
                     quote = LABEL[first] + ": " + q
                     qpos = (first, ps)
-                if first != intro and not late_ok:
+                if first != intro:
                     msg = "anchor of %s first matches in %s, intro says %s (%s)" % (i, LABEL.get(first, "never"), LABEL[intro], counts)
                     (errs if strict else evid).append(msg)
                 evid.append("%-34s %s %s" % (i[:34], " ".join("%4d" % n for n in counts), ru["topic"]))
@@ -226,7 +235,7 @@ def main():
                 errs.append("6.0 clause %s of %s is not among the cited sections: %s" % (cl[5], i, cites.get(i, "")))
             if feat:
                 assert ru.get("kind", "base") in ("pipe", "vendor"), "%s: feature evidence is for PIPE / interface-guide rules only" % i
-            out.append((i, ru.get("kind", "base"), intro, gone, eff, t["key"], cl, ov.get("note", ru.get("note", "")), "" if feat else quote[:150], chg, own or "", quote[:150] if feat else "", ov.get("nth", 0)))
+            out.append((i, ru.get("kind", "base"), intro, gone, eff, t["key"], cl, ov.get("note", ru.get("note", "")), "" if feat else tidy(quote)[:150], chg, own or "", tidy(quote)[:150] if feat else "", ov.get("nth", 0)))
     # one rule, one sentence: a sentence (or an anchor) shared by two rules must be declared (anchors.SHARED) with the reason
     declared = [set(g[0]) for g in anchors.SHARED]
     for k, v in list(sent_of.items()) + [(("anchor", a), v) for a, v in anch_of.items()]:

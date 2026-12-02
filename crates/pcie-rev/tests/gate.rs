@@ -65,7 +65,8 @@ fn every_rule_of_every_catalogue_has_a_history() {
 fn every_entry_is_complete() {
     for h in HISTORY {
         assert!(!h.topic.is_empty(), "{}: no topic", h.id);
-        assert!(h.eff <= h.intro, "{}: eff after intro", h.id);
+        // eff after intro only for a rule of the Flit Mode checker whose Base text predates Flit Mode (FC-06: Scaled Flow Control, Base 4.0; applied in Flit Mode, 6.0)
+        assert!(h.eff <= h.intro || h.id == "FC-06" && h.eff == SpecRev::V6_0, "{}: eff after intro", h.id);
         if let Some(g) = h.gone {
             assert!(g > h.intro, "{}: gone before intro", h.id);
         }

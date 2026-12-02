@@ -128,5 +128,6 @@ Gate run for this report: all 24 clean topologies and all 20 fault runs matched 
 | `tools/wishbone/run_all.sh` | 35 / 35 `ok` |
 | `tools/avalon/run_all.sh` | 54 / 54 `ok` |
 | `tools/tilelink/run_all.sh` | 57 / 57 `ok` |
+| `tools/{amba,wishbone,avalon,tilelink}/test.sh` | cargo test + clippy `-D warnings` of each crate and its `-carc` crate: all four exit 0 |
 | `tools/mutate/logic_check.py` on `logic-mutation-results.tsv` / `logic-explained.tsv` | 2395 killed, 54 survive, 28 CFAIL; 0 unexplained, 0 stale |
 

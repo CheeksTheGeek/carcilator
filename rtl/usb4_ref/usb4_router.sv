@@ -773,11 +773,13 @@ module usb4_router #(
         acs[aidx(a, 4)] = (acs[aidx(a, 4)] & ~32'h40000000) | ((is_dfp(a)) ? 32'h80000000 : 32'h0);
         acs[aidx(a, 9 + 1)] = acs[aidx(a, 9 + 1)] | (32'h7 << 26);
         for (s = 0; s < NSLOT; s = s + 1) if (s_v[s]) s_v[s] = 0;
+        // the credit state of the Link's Paths is gone with the Link
+        for (j = 1; j < HS; j = j + 1) begin ipca[pidx(a, j)] = 0; ipcr[pidx(a, j)] = 0; gdue[pidx(a, j)] = 0; epcc[pidx(a, j)] = 0; epcl[pidx(a, j)] = 0; end
         if (is_dfp(a) && enumerated) post_event(1'b1, a, 1);
         if (!is_dfp(a)) begin
           // Upstream Facing Port disconnected: back to Uninitialized
-          enumerated = 0; rcs[3] = rcs[3] & 32'h7fffffff; rcs[6] = rcs[6] & ~32'h03000000;
-          for (i = 0; i < NADP; i = i + 1) for (j = 1; j < HS; j = j + 1) begin pt0[pidx(i, j)] = 0; pt1[pidx(i, j)] = 0; eact[pidx(i, j)] = 0; end
+          enumerated = 0; rcs[3] = rcs[3] & 32'h7fffffff; rcs[5] = 0; rcs[6] = rcs[6] & ~32'h03000000;
+          for (i = 0; i < NADP; i = i + 1) for (j = 1; j < HS; j = j + 1) begin pt0[pidx(i, j)] = 0; pt1[pidx(i, j)] = 0; eact[pidx(i, j)] = 0; ipca[pidx(i, j)] = 0; ipcr[pidx(i, j)] = 0; gdue[pidx(i, j)] = 0; epcc[pidx(i, j)] = 0; epcl[pidx(i, j)] = 0; end
           for (i = 0; i < 8; i = i + 1) caps[i] = 0;
           evq_n = 0; pn_v = 0; ph_v = 0;
         end

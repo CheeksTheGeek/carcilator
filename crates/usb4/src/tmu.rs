@@ -41,11 +41,6 @@ pub struct FollowUp {
     pub id_freq: i32,
 }
 
-fn put80(d: &mut [u32], i: usize, v: Ts) {
-    // DW i: bits 15:0 = timestamp[79:64] in the low half (RequestTS) ... the layout is per field; the helpers below place [79:64] / [63:32] / [31:0]
-    let _ = (d, i, v);
-}
-
 impl FollowUp {
     /// The payload DWs (15 DWs: 14 fields and the CRC32 over the first 14).
     pub fn dws(&self) -> Vec<u32> {
@@ -78,6 +73,7 @@ impl FollowUp {
     }
 
     /// Parse the payload of a packet with HopID 3 and PDF 1; `Err(())` when the length or CRC is wrong.
+    #[allow(clippy::result_unit_err)]
     pub fn parse(p: &Tlp) -> Result<FollowUp, ()> {
         if p.payload.len() != FOLLOW_UP_LEN || p.pdf != PDF_FOLLOW_UP || p.hop != HOP_TMU || p.supp {
             return Err(());
@@ -271,12 +267,6 @@ impl Handshake {
 /// Synchronization Protocol (TMU_RTR_CS_0 bit 29 = 0) and, for Enhanced Uni-Directional, both Routers are Version 2.
 pub fn tmu_enable_allowed(child_tmu_not_supported: bool, both_v2: bool, enhanced: bool) -> bool {
     !child_tmu_not_supported && (!enhanced || both_v2)
-}
-
-/// Unused helper kept for the doc references of the Follow-Up layout.
-#[doc(hidden)]
-pub fn _layout(d: &mut [u32]) {
-    put80(d, 0, 0);
 }
 
 /// 1 us in the units the TSPacketInterval field counts (microseconds).

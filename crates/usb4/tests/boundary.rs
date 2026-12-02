@@ -9,7 +9,7 @@ use usb4::Rule;
 use usb4::ctrl::{Body, Cs, Ctrl, Route, ev};
 use usb4::net::Dir;
 use usb4::router::{MS, Ps, US};
-use usb4::tlp::{self, GrantRec, Tlp};
+use usb4::tlp::{self, GrantRec};
 
 fn rules(w: &W) -> Vec<Rule> {
     w.c.rules().into_iter().collect()

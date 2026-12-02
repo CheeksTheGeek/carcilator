@@ -140,6 +140,8 @@ pub struct Cm<I: CmIo> {
     pub accepted_hp: u32,
     /// Do not acknowledge Notifications (a test of the retransmission rules).
     pub noack: bool,
+    /// Hot Plug Event Packets are not acknowledged (Router retransmission and one-pending tests).
+    pub noack_hp: bool,
     /// Path Credits Allocated of the flow controlled Paths this CM sets up.
     pub credits: u8,
 }
@@ -164,7 +166,7 @@ pub fn decode_kind(cs2: u32) -> Kind {
 
 impl<I: CmIo> Cm<I> {
     pub fn new(io: I) -> Cm<I> {
-        Cm { io, routers: vec![], tunnels: vec![], events: VecDeque::new(), sn: 0, log: vec![], seq_notif: true, notif_timeout_ms: 10, retry_limit: None, weight: 4, accepted_hp: 0, noack: false, credits: 8 }
+        Cm { io, routers: vec![], tunnels: vec![], events: VecDeque::new(), sn: 0, log: vec![], seq_notif: true, notif_timeout_ms: 10, retry_limit: None, weight: 4, accepted_hp: 0, noack: false, noack_hp: false, credits: 8 }
     }
 
     fn next_sn(&mut self) -> u8 {
@@ -180,7 +182,7 @@ impl<I: CmIo> Cm<I> {
                 let ack = if self.seq_notif { Ctrl { route: r, body: Body::EnhNotifAck { sq: *sq } } } else { Ctrl { route: r, body: Body::NotifAck } };
                 self.io.send(&ack);
             }
-            Body::HotPlug { adp, unplug } => {
+            Body::HotPlug { adp, unplug } if !self.noack_hp => {
                 let ack = ctrl::hot_plug_ack(c.route, *adp, *unplug);
                 self.io.send(&ack);
                 self.accepted_hp += 1;
@@ -335,7 +337,7 @@ impl<I: CmIo> Cm<I> {
         if r6 & rtr::RR == 0 {
             return Err(CmErr::Other("Router Ready not set".into()));
         }
-        let uuid = ((self.read(path, Cs::Router, 0, rtr::UUID_HIGH as u16, 2)?.iter().fold(0u64, |a, v| (a << 32) | *v as u64)) as u64).rotate_left(0);
+        let uuid = (self.read(path, Cs::Router, 0, rtr::UUID_HIGH as u16, 2)?.iter().fold(0u64, |a, v| (a << 32) | *v as u64)).rotate_left(0);
         // Adapters
         let mut adapters = vec![];
         let mut next_hop = BTreeMap::new();
@@ -657,7 +659,7 @@ impl<I: CmIo> Cm<I> {
             if let Body::HotPlug { adp, unplug: true } = c.body {
                 let mut base = vec![];
                 for l in 0..7 {
-                    let a = c.route.level(l) as u8;
+                    let a = c.route.level(l);
                     if a == 0 {
                         break;
                     }
@@ -678,10 +680,7 @@ impl<I: CmIo> Cm<I> {
         let end = self.io.now() + d;
         while self.io.now() < end {
             let left = end - self.io.now();
-            match self.io.recv(left.min(MS)) {
-                Some(c) => self.on_packet(c),
-                None => {}
-            }
+            if let Some(c) = self.io.recv(left.min(MS)) { self.on_packet(c) }
         }
     }
 }

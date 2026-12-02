@@ -299,11 +299,10 @@ impl ProtoChk {
                 }
                 st.open = false;
             }
-            usb3::PDF_NDP | usb3::PDF_TP => {
-                if gen_t && p.payload.len() >= 16 {
+            usb3::PDF_NDP | usb3::PDF_TP
+                if gen_t && p.payload.len() >= 16 => {
                     Self::gent(p, f);
                 }
-            }
             _ => {}
         }
     }

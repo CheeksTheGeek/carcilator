@@ -110,7 +110,7 @@ pub fn parse_e2e(p: &Tlp) -> Option<(u32, bool)> {
 /// The Frame CRC field bytes as they sit in the End of Frame payload: bits 7:0 of the CRC in bits 31:24 of the field (12.3.2.1), i.e. big endian bytes of the CRC.
 pub fn frame_crc_bytes(frame: &[u8]) -> [u8; 4] {
     let mut f = frame.to_vec();
-    while f.len() % 4 != 0 {
+    while !f.len().is_multiple_of(4) {
         f.push(0);
     }
     codec::crc32c(&f).to_be_bytes()
@@ -221,7 +221,7 @@ impl Nhi {
         let mut out = vec![];
         while self.tx[r].enabled && self.tx[r].cons != self.tx[r].prod {
             let ring = self.tx[r].clone();
-            if ring.e2e && (ring.limit.wrapping_sub(ring.consumed) % E2E_MOD == 0 || ring.limit.wrapping_sub(ring.consumed) % E2E_MOD >= E2E_MOD / 2) {
+            if ring.e2e && (ring.limit.wrapping_sub(ring.consumed).is_multiple_of(E2E_MOD) || ring.limit.wrapping_sub(ring.consumed) % E2E_MOD >= E2E_MOD / 2) {
                 break;
             }
             let d = self.tx_desc(r, ring.cons);

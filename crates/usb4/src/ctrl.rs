@@ -218,7 +218,7 @@ pub fn decode(t: &Tlp) -> Decoded {
         dws.push(u32::from_le_bytes(b));
     }
     let bad = Decoded { ctrl: None, crc_ok: false, len_ok: false, rsvd_ok: true, dws: dws.clone() };
-    if dws.len() < 3 || t.payload.len() % 4 != 0 {
+    if dws.len() < 3 || !t.payload.len().is_multiple_of(4) {
         return bad;
     }
     let n = dws.len();

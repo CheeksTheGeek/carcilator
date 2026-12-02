@@ -171,7 +171,7 @@ impl Router {
                 if idx > MAX_CAP_INDEX {
                     return self.finish_op(true, ST_FAIL);
                 }
-                let sup = |i: u8| i >= 1 && i <= CAP_RETRY_LIMIT;
+                let sup = |i: u8| (1..=CAP_RETRY_LIMIT).contains(&i);
                 if idx == 0 {
                     for dw in 0..16 {
                         self.set_data(dw, 0);
@@ -224,7 +224,7 @@ impl Router {
                 for (i, (p, n)) in params.iter().enumerate() {
                     self.set_data(i, *p as u32 | ((*n as u32) << 16));
                 }
-                let lane = if self.caps_enabled[CAP_BUF_PER_PORT as usize] { (self.meta() & 0x3f) as u32 } else { 0 };
+                let lane = if self.caps_enabled[CAP_BUF_PER_PORT as usize] { self.meta() & 0x3f } else { 0 };
                 self.set_meta(params.len() as u32 | (lane << 8));
                 self.finish_op(true, ST_OK);
             }

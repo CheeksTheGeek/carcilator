@@ -223,11 +223,10 @@ pub fn check(img: &[u8]) -> Vec<Defect> {
                         }
                     }
                 }
-                gtype::PRODUCT => {
-                    if el != 15 {
+                gtype::PRODUCT
+                    if el != 15 => {
                         d.push(Defect::FixedLength);
                     }
-                }
                 _ => {}
             }
         }

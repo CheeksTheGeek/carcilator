@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use usb4::Rule;
 use usb4::cfg::{PathEntry, adp, rtr};
-use usb4::chk::{Checker, Proto};
+use usb4::chk::Proto;
 use usb4::chk_proto::TsKind;
 use usb4::drom::{self, Drom};
 use usb4::ids;
@@ -14,7 +14,6 @@ use usb4::{dp, nhi, pcie, usb3};
 use usb4::codec;
 use usb4::ctrl::{Body, Cs, Ctrl, Route, ev};
 use usb4::net::Dir;
-use usb4::router::{MS, Ps, US};
 use usb4::tlp::{self, GrantRec, Tlp};
 
 mod common;

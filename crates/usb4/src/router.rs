@@ -163,7 +163,7 @@ fn mkvec<T: Clone>(v: T) -> Vec<T> {
 
 impl Adapter {
     fn new(kind: Kind, number: u8, spec: &RouterSpec) -> Adapter {
-        let max_in = if kind == Kind::HostInterface { spec.max_in_hopid } else { spec.max_in_hopid };
+        let max_in = spec.max_in_hopid;
         let p = AdpParams { kind, number, max_in_hopid: max_in, max_out_hopid: max_in, total_buffers: spec.buffers, counter_sets: if kind.is_lane() { spec.counter_sets } else { 0 } };
         let cs = adapter_space(&p);
         let mut paths = PathSpace::new(kind, max_in);
@@ -560,9 +560,7 @@ impl Router {
         let is_lane = a.kind.is_lane();
         if is_lane && (e.ifc || e.ise) {
             // flow controlled: a buffer must have space (5.3.2.1.2)
-            let cap = if e.ifc && !e.ise {
-                e.credits as usize
-            } else if e.ifc {
+            let cap = if e.ifc {
                 e.credits as usize
             } else {
                 ((a.cs.regs[adp::CS_5] >> 22) & 0x7f) as usize

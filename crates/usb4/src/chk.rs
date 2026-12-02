@@ -380,7 +380,7 @@ impl Checker {
 
     fn grant(&mut self, link: usize, dir: Dir, p: &Tlp) {
         let nrec = if p.payload.len() == 256 { 64 } else { p.payload.len() / 4 };
-        if p.hop != 1 || p.supp || p.pdf != 1 || p.payload.is_empty() || p.payload.len() % 4 != 0 || nrec > 64 {
+        if p.hop != 1 || p.supp || p.pdf != 1 || p.payload.is_empty() || !p.payload.len().is_multiple_of(4) || nrec > 64 {
             self.v(Rule::GrantFormat, format!("Credit Grant Packet with {} payload bytes", p.payload.len()));
             return;
         }
@@ -577,7 +577,7 @@ impl Checker {
         let depth = Checker::levels(route) as usize;
         (0..depth).any(|k| {
             let prefix: u64 = route.topo & ((1u64 << (8 * k)) - 1);
-            let lvl = route.level(k) as u8;
+            let lvl = route.level(k);
             self.routers.get(&prefix).is_some_and(|r| r.enumerated && r.locked.get(&lvl).copied().unwrap_or(false))
         })
     }
@@ -593,7 +593,7 @@ impl Checker {
         let depth = Checker::levels(&c.route) as usize;
         for k in 0..depth {
             let prefix: u64 = c.route.topo & ((1u64 << (8 * k)) - 1);
-            let lvl = c.route.level(k) as u8;
+            let lvl = c.route.level(k);
             if self.routers.get(&prefix).and_then(|r| r.locked.get(&lvl)).copied().unwrap_or(false) && self.routers.get(&prefix).is_some_and(|r| r.enumerated) {
                 return Expect::Err(ev::ERR_LOCK);
             }
@@ -748,7 +748,7 @@ impl Checker {
                     self.vcm(Rule::EnumSingleWrite, format!("enumerating write covers DW{}..DW{}", addr, addr as usize + data.len() - 1));
                 }
                 if single {
-                    let depth = ((at(rtr::CS_1) >> 20) & 7) as u32;
+                    let depth = (at(rtr::CS_1) >> 20) & 7;
                     let topo_w = ((at(rtr::TOPO_HIGH) & 0x00ff_ffff) as u64) << 32 | at(rtr::TOPO_LOW) as u64;
                     let up_ok = rv.upstream.is_none_or(|u| ((at(rtr::CS_1) >> 8) & 0x3f) as u8 == u);
                     if depth != Checker::levels(&c.route) || topo_w != topo || !up_ok || at(rtr::CS_4) & 0xff == 0 {
@@ -829,7 +829,7 @@ impl Checker {
     }
 
     fn path_write(&mut self, topo: u64, adp_n: u8, addr: u16, data: &[u32]) {
-        let aligned = addr % 2 == 0 && data.len() % 2 == 0 && !data.is_empty();
+        let aligned = addr.is_multiple_of(2) && data.len().is_multiple_of(2) && !data.is_empty();
         let host_up = self.routers.get(&topo).and_then(|r| r.upstream);
         if !aligned {
             self.vcm(Rule::PathEntryRanges, format!("Path write at DW {addr} size {} does not cover whole entries", data.len()));
@@ -1027,11 +1027,10 @@ impl Checker {
             }
             return;
         }
-        if code == ev::ROP_CMPLT && info == 0 {
-            if let Some(op) = self.routers.get_mut(&topo).and_then(|r| r.op.as_mut()) {
+        if code == ev::ROP_CMPLT && info == 0
+            && let Some(op) = self.routers.get_mut(&topo).and_then(|r| r.op.as_mut()) {
                 op.4 = true;
             }
-        }
         if !ev::needs_ack(code) {
             return;
         }

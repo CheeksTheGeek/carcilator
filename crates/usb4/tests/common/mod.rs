@@ -103,7 +103,7 @@ impl W {
     /// A DROM image read through DROM Read Router Operations (16 DWs at a time).
     pub fn drom_read(&mut self, path: &[u8], img: &[u8]) {
         let mut padded = img.to_vec();
-        while padded.len() % 4 != 0 {
+        while !padded.len().is_multiple_of(4) {
             padded.push(0);
         }
         let words: Vec<u32> = padded.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();

@@ -79,6 +79,9 @@ pub fn plan_of(t: &Tunnel, id: u32, kind: Kind, count: u32, seed: u64, fault: u3
     Plan { id, kind, dirs: t.paths.iter().zip(protos).map(|(p, pr)| ends_of(p, pr)).collect(), count, seed, fault }
 }
 
+/// Packets in flight per direction (sent, not yet received at the far end).
+const MAX_INFLIGHT: usize = 6;
+
 struct Active {
     plan: Plan,
     sent: Vec<u32>,
@@ -147,7 +150,7 @@ impl Traffic {
             self.bad += 1;
             return replies;
         };
-        for a in self.active.iter_mut() {
+        for a in self.active.iter_mut().filter(|a| !a.signalled) {
             for d in 0..a.plan.dirs.len() {
                 if a.plan.dirs[d].dst == stream {
                     match a.expect[d].pop_front() {
@@ -198,7 +201,8 @@ impl Traffic {
                     }
                     continue;
                 }
-                if a.sent[d] >= a.plan.count || t < a.next_t[d] {
+                // the Protocol Adapter of the reference Router has no back pressure on its stream port and its packet slots are finite: keep a few packets in flight per direction
+                if a.sent[d] >= a.plan.count || t < a.next_t[d] || a.expect[d].len() >= MAX_INFLIGHT {
                     continue;
                 }
                 let e = a.plan.dirs[d].clone();

@@ -230,7 +230,7 @@ fn nhi_frame_mode_padding_and_single_buffer() {
     assert!(n.rx_packet(&pk[0]));
     assert_eq!(n.mem.read(0x9000, 5), [1, 2, 3, 4, 5]);
     // a Frame larger than the Data Buffer sets Buffer Overflow (12.4.2.1)
-    n.mem.write(0xa000, &vec![7u8; 100]);
+    n.mem.write(0xa000, &[7u8; 100]);
     n.post_tx(0, nhi::TxDesc { addr: 0xa000, len: 100, eof_pdf: 2, sof_pdf: 1, rs: true, ..Default::default() });
     n.post_rx(0, nhi::RxDesc::posted(0xb000, 0));
     for p in n.tx_run(0) {

@@ -219,7 +219,7 @@ pub fn check_block(b: &[u32]) -> Vec<BlockDefect> {
         return vec![BlockDefect::Header];
     }
     let rl = b[1] as usize;
-    if rl % 4 != 0 || 2 + rl > b.len() {
+    if !rl.is_multiple_of(4) || 2 + rl > b.len() {
         return vec![BlockDefect::RootLength];
     }
     let mut seen = [false; 3];
@@ -242,9 +242,7 @@ pub fn check_block(b: &[u32]) -> Vec<BlockDefect> {
             }
             0x64 | 0x74 | 0x44 => {
                 let off = val as usize;
-                if off < 2 + rl || off + size > b.len() {
-                    v.push(BlockDefect::Entry);
-                } else if ty == 0x74 && (size == 0 || b[off + size - 1] >> 24 != 0) {
+                if off < 2 + rl || off + size > b.len() || (ty == 0x74 && (size == 0 || b[off + size - 1] >> 24 != 0)) {
                     v.push(BlockDefect::Entry);
                 }
             }

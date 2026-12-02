@@ -19,7 +19,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use usb4::chk::{Checker, Proto};
-use usb4::cm::{Cm, CmIo, PathHop};
+use usb4::cm::{Cm, CmIo};
 use usb4::ctrl::{Body, Ctrl};
 use usb4::net::Dir;
 use usb4::nhi::{Nhi, RxDesc, RxRing, TxDesc, TxRing};
@@ -30,7 +30,6 @@ use usb4::tlp::Tlp;
 pub mod traffic;
 
 use traffic::{Plan, Traffic};
-use usb4::cm::CmErr as _CmErr;
 
 /// The local streams: (name, router index in enumeration order, Adapter Number).
 pub const LOCALS: [(&str, usize, u8); 9] = [("h_pcie", 0, 4), ("h_usb3", 0, 5), ("h_dp", 0, 6), ("d1_pcie", 1, 5), ("d1_usb3", 1, 7), ("d2_pcie", 2, 3), ("d2_usb3", 2, 4), ("d2_dp", 2, 5), ("d2_aux", 2, 6)];
@@ -146,15 +145,6 @@ impl CmIo for ChanIo {
     }
 }
 
-fn path_hops_to_declares(hops: &[PathHop], routers: &[Vec<u8>]) -> Vec<(usize, Dir, u8)> {
-    // link n joins router n and router n + 1 of the chain (host, dev1, dev2); a hop from router r to r + 1 uses link r Down, from r + 1 to r link r Up
-    let _ = routers;
-    let mut v = vec![];
-    for h in hops {
-        let _ = h;
-    }
-    v
-}
 
 /// What a run does (plusargs of the foreign module).
 #[derive(Clone, Debug)]
@@ -174,6 +164,8 @@ pub struct Opts {
     pub tun: u32,
     /// A defect of the traffic source (traffic.rs), 0: none.
     pub tfault: u32,
+    /// How long the traffic of a tunnel may take in simulated ms (`+USB4_TRAFFIC_MS`).
+    pub traffic_ms: u64,
     pub notmu: bool,
 }
 
@@ -201,7 +193,7 @@ fn run_tunnel(cm: &mut Cm<ChanIo>, o: &Opts, kind: traffic::Kind, dev: usize, id
     let plan = traffic::plan_of(&cm.tunnels[t], id, kind, count, o.seed ^ rng.next_u64(), fault);
     let plan_links: Vec<(usize, Dir, u8)> = plan.declares().iter().map(|(l, d, h, _)| (*l, *d, *h)).collect();
     cm.io.acts.push(Act::Traffic(plan));
-    if !cm.io.wait_traffic(id, 600 * MS) {
+    if !cm.io.wait_traffic(id, o.traffic_ms * MS) {
         return Err(format!("{name} traffic did not finish"));
     }
     if o.hold > 0 {
@@ -255,6 +247,7 @@ fn cm_main(io: ChanIo, o: Opts) -> Result<Summary, String> {
     }
     if o.scen == 1 {
         // hot unplug of the last Router and plug again, then a tunnel through it
+        cm.noack_hp = o.noack;
         cm.io.acts.push(Act::Link(1, false));
         cm.pump(40 * MS);
         let gone = cm.handle_hotplug();
@@ -409,6 +402,7 @@ impl Foreign for Usb4Env {
             credits: num("USB4_CREDITS=", 8) as u8,
             tun: init.plusarg("USB4_TUN=").map_or(1, |v| v.split(',').fold(0, |a, t| a | match t { "pcie" => 1, "usb3" => 2, "dp" => 4, "all" => 7, _ => 0 })),
             tfault: num("USB4_TFAULT=", 0) as u32,
+            traffic_ms: num("USB4_TRAFFIC_MS=", 600) as u64,
             notmu: init.test_plusarg("USB4_NOTMU"),
         };
         let burst = o.burst;
@@ -675,6 +669,5 @@ impl Usb4Env {
 
 #[allow(dead_code)]
 fn unused(_: &Body) {
-    let _ = path_hops_to_declares(&[], &[]);
     let _ = stream_of(0, 0);
 }

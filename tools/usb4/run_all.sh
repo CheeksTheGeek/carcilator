@@ -33,6 +33,7 @@ RUNS=(
   "base|PASS|+USB4_BURST +USB4_CREDITS=2 +USB4_PKTS=60|$BASE,pcie_ok>=120"
   "base|PASS|+USB4_HOLD=70 +USB4_PKTS=10|$BASE,pcie_ok>=20,syncs>=2"
   "base|PASS|+USB4_SCEN=1 +USB4_PKTS=10|$BASE,pcie_ok>=40,tunnels>=2"
+  "base|PASS|+USB4_SCEN=1 +USB4_NOACK +USB4_PKTS=10|routers>=3,drom_ok>=2,tunnels>=2,pcie_ok>=40,hp_retx>=2"
   "base|PASS|+USB4_SCEN=2|routers>=3,drom_ok>=2"
   "base|PASS|+USB4_SCEN=3 +STIM=2 +USB4_PKTS=10|$BASE,acks>=2"
   "base|PASS|+USB4_SCEN=3 +STIM=1 +USB4_NOACK +USB4_RETRY=2 +USB4_PKTS=10|$BASE,notif_retx>=2"
@@ -65,7 +66,7 @@ RUNS=(
   "base|FAIL:U4-N8|+FAULT=13 +USB4_SCEN=3 +STIM=2 +USB4_PKTS=10"
   "base|FAIL:U4-R2|+FAULT=14 +USB4_SCEN=2"
   "base|FAIL:U4-R4|+FAULT=15 +USB4_SCEN=2"
-  "base|FAIL:U4-N6|+FAULT=16 +USB4_SCEN=1 +USB4_PKTS=10"
+  "base|FAIL:U4-N6|+FAULT=16 +USB4_SCEN=1 +USB4_NOACK +USB4_PKTS=10"
   "base|FAIL:U4-O4|+FAULT=17"
 )
 

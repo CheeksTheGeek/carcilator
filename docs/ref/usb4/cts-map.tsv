@@ -78,7 +78,7 @@ protocol	6.002	DFP Downstream-Bound Control Packet Test	run:+USB4_SCEN=2;rule:U4
 protocol	6.003	Read/Write Errors Test	rule:U4-R2;rule:U4-R3;rule:U4-R5;test:max_length_read_and_read_write_errors
 protocol	6.004	Bad CRC Test (Hosts and Hubs Only)	rule:U4-C1;run:+FAULT=7
 protocol	6.005	Notification Acknowledgement Test (Hosts and Hubs Only)	rule:U4-N2;rule:U4-N3;rule:U4-N4;rule:U4-N8;rule:U4-N9;run:+USB4_SCEN=3 +STIM=2 +USB4_PKTS=10;run:+USB4_SCEN=3 +STIM=1 +USB4_NOACK +USB4_RETRY=2 +USB4_PKTS=10
-protocol	6.006	Hot Plug Event Acknowledgement Test (Hosts and Hubs Only)	rule:U4-N6;rule:U4-N7;run:+FAULT=12;run:+FAULT=16 +USB4_SCEN=1 +USB4_PKTS=10
+protocol	6.006	Hot Plug Event Acknowledgement Test (Hosts and Hubs Only)	rule:U4-N6;rule:U4-N7;run:+FAULT=12;run:+FAULT=16 +USB4_SCEN=1 +USB4_NOACK +USB4_PKTS=10
 protocol	6.007	Uninitialized Router Hot Plug Test (Hosts and Hubs Only)	test:hot_plug_events_wait_for_enumeration;test:a_router_that_is_not_enumerated_answers_only_router_space_requests
 protocol	6.008	Control Packet Forwarding Timing Test (Hubs Only)	rule:U4-C7;run:+FAULT=8
 protocol	6.009	Max Length Read Test	test:max_length_read_and_read_write_errors

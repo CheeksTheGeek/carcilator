@@ -96,6 +96,15 @@ fn rand_ev(r: &mut Prng) -> Ev {
 }
 
 #[test]
+fn random_extended_descriptors_never_panic() {
+    let mut r = Prng::new(77);
+    for n in 0..2000 {
+        let mut vs = usbclass::rules::Vs::default();
+        usbclass::uac4::validate_ext(&r.bytes(n % 200), &mut vs);
+    }
+}
+
+#[test]
 fn random_damage_and_traffic_never_panic() {
     let mut r = Prng::new(0xC1A55);
     for cfg in configs() {

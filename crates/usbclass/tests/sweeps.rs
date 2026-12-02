@@ -67,6 +67,16 @@ fn recorded<F: usbclass::dev::Function>(f: F, rate: Rate, go: impl FnOnce(&mut u
 }
 
 #[test]
+fn uac4_extended_descriptors() {
+    let run = |d: &[u8]| {
+        let mut vs = usbclass::rules::Vs::default();
+        usbclass::uac4::validate_ext(d, &mut vs);
+        vs.rules().iter().map(|r| r.id()).collect::<Vec<_>>().join(",")
+    };
+    golden("uac4_ext", &common::sweep::bytes_sweep(&usbclass::uac4::ext_model(), run));
+}
+
+#[test]
 fn thin_classes() {
     use usb::link::block_on;
     use usbclass::inst::*;

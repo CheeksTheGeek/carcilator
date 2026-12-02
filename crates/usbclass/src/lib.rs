@@ -23,6 +23,7 @@ pub mod prog;
 pub mod scsi;
 pub mod rules;
 pub mod uac;
+pub mod uac4;
 pub mod uasp;
 pub mod uvc;
 pub mod walk;

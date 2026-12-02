@@ -494,8 +494,22 @@ fn inst_r(r: Rule) -> Vec<&'static str> {
     }
 }
 
+fn uac4_r() -> Vec<&'static str> {
+    let mut vs = usbclass::rules::Vs::default();
+    usbclass::uac4::validate_ext(&usbclass::uac4::ext_model(), &mut vs);
+    assert!(vs.list.is_empty(), "{:?}", vs.list);
+    let mut vs = usbclass::rules::Vs::default();
+    // duplicate wDescriptorID: the second descriptor takes the first one's ID
+    let mut dup = usbclass::uac4::ext_model();
+    dup[22 + 6] = dup[6];
+    dup[22 + 7] = dup[7];
+    usbclass::uac4::validate_ext(&dup, &mut vs);
+    vs.rules().iter().map(|r| r.id()).collect()
+}
+
 fn neg(r: Rule) -> Vec<&'static str> {
     match r {
+        Rule::UacExt => uac4_r(),
         Rule::BbBos
         | Rule::BbCap
         | Rule::BbIface

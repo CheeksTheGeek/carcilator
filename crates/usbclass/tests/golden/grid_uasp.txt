@@ -1,5 +1,5 @@
-1499 cases, digest b4b86355faa54c78
-   255  []
+1499 cases, digest 11132ba6a93369de
+   181  []
     20  [UASP-2]
      8  [UASP-3]
    327  [UASP-4]
@@ -7,8 +7,9 @@
      2  [UASP-4,UASP-6]
      1  [UASP-4,UASP-7]
      1  [UASP-4,UASP-9]
-   324  [UASP-5]
-   324  [UASP-5,UASP-8]
-    12  [UASP-6]
+   398  [UASP-5]
+     2  [UASP-5,UASP-6]
+   396  [UASP-5,UASP-8]
+    10  [UASP-6]
      6  [UASP-7]
-   216  [UASP-8]
+   144  [UASP-8]

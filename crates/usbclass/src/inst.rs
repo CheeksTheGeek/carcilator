@@ -764,7 +764,7 @@ pub fn validate_mbim(cfg: &Cfg, vs: &mut Vs) {
         }
         for d in m {
             let b = B(d);
-            if b.len() != 12 || b.u16(3) != 0x0100 || b.u16(5) < 64 || b.u16(8) < 2048 {
+            if b.len() != 12 || b.u16(3) != 0x0100 || b.u16(5) < 64 || b.u16(9) < 2048 {
                 vs.viol(Rule::MbimDesc, format!("interface {}: MBIM functional descriptor {d:02x?}", f.num));
             }
         }
@@ -817,7 +817,7 @@ impl Function for MbimFn {
         let mut p = vec![0x00, 0x01];
         p.extend_from_slice(&wmax.to_le_bytes());
         p.extend_from_slice(&[16, 128]);
-        p.extend_from_slice(&1500u16.to_le_bytes());
+        p.extend_from_slice(&2048u16.to_le_bytes());
         p.push(0);
         v.extend(func(fsub::MBIM, &p));
         v.extend(ep_desc(0x81, 3, 16, 8));

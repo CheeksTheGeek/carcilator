@@ -25,8 +25,16 @@ use usbclass::xfer::{Ev, Rate, XErr};
 
 const HS: Rate = Rate::Hs;
 
+fn auto_rate(cfg: &[u8]) -> Rate {
+    if cfg.windows(2).any(|w| w == [6, 0x30]) { Rate::Ss } else { HS }
+}
+
 fn run_t(cfg: &[u8], evs: &[(u64, Ev)]) -> String {
-    let mut c = Checker::for_config(cfg);
+    run_tr(cfg, auto_rate(cfg), evs)
+}
+
+fn run_tr(cfg: &[u8], rate: Rate, evs: &[(u64, Ev)]) -> String {
+    let mut c = Checker::for_config_at(cfg, rate);
     for (t, e) in evs {
         c.ev(*t, e);
     }
@@ -35,8 +43,12 @@ fn run_t(cfg: &[u8], evs: &[(u64, Ev)]) -> String {
 }
 
 fn run(cfg: &[u8], evs: &[Ev]) -> String {
+    run_r(cfg, auto_rate(cfg), evs)
+}
+
+fn run_r(cfg: &[u8], rate: Rate, evs: &[Ev]) -> String {
     let t: Vec<(u64, Ev)> = evs.iter().enumerate().map(|(k, e)| (1000 * (k as u64 + 1), e.clone())).collect();
-    run_t(cfg, &t)
+    run_tr(cfg, rate, &t)
 }
 
 /// A grid result: the verdict histogram and a digest over every line.
@@ -482,19 +494,19 @@ fn uac_grids() {
                     ctl(Setup::new(0x21, 0x01, 0x0100, 4 << 8, 4), &rate.to_le_bytes(), Ok(vec![])),
                     ctl(Setup::new(0xA1, 0x81, 0x0100, 4 << 8, 4), &[], Ok(got.to_le_bytes().to_vec())),
                 ];
-                g.add(format!("clk {rate} {got} {range_hi}"), run(&v2, &evs));
+                g.add(format!("clk {rate} {got} {range_hi}"), run_r(&v2, HS, &evs));
                 // the UAC1 endpoint control with a 3-byte rate
                 let evs1 = vec![
                     ctl(Setup::new(0x22, 0x01, 0x0100, 0x81, 3), &rate.to_le_bytes()[..3], Ok(vec![])),
                     ctl(Setup::new(0xA2, 0x81, 0x0100, 0x81, 3), &[], Ok(got.to_le_bytes()[..3].to_vec())),
                 ];
-                g.add(format!("ep {rate} {got}"), run(&v1, &evs1));
+                g.add(format!("ep {rate} {got}"), run_r(&v1, Rate::Fs, &evs1));
             }
         }
     }
     for bm in [0x20u8, 0x21, 0x22, 0x23, 0x25, 0x2F] {
-        g.add(format!("bm {bm:x}"), run(&v1, &[ctl(Setup::new(bm, 0x01, 0x0100, 0x81, 7), &[0; 3], Ok(vec![]))]));
-        g.add(format!("bm2 {bm:x}"), run(&v2, &[ctl(Setup::new(bm, 0x01, 0x0100, 4 << 8, 7), &[0; 3], Ok(vec![]))]));
+        g.add(format!("bm {bm:x}"), run_r(&v1, Rate::Fs, &[ctl(Setup::new(bm, 0x01, 0x0100, 0x81, 7), &[0; 3], Ok(vec![]))]));
+        g.add(format!("bm2 {bm:x}"), run_r(&v2, HS, &[ctl(Setup::new(bm, 0x01, 0x0100, 4 << 8, 7), &[0; 3], Ok(vec![]))]));
     }
     golden("grid_uac_clock", &g.out());
     // feedback values
@@ -512,7 +524,7 @@ fn uac_grids() {
                             Ev::SetIf { iface: 1, alt: 1, res: Ok(()) },
                             Ev::IsoIn { ep: 0x82, res: Some(d) },
                         ];
-                        g.add(format!("fb {hs} {rate} {f} {off} {len}"), run(cfg, &evs));
+                        g.add(format!("fb {hs} {rate} {f} {off} {len}"), run_r(cfg, if hs { HS } else { Rate::Fs }, &evs));
                     }
                 }
             }
@@ -522,7 +534,7 @@ fn uac_grids() {
     // isochronous packet sizes against wMaxPacketSize (392 bytes)
     let mut g = Grid::default();
     for n in [0usize, 1, 3, 4, 388, 392, 393, 396] {
-        g.add(format!("iso {n}"), run(&v2, &[Ev::SetIf { iface: 1, alt: 1, res: Ok(()) }, Ev::IsoOut { ep: 1, data: vec![0; n] }]));
+        g.add(format!("iso {n}"), run_r(&v2, HS, &[Ev::SetIf { iface: 1, alt: 1, res: Ok(()) }, Ev::IsoOut { ep: 1, data: vec![0; n] }]));
     }
     golden("grid_uac_iso", &g.out());
     // format descriptors

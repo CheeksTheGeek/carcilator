@@ -53,6 +53,14 @@ impl Checker {
         c
     }
 
+    /// A checker for a known configuration on a bus of speed `rate`.
+    pub fn for_config_at(raw: &[u8], rate: crate::xfer::Rate) -> Checker {
+        let mut c = Checker::new();
+        c.ev(0, &Ev::Rate(rate));
+        c.ev(0, &Ev::Config(raw.to_vec()));
+        c
+    }
+
     pub fn ev(&mut self, t: Ps, e: &Ev) {
         self.events += 1;
         self.vs.t = t;

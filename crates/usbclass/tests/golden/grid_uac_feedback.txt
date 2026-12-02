@@ -1,3 +1,3 @@
-720 cases, digest 1983c3b1d63a0b11
-    36  []
-   684  [UAC-8]
+720 cases, digest be5879af6f6aa90a
+    72  []
+   648  [UAC-8]

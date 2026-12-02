@@ -18,7 +18,7 @@
 //! * `U3-H11` **RemoteWake**: wake-up signaling of a device behind a hub (10.10): answered by the hub within 1 us when its upstream link is awake, propagated to the upstream port within 1 ms when
 //!   that link is in U3, and the downstream wake-up completed within 400 us of the upstream link's return to U0.
 //! * `U3-H13` **HeaderBuffer**: the header packet buffers of 10.7.4: with `HubCfg::q_probe` set the hub holds at least that many (8) header packets for a downstream port whose link cannot take
-//!   them yet before the first is sent on, and a header packet for a port that is free is routed at once (within 2 us, defined here) although packets for another port wait.
+//!   them yet before the first is sent on, and a header packet for a port that is free is routed at once (within 1 us, defined here) although packets for another port wait.
 //! * `U3-H14` **SspArbitration**: with `HubCfg::port_mbps` set (a SuperSpeedPlus hub, 10.8.6) the packet the hub sends on its upstream port is the one the arbitration of 10.8.6.2 / 10.8.6.4
 //!   names among those buffered (a header received at least 60 ns before): a TP before any DP, a periodic DP before an asynchronous one, the weighted round robin of `selectPacket()` by the
 //!   weights of the ports for asynchronous DPs.
@@ -42,8 +42,8 @@ pub const T_HUB_DELAY_PS: u64 = 400_000;
 pub const T_DOWN_LINK_STATE_CHANGE_PS: u64 = 400_000;
 pub const T_JITTER_PS: u64 = 8_000;
 pub const FORWARD_WINDOW_PS: u64 = 25_000_000;
-/// A header packet for a free port is routed within 2 us although packets for a blocked port wait (10.7.4, defined here).
-pub const HOL_WINDOW_PS: u64 = 2_000_000;
+/// A header packet for a free port is routed within 1 us (2.5 x tHubDelay) although packets for a blocked port wait (10.7.4, defined here).
+pub const HOL_WINDOW_PS: u64 = 1_000_000;
 /// tHubDriveRemoteWakeDownstream 1 us, tHubPropRemoteWakeUpstream 1 ms, tHubDriveResume 400 us (Table 10-19); a burst is seen when it ends: 300 us (defined here).
 pub const T_DRIVE_REMOTE_WAKE_PS: u64 = 1_000_000;
 pub const T_PROP_REMOTE_WAKE_PS: u64 = 1_000_000_000;
@@ -526,7 +526,9 @@ impl HubChecker {
             let got = self.up[i].port;
             let key = self.up[i].key;
             let got_class = if ty(&key) == TYPE_TP { crate::ssp::Class::Tp } else if periodic(&key) { crate::ssp::Class::Periodic } else { crate::ssp::Class::Async };
-            if got != want || got_class != class {
+            // 10.8.6.2: "there is no specific ordering requirement for TPs buffered from different downstream ports": any port's TP will do; the arbiter's state follows the packet that was sent
+            let port_matters = class != crate::ssp::Class::Tp;
+            if (port_matters && got != want) || got_class != class {
                 self.flag(Rule::SspArbitration, t0, format!("the hub sent a {got_class:?} packet of port {} upstream, the arbitration of 10.8.6 names the {class:?} packet of port {}", got + 1, want + 1));
             }
         }
@@ -698,7 +700,7 @@ impl HubChecker {
                 // the hub sends a packet down port p: it has to be one that was routed there
                 if let Some(i) = self.down.iter().position(|q| same(&q.key, dw) && q.port == p && !q.itp && !q.seen_down) {
                     // the first PING that comes out after a burst waited for the link (10.7.4): the hub held at least `q_probe` header packets for the port by then
-                    if self.cfg.q_probe > 0 && self.down[i].ping && !self.ports[p].probe_done && self.ports[p].peak > 1 {
+                    if self.cfg.q_probe > 0 && p == 0 && self.down[i].ping && !self.ports[p].probe_done && self.ports[p].peak > 1 {
                         self.ports[p].probe_done = true;
                         let peak = self.ports[p].peak;
                         if peak < self.cfg.q_probe {
@@ -710,11 +712,14 @@ impl HubChecker {
                         (q.t1, q.ux, q.ping, q.woke)
                     };
                     let d = t0.saturating_sub(t1);
-                    if !ux && !*dl && !*df && woke {
+                    if self.down[i].hol && d > HOL_WINDOW_PS {
+                        // a packet for a port whose link is up waited behind the packets of a blocked port (10.7.4: a separate queue for each port): late, whether marked delayed or not
+                        self.flag(Rule::HeaderBuffer, *t0, format!("a header packet for port {} (link in U0) was routed {} ns after it was received although a packet for another port had been waiting: the packets for the blocked port hold it up", p + 1, d / 1000));
+                    } else if !ux && !*dl && !*df && woke {
                         self.max_delay_ps = self.max_delay_ps.max(d);
                     }
                     self.forwarded += 1;
-                    if !ux && woke && d > T_HUB_DELAY_PS && !*dl && !*df {
+                    if !self.down[i].hol && !ux && woke && d > T_HUB_DELAY_PS && !*dl && !*df {
                         self.flag(Rule::HubDelay, *t0, format!("a header packet was sent down port {} {} ns after its last symbol was received, tHubDelay is 400 ns, and it is not marked delayed", p + 1, d / 1000));
                     }
                     if ux && !*df {
@@ -764,14 +769,17 @@ impl HubChecker {
         while i < self.down.len() {
             let q = self.down[i].clone();
             if q.hol && !q.seen_down && now > q.t1 + HOL_WINDOW_PS {
-                self.flag(Rule::HeaderBuffer, now, format!("a header packet for port {} (link in U0) was not routed within 2 us although a packet for another port had been waiting: the packets for the blocked port hold it up", q.port + 1));
-                self.down.remove(i);
+                self.flag(Rule::HeaderBuffer, now, format!("a header packet for port {} (link in U0) was not routed within 1 us although a packet for another port had been waiting: the packets for the blocked port hold it up", q.port + 1));
+                // judged once: the packet may still come out later, and then it is neither late again nor unrouted
+                self.down[i].hol = false;
+                self.down[i].woke = false;
+                i += 1;
                 continue;
             }
             let win = if q.ux || q.hol || !q.woke { UX_WINDOW_PS } else { FORWARD_WINDOW_PS };
             if now > q.t1 + win && !q.seen_down && !q.itp && (!q.ux || q.seen_up) {
                 if !q.ux {
-                    self.flag(Rule::HubRoute, now, format!("a packet routed to port {} (link in U0) was not forwarded within 25 us", q.port + 1));
+                    self.flag(Rule::HubRoute, now, format!("a packet routed to port {} (link in U0) was not forwarded within 25 us (header {:08x?})", q.port + 1, q.key));
                 } else {
                     self.flag(Rule::DeferredHeader, now, format!("the deferred header packet for port {} was not queued downstream", q.port + 1));
                 }

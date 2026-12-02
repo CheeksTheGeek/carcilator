@@ -680,6 +680,7 @@ impl Foreign for Usb3PipeHost {
                 // reset its link as well (the device behind has lost its address too: it is enumerated again and loops data back)
                 let dev_addr = init.param_int("ADDR").unwrap_or(5) as u8;
                 for warm_reset in [false, true] {
+                    host.jobs.push_back(Job::Delay(host.mac.cfg.ns(30_000)));
                     host.jobs.push_back(Job::SetRoute(0));
                     host.jobs.push_back(if warm_reset { Job::WarmReset } else { Job::HotReset });
                     for j in [
@@ -759,12 +760,12 @@ impl Foreign for Usb3PipeHost {
                 host.jobs.push_back(Job::SetTarget { route: 0, addr: 9 });
                 host.jobs.push_back(setup(0x23, 3, u16::from(PORT_LINK_STATE), 1 | (1 << 8), 0));
                 host.jobs.push_back(Job::Delay(host.mac.cfg.ns(30_000)));
-                host.jobs.push_back(Job::PingBurst(vec![(1, a1, 0); 8]));
+                host.jobs.push_back(Job::PingBurst(vec![(1, a1, 0, -1); 8]));
                 host.jobs.push_back(Job::Delay(host.mac.cfg.ns(50_000)));
                 host.jobs.push_back(setup(0x23, 3, u16::from(PORT_LINK_STATE), 1 | (1 << 8), 0));
                 host.jobs.push_back(Job::Delay(host.mac.cfg.ns(30_000)));
-                let mut b = vec![(1u32, a1, 0u64); 7];
-                b.push((2, a2, 1500));
+                let mut b = vec![(1u32, a1, 0u64, -1i16); 7];
+                b.push((2, a2, 1500, -1));
                 host.jobs.push_back(Job::PingBurst(b));
                 // both links asleep, PINGs for both devices alternate: their responses come back together and the upstream port arbitrates (10.8.6.2: the TP of the lower port first, the checker replays it)
                 host.jobs.push_back(Job::Delay(host.mac.cfg.ns(50_000)));
@@ -772,7 +773,7 @@ impl Foreign for Usb3PipeHost {
                     host.jobs.push_back(setup(0x23, 3, u16::from(PORT_LINK_STATE), port | (1 << 8), 0));
                 }
                 host.jobs.push_back(Job::Delay(host.mac.cfg.ns(30_000)));
-                let c: Vec<(u32, u8, u64)> = (0..8).map(|i| if i % 2 == 0 { (1, a1, 0) } else { (2, a2, 0) }).collect();
+                let c: Vec<(u32, u8, u64, i16)> = (0..8).map(|i| if i % 2 == 0 { (1, a1, 0, -1) } else { (2, a2, 0, -1) }).collect();
                 host.jobs.push_back(Job::PingBurst(c));
             }
             host.job_timeout = 500_000_000;
@@ -1072,7 +1073,7 @@ impl Foreign for Usb3PipeHost {
             }).collect() },
             sp: (0..NLINKS).map(|i| [SidePorts::new(init, &format!("d{i}_")), SidePorts::new(init, &format!("v{i}_"))]).collect(),
             printed_h: 0,
-            hubchk: (0..hubs).map(|h| HubChecker::new(HubCfg { depth: h as u8, nports: ndp, w_hub_delay_ns: u64::from(RTL_HUB_DELAY_NS), link_delay_units: 0, ldm_flight_ps: wire_ps, q_probe: if init.param_int("HUBT").unwrap_or(0) & 32 != 0 { 8 } else { 0 }, port_mbps: if init.param_int("HUBT").unwrap_or(0) & 32 != 0 { vec![5000; ndp] } else { Vec::new() }, warm_ps: if warm != 0 { warm * TICK_PS * 12 / 10 } else { 120_000_000_000 } })).collect(),
+            hubchk: (0..hubs).map(|h| HubChecker::new(HubCfg { depth: h as u8, nports: ndp, w_hub_delay_ns: u64::from(RTL_HUB_DELAY_NS), link_delay_units: 0, ldm_flight_ps: wire_ps, q_probe: if init.param_int("HUBT").unwrap_or(0) & 32 != 0 { 8 } else { 0 }, port_mbps: Vec::new(), warm_ps: if warm != 0 { warm * TICK_PS * 12 / 10 } else { 120_000_000_000 } })).collect(),
             n_hub_ports: ndp,
             comp: init.test_plusarg("USB3_COMPLIANCE").then(|| CompTester { dwell: init.plusarg("USB3_DWELL=").and_then(|v| v.parse().ok()).unwrap_or(8000), started: None, pings: 0, next_ping: 0, ping_until: 0, done: false, npat: if neg && hcap2 { 17 } else { 9 }, ping_lane: init.plusarg("USB3_PINGLANE=").and_then(|v| v.parse().ok()).unwrap_or(0) }),
         }

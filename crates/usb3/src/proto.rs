@@ -1075,7 +1075,7 @@ pub enum Job {
     ExpectIn(Vec<u8>),
     /// PING header packets, one for each (route string, device address, earliest time in ns after the start of the job) given, sent at once (the link's credits pace them) to endpoint 1: the job is done when every PING_RESPONSE is back
     /// (README 7.48: header packets for a downstream port that cannot take them yet).
-    PingBurst(Vec<(u32, u8, u64)>),
+    PingBurst(Vec<(u32, u8, u64, i16)>),
     /// An IN request (ACK TP, NumP 1) to endpoint 1 that is not waited for (README 7.48, the hub's Status Change endpoint): an NRDY / ERDY answer is counted (`HostStats::armed_nrdy`,
     /// `armed_erdy`), data is taken by a later `BulkIn`.
     InArm,
@@ -1163,7 +1163,7 @@ enum Cur {
     In { expect: Vec<u8>, got: Vec<u8>, seq: u8, requested: bool, waiting_erdy: bool, done: bool, ux_nrdy: Option<Ux>, reset_nrdy: bool },
     Ux(Ux),
     Delay(u64),
-    Pings { left: VecDeque<(u32, u8, u64)>, expect: u32, got: u32, start: u64 },
+    Pings { left: VecDeque<(u32, u8, u64, i16)>, expect: u32, got: u32, start: u64 },
     WaitErdy(u32),
     HotReset(u32),
     WarmReset(u32),
@@ -1913,7 +1913,7 @@ impl Host {
                 Job::WaitLink(l) => self.cur = Some(Cur::WaitLink(l)),
                 Job::WaitU0 => self.cur = Some(Cur::WaitU0),
                 Job::PingBurst(v) => {
-                    let n = v.len() as u32;
+                    let n = v.iter().filter(|e| e.3 < 0).count() as u32;
                     self.cur = Some(Cur::Pings { left: v.into(), expect: n, got: 0, start: now });
                 }
                 Job::InArm => {
@@ -1929,9 +1929,11 @@ impl Host {
                 Job::Delay(n) => self.cur = Some(Cur::Delay(now + n)),
                 Job::SetRoute(r) => {
                     // a device that was not enumerated before: no address, and the endpoint sequence numbers start again (9.4.5: a new configuration)
+                    // the sequence numbers of the target left are kept (a second device is enumerated later, the first goes on); what is stored for the new route is gone with the device's reset
+                    self.seqs.insert((self.mac.tx_route, self.addr), (self.bulk_in_seq, self.bulk_out_seq));
+                    self.seqs.retain(|k, _| k.0 != r);
                     self.mac.tx_route = r;
                     self.addr = 0;
-                    self.seqs.clear();
                     self.bulk_out_seq = 0;
                     self.bulk_in_seq = 0;
                     self.stream_seq = 0;
@@ -2076,11 +2078,12 @@ impl Host {
                 }
             }
             Cur::Pings { left, expect, got, start } => {
-                while let Some(&(route, a, off)) = left.front() {
+                while let Some(&(route, a, off, seq)) = left.front() {
                     if now < *start + self.mac.cfg.ns(off) {
                         break;
                     }
-                    let t = Tp { sub: SUB_PING, addr: a, ep: 1, dir_in: true, route, ..Default::default() };
+                    // seq < 0: a PING; else an ACK TP asking for one data packet of the IN endpoint with that sequence number (the answer is not collected: README 7.48)
+                    let t = if seq < 0 { Tp { sub: SUB_PING, addr: a, ep: 1, dir_in: true, route, ..Default::default() } } else { Tp { sub: SUB_ACK, addr: a, ep: 1, dir_in: true, nump: 1, seq: seq as u8, route, ..Default::default() } };
                     if !self.mac.send(Pkt::Tp(t), None) {
                         break;
                     }

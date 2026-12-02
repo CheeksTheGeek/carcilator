@@ -3825,7 +3825,7 @@ module usb3_dev_pipe #(
     fw_avail <= (rx_dpp_n > 2047) ? 11'd2047 : rx_dpp_n[10:0]; fw_end <= fw_wait && q_n > 0 && q_dend[q_rd]; fw_err <= fw_wait && q_n > 0 && q_bad[q_rd];
     fw_data <= rx_dpp[fw_addr];
     fw2_v <= fw2_vr; fw2_hdr <= fw2_hdr_r; fw2_port <= fw2_port_r; fw2_df <= fw2_dfr; fw2_depth <= fw2_depth_r; fw2_vr = 0;
-    fi_ready <= (st == S_U0) && !tx_pend && !out_valid && got_adv && got_cred;
+    fi_ready <= (st == S_U0) && !tx_pend && !out_valid && got_adv && got_cred && (u_idx >= u_len) && !dpp_follow;   // not while the payload of the last packet is still being sent (its buffer is in use)
     hub_power <= hub_power_r; hub_reset <= ps_rst & ~ps_bh;
     itp_o_v <= itp_pulse; itp_o_ts <= itp_f_ts; itp_o_corr <= itp_f_corr; itp_o_rxc <= itp_f_rxc; itp_pulse = 0;
     hub_depth_o <= hub_depth; hub_go_o <= hub_go_r; hub_go_vo <= hub_go_vr; hub_go_vr = 0;

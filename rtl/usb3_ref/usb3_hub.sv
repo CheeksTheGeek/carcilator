@@ -534,14 +534,9 @@ module usb3_hub #(
       if ((gnt & e_want) == {(NDP+1){1'b0}}) gnt <= {(NDP+1){1'b0}};
     end else begin
       // pick: non-data first
-      // the TP of a lower port before that of a higher one (10.8.6.2 leaves the order among ports open); fault 121: the highest port first (U3-H14)
-      if (fault == 7'd121) begin
-        for (gi = 0; gi <= NDP; gi = gi + 1) if (e_want[gi] && !e_nd[gi]) gnt <= ({(NDP+1){1'b0}} | (1 << gi));
-        for (gi = 0; gi <= NDP; gi = gi + 1) if (e_want[gi] && e_nd[gi]) gnt <= ({(NDP+1){1'b0}} | (1 << gi));
-      end else begin
+      // a TP before a data packet, the lowest port first (10.9.4.4.3: "prioritize a non-data header over a data packet header", otherwise not specified)
       for (gi = NDP; gi >= 0; gi = gi - 1) if (e_want[gi] && !e_nd[gi]) gnt <= ({(NDP+1){1'b0}} | (1 << gi));
       for (gi = NDP; gi >= 0; gi = gi - 1) if (e_want[gi] && e_nd[gi]) gnt <= ({(NDP+1){1'b0}} | (1 << gi));
-      end
     end
   end
   generate for (p = 0; p < NDP; p = p + 1) begin : g_up

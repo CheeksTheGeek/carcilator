@@ -35,7 +35,8 @@ ROLES = {'x16': ('ep', 'rp'), 'x8': ('ep',), '2x8': ('ep',), '4x4': ('rp',)}
 # TLP Bypass (guide 3.3, Tbl 41; "UP = upstream port; DN = downstream port"): X16: UP | DN; X8 (the x8x8 IP): UP/UP, UP/DN, EP*/UP, UP/EP*, DN/DN; X4: UP/UP/UP/UP, DN/DN/DN/DN.
 # "(*) TLP Bypass is not enabled in Endpoint mode": the Endpoint port of EP/UP and UP/EP is not modelled (gen_shell.py refuses it, see ptile-shell.md PS13).
 BP_ROLES = ('up', 'dn')
-BP_TOPOLOGIES = {'x16': (('up',), ('dn',)), '2x8': (('up', 'up'), ('up', 'dn'), ('dn', 'dn')), '4x4': (('up',) * 4, ('dn',) * 4)}
+# Tbl 41 x8: UP/UP, UP/DN, EP*/UP, UP/EP*, DN/DN ("(*) TLP Bypass is not enabled in Endpoint mode": that port is an ordinary Endpoint, Tbl 85 "TLP Bypass Off : Endpoint")
+BP_TOPOLOGIES = {'x16': (('up',), ('dn',)), '2x8': (('up', 'up'), ('up', 'dn'), ('ep', 'up'), ('up', 'ep'), ('dn', 'dn')), '4x4': (('up',) * 4, ('dn',) * 4)}
 # rows a TLP Bypass port does not have: "EP", "RP" and "EP/RP" rows of the tables (the error interface's app_err_*, the completion timeout interface: "EP/RP"; the EP-only rows are EP_ONLY,
 # the Root Port rows RP_ONLY); `app_init_rst_i` is "RP/BP" (Downstream), `rx_st_tlp_abort_o` "bypass mode only" (both)
 NOT_BP = {'p0_app_err_valid_i', 'p0_app_err_hdr_i', 'p0_app_err_info_i', 'p0_app_err_func_num_i', 'p0_cpl_timeout_o', 'p0_cpl_timeout_avmm_clk_i', 'p0_cpl_timeout_avmm_read_i',
@@ -321,8 +322,8 @@ def gen_ports_md():
         L.append(f"| `{m}` | {len(BIF[m])} | {', '.join(BIF[m])} | {LANES[m]} | {len(ports(m))} |")
     L += ['', '## TLP Bypass (`"ptile_port_mode": "tl_bypass_upstream"` / `"tl_bypass_downstream"`; guide 3.3, Tbl 41, Appendix D)', '',
           'The IP does not process the TLPs it receives (Configuration TLPs included): they go to the application, which is the Transaction Layer ("In TLP Bypass mode, the Hard IP forwards the received',
-          'Type0/1 Configuration TLPs ...", 4.4); what the application sends is not tracked. Topologies (Tbl 41): x16: UP or DN; x8x8 (`2x8`): UP/UP, UP/DN, DN/DN (the guide also lists EP*/UP and UP/EP*:',
-          '"(*) TLP Bypass is not enabled in Endpoint mode", the Endpoint port next to a Bypass port is **not modelled**); x4x4x4x4 (`4x4`): UP/UP/UP/UP or DN/DN/DN/DN. The Port Mode is per port in a TLP Bypass IP',
+          'Type0/1 Configuration TLPs ...", 4.4); what the application sends is not tracked. Topologies (Tbl 41): x16: UP or DN; x8x8 (`2x8`): UP/UP, UP/DN, DN/DN and the two entries with an Endpoint,',
+          'EP*/UP and UP/EP* ("(*) TLP Bypass is not enabled in Endpoint mode": the port is an ordinary Endpoint, Tbl 85 "TLP Bypass Off : Endpoint": modelled, one signature for both ports, see ptile-shell.md PS14); x4x4x4x4 (`4x4`): UP/UP/UP/UP or DN/DN/DN/DN. The Port Mode is per port in a TLP Bypass IP',
           '(`port<k>_ptile_port_mode`), one role for every port in every other IP. Absent in both roles: the EP-only rows (`app_int_i`, `msi_pnd_*`, `flr_*`, 10-bit tag enables, CII, VF error flags), the Root Port rows',
           '(`int_status_o`, `apps_pm_xmt_turnoff_i`, hot plug), the EP/RP error and completion timeout interfaces ("EP/RP", Tbl 67 / 68); Downstream has `app_init_rst_i` ("RP/BP"); `rx_st_tlp_abort_o` ("bypass',
           'mode only") is present and tied 0 (no ECRC check in TLP Bypass); the Hard IP reconfiguration interface is the "User Avalon-MM interface" of 3.3.3 (the Lite PCIe configuration space, TLPBYPASS_ERR_EN / _STATUS',

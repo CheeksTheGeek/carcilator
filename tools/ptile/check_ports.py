@@ -34,7 +34,6 @@ def check(path, mode):
     errs = []
     sriov = 'p0_vf_err_poisonedwrreq_s0_o' in text
     cii = 'p0_cii_req_o' in text
-    opt = tuple(g for g, probe in (('abort', 'p0_rx_st_tlp_abort_o'), ('parity', 'p0_rx_par_err_o')) if re.search(r'\b' + probe + r'\b', text))
     rp = 'p0_int_status_o' in text
     hp = 'p0_sys_atten_button_pressed_i' in text
     roles = None
@@ -42,6 +41,9 @@ def check(path, mode):
     if m_roles:
         roles = m_roles.group(1).split()
         rp = roles[0] == 'rp'
+    # the optional groups the configuration enabled: seen on a port whose role does not have them anyway (a TLP Bypass port always has the abort output)
+    probe_ports = [k for k in range(len(P.BIF[mode])) if roles is None or roles[k] not in P.BP_ROLES] or [0]
+    opt = tuple(g for g, probe in (('abort', 'rx_st_tlp_abort_o'), ('parity', 'rx_par_err_o')) if any(re.search(r'\bp%d_%s\b' % (k, probe), text) for k in probe_ports))
     want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, False, roles, opt)]
     mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])]
     if len(mods) != 1:

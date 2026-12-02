@@ -61,6 +61,8 @@ pub struct PtileCfg {
     pub strip_ecrc: bool,
     pub bp_fault: u8,
     pub bp_probes: bool,
+    /// `+PTILE_WB_LIMIT=<cycles>`: the checker's bound for the write-back of a Configuration write (PT-BP-08).
+    pub wb_limit: Option<u64>,
 }
 
 impl PtileCfg {
@@ -74,7 +76,7 @@ impl PtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false, hot_plug: false, parity: false, small_credits: false, bp: 0, strip_ecrc: false, bp_fault: 0, bp_probes: true }
+        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false, hot_plug: false, parity: false, small_credits: false, bp: 0, strip_ecrc: false, bp_fault: 0, bp_probes: true, wb_limit: None }
     }
 }
 

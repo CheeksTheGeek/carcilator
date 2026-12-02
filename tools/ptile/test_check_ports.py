@@ -29,10 +29,10 @@ def main():
             'drop a port': lambda ls: ls[:i_port + 3] + ls[i_port + 4:],
             'change a width': lambda ls: [l.replace('wire [255:0] p0_rx_st_hdr_o', 'wire [254:0] p0_rx_st_hdr_o').replace('wire [127:0] p0_rx_st_hdr_o', 'wire [126:0] p0_rx_st_hdr_o') for l in ls],
             'flip a direction': lambda ls: [l.replace('output wire p0_link_up_o', 'input wire p0_link_up_o') for l in ls],
-            'drop a tie': lambda ls: [l for l in ls if not l.startswith('  assign p0_serr_out_o')],
+            'drop a tie': lambda ls: [l for l in ls if not l.startswith('  assign p0_hip_enter_err_mode_o')],
             'duplicate a tie': lambda ls: ls[:-1] + ["  assign p0_link_up_o = 1'd0;"] + ls[-1:],
             'swap two ports': lambda ls: ls[:i_port + 1] + [ls[i_port + 2], ls[i_port + 1]] + ls[i_port + 3:],
-            'drop a header tie entry': lambda ls: [l for l in ls if not l.startswith('//   p0_serr_out_o')],
+            'drop a header tie entry': lambda ls: [l for l in ls if not l.startswith('//   p0_hip_enter_err_mode_o')],
         }
         if 'p0_rx_st_data_par_o' in text and 'g_p0_rx_st_data_par_o' in text:   # (shell-generated parity; the core-driven parity of `parity_enabled` has its own rules)
             # the optional byte parity group: the generated parity must be the XOR of its own bus, bit per byte
@@ -72,7 +72,9 @@ def main():
         ({'ptile_mode': '4x4', 'ptile_port_mode': U, 'port1_ptile_port_mode': D}, 'Tbl 41 has x16 UP | DN'),                   # x4x4x4x4 mixed
         ({'ptile_mode': 'x8', 'ptile_port_mode': U}, 'Tbl 41 has x16 UP | DN'),                                                # a single x8 is not a Bypass topology
         ({'ptile_mode': '2x8', 'ptile_port_mode': D, 'port1_ptile_port_mode': U}, 'Tbl 41 has x16 UP | DN'),                 # DN/UP is not in Tbl 41
-        ({'ptile_mode': '2x8', 'ptile_port_mode': U, 'port1_ptile_port_mode': 'endpoint'}, 'Endpoint port of a Bypass IP is not modelled'),
+        ({'ptile_mode': '2x8', 'ptile_port_mode': D, 'port1_ptile_port_mode': 'endpoint'}, 'only next to an Upstream port of the x8x8 mode'),       # Tbl 41 / 85: the Endpoint is next to an Upstream port only
+        ({'ptile_mode': '2x8', 'ptile_port_mode': 'endpoint', 'port1_ptile_port_mode': D}, 'only next to an Upstream port of the x8x8 mode'),
+        ({'ptile_mode': '4x4', 'ptile_port_mode': U, 'port1_ptile_port_mode': 'endpoint'}, 'Tbl 41 has x16 UP | DN'),                              # no Endpoint in x4x4x4x4
         ({'ptile_mode': '4x4', 'ptile_port_mode': U, 'port1_ptile_port_mode': 'root_port'}, 'cannot be mixed with Endpoint / Root Port ports'),
         ({'ptile_mode': 'x16', 'ptile_port_mode': D, 'hot_plug_enabled': 'true'}, 'hot plug interface is Root Port only'),
         ({'ptile_mode': 'x16', 'ptile_port_mode': U, 'pf_count': 2, 'vf_count_pf0': 2}, 'no SR-IOV'),
@@ -90,7 +92,8 @@ def main():
             caught += 1
         else:
             raise AssertionError(f'{over} was accepted')
-    for mode, roles in (('x16', [U]), ('x16', [D]), ('2x8', [U, U]), ('2x8', [U, D]), ('2x8', [D, D]), ('4x4', [U] * 4), ('4x4', [D] * 4)):
+    E = 'endpoint'
+    for mode, roles in (('x16', [U]), ('x16', [D]), ('2x8', [U, U]), ('2x8', [U, D]), ('2x8', [D, D]), ('2x8', [E, U]), ('2x8', [U, E]), ('4x4', [U] * 4), ('4x4', [D] * 4)):
         c = dict(base)
         c['ptile_mode'] = mode
         c['ptile_port_mode'] = roles[0]
@@ -101,7 +104,7 @@ def main():
         out = os.path.join(scratch, 'bp_ok.sv')
         name, m = gen_shell.generate(t, out)
         assert not check_ports.check(out, m), check_ports.check(out, m)
-        assert gen_shell.roles_of(c, mode) == ['up' if r == U else 'dn' for r in roles]
+        assert gen_shell.roles_of(c, mode) == ['up' if r == U else 'ep' if r == E else 'dn' for r in roles]
         caught += 1
     print(f'test_check_ports: {len(glob.glob(os.path.join(HERE, "samples", "*.json")))} samples pass, {caught} mutations caught')
 

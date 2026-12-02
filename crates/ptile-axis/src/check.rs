@@ -628,7 +628,8 @@ impl Checker {
                 }
                 let hdr = bus_to_hdr(&sg.hdr);
                 let dw0 = hdr[0];
-                if !supported(dw0) {
+                // (TL Bypass: what the IP forwards is PT-BP-02 / 03's business: an undefined Fmt / Type that reaches the application is the filter's fault, named there)
+                if !supported(dw0) && !(rx && self.cfg.bp_role.is_some()) {
                     self.v("PT-FR-10", format!("{pfx} header DW0 {dw0:#010x}: Fmt/Type not carried on this interface (header {hdr:08x?})"));
                 }
                 if sg.prfx != 0 && sg.prfx >> 29 != 0b100 {
@@ -755,7 +756,8 @@ impl Checker {
         if ty == 0b00100 && !self.cfg.bp {
             self.v("PT-RX-03", format!("a configuration request {:08x?} was delivered on the RX interface", t.hdr));
         }
-        if ty == 0b00000 || ty == 0b00001 || ty == 0b00010 || (0b01100..=0b01110).contains(&ty) {
+        // (TLP Bypass: the IP decodes no BAR, `bar_range` is meaningless for what it forwards: Appendix D forwards every address mismatch)
+        if !self.cfg.bp && (ty == 0b00000 || ty == 0b00001 || ty == 0b00010 || (0b01100..=0b01110).contains(&ty)) {
             let io = ty == 0b00010;
             let ok = if io { t.bar == 6 } else { t.bar < 6 || t.bar == 7 };
             let enabled = self.cfg.bars >> t.bar & 1 != 0;

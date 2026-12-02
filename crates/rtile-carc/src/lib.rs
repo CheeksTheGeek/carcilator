@@ -373,6 +373,7 @@ impl Foreign for RtileCore {
         cfg.strip_ecrc = init.param_int("STRIP_ECRC").unwrap_or(0) != 0;
         cfg.bp_fault = pa("RTILE_BP_FAULT=").and_then(|v| v.parse::<u8>().ok()).filter(|_| pa("RTILE_BP_FAULT_PORT=").is_none_or(|k| k.parse::<i64>().is_ok_and(|k| k == port))).unwrap_or(0);
         cfg.bp_probes = pa("RTILE_BP_PROBES=").is_none_or(|v| v != "0");
+        cfg.wb_limit = pa("RTILE_WB_LIMIT=").and_then(|v| v.parse::<u64>().ok());
         let fault_port = |n: &str| pa(n).is_some() && pa(&format!("{n}_PORT=")).is_none_or(|k| k.parse::<i64>().is_ok_and(|k| k == port));
         let rp = init.param_int("RP").unwrap_or(0) != 0;
         // TL Bypass (guide 3.3): `BP` 1 = Upstream, 2 = Downstream

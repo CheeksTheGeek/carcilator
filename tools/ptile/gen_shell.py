@@ -104,12 +104,11 @@ def roles_of(c, mode):
             raise SystemExit(f'gen_shell: {key}: mode {mode} has {n} port(s)')
     bp = [r in P.BP_ROLES for r in out]
     if any(bp):
-        if 'ep' in out and all(r in P.BP_ROLES + ('ep',) for r in out) and mode == '2x8':
-            raise SystemExit('gen_shell: TLP Bypass next to an Endpoint port (Tbl 41 EP*/UP, UP/EP*): "(*) TLP Bypass is not enabled in Endpoint mode" - the Endpoint port of a Bypass IP is not modelled')
-        if not all(bp):
-            raise SystemExit('gen_shell: TLP Bypass ports cannot be mixed with Endpoint / Root Port ports (guide 5.1; Tbl 41 mixes Upstream and Downstream ports only)')
+        if 'rp' in out:
+            raise SystemExit('gen_shell: TLP Bypass ports cannot be mixed with Endpoint / Root Port ports (guide 5.1; Tbl 41 mixes Upstream, Downstream and, next to an Upstream port in x8x8, Endpoint ports: EP*/UP, UP/EP*)')
         if tuple(out) not in P.BP_TOPOLOGIES.get(mode, ()):
-            raise SystemExit(f'gen_shell: TLP Bypass {"/".join(r.upper() for r in out)} in mode {mode}: Tbl 41 has x16 UP | DN, x8x8 UP/UP, UP/DN, DN/DN and x4x4x4x4 UP/UP/UP/UP, DN/DN/DN/DN only')
+            note = ' (Tbl 41 / Tbl 85 list an Endpoint, "TLP Bypass Off : Endpoint", only next to an Upstream port of the x8x8 mode)' if 'ep' in out else ''
+            raise SystemExit(f'gen_shell: TLP Bypass {"/".join(r.upper() for r in out)} in mode {mode}: Tbl 41 has x16 UP | DN, x8x8 UP/UP, UP/DN, EP*/UP, UP/EP*, DN/DN and x4x4x4x4 UP/UP/UP/UP, DN/DN/DN/DN only{note}')
         return out
     if len(set(out)) != 1:
         raise SystemExit(f'gen_shell: the ports of an Endpoint / Root Port IP have the same role {out}: the Port Mode is one parameter of the IP (guide 5.1 "Port Mode: Root Port / Native Endpoint", '
@@ -254,7 +253,7 @@ def generate(cfg_path, out_path):
     cii = any(is_cii(p) for p in plist)
     roles = roles_of(c, mode)
     rp = roles[0] == 'rp'
-    bpm = roles[0] in P.BP_ROLES
+    bpm = any(r in P.BP_ROLES for r in roles)
     if rp and (sriov or cii or any(p.get('FUNCS', 1) > 1 for p in plist)):
         raise SystemExit(f'gen_shell: a Root Port has one PF, no SR-IOV and no CII (guide 3.2.1)')
     hp = rp and plist[0].get('HOT_PLUG', 0) != 0
@@ -262,6 +261,11 @@ def generate(cfg_path, out_path):
     for k, p in enumerate(plist):
         if roles[k] == 'rp':
             p['RP'] = 1
+    if len(set(roles)) > 1:
+        # the foreign modules of the ports share one signature, parameters included: an Endpoint port next to a Bypass port has the Bypass parameters (BP, STRIP_ECRC) at 0
+        keys = list(dict.fromkeys(k for p in plist for k in p))
+        for k in range(nports):
+            plist[k] = {n: plist[k].get(n, 0) for n in keys}
     opt = tuple(dict.fromkeys(opt_groups(c) + (('parity',) if par else ())))
     rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par, roles, opt)]
     par_gen = {}   # the byte parity of the RX buses generated in the shell (the parity group without the core's own parity: main's behaviour)
@@ -289,6 +293,10 @@ def generate(cfg_path, out_path):
     t_all, u_all = {}, {}
     for k in range(nports):
         tied, unread = role_tied(roles[k]), role_unread(roles[k])
+        if len(set(roles)) > 1:
+            # (one signature for every port: a name the union makes the core drive / read is no tie-off of the port's own role)
+            tied = {n: v for n, v in tied.items() if pk(n, k) not in core_out}
+            unread = {n: v for n, v in unread.items() if pk(n, k) not in core_in}
         # optional groups (tools/ptile/ports.py OPT_GROUPS): the abort output and, without the core's own parity logic, the parity error outputs are tied 0 (an abort happens in TLP
         # Bypass mode only, the model has no parity error); the TX byte parity inputs are not read ("By default, the PCIe Hard IP generates the parity for the TX ...: any parity bytes
         # provided on these signals will not be used", Tbl 56); with the core's parity logic (`parity_enabled`) tx_par_err_o / rx_par_err_o are driven by it (PT-PA-01 / PT-PA-02)

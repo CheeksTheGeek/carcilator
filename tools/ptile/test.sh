@@ -10,6 +10,8 @@ CARC_SRC=${CARC_SRC:-/mnt/bulk/carc-scratch-models/carc-e97c}
 CPUS=${CPUS:-3}
 export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/ptl}
 python3 -I "$HERE/tools/ptile/ports.py" --check
+# Appendix D of both guides (TL / TLP Bypass forwarding table): the Rust table and the document are generated from the guide texts (skipped where the texts are not available)
+python3 -I "$HERE/tools/bypass/gen_table.py" --check
 python3 -I "$HERE/tools/ptile/test_check_ports.py" "${PTILE_TMPDIR:-/mnt/bulk/carc-scratch-models/ptl-test}/check_ports"
 cd "$HERE"
 taskset -c "$CPUS" cargo test -j1 --release -p ptile-axis -- --nocapture

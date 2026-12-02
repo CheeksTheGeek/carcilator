@@ -17,7 +17,14 @@
 //    most 128 bytes), then writes the interrupt data to the interrupt address (a message-signalled interrupt is a memory write);
 //  * the Lite space (3.3.3): after the link is up it reads the Power Management capability and the TLPBYPASS_ERR_EN / _STATUS registers (Tbl 43 / 44) through the Hard IP
 //    reconfiguration interface and checks their reset values, writes the Power State and an error status clear (write 1 to clear) and reads them back;
-// Faults (+RTILE_FAULT=<n> / +PTILE_FAULT=<n>, +..._FAULT_PORT, tools/rtile/faults.py, tools/ptile/faults.py): 60 the first configuration write is never completed (RT-BP-01).
+//  * the write-back flow of Tbl 45 ("Capability Registers to be Updated by the Application Logic via the Hard IP Reconfiguration Interface"): the application links a Power Management
+//    capability (0x40), a PCI Express capability (0x60) and the AER extended capability (0x100); the registers the Lite space holds (PMCSR 0x44, Link Control / Status 0x70, the AER
+//    registers 0x104..0x12B, the Secondary PCI Express .. Lane Margining store 0x140..0x23F) are READ through hip_reconfig (a Configuration read of one is answered with the bytes the
+//    Lite space returns: the AER status, First Error Pointer and header log the IP logged for the malformed TLPs it dropped are read this way) and a Configuration WRITE to one is
+//    completed first ("The application logic needs to prevent link programming side effects such as writing into low-power states before sending the Completion associated with the
+//    request", 3.3.4.1) and then written back, byte by byte (the first byte enables), through hip_reconfig;
+// Faults (+RTILE_FAULT=<n> / +PTILE_FAULT=<n>, +..._FAULT_PORT, tools/rtile/faults.py, tools/ptile/faults.py): 60 the first configuration write of the root complex is never completed (RT-BP-01), 61 the first
+// write to the Power Management Control register is not written back (RT-BP-08), 62 the Power State is written back before the Completion of the write that set it (RT-BP-09).
 `timescale 1ps/1ps
 
 module ptile_up_ref #(
@@ -204,6 +211,27 @@ module ptile_up_ref #(
       @(posedge clk);
     end
   endtask
+  // the registers of the Lite space (Tbl 45): PMCSR (regno 17), Link Capabilities / Control / Status (27, 28), AER (65..74), the store of the other capabilities (80..143)
+  function is_lite(input integer r);
+    is_lite = (r == 17) || (r == 27) || (r == 28) || (r >= 65 && r <= 74) || (r >= 80 && r <= 143);
+  endfunction
+  task automatic lite_rd32(input [20:0] a, output [31:0] d);
+    reg [7:0] x0, x1, x2, x3;
+    begin
+      rc_read(a, x0); rc_read(a + 21'd1, x1); rc_read(a + 21'd2, x2); rc_read(a + 21'd3, x3);
+      d = {x3, x2, x1, x0};
+    end
+  endtask
+  // the write-back of the bytes a Configuration write wrote (first byte enables `be`)
+  task automatic lite_wb(input integer r, input [3:0] be, input [31:0] d);
+    integer kk;
+    begin
+      wait_clk(8);   // the Completion has left the IP (the guide's way to see it, pX_tx_ehp_deallocate_empty_o "after the Completion enters the TX streaming interface", is not generated)
+      for (kk = 0; kk < 4; kk = kk + 1) if (be[kk]) rc_write(21'({r[10:0], 2'b00}) + 21'(kk), d[8*kk +: 8]);
+    end
+  endtask
+  reg f61_done, f60_done;
+  initial begin f61_done = 1'b0; f60_done = 1'b0; end
   reg [7:0] b8;
   initial begin
     hip_read = 1'b0; hip_write = 1'b0; hip_address = 21'h0; hip_writedata = 8'h0;
@@ -251,11 +279,15 @@ module ptile_up_ref #(
     begin
       case (r)
         0:  cfg_rd = {DID, VID};
-        1:  cfg_rd = {16'h0000, cmd};
+        1:  cfg_rd = {16'h0010, cmd};   // Status: capabilities list
         2:  cfg_rd = 32'h0580_0001;
         3:  cfg_rd = 32'h0000_0000;
         4:  cfg_rd = bar0 & 32'hffff_0000;
         11: cfg_rd = {16'h0001, VID};
+        13: cfg_rd = 32'h0000_0040;     // Capabilities Pointer: the Power Management capability
+        16: cfg_rd = 32'h0003_6001;     // Power Management capability: ID 01h, next 60h, version 3
+        24: cfg_rd = 32'h0052_0010;     // PCI Express capability: ID 10h, last, version 2, Upstream Port of a switch
+        64: cfg_rd = 32'h0002_0001;     // AER extended capability header: ID 0001h, version 2, last
         default: cfg_rd = 32'h0;
       endcase
     end
@@ -342,7 +374,8 @@ module ptile_up_ref #(
         if (h_typ == 5'b00101) begin
           post(cpl_hdr(0, 3'b001, 12'd4, h_rid, h_tag, 7'h0), 0);
         end else if (!h_fmt[1]) begin
-          txd[0] = cfg_rd(regno);
+          if (is_lite(regno)) lite_rd32(21'({regno[10:0], 2'b00}), txd[0]);   // a register of the Lite space is read through hip_reconfig
+          else txd[0] = cfg_rd(regno);
           post(cpl_hdr(1, 3'b000, 12'd4, h_rid, h_tag, 7'h0), 1);
         end else begin
           wv = q_dat[h_idx * 128];
@@ -352,11 +385,16 @@ module ptile_up_ref #(
           end
           if (regno == 4) bar0 = wv;
           cfgs_seen = cfgs_seen + 1;
-          if (FAULT == 60 && cfgs_seen == 1) begin
-            // fault 60: the first configuration write is never completed (RT-BP-01)
+          if (is_lite(regno) && FAULT == 62 && regno == 17) lite_wb(regno, h[67:64], wv);   // fault 62: the Power State is written back BEFORE the Completion (RT-BP-09)
+          if (FAULT == 60 && h_tag < 8'hF0 && !f60_done) begin
+            // fault 60: the first configuration write of the root complex (not one of the probes, tags 0xF0 and above) is never completed (RT-BP-01)
+            f60_done = 1'b1;
           end else begin
             post(cpl_hdr(0, 3'b000, 12'd4, h_rid, h_tag, 7'h0), 0);
           end
+          // the write-back (Tbl 45), after the Completion; fault 61: the first write to the Power Management Control register is never written back (RT-BP-08)
+          if (is_lite(regno) && FAULT != 62 && !(FAULT == 61 && regno == 17 && !f61_done)) lite_wb(regno, h[67:64], wv);
+          if (FAULT == 61 && regno == 17) f61_done = 1'b1;
         end
       end else if (h_typ == 5'b00000 && h_fmt[1]) begin
         // ---- memory write

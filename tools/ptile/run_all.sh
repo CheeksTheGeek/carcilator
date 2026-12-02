@@ -133,7 +133,7 @@ if [[ " $MODES " == *" x16 "* ]]; then
 fi
 # TLP Bypass (guide 3.3, Tbl 41): the user's logic is the Transaction Layer. Upstream ports (rtl/ptile_up_ref: Configuration TLPs forwarded to the application and completed by it, BAR0 PIO,
 # DMA, interrupt, the Lite configuration space through the User Avalon-MM interface) face a root complex model, Downstream ports (rtl/ptile_rp_ref BP = 1) the device model of the Root
-# Port runs; x16 UP and DN, x8x8 UP/DN (the Endpoint next to a Bypass port, EP*/UP and UP/EP*, is not modelled), x4x4x4x4 all UP and all DN
+# Port runs; x16 UP and DN, x8x8 UP/UP, UP/DN, DN/DN and the Endpoint next to an Upstream port (EP*/UP, UP/EP*), x4x4x4x4 all UP and all DN
 if [[ " $MODES " == *" x16 "* ]]; then
   build bpx16u "$HERE/tools/ptile/samples/ptile_x16_bp_up.json" && for path in composed fast; do
     l="bpx16u-$path"; run "$l" bpx16u up +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
@@ -158,6 +158,16 @@ if [[ " $MODES " == *" x8 "* ]]; then
   done
   build bp2x8uds "$HERE/tools/ptile/samples/ptile_2x8_bp_ud_strip.json" && for path in composed fast; do
     l="bp2x8uds-$path"; run "$l" bp2x8uds rp +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 1; expect_filter "$l" up 1 1; expect_filter "$l" dn 1 1
+  done
+  # the x8x8 entries of Tbl 41 with an Endpoint: EP*/UP and UP/EP* ("(*) TLP Bypass is not enabled in Endpoint mode", Tbl 85 "TLP Bypass Off : Endpoint"): an ordinary Endpoint port (rtl/ptile_ref_sr,
+  # a host program of its own) beside an Upstream Bypass port (rtl/ptile_up_ref, the root complex model); both ports pass, each with its own checker
+  build bp2x8eu "$HERE/tools/ptile/samples/ptile_2x8_ep_up.json" && for path in composed fast; do
+    l="bp2x8eu-$path"; run "$l" bp2x8eu dma_e2e +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
+    l="bp2x8eu-$path-stall"; run "$l" bp2x8eu pio_smoke +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 2; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
+  done
+  build bp2x8ue "$HERE/tools/ptile/samples/ptile_2x8_up_ep.json" && for path in composed fast; do
+    l="bp2x8ue-$path"; run "$l" bp2x8ue msix_pba +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
+    l="bp2x8ue-$path-stall"; run "$l" bp2x8ue dma_e2e +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 2; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
   done
   build bp4x4up "$HERE/tools/ptile/samples/ptile_4x4_bp_up.json" && for path in composed fast; do
     l="bp4x4up-$path"; run "$l" bp4x4up up +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_bp "$l" 4 0; expect_filter "$l" up 0 4

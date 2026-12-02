@@ -78,6 +78,7 @@ pub struct RtileRpCore {
     bpx: BpRx,
     probes: Probes,
     retrain_left: u32,
+    link_resets: u64,
     /// The cycle the probes were all delivered (the run ends a few cycles later).
     probes_end: Option<u64>,
     check: Option<Checker>,
@@ -145,6 +146,7 @@ impl RtileRpCore {
             bpx: BpRx::new(BpCfg { role: Role::Dn, strip: cfg.strip_ecrc, fault: cfg.bp_fault, serr_cycles: 2 }),
             probes: Probes::new(Role::Dn, cfg.strip_ecrc),
             retrain_left: 0,
+            link_resets: 0,
             probes_end: None,
             check: cfg.check.then(|| Checker::new(ck)),
             tx_unpack: Unpacker::for_mode(cfg.mode, true),
@@ -300,6 +302,26 @@ impl RtileRpCore {
             }
         }
         // ---- hot reset: `app_init_rst_i` (a pulse) takes the link down for `HOT_RESET_CYCLES`; the device is reset, what was queued is lost, the credits start over
+        // TL Bypass Downstream: Retrain Link / Link Disable written back into the Link Control register of the Lite space take the link down too (Retrain Link: `RETRAIN_CYCLES`, Link Disable:
+        // until it is cleared); the device keeps its state, what was queued is lost and the credit handshakes start again
+        let (retrain, disabled) = if self.cfg.bp == 2 { (self.lite.take_retrain(), self.lite.link_disabled()) } else { (false, false) };
+        if retrain {
+            self.retrain_left = ptile_carc::lite::RETRAIN_CYCLES;
+        }
+        if (retrain || disabled) && self.hot_rst_left == 0 {
+            self.hot_rst_left = if retrain { ptile_carc::lite::RETRAIN_CYCLES } else { 2 };
+            self.link_resets += 1;
+            self.tx_pend.clear();
+            self.tx_back.clear();
+            self.tx_lim = self.credits0;
+            self.mail.borrow_mut().rp.tx.clear();
+            self.mail.borrow_mut().rp.rx.clear();
+            self.grant = RxGrant::default();
+            self.txgen = TxGen::default();
+            self.packer = RxPacker::new(mode);
+        } else if disabled && self.hot_rst_left < 2 {
+            self.hot_rst_left = 2;
+        }
         if i.init_rst && !self.rst_prev && self.hot_rst_left == 0 {
             self.hot_rst_left = HOT_RESET_CYCLES;
             self.hot_resets += 1;
@@ -331,12 +353,9 @@ impl RtileRpCore {
         // ---- the device behind the link
         let st = self.br.step_ex(sys_reset_n, false, FlrIn::default(), 0, &mut log, &mut fatal);
         let mut o = st.out;
-        if self.cfg.bp == 2 && self.lite.take_retrain() {
-            self.retrain_left = ptile_carc::lite::RETRAIN_CYCLES; // Retrain Link written back into Link Control: the link retrains
-        }
         self.retrain_left = self.retrain_left.saturating_sub(1);
         self.lite.set_training(self.retrain_left);
-        o.lnk_up = o.lnk_up && self.hot_rst_left == 0 && self.retrain_left == 0 && !self.lite.link_disabled();
+        o.lnk_up = o.lnk_up && self.hot_rst_left == 0;
         self.lite.set_link(o.speed.min(4), o.neg_width, o.lnk_up);
         self.neg_w = o.neg_width;
         let mut cpl = Vec::new();
@@ -477,8 +496,8 @@ impl RtileRpCore {
                 ));
                 if self.cfg.bp != 0 {
                     res.log.push(format!(
-                        "RTILE: TL Bypass Downstream: {} write(s) through hip_reconfig (Lite configuration space), {} TLP(s) from the application sent as they are, {} to it, hot resets {}",
-                        self.rc_writes, self.tx_tlps, self.rx_tlps, self.hot_resets
+                        "RTILE: TL Bypass Downstream: {} write(s) through hip_reconfig (Lite configuration space), {} TLP(s) from the application sent as they are, {} to it, hot resets {}, link downs by Link Control {}",
+                        self.rc_writes, self.tx_tlps, self.rx_tlps, self.hot_resets, self.link_resets
                     ));
                     res.log.push(self.bpx.summary("RTILE"));
                     res.log.push(format!(

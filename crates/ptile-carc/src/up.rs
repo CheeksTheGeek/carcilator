@@ -60,6 +60,9 @@ impl PtileUpCore {
         ck.bp = true;
         ck.bp_role = Some(Role::Up);
         ck.bp_strip = cfg.strip_ecrc;
+        if let Some(l) = cfg.wb_limit {
+            ck.wb_limit = l;
+        }
         ck.port = cfg.port;
         PtileUpCore {
             check: cfg.check.then(|| Checker::new(ck)),
@@ -70,7 +73,7 @@ impl PtileUpCore {
             cons: [[0; 4]; 3],
             tx_back: VecDeque::new(),
             rx_hist: VecDeque::new(),
-            rc: RcModel::new(cfg.port),
+            rc: RcModel::new_cfg(cfg.port, cfg.strip_ecrc),
             lite: LiteCfg::new(P_ERR_STATUS, P_ERR_EN),
             bpx: BpRx::new(BpCfg { role: Role::Up, strip: cfg.strip_ecrc, fault: cfg.bp_fault, serr_cycles: 1 }),
             probes: Probes::new(Role::Up, cfg.strip_ecrc),

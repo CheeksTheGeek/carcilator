@@ -73,6 +73,8 @@ pub struct RtileCfg {
     pub strip_ecrc: bool,
     pub bp_fault: u8,
     pub bp_probes: bool,
+    /// `+RTILE_WB_LIMIT=<cycles>`: the checker's bound for the write-back of a Configuration write (RT-BP-08).
+    pub wb_limit: Option<u64>,
 }
 
 impl RtileCfg {
@@ -87,7 +89,7 @@ impl RtileCfg {
         core.straddle = 0;
         core.client_tag = true;
         core.tag10_req = true; // RT-ID-04: 10-bit tags are requested with Device Control 2 bit 12
-        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false, ptm: false, clk_ps: 2500, small_credits: false, bp: 0, strip_ecrc: false, bp_fault: 0, bp_probes: true }
+        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false, ptm: false, clk_ps: 2500, small_credits: false, bp: 0, strip_ecrc: false, bp_fault: 0, bp_probes: true, wb_limit: None }
     }
 }
 

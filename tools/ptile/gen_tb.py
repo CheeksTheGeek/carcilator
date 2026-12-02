@@ -98,7 +98,7 @@ def main():
         raise SystemExit('gen_tb: --x-tx-valid-ns / --no-flr-done are single-port options')
     roles = gen_shell.roles_of(cfg, mode)
     rp = roles[0] == 'rp'
-    bp = roles[0] in P.BP_ROLES
+    bp = any(r in P.BP_ROLES for r in roles)
     hp = rp and p0.get('HOT_PLUG', 0) != 0
     par = p0.get('PARITY', 0) != 0
     if rp or bp:
@@ -114,8 +114,10 @@ def main():
     L.append("  reg perst_r = 1'b0;")
     L.append("  initial #100000 perst_r = 1'b1;")
     L.append(f'  initial if (!$test$plusargs("PCIE4_VFIO_SOCK")) begin #({limit_ns}000); $display("PCIE4: FAIL (testbench time limit {limit_ns} ns)"); $fatal(1); end')
-    base = APP_RP if app == 'rp' else APP if app == 'ref' else APP_SR
-    amaps = [{k: gen_shell.pk(v, port) for k, v in base.items()} for port in range(nports)]
+    # the application of each port: the Bypass ports and the Root Ports have the root port / upstream applications, an Endpoint port next to a Bypass port (x8x8 EP*/UP, UP/EP*) the function-aware endpoint one
+    papp = [('sr' if roles[port] == 'ep' else 'rp') if bp else app for port in range(nports)]
+    bases = [APP_RP if a_ == 'rp' else APP if a_ == 'ref' else APP_SR for a_ in papp]
+    amaps = [{k: gen_shell.pk(v, port) for k, v in bases[port].items()} for port in range(nports)]
     used = {v for m in amaps for v in m.values() if v in width}
     if par:
         used.update(gen_shell.pk(f'p0_tx_st_{x}_par_i', k) for k in range(nports) for x in ('data', 'hdr', 'tlp_prfx'))
@@ -138,7 +140,7 @@ def main():
         msix = f".MSIX_NV({min(p['MSIX_TABLE_SIZE'], 256)}), .MSIX_TBL_OFF({p['MSIX_TABLE_OFFSET'] if p['MSIX_ENABLE'] else 0}), .MSIX_PBA_OFF({p['MSIX_PBA_OFFSET'] if p['MSIX_ENABLE'] else 0})"
         inst = 'app' if nports == 1 else f'app_p{port}'
         up_only = False
-        if app == 'rp' and roles[port] in P.BP_ROLES:
+        if papp[port] == 'rp' and roles[port] in P.BP_ROLES:
             # TLP Bypass (guide 3.3): the user logic is the Transaction Layer: Downstream = the root port application with its own requester ID (rtl/ptile_rp_ref BP = 1), Upstream =
             # rtl/ptile_up_ref (the Transaction Layer of an upstream port); the x16 core's two-segment wrapper takes both through BP / UP
             bpd, upv = (1 if roles[port] == 'dn' else 0), (1 if roles[port] == 'up' else 0)
@@ -149,13 +151,13 @@ def main():
                 L.append(f"  ptile_up_ref #(.SDW({4 if cls == 'x4' else 8}), .PORTID({port}), .LITE_ST(21'h104190)) {inst} (")
             else:
                 L.append(f"  ptile_rp_ref #(.SDW({4 if cls == 'x4' else 8}), .PORTID({port}), .TLCFG(0), .CRED(1), .BP(1), .LITE_ST(21'h104190)) {inst} (")
-        elif app == 'rp':
+        elif papp[port] == 'rp':
             hpp = 1 if hp else 0
             if cls == 'x16':
                 L.append(f"  ptile_rp_ref_x16 #(.NSEG(2), .SDW(8), .PORTID({port}), .AER(1), .HP({hpp}), .HPCHG(1), .CRED(1)) {inst} (")
             else:
                 L.append(f"  ptile_rp_ref #(.SDW({4 if cls == 'x4' else 8}), .PORTID({port}), .AER(1), .HP({hpp}), .HPCHG(1), .CRED(1)) {inst} (")
-        elif app == 'ref':
+        elif papp[port] == 'ref':
             L.append(f"  ptile_ref #(.NSEG({nseg}), {msix}) {inst} (")
         else:
             vfs = ', '.join(f'.V{k}({p.get(f"VF_COUNT_{k}", 0)})' for k in range(8))
@@ -177,7 +179,7 @@ def main():
                 app_conn.append(f"    .{k}({APP_SR_IN[k]}'d0)")
             else:
                 app_conn.append(f'    .{k}()')
-        if app == 'rp' and not up_only:
+        if papp[port] == 'rp' and not up_only:
             app_conn += ['    .pm_turnoff()', '    .init_rst()']   # (the R-tile's PME_Turn_Off / hot reset steps: not in the P-tile run)
         L.append(',\n'.join(app_conn))
         L.append('  );')

@@ -61,6 +61,9 @@ impl RtileUpCore {
         ck.bp = true;
         ck.bp_role = Some(Role::Up);
         ck.bp_strip = cfg.strip_ecrc;
+        if let Some(l) = cfg.wb_limit {
+            ck.wb_limit = l;
+        }
         let tx_lim = partner_credits(cfg.port, cfg.small_credits);
         RtileUpCore {
             check: cfg.check.then(|| Checker::new(ck)),
@@ -70,7 +73,7 @@ impl RtileUpCore {
             txgen: TxGen::default(),
             tx_lim,
             tx_back: VecDeque::new(),
-            rc: RcModel::new(cfg.port),
+            rc: RcModel::new_cfg(cfg.port, cfg.strip_ecrc),
             lite: LiteCfg::new(crate::lite::ERR_STATUS, crate::lite::ERR_EN),
             bpx: BpRx::new(BpCfg { role: Role::Up, strip: cfg.strip_ecrc, fault: cfg.bp_fault, serr_cycles: 2 }),
             probes: Probes::new(Role::Up, cfg.strip_ecrc),

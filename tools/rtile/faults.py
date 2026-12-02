@@ -102,6 +102,14 @@ FAULTS['bp-mixed-port0-up-cfg-write-not-completed'] = (60, 'RT-BP-01', '+RTILE_F
 FAULTS['bp-4x4-port3-up-cfg-write-not-completed'] = (60, 'RT-BP-01', '+RTILE_FAULT_PORT=3', 'up', 'bp4x4up', 3, 'RTILE_FAULT')
 FAULTS['bp-mixed-port1-dn-tx-without-credits'] = (28, 'RT-CR-10', '+RTILE_FAULT_PORT=1 +RTILE_PARTNER_CREDITS=small', 'rp', 'bp2x8ud', 1, 'RTILE_FAULT')
 
+# the write-back flow of the Upstream application (rtl/ptile_up_ref, Tbl 45): the first write to the Power Management Control register is never written back (61: RT-BP-08, with the
+# checker's bound shortened to 400 cycles: the run is not long enough for the default 5000), the Power State is written back before the Completion of the write that set it (62: RT-BP-09)
+FAULTS['bp-up-pmcsr-not-written-back'] = (61, 'RT-BP-08', '+RTILE_WB_LIMIT=400', 'up', 'bpup16', 0, 'RTILE_FAULT')
+FAULTS['bp-up-d3hot-before-completion'] = (62, 'RT-BP-09', '', 'up', 'bpup16', 0, 'RTILE_FAULT')
+FAULTS['bp-mixed-port0-up-pmcsr-not-written-back'] = (61, 'RT-BP-08', '+RTILE_WB_LIMIT=400 +RTILE_FAULT_PORT=0', 'rp', 'bp2x8ud', 0, 'RTILE_FAULT')
+FAULTS['bp-4x4-port1-up-d3hot-before-completion'] = (62, 'RT-BP-09', '+RTILE_FAULT_PORT=1', 'up', 'bp4x4up', 1, 'RTILE_FAULT')
+FAULTS['bp-4x4-port3-up-pmcsr-not-written-back'] = (61, 'RT-BP-08', '+RTILE_WB_LIMIT=400 +RTILE_FAULT_PORT=3', 'up', 'bp4x4up', 3, 'RTILE_FAULT')
+
 # the receive filter of TL Bypass (Appendix D, serr_out_o, Strip ECRC: crates/ptile-carc/src/bpf.rs `FAULTS`): the shell's filter deviates in one way (+RTILE_BP_FAULT=<n>, of port <k> with
 # +RTILE_BP_FAULT_PORT=<k>) and the checker, which recomputes the decision from what arrived, names the rule. The Strip ECRC faults (5, 7) run on the samples with strip_ecrc (the `...s` tags),
 # fault 6 (the digest removed although Strip ECRC is off) and the others on the samples without.

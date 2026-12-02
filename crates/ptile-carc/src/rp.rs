@@ -816,6 +816,8 @@ pub struct RpCore {
     bpx: crate::bpf::BpRx,
     probes: crate::bpf::Probes,
     retrain_left: u32,
+    link_resets: u64,
+    was_disabled: bool,
     /// The cycle the probes were all delivered (the run ends a few cycles later).
     probes_end: Option<u64>,
     check: Option<Checker>,
@@ -881,6 +883,8 @@ impl RpCore {
             bpx: crate::bpf::BpRx::new(crate::bpf::BpCfg { role: pcie4_axis::bypass::Role::Dn, strip: cfg.strip_ecrc, fault: cfg.bp_fault, serr_cycles: 1 }),
             probes: crate::bpf::Probes::new(pcie4_axis::bypass::Role::Dn, cfg.strip_ecrc),
             retrain_left: 0,
+            link_resets: 0,
+            was_disabled: false,
             probes_end: None,
             check: cfg.check.then(|| Checker::new(ck)),
             tx_unpack: ptile_axis::Unpacker::for_mode(cfg.mode, true),
@@ -1052,12 +1056,24 @@ impl RpCore {
         // ---- the device behind the link
         let st = self.br.step_ex(i.sys_reset_n, false, Default::default(), 0, &mut log, &mut fatal);
         let mut o = st.out;
-        if self.cfg.bp == 2 && self.lite.take_retrain() {
-            self.retrain_left = crate::lite::RETRAIN_CYCLES; // Retrain Link written back into Link Control: the link retrains
+        // Retrain Link written back into Link Control: the link retrains (`RETRAIN_CYCLES`); Link Disable holds it down until it is cleared (the P-tile has no credit handshake to restart: the
+        // cumulative limits of `tx_cdts_limit_o` go on)
+        if self.cfg.bp == 2 {
+            if self.lite.take_retrain() {
+                self.retrain_left = crate::lite::RETRAIN_CYCLES;
+                self.link_resets += 1;
+            }
+            if self.lite.link_disabled() {
+                if !self.was_disabled {
+                    self.link_resets += 1;
+                }
+                self.retrain_left = self.retrain_left.max(2);
+            }
+            self.was_disabled = self.lite.link_disabled();
         }
         self.retrain_left = self.retrain_left.saturating_sub(1);
-        self.lite.set_training(self.retrain_left);
-        o.lnk_up = o.lnk_up && self.retrain_left == 0 && !self.lite.link_disabled();
+        self.lite.set_training(if self.lite.link_disabled() { 0 } else { self.retrain_left });
+        o.lnk_up = o.lnk_up && self.retrain_left == 0;
         self.lite.set_link(o.speed.min(4), o.neg_width, o.lnk_up);
         let mut cpl = Vec::new();
         for tl in st.rx {
@@ -1185,9 +1201,10 @@ impl RpCore {
                 let (errs, checks) = self.dev.done.unwrap_or((0, 0));
                 if self.cfg.bp != 0 {
                     res.log.push(format!(
-                        "PTILE: TLP Bypass Downstream: {} TLP(s) from the application sent as they are, {} to it, byte parity {}",
+                        "PTILE: TLP Bypass Downstream: {} TLP(s) from the application sent as they are, {} to it, link downs by Link Control {}, byte parity {}",
                         self.tx_tlps,
                         self.rx_tlps,
+                        self.link_resets,
                         if self.cfg.parity { "on" } else { "off" }
                     ));
                     res.log.push(self.bpx.summary("PTILE"));

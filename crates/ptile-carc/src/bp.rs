@@ -94,6 +94,11 @@ fn dw0(fmt: u32, ty: u32, len: usize) -> u32 {
 
 impl RcModel {
     pub fn new(port: u8) -> RcModel {
+        RcModel::new_cfg(port, false)
+    }
+
+    /// `strip`: the Strip ECRC option of the IP (the ECRC errors the probes provoke are then logged in the AER capability).
+    pub fn new_cfg(port: u8, strip: bool) -> RcModel {
         let bar = (BAR_BASE + (u64::from(port) << 20)) as u32;
         let mut ops: Vec<Op> = vec![Op::Delay(400)];
         ops.push(Op::CfgRd { reg: 0x00, mask: 0xffff_ffff, val: (DEVICE_ID + u32::from(port)) << 16 | VENDOR_ID, what: "the application's Vendor ID / Device ID" });
@@ -105,6 +110,25 @@ impl RcModel {
         ops.push(Op::CfgWr { reg: 0x04, data: 0x0006, be: 0x3 });
         ops.push(Op::CfgRd { reg: 0x04, mask: 0x0006, val: 0x0006, what: "Command: memory space and bus master enabled" });
         ops.push(Op::Delay(40));
+        // the capabilities the application links and the registers of the Lite space behind them (R-tile Tbl 45 / P-tile 3.3.3): written, read back, the application writes every one of them back
+        // through the Hard IP reconfiguration interface; Link Disable and Retrain Link are reserved in an Upstream port
+        let cap = |reg: u16, mask: u32, val: u32, what: &'static str| Op::CfgRd { reg, mask, val, what };
+        ops.push(cap(0x34, 0xff, 0x40, "the Capabilities Pointer"));
+        ops.push(cap(0x40, 0xffff, 0x6001, "the Power Management capability (ID 01h, next 60h)"));
+        ops.push(cap(0x60, 0xffff, 0x0010, "the PCI Express capability (ID 10h)"));
+        ops.push(cap(0x100, 0xffff_ffff, 0x0002_0001, "the AER extended capability header"));
+        for (reg, data, be, mask, exp, what) in [
+            (0x44u16, 0x0103u32, 0x3u8, 0x0103u32, 0x0103u32, "PMCSR: D3hot and PME_En written back and read through the Lite space"),
+            (0x44, 0x0000, 0x3, 0x0103, 0, "PMCSR: D0 written back"),
+            (0x70, 0x0033, 0x3, 0x0fff, 0x0003, "Link Control: ASPM written back, Link Disable / Retrain Link reserved in an Upstream port"),
+            (0x108, 0x0004_0000, 0xf, 0xffff_ffff, 0x0004_0000, "AER Uncorrectable Error Mask written back"),
+            (0x108, 0, 0xf, 0xffff_ffff, 0, "AER Uncorrectable Error Mask cleared"),
+            (0x114, 0x0000_00c1, 0xf, 0xffff_ffff, 0x0000_00c1, "AER Correctable Error Mask written back"),
+            (0x150, 0xa5a5_5a5a, 0xf, 0xffff_ffff, 0xa5a5_5a5a, "a register of the Secondary PCI Express / Data Link Feature / Physical Layer 16.0 GT/s store written back"),
+        ] {
+            ops.push(Op::CfgWr { reg, data, be });
+            ops.push(Op::CfgRd { reg, mask, val: exp, what });
+        }
         let b = u64::from(bar);
         let pat = |seed: u32, n: usize| (0..n).map(|k| seed + k as u32).collect::<Vec<u32>>();
         let wr = |a: u64, v: u32| Op::MemWr { addr: a, data: vec![v] };
@@ -126,6 +150,13 @@ impl RcModel {
             ops.push(Op::CheckHost { addr: WB, data: src.clone(), what: "the data the application wrote back to host memory" });
             ops.push(Op::MemRd { addr: b + RAM_DST, ndw: 16, expect: src[..16].to_vec(), what: "the data in the application's RAM" });
         }
+        // the errors the IP logged while the probes ran (malformed TLPs, with Strip ECRC the ECRC errors) are in the AER capability of the Lite space: the application reads them from there; the
+        // First Error Pointer names the first one (Malformed TLP, bit 18); the status is write-1-to-clear and the application writes the clear back
+        let want = 1u32 << 18 | u32::from(strip) << 19;
+        ops.push(Op::CfgRd { reg: 0x104, mask: want, val: want, what: "AER Uncorrectable Error Status: Malformed TLP (and ECRC Error with Strip ECRC) logged by the IP" });
+        ops.push(Op::CfgRd { reg: 0x118, mask: 0x1f, val: 18, what: "AER First Error Pointer: the first error was a malformed TLP" });
+        ops.push(Op::CfgWr { reg: 0x104, data: want, be: 0xf });
+        ops.push(Op::CfgRd { reg: 0x104, mask: 0xffff_ffff, val: 0, what: "AER Uncorrectable Error Status cleared by the write-back" });
         ops.push(Op::HipChk);
         RcModel {
             port,

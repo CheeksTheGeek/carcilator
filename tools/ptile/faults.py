@@ -61,6 +61,14 @@ FAULTS['bp-up-cfg-write-not-completed'] = (60, 'PT-BP-01', '', 'up', 'bpx16u', 0
 FAULTS['bp-mixed-port0-up-cfg-write-not-completed'] = (60, 'PT-BP-01', '+PTILE_FAULT_PORT=0', 'up', 'bp2x8ud', 0)
 FAULTS['bp-4x4-port3-dn-tx-without-credits'] = (47, 'PT-CR-05', '+PTILE_FAULT_PORT=3 +PTILE_PARTNER_CREDITS=small', 'rp', 'bp4x4dn', 3)
 
+# the write-back flow of the Upstream application (rtl/ptile_up_ref, Tbl 45): the first write to the Power Management Control register is never written back (61: PT-BP-08, with the
+# checker's bound shortened to 400 cycles: the run is not long enough for the default 5000), the Power State is written back before the Completion of the write that set it (62: PT-BP-09)
+FAULTS['bp-up-pmcsr-not-written-back'] = (61, 'PT-BP-08', '+PTILE_WB_LIMIT=400', 'up', 'bpx16u', 0)
+FAULTS['bp-up-d3hot-before-completion'] = (62, 'PT-BP-09', '', 'up', 'bpx16u', 0)
+FAULTS['bp-mixed-port0-up-pmcsr-not-written-back'] = (61, 'PT-BP-08', '+PTILE_WB_LIMIT=400 +PTILE_FAULT_PORT=0', 'rp', 'bp2x8ud', 0)
+FAULTS['bp-4x4-port1-up-d3hot-before-completion'] = (62, 'PT-BP-09', '+PTILE_FAULT_PORT=1', 'up', 'bp4x4up', 1)
+FAULTS['bp-4x4-port3-up-pmcsr-not-written-back'] = (61, 'PT-BP-08', '+PTILE_WB_LIMIT=400 +PTILE_FAULT_PORT=3', 'up', 'bp4x4up', 3)
+
 # the receive filter of TL Bypass (Appendix D, serr_out_o, Strip ECRC: crates/ptile-carc/src/bpf.rs `FAULTS`): the shell's filter deviates in one way (+PTILE_BP_FAULT=<n>, of port <k> with
 # +PTILE_BP_FAULT_PORT=<k>) and the checker, which recomputes the decision from what arrived, names the rule. The Strip ECRC faults (5, 7) run on the samples with strip_ecrc (the `...s` tags),
 # fault 6 (the digest removed although Strip ECRC is off) and the others on the samples without.
@@ -76,6 +84,16 @@ for _tag, _host, _tag_s, _plan in (('bp4x4up', 'up', 'bp4x4ups', {0: 1, 1: 2, 2:
 for _tag, _host, _plan in (('bp4x4ups', 'up', {0: 5, 1: 7}), ('bp4x4dns', 'rp', {2: 5, 3: 7}), ('bp2x8uds', 'rp', {0: 7, 1: 5})):
     for _k, _n in _plan.items():
         FAULTS[f'bpf-{_tag}-port{_k}-{BPF[_n][0]}'] = (0, BPF[_n][1], f'+PTILE_BP_FAULT={_n} +PTILE_BP_FAULT_PORT={_k}', _host, _tag, _k)
+
+# the x8x8 entries of Tbl 41 with an Endpoint (EP*/UP = samples/ptile_2x8_ep_up.json = bp2x8eu, UP/EP* = ptile_2x8_up_ep.json = bp2x8ue): a fault of the Endpoint port's application, of the Upstream
+# port's application and of the Upstream port's receive filter, each in its own port (the run ends in the checker of THAT port, the other port passes)
+FAULTS['eu-port0-ep-over-mps'] = (4, 'PT-ID-03', '+PTILE_FAULT_PORT=0', 'dma_e2e', 'bp2x8eu', 0)
+FAULTS['eu-port1-up-cfg-write-not-completed'] = (60, 'PT-BP-01', '+PTILE_FAULT_PORT=1', 'dma_e2e', 'bp2x8eu', 1)
+FAULTS['eu-port1-up-malformed-unreported'] = (0, 'PT-BP-04', '+PTILE_BP_FAULT=3 +PTILE_BP_FAULT_PORT=1', 'dma_e2e', 'bp2x8eu', 1)
+FAULTS['eu-port1-up-pmcsr-not-written-back'] = (61, 'PT-BP-08', '+PTILE_WB_LIMIT=400 +PTILE_FAULT_PORT=1', 'dma_e2e', 'bp2x8eu', 1)
+FAULTS['ue-port0-up-poisoned-dropped'] = (0, 'PT-BP-03', '+PTILE_BP_FAULT=2 +PTILE_BP_FAULT_PORT=0', 'dma_e2e', 'bp2x8ue', 0)
+FAULTS['ue-port0-up-d3hot-before-completion'] = (62, 'PT-BP-09', '+PTILE_FAULT_PORT=0', 'dma_e2e', 'bp2x8ue', 0)
+FAULTS['ue-port1-ep-tag-reuse'] = (5, 'PT-ID-02', '+PTILE_FAULT_PORT=1', 'dma_e2e', 'bp2x8ue', 1)
 
 # the four Root Ports of samples/ptile_4x4_hp.json: the hot plug event / AER root error that is never serviced, in every port (the run ends in the checker of THAT port,
 # after the other ports have printed their PASS verdicts: run_all.sh's expectation is per port)

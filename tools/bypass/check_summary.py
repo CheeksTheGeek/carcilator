@@ -37,7 +37,7 @@ def main():
     for sent, total, wm, we, wr in probes:
         if sent != total or int(wm) != 1 or (strip and int(we) != 1) or (not strip and int(we) != 1):
             bad.append(f'probes {sent} of {total}, windows malformed {wm} ECRC {we}')
-        if int(wr) < 4:
+        if int(wr) < (30 if role == 'up' else 4):
             bad.append(f'only {wr} hip_reconfig write(s)')
     if bad:
         print('    (TL Bypass receive filter: NOT as expected: ' + '; '.join(dict.fromkeys(bad)) + ')')

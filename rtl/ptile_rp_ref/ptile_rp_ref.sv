@@ -436,6 +436,27 @@ module ptile_rp_ref #(
     wait_clk(40);
     // ---- 1. the Root Port's own configuration space (TL Bypass: the application's own, not the IP's: the Lite PCIe configuration space is checked instead, Tbl 43 / 44 / 45)
     if (BP != 0) begin
+      // the Link Control register of the Lite space acts on a Downstream port (PCIe Base 6.0 7.5.3.7: Retrain Link, Link Disable): ASPM reads back, Retrain Link takes the link down and brings it back
+      // with Link Training set meanwhile, Link Disable holds it down until it is cleared (the application is not sending yet: nothing is lost)
+      wait_clk(400);   // (the credit handshakes of both directions have finished)
+      rc_write(21'h0070, 8'h03); rc_read(21'h0070, b8); chk(b8 == 8'h03, "Link Control: ASPM written back reads back");
+      rc_write(21'h0070, 8'h20);
+      wait_clk(20);
+      chk(link_up === 1'b0, "Retrain Link: link_up_o falls");
+      rc_read(21'h0073, b8); chk(b8[3] === 1'b1, "Retrain Link: Link Training (Link Status bit 11) is set while the link retrains");
+      wait (link_up === 1'b1);
+      wait_clk(20);
+      rc_read(21'h0073, b8); chk(b8[3] === 1'b0, "Link Training is clear once the link is back");
+      rc_read(21'h0070, b8); chk(b8 == 8'h00, "Retrain Link reads 0 (the byte written was 20h)");
+      rc_write(21'h0070, 8'h10);
+      wait_clk(40);
+      chk(link_up === 1'b0, "Link Disable: link_up_o falls");
+      wait_clk(300);
+      chk(link_up === 1'b0, "Link Disable: the link stays down");
+      rc_write(21'h0070, 8'h00);
+      wait (link_up === 1'b1);
+      wait_clk(40);
+      rc_write(21'h0044, 8'h00); rc_read(21'h0044, b8); chk(b8 == 8'h00, "Lite space: Power State D0 reads back");
       rc_read(21'h0040, b8); chk(b8 == 8'h01, "Lite space: Power Management capability ID is 01h");
       rc_read(LITE_ST + 21'd4, b8); chk(b8 == 8'h01, "TLPBYPASS_ERR_EN [7:0] resets to 01h (Tbl 43)");
       rc_read(LITE_ST, b8); chk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [7:0] resets to 0 (Tbl 44)");

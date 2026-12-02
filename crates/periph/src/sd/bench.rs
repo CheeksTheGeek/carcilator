@@ -17,13 +17,15 @@ pub struct Rig {
     pub violations: Vec<Violation<super::Rule>>,
     /// Evaluate only at multiples of this many ps (0 = exact).
     pub quantum: Ps,
+    /// When `Some`, DAT3..DAT0 at every rising edge of the clock are appended (tests that look at the spacing of data blocks).
+    pub dat_trace: Option<Vec<u8>>,
     h_drive: Drive,
     c_drive: Drive,
 }
 
 impl Rig {
     pub fn new(host: Host, card: Card, chk: Checker) -> Rig {
-        Rig { host, card, chk, t: 0, bus: Bus::default(), violations: Vec::new(), quantum: 0, h_drive: Drive::default(), c_drive: Drive::default() }
+        Rig { host, card, chk, t: 0, bus: Bus::default(), violations: Vec::new(), quantum: 0, dat_trace: None, h_drive: Drive::default(), c_drive: Drive::default() }
     }
 
     fn settle(&mut self) {
@@ -34,6 +36,9 @@ impl Rig {
             let cd = self.card.eval(self.t, &b);
             let (cmd, dat) = resolve(&hd, &cd);
             let nb = Bus { clk, cmd, dat };
+            if nb.clk && !self.bus.clk && let Some(tr) = &mut self.dat_trace {
+                tr.push(nb.dat);
+            }
             self.chk.eval(self.t, &nb, &hd, &cd);
             self.violations.extend(self.chk.take_violations());
             if nb == self.bus && hd == self.h_drive && cd == self.c_drive {

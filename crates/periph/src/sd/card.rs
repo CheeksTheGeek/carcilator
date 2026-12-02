@@ -455,11 +455,12 @@ impl Card {
         if !self.rd_early && !self.cmd_q.is_empty() {
             return;
         }
-        if self.rd_gap > 0 {
-            self.rd_gap -= 1;
+        // the NAC gap before a block is counted from the end of the previous block (SD-PM Figure 4-17), i.e. only once its bits are all out
+        if !self.dat_q.is_empty() {
             return;
         }
-        if !self.dat_q.is_empty() {
+        if self.rd_gap > 0 {
+            self.rd_gap -= 1;
             return;
         }
         match self.core.read_next() {

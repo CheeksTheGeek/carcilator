@@ -23,7 +23,7 @@ rule_enum! {
         IslandTrailGuard => ("HDMI-G3", "5.2.3.1, 5.2.3.3 Table 5-6", "a data island ends with two trailing guard band characters after its last packet"),
         IslandPackets => ("HDMI-I1", "5.2.3.2", "a data island contains at least one and at most 18 packets"),
         IslandWhole => ("HDMI-I2", "5.2.3.2", "a data island contains an integer number of 32-character packets"),
-        PacketStart => ("HDMI-I3", "5.2.3.1 Figures 5-3 and 5-4 (reading recorded in README section 1)", "bit 3 of channel 0 is 1 on the first character of each packet and 0 on the other 31"),
+        PacketStart => ("HDMI-I3", "5.2.3.1 Figure 5-3 (README section 1)", "bit 3 of channel 0 is 0 on the first character of each packet and 1 on the other 31"),
         IslandPerFields => ("HDMI-I4", "5.2.3.2", "while video is transmitted at least one data island is sent during every two video fields"),
         DviNoIsland => ("HDMI-M1", "Appendix C.2", "no data island is transmitted to a DVI sink"),
         DviNoGuard => ("HDMI-M2", "Appendix C.2", "no video guard band is transmitted to a DVI sink"),

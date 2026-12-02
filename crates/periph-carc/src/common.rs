@@ -90,6 +90,10 @@ pub struct Reporter {
     printed: u64,
     quiet: bool,
     strict: bool,
+    /// `+PERIPH_PER_RULE=<n>`: print the first `n` violations of EACH rule id instead of the first `PRINT_LIMIT` overall (a design that breaks one rule on every
+    /// transaction would otherwise hide the other rules it breaks); `counts()` lists the number per rule id.
+    per_rule: Option<u64>,
+    by_id: std::collections::BTreeMap<&'static str, u64>,
 }
 
 impl Reporter {
@@ -101,12 +105,25 @@ impl Reporter {
             printed: 0,
             quiet: init.test_plusarg("PERIPH_QUIET"),
             strict: init.test_plusarg("PERIPH_STRICT"),
+            per_rule: init.plusarg("PERIPH_PER_RULE=").and_then(|v| v.parse().ok()),
+            by_id: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// `<id>=<count>` of every rule id seen by this instance, sorted.
+    pub fn counts(&self) -> String {
+        self.by_id.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")
     }
 
     pub fn violation<R: HasId>(&mut self, io: &mut Io<'_>, v: &Violation<R>) {
         self.total += 1;
-        if !self.quiet && self.printed < PRINT_LIMIT {
+        let n = self.by_id.entry(v.rule.rid()).or_insert(0);
+        *n += 1;
+        let shown = match self.per_rule {
+            Some(k) => *n <= k,
+            None => self.printed < PRINT_LIMIT,
+        };
+        if !self.quiet && shown {
             self.printed += 1;
             io.print(&format!("{} VIOLATION [{}] {}\n", self.proto, self.name, v));
         }

@@ -127,6 +127,8 @@ pub struct InitKnobs {
     pub stop_at_zqcl: bool,
     pub stop_after_cke: bool,
     pub no_reset: bool,
+    /// A NOP (CS# low, RAS# / CAS# / WE# high) instead of DES at the edge where CKE is first registered high (both are allowed, JESD79-3F 3.3.1 step 3).
+    pub nop_at_cke: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -534,7 +536,7 @@ impl Harness {
             self.tick(Cmd::Des);
         }
         self.cke = true;
-        let c0 = self.tick(Cmd::Des);
+        let c0 = self.tick(if k.nop_at_cke { Cmd::Nop } else { Cmd::Des });
         if k.stop_after_cke {
             return c0;
         }

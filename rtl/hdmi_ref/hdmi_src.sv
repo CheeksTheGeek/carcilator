@@ -500,7 +500,7 @@ module hdmi_src #(
             slot = (n_ - 10) / 32;
             hd = pkhdr[slot];
             bl0 = pkblk[4*slot]; bl1 = pkblk[4*slot+1]; bl2 = pkblk[4*slot+2]; bl3 = pkblk[4*slot+3];
-            o0 = terc4({(k_ == 0), hd[k_], vs, hs});
+            o0 = terc4({(k_ != 0), hd[k_], vs, hs});
             o1 = terc4({bl3[2*k_], bl2[2*k_], bl1[2*k_], bl0[2*k_]});
             o2 = terc4({bl3[2*k_+1], bl2[2*k_+1], bl1[2*k_+1], bl0[2*k_+1]});
           end else if (!(fault == 8'd19 && n_ == 11 + 32 * isl_np)) begin

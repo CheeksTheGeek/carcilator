@@ -331,7 +331,7 @@ impl Rx {
         if k == 0 {
             self.first_sync = (hs, vs);
         }
-        if !bad && ((n[0] >> 3) & 1 != 0) != (k == 0) {
+        if !bad && ((n[0] >> 3) & 1 != 0) != (k != 0) {
             self.out.push(Ev::Fault(Fault::PacketStart));
         }
         self.isl_buf[k] = n;

@@ -213,7 +213,7 @@ fn build(r: Rule, bad: bool) -> (Vec<Triple>, CheckCfg) {
             let mut s = lead();
             let mut n = Packet::null().nibbles();
             if bad {
-                n[5][0] |= 8;
+                n[5][0] &= !8;
             }
             nib_island(&mut s, &[n]);
             tail(&mut s);

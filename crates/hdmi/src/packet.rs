@@ -111,7 +111,7 @@ impl Packet {
         p
     }
 
-    /// The 32 characters of the packet as `[ch0, ch1, ch2]` nibbles. Channel 0 holds bit 2 = header bit, bit 3 = packet start (interpretation, README 1);
+    /// The 32 characters of the packet as `[ch0, ch1, ch2]` nibbles. Channel 0 holds bit 2 = header bit, bit 3 = packet start (0 on the first character of a packet, 1 on the other 31: HDMI 1.4 Figure 5-3, README 1);
     /// bits 0 and 1 (HSYNC, VSYNC) are left clear for the caller.
     pub fn nibbles(&self) -> [[u8; 3]; 32] {
         self.nibbles_with(self.header_parity(), [0, 1, 2, 3].map(|i| self.sub_parity(i)))
@@ -129,7 +129,7 @@ impl Packet {
         });
         let mut out = [[0u8; 3]; 32];
         for (k, o) in out.iter_mut().enumerate() {
-            let c0 = (((hdr >> k) & 1) as u8) << 2 | u8::from(k == 0) << 3;
+            let c0 = (((hdr >> k) & 1) as u8) << 2 | u8::from(k != 0) << 3;
             let mut c1 = 0u8;
             let mut c2 = 0u8;
             for (j, blk) in blocks.iter().enumerate() {
@@ -324,9 +324,9 @@ mod tests {
             for i in 0..4 {
                 assert!(r.sub_ok(i));
             }
-            assert_eq!(n[0][0] & 8, 8, "bit 3 of channel 0 marks the first character");
+            assert_eq!(n[0][0] & 8, 0, "bit 3 of channel 0 is low on the first character");
             for c in &n[1..] {
-                assert_eq!(c[0] & 8, 0);
+                assert_eq!(c[0] & 8, 8);
             }
         }
     }

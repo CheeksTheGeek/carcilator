@@ -24,7 +24,7 @@ Link checker (`hdmi::rules::Rule`, `hdmi::checker`): coding C, periods P, guard 
 | HDMI-G3 | IslandTrailGuard | 5.2.3.1, 5.2.3.3 Table 5-6 | a data island ends with two trailing guard band characters after its last packet |
 | HDMI-I1 | IslandPackets | 5.2.3.2 | a data island contains at least one and at most 18 packets |
 | HDMI-I2 | IslandWhole | 5.2.3.2 | a data island contains an integer number of 32-character packets |
-| HDMI-I3 | PacketStart | 5.2.3.1 Figures 5-3 and 5-4 (reading recorded in README section 1) | bit 3 of channel 0 is 1 on the first character of each packet and 0 on the other 31 |
+| HDMI-I3 | PacketStart | 5.2.3.1 Figure 5-3 (README section 1) | bit 3 of channel 0 is 0 on the first character of each packet and 1 on the other 31 |
 | HDMI-I4 | IslandPerFields | 5.2.3.2 | while video is transmitted at least one data island is sent during every two video fields |
 | HDMI-M1 | DviNoIsland | Appendix C.2 | no data island is transmitted to a DVI sink |
 | HDMI-M2 | DviNoGuard | Appendix C.2 | no video guard band is transmitted to a DVI sink |

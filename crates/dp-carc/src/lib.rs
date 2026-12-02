@@ -874,7 +874,7 @@ impl DpSink {
             self.chk.pr.exits >= 1 && self.pr_frames_after >= 2 && self.reply.is_none()
         } else if self.pwr {
             // (the reply of the wake write is part of the run: the checker judges the wake attempts when the run ends)
-            let retrained = self.sink.wakes >= 1 && !self.chk.pwr.awaiting_train;
+            let retrained = self.chk.pwr.wakes >= 1 && !self.chk.pwr.awaiting_train;
             if self.c128 && retrained && self.idle_at_train.is_none() {
                 self.idle_at_train = Some(self.cyc);
             }

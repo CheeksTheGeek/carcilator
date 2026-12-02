@@ -7,12 +7,14 @@
 #   tools/ddr3/mutate.sh <out.tsv> [targets.txt] [worker core list, default "1 2"]
 #   CARGO_TARGET_DIR must point outside the repository. Output: label, spec, delta, status, killed-by.
 set -u
-OUT=${1:?out file}
-TARGETS=${2:-$(dirname "$0")/mutation-targets.txt}
+OUT=$(realpath -m "${1:?out file}")
+TARGETS=$(realpath -m "${2:-$(dirname "$0")/mutation-targets.txt}")
+[ -s "$TARGETS" ] || { echo "no targets file: $TARGETS"; exit 1; }
 CORES=${3:-"1 2"}
 : "${CARGO_TARGET_DIR:?set CARGO_TARGET_DIR outside the repository}"
 
 cd "$(dirname "$0")/../.."
+python3 -I tools/ddr3/gen_mutation_targets.py --check || exit 1
 declare -A BIN
 while read -r path; do
   n=$(basename "$path"); n=${n%%-*}; BIN[$n]=$path
@@ -74,3 +76,5 @@ for c in $CORES; do : >"$OUT.$idx"; worker "$c" "$idx" "$N" & idx=$((idx + 1)); 
 wait
 cat "$OUT".[0-9]* >"$OUT"
 rm -f "$OUT".[0-9]* "$MARK".*
+rows=$(grep -c . "$OUT"); echo "mutants recorded: $rows"
+[ "$rows" -gt 0 ] || { echo "no result rows"; exit 1; }

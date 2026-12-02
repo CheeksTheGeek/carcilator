@@ -24,3 +24,5 @@ limit is mutated as `rule:tRDPDEN`, which is killed).
 ## Survivors killed by dedicated tests (`crates/ddr3/tests/edge.rs`)
 `init.clock_cycles` (slow clock where 5 tCK binds), `init.clock_ps` (shaved by 1 ps), `init.reset_pulse`, `tPD(max)`, `tREFI(postpone)` and `tREFI` (an edge 1 ps late), `tREFI_pullin` (ten back-to-back REF), `ODTH8`, `tAONPD` / `tAOFPD` (tCK 1999 / 2000 ps),
 `tCK(DLL_OFF)` (7999 ps), `tCPDED` (second edge), `tDQSS` min, `tDQSH` / `tDQSL` min, `tJIT(per)` min; and the `tRFC` rule (the check ran only inside the window; now unconditional).
+
+**Re-run 2026-12-02** (after the HDMI / SD NAC-gap / DDR3 INIT-NOP model fixes, every mutant under `prlimit --as=8589934592 -- timeout`): `tools/ddr3/mutate.sh` gives the same 244 rows with the same statuses as `mutation-results.tsv` (189 killed, 33 killed-stage2, 14 na, 8 survived), no kill by a crash / time-out (no `exit` in the killed-by column).

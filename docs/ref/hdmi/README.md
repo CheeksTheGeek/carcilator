@@ -254,5 +254,5 @@ and reports exactly `CEC-T3`. (Placed before a 0 bit the initiator cannot notice
 `enabled(rule id)`. `tools/hdmi/gen_mutation_targets.py` lists the targets from the source (`--check` fails when `mutation-targets.txt` is out of date, and `mutate.sh` runs it first):
 40 limits (each +1 and -1) and 81 rules (each switched off) = 161 mutants. A mutant is killed when any test of the crate fails. Result: 159 killed, 0 not reached, 2 survivors, both
 equivalent mutants (explained): `E6.max` + 1 (the VSDB length field has 5 bits: 32 cannot be written) and `E6.min` - 1 (N = 4 is also flagged by the cross-check against the
-fields the VSDB announces, so the lower edge of the range is redundant; kept because the specification states it). Limits that are not hooked (enumeration values such as the defined
+fields the VSDB announces, so the lower edge of the range is redundant; kept because the specification states it). Re-run 2026-12-02 (after the HDMI-I3 polarity fix, under `prlimit --as=8589934592 -- timeout`): 161 targets, 159 killed, 2 survivors (the same two), 0 not reached, no kill by a crash / time-out. Limits that are not hooked (enumeration values such as the defined
 CD / PP codes, InfoFrame types, VIC ranges) are covered by the rule negatives, not by the mutation run.

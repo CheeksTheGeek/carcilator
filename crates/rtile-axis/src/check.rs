@@ -1006,6 +1006,11 @@ impl Checker {
     fn tx_credits(&mut self, s: &Sample) {
         for k in 0..6 {
             let init = s.tx_init[k];
+            if init && !self.tx_init_prev[k] {
+                // a new flow control initialisation (the link came back after a retrain / disable): CREDITS_CONSUMED is "Set to all 0's at interface initialization"
+                // (PCIe Base 6.0 2.6.1.1) and the limit restarts from the new grant, so the counts of the previous initialisation must not be added to this one's (RT-CR-10)
+                self.app.restart(k);
+            }
             if s.tx_ack[k] && !init {
                 self.v("RT-CR-09", format!("tx credit counter {k}: init_ack while init is low"));
             }

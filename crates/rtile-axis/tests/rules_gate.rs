@@ -631,6 +631,39 @@ fn the_gate_detects_a_blind_checker() {
     assert!(!fired(&blind, "RT-FR-04"), "an unused checker has no violations");
 }
 
+/// RT-CR-10 on a TL Bypass Downstream port whose TX credits were initialised again (a Link Control Retrain Link / Link Disable took the link down and back): the new
+/// initialisation restarts the count ("CREDITS_CONSUMED ... Set to all 0's at interface initialization", PCIe Base 6.0 2.6.1.1), so the grants of the first one must not
+/// be added to the second's. 36 header credits are granted per initialisation; the 41 posted writes after the second one overdraw them (the checker used to add the
+/// two grants, 72, and report nothing: fault 28 `bp-mixed-port1-dn-tx-without-credits` passed with 0 violations).
+fn bp_dn_reinit(posted: usize) -> Checker {
+    let (mut s, mut cfg) = baseline();
+    cfg.bp = true;
+    cfg.rp = true;
+    cfg.bp_role = Some(Role::Dn);
+    for (i, x) in s.iter_mut().enumerate() {
+        // the second initialisation: the vectors of the first (init_o 10..=28, ack_i 12..=28, updates 14..=25) 30 cycles later
+        x.tx_init = x.tx_init.map(|b| b || (40..59).contains(&i));
+        x.tx_ack = x.tx_ack.map(|b| b || (42..59).contains(&i));
+        if (44..56).contains(&i) {
+            x.tx_update = [true; 6];
+            x.tx_cnt = [3, 3, 3, 15, 15, 15];
+        }
+    }
+    let mut at = 130;
+    for _ in 0..posted {
+        at = place_tx(&mut s, at, &mwr(0x6000, 1));
+    }
+    run(&s, cfg)
+}
+
+#[test]
+fn bypass_downstream_credits_restart_at_every_initialisation() {
+    let over = bp_dn_reinit(41);
+    assert!(fired(&over, "RT-CR-10"), "got {:?}", over.violations().iter().map(|v| v.rule).collect::<BTreeSet<_>>());
+    let within = bp_dn_reinit(30);
+    assert!(!fired(&within, "RT-CR-10"), "30 posted writes + 3 baseline TLPs fit the 36 header credits: {:?}", within.violations().iter().map(|v| v.rule).collect::<BTreeSet<_>>());
+}
+
 /// Audit 2026-11 (PCIe Base 6.0 2.2.2, 2.3.1.1): Max Payload Size also bounds completions; Max Read Request Size bounds reads.
 #[test]
 fn mps_bounds_completions_and_mrrs_bounds_reads() {

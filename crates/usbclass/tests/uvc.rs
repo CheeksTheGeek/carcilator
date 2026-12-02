@@ -9,7 +9,7 @@ fn run(bulk: bool, fault: UvcFault, rate: Rate, seed: u64, hfault: u32) -> (Resu
     let mut f = UvcFn::new(bulk);
     f.fault = fault;
     let mut p = Checked::new(LoopPipe::new(f, rate));
-    let r = block_on(uvc_session(&mut p, &UvcRun { seed, hfault }));
+    let r = block_on(uvc_session(&mut p, &UvcRun { seed, hfault, ..Default::default() }));
     (r, p.ck.ids())
 }
 

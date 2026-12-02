@@ -255,6 +255,7 @@ def main():
     ap.add_argument("--region", action="append", default=[], help="file:first-last[:name]: token mutants over a line range (checks not reached through an emit call)")
     ap.add_argument("--subdir", default="", help="run cargo in this directory of the tree (a crate outside the workspace, e.g. crates/pcie4-carc)")
     ap.add_argument("--filter", default="", help="regex on the mutant id")
+    ap.add_argument("--cap", type=int, default=0, help="run every cargo test under `prlimit --as=<bytes> -- timeout <s>`; with --cap a timeout or an out-of-memory kill counts as KILLED (reason `timeout` / `cap`)")
     a = ap.parse_args()
     allm = []
     for r in a.region:
@@ -293,7 +294,11 @@ def main():
         core = cores[w % len(cores)]
         cmd = ["taskset", "-c", core, "cargo", "test", "-j2", "-p", a.pkg] + a.cargo_args.split()
         wd = os.path.join(d, a.subdir)
-        rc, out, _ = run(cmd, wd, env, 3600)
+
+        def wrapped(t):
+            return (["prlimit", f"--as={a.cap}", "--", "timeout", str(t)] + cmd) if a.cap else cmd
+
+        rc, out, _ = run(wrapped(3600), wd, env, 3700)
         if rc != 0:
             print(f"worker {w}: baseline FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)
         while True:
@@ -306,11 +311,14 @@ def main():
             open(fp, "w").write("\n".join(lines))
             try:
                 t0 = time.time()
-                rc, out, to = run(cmd, wd, env, a.timeout)
+                rc, out, to = run(wrapped(a.timeout), wd, env, a.timeout + 120)
             finally:
                 open(fp, "w").write(orig)
-            if to: st, k = "TIMEOUT", ""
+            capk = bool(a.cap) and re.search(r"memory allocation of \d+ bytes failed|Cannot allocate memory|out of memory|SIGKILL|SIGABRT", out) is not None
+            if a.cap and (to or rc == 124): st, k = "KILLED", "timeout"
+            elif to: st, k = "TIMEOUT", ""
             elif rc == 0: st, k = "SURVIVED", ""
+            elif capk: st, k = "KILLED", "cap"
             elif "could not compile" in out and "test result" not in out and "FAILED" not in out and not re.search(r"^test .* FAILED", out, re.M): st, k = "CFAIL", ""
             else:
                 names = re.findall(r"^test (\S+) \.\.\. FAILED", out, re.M)

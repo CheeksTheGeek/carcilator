@@ -410,7 +410,7 @@ fn uvc_run(f: UvcFault, h: u32) -> Vec<&'static str> {
     let mut u = UvcFn::new(false);
     u.fault = f;
     let mut p = Checked::new(LoopPipe::new(u, Rate::Hs));
-    let _ = usb::link::block_on(uvc_session(&mut p, &UvcRun { seed: 3, hfault: h }));
+    let _ = usb::link::block_on(uvc_session(&mut p, &UvcRun { seed: 3, hfault: h, ..Default::default() }));
     p.ck.ids()
 }
 

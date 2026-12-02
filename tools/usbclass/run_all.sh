@@ -25,6 +25,7 @@ SUMMARY="$OUT_ROOT/summary.txt"
 CONFIGS=(
   "oss_cdc|"
   "oss_cdc_hs|-G HS=1"
+  "oss_uvc|-G HS=1"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -44,7 +45,12 @@ RUNS=(
   "oss_cdc_hs|FAIL:ACM-6|+UC_FLAGS=1 +UC_HFAULT=2"
   "oss_cdc_hs|FAIL:ACM-3|+UC_FLAGS=1 +UC_HFAULT=3"
   "oss_cdc_hs|FAIL:CDC-6|+UC_FLAGS=1 +UC_HFAULT=4"
+  "oss_uvc|FAIL:UTMI-U1,UVC-6,UVC-7|+UC_FLAGS=8|"
 )
+# oss_uvc: yang151-bit/usb2.0-HS-uvc @ 22e231f (a high-speed UVC camera on UTMI; own stream source in rtl/usbclass_ref/tb_oss_uvc.sv). Findings
+# (docs/ref/usbclass/oss-search.md): it streams two 480 x 361 YUY2 frames over high-speed isochronous IN with its own 12-byte payload headers, but it
+# answers every class request except GET_CUR of the probe control with a zero-length packet (GET_LEN: UVC-6), answers that GET_CUR with a
+# zero-length packet too (UVC-6, and the commit that follows carries no values: UVC-7), and changes DataIn while TXReady is low (UTMI-U1).
 # configurations whose PASS run is swept over the seeds: config | plusargs | counters
 SWEEP=(
   "oss_cdc|+UC_FLAGS=1|bytes"

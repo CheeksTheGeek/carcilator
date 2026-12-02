@@ -3,7 +3,9 @@
 
 Per class: a descriptor parser and validator, a host class driver written against a transfer-level port, a device-side class model, and a
 cited protocol checker with a negative test for every rule. The drivers run on the in-memory pipe, on the USB 2.0 host model of `crates/usb`
-(`H2`: any `Bus`, including the UTMI PHY of the Carcilator foreign module), and the checker runs on whatever the driver did.
+(`H2`: any `Bus`, including the UTMI PHY of the Carcilator foreign module), and the checker runs on whatever the driver did. The device models
+run at transfer level (`Dev`) and at packet level (`PktDev`: tokens, data packets, handshakes, toggles, NAK, short and zero-length packets, on the
+checked line of the `usb` crate), and as SystemVerilog reference devices on UTMI (`rtl/usbclass_ref`: mass storage, HID, CDC-NCM, UVC, UAC2).
 Rule catalogue: `rules.md` (generated from `usbclass::Rule`, gated by `tests/catalogue.rs`; 150+ rules, each with a source citation or
 "defined here"). Compliance map: `compliance-map.md` / `.tsv` (every item of the USB-IF compliance specifications mapped to a rule, a run or
 a reason). Sources: `/mnt/ssd/carc-models-specs/usbclass` and `usbcts`; short cited quotes only.
@@ -18,12 +20,16 @@ a reason). Sources: `/mnt/ssd/carc-models-specs/usbclass` and `usbcts`; short ci
 | `Checked<P>` + `Checker`: records every transfer as an `Ev`, parses the descriptors, runs the descriptor rules and one checker per class function found; `Side` leaves host or device rules out for stimulus runs | `src/mon.rs` |
 | `Cfg`: configuration descriptor tree; `B`: bounds-checked reads (the crate denies `clippy::indexing_slicing`) | `src/walk.rs`, `src/bytes.rs` |
 | classes | `cdc.rs` (CDC base, ACM), `net.rs` (ECM, NCM NTB16 / NTB32), `msc.rs` + `msc_dev.rs` + `msc_host.rs` + `scsi.rs` (Bulk-Only Transport, thirteen cases, SCSI subset), `uasp.rs`, `hid.rs` (report descriptor parser per 6.2.2), `uvc.rs` (probe / commit, payload headers, iso and bulk), `uac.rs` (1.0 / 2.0 / 3.0, clock, sample rate, feedback), `uac4.rs` (Audio 4.0 extended descriptors), `inst.rs` (Billboard, USBTMC, Still Image / MTP containers, MBIM) |
+| `PktDev`: a `Dev` behind the packet layer of the `usb` crate (`usb::device::DevExt`); `PktRig`: the host model, the checked line, the packet device and the class checker in one value | `src/pdev.rs` |
+| the packetisation rules PKT-1 .. PKT-5 (control read ended by a short packet, USBTMC Bulk-IN termination and NAK behaviour, audio isochronous packet sizes), fed by `Ev::Pkts` (`Host::pkt_log`) | `src/pkt.rs` |
+| descriptor ROMs of the SV devices, generated from the Rust models (`cargo run -p usbclass --example dump_rom`, gate `tests/rom.rs`) | `src/rom.rs`, `rtl/usbclass_ref/rom/` |
 | host sessions by class number (the `CLASS` parameter) | `src/prog.rs` |
 | Carcilator foreign module: UTMI PHY + host + class session + checker | `crates/usbclass-carc` |
 
-Bridged gaps of the USB 2.0 host model (it is not changed): its endpoint table is rewritten after each SET_INTERFACE, SET_INTERFACE for
-interface N goes through `control` and the toggles are resynchronised with CLEAR_FEATURE(ENDPOINT_HALT), and it cannot send a zero-length
-packet (`H2::zlp_skipped` counts the transfers that needed one; the sessions avoid them).
+The USB 2.0 host model of `crates/usb` now does what the sessions need (the previous pass bridged both gaps in `H2`): SET_INTERFACE of any
+interface with the toggles of that interface setting restarted on both sides (`Host::set_interface_n`, USB 2.0 9.4.10 / 9.1.1.5; the checker
+resets only that interface's endpoints, rule USB-D9 judges the request) and bulk transfers ended by a zero-length packet
+(`Host::bulk_out_term` / `bulk_in_term`, 5.8.3; rule USB-X12 over the host's transfer log). `H2::zlp_sent` counts the transfers that ended with one.
 
 ## Gates
 
@@ -39,6 +45,19 @@ Testing approach: every rule has a negative that must report exactly that rule's
 and compares the verdicts with the golden files in `tests/golden/` (reviewed with `USBCLASS_BLESS=1`); `tests/fuzz.rs` throws random
 damage and random traffic at every checker (no panic, overflow or hang); `tests/boundary.rs` holds the limit vectors a single-field sweep
 cannot reach and the bounded-parser tests (HID report sizes / usages, NTB divisor / remainder / index / length, MSC and UVC arithmetic).
+
+## SV reference class devices (`rtl/usbclass_ref`)
+
+`usbclass_dev.sv` is a USB 2.0 device front end over UTMI (8-bit, 60 MHz; the SIE of `rtl/usb_ref/usb_dev_utmi.sv`: CRC, PID and token decode,
+handshakes, toggles, halts, the high-speed chirp handshake, suspend / reset recognition) with the standard requests, and a function module behind it
+through one interface (header of `usbclass_dev.sv`): `uc_msc.sv` (Bulk-Only Transport over a 64 KiB SCSI block device: all thirteen cases of BOT 6.7,
+Reset Recovery, STALL rules, REQUEST SENSE data), `uc_hid.sv` (boot keyboard + report-ID device, idle rate, protocols, reports), `uc_ncm.sv` (NTB16
+loopback with alignment, sequence numbers, zero-length packets, notifications), `uc_uvc.sv` (probe / commit, payload headers, isochronous
+or bulk payloads, `BULK` parameter), `uc_uac.sv` (UAC2: clock source with rate range, isochronous OUT, isochronous feedback at 16.16 / 10.14). The
+descriptors are ROM functions generated from the Rust models (`rom/uc_*_rom.svh`, tests/rom.rs fails when one is stale). Testbench
+`tb_usbclass.sv` (`FUNC` 1 .. 6, `-G HS=1`) around the `usb_class_host` foreign module; each function has `+FAULT` codes in the RTL (header of
+`uc_<function>.sv`), each caught by exactly its own rule. `tools/usbclass/run_all.sh` builds ten configurations (`ref_<function>_<fs|hs>`; UVC is
+high speed only), runs the PASS run, every fault run and the 20-seed sweep of each.
 
 ## Open-source RTL under Carcilator
 
@@ -61,15 +80,16 @@ Findings (reproducible with `tools/usbclass/run_all.sh oss_cdc oss_cdc_hs`):
 
 ## Limits (what is not done, and why)
 
-* **Only CDC-ACM runs on real RTL.** No second open-source USB device core with a class function that attaches to UTMI was found; MSC, HID, NCM,
-  UAC, UVC, UASP, Billboard, USBTMC, MTP / still image and MBIM run host driver against the Rust device model (in memory, FS / HS / SS descriptors)
-  with the same checker; there is no SV reference class device (`rtl/usbclass_ref` holds the open-source-core testbench only).
+* **Third-party RTL: CDC-ACM and one UVC core.** `core_usb_cdc` (CDC-ACM) and `yang151-bit/usb2.0-HS-uvc` (UVC, UTMI) run; no open-source MSC, HID or
+  UAC core on UTMI / ULPI exists (`oss-search.md`: the ones that exist are behind a bit-level full-speed line interface). UASP, Billboard, USBTMC,
+  MTP / still image and MBIM have no RTL, only the Rust models.
 * **USB 3 host class traffic.** `crates/usb3`'s host is a tick-driven job queue (`Job::BulkIn { expect }` needs the data up front, stream
   payloads are the fixed patterns of its own device) and `crates/usb3` is not changed by this lane, so class drivers cannot run through it. The
   UASP stream behaviour (tag = stream ID, stream 0 invalid, READY IUs on the status stream) is checked on the `Pipe` with `sid` and the SuperSpeed
   descriptors (endpoint companions, MaxStreams) are validated; the link layer, ERDY / NRDY and bursts are the usb3 lane's rules.
-* **Device-side models are transfer level**, not packet level: toggles, handshakes and zero-length packets are the `usb` crate's. A Rust class
-  device on a UTMI link (to test host RTL) would need a host-side PHY model that does not exist in `crates/usb`.
+* **A Rust class device on a UTMI link** (to test host RTL) would need a host-side PHY model that does not exist in `crates/usb`; `PktDev` runs behind
+  the model-to-model line (`LineBus`), which carries the same packets and the USB 2.0 checker. The SV devices are 8-bit UTMI only, and the
+  high-bandwidth (multi-transaction) isochronous case is not modelled.
 * The SCSI command standards (SPC / SBC), the UAS standard and the Audio 3.0 class text are not in the specification set: SCSI layouts and the UAS IU
   layouts are "defined here"; Audio 3.0 rules cite the UAC3 compliance specification; Audio 4.0 uses its own text.
 * Compliance items that are not checkable are listed with reasons in `compliance-map.md` (unit and effect descriptors of UAC / UVC, BADD, CBI,

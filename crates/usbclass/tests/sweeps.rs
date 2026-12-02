@@ -129,7 +129,7 @@ fn uvc_descriptors_and_transfers() {
     }
     for (name, bulk) in [("uvc_evs_iso", false), ("uvc_evs_bulk", true)] {
         let (cfg, evs) = recorded(UvcFn::new(bulk), Rate::Hs, |p| {
-            block_on(uvc_session(p, &UvcRun { seed: 2, hfault: 0 })).unwrap();
+            block_on(uvc_session(p, &UvcRun { seed: 2, hfault: 0, ..Default::default() })).unwrap();
         });
         // the first two frames' worth of payloads are enough to pin the payload header rules
         let evs: Vec<Ev> = evs.into_iter().take(14).collect();

@@ -665,6 +665,8 @@ pub struct UvcRun {
     /// Host defect: 1 SET_CUR commit before any probe (UVC-7), 2 probe of 30 bytes (UVC-6), 3 probe with a frame index that does not
     /// exist (UVC-6), 4 alternate setting selected before the commit (UVC-7).
     pub hfault: u32,
+    /// A streaming source that runs on its own clock (an RTL camera core): one poll per microframe, frames of hundreds of payloads.
+    pub streaming: bool,
 }
 
 /// Probe, commit, select the alternate setting that carries the payload size, receive `frames` frames and compare the pixels.
@@ -678,7 +680,8 @@ pub async fn uvc_session<P: Pipe>(p: &mut P, o: &UvcRun) -> Result<String, Strin
         let _ = p.control(Setup::new(0x21, 0x01, 0x0200, ifw, plen as u16), &mk(1).bytes(plen)).await;
     }
     let l = p.control(Setup::new(0xA1, 0x85, 0x0100, ifw, 2), &[]).await.map_err(|e| format!("GET_LEN: {e:?}"))?;
-    let plen = usize::from(B(&l).u16(0));
+    // a device that does not answer GET_LEN (rule UVC-6 reports it) is driven with the 34-byte control of UVC 1.1
+    let plen = if l.len() >= 2 { usize::from(B(&l).u16(0)) } else { 34 };
     let frame = if o.hfault == 3 { 9 } else { 1 };
     let pb = if o.hfault == 2 { 30 } else { plen };
     p.control(Setup::new(0x21, 0x01, 0x0100, ifw, pb as u16), &mk(frame).bytes(pb)).await.map_err(|e| format!("SET_CUR probe: {e:?}"))?;
@@ -695,10 +698,11 @@ pub async fn uvc_session<P: Pipe>(p: &mut P, o: &UvcRun) -> Result<String, Strin
     let mut frames = 0u32;
     let mut cur: Vec<u8> = Vec::new();
     let mut polls = 0;
-    let want_frames = 2 + (o.seed % 2) as u32;
+    let want_frames = if o.streaming { 2 } else { 2 + (o.seed % 2) as u32 };
+    let max_polls = if o.streaming { 2000 } else { 400 };
     let ep = s.ep & 0xF;
     let mut last_fid: Option<bool> = None;
-    while frames < want_frames && polls < 400 {
+    while frames < want_frames && polls < max_polls {
         polls += 1;
         let pkt = if s.bulk {
             match p.bulk_in(ep, 0, pr.max_payload as usize * 2).await {
@@ -707,7 +711,12 @@ pub async fn uvc_session<P: Pipe>(p: &mut P, o: &UvcRun) -> Result<String, Strin
                 Err(e) => return Err(format!("bulk IN: {e:?}")),
             }
         } else {
-            p.iso_in(ep).await.map_err(|e| format!("iso IN: {e:?}"))?
+            let r = p.iso_in(ep).await.map_err(|e| format!("iso IN: {e:?}"))?;
+            if o.streaming {
+                // at most one payload per microframe: a second IN in the same microframe would get data without a header
+                p.wait(110_000_000).await;
+            }
+            r
         };
         let Some(d) = pkt else { continue };
         let hl = usize::from(B(&d).u8(0));

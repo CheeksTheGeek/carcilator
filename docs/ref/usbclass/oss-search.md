@@ -15,7 +15,7 @@ never fetches). Build files were read before use: `yang151-bit/usb2.0-HS-uvc` ha
 | Repository (commit) | Interface | Class function | Verdict |
 |---|---|---|---|
 | `yang151-bit/usb2.0-HS-uvc` (22e231f4c12cecfe6bb2eb7ceef94a148070ee06; the headers of the files say LGPL 2.1, the repository has no licence file) | UTMI, high speed | **UVC** camera (YUY2, isochronous IN, own 12-byte payload header) | **run**: `oss_uvc` in `tools/usbclass/run_all.sh` (below) |
-| `WangXuan95/FPGA-USB-Device` (ebf0696f0b1dc604a4ed8eedee4c3eae1643e66f, LGPL 2.1) | raw D+ / D- (three FPGA pins), full speed only, no UTMI / ULPI | **MSC** (`usb_disk_top`), **HID** keyboard, **UAC**, **UVC**, CDC | not run: it has no UTMI or ULPI side. It is the best candidate for MSC / HID / UAC; running it needs a UTMI to D+ / D- adapter (NRZI, bit stuffing, SYNC / EOP on the line, a 48 MHz sampling clock), which is a PHY model this repository does not have |
+| `WangXuan95/FPGA-USB-Device` (ebf0696f0b1dc604a4ed8eedee4c3eae1643e66f, LGPL 2.1) | raw D+ / D- (three FPGA pins), full speed only, no UTMI / ULPI | **MSC** (`usb_disk_top`), **HID** keyboard, **UAC**, **UVC**, CDC (one and two ports) | **run** (second pass, below): the pin-level host `usb::pins` drives the pins, no UTMI adapter is involved |
 | `ultraembedded/core_usb_cdc`, `core_usb_uart` | UTMI | CDC-ACM | `core_usb_cdc` is run since the previous pass; `core_usb_uart` is the same SIE and the same class |
 | `ulixxe/usb_cdc`, `no2fpga/no2muacm`, `avakar/usbcorev`, `esynr3z/usb20dev` | raw D+ / D-, full speed | CDC-ACM, or no protocol engine (`usb20dev`: "Protocol Engine: not implemented yet") | not run |
 | `Zeba-Xie/Open-USB2.0-Device-Controller` (no licence file), `www-asics-ws/usb2_dev` (OpenCores `usb2_dev`, UTMI + Wishbone) | ULPI + AHB / ICB; UTMI + Wishbone | none: generic endpoint controllers, the class function is software | not run: no class function |
@@ -23,7 +23,7 @@ never fetches). Build files were read before use: `yang151-bit/usb2.0-HS-uvc` ha
 | LUNA (`greatscottgadgets/luna`), `gregdavill/luna-usb-serial-acm`, `jevinskie/liteluna` | Amaranth / LiteX generators (ULPI), Verilog only after running the generator | CDC-ACM, MIDI | not run: the classes available are CDC-ACM (already covered) and USB-MIDI (not a class this crate checks) |
 
 No open-source **MSC, HID or UAC** core on UTMI or ULPI was found. The MSC / HID / UAC functions that exist as open-source RTL are in
-`WangXuan95/FPGA-USB-Device` and sit behind a bit-level full-speed front end.
+`WangXuan95/FPGA-USB-Device` and sit behind a bit-level full-speed front end; the second pass runs them on their pins.
 
 ## Running `yang151-bit/usb2.0-HS-uvc`
 
@@ -64,3 +64,53 @@ Result (`tools/usbclass/run_all.sh oss_uvc`, expected set `UTMI-U1 UVC-6 UVC-7`)
   set to zero" of the SCR (the replaced byte is the last one of the SCR): rule **UVC-11** (new, `UvcScr`) reports it in each of the 7 payloads; the
   host driver's pixel comparison now names the first wrong byte and the runs (`first at byte 50550: got 0x76, want 0x73`). Expected set of the run:
   `UTMI-U1 UVC-11 UVC-6 UVC-7`.
+
+## Running `WangXuan95/FPGA-USB-Device` on its D+ / D- pins (second pass)
+
+Pinned commit `ebf0696f0b1dc604a4ed8eedee4c3eae1643e66f` (`tools/usbclass/oss_fetch.sh`; `build.sh` verifies the SHA and never fetches). **Inspected before use**: the repository has
+no build script of any kind (no Makefile, no workflow, no `.core`, no tcl; only `README.md`, `LICENSE`, `figures/` and `RTL/`); nothing of it is run, only
+`RTL/usbfs_core/*.v` and `RTL/usb_class/*.v` are compiled (the `fpga_examples` tops use the Altera `altpll` primitive and a 24 KiB initial image; the testbench
+`rtl/usbclass_ref/tb_oss_fs.sv` replaces them with the user side of each function).
+
+How: `usb::pins::PinBench` (crates/usb) is the host model on the three pins: a 60 MHz clock (the core's), five clocks per full-speed bit, the host's packets encoded to NRZI / bit stuffed edges by
+`usb::line::encode` and driven as `oe / dp / dn`, the device's packets rebuilt from the sampled pins by `PacketDecoder`; the host program is the one that runs over UTMI (enumeration, the
+class driver of the CLASS parameter wrapped in the class checker); the USB 2.0 checker sees every edge of both sides. The testbench resolves the nets (strong drivers: host `oe`, the core's
+tri-state outputs; weak: the pull-up on D+ switched by `usb_dp_pull` and the pull-downs of the host). The unit test `crates/usb/tests/pins.rs` runs the bench against a pin-level device built
+from `usb::line::encode`: the host's packets decode to the bytes sent, the device answer arrives, SE1 / unknown levels are counted.
+
+Two things are not the core's: the host debounces a connect for 5 ms instead of 100 ms (the 100 ms of USB 2.0 7.1.7.3 would be 35 s of every run at 170 k clocks per second), and one copy of
+`usbfs_core_top.v` (output directory, `tools/usbclass/patch_fs_core.py`) has the power-on hold `RESET_CYCLES = 120000000` (2 s at 60 MHz: the core keeps D+ released and the device in reset
+for 2 s after `rstn`) shortened to 60000 clocks. The unpatched serial core did not get past the hold in 15 minutes (900 s timeout) of Carcilator time.
+
+Results (`tools/usbclass/run_all.sh oss_fs_serial oss_fs_serial2 oss_fs_camera oss_fs_disk oss_fs_keyboard oss_fs_audio`; the data path of every function is verified by its session even where rules are reported):
+
+| Function | Session | Data path | Rules reported (each with its cause) |
+|---|---|---|---|
+| serial (CDC-ACM) | `+UC_FLAGS=1` (no line coding) | 464 bytes looped back | `USB-D6`, `CDC-1` |
+| serial, line coding requests | default | | adds `ACM-4` |
+| serial2 (two ACM) | `+UC_FLAGS=1` first port, `+UC_FLAGS=33` second port (`F_SECOND`) | 464 bytes looped back on each | `USB-D6`, `CDC-1` (twice: both functions) |
+| camera (UVC) | `+UC_FLAGS=8` | 2 frames of 320 x 240 YUY2 (153,600 bytes), every pixel the pattern | `USB-D6`, `UVC-2`, `UVC-4`, `UVC-6` |
+| disk (MSC) | `+UC_FLAGS=6` (no BOT cases, no 16-byte commands) | 9 blocks written and read back | `USB-D6`, `MSC-4` |
+| disk, BOT cases | `+UC_FLAGS=4` | | adds `BOT-10` and the session ends at case 2 ("no CSW") |
+| keyboard (HID) | `+UC_FLAGS=64` (generic HID session) | 4 reports, 2 of them non-zero | `USB-D6` |
+| audio (UAC1) | default (speaker, OUT) and `+UC_FLAGS=128` (microphone, IN) | 24 packets each way (4608 bytes) | `USB-D6` |
+
+* **`USB-D6`, every function**: `bcdUSB` 0x0110 in the device descriptor. The core is a USB 1.1 device (full speed only); USB 2.0 9.6.1 gives 0110H its meaning (compliant with 1.1), the
+  checker's rule `USB-D6` is for "every device designed to 2.0". Reported, not a defect of the core.
+* **`CDC-1`** (both CDC functions): the first class-specific descriptor of the communications interface is the Abstract Control Management descriptor (`04 24 02 00`); CDC 1.2 5.2.3 requires
+  the class-specific descriptor to "start with a header" (CDC 1.2 5.2.3.1, Header Functional Descriptor "marks the beginning of the concatenated set of functional descriptors", 5.2.3); the descriptors have a Union descriptor too but no Header and no Call Management.
+* **`ACM-4`** (serial): GET_LINE_CODING answers seven zero bytes (a bit rate of 0 and 0 data bits) although the ACM descriptor announces no line coding request (bmCapabilities 0): the
+  core's control endpoint answers every class IN request with data (`ep00_resp` is 0 outside the camera's probe), so a request the device does not support is answered with zeros and no STALL.
+* **`UVC-2`, `UVC-4`, `UVC-6`** (camera): the Input Terminal descriptor of the camera is 10 bytes (a Camera Terminal is 15 + n, an Input Terminal 8: UVC 1.1 3.7.2.2); `dwMaxVideoFrameBufferSize` is
+  65536 for a 153,600 byte frame (UVC 1.1 Uncompressed 1.1 Table 3-2); the core answers GET_LEN of the probe control with the first two bytes of the probe structure (`ep00_resp` returns the
+  probe for every class IN request of that control: `usb_camera_top.v` compares wValue and wIndex, not bRequest) instead of the length 34 (UVC 1.1 4.3.1.1). SET_CUR of the probe is not stored
+  (the camera streams one format and one frame). A driver that proposes the frame interval 333,333 would be corrected by the device; the session now proposes the first interval of the
+  frame descriptor (the camera's 1,920,000 = 192 ms), which the previous rule `UVC-6` (SET_CUR probe: dwFrameInterval is not one of the descriptor's) had reported as the *host's* defect.
+  The camera drives `vf_byte` into its output register every clock until the next request: the testbench's pixel source holds the byte of a request until the next one (a combinational source
+  shifts every pixel by one: not a core defect).
+* **`MSC-4`** (disk): no serial number string (`iSerialNumber` 0, MSC compliance 5.1.1: a Bulk-Only device shall have one of at least 12 characters).
+* **`BOT-10`** (disk, BOT cases): in case 2 of Bulk-Only Transport 6.7 (the host expects less data than the device sends: `Hn < Di`) the core sends its 36-byte INQUIRY data in the data-in stage
+  instead of halting Bulk-In and answering with a CSW (BOT 6.7.2): the host reads 36 bytes where it expects the 13-byte CSW and reports `BOT-10` (signature 0x1008000), and the session ends with "no CSW".
+* **keyboard**: the report descriptor, boot interface and reports are clean under the HID checker (HID-1 .. HID-12): 4 reports, each held to the parsed report descriptor.
+* **audio**: the two AudioStreaming interfaces (microphone IN 0x82 and speaker OUT 0x01, one interface each) are clean under the UAC checkers (a checker per streaming interface now).
+  The session picks the interface by direction (`+UC_FLAGS=128`: capture); the previous session drove the first AudioStreaming interface, an IN endpoint, as if it were OUT.

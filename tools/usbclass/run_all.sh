@@ -52,7 +52,27 @@ RUNS=(
   "oss_cdc_hs|FAIL:ACM-3|+UC_FLAGS=1 +UC_HFAULT=3"
   "oss_cdc_hs|FAIL:CDC-6|+UC_FLAGS=1 +UC_HFAULT=4"
   "oss_uvc|FAIL:UTMI-U1,UVC-11,UVC-6,UVC-7|+UC_FLAGS=8|"
+  "oss_fs_serial|FAIL:ACM-4,CDC-1,USB-D6||"
+  "oss_fs_serial|FAIL:CDC-1,USB-D6|+UC_FLAGS=1|"
+  "oss_fs_serial|FAIL:ACM-4,CDC-1,USB-D6|+UC_FLAGS=1 +UC_HFAULT=1|"
+  "oss_fs_serial|FAIL:ACM-6,CDC-1,USB-D6|+UC_FLAGS=1 +UC_HFAULT=2|"
+  "oss_fs_serial|FAIL:ACM-3,CDC-1,USB-D6|+UC_FLAGS=1 +UC_HFAULT=3|"
+  "oss_fs_serial|FAIL:CDC-1,CDC-6,USB-D6|+UC_FLAGS=1 +UC_HFAULT=4|"
+  "oss_fs_serial|FAIL:ACM-6,CDC-1,USB-D6|+UC_FLAGS=1 +UC_HFAULT=5|"
+  "oss_fs_serial2|FAIL:CDC-1,USB-D6|+UC_FLAGS=1|"
+  "oss_fs_serial2|FAIL:CDC-1,USB-D6|+UC_FLAGS=33|"
+  "oss_fs_camera|FAIL:USB-D6,UVC-2,UVC-4,UVC-6|+UC_FLAGS=8|"
+  "oss_fs_disk|FAIL:MSC-4,USB-D6|+UC_FLAGS=6|"
+  "oss_fs_disk|FAIL:BOT-10,MSC-4,USB-D6|+UC_FLAGS=4|"
+  "oss_fs_keyboard|FAIL:USB-D6|+UC_FLAGS=64|"
+  "oss_fs_audio|FAIL:USB-D6||"
+  "oss_fs_audio|FAIL:USB-D6|+UC_FLAGS=128|"
 )
+# oss_fs_*: WangXuan95/FPGA-USB-Device @ ebf0696 (full-speed device cores on raw D+ / D-, run by the pin-level host usb::pins over rtl/usbclass_ref/tb_oss_fs.sv).
+# Every function shows USB-D6 (bcdUSB 0110H: a USB 1.1 era descriptor, the checker's rule is for devices designed to 2.0) and the findings in
+# docs/ref/usbclass/oss-search.md: CDC-1 (no Header Functional Descriptor), ACM-4 (GET_LINE_CODING answers zeros), UVC-2 / UVC-4 / UVC-6 (camera terminal,
+# frame buffer size, GET_LEN), MSC-4 (no serial number) and BOT-10 (data instead of the CSW in a BOT case). The data paths are verified by the sessions
+# (loopback bytes, 2 frames of pixels, 9 blocks written and read back, keyboard reports, 24 audio packets each way).
 # oss_uvc: yang151-bit/usb2.0-HS-uvc @ 22e231f (a high-speed UVC camera on UTMI; own stream source in rtl/usbclass_ref/tb_oss_uvc.sv). Findings
 # (docs/ref/usbclass/oss-search.md): it streams two 480 x 361 YUY2 frames over high-speed isochronous IN with its own 12-byte payload headers, but it
 # answers every class request except GET_CUR of the probe control with a zero-length packet (GET_LEN: UVC-6), answers that GET_CUR with a

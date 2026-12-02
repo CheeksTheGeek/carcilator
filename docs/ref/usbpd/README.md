@@ -3,7 +3,7 @@
 
 Pin-level models and a rule checker for a USB Type-C port with USB Power Delivery: CC logic, the PD BMC physical layer, protocol layer, policy engine, a TCPCI register
 interface and UCSI data structures. Sources: USB Power Delivery R3.3 V1.0 (2026-10-16) and the R3.2 V1.2 ECNs it folds in ("PD"), USB Type-C R2.5, March 2026 ("TC"), USB Type-C
-Port Controller Interface R2 V1.3 ("TCPCI"), UCSI 3.2, USB Type-C Bridge 1.1 (not modelled, see 12). The specifications are licensed: the rule texts paraphrase and cite
+Port Controller Interface R2 V1.3 ("TCPCI"), UCSI 3.2, USB Type-C Bridge 1.1 (the USB device class that carries the UCSI PPM commands: modelled in `crates/usbclass/src/bridge.rs`, docs/ref/usbclass; it reuses the CCI / COMMAND structures of `ucsi.rs`). The specifications are licensed: the rule texts paraphrase and cite
 (section / table), they never copy. The numbers are the specification's; a number the specification leaves open is marked "defined here" and listed in section 3.
 
 | Part | Where |
@@ -123,7 +123,7 @@ of the checker shifted by one unit and every rule switched off, run against the 
 
 ## 12. Not modelled
 
-USB Type-C Bridge 1.1 (the spec text is in the reference folder; no model), Charge-Through VCONN-Powered USB Devices, Alternate Mode specific protocols (DisplayPort, Thunderbolt, USB4 entry), Fast Role Swap, Data_Reset,
+USB Type-C Bridge 1.1 as a PD message transport (the class itself is modelled in `crates/usbclass/src/bridge.rs`; the PD messages behind it, Authentication and Firmware Update, are not), Charge-Through VCONN-Powered USB Devices, Alternate Mode specific protocols (DisplayPort, Thunderbolt, USB4 entry), Fast Role Swap, Data_Reset,
 battery and extended status messages, Security / Firmware Update, PPS and EPR keep-alive timing, e-marker cable VDOs beyond Discover Identity, SOP' / SOP'' conversations (the only rule is UPD-V7: only the VCONN Source speaks to the cable).
 
 ## 13. ECN coverage (the R3.2 V1.2 ECNs of the reference folder)

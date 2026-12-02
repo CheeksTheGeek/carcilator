@@ -32,16 +32,16 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 PKG = {
     "amba": "--lib --test bridges --test bridge_logic --test bridge_logic_lite --test bridge_logic_axiahb --test ahb_ic_logic --test ahb_models --test ahb_addr --test ahb_addr_exact --test ahb_rules",
     "wishbone": "--lib --test wb_models --test wb_logic_w2a --test wb_logic_a2w --test wb_logic_x --test wb_intercon --test wb_rules",
-    "avalon": "--lib --test av_models --test av_logic --test av_rules",
+    "avalon": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
     "tilelink": "--lib --test tl_bridges --test tl_logic_a --test tl_logic_b --test tl_net --test tl_models --test tl_uncached --test tl_coherent --test tl_rules",
 }
 # files whose mutants need fewer test binaries than the package default (the others never link the module)
 FILE_FAST = {
-    "crates/avalon/src/mm/host.rs": "--lib --test av_models --test av_logic --test av_rules",
-    "crates/avalon/src/mm/agent.rs": "--lib --test av_models --test av_logic --test av_rules",
-    "crates/avalon/src/mm/check.rs": "--lib --test av_models --test av_logic --test av_rules",
-    "crates/avalon/src/mm/mod.rs": "--lib --test av_models --test av_logic --test av_rules",
-    "crates/avalon/src/mm/harness.rs": "--lib --test av_models --test av_logic --test av_rules",
+    "crates/avalon/src/mm/host.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
+    "crates/avalon/src/mm/agent.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
+    "crates/avalon/src/mm/check.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
+    "crates/avalon/src/mm/mod.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
+    "crates/avalon/src/mm/harness.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
     "crates/amba/src/chi_fabric.rs": "--lib --test chi_pins --test chi_system --test chi_rules",
     "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_logic_a --test tl_models --test tl_rules",
     "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_logic_b --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",

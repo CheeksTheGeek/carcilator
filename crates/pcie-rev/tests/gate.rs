@@ -147,9 +147,6 @@ fn rules_that_exist_only_from_a_revision_are_off_before_it() {
         ("CS-SRIOV-01", SpecRev::V4_0),
         ("TL-11", SpecRev::V2_0),
         ("CHK-TL:BeNotContiguous", SpecRev::V2_0),
-        ("CHK-TL:CplNoDataFields", SpecRev::V2_0),
-        ("CHK-TL:RxTooLarge", SpecRev::V2_0),
-        ("PT-RX-04", SpecRev::V2_0),
         ("CS-PM-01", SpecRev::V2_0),
     ] {
         let h = pcie_rev::history(id).unwrap_or_else(|| panic!("{id}"));

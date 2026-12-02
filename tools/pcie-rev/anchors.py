@@ -290,8 +290,8 @@ a("CHK-TL:SplitByteCount", r"Byte Count\[11:0\] . The remaining byte count for R
 a("CHK-TL:SplitLowerAddr", r"Lower Address\[6:0\] . lower byte address for starting byte of Completion")
 shared(["CHK-TL:CplStatusReserved", "PT-TL-06", "RT-TL-06"], r"Completions with a Reserved Completion Status value are treated as if the Completion Status was Unsupported Request",
        "the Completion Status rule is one sentence; the AXI4-Stream checker and the Avalon-ST completion field class check it")
-a("CHK-TL:CplNoDataFields", r"This field is set to all 0.s for all types of Completions other than Memory Read Completions", intro="2.0",
-  note="the Lower Address / Byte Count rule of Completions other than Memory Read Completions is first written in Base 2.0; Base 1.0 has only the header figure")
+a("CHK-TL:CplNoDataFields", r"This field is set to all 0.s for all types of Completions other than Memory Read Completions", late_ok=True,
+  note="Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract: 'Byte Count' does not occur in it); the prose rule of the field values is the 2.0 text")
 shared(["CHK-TL:SplitRcb", "PT-TL-07", "RT-TL-07"], r"There is a parameter, R, which determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Completions",
        "the Read Completion Boundary rule is one sentence; the AXI4-Stream checker and the Avalon-ST split class check it")
 a("CHK-TL:CplFirstByteCount", r"Calculating Byte Count from Length and Byte Enables")
@@ -299,9 +299,8 @@ a("CHK-TL:CplFirstLowerAddr", r"Calculating Lower Address from 1st DW BE")
 shared(["CHK-TL:CplTcAttr", "PT-TL-08", "RT-TL-08"], r"Completion headers must supply the same values for the Requester ID, Tag, Attribute and Traffic Class as were supplied in the header of the corresponding Request",
        "the completion-versus-request rule is one sentence; the AXI4-Stream checker and the Avalon-ST completion-versus-request class check it")
 a("CHK-TL:CplKind", r"Completions are used only where required, for example, to return read data, or to acknowledge Completion of I/O and Configuration Write Transactions")
-shared(["CHK-TL:RxTooLarge", "PT-RX-04"], r"the Receiver is required to check the TLP.s data payload size against the common Max_Payload_Size setting",
-       "the Receiver's Max_Payload_Size check is one sentence; the AXI4-Stream checker (received payload) and the P-tile RX check it", intro="2.0",
-       note="Base 1.0 states only the transmit side (a payload must not exceed Max_Payload_Size); the Receiver's obligation to check it is first written in 2.0")
+shared(["CHK-TL:RxTooLarge", "PT-RX-04"], r"Receivers must check for violations of this rule", nth=0,
+       why="the Receiver's check of the Max_Payload_Size rule is one sentence (the first \"Receivers must check for violations of this rule\" of 2.7.3 / 2.2.2, which follows the payload-size bullet); the AXI4-Stream checker (received payload) and the P-tile RX check it")
 
 # ---- Avalon-ST rules with Base text (P-tile PT-*, R-tile RT-*)
 shared(["PT-FR-07", "RT-FR-06"], r"For TLPs, that include data, the value in the Length field and the actual amount of data included in the TLP must be equal",

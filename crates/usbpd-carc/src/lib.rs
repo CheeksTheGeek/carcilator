@@ -30,7 +30,7 @@ pub mod tcpc;
 const PRINT_LIMIT: usize = 40;
 
 /// The partner faults of `+LPFAULT=n` (1-based).
-pub const FAULTS: &[Fault] = &[Fault::NoPsRdy, Fault::IgnoreFirstGoodCrc, Fault::OverCurrentRequest, Fault::GoodCrcLate, Fault::NoGoodCrc, Fault::NoSourceCapAfterReset, Fault::NoPrsPsRdyOld, Fault::NoPrsPsRdyNew, Fault::NoFrSwap, Fault::NoDataResetComplete, Fault::NoPpsKeepAlive, Fault::NoEprKeepAlive];
+pub const FAULTS: &[Fault] = &[Fault::NoPsRdy, Fault::IgnoreFirstGoodCrc, Fault::OverCurrentRequest, Fault::GoodCrcLate, Fault::NoGoodCrc, Fault::NoSourceCapAfterReset, Fault::NoPrsPsRdyOld, Fault::NoPrsPsRdyNew, Fault::NoFrSwap, Fault::NoDataResetComplete, Fault::NoPpsKeepAlive, Fault::NoEprKeepAlive, Fault::PreAttachMsg];
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
     init.input_index(n).unwrap_or_else(|| panic!("usbpd-carc: instance {} has no input port `{n}`", init.instance))

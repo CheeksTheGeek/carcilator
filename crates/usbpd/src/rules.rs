@@ -25,6 +25,7 @@ rule_enum! {
         VconnOff => ("UPD-C12", "TC Table 4-32 (tVCONNOFF), 4.5.2.2.9.2", "a Source stops supplying VCONN within tSRCDisconnect (20 ms) + tVCONNOFF (35 ms) of the Sink's Rd being gone"),
         NoVbusUnattached => ("UPD-C13", "TC 4.5.2.2.7.1, 4.5.2.2.8.1", "a Source does not drive VBUS while no Sink (Rd) is present on its connected CC pin"),
         RaRaNoAttach => ("UPD-C14", "TC 4.5.2.2.8.2, revision history 2.3 (Audio Adapter Accessory Mode deprecated)", "a Source that senses Ra on both CC pins does not attach and does not apply VBUS"),
+        PdUnattached => ("UPD-C15", "TC 4.5.2.6 Table 4-18, 4.5.2.2.4, 4.5.2.2.5, 4.5.2.2.9; PD 9.2.3.1, 9.2.4.1; attach bound defined here (README 3)", "a port sends no USB PD frame (message, GoodCRC, Hard Reset or Cable Reset signalling) before it can be in Attached.SNK / Attached.SRC: not before the partner's complementary termination (Rp against Rd) has been on the connected CC pin for tCCDebounce (100 ms) and, for a Sink, VBUS is present, and not after that termination has been gone longer than tErrorRecovery (25 ms)"),
         // ---- P: PD physical layer -----------------------------------------------------------------------------------------
         UiRange => ("UPD-P1", "PD Table 5.9 (tUnitInterval)", "every unit interval of a transmission is 3.03 .. 3.70 us"),
         BitRateDrift => ("UPD-P2", "PD Table 5.10 (pBitRate), 5.3.4", "the bit rate after the preamble differs from the average bit rate of the last 32 preamble bits by at most 0.25 %"),

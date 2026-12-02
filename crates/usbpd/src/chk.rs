@@ -209,6 +209,7 @@ impl Checker {
             Event::Vbus { t, side, mv } => {
                 let prev = self.vbus_at(side, t);
                 self.vbus_hist[side.idx()].push((t, mv));
+                self.att_vbus(t);
                 if side == Side::Dut {
                     self.cc_vbus(t, prev, mv);
                     self.pe_dut_vbus(t, prev, mv);
@@ -275,6 +276,7 @@ impl Checker {
     fn on_pin(&mut self, t: Ps, side: Side, pin: usize, d: PinDrive) {
         let prev = self.drive[side.idx()][pin];
         self.drive[side.idx()][pin] = d;
+        self.att_update(t);
         if self.rp_hist[side.idx()][pin].last().is_none_or(|e| e.1 != d.rp) {
             self.rp_hist[side.idx()][pin].push((t, d.rp));
         }
@@ -371,6 +373,15 @@ impl Checker {
         self.t = self.t.max(t);
         if f.side == Side::Dut {
             self.judge_phy(&f);
+        }
+        // USB PD is permitted only in Attached.SNK / Attached.SRC (TC Table 4-18): what a port that cannot be attached sends is a violation of the DUT, and what the partner
+        // sends then is not a message the DUT can receive (it is not judged by the protocol and policy layers, and no GoodCRC is due)
+        if self.cfg.pd && self.dut_unattached(f.start) {
+            if f.side == Side::Dut {
+                self.flag(Rule::PdUnattached, f.start, format!("a USB PD frame sent while the port cannot be attached (attach bound {:?})", self.dut_attach_from(f.start)));
+            }
+            self.frames.push(f);
+            return;
         }
         let valid = f.defects.is_empty();
         let crc_only = f.defects == [Defect::Crc] && !f.payload.is_empty();

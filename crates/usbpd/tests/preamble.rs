@@ -2,9 +2,9 @@
 //! A preamble of the wrong length is reported by UPD-P3 only: the bit rate rule (UPD-P2, PD 5.3.4) measures against the last 32 bits of a 64-bit preamble, a frame without
 //! one has no reference and the rule is not applied to it.
 use usbpd::bmc::{self, Defect, Sop, UI_NOM};
-use usbpd::cc::{Ps, US};
+use usbpd::cc::{PinDrive, Ps, RpLevel, Term, US};
 use usbpd::chk::{Cfg, Checker, Class, Frame};
-use usbpd::ev::Side;
+use usbpd::ev::{Event, Side};
 use usbpd::msg::{Hdr, Msg, ctl};
 use usbpd::rules::Rule;
 
@@ -13,7 +13,7 @@ fn frame(pre: usize, drift_pct: u64) -> Frame {
     let m = Msg::control(Sop::Sop, Hdr { mtype: ctl::GET_SOURCE_CAP, rev: 2, ..Default::default() });
     let mut data = bmc::bits(Sop::Sop, &m.payload());
     data.drain(..64 - pre);
-    let t0: Ps = 1_000 * US;
+    let t0: Ps = 300_000 * US;
     let (mut edges, end) = bmc::edges(&data, t0, UI_NOM);
     let pre_end = t0 + 64 * UI_NOM;
     for e in edges.iter_mut() {
@@ -27,6 +27,10 @@ fn frame(pre: usize, drift_pct: u64) -> Frame {
 
 fn rules(f: Frame) -> Vec<Rule> {
     let mut c = Checker::new(Cfg::new(Class::Source));
+    // a Source attached for 300 ms: the frame is sent while the port can be attached (UPD-C15)
+    for (side, pin, term) in [(Side::Dut, 0, Term::Rp(RpLevel::A30)), (Side::Dut, 1, Term::Rp(RpLevel::A30)), (Side::Lp, 1, Term::Rd)] {
+        c.event(&Event::Pin { t: 0, side, pin, d: PinDrive::of(term) });
+    }
     c.push_frame(f);
     let mut r: Vec<Rule> = c.viol.iter().map(|v| v.rule).collect();
     r.dedup();

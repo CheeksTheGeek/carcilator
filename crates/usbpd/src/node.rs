@@ -186,6 +186,9 @@ pub enum Fault {
     NoEprKeepAlive,
     /// The Source never sends Source_Capabilities after the first (a retry of the Source_Capabilities after a Hard Reset is not sent either).
     NoSourceCapAfterReset,
+    /// While it is not attached the node sends a PD message (MessageID 0, and its two retries) to the partner on the CC pin it senses a termination on; it ignores the answer. A partner
+    /// that is not attached must not answer (TC Table 4-18): the node is the stimulus of that check, not a defect of its own.
+    PreAttachMsg,
 }
 
 /// An Atomic Message Sequence the node starts by itself.
@@ -510,6 +513,9 @@ pub struct Node {
     alt_busy_init: bool,
     alt_retry: Option<(Ps, u16, u8)>,
     pub alt_busy_seen: u32,
+    /// `PreAttachMsg`: the transmissions sent so far, and the CC pin of the one in flight.
+    pre_sent: u32,
+    tx_pin: Option<usize>,
 }
 
 fn pos_of(sop: Sop) -> usize {
@@ -598,6 +604,8 @@ impl Node {
             alt_busy_init: false,
             alt_retry: None,
             alt_busy_seen: 0,
+            pre_sent: 0,
+            tx_pin: None,
             cfg,
         }
     }
@@ -754,6 +762,7 @@ impl Node {
         self.phy_tx_progress(t);
         self.pl_timers(t);
         self.pe_timers(t);
+        self.pre_attach_msg(t, sense);
         self.start_pending(t);
         let drive = self.drive(t, &tco);
         // the supply
@@ -763,7 +772,7 @@ impl Node {
 
     fn drive(&mut self, t: Ps, tco: &typec::Out) -> [PinDrive; 2] {
         let mut d = [PinDrive::of(tco.term[0]), PinDrive::of(tco.term[1])];
-        let o = self.orient();
+        let o = self.tx_pin.unwrap_or_else(|| self.orient());
         if let Some(tx) = &self.tx {
             // the strong driver: from the first edge until the release
             let lvl = tx.edges.iter().rev().find(|e| e.0 <= t).map(|e| e.1);
@@ -783,6 +792,31 @@ impl Node {
             let at = if t < tx.release { at.min(tx.release) } else { at };
             self.arm(at);
         }
+    }
+
+    /// `PreAttachMsg`: from 30 ms on, while the node is not attached, a Get_Sink_Cap (a Source) or Get_Source_Cap (a Sink) with MessageID 0 and the same message again 1.5 ms and 3 ms
+    /// later (the retries of a sender that gets no GoodCRC), on the pin where the partner's termination is sensed.
+    fn pre_attach_msg(&mut self, t: Ps, sense: &[Sense; 2]) {
+        if !self.has(Fault::PreAttachMsg) || self.pre_sent >= 3 || self.attached() || self.tx.is_some() {
+            return;
+        }
+        let at = 30 * MS + u64::from(self.pre_sent) * 1500 * US;
+        if t < at {
+            self.arm(at);
+            return;
+        }
+        let Some(p) = (0..2).find(|&p| sense[p].src == crate::cc::Src::Rd || matches!(sense[p].snk, crate::cc::Snk::Rp(_))) else {
+            self.arm(t + MS);
+            return;
+        };
+        let mtype = if sense[p].src == crate::cc::Src::Rd { ctl::GET_SINK_CAP } else { ctl::GET_SOURCE_CAP };
+        let mut h = Hdr { mtype, rev: self.cfg.rev, ..Default::default() };
+        h.b8 = sense[p].src == crate::cc::Src::Rd;
+        h.drole = h.b8;
+        self.tx_pin = Some(p);
+        self.pre_sent += 1;
+        self.start_tx(t, Job { msg: Msg::control(Sop::Sop, h), earliest: t, ams_start: false, retry: true });
+        self.infl = None;
     }
 
     fn on_typec(&mut self, t: Ps, from: St, to: St) {
@@ -911,6 +945,7 @@ impl Node {
         if let Some(tx) = &self.tx {
             if t >= tx.release {
                 let tx = self.tx.take().unwrap();
+                self.tx_pin = None;
                 self.last_busy = tx.release.max(tx.end);
                 self.tx_done(t, tx);
             } else {

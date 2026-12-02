@@ -24,6 +24,16 @@ pub(crate) struct CcSt {
     last_src_start: Option<Ps>,
     src_dur: Option<Ps>,
     snk_seen: bool,
+    /// The start of the stretch in which the DUT's and the partner's terminations on the connected pin are complementary (Rp against Rd), gaps shorter than tErrorRecovery included.
+    pair_since: Option<Ps>,
+    /// The termination pair is broken since (`pair_since` is kept until the gap exceeds tErrorRecovery).
+    gap_since: Option<Ps>,
+    /// The DUT is the Sink of the pair (its Rd against the partner's Rp).
+    pair_sink: bool,
+    /// The first time VBUS (the larger of the two supplies) was at the Sink's detection level since `pair_since`.
+    pair_vbus: Option<Ps>,
+    /// The first time the DUT itself supplied VBUS since `pair_since` (a Source that applies VBUS before tCCDebounce is reported by UPD-C7, not again for what it sends then).
+    pair_dut_vbus: Option<Ps>,
 }
 
 fn phase_of(t: Option<Term>) -> Phase {
@@ -42,6 +52,64 @@ impl Checker {
 
     fn lp_term_conn(&self) -> Option<Term> {
         self.drive[Side::Lp.idx()][self.cfg.cable.b_pin].term()
+    }
+
+    fn bus_mv(&self, t: Ps) -> u32 {
+        self.vbus_at(Side::Dut, t).max(self.vbus_at(Side::Lp, t))
+    }
+
+    /// Track the termination pair of the connected CC pin (the earliest time the DUT can have reached an Attached state is derived from it, `dut_attach_from`).
+    pub(crate) fn att_update(&mut self, t: Ps) {
+        let pair = match (self.dut_term(self.cfg.cable.a_pin), self.lp_term_conn()) {
+            (Some(Term::Rd), Some(Term::Rp(_))) => Some(true),
+            (Some(Term::Rp(_)), Some(Term::Rd)) => Some(false),
+            _ => None,
+        };
+        match pair {
+            Some(sink) => {
+                if let Some(g) = self.cc.gap_since.take() {
+                    if t - g > limu("tErrorRecovery_ms", 25) * MS && !self.cc_exempt() {
+                        self.cc.pair_since = None;
+                    }
+                }
+                if self.cc.pair_since.is_none() {
+                    self.cc.pair_since = Some(t);
+                    self.cc.pair_vbus = (self.bus_mv(t) >= crate::typec::t::VBUS_DETECT_MV).then_some(t);
+                    self.cc.pair_dut_vbus = (self.vbus_at(Side::Dut, t) > crate::typec::t::VSAFE0V_MAX_MV).then_some(t);
+                }
+                self.cc.pair_sink = sink;
+            }
+            None => {
+                // a Hard Reset, a power role swap and a Fast Role Swap take terminations away without a detach (the exemptions of `cc_exempt`)
+                if self.cc.pair_since.is_some() && self.cc.gap_since.is_none() && !self.cc_exempt() {
+                    self.cc.gap_since = Some(t);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn att_vbus(&mut self, t: Ps) {
+        if self.cc.pair_since.is_some() && self.cc.pair_vbus.is_none() && self.bus_mv(t) >= crate::typec::t::VBUS_DETECT_MV {
+            self.cc.pair_vbus = Some(t);
+        }
+        if self.cc.pair_since.is_some() && self.cc.pair_dut_vbus.is_none() && self.vbus_at(Side::Dut, t) > crate::typec::t::VSAFE0V_MAX_MV {
+            self.cc.pair_dut_vbus = Some(t);
+        }
+    }
+
+    /// The earliest time at which the DUT can be in Attached.SNK / Attached.SRC given the terminations seen so far (`None`: it cannot be attached now).
+    pub(crate) fn dut_attach_from(&self, t: Ps) -> Option<Ps> {
+        let s = self.cc.pair_since?;
+        if self.cc.gap_since.is_some_and(|g| t > g + limu("tErrorRecovery_ms", 25) * MS) && !self.cc_exempt() {
+            return None;
+        }
+        let at = s + limu("tCCDebounce_min_ms", 100) * MS;
+        if self.cc.pair_sink { Some(at.max(self.cc.pair_vbus?)) } else { Some(self.cc.pair_dut_vbus.map_or(at, |v| at.min(v))) }
+    }
+
+    /// May the DUT not yet (or not any more) send USB PD at `t`?
+    pub(crate) fn dut_unattached(&self, t: Ps) -> bool {
+        self.dut_attach_from(t).is_none_or(|a| t < a)
     }
 
     /// The time since which the Source (the DUT) senses Rd on its connected pin.

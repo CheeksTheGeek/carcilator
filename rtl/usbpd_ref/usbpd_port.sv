@@ -27,7 +27,7 @@
 //   Data_Reset: 70 VCONN off 130 ms after the Accept (UPD-D2)   71 VCONN back 5 ms after the drop (UPD-D3)   72 VCONN back 30 ms after the drop (UPD-D4)   73 the UFP's PS_RDY before VCONN is off (UPD-D5)
 //   74 Data_Reset_Complete 150 ms after the Accept (UPD-D6)   75 Data_Reset_Complete 260 ms after the Accept (UPD-D6)   76 no Complete and no ErrorRecovery (UPD-D7)   77 the UFP does not enter ErrorRecovery (UPD-D8)
 //   78 the DFP cannot complete and recovers (no defect)   79 Data_Reset Accept 16 ms late (UPD-D1)
-//   87 preamble of 62 bits, once (UPD-P3)
+//   87 preamble of 62 bits, once (UPD-P3)   96 a message or Hard Reset received while the port is not attached is acknowledged and processed (UPD-C15)
 //   Alternate Mode: 90 Discover SVIDs ACK without the terminating SVID (UPD-A1)   91 Discover Modes ACK without a Mode VDO (UPD-A2)   92 Enter Mode ACK with another object position (UPD-A3)
 //   93 Exit Mode answered BUSY (UPD-A5)   94 the DFP repeats Enter Mode 10 ms after a BUSY (UPD-A4)   95 an SVID-specific command ACKed while no mode is active (UPD-A6)
 //   PPS / EPR: 81 Source in PPS Mode sends Hard Reset after 16.5 s (UPD-K2)   82 Sink repeats its PPS Request after 11 s (UPD-K1)   83 EPR_KeepAlive after 600 ms (UPD-K3)   84 EPR_KeepAlive after 100 ms (UPD-K3)
@@ -394,6 +394,9 @@ module usbpd_port #(
     end
 
     // ---- protocol layer ------------------------------------------------------------------------------------------------------------------------
+    // USB PD is permitted only in Attached.SNK / Attached.SRC (TC Table 4-18): a message or a Hard Reset received while the port is not attached is neither acknowledged nor processed
+    // (fault 96 receives it anyway, the defect of a port that does not look at its Type-C state)
+    if (!att && fault != 8'd96) begin rx_hr = 0; rx_msg = 0; end
     if (rx_hr) begin hr_event; end
     if (rx_msg) begin
       hdr_t = {rxb[1], rxb[0]};
@@ -438,7 +441,8 @@ module usbpd_port #(
     // ---- policy engine ---------------------------------------------------------------------------------------------------------------------------
     if (att && !pe_att_d) begin
       pr_src = att_src; dfp = att_src; hr_cnt = 0; ract_done = 0; ract_arm = 0; saw_low = 0; vconn_swap_on = 0;
-      if (att_src) pe_st = P_OFF; else begin pe_reset_link; pe_st = P_SNK_WAIT_CAPS; pe_due = now + 465000; end
+      pe_reset_link;   // PE_SRC_Startup / PE_SNK_Startup (PD 9.2.3.1, 9.2.4.1): the protocol layer starts over (stored MessageID, MessageIDCounter, retry counter)
+      if (att_src) pe_st = P_OFF; else begin pe_st = P_SNK_WAIT_CAPS; pe_due = now + 465000; end
     end
     if (!att && pe_att_d) begin pe_reset_link; pe_st = P_OFF; tc_hold = 0; vbus_hr_off = 0; vconn_hr_off = 0; rp_off = 0; pe_vbus_ovr = 0; end
     pe_att_d = att;

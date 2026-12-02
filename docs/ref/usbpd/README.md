@@ -76,6 +76,13 @@ The analog parts of Type-C and PD cannot be seen at a digital pin. They become t
   partner's wait; the rule is the 16 ms minimum). tSenderResponse is checked as the 27 ms minimum, the strictest reading of "the Sink shall send a Request within tSenderResponse".
 * **tReceiverResponse** (15 ms) is the bound used for every response a port owes to a message that needs one (Accept / Reject / Wait, Source_Capabilities, Not_Supported, VDM responses use
   tVDMReceiverResponse 15 ms): PD 7.31.2 states it as the receiver's obligation that the sender's SenderResponseTimer does not expire.
+* **PD only in the Attached states** (UPD-C15): TC Table 4-18 lists USB PD communications as "Not Permitted" in every state but Attached.SNK / Attached.SRC (and the Debug / Powered Accessory states, not modelled);
+  PD 9.2.3.1 / 9.2.4.1 make the protocol layer start over on entering PE_SRC_Startup / PE_SNK_Startup. What the checker can see of the Type-C state is the termination pair on the connected pin: the DUT's
+  Rp against the partner's Rd or the DUT's Rd against the partner's Rp, for tCCDebounce (100 ms minimum, TC 4.5.2.2.4 / 4.5.2.2.8) and, for a Sink, VBUS at the detection level (4000 mV). That time is the
+  earliest instant at which the DUT can be attached (`dut_attach_from`); a frame the DUT starts earlier is UPD-C15, and a frame of the partner that early is not a message the DUT can receive (no GoodCRC
+  is due, the protocol and policy layers do not see it). The attachment is lost when the termination pair has been broken for longer than tErrorRecovery (25 ms, "defined here" as the shortest loss after
+  which every compliant port has left its Attached state); a Hard Reset, a power role swap and a Fast Role Swap take terminations away without a detach and are exempt (`cc_exempt`). The golden node
+  ignores everything while it is not attached; its `PreAttachMsg` fault (`+LPFAULT=13`) is the stimulus (a message and its two retries from 30 ms on, MessageID 0).
 * **Audio Adapter Accessory Mode** is deprecated since Type-C R2.3: a Source that senses Ra on both pins does not attach and does not apply VBUS (UPD-C14).
 
 ## 4. Type-C (`typec.rs`, rules UPD-C*)

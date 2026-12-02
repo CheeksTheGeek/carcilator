@@ -85,6 +85,11 @@ RUNS=(
   "s2k|PASS|+LPFAULT=2 +RUN_MS=2000|$N"
   "k2s|PASS|+LPFAULT=4 +RUN_MS=2500|$N"
   "k2s|PASS|+LPFAULT=3 +RUN_MS=2500|"
+  # the partner sends a PD message (and its retries) before the DUT can be attached (TC Table 4-18): the DUT does not answer and the contract follows as usual
+  "s2k|PASS|+LPFAULT=13 +RUN_MS=1500|$N,frames>=8"
+  "k2s|PASS|+LPFAULT=13 +RUN_MS=1500|$N,frames>=8"
+  "d2k|PASS|+LPFAULT=13 +RUN_MS=1500|$N"
+  "d2s|PASS|+LPFAULT=13 +RUN_MS=1500|$N"
   # power role swap (the partner is a DRP that tries to be the Sink: the DUT is the Source first) and Fast Role Swap (the DUT is a DRP, FRS enabled on both ends)
   "d2d|PASS|+SCEN=prs +LPTRY=2 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
   "d2d|PASS|+RACT=10 +LPTRY=2 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
@@ -203,6 +208,9 @@ RUNS=(
   "s2k|FAIL:UPD-K2|+FAULT=81 +PPS=1 +LPFAULT=11 +RUN_MS=18500 +EXPECT=0 +USBPD_SETTLE=300|"
   "s2k|FAIL:UPD-K4|+FAULT=86 +EPRMODE=1 +SCEN=epr +RUN_MS=3000 +EXPECT=0 +USBPD_SETTLE=300|"
   "s2k|FAIL:UPD-K5|+FAULT=85 +EPRMODE=1 +SCEN=epr +LPFAULT=12 +RUN_MS=3500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-C15|+FAULT=96 +LPFAULT=13 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-C15|+FAULT=96 +LPFAULT=13 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "d2k|FAIL:UPD-C15|+FAULT=96 +LPFAULT=13 +RUN_MS=1500 +USBPD_SETTLE=300|"
   "s2k|FAIL:UPD-P3|+FAULT=87 +RUN_MS=1500 +USBPD_SETTLE=300|"
   "k2s|FAIL:UPD-A1|+FAULT=90 +SCEN=alt +RUN_MS=2500 +USBPD_SETTLE=300|"
   "k2s|FAIL:UPD-A2|+FAULT=91 +SCEN=alt +RUN_MS=2500 +USBPD_SETTLE=300|"
@@ -276,7 +284,7 @@ for c in "${CONFIGS[@]}"; do
     [ "$rc" = "$name" ] || continue
     if [ -n "$SEEDS" ] && [ "$expect" != PASS ]; then continue; fi
     if [ -n "$SEEDS" ] && echo "$pargs" | grep -q "+SEED="; then continue; fi
-    if [ -n "$SEEDS" ] && ! echo "$pargs" | grep -qE "${SWEEP_RE:-^\+RUN_MS=1500|SCEN=dr |SCEN=vc |SCEN=soft |SCEN=prs |RACT=10 |RACT=11 |SCEN=frs |SCEN=dreset |RACT=13 \+RUN|SCEN=vcdr|SCEN=alt |SCEN=altsvc|RACT=15 \+RUN|PPS=1( \+AVS=1)? \+RUN_MS=1500|EPRMODE=1 \+(RACT=14|SCEN=epr) \+RUN_MS=3000}"; then continue; fi
+    if [ -n "$SEEDS" ] && ! echo "$pargs" | grep -qE "${SWEEP_RE:-^\+RUN_MS=1500|SCEN=dr |SCEN=vc |SCEN=soft |SCEN=prs |RACT=10 |RACT=11 |SCEN=frs |SCEN=dreset |RACT=13 \+RUN|SCEN=vcdr|LPFAULT=13 \+RUN_MS=1500|SCEN=alt |SCEN=altsvc|RACT=15 \+RUN|PPS=1( \+AVS=1)? \+RUN_MS=1500|EPRMODE=1 \+(RACT=14|SCEN=epr) \+RUN_MS=3000}"; then continue; fi
     for seed in ${SEEDS:-""}; do
       sa=""; [ -n "$seed" ] && sa="+SEED=$seed"
       log="$OUT_ROOT/$name.$(echo "$pargs $sa" | tr -c 'A-Za-z0-9=\n' '_').log"

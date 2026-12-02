@@ -44,6 +44,7 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         VconnOff => cc::neg_vconn_off(),
         NoVbusUnattached => cc::neg_no_vbus_unattached(),
         RaRaNoAttach => cc::neg_ra_ra(),
+        PdUnattached => cc::neg_pd_unattached(),
         UiRange => cc::neg_ui_range(),
         BitRateDrift => cc::neg_bit_rate(),
         Preamble => cc::neg_preamble(),

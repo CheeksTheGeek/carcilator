@@ -11,6 +11,7 @@ use usbclass::dev::LoopPipe;
 use usbclass::hid::{HidFault, HidFn, HidRun, boot_keyboard_report, hid_session};
 use usbclass::mon::{Checked, Side};
 use usbclass::net::{NetFault, NetFn, NetRun, net_session};
+use usbclass::uac::{UacFault, UacFn, UacRun, Ver as UacVer, uac_session};
 use usbclass::msc_dev::{BotFault, BotFn};
 use usbclass::msc_host::{MscRun, hf, msc_session};
 use usbclass::walk::{T_CS_INTERFACE, T_ENDPOINT, T_INTERFACE};
@@ -310,8 +311,69 @@ fn net_r(r: Rule) -> Vec<&'static str> {
     }
 }
 
+// ---- UAC ------------------------------------------------------------------------------------------------------------------------
+
+fn uac_run(f: UacFault, h: u32) -> Vec<&'static str> {
+    let mut u = UacFn::new(UacVer::V2);
+    u.fault = f;
+    u.hs = true;
+    let mut p = Checked::new(LoopPipe::new(u, Rate::Hs));
+    let _ = usb::link::block_on(uac_session(&mut p, &UacRun { seed: 3, hfault: h }));
+    p.ck.ids()
+}
+
+fn uac_r(r: Rule) -> Vec<&'static str> {
+    let c = cfg_of(UacFn::new(UacVer::V2), Rate::Hs);
+    match r {
+        Rule::UacHeader => {
+            let mut v = c;
+            let at = find(&v, T_CS_INTERFACE, Some(1), 0);
+            v[at + 6] = v[at + 6].wrapping_add(1);
+            cfg_ids(&v)
+        }
+        Rule::UacEntity => {
+            let mut v = c;
+            let at = find(&v, T_CS_INTERFACE, Some(2), 0);
+            v[at + 7] = 9;
+            cfg_ids(&v)
+        }
+        Rule::UacStream => {
+            let mut v = c;
+            let at = find(&v, T_CS_INTERFACE, Some(1), 1);
+            v[at + 3] = 2;
+            cfg_ids(&v)
+        }
+        Rule::UacFormat => {
+            let mut v = c;
+            let at = find(&v, T_CS_INTERFACE, Some(2), 1);
+            v[at + 5] = 32;
+            cfg_ids(&v)
+        }
+        Rule::UacEndpoint => {
+            let mut v = c;
+            let at = find(&v, T_ENDPOINT, None, 1);
+            v[at + 3] = 0x01;
+            cfg_ids(&v)
+        }
+        Rule::UacRequest => uac_run(UacFault::BadRange, 0),
+        Rule::UacRate => uac_run(UacFault::RateNotKept, 0),
+        Rule::UacFeedback => uac_run(UacFault::FeedbackWrong, 0),
+        Rule::UacData => uac_run(UacFault::None, 1),
+        _ => unreachable!(),
+    }
+}
+
 fn neg(r: Rule) -> Vec<&'static str> {
     match r {
+        Rule::UacHeader
+        | Rule::UacEntity
+        | Rule::UacStream
+        | Rule::UacFormat
+        | Rule::UacEndpoint
+        | Rule::UacRequest
+        | Rule::UacRate
+        | Rule::UacFeedback
+        | Rule::UacData => uac_r(r),
         Rule::EcmDesc
         | Rule::EcmData
         | Rule::EcmFilter

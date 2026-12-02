@@ -21,6 +21,7 @@ pub mod net;
 pub mod prog;
 pub mod scsi;
 pub mod rules;
+pub mod uac;
 pub mod walk;
 pub mod xfer;
 
@@ -38,6 +39,7 @@ pub fn validate(cfg: &Cfg, cx: &msc::Ctx, vs: &mut Vs) {
     msc::validate(cfg, cx, vs);
     hid::validate(cfg, vs);
     net::validate(cfg, vs);
+    uac::validate(cfg, vs);
 }
 
 /// The descriptor rules on the device descriptor.
@@ -48,6 +50,11 @@ pub fn validate_device(d: &[u8], vs: &mut Vs) {
 /// The class checkers a configuration needs.
 pub fn checkers_for(cfg: &Cfg, cx: &msc::Ctx) -> Vec<Box<dyn ClassCheck>> {
     let mut v: Vec<Box<dyn ClassCheck>> = Vec::new();
+    if let Some(f) = uac::uac_ifaces(cfg).into_iter().find(|f| f.sub == uac::SUB_AS && f.alt == 1)
+        && let Some(ver) = uac::Ver::from_proto(f.proto)
+    {
+        v.push(Box::new(uac::UacCheck::new(cfg, ver, cx.rate.is_some_and(|r| matches!(r, xfer::Rate::Hs | xfer::Rate::Ss)))));
+    }
     for (num, sub) in net::net_ifaces(cfg) {
         v.push(Box::new(net::NetCheck::new(cfg, num, sub)));
     }

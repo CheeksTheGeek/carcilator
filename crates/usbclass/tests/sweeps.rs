@@ -66,6 +66,23 @@ fn recorded<F: usbclass::dev::Function>(f: F, rate: Rate, go: impl FnOnce(&mut u
 }
 
 #[test]
+fn uac_descriptors_and_transfers() {
+    use usb::link::block_on;
+    use usbclass::uac::{UacFn, UacRun, Ver, uac_session};
+    for (name, ver, rate) in [("uac1_cfg", Ver::V1, Rate::Fs), ("uac2_cfg_hs", Ver::V2, Rate::Hs), ("uac2_cfg_fs", Ver::V2, Rate::Fs), ("uac3_cfg", Ver::V3, Rate::Hs)] {
+        golden(name, &cfg_sweep(&cfg_of(UacFn::new(ver), rate)));
+    }
+    for (name, ver, rate) in [("uac1_evs", Ver::V1, Rate::Fs), ("uac2_evs_hs", Ver::V2, Rate::Hs), ("uac2_evs_fs", Ver::V2, Rate::Fs)] {
+        let mut f = UacFn::new(ver);
+        f.hs = rate == Rate::Hs;
+        let (cfg, evs) = recorded(f, rate, |p| {
+            block_on(uac_session(p, &UacRun { seed: 2, hfault: 0 })).unwrap();
+        });
+        golden(name, &ev_sweep(&cfg, &evs));
+    }
+}
+
+#[test]
 fn net_descriptors_and_transfers() {
     use usb::link::block_on;
     use usbclass::net::{NetFn, NetRun, NtbParams, build_ntb, net_session};

@@ -91,6 +91,16 @@ rule_enum! {
         NcmRequest => ("NCM-7", "NCM 1.1 7.2.4, 7.2.5 (Get / SetNtbFormat: wValue 0 or 1), 7.2.6, 7.2.7 (NTB input size: 4 or 8 bytes), Table 7-2", "NCM class requests have the request type, wValue and wLength of 7.2: SET_NTB_FORMAT wValue 0 or 1 and wLength 0, GET_NTB_FORMAT wLength 2, SET_NTB_INPUT_SIZE with a 4 or 8 byte data stage, GET_NTB_INPUT_SIZE wLength of at least 4"),
         NcmNotify => ("NCM-8", "CDC 1.2 6.3.3 (a ConnectionSpeedChange notification immediately follows every NetworkConnection notification; 8 data bytes), NCM 1.1 7.3", "NetworkConnection is followed by ConnectionSpeedChange, whose data is two 32-bit bit rates (8 bytes)"),
         NtbSize => ("NCM-9", "NCM 1.1 3.4 (NTBs not larger than dwNtbInMaxSize / dwNtbOutMaxSize or the size set by SetNtbInputSize), 7.2.6", "an NTB is not larger than the maximum size in force for its direction, and GET_NTB_INPUT_SIZE returns the size last set"),
+        // ---- UAC ------------------------------------------------------------------------------------------------------------------
+        UacHeader => ("UAC-1", "UAC1 4.3.2 (header: bLength 8+n, bcdADC 0100h, wTotalLength), UAC2 4.7.2 Table 4-5 (9 bytes, bcdADC 0200h), UAC3 CTS 3.2 (AC header 10 bytes); bInterfaceProtocol 00h / 20h / 30h", "an AudioControl interface has one header descriptor of the length of its class version whose wTotalLength is the length of the AudioControl descriptors that follow, and a class version protocol code"),
+        UacEntity => ("UAC-2", "UAC1 4.3.2.1 / 4.3.2.2 (Input Terminal 12, Output Terminal 9 bytes), UAC2 Tables 4-6, 4-9, 4-10 (Clock Source 8, Input Terminal 17, Output Terminal 12; reserved bits zero), UAC3 CTS 3.2.9, 3.2.10, 3.2.20 (Input Terminal 20, Output Terminal 19, Clock Source 12, unique IDs, D1 needs D0)", "terminal and clock descriptors have the length of their class version, entity IDs are unique, reserved bits are zero, and a terminal refers to a clock or entity that exists"),
+        UacStream => ("UAC-3", "UAC1 4.5.1, UAC2 Tables 4-26, 4-27 (AS_GENERAL 7 / 16 bytes; alternate setting 0 has no endpoints), UAC3 CTS 3.2.24 (AS_GENERAL 23 bytes, bmControls bits 31..6 zero, bTerminalLink an input terminal for an OUT endpoint and an output terminal for an IN endpoint)", "an AudioStreaming interface has no endpoints in alternate setting 0, an AS_GENERAL descriptor of the length of its class version, and its bTerminalLink is an input terminal when the data endpoint is OUT and an output terminal when it is IN"),
+        UacFormat => ("UAC-4", "UAC1 frmts10 2.2.5 Table 2-1 (Type I Format: bLength 8 + 3 x samplings, bSubframeSize, bBitResolution <= 8 x subframe), UAC2 Frmts20 2.3.1.6 (Type I: 6 bytes, bSubslotSize, bBitResolution)", "a Format Type I descriptor has the length of its class version, bFormatType 1, a non-zero subframe size and a bit resolution that fits in it"),
+        UacEndpoint => ("UAC-5", "UAC2 Tables 4-33, 4-34, 4-35 (isochronous data endpoint with a class-specific endpoint descriptor; feedback endpoint: isochronous IN, no synchronization, usage 01), USB 2.0 5.12.4.2 (an asynchronous sink has an explicit feedback endpoint; 3 or 4 byte value)", "an AudioStreaming data endpoint has one class-specific endpoint descriptor, an asynchronous OUT endpoint has a feedback endpoint, and a feedback endpoint is isochronous IN with usage type feedback and wMaxPacketSize 3 or 4"),
+        UacRequest => ("UAC-6", "UAC2 5.2.3.1, 5.2.3.2, Tables 5-4, 5-6, 5-7 (CUR 4 bytes, RANGE 2 + 12n bytes, clock validity 1 byte), UAC1 5.2.3.2.3.1 (sampling frequency control: 3 bytes)", "clock and sampling-frequency requests carry the parameter block of their length: 4 bytes (3 for UAC1) for the frequency, 2 + 12 x n bytes for GET_RANGE, one byte 0 or 1 for the clock validity"),
+        UacRate => ("UAC-7", "UAC2 5.2.5.1.1 (Clock Source frequency control: SET_CUR then GET_CUR; RANGE subranges), UAC1 5.2.3.2.3.1", "GET_CUR of the sample rate returns the rate SET_CUR set, and a rate outside the GET_RANGE subranges is not accepted"),
+        UacFeedback => ("UAC-8", "USB 2.0 5.12.4.2 (feedback in 10.14 format in 3 bytes at full speed, 16.16 format in 4 bytes at high speed); defined here: within 10% of the nominal samples per (micro)frame", "the feedback value has 3 bytes at full speed and 4 bytes at high speed and is within 10% of the nominal samples per (micro)frame of the sample rate in force"),
+        UacData => ("UAC-9", "UAC2 2.3.2 / USB 2.0 5.6.3 (isochronous packets carry whole audio frames and at most wMaxPacketSize)", "an isochronous audio packet is a whole number of audio frames and at most wMaxPacketSize bytes"),
     }
 }
 
@@ -99,6 +109,7 @@ rule_enum! {
 pub const HOST_RULES: &[Rule] = &[
     Rule::HidRequest,
     Rule::EcmFilter,
+    Rule::UacData,
     Rule::NcmRequest,
     Rule::BotCbwFlags,
     Rule::BotCbLength,

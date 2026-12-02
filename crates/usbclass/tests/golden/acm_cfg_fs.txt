@@ -209,6 +209,7 @@ base:
 13=81: GEN-3
 13=fe: GEN-3
 13=ff: GEN-3
+14=01: UAC-3
 14=03: HID-1,HID-2
 14=0a: CDC-3
 15=06: ECM-1,ECM-2

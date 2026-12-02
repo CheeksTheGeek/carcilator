@@ -82,7 +82,7 @@ impl<B: Bus> Pipe for H2<B> {
             return Err(XErr::Proto("endpoint with wMaxPacketSize 0".into()));
         }
         if zlp && !data.is_empty() {
-            let mps = self.host.endpoints.iter().find(|e| e.number() == ep & 0xF && !e.is_in()).map_or(64, |e| usize::from(e.max_packet)).max(1);
+            let mps = self.host.endpoints.iter().find(|e| e.number() == ep & 0xF && !e.is_in()).map_or(64, |e| usize::from(e.max_packet));
             if data.len().is_multiple_of(mps) {
                 self.zlp_skipped += 1;
             }

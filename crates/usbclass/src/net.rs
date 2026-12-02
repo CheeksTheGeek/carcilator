@@ -758,7 +758,10 @@ pub async fn net_session<P: Pipe>(p: &mut P, o: &NetRun) -> Result<String, Strin
     let d1 = cfg.alts(data).find(|a| a.alt != 0).ok_or("no data alternate setting")?;
     let out_ep = d1.eps.iter().find(|e| !e.is_in() && e.ty() == 2).map_or(2, |e| e.number());
     let in_ep = d1.eps.iter().find(|e| e.is_in() && e.ty() == 2).map_or(2, |e| e.number());
-    let mps = usize::from(d1.eps.iter().find(|e| e.ty() == 2).map_or(64, |e| e.mps & 0x7FF)).max(1);
+    let mps = usize::from(d1.eps.iter().find(|e| e.ty() == 2).map_or(64, |e| e.mps & 0x7FF));
+    if mps == 0 {
+        return Err("a bulk endpoint of the data interface has wMaxPacketSize 0 (rule ECM-2)".into());
+    }
     let notif = f.eps.iter().find(|e| e.is_in() && e.ty() == 3).map_or(3, |e| e.number());
     let ifc = u16::from(comm);
     let mut rng = Prng::new(o.seed);
@@ -806,11 +809,15 @@ pub async fn net_session<P: Pipe>(p: &mut P, o: &NetRun) -> Result<String, Strin
         let out = if ncm {
             let rem = if o.hfault == 3 { params.out_rem + 1 } else { params.out_rem };
             let mut ntb = build_ntb(false, seq, &frames, params.out_div, rem, params.out_align, false);
-            while ntb.len().is_multiple_of(mps) {
+            if ntb.len().is_multiple_of(mps) {
+                // one padding byte on the last datagram makes the NTB end in a short packet
                 if let Some(f) = frames.last_mut() {
                     f.push(0);
                 }
                 ntb = build_ntb(false, seq, &frames, params.out_div, rem, params.out_align, false);
+                if ntb.len().is_multiple_of(mps) {
+                    return Err(format!("an NTB of {} bytes is a multiple of the packet size {mps} even after padding", ntb.len()));
+                }
             }
             seq = seq.wrapping_add(1);
             if o.hfault == 6 {

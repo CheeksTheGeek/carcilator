@@ -127,6 +127,23 @@ fn ncm_device_numbers_cannot_hang_or_overflow() {
     v[at + 4] = 0;
     v[at + 5] = 0;
     assert_eq!(cfg_ids(&v), vec!["ECM-2"]);
+    // mps 0 and mps 1 on the data endpoints: ECM-2 for 0, and the session refuses 0 and does not hang on 1
+    for mps in [0u8, 1] {
+        let mut v = cfg_of(NetFn::new(true), Rate::Hs);
+        for n in [1, 2] {
+            let at = find(&v, T_ENDPOINT, None, n);
+            v[at + 4] = mps;
+            v[at + 5] = 0;
+        }
+        let ids = cfg_ids(&v);
+        assert_eq!(ids == vec!["ECM-2"], mps == 0, "mps {mps}: {ids:?}");
+        let mut p = usbclass::mon::Checked::new(usbclass::dev::LoopPipe::new(NetFn::new(true), Rate::Hs));
+        p.p.cfg = v;
+        let r = usb::link::block_on(usbclass::net::net_session(&mut p, &usbclass::net::NetRun::default()));
+        if mps == 0 {
+            assert!(r.is_err());
+        }
+    }
     // datagram index + length near u32::MAX in an NTB32
     let mut t = build_ntb(true, 0, &[vec![0; 60]], 4, 2, 4, false);
     t.splice(32..36, 0xFFFF_FFF0u32.to_le_bytes()).for_each(drop);

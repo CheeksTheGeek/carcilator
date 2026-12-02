@@ -77,7 +77,8 @@ In (each has named rules, negative tests, at-limit tests and ps-exact limits whe
 * Gen 4 asymmetric Link transitions, the four flows Symmetric to 3 receivers / 3 transmitters and back (UNBOND, CL_OFF of the switching lane, LT_SwitchRx2Tx / LT_SwitchAck, tSwitchAck, tActivateNewTx,
   the training of the new lane, the De-skew Block over all lanes, register 12 after the transition; `port/asym.rs`, `checker/asym.rs`, `U4L-A1 .. A7`, section 14).
 * SET_RX_COMPLIANCE (`port/rxc.rs`, `checker/rxc.rs`, `U4L-K2 .. K5`, section 16) including the Re-timer Completion Data of the ECN (`lane_rt.rs`).
-* The lane behaviour of on-board Re-timers (`lane_rt.rs`: forwarding with tLatency, the shutdown on the CL_OFF Index, LFPS wake; `LaneRtChk`, `U4L-X3 .. X5`, section 17) on Links with one and two Re-timers.
+* The lane behaviour of on-board Re-timers (`lane_rt.rs`: forwarding with tLatency, the shutdown on the CL_OFF Index, the own per-Port LFPS / TS1 / TS2 / clock-switch handshake of the Gen 4 CL1 / CL2 exit `rt_exit.rs`, of the
+  CL0s exit and of the new lane of an asymmetric transition `rt_one.rs`; `LaneRtChk`, `rt_exit_chk.rs`, `U4L-X3 .. X10`, sections 17, 18) on Links with one and two Re-timers.
 * Gen 2 / Gen 3 training timers (tTrainingAbort1 / 2, tTrainingError; `U4L-D3`, `U4L-D4`) and lane-to-lane skew at the transmitter and receiver (`skew.rs`, `U4L-D1`, `U4L-D2`, CTS TD 4.020, 4.043).
 * Compliance patterns of SET_TX_COMPLIANCE (`comp.rs`: PRBS31 / 15 / 9 / 7, SQ2 .. SQ128, PRBS11, PRTS7, PRTS19, STAIRS112, SQ224) and their checker.
 * The sideband behaviour of a Re-timer (Index assignment, Addressed RT handling) at Transaction level (`retimer.rs`).
@@ -132,8 +133,8 @@ A SBTX low longer than any Symbol can be low (more than 10 UI) is a Disconnect (
   `boundary_asym`, `boundary_rec2`: synthetic streams built with the codecs or the event interface of the checker, so a case costs microseconds), and the gates `catalogue` (rules.md equals the enum, every
   rule id is quoted by a negative test) and `cts_map`. The mutation report is `docs/ref/usb4-ll/mutation-report.md`.
 * **Carcilator** (`tools/usb4-ll/run_all.sh`): the Rust Port A with the checker and a partner on the pins of a generated SV testbench. Partners: the SystemVerilog link partner `rtl/usb4_ll_ref/usb4_ll_ref.sv`
-  (Gen 2 and Gen 3, one lane, no RS-FEC, CL1 / CL2 responder; configs `sv`, `svclx`, `svcl2`, `svg2` with `+FAULT=1..10` defects of its own, each caught by its own rule) and a second Rust Port (configs `g3 g3fec g3x2 g2 g2x2 g4 cl1 cl1fec cl2 cl0s clx2 g4clx g4rec g4cl0s g4asym
-  g4rxc g3rxc g4err g3skew g3train g4rt1 g4rt2 g3rt2 g2rt1`, faults by `+U4L_FAULT` / `+U4L_FAULTB`; Re-timers `+U4L_RTFAULT`, `+U4L_RTFAULT2`). The host instance applies the Re-timer chain (`RTS`), lane skew (`SKEW_NS`),
+  (Gen 2 and Gen 3, one lane, no RS-FEC, CL1 / CL2 responder; configs `sv`, `svclx`, `svcl2`, `svg2` with `+FAULT=1..10` defects of its own, each caught by its own rule; Gen 4 on two lanes with RS-FEC and the CL0s responder, `usb4_ll_g4.sv`, configs `sv4`, `sv4cl0s`, `+FAULT=11..18`) and a second Rust Port (configs `g3 g3fec g3x2 g2 g2x2 g4 cl1 cl1fec cl2 cl0s clx2 g4clx g4rec g4cl0s g4asym
+  g4rxc g3rxc g4err g3skew g3train g4rt1 g4rt2 g3rt2 g2rt1 g4rtx1 g4rtx2 g4rtas1 g4rtas2`, the SystemVerilog partner at Gen 4 `sv4 sv4cl0s`, faults by `+U4L_FAULT` / `+U4L_FAULTB`; Re-timers `+U4L_RTFAULT`, `+U4L_RTFAULT2`). The host instance applies the Re-timer chain (`RTS`), lane skew (`SKEW_NS`),
   one injected uncorrectable block (`ERR_US`) or illegal sync header (`SYNC_ERR_US`), SET_RX_COMPLIANCE (`RXC_US`) and the asymmetric transition (`ASYM`, `ASYM_US`) to its own Port. Every run is PASS or `FAIL:<rule ids>` and must match exactly; `run_all.sh sweep` repeats every PASS config with 20 seeds (`+U4L_SEED`, start skew and CLx timing jitter).
 
 ## 8. "defined here"
@@ -168,9 +169,10 @@ as the table says "first bit"); a Disconnect is an SBTX low longer than 10 UI; t
 
 ## 11. Not modelled or only partly covered, with reasons
 
-* **Re-timers**: `lane_rt.rs` is a transparent forwarder with tLatency, the shutdown on the CL_OFF Index and the LFPS wake. A Re-timer does not run its own TS1 / TS2 handshake per Port during a CLx exit (4.2.4.3.2), does
-  not generate its own training sequences in Lane Initialization (the Ports' training runs end to end through the delay line, the sideband Transactions go direct and through the Transaction-level model `retimer.rs`),
-  and does not take part in an asymmetric transition (the Link with Re-timers is symmetric); a Gen 2 / 3 Re-timer is transparent in every state (no CL_WAKE / clock-switch states).
+* **Re-timers**: a Gen 4 Re-timer runs its own LFPS and TS1 / TS2 handshake per Port and the clock switch on a CL1 / CL2 exit, a CL0s exit and the new lane of an asymmetric transition (section 18); what stays a
+  forwarder: Lane Initialization (the Ports' training runs end to end through the delay line, the sideband Transactions go direct and through the Transaction-level model `retimer.rs`; the LT_SwitchRx2Tx /
+  LT_SwitchAck forwarding time tForwardSwitch is instantaneous on the direct sideband wire), the Gen 2 / 3 exits (CL_WAKE1 / CL_WAKE2 Symbols and the Gen 2 / 3 clock switch of 4.2.4.3.1 are not modelled: a Gen 2 / 3 Re-timer
+  is transparent in every state), the receiver shutdown of the switching lane within tRxShut (not observable on the pins), CL1 / CL2 exits and Link Recovery of a Link that is asymmetric.
 * **SET_RX_COMPLIANCE**: the Port enters and leaves RX Compliance mode, skips the LFPS handshake at Gen 4 and reports the Receiver State; the Receiver State 001b / 010b are derived from the Port's own progress (defined here),
   not from a test equipment that sends PRBS11 / PRTS7 / PRTS19, and no BER is counted. The operation itself is a Configuration Layer Port Operation: the harness delivers it through `Port::set_rx_compliance`.
 * **Link Recovery triggers**: RDE and DBE start the recovery; the Gen 4 OSE (optional in Table 4-67) is only counted. The Carcilator run injects an uncorrectable block, not every error pattern.
@@ -178,9 +180,10 @@ as the table says "first bit"); a Disconnect is an SBTX low longer than 10 UI; t
 * **Compliance**: the pattern after `Cfg::comp` (SET_TX_COMPLIANCE) is generated and checked; the Port Operation handshake of SET_TX_COMPLIANCE itself and BER counting are not modelled. PRBS7 matches the example of Table 8-66.
 * Sleep and wake (4.5), the Scrambler Re-Synchronization debug feature (4.4.8), lane margining, BER Port Operations other than the pattern generators: Configuration-Space protocols / debug / electrical.
 * TxFFE negotiation content: one request cycle with a fixed preset; the receiver "evaluation" is immediate.
-* The SystemVerilog partner (`rtl/usb4_ll_ref`) is one lane, no RS-FEC, Gen 2 (64b/66b, 32-block SLOS, 32 TS1 / 16 TS2) and Gen 3, and answers CL1 and CL2: it is a second independent implementation of Lane Initialization,
-  SLOS / TS / CL0 and the CL1 / CL2 exchange, not of the whole Logical Layer. **Gen 4 (PAM3, RS(504,480), TS1 .. TS4, LFPS handshake), two lanes, RS-FEC and CL0s are exercised by the Rust partner only**:
-  an independent SystemVerilog implementation of them (a GF(2^8) RS codec, the Gen 4 scrambler / pre-coder, bonding and de-skew) was not written.
+* The SystemVerilog partner (`rtl/usb4_ll_ref`) is a second, independent implementation of Lane Initialization at Gen 2 / 3 (one lane, no RS-FEC, 64b/66b and 128b/132b, SLOS / TS / CL0, the CL1 / CL2 responder) and, with
+  `GEN4 = 1`, of Gen 4 on two lanes (`usb4_ll_g4.sv`, section 18): Phase 3 / 4 decision, the TxFFE register 14 flows, the LFPS handshake, TS1 .. TS4 with PRBS11 / PRTS7 bodies, SSC and the Counter, the scrambler and pre-coder,
+  RS(504,480) blocks over two lanes with the De-skew Block and the CL0s (RX) responder with the CL0s_EXIT phases. Not in the SystemVerilog partner: Gen 4 CL1 / CL2, Link Recovery, asymmetric transitions, error injection
+  and correction (the Rust partner covers them), and the receive side checks no RS code word (it needs only the Symbols of the Ordered Sets).
 
 ## 12. Running
 
@@ -217,5 +220,26 @@ State 000b .. 010b, reserved bits zero, none on a Gen 2 / 3 Link), `U4L-K4` (Rec
 
 `lane_rt.rs`: `LaneRt` (one Re-timer, both directions) and `LaneRtChk` (its observer). Index of direction A to B is the number of the Re-timer counted from Router A, of B to A counted from Router B. A Re-timer further
 down the chain closes when the upstream transmitter stops after a CL_OFF with a smaller Index went by (defined here). `Pair::with_retimers` (tests) and the host parameter `RTS` put one or two Re-timers on the Link. Rules:
-`U4L-X3` tLatency (50 ns Gen 2, 30 ns Gen 3 / 4), `U4L-X4` no bit or trit added, discarded or changed, `U4L-X5` tRtTxOff 50 .. 150 ns after the first trit of the CL_OFF with the Re-timer's Index. Tests `neg_rtlane.rs`
+`U4L-X3` tLatency (50 ns Gen 2, 30 ns Gen 3 / 4), `U4L-X4` no bit or trit added, discarded or changed, `U4L-X5` tRtTxOff 50 .. 150 ns after the first trit of the CL_OFF with the Re-timer's Index (on Lane 1 / 2 in an
+asymmetric transition too); `U4L-X6` .. `U4L-X10`, section 18. Tests `neg_rtlane.rs`
 (links at Gen 2 / 3 / 4 through one and two Re-timers, Gen 2 / 3 CL0s / CL1 / CL2, Gen 4 CL0s / CL1 / CL2 with every Re-timer shutting down and waking on LFPS), Carcilator `g4rt1 g4rt2 g3rt2 g2rt1`.
+
+## 18. Re-timer exit flows, asymmetric transitions, SystemVerilog Gen 4 (Re-Timer Specification 2.0, 4.1.3.2, 4.2.4.3.2, 4.4.1)
+
+* **CL1 / CL2 exit** (`rt_exit.rs`, observer `rt_exit_chk.rs`): both directions of the Re-timer are off and LFPS arrives on Lane 0 of a Port. The Re-timer then does **not** forward the exit between the Routers: per Port it answers the Router
+  that sent the LFPS on its own transmitter (within tWarmUpCL1 / tWarmUpCL2) and forwards the first LFPS to the other Port (within tOBCL1ForwardLFPS 10 us / tOBCL2ForwardLFPS 20 us, a recommendation in the specification and a limit
+  here), stops the LFPS 16 cycles after it arrived at its own receiver (and tEnterLFPS3 after its transmitter went off), idles tPreData, sends TS1 (Indication 1h, 2h once its receivers are ready) and TS2 (3h, then 4h once a TS2 arrived on
+  every lane, defined here) of its own, and on TS3 at the receiver of one Port sends TS2.clksw on the transmitter of the other for tPreClkSw (2 .. 3 us) and then forwards the receiver's stream (the Clock Switch Flow, 4.1.3.2:
+  tTS3Detect 2 us, tSwitchNoSSC 10 us). Rules `U4L-X6` (LFPS answer / forward), `U4L-X7` (LFPS stop, tPreData), `U4L-X8` (TS order and conditions), `U4L-X9` (clock switch times). The checker reads what arrives at each Port
+  (`Checker::feed_arrival`, `checker/arr.rs`) for U4L-I7, H7, H8 and the CL0s_EXIT phases, because the LFPS and the Training Sequences a Port receives come from the Re-timer, not from the other Port.
+* **CL0s exit** and the **new lane of an asymmetric transition** (`rt_one.rs`, observer `OneObs`): the Re-timer forwards the LFPS (1 us, limit tOBCL1ForwardLFPS), keeps it up until 16 cycles and the CL0s_EXIT with Phase 00t of the other
+  Port arrived, idles tPreData, sends TS1 and, once Phase 01t arrived, TS2, and switches on TS3 as above; the other lanes and the opposite direction are forwarded untouched. Same rules `U4L-X6 .. X9`.
+* **Asymmetric transition** (4.4.1): on UNBOND the Re-timer watches Lane 1 / 2 for its CL_OFF Index and shuts that lane down tRtTxOff later (`U4L-X5`; a Re-timer further down closes when the upstream transmitter stops); the
+  LT_SwitchRx2Tx / LT_SwitchAck Transactions reach the Re-timer through `Port::lt_log` (the harness stands in for the sideband forwarding); the new lane of the other direction carries LFPS only when its receiver detected LFPS and
+  tActivateNewTx elapsed since the LT_SwitchAck (`U4L-X10`). Needs three lane pins per direction (`LaneRt::new(.., lanes = 3, ..)`).
+* **Defined here**: the Re-timer's own timings (1 us / 5 us forward, 500 ns answer, 1 us to the clock switch, 2.5 us of TS2.clksw), equalization finished = a TS2 on every lane, a Re-timer works on a Link of two lanes (three pins for
+  an asymmetric Link), the Ports count an OSE where the clock switch changes the pseudo-random sequence of the Training Sequences they receive (optional, Table 4-67).
+* **SystemVerilog partner at Gen 4** (`usb4_ll_g4.sv`, `usb4_ll_ref.sv` with `GEN4 = 1`): written from the specification, not from the Rust code. `tools/usb4-ll/sv_vectors.sh` is a gate: 51 known answers of the Gen 4 coding (Training
+  Sequence Sets of both lanes, RS blocks, De-skew Block, CL0s_EXIT block, scrambled / pre-coded Sets, Symbol coding) printed by the SystemVerilog code under iverilog are identical to the ones of the Rust codec. Faults: `+FAULT=11`
+  four TS1 (`U4L-G7`), 12 TS4 Counter skip (`U4L-G8`), 13 no scrambling (`U4L-G13`), 14 no De-skew Block (`U4L-G10`), 15 LFPS of 4 cycles (`U4L-I7`), 16 tPreData 300 ns (`U4L-I8`), 17 a wrong redundancy Symbol (`U4L-G11`),
+  18 a data Symbol in a CL0s_EXIT Ordered Set (`U4L-G12`).

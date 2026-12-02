@@ -164,4 +164,5 @@ for c in "${CONFIGS[@]}"; do
   done
 done
 echo "runs matching their expectation: $n_ok, not: $n_bad" | tee -a "$SUMMARY"
+[ "$n_ok" -gt 0 ] || { echo "no run executed (unknown config name or empty selection): failing" | tee -a "$SUMMARY" >&2; exit 1; }
 [ "$n_bad" = 0 ]

@@ -10,6 +10,8 @@
 use crate::gen4::TsKind;
 use crate::lane::{LaneRx4, Rx4};
 use crate::line::*;
+use crate::rt_exit::RtExit;
+use crate::rt_exit_chk::ExitObs;
 use crate::rules::Rule;
 use crate::skew::SkewLine;
 use crate::t::*;
@@ -26,6 +28,7 @@ pub mod rtfault {
     pub const TX_OFF_LATE: u32 = 3;
     /// The transmitters shut down 10 ns after it (U4L-X5).
     pub const TX_OFF_EARLY: u32 = 4;
+    // the faults of the CL1 / CL2 exit flow are `crate::rt_exit::xfault` (20 ..)
 }
 
 /// tRtTxOff of a Gen 4 Re-timer (Table 4-6): 50 .. 150 ns; the model uses 100 ns.
@@ -60,6 +63,9 @@ pub struct LaneRt {
     forwarding: bool,
     modified: bool,
     lat_ps: u64,
+    /// The Gen 4 CL1 / CL2 exit flow of this Re-timer (own LFPS and TS1 / TS2 handshake per Port) and the CLx State of the CL_OFF with its Index in each direction.
+    xit: RtExit,
+    cl_state: [u8; 2],
 }
 
 impl LaneRt {
@@ -70,7 +76,7 @@ impl LaneRt {
         let lat = if fault == rtfault::LATENCY_HIGH { 2 * max } else { max - tick.min(max / 2) };
         let ticks = (lat / tick) as usize;
         let lat_ps = ticks as u64 * tick;
-        LaneRt { spd, n_rt, k, dly: [SkewLine::new([ticks; 3]), SkewLine::new([ticks; 3])], rx: [LaneRx4::new(0), LaneRx4::new(0)], lanes, pend_off: [None; 2], off: [None; 2], armed: [false; 2], fault, rxc_state: 0, forwarding: false, modified: false, lat_ps }
+        LaneRt { spd, n_rt, k, dly: [SkewLine::new([ticks; 3]), SkewLine::new([ticks; 3])], rx: [LaneRx4::new(0), LaneRx4::new(0)], lanes, pend_off: [None; 2], off: [None; 2], armed: [false; 2], fault, rxc_state: 0, forwarding: false, modified: false, lat_ps, xit: RtExit::new(lanes.min(3), tick, fault), cl_state: [0; 2] }
     }
 
     /// The Index the Routers gave to this Re-timer for the direction `d` (0: A to B).
@@ -120,7 +126,8 @@ impl LaneRt {
                 if let Some(ev) = self.rx[d].push(&w0) {
                     match ev {
                         Rx4::Ts { kind: TsKind::Ts4, value: 15, .. } => self.rx[d].activate(self.lanes),
-                        Rx4::ClOff { index, .. } if index == self.index(d) => {
+                        Rx4::ClOff { state, index } if index == self.index(d) => {
+                            self.cl_state[d] = state;
                             let tx_off = match self.fault {
                                 rtfault::TX_OFF_LATE => 300 * NS,
                                 rtfault::TX_OFF_EARLY => 10 * NS,
@@ -143,6 +150,26 @@ impl LaneRt {
             if t >= at {
                 self.off[d] = Some(t);
                 self.pend_off[d] = None;
+            }
+        }
+        if self.spd == Gen::G4 {
+            // CL1 / CL2 exit: both directions are off and LFPS arrives on a Lane 0 receiver: the Re-timer runs its own handshake per Port (rt_exit.rs)
+            if !self.xit.active && inp.lane[0].kind == Kind::Lfps && self.off[0].is_some() && self.off[1].is_some() {
+                let kind = if self.cl_state == [2, 2] { 2 } else { 1 };
+                let shut = [self.off[1].unwrap_or(t), self.off[0].unwrap_or(t)];
+                self.xit.start(t, d, kind, shut);
+                for e in 0..2 {
+                    self.off[e] = None;
+                    self.pend_off[e] = None;
+                    self.armed[e] = false;
+                    self.rx[e].deactivate();
+                }
+            }
+            if self.xit.active {
+                self.xit.rx(t, d, inp);
+                if let Some(o) = self.xit.tx(t, 1 - d, &out) {
+                    return o;
+                }
             }
         }
         if self.off[d].is_some() {
@@ -176,11 +203,16 @@ pub struct LaneRtChk {
     prev_out_active: [bool; 2],
     hits: Vec<(Rule, u64, String)>,
     tol: u64,
+    /// The observer of the CL1 / CL2 exit flow, the time each direction shut down and the CLx State of its CL_OFF.
+    xo: ExitObs,
+    shut_t: [u64; 2],
+    cl_state: [u8; 2],
+    armed: [bool; 2],
 }
 
 impl LaneRtChk {
     pub fn new(spd: Gen, rt: &LaneRt, lanes: usize) -> LaneRtChk {
-        LaneRtChk { spd, idx: [rt.index(0), rt.index(1)], lanes, fifo: Default::default(), rx_out: [LaneRx4::new(0), LaneRx4::new(0)], t_fwd: [None; 2], shut: [false; 2], prev_out_active: [false; 2], hits: Vec::new(), tol: spd.tick_ps() }
+        LaneRtChk { spd, idx: [rt.index(0), rt.index(1)], lanes, fifo: Default::default(), rx_out: [LaneRx4::new(0), LaneRx4::new(0)], t_fwd: [None; 2], shut: [false; 2], prev_out_active: [false; 2], hits: Vec::new(), tol: spd.tick_ps(), xo: ExitObs::new(lanes.min(3), spd.tick_ps()), shut_t: [0; 2], cl_state: [0; 2], armed: [false; 2] }
     }
 
     pub fn rule_ids(&self) -> std::collections::BTreeSet<&'static str> {
@@ -200,6 +232,51 @@ impl LaneRtChk {
     /// One line unit of direction `d`: `inp` entered the Re-timer, `out` left it.
     pub fn feed(&mut self, t: u64, d: usize, inp: &Pins, out: &Pins) {
         let max = latency_max_ps(self.spd);
+        if self.spd == Gen::G4 {
+            if !self.xo.active && self.shut[0] && self.shut[1] && inp.lane[0].kind == Kind::Lfps {
+                // CL1 / CL2 exit: both directions are off and LFPS arrives: the Re-timer's own handshake per Port starts (rt_exit.rs)
+                self.xo.start(if self.cl_state == [2, 2] { 2 } else { 1 }, [self.shut_t[1], self.shut_t[0]]);
+                self.shut = [false; 2];
+                self.armed = [false; 2];
+                self.t_fwd = [None; 2];
+                for e in 0..2 {
+                    for l in 0..3 {
+                        self.fifo[e][l].clear();
+                    }
+                }
+            }
+            if self.xo.active {
+                let own = self.xo.feed(t, d, inp, out);
+                let hits: Vec<(Rule, u64, String)> = self.xo.hits.drain(..).collect();
+                for h in hits {
+                    self.flag(h.0, h.1, h.2);
+                }
+                if own {
+                    // the units that enter meanwhile wait for the Channel to forward again
+                    for l in 0..3 {
+                        if inp.lane[l].kind != Kind::Ei {
+                            self.fifo[d][l].push_back((t, inp.lane[l]));
+                        }
+                        while self.fifo[d][l].front().is_some_and(|&(ti, _)| t > ti + 2 * max + self.tol) {
+                            self.fifo[d][l].pop_front();
+                        }
+                    }
+                    return;
+                }
+                if self.xo.just_fwd[1 - d] {
+                    // forwarding resumes with this unit: the units that entered before it are not forwarded
+                    for l in 0..3 {
+                        let w = out.lane[l];
+                        if w.kind != Kind::Ei {
+                            let tol = self.tol;
+                            if let Some(n) = self.fifo[d][l].iter().position(|(ti, wi)| t <= ti + max + tol && wi.kind == w.kind && wi.d == w.d && wi.s == w.s && wi.first == w.first) {
+                                self.fifo[d][l].drain(..n);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for l in 0..3 {
             // a shut Re-timer drops everything but LFPS on Lane 0 (the Index whose CL_OFF it forwarded closed the Channel)
             let keep = !self.shut[d] || (l == 0 && inp.lane[0].kind == Kind::Lfps);
@@ -238,9 +315,26 @@ impl LaneRtChk {
             if let Some(ev) = self.rx_out[d].push(&out.lane[0]) {
                 match ev {
                     Rx4::Ts { kind: TsKind::Ts4, value: 15, .. } => self.rx_out[d].activate(self.lanes),
-                    Rx4::ClOff { index, .. } if index == self.idx[d] => self.t_fwd[d] = Some(t),
+                    Rx4::ClOff { index, state } if index == self.idx[d] => {
+                        self.t_fwd[d] = Some(t);
+                        self.cl_state[d] = state;
+                    }
+                    // a CL_OFF with a smaller Index went by: the Channel closes when the upstream transmitter stops (the model's choice, `LaneRt::armed`)
+                    Rx4::ClOff { index, state } if index < self.idx[d] => {
+                        self.armed[d] = true;
+                        self.cl_state[d] = state;
+                    }
                     _ => {}
                 }
+            }
+            if self.armed[d] && out.lane[0].kind == Kind::Ei && !self.shut[d] && self.t_fwd[d].is_none() {
+                self.armed[d] = false;
+                self.shut[d] = true;
+                self.shut_t[d] = t;
+                for l in 0..3 {
+                    self.fifo[d][l].clear();
+                }
+                self.rx_out[d].deactivate();
             }
         }
         let active = out.lane.iter().take(self.lanes).any(|w| w.kind != Kind::Ei);
@@ -251,6 +345,7 @@ impl LaneRtChk {
                     self.flag(Rule::RtLaneTxOff, t, format!("dir {d}: transmitters off {dt} ps after the first trit of the CL_OFF with Index {} (tRtTxOff {} .. {} ps)", self.idx[d], T_RT_TX_OFF_MIN_G4, T_RT_TX_OFF_MAX_G4));
                 }
                 self.shut[d] = true;
+                self.shut_t[d] = t;
                 self.t_fwd[d] = None;
                 for l in 0..3 {
                     self.fifo[d][l].clear();
@@ -260,6 +355,7 @@ impl LaneRtChk {
         }
         if self.shut[d] && out.lane[0].kind == Kind::Lfps {
             self.shut[d] = false;
+            self.armed[d] = false;
         }
         self.prev_out_active[d] = active;
     }

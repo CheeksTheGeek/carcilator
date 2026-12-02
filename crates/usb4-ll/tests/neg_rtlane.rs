@@ -7,6 +7,7 @@ use common::Pair;
 use usb4_ll::lane_rt::{latency_max_ps, rtfault, LaneRt, LaneRtChk};
 use usb4_ll::line::*;
 use usb4_ll::port::C4St;
+use usb4_ll::rt_exit::xfault;
 use usb4_ll::t::*;
 
 fn cfgs(g4: bool) -> (usb4_ll::port::Cfg, usb4_ll::port::Cfg) {
@@ -243,4 +244,77 @@ fn x4_a_unit_that_never_leaves_is_a_discard_after_twice_tlatency() {
         c.feed(t0 + units * tick, 0, &Pins::IDLE, &Pins::IDLE);
         assert_eq!(c.rule_ids().contains("U4L-X4"), bad, "{units} units");
     }
+}
+
+// ---- the CL1 / CL2 exit flow of a Re-timer (rules U4L-X6 .. X9) -------------------------------------------------------------------------------------
+
+/// A Gen 4 Link with one Re-timer whose exit flow has the defect `f`; both Ports enter CL1 / CL2 and A exits. Returns the rule IDs of the Re-timer's observer and of the line checker.
+fn exit_faulty(f: u32, cl2: bool) -> (Vec<String>, String) {
+    let (mut a, mut b) = cfgs(true);
+    a.ll.cl2_enable = cl2;
+    b.ll.cl2_enable = cl2;
+    a.clx_delay = Some(20 * US);
+    b.clx_delay = Some(25 * US);
+    a.clx_exit_delay = Some(80 * US);
+    let mut p = Pair::new(a, b).with_retimers(Gen::G4, 1, 2, &[f]);
+    p.run_until(|p| matches!(p.a.c4, C4St::Low { .. }) && p.b.link_state() == LinkState::LowPower, 14 * MS);
+    p.run_until(|p| p.a.c4_exits >= 1 && p.b.c4_exits >= 1 && all_cl0(p), 14 * MS);
+    p.run_until(|_| false, 150 * US);
+    p.chk.finish(p.t);
+    let mut v: Vec<String> = p.rtchk[0].rule_ids().into_iter().map(|s| s.to_string()).collect();
+    v.dedup();
+    (v, p.violations())
+}
+
+#[test]
+fn a_clean_exit_flow_has_no_violation_in_cl1_and_cl2() {
+    for cl2 in [false, true] {
+        let (v, chk) = exit_faulty(0, cl2);
+        assert!(v.is_empty() && chk.is_empty(), "cl2 {cl2}: {v:?}\n{chk}");
+    }
+}
+
+#[test]
+fn x6_the_lfps_is_forwarded_late() {
+    assert_eq!(exit_faulty(xfault::FWD_LATE, false).0, ["U4L-X6"]);
+}
+
+#[test]
+fn x6_the_router_is_answered_late() {
+    assert_eq!(exit_faulty(xfault::ANSWER_LATE, false).0, ["U4L-X6"]);
+}
+
+#[test]
+fn x7_the_lfps_is_too_short() {
+    assert_eq!(exit_faulty(xfault::LFPS_SHORT, false).0, ["U4L-X7"]);
+}
+
+#[test]
+fn x7_tpredata_is_too_long() {
+    assert_eq!(exit_faulty(xfault::PREDATA_LONG, false).0, ["U4L-X7"]);
+}
+
+#[test]
+fn x8_ts2_after_too_few_ts1() {
+    assert_eq!(exit_faulty(xfault::TS1_FEW, false).0, ["U4L-X8"]);
+}
+
+#[test]
+fn x8_the_clock_switch_starts_before_ts3() {
+    assert_eq!(exit_faulty(xfault::SWITCH_EARLY, false).0, ["U4L-X8"]);
+}
+
+#[test]
+fn x9_the_clock_switch_starts_late() {
+    assert_eq!(exit_faulty(xfault::SWITCH_LATE, false).0, ["U4L-X9"]);
+}
+
+#[test]
+fn x9_ts2_clksw_is_too_short() {
+    assert_eq!(exit_faulty(xfault::CLKSW_SHORT, false).0, ["U4L-X9"]);
+}
+
+#[test]
+fn x9_ts2_clksw_is_too_long() {
+    assert_eq!(exit_faulty(xfault::CLKSW_LONG, false).0, ["U4L-X9"]);
 }

@@ -92,6 +92,7 @@ impl Pair {
         }
         self.pa = self.skew[0].push(&xa);
         self.pb = self.skew[1].push(&xb);
+        self.chk.feed_arrival(self.t, &self.pb, &self.pa);
         if let Some(h) = self.line_tap.as_mut() {
             if h(self.t, 0, &mut self.pa) {
                 self.chk.note_line_error(0, self.t);

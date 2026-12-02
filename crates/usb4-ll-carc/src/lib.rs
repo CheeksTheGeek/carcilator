@@ -411,6 +411,7 @@ impl Foreign for Usb4LlHost {
             self.read12_at = None;
             self.port.sb.send(&Txn::at_read(12, 3));
         }
+        let arr_a = b;
         let a = self.port.step(t, &b);
         self.cur_tick = self.port.tick_ps();
         self.last_out = a;
@@ -484,6 +485,7 @@ impl Foreign for Usb4LlHost {
             self.rtchk[i].feed(t, 0, &out, &o);
             out = o;
         }
+        self.chk.feed_arrival(t, &arr_a, &out);
         let tick = self.cur_tick;
         self.drive(io, &out, tick);
         let rt_hits = self.rtchk.iter().any(|c| !c.hits().is_empty());

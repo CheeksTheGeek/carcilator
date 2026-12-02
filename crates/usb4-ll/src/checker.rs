@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 mod ext;
 mod asym;
 mod rxc;
+mod arr;
 pub mod lp4;
 
 #[derive(Clone, Debug)]
@@ -1143,11 +1144,11 @@ impl Checker {
                         self.flag(Rule::InitPreData, t, format!("dir {d}: {idle} ps of idle between the last LFPS cycle and TS1"));
                     }
                     // LFPS stop rule: >= 16 cycles after the partner's first LFPS, and within tStopLFPS1 after that
-                    let (mine, theirs) = (self.l4[d][0].lfps_cycles, self.l4[1 - d][0].lfps_cycles);
-                    let partner_first = self.l4[1 - d][0].lfps_first_t;
+                    let mine = self.l4[d][0].lfps_cycles;
+                    let (theirs, partner_first, cyc_at, _) = self.partner_lfps(d);
                     let my_first = self.l4[d][0].lfps_first_t;
                     // cycles this lane sent after the partner's first LFPS cycle
-                    let after = if partner_first >= my_first { mine.saturating_sub(self.cyc_at[d]) } else { mine };
+                    let after = if partner_first >= my_first { mine.saturating_sub(cyc_at) } else { mine };
                     if !self.ext.lp.cl0s_init(d) && (theirs == 0 || after + 1 < LFPS_MIN_CYCLES_INIT) {
                         self.flag(Rule::InitLfpsHandshake, t, format!("dir {d}: LFPS stopped after {after} cycles since the partner's LFPS ({theirs} received)"));
                     }

@@ -138,7 +138,8 @@ impl Checker {
                     // the responding Port of a CL1 / CL2 exit: its first LFPS within tWarmUpCL1 / tWarmUpCL2 of the first LFPS cycle it received
                     self.ext.lp.ex.resp_lfps = t;
                     let lim = if self.ext.lp.d[d].kind == 2 { T_WARMUP_CL2_MAX } else { T_WARMUP_CL1_MAX };
-                    let dt = t - self.ext.lp.ex.t0;
+                    let t0r = if self.cfg.retimers > 0 { self.partner_lfps(d).1 } else { self.ext.lp.ex.t0 };
+                    let dt = t.saturating_sub(t0r);
                     if dt > lim + tol {
                         self.flag(Rule::ClxWarmUp, t, format!("dir {d}: first LFPS {dt} ps after the partner's (tWarmUpCL{} {lim} ps)", self.ext.lp.d[d].kind));
                     }
@@ -170,7 +171,14 @@ impl Checker {
             cycle_end(LFPS_MIN_CYCLES_INIT as usize - 1).max(ex.ph_end[0])
         } else {
             // CL1 / CL2 exit: 16 cycles after the partner's first LFPS cycle (the cycles of this burst that began at or after it, counted from the one in progress)
-            let tp = if ex.init == d { self.ext.lp.d[1 - d].lfps_rise.first().copied().unwrap_or(0) } else { ex.t0 };
+            let (_, first_arr, _, rises_arr) = self.partner_lfps(d);
+            let tp = if self.cfg.retimers > 0 {
+                if ex.init == d { rises_arr.first().copied().unwrap_or(0) } else { first_arr }
+            } else if ex.init == d {
+                self.ext.lp.d[1 - d].lfps_rise.first().copied().unwrap_or(0)
+            } else {
+                ex.t0
+            };
             if tp == 0 {
                 return;
             }

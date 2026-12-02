@@ -28,6 +28,7 @@ pub(super) struct Ext {
     /// A Gen 4 Link Recovery that started because of an error: the Port that started it and the time of the first bit of its ELT_Recovery.
     pub(super) rec_err: Option<(usize, u64)>,
     pub(super) lp: super::lp4::Lp4,
+    pub(super) arr: [super::arr::Arr; 2],
     pub(super) d3_late: [bool; 2],
     pub(super) d4_late: [bool; 2],
 }

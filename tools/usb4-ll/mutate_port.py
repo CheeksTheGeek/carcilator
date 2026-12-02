@@ -112,6 +112,7 @@ def main():
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--timeout", type=int, default=2400)
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--resume", help="a previous out.tsv: skip its KILLED / CFAIL rows (rerun the rest: SURVIVED, TIMEOUT and never run)")
     ap.add_argument("--only", help="a previous out.tsv: rerun only its SURVIVED / TIMEOUT rows")
     a = ap.parse_args()
     allm = []
@@ -120,6 +121,9 @@ def main():
     if a.only:
         keep = {l.split("\t")[0] for l in open(a.only) if l.rstrip("\n").split("\t")[3:4] in (["SURVIVED"], ["TIMEOUT"])}
         allm = [m for m in allm if m[0] in keep]
+    if a.resume:
+        done = {l.split("\t")[0] for l in open(a.resume) if l.rstrip("\n").split("\t")[3:4] in (["KILLED"], ["CFAIL"])}
+        allm = [m for m in allm if m[0] not in done]
     if a.list:
         for m in allm:
             print(m[0], m[4], sep="\t")

@@ -33,6 +33,7 @@ off:UPD-C11	off	killed	negatives:cc::gate_cc_and_phy
 off:UPD-C12	off	killed	negatives:cc::gate_cc_and_phy
 off:UPD-C13	off	killed	negatives:cc::gate_cc_and_phy
 off:UPD-C14	off	killed	negatives:cc::gate_cc_and_phy
+off:UPD-C15	off	killed	negatives:cc::gate_cc_and_phy
 off:UPD-C2	off	killed	negatives:cc::gate_cc_and_phy
 off:UPD-C3	off	killed	negatives:cc::gate_cc_and_phy
 off:UPD-C4	off	killed	negatives:cc::drp_limits

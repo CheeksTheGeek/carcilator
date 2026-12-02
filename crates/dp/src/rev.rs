@@ -109,6 +109,7 @@ pub fn feature(r: Rule) -> &'static str {
         ActSequence | ActKeepout | ActAfterUpdate => "mst_act",
         SidebandCrc4 | SidebandCrc8 | SidebandFraming | BranchPayload | BranchRad => "mst_sideband",
         EcfFraming => "mst_ecf",
+        DmAdaptorId | DmRouting | DmSinkHpd | DmHdmiId | DmSupply | DmPinMap | DmPwrUser => "dual_mode",
         FeatureNotInRevision => "aux_manchester",
     }
 }
@@ -137,10 +138,7 @@ pub fn differences() -> Vec<(Rule, &'static str)> {
         (Rule::EqWait, "TRAINING_AUX_RD_INTERVAL (DPCD 0000Eh) exists from DP 1.2; before, the equalization status wait is not specified, so the rule does not apply"),
         (Rule::RequestSpacing, "the AUX reply timeout is 400 us; 3.2 ms after a hot plug, a wake or with LT-tunable PHY repeaters in the link from DP 1.4 (LTTPRs are first in DP 1.4)"),
         (Rule::ReplyLatency, "the 350 us an LTTPR adds to the reply latency exists from DP 1.4"),
-        (Rule::CapabilityValues, "the maximum link rate of the receiver capability field: 06h, 0Ah (DP 1.0 .. 1.1a), 14h from DP 1.2, 1Eh from DP 1.4"),
-        (Rule::LinkConfigValues, "LINK_BW_SET: 06h, 0Ah (DP 1.0 .. 1.1a), 14h from DP 1.2, 1Eh from DP 1.4"),
-        (Rule::SbVersion, "the Message_Transaction_Version_Number is 01h for DP v1.2a and 02h from DP v1.3 (Table 2-203): a DP v1.2 device may answer 01h"),
-        (Rule::PatternSelect, "equalization uses TPS2; TPS3 from DP 1.2 (HBR2); TPS4 from DP 1.4"),
+        (Rule::SbVersion, "GET_MESSAGE_TRANSACTION_VERSION first appears in the DP 1.4 text, so the rule does not apply before; from there the Message_Transaction_Version_Number is 02h (DP v1.3 and higher; 01h is DP v1.2a, Table 2-203)"),
     ]
 }
 

@@ -131,6 +131,8 @@ impl AudioChk {
         // the header fields are the SDP header rule's (DP-Q1)
         // the payload of the 2-channel layout: IEC 60958-like coding only
         if !matches!(coding, coding::LPCM | coding::HBR) || (h[3] & 7) > 1 || s.payload.len() < 32 {
+            // the packet still carries its four frames' worth of time: the block position keeps counting
+            self.frames += 4;
             return;
         }
         let subs: Vec<Sub> = (0..8).map(|i| Sub::from_bytes([s.payload[4 * i], s.payload[4 * i + 1], s.payload[4 * i + 2], s.payload[4 * i + 3]])).collect();

@@ -8,6 +8,7 @@ mod fec_neg;
 mod ilace_neg;
 mod lttpr_neg;
 mod maint_neg;
+mod new_neg;
 mod pr_neg;
 mod pwr_neg;
 mod sb_neg;
@@ -376,14 +377,14 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         Rule::SdpFraming => ml(MlFault::SsNoSe, 4, SinkCfg::default()),
         // ---- S
         Rule::EccHeader => {
-            let mut p = sdp::infoframe(0x84, 2, &[1, 2, 3, 4, 5, 6, 7, 8]);
+            let mut p = sdp::infoframe(0x84, 2, &[0x11, 0x0d, 0, 0, 0, 0, 0, 0]);
             p.hpar[2] ^= 0x01;
             let mut c = hpd_chk();
             c.sdp(0, &p);
             c.rules()
         }
         Rule::EccPayload => {
-            let mut p: Sdp = sdp::infoframe(0x84, 2, &[1, 2, 3, 4, 5, 6, 7, 8]);
+            let mut p: Sdp = sdp::infoframe(0x84, 2, &[0x11, 0x0d, 0, 0, 0, 0, 0, 0]);
             p.ppar[1] ^= 0x10;
             let mut c = hpd_chk();
             c.sdp(0, &p);
@@ -479,6 +480,7 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::SbOutstanding
         | Rule::SbBufferStart
         | Rule::SbReadyClear => sb_neg::neg(r),
+        Rule::AllocTable128 | Rule::ActLlcp128 | Rule::VcpfFill128 | Rule::PbnSlots128 | Rule::DmAdaptorId | Rule::DmRouting | Rule::DmSinkHpd | Rule::DmHdmiId | Rule::DmSupply | Rule::DmPinMap | Rule::DmPwrUser | Rule::FeatureNotInRevision => new_neg::neg(r),
         Rule::InterlaceFlag | Rule::FieldId | Rule::FieldLines | Rule::InterlaceMsa => ilace_neg::neg(r),
         Rule::AudioSubframe | Rule::AudioPreamble | Rule::AudioParity | Rule::InfoFrameBody | Rule::InfoFrameReserved | Rule::AudioInfoRef => audio_neg::neg(r),
         Rule::SdpHeader | Rule::AudioTimestampRatio | Rule::SdpSchedule | Rule::DscEnable | Rule::DscCaps => sdps_neg::neg(r),

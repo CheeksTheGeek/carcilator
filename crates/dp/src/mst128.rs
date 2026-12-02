@@ -11,7 +11,7 @@
 //!
 //! The per-slot PBN values of Table 2-150 give the slot count of a payload: `pbn_slots`.
 
-use crate::mutation::{lim, limu};
+use crate::mutation::limu;
 use crate::rules::Rule;
 use crate::v128::{self, C, MTP_LEN, ctl};
 
@@ -84,7 +84,6 @@ pub fn link_frame(table: &[u8; 64], act: bool, cfgs: &[v128::Cfg]) -> Vec<C> {
 }
 
 /// The VC payload ID table and ACT discipline of a 128b/132b link, and the judge of its Link Layer frames.
-#[derive(Default)]
 pub struct Mst128 {
     pub viol: Vec<(Rule, String)>,
     staged: Vec<Alloc>,
@@ -103,7 +102,7 @@ pub struct Mst128 {
 
 impl Mst128 {
     pub fn new() -> Mst128 {
-        Mst128 { lanes: 4, rate: 1, ..Default::default() }
+        Mst128 { viol: vec![], staged: vec![], active: [0; 64], pending: false, used: false, acts: 0, frames: 0, stream_frames: Default::default(), rate: 1, lanes: 4 }
     }
 
     fn v(&mut self, r: Rule, m: impl Into<String>) {
@@ -202,7 +201,11 @@ impl Mst128 {
             for (r, m) in v128::check_stream(&st, shift, VCPF, pixel_rate_hz, audio_fs_hz) {
                 self.v(r, format!("VC payload {id}: {m}"));
             }
+            // behind the stream's frame the allocated slots carry VCPF
+            let n = v128::frame_cycles(&v128::Cfg { shift, ..Default::default() }).len();
+            if let Some(i) = st.iter().skip(n).position(|c| *c != C::Ctl(VCPF)) {
+                self.v(Rule::VcpfFill128, format!("VC payload {id}: cycle {} of the payload after the stream's frame is {:08x?}, not VCPF", n + i, st[n + i]));
+            }
         }
-        let _ = lim("T128_unused", 0);
     }
 }

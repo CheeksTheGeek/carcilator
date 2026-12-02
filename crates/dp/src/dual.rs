@@ -223,6 +223,13 @@ impl DmChk {
         }
     }
 
+    /// A sink with a permanently tethered cable decided about its DP_PWR output (DPIG Table 5-2): the pin 13 / pin 14 levels (H = true) after the probe power was withdrawn.
+    pub fn pwr_user(&mut self, _t: Ps, pin13_h: bool, pin14_h: bool, enabled: bool) {
+        if let Some(m) = check_pwr_enable(pin13_h, pin14_h, enabled) {
+            self.v(Rule::DmPwrUser, m);
+        }
+    }
+
     /// A supply voltage in mV.
     pub fn supply(&mut self, _t: Ps, s: Supply, mv: u64) {
         let (lo, hi, what) = match s {

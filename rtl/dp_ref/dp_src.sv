@@ -813,10 +813,10 @@ module dp_src #(
         if (mi == 0) begin mi <= 1; st <= S_M1; end else if (mi == 1 && MSTB != 0) begin mi <= 2; st <= S_M1; end else st <= S_M7;
       end
       S_M7: begin
-        op_cmd <= 4'b1000; op_addr <= 20'h001c0; op_n <= 5'd3; op_wd[0] <= 8'd1; op_wd[1] <= ST1; op_wd[2] <= C1; op_go <= 1'b1; st <= S_OP; ret <= S_M8;
+        op_cmd <= 4'b1000; op_addr <= 20'h001c0; op_n <= 5'd3; op_wd[0] <= 8'd1; op_wd[1] <= (M128 != 0) ? 8'd0 : ST1; op_wd[2] <= (M128 != 0) ? c1t(0) : C1; op_go <= 1'b1; st <= S_OP; ret <= S_M8;
       end
       S_M8: begin
-        op_cmd <= 4'b1000; op_addr <= 20'h001c0; op_n <= 5'd3; op_wd[0] <= 8'd2; op_wd[1] <= ST2; op_wd[2] <= C2; op_go <= 1'b1; st <= S_OP; ret <= S_M9;
+        op_cmd <= 4'b1000; op_addr <= 20'h001c0; op_n <= 5'd3; op_wd[0] <= 8'd2; op_wd[1] <= (M128 != 0) ? c1g(0) : ST2; op_wd[2] <= (M128 != 0) ? C2G : C2; op_go <= 1'b1; st <= S_OP; ret <= S_M9;
       end
       S_M9: begin
         op_cmd <= 4'b1001; op_addr <= 20'h002c0; op_n <= 5'd1; op_go <= 1'b1; st <= S_OP; ret <= S_M10; wcnt <= 0;
@@ -834,7 +834,8 @@ module dp_src #(
         for (l = 1; l < 64; l = l + 1) stag[l] <= (l >= ST1 && l < ST1 + C1) ? 8'd1 : (l >= ST2 && l < ST2 + C2) ? 8'd2 : 8'd0;
       end
       S_M12: begin
-        act_req <= 1'b1;
+        if (M128 != 0) begin act_arm <= 1'b1; m_mode <= 4'd11; end                // the next LLCP carries ACT and the video starts
+        else act_req <= 1'b1;
         st <= S_M13;
       end
       S_M13: begin
@@ -1026,7 +1027,7 @@ module dp_src #(
         // the idle stream runs for 100 us, then TRAINING_PATTERN_SET is cleared
         wcnt <= wcnt + 1;
         if (wcnt > ((hop != 0) ? 5 : 100) * US) begin
-          op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= (hop != 0) ? S_LNEXT : S_VIDEO;
+          op_cmd <= 4'b1000; op_addr <= a_tps; op_n <= 5'd1; op_wd[0] <= 8'h00; op_go <= 1'b1; st <= S_OP; ret <= (hop != 0) ? S_LNEXT : (MST != 0) ? S_M0 : S_VIDEO;
         end
       end
       S_G_FAIL: begin
@@ -1107,6 +1108,7 @@ module dp_src #(
       end
       S_W7: begin
         if (fault == 8'd134) st <= S_VIDEO;
+        else if (CODING != 0) begin first_cfg <= 1'b1; cr_seen <= 1'b0; st <= S_G_CFGA; end   // 128b/132b: the coding is selected again, then rate and lane count (DP2 3.5.2.16)
         else begin first_cfg <= 1'b1; st <= S_CFG; end
       end
       S_OP: begin
@@ -1836,7 +1838,7 @@ module dp_src #(
               endcase
             end
           end
-          if (lc == 0) asn = frames * VH + y;
+          if (lc == 0) asn = ((frames > 0) ? frames - 1 : 0) * VH + y;   // the first video frame starts after the blanking lines that began the run
           if (lc == apl(0)) bsn = bsn + 1;
           for (q = 0; q < 4; q = q + 1) begin
             sym[q] = 9'd0;
@@ -2329,12 +2331,24 @@ module dp_src #(
   // symbol type vector, the CDI bit, the per-lane scrambler.
   localparam integer VR     = 4 / LANES;                       // link symbols per link layer cycle on a physical lane
   localparam integer VFRAME = 4 + 1024 * 64;                   // link symbol cycles of a Link Layer frame
+  function integer c1t(input integer z);
+    c1t = C1G - ((fault == 8'd213) ? 1 : 0);                     // fault 213: one time slot too few for PBN 400 in the table (DP-T19)
+  endfunction
+  function integer c1g(input integer z);
+    c1g = c1t(0) - ((fault == 8'd211) ? 1 : 0);                  // fault 211: payload 2 starts one slot early: the table overlaps (DP-T16)
+  endfunction
+  localparam integer M128   = (MST != 0 && CODING != 0 && VIDEO != 0) ? 1 : 0;
+  localparam integer PS100  = (MAXRATE == 2) ? ((LANES == 4) ? 17909 : (LANES == 2) ? 8955 : 4477) : (MAXRATE == 4) ? ((LANES == 4) ? 12089 : (LANES == 2) ? 6044 : 3022) : ((LANES == 4) ? 8955 : (LANES == 2) ? 4477 : 2239);
+  localparam integer C1G    = (40000 + PS100 - 1) / PS100;     // time slots of VC payload 1 (PBN 400) and 2 (PBN 200) on a 128b/132b link (crates/dp/src/mst128.rs pbn_slots)
+  localparam integer C2G    = (20000 + PS100 - 1) / PS100;
+  reg         act_arm, llcp_act, alloc_on;                     // MST over 128b/132b: the ACT bit of the next LLCP, of the frame being sent, the allocation applies
+  integer     fr_seen;
   localparam integer NST    = 78;                              // link symbol cycles of the video frame (v128::frame_cycles)
-  reg         st_ctl [0:127];
-  reg  [3:0]  st_val [0:127];
-  reg  [127:0] st_w  [0:127];                                  // data words of lanes 3..0 (lane 0 in the low 32 bits)
-  reg  [127:0] st_wa [0:127];                                  // the same with the defect of the fault `st_tag` selects (65 + tag, 0: none)
-  reg  [3:0]  st_tag [0:127];
+  reg         st_ctl [0:255];
+  reg  [3:0]  st_val [0:255];
+  reg  [127:0] st_w  [0:255];                                  // data words of lanes 3..0 (lane 0 in the low 32 bits)
+  reg  [127:0] st_wa [0:255];                                  // the same with the defect of the fault `st_tag` selects (65 + tag, 0: none)
+  reg  [3:0]  st_tag [0:255];
   integer     stb_n;
   reg         vc_ctl;
   reg  [3:0]  vc_val;
@@ -2365,7 +2379,7 @@ module dp_src #(
   endtask
 
   // the video frame as v128::frame_cycles: per line BE and the pixel data of an active line, BS, VB-ID; the MSA packet, the Audio_TimeStamp SDP and a 32 byte SDP in the blanking lines
-  task automatic st_build;
+  task automatic st_build(input integer sh, input integer base);
     integer y, s, k, ln, bi;
     reg [127:0] w, wa;
     reg [7:0] byt [0:23];
@@ -2373,7 +2387,7 @@ module dp_src #(
     reg [47:0] vf, vfa, af, afa;
     integer q2;
     begin
-      stb_n = 0;
+      stb_n = base;
       vf = 48'd148500000; vfa = 48'd148500000 * 102 / 100; af = 48'd512 * 48000; afa = 48'd512 * 48000 * 102 / 100;
       for (y = 0; y < VT; y = y + 1) begin
         if (y < VH) begin
@@ -2381,7 +2395,7 @@ module dp_src #(
           for (s = 0; s < 6; s = s + 1) begin
             w = 128'd0;
             for (ln = 0; ln < 4; ln = ln + 1) begin
-              for (k = 0; k < 8; k = k + 1) for (q2 = 0; q2 < 3; q2 = q2 + 1) byt[3 * k + q2] = pixel(4 * k + ln, y, q2);
+              for (k = 0; k < 8; k = k + 1) for (q2 = 0; q2 < 3; q2 = q2 + 1) byt[3 * k + q2] = pixel(4 * k + ln + sh, y, q2);
               x32 = pack4(byt[4 * s], byt[4 * s + 1], byt[4 * s + 2], byt[4 * s + 3]);
               w[32 * ln +: 32] = x32;
             end
@@ -2445,10 +2459,30 @@ module dp_src #(
     begin
       kk = kc % VFRAME;
       vc_ctl = 1'b0; vc_val = 4'd0; vc_w = 128'd0;
+      if (kk == 0 && (kc / VFRAME) != fr_seen) begin
+        // the frame boundary: the ACT bit of this LLCP (armed after the table update; fault 210: also in the second frame without a table update) and the allocation it triggers
+        fr_seen = kc / VFRAME;
+        llcp_act = act_arm || (fault == 8'd210 && fr_seen == 1);
+        if (act_arm) begin alloc_on = 1'b1; act_arm = 1'b0; end
+      end
       if (kk == 0) begin vc_ctl = 1'b1; vc_val = 4'd10; end                              // LLCP_MARKER
       else if (kk < 4) begin
         // LLCP data link symbols 0..2 (ACT and the HDCP indicator clear, the rest reserved zero); fault 64 sets bit 7 of data symbol 0
         if (kk == 1 && fault == 8'd64) vc_w = {4{32'h80}};
+        if (kk == 1 && M128 != 0 && llcp_act) vc_w = {4{32'd1}};
+      end else if (M128 != 0) begin
+        // MST over 128b/132b: VC payload 1 in the slots 0 .. C1G - 1, VC payload 2 in the next C2G slots (fault 211: one slot more: the payloads overlap), zero in the rest;
+        // an idle allocated slot carries VCPF (fault 212: Active Video Fill in stream 2)
+        b = kk - 4; mtp = b / 64; s = b % 64;
+        if (alloc_on && s < c1g(0)) begin
+          p = mtp * c1g(0) + s;
+          if (p < NST) begin vc_ctl = st_ctl[p]; vc_val = st_val[p]; vc_w = st_w[p]; end
+          else begin vc_ctl = 1'b1; vc_val = 4'd9; end
+        end else if (alloc_on && s >= c1g(0) && s < c1g(0) + C2G) begin
+          p = mtp * C2G + (s - c1g(0));
+          if (p < NST) begin vc_ctl = st_ctl[128 + p]; vc_val = st_val[128 + p]; vc_w = st_w[128 + p]; end
+          else begin vc_ctl = 1'b1; vc_val = (fault == 8'd212) ? 4'd11 : 4'd9; end
+        end
       end else begin
         b = kk - 4; mtp = b / 64; s = b % 64;
         if (s < VSLOTS) begin
@@ -2470,8 +2504,10 @@ module dp_src #(
   endfunction
 
   initial begin
-    st_build;
+    st_build(0, 0);
     if (stb_n != NST) $display("DP SRC: the video table has %0d entries, %0d expected", stb_n, NST);
+    st_build(8, 128);
+    act_arm = 0; llcp_act = 0; alloc_on = 0; fr_seen = -1;
     lj = 0; vf72 = 0; vf73 = 0; vf74 = 0; vf75 = 0; gcl = 0;
   end
 

@@ -100,6 +100,9 @@ pub struct DpSink {
     idle_at_train: Option<u64>,
     /// Secondary data packets equal to `dp::sdps::e2e_sdp()` received; `want_sdp` (parameter `SDP`): the source sends one per frame.
     sdp_ok: u64,
+    /// SDP = 3: Audio_Stream SDPs received (`as_n`) and equal to the expected ones (`as_ok`).
+    as_n: usize,
+    as_ok: u64,
     want_sdp: bool,
     /// 128b/132b video (parameter `VIDEO`): the Link Layer frame every received frame must equal, how many were verified, how many are wanted.
     video128: Option<Vec<dp::v128::C>>,
@@ -141,6 +144,8 @@ pub struct DpSink {
     mst_want: u64,
     /// SBM: the sideband program runs before the allocations.
     sbm: bool,
+    /// MST over 128b/132b: ACTs seen in LLCPs so far.
+    acts128: u64,
     vrx: [dp::mstvid::StreamRx; 2],
     vcnt: [u64; 3],
     /// MST (parameter `MST`): the receiver state of the time slot stream.
@@ -271,13 +276,17 @@ impl Foreign for DpSink {
             hpd: idx_out(init, "hpd"),
         };
         let mut chk = Checker::new(lanes);
+        // `+DP_REV=1.1` (1.1a, 1.2, 1.4, 2.0): the DisplayPort revision the devices are checked against (default: the latest); a feature of a newer revision is DP-Y1
+        if let Some(r) = init.plusarg("DP_REV=").and_then(|v| dp::rev::Rev::parse(&v)) {
+            chk.set_spec_rev(r);
+        }
         chk.hpd(0, false);
         chk.fec.collect_ll = g("FEC", 0) != 0;
         let fec128 = c128 && g("FEC128", 0) != 0;
         if fec128 {
             chk.enable_fec128();
         }
-        chk.sdp_audio = g("SDP", 0) == 2;
+        chk.sdp_audio = g("SDP", 0) >= 2;
         let video128 = if c128 && g("VIDEO", 0) != 0 {
             let cfg = dp::v128::Cfg { slots: g("VSLOTS", 32) as usize, ..Default::default() };
             chk.v128 = Some(cfg);
@@ -332,6 +341,7 @@ impl Foreign for DpSink {
             mstvid: g("MSTVID", 0) != 0,
             mst_want: g("MSTMTPS", 300) as u64,
             sbm: g("SBM", 0) != 0,
+            acts128: 0,
             vrx: [dp::mstvid::StreamRx::new(1), dp::mstvid::StreamRx::new(2)],
             vcnt: [0; 3],
             video128,
@@ -339,6 +349,8 @@ impl Foreign for DpSink {
             lframes_want: g("LFRAMES", 3) as usize,
             lframes_checked: 0,
             sdp_ok: 0,
+            as_n: 0,
+            as_ok: 0,
             want_sdp: g("SDP", 0) != 0,
             mst: g("MST", 0) != 0,
             mst_started: false,
@@ -585,6 +597,11 @@ impl DpSink {
                 }
             }
             self.chk.ml128(t, c);
+            // MST over 128b/132b: the DPRX handled the ACT of an LLCP (ACT handled, 002C0h bit 1: DP2 2.7.6.1)
+            if self.chk.mst128.acts > self.acts128 {
+                self.acts128 = self.chk.mst128.acts;
+                self.sink.mem[0x2c0] |= 2;
+            }
             self.check_video128();
             if self.chk.rx128.pat == Pat::N128 && self.n128_syncs0.is_none() {
                 self.n128_syncs0 = Some(self.chk.rx128.syncs);
@@ -613,7 +630,17 @@ impl DpSink {
             for s in got {
                 self.chk.sdp(t, &s);
                 let ls = u64::from(self.sink.mem[0x100]) * 27_000_000;
-                if s == dp::sdps::e2e_sdp() {
+                if s.header[1] == dp::sdps::ty::AUDIO_STREAM {
+                    // SDP = 3: the Audio_Stream SDPs of the active lines follow the generator `dp::audio::stream_sdp` packet by packet
+                    if s == dp::audio::stream_sdp(self.as_n) {
+                        self.as_ok += 1;
+                    } else {
+                        self.frames_bad.push(format!("Audio_Stream SDP {} differs from the expected one", self.as_n));
+                    }
+                    self.as_n += 1;
+                } else if s == dp::sdps::e2e_avi() {
+                    self.sdp_ok += 1;
+                } else if s == dp::sdps::e2e_sdp() {
                     self.sdp_ok += 1;
                 } else if s == dp::sdps::e2e_audio_ts(ls) {
                     self.sdp_ok += 1;
@@ -683,12 +710,21 @@ impl DpSink {
 
     /// Every Link Layer frame the receiver recovered must be the transmitted one, cycle for cycle (the pixels, the MSA, the SDPs, the LLCP, the filler).
     fn check_video128(&mut self) {
-        let Some(want) = self.video128.as_ref() else { return };
+        let Some(single) = self.video128.clone() else { return };
         if self.chk.v128_frames.is_empty() {
             return;
         }
         for f in std::mem::take(&mut self.chk.v128_frames) {
             self.lframes_checked += 1;
+            // MST over 128b/132b: the frame the allocation after this frame's ACT describes (two streams, VCPF fill)
+            let multi;
+            let want: &Vec<dp::v128::C> = if self.chk.mst128.used {
+                let act = matches!(f.get(1), Some(dp::v128::C::Data(d)) if d[0] & 1 != 0);
+                multi = dp::mst128::link_frame(&self.chk.mst128.active(), act, &[dp::v128::Cfg::default(); 2]);
+                &multi
+            } else {
+                &single
+            };
             match f.iter().zip(want).position(|(a, b)| a != b) {
                 None if f.len() == want.len() => self.lframes_ok += 1,
                 None => self.frames_bad.push(format!("Link Layer frame {} has {} link symbol cycles, {} expected", self.lframes_checked, f.len(), want.len())),
@@ -838,8 +874,13 @@ impl DpSink {
             self.chk.pr.exits >= 1 && self.pr_frames_after >= 2 && self.reply.is_none()
         } else if self.pwr {
             // (the reply of the wake write is part of the run: the checker judges the wake attempts when the run ends)
-            self.sink.wakes >= 1 && self.frames_post >= self.frames_want && self.reply.is_none() && !self.chk.pwr.awaiting_train
-        } else if self.mst {
+            let retrained = self.sink.wakes >= 1 && !self.chk.pwr.awaiting_train;
+            if self.c128 && retrained && self.idle_at_train.is_none() {
+                self.idle_at_train = Some(self.cyc);
+            }
+            // 128b/132b has no video here: the run waits until the re-training has ended (pattern cleared, Idle Pattern on the link)
+            retrained && self.frames_post >= self.frames_want && self.reply.is_none() && (!self.c128 || self.idle_at_train.is_some_and(|i| self.cyc >= i + 150_000))
+        } else if self.mst && !self.c128 {
             self.mst_ok >= self.mst_want
                 && (!self.sbm || (self.sink.sb.up_replies >= 3 && self.chk.sb.replies >= self.chk.sb.requests))
                 && (!self.mstvid || self.vrx.iter().all(|r| r.bit_exact >= 2))
@@ -848,7 +889,7 @@ impl DpSink {
             // the reply of the last read is part of the run (its burst reaches the checker one reply time after the request)
             self.chk.fec.disables >= 1 && self.frames_ok >= self.frames_want && self.fec_reads >= 1 && self.reply.is_none()
         } else if self.video128.is_some() {
-            self.lframes_ok >= self.lframes_want
+            self.lframes_ok >= self.lframes_want && (!self.chk.mst128.used || (self.chk.mst128.acts >= 1 && self.chk.mst128.stream_frames.len() == 2 && self.sink.mem[0x2c0] & 2 != 0))
         } else if self.c128 {
             self.n128_syncs0.is_some_and(|s0| self.chk.rx128.syncs >= s0 + self.idle_syncs)
         } else if self.frames_want == 0 {
@@ -886,8 +927,8 @@ impl DpSink {
             let rx = &self.chk.rx;
             let r128 = &self.chk.rx128;
             io.print(&format!(
-                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} rs_blocks={} rs_frames={} wakes={} pr_vscs={} pr_entries={} pr_exits={} pr_su={} pr_crc={} br_ok1={} br_ok2={} br_vid1={} br_vid2={} br_fwd={} bw_windows={} sb_req={} sb_rep={} sb_up={} sb_nak={} cycles={} link_violations=0\n",
-                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.chk.fec128.as_ref().map_or(0, |r| r.blocks), self.chk.fec128.as_ref().map_or(0, |r| r.frames), self.sink.wakes, self.chk.pr.vscs, self.chk.pr.entries, self.chk.pr.exits, self.chk.pr.su_vscs, self.chk.pr.crc_vscs, self.mstb.as_ref().map_or(0, |b| b.sink[0].ok), self.mstb.as_ref().map_or(0, |b| b.sink[1].ok), self.mstb.as_ref().map_or(0, |b| b.rx[0].bit_exact), self.mstb.as_ref().map_or(0, |b| b.rx[1].bit_exact), self.mstb.as_ref().map_or(0, |b| b.fwd), self.chk.rx.bw.windows, self.chk.sb.requests, self.chk.sb.replies, self.chk.sb.up_requests, self.chk.sb.naks, self.cyc
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} as_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} rs_blocks={} rs_frames={} wakes={} pr_vscs={} pr_entries={} pr_exits={} pr_su={} pr_crc={} br_ok1={} br_ok2={} br_vid1={} br_vid2={} br_fwd={} bw_windows={} sb_req={} sb_rep={} sb_up={} sb_nak={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.as_ok, self.mst_ok, self.chk.mst.acts + self.chk.mst128.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.chk.fec128.as_ref().map_or(0, |r| r.blocks), self.chk.fec128.as_ref().map_or(0, |r| r.frames), self.sink.wakes, self.chk.pr.vscs, self.chk.pr.entries, self.chk.pr.exits, self.chk.pr.su_vscs, self.chk.pr.crc_vscs, self.mstb.as_ref().map_or(0, |b| b.sink[0].ok), self.mstb.as_ref().map_or(0, |b| b.sink[1].ok), self.mstb.as_ref().map_or(0, |b| b.rx[0].bit_exact), self.mstb.as_ref().map_or(0, |b| b.rx[1].bit_exact), self.mstb.as_ref().map_or(0, |b| b.fwd), self.chk.rx.bw.windows, self.chk.sb.requests, self.chk.sb.replies, self.chk.sb.up_requests, self.chk.sb.naks, self.cyc
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));
